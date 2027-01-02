@@ -1,5 +1,6 @@
 #pragma once
 
+#include "StatusBarProgressLine.h"
 #include "../Progress/ProgressDisplayModel.h"
 
 #include <Core/Containers/Array.h>
@@ -13,8 +14,6 @@
 namespace rocks::ui {
 class Button;
 class Element;
-class ProgressBar;
-class TextLabel;
 class TextShaper;
 class VerticalStack;
 } // namespace rocks::ui
@@ -28,15 +27,15 @@ struct StatusBarProgressListStyle {
     // 목록 폭이다(진행 영역 폭과 같다 — UE 영역 폭 − 8).
     float width = 0.0f;
     float barHeight = 0.0f;
-    // 줄 사이 간격이다(UE 메뉴 줄 아래 8).
+    // 줄과 그 아래 선의 사이다(UE 메뉴 줄 아래 8 — 선 아래는 그 반이다).
     float rowSpacing = 0.0f;
 };
 
 // 상태 표시줄 진행 영역을 누르면 위로 펼치는 Background 작업 목록이다(28장 28.5절 4 — UE
-// SStatusBar::OnGetProgressBarMenuContent). 줄마다 제목·문구·막대와, 취소할 수 있으면 Cancel
-// 단추(누르면 onCancel, 취소 요청 뒤 비활성)다. 작업 id 차례가 같으면 줄을 그대로 두고 값만
-// 바꾸고, 다르면 줄을 다시 짓는다. 목록은 펼칠 때마다 새로 만든다(MenuAnchor 생성기). UI
-// 스레드에서만 쓴다.
+// SStatusBar::OnGetProgressBarMenuContent). 줄마다 글·막대·퍼센트와, 취소할 수 있으면 Cancel
+// 단추(누르면 onCancel, 취소 요청 뒤 비활성)이고 줄 사이에 1px 선이 있다. 작업 id 차례가 같으면
+// 줄을 그대로 두고 값만 바꾸고, 다르면 줄을 다시 짓는다. 목록은 펼칠 때마다 새로 만든다(MenuAnchor
+// 생성기). UI 스레드에서만 쓴다.
 //
 // 사용 예(MenuAnchor 생성기 안):
 //   auto list = SharedPtr<StatusBarProgressList>::TryMake(allocator, allocator, shaper, style,
@@ -81,9 +80,7 @@ private:
     struct RowParts {
         ProgressTaskId id = NoProgressTask;
         SharedPtr<ui::Element> root;
-        SharedPtr<ui::TextLabel> title;
-        SharedPtr<ui::TextLabel> message;
-        SharedPtr<ui::ProgressBar> bar;
+        StatusBarProgressLine line;
         // 취소할 수 없는 작업이면 비었다.
         SharedPtr<ui::Button> cancel;
     };

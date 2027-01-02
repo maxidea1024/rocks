@@ -227,6 +227,18 @@ TEST(ConsoleUi_OutputLogSearchesCaseInsensitively) {
     REQUIRE(bench.log->SetSearchText("map"));
     REQUIRE(bench.log->VisibleLineCount() == 1);
     CHECK(bench.log->VisibleLineText(0) == "Engine: Loaded Map");
+    // 찾은 글자의 바탕을 칠한다.
+    REQUIRE(bench.bench.Frame());
+    const ListView& list = *bench.log->List();
+    REQUIRE(list.RowCount() == 1);
+    const auto* row = ElementCast<TextLabel>(list.ChildAt(0));
+    REQUIRE(row != nullptr);
+    usize marked = 0;
+    for (const LabelDecoration& decoration : row->Decorations()) {
+        marked += decoration.highlight.HasValue() ? 1 : 0;
+    }
+
+    CHECK(marked == 3);
     REQUIRE(bench.log->SetSearchText("AUDIO"));
     CHECK(bench.log->VisibleLineCount() == 1);
     REQUIRE(bench.log->SetSearchText(""));
@@ -330,6 +342,20 @@ TEST(ConsoleUi_OutputLogCopiesSelectsAllAndOpensMenu) {
         {PointerEventType::Up, at, 0, 0, PointerSource::Mouse, input::MouseButton::Right}));
     CHECK(bench.log->RowMenu()->IsOpen());
     bench.log->RowMenu()->Close();
+}
+
+// 분류 강조는 한 번에 하나이고, 모르는 분류도 받아 둔다(그 분류의 줄이 오면 칠한다).
+TEST(ConsoleUi_OutputLogHighlightsOneCategory) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "first"));
+    CHECK(bench.log->HighlightedCategory().IsEmpty());
+    REQUIRE(bench.log->HighlightCategory("Engine"));
+    CHECK(bench.log->HighlightedCategory() == "Engine");
+    REQUIRE(bench.log->HighlightCategory("Audio"));
+    CHECK(bench.log->HighlightedCategory() == "Audio");
+    REQUIRE(bench.log->HighlightCategory({}));
+    CHECK(bench.log->HighlightedCategory().IsEmpty());
 }
 
 // 거르기 옮기기는 수준·분류·검색 글자를 그대로 옮긴다(서랍 → 독 탭). 받는 쪽만 본 분류는 그대로다.

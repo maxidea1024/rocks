@@ -362,6 +362,10 @@ AssetId AssetPicker::AssetIdOf(uint64 key) const noexcept {
     return FindAssetOfViewKey(model_, key);
 }
 
+bool AssetPicker::IsUnsaved(AssetId asset) const noexcept {
+    return HasUnsavedChanges(session_, asset);
+}
+
 void AssetPicker::UpdateFooter() noexcept {
     if (!footer_ || !view_) {
         return;

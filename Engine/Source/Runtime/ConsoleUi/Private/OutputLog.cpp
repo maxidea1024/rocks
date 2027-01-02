@@ -1,3 +1,4 @@
+#include "OutputLogFold.h"
 #include "OutputLogRowSource.h"
 
 #include <Base/InitializerList.h>
@@ -105,6 +106,18 @@ constexpr TextLiteral OutputLogShowAllToolTip =
     Loc("ConsoleUi.OutputLog.ShowAllToolTip", "Filter the Output Log to show all categories");
 constexpr TextLiteral OutputLogCategoryToolTip = Loc(
     "ConsoleUi.OutputLog.CategoryToolTip", "Filter the Output Log to show category: {Category}");
+// 분류 강조 묶음이다(UE SOutputLog::ExtendTextBoxMenu).
+constexpr TextLiteral OutputLogCategoryHeading =
+    Loc("ConsoleUi.OutputLog.CategoryHeading", "Category {Category}");
+constexpr TextLiteral OutputLogHighlightLabel =
+    Loc("ConsoleUi.OutputLog.HighlightCategory", "Highlight category {Category}");
+constexpr TextLiteral OutputLogHighlightToolTip = Loc(
+    "ConsoleUi.OutputLog.HighlightCategoryToolTip", "Highlights all messages for this category");
+constexpr TextLiteral OutputLogStopHighlightLabel =
+    Loc("ConsoleUi.OutputLog.StopHighlightCategory", "Remove category highlights");
+constexpr TextLiteral OutputLogStopHighlightToolTip =
+    Loc("ConsoleUi.OutputLog.StopHighlightCategoryToolTip",
+        "Stop highlighting all messages for this category");
 constexpr TextLiteral OutputLogClearToolTip =
     Loc("ConsoleUi.OutputLog.ClearToolTip", "Clears all log messages");
 
@@ -122,32 +135,6 @@ OutputLogVerbosity VerbosityOf(LogLevel level) noexcept {
     }
 
     return OutputLogVerbosity::Messages;
-}
-
-char FoldAscii(char c) noexcept {
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-}
-
-// ASCII 대소문자 무시 부분 문자열인지다.
-bool ContainsFolded(StringView text, StringView word) noexcept {
-    if (word.IsEmpty()) {
-        return true;
-    }
-
-    const usize length = text.ByteCount();
-    const usize wordLength = word.ByteCount();
-    for (usize i = 0; i + wordLength <= length; ++i) {
-        usize j = 0;
-        while (j < wordLength && FoldAscii(text.Data()[i + j]) == FoldAscii(word.Data()[j])) {
-            ++j;
-        }
-
-        if (j == wordLength) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 // ASCII 대소문자 무시 사전순 비교다(분류 이름순).
@@ -207,7 +194,8 @@ void AppendTimestamp(StringBuilder<>& out, const RingLogEntry& entry,
 OutputLog::OutputLog(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
       entries_(allocator), lines_(allocator), visible_(allocator), visibleText_(allocator),
-      categories_(allocator), hiddenNames_(allocator), searchText_(allocator) {
+      categories_(allocator), hiddenNames_(allocator), searchText_(allocator),
+      highlighted_(allocator), menuCategory_(allocator) {
 }
 
 OutputLog::~OutputLog() noexcept = default;
@@ -516,8 +504,31 @@ Result<void> OutputLog::BuildInput(VerticalStack& stack, Args& args) noexcept {
         built = input.Value()->Box()->Editor().SetHintText(args.commandHint);
     }
 
+    // 로그 줄과 같은 글꼴이다(UE SConsoleInputBox — "Log.Normal").
     if (built) {
+        built = input.Value()->Box()->Editor().SetFont(style_.text.font);
+    }
+
+    if (built && !args.commandStart) {
         built = stack.TryAddSlot(input.Value(), {});
+    } else if (built) {
+        auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+        built =
+            row ? row.Value()->TryAddSlot(args.commandStart, {.alignment = StackAlignment::Center})
+                : Result<void>::Failure(row.Error());
+        if (built) {
+            built = row.Value()->TryAddSlot(input.Value(), {.rule = StackSizeRule::Fill,
+                                                            .before = style_.barGap,
+                                                            .alignment = StackAlignment::Center});
+        }
+
+        if (built) {
+            built = stack.TryAddSlot(row.Value(), {});
+        }
+
+        if (built) {
+            inputRow_ = row.Value();
+        }
     }
 
     if (built) {
@@ -860,7 +871,7 @@ void OutputLog::AppendVisible(uint64 lineNumber, String& scratch, usize& failure
     }
 
     auto made = LineText(line, scratch);
-    if (made && !ContainsFolded(scratch.View(), searchText_.View())) {
+    if (made && FindFolded(scratch.View(), searchText_.View()) == StringView::NotFound) {
         return;
     }
 
@@ -1286,6 +1297,14 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
 
             return;
         }
+
+        // 입력 글자도 줄 글자와 같은 글꼴이다. 못 바꾸면 앞 글꼴이 남는다.
+        if (input_) {
+            if (auto set = input_->Box()->Editor().SetFont(style.text.font); !set) {
+                Log::Warning(LogConsoleUi, "The console input font could not be changed: {Error}",
+                             ErrorCodeName(set.Error()));
+            }
+        }
     }
 
     if (list_) {
@@ -1332,6 +1351,10 @@ Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
 
     if (applied && settingsLabel_) {
         applied = setLabelGap(*settingsLabel_);
+    }
+
+    if (applied && inputRow_) {
+        applied = StaticElementCast<StackPanel>(*inputRow_).SetSlotBefore(*input_, style.barGap);
     }
 
     return applied;
@@ -1498,9 +1521,73 @@ Result<SharedPtr<Element>> OutputLog::MakeRowMenu() noexcept {
         }
     }
 
+    AddCategoryEntries(menu);
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());
+}
+
+void OutputLog::AddCategoryEntries(MenuBuilder& menu) noexcept {
+    const StringView category = menuCategory_.View();
+    if (category.IsEmpty()) {
+        return;
+    }
+
+    OutputLog* self = this;
+    const bool on = highlighted_.View() == category;
+    menu.BeginSection(
+        Text::Format(OutputLogCategoryHeading, {{"Category", Text::FromValue(category)}}));
+    menu.AddEntry(
+        on ? Text(OutputLogStopHighlightLabel)
+           : Text::Format(OutputLogHighlightLabel, {{"Category", Text::FromValue(category)}}),
+        {.execute = Delegate<void()>::CreateLambda([self, on]() noexcept {
+             if (auto set = self->HighlightCategory(on ? StringView() : self->menuCategory_.View());
+                 !set) {
+                 Log::Warning(LogConsoleUi,
+                              "The output log category could not be highlighted: {Error}",
+                              ErrorCodeName(set.Error()));
+             }
+         }),
+         .toolTip = on ? OutputLogStopHighlightToolTip : OutputLogHighlightToolTip});
+}
+
+Result<void> OutputLog::PickMenuCategory(Vec2 position) noexcept {
+    menuCategory_.Clear();
+    for (usize row = 0; row < list_->RowCount(); ++row) {
+        const Element* element = list_->ChildAt(row);
+        if (element != nullptr && element->GetGeometry().Contains(position)) {
+            const usize index = list_->ItemAtRow(row).listIndex;
+            return index < VisibleLineCount() ? menuCategory_.TryAssign(VisibleLineCategory(index))
+                                              : Result<void>::Success();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+StringView OutputLog::VisibleLineCategory(usize index) const noexcept {
+    const Line& line = LineAt(visible_[visibleFront_ + index]);
+    return line.first ? EntryOf(line).category.View() : StringView();
+}
+
+Result<void> OutputLog::HighlightCategory(StringView category) noexcept {
+    if (highlighted_.View() == category) {
+        return Result<void>::Success();
+    }
+
+    if (auto set = highlighted_.TryAssign(category); !set) {
+        return set;
+    }
+
+    if (initialized_) {
+        RefreshRows(list_->RangeAnchorKey());
+    }
+
+    return Result<void>::Success();
+}
+
+StringView OutputLog::HighlightedCategory() const noexcept {
+    return highlighted_.View();
 }
 
 KeyReply OutputLog::OnKeyEvent(const KeyEvent& key) noexcept {
@@ -1521,6 +1608,12 @@ PointerReply OutputLog::OnPointerEvent(const PointerEvent& event) noexcept {
         list_->GetGeometry().Contains(event.position)) {
         AffineTransform2D inverse;
         if (GetGeometry().render.TryInverse(inverse)) {
+            if (auto picked = PickMenuCategory(event.position); !picked) {
+                Log::Warning(LogConsoleUi,
+                             "The output log menu could not read the category of its line: {Error}",
+                             ErrorCodeName(picked.Error()));
+            }
+
             if (auto opened = rowMenu_->OpenAt(inverse.Apply(event.position), event.userId,
                                                FocusCause::Pointer);
                 !opened) {

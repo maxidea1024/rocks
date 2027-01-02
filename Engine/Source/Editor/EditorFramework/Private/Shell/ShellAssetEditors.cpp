@@ -376,8 +376,9 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
 
     platform::WindowDesc desc;
     desc.title = entry.title.View();
-    desc.width = GenericAssetEditorWidth;
-    desc.height = GenericAssetEditorHeight;
+    // 크기를 정하지 않은 편집기와 등록이 없는 타입의 창은 모두 작업 영역의 65%다.
+    desc.width = 0;
+    desc.height = 0;
     if (entry.editorType != TypeId{}) {
         (void)extensions_.AssetEditorWindowSize(entry.editorType, desc.width, desc.height);
     }
@@ -598,7 +599,7 @@ Result<void> ShellAssetEditors::MakeCommands(Entry& entry) noexcept {
 
     entry.generic = Move(generic.Value());
     entry.assetEditor = Move(assetEditor.Value());
-    return Result<void>::Success();
+    return MakeSharedCommands(entry);
 }
 
 Result<void> ShellAssetEditors::MakeMenuBar(Entry& entry) noexcept {
@@ -617,6 +618,10 @@ Result<void> ShellAssetEditors::MakeMenuBar(Entry& entry) noexcept {
     Result<void> ready = bar.Value()->AddCommands(*entry.generic);
     if (ready) {
         ready = bar.Value()->AddCommands(*entry.assetEditor);
+    }
+
+    if (ready && entry.shared) {
+        ready = bar.Value()->AddCommands(*entry.shared);
     }
 
     if (ready && entry.content.commands) {
@@ -1333,6 +1338,10 @@ Result<void> ShellAssetEditors::AddWindowCommands(const Entry& entry,
         added = app.AddWindowCommands(entry.assetEditor);
     }
 
+    if (added && entry.shared) {
+        added = app.AddWindowCommands(entry.shared);
+    }
+
     if (added && entry.content.commands) {
         added = app.AddWindowCommands(entry.content.commands);
     }
@@ -1348,6 +1357,10 @@ void ShellAssetEditors::RemoveCommands(const Entry& entry, ui::UiWindow& window)
 
     if (entry.assetEditor) {
         app.RemoveWindowCommands(*entry.assetEditor);
+    }
+
+    if (entry.shared) {
+        app.RemoveWindowCommands(*entry.shared);
     }
 
     if (entry.content.commands) {
@@ -1441,8 +1454,8 @@ ShellAssetEditors::FindWindowEntry(const ui::UiWindow& window) const noexcept {
     return nullptr;
 }
 
-Result<void> ShellAssetEditors::BuildTitle(const Entry& entry, String& out) const noexcept {
-    const EditorPackageInfo* info = editing_.Assets().Packages().Find(entry.id);
+Result<void> ShellAssetEditors::AssetName(AssetId id, String& out) const noexcept {
+    const EditorPackageInfo* info = editing_.Assets().Packages().Find(id);
     if (info == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -1451,13 +1464,18 @@ Result<void> ShellAssetEditors::BuildTitle(const Entry& entry, String& out) cons
     // 첫 저장 경로를 쥔다(EditorLevelSession::LevelPath와 같다).
     EditorAssetSession& assets = editing_.Assets();
     StringView text = info->logicalPath.View();
-    if (auto indexed = assets.Service().Index().FindById(entry.id); indexed) {
+    if (auto indexed = assets.Service().Index().FindById(id); indexed) {
         text = indexed.Value()->path.View();
     }
 
     auto path = ParseLogicalPath(allocator_, text);
-    if (!path) {
-        return Result<void>::Failure(path.Error());
+    return path ? out.TryAssign(path.Value().Name()) : Result<void>::Failure(path.Error());
+}
+
+Result<void> ShellAssetEditors::BuildTitle(const Entry& entry, String& out) const noexcept {
+    const EditorPackageInfo* info = editing_.Assets().Packages().Find(entry.id);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     // 딸린 패키지만 고쳤어도 이 창의 Save가 저장할 것이 있다.
@@ -1468,8 +1486,7 @@ Result<void> ShellAssetEditors::BuildTitle(const Entry& entry, String& out) cons
         }
     }
 
-    out.Clear();
-    auto added = out.TryAppend(path.Value().Name());
+    auto added = AssetName(entry.id, out);
     if (added && (info->dirty || !companions.IsEmpty())) {
         added = out.TryAppend(AssetEditorDirtyMark);
     }

@@ -73,10 +73,6 @@ class ShellMissingReferences;
 class ShellExtensions;
 class ShellProgress;
 
-// 기본 공장 창 크기다(논리 픽셀 — Details 하나라 세로로 길다, Strata 33.10절 4).
-inline constexpr uint32 GenericAssetEditorWidth = 760;
-inline constexpr uint32 GenericAssetEditorHeight = 640;
-
 // 공개 에셋 편집기 host다(Docs/Design/MaterialEditor 5.7절 ME1b2 — UE FAssetEditorToolkit·
 // SStandaloneAssetEditorToolkitHost, 앞 이름 ShellAssetWindows — Strata 33장 STD150). 종류 등록부의
 // 대체 여는 쪽이 되어 여는 함수가 없는 종류의 에셋을 연다: 대표 객체 타입에 정확히 등록된
@@ -194,6 +190,9 @@ public:
         ShellProgress* progress = nullptr;
         PanelRegistry* panels = nullptr;
         const ui::CommandSet* mainFrame = nullptr;
+        // 주 창의 명령 목록이다(Save All·Choose Files to Save·Keyboard Shortcuts를 에셋 창에서도
+        // 부른다. mainFrame과 함께 준다 — null이면 에셋 창 메뉴에 그 항목이 없다).
+        const ui::CommandList* mainFrameCommands = nullptr;
         // 상태 표시줄 콘솔이다(null이면 창에 콘솔 입력이 없다 — RocksStrata 44.4.3 2).
         ui::ConsoleSession* console = nullptr;
         // 편집기 탭을 창 밖에 띄우는 독 창 제어다(null이면 탭이 창 안에만 있다 —
@@ -346,6 +345,8 @@ private:
         AssetEditorContent content{};
         SharedPtr<ui::CommandList> generic;
         SharedPtr<ui::CommandList> assetEditor;
+        // 주 창 명령 가운데 이 창에서도 되는 것이다(재료가 없으면 null).
+        SharedPtr<ui::CommandList> shared;
         // Window 메뉴의 탭 순서다(처음 본 순서 — 띄운 탭은 등록이 다른 영역으로 옮겨 간다).
         Array<String> tabs;
         AssetEditorMenuContext menuContext{};
@@ -421,6 +422,8 @@ private:
     Result<void> MakeCommands(Entry& entry) noexcept;
     // 창 메뉴 막대를 준비한다(명령 목록·문맥 — 짓기는 창 집합의 메뉴 공장이 한다).
     Result<void> MakeMenuBar(Entry& entry) noexcept;
+    // 모든 에셋 편집기가 물려받는 File·Edit·Asset 항목을 더한다(ShellAssetEditorMenus.cpp).
+    Result<void> RegisterCommonEntries() noexcept;
     // 편집기 메뉴를 등록한다(처음 열 때 한 번 — ShellAssetEditorMenus.cpp).
     Result<void> EnsureEditorMenus(StringView name, TypeId type) noexcept;
     // entry의 편집기 이름으로 메뉴 막대·툴바 이름을 짓는다(`AssetEditor.<name>.MainMenu`·
@@ -428,8 +431,20 @@ private:
     Result<void> NameEditorMenus(Entry& entry) noexcept;
     // 등록이 빠졌고 창도 없는 편집기 메뉴를 놓는다.
     void DropOrphanEditorMenus() noexcept;
+    // 주 창 명령 가운데 에셋 창에서도 되는 것을 entry의 목록에 잇는다(ShellAssetEditorFills.cpp).
+    Result<void> MakeSharedCommands(Entry& entry) noexcept;
+    // Edit 메뉴의 Undo·Redo를 되돌릴 일의 이름과 함께 채운다(ShellAssetEditorFills.cpp).
+    Result<void> FillHistory(ui::MenuBuilder& menu, const MenuFillContext& context) const noexcept;
+    // Asset 메뉴의 공통 항목을 채운다. 재임포트할 수 있는 에셋만 Reimport가 있다
+    // (ShellAssetEditorFills.cpp).
+    Result<void> FillAssetActions(ui::MenuBuilder& menu,
+                                  const MenuFillContext& context) const noexcept;
     // Window 메뉴 탭 묶음을 채운다(창 docks의 listed 탭 — ME1b3 세부 8, ShellAssetEditorMenus.cpp).
     Result<void> FillTabs(ui::MenuBuilder& menu, const MenuFillContext& context) noexcept;
+    // entry의 tab이 지금 등록된 독 영역이다(띄운 탭은 그 창의 영역 — 없으면 null).
+    const ui::DockManager* TabArea(const Entry& entry, StringView tab) const noexcept;
+    // asset 편집기의 tab이 열려 있는지다(띄운 창에 있어도 참 — Window 탭 항목의 표시).
+    bool IsEditorTabOpen(AssetId asset, StringView tab) const noexcept;
     // 창 독 영역에 등록된 탭 가운데 처음 본 것을 entry.tabs 끝에 더한다.
     Result<void> RememberTabs(Entry& entry) noexcept;
     // asset 편집기의 tab을 보인다(띄운 창에 있으면 그 창을 앞으로 — Window 탭 항목 — 창이 닫히는
@@ -505,6 +520,9 @@ private:
     Entry* FindEntry(AssetId id) const noexcept;
     Entry* FindWindowEntry(const ui::UiWindow& window) const noexcept;
     Result<void> BuildTitle(const Entry& entry, String& out) const noexcept;
+    // 에셋 이름을 out에 넣는다(폴더와 저장 안 됨 표시 없이). 오류: 패키지가 없으면 NotFound, 그
+    // 밖은 경로·할당 오류다.
+    Result<void> AssetName(AssetId id, String& out) const noexcept;
     void SyncTitle(Entry& entry) noexcept;
     void Step(AssetId id, bool undo) noexcept;
     bool CanStep(AssetId id, bool undo) const noexcept;

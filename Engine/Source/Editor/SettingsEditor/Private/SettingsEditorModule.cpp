@@ -17,6 +17,7 @@
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Panels/PanelContext.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorShellApi/EditorShell.h>
@@ -232,6 +233,7 @@ private:
             StringView section;
         } places[] = {{ShellEditMenuName, ShellEditConfigurationSection},
                       {ShellHomeEditMenuName, ShellEditConfigurationSection},
+                      {AssetEditorEditMenuName, ShellEditConfigurationSection},
                       {ShellToolBarSettingsMenuName, ShellToolBarSettingsMenuSection}};
         for (const auto& place : places) {
             for (const SettingsPanelInfo& info : SettingsPanelInfos) {

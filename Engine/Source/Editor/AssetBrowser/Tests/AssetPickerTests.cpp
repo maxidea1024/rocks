@@ -1,5 +1,7 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Picker/AssetPicker.h"
+#include "../Private/Views/AssetBrowserAssetRow.h"
+#include "../Private/Views/AssetBrowserRowToolTip.h"
 #include "../Private/Views/AssetPreviewOverlay.h"
 
 #include <AssetRuntime/Package.generated.h>
@@ -284,6 +286,77 @@ TEST(AssetPreviewOverlay_ShowsAndToggles) {
     kind.Value().Reset();
     overlay.Bind(rock);
     CHECK(overlay.GetVisibility() == ui::Visibility::Collapsed);
+}
+
+// 저장할 변경이 있는 에셋만 별표를 단다. 저장하거나 행이 다른 항목에 다시 묶이면 사라진다.
+TEST(AssetBrowserAssetRow_MarksUnsaved) {
+    AssetEnv env;
+    PickerScene scene(env);
+    REQUIRE(scene.ready);
+    SharedPtr<AssetPicker> picker = scene.Make(env, {});
+    REQUIRE(picker && picker->Shown().Size() == 4);
+    uint64 rock = 0;
+    uint64 stone = 0;
+    for (const uint64 key : picker->Shown()) {
+        const AssetId id = picker->AssetIdOf(key);
+        rock = id == FixedId(RockId) ? key : rock;
+        stone = id == FixedId(StoneId) ? key : stone;
+    }
+
+    REQUIRE(rock != 0 && stone != 0);
+    EditorPackageSet& set = scene.scene.session.Packages();
+    const editor::AssetBrowserViewMode modes[] = {editor::AssetBrowserViewMode::Tiles,
+                                                  editor::AssetBrowserViewMode::List};
+    for (const editor::AssetBrowserViewMode mode : modes) {
+        auto row = SharedPtr<editor::AssetBrowserAssetRow>::TryMake(env.allocator, env.allocator,
+                                                                    *picker, mode);
+        REQUIRE(row && row.Value()->Initialize());
+        editor::AssetBrowserAssetRow& shown = *row.Value();
+        REQUIRE(shown.Bind({.key = rock}));
+        CHECK(!shown.ShowsUnsaved());
+        REQUIRE(set.MarkDirty(FixedId(RockId)));
+        shown.RefreshUnsaved();
+        CHECK(shown.ShowsUnsaved());
+        REQUIRE(shown.Bind({.key = stone}));
+        CHECK(!shown.ShowsUnsaved());
+        REQUIRE(shown.Bind({.key = rock}));
+        CHECK(shown.ShowsUnsaved());
+
+        auto scope = scene.scene.session.BeginWrite();
+        REQUIRE(scope);
+        REQUIRE(set.Save(FixedId(RockId), scope.Value().Lock(), EditorSaveOptions{}));
+        shown.RefreshUnsaved();
+        CHECK(!shown.ShowsUnsaved());
+    }
+}
+
+// 툴팁은 이름과 형식을 보이고, 저장할 변경이 있으면 그 줄을 더한다. 모르는 키는 NotFound다.
+TEST(AssetRowToolTip_ShowsAsset) {
+    AssetEnv env;
+    PickerScene scene(env);
+    REQUIRE(scene.ready);
+    SharedPtr<AssetPicker> picker = scene.Make(env, {});
+    REQUIRE(picker && !picker->Shown().IsEmpty());
+    uint64 rock = 0;
+    for (const uint64 key : picker->Shown()) {
+        rock = picker->AssetIdOf(key) == FixedId(RockId) ? key : rock;
+    }
+
+    REQUIRE(rock != 0);
+    const auto make = [&]() noexcept {
+        return editor::MakeAssetRowToolTip(*picker, env.allocator, *picker, rock);
+    };
+    auto plain = make();
+    REQUIRE(plain && plain.Value()->ChildCount() == 1);
+    const usize lines = plain.Value()->ChildAt(0)->ChildCount();
+    // 이름, 형식, 구분선, 안내 글, 경로다.
+    CHECK(lines == 5);
+    REQUIRE(scene.scene.session.Packages().MarkDirty(FixedId(RockId)));
+    auto unsaved = make();
+    REQUIRE(unsaved && unsaved.Value()->ChildCount() == 1);
+    CHECK(unsaved.Value()->ChildAt(0)->ChildCount() == lines + 1);
+    CHECK(editor::MakeAssetRowToolTip(*picker, env.allocator, *picker, 1).Error() ==
+          ErrorCode::NotFound);
 }
 
 // 더 거르기의 답이 바뀌면 쓰는 쪽이 다시 거르게 한다(UE RefreshAssetViewDelegates).

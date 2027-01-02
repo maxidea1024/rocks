@@ -1025,13 +1025,24 @@ struct HostBench {
             return false;
         }
 
+        auto madeCommands = SharedPtr<ui::CommandList>::TryMake(
+            env.allocator, env.allocator, sets.MainFrame(), commands.Bindings());
+        if (!madeCommands || !madeCommands.Value()->Map(editor::MainFrameSaveAllCommand,
+                                                        {.execute = Delegate<void()>::CreateLambda(
+                                                             [this]() noexcept { ++savedAll; })})) {
+            return false;
+        }
+
+        mainFrameCommands = Move(madeCommands.Value());
         return host->RegisterMenus() &&
-               host->Attach(windows, *primary.Value(), {}, kinds,
-                            {.resources = resources.Get(),
-                             .progress = &progress,
-                             .panels = drawerServices ? panels.Get() : nullptr,
-                             .mainFrame = drawerServices ? &sets.MainFrame() : nullptr,
-                             .docks = &docks});
+               host->Attach(
+                   windows, *primary.Value(), {}, kinds,
+                   {.resources = resources.Get(),
+                    .progress = &progress,
+                    .panels = drawerServices ? panels.Get() : nullptr,
+                    .mainFrame = drawerServices ? &sets.MainFrame() : nullptr,
+                    .mainFrameCommands = drawerServices ? mainFrameCommands.Get() : nullptr,
+                    .docks = &docks});
     }
 
     // 주 독 영역·패널 등록부(Output Log 패널)와 서랍이 있는 확장(Content Drawer — 창 서랍 시험)을
@@ -1199,6 +1210,9 @@ struct HostBench {
     HostPanelLog panelLog;
     // 거짓이면 host에 서랍 재료(패널 등록부·MainFrame 셋)를 넘기지 않는다(Start 전에 정한다).
     bool drawerServices = true;
+    // 주 창 명령 목록 대신이다(Save All만 있다). 창이 부른 수를 savedAll이 센다.
+    SharedPtr<ui::CommandList> mainFrameCommands;
+    int savedAll = 0;
     // 그래프 편집기 등록의 배치 판이다(RegisterGraphEditor 전에 정한다).
     uint32 graphLayoutVersion = HostLayoutVersion;
     // 확장 등록은 host보다 먼저 놓는다(멤버 역순 — host가 마지막 멤버라 먼저 부서진다).
@@ -1453,8 +1467,11 @@ TEST(AssetEditorHost_OpensInOrder) {
     CHECK(host.Count() == 2);
     CHECK(host.FindEditorName(FixedId(PlainHostId)) == editor::GenericAssetEditorName);
     CHECK(bench.detailsLog.calls == 1);
-    CHECK(bench.windowLog.width == editor::GenericAssetEditorWidth &&
-          bench.windowLog.height == editor::GenericAssetEditorHeight);
+    ui::UiWindow* const primary = bench.windows.Primary();
+    REQUIRE(primary != nullptr);
+    const Vec2 common = editor::EditorWindowSize(primary->NativeWindow());
+    CHECK(bench.windowLog.width == static_cast<uint32>(common.x) &&
+          bench.windowLog.height == static_cast<uint32>(common.y));
 
     // 공장 실패: 창 없음, 기본 공장으로 넘어가지 않음, 문서 닫음.
     REQUIRE(host.Close(FixedId(GraphHostId)));
@@ -1589,9 +1606,9 @@ TEST(AssetEditorHost_MenusAndParents) {
     CHECK(bench.OutlineHas(GraphMainMenu, editor::AssetEditorHelpEntry, MenuEntryKind::SubMenu,
                            "AssetEditor.GraphProbe.MainMenu.Help"));
     CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.File", "Save", MenuEntryKind::Command));
-    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.Edit", "Undo", MenuEntryKind::Command));
-    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.Edit", "Redo", MenuEntryKind::Command));
-    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.Asset", "FindInAssetBrowser",
+    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.File", "SaveAll",
+                           MenuEntryKind::Command));
+    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.File", "ChooseFilesToSave",
                            MenuEntryKind::Command));
     CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.Window", "HostPanel",
                            MenuEntryKind::Action));
@@ -1955,6 +1972,43 @@ TEST(AssetEditorHost_ExtensionsDetachFirst) {
 
 // Window 탭 목록(ME1b3 세부 7·8): 등록 편집기 창 Window 메뉴 맨 앞 묶음은 머리글이 표시 이름이고
 // listed 탭만 항목이다. 닫은 탭은 그 항목으로 다시 열린다. 기본 공장 창은 탭 묶음이 없다.
+// 공통 메뉴의 글(RocksStrata 33.16절): 묶음 머리글은 UE와 같고, 재임포트할 수 없는 에셋에는
+// Reimport가 없다. 주 창 명령은 주 창 목록이 부른다.
+TEST(AssetEditorHost_CommonMenus) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    REQUIRE(bench.host->Open(FixedId(GraphHostId)));
+    ui::UiWindow* window = bench.host->FindWindow(FixedId(GraphHostId));
+    editor::ShellMenuBar* bar = bench.host->FindMenuBar(FixedId(GraphHostId));
+    REQUIRE(window != nullptr && bar != nullptr);
+    const auto shows = [&](StringView menu, Array<String>& texts) noexcept {
+        auto panel = bench.FillMenu(*window, menu, bar->FillContext());
+        return panel && HostLabelTexts(*panel.Value(), bench.env.allocator, texts);
+    };
+    Array<String> file(bench.env.allocator);
+    REQUIRE(shows("AssetEditor.GraphProbe.MainMenu.File", file));
+    CHECK(HostTextsHave(file, "SAVE") && HostTextsHave(file, "Save") &&
+          HostTextsHave(file, "Save All") && HostTextsHave(file, "Choose Files to Save..."));
+    Array<String> edit(bench.env.allocator);
+    REQUIRE(shows("AssetEditor.GraphProbe.MainMenu.Edit", edit));
+    CHECK(HostTextsHave(edit, "HISTORY") && HostTextsHave(edit, "Undo") &&
+          HostTextsHave(edit, "Redo"));
+    Array<String> asset(bench.env.allocator);
+    REQUIRE(shows("AssetEditor.GraphProbe.MainMenu.Asset", asset));
+    CHECK(HostTextsHave(asset, "ACTIONS") && HostTextsHave(asset, "Find in Asset Browser..."));
+    for (const String& text : asset) {
+        CHECK(!text.View().StartsWith("Reimport"));
+    }
+
+    const ui::CommandList* shared =
+        bar->FillContext().FindCommands(editor::MainFrameSaveAllCommand);
+    REQUIRE(shared != nullptr);
+    // 주 창 목록에 없는 명령은 꺼져 있다.
+    CHECK(!shared->IsEnabled(editor::MainFrameChooseFilesToSaveCommand));
+    CHECK(shared->IsEnabled(editor::MainFrameSaveAllCommand));
+    CHECK(shared->Execute(editor::MainFrameSaveAllCommand) && bench.savedAll == 1);
+}
+
 TEST(AssetEditorHost_WindowTabs) {
     HostBench bench;
     bench.editorLog.withDocks = true;
@@ -2702,13 +2756,13 @@ TEST(AssetEditorHost_StatusBar) {
     const editor::ShellStatusBar* plain = host.FindStatusBar(FixedId(PlainHostId));
     REQUIRE(graph != nullptr && plain != nullptr);
     REQUIRE(graph->statusText != nullptr && graph->progress != nullptr);
-    CHECK(graph->statusText->GetText() == "Ready");
-    // 편집기가 바꾼 글은 자기 창에만 보이고, 빈 글이면 돌아온다.
+    CHECK(graph->statusText->GetText().IsEmpty());
+    // 편집기가 바꾼 글은 자기 창에만 보이고, 빈 글이면 비워진다.
     REQUIRE(bench.editorLog.window != nullptr);
     bench.editorLog.window->SetStatusMessage(Invariant("Hold Shift"));
-    CHECK(graph->statusText->GetText() == "Hold Shift" && plain->statusText->GetText() == "Ready");
+    CHECK(graph->statusText->GetText() == "Hold Shift" && plain->statusText->GetText().IsEmpty());
     bench.editorLog.window->SetStatusMessage(Text());
-    CHECK(graph->statusText->GetText() == "Ready");
+    CHECK(graph->statusText->GetText().IsEmpty());
     editor::ShellMenuToolBar* statusToolBar = host.FindStatusToolBar(FixedId(GraphHostId));
     REQUIRE(statusToolBar != nullptr && statusToolBar->Current() != nullptr);
     CHECK(statusToolBar->Current()->BlockCount() == 1);

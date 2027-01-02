@@ -109,8 +109,11 @@ Result<void> AddFontFaceEditorMenus(MenuRegistry& menus, const MenuOwnerToken& o
                                    .action = {.icon = row.icon},
                                    .command = row.id});
         };
-        if (auto added = add(FontFaceEditorAssetMenuName); !added) {
-            return added;
+        // Asset 메뉴의 Reimport는 모든 에셋 편집기가 함께 쓰는 항목이다.
+        if (row.id != FontFaceReimportCommand) {
+            if (auto added = add(FontFaceEditorAssetMenuName); !added) {
+                return added;
+            }
         }
 
         if (row.inToolBar) {

@@ -1,4 +1,5 @@
 #include "ProgressWindowView.h"
+#include "StatusBarProgressLine.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -20,10 +21,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 끝낸 비율이다(UE SSlowTaskWidget GetPercentageText).
-constexpr TextLiteral ProgressPercentFormatText =
-    Loc("Shell.Progress.PercentFormat", "{Fraction, number, percent}",
-        {.note = "Part of a task done, for example 25%."});
 // 주 글·백분율 글자 크기다(UE NormalFont 14 — UE는 넘치면 9까지 줄이고, Rocks는 말줄임과 툴팁).
 constexpr float ProgressWindowMainFontSize = 14.0f;
 // UE SSlowTaskWidget 간격: 주 글과 백분율 사이 5, 주 글 아래 5, 보조 위 8 + 16, 보조 글 아래 4.
@@ -35,8 +32,6 @@ constexpr float ProgressWindowSecondaryGap = 24.0f;
 constexpr float ProgressWindowSecondaryMessageGap = 4.0f;
 constexpr float ProgressWindowCancelGap = 16.0f;
 constexpr float ProgressWindowItemGap = 24.0f;
-// 정수 백분율을 서식 인자(비율)로 되돌리는 배수다.
-constexpr double PercentScale = 100.0;
 
 ui::FontStyle MainFont() noexcept {
     return ui::FontStyle{
@@ -335,10 +330,7 @@ void ProgressWindowView::Refresh(ItemParts& parts, const ProgressWindowItem& ite
     const bool showPercent = !item.marquee;
     parts.percent->SetVisibility(showPercent ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (showPercent) {
-        const int32 percent = WholeProgressPercent(item.fraction);
-        BindItemText(*parts.percent, shaper_,
-                     ProgressPercentFormatText.Format({{"Fraction", percent / PercentScale}}),
-                     MainFont());
+        BindItemText(*parts.percent, shaper_, ProgressPercentText(item.fraction), MainFont());
     }
 
     parts.secondary->SetVisibility(item.hasSecondary ? ui::Visibility::Visible

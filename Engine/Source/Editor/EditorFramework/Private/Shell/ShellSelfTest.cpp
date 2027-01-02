@@ -1307,7 +1307,7 @@ void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
 }
 
 // Element Tree 고르기 검사다(28장 28.6절 ST5f6). 패널을 다시 열고 Pick 뒤 주 창 Application에
-// 포인터 사건을 직접 넣는다: 상태 표시줄 글 가운데 Move는 그 점 HitTest 요소를 강조하고 고르기가
+// 포인터 사건을 직접 넣는다: 상태 표시줄 가운데 Move는 그 점 HitTest 요소를 강조하고 고르기가
 // 이어진다, Down은 그 요소 행을 고르고(세부 글) 소비되며 고르기를 끝낸다, Up도 소비되고 전처리기가
 // 떨어진다, 강조는 남는다. 다시 Pick 뒤 Esc 누름은 소비되고 고르기를 끝낸다. 고른 채 캡처하고 탭을
 // 닫는다.
@@ -1319,7 +1319,7 @@ void CheckElementTreePick(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     SharedPtr<ElementTreeView> view = processed && DrawShellFrames(windows)
                                           ? elementTree.view.Lock()
                                           : SharedPtr<ElementTreeView>{};
-    auto bounds = content.statusText->GetGeometry().WindowBounds();
+    auto bounds = content.statusBar->GetGeometry().WindowBounds();
     expect(view && bounds && panels.IsOpen(ElementTreePanelId),
            "the Element Tree panel opens again for picking");
     if (!view || !bounds) {
@@ -2308,7 +2308,7 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     const ShellStatusBar* status = assetEditors->FindStatusBar(entry.id);
     const ShellMenuToolBar* statusToolBar = assetEditors->FindStatusToolBar(entry.id);
     expect(status != nullptr && status->statusText != nullptr &&
-               status->statusText->GetText() == "Ready" && statusToolBar != nullptr &&
+               status->statusText->GetText().IsEmpty() && statusToolBar != nullptr &&
                statusToolBar->Current() != nullptr && statusToolBar->Current()->BlockCount() >= 1 &&
                progress.AddedStatusBarCount() == areasBefore + 1,
            "the asset window has its status bar with the progress area");

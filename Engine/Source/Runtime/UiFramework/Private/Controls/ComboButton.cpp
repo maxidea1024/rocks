@@ -33,7 +33,7 @@ Result<void> ComboButton::Construct(Args&& args) noexcept {
     return MenuAnchor::Construct({.content = Move(args.content),
                                   .makeMenu = Move(args.makeMenu),
                                   .onOpening = Move(args.onOpening),
-                                  .placement = MenuPlacement::ComboBox,
+                                  .placement = args.placement,
                                   .common = Move(args.common)});
 }
 

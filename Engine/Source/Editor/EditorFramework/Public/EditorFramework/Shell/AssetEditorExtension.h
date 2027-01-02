@@ -90,8 +90,10 @@ inline constexpr StringView AssetEditorAssetMenuName = "AssetEditor.MainMenu.Ass
 inline constexpr StringView AssetEditorWindowMenuName = "AssetEditor.MainMenu.Window";
 inline constexpr StringView AssetEditorToolsMenuName = "AssetEditor.MainMenu.Tools";
 inline constexpr StringView AssetEditorHelpMenuName = "AssetEditor.MainMenu.Help";
-// 공통 묶음이다(File Save, Edit Undo·Redo, Asset Find in Asset Browser).
-inline constexpr StringView AssetEditorFileSection = "FileAsset";
+// 공통 묶음이다(File "Save" — Save·Save All·Choose Files to Save, Edit "History" — Undo·Redo, Asset
+// "Actions" — Find in Asset Browser·Reimport). Edit에는 설정 묶음 ShellEditConfigurationSection도
+// 있다.
+inline constexpr StringView AssetEditorFileSection = "FileSave";
 inline constexpr StringView AssetEditorEditHistorySection = "EditHistory";
 inline constexpr StringView AssetEditorAssetSection = "AssetEditorActions";
 // 기본 공장 편집기 이름이다(예약 — 등록할 수 없다).

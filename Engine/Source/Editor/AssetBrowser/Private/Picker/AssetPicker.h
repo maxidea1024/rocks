@@ -112,6 +112,7 @@ public:
     }
 
     AssetId AssetIdOf(uint64 key) const noexcept override;
+    bool IsUnsaved(AssetId asset) const noexcept override;
 
     Span<const uint64> Shown() const noexcept override {
         return shown_.View();

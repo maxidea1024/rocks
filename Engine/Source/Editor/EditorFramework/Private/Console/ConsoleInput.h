@@ -72,7 +72,6 @@ public:
     }
 
 private:
-    Result<SharedPtr<ui::Element>> MakeExecutorMenu() noexcept;
     Result<void> BuildCombo(float spacing) noexcept;
     Result<void> BuildInput() noexcept;
     bool PreviewKey(const ui::KeyEvent& key) noexcept;

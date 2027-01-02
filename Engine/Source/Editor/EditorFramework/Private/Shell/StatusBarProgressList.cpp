@@ -2,12 +2,13 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Controls/Button.h>
-#include <UiFramework/Controls/ProgressBar.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/Separator.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -18,19 +19,11 @@ namespace rocks::editor {
 
 namespace {
 
-// 줄 안 제목·문구와 막대 사이(UE 메뉴 줄 SStatusBarProgressWidget — 글 아래 2)·막대와 Cancel
-// 사이다.
-constexpr float ProgressListLineGap = 2.0f;
+// 막대와 Cancel 사이다.
 constexpr float ProgressListCancelGap = 8.0f;
 
-// text를 빈 글자도 보이게 묶는다. 실패는 Warning이고 앞 글자를 둔다.
-void BindRowText(ui::TextLabel& label, const SharedPtr<ui::TextShaper>& shaper,
-                 const Text& text) noexcept {
-    if (auto bound = label.BindText(ui::BlankIfEmpty(text), shaper, ui::FontStyle{}); !bound) {
-        Log::Warning(LogEditorFramework, "A progress list text could not be shown ({Error})",
-                     ErrorCodeName(bound.Error()));
-    }
-}
+// 줄 사이 선의 두께다(UE SSeparator Thickness 1).
+constexpr float ProgressListLineThickness = 1.0f;
 
 } // namespace
 
@@ -134,8 +127,10 @@ bool StatusBarProgressList::SameTasks(Span<const BackgroundTaskRow> rows) const 
 }
 
 Result<void> StatusBarProgressList::Rebuild(Span<const BackgroundTaskRow> rows) noexcept {
-    for (RowParts& parts : rows_) {
-        (void)stack_->RemoveSlot(*parts.root);
+    while (stack_->ChildCount() > 0) {
+        if (!stack_->RemoveSlot(*stack_->ChildAt(stack_->ChildCount() - 1))) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
     }
 
     rows_.Clear();
@@ -145,8 +140,21 @@ Result<void> StatusBarProgressList::Rebuild(Span<const BackgroundTaskRow> rows) 
             return Result<void>::Failure(parts.Error());
         }
 
+        if (index > 0) {
+            auto line = SharedPtr<ui::Separator>::TryMake(allocator_, allocator_);
+            Result<void> added = line ? line.Value()->SetThickness(ProgressListLineThickness)
+                                      : Result<void>::Failure(line.Error());
+            if (added) {
+                added = stack_->TryAddSlot(line.Value(), {.before = style_.rowSpacing});
+            }
+
+            if (!added) {
+                return added;
+            }
+        }
+
         ui::StackSlot slot = ui::Auto;
-        slot.before = index == 0 ? 0.0f : style_.rowSpacing;
+        slot.before = index == 0 ? 0.0f : style_.rowSpacing / 2;
         if (auto added = stack_->TryAddSlot(parts.Value().root, slot); !added) {
             return added;
         }
@@ -163,28 +171,14 @@ Result<StatusBarProgressList::RowParts>
 StatusBarProgressList::MakeRow(const BackgroundTaskRow& row) noexcept {
     RowParts parts;
     parts.id = row.id;
-    auto title =
-        ui::MakeStyledLabel(allocator_, shaper_, ui::BlankIfEmpty(row.title), ui::FontStyle{});
-    auto message =
-        ui::MakeStyledLabel(allocator_, shaper_, ui::BlankIfEmpty(row.message), ui::FontStyle{});
-    auto bar = SharedPtr<ui::ProgressBar>::TryMake(allocator_, allocator_);
-    auto barRow = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    if (!title || !message || !bar || !barRow || !column) {
-        const ErrorCode error = !title     ? title.Error()
-                                : !message ? message.Error()
-                                : !bar     ? bar.Error()
-                                : !barRow  ? barRow.Error()
-                                           : column.Error();
-        return Result<RowParts>::Failure(error);
+    Result<void> built = parts.line.Build(allocator_, shaper_, style_.barHeight);
+    auto line = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    if (built && !line) {
+        built = Result<void>::Failure(line.Error());
     }
 
-    Result<void> built =
-        bar.Value()->Construct(ui::ProgressBar::Args{.desiredSize = Vec2{0.0f, style_.barHeight}});
     if (built) {
-        ui::StackSlot barSlot = ui::Fill(1);
-        barSlot.alignment = ui::StackAlignment::Center;
-        built = barRow.Value()->TryAddSlot(bar.Value(), barSlot);
+        built = line.Value()->TryAddSlot(parts.line.Root(), ui::Fill(1));
     }
 
     if (built && row.cancellable) {
@@ -204,53 +198,25 @@ StatusBarProgressList::MakeRow(const BackgroundTaskRow& row) noexcept {
             ui::StackSlot cancelSlot = ui::Auto;
             cancelSlot.before = ProgressListCancelGap;
             cancelSlot.alignment = ui::StackAlignment::Center;
-            built = barRow.Value()->TryAddSlot(cancel.Value(), cancelSlot);
+            built = line.Value()->TryAddSlot(cancel.Value(), cancelSlot);
         }
 
         parts.cancel = cancel.Value();
-    }
-
-    if (built) {
-        built = column.Value()->TryAddSlot(title.Value(), ui::Auto);
-    }
-
-    if (built) {
-        ui::StackSlot messageSlot = ui::Auto;
-        messageSlot.before = ProgressListLineGap;
-        built = column.Value()->TryAddSlot(message.Value(), messageSlot);
-    }
-
-    if (built) {
-        ui::StackSlot barRowSlot = ui::Auto;
-        barRowSlot.before = ProgressListLineGap;
-        built = column.Value()->TryAddSlot(barRow.Value(), barRowSlot);
     }
 
     if (!built) {
         return Result<RowParts>::Failure(built.Error());
     }
 
-    parts.root = column.Value();
-    parts.title = title.Value();
-    parts.message = message.Value();
-    parts.bar = bar.Value();
+    parts.root = line.Value();
     Refresh(parts, row);
     return Result<RowParts>::Success(Move(parts));
 }
 
 void StatusBarProgressList::Refresh(RowParts& parts, const BackgroundTaskRow& row) noexcept {
-    BindRowText(*parts.title, shaper_, row.title);
-    // 문구가 없으면(제목뿐인 작업) 문구 줄을 접는다.
+    // 문구가 없으면 제목이다(UE FStatusBarProgress DisplayText는 글 하나다).
     const bool hasMessage = row.message.IsValid() && !row.message.IsEmpty();
-    parts.message->SetVisibility(hasMessage ? ui::Visibility::Visible : ui::Visibility::Collapsed);
-    if (hasMessage) {
-        BindRowText(*parts.message, shaper_, row.message);
-    }
-
-    parts.bar->SetMarquee(row.marquee);
-    if (!row.marquee) {
-        (void)parts.bar->SetValue(row.fraction);
-    }
+    parts.line.Show(hasMessage ? row.message : row.title, row.marquee, row.fraction);
 
     // 취소를 요청한 뒤에는 다시 누를 수 없다(UE SSlowTaskWidget GetCancelEnabledState).
     if (parts.cancel) {

@@ -43,16 +43,16 @@ struct ShellStatusBar {
 // StrataStyle 값이 없으면 NotFound(Error를 남긴다).
 Result<ui::DrawerStyle> MakeShellDrawerStyle(const ShellResources& resources) noexcept;
 
-// 상태 표시줄 한 줄을 짓는다: [서랍 단추 줄][상태 글 "Ready"(남는 폭)][도구 막대 자리][진행 영역].
-// 높이는 StatusBarHeight이고 부품마다 구획(BarSection)이 두른다 — 빈 구획은 접힌다.
-// drawers가 null이면 서랍 단추 줄 칸이 없다(에셋 편집기 창 — ME1b3까지). shaper는 진행 영역 글자를
-// 셰이핑한다. 오류: StrataStyle 값이 없으면 NotFound(Error를 남긴다), 할당·레이블 오류.
+// 상태 표시줄 한 줄을 짓는다: [서랍 단추 줄][상태 글(남는 폭, 처음에는 비었다 — UE)][도구 막대
+// 자리][진행 영역]. 높이는 StatusBarHeight이고 부품마다 구획(BarSection)이 두른다 — 빈 구획은
+// 접힌다. drawers가 null이면 서랍 단추 줄 칸이 없다(에셋 편집기 창 — ME1b3까지). shaper는 진행 영역
+// 글자를 셰이핑한다. 오류: StrataStyle 값이 없으면 NotFound(Error를 남긴다), 할당·레이블 오류.
 Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabelFactory& makeLabel,
                                            const ShellResources& resources,
                                            const SharedPtr<ui::TextShaper>& shaper,
                                            const SharedPtr<ui::DrawerBar>& drawers) noexcept;
 
-// 상태 글을 바꾼다. 빈 글이면 "Ready"다. 오류: 지은 상태 표시줄이 아님 NotReady, 레이블의 오류.
+// 상태 글을 바꾼다. 빈 글이면 비운다. 오류: 지은 상태 표시줄이 아님 NotReady, 레이블의 오류.
 Result<void> ShowShellStatusText(const ShellStatusBar& bar, const Text& text,
                                  const SharedPtr<ui::TextShaper>& shaper) noexcept;
 

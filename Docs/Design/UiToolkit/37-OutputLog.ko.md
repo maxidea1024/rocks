@@ -44,7 +44,8 @@
   - 행 글자는 UE와 같은 `"Category: Level: Message"`다(Level은 Info가 아닐 때만 — 2027-01-03 개정, RocksStrata 21.8절). `SetTimestamps`를 켜면 앞에 시각이 붙는다.
   - 색은 수준별이다: Warning은 `Warning`, Error·Fatal은 `Error`, 그 밖은 `Foreground`.
   - 고르기는 여러 개(Shift·Ctrl)이고, Ctrl+C·행 메뉴 Copy가 고른 줄을 클립보드에 넣는다.
-  - 행 메뉴: Copy, Select All, Clear Log(UE "Clear Log" — sink를 비운다).
+  - 행 메뉴: Copy, Select All, Clear Log(UE "Clear Log" — sink를 비운다). 분류가 있는 줄에서 열면 "Category {분류}" 묶음에 "Highlight category {분류}"가 있고, 이미 강조한 분류면 "Remove category highlights"다. 강조한 분류의 줄은 글자 폭만큼 Highlight 색 20%로 칠한다(UE `FCategoryLineHighlighter`, 2027-01-03).
+  - 검색 글자가 든 자리의 바탕을 Highlight 색으로 칠한다(2027-01-03).
   - 끝 따라가기: 목록이 끝에 있었으면 새 줄이 오면 끝으로 간다. 위로 스크롤하면 멈추고, 끝으로 오면 다시 따라간다(UE와 같다).
   - 스크롤 막대는 목록 막대다(LS1 — 38장). 부품은 배치 뒤 목록 위치로 끝 따라가기만 정한다(`UpdateFollowTail`).
 - 갱신: `OutputLogRefreshSeconds`(0.2초 — UE `SOutputLog`도 Tick에서 모아 갱신한다)마다 sink를 `Read`한다. 판이 바뀌었을 때만 줄을 다시 만들고, 필터·검색이 바뀌면 보이는 줄 목록만 다시 거른다.

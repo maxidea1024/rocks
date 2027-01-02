@@ -54,9 +54,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 속성 창 하나라 그래프 편집기보다 좁다.
-constexpr uint32 WindowWidth = 640;
-constexpr uint32 WindowHeight = 720;
 constexpr StringView MenuOwnerName = "EditorInputActions";
 constexpr StringView ActionMenuName = "AssetBrowser.AssetContextMenu.InputAction";
 // UE의 에셋 메뉴에서 종류의 동작이 서는 묶음이다. 메뉴의 맨 위다.
@@ -195,8 +192,6 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
                      [this, type = row.type](const AssetEditorArgs& args) noexcept {
                          return Make(type, args);
                      }),
-                 .windowWidth = WindowWidth,
-                 .windowHeight = WindowHeight,
                  .selfCheck = AssetEditorSelfCheck::CreateLambda(
                      [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
                          return SelfCheck(content, context);

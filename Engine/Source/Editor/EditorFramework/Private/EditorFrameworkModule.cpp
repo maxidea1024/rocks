@@ -1791,6 +1791,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                      .progress = &progress,
                                      .panels = &panels,
                                      .mainFrame = &shellCommands.MainFrame(),
+                                     .mainFrameCommands = levels.MainFrameCommands(),
                                      .console = &console,
                                      .docks = &docks,
                                      .side = &sideDrawer});

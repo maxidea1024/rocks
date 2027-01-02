@@ -426,7 +426,7 @@ Result<DockTabInfo> DockManager::TabInfo(usize index) const noexcept {
     const Tab& tab = tabs_[index];
     return Result<DockTabInfo>::Success(
         {tab.id.View(), tab.displayName.IsValid() ? &tab.displayName : nullptr, tab.group.View(),
-         tab.role, tab.listed, !tab.stack.IsNull(), tab.persistent});
+         tab.role, tab.listed, !tab.stack.IsNull(), tab.persistent, tab.icon});
 }
 
 Optional<DockTabInfo> DockManager::FindTabInfo(StringView id) const noexcept {

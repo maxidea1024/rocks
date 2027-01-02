@@ -55,12 +55,12 @@ constexpr ThumbnailSizeCapture ThumbnailSizeCaptures[] = {
     {AssetThumbnailSize::Tiny, "AssetThumbnailsTiny.ppm"},
     {AssetThumbnailSize::Huge, "AssetThumbnailsHuge.ppm"}};
 
-// 이름과 형식이 보이거나(폴더는 이름만), 둘 다 없고 타일의 툴팁이 이름을 대신하는가다.
+// 이름과 형식이 보이거나(폴더는 이름만) 둘 다 없고, 툴팁은 어느 크기에서나 있는가다.
 bool HasExpectedCaption(const AssetBrowserAssetRow& row, bool isCaptioned) noexcept {
     const bool hasName = row.NameEditor()->GetVisibility() != ui::Visibility::Collapsed;
     const bool hasType = row.TypeLabel()->GetVisibility() != ui::Visibility::Collapsed;
     return hasName == isCaptioned && hasType == (isCaptioned && !row.ShowsFolder()) &&
-           row.HasToolTip() != isCaptioned;
+           row.HasToolTip();
 }
 
 // 이름 편집기가 재생 버튼보다 뒤의 자식인가다 — 뒤의 자식이 위에 그려지고 마우스를 먼저 받는다.

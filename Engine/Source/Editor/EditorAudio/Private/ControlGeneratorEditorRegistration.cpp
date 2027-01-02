@@ -29,8 +29,6 @@ namespace {
 constexpr TextLiteral LfoEditorText = Loc("ControlGeneratorEditor.LfoName", "Control LFO Editor");
 constexpr TextLiteral AdEditorText =
     Loc("ControlGeneratorEditor.AdEnvelopeName", "Control AD Envelope Editor");
-constexpr uint32 WindowWidth = 640;
-constexpr uint32 WindowHeight = 720;
 constexpr float CurveHeight = 220.0f;
 // 곡선과 창 가장자리, 곡선과 속성 사이다.
 constexpr float CurveGap = 8.0f;
@@ -88,8 +86,6 @@ ControlGeneratorEditorRegistration::RegisterEditor(TypeId type, StringView name,
                .displayName = Text(text),
                .make = AssetEditorFactory::CreateLambda(
                    [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
-               .windowWidth = WindowWidth,
-               .windowHeight = WindowHeight,
                .selfCheck = AssetEditorSelfCheck::CreateLambda(
                    [self](ui::Element& content, const PanelSelfCheckContext&) noexcept {
                        return self->SelfCheck(content);

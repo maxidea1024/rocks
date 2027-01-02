@@ -5,6 +5,7 @@
 #include "AssetBrowserClipboard.h"
 #include "AssetBrowserTexts.h"
 #include "AssetBrowserRowHost.h"
+#include "AssetBrowserRowToolTip.h"
 #include "AssetBrowserViewMetrics.h"
 #include "AssetBrowserView.h"
 #include "AssetPreviewOverlay.h"
@@ -18,12 +19,12 @@
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
-#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -57,12 +58,17 @@ constexpr float FolderTagShrink = 20.0f;
 constexpr Vec4 FolderTagPadding{4.0f, 2.0f, 4.0f, 2.0f};
 constexpr LinearColor FolderTagFill{0.0f, 0.0f, 0.0f, 0.5f};
 constexpr LinearColor FolderTagOutline{1.0f, 1.0f, 1.0f, 0.1f};
+// 저장 안 된 표시다(UE SAssetThumbnail의 상태 막대 — StatusPadding·StatusBorderPadding·
+// DefaultStatusSize, 바탕 AssetThumbnailStatusBar). 목록은 아이콘의 0.6배다(UE IconOverlaySize).
+constexpr Vec2 StatusIconSize{16, 16};
+constexpr float StatusBarInset = 4.0f;
+constexpr float StatusBarPadding = 2.0f;
+constexpr float StatusBarRadius = 2.0f;
+constexpr float StatusBarOpacity = 0.75f;
+constexpr Vec2 ListBadgeSize{ListIconSize.x * 0.6f, ListIconSize.y * 0.6f};
 // 열 머리 없는 목록에서 형식 글자가 차지하는 폭 비율이다(에셋 선택기).
 constexpr float BareTypeFraction = 0.35f;
 constexpr ui::FontStyle NormalFont{ui::Typeface::Regular, ui::NormalFontSize};
-// 이름 자리가 없는 타일에서 형식을 풀지 못한 에셋의 툴팁이다.
-constexpr TextLiteral NameAndReasonText =
-    Loc("AssetBrowser.Tile.UnknownTypeToolTip", "{Name}\n{Reason}");
 // 이름과 타일의 형식 글이다(UE ContentBrowser.AssetTileViewNameFont·ClassNameFont — Regular 9·7).
 // 목록의 이름도 같은 글꼴이다.
 constexpr float AssetNameFontSize = 9.0f;
@@ -250,6 +256,10 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
         ready = MakeFolderTag();
     }
 
+    if (ready) {
+        ready = MakeUnsavedBadge();
+    }
+
     SharedPtr<ui::Element> parts[] = {label.Value(), type.Value(), path.Value()};
     for (const SharedPtr<ui::Element>& part : parts) {
         if (ready) {
@@ -308,6 +318,65 @@ Result<void> AssetBrowserAssetRow::MakeFolderTag() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> AssetBrowserAssetRow::MakeUnsavedBadge() noexcept {
+    const bool tile = mode_ == AssetBrowserViewMode::Tiles;
+    const Vec2 size = tile ? StatusIconSize : ListBadgeSize;
+    auto badge = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!badge) {
+        return Result<void>::Failure(badge.Error());
+    }
+
+    badge.Value()->SetDesiredSize(size);
+    auto ready = badge.Value()->SetStyleBrush(
+        ui::StyleBrush::Svg(ui::icons::UnsavedBadge, size, ui::ThemeSlot::White));
+    SharedPtr<ui::Frame> shown = Move(badge.Value());
+    if (ready && tile) {
+        auto bar = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+        if (!bar) {
+            return Result<void>::Failure(bar.Error());
+        }
+
+        ui::StyleBrush fill = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, StatusBarRadius);
+        fill.opacity = StatusBarOpacity;
+        ready = bar.Value()->SetStyleBrush(fill);
+        if (ready) {
+            ready = bar.Value()->SetPadding(
+                {StatusBarPadding, StatusBarPadding, StatusBarPadding, StatusBarPadding});
+        }
+
+        if (ready) {
+            ready = bar.Value()->TryAddChild(shown);
+        }
+
+        shown = Move(bar.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(shown);
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    shown->SetVisibility(ui::Visibility::Collapsed);
+    unsaved_ = Move(shown);
+    return Result<void>::Success();
+}
+
+void AssetBrowserAssetRow::RefreshUnsaved() noexcept {
+    const bool unsaved = view_.IsUnsaved(asset_);
+    if (unsaved_ && unsaved != ShowsUnsaved()) {
+        unsaved_->SetVisibility(unsaved ? ui::Visibility::HitTestInvisible
+                                        : ui::Visibility::Collapsed);
+        InvalidateLayout();
+    }
+}
+
+bool AssetBrowserAssetRow::ShowsUnsaved() const noexcept {
+    return unsaved_ && unsaved_->GetVisibility() != ui::Visibility::Collapsed;
+}
+
 Result<void> AssetBrowserAssetRow::MakePicture() noexcept {
     if (mode_ == AssetBrowserViewMode::Tiles) {
         auto thumbnail =
@@ -338,6 +407,8 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
     }
 
     item_ = item;
+    asset_ = values.asset;
+    RefreshUnsaved();
     showsFolder_ = values.folder;
     hint_.Reset(*this);
     if (preview_) {
@@ -351,8 +422,14 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
         bound = label_->SetText(values.name);
     }
 
+    SyncCaption();
+    // 다시 달면 열려 있던 툴팁이 새 항목의 것으로 바뀐다.
     if (bound) {
-        bound = SyncCaption(values.name, values.type);
+        bound =
+            SetToolTipFactory(ui::Element::ToolTipFactory::CreateLambda([this]() noexcept {
+                                  return MakeAssetRowToolTip(*this, allocator_, view_, item_.key);
+                              }),
+                              Text::FromValue(values.name));
     }
 
     // 폴더 이름은 가운데, 에셋 이름은 왼쪽이다(UE SAssetTileItem).
@@ -400,34 +477,19 @@ Result<void> AssetBrowserAssetRow::ShowPicture(AssetId asset, ui::VectorImageKey
                              .hasStrip = !isFolder});
 }
 
-Result<void> AssetBrowserAssetRow::SyncCaption(StringView name,
-                                               const AssetBrowserType* type) noexcept {
-    const Text reason = type != nullptr ? type->unknownReason.Clone() : Text();
+void AssetBrowserAssetRow::SyncCaption() noexcept {
     if (mode_ != AssetBrowserViewMode::Tiles) {
-        return ui::SetTextToolTip(*this, allocator_, view_.Shaper(), reason);
+        return;
     }
 
     const bool hasCaption = AssetTileMetricsOf(view_.ThumbnailSize()).hasCaption;
     label_->SetVisibility(hasCaption || label_->IsInEditMode() ? ui::Visibility::Visible
                                                                : ui::Visibility::Collapsed);
     // 폴더 그림에는 형식 글이 없다(UE GetAssetClassLabelVisibility).
-    type_->SetVisibility(hasCaption && type != nullptr ? ui::Visibility::HitTestInvisible
-                                                       : ui::Visibility::Collapsed);
-    folderTag_->SetVisibility(!hasCaption && type == nullptr ? ui::Visibility::HitTestInvisible
-                                                             : ui::Visibility::Collapsed);
-    if (hasCaption) {
-        return ui::SetTextToolTip(*this, allocator_, view_.Shaper(), reason);
-    }
-
-    // 이름이 없는 크기에서는 타일의 툴팁이 이름이다.
-    const Text shownName = Text::FromValue(name);
-    if (reason.IsEmpty()) {
-        return ui::SetTextToolTip(*this, allocator_, view_.Shaper(), shownName);
-    }
-
-    return ui::SetTextToolTip(
-        *this, allocator_, view_.Shaper(),
-        Text::Format(NameAndReasonText, {{"Name", shownName.Clone()}, {"Reason", reason.Clone()}}));
+    type_->SetVisibility(hasCaption && !showsFolder_ ? ui::Visibility::HitTestInvisible
+                                                     : ui::Visibility::Collapsed);
+    folderTag_->SetVisibility(!hasCaption && showsFolder_ ? ui::Visibility::HitTestInvisible
+                                                          : ui::Visibility::Collapsed);
 }
 
 void AssetBrowserAssetRow::ApplyThumbnailSize() noexcept {
@@ -437,12 +499,9 @@ void AssetBrowserAssetRow::ApplyThumbnailSize() noexcept {
         return;
     }
 
-    auto applied = ShowPicture(values.asset, values.icon, values.tint, values.folder);
-    if (applied) {
-        applied = SyncCaption(values.name, values.type);
-    }
-
-    if (!applied) {
+    SyncCaption();
+    if (auto applied = ShowPicture(values.asset, values.icon, values.tint, values.folder);
+        !applied) {
         Log::Warning(LogAssetBrowser, "Asset Browser row {Key} could not be resized ({Error})",
                      item_.key, ErrorCodeName(applied.Error()));
     }
@@ -561,6 +620,13 @@ Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noe
         arranged = PlaceAssetCell(*preview_, tile.thumbnail, {}, tile.thumbnail.size);
     }
 
+    if (arranged) {
+        constexpr float extent = StatusIconSize.y + 2 * StatusBarPadding;
+        const float at = TileBorderWidth + StatusBarInset;
+        arranged =
+            PlaceAssetCell(*unsaved_, tile.thumbnail, {at, side - at - extent}, {extent, extent});
+    }
+
     // 이름 자리가 없는 크기에서 고치는 이름은 썸네일 아래쪽에 겹친다.
     const bool hasCaption = HasVisibleCaption();
     const float nameHeight = hasCaption ? AssetTileNameHeight : TileEditHeight;
@@ -627,6 +693,11 @@ Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserRowHost& view,
     return Result<float>::Success(widest);
 }
 
+Result<void> AssetBrowserAssetRow::ArrangeListBadge(const ui::Geometry& row, Vec2 at) noexcept {
+    return PlaceAssetCell(*unsaved_, row, {at.x, at.y + ListIconSize.y - ListBadgeSize.y},
+                          ListBadgeSize);
+}
+
 Result<void> AssetBrowserAssetRow::ArrangeListRow(const ui::Geometry& geometry) noexcept {
     ui::HeaderRow* header = view_.Header();
     if (!header) {
@@ -640,6 +711,10 @@ Result<void> AssetBrowserAssetRow::ArrangeListRow(const ui::Geometry& geometry) 
     const auto middle = [&](float height) noexcept { return (geometry.size.y - height) * 0.5f; };
     float x = name.x + AssetCellPadding;
     auto arranged = PlaceAssetCell(*icon_, geometry, {x, middle(ListIconSize.y)}, ListIconSize);
+    if (arranged) {
+        arranged = ArrangeListBadge(geometry, {x, middle(ListIconSize.y)});
+    }
+
     x += ListIconSize.x + AssetCellGap;
     const float nameRight = name.x + name.width;
     const float labelWidth = nameRight > x ? nameRight - x : 0.0f;
@@ -674,6 +749,10 @@ Result<void> AssetBrowserAssetRow::ArrangeBareRow(const ui::Geometry& geometry) 
     const float typeLeft = geometry.size.x - typeWidth - AssetCellPadding;
     float x = AssetCellPadding;
     auto arranged = PlaceAssetCell(*icon_, geometry, {x, middle(ListIconSize.y)}, ListIconSize);
+    if (arranged) {
+        arranged = ArrangeListBadge(geometry, {x, middle(ListIconSize.y)});
+    }
+
     x += ListIconSize.x + AssetCellGap;
     const float labelWidth =
         typeLeft - AssetCellPadding > x ? typeLeft - AssetCellPadding - x : 0.0f;

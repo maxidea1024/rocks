@@ -41,6 +41,12 @@ public:
     virtual const AssetKindRegistry* Kinds() const noexcept = 0;
     // 목록 부품 키의 에셋이다(폴더 카드·임시 항목·모르는 키는 null id).
     virtual AssetId AssetIdOf(uint64 key) const noexcept = 0;
+    // 저장할 변경이 있는 에셋인지다(타일과 목록 아이콘의 별표).
+    virtual bool IsUnsaved(AssetId asset) const noexcept {
+        (void)asset;
+        return false;
+    }
+
     // 지금 보이는 목록 부품 키다(보기 순서).
     virtual Span<const uint64> Shown() const noexcept = 0;
     // 타일 그림을 만드는 썸네일 서비스다(없으면 null — 종류 그림만 보인다, 52장).

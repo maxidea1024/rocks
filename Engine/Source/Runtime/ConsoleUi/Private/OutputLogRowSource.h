@@ -17,6 +17,17 @@ public:
     AccessibleRole GetAccessibleRole() const noexcept override {
         return AccessibleRole::ListItem;
     }
+
+    // 글자 뒤 바탕을 옅게 칠할지다(분류 강조).
+    void SetLineHighlighted(bool highlighted) noexcept;
+    bool IsLineHighlighted() const noexcept {
+        return highlighted_;
+    }
+
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+
+private:
+    bool highlighted_ = false;
 };
 
 // Output Log 목록의 행 원본이다(Docs/Design/UiToolkit 37.3절): 보이는 줄마다 한 줄 TextLabel(Mono,
@@ -35,6 +46,9 @@ public:
     Result<void> UpdateRow(Element& row, TableItem previous, TableItem item) noexcept override;
 
 private:
+    // 검색 글자가 든 자리마다 바탕을 칠한다(UE BeginSearch).
+    Result<void> MarkSearch(TextLabel& label, StringView text) const noexcept;
+
     OutputLog& owner_;
 };
 

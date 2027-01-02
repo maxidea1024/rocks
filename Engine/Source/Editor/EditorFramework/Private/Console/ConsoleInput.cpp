@@ -1,4 +1,5 @@
 #include "ConsoleInput.h"
+#include "ConsoleExecutorCombo.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -6,12 +7,10 @@
 #include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Base/NumericLimits.h>
-#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/KeyEvent.h>
-#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
-#include <UiCore/Styles/FontStyle.h>
+#include <UiCore/Styles/OutputLogStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -19,9 +18,6 @@
 #include <UiFramework/Controls/SuggestionTextBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
-#include <UiFramework/Menus/MenuBuilder.h>
-#include <UiFramework/Popups/TextToolTip.h>
-#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::editor {
 
@@ -30,14 +26,7 @@ namespace {
 // 입력 상자 폭이다(UE SConsoleInputBox — SOutputLog.cpp 255행 Min 300·Max 600).
 constexpr float ConsoleInputMinWidth = 300.0f;
 constexpr float ConsoleInputMaxWidth = 600.0f;
-constexpr Vec2 ConsoleIconSize{16.0f, 16.0f};
 constexpr uint32 ConsoleUser = 0;
-
-constexpr TextLiteral ConsoleExecutorText =
-    Loc("Shell.Console.Executor", "Cmd",
-        {.note = "Status bar console: the only command interpreter. Keep it very short."});
-constexpr TextLiteral ConsoleExecutorToolTipText =
-    Loc("Shell.Console.ExecutorToolTip", "Runs console commands and changes console settings");
 
 } // namespace
 
@@ -103,78 +92,21 @@ Result<void> ConsoleInput::Initialize(InitArgs&& args) noexcept {
 }
 
 Result<void> ConsoleInput::BuildCombo(float spacing) noexcept {
-    auto image = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    auto label = ui::MakeStyledLabel(allocator_, shaper_, ConsoleExecutorText, ui::FontStyle{});
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto combo = SharedPtr<ui::ComboButton>::TryMake(allocator_, allocator_);
-    if (!image || !label || !row || !combo) {
-        return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
+    auto combo = MakeConsoleExecutorCombo(
+        allocator_, shaper_, spacing, Delegate<void()>::CreateLambda([this]() noexcept {
+            if (auto focused = FocusInput(false); !focused) {
+                Log::Warning(LogEditorFramework,
+                             "The console input could not take keyboard "
+                             "focus ({Error})",
+                             ErrorCodeName(focused.Error()));
+            }
+        }));
+    if (!combo) {
+        return Result<void>::Failure(combo.Error());
     }
 
-    image.Value()->SetDesiredSize(ConsoleIconSize);
-    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    Result<void> built = image.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(ui::icons::Console, ConsoleIconSize, ui::ThemeSlot::Foreground));
-    if (built) {
-        built = row.Value()->TryAddSlot(image.Value(),
-                                        ui::StackSlot{.alignment = ui::StackAlignment::Center});
-    }
-
-    if (built) {
-        built = row.Value()->TryAddSlot(
-            label.Value(),
-            ui::StackSlot{.before = spacing, .alignment = ui::StackAlignment::Center});
-    }
-
-    if (built) {
-        built = combo.Value()->Construct({.content = row.Value(),
-                                          .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
-                                              this, &ConsoleInput::MakeExecutorMenu)});
-    }
-
-    if (built) {
-        built = combo.Value()->SetThemeComboStyle(ui::SimpleComboBoxStyleName,
-                                                  ui::DefaultSimpleComboBoxStyle);
-    }
-
-    if (built) {
-        built = ui::SetTextToolTip(*combo.Value(), allocator_, shaper_, ConsoleExecutorToolTipText);
-    }
-
-    if (built) {
-        combo_ = Move(combo.Value());
-    }
-
-    return built;
-}
-
-Result<SharedPtr<ui::Element>> ConsoleInput::MakeExecutorMenu() noexcept {
-    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *combo_);
-    if (!context) {
-        return Result<SharedPtr<ui::Element>>::Failure(context.Error());
-    }
-
-    // 실행기는 하나다(UE의 다른 실행기 — Python·Verse — 는 없다). 고르면 입력 상자로 간다.
-    ui::MenuBuilder menu(context.Value(), combo_.Get());
-    menu.BeginSection();
-    menu.AddEntry(ConsoleExecutorText,
-                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
-                       if (auto focused = FocusInput(false); !focused) {
-                           Log::Warning(LogEditorFramework,
-                                        "The console input could not take keyboard focus ({Error})",
-                                        ErrorCodeName(focused.Error()));
-                       }
-                   }),
-                   .isChecked = Delegate<bool()>::CreateLambda([]() noexcept { return true; }),
-                   .check = ui::MenuCheckKind::Radio,
-                   .icon = ui::icons::Console,
-                   .toolTip = ConsoleExecutorToolTipText});
-    auto panel = menu.MakePanel();
-    if (!panel) {
-        return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
-    }
-
-    return Result<SharedPtr<ui::Element>>::Success(panel.Value());
+    combo_ = Move(combo.Value());
+    return Result<void>::Success();
 }
 
 Result<void> ConsoleInput::BuildInput() noexcept {
@@ -202,6 +134,11 @@ Result<void> ConsoleInput::BuildInput() noexcept {
              })});
     if (built) {
         built = input.Value()->Box()->Editor().SetHintText(ui::OutputLogCommandHint);
+    }
+
+    // 로그와 같은 고정폭 글꼴이다(UE SConsoleInputBox — "Log.Normal").
+    if (built) {
+        built = input.Value()->Box()->Editor().SetFont(ui::OutputLogStyle{}.text.font);
     }
 
     if (built) {
