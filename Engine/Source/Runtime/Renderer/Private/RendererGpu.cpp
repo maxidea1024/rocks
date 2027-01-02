@@ -12201,6 +12201,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 shader::ShaderFloat3{static_cast<float>(forward.x), static_cast<float>(forward.y),
                                      static_cast<float>(forward.z)};
             polyteInputs.renderSize = view.view.renderSize;
+            // 캡처의 면은 늘 처음 그리는 view다. 화면의 배율을 건드리지 않는다.
+            polyteInputs.cameraCut =
+                view.historyReset && !view.skyLightCapture && !view.reflectionCapture;
             polyteInputs.candidates = view.polyte.candidates.View();
             polyteInputs.scene = polyteScene.instances;
             polyteInputs.skin = polyteScene.skin;

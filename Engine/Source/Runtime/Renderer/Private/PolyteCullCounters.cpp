@@ -53,11 +53,12 @@ PolyteCullGrowth GrowPolyteCullCapacity(const PolyteCullCapacity& capacity,
                                              settings.maxVisibleClusters, out.overflow);
     out.capacity.material = GrownListCapacity(capacity.material, counters.materialClusters,
                                               settings.maxMaterialClusters, out.overflow);
-    out.capacity.patches = GrownListCapacity(capacity.patches, counters.patches,
-                                             settings.maxPatches, out.dicingOverflow);
-    out.capacity.microTriangles =
-        GrownListCapacity(capacity.microTriangles, counters.microTriangles,
-                          settings.maxMicroTriangles, out.dicingOverflow);
+    // 센 수는 몇 프레임 늦게 온다. 지형이 처음 보이는 프레임에 이 목록이 작으면 그동안 땅이
+    // 빠지므로, 자라기를 기다리지 않는다(UE도 상한의 크기로 만든다).
+    out.capacity.patches = math::Max(settings.maxPatches, 1u);
+    out.capacity.microTriangles = math::Max(settings.maxMicroTriangles, 1u);
+    out.dicingOverflow = counters.patches > settings.maxPatches ||
+                         counters.microTriangles > settings.maxMicroTriangles;
     return out;
 }
 

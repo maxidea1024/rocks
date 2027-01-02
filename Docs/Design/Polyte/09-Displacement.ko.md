@@ -108,7 +108,7 @@ view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessell
 | 완성 patch | patch마다 word 다섯: 보이는 자리와 삼각형(visibility의 아래 word와 같은 꼴), 꼭짓점 셋(x 16 bit, y 16 bit, z = M − x − y), 줄 번호 20 bit와 factor 셋(4 bit씩) |
 | 작은 삼각형 | 완성 patch의 번호 26 bit와 patch 안 번호 6 bit |
 
-용량은 다른 Polyte 목록처럼 작게 시작해 카운터 readback으로 자란다(PYD10). 카운터는 Main과 Post, view와 목록 가운데 가장 큰 수를 남긴다. 용량이 상한에 가까워지면 더 성기게 나눈다(9.4.1절). 그래도 넘친 프레임은 뒤의 patch가 빠진다. 버퍼가 장치의 한도를 넘으면 patch와 작은 삼각형의 용량을 들 때까지 절반씩 줄이고 Warning을 한 번 낸다(`PlacePolyteTessellation`). 줄인 용량은 그다음 프레임부터 상한으로 쓴다.
+용량은 처음부터 `max_patches`와 `max_micro_triangles`다(PYD99, UE도 상한의 크기로 만든다). 다른 Polyte 목록처럼 작게 시작해 카운터 readback으로 키우면(PYD10), 지형이 처음 보이는 몇 프레임 동안 땅이 빠진다. 기본값이면 목록 하나에 약 68 MiB이고, 변위 머티리얼을 그리지 않는 view와 그림자는 만들지 않는다. 카운터는 Main과 Post, view와 목록 가운데 가장 큰 수를 남긴다. 쓰는 양이 상한에 가까워지면 더 성기게 나눈다(9.4.1절). 그래도 넘친 프레임은 뒤의 patch가 빠진다. 버퍼가 장치의 한도를 넘으면 patch와 작은 삼각형의 용량을 들 때까지 절반씩 줄이고 Warning을 한 번 낸다(`PlacePolyteTessellation`). 줄인 용량은 그다음 프레임부터 상한으로 쓴다.
 
 | CVar | 기본 | 내용 |
 |---|---|---|
@@ -135,7 +135,8 @@ UE는 작은 삼각형을 compute로 래스터하지만 Rocks는 하드웨어로
 - 카운터는 몇 프레임 늦게 온다. 그래서 카운터마다 그것을 센 프레임의 배율을 함께 둔다. 이미 낮춘 배율을 늦게 온 옛 수로 또 낮추지 않는다.
 - 그림자, custom depth, 집기, 선택의 목록(`PolyteListGpu`)은 낮춘 배율을 되돌리지 않는다. 그림자 캐시는 그리는 양이 프레임마다 크게 달라, 되돌리면 다음에 많이 그릴 때 다시 넘친다. 배율을 낮추면 그림자를 다시 그린다. `render.polyte.dicing_rate`, `render.polyte.max_pixels_per_edge`, 두 상한이 바뀌면 1에서 다시 시작한다.
 - 낮출 때 Warning을 한 번 낸다. 가장 낮은 배율로도 넘치면 표면이 빠진다는 Warning을 따로 낸다.
-- 카메라가 한 프레임에 크게 옮겨 가면 카운터가 올 때까지 몇 프레임은 넘칠 수 있다.
+- 카메라가 한 번에 옮겨 간 view(`RenderViewResult::historyReset`)는 새 자리의 수를 모른다. 그래서 배율을 0.5 아래로 낮춰 시작하고(`PolyteDicingQuality::BeginCut`), 그 view를 센 첫 카운터가 오면 `그 프레임의 배율 × √(0.8 ÷ 쓴 몫)`으로 바로 맞춘다. 1을 넘지 않는다. 옮겨 가기 전에 센 수는 쓰지 않는다. 반사와 하늘빛 캡처의 면은 늘 처음 그리는 view라 보지 않는다.
+- 그림자 등의 목록은 컷을 보지 않는다. 낮춘 배율을 되돌리지 않으므로 처음 넘칠 때 한 번만 빠지고 다시 그린다.
 
 ## 9.5 경계 상자
 

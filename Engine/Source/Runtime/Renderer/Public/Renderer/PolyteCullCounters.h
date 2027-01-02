@@ -5,8 +5,8 @@
 #include <GraphicsTypes/PixelFormat.h>
 #include <Renderer/PolyteSettings.h>
 
-// Polyte culling의 목록 용량과, GPU가 센 값이다(Docs/Design/Polyte 5.4.4절). 목록은 작게 시작해
-// 넘치면 자란다.
+// Polyte culling의 목록 용량과, GPU가 센 값이다(Docs/Design/Polyte 5.4.4절). culling의 목록은 작게
+// 시작해 넘치면 자란다. 변위의 목록은 처음부터 설정의 상한이다.
 namespace rocks::render {
 
 // 목록의 항목 수다. material은 머티리얼 래스터의 목록(5.7.2절), patches와 microTriangles는 변위의
@@ -61,9 +61,9 @@ inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::Pixe
 // 판 byte(PolyteCullCountersBytes 이상, 작은 끝)를 읽는다.
 ROCKS_RENDERER_API PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept;
 
-// 넘친 목록을 담길 때까지 두 배씩 늘린 용량이다. settings의 상한에서 멈춘다. overflow는 상한에서도
-// 담기지 않는 culling 목록이 있는가이고, dicingOverflow는 변위 표면을 나눈 목록(patch, 작은
-// 삼각형)이 그런가다.
+// 넘친 목록을 담길 때까지 두 배씩 늘린 용량이다. settings의 상한에서 멈춘다. 변위 표면을 나눈
+// 목록(patch, 작은 삼각형)은 센 수와 상관없이 상한이다. overflow는 상한에서도 담기지 않는 culling
+// 목록이 있는가이고, dicingOverflow는 변위의 목록이 그런가다.
 struct PolyteCullGrowth {
     PolyteCullCapacity capacity;
     bool overflow = false;

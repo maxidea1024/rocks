@@ -18,6 +18,10 @@ constexpr uint32 DicingSpareUpdates = 30;
 constexpr float DicingRaise = 1.01f;
 // 모두 배율의 제곱으로 줄었을 때와 견주어 이만큼도 줄지 않았으면 낮추는 것이 듣지 않는 것이다.
 constexpr float DicingUsefulShare = 0.25f;
+// 카메라가 한 번에 옮겨 간 프레임의 배율이다. 작은 삼각형이 네 배까지 더 필요해도 든다.
+constexpr float DicingCutScale = 0.5f;
+// 쓴 몫이 0이어도 배율을 구할 수 있게 하는 아래 한계다.
+constexpr float DicingSmallestUse = 1.0e-4f;
 
 float DicingUseOf(uint32 wanted, uint32 limit) noexcept {
     return static_cast<float>(wanted) / static_cast<float>(math::Max(limit, 1u));
@@ -27,6 +31,14 @@ float DicingUseOf(uint32 wanted, uint32 limit) noexcept {
 
 bool PolyteDicingQuality::IsLowest() const noexcept {
     return scale_ <= DicingMinScale;
+}
+
+void PolyteDicingQuality::BeginCut() noexcept {
+    scale_ = math::Min(scale_, DicingCutScale);
+    spareUpdates_ = 0;
+    measures_ = false;
+    helps_ = true;
+    settles_ = true;
 }
 
 void PolyteDicingQuality::Measure(float use, float usedScale) noexcept {
@@ -47,6 +59,15 @@ bool PolyteDicingQuality::Update(const PolyteDicingDemand& demand, float usedSca
     const float use = math::Max(DicingUseOf(demand.patches, demand.maxPatches),
                                 DicingUseOf(demand.microTriangles, demand.maxMicroTriangles));
     Measure(use, usedScale);
+    const bool settles = settles_;
+    settles_ = false;
+    if (settles && use < DicingTargetUse) {
+        // 수는 대체로 배율의 제곱보다 빨리 늘지 않으므로 되돌린 배율로도 든다.
+        const float raise = math::Sqrt(DicingTargetUse / math::Max(use, DicingSmallestUse));
+        scale_ = math::Min(usedScale * raise, 1.0f);
+        return false;
+    }
+
     if (use > DicingHighUse) {
         spareUpdates_ = 0;
         if (use <= 1.0f && !helps_) {
