@@ -10,6 +10,7 @@
 #include <GraphView/GraphCanvas.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphFold.h>
+#include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -76,7 +77,7 @@ Result<void> GraphCanvas::CollectCollapsible(const GraphViewRead& read,
         }
 
         return left.position.x != right.position.x ? left.position.x > right.position.x
-                                                   : left.id < right.id;
+                                                   : nodegraph::CompareGuid(left.id, right.id) < 0;
     });
     for (const FoldNode& node : nodes) {
         if (auto pushed = out.TryPushBack(node.id); !pushed) {
@@ -298,16 +299,18 @@ Result<void> GraphCanvas::MapFoldCommands(const ui::CommandSet& graphEditor,
         return list.Map(id, {.execute = Delegate<void()>::CreateLambda(execute),
                              .canExecute = Delegate<bool()>::CreateLambda(enabled)});
     };
-    const Result<void> mapped = map(
-        GraphCollapseNodesCommand,
-        [self]() noexcept { LogFoldResult("collapse nodes", self->CollapseSelection()); },
-        [self]() noexcept { return self->CanCollapseSelection(); });
-    return mapped
-               ? map(
-                     GraphExpandNodesCommand,
-                     [self]() noexcept { LogFoldResult("expand nodes", self->ExpandSelection()); },
-                     [self]() noexcept { return self->CanExpandSelection(); })
-               : mapped;
+    if (auto mapped = map(
+            GraphCollapseNodesCommand,
+            [self]() noexcept { LogFoldResult("collapse nodes", self->CollapseSelection()); },
+            [self]() noexcept { return self->CanCollapseSelection(); });
+        !mapped) {
+        return mapped;
+    }
+
+    return map(
+        GraphExpandNodesCommand,
+        [self]() noexcept { LogFoldResult("expand nodes", self->ExpandSelection()); },
+        [self]() noexcept { return self->CanExpandSelection(); });
 }
 
 void GraphCanvas::AddFoldEntries(ui::MenuBuilder& menu) noexcept {

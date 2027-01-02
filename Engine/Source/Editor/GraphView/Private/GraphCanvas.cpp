@@ -1975,7 +1975,6 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
         }
     }
 
-    const nodegraph::GraphReadView view = read.View();
     for (const nodegraph::GraphNode& node : graph.nodes) {
         NodeEntry* entry = nodes_.Find(node.id);
         if (entry == nullptr) {
@@ -2060,7 +2059,6 @@ Result<void> GraphCanvas::ApplyDirtyNodes(const GraphViewRead& read,
     }
 
     // 4. 다시 채우기와 다시 놓기다.
-    const nodegraph::GraphReadView view = read.View();
     dirtyNodes_.ForEach([&](const Guid& id, uint8& flags) noexcept {
         if (!failed || flags == 0) {
             return;

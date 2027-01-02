@@ -4,6 +4,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphTitleBar.h>
 #include <Localization/Loc.h>

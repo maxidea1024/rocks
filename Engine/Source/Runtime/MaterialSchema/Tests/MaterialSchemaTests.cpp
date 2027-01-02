@@ -300,7 +300,6 @@ TEST(MaterialSchema_BuiltinGroupsRegister) {
           ErrorCode::NotFound);
 }
 
-// 정의 등록: 핀·종류가 NodeGraph 서술로 옮겨지고 graphKinds가 도메인을 거른다. 해제하면 사라진다.
 // 함수의 출력은 접은 그래프로 옮기지 않는다. 입력은 옮긴다.
 TEST(MaterialSchema_CollapseKeepsFunctionOutput) {
     SchemaEnv env;
@@ -312,6 +311,7 @@ TEST(MaterialSchema_CollapseKeepsFunctionOutput) {
     CHECK(!env.function.CanCollapseNode(output) && env.function.CanCollapseNode(input));
 }
 
+// 정의 등록: 핀·종류가 NodeGraph 서술로 옮겨지고 graphKinds가 도메인을 거른다. 해제하면 사라진다.
 TEST(MaterialSchema_CatalogRegistersDefinitions) {
     SchemaEnv env;
     REQUIRE(env.ready);
