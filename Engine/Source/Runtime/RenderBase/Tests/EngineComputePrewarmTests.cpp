@@ -202,7 +202,9 @@ TEST(EngineComputePrewarm_WaitsForTheSetting) {
 TEST(EngineComputePrewarm_SkipsMaterials) {
     PrewarmBench bench;
     REQUIRE(bench.ready);
-    ShaderSet set(bench.Desc());
+    ShaderSetDesc desc = bench.Desc();
+    desc.library = shader::ShaderLibraryKind::Project;
+    ShaderSet set(desc);
     REQUIRE(bench.Open(set, 0, 0x1234));
     REQUIRE(set.EntryCount() != 0 && set.ContainsBundle(0x1234));
     PipelineCache cache(Heap(), bench.device, &bench.compiler);

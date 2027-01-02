@@ -1,5 +1,7 @@
 #include "AudioEngineSettingsInternal.h"
+#include "VoiceChatSettings.h"
 
+#include <Core/Move.h>
 #include <Audio/AudioMixerTypes.h>
 #include <Audio/AudioOutputRing.h>
 #include <Audio/AudioStreamRing.h>
@@ -396,7 +398,7 @@ VirtualizationSettings VirtualizationFromSettings() noexcept {
 
 Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcept {
     using namespace engine_audio_detail;
-    return context.Register(
+    auto registered = context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, InterruptOtherAppsVar, MixerBlockFramesVar,
         MixerMaxBusesVar, MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar,
         OutputChannelsVar, SpatializationPluginVar, DeviceStallMsVar, DeviceRetryMsVar,
@@ -416,6 +418,7 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
         AudioGraphsCommand, AudioInputsCommand, AudioMuteCommand, AudioSoloCommand,
         AudioClearMutesCommand, VisualizeVar, VisualizeModeVar, VisualizeSourceVar,
         VisualizeVirtualVar, VisualizeListenersVar, VisualizeAttenuationVar, VisualizeReverbVar);
+    return registered ? engine_audio_detail::RegisterVoiceSettings(context) : Move(registered);
 }
 
 uint32 ComputeEffectiveVoiceLimit(uint32 maxVoices, int32 count, float scale) noexcept {

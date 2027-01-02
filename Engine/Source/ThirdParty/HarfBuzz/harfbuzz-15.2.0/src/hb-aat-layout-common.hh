@@ -1193,14 +1193,14 @@ struct ClassTable
   }
 
   template <typename set_t>
-  void collect_glyphs (set_t &glyphs, unsigned num_glyphs) const
+  void collect_glyphs (set_t &glyphs, unsigned num_glyphs HB_UNUSED) const
   {
     for (unsigned i = 0; i < classArray.len; i++)
       if (classArray.arrayZ[i] != CLASS_OUT_OF_BOUNDS)
 	glyphs.add (firstGlyph + i);
   }
   template <typename set_t, typename filter_t>
-  void collect_glyphs_filtered (set_t &glyphs, unsigned num_glyphs, const filter_t &filter) const
+  void collect_glyphs_filtered (set_t &glyphs, unsigned num_glyphs HB_UNUSED, const filter_t &filter) const
   {
     for (unsigned i = 0; i < classArray.len; i++)
       if (filter (classArray.arrayZ[i]))

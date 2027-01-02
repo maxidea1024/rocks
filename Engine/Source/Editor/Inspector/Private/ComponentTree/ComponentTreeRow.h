@@ -20,8 +20,9 @@ namespace rocks::editor {
 
 class ComponentTreeView;
 
-// 행 높이다(Outliner 행과 같다 — 트리 SetRowHeight와 행 ComputeDesiredSize가 같이 쓴다).
-inline constexpr float ComponentTreeRowHeight = 22.0f;
+// 행 높이다(UE SSubobject_RowWidget — 아이콘 16과 위아래 여백 4. 트리 SetRowHeight와 행
+// ComputeDesiredSize가 같이 쓴다).
+inline constexpr float ComponentTreeRowHeight = 24.0f;
 
 // 컴포넌트 트리의 행이다(Docs/Design/RocksStrata 47.4절 — UE SSubobject_RowWidget): [들여쓰기 +
 // 펼침 화살표] [클래스 아이콘] [이름]. 툴팁은 항목의 것이다. 이름을 바꿀 수 있는 항목은 이름 칸이
@@ -39,7 +40,6 @@ public:
     // 항목 item의 칸으로 바꾼다(모델은 보기에서 읽는다). 오류: Initialize 전·모르는 키 NotReady,
     // 셰이핑 오류(Warning을 남긴다).
     Result<void> Bind(ui::TableItem item) noexcept;
-    void SetSelected(bool selected) noexcept;
 
     uint64 Key() const noexcept {
         return item_.key;
@@ -53,10 +53,7 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
     Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
     void OnDragLeave(const ui::DragEvent& event) noexcept override;
     bool OnDrop(const ui::DragEvent& event) noexcept override;
@@ -81,8 +78,6 @@ private:
     Text name_;
     String shownName_;
     ui::TableItem item_{};
-    uint32 hoverCount_ = 0;
-    bool selected_ = false;
     bool renamable_ = false;
     bool initialized_ = false;
 };

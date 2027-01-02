@@ -5,6 +5,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 
 #include "DockSidebarButton.h"
+#include "DockTabHeader.h"
 
 // 독 영역 좌우 사이드바다(Docs/Design/RocksStrata 44.4.4절 — UE STabSidebar·STabDrawer). 접은 탭은
 // 자기 묶음에 남고(Tab::stack), 단추와 서랍은 영역의 직접 자식이다.
@@ -14,8 +15,8 @@ namespace {
 
 constexpr LogCategory LogDockSidebarTabs{"ToolElements.DockSidebar"};
 
-// 접은 탭 단추 줄과 독 내용 사이의 틈이다.
-constexpr float SidebarContentGap = 2.0f;
+// 첫 단추 위의 빈 높이다(UE SetOffset(35)의 35 + 4).
+constexpr float SidebarTopOffset = 39.0f;
 constexpr DockSidebarSide SidebarSides[] = {DockSidebarSide::Left, DockSidebarSide::Right};
 
 } // namespace
@@ -189,6 +190,14 @@ Result<void> DockManager::DockToSidebar(StringView id) noexcept {
     tabs_[index].hiddenPlace = place;
     RemoveFromStack(node, index);
     RebuildChildren();
+    // 남은 앞 탭이 지금 쓰는 탭이 된다. 남은 탭이 없으면 비운다(UE
+    // SDockingTabWell::RemoveAndDestroyTab).
+    if (node.tabs.IsEmpty()) {
+        DockTabHeader::ClearCurrent();
+    } else {
+        MakeTabCurrent(node.tabs[node.selected]);
+    }
+
     return Result<void>::Success();
 }
 
@@ -311,6 +320,7 @@ Result<void> DockManager::EnterSidebar(usize index, DockSidebarSide side, float 
     tab.sidebarOpen = false;
     tab.sidebarButton = button.Value();
     tab.drawer = drawer.Value();
+    StaticElementCast<DockTabHeader>(*tab.header).SetSidebarButton(button.Value().Get());
     return Result<void>::Success();
 }
 
@@ -324,6 +334,7 @@ void DockManager::LeaveSidebar(usize index) noexcept {
         ReturnSidebarFocus(index);
     }
 
+    StaticElementCast<DockTabHeader>(*tab.header).SetSidebarButton(nullptr);
     const SharedPtr<DrawerOverlay> drawer = Move(tab.drawer);
     const SharedPtr<Element> button = Move(tab.sidebarButton);
     tab.sidebar = DockSidebarSide::None;
@@ -355,6 +366,17 @@ usize DockManager::FindSidebarTab(const Element* part) const noexcept {
     return MaxSize;
 }
 
+usize DockManager::OpenDrawerAt(Vec2 windowPoint) const noexcept {
+    for (usize i = 0; i < tabs_.Size(); ++i) {
+        // 서랍 요소는 독 내용 전체를 덮으므로 내용 자리로 본다.
+        if (tabs_[i].sidebarOpen && tabs_[i].content->GetGeometry().Contains(windowPoint)) {
+            return i;
+        }
+    }
+
+    return MaxSize;
+}
+
 usize DockManager::SidebarTabAt(Vec2 windowPoint) const noexcept {
     for (usize i = 0; i < tabs_.Size(); ++i) {
         if (tabs_[i].sidebarButton && tabs_[i].sidebarButton->GetGeometry().Contains(windowPoint)) {
@@ -375,6 +397,9 @@ void DockManager::OnSidebarButtonPressed(usize index) noexcept {
     } else if (!tabs_[index].sidebarPinned) {
         CloseSidebarDrawer(index);
         RebuildChildren();
+    } else {
+        // 고정 서랍은 닫지 않고 초점만 준다(UE TryToggleSidebarDrawer).
+        OpenSidebarDrawer(index, SidebarOpening::Focused);
     }
 }
 
@@ -399,6 +424,7 @@ void DockManager::OpenSidebarDrawer(usize index, SidebarOpening opening) noexcep
 
     // 고정 서랍이 스스로 다시 나올 때는 초점을 빼앗지 않는다.
     if (opening == SidebarOpening::Focused) {
+        MakeTabCurrent(index);
         sidebarFocus_[SidebarIndex(side)].Take(*this, tabs_[index].drawer, tabs_[index].id.View());
     }
 }
@@ -423,6 +449,9 @@ void DockManager::CloseSidebarDrawer(usize index) noexcept {
     // 닫힘 알림이 배열을 바꾸지 않지만 서랍은 붙잡아 둔다.
     const SharedPtr<DrawerOverlay> drawer = tab.drawer;
     drawer->Dismiss();
+    if (StaticElementCast<DockTabHeader>(*tab.header).IsCurrent()) {
+        DockTabHeader::ClearCurrent();
+    }
 }
 
 void DockManager::PinSidebarTab(usize index, bool pinned) noexcept {
@@ -491,6 +520,13 @@ void DockManager::DismissSidebarDrawersOutside(Span<const SharedPtr<Element>> pa
 
 void DockManager::PushSidebarChildren() noexcept {
     bool watch = false;
+    bool sideOpen[2] = {};
+    for (const Tab& tab : tabs_) {
+        if (tab.sidebar != DockSidebarSide::None && tab.sidebarOpen) {
+            sideOpen[SidebarIndex(tab.sidebar)] = true;
+        }
+    }
+
     for (const Tab& tab : tabs_) {
         if (tab.sidebar == DockSidebarSide::None) {
             continue;
@@ -502,7 +538,7 @@ void DockManager::PushSidebarChildren() noexcept {
 
         watch = watch || (tab.sidebarOpen && !tab.sidebarPinned);
         StaticElementCast<DockSidebarButton>(*tab.sidebarButton)
-            .SetState(tab.sidebarOpen, tab.sidebarPinned);
+            .SetState(tab.sidebarOpen, tab.sidebarPinned, sideOpen[SidebarIndex(tab.sidebar)]);
     }
 
     // 단추는 서랍 뒤다(서랍 그림자가 단추를 덮지 않는다).
@@ -520,20 +556,15 @@ void DockManager::PushSidebarChildren() noexcept {
     }
 }
 
-float DockManager::SidebarWidth(DockSidebarSide side) const noexcept {
-    float width = 0.0f;
+float DockManager::SidebarSpan(DockSidebarSide side) const noexcept {
     for (const Tab& tab : tabs_) {
         if (tab.sidebar == side) {
-            width = math::Max(width, tab.sidebarButton->GetDesiredSize().x);
+            // 가로 탭의 최대 높이가 사이드바 폭이다(UE STabDrawerButton WidthOverride).
+            return tabStyle_.maxTabSize.y;
         }
     }
 
-    return math::Min(width, tabStyle_.maxTabSize.y);
-}
-
-float DockManager::SidebarSpan(DockSidebarSide side) const noexcept {
-    const float width = SidebarWidth(side);
-    return width > 0.0f ? width + SidebarContentGap : 0.0f;
+    return 0.0f;
 }
 
 Result<void> DockManager::ArrangeSidebars() noexcept {
@@ -552,15 +583,11 @@ Result<void> DockManager::ArrangeSidebars() noexcept {
         }
 
         // 길이는 탭 최대 폭이고, 모자라면 고르게 줄인다(UE FillHeight·MaxHeight).
-        const float width = SidebarWidth(side);
-        const float gap = TabGap();
-        const float number = static_cast<float>(count);
-        // 첫 단추도 가로 탭처럼 위쪽 도구 막대와 틈을 둔다.
-        const float top = tabStyle_.topGap;
-        const float length =
-            math::Clamp((size.y - top + gap) / number - gap, 0.0f, tabStyle_.maxTabSize.x);
+        const float width = SidebarSpan(side);
+        const float length = math::Clamp((size.y - SidebarTopOffset) / static_cast<float>(count),
+                                         0.0f, tabStyle_.maxTabSize.x);
         const float x = side == DockSidebarSide::Left ? 0.0f : math::Max(0.0f, size.x - width);
-        float y = top;
+        float y = SidebarTopOffset;
         // 순서 값이 작은 단추부터 놓는다(값은 겹치지 않는다 — 복원 문서가 겹치게 주면 등록 순).
         usize previous = MaxSize;
         for (usize placedCount = 0; placedCount < count; ++placedCount) {
@@ -571,7 +598,7 @@ Result<void> DockManager::ArrangeSidebars() noexcept {
                 return placed;
             }
 
-            y += length + gap;
+            y += length;
             previous = next;
         }
     }

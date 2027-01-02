@@ -1,5 +1,6 @@
 #include "NetSchemaCompare.h"
 
+#include "NetReplicatedTypes.h"
 #include "NetSchemaDigest.h"
 
 #include <NetReplication/NetSchemaTable.h>
@@ -28,41 +29,67 @@ uint32 ShortTypeHash(const ContentHash& hash) noexcept {
 
 // 등록이 풀렸으면 빈 글이다. 결과는 타입이 등록된 동안 유효하다.
 StringView RegisteredName(TypeRegistry& types, TypeId id) noexcept {
-    auto type = types.Acquire(id);
+    auto type = AcquireNetType(types, id);
     return type ? NetTypeName(type.Value()) : StringView();
 }
 
-const NetTypeSchema* FindSchema(const NetSchemaTable* table, uint64 id) noexcept {
-    for (uint32 number = 0; table != nullptr && number < table->Count(); ++number) {
+// 클래스나 입력 struct 하나다. 입력에는 RPC가 없다.
+struct KnownType {
+    const NetSchema* fields = nullptr;
+    const NetTypeSchema* rpcs = nullptr;
+    const NetInputSchema* input = nullptr;
+
+    uint32 FieldHash(usize field) const noexcept {
+        return input != nullptr ? input->FieldHash(field) : fields->FieldHash(field);
+    }
+
+    uint32 RpcCount() const noexcept {
+        return rpcs != nullptr ? static_cast<uint32>(rpcs->Rpcs().Size()) : 0;
+    }
+};
+
+KnownType FindSchema(const NetSchemaTable* table, uint64 id) noexcept {
+    if (table == nullptr) {
+        return {};
+    }
+
+    for (uint32 number = 0; number < table->Count(); ++number) {
         if (table->At(number)->Type().Id().high == id) {
-            return table->At(number).Get();
+            return {&table->At(number)->Schema(), table->At(number).Get(), nullptr};
         }
     }
 
-    return nullptr;
+    for (const SharedPtr<const NetInputSchema>& input : table->Inputs()) {
+        if (input->Type().Id().high == id) {
+            return {&input->Schema(), nullptr, input.Get()};
+        }
+    }
+
+    return {};
 }
 
 Result<void> AddFields(const NetSchemaTable* table, NetSchemaDiffType& type,
                        NetSchemaDiff& target) noexcept {
-    const NetTypeSchema* known = FindSchema(table, type.id);
-    if (known == nullptr) {
+    const KnownType known = FindSchema(table, type.id);
+    if (known.fields == nullptr) {
         return Result<void>::Success();
     }
 
-    const NetSchema& schema = known->Schema();
+    const NetSchema& schema = *known.fields;
     type.hasFields = true;
     type.firstField = static_cast<uint32>(target.fields.Size());
     type.fieldCount = static_cast<uint32>(schema.Fields().Size());
-    type.rpcCount = static_cast<uint32>(known->Rpcs().Size());
+    type.rpcCount = known.RpcCount();
     for (usize field = 0; field < schema.Fields().Size(); ++field) {
-        const NetSchemaDiffField added{schema.Fields()[field].name, schema.FieldHash(field)};
+        const NetSchemaDiffField added{schema.Fields()[field].name, known.FieldHash(field)};
         if (auto pushed = target.fields.TryPushBack(added); !pushed) {
             return pushed;
         }
     }
 
     for (uint32 number = 0; number < type.rpcCount; ++number) {
-        const NetSchemaDiffField added{known->Rpcs()[number].Name(), known->RpcHash(number)};
+        const NetSchemaDiffField added{known.rpcs->Rpcs()[number].Name(),
+                                       known.rpcs->RpcHash(number)};
         if (auto pushed = target.fields.TryPushBack(added); !pushed) {
             return pushed;
         }
@@ -229,22 +256,22 @@ private:
     bool sameOrder_ = true;
 };
 
-void DescribeFields(const NetSchemaDiff& diff, const NetSchemaDiffType& type,
-                    const NetTypeSchema& ours, StringBuilderBase& out) noexcept {
+void DescribeFields(const NetSchemaDiff& diff, const NetSchemaDiffType& type, const KnownType& ours,
+                    StringBuilderBase& out) noexcept {
     FieldComparison comparison(out);
     {
-        const NetSchema& schema = ours.Schema();
+        const NetSchema& schema = *ours.fields;
         OwnFields fields;
         for (usize field = 0; field < schema.Fields().Size(); ++field) {
-            fields.Add(schema.Fields()[field].name, schema.FieldHash(field));
+            fields.Add(schema.Fields()[field].name, ours.FieldHash(field));
         }
 
         comparison.Compare(diff.FieldsOf(type), fields, "");
     }
 
     OwnFields rpcs;
-    for (uint32 number = 0; number < ours.Rpcs().Size(); ++number) {
-        rpcs.Add(ours.Rpcs()[number].Name(), ours.RpcHash(number));
+    for (uint32 number = 0; number < ours.RpcCount(); ++number) {
+        rpcs.Add(ours.rpcs->Rpcs()[number].Name(), ours.rpcs->RpcHash(number));
     }
 
     comparison.Compare(diff.RpcsOf(type), rpcs, "rpc ");
@@ -362,14 +389,14 @@ Result<void> DescribeSchemaDiff(const NetSchemaDiff& diff, TypeRegistry& types,
     // 답은 믿을 수 없는 상대의 것일 수 있다. 우리가 싣는 수보다 많이 견주지 않는다.
     uint32 detailed = 0;
     for (const NetSchemaDiffType& type : diff.types) {
-        const NetTypeSchema* own = type.hasFields && detailed < MostDetailedTypes
-                                       ? FindSchema(clientTable, type.id)
-                                       : nullptr;
-        if (own != nullptr) {
+        const KnownType own = type.hasFields && detailed < MostDetailedTypes
+                                  ? FindSchema(clientTable, type.id)
+                                  : KnownType{};
+        if (own.fields != nullptr) {
             ++detailed;
             AppendTypeName(out, nameOf(type), type.id);
             out.Append(": ");
-            DescribeFields(diff, type, *own, out);
+            DescribeFields(diff, type, own, out);
         }
     }
 

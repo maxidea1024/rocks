@@ -2699,7 +2699,7 @@ struct hb_get_glyph_alternates_dispatch_t :
   _dispatch (const T &obj, hb_priority<1>, Ts&&... ds) HB_AUTO_RETURN
   ( obj.get_glyph_alternates (std::forward<Ts> (ds)...) )
   template <typename T, typename ...Ts> auto
-  _dispatch (const T &obj, hb_priority<0>, Ts&&... ds) HB_AUTO_RETURN
+  _dispatch (const T &obj HB_UNUSED, hb_priority<0>, Ts&&... ds HB_UNUSED) HB_AUTO_RETURN
   ( default_return_value () )
   public:
   template <typename T, typename ...Ts> auto
@@ -2744,14 +2744,14 @@ struct hb_collect_glyph_alternates_dispatch_t :
        hb_dispatch_context_t<hb_collect_glyph_alternates_dispatch_t, bool>
 {
   static return_t default_return_value () { return false; }
-  bool stop_sublookup_iteration (return_t r) const { return false; }
+  bool stop_sublookup_iteration (return_t r HB_UNUSED) const { return false; }
 
   private:
   template <typename T, typename ...Ts> auto
   _dispatch (const T &obj, hb_priority<1>, Ts&&... ds) HB_AUTO_RETURN
   ( (obj.collect_glyph_alternates (std::forward<Ts> (ds)...), true) )
   template <typename T, typename ...Ts> auto
-  _dispatch (const T &obj, hb_priority<0>, Ts&&... ds) HB_AUTO_RETURN
+  _dispatch (const T &obj HB_UNUSED, hb_priority<0>, Ts&&... ds HB_UNUSED) HB_AUTO_RETURN
   ( default_return_value () )
   public:
   template <typename T, typename ...Ts> auto
@@ -2810,7 +2810,7 @@ struct hb_position_single_dispatch_t :
   _dispatch (const T &obj, hb_priority<1>, Ts&&... ds) HB_AUTO_RETURN
   ( obj.position_single (std::forward<Ts> (ds)...) )
   template <typename T, typename ...Ts> auto
-  _dispatch (const T &obj, hb_priority<0>, Ts&&... ds) HB_AUTO_RETURN
+  _dispatch (const T &obj HB_UNUSED, hb_priority<0>, Ts&&... ds HB_UNUSED) HB_AUTO_RETURN
   ( default_return_value () )
   public:
   template <typename T, typename ...Ts> auto
@@ -2840,7 +2840,7 @@ hb_ot_layout_lookup_get_optical_bound (hb_font_t      *font,
 {
   const OT::PosLookup &lookup = font->face->table.GPOS->table->get_lookup (lookup_index);
   hb_blob_t *blob = font->face->table.GPOS->get_blob ();
-  hb_glyph_position_t pos = {0};
+  hb_glyph_position_t pos = {};
   hb_position_single_dispatch_t c;
   lookup.dispatch (&c, font, blob, direction, glyph, pos);
   hb_position_t ret = 0;

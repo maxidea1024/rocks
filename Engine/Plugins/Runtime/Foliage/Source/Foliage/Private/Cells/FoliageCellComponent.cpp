@@ -4,6 +4,7 @@
 
 #include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
+#include <ContentHashing/PlacementHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -104,6 +105,15 @@ uint64 FoliageCellComponent::BlockRevision([[maybe_unused]] uint32 block) const 
 #endif
 }
 
+uint32 FoliageCellComponent::DuplicateNumber(uint32 block) const noexcept {
+    uint32 count = 0;
+    for (uint32 index = 0; block < types_.Size() && index < block; ++index) {
+        count += types_[index].asset == types_[block].asset ? 1u : 0u;
+    }
+
+    return count;
+}
+
 usize FoliageCellComponent::InstanceCount(uint32 block) const noexcept {
     if (block < cookedBlocks_.Size()) {
         return cookedBlocks_[block].instances.Size();
@@ -189,6 +199,29 @@ void FoliageCellComponent::AddRemovedInstance(uint32 block, uint32 index) noexce
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+
+ContentHash FoliageCellComponent::PlacementHash(uint32 block) const noexcept {
+    if (block >= blocks_.Size()) {
+        return PlacementHasher().Finish();
+    }
+
+    const FoliageEditBlock& source = blocks_[block];
+    if (source.placementHashRevision != source.revision || source.revision == 0) {
+        PlacementHasher hasher;
+        for (const FoliageInstance& instance : source.instances) {
+            const Vector3<float>& at = instance.position;
+            const Quaternion<float>& turn = instance.rotation;
+            const Vector3<float>& scale = instance.scale;
+            hasher.Add(Vec3d(at.x, at.y, at.z), Quatd(turn.x, turn.y, turn.z, turn.w),
+                       Vec3d(scale.x, scale.y, scale.z));
+        }
+
+        source.placementHash = hasher.Finish();
+        source.placementHashRevision = source.revision;
+    }
+
+    return source.placementHash;
+}
 
 FoliageEditBlock* FoliageCellComponent::FindBlock(uint32 block) noexcept {
     return block < blocks_.Size() && block < types_.Size() ? &blocks_[block] : nullptr;

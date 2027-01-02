@@ -26,6 +26,7 @@
 #include <Ignis/BakeSurfaceStats.h>
 #include <Ignis/BakeTargetLevel.h>
 #include <IgnisCore/Scene/BakeScene.h>
+#include <LevelAssetsEditor/SavedInstanceGroup.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -40,6 +41,8 @@ namespace rocks {
 class BakeExtractCache;
 class EditorPackageSet;
 class NuggetCache;
+class SavedInstanceSource;
+class SavedInstanceSourceRegistry;
 class World;
 class WorkerScheduler;
 
@@ -101,24 +104,34 @@ struct MeshAsset : MeshBuild {
     bool hasLightmapUser = false;
 };
 
-// 정적 메시 컴포넌트 snapshot이다(게임 스레드에서 값만 모은다).
-struct MeshComponent {
+// 메시를 가진 컴포넌트가 있는 곳이다.
+struct MeshPlacement {
+    ObjectHandle component{};
+    // Actor의 world 위치다(머티리얼 ActorPosition 값).
+    Vec3d actorPosition;
+    // 굽기 집합 Level의 컴포넌트인지다.
+    bool inBuildSet = true;
+    BakeTargetLevel level;
+    // 컴포넌트가 든 Actor나 배치다.
+    BakeInstanceOwner owner;
+};
+
+// 정적 메시 컴포넌트나, 컴포넌트가 저장한 인스턴스 묶음 하나의 snapshot이다(게임 스레드에서 값만
+// 모은다).
+struct MeshComponent : MeshPlacement {
     explicit MeshComponent(Allocator& allocator) noexcept
-        : overrides(allocator), instanceWorlds(allocator) {
+        : overrides(allocator), instanceWorlds(allocator), instanceIds(allocator) {
     }
 
     MeshComponent(MeshComponent&&) noexcept = default;
     MeshComponent& operator=(MeshComponent&&) noexcept = default;
 
-    ObjectHandle component{};
     LightBakeKey key;
     // ExtractState::meshes 번호다. 휘는 메시는 메시 단계가 휜 모양의 번호로 바꾼다.
     uint32 mesh = 0;
     // 스플라인 곡선 값의 해시다(InstanceValues::bend). 휘지 않으면 0이다.
     ContentHash bend{};
     Mat4d world;
-    // Actor의 world 위치다(머티리얼 ActorPosition 값).
-    Vec3d actorPosition;
     // 컴포넌트 값에서 정해지는 플래그(그림자·양면·emissive·행렬식)다.
     uint32 flags = 0;
     float diffuseBoost = 1.0f;
@@ -126,15 +139,10 @@ struct MeshComponent {
     LightmapType lightmapType = LightmapType::Default;
     bool overridesResolution = false;
     int32 overriddenResolution = 0;
-    // 굽기 집합 Level의 컴포넌트인지다.
-    bool inBuildSet = true;
     // 컴포넌트의 custom primitive data다(없는 번호, 비유한 값, −0은 0).
     float customPrimitiveData[material::MaxCustomPrimitiveDataFloats] = {};
     // 슬롯마다 컴포넌트 override 머티리얼이다(빈 값 = override 없음).
     Array<AssetId> overrides;
-    BakeTargetLevel level;
-    // 컴포넌트가 든 Actor나 배치다.
-    BakeInstanceOwner owner;
     // 굽지 않고 CapturedScene 하늘에만 보이는 컴포넌트다(Movable — 14.12.5절).
     bool skyOnly = false;
     // 하늘 capture에 보이는 설정이다. 실제로 찍는지는 거리도 본다(IsSkyCaptureTarget).
@@ -142,17 +150,33 @@ struct MeshComponent {
     // ISM(IG3e1)이면 참이고 인스턴스마다 world 행렬(인스턴스 지역 × 컴포넌트 — 행 벡터)이다.
     bool instanced = false;
     Array<Mat4d> instanceWorlds;
+    // 저장한 자료로 만드는 묶음이다(14.8.11절 — instanced도 참). 인스턴스마다 저장된 번호가 있고,
+    // 메시와 재질이 같은 묶음끼리 표면을 나눠 쓴다.
+    bool isSaved = false;
+    Array<uint32> instanceIds;
+    // 구운 가림의 항목을 하나 내는지다(14.8.12절). 조각의 변환이 여럿이면 첫 묶음만 낸다.
+    bool givesEntry = false;
+    // 인스턴스가 놓인 자리 전부의 해시다. 항목의 지문에 든다.
+    ContentHash placedHash{};
 };
 
-// 인스턴스 subIndex의 world 행렬이다(ISM은 그 인스턴스의 행렬, 아니면 컴포넌트 행렬).
-inline const Mat4d& InstanceWorld(const MeshComponent& component, uint32 subIndex) noexcept {
-    return component.instanced ? component.instanceWorlds[subIndex] : component.world;
+// element번째 인스턴스의 저장되는 번호다(InstanceRecord::subIndex).
+inline uint32 InstanceIdOf(const MeshComponent& component, uint32 element) noexcept {
+    return component.isSaved ? component.instanceIds[element] : element;
+}
+
+// instanceWorlds의 element번째 world 행렬이다(ISM이 아니면 컴포넌트 행렬).
+inline const Mat4d& InstanceWorld(const MeshComponent& component, uint32 element) noexcept {
+    return component.instanced ? component.instanceWorlds[element] : component.world;
 }
 
 // 인스턴스 하나다(정렬 전 — 할당 판정이 끝난 값).
 struct InstanceRecord {
     LightBakeKey key;
+    // 저장되는 번호다(BakeInstance::subIndex). 정체와 순서, 난수에 쓴다.
     uint32 subIndex = 0;
+    // MeshComponent::instanceWorlds의 자리다. 추출이 끝나면 없어지는 번호라 결과에 쓰지 않는다.
+    uint32 element = 0;
     // ExtractState::meshComponents 번호와 LOD다.
     uint32 component = 0;
     uint32 lod = 0;
@@ -228,6 +252,24 @@ struct CloudRecord {
 // 하늘에만 보일 수 있는 정적 메시 컴포넌트다. 하늘을 고른 뒤에 쓸지 정한다.
 struct SkyMeshCandidate {
     AssetId mesh;
+    MeshComponent component;
+    // Static이면 Static sky light의 하늘에도 보인다.
+    bool isStatic = false;
+};
+
+// 저장한 자료로 만드는 인스턴스 묶음이다. 순회가 적고, 하늘을 고른 뒤에 읽는다
+// (ExtractSavedInstances.h).
+struct SavedGroupRecord {
+    explicit SavedGroupRecord(Allocator& allocator) noexcept
+        : group(allocator), component(allocator) {
+    }
+
+    SavedGroupRecord(SavedGroupRecord&&) noexcept = default;
+    SavedGroupRecord& operator=(SavedGroupRecord&&) noexcept = default;
+
+    const SavedInstanceSource* source = nullptr;
+    SavedInstanceGroup group;
+    // 인스턴스 배열만 비어 있다.
     MeshComponent component;
 };
 
@@ -340,7 +382,8 @@ struct ExtractState {
           skyOnlyLights(extractAllocator), directionals(extractAllocator),
           atmospheres(extractAllocator), fogs(extractAllocator), clouds(extractAllocator),
           cloudMaterial(extractAllocator), skyMeshes(extractAllocator),
-          skySkipped(extractAllocator), importanceVolumes(extractAllocator),
+          skySkipped(extractAllocator), savedGroups(extractAllocator),
+          savedGroupAssets(extractAllocator), importanceVolumes(extractAllocator),
           densityVolumes(extractAllocator), portals(extractAllocator), skies(extractAllocator),
           levels(extractAllocator), materials(extractAllocator), skyMaterials(extractAllocator),
           translations(extractAllocator), materialTextureChecks(extractAllocator),
@@ -349,7 +392,8 @@ struct ExtractState {
           instanceOrder(extractAllocator), textureWorkingBytes(extractOptions.textureWorkingBytes),
           surfaceWorkingBytes(extractOptions.surfaceWorkingBytes), nuggets(extractOptions.nuggets),
           evaluateSurfaces(extractOptions.evaluateSurfaces), cancel(extractOptions.cancel),
-          cache(extractOptions.cache), usedAssets(extractAllocator) {
+          savedInstances(extractOptions.savedInstances), cache(extractOptions.cache),
+          usedAssets(extractAllocator) {
     }
 
     // 고른 하늘이 CapturedScene인지다(SelectSky 뒤).
@@ -360,6 +404,12 @@ struct ExtractState {
     // Static sky light가 찍는 하늘인지다. 그 하늘은 시간이 0이라 시간을 읽는 재질도 정확하다.
     bool CapturesStaticSky() const noexcept {
         return CapturesSky() && skies[0].sky.mobility == BakeLightMobility::Static;
+    }
+
+    // 굽지 않는 물체가 찍는 하늘에 보일 수 있는지다. Static sky light의 하늘은 Static 물체만 본다
+    // (UE bStaticSceneOnly).
+    bool CapturesUnbaked(bool isStatic) const noexcept {
+        return CapturesSky() && (isStatic || !CapturesStaticSky());
     }
 
     // World와 에디터 패키지는 이것으로만 만진다(14.20.9절 IG-V6a).
@@ -396,6 +446,10 @@ struct ExtractState {
     // 하늘을 고르기 전에 모은 하늘 전용 후보다(CollectSkyCapture가 정하고 비운다).
     Array<SkyMeshCandidate> skyMeshes;
     Array<SkySkippedPrimitive> skySkipped;
+    // 순회가 적은 저장한 인스턴스의 묶음과(ReadSavedInstances가 쓰고 비운다), 그것을 얻으려고 본
+    // 에셋이다(겹치지 않음).
+    Array<SavedGroupRecord> savedGroups;
+    Array<AssetId> savedGroupAssets;
     Array<VolumeRecord> importanceVolumes;
     Array<VolumeRecord> densityVolumes;
     Array<PortalRecord> portals;
@@ -433,6 +487,8 @@ struct ExtractState {
     CancelToken cancel;
     // 하늘 capture의 BVH 메모리 상한이다(0이면 물리 메모리의 절반 — WorldSettings 값).
     uint32 cpuMemoryBudgetMiB = 0;
+    // 저장한 인스턴스를 내는 소스의 표다(추출 인자 — null이면 없음).
+    const SavedInstanceSourceRegistry* savedInstances = nullptr;
     // 추출 사이에 간직하는 것이다(추출 인자 — null이면 없음). 그것을 쓰면서 기댄 에셋이
     // usedAssets다.
     BakeExtractCache* cache = nullptr;

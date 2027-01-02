@@ -9,6 +9,7 @@
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisNuggetScene.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
 
@@ -248,6 +249,57 @@ TEST(BakeSurfaceNugget_BrokenValues) {
         CHECK(again.surfaceStats.cached == cached);
         CHECK(RevisionOf(again) == revision);
     }
+}
+
+// 코드를 옮기거나 나눠도 키와 추출한 장면은 적어 둔 값 그대로다(14.9.12절). 키가 바뀌면 이미 구운
+// 레벨이 모두 낡은 것이 된다. 평가 결과나 표기를 일부러 바꿨을 때만 판 번호와 함께 새 값을 적는다.
+TEST(BakeSurfaceNugget_MatchesRecordedKeys) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractResult box;
+    REQUIRE(fixture.Extract(box).IsOk());
+    const ContentHash revision = RevisionOf(box);
+
+    Fixture mixed;
+    REQUIRE(mixed.ready);
+    ObjectHandle ism;
+    REQUIRE(BuildMixedScene(mixed, ism));
+    BakeExtractResult result;
+    REQUIRE(ExtractCached(mixed, nuggets, result));
+    Array<ContentHash> keys(mixed.env.allocator);
+    REQUIRE(TakeStoredKeys(nuggets, keys));
+    REQUIRE(keys.Size() == MixedSurfaces);
+    // 디렉터리를 읽는 순서에 기대지 않게 XOR로 묶는다.
+    ContentHash combined;
+    for (const ContentHash& key : keys) {
+        for (usize index = 0; index < sizeof(key.bytes); ++index) {
+            combined.bytes[index] = static_cast<uint8>(combined.bytes[index] ^ key.bytes[index]);
+        }
+    }
+
+#if ROCKS_ARCH_X64
+    // 빈 값이면 지금 값을 찍고 실패한다.
+    constexpr StringView RecordedRevision =
+        "fca1907df09724452575531aea38c28b24bc66bc848883e6a332058616151712";
+    constexpr StringView RecordedKeys =
+        "cf0aaf674b0115fde5e326aad32f30ff70dfdb6a2ea07fa5e9975ab08c146894";
+    const auto matches = [](const char* what, const ContentHash& value,
+                            StringView recorded) noexcept {
+        char hash[ContentHash::HexBytes + 1];
+        value.ToHex(hash);
+        if (StringView(hash) == recorded) {
+            return true;
+        }
+
+        printf("  %s %s\n", what, hash);
+        return false;
+    };
+    CHECK(matches("revision", revision, RecordedRevision));
+    CHECK(matches("keys", combined, RecordedKeys));
+#endif
 }
 
 // 바꾼 입력이 닿는 표면만 다시 평가하고, 결과는 캐시 없는 추출과 같다. clip과 two-sided는 채널에

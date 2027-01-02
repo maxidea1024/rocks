@@ -10,6 +10,9 @@ namespace rocks {
 // 라이트맵을 받지 않는 인스턴스의 allocation 값이다.
 inline constexpr uint32 BakeNoAllocation = NumericLimits<uint32>::Max();
 
+// 자기 표면을 쓰는 인스턴스의 surfaceInstance 값이다.
+inline constexpr uint32 BakeOwnSurface = NumericLimits<uint32>::Max();
+
 // 인스턴스 플래그 bit다(Docs/Design/Ignis 14.8.3절 — UE GPU Lightmass와 같은 조합, Scene.cpp:727,
 // 943).
 enum class BakeInstanceFlags : uint32 {
@@ -69,6 +72,10 @@ struct BakeInstance {
     // 이 LOD가 받을 수 있는 라이트맵의 한 변(texel)이다. 받을 수 없으면 0이다. 굽기 집합 밖이라
     // 할당이 없는 인스턴스에도 있다. 볼륨 라이트맵의 벽돌이 굽기 집합에 따라 달라지지 않게 한다.
     uint32 lightmapResolution = 0;
+    // 인스턴스 공간 표면(BakeScene::instanceSurfaces)을 빌려 오는 인스턴스의 번호이거나
+    // BakeOwnSurface다. 저장한 자료로 만드는 인스턴스는 같은 메시와 조합을 쓰는 첫 인스턴스의
+    // 표면을 함께 쓴다(Docs/Design/Ignis 14.8.11절). 빌려 준 쪽은 다시 빌리지 않는다.
+    uint32 surfaceInstance = BakeOwnSurface;
 
     friend constexpr bool operator==(const BakeInstance&, const BakeInstance&) noexcept = default;
 };

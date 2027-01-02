@@ -225,7 +225,9 @@ DEFINE_NULL_INSTANCE (hb_draw_funcs_t) =
 #define HB_DRAW_FUNC_IMPLEMENT(name) hb_draw_##name##_nil,
     HB_DRAW_FUNCS_IMPLEMENT_CALLBACKS
 #undef HB_DRAW_FUNC_IMPLEMENT
-  }
+  },
+  nullptr, /* user_data */
+  nullptr  /* destroy */
 };
 
 /**
@@ -809,7 +811,7 @@ hb_draw_circle (hb_draw_funcs_t *dfuncs, void *draw_data,
 static void
 hb_draw_extents_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 			 void *data,
-			 hb_draw_state_t *st,
+			 hb_draw_state_t *st HB_UNUSED,
 			 float to_x, float to_y,
 			 void *user_data HB_UNUSED)
 {
@@ -821,7 +823,7 @@ hb_draw_extents_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 static void
 hb_draw_extents_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 			 void *data,
-			 hb_draw_state_t *st,
+			 hb_draw_state_t *st HB_UNUSED,
 			 float to_x, float to_y,
 			 void *user_data HB_UNUSED)
 {
@@ -833,7 +835,7 @@ hb_draw_extents_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 static void
 hb_draw_extents_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 			      void *data,
-			      hb_draw_state_t *st,
+			      hb_draw_state_t *st HB_UNUSED,
 			      float control_x, float control_y,
 			      float to_x, float to_y,
 			      void *user_data HB_UNUSED)
@@ -847,7 +849,7 @@ hb_draw_extents_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 static void
 hb_draw_extents_cubic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 			  void *data,
-			  hb_draw_state_t *st,
+			  hb_draw_state_t *st HB_UNUSED,
 			  float control1_x, float control1_y,
 			  float control2_x, float control2_y,
 			  float to_x, float to_y,

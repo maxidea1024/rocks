@@ -18,7 +18,8 @@ internal static class MetadataOutputTransactionTests
         DeletionsPublishAndRollBack();
         EveryManifestIsCheckedDuringPublication();
         BackupDirectoryKeepsBackupsOutsideOutputs();
-        Console.WriteLine("PASS metadata publication transaction: 11 groups");
+        ManyOutputsPublishAndRollBack();
+        Console.WriteLine("PASS metadata publication transaction: 12 groups");
     }
 
     private static void SuccessAndNoOp()
@@ -36,6 +37,65 @@ internal static class MetadataOutputTransactionTests
         Require(!Directory.EnumerateFiles(fixture.Root, "*.rocks-backup-*").Any(), "successful backup leaked");
     }
 
+    // 나란히 쓰다가 하나가 실패하면 이미 바뀐 것과 그때 쓰던 것을 모두 되돌린다. 실제 빌드처럼 바꾸기·새로 만들기·지우기·그대로가 섞여 있다.
+    private static void ManyOutputsPublishAndRollBack()
+    {
+        const int Count = 200;
+        using var fixture = new Fixture();
+        string Final(int index) => Path.Combine(fixture.Root, "many", index % 7 + "", index + ".generated.h");
+        string Stage(int index) => Path.Combine(fixture.Root, "stage", index + ".generated.h");
+        string? Old(int index) => index % 4 == 1 ? null : "old " + index;
+        string? New(int index) => (index % 4) switch { 2 => null, 3 => "old " + index, _ => "new " + index };
+        void Reset()
+        {
+            foreach (string directory in new[] { "many", "stage" }.Select(name => Path.Combine(fixture.Root, name)).Where(Directory.Exists))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+
+            for (int index = 0; index < Count; ++index)
+            {
+                foreach ((string path, string? text) in new[] { (Final(index), Old(index)), (Stage(index), New(index)) })
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    if (text is not null)
+                    {
+                        File.WriteAllText(path, text);
+                    }
+                }
+            }
+        }
+
+        string backups = Path.Combine(fixture.Root, "backups", "tag");
+        void Publish(IMetadataOutputFiles? files) => MetadataOutputTransaction.Publish(
+            [.. Enumerable.Range(0, Count).Select(index => (New(index) is null ? null : Stage(index), Final(index)))],
+            [(fixture.Manifest, File.ReadAllBytes(fixture.Manifest))], CancellationToken.None, files, backups);
+        bool Holds(Func<int, string?> expected) => Enumerable.Range(0, Count)
+            .All(index => (File.Exists(Final(index)) ? File.ReadAllText(Final(index)) : null) == expected(index));
+
+        Reset();
+        Publish(null);
+        Require(Holds(New), "many outputs were not all published");
+        Require(!Directory.Exists(Path.Combine(fixture.Root, "backups")), "the backups of many outputs were left");
+
+        Reset();
+        int writes = 0;
+        Expect<IOException>(() => Publish(new InjectFiles
+        {
+            Write = (path, bytes) =>
+            {
+                MetadataOutputFiles.Instance.WriteAtomic(path, bytes);
+                if (Interlocked.Increment(ref writes) == 60)
+                {
+                    throw new IOException("injected after the sixtieth write");
+                }
+            }
+        }));
+        Require(writes >= 60 && Holds(Old), "a failed publication of many outputs was not rolled back");
+        Require(!Directory.Exists(Path.Combine(fixture.Root, "backups")), "the backups of a rolled back publication were left");
+        Require(!Directory.EnumerateFiles(Path.Combine(fixture.Root, "many"), "*.tmp", SearchOption.AllDirectories).Any(), "a temporary file was left");
+    }
+
     private static void StagedFailurePublishesNothing()
     {
         using var fixture = new Fixture();
@@ -51,20 +111,22 @@ internal static class MetadataOutputTransactionTests
         fixture.Prepare();
         File.Delete(fixture.B); // 원래 존재하지 않는 경우까지 복구한다.
         var files = new InjectFiles();
-        int calls = 0;
+        // 쓰기는 나란히 온다. 몇째 호출인지가 아니라 경로로 실패를 넣는다.
+        int restored = 0;
         files.Write = (path, bytes) =>
         {
-            if (++calls == 2)
+            if (path == fixture.B)
             {
                 File.WriteAllText(path, "partial replacement");
                 throw new IOException("injected after replace");
             }
 
+            restored += System.Text.Encoding.UTF8.GetString(bytes) == "old-a" ? 1 : 0;
             MetadataOutputFiles.Instance.WriteAtomic(path, bytes);
         };
         Expect<IOException>(() => fixture.Publish(files));
         Require(File.ReadAllText(fixture.A) == "old-a" && !File.Exists(fixture.B), "partial replacement was not fully rolled back");
-        Require(calls == 3, "existing output was not restored");
+        Require(restored <= 1, "an output was restored twice");
         Require(!Directory.EnumerateFiles(fixture.Root, "*.rocks-backup-*").Any(), "rollback backup leaked");
     }
 
@@ -78,7 +140,7 @@ internal static class MetadataOutputTransactionTests
         files.Write = (path, bytes) =>
         {
             MetadataOutputFiles.Instance.WriteAtomic(path, bytes);
-            if (++calls == 1)
+            if (Interlocked.Increment(ref calls) == 1)
             {
                 cancellation.Cancel();
             }
@@ -90,7 +152,7 @@ internal static class MetadataOutputTransactionTests
         files.Write = (path, bytes) =>
         {
             MetadataOutputFiles.Instance.WriteAtomic(path, bytes);
-            if (++calls == 2)
+            if (Interlocked.Increment(ref calls) == 2)
             {
                 File.WriteAllText(fixture.Manifest, "changed-manifest");
             }
@@ -105,17 +167,16 @@ internal static class MetadataOutputTransactionTests
         using var fixture = new Fixture();
         fixture.Prepare();
         var files = new InjectFiles();
-        int calls = 0;
         files.Write = (path, bytes) =>
         {
-            ++calls;
-            if (calls == 2)
+            string content = System.Text.Encoding.UTF8.GetString(bytes);
+            if (content == "new-b")
             {
                 File.WriteAllText(path, "partial replacement");
                 throw new IOException("original write failed");
             }
 
-            if (calls == 3)
+            if (content == "old-b")
             {
                 throw new IOException("rollback write failed");
             }
@@ -146,16 +207,15 @@ internal static class MetadataOutputTransactionTests
 
         fixture.Prepare();
         var files = new InjectFiles();
-        int calls = 0;
         files.Write = (path, bytes) =>
         {
-            ++calls;
-            if (calls == 2)
+            string content = System.Text.Encoding.UTF8.GetString(bytes);
+            if (content == "new-a")
             {
                 throw new IOException("original write failed");
             }
 
-            if (calls == 3)
+            if (content == "old-a")
             {
                 throw new IOException("rollback write failed");
             }
@@ -177,7 +237,7 @@ internal static class MetadataOutputTransactionTests
         files.Write = (path, bytes) =>
         {
             MetadataOutputFiles.Instance.WriteAtomic(path, bytes);
-            if (++calls == 1)
+            if (Interlocked.Increment(ref calls) == 1)
             {
                 using var manifest = new FileStream(fixture.Manifest, FileMode.Open, FileAccess.Write, FileShare.None);
                 manifest.SetLength((long)BoundedFile.MaximumIdentityBytes + 1);
@@ -217,14 +277,13 @@ internal static class MetadataOutputTransactionTests
         using var failing = new Fixture();
         failing.Prepare();
         // 삭제 뒤 첫 쓰기만 실패시킨다(롤백의 복원 쓰기는 성공해야 한다).
-        bool failed = false;
+        int writes = 0;
         var files = new InjectFiles
         {
             Write = (path, bytes) =>
             {
-                if (!failed)
+                if (Interlocked.Increment(ref writes) == 1)
                 {
-                    failed = true;
                     throw new IOException("injected write failure after deletion");
                 }
 
@@ -250,7 +309,10 @@ internal static class MetadataOutputTransactionTests
         files.Write = (path, bytes) =>
         {
             MetadataOutputFiles.Instance.WriteAtomic(path, bytes);
-            File.WriteAllText(second, "edited-second-manifest");
+            lock (fixture)
+            {
+                File.WriteAllText(second, "edited-second-manifest");
+            }
         };
         Expect<IOException>(() => MetadataOutputTransaction.Publish([(fixture.StageA, fixture.A), (fixture.StageB, fixture.B)],
             [(fixture.Manifest, first), (second, secondSnapshot)], CancellationToken.None, files));
@@ -264,8 +326,14 @@ internal static class MetadataOutputTransactionTests
         fixture.Prepare();
         var files = new InjectFiles();
         string? collided = null;
-        files.Backup = (path, _) =>
+        files.Backup = (path, bytes) =>
         {
+            if (System.Text.Encoding.UTF8.GetString(bytes) != "old-a")
+            {
+                MetadataOutputFiles.Instance.CreateBackup(path, bytes);
+                return;
+            }
+
             collided = path;
             File.WriteAllText(path, "foreign-file");
             throw new IOException("injected create-new collision");

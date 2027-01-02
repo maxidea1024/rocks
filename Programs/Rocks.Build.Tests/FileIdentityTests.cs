@@ -37,6 +37,7 @@ internal static class FileIdentityTests
         Check(FileIdentity.TryGet(plain, out FileIdentity before), "identity before the change");
         File.AppendAllText(plain, " more");
         Check(FileIdentity.TryGet(plain, out FileIdentity after) && after != before && after.FileId == before.FileId, "a changed file keeps its ID and changes its identity");
+        CheckKeptTimes(folder);
         if (OperatingSystem.IsWindows())
         {
             CheckWindows(folder, plain, empty, distant, pass);
@@ -55,6 +56,57 @@ internal static class FileIdentityTests
         File.WriteAllText(file, "other");
         File.SetLastWriteTimeUtc(file, written);
         Check(Fingerprints.FileHash(file) != first, "a file rewritten with the same size and time right after it was hashed has a new hash");
+    }
+
+    // 크기·수정 시각·파일 ID를 그대로 두고 내용만 바꾼 입력이다. 기억한 해시가 나오면 그 파일을 다시 저장할 때까지 빌드가 낡은 결과를 쓴다. 기다리지 않아도
+    // 확실하도록 첫 내용의 바뀐 시각이 지나간 뒤에 기억시키고, 기억한 것을 먼저 확인한다.
+    private static void CheckKeptTimes(string folder)
+    {
+        string file = Path.Combine(folder, "kept.txt");
+        string source = Path.Combine(folder, "source.txt");
+        DateTime written = DateTime.UtcNow.AddDays(-1);
+        foreach ((string change, Action<string> write) in new (string, Action<string>)[]
+        {
+            ("a copy over the file", content =>
+            {
+                File.WriteAllText(source, content);
+                File.SetLastWriteTimeUtc(source, written);
+                File.Copy(source, file, overwrite: true);
+            }),
+            ("an edit whose time is set back", content =>
+            {
+                File.WriteAllText(file, content);
+                File.SetLastWriteTimeUtc(file, written);
+            })
+        })
+        {
+            write("first");
+            FileStamp before = Fingerprints.Stamp(file) ?? throw new InvalidOperationException("the file has no stamp");
+            // 방금 바뀐 파일은 수정 시각이 오래됐어도 기억하지 않는다.
+            var cache = new FileHashCache();
+            int computed = 0;
+            string Hash(FileStamp stamp) => cache.Get(file, stamp, path =>
+            {
+                ++computed;
+                return File.ReadAllText(path);
+            }, _ => stamp);
+            long now = OperatingSystem.IsWindows() ? DateTime.UtcNow.ToFileTimeUtc() : DateTime.UtcNow.Ticks;
+            FileStamp fresh = before with { ChangedTicks = now + TimeSpan.TicksPerHour };
+            Check(Hash(fresh) + Hash(fresh) == "firstfirst" && computed == 2, "a file that has just changed is not remembered although its modified time is old");
+            FileStamp settled = before with { ChangedTicks = now - TimeSpan.TicksPerHour };
+            Check(Hash(settled) + Hash(settled) == "firstfirst" && computed == 3, "a settled file is remembered");
+
+            // 시각의 눈금이 지나도록 고칠 때까지 다시 쓴다(잠자는 시간에 기대지 않는다).
+            FileStamp after;
+            do
+            {
+                write("other");
+                after = Fingerprints.Stamp(file)!.Value;
+            }
+            while (after.ChangedTicks == before.ChangedTicks);
+            Check(after.Size == before.Size && after.ModifiedTicks == before.ModifiedTicks && after.FileId == before.FileId, change + " keeps the size, the time and the ID");
+            Check(after != before, change + " is seen");
+        }
     }
 
     // 열지 않고 묻는 답은 어떤 철자에서도 .NET의 답과 같아야 한다.
@@ -194,11 +246,11 @@ internal static class FileIdentityTests
 
     private static void CheckWindows(string folder, string plain, string empty, string distant, Action<string> pass)
     {
-        bool byName = FileIdentity.TryGetByName(plain, out _);
+        bool byName = FileIdentity.TryGetByName(plain, out _, out _);
         foreach (string file in new[] { plain, empty, WindowsPath.Extended(distant) })
         {
-            Check(FileIdentity.TryGetByHandle(file, out FileIdentity handle), "identity by handle of " + file);
-            Check(!byName || (FileIdentity.TryGetByName(file, out FileIdentity name) && name == handle), "both ways must agree on " + file);
+            Check(FileIdentity.TryGetByHandle(file, out FileIdentity handle, out long handleChanged) && handleChanged != 0, "identity by handle of " + file);
+            Check(!byName || (FileIdentity.TryGetByName(file, out FileIdentity name, out long nameChanged) && name == handle && nameChanged == handleChanged), "both ways must agree on " + file);
         }
 
         // 쓰는 중이고 아직 닫지 않은 파일도 지금 크기를 준다. 디렉터리 열거는 옛 크기를 줄 수 있어 쓰지 않는다.
@@ -224,7 +276,7 @@ internal static class FileIdentityTests
             return;
         }
 
-        Check(!FileIdentity.TryGetByName(link, out _) && FileIdentity.TryGet(link, out FileIdentity linked) && FileIdentity.TryGet(plain, out FileIdentity target) && linked == target,
+        Check(!FileIdentity.TryGetByName(link, out _, out _) && FileIdentity.TryGet(link, out FileIdentity linked) && FileIdentity.TryGet(plain, out FileIdentity target) && linked == target,
             "a link has the identity of its target");
         pass("file identity: both Windows queries agree, open files and links " + (byName ? "included" : "included (query by name is missing on this Windows)"));
     }
@@ -242,8 +294,8 @@ internal static class FileIdentityTests
             File.SetLastWriteTimeUtc(name, DateTime.UtcNow.AddDays(-1));
             Check(FileIdentity.TryGet(name, out FileIdentity before), "identity before " + change);
             File.WriteAllText(other, content);
-            bool named = FileIdentity.TryGetByName(name, out FileIdentity byName);
-            Check(FileIdentity.TryGetByHandle(name, out FileIdentity byHandle) && byHandle != before && byHandle.Size == content.Length, change + " through another hard link is seen by handle");
+            bool named = FileIdentity.TryGetByName(name, out FileIdentity byName, out _);
+            Check(FileIdentity.TryGetByHandle(name, out FileIdentity byHandle, out _) && byHandle != before && byHandle.Size == content.Length, change + " through another hard link is seen by handle");
             Check(!named || byName == byHandle, change + " through another hard link is seen by name right after the close");
         }
     }
@@ -298,8 +350,7 @@ internal static class FileIdentityTests
         string staged = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, FileHashCache.MetadataStage, "1")).FullName, "a.gen.h");
         File.WriteAllText(staged, "staged");
         Check(Fingerprints.FileHash(staged) == Fingerprints.ComputeFileHash(staged), "a staged file has its own hash");
-        FileIdentity.TryGet(staged, out FileIdentity stage);
-        string remembered = FileHashCache.BuildInputs.Get(staged, new FileStamp(stage.Size, stage.ModifiedTicks, stage.FileId), _ => "computed", _ => null);
+        string remembered = FileHashCache.BuildInputs.Get(staged, Fingerprints.Stamp(staged)!.Value, _ => "computed", _ => null);
         Check(remembered == "computed", "a staged file is not remembered between builds");
     }
 

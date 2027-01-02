@@ -15,7 +15,8 @@ public:
 
     // material의 슬롯을 찾고, 없거나 material이 비었으면 name으로 더한다. 돌려주는 값은 슬롯의
     // 색인이다. 오류: 슬롯이 너무 많으면 CapacityExceeded, 할당 실패.
-    Result<uint32> Add(const SoftObjectRef<MaterialBase>& material, StringView name) noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API Result<uint32> Add(const SoftObjectRef<MaterialBase>& material,
+                                                 StringView name) noexcept;
 
 private:
     bool IsTaken(StringView name) const noexcept;

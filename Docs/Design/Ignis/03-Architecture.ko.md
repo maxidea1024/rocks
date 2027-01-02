@@ -32,6 +32,8 @@ UE도 에디터가 장면을 내보내고(`ED/Lightmass/Lightmass.cpp` `FLightma
 | `StaticLightingCook` | `Engine/Source/Developer/StaticLightingCook` | `LevelLightingData` 쿠킹 처리기(프로파일별 HQ·LQ 빼기 — 14.6.9절) | StaticLighting, AssetCooker |
 | `IgnisCore` | `Engine/Source/Developer/IgnisCore` | `BakeScene` 형식·읽기·쓰기, 작업 단위·단위 파일, 추정식 공통 정의(RNG·표본열·항 정의), 후처리, 인코딩, 결과 파일 형식, 백엔드 interface | Core, Serialization, Compression, ContentHashing, Task, Progress, StaticLighting |
 | `Ignis` | `Engine/Source/Developer/Ignis` | 검사·추출·라이트맵 배치·머티리얼 굽기·worker 실행·게시·stale 판정, commandlet `bake-lighting` 등록 | IgnisCore, StaticLightingTypes, World, WorldIntegration, TextureTools, Mesh, Material, MaterialCompiler, MeshTools, AssetDatabase, Renderer(하늘 capture의 CPU 참조 함수 — 4.3절) |
+| `TextureSampling`(IG4d — 구현 전) | `Engine/Source/Developer/TextureSampling` | cube 면 배치와 표본, texel 섞기. 평가기와 worker가 함께 쓴다(14.9.12절) | Core, DeterministicMath |
+| `MaterialEvaluation`(IG4d — 구현 전) | `Engine/Source/Developer/MaterialEvaluation` | 머티리얼 IR의 CPU 평가기, 굽기 번역, 텍스처 준비. Ignis와 HLOD가 함께 쓴다(14.9.12절) | MaterialCompiler, MaterialCook, MaterialRuntime, TextureTools, TextureSampling |
 | `IgnisCpu` | `Engine/Source/Developer/IgnisCpu` | CPU 백엔드(Embree BVH, Task 병렬) | IgnisCore, Task, Embree(ThirdParty) |
 | `IgnisGpu` | `Engine/Source/Developer/IgnisGpu` | GPU 백엔드(가속 구조·compute ray query) | IgnisCore, Graphics, ShaderCore |
 | `IgnisRunner` | `Engine/Source/Developer/IgnisRunner` | worker의 본체. `BakeScene`을 읽고 백엔드를 돌려 단위·결과·진단 파일을 쓴다. World와 에디터 모듈에 기대지 않는다(IGD83) | IgnisCore, IgnisCpu, IgnisGpu, Task, Progress, OIDN(ThirdParty) |

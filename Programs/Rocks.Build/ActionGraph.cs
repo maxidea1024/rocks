@@ -1,3 +1,4 @@
+using System.Text;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
@@ -112,7 +113,12 @@ internal sealed record LogicalCompile(string Module, string Source, string Tool,
     IReadOnlyList<string> ForcedIncludes, string? PchHeader = null);
 
 /// <summary>엔진이 action을 돌리기 전에 쓰는 생성 파일이다(정의 헤더, PCH stub 소스). 내용이 같으면 다시 쓰지 않는다.</summary>
-internal sealed record PlannedFile(string Path, string Content);
+internal sealed record PlannedFile(string Path, string Content)
+{
+    /// <summary>경로가 서로 다른 files를 나란히 쓴다.</summary>
+    public static void Write(IReadOnlyList<PlannedFile> files) =>
+        ParallelReads.For(files.Count, index => AtomicFile.WriteIfChanged(files[index].Path, new UTF8Encoding(false).GetBytes(files[index].Content)));
+}
 
 // Closures: 계획에 든 모듈마다 도달 집합(자기 자신, 그다음 의존 순서)이다. BuildInfo가 실행 파일의 액션을 고를 때 쓴다.
 // LogicalCompiles: 원본 소스마다의 논리 compile 명령이다(계획의 compile action 순서).
@@ -526,7 +532,7 @@ internal static class ActionGraph
             // PCH를 쓰지 않는 번역 단위다: 첫 #include 앞에서 #define하는 파일(설정이 PCH에 든 헤더에 닿지 않는다), 생성 TU.
             var withoutPch = new HashSet<string>(NativeToolchains.PathComparer);
             bool unity = UnityBuild.Enabled(request, module);
-            bool pchWanted = request.Pch && !module.ThirdParty && module.PchUsage != PchUsage.Off;
+            bool pchWanted = WantsPch(request, module);
             foreach (string source in sources)
             {
                 bool generatedUnit = Fingerprints.IsUnder(source, buildInfo) || Fingerprints.IsUnder(source, generatedSources);
@@ -589,7 +595,7 @@ internal static class ActionGraph
                 foreach (List<string> part in parts)
                 {
                     UnityGroupPlan grouped = UnityBuild.Plan(module.Name, part, root, output, module.UnityAnchorFiles, module.UnityBatchBytes,
-                        source => new FileInfo(source).Length, ReferenceEquals(group, candidates) ? separated : null);
+                        source => request.Snapshot?.Length(source) ?? new FileInfo(source).Length, ReferenceEquals(group, candidates) ? separated : null);
                     batches.AddRange(grouped.Batches);
                     singles.AddRange(grouped.Singles);
                 }
@@ -1217,6 +1223,12 @@ internal static class ActionGraph
     /// 확장자가 정확히 소문자 <c>.c</c>인 소스만 C이고 소문자 <c>.mm</c>은 Objective-C++, 소문자 <c>.m</c>은 Objective-C다. 대문자 <c>.C</c>는 관례상 C++이므로 C로 보지
     /// 않는다.
     /// </summary>
+    /// <summary>계획이 모듈의 손으로 쓴 C++ 소스를 열어 첫 #include 앞의 정의를 보는가(유니티나 PCH를 쓸 수 있는 모듈이다).</summary>
+    internal static bool ScansSources(NativeBuildRequest request, NativeModuleInput module) => UnityBuild.Enabled(request, module) || WantsPch(request, module);
+
+    private static bool WantsPch(NativeBuildRequest request, NativeModuleInput module) =>
+        request.Pch && !module.ThirdParty && module.PchUsage != PchUsage.Off;
+
     internal static NativeLanguage LanguageOf(string source) => Path.GetExtension(source) switch
     {
         ".c" => NativeLanguage.C,

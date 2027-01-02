@@ -1,3 +1,4 @@
+#include "../Private/NetReplicatedTypes.h"
 #include "../Private/NetSchemaCompare.h"
 #include "../Private/NetSchemaDigest.h"
 #include "NetGameTestSupport.h"
@@ -7,6 +8,8 @@
 #include <Base/Compiler.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetTypeSchema.h>
+#include <ReflectionTestFixtures/NetInputFixture.generated.h>
+#include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
 #include <WorldTestFixtures/ReplicaDefaultsFixture.generated.h>
 #include <WorldTestFixtures/RpcActorFixture.generated.h>
 
@@ -264,6 +267,38 @@ TEST(NetSchemaCompare_SameFieldsPointAtDefaults) {
     actor.side.Compare(theirs.View(), bare, false);
     CHECK(bare.changed == 1 && !bare.types[0].hasFields && bare.fields.IsEmpty());
     CHECK(Text(bare, actor.side, actor.side.digest, &actor.side.Types()).Is(named));
+}
+
+// 입력 struct의 멤버도 견준다. 눌림 표시만 다른 것은 그 멤버가 다른 것이다.
+TEST(NetSchemaCompare_NamesInputMembersThatDiffer) {
+    using reflection_fixture::InputMove;
+    ServerWorld server;
+    server.typeSet.Hold(
+        GeneratedType<reflection_fixture::ReplicatedStance>::Register(server.types));
+    server.typeSet.Hold(GeneratedType<InputMove>::Register(server.types));
+    NetReplicatedTypes types;
+    REQUIRE(types.TryBuild(server.types));
+    NetSchemaDigest digest;
+    REQUIRE(digest.TryBuild(server.world->Objects(), types.Table()));
+    Array<NetSchemaListType> theirs = ListOf(digest);
+    theirs[PlaceOf(theirs, TypeIdOf<InputMove>())].hash ^= 1;
+    const Received received(theirs.View());
+    NetSchemaDiff diff;
+    REQUIRE(CompareSchemas(digest, &types.Table(), server.types, received.list, diff));
+    REQUIRE((diff.types.Size() == 1 && diff.types[0].hasFields && diff.types[0].rpcCount == 0));
+
+    const auto input = types.Table().FindInput(TypeIdOf<InputMove>());
+    REQUIRE((input && diff.fields.Size() == input->Schema().Fields().Size()));
+    for (usize field = 0; field < diff.fields.Size(); ++field) {
+        if (diff.fields[field].name == StringView("jump")) {
+            CHECK(!(diff.fields[field].hash == input->Schema().FieldHash(field)));
+            diff.fields[field].hash = input->Schema().FieldHash(field); // 서버에는 표시가 없다
+        }
+    }
+
+    StringBuilder<512> text(NetAllocator());
+    REQUIRE(DescribeSchemaDiff(diff, server.types, &digest, &types.Table(), text));
+    CHECK(text.View() == StringView("different: InputMove\nInputMove: 'jump' differs\n"));
 }
 
 // 답에는 서버의 필드가 있다. 이쪽 필드는 표에서 읽는다.

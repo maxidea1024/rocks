@@ -19,6 +19,10 @@ ContentHash HashNetRpc(const NetRpcSchema& rpc) noexcept;
 // 타입 하나의 것이다: 필드의 schema와 번호 순의 RPC.
 ContentHash HashNetType(const NetSchema& fields, Span<const NetRpcSchema> rpcs) noexcept;
 
+// 입력 타입 하나의 것이다(9.19절): 멤버의 배치, 눌림 표시, 중립 값을 쓴 bit.
+ContentHash HashNetInput(const NetSchema& members, const NetFieldMask& edges,
+                         Span<const uint8> neutral) noexcept;
+
 // 두 빌드의 필드나 RPC를 짝지을 때 쓰는 앞 4 byte다.
 uint32 ShortSchemaHash(const ContentHash& hash) noexcept;
 

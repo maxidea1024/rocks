@@ -58,7 +58,6 @@ public:
     uint64 ChildKey(uint64 parent, uint32 index) const noexcept override;
     Result<SharedPtr<ui::Element>> CreateRow(Allocator& allocator) noexcept override;
     Result<void> BindRow(ui::Element& row, ui::TableItem item) noexcept override;
-    void SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept override;
 
 private:
     // 자식 목록(childStart_·children_)을 만든다.

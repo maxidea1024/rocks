@@ -384,8 +384,10 @@ ScreenSpaceReflectionConstants ToShader(const ScreenSpaceReflectionSetup& setup)
                                setup.prevScaleBias.w};
     constants.hzbUvFactor = {setup.hzbUvFactorAndInverse.x, setup.hzbUvFactorAndInverse.y,
                              setup.hzbUvFactorAndInverse.z, setup.hzbUvFactorAndInverse.w};
+    const uint32 flags = (setup.velocityMissing ? ScreenSpaceReflectionFlagNoVelocity : 0u) |
+                         (setup.waterOnly ? ScreenSpaceReflectionFlagWaterOnly : 0u);
     constants.parameters = {setup.intensity, setup.roughnessMaskScale, setup.preExposureCorrection,
-                            setup.velocityMissing ? 1.0f : 0.0f};
+                            static_cast<float>(flags)};
     constants.rect = {setup.rectMin.x, setup.rectMin.y, setup.rectSize.x, setup.rectSize.y};
     return constants;
 }

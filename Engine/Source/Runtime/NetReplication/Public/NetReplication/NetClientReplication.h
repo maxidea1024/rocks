@@ -10,6 +10,7 @@
 #include <NetReplication/NetObjectHost.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetPlacedDirectory.h>
+#include <NetReplication/NetPredictedState.h>
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetRpc.h>
@@ -18,6 +19,7 @@
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
+#include <Object/FieldNotifications.h>
 #include <Object/ObjectAccessContext.h>
 
 namespace rocks {
@@ -66,6 +68,9 @@ struct NetClientReplicationDesc {
     // 도구 — net.debug.verify_dirty).
     bool verifyPlaced = false;
 };
+
+// 한 연결에서 예측하는 부분의 상한이다.
+inline constexpr uint32 NetMaxPredictedParts = 16;
 
 // 받는 쪽의 복제다(Docs/Design/GameNetworking 6.19·7.11절). State frame을 읽어 상태를 저장소에
 // 쓰고, frame이 끝나면 객체에 옮긴 뒤 바뀐 것을 알린다. 상대가 보낸 bit는 모두 믿지 않는다.
@@ -151,6 +156,61 @@ public:
 
     // 받았지만 아직 돌지 않은 RPC의 수다.
     ROCKS_NETREPLICATION_API usize WaitingRpcCount() const noexcept;
+
+    // 이쪽이 예측하는 부분들이다(Docs/Design/GameNetworking 9.22절). NetMaxPredictedParts개까지다.
+    // 받은 Predicted 필드는 저장소에만 두고 객체에 쓰지 않는다. 아직 끝나지 않은 부분의 처음 값은
+    // 쓴다. 목록에서 빠진 것에는 다음 적용에서 받은 값을 쓴다. 이쪽에 아직 없는 부분은 무시하므로,
+    // 생겼을 수 있을 때마다 다시 부른다.
+    //
+    // 사용 예:
+    //   replication.SetPredicted(parts);                    // 구성이 바뀌었을 때
+    //   if (replication.PredictedTick() <= tick && !IsSame(...)) {
+    //       const bool isPlaced = static_cast<bool>(replication.BeginReconcile(context));
+    //       if (isPlaced) { RunAgain(); }
+    //       replication.EndReconcile(context);
+    //   }
+    ROCKS_NETREPLICATION_API void SetPredicted(Span<const NetObjectReference> parts) noexcept;
+    // SetPredicted({})와 같다. 이 객체가 부른 함수(통지, RPC) 안에서도 부를 수 있고, 그때는 하던
+    // 일이 끝난 뒤에 한다.
+    ROCKS_NETREPLICATION_API void EndPrediction() noexcept;
+
+    // 예측하는 부분의 Predicted 필드를 마지막으로 바꾼 상태의 서버 tick이다. 그런 것을 받은 적이
+    // 없으면 0이다.
+    uint32 PredictedTick() const noexcept {
+        return predictedTick_;
+    }
+
+    // 저장소의 Predicted 값을 예측하는 부분의 객체에 쓴다. EndReconcile까지 그 필드의 통지가 나지
+    // 않는다. 실패해도 EndReconcile을 부르고 나중에 다시 한다. 적용이나 통지 밖에서 부른다. 오류:
+    // OutOfMemory, 객체가 지금 값을 받지 못하면 그 오류(일부만 썼을 수 있다).
+    ROCKS_NETREPLICATION_API Result<void> BeginReconcile(const NetValueContext& context) noexcept;
+    // BeginReconcile 앞과 값이 다른 필드만 한 번씩 알린다(NetApplyKind::Reconcile).
+    ROCKS_NETREPLICATION_API void EndReconcile(const NetValueContext& context) noexcept;
+
+    // 예측하는 부분의 지금 Predicted 값을 out에 담는다. 먼저 보내는 정밀도로 줄인 값을 객체에
+    // 쓴다(NetTypeSchema::SettlePredicted). 결과는 그것이 객체를 바꾸었는지다. 실패하면 out은
+    // 비어 있다. 오류: 예측하는 부분이 아니면 NotFound, 객체를 쓸 수 없으면 Registry의 오류,
+    // OutOfMemory.
+    //
+    // 사용 예:
+    //   auto settled = replication.CapturePredicted(part, history.At(tick, member), context);
+    //   if (settled && settled.Value()) { steps.Restore(object); }
+    ROCKS_NETREPLICATION_API Result<bool> CapturePredicted(const NetObjectReference& reference,
+                                                           NetPredictedState& out,
+                                                           const NetValueContext& context) noexcept;
+
+    // 받은 Predicted 값 가운데 state와 다른 필드다(schema 번호). 받은 적이 없는 필드는 들지 않는다.
+    // state가 비었으면 받은 것이 모두 다르다. 오류: CapturePredicted와 같다.
+    ROCKS_NETREPLICATION_API Result<NetFieldMask>
+    FindMispredicted(const NetObjectReference& reference, const NetPredictedState& state,
+                     const NetValueContext& context) noexcept;
+
+    // 예측하는 부분의 필드 하나를 사람이 읽는 글로 쓴다. state가 null이면 받은 값이고, 비었으면
+    // "(none)"이다. 오류: 예측하는 부분이 아니면 NotFound, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribePredicted(const NetObjectReference& reference,
+                                                            usize field,
+                                                            const NetPredictedState* state,
+                                                            StringBuilderBase& out) noexcept;
 
     // 이 객체를 받은 자리로 다시 옮기게 한다. 이쪽 코드가 루트를 바꾼 때처럼 받은 배치를 잃었을 때
     // 부른다. 다음 적용(ApplyPending)에서 한다. 배치를 받은 적이 없거나 끝나지 않은 객체면 아무
@@ -264,6 +324,9 @@ public:
     // 이 번호의 상태다. part 0이 루트이고 순서는 NetServerReplication::Parts와 같다. 없거나 빠진
     // 자리면 IsValid()가 거짓이다.
     ROCKS_NETREPLICATION_API NetStateRef StateOf(NetObjectId id, usize part = 0) const noexcept;
+    // 참조가 가리키는 부분의 것이다.
+    ROCKS_NETREPLICATION_API NetStateRef
+    StateOf(const NetObjectReference& reference) const noexcept;
 
     // id의 루트나 부분인 object에서, path의 값을 권한 쪽에서 받은 적이 있는지다. 경로가 복제하지
     // 않는 멤버를 지나면 거짓이다. 참이면 그 자리는 권한 쪽이 정한다. 레벨이 저장한 참조를 늦게
@@ -390,6 +453,8 @@ private:
         bool finished = false;
         // 만들거나 끝내지 못했다. 값은 상태에만 쌓는다.
         bool discarded = false;
+        // SetPredicted가 정했다. Predicted 필드는 이쪽의 것이 앞선다.
+        bool predicted = false;
         bool starting = false; // 이번에 끝내기로 정했다(FinishQueued)
         // 끝낸 객체의 배치 부분이고, 받은 자리로 옮길 것이 남았다. 표시가 있으면 객체는 언제나
         // 대기열에 있다.
@@ -993,6 +1058,34 @@ private:
     bool indexPartial_ = false;
     // 객체에 옮길 것이 있는 자리다. 실린 순서이고 겹치지 않는다(Slot::queued). 용량은 언제나 살아
     // 있는 객체 수 이상이라, 필드를 다시 쓰게 하는 일은 실패하지 않는다.
+    // 예측하는 동안 그 필드의 통지를 막는다.
+    class PredictedFilter final : public NotifyFilter {
+    public:
+        explicit PredictedFilter(const NetClientReplication& owner) noexcept : owner_(owner) {
+        }
+
+        bool IsMuted(ObjectHandle object, const Guid& field) const noexcept override;
+
+    private:
+        const NetClientReplication& owner_;
+    };
+
+    // reference가 예측하는 부분이면 그것이다.
+    Part* FindPredicted(const NetObjectReference& reference) noexcept;
+    void StopPredicting(const NetObjectReference& reference, Part& part) noexcept;
+    Result<void> PlacePredicted(uint32 index, Slot& slot, Part& part,
+                                const NetValueContext& context) noexcept;
+    // 받은 값을 객체에 쓰지 않을 필드인지다.
+    bool IsHeldBack(const Slot& slot, const Part& part, uint32 number) const noexcept;
+
+    PredictedFilter predictedFilter_{*this};
+    // FindMispredicted가 받은 값을 바꿔 담는 자리다.
+    NetPredictedState renumbered_;
+    NetObjectReference predicted_[NetMaxPredictedParts];
+    uint32 predictedCount_ = 0;
+    uint32 predictedTick_ = 0;
+    bool isReconciling_ = false;
+    bool endsPrediction_ = false; // 일하는 동안 EndPrediction을 불렀다
     Array<uint32> queue_;
     // 온 순서다. 레코드를 읽기 전에 그 레코드의 몫을 잡아 둔다.
     Array<Removal> removals_;

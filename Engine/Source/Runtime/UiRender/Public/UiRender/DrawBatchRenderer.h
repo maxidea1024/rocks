@@ -28,6 +28,21 @@ struct UiPipelineStencil {
     graphics::PixelFormat depthFormat = graphics::PixelFormat::Unknown;
 };
 
+// 상자와 삼각형이 읽는 것이다.
+enum class UiBlendSource : uint8 {
+    // 정점 색뿐이다.
+    Color,
+    // 직선 알파 텍스처다.
+    Image,
+    // 부호화된 값을 담은 감마 렌더 타깃이다.
+    GammaImage,
+    // R이 덮임률인 텍스처다(UiTextureSampling::Mask).
+    Coverage,
+    // 한 채널 회색 그림이다(UiTextureSampling::Grayscale).
+    Grayscale
+};
+inline constexpr uint32 UiBlendSourceCount = static_cast<uint32>(UiBlendSource::Grayscale) + 1;
+
 // UI 그리기 파이프라인을 만든다(Docs/Design/UiToolkit 18.4절 — UiLaneRenderer가 렌더 lane에서
 // 연다). 파이프라인은 DrawVertex의 position·uv·color와 16 byte 화면 변환 상수를 받는다. 셰이더는
 // 엔진 셰이더 집합(UiShaderTypes 등록, 9.1절 UW1a)의 UI 셰이더이고, 반환한 파이프라인은 호출자가
@@ -42,6 +57,17 @@ public:
     CreateSolidPipeline(graphics::Device& device, render::ShaderSet& shaders,
                         graphics::PixelFormat format,
                         const UiPipelineStencil& stencil = {}) noexcept;
+    // blend로 섞는 단색이나 텍스처를 그린다(Docs/Design/ScreenCanvas 5.3절). Translucent는
+    // 단색·이미지 파이프라인과 같다. 모르는 값이면 InvalidArgument다.
+    static Result<graphics::PipelineHandle>
+    CreateBlendPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                        graphics::PixelFormat format, PaintBlend blend, UiBlendSource source,
+                        const UiPipelineStencil& stencil = {}) noexcept;
+    // 채움색에 source를 곱하는 둥근 상자다. 모르는 값이면 InvalidArgument다.
+    static Result<graphics::PipelineHandle>
+    CreateRoundedPicturePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                 graphics::PixelFormat format, UiBlendSource source,
+                                 const UiPipelineStencil& stencil = {}) noexcept;
     // 직선 알파 텍스처(이미지·컬러 글리프·장면)를 정점 색에 곱한다.
     static Result<graphics::PipelineHandle>
     CreateImagePipeline(graphics::Device& device, render::ShaderSet& shaders,

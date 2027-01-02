@@ -74,6 +74,7 @@ namespace rocks {
 
 class LightingValidityProvider;
 class LightingValidityTable;
+struct LightBakeInstanceQuery;
 
 class ROCKS_STATICLIGHTINGWORLD_API LevelLightingRegistry final : public WorldSubsystem {
 public:
@@ -169,6 +170,18 @@ public:
     // 준다(Docs/Design/Ignis 11.3·14.9.10절). 판정 테이블이 아직 없거나 지문 정의 버전이 다르면
     // 판정하지 않고 찾은 결과를 준다. 키를 만들 수 없으면 빈 결과다.
     LightmapInstanceFound FindValidInstance(ObjectHandle component, uint32 lod) noexcept;
+
+    // 인스턴스 여럿을 대신하는 항목을 FindValidInstance와 같은 규칙으로 찾는다
+    // (Docs/Design/Ignis 14.8.12절). 그런 항목은 늘 LOD 0이고 라이트맵이 없다. 키를 만들 수
+    // 없으면 빈 결과다.
+    //
+    // 사용 예(인스턴스 정적 메시):
+    //   LightBakeInstanceQuery query;
+    //   query.component = component;
+    //   query.mesh = mesh;
+    //   query.placedHash = instanced.BakedPlacementHash();   // 에디터 데이터 빌드
+    //   const bool isBaked = registry->FindValidInstances(query).IsFound();
+    LightmapInstanceFound FindValidInstances(const LightBakeInstanceQuery& query) noexcept;
 
     // lightComponent의 굽기 키로 찾고 hook이 있으면 그 광원의 답을 본다. 답은 관련 광원 판정과 같은
     // 기억한 값이라(14.9.10절 "광원 답 기억") 광원을 고친 뒤 다음 UpdateValidity까지 그대로다.
@@ -583,6 +596,9 @@ private:
     // found의 광원이 무효면 빈 결과를 준다(FindValidVolume).
     VolumeLightmapFound JudgeVolume(const VolumeLightmapFound& found) noexcept;
     // component가 든 Level의 자료, 주 Level의 자료, 셀이 아닌 나머지 순으로 찾는다.
+    // component의 항목을 key로 찾아 유효성까지 본다. query가 있으면 인스턴스들의 항목이다.
+    LightmapInstanceFound FindValidEntry(ObjectHandle component, const LightBakeKey& key,
+                                         uint32 lod, const LightBakeInstanceQuery* query) noexcept;
     LightmapInstanceFound FindInstanceFor(ObjectHandle component, const LightBakeKey& key,
                                           uint32 lod) const noexcept;
     LevelData* FindData(ObjectHandle level) noexcept;

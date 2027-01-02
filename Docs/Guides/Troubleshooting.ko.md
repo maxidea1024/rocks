@@ -213,6 +213,7 @@
 | BC1·BC3 텍스처의 초록이 CPU로 셈한 값과 몇 단계 다르다 | 7.116 |
 | 나무가 많은 곳으로 가면 몇 초 멈췄다가 `DXGI_ERROR_DEVICE_HUNG`으로 끝난다 | 7.117 |
 | 카메라를 낮추면 먼 지형이 통째로 사라진다(`Polyte culling lists are full`) | 7.118 |
+| 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다 | 7.119 |
 | 카메라가 한 번에 바뀐 직후 몇 프레임 동안 지형이 군데군데 빠진다 | 7.120 |
 | `render.polyte.tessellation=0`이어도 `Displaced Polyte surfaces do not fit` 경고가 나온다 | 7.121 |
 | 바람이 멈춘 먼 나무가 그림자에서는 계속 흔들리고, 숲에서 그림자가 비싸다 | 7.122 |
@@ -1416,8 +1417,8 @@
 - **증상:** 제품 빌드는 경고 없이 끝나는데 시험 타깃의 마지막 단계 `Rocks.ToolTests native`에서 `<라이브러리>: upstream diagnostic directives hide warnings`가 나온다.
 - **원인:** 원본에 있는 `#pragma warning(disable: …)`이 실제 경고를 가리고 있다. clang-cl은 MSVC 번호 일부를 따른다(4996은 `-Wdeprecated-declarations`, 4100은 `-Wunused-parameter`). 검사는 지시문을 지운 사본을 같은 인자로 컴파일해 이것을 찾는다.
 - **조건:** 그 라이브러리를 컴파일하는 타깃의 시험에서만 나온다. EditorTests의 도구 시험이 처음 돌기 전까지 NanoSvg의 `sscanf`·`strncpy`·`fopen`은 드러나지 않았다. 이 검사는 전에 첫 실패 라이브러리에서 멈춰 뒤의 라이브러리도 가렸다.
-- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다.
-- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
+- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다. HarfBuzz는 쓰지 않는 인자 289곳(`-Wunused-parameter`)과 적지 않은 초기값 48곳(`-Wmissing-field-initializers`)이 `hb.hh`의 지시문에 가려져 있었고, 고친 뒤 0개다. Windows 글꼴 277개로 만든 글리프 49,057개의 배치·외곽선·색 그리기가 고치기 전과 같다.
+- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. HarfBuzz처럼 자리가 많아도 같다(사용자 결정 2027-01-02). 쓰지 않는 인자에는 원본의 `HB_UNUSED`를 붙이고, 적지 않은 필드는 같은 값(0)을 적거나 필드의 기본값으로 둔다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
 - **스펙:** [CompilerDiagnostics](../Design/CompilerDiagnostics.ko.md) "외부 원본 내부 진단 지시문"
 
 ### 7.87 바쁜 PC에서 빌드가 도구 모음을 찾다가 몇 분씩 걸리거나 실패한다
@@ -1669,6 +1670,12 @@
 - **고침:** 목록을 처음부터 상한의 크기로 만든다. 그래도 넘친 프레임은 GPU가 그 프레임 안에서 더 성기게 다시 나눈다(`PolyteTessellate.rsf`의 `BeginPolyteRefit`). 다른 Polyte 목록이 작아서 빠졌으면 `Polyte culling lists were too small for a few frames` 줄이 나온다.
 - **확인한 것:** 고친 판으로 컷을 지나는 61프레임을 이어 찍어 빠진 곳이 없었다(2027-01-02). 다 커진 목록이 넘쳤다는 것은 짐작이다.
 - **스펙:** [Polyte 9.4.1절](../Design/Polyte/09-Displacement.ko.md)
+
+### 7.119 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다
+
+- **증상:** `--level=`과 `--set=asset.cooked_root=`로 연 Sandbox가 1초 만에 종료 코드 1로 끝난다.
+- **원인:** 그 폴더에 `CookedManifest.rman`이 없다. 쿠킹 요약이 `not published`이면 패키지는 있어도 매니페스트는 쓰이지 않는다. Sandbox는 매니페스트가 없으면 에셋 기능을 넣지 않고 시작한다. 전에는 이것을 말없이 했다.
+- **고침:** 쿠킹의 종료 코드를 보고, 로그에서 첫 `[Error]`를 고친 뒤 다시 쿠킹한다. 본 경우는 일부만 복사한 엔진 폴더에 셰이더가 읽는 `Source/ThirdParty/FidelityFX`와 `FidelityFXFrameGeneration`이 없는 것이었다. 지정한 폴더에 매니페스트가 없으면 이제 Sandbox가 Warning `asset.cooked_root has no cooked manifest`를 남긴다(`HasEngineCook`).
 
 ### 7.121 `render.polyte.tessellation=0`이어도 `Displaced Polyte surfaces do not fit` 경고가 나온다
 

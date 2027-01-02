@@ -77,3 +77,5 @@
 - [3.66 AU14 — Patch 곡선의 키 편집(개정 238)](03.66-Au14PatchCurveKeys.ko.md)
 - [3.67 AU15 — 에셋 종류의 빈틈(개정 242)](03.67-Au15AssetKinds.ko.md)
 - [3.68 그래프 오류가 표시되는 노드와 출력 로그(개정 243)](03.68-GraphErrorsAndOutputLog.ko.md)
+- [3.69 AU16 — 음성 채팅(개정 245)](03.69-Au16VoiceChat.ko.md)
+- [3.70 AU16e — 말하는 사람의 자리에서 나는 목소리(개정 249)](03.70-Au16eVoiceTalker.ko.md)

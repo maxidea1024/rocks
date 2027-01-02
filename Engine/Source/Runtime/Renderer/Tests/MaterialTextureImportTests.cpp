@@ -211,9 +211,9 @@ TEST(MaterialTextureImport_NextGraphReadsTheReplacement) {
             render::GraphPassAccesses accesses(graph);
             auto isNew = declared.Add(texture.Value());
             REQUIRE((isNew && isNew.Value()));
-            accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvCompute);
             REQUIRE(graph.AddPass(
-                passName, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects,
+                passName, render::GraphPassKind::Compute, render::GraphPassFlags::HasSideEffects,
                 accesses,
                 [out = &seen[round], read = texture.Value()](
                     render::GraphPassContext& pass) noexcept { *out = pass.Texture(read); }));
@@ -221,6 +221,7 @@ TEST(MaterialTextureImport_NextGraphReadsTheReplacement) {
         }
 
         CHECK(!bench.RetireHandle(handles[round]));
+        REQUIRE(bench.handles.Remove(handles[round]));
     }
 
     CHECK(handles[0].slot.index == handles[1].slot.index && !(handles[0] == handles[1]));
@@ -263,7 +264,7 @@ TEST(DeclaredTextures_InterleavedPassesReadEverything) {
                 REQUIRE(isNew);
                 CHECK(isNew.Value() == (ask == 0));
                 if (isNew.Value()) {
-                    accesses[pass]->Texture(texture, graphics::ResourceAccess::SrvGraphics);
+                    accesses[pass]->Texture(texture, graphics::ResourceAccess::SrvCompute);
                 }
             }
         }
@@ -271,7 +272,7 @@ TEST(DeclaredTextures_InterleavedPassesReadEverything) {
 
     for (usize pass = 0; pass < PassCount; ++pass) {
         REQUIRE(graph.AddPass(
-            passName, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects,
+            passName, render::GraphPassKind::Compute, render::GraphPassFlags::HasSideEffects,
             *accesses[pass + 1], [&reads, pass](render::GraphPassContext& context) noexcept {
                 for (const render::GraphTexture texture : reads.textures) {
                     reads.found[pass] +=

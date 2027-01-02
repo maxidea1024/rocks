@@ -154,6 +154,8 @@ private:
     Result<void> ScheduleRebuild() noexcept;
     // 행 앞 [깊이 띠][펼침 칸]을 line에 넣는다(arrow면 펼침 화살표, 아니면 빈 칸 — UE Hidden).
     Result<void> AddLead(HorizontalStack& line, uint32 depth, bool arrow, bool expanded) noexcept;
+    // 묶음과 명령 이름 앞 여백이다.
+    float NameLead() const noexcept;
     // 범주·묶음 머리 행(누르면 onClicked — 접고 펴기)이다.
     Result<void> AddHeaderRow(CommandBindingRowKind kind, const Text& shown, uint32 depth,
                               bool expanded, Delegate<void()>&& onClicked) noexcept;

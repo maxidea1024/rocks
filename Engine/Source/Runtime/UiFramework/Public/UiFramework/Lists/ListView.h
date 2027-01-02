@@ -199,6 +199,9 @@ public:
     //
     // 사용 예(메뉴 안 목록 — 메뉴가 바탕을 이미 칠했다):
     //   view.SetRowStyle(DefaultSimpleTableRowStyle());
+    //
+    // 사용 예(줄무늬가 있는 목록):
+    //   view.SetRowStyle(DefaultAlternatingTableRowStyle());
     void SetRowStyle(const TableRowStyle& style) noexcept;
     const TableRowStyle& GetRowStyle() const noexcept;
     Span<const uint64> SelectedKeys() const noexcept;
@@ -269,7 +272,8 @@ public:
     // 행 바탕을 행보다 먼저 칠한다(Styled일 때).
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     void OnChildHoverChanged(Element& child) noexcept override;
-    void OnFocusWithinChanged(uint32 user, bool within) noexcept override;
+    void OnFocusReceived(uint32 user) noexcept override;
+    void OnFocusLost(uint32 user) noexcept override;
     PointerReply OnTouchPan(const PointerEvent& move, Vec2 origin) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void OnPointerReleaseInPath(const PointerEvent& event) noexcept override;

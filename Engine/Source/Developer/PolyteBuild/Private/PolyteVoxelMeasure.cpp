@@ -4,6 +4,8 @@
 #include <Core/Math/MathUtility.h>
 #include <DeterministicMath/DeterministicMath.h>
 
+#include "PolyteVoxelSurroundings.h"
+
 namespace rocks::polyte_build {
 
 namespace {
@@ -74,10 +76,16 @@ public:
     Measurer(const VoxelSource& source, const PolyteVoxelSettings& settings, const VoxelCell& cell,
              double size) noexcept
         : source_(source), settings_(settings), cell_(cell), size_(size),
-          center_((cell.x + 0.5) * size, (cell.y + 0.5) * size, (cell.z + 0.5) * size) {
+          center_((cell.x + 0.5) * size, (cell.y + 0.5) * size, (cell.z + 0.5) * size),
+          surroundings_(source, center_, Reach(settings) * size) {
     }
 
     VoxelMeasure Run() noexcept {
+        // 어떤 광선도 맞을 것이 없다.
+        if (surroundings_.IsEmpty()) {
+            return {};
+        }
+
         if (settings_.separable) {
             if (settings_.rayCount > 1) {
                 TraceAxes();
@@ -102,6 +110,11 @@ public:
     }
 
 private:
+    // 칸의 가운데에서 광선이 세 축으로 닿는 거리다(칸 크기의 배수).
+    static double Reach(const PolyteVoxelSettings& settings) noexcept {
+        return 0.5 + (settings.separable ? 1.0 : static_cast<double>(settings.rayBackUp));
+    }
+
     VoxelMeasure Finish(double coverage) noexcept {
         if (hits_ == 0) {
             return {};
@@ -134,8 +147,9 @@ private:
             Ray ray;
             const double height = 1.0 - 2.0 * values[0];
             const double side = math::Sqrt(math::Max(1.0 - height * height, 0.0));
-            ray.direction = Vec3d(side * deterministic::CosPi(2.0 * values[1]),
-                                  side * deterministic::SinPi(2.0 * values[1]), height);
+            const deterministic::SinCos turn = deterministic::SinCosPi(2.0 * values[1]);
+            const deterministic::SinCos around = deterministic::SinCosPi(2.0 * values[3]);
+            ray.direction = Vec3d(side * turn.cosine, side * turn.sine, height);
             // 방향에서 바로 만든 직교 축이다(Duff 외 2017).
             const Vec3d& d = ray.direction;
             const double sign = d.z < 0.0 ? -1.0 : 1.0;
@@ -144,8 +158,7 @@ private:
             const Vec3d right(1.0 + sign * d.x * d.x * a, sign * b, -sign * d.x);
             const Vec3d up(b, sign + d.y * d.y * a, -d.y);
             const double radius = math::Sqrt(values[2]) * HalfDiagonal * size_;
-            ray.origin = center_ + right * (radius * deterministic::CosPi(2.0 * values[3])) +
-                         up * (radius * deterministic::SinPi(2.0 * values[3]));
+            ray.origin = center_ + right * (radius * around.cosine) + up * (radius * around.sine);
             if (!ClipToCell(center_, size_, ray)) {
                 continue;
             }
@@ -202,7 +215,7 @@ private:
         const double start = ray.enter - before;
         const double length = ray.leave + after - start;
         const Vec3d origin = ray.origin + ray.direction * start;
-        const VoxelSourceHit hit = source_.Trace(origin, ray.direction * length);
+        const VoxelSourceHit hit = surroundings_.Trace(origin, ray.direction * length);
         const bool found = hit.found;
         const double distance = start + hit.distance * length;
         if (found && before > 0.0 && distance < ray.enter) {
@@ -230,6 +243,7 @@ private:
     VoxelCell cell_;
     double size_ = 0.0;
     Vec3d center_{};
+    VoxelSurroundings surroundings_;
     VoxelMeasure measure_;
     uint32 counted_ = 0;
     uint32 hits_ = 0;

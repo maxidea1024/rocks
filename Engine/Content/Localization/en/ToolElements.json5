@@ -651,12 +651,40 @@
     "ToolElements.DockTab.Close": {
       "source": "Close Tab"
     },
+    "ToolElements.DockTab.CloseLeft": {
+      "source": "Close Tabs to the Left",
+      "note": "Tab context menu entry."
+    },
+    "ToolElements.DockTab.CloseLeftToolTip": {
+      "source": "Closes all tabs to the left of the active tab."
+    },
+    "ToolElements.DockTab.CloseOthers": {
+      "source": "Close Other Tabs",
+      "note": "Tab context menu entry."
+    },
+    "ToolElements.DockTab.CloseOthersToolTip": {
+      "source": "Closes all tabs except for the active tab."
+    },
+    "ToolElements.DockTab.CloseRight": {
+      "source": "Close Tabs to the Right",
+      "note": "Tab context menu entry."
+    },
+    "ToolElements.DockTab.CloseRightToolTip": {
+      "source": "Closes all tabs to the right of the active tab."
+    },
     "ToolElements.DockTab.CloseSidebarTab": {
       "source": "Close Tab",
       "note": "Context menu entry of a tab in the sidebar."
     },
     "ToolElements.DockTab.CloseSidebarTabToolTip": {
       "source": "Close this tab, removing it from the sidebar and its parent tab well."
+    },
+    "ToolElements.DockTab.CloseThis": {
+      "source": "Close",
+      "note": "Tab context menu entry."
+    },
+    "ToolElements.DockTab.CloseThisToolTip": {
+      "source": "Close this tab."
     },
     "ToolElements.DockTab.DockToSidebar": {
       "source": "Dock to Sidebar",

@@ -204,10 +204,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 그림자의 HZB를 만들 페이지를 고르는 CS와 만드는 CS(VirtualShadows 11장)가 더해졌다.
     // Polyte의 작은 삼각형을 가상 그림자에 채우는 CS(VirtualShadows 12장)가 더해졌다.
     // 가상 그림자의 상태를 화면에 보이는 CS(VirtualShadows 13.6절)가 더해졌다.
+    // 목록이 넘친 patch를 다시 나눌 줄을 정하는 CS(Polyte 9.4절)가 더해졌다.
+    // patch의 나누기를 세는 CS(Polyte 9.4절)가 더해졌다.
     // 표면을 미는 머티리얼을 compute로 그리는 CS 둘(머티리얼)과 patch를 나누고 모으는 CS 다섯
     // (Polyte 13.4절)이 더해졌다.
     // 같은 머티리얼을 가상 그림자에 compute로 그리는 CS 둘(Polyte 13.4.3절)이 더해졌다.
-    REQUIRE(types.Size() == 605);
+    REQUIRE(types.Size() == 607);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -776,9 +778,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절). voxel을 그리는
         // 타입은 열이고(10.6절), patch를 나누는 CS 다섯은 wave 32를 고정하는 형식에만 있다(13.4절).
         usize polyteCombinations;
-        // 가상 그림자의 CS 열아홉, Polyte를 풀에 그리는 VS·PS 넷과 CS 하나, Polyte culling CS 셋의
-        // 가상 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯과 지형의 VS·PS다(VirtualShadows
-        // 3·5장). Polyte와 같은 형식에만 있다.
+        // 가상 그림자의 CS 열아홉, Polyte를 풀에 그리는 VS·PS 넷과 CS 하나, Polyte culling CS 셋과
+        // patch를 나누는 CS의 가상 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯과 지형의
+        // VS·PS다(VirtualShadows 3·5장). Polyte와 같은 형식에만 있다.
         usize virtualShadowCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
@@ -794,7 +796,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 52, 42, 18, 13, 2, 19, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 54, 43, 18, 13, 2, 19, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);

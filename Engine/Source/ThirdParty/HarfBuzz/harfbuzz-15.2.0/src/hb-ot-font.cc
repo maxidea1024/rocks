@@ -785,7 +785,7 @@ hb_ot_get_glyph_v_origins (hb_font_t *font,
 	origin = font->y_scale < 0 ? -static_cast<hb_position_t>(cv) : static_cast<hb_position_t>(cv);
       else
       {
-	hb_glyph_extents_t extents = {0};
+	hb_glyph_extents_t extents = {};
 	if (likely (font->get_glyph_extents (*first_glyph, &extents)))
 	  origin = hb_clamp_to<hb_position_t> ((int64_t) extents.y_bearing +
 					 (((int64_t) font_advance + extents.height) >> 1));
@@ -913,7 +913,7 @@ hb_ot_draw_glyph_or_fail (hb_font_t *font,
 			  void *font_data HB_UNUSED,
 			  hb_codepoint_t glyph,
 			  hb_draw_funcs_t *draw_funcs, void *draw_data,
-			  void *user_data)
+			  void *user_data HB_UNUSED)
 {
   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
   hb_draw_session_t draw_session {draw_funcs, draw_data};
@@ -949,12 +949,12 @@ hb_ot_draw_glyph_or_fail (hb_font_t *font,
 #ifndef HB_NO_PAINT
 static hb_bool_t
 hb_ot_paint_glyph_or_fail (hb_font_t *font,
-			   void *font_data,
+			   void *font_data HB_UNUSED,
 			   hb_codepoint_t glyph,
 			   hb_paint_funcs_t *paint_funcs, void *paint_data,
 			   unsigned int palette,
 			   hb_color_t foreground,
-			   void *user_data)
+			   void *user_data HB_UNUSED)
 {
 #ifndef HB_NO_COLOR
   if (font->face->table.COLR->paint_glyph (font, glyph, paint_funcs, paint_data, palette, foreground)) return true;

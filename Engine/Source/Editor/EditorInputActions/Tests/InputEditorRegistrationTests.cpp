@@ -19,6 +19,8 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <InputActions/Haptics/HapticAttenuation.generated.h>
+#include <InputActions/Haptics/HapticAttenuation.h>
 #include <InputActions/Haptics/HapticEffectAsset.generated.h>
 #include <InputActions/Haptics/HapticEffectAsset.h>
 #include <InputActions/InputAction.generated.h>
@@ -164,7 +166,7 @@ public:
 
 } // namespace
 
-// 종류 셋이 이름·범주·만들기·창을 갖고, 만들기 묶음은 액션 메뉴에만 있다. 놓으면 남지 않는다.
+// 종류 넷이 이름·범주·만들기·창을 갖고, 만들기 묶음은 액션 메뉴에만 있다. 놓으면 남지 않는다.
 TEST(InputEditorRegistration_RegistersKindsAndEditors) {
     AssetEnv env;
     EditorShellScene shell(env);
@@ -179,12 +181,14 @@ TEST(InputEditorRegistration_RegistersKindsAndEditors) {
         StringView editor;
         bool createsContext;
     };
-    const Expected expected[] = {{ObjectTypeIdOf<input::InputAction>(), "Input Action", "",
-                                  editor::InputActionEditorName, true},
-                                 {ObjectTypeIdOf<input::InputContext>(), "Input Context", "",
-                                  editor::InputContextEditorName, false},
-                                 {ObjectTypeIdOf<input::HapticEffectAsset>(), "Haptic Effect",
-                                  "Haptics", editor::HapticEffectEditorName, false}};
+    const Expected expected[] = {
+        {ObjectTypeIdOf<input::InputAction>(), "Input Action", "", editor::InputActionEditorName,
+         true},
+        {ObjectTypeIdOf<input::InputContext>(), "Input Context", "", editor::InputContextEditorName,
+         false},
+        {ObjectTypeIdOf<input::HapticEffectAsset>(), "Haptic Effect", "Haptics",
+         editor::HapticEffectEditorName, false},
+        {ObjectTypeIdOf<input::HapticAttenuation>(), "Haptic Attenuation", "Haptics", "", false}};
     CHECK(shell.kinds.Count() == InputEditorRegistration::KindCount);
     for (const Expected& each : expected) {
         const editor::AssetKindDesc* kind = shell.kinds.FindExact(each.type);
@@ -221,7 +225,7 @@ TEST(InputEditorRegistration_RollsBackOnKindClash) {
     AssetEnv env;
     EditorShellScene shell(env);
     REQUIRE(shell.ready);
-    auto clash = shell.kinds.Register({.type = ObjectTypeIdOf<input::HapticEffectAsset>(),
+    auto clash = shell.kinds.Register({.type = ObjectTypeIdOf<input::HapticAttenuation>(),
                                        .displayName = Text(Invariant("Taken"))});
     REQUIRE(clash);
     CHECK(shell.registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
@@ -246,7 +250,8 @@ TEST(InputEditorRegistration_CreatesDefaultAssets) {
     REQUIRE(shell.registration.Register(shell.Shell(), {}));
     const TypeId haptic = ObjectTypeIdOf<input::HapticEffectAsset>();
     for (const TypeId type :
-         {ObjectTypeIdOf<input::InputAction>(), ObjectTypeIdOf<input::InputContext>(), haptic}) {
+         {ObjectTypeIdOf<input::InputAction>(), ObjectTypeIdOf<input::InputContext>(), haptic,
+          ObjectTypeIdOf<input::HapticAttenuation>()}) {
         const auto made = shell.kinds.Create({.path = "/Game/Input/New", .type = type});
         REQUIRE(made);
         CHECK(!made.Value().IsNull());

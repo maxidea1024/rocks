@@ -4,6 +4,7 @@
 #include "NetServerBots.h"
 #include "NetServerCalls.h"
 #include "NetServerCommands.h"
+#include "NetServerControl.h"
 #include "NetServerStart.h"
 #include "NetServerViews.h"
 #include "NetWorldReplication.h"
@@ -14,6 +15,7 @@
 #include <NetDiagnostics/NetMetrics.h>
 #include <NetGame/NetHostTypes.h>
 #include <NetGame/NetPlayer.h>
+#include <NetPrediction/NetServerTicks.h>
 #include <NetReplication/NetServerRpcs.h>
 #include <NetSession/NetSessionServer.h>
 #include <Object/ObjectRefs.h>
@@ -30,7 +32,9 @@ struct NetHostShared;
 
 // 서버 쪽 NetHost다: 세션 하나와 로그인한 접속자들(Docs/Design/GameNetworking 5.11.2절). 첫 World를
 // 열 때 듣기 시작해 엔진이 끝날 때까지 산다.
-class NetServerHost final : private NetSessionServerHandler, private NetServerRpcHost {
+class NetServerHost final : private NetSessionServerHandler,
+                            private NetServerRpcHost,
+                            private NetStepDriver {
 public:
     explicit NetServerHost(NetHostShared& shared) noexcept;
     ~NetServerHost() noexcept;
@@ -54,8 +58,9 @@ public:
     void Receive(GameInstance& game) noexcept;
     void Send() noexcept;
 
-    // 세션 World의 고정 스텝이 시작한다. 받아 둔 RPC를 돌린다. 게임 코드가 돈다.
-    void BeginStep() noexcept;
+    // 세션 World의 고정 스텝이 시작한다. 번호는 TickContext::fixedStepIndex다. 받아 둔 RPC를
+    // 돌린다. 게임 코드가 돈다.
+    void BeginStep(uint64 fixedStepIndex) noexcept;
     // Receive 바로 뒤에 부른다. 멈춘 World는 스텝이 없으므로 받아 둔 RPC를 여기서 돌린다(8.16절).
     void RunCallsWithoutSteps() noexcept;
 
@@ -98,6 +103,9 @@ public:
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
     // 게임이 정한 접속자의 값이다(NetHost::SetFilterData). 오류: 그런 접속자가 없으면 NotFound.
     Result<void> SetFilterData(uint32 connectionId, uint32 data) noexcept;
+    // NetHost의 같은 이름의 것이다.
+    Result<void> AddToPredictionGroup(ObjectHandle actor) noexcept;
+    void RemoveFromPredictionGroup(ObjectHandle actor) noexcept;
     // 접속자에게서 받은 RPC다. Replication이 null이면 null이다.
     const NetServerRpcs* ReceivedRpcs() const noexcept {
         return rpcs_.Get();
@@ -116,6 +124,11 @@ private:
         // 복제의 연결 번호다. 0이면 아직 없다.
         uint32 link = 0;
         NetServerStart start;
+        // link와 함께 생긴다.
+        UniquePtr<NetServerTicks> ticks;
+        NetServerTickCounts countedTicks;
+        NetInputGroupCounts countedInputs;
+        NetServerControl control;
         // 규칙을 어긴 것을 마지막으로 알린 때와 그 뒤의 수다.
         uint64 violationNs = 0;
         uint32 violations = 0;
@@ -147,12 +160,23 @@ private:
     void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override;
     void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override;
 
+    void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+    void EndStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+
     bool FindSender(uint32 link, NetRpcSender& sender) noexcept override;
     bool CanRun(ObjectHandle object) noexcept override;
     void OnViolation(uint32 link, StringView rpc, StringView what) noexcept override;
     void OnFlood(uint32 link, StringView rpc) noexcept override;
     void OnValidationFailed(uint32 link, StringView rpc) noexcept override;
 
+    // 접속자가 규칙을 어겼다. rpc는 그 RPC의 이름이고 없으면 비운다.
+    void ReportViolation(uint32 link, StringView rpc, StringView what, NetFrameKind kind) noexcept;
+    // 이 World가 시작하고 끝날 때 고정 스텝을 맡고 놓는다.
+    void DriveSteps(bool enabled) noexcept;
+    // 접속자들이 조종하는 묶음을 지금의 Pawn과 등록에 맞추고 이 tick의 입력을 정한다.
+    void PrepareInputs() noexcept;
+    // 이 접속자가 조종하는 Actor들을 controlled_에 담는다. 상태가 한 패킷에 들지 않는 것은 뺀다.
+    void ListControlled(const Entry& entry) noexcept;
     Result<void> TryListen(World& world, const MapDesc& map) noexcept;
     Result<void> TryOpenReplication(World& world) noexcept;
     // 복제의 연결 번호로 찾는다. 이미 닫힌 접속자면 null이다.
@@ -177,6 +201,8 @@ private:
     // 부른다.
     void PublishScope(Entry& entry, NetConnection& connection) noexcept;
     void PublishSending(Entry& entry, NetStatBlock& stats) noexcept;
+    // 입력의 여유와 센 것을 통계에 넣는다.
+    void PublishTicks(Entry& entry, NetStatBlock& stats) noexcept;
     void RemoveEntry(ObjectHandle player) noexcept;
     void RemoveLeftPlayers(GameInstance& game) noexcept;
     void HandleSocketFailure(ErrorCode error) noexcept;
@@ -217,12 +243,25 @@ private:
     World* world_ = nullptr;
     // World가 바뀌어도 이어 센다. 앞 World의 NetViewId가 새 시점을 가리키지 않는다.
     uint64 lastView_ = 0;
+    // 소유한 접속자의 묶음에 더한 Actor다(AddToPredictionGroup).
+    Array<ObjectHandle> predicted_{NetAllocator()};
+    // 상태가 커서 묶음에 들지 못한 까닭을 남긴 Actor다.
+    Array<ObjectHandle> toldTooLarge_{NetAllocator()};
+    // PrepareInputs가 쓴다.
+    Array<ObjectHandle> controlled_{NetAllocator()};
     Array<Guid> writtenRosters_{NetAllocator()};
     // 세션이 콜백을 부르는 동안만 있다.
     GameInstance* game_ = nullptr;
     // 앞 World들이 실행한 고정 스텝 수다.
     uint64 tickBase_ = 0;
     NetTick tick_{1};
+    // 마지막으로 시작한 고정 스텝의 tick이다. 수신 때의 tick_은 이 frame의 마지막 스텝이라 이보다
+    // 앞선다.
+    NetTick ranTick_;
+    // 이 frame이 수신을 시작한 시각이다.
+    uint64 receiveNs_ = 0;
+    // Clock frame의 간격이다. 쓰는 작업이 읽으므로 송신 앞에 정한다.
+    uint64 clockIntervalNs_ = 0;
     // 마지막 고정 스텝을 돌린 때다. World를 열 때부터 센다.
     uint64 lastStepNs_ = 0;
     // 통계에 이미 더한 값이다.

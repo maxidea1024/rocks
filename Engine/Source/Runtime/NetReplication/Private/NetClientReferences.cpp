@@ -4,6 +4,7 @@
 #include "NetReplicationLog.h"
 #include "NetStateWire.h"
 
+#include <Core/Text/NamePool.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetTypeNames.h>
 
@@ -22,6 +23,30 @@ NetClientReferences::NetClientReferences(const NetClientReplication& replication
                                          uint32 maxNewNames) noexcept
     : NetPartialReferences(registry.Names()), replication_(&replication), registry_(&registry),
       access_(access), tokens_(maxNewNames), directory_(directory), maxObjects_(maxObjects) {
+}
+
+Result<NetObjectReference> NetClientReferences::FindObject(ObjectHandle object,
+                                                           bool allowPlaced) noexcept {
+    using Found = Result<NetObjectReference>;
+    const NetObjectReference live = replication_->FindLive(object);
+    if (!live.IsNull() || object.IsNull() || !allowPlaced || directory_ == nullptr) {
+        return Found::Success(live);
+    }
+
+    const auto name = directory_->Describe(object);
+    if (!name || name.Value().IsNull()) {
+        return name ? Found::Success(live) : Found::Failure(name.Error());
+    }
+
+    // 이 표의 번호는 이쪽이 매긴다. 받은 적이 없는 이름이어도 넣어야 null과 구별된다.
+    const auto number = placed_.FindOrAdd(name.Value());
+    return number ? Found::Success(NetObjectReference{.part = number.Value()})
+                  : Found::Failure(number.Error());
+}
+
+Result<void> NetClientReferences::CheckName(Name name) noexcept {
+    const auto text = names_->Acquire(name);
+    return text ? Result<void>::Success() : Result<void>::Failure(text.Error());
 }
 
 Result<ObjectHandle> NetClientReferences::ObjectOf(const NetObjectReference& reference,

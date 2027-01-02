@@ -57,6 +57,8 @@ inline constexpr AssetId TriggerCapsule{Guid{0x64f1072f22ce4b76ull, 0x836e2fd7e2
 inline constexpr AssetId TerrainSplinePoint{Guid{0xc95a1d5f94c7429bull, 0xac5710a9eccb1d07ull}};
 // 소리(EngineAudio의 AudioComponent)
 inline constexpr AssetId AudioComponent{Guid{0x9f2b6d0e4c8147a5ull, 0xb3e17a95d2c0684full}};
+// 진동(Gameplay의 HapticComponent)
+inline constexpr AssetId HapticComponent{Guid{0xf34bdf3537264437ull, 0x987c2a41888c0bf1ull}};
 // 월드 글자(WorldText의 TextRenderActor)
 inline constexpr AssetId TextRenderActor{Guid{0x999696e97fcf4809ull, 0x943836e3bd4c6573ull}};
 
@@ -89,6 +91,7 @@ inline constexpr NamedSprite All[] = {
     {"S_TriggerCapsule", TriggerCapsule},
     {"S_TerrainSplinePoint", TerrainSplinePoint},
     {"S_AudioComponent", AudioComponent},
+    {"S_HapticComponent", HapticComponent},
     {"S_TextRenderActor", TextRenderActor},
 };
 

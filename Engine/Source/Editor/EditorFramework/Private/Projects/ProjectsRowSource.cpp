@@ -36,8 +36,4 @@ Result<void> ProjectsRowSource::BindRow(ui::Element& row, ui::TableItem item) no
     return ui::StaticElementCast<ProjectsRow>(row).Bind(item, view_.RowContent(index));
 }
 
-void ProjectsRowSource::SetRowSelected(ui::Element& row, ui::TableItem, bool selected) noexcept {
-    ui::StaticElementCast<ProjectsRow>(row).SetSelected(selected);
-}
-
 } // namespace rocks::editor

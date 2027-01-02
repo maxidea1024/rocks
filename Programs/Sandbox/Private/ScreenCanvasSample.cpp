@@ -8,8 +8,10 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <Font/EngineFontAssets.h>
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <ScreenCanvas/ScreenCanvasSubsystem.h>
+#include <ScreenCanvas/ScreenHitEvent.h>
 #include <World/Actor.generated.h>
 
 namespace sandbox {
@@ -78,6 +80,8 @@ void ScreenCanvasSample::DrawScreen(ScreenCanvas& canvas) noexcept {
     DrawTracking(canvas);
     DrawWords(canvas);
     DrawShapes(canvas);
+    DrawBlends(canvas);
+    DrawButton(canvas);
     DrawImages(canvas);
 }
 
@@ -141,6 +145,12 @@ void ScreenCanvasSample::DrawWords(ScreenCanvas& canvas) const noexcept {
     canvas.DrawBox(RectAt(below, Vec2(WrapWidth, canvas.MeasureText(Long, wrapped).y)),
                    LinearColor::White(), 1.0f, 4.0f);
     canvas.DrawText(Long, below, wrapped);
+
+    // 거리장으로 미리 구운 글꼴이다. 크게 그려도 가장자리가 또렷해야 한다.
+    ScreenTextOptions baked{.scale = 3.0f, .color = Yellow, .shadow = true};
+    baked.font.font = {EngineTextFontId.value};
+    baked.font.outline.size = 2.0f;
+    canvas.DrawText("Prebaked", Vec2(Margin, Margin + 190.0f), baked);
 }
 
 void ScreenCanvasSample::DrawShapes(ScreenCanvas& canvas) const noexcept {
@@ -164,6 +174,32 @@ void ScreenCanvasSample::DrawShapes(ScreenCanvas& canvas) const noexcept {
     canvas.FillRect(RectAt(Vec2(-28, -28), Vec2(56, 56)), Yellow);
 }
 
+void ScreenCanvasSample::DrawBlends(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    constexpr float Side = 48.0f;
+    const Vec2 corner = canvas.Size() - Vec2(Margin + Side * ui::PaintBlendCount, Margin + Side);
+    // 꼭짓점의 색이 안에서 고르게 섞여야 한다.
+    const ScreenVertex gradient[] = {{.position = corner - Vec2(0, 20), .color = {1, 0, 0, 1}},
+                                     {.position = corner + Vec2(60, -100), .color = {0, 1, 0, 1}},
+                                     {.position = corner + Vec2(120, -20), .color = {0, 0, 1, 1}}};
+    canvas.FillTriangles(gradient);
+
+    // 위는 밝고 아래는 어두운 띠 위에 반투명한 초록을 섞는 방법마다 한 칸씩 칠한다: Translucent,
+    // Opaque, Additive, Modulate, AlphaComposite, AlphaHoldout. 단색이면 둘째와 다섯째는 첫째와
+    // 같고, 마지막은 어두워지기만 한다.
+    const Vec2 strip(Side * ui::PaintBlendCount, Side * 0.5f);
+    canvas.FillRect(RectAt(corner, strip), {0.8f, 0.6f, 0.4f, 1.0f});
+    canvas.FillRect(RectAt(corner + Vec2(0, strip.y), strip), {0.1f, 0.1f, 0.2f, 1.0f});
+    const LinearColor tint{Green.r, Green.g, Green.b, 0.6f};
+    for (uint32 index = 0; index < ui::PaintBlendCount; ++index) {
+        const Vec2 min = corner + Vec2(static_cast<float>(index) * Side + 6.0f, 6.0f);
+        const Vec2 max = min + Vec2(Side - 12.0f, Side - 12.0f);
+        const ScreenVertex cell[] = {{min, tint}, {{max.x, min.y}, tint}, {max, tint}, {min, tint},
+                                     {max, tint}, {{min.x, max.y}, tint}};
+        canvas.FillTriangles(cell, static_cast<ui::PaintBlend>(index));
+    }
+}
+
 void ScreenCanvasSample::DrawImages(ScreenCanvas& canvas) const noexcept {
     using namespace ScreenCanvasSample_cpp;
     if (texture_.IsNull()) {
@@ -175,6 +211,41 @@ void ScreenCanvasSample::DrawImages(ScreenCanvas& canvas) const noexcept {
     canvas.DrawTexture(texture_, RectAt(corner, Vec2(Side, Side)));
     canvas.DrawTexture(texture_, RectAt(corner + Vec2(0, 140), Vec2(Side, Side)),
                        {.color = Green, .rotation = 45.0f});
+}
+
+void ScreenCanvasSample::DrawButton(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    // 가리키면 밝아지고 누르는 동안 초록이다. 커서가 보일 때나 손가락으로 누른다.
+    const Box2<float> button = RectAt(
+        Vec2(canvas.Size().x * 0.5f - 90.0f, canvas.Size().y - Margin - 40.0f), Vec2(180, 40));
+    const float shade = pointing_ > 0 ? 0.4f : 0.1f;
+    canvas.FillRect(button, pressing_ > 0 ? Green : LinearColor{shade, shade, shade, 0.9f});
+    canvas.DrawBox(button, LinearColor::White());
+    SystemAllocator allocator;
+    if (auto words = TryFormat(allocator, "Clicks: {}", clicks_); words) {
+        canvas.DrawText(words.Value().View(), (button.min + button.max) * 0.5f,
+                        {.centerX = true, .centerY = true});
+    }
+
+    canvas.AddHitArea("Count", button);
+}
+
+void ScreenCanvasSample::OnHitArea(const ScreenHitEvent& event) noexcept {
+    switch (event.kind) {
+    case ScreenHitEventKind::Pressed:
+        ++pressing_;
+        break;
+    case ScreenHitEventKind::Released:
+        --pressing_;
+        clicks_ += event.inside && !event.cancelled ? 1 : 0;
+        break;
+    case ScreenHitEventKind::Entered:
+        ++pointing_;
+        break;
+    case ScreenHitEventKind::Left:
+        --pointing_;
+        break;
+    }
 }
 
 Result<void> SpawnScreenCanvasSample(World& world, const Vec3d& center, double halfSize) noexcept {

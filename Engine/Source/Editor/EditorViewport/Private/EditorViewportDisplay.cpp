@@ -36,6 +36,12 @@ EditorViewportDisplayMode::SetVisualization(const EditorViewportVisualization& v
     return Result<bool>::Success(true);
 }
 
+EditorViewportDisplayMode EditorViewportDisplayMode::WithoutLighting() const noexcept {
+    return render::HasSceneLighting(viewMode)
+               ? EditorViewportDisplayMode{.viewMode = render::RenderViewMode::Unlit}
+               : *this;
+}
+
 Result<void> EditorViewportDisplayState::SetViewMode(render::RenderViewMode mode) noexcept {
     const auto changed = mode_.SetViewMode(mode);
     if (!changed) {

@@ -263,14 +263,14 @@ internal sealed class CompileStoreSession
 
         Parallel.ForEach(pending, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(request.MaxParallelism, 1, MaximumPublishThreads) }, item =>
         {
-            if (!Stopped && Attempt(() => PublishOne(item), false))
+            if (!Stopped && Attempt(() => PublishOne(item), false, publishing: true))
             {
                 Report.Publish();
             }
         });
         if (!Stopped)
         {
-            Attempt(() => new StoreCollector(store.Layout, settings).Run(store.Added), null);
+            Attempt(() => new StoreCollector(store.Layout, settings).Run(store.Added), null, publishing: true);
         }
     }
 
@@ -499,7 +499,7 @@ internal sealed class CompileStoreSession
     }
 
     // 저장소의 실패는 없는 것과 같다. 잇따른 실패만 세어 저장소를 그만 쓴다.
-    private T Attempt<T>(Func<T> work, T failed)
+    private T Attempt<T>(Func<T> work, T failed, bool publishing = false)
     {
         long started = TimeProvider.System.GetTimestamp();
         try
@@ -516,7 +516,7 @@ internal sealed class CompileStoreSession
         }
         finally
         {
-            Report.Spend(TimeProvider.System.GetElapsedTime(started));
+            Report.Spend(TimeProvider.System.GetElapsedTime(started), publishing);
         }
     }
 }

@@ -2645,6 +2645,16 @@ Result<void> Application::BuildPath(Element* target, const SharedPtr<Element>& r
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+bool Application::HasFocus(const Element& target) const noexcept {
+    for (const auto& entry : focus_) {
+        if (entry.target.Lock().Get() == &target) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool Application::IsFocusWithin(const Element& target) const noexcept {
     for (const auto& entry : focus_) {
         const auto holder = entry.target.Lock();
@@ -2716,6 +2726,13 @@ void Application::SwitchFocusPath(uint32 user, Array<WeakPtr<Element>>&& next) n
     for (usize i = 0; i < enters; ++i) {
         if (const SharedPtr<Element> node = current[i].Lock()) {
             node->OnFocusWithinChanged(user, true);
+        }
+    }
+
+    const SharedPtr<Element> focused = current.IsEmpty() ? SharedPtr<Element>{} : current[0].Lock();
+    for (usize i = current.Size(); focused && i != 0; --i) {
+        if (const SharedPtr<Element> node = current[i - 1].Lock()) {
+            node->OnFocusMovedWithin(user, *focused);
         }
     }
 }

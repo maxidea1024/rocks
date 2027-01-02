@@ -79,6 +79,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
         // 시험이 명령줄 언어의 그룹 규칙을 직접 본다(Localization LZ11).
         "Engine/Source/Runtime/EngineAssets/Private/AssetCultureGroups.h",
+        "Engine/Source/Runtime/NetGame/Private/NetClientControl.h",
         "Engine/Source/Runtime/NetGame/Private/NetReplicatedTypes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabArchetypeFinish.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
@@ -115,6 +116,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetGame/Private/NetSchemaCompare.h",
         "Engine/Source/Runtime/NetGame/Private/NetSchemaDigest.h",
         "Engine/Source/Runtime/NetGame/Private/NetServerBots.h",
+        "Engine/Source/Runtime/NetGame/Private/NetServerControl.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
@@ -184,13 +186,22 @@ public static partial class PolicyChecks
         "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Spawn/FoliageSpawnGrid.h",
         "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Stroke/FoliageStrokeActors.h",
         "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Stroke/FoliageStrokeEdits.h",
-        // 시험이 나무의 성장과 몸통의 단계를 하나씩 직접 돌린다(PlantGraph — EngineModular 링크).
+        // 시험이 나무의 성장, 몸통, 분포와 내보내기의 단계를 하나씩 직접 돌린다(PlantGraph — EngineModular 링크).
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphExport/Private/PlantBarkMaterial.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphExport/Private/PlantExportArguments.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphExport/Private/PlantExportContext.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantShaping.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantSubdividing.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantThickness.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Distribution/PlantGraftAttaching.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Distribution/PlantGraftJoining.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Distribution/PlantGraftStock.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Edits/PlantMeasures.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Export/PlantSlotList.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantBoxTree.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantGrowthState.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantLeafing.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantLightEstimate.h",
         "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantRandom.h",
         // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
@@ -304,8 +315,11 @@ public static partial class PolicyChecks
         // 시험이 RenderTrace의 CVar를 직접 등록한다(MaterialSystem 21.11절 — EngineModular 링크).
         "Engine/Plugins/Runtime/RenderTrace/Source/RenderTrace/Private/RenderTraceSettings.h",
         // 시험이 화면 기록과 에셋 사용을 창 없이 직접 본다(ScreenCanvas 10장 — EngineModular 링크).
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasCVars.h",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasFonts.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasImages.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasLayer.h",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenHitList.h",
         // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
         // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
@@ -567,6 +581,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelFill.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelMeasure.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelSource.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelSurroundings.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelThin.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWorkMesh.h",
         "Engine/Source/Runtime/NetGame/Private/NetComponentWriter.h",
