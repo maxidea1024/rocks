@@ -68,6 +68,8 @@ struct PortSystem {
     bool onlySpawnOnceOnSubticks = true;
     // 0보다 크면 시스템 고정 틱 간격(초)이다.
     float fixedTick = 0.0f;
+    // 0보다 크면 이미터 할당이 FixedCount(그 수가 상한)다.
+    int32 fixedAllocation = 0;
 };
 
 // 채널 포트 시스템 패키지 byte다. 포트 기본 객체는 시스템 하위 객체이고 채널은 channelLow다(쿠킹이
@@ -95,6 +97,11 @@ Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system,
     shape.channelConditionValue = system.conditionValue;
     scene.Build(shape);
     scene.At<PlumeEmitterVersion>(scene.emitterVersion).localSpace = system.localSpace;
+    if (system.fixedAllocation > 0) {
+        PlumeEmitterVersion& emitter = scene.At<PlumeEmitterVersion>(scene.emitterVersion);
+        emitter.allocation = ParticleAllocationMode::FixedCount;
+        emitter.preAllocationCount = system.fixedAllocation;
+    }
     const AssetId channel = system.channelLow != 0 ? SystemCookId(system.channelLow) : AssetId{};
     Array<ObjectHandle> ports(scene.env.allocator);
     if (system.write) {
@@ -843,6 +850,15 @@ TEST(PlumeChannelSpawn_FixedTickSubsteps) {
     for (usize index = 0; index < every.Size(); ++index) {
         CHECK(every[index] == once[index % once.Size()]);
     }
+}
+
+// 이미터 자리(FixedCount 4)가 합친 생성 7개보다 적으면 원소 차례로 앞 원소부터 채워 자르고(원소 0의
+// 2개, 원소 2의 2개), 표와 NDC Spawn Count는 자른 실제 수로 답한다(12.15.7절).
+TEST(PlumeChannelSpawn_DirectTruncatedByAllocation) {
+    PortSystem system = Spawner(SystemCookChannelSpawn::Direct);
+    system.fixedAllocation = 4;
+    const Array<SpawnRow> rows = SpawnFrom(system, {{1.0, 2}, {1.0, 0}, {1.0, 5}});
+    CHECK(SameRows(rows, {{0, 0, 2}, {0, 1, 2}, {2, 0, 2}, {2, 1, 2}}));
 }
 
 // 스크립트 생성 실행의 GetNDCSpawnData는 −1 셋이다.
