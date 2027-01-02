@@ -316,4 +316,4 @@ EngineTests Debug를 `--plan-only`로, 옛 도구(트렁크 `6cd50aedf8`)와 새
 
 시험은 self의 `Evidence.ChainedBuildsReuseTheGitStatusOfTheSameSources`와 `Evidence.ChainedBuildsNeverMissAnEdit`이다. 뒤의 것은 도는 도중의 편집, 고쳤다가 되돌린 편집, 실패한 빌드, 끊긴 빌드, 끝에 읽지 못한 빌드를 본다.
 
-실제 빌드로도 보았다(2027-01-02). 선행 타깃 둘(SparksCli, ShaderCompileWorker)을 둔 임시 타깃을 두 번 지었고, 시작만 이어 쓰던 때라 `git status`는 여섯 번에서 네 번이 됐다. 선행 타깃은 두 번 모두 앞 빌드의 git 상태를 썼다. 둘째 빌드에서 실행한 액션은 0개다. CPU가 바쁠 때 이어 쓴 시작의 `prepare.source-snapshot.git`은 0.8–2.1초, `git status`를 부른 곳은 4.8–14.2초였다. 조용할 때 전체가 얼마나 줄어드는지는 아직 재지 않았다.
+실제 빌드로도 보았다(2027-01-02). 선행 타깃 둘(SparksCli, ShaderCompileWorker)을 둔 임시 타깃을 두 번 지었고, 시작만 이어 쓰던 때라 `git status`는 여섯 번에서 네 번이 됐다. 선행 타깃은 두 번 모두 앞 빌드의 git 상태를 썼다. 둘째 빌드에서 실행한 액션은 0개다. CPU가 바쁠 때 이어 쓴 시작의 `prepare.source-snapshot.git`은 0.8–2.1초, `git status`를 부른 곳은 4.8–14.2초였다. 끝까지 생략한 뒤 다시 두 번 지었을 때는 선행 타깃의 시작과 끝이 모두 0.7–1.5초, 주 빌드는 5–13초였다(`git status` 두 번). 조용할 때 전체가 얼마나 줄어드는지는 아직 재지 않았다.
