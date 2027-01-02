@@ -73,7 +73,7 @@ struct MakePrefabRequest {
     // 새 에셋의 논리 경로다("/Game/Props/Camp"). 이미 쓰는 경로면 거부한다.
     StringView path;
     PrefabPivotKind pivot = PrefabPivotKind::BottomCenter;
-    // pivot이 Actor일 때 기준이 될, actors 가운데 하나다.
+    // pivot이 Actor일 때 기준이 될 Actor다. actors에 없어도 된다.
     ObjectHandle pivotActor{};
 };
 

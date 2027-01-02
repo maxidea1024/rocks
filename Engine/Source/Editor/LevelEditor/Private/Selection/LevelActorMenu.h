@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Prefab/MakePrefabFlow.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -82,6 +84,11 @@ public:
     void CloseEditConfirm() noexcept;
 
 private:
+    // Level 하위 메뉴다(UE LevelSubMenu). 고른 Actor로 prefab을 만드는 항목이 있다.
+    Result<void> FillLevel(ui::MenuBuilder& menu) noexcept;
+    bool CanMakePrefab() const noexcept;
+    void MakePrefabFromSelection() noexcept;
+
     // 대화상자 콜백의 수명 마커다(먼저 놓으면 닫힘 처리가 이 객체를 부르지 않는다).
     struct EditConfirmToken {};
 
@@ -113,6 +120,7 @@ private:
     const ui::CommandList* commands_ = nullptr;
     SharedPtr<ui::MessageDialog> editConfirm_;
     SharedPtr<EditConfirmToken> editConfirmToken_;
+    MakePrefabFlow makePrefab_;
     // 재료(에셋 세션·브라우징·종류 등록부)가 없다는 Warning을 남겼다.
     mutable bool assetServicesWarned_ = false;
     // 참조 모으기 실패를 알린 문서 revision이다(같은 실패를 메뉴마다 되풀이하지 않는다).

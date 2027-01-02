@@ -134,6 +134,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MakePrefabUserSettings::alwaysShowDialog",
+      "id": "2348a55a062d4eb58e9798836e3a7efa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MakePrefabUserSettings::pivot",
+      "id": "558893296d224b2e818352550bf97882",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::NavigationBuildUserSettings::showUnbuiltMessage",
       "id": "e0295016f27641f7af344ad40a21c786",
       "aliases": [],
@@ -423,6 +437,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::editor::MakePrefabUserSettings",
+      "id": "0afb3ea21c5c4ec3b10016ff3aec3c76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::editor::NavigationBuildUserSettings",
       "id": "d2d895f72d874c52b7c42103b7215a7c",
       "aliases": [],
@@ -446,6 +467,13 @@
       "kind": "type",
       "name": "rocks::editor::OutputLogTimestampMode",
       "id": "705c80c7dc7f45e48ddd80fd0786b278",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::PrefabPivotKind",
+      "id": "12e01a5348ac47f8baf1bc9a803509f4",
       "aliases": [],
       "retired": false
     },

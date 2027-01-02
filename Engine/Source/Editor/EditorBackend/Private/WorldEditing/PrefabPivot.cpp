@@ -12,14 +12,8 @@ namespace rocks::editor {
 
 namespace {
 
-Result<Vec3d> ActorPivot(World& world, Span<const ObjectHandle> actors,
-                         ObjectHandle pivotActor) noexcept {
-    bool listed = false;
-    for (const ObjectHandle actor : actors) {
-        listed = listed || actor == pivotActor;
-    }
-
-    if (!listed) {
+Result<Vec3d> ActorPivot(World& world, ObjectHandle pivotActor) noexcept {
+    if (pivotActor.IsNull()) {
         return Result<Vec3d>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -52,7 +46,7 @@ Result<Vec3d> FindPrefabPivot(World& world, Span<const ObjectHandle> actors, Pre
     }
 
     if (kind == PrefabPivotKind::Actor) {
-        return ActorPivot(world, actors, pivotActor);
+        return ActorPivot(world, pivotActor);
     }
 
     // 자식 Actor는 이 함수가 부모와 함께 담는다.

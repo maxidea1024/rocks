@@ -53,6 +53,21 @@ constexpr TextLiteral OutlinerAttachNoneText = Loc("LevelEditor.Outliner.AttachT
 // Detach 행 아이콘이다(Engine/Content/Editor/Icons/Actors/Detach.svg — UE Actors.Detach).
 constexpr ui::VectorImageKey OutlinerDetachIcon = ui::VectorImageKey::FromPath("Actors/Detach");
 
+// Level 하위 메뉴의 글이다(UE LevelEditorContextMenu.cpp LevelSubMenu와 LevelInstanceEditorModule의
+// Actor Selection 절).
+constexpr TextLiteral LevelMenuText = Loc("LevelEditor.ActorMenu.Level", "Level");
+constexpr TextLiteral LevelMenuToolTipText =
+    Loc("LevelEditor.ActorMenu.Level.ToolTip", "Options for interacting with this actor's level");
+constexpr TextLiteral ActorSelectionHeading =
+    Loc("LevelEditor.ActorMenu.ActorSelection", "Actor Selection");
+constexpr TextLiteral CreatePrefabText =
+    Loc("LevelEditor.ActorMenu.CreatePrefab", "Create Prefab...");
+constexpr TextLiteral CreatePrefabToolTipText =
+    Loc("LevelEditor.ActorMenu.CreatePrefab.ToolTip",
+        "Create a prefab from the selected actors and replace them with an instance of it.");
+constexpr ui::VectorImageKey LevelMenuIcon = ui::VectorImageKey::FromPath("AssetBrowser/Level");
+constexpr ui::VectorImageKey CreatePrefabIcon = ui::VectorImageKey::FromPath("AssetBrowser/Prefab");
+
 // 실패한 명령을 상태·이유·오류와 함께 경고한다.
 void WarnActorMenuCommand(const CommandResult& result, StringView action) noexcept {
     if (result.status != CommandStatus::Success) {
@@ -94,7 +109,8 @@ bool OutlinerHasAttachedChildren(World& world, ObjectHandle level,
 
 using namespace level_actor_menu_file;
 
-LevelActorMenu::LevelActorMenu(Allocator& allocator) noexcept : allocator_(allocator) {
+LevelActorMenu::LevelActorMenu(Allocator& allocator) noexcept
+    : allocator_(allocator), makePrefab_(allocator) {
 }
 
 LevelActorMenu::~LevelActorMenu() noexcept {
@@ -198,6 +214,37 @@ void LevelActorMenu::FillActorOptions(ui::MenuBuilder& menu) noexcept {
     if (commands_) {
         menu.AddCommand(LevelEditorDetachCommand, *commands_, ui::MenuCheckKind::None,
                         OutlinerDetachIcon);
+    }
+
+    // UE의 이름 없는 ActorTypeTools 절이다.
+    menu.BeginSection();
+    menu.AddSubMenu(Text(LevelMenuText),
+                    ui::MenuFill::CreateLambda(
+                        [self](ui::MenuBuilder& sub) noexcept { return self->FillLevel(sub); }),
+                    {.icon = LevelMenuIcon, .toolTip = Text(LevelMenuToolTipText)});
+}
+
+Result<void> LevelActorMenu::FillLevel(ui::MenuBuilder& menu) noexcept {
+    LevelActorMenu* self = this;
+    menu.BeginSection(Text(ActorSelectionHeading));
+    menu.AddEntry(Text(CreatePrefabText),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [self]() noexcept { self->MakePrefabFromSelection(); }),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [self]() noexcept { return self->CanMakePrefab(); }),
+                   .icon = CreatePrefabIcon,
+                   .toolTip = Text(CreatePrefabToolTipText)});
+    return Result<void>::Success();
+}
+
+bool LevelActorMenu::CanMakePrefab() const noexcept {
+    return makePrefab_.CanStart(*args_.source, *args_.context);
+}
+
+void LevelActorMenu::MakePrefabFromSelection() noexcept {
+    Array<ObjectHandle> selected(allocator_);
+    if (SelectedActors(selected)) {
+        makePrefab_.Start(*args_.owner, *args_.source, *args_.context, selected.View());
     }
 }
 

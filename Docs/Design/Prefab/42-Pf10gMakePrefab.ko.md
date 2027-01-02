@@ -79,7 +79,7 @@ Optional<PrefabSaveSpace> space;
 
 **중첩으로 넣는 인스턴스.** 고른 인스턴스의 배치를 그대로 떠서 중첩으로 저장한다(`PrefabSaveInput::nested`). NodeGuid는 원래 `instanceGuid`다. 명시 표지와 더한 노드의 NodeGuid는 `PrefabSaveInput::inputs`에 `PrefabPlacementSync::FillCaptureInput`을 넘겨야 담긴다. 인스턴스 하나만 골랐어도 새 prefab을 만든다. variant 만들기와 다르다. 부착된 인스턴스는 부모가 어디든 수집이 거부한다. 편집기도 그런 부착을 막는다(E8). 보통 Actor가 고른 인스턴스에 붙은 것도 저장할 수 없다. 둘 다 에셋을 만들기 전에 거부한다. 푸는 것은 중첩의 부착을 저장하는 일(E8, PF10f)이다. 인스턴스가 함께 고른 보통 Actor를 객체로 가리키는 경우도 거부한다(E8).
 
-**기준점.** UE와 같다. 충돌하지 않는 Component와 자식 Actor 컴포넌트까지 넣은 경계 상자를 모두 합친다. 상자가 비었으면 그 Actor의 자리를 쓴다. 모두 비었으면 World 원점이다. 기본은 바닥 가운데다.
+**기준점.** UE와 같다. 종류가 Actor면 고르지 않은 레벨 Actor도 기준이 된다. 충돌하지 않는 Component와 자식 Actor 컴포넌트까지 넣은 경계 상자를 모두 합친다. 상자가 비었으면 그 Actor의 자리를 쓴다. 모두 비었으면 World 원점이다. 기본은 바닥 가운데다.
 
 **이름과 폴더.** 고른 Actor의 이름은 원형 노드에 남는다. 폴더는 비운다. UE도 폴더를 비운다. 새 인스턴스의 폴더는 고른 Actor가 모두 같은 폴더면 그 폴더이고, 아니면 비운다. 이름은 비운다. 놓을 때와 같다. UE는 에셋의 이름을 붙이지만, Rocks는 빈 이름을 prefab 이름으로 보인다.
 
@@ -151,3 +151,15 @@ Result<Guid> MakePrefabFromActorsRecorded(EditorAssetSession& assets, Transactio
 | 본문을 두 번 인코딩한다 | 구현하며 저장하는 동안만 값을 바꿔 두는 길로 바꿨다(`LevelTransformSaveSwap`의 선례) |
 
 새 prefab을 저장해도 그것을 쓰는 인스턴스가 없어 전파는 할 일이 없다.
+
+## 만들기 화면 (PF10g5)
+
+UE `LevelInstanceEditorModule`의 Create Level Instance와 차례를 맞춘다. 코드는 LevelEditor의 `Private/Prefab`에 있다.
+
+1. viewport와 Outliner의 Actor 메뉴에 `Level` 하위 메뉴를 두고, `Actor Selection` 절에 `Create Prefab...`을 둔다. 도는 게임의 World에서는 꺼진다.
+2. 창 `New Prefab`이 기준점의 종류와 기준 Actor를 묻는다. 기준 Actor의 처음 값은 고른 첫 Actor다. 종류가 Actor가 아니면 고를 수 없고, 종류가 Actor인데 비었으면 OK가 꺼진다.
+3. `Always show dialog`를 끄면 다음부터 창을 건너뛴다. 종류와 이 값은 사용자 설정 `Editor.MakePrefab`에 남는다.
+4. 경로 창에서 새 에셋의 폴더와 이름을 고르면 `WorldCommands::MakePrefab`을 부른다.
+5. 실패하면 창 `Create from selection failed`로 까닭을 알린다. UE는 로그를 보라고만 하지만, Rocks는 거부마다 글을 둔다.
+
+UE와 다른 것: UE는 만들 수 없는 선택이면 항목을 숨긴다. Rocks는 항목을 두고 고른 뒤에 까닭을 알린다. 메뉴를 열 때마다 레벨의 참조를 모두 훑지 않기 위해서다. 체크 상자는 UE에서 단추 아래 줄이지만, 여기서는 공용 대화상자의 단추 줄 왼쪽이다.

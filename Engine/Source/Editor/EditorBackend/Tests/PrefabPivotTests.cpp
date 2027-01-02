@@ -127,9 +127,10 @@ TEST(PrefabPivot_UsesMergedBounds) {
     REQUIRE(nothing);
     CHECK(NearlyEqual(nothing.Value(), Vec3d::Zero()));
 
-    // 고르지 않은 Actor와 루트 없는 Actor는 기준이 될 수 없다.
+    // 고르지 않은 Actor도 기준이 된다. 비었거나 루트가 없으면 거부한다.
     const ObjectHandle onlyBox[] = {box};
-    CHECK(pivot(onlyBox, PrefabPivotKind::Actor, point).Error() == ErrorCode::InvalidArgument);
+    CHECK(pivot(onlyBox, PrefabPivotKind::Actor, point));
+    CHECK(pivot(onlyBox, PrefabPivotKind::Actor, {}).Error() == ErrorCode::InvalidArgument);
     CHECK(pivot(all, PrefabPivotKind::Actor, rootless.Value()).Error() ==
           ErrorCode::InvalidArgument);
     const ObjectHandle dead[] = {ObjectHandle{}};

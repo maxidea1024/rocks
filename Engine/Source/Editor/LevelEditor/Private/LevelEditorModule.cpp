@@ -26,6 +26,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/MakePrefabUserSettings.generated.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Panels/PanelIcons.h>
@@ -216,6 +217,11 @@ public:
 
         if (registered) {
             registered = context.RegisterSettings<OutlinerUserSettings>();
+        }
+
+        // 고른 Actor로 prefab을 만드는 창의 값이다(Docs/Design/Prefab 16.45.21절).
+        if (registered) {
+            registered = context.RegisterSettings<MakePrefabUserSettings>();
         }
 
         return registered;
