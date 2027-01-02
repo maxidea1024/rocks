@@ -399,6 +399,7 @@ private:
 
         panel.Value()->SetKinds(context.kinds);
         panel.Value()->SetBrowsing(context.assetBrowsing);
+        panel.Value()->SetMissingEditorReport(context.assets, context.notifications);
         // 패널 안에서 뿌리를 바꿔도(Make Root·두 번 누르기) 다시 열 때 그 뿌리를 보인다.
         auto* self = this;
         panel.Value()->SetOnRootsChanged(Delegate<void(Span<const AssetId>)>::CreateLambda(

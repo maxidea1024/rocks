@@ -24,6 +24,8 @@ class VerticalStack;
 namespace rocks::editor {
 
 class AssetKindRegistry;
+class EditorAssetSession;
+class EditorNotifications;
 class ReferenceViewerTreeSource;
 class ShellAssetBrowsing;
 struct PanelSelfCheckContext;
@@ -58,6 +60,14 @@ public:
 
     void SetBrowsing(ShellAssetBrowsing* browsing) noexcept {
         browsing_ = browsing;
+    }
+
+    // 편집기가 없는 에셋을 열 때의 알림과 Edit 항목의 툴팁에 쓴다(둘 다 이 패널보다 오래 산다).
+    // 주지 않으면 로그만 남는다.
+    void SetMissingEditorReport(EditorAssetSession* session,
+                                EditorNotifications* notifications) noexcept {
+        session_ = session;
+        notifications_ = notifications;
     }
 
     // 뿌리가 바뀔 때(SetRoots 성공 — 패널 안 Make Root·두 번 누르기 포함) 새 뿌리로 부른다. 모듈이
@@ -117,6 +127,8 @@ private:
     void MakeRoot(AssetId asset) noexcept;
     void OpenAsset(AssetId asset) noexcept;
     bool CanOpenAsset(AssetId asset) const noexcept;
+    // Edit 항목의 툴팁이다. 열 수 있으면 비었고, 편집기가 없으면 그 까닭이다.
+    Text EditToolTip(AssetId asset) noexcept;
     void ToggleKind(uint32 bit) noexcept;
     Result<SharedPtr<ui::Element>> MakeFiltersMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeRowMenu() noexcept;
@@ -127,6 +139,8 @@ private:
     const AssetIndex& index_;
     SharedPtr<ui::TextShaper> shaper_;
     AssetKindRegistry* kinds_ = nullptr;
+    EditorAssetSession* session_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
     Delegate<void(Span<const AssetId>)> rootsChanged_;
     ShellAssetBrowsing* browsing_ = nullptr;
     ReferenceViewerModel model_;

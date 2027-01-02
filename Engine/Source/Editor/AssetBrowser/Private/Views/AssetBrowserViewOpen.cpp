@@ -2,6 +2,7 @@
 
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserLog.h"
+#include "../AssetEditorMissing.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserMenuRows.h"
 
@@ -45,8 +46,10 @@ void AssetBrowserView::OpenAsset(uint32 item) noexcept {
 
     const AssetBrowserType& type = model_.Type(entry.type);
     if (kinds_ == nullptr || !kinds_->CanOpen(type.id)) {
-        Log::Info(LogAssetBrowser, "No editor is registered for '{Type}': {Path}", type.name.View(),
-                  entry.path.View());
+        NotifyAssetEditorMissing(
+            allocator_, notifications_,
+            AssetEditorMissingText(session_, kinds_, type.id, entry.path.View()),
+            entry.path.View());
         return;
     }
 

@@ -1,6 +1,7 @@
 #include "ReferenceViewerPanel.h"
 
 #include "../AssetBrowserLog.h"
+#include "../AssetEditorMissing.h"
 #include "../Model/AssetBrowserIcons.h"
 #include "ReferenceViewerTexts.h"
 #include "ReferenceViewerTreeRow.h"
@@ -500,6 +501,16 @@ bool ReferenceViewerPanel::CanOpenAsset(AssetId asset) const noexcept {
     return found && kinds_->CanOpen(found.Value()->type);
 }
 
+Text ReferenceViewerPanel::EditToolTip(AssetId asset) noexcept {
+    const auto found = index_.FindById(asset);
+    if (!found || session_ == nullptr || CanOpenAsset(asset)) {
+        return {};
+    }
+
+    const AssetIndexEntry& entry = *found.Value();
+    return AssetEditorMissingText(*session_, kinds_, entry.type, entry.path.View());
+}
+
 void ReferenceViewerPanel::OpenAsset(AssetId asset) noexcept {
     if (kinds_ == nullptr) {
         return;
@@ -515,6 +526,15 @@ void ReferenceViewerPanel::OpenAsset(AssetId asset) noexcept {
 
     const AssetIndexEntry& entry = *found.Value();
     if (!kinds_->CanOpen(entry.type)) {
+        if (session_ == nullptr) {
+            Log::Info(LogAssetBrowser, "No editor is available for '{Path}'", entry.path.View());
+            return;
+        }
+
+        NotifyAssetEditorMissing(
+            allocator_, notifications_,
+            AssetEditorMissingText(*session_, kinds_, entry.type, entry.path.View()),
+            entry.path.View());
         return;
     }
 
@@ -575,7 +595,8 @@ Result<SharedPtr<ui::Element>> ReferenceViewerPanel::MakeRowMenu() noexcept {
                        [self, target]() noexcept { self->OpenAsset(target); }),
                    .canExecute = Delegate<bool()>::CreateLambda(
                        [self, target]() noexcept { return self->CanOpenAsset(target); }),
-                   .icon = ReferenceViewerEditIcon});
+                   .icon = ReferenceViewerEditIcon,
+                   .toolTip = EditToolTip(target)});
     menu.AddEntry(Text(ReferenceViewerBrowseText),
                   {.execute = Delegate<void()>::CreateLambda([self, target]() noexcept {
                        if (auto shown = self->browsing_->ShowAsset(target); !shown) {

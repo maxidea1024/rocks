@@ -490,6 +490,8 @@ private:
     // FContentBrowserCommands). 폴더 하나면 그 폴더로 가고, 아니면 고른 에셋을 모두 연다.
     bool HasSelection() const noexcept;
     bool CanOpenSelection() const noexcept;
+    // Edit 항목의 툴팁이다. 고른 에셋 하나에 편집기가 없으면 그 까닭이다.
+    Text SelectionEditToolTip() noexcept;
     void OpenSelection() noexcept;
     // 쓸 수 있는 에셋을 저장한다. 바뀌지 않은 것은 건너뛴다.
     bool CanSaveSelection() const noexcept;

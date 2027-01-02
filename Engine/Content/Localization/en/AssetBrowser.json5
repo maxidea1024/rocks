@@ -455,6 +455,12 @@
     "AssetBrowser.Menu.ShowInFolder": {
       "source": "Show in Folder"
     },
+    "AssetBrowser.Open.NoEditor": {
+      "source": "No editor is available for {Asset}."
+    },
+    "AssetBrowser.Open.NotEditable": {
+      "source": "A {Type} does not support being edited!"
+    },
     "AssetBrowser.Operation.Create": {
       "source": "Create"
     },
