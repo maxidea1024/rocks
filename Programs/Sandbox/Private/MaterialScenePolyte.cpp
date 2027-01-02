@@ -573,14 +573,14 @@ Span<const uint8> PolyteSceneSectionStates(const PolyteSceneRun& run, uint32 obj
                : Span<const uint8>();
 }
 
-render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase) noexcept {
+render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase,
+                                     bool showsObjects) noexcept {
     render::ViewDesc view;
     if (run.cameraMoves) {
         view.cameraLocation = Vec3d(0.0, CameraMoveSide * phase, CameraMoveUp * phase);
     }
 
-    if (run.cutMicroTriangles != 0 && phase != PolyteScenePhases - 1) {
-        // 물체가 모두 카메라 뒤에 있다.
+    if (!showsObjects) {
         view.cameraLocation = Vec3d(1.0e5, 0.0, 0.0);
     }
 

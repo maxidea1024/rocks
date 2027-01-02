@@ -157,7 +157,9 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateBricks = 23u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenInstances = 24u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenNodes = 25u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenClusters = 26u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 27u;
+// 더 성기게 다시 나눠도 목록에 들지 않아 빠진 변위 patch가 있으면 1이다(9.4.1절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateDicingLost = 27u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 28u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -175,7 +177,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift
 ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
                             PolyteItemHardware) == 0u,
                            "the attachment must not reach the item flags");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateHiddenClusters < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateDicingLost < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

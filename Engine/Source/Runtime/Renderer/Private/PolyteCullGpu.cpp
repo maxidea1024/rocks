@@ -636,7 +636,9 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
                      settings.maxMicroTriangles, dicing_.Scale());
     }
 
-    if (grown.dicingOverflow && dicing_.IsLowest() && !dicingOverflowReported_) {
+    // 배율을 더 낮출 수 있으면 다음 프레임부터 든다. 가장 낮은 배율로 그린 프레임만 본다.
+    const bool usedLowest = usedDicing > 0.0f && usedDicing <= dicing_.Scale();
+    if (grown.dicingOverflow && dicing_.IsLowest() && usedLowest && !dicingOverflowReported_) {
         dicingOverflowReported_ = true;
         Log::Warning(LogRenderer,
                      "Displaced Polyte surfaces do not fit even with the largest triangles: "

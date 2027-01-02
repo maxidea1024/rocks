@@ -297,7 +297,10 @@ void PolyteTessellateArgsCompute() {
         threads = (end - begin) * PolyteTessellationGroupSize;
     } else {
         polyteState.InterlockedMax(PolyteStateMaterialClusters * 4u, clusters);
-        ReportPolyteTessellation(max(pending, patches), polyteTessellation.Load(PolyteTessellationWanted * 4u));
+        const uint triangles = polyteTessellation.Load(PolyteTessellationWanted * 4u);
+        const bool isLost = max(pending, patches) > limits.x || triangles > limits.y;
+        ReportPolyteTessellation(max(pending, patches), triangles);
+        polyteState.InterlockedMax(PolyteStateDicingLost * 4u, isLost ? 1u : 0u);
         polyteTessellation.Store(PolyteTessellationPatchStart * 4u, PolyteTessellate.polyteTessellationPlaces.z);
     }
 

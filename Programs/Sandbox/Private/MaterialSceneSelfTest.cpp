@@ -14355,6 +14355,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     // page가 다 올라오는 프레임은 실행마다 다를 수 있다. 움직임은 이 주기로 되풀이하므로 두 그림을
     // 같은 자리에서 읽는다.
     constexpr uint32 PolyteScenePeriod = PolyteScenePhases;
+    // 앞 프레임까지 page가 모두 올라왔는가다.
+    bool allLoaded = false;
     bool ok = true;
     bool finished = false;
     for (uint32 step = 0; ok && !finished && step < MaxPolyteSceneFrames; ++step) {
@@ -14363,7 +14365,11 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RendererFramePacket packet;
         packet.scene = PolyteSceneId;
         const uint32 phase = step % PolyteScenePeriod;
-        const render::ViewDesc view = MakePolyteSceneView(run, phase);
+        // 목록이 넘치는 그림은 대조하는 프레임에 물체가 처음 보여야 한다. 먼저 한 번 보이면 CPU가
+        // 배율을 낮춰 다시 나누는 길을 지나지 않는다.
+        const bool showsObjects =
+            run.cutMicroTriangles == 0 || (allLoaded && phase == PolyteScenePeriod - 1);
+        const render::ViewDesc view = MakePolyteSceneView(run, phase, showsObjects);
         packet.views = Span<const render::ViewDesc>(&view, 1);
         // hit proxy는 집기 요청이 있는 프레임에만 그린다.
         render::EditorPickRequest pick;
@@ -14454,8 +14460,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                                     ? stats.requestedPages != 0 && stats.pendingReads == 0 &&
                                           stats.streamingPages >= stats.requestedPages
                                     : stats.rootPages + stats.streamingPages == pageCount;
+            allLoaded = loaded;
             // 쓸 page가 모두 올라온 뒤, 주기의 마지막 프레임에 대조한다.
-            finished = ok && phase == PolyteScenePeriod - 1 && (!polyte || loaded);
+            finished = ok && phase == PolyteScenePeriod - 1 && (!polyte || loaded) && showsObjects;
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::PolyteStatistics statistics = gpu.PolyteStatisticsNow();

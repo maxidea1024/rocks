@@ -407,8 +407,9 @@ struct PolyteSceneGroups {
     rocks::render::RenderInstanceGroupUpdate updates[PolyteSceneMaxInstances];
 };
 
-rocks::render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run,
-                                            rocks::uint32 phase) noexcept;
+// showsObjects가 거짓이면 물체가 모두 카메라 뒤에 있다.
+rocks::render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, rocks::uint32 phase,
+                                            bool showsObjects = true) noexcept;
 // polyte가 거짓이면 보통 메시로 그린다. 참이면 원래 삼각형을 그대로 고르고, 잎 다발은 voxel을
 // 고른다.
 rocks::render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
