@@ -311,8 +311,18 @@ TEST(Terrain_RenderSendVisibilityAndShadow) {
     SendRig& rig = pair.rig;
     REQUIRE(rig.On(pair.components[0],
                    [](TerrainComponent& value) noexcept { value.SetVisibility(false); }));
+    // 아직 빼지 않았다. 뺀 뒤에는 보낼 높이 자료만 있다(숨은 것은 묻는 쪽이 가른다).
+    const auto hasRow = [&](bool sent) noexcept {
+        const auto same = rig.On(pair.components[0], [sent](TerrainComponent& value) noexcept {
+            const SceneRowRef row = value.SceneRow();
+            return row.kind == SceneRowKind::Terrain && !row.slot.IsNull() == sent;
+        });
+        return same && same.Value();
+    };
+    CHECK(hasRow(true));
     REQUIRE(rig.Tick());
     CHECK(rig.scene.componentCount == 1 && !rig.IsSent(pair.components[0]));
+    CHECK(hasRow(false));
 
     REQUIRE(rig.On(pair.components[0],
                    [](TerrainComponent& value) noexcept { value.SetCastHiddenShadow(true); }));

@@ -553,6 +553,13 @@ SlotHandle TerrainComponent::RenderSceneComponent() const noexcept {
     return isCurrent ? renderState_.component : SlotHandle{};
 }
 
+SceneRowRef TerrainComponent::SceneRow() const noexcept {
+    const SlotHandle sent = RenderSceneComponent();
+    const bool isComing = heightmapSlot_.heightmap &&
+                          (sendError_ == ErrorCode::None || sendError_ == ErrorCode::NotReady);
+    return !sent.IsNull() || isComing ? SceneRowRef{SceneRowKind::Terrain, sent} : SceneRowRef{};
+}
+
 void TerrainComponent::SendRenderValues() noexcept {
     RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
     const uint64 serial = scene != nullptr ? scene->ConnectionSerial() : 0;

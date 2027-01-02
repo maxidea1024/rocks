@@ -132,6 +132,12 @@ BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) 
     return Built::Success(desc);
 }
 
+// 대기 중인 행에서 끄는 플래그다. 화면, 그림자, 광선, 간접 조명이 이것으로 그릴지를 정한다.
+constexpr uint32 StandbyClearedFlags = render::RenderInstanceVisible |
+                                       render::RenderInstanceCastShadow |
+                                       render::RenderInstanceCastVolumetricTranslucentShadow |
+                                       render::RenderInstanceIndirectWhileHidden;
+
 // 메시와 입자 행이 함께 쓰는 PrimitiveComponent 행 값이다(Plume 10.18.3절). distances에는 그리기
 // 거리·투명 정렬을 채운다. 정적 조명 플래그와 메시 몫(WPO·뒷면·거리장 bias)은 부르는 쪽이 더한다.
 // 인스턴스 플래그(Renderer 26.3·26.7절)의 setter는 render state를 다시 만든다.
@@ -2323,6 +2329,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         // 모든 행이 같은 PrimitiveComponent 값을 읽는다(Plume 10.18.3절 — 메시와 입자 공용).
         (void)world_->With<PrimitiveComponent>(
             primitive.component, [&](PrimitiveComponent& component) noexcept {
+                primitive.isStandby = component.IsRenderStandby();
                 ReadPrimitiveRowValues(component, matrix, location, wireframeColor, customDepth,
                                        distances, flags);
                 if (needsAdd) {
@@ -2408,6 +2415,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                         flags |= render::RenderInstancePolyteOnly;
                     }
                 });
+        }
+
+        // 대기 중인 것은 장면에 두고 아무 데도 그리지 않는다(Hlod 6.3절).
+        if (primitive.isStandby) {
+            flags &= ~StandbyClearedFlags;
         }
 
         flags |= selection;

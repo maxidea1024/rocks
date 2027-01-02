@@ -233,6 +233,14 @@ public:
         return SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_};
     }
 
+    SceneRowRef SceneRow() const noexcept override {
+        // 만들기를 마쳤는데 자리가 없으면 그릴 메시가 없는 것이다.
+        const bool isComing = IsSystemStateDirty(SystemStateKind::Render);
+        return HasRenderPrimitive() || isComing
+                   ? SceneRowRef{SceneRowKind::Primitive, RenderPrimitiveSlot()}
+                   : SceneRowRef{};
+    }
+
     // --- 거리장 그림자(Renderer 37.5i절 RD4b) ---
 
     // 렌더 등록이 싣는 값이다: 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다.

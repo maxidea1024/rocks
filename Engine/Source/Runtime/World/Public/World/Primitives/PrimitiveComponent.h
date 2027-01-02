@@ -36,6 +36,7 @@
 #include <World/Primitives/HlodBatching.h>
 #include <World/Primitives/LightmapType.h>
 #include <World/Primitives/NavigationGeometryExport.h>
+#include <World/Primitives/SceneRowRef.h>
 #include <World/Primitives/ShadowCacheBehavior.h>
 
 namespace rocks {
@@ -325,6 +326,33 @@ public:
 
     void SetRenderInDepthPass(bool render) noexcept {
         ChangeField(&PrimitiveComponent::AssignRenderInDepthPass, render);
+    }
+
+    // 렌더 대기인지다(Docs/Design/Hlod 6.3절). 보이는 컴포넌트를 장면에 넣어 메시, 머티리얼,
+    // 셰이더, 텍스처를 보통 물체처럼 준비하되 어느 pass에도 그리지 않는다. 그림자, 광선, 간접광에도
+    // 없다.
+    bool IsRenderStandby() const noexcept {
+        return renderStandby_;
+    }
+
+    // 처음 값은 거짓이고 저장하지 않는다. 숨김이 앞선다: 숨은 것은 대기여도 장면에 없다. 끄면 다음
+    // 프레임부터 그린다. 메시와 입자에 듣고, 지형에는 듣지 않는다.
+    //
+    // 사용 예(보이기 전에 미리 준비한다):
+    //   mesh.SetRenderStandby(true);
+    //   mesh.SetVisibility(true);
+    //   if (scene->ComponentReadiness(mesh).IsSettled()) { mesh.SetRenderStandby(false); }
+    void SetRenderStandby(bool standby) noexcept {
+        if (renderStandby_ != standby) {
+            renderStandby_ = standby;
+            MarkRenderStateDirtyIfPresent();
+        }
+    }
+
+    // 렌더 장면에 만든 것이다. 기반은 만들지 않는다. RenderSceneSubsystem::ComponentReadiness가
+    // 묻는다.
+    virtual SceneRowRef SceneRow() const noexcept {
+        return {};
     }
 
     bool IsVisibleInReflectionCaptures() const noexcept {
@@ -2418,6 +2446,8 @@ private:
     ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;
     // ApplyPhysicsTransform 안이다(OnTransformUpdated가 body로 되돌려 보내지 않는다).
     ROCKS_NATIVE() bool applyingPhysicsResult_ = false;
+    // 렌더 대기다(SetRenderStandby — 실행 상태).
+    ROCKS_NATIVE() bool renderStandby_ = false;
     // navigation system 표지다(NavigationTrackTag — 실행 상태).
     ROCKS_NATIVE() uint8 navigationTrackTag_ = 0;
     // ArriveNavigationGeometry 안이다.

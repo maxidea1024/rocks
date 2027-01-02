@@ -36,6 +36,7 @@
 #include <WorldIntegration/Rendering/ParticleMeshView.h>
 #include <WorldIntegration/Rendering/ParticleResourceGroup.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
+#include <WorldIntegration/Rendering/RenderComponentReadiness.h>
 #include <WorldIntegration/Rendering/RenderPrimitiveReadiness.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/ReadbackRequestQueue.h>
@@ -327,6 +328,13 @@ public:
     // 만들지 못한 것은 여기서 알 수 없고 업로드 작업이 오류를 남긴다. 입자 행도 받아들여지면
     // Drawn이고, 묶음의 머티리얼은 ParticleMaterialOf로 묻는다.
     RenderPrimitiveReadiness PrimitiveReadiness(RenderPrimitiveId primitive) const noexcept;
+    // 컴포넌트를 지금 그릴 수 있는가다(Docs/Design/Hlod 6.3절). 지형도 답하고, 장면에 아직 없는
+    // 것과 들 일이 없는 것을 가른다. 나머지는 PrimitiveReadiness와 같다. 이 World의 컴포넌트여야
+    // 한다.
+    RenderComponentReadiness ComponentReadiness(const PrimitiveComponent& component) const noexcept;
+    // 지형 component의 답이다. component는 RenderTerrainScene::AddComponent가 준 것이다. 모르는
+    // handle은 Waiting이다.
+    RenderComponentReadiness TerrainReadiness(SlotHandle component) const noexcept;
 
     // --- 입자 행(Docs/Design/Renderer 23.7절, Docs/Design/Plume 10.18.3절) ---
     // 입자 물체 하나(RenderInstanceKind::Particles)를 장면에 넣는다. 메시·머티리얼을 기다리지 않아
@@ -870,6 +878,9 @@ private:
         // predecessor가 LOD만 다른 이 프리미티브의 앞 모습이다. 기다리는 중에 그 LOD로 되돌아가면
         // 새로 보내지 않고 되살린다.
         bool canRestorePredecessor = false;
+        // 렌더러에 보낸 행이 대기 중이라 아무 데도 그리지
+        // 않는다(PrimitiveComponent::IsRenderStandby).
+        bool isStandby = false;
         // 정적 메시의 LOD를 다시 볼 차례다(MarkLodDirty).
         bool lodDirty = false;
         // LOD 표에 항목을 넣지 못했다. 다음 프레임에 다시 넣는다.
@@ -1249,6 +1260,8 @@ private:
     void PreparePrimitive(Primitive& primitive) noexcept;
     // PrimitiveReadiness의 판정에서 앞 모습(predecessor)을 뺀 것이다.
     RenderPrimitiveReadiness JudgePrimitive(const Primitive& primitive) const noexcept;
+    // 대기 중인 primitive에 필요한 텍스처 mip이 아직 오는 중인가다.
+    bool AwaitsStandbyTextures(const Primitive& primitive) const noexcept;
     // 그리고 있는 프리미티브의 답에 Polyte 대체 머티리얼의 상태를 더한다.
     void JudgePolyteOverrides(const Primitive& primitive,
                               RenderPrimitiveReadiness& out) const noexcept;
@@ -1885,6 +1898,7 @@ private:
                                       const TerrainTextureEdit& edit, bool movesSurface) noexcept;
     // 지형 항목을 찾는다(모르는 handle은 null).
     TerrainEntry* FindTerrain(SlotHandle component) noexcept;
+    const TerrainEntry* FindTerrain(SlotHandle component) const noexcept;
     // 이 World가 아는 머티리얼인가다. 다른 World의 런타임 머티리얼 번호는 받지 않는다(연결 하나에
     // World가 여럿 붙을 수 있다).
     bool IsKnownTerrainMaterial(const SceneMaterialRef& material) const noexcept;

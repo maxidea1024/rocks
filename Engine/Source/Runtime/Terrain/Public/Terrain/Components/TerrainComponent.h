@@ -279,6 +279,9 @@ public:
     //   auto request = scene->RequestGrassMap(component.RenderSceneComponent(), wanted);
     SlotHandle RenderSceneComponent() const noexcept;
 
+    // 높이 자료가 있으면 장면에 보낼 것이 있다. 보내기에 실패한 것은 기다려도 오지 않는다.
+    SceneRowRef SceneRow() const noexcept override;
+
     // 그리는 런타임 머티리얼이다(UE GetMaterialInstanceDynamic). index는 원본 머티리얼 목록
     // (TerrainCombinations::sources)의 번호이고, LOD 머티리얼을 따로 두지 않았으면 0 하나다. 주인의
     // useDynamicMaterialInstance가 꺼졌거나 그리지 않거나 번호가 밖이면 null이다. 이 번호에 직접

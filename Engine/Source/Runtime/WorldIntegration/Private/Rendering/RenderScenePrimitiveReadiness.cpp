@@ -1,8 +1,10 @@
 #include <WorldIntegration/Rendering/RenderPrimitiveReadiness.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <World/Primitives/PrimitiveComponent.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Textures/TextureUseRecorder.h>
 
 // 프리미티브 하나를 지금 그릴 수 있는지의 판정이다(Docs/Design/Terrain 6.8.8절). 규칙은 공개 헤더
 // 주석을 따른다.
@@ -20,6 +22,11 @@ RenderSceneSubsystem::PrimitiveReadiness(RenderPrimitiveId primitive) const noex
         return own;
     }
 
+    // 대기 중이던 앞 모습은 화면에 없다.
+    if (primitives_[found->predecessor].isStandby) {
+        return own;
+    }
+
     // 앞 모습도 아직 올라가는 중일 수 있으므로 같은 규칙으로 본다.
     RenderPrimitiveReadiness shown = JudgePrimitive(primitives_[found->predecessor]);
     if (shown.state != RenderPrimitiveReadinessState::Drawn) {
@@ -33,6 +40,90 @@ RenderSceneSubsystem::PrimitiveReadiness(RenderPrimitiveId primitive) const noex
     shown.overridesPending = shown.overridesPending && isComing;
     shown.error = own.error;
     return shown;
+}
+
+RenderComponentReadiness
+RenderSceneSubsystem::ComponentReadiness(const PrimitiveComponent& component) const noexcept {
+    RenderComponentReadiness out;
+    const SceneRowRef row = component.SceneRow();
+    if (connection_ == nullptr || !component.IsRegistered() || !component.IsVisible() ||
+        row.kind == SceneRowKind::None) {
+        return out;
+    }
+
+    if (row.kind == SceneRowKind::Terrain) {
+        return TerrainReadiness(row.slot);
+    }
+
+    const RenderPrimitiveId id{row.slot};
+    const RenderPrimitiveReadiness primitive = PrimitiveReadiness(id);
+    out.error = primitive.error;
+    out.usesDefaultMaterial = primitive.usesDefaultMaterial;
+    out.lodsPending = primitive.lodsPending;
+    out.overridesPending = primitive.overridesPending;
+    switch (primitive.state) {
+    case RenderPrimitiveReadinessState::NotInScene:
+    case RenderPrimitiveReadinessState::Waiting:
+        out.state = RenderComponentReadinessState::Waiting;
+        break;
+    case RenderPrimitiveReadinessState::Drawn:
+        out.state = RenderComponentReadinessState::Drawn;
+        out.texturesPending = component.IsRenderStandby() && AwaitsStandbyTextures(*Find(id));
+        break;
+    case RenderPrimitiveReadinessState::Unavailable:
+        // 메시가 비었을 뿐이면 그릴 것이 없는 것이다.
+        out.state = primitive.error == ErrorCode::None ? RenderComponentReadinessState::Excluded
+                                                       : RenderComponentReadinessState::Unavailable;
+        break;
+    }
+
+    return out;
+}
+
+RenderComponentReadiness
+RenderSceneSubsystem::TerrainReadiness(SlotHandle component) const noexcept {
+    RenderComponentReadiness out;
+    out.state = RenderComponentReadinessState::Waiting;
+    const TerrainEntry* const entry = FindTerrain(component);
+    // 값을 바꾸는 중이면 렌더러가 받은 앞 값으로 그린다.
+    if (connection_ == nullptr || entry == nullptr || !entry->addSent) {
+        return out;
+    }
+
+    for (const SceneMaterialRef& material : entry->sentMaterials) {
+        MaterialRenderInfo info;
+        if (material.IsNull() || !connection_->FindMaterial(material, info)) {
+            continue;
+        }
+
+        const RenderSceneShaderReadiness shaders = connection_->ShaderReadinessOf(material);
+        if (info.state != MaterialRenderState::Failed &&
+            shaders == RenderSceneShaderReadiness::Waiting) {
+            return out;
+        }
+
+        out.usesDefaultMaterial = out.usesDefaultMaterial ||
+                                  info.state == MaterialRenderState::Failed ||
+                                  IsRenderSceneShaderFatal(shaders);
+    }
+
+    out.state = RenderComponentReadinessState::Drawn;
+    return out;
+}
+
+bool RenderSceneSubsystem::AwaitsStandbyTextures(const Primitive& primitive) const noexcept {
+    TextureUseRecorder* const recorder = connection_->TextureUses();
+    if (recorder == nullptr) {
+        return false;
+    }
+
+    // 쓰는 텍스처를 아직 적지 않았다. 텍스처를 쓰지 않는 물체는 적은 뒤에도 사용자가 없다.
+    if (primitive.textures.usesDirty) {
+        return true;
+    }
+
+    return !primitive.textures.user.IsNull() &&
+           !recorder->IsUserSettled(primitive.textures.user, TextureUserId{});
 }
 
 RenderPrimitiveReadiness

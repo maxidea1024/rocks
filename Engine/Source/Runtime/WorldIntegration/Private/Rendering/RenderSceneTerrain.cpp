@@ -331,14 +331,20 @@ Result<void> RenderSceneSubsystem::DrawToTarget(const SceneTerrainTarget& wanted
 
 // --- component ---
 
-RenderSceneSubsystem::TerrainEntry*
-RenderSceneSubsystem::FindTerrain(SlotHandle component) noexcept {
+const RenderSceneSubsystem::TerrainEntry*
+RenderSceneSubsystem::FindTerrain(SlotHandle component) const noexcept {
     if (component.IsNull() || component.index >= terrains_.Size()) {
         return nullptr;
     }
 
-    TerrainEntry& entry = terrains_[component.index];
+    const TerrainEntry& entry = terrains_[component.index];
     return entry.live && entry.generation == component.generation ? &entry : nullptr;
+}
+
+RenderSceneSubsystem::TerrainEntry*
+RenderSceneSubsystem::FindTerrain(SlotHandle component) noexcept {
+    return const_cast<TerrainEntry*>(
+        static_cast<const RenderSceneSubsystem*>(this)->FindTerrain(component));
 }
 
 bool RenderSceneSubsystem::IsKnownTerrainMaterial(const SceneMaterialRef& material) const noexcept {

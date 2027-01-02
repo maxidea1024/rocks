@@ -13,7 +13,9 @@ bool WantsRenderScenePrimitive(const PrimitiveComponent& component) noexcept {
         component.CastsHiddenShadow() && component.CastsShadow() && component.CastsDynamicShadow();
     const bool hiddenContributor = component.AffectsIndirectLightingWhileHidden() &&
                                    component.AffectsDynamicIndirectLighting();
-    if (!(component.IsVisible() || hiddenCaster || hiddenContributor)) {
+    // 대기 중인 것은 숨으면 그림자도 간접 조명도 없다(Hlod 6.3절).
+    const bool hiddenUse = !component.IsRenderStandby() && (hiddenCaster || hiddenContributor);
+    if (!component.IsVisible() && !hiddenUse) {
         return false;
     }
 

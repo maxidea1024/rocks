@@ -478,8 +478,8 @@ void RenderSceneSubsystem::ReadTerrainTextureUser(const TerrainEntry& entry,
 // ---- 바꾸기 전에 기다리기 ----
 
 bool RenderSceneSubsystem::AwaitsTextures(Primitive& primitive) noexcept {
-    // 대신할 옛 모습이 없으면 흐리더라도 바로 그린다.
-    if (primitive.predecessor == NoPrimitive) {
+    // 대신할 옛 모습이 없거나 그것이 대기 중이라 화면에 없으면 흐리더라도 바로 그린다.
+    if (primitive.predecessor == NoPrimitive || primitives_[primitive.predecessor].isStandby) {
         return false;
     }
 
