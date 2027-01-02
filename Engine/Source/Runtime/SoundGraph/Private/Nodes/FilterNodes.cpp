@@ -1,8 +1,8 @@
-#include "OscillatorShapes.h"
 #include "SoundNodeList.h"
 
 #include <Audio/Biquad.h>
 #include <Audio/OnePoleFilter.h>
+#include <Audio/SynthFilters.h>
 #include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 
@@ -18,18 +18,6 @@ constexpr float DefaultBiquadBandwidth = 1.89997f;
 constexpr float MinBiquadGainDb = -90.0f;
 constexpr float MaxBiquadGainDb = 20.0f;
 constexpr int32 LastBiquadType = static_cast<int32>(audio::BiquadTypeCount) - 1;
-// UE IFilter가 차단 주파수를 두 번 자른 결과(SVF·Ladder)다: [80 Hz, 0.9 × Nyquist].
-constexpr double FilterMinCutoff = 80.0;
-constexpr double FilterNyquistRatio = 0.9;
-// SVF: Q′ = lerp(0.5, 25, (clamp(Res, 1, 10) − 1)/9)(UE FStateVariableFilter::Update).
-constexpr double SvfMinQ = 0.5;
-constexpr double SvfMaxQ = 25.0;
-constexpr double ResonanceMin = 1.0;
-constexpr double ResonanceMax = 10.0;
-// Ladder: K = 3.88(Q − 1)/9 + 0.1(UE FLadderFilter::SetQ).
-constexpr double LadderKScale = 3.88;
-constexpr double LadderKFloor = 0.1;
-constexpr uint32 LadderStages = 4;
 // Q → 대역폭 변환의 Q 하한(UE KINDA_SMALL_NUMBER)이다.
 constexpr float MinFilterQ = 1.0e-4f;
 
@@ -43,13 +31,6 @@ audio::PlanarView MonoView(float* samples, uint32 frames) noexcept {
     view.frameCount = frames;
     view.channels[0] = samples;
     return view;
-}
-
-// SVF·Ladder 차단 주파수 → G(정확한 tan — UE는 FastTan 근사)다.
-double FilterWarpedGain(double cutoff, double rate) noexcept {
-    const double high = FilterNyquistRatio * rate * 0.5;
-    cutoff = cutoff < FilterMinCutoff ? FilterMinCutoff : (cutoff > high ? high : cutoff);
-    return platform::PlatformMath::Tan(OscPi * cutoff / rate);
 }
 
 // --- One-Pole LP·HP(블록 안 계수 선형 보간, bypass 없음 — UE 노드) ---
@@ -150,12 +131,18 @@ void ExecuteBiquad(void* state, const SoundNodeContext& context) noexcept {
     biquad.Process(MonoView(out, context.frames));
 }
 
-// --- State Variable Filter(UE FStateVariableFilter — band-pass 포화) ---
+// SVF·Ladder의 핀 값 → G와 공명이다.
+double FilterPinGain(float cutoff, double rate) noexcept {
+    return audio::SynthFilterGain(ClampFilterValue(cutoff, 0.0f, static_cast<float>(rate * 0.5)),
+                                  rate);
+}
 
-struct SvfState {
-    double z1 = 0.0;
-    double z2 = 0.0;
-};
+double FilterPinResonance(float resonance) noexcept {
+    return ClampFilterValue(resonance, static_cast<float>(audio::SynthFilterMinResonance),
+                            static_cast<float>(audio::SynthFilterMaxResonance));
+}
+
+// --- State Variable Filter(UE FStateVariableFilter — band-pass 포화) ---
 
 Result<void> DescribeSvf(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
     layout.AddInput("In", SoundPinType::Audio);
@@ -171,26 +158,18 @@ Result<void> DescribeSvf(const SoundNodeSettings&, SoundNodeLayout& layout) noex
 }
 
 usize SvfStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(SvfState);
+    return sizeof(audio::StateVariableState);
 }
 
 void InitSvf(void* state, const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    (void)ConstructAt<SvfState>(state);
+    (void)ConstructAt<audio::StateVariableState>(state);
 }
 
 void ExecuteSvf(void* state, const SoundNodeContext& context) noexcept {
-    SvfState& svf = *static_cast<SvfState*>(state);
+    audio::StateVariableState& svf = *static_cast<audio::StateVariableState*>(state);
     const double rate = static_cast<double>(context.environment->mixRate);
-    const double gain = FilterWarpedGain(
-        ClampFilterValue(context.FloatIn(1), 0.0f, static_cast<float>(rate * 0.5)), rate);
-    const double resonance =
-        ClampFilterValue(ClampFilterValue(context.FloatIn(2), 0.0f, 10.0f),
-                         static_cast<float>(ResonanceMin), static_cast<float>(ResonanceMax));
-    const double q =
-        SvfMinQ + (SvfMaxQ - SvfMinQ) * (resonance - ResonanceMin) / (ResonanceMax - ResonanceMin);
-    const double damp = 0.5 / q;
-    const double inputScale = 1.0 / (1.0 + 2.0 * damp * gain + gain * gain);
-    const double feedback = 2.0 * damp + gain;
+    const audio::StateVariableCoefficients coefficients = audio::MakeStateVariable(
+        FilterPinGain(context.FloatIn(1), rate), FilterPinResonance(context.FloatIn(2)));
     const double bandStop = ClampFilterValue(context.FloatIn(3), 0.0f, 1.0f);
     const float* in = context.AudioIn(0);
     float* low = context.AudioOut(0);
@@ -198,23 +177,16 @@ void ExecuteSvf(void* state, const SoundNodeContext& context) noexcept {
     float* band = context.AudioOut(2);
     float* stop = context.AudioOut(3);
     for (uint32 frame = 0; frame < context.frames; ++frame) {
-        const double highPass = inputScale * (in[frame] - feedback * svf.z1 - svf.z2);
-        const double bandPass = OscFastTanh(gain * highPass + svf.z1);
-        const double lowPass = gain * bandPass + svf.z2;
-        svf.z1 = gain * highPass + bandPass;
-        svf.z2 = gain * bandPass + lowPass;
-        low[frame] = static_cast<float>(lowPass);
-        high[frame] = static_cast<float>(highPass);
-        band[frame] = static_cast<float>(bandPass);
-        stop[frame] = static_cast<float>(bandStop * highPass + (1.0 - bandStop) * lowPass);
+        const audio::StateVariableOutputs out =
+            audio::StepStateVariable(coefficients, svf, in[frame]);
+        low[frame] = static_cast<float>(out.low);
+        high[frame] = static_cast<float>(out.high);
+        band[frame] = static_cast<float>(out.band);
+        stop[frame] = static_cast<float>(bandStop * out.high + (1.0 - bandStop) * out.low);
     }
 }
 
 // --- Ladder Filter(4극 ZDF Moog — UE FLadderFilter) ---
-
-struct LadderState {
-    double stages[LadderStages] = {};
-};
 
 Result<void> DescribeLadder(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
     layout.AddInput("In", SoundPinType::Audio);
@@ -226,47 +198,23 @@ Result<void> DescribeLadder(const SoundNodeSettings&, SoundNodeLayout& layout) n
 }
 
 usize LadderStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(LadderState);
+    return sizeof(audio::LadderState);
 }
 
 void InitLadder(void* state, const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    (void)ConstructAt<LadderState>(state);
+    (void)ConstructAt<audio::LadderState>(state);
 }
 
 void ExecuteLadder(void* state, const SoundNodeContext& context) noexcept {
-    LadderState& ladder = *static_cast<LadderState*>(state);
+    audio::LadderState& ladder = *static_cast<audio::LadderState*>(state);
     const double rate = static_cast<double>(context.environment->mixRate);
-    const double gain = FilterWarpedGain(
-        ClampFilterValue(context.FloatIn(1), 0.0f, static_cast<float>(rate * 0.5)), rate);
-    const double q = ClampFilterValue(context.FloatIn(2), static_cast<float>(ResonanceMin),
-                                      static_cast<float>(ResonanceMax));
-    const double k =
-        LadderKScale * (q - ResonanceMin) / (ResonanceMax - ResonanceMin) + LadderKFloor;
-    const double feedForward = gain / (1.0 + gain);
-    const double gamma = feedForward * feedForward * feedForward * feedForward;
-    const double alpha = 1.0 / (1.0 + k * gamma);
-    const double scale = 1.0 / (1.0 + feedForward);
-    const double beta[LadderStages] = {feedForward * feedForward * feedForward * scale,
-                                       feedForward * feedForward * scale, feedForward * scale,
-                                       scale};
+    const audio::LadderCoefficients coefficients = audio::MakeLadder(
+        FilterPinGain(context.FloatIn(1), rate), FilterPinResonance(context.FloatIn(2)));
     const float* in = context.AudioIn(0);
     float* out = context.AudioOut(0);
     for (uint32 frame = 0; frame < context.frames; ++frame) {
-        double sigma = 0.0;
-        for (uint32 stage = 0; stage < LadderStages; ++stage) {
-            sigma += ladder.stages[stage] * beta[stage];
-        }
-
-        double value = OscFastTanh((in[frame] - k * sigma) * alpha);
-        // 1극 TPT 저역 넷(계수 Ff)이다.
-        for (double& stage : ladder.stages) {
-            const double v = (value - stage) * feedForward;
-            const double lowPass = v + stage;
-            stage = lowPass + v;
-            value = lowPass;
-        }
-
-        out[frame] = static_cast<float>(value);
+        out[frame] = static_cast<float>(
+            audio::StepLadder(coefficients, ladder, in[frame]).taps[audio::LadderStageCount]);
     }
 }
 

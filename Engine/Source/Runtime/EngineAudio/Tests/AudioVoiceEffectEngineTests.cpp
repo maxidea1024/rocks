@@ -10,6 +10,20 @@
 #include <AudioAssets/SoundEffectChain.generated.h>
 #include <AudioAssets/SoundEffectChain.h>
 #include <AudioAssets/SoundEffectPreset.generated.h>
+#include <AudioAssets/SoundBitCrusherPreset.generated.h>
+#include <AudioAssets/SoundBitCrusherPreset.h>
+#include <AudioAssets/SoundChorusPreset.generated.h>
+#include <AudioAssets/SoundChorusPreset.h>
+#include <AudioAssets/SoundFilterPreset.generated.h>
+#include <AudioAssets/SoundFilterPreset.h>
+#include <AudioAssets/SoundFoldbackPreset.generated.h>
+#include <AudioAssets/SoundFoldbackPreset.h>
+#include <AudioAssets/SoundPhaserPreset.generated.h>
+#include <AudioAssets/SoundPhaserPreset.h>
+#include <AudioAssets/SoundRingModulationPreset.generated.h>
+#include <AudioAssets/SoundRingModulationPreset.h>
+#include <AudioAssets/SoundWaveShaperPreset.generated.h>
+#include <AudioAssets/SoundWaveShaperPreset.h>
 #include <AudioAssets/SoundEqPreset.generated.h>
 #include <AudioAssets/SoundEqPreset.h>
 #include <Base/Compiler.h>
@@ -267,6 +281,133 @@ TEST(EngineAudio_SoundEffectPresetSnapshots) {
     dynamics.type = static_cast<BusDynamicsType>(200);
     CHECK(dynamics.MakeEffectValue(value, rig.objects, access).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+// 프리셋 에셋 하나를 만들어 기본값과 고친 값의 스냅숏을 본다.
+template <class Preset, class Change>
+bool SnapshotPreset(AssetRig& rig, audio::AudioEffectKind kind, SoundEffectValue& out,
+                    Change change) noexcept {
+    const ObjectAccessContext& access = rig.objects.OwnerAccess();
+    const ObjectHandle handle = rig.Make<Preset>();
+    if (handle.IsNull()) {
+        return false;
+    }
+
+    auto borrow = rig.objects.Resolve<Preset>(access, handle);
+    if (!borrow) {
+        return false;
+    }
+
+    Preset& preset = *borrow.Value().Get().Value();
+    if (!preset.MakeEffectValue(out, rig.objects, access) || out.params.kind != kind ||
+        out.presetKey != AudioObjectKey(handle)) {
+        return false;
+    }
+
+    change(preset);
+    return preset.MakeEffectValue(out, rig.objects, access).IsOk();
+}
+
+} // namespace
+
+// 음색·변조 프리셋: 모든 필드가 효과 값으로 옮겨진다. 범위 밖 값과 회로가 못 내는 필터 종류는
+// InvalidArgument다.
+TEST(EngineAudio_SoundEffectKindPresetSnapshots) {
+    SystemAllocator allocator;
+    AssetRig rig(allocator);
+    REQUIRE(rig.registered);
+    using audio::AudioEffectKind;
+    SoundEffectValue value;
+    REQUIRE(SnapshotPreset<SoundFilterPreset>(rig, AudioEffectKind::Filter, value,
+                                              [](SoundFilterPreset& preset) noexcept {
+                                                  preset.circuit = SoundFilterCircuit::Ladder;
+                                                  preset.type = SoundFilterType::BandPass;
+                                                  preset.cutoffHz = 1234.0f;
+                                                  preset.q = 3.0f;
+                                              }));
+    CHECK(value.params.filter.circuit == audio::FilterEffectCircuit::Ladder &&
+          value.params.filter.type == audio::FilterEffectType::BandPass &&
+          value.params.filter.cutoffHz == 1234.0f && value.params.filter.q == 3.0f);
+    CHECK(!SnapshotPreset<SoundFilterPreset>(rig, AudioEffectKind::Filter, value,
+                                             [](SoundFilterPreset& preset) noexcept {
+                                                 preset.circuit = SoundFilterCircuit::OnePole;
+                                                 preset.type = SoundFilterType::BandStop;
+                                             }));
+    REQUIRE(SnapshotPreset<SoundChorusPreset>(rig, AudioEffectKind::Chorus, value,
+                                              [](SoundChorusPreset& preset) noexcept {
+                                                  preset.depth = 0.1f;
+                                                  preset.frequency = 3.0f;
+                                                  preset.feedback = 0.4f;
+                                                  preset.wetLevel = 0.6f;
+                                                  preset.dryLevel = 0.7f;
+                                                  preset.spread = 0.8f;
+                                              }));
+    CHECK(value.params.chorus.depth == 0.1f && value.params.chorus.frequency == 3.0f &&
+          value.params.chorus.feedback == 0.4f && value.params.chorus.wetLevel == 0.6f &&
+          value.params.chorus.dryLevel == 0.7f && value.params.chorus.spread == 0.8f);
+    REQUIRE(SnapshotPreset<SoundPhaserPreset>(rig, AudioEffectKind::Phaser, value,
+                                              [](SoundPhaserPreset& preset) noexcept {
+                                                  preset.wetLevel = 0.6f;
+                                                  preset.frequency = 3.0f;
+                                                  preset.feedback = 0.4f;
+                                                  preset.lfoShape = LfoShape::RandomSampleHold;
+                                                  preset.useQuadraturePhase = true;
+                                              }));
+    CHECK(value.params.phaser.wetLevel == 0.6f && value.params.phaser.frequency == 3.0f &&
+          value.params.phaser.feedback == 0.4f && value.params.phaser.quadraturePhase &&
+          value.params.phaser.shape == audio::ControlLfoShape::RandomSampleHold);
+    REQUIRE(SnapshotPreset<SoundBitCrusherPreset>(rig, AudioEffectKind::BitCrusher, value,
+                                                  [](SoundBitCrusherPreset& preset) noexcept {
+                                                      preset.sampleRate = 4000.0f;
+                                                      preset.bitDepth = 6.0f;
+                                                  }));
+    CHECK(value.params.bitCrusher.sampleRate == 4000.0f &&
+          value.params.bitCrusher.bitDepth == 6.0f);
+    REQUIRE(SnapshotPreset<SoundWaveShaperPreset>(rig, AudioEffectKind::WaveShaper, value,
+                                                  [](SoundWaveShaperPreset& preset) noexcept {
+                                                      preset.amount = 20.0f;
+                                                      preset.outputGainDb = -4.0f;
+                                                  }));
+    CHECK(value.params.waveShaper.amount == 20.0f && value.params.waveShaper.outputGainDb == -4.0f);
+    REQUIRE(SnapshotPreset<SoundFoldbackPreset>(rig, AudioEffectKind::Foldback, value,
+                                                [](SoundFoldbackPreset& preset) noexcept {
+                                                    preset.inputGainDb = 5.0f;
+                                                    preset.thresholdDb = -12.0f;
+                                                    preset.outputGainDb = -1.0f;
+                                                }));
+    CHECK(value.params.foldback.inputGainDb == 5.0f &&
+          value.params.foldback.thresholdDb == -12.0f &&
+          value.params.foldback.outputGainDb == -1.0f);
+    struct Shape {
+        SoundRingModulatorShape asset;
+        audio::OscShape expected;
+    };
+
+    for (const Shape& shape : {Shape{SoundRingModulatorShape::Sine, audio::OscShape::Sine},
+                               Shape{SoundRingModulatorShape::Saw, audio::OscShape::Saw},
+                               Shape{SoundRingModulatorShape::Triangle, audio::OscShape::Triangle},
+                               Shape{SoundRingModulatorShape::Square, audio::OscShape::Square}}) {
+        REQUIRE(SnapshotPreset<SoundRingModulationPreset>(
+            rig, AudioEffectKind::RingModulation, value,
+            [&](SoundRingModulationPreset& preset) noexcept {
+                preset.shape = shape.asset;
+                preset.frequency = 440.0f;
+                preset.depth = 0.9f;
+                preset.dryLevel = 0.2f;
+                preset.wetLevel = 0.3f;
+            }));
+        CHECK(value.params.ringModulation.shape == shape.expected &&
+              value.params.ringModulation.frequency == 440.0f &&
+              value.params.ringModulation.depth == 0.9f &&
+              value.params.ringModulation.dryLevel == 0.2f &&
+              value.params.ringModulation.wetLevel == 0.3f);
+    }
+
+    CHECK(!SnapshotPreset<SoundRingModulationPreset>(
+        rig, AudioEffectKind::RingModulation, value,
+        [](SoundRingModulationPreset& preset) noexcept { preset.frequency = 4.0f; }));
 }
 
 // 체인: 빈 칸을 건너뛰고 남은 차례로 bypass bit를 맞춘다. 사운드에 걸면 재생 값에 실린다. 효과가

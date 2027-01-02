@@ -1,11 +1,14 @@
 #pragma once
 
 #include <Audio/AudioBuffer.h>
+#include <Audio/ControlModulationMath.h>
 #include <Audio/DynamicsProcessor.h>
+#include <Audio/OscillatorShapes.h>
 #include <Core/Memory/UniquePtr.h>
 
-// 버스 효과 인터페이스와 효과 파라미터다(Docs/Design/AudioSystem 3.47.3–3.47.4절). UE
-// FSoundEffectSubmix와 submix 효과 설정(FSubmixEffect*Settings)에 해당한다.
+// 버스와 소리에 거는 효과의 인터페이스와
+// 파라미터다(Docs/Design/AudioSystem 3.47.3–3.47.4·3.72.4절). UE
+// FSoundEffectSubmix·FSoundEffectSource와 그 설정에 해당한다.
 // - 생성(CreateAudioEffect — 제어 쪽)이 모든 할당을 한다. SetParameters·Process·Reset은 AudioRT에서
 //   무할당·무잠금이다.
 // - 값 범위는 UE ClampMin/ClampMax를 검사로 옮긴다(범위 밖은 InvalidArgument — UE는 자른다).
@@ -24,10 +27,17 @@ enum class AudioEffectKind : uint8 {
     Delay,
     Reverb,
     // convolution 리버브(3.56절 — IR이 필요해 CreateConvolutionEffect로만 만든다).
-    Convolution
+    Convolution,
+    Filter,
+    Chorus,
+    Phaser,
+    BitCrusher,
+    WaveShaper,
+    Foldback,
+    RingModulation
 };
 
-inline constexpr uint32 AudioEffectKindCount = 5;
+inline constexpr uint32 AudioEffectKindCount = 12;
 
 // EQ 밴드 칸 수다(UE는 배열 길이 제한이 없다 — 07장).
 inline constexpr uint32 MaxEqBands = 8;
@@ -152,6 +162,102 @@ struct ConvolutionEffectParams {
     bool bypass = false;
 };
 
+// 필터 회로다(UE ESourceEffectFilterCircuit).
+enum class FilterEffectCircuit : uint8 {
+    OnePole,
+    StateVariable,
+    Ladder
+};
+
+// 필터 종류다(UE ESourceEffectFilterType). OnePole은 LowPass와 HighPass만, Ladder는 BandStop을 뺀
+// 셋만 낸다. 나머지 짝은 InvalidArgument다(UE는 low-pass로 낸다 — 07장).
+enum class FilterEffectType : uint8 {
+    LowPass,
+    HighPass,
+    BandPass,
+    BandStop
+};
+
+// 아래 효과의 값 범위다(UE ClampMin/ClampMax). UE에 상한이 없는 값은 유한하면 받고, 처리할 때
+// Nyquist 등으로 자른다. 따로 적지 않은 비율(depth·feedback·wet·dry·spread)은 [0, 1]이다.
+inline constexpr float MinFilterEffectCutoffHz = 20.0f;
+inline constexpr float MinFilterEffectQ = 0.5f;
+inline constexpr float MaxFilterEffectQ = 10.0f;
+inline constexpr float MinBitCrusherSampleRate = 0.1f;
+inline constexpr float MaxBitCrusherSampleRate = 96000.0f;
+inline constexpr float MinBitCrusherBits = 1.0f;
+inline constexpr float MaxBitCrusherBits = 24.0f;
+inline constexpr float MinWaveShaperGainDb = -60.0f;
+inline constexpr float MaxWaveShaperGainDb = 20.0f;
+inline constexpr float MaxFoldbackInputGainDb = 60.0f;
+inline constexpr float MinFoldbackThresholdDb = -90.0f;
+inline constexpr float MaxFoldbackThresholdDb = 0.0f;
+inline constexpr float MinFoldbackOutputGainDb = -90.0f;
+inline constexpr float MaxFoldbackOutputGainDb = 20.0f;
+inline constexpr float MinRingModulationHz = 5.0f;
+// 오실레이터가 실제로 도는 범위다(UE FRingModulation::SetModulationFrequency).
+inline constexpr double MinRingModulationOscillatorHz = 10.0;
+inline constexpr double MaxRingModulationOscillatorHz = 10000.0;
+
+// 필터 효과 값이다(UE FSourceEffectFilterSettings 기본값). 차단 주파수는 [80 Hz, 0.9 × Nyquist],
+// q는 [1, 10]으로 잘라 쓴다(UE).
+struct FilterEffectParams {
+    FilterEffectCircuit circuit = FilterEffectCircuit::StateVariable;
+    FilterEffectType type = FilterEffectType::LowPass;
+    float cutoffHz = 800.0f;
+    float q = 2.0f;
+};
+
+// chorus 효과 값이다(UE FSourceEffectChorusBaseSettings 기본값). depth 1이면 지연이 5–50 ms를
+// 오간다. spread는 왼쪽과 오른쪽 LFO를 ∓10반음까지 벌린다.
+struct ChorusEffectParams {
+    float depth = 0.2f;
+    float frequency = 2.0f;
+    float feedback = 0.3f;
+    float wetLevel = 0.5f;
+    float dryLevel = 0.5f;
+    float spread = 0.0f;
+};
+
+// phaser 효과 값이다(UE FSourceEffectPhaserSettings 기본값). quadraturePhase면 홀수 채널의 LFO가
+// 90도 앞선다.
+struct PhaserEffectParams {
+    float wetLevel = 0.2f;
+    float frequency = 2.0f;
+    float feedback = 0.3f;
+    ControlLfoShape shape = ControlLfoShape::Sine;
+    bool quadraturePhase = false;
+};
+
+// bit crusher 효과 값이다(UE FSourceEffectBitCrusherBaseSettings 기본값).
+struct BitCrusherEffectParams {
+    float sampleRate = 8000.0f;
+    float bitDepth = 8.0f;
+};
+
+// wave shaper 효과 값이다(UE FSourceEffectWaveShaperSettings 기본값). amount는 1보다 작으면 1이다.
+struct WaveShaperEffectParams {
+    float amount = 1.0f;
+    float outputGainDb = 0.0f;
+};
+
+// foldback 왜곡 효과 값이다(UE FSourceEffectFoldbackDistortionSettings 기본값).
+struct FoldbackEffectParams {
+    float inputGainDb = 0.0f;
+    float thresholdDb = -6.0f;
+    float outputGainDb = -3.0f;
+};
+
+// ring modulation 효과 값이다(UE FSourceEffectRingModulationSettings 기본값). 출력은 dry·x +
+// wet·depth·x·오실레이터다.
+struct RingModulationEffectParams {
+    OscShape shape = OscShape::Sine;
+    float frequency = 100.0f;
+    float depth = 0.5f;
+    float dryLevel = 0.0f;
+    float wetLevel = 1.0f;
+};
+
 // 효과 값 묶음이다(kind의 칸만 쓴다 — 고정 크기 POD, 믹서 seqlock으로 넘긴다).
 struct AudioEffectParams {
     AudioEffectKind kind = AudioEffectKind::Eq;
@@ -160,6 +266,13 @@ struct AudioEffectParams {
     DelayEffectParams delay;
     ReverbEffectParams reverb;
     ConvolutionEffectParams convolution;
+    FilterEffectParams filter;
+    ChorusEffectParams chorus;
+    PhaserEffectParams phaser;
+    BitCrusherEffectParams bitCrusher;
+    WaveShaperEffectParams waveShaper;
+    FoldbackEffectParams foldback;
+    RingModulationEffectParams ringModulation;
 };
 
 // kind의 UE 기본값으로 채운 값이다.

@@ -487,8 +487,12 @@ TEST(Audio_AudioEffect_NoAllocationAndValidation) {
     PlanarBuffer key = MakeBuffer(1, MaxBlockFrames, system);
     FillRandom(key.View(MaxBlockFrames), random);
     const PlanarConstView keyView = key.View(MaxBlockFrames);
-    for (const AudioEffectKind kind : {AudioEffectKind::Eq, AudioEffectKind::Dynamics,
-                                       AudioEffectKind::Delay, AudioEffectKind::Reverb}) {
+    for (uint32 index = 0; index < AudioEffectKindCount; ++index) {
+        const auto kind = static_cast<AudioEffectKind>(index);
+        if (kind == AudioEffectKind::Convolution) {
+            continue;
+        }
+
         AudioEffectParams params = MakeAudioEffectParams(kind);
         params.eq.bandCount = MaxEqBands;
         for (EqBand& band : params.eq.bands) {
@@ -505,6 +509,10 @@ TEST(Audio_AudioEffect_NoAllocationAndValidation) {
         params.delay.delayMs = 50.0f;
         params.reverb.decayTime = 3.0f;
         params.reverb.wetLevel = 0.8f;
+        params.filter.circuit = FilterEffectCircuit::Ladder;
+        params.chorus.depth = 1.0f;
+        params.phaser.quadraturePhase = true;
+        params.ringModulation.shape = OscShape::Square;
         effect->SetParameters(params);
         effect->Process(input.View(MaxBlockFrames), &keyView, output.View(MaxBlockFrames));
         effect->Reset();

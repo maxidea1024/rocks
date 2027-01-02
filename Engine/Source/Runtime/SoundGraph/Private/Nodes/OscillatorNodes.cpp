@@ -6,22 +6,6 @@
 // 오실레이터·LFO 노드다(Docs/Design/AudioSystem 3.57.36절 — UE Sine·Saw·Square·Triangle·LFO).
 namespace rocks::soundgraph::nodes {
 
-const float* OscSineTable() noexcept {
-    struct Table {
-        float values[OscSineTableSize] = {};
-
-        Table() noexcept {
-            for (uint32 index = 0; index < OscSineTableSize; ++index) {
-                values[index] = static_cast<float>(platform::PlatformMath::Sin(
-                    OscTwoPi * static_cast<double>(index) / OscSineTableSize));
-            }
-        }
-    };
-
-    static const Table table;
-    return table.values;
-}
-
 namespace {
 
 // 오실레이터 입력 핀이다.
