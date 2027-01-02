@@ -1,7 +1,7 @@
 #include <NetReplication/NetInputSchema.h>
 
 #include "NetExactReals.h"
-#include "NetPartialReferences.h"
+#include <NetReplication/NetPartialReferences.h>
 #include "NetSchemaHash.h"
 #include "NetShapeTree.h"
 

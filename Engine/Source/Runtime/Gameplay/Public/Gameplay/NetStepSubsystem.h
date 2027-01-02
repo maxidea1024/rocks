@@ -67,10 +67,9 @@ public:
 
     bool IsRegistered(ObjectHandle object) const noexcept;
 
-    // 등록이 바뀔 때마다 오른다. driver가 묶음을 다시 볼지 정한다.
-    uint64 Revision() const noexcept {
-        return revision_;
-    }
+    // 등록할 때의 입력 타입이다. 입력이 없으면 빈 것이고, 등록하지 않았으면 null이다. 등록을 바꿀
+    // 때까지 유효하다.
+    const TypeId* FindInputType(ObjectHandle object) const noexcept;
 
     // actor와 그 Component 가운데 등록한 것을 등록한 차례로 준다. function은
     // void(ObjectHandle, TypeId inputType) noexcept이고, 도는 동안 등록을 바꾸지 않는다.
@@ -149,7 +148,6 @@ private:
     HashMap<ObjectHandle, Chain> actors_;
     World* world_ = nullptr;
     NetStepDriver* driver_ = nullptr;
-    uint64 revision_ = 0;
     uint64 nextOrder_ = 1;
     uint64 serial_ = 0;
     bool hasRemoved_ = false;

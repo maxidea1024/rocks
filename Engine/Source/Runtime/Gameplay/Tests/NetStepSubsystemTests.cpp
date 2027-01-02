@@ -313,10 +313,9 @@ TEST(NetStep_LeavesOutWhatIsOffOrGone) {
     CHECK(fixture.world->With<StepActor>(
         first, [](StepActor& value) noexcept { return value.SetEnabled(true); }));
 
-    uint64 revision = fixture.steps->Revision();
     fixture.steps->Unregister(third);
     fixture.steps->Unregister(third);
-    CHECK((fixture.steps->Revision() == revision + 1 && !fixture.steps->IsRegistered(third)));
+    CHECK(!fixture.steps->IsRegistered(third));
     fixture.steps->ForEachOf(third, [](ObjectHandle, TypeId) noexcept { CHECK(false); });
     CHECK(fixture.world->DestroyComponent(part));
     CHECK(fixture.world->DestroyActor(second));
@@ -327,7 +326,6 @@ TEST(NetStep_LeavesOutWhatIsOffOrGone) {
     CHECK(LogIs("ApAnAxDxAc"));
     CHECK((fixture.steps->IsRegistered(first) && !fixture.steps->IsRegistered(part)));
     CHECK(!fixture.steps->IsRegistered(second));
-    CHECK(fixture.steps->Revision() == revision + 3);
     fixture.steps->ForEachOf(second, [](ObjectHandle, TypeId) noexcept { CHECK(false); });
 
     // 풀린 것은 다시 등록할 수 있다.
@@ -431,12 +429,14 @@ TEST(NetStep_RefusesWhatCannotBeStepped) {
     CHECK(registerWith({TypeId{1, 2}}).Error() == ErrorCode::NotFound);
     CHECK(registerWith(NetInputType::Of<reflection_fixture::InputPress>()).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK((!fixture.steps->IsRegistered(actor) && fixture.steps->Revision() == 0));
+    CHECK(!fixture.steps->IsRegistered(actor));
+    CHECK(fixture.steps->FindInputType(actor) == nullptr);
     CHECK(registerWith(NetInputType::Of<InputMove>()));
     CHECK(registerWith(NetInputType::Of<InputMove>()).Error() == ErrorCode::AlreadyExists);
-    CHECK(fixture.steps->Revision() == 1);
+    REQUIRE(fixture.steps->FindInputType(actor) != nullptr);
+    CHECK(*fixture.steps->FindInputType(actor) == NetInputType::Of<InputMove>().id);
     fixture.steps->Unregister({});
-    CHECK(fixture.steps->Revision() == 1);
+    CHECK(fixture.steps->IsRegistered(actor));
 }
 
 // 세션이 있으면 맡은 것만 스스로 돌리고, 상태를 이쪽이 정하는 나머지를 맡긴다.
@@ -498,7 +498,6 @@ TEST(NetStep_RegistersAllOrNothing) {
         uint32 members = 0;
         fresh.ForEachOf(actor, [&](ObjectHandle, TypeId) noexcept { ++members; });
         CHECK((fresh.IsRegistered(actor) == registered && members == (registered ? 1u : 0u)));
-        CHECK(fresh.Revision() == members);
         CHECK(fixture.world->With<StepActor>(actor, [&](StepActor& value) noexcept {
             return registered ? Result<void>::Success() : fresh.Register(value);
         }));

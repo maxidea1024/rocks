@@ -18,6 +18,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <NetGame/NetGameStats.h>
+#include <NetReplication/NetInputReferences.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetRpc.h>
 #include <NetSession/NetSessionSettings.h>
@@ -492,6 +493,7 @@ void NetClientHost::ReleaseTicks() noexcept {
         return;
     }
 
+    DriveSteps(false);
     ticks_.Reset();
     if (world_ != nullptr) {
         world_->Clock().SetFixedAccumulationHeld(false);
@@ -499,6 +501,35 @@ void NetClientHost::ReleaseTicks() noexcept {
         (void)world_->Clock().SetFixedAccumulationScale(1.0);
         (void)world_->Clock().SetTimeScale(1.0);
     }
+}
+
+void NetClientHost::DriveSteps(bool enabled) noexcept {
+    if (world_ == nullptr || world_->State() == WorldState::Destroyed) {
+        return;
+    }
+
+    if (auto* steps = world_->GetSubsystem<NetStepSubsystem>()) {
+        steps->SetDriver(enabled ? this : nullptr);
+    }
+}
+
+void NetClientHost::RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept {
+    const NetTick tick = ticks_->TickAt(context.fixedStepIndex + 1);
+    NetStepContext step{.tick = tick.value,
+                        .deltaSeconds = static_cast<float>(context.deltaSeconds),
+                        .stepTimeSeconds = static_cast<double>(tick.value) * context.deltaSeconds};
+    if (ticks_->HasStarted()) {
+        NetInputClientReferences references(receiver_->Replication(), world_->Objects(),
+                                            world_->Access());
+        // 스텝이 접속을 끊으면 ticks_가 사라진다.
+        const NetControlLayout layout = ticks_->Layout();
+        control_->Run(steps, layout, receiver_->Types().Table(), step, references,
+                      inputs_->Begin(tick));
+    }
+
+    // 이쪽에만 있는 것이다.
+    step.flags = NetStepFlags::Authority | NetStepFlags::FirstRun | NetStepFlags::InputReal;
+    steps.StepRest(step);
 }
 
 void NetClientHost::Send() noexcept {
@@ -582,7 +613,8 @@ void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
 
 bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept {
     // 입력이 먼저다. 서버가 그 tick을 돌리기 전에 닿아야 한다.
-    if (ticks_ && ticks_->WriteInput(packet, session_->Endpoint().NowNs(), redundancy_)) {
+    if (ticks_ &&
+        ticks_->WriteInput(packet, session_->Endpoint().NowNs(), redundancy_, inputs_.Get())) {
         return true;
     }
 
@@ -1010,9 +1042,17 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
         return Attached::Failure(ticks.Error());
     }
 
+    auto inputs = UniquePtr<NetInputHistory>::TryMake(NetAllocator());
+    auto control = UniquePtr<NetClientControl>::TryMake(NetAllocator());
+    if (!inputs || !control) {
+        return Attached::Failure(ErrorCode::OutOfMemory);
+    }
+
     // 서버가 시작해도 된다고 할 때까지 스텝이 없다(9.16절).
     world.Clock().SetFixedAccumulationHeld(true);
     ticks_ = Move(ticks.Value());
+    inputs_ = Move(inputs.Value());
+    control_ = Move(control.Value());
     countedTicks_ = {};
     mayPlay_ = false;
     shared_.diagnostics.SetTickRate(accepted.tickRate);
@@ -1020,6 +1060,7 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     receiver_ = receiver.Value().Get();
     calls_ = Move(calls.Value());
     ForwardCheats(true);
+    DriveSteps(true);
     return receiver;
 }
 

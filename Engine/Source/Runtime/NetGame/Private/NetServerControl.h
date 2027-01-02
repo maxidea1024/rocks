@@ -1,0 +1,55 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Gameplay/NetStepSubsystem.h>
+#include <NetPrediction/NetControlLayout.h>
+#include <NetPrediction/NetInputQueue.h>
+#include <NetReplication/NetSchemaTable.h>
+
+namespace rocks::net {
+
+// 서버에서 접속자 하나가 조종하는 묶음이다(Docs/Design/GameNetworking 9.21절). 조종하는 Actor들과
+// 그 Component 가운데 스텝에 등록한 것을 구성원으로 삼고, 그 접속자가 보낸 입력으로 스텝을 돌린다.
+//
+// 구성원이 바뀌어도 남은 것의 차례는 그대로이고 새 것은 끝에 든다. 입력 자리를 얻지 못한 것도
+// 구성원이다. 클라이언트에는 알리지 않고 중립 입력으로 돈다.
+//
+// 사용 예:
+//   control.Sync(steps, actors, schemas, ticks.Inputs());        // 스텝마다, 입력을 정하기 앞에
+//   ticks.Run(tick, receiveNs, {.references = &references});
+//   control.Run(steps, ticks.Inputs().Group(), step, references);
+//   ticks.SetLayout(control.Describe(references, members));      // 송신마다
+class NetServerControl {
+public:
+    // 구성원을 actors의 지금 등록에 맞춘다. 앞의 Actor가 먼저 든다. 메모리가 모자라 넣지 못한 것은
+    // 다음에 다시 한다.
+    void Sync(const NetStepSubsystem& steps, Span<const ObjectHandle> actors,
+              const NetSchemaTable& schemas, NetInputQueue& inputs) noexcept;
+
+    // 구성원의 스텝을 돌린다. 게임 코드가 돈다. step의 flags, randomSeed, 입력은 여기서 채운다.
+    void Run(NetStepSubsystem& steps, const NetInputGroup& inputs, NetStepContext step,
+             NetReferenceCodec& references) noexcept;
+
+    // 클라이언트에 알릴 구성을 members에 채워 그 부분을 돌려준다. 번호가 없는 것은 뺀다.
+    Span<const NetControlMember>
+    Describe(NetReferenceCodec& references,
+             NetControlMember (&members)[NetMaxInputMembers]) const noexcept;
+
+private:
+    struct Member {
+        ObjectHandle object;
+        uint8 slot = 0;
+        bool hasSlot = false;
+        bool isTold = false; // 자리를 얻지 못한 까닭을 남겼다
+        bool isKept = false; // Sync가 쓴다
+        bool isReal = false; // 이 스텝의 입력이 그 tick의 것이다
+    };
+
+    Member* Find(ObjectHandle object) noexcept;
+    static void TryGiveSlot(Member& member, TypeId inputType, const NetSchemaTable& schemas,
+                            NetInputQueue& inputs) noexcept;
+
+    Array<Member> members_{NetAllocator()};
+};
+
+} // namespace rocks::net

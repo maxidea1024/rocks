@@ -4,6 +4,7 @@
 #include "NetServerBots.h"
 #include "NetServerCalls.h"
 #include "NetServerCommands.h"
+#include "NetServerControl.h"
 #include "NetServerStart.h"
 #include "NetServerViews.h"
 #include "NetWorldReplication.h"
@@ -31,7 +32,9 @@ struct NetHostShared;
 
 // 서버 쪽 NetHost다: 세션 하나와 로그인한 접속자들(Docs/Design/GameNetworking 5.11.2절). 첫 World를
 // 열 때 듣기 시작해 엔진이 끝날 때까지 산다.
-class NetServerHost final : private NetSessionServerHandler, private NetServerRpcHost {
+class NetServerHost final : private NetSessionServerHandler,
+                            private NetServerRpcHost,
+                            private NetStepDriver {
 public:
     explicit NetServerHost(NetHostShared& shared) noexcept;
     ~NetServerHost() noexcept;
@@ -100,6 +103,9 @@ public:
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
     // 게임이 정한 접속자의 값이다(NetHost::SetFilterData). 오류: 그런 접속자가 없으면 NotFound.
     Result<void> SetFilterData(uint32 connectionId, uint32 data) noexcept;
+    // NetHost의 같은 이름의 것이다.
+    Result<void> AddToPredictionGroup(ObjectHandle actor) noexcept;
+    void RemoveFromPredictionGroup(ObjectHandle actor) noexcept;
     // 접속자에게서 받은 RPC다. Replication이 null이면 null이다.
     const NetServerRpcs* ReceivedRpcs() const noexcept {
         return rpcs_.Get();
@@ -121,6 +127,8 @@ private:
         // link와 함께 생긴다.
         UniquePtr<NetServerTicks> ticks;
         NetServerTickCounts countedTicks;
+        NetInputGroupCounts countedInputs;
+        NetServerControl control;
         // 규칙을 어긴 것을 마지막으로 알린 때와 그 뒤의 수다.
         uint64 violationNs = 0;
         uint32 violations = 0;
@@ -152,12 +160,20 @@ private:
     void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override;
     void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override;
 
+    void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+
     bool FindSender(uint32 link, NetRpcSender& sender) noexcept override;
     bool CanRun(ObjectHandle object) noexcept override;
     void OnViolation(uint32 link, StringView rpc, StringView what) noexcept override;
     void OnFlood(uint32 link, StringView rpc) noexcept override;
     void OnValidationFailed(uint32 link, StringView rpc) noexcept override;
 
+    // 접속자가 규칙을 어겼다. rpc는 그 RPC의 이름이고 없으면 비운다.
+    void ReportViolation(uint32 link, StringView rpc, StringView what, NetFrameKind kind) noexcept;
+    // 이 World가 시작하고 끝날 때 고정 스텝을 맡고 놓는다.
+    void DriveSteps(bool enabled) noexcept;
+    // 접속자들이 조종하는 묶음을 지금의 Pawn과 등록에 맞추고 이 tick의 입력을 정한다.
+    void PrepareInputs() noexcept;
     Result<void> TryListen(World& world, const MapDesc& map) noexcept;
     Result<void> TryOpenReplication(World& world) noexcept;
     // 복제의 연결 번호로 찾는다. 이미 닫힌 접속자면 null이다.
@@ -224,6 +240,10 @@ private:
     World* world_ = nullptr;
     // World가 바뀌어도 이어 센다. 앞 World의 NetViewId가 새 시점을 가리키지 않는다.
     uint64 lastView_ = 0;
+    // 소유한 접속자의 묶음에 더한 Actor다(AddToPredictionGroup).
+    Array<ObjectHandle> predicted_{NetAllocator()};
+    // PrepareInputs가 쓴다.
+    Array<ObjectHandle> controlled_{NetAllocator()};
     Array<Guid> writtenRosters_{NetAllocator()};
     // 세션이 콜백을 부르는 동안만 있다.
     GameInstance* game_ = nullptr;

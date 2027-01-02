@@ -72,6 +72,11 @@ bool NetStepSubsystem::IsRegistered(ObjectHandle object) const noexcept {
     return index_.Contains(object);
 }
 
+const TypeId* NetStepSubsystem::FindInputType(ObjectHandle object) const noexcept {
+    const Entry* entry = Find(object);
+    return entry != nullptr ? &entry->inputType : nullptr;
+}
+
 Result<void> NetStepSubsystem::Link(uint32 at) noexcept {
     Entry& entry = entries_[at];
     entry.nextOfActor = NoEntry;
@@ -155,7 +160,6 @@ Result<void> NetStepSubsystem::Add(ObjectHandle object, NetInputType input, Visi
     }
 
     ++nextOrder_;
-    ++revision_;
     return Result<void>::Success();
 }
 
@@ -168,7 +172,6 @@ void NetStepSubsystem::Unregister(ObjectHandle object) noexcept {
     entry->removed = true;
     hasRemoved_ = true;
     (void)index_.Erase(object);
-    ++revision_;
 }
 
 void NetStepSubsystem::Prune() noexcept {
@@ -177,7 +180,6 @@ void NetStepSubsystem::Prune() noexcept {
         if (!entry.removed && IsGone(*world_, entry.object, entry.actor)) {
             entry.removed = true;
             mustDrop = true;
-            ++revision_;
         }
     }
 

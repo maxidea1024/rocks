@@ -421,6 +421,17 @@ Result<void> NetHost::SetFilterData(uint32 connectionId, uint32 data) noexcept {
                    : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> NetHost::AddToPredictionGroup(ObjectHandle actor) noexcept {
+    return server_ ? server_->AddToPredictionGroup(actor)
+                   : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void NetHost::RemoveFromPredictionGroup(ObjectHandle actor) noexcept {
+    if (server_) {
+        server_->RemoveFromPredictionGroup(actor);
+    }
+}
+
 void NetHost::SetPrioritizer(const NetPrioritizer* prioritizer) noexcept {
     RequireNotSending();
     if (NetServerReplication* replication = ServerReplication()) {

@@ -82,6 +82,10 @@ extern ROCKS_NETGAME_API constinit NetStat StatInputMissed;
 extern ROCKS_NETGAME_API constinit NetStat StatInputGaps;
 extern ROCKS_NETGAME_API constinit NetStat StatInputLate;
 extern ROCKS_NETGAME_API constinit NetStat StatInputTooEarly;
+extern ROCKS_NETGAME_API constinit NetStat StatInputRepeated;
+extern ROCKS_NETGAME_API constinit NetStat StatInputNeutral;
+extern ROCKS_NETGAME_API constinit NetStat StatInputLateEdges;
+extern ROCKS_NETGAME_API constinit NetStat StatInputLostEdges;
 
 // 거리로 거르는 판정이 한 일이다(NetInterestCounts). tick마다 더한다.
 extern ROCKS_NETGAME_API constinit NetStat StatInterestCellMoves;

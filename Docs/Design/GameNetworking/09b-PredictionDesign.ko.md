@@ -92,14 +92,14 @@ struct MoveInput {
 };
 ```
 
-- `NetInput`은 struct 지정자이고 base에서 상속된다. 담을 수 있는 것은 bool, 숫자, enum, `Guid`, `WeakObjectRef`와 이것들의 struct다(RMC3508). `NetEdge`는 입력 struct가 바로 갖는 멤버에만 단다. 객체 참조는 `NetObjectId`로 싣고 서버가 찾지 못하면 null이다. 형식은 RPC 인자와 같은 값 나무(`NetValueShape`)로 만든다. 타입 하나는 1,023 bit까지다.
+- `NetInput`은 struct 지정자이고 base에서 상속된다. 담을 수 있는 것은 bool, 숫자, enum, `Guid`, `WeakObjectRef`와 이것들의 struct다(RMC3508). `NetEdge`는 입력 struct가 바로 갖는 멤버에만 단다. 객체 참조는 번호로만 싣는다. 번호가 없는 객체, 서버가 찾지 못하거나 그 연결에 보이지 않는 객체, 타입이 맞지 않는 객체는 null이다. 위반은 아니다. 형식은 RPC 인자와 같은 값 나무(`NetValueShape`)로 만든다. 타입 하나는 1,023 bit까지다.
 - schema 표(`NetSchemaTable`)는 `NetInput` 타입(`NetInputSchema`)을 안정 타입 ID 순으로 따로 모은다. 접속 때 견주는 해시에 그 수와 해시를 더하고 판(`SchemaDigestVersion`)을 올린다. 입력 타입의 해시는 멤버의 배치, `NetEdge` 표시, 중립 값이다. `NetTolerance`와 `NetAtViewTime`은 그것을 쓰는 단계에서 더한다.
 - **중립은 0이 아니라 기본 생성한 struct의 값이다.** 서버가 오지 않은 입력을 이것으로 채우므로 기본값이 다른 빌드는 붙지 않는다. 입력 struct는 멤버로 나뉘는 필드 하나처럼 다뤄 값의 주소가 struct의 주소다. 문자열과 컨테이너가 없어 상태를 byte로 복사해도 된다.
 - **시뮬레이션은 줄인 값을 쓴다.** 클라이언트는 표본을 양자화했다가 되돌린 값으로 자기 예측을 돌린다. 원래 값을 쓰면 서버와 매 tick 달라진다.
 - **한 번짜리 값(`NetEdge`)과 이어지는 값을 나눈다.** `NetEdge` 멤버는 중립(기본값)이 아니면 "눌렸다"다. 눌림에 딸린 조준이나 번호는 struct로 묶어 통째로 단다.
   - 서버가 빠진 입력을 앞의 것으로 채울 때 `NetEdge` 멤버는 중립으로 둔다. 점프가 두 번 나지 않는다.
   - 늦게 온 입력의 `NetEdge` 멤버는 버리지 않고 통째로 다음 스텝에 옮긴다. 그 스텝에 이미 눌린 것이 있으면 그다음 스텝이다. `net.input.max_repeat` tick보다 늦은 것은 버린다. 옮긴 값이 만들어진 때의 보는 시각은 `NetStepContext::edgeViewTime`이다. 늦은 발사도 그때의 조준과 시각으로 판정한다.
-- **표본은 frame마다 한 번 뜬다.** `ProduceInput`을 그 frame의 첫 스텝 앞에서 부른다. 스텝이 없는 frame에서는 `NetSend` 앞에서 불러 눌림만 모아 두고 다음 스텝에 준다. 한 frame에 스텝이 여럿이면 첫 스텝만 눌림을 갖는다. 만드는 쪽은 "이번 frame에 눌렸나"만 답하면 된다. 그 frame의 스텝들은 `viewTime`이 같다.
+- **입력은 스텝마다 한 번 만든다.** 조종하는 쪽이 그 스텝 바로 앞에서 `ProduceInput`을 부른다. 스텝이 없는 frame에는 부르지 않고, 여럿이면 그 수만큼 부른다. 그래서 만드는 쪽은 눌린 순간을 모아 두었다가 `ProduceInput`에서 한 번만 꺼내고, 누르고 있는 값은 매번 채운다. 그러면 스텝이 없는 frame의 눌림도 남고 한 번 누른 것이 두 스텝에 들지 않는다. 한 frame의 스텝들은 `viewTime`이 같다.
 
 ## 9.20 서버의 입력 queue
 
@@ -145,6 +145,10 @@ struct NetStepContext {
 - 위의 함수 가운데 `RestoreState`·`MovesRoot`는 NW11c1이, `Once`·`OnPredictionCancelled`는 c2가, `ViewRoot`는 d가 더한다.
 - 스텝은 늘 `StepSimulate` 단계에서 subsystem이 부른다. 단독 실행도 같다. 엔진 런타임 44.8절의 "단독은 `OnFixedTick`이 부른다"를 이것으로 바꾼다. 모든 Fixed hook보다 앞이라 순서를 따로 걸지 않는다. 묶음 안은 자리 번호 차례다. 이 차례가 양쪽에서 같아야 한다.
 - 묶음은 조종하는 Actor와 그 component에서 등록된 것 전부에, 서버가 `AddToPredictionGroup(actor)`로 더한 것을 합친 것이다. 더한 Actor는 같은 연결이 소유해야 하고, 조종자의 정밀도와 필수 송신을 함께 얻는다.
+- 더한 것(`NetHost::AddToPredictionGroup`)은 접속자가 아니라 Actor에 붙는다. 스텝마다 Owner 사슬로 찾은 연결의 묶음에 들고, 소유자가 바뀌면 옮겨 간다. 소유한 플레이어가 없으면 서버가 정하는 다른 Actor처럼 `StepRest`가 돌린다.
+- 서버는 스텝마다 RPC를 돌린 뒤에 묶음을 지금의 Pawn과 등록에 맞추고 그 tick의 입력을 정한다. RPC가 조종을 바꿨으면 그 스텝부터 새 묶음이다. 남은 구성원의 차례와 자리 번호는 그대로이고 새 것은 끝에 든다.
+- 입력 자리를 얻지 못한 구성원(16개나 4,096 bit를 넘음, World를 연 뒤에 등록된 입력 타입)은 서버에서 중립으로 돌고 까닭을 오류 로그로 한 번 남긴다. 구성에는 넣지 않는다. 자리가 나면 든다. 아직 번호가 없는 객체도 번호가 생길 때까지 알리지 않는다.
+- 구성원의 `randomSeed`는 그 객체의 네트워크 번호에서 만든다. 두 쪽이 같다.
 - **없는 구성원만 뺀다.** 클라이언트가 구성원 하나를 아직 못 찾았으면(에셋을 읽는 중인 무기) 나머지는 그대로 예측한다. 없는 것의 입력은 싣지 않으므로 서버에서 중립으로 돈다. 뺀 것은 견주지 않는다. 조종하는 Actor가 없을 때만 멈춘다. 예측을 멈추는 구성원에는 저장소의 받은 값을 객체에 쓴다. 값이 그대로면 레코드가 다시 오지 않기 때문이다.
 - **크기.** 묶음의 `Predicted` 필드가 가장 클 때의 합이 패킷 하나에 들어야 한다(`NetMaxGroupStateBits`, 7,200 bit). 넘으면 등록이나 추가가 실패하고 까닭을 남긴다. 넘는 묶음은 메시지로 나뉘어 가서 영영 견주지 못한다.
 
@@ -243,7 +247,7 @@ struct NetStepContext {
 
 ## 9.26 진단과 나머지
 
-- 통계: `net.clock.margin`·`.scale`·`.jumps`·`.holds`, `net.input.missed`·`.late`·`.late_edges`·`.too_early`·`.gaps`(더 새 입력이 있는데 빠진 tick), `net.predict.matched`·`.corrections`·`.resim_ticks`·`.snaps`·`.skipped`·`.incomplete`·`.cancelled`, `net.interp.delay`·`.extrapolated`·`.starved`.
+- 통계: `net.clock.margin`·`.scale`·`.jumps`·`.holds`, `net.input.missed`·`.late`·`.too_early`·`.gaps`(더 새 입력이 있는데 빠진 tick), 구성원마다 세는 `net.input.repeated`·`.neutral`·`.late_edges`(뒤의 스텝에 준 눌림)·`.lost_edges`(버린 눌림), `net.predict.matched`·`.corrections`·`.resim_ticks`·`.snaps`·`.skipped`·`.incomplete`·`.cancelled`, `net.interp.delay`·`.extrapolated`·`.starved`.
 - **보정 기록**(10.12절)은 NW11c1에서 함께 만든다. 최근 64개이고 (tick, 객체, 필드, 두 값, 다시 돌린 tick 수, 서버가 진짜 입력을 썼는지)다. 어긋난 필드를 보지 못하면 예측 코드를 고칠 수 없다.
 - overlay 2단계에 여유와 배율, 보정 횟수, 보간 지연을 더한다. `net.debug.draw_prediction`은 서버 위치, 예측 위치, 그린 위치를 그린다.
 - `NetRpcTime`(8b장): 클라이언트 → 서버 RPC frame에 보낸 쪽의 tick과 진행률을 한 번 싣는다. `RpcContext`의 `time`으로 읽는다.

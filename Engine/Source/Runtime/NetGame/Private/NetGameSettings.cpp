@@ -205,6 +205,12 @@ constinit CVar<int32> InputRedundancyVar =
               "arrived. Doubled while more than 2% of the packets are lost.")
         .Range(0, 15)
         .Clamp();
+constinit CVar<int32> InputMaxRepeatVar =
+    cvar::Var("net.input.max_repeat", static_cast<int32>(Defaults.ticks.maxRepeat))
+        .Help("Ticks for which a server repeats the last input of a client while newer ones are "
+              "missing. After that the objects the client controls run without input.")
+        .Range(0, NetInputGroup::MostRepeat)
+        .Clamp();
 constinit CVar<double> InterestCellSizeVar =
     cvar::Var("net.interest.cell_size", Defaults.interest.cellSize)
         .Help("Size in centimeters of the grid cells a server sorts replicated actors into. A "
@@ -471,6 +477,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.ticks.windowMs = static_cast<uint32>(ClockWindowVar.Get());
     settings.ticks.intervalMs = static_cast<uint32>(ClockIntervalVar.Get());
     settings.ticks.redundancy = static_cast<uint32>(InputRedundancyVar.Get());
+    settings.ticks.maxRepeat = static_cast<uint32>(InputMaxRepeatVar.Get());
     return settings;
 }
 

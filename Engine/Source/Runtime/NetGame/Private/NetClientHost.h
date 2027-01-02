@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetClientCalls.h"
+#include "NetClientControl.h"
 #include "NetClientJob.h"
 #include "NetClientStart.h"
 #include "NetSchemaDigest.h"
@@ -29,7 +30,8 @@ struct NetHostShared;
 // 키를 차례로 준비한 뒤 세션을 열고, 받아들여지면 서버의 월드를 연다. 끝나면(IsDone) 버린다.
 class NetClientHost final : private NetSessionClientHandler,
                             private NetServerBrowserHandler,
-                            private CheatForwarder {
+                            private CheatForwarder,
+                            private NetStepDriver {
 public:
     explicit NetClientHost(NetHostShared& shared) noexcept;
     ~NetClientHost() noexcept;
@@ -146,6 +148,9 @@ private:
 
     // 붙은 World의 Authority 치트를 이쪽으로 받거나 그만 받는다.
     void ForwardCheats(bool enabled) noexcept;
+    // 붙은 World의 고정 스텝을 맡거나 놓는다.
+    void DriveSteps(bool enabled) noexcept;
+    void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
 
     // 상태를 읽은 결과를 세션에 돌려줄 답으로 바꾼다. 틀린 내용이면 접속을 닫게 적어 둔다.
     NetFrameOutcome Judge(const Result<void>& read) noexcept;
@@ -224,6 +229,10 @@ private:
     NetClientStart start_;
     // World를 붙일 때부터 접속이 닫히거나 World가 끝날 때까지다.
     UniquePtr<NetClientTicks> ticks_;
+    // ticks_와 함께 만든다. 스텝이 접속을 끊어도 그 스텝이 끝까지 쓰므로 다음 World를 붙일 때까지
+    // 남긴다.
+    UniquePtr<NetInputHistory> inputs_;
+    UniquePtr<NetClientControl> control_;
     NetClientTickCounts countedTicks_;
     // 이 frame에 겹쳐 보낼 입력의 수다.
     uint32 redundancy_ = 0;

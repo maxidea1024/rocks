@@ -293,6 +293,21 @@ constinit NetStat StatInputTooEarly{
     "net.input.too_early",    NetStatKind::Counter,
     NetStatScope::Connection, NetStatAlways,
     NetStatUnit::Count,       "Inputs dropped because they were too far ahead of the server"};
+constinit NetStat StatInputRepeated{
+    "net.input.repeated",     NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Object inputs the server replaced with the previous ones"};
+constinit NetStat StatInputNeutral{
+    "net.input.neutral",      NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Object inputs the server had nothing for, so the object ran idle"};
+constinit NetStat StatInputLateEdges{
+    "net.input.late_edges",   NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Presses that arrived late and were used in a later tick"};
+constinit NetStat StatInputLostEdges{
+    "net.input.lost_edges", NetStatKind::Counter, NetStatScope::Connection,
+    NetStatAlways,          NetStatUnit::Count,   "Presses that arrived too late to be used"};
 
 Result<void> TryRegisterNetGameStats() noexcept {
     NetStat* const stats[] = {
@@ -312,7 +327,8 @@ Result<void> TryRegisterNetGameStats() noexcept {
         &StatTickPrepareWorkMs,   &StatClockMargin,          &StatClockScale,
         &StatClockJumps,          &StatClockJumpedTicks,     &StatClockRestarts,
         &StatClockHolds,          &StatInputMissed,          &StatInputGaps,
-        &StatInputLate,           &StatInputTooEarly};
+        &StatInputLate,           &StatInputTooEarly,        &StatInputRepeated,
+        &StatInputNeutral,        &StatInputLateEdges,       &StatInputLostEdges};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

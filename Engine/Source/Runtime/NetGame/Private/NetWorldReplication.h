@@ -163,6 +163,11 @@ public:
         return types_.CaptureNames();
     }
 
+    // actor를 소유한 연결이다. 없거나 아직 등록하지 않았으면 0이다.
+    uint32 OwnerConnectionOf(ObjectHandle actor) noexcept {
+        return owners_.FindConnection(actor);
+    }
+
     const NetOwnerTree& Owners() const noexcept {
         return owners_;
     }
