@@ -32,6 +32,7 @@
 #include <Shared/EditorPickLayout.h>
 #include <Shared/RadiaLightingLayout.h>
 #include <Shared/ViewFlagDefinitions.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 namespace rocks::render {
 
@@ -272,6 +273,7 @@ Result<void> Renderer::CopySurfaceMaterialTraces(
 }
 
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.ApplyFrame");
     // 넘겨받은 스트리밍 소스(SVT·메시 거리장)는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다.
     // 추가 전에 실패해 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한
     // 번).
@@ -739,6 +741,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 // 광선 추적 장면(Docs/Design/RayScene 4장)이다. GPU Scene 행, 머티리얼 판정과 지형 LOD 블록 뒤다.
 Result<void> Renderer::UpdateRayScenes(Span<const ViewDesc> views, RenderScene& scene,
                                        const GpuScene& gpuScene, uint64 frame) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.RayScenes");
     rayTerrainLods_.Clear();
     for (usize index = 0; index < viewCount_ && !terrain_.data.IsEmpty(); ++index) {
         const RenderViewResult& result = views_[index];
@@ -904,6 +907,7 @@ const GpuScene* Renderer::FindGpuScene(RenderSceneId id) const noexcept {
 }
 
 Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.AddMeshes");
     for (const RenderMeshAdd& add : changes.meshAdds) {
         ++consumed;
         const RenderMeshDistanceFieldDesc* field = add.desc.distanceField;
@@ -981,6 +985,7 @@ void Renderer::SetMaterialContext(const RendererMaterialContext* context) noexce
 }
 
 Result<void> Renderer::AddAndUpdateMaterials(const SceneChangeList& changes) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.Materials");
     for (const RenderMaterialAdd& add : changes.materialAdds) {
         auto added = materials_.Add(add.id, add.desc);
         if (added) {
@@ -1763,6 +1768,7 @@ bool Renderer::AcceptPathTracedView(const ViewDesc& desc) noexcept {
 Result<void> Renderer::BuildViews(const RendererFramePacket& packet, Span<const ViewDesc> views,
                                   const RenderScene& scene, const GpuScene& gpuScene,
                                   uint64 frame) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.BuildViews");
     uint32 undrawn = 0;
     const uint64 sceneFrame = scene.ApplyCount();
     if (auto picks = PrepareEditorPicks(packet); !picks) {

@@ -92,6 +92,7 @@
 #include <Shared/SubsurfaceSeparableLayout.h>
 #include <Shared/VelocityLayout.h>
 #include <Shared/LayeredSurfaceLayout.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 namespace rocks::render {
 
@@ -6360,6 +6361,7 @@ Result<RenderHandle> RendererGpu::DefaultStream(graphics::Device& device,
 
 Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.UploadScene");
     if (!(renderer_->LastScene() == scene)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -7032,6 +7034,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                          RenderSceneId scene, Array<RendererSceneOutput>& outputs,
                                          Array<RenderHandle>& retired,
                                          RendererDisplayTarget* display) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.AddScenePasses");
     if (shaders_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }

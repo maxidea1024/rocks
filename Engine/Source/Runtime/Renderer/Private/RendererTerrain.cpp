@@ -8,6 +8,7 @@
 #include <Renderer/TerrainLod.h>
 #include <Renderer/TerrainVoxels.h>
 #include <Renderer/VoxelConeTracing.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 // 렌더러의 지형 프레임 몫이다(Docs/Design/Renderer 45.2.9절 TNR1b3 — view 가시성·LOD 블록·그리기
 // 항목, 그림자 caster, 프레임 자료 — 45.2.12절 TNR1d3b voxel LOD 블록).
@@ -224,6 +225,7 @@ Result<void> Renderer::AddTerrainCardLods(const RenderScene& scene,
 }
 
 Result<void> Renderer::BuildTerrain(const RenderScene& scene) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.BuildTerrain");
     terrainCardLodBlock_ = NoRadiaTerrainLodBlock;
     const RenderTerrainTable& table = scene.Terrains();
     if (table.LiveCount() == 0) {
