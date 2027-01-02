@@ -29,6 +29,9 @@ namespace rocks {
 
 namespace {
 
+// 월드의 진동을 갱신하는 Tick 함수의 번호다.
+constexpr uint8 WorldHapticTick = 0;
+
 // 초기화를 마쳤고 파괴 대기가 아닌 Actor인지다(프레임워크 목록·선택 대상). 지연 Spawn
 // 중(Constructed)은 뺀다 — 아직 프레임워크 hook을 받지 않아 FinishSpawning 전에 파괴되면 정리
 // hook도 없다(그 Actor는 자기 PostAwake에서 스스로 들어온다).
@@ -132,6 +135,30 @@ Result<void> GameplayWorldSubsystem::SetScreenHitTarget(ScreenHitTarget* target)
 
     screenHitTarget_ = target;
     return Result<void>::Success();
+}
+
+void GameplayWorldSubsystem::PostInitialize(World& world) noexcept {
+    // Actor Tick이 자리를 다 옮긴 뒤다. 일시정지 중에는 돌지 않는다.
+    TickFunctionSettings settings;
+    settings.phase = TickPhase::PreRender;
+    if (auto registered = world.RegisterSubsystemTickFunction(*this, WorldHapticTick, settings);
+        !registered) {
+        Log::Error(LogGameplay,
+                   "Haptic effects in the world do not advance: their tick was not registered "
+                   "({Error})",
+                   ErrorCodeName(registered.Error()));
+    }
+}
+
+void GameplayWorldSubsystem::OnTickFunction(World& world, uint8 function,
+                                            const TickContext& context) noexcept {
+    if (function == WorldHapticTick) {
+        worldHaptics_.Advance(world, context);
+    }
+}
+
+void GameplayWorldSubsystem::OnWorldEndPlay(World&) noexcept {
+    worldHaptics_.Clear();
 }
 
 bool GameplayWorldSubsystem::IsPopulating() const noexcept {

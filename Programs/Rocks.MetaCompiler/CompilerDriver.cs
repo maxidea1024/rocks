@@ -115,7 +115,7 @@ internal static class CompilerDriver
         bool headerFrontEnd = options.FrontEnd == MetaFrontEnd.Header;
         recorder?.Mark("ast");
         ProcessResult compiled = headerFrontEnd ? new ProcessResult(0, "", "")
-            : await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+            : await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit),
                 CompactUtf8Output: true), clangCl);
         if (compiled.ExitCode != 0 || compiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
         {
@@ -169,7 +169,7 @@ internal static class CompilerDriver
                 List<string> gameArguments = [.. arguments.Select(argument => GameVariantArgument(argument, clangCl))];
                 recorder?.Mark("game-ast");
                 long gameClangStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+                ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit),
                 CompactUtf8Output: true), clangCl);
                 recorder?.AddTime("game.clang", System.Diagnostics.Stopwatch.GetTimestamp() - gameClangStart);
                 if (gameCompiled.ExitCode != 0 || gameCompiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
@@ -193,13 +193,13 @@ internal static class CompilerDriver
                 canonicalArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter] : ["-w", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter]);
                 canonicalArguments.Add("-");
                 await parser.CanonicalizeAsync(declared, new ClangProbe.Session<string>(options.Inputs.Count,
-                    extra => ClangInvocation.RunAsync(new(compiler, canonicalArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl),
+                    extra => ClangInvocation.RunAsync(new(compiler, canonicalArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl),
                     CanonicalTypeProbe.Read));
                 List<string> closureArguments = [.. probeIncludeArguments];
                 closureArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter] : ["-w", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter]);
                 closureArguments.Add("-");
                 await parser.VerifyNativeMembersAsync(declared, new ClangProbe.Session<string>(options.Inputs.Count,
-                    extra => ClangInvocation.RunAsync(new(compiler, closureArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl),
+                    extra => ClangInvocation.RunAsync(new(compiler, closureArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl),
                     CanonicalTypeProbe.Read), () => ModulePublicHeaders(options));
                 // Binds 미러의 실제 타입 철자는 문자열로 비교하지 않고 같은 번역 단위에 별칭을 붙인 두 번째 Clang 실행으로
                 // 정규화한다(Docs/Design/ReflectionFoundations.ko.md 4.6절 Binds). 필드 형식 해석이 그 철자를 쓰므로 검증 전에 한다.
@@ -207,7 +207,7 @@ internal static class CompilerDriver
                 bindsArguments.AddRange(clangCl ? ["/clang:-Xclang", "/clang:-ast-dump-filter=rocksBinds_"] : ["-Xclang", "-ast-dump-filter=rocksBinds_"]);
                 bindsArguments.Add("-");
                 await ResolveBindsAsync(declared, options.Module, options.Inputs.Count,
-                    extra => ClangInvocation.RunAsync(new(compiler, bindsArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                    extra => ClangInvocation.RunAsync(new(compiler, bindsArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl));
                 // Binds enum 미러는 실제 enum의 열거자 목록(첫 실행의 AST)과 1:1이어야 한다(RMC2401).
                 parser.VerifyEnumMirrors(declared.Values);
                 // Within="…" 철자도 Binds처럼 별칭을 붙인 Clang 실행으로 정규 이름을 얻는다(리플렉션 B9h2 — Within이 없으면 실행하지 않는다).
@@ -215,7 +215,7 @@ internal static class CompilerDriver
                 withinArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksWithin_"] : ["-w", "-Xclang", "-ast-dump-filter=rocksWithin_"]);
                 withinArguments.Add("-");
                 await ResolveWithinAsync(declared,
-                    extra => ClangInvocation.RunAsync(new(compiler, withinArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                    extra => ClangInvocation.RunAsync(new(compiler, withinArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl));
                 // SubobjectClass 교체 형 철자도 같은 방식으로 푼다(Docs/Design/Prefab 16.40절 — 교체가 없으면 실행하지 않는다).
                 List<string> subobjectClassArguments = [.. arguments.Take(arguments.Count - 1)];
                 subobjectClassArguments.AddRange(clangCl
@@ -223,8 +223,7 @@ internal static class CompilerDriver
                     : ["-w", "-Xclang", "-ast-dump-filter=rocksSubobjectClass_"]);
                 subobjectClassArguments.Add("-");
                 await ResolveSubobjectClassesAsync(declared,
-                    extra => ClangInvocation.RunAsync(new(compiler, subobjectClassArguments, root, environment, ValidateGeneratedCode(unit + extra),
-                        TimeSpan.FromMinutes(2)), clangCl));
+                    extra => ClangInvocation.RunAsync(new(compiler, subobjectClassArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl));
             }
             // 앞단 비교 자료(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 환경 변수가 있을 때만, 결과에 영향 없음).
             FrontEndModelDump.WriteIfRequested("clang", options, declared);
@@ -301,7 +300,7 @@ internal static class CompilerDriver
             probeArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksProbe_"] : ["-w", "-Xclang", "-ast-dump-filter=rocksProbe_"]);
             probeArguments.Add("-");
             await NativeMemberProbe.VerifyAsync(schema.Ordered, options.Inputs.Count, () => ModulePublicHeaders(options),
-                extra => ClangInvocation.RunAsync(new(compiler, probeArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                extra => ClangInvocation.RunAsync(new(compiler, probeArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl));
         }
 
         // 생성물: 입력 헤더마다 생성 헤더(선언·형질·inline Trace)와 생성 소스(본문) 한 쌍, public·private 모듈 생성 헤더(등록 함수
@@ -411,7 +410,7 @@ internal static class CompilerDriver
                 await slots.WaitAsync();
                 try
                 {
-                    return await ClangInvocation.RunAsync(new(compiler, [.. validationArguments, source], root, environment, Timeout: TimeSpan.FromMinutes(2)), clangCl);
+                    return await ClangInvocation.RunAsync(new(compiler, [.. validationArguments, source], root, environment), clangCl);
                 }
                 finally
                 {

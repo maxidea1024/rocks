@@ -118,6 +118,12 @@ public:
     using StaticMeshShown = Delegate<void(const PreviewStaticMesh& mesh)>;
     void SetStaticMeshShown(StaticMeshShown&& shown) noexcept;
 
+    // 프레임마다 메시 알림 뒤에 부르는 함수다. StaticMeshShown과 달리 World를 바꿔도 되고
+    // VisitStaticMesh로 읽어도 된다. 정적 메시만 부르고, 로드 전에도 부른다. 부르는 대상이
+    // 부서지기 전에 비운다.
+    using StaticMeshFrame = Delegate<void()>;
+    void SetStaticMeshFrame(StaticMeshFrame&& frame) noexcept;
+
     // 프레임마다 미리보기 컴포넌트의 morph 가중치를 맞추는 함수다. 바뀐 가중치는 World가 멈춰
     // 있어도 그려진다. 비우면 마지막 값이 남는다. 스킨 메시만 부르고, 메시가 로드된 뒤에만 부른다.
     // 부르는 대상이 부서지기 전에 비운다.
@@ -239,6 +245,7 @@ private:
     SectionMenu sectionMenu_{};
     SkinnedLodShown skinnedLodShown_{};
     StaticMeshShown staticMeshShown_{};
+    StaticMeshFrame staticMeshFrame_{};
     MorphWeights morphWeights_{};
     bool morphFailureReported_ = false;
     BonePose bonePose_{};

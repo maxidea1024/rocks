@@ -7,6 +7,8 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
+#include <InputActions/Haptics/HapticAttenuation.generated.h>
+#include <InputActions/Haptics/HapticAttenuation.h>
 #include <InputActions/Haptics/HapticPlayer.h>
 #include <InputActions/InputAssetAccess.h>
 #include <InputActions/InputContextCollect.h>
@@ -823,6 +825,64 @@ TEST(InputAssets_HapticCurveSlotErrorKeepsOutput) {
     CHECK(CopyHapticEffect(*scene.manager, lease.Value(), out).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(out.id == Id(UntouchedLow) && out.channels.Size() == 0);
+}
+
+// 10.2절: 감쇠 사본은 커브 에셋을 펼친다. 잘못된 값과 다른 형식은 거부하고 출력은 그대로다.
+TEST(InputAssets_HapticAttenuationCopy) {
+    asset_test::AssetEnv env;
+    InputAssetScene scene(env);
+    REQUIRE(scene.Ready());
+    constexpr uint64 CurvePackage = 1;
+    constexpr uint64 InlinePackage = 2;
+    constexpr uint64 CurvedPackage = 3;
+    constexpr uint64 BadPackage = 4;
+    constexpr uint64 OtherPackage = 5;
+    ObjectRegistry& source = scene.Source();
+    const ObjectHandle curve = scene.AddAsset<FloatCurveAsset>(CurvePackage);
+    const ObjectHandle plain = scene.AddAsset<HapticAttenuation>(InlinePackage);
+    const ObjectHandle curved = scene.AddAsset<HapticAttenuation>(CurvedPackage);
+    const ObjectHandle bad = scene.AddAsset<HapticAttenuation>(BadPackage);
+    REQUIRE((!curve.IsNull() && !plain.IsNull() && !curved.IsNull() && !bad.IsNull()));
+    REQUIRE(!scene.AddHaptic(OtherPackage, 1.0f).IsNull());
+    FloatCurveAsset* const curveValue = asset_test::Pointer<FloatCurveAsset>(source, curve);
+    REQUIRE(curveValue->curve.TryAddKey(0.0f, 1.0f));
+    REQUIRE(curveValue->curve.TryAddKey(1.0f, 0.25f));
+    for (const ObjectHandle asset : {plain, curved}) {
+        ShapeAttenuationSettings& values =
+            asset_test::Pointer<HapticAttenuation>(source, asset)->attenuation;
+        values.model = AttenuationModel::Custom;
+        values.falloffDistance = 750.0f;
+        REQUIRE(values.customCurve.TryAddKey(0.0f, 0.5f));
+    }
+
+    REQUIRE(
+        asset_test::WithBorrow<HapticAttenuation>(source, curved, [&](HapticAttenuation& value) {
+            return source.SetReference(source.OwnerAccess(), curved, value.customCurveAsset, curve)
+                .IsOk();
+        }));
+    asset_test::Pointer<HapticAttenuation>(source, bad)->attenuation.coneOffset = -1.0f;
+    REQUIRE(scene.Start());
+    {
+        ShapeAttenuationSettings out(env.allocator);
+        auto plainLease = scene.Load(InlinePackage);
+        auto curvedLease = scene.Load(CurvedPackage);
+        auto badLease = scene.Load(BadPackage);
+        auto otherLease = scene.Load(OtherPackage);
+        REQUIRE((plainLease && curvedLease && badLease && otherLease));
+        REQUIRE(CopyHapticAttenuation(*scene.manager, plainLease.Value(), out));
+        CHECK(out.model == AttenuationModel::Custom && out.falloffDistance == 750.0f);
+        CHECK(out.customCurve.KeyCount() == 1);
+        REQUIRE(CopyHapticAttenuation(*scene.manager, curvedLease.Value(), out));
+        CHECK(out.customCurve.KeyCount() == 2 && out.customCurve.Evaluate(1.0f) == 0.25f);
+
+        CHECK(CopyHapticAttenuation(*scene.manager, badLease.Value(), out).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(CopyHapticAttenuation(*scene.manager, otherLease.Value(), out).Error() ==
+              ErrorCode::TypeMismatch);
+        CHECK(CopyHapticAttenuation(*scene.manager, AssetLease{}, out).Error() ==
+              ErrorCode::StaleHandle);
+        CHECK(out.falloffDistance == 750.0f && out.customCurve.KeyCount() == 2);
+    }
 }
 
 } // namespace input_asset_tests_file

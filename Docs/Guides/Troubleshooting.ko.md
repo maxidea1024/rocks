@@ -211,6 +211,7 @@
 | 경로 추적을 켜면 메시가 모두 사라지고 `CapacityExceeded` 오류가 쏟아진다 | 7.114 |
 | 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다 | 7.115 |
 | BC1·BC3 텍스처의 초록이 CPU로 셈한 값과 몇 단계 다르다 | 7.116 |
+| 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다 | 7.117 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1834,6 +1835,12 @@
 - **원인:** `AssetEditing::OnContentReplaced`가 기록만 비웠다. 그때 나가는 `HistoryChanged`는 내용이 바뀌었다는 통지가 아니어서 문서 revision이 오르지 않았다.
 - **고침:** 비운 뒤 `TransactionHistory::NoteReplaced(id)`로 그 패키지를 실은 `Unrecorded`를 낸다. 시험은 `AssetUndoKept_ImportEditsOpenAsset`이다.
 - **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
+
+### 7.117 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다
+
+- **증상:** `--level=`과 `--set=asset.cooked_root=`로 연 Sandbox가 1초 만에 종료 코드 1로 끝난다.
+- **원인:** 그 폴더에 `CookedManifest.rman`이 없다. 쿠킹 요약이 `not published`이면 패키지는 있어도 매니페스트는 쓰이지 않는다. Sandbox는 매니페스트가 없으면 에셋 기능을 넣지 않고 시작한다. 전에는 이것을 말없이 했다.
+- **고침:** 쿠킹의 종료 코드를 보고, 로그에서 첫 `[Error]`를 고친 뒤 다시 쿠킹한다. 본 경우는 일부만 복사한 엔진 폴더에 셰이더가 읽는 `Source/ThirdParty/FidelityFX`와 `FidelityFXFrameGeneration`이 없는 것이었다. 지정한 폴더에 매니페스트가 없으면 이제 Sandbox가 Warning `asset.cooked_root has no cooked manifest`를 남긴다(`HasEngineCook`).
 
 ## 3. 항목을 더하는 방법
 

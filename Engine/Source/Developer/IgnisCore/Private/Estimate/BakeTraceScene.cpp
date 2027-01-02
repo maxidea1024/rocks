@@ -5,7 +5,7 @@
 #include <IgnisCore/Estimate/BakeGeometry.h>
 #include <IgnisCore/Scene/BakeSurfaceSample.h>
 
-#include "../Scene/BakeBox.h"
+#include "../Scene/BakeMeshBoxes.h"
 
 namespace rocks::ignis {
 
@@ -60,8 +60,10 @@ Result<BakeTraceScene> BakeTraceScene::TryMake(const BakeScene& scene,
         return Result<BakeTraceScene>::Failure(built.Error());
     }
 
-    out.maxDistance_ = scene.settings.maxRayDistance > 0.0f ? scene.settings.maxRayDistance
-                                                            : out.MeasureDiagonal();
+    if (auto measured = out.MeasureMaxDistance(allocator); !measured) {
+        return Result<BakeTraceScene>::Failure(measured.Error());
+    }
+
     return Result<BakeTraceScene>::Success(static_cast<BakeTraceScene&&>(out));
 }
 
@@ -98,11 +100,20 @@ Result<void> BakeTraceScene::BuildSurfaces() noexcept {
     return Result<void>::Success();
 }
 
-float BakeTraceScene::MeasureDiagonal() const noexcept {
+Result<void> BakeTraceScene::MeasureMaxDistance(Allocator& allocator) noexcept {
+    if (scene_->settings.maxRayDistance > 0.0f) {
+        maxDistance_ = scene_->settings.maxRayDistance;
+        return Result<void>::Success();
+    }
+
+    BakeMeshBoxes boxes(*scene_, allocator);
+    if (const ErrorCode error = boxes.Prepare(); error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+
     BakeBox scene;
     for (const BakeInstance& instance : scene_->instances) {
-        const BakeBox box =
-            TransformBakeBox(instance.localToWorld, BakeMeshBox(scene_->meshes[instance.mesh]));
+        const BakeBox box = boxes.InstanceBox(instance);
         if (!box.isEmpty) {
             scene.Add(box.low);
             scene.Add(box.high);
@@ -110,7 +121,8 @@ float BakeTraceScene::MeasureDiagonal() const noexcept {
     }
 
     const Vec3d size = scene.high - scene.low;
-    return static_cast<float>(math::Sqrt(Dot(size, size)));
+    maxDistance_ = static_cast<float>(math::Sqrt(Dot(size, size)));
+    return Result<void>::Success();
 }
 
 uint32 BakeTraceScene::SlotOf(uint32 instance, uint32 triangle) const noexcept {

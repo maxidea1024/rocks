@@ -543,6 +543,10 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
         hapticContext.paused = context.paused;
         hapticContext.scale = hapticScale_;
         hapticContext.enabled = hapticsEnabled_;
+        if (!context.paused) {
+            hapticContext.worldMotors = WorldMotorValues();
+        }
+
         motorOutput_ = haptics_.Update(hapticContext);
     }
 
@@ -559,6 +563,28 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
     OnControllerTick(context);
     // 다 쓴 시점 입력을 비운다(UE TickActor 끝 — pause 중에도).
     rotationInput_ = Rotator<double>();
+}
+
+input::MotorValues PlayerController::WorldMotorValues() noexcept {
+    auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr || gameplay->WorldHaptics().Count() == 0) {
+        return {};
+    }
+
+    // UE GetFocalLocation이다: 조종하는 Pawn, 없으면 시작했거나 Pawn을 잃은 자리다.
+    Vec3d location = StreamingOrigin();
+    bool placed = HasStreamingOrigin();
+    if (!PawnHandle().IsNull()) {
+        (void)GetWorld().With<Actor>(PawnHandle(), [&](Actor& pawn) noexcept {
+            if (!pawn.RootComponent().IsNull()) {
+                location = pawn.ActorLocation();
+                placed = true;
+            }
+        });
+    }
+
+    return placed ? gameplay->WorldHaptics().Accumulate(GetWorld(), location)
+                  : input::MotorValues{};
 }
 
 void PlayerController::UpdateRotation(double deltaSeconds) noexcept {
