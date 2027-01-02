@@ -10,7 +10,6 @@
 namespace rocks::editor {
 
 class ObjectRemapTable;
-class SelectionSet;
 class TransactionHistory;
 
 // 구조 단계의 패키지 기준 객체를 받는다(StructuralStep::VisitPackageAnchors — 19장 19.3절).
@@ -126,16 +125,17 @@ public:
         return true;
     }
 
-    // selection을 가리키는 단계면 그 참조를 떼고 참이다(Docs/Design/RocksStrata/
-    // 19-EditDocuments.ko.md 19.5절 문서 닫기 — 닫는 문서의 선택 집합이 사라진다). 뗀 단계의 적용은
-    // 아무것도 하지 않고 HasEffect가 거짓이 된다. 기본은 거짓이다(선택 단계만 재정의한다).
-    virtual bool DetachSelection(const SelectionSet& selection) noexcept {
-        (void)selection;
+    // 이 단계의 주인이 owner면 주인을 가리키는 참조와 쥔 기록을 놓고 참이다(TransactionHistory::
+    // DetachSteps — 주인이 곧 사라진다). 뗀 단계의 적용은 아무것도 하지 않고, HasEffect는 거짓,
+    // SnapshotBytes는 0이 된다. owner는 단계가 주인을 가리키는 것과 같은 타입의 포인터다. 기본은
+    // 거짓이다. 기록부보다 먼저 사라지는 객체를 가리키는 단계(선택, 메시 도구)가 재정의한다.
+    virtual bool DetachFrom(const void* owner) noexcept {
+        (void)owner;
         return false;
     }
 
     // 적용하면 무엇이든 바꾸는 단계인지다(거짓이면 기록부가 효과 있는 단계가 없는 닫힌
-    // Transaction을 목록에서 뺀다 — TransactionHistory::DetachSelection). 기본은 참이다.
+    // Transaction을 목록에서 뺀다 — TransactionHistory::DetachSteps). 기본은 참이다.
     virtual bool HasEffect() const noexcept {
         return true;
     }

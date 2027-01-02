@@ -23,12 +23,12 @@
 | UE | Rocks |
 |---|---|
 | `UInteractiveTool` | `MeshTool` |
-| `UInteractiveToolManager`, `UInteractiveToolBuilder` | `MeshToolSession`, `MeshToolDesc` |
+| `UInteractiveToolManager`, `UInteractiveToolBuilder` | `MeshToolSession`, `MeshToolRegistry`, `MeshToolDesc` |
 | `EToolShutdownType` (Completed, Accept, Cancel) | `MeshToolEnd` (Complete, Accept, Cancel) |
 | `UInputBehavior`, `UInputRouter` | 두지 않는다. `EditorViewportInteraction`을 쓴다(MMD2) |
 | `UInteractiveGizmo` | 두지 않는다. `EditorViewportGizmoTarget`을 쓴다 |
-| `UInteractiveToolPropertySet` | 도구마다의 리플렉션 struct 하나. Inspector가 보인다 |
-| `FToolCommandChange`, `HasExpired` | `MeshToolStep`, 단계 떼기(2.4절) |
+| `UInteractiveToolPropertySet` | 도구마다의 리플렉션 class 하나(`MeshToolDesc::settings`). Inspector가 보인다 |
+| `FToolCommandChange`, `HasExpired` | `MeshToolChange`, `MeshToolStep`, 단계 떼기(2.4절) |
 | `USkeletalMeshEditingCache`, `USkeletalMeshBackedDynamicMeshComponent` | `SkinnedEditMesh` |
 | "Editing Tools" 단추, Toolbox | 같은 글 |
 
@@ -38,7 +38,7 @@ UE가 등록하는 도구는 `SKM/SkeletalMeshModelingToolsEditorMode.cpp` 354�
 
 | 단계 | 내용 | 먼저 있어야 하는 것 |
 |---|---|---|
-| MM1 | 도구 틀과 기록부의 단계 떼기(2장) | — |
+| MM1 | 도구 틀과 기록부의 단계 떼기(2장). 구현, 빌드 전. 등록부를 모듈이 갖고 내놓는 것은 MM4와 함께 한다 | — |
 | MM2 | 스킨 가중치와 morph를 아는 편집 메시와 변환(3.1절). 구현, 빌드 전 | — |
 | MM3 | 편집 중인 메시: 자세를 따르는 미리보기, 적용, 버리기(3장) | MM1, MM2 |
 | MM4 | Toolbox와 첫 도구 둘: Smooth, Offset(4장) | MM3 |
