@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 namespace rocks::render {
 
@@ -304,6 +305,7 @@ Result<CookedTextureUpload> PrepareCookedTexture(Allocator& allocator,
 }
 
 void CreateCookedTextureOnLane(RenderLaneContext& context, CookedTextureUpload& upload) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("RenderLane.CreateCookedTexture");
     auto created = context.Device().CreateTexture(upload.desc, upload.pixels.View());
     upload.pixels = RenderBlob();
     RenderNotice notice;

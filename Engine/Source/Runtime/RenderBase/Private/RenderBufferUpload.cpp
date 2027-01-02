@@ -1,6 +1,7 @@
 #include <RenderBase/RenderBufferUpload.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 namespace rocks::render {
 
@@ -11,6 +12,7 @@ inline constexpr LogCategory LogRenderBufferUpload{"RenderBase.BufferUpload"};
 } // namespace
 
 void CreateRenderBufferOnLane(RenderLaneContext& context, RenderBufferUpload& upload) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("RenderLane.CreateRenderBuffer");
     auto created = context.Device().CreateBuffer(upload.desc, upload.bytes.View());
     upload.bytes = RenderBlob();
     RenderNotice notice;
