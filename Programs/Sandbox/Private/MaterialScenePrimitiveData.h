@@ -24,6 +24,17 @@ namespace sandbox {
 inline constexpr rocks::uint32 PrimitiveDataSceneFrames = 5;
 inline constexpr rocks::render::RenderSceneId PrimitiveDataSceneId{93, 1, 0};
 
+// 물체를 미는 높이(cm)와 색이 바뀌는 프레임이다.
+inline constexpr rocks::uint32 PrimitiveDataSceneLiftStep = 2;
+inline constexpr rocks::uint32 PrimitiveDataSceneColorStep = 3;
+inline constexpr float PrimitiveDataSceneFirstLift = 15.0f;
+inline constexpr float PrimitiveDataSceneSecondLift = 45.0f;
+// 기준 머티리얼이 상수로 적은 값이다: M_PrimitiveDataReference의 색, M_VolumeConstant의 albedo와
+// 소광 계수(cm당).
+inline constexpr float PrimitiveDataSceneTint[3] = {0.7f, 0.4f, 0.2f};
+inline constexpr float PrimitiveDataSceneAlbedo[3] = {0.8f, 0.6f, 0.4f};
+inline constexpr float PrimitiveDataSceneExtinction = 0.002f;
+
 // 따로 그리는 부분이다.
 enum class PrimitiveDataScenePart : rocks::uint8 {
     // 보통 메시, 인스턴스 묶음, 스플라인 메시, 스킨 메시다.
@@ -36,6 +47,8 @@ enum class PrimitiveDataScenePart : rocks::uint8 {
     Volume,
     // 볼륨 안개와, 그 안의 Volume 머티리얼 상자다.
     Fog,
+    // 광선이 맞은 메시(보통, 스플라인, 스킨)의 확산색이다. 광선을 쏘는 장치의 Deferred만 그린다.
+    Rays,
     Count
 };
 
@@ -49,7 +62,10 @@ enum class PrimitiveDataSceneMode : rocks::uint8 {
     // 상수로 칠하고 변환을 옮긴다(기준 그림).
     Constants,
     // 머티리얼이 custom primitive data를 읽는다.
-    Values
+    Values,
+    // 머티리얼이 파라미터 컬렉션을 읽는다(장면 PC). 값이 물체에 없으므로 추가한 뒤에는 바꾸지
+    // 않는다.
+    Collections
 };
 
 struct PrimitiveDataSceneMaterials {
@@ -67,6 +83,7 @@ struct PrimitiveDataSceneAssets {
     rocks::render::RenderMeshId tube;
     rocks::render::RenderMeshId polyte;
     rocks::uint32 polyteSections = 1;
+    // 물체 뒤의 벽이다. null이면 놓지 않는다.
     rocks::render::RenderMeshId plane;
     rocks::render::RenderHandle heightmap;
 };
@@ -142,5 +159,15 @@ void CheckPrimitiveDataScene(PrimitiveDataScenePart part,
                              const InstanceGroupSceneReadback& constants,
                              const InstanceGroupSceneReadback& values,
                              InstanceGroupSceneCheck check) noexcept;
+
+// 프레임 step의 색이 기준과 같아야 하는가다.
+using PrimitiveDataSceneColorMatch = bool (*)(rocks::uint32 step) noexcept;
+
+// 광선 run(sceneColor만 읽은 것)을 기준의 광선 run과 대조한다. hasSameColor가 거짓인 프레임은 색이
+// 달라야 한다. name은 출력에 쓰는 장면의 이름이다.
+void CheckPrimitiveDataSceneRays(const char* name, const InstanceGroupSceneReadback& constants,
+                                 const InstanceGroupSceneReadback& values,
+                                 PrimitiveDataSceneColorMatch hasSameColor,
+                                 InstanceGroupSceneCheck check) noexcept;
 
 } // namespace sandbox
