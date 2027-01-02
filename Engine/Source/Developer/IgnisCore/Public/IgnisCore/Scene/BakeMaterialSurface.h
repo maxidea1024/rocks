@@ -6,9 +6,9 @@
 namespace rocks {
 
 // 머티리얼 조합 하나의 표면이다(Docs/Design/Ignis 14.9.5·14.9.9절). BakeScene::materialCombos와
-// 같은 번호다. 재질 공간 조합이면 channels를 hit의 UV0으로 읽는다(SampleBakeSurfaceWrap). 인스턴스
-// 공간 조합이면 channels 다섯이 모두 없고, 값은 BakeScene::instanceSurfaces에 있다(나머지 필드는 두
-// 공간 모두 여기 것을 쓴다).
+// 같은 번호다. 재질 공간 채널은 여기 있고 hit의 UV0으로 읽는다(SampleBakeSurfaceWrap). 인스턴스
+// 공간 채널(BakeMaterialCombo::instanceChannels)은 여기 없고 BakeScene::instanceSurfaces에 있다.
+// 나머지 필드는 두 공간 모두 여기 것을 쓴다.
 struct BakeMaterialSurface {
     explicit BakeMaterialSurface(Allocator& allocator) noexcept : channels(allocator) {
     }
