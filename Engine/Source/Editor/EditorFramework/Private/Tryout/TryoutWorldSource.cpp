@@ -4,6 +4,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorFolderTree.h>
+#include <EditorBackend/WorldEditing/ActorFolders.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -199,7 +200,7 @@ Result<void> TryoutWorldSource::NameActor(World& edit, ObjectHandle actor) noexc
     }
 
     const StringView label = source.Value()->Label();
-    const Guid folder = source.Value()->FolderId();
+    const Guid folder = ActorFolders::FolderOf(edit, counterpart);
     return world_->With<Actor>(actor, [&](Actor& value) noexcept {
         if (value.FolderId() == Guid{}) {
             value.SetFolderId(folder);

@@ -82,6 +82,7 @@ uint64 StampOf(const RenderTerrainTable& table, uint32 row,
     stamp = HashCombine(stamp, (static_cast<uint64>(pick.outcome) << 8) |
                                    static_cast<uint64>(pick.reason));
     stamp = HashCombine(stamp, HashCombine(pick.id.slot.index, pick.id.slot.generation));
+    stamp = HashCombine(stamp, table.CustomPrimitiveDataHash(row));
     if (pick.material != nullptr) {
         stamp = HashCombine(stamp, pick.material->structureRevision);
         stamp = HashCombine(stamp, pick.material->lateTextureRevision);
@@ -198,6 +199,13 @@ void RenderTerrainVirtualTextures::Apply(const SceneChangeList& changes,
         if (table.Find(update.id) != nullptr && rows_.Find(row) != nullptr) {
             (void)rows_.SetFlags(row, table.SentFlags(row) | table.Desc(row).editorFlags);
         }
+    }
+
+    for (const RenderTerrainCustomPrimitiveDataUpdate& update :
+         changes.terrainCustomPrimitiveDataUpdates) {
+        // 값의 해시가 stamp에 있어 그대로인 행은 다시 그리지 않는다.
+        settlesAll_ = settlesAll_ || (table.Find(update.id) != nullptr &&
+                                      rows_.Find(update.id.slot.index) != nullptr);
     }
 }
 

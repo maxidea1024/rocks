@@ -5,6 +5,7 @@
 #include "PolyteBinDraws.h"
 #include "PostPassHelpers.h"
 #include "PowerOfTwo.h"
+#include "RadiaLightingPasses.h"
 #include "RendererGpuRayDecals.h"
 #include "RendererGpuRayHit.h"
 #include "RendererMaterialDraw.h"
@@ -1007,18 +1008,20 @@ Result<void> RendererGpu::ReplaceEngineShaders(PipelineCache& cache, ShaderSet& 
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 옛 집합의 cache 항목을 회수한다(호스트 교체가 이미 했으면 빈 일 — 옛 집합은 아직 lease로
-    // 살아 있다).
-    if (shaders_ != &shaders) {
-        cache.RetireSet(*shaders_);
-    }
-
+    const ShaderSet* previous = shaders_;
     if (auto opened = OpenEngineShaders(shaders, *slots_); !opened) {
         Log::Error(LogRenderer,
                    "Renderer could not open the new engine shader set (epoch {Epoch}): {Error}; "
                    "the current one stays",
                    shaders.Epoch(), ErrorCodeName(opened.Error()));
         return opened;
+    }
+
+    // 새 집합에 같은 코드가 없는 cache 항목을 회수한다(호스트 교체가 이미 했으면 빈 일). 열지
+    // 못하면 지금 집합의 파이프라인을 계속 쓰므로 연 뒤에 한다. 옛 집합을 파괴하는 것도 이 lane이라
+    // 아직 살아 있다.
+    if (previous != &shaders) {
+        cache.ReplaceSet(*previous, shaders);
     }
 
     for (UniquePtr<MaterialGpu>& material : materials_) {
@@ -1853,6 +1856,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     distanceFieldVisualize_ = Move(distanceFieldVisualize);
     distanceFieldVisualizeReported_ = false;
     polyteVisualizeReported_ = false;
+    virtualShadowVisualizeReported_ = false;
     // Deferred를 쿠킹하지 않았으면 NotFound이고 닫혀 있다.
     layeredVisualize_.Close();
     layeredVisualizeReported_ = false;
@@ -2262,7 +2266,13 @@ Result<void> RendererGpu::ReplaceProjectShaders(PipelineCache& cache,
     }
 
     if (project_ != nullptr) {
-        cache.RetireSet(*project_);
+        // 새 집합에도 있는 머티리얼의 파이프라인은 그대로 쓴다.
+        if (projectShaders != nullptr) {
+            cache.ReplaceSet(*project_, *projectShaders);
+        } else {
+            cache.RetireSet(*project_);
+        }
+
         project_->ReleaseLease();
     }
 
@@ -2357,6 +2367,13 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.volumeLightmap.Release(retired);
     scene.lightmapTexels.Release(retired);
     scene.sceneConstants->Release(device);
+    for (const CollectionConstants& collection : scene.collections) {
+        if (!collection.buffer.IsNull()) {
+            device.Retire(collection.buffer);
+        }
+    }
+
+    scene.collections.Clear();
     for (UniquePtr<ConstantBlock>& block : scene.viewConstants) {
         block->Release(device);
     }
@@ -3845,15 +3862,29 @@ RendererGpu::SceneBuffers* RendererGpu::FindScene(RenderSceneId scene) noexcept 
 Result<RenderHandle> RendererGpu::CreateInstanceDataBuffer(graphics::Device& device,
                                                            RenderHandleTable& handles,
                                                            uint32 rows) const noexcept {
-    // 빈 행은 0이다(아직 배정된 적 없는 행은 InstanceIndices에 나오지 않는다). 장치에 0 초기화
-    // 생성이 없어 초기 자료로 넘긴다. rows 뒤의 한 행은 볼륨 라이트맵 행이다(30.6.10절 RS7e4).
-    Array<uint8> zeros(*allocator_);
-    if (auto sized = zeros.TryResize((usize{rows} + 1) * GpuSceneEntryBytes); !sized) {
-        return Result<RenderHandle>::Failure(sized.Error());
+    // 빈 행은 0이다(아직 배정된 적 없는 행은 InstanceIndices에 나오지 않는다). rows 뒤의 한 행은
+    // 볼륨 라이트맵 행이다(30.6.10절 RS7e4).
+    graphics::BufferDesc desc;
+    desc.size = (uint64{rows} + 1) * GpuSceneEntryBytes;
+    desc.usage = graphics::BufferUsage::ShaderRead;
+    return CreateOwnedZeroedBuffer(device, handles, desc, InstanceDataLabel);
+}
+
+Result<void> RendererGpu::CopyInstanceData(graphics::Device& device,
+                                           const RenderHandleTable& handles,
+                                           const SceneBuffers& buffers) const noexcept {
+    auto current = handles.Buffer(buffers.instanceData);
+    if (!current) {
+        return Result<void>::Failure(current.Error());
     }
 
-    return CreateOwnedBuffer(device, handles, graphics::BufferUsage::ShaderRead, zeros.View(),
-                             InstanceDataLabel);
+    auto next = handles.Buffer(buffers.nextInstanceData);
+    if (!next) {
+        return Result<void>::Failure(next.Error());
+    }
+
+    return device.UploadBufferFromBuffer(next.Value(), 0, current.Value(), 0,
+                                         uint64{buffers.capacity} * GpuSceneEntryBytes);
 }
 
 void RendererGpu::GrowInstanceData(graphics::Device& device, RenderHandleTable& handles,
@@ -5074,6 +5105,7 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
         out.sharedClampSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
         out.FindTextureSlots(layout, stage);
+        out.FindCollectionSlots(&layout, stage);
     }
 
     out.vertexSet = &vertexSet;
@@ -5145,6 +5177,8 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     out.sharedWrapSlots[1] = NoMaterialBindingSlot;
     out.sharedClampSlots[1] = NoMaterialBindingSlot;
     out.FindTextureSlots(layout, 0);
+    out.FindCollectionSlots(&layout, 0);
+    out.FindCollectionSlots(nullptr, 1);
     const shader::ShaderBindingLayout noPixelStage(*allocator_);
     out.terrainSlots = FindTerrainBindingSlots(layout, noPixelStage);
     out.feedbackConstantsSlot = NoMaterialBindingSlot;
@@ -5165,6 +5199,13 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
     if (!material.constants.IsNull()) {
         device.Retire(material.constants);
         material.constants = graphics::ConstantBufferHandle{};
+    }
+
+    for (CollectionConstants& collection : material.collections) {
+        if (!collection.buffer.IsNull()) {
+            device.Retire(collection.buffer);
+            collection = CollectionConstants{};
+        }
     }
 
     MaterialPassShaders* passes[] = {&material.base,
@@ -6039,6 +6080,99 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     return entry;
 }
 
+Result<graphics::ConstantBufferHandle>
+RendererGpu::CreateCollectionConstants(graphics::Device& device, Span<const Vec4> values) noexcept {
+    return device.CreateConstantBuffer(
+        graphics::ConstantBufferLifetime::MultiFrame,
+        Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
+                          values.Size() * sizeof(Vec4)));
+}
+
+Result<void> RendererGpu::UploadSceneCollections(graphics::Device& device,
+                                                 SceneBuffers& buffers) noexcept {
+    const RenderScene* const scene = renderer_->FindScene(buffers.scene);
+    if (scene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const Span<const RenderMaterialCollectionValues> all = scene->ParameterCollections().All();
+    for (usize index = 0; index < all.Size(); ++index) {
+        // 장면은 컬렉션을 빼지 않으므로 번호가 같다.
+        if (index == buffers.collections.Size()) {
+            if (auto added = buffers.collections.TryPushBack(CollectionConstants{}); !added) {
+                return added;
+            }
+        }
+
+        const RenderMaterialCollectionValues& values = all[index];
+        CollectionConstants& current = buffers.collections[index];
+        if (current.revision == values.revision || values.values.IsEmpty()) {
+            continue;
+        }
+
+        // 이번 그래프가 앞 값을 가리킬 수 있으므로 옛 버퍼는 놓을 목록에 둔다.
+        if (auto reserved = retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1);
+            !reserved) {
+            return reserved;
+        }
+
+        auto buffer = CreateCollectionConstants(device, values.values.View());
+        if (!buffer) {
+            return Result<void>::Failure(buffer.Error());
+        }
+
+        if (!current.buffer.IsNull()) {
+            (void)retiringMaterials_.TryPushBack(
+                RetiringMaterial{{}, current.buffer, renderer_->FrameNumber()});
+        }
+
+        current =
+            CollectionConstants{values.collection, values.layout, values.revision, buffer.Value()};
+    }
+
+    return Result<void>::Success();
+}
+
+void RendererGpu::BindMaterialShaders(const MaterialPassShaders& shaders,
+                                      const MaterialGpu& material,
+                                      MaterialDraw& bound) const noexcept {
+    bound.compute = shaders.compute;
+    bound.slotMap = shaders.slotMap;
+    bound.resourceMap = shaders.resourceMap.Get();
+    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
+    bound.constants = material.constants;
+    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+        bound.constantSlots[stage] = shaders.constantSlots[stage];
+        bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
+        bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
+    }
+
+    for (uint32 slot = 0; slot < material::MaxMaterialCollections; ++slot) {
+        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+            bound.collectionSlots[slot][stage] = shaders.collectionSlots[slot][stage];
+        }
+
+        const CollectionConstants& defaults = material.collections[slot];
+        bound.collections[slot] = defaults.buffer;
+        if (defaults.buffer.IsNull()) {
+            continue;
+        }
+
+        const SceneBuffers* const scene = FindScene(renderer_->LastScene());
+        if (scene == nullptr) {
+            continue;
+        }
+
+        for (const CollectionConstants& current : scene->collections) {
+            if (!current.buffer.IsNull() && current.collection == defaults.collection &&
+                current.layout == defaults.layout) {
+                bound.collections[slot] = current.buffer;
+                break;
+            }
+        }
+    }
+}
+
 const char* RendererGpu::FillMaterialValues(graphics::Device& device,
                                             const RenderMaterial& material, MaterialGpu& entry,
                                             graphics::ConstantBufferHandle& replaced) noexcept {
@@ -6111,6 +6245,26 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
 
         replaced = entry.constants;
         entry.constants = buffer.Value();
+    }
+
+    for (uint32 slot = 0; slot < artifact.collections.Size(); ++slot) {
+        // 기본값은 머티리얼을 통째로 바꿀 때만 바뀐다. 값만 바뀐 머티리얼은 버퍼를 그대로 쓴다.
+        CollectionConstants& collection = entry.collections[slot];
+        if (!collection.buffer.IsNull()) {
+            continue;
+        }
+
+        const RenderMaterialCollectionValues* const values = MaterialCollectionAt(material, slot);
+        if (values == nullptr || values->values.IsEmpty()) {
+            return "a parameter collection has no default values";
+        }
+
+        auto buffer = CreateCollectionConstants(device, values->values.View());
+        if (!buffer) {
+            return "a parameter collection constant buffer could not be created";
+        }
+
+        collection = CollectionConstants{values->collection, values->layout, 0, buffer.Value()};
     }
 
     return nullptr;
@@ -6227,8 +6381,14 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
     }
 
     if (gpuScene->Capacity() > buffers->capacity) {
-        // 직전 프레임에 만든 버퍼로 바꾼다. 이번 업로드가 살아 있는 모든 행을 담는다(용량은 그
-        // 버퍼를 알린 뒤에만 커진다). 옛 버퍼는 AddScenePasses가 지연 해제로 넘긴다.
+        // 직전 프레임에 만든 버퍼로 바꾼다(용량은 그 버퍼를 알린 뒤에만 커진다). 옛 행은 GPU가
+        // 복사하고, 뒤따르는 업로드가 이번에 바뀐 행을 덮는다. 볼륨 라이트맵 행은 자리가 달라
+        // 아래에서 다시 쓴다. 복사하지 못하면 바꾸지 않고 실패한다. 이번 구간을 올리지 않았으므로
+        // 다음 프레임은 모든 행을 다시 맞춘다. 옛 버퍼는 AddScenePasses가 지연 해제로 넘긴다.
+        if (auto copied = CopyInstanceData(device, handles, *buffers); !copied) {
+            return copied;
+        }
+
         if (auto kept = buffers->replacedInstanceData.TryPushBack(buffers->instanceData); !kept) {
             return kept;
         }
@@ -6280,6 +6440,10 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
 
     if (auto committed = buffers->sceneConstants->Commit(device); !committed) {
         return committed;
+    }
+
+    if (auto uploaded = UploadSceneCollections(device, *buffers); !uploaded) {
+        return uploaded;
     }
 
     buffers->uploadedFrame = renderer_->FrameNumber();
@@ -6977,7 +7141,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // Polyte page와 표다(Docs/Design/Polyte 4.1절 — UE FStreamingManager::BeginAsyncUpdate 자리).
     // 어떤 오류든 장면을 멈추지 않고 다음 프레임부터 대체 메시로 그린다(PYD24).
     if (polyteViews_.TakeOpened()) {
-        renderer_->Polyte().MarkAvailable();
+        renderer_->ReopenPolyte();
     }
 
     if (virtualShadowsReopened_) {
@@ -8927,19 +9091,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (!recorded) {
                 if (!material->recordFailureReported) {
-                    // 장치가 셰이더·파이프라인을 거부하면(DependencyFailed) 그 이유(GLSL
-                    // 컴파일·링크 로그 등)는 장치 LastError에만 있다.
-                    const StringView deviceReason =
-                        !pipeline && pipeline.Error() == ErrorCode::DependencyFailed
-                            ? device.LastError()
-                            : StringView();
                     Log::Error(LogRenderer,
                                "Render material {Index}:{Generation} draw could not be recorded "
-                               "(mesh {Mesh}, {Step}: {Error}{Link}; device: {Device}); its draws "
+                               "(mesh {Mesh}, {Step}: {Error}; pipeline: {Reason}); its draws "
                                "are skipped",
                                batch.material.slot.index, batch.material.slot.generation,
                                meshId.slot.index, failedStep, ErrorCodeName(failedError),
-                               cache.LastLinkFailure(), deviceReason);
+                               cache.LastFailure().View());
                     material->recordFailureReported = true;
                 }
 
@@ -9433,7 +9591,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                             const VirtualShadowPoolTarget& target,
                                             bool drawMaterials) noexcept -> Result<void> {
         const Span<const InstanceBatch> batches = view.draws.Draws();
-        if (view.draws.Candidates().IsEmpty()) {
+        if (!view.draws.HasWork()) {
             return Result<void>::Success();
         }
 
@@ -19610,6 +19768,41 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // 가상 그림자 시각화(Docs/Design/VirtualShadows 13.6절)다. 값은 사슬을 넣는 동안만
+            // 읽힌다.
+            PostVirtualShadowVisualizationInputs virtualShadowVisualization;
+            if (view.view.virtualShadowVisualization != VirtualShadowVisualization::None &&
+                view.view.postProcessing && !view.skyLightCapture && !view.reflectionCapture) {
+                if (!viewVirtualShadowRecords.IsNull() && !output.gbufferA.IsNull()) {
+                    radia_lighting::GraphViews graphViews(graph);
+                    VirtualShadowVisualizeInputs& source = virtualShadowVisualization.source;
+                    source.mode = view.view.virtualShadowVisualization;
+                    source.reads = viewVirtualShadows;
+                    source.records = graphViews.Read(viewVirtualShadowRecords);
+                    source.bindings = &bindings;
+                    source.lightData = lightGridOutput.lightDataView;
+                    source.lightGrid = lightGridOutput.gridView;
+                    source.depth = output.depth;
+                    source.gbufferA = output.gbufferA;
+                    source.gbufferB = output.gbufferB;
+                    if (auto made = graphViews.Status(); !made) {
+                        return made;
+                    }
+
+                    virtualShadowVisualization.shaders = &virtualShadows_.Visualizer();
+                    virtualShadowVisualization.shaderSet = shaders_;
+                    virtualShadowVisualization.pages = VirtualShadowStatsOf(scene);
+                    virtualShadowVisualization.lights = renderer_->VirtualShadows().LightStats();
+                    post.virtualShadowVisualization = &virtualShadowVisualization;
+                } else if (!virtualShadowVisualizeReported_) {
+                    virtualShadowVisualizeReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Virtual shadow maps cannot be visualized: the view does not read "
+                                 "them (it needs render.virtual_shadows.enabled, the Deferred "
+                                 "render path and a lit view)");
+                }
+            }
+
             // 표면 저장 시각화(Docs/Design/LayeredSurface 13장)다. 값은 사슬을 넣는 동안만 읽힌다.
             PostLayeredVisualizationInputs layeredVisualization;
             if (view.view.layeredVisualization != LayeredVisualization::None &&
@@ -19965,7 +20158,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                  view.simpleElements.HasVertices(RenderSimpleElementCollection::Debug));
             distortionUses.sceneVisualization =
                 post.depthOfFieldVisualization != nullptr || post.motionVisualization != nullptr ||
-                post.polyteVisualization != nullptr || post.layeredVisualization != nullptr;
+                post.polyteVisualization != nullptr || post.virtualShadowVisualization != nullptr ||
+                post.layeredVisualization != nullptr;
             distortionUses.sceneMaterials =
                 drawsPostMaterials && postMaterials.ReadsSceneAfterUpscale();
             const bool distortsInUpscaler =

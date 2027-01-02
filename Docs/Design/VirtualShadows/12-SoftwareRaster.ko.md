@@ -71,6 +71,8 @@ cluster마다 메인 화면과 같은 규칙으로 가른다(Polyte 5.5절). 상
 
 변이로 볼 것: 소프트웨어 항목을 고정 기능 칸에도 넣음(그림은 같으므로 목록의 수로 잡는다), 칸의 판정을 메인 화면의 것으로 바꿈, 먼 면 뒤의 화소를 씀, 창의 페이지 범위로 자르지 않음, 표의 층을 바꿔 봄, 카메라를 view 행에서 읽음, `PolyteDrawsTwoSided`를 보지 않음, brick에 칸의 판정을 씀. 셰이더의 변이는 GPU가 있어야 볼 수 있다.
 
+**알려진 실패(2027-01-02).** `Polyte virtual shadow rasters` 세 장면의 "the clusters take the rasters that the settings choose" 다섯 줄이 실패한다. `PolyteClusterCullCompute`가 창을 낼 때 늘 하드웨어를 넘겨, 12.1절의 고르기가 듣지 않는다. 그림은 맞고 빨라지지 않을 뿐이다. 고침은 커밋 9dd913dcc9이고, 엔진 셰이더가 바뀌어 다시 쿠킹해야 하므로 다음 렌더 묶음에서 넣는다. 그때 이 문단을 지운다.
+
 ## 12.6 단계
 
 | 단계 | 내용 |

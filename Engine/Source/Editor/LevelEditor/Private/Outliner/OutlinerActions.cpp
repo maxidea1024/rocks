@@ -41,8 +41,8 @@ CommandResult OutlinerAttachRejected(const OutlinerEditTarget& target,
         return OutlinerRejected(target, CommandIssue::InvalidTarget);
     }
 
-    target.document->NotifyEditRefused(CommandIssue::PlacedPrefab);
-    return OutlinerRejected(target, CommandIssue::PlacedPrefab);
+    target.document->NotifyEditRefused(CommandIssue::PlacedPrefabAttachment);
+    return OutlinerRejected(target, CommandIssue::PlacedPrefabAttachment);
 }
 
 CommandHeader OutlinerHeader(const OutlinerEditTarget& target, uint64 revision,
@@ -454,19 +454,20 @@ Result<void> OutlinerActions::AttachCandidates(Allocator& allocator, World& worl
 
 namespace {
 
-// 놓은 Actor 루트 컴포넌트의 item.rootField에 item.asset을 쓴다(같은 범위). 루트가 없거나 그 필드가
-// 없으면 계약 위반이라 Error 뒤 Rejected·UnknownField다.
+// 놓은 Actor의 루트 컴포넌트나 Actor 자신(item.isActorField)의 item.rootField에 item.asset을
+// 쓴다(같은 범위). 루트가 없거나 그 필드가 없으면 계약 위반이라 Error 뒤 Rejected·UnknownField다.
 CommandResult WritePlacedAsset(const OutlinerEditTarget& target, uint64 transactionId,
                                const CommandResult& previous, ObjectHandle actor,
                                const OutlinerAssetPlacement& item) noexcept {
-    const ObjectHandle root = OutlinerRootOf(*target.world, actor);
+    const ObjectHandle owner = item.isActorField ? actor : OutlinerRootOf(*target.world, actor);
     PropertyPathBuffer path;
-    if (root.IsNull() || !ParsePropertyPath(target.world->Objects(), target.world->Access(), root,
-                                            item.rootField, path)) {
+    if (owner.IsNull() || !ParsePropertyPath(target.world->Objects(), target.world->Access(), owner,
+                                             item.rootField, path)) {
         Log::Error(LogLevelEditor,
-                   "The placed actor has no root component with a '{Field}' field; the "
-                   "placement is cancelled",
-                   item.rootField);
+                   "The placed actor has no '{Field}' field on its {Owner}; the placement is "
+                   "cancelled",
+                   item.rootField,
+                   item.isActorField ? StringView("actor") : StringView("root component"));
         CommandResult unknown;
         unknown.status = CommandStatus::Rejected;
         unknown.issue = CommandIssue::UnknownField;
@@ -477,7 +478,7 @@ CommandResult WritePlacedAsset(const OutlinerEditTarget& target, uint64 transact
     FieldValue value(*target.allocator);
     value.kind = ValueKind::SoftObjectReference;
     value.guid = item.asset.value;
-    const ObjectHandle targets[] = {root};
+    const ObjectHandle targets[] = {owner};
     return target.commands->SetProperty(OutlinerHeader(target, previous.revision, transactionId),
                                         targets, path.View(), value);
 }
@@ -532,6 +533,7 @@ CommandResult PlaceOne(const OutlinerEditTarget& target, uint64 transactionId,
 
     // 편집 중인 레벨의 location에 둔다(비면 영구 Level — Outliner는 열린 레벨만 보인다).
     Transform at;
+    at.rotation = item.rotation;
     at.translation = location;
     at.scale = PlacementInitialScale(item.actor);
     const SpawnParams params = SpawnParams::At(at, target.level);

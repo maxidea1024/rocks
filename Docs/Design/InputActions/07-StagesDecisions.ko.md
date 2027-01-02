@@ -24,6 +24,7 @@
 | IA9 | 커브 에셋 slot(2.9절 — 응답 커브 모디파이어·진동 채널, CurveAssets CA5) | 액션·바인딩(기본·프로필)·채널 slot의 평탄화(인라인 대체·slot 비움), 범위 밖·null 원소·풀리지 않는 참조의 오류와 출력 그대로, 평탄화되지 않은 slot 검증 거부, 코드로 만든 값(slot 없음) 그대로, 쿠킹 로드 뒤 모으기(Hard 참조 함께 로드) |
 | IA10 | 액션 이름 사전(8절 — 이름 → 실효 id, 설정 폴더 원천, `GameInstance` 소유, ScriptRuntime EI5c1) | 이름 규칙·충돌(같은 이름 다른 id·다른 이름 같은 id·대소문자만 다름)·모르는 키·id 없음·0 id·결정적 번호·조회 양성·음성·폴더(이름 순·없는 폴더)·GameInstance 초기화 실패 |
 | IA11 | UI 동작 표시줄 지원(UiToolkit 51.7절 UG3b 요청): `PlayerMappingSettings::metadata`(2.5절), `PlayerActionInput::ActionSettings`·`InjectValue(actionId, value)`(4.3절)·`BindingRevision`(4.2절 8) | metadata 기본 빈 값·리플렉션 왕복(빈 값·담긴 struct)·사본 깊은 복사·충돌 진단 무시, ActionSettings 양성(바인딩·사라진·주입 전용 액션)·음성(없는 id), id 주입이 액션 판과 같은 이벤트·0 id·없는 id·상태 그대로, BindingRevision이 추가·제거·갱신·프로필·리바인딩·즉시 다시 만들기마다 1 오르고 예약만·실패한 다시 만들기·평가는 그대로 |
+| IA12 | 월드의 진동 — 설계 [10장](10-WorldHaptics.ko.md), 하위 단계 IA12a–IA12d | 10.8절 |
 
 단계마다 구현 → 바뀐 시험 → 리뷰어 1명 → 커밋·push다.
 
@@ -98,7 +99,6 @@
 | 레거시 축 설정 자동 모디파이어, `UE4_BackCompat` FOV | 레거시 |
 | `Combo` 트리거 | 5.8 deprecated |
 | `PerDeviceOverrides`·`DeviceProperties`(트리거 저항·라이트바) | 해당 장치 backend 없음 |
-| `UForceFeedbackComponent`(위치 감쇠) | World 감쇠 설정 체계 없음 |
 | 플랫폼 컨텍스트 redirect(`MappingContextRedirects`) | 플랫폼별 설정(BuildTargets·Config 기기 프로필)과 함께 |
 | 사용자 정의 모디파이어·트리거 | Sparks 바인딩 단계(SE) |
 | 디버그 표시(`ShowDebug EnhancedInput`) | 디버그 표시(CR23) |

@@ -7,10 +7,14 @@
 
 namespace rocks::render {
 
-// 그래프 자원 풀의 기본 예산(byte)과 축출 전 유지 프레임 수다. UE 렌더 타깃 풀은 3프레임 이상 안 쓴
-// 것을 풀 크기가 하한을 넘을 때 오래된 순으로 해제한다(RC/Private/RenderTargetPool.cpp:402–436).
-inline constexpr uint64 DefaultGraphPoolBudgetBytes = uint64{256} << 20;
+// 그래프 자원 풀의 텍스처 예산(byte)과 축출 전 유지 프레임 수다. UE 렌더 타깃 풀은 3프레임 이상 안
+// 쓴 것을 풀 크기가 하한(r.RenderTargetPoolMin, 400 MB)을 넘을 때 오래된 순으로 해제한다
+// (RC/Private/RenderTargetPool.cpp:402–436, Core/Private/HAL/ConsoleManager.cpp:4317).
+inline constexpr uint64 DefaultGraphPoolBudgetBytes = uint64{400} << 20;
 inline constexpr uint32 DefaultGraphPoolRetainFrames = 3;
+// 버퍼의 유지 프레임 수다. 버퍼에는 예산이 없다. UE 그래프 버퍼 풀도 30프레임을 둔다
+// (RenderCore/Private/RenderGraphResourcePool.cpp:214).
+inline constexpr uint32 DefaultGraphPoolBufferRetainFrames = 30;
 
 // transient heap 캐시의 기본값이다(RenderBase 8절 GX12·RG5, UE 5.8과 같다): heap 최소 크기 128 MiB
 // (RHICore/Private/RHICoreTransientResourceAllocator.cpp:20, 524), 쓰지 않은 heap은 16 프레임 뒤
@@ -20,12 +24,22 @@ inline constexpr uint64 DefaultTransientHeapBytes = uint64{128} << 20;
 inline constexpr uint32 DefaultTransientHeapRetainFrames = 16;
 inline constexpr uint32 DefaultPlacedRetainFrames = 32;
 
+// 그래프 버퍼의 크기를 올리는 단위다(64 KiB). UE도 그래프 버퍼를 이 단위로 올려 풀에서 찾는다
+// (RenderCore/Private/RenderGraphResourcePool.cpp:32, RenderGraphBuilder.cpp:3192).
+inline constexpr uint64 GraphBufferPageBytes = uint64{64} << 10;
+
+// 풀의 사용량을 로그에 적는 간격(프레임 수)이다.
+inline constexpr uint32 GraphPoolReportFrames = 60;
+
 struct GraphResourcePoolConfig {
-    // 풀이 가진 자원(쓰는 중·export·반납 대기 포함) byte 합이 이 값을 넘을 때만 축출한다.
+    // 풀이 가진 텍스처(쓰는 중·export·반납 대기 포함)의 byte 합이 이 값을 넘을 때만 텍스처를
+    // 축출한다.
     uint64 budgetBytes = DefaultGraphPoolBudgetBytes;
-    // 마지막으로 쓴 뒤 이 프레임 수가 지나야 축출 후보다(경과 프레임만으로는 축출하지 않는다:
-    // 마지막 사용 fence 완료도 필요하다, 계획 8.2절).
+    // 텍스처를 마지막으로 쓴 뒤 이 프레임 수가 지나야 축출 후보다(경과 프레임만으로는 축출하지
+    // 않는다: 마지막 사용 fence 완료도 필요하다, 계획 8.2절).
     uint32 retainFrames = DefaultGraphPoolRetainFrames;
+    // 버퍼는 이 프레임 수를 쓰지 않으면 예산과 상관없이 축출한다(fence 완료도 필요하다).
+    uint32 bufferRetainFrames = DefaultGraphPoolBufferRetainFrames;
     // transient heap 하나의 최소 크기다(자원 하나가 더 크면 그 크기로 만든다).
     uint64 transientHeapBytes = DefaultTransientHeapBytes;
     // 쓰지 않은 transient heap과 placed 자원을 놓기까지의 프레임 수다(마지막 사용 fence 완료도
@@ -87,6 +101,8 @@ struct GraphPoolEntry {
 // - 키는 desc다: 텍스처는 크기·형식(PixelFormat)·용도·mip 수와 샘플러, 버퍼는 크기·용도·stride.
 //   샘플러는 지금 장치가 텍스처 desc의 샘플러로 묶으므로 키에 넣는다(결정 R12의 바인딩 때 샘플러
 //   지정이 들어오면 뺀다). desc가 넓어지면(GX2: 차원·array·샘플 수) 키 비교 함수 하나만 고친다.
+//   그래프는 버퍼의 크기를 PooledBufferDesc로 올려 넘긴다. 그래서 프레임마다 크기가 조금씩 바뀌는
+//   버퍼(보이는 인스턴스 목록 등)도 다시 쓴다.
 // - 풀 byte 합은 PixelFormatInfo 기준 mip 사슬 크기(TextureDataBytes, 장치 정렬 제외)의 추정이다.
 // - 같은 그래프 안의 재사용(수명이 겹치지 않는 같은 desc 자원)은 그래프가 실행 전에 정한다(RG2,
 //   그래프 쪽 계획). 풀은 그래프가 끝날 때 Release한 자원을 다음 그래프에 준다. 단일 graphics
@@ -97,9 +113,10 @@ struct GraphPoolEntry {
 //   Retire, lease가 남았으면 마지막 lease가 풀린 뒤)는 장치 해제가 아니라 반납이다: 마지막 사용
 //   fence가 GPU에서 끝난 뒤에야 쓰지 않음으로 돌아가 같은 desc의 다음 Acquire가 다시 쓴다. 그래서
 //   history를 매 프레임 만들고 놓아도 정상 상태에서는 장치 생성 없이 2–3개가 돈다.
-// - 축출(Evict): 쓰지 않음이고, 마지막 사용 fence가 GPU에서 끝났고, retainFrames 동안 쓰이지 않은
-//   자원을, 풀 byte 합이 예산을 넘는 동안 오래된 순으로 장치 Retire한다. fence가 끝나기 전에는
-//   축출하지 않는다. 축출 규칙은 반납 뒤부터 적용된다.
+// - 축출(Evict): 쓰지 않음이고, 마지막 사용 fence가 GPU에서 끝났고, 유지 프레임 수 동안 쓰이지 않은
+//   자원을 장치 Retire한다. 텍스처는 텍스처의 byte 합이 예산을 넘는 동안만 오래된 순으로 놓고,
+//   버퍼는 예산과 상관없이 모두 놓는다. fence가 끝나기 전에는 축출하지 않는다. 축출 규칙은 반납
+//   뒤부터 적용된다.
 //
 // 스레드: 장치 소유 스레드(렌더 lane) 전용이다(OnRenderRetire도 렌더 lane이 부른다). 수명: 장치보다
 // 먼저 파괴한다. 파괴는 export 중인 자원의 소유를 그 handle에 넘기고(DetachRetireSink, 그 뒤
@@ -193,6 +210,15 @@ public:
     void ReleaseTransientHeap(uint32 heap, graphics::GpuFencePoint graphicsUse,
                               graphics::GpuFencePoint computeUse, uint64 frame) noexcept;
 
+    // 그래프가 풀에서 찾는 버퍼 desc다. 크기를 GraphBufferPageBytes의 배수로 올리고, 구조화 버퍼는
+    // 그 안에 드는 원소 수로 다시 맞춘다. 상수 버퍼(장치가 크기를 제한한다)와 가속 구조, 규칙에
+    // 어긋난 desc(장치가 거절한다)는 그대로 돌려준다.
+    //
+    // 사용 예:
+    //   desc.size = 70'000;                                    // 이 프레임에 쓰는 크기
+    //   PooledBufferDesc(desc).size;                           // 131'072
+    static graphics::BufferDesc PooledBufferDesc(const graphics::BufferDesc& desc) noexcept;
+
     // 두 desc가 같은 풀 키인지다(그래프가 같은 그래프 안 재사용을 정할 때도 쓴다).
     static bool SameTextureKey(const graphics::TextureDesc& left,
                                const graphics::TextureDesc& right) noexcept;
@@ -206,6 +232,10 @@ public:
                         graphics::GpuFencePoint lastUse) noexcept override;
 
 private:
+    // GraphPoolReportFrames마다 그동안의 생성·재사용과 업로드 ring의 사용을 적는다. 프레임마다 하나
+    // 이상 새로 만들었으면 Info, 아니면 Debug다.
+    void ReportUse() noexcept;
+
     // 풀 키다. 텍스처는 desc 전체(샘플러 포함), 버퍼는 크기·용도·stride다.
     struct Key {
         bool texture = true;
@@ -267,6 +297,9 @@ private:
     Result<Acquired> Acquire(const Key& key, Span<const uint8> pixels) noexcept;
     Result<void> FillTexture(const Entry& entry, Span<const uint8> pixels) noexcept;
     void RetireEntry(const Entry& entry) noexcept;
+    // 자원 하나를 만들거나 축출했음을 Debug 로그로 남긴다. 무엇이 매번 다시 만들어지는지 찾을 때
+    // 켠다.
+    static void LogChange(StringView change, const Key& key, uint64 unusedFrames) noexcept;
 
     Allocator& allocator_;
     graphics::Device& device_;
@@ -277,6 +310,8 @@ private:
     uint64 transientHeapsCreated_ = 0;
     uint64 placedCreated_ = 0;
     uint64 bytes_ = 0;
+    // 그 가운데 텍스처의 몫이다.
+    uint64 textureBytes_ = 0;
     // 마지막으로 본 프레임 번호다(반납 대기 자원의 나이).
     uint64 frame_ = 0;
     uint64 created_ = 0;
@@ -284,6 +319,12 @@ private:
     uint64 evicted_ = 0;
     uint64 exports_ = 0;
     uint64 returned_ = 0;
+    // 마지막으로 적은 뒤의 프레임 수와, 그때의 누적 계수다(ReportUse).
+    uint32 reportFrames_ = 0;
+    uint64 reportedCreated_ = 0;
+    uint64 reportedReused_ = 0;
+    uint64 reportedDedicatedUploads_ = 0;
+    uint64 reportedRingWraps_ = 0;
 };
 
 } // namespace rocks::render

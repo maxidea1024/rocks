@@ -245,6 +245,38 @@ TEST(HapticPlayer_PauseScaleAndEnable) {
     CHECK(player.ActiveDynamicCount() == 1);
 }
 
+// 10.5절: 월드의 진동은 최댓값으로 합치고 배율을 받는다. pause 중에는 쓰지 않는다.
+TEST(HapticPlayer_WorldMotors) {
+    SystemAllocator allocator;
+    HapticPlayer player(allocator);
+    HapticUpdateContext context = Step(0.1);
+    context.worldMotors = MotorValues{0.5f, 0.25f, 0.0f, 1.0f};
+    CHECK(MotorsAre(player.Update(context), 0.5f, 0.25f, 0.0f, 1.0f));
+    DynamicHaptic steady;
+    steady.intensity = 0.375f;
+    REQUIRE(player.StartDynamicHaptic(steady));
+    CHECK(MotorsAre(player.Update(context), 0.5f, 0.375f, 0.375f, 1.0f));
+    context.scale = 0.5f;
+    CHECK(MotorsAre(player.Update(context), 0.25f, 0.1875f, 0.1875f, 0.5f));
+    context.paused = true;
+    CHECK(MotorsAre(player.Update(context), 0.0f, 0.0f, 0.0f, 0.0f));
+    context.paused = false;
+    context.enabled = false;
+    CHECK(MotorsAre(player.Update(context), 0.0f, 0.0f, 0.0f, 0.0f));
+}
+
+// 세기를 곱한 값을 최댓값으로 합친다. 1을 넘지 않는다.
+TEST(HapticEffect_ScaledAccumulation) {
+    SystemAllocator allocator;
+    HapticEffect effect(allocator);
+    REQUIRE(AddChannel(effect, allocator, {{0.0f, 0.5f}, {1.0f, 0.5f}}, true, true, false, false));
+    MotorValues values{0.375f, 0.0f, 0.125f, 0.0f};
+    effect.AccumulateValues(0.5f, values, 0.5f);
+    CHECK(MotorsAre(values, 0.375f, 0.25f, 0.125f, 0.0f));
+    effect.AccumulateValues(0.5f, values, 4.0f);
+    CHECK(MotorsAre(values, 1.0f, 1.0f, 0.125f, 0.0f));
+}
+
 // 6.2절 동적 진동: handle은 1부터, 갱신은 세기·모터만(경과·길이 그대로), 없는 handle은 NotFound,
 // 비유한 값은 InvalidArgument, 음수 길이는 멈출 때까지.
 TEST(HapticPlayer_DynamicHaptics) {

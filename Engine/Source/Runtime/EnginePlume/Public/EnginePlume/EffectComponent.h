@@ -21,6 +21,7 @@
 #include <EnginePlume/EffectOcclusionQueryMode.h>
 #include <EnginePlume/EffectTickBehavior.h>
 #include <EnginePlume/EffectWarmupOverride.h>
+#include <EnginePlume/PlumeCollectionValues.h>
 #include <EnginePlume/PlumeEffectHandle.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
 #include <Meta/Annotations.h>
@@ -134,8 +135,28 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "userPortOverrideObjects", Edit, Category = "Parameters",
                    Help = "Data port objects used instead of the system defaults, in name order.")
     ObjectRefArray<PlumeDataPort> userPortOverrideObjects_;
+    // 매개변수 컬렉션 override 값이다(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.12-Pu11a2CollectionRuntime.ko.md 12.12.5절 — UE OverrideParameterCollections의 transient
+    // 목록). 컬렉션마다 하나이고 저장하지 않는다. 바꾸기는 SetCollectionOverride 무리로만 한다.
+    ROCKS_PROPERTY(Transient, Name = "collectionOverrides")
+    ObjectRefArray<PlumeCollectionValues> collectionOverrides_;
 
 public:
+    // --- 매개변수 컬렉션 override(12.12.5절, C++ — Sparks는 PU15) ---
+    // 같은 컬렉션의 override를 values로 바꾸거나 더한다(같은 객체면 아무것도 하지 않는다). 효과가
+    // 있으면 다시 묶는다(PlumeWorldSubsystem::RebindEffectCollections — 실패는 Error 로그와 효과
+    // 완료). override는 solo를 요구하지 않는다(PUD539).
+    //   auto wind = collections->CreateValues(windId);
+    //   (void)effect.SetCollectionOverride(WeakObjectRef<PlumeCollectionValues>(wind.Value().Handle()));
+    // 오류: 빈·지운 값이나 다른 World의 값 InvalidArgument, 할당 실패, 다시 묶기 오류.
+    Result<void> SetCollectionOverride(WeakObjectRef<PlumeCollectionValues> values) noexcept;
+    // values를 뺀 뒤 다시 묶는다. 없으면 NotFound(로그 없음 — UE도 조용하다).
+    Result<void> RemoveCollectionOverride(WeakObjectRef<PlumeCollectionValues> values) noexcept;
+    // 모든 override를 빼고 다시 묶는다.
+    void ClearCollectionOverrides() noexcept;
+    // collection의 override 값이다(없으면 빈 참조).
+    WeakObjectRef<PlumeCollectionValues> CollectionOverride(AssetId collection) const noexcept;
+
     // 저장된 override 목록 전체를 바꾼다(Details·undo의 리플렉션 쓰기와 같은 길 — 같은 값이면
     // 아무것도 하지 않고, 바뀌면 객체 slot을 다시 맞춘다). 이름 하나씩은 Set*·SetObject를 쓴다.
     // 사용 예(모두 지우기 — SetSystem의 resetOverrides와 달리 시스템은 그대로):
@@ -631,6 +652,11 @@ public:
     // 프레임 처음 phase 다시 계산 함수다(PlumeEffectOwner::phaseOf — 컴포넌트가 없으면
     // PlumePhaseCount).
     static uint32 PhaseOfEffect(World& world, ObjectHandle component) noexcept;
+    // 컬렉션 override 목록 함수다(PlumeEffectOwner::collectionsOf — 지운 값은 건너뛴다).
+    static Result<void> CollectionsOfEffect(World& world, ObjectHandle component,
+                                            Array<ObjectHandle>& out) noexcept;
+    // 효과가 있으면 컬렉션을 다시 묶는다(실패는 subsystem이 Error 로그와 완료를 한다).
+    Result<void> RebindEffectCollections() noexcept;
 
     bool IsReadyToStart() const noexcept override;
     void OnStart() noexcept override;
@@ -651,6 +677,8 @@ protected:
     void DestroySystemState(SystemStateKind kind) noexcept override;
     // PrimitiveComponent 동작 뒤 Render 상태가 있으면 장면 표현에 변환 변경을 알린다.
     void OnTransformUpdated() noexcept override;
+    // Render 상태가 있으면 장면 표현이 값만 다시 보내게 한다.
+    void OnCustomPrimitiveDataChanged() noexcept override;
     // 시작 전에 활성한 solo 효과의 보조 tick을 건다.
     void OnRegisterTickFunctions() noexcept override;
     // 부착 뒤 phase를 다시 계산한다(떼기는 다음 프레임 처음 — PUD185).

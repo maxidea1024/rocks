@@ -243,6 +243,7 @@ Result<PipelineHandle> GlesDevice::CreateComputePipeline(const ComputePipelineDe
         return Result<PipelineHandle>::Failure(owner.Error());
     }
 
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidateComputePipelineDesc(desc)) {
         Diagnostic message;
         message.Text("compute pipeline needs valid drawConstantBytes");

@@ -336,6 +336,21 @@ void InspectorSinglePropertyView::OnRevisionChanged(const EditDocument&, uint64)
     Reread();
 }
 
+void InspectorSinglePropertyView::OnFocusWithinChanged(uint32 user, bool within) noexcept {
+    Element::OnFocusWithinChanged(user, within);
+    if (within || !initialized_ || !source_->HasSkippedCells()) {
+        return;
+    }
+
+    // 초점을 옮기는 중이라 바로 다시 읽지 않는다. 프레임이 없으면 FlushPending이나 다음 revision이
+    // 다시 읽는다.
+    rereadPending_ = true;
+    if (auto started = StartFrameWork(); !started && started.Error() != ErrorCode::NotReady) {
+        Log::Warning(LogInspector, "The single property view could not defer its reread ({Error})",
+                     ErrorCodeName(started.Error()));
+    }
+}
+
 Result<void> InspectorSinglePropertyView::StartFrameWork() noexcept {
     if (frameTimer_) {
         return Result<void>::Success();

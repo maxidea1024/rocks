@@ -5,6 +5,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/TableRowStyle.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
 namespace rocks::ui {
@@ -21,6 +22,10 @@ class AssetBrowserRowHost;
 class AssetPreviewOverlay;
 class AssetThumbnail;
 struct AssetBrowserType;
+
+// 에셋 목록의 행 모양이다(UE SAssetView 열 보기): 줄무늬이고, 선택한 행의 글은 밝은 선택 색 위에서
+// 읽히는 어두운 색이다.
+ui::TableRowStyle AssetListRowStyle() noexcept;
 
 // 자산 보기 항목이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserAssetRow, UE
 // SAssetTileItem·SAssetListItem). 타일은 [썸네일(52장 — 준비 전은 종류 그림) / 이름 / 형식], 목록은
@@ -70,6 +75,8 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
+    void OnMouseEnter(uint32 user) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
 
     // 놓을 곳이다(22.5절 ST8a5c 2 — 판정은 본체, 표시는 hint_).
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
@@ -89,6 +96,13 @@ private:
     // 이름과 형식 글의 보임과 툴팁을 지금 크기에 맞춘다. type은 폴더 카드면 null이다.
     Result<void> SyncCaption(StringView name, const AssetBrowserType* type) noexcept;
     Result<void> ArrangeTile(const ui::Geometry& geometry) noexcept;
+    Result<void> ArrangeFolderTag(const ui::Geometry& thumbnail) noexcept;
+    Result<void> MakeFolderTag() noexcept;
+    Result<void> PaintTile(ui::PaintList& list, int32 layer) const noexcept;
+    // 마우스가 타일 위에 있거나 놓을 수 있는 것을 끌고 있는지다.
+    bool IsLifted() const noexcept;
+    // 선택·올림에 따라 타일의 글자색을 바꾸고 다시 그린다.
+    void UpdateTileLook() noexcept;
     Result<void> ArrangeListRow(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeBareRow(const ui::Geometry& geometry) noexcept;
 
@@ -104,7 +118,11 @@ private:
     SharedPtr<ui::TextLabel> path_;
     // 타일 썸네일 위 재생·정지 단추다(목록 행은 없다).
     SharedPtr<AssetPreviewOverlay> preview_;
+    // 가장 작은 폴더 타일의 그림 위에 겹치는 이름이다(목록 행은 없다).
+    SharedPtr<ui::Frame> folderTag_;
+    SharedPtr<ui::TextLabel> folderTagLabel_;
     ui::TableItem item_{};
+    uint32 hoverCount_ = 0;
     bool selected_ = false;
     bool showsFolder_ = false;
     bool initialized_ = false;

@@ -86,7 +86,7 @@ AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패
 - **대상이 없으면**(파일 없음·경로의 객체 없음): 경고를 내고 값은 그대로 둔다. Hard 목록에는 넣지 않고, EditorOnly가 아닌 쓰임이 있으면 `softReferences`에 넣어 색인이 참조를 잃지 않게 한다(개정 35 — [AssetSystem 7.1절 33](../AssetSystem/07.33-UnresolvedSave.ko.md) 4절). 지운 메시 하나 때문에 레벨을 저장하지 못하면 안 된다(UE도 없는 import를 경고하고 저장한다). 쿠킹도 둘을 같이 다룬다: 안쪽 객체가 없으면 경고를 내고 쿠킹 의존에서 뺀다. 다만 `Required` Soft 필드의 값이면 저장을 거부한다(`MissingDependency` 오류 — AS 6.2절 Required Soft 규칙과 같다).
 - **타입이 틀리면**(대상 실제 타입이 `SoftObjectRef<T>`의 T가 아님): 없는 대상과 같이 경고를 내고 목록에서 뺀다. 런타임에 그 값을 읽는 쪽이 `RequestAsset`의 `TypeMismatch`를 받는다(AS 6.2절 Soft 행 — 기존 규칙은 로드 때 판정). 저장 때 경고를 더하는 것은 대상을 이미 찾았기 때문이다.
 - **경고의 꼴**: `MissingDependency`·`TypeMismatch`는 오류 수준 코드다(`AssetDiagnosticIsWarning` 거짓). 편집기 저장 경고는 새 `EditorWarningKind`(참조를 의존 목록에서 뺌 — 까닭: 대상 없음·타입 틀림, 본문 노드 경로·필드 경로)로 내고, 쿠킹은 `CookDiagnostic`의 warning 표지로 그 코드를 낸다(LP3·LP4).
-- **import 상한**: object import 65536(AS 5.1절)이 Hard·EditorOnly 목록 합을 묶는다. 넘으면 저장 `CapacityExceeded`(진단에 대상 수).
+- **import 상한**: object import 131072(AS 5.1절)이 Hard·EditorOnly 목록 합을 묶는다. 넘으면 저장 `CapacityExceeded`(진단에 대상 수).
 - 로드 대조는 하지 않는다. 본문 Soft 값 가운데 어느 목록에도 없는 것(EditorOnly 쓰임만 있는 없는 대상, 쿠킹한 레벨에서는 없는 대상과 없는 안쪽 객체 모두)은 편입 뒤 컴포넌트가 평소처럼 비동기로 읽는다(엔진 런타임 33장). 로더는 그런 값의 수를 레벨마다 Warning 한 줄로 남긴다.
 
 ## 2.5 타입 지문 — `bodyTypes`·`bodySubobjects`

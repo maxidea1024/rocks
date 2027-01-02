@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <Object/ObjectHandle.h>
 #include <Platform/Memory.h>
+#include <RenderData/RenderCustomPrimitiveDataUpdate.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/TerrainAllocator.h>
@@ -30,6 +31,7 @@ enum class SendCall : uint8 {
     RemoveComponent,
     SetEditorDisplay,
     SetPolyteMesh,
+    SetCustomPrimitiveData,
     // 머티리얼 접점(SendFakeMaterials)의 호출이다.
     CreateMaterial,
     ReleaseMaterial,
@@ -66,6 +68,9 @@ public:
         usize overlayCount = 0;
         SceneTerrainOverlay overlays[MaxItemMaterials]{};
         ObjectHandle polyteMesh;
+        // 마지막 custom primitive data다.
+        usize customDataCount = 0;
+        float customData[render::RenderMaxCustomPrimitiveData]{};
         usize weightmapCount = 0;
         render::RenderTextureRef weightmaps[MaxItemWeightmaps]{};
         usize virtualTextureCount = 0;
@@ -247,6 +252,20 @@ public:
             }
 
             return Result<void>::Success();
+        }
+
+        ++unknownHandles;
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    Result<void> SetCustomPrimitiveData(SlotHandle component,
+                                        Span<const float> values) noexcept override {
+        Record(SendCall::SetCustomPrimitiveData);
+        for (usize index = 0; index < componentCount; ++index) {
+            if (components[index].handle == component) {
+                StoreCustomData(components[index], values);
+                return Result<void>::Success();
+            }
         }
 
         ++unknownHandles;
@@ -464,6 +483,14 @@ private:
         calls[callCount++] = call;
     }
 
+    static void StoreCustomData(Item& item, Span<const float> values) noexcept {
+        REQUIRE(values.Size() <= render::RenderMaxCustomPrimitiveData);
+        item.customDataCount = values.Size();
+        for (usize index = 0; index < values.Size(); ++index) {
+            item.customData[index] = values[index];
+        }
+    }
+
     static void Store(Item& item, const render::TerrainRenderDesc& desc,
                       Span<const SceneMaterialRef> materials) noexcept {
         item.desc = desc;
@@ -498,6 +525,8 @@ private:
         item.desc.lodToMaterial = {};
         item.desc.mipToMipMaxDeltas = {};
         item.desc.heightBlocks = {};
+        StoreCustomData(item, desc.customPrimitiveData);
+        item.desc.customPrimitiveData = {};
     }
 
     uint32 lastIndex = 0;

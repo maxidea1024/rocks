@@ -7,6 +7,7 @@
 
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
+#include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
 #include <MaterialCompiler/MaterialIrModule.h>
 
 namespace rocks::bake_extract {
@@ -169,6 +170,14 @@ SurfaceKeys::MaterialDigest(uint32 combo, const bake_surface::BakeSurfacePlan& p
     // 하늘 capture가 sky 재질을 하늘로 다룬다(14.14.2절).
     writer.WriteBool(state_.materials[combo].isSky);
     writer.WriteBool(plan.constant);
+    // 인스턴스 값을 읽으면서 모든 채널을 인스턴스 공간에 두지 않는 조합은 채널마다 공간을 정하기
+    // 전과 값이 다르다. 나머지 조합의 요약은 그대로 두어 이미 구운 결과가 낡지 않게
+    // 한다(14.9.11절).
+    if (!volume && plan.instanceChannels != plan.channels &&
+        state_.translations[state_.materials[combo].translation]->scan.readsInstance) {
+        writer.WriteU32(BakeSurfaceChannelBits(plan.instanceChannels));
+    }
+
     return writer.Finish();
 }
 
@@ -219,7 +228,8 @@ Result<ContentHash> SurfaceKeys::MeshDigest(uint32 mesh, uint32 lod) noexcept {
 
 // 공통 머리와 조합, 채널마다의 크기다.
 Result<void> SurfaceKeys::WriteHead(NuggetKeyWriter& writer, uint32 combo,
-                                    const bake_surface::BakeSurfacePlan& plan) noexcept {
+                                    const bake_surface::BakeSurfacePlan& plan,
+                                    bool isInstanced) noexcept {
     auto digest = ComboDigest(combo);
     if (!digest) {
         return Result<void>::Failure(digest.Error());
@@ -228,10 +238,23 @@ Result<void> SurfaceKeys::WriteHead(NuggetKeyWriter& writer, uint32 combo,
     WriteNuggetKeyHeader(writer, extract_surface_keys::BakeSurfaceNuggetProcessor,
                          state_.nuggets->ProjectGeneration());
     writer.WriteDigest(digest.Value());
-    writer.WriteU32(static_cast<uint32>(state_.materials[combo].space));
-    writer.WriteList(plan.passCount);
+    // 공간이 하나뿐인 조합의 키는 채널마다 공간을 정하기 전과 같다(14.9.11절).
+    constexpr uint32 MaterialSpace = 0;
+    constexpr uint32 InstanceSpace = 1;
+    constexpr uint32 SplitSpace = 2;
+    const BakeSurfaceChannelUse material = plan.channels.Without(plan.instanceChannels);
+    if (plan.instanceChannels.HasAny() && material.HasAny()) {
+        writer.WriteU32(SplitSpace);
+        writer.WriteU32(BakeSurfaceChannelBits(isInstanced ? plan.instanceChannels : material));
+    } else {
+        writer.WriteU32(isInstanced ? InstanceSpace : MaterialSpace);
+    }
+
+    writer.WriteList(plan.PassCountOf(isInstanced));
     for (uint32 pass = 0; pass < plan.passCount; ++pass) {
-        writer.WriteU32(plan.passes[pass].size);
+        if (plan.passes[pass].isInstanced == isInstanced) {
+            writer.WriteU32(plan.passes[pass].size);
+        }
     }
 
     return Result<void>::Success();
@@ -240,7 +263,7 @@ Result<void> SurfaceKeys::WriteHead(NuggetKeyWriter& writer, uint32 combo,
 Result<ContentHash> SurfaceKeys::MaterialKey(uint32 combo,
                                              const bake_surface::BakeSurfacePlan& plan) noexcept {
     NuggetKeyWriter writer;
-    if (auto head = WriteHead(writer, combo, plan); !head) {
+    if (auto head = WriteHead(writer, combo, plan, false); !head) {
         return Result<ContentHash>::Failure(head.Error());
     }
 
@@ -252,7 +275,7 @@ Result<ContentHash> SurfaceKeys::InstanceKey(uint32 combo,
                                              const InstanceSurfaceInput& input) noexcept {
     using namespace extract_surface_keys;
     NuggetKeyWriter writer;
-    if (auto head = WriteHead(writer, combo, plan); !head) {
+    if (auto head = WriteHead(writer, combo, plan, true); !head) {
         return Result<ContentHash>::Failure(head.Error());
     }
 
@@ -280,6 +303,8 @@ Result<ContentHash> SurfaceKeys::InstanceKey(uint32 combo,
     WriteVector(writer, input.instance.boundsCenter);
     WriteVector(writer, input.instance.boundsExtent);
     writer.WriteF64(input.instance.sphereRadius);
+    WriteCustomPrimitiveData(writer, CustomPrimitiveDataReadsOf(state_, state_.materials[combo]),
+                             input.instance.customPrimitiveData);
     return writer.Finish();
 }
 

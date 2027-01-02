@@ -4,10 +4,12 @@
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialArtifact.generated.h>
 #include <MaterialSchema/MaterialBindingNames.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <MaterialSchema/MaterialParameterInfo.generated.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialTextureSlot.generated.h>
 #include <RenderBase/BuiltinResources.h>
+#include <RenderBase/PipelineCreationTimer.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <stddef.h>
@@ -69,6 +71,20 @@ bool SameMaterialPassCode(const render::ShaderSet& left, const render::ShaderSet
            same(UiMaterialPixelType.hash, UiMaterialPixelPermutation(key.shape, key.outputGamma));
 }
 
+// 머티리얼 하나의 상수 버퍼를 모두 놓는다. 장치가 기록 중인 프레임이 끝난 뒤에 지운다.
+void RetireMaterialConstants(graphics::Device& device, detail::UiMaterialGpuState& state) noexcept {
+    const auto retire = [&device](graphics::ConstantBufferHandle& buffer) noexcept {
+        if (!buffer.IsNull()) {
+            device.Retire(buffer);
+            buffer = graphics::ConstantBufferHandle{};
+        }
+    };
+    retire(state.constants);
+    for (graphics::ConstantBufferHandle& collection : state.collections) {
+        retire(collection);
+    }
+}
+
 const char* TargetKindName(UiMaterialTargetKind target) noexcept {
     return target == UiMaterialTargetKind::Offscreen ? "offscreen" : "window";
 }
@@ -88,6 +104,20 @@ bool RecordUiMaterialDraw(graphics::CommandContext& commands, const UiMaterialBi
         if (binding.constantSlots[stage] != NoUiMaterialSlot && !binding.constants.IsNull()) {
             commands.SetConstantBuffer(UiMaterialStages[stage], binding.constantSlots[stage],
                                        binding.constants);
+        }
+
+        for (uint32 index = 0; index < material::MaxMaterialCollections; ++index) {
+            const uint32 slot = binding.collectionSlots[index][stage];
+            if (slot == NoUiMaterialSlot) {
+                continue;
+            }
+
+            if (binding.collections[index].IsNull()) {
+                bound = false;
+                continue;
+            }
+
+            commands.SetConstantBuffer(UiMaterialStages[stage], slot, binding.collections[index]);
         }
 
         if (binding.wrapSlots[stage] != NoUiMaterialSlot &&
@@ -198,9 +228,7 @@ void UiLaneRenderer::PrepareMaterialFrame(render::RenderLaneContext& context) no
             continue;
         }
 
-        if (!state.constants.IsNull()) {
-            device.Retire(state.constants);
-        }
+        RetireMaterialConstants(device, state);
 
         (void)cache.states.TryRemoveAtSwap(index - 1);
     }
@@ -360,9 +388,17 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
 
     binding.pipeline = pipeline->pipeline;
     binding.constants = state->constants;
+    for (uint32 index = 0; index < material::MaxMaterialCollections; ++index) {
+        binding.collections[index] = state->collections[index];
+    }
+
     binding.freezeTime = row.source.freezeTime;
     for (uint32 stage = 0; stage < detail::UiMaterialStageCount; ++stage) {
         binding.constantSlots[stage] = pipeline->constantSlots[stage];
+        for (uint32 index = 0; index < material::MaxMaterialCollections; ++index) {
+            binding.collectionSlots[index][stage] = pipeline->collectionSlots[index][stage];
+        }
+
         binding.wrapSlots[stage] = pipeline->wrapSlots[stage];
         binding.clampSlots[stage] = pipeline->clampSlots[stage];
         for (uint32 noise = 0; noise < detail::UiMaterialNoiseCount; ++noise) {
@@ -490,10 +526,7 @@ UiLaneRenderer::PrepareMaterialState(graphics::Device& device, UiMaterialId id,
 
     // revision마다 한 번 만든다(실패하면 다음 revision까지 tint — Error 한 번). 옛 상수 버퍼는
     // 장치가 기록 중인 프레임의 fence 뒤에 놓는다(41.11절 b3b 3항).
-    if (!state->constants.IsNull()) {
-        device.Retire(state->constants);
-        state->constants = graphics::ConstantBufferHandle{};
-    }
+    RetireMaterialConstants(device, *state);
 
     state->id = id;
     state->revision = row.revision;
@@ -532,6 +565,24 @@ UiLaneRenderer::PrepareMaterialState(graphics::Device& device, UiMaterialId id,
         }
 
         state->constants = buffer.Value();
+    }
+
+    // Draw 행의 컬렉션은 모두 있다(표 판정). 값이 없는 컬렉션은 셰이더가 읽을 자리도 없다.
+    for (uint32 slot = 0; slot < artifact.collections.Size(); ++slot) {
+        const UiMaterialCollectionValues* const collection = UiMaterialCollectionAt(row, slot);
+        if (collection == nullptr || collection->values.IsEmpty()) {
+            continue;
+        }
+
+        auto buffer = device.CreateConstantBuffer(
+            graphics::ConstantBufferLifetime::MultiFrame,
+            Span<const uint8>(reinterpret_cast<const uint8*>(collection->values.Data()),
+                              collection->values.Size() * sizeof(Vec4)));
+        if (!buffer) {
+            return fail("a parameter collection constant buffer could not be created");
+        }
+
+        state->collections[slot] = buffer.Value();
     }
 
     state->ready = true;
@@ -605,6 +656,8 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
         return fail("UI material pass binding layouts are missing");
     }
 
+    render::PipelineCreationTimer timer;
+    timer.Start(*project_, vertex.Value(), project_, pixel.Value());
     auto vs = project_->DeviceShader(vertex.Value());
     auto ps = project_->DeviceShader(pixel.Value());
     if (!vs || !ps) {
@@ -620,6 +673,11 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
         const shader::ShaderBindingLayout& layout = *layouts[stage];
         entry.constantSlots[stage] =
             SlotOrNone(graphics::FindConstantBufferSlot(layout, material::MaterialConstantsName));
+        for (uint32 index = 0; index < material::MaxMaterialCollections; ++index) {
+            entry.collectionSlots[index][stage] = SlotOrNone(
+                graphics::FindConstantBufferSlot(layout, material::MaterialCollectionNames[index]));
+        }
+
         entry.wrapSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedWrapSamplerName));
         entry.clampSlots[stage] =
@@ -657,6 +715,7 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
     desc.vertexShader = vs.Value();
     desc.pixelShader = ps.Value();
     auto created = device.CreatePipeline(desc);
+    timer.Finish(created.IsOk());
     if (!created) {
         return fail(ErrorCodeName(created.Error()));
     }
@@ -858,9 +917,7 @@ void UiLaneRenderer::CloseMaterials(graphics::Device& device) noexcept {
 
     RetireMaterialPipelines(device);
     for (detail::UiMaterialGpuState& state : materialGpu_->states) {
-        if (!state.constants.IsNull()) {
-            device.Retire(state.constants);
-        }
+        RetireMaterialConstants(device, state);
     }
 
     if (!materialGpu_->white.IsNull()) {

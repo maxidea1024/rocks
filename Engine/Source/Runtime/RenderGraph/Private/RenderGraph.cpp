@@ -269,14 +269,9 @@ graphics::TextureHandle GraphPassContext::Texture(GraphTexture texture) const no
         return {};
     }
 
-    const PassRecord& pass = state.passes[pass_];
-    for (uint32 use = pass.firstUse; use < pass.firstUse + pass.useCount; ++use) {
-        if (state.uses[use].resource == texture.index) {
-            return graphics::TextureHandle{state.resources[texture.index].device};
-        }
-    }
-
-    return {};
+    return state.passes[pass_].declaredResources.Contains(texture.index)
+               ? graphics::TextureHandle{state.resources[texture.index].device}
+               : graphics::TextureHandle{};
 }
 
 namespace {
@@ -288,14 +283,7 @@ const ViewRecord* FindPassView(const GraphState& state, uint32 pass, uint32 inde
         return nullptr;
     }
 
-    const PassRecord& record = state.passes[pass];
-    for (uint32 slot = record.firstView; slot < record.firstView + record.viewCount; ++slot) {
-        if (state.passViews[slot] == index) {
-            return &state.views[index];
-        }
-    }
-
-    return nullptr;
+    return state.passes[pass].declaredViews.Contains(index) ? &state.views[index] : nullptr;
 }
 
 } // namespace
@@ -334,14 +322,9 @@ graphics::BufferHandle GraphPassContext::Buffer(GraphBuffer buffer) const noexce
         return {};
     }
 
-    const PassRecord& pass = state.passes[pass_];
-    for (uint32 use = pass.firstUse; use < pass.firstUse + pass.useCount; ++use) {
-        if (state.uses[use].resource == buffer.index) {
-            return graphics::BufferHandle{state.resources[buffer.index].device};
-        }
-    }
-
-    return {};
+    return state.passes[pass_].declaredResources.Contains(buffer.index)
+               ? graphics::BufferHandle{state.resources[buffer.index].device}
+               : graphics::BufferHandle{};
 }
 
 // --- RenderGraph ---
@@ -989,12 +972,13 @@ namespace {
 Result<void> AddUse(FrameArena& arena, GraphState& state, const char* passName, usize firstUse,
                     uint32 resource, uint32 subresource, ResourceAccess access,
                     GraphAccessFlags flags, bool attachment = false) noexcept {
-    for (usize index = firstUse; index < state.uses.Size(); ++index) {
-        SubresourceUse& use = state.uses[index];
-        if (use.resource != resource || use.subresource != subresource) {
-            continue;
-        }
-
+    // 이 pass가 이미 더한 접근이면 합친다. 거부한 pass의 번호가 남아 있을 수 있으므로 그 자리가
+    // 같은 subresource인지 본다.
+    uint32& lastUse = state.tracks[state.resources[resource].firstTrack + subresource].lastUse;
+    if (lastUse != GraphIndexNone && lastUse >= firstUse && lastUse < state.uses.Size() &&
+        state.uses[lastUse].resource == resource &&
+        state.uses[lastUse].subresource == subresource) {
+        SubresourceUse& use = state.uses[lastUse];
         if (!CanMergeWithinPass(use.access, access)) {
             char first[AccessNameBytes];
             char second[AccessNameBytes];
@@ -1019,7 +1003,13 @@ Result<void> AddUse(FrameArena& arena, GraphState& state, const char* passName, 
     use.access = access;
     use.flags = flags;
     use.attachment = attachment;
-    return state.uses.TryPushBack(arena, use);
+    const uint32 added = static_cast<uint32>(state.uses.Size());
+    auto pushed = state.uses.TryPushBack(arena, use);
+    if (pushed) {
+        lastUse = added;
+    }
+
+    return pushed;
 }
 
 // 생산자 간선을 더한다(같은 생산자는 한 번).
@@ -1189,7 +1179,7 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
                                                  passName));
             }
 
-            const ViewRecord& view = state.views[access.view];
+            ViewRecord& view = state.views[access.view];
             if (view.kind != access.kind) {
                 return rollback(RecordGraphError(state, ErrorCode::InvalidArgument, true,
                                                  "pass '{}' declares a view of another resource "
@@ -1221,16 +1211,18 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
                                 view.range.sliceCount};
             }
 
-            bool listed = false;
-            for (usize index = firstView; index < state.passViews.Size(); ++index) {
-                listed = listed || state.passViews[index] == access.view;
-            }
-
+            const bool listed = view.lastDeclared != GraphIndexNone &&
+                                view.lastDeclared >= firstView &&
+                                view.lastDeclared < state.passViews.Size() &&
+                                state.passViews[view.lastDeclared] == access.view;
             if (!listed) {
+                const uint32 slot = static_cast<uint32>(state.passViews.Size());
                 auto pushed = state.passViews.TryPushBack(arena_, access.view);
                 if (!pushed) {
                     return rollback(pushed.Error());
                 }
+
+                view.lastDeclared = slot;
             }
         }
 
@@ -1463,6 +1455,25 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
     pass.useCount = static_cast<uint32>(state.uses.Size() - firstUse);
     pass.firstView = static_cast<uint32>(firstView);
     pass.viewCount = static_cast<uint32>(state.passViews.Size() - firstView);
+    auto declared = pass.declaredResources.Reset(arena_, state.resources.Size());
+    if (declared) {
+        declared = pass.declaredViews.Reset(arena_, state.views.Size());
+    }
+
+    if (!declared) {
+        return rollback(RecordGraphError(state, declared.Error(), false,
+                                         "pass '{}' could not be recorded ({})", passName,
+                                         ErrorCodeName(declared.Error())));
+    }
+
+    for (usize index = firstUse; index < state.uses.Size(); ++index) {
+        pass.declaredResources.Add(state.uses[index].resource);
+    }
+
+    for (usize index = firstView; index < state.passViews.Size(); ++index) {
+        pass.declaredViews.Add(state.passViews[index]);
+    }
+
     pass.scope = state.currentScope;
     pass.root = HasGraphPassFlag(flags, GraphPassFlags::HasSideEffects) ||
                 target.kind == GraphTargetKind::SwapChain;

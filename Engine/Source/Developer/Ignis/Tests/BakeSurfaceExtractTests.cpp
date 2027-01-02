@@ -20,6 +20,8 @@ namespace {
 
 constexpr uint64 DecalMaterial = 62;
 constexpr uint64 VolumeMaterial = 63;
+constexpr uint64 LeafMaterial = 64;
+constexpr uint64 VertexAlphaMaterial = 65;
 constexpr uint64 UnknownMaterial = 0xdead;
 // 표면이 하나도 이어지지 않는 상한이다(표면·텍스처마다 한 묶음).
 constexpr uint64 SmallestWorkingBytes = 1;
@@ -96,8 +98,9 @@ TEST(BakeSurfaceExtract_CornellBox) {
     }
 }
 
-// emissive 머티리얼의 값은 1을 넘어도 그대로다. UV1을 읽는 조합의 재질 공간 채널은 없고, 할당이
-// 있는 Floor는 라이트맵 격자, 할당이 없는 ISM은 정점마다 값이다.
+// emissive 머티리얼의 값은 1을 넘어도 그대로다. UV1을 albedo로 읽는 조합의 albedo는
+// 재질 공간에 없고 나머지 채널은 있다(14.9.11절). 할당이 있는 Floor는 라이트맵 격자, 할당이 없는
+// ISM은 정점마다 값이다.
 TEST(BakeSurfaceExtract_InstanceSpace) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -113,8 +116,9 @@ TEST(BakeSurfaceExtract_InstanceSpace) {
     CHECK(IsSolid(glow->channels.emissive, GlowColor));
     const BakeMaterialSurface* uv = FindSurface(result, TestMaterialId(LightmapUvMaterial));
     REQUIRE(uv != nullptr);
-    CHECK(!uv->channels.albedo.IsPresent() && !uv->channels.emissive.IsPresent() &&
-          !uv->channels.normal.IsPresent());
+    CHECK(!uv->channels.albedo.IsPresent());
+    CHECK(IsSolid(uv->channels.emissive, LinearColor(0.0f, 0.0f, 0.0f, 1.0f)));
+    CHECK(IsSolid(uv->channels.normal, LinearColor(0.0f, 0.0f, 1.0f, 1.0f)));
 
     const BakeScene& scene = result.scene;
     REQUIRE(scene.instanceSurfaces.Size() == 2);
@@ -127,6 +131,7 @@ TEST(BakeSurfaceExtract_InstanceSpace) {
         const BakeInstance& instance = scene.instances[surface.instance];
         const BakeMesh& mesh = scene.meshes[instance.mesh];
         const BakeSurfaceImage& albedo = surface.channels.albedo;
+        CHECK(!surface.channels.emissive.IsPresent() && !surface.channels.normal.IsPresent());
         if (instance.key == ismKey) {
             ++vertices;
             CHECK(surface.sampling == BakeSurfaceSampling::Vertex);
@@ -163,6 +168,151 @@ TEST(BakeSurfaceExtract_InstanceSpace) {
 
     CHECK(grids == 1);
     CHECK(vertices == 1);
+}
+
+// 정점 색을 albedo로, UV0을 opacity로 읽는 Masked 머티리얼(잎)은 albedo만 인스턴스 공간이다. 잎의
+// 모양은 라이트맵 해상도나 정점 수와 관계없이 텍스처 해상도로 남는다. opacity도 정점 색을 읽으면
+// 둘 다 인스턴스 공간이다(14.9.11절).
+TEST(BakeSurfaceExtract_ChannelSpaces) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    ObjectHandle ism;
+    REQUIRE(BuildMixedScene(fixture, ism));
+    const struct {
+        uint64 number;
+        StringView path;
+        bool readsVertexOpacity;
+    } cases[] = {{LeafMaterial, "/Game/Ignis/M_Leaf", false},
+                 {VertexAlphaMaterial, "/Game/Ignis/M_VertexAlpha", true}};
+    for (const auto& item : cases) {
+        const AssetId id = TestMaterialId(item.number);
+        REQUIRE(MakeTestMaterial(
+            fixture.set, id, item.path, [&](TestMaterialGraph& graph, Material& value) noexcept {
+                value.traits.blendMode = BlendMode::Masked;
+                const Guid color = TestMaterialNode(1);
+                if (auto added = graph.Add(color, "Material.VertexColor"); !added) {
+                    return added;
+                }
+
+                if (auto connected = FirstComponentToBaseColor(graph, color, "Result");
+                    !connected) {
+                    return connected;
+                }
+
+                const Guid coordinate = TestMaterialNode(2);
+                if (auto added = graph.Add(coordinate, "Material.TextureCoordinate",
+                                           material::TextureCoordinateProperties{});
+                    !added) {
+                    return added;
+                }
+
+                material::ComponentMaskProperties mask;
+                mask.r = true;
+                const Guid first = TestMaterialNode(3);
+                if (auto added = graph.Add(first, "Material.ComponentMask", mask); !added) {
+                    return added;
+                }
+
+                if (auto connected = graph.Connect(item.readsVertexOpacity ? color : coordinate,
+                                                   "Result", first, "Input");
+                    !connected) {
+                    return connected;
+                }
+
+                // 표면 노드에는 없는, 출력 노드의 핀이다.
+                return graph.Connect(first, "Result", TestMaterialOutputNode, "OpacityMask");
+            }));
+        SoftObjectRef<MaterialBase> reference(fixture.env.allocator);
+        REQUIRE(reference.TryAssign(id, "").IsOk());
+        REQUIRE(fixture.Edit<InstancedStaticMeshComponent>(
+            ism, [&](InstancedStaticMeshComponent& component) noexcept {
+                return component.SetMaterial(0, reference);
+            }));
+        BakeExtractResult result;
+        REQUIRE(ExtractWith(fixture, id, result));
+        PrintDiagnostics(result);
+        REQUIRE(result.status == BakeExtractStatus::Ok);
+
+        BakeSurfaceChannelUse expected;
+        expected.albedo = true;
+        expected.opacity = item.readsVertexOpacity;
+        const BakeMaterialCombo* combo = FindCombo(result, id);
+        const BakeMaterialSurface* surface = FindSurface(result, id);
+        REQUIRE(combo != nullptr && surface != nullptr);
+        CHECK(combo->instanceChannels == expected);
+        CHECK(!surface->channels.albedo.IsPresent());
+        const BakeSurfaceImage& opacity = surface->channels.opacity;
+        CHECK(opacity.IsPresent() != item.readsVertexOpacity);
+        // Floor(격자)와 ISM(정점)이다.
+        REQUIRE(result.scene.instanceSurfaces.Size() == 2);
+        for (const BakeInstanceSurface& owned : result.scene.instanceSurfaces) {
+            CHECK(owned.channels.albedo.IsPresent());
+            CHECK(owned.channels.opacity.IsPresent() == item.readsVertexOpacity);
+            CHECK(!owned.channels.normal.IsPresent() && !owned.channels.emissive.IsPresent());
+        }
+
+        if (item.readsVertexOpacity) {
+            continue;
+        }
+
+        const uint32 side = bake_surface::BakeDetailChannelBaseSize;
+        REQUIRE(opacity.size == side);
+        for (uint32 x = 0; x < side; ++x) {
+            const float center = (static_cast<float>(x) + 0.5f) / static_cast<float>(side);
+            CHECK(opacity.values[x] == StoredBakeChannelValue(center));
+        }
+    }
+}
+
+// custom primitive data를 읽는 머티리얼은 물체마다 자기 값의 표면을 갖는다. 값을 주지 않은 물체는
+// 0이다.
+TEST(BakeSurfaceExtract_CustomPrimitiveData) {
+    constexpr uint64 MaterialNumber = 62;
+    constexpr uint8 DataIndex = 3;
+    const struct {
+        CornellPart part;
+        float value;
+    } cases[] = {
+        {CornellPart::Floor, 0.25f}, {CornellPart::Back, 0.5f}, {CornellPart::Ceiling, 0.0f}};
+    Fixture fixture;
+    REQUIRE(fixture.ready && fixture.Build());
+    const AssetId id = TestMaterialId(MaterialNumber);
+    REQUIRE(MakePrimitiveDataMaterial(fixture, id, "/Game/Ignis/M_PrimitiveData", DataIndex));
+    for (const auto& item : cases) {
+        REQUIRE(UseMaterial(fixture, item.part, id));
+        REQUIRE(fixture.EditPart(item.part, [&](StaticMeshComponent& mesh) noexcept {
+            return item.value == 0.0f ? Result<void>::Success()
+                                      : mesh.SetCustomPrimitiveDataFloat(DataIndex, item.value);
+        }));
+    }
+
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    REQUIRE(result.status == BakeExtractStatus::Ok);
+    REQUIRE(result.scene.instanceSurfaces.Size() == 3);
+    for (const auto& item : cases) {
+        const LightBakeKey key = fixture.PartKey(item.part);
+        usize matched = 0;
+        usize texels = 1;
+        for (const BakeInstanceSurface& surface : result.scene.instanceSurfaces) {
+            if (!(result.scene.instances[surface.instance].key == key)) {
+                continue;
+            }
+
+            const BakeSurfaceImage& albedo = surface.channels.albedo;
+            texels = albedo.values.Size() / ColorComponents;
+            for (usize texel = 0; texel < texels; ++texel) {
+                matched +=
+                    albedo.values[texel * ColorComponents] == StoredBakeChannelValue(item.value)
+                        ? 1
+                        : 0;
+            }
+        }
+
+        // 육면체 여섯 면이 격자의 1/4 넘게 덮는다.
+        CHECK(matched * 4 > texels);
+    }
 }
 
 // 메시에 그리지 않는 도메인은 엔진 기본 머티리얼의 값이고(원래 색이 아니다), Volume은 빛이 그대로

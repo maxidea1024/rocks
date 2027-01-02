@@ -613,6 +613,29 @@ double CosPi(double x) noexcept {
     return SinPiQuadrant(r, static_cast<int64>(n) + 1);
 }
 
+SinCos SinCosPi(double x) noexcept {
+    if (!(Magnitude(x) < TwoTo52)) {
+        return {SinPi(x), CosPi(x)};
+    }
+
+    const double n = RoundHalfEven(2.0 * x);
+    const double r = x - 0.5 * n;
+    if (r == 0.0) {
+        return {SinPi(x), CosPi(x)}; // 0의 부호가 따로 정해져 있다.
+    }
+
+    // SinPiQuadrant의 넷을 분기 없이 고른다: 홀수면 두 핵을 바꾸고 부호 bit를 뒤집는다.
+    const double t = r * Pi;
+    const uint64 sine = BitCast<uint64>(SinKernel(t));
+    const uint64 cosine = BitCast<uint64>(CosKernel(t));
+    const auto quadrant = static_cast<uint64>(static_cast<int64>(n));
+    const uint64 swapped = (sine ^ cosine) & (uint64{0} - (quadrant & 1));
+    const uint64 sineSign = (quadrant & 2) << 62;
+    const uint64 cosineSign = ((quadrant + 1) & 2) << 62;
+    return {BitCast<double>((sine ^ swapped) ^ sineSign),
+            BitCast<double>((cosine ^ swapped) ^ cosineSign)};
+}
+
 double Sinc(double x) noexcept {
     if (x == 0.0) {
         return 1.0;

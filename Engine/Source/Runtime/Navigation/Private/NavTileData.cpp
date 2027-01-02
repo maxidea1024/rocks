@@ -4,6 +4,8 @@
 #include <DetourAlloc.h>
 #include <Navigation/NavigationAllocator.h>
 
+#include "NavTileSurface.h"
+
 namespace rocks {
 
 NavTileData::NavTileData() noexcept
@@ -13,7 +15,8 @@ NavTileData::NavTileData() noexcept
 NavTileData::NavTileData(NavTileData&& other) noexcept
     : coord_(other.coord_), data_(other.data_), size_(other.size_),
       buildSerial_(other.buildSerial_), buildNanoseconds_(other.buildNanoseconds_),
-      droppedLinks_(Move(other.droppedLinks_)), linkOwners_(Move(other.linkOwners_)) {
+      droppedLinks_(Move(other.droppedLinks_)), linkOwners_(Move(other.linkOwners_)),
+      replacesSurface_(other.replacesSurface_), surface_(Move(other.surface_)) {
     other.data_ = nullptr;
     other.size_ = 0;
 }
@@ -28,6 +31,8 @@ NavTileData& NavTileData::operator=(NavTileData&& other) noexcept {
         buildNanoseconds_ = other.buildNanoseconds_;
         droppedLinks_ = Move(other.droppedLinks_);
         linkOwners_ = Move(other.linkOwners_);
+        replacesSurface_ = other.replacesSurface_;
+        surface_ = Move(other.surface_);
         other.data_ = nullptr;
         other.size_ = 0;
     }

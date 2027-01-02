@@ -21,6 +21,7 @@
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLens.h>
 #include <Renderer/PostVisualizeMotion.h>
+#include <Renderer/ReflectionCaptureCost.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneConstantsSetup.h>
@@ -353,6 +354,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 가상 텍스처 볼륨(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체)과 그 요청이다.
     // 다른 것을 읽지 않고 실패하지 않으므로, 게임이 다시 보내지 않는 요청을 먼저 받는다.
     scene.VirtualTextureVolumes().Apply(packet.changes);
+    scene.ParameterCollections().Apply(packet.changes.parameterCollectionUpdates);
     scene.ApplyVirtualTextureRequests(packet.changes);
 
     if (auto copied = terrainGrassMaps_.TryAppend(packet.terrainGrassMaps); !copied) {
@@ -1370,6 +1372,10 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
                             left.captureRevision == right.captureRevision));
 }
 
+uint32 Renderer::WaitingPolyteMeshes() const noexcept {
+    return polyte_.IsActive() ? polyte_.Streaming().WaitingRootMeshes() : 0u;
+}
+
 void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
     SkySceneCaptureState& planned = scene.SkySceneCapture();
@@ -1451,15 +1457,16 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
                              !SameSkyLightCapture(planned.desc, skyLight_.desc);
         // 보이던 그림이 없을 때만 텍스처의 큰 mip까지 기다린다.
         const bool texturesReady = planned.shown || !scene.TexturesSettling();
-        const bool sceneReady =
-            scene.WaitingSections() == 0 && scene.PendingLoads() == 0 && texturesReady;
+        const uint32 polyteWaiting = WaitingPolyteMeshes();
+        const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingLoads() == 0 &&
+                                polyteWaiting == 0 && texturesReady;
         if (changed && !sceneReady && !planned.deferredReported) {
             planned.deferredReported = true;
             Log::Info(LogRenderer,
                       "The sky light scene capture waits for the scene to load: {Sections} "
-                      "sections wait for materials, {Loads} instances or cubemaps are still "
-                      "loading, textures are {Textures}",
-                      scene.WaitingSections(), scene.PendingLoads(),
+                      "sections wait for materials, {Loads} instances or cubemaps and {Polyte} "
+                      "Polyte meshes are still loading, textures are {Textures}",
+                      scene.WaitingSections(), scene.PendingLoads(), polyteWaiting,
                       texturesReady ? "ready" : "still sharpening");
         }
 
@@ -1983,13 +1990,18 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, Span<const 
     // 장면 capture sky face view(30.3절 RS7b5c2)와 반사 capture face view(30.3절 RS7b2)다(packet
     // view 뒤, 이력 없음 — sky가 먼저라 같은 프레임 반사 capture가 새 sky로 셰이딩된다).
     const usize packetViews = viewCount_;
-    if (auto sky = AddSkyLightCaptureViews(scene, gpuScene, frame, undrawn); !sky) {
+    const RenderPath capturePath = ReflectionCaptureRenderPath(
+        Views(), PolyteRowSource(scene, gpuScene, meshes_, polyte_).IsActive());
+    if (auto sky = AddSkyLightCaptureViews(scene, gpuScene, frame, capturePath, undrawn); !sky) {
         return sky;
     }
 
-    if (auto captures = AddReflectionCaptureViews(scene, gpuScene, frame, undrawn); !captures) {
+    if (auto captures = AddReflectionCaptureViews(scene, gpuScene, frame, capturePath, undrawn);
+        !captures) {
         return captures;
     }
+
+    CountCaptureTriangles(packetViews);
 
     if (undrawn > 0) {
         undrawnInstances_ += undrawn;
@@ -2076,11 +2088,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.constants.viewFlags |= ViewFlagBakedLighting;
     }
 
-    // 겉층의 거친 굴절(LayeredSurface 11.2절)은 조명을 그리는 Deferred view만 한다.
+    // 겉층의 거친 굴절(LayeredSurface 11.2절)은 조명을 그리는 Deferred view만 한다. 화면의 이웃
+    // 픽셀을 흐리는 일이라 캡처의 면에서는 하지 않는다.
     result.layeredRoughRefraction = layeredRoughRefraction_;
     result.layeredRoughRefraction.enabled = layeredRoughRefraction_.Active() &&
                                             result.view.renderPath == RenderPath::Deferred &&
-                                            result.view.lighting;
+                                            result.view.lighting && !reflectionCapture;
     if (result.layeredRoughRefraction.enabled) {
         result.constants.viewFlags |= ViewFlagLayeredRoughRefraction;
     }
@@ -3136,6 +3149,23 @@ void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row,
     }
 }
 
+void Renderer::ReopenPolyte() noexcept {
+    if (!polyte_.IsUnavailable()) {
+        return;
+    }
+
+    polyte_.MarkAvailable();
+    Log::Info(LogRenderer, "Polyte can draw again; the reflection captures and the sky light scene "
+                           "captures are captured again");
+    for (UniquePtr<RenderScene>& scene : scenes_) {
+        scene->SkySceneCapture().captured = false;
+        ReflectionCaptureTable& captures = scene->ReflectionCaptures();
+        for (uint32 row = 0; row < captures.RowCount(); ++row) {
+            captures.MarkNotCaptured(row);
+        }
+    }
+}
+
 Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
     const RenderLightTable& lights = scene.Lights();
     rectLightAtlasSources_.Clear();
@@ -3603,13 +3633,18 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
     // 머티리얼을 기다리는 section이 있으면 찍기를 미룬다(UE는 적재가 끝난 장면을 찍는다 — 30.3절
     // RS7b4).
     // 게임 lane이 아직 보내지 않은 인스턴스·지정 cube가 있어도(장면 적재 중) 미룬다.
-    const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingLoads() == 0;
+    // 루트 page가 올라오지 않은 Polyte 메시도 기다린다. 그 전에 찍으면 줄이지 않은 대체 메시를
+    // 그린다.
+    const uint32 polyteWaiting = WaitingPolyteMeshes();
+    const bool sceneReady =
+        scene.WaitingSections() == 0 && scene.PendingLoads() == 0 && polyteWaiting == 0;
     if (!sceneReady && !capturesDeferredReported_ && table.LiveCount() > 0) {
         capturesDeferredReported_ = true;
         Log::Info(LogRenderer,
                   "Reflection captures wait for the scene to load: {Sections} sections wait for "
-                  "materials and {Loads} instances or cubemaps are still loading",
-                  scene.WaitingSections(), scene.PendingLoads());
+                  "materials, {Loads} instances or cubemaps and {Polyte} Polyte meshes are still "
+                  "loading",
+                  scene.WaitingSections(), scene.PendingLoads(), polyteWaiting);
     }
 
     capturesDeferredReported_ = capturesDeferredReported_ && !sceneReady;
@@ -3709,7 +3744,8 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
 }
 
 Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                               uint64 frame, uint32& undrawn) noexcept {
+                                               uint64 frame, RenderPath path,
+                                               uint32& undrawn) noexcept {
     skyLight_.firstCaptureView = static_cast<uint32>(viewCount_);
     if (!skyLight_.captureViews) {
         return Result<void>::Success();
@@ -3730,7 +3766,9 @@ Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const G
         desc.outputSize = IntVec2(size, size);
         // 장면 capture는 1, 하늘 메시 실시간 capture는 2⁻⁴다(53.2절 — 대기 capture와 같은 배율).
         desc.preExposure = skyLight_.exposure;
-        desc.renderPath = RenderPath::ForwardPlus;
+        // 하늘 메시에는 Polyte가 없다.
+        desc.renderPath = skyLight_.skyMeshes ? RenderPath::ForwardPlus : path;
+        desc.subsurfaceEnable = false;
         desc.post.antiAliasing = AntiAliasingMethod::None;
         desc.subsurfaceTransmittanceDistance = captureSubsurfaceTransmittanceDistance_;
         auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
@@ -3758,7 +3796,8 @@ Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const G
 }
 
 Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                                 uint64 frame, uint32& undrawn) noexcept {
+                                                 uint64 frame, RenderPath path,
+                                                 uint32& undrawn) noexcept {
     const int32 size = static_cast<int32>(reflectionCaptureResolution_);
     for (uint32 jobIndex = 0; jobIndex < reflectionCaptures_.jobs.Size(); ++jobIndex) {
         ReflectionCaptureFrameJob& job = reflectionCaptures_.jobs[jobIndex];
@@ -3783,7 +3822,9 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
             desc.bufferSize = IntVec2(size, size);
             desc.outputSize = IntVec2(size, size);
             desc.preExposure = 1.0f;
-            desc.renderPath = RenderPath::ForwardPlus;
+            desc.renderPath = path;
+            // Forward+로 찍은 캡처와 같도록 화면 공간 산란을 하지 않는다.
+            desc.subsurfaceEnable = false;
             desc.post.antiAliasing = AntiAliasingMethod::None;
             desc.subsurfaceTransmittanceDistance = captureSubsurfaceTransmittanceDistance_;
             auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
@@ -3807,6 +3848,33 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
     }
 
     return Result<void>::Success();
+}
+
+void Renderer::CountCaptureTriangles(usize firstView) noexcept {
+    uint64 triangles = 0;
+    for (usize index = firstView; index < viewCount_; ++index) {
+        triangles += CountBatchTriangles(views_[index].baseBatches.View(), meshes_);
+    }
+
+    reflectionCaptures_.meshTriangles = triangles;
+    if (viewCount_ == firstView) {
+        return;
+    }
+
+    const bool tooMany = triangles > ReflectionCaptureTriangleLimit;
+    if (tooMany && !captureTrianglesReported_) {
+        constexpr uint64 Million = 1'000'000;
+        Log::Warning(LogRenderer,
+                     "Captures draw up to {Count} million triangles of ordinary meshes this frame "
+                     "({Views} faces, "
+                     "limit {Limit} million); the GPU may take seconds or be reset. Use Polyte, "
+                     "simpler fallback "
+                     "meshes or a shorter draw distance (reported once)",
+                     triangles / Million, static_cast<uint32>(viewCount_ - firstView),
+                     ReflectionCaptureTriangleLimit / Million);
+    }
+
+    captureTrianglesReported_ = tooMany;
 }
 
 void Renderer::PruneHistory(const RenderScene& scene) noexcept {

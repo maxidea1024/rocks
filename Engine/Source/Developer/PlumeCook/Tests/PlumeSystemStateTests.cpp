@@ -473,16 +473,9 @@ void SstChainCheck(ModuleBench& bench, const SstCase& test, const int32 (&partic
     SstChainEmitter emitter(bench);
     BenchCompile compiled(bench, ss.system, emitter.Emitters());
     // 지연 없는 System State는 System.CurrentLoopDelay를 쓰지 않는데 Emitter State(System 수명
-    // 주기)가 읽는다 — 근원 없는 읽기 Warning 하나다(PUD83, UE는 0으로 조용히 읽음). 지연을 쓰면
-    // 메시지가 없다.
-    CHECK(PlumeCompileMessageSeverity(PlumeCompileMessageCode::ParameterNotProvided) ==
-          PlumeCompileSeverity::Warning);
-    const bool expected =
-        test.call.useLoopDelay
-            ? compiled.messages.IsEmpty()
-            : compiled.messages.Size() == 1 &&
-                  compiled.messages[0] == PlumeCompileMessageCode::ParameterNotProvided &&
-                  compiled.subjects[0].View() == SstDelayName;
+    // 주기)가 읽는다. 시스템 단계의 자기 인스턴스 속성이라 처음 값 0이고 메시지가 없다(06.12.11
+    // uniform 근원 4a, PUD553 — UE도 0으로 읽음). 지연을 써도 메시지가 없다.
+    const bool expected = compiled.messages.IsEmpty();
     if (!compiled.succeeded || !expected) {
         compiled.PrintMessages();
     }

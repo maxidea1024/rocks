@@ -198,11 +198,14 @@ private:
     ObjectHandle mesh_;
 };
 
-// Foliage 범주의 Warning과 Error를 센다.
+// 한 범주의 Warning과 Error를 센다.
 class FoliageLogCounter final : public RuntimeLogSink {
 public:
+    explicit FoliageLogCounter(StringView counted) noexcept : category(counted) {
+    }
+
     Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.category == "Foliage") {
+        if (event.category == category) {
             warnings += event.level == LogLevel::Warning ? 1 : 0;
             errors += event.level == LogLevel::Error ? 1 : 0;
         }
@@ -210,12 +213,14 @@ public:
         return Result<void>::Success();
     }
 
+    StringView category;
     uint32 warnings = 0;
     uint32 errors = 0;
 };
 
 struct FoliageLogs {
-    FoliageLogs() noexcept : logs(allocator, Config()), installed(logs) {
+    explicit FoliageLogs(StringView category = "Foliage") noexcept
+        : counter(category), logs(allocator, Config()), installed(logs) {
         CHECK(logs.Start() && logs.AddSink(counter));
     }
 
@@ -271,7 +276,8 @@ struct FoliageWorldRig {
     static constexpr uint32 MaxAssetRounds = 8;
 
     explicit FoliageWorldRig(PlantAssets& plants, WorldKind kind = WorldKind::Game,
-                             Span<const WorldSubsystemType> extra = {}) noexcept
+                             Span<const WorldSubsystemType> extra = {},
+                             bool isDedicatedServer = false) noexcept
         : assets(plants) {
         Array<WorldSubsystemType> subsystems(allocator);
         CHECK(subsystems.TryAppend(extra) && subsystems.TryPushBack(ComponentAssetLoader::Type()) &&
@@ -281,6 +287,7 @@ struct FoliageWorldRig {
         desc.context = {0x464f4c57ull, 1};
         desc.timeStep = {ai_cooked::FrameSeconds, 0.25, 8};
         desc.kind = kind;
+        desc.isDedicatedServer = isDedicatedServer;
         desc.objects.names = assets.env.source->Names();
         desc.subsystems = subsystems.View();
         desc.settings = &config.fixture.Context();

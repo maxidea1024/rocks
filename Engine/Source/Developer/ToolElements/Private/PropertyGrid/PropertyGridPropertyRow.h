@@ -31,6 +31,8 @@ public:
     Result<void> Bind(PropertyGrid& grid, const PropertyGrid::Node& node,
                       const TableItem& item) noexcept override;
     void Unbind() noexcept override;
+    // 초점이 행을 떠나면 원본에 알린다(PropertyGridSource::OnRowFocusLeft).
+    void OnFocusWithinChanged(uint32 user, bool within) noexcept override;
     // 항목 상태(되돌리기 다름·편집 조건·활성·읽기 전용)만 다시 적용한다 — 값 칸은 그대로 둔다
     // (PropertyGrid::UpdateItemStates).
     Result<void> ApplyState(const PropertyGridItem& data) noexcept;
@@ -65,6 +67,8 @@ private:
     // 들여쓰기 띠·펼침 화살표·편집 조건 체크 상자를 target에 붙인다(묶을 때마다 새로 만든다).
     Result<void> AddLead(PropertyGrid& grid, const PropertyGridItem& data, const TableItem& item,
                          HorizontalStack& target) noexcept;
+    // 이름(한 행 전체면 그 요소) 앞 여백이다. AddLead 뒤에 부른다.
+    float NameLead(const PropertyGrid& grid) const noexcept;
     Result<SharedPtr<Element>> MakeName(PropertyGrid& grid, const PropertyGridItem& item) noexcept;
     // 경고가 있으면 행 전체 폭의 경고 줄을 단다(PropertyGridItem::nameWarning — 35.21절).
     Result<void> AddWarning(PropertyGrid& grid, const PropertyGridItem& data,

@@ -167,5 +167,5 @@ internal static class FrontEndModelDump
 
     private static JsonNode? Site(SourceSite? site) => site is null ? null : new JsonObject { ["file"] = Normalize(site.File), ["line"] = site.Line };
 
-    private static string Normalize(string path) => File.Exists(path) ? CanonicalPath.Resolve(path) : Path.GetFullPath(path);
+    private static string Normalize(string path) => PathProbe.IsFile(path) ? CanonicalPath.Resolve(path) : Path.GetFullPath(path);
 }

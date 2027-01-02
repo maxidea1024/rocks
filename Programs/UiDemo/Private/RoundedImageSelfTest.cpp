@@ -2,6 +2,7 @@
 
 #include "DemoCapture.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
@@ -51,6 +52,10 @@ constexpr RoundedImageCase Cases[] = {
      .left = LeftColor,
      .right = LeftColor}};
 
+// 한 채널 그림의 왼쪽 반과 오른쪽 반이다.
+constexpr uint8 LeftChannel = 0xFF;
+constexpr uint8 RightChannel = 0x00;
+
 bool ShowsColor(Span<const uint8> rgba, uint32 x, uint32 y, Color expected, StringView test,
                 StringView place) noexcept {
     const usize offset = (static_cast<usize>(y) * TargetExtent + x) * RgbaBytes;
@@ -91,6 +96,23 @@ Result<UiTextureId> MakePicture(Allocator& allocator, UiRenderer& renderer) noex
     desc.width = PictureExtent;
     desc.height = PictureExtent;
     return renderer.CreateTexture(desc, pixels.View());
+}
+
+Result<UiTextureId> MakeChannelPicture(Allocator& allocator, UiRenderer& renderer,
+                                       UiTextureSampling sampling) noexcept {
+    Array<uint8> pixels(allocator);
+    for (uint32 pixel = 0; pixel < PictureExtent * PictureExtent; ++pixel) {
+        const bool left = pixel % PictureExtent < PictureExtent / 2;
+        if (auto added = pixels.TryPushBack(left ? LeftChannel : RightChannel); !added) {
+            return Result<UiTextureId>::Failure(added.Error());
+        }
+    }
+
+    return renderer.CreateTexture({.width = PictureExtent,
+                                   .height = PictureExtent,
+                                   .format = UiTextureFormat::R8,
+                                   .sampling = sampling},
+                                  pixels.View());
 }
 
 // picture를 test대로 그려 네 자리를 본다.
@@ -152,7 +174,26 @@ int VerifyRoundedImagePixels(Allocator& allocator, UiRenderer& renderer) noexcep
         }
     }
 
-    // 감마 렌더 타깃에 옮긴 같은 그림도 원래 값으로 보인다(UI_SOURCE_GAMMA).
+    // 덮임률 0은 바탕이 보이고, 회색 그림의 0은 검정이다.
+    for (const bool gray : {false, true}) {
+        auto channel = MakeChannelPicture(
+            allocator, renderer, gray ? UiTextureSampling::Grayscale : UiTextureSampling::Mask);
+        if (!channel) {
+            return Fail("creating the single channel picture");
+        }
+
+        const int checked =
+            CheckCase(allocator, renderer, channel.Value(),
+                      {.name = gray ? StringView("grayscale picture") : StringView("coverage"),
+                       .left = {0xFF, 0xFF, 0xFF, 0xFF},
+                       .right = gray ? Color{0, 0, 0, 0xFF} : ClearColor});
+        renderer.ReleaseTexture(channel.Value());
+        if (checked != 0) {
+            return checked;
+        }
+    }
+
+    // 감마 렌더 타깃에 옮긴 같은 그림도 원래 값으로 보인다(UI_SOURCE의 Gamma).
     auto copy = renderer.CreateRenderTarget(PictureExtent, PictureExtent, UiTextureSampling::Image);
     if (!copy) {
         return Fail("creating the picture target");

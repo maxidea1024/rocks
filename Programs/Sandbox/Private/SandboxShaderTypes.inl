@@ -27,6 +27,7 @@ SANDBOX_PIXEL_REQUIRES_IF(ImageAtomic64MarkPS, "ImageAtomic64.rsf", "MarkPS",
                           ::rocks::shader::ShaderFeaturePixelStorage, Image64Formats)
 SANDBOX_COMPUTE_IF(ImageAtomic64ReadCS, "ImageAtomic64.rsf", "ReadCS", Image64Formats)
 SANDBOX_COMPUTE_IF(VirtualShadowPoolFillCS, "VirtualShadowPool.rsf", "FillCS", Image64Formats)
+SANDBOX_COMPUTE_IF(VirtualShadowHzbMarkCS, "VirtualShadowHzbMark.rsf", "MarkCS", Image64Formats)
 SANDBOX_COMPUTE_IF(VirtualShadowSampleCS, "VirtualShadowSampling.rsf", "SampleCS", Image64Formats)
 SANDBOX_COMPUTE_REQUIRES(AccelerationStructureTraceCS, "AccelerationStructure.rsf", "TraceCS",
                          ::rocks::shader::ShaderFeatureRayQuery)
@@ -46,6 +47,8 @@ SANDBOX_PIXEL(CommandFillPS, "Command.rsf", "FillPS")
 SANDBOX_COMPUTE(CommandWriterCS, "Command.rsf", "WriterCS")
 SANDBOX_VERTEX(CommandReaderVS, "Command.rsf", "ReaderVS")
 SANDBOX_PIXEL_IF(CommandReaderPS, "Command.rsf", "ReaderPS", NoGraphicsStorageBlocks)
+SANDBOX_PIXEL_REQUIRES(CommandThreeTablePS, "Command.rsf", "ThreeTablePS",
+                       ::rocks::shader::ShaderFeaturePixelStorage)
 SANDBOX_COMPUTE(CommandArgumentsCS, "Command.rsf", "ArgumentsCS")
 SANDBOX_COMPUTE(CommandMarkerCS, "Command.rsf", "MarkerCS")
 SANDBOX_COMPUTE(CommandOutsideCS, "Command.rsf", "OutsideCS")

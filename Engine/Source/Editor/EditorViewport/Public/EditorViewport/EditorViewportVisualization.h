@@ -16,12 +16,13 @@ enum class EditorViewportVisualizationKind : uint8 {
     Radia = 2,
     Polyte = 3,
     Layered = 4,
-    RayScene = 5
+    RayScene = 5,
+    VirtualShadow = 6
 };
 
 // 보일 시각화 하나다. value는 kind가 가리키는 enum(render::DistanceFieldVisualization ·
 // render::RadiaVisualization · render::PolyteVisualization · render::LayeredVisualization ·
-// render::RaySceneVisualization)의 값이고, 없으면 둘 다 0이다.
+// render::RaySceneVisualization · render::VirtualShadowVisualization)의 값이고, 없으면 둘 다 0이다.
 struct EditorViewportVisualization {
     EditorViewportVisualizationKind kind = EditorViewportVisualizationKind::None;
     uint8 value = 0;
@@ -45,6 +46,11 @@ struct EditorViewportVisualization {
 
     static constexpr EditorViewportVisualization Of(render::RaySceneVisualization mode) noexcept {
         return Make(EditorViewportVisualizationKind::RayScene, static_cast<uint8>(mode));
+    }
+
+    static constexpr EditorViewportVisualization
+    Of(render::VirtualShadowVisualization mode) noexcept {
+        return Make(EditorViewportVisualizationKind::VirtualShadow, static_cast<uint8>(mode));
     }
 
     constexpr bool IsNone() const noexcept {

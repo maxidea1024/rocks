@@ -270,4 +270,85 @@ TEST(TriangleBvh_CoincidentTrianglesAndEmptyInput) {
           ErrorCode::InvalidArgument);
 }
 
+// 한쪽 면만 보는 질의는 그쪽 면 가운데 가장 가까운 것이다. 겹친 앞뒤 면도 가려 낸다.
+TEST(TriangleBvh_ClosestHitOfOneSide) {
+    SystemAllocator allocator;
+    constexpr uint32 Count = 700;
+    Soup soup(allocator);
+    REQUIRE(MakeSoup(11, Count, 25.0f, soup));
+    TriangleBvh bvh(allocator);
+    REQUIRE(bvh.Build(soup.positions.View(), soup.indices.View()));
+    render::LcgFractionStream random(12);
+    for (uint32 query = 0; query < 200; ++query) {
+        const Vec3d origin(NextPoint(random, 130.0f));
+        const Vec3d direction(NextPoint(random, 300.0f));
+        for (uint32 side = 0; side < 2; ++side) {
+            uint32 nearest = TriangleBvhNoTriangle;
+            double nearestT = 2.0;
+            for (usize triangle = 0; triangle < Count; ++triangle) {
+                double t = 0.0;
+                bool back = false;
+                if (ReferenceHit(origin, direction, Corner(soup, triangle, 0),
+                                 Corner(soup, triangle, 1), Corner(soup, triangle, 2), t, back) &&
+                    back == (side == 1) && t < nearestT) {
+                    nearest = static_cast<uint32>(triangle);
+                    nearestT = t;
+                }
+            }
+
+            const TriangleBvhHit hit = bvh.ClosestHit(
+                origin, direction, side == 1 ? TriangleBvhSide::Back : TriangleBvhSide::Front);
+            CHECK(hit.triangle == nearest &&
+                  (nearest == TriangleBvhNoTriangle || hit.backFace == (side == 1)));
+        }
+    }
+}
+
+// 상자에 드는 잎만 모아 보아도 그 안의 선분은 같은 삼각형을 같은 거리에서 맞는다.
+TEST(TriangleBvh_CollectedLeavesMatchTheTree) {
+    SystemAllocator allocator;
+    Soup soup(allocator);
+    REQUIRE(MakeSoup(5, 900, 12.0f, soup));
+    TriangleBvh bvh(allocator);
+    REQUIRE(bvh.Build(soup.positions.View(), soup.indices.View()));
+    render::LcgFractionStream random(17);
+    TriangleBvh::Leaf leaves[256];
+    uint32 hits = 0;
+    uint32 most = 0;
+    for (uint32 box = 0; box < 300; ++box) {
+        const float half = box % 2 == 0 ? 3.0f : 20.0f;
+        const Vec3 center = NextPoint(random, 100.0f);
+        const Vec3d low = Vec3d(center) - Vec3d(half, half, half);
+        const Vec3d high = Vec3d(center) + Vec3d(half, half, half);
+        const uint32 count = bvh.CollectLeaves(low, high, leaves);
+        REQUIRE(count <= 256);
+        most = math::Max(most, count);
+        for (uint32 query = 0; query < 30; ++query) {
+            const Vec3d origin(center + NextPoint(random, half));
+            const Vec3d direction = Vec3d(center + NextPoint(random, half)) - origin;
+            TriangleBvhHit found;
+            found.distance = 1.0;
+            for (uint32 index = count; index > 0; --index) {
+                bvh.HitLeaf(leaves[index - 1], origin, direction, found);
+            }
+
+            const TriangleBvhHit wanted = bvh.ClosestHit(origin, direction);
+            CHECK(found.triangle == wanted.triangle);
+            if (wanted.triangle != TriangleBvhNoTriangle) {
+                ++hits;
+                CHECK(found.distance == wanted.distance && found.backFace == wanted.backFace);
+            }
+        }
+    }
+
+    CHECK(hits > 200 && most > 8);
+    // 넘치면 담을 수 있는 수보다 하나 많게 답한다.
+    const Vec3d wide(200.0, 200.0, 200.0);
+    CHECK(bvh.CollectLeaves(-wide, wide, Span<TriangleBvh::Leaf>(leaves, 8)) == 9);
+    CHECK(bvh.CollectLeaves(wide, wide * 2.0, leaves) == 0);
+    TriangleBvh empty(allocator);
+    REQUIRE(empty.Build({}, {}));
+    CHECK(empty.CollectLeaves(-wide, wide, leaves) == 0);
+}
+
 } // namespace triangle_bvh_tests_file

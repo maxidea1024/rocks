@@ -54,7 +54,9 @@ internal static class IdePlanTests
         Check(IntelliSenseArguments.OriginalOption("/std:c++23preview") == "/clang:-std=c++23", "translated option reverses");
         foreach (string argument in new[] { "--no-default-config", "/nologo", "/c", "/W4", "/WX", "-Wunique-object-duplication", "/Z7", "/Od", "/O2",
             "/clang:-ffp-contract=off", "-fno-strict-aliasing", "-fno-strict-overflow", "-flto=thin", "-fprofile-instr-generate",
-            "-fcoverage-mapping", @"/clang:-fmacro-prefix-map=C:\r\=", @"/FoC:\r\out\a.obj" })
+            "-fcoverage-mapping", @"/clang:-fmacro-prefix-map=C:\r\=", @"/clang:-fdebug-prefix-map=C:\r\=.\",
+            "/clang:-fdebug-compilation-dir=.", "/clang:-fdiagnostics-absolute-paths", "-Xclang", "-gno-codeview-command-line", "/Brepro",
+            @"/FoC:\r\out\a.obj" })
         {
             Check(IntelliSenseArguments.Classify(argument, source).Kind == IntelliSenseArgumentKind.Dropped, "dropped " + argument);
         }

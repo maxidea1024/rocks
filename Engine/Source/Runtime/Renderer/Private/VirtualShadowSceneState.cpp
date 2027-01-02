@@ -4,8 +4,10 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Shapes.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/GpuInstanceGroups.h>
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/InstanceWorldMatrix.h>
 #include <Renderer/PolyteRowSource.h>
@@ -33,17 +35,34 @@ uint64 Mix(uint64 hash, uint64 value) noexcept {
     return (hash ^ value) * HashPrime;
 }
 
-// 거리로 꺼지는 WPO만으로 달라지는 물체인가다. 스킨 메시나 거리로 갈리는 묶음은 WPO가 꺼져도
-// 달라진다.
+// 거리로 꺼지는 WPO만으로 달라지는 물체인가다. 스킨 메시는 WPO가 꺼져도 달라진다.
 bool ChangesOnlyByOffset(const RenderScene& scene, uint32 row) noexcept {
     if (!scene.WorldOffsetStopsByDistance(row) || scene.AnimatesPixelShape(row)) {
         return false;
     }
 
+    return scene.InstanceGroup(row) != nullptr ||
+           scene.Kind(row) == RenderInstanceKind::StaticMesh ||
+           scene.Kind(row) == RenderInstanceKind::SplineMesh;
+}
+
+// 머티리얼의 값이 바뀐 번호다. 거리로 자리를 자르는 묶음은 셰이더가 읽는 거리(배율을 곱한 것)를
+// 섞는다. 거리를 바꾸면 그리는 자리가 달라지는데 ShapeFrame은 오르지 않는다.
+uint32 ValueRevision(const RenderScene& scene, uint32 row) noexcept {
+    const uint32 revision = static_cast<uint32>(scene.MaterialRevision(row));
     const RenderInstanceGroup* const group = scene.InstanceGroup(row);
-    return group != nullptr ? !DependsOnViewDistance(group->Values())
-                            : scene.Kind(row) == RenderInstanceKind::StaticMesh ||
-                                  scene.Kind(row) == RenderInstanceKind::SplineMesh;
+    if (group == nullptr || !DependsOnViewDistance(group->Values())) {
+        return revision;
+    }
+
+    const shader::ShaderFloat4 distances =
+        InstanceGroupDistances(group->Values(), scene.ViewDistanceScale());
+    uint64 hash = Mix(HashOffset, revision);
+    hash = Mix(hash, platform::BitCast<uint32>(distances.x));
+    hash = Mix(hash, platform::BitCast<uint32>(distances.y));
+    hash = Mix(hash, platform::BitCast<uint32>(distances.z));
+    hash = Mix(hash, platform::BitCast<uint32>(distances.w));
+    return static_cast<uint32>(hash ^ (hash >> 32));
 }
 
 Box<double> BoxOf(const Vec3d& center, const Vec3& extent) noexcept {
@@ -167,7 +186,7 @@ VirtualShadowSceneState::ReadRow(const VirtualShadowStateInputs& inputs, uint32 
     SetBox(now, bounds);
     now.generation = scene.Generation(row);
     now.shapeFrame = scene.ShadowShapeFrame(row);
-    now.materialRevision = static_cast<uint32>(scene.MaterialRevision(row));
+    now.valueRevision = ValueRevision(scene, row);
     now.lastChange = known.lastChange;
     now.changes = known.changes;
     const RenderShadowCacheBehavior behavior = scene.ShadowCacheBehavior(row);
@@ -175,11 +194,10 @@ VirtualShadowSceneState::ReadRow(const VirtualShadowStateInputs& inputs, uint32 
                                behavior == RenderShadowCacheBehavior::Static;
     const bool byDistance =
         behavior == RenderShadowCacheBehavior::Auto && ChangesOnlyByOffset(scene, row);
-    // 거리로 자리를 자르는 묶음은 정점이 움직이는 것이 아니므로 방식과 상관없이 늘 달라진다.
-    const RenderInstanceGroup* const group = scene.InstanceGroup(row);
+    // 카메라의 거리로 자리를 자르는 묶음은 여기에 들지 않는다. 경계를 지난 자리는 그 페이지를 다시
+    // 그릴 때 나타나거나 사라진다(4.1절, UE와 같다).
     const bool deforms = behavior == RenderShadowCacheBehavior::Always ||
-                         (ignoresMotion ? group != nullptr && DependsOnViewDistance(group->Values())
-                                        : !byDistance && ShadowCasterDeforms(scene, row));
+                         (!ignoresMotion && !byDistance && ShadowCasterAnimates(scene, row));
     uint32 flags = RowPresent | RowKnown | (known.flags & RowStill);
     flags |= ignoresMotion ? RowIgnoresMotion : 0u;
     flags |= behavior == RenderShadowCacheBehavior::Static ? RowAlwaysStatic : 0u;
@@ -215,7 +233,7 @@ VirtualShadowSceneState::ReadRow(const VirtualShadowStateInputs& inputs, uint32 
 
 bool VirtualShadowSceneState::NeedsUpdate(const Row& known, const Row& now) const noexcept {
     if (known.flags != now.flags || known.generation != now.generation ||
-        known.shapeFrame != now.shapeFrame || known.materialRevision != now.materialRevision ||
+        known.shapeFrame != now.shapeFrame || known.valueRevision != now.valueRevision ||
         ((known.views ^ now.views) & usedSlots_) != 0 || !(known.center == now.center) ||
         !(known.extent == now.extent) || (now.flags & RowComplete) == 0) {
         return true;
@@ -373,7 +391,7 @@ Result<void> VirtualShadowSceneState::UpdateKnownRow(const RenderScene& scene, u
         }
     }
 
-    if (!whole && !inPlace && old.materialRevision != now.materialRevision) {
+    if (!whole && !inPlace && old.valueRevision != now.valueRevision) {
         changedPart = true;
         if (auto added = AddRowBox(now, wasStatic); !added) {
             return added;
@@ -528,6 +546,12 @@ VirtualShadowSceneState::ReadTerrain(const VirtualShadowStateInputs& inputs,
         uint64 revision = 0;
         const bool draws = ChooseTerrainShadowItem(table, *inputs.materials, row,
                                                    static_cast<float>(lod), item, &revision);
+        // 모양이 그대로라고 정한 지형은 값이 바뀌어도 페이지를 남긴다(메시와 같다 —
+        // Renderer 58.6절).
+        if (draws && desc.shadowCacheBehavior == RenderShadowCacheBehavior::Auto) {
+            revision = TerrainShadowMaterialRevision(table, item, revision);
+        }
+
         now.materials = Mix(now.materials, draws ? revision + 1 : 0u);
     }
 

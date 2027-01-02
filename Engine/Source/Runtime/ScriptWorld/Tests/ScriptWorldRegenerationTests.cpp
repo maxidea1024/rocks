@@ -15,6 +15,8 @@
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Streaming/StreamingSource.h>
@@ -431,6 +433,47 @@ TEST(ScriptWorld_RegenerationRebasesActors) {
     CHECK(fixture.Int(newFirst, StepsId) == 3);
     CHECK(fixture.Int(newRunner, StartsId) == 2);
     CHECK(!logs.Contains("was lost while it was regenerated"));
+}
+
+// 부모와 자식 Actor가 함께 재생성되면 새 자식은 새 부모가 만든 하나뿐이다(EngineRuntime 47.4절).
+TEST(ScriptWorld_RegenerationLetsTheParentMakeItsChildActor) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    World& world = *fixture.world;
+    auto walker = world.SpawnActor(WalkerType);
+    REQUIRE(walker);
+    const Guid entity = world.GetEntityId(walker.Value());
+    auto mount = world.AddComponent<ChildActorComponent>(walker.Value());
+    REQUIRE(mount);
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(RunnerType));
+    }));
+    const ObjectHandle oldChild = world.ChildActorOf(mount.Value());
+    REQUIRE(!oldChild.IsNull());
+    REQUIRE(fixture.Tick());
+
+    REQUIRE(fixture.RequestRebase());
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None);
+    CHECK(result.report.regenerated == 1);
+    CHECK(result.report.regenerationLost == 0);
+    const ObjectHandle fresh = world.FindActorByEntityId(entity);
+    REQUIRE(!fresh.IsNull() && fresh != walker.Value());
+    CHECK(!world.HasActor(oldChild));
+    Array<ObjectHandle> children(fixture.allocator);
+    REQUIRE(world.CollectChildActors(fresh, true, children));
+    REQUIRE(children.Size() == 1);
+    CHECK(children[0] != oldChild);
+    uint32 runners = 0;
+    REQUIRE(world.With<Level>(world.PersistentLevel(), [&](Level& level) noexcept {
+        for (const ObjectHandle actor : level.SpawnedActors()) {
+            auto type = world.Objects().AcquireType(world.Access(), actor);
+            runners += type && type.Value().Id() == RunnerType ? 1 : 0;
+        }
+    }));
+    CHECK(runners == 1);
 }
 
 // 종료 hook(Disable)이 바뀐 클래스 객체를 만들려 하면 생성이 실패하고(Busy — Warning 로그, hook은

@@ -34,6 +34,10 @@ inline constexpr VectorImageKey ChevronRight = VectorImageKey::FromPath("Common/
 inline constexpr VectorImageKey ChevronLeft = VectorImageKey::FromPath("Common/ChevronLeft");
 inline constexpr VectorImageKey ChevronUp = VectorImageKey::FromPath("Common/ChevronUp");
 inline constexpr VectorImageKey ChevronDown = VectorImageKey::FromPath("Common/ChevronDown");
+// 뷰포트 툴바 콤보의 작은 아래 화살표다(UE EditorViewport/small-chevron-down 6×6).
+inline constexpr VectorImageKey SmallChevronDown =
+    VectorImageKey::FromPath("Common/SmallChevronDown");
+inline constexpr Vec2 SmallChevronDownSize{6.0f, 6.0f};
 inline constexpr VectorImageKey Ellipsis = VectorImageKey::FromPath("Common/Ellipsis");
 // 좁은 세로 말줄임이다(UE "Starship/Common/ellipsis-vertical-narrow" 6x24 — 플레이 묶음 Play
 // Options 콤보 화살표, Docs/Design/RocksStrata 44.4.1 3, Rocks가 그린 세로 점 셋 SVG).

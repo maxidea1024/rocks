@@ -66,6 +66,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageBlockingVolume::falloffCurve",
+      "id": "9d6c1973b1244474871a90d9cd4ab530",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageBlockingVolume::targetVolume",
+      "id": "f073ba8c05cb4987bce1309c9bbadd18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageBlockingVolume::useFalloffCurve",
+      "id": "dd400c425a584bb0a0eb76b7bf021a77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageCellActor::cell",
       "id": "e93f56185747491a842340d0c193c9f8",
       "aliases": [],
@@ -101,6 +122,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageCellComponent::volumes_",
+      "id": "f3b98388ecc9441db9558ba5df2e4028",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliagePaletteActor::types",
       "id": "de41dbf144be46468dd66cd35451b9e2",
       "aliases": [],
@@ -108,8 +136,99 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageSettings::followTerrain",
+      "id": "2b8bc86148cd4a7b8bc43d6a8450fef6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageSettings::gridSize",
       "id": "299a52472d7b433e82438ce6c7997837",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpawner::foliageTypes",
+      "id": "06bab1f3769f4e85aff2398c6e2b8754",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpawner::numUniqueTiles",
+      "id": "54e210a341dc44ad906bc68975a8dcb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpawner::randomSeed",
+      "id": "3be2b914e3034b81809093c62a6023df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpawner::tileSize",
+      "id": "7534e6b13b6f4633ab297133c5974ea2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpringSettings::damageImpulseScale",
+      "id": "3b3b5c070b2c4176a1b0cc320d6045c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpringSettings::damping",
+      "id": "579d2386d7b841a8883cb65db9f7023c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpringSettings::maxDamageImpulse",
+      "id": "c2285785bcfa425b816eaa313a833be3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpringSettings::maxForce",
+      "id": "f8ad371b9c6042b3879c3988479006a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpringSettings::maxTouchImpulse",
+      "id": "db2118a0877e4d3a89beba26d760c985",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpringSettings::stiffness",
+      "id": "c202996ebb584198b1b9e330fa243091",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpringSettings::stiffnessQuadratic",
+      "id": "dea7168b9e17456f8975f699098380de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSpringSettings::touchImpulseScale",
+      "id": "bb1b9a5ae0dd47b7bd4ff09e787a8764",
       "aliases": [],
       "retired": false
     },
@@ -164,8 +283,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::averageSpreadDistance",
+      "id": "3a7cbe90395d470999387a0300e29aa5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::bodySettings",
       "id": "ddf14d70f5114541a5041382eab5d4be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::canGrowInShade",
+      "id": "5bbe7a3a4ea34ae180a472357c3dfede",
       "aliases": [],
       "retired": false
     },
@@ -199,8 +332,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::castStaticShadow",
+      "id": "ae379e370d6d42119637b957a3d94cea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::collisionProfileName",
       "id": "31450209fb654961ac95cd9517c62644",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::collisionRadius",
+      "id": "e934e0f476534917bdad6c071e063452",
       "aliases": [],
       "retired": false
     },
@@ -248,6 +395,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::distributionSeed",
+      "id": "bce171ca68af409c932775eed9b3e790",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::enableCullDistanceScaling",
       "id": "b52ead0c40f049b0ba83e75701f03304",
       "aliases": [],
@@ -290,6 +444,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::falloffCurve",
+      "id": "57c268ebdbbe4e3f8400674954cdde1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::groundSlopeAngle",
       "id": "0ac1b7983b584bf195e002087bfff255",
       "aliases": [],
@@ -304,8 +465,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::initialSeedDensity",
+      "id": "fb53abff251847c790870223cc791602",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::lightingChannels",
       "id": "694e28ac44f845bd982fbb9fc0bc88d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::maxAge",
+      "id": "e30408ff7cec44d8bd406a76ec74ad1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::maxInitialAge",
+      "id": "938d51c9648a4171b160b6b2a2447c25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::maxInitialSeedOffset",
+      "id": "99f7d36ac55d4d20a3622849831b709b",
       "aliases": [],
       "retired": false
     },
@@ -339,8 +528,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::numSteps",
+      "id": "199a2301e39c490a998c219e7426f7d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::overlapPriority",
+      "id": "f9ded9995a5b4a57a972ea61a013aef2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::overrideSingleInstanceRadius",
       "id": "92ee9a3b6cde45b7a04d5ff283d9d25a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::proceduralScale",
+      "id": "4a0aa3bf9aba45599e22d94145c9ea80",
       "aliases": [],
       "retired": false
     },
@@ -486,6 +696,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::scaleCurve",
+      "id": "17b786e91b96449ea45776057e770b5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::scaleX",
       "id": "9a0ddc4480d145429482e66590adfa04",
       "aliases": [],
@@ -514,8 +731,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::seedsPerStep",
+      "id": "57f1db120471482ba2d89f13885b629c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::shadeRadius",
+      "id": "c30c6d279ab04928b58438829aff8745",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::singleInstanceRadius",
       "id": "1bbb96878f1843358aa962765677b69a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::spawnsInShade",
+      "id": "0f057166946446818d03dfed8398bcd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::spreadVariance",
+      "id": "14593aff1f8845e293e4a2631ebc4599",
       "aliases": [],
       "retired": false
     },
@@ -537,6 +782,13 @@
       "kind": "field",
       "name": "rocks::FoliageType::translucencySortPriority",
       "id": "95b81a5f02eb49998798ece141047ac9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::useFalloffCurve",
+      "id": "c3d3be474b384a1e8cda4cabaa63b7c3",
       "aliases": [],
       "retired": false
     },
@@ -695,6 +947,76 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::FoliageVolume::allowFoliage",
+      "id": "f5e02f91e4ea4daf9d5c55ba902eadcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageVolume::allowStaticMesh",
+      "id": "20d21556c24b4db89a5f538b0911310c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageVolume::allowTerrain",
+      "id": "c193dde621a94fe980e20f25fddb85be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageVolume::allowTranslucent",
+      "id": "d1d22ba7ce5b42dd825a5c3e9f544f4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageVolume::showDebugTiles",
+      "id": "b27f3638fc7846fca0e19239c2daceae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageVolume::spawner",
+      "id": "c42cf74b694244719691c0624f46bb49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InteractiveFoliageActor::customPrimitiveDataIndex",
+      "id": "e9eb0b46f4134d459d225976ce4fa3d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InteractiveFoliageActor::springSettings",
+      "id": "3a2016fd5c124989b91ffa9ce2ea7b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::InteractiveFoliageActor::ApplyDamageImpulse",
+      "id": "b5bb281b18e345f39d8663834f8b3706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::FoliageBlockingVolume::box_",
+      "id": "47683c7f5f5343838be404d9f7e15680",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::FoliageCellActor::foliage",
       "id": "4fa390aa90554003b3320d8452d242f5",
@@ -705,6 +1027,20 @@
       "kind": "subobject",
       "name": "rocks::FoliageDisplayActor::sceneRoot",
       "id": "459e3337e2c04046bbfd2ba45863203a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::FoliageVolume::box_",
+      "id": "f9ac8ea66015451289a21466e0c3ef82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::InteractiveFoliageActor::capsule",
+      "id": "4fd2406fb1fc4abaaa5b16aa002f1519",
       "aliases": [],
       "retired": false
     },
@@ -726,6 +1062,13 @@
       "kind": "type",
       "name": "rocks::FoliageBaseRef",
       "id": "e3cecfe6e0a945fb84b2634ad3197cb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageBlockingVolume",
+      "id": "208b3cc8f38344cd88a31287c4949bf0",
       "aliases": [],
       "retired": false
     },
@@ -780,6 +1123,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::FoliageSpawner",
+      "id": "aa2ffa869a7d4cafaa31cabc0e00eaa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageSpringSettings",
+      "id": "3e755b383ec142de88b3c0012e29d33f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::FoliageType",
       "id": "f990f000680e40859b99d177e5d488ac",
       "aliases": [],
@@ -810,6 +1167,34 @@
       "kind": "type",
       "name": "rocks::FoliageVertexColorMasks",
       "id": "efb87830df3e46c0832a670b22d7c98f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageVolume",
+      "id": "9c3101cb8ad84f9084231d2bcad9d5f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageVolumeBox",
+      "id": "6c992f6d8f374c45a7632a66c073bb63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::InteractiveFoliageActor",
+      "id": "0ea35d3ac76d48eab4dd9fc8a47a311b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::InteractiveFoliageComponent",
+      "id": "8d8736dd3b5d4beeacc88d2623b4cdb5",
       "aliases": [],
       "retired": false
     }

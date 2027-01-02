@@ -29,6 +29,7 @@ internal static partial class SelfTests
         ProcessReviewTests.Register(suite, options);
         ProcessHardTimeoutReviewTests.Register(suite, options);
         ProcessTimeLimitTests.Register(suite, options);
+        NativeTestRunnerTests.Register(suite, options);
         WindowsBuildEnvironmentTests.Register(suite, options);
         FileHashCacheTests.Register(suite);
         Utf8ContentTests.Register(suite);
@@ -171,6 +172,35 @@ internal static partial class SelfTests
             Verify.Contains("[FAIL] Inner.e", innerOutput.ToString(), "inner result line");
             Verify.Contains("expected inner failure", innerErrors.ToString(), "inner failure detail");
             Verify.Throws<ArgumentOutOfRangeException>(() => inner.RunAsync(null, 7351, parallelism: 0).GetAwaiter().GetResult());
+        });
+        suite.Add("TestRunner.MissingToolIsOneReasonAndNeverAPass", async () =>
+        {
+            using var temporary = new TemporaryDirectory();
+            string programFiles = temporary.FilePath("ProgramFiles");
+            using StringWriter innerOutput = new();
+            using StringWriter innerErrors = new();
+            TestSuite inner = new(innerOutput, innerErrors);
+            inner.Add("Inner.a", () => { });
+            inner.Add("Inner.b", () => { _ = DebuggerProgram.Find(null, programFiles); });
+            inner.Add("Inner.c", () => { _ = DebuggerProgram.Find("", programFiles); });
+            string report = temporary.FilePath("report.json");
+            Verify.Equal(1, await inner.RunAsync(report, 7351), "a missing tool is not a pass");
+            Verify.Contains("[FAIL] Inner.b (needs cdb.exe)", innerOutput.ToString(), "result line names the tool");
+            Verify.Contains("3 test cases, 2 failures (2 because cdb.exe was not found)", innerOutput.ToString(), "summary");
+            string[] reasons = innerErrors.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Verify.Equal(1, reasons.Length, "the reason is written once");
+            Verify.Contains("2 test cases are not verified: cdb.exe was not found.", reasons[0], "reason");
+            Verify.Contains("Run Setup.bat", reasons[0], "how to install");
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(report));
+            Verify.Equal(2, document.RootElement.GetProperty("failures").GetInt32(), "report failure count");
+
+            // ROCKS_CDB가 가리키는 파일을 먼저 쓴다. 그 파일이 없으면 기본 자리로 조용히 바꾸지 않는다.
+            string standard = Path.Combine(programFiles, "Windows Kits", "10", "Debuggers", "x64", "cdb.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(standard)!);
+            File.WriteAllText(standard, "");
+            Verify.Equal(standard, DebuggerProgram.Find(null, programFiles), "default place");
+            Verify.Equal(report, DebuggerProgram.Find(report, programFiles), "ROCKS_CDB wins");
+            Verify.Throws<MissingToolException>(() => _ = DebuggerProgram.Find(temporary.FilePath("gone.exe"), programFiles));
         });
         suite.Add("Process.LargeUnicodePipesDrainWithoutDeadlock", async () =>
         {

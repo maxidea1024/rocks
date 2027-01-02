@@ -1,9 +1,11 @@
 // 보통 메시의 인스턴스를 그릴 페이지로 나눈다(엔진 셰이더 타입 VirtualShadowMeshCullCompute — Docs/Design/VirtualShadows
-// 5.5절). 후보마다 thread 하나로 광원의 맵과 mip을 보고, 겹치는 페이지를 창으로 나눠 창마다 목록의 그리기 수만큼 항목을 낸다.
+// 5.5·14.5절). CPU가 올린 인스턴스의 구간을 thread마다 후보 하나로 펴서 광원의 맵과 mip을 보고, 겹치는 페이지를 창으로
+// 나눠 창마다 목록의 그리기 수만큼 항목을 낸다.
 // CPU 기준 구현은 Renderer/VirtualShadowMeshReference.h다.
 #include "/Engine/Private/VirtualShadow/VirtualShadowMeshes.rsh"
 #include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
+#include "/Engine/Private/Scene/InstanceRuns.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowMeshWindow.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowOcclusion.rsh"
@@ -12,6 +14,7 @@
 #include "/Engine/Shared/GpuSceneLayout.h"
 #include "/Engine/Shared/InstanceGroupLayout.h"
 
+// 인스턴스 하나와 광원 하나의 짝이다.
 struct MeshCandidate {
     // GPU Scene 행 | 플래그다.
     uint row;
@@ -32,15 +35,16 @@ struct MeshObject {
     float worldOffsetDisableDistanceSquared;
 };
 
-MeshCandidate LoadMeshCandidate(uint index) {
-    const uint at = index * VirtualShadowMeshCandidateWords * 4u;
-    const uint4 words = virtualShadowMeshInputs.Load4(at);
+// 구간이 편 인스턴스에 갈래의 값을 채운다.
+MeshCandidate LoadMeshCandidate(InstanceRunThread instance) {
+    const uint at = VirtualShadowMeshes.virtualShadowMeshRuns.y + instance.payload * VirtualShadowMeshGroupWords;
+    const uint4 words = virtualShadowMeshInputs.Load4(at * 4u);
     MeshCandidate candidate;
-    candidate.row = words[VirtualShadowMeshCandidateRow];
-    candidate.light = words[VirtualShadowMeshCandidateLight];
-    candidate.maps = words[VirtualShadowMeshCandidateMaps];
-    candidate.firstDraw = words[VirtualShadowMeshCandidateFirstDraw];
-    candidate.drawCount = virtualShadowMeshInputs.Load(at + VirtualShadowMeshCandidateDrawCount * 4u);
+    candidate.row = instance.row | words[VirtualShadowMeshGroupFlags];
+    candidate.light = words[VirtualShadowMeshGroupLight];
+    candidate.maps = instance.mask;
+    candidate.firstDraw = words[VirtualShadowMeshGroupFirstDraw];
+    candidate.drawCount = words[VirtualShadowMeshGroupDrawCount];
     return candidate;
 }
 
@@ -193,9 +197,11 @@ void CullMeshInMap(MeshCandidate listed, MeshObject object, uint mapNumber) {
 
 [numthreads(64, 1, 1)]
 void VirtualShadowMeshCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
-    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, VirtualShadowMeshGroupSize);
-    if (index < VirtualShadowMeshes.virtualShadowMeshSizes.x) {
-        const MeshCandidate candidate = LoadMeshCandidate(index);
+    const InstanceRunThread instance =
+        ExpandInstanceRuns(virtualShadowMeshInputs, VirtualShadowMeshes.virtualShadowMeshSizes.x, 0u,
+                           VirtualShadowMeshes.virtualShadowMeshRuns.x, UnwrapLinearGroupId(groupId), groupIndex);
+    if (instance.valid) {
+        const MeshCandidate candidate = LoadMeshCandidate(instance);
         const uint3 light = virtualShadowMeshInputs.Load3(
             (VirtualShadowMeshes.virtualShadowMeshPlaces.y + candidate.light * VirtualShadowMeshLightWords) * 4u);
         const MeshObject object = LoadMeshObject(candidate.row & PolyteRowMask);

@@ -1,8 +1,9 @@
 #include <Core/Math/PerlinNoise.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
-// 1D Perlin 잡음이다(UE FMath::PerlinNoise1D — Docs/Design/EngineRuntime 37.8.7절).
+// 1D와 3D Perlin 잡음이다(UE FMath::PerlinNoise1D·3D — Docs/Design/EngineRuntime 37.8.7절).
 namespace rocks::math {
 
 namespace {
@@ -36,6 +37,58 @@ float PerlinFade(float x) noexcept {
     return x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
 }
 
+// 좌표 하나의 칸과 칸 안의 자리다.
+struct PerlinAxis {
+    explicit PerlinAxis(double x) noexcept {
+        const double floored = platform::PlatformMath::Floor(x);
+        cell = static_cast<uint32>(static_cast<int64>(floored)) & PerlinPeriodMask;
+        local = static_cast<float>(x - floored);
+        fade = PerlinFade(local);
+    }
+
+    uint32 cell = 0;
+    float local = 0.0f;
+    float fade = 0.0f;
+};
+
+uint32 PerlinHash(uint32 at) noexcept {
+    return PerlinPermutation[at & PerlinPeriodMask];
+}
+
+// 칸 꼭짓점의 기울기와 그 꼭짓점에서 잰 자리의 내적이다(UE Grad3). 정육면체 모서리의 가운데 열둘과
+// 사면체의 꼭짓점 넷이다.
+float PerlinGradient3D(uint32 hash, float x, float y, float z) noexcept {
+    switch (hash & PerlinGradientMask) {
+    case 0:
+        return x + z;
+    case 1:
+    case 12:
+        return x + y;
+    case 2:
+        return y + z;
+    case 3:
+    case 13:
+        return -x + y;
+    case 4:
+        return -x + z;
+    case 5:
+        return -x - y;
+    case 6:
+    case 14:
+        return -y + z;
+    case 7:
+        return x - y;
+    case 8:
+        return x - z;
+    case 9:
+        return y - z;
+    case 10:
+        return -x - z;
+    default:
+        return -y - z;
+    }
+}
+
 } // namespace
 
 float PerlinNoise1D(float x) noexcept {
@@ -47,6 +100,29 @@ float PerlinNoise1D(float x) noexcept {
     const float left = PerlinGradientScales[a & PerlinGradientMask] * local;
     const float right = PerlinGradientScales[b & PerlinGradientMask] * (local - 1.0f);
     return 2.0f * (left + (right - left) * PerlinFade(local));
+}
+
+float PerlinNoise3D(const Vec3d& place) noexcept {
+    const PerlinAxis x(place.x);
+    const PerlinAxis y(place.y);
+    const PerlinAxis z(place.z);
+    // z가 낮은 면과 높은 면의 값이다.
+    const auto layer = [&](uint32 up) noexcept {
+        const auto edge = [&](uint32 side) noexcept {
+            const auto corner = [&](uint32 along) noexcept {
+                const uint32 hash = PerlinHash(
+                    PerlinHash(PerlinHash(x.cell + along) + y.cell + side) + z.cell + up);
+                return PerlinGradient3D(hash, x.local - static_cast<float>(along),
+                                        y.local - static_cast<float>(side),
+                                        z.local - static_cast<float>(up));
+            };
+            return Lerp(corner(0), corner(1), x.fade);
+        };
+        return Lerp(edge(0), edge(1), y.fade);
+    };
+    // UE가 결과를 (−1, 1)에 맞추려고 곱하는 값이다.
+    constexpr float RangeScale = 0.97f;
+    return Clamp(RangeScale * Lerp(layer(0), layer(1), z.fade), -1.0f, 1.0f);
 }
 
 } // namespace rocks::math

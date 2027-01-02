@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.MetaCompiler;
 
@@ -44,7 +45,7 @@ internal static class FrontEndReplay
     // <out>/.metadata-stage/<tag>/<Module>.rocksmeta.json → <out>/Metadata/<Module>.rocksmeta.json(stage가 지워졌을 때).
     private static string Published(string path)
     {
-        if (File.Exists(path))
+        if (PathProbe.IsFile(path))
         {
             return path;
         }

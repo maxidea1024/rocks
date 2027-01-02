@@ -252,6 +252,12 @@ ROCKS_UICORE_API const TableRowStyle& DefaultComboBoxRowStyle() noexcept;
 // SelectHover, 선택 Select, 초점 없는 선택 SelectInactive, 글자 Foreground, 선택 글자
 // ForegroundHover).
 ROCKS_UICORE_API const TableRowStyle& DefaultTableRowStyle() noexcept;
+// 줄무늬가 있는 목록 행 스타일이다(UE "TableView.AlternatingRow" — "TableView.Row"에서 홀수 행
+// 바탕만 Background다. Outliner·컴포넌트 트리·Content Browser 목록이 쓴다).
+//
+// 사용 예:
+//   view.SetRowStyle(DefaultAlternatingTableRowStyle());
+ROCKS_UICORE_API const TableRowStyle& DefaultAlternatingTableRowStyle() noexcept;
 // 바탕 없는 목록 행 스타일이다(UE "SimpleTableView.Row" — 메뉴나 팝업처럼 바탕을 이미 칠한 곳에
 // 놓는 목록. 선택 글자는 ForegroundInverted).
 ROCKS_UICORE_API const TableRowStyle& DefaultSimpleTableRowStyle() noexcept;
@@ -363,9 +369,6 @@ inline constexpr float WindowCornerRadius = 2.0f;
 inline constexpr float WindowBorderThickness = 2.0f;
 inline constexpr float WindowOutlineInset = 2.0f;
 inline constexpr Vec4 WindowBorderPadding{3.0f, 3.0f, 3.0f, 3.0f};
-// 창 내용 여백이다(UE 메인 프레임의 도킹 영역이 창 가장자리에서 떨어진 간격 — 사용자 지적
-// 2026-11-26: 내용이 창 외곽선에 붙어 선이 두 겹으로 보였다).
-inline constexpr Vec4 WindowContentPadding{4.0f, 2.0f, 4.0f, 4.0f};
 // 제목 글자 여백(SWindowTitleBar.cpp 297행)과 작은 앱 아이콘이다. UE "AppIcon.Small"은 24x24에 여백
 // (4, 4, 0, 0)이지만(StarshipCoreStyle.cpp 289–290행) 그 SVG는 그림 안에 여백이 있다. Rocks 로고는
 // 칸을 꽉 채워 같은 값이면 제목 막대·메뉴에 붙어 답답했다(사용자 지적 2026-12-08). 그래서 20x20에

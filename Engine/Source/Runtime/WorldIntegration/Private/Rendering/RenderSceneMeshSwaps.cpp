@@ -30,6 +30,10 @@ bool RenderSceneSubsystem::CanSwapMesh(const Primitive& primitive) const noexcep
 
 void RenderSceneSubsystem::StartMeshSwap(Primitive& primitive) noexcept {
     primitive.state = PrimitiveState::Swapping;
+    if (primitive.placementSeen == 0) {
+        (void)NotePlacement(primitive);
+    }
+
     primitive.lighting = FindLighting(primitive);
     // 이동은 옛 프리미티브가 싣는다.
     primitive.transformDirty = false;
@@ -249,10 +253,12 @@ void RenderSceneSubsystem::CompleteMeshSwap(uint32 index) noexcept {
     primitive.transformDirty = former.transformDirty;
     primitive.velocityReset = former.velocityReset;
     primitive.splineDirty = former.splineDirty;
+    primitive.customDataDirty = former.customDataDirty;
     primitive.indirectMeshSent = former.indirectMeshSent;
     primitive.indirectSectionsSent = former.indirectSectionsSent;
     former.indirectMeshSent = InstanceLodLists::None;
     primitive.selectionSent = primitive.selectionInFlight;
+    primitive.casterFlagsSent = primitive.casterFlagsInFlight;
     primitive.sectionRevisionSent = primitive.sectionRevisionInFlight;
     primitive.visibilityRevisionSent = primitive.visibilityRevisionInFlight;
 

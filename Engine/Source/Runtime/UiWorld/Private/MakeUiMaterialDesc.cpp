@@ -35,6 +35,7 @@ Result<void> MakeUiMaterialDesc(const render::RenderMaterialDesc& material,
     out.formatArtifacts = material.formatArtifacts;
     out.referencedTextureCount = material.referencedTextureCount;
     out.parameterCollectionCount = material.parameterCollectionCount;
+    out.parameterCollections = material.parameterCollections;
     out.referencedSparseVolumeTextureCount = material.referencedSparseVolumeTextureCount;
     out.virtualTextureCount = static_cast<uint32>(material.virtualTextures.Size());
     out.textures = textures;

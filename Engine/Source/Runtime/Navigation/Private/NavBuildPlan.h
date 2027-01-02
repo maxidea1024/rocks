@@ -23,6 +23,8 @@ struct NavBuildPlan {
     float minHeight = 0.0f;
     float maxHeight = 0.0f;
     Array<float> filterBounds;
+    // 형상에서 지을 때 tile 표면도 만들어 쥔다(14.4절 ND117).
+    bool keepSurfaces = false;
 };
 
 } // namespace rocks::navigation

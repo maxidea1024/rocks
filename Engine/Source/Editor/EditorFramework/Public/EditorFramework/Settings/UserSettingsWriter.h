@@ -76,6 +76,19 @@ public:
     //   (void)writer.Write(values);
     Result<void> Write(Span<const UserSettingValue> values) noexcept;
 
+    // 값을 쓰되 파일에는 저장하지 않는다. 키를 누르는 동안이나 값을 끄는 동안처럼 되돌리거나 더
+    // 바꿀 값에 쓰고, 끝나면 Save를 부른다. 오류는 Write의 저장 밖 오류와 같다.
+    //
+    // 사용 예(숫자 칸을 끄는 동안과 놓을 때):
+    //   (void)writer.Apply("Editor.LevelViewportControls.surfaceOffset", "12.5");
+    //   (void)writer.Save();
+    Result<void> Apply(StringView target, StringView value) noexcept;
+    Result<void> Apply(Span<const UserSettingValue> values) noexcept;
+
+    // 지금 사용자 층을 파일에 저장한다. 사용자 층 폴더가 없으면 성공이다(Info 한 번). 오류(Error를
+    // 남긴다): 붙지 않음 NotReady, 저장의 오류.
+    Result<void> Save() noexcept;
+
 private:
     const LogCategory& category_;
     StringView subject_;

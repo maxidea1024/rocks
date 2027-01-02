@@ -112,6 +112,15 @@ public:
         return Result<void>::Success();
     }
 
+    // object를 스스로 만들고 없애는 객체다(없으면 null). World에서는 자식 Actor면
+    // ChildActorComponent이고 component면 그 Actor다(Docs/Design/EngineRuntime 47.4절). 이것을
+    // 따라 올라간 객체가 같은 묶음에 있으면 object는 끝내기만 하고 다시 만들지 않는다: 새 부모가
+    // 만든다. Capture 전에 부른다(읽기).
+    virtual ObjectHandle MakerOf(ObjectHandle object) noexcept {
+        static_cast<void>(object);
+        return ObjectHandle{};
+    }
+
     // 소유 뿌리의 Spawn 뒤 실행 중 부분 oldPart를 대신하는 새 객체다(다시 만들지 못했거나 모르면
     // null — 그 부분은 버린 부분이다).
     virtual ObjectHandle FreshRuntimePart(ObjectHandle oldPart) noexcept {

@@ -14,6 +14,9 @@ using bake_material::BakeContextSource;
 using bake_material::BakeMaterialStatus;
 using material::MaterialContextFeature;
 
+// 비instance Static 메시에서 상수인 인스턴스 값 이름의 앞부분이다.
+constexpr StringView PerInstancePrefix = "PerInstance";
+
 constexpr BakeContextRule ExactRule{BakeMaterialStatus::Exact, false};
 constexpr BakeContextRule ExactInstanceRule{BakeMaterialStatus::Exact, true};
 constexpr BakeContextRule ApproximateRule{BakeMaterialStatus::Approximate, false};
@@ -255,6 +258,14 @@ constexpr NamedSource NamedSources[] = {
      BakeContextSource::Primitive,
      BakeContextField::LocalVectorToWorld,
      {}},
+    {"CustomPrimitiveData1",
+     BakeContextSource::Primitive,
+     BakeContextField::CustomPrimitiveData,
+     {}},
+    {"CustomPrimitiveData4",
+     BakeContextSource::Primitive,
+     BakeContextField::CustomPrimitiveData,
+     {}},
 
     // 격자 값과 번역 대상 값.
     {"ViewSize", BakeContextSource::View, BakeContextField::ViewSize, {}},
@@ -297,8 +308,8 @@ BakeContextRule PrimitiveRule(StringView name) noexcept {
         return ApproximateRule;
     }
 
-    return name.StartsWith("PerInstance", StringComparison::CaseSensitive) ? ExactRule
-                                                                           : ExactInstanceRule;
+    return name.StartsWith(PerInstancePrefix, StringComparison::CaseSensitive) ? ExactRule
+                                                                               : ExactInstanceRule;
 }
 
 // Lightmap 묶음: LightmapUvs는 표본점 라이트맵 UV(정확·인스턴스), PrecomputedAoMask는 0(근사).
@@ -376,6 +387,25 @@ bool IsGridPosition(BakeContextField field) noexcept {
            field == BakeContextField::ViewportUv || field == BakeContextField::ScreenPosition;
 }
 
+// 메시나 컴포넌트에서만 정해져 인스턴스의 변환과 무관한 값이다.
+bool IsSameForInstances(BakeContextField field) noexcept {
+    switch (field) {
+    case BakeContextField::TexCoord:
+    case BakeContextField::LightmapUv:
+    case BakeContextField::VertexColor:
+    case BakeContextField::LocalPosition:
+    case BakeContextField::LocalNormal:
+    case BakeContextField::LocalBoundsHalf:
+    case BakeContextField::LocalBoundsFull:
+    case BakeContextField::LocalBoundsMin:
+    case BakeContextField::LocalBoundsMax:
+    case BakeContextField::CustomPrimitiveData:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // 값 출처를 규칙에 더한다.
 void AddSource(StringView name, BakeContextRule& rule) noexcept {
     if (rule.status == BakeMaterialStatus::Unsupported) {
@@ -397,6 +427,10 @@ void AddSource(StringView name, BakeContextRule& rule) noexcept {
     }
 
     rule.perLane = rule.source == BakeContextSource::Geometry || IsGridPosition(rule.field);
+    const bool isInstanceSource =
+        rule.source == BakeContextSource::Geometry || rule.source == BakeContextSource::Primitive;
+    rule.dependsOnTransform = name.StartsWith(PerInstancePrefix, StringComparison::CaseSensitive) ||
+                              (isInstanceSource && !IsSameForInstances(rule.field));
 }
 
 // 문맥 값 테이블에서 이름의 번호다. 없으면 uint32 최댓값이다.

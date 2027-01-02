@@ -4,6 +4,7 @@
 
 #include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
+#include <ContentHashing/PlacementHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -48,7 +49,7 @@ Result<void> CopyEntityId(const SoftEntityId& from, SoftEntityId& to) noexcept {
 FoliageCellComponent::FoliageCellComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), types_(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-      bases_(allocator), actors_(allocator),
+      bases_(allocator), actors_(allocator), volumes_(allocator),
 #endif
       blocks_(FoliageAllocator()), cookedBlocks_(FoliageAllocator()), removed_(FoliageAllocator()) {
     SetMobility(ComponentMobility::Static);
@@ -70,6 +71,10 @@ Result<void> FoliageCellComponent::OnRegister() noexcept {
 
     if (!actors_.IsEmpty()) {
         MarkActorsChanged();
+    }
+
+    if (!bases_.IsEmpty()) {
+        MarkBasesChanged();
     }
 #endif
 
@@ -98,6 +103,15 @@ uint64 FoliageCellComponent::BlockRevision([[maybe_unused]] uint32 block) const 
 #else
     return 0;
 #endif
+}
+
+uint32 FoliageCellComponent::DuplicateNumber(uint32 block) const noexcept {
+    uint32 count = 0;
+    for (uint32 index = 0; block < types_.Size() && index < block; ++index) {
+        count += types_[index].asset == types_[block].asset ? 1u : 0u;
+    }
+
+    return count;
 }
 
 usize FoliageCellComponent::InstanceCount(uint32 block) const noexcept {
@@ -186,6 +200,29 @@ void FoliageCellComponent::AddRemovedInstance(uint32 block, uint32 index) noexce
 
 #if ROCKS_WITH_EDITOR_DATA
 
+ContentHash FoliageCellComponent::PlacementHash(uint32 block) const noexcept {
+    if (block >= blocks_.Size()) {
+        return PlacementHasher().Finish();
+    }
+
+    const FoliageEditBlock& source = blocks_[block];
+    if (source.placementHashRevision != source.revision || source.revision == 0) {
+        PlacementHasher hasher;
+        for (const FoliageInstance& instance : source.instances) {
+            const Vector3<float>& at = instance.position;
+            const Quaternion<float>& turn = instance.rotation;
+            const Vector3<float>& scale = instance.scale;
+            hasher.Add(Vec3d(at.x, at.y, at.z), Quatd(turn.x, turn.y, turn.z, turn.w),
+                       Vec3d(scale.x, scale.y, scale.z));
+        }
+
+        source.placementHash = hasher.Finish();
+        source.placementHashRevision = source.revision;
+    }
+
+    return source.placementHash;
+}
+
 FoliageEditBlock* FoliageCellComponent::FindBlock(uint32 block) noexcept {
     return block < blocks_.Size() && block < types_.Size() ? &blocks_[block] : nullptr;
 }
@@ -263,27 +300,73 @@ Result<uint32> FoliageCellComponent::FindOrAddBase(const FoliageBaseRef& base) n
     }
 
     FoliageBaseRef copy(bases_.GetAllocator());
-    if (auto assigned = copy.component.subPath.TryAssign(base.component.subPath.View());
-        !assigned) {
-        return Out::Failure(assigned.Error());
+    if (auto copied = base.CopyTo(copy); !copied) {
+        return Out::Failure(copied.Error());
     }
 
-    copy.component.entity = base.component.entity;
-    copy.worldTransform = base.worldTransform;
     if (auto pushed = bases_.TryPushBack(Move(copy)); !pushed) {
         return Out::Failure(pushed.Error());
     }
 
+    MarkBasesChanged();
     return Out::Success(static_cast<uint32>(bases_.Size() - 1));
 }
 
-Result<void> FoliageCellComponent::SetBaseTransform(uint32 base,
-                                                    const Transform& worldTransform) noexcept {
+Result<void> FoliageCellComponent::SetBase(uint32 base, const FoliageBaseRef& value) noexcept {
     if (base >= bases_.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    bases_[base].worldTransform = worldTransform;
+    FoliageBaseRef copy(bases_.GetAllocator());
+    if (auto copied = value.CopyTo(copy); !copied) {
+        return copied;
+    }
+
+    bases_[base] = Move(copy);
+    MarkBasesChanged();
+    return Result<void>::Success();
+}
+
+Result<uint32> FoliageCellComponent::FindOrAddVolume(const SoftEntityId& volume) noexcept {
+    using Out = Result<uint32>;
+    if (volume.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < volumes_.Size(); ++index) {
+        if (volumes_[index].entity == volume.entity &&
+            volumes_[index].subPath.View() == volume.subPath.View()) {
+            return Out::Success(static_cast<uint32>(index));
+        }
+    }
+
+    if (volumes_.Size() >= static_cast<usize>(FoliageInstance::NoVolume)) {
+        return Out::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    SoftEntityId copy(volumes_.GetAllocator());
+    if (auto copied = CopyEntityId(volume, copy); !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    if (auto pushed = volumes_.TryPushBack(Move(copy)); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    return Out::Success(static_cast<uint32>(volumes_.Size() - 1));
+}
+
+Result<void> FoliageCellComponent::SetVolume(uint32 volume, const SoftEntityId& value) noexcept {
+    if (volume >= volumes_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SoftEntityId copy(volumes_.GetAllocator());
+    if (auto copied = CopyEntityId(value, copy); !copied) {
+        return copied;
+    }
+
+    volumes_[volume] = Move(copy);
     return Result<void>::Success();
 }
 
@@ -295,7 +378,7 @@ Result<void> FoliageCellComponent::AddInstances(uint32 block, Span<const Foliage
     }
 
     for (const FoliageInstance& instance : instances) {
-        if (auto valid = instance.Validate(bases_.Size()); !valid) {
+        if (auto valid = instance.Validate(bases_.Size(), volumes_.Size()); !valid) {
             return valid;
         }
     }
@@ -340,7 +423,7 @@ FoliageCellComponent::RestoreInstances(uint32 block,
     uint32 previous = 0;
     for (const FoliageInstance& instance : instances) {
         if (instance.id <= previous || instance.id >= target->nextId ||
-            !instance.Validate(bases_.Size())) {
+            !instance.Validate(bases_.Size(), volumes_.Size())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -456,7 +539,7 @@ Result<void> FoliageCellComponent::SetInstances(uint32 block,
     }
 
     for (const FoliageInstance& instance : instances) {
-        if (auto valid = instance.Validate(bases_.Size()); !valid) {
+        if (auto valid = instance.Validate(bases_.Size(), volumes_.Size()); !valid) {
             return valid;
         }
 
@@ -495,6 +578,10 @@ usize FoliageCellComponent::LowerActor(uint32 block, uint32 id) const noexcept {
 
 void FoliageCellComponent::MarkActorsChanged() noexcept {
     actorsRevision_ = lastFoliageRevision.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
+}
+
+void FoliageCellComponent::MarkBasesChanged() noexcept {
+    basesRevision_ = lastFoliageRevision.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
 }
 
 Guid FoliageCellComponent::FindActor(uint32 block, uint32 id) const noexcept {
@@ -584,12 +671,22 @@ Result<void> FoliageCellComponent::CopyEditData(FoliageCellEditData& out) const 
 
         for (const FoliageBaseRef& base : bases_) {
             FoliageBaseRef row(FoliageAllocator());
-            if (auto copied = CopyEntityId(base.component, row.component); !copied) {
+            if (auto copied = base.CopyTo(row); !copied) {
                 return copied;
             }
 
-            row.worldTransform = base.worldTransform;
             if (auto pushed = data.bases.TryPushBack(Move(row)); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (const SoftEntityId& volume : volumes_) {
+            SoftEntityId row(FoliageAllocator());
+            if (auto copied = CopyEntityId(volume, row); !copied) {
+                return copied;
+            }
+
+            if (auto pushed = data.volumes.TryPushBack(Move(row)); !pushed) {
                 return pushed;
             }
         }
@@ -637,6 +734,7 @@ Result<void> FoliageCellComponent::SwapEditData(FoliageCellEditData& data) noexc
 
     SwapFoliageRows(types_, data.types);
     SwapFoliageRows(bases_, data.bases);
+    SwapFoliageRows(volumes_, data.volumes);
     SwapFoliageRows(actors_, data.actors);
     SwapFoliageRows(blocks_, data.blocks);
     // 묶음의 번호가 바뀌었으므로 게임이 없앤 것의 번호도 맞지 않는다.
@@ -649,6 +747,10 @@ Result<void> FoliageCellComponent::SwapEditData(FoliageCellEditData& data) noexc
         MarkActorsChanged();
     }
 
+    if (!bases_.IsEmpty() || !data.bases.IsEmpty()) {
+        MarkBasesChanged();
+    }
+
     return Result<void>::Success();
 }
 
@@ -657,7 +759,7 @@ Result<void> FoliageCellComponent::WriteNativeEditData(NativeEditDataWriter& out
         return Result<void>::Success();
     }
 
-    // Tryout은 본문을 쿠킹처럼 다시 쓰므로 편집 전용인 바닥 표가 가지 않는다.
+    // Tryout은 본문을 쿠킹처럼 다시 쓰므로 편집 전용인 바닥과 볼륨의 표가 가지 않는다.
     const FoliageEditTables tables = out.Purpose() == NativeEditDataPurpose::Tryout
                                          ? FoliageEditTables::Left
                                          : FoliageEditTables::Moved;
@@ -696,7 +798,8 @@ Result<void> FoliageCellComponent::ReadNativeEditData(NativeEditDataReader& in) 
                                 : Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    auto read = FoliageEditDataFormat::TryRead(bytes, types_.Size(), bases_.Size());
+    auto read =
+        FoliageEditDataFormat::TryRead(bytes, types_.Size(), bases_.Size(), volumes_.Size());
     if (!read) {
         return Result<void>::Failure(read.Error());
     }

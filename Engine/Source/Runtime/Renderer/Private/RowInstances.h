@@ -149,6 +149,30 @@ public:
             });
     }
 
+    // 그릴 자리가 있는 chunk마다 body(chunk 번호, 그 chunk의 첫 GPU 행, 행의 컬 방향 그대로 그리는
+    // 자리의 bit, 뒤집어 그리는 자리의 bit)를 chunk 번호 순으로 부른다. 낱개 행은 바로 선 자리
+    // 하나다. 인스턴스마다 돌지 않으므로 이어진 인스턴스를 한꺼번에 다루는 쪽이 쓴다.
+    template <typename Body>
+    void ForEachChunk(Body&& body) const noexcept {
+        if (group_ == nullptr) {
+            if (rows_.count != 0) {
+                body(0u, rows_.first, uint64{1}, uint64{0});
+            }
+
+            return;
+        }
+
+        ForEachDrawnChunk(
+            *group_, visible_, row_, [&](uint32 chunk, uint32, uint64 wanted) noexcept {
+                const uint64 slots = SlotsOf(chunk, wanted, InstanceFacing::Any);
+                if (slots != 0) {
+                    const uint64 mirrored = slots & group_->MirroredMask(chunk, false);
+                    body(chunk, rows_.first + chunk * InstanceChunkSlots, slots & ~mirrored,
+                         mirrored);
+                }
+            });
+    }
+
 private:
     // chunk의 wanted 자리 가운데 그릴 자리의 bit다.
     uint64 SlotsOf(uint32 chunk, uint64 wanted, InstanceFacing facing) const noexcept;

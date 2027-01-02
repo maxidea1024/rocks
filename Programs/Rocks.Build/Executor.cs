@@ -17,7 +17,7 @@ internal static class Executor
     public static async Task<NativeActionResult> RunAsync(NativeBuildRequest request, NativeAction action,
         string outputRoot, string toolchainKey, IncrementalStore store, CancellationToken cancellationToken,
         Func<ProcessSpec, CancellationToken, Task<ProcessResult>>? runProcess = null,
-        Action<string>? deleteTemporaryRoot = null, TimeProvider? clock = null, BuildInputs? inputs = null)
+        Action<string>? deleteTemporaryRoot = null, TimeProvider? clock = null, BuildInputs? inputs = null, CompileStoreSession? shared = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // inputs는 이 빌드의 입력 메모다. 없으면(action 하나만 실행하는 시험) 이 호출만의 메모를 쓴다.
@@ -65,6 +65,9 @@ internal static class Executor
 
         ResponseFileQuoting? quoting = NativeCommandLine.QuotingOf(request.Toolchain, action);
         ResponseFileQuoting? syntax = NativeCommandLine.ResponseFileSyntax(request.ResponseFiles, quoting, action.Tool, arguments);
+        // 같은 입력으로 만든 결과가 공유 저장소에 있으면 컴파일하지 않고 받는다(Docs/Design/BuildReuse 3.5절).
+        CompileStoreSession.Found? found = shared?.Find(action);
+        bool restored = false;
         NativeActionResult? result = null;
         // 실행한 프로세스의 자원 사용량이다(request.MeasureProcesses일 때만 청한다).
         ProcessUsage? usage = null;
@@ -73,7 +76,12 @@ internal static class Executor
         try
         {
             ProcessResult process;
-            if (action.Kind == "Copy")
+            if (found is not null && shared!.Mode != CompileStoreMode.Verify && shared.TryStage(action, found, stagedOutputs))
+            {
+                restored = true;
+                process = new ProcessResult(0, shared.Text(found.Entry.StdOut), shared.Text(found.Entry.StdErr));
+            }
+            else if (action.Kind == "Copy")
             {
                 File.Copy(action.Inputs[0], stagedOutputs[0]);
                 process = new ProcessResult(0, "", "");
@@ -103,7 +111,14 @@ internal static class Executor
 
             cancellationToken.ThrowIfCancellationRequested();
             string? dependencyFailure = null;
-            if (process.ExitCode == 0 && action.DependencyRecord is string dependencyRecord)
+            if (restored)
+            {
+                foreach (DependencyEntry dependency in found!.Dependencies)
+                {
+                    inputs.NoteDependency(dependency.Path, dependency.Hash);
+                }
+            }
+            else if (process.ExitCode == 0 && action.DependencyRecord is string dependencyRecord)
             {
                 dependencyFailure = WriteDependencyRecord(action, inputs, depfile, workingDirectory, begun,
                     stagedOutputs[IndexOfOutput(action, dependencyRecord)]);
@@ -121,7 +136,7 @@ internal static class Executor
             {
                 result = Result(action, true, false, -1, process.StdOut, process.StdErr + "\n" + dependencyFailure);
             }
-            else if (stagedOutputs.Any(path => !File.Exists(path)))
+            else if (stagedOutputs.Any(path => !PathProbe.IsFile(path)))
             {
                 result = Result(action, true, false, -1, process.StdOut, process.StdErr + "\nNative tool did not produce every declared output.");
             }
@@ -136,7 +151,7 @@ internal static class Executor
                 // cache index의 모든 output hash가 일치해야 hit이므로 부분 산출물을 성공으로 재사용하지 않는다. 의존 기록은 출력의
                 // 하나라 object와 함께 게시된다(실패·취소한 실행은 기록을 남기지 않는다).
                 PublishOutputs(action.Outputs, stagedOutputs, temporaryRoot);
-                IncludeState? includes = keys.Precise is null ? null
+                IncludeState? includes = keys.Precise is null ? null : restored ? found!.Includes
                     : inputs.Includes!.Capture(action, DependencyRecord.Read(action.DependencyRecord!) ?? [], begun);
                 store.Publish(action, keys, inputs, includes);
                 if (verdict.Avoidable is AvoidableRun before && includes is not null)
@@ -144,7 +159,17 @@ internal static class Executor
                     inputs.Includes!.Compare(action, before, includes, (long)time.GetElapsedTime(started).TotalMilliseconds);
                 }
 
-                result = Result(action, true, true, 0, process.StdOut, process.StdErr);
+                if (!restored && includes is not null)
+                {
+                    if (found is not null && shared!.Mode == CompileStoreMode.Verify)
+                    {
+                        shared.Compare(action, found);
+                    }
+
+                    shared?.Add(action, includes, process.StdOut, process.StdErr);
+                }
+
+                result = Result(action, !restored, true, 0, process.StdOut, process.StdErr) with { Restored = restored };
             }
         }
         catch (ProcessCleanupException error)
@@ -272,7 +297,7 @@ internal static class Executor
     {
         try
         {
-            if (!File.Exists(depfile))
+            if (!PathProbe.IsFile(depfile))
             {
                 return "The compiler did not write the dependency file; outputs were not published.";
             }
@@ -289,7 +314,7 @@ internal static class Executor
                     continue;
                 }
 
-                if (!File.Exists(path))
+                if (!PathProbe.IsFile(path))
                 {
                     return $"A dependency reported by the compiler no longer exists: {path}; outputs were not published.";
                 }
@@ -324,7 +349,7 @@ internal static class Executor
                 continue;
             }
 
-            if (!File.Exists(input) || Fingerprints.FileHash(input) != inputs.Content(input))
+            if (!PathProbe.IsFile(input) || Fingerprints.FileHash(input) != inputs.Content(input))
             {
                 return true;
             }
@@ -344,7 +369,7 @@ internal static class Executor
             {
                 string output = outputs[index];
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-                if (File.Exists(output))
+                if (PathProbe.IsFile(output))
                 {
                     string backup = Path.Combine(temporaryRoot, "backup-" + index);
                     File.Copy(output, backup);

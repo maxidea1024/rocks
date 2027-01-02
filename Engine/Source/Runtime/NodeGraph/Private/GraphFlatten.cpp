@@ -64,7 +64,8 @@ struct FlattenBoundary {
 
 // out의 접힌 노드 at(하위 그래프 sub)을 sub의 내용으로 바꾼다. FindFlattenProblems가 문제를 찾지
 // 않은 문서여야 한다.
-Result<void> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputType, Name outputType,
+Result<void> FlattenSplice(Graph& out, usize at, const Graph& sub,
+                           const detail::FlattenNodeTypes& types,
                            Array<FlattenedNodeOwner>& owners) noexcept {
     Allocator& allocator = out.nodes.GetAllocator();
     GraphNode collapsed(allocator);
@@ -91,8 +92,8 @@ Result<void> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
 
     FlattenBoundary boundary;
     for (const GraphNode& node : sub.nodes) {
-        if (node.type == inputType || node.type == outputType) {
-            (node.type == inputType ? boundary.input : boundary.output) = &node;
+        if (node.type == types.input || node.type == types.output) {
+            (node.type == types.input ? boundary.input : boundary.output) = &node;
             continue;
         }
 
@@ -116,64 +117,108 @@ Result<void> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
     const auto isOutput = [&](Guid id) noexcept {
         return boundary.output != nullptr && boundary.output->id == id;
     };
-    // 경계 출력 k로 값을 넣는 하위 그래프의 간선과, 그 간선이 없을 때의 기본값이다.
-    const auto innerSource = [&](Name key) noexcept {
-        return boundary.output != nullptr ? detail::FindFlattenEdge(sub, boundary.output->id, &key)
-                                          : nullptr;
+    // 경계 출력 key로 들어오는 하위 그래프의 간선마다 visit를 부르고, 하나라도 있었는지다.
+    const auto eachInner = [&](Name key, auto&& visit) noexcept -> Result<bool> {
+        bool any = false;
+        for (const GraphEdge& edge : sub.edges) {
+            if (!isOutput(edge.toNode) || !(edge.toPin == key)) {
+                continue;
+            }
+
+            any = true;
+            if (Result<void> visited = visit(edge); !visited) {
+                return Result<bool>::Failure(visited.Error());
+            }
+        }
+
+        return Result<bool>::Success(any);
     };
     const auto outputDefault = [&](Name key) noexcept -> const PinValueEntry* {
         return boundary.output != nullptr ? FlattenFindDefault(*boundary.output, key) : nullptr;
     };
-    // 경계 입력 k의 부모 쪽 값이다: 간선이면 그 간선, 아니면 접힌 노드 입력 k의 기본값(없으면 둘 다
-    // null — 받는 쪽은 자기 기본값).
-    const auto parentSource = [&](Name key, const GraphEdge*& edge,
-                                  const PinValueEntry*& value) noexcept {
-        edge = nullptr;
-        value = nullptr;
-        // 접힌 노드의 출력이 자기 입력으로 돌아오면 그 출력의 소스까지 따라간다. 입력마다 한 번이면
-        // 끝난다(끝나지 않는 고리는 Loop 문제라 여기 오지 않는다).
-        for (usize step = 0; step <= parentIn.Size(); ++step) {
-            const GraphEdge* source = nullptr;
-            for (const GraphEdge& each : parentIn) {
-                source = each.toPin == key ? &each : source;
+    // 경계 입력 하나의 부모 쪽 값이다: 간선들, 간선이 없으면 기본값(둘 다 없으면 받는 쪽은 자기
+    // 기본값).
+    Array<const GraphEdge*> sources(allocator);
+    const PinValueEntry* sourceValue = nullptr;
+    Array<Name> keys(allocator);
+    const auto addKey = [&](Name key) noexcept {
+        for (const Name known : keys) {
+            if (known == key) {
+                return Result<void>::Success();
             }
-
-            if (source == nullptr) {
-                value = FlattenFindDefault(collapsed, key);
-                return;
-            }
-
-            if (!(source->fromNode == collapsed.id)) {
-                edge = source;
-                return;
-            }
-
-            const GraphEdge* inner = innerSource(source->fromPin);
-            if (inner == nullptr) {
-                value = outputDefault(source->fromPin);
-                return;
-            }
-
-            if (!isInput(inner->fromNode)) {
-                edge = inner;
-                return;
-            }
-
-            key = inner->fromPin;
         }
+
+        return keys.TryPushBack(key);
     };
-    // 받는 쪽 (node, pin)에 경계 입력 k의 부모 쪽 값을 잇는다.
-    const auto feed = [&](Name key, Guid node, Name pin, uint32 order) noexcept -> Result<void> {
-        const GraphEdge* edge = nullptr;
-        const PinValueEntry* value = nullptr;
-        parentSource(key, edge, value);
-        if (edge != nullptr) {
-            return kept.TryPushBack(
-                FlattenMakeEdge(edge->fromNode, edge->fromPin, node, pin, order));
+    // 접힌 노드의 출력이 자기 입력으로 돌아오면 그 출력의 소스까지 따라간다. keys가 그렇게 이어진
+    // 경계 입력들이라 모두 한 번씩 본다.
+    const auto findSources = [&](Name first) noexcept -> Result<void> {
+        sources.Clear();
+        sourceValue = nullptr;
+        keys.Clear();
+        auto added = addKey(first);
+        for (usize index = 0; added && index < keys.Size(); ++index) {
+            const Name key = keys[index];
+            bool any = false;
+            for (const GraphEdge& edge : parentIn) {
+                if (!(edge.toPin == key)) {
+                    continue;
+                }
+
+                any = true;
+                if (!(edge.fromNode == collapsed.id)) {
+                    added = sources.TryPushBack(&edge);
+                } else {
+                    auto inner = eachInner(edge.fromPin, [&](const GraphEdge& source) noexcept {
+                        return isInput(source.fromNode) ? addKey(source.fromPin)
+                                                        : sources.TryPushBack(&source);
+                    });
+                    added = inner ? Result<void>::Success() : Result<void>::Failure(inner.Error());
+                    if (inner && !inner.Value() && sourceValue == nullptr) {
+                        sourceValue = outputDefault(edge.fromPin);
+                    }
+                }
+
+                if (!added) {
+                    return added;
+                }
+            }
+
+            if (!any && sourceValue == nullptr) {
+                sourceValue = FlattenFindDefault(collapsed, key);
+            }
         }
 
-        return value != nullptr ? FlattenSetDefault(out.nodes, node, pin, *value)
-                                : Result<void>::Success();
+        return added;
+    };
+    // 여럿을 받는 핀에는 같은 값이 두 길로 올 수 있다. 같은 간선은 하나만 둔다.
+    const auto keep = [&](const GraphEdge& source, Guid node, Name pin, uint32 order) noexcept {
+        if (types.shared == FlattenSharedInputs::Link) {
+            for (const GraphEdge& edge : kept) {
+                if (edge.toNode == node && edge.toPin == pin && edge.fromNode == source.fromNode &&
+                    edge.fromPin == source.fromPin) {
+                    return Result<void>::Success();
+                }
+            }
+        }
+
+        return kept.TryPushBack(FlattenMakeEdge(source.fromNode, source.fromPin, node, pin, order));
+    };
+    // 받는 쪽 (node, pin)에 경계 입력 key의 부모 쪽 값을 잇는다.
+    const auto feed = [&](Name key, Guid node, Name pin, uint32 order) noexcept -> Result<void> {
+        if (auto found = findSources(key); !found) {
+            return found;
+        }
+
+        for (const GraphEdge* const source : sources) {
+            if (auto pushed = keep(*source, node, pin, order); !pushed) {
+                return pushed;
+            }
+        }
+
+        return sources.IsEmpty() && sourceValue != nullptr
+                   ? FlattenSetDefault(out.nodes, node, pin, *sourceValue)
+                   : Result<void>::Success();
     };
 
     // 하위 그래프 안 간선: 경계를 지나지 않으면 그대로, Input.k → Y는 부모 쪽 값으로 잇는다.
@@ -198,22 +243,24 @@ Result<void> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
     // 부모의 C.k → W: 하위 그래프의 Z → Output.k로, 통과(Input.k' → Output.k)면 부모 쪽 값으로,
     // Output.k가 연결 없으면 Graph.Output 입력 k의 기본값으로 잇는다.
     for (const GraphEdge& consumer : parentOut) {
-        const GraphEdge* inner = innerSource(consumer.fromPin);
-        Result<void> linked = Result<void>::Success();
-        if (inner == nullptr) {
-            const PinValueEntry* value = outputDefault(consumer.fromPin);
-            if (value != nullptr) {
-                linked = FlattenSetDefault(out.nodes, consumer.toNode, consumer.toPin, *value);
-            }
-        } else if (isInput(inner->fromNode)) {
-            linked = feed(inner->fromPin, consumer.toNode, consumer.toPin, consumer.order);
-        } else {
-            linked = kept.TryPushBack(FlattenMakeEdge(
-                inner->fromNode, inner->fromPin, consumer.toNode, consumer.toPin, consumer.order));
-        }
-
+        auto linked = eachInner(consumer.fromPin, [&](const GraphEdge& inner) noexcept {
+            return isInput(inner.fromNode)
+                       ? feed(inner.fromPin, consumer.toNode, consumer.toPin, consumer.order)
+                       : keep(inner, consumer.toNode, consumer.toPin, consumer.order);
+        });
         if (!linked) {
             return Result<void>::Failure(linked.Error());
+        }
+
+        const PinValueEntry* const value =
+            linked.Value() ? nullptr : outputDefault(consumer.fromPin);
+        if (value == nullptr) {
+            continue;
+        }
+
+        if (auto set = FlattenSetDefault(out.nodes, consumer.toNode, consumer.toPin, *value);
+            !set) {
+            return set;
         }
     }
 
@@ -225,13 +272,15 @@ Result<void> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
 
 Result<bool> FlattenCollapsedGraphs(const GraphDocument& document, const Graph& main,
                                     NamePool& names, Graph& out, Array<FlattenedNodeOwner>& owners,
-                                    Array<FlattenProblem>& problems) noexcept {
+                                    Array<FlattenProblem>& problems,
+                                    FlattenSharedInputs shared) noexcept {
     problems.Clear();
     const auto typeOf = [&](StringView name) noexcept {
         auto found = names.TryFind(name);
         return found ? found.Value() : Name();
     };
     detail::FlattenNodeTypes types;
+    types.shared = shared;
     types.collapsed = typeOf(CollapsedNodeTypeName);
     bool any = false;
     for (const GraphNode& node : main.nodes) {
@@ -270,7 +319,7 @@ Result<bool> FlattenCollapsedGraphs(const GraphDocument& document, const Graph& 
             continue;
         }
 
-        if (auto done = FlattenSplice(out, index, *sub, types.input, types.output, owners); !done) {
+        if (auto done = FlattenSplice(out, index, *sub, types, owners); !done) {
             return Result<bool>::Failure(done.Error());
         }
     }

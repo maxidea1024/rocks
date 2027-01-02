@@ -253,7 +253,7 @@ struct TickPoint {
 };
 
 // Tick 의존의 출처다. 같은 간선을 여러 출처가 걸 수 있고, 모든 출처가 뗄 때 간선이 없어진다. 엔진이
-// 거는 자동 간선(Attachment·Framework·Target)은 순환을 만들면 걸지 않고 Warning을 남긴다(사용자
+// 거는 자동 간선(User가 아닌 것)은 순환을 만들면 걸지 않고 Warning을 남긴다(사용자
 // 간선은 CycleDetected로 거부 — Docs/Design/EngineRuntime 15.3절 ERD2).
 enum class TickEdgeSource : uint8 {
     // AddTickPrerequisite를 부른 사용자 코드다.
@@ -264,7 +264,9 @@ enum class TickEdgeSource : uint8 {
     Framework = 1 << 2,
     // 움직이는 대상을 읽는 기능이다(대상을 옮기는 것 → 이 Actor를 옮기는 것, Docs/Design/
     // MotionWarping 2.2절). 대상을 바꿀 때 Framework가 건 같은 간선을 떼지 않도록 나눈다.
-    Target = 1 << 3
+    Target = 1 << 3,
+    // 다른 컴포넌트의 시간을 따르는 기능이다(Docs/Design/AnimationComposition 6.12.3절).
+    Timing = 1 << 4
 };
 
 // 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD102). 한 프레임의
@@ -590,6 +592,9 @@ struct WorldRestoreLoaded {
     // 선택 — 스냅샷을 쓸 때의 그래프 한도다(ObjectGraphSaveOptions::limits). 기본보다 큰 한도로 쓴
     // 스냅샷은 같은 한도를 줘야 읽힌다. null이면 기본 한도다. 부르는 동안만 살아 있으면 된다.
     const ObjectGraphLimits* limits = nullptr;
+    // 선택 — imports마다 찍을 때의 타입이다(ObjectGraphLoadOptions::importTypes). 주면 null인
+    // import를 빈 참조로 읽는다.
+    Span<const TypeId> importTypes;
 };
 
 // 편입 전 본문 Level의 WorldSettings 수리 결과다(World::RepairLevelWorldSettings —

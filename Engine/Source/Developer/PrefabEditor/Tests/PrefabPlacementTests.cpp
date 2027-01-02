@@ -1,5 +1,7 @@
 #include "PrefabPlacementTestScene.h"
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabInstance.h>
@@ -424,6 +426,64 @@ TEST(PrefabPlacement_CaptureDestroySpawnRoundTrip) {
     CHECK(EntityOf(*side.world, again) == entity);
     CHECK(PartSetting(*side.world, again) == ChangedSetting);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 배치의 편집기 이름과 폴더(E10)는 저장, 열기, 사본, 펼치지 못한 배치의 보관을 지나도 남고, 루트
+// Actor의 값이나 override가 되지 않는다.
+TEST(PrefabPlacement_LabelAndFolderTravel) {
+    PlacementScene scene("prefab-placement-label");
+    REQUIRE(scene.ready);
+    const StringView label("North gate");
+    const Guid folder{0x464f4c44, 1};
+    const auto named = [&](const PrefabWorld& prefabs, PrefabInstanceId id) noexcept {
+        const PrefabInstanceRecord* record = prefabs.FindInstance(id);
+        return record != nullptr && record->label.View() == label && record->folderId == folder;
+    };
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(16));
+        REQUIRE(side.Open());
+        PrefabPlacement placement(scene.env.allocator);
+        REQUIRE(side.Placement(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0), placement));
+        REQUIRE(placement.label.TryAssign(label));
+        placement.folderId = folder;
+        auto placed = SpawnPrefabPlacement(*side.placements, side.level, placement);
+        REQUIRE(placed);
+        CHECK(named(*side.prefabs, placed.Value()));
+        auto actorLabel =
+            side.world->With<Actor>(side.ActorOf(placed.Value()),
+                                    [&](Actor& actor) noexcept { return actor.Label() == label; });
+        CHECK(actorLabel && !actorLabel.Value());
+
+        // 사본은 이름과 폴더도 같다.
+        auto copy = DuplicatePrefabPlacement(*side.sync, placed.Value(), ThirdInstance,
+                                             At(0.0, SecondY, 0.0));
+        REQUIRE(copy);
+        CHECK(named(*side.prefabs, copy.Value()));
+
+        // 펼치지 못한 배치로 보관했다가 다시 펼친다.
+        placement.instanceGuid = SecondInstance;
+        REQUIRE(side.placements->KeepPlacement(side.level, placement));
+        REQUIRE(side.Save());
+        auto remaining = RetryFailedPrefabPlacements(*side.placements, side.level);
+        REQUIRE(remaining);
+        CHECK(remaining.Value() == 0);
+        CHECK(named(*side.prefabs, side.prefabs->FindInstanceByGuid(SecondInstance)));
+    }
+
+    EditorSide side(scene);
+    REQUIRE(side.Start(17));
+    REQUIRE(side.Open());
+    REQUIRE(side.prefabs->InstanceCount() == 3);
+    for (const Guid& instance : {FirstInstance, SecondInstance, ThirdInstance}) {
+        const PrefabInstanceId id = side.prefabs->FindInstanceByGuid(instance);
+        CHECK(named(*side.prefabs, id));
+        CHECK(side.prefabs->FindInstance(id)->overrides.values.IsEmpty());
+    }
+}
+
+#endif
 
 // hook 소유 규칙: World 묶음은 서비스 수명 동안 하나(겹쳐 묶기 AlreadyExists), sync 몫 안 SetSync는
 // Busy, 실패한 sync는 배치 기록을 그대로 두고, 소멸은 World 종료 뒤에도 묶음을 푼다.

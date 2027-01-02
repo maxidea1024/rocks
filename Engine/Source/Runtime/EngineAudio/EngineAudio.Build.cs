@@ -19,11 +19,13 @@ public sealed class EngineAudio : EngineModuleRules
     // and DSP.
     // SoundGraph: graph playback parameters (Docs/Design/AudioSystem section 3.57.6 AU10f4b) - the game side looks input names up in the
     // immutable program a playback holds.
-    protected override string[] PublicDependencies => ["Engine", "World", "AudioAssets", "Audio", "SoundGraph", "WorldAudioTypes"];
+    // VoiceChat: VoiceChatSubsystem joins the microphone, voice packets and playback (section 3.69.6).
+    protected override string[] PublicDependencies => ["Engine", "World", "AudioAssets", "Audio", "SoundGraph", "WorldAudioTypes", "VoiceChat"];
 
+    // Attenuation: the shape attenuation shared with the haptic effects (Docs/Design/InputActions section 10.2).
     // Task: the DedicatedLane that runs the control pipe. ModuleLoader: HostServices lookup of the backend registry and host options.
     // Config: the audio.* CVars. EngineAssets: the subsystem order key (audio initializes after and shuts down before the asset manager so the
     // chunk cache releases its streamed bulks first — Docs/Design/AudioSystem section 3.46.6). TraceCapture: the audio trace channel and
     // counters (section 3.49.2).
-    protected override string[] PrivateDependencies => ["Task", "ModuleLoader", "Config", "EngineAssets", "TraceCapture"];
+    protected override string[] PrivateDependencies => ["Attenuation", "Task", "ModuleLoader", "Config", "EngineAssets", "TraceCapture"];
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
@@ -7,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Object/ObjectHandle.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabOverrideIssue.h>
@@ -53,7 +55,12 @@ struct PrefabSpawnedNode {
 struct PrefabInstanceRecord {
     explicit PrefabInstanceRecord(Allocator& allocator) noexcept
         : entityFrame(allocator), overrides(allocator), nodes(allocator), added(allocator),
-          actors(allocator), unapplied(allocator), lostNodes(allocator) {
+          actors(allocator), unapplied(allocator), lostNodes(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          label(allocator)
+#endif
+    {
     }
 
     PrefabInstanceRecord(const PrefabInstanceRecord&) = delete;
@@ -106,6 +113,11 @@ struct PrefabInstanceRecord {
     bool unappliedIncomplete = false;
     // 아직 World 레코드에 있는 Actor 수다(0이 되면 항목이 사라진다).
     uint32 liveActors = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기에 보이는 이름과 레벨 폴더다(PrefabPlacement::label·folderId — 수집이 그대로 옮긴다).
+    String label;
+    Guid folderId;
+#endif
 };
 
 // 추적 인스턴스 instance의 노드 node(NodeGuid — 원형 노드, 추가 노드, 또는 집합 항목이 없는 추가
@@ -138,6 +150,22 @@ struct PrefabInstanceRecord {
 ROCKS_PREFAB_API Result<void> SetPrefabInstanceTransform(PrefabWorld& prefabs,
                                                          PrefabInstanceId instance,
                                                          const Transform& transform) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+// 추적 항목의 편집기 이름과 레벨 폴더를 바꾼다(PrefabInstanceRecord::label·folderId — 다음 수집이
+// 배치에 적는다). Actor는 바꾸지 않는다. Game 스레드에서 부른다.
+//
+// 오류: 추적하지 않은 spawn의 id Unsupported, 낡은 id StaleHandle, 할당 실패 OutOfMemory. 실패하면
+// 아무것도 바뀌지 않는다.
+//
+// 사용 예:
+//   if (auto set = SetPrefabInstanceListing(prefabs, id, "North gate", folder); !set) {
+//       return set;
+//   }
+ROCKS_PREFAB_API Result<void> SetPrefabInstanceListing(PrefabWorld& prefabs,
+                                                       PrefabInstanceId instance, StringView label,
+                                                       const Guid& folder) noexcept;
+#endif
 
 ROCKS_PREFAB_API Result<ObjectHandle>
 FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance, const Guid& node) noexcept;

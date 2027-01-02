@@ -6,6 +6,7 @@
 #include <Localization/Text.h>
 #include <ToolElements/ToolBars/ToolBarBlockKind.h>
 #include <ToolElements/ToolBars/ToolBarOverlay.h>
+#include <UiFramework/Layout/ClippingRowRule.h>
 #include <UiFramework/Menus/MenuAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
@@ -74,9 +75,11 @@ struct ToolBarBlock {
         return label.Clone();
     }
 
-    // 넘침 메뉴에서 보일 이름이다(칸 글자가 없으면 menuLabel).
+    // 넘침 메뉴에서 보일 이름이다. 값을 보이는 콤보(살아 있는 글)와 칸 글자가 없는 콤보는
+    // menuLabel이다.
     const Text& OverflowLabel() const noexcept {
-        return label.IsEmpty() ? menuLabel : label;
+        const bool showsValue = liveLabel.IsBound() && !menuLabel.IsEmpty();
+        return label.IsEmpty() || showsValue ? menuLabel : label;
     }
 
     // Toggle 블록(AddToggle)의 바뀜 알림이다(새 체크 값). 명령 토글은 execute를 부른다.
@@ -86,6 +89,11 @@ struct ToolBarBlock {
     // ComboButton 블록이 앞 단추의 선택지 콤보다(AddSettingsComboButton — 툴바에서는 세로 말줄임만,
     // 넘침 메뉴에서는 label 하위 메뉴).
     bool settings = false;
+    // ComboButton 블록이 분할 콤보다(AddSplitComboButton — 왼쪽은 execute를 부르는 단추, 오른쪽은
+    // fill 메뉴를 여는 콤보).
+    bool split = false;
+    // 툴바가 좁을 때 이 칸이 잘리는 차례와 넘침 메뉴에 나올지다(SetBlockResize).
+    ClippingRowRule resize{};
     // ComboButton 블록이 아래 화살표를 보이는가다(SetNextBlockDownArrow).
     bool downArrow = true;
     // Widget 블록의 factory다.

@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "DistanceFieldSceneBench.h"
 #include "RadiaTestScene.h"
 #include "SplineMeshBench.h"
@@ -27,9 +27,9 @@ using render::RenderInstanceAdd;
 using render::RenderInstanceId;
 using render::SceneChangeList;
 using render::SplineMeshElementCount;
+using render::testing::CapturedLogs;
 using renderer_test::AllSlots;
 using renderer_test::BentSpline;
-using renderer_test::CapturedLogs;
 using renderer_test::GroupBench;
 using renderer_test::GroupId;
 using renderer_test::GroupUpdate;
@@ -43,8 +43,8 @@ using renderer_test::SplineBench;
 using renderer_test::TranslationOf;
 
 constexpr const char* TablesFullTemplate =
-    "The instance group tables are full: groups with custom data and spline meshes wait until "
-    "others are removed";
+    "The instance group tables are full: groups with custom data and spline meshes wait, and "
+    "custom primitive data reads zeros, until others are removed";
 
 RenderInstanceAdd PlainAdd(uint32 index, double x = 0.0) noexcept {
     return InstanceAddOf(index, TranslationOf(x), PlainInstanceFlags, SplineBench::MeshId);

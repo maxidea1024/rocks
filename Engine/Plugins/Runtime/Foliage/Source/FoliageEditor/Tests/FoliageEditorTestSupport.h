@@ -14,6 +14,9 @@
 #include <EditorBackend/RegistryEditing.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
+#include <World/SceneComponent.generated.h>
 
 namespace rocks::test::foliage_editor {
 
@@ -21,9 +24,9 @@ using namespace rocks::test::foliage_edit;
 
 // bench의 World를 고치는 편집기다. bench보다 먼저 없앤다.
 struct EditorRig {
-    explicit EditorRig(StrokeBench& painted) noexcept
-        : bench(painted),
-          editing(FoliageAllocator(), painted.Current().Objects(), painted.Current().Access()),
+    explicit EditorRig(StrokeBench& painted, editor::TransactionLimits limits = {}) noexcept
+        : bench(painted), editing(FoliageAllocator(), painted.Current().Objects(),
+                                  painted.Current().Access(), limits),
           sink(editing.History(), painted.Current()) {
         auto made = SharedPtr<FoliageSelectionState>::TryMake(FoliageAllocator());
         REQUIRE(made && editing.Start());
@@ -65,6 +68,30 @@ struct EditorRig {
         return added;
     }
 
+    // 열린 Transaction에서 component를 by만큼 옮긴다.
+    void Shift(ObjectHandle component, const Vec3d& by) noexcept {
+        PropertyPathBuffer path;
+        auto lease = Current().Objects().Types().Acquire(ObjectTypeIdOf<SceneComponent>());
+        REQUIRE(lease && ParsePropertyPath(lease.Value(), StringView("relativeTransform"), path));
+        shift_ = by;
+        const EditItem items[] = {{path.View(), EditChangeKind::Committed}};
+        auto edited = EditObjects(Current().Objects(), Current().Access(),
+                                  {Span<const ObjectHandle>(&component, 1),
+                                   Span<const EditItem>(items), EditOrigin::User},
+                                  &EditorRig::WriteShift, this);
+        CHECK(edited && edited.Value().written == 1);
+    }
+
+    // 되돌리기 하나로 component를 by만큼 옮긴다.
+    void ShiftOnce(ObjectHandle component, const Vec3d& by) noexcept {
+        {
+            editor::TransactionScope scope(History(), "Move");
+            Shift(component, by);
+        }
+
+        CHECK(bench.surface.rig.Tick());
+    }
+
     // 하나를 되돌린다. 하나라도 못 옮겼으면 거짓이다.
     bool Undo() noexcept {
         auto undone = History().Undo();
@@ -85,6 +112,21 @@ struct EditorRig {
     editor::RegistryEditing editing;
     FoliageEditorSink sink;
     SharedPtr<FoliageSelectionState> selection;
+
+private:
+    static EditWrite WriteShift(void* user, ObjectHandle object, uint32) noexcept {
+        auto& self = *static_cast<EditorRig*>(user);
+        auto written = self.Current().With<SceneComponent>(
+            object, [&self](SceneComponent& component) noexcept {
+                Transform moved = component.RelativeTransform();
+                moved.translation = moved.translation + self.shift_;
+                return component.SetRelativeTransform(moved);
+            });
+        return written ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
+                       : EditWrite{EditWriteState::NotWritten, false, written.Error()};
+    }
+
+    Vec3d shift_{};
 };
 
 } // namespace rocks::test::foliage_editor

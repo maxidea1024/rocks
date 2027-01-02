@@ -76,7 +76,8 @@ constexpr TextLiteral MaterialPreviewTextureText =
         "A texture of the material could not be shown. See the Output Log for details.");
 constexpr TextLiteral MaterialPreviewCollectionText =
     Loc("MaterialEditor.Preview.ParameterCollection",
-        "User Interface materials cannot read parameter collections.");
+        "A parameter collection of the material is missing or has changed since the material "
+        "was cooked.");
 constexpr TextLiteral MaterialPreviewTextureKindText = Loc(
     "MaterialEditor.Preview.TextureKind", "User Interface materials can only read 2D textures.");
 constexpr TextLiteral MaterialPreviewOldText =

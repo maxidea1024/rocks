@@ -765,10 +765,11 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
                 material->recordFailureReported = true;
                 Log::Error(LogRenderer,
                            "Render material {Index}:{Generation} heterogeneous volume voxel grid "
-                           "rasterization could not be recorded{Link}; the volume is left out of "
+                           "rasterization could not be recorded (pipeline: {Reason}); the volume "
+                           "is left out of "
                            "the voxel grid",
                            item.material.slot.index, item.material.slot.generation,
-                           cache.LastLinkFailure());
+                           cache.LastFailure().View());
             }
 
             continue;
@@ -800,16 +801,7 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
 
         accesses.Buffer(arguments.Value(), graphics::ResourceAccess::IndirectArgs);
         MaterialDraw& bound = *drawMaterial.Value();
-        bound.compute = rasterize.compute;
-        bound.slotMap = rasterize.slotMap;
-        bound.resourceMap = rasterize.resourceMap.Get();
-        bound.textureSamplerSlots = rasterize.textureSamplerSlots.View();
-        bound.constants = material->constants;
-        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-            bound.constantSlots[stage] = rasterize.constantSlots[stage];
-            bound.sharedWrapSlots[stage] = rasterize.sharedWrapSlots[stage];
-            bound.sharedClampSlots[stage] = rasterize.sharedClampSlots[stage];
-        }
+        BindMaterialShaders(rasterize, *material, bound);
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;

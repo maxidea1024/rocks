@@ -48,9 +48,4 @@ Result<void> ComponentTreeRowSource::BindRow(ui::Element& row, ui::TableItem ite
     return ui::StaticElementCast<ComponentTreeRow>(row).Bind(item);
 }
 
-void ComponentTreeRowSource::SetRowSelected(ui::Element& row, ui::TableItem,
-                                            bool selected) noexcept {
-    ui::StaticElementCast<ComponentTreeRow>(row).SetSelected(selected);
-}
-
 } // namespace rocks::editor

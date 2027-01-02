@@ -26,6 +26,7 @@ internal static class ProgramsPolicyReviewTests
         {
             using TemporaryDirectory temporary = new();
             temporary.Write("Programs/Commandlet/Private/Win64/Main.cpp", "#include <Windows.h>\n");
+            temporary.Write("Programs/Sandbox/Private/Win64/Gate.cpp", "#include <Windows.h>\n");
             temporary.Write("Engine/Source/Runtime/PlatformWindow/Private/Win64/Window.cpp", "#include <Windows.h>\n");
             temporary.Write("Engine/Source/Developer/Tool/Private/Mac/Tool.cpp", "#if __APPLE__\n#endif\n");
             // 에디터 모듈도 OS 전용 구현을 Private/<플랫폼>/에 둔다(Docs/Design/RocksStrata 1.3절).
@@ -45,6 +46,10 @@ internal static class ProgramsPolicyReviewTests
                 "Programs/Commandlet/Private/Win64Wrong/Main.cpp",
                 "Programs/Commandlet/Private/Mac/Main.mm",
                 "Programs/Commandlet/Private/Common/Main.cpp",
+                "Programs/Sandbox/Private/Gate.cpp",
+                "Programs/Sandbox/Private/Generic/Gate.cpp",
+                "Programs/Sandbox/Private/Win64Wrong/Gate.cpp",
+                "Programs/Sandbox/WindowTests/Win64/Gate.cpp",
                 // SH0 도구 스파이크는 지웠다(SH1e) — 예외도 없다.
                 "Programs/ShaderToolSpike/Private/Win64/Probe.cpp",
                 "Programs/CommandletWrong/Private/Win64/Main.cpp",

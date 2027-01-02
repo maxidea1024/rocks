@@ -181,3 +181,13 @@
 - 개정 124(2026-12-30): 9.13절 2항. 묶지 않은 텍스처 자리가 읽는 대체 텍스처를 셰이더가 선언한 모양과 값의 종류에 맞춘다(`SubstituteTextures.h`). 전에는 cube나 정수 텍스처 자리에도 2D RGBA8을 묶었다. 122와 123은 다른 브랜치가 쓴다.
 - 개정 125(2026-12-30): GX15 렌더 타깃 없는 pass(4.2·4.4절). `PassDesc::emptyExtent`, `DeviceLimits::emptyPassExtent`, 대상 형식이 없는 파이프라인, 렌더 그래프의 `EmptyTarget`을 더했다. D3D12와 Vulkan만 지원한다.
 - 개정 126(2026-12-30): 7.5절 history 규칙. 실패한 그래프가 내보낸 이력을 묻지 않고 들이면 그 뒤의 프레임이 모두 실패한다. `RenderGraph::CanImport`를 더하고 초해상·FSR 업스케일러와 voxel cone tracing의 이력이 들이기 전에 묻는다.
+- 개정 127(2027-01-01): 9.7·9.8절 파이프라인 캐시. 키를 집합 epoch 대신 셰이더 코드의 hash로 만들고, 집합을 바꿔도 코드가 같은 파이프라인은 남긴다(`ReplaceSet`). 드라이버가 컴파일하는 동안 캐시와 장치의 잠금을 놓고, 거절된 키를 기억한다. 세부는 PipelinePrewarm 5장이다.
+- 개정 128(2027-01-01): 9.7절 파이프라인 미리 만들기. `PipelineCache::Request`가 `EngineRenderResources::Compiler()`의 작업 스레드에서 만든다. 실패의 까닭은 장치의 `LastError`가 아니라 `PipelineCache::LastFailure()`로 읽는다(`LastLinkFailure`는 없앴다). 장치의 능력은 `DeviceInfo::pipelineCompile`이다. 세부는 PipelinePrewarm 5.3절이다.
+- 개정 129(2027-01-02): 8절 RG2 풀의 버퍼 크기. 그래프는 버퍼의 크기를 64 KiB 단위로 올려 풀에서 찾는다(UE `GetAlignedBufferDesc`). 전체 view는 만든 크기까지만 보고, export하는 버퍼는 만든 크기 그대로다.
+- 개정 130(2027-01-02): 4.4절 GX8 업로드 ring의 크기. 꽉 차면 앞 묶음의 fence를 기다리는 대신 ring을 두 배로 키운다(처음 4 MiB, 상한 64 MiB). `DeviceDesc::uploadRingBytes`를 주면 전처럼 그 크기로 고정한다.
+- 개정 131(2027-01-02): 4.4절. ring보다 큰 업로드 하나도 상한 안이면 ring을 그만큼 키운다. 8절 RG2의 버퍼 크기: Immediate에서 내보낸 버퍼의 크기를 바로잡아 적는다.
+- 개정 132(2027-01-02): 4.4절 GX8. 0을 올리지 않고 버퍼를 만드는 `Device::CreateZeroedBuffer`와, 업로드 기록에 쌓는 버퍼 복사 `Device::UploadBufferFromBuffer`를 더한다. 그래프 풀의 버퍼(8절 RG2)와 GPU Scene 버퍼(Renderer 55.4절)가 쓴다.
+- 개정 133(2027-01-02): 8절 RG2. 풀의 축출을 UE처럼 텍스처(합이 400 MiB를 넘을 때, 3프레임)와 버퍼(30프레임, 예산 없음)로 나누고, pass가 선언한 자원을 목록을 훑지 않고 찾는다. 4.4절 GX8. D3D12는 다 읽은 readback 버퍼를 다시 쓴다.
+- 개정 134(2027-01-02): 9.11절. D3D12 기록이 descriptor ring을 다 쓰면 뒤의 그리기를 버리는 대신 새 shader-visible heap으로 갈아탄다(UE RollOver). 경로 추적이 메시를 모두 잃던 원인이다.
+- 개정 135(2027-01-02): 4.4절 GX4. D3D11은 버퍼를 지우기 전에 그 view에 `DiscardView`를 부른다. 드라이버가 넓은 지우기를 건너뛰는 결함 때문이다(Troubleshooting 7.113).
+- 개정 136(2027-01-02): 18.5절 7항. 쿠킹 텍스처 시험의 capture 자리를 384개로 올리고, 색 블록(BC1·BC3)의 사이 색은 D3D 식과 NVIDIA 식 가운데 하나와 맞는지로 판정한다. 장치 사이 대조가 모든 자리를 본다.

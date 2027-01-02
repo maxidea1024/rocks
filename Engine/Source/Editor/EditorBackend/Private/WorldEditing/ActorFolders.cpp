@@ -6,6 +6,7 @@
 
 #include "ActorFolderWrite.h"
 #include "ActorLabelText.h"
+#include "PlacedPrefabStructure.h"
 
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -20,6 +21,8 @@
 #include <EditorBackend/WorldEditing/ActorFolderSources.h>
 #include <EditorBackend/WorldEditing/LevelScriptActorCheck.h>
 #include <EditorBackend/WorldEditing/PlacedPrefab.h>
+#include <EditorBackend/WorldEditing/PlacedPrefabListing.h>
+#include <EditorBackend/WorldEditing/PlacedPrefabs.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <World/Actor.generated.h>
@@ -191,7 +194,8 @@ struct FolderChange {
 struct FolderPlan {
     explicit FolderPlan(Allocator& allocator) noexcept
         : added(allocator), changed(allocator), removed(allocator), actors(allocator),
-          actorFolders(allocator) {
+          actorFolders(allocator), instances(allocator), instanceFolders(allocator),
+          seenInstances(allocator) {
     }
 
     bool HasFolders() const noexcept {
@@ -204,7 +208,26 @@ struct FolderPlan {
     // actors[i]의 폴더를 actorFolders[i]로 쓴다.
     Array<ObjectHandle> actors;
     Array<Guid> actorFolders;
+    // 놓은 prefab 인스턴스 instances[i](열쇠)의 폴더를 instanceFolders[i]로 쓴다.
+    Array<Guid> instances;
+    Array<Guid> instanceFolders;
+    HashSet<Guid> seenInstances;
 };
+
+// 인스턴스 key를 folder로 옮기는 바뀜을 더한다. 이미 더한 인스턴스는 그대로 둔다.
+Result<void> PlanInstance(const Guid& key, const Guid& folder, FolderPlan& plan) noexcept {
+    auto added = plan.seenInstances.Add(key);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    if (added.Value() != InsertOutcome::Inserted) {
+        return Result<void>::Success();
+    }
+
+    auto pushed = plan.instances.TryPushBack(key);
+    return pushed ? plan.instanceFolders.TryPushBack(folder) : Move(pushed);
+}
 
 Result<bool> ApplyFolders(Level& level, const FolderPlan& plan) noexcept {
     for (const FolderChange& folder : plan.added) {
@@ -273,14 +296,32 @@ CommandResult WritePlan(const ActorFolderTarget& target, uint64 transactionId, C
                         return changes;
                     });
                 }));
+        if (!last.IsSuccess()) {
+            return last;
+        }
+    }
+
+    if (!plan.instances.IsEmpty()) {
+        if (auto moved =
+                SetPlacedPrefabFolderRecorded(target.document->History(), world,
+                                              plan.instances.View(), plan.instanceFolders.View());
+            !moved) {
+            return FolderFailed(target, moved.Error());
+        }
+
+        last.revision = target.document->Revision();
     }
 
     return last;
 }
 
-// actor와 자손의 폴더를 folder로 계획에 더한다.
+// actor와 자손의 폴더를 folder로 계획에 더한다. 놓은 인스턴스의 Actor면 인스턴스를 더한다.
 Result<void> PlanActorTree(World& world, ObjectHandle actor, const Guid& folder,
                            FolderPlan& plan) noexcept {
+    if (const Guid key = FindPlacedPrefab(world, actor).key; key != Guid{}) {
+        return PlanInstance(key, folder, plan);
+    }
+
     if (auto collected = detail::CollectActorTree(world, actor, plan.actors); !collected) {
         return collected;
     }
@@ -292,6 +333,12 @@ Result<void> PlanActorTree(World& world, ObjectHandle actor, const Guid& folder,
     }
 
     return Result<void>::Success();
+}
+
+// actor의 폴더가 부착 부모를 따르는지다. 놓은 인스턴스의 안쪽 부착은 폴더와 상관없다.
+bool FollowsAttachParent(World& world, ObjectHandle actor) noexcept {
+    return FindPlacedPrefab(world, actor).key == Guid{} &&
+           !AttachParentActor(world, actor).IsNull();
 }
 
 // actors·folders를 검사하고 중복과 자손을 뺀다(ActorFolderSources). 이 레벨의 살아 있는 Actor·있는
@@ -322,7 +369,8 @@ CommandResult GatherSources(const ActorFolderTarget& target, const ActorFolderTr
             return rejected;
         }
 
-        if (IsPlacedPrefabObject(world, actors[index])) {
+        if (target.document->TargetIssue(actors[index]) != CommandIssue::None ||
+            detail::PlacedEditIssue(world, actors[index]) != CommandIssue::None) {
             CommandResult rejected = FolderRejected(target, CommandIssue::PlacedPrefab);
             rejected.targetIndex = static_cast<uint32>(index);
             target.document->NotifyEditRefused(CommandIssue::PlacedPrefab);
@@ -601,7 +649,7 @@ CommandResult ActorFolders::Create(const ActorFolderTarget& target, uint64 revis
 
     for (usize index = 0; planned && index < sources.Actors().Size(); ++index) {
         // 붙어 있는 Actor는 부모의 폴더를 따른다(STD291).
-        if (AttachParentActor(*target.world, sources.Actors()[index]).IsNull()) {
+        if (!FollowsAttachParent(*target.world, sources.Actors()[index])) {
             planned = PlanActorTree(*target.world, sources.Actors()[index], id.Value(), plan);
         }
     }
@@ -730,8 +778,9 @@ CommandResult ActorFolders::Delete(const ActorFolderTarget& target, uint64 revis
 
     const ObjectHandle level = FolderLevel(target);
     target.world->ForEachActor([&](ObjectHandle actor) noexcept {
-        // prefab 인스턴스의 Actor는 아직 고칠 수 없다. 그것 때문에 폴더를 지우지 못하면 안 되므로
-        // 건너뛴다. 없는 폴더를 가리키는 Actor는 맨 위에 보인다.
+        // prefab 인스턴스는 배치의 폴더로 아래에서 옮긴다. 배치가 없는 인스턴스는 고칠 수 없지만
+        // 그것 때문에 폴더를 지우지 못하면 안 되므로 건너뛴다. 없는 폴더를 가리키는 Actor는 맨 위에
+        // 보인다.
         if (!planned || target.world->IsPendingDestroy(actor) ||
             IsPlacedPrefabObject(*target.world, actor)) {
             return;
@@ -756,6 +805,17 @@ CommandResult ActorFolders::Delete(const ActorFolderTarget& target, uint64 revis
             planned = plan.actorFolders.TryPushBack(survivor(folder));
         }
     });
+    Array<PlacedPrefab> placed(allocator);
+    if (planned) {
+        planned = ListPlacedPrefabs(*target.world, level, placed);
+    }
+
+    for (const PlacedPrefab& instance : placed) {
+        if (planned && doomed.Contains(instance.folder)) {
+            planned = PlanInstance(instance.key, survivor(instance.folder), plan);
+        }
+    }
+
     if (!planned) {
         return FolderFailed(target, planned.Error());
     }
@@ -826,7 +886,7 @@ CommandResult ActorFolders::MoveTo(const ActorFolderTarget& target, uint64 revis
     // 떼기가 폴더를 옛 부모에 맞추므로(STD291) 폴더 쓰기보다 먼저다.
     CommandResult last = begun;
     for (const ObjectHandle actor : sources.Actors()) {
-        if (AttachParentActor(world, actor).IsNull()) {
+        if (!FollowsAttachParent(world, actor)) {
             continue;
         }
 
@@ -997,9 +1057,11 @@ Guid ActorFolders::CommonFolder(World& world, const ActorFolderTree& tree,
         return true;
     };
     for (const ObjectHandle actor : actors) {
-        auto folder =
-            world.With<Actor>(actor, [](Actor& value) noexcept { return value.FolderId(); });
-        if (folder && !merge(folder.Value())) {
+        if (!world.Resolve<Actor>(actor)) {
+            continue;
+        }
+
+        if (!merge(ActorFolders::FolderOf(world, actor))) {
             return Guid{};
         }
     }
@@ -1012,6 +1074,15 @@ Guid ActorFolders::CommonFolder(World& world, const ActorFolderTree& tree,
     }
 
     return common;
+}
+
+Guid ActorFolders::FolderOf(World& world, ObjectHandle actor) noexcept {
+    if (const PlacedPrefab placed = FindPlacedPrefab(world, actor); placed.key != Guid{}) {
+        return placed.folder;
+    }
+
+    auto folder = world.With<Actor>(actor, [](Actor& value) noexcept { return value.FolderId(); });
+    return folder ? folder.Value() : Guid{};
 }
 
 Result<void> ActorFolders::WarnBrokenFolders(Allocator& allocator, World& world,
@@ -1030,9 +1101,9 @@ Result<void> ActorFolders::WarnBrokenFolders(Allocator& allocator, World& world,
             return;
         }
 
+        const Guid folder = ActorFolders::FolderOf(world, actor);
         auto seen = world.With<Actor>(actor, [&](Actor& value) noexcept -> Result<void> {
-            if (value.GetLevel() != owner || value.FolderId() == Guid{} ||
-                tree.Find(value.FolderId()) != nullptr) {
+            if (value.GetLevel() != owner || folder == Guid{} || tree.Find(folder) != nullptr) {
                 return Result<void>::Success();
             }
 

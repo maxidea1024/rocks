@@ -1,0 +1,12 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "Screen Canvas",
+  "description": "Draws text, lines, shapes, textures and UI materials straight to a player's screen from game code every frame, without widgets, and converts between world and screen positions.",
+  "category": "UI",
+  "enabledByDefault": false,
+  "modules": [
+    { "name": "ScreenCanvas", "type": "ClientOnly" }
+  ]
+}

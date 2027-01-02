@@ -116,6 +116,42 @@ TEST(FoliageEditor_OpenStrokeKeepsItsTransaction) {
     CHECK(rig.Paint(*bench.grass, 0.0, 0.0) == BrushCount);
 }
 
+// 남의 Transaction에 든 획은 그것을 닫지 않는다. 실패하면 만든 칸만 지운다.
+TEST(FoliageEditor_JoinedStrokeLeavesTheTransactionOpen) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    EditorRig rig(bench);
+    CHECK(rig.sink.Join().Error() == ErrorCode::NotFound && !rig.sink.IsOpen());
+    {
+        editor::TransactionScope other(rig.History(), "Other");
+        REQUIRE(rig.sink.Join());
+        CHECK(rig.sink.Join().Error() == ErrorCode::Busy);
+        {
+            FoliageStroke stroke = rig.BeginStroke();
+            CHECK(stroke.Paint(*bench.grass, StrokeBench::BrushAt(0.0, 0.0)));
+            CHECK(bench.CountCells() == 4);
+            stroke.Cancel();
+        }
+
+        rig.sink.End(false);
+        CHECK(!rig.sink.IsOpen() && rig.History().IsOpen());
+        CHECK(bench.CountAll() == 0 && bench.CountCells() == 0);
+
+        REQUIRE(rig.sink.Join());
+        {
+            FoliageStroke stroke = rig.BeginStroke();
+            CHECK(stroke.Paint(*bench.grass, StrokeBench::BrushAt(0.0, 0.0)) && stroke.Finish());
+        }
+
+        rig.sink.End(true);
+        CHECK(rig.History().IsOpen());
+    }
+
+    CHECK(!rig.History().IsOpen() && rig.History().UndoCount() == 1);
+    CHECK(bench.CountAll() == BrushCount && rig.Undo());
+    CHECK(bench.CountAll() == 0 && bench.CountCells() == 0);
+}
+
 // 놓았다가 모두 지운 획은 바뀐 것이 없다. 칸도 되돌리기도 남지 않는다.
 TEST(FoliageEditor_EmptyStrokeLeavesNothing) {
     StrokeBench bench;
@@ -173,7 +209,8 @@ TEST(FoliageEditor_DiscardedEditIsCanceled) {
     key.gridSize = FoliageSettings::DefaultGridSize;
     auto cell = rig.sink.SpawnCell(bench.Current(), key);
     REQUIRE(cell);
-    REQUIRE(rig.sink.Prepare(bench.Current(), Array<FoliageBlockChange>(FoliageAllocator())));
+    REQUIRE(rig.sink.Prepare(bench.Current(), Array<FoliageBlockChange>(FoliageAllocator()),
+                             FoliageRowChanges{}));
     rig.sink.Discard(bench.Current(), {});
     rig.sink.End(true);
     CHECK(rig.History().UndoCount() == 0 && bench.CountCells() == 0);
@@ -219,7 +256,8 @@ TEST(FoliageEditor_RecordGrowsWithTheChange) {
     StrokeBench bench;
     (void)bench.surface.AddPlate(0.0);
     REQUIRE(bench.PaintOnce(0.0, 0.0) == BrushCount);
-    auto painted = FoliageChangeStep::Make(bench.Current(), Move(bench.sink.changes));
+    auto painted =
+        FoliageChangeStep::Make(bench.Current(), Move(bench.sink.changes), Move(bench.sink.rows));
     REQUIRE(painted);
     CHECK(painted.Value()->SnapshotBytes() == BrushCount * sizeof(FoliageInstance));
     CHECK(painted.Value()->BoxCount() == 1 && !painted.Value()->TouchesObjects());
@@ -228,7 +266,8 @@ TEST(FoliageEditor_RecordGrowsWithTheChange) {
     Array<FoliageKeyChange> changes(FoliageAllocator());
     FoliageInstanceEdit edit = BeginEdit(bench, Span<const FoliageInstanceKey>(&keys[0], 1));
     REQUIRE(edit.Move(Shift(0.0, 0.0, 5.0)) && edit.Finish(changes));
-    auto moved = FoliageChangeStep::Make(bench.Current(), Move(bench.sink.changes));
+    auto moved =
+        FoliageChangeStep::Make(bench.Current(), Move(bench.sink.changes), Move(bench.sink.rows));
     REQUIRE(moved);
     CHECK(moved.Value()->SnapshotBytes() == 2 * sizeof(FoliageInstance));
 
@@ -237,6 +276,90 @@ TEST(FoliageEditor_RecordGrowsWithTheChange) {
     CHECK(moved.Value()->Apply(true) && moved.Value()->AppendChanged(none, none) == 1);
     CHECK(moved.Value()->Apply(true) && moved.Value()->AppendChanged(none, none) == 0);
     CHECK(math::Abs(PlaceOf(bench.Current(), keys[0]).z) < Tolerance && none.IsEmpty());
+}
+
+// 바닥의 줄도 단계에 든다. 되돌리고 다시 해도 번호는 그대로이고, 끝난 칸의 줄은 빠진다.
+TEST(FoliageEditor_BaseRowsAreRecorded) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    REQUIRE(bench.PaintOnce(0.0, 0.0) == BrushCount);
+    World& world = bench.Current();
+    const ObjectHandle cell = bench.sink.changes[0].cell;
+    FoliageBaseRef rock(FoliageAllocator());
+    rock.component.entity = Guid{7, 7};
+    REQUIRE(rock.component.subPath.TryAssign("mesh"));
+    FoliageRowChanges rows;
+    REQUIRE(rows.bases.TryEmplaceBack());
+    FoliageBaseChange& row = rows.bases[0];
+    row.cell = cell;
+    REQUIRE(rock.CopyTo(row.before));
+    rock.worldTransform.translation = Vec3d(10.0, 0.0, 0.0);
+    REQUIRE(rock.CopyTo(row.after));
+    uint32 number = 0;
+    REQUIRE(world.With<FoliageCellComponent>(cell, [&](FoliageCellComponent& value) noexcept {
+        auto added = value.FindOrAddBase(rock);
+        CHECK(added);
+        number = added ? added.Value() : 0;
+    }));
+    row.base = number;
+
+    auto step =
+        FoliageChangeStep::Make(world, Array<FoliageBlockChange>(FoliageAllocator()), Move(rows));
+    REQUIRE(step);
+    const usize bytes = step.Value()->SnapshotBytes();
+    CHECK(bytes == 2 * (sizeof(FoliageBaseRef) + StringView("mesh").ByteCount()));
+    const auto placeOf = [&]() noexcept {
+        double x = 0.0;
+        CHECK(
+            world.With<FoliageCellComponent>(cell, [&](const FoliageCellComponent& value) noexcept {
+                x = value.Bases()[number].worldTransform.translation.x;
+            }));
+        return x;
+    };
+    CHECK(placeOf() == 10.0);
+    CHECK(step.Value()->Apply(true) && placeOf() == 0.0);
+    CHECK(step.Value()->Apply(false) && placeOf() == 10.0);
+
+    editor::ObjectRemapInput input;
+    input.ended = Span<const ObjectHandle>(&cell, 1);
+    editor::ObjectRemapTable table(FoliageAllocator());
+    REQUIRE(table.Build(input));
+    auto remapped = step.Value()->RemapObjects(table);
+    CHECK(remapped && remapped.Value() && step.Value()->SnapshotBytes() == 0);
+}
+
+// 볼륨의 줄도 단계에 든다. 끝난 칸의 줄은 빠진다.
+TEST(FoliageEditor_VolumeRowsAreRecorded) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    REQUIRE(bench.PaintOnce(0.0, 0.0) == BrushCount);
+    World& world = bench.Current();
+    const Array<FoliageInstanceKey> keys = AllKeys(bench);
+    const Guid volume{7, 7};
+    REQUIRE(OwnAll(world, keys, volume));
+    FoliageRowChanges rows;
+    REQUIRE(rows.volumes.TryEmplaceBack());
+    FoliageVolumeChange& row = rows.volumes[0];
+    row.cell = keys[0].cell;
+    row.volume = ValueOf(world, keys[0]).volume;
+    row.before.entity = volume;
+    REQUIRE(row.before.subPath.TryAssign("box"));
+    REQUIRE(ApplyFoliageVolumeChange(world, row, false) && VolumeOf(world, keys[0]) == Guid{});
+
+    auto step =
+        FoliageChangeStep::Make(world, Array<FoliageBlockChange>(FoliageAllocator()), Move(rows));
+    REQUIRE(step);
+    CHECK(step.Value()->SnapshotBytes() ==
+          2 * sizeof(SoftEntityId) + StringView("box").ByteCount());
+    CHECK(step.Value()->Apply(true) && VolumeOf(world, keys[0]) == volume);
+    CHECK(step.Value()->Apply(false) && VolumeOf(world, keys[0]) == Guid{});
+
+    editor::ObjectRemapInput input;
+    input.ended = Span<const ObjectHandle>(&keys[0].cell, 1);
+    editor::ObjectRemapTable table(FoliageAllocator());
+    REQUIRE(table.Build(input));
+    auto remapped = step.Value()->RemapObjects(table);
+    CHECK(remapped && remapped.Value() && step.Value()->SnapshotBytes() == 0);
 }
 
 // 스크립트를 다시 읽으면 칸의 handle이 바뀐다. 끝난 칸의 것은 빼고, Level이 끝났으면 단계가 끝난다.
@@ -248,7 +371,7 @@ TEST(FoliageEditor_ChangeStepFollowsReloadedCells) {
     const ObjectHandle first = bench.sink.changes[0].cell;
     const ObjectHandle second = bench.sink.changes[1].cell;
     const usize lost = bench.sink.changes[1].after.Size() * sizeof(FoliageInstance);
-    auto step = FoliageChangeStep::Make(world, Move(bench.sink.changes));
+    auto step = FoliageChangeStep::Make(world, Move(bench.sink.changes), Move(bench.sink.rows));
     REQUIRE(step);
     const usize bytes = step.Value()->SnapshotBytes();
 

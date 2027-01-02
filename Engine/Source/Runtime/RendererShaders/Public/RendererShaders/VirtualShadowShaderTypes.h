@@ -28,6 +28,8 @@ ROCKS_SHADER_TYPE_NAME(VirtualShadowRequestComputeType, "VirtualShadowRequestCom
 ROCKS_SHADER_TYPE_NAME(VirtualShadowDirectionalMaskComputeType,
                        "VirtualShadowDirectionalMaskCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowLocalMaskComputeType, "VirtualShadowLocalMaskCompute");
+// 시각화(13.6절)다.
+ROCKS_SHADER_TYPE_NAME(VirtualShadowVisualizeComputeType, "VirtualShadowVisualizeCompute");
 // 보통 메시를 페이지에 나눠 놓고(고르기, 간접 인자, 정렬) 그린다(5.5절). 뒤의 둘은 정점 입력마다
 // 있다.
 ROCKS_SHADER_TYPE_NAME(VirtualShadowMeshCullComputeType, "VirtualShadowMeshCullCompute");
@@ -68,6 +70,7 @@ inline constexpr char VirtualShadowMeshInstancesName[] = "virtualShadowMeshInsta
 inline constexpr char VirtualShadowMeshStatsName[] = "virtualShadowMeshStats";
 inline constexpr char VirtualShadowDirectionalMaskName[] = "virtualShadowDirectionalMask";
 inline constexpr char VirtualShadowLocalMaskName[] = "virtualShadowLocalMask";
+inline constexpr char VirtualShadowVisualizedName[] = "virtualShadowVisualized";
 inline constexpr char VirtualShadowHzbPagesName[] = "virtualShadowHzbPages";
 inline constexpr char VirtualShadowHzbStateName[] = "virtualShadowHzbState";
 inline constexpr char VirtualShadowHzbMipNames[][21] = {

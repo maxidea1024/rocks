@@ -38,6 +38,9 @@ struct CornellBakeDesc {
     // 누적 값과 견주는 시험이 많아 기본은 denoise하지 않는다.
     LightBakeDenoiseMode denoise = LightBakeDenoiseMode::None;
     LightBakeDenoiser denoiser = LightBakeDenoiser::FireflyRemover;
+    // 상자를 지은 뒤, 추출하기 전에 장면에 더한다. 거짓이면 준비가 실패한다.
+    bool (*decorate)(Fixture& fixture, void* context) noexcept = nullptr;
+    void* decorateContext = nullptr;
 };
 
 // Cornell box를 만들고 추출해 끝까지 굽는 시험 장면이다(Docs/Design/Ignis 14.10.13절).
@@ -60,7 +63,8 @@ public:
         CornellBoxOptions options;
         options.lightMobility = desc.lightMobility;
         if (!fixture_.ready || !fixture_.Build(options) || !SetResolutions() ||
-            (desc.isPhysicalLight && !MakeLightPhysical())) {
+            (desc.isPhysicalLight && !MakeLightPhysical()) ||
+            (desc.decorate != nullptr && !desc.decorate(fixture_, desc.decorateContext))) {
             return false;
         }
 

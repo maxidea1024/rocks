@@ -46,8 +46,6 @@ namespace rocks {
 
 namespace {
 
-constexpr LogCategory LogMaterialDependencies{"Material.Dependencies"};
-
 // outermost 객체 package의 에셋 id다. 대표 에셋의 Asset::Id는 로드 때만 채워지므로(Package.h)
 // 메모리에서 만든 에셋도 맞게 내려고 Package를 본다. 오류: Package가 아니거나(패키지 없는 객체 —
 // PackageWriter도 저장 실패로 다룬다) id가 null이면 InvalidArgument, Registry 조회 오류.
@@ -104,6 +102,8 @@ Result<void> AddAssetOf(const AssetTypeHookContext& context, ObjectHandle target
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+constexpr LogCategory LogMaterialDependencies{"Material.Dependencies"};
+
 // 등록되지 않은 종류의 노드가 있으면 그 노드의 참조가 빠진 채 저장된다는 것을
 // 알린다(지형 14.6.1절). 오류: 할당 실패.
 Result<void> WarnUnknownNodes(const material::MaterialNodeSnapshot& nodes, NamePool& names,

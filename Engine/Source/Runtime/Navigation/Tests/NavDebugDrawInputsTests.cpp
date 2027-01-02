@@ -496,16 +496,29 @@ TEST(NavDebugDraw_GeometryFollowsElements) {
     CHECK(DrawnFrom(fixture, Vec3d(1.0e6, 0.0, 0.0)).Triangles().Size() == BoxTriangles);
 }
 
-// 고정 형상도 보이고, 실행 중 갱신이 없는 World에는 그릴 것이 없다.
+// DynamicModifiersOnly는 다시 지을 때 쓰는 표면의 바닥을 보이고, 실행 중 갱신이 없는 World에는 그릴
+// 것이 없다.
 TEST(NavDebugDraw_GeometryOfOtherGenerations) {
-    AttachFixture frozen(DebugDrawWorld{.layer = StringView(ModifiersOnlyLayer)});
-    REQUIRE(frozen.ready && frozen.AddWideFloor() && frozen.world->BeginPlay() && frozen.Tick());
-    REQUIRE(DrawOnlyInputs(frozen) && Run(frozen, "navigation.draw_geometry true"));
-    CHECK(Drawn(frozen).Triangles().Size() == BoxTriangles);
-    REQUIRE(Run(frozen, "navigation.draw_geometry false") &&
-            Run(frozen, "navigation.draw_elements true"));
-    // 고정 색인의 바닥과 실행 중 색인의 경계 볼륨이다.
-    CHECK(Drawn(frozen).Lines().Size() == BoxLines * 2);
+    AttachFixture stored(DebugDrawWorld{.layer = StringView(ModifiersOnlyLayer)});
+    REQUIRE(stored.ready && stored.AddWideFloor() && stored.world->BeginPlay() && stored.Tick());
+    REQUIRE(DrawOnlyInputs(stored) && Run(stored, "navigation.draw_geometry true"));
+    const usize ground = Drawn(stored).Triangles().Size();
+    CHECK(ground > 0);
+    // 걸을 수 있는 윗면만 나온다. 가장자리는 agent 반경만큼 좁다.
+    for (const BatchedTriangle& triangle : Drawn(stored).Triangles()) {
+        for (const Vec3d& vertex : {triangle.a, triangle.b, triangle.c}) {
+            CHECK(math::Abs(vertex.z) < 2.0 * SlabHalfZ);
+            CHECK(math::Abs(vertex.x) < WideFloorHalf && math::Abs(vertex.y) < WideFloorHalf);
+        }
+    }
+
+    // modifier는 표면을 바꾸지 않는다.
+    REQUIRE(!stored.AddHole(Center).IsNull() && stored.Tick() && stored.Tick());
+    CHECK(Drawn(stored).Triangles().Size() == ground);
+    REQUIRE(Run(stored, "navigation.draw_geometry false") &&
+            Run(stored, "navigation.draw_elements true"));
+    // 경계 volume과 구멍이다. 바닥은 따라가지 않는다.
+    CHECK(Drawn(stored).Lines().Size() == BoxLines * 2);
 
     AttachFixture fixedMesh(DebugDrawWorld{
         .layer = StringView(R"({ "Navigation": { "runtimeGeneration": "Static" } })")});
@@ -693,9 +706,6 @@ TEST(NavDebugDraw_CollectionIsReused) {
     distance = 0.0;
     CHECK(collects(Center) && !collects(Vec3d(1.0e7, 0.0, 0.0)));
     CHECK(collection.geometry.TriangleCount() == BoxTriangles);
-    // 고정 색인의 바뀜도 본다.
-    REQUIRE(state.frozenIndex.Activate());
-    CHECK(collects(Center) && !collects(Center));
     CHECK(state.index.Remove(components[0]) && collects(Center));
     state.index.Deactivate();
     CHECK(!collects(Center) && !collection.valid && collection.geometry.indices.IsEmpty());

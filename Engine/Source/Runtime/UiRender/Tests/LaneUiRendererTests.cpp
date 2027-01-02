@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/PipelineCreationLog.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -903,12 +904,18 @@ TEST(UiRender_LaneRendererReplacesExternalTextures) {
         CHECK(user.HandleOf(external.Value()) == before);
         const uint64 refreshed = user.TextureContentRevision(external.Value());
         CHECK(refreshed > content);
-        REQUIRE(user.UpdateExternalTexture(external.Value(), after, 16, 32));
+        // 다시 저장한 에셋이 한 채널이 되었다.
+        CHECK(user.UpdateExternalTexture(external.Value(), after, 16, 32,
+                                         UiTextureSampling::Premultiplied)
+                  .Error() == ErrorCode::InvalidArgument);
+        REQUIRE(user.UpdateExternalTexture(external.Value(), after, 16, 32,
+                                           UiTextureSampling::Grayscale));
         CHECK(user.HandleOf(external.Value()) == after);
         CHECK(user.TextureContentRevision(external.Value()) > refreshed);
         auto described = user.DescribeTexture(external.Value());
         REQUIRE(described);
         CHECK(described.Value().width == 16 && described.Value().height == 32);
+        CHECK(described.Value().sampling == UiTextureSampling::Grayscale);
         CHECK(described.Value().format == UiTextureFormat::External);
         owner.ReleaseTexture(first.Value());
         REQUIRE(bench.Settle());
@@ -954,6 +961,9 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
         NullUiRenderer null(bench.allocator);
         CHECK(null.CreateTexture({.width = 2, .height = 2, .format = UiTextureFormat::External}, {})
                   .Error() == ErrorCode::InvalidArgument);
+
+        CHECK(owner.RegisterExternalTexture(handle, 2, 2, UiTextureSampling::AlphaMask).Error() ==
+              ErrorCode::InvalidArgument);
 
         // 아직 잇지 않은 handle(Pending)은 NotReady다.
         auto reserved = bench.lane.ReserveHandle(render::RenderResourceKind::Texture);
@@ -1145,6 +1155,31 @@ TEST(UiRender_LaneRendererBuildsGammaAndLinearSets) {
     CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
     gamma.Close(device);
     CHECK(device.LivePipelines() == 0);
+}
+
+// UI는 캐시를 거치지 않지만 집합의 기록에는 남는다(Docs/Design/PipelinePrewarm 4.1절).
+TEST(UiRender_LaneRendererWritesTheCreationLog) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    testing::UiShaderRegistry types(allocator);
+    REQUIRE(types.ready);
+    render::PipelineCreationLog log;
+    render::testing::RegistryShaderSet shaders(allocator, device, types.registry,
+                                               &testing::FillUiLayout, 0,
+                                               shader::ShaderRenderPathForwardPlus, &log);
+    REQUIRE(shaders.ready);
+    UiLaneRenderer renderer(allocator);
+    REQUIRE(renderer.Open(device, shaders.set, testing::LinearWindow));
+    CHECK(log.Stats().Created() == testing::UiOpenPipelineCount && log.Stats().failed == 0);
+    CHECK(log.Stats().Created() == device.PipelineCreateCalls());
+    render::PipelineCreationRecord slowest[render::PipelineCreationLog::SlowestCount];
+    const usize count = log.Slowest(slowest);
+    CHECK(count == render::PipelineCreationLog::SlowestCount);
+    for (usize index = 0; index < count; ++index) {
+        CHECK(slowest[index].shaders[0][0] != '\0' && slowest[index].shaders[1][0] != '\0');
+    }
+
+    renderer.Close(device);
 }
 
 // 창 없이 표면만 담은 대상은 자기 그래프로 표면을 모두 그리고, 끝나면 뒤의 그래프가 읽을 수 있는

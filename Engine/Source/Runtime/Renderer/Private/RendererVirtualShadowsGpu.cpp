@@ -36,6 +36,7 @@ Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
     slots_ = &slots;
     request_ = VirtualShadowRequestShaders{};
     mask_ = VirtualShadowMaskShaders{};
+    visualize_ = VirtualShadowVisualizeShaders{};
     if (auto opened = polyte_.Open(shaders, slots); !opened) {
         return opened;
     }
@@ -45,6 +46,11 @@ Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
     }
 
     if (auto opened = OpenVirtualShadowMask(*allocator_, shaders, slots, mask_); !opened) {
+        return opened;
+    }
+
+    if (auto opened = OpenVirtualShadowVisualize(*allocator_, shaders, slots, visualize_);
+        !opened) {
         return opened;
     }
 
@@ -168,7 +174,8 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     const bool failed = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
     const PolyteDrawSettings polyteDraws{
         inputs.polyte.maxPixelsPerEdge, inputs.polyte.minPixelsPerEdgeHardware,
-        inputs.polyte.dicingRate, inputs.polyte.computeRaster, inputs.polyte.tessellation};
+        inputs.polyte.dicingRate,       polyte_.Culling().Dicing().Scale(),
+        inputs.polyte.computeRaster,    inputs.polyte.tessellation};
     const bool changed = !(polyteDraws == entry.polyteDraws);
     pages.redrawAll = failed || changed || !settings.cache;
     pages.occlusion = settings.occlusion;

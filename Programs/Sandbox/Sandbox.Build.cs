@@ -24,6 +24,7 @@ using static Rocks.Build.PackageText;
 // --engine runs AudioEngineSubsystem and AudioWorldSubsystem from EngineAudio (keys 1-3 audio check, Docs/Design/AudioSystem section 3.35.11);
 // The sky carrier demo builds its sounds with SoundGraphBuilder (SoundGraph, AudioAssets — Docs/Design/SkyCarrierDemo.ko.md).
 // AudioOpus registers its decoder factory in the AudioDecoderRegistry host service for the engine decoder table (section 3.37.1).
+// VoiceChat: the --engine host owns the VoiceCodecRegistry host service that AudioOpus fills with the voice codec (section 3.69.6).
 // UiCore, UiFramework and UiRender: the --engine window draws a UI status panel over the scene on the same swap chain, and the window swap
 // chain is a UI window surface (Docs/Design/RenderBase section 18.5 item 9); UiRender's module lifetime object registers the UI shader types.
 // UiWidget is an asset type module (WidgetAsset, Docs/Design/UiToolkit section 5 and 51.5): the SandboxSource project asset session starts every
@@ -95,6 +96,9 @@ public sealed class SandboxProgram : ModuleRules
         // 39-EditorAssetSourceHost.ko.md section 39.3 item 3 — ES3).
         bool editorSource = sourceTarget && shaderProvider &&
             (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
+        // The self-test closes the native D3D12 queue (D3D12QueueGate) in Private/Win64 on Windows; Private/Generic replaces it elsewhere.
+        string platformFolder = context.Platform == NativePlatform.Windows ? "Win64" : "Generic";
+        string[] platformFolders = ["Win64", "Generic"];
         // Name under the app icon (Docs/Design/Localization section 6.6).
         PackageText appName = Loc("Sandbox.AppName", "Rocks Sandbox", note: "Application name under the home screen icon.");
         return new()
@@ -122,7 +126,10 @@ public sealed class SandboxProgram : ModuleRules
             // folders.
             Sources = context.Sources(["Programs/Sandbox/Private",
                 .. (editorSource ? ["Programs/Sandbox/EditorSource"] : Array.Empty<string>()),
-                .. (windowTestFixtures ? ["Programs/Sandbox/WindowTests"] : Array.Empty<string>())]),
+                .. (windowTestFixtures ? ["Programs/Sandbox/WindowTests"] : Array.Empty<string>())])
+                .Where(source => platformFolders.All(folder => folder == platformFolder ||
+                    !source.Replace('\\', '/').Contains($"/Programs/Sandbox/Private/{folder}/", StringComparison.Ordinal)))
+                .ToArray(),
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6). Layouts shared
             // by C++ and HLSL are included as <Shared/LayeredSurfaceLayout.h> (Docs/Design/LayeredSurface section 8.2).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared"), context.PathInRoot("Engine/Shaders")],
@@ -133,8 +140,8 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_PINNED_WARP={(pinnedWarp ? 1 : 0)}",
                 $"SANDBOX_WINDOW_TEST_FIXTURES={(windowTestFixtures ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "TextureStreaming", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "WorldText", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "GameFonts", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
-                "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "AudioAssets", "SoundGraph", "EngineAudio", "GameplayAudio", "RasterCodec",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "TextureStreaming", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "WorldText", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "GameFonts", "UiInventorySample", "UiConversationSample", "ScreenCanvas", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
+                "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "AudioAssets", "SoundGraph", "EngineAudio", "VoiceChat", "GameplayAudio", "RasterCodec",
                 "EnginePlume", "PlumeRender",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),

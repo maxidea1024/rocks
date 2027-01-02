@@ -22,20 +22,20 @@ namespace rocks::editor {
 
 namespace {
 
-// 칸 사이 간격이다(들여쓰기·화살표는 ExpanderArrow — UE 10·16).
+// 이름과 그 뒤 표시 사이, 이름 칸 오른쪽의 간격이다.
 constexpr float OutlinerCellGap = 4.0f;
+// 펼침 화살표 왼쪽의 여백과 한 단계의 들여쓰기다(UE SSceneOutlinerTreeRow::GenerateWidgetForColumn
+// — 왼쪽 6, IndentAmount 12). 화살표 16 바로 뒤가 아이콘이다.
+constexpr float OutlinerExpanderInset = 6.0f;
+constexpr float OutlinerIndentAmount = 12.0f;
+// 형식 글 왼쪽의 여백이다(UE SceneOutlinerActorInfoColumn Padding (8, 0, 0, 0)).
+constexpr float OutlinerTypeInset = 8.0f;
 // 아이콘 칸 크기와 그 오른쪽 간격이다(UE FSceneOutlinerDefaultTreeItemMetrics IconSize 16·
 // IconPadding 오른쪽 6 — 41장 41.4절 2).
 constexpr Vec2 OutlinerIconSize{16.0f, 16.0f};
 constexpr float OutlinerIconGap = 6.0f;
-// 아이콘 색은 행 글자색이다(UE UseForeground — 표 행 글자 TableRowStyle text·selectedText와 같은
-// White).
-constexpr ui::ThemeSlot OutlinerIconColor = ui::ThemeSlot::White;
 // 게임이 만든 Actor의 이름 색이다(UE FSceneOutlinerCommonLabelData::GetForegroundColor).
 constexpr LinearColor OutlinerGameOnlyColor{0.9f, 0.8f, 0.4f, 1.0f};
-// 올린 행·번갈이 행 바탕의 불투명도다(견본·Asset Browser 목록과 같다).
-constexpr float OutlinerHoveredRowOpacity = 0.45f;
-constexpr float OutlinerAlternateRowOpacity = 0.65f;
 
 Result<void> PlaceOutlinerCell(ui::Element& child, const ui::Geometry& row, float x,
                                Vec2 size) noexcept {
@@ -125,8 +125,8 @@ Result<void> OutlinerRow::Initialize() noexcept {
 
     visibility_ = visibility.Value();
     expander_ = expander.Value();
-    // 계층 선을 그린다(UE SSceneOutliner — SExpanderArrow ShouldDrawWires).
-    expander_->SetDrawWires(true);
+    // 상수라 실패하지 않는다.
+    (void)expander_->SetIndentAmount(OutlinerIndentAmount);
     icon_ = icon.Value();
     icon_->SetDesiredSize(OutlinerIconSize);
     icon_->SetVisibility(ui::Visibility::HitTestInvisible);
@@ -203,7 +203,7 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
         isCurrent_ = false;
         current_->SetVisibility(ui::Visibility::Collapsed);
         bound = icon_->SetStyleBrush(
-            ui::StyleBrush::Svg(OutlinerWorldIcon, OutlinerIconSize, OutlinerIconColor));
+            ui::StyleBrush::SvgForeground(OutlinerWorldIcon, OutlinerIconSize));
         if (bound) {
             bound = BindWorld();
         }
@@ -231,8 +231,8 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
                 item.expanded && item.hasChildren ? OutlinerFolderOpenIcon : OutlinerFolderIcon,
                 OutlinerIconSize, OutlinerFolderIconColor));
         } else if (bound) {
-            bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(view_.ClassIcon(entry.typeId),
-                                                             OutlinerIconSize, OutlinerIconColor));
+            bound = icon_->SetStyleBrush(
+                ui::StyleBrush::SvgForeground(view_.ClassIcon(entry.typeId), OutlinerIconSize));
         }
 
         if (bound) {
@@ -443,13 +443,13 @@ Result<void> OutlinerRow::Arrange(const ui::Geometry& geometry) noexcept {
     const ui::HeaderColumnLayout eyeColumn = header->ColumnLayout(OutlinerVisibilityColumn);
     auto arranged =
         PlaceOutlinerCell(*visibility_, geometry, eyeColumn.x, {eyeColumn.width, geometry.size.y});
-    float x = labelColumn.x + OutlinerCellGap;
+    float x = labelColumn.x + OutlinerExpanderInset;
     const Vec2 expanderSize = expander_->ComputeDesiredSize(1);
     if (arranged) {
         arranged = PlaceOutlinerCell(*expander_, geometry, x, {expanderSize.x, geometry.size.y});
     }
 
-    x += expanderSize.x + OutlinerCellGap;
+    x += expanderSize.x;
     if (arranged) {
         arranged = PlaceOutlinerCell(*icon_, geometry, x, OutlinerIconSize);
     }
@@ -468,30 +468,12 @@ Result<void> OutlinerRow::Arrange(const ui::Geometry& geometry) noexcept {
 
     type_->SetVisibility(typeColumn.visible ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (arranged && typeColumn.visible) {
-        const float width = typeColumn.width - 2 * OutlinerCellGap;
-        arranged = PlaceOutlinerCell(*type_, geometry, typeColumn.x + OutlinerCellGap,
+        const float width = typeColumn.width - OutlinerTypeInset;
+        arranged = PlaceOutlinerCell(*type_, geometry, typeColumn.x + OutlinerTypeInset,
                                      {width > 0 ? width : 0.0f, type_->GetDesiredSize().y});
     }
 
     return arranged;
-}
-
-Result<void> OutlinerRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = OutlinerHoveredRowOpacity;
-    } else if (item_.listIndex % 2 != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Header);
-        background.opacity = OutlinerAlternateRowOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
 }
 
 Result<void> OutlinerRow::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {

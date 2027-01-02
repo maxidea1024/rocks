@@ -3,11 +3,10 @@
 #include <Base/Types.h>
 #include <Collision/BodySettings.h>
 #include <Core/Containers/Array.h>
-#include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <EngineAssets/ComponentAssetLoader.h>
-#include <Foliage/Display/FoliageMeshLook.h>
+#include <Foliage/Display/FoliageMeshPiece.h>
 #include <Foliage/FoliageAllocator.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Lights/LightingChannels.h>
@@ -41,14 +40,6 @@ struct FoliageTypeOrigin {
     AssetManager* manager = nullptr;
 };
 
-// 식생마다 놓는 메시 하나다. 정적 메시 타입은 하나이고 변환도 하나(항등)다.
-struct FoliageMeshPiece : FoliageMeshLook {
-    // 식생의 원점에 대한 변환이다. 비어 있지 않다.
-    Array<Transform> transforms{FoliageAllocator()};
-    // transforms에 항등이 아닌 것이 있을 수 있다. 정적 메시 타입은 늘 false다.
-    bool hasOffsets = false;
-};
-
 // 식생 타입 에셋의 값을 옮긴 것이다(Docs/Design/Foliage 8.5절). 에셋 객체는 다른 Registry에 있고
 // 다시 저장하면 바뀌므로, 만드는 쪽은 이 사본만 읽는다. 같은 에셋을 쓰는 칸들이 나눠 쓰고, 만든 뒤
 // 바뀌지 않는다. 각 값의 뜻은 FoliageType을 본다.
@@ -72,6 +63,20 @@ struct FoliageTypeValues final : ComponentAssetShared {
     // 않는다.
     bool IsAlwaysNavigable() const noexcept {
         return navigationGeometryExport == NavigationGeometryExport::Always;
+    }
+
+    // foliage.density_scale에 따라 실제로 줄어드는 타입인지다. 게임의 결과를 바꾸는 식생은 서버와
+    // 클라이언트가 달라지므로 줄이지 않는다. hasCollision은 HasCollision의 답이다.
+    bool ScalesDensity(bool hasCollision) const noexcept {
+        return enableDensityScaling && !hasCollision && !IsAlwaysNavigable();
+    }
+
+    // 조명 굽기가 이 식생을 빛을 가리는 것으로 굽는지다. 화면과 굽기가 달라질 수 있는 식생(움직임,
+    // 줄이기, 로드 때 버리기)은 굽지 않는다. 표시 컴포넌트의 castStaticShadow가 이 값이다. Ignis의
+    // 판정(ExtractSavedInstances)과 같아야 한다.
+    bool OccludesBakedLight(bool hasCollision) const noexcept {
+        return mobility == ComponentMobility::Static && castShadow && castStaticShadow &&
+               !ScalesDensity(hasCollision) && !enableDiscardOnLoad;
     }
 
     // foliage.cull_distance_scale을 곱한 거리다(cm). 0(자르지 않음)이 아니던 거리는 0이 되지
@@ -99,6 +104,8 @@ struct FoliageTypeValues final : ComponentAssetShared {
     bool castShadow = true;
     bool castDynamicShadow = true;
     bool castContactShadow = true;
+    // 표시 컴포넌트에는 OccludesBakedLight의 답을 쓴다.
+    bool castStaticShadow = true;
     bool castShadowAsTwoSided = false;
     bool affectDynamicIndirectLighting = true;
     bool affectDistanceFieldLighting = false;
@@ -136,7 +143,8 @@ private:
                             const FoliageTypeStaticMesh& type) noexcept;
     Result<void> CopyPieces(const FoliageTypeOrigin& origin, const FoliageTypeActor& type) noexcept;
     bool HasSamePieces(const FoliageTypeValues& other) const noexcept;
-    Result<void> ApplyRendering(FoliageInstancedStaticMeshComponent& component) const noexcept;
+    Result<void> ApplyRendering(FoliageInstancedStaticMeshComponent& component,
+                                bool hasCollision) const noexcept;
     Result<void> ApplyCollision(FoliageInstancedStaticMeshComponent& component,
                                 bool hasCollision) const noexcept;
 };

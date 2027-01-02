@@ -3872,6 +3872,8 @@ struct alignas(16) HeterogeneousVolumeConstants {
     // 0/1, 가림 광선 수 x, y)와 (가림 볼륨 해상도 xyz, 가림 광선의 길이 cm)다(float).
     shader::ShaderFloat4 hvIndirect;
     shader::ShaderFloat4 hvAmbientOcclusion;
+    // 컴포넌트의 custom primitive data다(Docs/Design/Renderer 58.5절). 쓰지 않은 값은 0이다.
+    shader::ShaderFloat4 hvCustomPrimitiveData[9];
 };
 
 } // namespace rocks::render

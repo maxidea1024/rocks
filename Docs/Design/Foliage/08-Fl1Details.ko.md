@@ -42,6 +42,7 @@
 | `mobility` | Static | 컴포넌트 |
 | `startCullDistance`, `endCullDistance`(cm) | 0, 0 | `SetCullDistances`. 앞은 흐려지기 시작하는 거리(머티리얼이 PerInstanceFadeAmount를 쓸 때만), 뒤는 자르는 거리다. 뒤가 0이면 자르지 않는다 |
 | `castShadow`, `castDynamicShadow`, `castContactShadow`, `affectDynamicIndirectLighting` | 켬 | 컴포넌트 |
+| `castStaticShadow` | 켬 | 조명 굽기(8.9절). 컴포넌트에는 굽는 타입일 때만 켠다 |
 | `affectDistanceFieldLighting`, `castShadowAsTwoSided`, `receivesDecals` | 끔 | 컴포넌트 |
 | `visibleInRayTracing`, `visibleInReflectionCaptures`, `evaluateWorldPositionOffset` | 켬 | 컴포넌트 |
 | `worldPositionOffsetDisableDistance` | 0 | 컴포넌트 |
@@ -52,7 +53,7 @@
 | `enableDensityScaling`, `enableCullDistanceScaling`, `enableDiscardOnLoad` | 끔 | 8.7절 |
 | `mesh`(`ObjectRef<StaticMesh>`), `overrideMaterials`(`Array<ObjectRef<MaterialBase>>`) | 없음 | 컴포넌트(`FoliageTypeStaticMesh`) |
 
-- 그림자 항목은 `castShadow`가 켜졌을 때만, `castShadowAsTwoSided`는 `castDynamicShadow`도 켜졌을 때만 편집할 수 있다(`EnableIf`, UE와 같다).
+- 그림자 항목은 `castShadow`가 켜졌을 때만, `castShadowAsTwoSided`는 `castDynamicShadow`나 `castStaticShadow`도 켜졌을 때만 편집할 수 있다(`EnableIf`). UE는 `castDynamicShadow`만 본다. 굽기도 이 값을 쓰므로 넓혔다.
 - **메시와 재질은 hard 참조다**(UE와 같다). 소프트로 두면 쿠킹이 따라가지 않아(`CookConfig::cookSoftReferences`의 기본은 끔) 게임에 타입만 있고 메시가 없다. 재질이 인스턴스 메시에 쓰인다는 표시도 hard 참조를 따라 정해진다. 전용 서버에도 충돌에 쓸 메시가 함께 실린다.
 - 가상 텍스처와 물리 재질은 컴포넌트와 같은 타입으로 두려고 소프트 참조다. `FoliageTools`의 쿠킹 처리기가 이 에셋의 소프트 의존을 어느 프로필에서나 따라간다.
 
@@ -63,7 +64,8 @@ UE에 있으나 지금 넣지 않는 것:
 | 칠하기, 놓기, 다시 적용 | FL2에서 더한다 |
 | 절차 배치 | FL5에서 더한다 |
 | `includeInHlod` | HLOD(CR36)가 읽을 때 더한다 |
-| `castStaticShadow`, `affectIndirectLightingWhileHidden`, 라이트맵 해상도와 종류 | 굽기가 식생을 읽을 때 더한다(8.9절). 라이트맵 해상도와 종류는 Ignis의 IG10 뒤다 |
+| `affectIndirectLightingWhileHidden` | Ignis의 IG3e4 뒤에 정한다. 숨긴 액터의 식생은 지금 굽지 않는다 |
+| 라이트맵 해상도와 종류 | Ignis의 IG10(인스턴스의 표면 라이트맵) 뒤다 |
 | `useAsOccluder`, `polytePixelProgrammableDistance`, 광선 추적의 WPO | 컴포넌트에 값은 있지만 렌더러가 읽지 않는다 |
 | `ShadowCacheInvalidationBehavior` | 대응하는 컴포넌트 값이 없다. 가상 그림자 맵(FLD18과 같은 때)에서 정한다 |
 | `ComponentClass`, 클래스로 만든 타입, 인스턴스가 피해를 받는 이벤트 | 스크립트로 식생을 다루는 단계가 없다. 필요할 때 단계로 더한다 |
@@ -107,15 +109,15 @@ UE에 있으나 지금 넣지 않는 것:
 
 묶음(`FoliageEditBlock`)은 타입 하나의 인스턴스이고 `types_`와 순서와 수가 같다. 인스턴스는 식생 번호 순이다. 새 번호는 늘 가장 크므로 끝에 붙고, 지우면 순서를 지키며 당긴다. 그래서 번호로 찾기는 이분 탐색이고 해시가 필요 없다. 묶음마다 다음 번호를 저장한다.
 
-에디터에서 칸 액터를 복제하면 `bases_`의 바닥 가운데 함께 복제한 액터만 사본으로 바뀌고 나머지는 원래 바닥을 가리킨다(`ActorDuplicator`). 사본도 제자리이므로 새 식생은 entityGuid가 작은 쪽이 받는다. 에셋 고르기는 기반 타입을 따라 올라가며 견주므로 `FoliageType` 필드에 파생 에셋이 모두 보인다(`AssetPicker.cpp`).
+에디터에서 칸 액터는 복제하지 못한다(FL4d). 바닥을 복제하면 식생이 따라 복사된다([12.7절](12-Fl4Details.ko.md)). 에셋 고르기는 기반 타입을 따라 올라가며 견주므로 `FoliageType` 필드에 파생 에셋이 모두 보인다(`AssetPicker.cpp`).
 
-**저장 형식.** `FoliageEditDataFormat`: 마커, 판 1, 묶음 수, 묶음마다 다음 번호와 인스턴스 수와 필드별 열. 같은 자료는 같은 byte다.
+**저장 형식.** `FoliageEditDataFormat`: 마커, 판 1(볼륨의 열을 더한 13.6절에서 2), 묶음 수, 묶음마다 다음 번호와 인스턴스 수와 필드별 열. 같은 자료는 같은 byte다.
 
 - 읽을 때 보는 것: 묶음 수가 `types_`와 같음, 번호가 오름차순이고 다음 번호보다 작음, 값이 유한함, 회전이 단위 길이, 바닥 번호가 `bases_` 안, 남는 byte 없음. 어긋나면 `CorruptData`이고 자료는 빈다(레벨은 읽기 전용으로 열린다). 새 판은 `Unsupported`다.
 - 0 byte 행은 `types_`가 비었을 때만 쓴다. 인스턴스를 모두 지운 칸은 묶음과 다음 번호를 그대로 적는다. 0 byte로 쓰면 다음 번호를 잃어 지운 번호를 다시 쓰게 된다.
 - 행이 없으면(hook을 부르지 않는다) 등록할 때 `types_`의 수만큼 빈 묶음을 만든다.
 
-**바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `RestoreInstances`(지운 것을 옛 번호로 되살린다), `FindOrAddType`, `FindOrAddBase`, `SetBaseTransform`이다. `FindOrAddBase`는 컴포넌트와 저장된 변환이 모두 같은 바닥에만 같은 번호를 준다(9.5절). 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
+**바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `RestoreInstances`(지운 것을 옛 번호로 되살린다), `FindOrAddType`, `FindOrAddBase`, `SetBase`(바닥 한 줄을 통째로 바꾼다)이다. `FindOrAddBase`는 컴포넌트와 저장된 변환이 모두 같은 바닥에만 같은 번호를 준다(9.5절). 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
 
 빈 묶음은 저장할 때도 남는다. 쓰지 않는 타입과 바닥은 `FoliageCellEditData::RemoveUnused`가 한 번에 빼고 번호를 다시 매긴다. 칸의 자료를 통째로 복사하고(`CopyEditData`) 맞바꾸는(`SwapEditData`) 정리 명령만 쓴다(11.6절).
 
@@ -160,7 +162,7 @@ UE에 있으나 지금 넣지 않는 것:
 - 등록된 컴포넌트에 `SetInstances`로 새 묶음을 넣으면 같은 번호끼리 견줘 변환이 달라진 자리의 타일만 다시 만든다. 그래서 편집 자료가 바뀐 묶음을 다시 만들 때 인스턴스의 순서를 지킨다(식생 번호 순, 8.4절). 하나를 지우면 뒤가 모두 당겨지므로, 지우기에는 인스턴스 하나를 지우는 함수를 쓴다.
 - 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `navigationGeometryExport`(`WhenCollidable` 기본, `Always`, `Never`. UE `CustomNavigableGeometry`)로 바꾼다. 이 값을 `PrimitiveComponent::SetNavigationGeometryExport`에 그대로 옮긴다.
 - `Always`인 식생은 충돌이 없어도 게임의 결과(길)를 바꾼다. 그래서 충돌이 있는 식생과 같이 다룬다: 밀도 배율을 따르지 않고, 게임에서 한도 없이 바로 만들고, 전용 서버의 쿠킹에 남긴다. UE는 이런 식생도 줄이고, 편집기에서 지은 navmesh에는 그대로 둔다.
-- 알려진 한계: 갱신 방식이 `DynamicModifiersOnly`인 게임에서, navmesh가 형상을 고정한 뒤에 스트리밍으로 온 칸의 식생은 다시 짓는 tile에서 빠진다. 식생의 컴포넌트는 레벨을 편입한 다음 Tick에 생기는데, 고정에 더하는 것은 편입하는 동안 등록된 형상뿐이기 때문이다(내비게이션 5.5절). 저장한 tile에는 식생이 들어 있으므로 modifier가 바뀌지 않는 곳은 맞다. Navigation 세션에 알렸다.
+- 갱신 방식이 `DynamicModifiersOnly`인 게임에서는, 식생의 컴포넌트가 레벨을 편입한 다음 Tick에 생겨 고정된 형상에 들지 못한다. 이것은 엔진이 푼다([내비게이션 14장](../Navigation/README.ko.md), NV14): 저장할 때 편집 World에 있던 인스턴스 메시를 tile의 중간 결과에 함께 저장하므로, 다시 지은 tile에도 남는다. 식생이 지킬 것은 하나다. navmesh를 짓고 저장하는 동안 편집 World에 식생의 인스턴스 메시가 있어야 한다. NV14 전에는 다시 짓는 tile에서 식생이 빠진다. 우회하는 코드를 넣지 않는다.
 
 ## 8.7 배율
 
@@ -204,7 +206,7 @@ UE와 다른 점:
 
 키에 넣는 것: 형식의 판(`WriteLevelKey`), 칸의 번호와 타입 에셋마다의 지문(`WriteComponentKey`), 구워 넣는 레벨의 모든 의존의 지문(`WriteEmbeddedLevelKey`; 레벨은 본문의 소프트 참조를 Hard로 적으므로 종류를 가리지 않는다). 칸의 번호는 인스턴스의 난수를 정한다. 쿠킹은 본문을 World가 아닌 임시 Registry에 풀므로 번호는 노드의 outer에서 읽는다. 쿠커는 메시를 열지 않는다.
 
-에디터 소스(`EditorAssetSource`)로 실행하는 Tryout은 편집 자료를 복제한다. 본문은 쿠킹처럼 다시 쓰여 편집 전용인 바닥과 Actor의 표가 가지 않으므로, 인스턴스의 바닥 번호는 없음으로 쓴다(`FoliageEditTables::Left`). Tryout에는 바닥을 고치는 도구가 없어 쓸 곳도 없다.
+에디터 소스(`EditorAssetSource`)로 실행하는 Tryout은 편집 자료를 복제한다. 본문은 쿠킹처럼 다시 쓰여 편집 전용인 바닥, Actor, 볼륨의 표가 가지 않으므로, 인스턴스의 바닥과 볼륨 번호는 없음으로 쓴다(`FoliageEditTables::Left`). Tryout에는 그것을 고치는 도구가 없어 쓸 곳도 없다.
 
 **스트리밍 셀의 크기.** 표시 액터는 저장하지 않으므로 칸 액터의 크기는 `FoliageCellComponent`가 답한다. 인스턴스마다 메시의 상자를 옮겨 합친 상자다. 저장은 늘 `TryBoundsFromAssets`로 묻는다. 메시를 읽었는지에 따라 행이 달라지지 않게 한다. 크기를 모르는 타입의 식생은 자리만 넣고, 아는 타입이 하나도 없으면 답하지 않는다.
 
@@ -218,16 +220,20 @@ UE와 다른 점:
 
 Ignis는 저장하지 않는 액터를 굽지 않는다(`ExtractWorld.cpp`). 카메라에 따라 있고 없는 grass 때문이다. 식생은 저장한 자료에서 늘 똑같이 만들어지므로 그 까닭이 맞지 않는다. 그대로 두면 나무가 구운 그림자와 간접광에서 빠진다. UE는 Static 식생에 인스턴스마다 표면 라이트맵을 굽는다.
 
-- FL1에서는 굽지 않는다. 표시 컴포넌트의 `castStaticShadow`를 grass처럼 끈다. 켜면 굽지 않은 것을 게임이 "구워짐"으로 보아 그림자를 잃는 설정이 있다(`render.shadow.unbuilt_preview_in_game`).
-- 굽기는 따로 단계(FL15)로 한다. 차례는 나무가 가리고 볼륨 라이트맵을 받는 것이 먼저, 인스턴스마다의 표면 라이트맵(Ignis IG10)이 나중이다. 지금 저장되는 인스턴스 메시도 앞의 상태다.
+- 차례는 나무가 가리고 볼륨 라이트맵을 받는 것(FL15의 앞부분)이 먼저, 인스턴스마다의 표면 라이트맵(Ignis IG10)이 나중이다. 저장되는 인스턴스 메시도 앞의 상태다. 앞부분의 설계는 Ignis 14.8.11절이다.
+- 표시 컴포넌트의 `castStaticShadow`는 빛을 가리도록 굽는 타입에서만 켠다(`FoliageTypeValues::OccludesBakedLight`). `FoliageWorldSubsystem`은 인스턴스를 놓을 때마다 칸, 타입, 조각의 번호를 `BakedInstanceOrigin`으로 적는다. 렌더 장면이 그것으로 구운 자료의 항목을 찾고, 없으면 이동 물체의 그림자로 그린다. 칠한 뒤에는 묶음이 한 Tick 동안 그대로일 때 자리의 해시를 적는다. 규칙은 Ignis 14.8.12절이다.
 
-Ignis와 정한 모양:
+`FoliageTools`의 `FoliageInstanceSource`가 저장한 식생을 굽기에 낸다. 모듈이 `LevelAssetsEditor`의 등록부(`SavedInstanceSourceRegistry`)에 `FoliageCellComponent`의 소스로 올린다. Ignis는 식생을 모르고, 게임에 들어가는 `Foliage`는 Ignis를 모른다.
 
-- Ignis에 컴포넌트 타입마다 함수를 올리는 등록부를 둔다. 추출이 저장되는 액터를 훑다가 `FoliageCellComponent`를 만나면 `FoliageTools`가 올린 함수를 부른다. Ignis는 식생을 모르고, 게임에 들어가는 `Foliage`는 Ignis를 모른다. 등록부는 FL1이 트렁크에 들어간 뒤 Ignis 세션이 만든다.
-- 함수는 표시 컴포넌트가 아니라 **저장한 자료**에서 값을 낸다: 묶음마다 메시, 재질, 그림자 깃발, 인스턴스마다 월드 변환과 식생 번호. 표시 컴포넌트를 쓰면 품질 설정의 밀도 배율이 결과에 구워지고, 아직 읽지 못한 것이 빠진다.
-- 차례는 늘 같다(묶음 순서, 그 안에서 식생 번호 순). 결과를 붙이는 열쇠는 칸 액터의 entityGuid, 컴포넌트 경로, 타입 에셋, 식생 번호다. 묶음 번호는 정리(11.6절)가 바꾸므로 쓰지 않는다.
-- Static인 타입만 굽는다. 볼륨 라이트맵의 벽돌은 그림자를 드리우는 것 둘레에서 잘게 나뉘므로, 풀처럼 작은 타입을 굽기에서 빼는 필드를 타입에 더한다.
-- 인스턴스 100만 개의 추출 시간, 장면 파일의 크기, 워커의 메모리를 먼저 잰다.
+- 표시 컴포넌트가 아니라 **저장한 자료**에서 값을 낸다. 표시 컴포넌트를 쓰면 품질 설정의 밀도 배율이 결과에 구워지고, 아직 읽지 못한 것이 빠진다.
+- 묶음은 (타입, 메시 조각, 조각의 변환)마다 하나이고, 인스턴스의 번호는 식생 번호다. 메시가 빈 조각은 묶음이 없지만 번호는 차지한다. 결과의 키에 묶음의 자리는 쓰지 않는다. 정리(11.6절)가 자리를 바꾼다.
+- 타입을 읽는 일은 화면과 한 벌이다. `FoliageInstanceLook::Read`가 `FoliageTypeValues`의 답을 공개한다. 식생의 자리에 조각을 놓는 식도 하나다(`FoliagePlacedInstance::ToTransform`, `FoliageMeshPiece::Place`).
+- 타입은 에디터 패키지에서 읽으므로 저장하지 않은 편집도 들어간다. 저장하지 않은 충돌 설정도 밀도 배율을 따르는지를 바꾼다.
+- **묶음은 빼지 않고 깃발로 알린다.** 굽는 것은 Static이고, `castShadow`와 `castStaticShadow`가 켜져 있고, 게임이 없애지 않는 타입이다. 밀도 배율을 실제로 따르는 타입(`FoliageTypeValues::ScalesDensity`)과 `enableDiscardOnLoad`인 타입은 굽지 않는다. 구우면 나무 없는 그늘이 남는다. UE에는 없는 규칙이다.
+- 볼륨 라이트맵의 벽돌은 그림자를 드리우는 것 둘레에서 잘게 나뉜다. 풀처럼 작은 타입은 `castStaticShadow`를 끄면 굽기에서 빠진다.
+- 메시가 없거나 값이 틀리거나 열지 못하는 타입은 Warning을 남기고 그 타입만 뺀다. Actor를 놓는 타입은 묶음이 없다. 놓은 Actor가 저장되어 있다.
+
+인스턴스 100만 개의 추출 시간, 장면 파일의 크기, 워커의 메모리는 아직 재지 않았다(Ignis 14.8.11절의 측정표).
 
 ## 8.10 시험
 

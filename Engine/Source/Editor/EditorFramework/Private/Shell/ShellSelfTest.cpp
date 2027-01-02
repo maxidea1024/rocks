@@ -3729,8 +3729,9 @@ void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui
 // 편집 World subsystem 검사다(40장 40.5절 6 — WS1): 셸 편집 World가 catalog의 Navigation·
 // Physics(World 연결점이 섰다)·ComponentAssetLoader(판정 없음 — 편집 World 컴포넌트도 에셋을
 // 읽는다)·RenderScene(셸이 WorldIntegration을 싣는다 — 37.13절 7)을 만들고 게임 전용
-// LevelLoader·Prefab은 생략하며, 설정 문맥이 셸 settings, 객체 Registry 이름 pool이 셸 에셋
-// pool이다. AiSystem은 그 모듈(Ai)이 호스트 폐포 밖이라 보지 않는다(40.2절 10).
+// LevelLoader·LevelInstance는 생략하며, 설정 문맥이 셸 settings, 객체 Registry 이름 pool이 셸
+// 에셋 pool이다. Prefab은 편집 중인 prefab으로 배치를 펼치려고 편집 World에도 선다(Prefab
+// 16.45.16절). AiSystem은 그 모듈(Ai)이 호스트 폐포 밖이라 보지 않는다(40.2절 10).
 void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* settings,
                                 const NamePool& names, const auto& expect) noexcept {
     expect(world.Kind() == WorldKind::Editor && world.GetNavigationSystem() != nullptr &&
@@ -3750,8 +3751,9 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
         return false;
     };
 
-    expect(skipped("LevelLoader") && skipped("Prefab"),
+    expect(skipped("LevelLoader") && skipped("LevelInstance"),
            "the editor World skips the game-only subsystems");
+    expect(!skipped("Prefab"), "the editor World wants the prefab subsystem");
     expect(settings != nullptr && world.Settings() == settings,
            "the editor World uses the shell settings context");
     expect(world.Objects().Names() == &names, "the editor World uses the shell asset name pool");

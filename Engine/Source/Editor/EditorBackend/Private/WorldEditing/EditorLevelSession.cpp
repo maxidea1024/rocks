@@ -1,3 +1,5 @@
+#include "PrefabEditService.h"
+
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/OpenedPackages.h>
 
@@ -111,6 +113,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         }
 
         document_.Reset();
+        prefabEdits_.Reset();
         ReleaseWorld();
         subsystemTypes_.Clear();
         opening.Close("a level that failed to open");
@@ -181,8 +184,12 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return fail(Move(started));
     }
 
-    // 펼친 인스턴스를 저장에 옮기는 일이 아직 없다. 막지 않으면 고친 값이 저장할 때 조용히
-    // 사라진다.
+    if (auto started = StartPrefabEditing(); !started) {
+        return fail(Move(started));
+    }
+
+    // 값 편집은 레벨이 저장하지 못하는 것만, 구조 편집은 모두 막는다(Docs/Design/Prefab/
+    // 38-Pf10Stages.ko.md 16.45.17절 "막기(E8)"). prefab 서비스가 없으면 값 편집도 모두 막는다.
     document_->SetPlacedPrefabsLocked(true);
     if (auto registered = documents_.Register(*document_); !registered) {
         return fail(Result<void>::Failure(registered.Error()));
@@ -251,6 +258,47 @@ Result<void> EditorLevelSession::SupplyPrefabs(EditorPackageSet& packages) noexc
     }
 
     return prefabs->UseSupply(Move(supply.Value()));
+}
+
+Result<void> EditorLevelSession::StartPrefabEditing() noexcept {
+    auto* prefabs = world_->GetSubsystem<PrefabSubsystem>();
+    if (prefabs == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto made =
+        PrefabEditService::Create(allocator_, *prefabs, *document_, config_.assets->Packages());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    prefabEdits_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+Span<const PlacedPrefabIssue> EditorLevelSession::PlacedPrefabIssues() const noexcept {
+    return prefabEdits_ ? prefabEdits_->Issues() : Span<const PlacedPrefabIssue>();
+}
+
+Span<const PlacedPrefabIssue> EditorLevelSession::PrefabRebaseIssues() const noexcept {
+    return prefabEdits_ ? prefabEdits_->Rebase().Issues() : Span<const PlacedPrefabIssue>();
+}
+
+void EditorLevelSession::QueuePrefabRebase() noexcept {
+    if (prefabEdits_) {
+        prefabEdits_->Rebase().Queue();
+    }
+}
+
+void EditorLevelSession::SetPrefabRebasePaused(bool paused) noexcept {
+    if (prefabEdits_) {
+        prefabEdits_->Rebase().SetPaused(paused);
+    }
+}
+
+bool EditorLevelSession::HasPendingWorldFrame() const noexcept {
+    return world_ &&
+           (world_->HasPendingFrameUpdates() || (prefabEdits_ && prefabEdits_->Rebase().IsReady()));
 }
 
 Result<void> EditorLevelSession::Close(bool discard) noexcept {
@@ -336,6 +384,11 @@ void EditorLevelSession::UpdateWorldFrame(double realDeltaSeconds) noexcept {
         return;
     }
 
+    // World의 갱신 앞이라 새 객체의 편집 효과와 시스템 상태가 이 프레임에 나간다.
+    if (prefabEdits_) {
+        prefabEdits_->Rebase().Tick(IsReadOnly());
+    }
+
     auto updated = world_->UpdateEditorFrame(realDeltaSeconds);
     const ErrorCode error = updated ? ErrorCode::None : updated.Error();
     if (error != ErrorCode::None && error != lastWorldFrameError_) {
@@ -389,6 +442,8 @@ Result<void> EditorLevelSession::RemoveSkippedObjects() noexcept {
 
     openResult_.readOnly = false;
     openResult_.canRemoveSkipped = false;
+    // 읽기 전용인 동안 버린 요청이 있을 수 있다.
+    QueuePrefabRebase();
     // 기록부를 거쳐 dirty로 둔다. 앞서 한 편집을 되돌려도 파일과 다른 채로 남는다.
     const ObjectHandle level = Level();
     history.MarkPackages(Span<const ObjectHandle>(&level, 1));
@@ -516,6 +571,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
 
     documents_.Unregister(*document_);
     document_.Reset();
+    prefabEdits_.Reset();
     ReleaseWorld();
     subsystemTypes_.Clear();
     const AssetId id = levelId_;

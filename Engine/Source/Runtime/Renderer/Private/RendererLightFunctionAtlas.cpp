@@ -200,10 +200,11 @@ Result<void> RendererGpu::AddLightFunctionAtlasPasses(
                             .IsOk();
         if (!recorded) {
             if (!material->recordFailureReported) {
-                Log::Error(LogRenderer,
-                           "Render material {Index}:{Generation} light function atlas draw could "
-                           "not be recorded{Link}; its slot is drawn as no light function",
-                           id.slot.index, id.slot.generation, cache.LastLinkFailure());
+                Log::Error(
+                    LogRenderer,
+                    "Render material {Index}:{Generation} light function atlas draw could "
+                    "not be recorded (pipeline: {Reason}); its slot is drawn as no light function",
+                    id.slot.index, id.slot.generation, cache.LastFailure().View());
                 material->recordFailureReported = true;
             }
 
@@ -231,15 +232,7 @@ Result<void> RendererGpu::AddLightFunctionAtlasPasses(
         }
 
         MaterialDraw& bound = *drawMaterial.Value();
-        bound.slotMap = shaders.slotMap;
-        bound.resourceMap = shaders.resourceMap.Get();
-        bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-        bound.constants = material->constants;
-        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-            bound.constantSlots[stage] = shaders.constantSlots[stage];
-            bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-            bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-        }
+        BindMaterialShaders(shaders, *material, bound);
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;

@@ -1,4 +1,5 @@
 #include "TerrainDrawBench.h"
+#include "VirtualShadowCandidates.h"
 #include "VirtualShadowCasterBench.h"
 
 #include <Core/Containers/Array.h>
@@ -11,6 +12,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/TerrainDraws.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
+#include <Renderer/VirtualShadowMeshReference.h>
 #include <Renderer/VirtualShadowSceneState.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/PolyteCullLayout.h>
@@ -29,6 +31,7 @@ using renderer_test::DrawMaterialId;
 using terrain_draw_bench::Terrain;
 using terrain_draw_bench::TerrainAt;
 using test::NFailAllocator;
+using virtual_shadow_test::CandidatesOf;
 using virtual_shadow_test::CasterBench;
 
 constexpr RenderMaterialId LimitedId{SlotHandle{11, 1}};
@@ -50,7 +53,7 @@ struct ViewDrawsBench : CasterBench {
         : limited(scene.allocator, LimitedOptions(LimitedOffset, 0x70)),
           wideLimited(scene.allocator, LimitedOptions(WideOffset, 0x71)),
           particles(scene.allocator), batches(scene.allocator), draws(scene.allocator),
-          screens(scene.allocator) {
+          candidates(scene.allocator), screens(scene.allocator) {
         settings.radixSortThreshold = -1;
         ready = scene.ready && lights.ready && limited.ready && wideLimited.ready &&
                 scene.materials.table.Add(LimitedId, limited.Desc()).IsOk() &&
@@ -185,10 +188,12 @@ struct ViewDrawsBench : CasterBench {
     }
 
     // light(Lights의 번호)의 후보 가운데 GPU 행이 gpuRow인 것이다. 없거나 여럿이면 null이다.
-    const VirtualShadowMeshCandidate* FindCandidate(uint32 light, uint32 gpuRow) const noexcept {
+    // 다음에 부를 때까지 쓸 수 있다.
+    const VirtualShadowMeshCandidate* FindCandidate(uint32 light, uint32 gpuRow) noexcept {
+        candidates = CandidatesOf(draws, scene.allocator);
         const VirtualShadowMeshCandidate* found = nullptr;
         uint32 count = 0;
-        for (const VirtualShadowMeshCandidate& candidate : draws.Candidates()) {
+        for (const VirtualShadowMeshCandidate& candidate : candidates) {
             if (candidate.light == light &&
                 (candidate.row & polyte_layout::PolyteRowMask) == gpuRow) {
                 found = &candidate;
@@ -231,7 +236,7 @@ struct ViewDrawsBench : CasterBench {
         }
 
         usize listed = 0;
-        for (const VirtualShadowMeshCandidate& candidate : draws.Candidates()) {
+        for (const VirtualShadowMeshCandidate& candidate : candidates) {
             listed += candidate.light == light ? 1u : 0u;
         }
 
@@ -248,6 +253,7 @@ struct ViewDrawsBench : CasterBench {
     Array<RenderParticleBatch> batches;
     float values[ParticleCount * 3] = {10.0f, 110.0f, 210.0f};
     VirtualShadowMeshDraws draws;
+    Array<VirtualShadowMeshCandidate> candidates;
     Array<RenderViewResult> screens;
     bool ready = false;
 };
@@ -642,6 +648,31 @@ TEST(VirtualShadowSceneState_TerrainLods) {
     CHECK(quiet());
 }
 
+// custom primitive data는 깊이가 머티리얼을 읽는 지형만 상자를 낸다. 모양이 그대로라고 정한 지형은
+// 내지 않는다(Renderer 58.6절).
+TEST(VirtualShadowSceneState_TerrainCustomPrimitiveData) {
+    ViewDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId plain[] = {DrawMaterialId};
+    const RenderMaterialId masked[] = {PolyteSceneBench::MaskedId};
+    RenderTerrainAdd adds[] = {TerrainOf(0, plain), TerrainOf(1, masked), TerrainOf(2, masked)};
+    adds[2].desc.shadowCacheBehavior = RenderShadowCacheBehavior::Rigid;
+    REQUIRE(bench.AddTerrains(adds));
+    TerrainStateBench states(bench);
+    const VirtualShadowSceneState& state = states.state;
+    REQUIRE(states.Update() && state.Changes().Size() == 3);
+    const float values[] = {0.5f};
+    const RenderTerrainCustomPrimitiveDataUpdate updates[] = {
+        {Terrain(0), values}, {Terrain(1), values}, {Terrain(2), values}};
+    SceneChangeList changes;
+    changes.terrainCustomPrimitiveDataUpdates = updates;
+    REQUIRE(bench.Apply(changes) && bench.FinishUpload() && states.Update());
+    REQUIRE(state.Changes().Size() == 1);
+    CHECK(state.Changes()[0].center == adds[1].desc.bounds.origin);
+    REQUIRE(bench.Apply(changes) && bench.FinishUpload() && states.Update());
+    CHECK(state.Changes().IsEmpty());
+}
+
 // 지형은 모양이나 머티리얼이 바뀔 때만 상자를 낸다. 상자가 그대로면 하나, 옮기면 옛 것과 새 것이다.
 TEST(VirtualShadowSceneState_TerrainChanges) {
     ViewDrawsBench bench;
@@ -841,7 +872,7 @@ TEST(VirtualShadowMeshDraws_ParticlesFollowTheView) {
     draws.Begin(Vec3d());
     REQUIRE(bench.Add(bench.lights.lamp, 1, rows) && bench.Add(bench.lights.sun, 1, rows));
     REQUIRE(draws.Finish(bench.scene.scene, bench.Sources()));
-    CHECK(draws.Draws().Size() == 3 && draws.Candidates().Size() == 6);
+    CHECK(draws.Draws().Size() == 3 && CandidatesOf(draws, bench.scene.allocator).Size() == 6);
 }
 
 // 화면이나 표를 주지 않으면 지형과 입자를 그리지 않는다. 메시는 그대로다.
@@ -857,7 +888,7 @@ TEST(VirtualShadowMeshDraws_MissingSourcesDrawNothing) {
         bench.draws.Begin(Vec3d());
         const bool built = bench.Add(bench.lights.lamp, 0, rows) &&
                            bench.draws.Finish(bench.scene.scene, sources).IsOk();
-        return built ? bench.draws.Candidates().Size() : usize{100};
+        return built ? CandidatesOf(bench.draws, bench.scene.allocator).Size() : usize{100};
     };
     CHECK(candidates(bench.Sources()) == 3);
     CHECK(candidates({}) == 1);
@@ -908,10 +939,10 @@ TEST(VirtualShadowMeshDraws_ViewRowsSurviveFailedAllocations) {
         finished = status.IsOk();
         failures += finished ? 0 : 1;
         CHECK(finished || status.Error() == ErrorCode::OutOfMemory);
-        CHECK(finished || !finishing ||
-              (draws.Candidates().IsEmpty() && draws.ViewRows().IsEmpty()));
+        CHECK(finished || !finishing || (!draws.HasWork() && draws.ViewRows().IsEmpty()));
         REQUIRE(run());
-        CHECK(draws.Candidates().Size() == 8 && draws.ViewRows().Size() == 6);
+        CHECK(CandidatesOf(draws, bench.scene.allocator).Size() == 8);
+        CHECK(draws.ViewRows().Size() == 6);
     }
 
     CHECK(finished && failures >= 8);

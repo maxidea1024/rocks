@@ -20,6 +20,15 @@ struct TriangleBvhHit {
     bool backFace = false;
 };
 
+// 광선 질의가 볼 삼각형의 쪽이다.
+enum class TriangleBvhSide : uint8 {
+    Both,
+    // 광선이 앞면으로 들어가는 것만이다.
+    Front,
+    // 광선이 뒷면에서 나오는 것만이다.
+    Back
+};
+
 // 이진 BVH다. 답은 나무 모양과 무관하게 정해진다: 거리는 모든 삼각형 가운데 가장 작은 값이고, 같은
 // 거리에서 맞은 삼각형은 번호가 작은 쪽이다. 계산은 모두 double이라 한 모서리를 나눠 가진 두 삼각형
 // 사이로 광선이 새지 않는다.
@@ -33,6 +42,14 @@ struct TriangleBvhHit {
 //   const TriangleBvhHit hit = bvh.ClosestHit(point, direction);
 class ROCKS_MESHREPRESENTATION_API TriangleBvh {
 public:
+    // 가까이 있는 삼각형 몇 개의 묶음이다. first와 count는 이 나무 안의 자리다.
+    struct Leaf {
+        Vec3 min;
+        uint32 first = 0;
+        Vec3 max;
+        uint32 count = 0;
+    };
+
     explicit TriangleBvh(Allocator& allocator) noexcept : nodes_(allocator), triangles_(allocator) {
     }
 
@@ -51,8 +68,10 @@ public:
 
     // origin에서 origin + direction까지의 선분이 처음 맞는 삼각형이다. 모서리와 꼭짓점에 닿은 것도
     // 맞은 것이고, 삼각형 면과 나란한 광선은 그 삼각형을 맞지 않는다.
-    TriangleBvhHit ClosestHit(const Vec3d& origin, const Vec3d& direction) const noexcept {
-        return ClosestHitAfter(origin, direction, 0.0, TriangleBvhNoTriangle);
+    // side로 한쪽 면만 볼 수 있다.
+    TriangleBvhHit ClosestHit(const Vec3d& origin, const Vec3d& direction,
+                              TriangleBvhSide side = TriangleBvhSide::Both) const noexcept {
+        return ClosestHitAfter(origin, direction, 0.0, TriangleBvhNoTriangle, side);
     }
 
     // 같은 선분에서 distance가 minimum 이상이고 skip이 아닌 첫 삼각형이다. 광선 하나가 지나는
@@ -65,17 +84,33 @@ public:
     //       hit = bvh.ClosestHitAfter(origin, direction, NextStart(hit), hit.triangle);
     //   }
     TriangleBvhHit ClosestHitAfter(const Vec3d& origin, const Vec3d& direction, double minimum,
-                                   uint32 skip) const noexcept;
+                                   uint32 skip,
+                                   TriangleBvhSide side = TriangleBvhSide::Both) const noexcept;
+
+    // 상자가 [low, high]와 만나는 잎을 모아 그 수를 돌려준다. leaves보다 많으면 leaves.Size() + 1을
+    // 돌려주고 leaves의 내용에는 뜻이 없다. 좁은 자리에서 광선을 여럿 쏠 때 나무를 한 번만
+    // 내려간다.
+    //
+    // 사용 예:
+    //   TriangleBvh::Leaf leaves[16];
+    //   const uint32 count = bvh.CollectLeaves(low, high, leaves);
+    //   TriangleBvhHit hit;
+    //   hit.distance = 1.0;
+    //   for (uint32 index = 0; count <= 16 && index < count; ++index) {
+    //       bvh.HitLeaf(leaves[index], origin, direction, hit);
+    //   }
+    uint32 CollectLeaves(const Vec3d& low, const Vec3d& high, Span<Leaf> leaves) const noexcept;
+
+    // 잎 하나의 삼각형만 본다. best보다 먼저 맞으면 best를 바꾼다. 맞은 것이 없는 best의 distance는
+    // 1이다. [low, high]를 벗어나지 않는 선분으로 CollectLeaves가 준 잎을 모두 보면, 차례와
+    // 상관없이 ClosestHit과 같은 삼각형과 거리를 얻는다.
+    void HitLeaf(const Leaf& leaf, const Vec3d& origin, const Vec3d& direction,
+                 TriangleBvhHit& best) const noexcept;
 
 private:
     // count가 0이면 안쪽 마디이고 first는 왼쪽 자식이다(오른쪽은 first + 1). 아니면 잎이고
     // first부터 count개의 triangles_다.
-    struct Node {
-        Vec3 min;
-        uint32 first = 0;
-        Vec3 max;
-        uint32 count = 0;
-    };
+    using Node = Leaf;
 
     struct Triangle {
         Vec3 a;

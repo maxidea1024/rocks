@@ -69,6 +69,9 @@
 //                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
 //                                  --debug-text는 시험용으로 기본 맵의 정육면체 꼭짓점에 디버그
 //                                  글자를 띄운다(HUD가 있어야 보인다 — EngineRuntime 45.10절)
+//                                  --screen-canvas는 시험용으로 기본 맵의 화면에 글자와 도형을 바로
+//                                  그린다(HUD가 있어야 보인다 — ScreenCanvas 9장). 그림은
+//                                  TestContent 쿠킹이 있어야 보인다(--sky hdri)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --log-input은 시험용으로 게임 스레드에 온 입력 이벤트를 하나씩
@@ -130,6 +133,8 @@
 //                                  변수 terrain.debug_view_mode의 보기 모드로 창을 열어 둔다.
 //                                  사용자가 주지 않았으면 --set=render.screen_percentage=100을
 //                                  넣는다(픽셀의 색을 계산과 견준다).
+//                                  --showcase world-text는 월드 글자 장면이다(Docs/Design/Font
+//                                  18.11절). --sky는 같이 줄 수 없다.
 //                                  --showcase plume-sprites는 Plume 스프라이트 장면이다(Docs/
 //                                  Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md 10.20.3절
 //                                  — 받는 인자는 terrain-holes와 같다). --save-level이 시스템
@@ -287,6 +292,7 @@ int Usage() noexcept {
             "[--conversation=dialogue|chat|subtitles] [--hud-only] "
             "[--world-panel] [--press-world-panel] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... [--debug-text] "
+            "[--screen-canvas] "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
             "[--preview-placement x y z pitch yaw roll scale] "
@@ -311,7 +317,8 @@ int Usage() noexcept {
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
             "--showcase terrain-mountain | --showcase terrain-display | --showcase plume-sprites | "
             "--showcase plume-fire | "
-            "--showcase texture-streaming|texture-streaming-whole] [--radia-view <1-13>] "
+            "--showcase texture-streaming|texture-streaming-whole | "
+            "--showcase world-text] [--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--level=<path>[?<options>]] [--view-tag=<tag>] [--level-check=plume-sprites] "
             "[--config <file>] [--culture=<tag>] "
@@ -652,6 +659,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.ignoreInput = true;
         } else if (Is(argument, "--debug-text")) {
             options.debugText = true;
+        } else if (Is(argument, "--screen-canvas")) {
+            options.screenCanvas = true;
         } else if (Is(argument, "--hud")) {
             options.hud = true;
         } else if (Is(argument, "--world-panel")) {
@@ -824,6 +833,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                 options.showcase = sandbox::SandboxShowcase::TextureStreaming;
             } else if (Is(showcase, "texture-streaming-whole")) {
                 options.showcase = sandbox::SandboxShowcase::TextureStreamingWhole;
+            } else if (Is(showcase, "world-text")) {
+                options.showcase = sandbox::SandboxShowcase::WorldText;
             } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
                        Is(showcase, "terrain-display") || Is(showcase, "plume-sprites") ||
                        Is(showcase, "plume-fire")) {
@@ -1280,15 +1291,17 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     // 머티리얼 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
-    // 텍스처 스트리밍 시험 장면에는 하늘이 없다.
+    // 텍스처 스트리밍 시험 장면과 월드 글자 장면에는 하늘이 없다.
     const bool textureStreaming = sandbox::IsTextureStreamingShowcase(options.showcase);
-    if (textureStreaming && skyGiven) {
+    const bool worldText = options.showcase == sandbox::SandboxShowcase::WorldText;
+    const bool skyless = textureStreaming || worldText;
+    if (skyless && skyGiven) {
         return Usage();
     }
 
     const bool showcaseMap =
-        demo || textureStreaming || options.showcase == sandbox::SandboxShowcase::Materials;
-    if (showcaseMap && !demo && !textureStreaming && !skyGiven) {
+        demo || skyless || options.showcase == sandbox::SandboxShowcase::Materials;
+    if (showcaseMap && !demo && !skyless && !skyGiven) {
         options.sky = sandbox::SandboxSky::Hdri;
     }
 
@@ -1299,6 +1312,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     const char* const contentUser = skyCarrier         ? "--showcase sky-carrier"
                                     : demo             ? "--showcase lighting-room"
                                     : textureStreaming ? "--showcase texture-streaming"
+                                    : worldText        ? "--showcase world-text"
                                     : showcaseMap      ? "--showcase materials"
                                     : levelMap         ? "--level"
                                                        : "--sky hdri";

@@ -209,8 +209,8 @@ bool HasBoneProfiles(const SkinnedMeshShared& mesh, const AnimationCompositionDa
 
 SkeletalMeshAnimationCompositions::SkeletalMeshAnimationCompositions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), waiting_(allocator), missingLayers_(allocator),
-      player_(allocator), slotLayers_(allocator), slotPlaybacks_(allocator),
-      random_(SkeletalMeshComponent::ClipEventRandomSeed) {
+      follows_(allocator), timingEdges_(allocator), player_(allocator), slotLayers_(allocator),
+      slotPlaybacks_(allocator), random_(SkeletalMeshComponent::ClipEventRandomSeed) {
 }
 
 SkeletalMeshAnimationCompositions::~SkeletalMeshAnimationCompositions() noexcept = default;
@@ -1041,6 +1041,8 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
         ROCKS_ASSERT(held.IsOk());
     }
 
+    JoinStarted(owner, handle);
+
     // 기다리는 그래프나 레이어가 있으면 시작하거나 실패하거나 끼울 때 CheckPlayingSlots가 본다.
     const bool isPlacingLayers =
         owner.IsAnimationGraphPlaying() && owner.graphPlayback_->IsPlacingLayers();
@@ -1261,6 +1263,7 @@ void SkeletalMeshAnimationCompositions::Reset(SkeletalMeshComponent& owner, bool
     player_.ClearInertialRequests();
     DrainNow(owner);
     FlushCancelled(owner);
+    ReleaseFollows(owner);
     silent_ = wasSilent;
 }
 
@@ -1377,6 +1380,11 @@ Result<void> SkeletalMeshAnimationCompositions::SetPlayRate(SkeletalMeshComponen
                                                             AnimationCompositionHandle handle,
                                                             float rate) noexcept {
     if (Waiting* waiting = FindWaiting(handle)) {
+        // 배율과 일시정지는 leader가 정한다(6.12.1절).
+        if (FindFollow(handle) != nullptr) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
         // 에셋의 배율을 아직 모르면 시작할 때 곱을 검사한다.
         const float assetRate = waiting->data ? waiting->data->rateScale : 1.0f;
         if (!math::IsFinite(rate) || !math::IsFinite(rate * assetRate)) {
@@ -1396,6 +1404,10 @@ Result<void> SkeletalMeshAnimationCompositions::SetPaused(SkeletalMeshComponent&
                                                           AnimationCompositionHandle handle,
                                                           bool paused) noexcept {
     if (Waiting* waiting = FindWaiting(handle)) {
+        if (FindFollow(handle) != nullptr) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
         waiting->paused = paused;
         return Result<void>::Success();
     }
@@ -1413,6 +1425,10 @@ SkeletalMeshAnimationCompositions::Find(AnimationCompositionHandle handle) const
         status.playRate = waiting->settings.playRate;
         status.paused = waiting->paused;
         status.loading = true;
+        if (const FollowLink* link = FindFollow(handle)) {
+            status.leader = link->leader;
+        }
+
         return status;
     }
 

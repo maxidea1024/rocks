@@ -1,5 +1,5 @@
 #include "BakeMaterialWarpCaseBuilder.h"
-#include "BakeMaterialWarpCases.h"
+#include "BakeMaterialWarpCloudPass.h"
 
 #include <MaterialCompiler/MaterialIrOp.h>
 
@@ -100,7 +100,7 @@ material::IrValueId BuildTexCoord(WarpCaseBuilder& b, const WarpCase& item) noex
      .build = builder,                                                                             \
      .tolerance = allowed,                                                                         \
      .fill = FillPoints,                                                                           \
-     .cloud = true}
+     .pass = &WarpCloudPass}
 
 constexpr WarpCase CloudCases[] = {
     IGNIS_WARP_CLOUD("WorldPosition", BuildContext, WarpWorldCentimeters),
@@ -131,7 +131,7 @@ constexpr WarpCase CloudCases[] = {
      .build = BuildLoosePeriod,
      .tolerance = WarpPeriod,
      .fill = FillPoints,
-     .cloud = true},
+     .pass = &WarpCloudPass},
     IGNIS_WARP_CLOUD("ViewFieldOfView", BuildContext, WarpUnitVector),
     IGNIS_WARP_CLOUD("ViewTanHalfFieldOfView", BuildContext, WarpUnitVector),
     IGNIS_WARP_CLOUD("ViewCotanHalfFieldOfView", BuildContext, WarpUnitVector),
@@ -148,7 +148,7 @@ constexpr WarpCase CloudCases[] = {
      .op = IrOp::Extern,
      .build = BuildTexCoord,
      .fill = FillPoints,
-     .cloud = true},
+     .pass = &WarpCloudPass},
     IGNIS_WARP_CLOUD("VertexColor", BuildContext, WarpExact),
     IGNIS_WARP_CLOUD("VertexNormal", BuildContext, WarpExact),
     IGNIS_WARP_CLOUD("VertexTangent", BuildContext, WarpExact),

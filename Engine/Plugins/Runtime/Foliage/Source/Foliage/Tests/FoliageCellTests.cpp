@@ -20,12 +20,13 @@ namespace rocks::test::foliage_cell_tests_file {
 
 namespace {
 
-// 형식의 자리다: 마커 4, 판 2, 묶음 수 4, 다음 번호 4, 인스턴스 수 4.
+// 형식의 자리다: 마커 4, 판 2, 묶음 수 4, 다음 번호 4, 인스턴스 수 4, 열 깃발 1.
 constexpr usize VersionOffset = 4;
 constexpr usize BlockCountOffset = 6;
 constexpr usize NextIdOffset = 10;
 constexpr usize InstanceCountOffset = 14;
-constexpr usize IdOffset = 18;
+constexpr usize ColumnsOffset = 18;
+constexpr usize IdOffset = 19;
 
 FoliageInstance At(float x) noexcept {
     FoliageInstance instance;
@@ -44,6 +45,12 @@ FoliageBaseRef BaseRef(Allocator& allocator, uint64 id, StringView path = "root"
     base.component.entity = Guid{0x42415345ull, id};
     CHECK(base.component.subPath.TryAssign(path));
     return base;
+}
+
+SoftEntityId VolumeRef(Allocator& allocator, uint64 id) noexcept {
+    SoftEntityId volume(allocator);
+    volume.entity = Guid{0x564f4cull, id};
+    return volume;
 }
 
 // World 밖의 칸이다. 타입 하나와 인스턴스 셋(번호 1, 2, 3)을 갖는다.
@@ -81,8 +88,9 @@ struct CellRig {
     Array<uint32> ids{FoliageAllocator()};
 };
 
-ErrorCode ReadError(Span<const uint8> bytes, usize blocks = 1, usize bases = 0) noexcept {
-    auto read = FoliageEditDataFormat::TryRead(bytes, blocks, bases);
+ErrorCode ReadError(Span<const uint8> bytes, usize blocks = 1, usize bases = 0,
+                    usize volumes = 0) noexcept {
+    auto read = FoliageEditDataFormat::TryRead(bytes, blocks, bases, volumes);
     return read ? ErrorCode::None : read.Error();
 }
 
@@ -141,13 +149,20 @@ TEST(Foliage_CellTypesAndBasesAreShared) {
     rock.worldTransform.scale = Vec3d(1.0, 1.0, 2.0);
     CHECK(rig.cell.FindOrAddBase(rock).Value() == 2);
     // 옛 식생을 맞춘 뒤에는 앞의 번호를 준다.
-    REQUIRE(rig.cell.SetBaseTransform(0, rock.worldTransform));
+    const uint64 before = rig.cell.BasesRevision();
+    REQUIRE(rig.cell.SetBase(0, rock));
+    CHECK(rig.cell.BasesRevision() > before);
     CHECK(rig.cell.Bases()[0].worldTransform.translation == Vec3d(5.0, 0.0, 0.0));
     CHECK(rig.cell.FindOrAddBase(rock).Value() == 0);
     CHECK(rig.cell.FindOrAddBase(BaseRef(rig.allocator, 1, "other")).Value() == 3);
     CHECK(rig.cell.FindOrAddBase(FoliageBaseRef(rig.allocator)).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(!rig.cell.SetBaseTransform(4, Transform{}));
+    CHECK(!rig.cell.SetBase(4, rock));
+
+    // 비운 줄은 자리를 지키고 다시 쓰이지 않는다.
+    REQUIRE(rig.cell.SetBase(3, FoliageBaseRef(rig.allocator)));
+    CHECK(rig.cell.Bases().Size() == 4 && rig.cell.Bases()[3].component.IsNull());
+    CHECK(rig.cell.FindOrAddBase(BaseRef(rig.allocator, 1, "other")).Value() == 4);
 }
 
 TEST(Foliage_CellNeverReusesInstanceIds) {
@@ -256,6 +271,90 @@ TEST(Foliage_CellRemovesUnusedTypesAndBases) {
     CHECK(rig.cell.BlockRevision(0) > grass && rig.cell.Blocks()[0].nextId == 4);
 }
 
+// 자리·회전·크기만 해시에 들고, 되돌리면 같은 값이다. 바닥과 깃발은 들지 않는다.
+TEST(Foliage_CellPlacementHash) {
+    CellRig rig;
+    const ContentHash base = rig.cell.PlacementHash(0);
+    CHECK(rig.cell.PlacementHash(0) == base);
+    const auto change = [&rig](auto&& edit) noexcept {
+        FoliageInstance plant = rig.Instances()[1];
+        edit(plant);
+        CHECK(rig.cell.SetInstances(0, Span<const FoliageInstance>(&plant, 1)));
+        return rig.cell.PlacementHash(0);
+    };
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.position.x += 1.0f; }) != base);
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.position.x -= 1.0f; }) == base);
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.scale.z = 2.0f; }) != base);
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.scale.z = 1.0f; }) == base);
+    REQUIRE(rig.cell.FindOrAddBase(BaseRef(rig.allocator, 1)));
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.base = 0; }) == base);
+
+    const uint32 removed = 2;
+    REQUIRE(rig.cell.RemoveInstances(0, Span<const uint32>(&removed, 1)));
+    CHECK(rig.cell.PlacementHash(0) != base);
+
+    // 식생이 없는 묶음과 표 밖은 같다.
+    REQUIRE(rig.cell.FindOrAddType(TypeRef(rig.allocator, 2)));
+    CHECK(rig.cell.PlacementHash(1) == rig.cell.PlacementHash(9));
+    CHECK(rig.cell.PlacementHash(1) != rig.cell.PlacementHash(0));
+    CHECK(rig.cell.DuplicateNumber(0) == 0 && rig.cell.DuplicateNumber(1) == 0);
+    CHECK(rig.cell.DuplicateNumber(9) == 0);
+}
+
+// 번호는 처음 넣은 차례다. 지운 볼륨의 줄은 비고 번호는 다시 쓰지 않는다. 바닥 표는 바뀌지 않는다.
+TEST(Foliage_CellVolumesKeepTheirNumbers) {
+    CellRig rig;
+    CHECK(rig.cell.FindOrAddVolume(VolumeRef(rig.allocator, 1)).Value() == 0);
+    CHECK(rig.cell.FindOrAddVolume(VolumeRef(rig.allocator, 2)).Value() == 1);
+    CHECK(rig.cell.FindOrAddVolume(VolumeRef(rig.allocator, 1)).Value() == 0);
+    const SoftEntityId none(rig.allocator);
+    CHECK(rig.cell.FindOrAddVolume(none).Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.cell.SetVolume(2, none).Error() == ErrorCode::InvalidArgument);
+
+    FoliageInstance grown = At(5.0f);
+    grown.volume = 2;
+    CHECK(rig.cell.AddInstances(0, Span<const FoliageInstance>(&grown, 1), rig.ids).Error() ==
+          ErrorCode::InvalidArgument);
+    grown.volume = 1;
+    CHECK(rig.cell.AddInstances(0, Span<const FoliageInstance>(&grown, 1), rig.ids));
+
+    const uint64 bases = rig.cell.BasesRevision();
+    REQUIRE(rig.cell.SetVolume(0, none));
+    CHECK(rig.cell.Volumes().Size() == 2 && rig.cell.Volumes()[0].IsNull());
+    CHECK(rig.cell.BasesRevision() == bases);
+    CHECK(rig.cell.FindOrAddVolume(VolumeRef(rig.allocator, 1)).Value() == 2);
+}
+
+// 아무도 가리키지 않는 줄을 빼고, 없어진 볼륨의 식생은 손으로 놓은 것이 된다.
+TEST(Foliage_CellRemovesUnusedVolumes) {
+    CellRig rig;
+    FoliageInstance plants[3] = {At(5.0f), At(6.0f), At(7.0f)};
+    for (uint32 index = 0; index < 4; ++index) {
+        REQUIRE(rig.cell.FindOrAddVolume(VolumeRef(rig.allocator, index + 1)));
+    }
+
+    plants[0].volume = 1;
+    plants[1].volume = 2;
+    plants[2].volume = 3;
+    REQUIRE(rig.cell.AddInstances(0, Span<const FoliageInstance>(plants), rig.ids));
+    FoliageCellEditData data;
+    REQUIRE(rig.cell.CopyEditData(data) && data.volumes.Size() == 4);
+    const bool isGone[] = {false, false, true, false};
+    data.ForgetVolumes(Span<const bool>(isGone));
+    auto removed = data.RemoveUnused();
+    CHECK(removed && removed.Value() == 2);
+    REQUIRE(rig.cell.SwapEditData(data));
+    REQUIRE(rig.cell.Volumes().Size() == 2);
+    CHECK(rig.cell.Volumes()[0].entity.low == 2 && rig.cell.Volumes()[1].entity.low == 4);
+    CHECK(rig.Instances()[0].volume == FoliageInstance::NoVolume);
+    CHECK(rig.Instances()[3].volume == 0 && rig.Instances()[5].volume == 1);
+    CHECK(rig.Instances()[4].volume == FoliageInstance::NoVolume);
+
+    // 되돌리면 표와 번호가 함께 돌아온다.
+    REQUIRE(rig.cell.SwapEditData(data));
+    CHECK(rig.cell.Volumes().Size() == 4 && rig.Instances()[4].volume == 2);
+}
+
 // 맞바꾼 뒤에 늘어난 타입과 번호는 되돌리고 다시 해도 남는다.
 TEST(Foliage_CellSwapKeepsLaterChanges) {
     CellRig rig;
@@ -296,14 +395,60 @@ TEST(Foliage_EditDataRoundTripIsStable) {
     full.base = 0;
     REQUIRE(rig.cell.AddInstances(1, Span<const FoliageInstance>(&full, 1), rig.ids));
     const Array<uint8> bytes = rig.Write();
-    CHECK(bytes.Size() == 10 + 2 * 8 + 4 * FoliageEditDataFormat::InstanceBytes);
-    auto read = FoliageEditDataFormat::TryRead(bytes.View(), 2, 1);
+    CHECK(bytes.Size() == 10 + 2 * 9 + 4 * FoliageEditDataFormat::InstanceBytes);
+    auto read = FoliageEditDataFormat::TryRead(bytes.View(), 2, 1, 0);
     REQUIRE(read && read.Value().Size() == 2);
     full.id = 1;
     CHECK(read.Value()[1].instances[0] == full && read.Value()[0].nextId == 4);
     Array<uint8> again(FoliageAllocator());
     REQUIRE(FoliageEditDataFormat::TryWrite(read.Value().View(), again));
     CHECK(SameBytes(again.View(), bytes.View()));
+}
+
+// 볼륨이 심은 것이 있는 묶음에만 볼륨의 열이 있다.
+TEST(Foliage_EditDataKeepsVolumes) {
+    CellRig rig;
+    REQUIRE(rig.cell.FindOrAddType(TypeRef(rig.allocator, 2)));
+    REQUIRE(rig.cell.FindOrAddVolume(VolumeRef(rig.allocator, 1)));
+    REQUIRE(rig.cell.FindOrAddVolume(VolumeRef(rig.allocator, 2)));
+    FoliageInstance plants[2] = {At(5.0f), At(6.0f)};
+    plants[0].volume = 1;
+    REQUIRE(rig.cell.AddInstances(1, Span<const FoliageInstance>(plants), rig.ids));
+    const Array<uint8> bytes = rig.Write();
+    CHECK(bytes.Size() == 10 + 2 * 9 + 5 * FoliageEditDataFormat::InstanceBytes +
+                              2 * FoliageEditDataFormat::VolumeBytes);
+    CHECK(bytes[ColumnsOffset] == 0);
+    auto read = FoliageEditDataFormat::TryRead(bytes.View(), 2, 0, 2);
+    REQUIRE(read);
+    CHECK(read.Value()[1].instances[0].volume == 1);
+    CHECK(read.Value()[1].instances[1].volume == FoliageInstance::NoVolume);
+    CHECK(read.Value()[0].instances[0].volume == FoliageInstance::NoVolume);
+    Array<uint8> again(FoliageAllocator());
+    REQUIRE(FoliageEditDataFormat::TryWrite(read.Value().View(), again));
+    CHECK(SameBytes(again.View(), bytes.View()));
+    // 볼륨 표보다 큰 번호는 손상된 것이다.
+    CHECK(ReadError(bytes.View(), 2, 0, 1) == ErrorCode::CorruptData);
+}
+
+// 판 1에는 열 깃발이 없다. 모두 손으로 놓은 것으로 읽고, 저장하면 새 판이 된다.
+TEST(Foliage_EditDataReadsVersionOne) {
+    CellRig rig;
+    const Array<uint8> now = rig.Write();
+    REQUIRE(now.Size() > ColumnsOffset);
+    Array<uint8> old(FoliageAllocator());
+    REQUIRE(old.TryAppend(now.View().Slice(0, ColumnsOffset)));
+    REQUIRE(old.TryAppend(now.View().Slice(ColumnsOffset + 1, now.Size() - ColumnsOffset - 1)));
+    old[VersionOffset] = 1;
+    auto read = FoliageEditDataFormat::TryRead(old.View(), 1, 0, 0);
+    REQUIRE(read && read.Value()[0].instances.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(read.Value()[0].instances[index] == rig.Instances()[index]);
+    }
+
+    Array<uint8> again(FoliageAllocator());
+    REQUIRE(FoliageEditDataFormat::TryWrite(read.Value().View(), again));
+    CHECK(SameBytes(again.View(), now.View()));
+    CHECK(ReadError(old.View().Slice(0, old.Size() - 1)) == ErrorCode::CorruptData);
 }
 
 TEST(Foliage_EditDataRejectsDamagedBytes) {
@@ -332,6 +477,14 @@ TEST(Foliage_EditDataRejectsDamagedBytes) {
     CHECK(patched(IdOffset, 2) == ErrorCode::CorruptData);
     // 첫 인스턴스의 x를 NaN으로 바꾼다(번호 셋 뒤).
     CHECK(patched(IdOffset + 12, 0x7fc00000u) == ErrorCode::CorruptData);
+
+    // 모르는 열 깃발과, 열이 없는데 있다고 한 깃발이다.
+    for (const uint8 columns : {uint8{2}, FoliageEditDataFormat::HasVolumes}) {
+        Array<uint8> bytes(FoliageAllocator());
+        REQUIRE(bytes.TryAppend(good.View()));
+        bytes[ColumnsOffset] = columns;
+        CHECK(ReadError(bytes.View()) == ErrorCode::CorruptData);
+    }
 
     Array<uint8> longer(FoliageAllocator());
     REQUIRE(longer.TryAppend(good.View()) && longer.TryPushBack(0));

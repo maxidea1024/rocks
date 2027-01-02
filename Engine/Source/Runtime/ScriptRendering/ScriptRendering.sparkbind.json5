@@ -86,6 +86,52 @@
                     parameters: [ { name: "parent", type: "MaterialBase" } ],
                     returns: "DynamicMaterial?",
                 },
+                // 이 World의 파라미터 컬렉션 값이다(Docs/Design/MaterialSystem 9.8절).
+                {
+                    name: "SetCollectionScalar", id: "0000000053524e440000005343534c01",
+                    parameters: [
+                        { name: "collection", type: "ParameterCollection" },
+                        { name: "name", type: "string" },
+                        { name: "value", type: "float" },
+                    ],
+                },
+                {
+                    name: "SetCollectionVector", id: "0000000053524e440000005343564301",
+                    parameters: [
+                        { name: "collection", type: "ParameterCollection" },
+                        { name: "name", type: "string" },
+                        { name: "value", type: "Color" },
+                    ],
+                },
+                {
+                    name: "GetCollectionScalar", id: "0000000053524e440000004743534c01",
+                    parameters: [
+                        { name: "collection", type: "ParameterCollection" },
+                        { name: "name", type: "string" },
+                    ],
+                    returns: "float?",
+                },
+                {
+                    name: "GetCollectionVector", id: "0000000053524e440000004743564301",
+                    parameters: [
+                        { name: "collection", type: "ParameterCollection" },
+                        { name: "name", type: "string" },
+                    ],
+                    returns: "Color?",
+                },
+                {
+                    name: "ResetCollection", id: "0000000053524e4400000052434f4c01",
+                    parameters: [
+                        { name: "collection", type: "ParameterCollection" },
+                    ],
+                },
+                {
+                    name: "IsCollectionReady", id: "0000000053524e440000004943525901",
+                    parameters: [
+                        { name: "collection", type: "ParameterCollection" },
+                    ],
+                    returns: "bool",
+                },
             ],
         },
     ],

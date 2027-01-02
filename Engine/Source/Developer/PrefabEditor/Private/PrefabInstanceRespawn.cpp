@@ -1,5 +1,6 @@
 #include "PrefabInstanceRespawn.h"
 
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -282,6 +283,10 @@ Result<PrefabInstanceId> SpawnState(const PrefabRespawnPrepared& prepared,
                                                    LevelTransformParts::All());
     params.instanceGuid = placement.instanceGuid;
     params.entityFrame = placement.entityFrame.View();
+#if ROCKS_WITH_EDITOR_DATA
+    params.label = placement.label.View();
+    params.folderId = placement.folderId;
+#endif
     params.tracked = true;
     params.fromLevel = prepared.fromLevel;
     params.overrides =
@@ -363,6 +368,123 @@ void RelinkRows(World& world, PrefabWorld& prefabs, PrefabInstanceId live,
     }
 }
 
+// 부술 객체가 새 인스턴스의 어느 객체로 이어지는지 적는다. 부수기 전에 모으고(Collect) 자리를 모두
+// 잡아 두어 부순 뒤에는 할당하지 않는다.
+class ReplacedObjects {
+public:
+    ReplacedObjects(Allocator& allocator, const PrefabRespawnInput& input) noexcept
+        : allocator_(allocator), numbered_(allocator), hidden_(allocator), used_(allocator),
+          pairs_(input.replaced), ended_(input.ended) {
+    }
+
+    // roots(부술 Actor)와 그 안의 객체를 모은다. 오류: 할당 실패, CollectInners의 오류.
+    Result<void> Collect(World& world, Span<const ObjectHandle> roots,
+                         const HashMap<ObjectHandle, uint32>& numbers) noexcept {
+        HashSet<ObjectHandle> seen(allocator_);
+        Array<ObjectHandle> objects(allocator_);
+        Array<ObjectHandle> loose(allocator_);
+        for (const ObjectHandle root : roots) {
+            if (root.IsNull() || world.IsPendingDestroy(root) || seen.Contains(root)) {
+                continue;
+            }
+
+#if ROCKS_WITH_EDITOR_DATA
+            const uint32* number = numbers.Find(root);
+            if (number != nullptr && world.IsActorTemporarilyHiddenInEditor(root)) {
+                if (auto pushed = hidden_.TryPushBack(*number); !pushed) {
+                    return pushed;
+                }
+            }
+#endif
+
+            if (auto added = seen.Add(root); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            if (pairs_ == nullptr) {
+                continue;
+            }
+
+            objects.Clear();
+            if (auto pushed = objects.TryPushBack(root); !pushed) {
+                return pushed;
+            }
+
+            if (auto inners = world.Objects().CollectInners(world.Access(), root,
+                                                            InnerOrder::DepthFirst, objects);
+                !inners) {
+                return inners;
+            }
+
+            for (const ObjectHandle object : objects) {
+                const uint32* found = numbers.Find(object);
+                auto pushed = found != nullptr ? numbered_.TryPushBack(Numbered{object, *found})
+                                               : loose.TryPushBack(object);
+                if (!pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        if (pairs_ == nullptr) {
+            return Result<void>::Success();
+        }
+
+        if (!used_.Reserve(numbered_.Size()) || !pairs_->TryReserve(numbered_.Size()) ||
+            !ended_->TryReserve(numbered_.Size() + loose.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return ended_->TryAppend(loose.View());
+    }
+
+    // 살아난 인스턴스에서 짝을 찾고 숨긴 Actor를 다시 숨긴다. addresses는 번호를 매긴 기록이다.
+    void Link(World& world, PrefabWorld& prefabs, PrefabInstanceId live,
+              const PrefabOverrideSet& addresses) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        for (const uint32 number : hidden_) {
+            auto found = FindPrefabNode(prefabs, live, addresses.addresses[number - 1]);
+            if (found) {
+                (void)world.With<Actor>(found.Value(), [](Actor& actor) noexcept {
+                    actor.SetTemporarilyHiddenInEditor(true);
+                });
+            }
+        }
+#endif
+
+        for (const Numbered& entry : numbered_) {
+            auto found = FindPrefabNode(prefabs, live, addresses.addresses[entry.number - 1]);
+            // 사라진 root의 주소와 그 자리를 이은 root의 주소는 같은 객체를 찾는다. 짝은 하나만
+            // 둔다.
+            if (found && !used_.Contains(found.Value()) && used_.Add(found.Value())) {
+                (void)pairs_->TryPushBack(ObjectReplacement{entry.object, found.Value()});
+            } else {
+                (void)ended_->TryPushBack(entry.object);
+            }
+        }
+    }
+
+    // 인스턴스를 잃었다. 모두 짝이 없다.
+    void Lose() noexcept {
+        for (const Numbered& entry : numbered_) {
+            (void)ended_->TryPushBack(entry.object);
+        }
+    }
+
+private:
+    struct Numbered {
+        ObjectHandle object;
+        uint32 number = 0;
+    };
+
+    Allocator& allocator_;
+    Array<Numbered> numbered_;
+    Array<uint32> hidden_;
+    HashSet<ObjectHandle> used_;
+    Array<ObjectReplacement>* pairs_ = nullptr;
+    Array<ObjectHandle>* ended_ = nullptr;
+};
+
 } // namespace
 
 Result<PrefabInstanceId> PrefabEditFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
@@ -398,6 +520,13 @@ Result<void> CopyPrefabEditPlacement(const PrefabPlacement& source, PrefabPlacem
     out.instanceGuid = source.instanceGuid;
     out.baseRevision = source.baseRevision;
     out.transform = source.transform;
+#if ROCKS_WITH_EDITOR_DATA
+    out.folderId = source.folderId;
+    if (auto named = out.label.TryAssign(source.label.View()); !named) {
+        return named;
+    }
+#endif
+
     out.layerRevisions.Clear();
     out.entityFrame.Clear();
     if (!out.layerRevisions.TryAppend(source.layerRevisions.View()) ||
@@ -639,6 +768,15 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
         return PrefabEditFail(failure, ErrorCode::OutOfMemory, asset);
     }
 
+    ReplacedObjects objects(allocator, input);
+    if (auto collected = objects.Collect(world, destroy.View(), prepared.numbers); !collected) {
+        if (input.ended != nullptr) {
+            input.ended->Clear();
+        }
+
+        return PrefabEditFail(failure, collected.Error(), asset);
+    }
+
     // 5. 파괴 → Settle. 여기부터 상태 불변이 아니다.
     prepared.record = nullptr;
     ErrorCode destroyError = ErrorCode::None;
@@ -679,6 +817,7 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
         Log::Error(LogPrefabRespawn,
                    "Prefab {Prefab} instance {Instance} was lost while respawning: {Error}",
                    asset.value, instanceGuid, ErrorCodeName(error));
+        objects.Lose();
         update(PrefabInstanceId{});
         return PrefabEditFail(failure, error, asset);
     };
@@ -731,6 +870,7 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
     // 7. 행 다시 잇기(성공이든 되돌림이든 살아 있는 인스턴스에).
     RelinkRows(world, prefabs, live, rows, slot, prepared.current.placement.overrides, asset,
                issues);
+    objects.Link(world, prefabs, live, prepared.current.placement.overrides);
 
     // R4 Warning(새 Entity는 살아 있는 인스턴스에서 읽는다).
     for (const EntityWarning& warning : entityWarnings) {

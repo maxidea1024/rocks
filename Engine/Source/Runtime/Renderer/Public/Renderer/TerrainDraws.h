@@ -214,13 +214,20 @@ ROCKS_RENDERER_API bool ChooseTerrainShadowItem(const RenderTerrainTable& table,
                                                 float lodValue, TerrainDrawItem& out,
                                                 uint64* shadowRevision = nullptr) noexcept;
 
+// 그려 둔 지형 그림자의 머티리얼이 그대로인지 견주는 번호다. item과 shadowRevision은
+// ChooseTerrainShadowItem이 준 것이다. 깊이가 머티리얼을 읽고 행에 custom primitive data가 있으면
+// 그 값도 섞고(Docs/Design/Renderer 58.6절), 아니면 shadowRevision 그대로다.
+ROCKS_RENDERER_API uint64 TerrainShadowMaterialRevision(const RenderTerrainTable& table,
+                                                        const TerrainDrawItem& item,
+                                                        uint64 shadowRevision) noexcept;
+
 // 그림자 view 하나의 지형 caster 항목을 out 끝에 붙인다(45.2.9절). caster는 살아 있고 GPU 행·LOD
 // 칸이 있고 castShadow이며 ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)인
 // 행이다(숨은 행도 — 메시처럼 visibleInMainPass를 보지 않는다). 투명·Volume 머티리얼은 빠지고 물은
 // 들어간다. 항목은 ShadowDepthMaterialNeeded면
 // ShadowMaterial, 아니면 머티리얼 없는 ShadowDepth다. lodBlock은 그 그림자 view의 주 view 블록이다.
 // split이면 그린 caster마다 ShadowStaticCaster{TerrainShadowCasterRowBit | 행, shapeFrame,
-// 고른 머티리얼의 shadowRevision}을
+// TerrainShadowMaterialRevision}을
 // staticCasters 끝에 붙인다(Wait로 뺀 행은 붙이지 않는다 — 준비되면 서명이 바뀌어 다시 그린다).
 // polyte를 주면 메시가 대신 드리우는 행을 뺀다(지형 16.6절). null이면 모두 heightmap이다.
 // terrain.allow_shadows·VoxelSun 거르기는 부르는 쪽 몫이다. 오류: 할당 실패.

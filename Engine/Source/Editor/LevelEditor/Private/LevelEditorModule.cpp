@@ -5,6 +5,7 @@
 #include "Modes/EditorModesTab.h"
 #include "Modes/LevelEditorModes.h"
 #include "Modes/LevelModeCommands.h"
+#include "Navigation/NavigationBuildCommand.h"
 #include "Outliner/OutlinerMenus.h"
 #include "Outliner/OutlinerView.h"
 #include "Placement/PlacementMenus.h"
@@ -18,6 +19,7 @@
 #include "Viewport/LevelViewportTracker.h"
 #include "WorldOverride/WorldOverrideMenu.h"
 
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -26,6 +28,7 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/CommandletExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorFramework/Worlds/EditorWorldView.h>
@@ -35,7 +38,6 @@
 #include <LevelAssets/LevelAsset.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelEditor/LevelEditorModuleApi.h>
-#include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <LevelEditor/LevelViewportUserSettings.generated.h>
 #include <LevelEditor/OutlinerUserSettings.generated.h>
 #include <LevelEditor/PlacementUserSettings.generated.h>
@@ -202,16 +204,12 @@ class LevelEditorModule final : public LevelEditorModuleApi {
 public:
     // 배치 사용자 설정(Editor branch Placement 절 — 36.3절 15)을 등록한다(HostSettings가 모듈 표
     // 순서로 부른다).
-    // 레벨 viewport 사용자 설정(Editor branch LevelViewport 절 — 37.12절 7)과 조작 설정
-    // (LevelViewportControls 절 — 37.15절 2), Outliner 보기 설정(Outliner 절 — 46.6절)도 등록한다.
+    // 레벨 viewport 사용자 설정(Editor branch LevelViewport 절 — 37.12절 7)과 Outliner 보기
+    // 설정(Outliner 절 — 46.6절)도 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         Result<void> registered = context.RegisterSettings<PlacementUserSettings>();
         if (registered) {
             registered = context.RegisterSettings<LevelViewportUserSettings>();
-        }
-
-        if (registered) {
-            registered = context.RegisterSettings<LevelViewportControlSettings>();
         }
 
         if (registered) {
@@ -251,7 +249,11 @@ public:
 
         auto registered = RegisterParts(*shell, *settings, context);
         if (registered) {
-            registered = StartModeParts(*shell, context);
+            registered = RegisterCommandlets(*shell, context);
+            if (registered) {
+                registered = StartModeParts(*shell, context);
+            }
+
             if (!registered) {
                 ReleaseParts();
             }
@@ -297,9 +299,32 @@ private:
         return started;
     }
 
+    // 창 없이 도는 명령을 올린다(Docs/Design/RocksStrata 55장).
+    Result<void> RegisterCommandlets(EditorShell& shell, ModuleStartContext& context) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        auto build = shell.Extensions().RegisterCommandlet(
+            {.name = NavigationBuildCommandName,
+             .run = CommandletExtension::Run::CreateStatic(&RunNavigationBuildCommand),
+             .needsScene = true,
+             .lease = context.Lease()});
+        if (!build) {
+            Log::Error(LogLevelEditor, "The command {Command} could not be registered ({Error})",
+                       NavigationBuildCommandName, ErrorCodeName(build.Error()));
+            return Result<void>::Failure(build.Error());
+        }
+
+        buildNavigationToken_ = Move(build.Value());
+#else
+        (void)shell;
+        (void)context;
+#endif
+        return Result<void>::Success();
+    }
+
     // RegisterParts와 모드 명령을 놓는다. 패널을 먼저 닫아 패널이 쓰는 명령·메뉴·tool bar 확장이
     // 그 뒤에 빠진다.
     void ReleaseParts() noexcept {
+        buildNavigationToken_.Reset();
         activeViewportToken_.Reset();
         thumbnailToken_.Reset();
         viewportToken_.Reset();
@@ -631,6 +656,7 @@ private:
     ShellExtensionToken levelScriptsToken_;
     ShellExtensionToken levelScriptReferencesToken_;
     ShellExtensionToken activeViewportToken_;
+    ShellExtensionToken buildNavigationToken_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;
 };

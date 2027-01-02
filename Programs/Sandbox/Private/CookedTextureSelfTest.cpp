@@ -393,9 +393,8 @@ bool RunMode(const char* name, render::RenderLaneMode mode, graphics::Device& de
             continue;
         }
 
-        CheckCapturePixel(screen.Renderer().CapturedPixels(check.slot), check.x, check.y,
-                          check.expected, SceneCaptureTolerance, name, modeName, check.what,
-                          cookedFailures);
+        CheckCapturePixel(screen.Renderer().CapturedPixels(check.slot), check,
+                          SceneCaptureTolerance, name, modeName, cookedFailures);
     }
 
     const usize slotBytes = static_cast<usize>(SceneCaptureWidth) * SceneCaptureHeight * 4;

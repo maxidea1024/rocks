@@ -159,11 +159,12 @@ TEST(BakeFingerprint_SameWithoutSurfaces) {
     REQUIRE(full.lightFingerprints.Size() == full.scene.lights.Size());
     const LightBakeKey ismKey = fixture.KeyOf(ism);
     for (usize index = 0; index < full.scene.instances.Size(); ++index) {
-        // ISM의 인스턴스와, 할당도 정적 그림자도 없는 인스턴스만 0이다.
+        // ISM의 둘째부터와, 할당도 정적 그림자도 없는 인스턴스만 0이다. ISM의 첫째는 모두를
+        // 대신한다.
         const BakeInstance& instance = full.scene.instances[index];
-        const bool isIsm = instance.key == ismKey;
+        const bool isOther = instance.key == ismKey && instance.subIndex != 0;
         const bool isPublished = instance.allocation != BakeNoAllocation || CastsShadow(instance);
-        CHECK((full.instanceFingerprints[index] != 0) == (!isIsm && isPublished));
+        CHECK((full.instanceFingerprints[index] != 0) == (!isOther && isPublished));
     }
 
     for (const uint64 fingerprint : full.lightFingerprints) {
@@ -616,12 +617,20 @@ TEST(BakeFingerprint_RemovedAndInstanced) {
     REQUIRE(BuildMixedScene(fixture, ism));
     ChangeChain chain(fixture);
     REQUIRE(chain.ready);
-    // ISM은 라이트맵을 받지 않아 항목 지문이 없다(가림만 — 레벨 지문).
-    chain.Step("ISM instance moved", Expect::Level, [&]() noexcept {
+    // 어느 인스턴스를 옮겨도 ISM의 항목 하나가 달라진다.
+    chain.Step("ISM instance moved", Expect::Item, [&]() noexcept {
         return fixture.Edit<InstancedStaticMeshComponent>(
             ism, [](InstancedStaticMeshComponent& mesh) noexcept {
                 return mesh.UpdateInstanceTransform(
                     0, Transform(Quatd::Identity(), MovedPlace, Vec3d(IsmSize, IsmSize, IsmSize)));
+            });
+    });
+
+    chain.Step("ISM instance added", Expect::Item, [&]() noexcept {
+        return fixture.Edit<InstancedStaticMeshComponent>(
+            ism, [](InstancedStaticMeshComponent& mesh) noexcept {
+                auto added = mesh.AddInstance(Transform::Identity());
+                return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
             });
     });
 
@@ -641,6 +650,37 @@ TEST(BakeFingerprint_RemovedAndInstanced) {
     REQUIRE(kept != nullptr);
     CHECK(removed.instanceFingerprints[static_cast<usize>(kept - removed.scene.instances.Data())] ==
           floorBefore);
+}
+
+// custom primitive data는 머티리얼이 읽는 번호만 레벨 지문을 바꾼다. 라이트맵을 떼는 값은 아니다.
+TEST(BakeFingerprint_CustomPrimitiveData) {
+    constexpr uint64 MaterialNumber = 62;
+    constexpr uint8 DataIndex = 3;
+    Fixture fixture;
+    REQUIRE(fixture.ready && fixture.Build());
+    const AssetId id = TestMaterialId(MaterialNumber);
+    REQUIRE(MakePrimitiveDataMaterial(fixture, id, "/Game/Ignis/M_PrimitiveData", DataIndex));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, id));
+    ChangeChain chain(fixture);
+    REQUIRE(chain.ready);
+    const auto set = [&](CornellPart part, usize index, float value) noexcept {
+        return fixture.EditPart(part, [&](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetCustomPrimitiveDataFloat(index, value);
+        });
+    };
+    chain.Step("read value", Expect::Level,
+               [&]() noexcept { return set(CornellPart::Floor, DataIndex, NewReal); });
+    chain.Step("same value", Expect::Same,
+               [&]() noexcept { return set(CornellPart::Floor, DataIndex, NewReal); });
+    chain.Step("unread value", Expect::Same,
+               [&]() noexcept { return set(CornellPart::Floor, DataIndex + 1, NewReal); });
+    chain.Step("material without reads", Expect::Same,
+               [&]() noexcept { return set(CornellPart::Back, DataIndex, NewReal); });
+    chain.Step("read value removed", Expect::Level, [&]() noexcept {
+        return fixture.EditPart(CornellPart::Floor, [](StaticMeshComponent& mesh) noexcept {
+            mesh.ResetCustomPrimitiveData();
+        });
+    });
 }
 
 // 휘는 메시: 곡선을 정하는 값마다 항목 지문이 달라지고, 정점을 바꾸지 않는 값은 지문도 그대로다.

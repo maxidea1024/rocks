@@ -23,7 +23,7 @@ internal static class CompilerDriver
         recorder?.Exclude(options.OutputRoot);
         foreach (ModuleInput input in options.Inputs)
         {
-            if (!File.Exists(input.Path))
+            if (!PathProbe.IsFile(input.Path))
             {
                 throw new MetadataException($"input header not found: {input.Path}", "RMC1000", "Pass an existing input header.");
             }
@@ -61,7 +61,7 @@ internal static class CompilerDriver
             // 단독 실행의 자동 탐색이다. 빌드는 늘 --include-dir를 넘기므로 이 열거는 의존 기록에 담지 않고 기록할 수 없다고 알린다.
             recorder?.NoteUnrecordable("standalone include discovery (no --include-dir)");
             IEnumerable<string> engineModules = repository is null ? [] : Directory.EnumerateDirectories(Path.Combine(repository, "Core", "Source", "Runtime"));
-            includes = engineModules.Select(path => Path.Combine(path, "Public")).Where(Directory.Exists)
+            includes = engineModules.Select(path => Path.Combine(path, "Public")).Where(PathProbe.IsDirectory)
                 .Order(StringComparer.Ordinal).Append(root).Concat(options.Inputs.Select(input => Path.GetDirectoryName(input.Path)!)).Distinct().ToList();
         }
 
@@ -115,7 +115,7 @@ internal static class CompilerDriver
         bool headerFrontEnd = options.FrontEnd == MetaFrontEnd.Header;
         recorder?.Mark("ast");
         ProcessResult compiled = headerFrontEnd ? new ProcessResult(0, "", "")
-            : await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+            : await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit),
                 CompactUtf8Output: true), clangCl);
         if (compiled.ExitCode != 0 || compiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
         {
@@ -134,7 +134,7 @@ internal static class CompilerDriver
             foreach (string directory in includes)
             {
                 string candidate = Path.GetFullPath(Path.Combine(directory, spelling));
-                bool exists = File.Exists(candidate);
+                bool exists = PathProbe.IsFile(candidate);
                 recorder?.NoteExists(candidate, exists);
                 if (exists)
                 {
@@ -169,7 +169,7 @@ internal static class CompilerDriver
                 List<string> gameArguments = [.. arguments.Select(argument => GameVariantArgument(argument, clangCl))];
                 recorder?.Mark("game-ast");
                 long gameClangStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+                ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit),
                 CompactUtf8Output: true), clangCl);
                 recorder?.AddTime("game.clang", System.Diagnostics.Stopwatch.GetTimestamp() - gameClangStart);
                 if (gameCompiled.ExitCode != 0 || gameCompiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
@@ -193,13 +193,13 @@ internal static class CompilerDriver
                 canonicalArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter] : ["-w", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter]);
                 canonicalArguments.Add("-");
                 await parser.CanonicalizeAsync(declared, new ClangProbe.Session<string>(options.Inputs.Count,
-                    extra => ClangInvocation.RunAsync(new(compiler, canonicalArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl),
+                    extra => ClangInvocation.RunAsync(new(compiler, canonicalArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl),
                     CanonicalTypeProbe.Read));
                 List<string> closureArguments = [.. probeIncludeArguments];
                 closureArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter] : ["-w", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter]);
                 closureArguments.Add("-");
                 await parser.VerifyNativeMembersAsync(declared, new ClangProbe.Session<string>(options.Inputs.Count,
-                    extra => ClangInvocation.RunAsync(new(compiler, closureArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl),
+                    extra => ClangInvocation.RunAsync(new(compiler, closureArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl),
                     CanonicalTypeProbe.Read), () => ModulePublicHeaders(options));
                 // Binds 미러의 실제 타입 철자는 문자열로 비교하지 않고 같은 번역 단위에 별칭을 붙인 두 번째 Clang 실행으로
                 // 정규화한다(Docs/Design/ReflectionFoundations.ko.md 4.6절 Binds). 필드 형식 해석이 그 철자를 쓰므로 검증 전에 한다.
@@ -207,7 +207,7 @@ internal static class CompilerDriver
                 bindsArguments.AddRange(clangCl ? ["/clang:-Xclang", "/clang:-ast-dump-filter=rocksBinds_"] : ["-Xclang", "-ast-dump-filter=rocksBinds_"]);
                 bindsArguments.Add("-");
                 await ResolveBindsAsync(declared, options.Module, options.Inputs.Count,
-                    extra => ClangInvocation.RunAsync(new(compiler, bindsArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                    extra => ClangInvocation.RunAsync(new(compiler, bindsArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl));
                 // Binds enum 미러는 실제 enum의 열거자 목록(첫 실행의 AST)과 1:1이어야 한다(RMC2401).
                 parser.VerifyEnumMirrors(declared.Values);
                 // Within="…" 철자도 Binds처럼 별칭을 붙인 Clang 실행으로 정규 이름을 얻는다(리플렉션 B9h2 — Within이 없으면 실행하지 않는다).
@@ -215,7 +215,7 @@ internal static class CompilerDriver
                 withinArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksWithin_"] : ["-w", "-Xclang", "-ast-dump-filter=rocksWithin_"]);
                 withinArguments.Add("-");
                 await ResolveWithinAsync(declared,
-                    extra => ClangInvocation.RunAsync(new(compiler, withinArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                    extra => ClangInvocation.RunAsync(new(compiler, withinArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl));
                 // SubobjectClass 교체 형 철자도 같은 방식으로 푼다(Docs/Design/Prefab 16.40절 — 교체가 없으면 실행하지 않는다).
                 List<string> subobjectClassArguments = [.. arguments.Take(arguments.Count - 1)];
                 subobjectClassArguments.AddRange(clangCl
@@ -223,8 +223,7 @@ internal static class CompilerDriver
                     : ["-w", "-Xclang", "-ast-dump-filter=rocksSubobjectClass_"]);
                 subobjectClassArguments.Add("-");
                 await ResolveSubobjectClassesAsync(declared,
-                    extra => ClangInvocation.RunAsync(new(compiler, subobjectClassArguments, root, environment, ValidateGeneratedCode(unit + extra),
-                        TimeSpan.FromMinutes(2)), clangCl));
+                    extra => ClangInvocation.RunAsync(new(compiler, subobjectClassArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl));
             }
             // 앞단 비교 자료(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 환경 변수가 있을 때만, 결과에 영향 없음).
             FrontEndModelDump.WriteIfRequested("clang", options, declared);
@@ -301,7 +300,7 @@ internal static class CompilerDriver
             probeArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksProbe_"] : ["-w", "-Xclang", "-ast-dump-filter=rocksProbe_"]);
             probeArguments.Add("-");
             await NativeMemberProbe.VerifyAsync(schema.Ordered, options.Inputs.Count, () => ModulePublicHeaders(options),
-                extra => ClangInvocation.RunAsync(new(compiler, probeArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                extra => ClangInvocation.RunAsync(new(compiler, probeArguments, root, environment, ValidateGeneratedCode(unit + extra)), clangCl));
         }
 
         // 생성물: 입력 헤더마다 생성 헤더(선언·형질·inline Trace)와 생성 소스(본문) 한 쌍, public·private 모듈 생성 헤더(등록 함수
@@ -411,7 +410,7 @@ internal static class CompilerDriver
                 await slots.WaitAsync();
                 try
                 {
-                    return await ClangInvocation.RunAsync(new(compiler, [.. validationArguments, source], root, environment, Timeout: TimeSpan.FromMinutes(2)), clangCl);
+                    return await ClangInvocation.RunAsync(new(compiler, [.. validationArguments, source], root, environment), clangCl);
                 }
                 finally
                 {
@@ -431,7 +430,7 @@ internal static class CompilerDriver
         }
         finally
         {
-            if (Directory.Exists(validationRoot))
+            if (PathProbe.IsDirectory(validationRoot))
             {
                 Directory.Delete(validationRoot, true);
             }
@@ -448,18 +447,18 @@ internal static class CompilerDriver
         {
             foreach ((string path, byte[] bytes, GeneratedRoot _) in formattedOutputs)
             {
-                if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                if (!PathProbe.IsFile(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
                 {
                     throw new MetadataException($"generated output is stale: {path}", "RMC4000", "Regenerate with the same command without --check, then rebuild.");
                 }
             }
 
-            if (!File.Exists(options.Descriptor) || !File.ReadAllBytes(options.Descriptor).AsSpan().SequenceEqual(descriptor))
+            if (!PathProbe.IsFile(options.Descriptor) || !File.ReadAllBytes(options.Descriptor).AsSpan().SequenceEqual(descriptor))
             {
                 throw new MetadataException($"generated descriptor is stale: {options.Descriptor}", "RMC4000", "Regenerate with the same command without --check, then rebuild.");
             }
 
-            if (options.BindingSchema is not null && (!File.Exists(options.BindingSchema) || !File.ReadAllBytes(options.BindingSchema).AsSpan().SequenceEqual(bindingSchema)))
+            if (options.BindingSchema is not null && (!PathProbe.IsFile(options.BindingSchema) || !File.ReadAllBytes(options.BindingSchema).AsSpan().SequenceEqual(bindingSchema)))
             {
                 throw new MetadataException($"generated binding schema is stale: {options.BindingSchema}", "RMC4000", "Regenerate with the same command without --check, then rebuild.");
             }
@@ -467,7 +466,7 @@ internal static class CompilerDriver
             HashSet<string> expected = formattedOutputs.Select(output => Path.GetFullPath(output.Path)).ToHashSet(
                 OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             // 잉여 파일은 경로 순으로 본다(파일 시스템 열거 순서에 따라 알리는 파일이 달라지지 않게 — 생성 헤더가 그 생성 소스보다 먼저다).
-            if (Directory.Exists(options.OutputRoot))
+            if (PathProbe.IsDirectory(options.OutputRoot))
             {
                 foreach (string existing in Directory.EnumerateFiles(options.OutputRoot, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                 {
@@ -484,7 +483,7 @@ internal static class CompilerDriver
         {
             static object Declaration(string kind, string name, string id, SourceSite site)
             {
-                if (site.Line < 1 || !File.Exists(site.File))
+                if (site.Line < 1 || !PathProbe.IsFile(site.File))
                 {
                     throw new MetadataException($"{name}: identity inventory source location is unknown", "RMC2100",
                         "Declare the type and property directly in a known source file.").At(site);
@@ -555,7 +554,7 @@ internal static class CompilerDriver
         {
             if (!inputCache.TryGetValue(path, out bool found))
             {
-                found = File.Exists(path) && inputs.Any(input => CanonicalPath.Equals(input.Path, path));
+                found = PathProbe.IsFile(path) && inputs.Any(input => CanonicalPath.Equals(input.Path, path));
                 inputCache.Add(path, found);
             }
 
@@ -1284,7 +1283,7 @@ internal static class CompilerDriver
                 }
 
                 string path = arguments[index];
-                if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path) || path.IndexOfAny(['\0', '\r', '\n']) >= 0)
+                if (!Path.IsPathFullyQualified(path) || !PathProbe.IsDirectory(path) || path.IndexOfAny(['\0', '\r', '\n']) >= 0)
                 {
                     throw new MetadataException("invalid macOS SDK sysroot: " + path, "RMC1000",
                         "Pass the existing absolute SDK directory selected by xcrun --show-sdk-path.");
@@ -1355,7 +1354,7 @@ internal static class CompilerDriver
             string xcrun = NativeEnvironment.FindExecutable("xcrun", environment);
             ProcessResult selected = await ProcessRunner.RunAsync(new(xcrun, sdkQuery, root, environment,
                 Timeout: TimeSpan.FromSeconds(30)));
-            if (selected.ExitCode != 0 || !Directory.Exists(selected.StdOut.Trim()) ||
+            if (selected.ExitCode != 0 || !PathProbe.IsDirectory(selected.StdOut.Trim()) ||
                 !CanonicalPath.Equals(sdk, selected.StdOut.Trim()))
             {
                 throw new MetadataException("SDK sysroot does not match the selected Apple SDK: " + sdk,
@@ -1385,7 +1384,7 @@ internal static class CompilerDriver
     {
         string? target = directories.Select(directory => Path.GetFullPath(Path.Combine(directory, include))).FirstOrDefault(candidate =>
         {
-            bool exists = File.Exists(candidate);
+            bool exists = PathProbe.IsFile(candidate);
             MetaRunRecorder.Current?.NoteExists(candidate, exists);
             return exists;
         });
@@ -1436,8 +1435,8 @@ internal static class CompilerDriver
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            if (Directory.Exists(Path.Combine(directory.FullName, "Core", "Source", "Runtime")) &&
-                Directory.Exists(Path.Combine(directory.FullName, "Programs")))
+            if (PathProbe.IsDirectory(Path.Combine(directory.FullName, "Core", "Source", "Runtime")) &&
+                PathProbe.IsDirectory(Path.Combine(directory.FullName, "Programs")))
             {
                 return directory.FullName;
             }

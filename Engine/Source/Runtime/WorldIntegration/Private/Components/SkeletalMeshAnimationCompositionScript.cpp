@@ -133,6 +133,12 @@ Result<void> SkeletalMeshComponent::ScriptSetNextAnimationCompositionSection(
                     : Result<void>::Failure(nextName.Error());
 }
 
+Result<void> SkeletalMeshComponent::ScriptFollowAnimationComposition(
+    AnimationCompositionHandle handle, WeakObjectRef<SkeletalMeshComponent> leaderMesh,
+    AnimationCompositionHandle leader) noexcept {
+    return FollowAnimationComposition(handle, leaderMesh.Handle(), leader);
+}
+
 Optional<AnimationCompositionScriptStatus> SkeletalMeshComponent::ScriptFindAnimationComposition(
     AnimationCompositionHandle handle) const noexcept {
     const Optional<AnimationCompositionStatus> found = FindAnimationComposition(handle);

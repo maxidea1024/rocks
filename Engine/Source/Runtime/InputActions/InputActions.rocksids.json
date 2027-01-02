@@ -38,6 +38,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::input::HapticAttenuation::attenuation",
+      "id": "b875f7efa810481ca9ab6e6f57b38ebb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::input::HapticAttenuation::customCurveAsset",
+      "id": "c1e1ab10d89d44aea4a9c3b67735d015",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::input::HapticChannel::affectsLeftLarge",
       "id": "034b2243b89943879d3582f606a3b85f",
       "aliases": [],
@@ -621,6 +635,13 @@
       "kind": "type",
       "name": "rocks::input::DeadZoneType",
       "id": "452db0f2d706493e9bc8324c24fa680f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::input::HapticAttenuation",
+      "id": "9b5c604119db4264851056f1ece3db99",
       "aliases": [],
       "retired": false
     },

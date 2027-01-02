@@ -9,6 +9,7 @@
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisNuggetScene.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
 
@@ -23,7 +24,7 @@ using namespace rocks::bake_surface;
 namespace {
 
 // 섞인 장면의 평가할 표면 수다: 재질 공간 조합 넷(흰·빨강·초록·emissive)과 UV1 조합의 Floor·ISM.
-constexpr uint32 MixedSurfaces = 6;
+constexpr uint32 MixedSurfaces = 7;
 constexpr uint16 StoredHalf = 0x3800;
 constexpr uint8 GarbageByte = 0xAB;
 constexpr ContentHash TestKey{{1, 2, 3}};
@@ -250,6 +251,55 @@ TEST(BakeSurfaceNugget_BrokenValues) {
     }
 }
 
+// 코드를 옮기거나 나눠도 키와 추출한 장면은 적어 둔 값 그대로다(14.9.12절). 키가 바뀌면 이미 구운
+// 레벨이 모두 낡은 것이 된다. 평가 결과나 표기를 일부러 바꿨을 때만 판 번호와 함께 새 값을 적는다.
+TEST(BakeSurfaceNugget_MatchesRecordedKeys) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractResult box;
+    REQUIRE(fixture.Extract(box).IsOk());
+    const ContentHash revision = RevisionOf(box);
+
+    Fixture mixed;
+    REQUIRE(mixed.ready);
+    ObjectHandle ism;
+    REQUIRE(BuildMixedScene(mixed, ism));
+    BakeExtractResult result;
+    REQUIRE(ExtractCached(mixed, nuggets, result));
+    Array<ContentHash> keys(mixed.env.allocator);
+    REQUIRE(TakeStoredKeys(nuggets, keys));
+    REQUIRE(keys.Size() == MixedSurfaces);
+    // 디렉터리를 읽는 순서에 기대지 않게 XOR로 묶는다.
+    ContentHash combined;
+    for (const ContentHash& key : keys) {
+        for (usize index = 0; index < sizeof(key.bytes); ++index) {
+            combined.bytes[index] = static_cast<uint8>(combined.bytes[index] ^ key.bytes[index]);
+        }
+    }
+
+#if ROCKS_ARCH_X64
+    // 빈 값이면 지금 값을 찍고 실패한다.
+    constexpr StringView RecordedRevision = "";
+    constexpr StringView RecordedKeys = "";
+    const auto matches = [](const char* what, const ContentHash& value,
+                            StringView recorded) noexcept {
+        char hash[ContentHash::HexBytes + 1];
+        value.ToHex(hash);
+        if (StringView(hash) == recorded) {
+            return true;
+        }
+
+        printf("  %s %s\n", what, hash);
+        return false;
+    };
+    CHECK(matches("revision", revision, RecordedRevision));
+    CHECK(matches("keys", combined, RecordedKeys));
+#endif
+}
+
 // 바꾼 입력이 닿는 표면만 다시 평가하고, 결과는 캐시 없는 추출과 같다. clip과 two-sided는 채널에
 // 닿지 않아 모두 적중하고 장면에는 새 값이 담긴다.
 TEST(BakeSurfaceNugget_KeyInputs) {
@@ -349,6 +399,41 @@ TEST(BakeSurfaceNugget_KeyInputs) {
         REQUIRE(surface != nullptr);
         CHECK((surface->opacityClip == NewClip) == (item.input >= Input::Clip));
         CHECK(surface->twoSided == (item.input >= Input::TwoSided));
+    }
+}
+
+// 머티리얼이 읽는 custom primitive data만 키에 든다: 읽는 번호를 바꾼 물체 하나만 다시 평가한다.
+TEST(BakeSurfaceNugget_CustomPrimitiveData) {
+    constexpr uint64 MaterialNumber = 62;
+    constexpr uint8 DataIndex = 3;
+    const struct {
+        CornellPart part;
+        usize index;
+        uint32 evaluated;
+    } cases[] = {{CornellPart::Floor, DataIndex, 1},
+                 {CornellPart::Floor, DataIndex + 1, 0},
+                 {CornellPart::Floor, DataIndex - 1, 0},
+                 {CornellPart::Ceiling, DataIndex, 0}};
+    Fixture fixture;
+    REQUIRE(fixture.ready && fixture.Build());
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    const AssetId id = TestMaterialId(MaterialNumber);
+    REQUIRE(MakePrimitiveDataMaterial(fixture, id, "/Game/Ignis/M_PrimitiveData", DataIndex));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, id) &&
+            UseMaterial(fixture, CornellPart::Back, id));
+    BakeExtractResult first;
+    REQUIRE(ExtractCached(fixture, nuggets, first));
+    for (const auto& item : cases) {
+        REQUIRE(fixture.EditPart(item.part, [&](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetCustomPrimitiveDataFloat(item.index, 0.25f);
+        }));
+        BakeExtractResult cached;
+        REQUIRE(ExtractCached(fixture, nuggets, cached));
+        BakeExtractResult plain;
+        REQUIRE(fixture.Extract(plain).IsOk());
+        CHECK(cached.surfaceStats.surfaces - cached.surfaceStats.cached == item.evaluated);
+        CHECK(RevisionOf(cached) == RevisionOf(plain));
     }
 }
 

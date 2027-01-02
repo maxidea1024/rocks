@@ -261,6 +261,7 @@ Result<void> RendererGpu::OpenUiMaterialPass(uint32 vertexEntry, uint32 pixelEnt
         out.sharedClampSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
         out.FindTextureSlots(layout, stage);
+        out.FindCollectionSlots(&layout, stage);
 
         for (uint32 noise = 0; noise < UiMaterialNoiseCount; ++noise) {
             entry.targetDrawNoise.textures[noise][stage] =
@@ -545,10 +546,8 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
     auto pipeline = frame.cache->FindOrCreate(pipelineRequest);
     if (!pipeline) {
         Log::Error(LogRenderer,
-                   "A render target draw pipeline could not be created: {Error} (device: {Device})",
-                   ErrorCodeName(pipeline.Error()),
-                   pipeline.Error() == ErrorCode::DependencyFailed ? device.LastError()
-                                                                   : StringView());
+                   "A render target draw pipeline could not be created: {Error} ({Reason})",
+                   ErrorCodeName(pipeline.Error()), frame.cache->LastFailure().View());
         return Added::Failure(pipeline.Error());
     }
 

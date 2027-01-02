@@ -133,6 +133,107 @@ internal static partial class SelfTests
             Verify.Equal("prepare.source-snapshot.files, prepare.source-snapshot.hashes, prepare.source-snapshot.git, finish.source-snapshot.files, " +
                 "finish.source-snapshot.hashes, finish.source-snapshot.git", string.Join(", ", report.Steps.Select(step => step.Name)), "Snapshot phases");
         });
+        suite.Add("Evidence.ChainedBuildsReuseTheGitStatusOfTheSameSources", async () =>
+        {
+            using TemporaryDirectory temporary = new();
+            temporary.Write("Engine/source.h", "before\n");
+            await GitAsync("init", "--quiet");
+            await GitAsync("add", "Engine/source.h");
+            await GitAsync("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--no-gpg-sign", "-m", "first");
+            temporary.Write("Engine/source.h", "working copy\n");
+            BuildEvidence main = await BuildEvidence.StartAsync(temporary.Root, "main");
+            var chain = new EvidenceSnapshotChain { Latest = main.AtStart };
+
+            // 소스와 HEAD가 그대로면 첫 빌드는 바깥 빌드의 시작, 둘째 빌드는 첫 빌드의 끝의 상태를 쓴다. 소스는 시작과 끝에 모두 훑는다.
+            string? previousStatus = main.GitStatusAtStart;
+            foreach (string preset in new[] { "first", "second" })
+            {
+                var phases = new BuildPhases();
+                BuildEvidence evidence = await BuildEvidence.StartAsync(temporary.Root, preset, phases: phases, chain: chain);
+                evidence.Phases = phases;
+                phases.RecordTo(evidence);
+                Verify.Equal(previousStatus, evidence.GitStatusAtStart, preset + ": git status at the start");
+                BuildEvidenceDocument report = await evidence.FinishAsync();
+                Verify.That(report.Status == "PASS" && report.GitBeforeFromPreviousBuild && report.GitAfterFromStart, preset + ": " + report.Error);
+                Verify.That(report.Steps.Any(step => step.Name == "prepare.source-snapshot.files"), preset + ": the sources are scanned at the start");
+                previousStatus = chain.Latest!.GitStatus;
+            }
+
+            // 내용은 그대로 두고 커밋하면 작업 파일이 아니게 된다. 옛 상태를 쓰면 안 된다.
+            await GitAsync("add", "Engine/source.h");
+            await GitAsync("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--no-gpg-sign", "-m", "second");
+            BuildEvidence committed = await BuildEvidence.StartAsync(temporary.Root, "committed", chain: chain);
+            Verify.That(!committed.GitStatusAtStart!.Contains("source.h", StringComparison.Ordinal), "A commit refreshes the status");
+            Verify.That(!(await committed.FinishAsync()).GitBeforeFromPreviousBuild, "A new HEAD asks git again");
+
+            // 두 빌드 사이에 고친 소스는 다음 빌드의 시작에 들어간다.
+            temporary.Write("Engine/source.h", "edited between builds\n");
+            BuildEvidence edited = await BuildEvidence.StartAsync(temporary.Root, "edited", chain: chain);
+            Verify.That(edited.GitStatusAtStart!.Contains("source.h", StringComparison.Ordinal), "A changed source refreshes the status");
+            BuildEvidenceDocument editedReport = await edited.FinishAsync();
+            Verify.That(editedReport.Status == "PASS" && !editedReport.GitBeforeFromPreviousBuild, "A changed source asks git again");
+
+            // 도중에 커밋하면 끝에 다시 묻는다.
+            BuildEvidence committing = await BuildEvidence.StartAsync(temporary.Root, "committing", chain: chain);
+            await GitAsync("add", "Engine/source.h");
+            await GitAsync("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--no-gpg-sign", "-m", "third");
+            BuildEvidenceDocument committingReport = await committing.FinishAsync();
+            Verify.That(committingReport.GitBeforeFromPreviousBuild && !committingReport.GitAfterFromStart &&
+                !chain.Latest!.GitStatus!.Contains("source.h", StringComparison.Ordinal), "A commit during the build asks git at the end");
+            BuildEvidenceDocument mainReport = await main.FinishAsync();
+            Verify.That(mainReport.Status == "FAIL" && !mainReport.GitAfterFromStart, "The outer build still sees the edit and asks git at the end");
+
+            // 다른 저장소의 snapshot은 받지 않는다.
+            using TemporaryDirectory other = new();
+            other.Write("Engine/source.h", "other\n");
+            await Verify.ThrowsAsync<ArgumentException>(async () => { await BuildEvidence.StartAsync(other.Root, "other", chain: chain); });
+
+            async Task GitAsync(params string[] arguments)
+            {
+                ProcessResult result = await ProcessRunner.RunAsync(new("git", ["-C", temporary.Root, .. arguments], temporary.Root, Timeout: TimeSpan.FromSeconds(30)));
+                Verify.Equal(0, result.ExitCode, "git " + arguments[0] + ": " + result.StdErr);
+            }
+        });
+        suite.Add("Evidence.ChainedBuildsNeverMissAnEdit", async () =>
+        {
+            using TemporaryDirectory temporary = new();
+            temporary.Write("Engine/source.h", "A\n");
+            BuildEvidence main = await BuildEvidence.StartAsync(temporary.Root, "main");
+            var chain = new EvidenceSnapshotChain { Latest = main.AtStart };
+
+            // 도는 도중에 고친 소스는 그 빌드가 잡는다.
+            BuildEvidence edited = await BuildEvidence.StartAsync(temporary.Root, "edited", chain: chain);
+            temporary.Write("Engine/source.h", "B\n");
+            BuildEvidenceDocument report = await edited.FinishAsync();
+            Verify.That(report.Status == "FAIL" && !report.SourceStableDuringRun && !report.GitAfterFromStart, "An edit during a chained build");
+
+            // 앞 빌드가 끝난 뒤에 고치고 이 빌드의 도중에 되돌린 것도 잡는다. 앞 빌드의 끝을 시작으로 삼으면 놓친다.
+            temporary.Write("Engine/source.h", "C\n");
+            BuildEvidence reverted = await BuildEvidence.StartAsync(temporary.Root, "reverted", chain: chain);
+            temporary.Write("Engine/source.h", "B\n");
+            report = await reverted.FinishAsync();
+            Verify.That(report.Status == "FAIL" && !report.SourceStableDuringRun, "An edit before the start that is undone during the build");
+
+            // 실패로 끝난 빌드가 남기는 것은 끝에 새로 찍은 것이다.
+            BuildEvidence failed = await BuildEvidence.StartAsync(temporary.Root, "failed", chain: chain);
+            Verify.Equal("FAIL", (await failed.FinishAsync("compile failed")).Status, "A failed build");
+            Verify.Equal(SourceSnapshot.Capture(temporary.Root), chain.Latest!.Source, "A failed build leaves the sources of its end");
+
+            // 끝내지 못하고 끊긴 빌드와 끝에 소스를 읽지 못한 빌드는 아무것도 남기지 않는다.
+            _ = await BuildEvidence.StartAsync(temporary.Root, "interrupted", chain: chain);
+            Verify.That(chain.Latest is null, "An interrupted build leaves no snapshot");
+            BuildEvidence unreadable = await BuildEvidence.StartAsync(temporary.Root, "unreadable", chain: chain);
+            temporary.Write("Engine/locked.h", "locked\n");
+            using (new FileStream(temporary.FilePath("Engine/locked.h"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                report = await unreadable.FinishAsync();
+            }
+
+            Verify.That(report.Status == "FAIL" && report.SourceAfter is null && chain.Latest is null, "An unreadable end leaves no snapshot: " + report.Error);
+            BuildEvidence next = await BuildEvidence.StartAsync(temporary.Root, "next", chain: chain);
+            report = await next.FinishAsync();
+            Verify.That(report.Status == "PASS" && !report.GitBeforeFromPreviousBuild, "The next build asks git itself");
+        });
         suite.Add("GitStatus.ParsesRenamesAndRejectsBrokenEntries", () =>
         {
             Verify.That(GitStatus.Parse("").Count == 0, "Empty status");

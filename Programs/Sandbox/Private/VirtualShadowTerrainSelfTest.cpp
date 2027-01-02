@@ -19,6 +19,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/InstanceRunBatcher.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/RenderTerrainTable.h>
@@ -117,7 +118,7 @@ public:
                render::ShaderSet& shaders) noexcept
         : test_(test), shaders_(shaders), renderer_(test, device, allocator, shaders),
           stage_(test, renderer_, allocator), pass_(test, allocator), meshes_(allocator),
-          geometry_(allocator), scene_(allocator), candidates_(allocator) {
+          geometry_(allocator), scene_(allocator), runs_(allocator), groups_(allocator) {
     }
 
     bool Open() noexcept;
@@ -127,7 +128,7 @@ public:
 private:
     bool AddTiles() noexcept;
     void FillHeightmap() noexcept;
-    bool BuildCandidates() noexcept;
+    bool BuildRuns() noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame) noexcept;
     bool UploadTerrain(render::RenderGraph& graph, TerrainRecordArguments& record) noexcept;
     bool AddDraws(const render::SceneGpuFrame& frame, const render::VirtualShadowPageBuffers& pages,
@@ -150,7 +151,8 @@ private:
     Array<ShaderFloat4> scene_;
     // 조각을 감싸는 구다.
     PolyteShadowSphere bounds_[TileCount];
-    Array<render::VirtualShadowMeshCandidate> candidates_;
+    render::InstanceRunBatcher runs_;
+    Array<render::VirtualShadowMeshGroup> groups_;
     render::VirtualShadowMeshLight lights_[VirtualShadowTestLightCount];
     render::VirtualShadowMeshTemplate templates_[TileCount];
     render::VirtualShadowMeshDrawView draws_;
@@ -246,30 +248,35 @@ bool TerrainRun::AddTiles() noexcept {
     return true;
 }
 
-bool TerrainRun::BuildCandidates() noexcept {
-    candidates_.Clear();
+bool TerrainRun::BuildRuns() noexcept {
+    runs_.Clear();
+    groups_.Clear();
     bool ok = true;
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
         lights_[light] = {};
         lights_[light].firstMap = stage_.Maps().FirstMap(stage_.LightNumber(light));
         for (uint32 tile = 0; tile < TileCount; ++tile) {
-            render::VirtualShadowMeshCandidate candidate;
-            candidate.row =
-                tile | ((StillTiles >> tile & 1u) != 0 ? polyte_layout::PolyteDrawsStatic : 0u);
-            candidate.light = light;
-            candidate.maps = render::VirtualShadowMapsTouching(
+            render::VirtualShadowMeshGroup group;
+            group.flags = (StillTiles >> tile & 1u) != 0 ? polyte_layout::PolyteDrawsStatic : 0u;
+            group.light = light;
+            group.firstDraw = tile;
+            group.drawCount = 1;
+            const uint32 maps = render::VirtualShadowMapsTouching(
                 stage_.MapsOf(light), bounds_[tile].center, bounds_[tile].radius);
-            candidate.firstDraw = tile;
-            candidate.drawCount = 1;
-            ok = ok && (candidate.maps == 0 || candidates_.TryPushBack(candidate).IsOk());
+            const uint32 index = static_cast<uint32>(groups_.Size());
+            ok = ok && (maps == 0 || (groups_.TryPushBack(group).IsOk() &&
+                                      runs_.Add(tile, 1, index, maps).IsOk()));
         }
     }
 
-    draws_.candidates = candidates_.View();
+    ok = ok && runs_.Finish().IsOk();
+    draws_.batches = runs_.Batches();
+    draws_.runs = runs_.Runs();
+    draws_.groups = groups_.View();
     draws_.drawLists = Span<const uint32>(DrawLists);
     draws_.lights = Span<const render::VirtualShadowMeshLight>(lights_);
     draws_.drawCount = TileCount;
-    return test_.Check(ok && !candidates_.IsEmpty(), "the candidates are listed");
+    return test_.Check(ok && !groups_.IsEmpty(), "the tiles are listed");
 }
 
 bool TerrainRun::UploadTerrain(render::RenderGraph& graph,
@@ -375,7 +382,7 @@ bool TerrainRun::AddPasses(const render::SceneGpuFrame& frame) noexcept {
 bool TerrainRun::RunFrame() noexcept {
     meshes_.Collect(renderer_.Device());
     drawFailures_ = 0;
-    bool ok = stage_.BeginFrame(Span<const PolyteShadowSphere>(bounds_)) && BuildCandidates();
+    bool ok = stage_.BeginFrame(Span<const PolyteShadowSphere>(bounds_)) && BuildRuns();
     ok = ok && renderer_.RunFrame([this](const render::SceneGpuFrame& frame) noexcept {
         return AddPasses(frame);
     });

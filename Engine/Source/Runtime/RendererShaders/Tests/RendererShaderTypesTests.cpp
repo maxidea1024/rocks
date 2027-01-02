@@ -203,7 +203,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 그림자의 화면 마스크를 만드는 CS 둘(VirtualShadows 10장)이 더해졌다.
     // 가상 그림자의 HZB를 만들 페이지를 고르는 CS와 만드는 CS(VirtualShadows 11장)가 더해졌다.
     // Polyte의 작은 삼각형을 가상 그림자에 채우는 CS(VirtualShadows 12장)가 더해졌다.
-    REQUIRE(types.Size() == 595);
+    // 가상 그림자의 상태를 화면에 보이는 CS(VirtualShadows 13.6절)가 더해졌다.
+    REQUIRE(types.Size() == 596);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -772,7 +773,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절). voxel을 그리는
         // 타입은 열이다(10.6절).
         usize polyteCombinations;
-        // 가상 그림자의 CS 열여덟, Polyte를 풀에 그리는 VS·PS 넷과 CS 하나, Polyte culling CS 셋의
+        // 가상 그림자의 CS 열아홉, Polyte를 풀에 그리는 VS·PS 넷과 CS 하나, Polyte culling CS 셋의
         // 가상 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯과 지형의 VS·PS다(VirtualShadows
         // 3·5장). Polyte와 같은 형식에만 있다.
         usize virtualShadowCombinations;
@@ -790,7 +791,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 41, 18, 13, 2, 19, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 42, 18, 13, 2, 19, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
@@ -2852,8 +2853,9 @@ constexpr ArgumentRule ArgumentRules[] = {
     {"DepthOfFieldFunction", "100.0, 0u"},
     {"PerInstanceCustomData", "0u, 0.5"},
     {"PerInstanceCustomData3Vector", "0u, float3(0.5, 0.5, 0.5)"},
-    {"CustomPrimitiveData1", "0u"},
-    {"CustomPrimitiveData4", "0u"},
+    // 마지막 값과, 두 원소에 걸치면서 끝을 넘는 번호다(Docs/Design/Renderer 58.5절).
+    {"CustomPrimitiveData1", "35u"},
+    {"CustomPrimitiveData4", "33u"},
     {"TransformWorldPositionToLocal",
      "MakeMaterialDouble3(float3(1.0, 0.0, 0.0), float3(4.0, 5.0, 6.0))"},
     {"TransformWorldPositionToInstance",

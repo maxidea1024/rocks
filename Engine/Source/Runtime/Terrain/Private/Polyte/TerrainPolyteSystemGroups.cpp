@@ -451,6 +451,10 @@ Result<void> TerrainPolyteSystem::State::ShowMesh(World& world, TerrainPolyteEnt
             });
     }
 
+    if (shown && isComplete) {
+        shown = SyncCustomPrimitiveData(world, entry);
+    }
+
     if (!shown || !isComplete) {
         // 머티리얼이 어긋난 메시를 보이지 않는다.
         Unlink(world, entry);

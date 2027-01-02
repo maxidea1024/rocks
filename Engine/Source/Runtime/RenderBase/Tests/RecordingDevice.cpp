@@ -17,15 +17,16 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       computeTimeline_(allocator, timeline_.DeviceEpoch(), QueueKind::AsyncCompute),
       textureUses_(allocator), bufferUses_(allocator), heaps_(allocator),
       placedTextures_(allocator), placedBuffers_(allocator), buffers_(allocator),
-      bufferStrides_(allocator), bufferMemory_(allocator), allocator_(allocator),
+      bufferDescs_(allocator), bufferMemory_(allocator), allocator_(allocator),
       textures_(allocator), transitions_(allocator), structureBuilds_(allocator),
-      textureRegionCopies_(allocator), bufferUpdates_(allocator), splits_(allocator),
-      pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
-      boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
-      drawInputs_(allocator), dispatchInputs_(allocator), indirectDispatchInputs_(allocator),
-      passDepthTargets_(allocator), swapChains_(allocator), pacedPresents_(allocator),
-      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
-      retired_(allocator), readbacks_(allocator),
+      textureRegionCopies_(allocator), bufferUpdates_(allocator), bufferUploadCopies_(allocator),
+      splits_(allocator), pendingSplits_(allocator), pipelines_(allocator),
+      pipelineFormats_(allocator), boundPipelineFormats_(allocator), copyTargetFormats_(allocator),
+      drawDepthStates_(allocator), drawInputs_(allocator), dispatchInputs_(allocator),
+      indirectDispatchInputs_(allocator), passDepthTargets_(allocator), swapChains_(allocator),
+      pacedPresents_(allocator), shaders_(allocator), bufferViews_(allocator),
+      bufferViewLog_(allocator), constantBuffers_(allocator), retired_(allocator),
+      readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       mipCopies_(allocator), stagingUploads_(allocator), lastRegionPixels_(allocator),
       timestamps_(allocator), timestampPool_(allocator) {
@@ -302,6 +303,39 @@ Result<void> RecordingDevice::UploadBufferFromStaging(BufferHandle buffer, uint6
     pendingUpload_ = pendingUpload_ || marked.IsOk();
     Record(Op::UploadFromStaging, size);
     return marked;
+}
+
+Result<void> RecordingDevice::UploadBufferFromBuffer(BufferHandle destination,
+                                                     uint64 destinationOffset, BufferHandle source,
+                                                     uint64 sourceOffset, uint64 size) noexcept {
+    if (bufferCopyError_ != ErrorCode::None) {
+        return Result<void>::Failure(bufferCopyError_);
+    }
+
+    if (!buffers_.IsValid(destination.slot) || !buffers_.IsValid(source.slot)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(bufferDescs_[destination.slot.index], destinationOffset,
+                                 bufferDescs_[source.slot.index], sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    // 앞선 UpdateBuffer 몇 번 뒤의 복사인지 함께 남긴다.
+    auto pushed = bufferUploadCopies_.TryPushBack(BufferUploadCopy{
+        destination, destinationOffset, source, sourceOffset, size, bufferUpdates_.Size()});
+    if (!pushed) {
+        return Result<void>::Failure(pushed.Error());
+    }
+
+    pendingUpload_ = true;
+    Record(Op::UploadBufferFromBuffer, bufferUploadCopies_.Size() - 1);
+    return Result<void>::Success();
 }
 
 void RecordingDevice::ReleaseStaging(StagingHandle staging) noexcept {
@@ -652,13 +686,13 @@ Result<BufferHandle> RecordingDevice::CreatePlacedBuffer(TransientHeapHandle hea
         return Result<BufferHandle>::Failure(added.Error());
     }
 
-    while (bufferStrides_.Size() <= added.Value().index) {
-        if (!bufferStrides_.TryPushBack(0u)) {
+    while (bufferDescs_.Size() <= added.Value().index) {
+        if (!bufferDescs_.TryPushBack(BufferDesc{})) {
             return Result<BufferHandle>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
-    bufferStrides_[added.Value().index] = desc.stride;
+    bufferDescs_[added.Value().index] = desc;
     Record(Op::CreateBuffer, desc.size);
     auto marked =
         MarkPlaced(placedBuffers_, added.Value().index, heap.slot, offset, placement.Value().bytes);
@@ -715,6 +749,7 @@ void RecordingDevice::Record(Op op, uint64 value) noexcept {
         return;
     }
 
+    platform::LockGuard lock(callGate_);
     if (callCount_ == MaxCalls) {
         platform::Fatal("RecordingDevice call log overflow");
     }
@@ -730,6 +765,7 @@ DeviceInfo RecordingDevice::Info() const noexcept {
     info.timestampFrequency = timestampsSupported_ ? TimestampFrequency : 0;
     info.clockCalibration = timestampsSupported_;
     info.debugMarkers = true;
+    info.pipelineCompile = pipelineCompileMode_;
     return info;
 }
 
@@ -1010,6 +1046,25 @@ Result<BufferHandle> RecordingDevice::CreateBuffer(const BufferDesc& desc,
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    return AddBuffer(desc);
+}
+
+Result<BufferHandle> RecordingDevice::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<BufferHandle>::Failure(owner.Error());
+    }
+
+    if (desc.size == 0 || !graphics::AllowsBufferTransfer(desc.usage)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto created = AddBuffer(desc);
+    zeroedBuffers_ += created ? 1u : 0u;
+    return created;
+}
+
+Result<BufferHandle> RecordingDevice::AddBuffer(const BufferDesc& desc) noexcept {
     if (createBufferError_ != ErrorCode::None) {
         return Result<BufferHandle>::Failure(createBufferError_);
     }
@@ -1019,15 +1074,15 @@ Result<BufferHandle> RecordingDevice::CreateBuffer(const BufferDesc& desc,
         return Result<BufferHandle>::Failure(added.Error());
     }
 
-    while (bufferStrides_.Size() <= added.Value().index) {
-        if (!bufferStrides_.TryPushBack(0u)) {
+    while (bufferDescs_.Size() <= added.Value().index) {
+        if (!bufferDescs_.TryPushBack(BufferDesc{})) {
             return Result<BufferHandle>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
-    bufferStrides_[added.Value().index] = desc.stride;
-    if (bufferMemory_.Size() < bufferStrides_.Size() &&
-        !bufferMemory_.TryResize(bufferStrides_.Size())) {
+    bufferDescs_[added.Value().index] = desc;
+    if (bufferMemory_.Size() < bufferDescs_.Size() &&
+        !bufferMemory_.TryResize(bufferDescs_.Size())) {
         return Result<BufferHandle>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -1144,6 +1199,20 @@ Result<TextureHandle> RecordingDevice::CreateTextureView(TextureHandle texture,
     return Result<TextureHandle>::Success(TextureHandle{added.Value()});
 }
 
+// 실제 backend의 PipelineCompileCall처럼, 문맥이 걸린 호출이 끝나면 문구를 적는다(성공하면 비운다).
+static void WriteCompileError(graphics::PipelineCompileContext* compile, StringView text) noexcept {
+    static_assert(RecordingDevice::RefusedPipelineText.ByteCount() <
+                  graphics::PipelineCompileContext::ErrorBytes);
+    static_assert(RecordingDevice::RefusedShaderText.ByteCount() <
+                  graphics::PipelineCompileContext::ErrorBytes);
+    if (compile == nullptr) {
+        return;
+    }
+
+    platform::MemoryCopy(compile->error, text.Data(), text.ByteCount());
+    compile->error[text.ByteCount()] = '\0';
+}
+
 Result<ShaderHandle> RecordingDevice::CreateShader(const ShaderCodeDesc& desc) noexcept {
     if (desc.kind != graphics::ShaderCodeKindOf(Info().backend) || desc.code.IsEmpty()) {
         return Result<ShaderHandle>::Failure(ErrorCode::InvalidArgument);
@@ -1152,6 +1221,11 @@ Result<ShaderHandle> RecordingDevice::CreateShader(const ShaderCodeDesc& desc) n
     bool hold = false;
     {
         platform::LockGuard lock(shaderGate_);
+        WriteCompileError(desc.compile, failsShaders_ ? RefusedShaderText : StringView());
+        if (failsShaders_) {
+            return Result<ShaderHandle>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (shaderHold_ != 0) {
             ++shaderArrivals_;
             hold = shaderArrivals_ < shaderHold_;
@@ -1176,6 +1250,10 @@ Result<ShaderHandle> RecordingDevice::CreateShader(const ShaderCodeDesc& desc) n
 }
 
 void RecordingDevice::Retire(ShaderHandle shader) noexcept {
+    if (shaderRetireHook_ != nullptr) {
+        shaderRetireHook_(shaderRetireContext_);
+    }
+
     platform::LockGuard lock(shaderGate_);
     if (shaders_.TryRemove(shader.slot)) {
         ++retiredShaders_;
@@ -1208,22 +1286,66 @@ usize RecordingDevice::LiveShaders() const noexcept {
     return shaders_.Size();
 }
 
-Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc) noexcept {
-    ++pipelineCreateCalls_;
-    lastVertexShader_ = desc.vertexShader;
-    auto owner = ownership_.Check();
-    if (!owner) {
-        return Result<PipelineHandle>::Failure(owner.Error());
+bool RecordingDevice::HasPipeline(PipelineHandle pipeline) const noexcept {
+    platform::LockGuard lock(pipelineGate_);
+    return pipelines_.IsValid(pipeline.slot);
+}
+
+Result<void>
+RecordingDevice::EnterPipelineCreation(graphics::PipelineCompileContext* compile) noexcept {
+    platform::ManualResetEvent* entered = nullptr;
+    platform::ManualResetEvent* open = nullptr;
+    ErrorCode error = ErrorCode::None;
+    {
+        platform::LockGuard lock(pipelineGate_);
+        ++pipelineCreateCalls_;
+        entered = pipelineEntered_;
+        open = pipelineOpen_;
+        pipelineEntered_ = nullptr;
+        pipelineOpen_ = nullptr;
+        error = pipelineError_;
     }
 
-    if (failsPipelines_) {
-        return Result<PipelineHandle>::Failure(ErrorCode::DependencyFailed);
+    // 실제 backend처럼 드라이버를 부르는 동안만 begin과 end 사이에 있다.
+    if (compile != nullptr && compile->begin != nullptr) {
+        compile->begin(compile->user);
+    }
+
+    if (entered != nullptr) {
+        HeldPriorities held;
+        (void)platform::TryGetCurrentThreadPriority(held.entered);
+        entered->Signal();
+        (void)open->Wait();
+        (void)platform::TryGetCurrentThreadPriority(held.released);
+        platform::LockGuard lock(pipelineGate_);
+        heldPriorities_ = held;
+    }
+
+    if (compile != nullptr && compile->end != nullptr) {
+        compile->end(compile->user);
+    }
+
+    if (entered != nullptr) {
+        platform::LockGuard lock(pipelineGate_);
+        (void)platform::TryGetCurrentThreadPriority(heldPriorities_.returned);
+    }
+
+    WriteCompileError(compile, error != ErrorCode::None ? RefusedPipelineText : StringView());
+
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
+Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc) noexcept {
+    if (auto entered = EnterPipelineCreation(desc.compile); !entered) {
+        return Result<PipelineHandle>::Failure(entered.Error());
     }
 
     if (!graphics::IsValidDrawConstantBytes(desc.drawConstantBytes)) {
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    platform::LockGuard lock(pipelineGate_);
+    lastVertexShader_ = desc.vertexShader;
     auto added = pipelines_.TryAdd(desc.drawConstantBytes);
     if (!added) {
         return Result<PipelineHandle>::Failure(added.Error());
@@ -1231,8 +1353,12 @@ Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc)
 
     // 형식 기록이 실패하면 시험 장치의 계약 위반이라 생성도 실패로 돌린다(조용히 빠뜨리지 않게).
     const PipelineHandle handle{added.Value()};
-    const PipelineFormat format{handle, desc.colorFormats[0], desc.depthFormat, desc.depthStencil,
-                                desc.blend[0].writeMask != graphics::ColorWriteMask::None};
+    const PipelineFormat format{handle,
+                                desc.colorFormats[0],
+                                desc.depthFormat,
+                                desc.depthStencil,
+                                desc.blend[0].writeMask != graphics::ColorWriteMask::None,
+                                desc.blend[0]};
     if (auto noted = pipelineFormats_.TryPushBack(format); !noted) {
         (void)pipelines_.TryRemove(added.Value());
         return Result<PipelineHandle>::Failure(noted.Error());
@@ -1620,9 +1746,13 @@ Result<BufferViewHandle> RecordingDevice::CreateBufferView(BufferHandle buffer,
                            ? GetPixelFormatInfo(desc.format).shaderType
                            : PixelShaderType::None;
     state.stride =
-        desc.kind == BufferViewKind::Structured && buffer.slot.index < bufferStrides_.Size()
-            ? bufferStrides_[buffer.slot.index]
+        desc.kind == BufferViewKind::Structured && buffer.slot.index < bufferDescs_.Size()
+            ? bufferDescs_[buffer.slot.index].stride
             : 0u;
+    if (auto logged = bufferViewLog_.TryPushBack(desc); !logged) {
+        return Result<BufferViewHandle>::Failure(logged.Error());
+    }
+
     auto added = bufferViews_.TryAdd(state);
     if (!added) {
         return Result<BufferViewHandle>::Failure(added.Error());
@@ -1759,21 +1889,16 @@ void RecordingDevice::SetBufferView(uint32 slot, BufferViewHandle view) noexcept
 // compute 파이프라인은 그리기별 상수 크기만 기억한다(SetDrawConstants 검사, 그래픽과 같은 표).
 Result<PipelineHandle>
 RecordingDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
-    ++pipelineCreateCalls_;
-    lastComputeShader_ = desc.computeShader;
-    auto owner = ownership_.Check();
-    if (!owner) {
-        return Result<PipelineHandle>::Failure(owner.Error());
-    }
-
-    if (failsPipelines_) {
-        return Result<PipelineHandle>::Failure(ErrorCode::DependencyFailed);
+    if (auto entered = EnterPipelineCreation(desc.compile); !entered) {
+        return Result<PipelineHandle>::Failure(entered.Error());
     }
 
     if (!graphics::ValidateComputePipelineDesc(desc)) {
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    platform::LockGuard lock(pipelineGate_);
+    lastComputeShader_ = desc.computeShader;
     auto added = pipelines_.TryAdd(desc.drawConstantBytes);
     if (!added) {
         return Result<PipelineHandle>::Failure(added.Error());
@@ -1835,7 +1960,7 @@ void RecordingDevice::DrawIndexedIndirect(BufferHandle arguments, uint64 offset)
 void RecordingDevice::Dispatch(uint32 groupCountX, uint32 groupCountY,
                                uint32 groupCountZ) noexcept {
     const uint32 counts[3] = {groupCountX, groupCountY, groupCountZ};
-    bool inside = recording_ && pipelines_.IsValid(boundPipeline_.slot);
+    bool inside = recording_ && HasPipeline(boundPipeline_);
     for (uint32 axis = 0; axis < 3; ++axis) {
         inside = inside && counts[axis] <= caps_.limits.computeGroupCount[axis];
     }
@@ -1855,7 +1980,7 @@ void RecordingDevice::Dispatch(uint32 groupCountX, uint32 groupCountY,
 // 인자 버퍼는 IndirectArgs 상태여야 한다(아니면 검증 오류, 렌더 그래프가 전이를 낸다).
 void RecordingDevice::DispatchIndirect(BufferHandle arguments, uint64 offset) noexcept {
     const ResourceAccess* tracked = buffers_.Find(arguments.slot);
-    if (!recording_ || tracked == nullptr || !pipelines_.IsValid(boundPipeline_.slot) ||
+    if (!recording_ || tracked == nullptr || !HasPipeline(boundPipeline_) ||
         offset % sizeof(uint32) != 0) {
         ++ignoredDraws_;
         return;
@@ -1891,6 +2016,7 @@ void RecordingDevice::NoteDrawDepthState() noexcept {
     state.passDepthFormat = passDepthFormat_;
     state.stencilReference = stencilReference_;
     // DestroyPipeline이 항목을 지우므로 살아 있는 handle은 목록에 하나뿐이다.
+    platform::LockGuard lock(pipelineGate_);
     for (const PipelineFormat& entry : pipelineFormats_) {
         if (entry.pipeline == boundPipeline_) {
             state.pipelineDepthFormat = entry.depthFormat;
@@ -1898,6 +2024,7 @@ void RecordingDevice::NoteDrawDepthState() noexcept {
             state.compare = entry.depthStencil.front.compare;
             state.passOperation = entry.depthStencil.front.pass;
             state.colorWrite = entry.colorWrite;
+            state.blend = entry.blend;
             break;
         }
     }
@@ -2062,15 +2189,23 @@ void RecordingDevice::Retire(TextureHandle texture) noexcept {
 }
 
 void RecordingDevice::Retire(PipelineHandle pipeline) noexcept {
-    if (!ownership_.Check() || !pipelines_.TryRemove(pipeline.slot)) {
+    if (!ownership_.Check()) {
         return;
     }
 
-    // 형식 항목도 지운다(재사용 slot이 옛 형식을 돌려주지 않고, 시험 장치 수명 동안 쌓이지 않게).
-    for (usize index = 0; index < pipelineFormats_.Size(); ++index) {
-        if (pipelineFormats_[index].pipeline == pipeline) {
-            (void)pipelineFormats_.TryRemoveAtSwap(index);
-            break;
+    {
+        platform::LockGuard lock(pipelineGate_);
+        if (!pipelines_.TryRemove(pipeline.slot)) {
+            return;
+        }
+
+        // 형식 항목도 지운다(재사용 slot이 옛 형식을 돌려주지 않고, 시험 장치 수명 동안 쌓이지
+        // 않게).
+        for (usize index = 0; index < pipelineFormats_.Size(); ++index) {
+            if (pipelineFormats_[index].pipeline == pipeline) {
+                (void)pipelineFormats_.TryRemoveAtSwap(index);
+                break;
+            }
         }
     }
 
@@ -2517,14 +2652,14 @@ uint64 RecordingDevice::PresentCount() const noexcept {
 }
 
 void RecordingDevice::SetPipeline(PipelineHandle pipeline) noexcept {
-    boundPipeline_ = pipelines_.IsValid(pipeline.slot) ? pipeline : PipelineHandle{};
+    boundPipeline_ = HasPipeline(pipeline) ? pipeline : PipelineHandle{};
     const graphics::PixelFormat format = PipelineColorFormat(boundPipeline_);
     // 기록을 못 하면 시험이 순서를 잘못 볼 수 있으므로 검증 오류로 드러낸다.
     if (format != graphics::PixelFormat::Unknown && !boundPipelineFormats_.TryPushBack(format)) {
         ++validationErrors_;
     }
 
-    Record(Op::SetPipeline, pipelines_.IsValid(pipeline.slot) ? 1u : 0u);
+    Record(Op::SetPipeline, HasPipeline(pipeline) ? 1u : 0u);
 }
 
 void RecordingDevice::SetVertexBuffers(uint32 firstStream,
@@ -2617,9 +2752,12 @@ SamplerDesc RecordingDevice::SamplerDescAt(ShaderStage stage, uint32 slot) const
 
 Result<void> RecordingDevice::SetDrawConstants(Span<const uint8> bytes) noexcept {
     // 실제 장치와 같은 계약이다: 묶인 파이프라인이 있고 크기가 그 선언과 같아야 한다.
-    const uint32* declared = recording_ ? pipelines_.Find(boundPipeline_.slot) : nullptr;
-    if (declared == nullptr || bytes.Size() != *declared) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    {
+        platform::LockGuard lock(pipelineGate_);
+        const uint32* declared = recording_ ? pipelines_.Find(boundPipeline_.slot) : nullptr;
+        if (declared == nullptr || bytes.Size() != *declared) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     if (failsDrawConstants_ && drawConstantSuccesses_-- == 0) {

@@ -175,6 +175,22 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/WorldText/Private/TextRenderPageMaterials.h",
         // 시험이 식생 타입의 에셋 hook을 모듈 로드 없이 건다(Foliage 8.8절 — EngineModular 링크).
         "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Cook/FoliageTypeHooks.h",
+        // 시험이 식생 칸·획·뿌리기의 계산을 에디터 없이 직접 돌린다(Foliage — EngineModular 링크).
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Cells/FoliageCellTable.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Edit/FoliageBaseMotion.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Placement/FoliageGroundAlign.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Spawn/FoliageRivalGrid.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Spawn/FoliageSpawnGrid.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Stroke/FoliageStrokeActors.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Stroke/FoliageStrokeEdits.h",
+        // 시험이 나무의 성장과 몸통의 단계를 하나씩 직접 돌린다(PlantGraph — EngineModular 링크).
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantShaping.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantSubdividing.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantThickness.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantBoxTree.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantGrowthState.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantLeafing.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantRandom.h",
         // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
@@ -286,6 +302,11 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetTrace.h",
         // 시험이 RenderTrace의 CVar를 직접 등록한다(MaterialSystem 21.11절 — EngineModular 링크).
         "Engine/Plugins/Runtime/RenderTrace/Source/RenderTrace/Private/RenderTraceSettings.h",
+        // 시험이 화면 기록과 에셋 사용을 창 없이 직접 본다(ScreenCanvas 10장 — EngineModular 링크).
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasFonts.h",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasImages.h",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasLayer.h",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenHitList.h",
         // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
         // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
@@ -542,6 +563,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelFill.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelMeasure.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelSource.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelSurroundings.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelThin.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWorkMesh.h",
         "Engine/Source/Runtime/NetGame/Private/NetComponentWriter.h",
@@ -549,6 +571,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlumeRender/Private/PlumeParticleFrameBuilder.h",
         // 시험이 World 등록부 에셋 찾기와 Ribbon 정점 다시 만들기를 직접 부른다(Plume PU6 — 10.21절, EngineModular 링크).
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetLookup.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetMeshInfo.h",
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRibbonVertexUpdate.h",
         "Engine/Source/Runtime/Renderer/Private/RendererVirtualShadowDraws.h",
         "Engine/Source/Runtime/TextLayoutBackend/Private/TextLibraries.h",

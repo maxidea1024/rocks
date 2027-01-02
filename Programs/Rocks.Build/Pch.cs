@@ -1,4 +1,5 @@
 using System.Text;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -138,7 +139,7 @@ internal static class PchBuild
             }
 
             string header = absolute(spelling);
-            if (!File.Exists(header))
+            if (!PathProbe.IsFile(header))
             {
                 throw new FileNotFoundException($"Module {module.Name}: PrivatePchHeader does not exist.", header);
             }
@@ -189,7 +190,7 @@ internal static class PchBuild
         string[] extra = defines.Where(define => !sharedNames.ContainsKey(define.Split('=')[0])).ToArray();
         string headerSpelling = provider.SharedPchHeader!.Replace('\\', '/');
         string? sharedHeader = provider.PublicIncludeDirectories.Select(absolute).Select(directory => Path.Combine(directory, headerSpelling))
-            .FirstOrDefault(File.Exists);
+            .FirstOrDefault(PathProbe.IsFile);
         if (sharedHeader is null)
         {
             throw new FileNotFoundException($"Module {provider.Name}: SharedPchHeader '{headerSpelling}' was not found in its public include directories.");
@@ -253,8 +254,10 @@ internal static class PchBuild
         string[] Forced(string? file) => file is null ? [] : windows ? ["/FI" + file] : ["-include", file];
         // 변형 key: 경로 인자(include 디렉터리)는 뺀다 — 소비 모듈마다 달라서 넣으면 공유 PCH가 모듈마다 하나가 된다. 포함 관계와
         // shadow는 따로 검사한다(8.4절).
-        string key = Fingerprints.Strings([.. common.Where(argument => !IsIncludeArgument(argument)), "prefix", prefixContent, "header", headerSpelling])
-            [..VariantHexLength];
+        // 접두 매핑 인자에 든 작업 사본 경로는 고정 철자로 바꾼다. 그대로 넣으면 PCH 이름이 작업 사본마다 다르다(Docs/Design/BuildReuse 3.4.1절).
+        var workspace = new WorkspacePaths(DirectoryPath.Full(request.RootDirectory), output);
+        string key = Fingerprints.Strings([.. common.Where(argument => !IsIncludeArgument(argument)).Select(workspace.Normalize), "prefix", prefixContent,
+            "header", workspace.Key(headerSpelling)])[..VariantHexLength];
         string directory = Path.Combine(output, DirectoryName, provider, key);
         string pch = Path.Combine(directory, provider + ".pch");
         string record = pch + DependencyRecord.Extension;
@@ -328,7 +331,7 @@ internal static class AdaptiveUnity
             if (headersByName is null)
             {
                 headersByName = new(NativeToolchains.PathComparer);
-                foreach (string directory in moduleDirectories.Distinct(NativeToolchains.PathComparer).Where(Directory.Exists))
+                foreach (string directory in moduleDirectories.Distinct(NativeToolchains.PathComparer).Where(PathProbe.IsDirectory))
                 {
                     foreach (string header in Fingerprints.TreeFiles(directory, true, output, root))
                     {
@@ -422,7 +425,7 @@ internal static class SharedPchChecks
         }
 
         var failures = new List<string>();
-        string[] headers = closure.Select(entry => entry.Path).Where(File.Exists).ToArray();
+        string[] headers = closure.Select(entry => entry.Path).Where(PathProbe.IsFile).ToArray();
         foreach (string header in headers)
         {
             foreach (string directory in providerIncludes)
@@ -441,7 +444,7 @@ internal static class SharedPchChecks
                     }
 
                     string candidate = Path.Combine(earlier, spelling);
-                    if (File.Exists(candidate) && !NativeToolchains.PathComparer.Equals(Path.GetFullPath(candidate), header))
+                    if (PathProbe.IsFile(candidate) && !NativeToolchains.PathComparer.Equals(Path.GetFullPath(candidate), header))
                     {
                         failures.Add($"Module {consumer} cannot use the shared PCH of {provider}: '{spelling.Replace('\\', '/')}' resolves to {candidate} " +
                             $"before the PCH's {header}. Remove or rename the shadowing header, or set PchUsage = PchUsage.Off for the module.");

@@ -34,7 +34,8 @@ struct VirtualShadowMap;
 inline constexpr usize InstanceVisibilityMinBatchChunks = 1024;
 
 // 묶음에 카메라와의 거리로 달라지는 것이 있는가다: 끝·최소 거리로 인스턴스를 빼거나, 머티리얼이
-// 읽는 fade 값이 거리에 달렸다. 이런 묶음은 그림자 캐시에 넣지 않는다.
+// 읽는 fade 값이 거리에 달렸다. 이런 묶음은 atlas의 그림자 캐시에 넣지 않는다(가상 그림자는
+// 넣는다 — VirtualShadows 4.1절).
 ROCKS_RENDERER_API bool DependsOnViewDistance(const RenderInstanceGroupValues& values) noexcept;
 
 // rows(오름차순 장면 행) 가운데 묶음마다 view frustum과 겹치고 그리기 거리 안에 인스턴스가 있을 수
@@ -61,16 +62,19 @@ ROCKS_RENDERER_API Span<const RenderViewResult>
 ShadowInstanceDistanceViews(Span<const RenderViewResult> distanceViews) noexcept;
 
 // 그림자 view setup에 그림자를 드리우는 chunk를 고른다. 거리는 ShadowInstanceDistanceViews
-// (distanceViews) 가운데 하나라도 범위 안이면 남기고, 그것이 비었으면 보지 않는다. 나머지는
-// SelectViewInstances와 같다.
+// (distanceViews) 가운데 하나라도 범위 안이면 남기고, 그것이 비었으면 보지 않는다. 모든 화면에서
+// casterThreshold보다 작게 보이는 인스턴스만 있는 chunk도 뺀다(ShadowCasterIsLargeEnough, 0이면
+// 빼지 않는다). cachesStatic은 정적 물체의 그림자를 저장해 두는 그림자인가다. 참이면 자주 움직이는
+// 묶음만 크기로 뺀다(ShadowCasterSizeThreshold). 나머지는 SelectViewInstances와 같다.
 ROCKS_RENDERER_API Result<void>
 SelectShadowInstances(const RenderScene& scene, const ShadowViewSetup& setup,
-                      Span<const RenderViewResult> distanceViews, Span<const uint32> rows,
-                      WorkerScheduler& scheduler, Allocator& scratch,
-                      VisibleInstances& out) noexcept;
+                      Span<const RenderViewResult> distanceViews, double casterThreshold,
+                      bool cachesStatic, Span<const uint32> rows, WorkerScheduler& scheduler,
+                      Allocator& scratch, VisibleInstances& out) noexcept;
 
 // 광원 하나의 가상 그림자 맵(maps, 최대 32개)에 그림자를 드리우는 chunk를 고른다. chunkMaps는
-// out.chunks와 나란한, 그 chunk가 닿는 맵의 bit(순번)다. 나머지는 SelectShadowInstances와 같다.
+// out.chunks와 나란한, 그 chunk가 닿는 맵의 bit(순번)다. 크기로는 빼지 않는다. 나머지는
+// SelectShadowInstances와 같다.
 ROCKS_RENDERER_API Result<void>
 SelectVirtualShadowInstances(const RenderScene& scene, Span<const VirtualShadowMap> maps,
                              Span<const RenderViewResult> distanceViews, Span<const uint32> rows,

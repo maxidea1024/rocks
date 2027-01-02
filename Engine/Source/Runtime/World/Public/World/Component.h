@@ -577,6 +577,11 @@ protected:
     virtual void OnWorldStateSaved() noexcept {
     }
 
+    // 등록이 끝나면 World가 자식 Actor를 만들지다(ChildActorComponent만 참이다).
+    virtual bool MakesChildActor() const noexcept {
+        return false;
+    }
+
     // 값을 쓴 뒤 통지가 실패했음을 남긴다.
     void WarnFieldNotify(ErrorCode error) const noexcept;
 

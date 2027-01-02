@@ -183,7 +183,7 @@ Result<void> AppendMaterialPreviewToolBar(ui::ToolBarBuilder& bar, Allocator& al
 
     const PreviewRef weak(preview);
     Allocator* memory = &allocator;
-    bar.BeginSection(MaterialPreviewMeshSection);
+    bar.BeginSection(MaterialPreviewMeshSection, false);
     bar.AddIconComboButton(
         Text(MaterialPreviewMeshMenuLabel),
         MaterialPreviewShapeInfoOf(preview->Choice().shape).icon,

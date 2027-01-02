@@ -399,7 +399,8 @@ double TriangleBvh::ClosestDistanceSquared(const Vec3d& point, double limitSquar
 }
 
 TriangleBvhHit TriangleBvh::ClosestHitAfter(const Vec3d& origin, const Vec3d& direction,
-                                            double minimum, uint32 skip) const noexcept {
+                                            double minimum, uint32 skip,
+                                            TriangleBvhSide side) const noexcept {
     TriangleBvhHit best;
     best.distance = 1.0;
     if (nodes_.IsEmpty() || BvhBoxEntry(nodes_[0].min, nodes_[0].max, origin, direction, minimum,
@@ -430,7 +431,9 @@ TriangleBvhHit TriangleBvh::ClosestHitAfter(const Vec3d& origin, const Vec3d& di
                 if (triangle.index == skip ||
                     !BvhTriangleHit(origin, direction, triangle.a, triangle.b, triangle.c, distance,
                                     backFace) ||
-                    distance < minimum) {
+                    distance < minimum ||
+                    (side != TriangleBvhSide::Both &&
+                     backFace != (side == TriangleBvhSide::Back))) {
                     continue;
                 }
 
@@ -466,6 +469,64 @@ TriangleBvhHit TriangleBvh::ClosestHitAfter(const Vec3d& origin, const Vec3d& di
     }
 
     return best.triangle == TriangleBvhNoTriangle ? TriangleBvhHit{} : best;
+}
+
+uint32 TriangleBvh::CollectLeaves(const Vec3d& low, const Vec3d& high,
+                                  Span<Leaf> leaves) const noexcept {
+    const auto meets = [&](const Node& node) noexcept {
+        return static_cast<double>(node.min.x) <= high.x &&
+               static_cast<double>(node.max.x) >= low.x &&
+               static_cast<double>(node.min.y) <= high.y &&
+               static_cast<double>(node.max.y) >= low.y &&
+               static_cast<double>(node.min.z) <= high.z &&
+               static_cast<double>(node.max.z) >= low.z;
+    };
+    if (nodes_.IsEmpty() || !meets(nodes_[0])) {
+        return 0;
+    }
+
+    uint32 stack[BvhStackSize] = {};
+    uint32 size = 1;
+    uint32 found = 0;
+    while (size != 0) {
+        const Node& node = nodes_[stack[--size]];
+        if (node.count != 0) {
+            if (found == leaves.Size()) {
+                return found + 1;
+            }
+
+            leaves[found++] = node;
+            continue;
+        }
+
+        for (uint32 child = node.first; child < node.first + 2; ++child) {
+            if (meets(nodes_[child])) {
+                stack[size++] = child;
+            }
+        }
+    }
+
+    return found;
+}
+
+void TriangleBvh::HitLeaf(const Leaf& leaf, const Vec3d& origin, const Vec3d& direction,
+                          TriangleBvhHit& best) const noexcept {
+    for (uint32 index = 0; index < leaf.count; ++index) {
+        const Triangle& triangle = triangles_[leaf.first + index];
+        double distance = 0.0;
+        bool backFace = false;
+        if (!BvhTriangleHit(origin, direction, triangle.a, triangle.b, triangle.c, distance,
+                            backFace) ||
+            distance > best.distance ||
+            (distance == best.distance && triangle.index >= best.triangle)) {
+            continue;
+        }
+
+        // 나무를 내려가는 질의는 상자를 지나지 않는 광선의 삼각형을 보지 않는다.
+        if (BvhBoxEntry(leaf.min, leaf.max, origin, direction, 0.0, 1.0) >= 0.0) {
+            best = TriangleBvhHit{triangle.index, distance, backFace};
+        }
+    }
 }
 
 } // namespace rocks

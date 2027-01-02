@@ -11,6 +11,8 @@
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainEditorDisplays.h>
+#include <Renderer/RowCustomPrimitiveData.h>
+#include <Renderer/SceneParameterCollections.h>
 #include <Renderer/TerrainMaterialPick.h>
 
 namespace rocks::render {
@@ -59,10 +61,10 @@ public:
     // 추가 id의 행까지 용량을 확보한다(Apply 전에 부른다 — 실패는 OutOfMemory, 테이블은 그대로).
     Result<void> Reserve(const SceneChangeList& changes) noexcept;
 
-    // 제거 → 추가 → 값 교체 → 편집 선택 표시 → 편집 표시 순으로 적용하고 GPU 행이 없는 component의
-    // 행을 다시 잡는다(Reserve가 성공한 뒤에만 부른다). 머티리얼 사용자는 materials에, GPU 행은
-    // gpuScene에 잡고 놓는다. 값 사본(머티리얼·LOD 머티리얼 번호·mip 높이 차)을 만들지 못하면 그
-    // 명령을 버리고 Error다.
+    // 제거 → 추가 → 값 교체 → 편집 선택 표시 → custom primitive data → 편집 표시 순으로 적용하고
+    // GPU 행이 없는 component의 행을 다시 잡는다(Reserve가 성공한 뒤에만 부른다). 머티리얼 사용자는
+    // materials에, GPU 행은 gpuScene에 잡고 놓는다. 값 사본(머티리얼·LOD 머티리얼 번호·mip 높이
+    // 차)을 만들지 못하면 그 명령을 버리고 Error다.
     void Apply(const SceneChangeList& changes, RenderMaterialTable& materials,
                GpuScene& gpuScene) noexcept;
 
@@ -98,6 +100,24 @@ public:
     // 캐시 서명이 읽는다.
     uint64 Revision(uint32 row) const noexcept {
         return rows_[row].revision;
+    }
+
+    // 행의 custom primitive data의 해시다(값이 없으면 0). 값이 바뀌어도 Revision은 그대로이므로,
+    // 값을 읽는 머티리얼로 그린 것을 간직하는 쪽(그림자, 가상 텍스처, voxel)이 이것도 견준다.
+    uint64 CustomPrimitiveDataHash(uint32 row) const noexcept {
+        return rows_[row].customPrimitiveData.Hash();
+    }
+
+    // 장면의 파라미터 컬렉션 값이다(장면이 만들 때 준다 — 이 테이블보다 오래 산다). null이면
+    // MaterialRevision이 머티리얼의 번호 그대로다.
+    void SetParameterCollections(const SceneParameterCollections* collections) noexcept {
+        collections_ = collections;
+    }
+
+    // 머티리얼의 번호 revision에, 이 장면에서 그 머티리얼이 읽는 컬렉션 값의 번호를 섞는다
+    // (MaterialSystem 9.9절). 머티리얼로 그린 것을 간직하는 쪽이 견준다.
+    uint64 MaterialRevision(const RenderMaterial& material, uint64 revision) const noexcept {
+        return collections_ != nullptr ? collections_->MixRevision(material, revision) : revision;
     }
 
     // 게임이 보낸 visibleInMainPass와 castShadow다(RenderInstanceVisible과
@@ -225,6 +245,7 @@ public:
     static const char* ValidateDesc(const TerrainRenderDesc& desc) noexcept;
 
 private:
+    const SceneParameterCollections* collections_ = nullptr;
     // 행·머티리얼 목록 번호마다 직전 고르기다(로그를 바뀔 때 한 번만 낸다 — 메시 section 상태와
     // 같다).
     struct MaterialState {
@@ -249,6 +270,8 @@ private:
         Array<RenderVirtualTextureId> virtualTextures;
         // 목록 번호마다(끝 칸은 구멍 머티리얼) 직전 고르기다(ChooseMaterial — const에서 바꾼다).
         mutable Array<MaterialState> choices;
+        // 지형은 이전 변환도 지금 것이므로 이전 값도 지금 값이다.
+        RowCustomPrimitiveData customPrimitiveData;
         uint64 revision = 0;
         uint32 generation = 0;
         uint32 sentFlags = 0;

@@ -31,6 +31,8 @@ struct SceneCheck {
     uint32 x = 0;
     uint32 y = 0;
     DisplayPixel expected{};
+    // NVIDIA GPU의 식으로 색 블록(BC1·BC3)을 푼 기대값이다. 다른 형식은 expected와 같다.
+    DisplayPixel expectedNvidia{};
     char what[MaxSceneCheckName] = {};
 };
 
@@ -50,9 +52,12 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
                            const char* sceneName, Array<SceneCheck>& checks) noexcept;
 
 // capture 픽셀 하나를 대조한다(capture가 없거나 다르면 failures를 올리고 진단을 찍는다).
+// 둘째 판은 check의 두 기대값 가운데 하나와 맞으면 된다.
 void CheckCapturePixel(const Array<uint8>& pixels, uint32 x, uint32 y, const DisplayPixel& expected,
                        int tolerance, const char* device, const char* mode, const char* what,
                        uint32& failures) noexcept;
+void CheckCapturePixel(const Array<uint8>& pixels, const SceneCheck& check, int tolerance,
+                       const char* device, const char* mode, uint32& failures) noexcept;
 
 // 처음 돈 장치의 표본점 값을 기준으로 남기고, 뒤 장치는 그 값과 SceneBackendTolerance 안인지
 // 본다(group마다 따로 — "texture scenes"·"cooked textures"). captures는 slot마다 capture를 이은

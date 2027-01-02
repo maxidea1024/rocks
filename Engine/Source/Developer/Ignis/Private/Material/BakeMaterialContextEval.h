@@ -1,6 +1,5 @@
 #pragma once
 
-#include "BakeCloudPlace.h"
 #include "BakeMaterialBatch.h"
 #include "BakeMaterialContextValues.h"
 #include "BakeMaterialSlot.h"
@@ -58,12 +57,6 @@ Result<void> FillPrimitive(const BakeSupplyState& state, BakeContextField field,
 Result<void> FillView(const BakeSupplyState& state, BakeContextField field,
                       const material::IrValue& value, const BakeMaterialBatch& batch,
                       BakeMaterialSlot out) noexcept;
-
-// 구름 표본점·관측 위치 값이다(14.13.4절). 오류: 구름 값이 아닌 field(InvalidArgument), 인자 폭이
-// 다름(TypeMismatch).
-Result<void> FillCloud(const BakeCloudPlace& place, BakeContextField field,
-                       const material::IrValue& value, Span<const BakeMaterialSlot> arguments,
-                       const BakeMaterialBatch& batch, BakeMaterialSlot out) noexcept;
 
 // 컬렉션 벡터 하나(IrOp::CollectionValue)의 기본값이다. 오류: 조합 값에 없는 컬렉션·범위 밖 벡터
 // InvalidArgument, 칸 폭 TypeMismatch.

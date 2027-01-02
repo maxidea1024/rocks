@@ -104,6 +104,17 @@ public:
     // 조명). 사용자가 고른 Realtime 값은 그대로다. 그릴 일은 주인이 RequestRedraw로 알린다.
     void SetKeepsDrawing(bool keeps) noexcept;
 
+    // 켜면 조명이 있는 보기 모드와 시각화 대신 Unlit으로 그린다(같으면 아무 일도 없다). 머티리얼의
+    // 색을 그대로 보이는 보기가 쓴다. ViewMode와 Visualization은 사용자가 고른 값 그대로다.
+    //
+    // 사용 예(정점 색 보기를 켜는 동안):
+    //   view.SetUnlitOverride(showsVertexColors);
+    void SetUnlitOverride(bool overridden) noexcept;
+
+    bool IsUnlitOverridden() const noexcept {
+        return unlitOverride_;
+    }
+
     // 바닥 격자를 보이는가다(37.14절 5 — UE Show > Grid, 기본 켬·저장하지 않음).
     bool IsGridVisible() const noexcept {
         return gridVisible_;
@@ -422,6 +433,7 @@ private:
     Optional<bool> realtimeOverride_;
     bool keepsDrawing_ = false;
     bool gridVisible_ = true;
+    bool unlitOverride_ = false;
     bool volumeLightmapSamplesVisible_ = false;
     bool virtualTexturePrimitivesVisible_ = false;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).

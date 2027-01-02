@@ -1,7 +1,9 @@
+#include <EditorBackend/WorldEditing/PlacedPrefabs.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 
 #include <Base/Compiler.h>
 
+#include "PlacedPrefabStructure.h"
 #include "../Commands/CommandValidation.h"
 #include "ActorFolderWrite.h"
 #include "ActorVisibilityStep.h"
@@ -380,6 +382,59 @@ bool CheckDeletableComponent(World& world, ObjectHandle component, ObjectHandle 
     return true;
 }
 
+// 놓은 prefab 인스턴스의 구조 편집을 막는 까닭이 있으면 거부하고 구독자에게 알린다.
+bool CheckPlacedStructure(WorldDocument& document, CommandIssue issue,
+                          CommandResult& result) noexcept {
+    if (issue == CommandIssue::None) {
+        return true;
+    }
+
+    Reject(result, issue, 0);
+    document.NotifyEditRefused(issue);
+    return false;
+}
+
+// actors에 든 놓은 prefab 인스턴스의 나머지 Actor를 actors와 set에 더한다. 하나를 지우면 모두
+// 지우기 때문이다.
+Result<void> AddWholeInstances(Allocator& allocator, World& world, Array<ObjectHandle>& actors,
+                               HashSet<ObjectHandle>& set) noexcept {
+    const usize chosen = actors.Size();
+    HashSet<Guid> seen(allocator);
+    Array<ObjectHandle> parts(allocator);
+    for (usize index = 0; index < chosen; ++index) {
+        const Guid key = FindPlacedPrefab(world, actors[index]).key;
+        if (key == Guid{} || seen.Contains(key)) {
+            continue;
+        }
+
+        if (auto added = seen.Add(key); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        parts.Clear();
+        if (auto listed = AppendPlacedActors(world, key, parts); !listed) {
+            return listed;
+        }
+
+        for (const ObjectHandle part : parts) {
+            auto added = set.Add(part);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            if (added.Value() != InsertOutcome::Inserted) {
+                continue;
+            }
+
+            if (auto pushed = actors.TryPushBack(part); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 WorldCommands::WorldCommands(Allocator& allocator, EditDocuments& documents) noexcept
@@ -468,6 +523,11 @@ CommandResult WorldCommands::AddComponent(const CommandHeader& header, ObjectHan
         return result;
     }
 
+    if (!CheckPlacedStructure(*document, detail::PlacedComponentIssue(world, actor, type),
+                              result)) {
+        return result;
+    }
+
     if (!CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
         return result;
     }
@@ -547,6 +607,11 @@ CommandResult WorldCommands::DestroyObjects(const CommandHeader& header,
             Fail(result, pushed.Error());
             return result;
         }
+    }
+
+    if (auto whole = AddWholeInstances(allocator_, world, actors, actorSet); !whole) {
+        Fail(result, whole.Error());
+        return result;
     }
 
     // 2차: Component. 지울 Actor의 Component는 검사 없이 뺀다 — Actor 삭제가 함께 지우고(빼지
@@ -740,6 +805,7 @@ CommandResult WorldCommands::Attach(const CommandHeader& header, ObjectHandle ch
     if (!CheckTargets(*document, history.Registry(), history.Access(), targets, result) ||
         !CheckSceneComponent(world, child, 0, result) ||
         !CheckSceneComponent(world, parent, 1, result) ||
+        !CheckPlacedStructure(*document, detail::PlacedAttachIssue(world, child, parent), result) ||
         !CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
         return result;
     }
@@ -784,8 +850,9 @@ CommandResult WorldCommands::Detach(const CommandHeader& header, ObjectHandle ch
     World& world = document->GetWorld();
     const ObjectHandle targets[] = {child};
     if (!CheckTargets(*document, history.Registry(), history.Access(), targets, result) ||
-        !CheckSceneComponent(world, child, 0, result) || !CheckStructuralEntry(*document, result) ||
-        CheckRevision(header, *document, result)) {
+        !CheckSceneComponent(world, child, 0, result) ||
+        !CheckPlacedStructure(*document, detail::PlacedAttachIssue(world, child, {}), result) ||
+        !CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
         return result;
     }
 

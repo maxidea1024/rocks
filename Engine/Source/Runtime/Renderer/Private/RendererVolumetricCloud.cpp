@@ -483,9 +483,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         if (!material->recordFailureReported) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} volumetric cloud tracing could not "
-                       "be recorded{Link}; the volumetric cloud is not drawn",
+                       "be recorded (pipeline: {Reason}); the volumetric cloud is not drawn",
                        cloudMaterial.slot.index, cloudMaterial.slot.generation,
-                       cache.LastLinkFailure());
+                       cache.LastFailure().View());
             material->recordFailureReported = true;
         }
 
@@ -736,16 +736,7 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }
 
     MaterialDraw& bound = *drawMaterial.Value();
-    bound.compute = shaders.compute;
-    bound.slotMap = shaders.slotMap;
-    bound.resourceMap = shaders.resourceMap.Get();
-    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-    bound.constants = material->constants;
-    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-        bound.constantSlots[stage] = shaders.constantSlots[stage];
-        bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-        bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-    }
+    BindMaterialShaders(shaders, *material, bound);
 
     bound.textures = textureBindings.Value().Data();
     bound.textureCount = textureCount;
@@ -858,10 +849,11 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
         if (!material.recordFailureReported) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} volumetric cloud empty space "
-                       "skipping could not be recorded{Link}; the clouds are traced without "
+                       "skipping could not be recorded (pipeline: {Reason}); the clouds are traced "
+                       "without "
                        "skipping",
                        cloudMaterial.slot.index, cloudMaterial.slot.generation,
-                       cache.LastLinkFailure());
+                       cache.LastFailure().View());
             material.recordFailureReported = true;
         }
 
@@ -907,16 +899,7 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     accesses.TextureView(view.Value(), graphics::ResourceAccess::UavCompute);
 
     MaterialDraw& bound = *drawMaterial.Value();
-    bound.compute = shaders.compute;
-    bound.slotMap = shaders.slotMap;
-    bound.resourceMap = shaders.resourceMap.Get();
-    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-    bound.constants = material.constants;
-    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-        bound.constantSlots[stage] = shaders.constantSlots[stage];
-        bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-        bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-    }
+    BindMaterialShaders(shaders, material, bound);
 
     bound.textures = textureBindings.Value().Data();
     bound.textureCount = textureCount;
@@ -979,9 +962,9 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         if (!material->recordFailureReported) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} volumetric cloud shadow map could not "
-                       "be recorded{Link}; the cloud casts no shadow map",
+                       "be recorded (pipeline: {Reason}); the cloud casts no shadow map",
                        view.volumetricCloudMaterial.slot.index,
-                       view.volumetricCloudMaterial.slot.generation, cache.LastLinkFailure());
+                       view.volumetricCloudMaterial.slot.generation, cache.LastFailure().View());
             material->recordFailureReported = true;
         }
 
@@ -1116,15 +1099,7 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         accesses.ColorTarget(target);
 
         MaterialDraw& bound = *drawMaterial.Value();
-        bound.slotMap = shaders.slotMap;
-        bound.resourceMap = shaders.resourceMap.Get();
-        bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-        bound.constants = material->constants;
-        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-            bound.constantSlots[stage] = shaders.constantSlots[stage];
-            bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-            bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-        }
+        BindMaterialShaders(shaders, *material, bound);
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;

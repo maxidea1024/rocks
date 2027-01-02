@@ -6,6 +6,7 @@
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineCreationFrame.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <TraceCapture/TraceCpuScope.h>
@@ -17,6 +18,7 @@
 #include <UiRender/UiRoundedBoxConstants.h>
 #include <UiRender/UiShaderTypes.h>
 
+#include "UiBlendPipelines.h"
 #include "UiMaterialGpu.h"
 #include "UiTargetSpace.h"
 
@@ -361,8 +363,8 @@ constexpr usize DrawKindCount = static_cast<usize>(DrawKind::Count);
 // stencil 변형 배열의 모드 칸이다(Ignore, Equal).
 constexpr usize StencilVariantCount = 2;
 
-// 텍스처 읽기 방식의 그리기 종류다. 감마 렌더 타깃을 색으로 읽으면 Gamma 종류를 고른다. 모르는
-// 값(계약 위반)은 Count다.
+// 텍스처 읽기 방식의 그리기 종류다. 감마 렌더 타깃을 색으로 읽으면 Gamma 종류를 고른다. 회색
+// 그림(BlendDrawOf가 먼저 고른다)과 모르는 값(계약 위반)은 Count다.
 DrawKind KindForTexture(const UiFrameTexture& texture) noexcept {
     switch (texture.sampling) {
     case UiTextureSampling::Mask:
@@ -373,12 +375,65 @@ DrawKind KindForTexture(const UiFrameTexture& texture) noexcept {
         return DrawKind::AlphaMask;
     case UiTextureSampling::Image:
         return texture.gammaSource ? DrawKind::GammaImage : DrawKind::Image;
+    case UiTextureSampling::Grayscale:
+        break;
     }
 
     return DrawKind::Count;
 }
 
-// 텍스처를 곱하는 둥근 상자의 그리기 종류다. 채움색에 곱하는 것은 직선 알파 그림뿐이다. 마스크나
+// 명령의 파이프라인을 어디서 얻는지다.
+enum class DrawPipeline : uint8 {
+    // Open이 만든 DrawKind의 것이다.
+    Prepared,
+    // 처음 그릴 때 만드는 것이다(UiBlendPipelines).
+    OnFirstUse,
+    // 그릴 수 없는 조합이다(계약 위반).
+    None
+};
+
+// index번 명령의 파이프라인을 얻는 곳이다. OnFirstUse면 draw가 그 종류다. 알파를 미리 곱한 표면은
+// 기본 방법으로만, 직각 상자로만 그린다.
+DrawPipeline BlendDrawOf(const UiFrameBatch& batch, usize index,
+                         detail::UiBlendDraw& draw) noexcept {
+    const DrawCommand& command = batch.commands[index];
+    const bool blended = command.blend != PaintBlend::Translucent;
+    const bool textured = !command.resource.IsNull();
+    if (blended && command.roundedBox) {
+        return DrawPipeline::None;
+    }
+
+    if (!blended && (!textured || !command.material.IsNull() || command.line ||
+                     command.operation != PaintOperation::Draw ||
+                     command.distanceField.mode != PaintDistanceFieldMode::None)) {
+        return DrawPipeline::Prepared;
+    }
+
+    draw = {.blend = command.blend, .source = UiBlendSource::Color, .rounded = command.roundedBox};
+    if (!textured) {
+        return DrawPipeline::OnFirstUse;
+    }
+
+    const UiFrameTexture& texture = batch.textures[index];
+    switch (texture.sampling) {
+    case UiTextureSampling::Image:
+        draw.source = texture.gammaSource ? UiBlendSource::GammaImage : UiBlendSource::Image;
+        return blended ? DrawPipeline::OnFirstUse : DrawPipeline::Prepared;
+    case UiTextureSampling::Mask:
+        draw.source = UiBlendSource::Coverage;
+        return blended || command.roundedBox ? DrawPipeline::OnFirstUse : DrawPipeline::Prepared;
+    case UiTextureSampling::Grayscale:
+        draw.source = UiBlendSource::Grayscale;
+        return DrawPipeline::OnFirstUse;
+    case UiTextureSampling::Premultiplied:
+    case UiTextureSampling::AlphaMask:
+        break;
+    }
+
+    return blended ? DrawPipeline::None : DrawPipeline::Prepared;
+}
+
+// 그림을 곱하는 둥근 상자의 그리기 종류다. 한 채널 텍스처는 BlendDrawOf가 먼저 고른다.
 // premultiplied 표면(계약 위반)은 Count다(흰 상자로 조용히 그리지 않는다).
 DrawKind RoundedKindForTexture(const UiFrameTexture& texture) noexcept {
     if (texture.sampling != UiTextureSampling::Image) {
@@ -469,6 +524,8 @@ struct UiLaneRenderer::Pipelines {
     // zone 쓰기(첫 zone Replace, 나머지 IncrementSaturate — 색 쓰기 끔)다.
     graphics::PipelineHandle zoneFirst{};
     graphics::PipelineHandle zoneNext{};
+    // 섞는 방법을 고른 그리기다(처음 쓸 때 만든다).
+    detail::UiBlendPipelines blends;
     // 창 zone 프레임의 복사다(창 묶음만): 중간 텍스처를 스왑 체인에(깊이 없음), 백버퍼 사본을 중간
     // 텍스처 첫 구간에(Ignore 변형).
     graphics::PipelineHandle presentCopy{};
@@ -574,6 +631,7 @@ struct UiLaneRenderer::Pipelines {
         }
 
         RetireStencil(device);
+        blends.Retire(device);
 
         if (!glassFieldDummy.IsNull()) {
             device.Retire(glassFieldDummy);
@@ -619,6 +677,8 @@ struct UiLaneRenderer::Pipelines {
         // 변형을 만들지 않았다).
         RetireStencil(device);
         next.RetireStencil(device);
+        blends.Retire(device);
+        next.blends.Retire(device);
         format = next.format;
         textureSlot = next.textureSlot;
         backdropSlot = next.backdropSlot;
@@ -1487,6 +1547,23 @@ Result<void> UiLaneRenderer::AddBatchPass(
         stats_.clipZoneCommandsSkipped += zonedCommands;
     }
 
+    // 처음 쓰는 파이프라인을 기록 전에 만든다(Docs/Design/ScreenCanvas 5.3절).
+    for (usize index = 0; draws && index < batch.commands.Size(); ++index) {
+        const DrawCommand& command = batch.commands[index];
+        detail::UiBlendDraw draw;
+        const bool zoned = command.clipZoneCount != 0;
+        if (BlendDrawOf(batch, index, draw) != DrawPipeline::OnFirstUse || (zoned && skipZones)) {
+            continue;
+        }
+
+        UiPipelineStencil variant;
+        if (stencil) {
+            variant = {zoned ? UiStencilMode::Equal : UiStencilMode::Ignore, depthFormat_};
+        }
+
+        pipelines.blends.Prepare(device, *shaders_, format, draw, variant);
+    }
+
     // 머티리얼 명령의 묶기 값(파이프라인·상수·장치 텍스처)을 기록 전에 푼다(41.11절 8항).
     auto resolvedMaterials =
         ResolveMaterials(graph, device, batch, targetKind, format,
@@ -2088,9 +2165,26 @@ Result<void> UiLaneRenderer::AddBatchPass(
                         : distanceField ? DistanceFieldDrawKind(command.distanceField.mode)
                         : textured      ? KindForTexture(batch.textures[index])
                                         : DrawKind::Solid;
-                    const graphics::PipelineHandle next = pipelines.Draw(kind, stencilMode);
-                    // 모르는 읽기 방식·거리장 모드(계약 위반)는 pipeline이 없어 그리지 않고 끝에
-                    // Error로 센다.
+                    graphics::PipelineHandle next;
+                    detail::UiBlendDraw draw;
+                    switch (BlendDrawOf(batch, index, draw)) {
+                    case DrawPipeline::Prepared:
+                        next = pipelines.Draw(kind, stencilMode);
+                        break;
+                    case DrawPipeline::OnFirstUse:
+                        next = pipelines.blends.Find(draw, stencilMode);
+                        if (next.IsNull()) {
+                            // 만들지 못한 까닭은 기록 전에 Error로 남겼다.
+                            continue;
+                        }
+
+                        break;
+                    case DrawPipeline::None:
+                        break;
+                    }
+
+                    // 모르는 읽기 방식·거리장 모드(계약 위반)나 섞는 방법을 고를 수 없는 표면은
+                    // pipeline이 없어 그리지 않고 끝에 Error로 센다.
                     if (next.IsNull()) {
                         ++unknownSamplings;
                         continue;
@@ -2186,9 +2280,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                 if (unknownSamplings != 0) {
                     Log::Error(LogUiLane,
-                               "{Count} UI draws were skipped: their texture sampling or distance "
-                               "field mode has no "
-                               "pipeline",
+                               "{Count} UI draws were skipped: their texture sampling, blend mode "
+                               "or distance field mode has no pipeline",
                                unknownSamplings);
                 }
 
@@ -2656,6 +2749,8 @@ void UiLaneRenderer::FollowProjectShaders(graphics::Device& device) noexcept {
 void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& packet) noexcept {
     CpuScope frameScope(UiLaneRenderName);
     lastFrame_ = context.FrameNumber();
+    render::PipelineCreationFrame pipelineFrame(
+        resources_ != nullptr ? &resources_->PipelineLog() : nullptr, context.FrameNumber());
     if (!IsOpen()) {
         NoteDroppedTargets(packet.Targets().Size());
         context.ReportFailure(ErrorCode::NotReady);

@@ -112,7 +112,7 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 
 ### 카메라 흔들림과 진동
 
-둘 다 이 컴퓨터의 플레이어에게만 낸다. 대상에서 플레이어를 찾는 차례는 조건의 `viewer`(아래)와 같다. 플레이어가 없으면 아무 일도 하지 않는다. `viewer`를 따로 정하지 않아도 남의 신호로 내 화면이 흔들리지 않는다. 대상의 플레이어에게만 내는 것은 자리를 쓰지 않으므로, 뿌리가 없는 Controller나 PlayerState가 대상이어도 낸다.
+둘 다 이 컴퓨터의 플레이어에게만 낸다(`playInWorld`를 켠 진동은 아래). 대상에서 플레이어를 찾는 차례는 조건의 `viewer`(아래)와 같다. 플레이어가 없으면 아무 일도 하지 않는다. `viewer`를 따로 정하지 않아도 남의 신호로 내 화면이 흔들리지 않는다. 대상의 플레이어에게만 내는 것은 자리를 쓰지 않으므로, 뿌리가 없는 Controller나 PlayerState가 대상이어도 낸다.
 
 `CameraShakeCueElement`
 
@@ -129,7 +129,10 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 - `looping`을 켠 것은 `loop`에만 둔다. 다른 목록이면 `InvalidAbilityCue`다.
 - `playbackTag`를 적으면 같은 플레이어가 같은 이름으로 내던 진동을 바꿔 친다. 비우면 겹쳐 낸다.
 - 끌 때는 진동 에셋과 `playbackTag`가 같은 것을 멈춘다. 다른 연출이 같은 에셋을 같은 이름으로 내고 있으면 그것도 멈춘다. UE와 같다. 따로 끄려면 두 연출에 서로 다른 `playbackTag`를 적는다. 한쪽이 비면 그것을 끌 때 같은 에셋의 진동을 모두 멈춘다.
-- UE의 `bPlayInWorld`(거리에 따라 줄어드는 진동)는 `ForceFeedbackComponent`에 해당하는 것이 엔진에 생길 때 넣는다.
+- `playInWorld`(UE `bPlayInWorld`)를 켜면 대상의 패드 대신 연출의 자리에서 낸다. 대상이 누구든, 이 컴퓨터의 플레이어는 모두 자기 Pawn의 자리에서 느낀다(InputActions 10장).
+  - `worldIntensity`는 세기의 배율이고, `attenuation`은 거리에 따른 감쇠 에셋(`input::HapticAttenuation`, `Cue` bundle)이다. 감쇠를 비우면 월드 어디서나 같은 세기다.
+  - 소리와 같이 `attach`가 대상이면 붙어 따라가고, 아니면 그 자리에 남는다.
+  - `playbackTag`는 쓰지 않는다. 끌 때는 그 신호가 낸 진동만 멈춘다.
 
 `DecalCueElement`는 데칼 컴포넌트에 머티리얼을 정하는 길이 아직 본선에 없어 기다린다. 렌더링 쪽 작업이 합쳐지면 넣는다.
 

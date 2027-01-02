@@ -199,6 +199,31 @@ bool FoliageWorldSubsystem::State::SyncCell(FoliageDisplayCell& cell) noexcept {
     return true;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+bool FoliageWorldSubsystem::State::HasUnshownEdits() const noexcept {
+    for (const UniquePtr<FoliageDisplayCell>& cell : cells) {
+        bool isChanged = false;
+        (void)world.With<FoliageCellComponent>(
+            cell->component, [&](const FoliageCellComponent& component) noexcept {
+                const auto types = component.Types();
+                isChanged = component.ActorsRevision() != cell->actorsRevision ||
+                            types.Size() != cell->blocks.Size();
+                for (usize index = 0; index < types.Size() && !isChanged; ++index) {
+                    const FoliageDisplayBlock& block = cell->blocks[index];
+                    isChanged =
+                        !(block.type == types[index].asset) ||
+                        block.revision != component.BlockRevision(static_cast<uint32>(index));
+                }
+            });
+        if (isChanged) {
+            return true;
+        }
+    }
+
+    return false;
+}
+#endif
+
 void FoliageWorldSubsystem::State::SyncBlocks(FoliageDisplayCell& cell) noexcept {
     for (usize index = cell.blocks.Size(); index > scratchTypes.Size(); --index) {
         ResetBlock(cell, static_cast<uint32>(index - 1));
@@ -216,6 +241,12 @@ void FoliageWorldSubsystem::State::SyncBlocks(FoliageDisplayCell& cell) noexcept
         if (isNew || !(cell.blocks[index].type == scratchTypes[index])) {
             ResetBlock(cell, at);
             cell.blocks[index].type = scratchTypes[index];
+#if ROCKS_WITH_EDITOR_DATA
+            // 뒤에 있는 같은 타입의 겹침 번호가 달라졌을 수 있다.
+            for (FoliageDisplayBlock& other : cell.blocks) {
+                other.needsOrigins = other.needsOrigins || !other.parts.IsEmpty();
+            }
+#endif
         }
 
         FoliageDisplayBlock& block = cell.blocks[index];

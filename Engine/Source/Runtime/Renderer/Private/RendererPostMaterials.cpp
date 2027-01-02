@@ -494,10 +494,11 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
         if (!material->recordFailureReported) {
             material->recordFailureReported = true;
             Log::Error(LogRenderer,
-                       "Post process material {Index}:{Generation} could not be recorded{Link}; "
+                       "Post process material {Index}:{Generation} could not be recorded "
+                       "(pipeline: {Reason}); "
                        "it is not drawn",
                        item.material.slot.index, item.material.slot.generation,
-                       context_.cache->LastLinkFailure());
+                       context_.cache->LastFailure().View());
         }
 
         return Result<bool>::Success(false);
@@ -634,15 +635,8 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
     }
 
     MaterialDraw& bound = *drawMaterial.Value();
-    bound.slotMap = shaders.slotMap;
-    bound.resourceMap = shaders.resourceMap.Get();
-    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
+    gpu.BindMaterialShaders(shaders, *material, bound);
     bound.constants = materialConstants;
-    for (uint32 bindStage = 0; bindStage < MaterialStageCount; ++bindStage) {
-        bound.constantSlots[bindStage] = shaders.constantSlots[bindStage];
-        bound.sharedWrapSlots[bindStage] = shaders.sharedWrapSlots[bindStage];
-        bound.sharedClampSlots[bindStage] = shaders.sharedClampSlots[bindStage];
-    }
 
     bound.textures = textureBindings.Value().Data();
     bound.textureCount = textureCount;

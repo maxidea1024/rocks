@@ -219,6 +219,10 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
         WaitForAnimationInputs({});
     }
 
+    if (animationCompositions_) {
+        animationCompositions_->SealPaths();
+    }
+
     const bool updatesPose = UpdatePose(evaluatesPose);
     // step이 계산을 건너뛰어 그대로인 Tick은 pose가 확정됐다고 알리지 않는다.
     holdsPose_ = !updatesPose && !poseStep_.evaluatesPose;
@@ -262,6 +266,10 @@ void SkeletalMeshComponent::OnFollowerTick() noexcept {
     keptRootMotion_.Reset();
     ForgetRootMotionSources();
     StopAttributeMotion();
+    if (animationCompositions_) {
+        animationCompositions_->SkipFollowedTime(*this);
+    }
+
     if (animationAdvance_.hasEvents) {
         SendAnimationEvents();
     }
@@ -303,6 +311,8 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
         compositionsAdvanced = animationCompositions_->Advance(
             *this, deltaSeconds * static_cast<double>(globalAnimRateScale_),
             skeletal_mesh_root_motion::ScopeOf(rootMotionMode_));
+    } else if (animationCompositions_) {
+        animationCompositions_->SkipFollowedTime(*this);
     }
 
     // 처리기가 상태를 바꿨을 수 있어 다시 본다.

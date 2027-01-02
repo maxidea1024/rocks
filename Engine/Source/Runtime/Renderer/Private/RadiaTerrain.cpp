@@ -44,8 +44,9 @@ Result<void> BuildRadiaTerrains(const TerrainFieldScene& fields, const RenderTer
             terrain.contentStamp =
                 HashCombine(terrain.contentStamp, (uint64{item.material.slot.generation} << 32u) |
                                                       item.material.slot.index);
-            terrain.contentStamp =
-                HashCombine(terrain.contentStamp, material != nullptr ? material->revision : 0);
+            terrain.contentStamp = HashCombine(
+                terrain.contentStamp,
+                material != nullptr ? table.MaterialRevision(*material, material->revision) : 0);
         }
 
         (void)out.TryPushBack(terrain);

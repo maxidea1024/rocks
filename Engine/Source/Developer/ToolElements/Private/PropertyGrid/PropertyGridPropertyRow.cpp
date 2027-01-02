@@ -663,6 +663,13 @@ Result<void> PropertyGridPropertyRow::AddLead(PropertyGrid& grid, const Property
                                               .alignment = StackAlignment::Center});
 }
 
+float PropertyGridPropertyRow::NameLead(const PropertyGrid& grid) const noexcept {
+    // 편집 조건이 없어도 그 칸의 여백은 남는다(UE SEditConditionWidget은 체크 상자만 접고 자기 칸은
+    // 지킨다). 그래서 최상위 속성 이름이 범주 이름과 같은 x에서 시작한다.
+    const PropertyGridSpacing& spacing = grid.Spacing();
+    return editCondition_ ? spacing.namePadding : spacing.expanderPadding + spacing.namePadding;
+}
+
 Result<void> PropertyGridPropertyRow::AddWarning(PropertyGrid& grid, const PropertyGridItem& data,
                                                  uint32 depth) noexcept {
     if (!HasGridText(data.nameWarning)) {
@@ -721,7 +728,7 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
         auto built = AddLead(grid, data, item, *stack_);
         if (built) {
             built = stack_->TryAddSlot(value_, {.rule = StackSizeRule::Fill,
-                                                .before = grid.Spacing().namePadding,
+                                                .before = NameLead(grid),
                                                 .alignment = StackAlignment::Center});
         }
 
@@ -767,7 +774,7 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
         built = nameCell.TryAddSlot(
             name.Value(), {.rule = extended ? StackSizeRule::FillContent : StackSizeRule::Fill,
                            .weight = extended ? 0.0f : 1.0f,
-                           .before = grid.Spacing().namePadding,
+                           .before = NameLead(grid),
                            .alignment = StackAlignment::Center});
     }
 
@@ -978,6 +985,14 @@ void PropertyGridPropertyRow::Unbind() noexcept {
     elementMenu_.Reset();
     highlightName_ = false;
     PropertyGridRow::Unbind();
+}
+
+void PropertyGridPropertyRow::OnFocusWithinChanged(uint32 user, bool within) noexcept {
+    PropertyGridRow::OnFocusWithinChanged(user, within);
+    // 반납된 행은 격자가 없다.
+    if (!within && grid_ != nullptr) {
+        grid_->Source().OnRowFocusLeft(key_);
+    }
 }
 
 Result<void> PropertyGridPropertyRow::ApplyNameHighlight(const UiHostServices* host) noexcept {

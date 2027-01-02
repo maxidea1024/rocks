@@ -21,8 +21,10 @@ struct SimulationChanges {
     uint32 properties = 0;
     // 다르지만 옮기지 못한 필드 수다(편집 World에 없는 것을 가리킴·기록할 수 없는 모양·쓰기 실패).
     uint32 skipped = 0;
-    // 레벨에 놓은 prefab 인스턴스의 것이라 통째로 뺀 Actor 수다.
+    // 레벨에 놓은 prefab 인스턴스의 것인데 문서가 그 인스턴스를 고칠 수 없어 통째로 뺀 Actor 수다.
     uint32 placedPrefabs = 0;
+    // 루트들이 서로 다르게 움직여 자리를 옮기지 못한 prefab 인스턴스 수다(값은 옮겼다).
+    uint32 unevenPrefabs = 0;
     // 값을 옮긴 첫 Actor다(편집 World — 없으면 null).
     ObjectHandle firstActor{};
 };
@@ -35,8 +37,9 @@ inline constexpr StringView KeepSimulationChangesTitle = "Keep Simulation Change
 // 이름으로 짝짓고 형과 스키마 버전이 같아야 한다. 인스턴스에서 고칠 수 있는 필드 가운데 값이 다른
 // 것만 옮긴다. 다른 Actor를 가리키는 참조는 편집 World의 짝으로 바꾸고, 짝이 없으면 그 필드를 두고
 // Info를 남긴다. 붙은 부모가 두 World에서 다르거나 프리팹 인스턴스의 루트면 월드 자리를 옮긴다.
-// 자리는 나머지 값을 모두 쓴 뒤 부모부터 맞추므로 고른 순서와 상관없다. 새로 생긴 Actor와 컴포넌트,
-// 붙이기는 옮기지 않는다.
+// 자리는 나머지 값을 모두 쓴 뒤 부모부터 맞추므로 고른 순서와 상관없다. 레벨에 놓은 prefab
+// 인스턴스는 Actor 하나만 골라도 통째로 옮기고(MovePlacedPrefabsRecorded), 필드 하나로 센다. 새로
+// 생긴 Actor와 컴포넌트, 붙이기는 옮기지 않는다.
 //
 // gameActors는 game의 객체다(컴포넌트면 그 Actor로 본다, 같은 Actor는 한 번). 기록은 document의
 // 하나(KeepSimulationChangesTitle)이고, 옮긴 것이 없으면 기록이 남지 않는다. 필드나 객체 하나의

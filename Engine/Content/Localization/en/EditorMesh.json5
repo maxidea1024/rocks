@@ -2062,6 +2062,9 @@
     "StaticMeshEditor.Commands.ShowComplexCollisionToolTip": {
       "source": "Toggles display of the complex collision for this static mesh."
     },
+    "StaticMeshEditor.Commands.ShowMaterialMasksToolTip": {
+      "source": "Toggles physical material masks."
+    },
     "StaticMeshEditor.Commands.ShowNormalsToolTip": {
       "source": "Toggles display of vertex normals in the Preview Pane."
     },
@@ -2079,6 +2082,9 @@
     },
     "StaticMeshEditor.Commands.ShowTangentsToolTip": {
       "source": "Toggles display of vertex tangents in the Preview Pane."
+    },
+    "StaticMeshEditor.Commands.ShowVertexColorsToolTip": {
+      "source": "Toggles vertex colors."
     },
     "StaticMeshEditor.Commands.ShowVerticesToolTip": {
       "source": "Toggles display of vertices in the Preview Pane."
@@ -2239,6 +2245,9 @@
     "StaticMeshEditor.Views.Heading": {
       "source": "Mesh Components"
     },
+    "StaticMeshEditor.Views.MaterialMasks": {
+      "source": "Physical Material Masks"
+    },
     "StaticMeshEditor.Views.Normals": {
       "source": "Normals"
     },
@@ -2256,6 +2265,9 @@
     },
     "StaticMeshEditor.Views.Uv": {
       "source": "UV"
+    },
+    "StaticMeshEditor.Views.VertexColors": {
+      "source": "Vert Colors"
     },
     "StaticMeshEditor.Views.Vertices": {
       "source": "Vertices"

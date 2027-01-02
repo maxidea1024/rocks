@@ -17,6 +17,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -70,6 +71,8 @@ constexpr uint64 FieldTexture = 0x24;
 constexpr uint64 TextureB = 0x25;
 constexpr uint64 TargetAsset = 0x26;
 constexpr uint64 CubeTargetAsset = 0x27;
+// 여기서부터 넷이다.
+constexpr uint64 SingleChannelTextures = 0x28;
 constexpr uint64 MaterialGood = 0x31;
 constexpr uint64 MaterialBad = 0x32;
 constexpr uint64 InstanceGood = 0x33;
@@ -230,6 +233,7 @@ struct BrushRig {
         const BulkDataRef tailRef = bulk.Add(2, tail.View());
         const bool filled = WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
             value.availability = availability;
+            value.compressionSettings = compression;
             TexturePlatformData& data = value.platformData;
             data.dimension = TextureDimension::Texture2D;
             data.pixelFormat =
@@ -643,6 +647,8 @@ struct BrushRig {
     NamePool names;
     UniquePtr<ObjectRegistry> source;
     CookedManifest manifest;
+    // AddTexture가 만드는 에셋의 압축 설정이다.
+    TextureCompressionSettings compression = TextureCompressionSettings::Default;
     Array<Array<uint8>> files;
     Array<String> paths;
     // files와 같은 순서다. sidecar가 없으면 비어 있다.
@@ -701,6 +707,52 @@ TEST(UiWorld_AssetBrushesTexture) {
     CHECK(rig.brushes->RecordCount() == 0);
     CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 0);
     CHECK(rig.ui->HandleOf(state.texture).IsNull());
+}
+
+// 한 채널 텍스처는 압축 설정에 맞는 방식으로 잇는다. 그대로 읽으면 빨갛게 보인다. 설정을 바꿔 다시
+// 저장하면 같은 id의 방식이 바뀐다.
+TEST(UiWorld_AssetBrushesSingleChannelTextures) {
+    struct Case {
+        TextureCompressionSettings compression;
+        ui::UiTextureSampling sampling;
+    };
+    constexpr Case Cases[] = {
+        {TextureCompressionSettings::Default, ui::UiTextureSampling::Image},
+        {TextureCompressionSettings::Grayscale, ui::UiTextureSampling::Grayscale},
+        {TextureCompressionSettings::Alpha, ui::UiTextureSampling::Mask},
+        {TextureCompressionSettings::DistanceFieldFont, ui::UiTextureSampling::Mask},
+    };
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    for (uint64 index = 0; index < 4; ++index) {
+        rig.compression = Cases[index].compression;
+        REQUIRE(rig.AddTexture(SingleChannelTextures + index, TextureAvailability::GPU));
+    }
+
+    BrushRig version;
+    REQUIRE(version.ready);
+    version.compression = TextureCompressionSettings::Alpha;
+    REQUIRE(version.AddTexture(SingleChannelTextures, TextureAvailability::GPU));
+    REQUIRE(rig.Start(true));
+    Array<ui::UiAssetLease> leases(rig.allocator);
+    for (uint64 index = 0; index < 4; ++index) {
+        auto lease = rig.brushes->Acquire(KeyOf(SingleChannelTextures + index));
+        REQUIRE(lease && leases.TryPushBack(Move(lease.Value())));
+    }
+
+    REQUIRE(rig.Run());
+    for (uint64 index = 0; index < 4; ++index) {
+        const ui::UiAssetState state = rig.brushes->Find(KeyOf(SingleChannelTextures + index));
+        REQUIRE(state.status == ui::UiAssetStatus::Ready);
+        CHECK(rig.ui->DescribeTexture(state.texture).Value().sampling == Cases[index].sampling);
+    }
+
+    const ui::UiTextureId id = rig.brushes->Find(KeyOf(SingleChannelTextures)).texture;
+    REQUIRE(rig.Refresh(version, SingleChannelTextures));
+    (void)rig.brushes->Update();
+    CHECK(rig.ui->DescribeTexture(id).Value().sampling == ui::UiTextureSampling::Mask);
+    REQUIRE(rig.ReleaseRetired());
+    leases.Clear();
 }
 
 // 거리장 텍스처는 캐시 정보의 메타를 UI 상태로 옮긴다(크기는 여백을 더한 값, 43.8절 16). 보통
@@ -1429,6 +1481,8 @@ TEST(UiWorld_MakeUiMaterialDescChecksSlots) {
     render::RenderMaterialDesc source;
     source.referencedTextureCount = 2;
     source.parameterCollectionCount = 1;
+    const material::MaterialCollectionValues collection;
+    source.parameterCollections = Span<const material::MaterialCollectionValues>(&collection, 1);
     source.referencedSparseVolumeTextureCount = 3;
     const ui::UiTextureId one[] = {ui::NoUiTexture};
     ui::UiMaterialDesc out;
@@ -1439,6 +1493,7 @@ TEST(UiWorld_MakeUiMaterialDescChecksSlots) {
     const ui::UiTextureId two[] = {ui::NoUiTexture, ui::UiTextureId{3, 1}};
     REQUIRE(ui::MakeUiMaterialDesc(source, Span<const ui::UiTextureId>(two), out));
     CHECK(out.referencedTextureCount == 2 && out.parameterCollectionCount == 1);
+    CHECK(out.parameterCollections.Size() == 1 && out.parameterCollections.Data() == &collection);
     CHECK(out.referencedSparseVolumeTextureCount == 3);
     CHECK(out.textures.Size() == 2 && out.textures[1] == two[1]);
 }

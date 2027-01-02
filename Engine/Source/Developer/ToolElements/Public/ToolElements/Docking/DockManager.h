@@ -267,6 +267,13 @@ public:
     Result<void> PaintFloatingPreview(PaintList& list) const noexcept;
     bool IsOpen(StringView id) const noexcept;
     bool IsActive(StringView id) const noexcept;
+    // 앱 전체에서 지금 쓰는 탭인지다(UE FGlobalTabmanager::GetActiveTab). IsActive는 묶음마다
+    // 하나인 앞 탭이고, 이것은 모든 창을 통틀어 하나뿐이며 탭 위에 밝은 줄이 그려진다. 묶음 안을
+    // 누르거나 초점이 들어오거나 탭을 앞으로 가져오면 바뀐다. 메이저 탭은 되지 않는다.
+    //
+    // 사용 예(출력 기록 탭에서만 단축키를 받는다):
+    //   if (docks->IsCurrentTab("OutputLog")) { ... }
+    bool IsCurrentTab(StringView id) const noexcept;
     // 열린 탭의 머리 요소(탭 여백·brush를 맡는 감싼 요소 — 그 첫 자식이 등록한 머리)다. 사이드바에
     // 접은 탭이면 그 사이드바 단추다. 없거나 닫혀 있으면 nullptr다. 탭 위치를 찾거나(시험·튜토리얼
     // 강조) 머리 둘레에 표시를 그릴 때 쓴다.
@@ -407,6 +414,7 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
     PointerReply OnPreviewPointerDown(const PointerEvent& event) noexcept override;
+    void OnFocusMovedWithin(uint32 user, const Element& focused) noexcept override;
     input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
@@ -588,6 +596,14 @@ private:
     SlotHandle FindSplitter(Vec2 local) const noexcept;
     // 탭 줄에 보이는 다른 탭이 없는지다.
     bool IsOnlyDockedTab(usize index) const noexcept;
+    // 탭을 앱 전체에서 지금 쓰는 탭으로 삼는다(머리가 없으면 아무것도 하지 않는다).
+    void MakeTabCurrent(usize index) noexcept;
+    // 영역 좌표 local이 든 묶음의 앞 탭이다(없으면 MaxSize).
+    usize ForegroundTabAt(Vec2 local) const noexcept;
+    // 오른쪽 누름이 메뉴를 열 탭이다. 머리 위면 그 탭, 탭 줄의 빈 곳이면 앞 탭이다.
+    usize ContextTabAt(Vec2 local) const noexcept;
+    // 창 좌표를 덮는 열린 서랍의 탭이다(없으면 MaxSize).
+    usize OpenDrawerAt(Vec2 windowPoint) const noexcept;
     void UpdateTarget(Vec2 local) noexcept;
     Vec2 TrackTarget(Vec2 point, Vec2 local) noexcept;
     void ClearTarget() noexcept;
@@ -656,8 +672,7 @@ private:
     void DismissSidebarDrawersOutside(Span<const SharedPtr<Element>> path) noexcept;
     // 단추와 열린 서랍을 활성 자식 끝에 더한다(RebuildChildren이 부른다).
     void PushSidebarChildren() noexcept;
-    // 사이드바 폭과, 독 내용과의 틈까지 더한 폭이다(접은 탭이 없으면 0).
-    float SidebarWidth(DockSidebarSide side) const noexcept;
+    // 사이드바 폭이다(접은 탭이 없으면 0).
     float SidebarSpan(DockSidebarSide side) const noexcept;
     Result<void> ArrangeSidebars() noexcept;
     // 줄에서 previous 다음 탭이다(MaxSize면 처음부터, 끝이면 MaxSize).
@@ -670,6 +685,11 @@ private:
     // 영역 좌표 local 아래 보이는 탭 머리의 탭 위치다(없으면 MaxSize).
     usize TabAtHeader(Vec2 local) const noexcept;
     Result<SharedPtr<Element>> MakeTabContextMenu() noexcept;
+    // 탭 메뉴의 닫기 묶음이다(닫기, 왼쪽·오른쪽·다른 탭 닫기 — UE DockingTabStackCloseTabs).
+    void AddCloseEntries(MenuBuilder& menu, usize index) noexcept;
+    // 묶음에서 index의 왼쪽(before)·오른쪽(after) 탭 중 문서·메이저 탭의 닫기를 요청한다. request가
+    // 거짓이면 닫을 탭이 있는지만 본다.
+    bool CloseNeighbors(usize index, bool before, bool after, bool request) noexcept;
     // 탭 메뉴의 "Dock to Sidebar" 항목이다(접을 수 없는 종류의 탭이면 더하지 않는다).
     void AddDockToSidebarEntry(MenuBuilder& menu) noexcept;
     // 사이드바 단추의 메뉴("Undock from Sidebar"·"Close Tab")다.

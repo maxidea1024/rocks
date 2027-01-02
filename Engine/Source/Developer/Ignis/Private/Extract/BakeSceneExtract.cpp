@@ -4,6 +4,7 @@
 #include "Cache/BakeExtractCache.h"
 #include "Cache/KeepExtracted.h"
 #include "ExtractGameLane.h"
+#include "ExtractSavedInstances.h"
 #include "ExtractScene.h"
 #include "ExtractState.h"
 
@@ -20,10 +21,10 @@
 #include <World/WorldSettings.h>
 
 // 굽기 장면 추출의 진입점이다(Docs/Design/Ignis 14.8.4절): 설정 판정 → World 순회 → 하늘·매질
-// 고르기(14.12.4절) → 하늘에만 보이는 물체(14.12.5절) → 메시 → 대기 태양(14.10.3절) → 텍스처 →
-// 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절) → 조립 → 표면(14.9.9절) → 하늘 capture →
-// 지문(14.9.10절) → 하늘 전용 떼어 내기 → 진단. 추출이 연 패키지는 성공·실패 모두 끝에
-// 닫는다(결정 IGD37).
+// 고르기(14.12.4절) → 저장한 인스턴스(14.8.11절) → 하늘에만 보이는 물체(14.12.5절) → 메시 → 대기
+// 태양(14.10.3절) → 텍스처 → 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절) → 조립 →
+// 표면(14.9.9절) → 하늘 capture → 지문(14.9.10절) → 하늘 전용 떼어 내기 → 진단. 추출이 연 패키지는
+// 성공·실패 모두 끝에 닫는다(결정 IGD37).
 namespace rocks {
 
 namespace bake_scene_extract {
@@ -58,6 +59,9 @@ constexpr Stage Stages[] = {
     }},
     {[](ExtractState& state, BakeExtractResult&) noexcept {
         return bake_extract::SelectSkyMedia(state);
+    }},
+    {[](ExtractState& state, BakeExtractResult&) noexcept {
+        return bake_extract::ReadSavedGroups(state);
     }},
     {[](ExtractState& state, BakeExtractResult&) noexcept {
         return bake_extract::CollectSkyCapture(state);

@@ -65,8 +65,6 @@ struct VirtualShadowCacheFrame {
     rocks::render::ViewDesc view;
     // 장면이나 카메라가 바뀐 프레임인가다.
     bool hasEvent = false;
-    // 두 그림을 견주는 프레임인가다. 거리 안으로 막 들어온 인스턴스가 있으면 견주지 않는다.
-    bool compares = true;
     // 다시 그리는 페이지가 하나도 없어야 하는 프레임인가다.
     bool isStill = false;
     // 카메라가 돌아서 spot 광원이 화면 밖에 있는 프레임인가다.
@@ -180,6 +178,8 @@ private:
         rocks::Vec3d slots[VirtualShadowCacheSlots];
         // 스킨 기둥을 굽힌 정도다.
         double bend = 0.0;
+        // 묶음을 그리는 거리를 조금 바꿨는가다.
+        bool widensGroup = false;
     };
 
     ObjectState& Object(VirtualShadowCacheObject object) noexcept {

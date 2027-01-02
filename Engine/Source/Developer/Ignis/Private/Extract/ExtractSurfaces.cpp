@@ -62,7 +62,8 @@ struct SurfaceJob {
 // 표면 하나의 작업 자료다(격자와 평가 목록 — 표면이 끝나면 버린다).
 struct SurfaceWork {
     explicit SurfaceWork(Allocator& allocator) noexcept
-        : grids{bake_surface::BakeSurfaceGrid(allocator), bake_surface::BakeSurfaceGrid(allocator)},
+        : grids{bake_surface::BakeSurfaceGrid(allocator), bake_surface::BakeSurfaceGrid(allocator),
+                bake_surface::BakeSurfaceGrid(allocator)},
           vertices(allocator) {
     }
 
@@ -184,7 +185,7 @@ private:
 
         const material::IrModule& module = TranslationOf(combo).translation.module;
         auto plan = bake_surface::MakeBakeSurfacePlan(module, record.traits, record.lightBake,
-                                                      record.space);
+                                                      record.instanceChannels);
         if (!plan) {
             return FailCombo(combo);
         }
@@ -246,7 +247,7 @@ private:
                 continue;
             }
 
-            if (state_.materials[combo].space == BakeMaterialSpace::Material) {
+            if (plan.PassCountOf(false) != 0) {
                 if (auto added = AddJob(SurfaceJob{combo, combo, false}); !added) {
                     return added;
                 }
@@ -264,14 +265,19 @@ private:
         return Result<void>::Success();
     }
 
-    // 인스턴스 공간 조합을 쓰는 (인스턴스, section)마다 하나다.
+    // 인스턴스 공간 채널이 있는 조합을 쓰는 (인스턴스, section)마다 하나다. 표면을 빌리는
+    // 인스턴스는 지나간다.
     Result<void> CreateInstanceSurfaces() noexcept {
         for (uint32 number = 0; number < scene_.instances.Size(); ++number) {
             const BakeInstance& instance = scene_.instances[number];
+            if (instance.surfaceInstance != BakeOwnSurface) {
+                continue;
+            }
+
             const usize sections = scene_.meshes[instance.mesh].sections.Size();
             for (uint32 section = 0; section < sections; ++section) {
                 const uint32 combo = scene_.instanceMaterials[instance.firstMaterial + section];
-                if (scene_.materialCombos[combo].space != BakeMaterialSpace::Instance) {
+                if (!scene_.materialCombos[combo].instanceChannels.HasAny()) {
                     continue;
                 }
 
@@ -517,7 +523,9 @@ private:
         }
 
         for (uint32 pass = 0; pass < plan.passCount; ++pass) {
-            bytes += bake_surface::BakeSurfaceGridBytes(plan.passes[pass].size);
+            if (!plan.passes[pass].isInstanced) {
+                bytes += bake_surface::BakeSurfaceGridBytes(plan.passes[pass].size);
+            }
         }
 
         return bytes;
@@ -594,8 +602,10 @@ private:
 
         // 재질 공간은 빈 texel이 없고 정점 평가에는 이웃이 없다.
         if (work.job.instanced && work.sampling == BakeSurfaceSampling::Grid) {
-            if (auto filled = bake_surface::FillBakeSurfaceNeighbors(state_.allocator,
-                                                                     work.grids[0], *work.channels);
+            // 인스턴스 공간 pass는 마지막 하나다.
+            const uint32 pass = combos_[work.job.combo].plan.passCount - 1;
+            if (auto filled = bake_surface::FillBakeSurfaceNeighbors(
+                    state_.allocator, work.grids[pass], *work.channels);
                 !filled) {
                 return filled.Error();
             }
@@ -640,6 +650,10 @@ private:
         const BakeSurfacePlan& plan = combos_[work.job.combo].plan;
         const bool vertices = work.sampling == BakeSurfaceSampling::Vertex;
         for (uint32 pass = 0; pass < plan.passCount; ++pass) {
+            if (plan.passes[pass].isInstanced != work.job.instanced) {
+                continue;
+            }
+
             const uint32 size = PassSize(work, pass);
             auto covered =
                 vertices
@@ -694,8 +708,12 @@ private:
     Result<void> EvaluateWorks(Span<SurfaceWork> works) noexcept {
         Array<EvaluateTask> tasks(state_.allocator);
         for (uint32 index = 0; index < works.Size(); ++index) {
-            const uint32 passes = combos_[works[index].job.combo].plan.passCount;
-            for (uint32 pass = 0; pass < passes; ++pass) {
+            const BakeSurfacePlan& plan = combos_[works[index].job.combo].plan;
+            for (uint32 pass = 0; pass < plan.passCount; ++pass) {
+                if (plan.passes[pass].isInstanced != works[index].job.instanced) {
+                    continue;
+                }
+
                 const uint32 batches =
                     bake_surface::BakeSurfaceBatchCount(EvaluationOf(works[index], pass));
                 state_.surfaceStats.batches += batches;

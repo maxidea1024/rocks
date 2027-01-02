@@ -48,13 +48,16 @@ enum class UiTargetBlendSpace : uint8 {
 enum class UiTextureSampling : uint8 {
     // 직선 알파 색이다(이미지·컬러 글리프·장면).
     Image,
-    // R을 덮임률로 읽어 정점 색 알파에 곱한다(회색조 글리프).
+    // R을 덮임률로 읽어 정점 색 알파에 곱한다(회색조 글리프, 쿠킹한 Alpha·DistanceFieldFont
+    // 텍스처).
     Mask,
     // 알파를 미리 곱한 색이다(투명 바탕에 그린 보관 표면).
     Premultiplied,
     // A만 덮임률로 읽어 정점 색 알파에 곱한다(정점 rgb 그대로 — 모양 그림자 마스크, Docs/Design/
     // UiToolkit 45.6절 6항).
-    AlphaMask
+    AlphaMask,
+    // 한 채널 회색 그림이다. R을 rgb 셋에 쓰고 알파는 1이다(쿠킹한 Grayscale 텍스처).
+    Grayscale
 };
 
 struct UiTextureDesc {

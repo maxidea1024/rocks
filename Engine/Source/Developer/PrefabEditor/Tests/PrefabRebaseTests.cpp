@@ -1,4 +1,5 @@
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Base/InitializerList.h>
 #include <PrefabEditor/PrefabRebase.h>
 #include "PrefabLayeredTestScene.h"
 
@@ -22,6 +23,7 @@ constexpr int32 InstanceScore = 7;
 constexpr int32 RevisedLayerScore = 41;
 // Outer 안 Pair 중첩의 NodeGuid다.
 constexpr Guid NestedPair{0x4e455354ull, 1};
+constexpr Guid SecondNestedPair{0x4e455354ull, 2};
 // 해석 실패 시험 World salt다.
 constexpr uint64 MissingSalt = 61;
 constexpr uint64 TryoutSalt = 62;
@@ -268,6 +270,99 @@ TEST(PrefabRebase_StructuralChangeRecreatesWithSameIds) {
     CHECK(SoftEntityOf(world, soft) == EntityOf(world, newTarget));
 }
 
+// 다시 펼친 인스턴스는 옛 객체와 새 객체의 짝을 준다. 원형에서 빠진 노드와 수집이 보지 않는 객체는
+// ended다. 잠시 숨긴 Actor는 새 Actor도 숨어 있다.
+TEST(PrefabRebase_ReportsReplacedObjects) {
+    SaveScene save("prefab-rebase-replaced");
+    REQUIRE(save.ready);
+    PairAuthor pair;
+    REQUIRE(AuthorPair(save, pair));
+    auto placed = save.Place(FirstInstance, PairId, Transform{});
+    REQUIRE(placed);
+    World& world = *save.side.world;
+    Allocator& allocator = save.scene.env.allocator;
+    const ObjectHandle holder = NodeOf(save, placed.Value(), pair.holderNode);
+    const ObjectHandle target = NodeOf(save, placed.Value(), pair.targetNode);
+    REQUIRE(!holder.IsNull() && !target.IsNull());
+    REQUIRE(world.With<Actor>(
+        holder, [](Actor& actor) noexcept { actor.SetTemporarilyHiddenInEditor(true); }));
+    Array<ObjectHandle> old(allocator);
+    for (const ObjectHandle actor : {holder, target}) {
+        REQUIRE(old.TryPushBack(actor));
+        REQUIRE(world.Objects().CollectInners(world.Access(), actor, InnerOrder::DepthFirst, old));
+    }
+
+    // target을 뺀 원형이다.
+    const ObjectHandle roots[] = {pair.holder};
+    REQUIRE(Resave(save, roots));
+    PrefabRebaseOptions options;
+    options.replaced = true;
+    PrefabRebaseResult result(allocator);
+    REQUIRE(RebasePrefabInstance(*save.side.sync, {}, placed.Value(), options, result));
+    REQUIRE(result.rebased && !result.inPlace);
+    const ObjectHandle fresh = NodeOf(save, result.current, pair.holderNode);
+    REQUIRE(!fresh.IsNull() && fresh != holder);
+    CHECK(world.IsActorTemporarilyHiddenInEditor(fresh));
+
+    CHECK(result.replaced.Size() + result.ended.Size() == old.Size());
+    for (const ObjectHandle object : old) {
+        usize seen = 0;
+        for (const ObjectReplacement& entry : result.replaced) {
+            seen += entry.from == object ? 1 : 0;
+        }
+
+        for (const ObjectHandle ended : result.ended) {
+            seen += ended == object ? 1 : 0;
+        }
+
+        CHECK(seen == 1);
+    }
+
+    bool paired = false;
+    for (const ObjectReplacement& entry : result.replaced) {
+        paired = paired || (entry.from == holder && entry.to == fresh);
+        CHECK(entry.from != target);
+        auto state = world.Objects().InspectLifecycle(world.Access(), entry.to);
+        CHECK(state && state.Value() == ObjectLifecycle::Alive);
+    }
+
+    CHECK(paired);
+    CHECK(result.ended.Find(target) != Array<ObjectHandle>::NotFound);
+}
+
+// 저장하지 않은 prefab이 막으면 그대로 두고 그 prefab을 알린다. 풀리면 맞춘다.
+TEST(PrefabRebase_HeldPrefabLeavesInstance) {
+    SaveScene save("prefab-rebase-held");
+    REQUIRE(save.ready);
+    PairAuthor pair;
+    REQUIRE(AuthorPair(save, pair));
+    auto placed = save.Place(FirstInstance, PairId, Transform{});
+    REQUIRE(placed);
+    World& world = *save.side.world;
+    REQUIRE(SetScore(world, pair.target, InstanceScore));
+    const ObjectHandle roots[] = {pair.holder, pair.target};
+    REQUIRE(Resave(save, roots));
+
+    AssetId dirty = FixedId(PairId);
+    PrefabRebaseStats stats;
+    PrefabRebaseOptions options;
+    options.stats = &stats;
+    options.isHeld = [](AssetId prefab, void* user) noexcept {
+        return prefab == *static_cast<const AssetId*>(user);
+    };
+    options.heldUser = &dirty;
+    PrefabRebaseResult result(save.scene.env.allocator);
+    REQUIRE(RebasePrefabInstance(*save.side.sync, {}, placed.Value(), options, result));
+    CHECK(!result.rebased && result.current == placed.Value());
+    CHECK(result.held == FixedId(PairId) && stats.held == 1 && stats.failed == 0);
+    CHECK(ScoreOf(world, NodeOf(save, placed.Value(), pair.targetNode)) != InstanceScore);
+
+    dirty = AssetId{};
+    REQUIRE(RebasePrefabInstance(*save.side.sync, {}, placed.Value(), options, result));
+    CHECK(result.rebased && result.held.IsNull());
+    CHECK(ScoreOf(world, NodeOf(save, result.current, pair.targetNode)) == InstanceScore);
+}
+
 // 레벨 배치 P(Outer)가 중첩한 Pair만 다시 저장해도 P의 키가 바뀌어 P를 다시 spawn한다(중첩 안 값이
 // 새 값).
 TEST(PrefabRebase_NestedChangeRebasesOuter) {
@@ -287,6 +382,12 @@ TEST(PrefabRebase_NestedChangeRebasesOuter) {
     REQUIRE(Resave(save, roots));
 
     PrefabRebaseResult result(save.scene.env.allocator);
+    // 중첩한 prefab을 아직 저장하지 않았다고 하면 그대로 둔다.
+    PrefabRebaseOptions held;
+    held.isHeld = [](AssetId prefab, void*) noexcept { return prefab == FixedId(PairId); };
+    REQUIRE(Rebase(save, outer.Value(), result, held));
+    CHECK(!result.rebased && result.held == FixedId(PairId));
+
     REQUIRE(Rebase(save, outer.Value(), result));
     CHECK(result.rebased);
     const Guid step[] = {NestedPair};
@@ -294,6 +395,54 @@ TEST(PrefabRebase_NestedChangeRebasesOuter) {
                                 pair.targetNode);
     REQUIRE(inner);
     CHECK(ScoreOf(world, inner.Value()) == RevisedScore);
+}
+
+// 같은 prefab을 두 번 중첩하면 두 중첩의 노드 Guid가 같다. 짝은 중첩 자리까지 보고 지어, 한 중첩의
+// 객체를 다른 중첩의 객체로 잇지 않는다.
+TEST(PrefabRebase_ReplacedObjectsKeepTheirNesting) {
+    SaveScene save("prefab-rebase-twice");
+    REQUIRE(save.ready);
+    PairAuthor pair;
+    REQUIRE(AuthorPair(save, pair));
+    auto first = save.Place(NestedPair, PairId, At(FirstX, 0.0, 0.0));
+    auto second = save.Place(SecondNestedPair, PairId, At(-FirstX, 0.0, 0.0));
+    REQUIRE(first && second);
+    const PrefabInstanceId nestedIds[] = {first.Value(), second.Value()};
+    REQUIRE(save.Save(save.Input(nestedIds), OuterId));
+    auto outer = save.Place(FirstInstance, OuterId, Transform{});
+    REQUIRE(outer);
+
+    const auto inner = [&](PrefabInstanceId id, const Guid& nesting) noexcept {
+        auto found =
+            FindPrefabNode(*save.side.prefabs, id, Span<const Guid>(&nesting, 1), pair.holderNode);
+        return found ? found.Value() : ObjectHandle{};
+    };
+    const ObjectHandle oldFirst = inner(outer.Value(), NestedPair);
+    const ObjectHandle oldSecond = inner(outer.Value(), SecondNestedPair);
+    REQUIRE(!oldFirst.IsNull() && !oldSecond.IsNull() && oldFirst != oldSecond);
+
+    // target을 뺀 원형이라 다시 펼친다.
+    const ObjectHandle roots[] = {pair.holder};
+    REQUIRE(Resave(save, roots));
+    PrefabRebaseOptions options;
+    options.replaced = true;
+    PrefabRebaseResult result(save.scene.env.allocator);
+    REQUIRE(Rebase(save, outer.Value(), result, options));
+    REQUIRE(result.rebased && !result.inPlace);
+
+    const auto replacementOf = [&](ObjectHandle old) noexcept {
+        for (const ObjectReplacement& entry : result.replaced) {
+            if (entry.from == old) {
+                return entry.to;
+            }
+        }
+
+        return ObjectHandle{};
+    };
+    const ObjectHandle newFirst = replacementOf(oldFirst);
+    const ObjectHandle newSecond = replacementOf(oldSecond);
+    CHECK(!newFirst.IsNull() && newFirst == inner(result.current, NestedPair));
+    CHECK(!newSecond.IsNull() && newSecond == inner(result.current, SecondNestedPair));
 }
 
 // 레벨 층 인스턴스(Pair + 추가 중첩 Duo)는 기준 Pair 키가 같아도 Duo만 다시 저장하면 층 키 비교로
@@ -355,11 +504,23 @@ TEST(PrefabRebase_SpawnFailureRestores) {
     const ObjectHandle roots[] = {pair.holder, pair.target, extra};
     REQUIRE(Resave(save, roots));
 
+    const ObjectHandle oldTarget = NodeOf(save, placed.Value(), pair.targetNode);
+    PrefabRebaseOptions options;
+    options.replaced = true;
     PrefabRebaseResult result(save.scene.env.allocator);
     AssetDiagnostic failure;
-    auto rebased = RebasePrefabInstance(*save.side.sync, {}, placed.Value(), {}, result, &failure);
+    auto rebased =
+        RebasePrefabInstance(*save.side.sync, {}, placed.Value(), options, result, &failure);
     REQUIRE(!rebased);
     CHECK(rebased.Error() == ErrorCode::AlreadyExists);
+    // 되돌린 인스턴스도 객체가 새것이라 짝을 준다.
+    bool restored = false;
+    for (const ObjectReplacement& entry : result.replaced) {
+        restored = restored || (entry.from == oldTarget &&
+                                entry.to == NodeOf(save, result.current, pair.targetNode));
+    }
+
+    CHECK(restored);
     CHECK(result.error == ErrorCode::AlreadyExists);
     CHECK(failure.error == ErrorCode::AlreadyExists);
     CHECK(!result.rebased);

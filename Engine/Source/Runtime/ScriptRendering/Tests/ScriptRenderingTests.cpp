@@ -10,6 +10,10 @@
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/ParameterCollection.generated.h>
+#include <Material/ParameterCollection.h>
+#include <MaterialSchema/ScalarCollectionParameter.h>
+#include <MaterialSchema/VectorCollectionParameter.h>
 #include <Object/PropertyPath.h>
 #include <ScriptAssets/ScriptAssetBridge.h>
 #include <ScriptRendering/ScriptRenderingBridge.h>
@@ -27,13 +31,14 @@
 #include <World/Actor.h>
 #include <World/Materials/RenderMaterialScene.h>
 #include <World/World.h>
+#include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Rendering/RenderTargetScene.h>
 
-// Sparks 렌더링 bridge 시험이다(Docs/Design/RenderTargetTexture 13.5절): 쿠킹한 패키지 셋
-// (`/Game/P1` render target 32×16, `/Game/P2` 머티리얼, `/Game/P3` 텍스처)을 올린 AssetManager와
-// 텍스처 캐시, 가짜 렌더 자원의 장면 연결, 게임 World에서 스크립트 component가 `World.Rendering`을
-// 부른다.
+// Sparks 렌더링 bridge 시험이다(Docs/Design/RenderTargetTexture 13.5절): 쿠킹한 패키지 넷
+// (`/Game/P1` render target 32×16, `/Game/P2` 머티리얼, `/Game/P3` 텍스처, `/Game/P4` 컬렉션)을
+// 올린 AssetManager와 텍스처 캐시, 가짜 렌더 자원의 장면 연결, 게임 World에서 스크립트 component가
+// `World.Rendering`을 부른다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -52,6 +57,7 @@ namespace {
 constexpr uint64 TargetPackage = 1;
 constexpr uint64 MaterialPackage = 2;
 constexpr uint64 TexturePackage = 3;
+constexpr uint64 CollectionPackage = 4;
 constexpr uint32 AssetWidth = 32;
 constexpr uint32 AssetHeight = 16;
 constexpr double RenderingFrameSeconds = 1.0 / 60.0;
@@ -66,6 +72,7 @@ constexpr StringView RenderingSchema =
 { "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
 { "name": "MaterialBase", "id": @{MaterialBase}, "kind": "asset" },
 { "name": "Texture", "id": @{Texture}, "kind": "asset" },
+{ "name": "ParameterCollection", "id": @{ParameterCollection}, "kind": "asset" },
 { "name": "RenderTargetTexture2D", "id": @{RenderTargetTexture2D}, "kind": "asset", "base": "Texture" },
 { "name": "RenderTargetTextureFormat", "id": @{RenderTargetTextureFormat}, "kind": "enum", "cases": [ "R8", "RG8", "RGBA8", "RGBA8Srgb", "R16Float", "RG16Float", "RGBA16Float", "R32Float", "RG32Float", "RGBA32Float", "RGB10A2", "R32Sint", "R32Uint" ] },
 { "name": "RenderTarget", "id": "0000000053524e440000005254475401", "kind": "object", "held": true, "functions": [
@@ -83,7 +90,13 @@ constexpr StringView RenderingSchema =
 { "name": "RenderingSystem", "id": @{RenderingSystem}, "kind": "object", "functions": [
   { "name": "CreateRenderTarget", "id": "0000000053524e440000004352455401", "parameters": [ { "name": "width", "type": "int" }, { "name": "height", "type": "int" }, { "name": "format", "type": "RenderTargetTextureFormat" } ], "returns": "RenderTarget?", "effects": [ "acquire" ] },
   { "name": "OpenRenderTarget", "id": "0000000053524e440000004f50454e01", "parameters": [ { "name": "asset", "type": "RenderTargetTexture2D" } ], "returns": "RenderTarget?", "effects": [ "acquire" ] },
-  { "name": "CreateMaterial", "id": "0000000053524e44000000434d415401", "parameters": [ { "name": "parent", "type": "MaterialBase" } ], "returns": "DynamicMaterial?", "effects": [ "acquire" ] } ] },
+  { "name": "CreateMaterial", "id": "0000000053524e44000000434d415401", "parameters": [ { "name": "parent", "type": "MaterialBase" } ], "returns": "DynamicMaterial?", "effects": [ "acquire" ] },
+  { "name": "SetCollectionScalar", "id": "0000000053524e440000005343534c01", "parameters": [ { "name": "collection", "type": "ParameterCollection" }, { "name": "name", "type": "string" }, { "name": "value", "type": "float" } ] },
+  { "name": "SetCollectionVector", "id": "0000000053524e440000005343564301", "parameters": [ { "name": "collection", "type": "ParameterCollection" }, { "name": "name", "type": "string" }, { "name": "value", "type": "Color" } ] },
+  { "name": "GetCollectionScalar", "id": "0000000053524e440000004743534c01", "parameters": [ { "name": "collection", "type": "ParameterCollection" }, { "name": "name", "type": "string" } ], "returns": "float?" },
+  { "name": "GetCollectionVector", "id": "0000000053524e440000004743564301", "parameters": [ { "name": "collection", "type": "ParameterCollection" }, { "name": "name", "type": "string" } ], "returns": "Color?" },
+  { "name": "ResetCollection", "id": "0000000053524e4400000052434f4c01", "parameters": [ { "name": "collection", "type": "ParameterCollection" } ] },
+  { "name": "IsCollectionReady", "id": "0000000053524e440000004943525901", "parameters": [ { "name": "collection", "type": "ParameterCollection" } ], "returns": "bool" } ] },
 { "name": "World", "id": @{World}, "kind": "object", "fields": [
   { "name": "Rendering", "computed": true, "getter": @{World:Rendering}, "type": "RenderingSystem", "access": "read" } ], "events": [
   { "name": "GameStarted", "id": @{World.gameStarted} } ] }
@@ -167,6 +180,34 @@ constexpr StringView RenderingProgram = R"(class Painter : ScriptableComponent {
         if (Target?.IsReady() ?? false) { Ready = 1; }
     }
 }
+
+class Weather : ScriptableComponent {
+    var Change: int = 0;
+    var Fog: int = 0;
+    var Green: int = 0;
+    var Loaded: int = -1;
+
+    on Tick() {
+        let sky: ParameterCollection = Asset("/Game/P4");
+        if (Change == 1) {
+            World.Rendering.SetCollectionScalar(sky, "Fog", 0.5);
+            World.Rendering.SetCollectionVector(sky, "Tint", Color(R: 0.25, G: 0.75, B: 0.5, A: 1.0));
+        }
+        if (Change == 2) { World.Rendering.ResetCollection(sky); }
+        if (Change == 3) { World.Rendering.SetCollectionScalar(sky, "NoSuchParameter", 1.0); }
+        if (Change == 4) { World.Rendering.SetCollectionScalar(sky, "Tint", 1.0); }
+        if (Change == 5) { World.Rendering.SetCollectionScalar(sky, "", 1.0); }
+        if (Change == 6) { _ = World.Rendering.GetCollectionScalar(sky, "NoSuchParameter"); }
+        if (Change == 7) { _ = World.Rendering.GetCollectionVector(sky, "Fog"); }
+        Change = 0;
+        Fog = Math.RoundToInt((World.Rendering.GetCollectionScalar(sky, "Fog") ?? -1.0) * 100.0);
+        let none = Color(R: 0.0, G: -1.0, B: 0.0, A: 0.0);
+        let tint = World.Rendering.GetCollectionVector(sky, "Tint") ?? none;
+        Green = Math.RoundToInt(tint.G * 100.0);
+        Loaded = 0;
+        if (World.Rendering.IsCollectionReady(sky)) { Loaded = 1; }
+    }
+}
 )";
 
 // Painter.Act의 값이다.
@@ -199,6 +240,32 @@ constexpr Guid PainterWideId{0, 0xd15};
 constexpr Guid PainterHighId{0, 0xd16};
 constexpr Guid PainterReadyId{0, 0xd1b};
 
+// Weather.Change의 값이다.
+enum class Change : int64 {
+    Set = 1,
+    Reset,
+    SetMissing,
+    SetWrongType,
+    SetUnnamed,
+    GetMissing,
+    GetWrongType
+};
+
+constexpr TypeId WeatherType{0, 0xd02};
+constexpr Guid WeatherChangeId{0, 0xd21};
+constexpr Guid WeatherFogId{0, 0xd22};
+constexpr Guid WeatherGreenId{0, 0xd23};
+constexpr Guid WeatherLoadedId{0, 0xd24};
+
+// 컬렉션의 기본값과 스크립트가 정하는 값이다(Weather는 100배 한 정수로 적는다). 없으면 -100이다.
+constexpr float DefaultFog = 0.25f;
+constexpr LinearColor DefaultTint(0.0f, 0.5f, 0.0f, 1.0f);
+constexpr int64 DefaultFogPercent = 25;
+constexpr int64 DefaultGreenPercent = 50;
+constexpr int64 ChangedFogPercent = 50;
+constexpr int64 ChangedGreenPercent = 75;
+constexpr int64 NoValuePercent = -100;
+
 // Painter.Open의 값이다.
 enum class Source : int64 {
     Create = 0,
@@ -218,7 +285,12 @@ constexpr StringView RenderingManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Painter.Paint", "id": "00000000000000000000000000000d18", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Painter.NoTarget", "id": "00000000000000000000000000000d19", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Painter.NoPaint", "id": "00000000000000000000000000000d1a", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Painter.Ready", "id": "00000000000000000000000000000d1b", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Painter.Ready", "id": "00000000000000000000000000000d1b", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Weather", "id": "00000000000000000000000000000d02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Weather.Change", "id": "00000000000000000000000000000d21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Weather.Fog", "id": "00000000000000000000000000000d22", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Weather.Green", "id": "00000000000000000000000000000d23", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Weather.Loaded", "id": "00000000000000000000000000000d24", "aliases": [], "retired": false }
 ] })json";
 
 // 쿠킹 에셋 셋, 텍스처 캐시, 장면 연결, 스크립트 session과 게임 World 한 벌이다.
@@ -232,7 +304,9 @@ struct RenderingScene {
 
     // 에셋을 쿠킹해 올리고 모듈을 컴파일해 session에 더한다. withAssets가 거짓이면 에셋 bridge를
     // 더하지 않는다.
-    bool Prepare(bool withAssets = true) noexcept {
+    // hasCollectionFile이 거짓이면 `/Game/P4`는 쿠킹 목록에만 있고 파일이 없다. 목록에도 없는
+    // 경로는 session을 묶을 때 거절되므로(에셋 literal) 부를 때까지 가지 않는다.
+    bool Prepare(bool withAssets = true, bool hasCollectionFile = true) noexcept {
         RenderTargetNode target;
         target.id = TargetPackage;
         target.sizeX = AssetWidth;
@@ -245,8 +319,18 @@ struct RenderingScene {
             !RegisterScriptWorldTypes(rig.modules) || !textures.AddRenderTarget(target) ||
             !textures.AddAsset<Material>(MaterialPackage, bulk,
                                          [](Material&) noexcept { return true; }) ||
-            !textures.AddTexture(texture) || !textures.Start()) {
+            !textures.AddTexture(texture) || !AddCollection() || !textures.Start()) {
             return FailWith("rig", "cooked packages");
+        }
+
+        // 컬렉션은 마지막에 더한 패키지다.
+        auto* const collectionFile = textures.io.FindFile(textures.paths.Last().View());
+        if (collectionFile == nullptr) {
+            return FailWith("rig", "collection file");
+        }
+
+        if (!hasCollectionFile) {
+            collectionFile->completeError = ErrorCode::NotFound;
         }
 
         parent.Install(rig.resources);
@@ -268,6 +352,7 @@ struct RenderingScene {
             {"RenderingSystem", TypeIdOf<ScriptRenderingSystem>()},
             {"MaterialBase", TypeIdOf<MaterialBase>()},
             {"Texture", TypeIdOf<Texture>()},
+            {"ParameterCollection", TypeIdOf<ParameterCollection>()},
             {"RenderTargetTexture2D", TypeIdOf<RenderTargetTexture2D>()},
             {"RenderTargetTextureFormat", GeneratedType<RenderTargetTextureFormat>::Id()}};
         if (!ExpandSchema(rig.types, named, RenderingSchema, schema)) {
@@ -289,6 +374,64 @@ struct RenderingScene {
         return session.AddModule(*module, reason) ? true : FailWith("module", reason.View());
     }
 
+    // 파라미터가 둘인 컬렉션을 쿠킹한다.
+    bool AddCollection() noexcept {
+        auto fog = textures.names.TryIntern("Fog");
+        auto tint = textures.names.TryIntern("Tint");
+        asset_test::TestBulkSource bulk;
+        return fog && tint &&
+               textures.AddAsset<ParameterCollection>(
+                   CollectionPackage, bulk, [&](ParameterCollection& value) noexcept {
+                       material::ScalarCollectionParameter scalar;
+                       scalar.id = Guid{CollectionPackage, 1};
+                       scalar.name = fog.Value();
+                       scalar.defaultValue = DefaultFog;
+                       material::VectorCollectionParameter vector;
+                       vector.id = Guid{CollectionPackage, 2};
+                       vector.name = tint.Value();
+                       vector.defaultValue = DefaultTint;
+                       return value.scalars.TryPushBack(scalar).IsOk() &&
+                              value.vectors.TryPushBack(vector).IsOk();
+                   });
+    }
+
+    // 컬렉션을 쓰는 World를 만들고 Weather를 붙인다. 컬렉션의 이름은 에셋의 pool에 있으므로 World도
+    // 그 pool을 쓴다. readable이 거짓이면 컬렉션을 읽을 곳이 없다.
+    bool MakeWeatherWorld(bool connected, bool readable = true) noexcept {
+        usesAssetNames = true;
+        if (!MakeWorld(connected) || (readable && !Collections().BindManager(*textures.manager))) {
+            return FailWith("world", "collections");
+        }
+
+        auto spawned = rig.world->SpawnActor<Actor>();
+        if (!spawned) {
+            return false;
+        }
+
+        auto added = rig.world->AddComponent(spawned.Value(), WeatherType);
+        if (!added) {
+            return false;
+        }
+
+        painter = added.Value();
+        return true;
+    }
+
+    ParameterCollectionSubsystem& Collections() noexcept {
+        return *rig.world->GetSubsystem<ParameterCollectionSubsystem>();
+    }
+
+    // change를 한 번 하고 그 프레임을 끝낸다.
+    bool Do(Change change) noexcept {
+        return Write(WeatherChangeId, static_cast<int64>(change)) && Tick();
+    }
+
+    // 마지막 Tick에 Weather가 읽은 값이 맞는가다.
+    bool Reads(int64 fog, int64 green, bool loaded) noexcept {
+        return Read(WeatherFogId) == fog && Read(WeatherGreenId) == green &&
+               Read(WeatherLoadedId) == (loaded ? 1 : 0);
+    }
+
     // World를 만들어 시작한다. connected가 거짓이면 렌더 연결을 붙이지 않는다(전용 서버).
     // expectsRefusal이 참이면 bridge가 거절해 시작하지 못하는 것이 맞는 결과다.
     bool MakeWorld(bool connected = true) noexcept {
@@ -301,7 +444,7 @@ struct RenderingScene {
         desc.name = "ScriptRendering";
         desc.kind = WorldKind::Game;
         desc.context = {0x53524e44ull, ++worldSerial};
-        desc.objects.names = &parent.names;
+        desc.objects.names = usesAssetNames ? &textures.names : &parent.names;
         desc.timeStep = {RenderingFrameSeconds, 0.25, 8};
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount + 1);
         desc.outerSubsystems = {&FindSession, &session};
@@ -426,6 +569,11 @@ struct RenderingScene {
         return name ? name.Value() : Name{};
     }
 
+    Name AssetName(StringView text) noexcept {
+        auto name = textures.names.TryIntern(text);
+        return name ? name.Value() : Name{};
+    }
+
     usize Faults() noexcept {
         return session.Runtime()->Session().Faults().Size();
     }
@@ -442,9 +590,11 @@ struct RenderingScene {
     ScriptSession session{allocator};
     StringBuilder<256> reason{allocator};
     ObjectHandle actor;
+    // Write와 Read의 대상이다(Painter나 Weather).
     ObjectHandle painter;
     uint64 worldSerial = 0;
     bool expectsRefusal = false;
+    bool usesAssetNames = false;
     // 마지막 프레임에 실린 그리기 요청 수다.
     usize draws = 0;
 };
@@ -739,6 +889,100 @@ TEST(ScriptRendering_WithoutConnection) {
         CHECK(scene.rendering->Failures() == 0 && scene.Faults() == 0);
         CHECK(logs.Warnings() == 0);
     }
+}
+
+// 컬렉션 값을 읽고 바꾸고 되돌린다. 읽기 전에 정한 값은 읽은 뒤에 들어가고, 그때의 읽기는 Warning
+// 없이 null이다. 렌더 연결이 없어도 같다.
+TEST(ScriptRendering_CollectionValues) {
+    for (const bool connected : {true, false}) {
+        Logs logs;
+        RenderingScene scene;
+        REQUIRE(scene.Prepare());
+        REQUIRE(scene.MakeWeatherWorld(connected));
+        REQUIRE(scene.Do(Change::Set));
+        CHECK(scene.Reads(NoValuePercent, NoValuePercent, false));
+        REQUIRE(scene.Tick());
+        CHECK(scene.Reads(ChangedFogPercent, ChangedGreenPercent, true));
+        auto tint =
+            scene.Collections().GetVector(FixedId(CollectionPackage), scene.AssetName("Tint"));
+        CHECK((tint && tint.Value() == LinearColor(0.25f, 0.75f, 0.5f, 1.0f)));
+
+        // 되돌리기와 바꾸기는 그 자리에서 보인다.
+        REQUIRE(scene.Do(Change::Reset));
+        CHECK(scene.Reads(DefaultFogPercent, DefaultGreenPercent, true));
+        REQUIRE(scene.Do(Change::Set));
+        CHECK(scene.Reads(ChangedFogPercent, ChangedGreenPercent, true));
+        CHECK(scene.rendering->Failures() == 0 && scene.Faults() == 0);
+        CHECK(logs.Warnings() == 0 && logs.Errors() == 0);
+    }
+}
+
+// 하지 못한 컬렉션 부름은 원인 Warning 한 줄이고 값은 그대로다.
+TEST(ScriptRendering_CollectionFailures) {
+    Logs logs;
+    RenderingScene scene;
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.MakeWeatherWorld(false));
+    REQUIRE((scene.Tick() && scene.Tick()));
+    REQUIRE(scene.Reads(DefaultFogPercent, DefaultGreenPercent, true));
+    CHECK(scene.rendering->Failures() == 0);
+    struct Case {
+        Change change;
+        StringView text;
+    };
+    const Case cases[] = {
+        {Change::SetMissing,
+         "'World.Rendering.SetCollectionScalar' did nothing: the collection has "
+         "no parameter 'NoSuchParameter'"},
+        {Change::SetWrongType, "the collection parameter 'Tint' has another type"},
+        {Change::SetUnnamed, "the collection parameter '' could not be used (InvalidArgument)"},
+        {Change::GetMissing,
+         "'World.Rendering.GetCollectionScalar' did nothing: the collection has "
+         "no parameter 'NoSuchParameter'"},
+        {Change::GetWrongType, "the collection parameter 'Fog' has another type"}};
+    uint64 failures = 0;
+    for (const Case& item : cases) {
+        REQUIRE(scene.Do(item.change));
+        CHECK(scene.rendering->Failures() == ++failures);
+        CHECK(logs.Contains(item.text) ? true : FailWith("missing warning", item.text));
+    }
+
+    CHECK(scene.Reads(DefaultFogPercent, DefaultGreenPercent, true));
+    CHECK(scene.Faults() == 0 && logs.Errors() == 0);
+}
+
+// 컬렉션을 읽을 곳이 없는 World에서는 모든 읽기가 null이고 원인을 알린다.
+TEST(ScriptRendering_UnreadableCollections) {
+    Logs logs;
+    RenderingScene scene;
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.MakeWeatherWorld(false, false));
+    REQUIRE(scene.Tick());
+    CHECK(scene.Reads(NoValuePercent, NoValuePercent, false));
+    CHECK(scene.rendering->Failures() == 3);
+    CHECK(logs.Contains("'World.Rendering.IsCollectionReady' did nothing: the collection could not "
+                        "be read (Unsupported)"));
+    CHECK(scene.Faults() == 0);
+}
+
+// 파일이 없는 컬렉션이면 파라미터가 아니라 컬렉션을 읽지 못했다고 알린다.
+TEST(ScriptRendering_MissingCollection) {
+    Logs logs;
+    RenderingScene scene;
+    REQUIRE(scene.Prepare(true, false));
+    REQUIRE(scene.MakeWeatherWorld(false));
+    REQUIRE((scene.Tick() && scene.Tick()));
+    REQUIRE(scene.Do(Change::Set));
+    CHECK(scene.Reads(NoValuePercent, NoValuePercent, false));
+    CHECK(
+        logs.Contains("'World.Rendering.SetCollectionScalar' did nothing: the collection could not "
+                      "be read (NotFound)"));
+    CHECK(
+        logs.Contains("'World.Rendering.GetCollectionScalar' did nothing: the collection could not "
+                      "be read (NotFound)"));
+    CHECK(!logs.Contains("the collection has no parameter"));
+    // 원인은 subsystem이 한 번만 남긴다.
+    CHECK(logs.Errors() == 1 && scene.Faults() == 0);
 }
 
 // 같은 session을 다음 World에 묶으면 앞 World의 값은 남지 않고 다시 쓸 수 있다.

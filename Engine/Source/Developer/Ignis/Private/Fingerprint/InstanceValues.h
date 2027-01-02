@@ -28,6 +28,9 @@ struct InstanceValues {
     // 스플라인으로 휘는 메시의 곡선 값이다(메시 상자 없이 만든 해시 — 14.8.8절). 휘지
     // 않으면 0이다. BentMeshShapeKey가 메시 모양 키와 섞는다.
     ContentHash bend{};
+    // ISM이다. 항목 하나가 인스턴스 모두를 대신하고, 지문은 InstancesFingerprint다.
+    bool isInstanced = false;
+    ContentHash placedHash{};
 };
 
 // component의 값을 out에 읽는다. 오류: 정적 메시 컴포넌트가 아니면 TypeMismatch, 객체 접근 오류.

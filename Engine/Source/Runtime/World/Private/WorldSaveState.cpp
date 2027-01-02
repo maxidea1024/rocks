@@ -107,6 +107,11 @@ void World::NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept {
 }
 
 Result<bool> World::SavesActor(ObjectHandle actor) noexcept {
+    // 자식 Actor는 되살린 부모가 다시 만든다. 따로 저장하면 둘이 된다(47.4절).
+    if (!ParentComponentOf(actor).IsNull()) {
+        return Result<bool>::Success(false);
+    }
+
     auto saves = With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
     if (saves && saves.Value() && scriptObjectHost_ != nullptr) {
         return Result<bool>::Success(scriptObjectHost_->MaySaveWithWorld(actor));

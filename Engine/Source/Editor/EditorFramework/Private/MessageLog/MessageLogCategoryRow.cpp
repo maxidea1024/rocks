@@ -4,7 +4,6 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/ColorRef.h>
-#include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -14,9 +13,8 @@ namespace rocks::editor {
 
 namespace {
 
-// 행 안 여백과 올린 행 바탕의 불투명도다(메시지 행과 같다).
+// 행 안 여백이다(메시지 행과 같다).
 constexpr float CategoryRowPadding = 6.0f;
-constexpr float CategoryHoveredRowOpacity = 0.45f;
 
 } // namespace
 
@@ -65,13 +63,6 @@ Result<void> MessageLogCategoryRow::Bind(ui::TableItem item, const Text& name) n
     return bound;
 }
 
-void MessageLogCategoryRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
-}
-
 Vec2 MessageLogCategoryRow::ComputeDesiredSize(float) const noexcept {
     return {0, MessageLogCategoryRowHeight};
 }
@@ -87,33 +78,6 @@ Result<void> MessageLogCategoryRow::Arrange(const ui::Geometry& geometry) noexce
     return name_->ArrangeIfNeeded(geometry.MakeChild(
         {width > 0 ? width : 0.0f, height},
         {1, 0, 0, 1, CategoryRowPadding, (geometry.size.y - height) * 0.5f}, {}, {}));
-}
-
-Result<void> MessageLogCategoryRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = CategoryHoveredRowOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void MessageLogCategoryRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void MessageLogCategoryRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor
