@@ -11,6 +11,7 @@
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <Renderer/GpuInstanceGroups.h>
+#include <Renderer/RowCustomPrimitiveData.h>
 #include <Renderer/GpuRowRanges.h>
 #include <RenderData/RenderStaticLightingDesc.h>
 #include <Renderer/VolumeLightmapLayout.h>
@@ -98,6 +99,8 @@ struct GpuSceneExternalEntry {
     // WPO의 최대 변위(cm)다. 정점의 이동을 이 값에서 자르고, GPU가 그릴지 볼 때 상자를 이만큼
     // 넓힌다(Docs/Design/VirtualShadows 5.5절). 0이면 자르지 않는다.
     float worldOffsetExtent = 0.0f;
+    // custom primitive data다(58장). GpuScene이 복사한다. 이전 프레임의 값도 이 값이다.
+    Span<const float> customPrimitiveData;
 };
 
 // 이어진 GPU 행 구간 하나다. 자료는 UploadData()의 [firstFloat4, firstFloat4 + rowCount × 12)이다.
@@ -283,6 +286,18 @@ private:
         uint64 uploadRows = 0;
     };
 
+    // 바깥 행 하나다(sceneRowOf_ 값 ExternalGpuSceneRowBit | 번호가 가리킨다).
+    struct ExternalRow {
+        // customPrimitiveData는 비어 있다(primitiveData가 사본이다).
+        GpuSceneExternalEntry entry;
+        uint32 gpuRow = NoGpuSceneRow;
+        bool live = false;
+        RowCustomPrimitiveData primitiveData;
+        // primitiveData가 놓인 원소다. 놓은 번호의 것은 다음 Update가 돌려주거나 새 주인이 이어
+        // 쓴다.
+        ElementRange primitiveDataElements;
+    };
+
     void AdoptBufferRows() noexcept;
     uint32 GrownRows(uint64 needed) const noexcept;
     // 이어진 count행을 줄 수 있게 한다. 버퍼가 아직 없으면 용량을 늘린다.
@@ -301,6 +316,17 @@ private:
     void PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty,
                        uint64 frame) noexcept;
     void PlaceGroup(const RenderScene& scene, uint32 sceneRow, uint64 frame) noexcept;
+    // 장면 행의 custom primitive data를 놓고 채운다(58.3절). 행을 다시 올려야 하면 참이다. 테이블이
+    // 가득 차면 행은 있는 자리만큼의 값으로 그리고 다음 Update가 다시 본다.
+    bool PlacePrimitiveData(const RenderScene& scene, uint32 sceneRow, uint64 frame) noexcept;
+    void PlaceExternalRow(ExternalRow& external, uint64 frame) noexcept;
+    void SetExternalEntry(ExternalRow& external, const GpuSceneExternalEntry& entry) noexcept;
+    // 값의 자리를 받지 못한 바깥 행을 이번 Update가 다시 보게 한다.
+    void ListWaitingExternals() noexcept;
+    // 행을 다음 Update가 다시 보게 한다(PlaceInstance와 PlaceGroup이 행 순서로 부른다).
+    void WaitFor(uint32 sceneRow) noexcept;
+    // custom primitive data가 놓인 원소다(없으면 길이 0).
+    ElementRange PrimitiveDataOf(uint32 sceneRow) const noexcept;
     void PlanGrowth() noexcept;
     void ReportShortage() noexcept;
     void BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes,
@@ -308,13 +334,6 @@ private:
     void PackRows(const RenderScene& scene, const RenderMeshTable& meshes,
                   const PolyteSectionTable* sections, uint32 firstRow, uint32 count,
                   shader::ShaderFloat4* out) const noexcept;
-
-    // 바깥 행 하나다(sceneRowOf_ 값 ExternalGpuSceneRowBit | 번호가 가리킨다).
-    struct ExternalRow {
-        GpuSceneExternalEntry entry;
-        uint32 gpuRow = NoGpuSceneRow;
-        bool live = false;
-    };
 
     // 묶음이 아닌 장면 행이 가진 GPU 행 수다. 라이트맵 행이나 굽기 전 라이트맵 행이 있으면 2이고,
     // 행이 없으면 0이다.
@@ -340,6 +359,8 @@ private:
     // 행은 그 라이트맵을 쓰는 장면 행이다.
     Array<uint32> sceneRowOf_;
     GpuInstanceGroups groups_;
+    // 장면 행마다 custom primitive data가 놓인 원소다(없으면 길이 0 — 58.3절).
+    Array<ElementRange> primitiveData_;
     Array<uint32> waiting_;
     // 이번 Update가 보는 살아 있는 장면 행이다(오름차순, 중복 없음).
     Array<TouchedRow> touched_;
@@ -350,7 +371,7 @@ private:
     uint64 oversizedRows_ = 0;
     // 지난 Update 뒤 바깥 행이 받지 못한 행 수다.
     uint64 externalMissingRows_ = 0;
-    // 묶음 번호나 custom data가 모자라 기다리는 묶음이나 스플라인 메시가 있다.
+    // 묶음 번호나 custom data가 모자라 기다리는 묶음이나 스플라인 메시, 값이 모자란 행이 있다.
     bool groupTablesFull_ = false;
     bool groupTablesReported_ = false;
     // 이번 프레임에 올릴 GPU 행이다.
@@ -363,6 +384,8 @@ private:
     Array<uint32> externalDirty_;
     Array<uint32> externalReleases_;
     uint32 externalLive_ = 0;
+    // custom primitive data의 자리를 받지 못한 바깥 행이 있다.
+    bool externalDataWaits_ = false;
     uint64 lastFrame_ = 0;
     bool resync_ = false;
     // 마지막 Update의 업로드 구간을 올렸는가(처음은 올릴 것이 없다).
@@ -379,11 +402,13 @@ ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
 
 // 장면 행 하나의 GPU Scene 항목(float4 13개 — 21.7절)을 채운다(인스턴스 묶음은 빼고). out은
 // GpuSceneInstanceFloat4Count개다. splineElement는 스플라인 메시의 곡선이 놓인 자리다
-// (GpuInstanceGroups::SplineElementOf — 56.3절).
+// (GpuInstanceGroups::SplineElementOf — 56.3절). primitiveData는 custom primitive data가 놓인
+// 원소다 (지금 값과 이전 값이 반씩 — 58.3절).
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
                                           const RenderMeshTable& meshes, shader::ShaderFloat4* out,
                                           const PolyteSectionTable* sections = nullptr,
-                                          uint32 splineElement = NoSplineMeshElement) noexcept;
+                                          uint32 splineElement = NoSplineMeshElement,
+                                          const ElementRange& primitiveData = {}) noexcept;
 
 // 라이트맵 행 하나(30.6.3절 RS7e1)를 채운다. atlas는 그 인스턴스가 쓰는 atlas이고 out은
 // GpuSceneInstanceFloat4Count개다.

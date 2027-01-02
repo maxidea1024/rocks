@@ -24,6 +24,8 @@
 #include <World/Lights/SkyLight.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
+#include <World/PostProcess/PostProcessComponent.generated.h>
+#include <World/PostProcess/PostProcessComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
@@ -299,6 +301,35 @@ rocks::Result<void> SpawnAtmosphereSky(rocks::World& world) noexcept {
 }
 
 } // namespace
+
+rocks::Result<void> SpawnFixedView(rocks::World& world, float exposure) noexcept {
+    auto actor = world.SpawnActor<rocks::Actor>();
+    if (!actor) {
+        return rocks::Result<void>::Failure(actor.Error());
+    }
+
+    auto post = world.AddComponent<rocks::PostProcessComponent>(actor.Value());
+    if (!post) {
+        return rocks::Result<void>::Failure(post.Error());
+    }
+
+    rocks::PostProcessSettings settings;
+    settings.overrideBloomIntensity = true;
+    settings.bloomIntensity = 0.0f;
+    settings.overrideVignetteIntensity = true;
+    settings.vignetteIntensity = 0.0f;
+    settings.overrideAutoExposureMinBrightness = true;
+    settings.autoExposureMinBrightness = exposure;
+    settings.overrideAutoExposureMaxBrightness = true;
+    settings.autoExposureMaxBrightness = exposure;
+    settings.overrideAutoExposureBias = true;
+    settings.autoExposureBias = 0.0f;
+    return world.With<rocks::PostProcessComponent>(
+        post.Value(), [&settings](rocks::PostProcessComponent& component) noexcept {
+            component.SetUnbound(true);
+            return component.SetSettings(settings);
+        });
+}
 
 rocks::Result<void> SpawnSkyEnvironment(rocks::World& world, SandboxSky sky) noexcept {
     return sky == SandboxSky::Hdri ? SpawnHdriSky(world) : SpawnAtmosphereSky(world);

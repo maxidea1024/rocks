@@ -27,6 +27,7 @@
 namespace rocks::material {
 
 struct MaterialArtifact;
+struct MaterialCollectionValues;
 struct MaterialFormatArtifact;
 struct MaterialParameterInfo;
 
@@ -52,6 +53,10 @@ struct UiMaterialDesc {
     // 표 크기 — 쿠킹 데이터 검증의 표 크기 이상이다)와 parameterCollections 수다.
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
+    // parameterCollections 순 기본값이다(Docs/Design/MaterialSystem 9.10절). 비우면 모든 컬렉션이
+    // 없는 것이고, 아니면 수가 parameterCollectionCount와 같아야 한다. 없는 컬렉션을 읽는
+    // 머티리얼은 그리지 않는다(대체 머티리얼).
+    Span<const material::MaterialCollectionValues> parameterCollections;
     // sparse volume texture 표 크기다(머티리얼이면 referencedSparseVolumeTextures 수, 인스턴스면
     // override를 덧붙인 표 크기 — 쿠킹 데이터 검증에 쓴다). UI는 SVT를 그리지 않는다: 고른
     // artifact가 SVT를 표본하면 그 머티리얼은 Failed다(MaterialSystem 6.14절 8항).

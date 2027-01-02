@@ -2,6 +2,8 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Hash/ContentHash.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <MaterialRuntime/MaterialConstantWorkspace.h>
@@ -13,6 +15,7 @@
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <Object/AssetId.h>
 #include <RenderBase/RenderHandle.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <UiCore/Rendering/UiMaterial.h>
@@ -91,20 +94,36 @@ struct UiMaterialTextureInput {
     }
 };
 
+// 표가 소유하는 파라미터 컬렉션의 기본값이다(material::MaterialCollectionValues의 깊은 복사).
+struct UiMaterialCollectionValues {
+    explicit UiMaterialCollectionValues(Allocator& allocator) noexcept : values(allocator) {
+    }
+
+    // 비면 컬렉션이 없는 자리다.
+    AssetId collection;
+    ContentHash layout;
+    Array<Vec4> values;
+};
+
 // 표가 소유하는 머티리얼 자료(UiMaterialDesc의 깊은 복사)다. 게임 lane이 CreateMaterial 안에서
 // 만들고 lane 작업으로 넘긴다(41.10절 b2 리뷰 1항 — 빌린 칸은 부르는 동안만).
 struct ROCKS_UIRENDER_API UiMaterialSource {
     explicit UiMaterialSource(Allocator& allocator) noexcept
-        : parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
+        : parameters(allocator), artifacts(allocator), formatArtifacts(allocator),
+          collections(allocator) {
     }
 
-    // desc의 parameters·artifacts·formatArtifacts를 allocator로 깊게 복사한다. 오류: 할당 실패.
+    // desc의 parameters·artifacts·formatArtifacts·parameterCollections를 allocator로 깊게 복사한다.
+    // 오류: parameterCollections가 비지 않았는데 수가 parameterCollectionCount와 다르면
+    // InvalidArgument, 할당 실패.
     static Result<UiMaterialSource> TryCopy(const UiMaterialDesc& desc,
                                             Allocator& allocator) noexcept;
 
     Array<material::MaterialParameterInfo> parameters;
     Array<material::MaterialArtifact> artifacts;
     Array<material::MaterialFormatArtifact> formatArtifacts;
+    // 비었거나 수가 parameterCollectionCount와 같다.
+    Array<UiMaterialCollectionValues> collections;
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
     uint32 referencedSparseVolumeTextureCount = 0;
@@ -153,6 +172,11 @@ struct UiMaterialRow {
     // Warning을 남긴 원인 비트다(머티리얼마다 원인마다 한 번 — 41.4절 b3 3항).
     uint32 warnedReasons = 0;
 };
+
+// 고른 artifact의 컬렉션 slot(셰이더의 MaterialCollection<slot>)이 읽을 기본값이다. 컬렉션이 없거나
+// 자리 배치가 쿠킹 때와 다르면 nullptr다(Docs/Design/MaterialSystem 9.10절).
+ROCKS_UIRENDER_API const UiMaterialCollectionValues*
+UiMaterialCollectionAt(const UiMaterialRow& row, uint32 slot) noexcept;
 
 // 무엇으로 그리는가다(Renderer SectionMaterialChoice와 같은 뜻 — 마지막 칸만 다르다).
 enum class UiMaterialChoice : uint8 {

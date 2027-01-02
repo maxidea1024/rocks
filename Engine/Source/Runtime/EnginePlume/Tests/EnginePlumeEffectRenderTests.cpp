@@ -58,6 +58,10 @@ public:
         ++transforms;
     }
 
+    void MarkCustomPrimitiveDataDirty(ObjectHandle) noexcept override {
+        ++customDataMarks;
+    }
+
     void OnInstancesTicked() noexcept override {
         ++ticked;
     }
@@ -70,6 +74,7 @@ public:
     uint32 adds = 0;
     uint32 removes = 0;
     uint32 transforms = 0;
+    uint32 customDataMarks = 0;
     uint32 ticked = 0;
     uint32 effectTicks = 0;
     ObjectHandle lastTicked;
@@ -344,6 +349,15 @@ TEST(EnginePlume_EffectRenderBridgeCalls) {
         CHECK(effect.SetRelativeLocation(Vec3d(10.0, 0.0, 0.0)));
     }));
     CHECK(bridge.transforms == beforeMove + 1);
+
+    // custom primitive data는 Render 상태를 그대로 두고 알린다. 같은 값은 알리지 않는다.
+    REQUIRE(fixture.On(component, [](EffectComponent& effect) noexcept {
+        CHECK(effect.SetCustomPrimitiveDataFloat(0, 1.0f));
+        CHECK(effect.SetCustomPrimitiveDataFloat(0, 1.0f));
+    }));
+    REQUIRE(fixture.Tick());
+    CHECK(bridge.customDataMarks == 1);
+    CHECK(bridge.adds == 1 && bridge.removes == 0);
     fixture.plume->SetSceneBridge(nullptr);
     const uint32 detached = bridge.ticked;
     REQUIRE(fixture.Tick());

@@ -13,7 +13,7 @@
 // - Hard 의존 expectedType: reader는 0을, Prepare는 대표 에셋 import 타입과 다름을, 로드는 대상
 //   대표 에셋의 실제 타입이 파생이 아님(TypeMismatch)·대표 에셋 없음(MissingDependency)을 거부한다.
 // - 잘못된 import 이름은 로드(Prepare)가 CorruptPackage로 거부한다(진단 None이 아니다).
-// - 규모: 깊이 2040 사슬 아래 잎으로 import 65536개(상한)를 쓰기·읽기·Prepare·Instantiate까지
+// - 규모: 깊이 2040 사슬 아래 잎으로 import 131072개(상한)를 쓰기·읽기·Prepare·Instantiate까지
 //   통과하고 65537개는 쓰기 CapacityExceeded다.
 using namespace rocks;
 namespace package_import_tests_file {
@@ -463,9 +463,9 @@ UniquePtr<ObjectRegistry> MakeScaleRegistry(AssetEnv& env, Allocator& objects,
 } // namespace
 
 // 규모(AS 5.7절 13): B에 깊이 2040 사슬(이름 "a", 경로 4079 byte)과 맨 아래 잎을 두고 A가 잎만
-// 가리킨다. import = 사슬 2040(outer 전용) + 잎 63496 = 65536(상한)이고 쓰기·읽기·Prepare·
+// 가리킨다. import = 사슬 2040(outer 전용) + 잎 129032 = 131072(상한)이고 쓰기·읽기·Prepare·
 // Instantiate(resolver — B는 export 상한을 넘어 패키지로 쓰지 않고 target에 같은 모양으로 만든다)를
-// 지나 모든 잎을 가리킨다. 잎 하나를 더 가리키면 import 65537개라 쓰기 CapacityExceeded다. 단언은
+// 지나 모든 잎을 가리킨다. 잎 하나를 더 가리키면 import 131073개라 쓰기 CapacityExceeded다. 단언은
 // 결과(항목 수·경로·대상)로 한다 — 처음 구현은 import마다 경로를 처음부터 다시 만들어 이 규모에서
 // 수억 단계였다. 두 Registry는 ScaleAllocator를 쓴다(위 설명).
 TEST(AssetPackage_ImportScale) {
@@ -572,7 +572,7 @@ TEST(AssetPackage_ImportScale) {
 
     CHECK(same);
 
-    // 잎 하나 더: import 65537개.
+    // 잎 하나 더: import 131073개.
     REQUIRE(WithBorrow<TestAsset>(source, aAsset, [&](TestAsset& owner) {
         return source
             .AddReference(source.OwnerAccess(), aAsset, owner.hardList, sourceLeaves[Leaves])

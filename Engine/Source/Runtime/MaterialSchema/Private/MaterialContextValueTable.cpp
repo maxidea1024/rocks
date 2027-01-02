@@ -1209,12 +1209,12 @@ constexpr MaterialContextValue ContextValues[] = {
     ContextValue("CustomPrimitiveData1", "", MaterialPinType::Float1,
                  MaterialContextValueForm::Function, 1, MaterialContextFeature::Primitive,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::Zero, {}, false),
+                 MaterialDerivative::Zero, {}, true),
     // 같은 자료의 연속 float 넷(인자: 첫 float 번호 — 36을 넘는 성분은 0, Vector Parameter).
     ContextValue("CustomPrimitiveData4", "", MaterialPinType::Float4,
                  MaterialContextValueForm::Function, 1, MaterialContextFeature::Primitive,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::Zero, {}, false),
+                 MaterialDerivative::Zero, {}, true),
     // UE View.MaterialTextureMipBias(자동 view mip bias — 텍스처 샘플 lowering이 읽는다).
     ContextValue("MaterialTextureMipBias", "", MaterialPinType::Float1,
                  MaterialContextValueForm::Field, 0, MaterialContextFeature::View,
