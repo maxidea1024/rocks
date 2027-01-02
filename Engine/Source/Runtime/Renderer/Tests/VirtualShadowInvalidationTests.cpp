@@ -170,7 +170,8 @@ TEST(VirtualShadowInvalidation_MatchesAFullSearch) {
     CHECK(found.Size() == expected.Size() && deferred.IsEmpty());
 }
 
-// 동적 층만 닿는 상자는 mask를 쓰는 해에서 거친 페이지가 있는 단계에만 간다. mask가 없으면 모두다.
+// 동적 층만 닿는 상자는 mask를 쓰는 해에서 mask로 거르지 않는 마지막 단계에만 간다. mask가 없으면
+// 모두다.
 TEST(VirtualShadowInvalidation_MovingBoxesSkipMaskedLevels) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -190,8 +191,8 @@ TEST(VirtualShadowInvalidation_MovingBoxesSkipMaskedLevels) {
                                                      Span<const VirtualShadowChange>(&change, 1),
                                                      scheduler, found, deferred));
             REQUIRE(found.Size() == 1);
-            // 단계 8–16의 아홉 맵 가운데 거친 페이지는 15와 16에 있다.
-            CHECK(found[0].maps == (hasMask && !touchesStatic ? 0x180u : 0x1ffu));
+            // 단계 8–16의 아홉 맵이다.
+            CHECK(found[0].maps == (hasMask && !touchesStatic ? 0x100u : 0x1ffu));
             CHECK(found[0].wholeMaps && found[0].touchesStatic == touchesStatic);
         }
     }
@@ -234,7 +235,7 @@ TEST(VirtualShadowInvalidation_OverflowInvalidatesWholeMaps) {
               found[index].wholeMaps == (index >= 10));
     }
 
-    CHECK(found[10].maps == 0x3fu && found[11].maps == 0x3fu && found[12].maps == 0x180u);
+    CHECK(found[10].maps == 0x3fu && found[11].maps == 0x3fu && found[12].maps == 0x100u);
 
     // 정적 층에 닿는 것이 넘치면 두 층을 모두 버린다. 앞에 있던 것은 남는다.
     for (VirtualShadowChange& each : changes) {

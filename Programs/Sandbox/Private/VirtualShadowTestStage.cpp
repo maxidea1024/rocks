@@ -177,8 +177,9 @@ bool VirtualShadowTestStage::BuildLights() noexcept {
         maps_.AddClipmap(VirtualShadowTestSun, 0, 1, sun, view_.cameraLocation)};
     if (added[VirtualShadowTestSun]) {
         // 단계 8–10의 문턱이 32, 64, 128 cm다.
-        maps_.SetWorldOffsetShift(added[VirtualShadowTestSun].Value(),
-                                  render::VirtualShadowWorldOffsetShift(0.0));
+        maps_.SetWorldOffsetShift(
+            added[VirtualShadowTestSun].Value(),
+            render::VirtualShadowWorldOffsetShift(0.0, settings.worldOffsetLodBias));
         if (endsDynamicDepth_) {
             maps_.SetDynamicDepthEnd(added[VirtualShadowTestSun].Value(), dynamicDepthBias_);
         }
