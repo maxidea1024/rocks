@@ -15,7 +15,7 @@
 
 namespace rocks {
 
-class ObjectAccessContext;
+struct ObjectAccessContext;
 class ObjectRegistry;
 class World;
 

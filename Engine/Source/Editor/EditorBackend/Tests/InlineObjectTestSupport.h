@@ -110,8 +110,8 @@ struct InlineScene {
 
     PathStep Element(uint32 index) noexcept {
         return PathStep{.fieldId = FieldIdOf<InlineOwnerAsset>("parts"),
-                        .selector = PathSelector::Index,
-                        .index = index};
+                        .index = index,
+                        .selector = PathSelector::Index};
     }
 
     // parts의 원소를 만들고 그 객체를 준다.

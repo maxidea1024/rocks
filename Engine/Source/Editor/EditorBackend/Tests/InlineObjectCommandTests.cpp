@@ -153,7 +153,7 @@ TEST(InlineObjectCommand_MapValue) {
     // 새 키는 0이다.
     const uint8 zero[sizeof(int32)] = {};
     const PathKey keys[] = {{.kind = ValueKind::Int32, .wire = zero}};
-    const PathStep steps[] = {{.fieldId = named, .selector = PathSelector::Key, .index = 0}};
+    const PathStep steps[] = {{.fieldId = named, .index = 0, .selector = PathSelector::Key}};
     const PropertyPath path{.steps = steps, .keys = keys};
     const ObjectHandle targets[] = {scene.Owner()};
     REQUIRE(

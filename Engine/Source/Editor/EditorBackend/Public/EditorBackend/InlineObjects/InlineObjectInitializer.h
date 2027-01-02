@@ -6,7 +6,7 @@
 
 namespace rocks {
 
-class ObjectAccessContext;
+struct ObjectAccessContext;
 class ObjectRegistry;
 
 } // namespace rocks

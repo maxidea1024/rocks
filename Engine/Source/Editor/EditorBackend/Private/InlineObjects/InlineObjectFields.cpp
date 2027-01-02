@@ -1,6 +1,6 @@
 #include "InlineObjectFields.h"
 
-#include <Core/Text/Format.h>
+#include <Core/Text/StringBuilder.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathKey.h>
@@ -229,10 +229,12 @@ Result<void> MakeInlineObjectName(ObjectRegistry& registry, const ObjectAccessCo
     const Span<const char> full = lease.Value().Schema().name;
     const StringView base = ShortTypeName(StringView(full.Data(), full.Size()));
     for (uint32 number = 0;; ++number) {
-        out.Clear();
-        if (auto made = TryFormatAppend(out, "{}_{}", base, number); !made) {
-            return made;
+        auto made = TryFormat(out.GetAllocator(), "{}_{}", base, number);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
         }
+
+        out = Move(made.Value());
 
         auto taken = registry.IsNameTaken(access, outer, out.View());
         if (!taken) {

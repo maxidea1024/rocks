@@ -231,7 +231,7 @@ Result<void> InlineObjectSweep::CollectEdges() noexcept {
             },
             &visit);
         if (!visit.done) {
-            return visit.done;
+            return Move(visit.done);
         }
     }
 

@@ -34,7 +34,11 @@ Result<bool> IsInlineObjectClass(TypeRegistry& types, const TypeLease& candidate
     }
 
     auto ledger = detail::IsWorldLedgerType(types, candidate.Id());
-    return ledger ? Result<bool>::Success(!ledger.Value()) : ledger;
+    if (!ledger) {
+        return ledger;
+    }
+
+    return Result<bool>::Success(!ledger.Value());
 }
 
 Result<bool> AcceptsInlineObject(TypeRegistry& types, const TypeLease& outer, TypeId expected,

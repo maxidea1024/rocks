@@ -18,7 +18,11 @@ AssetInlineObjects::AssetInlineObjects(TransactionHistory& history,
 Result<ObjectHandle> AssetInlineObjects::Create(ObjectHandle outer, Guid field, TypeId type,
                                                 StringView name) noexcept {
     auto made = NewAssetSubobjectRecorded(history_, packages_, outer, type, name, {outer, field});
-    return made ? Initialize({made.Value(), outer, field}, false) : made;
+    if (!made) {
+        return made;
+    }
+
+    return Initialize({made.Value(), outer, field}, false);
 }
 
 Result<ObjectHandle> AssetInlineObjects::Duplicate(ObjectHandle source, Guid field,
@@ -30,7 +34,11 @@ Result<ObjectHandle> AssetInlineObjects::Duplicate(ObjectHandle source, Guid fie
 
     auto made =
         DuplicateAssetSubobjectRecorded(history_, packages_, source, name, {outer.Value(), field});
-    return made ? Initialize({made.Value(), outer.Value(), field}, true) : made;
+    if (!made) {
+        return made;
+    }
+
+    return Initialize({made.Value(), outer.Value(), field}, true);
 }
 
 Result<ObjectHandle> AssetInlineObjects::Initialize(const InlineObjectRemoval& created,

@@ -558,7 +558,11 @@ Result<ObjectHandle> DuplicateAssetSubobjectRecorded(TransactionHistory& history
     }
 
     auto created = CopyObject(allocator, registry, access, outer.Value(), nodes.View(), name);
-    return created ? RecordOrDiscard(history, reservation, created.Value(), slot) : created;
+    if (!created) {
+        return created;
+    }
+
+    return RecordOrDiscard(history, reservation, created.Value(), slot);
 }
 
 Result<void> DestroyAssetSubobjectsRecorded(TransactionHistory& history, EditorPackageSet& packages,

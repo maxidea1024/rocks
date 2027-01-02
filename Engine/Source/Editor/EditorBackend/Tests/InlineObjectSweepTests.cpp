@@ -64,7 +64,8 @@ TEST(InlineObjectSweep_ResetToDefault) {
     REQUIRE(!scene.Make<InlineHealPart>("part").IsNull());
     REQUIRE(!scene.MakeElement<InlineHealPart>(0).IsNull());
     const ObjectHandle targets[] = {scene.Owner()};
-    for (const StringView name : {StringView("part"), StringView("parts")}) {
+    constexpr StringView Names[] = {"part", "parts"};
+    for (const StringView name : Names) {
         const PathStep steps[] = {{FieldIdOf<InlineOwnerAsset>(name)}};
         CHECK(scene.base.commands
                   .ResetToDefault(scene.Header(), targets, PropertyPath{.steps = steps})

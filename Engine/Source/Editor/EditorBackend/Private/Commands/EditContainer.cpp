@@ -94,7 +94,7 @@ EditWrite WriteDuplicate(ContainerWrite& write, ObjectHandle object, uint32 obje
     const ObjectHandle copy =
         objectIndex < write.copies.Size() ? write.copies[objectIndex] : ObjectHandle{};
     if (!made || copy.IsNull()) {
-        return WrittenOf(made);
+        return WrittenOf(Move(made));
     }
 
     const uint32 source = write.element.steps[write.element.steps.Size() - 1].index;
@@ -105,7 +105,7 @@ EditWrite WriteDuplicate(ContainerWrite& write, ObjectHandle object, uint32 obje
     value.reference = copy;
     auto linked = PathWrite(write.registry, write.access, object,
                             IndexPath(write.container, source + 1, steps), value);
-    return linked ? WrittenOf(linked)
+    return linked ? WrittenOf(Move(linked))
                   : EditWrite{
                         .state = EditWriteState::Partial, .changed = true, .error = linked.Error()};
 }
