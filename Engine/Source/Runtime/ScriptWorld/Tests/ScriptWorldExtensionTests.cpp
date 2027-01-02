@@ -277,8 +277,10 @@ TEST(ScriptWorld_ExtensionRegistrationRules) {
     CHECK(session.AddExtension({"", nullptr, &InstallNothing}).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(session.AddExtension({"Named", nullptr, nullptr}).Error() == ErrorCode::InvalidArgument);
-    const StringView names[] = {"E0", "E1", "E2",  "E3",  "E4",  "E5",  "E6",  "E7",
-                                "E8", "E9", "E10", "E11", "E12", "E13", "E14", "E15"};
+    const StringView names[] = {"E0",  "E1",  "E2",  "E3",  "E4",  "E5",  "E6",  "E7",
+                                "E8",  "E9",  "E10", "E11", "E12", "E13", "E14", "E15",
+                                "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23",
+                                "E24", "E25", "E26", "E27", "E28", "E29", "E30", "E31"};
     static_assert(sizeof(names) / sizeof(names[0]) == ScriptSession::MaxSessionExtensions);
     for (const StringView name : names) {
         REQUIRE(session.AddExtension({name, nullptr, &InstallNothing}));
@@ -294,7 +296,7 @@ TEST(ScriptWorld_ExtensionRegistrationRules) {
     REQUIRE(session.AddExtension({"E3", nullptr, &InstallNothing}));
     CHECK(session.AddExtension({"E0", nullptr, &InstallNothing}).Error() ==
           ErrorCode::AlreadyExists);
-    CHECK(session.AddExtension({"E16", nullptr, &InstallNothing}).Error() ==
+    CHECK(session.AddExtension({"E32", nullptr, &InstallNothing}).Error() ==
           ErrorCode::CapacityExceeded);
     CHECK(session.ExtensionCount() == ScriptSession::MaxSessionExtensions);
     CHECK(logs.Contains("the name is empty or install is null"));

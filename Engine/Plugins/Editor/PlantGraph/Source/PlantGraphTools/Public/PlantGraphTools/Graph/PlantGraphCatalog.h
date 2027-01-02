@@ -24,7 +24,7 @@ namespace rocks::plant {
 class ROCKS_PLANTGRAPHTOOLS_API PlantGraphCatalog {
 public:
     // 한 종류의 입력 핀 수 상한이다.
-    static constexpr usize MaxInputs = 11;
+    static constexpr usize MaxInputs = 16;
 
     explicit PlantGraphCatalog(Allocator& allocator) noexcept;
     ~PlantGraphCatalog() noexcept;
@@ -56,6 +56,11 @@ public:
 
     // type의 index번째 입력 핀 키다. 범위 밖이면 None이다.
     Name InputKey(Name type, usize index) const noexcept;
+
+    // node에서 열린 입력 핀의 비트다(PlantNodeType::openInputs). 이 도메인의 종류가 아니면 모두
+    // 열려 있고, 설정을 읽을 수 없으면 모두 닫혀 있다. 오류: 할당 실패.
+    Result<uint32> OpenInputs(Allocator& allocator,
+                              const nodegraph::GraphNode& node) const noexcept;
 
     // 모든 종류의 출력 핀 키다(등록 전이면 None).
     Name OutputKey() const noexcept {

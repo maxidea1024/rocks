@@ -187,6 +187,7 @@ void WorldStreamingSubsystem::Deinitialize(World& world) noexcept {
     Clear();
     nextSource_.Reset();
     layerListeners_.Clear();
+    hold_ = nullptr;
     state_ = WorldStreamingState::Idle;
     stopping_ = false;
 }
@@ -283,6 +284,10 @@ void WorldStreamingSubsystem::Start(World& world) noexcept {
                          : Result<void>::Failure(streams.Error());
     if (begun) {
         state_ = WorldStreamingState::Running;
+        if (hold_ != nullptr) {
+            hold_->OnStreamingStarted(world);
+        }
+
         return;
     }
 
@@ -354,14 +359,42 @@ Result<void> WorldStreamingSubsystem::Begin(World& world, ObjectHandle settings)
 void WorldStreamingSubsystem::RefreshLayerTargets() noexcept {
     const Span<const StreamingCellInfo> cells = index_.Cells();
     for (usize cell = 0; cell < cells.Size(); ++cell) {
-        const bool skipped =
-            mode_ == WorldStreamingMode::AllCellsWithoutClientOnly && cells[cell].clientOnlyVisible;
+        const bool skipped = (mode_ == WorldStreamingMode::AllCellsWithoutClientOnly &&
+                              cells[cell].clientOnlyVisible) ||
+                             (cells[cell].hlod && !hlodEnabled_);
         layerTargets_[cell] =
             skipped ? StreamingCellTarget::Unloaded
                     : StreamingCellLayerTarget(cells[cell], layers_.Effective(), layerOperator_);
     }
 
     layerTargetsChanged_ = true;
+}
+
+Result<void> WorldStreamingSubsystem::SetCellHold(IStreamingCellHold* hold) noexcept {
+    if (hold != nullptr) {
+        if (hold_ != nullptr) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        // stopping_이면 앞 맵의 셀이 아직 남아 있어 멈춤 알림이 짝 없이 간다.
+        if (stopping_ || state_ == WorldStreamingState::Running) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    hold_ = hold;
+    return Result<void>::Success();
+}
+
+void WorldStreamingSubsystem::SetHlodCellsEnabled(bool enabled) noexcept {
+    if (hlodEnabled_ == enabled) {
+        return;
+    }
+
+    hlodEnabled_ = enabled;
+    if (state_ == WorldStreamingState::Running) {
+        RefreshLayerTargets();
+    }
 }
 
 Result<void> WorldStreamingSubsystem::CheckLayers() const noexcept {
@@ -474,12 +507,16 @@ Result<void> WorldStreamingSubsystem::Choose(StreamingCellSelection& selection,
 
 bool WorldStreamingSubsystem::HasReached(const StreamingCellSelection& selection) const noexcept {
     for (const uint32 cell : selection.Order()) {
-        if (!HasReached(selection, cell)) {
+        if (!HasReached(selection, cell) && !IsLostHlodCell(cell)) {
             return false;
         }
     }
 
     return true;
+}
+
+bool WorldStreamingSubsystem::IsLostHlodCell(uint32 cell) const noexcept {
+    return index_.Cells()[cell].hlod && table_->State(cell) == StreamingCellState::Failed;
 }
 
 bool WorldStreamingSubsystem::HasReached(const StreamingCellSelection& selection,
@@ -518,6 +555,10 @@ WorldStreamingSubsystem::QueryStreaming(Span<const StreamingSource> sources) con
     }
 
     for (const uint32 cell : selection.Order()) {
+        if (IsLostHlodCell(cell)) {
+            continue;
+        }
+
         ++readiness.cells;
         if (HasReached(selection, cell)) {
             ++readiness.reachedCells;
@@ -551,7 +592,7 @@ Result<StreamingReadiness> WorldStreamingSubsystem::QueryLayer(AssetId layer) co
     readiness.selecting = !selected_ || layerTargetsChanged_ || world_->StreamingMode() != mode_;
     const Span<const StreamingCellInfo> cells = index_.Cells();
     for (uint32 cell = 0; !readiness.selecting && cell < cells.Size(); ++cell) {
-        if (!HasLayer(cells[cell], number.Value())) {
+        if (!HasLayer(cells[cell], number.Value()) || IsLostHlodCell(cell)) {
             continue;
         }
 
@@ -559,7 +600,9 @@ Result<StreamingReadiness> WorldStreamingSubsystem::QueryLayer(AssetId layer) co
         const bool failed = state == StreamingCellState::Failed;
         if (selection_.Demands()[cell].target == StreamingCellTarget::Unloaded) {
             // 바라지 않는 셀은 아직 내려가는 중일 때만 센다.
-            readiness.cells += failed || state == StreamingCellState::Unloaded ? 0 : 1;
+            const bool leaving =
+                !failed && state != StreamingCellState::Unloaded && !table_->IsHeld(cell);
+            readiness.cells += leaving ? 1 : 0;
             continue;
         }
 
@@ -796,6 +839,10 @@ void WorldStreamingSubsystem::UpdateState(World& world) noexcept {
     if (stopping_) {
         stopping_ = false;
         table_->Stop(world);
+        if (hold_ != nullptr) {
+            hold_->OnStreamingStopped(world);
+        }
+
         Clear();
     }
 
@@ -818,6 +865,8 @@ void WorldStreamingSubsystem::Block(World& world, StreamingBlockScope scope) noe
     ROCKS_TRACE_CPU_SCOPE("WorldStreaming.Block");
     ++stats_.blocks;
     bool canSettle = true;
+    // 게임이 부탁한 기다리기는 화면이 가려진 로딩이나 순간 이동이라 옛 셀을 남겨 두지 않는다.
+    IStreamingCellHold* hold = scope == StreamingBlockScope::AllCells ? nullptr : hold_;
     // 들어온 셀의 Actor가 소스나 층을 바꿀 수 있어 더 기다릴 것이 없을 때까지 다시 고른다.
     for (uint32 pass = 0; pass < MaxStreamingBlockPasses; ++pass) {
         SelectCells(world, false);
@@ -825,7 +874,7 @@ void WorldStreamingSubsystem::Block(World& world, StreamingBlockScope scope) noe
             return;
         }
 
-        table_->Release(world, selection_);
+        table_->Release(world, selection_, hold);
         const bool changed = table_->Block(world, selection_, scope, canSettle, stopping_);
         table_->ReportCounts();
         if (!changed || stopping_) {
@@ -866,7 +915,7 @@ void WorldStreamingSubsystem::BeforeAdvance(World& world, const TickContext& con
     if (!world.IsPaused()) {
         SelectCells(world, true);
         if (selected_) {
-            table_->Release(world, selection_);
+            table_->Release(world, selection_, hold_);
             // 서버는 모든 셀이 필요하므로 한도를 두지 않는다.
             table_->Prepare(selection_,
                             mode_ == WorldStreamingMode::BySources ? limits.maxLoadingCells : 0);
@@ -892,6 +941,11 @@ void WorldStreamingSubsystem::AfterAdvance(World& world, const TickContext& cont
     budget.clock = clock_ != nullptr ? clock_ : &PlatformClock;
     budget.clockContext = clockContext_;
     table_->Adopt(world, selection_, budget, stopping_);
+    // 편입이 주 Level을 내렸으면 셀은 다음 판정에서 멈춤 알림과 함께 내려간다.
+    if (hold_ != nullptr && !stopping_) {
+        hold_->OnStreamingAdvanced(world);
+    }
+
     // 앞 프레임 끝에 막고 기다리며 편입한 시간도 든다.
     detail::TraceCellAdoption(table_->TakeAdoptNanoseconds());
     table_->ReportCounts();
@@ -913,6 +967,14 @@ StreamingCellTarget WorldStreamingSubsystem::CellTarget(uint32 cell) const noexc
 
 ErrorCode WorldStreamingSubsystem::CellError(uint32 cell) const noexcept {
     return table_ ? table_->Error(cell) : ErrorCode::None;
+}
+
+StreamingCellTarget WorldStreamingSubsystem::CellLayerTarget(uint32 cell) const noexcept {
+    return cell < layerTargets_.Size() ? layerTargets_[cell] : StreamingCellTarget::Unloaded;
+}
+
+bool WorldStreamingSubsystem::IsCellHeld(uint32 cell) const noexcept {
+    return table_ && table_->IsHeld(cell);
 }
 
 ObjectHandle WorldStreamingSubsystem::CellLevel(uint32 cell) const noexcept {

@@ -182,28 +182,11 @@ Result<void> ForEachTextureName(const AssetIndex& index, const PublishTarget& ta
     return Result<void>::Success();
 }
 
-// 진단이 색인에 든 파일의 것인지다. id나 경로가 겹친 파일도 저마다 항목이 있다. 읽지 못한 파일의
-// id를 다른 파일이 쓰고 있을 수 있으므로 파일 이름까지 본다.
-bool IsOfReadFile(const AssetIndex& index, const AssetIndexDiagnostic& diagnostic) noexcept {
-    if (diagnostic.code == AssetDiagnosticCode::DuplicateAssetId ||
-        diagnostic.code == AssetDiagnosticCode::DuplicatePath) {
-        return true;
-    }
-
-    if (diagnostic.asset.IsNull()) {
-        return false;
-    }
-
-    auto entry = index.FindById(diagnostic.asset);
-    return entry && entry.Value()->mount == diagnostic.mount &&
-           entry.Value()->fileName.View() == diagnostic.fileName.View();
-}
-
 // 색인이 Content의 파일을 모두 읽었는지다. 읽지 못한 파일은 어떤 자료를 가리키는 Level인지 알 수
 // 없다.
 bool IsEveryFileRead(const AssetIndex& index) noexcept {
     for (const AssetIndexDiagnostic& diagnostic : index.Diagnostics()) {
-        if (!IsOfReadFile(index, diagnostic)) {
+        if (index.IsOfUnreadFile(diagnostic)) {
             return false;
         }
     }
@@ -264,33 +247,6 @@ Result<bool> IsNameOfMissingData(EditorPackageSet& packages, const PublishTarget
     return visited ? Result<bool>::Success(isTaken) : Result<bool>::Failure(visited.Error());
 }
 
-// 색인에 없는 path를 읽지 못한 파일이나 저장하지 않은 에셋이 차지했는지다.
-Result<bool> IsPathOccupied(const EditorPackageSet& packages, const LogicalPath& path) noexcept {
-    Allocator& allocator = detail::IgnisAllocator();
-    String file(allocator);
-    if (auto made = packages.Index()->Layout().TryMakeFilePath(path, file); !made) {
-        return Result<bool>::Failure(made.Error());
-    }
-
-    platform::FileInfo info;
-    if (packages.Files().Stat(file.View().Data(), file.View().ByteCount(), info)) {
-        return Result<bool>::Success(true);
-    }
-
-    for (usize index = 0; index < packages.Count(); ++index) {
-        auto open = ParseLogicalPath(allocator, packages.At(index).logicalPath.View());
-        if (!open && open.Error() == ErrorCode::OutOfMemory) {
-            return Result<bool>::Failure(open.Error());
-        }
-
-        if (open && open.Value().Key() == path.Key()) {
-            return Result<bool>::Success(true);
-        }
-    }
-
-    return Result<bool>::Success(false);
-}
-
 // level이 linked를 자기 자료로 이어 써도 되는지다(Docs/Design/Ignis 14.16.1절 "함께 가리키는
 // 자료"). 아니면 덮거나 지울 때 다른 Level의 조명을 잃는다.
 Result<bool> IsOwnData(EditorPackageSet& packages, AssetId linked, AssetId level,
@@ -343,7 +299,7 @@ Result<void> PickDataPath(EditorPackageSet& packages, PublishTarget& out) noexce
                 return Result<void>::Failure(found.Error());
             }
 
-            auto taken = IsPathOccupied(packages, path.Value());
+            auto taken = packages.IsPathOccupied(path.Value());
             if (taken && !taken.Value()) {
                 taken = IsNameOfMissingData(packages, out, isComplete);
             }

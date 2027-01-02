@@ -15,6 +15,7 @@
 #include <PlantGraphTools/Graph/PlantGraphProblem.h>
 #include <PlantGraphTools/Graph/PlantNodeWork.h>
 #include <PlantGraphTools/Meshes/PlantMeshSource.h>
+#include <PlantGraphTools/Surface/PlantSurfaceSource.h>
 
 // 식물 그래프 문서에서 읽어 둔 계산의 차례다(Docs/Design/Foliage 15.5절). 만든 뒤에는 문서와 객체
 // Registry를 쓰지 않으므로 다른 스레드에서 PlantGraphRunner로 계산할 수 있다.
@@ -66,13 +67,15 @@ public:
     //
     // meshes는 노드가 쓰는 메시를 준다. 없으면 메시를 쓰는 노드는 BadMesh 문제가 된다. 메시를
     // 불러오는 중이면 MeshLoading 문제로 실패하므로, 다 불러온 뒤 다시 만든다.
+    // surfaces는 줄기의 단면과 높이 그림을 준다. 없으면 그것을 쓰는 노드는 BadSurface 문제가 된다.
     //
     // 오류: 문서에 문제가 있으면 InvalidArgument와 problems(찾은 것을 모두 더한다), targets에 없는
     // 노드가 있으면 NotFound, 다른 스레드에서 부르면 WrongThread, 할당 실패. 실패하면 빈 계획이다.
     Result<void> Build(const PlantGraphNodeRegistry& nodes, ObjectRegistry& objects,
                        const ObjectAccessContext& access, const nodegraph::GraphDocument& document,
                        Span<const Guid> targets, Array<PlantGraphProblem>& problems,
-                       PlantMeshSource* meshes = nullptr) noexcept;
+                       PlantMeshSource* meshes = nullptr,
+                       PlantSurfaceSource* surfaces = nullptr) noexcept;
 
     // 앞에서부터 계산한다.
     Span<const Step> Steps() const noexcept {

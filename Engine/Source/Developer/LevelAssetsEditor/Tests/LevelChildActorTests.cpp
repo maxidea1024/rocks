@@ -5,6 +5,7 @@
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
+#include <LevelAssets/WorldLayerAsset.generated.h>
 #include <World/Actor.generated.h>
 #include <World/ChildActorComponent.generated.h>
 #include <World/ChildActorComponent.h>
@@ -20,7 +21,6 @@
 namespace rocks::level_child_actor_tests_file {
 
 using namespace cooked_streaming_level_test;
-using world_fixture::CommandShapeKindPlain;
 using world_fixture::TemplateTurretActor;
 
 namespace {
@@ -42,11 +42,11 @@ const ChildActorComponent* FindMount(ObjectRegistry& registry, const Level& leve
     return nullptr;
 }
 
+// 레벨이 가리킬 에셋 하나를 만들어 저장한다. 종류는 상관없다(층 에셋은 이 장면이 이미 등록한다).
 bool AddAsset(DescriptorScene& scene, const char* path, uint64 id) noexcept {
     auto logical = ParseLogicalPath(scene.env.allocator, path);
     return logical &&
-           scene.set.Create(logical.Value(), ObjectTypeIdOf<CommandShapeKindPlain>(),
-                            FixedId(id)) &&
+           scene.set.Create(logical.Value(), GeneratedType<WorldLayerAsset>::Id(), FixedId(id)) &&
            scene.set.Save(FixedId(id), scene.lock, EditorSaveOptions{});
 }
 
@@ -187,20 +187,25 @@ TEST(ChildActorTemplate_LevelSaveAndCook) {
         })));
     CHECK(!scene.world->ChildActorOf(mount).IsNull());
     const Guid entity = scene.world->GetEntityId(actor);
+    // 저장은 미룬 파괴(템플릿을 만든 터릿)가 남은 World를 거부한다.
+    REQUIRE(scene.world->Settle());
     REQUIRE(scene.Save());
 
-    // 편집 World를 새로 열면 저장한 템플릿으로 자식을 다시 만든다. 자식은 레벨의 Actor가 아니다.
+    // 편집 World를 새로 열면 저장한 템플릿으로 자식을 다시 만든다. 저장하는 Actor는
+    // WorldSettings와 부모뿐이고, 자식은 실행 중 생성 목록에 든다.
     scene.StopWorld();
     REQUIRE(scene.StartWorld(2));
     ObjectRegistry& reopened = scene.world->Objects();
     const Level* level = Pointer<Level>(reopened, scene.level);
     REQUIRE(level != nullptr);
-    CHECK(level->Actors().Size() == 1);
+    CHECK(level->Actors().Size() == 2);
     const ChildActorComponent* opened = FindMount(reopened, *level, entity);
     REQUIRE(opened != nullptr);
     CHECK(opened->ChildActorTemplate().Size() == 1);
     const ObjectHandle child = scene.world->ChildActorOf(opened->Handle());
     REQUIRE(!child.IsNull());
+    REQUIRE(level->SpawnedActors().Size() == 1);
+    CHECK(level->SpawnedActors()[0] == child);
     const TemplateTurretActor* turret = Pointer<TemplateTurretActor>(reopened, child);
     REQUIRE(turret != nullptr);
     CHECK(turret->power == Power);

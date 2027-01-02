@@ -1,37 +1,17 @@
 #pragma once
 
-#include "MeshBatchRecord.h"
-
 #include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
+#include <LevelMeshBatching/MeshBatchRecord.h>
 #include <LevelMeshBatching/MeshBatchReport.h>
+#include <LevelMeshBatching/SourceMesh.h>
 #include <Object/AssetId.h>
 #include <PrefabEditor/EditorLevelWorld.h>
 
 // 묶을 원본을 여는 일과 모으는 일이다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md 16.43.2절
 // MB4–MB11).
 namespace rocks::mesh_batch {
-
-// 구운 묶음 컴포넌트(InstancedStaticMeshComponent)의 이름 앞부분이다.
-inline constexpr StringView BatchNamePrefix = "MeshBatch_";
-
-// 묶을 컴포넌트 하나다. 인스턴스 변환은 묶기 World 좌표(= 최상위 원본 레벨 좌표)다.
-struct SourceMesh {
-    explicit SourceMesh(Allocator& allocator) noexcept
-        : name(allocator), record(allocator), transforms(allocator), customData(allocator) {
-    }
-
-    // 묶기 World 안 Actor의 Entity ID와 컴포넌트 이름이다(정렬 순서).
-    Guid actor;
-    String name;
-    Array<uint8> record;
-    bool standsAlone = false;
-    Array<Transform> transforms;
-    // 인스턴스마다 customFloats개씩 이은 값이다.
-    Array<float> customData;
-    int32 customFloats = 0;
-};
 
 // 레벨 하나와 그 안에 놓인 레벨을 되풀이로 열어 정적 메시를 모은다.
 //

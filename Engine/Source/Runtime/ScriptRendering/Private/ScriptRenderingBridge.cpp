@@ -850,6 +850,28 @@ bool ScriptRenderingBridge::AssetArgument(Function function, uint64 value, Asset
     return false;
 }
 
+Result<RenderTargetRef> ScriptRenderingBridge::TargetOf(uint64 value) const noexcept {
+    using Out = Result<RenderTargetRef>;
+    if (value != 0 && ScriptHostValueKindOf(value) != ScriptHostValueKind::RenderTarget) {
+        return Out::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const TargetHold* const hold =
+        value != 0 ? targets_.Find(HoldOfIndex(ScriptHostValueIndexOf(value))) : nullptr;
+    return Out::Success(hold != nullptr ? hold->target : RenderTargetRef());
+}
+
+Result<RuntimeMaterialId> ScriptRenderingBridge::MaterialOf(uint64 value) const noexcept {
+    using Out = Result<RuntimeMaterialId>;
+    if (value != 0 && ScriptHostValueKindOf(value) != ScriptHostValueKind::DynamicMaterial) {
+        return Out::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const RuntimeMaterialId* const material =
+        value != 0 ? materials_.Find(HoldOfIndex(ScriptHostValueIndexOf(value))) : nullptr;
+    return Out::Success(material != nullptr ? *material : RuntimeMaterialId());
+}
+
 bool ScriptRenderingBridge::TargetArgument(Function function, uint64 value,
                                            const TargetHold*& out) noexcept {
     if (value != 0 && ScriptHostValueKindOf(value) != ScriptHostValueKind::RenderTarget) {

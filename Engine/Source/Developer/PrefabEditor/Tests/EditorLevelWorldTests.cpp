@@ -12,8 +12,11 @@ namespace rocks::prefab_placement_test::editor_level_world_file {
 namespace {
 
 constexpr ContextId ToolContext{0x454c5754ull, 1};
+constexpr ContextId SourceContext{0x454c5754ull, 2};
+constexpr ContextId CopyContext{0x454c5754ull, 3};
 constexpr Guid LeftInstance{0x454c5754ull, 11};
 constexpr Guid RightInstance{0x454c5754ull, 12};
+constexpr uint64 DetachedLevelId = 5711;
 constexpr double RightY = 5000.0;
 constexpr double ActorZ = 30.0;
 
@@ -111,6 +114,49 @@ TEST(EditorLevelWorld_OpensLevelInstancesTwice) {
     info = scene.set->Find(FixedId(LevelId));
     REQUIRE(info != nullptr);
     CHECK(!info->dirty && !info->readOnly);
+}
+
+// 주인 없이 연 Level은 Entity ID가 그대로이고 다른 에셋에 저장된다. 원본은 바뀌지 않는다.
+TEST(EditorLevelWorld_DetachedLevelSavesElsewhere) {
+    PlacementScene scene("editor-level-world-detached");
+    REQUIRE(scene.ready);
+    Guid entity{};
+    REQUIRE(SavePlacedLevel(scene, entity));
+    EditorLevelWorld tool(scene.env.allocator);
+    REQUIRE(tool.Open(DescOf(scene)));
+    AssetDiagnostic failure;
+    auto opened = tool.OpenLevelDetached(FixedId(LevelId), &failure);
+    REQUIRE(opened);
+    World& world = tool.Get();
+    CHECK(!opened.Value().readOnly && world.MainLevel().IsNull());
+    auto owner = world.GetLevelAsset(opened.Value().level);
+    REQUIRE(owner);
+    CHECK(owner.Value().IsNull());
+    const ObjectHandle actor = world.FindActorByEntityId(entity);
+    REQUIRE(!actor.IsNull());
+    // 같은 레벨을 또 열면 Entity ID가 겹친다.
+    CHECK(!tool.OpenLevelDetached(FixedId(LevelId), &failure));
+
+    REQUIRE(world.DestroyActor(actor) && world.Settle());
+    auto path = ParseLogicalPath(scene.env.allocator, "/Game/Maps/Detached");
+    REQUIRE(path);
+    REQUIRE(NewLevelAsset(scene.env.allocator, *scene.set, scene.env.types, path.Value(),
+                          FixedId(DetachedLevelId)));
+    REQUIRE(SaveLevel(scene.env.allocator, *scene.set, scene.lock, world, opened.Value().level,
+                      FixedId(DetachedLevelId), &failure));
+    const EditorPackageInfo* info = scene.set->Find(FixedId(LevelId));
+    REQUIRE(info != nullptr);
+    CHECK(!info->dirty && !info->readOnly);
+
+    EditorLevelWorldDesc desc = DescOf(scene);
+    desc.context = SourceContext;
+    EditorLevelWorld source(scene.env.allocator);
+    REQUIRE(source.Open(desc) && source.OpenLevelDetached(FixedId(LevelId), &failure));
+    CHECK(!source.Get().FindActorByEntityId(entity).IsNull());
+    desc.context = CopyContext;
+    EditorLevelWorld copy(scene.env.allocator);
+    REQUIRE(copy.Open(desc) && copy.OpenLevelDetached(FixedId(DetachedLevelId), &failure));
+    CHECK(copy.Get().FindActorByEntityId(entity).IsNull());
 }
 
 TEST(EditorLevelWorld_RejectsBadInput) {

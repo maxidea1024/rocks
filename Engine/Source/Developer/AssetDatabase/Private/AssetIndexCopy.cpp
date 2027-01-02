@@ -1,4 +1,5 @@
 #include "AssetIndexCopyEntry.h"
+#include "IndexTablesEdit.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Move.h>
@@ -131,13 +132,13 @@ Result<void> AssetIndex::CopyTo(AssetIndex& out) const noexcept {
 
     Allocator& allocator = *out.allocator_;
     Array<AssetIndexEntry> entries(allocator);
-    if (auto reserved = entries.TryReserve(entries_.Size()); !reserved) {
+    if (auto reserved = entries.TryReserve(Count()); !reserved) {
         return reserved;
     }
 
-    for (const AssetIndexEntry& from : entries_) {
+    for (const AssetIndexEntry* from : tables_.ByPath()) {
         AssetIndexEntry entry(allocator);
-        if (auto copied = asset_index_detail::CopyIndexEntry(allocator, from, entry); !copied) {
+        if (auto copied = asset_index_detail::CopyIndexEntry(allocator, *from, entry); !copied) {
             return copied;
         }
 
@@ -172,24 +173,19 @@ Result<void> AssetIndex::CopyTo(AssetIndex& out) const noexcept {
         (void)folders.TryPushBack(Move(folder));
     }
 
-    Array<usize> byId(allocator);
-    if (auto appended = byId.TryAppend(byId_.View()); !appended) {
-        return appended;
+    AssetIndexTables tables(allocator);
+    asset_index_detail::IndexTablesEdit edit(allocator);
+    if (auto planned = tables.Plan({}, entries, edit); !planned) {
+        return planned;
     }
 
-    Array<usize> byOwner(allocator);
-    if (auto appended = byOwner.TryAppend(byOwner_.View()); !appended) {
-        return appended;
-    }
-
+    tables.Apply(edit);
     // 가상 항목을 먼저 옮긴다(실패하면 out은 그대로다).
     if (auto copied = CopyDerivedTo(out); !copied) {
         return copied;
     }
 
-    out.entries_ = Move(entries);
-    out.byId_ = Move(byId);
-    out.byOwner_ = Move(byOwner);
+    out.tables_.Swap(tables);
     out.diagnostics_ = Move(diagnostics);
     out.folders_ = Move(folders);
     out.revision_ = revision_;
@@ -200,7 +196,7 @@ void AssetIndex::AdoptContentHashes(const AssetIndex& from, Span<const AssetId> 
     for (const AssetId id : ids) {
         const AssetIndexEntry* source = SoleSnapshotEntry(from, id);
         const AssetIndexEntry* found = SoleSnapshotEntry(*this, id);
-        // 가상 항목은 entries_에 없고 해시도 이미 있다.
+        // 가상 항목은 파일이 없고 해시도 이미 있다.
         if (source == nullptr || found == nullptr || found->derived || !source->hasContentHash ||
             source->mount != found->mount || source->fileName.View() != found->fileName.View() ||
             source->fileBytes != found->fileBytes ||
@@ -208,7 +204,7 @@ void AssetIndex::AdoptContentHashes(const AssetIndex& from, Span<const AssetId> 
             continue;
         }
 
-        AssetIndexEntry& target = entries_[static_cast<usize>(found - entries_.Data())];
+        AssetIndexEntry& target = const_cast<AssetIndexEntry&>(*found);
         target.contentHash = source->contentHash;
         target.contentHashBytes = source->contentHashBytes;
         target.contentHashTicks = source->contentHashTicks;
@@ -227,7 +223,7 @@ Result<void> AssetIndex::MarkCopy(AssetId copy, AssetId original,
         return Result<void>::Failure(found.Error());
     }
 
-    AssetIndexEntry& entry = entries_[static_cast<usize>(found.Value() - entries_.Data())];
+    AssetIndexEntry& entry = const_cast<AssetIndexEntry&>(*found.Value());
     entry.copyOf = original;
     entry.copyUse = use;
     return Result<void>::Success();

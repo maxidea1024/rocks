@@ -17,6 +17,7 @@
 #include <Object/PropertyPath.h>
 #include <ScriptAssets/ScriptAssetBridge.h>
 #include <ScriptRendering/ScriptRenderingBridge.h>
+#include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptRenderingSystem.generated.h>
 #include <ScriptWorld/ScriptSession.h>
@@ -58,6 +59,8 @@ constexpr uint64 TargetPackage = 1;
 constexpr uint64 MaterialPackage = 2;
 constexpr uint64 TexturePackage = 3;
 constexpr uint64 CollectionPackage = 4;
+// 스크립트가 처음 쥔 값(첫 칸, 첫 세대)의 host 값 번호다(ScriptRenderingBridge의 HoldSlotBits).
+constexpr uint64 FirstHold = uint64(1) << 16;
 constexpr uint32 AssetWidth = 32;
 constexpr uint32 AssetHeight = 16;
 constexpr double RenderingFrameSeconds = 1.0 / 60.0;
@@ -617,7 +620,22 @@ TEST(ScriptRendering_HoldsUsers) {
     REQUIRE(scene.Do(Act::Resize));
     CHECK(scene.Read(PainterWideId) == 16 && scene.Read(PainterHighId) == 12);
 
+    // 다른 bridge의 함수가 받은 인자다. 값이 끝나면 IsNull이고, 다른 종류면 오류다.
+    const uint64 targetValue = MakeScriptHostValue(ScriptHostValueKind::RenderTarget, FirstHold);
+    const uint64 materialValue =
+        MakeScriptHostValue(ScriptHostValueKind::DynamicMaterial, FirstHold);
+    const ScriptRenderingBridge& rendering = *scene.rendering;
+    REQUIRE((rendering.TargetOf(targetValue).IsOk() && rendering.MaterialOf(materialValue).IsOk()));
+    CHECK(rendering.TargetOf(targetValue).Value() == RenderTargetRef(scene.FirstTarget()));
+    CHECK(rendering.MaterialOf(materialValue).Value() == scene.FirstMaterial());
+    CHECK((rendering.TargetOf(0).IsOk() && rendering.TargetOf(0).Value().IsNull()));
+    CHECK((rendering.MaterialOf(0).IsOk() && rendering.MaterialOf(0).Value().IsNull()));
+    CHECK(rendering.TargetOf(materialValue).Error() == ErrorCode::TypeMismatch);
+    CHECK(rendering.MaterialOf(targetValue).Error() == ErrorCode::TypeMismatch);
+
     REQUIRE(scene.Do(Act::DropTarget));
+    CHECK((rendering.TargetOf(targetValue).IsOk() &&
+           rendering.TargetOf(targetValue).Value().IsNull()));
     CHECK(scene.rendering->RenderTargetCount() == 0 && scene.Targets().Count() == 0);
     CHECK(scene.Read(PainterWideId) == -1);
     REQUIRE(scene.Do(Act::DropMaterial));

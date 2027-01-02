@@ -97,6 +97,7 @@ public sealed class CommandletHost : ModuleRules
         // PlumeCommandlets (Developer): the plume-refresh-static-values command (Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md
         // section 10.19.4.4).
         // PoseRetargetCommandlets (Developer): the clip-retarget command (Docs/Design/PoseRetarget/06-ClipTools.ko.md section 6.5).
+        // PlantGraphExport (plugin PlantGraph enabled by the Commandlet target): the plant-export command (Docs/Design/Foliage section 19.7).
         // IgnisCommandlets (Developer): the bake-lighting command (Docs/Design/Ignis section 14.16.5). It starts IgnisWorker beside the tool.
         // Projects: the enabled plugins whose Config folders asset-cook --sparks-program reads (Docs/Design/ModularGameplay section 6.1).
         // AssetNugget: the shared shader folder that the host reads before any command opens a cache (Docs/Design/AssetSystem section 9.2.2).
@@ -104,6 +105,6 @@ public sealed class CommandletHost : ModuleRules
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
             "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "VoiceChat", "GameplayAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "FontTools", "TextLayoutBackend", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "ScriptModules", "Prefab", "PrefabEditor", "ProceduralMesh", "DynamicMeshFramework", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "Abilities", "AbilitiesCook", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameFeaturesCook", "GameplayInteractions", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "WorldText", "Material", "MaterialCook",
-            "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "UiWindowHost", "GameFonts", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiConversationSampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets", "LevelMeshBatchingCommandlets", "PlumeCommandlets", "PlumeRender", "PoseRetargetCommandlets"]
+            "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "UiWindowHost", "GameFonts", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiConversationSampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets", "LevelMeshBatchingCommandlets", "PlumeCommandlets", "PlumeRender", "PoseRetargetCommandlets", "PlantGraphExport"]
     };
 }

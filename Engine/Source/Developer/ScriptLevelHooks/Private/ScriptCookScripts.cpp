@@ -176,6 +176,7 @@ Result<void> ScriptCookScripts::OpenProgram(UniquePtr<ScriptProgram> program, bo
     ScriptProgramBridges bridges;
     bridges.actions = actions_.Get();
     bridges.editAssets = assets_.Get();
+    bridges.catalog = catalog_;
     if (auto opened = loaded ? host.Value()->OpenLoaded(Move(program), programFile, bridges)
                              : host.Value()->Open(programFile, bridges, ScriptProgramMissing::Fail);
         !opened) {

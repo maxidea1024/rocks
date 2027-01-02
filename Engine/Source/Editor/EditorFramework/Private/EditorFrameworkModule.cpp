@@ -133,6 +133,7 @@
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorFramework/SourceCode/SourceCodeAccess.h>
+#include <ScriptGame/ScriptBridgeCatalog.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 #include <SourceCodeAccess/SourceCodeLauncher.h>
 #include <Graphics/GraphicsBackendRegistry.h>
@@ -1902,7 +1903,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
     // 셸 타입·태그 사전·설정 문맥).
     sparksEditScripts.Start(
         tryoutScripts, assets.Session().Layout(), plugins,
-        {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
+        {.manager = sceneConnection.Manager(),
+         .lookup = &sparksAssetLookup,
+         .catalog = args.modules->Services().Find<ScriptBridgeCatalog>()},
         {.types = &assets.Types(), .tags = shellTags.Dictionary(), .settings = args.settings});
     shellTags.NotifyIfFailed(notifications);
     assets.WorldSettingsClass().NotifyIfFailed(notifications);

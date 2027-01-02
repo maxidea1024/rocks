@@ -28,6 +28,7 @@
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <ScriptGame/ScriptBridgeCatalog.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 #include <World/WorldSubsystemCatalog.h>
 
@@ -192,7 +193,8 @@ Result<int32> RunShellCommandlet(const ShellCommandletArgs& args, CommandletOutp
     // 장면 연결이 없으면 AssetManager도 없다. 프로그램은 링크되고, 실행 중 로드만 실패한다.
     sparks.Start(scripts, assets.Session().Layout(), plugins.Set(),
                  {.manager = sceneConnection ? sceneConnection->Manager() : nullptr,
-                  .lookup = &sparksAssets},
+                  .lookup = &sparksAssets,
+                  .catalog = args.modules->Services().Find<ScriptBridgeCatalog>()},
                  {.types = &assets.Types(), .tags = tags.Dictionary(), .settings = args.settings});
     ROCKS_ON_SCOPE_EXIT {
         sparks.BeginShutdown();
@@ -209,7 +211,8 @@ Result<int32> RunShellCommandlet(const ShellCommandletArgs& args, CommandletOutp
                                    .levels = levels,
                                    .worldServices = worldServices,
                                    .output = output,
-                                   .scenes = rendering.scenes.Get()};
+                                   .scenes = rendering.scenes.Get(),
+                                   .isStopRequested = args.isStopRequested};
     return extensions.RunCommandlet(args.name, context, args.arguments);
 }
 

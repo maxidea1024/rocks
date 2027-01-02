@@ -190,8 +190,8 @@ public:
     Result<void> AddModules(Span<const sparks::BytecodeModule* const> modules,
                             StringBuilderBase& reason) noexcept;
 
-    // 확장 상한이다.
-    static constexpr usize MaxSessionExtensions = 16;
+    // 확장 상한이다. 엔진이 여덟을 쓰고 나머지는 플러그인 bridge와 디버거의 몫이다.
+    static constexpr usize MaxSessionExtensions = 32;
 
     // runtime 확장을 더한다(c2-D3). BindWorld가 runtime을 새로 만들 때 넣은 순서로 install한다
     // (travel의 다시 묶기는 install하지 않는다 — runtime이 등록을 지닌다). 실패(모두 원인 Error

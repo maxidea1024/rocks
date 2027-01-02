@@ -249,9 +249,11 @@ TEST(WorldChildActorTemplate_KeepsReadOnlyValues) {
     CHECK(Holds(parts[0].values.View(), "mobility"));
 }
 
-// 배열이 Record의 기본 한도(값 하나 4 MiB)보다 커도 담고 쓴다.
+// 배열이 Record의 기본 한도(값 하나 4 MiB)보다 커도 담고 쓴다. 원소 하나가 116 byte라 약 6.6
+// MiB이고, 개수는 배열 필드의 기본 상한(DefaultMaxElements)보다 작다.
 TEST(WorldChildActorTemplate_CarriesLargeArrays) {
-    constexpr usize Count = 120000;
+    constexpr usize Count = 60000;
+    static_assert(Count <= DefaultMaxElements);
     Fixture fixture;
     REQUIRE(fixture.valid);
     World& world = *fixture.world;

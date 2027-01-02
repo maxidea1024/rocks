@@ -106,6 +106,21 @@ public:
     //   call.Refs()[0] = value ? value.Value() : 0;
     Result<uint64> HoldTarget(const RenderTargetRef& target) noexcept;
 
+    // 다른 bridge의 host 함수가 받은 `RenderTarget?` 인자다. 스크립트 값이 없거나 이미 놓은 값이면
+    // IsNull인 성공이다. 오류: 다른 종류의 값 TypeMismatch(계약 위반이므로 부른 쪽이 fault로
+    // 끝낸다). 돌려준 참조는 사용자를 더하지 않는다. 부름이 끝난 뒤에도 쓰려면
+    // RenderTargetScene::AddUser로 쥔다.
+    //
+    // 사용 예(host 함수의 구현):
+    //   auto target = rendering.TargetOf(call.Refs()[1]);
+    //   if (!target) { return sparks::VmFaultKind::ContractViolation; }
+    //   if (!target.Value().IsNull()) { canvas.DrawTexture(target.Value(), ...); }
+    Result<RenderTargetRef> TargetOf(uint64 value) const noexcept;
+
+    // `DynamicMaterial?` 인자다. 규칙은 TargetOf와 같다. 머티리얼은 그 스크립트 값이 사는 동안만
+    // 있다.
+    Result<RuntimeMaterialId> MaterialOf(uint64 value) const noexcept;
+
     // 스크립트가 쥔 render target과 머티리얼의 수다(시험·진단).
     usize RenderTargetCount() const noexcept {
         return targets_.Size();

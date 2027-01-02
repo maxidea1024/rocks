@@ -110,13 +110,20 @@ TEST(NetHostTicks_ClientFollowsTheTimeScaleOfTheServer) {
 TEST(NetHostTicks_ClientKeepsUpWithTheFastestServer) {
     Games games;
     games.Join();
+    // 전용 서버의 ServerLoop가 하는 것이다. 기본 상한은 서버가 먼저 스텝을 버린다.
+    GameClock& there = games.server.Current()->Clock();
+    TimeStepPolicy policy = there.Policy();
+    policy.maxSubsteps = static_cast<uint32>(DefaultMaxGlobalTimeDilation);
+    REQUIRE(there.SetPolicy(policy));
     CHECK(games.server.Current()->Clock().SetTimeScale(DefaultMaxGlobalTimeDilation));
     REQUIRE(games.RunUntil(
         [&]() noexcept { return ClockOf(games).TimeScale() == DefaultMaxGlobalTimeDilation; }, 10));
     games.Run(3 * Second);
-    const uint64 here = Steps(games.client);
+    const uint64 ours = Steps(games.client);
+    const uint64 theirs = Steps(games.server);
     games.Run(Second);
-    CHECK(Steps(games.client) - here >= 19 * uint64{Second});
+    CHECK(Steps(games.server) - theirs >= 19 * uint64{Second});
+    CHECK(Steps(games.client) - ours >= 19 * uint64{Second});
 }
 
 // 클라이언트만 오래 멈췄다 풀려도 곧 다시 제때 보낸다.

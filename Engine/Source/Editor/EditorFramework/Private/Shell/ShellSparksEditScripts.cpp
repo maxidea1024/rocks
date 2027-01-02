@@ -363,7 +363,8 @@ bool ShellSparksEditScripts::OpenHost() noexcept {
     const ScriptProgramBridges bridges{.assets = assets_.manager,
                                        .editAssets = assets_.lookup,
                                        .actions = actions.Value().Get(),
-                                       .windowActions = false};
+                                       .windowActions = false,
+                                       .catalog = assets_.catalog};
     if (auto opened = host.Value()->Open(programFile_.View(), bridges, ScriptProgramMissing::Empty);
         !opened) {
         // 깨진 목록을 빈 프로그램으로 바꾸지 않는다 — 그 Actor가 조용히 모르는 형이 된다(b-D3).
