@@ -25,6 +25,8 @@ inline constexpr VoiceTalkerId Stranger = 8;
 
 inline uint64 testNow = 0;
 inline uint32 testResets = 0;
+// 지금까지 만든 decoder 수다.
+inline uint32 testDecoders = 0;
 
 inline uint64 TestClock() noexcept {
     return testNow;
@@ -38,6 +40,7 @@ inline Result<UniquePtr<VoiceEncoder>> MakeTestEncoder(Allocator& allocator, uin
 }
 
 inline Result<UniquePtr<VoiceDecoder>> MakeTestDecoder(Allocator& allocator) noexcept {
+    ++testDecoders;
     auto made = UniquePtr<testcodec::TestVoiceDecoder>::TryMake(allocator, testResets);
     return made ? Result<UniquePtr<VoiceDecoder>>::Success(
                       UniquePtr<VoiceDecoder>(Move(made.Value())))

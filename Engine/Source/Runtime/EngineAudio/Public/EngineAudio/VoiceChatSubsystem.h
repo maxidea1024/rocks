@@ -227,6 +227,8 @@ private:
         bool silenced = false;
         // 지금 재생이 소리를 내기 시작했는가와, 자리가 곱하는 볼륨이다.
         bool heard = false;
+        // 지금 재생을 이 말에서 시작했다.
+        bool ownPlayback = false;
         float placeVolume = 1.0f;
     };
 

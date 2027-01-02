@@ -81,6 +81,9 @@ private:
     void NotifyTalking(bool talking) noexcept;
 
     ROCKS_NATIVE() VoiceTalkerId talker_ = 0;
+    // 자리를 올린 곳이다. World가 끝나는 중에는 조회가 막히므로 기억해 두고 내린다. 엔진은 World를
+    // 모두 파괴한 뒤에 서브시스템을 놓는다.
+    ROCKS_NATIVE() VoiceChatSubsystem* placed_ = nullptr;
     // 켜져 있어 자리를 올릴 수 있다.
     ROCKS_NATIVE() bool active_ = false;
     ROCKS_NATIVE() bool talking_ = false;

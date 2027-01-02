@@ -504,14 +504,25 @@ Result<void> VoiceChatSubsystem::SubmitPacket(VoiceTalkerId id, Span<const uint8
     const bool speaking = IsSpeaking(*talker, now);
     const voicechat::VoicePacketHeader& header = packet.Value().header;
     const bool sameTalk = speaking && talker->talk == header.talk;
-    if (!sameTalk) {
+    // 내지 않기로 한 말은 번호로 가린다. 끝난 뒤 늦게 온 묶음이나 음소거로 쉰 뒤의 나머지가 새 말로
+    // 보이면 2D로 들린다.
+    if (!talker->started || talker->talk != header.talk) {
         talker->silenced = false;
+        talker->ownPlayback = false;
     }
 
     talker->lastPacket = now;
     talker->talk = header.talk;
     talker->started = true;
     talker->ended = header.last || (sameTalk && talker->ended);
+    if (talker->silenced || (unplaced_ == UnplacedVoice::Silent && FindPlace(id) == nullptr)) {
+        // 들리지 않을 사람이 푸는 자리(maxDecoding_)를 차지하지 않는다.
+        talker->accepted = false;
+        talker->refusing = false;
+        ++stats_.unheard;
+        return Result<void>::Success();
+    }
+
     if (sameTalk && talker->refusing) {
         ++stats_.refused;
         return Result<void>::Success();
@@ -534,6 +545,7 @@ Result<void> VoiceChatSubsystem::SubmitPacket(VoiceTalkerId id, Span<const uint8
     }
 
     if (!playing.Value()) {
+        talker->accepted = false;
         ++stats_.unheard;
         return Result<void>::Success();
     }
@@ -567,14 +579,15 @@ Result<bool> VoiceChatSubsystem::EnsurePlayback(Talker& talker, uint64 now) noex
         }
 
         if (talker.heard) {
-            // 동시 발음 그룹이나 사라진 자리가 끝냈다. 되살리면 서로 빼앗기를 되풀이한다.
+            // 동시 발음 그룹이나 사라진 자리가 끝냈다. 이 말에서 시작한 재생이면 되살리지
+            // 않는다(서로 빼앗기를 되풀이한다). 앞의 말에서 시작한 것이면 이 말의 재생을 새로
+            // 시작한다.
             StopPlayback(talker);
-            talker.silenced = true;
+            if (talker.ownPlayback) {
+                talker.silenced = true;
+                return Ensured::Success(false);
+            }
         }
-    }
-
-    if (talker.silenced) {
-        return Ensured::Success(false);
     }
 
     // 소리 장치가 없거나 재생이 바로 끝나는 동안 묶음마다 새로 시작하지 않는다.
@@ -607,6 +620,7 @@ Result<bool> VoiceChatSubsystem::EnsurePlayback(Talker& talker, uint64 now) noex
 
     talker.playback = played.Value();
     talker.heard = false;
+    talker.ownPlayback = true;
     return Ensured::Success(true);
 }
 
@@ -905,22 +919,23 @@ Result<void> VoiceChatSubsystem::SetTalkerPlace(VoiceTalkerId id, World& world,
         talking = talker->talking;
         // 자리를 잃어 내지 않던 말도 여기서 이어 낸다.
         talker->silenced = false;
-        const bool resume = talker->playback.IsValid() && !IsTalkerMuted(id) &&
-                            talker->receiver->IsTalking(clock_());
+        // 음소거한 사람은 재생이 없다(SetTalkerMuted).
+        const bool resume = talker->playback.IsValid() && talker->receiver->IsTalking(clock_());
         StopPlayback(*talker);
         if (resume) {
             (void)EnsurePlayback(*talker, clock_());
         }
     }
 
-    // 알림은 컴포넌트를 파괴하거나 자리를 바꿀 수 있으므로 끝에 한다.
-    if (talking) {
-        if (previous.world != nullptr) {
-            (void)previous.world->With<VoiceTalkerComponent>(
-                previous.component,
-                [](VoiceTalkerComponent& loser) noexcept { loser.NotifyTalking(false); });
-        }
+    // 알림은 컴포넌트를 파괴하거나 자리를 바꿀 수 있으므로 끝에 한다. 진 쪽의 끝은 사람이 이미
+    // 지워졌어도 알린다. 기다리던 끝 알림은 이제 새 자리로 가기 때문이다.
+    if (previous.world != nullptr) {
+        (void)previous.world->With<VoiceTalkerComponent>(
+            previous.component,
+            [](VoiceTalkerComponent& loser) noexcept { loser.NotifyTalking(false); });
+    }
 
+    if (talking) {
         NotifyPlace(id, true);
     }
 

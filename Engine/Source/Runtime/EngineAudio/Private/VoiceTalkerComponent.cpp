@@ -45,13 +45,17 @@ void VoiceTalkerComponent::Place() noexcept {
         if (auto placed = voice->SetTalkerPlace(talker_, GetWorld(), Handle()); !placed) {
             Log::Warning(LogEngineAudio, "Voice talker could not be placed in the world ({Error})",
                          ErrorCodeName(placed.Error()));
+            return;
         }
+
+        placed_ = voice;
     }
 }
 
 void VoiceTalkerComponent::Withdraw() noexcept {
-    if (VoiceChatSubsystem* voice = Voice(); voice != nullptr && talker_ != 0) {
-        voice->ClearTalkerPlace(talker_, Handle());
+    if (placed_ != nullptr) {
+        placed_->ClearTalkerPlace(talker_, Handle());
+        placed_ = nullptr;
     }
 }
 

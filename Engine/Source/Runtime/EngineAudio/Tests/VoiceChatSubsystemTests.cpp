@@ -209,6 +209,36 @@ TEST(EngineVoiceChat_KeepsTheLongestQuietTalkerOut) {
     CHECK(rig.voice->Stats().refused == MaxVoiceTalkers - 32);
 }
 
+// 놓은 단추로 다시 열면 앞에서 누른 말의 나머지를 보내지 않는다.
+TEST(EngineVoiceChat_ReopenedMicrophoneForgetsTheButton) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.voice->StartVoice());
+    rig.voice->SetTalking(true);
+    (void)rig.Frames(9, InputLevel);
+    rig.voice->StopVoice();
+    rig.voice->SetTalking(false);
+    const uint32 sent = rig.sent;
+    REQUIRE(rig.voice->StartVoice());
+    (void)rig.Frames(20, InputLevel);
+    CHECK(rig.sent == sent);
+}
+
+// 거절한 사람도 말하는 동안 칸을 지킨다. 서로 빼앗으면 묶음마다 decoder를 새로 만든다.
+TEST(EngineVoiceChat_RefusedTalkersKeepTheirPlace) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    for (uint32 index = 0; index < MaxVoiceTalkers; ++index) {
+        REQUIRE(rig.Submit(100 + index, 0, 0));
+    }
+
+    const uint32 decoders = testDecoders;
+    (void)rig.Frames(2);
+    CHECK(rig.Submit(Stranger, 0, 0));
+    CHECK(testDecoders == decoders);
+    CHECK(!rig.voice->IsTalkerTalking(Stranger));
+}
+
 TEST(EngineVoiceChat_RejectsBadPackets) {
     Rig rig;
     REQUIRE(rig.ready);

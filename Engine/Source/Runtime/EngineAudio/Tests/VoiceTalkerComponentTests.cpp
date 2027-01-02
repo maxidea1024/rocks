@@ -10,6 +10,8 @@
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
+#include <Core/Text/StringBuilder.h>
+
 // 말하는 사람의 자리에서 나는 목소리의 시험이다(Docs/Design/AudioSystem 3.70.7절).
 using namespace rocks;
 namespace voice_talker_component_tests_file {
@@ -32,14 +34,27 @@ struct Character {
     ObjectHandle voice;
 };
 
+// World가 끝날 때 남는 Actor를 만들어 목소리의 자리를 올린다.
+class LateSpawner final : public WorldSubsystem {
+public:
+    void OnWorldEndPlay(World& world) noexcept override {
+        const auto actor = world.SpawnActor<Actor>();
+        REQUIRE(actor);
+        const auto voice = world.AddComponent<VoiceTalkerComponent>(actor.Value());
+        REQUIRE(voice);
+        CHECK(world.With<VoiceTalkerComponent>(
+            voice.Value(),
+            [](VoiceTalkerComponent& component) noexcept { component.SetTalker(Friend); }));
+    }
+};
+
 struct Scene {
-    explicit Scene(Rig& owner, WorldKind kind = WorldKind::Game) noexcept : rig(owner) {
+    explicit Scene(Rig& owner, bool lateSpawner = false) noexcept : rig(owner) {
         subsystems[0] = AudioWorldSubsystem::Type();
         WorldCreateDesc desc;
         desc.name = "VoiceTest";
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
-        desc.kind = kind;
-        desc.beginPlay = kind == WorldKind::Game;
+        subsystems[1] = MakeSubsystemType<WorldSubsystem, LateSpawner>("LateVoiceSpawner");
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, lateSpawner ? 2u : 1u);
         auto created = rig.engine.CreateWorld(desc);
         world = created ? created.Value() : nullptr;
         if (world != nullptr) {
@@ -104,7 +119,7 @@ struct Scene {
     }
 
     Rig& rig;
-    WorldSubsystemType subsystems[1];
+    WorldSubsystemType subsystems[2];
     World* world = nullptr;
 };
 
@@ -391,6 +406,8 @@ TEST(EngineVoiceTalker_TagPicksTheAudioComponent) {
     REQUIRE(tagged);
     CHECK(scene.On(tagged.Value(), [&](AudioComponent& audio) noexcept {
         audio.volumeMultiplier = 0.5f;
+        audio.SetMobility(ComponentMobility::Movable);
+        CHECK(audio.SetRelativeLocation(Near));
         CHECK(audio.AddTag(mouth.Value()));
     }));
     CHECK(scene.world->With<VoiceTalkerComponent>(character.voice,
@@ -399,8 +416,8 @@ TEST(EngineVoiceTalker_TagPicksTheAudioComponent) {
                                                       voice.SetTalker(Friend);
                                                   }));
     (void)rig.Frames(2);
-    // 볼륨이 절반인 것을 골랐다. 두 컴포넌트는 모두 리스너 둘레라 자리로는 가려지지 않는다.
-    CHECK(rig.Speak(Friend, 0, 12, 1) < FrontLevel * 0.6f);
+    // 같은 자리에서 볼륨이 절반인 것을 골랐다.
+    CHECK(math::IsNearlyEqual(rig.Speak(Friend, 0, 12, 1), FrontLevel * 0.5f, Tolerance));
     (void)rig.Frames(130);
 
     // 그것만 사라지면 자리가 없는 사람이다.
@@ -467,6 +484,113 @@ TEST(EngineVoiceTalker_StolenVoiceStaysSilentUntilTheNextTalk) {
 
     CHECK(rig.audio->ControlStats().activeVoices == 1);
     CHECK(rig.voice->Stats().unheard > 60);
+}
+
+// 앞 말의 재생을 빼앗겼어도 다음 말은 들린다.
+TEST(EngineVoiceTalker_StolenBetweenTalksDoesNotSilenceTheNextTalk) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    Scene scene(rig);
+    REQUIRE(scene.world != nullptr);
+    const Character first = scene.Spawn(Near, Friend);
+    const Character second = scene.Spawn(Near, Stranger);
+    SoundConcurrencyEntry entry;
+    entry.key = 77;
+    entry.settings.maxCount = 1;
+    entry.settings.resolutionRule = SoundConcurrencyRule::StopOldest;
+    const ObjectHandle places[] = {first.audio, second.audio};
+    for (const ObjectHandle component : places) {
+        CHECK(scene.On(component, [&](AudioComponent& audio) noexcept {
+            CHECK(audio.SetConcurrency(Span<const SoundConcurrencyEntry>(&entry, 1)));
+        }));
+    }
+
+    CHECK(rig.Speak(Friend, 0, 10, 1) > 0.1f);
+    (void)rig.Frames(20);
+    // 소리가 없는 말이 재생 자리만 빼앗는다.
+    for (uint16 frame = 0; frame < 6; ++frame) {
+        CHECK(rig.Submit(Stranger, frame, 1, frame == 5, 0.0f));
+        (void)rig.Frames(2);
+    }
+
+    CHECK(math::IsNearlyEqual(rig.Speak(Friend, 60, 12, 2), FrontLevel, Tolerance));
+}
+
+TEST(EngineVoiceTalker_UnheardTalkersDoNotUseTheDecodingLimit) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(
+        context.AddAssignment(config::ConfigLayer::Session, "test", "voice.unplaced", "silent"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "voice.max_decoding", "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    Rig rig(audio::AudioCapturePermission::Granted, true, &context);
+    REQUIRE(rig.ready);
+    Scene scene(rig);
+    REQUIRE(scene.world != nullptr);
+    (void)scene.Spawn(Near, Friend);
+    float peak = 0.0f;
+    for (uint16 frame = 0; frame < 12; ++frame) {
+        CHECK(rig.Submit(Stranger, frame, 1));
+        CHECK(rig.Submit(Friend, frame, 1));
+        peak = math::Max(peak, rig.Frames(2));
+    }
+
+    CHECK(math::IsNearlyEqual(peak, FrontLevel, Tolerance));
+    CHECK(rig.voice->Stats().refused == 0);
+}
+
+// 사람이 지워진 바로 뒤에 자리를 빼앗겨도 앞의 컴포넌트는 끝을 받는다.
+TEST(EngineVoiceTalker_ForgottenTalkerStillEndsForTheLoser) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    Scene scene(rig);
+    REQUIRE(scene.world != nullptr);
+    const Character first = scene.Spawn(Near, Friend);
+    uint32 ended = 0;
+    CHECK(scene.world->With<VoiceTalkerComponent>(
+        first.voice, [&](VoiceTalkerComponent& voice) noexcept {
+            CHECK(voice.talkingEnded.TryAddLambda([&ended]() noexcept { ++ended; }));
+        }));
+    CHECK(rig.Submit(Friend, 0, 1));
+    (void)rig.Frames(2);
+    rig.voice->ForgetTalker(Friend);
+    (void)scene.Spawn(Near, Friend);
+    (void)rig.Frames(2);
+    CHECK(ended == 1);
+}
+
+// 자리를 잃은 말의 늦은 묶음은 끝 묶음 뒤에 와도 들리지 않는다.
+TEST(EngineVoiceTalker_LatePacketDoesNotReviveTheLostTalk) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    Scene scene(rig);
+    REQUIRE(scene.world != nullptr);
+    const Character character = scene.Spawn(Near, Friend);
+    for (uint16 frame = 0; frame < 10; ++frame) {
+        CHECK(rig.Submit(Friend, frame, 1));
+        (void)rig.Frames(2);
+    }
+
+    CHECK(scene.world->DestroyActor(character.actor));
+    (void)rig.Frames(60);
+    CHECK(rig.Submit(Friend, 20, 1, true));
+    CHECK(rig.Submit(Friend, 19, 1));
+    CHECK(rig.Frames(40) < 0.01f);
+}
+
+// World가 끝나며 만든 Actor의 자리도 World와 함께 사라진다.
+TEST(EngineVoiceTalker_PlaceMadeWhileTheWorldEndsIsRemoved) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    Scene scene(rig, true);
+    REQUIRE(scene.world != nullptr);
+    CHECK(rig.engine.DestroyWorld(scene.world));
+    StringBuilder<> text(rig.allocator);
+    CHECK(rig.voice->Describe(text));
+    CHECK(text.View().Contains("placed=0"));
+    CHECK(math::IsNearlyEqual(rig.Speak(Friend, 0, 12, 1), FlatLevel, Tolerance));
 }
 
 } // namespace voice_talker_component_tests_file
