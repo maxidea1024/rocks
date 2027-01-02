@@ -2213,6 +2213,21 @@ Result<const AssetIndexEntry*> AssetIndex::FindById(AssetId id) const noexcept {
     return Result<Out>::Success(&entry);
 }
 
+bool AssetIndex::IsOfUnreadFile(const AssetIndexDiagnostic& diagnostic) const noexcept {
+    if (diagnostic.code == AssetDiagnosticCode::DuplicateAssetId ||
+        diagnostic.code == AssetDiagnosticCode::DuplicatePath) {
+        return false;
+    }
+
+    if (diagnostic.asset.IsNull()) {
+        return true;
+    }
+
+    auto entry = FindById(diagnostic.asset);
+    return !entry || entry.Value()->mount != diagnostic.mount ||
+           entry.Value()->fileName.View() != diagnostic.fileName.View();
+}
+
 Result<void> AssetIndex::FindByOwner(AssetId owner,
                                      Array<const AssetIndexEntry*>& out) const noexcept {
     const usize low =

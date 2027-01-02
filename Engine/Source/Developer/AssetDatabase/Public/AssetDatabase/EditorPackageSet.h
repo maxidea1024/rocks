@@ -485,6 +485,15 @@ public:
     Result<ObjectHandle> Open(const LogicalPath& path, Array<EditorWarning>* warnings = nullptr,
                               AssetDiagnostic* failure = nullptr) noexcept;
 
+    // path에 새 에셋을 만들면 안 되는지다: 색인의 에셋, 저장하지 않은 새 에셋, 색인이 읽지 못한
+    // 파일이 그 이름을 쓰고 있다. 비어 있는 이름을 차례로 찾을 때 쓴다(Create는 읽지 못한 파일을
+    // 보지 않는다). 오류: 파일 경로를 만들 수 없음, 할당 실패.
+    //
+    // 사용 예:
+    //   auto taken = packages.IsPathOccupied(path);
+    //   if (taken && !taken.Value()) { auto made = packages.Create(path, type); }
+    Result<bool> IsPathOccupied(const LogicalPath& path) const noexcept;
+
     // path에 새 패키지와 대표 에셋(type)을 만든다(파일은 첫 Save가 만든다). id가 null이면 새로
     // 발급한다. 패키지·대표 에셋(Id()는 패키지 id)을 한 트랜잭션으로 만들고, initializer가 있으면
     // 공개 전에 Initialize(transaction, 대표 에셋)를 부른 뒤 함께 공개한다(asset-new의 대입 —

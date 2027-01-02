@@ -428,6 +428,16 @@ public:
         return diagnostics_.View();
     }
 
+    // diagnostic(Diagnostics의 것)이 색인에 들지 못한 파일의 것인지다. id나 경로가 겹친 파일은
+    // 저마다 항목이 있어 거짓이다. 읽지 못한 파일의 id를 다른 파일이 쓰고 있을 수 있어 파일
+    // 이름까지 본다. 모든 파일을 읽었는지 알아야 할 때 쓴다(없는 에셋이 정말 없는지).
+    //
+    // 사용 예:
+    //   for (const AssetIndexDiagnostic& diagnostic : index.Diagnostics()) {
+    //       if (index.IsOfUnreadFile(diagnostic)) { ... 없다고 단정하지 않는다 ... }
+    //   }
+    bool IsOfUnreadFile(const AssetIndexDiagnostic& diagnostic) const noexcept;
+
     // 오류: 없으면 NotFound, 같은 id·경로가 둘 이상이면 AlreadyExists(어느 쪽인지 정할 수 없다).
     // FindById는 디스크 항목이 없으면 파생 에셋의 가상 항목도 준다. 그 포인터는 DerivedRevision이
     // 바뀌면 무효다. 경로·목록·태그·참조자 조회에는 가상 항목이 나오지 않는다.

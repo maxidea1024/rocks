@@ -1502,6 +1502,35 @@ Result<void> EditorPackageSet::RebuildOpened(Span<const AssetId> before,
     return Result<void>::Success();
 }
 
+Result<bool> EditorPackageSet::IsPathOccupied(const LogicalPath& path) const noexcept {
+    auto indexed = config_.index->FindByPath(path);
+    if (indexed || indexed.Error() == ErrorCode::AlreadyExists) {
+        return Result<bool>::Success(true);
+    }
+
+    if (indexed.Error() != ErrorCode::NotFound) {
+        return Result<bool>::Failure(indexed.Error());
+    }
+
+    auto owner = FindPathOwner(path, AssetId{});
+    if (!owner) {
+        return Result<bool>::Failure(owner.Error());
+    }
+
+    if (!owner.Value().IsNull()) {
+        return Result<bool>::Success(true);
+    }
+
+    String file(*allocator_);
+    if (auto made = config_.layout->TryMakeFilePath(path, file); !made) {
+        return Result<bool>::Failure(made.Error());
+    }
+
+    platform::FileInfo info;
+    return Result<bool>::Success(
+        static_cast<bool>(Files().Stat(file.View().Data(), file.View().ByteCount(), info)));
+}
+
 Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId type, AssetId id,
                                               AssetDiagnostic* failure,
                                               EditorAssetInitializer* initializer) noexcept {
