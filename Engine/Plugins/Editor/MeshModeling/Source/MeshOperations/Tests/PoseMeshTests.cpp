@@ -72,6 +72,39 @@ TEST(PoseMesh_RestPoseKeepsTheMesh) {
     }
 }
 
+TEST(PoseMesh_PoseVerticesMatchesTheWholeMesh) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const SkinningMatrix bones[] = {Moved(5.0f, 0.0f, 0.0f), QuarterTurn()};
+    const MeshPose pose{bones, {}};
+    REQUIRE(PoseMesh(fixture.mesh, pose, fixture.posed));
+    const Vec3d before = fixture.posed.Position(4);
+
+    const MeshBoneWeight turned[] = {{1, 1}};
+    REQUIRE(fixture.Bind(1, turned));
+    REQUIRE(fixture.Bind(2, turned));
+    const uint32 changed[] = {1, 2};
+    REQUIRE(PoseVertices(fixture.mesh, pose, changed, fixture.posed));
+    CHECK(IsNear(fixture.posed.Position(4), before));
+
+    DynamicMesh whole(fixture.allocator);
+    REQUIRE(whole.CopyFrom(fixture.mesh));
+    REQUIRE(PoseMesh(fixture.mesh, pose, whole));
+    for (const uint32 vertex : whole.Vertices()) {
+        CHECK(IsNear(fixture.posed.Position(vertex), whole.Position(vertex)));
+    }
+
+    const MeshNormalOverlay& normals = *whole.Attributes().Normals();
+    for (const uint32 element : normals.Elements()) {
+        CHECK(IsNear(Vec3d(fixture.posed.Attributes().Normals()->GetValue(element)),
+                     Vec3d(normals.GetValue(element))));
+    }
+
+    const uint32 missing[] = {whole.VertexIdLimit()};
+    CHECK(PoseVertices(fixture.mesh, pose, missing, fixture.posed).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 TEST(PoseMesh_BlendsBonesAndMorphs) {
     Fixture fixture;
     REQUIRE(fixture.Start());

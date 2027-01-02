@@ -13,12 +13,19 @@
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <DynamicMesh/DynamicMesh.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMesh/MeshEditorHost.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/EditorViewportProjection.h>
+#include <EditorViewport/EditorViewportView.h>
 #include <MeshModelingTools/MeshToolSession.h>
 #include <Platform/Clock.h>
 #include <SkeletonView/SkeletonModel.h>
@@ -39,6 +46,8 @@ constexpr StringView CheckedTool = "Smooth";
 constexpr StringView SkinCaptureName = "SkeletalMeshBindSkin.ppm";
 constexpr StringView SkinGroup = "Skin";
 constexpr StringView SkinTool = "BindSkin";
+constexpr StringView PaintCaptureName = "SkeletalMeshEditSkinWeights.ppm";
+constexpr StringView PaintTool = "EditSkinWeights";
 // 도구의 계산은 작업 스레드에서 돈다. 이 시간이 지나도 결과가 없으면 실패다.
 constexpr double ResultSeconds = 60.0;
 
@@ -180,6 +189,82 @@ void CheckBindSkin(SkeletalMeshModeling& modeling, const PanelSelfCheckContext& 
            "cancelling the skin tool removes its colors", passed);
 }
 
+// 카메라에 가장 가까운 정점이다. 가리는 것이 없으므로 그 자리를 누르면 맞는다.
+Optional<Vec3d> NearestShownVertex(const SkeletalMeshEditing& editing,
+                                   const EditorViewportProjection& projection) noexcept {
+    SystemAllocator allocator;
+    Array<Vec3d> positions(allocator);
+    Array<uint32> moved(allocator);
+    Optional<Vec3d> nearest;
+    if (!editing.ReadShownPositions(0, positions, moved)) {
+        return nearest;
+    }
+
+    double least = 0.0;
+    for (const uint32 vertex : moved) {
+        const Vec3d& place = positions[vertex];
+        const double distance = (place - projection.ViewLocation()).LengthSquared();
+        if (projection.WorldToPixel(place) && (!nearest || distance < least)) {
+            nearest = place;
+            least = distance;
+        }
+    }
+
+    return nearest;
+}
+
+// 고른 본의 가중치를 한 번 칠하고 되돌린 뒤 취소한다.
+void CheckEditSkinWeights(SkeletalMeshModeling& modeling, const PanelSelfCheckContext& context,
+                          bool& passed) noexcept {
+    SkeletalMeshEditing& editing = modeling.Editing();
+    SkeletonSelection& selection = modeling.Host().BoneSelection();
+    TransactionHistory& history = modeling.Host().Document().History();
+    SystemAllocator allocator;
+    Array<SkeletonItemRef> picked(allocator);
+    const Span<const SkeletonItem> bones = modeling.Host().Skeleton().Items();
+    if (bones.IsEmpty() || !picked.TryAppend(selection.Items())) {
+        return;
+    }
+
+    const usize records = history.UndoCount();
+    modeling.SelectGroup(SkinGroup);
+    Expect(selection.SelectOne(bones[bones.Size() / 2].ref).IsOk(), "a bone is picked", passed);
+    modeling.StartTool(PaintTool);
+    const EditorViewportView& view = modeling.Host().Viewport().View();
+    if (Expect(editing.Session().IsActive() && DrawSettled(context) &&
+                   !editing.VertexColors().IsEmpty() && !editing.Session().CanAccept(),
+               "the brush shows the weights of the bone", passed)) {
+        const auto projection =
+            EditorViewportProjection::Make(view.Navigation().Camera(), view.PixelSize());
+        const Optional<Vec3d> place =
+            projection ? NearestShownVertex(editing, *projection) : Optional<Vec3d>();
+        const Optional<Vec2d> pixel = place ? projection->WorldToPixel(*place) : Optional<Vec2d>();
+        if (Expect(pixel.HasValue(), "a vertex of the mesh is in the view", passed)) {
+            const usize before = history.UndoCount();
+            EditorViewportPointer pointer;
+            pointer.pixel = *pixel;
+            Expect(editing.Session().OnPress(pointer), "the brush takes the press", passed);
+            editing.Session().OnRelease(pointer);
+            Expect(DrawSettled(context) && editing.Session().CanAccept() &&
+                       history.UndoCount() == before + 1,
+                   "a stroke is one undo step", passed);
+            Expect(context.capture.Execute(PaintCaptureName),
+                   "the capture of the painted weights is written", passed);
+            Expect(history.Undo().IsOk() && DrawSettled(context) && !editing.Session().CanAccept(),
+                   "undo returns the weights", passed);
+        }
+    }
+
+    if (editing.Session().IsActive()) {
+        modeling.CancelTool();
+    }
+
+    selection.Select(Move(picked));
+    Expect(UndoTo(history, records) && DrawSettled(context) && editing.VertexColors().IsEmpty() &&
+               !editing.Session().IsActive(),
+           "cancelling the brush leaves the mesh", passed);
+}
+
 } // namespace skeletal_mesh_modeling_self_check_file
 
 using namespace skeletal_mesh_modeling_self_check_file;
@@ -226,6 +311,7 @@ bool CheckSkeletalMeshModeling(SkeletalMeshModeling& modeling,
         Expect(context.capture.Execute(UndoneCaptureName),
                "the capture of the undone change is written", passed);
         CheckBindSkin(modeling, context, passed);
+        CheckEditSkinWeights(modeling, context, passed);
     }
 
     editing.Session().SetAppliesOnAccept(applies);

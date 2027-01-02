@@ -213,6 +213,32 @@ TEST(SkeletalMeshEditing_VertexColors) {
     CHECK(editing.VertexColors().IsEmpty());
 }
 
+// 가중치와 색의 일부만 바뀐 알림은 보이는 메시와 색을 새로 만들지 않는다.
+TEST(SkeletalMeshEditing_PartialChanges) {
+    ModelingBench bench;
+    REQUIRE(bench.ready);
+    editor::SkeletalMeshEditing& editing = bench.modeling->Editing();
+    bench.modeling->StartTool("Move");
+    const uint32 vertices[] = {0};
+    const LinearColor red[] = {LinearColor(1.0f, 0.0f, 0.0f)};
+    CHECK(editing.UpdateVertexColors(vertices, red).Error() == ErrorCode::NotReady);
+    Array<LinearColor> colors(bench.Memory());
+    REQUIRE(colors.TryResize(editing.ShownMesh().VertexIdLimit()));
+    REQUIRE(editing.ShowVertexColors(colors.View()));
+
+    const uint64 colorRevision = editing.ColorRevision();
+    const uint64 shownRevision = editing.ShownRevision();
+    REQUIRE(editing.UpdateVertexColors(vertices, red));
+    REQUIRE(editing.NoteShownWeights(vertices));
+    CHECK(editing.ColorRevision() == colorRevision && editing.ShownRevision() == shownRevision);
+    CHECK(editing.VertexColors()[0].r == 1.0f && editing.Shown().Colors().Size() == 1u &&
+          editing.Shown().Weights().Size() == 1u);
+
+    const uint32 outside[] = {editing.ShownMesh().VertexIdLimit()};
+    CHECK(editing.UpdateVertexColors(outside, red).Error() == ErrorCode::InvalidArgument);
+    CHECK(editing.UpdateVertexColors(vertices, {}).Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace skeletal_mesh_editing_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

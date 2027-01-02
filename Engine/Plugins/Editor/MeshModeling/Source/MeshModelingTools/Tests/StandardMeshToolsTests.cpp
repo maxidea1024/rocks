@@ -216,10 +216,11 @@ TEST(StandardMeshTools_Registers) {
     ToolsHost host;
     REQUIRE(host.Start());
     CHECK(host.standard.Register(host.tools, {}).Error() == ErrorCode::AlreadyExists);
-    REQUIRE(host.tools.Count() == 3u);
+    REQUIRE(host.tools.Count() == 4u);
     CHECK(host.tools.At(0).id == "Smooth" && host.tools.At(1).id == "Offset" &&
           host.tools.At(0).group == "Deform" && host.tools.At(1).group == "Deform");
     CHECK(host.tools.At(2).id == "BindSkin" && host.tools.At(2).group == "Skin");
+    CHECK(host.tools.At(3).id == "EditSkinWeights" && host.tools.At(3).group == "Skin");
     host.standard.Release();
     CHECK(host.tools.Count() == 0u);
 }

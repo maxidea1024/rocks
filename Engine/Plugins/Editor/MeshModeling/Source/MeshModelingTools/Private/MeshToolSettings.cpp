@@ -9,7 +9,9 @@
 #include <MeshModelingTools/MeshToolHost.h>
 #include <MeshModelingTools/MeshToolSession.h>
 #include <Object/ConstructionContext.h>
+#include <Object/EditObjects.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 
 // 도구 설정 객체를 만들고 지난번 값을 남긴다(Docs/Design/MeshModeling 2.5절 — UE
@@ -21,8 +23,52 @@ void MeshToolSession::SettleEdits(bool keeps) noexcept {
         return;
     }
 
+    // 도구의 한 획이 결과에 들고 기록부가 쉬게 한다.
+    LosePress();
+    EndGesture();
     Call call(*this);
     host_.SettleEdits(keeps);
+}
+
+Result<void> MeshToolSession::EditSetting(StringView field, float value,
+                                          StringView title) noexcept {
+    const ObjectHandle settings = Settings();
+    if (settings.IsNull() || !AcceptsInput()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    TransactionHistory& history = host_.History();
+    ObjectRegistry& objects = history.Registry();
+    PropertyPathBuffer path;
+    if (auto parsed = ParsePropertyPath(objects, history.Access(), settings, field, path);
+        !parsed) {
+        return parsed;
+    }
+
+    auto token = history.BeginToken(title);
+    if (!token) {
+        return Result<void>::Failure(token.Error());
+    }
+
+    FieldValue written(allocator_);
+    written.kind = ValueKind::Float32;
+    written.float32 = value;
+    editsSetting_ = true;
+    auto edited = EditField(objects, history.Access(), Span<const ObjectHandle>(&settings, 1),
+                            path.View(), written, EditChangeKind::Committed, EditOrigin::User);
+    editsSetting_ = false;
+    // 쓴 것이 없으면 빈 Transaction이라 목록에 남지 않는다.
+    auto closed = token.Value().End();
+    if (!edited) {
+        return Result<void>::Failure(edited.Error());
+    }
+
+    const ErrorCode error = edited.Value().firstError;
+    if (error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+
+    return closed;
 }
 
 Result<void> MeshToolSession::MakeSettings(const MeshToolRegistry::Entry& entry,

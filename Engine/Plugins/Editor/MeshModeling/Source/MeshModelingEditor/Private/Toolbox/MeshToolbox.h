@@ -5,7 +5,9 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Object/ObjectHandle.h>
 #include <UiCore/Element.h>
 
@@ -25,6 +27,7 @@ namespace rocks::editor {
 class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
+class EditSkinWeightsLayout;
 class MeshToolAssetPanel;
 struct SkeletalMeshModelingLink;
 
@@ -88,6 +91,9 @@ public:
     InspectorView* Settings() const noexcept {
         return settings_.Get();
     }
+    EditSkinWeightsLayout* SkinWeights() const noexcept {
+        return skinWeights_.Get();
+    }
     MeshToolAssetPanel* AssetPanel() const noexcept {
         return assetPanel_.Get();
     }
@@ -119,6 +125,9 @@ private:
     SharedPtr<ui::Element> titleBar_;
     SharedPtr<ui::TextLabel> toolName_;
     SharedPtr<ui::NoticeBox> notice_;
+    // settings_가 빌려 쓰므로 그보다 먼저 선언한다.
+    UniquePtr<EditSkinWeightsLayout> skinWeights_;
+    InspectorInstanceLayout layouts_[1]{};
     SharedPtr<InspectorView> settings_;
     SharedPtr<MeshToolAssetPanel> assetPanel_;
     ObjectHandle shownSettings_{};
