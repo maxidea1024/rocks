@@ -180,6 +180,12 @@ Result<uint64> RenderTargetScene::DrawMaterial(const RenderTargetRef& target,
     return NoteInGroup(drawing_.Draw(target, material, Move(done)));
 }
 
+Result<uint64> RenderTargetScene::DrawPasses(const RenderTargetRef& target,
+                                             UniquePtr<RenderTargetPassSource> passes,
+                                             RenderTargetDrawDone done) noexcept {
+    return NoteInGroup(drawing_.DrawPasses(target, Move(passes), Move(done)));
+}
+
 void RenderTargetScene::CancelDraw(uint64 number) noexcept {
     drawing_.Cancel(number);
 }

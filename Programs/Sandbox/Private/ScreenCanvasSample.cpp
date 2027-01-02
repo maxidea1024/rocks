@@ -13,6 +13,7 @@
 #include <ScreenCanvas/ScreenCanvasSubsystem.h>
 #include <ScreenCanvas/ScreenHitEvent.h>
 #include <World/Actor.generated.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace sandbox {
 
@@ -29,8 +30,26 @@ constexpr LinearColor Panel{0.0f, 0.0f, 0.0f, 0.6f};
 constexpr float Margin = 24.0f;
 constexpr double DegreesPerSecond = 45.0;
 
+constexpr Vec2 SignSize{240.0f, 96.0f};
+constexpr LinearColor SignColor{0.05f, 0.1f, 0.3f, 1.0f};
+
 Box2<float> RectAt(Vec2 position, Vec2 size) noexcept {
     return Box2<float>(position, position + size);
+}
+
+// 바탕 위의 팻말이다. 화면과 render target에 같은 함수로 그린다.
+void DrawSign(ScreenCanvas& canvas, int64 seconds) noexcept {
+    canvas.DrawBox(RectAt(Vec2(4, 4), SignSize - Vec2(8, 8)), LinearColor::White(), 2.0f);
+    const ScreenVertex corner[] = {{.position = {8, 88}, .color = {1, 0, 0, 1}},
+                                   {.position = {8, 40}, .color = {0, 1, 0, 1}},
+                                   {.position = {56, 88}, .color = {0, 0, 1, 1}}};
+    canvas.FillTriangles(corner);
+    canvas.FillPolygon(Vec2(200, 56), Vec2(24, 24), 48, {0.1f, 0.9f, 0.3f, 0.5f});
+    SystemAllocator allocator;
+    if (auto words = TryFormat(allocator, "Gate {}", seconds); words) {
+        canvas.DrawText(words.Value().View(), SignSize * 0.5f,
+                        {.scale = 2.0f, .centerX = true, .centerY = true, .shadow = true});
+    }
 }
 
 } // namespace
@@ -62,17 +81,54 @@ Result<void> ScreenCanvasSample::OnAwake() noexcept {
         texture_ = found ? found.Value() : AssetId{};
     }
 
+    if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>(); scene != nullptr) {
+        RenderTargetTextureDesc desc;
+        desc.sizeX = static_cast<uint32>(SignSize.x);
+        desc.sizeY = static_cast<uint32>(SignSize.y);
+        if (auto made = scene->RenderTargets().Create(desc); made) {
+            sign_ = made.Value();
+        }
+    }
+
     return canvases->AddSource(*this);
 }
 
 void ScreenCanvasSample::OnTick(const TickContext& context) noexcept {
     seconds_ += context.deltaSeconds;
+    UpdateSign();
+}
+
+void ScreenCanvasSample::UpdateSign() noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    const int64 now = static_cast<int64>(seconds_);
+    if (sign_.IsNull() || now == signSeconds_) {
+        return;
+    }
+
+    signSeconds_ = now;
+    auto* const scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
+    auto* const canvases = GetWorld().GetSubsystem<ScreenCanvasSubsystem>();
+    Result<void> cleared = scene->RenderTargets().Clear(sign_, SignColor);
+    const Result<uint64> drawn = canvases->DrawToRenderTarget(
+        sign_, [now](ScreenCanvas& canvas) noexcept { DrawSign(canvas, now); });
+    if (!cleared || !drawn) {
+        Log::Error(LogScreenCanvasSample, "The sign could not be drawn: {Error}",
+                   ErrorCodeName(cleared ? drawn.Error() : cleared.Error()));
+        (void)scene->RenderTargets().Release(sign_);
+        sign_ = {};
+    }
 }
 
 void ScreenCanvasSample::OnDestroy(EndPlayReason) noexcept {
     if (auto* canvases = GetWorld().GetSubsystem<ScreenCanvasSubsystem>(); canvases != nullptr) {
         // OnAwake가 실패했으면 목록에 없다.
         (void)canvases->RemoveSource(*this);
+    }
+
+    auto* const scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
+    if (scene != nullptr && !sign_.IsNull()) {
+        (void)scene->RenderTargets().Release(sign_);
+        sign_ = {};
     }
 }
 
@@ -82,7 +138,22 @@ void ScreenCanvasSample::DrawScreen(ScreenCanvas& canvas) noexcept {
     DrawShapes(canvas);
     DrawBlends(canvas);
     DrawButton(canvas);
+    DrawSigns(canvas);
     DrawImages(canvas);
+}
+
+void ScreenCanvasSample::DrawSigns(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    if (sign_.IsNull()) {
+        return;
+    }
+
+    // 왼쪽은 바로 그린 것, 오른쪽은 render target이다. 색과 글자가 같아 보여야 한다.
+    const Vec2 corner(canvas.Size().x * 0.5f - SignSize.x - 8.0f, Margin);
+    canvas.DrawTexture(sign_, RectAt(corner + Vec2(SignSize.x + 16.0f, 0), SignSize));
+    const auto moved = canvas.Transform({1, 0, 0, 1, corner.x, corner.y});
+    canvas.FillRect(RectAt({}, SignSize), SignColor);
+    DrawSign(canvas, signSeconds_);
 }
 
 void ScreenCanvasSample::DrawTracking(ScreenCanvas& canvas) const noexcept {

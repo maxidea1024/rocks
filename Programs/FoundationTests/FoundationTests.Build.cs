@@ -705,7 +705,8 @@ public abstract class TestsModule : ModuleRules
         // AU10f5e2).
         ["SoundGraph"] = ["AudioTools"],
         // The screen canvas text tests draw with the prebaked fonts of the world text test support (Docs/Design/ScreenCanvas.ko.md section 5.3).
-        ["ScreenCanvas"] = ["AssetTestFixtures", "WorldText"],
+        // The component tests compile Sparks with the engine schema (section 12.5).
+        ["ScreenCanvas"] = ["AssetTestFixtures", "Font", "Gameplay", "ObjectSerialization", "ScreenCanvasBase", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldText"],
         // The engine shader compile matrix (Docs/Design/EngineShaders section 7.6) compiles the engine shader types RenderBase registers; the shader
         // parameter struct tests compile the generated fixture structs (Docs/Design/ShaderSystem section 16.2 SSD58).
         // The renderer shader tests compile the mesh pass types with the shader compile manager test support (Docs/Design/Renderer section 21.11).

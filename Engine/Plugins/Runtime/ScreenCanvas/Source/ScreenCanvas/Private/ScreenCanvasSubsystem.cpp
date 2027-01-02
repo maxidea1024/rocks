@@ -6,14 +6,18 @@
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <ScreenCanvas/ScreenCanvasSource.h>
+#include <ScreenCanvasBase/ScreenCanvasComponentList.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "ScreenCanvasCVars.h"
+#include "ScreenCanvasComponentSource.h"
 #include "ScreenCanvasHits.h"
 #include "ScreenCanvasLayer.h"
 #include "ScreenCanvasTarget.h"
+#include "ScreenCanvasTargetDraw.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScreenCanvasSubsystem)
 
@@ -41,7 +45,7 @@ struct ScreenCanvasSubsystem::PlayerScreen {
 };
 
 ScreenCanvasSubsystem::ScreenCanvasSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), sources_(allocator), screens_(allocator) {
+    : allocator_(allocator), sources_(allocator), components_(allocator), screens_(allocator) {
 }
 
 ScreenCanvasSubsystem::~ScreenCanvasSubsystem() noexcept = default;
@@ -49,7 +53,8 @@ ScreenCanvasSubsystem::~ScreenCanvasSubsystem() noexcept = default;
 WorldSubsystemType ScreenCanvasSubsystem::Type() noexcept {
     // 화면을 거는 Subsystem보다 먼저 정리되어 스스로 뗀다.
     static const SubsystemKey after[] = {SubsystemKeyOf<ui::WorldWidgetSubsystem>(),
-                                         SubsystemKeyOf<GameplayWorldSubsystem>()};
+                                         SubsystemKeyOf<GameplayWorldSubsystem>(),
+                                         SubsystemKeyOf<ScreenCanvasComponentList>()};
     WorldSubsystemType type;
     type.key = SubsystemKeyOf<ScreenCanvasSubsystem>();
     type.name = "ScreenCanvas";
@@ -116,6 +121,7 @@ void ScreenCanvasSubsystem::Deinitialize(World& world) noexcept {
 
     screens_.Clear();
     sources_.Clear();
+    components_.Clear();
     world_ = nullptr;
     assets_ = nullptr;
 }
@@ -153,6 +159,77 @@ Result<void> ScreenCanvasSubsystem::RemoveSource(ScreenCanvasSource& source) noe
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void ScreenCanvasSubsystem::MoveSource(const ScreenCanvasSource& source, int32 priority) noexcept {
+    for (usize index = 0; index < sources_.Size(); ++index) {
+        if (sources_[index].source != &source) {
+            continue;
+        }
+
+        SourceEntry moved = sources_[index];
+        moved.priority = priority;
+        (void)sources_.TryRemoveAt(index);
+        usize place = 0;
+        while (place < sources_.Size() && sources_[place].priority <= priority) {
+            ++place;
+        }
+
+        // 방금 뺀 자리가 있어 할당하지 않는다.
+        (void)sources_.TryInsert(moved, place);
+        return;
+    }
+}
+
+Result<void> ScreenCanvasSubsystem::AddComponentSource(ObjectHandle component) noexcept {
+    auto made =
+        UniquePtr<ScreenCanvasComponentSource>::TryMake(allocator_, *world_, component, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto room = components_.TryReserve(components_.Size() + 1); !room) {
+        return room;
+    }
+
+    ScreenCanvasComponentSource& source = *made.Value();
+    if (auto added = AddSource(source, source.Priority()); !added) {
+        return added;
+    }
+
+    (void)components_.TryPushBack(Move(made.Value()));
+    return Result<void>::Success();
+}
+
+Result<void> ScreenCanvasSubsystem::SyncComponents() noexcept {
+    const auto* const list = world_->GetSubsystem<ScreenCanvasComponentList>();
+    const Span<const ObjectHandle> shown =
+        list != nullptr ? list->Components() : Span<const ObjectHandle>{};
+    // 목록은 빠지거나 끝에 더해지기만 한다. 껐다 켠 것은 빠지고 끝에 새로 든 것과 같다.
+    usize kept = 0;
+    for (usize index = 0; index < components_.Size();) {
+        ScreenCanvasComponentSource& source = *components_[index];
+        if (kept == shown.Size() || !(shown[kept] == source.Component())) {
+            (void)RemoveSource(source);
+            (void)components_.TryRemoveAt(index);
+            continue;
+        }
+
+        if (source.RefreshPriority()) {
+            MoveSource(source, source.Priority());
+        }
+
+        ++kept;
+        ++index;
+    }
+
+    for (; kept < shown.Size(); ++kept) {
+        if (auto added = AddComponentSource(shown[kept]); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<ScreenCanvasSubsystem::PlayerScreen*>
@@ -196,6 +273,10 @@ ScreenCanvasSubsystem::EnsureScreen(const ui::ScreenDrawContext& context) noexce
 Result<SharedPtr<ui::Element>>
 ScreenCanvasSubsystem::DrawPlayerScreen(const ui::ScreenDrawContext& context) noexcept {
     using Drawn = Result<SharedPtr<ui::Element>>;
+    if (auto synced = SyncComponents(); !synced) {
+        return Drawn::Failure(synced.Error());
+    }
+
     if (sources_.IsEmpty()) {
         screens_.Clear();
         hits_->ForgetAll();
@@ -231,9 +312,12 @@ ScreenCanvasSubsystem::DrawPlayerScreen(const ui::ScreenDrawContext& context) no
     screen.fonts.Begin(assets_);
     ui::PaintList& list = screen.layer->Next();
     app.PreparePaintList(list);
-    const ScreenCanvasTarget target{context,       list,         screen.labels,
-                                    screen.images, screen.fonts, context.viewport.Scale(),
-                                    world_,        hits.Value()};
+    ScreenCanvasTarget target{context.view, list, screen.labels, screen.images, screen.fonts};
+    target.dpiScale = context.viewport.Scale();
+    target.player = context.player;
+    target.playerIndex = context.playerIndex;
+    target.world = world_;
+    target.hits = hits.Value();
     if (auto clipped = list.PushClip(area); !clipped) {
         return Drawn::Failure(clipped.Error());
     }
@@ -274,6 +358,42 @@ ScreenCanvasSubsystem::DrawPlayerScreen(const ui::ScreenDrawContext& context) no
     hits_->Finish(context.player);
     screen.layer->Finish();
     return Drawn::Success(SharedPtr<ui::Element>(screen.layer));
+}
+
+Result<uint64> ScreenCanvasSubsystem::DrawRecorded(const RenderTargetRef& target, Painter painter,
+                                                   void* context,
+                                                   Function<void(Result<void>)> done) noexcept {
+    using Drawn = Result<uint64>;
+    auto* const scene = world_ != nullptr ? world_->GetSubsystem<RenderSceneSubsystem>() : nullptr;
+    if (scene == nullptr) {
+        return Drawn::Failure(ErrorCode::Unsupported);
+    }
+
+    // 줄에 닿기 전의 실패도 열린 묶음의 실패다.
+    RenderTargetScene& targets = scene->RenderTargets();
+    const auto fail = [&](ErrorCode error) noexcept {
+        targets.NoteGroupError(error);
+        return Drawn::Failure(error);
+    };
+    const auto shape = targets.FindShape(target);
+    if (!shape) {
+        return fail(shape.Error());
+    }
+
+    const Vec2 size(static_cast<float>(shape.Value().sizeX),
+                    static_cast<float>(shape.Value().sizeY));
+    auto made = UniquePtr<ScreenCanvasTargetDraw>::TryMake(allocator_, allocator_, *world_, size);
+    if (!made) {
+        return fail(made.Error());
+    }
+
+    if (auto drawn = made.Value()->Draw(ScreenCanvasServices::Find(*world_), painter, context);
+        !drawn) {
+        return fail(drawn.Error());
+    }
+
+    return targets.DrawPasses(target, UniquePtr<RenderTargetPassSource>(Move(made.Value())),
+                              Move(done));
 }
 
 void ScreenCanvasSubsystem::HidePlayerScreen(ObjectHandle player) noexcept {

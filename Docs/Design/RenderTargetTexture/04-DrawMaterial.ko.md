@@ -210,6 +210,7 @@ auto read = targets.Read(output);
 ```
 
 - **`Copy(destination, source)`**는 mip 0을 그대로 옮긴다. 둘 다 2D이고 크기와 형식이 같아야 한다. 묶음 밖에서도 부를 수 있고 늘 줄에 선다. 요청의 종류 `RenderTargetDrawKind::Copy`이고, 렌더러는 Copy pass 하나로 한다. 자동 mip은 그리기와 같이 만든다.
+- **`DrawPasses(target, passes, done)`**는 다른 모듈의 pass로 그린다(요청의 종류 `Passes`). 순서, 취소, `done`, 대상의 제한은 `DrawMaterial`과 같다. 줄은 내용을 모르고 `RenderTargetPassSource`에 물어 준비와 사본을 얻는다. [ScreenCanvas 7장](../ScreenCanvas.ko.md)이 쓴다.
 - **올리기와 읽기는 lane 작업이다.** packet에 싣지 않는다. 앞선 요청의 결과가 모두 온 뒤에 줄이 lane에 올린다. 그 전에 올리면 앞 그리기가 새 값을 읽거나, `NotReady`로 돌아와 다시 그릴 내용을 놓친다. 그 뒤의 요청은 같은 프레임에 이어진다. 그래서 읽고 다시 올리는 자리마다 결과가 돌아오는 시간(두세 프레임)이 든다.
 - **올리기**는 mip 0이면 자동 mip을 다시 만들고 쓰기를 스스로 끝낸다. 픽셀을 `RenderBlob`으로 넘기면 복사하지 않는다.
 - **읽기**의 번호는 부른 자리에서 정해진다. lane에 올리기 전에 대상의 모양이 바뀌면 그 읽기는 `StaleHandle`이다.

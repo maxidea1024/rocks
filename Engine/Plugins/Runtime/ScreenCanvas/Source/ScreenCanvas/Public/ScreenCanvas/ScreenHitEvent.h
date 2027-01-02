@@ -4,18 +4,10 @@
 #include <Core/Text/StringView.h>
 #include <InputActions/InputKey.h>
 #include <Object/ObjectHandle.h>
+#include <ScreenCanvasBase/ScreenHitEventKind.h>
 #include <World/Pointer/PointerHitSource.h>
 
 namespace rocks {
-
-// 눌림 영역에 일어난 일이다.
-enum class ScreenHitEventKind : uint8 {
-    Pressed,
-    // 누른 영역에 온다. 밖에서 놓아도 온다(inside가 거짓).
-    Released,
-    Entered,
-    Left
-};
 
 // ScreenCanvasSource::OnHitArea가 받는 값이다. 그 호출 동안만 쓴다.
 struct ScreenHitEvent {

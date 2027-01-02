@@ -787,6 +787,47 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
     return Result<UiFrameBatch>::Success(copy);
 }
 
+namespace {
+
+// RecordTargetPasses가 arena에 두는 요청이다. 소멸자는 불리지 않는다.
+class TargetBatchPasses final : public render::RenderTargetPasses {
+public:
+    TargetBatchPasses(UiLaneRenderer& renderer, const UiFrameBatch& batch) noexcept
+        : renderer_(renderer), batch_(batch) {
+    }
+
+    Result<void> AddPasses(const render::RenderTargetPassContext& context) const noexcept override {
+        return renderer_.AddTargetBatch(context, batch_);
+    }
+
+private:
+    UiLaneRenderer& renderer_;
+    UiFrameBatch batch_;
+};
+
+} // namespace
+
+Result<const render::RenderTargetPasses*>
+LaneUiRenderer::RecordTargetPasses(FrameArena& arena, const DrawBatch& batch) noexcept {
+    using Recorded = Result<const render::RenderTargetPasses*>;
+    for (const DrawCommand& command : batch.Commands()) {
+        if (command.operation != PaintOperation::Draw) {
+            return Recorded::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 그리는 머티리얼과 텍스처의 보류한 작업이 이 프레임보다 먼저 렌더 lane에 가야 한다.
+    FlushMaterialUpdates();
+    PostUploadSubmit();
+    auto copied = CopyBatch(arena, batch);
+    if (!copied) {
+        return Recorded::Failure(copied.Error());
+    }
+
+    auto passes = arena.TryNew<TargetBatchPasses>(laneRenderer_, copied.Value());
+    return passes ? Recorded::Success(passes.Value()) : Recorded::Failure(passes.Error());
+}
+
 Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
                                                     UiDrawBuffer& buffer) noexcept {
     using ResultType = Result<UiFramePacket>;

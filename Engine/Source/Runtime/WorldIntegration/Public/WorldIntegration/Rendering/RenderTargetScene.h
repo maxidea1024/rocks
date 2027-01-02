@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
@@ -93,6 +94,13 @@ public:
     //   if (!drawn) { /* 부른 자리에서 알 수 있는 까닭이다 */ }
     Result<uint64> DrawMaterial(const RenderTargetRef& target, const SceneMaterialRef& material,
                                 RenderTargetDrawDone done = {}) noexcept;
+    // 다른 모듈의 pass로 target에 그린다(Docs/Design/ScreenCanvas 7장). 순서, done, 취소, 돌려주는
+    // 값과 오류는 DrawMaterial과 같다. passes는 요청이 끝날 때까지 갖고 지운다. 실패해도 지운다.
+    // passes가 target을 읽으면 InvalidArgument다. 게임 코드는 보통 이것이 아니라 그 모듈의 함수를
+    // 부른다(ScreenCanvasSubsystem::DrawToRenderTarget).
+    Result<uint64> DrawPasses(const RenderTargetRef& target,
+                              UniquePtr<RenderTargetPassSource> passes,
+                              RenderTargetDrawDone done = {}) noexcept;
     // done을 부르지 않게 하고, 아직 보내지 않은 요청이면 버린다. 이미 보낸 요청은 그려질 수 있다.
     // 모르는 번호나 끝난 번호는 무시한다.
     void CancelDraw(uint64 number) noexcept;
@@ -127,6 +135,12 @@ public:
     // 볼 수 없는 쪽이 부른 뒤 누가 틀렸는지 가린다.
     ErrorCode GroupError() const noexcept {
         return drawing_.GroupError();
+    }
+    // 이 객체를 부르기 전에 실패한 쓰기를 열린 묶음의 실패로 적는다. 그러지 않으면 그 그림이 빠진
+    // 채로 EndGroup의 done이 성공을 받는다. render target에 그리는 다른 모듈의 함수가 부른다
+    // (ScreenCanvasSubsystem::DrawToRenderTarget). 열린 묶음이 없으면 아무 일도 하지 않는다.
+    void NoteGroupError(ErrorCode error) noexcept {
+        drawing_.NoteGroupError(error);
     }
 
     // 다음에 부를 때까지 열린 묶음이 target에 쓰는 것을 거절한다(InvalidArgument와 Warning). 빈
@@ -212,7 +226,7 @@ private:
     template <class T>
     Result<T> NoteInGroup(Result<T>&& result) noexcept {
         if (!result) {
-            drawing_.NoteGroupError(result.Error());
+            NoteGroupError(result.Error());
         }
 
         return Move(result);

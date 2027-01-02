@@ -147,7 +147,7 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
         // 장면 하나의 실패는 RendererLaneScenes가 Error로 남기고 나머지를 그린다.
         (void)scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                              context.FrameNumber(), packet.scenes, packet.removedScenes, outputs_,
-                             retired_);
+                             retired_, nullptr, &context);
         auto executed = graph.Execute();
         if (!executed) {
             ++stats_.framesFailed;
