@@ -1,6 +1,6 @@
 #pragma once
 
-// 따라가는 색인과 고정 형상에 넣는 요소 값을 만든다(Docs/Design/Navigation 4.10절 NV4a3a).
+// 따라가는 색인에 넣는 요소 값을 만든다(Docs/Design/Navigation 4.10절 NV4a3a).
 #include "NavCollectedRange.h"
 #include "NavElementIndex.h"
 
@@ -29,8 +29,10 @@ NavElementKind ClassifyElement(PrimitiveComponent& primitive) noexcept;
 // 갱신 방식이 이 종류의 바뀜을 받는지다(DynamicModifiersOnly는 modifier와 link만 받는다).
 bool AcceptsKind(NavRuntimeGeneration generation, NavElementKind kind) noexcept;
 
-// PrimitiveComponent::SetNavigationTrackTag에 줄 값이다. 받지 않는 종류는 0이다.
-uint8 TrackTagOf(NavRuntimeGeneration generation, NavElementKind kind) noexcept;
+// PrimitiveComponent::SetNavigationTrackTag에 줄 값이다. 따라가지 않는 종류는 0이다. 활성 tile
+// 모드(activeTiles)의 DynamicModifiersOnly는 tile을 다시 짓지 않는 형상도 색인에서
+// 따라간다(14.5절).
+uint8 TrackTagOf(NavRuntimeGeneration generation, NavElementKind kind, bool activeTiles) noexcept;
 
 // 종류의 dirty 영역 표지다.
 uint8 DirtyFlagOf(NavElementKind kind) noexcept;

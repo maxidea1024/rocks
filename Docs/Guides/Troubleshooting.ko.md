@@ -205,6 +205,9 @@
 | D3D11에서만 셰이더의 비트 계산이 틀리거나, adaptive 가상 텍스처가 끝내 선명해지지 않는다 | 7.109 |
 | EngineTests와 Commandlet은 되는데 Sandbox만 `undefined symbol`로 링크되지 않는다 | 7.98 |
 | 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다 | 7.111 |
+| DLSS를 켜면 매끈한 구름이나 하늘에 8픽셀 간격의 옅은 격자가 보인다 | 7.110 |
+| 가상 그림자 자기 시험이 그림은 맞는데 실패한다 | 7.112 |
+| D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다 | 7.113 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1579,6 +1582,7 @@
 - **원인:** DLSS 모델 K가 남기는 무늬다. 모델을 Auto로 두어도 Quality와 Native AA에서 같은 무늬가 나온다. render 너비가 1280이든 1920이든 출력에서 8픽셀 간격이라 구름 입력에서 온 것이 아니다. 같은 장면을 모델 M과 L로 그리면 없다.
 - **고침:** 엔진에서 고칠 곳을 찾지 못했다. 무늬가 거슬리면 DLSS 모델을 M이나 L로 고른다. 비용이 크다: 3070 Ti, 3440×1440 Quality에서 DLSS의 GPU 시간이 Auto 1.81 ms, M 5.61 ms, L 7.02 ms다(한 번씩 잰 중앙값). 노출 입력(DLSS 자동 노출)이 무늬의 세기를 바꾸는지는 아직 보지 않았다.
 - **찾는 법:** 화면에 고정된 무늬는 render 크기를 바꿔 간격을 잰다. 출력 픽셀 기준으로 그대로면 업스케일러가 만든 것이고, render 크기를 따라 바뀌면 입력에 있던 것이다.
+
 ### 7.111 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다
 
 - **증상:** 리플렉션 헤더를 고치지 않았는데 `Rocks metadata:` 줄에 `0 up to date (skipped)`가 나온다. 큰 타깃에서는 이 단계만 몇 분이 걸린다.
@@ -1599,6 +1603,14 @@
   5. page가 올라오는 동안, WPO처럼 제자리에서 변하는 물체는 성기게 그려도 페이지에 적지 않는다.
 - **알려진 실패:** "the clusters take the rasters that the settings choose" 다섯 줄은 엔진의 결함이다. 작은 cluster도 모두 하드웨어로 간다. 그림은 맞다. 고침은 커밋 9dd913dcc9이고 다음 렌더 묶음에서 들어간다([12.5절](../Design/VirtualShadows/12-SoftwareRaster.ko.md)).
 - **찾는 법:** `--self-test-scenes=VIRTUALSHADOW,POLYTE`로 이 검사만 돌린다. 장면만 고르면 이 검사는 돌지 않는다.
+
+### 7.113 D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다
+
+- **증상:** D3D11의 NVIDIA GPU에서만 compute의 결과가 틀린다. D3D12, Vulkan, WARP에서는 맞다. 처음 본 곳은 지형 전역 거리장의 시험이다. 필요 없는 page가 잡히고, 그 수가 몇 번을 돌려도 같았다.
+- **원인:** 드라이버의 결함이다. 한 버퍼를 작은 UAV로 지운 뒤, 같은 자리에서 시작하는 더 큰 UAV로 같은 값을 지우면 둘째 `ClearUnorderedAccessViewUint`가 사라진다. 사이에 셰이더의 쓰기나 다른 값의 지우기가 있으면 사라지지 않는다. `Flush`는 소용이 없다. 렌더 그래프의 풀이 크기가 다른 버퍼를 한 장치 버퍼에 이어 쓰면서 이 순서가 생겼다.
+- **고침:** `D3D11Device::ClearWritableBufferView`가 지우기 앞에 그 view의 `DiscardView`를 부른다. 어차피 모두 덮어쓰는 범위이고, view 밖의 값은 남는다.
+- **확인:** RTX 3070 Ti, 드라이버 32.0.15.6094(2027-01-02)에서 즉시와 지연 context, raw와 R32Uint view가 모두 같았다. 시험은 Sandbox `--self-test --self-test-device=d3d11`의 "a clear through a larger view after a smaller one fills the whole larger view"다. WARP에서는 결함이 없어 하드웨어에서 돌려야 잡힌다.
+- **찾는 법:** 버퍼를 이어 쓰지 않게 했을 때만 맞으면 지우기를 의심한다. 그 지우기를 `UpdateSubresource`로 바꿔 맞아지면 이 결함이다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

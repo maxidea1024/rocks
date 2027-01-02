@@ -283,6 +283,42 @@ TEST(LevelNavigationCook_WarnsAgentsTheMapMisses) {
     }
 }
 
+// tile 표면이 없는 데이터는 실행 중 modifier를 따르는 게임에서만 알린다.
+TEST(LevelNavigationCook_WarnsDataWithoutSurfaces) {
+    const struct {
+        const char* name;
+        bool surfaces;
+        bool follows;
+        bool strictlyStatic;
+        uint32 warnings;
+    } cases[] = {{"level-navigation-cook-surfaces-none", false, true, false, 1},
+                 {"level-navigation-cook-surfaces-kept", true, true, false, 0},
+                 {"level-navigation-cook-surfaces-static", false, false, false, 0},
+                 {"level-navigation-cook-surfaces-fixed-map", false, true, true, 0}};
+    for (const auto& row : cases) {
+        const Array<uint8> whole = StripNavigation(0.0, row.surfaces);
+        REQUIRE(!whole.IsEmpty());
+        DescriptorLogs logs("has no tile surfaces");
+        REQUIRE(logs.started);
+        RecordingNavigation navigation;
+        DescriptorScene scene(row.name);
+        REQUIRE(scene.ready);
+        REQUIRE(scene.world->With<WorldSettings>(
+            scene.world->LevelWorldSettings(scene.level), [&](WorldSettings& value) noexcept {
+                value.navigation.strictlyStatic = row.strictlyStatic;
+            }));
+        REQUIRE(SaveWith(scene, navigation, whole.View(), false));
+        LevelCookProcessor processor(scene.env.allocator);
+        processor.SetNavigationFollowsModifiers(row.follows);
+        CellCookOptions options;
+        options.processor = &processor;
+        CellCook cooked(scene.env.allocator);
+        REQUIRE(CookMain(scene, cooked, options));
+        logs.Pump();
+        CHECK(logs.counter.warnings == row.warnings);
+    }
+}
+
 // 묶음은 주 격자에 든다. 전용 서버가 그 격자를 읽지 않으면 서버에 navmesh가 없으므로 알린다.
 TEST(LevelNavigationCook_WarnsClientOnlyGrid) {
     const Array<uint8> whole = StripNavigation(0.0);

@@ -575,6 +575,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
+    if (navigationFollowsModifiers_) {
+        if (auto warned = navigation.WarnSurfaceless(streaming.mapNavigation); !warned) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
     // 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(2.4절 — 저장과 같은 규칙).
     level_detail::LevelCookReferenceReader reader(context);
     for (const UniquePtr<level_detail::LevelEmbedSource>& source : embedding.sources) {
@@ -926,10 +932,9 @@ Result<void> ConfigureLevelCookNavigation(LevelCookProcessor& processor,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    const auto* navigation = static_cast<const NavigationSettings*>(found);
     Array<NavAgentFingerprint> expected(*processor.allocator_);
-    if (auto made = NavSettingsFingerprints(static_cast<const NavigationSettings*>(found), *names,
-                                            expected);
-        !made) {
+    if (auto made = NavSettingsFingerprints(navigation, *names, expected); !made) {
         Log::Error(LogLevelCook,
                    "The project navigation agent fingerprints could not be computed ({Error})",
                    ErrorCodeName(made.Error()));
@@ -937,6 +942,8 @@ Result<void> ConfigureLevelCookNavigation(LevelCookProcessor& processor,
     }
 
     processor.SetNavigationFingerprints(Move(expected));
+    processor.SetNavigationFollowsModifiers(navigation->runtimeGeneration ==
+                                            NavRuntimeGeneration::DynamicModifiersOnly);
     return Result<void>::Success();
 }
 

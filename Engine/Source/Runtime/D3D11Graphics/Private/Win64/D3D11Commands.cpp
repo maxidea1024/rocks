@@ -1010,6 +1010,12 @@ Result<void> D3D11Device::ClearWritableBufferView(BufferViewHandle view, uint32 
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    // 작은 view로 지운 뒤 같은 자리에서 시작하는 더 큰 view로 같은 값을 지우면, 사이에 쓰기가 없을
+    // 때 NVIDIA 드라이버(32.0.15.6094, RTX 3070 Ti)가 둘째 지우기를 건너뛴다. 그래프 풀의 버퍼를
+    // 크기가 다른 자원이 이어 쓸 때 이 순서가 된다. view의 내용을 버린다고 먼저 알리면 건너뛰지
+    // 않는다. 어차피 모두 덮어쓰는 범위이고 view 밖의 값은
+    // 남는다(Docs/Guides/Troubleshooting 7.113).
+    deferred_->DiscardView(record->uav.Get());
     const UINT values[4] = {value, value, value, value};
     deferred_->ClearUnorderedAccessViewUint(record->uav.Get(), values);
     return Result<void>::Success();

@@ -29,8 +29,9 @@ public sealed class LevelEditor : EngineModuleRules
     // WorldIntegration: viewport picking maps render instance ids to components and the selection outline marks components (section 42.9 items 4-5).
     // UiWorld: the debug text element drawn over the level viewport (section 37.19).
     // SparksTools: the level script commands find script files and check new ones (Docs/Design/LevelScript section 11.10 LS4c4).
+    // EngineAssets: the build-navigation command waits until the meshes of a level are loaded (Docs/Design/Navigation section 14.12).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
          "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor", "EditorViewport", "RenderData", "ObjectSerialization",
-         "Renderer", "WorldIntegration", "UiWorld", "SparksTools"];
+         "Renderer", "WorldIntegration", "UiWorld", "SparksTools", "EngineAssets"];
 }

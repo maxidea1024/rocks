@@ -43,8 +43,12 @@ internal sealed class IncludeCheck
 
     private readonly ConcurrentDictionary<string, string> folders = new(StringComparer.Ordinal);
 
-    public IncludeCheck(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string output, Func<string, string>? readText = null)
+    // 이름 목록의 해시에 적는 디렉터리의 철자다. 작업 사본의 자리를 바꿔 적으면 다른 작업 사본이 같은 값을 얻는다(공유 저장소).
+    private readonly Func<string, string> spelling;
+
+    public IncludeCheck(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string root, string output, Func<string, string>? readText = null)
     {
+        spelling = new WorkspacePaths(root, output).Normalize;
         Mode = mode;
         this.readText = readText ?? File.ReadAllText;
         applicable = plan.Actions.Count(Applies);
@@ -68,7 +72,7 @@ internal sealed class IncludeCheck
     /// 알리고 null을 돌려준다.
     /// </summary>
     /// <exception cref="IOException">켠 방식에서 목록을 읽을 수 없다(<see cref="UnauthorizedAccessException"/>도 그대로 나간다).</exception>
-    public static IncludeCheck? Start(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string output)
+    public static IncludeCheck? Start(NativeIncludeCheck mode, NativePlan plan, NativeToolchain toolchain, string root, string output)
     {
         if (mode == NativeIncludeCheck.Off)
         {
@@ -78,7 +82,7 @@ internal sealed class IncludeCheck
 
         try
         {
-            var check = new IncludeCheck(mode, plan, toolchain, output);
+            var check = new IncludeCheck(mode, plan, toolchain, root, output);
             check.Prepare();
             return check;
         }
@@ -472,8 +476,8 @@ internal sealed class IncludeCheck
     {
         IncludeInventory files = inventory.Value;
         IEnumerable<string> directories = action.HeaderDirectories.Select(IncludeInventory.Trim);
-        return Fingerprints.Strings([.. directories.SelectMany(directory => new[] { directory, files.NamesDigest(directory) }), "beside",
+        return Fingerprints.Strings([.. directories.SelectMany(directory => new[] { spelling(directory), files.NamesDigest(directory) }), "beside",
             // 연 파일의 폴더는 바로 아래만 본다.
-            .. Beside(dependencies).SelectMany(directory => new[] { directory, files.NamesDigest(directory, false) })]);
+            .. Beside(dependencies).SelectMany(directory => new[] { spelling(directory), files.NamesDigest(directory, false) })]);
     }
 }

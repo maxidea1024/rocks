@@ -299,7 +299,8 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
     TransactionHistory& history = document->History();
     ObjectRegistry& registry = history.Registry();
     const ObjectAccessContext& access = history.Access();
-    if (!CheckTargets(*document, registry, access, targets, result)) {
+    if (!CheckValueTargets(*document, registry, access, targets, path, ToEditOrigin(header.origin),
+                           result)) {
         return result;
     }
 
@@ -314,6 +315,10 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
                     ToEditOrigin(header.origin), result) ||
         !CheckValue(registry, access, targets, path, value, header.origin, clamped, writeValue,
                     result)) {
+        return result;
+    }
+
+    if (!CheckValueIssue(*document, targets, *writeValue, result)) {
         return result;
     }
 
@@ -631,7 +636,8 @@ CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
     TransactionHistory& history = document->History();
     ObjectRegistry& registry = history.Registry();
     const ObjectAccessContext& access = history.Access();
-    if (!CheckTargets(*document, registry, access, targets, result)) {
+    if (!CheckValueTargets(*document, registry, access, targets, path, ToEditOrigin(header.origin),
+                           result)) {
         return result;
     }
 
@@ -729,6 +735,10 @@ CommandResult EditCommands::StepInteractive(const CommandHeader& header, const F
     const FieldValue* writeValue = &value;
     if (!CheckValue(registry, access, drag->targets.View(), drag->Path(), value, drag->origin,
                     clamped, writeValue, result)) {
+        return result;
+    }
+
+    if (!CheckValueIssue(*document, drag->targets.View(), *writeValue, result)) {
         return result;
     }
 

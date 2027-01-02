@@ -776,8 +776,8 @@ private:
     dxgi::DisplayQuery displays_;
     ComRef<ID3D11Device5> device_;
     ComRef<ID3D11DeviceContext4> immediate_;
-    // 프레임 기록 context다(소유 스레드 전용).
-    ComRef<ID3D11DeviceContext> deferred_;
+    // 프레임 기록 context다(소유 스레드 전용). DiscardView를 쓰므로 11.1의 것이다.
+    ComRef<ID3D11DeviceContext1> deferred_;
     ComRef<ID3DUserDefinedAnnotation> annotation_;
     ComRef<ID3D11InfoQueue> infoQueue_;
     ComRef<IDXGIInfoQueue> dxgiInfoQueue_;

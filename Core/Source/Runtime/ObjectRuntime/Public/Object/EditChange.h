@@ -163,6 +163,8 @@ struct EditQuery {
     Guid memberField{};
     PropertyPath path{};
     EditOrigin origin = EditOrigin::User;
+    // 하려는 변경의 종류다. 기본값으로 되돌리기만 받는 거부가 이것으로 가린다.
+    EditChangeKind kind = EditChangeKind::Committed;
 };
 
 // undo·redo가 객체 하나에 되쓴 필드들이다(AfterUndo — UE PostEditUndo, 관찰자 OnUndoApplied —

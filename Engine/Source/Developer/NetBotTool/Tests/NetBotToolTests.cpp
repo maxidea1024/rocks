@@ -838,7 +838,9 @@ TEST(NetBotReport_WritesWhatHappened) {
     CHECK(is(root.Find("bots").Find("late_pct"),
              100.0 * static_cast<double>(status.lateSteps) / static_cast<double>(status.steps)));
     CHECK(is(root.Find("upstream").Find("probes"), static_cast<double>(status.probes)));
-    CHECK(is(root.Find("upstream").Find("loss_pct"), 0.0));
+    // 실제 시계로 도므로 바쁜 컴퓨터에서는 늦은 것이 손실로 세어질 수 있다.
+    CHECK(is(root.Find("upstream").Find("loss_pct"),
+             100.0 * static_cast<double>(status.lostProbes) / static_cast<double>(status.probes)));
     CHECK(root.Find("levels").Size() == 0); // 따르지 않았다
     CHECK(root.Find("client_input").GetString() == StringView("none"));
 }

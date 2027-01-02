@@ -1,5 +1,7 @@
 #include <Base/Compiler.h>
 
+#include "PlacedPrefabStructure.h"
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <EditorBackend/WorldEditing/ComponentDuplicate.h>
@@ -97,7 +99,16 @@ Result<ComponentDuplicateRefusal> CheckComponentDuplicate(World& world,
     }
 
     if (IsPlacedPrefabObject(world, owner)) {
-        return Out::Success(ComponentDuplicateRefusal::PrefabInstance);
+        // 레벨은 인스턴스에 더한 것의 이벤트 바인딩을 저장하지 못한다.
+        auto bound =
+            detail::HasSavedEventBindings(world.Objects().ObjectAllocator(), world, component);
+        if (!bound) {
+            return Out::Failure(bound.Error());
+        }
+
+        if (bound.Value() || detail::PlacedEditIssue(world, owner) != CommandIssue::None) {
+            return Out::Success(ComponentDuplicateRefusal::PrefabInstance);
+        }
     }
 
     auto lease = world.Objects().AcquireType(world.Access(), component);

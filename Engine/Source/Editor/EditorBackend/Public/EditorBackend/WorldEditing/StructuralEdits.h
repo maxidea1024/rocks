@@ -115,6 +115,10 @@ ROCKS_EDITORBACKEND_API Result<void> SpawnActorsRecorded(TransactionHistory& his
 // 같은 루트 밖 부모(바깥 또는 다른 삭제 루트)에 붙어 있으면 떼고, 삭제 집합 밖 자식을 뗀다. undo는
 // 되살린 뒤 원래 부모·socket·상대 Transform으로 다시 붙인다.
 //
+// 레벨에 놓은 prefab 인스턴스의 Actor는 인스턴스 전체를 지운다(Docs/Design/Prefab/
+// 38-Pf10Stages.ko.md 16.45.17절). 목록에 인스턴스가 있으면 하나라도 지우지 못했을 때 모두
+// 되살린다. 읽기 전용 레벨의 인스턴스와 추적하지 않는 인스턴스의 Actor는 Unsupported다.
+//
 // 오류: 공통 규칙의 오류, 빈 목록·중복·파괴 대기 Actor InvalidArgument, 회수할 수 없는 때(Borrow·
 // 생성 트랜잭션 중 — ObjectRegistry::CheckCollectSafepoint) Busy, 이 World의 Actor가
 // 아님(GetActorState의 오류), 떼기 오류(SceneComponent::Detach — 끊기·떼기를 되돌린다), 끊기

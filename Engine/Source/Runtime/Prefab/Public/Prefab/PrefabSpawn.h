@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -9,11 +10,13 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/FieldCodecPolicy.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabOverrideIssue.h>
+#include <World/ComponentAnchorFrame.h>
 #include <World/Physics/SpawnCollisionMethod.h>
 #include <World/WorldTypes.h>
 
@@ -38,7 +41,6 @@
 namespace rocks {
 
 class World;
-struct ComponentAnchorFrame;
 struct PrefabOverrideSet;
 
 // 프리팹 파생 Entity ID 도메인이다(12.4절 — 형식을 바꾸면 버전을 올린다).
@@ -114,6 +116,30 @@ ROCKS_PREFAB_API Guid PrefabInstanceKey(const Guid& levelInstanceGuid,
 struct PrefabDetachedInstance {
     UniquePtr<PrefabInstanceRecord> record;
     AssetLease lease;
+};
+
+// World에서 없앤 추적 인스턴스다(PrefabWorld::RemoveInstance —
+// Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.17절, 편집기 삭제의 undo 상태). 객체의 값은 들어
+// 있지 않다. 부르는 쪽이 없애기 전에 그래프 스냅샷을 찍어 두고, 같은 handle로 만든 뒤
+// RestoreInstance에 넘긴다. 이동 전용이다.
+struct PrefabRemovedInstance {
+    explicit PrefabRemovedInstance(Allocator& allocator) noexcept
+        : entityIds(allocator), rootFrames(allocator), liveNodes(allocator), liveAdded(allocator) {
+    }
+
+    // 추적 항목이다. actors는 없앨 때 살아 있던 Actor다.
+    UniquePtr<PrefabInstanceRecord> record;
+    // 원형 사용 자리의 lease 사본이다(없었으면 무효).
+    AssetLease lease;
+    // record->actors와 같은 순서의 레벨 지역 Entity ID와 루트 앵커 frame이다.
+    Array<Guid> entityIds;
+    Array<ComponentAnchorFrame> rootFrames;
+    // 없앨 때 살아 있던 노드의 번호다(record->nodes와 record->added). 없는 동안 스크립트를 다시
+    // 올려 만들지 못한 노드를 사용자가 지운 노드와 가른다.
+    Array<uint32> liveNodes;
+    Array<uint32> liveAdded;
+    // 레벨의 배치를 펼친 Actor였는지다(World::IsActorFromLevel).
+    bool fromLevel = false;
 };
 
 // 한 층 풀기가 남기는 추적 항목 하나다(PrefabWorld::SplitInstance 입력 — Docs/Design/Prefab/
@@ -311,6 +337,42 @@ public:
     // 않고 detached는 그대로다.
     Result<PrefabInstanceId> AttachInstance(PrefabDetachedInstance& detached) noexcept;
 
+    // id 추적 인스턴스의 살아 있는 Actor를 모두 World에서 없애고 추적 항목을 out에 넘긴다(Docs/
+    // Design/Prefab/38-Pf10Stages.ko.md 16.45.17절 — 편집기 삭제). 슬롯은 빈 hold가 잡아 같은
+    // handle로 되살릴 수 있다(Actor는 out.record->actors 순서 — 그래프 스냅샷의 루트도 이 순서여야
+    // 한다). id는 낡고 원형 사용 계수는 그만큼 준다. 정리와 회수(World::Settle, Collect)는 부르는
+    // 쪽이 한다. 편집 World 전용이고 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   PrefabRemovedInstance removed(allocator);
+    //   ObjectSlotHold hold;
+    //   ... 그래프 스냅샷을 찍는다 ...
+    //   if (auto gone = prefabs.RemoveInstance(id, hold, removed); !gone) { return gone; }
+    //
+    // 오류: 무효·낡은 id StaleHandle, 살아 있는 Actor 없음·사용 자리 없음 InvalidArgument(Error
+    // 로그 — 계약 위반), World::DestroyActors의 오류, lease 사본·할당 실패 — 실패하면 아무것도
+    // 바뀌지 않는다(out은 비운다).
+    Result<void> RemoveInstance(PrefabInstanceId id, ObjectSlotHold& hold,
+                                PrefabRemovedInstance& out) noexcept;
+
+    // RemoveInstance가 없앤 인스턴스를 다시 넣는다(삭제의 undo). roots는 되살려 공개했지만 아직
+    // World에 넣지 않은 Actor이고 removed.record->actors의 순서다. 만들지 못한 Actor(없는 동안
+    // 스크립트 클래스가 사라짐)는 빠져도 된다. 앵커, frame, 장부 칸, Entity ID는 없앨 때와 같고
+    // Actor는 실행 중 생성 목록의 끝에 든다. 없앨 때 살아 있었는데 지금 없는 노드는 스크립트
+    // 재생성이 잃은 노드로 적는다(PrefabInstanceRecord::lostNodes·unapplied). 클래스가 선언을 잃은
+    // 노드는 원형에서도 뺀다(RefreshVanishedInstances). 성공하면 removed는 비고 새 id를 돌려준다.
+    // 편집 World 전용이고 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   auto restored = prefabs.RestoreInstance(removed, roots);
+    //
+    // 오류: null record·빈 roots·roots가 actors의 순서가 아님 InvalidArgument, 편집 World가 아님
+    // Unsupported, 같은 열쇠의 인스턴스가 있음 AlreadyExists, World::AdoptActors의 오류, 등록
+    // hook이 실패함 DependencyFailed, lease 사본·할당 실패. 실패하면 roots를 없애고 removed는
+    // 그대로다. DependencyFailed면 그 Actor들이 파괴 대기이므로 정리하고 회수한 뒤에 다시 만든다.
+    Result<PrefabInstanceId> RestoreInstance(PrefabRemovedInstance& removed,
+                                             Span<RootRef<Object>> roots) noexcept;
+
     // id 추적 항목(I)을 나눈다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O5 — 편집기 한
     // 층 풀기, 원자 연산 하나): bodyActors는 영속 목록으로 옮기고(World::MoveActorsToList(Placed) —
     // 장부 칸 0, 본문이 된다), parts마다 J 항목을 넣고 그 Actor의 장부 칸을 J 원형 사용 자리·J 항목
@@ -387,6 +449,10 @@ private:
     // 추적 항목 하나의 handle을 옮기고 잃은 노드의 override를 고아로 남긴다(바꾼 handle 수).
     uint32 RemapInstance(PrefabInstanceRecord& record, ActorRegenerationRemap remap,
                          void* user) noexcept;
+    // 잃은 노드(원형 노드 번호, 추가 노드 번호)를 record에 적고 그 노드를 가리키는 override를
+    // 고아로 남긴다. incomplete는 부르는 쪽이 번호를 다 모으지 못했다는 뜻이다.
+    void KeepLostNodes(PrefabInstanceRecord& record, Span<const uint32> archetypeNodes,
+                       Span<const uint32> addedNodes, bool incomplete) noexcept;
     // record의 원형을 사라진 부분을 뺀 fresh로 바꾼다. 실패하면 record는 그대로다.
     Result<void> AdoptRefreshedArchetype(PrefabInstanceRecord& record,
                                          const SharedPtr<const PrefabArchetype>& fresh) noexcept;
@@ -394,7 +460,10 @@ private:
     Result<uint32> Acquire(AssetId asset, const AssetLease* lease) noexcept;
     // 자리의 계수를 count만큼 내리고 0이면 지운다.
     void Release(uint32 slot, uint32 count) noexcept;
-    // record를 빈 자리에 넣고 자리 번호를 돌려준다(열쇠 색인 포함 — 같은 열쇠면 AlreadyExists).
+    // key 항목을 넣을 자리를 잡고 번호를 돌려준다(열쇠 색인 포함 — 같은 열쇠면 AlreadyExists).
+    // 부르는 쪽이 곧바로 record를 채운다.
+    Result<uint32> TakeInstanceSlot(const Guid& key) noexcept;
+    // record를 빈 자리에 넣고 자리 번호를 돌려준다(TakeInstanceSlot — 실패하면 record를 잃는다).
     Result<uint32> InsertInstance(UniquePtr<PrefabInstanceRecord> record) noexcept;
     // 추적 자리의 살아 있는 Actor 수를 하나 내리고 0이면 항목을 지운다.
     void ReleaseInstanceActor(uint32 slot) noexcept;
@@ -506,6 +575,12 @@ struct SpawnPrefabParams {
     // 원형의 일부만 만든다(null이면 전부). tracked, fromLevel, overrides, entityFrame과 함께 줄 수
     // 없다(InvalidArgument). spawn이 끝날 때까지 살아 있어야 한다.
     const PrefabPartialSpawn* partial = nullptr;
+#if ROCKS_WITH_EDITOR_DATA
+    // 추적 항목이 사본을 지닐 편집기 이름과 레벨 폴더다(PrefabPlacement::label·folderId). 추적하지
+    // 않으면 쓰지 않는다. label은 spawn이 끝날 때까지 살아 있어야 한다.
+    StringView label;
+    Guid folderId;
+#endif
     // override 진단을 받는다(들어올 때 비우지 않고 끝에 붙인다 — 실패해도 그때까지 붙인 진단이
     // 남는다). null이면 종류·코드마다 Warning 로그 한 줄이다.
     Array<PrefabOverrideIssue>* issues = nullptr;

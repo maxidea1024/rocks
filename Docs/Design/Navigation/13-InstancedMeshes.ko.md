@@ -53,7 +53,7 @@ UE 근거:
 
 **rasterize.** 인스턴스마다 `vertices`를 월드로 옮긴 뒤 Recast 좌표로 바꾼다. 원소를 월드로 펴는 길과 같은 식이라 꼭짓점이 같다. scale 곱이 음수면 감김을 뒤집는다. 뒤집을 때는 지금처럼 둘째와 셋째 번호를 바꾼다(첫 꼭짓점이 그대로여야 두 길의 byte가 같다). 차례는 삼각형 전부, 인스턴스, heightfield이고, 채우는 것(11.3절)도 그 안에서 같은 차례다.
 
-**색인.** 요소(`NavIndexedElement`)가 `SharedPtr<const NavInstancedSurface>`를 쥔다. 요소의 월드 상자는 이 값의 `bounds`다. 컴포넌트가 움직이면 인스턴스마다 월드 상자가 바뀌므로 컴포넌트 공간 상자는 두지 않고 표면을 새로 모은다. tile을 모을 때 인스턴스 요소는 World에서 다시 모으지 않고 이 값을 `NavGeometry`에 넣는다. 고정 색인이 꺼진 길(`CollectElementsInBox`)도 같다. 칸 상자가 하나도 tile 상자에 닿지 않으면 넣지 않는다. 그래서 흩어진 인스턴스 사이의 빈 tile은 worker 자리를 쓰지 않는다. 게임 스레드가 tile마다 하는 일은 칸 상자 견주기(1,024개까지)와 포인터 복사뿐이다. 고정 형상(`DynamicModifiersOnly`)은 요소 범위에 `firstInstanced`·`instancedEnd`를 더하고 같은 포인터를 쥔다. 버린 것을 거두는 판정에 인스턴스 표면 수를 따로 센다.
+**색인.** 요소(`NavIndexedElement`)가 `SharedPtr<const NavInstancedSurface>`를 쥔다. 요소의 월드 상자는 이 값의 `bounds`다. 컴포넌트가 움직이면 인스턴스마다 월드 상자가 바뀌므로 컴포넌트 공간 상자는 두지 않고 표면을 새로 모은다. tile을 모을 때 인스턴스 요소는 World에서 다시 모으지 않고 이 값을 `NavGeometry`에 넣는다. 색인이 꺼진 길(`CollectElementsInBox`)도 같다. 칸 상자가 하나도 tile 상자에 닿지 않으면 넣지 않는다. 그래서 흩어진 인스턴스 사이의 빈 tile은 worker 자리를 쓰지 않는다. 게임 스레드가 tile마다 하는 일은 칸 상자 견주기(1,024개까지)와 포인터 복사뿐이다.
 
 **저장 데이터.** 레벨 navigation 데이터를 만드는 길(5장)과 셀 나누기(8장)도 같은 수집·빌드를 쓰므로 따로 할 일이 없다. 인스턴스 메시가 있는 맵은 데이터를 다시 저장해야 새 결과를 얻는다. 옛 데이터를 조용히 쓰지 않도록 `NavTileBuildVersion`을 2로 올린다. 이 값은 빌드 지문(5.2절 ND17)에 들어가므로 옛 데이터는 붙일 때 버리고 Warning을 남기며, 쿠킹도 같은 지문으로 알린다. 저장소에서 인스턴스 메시가 든 맵은 시험용 `MeshBatchYard` 하나이고 navmesh 경계 volume이 있는 맵은 없으므로(2026-12-31) 다시 저장할 것은 없다.
 
@@ -94,34 +94,31 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 2. 그 밖의 바뀜(`Registered`, `DataChanged`, `Moved`, 표면이 없는 요소의 부분 바뀜)은 전체 바뀜이다. 통지에서는 영역을 쌓지 않는다.
 3. 컴포넌트를 대기(`instancePending`)에 넣는다. 이미 있으면 통지의 출처를 합치고(`MergeNoticeOrigins`), 전체 바뀜이 부분 바뀜을 이긴다. 전체 바뀜으로 대기 중이면 1을 건너뛴다.
 
-`Unregistered`는 바로 한다. 대기에서 빼고, 옛 표면의 영역을 쌓고, 색인에서 뺀다. 고정을 기다리던 것도 뺀다. 편입 끝에서 고정하므로 편입하는 동안 스스로 사라진 컴포넌트만 해당한다. 이미 고정한 형상은 지금처럼 레벨을 내릴 때까지 남는다.
+`Unregistered`는 바로 한다. 대기에서 빼고, 옛 표면의 영역을 쌓고, 색인에서 뺀다.
 
 **처리.** `ProcessPendingInstances`가 대기를 handle 차례로 비운다. 종류를 다시 나누고, 표면을 만들어 색인에 넣는다. 관여가 아니게 됐으면 색인에서 뺀다. 파괴됐거나 등록이 풀린 것은 버린다.
 
 - 부분 바뀜은 영역을 더 쌓지 않는다.
 - 전체 바뀜은 옛 표면과 새 표면을 견준다. 삼각형과 채우기 값이 같으면 같은 번호에서 transform이 다른 인스턴스의 앞·뒤 상자와, 한쪽에만 있는 번호의 상자만 쌓는다. 삼각형이나 채우기 값이 다르면 두 표면의 모든 칸 상자를 쌓는다. 앞의 경우도 상자가 1,024개를 넘으면 모든 칸 상자를 쌓는다. 그래서 인스턴스마다 있는 사용자 값만 고친 편집(`Reset`이 온다)은 tile을 다시 짓지 않는다.
-- 셀을 내릴 때의 고정 형상 영역(8.7.2절)과 저장에서 뺀 컴포넌트의 영역(`AddExcludedComponent`)도 칸 상자를 쓴다. 큰 영역 Warning(`WarnLargeArea`)은 컴포넌트마다 `bounds`로 한 번 본다.
+- 저장에서 뺀 컴포넌트의 영역(`AddExcludedComponent`)도 칸 상자를 쓴다. 큰 영역 Warning(`WarnLargeArea`)은 컴포넌트마다 `bounds`로 한 번 본다.
 
 **처리하는 자리.** 대기를 모르는 코드가 색인을 읽거나 채우면 바뀜을 잃는다. 다음 자리가 모두 먼저 처리한다.
 
 | 자리 | 까닭 |
 | --- | --- |
 | `TickNavMeshes`(dirty 영역을 tile로 바꾸기 전) | 보통의 길 |
-| `OnLevelAdopted`(편입 창을 닫기 전) | `DynamicModifiersOnly`는 저장한 tile을 지은 때의 형상을 고정해야 한다. Actor의 BeginPlay가 인스턴스를 바꾼 뒤에 고정하면 안 된다. 이 함수를 부르지 않는 편입은 다음 Tick이 처리한다 |
-| `RequeueLevelDataTiles`(`FillModifierIndex` 앞) | `FillModifierIndex`는 형상을 건너뛰므로 고정을 기다리던 것이 사라진다. link와 nav 관여 컴포넌트도 여기서 먼저 처리한다 |
-| 설정 바꾸기(`SwitchNavigation`)와 `FinishUpdates` | 갱신 방식을 `Static`으로 바꾸면 남은 바뀜을 처리할 때가 없다. 새로 켠 agent도 색인과 고정 형상을 읽는다 |
+| `OnLevelAdopted`(편입 창을 닫기 전) | 활성 tile 모드의 색인이 편입한 때의 인스턴스를 갖는다. 이 함수를 부르지 않는 편입은 다음 Tick이 처리한다 |
+| `RequeueLevelDataTiles`(`FillModifierIndex` 앞) | 색인을 비우고 다시 채운다. link와 nav 관여 컴포넌트도 여기서 먼저 처리한다 |
+| 설정 바꾸기(`SwitchNavigation`)와 `FinishUpdates` | 갱신 방식을 `Static`으로 바꾸면 남은 바뀜을 처리할 때가 없다. 새로 켠 agent도 색인을 읽는다 |
 | `ExportLevelData` | 뺄 Actor가 있으면 색인으로 요소를 고른다. 편집기는 Tick 전에도 저장한다 |
 
 - `HasUnfinishedUpdates`는 이 대기를 센다. 앞 맵의 대기를 고치는 `ForgetEarlierMap`도 이 대기의 출처를 고친다.
-- 대기를 그냥 비우는 자리는 World를 새로 훑는 `FillIndex`와 `FreezeWorldGeometry`(고정할 것만), 따라가기를 그만두는 `DropFollowedElements`뿐이다.
-- 처리하다 할당에 실패한 항목은 대기에 남긴다. 형상으로 지은 World는 전체 다시 짓기를 부르고, 레벨 데이터가 붙은 World는 다음 Tick에 다시 한다. 대기에 넣지 못하면 형상으로 지은 World는 전체 다시 짓기를, 고정할 형상이면 `geometryPending`을 켜서 World 전체를 다시 고정한다. `geometryPending`인 동안 온 셀의 형상은 일반 메시도 컴포넌트 bounds를 `NavDirtyFrozen::Added`로 쌓는다. 먼저 지은 이웃 셀의 tile을 고정한 뒤 다시 짓기 위해서다.
-- `OnLevelAdopted`에서 할당에 실패해 고정하지 못한 형상은 다음 Tick의 모양으로 고정한다. 그 사이 BeginPlay가 인스턴스를 옮겼으면 저장한 tile과 다를 수 있다. 이때 Warning이 하나 나간다.
-- `ForgetEarlierMap`은 앞 맵 레벨의 고정을 그만둔다. `FreezeWorldGeometry`가 그 레벨을 빼는 것과 같다.
-- 고정하지 못한 것이 남아 있으면 그 Tick은 tile을 짓지 않는다. 그 형상이 빠진 tile을 만들지 않기 위해서다. 할당 실패가 아닌 오류는 다시 해도 같으므로 Warning 뒤 버린다.
+- 대기를 그냥 비우는 자리는 World를 새로 훑는 `FillIndex`, 따라가기를 그만두는 `DropFollowedElements`뿐이다.
+- 처리하다 할당에 실패한 항목은 대기에 남긴다. 형상으로 지은 World는 전체 다시 짓기를 부르고, 레벨 데이터가 붙은 World는 다음 Tick에 다시 한다. 대기에 넣지 못하면 전체 다시 짓기를 부른다.
 - 놓을 형상이 없는 요소(메시를 아직 읽지 못함, 인스턴스 0개)는 색인에 두지 않고 영역도 쌓지 않는다. `FillIndex`도 같다.
 - 디버그 표시는 Tick 사이에 옛 표면을 그릴 수 있다.
 
-**고정.** `DynamicModifiersOnly`가 편입한 레벨의 형상을 고정하는 일(5.5절)도 이 대기에서 한다. 고정할지는 통지 때 정하고 소속 레벨을 함께 적는다.
+**`DynamicModifiersOnly`.** 저장한 표면에서 다시 지으므로(14.5절) 인스턴스 메시의 바뀜을 쌓지 않는다. 활성 tile 모드만 색인이 인스턴스 메시를 따라가고, 처음 들어온 형상이 닿은 켜진 tile을 다시 짓는다.
 
 **비용.** 인스턴스 하나에 transform 80 byte와 상자 48 byte, 칸 번호 4 byte다. 65,536개면 약 8.6 MB다. 인스턴스 하나를 바꾼 Tick도 그 컴포넌트의 표면을 새로 만든다. 65,536개 컴포넌트에서 표면 만들기와 tile 하나 짓기를 재고(NV13d), 표면 만들기가 1 ms를 넘으면 알림에 번호를 더하고 표면을 묶음으로 나눠 바뀐 묶음만 새로 만든다.
 
@@ -172,7 +169,7 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 
 | 단계 | 내용 | 상태 |
 | --- | --- | --- |
-| NV13a | `NavInstancedSurface`, 수집·나누기·rasterize·색인·고정 형상·디버그 표시, World 접점, 관여, 빌드 판 올리기 | 구현, 빌드 전 |
+| NV13a | `NavInstancedSurface`, 수집·나누기·rasterize·색인·디버그 표시, World 접점, 관여, 빌드 판 올리기 | 구현, 빌드 전 |
 | NV13b | 앞·뒤 transform 알림, 대기와 Tick 처리, 영역 만들기 | 구현, 빌드 전 |
 | NV13c | `navigationGeometryExport` | 구현, 빌드 전 |
 | NV13d | 65,536개에서 표면 만들기·tile 하나 짓기·전체 빌드 시간 재기(`StreamingBench`의 인스턴스 메시 항목) | 측정 코드 구현, 빌드 뒤 잼 |
@@ -185,7 +182,7 @@ NV13a 시험(`NavInstancedSurfaceTests.cpp`, `NavInstancedMeshTests.cpp`, `MeshB
 - 흩어진 인스턴스 사이의 tile은 형상 없는 tile로 짓는다(작업을 내지 않는다).
 - 묶은 레벨과 묶지 않은 레벨의 tile byte가 같다. 충돌을 끈 Actor도 같다.
 - 레벨 navigation 데이터로 저장하고 붙인 navmesh가 바로 지은 것과 같다.
-- `DynamicModifiersOnly`: 고정한 인스턴스 형상이 tile을 다시 지을 때 남고, 레벨을 내리면 거둬진다.
+- `DynamicModifiersOnly`: 인스턴스를 옮기거나 지워도 tile을 다시 지으면 저장한 때의 모양이 남는다.
 
 NV13b 시험(`NavInstancedMeshChangeTests.cpp`, `InstancedStaticMeshNavigationTests.cpp`):
 
@@ -202,7 +199,7 @@ NV13b 시험(`NavInstancedMeshChangeTests.cpp`, `InstancedStaticMeshNavigationTe
 - 멀리 흩어진 2,000개를 등록하면 빈 가운데 tile을 짓지 않는다.
 - 편집 명령과 undo로 인스턴스를 바꿔도 따라간다.
 - 편입 레벨, 셀로 나눈 맵, `Static`, `DynamicModifiersOnly`에서 규칙대로 따르거나 따르지 않는다.
-- 할당 실패: 자리 잡기에 실패한 바꾸기는 인스턴스를 그대로 두고, 표면 만들기 실패는 대기에 남아 다음에 다시 하고, 고정할 것도 잃지 않는다.
+- 할당 실패: 자리 잡기에 실패한 바꾸기는 인스턴스를 그대로 두고, 표면 만들기 실패는 대기에 남아 다음에 다시 한다.
 
 NV13c 시험(`WorldNavigationTests.cpp`, `NavInstancedMeshTests.cpp`, `NavHeightfieldWorldTests.cpp`, `NavGeometryExportTests.cpp`):
 

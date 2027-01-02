@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <ObjectSerialization/ObjectRecord.h>
@@ -5,6 +6,7 @@
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabSpawn.h>
+#include <Serialization/Archive.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SoftEntityId.generated.h>
@@ -383,6 +385,83 @@ Result<void> PrefabRevertPlanner::PlanUnit(usize node, Span<const Guid> chain,
     }
 
     return AddPlan(node, Move(plan));
+}
+
+void PrefabRevertPlanner::ClearPlans() noexcept {
+    plans_.Clear();
+    planNodes_.Clear();
+}
+
+bool PrefabRevertPlanner::WouldChange(bool& comparable) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    comparable = true;
+    bool changes = false;
+    for (usize index = 0; index < plans_.Size(); ++index) {
+        for (const RevertOperation& operation : plans_[index].operations) {
+            // RevertWouldChange는 이 연산들을 클래스 기본값과 견준다. 원형 값과는 견주지 못한다.
+            if (operation.keyed || operation.kind == RevertOperation::Kind::DecodeValue ||
+                operation.kind == RevertOperation::Kind::InsertKey ||
+                operation.kind == RevertOperation::Kind::EraseKey) {
+                comparable = false;
+                return false;
+            }
+        }
+
+        changes = changes || rocks::detail::RevertWouldChange(
+                                 registry_, access_, nodes_[planNodes_[index]], plans_[index]);
+    }
+
+    return changes;
+#else
+    comparable = false;
+    return false;
+#endif
+}
+
+Result<void> PrefabRevertPlanner::InstanceUnit(usize node, Span<const Guid> unit, uint32& wire,
+                                               Array<uint8>& payload, bool& found) noexcept {
+    RecordUnit value;
+    found = false;
+    if (auto read = ArchetypeUnit(node, unit, value, found); !read || !found) {
+        return read;
+    }
+
+    wire = value.wireType;
+    payload.Clear();
+    if (auto copied = payload.TryAppend(value.payload); !copied) {
+        return copied;
+    }
+
+    if (unit[unit.Size() - 1] == softEntityField_ && wire == static_cast<uint32>(WireType::Guid)) {
+        // 단위가 entity 멤버 자체면 RewriteWireValueGuids가 보지 않는다.
+        auto reader = ArchiveReader::Create(value.payload);
+        if (!reader) {
+            return Result<void>::Failure(reader.Error());
+        }
+
+        auto stored = reader.Value().ReadGuid();
+        if (!stored) {
+            return Result<void>::Failure(stored.Error());
+        }
+
+        auto entity = RemapEntity(stored.Value(), this);
+        if (!entity) {
+            return Result<void>::Failure(entity.Error());
+        }
+
+        ArchiveWriter writer(allocator_);
+        if (auto written = writer.WriteGuid(entity.Value()); !written) {
+            return written;
+        }
+
+        payload.Clear();
+        return payload.TryAppend(writer.View());
+    }
+
+    auto changed = RewriteWireValueGuids(
+        allocator_, wire, Span<uint8>(payload.Data(), payload.Size()),
+        GeneratedType<SoftEntityId>::Id(), softEntityField_, &RemapEntity, this);
+    return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
 }
 
 Guid PrefabRevertPlanner::PlanField(usize plan) const noexcept {

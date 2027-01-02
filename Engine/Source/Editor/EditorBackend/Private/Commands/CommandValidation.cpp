@@ -202,6 +202,43 @@ bool CheckTargets(EditDocument& document, ObjectRegistry& registry,
     return true;
 }
 
+bool CheckFieldIssue(EditDocument& document, Span<const ObjectHandle> targets, PropertyPath path,
+                     EditOrigin origin, CommandResult& result, EditChangeKind kind) noexcept {
+    const EditQuery query{path.steps[0].fieldId, path, origin, kind};
+    for (uint32 index = 0; index < targets.Size(); ++index) {
+        if (const CommandIssue issue = document.FieldIssue(targets[index], query);
+            issue != CommandIssue::None) {
+            Reject(result, issue, index);
+            document.NotifyEditRefused(issue);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool CheckValueTargets(EditDocument& document, ObjectRegistry& registry,
+                       const ObjectAccessContext& access, Span<const ObjectHandle> targets,
+                       PropertyPath path, EditOrigin origin, CommandResult& result,
+                       EditChangeKind kind) noexcept {
+    return CheckTargets(document, registry, access, targets, result, PlacedTargets::Allow) &&
+           (path.steps.IsEmpty() || CheckFieldIssue(document, targets, path, origin, result, kind));
+}
+
+bool CheckValueIssue(EditDocument& document, Span<const ObjectHandle> targets,
+                     const FieldValue& value, CommandResult& result) noexcept {
+    for (uint32 index = 0; index < targets.Size(); ++index) {
+        if (const CommandIssue issue = document.ValueIssue(targets[index], value);
+            issue != CommandIssue::None) {
+            Reject(result, issue, index);
+            document.NotifyEditRefused(issue);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 기대 revision이 다르면 Conflict로 채우고 참이다(18.6절 8단계 — 대상별 지금 값).
 bool CheckRevision(const CommandHeader& header, const EditDocument& document,
                    CommandResult& result) noexcept {
@@ -217,7 +254,8 @@ bool CheckRevision(const CommandHeader& header, const EditDocument& document,
 bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 const ObjectAccessContext& access, Allocator& allocator,
                 Span<const ObjectHandle> targets, PropertyPath path, EditOrigin origin,
-                CommandResult& result, Span<const Guid> editedTogether) noexcept {
+                CommandResult& result, Span<const Guid> editedTogether,
+                EditChangeKind kind) noexcept {
     // 노출·ReadOnly는 대상마다 자기 스키마로 본다(파생 타입이 섞여도 같은 필드 ID는 같은 선언이다).
     PathFieldChain first;
     for (uint32 index = 0; index < targets.Size(); ++index) {
@@ -247,7 +285,7 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
         }
     }
 
-    auto refused = CanEditTargets(registry, access, targets, path, origin);
+    auto refused = CanEditTargets(registry, access, targets, path, origin, kind);
     if (!refused) {
         Reject(result, TargetErrorIssue(refused.Error()), NoTargetIndex, refused.Error());
         return false;

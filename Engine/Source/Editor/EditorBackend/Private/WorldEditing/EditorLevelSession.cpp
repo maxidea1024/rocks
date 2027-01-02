@@ -1,3 +1,5 @@
+#include "PrefabEditService.h"
+
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/OpenedPackages.h>
 
@@ -111,6 +113,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         }
 
         document_.Reset();
+        prefabEdits_.Reset();
         ReleaseWorld();
         subsystemTypes_.Clear();
         opening.Close("a level that failed to open");
@@ -181,8 +184,12 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return fail(Move(started));
     }
 
-    // 펼친 인스턴스를 저장에 옮기는 일이 아직 없다. 막지 않으면 고친 값이 저장할 때 조용히
-    // 사라진다.
+    if (auto started = StartPrefabEditing(); !started) {
+        return fail(Move(started));
+    }
+
+    // 값 편집은 레벨이 저장하지 못하는 것만, 구조 편집은 모두 막는다(Docs/Design/Prefab/
+    // 38-Pf10Stages.ko.md 16.45.17절 "막기(E8)"). prefab 서비스가 없으면 값 편집도 모두 막는다.
     document_->SetPlacedPrefabsLocked(true);
     if (auto registered = documents_.Register(*document_); !registered) {
         return fail(Result<void>::Failure(registered.Error()));
@@ -251,6 +258,25 @@ Result<void> EditorLevelSession::SupplyPrefabs(EditorPackageSet& packages) noexc
     }
 
     return prefabs->UseSupply(Move(supply.Value()));
+}
+
+Result<void> EditorLevelSession::StartPrefabEditing() noexcept {
+    auto* prefabs = world_->GetSubsystem<PrefabSubsystem>();
+    if (prefabs == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto made = PrefabEditService::Create(allocator_, *prefabs, *document_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    prefabEdits_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+Span<const PlacedPrefabIssue> EditorLevelSession::PlacedPrefabIssues() const noexcept {
+    return prefabEdits_ ? prefabEdits_->Issues() : Span<const PlacedPrefabIssue>();
 }
 
 Result<void> EditorLevelSession::Close(bool discard) noexcept {
@@ -516,6 +542,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
 
     documents_.Unregister(*document_);
     document_.Reset();
+    prefabEdits_.Reset();
     ReleaseWorld();
     subsystemTypes_.Clear();
     const AssetId id = levelId_;
