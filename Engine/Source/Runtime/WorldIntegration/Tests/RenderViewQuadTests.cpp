@@ -75,6 +75,13 @@ Vec3d DirectionToWorld(const Mat4d& matrix, const Vec3& direction) noexcept {
     return out;
 }
 
+// 셰이더는 접선을 옮기기 전에 로컬에서 법선에 직교하게 만든다(StaticMeshVertexFetch.rsh).
+Vec3d TangentToWorld(const Mat4d& matrix, const RenderViewQuadVertex& vertex) noexcept {
+    const Vec3 normal = vertex.normal;
+    const Vec3 bitangent = Cross(normal, vertex.tangent) * vertex.bitangentSign;
+    return DirectionToWorld(matrix, Cross(bitangent, normal) * vertex.bitangentSign);
+}
+
 Vec3d PositionToWorld(const Mat4d& matrix, const Vec3& position) noexcept {
     return matrix.TransformPoint(Vec3d(position));
 }
@@ -92,7 +99,7 @@ void CheckFacing(const RenderViewQuadVertex (&vertices)[RenderViewQuadVertexCoun
     CHECK(IsNear(PositionToWorld(object, vertices[BottomRight].position), origin + side - rise));
     const double determinant = object.Determinant() < 0.0 ? -1.0 : 1.0;
     for (const RenderViewQuadVertex& vertex : vertices) {
-        const Vec3d tangent = DirectionToWorld(object, vertex.tangent);
+        const Vec3d tangent = TangentToWorld(object, vertex);
         const Vec3d normal = DirectionToWorld(object, vertex.normal);
         const double sign = static_cast<double>(vertex.bitangentSign) * determinant;
         CHECK(IsNear(tangent, view.right));
@@ -129,6 +136,24 @@ TEST(RenderViewQuad_IgnoresObjectRotationAndScale) {
         RenderViewQuadVertex vertices[RenderViewQuadVertexCount];
         REQUIRE(BuildRenderViewQuad(QuadOf(12.0f, 48.0f), view, object, vertices));
         CheckFacing(vertices, object, view, 12.0, 48.0);
+    }
+}
+
+// 회전한 자식에 축마다 다른 부모의 scale이 겹치면 행렬이 기운다. 네 점과 법선은 그래도 맞다.
+TEST(RenderViewQuad_ShearedObject) {
+    const RenderViewQuadView view = ViewAt(Vec3d(300.0, -200.0, 150.0), -25.0, 130.0);
+    const Mat4d object =
+        ObjectAt(Vec3d(0.0, 0.0, 0.0), Rotator<double>(30.0, 40.0, 0.0), Vec3d(1.0, 2.0, 1.0)) *
+        Mat4d::Scale(Vec3d(3.0, 1.0, 0.5));
+    RenderViewQuadVertex vertices[RenderViewQuadVertexCount];
+    REQUIRE(BuildRenderViewQuad(QuadOf(10.0f, 20.0f), view, object, vertices));
+    CHECK(IsNear(PositionToWorld(object, vertices[TopRight].position),
+                 view.right * 20.0 + view.up * 10.0));
+    CHECK(IsNear(PositionToWorld(object, vertices[BottomLeft].position),
+                 view.right * -20.0 - view.up * 10.0));
+    for (const RenderViewQuadVertex& vertex : vertices) {
+        CHECK(IsNear(DirectionToWorld(object, vertex.normal).NormalizedOr(Vec3d(0.0, 0.0, 0.0)),
+                     view.forward * -1.0));
     }
 }
 

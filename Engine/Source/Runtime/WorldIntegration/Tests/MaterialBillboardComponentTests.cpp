@@ -10,6 +10,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <CurveAssets/FloatCurveAsset.h>
+#include <CurveAssets/FloatCurveBoundsData.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Material/MaterialBase.generated.h>
 #include <Meta/TypeSchema.h>
@@ -17,6 +18,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/ComponentAssetBoundsSource.h>
 #include <World/Level.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -37,6 +39,7 @@ namespace {
 
 constexpr uint64 GrowingCurveId = 801;
 constexpr uint64 EndlessCurveId = 802;
+constexpr uint64 NearCurveId = 803;
 constexpr uint64 MissingCurveId = 899;
 constexpr AssetId GlowMaterial{Guid{0x4d424c42ull, 1}};
 constexpr AssetId OtherMaterial{Guid{0x4d424c42ull, 2}};
@@ -67,9 +70,13 @@ public:
         }
 
         // 거리 1000에서 네 배가 되고, 그 뒤는 같다.
-        const bool cooked = AddCurve(GrowingCurveId, 4.0f, CurveExtrapolation::Constant) &&
-                            // 마지막 키 뒤에도 계속 커진다.
-                            AddCurve(EndlessCurveId, 2.0f, CurveExtrapolation::Linear);
+        const bool cooked =
+            AddCurve(GrowingCurveId, {0.0f, 1.0f}, {1000.0f, 4.0f}) &&
+            // 마지막 키 뒤에도 계속 커진다.
+            AddCurve(EndlessCurveId, {0.0f, 1.0f}, {1000.0f, 2.0f}, CurveExtrapolation::Constant,
+                     CurveExtrapolation::Linear) &&
+            // 첫 키보다 가까우면 더 커져, 거리 0에서 세 배다.
+            AddCurve(NearCurveId, {500.0f, 2.0f}, {1000.0f, 1.0f}, CurveExtrapolation::Linear);
         if (!cooked) {
             return false;
         }
@@ -153,7 +160,14 @@ public:
 private:
     static constexpr const char* CookedRoot = "cooked";
 
-    bool AddCurve(uint64 id, float end, CurveExtrapolation after) noexcept {
+    struct Key {
+        float time;
+        float value;
+    };
+
+    bool AddCurve(uint64 id, Key first, Key last,
+                  CurveExtrapolation before = CurveExtrapolation::Constant,
+                  CurveExtrapolation after = CurveExtrapolation::Constant) noexcept {
         ObjectRegistry& registry = *env.source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
@@ -165,8 +179,10 @@ private:
             registry, GeneratedType<FloatCurveAsset>::Id(), package.Value().Handle(), "");
         const bool filled = asset_test::WithBorrow<FloatCurveAsset>(
             registry, object, [&](FloatCurveAsset& value) noexcept {
+                value.curve.preExtrapolation = before;
                 value.curve.postExtrapolation = after;
-                return value.curve.TryAddKey(0.0f, 1.0f) && value.curve.TryAddKey(1000.0f, end);
+                return value.curve.TryAddKey(first.time, first.value) &&
+                       value.curve.TryAddKey(last.time, last.value);
             });
         if (!filled) {
             return false;
@@ -230,6 +246,31 @@ private:
         return world->Initialize() &&
                world->GetSubsystem<ComponentAssetLoader>()->BindManager(*manager);
     }
+};
+
+// 커브 하나의 값을 아는 곳이다. 레벨 저장이 에셋을 읽는 자리다.
+class CurveSource final : public ComponentAssetBoundsSource {
+public:
+    CurveSource(Allocator& allocator, uint64 id, CurveExtrapolation after) noexcept
+        : data_(allocator), id_(FixedId(id)) {
+        data_.curve.postExtrapolation = after;
+        CHECK(data_.curve.TryAddKey(0.0f, 1.0f) && data_.curve.TryAddKey(1000.0f, 4.0f));
+    }
+
+    bool Find(const AssetId&, ComponentBounds&) noexcept override {
+        return false;
+    }
+
+    const AssetBoundsData* FindData(const AssetId& asset, TypeId type) noexcept override {
+        ++asked;
+        return asset == id_ && type == GeneratedType<FloatCurveAsset>::Id() ? &data_ : nullptr;
+    }
+
+    usize asked = 0;
+
+private:
+    FloatCurveBoundsData data_;
+    AssetId id_;
 };
 
 bool IsNear(double left, double right) noexcept {
@@ -391,6 +432,103 @@ TEST(MaterialBillboard_ReplacedAndMissingCurves) {
         CHECK(IsNear(value.Bounds().sphereRadius, 50.0));
     }));
     CHECK(rig.Loads().held == 0);
+}
+
+// 등록하기 전에 넣은 요소의 커브도 등록할 때 읽는다(저장한 레벨에서 온 컴포넌트가 이 길이다).
+TEST(MaterialBillboard_RegistrationLoadsCurves) {
+    Rig rig;
+    REQUIRE(rig.Start());
+    auto actor = rig.world->SpawnActorDeferred<Actor>();
+    REQUIRE(actor);
+    auto added = rig.world->AddComponent<MaterialBillboardComponent>(actor.Value());
+    REQUIRE(added);
+    const ObjectHandle billboard = added.Value();
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        REQUIRE(!value.IsRegistered());
+        REQUIRE(value.AddElement(rig.ElementOf(30.0f, 40.0f, GrowingCurveId)));
+    }));
+    CHECK(rig.Loads().requests == 0);
+    REQUIRE(rig.world->FinishSpawning(actor.Value()));
+    CHECK(rig.Loads().requests == 1);
+    REQUIRE(rig.Settle());
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        CHECK(value.IsRegistered() && value.LoadedSizeCurve(0) != nullptr);
+        CHECK(IsNear(value.Bounds().sphereRadius, 200.0));
+    }));
+}
+
+// 앞의 요소를 빼도 뒤의 커브는 다시 읽는 동안 그대로 쓰인다.
+TEST(MaterialBillboard_MovedElementKeepsItsCurve) {
+    Rig rig;
+    REQUIRE(rig.Start());
+    const ObjectHandle billboard = rig.AddBillboard();
+    REQUIRE(!billboard.IsNull());
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        REQUIRE(value.AddElement(rig.ElementOf(1.0f, 1.0f)) &&
+                value.AddElement(rig.ElementOf(30.0f, 40.0f, GrowingCurveId)));
+    }));
+    REQUIRE(rig.Settle());
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        const MaterialBillboardElement only = rig.ElementOf(30.0f, 40.0f, GrowingCurveId);
+        REQUIRE(value.SetElements(Span<const MaterialBillboardElement>(&only, 1)));
+        CHECK(value.LoadedSizeCurve(0) != nullptr && value.LoadedSizeCurve(1) == nullptr);
+        CHECK(IsNear(value.Bounds().sphereRadius, 200.0));
+    }));
+    REQUIRE(rig.Settle());
+    CHECK(rig.Loads().held == 1 && rig.Loads().pending == 0);
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        CHECK(value.LoadedSizeCurve(0) != nullptr);
+    }));
+}
+
+// 첫 키의 앞은 거리 0까지만 쓰이므로 외삽해도 경계가 있다.
+TEST(MaterialBillboard_ExtrapolationBeforeFirstKey) {
+    Rig rig;
+    REQUIRE(rig.Start());
+    const ObjectHandle billboard = rig.AddBillboard();
+    REQUIRE(!billboard.IsNull());
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        REQUIRE(value.AddElement(rig.ElementOf(30.0f, 40.0f, NearCurveId)));
+    }));
+    REQUIRE(rig.Settle());
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        CHECK(!value.IsUnbounded());
+        CHECK(IsNear(value.Bounds().sphereRadius, 150.0));
+    }));
+}
+
+// 커브를 읽기 전에 저장해도 경계는 읽은 뒤와 같다.
+TEST(MaterialBillboard_BoundsFromUnreadCurves) {
+    Rig rig;
+    REQUIRE(rig.Start());
+    const ObjectHandle billboard = rig.AddBillboard();
+    REQUIRE(!billboard.IsNull());
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        REQUIRE(value.AddElement(rig.ElementOf(30.0f, 40.0f, GrowingCurveId)) &&
+                value.AddElement(rig.ElementOf(1.0f, 1.0f, MissingCurveId)));
+        const Transform at(Quatd::Identity(), Vec3d(10.0, 0.0, 0.0), Vec3d(3.0, 3.0, 3.0));
+        ComponentBounds bounds;
+        CurveSource known(rig.env.allocator, GrowingCurveId, CurveExtrapolation::Constant);
+        REQUIRE(value.TryBoundsFromAssets(at, known, bounds));
+        // 크기 커브를 모두 묻는다(레벨 저장이 물은 에셋을 모은다).
+        CHECK(known.asked == 2);
+        CHECK(IsNear(bounds.sphereRadius, 200.0) && IsNear(bounds.origin.x, 10.0));
+
+        CurveSource endless(rig.env.allocator, GrowingCurveId, CurveExtrapolation::Linear);
+        REQUIRE(value.TryBoundsFromAssets(at, endless, bounds));
+        CHECK(bounds.boxExtent.x > HalfWorldMax * 0.99 && !IsOutsideWorldBounds(bounds));
+
+        CurveSource other(rig.env.allocator, EndlessCurveId, CurveExtrapolation::Constant);
+        CHECK(!value.TryBoundsFromAssets(at, other, bounds));
+    }));
+    REQUIRE(rig.Settle());
+    CHECK(rig.With(billboard, [&](MaterialBillboardComponent& value) noexcept {
+        // 읽은 커브는 묻지 않는다.
+        ComponentBounds bounds;
+        CurveSource known(rig.env.allocator, GrowingCurveId, CurveExtrapolation::Constant);
+        CHECK(!value.TryBoundsFromAssets(Transform(), known, bounds));
+        CHECK(known.asked == 1);
+    }));
 }
 
 // 저장 왕복: 요소의 값과 순서가 남고, 읽은 커브는 저장하지 않는다. 더하기 목록에서는 숨는다.

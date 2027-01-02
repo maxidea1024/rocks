@@ -51,8 +51,8 @@ public:
         return elements_.View();
     }
 
-    // 요소를 모두 바꾼다(UE SetElements). 오류(값은 그대로다): 요소의 CheckValues, MaxElementCount를
-    // 넘으면 CapacityExceeded, 할당 실패.
+    // 요소를 모두 바꾼다(UE SetElements). 오류(값은 그대로다): 요소의 CheckValues,
+    // MaxElementCount를 넘으면 CapacityExceeded, 할당 실패.
     Result<void> SetElements(Span<const MaterialBillboardElement> elements) noexcept;
 
     // 요소를 끝에 더한다(UE AddElement). 오류는 SetElements와 같다.
@@ -83,6 +83,11 @@ public:
     // 닿는 상자다. UE는 크기 커브와 모서리를 넣지 않고 scale을 곱해, 보이는 그림을 지운다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
 
+    // 아직 읽지 않은 크기 커브를 source에 물은 CalcBounds다(FloatCurveBoundsData). 답을 하나도 받지
+    // 못하면 거짓이다.
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
+
 protected:
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
@@ -105,9 +110,21 @@ private:
         bool loaded = false;
     };
 
+    // 그리는 요소를 모두 담는 크기다.
+    struct Extent {
+        double radius = 0.0;
+        bool unbounded = false;
+        // source가 답한 커브가 있는지다.
+        bool answered = false;
+    };
+
+    // source가 null이면 읽은 커브만 쓴다.
+    Extent Measure(ComponentAssetBoundsSource* source) const noexcept;
+    static ComponentBounds BoundsAt(const Vec3d& origin, const Extent& extent) noexcept;
     // elements_의 Apply다.
     void OnElementsAssigned() noexcept;
-    // 등록된 동안 커브의 요청을 지금 요소에 맞춘다. 같은 커브면 읽은 사본을 그대로 둔다.
+    // 커브의 요청을 지금 요소에 맞춘다. 등록할 때와 등록된 동안만 부른다. 같은 커브면 읽은 사본을
+    // 그대로 두고, 요소의 번호가 바뀐 커브는 새로 읽을 때까지 옛 사본을 쓴다.
     void SyncCurves() noexcept;
     void RequestCurve(usize index, const SoftObjectRef<FloatCurveAsset>& asset) noexcept;
     void ReleaseCurve(usize index) noexcept;
