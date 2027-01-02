@@ -119,13 +119,14 @@ public:
     }
 
     Result<void> Submit(VoiceTalkerId talker, uint16 frame, uint8 talk, bool lastPacket = false,
-                        float value = InputLevel) noexcept {
+                        float value = InputLevel, uint64 arrival = 0) noexcept {
         uint8 bytes[VoicePacketHeaderBytes + testcodec::TestPayloadBytes] = {};
         WriteVoicePacketHeader({frame, talk, lastPacket}, Span<uint8>(bytes));
         bytes[VoicePacketHeaderBytes] = testcodec::PackSample(value);
         bytes[VoicePacketHeaderBytes + 2] = testcodec::PackSample(value);
         bytes[VoicePacketHeaderBytes + 3] = 1;
-        return voice->SubmitPacket(talker, Span<const uint8>(bytes), testNow);
+        return voice->SubmitPacket(talker, Span<const uint8>(bytes),
+                                   arrival != 0 ? arrival : testNow);
     }
 
     // talker가 frames개(20 ms씩) 말한다. 들린 최대를 돌려준다.
@@ -384,7 +385,7 @@ TEST(EngineVoiceChat_LoopbackPlaysMyVoice) {
     Rig rig;
     REQUIRE(rig.ready);
     REQUIRE(rig.voice->StartVoice());
-    rig.voice->SetLoopback(true);
+    REQUIRE(rig.voice->SetLoopback(true));
     rig.voice->SetTalking(true);
     CHECK(math::IsNearlyEqual(rig.Frames(40, InputLevel), InputLevel * 0.5f, 0.01f));
     CHECK(rig.voice->IsTalkerTalking(LoopbackVoiceTalker));
@@ -392,8 +393,116 @@ TEST(EngineVoiceChat_LoopbackPlaysMyVoice) {
     REQUIRE(rig.voice->Describe(text));
     CHECK(text.View().Find("input=Open", StringComparison::CaseSensitive) != IndexNone);
     CHECK(text.View().Find("recovered=", StringComparison::CaseSensitive) != IndexNone);
-    rig.voice->SetLoopback(false);
+    REQUIRE(rig.voice->SetLoopback(false));
     CHECK(rig.voice->TalkerCount() == 0);
+    // 따로 연 마이크는 닫지 않고, loopback이 연 마이크는 닫는다.
+    CHECK(rig.voice->InputState() == VoiceInputState::Open);
+    rig.voice->StopVoice();
+    REQUIRE(rig.voice->SetLoopback(true));
+    CHECK(rig.voice->InputState() == VoiceInputState::Open);
+    REQUIRE(rig.voice->SetLoopback(false));
+    CHECK(rig.voice->InputState() == VoiceInputState::Stopped);
+}
+
+TEST(EngineVoiceChat_ReopenedMicrophoneNeedsTheButtonAgain) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.voice->StartVoice());
+    rig.voice->SetTalking(true);
+    (void)rig.Frames(8, InputLevel);
+    REQUIRE(rig.sent > 0);
+
+    // 단추를 누른 채 장치를 잃는다. 닫힌 동안 단추를 놓는다.
+    rig.host.LastBackend()->SignalLost();
+    for (uint32 frame = 0; frame < 20 && rig.voice->InputState() == VoiceInputState::Open;
+         ++frame) {
+        (void)rig.Frame();
+    }
+
+    REQUIRE(rig.voice->InputState() == VoiceInputState::Lost);
+    CHECK(rig.last.last);
+    rig.voice->SetTalking(false);
+    const uint32 sent = rig.sent;
+    testNow += 2'000 * Millisecond;
+    (void)rig.Frame();
+    REQUIRE(rig.voice->InputState() == VoiceInputState::Open);
+    (void)rig.Frames(10, InputLevel);
+    CHECK(rig.sent == sent);
+
+    rig.voice->SetTalking(true);
+    (void)rig.Frames(8, InputLevel);
+    CHECK(rig.sent > sent);
+}
+
+TEST(EngineVoiceChat_AsksAgainWhenThePermissionPromptIsNotShown) {
+    Rig rig(audio::AudioCapturePermission::NotDetermined);
+    REQUIRE(rig.ready);
+    REQUIRE(rig.voice->StartVoice());
+    REQUIRE(rig.permission.Requests() == 1);
+    // 창이 뜨기 전에 액티비티가 멈춰 요청이 거두어진다.
+    for (uint32 request = 2; request <= 3; ++request) {
+        rig.permission.SetState(audio::AudioCapturePermission::NotDetermined);
+        (void)rig.Frame();
+        testNow += 2'000 * Millisecond;
+        (void)rig.Frame();
+        CHECK(rig.permission.Requests() == request);
+        CHECK(rig.voice->InputState() == VoiceInputState::WaitingForPermission);
+    }
+
+    rig.permission.SetState(audio::AudioCapturePermission::NotDetermined);
+    testNow += 2'000 * Millisecond;
+    (void)rig.Frame();
+    CHECK(rig.permission.Requests() == 3);
+    CHECK(rig.voice->InputState() == VoiceInputState::Stopped);
+}
+
+TEST(EngineVoiceChat_RefusedTalkStaysRefusedUntilItEnds) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    // 64명이 한꺼번에 말한다. 늦게 온 32명은 풀지 않지만 자리를 지킨다.
+    uint16 frame = 0;
+    for (; frame < 5; ++frame) {
+        for (uint32 index = 0; index < MaxVoiceTalkers; ++index) {
+            REQUIRE(rig.Submit(100 + index, frame, 0));
+        }
+
+        (void)rig.Frames(2);
+    }
+
+    CHECK(rig.voice->Stats().refused == 5 * 32);
+    // 65번째는 아무도 밀어내지 못한다.
+    REQUIRE(rig.Submit(Stranger, 0, 0));
+    CHECK(rig.voice->Stats().refused == 5 * 32 + 1);
+    CHECK(!rig.voice->IsTalkerTalking(Stranger));
+
+    // 앞의 32명이 끝나 자리가 비어도, 거절한 말은 가운데부터 들리지 않는다.
+    for (uint32 index = 0; index < 32; ++index) {
+        REQUIRE(rig.Submit(100 + index, frame, 0, true));
+    }
+
+    const VoiceTalkerId refused = 100 + 40;
+    for (uint32 step = 0; step < 50; ++step, ++frame) {
+        REQUIRE(rig.Submit(refused, frame, 0));
+        (void)rig.Frames(2);
+    }
+
+    CHECK(!rig.voice->IsTalkerTalking(refused));
+    REQUIRE(rig.Submit(refused, frame, 0, true));
+    REQUIRE(rig.Submit(refused, static_cast<uint16>(frame + 1), 1));
+    CHECK(rig.voice->IsTalkerTalking(refused));
+}
+
+TEST(EngineVoiceChat_LimitHoldsAfterAGameThreadHitch) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    // 400 ms 밀린 뒤에 꺼낸 묶음은 도착한 지 오래되었다.
+    const uint64 arrival = testNow;
+    testNow += 400 * Millisecond;
+    for (uint32 index = 0; index < 40; ++index) {
+        REQUIRE(rig.Submit(100 + index, 0, 0, false, InputLevel, arrival));
+    }
+
+    CHECK(rig.voice->Stats().refused == 8);
 }
 
 } // namespace voice_chat_subsystem_tests_file

@@ -28,6 +28,9 @@ constexpr uint64 IdlePlaybackNanoseconds = 1'000 * VoiceMillisecond;
 constexpr uint64 ForgetNanoseconds = 60'000 * VoiceMillisecond;
 // 재생을 시작하지 못했거나 바로 끝났을 때 다시 해 보는 간격이다.
 constexpr uint64 RetryPlaybackNanoseconds = 1'000 * VoiceMillisecond;
+// 끝 묶음을 못 받은 말은 이만큼 묶음이 없을 때까지 이어지는 것으로 본다.
+constexpr uint64 TalkHoldNanoseconds = 400 * VoiceMillisecond;
+constexpr uint32 MaxPermissionRequests = 3;
 
 // 수신기의 생성기를 재생에 준다. 엔진은 재생마다 제어 쪽에서 Create를 부른다.
 class VoiceGeneratorFactory final : public SoundGeneratorFactory {
@@ -223,6 +226,8 @@ Result<void> VoiceChatSubsystem::StartVoice() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // loopback이 연 마이크여도 이제는 부른 쪽의 것이다.
+    loopbackOpened_ = false;
     if (inputState_ == VoiceInputState::Open || inputState_ == VoiceInputState::Lost ||
         inputState_ == VoiceInputState::WaitingForPermission) {
         return Result<void>::Success();
@@ -254,7 +259,7 @@ Result<void> VoiceChatSubsystem::StartVoice() noexcept {
         sender_->SetMuted(muted_);
     }
 
-    permissionRequested_ = false;
+    permissionRequests_ = 0;
     auto opened = OpenMicrophone();
     if (!opened) {
         inputState_ = opened.Error() == ErrorCode::PermissionDenied ? VoiceInputState::Denied
@@ -278,14 +283,15 @@ Result<void> VoiceChatSubsystem::OpenMicrophone() noexcept {
         }
 
         // 권한을 아직 고르지 않았다. 한 번 묻고 답을 기다린다.
-        if (!permissionRequested_) {
+        if (permissionRequests_ == 0) {
             if (auto requested = audio_->RequestMicrophonePermission(); !requested) {
                 return requested;
             }
 
-            permissionRequested_ = true;
+            permissionRequests_ = 1;
         }
 
+        nextOpen_ = clock_() + ReopenNanoseconds;
         inputState_ = VoiceInputState::WaitingForPermission;
         return Result<void>::Success();
     }
@@ -312,8 +318,9 @@ Result<void> VoiceChatSubsystem::OpenMicrophone() noexcept {
 
 void VoiceChatSubsystem::CloseMicrophone() noexcept {
     if (sender_) {
-        sender_->EndTalk(*this);
+        // 단추를 먼저 놓는다. 끝낸 뒤에 놓으면 다시 열었을 때 놓은 말의 나머지를 보낸다.
         sender_->SetTalking(false);
+        sender_->EndTalk(*this);
     }
 
     reader_.Reset();
@@ -326,6 +333,7 @@ void VoiceChatSubsystem::CloseMicrophone() noexcept {
 void VoiceChatSubsystem::StopVoice() noexcept {
     CloseMicrophone();
     inputState_ = VoiceInputState::Stopped;
+    loopbackOpened_ = false;
 }
 
 void VoiceChatSubsystem::UpdateInput(uint64 now) noexcept {
@@ -344,6 +352,11 @@ void VoiceChatSubsystem::UpdateInput(uint64 now) noexcept {
 
     if (inputState_ == VoiceInputState::WaitingForPermission) {
         const audio::AudioCapturePermission permission = audio_->MicrophonePermission();
+        if (permission == audio::AudioCapturePermission::NotDetermined) {
+            RequestPermissionAgain(now);
+            return;
+        }
+
         if (permission != audio::AudioCapturePermission::Granted &&
             permission != audio::AudioCapturePermission::Denied) {
             return;
@@ -361,6 +374,27 @@ void VoiceChatSubsystem::UpdateInput(uint64 now) noexcept {
         } else {
             inputState_ = VoiceInputState::Stopped;
         }
+    }
+}
+
+void VoiceChatSubsystem::RequestPermissionAgain(uint64 now) noexcept {
+    // 요청은 받아들여졌지만 권한 창이 뜨지 못했다(Android에서 그 사이 액티비티가 멈춤).
+    if (now < nextOpen_) {
+        return;
+    }
+
+    if (permissionRequests_ >= MaxPermissionRequests) {
+        Log::Warning(LogEngineAudio,
+                     "Voice chat was stopped: the microphone permission prompt was not shown");
+        StopVoice();
+        return;
+    }
+
+    ++permissionRequests_;
+    nextOpen_ = now + ReopenNanoseconds;
+    if (auto requested = audio_->RequestMicrophonePermission(); !requested) {
+        Log::Warning(LogEngineAudio, "Microphone permission could not be requested ({Error})",
+                     ErrorCodeName(requested.Error()));
     }
 }
 
@@ -396,11 +430,27 @@ void VoiceChatSubsystem::OnVoicePacket(Span<const uint8> bytes) noexcept {
     }
 }
 
-void VoiceChatSubsystem::SetLoopback(bool enabled) noexcept {
-    loopback_ = enabled;
+Result<void> VoiceChatSubsystem::SetLoopback(bool enabled) noexcept {
     if (!enabled) {
+        loopback_ = false;
+        if (loopbackOpened_) {
+            StopVoice();
+        }
+
         ForgetTalker(LoopbackVoiceTalker);
+        return Result<void>::Success();
     }
+
+    if (inputState_ == VoiceInputState::Stopped || inputState_ == VoiceInputState::Denied) {
+        if (auto started = StartVoice(); !started) {
+            return started;
+        }
+
+        loopbackOpened_ = true;
+    }
+
+    loopback_ = true;
+    return Result<void>::Success();
 }
 
 // --- 남의 목소리 ---
@@ -443,20 +493,27 @@ Result<void> VoiceChatSubsystem::SubmitPacket(VoiceTalkerId id, Span<const uint8
         talker = added.Value();
     }
 
+    // 이 묶음을 적기 전에 본다. 적고 나면 늘 말하는 중이다.
+    const bool speaking = IsSpeaking(*talker, now);
+    const voicechat::VoicePacketHeader& header = packet.Value().header;
+    const bool sameTalk = speaking && talker->talk == header.talk;
     talker->lastPacket = now;
-    const uint8 talk = packet.Value().header.talk;
-    if (talker->refusing && talker->refusedTalk == talk) {
+    talker->talk = header.talk;
+    talker->started = true;
+    talker->ended = header.last || (sameTalk && talker->ended);
+    if (sameTalk && talker->refusing) {
         ++stats_.refused;
         return Result<void>::Success();
     }
 
-    talker->refusing = false;
-    if (!CanStartDecoding(*talker, now)) {
-        // 말의 가운데부터 들리지 않게 이 말은 끝날 때까지 받지 않는다.
-        talker->refusing = true;
-        talker->refusedTalk = talk;
-        ++stats_.refused;
-        return Result<void>::Success();
+    if (!(speaking && talker->accepted)) {
+        // 거절하면 말의 가운데부터 들리지 않게 이 말은 끝날 때까지 받지 않는다.
+        talker->accepted = CountAccepted(*talker, now) < maxDecoding_;
+        talker->refusing = !talker->accepted;
+        if (talker->refusing) {
+            ++stats_.refused;
+            return Result<void>::Success();
+        }
     }
 
     if (auto playing = EnsurePlayback(*talker, now); !playing) {
@@ -467,17 +524,21 @@ Result<void> VoiceChatSubsystem::SubmitPacket(VoiceTalkerId id, Span<const uint8
     return talker->receiver->Push(bytes, arrivalNanoseconds);
 }
 
-bool VoiceChatSubsystem::CanStartDecoding(const Talker& talker, uint64 now) const noexcept {
-    if (talker.receiver->IsTalking(now)) {
-        return true;
+bool VoiceChatSubsystem::IsSpeaking(const Talker& talker, uint64 now) const noexcept {
+    // 수신기는 받지 않기로 한 말과 늦게 꺼낸 묶음(게임 스레드가 밀린 뒤)을 말하는 중으로 보지
+    // 않는다.
+    return talker.receiver->IsTalking(now) ||
+           (talker.started && !talker.ended &&
+            ElapsedSince(talker.lastPacket, now) < TalkHoldNanoseconds);
+}
+
+uint32 VoiceChatSubsystem::CountAccepted(const Talker& except, uint64 now) const noexcept {
+    uint32 count = 0;
+    for (const Talker& talker : talkers_) {
+        count += talker.id != except.id && talker.accepted && IsSpeaking(talker, now) ? 1 : 0;
     }
 
-    uint32 decoding = 0;
-    for (const Talker& other : talkers_) {
-        decoding += other.id != talker.id && other.receiver->IsTalking(now) ? 1 : 0;
-    }
-
-    return decoding < maxDecoding_;
+    return count;
 }
 
 Result<void> VoiceChatSubsystem::EnsurePlayback(Talker& talker, uint64 now) noexcept {
@@ -586,7 +647,7 @@ Result<VoiceChatSubsystem::Talker*> VoiceChatSubsystem::AddTalker(VoiceTalkerId 
         // 가장 오래 조용한 사람의 자리를 쓴다. 모두 말하고 있으면 거절한다.
         usize quietest = talkers_.Size();
         for (usize index = 0; index < talkers_.Size(); ++index) {
-            if (!talkers_[index].receiver->IsTalking(now) &&
+            if (!IsSpeaking(talkers_[index], now) &&
                 (quietest == talkers_.Size() ||
                  talkers_[index].lastPacket < talkers_[quietest].lastPacket)) {
                 quietest = index;

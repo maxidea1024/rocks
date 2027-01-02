@@ -50,12 +50,14 @@ inline constexpr float MaxVoiceTalkerVolume = 4.0f;
 enum class VoiceInputState : uint8 {
     // StartVoice를 부르지 않았거나 StopVoice를 불렀다.
     Stopped,
-    // 사용자가 마이크 권한을 고르기를 기다린다. 허락하면 스스로 연다.
+    // 사용자가 마이크 권한을 고르기를 기다린다. 허락하면 스스로 연다. 권한 창이 뜨지 못하면 세
+    // 번까지 다시 묻고 Stopped가 된다.
     WaitingForPermission,
     Open,
     // 장치를 잃었다. 2초마다 다시 연다.
     Lost,
-    // 권한을 거절했다. 다시 StartVoice를 불러야 한다.
+    // 권한을 거절했다. StartVoice는 다시 묻지 않는다. 설정에서 허락하거나
+    // AudioEngineSubsystem::RequestMicrophonePermission으로 다시 물은 뒤 StartVoice를 부른다.
     Denied
 };
 
@@ -169,7 +171,9 @@ public:
     // --- 진단 ---
 
     // 내 목소리를 압축하고 풀어 스스로 듣는다(콘솔 voice.loopback). 묶음은 sink에도 그대로 간다.
-    void SetLoopback(bool enabled) noexcept;
+    // 마이크가 닫혀 있으면 열고, 그렇게 연 마이크는 끌 때 닫는다. 오류는 StartVoice와 같다(켜지지
+    // 않는다).
+    Result<void> SetLoopback(bool enabled) noexcept;
 
     bool IsLoopback() const noexcept {
         return loopback_;
@@ -193,9 +197,13 @@ private:
         // 재생을 마지막으로 시작해 본 시각이다(0은 없음).
         uint64 lastPlay = 0;
         bool talking = false;
-        // 자리가 없어 받지 않기로 한 말이다.
+        // 지금 말이다: 번호, 묶음을 받은 적이 있는가, 끝 묶음을 받았는가.
+        uint8 talk = 0;
+        bool started = false;
+        bool ended = false;
+        // 이 말을 풀기로 했는가와, 자리가 없어 받지 않기로 했는가다.
+        bool accepted = false;
         bool refusing = false;
-        uint8 refusedTalk = 0;
     };
 
     // 사람마다 정한 값이다. 자리를 놓아도 남는다.
@@ -211,6 +219,7 @@ private:
     Result<void> OpenMicrophone() noexcept;
     void CloseMicrophone() noexcept;
     void UpdateInput(uint64 now) noexcept;
+    void RequestPermissionAgain(uint64 now) noexcept;
     void UpdateTalkers(uint64 now) noexcept;
     void QueueTalkEvent(VoiceTalkerId id, bool talking) noexcept;
 
@@ -220,7 +229,8 @@ private:
     void RemoveTalker(usize index) noexcept;
     const Preference* FindPreference(VoiceTalkerId id) const noexcept;
     Result<Preference*> EditPreference(VoiceTalkerId id) noexcept;
-    bool CanStartDecoding(const Talker& talker, uint64 now) const noexcept;
+    bool IsSpeaking(const Talker& talker, uint64 now) const noexcept;
+    uint32 CountAccepted(const Talker& except, uint64 now) const noexcept;
     Result<void> EnsurePlayback(Talker& talker, uint64 now) noexcept;
     void StopPlayback(Talker& talker) noexcept;
 
@@ -241,11 +251,13 @@ private:
     uint32 maxDecoding_ = 32;
     VoiceInputState inputState_ = VoiceInputState::Stopped;
     uint64 nextOpen_ = 0;
-    bool permissionRequested_ = false;
+    uint32 permissionRequests_ = 0;
     bool muted_ = false;
     bool talkHeld_ = false;
     bool inBackground_ = false;
     bool loopback_ = false;
+    // loopback을 켜느라 연 마이크다. 끌 때 닫는다.
+    bool loopbackOpened_ = false;
 
     Array<Talker> talkers_;
     Array<Preference> preferences_;

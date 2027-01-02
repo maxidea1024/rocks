@@ -87,12 +87,8 @@ Result<void> RunVoiceLoopback(cvar::CommandContext& context, bool enabled) noexc
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    voice->SetLoopback(enabled);
-    if (enabled) {
-        if (auto started = voice->StartVoice(); !started) {
-            voice->SetLoopback(false);
-            return started;
-        }
+    if (auto changed = voice->SetLoopback(enabled); !changed) {
+        return changed;
     }
 
     return context.Write(enabled ? "Voice loopback is on. Use headphones to avoid an echo.\n"
