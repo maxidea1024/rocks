@@ -1927,7 +1927,7 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
     // 표면 자리를 먼저 잡아, 바꾸기 시작한 뒤에는 표면 때문에 실패하지 않게 한다.
     usize surfaceCount = 0;
     for (const NavTileData& tile : tiles) {
-        surfaceCount += tile.surface_ ? 1u : 0u;
+        surfaceCount += tile.replacesSurface_ && tile.surface_ ? 1u : 0u;
     }
 
     if (Result<void> reserved = state->surfaces.Reserve(state->surfaces.Count() + surfaceCount);
@@ -2418,6 +2418,11 @@ Result<void> NavMeshBuilder::AdoptLevelSurfaces(NavMesh& navMesh,
     return Result<void>::Success();
 }
 
+SharedPtr<const navigation::NavTileSurface>
+NavMeshBuilder::TakeSurface(NavTileData& tile) noexcept {
+    return Move(tile.surface_);
+}
+
 bool NavMeshBuilder::KeepsSurfaces(const NavMesh& navMesh) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
     return state != nullptr && state->plan.keepSurfaces;
@@ -2440,6 +2445,11 @@ Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavL
         return Result<NavTileData>::Failure(moved.Error());
     }
 
+    auto surface = LevelSurface(navMesh, data, index);
+    if (!surface) {
+        return Result<NavTileData>::Failure(surface.Error());
+    }
+
     const NavTileCoord coord = moved.Value();
     const Vec3d& on = state->origin;
     const Vec3d& od = data.origin;
@@ -2450,6 +2460,7 @@ Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavL
         NavTileData empty;
         empty.coord_ = coord;
         empty.buildSerial_ = state->buildSerial;
+        empty.surface_ = Move(surface.Value());
         return Result<NavTileData>::Success(Move(empty));
     }
 
@@ -2486,6 +2497,7 @@ Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavL
     tile.data_ = bytes;
     tile.size_ = static_cast<int32>(size);
     tile.buildSerial_ = state->buildSerial;
+    tile.surface_ = Move(surface.Value());
     return Result<NavTileData>::Success(Move(tile));
 }
 

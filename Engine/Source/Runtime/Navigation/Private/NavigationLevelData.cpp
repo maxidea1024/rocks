@@ -122,7 +122,12 @@ bool NavigationWorldSubsystem::TileTopOwnedBy(usize agent, NavTileCoord coord,
 
     const Array<navigation::NavTileLayer>* layers =
         levelData_->agents[agent].stacks.Find(navigation::TileKeyOf(coord));
-    return layers != nullptr && !layers->IsEmpty() && (*layers)[layers->Size() - 1].owner == level;
+    if (layers == nullptr) {
+        return false;
+    }
+
+    const usize shown = navigation::ShownLayerOf(*layers);
+    return shown < layers->Size() && (*layers)[shown].owner == level;
 }
 
 usize NavigationWorldSubsystem::AttachedLevelCount() const noexcept {
@@ -989,81 +994,55 @@ bool NavigationWorldSubsystem::StackLevelTiles(ObjectHandle level, usize agent,
         }
 
         Array<navigation::NavTileLayer>& layers = *stack.Value().value;
+        // 처음 얹는 좌표면 지금 tile이 맨 아래 항목이다. 실행 중에 통째로 비운 좌표도 남긴다. 위
+        // 레벨을 뗄 때 되돌려 다시 지을 좌표다.
+        const bool exists = HasTileAt(navMesh, coord);
+        if (layers.IsEmpty() &&
+            (exists || (agentState.hasBase &&
+                        navigation::InBoundsTiles(
+                            agentState.baseBounds.View(), navMesh.Origin(),
+                            static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth),
+                            coord)))) {
+            navigation::NavTileLayer base;
+            base.shown = exists;
+            (void)layers.TryPushBack(Move(base));
+        }
+
         // 여러 Tick에 나눠 붙는 셀보다 나중에 편입한 레벨이 먼저 붙었으면 그 아래에 둔다. 한 번에
-        // 붙인 것과 같은 tile이 보인다(8.6.1절). navmesh의 tile은 바뀌지 않는다.
-        if (!layers.IsEmpty() && layers[layers.Size() - 1].order > part.order) {
-            usize at = layers.Size() - 1;
-            while (at > 0 && layers[at - 1].order > part.order) {
-                --at;
+        // 붙인 것과 같은 tile이 보인다(8.6.1절).
+        usize at = layers.Size();
+        while (at > 0 && layers[at - 1].order > part.order) {
+            --at;
+        }
+
+        const usize shown = navigation::ShownLayerOf(layers);
+        const bool covered = shown < layers.Size() && shown >= at;
+        navigation::NavTileLayer layer;
+        layer.owner = level;
+        layer.order = part.order;
+        layer.surface = NavMeshBuilder::TakeSurface(tiles[i]);
+        // 저장할 때 비어 있던 좌표는 아래 레벨의 바닥을 가리지 않는다(ND118).
+        layer.shown = !covered && !tiles[i].IsEmpty();
+        if (!layer.shown) {
+            layer.tile = Move(tiles[i]);
+        } else if (Result<void> placed = ShowLevelTile(agent, layers, shown, tiles[i]); !placed) {
+            if (layers.IsEmpty() || (layers.Size() == 1 && layers[0].owner.IsNull())) {
+                (void)agentState.stacks.Erase(key);
             }
 
-            (void)layers.TryInsert(navigation::NavTileLayer{level, Move(tiles[i]), part.order}, at);
-            (void)part.tiles.TryPushBack(key);
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation data of level {Level} (agent {Agent}): {Attached} of {Total} "
+                         "tiles attached ({Error})",
+                         asset, agent, part.tiles.Size(), total, ErrorCodeName(placed.Error()));
+            return false;
+        }
+
+        (void)layers.TryInsert(Move(layer), at);
+        (void)part.tiles.TryPushBack(key);
+        if (covered) {
             continue;
         }
 
-        Result<NavTileData> taken = NavMeshBuilder::TakeTile(navMesh, coord);
-        if (!taken) {
-            if (layers.IsEmpty()) {
-                (void)agentState.stacks.Erase(key);
-            }
-
-            Log::Warning(navigation::LogNavigation,
-                         "Navigation data of level {Level} (agent {Agent}): {Attached} of {Total} "
-                         "tiles attached ({Error})",
-                         asset, agent, part.tiles.Size(), total, ErrorCodeName(taken.Error()));
-            return false;
-        }
-
-        // 떼어 낸 tile은 지금 맨 위 항목의 byte다(쌓기가 없으면 형상 빌드 tile). 실행 중에 통째로
-        // 비운 좌표도 남긴다. 위 레벨을 뗄 때 되돌려 다시 지을 좌표다.
-        if (layers.IsEmpty() &&
-            (!taken.Value().IsEmpty() ||
-             (agentState.hasBase &&
-              navigation::InBoundsTiles(
-                  agentState.baseBounds.View(), navMesh.Origin(),
-                  static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth),
-                  coord)))) {
-            (void)layers.TryPushBack(navigation::NavTileLayer{ObjectHandle{}, NavTileData()});
-        }
-
-        if (!layers.IsEmpty()) {
-            layers[layers.Size() - 1].tile = Move(taken.Value());
-        }
-
-        NavTileData one[] = {Move(tiles[i])};
-        if (Result<void> committed = NavMeshBuilder::CommitTiles(navMesh, one); !committed) {
-            // 떼어 낸 tile을 되돌린다(같은 빌드 번호라 붙는다).
-            if (!layers.IsEmpty()) {
-                NavTileData back[] = {Move(layers[layers.Size() - 1].tile)};
-                if (Result<void> restored = NavMeshBuilder::CommitTiles(navMesh, back); !restored) {
-                    Log::Warning(navigation::LogNavigation,
-                                 "Navmesh tile ({X}, {Y}) of agent {Agent} could not be restored "
-                                 "after a failed attach ({Error}); the tile is missing",
-                                 coord.x, coord.y, agent, ErrorCodeName(restored.Error()));
-                } else {
-                    // 보관 byte는 옛 칠하기를 담는다(6.11절 ND48).
-                    PaintCustomLinks(agent, Span<const NavTileCoord>(&coord, 1), false);
-                }
-
-                if (layers.Size() == 1 && layers[0].owner.IsNull()) {
-                    (void)agentState.stacks.Erase(key);
-                }
-            } else {
-                (void)agentState.stacks.Erase(key);
-            }
-
-            Log::Warning(navigation::LogNavigation,
-                         "Navigation data of level {Level} (agent {Agent}): {Attached} of {Total} "
-                         "tiles attached ({Error})",
-                         asset, agent, part.tiles.Size(), total, ErrorCodeName(committed.Error()));
-            return false;
-        }
-
-        // 붙인 tile의 smart link를 표와 맞춘다(6.11절 ND48).
-        PaintCustomLinks(agent, Span<const NavTileCoord>(&coord, 1), false);
-        (void)layers.TryPushBack(navigation::NavTileLayer{level, NavTileData(), part.order});
-        (void)part.tiles.TryPushBack(key);
         (void)NavMeshInternal::MutableStateOf(navMesh)->unloadedTiles.Erase(key);
         // 저장한 tile은 실행 중 바뀜을 담지 않는다. 다시 짓는다(8.7.2절 규칙 4).
         if (IsTileChanged(agent, coord)) {
@@ -1072,6 +1051,40 @@ bool NavigationWorldSubsystem::StackLevelTiles(ObjectHandle level, usize agent,
     }
 
     return true;
+}
+
+Result<void> NavigationWorldSubsystem::ShowLevelTile(usize agent,
+                                                     Array<navigation::NavTileLayer>& layers,
+                                                     usize shown, NavTileData& tile) noexcept {
+    NavMesh& navMesh = navMeshes_[agent];
+    const NavTileCoord coord = tile.Coord();
+    Result<NavTileData> taken = NavMeshBuilder::TakeTile(navMesh, coord);
+    if (!taken) {
+        return Result<void>::Failure(taken.Error());
+    }
+
+    NavTileData one[] = {Move(tile)};
+    Result<void> placed = NavMeshBuilder::CommitTiles(navMesh, one);
+    if (placed) {
+        if (shown < layers.Size()) {
+            layers[shown].tile = Move(taken.Value());
+            layers[shown].shown = false;
+        }
+    } else if (shown < layers.Size()) {
+        // 떼어 낸 tile을 되돌린다(같은 빌드 번호라 붙는다).
+        NavTileData back[] = {Move(taken.Value())};
+        if (Result<void> restored = NavMeshBuilder::CommitTiles(navMesh, back); !restored) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh tile ({X}, {Y}) of agent {Agent} could not be restored after a "
+                         "failed attach ({Error}); the tile is missing",
+                         coord.x, coord.y, agent, ErrorCodeName(restored.Error()));
+            layers[shown].shown = false;
+        }
+    }
+
+    // 붙인 tile의 smart link를 표와 맞춘다. 보관 byte는 옛 칠하기를 담는다(6.11절 ND48).
+    PaintCustomLinks(agent, Span<const NavTileCoord>(&coord, 1), false);
+    return placed;
 }
 
 bool NavigationWorldSubsystem::DetachLevelTiles(ObjectHandle level, bool cell,
@@ -1101,20 +1114,15 @@ bool NavigationWorldSubsystem::DetachLevelTiles(ObjectHandle level, bool cell,
             continue;
         }
 
-        // 맨 위가 아니면 쌓기에서만 뺀다(5.5절 떼기).
-        if (at + 1 < layers->Size()) {
-            (void)layers->TryRemoveAt(at);
-            continue;
-        }
-
         const NavTileCoord coord = navigation::TileOfKey(key);
-        if (cell) {
+        if (cell && (*layers)[at].shown) {
             DiscardTileJob(part.agent, coord);
         }
 
         // 주 맵이 이미 내려간 셀의 좌표는 기다려도 오지 않으므로 미상주로 두지 않는다.
         const bool returns = !cell || agentState.streamed.coords.Contains(key);
-        (void)layers->TryPopBack();
+        const bool wasShown = (*layers)[at].shown;
+        (void)layers->TryRemoveAt(at);
         if (layers->IsEmpty()) {
             if (!NavMeshBuilder::RemoveTile(navMesh, coord)) {
                 restored = false;
@@ -1134,24 +1142,43 @@ bool NavigationWorldSubsystem::DetachLevelTiles(ObjectHandle level, bool cell,
             continue;
         }
 
-        // 아래 항목의 tile을 다시 붙인다(commit이 지금 tile을 바꾼다).
-        NavTileData back[] = {Move((*layers)[layers->Size() - 1].tile)};
-        if (!NavMeshBuilder::CommitTiles(navMesh, back)) {
-            (void)NavMeshBuilder::RemoveTile(navMesh, coord);
-            (void)agentState.stacks.Erase(key);
-            if (state != nullptr && returns) {
-                (void)state->unloadedTiles.Add(key);
+        // 보이던 항목이면 남은 것 가운데 비지 않은 맨 위 tile을 다시 붙인다(14.5절).
+        if (wasShown) {
+            usize next = layers->Size();
+            while (next > 0 && (*layers)[next - 1].tile.IsEmpty()) {
+                --next;
             }
 
-            restored = false;
-            continue;
+            bool replaced = false;
+            if (next == 0) {
+                replaced = NavMeshBuilder::RemoveTile(navMesh, coord).IsOk();
+            } else {
+                // commit이 지금 tile을 바꾼다.
+                NavTileData back[] = {Move((*layers)[next - 1].tile)};
+                replaced = NavMeshBuilder::CommitTiles(navMesh, back).IsOk();
+                (*layers)[next - 1].shown = replaced;
+            }
+
+            if (!replaced) {
+                (void)NavMeshBuilder::RemoveTile(navMesh, coord);
+                (void)agentState.stacks.Erase(key);
+                if (state != nullptr && returns) {
+                    (void)state->unloadedTiles.Add(key);
+                }
+
+                restored = false;
+                continue;
+            }
+
+            // 보관 byte는 옛 칠하기를 담는다(6.11절 ND48).
+            PaintCustomLinks(part.agent, Span<const NavTileCoord>(&coord, 1), false);
         }
 
-        // 보관 byte는 옛 칠하기를 담는다(6.11절 ND48).
-        PaintCustomLinks(part.agent, Span<const NavTileCoord>(&coord, 1), false);
-
-        // 저장 당시 tile이라 그 뒤 modifier 바뀜을 다시 짓는다(5.5절 NV5d).
-        QueueRestoredTile(part.agent, coord);
+        // 저장 당시 tile이라 그 뒤 modifier 바뀜을 다시 짓는다(5.5절 NV5d). 보이는 항목이 없으면
+        // 떼는 레벨의 modifier가 막고 있었을 수 있다.
+        if (wasShown || navigation::ShownLayerOf(*layers) == layers->Size()) {
+            QueueRestoredTile(part.agent, coord);
+        }
 
         // 형상 빌드 tile 하나만 남으면 쌓기가 필요 없다.
         if (layers->Size() == 1 && (*layers)[0].owner.IsNull()) {

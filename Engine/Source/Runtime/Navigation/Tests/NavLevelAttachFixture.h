@@ -665,8 +665,9 @@ Array<uint8> LevelData(const Box<double>& box, Build&& build, StringView layer =
 
     NavLevelDataWriter writer;
     const Box<double> boxes[] = {box};
-    if (!writer.AddAgent(source.Navigation().AgentNavMesh(0), agentName, boxes,
-                         source.world->Objects().Names())) {
+    const NavMesh& navMesh = source.Navigation().AgentNavMesh(0);
+    if (!writer.AddAgent(navMesh, agentName, boxes, source.world->Objects().Names(),
+                         NavMeshBuilder::KeepsSurfaces(navMesh))) {
         return none;
     }
 

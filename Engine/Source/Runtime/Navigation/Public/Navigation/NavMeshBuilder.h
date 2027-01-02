@@ -240,6 +240,9 @@ public:
     static Result<SharedPtr<const navigation::NavTileSurface>>
     LevelSurface(const NavMesh& navMesh, const NavLevelAgent& data, usize index) noexcept;
 
+    // LevelTile이 만든 tile에서 표면을 꺼낸다. 표면이 없었으면 null이다.
+    static SharedPtr<const navigation::NavTileSurface> TakeSurface(NavTileData& tile) noexcept;
+
     // data의 표면을 모두 navMesh가 쥔 표면으로 넣는다. keepSurfaces로 지은 navmesh처럼 되어, 뒤에
     // 형상에서 다시 지은 tile도 표면을 남긴다. 편집 World가 저장본으로 navmesh를 되살릴 때 쓴다.
     // 실패: LevelSurface와 같다, InvalidArgument(표면을 담지 않은 data — 로그 없음). 실패하면
@@ -253,8 +256,10 @@ public:
     // (on.x − od.x, od.z − on.z, on.y − od.y), tile 좌표 이동량 X·Y 차이 / tile 폭. header
     // 경계·정점· detail 정점·off-mesh 끝점을 옮기고 BV tree는 그대로). 결과는 navMesh의 빌드 번호를
     // 쥐어 CommitTiles로 붙는다. 데이터 높이 범위는 원점 기준이라, 붙이는 쪽은 od.z − on.z를 더해
-    // SetLevelBounds에 넘긴다. 실패(로그 없음): NotReady, InvalidArgument(CheckLevelOrigin 실패,
-    // 옮긴 tile이 원점의 float 정밀도 한도 밖, 범위 밖 index), OutOfMemory.
+    // SetLevelBounds에 넘긴다. 표면이 있으면 사본을 함께 쥔다(TakeSurface로 꺼낸다. CommitTiles는
+    // 보지 않는다). 표면만 있는 좌표는 빈 tile이다. 실패(로그 없음): NotReady,
+    // InvalidArgument(CheckLevelOrigin 실패, 옮긴 tile이 원점의 float 정밀도 한도 밖, 범위 밖
+    // index), OutOfMemory.
     static Result<NavTileData> LevelTile(const NavMesh& navMesh, const NavLevelAgent& data,
                                          usize index) noexcept;
 

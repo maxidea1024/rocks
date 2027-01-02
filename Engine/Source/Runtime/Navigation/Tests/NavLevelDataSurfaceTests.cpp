@@ -331,8 +331,6 @@ using namespace nav_map_settings_test_support;
 
 namespace {
 
-constexpr const char* ModifiersOnlyLayer =
-    R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
 constexpr const char* AroundInvokersLayer =
     R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly",
                          "generateOnlyAroundInvokers": true } })";

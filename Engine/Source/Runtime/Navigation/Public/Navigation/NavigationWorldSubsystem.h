@@ -43,6 +43,7 @@ struct NavCellWork;
 struct NavLedgerLevel;
 struct NavLevelLedger;
 struct NavLevelAgentPart;
+struct NavTileLayer;
 struct NavLinkTable;
 struct NavCustomLinkTable;
 struct NavDebugInformation;
@@ -782,6 +783,10 @@ private:
     // agent 몫 전체의 tile 수다).
     bool StackLevelTiles(ObjectHandle level, usize agent, Span<NavTileData> tiles, usize total,
                          navigation::NavLevelAgentPart& part) noexcept;
+    // tile을 navmesh에 붙이고, 보이던 항목(shown 번호, 없으면 layers의 크기)의 tile을 떼어 그
+    // 항목에 둔다. 실패하면 보이던 tile을 되돌린다. 오류: TakeTile과 CommitTiles의 것.
+    Result<void> ShowLevelTile(usize agent, Array<navigation::NavTileLayer>& layers, usize shown,
+                               NavTileData& tile) noexcept;
     // 스트리밍 셀의 데이터를 열어 agents 가운데 주 데이터와 맞는 몫의 붙이기를 줄에 넣는다(8.6.1절
     // — NavigationStreamedData.cpp). data는 장부가 쥔 byte다. 이미 줄에 있는 셀이면 그 일에 더한다.
     void AttachCell(ObjectHandle level, Span<const uint8> data, uint32 agents) noexcept;
@@ -865,7 +870,7 @@ private:
     // 상자의 합 — 안의 tile, 5.5절 NV5d). 셀이 아직 올라오지 않은 좌표와 내려가는 셀이 맨 위인
     // 좌표는 거짓이다 (8.6·8.6.1절). 데이터 모드가 아니면 참이다.
     bool TileLive(usize agent, NavTileCoord coord) const noexcept;
-    // coord 쌓기 맨 위가 level의 tile인지다.
+    // coord에 보이는 tile이 level의 데이터인지다. 저장할 때 비어 있던 좌표는 아니다.
     bool TileTopOwnedBy(usize agent, NavTileCoord coord, ObjectHandle level) const noexcept;
     // 색인을 형상 없이 채운다(데이터 모드 시작·전체 다시 짓기 대체 — 5.5절 NV5d). 고정 색인이
     // 꺼져 있으면 켜고 형상 미고정으로 둔다.
