@@ -87,3 +87,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [61. 레벨의 복제 명령(DC 상세 설계)](61-DuplicateCommand.ko.md)
 - [62. 컴포넌트 복제(DC4 상세 설계)](62-ComponentDuplicate.ko.md)
 - [63. 에셋 안 객체의 기록 생성과 삭제(AS1 상세 설계)](63-AssetSubobjects.ko.md)
+- [64. 속성 안에서 객체를 만들고 편집하기(IO 상세 설계)](64-InlineObjects.ko.md)
