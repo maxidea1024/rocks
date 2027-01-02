@@ -5,6 +5,7 @@
 #include <PlantGraphEditor/Private/Preview/PlantPreviewDraft.h>
 #include <PlantGraphTools/Body/PlantBody.h>
 #include <PlantGraphTools/Body/PlantFoliage.h>
+#include <PlantGraphTools/Bones/PlantBones.h>
 
 namespace rocks::test::plant_preview_draft_file {
 
@@ -95,6 +96,9 @@ TEST(PlantPreviewDraft_DrawsASkeletonAsTubes) {
     CHECK(draft.bounds.min == Vec3(0.0f, 0.0f, 0.0f));
     CHECK(draft.bounds.max == Vec3(100.0f, 50.0f, 300.0f));
     CHECK(draft.leaves.IsEmpty() && draft.seeds.IsEmpty() && !draft.isTooLarge);
+    // 이웃한 점마다 선 하나다.
+    CHECK(draft.branches.Size() == 7 && draft.bones.IsEmpty() && !draft.hasTooManyLines);
+    CHECK(draft.branches[0].end == draft.branches[1].start);
     // 옆 가지의 첫 고리는 부모의 굵기가 아니라 자기 굵기다.
     const Vec3 offset = section.vertices[4 * 6].position - Vec3(0.0f, 0.0f, 100.0f);
     CHECK(math::IsNearlyEqual(offset.Length(), 2.0f, 1.0e-3f));
@@ -147,6 +151,28 @@ TEST(PlantPreviewDraft_GathersLeavesByMesh) {
     CHECK(draft.leaves[1].transforms[0].translation == Vec3d(0.0, 0.0, 401.0));
     CHECK(draft.leaves[1].transforms[1].scale == Vec3d(3.0, 3.0, 3.0));
     CHECK(draft.counts.leaves == 4 && draft.bounds.max.z == 404.0f);
+}
+
+TEST(PlantPreviewDraft_JoinsEveryBoneToItsParent) {
+    PlantBones bones(TestAllocator());
+    constexpr uint32 Parents[] = {PlantBone::None, 0, 1, 1};
+    for (uint32 index = 0; index < 4; ++index) {
+        PlantBone bone;
+        bone.parent = Parents[index];
+        bone.branch = index == 0 ? PlantBone::None : index - 1;
+        bone.position = Vec3(static_cast<float>(index), 0.0f, 0.0f);
+        CHECK(bones.bones.TryPushBack(bone));
+    }
+
+    auto value = ValueOf(MakeBody()).WithBones(TestAllocator(), Move(bones));
+    REQUIRE(value);
+    PlantPreviewDraft draft(TestAllocator());
+    REQUIRE(BuildPlantPreview(value.Value(), {}, draft));
+    // 뿌리 본에는 선이 없다.
+    REQUIRE(draft.counts.bones == 4 && draft.bones.Size() == 3);
+    CHECK(draft.bones[0] == (PlantPreviewLine{Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f)}));
+    CHECK(draft.bones[2] == (PlantPreviewLine{Vec3(1.0f, 0.0f, 0.0f), Vec3(3.0f, 0.0f, 0.0f)}));
+    CHECK(draft.branches.Size() == 7);
 }
 
 TEST(PlantPreviewDraft_StopsAndLeavesOtherValuesEmpty) {

@@ -58,7 +58,30 @@ Result<void> PlantPreviewActor::Show(World& world, PlantPreviewDraft& draft) noe
         }
     }
 
-    return Result<void>::Success();
+    // 새로 만든 컴포넌트도 지금 보기를 따른다.
+    return SetView(view_);
+}
+
+Result<void> PlantPreviewActor::SetView(PlantPreviewView view) noexcept {
+    view_ = view;
+    const auto show = [this](Span<const ObjectHandle> components, bool isShown) noexcept {
+        for (const ObjectHandle component : components) {
+            auto set =
+                world_->With<SceneComponent>(component, [isShown](SceneComponent& value) noexcept {
+                    value.SetVisibility(isShown);
+                });
+            if (!set) {
+                return set;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    if (auto shown = show(trunks_.View(), view.Shows(PlantPreviewPart::Trunk)); !shown) {
+        return shown;
+    }
+
+    return show(leaves_.View(), view.Shows(PlantPreviewPart::Leaves));
 }
 
 void PlantPreviewActor::Forget() noexcept {

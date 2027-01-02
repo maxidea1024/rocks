@@ -2,6 +2,7 @@
 
 #include "PlantPreviewActor.h"
 #include "PlantPreviewDraft.h"
+#include "PlantPreviewView.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -12,6 +13,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Localization/Text.h>
 #include <EditorViewport/EditorPreviewViewportTool.h>
 
 namespace rocks::editor {
@@ -62,6 +64,16 @@ public:
     // 상태, 수, 시간의 글을 지금 세션에 맞춘다. 같으면 아무것도 하지 않는다.
     void ShowState(const PlantGraphSession& session) noexcept;
 
+    PlantPreviewView View() const noexcept {
+        return view_;
+    }
+
+    // 보이는 것만 바꾼다. 다시 계산하지 않는다.
+    void SetView(PlantPreviewView view) noexcept;
+
+    // 잠근 노드의 이름이다. 안내 글 앞에 적는다. 비우면 적지 않는다.
+    void SetLocked(Text name) noexcept;
+
     const SharedPtr<editor::EditorPreviewViewport>& Viewport() const noexcept {
         return viewport_;
     }
@@ -100,6 +112,11 @@ private:
     UniquePtr<editor::EditorPreviewScene> scene_;
     PlantPreviewActor actor_;
     Array<Vec3> seeds_;
+    Array<PlantPreviewLine> branches_;
+    Array<PlantPreviewLine> bones_;
+    PlantPreviewView view_ = PlantPreviewView::Final();
+    Text locked_;
+    bool hasTooManyLines_ = false;
     // 보이는 식물의 경계다. 아직 없으면 비었다.
     Optional<Box<double>> bounds_;
     // 마지막으로 보인 상태다.

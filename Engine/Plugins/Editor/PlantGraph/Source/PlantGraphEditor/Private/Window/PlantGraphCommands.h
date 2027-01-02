@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Preview/PlantPreviewView.h"
+
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -38,6 +40,10 @@ struct PlantGraphCommandArgs {
     Delegate<void()> regenerate{};
     Delegate<void()> stop{};
     Delegate<bool()> canStop{};
+    Delegate<void()> toggleLock{};
+    Delegate<bool()> isLocked{};
+    Delegate<PlantPreviewView()> view{};
+    Delegate<void(PlantPreviewView)> setView{};
 };
 
 // 식물 그래프 편집기의 명령을 set에 더한다(Docs/Design/Foliage 21.3절). 오류: 할당 실패.

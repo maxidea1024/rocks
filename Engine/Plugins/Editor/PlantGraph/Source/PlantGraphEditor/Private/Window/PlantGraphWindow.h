@@ -143,6 +143,11 @@ public:
         return viewed_;
     }
 
+    // 다른 노드를 골라도 보는 노드가 그대로인지다.
+    bool IsLocked() const noexcept {
+        return isLocked_;
+    }
+
     // 셸 self-test의 내용 검사다. 실패는 Error 로그와 거짓이다. 문서는 바꾸지 않는다.
     bool SelfCheck(const editor::PanelSelfCheckContext& context) noexcept;
 
@@ -168,6 +173,7 @@ private:
     // 문제를 노드와 Messages에 보인다.
     void ShowProblems() noexcept;
     void Regenerate() noexcept;
+    void SetLocked(bool isLocked) noexcept;
 
     Allocator& allocator_;
     const PlantGraphNodeRegistry* nodes_ = nullptr;
@@ -198,6 +204,7 @@ private:
     uint64 shownProblems_ = 0;
     bool isSelectionChanged_ = false;
     bool isListening_ = false;
+    bool isLocked_ = false;
     bool released_ = false;
 };
 

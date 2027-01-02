@@ -30,12 +30,18 @@ namespace {
 
 constexpr TextLiteral CommandCategoryText =
     Loc("PlantGraphEditor.Commands.Category", "Plant Graph Editor");
+constexpr TextLiteral ShowText = Loc("PlantGraphEditor.ToolBar.Show", "Show");
+constexpr TextLiteral ShowToolTipText =
+    Loc("PlantGraphEditor.ToolBar.ShowToolTip", "Choose what the preview shows");
 constexpr TextLiteral WiresText = Loc("PlantGraphEditor.ToolBar.Wires", "Wires");
 constexpr TextLiteral WiresToolTipText =
     Loc("PlantGraphEditor.ToolBar.WiresToolTip", "Choose how wires are drawn");
 
 constexpr ui::VectorImageKey RegenerateIcon =
     ui::VectorImageKey::FromPath("PlantGraphEditor/Regenerate");
+
+// 뷰포트의 Show 메뉴와 같은 그림이다.
+constexpr ui::VectorImageKey ShowIcon = ui::VectorImageKey::FromPath("Viewport/Show");
 
 struct PlantCommandRow {
     Guid id;
@@ -65,7 +71,59 @@ constexpr PlantCommandRow PlantCommandRows[] = {
      Loc("PlantGraphEditor.Commands.CurveWiresToolTip", "Draws wires as curves.")},
     {PlantGraphEditorLineWiresCommand, Loc("PlantGraphEditor.Commands.LineWires", "Line"),
      Loc("PlantGraphEditor.Commands.LineWiresToolTip",
-         "Draws wires as straight lines with rounded corners.")}};
+         "Draws wires as straight lines with rounded corners.")},
+    {PlantGraphEditorLockPreviewCommand,
+     Loc("PlantGraphEditor.Commands.LockPreview", "Lock Preview"),
+     Loc("PlantGraphEditor.Commands.LockPreviewToolTip",
+         "Keeps showing this node while you select and edit other nodes."),
+     {.primary = {.key = input::Key::L, .control = true}, .secondary = {}}},
+    {PlantGraphEditorShowTrunkCommand, Loc("PlantGraphEditor.Commands.ShowTrunk", "Trunk"),
+     Loc("PlantGraphEditor.Commands.ShowTrunkToolTip", "Shows the trunk and the branches.")},
+    {PlantGraphEditorShowLeavesCommand, Loc("PlantGraphEditor.Commands.ShowLeaves", "Leaves"),
+     Loc("PlantGraphEditor.Commands.ShowLeavesToolTip", "Shows the placed foliage meshes.")},
+    {PlantGraphEditorShowSkeletonCommand,
+     Loc("PlantGraphEditor.Commands.ShowSkeleton", "Skeleton Points"),
+     Loc("PlantGraphEditor.Commands.ShowSkeletonToolTip",
+         "Draws the points of every branch and the lines between them.")},
+    {PlantGraphEditorShowBonesCommand, Loc("PlantGraphEditor.Commands.ShowBones", "Bones"),
+     Loc("PlantGraphEditor.Commands.ShowBonesToolTip", "Draws the bones of the plant.")},
+    {PlantGraphEditorShowBoundsCommand, Loc("PlantGraphEditor.Commands.ShowBounds", "Bounds"),
+     Loc("PlantGraphEditor.Commands.ShowBoundsToolTip", "Draws the box around the plant.")},
+    {PlantGraphEditorViewFinalCommand, Loc("PlantGraphEditor.Commands.ViewFinal", "Final"),
+     Loc("PlantGraphEditor.Commands.ViewFinalToolTip", "Shows the trunk and the leaves.")},
+    {PlantGraphEditorViewTrunkOnlyCommand,
+     Loc("PlantGraphEditor.Commands.ViewTrunkOnly", "Trunk Only"),
+     Loc("PlantGraphEditor.Commands.ViewTrunkOnlyToolTip", "Shows the trunk without leaves.")},
+    {PlantGraphEditorViewSkeletonCommand, Loc("PlantGraphEditor.Commands.ViewSkeleton", "Skeleton"),
+     Loc("PlantGraphEditor.Commands.ViewSkeletonToolTip",
+         "Shows only the points and lines of the branches.")},
+    {PlantGraphEditorViewBonesCommand,
+     Loc("PlantGraphEditor.Commands.ViewBones", "Trunk and Bones"),
+     Loc("PlantGraphEditor.Commands.ViewBonesToolTip", "Shows the bones over the trunk.")}};
+
+struct PlantPartRow {
+    Guid command;
+    PlantPreviewPart part;
+};
+
+constexpr PlantPartRow PlantPartRows[] = {
+    {PlantGraphEditorShowTrunkCommand, PlantPreviewPart::Trunk},
+    {PlantGraphEditorShowLeavesCommand, PlantPreviewPart::Leaves},
+    {PlantGraphEditorShowSkeletonCommand, PlantPreviewPart::Skeleton},
+    {PlantGraphEditorShowBonesCommand, PlantPreviewPart::Bones},
+    {PlantGraphEditorShowBoundsCommand, PlantPreviewPart::Bounds}};
+
+struct PlantViewRow {
+    Guid command;
+    PlantPreviewView view;
+};
+
+constexpr PlantViewRow PlantViewRows[] = {
+    {PlantGraphEditorViewFinalCommand, PlantPreviewView::Final()},
+    {PlantGraphEditorViewTrunkOnlyCommand, PlantPreviewView::Of(PlantPreviewPart::Trunk)},
+    {PlantGraphEditorViewSkeletonCommand, PlantPreviewView::Of(PlantPreviewPart::Skeleton)},
+    {PlantGraphEditorViewBonesCommand, PlantPreviewView::Of(PlantPreviewPart::Trunk) |
+                                           PlantPreviewView::Of(PlantPreviewPart::Bones)}};
 
 struct PlantMenuRow {
     StringView menu;
@@ -79,6 +137,62 @@ struct PlantMenuRow {
 constexpr PlantMenuRow PlantMenuRows[] = {
     {PlantGraphEditorToolBarName, PlantGraphEditorPlantSection, "Regenerate",
      PlantGraphEditorRegenerateCommand, RegenerateIcon},
+    {PlantGraphEditorToolBarName, PlantGraphEditorPlantSection, "LockPreview",
+     PlantGraphEditorLockPreviewCommand, ui::icons::Lock, ui::MenuCheckKind::Check},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowViewsSection,
+     "ViewFinal",
+     PlantGraphEditorViewFinalCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowViewsSection,
+     "ViewTrunkOnly",
+     PlantGraphEditorViewTrunkOnlyCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowViewsSection,
+     "ViewSkeleton",
+     PlantGraphEditorViewSkeletonCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowViewsSection,
+     "ViewBones",
+     PlantGraphEditorViewBonesCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowPartsSection,
+     "ShowTrunk",
+     PlantGraphEditorShowTrunkCommand,
+     {},
+     ui::MenuCheckKind::Check},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowPartsSection,
+     "ShowLeaves",
+     PlantGraphEditorShowLeavesCommand,
+     {},
+     ui::MenuCheckKind::Check},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowPartsSection,
+     "ShowSkeleton",
+     PlantGraphEditorShowSkeletonCommand,
+     {},
+     ui::MenuCheckKind::Check},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowPartsSection,
+     "ShowBones",
+     PlantGraphEditorShowBonesCommand,
+     {},
+     ui::MenuCheckKind::Check},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowPartsSection,
+     "ShowBounds",
+     PlantGraphEditorShowBoundsCommand,
+     {},
+     ui::MenuCheckKind::Check},
     {PlantGraphEditorToolBarName, PlantGraphEditorGraphSection, "Find", PlantGraphEditorFindCommand,
      ui::icons::Search},
     {PlantGraphEditorToolBarName, PlantGraphEditorGraphSection, "Home", PlantGraphEditorHomeCommand,
@@ -114,6 +228,35 @@ void OpenFindResults(const PlantGraphCommandArgs& args) noexcept {
     find->FocusSearch();
 }
 
+bool HasOpenGraph(const PlantGraphCommandArgs& args) noexcept {
+    return static_cast<bool>(editor::LockOpenGraphCanvas(args.canvas));
+}
+
+ui::CommandAction PartAction(const SharedPtr<PlantGraphCommandArgs>& kept,
+                             PlantPreviewPart part) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([kept, part]() noexcept {
+                PlantPreviewView view = kept->view.Execute();
+                view.Set(part, !view.Shows(part));
+                kept->setView.Execute(view);
+            }),
+            .canExecute =
+                Delegate<bool()>::CreateLambda([kept]() noexcept { return HasOpenGraph(*kept); }),
+            .isChecked = Delegate<bool()>::CreateLambda([kept, part]() noexcept {
+                return HasOpenGraph(*kept) && kept->view.Execute().Shows(part);
+            })};
+}
+
+ui::CommandAction ViewAction(const SharedPtr<PlantGraphCommandArgs>& kept,
+                             PlantPreviewView view) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda(
+                [kept, view]() noexcept { kept->setView.Execute(view); }),
+            .canExecute =
+                Delegate<bool()>::CreateLambda([kept]() noexcept { return HasOpenGraph(*kept); }),
+            .isChecked = Delegate<bool()>::CreateLambda([kept, view]() noexcept {
+                return HasOpenGraph(*kept) && kept->view.Execute() == view;
+            })};
+}
+
 } // namespace
 
 Result<void> DefinePlantGraphCommands(ui::CommandSet& set) noexcept {
@@ -138,8 +281,11 @@ Result<void> RegisterPlantGraphToolBar(editor::MenuRegistry& menus,
         }
     }
 
-    if (auto added = menus.RegisterMenu(owner, PlantGraphEditorWiresMenuName); !added) {
-        return added;
+    constexpr StringView Menus[] = {PlantGraphEditorWiresMenuName, PlantGraphEditorShowMenuName};
+    for (const StringView menu : Menus) {
+        if (auto added = menus.RegisterMenu(owner, menu); !added) {
+            return added;
+        }
     }
 
     for (const PlantMenuRow& row : PlantMenuRows) {
@@ -151,6 +297,17 @@ Result<void> RegisterPlantGraphToolBar(editor::MenuRegistry& menus,
             !added) {
             return added;
         }
+    }
+
+    if (auto added =
+            menus.AddEntry(owner, PlantGraphEditorToolBarName, PlantGraphEditorPlantSection,
+                           {.kind = editor::MenuEntryKind::SubMenu,
+                            .name = "Show",
+                            .label = Text(ShowText),
+                            .action = {.icon = ShowIcon, .toolTip = Text(ShowToolTipText)},
+                            .subMenu = PlantGraphEditorShowMenuName});
+        !added) {
+        return added;
     }
 
     return menus.AddEntry(
@@ -166,7 +323,8 @@ Result<SharedPtr<ui::CommandList>>
 MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) noexcept {
     using Made = Result<SharedPtr<ui::CommandList>>;
     if (!args.set || args.bindings == nullptr || !args.regenerate.IsBound() ||
-        !args.stop.IsBound() || !args.canStop.IsBound()) {
+        !args.stop.IsBound() || !args.canStop.IsBound() || !args.toggleLock.IsBound() ||
+        !args.isLocked.IsBound() || !args.view.IsBound() || !args.setView.IsBound()) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -228,6 +386,28 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
         mapped =
             commands.Map(PlantGraphEditorLineWiresCommand,
                          editor::GraphWireShapeAction(kept->canvas, editor::GraphWireShape::Line));
+    }
+
+    if (mapped) {
+        mapped = commands.Map(
+            PlantGraphEditorLockPreviewCommand,
+            {.execute =
+                 Delegate<void()>::CreateLambda([kept]() noexcept { kept->toggleLock.Execute(); }),
+             .canExecute = Delegate<bool()>::CreateLambda(isOpen),
+             .isChecked = Delegate<bool()>::CreateLambda(
+                 [kept, isOpen]() noexcept { return isOpen() && kept->isLocked.Execute(); })});
+    }
+
+    for (const PlantPartRow& row : PlantPartRows) {
+        if (mapped) {
+            mapped = commands.Map(row.command, PartAction(kept, row.part));
+        }
+    }
+
+    for (const PlantViewRow& row : PlantViewRows) {
+        if (mapped) {
+            mapped = commands.Map(row.command, ViewAction(kept, row.view));
+        }
     }
 
     return mapped ? Made::Success(Move(list.Value())) : Made::Failure(mapped.Error());

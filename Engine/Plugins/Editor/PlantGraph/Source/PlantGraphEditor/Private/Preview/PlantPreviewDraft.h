@@ -37,7 +37,15 @@ struct PlantPreviewLeaves {
     Array<Transform> transforms;
 };
 
-// 아래 줄에 적는 수다.
+// 선 하나다: 가지의 이웃한 두 점이거나, 본과 그 부모다.
+struct PlantPreviewLine {
+    Vec3 start;
+    Vec3 end;
+
+    bool operator==(const PlantPreviewLine& other) const noexcept = default;
+};
+
+// 화면의 구석에 적는 수다.
 struct PlantPreviewCounts {
     usize points = 0;
     usize branches = 0;
@@ -51,11 +59,14 @@ struct PlantPreviewCounts {
 struct PlantPreviewDraft {
     // 뼈대를 원통으로 그릴 때의 정점 상한이다. 줄기 메시의 상한과 같다.
     static constexpr usize MaxVertices = 4000000;
+    // 프레임마다 그리므로 선이 이보다 많으면 담지 않는다.
+    static constexpr usize MaxLines = 200000;
     // 뼈대를 그리는 원통의 각의 수다.
     static constexpr uint32 TubeSides = 6;
 
     explicit PlantPreviewDraft(Allocator& allocator) noexcept
-        : trunks(allocator), leaves(allocator), seeds(allocator) {
+        : trunks(allocator), leaves(allocator), seeds(allocator), branches(allocator),
+          bones(allocator) {
     }
 
     // 비지 않은 것만 있다.
@@ -63,11 +74,15 @@ struct PlantPreviewDraft {
     Array<PlantPreviewLeaves> leaves;
     // 씨앗의 자리다. 결과가 씨앗일 때만 있다.
     Array<Vec3> seeds;
+    Array<PlantPreviewLine> branches;
+    Array<PlantPreviewLine> bones;
     PlantPreviewCounts counts;
     // 잎의 크기는 들지 않는다. 그릴 것이 없으면 Box::Empty다.
     Box<float> bounds = Box<float>::Empty();
     // 정점이 너무 많아 줄기를 뺐는지다.
     bool isTooLarge = false;
+    // 선이 너무 많아 branches를 비웠는지다.
+    bool hasTooManyLines = false;
 };
 
 // 사용 예:

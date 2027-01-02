@@ -38,12 +38,53 @@ public:
         return Result<void>::Success();
     }
 
-    void CountSkeleton(const PlantSkeleton& skeleton) noexcept {
+    Result<void> AddSkeleton(const PlantSkeleton& skeleton) noexcept {
         out_.counts.points = skeleton.points.Size();
         out_.counts.branches = skeleton.branches.Size();
         for (const PlantPoint& point : skeleton.points) {
             out_.bounds = out_.bounds.ExpandedToInclude(point.position);
         }
+
+        usize lines = 0;
+        for (const PlantBranch& branch : skeleton.branches) {
+            lines += branch.pointCount > 1 ? branch.pointCount - 1 : 0;
+        }
+
+        if (lines > PlantPreviewDraft::MaxLines) {
+            out_.hasTooManyLines = true;
+            return Result<void>::Success();
+        }
+
+        if (auto sized = out_.branches.TryReserve(lines); !sized) {
+            return sized;
+        }
+
+        for (const PlantBranch& branch : skeleton.branches) {
+            const Span<const uint32> points = skeleton.PointsOf(branch);
+            for (usize index = 1; index < points.Size(); ++index) {
+                // 자리를 미리 잡았다.
+                (void)out_.branches.TryPushBack({skeleton.points[points[index - 1]].position,
+                                                 skeleton.points[points[index]].position});
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 본마다 부모에서 오는 선 하나다. 뿌리 본은 점이라 없다.
+    Result<void> AddBones(const PlantBones& bones) noexcept {
+        out_.counts.bones = bones.bones.Size();
+        if (auto sized = out_.bones.TryReserve(bones.bones.Size()); !sized) {
+            return sized;
+        }
+
+        for (const PlantBone& bone : bones.bones) {
+            if (bone.parent != PlantBone::None) {
+                (void)out_.bones.TryPushBack({bones.bones[bone.parent].position, bone.position});
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 가지마다 여섯 모난 원통 하나다.
@@ -312,7 +353,10 @@ Result<void> BuildPlantPreview(const PlantValue& value, const CancelToken& cance
     }
 
     if (value.Is(PlantPinType::Skeleton)) {
-        builder.CountSkeleton(value.Skeleton());
+        if (auto added = builder.AddSkeleton(value.Skeleton()); !added) {
+            return added;
+        }
+
         return builder.AddTubes(value.Skeleton());
     }
 
@@ -320,9 +364,14 @@ Result<void> BuildPlantPreview(const PlantValue& value, const CancelToken& cance
         return Result<void>::Success();
     }
 
-    builder.CountSkeleton(value.Body().skeleton);
+    if (auto added = builder.AddSkeleton(value.Body().skeleton); !added) {
+        return added;
+    }
+
     if (const PlantBones* const bones = value.Bones(); bones != nullptr) {
-        out.counts.bones = bones->bones.Size();
+        if (auto added = builder.AddBones(*bones); !added) {
+            return added;
+        }
     }
 
     if (auto added = builder.AddTrunk(value.Body()); !added) {

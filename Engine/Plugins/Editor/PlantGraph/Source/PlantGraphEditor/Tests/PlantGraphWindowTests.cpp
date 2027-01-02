@@ -1,5 +1,8 @@
 #include "PlantGraphEditorTestSupport.h"
 
+#include <EditorViewport/EditorPreviewScene.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <Base/Compiler.h>
 #include <PlantGraphEditor/PlantGraphEditorIds.h>
 #include <PlantGraphTools/Graph/PlantNodeType.h>
@@ -156,6 +159,17 @@ TEST(PlantGraphEditor_PutsThePlantInThePreview) {
     CHECK(window.Session()->Shown()->draft.counts.trunkTriangles > 0);
     CHECK(window.Preview().Actor().Trunks().Size() == 1);
 
+    // 줄기를 끄면 컴포넌트만 숨고, 다시 켜면 보인다.
+    const ObjectHandle trunk = window.Preview().Actor().Trunks()[0];
+    const auto isTrunkShown = [&window, trunk]() noexcept {
+        auto read = window.Preview().Scene()->GetWorld().With<SceneComponent>(
+            trunk, [](SceneComponent& value) noexcept { return value.IsVisible(); });
+        return read && read.Value();
+    };
+    CHECK(isTrunkShown());
+    CHECK(window.Commands()->Execute(PlantGraphEditorShowTrunkCommand) && !isTrunkShown());
+    CHECK(window.Commands()->Execute(PlantGraphEditorShowTrunkCommand) && isTrunkShown());
+
     // 메시가 없는 결과를 보면 줄기가 빠진다.
     REQUIRE(scene.Select(scene.FindNode(PlantPointScatterNode)));
     CHECK(scene.IsCurrent() && window.Session()->Shown()->draft.counts.trunkTriangles == 0);
@@ -164,6 +178,58 @@ TEST(PlantGraphEditor_PutsThePlantInThePreview) {
     const SharedPtr<PlantGraphWindow> kept = scene.window;
     scene.CloseContent();
     CHECK(kept->Preview().Scene() == nullptr && scene.worlds.host.clients.IsEmpty());
+}
+
+TEST(PlantGraphEditor_LockKeepsTheViewedNode) {
+    PlantGraphEditorScene scene("plant-graph-lock", "plant-graph-lock-engine");
+    REQUIRE(scene.ready && scene.Register() && scene.OpenNew() && scene.Settle());
+    const PlantGraphWindow& window = *scene.window;
+    const SharedPtr<ui::CommandList> commands = window.Commands();
+    const Guid seeds = scene.FindNode(PlantSeedGeneratorNode);
+    const Guid scatter = scene.FindNode(PlantPointScatterNode);
+    CHECK(!commands->IsChecked(PlantGraphEditorLockPreviewCommand));
+    REQUIRE(commands->Execute(PlantGraphEditorLockPreviewCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorLockPreviewCommand));
+    REQUIRE(scene.Select(scatter));
+    CHECK(window.ViewedNode() == seeds);
+
+    // 풀면 지금 고른 노드를 본다.
+    REQUIRE(commands->Execute(PlantGraphEditorLockPreviewCommand) && scene.Settle());
+    CHECK(!window.IsLocked() && window.ViewedNode() == scatter);
+
+    // 잠근 노드를 지우면 풀리고 다른 노드를 본다.
+    REQUIRE(scene.Select(seeds));
+    REQUIRE(commands->Execute(PlantGraphEditorLockPreviewCommand) && scene.Settle());
+    REQUIRE(window.Canvas()->DeleteSelection().IsSuccess() && scene.Settle());
+    CHECK(!window.IsLocked() && window.ViewedNode() == scatter);
+
+    scene.CloseContent();
+    CHECK(!commands->IsEnabled(PlantGraphEditorLockPreviewCommand));
+    CHECK(!commands->IsChecked(PlantGraphEditorLockPreviewCommand));
+}
+
+TEST(PlantGraphEditor_TogglesWhatThePreviewShows) {
+    PlantGraphEditorScene scene("plant-graph-parts", "plant-graph-parts-engine");
+    REQUIRE(scene.ready && scene.Register() && scene.OpenNew() && scene.Settle());
+    const PlantGraphWindow& window = *scene.window;
+    const SharedPtr<ui::CommandList> commands = window.Commands();
+    const uint64 job = window.Session()->Shown()->job;
+    CHECK(commands->IsChecked(PlantGraphEditorViewFinalCommand));
+    CHECK(commands->Execute(PlantGraphEditorShowBonesCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorShowBonesCommand));
+    CHECK(!commands->IsChecked(PlantGraphEditorViewFinalCommand));
+    CHECK(commands->Execute(PlantGraphEditorShowLeavesCommand));
+    // 줄기와 본만 남으면 그 조합이 켜진다.
+    CHECK(commands->IsChecked(PlantGraphEditorViewBonesCommand));
+    CHECK(commands->Execute(PlantGraphEditorViewSkeletonCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorShowSkeletonCommand));
+    CHECK(!commands->IsChecked(PlantGraphEditorShowTrunkCommand));
+    CHECK(window.Preview().View() == PlantPreviewView::Of(PlantPreviewPart::Skeleton));
+    // 다시 계산하지 않는다.
+    REQUIRE(scene.Settle());
+    CHECK(window.Session()->Shown()->job == job);
+    scene.CloseContent();
+    CHECK(!commands->IsEnabled(PlantGraphEditorViewFinalCommand));
 }
 
 TEST(PlantGraphEditor_SelfCheckPasses) {

@@ -118,6 +118,19 @@ bool HasNode(const nodegraph::GraphDocument& document, Guid id) noexcept {
     return false;
 }
 
+const PlantNodeType* TypeOfNode(const PlantGraphCatalog& catalog,
+                                const nodegraph::GraphDocument& document, Guid id) noexcept {
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.id == id) {
+                return catalog.Find(node.type);
+            }
+        }
+    }
+
+    return nullptr;
+}
+
 Result<void> AddDiagnostic(Allocator& allocator, const PlantGraphProblem& problem, AssetId asset,
                            nodegraph::GraphDiagnosticList& out) noexcept {
     StringBuilder text(allocator);
@@ -493,7 +506,13 @@ Result<void> PlantGraphWindow::BuildCommands(const PlantGraphWindowArgs& args) n
          .regenerate = Delegate<void()>::CreateLambda([this]() noexcept { Regenerate(); }),
          .stop = Delegate<void()>::CreateLambda([this]() noexcept { session_->Interrupt(); }),
          .canStop = Delegate<bool()>::CreateLambda(
-             [this]() noexcept { return session_ && session_->NeedsUpdate(); })});
+             [this]() noexcept { return session_ && session_->NeedsUpdate(); }),
+         .toggleLock = Delegate<void()>::CreateLambda([this]() noexcept { SetLocked(!isLocked_); }),
+         .isLocked = Delegate<bool()>::CreateLambda([this]() noexcept { return isLocked_; }),
+         .view = Delegate<PlantPreviewView()>::CreateLambda(
+             [this]() noexcept { return preview_.View(); }),
+         .setView = Delegate<void(PlantPreviewView)>::CreateLambda(
+             [this](PlantPreviewView view) noexcept { preview_.SetView(view); })});
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
@@ -548,6 +567,9 @@ Result<void> PlantGraphWindow::MakePlan(PlantGraphPlan& plan,
     const nodegraph::GraphDocument& document = read.Value().Document();
     if (viewed_ == Guid{} || !HasNode(document, viewed_)) {
         viewed_ = FirstViewed(nodes_->Catalog(), document);
+        // 잠근 노드가 없어졌다.
+        isLocked_ = false;
+        preview_.SetLocked({});
     }
 
     if (viewed_ == Guid{}) {
@@ -572,7 +594,7 @@ void PlantGraphWindow::ViewSelection() noexcept {
         return;
     }
 
-    if (canvas_->Selection().Count() != 1) {
+    if (isLocked_ || canvas_->Selection().Count() != 1) {
         isSelectionChanged_ = false;
         return;
     }
@@ -671,6 +693,29 @@ void PlantGraphWindow::Regenerate() noexcept {
     meshes_->Clear();
     surfaces_->Clear();
     session_->Regenerate();
+}
+
+void PlantGraphWindow::SetLocked(bool isLocked) noexcept {
+    Text name;
+    if (isLocked) {
+        auto read = model_->Read();
+        if (!read) {
+            return;
+        }
+
+        const PlantNodeType* const type =
+            TypeOfNode(nodes_->Catalog(), read.Value().Document(), viewed_);
+        if (type == nullptr) {
+            return;
+        }
+
+        name = Text::FromValue(type->displayName);
+    }
+
+    isLocked_ = isLocked;
+    preview_.SetLocked(Move(name));
+    // 풀면 지금 고른 노드를 본다.
+    isSelectionChanged_ = true;
 }
 
 SharedPtr<ui::CommandList> PlantGraphWindow::ElementCommands() const noexcept {

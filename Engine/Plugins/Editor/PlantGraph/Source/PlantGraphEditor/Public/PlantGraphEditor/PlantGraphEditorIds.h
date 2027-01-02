@@ -29,12 +29,29 @@ inline constexpr Guid PlantGraphEditorFindCommand{PlantGraphEditorCommandDomain,
 inline constexpr Guid PlantGraphEditorHomeCommand{PlantGraphEditorCommandDomain, 4};
 inline constexpr Guid PlantGraphEditorCurveWiresCommand{PlantGraphEditorCommandDomain, 5};
 inline constexpr Guid PlantGraphEditorLineWiresCommand{PlantGraphEditorCommandDomain, 6};
+// 다른 노드를 골라도 지금 보는 노드의 결과를 보인다.
+inline constexpr Guid PlantGraphEditorLockPreviewCommand{PlantGraphEditorCommandDomain, 7};
+// 미리보기에서 보일 것을 켜고 끈다.
+inline constexpr Guid PlantGraphEditorShowTrunkCommand{PlantGraphEditorCommandDomain, 8};
+inline constexpr Guid PlantGraphEditorShowLeavesCommand{PlantGraphEditorCommandDomain, 9};
+inline constexpr Guid PlantGraphEditorShowSkeletonCommand{PlantGraphEditorCommandDomain, 10};
+inline constexpr Guid PlantGraphEditorShowBonesCommand{PlantGraphEditorCommandDomain, 11};
+inline constexpr Guid PlantGraphEditorShowBoundsCommand{PlantGraphEditorCommandDomain, 12};
+// 자주 쓰는 조합으로 바꾼다.
+inline constexpr Guid PlantGraphEditorViewFinalCommand{PlantGraphEditorCommandDomain, 13};
+inline constexpr Guid PlantGraphEditorViewTrunkOnlyCommand{PlantGraphEditorCommandDomain, 14};
+inline constexpr Guid PlantGraphEditorViewSkeletonCommand{PlantGraphEditorCommandDomain, 15};
+inline constexpr Guid PlantGraphEditorViewBonesCommand{PlantGraphEditorCommandDomain, 16};
 
 inline constexpr StringView PlantGraphEditorToolBarName = "AssetEditor.PlantGraphEditor.ToolBar";
 inline constexpr StringView PlantGraphEditorPlantSection = "Plant";
 inline constexpr StringView PlantGraphEditorGraphSection = "Graph";
 inline constexpr StringView PlantGraphEditorWiresMenuName =
     "AssetEditor.PlantGraphEditor.ToolBar.Wires";
+inline constexpr StringView PlantGraphEditorShowMenuName =
+    "AssetEditor.PlantGraphEditor.ToolBar.Show";
+inline constexpr StringView PlantGraphEditorShowViewsSection = "Views";
+inline constexpr StringView PlantGraphEditorShowPartsSection = "Parts";
 inline constexpr StringView PlantGraphEditorWireShapeSection = "WireShape";
 
 } // namespace rocks::plant

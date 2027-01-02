@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlantPreviewDraft.h"
+#include "PlantPreviewView.h"
 
 #include <World/World.h>
 
@@ -31,6 +32,9 @@ public:
     // 바로잡는다.
     Result<void> Show(World& world, PlantPreviewDraft& draft) noexcept;
 
+    // 줄기와 잎을 켜고 끈다. 그 뒤의 Show도 따른다. 오류: 컴포넌트를 찾지 못함.
+    Result<void> SetView(PlantPreviewView view) noexcept;
+
     // 컴포넌트를 지우지 않고 잊는다.
     void Forget() noexcept;
 
@@ -50,6 +54,7 @@ private:
     Result<void> ShowLeaves(ObjectHandle component, const PlantPreviewLeaves& leaves) noexcept;
 
     World* world_ = nullptr;
+    PlantPreviewView view_ = PlantPreviewView::Final();
     ObjectHandle actor_{};
     ObjectHandle root_{};
     Array<ObjectHandle> trunks_;
