@@ -1856,11 +1856,12 @@ public:
                                     Array<ObjectHandle>& out) const noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // source와 그 선언 subobject의 값 가운데 클래스 기본값과 다른 것을 자식 Actor 템플릿으로
-    // 만든다(ChildActorComponent::SetChildActorTemplate에 넣는다 — 47.12절). 편집할 수 있는 필드만
-    // 담고, 루트의 위치와 회전은 담지 않는다. source는 바뀌지 않는다.
+    // 만든다(ChildActorComponent::SetChildActorTemplate에 넣는다 — 47.12절). 저장하는 필드를
+    // ReadOnly까지 담고, 루트의 위치와 회전은 담지 않는다. source는 바뀌지 않는다.
     //
     // 오류(out은 빈다): 이 World에 없는 Actor면 StaleHandle, 담을 수 없는 값(객체 참조,
-    // InstancedStruct 등)이 있으면 Unsupported — 어느 필드인지는 Error 로그에 남는다, 할당 실패.
+    // InstancedStruct 등)이 있으면 Unsupported, 값이 객체 그래프의 한도(64 MiB)보다 크면
+    // CapacityExceeded — 둘 다 어느 필드인지 Error 로그에 남는다, 할당 실패.
     //
     // 사용 예(놓아 둔 포탑의 모습을 전차의 자식에 옮긴다):
     //   Array<ChildActorTemplatePart> parts(allocator);
@@ -4288,8 +4289,8 @@ private:
     // 외부 클래스 Tick 기본값(EI3b1d — Sparks `@tick`)을 value(Borrow 안 Actor·Component)의 저장된
     // Tick 설정 settings에 쓴다. 생성 경로(SpawnActorDeferred·AddComponent)가 공개 직후, 호출자와
     // hook 앞에 부른다(decode 경로는 부르지 않는다 — 저장 값이 이긴다). 쓴 결과가 유효하지 않으면
-    // 쓰지 않고 Warning이다.
-    void ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
+    // 쓰지 않고 Warning이다. 썼으면 참이다.
+    bool ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
                                    TickSettings& settings) noexcept;
     // World Tick hook 번호(detail::TickHook*)의 통로 hook과 그 비트다.
     static ExternalLifecycleHook ExternalTickHookOf(uint8 hook) noexcept;

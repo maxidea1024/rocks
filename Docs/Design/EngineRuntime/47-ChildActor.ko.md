@@ -181,14 +181,16 @@ Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. �
 
 **담지 않는 것.** 수집은 편집기 데이터가 있는 빌드에서만 된다. 아래 필드는 조용히 건너뛴다.
 
-- 편집할 수 없는 `ReadOnly` 필드. 엔진이 유지하는 상태다(재생성이 옮기는 필드와 같은 규칙이다).
 - `Transient`, 이벤트, 소유 목록, 선언 subobject를 가리키는 필드, 복제에서 빼는 필드(`DuplicateTransient`).
 - 최상위 `EditorOnly` 필드(표시 이름, 폴더, 런타임 grid, 월드 레이어, HLOD 레이어, 컴포넌트 표시 이름). 편집기에서 물건을 정리하는 값이고 자식은 그 목록에 들지 않는다. struct 안의 `EditorOnly` 멤버는 struct와 함께 담고, 쿠킹된 실행에서는 쓸 때 건너뛴다.
+- `ReadOnly`는 빼는 까닭이 되지 않는다. 경로로 쓰지 못한다는 뜻이고 저장은 하는 값이다(`mobility`, `actorEnableCollision`, 절차적 메시의 `sections`). 실행 상태는 `Transient`로 가른다.
 - Actor의 정체성과 자리: Entity ID, owner, instigator, 루트의 부착 부모와 `attachSocket`.
 - 루트의 상대 위치와 회전. 수집할 때 클래스 기본값의 것으로 바꾼 뒤 견준다(UE도 템플릿의 루트 위치를 지운다). scale은 담되 부착을 풀며 생긴 오차는 기본값과 같은 것으로 본다.
 
 담을 수 없는 값은 건너뛰지 않고 알린다. 수집은 `Unsupported`와 함께 어느 필드인지 로그에 적는다.
 
+- 객체 그래프의 한도(64 MiB)보다 큰 값은 `CapacityExceeded`다. 쓸 때는 배열을 원소마다 Record로 풀어 저장할 때보다 커지므로, 수집이 끝나기 전에 쓰는 모양으로 한 번 바꿔 확인한다.
+- 자식의 자식에 준 템플릿. `PropertyBag`을 담은 struct라 아래 규칙에 걸린다.
 - 대상 형식이 없는 `SoftObjectRef<>`. 묶음에 적을 대상 클래스가 없다.
 - 객체 참조는 강한 것과 약한 것 모두 담지 않는다. 템플릿은 World 밖의 값이라 가리킬 객체가 없다.
 - `InstancedStruct`, `PropertyBag`, `Optional`, 정적 배열, 그리고 그것을 담은 struct. 목록을 따로 적어 두지 않고, 그 필드의 서술을 만들어 배치를 등록해 보고 실패하면 담을 수 없는 것으로 본다.
@@ -231,5 +233,6 @@ Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. �
 
 **한계.**
 
+- 프리팹 전파가 인스턴스를 다시 펼치면 부모 컴포넌트가 새로 생겨 자식도 새 handle이 된다. 밖에서 자식을 가리키던 참조와 선택, 열린 undo 기록은 새 자식으로 이어지지 않는다.
 - 프리팹 인스턴스가 템플릿의 값 하나만 바꿔도 `childActorTemplate_` 배열 전체가 override다. 그 뒤 프리팹에서 바꾼 다른 템플릿 값은 그 인스턴스에 오지 않는다.
 - 쿠킹할 때 노드에서 태그를 모으는 hook(스플라인 메시, 지형)은 자식의 컴포넌트를 보지 못한다. 자식은 레벨에 저장하지 않기 때문이다. CHA1에도 해당한다. 지형과 스플라인 메시를 선언 컴포넌트로 가진 클래스를 자식으로 쓰면 쿠킹이 만드는 데이터가 빠질 수 있으므로, 쿠킹은 그런 클래스를 만나면 Warning을 남긴다.

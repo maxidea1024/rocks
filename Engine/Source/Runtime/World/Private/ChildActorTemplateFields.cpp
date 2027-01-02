@@ -1,5 +1,7 @@
 #include "ChildActorTemplateFields.h"
 
+#include <ObjectSerialization/ObjectGraph.h>
+
 namespace rocks::child_actor_template {
 
 namespace {
@@ -79,12 +81,22 @@ StringView FieldName(const FieldSchema& field) noexcept {
     return StringView(name.Data(), name.Size());
 }
 
+RecordLimits TemplateRecordLimits() noexcept {
+    const ObjectGraphLimits graph;
+    RecordLimits limits;
+    limits.archive.maxTotalBytes = graph.maxBytes;
+    limits.archive.maxValueBytes = graph.maxValueBytes;
+    limits.archive.maxOperations = graph.maxWork;
+    limits.archive.maxWork = graph.maxWork;
+    return limits;
+}
+
 bool IsTemplateField(const TypeLease& lease, usize index) noexcept {
     const TypeSchema& schema = lease.Schema();
     const FieldSchema& field = schema.fields[index];
     if (field.kind == FieldKind::Event || HasFlag(field.flags, FieldFlags::Transient) ||
         HasFlag(field.flags, FieldFlags::DuplicateTransient) ||
-        HasFlag(field.flags, FieldFlags::EditorOnly)) {
+        HasFlag(field.flags, FieldFlags::EditorOnly) || FieldName(field) == EntityField) {
         return false;
     }
 

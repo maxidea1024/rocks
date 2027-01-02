@@ -229,6 +229,53 @@ TEST(WorldChildActorTemplate_RefusesObjectReferences) {
     CHECK(captured.Error() == ErrorCode::StaleHandle);
 }
 
+// ReadOnly 값도 저장하는 값이라 담는다. 영속 ID는 담지 않는다.
+TEST(WorldChildActorTemplate_KeepsReadOnlyValues) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    auto turret = world.SpawnActor<TemplateTurretActor>();
+    REQUIRE(turret);
+    ObjectHandle root;
+    REQUIRE(world.With<TemplateTurretActor>(
+        turret.Value(), [&root](TemplateTurretActor& value) noexcept { root = value.Root(); }));
+    REQUIRE(world.With<SceneComponent>(root, [](SceneComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Stationary);
+    }));
+    Array<ChildActorTemplatePart> parts(fixture.system);
+    REQUIRE(world.CaptureChildActorTemplate(turret.Value(), parts));
+    REQUIRE(parts.Size() == 1);
+    CHECK(parts[0].values.Size() == 1);
+    CHECK(Holds(parts[0].values.View(), "mobility"));
+}
+
+// 배열이 Record의 기본 한도(값 하나 4 MiB)보다 커도 담고 쓴다.
+TEST(WorldChildActorTemplate_CarriesLargeArrays) {
+    constexpr usize Count = 120000;
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    auto turret = world.SpawnActor<TemplateTurretActor>();
+    REQUIRE(turret);
+    const auto partOf = [&world](ObjectHandle actor) noexcept {
+        auto part = world.With<TemplateTurretActor>(
+            actor, [](TemplateTurretActor& value) noexcept { return value.Part(); });
+        return part ? part.Value() : ObjectHandle{};
+    };
+    REQUIRE(world.With<TemplatePartComponent>(
+        partOf(turret.Value()),
+        [](TemplatePartComponent& value) noexcept { return value.barrels.TryResize(Count); }));
+    Array<ChildActorTemplatePart> parts(fixture.system);
+    REQUIRE(world.CaptureChildActorTemplate(turret.Value(), parts));
+    const ObjectHandle mount = fixture.MakeMount(ObjectTypeIdOf<TemplateTurretActor>());
+    REQUIRE(!mount.IsNull());
+    REQUIRE(fixture.SetTemplate(mount, parts));
+    auto size = world.With<TemplatePartComponent>(
+        partOf(world.ChildActorOf(mount)),
+        [](TemplatePartComponent& value) noexcept { return value.barrels.Size(); });
+    CHECK(size && size.Value() == Count);
+}
+
 // 클래스를 바꾸면 공통 기반의 값만 쓰인다. 템플릿은 그대로라 되돌리면 나머지도 돌아온다.
 TEST(WorldChildActorTemplate_ChangingTheClassKeepsSharedValues) {
     Fixture fixture;

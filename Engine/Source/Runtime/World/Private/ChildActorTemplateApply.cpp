@@ -128,7 +128,8 @@ Result<void> ChildActorTemplateApply::Build(World& world, const TypeLease& type,
         }
 
         const TypeLease& target = subobject == IndexNone ? type : owned;
-        RecordBuilder builder(allocator_, target.Schema().id, target.Schema().version);
+        RecordBuilder builder(allocator_, target.Schema().id, target.Schema().version,
+                              child_actor_template::TemplateRecordLimits());
         bool setsTick = false;
         for (const Array<PropertyBag>* list : {&part.values, &part.lazyValues}) {
             for (const PropertyBag& bag : *list) {

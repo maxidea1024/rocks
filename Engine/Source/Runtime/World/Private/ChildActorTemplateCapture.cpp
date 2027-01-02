@@ -14,6 +14,7 @@
 #include <ObjectSerialization/StructRecord.h>
 #include <Serialization/Record.h>
 
+#include "ChildActorTemplateApply.h"
 #include "ChildActorTemplateFields.h"
 
 // 살아 있는 Actor에서 자식 Actor 템플릿을 만든다(World::CaptureChildActorTemplate — Docs/Design/
@@ -92,12 +93,15 @@ Result<bool> IsChanged(const ObjectCapture& capture, const FieldSchema& field,
     return Result<bool>::Success(false);
 }
 
-// field의 wire 값 하나를 담은 묶음을 만든다. 묶음이 담지 못하면 Unsupported다.
+// field의 wire 값 하나를 담은 묶음을 만든다. 묶음이 담지 못하면 Unsupported,
+// 너무 크면 CapacityExceeded다.
 Result<PropertyBag> MakeBag(const ObjectCapture& capture, const FieldSchema& field,
                             const RecordUnit& unit) noexcept {
     const auto fail = [](ErrorCode error) noexcept {
-        return Result<PropertyBag>::Failure(
-            error == ErrorCode::OutOfMemory ? error : ErrorCode::Unsupported);
+        return Result<PropertyBag>::Failure(error == ErrorCode::OutOfMemory ||
+                                                    error == ErrorCode::CapacityExceeded
+                                                ? error
+                                                : ErrorCode::Unsupported);
     };
     PropertyBagPropertyDesc desc(capture.allocator);
     auto described = child_actor_template::DescribeField(field, desc);
@@ -122,7 +126,8 @@ Result<PropertyBag> MakeBag(const ObjectCapture& capture, const FieldSchema& fie
     }
 
     const TypeSchema& shape = bag.StructType().Struct().Schema();
-    RecordBuilder builder(capture.allocator, shape.id, shape.version);
+    RecordBuilder builder(capture.allocator, shape.id, shape.version,
+                          child_actor_template::TemplateRecordLimits());
     if (auto added = builder.AddField(desc.id, unit.wireType, unit.payload); !added) {
         return fail(added.Error());
     }
@@ -185,18 +190,12 @@ Result<bool> KeepScaleOnly(const ObjectCapture& capture, const FieldSchema& fiel
     return Result<bool>::Success(true);
 }
 
-// 템플릿에 담을 필드인지다. 편집할 수 없는 상태(ReadOnly이고 Edit가 아님)는 엔진이 유지하는
-// 값이다.
+// 템플릿에 담을 필드인지다. 루트의 부착은 ChildActorComponent가 정한다.
 bool IsCaptured(const ObjectCapture& capture, const TypeLease& lease, usize index) noexcept {
     const FieldSchema& field = lease.Schema().fields[index];
-    if (!child_actor_template::IsTemplateField(lease, index) ||
-        (capture.isRoot &&
-         child_actor_template::FieldName(field) == child_actor_template::RootSocketField)) {
-        return false;
-    }
-
-    const bool edited = field.editor != nullptr && field.editor->exposure == EditExposure::Edit;
-    return edited || !HasFlag(field.flags, FieldFlags::ReadOnly);
+    return child_actor_template::IsTemplateField(lease, index) &&
+           !(capture.isRoot &&
+             child_actor_template::FieldName(field) == child_actor_template::RootSocketField);
 }
 
 void LogUnsupported(const ObjectCapture& capture, StringView field) noexcept {
@@ -204,6 +203,12 @@ void LogUnsupported(const ObjectCapture& capture, StringView field) noexcept {
                "Field {Field} of object #{Object} has a value that a child actor template cannot "
                "store, such as an object reference",
                field, capture.object.slot);
+}
+
+void LogTooLarge(ObjectHandle object, StringView field) noexcept {
+    Log::Error(LogWorld,
+               "Object #{Object} is too large to store as a child actor template (field {Field})",
+               object.slot, field);
 }
 
 // 객체의 다른 값을 part에 담는다. 담을 수 없는 값이 있으면 모두 로그로 남기고 supported를 내린다.
@@ -274,6 +279,10 @@ Result<void> CaptureObject(const ObjectCapture& capture, ChildActorTemplatePart&
         auto bag = found ? MakeBag(capture, field, unit)
                          : Result<PropertyBag>::Failure(ErrorCode::Unsupported);
         if (!bag) {
+            if (bag.Error() == ErrorCode::CapacityExceeded) {
+                LogTooLarge(capture.object, name);
+            }
+
             if (bag.Error() != ErrorCode::Unsupported) {
                 return Result<void>::Failure(bag.Error());
             }
@@ -347,9 +356,9 @@ Result<void> World::CaptureChildActorTemplate(ObjectHandle source,
         const auto readTick = [this, &capture, object](const Object& value,
                                                        TickSettings settings) noexcept {
             const TickSettings before = settings;
-            ApplyExternalTickDefaults(value, object, settings);
+            const bool applied = ApplyExternalTickDefaults(value, object, settings);
             const TypeLease type = value.GetType();
-            capture.tickSet = type.Ops().externalInstance.tickDefaults.set;
+            capture.tickSet = applied ? type.Ops().externalInstance.tickDefaults.set : uint8{0};
             capture.matchesClassTick = SameTickSettings(before, settings);
         };
         auto ticked =
@@ -380,6 +389,22 @@ Result<void> World::CaptureChildActorTemplate(ObjectHandle source,
 
     if (!supported) {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 쓸 때는 배열을 원소마다 Record로 풀어 더 커진다. 담은 템플릿으로 자식을 만들지 못하는 일이
+    // 없게 여기서 한 번 바꿔 본다.
+    auto type = objects_.AcquireType(Access(), source);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    ChildActorTemplateApply check(allocator_);
+    if (auto built = check.Build(*this, type.Value(), parts.View()); !built) {
+        if (built.Error() == ErrorCode::CapacityExceeded) {
+            LogTooLarge(source, "all values");
+        }
+
+        return built;
     }
 
     out = Move(parts);
