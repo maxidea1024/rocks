@@ -82,6 +82,7 @@ void TryoutGameScreen::OnWorldCreated(Engine&, World& world) noexcept {
 }
 
 void TryoutGameScreen::OnWorldEnding(Engine&, World& world) noexcept {
+    ui_.ReleaseWorld(world);
     if (args_.worlds != nullptr) {
         args_.worlds->Release(world);
     }

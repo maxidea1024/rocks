@@ -213,6 +213,12 @@ internal sealed class IncrementalStore
 
     public void Publish(NativeAction action, string key, BuildInputs? inputs = null) => Publish(action, new ActionKeys(key), inputs);
 
+    /// <summary>
+    /// 공유 저장소에서 받은 출력의 이름 목록 key 자리에 적는 값이다. 어느 key와도 같지 않으므로, 정밀 include 검증을 끄거나 견주기로 되돌린 빌드는 받은
+    /// 것을 모두 다시 컴파일한다(Docs/Design/BuildReuse 3.5절).
+    /// </summary>
+    public const string RestoredKey = "restored";
+
     /// <summary>방금 게시한 출력을 적는다. <paramref name="includes"/>는 컴파일할 때의 include 상태다(새 판정을 쓰지 않으면 null).</summary>
     public void Publish(NativeAction action, ActionKeys keys, BuildInputs? inputs = null, IncludeState? includes = null)
     {
