@@ -60,11 +60,15 @@ struct PolyteCullCounters {
     uint32 hiddenPatches = 0;
     uint32 hiddenMicroTriangles = 0;
     uint32 emptyMicroTriangles = 0;
+    // 가려졌든 아니든 patch 안에서 넓이가 0인 작은 삼각형과, 가장 큰 factor가 1, 2, 3–4, 5–8인
+    // patch의 수다. emptyMicroTriangles에는 넓이가 0인 것이 없다.
+    uint32 flatMicroTriangles = 0;
+    uint32 patchSizes[4] = {};
 };
 
 // 판의 texel 수(RGBA8 — uint 하나가 texel 하나)와 byte 수, 형식이다. 셰이더는
 // /Engine/Private/Polyte/PolyteCullCounters.rsf다.
-inline constexpr uint32 PolyteCullCountersWidth = 32;
+inline constexpr uint32 PolyteCullCountersWidth = 37;
 inline constexpr usize PolyteCullCountersBytes = PolyteCullCountersWidth * 4;
 inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::PixelFormat::RGBA8Unorm;
 

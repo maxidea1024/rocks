@@ -169,6 +169,13 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
           0x01000000u + polyte_layout::PolyteStateHiddenMicroTriangles);
     CHECK(counters.emptyMicroTriangles ==
           0x01000000u + polyte_layout::PolyteStateEmptyMicroTriangles);
+    CHECK(counters.flatMicroTriangles ==
+          0x01000000u + polyte_layout::PolyteStateFlatMicroTriangles);
+    for (uint32 size = 0; size < polyte_layout::PolytePatchSizeCount; ++size) {
+        CHECK(counters.patchSizes[size] ==
+              0x01000000u + polyte_layout::PolyteStatePatchSizes + size);
+    }
+
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
     CHECK(counters.postInstances == 0x01000000u + polyte_layout::PolyteStatePostInstances);
 }

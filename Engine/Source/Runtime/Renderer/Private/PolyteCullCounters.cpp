@@ -43,6 +43,12 @@ PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept {
     counters.hiddenPatches = read(layout::PolyteStateHiddenPatches);
     counters.hiddenMicroTriangles = read(layout::PolyteStateHiddenMicroTriangles);
     counters.emptyMicroTriangles = read(layout::PolyteStateEmptyMicroTriangles);
+    counters.flatMicroTriangles = read(layout::PolyteStateFlatMicroTriangles);
+    static_assert(sizeof(counters.patchSizes) == layout::PolytePatchSizeCount * sizeof(uint32));
+    for (uint32 size = 0; size < layout::PolytePatchSizeCount; ++size) {
+        counters.patchSizes[size] = read(layout::PolyteStatePatchSizes + size);
+    }
+
     return counters;
 }
 

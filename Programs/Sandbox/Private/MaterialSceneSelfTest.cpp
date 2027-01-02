@@ -14488,6 +14488,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 images.dicedTriangles = statistics.culling.dicedTriangles;
                 images.hiddenMicroTriangles = statistics.culling.hiddenMicroTriangles;
                 images.emptyMicroTriangles = statistics.culling.emptyMicroTriangles;
+                CountPolyteScenePatchSizes(statistics.culling.patchSizes, images);
                 images.materialClusters = statistics.culling.materialClusters;
                 images.softwareClusters = statistics.culling.softwareClusters;
                 const render::RenderViewResult& drawn = renderer.Views()[0];

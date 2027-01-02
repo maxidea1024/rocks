@@ -19,13 +19,28 @@ TraceCounter HiddenCounter{"polyte.dicing.hidden_triangles", TraceCounterKind::I
 TraceCounter HiddenPatchCounter{"polyte.dicing.hidden_patches", TraceCounterKind::Integer};
 TraceCounter EmptyCounter{"polyte.dicing.empty_triangles", TraceCounterKind::Integer};
 TraceCounter PatchCounter{"polyte.dicing.patches", TraceCounterKind::Integer};
+TraceCounter FlatCounter{"polyte.dicing.flat_triangles", TraceCounterKind::Integer};
+TraceCounter ScaleCounter{"polyte.dicing.scale", TraceCounterKind::Float};
+TraceCounter SizeCounters[] = {
+    TraceCounter{"polyte.dicing.patches_1", TraceCounterKind::Integer},
+    TraceCounter{"polyte.dicing.patches_2", TraceCounterKind::Integer},
+    TraceCounter{"polyte.dicing.patches_4", TraceCounterKind::Integer},
+    TraceCounter{"polyte.dicing.patches_8", TraceCounterKind::Integer},
+};
 
-void ReportDicing(const PolyteCullCounters& counters) noexcept {
+void ReportDicing(const PolyteCullCounters& counters, float scale) noexcept {
     DicedCounter.Set(int64{counters.dicedTriangles});
     HiddenCounter.Set(int64{counters.hiddenMicroTriangles});
     HiddenPatchCounter.Set(int64{counters.hiddenPatches});
     EmptyCounter.Set(int64{counters.emptyMicroTriangles});
     PatchCounter.Set(int64{counters.patches});
+    FlatCounter.Set(int64{counters.flatMicroTriangles});
+    ScaleCounter.SetFloat(double{scale});
+    static_assert(sizeof(SizeCounters) / sizeof(SizeCounters[0]) ==
+                  sizeof(counters.patchSizes) / sizeof(uint32));
+    for (usize size = 0; size < sizeof(counters.patchSizes) / sizeof(uint32); ++size) {
+        SizeCounters[size].Set(int64{counters.patchSizes[size]});
+    }
 }
 
 PolyteCullView CullViewOf(const PolyteViewInputs& inputs) noexcept {
@@ -116,7 +131,7 @@ void PolyteViewGpu::BeginFrame(const SceneGpuFrame& frame,
     views_ = 0;
     culling_.Collect(frame.device, tessellation_.FittingSettings(settings));
     if (settings.dicingStatistics) {
-        polyte_view::ReportDicing(culling_.Counters());
+        polyte_view::ReportDicing(culling_.Counters(), culling_.Dicing().Scale());
     }
 
     culling_.Request(frame.device, frame.handles, frame.retired);
