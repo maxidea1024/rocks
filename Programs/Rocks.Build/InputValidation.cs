@@ -84,13 +84,13 @@ internal static class InputValidation
 
         foreach (var pair in new[] { ("CompilerPath", request.Toolchain.CompilerPath), ("ArchiverPath", request.Toolchain.ArchiverPath) })
         {
-            if (!Path.IsPathFullyQualified(pair.Item2) || !File.Exists(pair.Item2))
+            if (!Path.IsPathFullyQualified(pair.Item2) || !PathProbe.IsFile(pair.Item2))
             {
                 throw new ArgumentException($"Toolchain.{pair.Item1}: expected an existing absolute executable path: {pair.Item2}");
             }
         }
 
-        if (request.Toolchain.LinkerPath is string linker && (!Path.IsPathFullyQualified(linker) || !File.Exists(linker)))
+        if (request.Toolchain.LinkerPath is string linker && (!Path.IsPathFullyQualified(linker) || !PathProbe.IsFile(linker)))
         {
             throw new ArgumentException($"Toolchain.LinkerPath: expected an existing absolute path: {linker}");
         }
@@ -237,7 +237,7 @@ internal static class InputValidation
                         $"{request.Toolchain.Platform}. Declare it only when BuildContext.Platform is Android.");
                 }
 
-                if (!Path.IsPathFullyQualified(javaDirectory) || !Directory.Exists(javaDirectory))
+                if (!Path.IsPathFullyQualified(javaDirectory) || !PathProbe.IsDirectory(javaDirectory))
                 {
                     throw new ArgumentException($"Module {module.Name}: AndroidJavaDirectory must be the absolute path of an existing directory: " +
                         javaDirectory);

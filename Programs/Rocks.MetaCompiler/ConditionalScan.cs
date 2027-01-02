@@ -83,7 +83,7 @@ internal sealed class ConditionalScan
     public bool InEditorBlock(string file, int line) =>
         editorBlocks.TryGetValue(Key(file), out List<(int First, int Last)>? blocks) && blocks.Any(block => line > block.First && line < block.Last);
 
-    private static string Key(string path) => File.Exists(path) ? CanonicalPath.Resolve(path) : Path.GetFullPath(path);
+    private static string Key(string path) => PathProbe.IsFile(path) ? CanonicalPath.Resolve(path) : Path.GetFullPath(path);
 
     private void ScanFile(string path, string text)
     {

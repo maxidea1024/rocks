@@ -443,7 +443,7 @@ internal static class ShaderParameterGenerator
         for (int index = 0; index < options.Inputs.Count; ++index)
         {
             ModuleInput input = options.Inputs[index];
-            if (!File.Exists(input.Path) || !input.Include.EndsWith(".h", StringComparison.Ordinal))
+            if (!PathProbe.IsFile(input.Path) || !input.Include.EndsWith(".h", StringComparison.Ordinal))
             {
                 throw new MetadataException($"input header not found or not a .h spelling: {input.Path}", "RMC1000", "Pass existing .h headers.");
             }
@@ -1387,7 +1387,7 @@ internal static class ShaderParameterGenerator
         // 이번 실행이 내지 않은 낡은 생성물(지운 구조체·헤더)을 지운다. 출력 루트는 이 모드 전용이다.
         foreach (string directory in new[] { IncludeDirectoryName, ShadersDirectoryName }.Select(name => Path.Combine(options.OutputRoot, name)))
         {
-            if (!Directory.Exists(directory))
+            if (!PathProbe.IsDirectory(directory))
             {
                 continue;
             }
@@ -1404,7 +1404,7 @@ internal static class ShaderParameterGenerator
 
     private static void WriteIfChanged(string path, byte[] bytes)
     {
-        if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+        if (PathProbe.IsFile(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
         {
             return;
         }
