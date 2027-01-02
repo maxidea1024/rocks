@@ -2,6 +2,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 #include <Platform/ProcessMemory.h>
+#include <Platform/VirtualMemory.h>
 
 using namespace rocks;
 namespace clock_tests_file {
@@ -94,24 +95,26 @@ TEST(PlatformProcessCpuTimeGrowsWithWork) {
     }
 }
 
-// 쓴 만큼 는다. 쓰지 않은 예약은 들지 않으므로 쪽마다 쓴다.
+// 쓴 만큼 는다. 쓰지 않은 예약은 들지 않으므로 쪽마다 쓴다. 할당기가 주는 블록은 앞서 해제한,
+// 아직 상주하는 것일 수 있어 OS에서 새 쪽을 얻는다.
 TEST(PlatformProcessResidentMemoryGrowsWithTouchedPages) {
     uint64 before = 0;
     REQUIRE((TryProcessResidentMemory(before) && before > 0));
     constexpr usize Bytes = usize{64} << 20;
-    auto* const block = static_cast<uint8*>(AlignedAllocate(Bytes, 4096));
-    REQUIRE(block != nullptr);
+    VirtualMemoryRegion region;
+    REQUIRE(region.Reserve(Bytes));
+    REQUIRE(region.Commit(0, Bytes));
     bool isRead = true;
     bool isGrown = false;
     // 메모리가 모자란 기계에서는 OS가 그사이 쪽을 거둘 수 있다. 그러면 다시 쓴다.
     for (int32 attempt = 0; attempt < 1'000 && isRead && !isGrown; ++attempt) {
-        MemorySet(block, attempt, Bytes);
+        MemorySet(region.Address(), attempt, Bytes);
         uint64 after = 0;
         isRead = TryProcessResidentMemory(after);
         isGrown = after >= before + Bytes / 2;
     }
 
-    AlignedFree(block);
+    CHECK(region.Release());
     CHECK((isRead && isGrown));
 }
 
