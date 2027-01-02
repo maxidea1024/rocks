@@ -164,6 +164,13 @@
     },
     {
       "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Sky",
+      "id": "817532a430224bf18267a1f3c684099a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "Game/Checks/EveryHostMember.EveryHostMember.SpawnedKind",
       "id": "0868db6421f849a5afb6242cc25bc0d0",
       "aliases": [],

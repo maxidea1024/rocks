@@ -30,4 +30,26 @@ inline constexpr BakeSurfaceChannelInfo BakeSurfaceChannelTable[BakeSurfaceChann
     {&BakeSurfaceChannels::normal, &BakeSurfaceChannelUse::normal, 3},
 };
 
+// 채널 집합의 bit 표기다(BakeSurfaceChannelTable의 순서). 파일과 캐시 키가 쓴다.
+//
+// 예: BakeSurfaceChannelBits(use) == 0이면 채널이 없다.
+constexpr uint8 BakeSurfaceChannelBits(const BakeSurfaceChannelUse& use) noexcept {
+    uint32 bits = 0;
+    for (uint32 index = 0; index < BakeSurfaceChannelCount; ++index) {
+        bits |= use.*BakeSurfaceChannelTable[index].use ? 1u << index : 0u;
+    }
+
+    return static_cast<uint8>(bits);
+}
+
+// BakeSurfaceChannelBits의 반대다. 채널 수를 넘는 bit는 보지 않는다.
+constexpr BakeSurfaceChannelUse BakeSurfaceChannelsFromBits(uint8 bits) noexcept {
+    BakeSurfaceChannelUse use;
+    for (uint32 index = 0; index < BakeSurfaceChannelCount; ++index) {
+        use.*BakeSurfaceChannelTable[index].use = ((bits >> index) & 1u) != 0;
+    }
+
+    return use;
+}
+
 } // namespace rocks

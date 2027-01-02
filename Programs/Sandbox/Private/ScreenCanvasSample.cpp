@@ -1,0 +1,192 @@
+#include "ScreenCanvasSample.h"
+
+#include <AssetRuntime/AssetManager.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/Color.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <ScreenCanvas/ScreenCanvas.h>
+#include <ScreenCanvas/ScreenCanvasSubsystem.h>
+#include <World/Actor.generated.h>
+
+namespace sandbox {
+
+using namespace rocks;
+
+namespace ScreenCanvasSample_cpp {
+
+namespace {
+
+constexpr LogCategory LogScreenCanvasSample{"Sandbox.ScreenCanvas"};
+constexpr LinearColor Yellow{1.0f, 0.8f, 0.1f, 1.0f};
+constexpr LinearColor Green{0.1f, 0.9f, 0.3f, 1.0f};
+constexpr LinearColor Panel{0.0f, 0.0f, 0.0f, 0.6f};
+constexpr float Margin = 24.0f;
+constexpr double DegreesPerSecond = 45.0;
+
+Box2<float> RectAt(Vec2 position, Vec2 size) noexcept {
+    return Box2<float>(position, position + size);
+}
+
+} // namespace
+
+} // namespace ScreenCanvasSample_cpp
+
+ScreenCanvasSample::ScreenCanvasSample(Allocator& allocator) noexcept : Actor(allocator) {
+    PrimaryTick().tick = true;
+}
+
+void ScreenCanvasSample::Follow(const Vec3d& center, double halfSize) noexcept {
+    center_ = center;
+    halfSize_ = halfSize;
+}
+
+Result<void> ScreenCanvasSample::OnAwake() noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    auto* canvases = GetWorld().GetSubsystem<ScreenCanvasSubsystem>();
+    if (canvases == nullptr) {
+        Log::Error(LogScreenCanvasSample, "The world has no screen canvas subsystem");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    const AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
+    if (manager != nullptr) {
+        // 기본 맵은 쿠킹 없이도 돈다. 없으면 그림만 뺀다.
+        const auto found = manager->FindByPath("/Game/Textures/T_MaterialChecker");
+        texture_ = found ? found.Value() : AssetId{};
+    }
+
+    return canvases->AddSource(*this);
+}
+
+void ScreenCanvasSample::OnTick(const TickContext& context) noexcept {
+    seconds_ += context.deltaSeconds;
+}
+
+void ScreenCanvasSample::OnDestroy(EndPlayReason) noexcept {
+    if (auto* canvases = GetWorld().GetSubsystem<ScreenCanvasSubsystem>(); canvases != nullptr) {
+        // OnAwake가 실패했으면 목록에 없다.
+        (void)canvases->RemoveSource(*this);
+    }
+}
+
+void ScreenCanvasSample::DrawScreen(ScreenCanvas& canvas) noexcept {
+    DrawTracking(canvas);
+    DrawWords(canvas);
+    DrawShapes(canvas);
+    DrawImages(canvas);
+}
+
+void ScreenCanvasSample::DrawTracking(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    const Vec2 middle = canvas.Size() * 0.5f;
+    canvas.DrawLine(middle - Vec2(12, 0), middle + Vec2(12, 0), LinearColor::White(), 2.0f);
+    canvas.DrawLine(middle - Vec2(0, 12), middle + Vec2(0, 12), LinearColor::White(), 2.0f);
+
+    // 상자의 모서리 열둘이 그려진 물체의 모서리와 겹쳐야 한다.
+    constexpr uint32 CornerCount = 8;
+    ScreenPoint corners[CornerCount];
+    for (uint32 index = 0; index < CornerCount; ++index) {
+        corners[index] = canvas.Project(center_ + Vec3d((index & 1) != 0 ? halfSize_ : -halfSize_,
+                                                        (index & 2) != 0 ? halfSize_ : -halfSize_,
+                                                        (index & 4) != 0 ? halfSize_ : -halfSize_));
+    }
+
+    for (uint32 index = 0; index < CornerCount; ++index) {
+        for (uint32 axis = 1; axis < CornerCount; axis <<= 1) {
+            if ((index & axis) == 0 && corners[index].inFront && corners[index | axis].inFront) {
+                canvas.DrawLine(corners[index].position, corners[index | axis].position, Yellow);
+            }
+        }
+    }
+
+    const ScreenPoint top = canvas.Project(center_ + Vec3d(0.0, 0.0, halfSize_));
+    if (top.inFront) {
+        canvas.DrawText("Target", top.position - Vec2(0.0f, 30.0f),
+                        {.scale = 1.5f, .color = Yellow, .centerX = true, .shadow = true});
+    }
+}
+
+void ScreenCanvasSample::DrawWords(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    // 잰 크기에 꼭 맞는 판이다.
+    SystemAllocator allocator;
+    auto formatted = TryFormat(allocator, "Seconds {}", static_cast<int64>(seconds_));
+    if (!formatted) {
+        return;
+    }
+
+    const String& words = formatted.Value();
+
+    const ScreenTextOptions large{.scale = 2.0f, .color = Green};
+    const Vec2 place(Margin, Margin);
+    const Vec2 size = canvas.MeasureText(words.View(), large);
+    canvas.FillRect(RectAt(place, size), Panel);
+    canvas.DrawBox(RectAt(place, size), Green);
+    canvas.DrawText(words.View(), place, large);
+
+    ScreenTextOptions outlined{.scale = 2.0f};
+    outlined.font.outline.size = 2.0f;
+    outlined.font.outline.color = ui::ColorRef::Specified({0.8f, 0.0f, 0.0f, 1.0f});
+    canvas.DrawText("Outline", Vec2(Margin, Margin + 50.0f), outlined);
+
+    constexpr float WrapWidth = 180.0f;
+    const ScreenTextOptions wrapped{.wrapWidth = WrapWidth};
+    constexpr StringView Long = "Long words wrap at the width of this box and stay inside it.";
+    const Vec2 below(Margin, Margin + 100.0f);
+    canvas.DrawBox(RectAt(below, Vec2(WrapWidth, canvas.MeasureText(Long, wrapped).y)),
+                   LinearColor::White(), 1.0f, 4.0f);
+    canvas.DrawText(Long, below, wrapped);
+}
+
+void ScreenCanvasSample::DrawShapes(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    const Vec2 corner(Margin, canvas.Size().y - Margin - 80.0f);
+    canvas.FillPolygon(corner + Vec2(40, 40), Vec2(40, 40), 48, Green);
+    const Vec2 triangle[] = {corner + Vec2(100, 80), corner + Vec2(140, 0), corner + Vec2(180, 80)};
+    canvas.FillTriangles(Span<const Vec2>(triangle), Yellow);
+    // 반투명한 테두리의 모서리가 진해지지 않아야 한다.
+    canvas.DrawBox(RectAt(corner + Vec2(205, 5), Vec2(70, 70)), {1.0f, 1.0f, 1.0f, 0.4f}, 10.0f);
+    canvas.DrawBrush(ui::Brush::RoundedBox(Panel, 16.0f, LinearColor::White(), 2.0f),
+                     RectAt(corner + Vec2(300, 0), Vec2(80, 80)));
+
+    // 가운데를 축으로 도는 사각형을 반만 남긴다.
+    const Vec2 middle = corner + Vec2(440, 40);
+    const float angle = math::DegreesToRadians(static_cast<float>(seconds_ * DegreesPerSecond));
+    const float sine = math::Sin(angle);
+    const float cosine = math::Cos(angle);
+    const auto clip = canvas.Clip(RectAt(middle - Vec2(40, 40), Vec2(80, 40)));
+    const auto turn = canvas.Transform({cosine, -sine, sine, cosine, middle.x, middle.y});
+    canvas.FillRect(RectAt(Vec2(-28, -28), Vec2(56, 56)), Yellow);
+}
+
+void ScreenCanvasSample::DrawImages(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    if (texture_.IsNull()) {
+        return;
+    }
+
+    constexpr float Side = 96.0f;
+    const Vec2 corner(canvas.Size().x - Margin - Side, Margin);
+    canvas.DrawTexture(texture_, RectAt(corner, Vec2(Side, Side)));
+    canvas.DrawTexture(texture_, RectAt(corner + Vec2(0, 140), Vec2(Side, Side)),
+                       {.color = Green, .rotation = 45.0f});
+}
+
+Result<void> SpawnScreenCanvasSample(World& world, const Vec3d& center, double halfSize) noexcept {
+    auto actor = world.SpawnActor<ScreenCanvasSample>();
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    return world.With<ScreenCanvasSample>(actor.Value(), [&](ScreenCanvasSample& sample) noexcept {
+        sample.Follow(center, halfSize);
+        return Result<void>::Success();
+    });
+}
+
+} // namespace sandbox

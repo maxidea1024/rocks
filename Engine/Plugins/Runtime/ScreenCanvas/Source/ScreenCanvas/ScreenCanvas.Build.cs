@@ -1,0 +1,16 @@
+using Rocks.Build.Rules;
+
+// Immediate drawing on the game screen (Docs/Design/ScreenCanvas.ko.md), the counterpart of the UE UCanvas and AHUD::DrawHUD: game code registers a
+// ScreenCanvasSource with the World subsystem and draws through a ScreenCanvas every frame. The drawing is recorded in the UI paint list, so the
+// plugin has no renderer of its own. ClientOnly: dedicated servers link no UI.
+public sealed class ScreenCanvas : PluginModuleRules
+{
+    protected override string ModuleName => "ScreenCanvas";
+
+    // UiCore: brushes, font styles and transforms in the public header. World: the subsystem base. UiWorld: the player screen the subsystem draws on.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "UiCore", "UiWorld", "World"];
+
+    // Gameplay: the player scene view. UiFramework: text labels and the asset resolver. ModuleLoader: the module object offers
+    // ScreenCanvasSubsystem in the World subsystem catalog.
+    protected override string[] PrivateDependencies => ["Gameplay", "ModuleLoader", "UiFramework"];
+}

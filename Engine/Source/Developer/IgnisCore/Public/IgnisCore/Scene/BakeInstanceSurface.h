@@ -5,8 +5,8 @@
 
 namespace rocks {
 
-// 인스턴스 공간 조합을 쓰는 (인스턴스, section) 하나의 표면이다(Docs/Design/Ignis 14.9.5·14.9.9절).
-// 있는 채널은 그 조합의 BakeMaterialSurface(blendMode·castShadowAsMasked)가 정한다.
+// 인스턴스 공간 채널이 있는 조합을 쓰는 (인스턴스, section) 하나의 표면이다(Docs/Design/Ignis
+// 14.9.5·14.9.11절). 있는 채널은 그 조합의 BakeMaterialCombo::instanceChannels다.
 // - sampling Grid: 인스턴스에 라이트맵 할당이 있다. 한 변은 BakeInstanceGridSize(할당
 // resolution)이고
 //   hit의 라이트맵 UV로 읽는다(SampleBakeSurfaceClamp).

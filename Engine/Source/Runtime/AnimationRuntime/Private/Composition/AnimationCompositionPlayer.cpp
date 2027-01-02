@@ -195,8 +195,98 @@ Result<void> AnimationCompositionPlayer::SetPaused(AnimationCompositionHandle ha
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    instance->SetPaused(paused);
+    return instance->SetPaused(paused);
+}
+
+Result<void> AnimationCompositionPlayer::Follow(AnimationCompositionHandle handle,
+                                                const AnimationCompositionPlayer& leaderPlayer,
+                                                AnimationCompositionHandle leader) noexcept {
+    Instance* instance = FindLive(handle);
+    const Instance* source = leaderPlayer.FindLive(leader);
+    if (instance == nullptr || source == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (instance == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (LeadsTo(leader, handle)) {
+        return Result<void>::Failure(ErrorCode::CycleDetected);
+    }
+
+    if (auto reserved = notices_.Reserve(animation_composition_detail::NoticesPerChange);
+        !reserved) {
+        return reserved;
+    }
+
+    return instance->Follow(*source, now_);
+}
+
+Result<void> AnimationCompositionPlayer::HoldForLeader(AnimationCompositionHandle handle,
+                                                       AnimationCompositionHandle leader) noexcept {
+    ROCKS_ASSERT(!leader.IsNull());
+    Instance* instance = FindLive(handle);
+    if (instance == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (handle == leader) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    instance->HoldForLeader(leader);
     return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayer::TakeLeaderPath(
+    AnimationCompositionHandle handle, const AnimationCompositionPlayer& leaderPlayer) noexcept {
+    Instance* instance = FindLive(handle);
+    if (instance == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 마지막 프레임에 끝난 leader의 구간도 가져간다.
+    const Instance* source = leaderPlayer.FindAny(instance->Leader());
+    if (source == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return instance->TakeLeaderPath(*source, now_);
+}
+
+Result<void> AnimationCompositionPlayer::StopFollowing(AnimationCompositionHandle handle) noexcept {
+    Instance* instance = FindLive(handle);
+    if (instance == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    instance->StopFollowing(now_);
+    return Result<void>::Success();
+}
+
+void AnimationCompositionPlayer::ForgetLeaderPaths() noexcept {
+    for (const UniquePtr<Instance>& instance : instances_) {
+        instance->ForgetLeaderPath();
+    }
+}
+
+void AnimationCompositionPlayer::SealPaths() noexcept {
+    for (const UniquePtr<Instance>& instance : instances_) {
+        instance->SealPath();
+    }
+}
+
+bool AnimationCompositionPlayer::LeadsTo(AnimationCompositionHandle from,
+                                         AnimationCompositionHandle to) const noexcept {
+    // 이미 있는 관계에는 고리가 없으므로 끝난다.
+    for (const Instance* at = FindLive(from); at != nullptr; at = FindLive(at->Leader())) {
+        if (at->Handle() == to) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Optional<AnimationCompositionPlayStatus>
@@ -318,11 +408,43 @@ bool AnimationCompositionPlayer::NextImmediateEvent(AnimationCompositionEvent& o
             }
         }
 
-        if (stage_ != Stage::Advancing) {
+        if (stage_ == Stage::Advancing) {
+            Step();
+        } else if (stage_ == Stage::Following) {
+            StepFollower();
+        } else {
             return false;
         }
+    }
+}
 
-        Step();
+void AnimationCompositionPlayer::StepFollower() noexcept {
+    for (const UniquePtr<Instance>& instance : instances_) {
+        if (!instance->HasPathLeft()) {
+            continue;
+        }
+
+        Instance* leader = FindAny(instance->Leader());
+        if (leader != nullptr && leader->HasPathLeft()) {
+            // leader가 먼저다. 관계에 고리가 없으므로 먼저 갈 것이 늘 있다.
+            continue;
+        }
+
+        if (!instance->IsPathStarted()) {
+            instance->BeginPath(frameEnd_);
+            if (leader != nullptr) {
+                leader->SealPath();
+                RecordFailure(instance->TakeLeaderPath(*leader, frameEnd_));
+            }
+        }
+
+        RecordFailure(instance->StepPath());
+        return;
+    }
+
+    stage_ = Stage::Advanced;
+    for (const UniquePtr<Instance>& instance : instances_) {
+        instance->QueueTicks();
     }
 }
 
@@ -331,6 +453,10 @@ void AnimationCompositionPlayer::Step() noexcept {
     double time = frameEnd_;
     bool found = false;
     for (const UniquePtr<Instance>& instance : instances_) {
+        if (instance->IsFollowing()) {
+            continue;
+        }
+
         RecordFailure(instance->FindMoment(frameEnd_));
         if (instance->HasMoment()) {
             found = true;
@@ -355,6 +481,11 @@ void AnimationCompositionPlayer::Step() noexcept {
     }
 
     for (const UniquePtr<Instance>& instance : instances_) {
+        // 따르는 재생은 나머지가 프레임의 끝에 간 뒤에 진행한다(6.12.2절).
+        if (instance->IsFollowing()) {
+            continue;
+        }
+
         // time까지만 가도 위치로는 이벤트에 닿을 수 있다. 그냥 지나가면 다음에 찾지 못한다(6.8절).
         if (instance->HasMoment() && instance->MomentTime() > time) {
             RecordFailure(instance->FindMoment(time));
@@ -368,10 +499,7 @@ void AnimationCompositionPlayer::Step() noexcept {
         return;
     }
 
-    stage_ = Stage::Advanced;
-    for (const UniquePtr<Instance>& instance : instances_) {
-        instance->QueueTicks();
-    }
+    stage_ = Stage::Following;
 }
 
 Result<void> AnimationCompositionPlayer::EndFrame(const ClipEventFilterContext& context,
@@ -384,6 +512,7 @@ Result<void> AnimationCompositionPlayer::EndFrame(const ClipEventFilterContext& 
     ROCKS_ASSERT(stage_ == Stage::Advanced);
     for (const UniquePtr<Instance>& instance : instances_) {
         RecordFailure(instance->EndFrame(context, now_, random));
+        instance->SealPath();
     }
 
     stage_ = Stage::Idle;
@@ -575,8 +704,14 @@ void AnimationCompositionPlayer::EndAll() noexcept {
 
 AnimationCompositionPlayer::Instance*
 AnimationCompositionPlayer::FindLive(AnimationCompositionHandle handle) const noexcept {
+    Instance* instance = FindAny(handle);
+    return instance != nullptr && !instance->IsEnded() ? instance : nullptr;
+}
+
+AnimationCompositionPlayer::Instance*
+AnimationCompositionPlayer::FindAny(AnimationCompositionHandle handle) const noexcept {
     for (const UniquePtr<Instance>& instance : instances_) {
-        if (instance->Handle() == handle && !instance->IsEnded()) {
+        if (instance->Handle() == handle) {
             return instance.Get();
         }
     }

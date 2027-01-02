@@ -12,6 +12,21 @@ struct BakeSurfaceChannelUse {
     bool emissive = false;
     bool normal = false;
 
+    constexpr bool HasAny() const noexcept {
+        return albedo || opacity || transmission || emissive || normal;
+    }
+
+    // removed에 든 채널을 뺀 나머지다.
+    constexpr BakeSurfaceChannelUse Without(const BakeSurfaceChannelUse& removed) const noexcept {
+        BakeSurfaceChannelUse left;
+        left.albedo = albedo && !removed.albedo;
+        left.opacity = opacity && !removed.opacity;
+        left.transmission = transmission && !removed.transmission;
+        left.emissive = emissive && !removed.emissive;
+        left.normal = normal && !removed.normal;
+        return left;
+    }
+
     friend constexpr bool operator==(const BakeSurfaceChannelUse&,
                                      const BakeSurfaceChannelUse&) noexcept = default;
 };

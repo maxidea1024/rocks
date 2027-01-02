@@ -59,7 +59,7 @@ TEST(BakeSurfaceEvaluate_OpaqueLit) {
     f.settings.exportResolutionScale = SmallScale;
     f.settings.diffuseBoost = 2.0f;
     f.settings.emissiveBoost = 4.0f;
-    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.Build());
     REQUIRE(f.EvaluateCanvas());
     CHECK(f.channels.albedo.size == ColorSide && f.channels.normal.size == ColorSide * 2);
     CHECK(SurfaceFixture::AllAre(f.channels.albedo, Vec3(0.5f, 1.0f, 0.0f)));
@@ -75,7 +75,7 @@ TEST(BakeSurfaceEvaluate_MissingOutputs) {
     f.Output(IrEntry::Surface, "SurfaceOpacity", f.Float(0.25f));
     f.settings.exportResolutionScale = SmallScale;
     f.traits.blendMode = BlendMode::Masked;
-    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.Build());
     REQUIRE(f.EvaluateCanvas());
     CHECK(SurfaceFixture::AllAre(f.channels.albedo, Vec3(0.0f, 0.0f, 0.0f)));
     CHECK(SurfaceFixture::AllAre(f.channels.emissive, Vec3(0.0f, 0.0f, 0.0f)));
@@ -117,7 +117,7 @@ TEST(BakeSurfaceEvaluate_Transmission) {
         // boost는 어느 채널에도 들어가지 않는다.
         f.settings.diffuseBoost = 8.0f;
         f.settings.emissiveBoost = 2.0f;
-        REQUIRE(f.Build(BakeMaterialSpace::Material));
+        REQUIRE(f.Build());
         REQUIRE(f.EvaluateCanvas());
         CHECK(SurfaceFixture::AllAre(f.channels.transmission, item.expected));
         CHECK(SurfaceFixture::AllAre(f.channels.emissive, Vec3(4.0f, 0.0f, 0.25f)));
@@ -142,7 +142,7 @@ TEST(BakeSurfaceEvaluate_OpacityChannel) {
         f.traits.blendMode = blendMode;
         f.settings.castShadowAsMasked = blendMode != BlendMode::Masked;
         f.settings.exportResolutionScale = SmallScale;
-        const bool evaluated = f.Build(BakeMaterialSpace::Material) && f.EvaluateCanvas();
+        const bool evaluated = f.Build() && f.EvaluateCanvas();
         CHECK(evaluated);
         CHECK(f.channels.transmission.IsPresent() == (blendMode != BlendMode::Masked));
         return evaluated ? SurfaceFixture::At(f.channels.opacity, 7) : -100.0f;
@@ -172,7 +172,7 @@ TEST(BakeSurfaceEvaluate_PerTexel) {
     f.Output(IrEntry::Surface, "Emissive", color);
     f.shadingModels = LitModels | UnlitModels;
     f.settings.exportResolutionScale = SmallScale;
-    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.Build());
     REQUIRE(f.EvaluateCanvas());
     for (uint32 element = 0; element < ColorSide * ColorSide; ++element) {
         const float u = (static_cast<float>(element % ColorSide) + 0.5f) / 32.0f;
@@ -205,7 +205,7 @@ TEST(BakeSurfaceEvaluate_PerTexelTransmission) {
     f.traits.blendMode = BlendMode::Translucent;
     f.shadingModels = LitModels | UnlitModels;
     f.settings.exportResolutionScale = SmallScale;
-    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.Build());
     REQUIRE(f.EvaluateCanvas());
     REQUIRE(f.channels.transmission.size == DetailSide);
     for (uint32 element = 0; element < DetailSide * DetailSide; ++element) {
@@ -223,7 +223,7 @@ TEST(BakeSurfaceEvaluate_CanvasUvAndTaskSplit) {
     f.Output(IrEntry::Surface, "BaseColor", f.Widen(f.Uv0()));
     f.Output(IrEntry::Surface, "Normal", f.Widen(f.Uv0()));
     f.settings.exportResolutionScale = SmallScale;
-    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.Build());
     REQUIRE(f.EvaluateCanvas());
     for (uint32 element = 0; element < ColorSide * ColorSide; ++element) {
         const float u = (static_cast<float>(element % ColorSide) + 0.5f) / ColorSide;
@@ -249,7 +249,7 @@ TEST(BakeSurfaceEvaluate_InstanceGrid) {
     const IrValueId uv = f.Uv0();
     f.Output(IrEntry::Surface, "BaseColor", f.Widen(uv));
     f.Output(IrEntry::Surface, "Emissive", f.Widen(f.Take(f.builder.Unary(IrOp::Ddx, uv))));
-    REQUIRE(f.Build(BakeMaterialSpace::Instance));
+    REQUIRE(f.Build(f.Instanced));
     REQUIRE(f.EvaluateMesh(MeshSide));
     for (uint32 element = 0; element < MeshSide * MeshSide; ++element) {
         const uint32 x = element % MeshSide;
@@ -278,7 +278,7 @@ TEST(BakeSurfaceEvaluate_ThinChart) {
     lightmap[2].x = Right;
     lightmap[3].x = Left;
     f.Output(IrEntry::Surface, "BaseColor", f.Widen(f.Uv0()));
-    REQUIRE(f.Build(BakeMaterialSpace::Instance));
+    REQUIRE(f.Build(f.Instanced));
     REQUIRE(f.EvaluateMesh(MeshSide));
     uint32 owned = 0;
     for (uint32 element = 0; element < MeshSide * MeshSide; ++element) {
@@ -328,7 +328,7 @@ TEST(BakeSurfaceEvaluate_Vertices) {
     f.supply.mesh.texCoords = uvs;
     f.supply.mesh.colors = Span<const Vec4>();
     f.Output(IrEntry::Surface, "BaseColor", f.Widen(f.Uv0()));
-    REQUIRE(f.Build(BakeMaterialSpace::Instance));
+    REQUIRE(f.Build(f.Instanced));
 
     BakeGridGeometry geometry;
     geometry.indices = indices;
@@ -357,7 +357,7 @@ TEST(BakeSurfaceEvaluate_Failure) {
     // 재질 공간에는 인스턴스 값이 없다.
     f.Output(IrEntry::Surface, "BaseColor", f.Context("ObjectBounds", IrFrequency::Instance));
     f.settings.exportResolutionScale = SmallScale;
-    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.Build());
     const BakeGridGeometry canvas = BakeCanvasGeometry();
     REQUIRE(CoverBakeSurfaceGrid(canvas, ColorSide, false, f.grid).IsOk());
     REQUIRE(PrepareBakeSurfaceChannels(f.plan.passes[0].channels, ColorSide, ColorSide * ColorSide,

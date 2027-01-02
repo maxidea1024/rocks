@@ -62,6 +62,44 @@ TEST(SkeletalMeshCompositionLoad_WaitsThenStarts) {
     REQUIRE(rig.world->DestroyComponent(twin) && rig.world->Tick(FrameSeconds));
 }
 
+// 둘 다 로드를 기다리는 동안 맺은 관계가 시작한 뒤에 이어진다. leader를 읽지 못하면 풀린다.
+TEST(SkeletalMeshCompositionLoad_Follow) {
+    for (const bool failsLeader : {false, true}) {
+        LoadRig rig;
+        Recorder other(rig.allocator);
+        ObjectHandle twin;
+        REQUIRE(rig.ready && rig.SpawnHero() && rig.Spawn(HeroMesh, twin, other) && rig.Settle());
+        const Handle follower = rig.Play(Attack);
+        const Handle leader = rig.PlayOn(twin, failsLeader ? Broken : Combo);
+        REQUIRE(!follower.IsNull() && !leader.IsNull());
+        REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+            return c.SetAnimationCompositionPaused(follower, true) &&
+                   c.FollowAnimationComposition(follower, twin, leader) &&
+                   ErrorOf(c.SetAnimationCompositionPaused(follower, true)) ==
+                       ErrorCode::Unsupported &&
+                   ErrorOf(c.SetAnimationCompositionPlayRate(follower, 2.0f)) ==
+                       ErrorCode::Unsupported;
+        }));
+        CHECK(rig.IsLoading(follower) && rig.Status(follower)->leader == leader &&
+              !rig.Status(follower)->paused);
+        REQUIRE(rig.Settle());
+        CHECK(rig.recorder.Are({Change(follower, Kind::Started)}));
+        // leader는 에셋의 배율 때문에 두 배로 간다.
+        constexpr uint32 FrameCount = 8;
+        for (uint32 frame = 0; frame < FrameCount; ++frame) {
+            REQUIRE(rig.world->Tick(FrameSeconds));
+        }
+
+        const auto status = rig.Status(follower);
+        REQUIRE(status);
+        const float seconds = static_cast<float>(FrameCount * FrameSeconds);
+        CHECK(status->position == (failsLeader ? seconds : seconds * ComboRateScale));
+        CHECK(status->leader == (failsLeader ? Handle{} : leader));
+        // other가 먼저 사라지므로 컴포넌트를 지금 없앤다.
+        REQUIRE(rig.world->DestroyComponent(twin) && rig.world->Tick(FrameSeconds));
+    }
+}
+
 // Preload한 컴포지션은 부른 자리에서 시작한다.
 TEST(SkeletalMeshCompositionLoad_Preload) {
     LoadRig rig;

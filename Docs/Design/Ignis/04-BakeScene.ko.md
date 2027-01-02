@@ -158,3 +158,4 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN044` texel 상태 파일을 쓰지 못함 | Warning | detail은 ErrorCode. 게시는 성공이다(14.19.6절). Level마다 |
 | `IGN045` 미리보기를 멈춤 | Warning | detail은 ErrorCode, values 0이 1이면 볼륨만 멈춤. 굽기는 계속한다(14.20.3절) |
 | `IGN046` 라이트맵을 원하는 조립 메시 | Warning | 부품을 붙인 메시는 라이트맵을 받지 않고 볼륨 라이트맵을 받는다(14.8.9절). 메시마다 한 번 |
+| `IGN047` 나눠 쓰는 인스턴스 표면 | Info | 저장한 인스턴스는 표면을 나눠 쓰는데 머티리얼이 월드 위치처럼 인스턴스마다 다른 값을 읽는다(14.8.11절). 머티리얼마다 한 번 |

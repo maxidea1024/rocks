@@ -23,7 +23,7 @@ using namespace rocks::bake_surface;
 namespace {
 
 // 섞인 장면의 평가할 표면 수다: 재질 공간 조합 넷(흰·빨강·초록·emissive)과 UV1 조합의 Floor·ISM.
-constexpr uint32 MixedSurfaces = 6;
+constexpr uint32 MixedSurfaces = 7;
 constexpr uint16 StoredHalf = 0x3800;
 constexpr uint8 GarbageByte = 0xAB;
 constexpr ContentHash TestKey{{1, 2, 3}};

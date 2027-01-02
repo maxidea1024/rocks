@@ -108,7 +108,7 @@ TEST(BakeMaterialExtract_CornellBoxCombos) {
     REQUIRE(result.scene.materialCombos.Size() == 3);
     for (const BakeMaterialCombo& combo : result.scene.materialCombos) {
         CHECK(!IsZero(combo.variantHash));
-        CHECK(combo.space == BakeMaterialSpace::Material);
+        CHECK(!combo.instanceChannels.HasAny());
     }
 
     const BakeMaterialCombo* white = FindCombo(result, Materials.white);
@@ -430,28 +430,29 @@ TEST(BakeMaterialExtract_ProfileNotReached) {
     CHECK(rootCombo->variantHash == childCombo->variantHash);
 }
 
-// 공간 판정: 인스턴스 값을 읽으면 인스턴스 공간이다(14.9.1절).
+// 공간 판정: 인스턴스 값을 읽는 채널만 인스턴스 공간이다(14.9.1·14.9.11절).
 TEST(BakeMaterialExtract_SpaceDecision) {
     Fixture fixture;
     REQUIRE(fixture.ready);
     REQUIRE(fixture.Build());
+    BakeSurfaceChannelUse albedo;
+    albedo.albedo = true;
+    BakeSurfaceChannelUse normal;
+    normal.normal = true;
+    const BakeSurfaceChannelUse none;
     struct Case {
         uint64 number;
         StringView path;
         StringView node;
         StringView pin;
-        BakeMaterialSpace space;
+        BakeSurfaceChannelUse channels;
     };
 
     const Case reading[] = {
-        {30, "/Game/Ignis/M_VertexColor", "Material.VertexColor", "Result",
-         BakeMaterialSpace::Instance},
-        {31, "/Game/Ignis/M_WorldPosition", "Material.WorldPosition", "XYZ",
-         BakeMaterialSpace::Instance},
-        {32, "/Game/Ignis/M_TwoSided", "Material.TwoSidedSign", "Result",
-         BakeMaterialSpace::Material},
-        {33, "/Game/Ignis/M_Fade", "Material.PerInstanceFadeAmount", "Result",
-         BakeMaterialSpace::Material},
+        {30, "/Game/Ignis/M_VertexColor", "Material.VertexColor", "Result", albedo},
+        {31, "/Game/Ignis/M_WorldPosition", "Material.WorldPosition", "XYZ", albedo},
+        {32, "/Game/Ignis/M_TwoSided", "Material.TwoSidedSign", "Result", none},
+        {33, "/Game/Ignis/M_Fade", "Material.PerInstanceFadeAmount", "Result", none},
     };
     for (const Case& item : reading) {
         const AssetId id = TestMaterialId(item.number);
@@ -461,7 +462,7 @@ TEST(BakeMaterialExtract_SpaceDecision) {
         PrintDiagnostics(result);
         const BakeMaterialCombo* combo = FindCombo(result, id);
         REQUIRE(combo != nullptr);
-        CHECK(combo->space == item.space);
+        CHECK(combo->instanceChannels == item.channels);
         CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 0);
     }
 
@@ -482,19 +483,19 @@ TEST(BakeMaterialExtract_SpaceDecision) {
                                BlendMode::Opaque, true));
     const struct {
         AssetId id;
-        BakeMaterialSpace space;
-    } decided[] = {{uv0, BakeMaterialSpace::Material},
-                   {uv1, BakeMaterialSpace::Instance},
-                   {opaqueNormal, BakeMaterialSpace::Instance},
-                   {translucentNormal, BakeMaterialSpace::Material},
-                   {tangentNormal, BakeMaterialSpace::Material}};
+        BakeSurfaceChannelUse channels;
+    } decided[] = {{uv0, none},
+                   {uv1, albedo},
+                   {opaqueNormal, normal},
+                   {translucentNormal, none},
+                   {tangentNormal, none}};
     for (const auto& item : decided) {
         BakeExtractResult result;
         REQUIRE(ExtractWith(fixture, item.id, result));
         PrintDiagnostics(result);
         const BakeMaterialCombo* combo = FindCombo(result, item.id);
         REQUIRE(combo != nullptr);
-        CHECK(combo->space == item.space);
+        CHECK(combo->instanceChannels == item.channels);
         CHECK(CountCode(result, IgnisDiagnosticCode::MaterialApproximated) == 0);
     }
 }
@@ -543,7 +544,7 @@ TEST(BakeMaterialExtract_Domains) {
         CHECK(CountMaterialDiagnostics(result) == 0);
         const BakeMaterialCombo* combo = FindCombo(result, id);
         REQUIRE(combo != nullptr);
-        CHECK(combo->space == BakeMaterialSpace::Material);
+        CHECK(!combo->instanceChannels.HasAny());
         if (item.domain == MaterialDomain::Volume) {
             CHECK(IsZero(combo->variantHash));
         } else {

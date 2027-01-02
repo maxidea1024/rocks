@@ -309,13 +309,14 @@ struct MaterialRecord : MaterialBuild {
     AssetId material;
     // BakeExtractCache::materials의 키다(보관이 있을 때만).
     ContentHash buildKey{};
-    BakeMaterialSpace space = BakeMaterialSpace::Material;
+    // 인스턴스 공간에서 평가하는 채널이다(표면 용도만 — 14.9.11절).
+    BakeSurfaceChannelUse instanceChannels;
     // ExtractState::translations 번호다(NoMaterialTranslation = 열기·조립 실패로 번역 없음).
     uint32 translation = NoMaterialTranslation;
     // 이 조합을 쓰는 인스턴스 컴포넌트 가운데 굽기 키가 가장 작은 것이다(진단 object).
     ObjectHandle firstUser{};
     LightBakeKey firstUserKey;
-    // 라이트맵 할당 없는 사용자가 있다(인스턴스 공간이면 정점 평가 — IGD44). 하늘 전용 사용자는
+    // 라이트맵 할당 없는 사용자가 있다(인스턴스 공간 채널은 정점 평가 — IGD44). 하늘 전용 사용자는
     // 굽는 사용자가 없을 때만 센다(진단의 object가 firstUser다).
     bool vertexUser = false;
     // 하늘 capture에 보이는 인스턴스가 쓴다.
