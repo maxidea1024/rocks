@@ -60,6 +60,42 @@ internal sealed class StoreCollector(StoreLayout layout, CompileStoreSettings se
         return freed;
     }
 
+    /// <summary>
+    /// 이 형식 판의 항목과 출력을 모두 지운다. 지운 byte 수와 지우지 못한 파일 수이고, 다른 프로세스가 정리 중이면 null이다. 항목을 먼저 지우므로 도는 빌드는
+    /// 받지 못한 것으로 보고 컴파일한다. 저장소 폴더에 있는 다른 것은 건드리지 않는다.
+    /// </summary>
+    public (long Freed, int Left)? Clear()
+    {
+        Directory.CreateDirectory(layout.Root);
+        using FileStream? held = TryLock();
+        if (held is null)
+        {
+            return null;
+        }
+
+        long freed = 0;
+        int left = 0;
+        IEnumerable<FileInfo> entries = Enumerable.Range(0, StoreLayout.Shards).SelectMany(shard => Directories(layout.EntryShard(shard))).SelectMany(Files);
+        IEnumerable<FileInfo> blobs = Enumerable.Range(0, StoreLayout.Shards).SelectMany(shard => Files(layout.BlobShard(shard)));
+        foreach (FileInfo file in entries.Concat(blobs))
+        {
+            long length = file.Length;
+            SharedCompileStore.Remove(file.FullName);
+            if (PathProbe.IsFile(file.FullName))
+            {
+                ++left;
+            }
+            else
+            {
+                freed += length;
+            }
+        }
+
+        // 크기를 다시 재게 한다.
+        SharedCompileStore.Remove(layout.CollectStamp);
+        return (freed, left);
+    }
+
     private long Shard(int shard, long[] sizes)
     {
         DateTime now = settings.Clock.GetUtcNow().UtcDateTime;
