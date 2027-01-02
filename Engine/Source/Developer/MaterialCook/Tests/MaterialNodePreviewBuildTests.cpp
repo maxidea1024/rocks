@@ -2,6 +2,7 @@
 
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
+#include <MaterialCook/MaterialAttributeSource.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialNodePreview.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
@@ -34,14 +35,23 @@ struct NodePreviewScene {
         return prepared.Prepare(gather, catalog, scene.material).IsOk();
     }
 
-    Result<void> Build(Guid node, MaterialNodePreview& out) noexcept {
+    Result<void> Build(Guid node, MaterialNodePreview& out, StringView outputPin = {},
+                       StringView attribute = {}) noexcept {
         return BuildMaterialNodePreview(scene.env.allocator,
                                         {.names = *scene.env.source->Names(),
                                          .catalog = catalog,
                                          .prepared = prepared,
                                          .formatId = "TEST_PC",
-                                         .target = target},
+                                         .target = target,
+                                         .outputPin = outputPin,
+                                         .attribute = attribute},
                                         node, out);
+    }
+
+    Result<MaterialAttributeSource> Find(StringView attribute) noexcept {
+        return FindMaterialAttributeSource(scene.env.allocator, prepared.Root()->graph,
+                                           prepared.Traits(), catalog.Catalog(),
+                                           *scene.env.source->Names(), attribute);
     }
 
     template <typename Edit>
@@ -252,6 +262,45 @@ TEST(MaterialNodePreviewBuild_ExplainsUiLimits) {
     CHECK(preview.artifacts[0].collectionLayouts.Size() == 1);
     REQUIRE(scene.Build(SampleNodeId, preview));
     CHECK(preview.IsReady());
+}
+
+// 텍스처로 구울 속성의 자리다: 표면이 있으면 표면, 아니면 그 속성의 핀, 잇지 않았으면 기본값이다.
+// 그 자리로 만든 그림은 결과 노드의 그 핀 값이다.
+TEST(MaterialNodePreviewBuild_FollowsOutputPins) {
+    NodePreviewScene scene;
+    REQUIRE(scene.ready && scene.Prepare());
+    auto surface = scene.Find("BaseColor");
+    REQUIRE(surface);
+    CHECK(surface.Value().output == OutputNodeId && surface.Value().pin == StringView("Surface"));
+    CHECK(scene.Find("NoSuchAttribute").Error() == ErrorCode::InvalidArgument);
+    MaterialNodePreview preview(scene.scene.env.allocator);
+    REQUIRE(scene.Build(OutputNodeId, preview, surface.Value().pin, "BaseColor"));
+    CHECK(preview.IsReady() && preview.problem.IsEmpty());
+
+    // 표면을 떼면 속성의 핀을 본다.
+    REQUIRE(scene.EditGraph([&](Material& value) noexcept {
+        Array<nodegraph::GraphEdge>& edges = value.graph.graphs[0].edges;
+        for (usize at = edges.Size(); at > 0; --at) {
+            if (edges[at - 1].fromNode == UnlitNodeId && edges[at - 1].toNode == OutputNodeId) {
+                (void)edges.TryRemoveAt(at - 1);
+            }
+        }
+
+        return scene.scene.Connect(value.graph, ParameterNodeId, "Result", OutputNodeId,
+                                   "Roughness");
+    }));
+    REQUIRE(scene.Prepare());
+    auto roughness = scene.Find("Roughness");
+    REQUIRE(roughness);
+    CHECK(roughness.Value().pin == StringView("Roughness"));
+    REQUIRE(scene.Build(OutputNodeId, preview, roughness.Value().pin, "Roughness"));
+    CHECK(preview.IsReady() && preview.components == 1);
+    auto metallic = scene.Find("Metallic");
+    REQUIRE(metallic);
+    CHECK(metallic.Value().pin.IsEmpty());
+    CHECK(metallic.Value().constant == LinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+    // 이은 것이 없는 핀은 번역할 것이 없다.
+    CHECK(scene.Build(OutputNodeId, preview, "Metallic").Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks::material_cook_test

@@ -229,10 +229,6 @@ private:
                                NodeState& state) noexcept;
     Result<UniquePtr<Drawing>> MakeDrawing(MaterialNodePreview&& preview,
                                            const MaterialTranslationPrepared& prepared) noexcept;
-    // 참조 표의 컬렉션마다 배치와 기본값을 옮긴다. 그림은 World 밖이라 기본값으로 그린다
-    // (Docs/Design/MaterialSystem 9.10절).
-    static Result<void> FillCollections(const MaterialTranslationPrepared& prepared,
-                                        Drawing& drawing) noexcept;
     Result<SharedPtr<ui::MaterialBrush>> MakeBrush(const Drawing& drawing) const noexcept;
     // 기다리던 셰이더와 텍스처가 준비됐으면 그림을 바꾼다.
     void Advance(NodeState& state) noexcept;
@@ -245,10 +241,7 @@ private:
     // Refuse와 같지만 pending은 남긴다. 셰이더나 텍스처가 회복하면 이어서 그린다.
     void RefuseForNow(NodeState& state, Refusal refusal, Text&& problem) noexcept;
     Text ReadShaderProblem(const Drawing& drawing) const noexcept;
-    MaterialNodeTextureState TextureStateOf(const Drawing& drawing) const noexcept;
     void DropDrawing(UniquePtr<Drawing>& drawing) noexcept;
-    // 이은 텍스처를 잃었는가다.
-    bool LostTexture(const Drawing& drawing) const noexcept;
     // 한 번이라도 그렸고 지금 화면에 있는가다.
     bool IsShown(const NodeState& state) const noexcept;
 

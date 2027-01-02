@@ -49,10 +49,14 @@ LinearColor PinColorOf(TexturePinType type) noexcept {
     case TexturePinType::Vector2:
         return VectorPinColor;
     case TexturePinType::Texture:
+    case TexturePinType::Graph:
+    case TexturePinType::Material:
+    case TexturePinType::MaterialFunction:
         return TexturePinColor;
     case TexturePinType::Integer:
     case TexturePinType::Enum:
     case TexturePinType::Text:
+    case TexturePinType::Settings:
         break;
     }
 

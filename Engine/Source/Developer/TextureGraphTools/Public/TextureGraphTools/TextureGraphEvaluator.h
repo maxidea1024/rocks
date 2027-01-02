@@ -5,9 +5,11 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <NodeGraph/GraphDocument.h>
+#include <TextureGraphTools/TextureGraphCallMap.h>
 #include <TextureGraphTools/TextureGraphNodeRegistry.h>
 #include <TextureGraphTools/TextureGraphOutput.h>
 #include <TextureGraphTools/TextureGraphProblem.h>
+#include <TextureGraphTools/TextureGraphProgram.h>
 #include <TextureGraphTools/TextureImage.h>
 #include <TextureGraphTools/TextureImageLoader.h>
 
@@ -59,7 +61,8 @@ public:
         scheduler_ = scheduler;
     }
 
-    // 문서의 주 그래프를 연다. 접힌 노드는 펴서 본다. 다시 부르면 새 문서로 바뀐다.
+    // 문서의 주 그래프를 연다. 접힌 노드와 부르는 노드는 펴서 본다. 부르는
+    // 그래프는 SetLoader의 loader가 읽으므로 그보다 먼저 준다. 다시 부르면 새 문서로 바뀐다.
     Result<void> Open(const nodegraph::GraphDocument& document,
                       TextureGraphProblem& problem) noexcept;
 
@@ -74,6 +77,15 @@ public:
     Result<void> Evaluate(Guid node, usize output, uint32 width, uint32 height, TextureImage& out,
                           TextureGraphProblem& problem) noexcept;
 
+    // Evaluate가 계산할 그림을 GPU가 계산할 순서로 out에 쓴다(앞 내용은 지운다). Texture 노드의
+    // 에셋은 여기서 읽어 out에 담는다. 오류는 Evaluate와 같다.
+    //
+    // 사용 예:
+    //   TextureGraphProgram program(allocator);
+    //   (void)evaluator.Record(outputs[0].node, 0, 1024, 1024, program, problem);
+    Result<void> Record(Guid node, usize output, uint32 width, uint32 height,
+                        TextureGraphProgram& out, TextureGraphProblem& problem) noexcept;
+
     // node의 그림을 정하는 것(node와 그 입력 쪽 모든 노드의 종류, 값, 연결)의 지문이다. 같은
     // 실행에서 지문이 같으면 그림이 같으므로 미리보기가 바뀌지 않은 노드를 건너뛴다. Texture 노드가
     // 읽는 에셋의 내용은 들어 있지 않다. 저장하지 않는다. 오류는 Evaluate와 같다.
@@ -84,13 +96,19 @@ public:
     Result<void> Sign(Guid node, uint64& out, TextureGraphProblem& problem) noexcept;
 
 private:
+    // output이 잇는 Output Settings 노드다. 없으면 null이다.
+    const nodegraph::GraphNode* FindSettings(Guid output) const noexcept;
+    // 부른 그래프 안의 문제를 부르는 노드의 문제로 옮기고 done을 돌려준다.
+    Result<void> Report(Result<void>&& done, TextureGraphProblem& problem) const noexcept;
+
     Allocator* allocator_;
     const TextureGraphNodeRegistry* nodes_;
     TextureImageLoader* loader_ = nullptr;
     WorkerScheduler* scheduler_ = nullptr;
-    // 연 그래프다. 접힌 노드가 있었으면 flat_이고, 없었으면 문서의 것이다.
+    // 연 그래프다. 접힌 노드나 부르는 노드가 있었으면 flat_이고, 없었으면 문서의 것이다.
     const nodegraph::Graph* graph_ = nullptr;
     nodegraph::Graph flat_;
+    TextureGraphCallMap calls_;
 };
 
 } // namespace rocks::texturegraph

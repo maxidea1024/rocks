@@ -15,7 +15,7 @@
 // 노드 미리보기 번역의 그래프다(Docs/Design/MaterialEditor 12.5b절 MED42). 출력 노드의 연결을 모두
 // 떼고 고른 노드의 첫 출력을 previewRoot의 핀에 잇는다. 그 노드의 상류만 남긴다. 그래서 그래프의
 // 다른 곳이 틀려도 이 노드의 그림은 나온다. 함수의 출력 노드에는 출력 핀이 없으므로 그 입력에 이은
-// 값을 보인다(15.6절 — 함수 창의 임시 머티리얼).
+// 값을 보인다(15.6절 — 함수 창의 임시 머티리얼). 결과 노드도 previewPin을 주면 그렇다.
 namespace rocks::material::detail {
 
 namespace {
@@ -90,7 +90,7 @@ Result<IrValueId> Translator::PreviewInput(LoweringContext& context, IrValueId v
     out_.previewRoot = type.IsSurface()      ? MaterialPreviewRoot::Surface
                        : type.IsAttributes() ? MaterialPreviewRoot::Attributes
                                              : MaterialPreviewRoot::Color;
-    return PreviewColorOf(context, value, out_.previewComponents);
+    return PreviewColorOf(context, value, input_.previewAttribute, out_.previewComponents);
 }
 
 Result<void> Translator::CheckPreviewShown() noexcept {
@@ -308,6 +308,22 @@ Translator::SelectPreviewNode(Span<const nodegraph::FlattenProblem> problems) no
             auto reported = ReportEmptyFunctionOutput(node);
             return reported ? Result<bool>::Success(false)
                             : Result<bool>::Failure(reported.Error());
+        }
+
+        source = graph_->edges[edge - 1].fromNode;
+        pin = graph_->edges[edge - 1].fromPin;
+        hasOutput = Result<bool>::Success(true);
+    } else if (previewed != nullptr && output != nullptr && input_.previewNode == output->id &&
+               !input_.previewPin.IsEmpty()) {
+        auto shown = input_.names.TryFind(input_.previewPin);
+        usize edge = incoming.first[*previewed];
+        while (edge != 0 && !(shown && graph_->edges[edge - 1].toPin == shown.Value())) {
+            edge = incoming.next[edge - 1];
+        }
+
+        previewed = edge != 0 ? incoming.nodes.Find(graph_->edges[edge - 1].fromNode) : nullptr;
+        if (previewed == nullptr) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
         }
 
         source = graph_->edges[edge - 1].fromNode;

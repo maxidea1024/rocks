@@ -10,6 +10,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <UiCore/Geometry.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/StyleBrush.h>
@@ -23,6 +24,9 @@ namespace {
 
 constexpr float PreviewProblemIconSize = 24.0f;
 constexpr uint32 PreviewTileCount = 2;
+constexpr float MaxPreviewZoom = 32.0f;
+// 휠 한 칸의 배율이다.
+constexpr float PreviewZoomStep = 1.25f;
 
 ui::Geometry PreviewBox(const ui::Geometry& area, Vec2 size, Vec2 at) noexcept {
     return area.MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {});
@@ -76,15 +80,101 @@ void TexturePreviewImage::SetReason(const Text& reason) noexcept {
     }
 }
 
+void TexturePreviewImage::SetZoomable(bool zoomable) noexcept {
+    isZoomable_ = zoomable;
+    zoom_ = 1.0f;
+    offset_ = {};
+    SetClipToBounds(zoomable);
+    InvalidatePaint();
+}
+
+Vec2 TexturePreviewImage::FittedSize() const noexcept {
+    const Vec2 area = GetGeometry().size;
+    const float width = math::Min(area.x, area.y * aspect_);
+    return {width, width / aspect_};
+}
+
+bool TexturePreviewImage::FromCenter(Vec2 position, Vec2& out) const noexcept {
+    ui::AffineTransform2D inverse;
+    if (!GetGeometry().render.TryInverse(inverse)) {
+        return false;
+    }
+
+    out = inverse.Apply(position) - GetGeometry().size * 0.5f;
+    return true;
+}
+
+void TexturePreviewImage::ClampOffset() noexcept {
+    const Vec2 spare = (FittedSize() * zoom_ - GetGeometry().size) * 0.5f;
+    const Vec2 limit(math::Max(spare.x, 0.0f), math::Max(spare.y, 0.0f));
+    offset_ =
+        Vec2(math::Clamp(offset_.x, -limit.x, limit.x), math::Clamp(offset_.y, -limit.y, limit.y));
+}
+
+ui::PointerReply TexturePreviewImage::OnPointerEvent(const ui::PointerEvent& event) noexcept {
+    ui::PointerReply reply;
+    Vec2 at;
+    if (!isZoomable_ || !FromCenter(event.position, at)) {
+        return reply;
+    }
+
+    if (event.type == ui::PointerEventType::Wheel) {
+        // 포인터 아래의 화소가 그 자리에 머문다.
+        const float before = zoom_;
+        zoom_ = math::Clamp(zoom_ * platform::PlatformMath::Pow(PreviewZoomStep, event.wheel), 1.0f,
+                            MaxPreviewZoom);
+        offset_ = at - (at - offset_) * (zoom_ / before);
+        ClampOffset();
+        InvalidatePaint();
+        reply.handled = true;
+        return reply;
+    }
+
+    if (event.type == ui::PointerEventType::Down) {
+        reply.handled = true;
+        if (event.clickCount == 2) {
+            zoom_ = 1.0f;
+            offset_ = {};
+            InvalidatePaint();
+            return reply;
+        }
+
+        isDragging_ = true;
+        dragged_ = at;
+        reply.capture = true;
+        return reply;
+    }
+
+    if (!isDragging_) {
+        return reply;
+    }
+
+    reply.handled = true;
+    if (event.type == ui::PointerEventType::Move) {
+        offset_ += at - dragged_;
+        dragged_ = at;
+        ClampOffset();
+        InvalidatePaint();
+    } else if (event.type == ui::PointerEventType::Up) {
+        isDragging_ = false;
+        reply.releaseCapture = true;
+    }
+
+    return reply;
+}
+
+void TexturePreviewImage::OnPointerCaptureLost(ui::PointerSource, uint32, uint32) noexcept {
+    isDragging_ = false;
+}
+
 Vec2 TexturePreviewImage::ComputeDesiredSize(float) const noexcept {
     return {size_, size_};
 }
 
 Result<void> TexturePreviewImage::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     const ui::Geometry& area = GetGeometry();
-    const float width = math::Min(area.size.x, area.size.y * aspect_);
-    const Vec2 size(width, width / aspect_);
-    const Vec2 at = (area.size - size) * 0.5f;
+    const Vec2 size = FittedSize() * zoom_;
+    const Vec2 at = (area.size - size) * 0.5f + offset_;
     if (texture_ != ui::NoUiTexture) {
         ui::Brush brush;
         brush.mode = ui::BrushMode::Image;

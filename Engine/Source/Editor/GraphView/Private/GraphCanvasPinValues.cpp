@@ -51,6 +51,10 @@ void GraphCanvas::SetAssetFieldFactory(GraphAssetFieldFactory&& factory) noexcep
     assetFieldFactory_ = Move(factory);
 }
 
+void GraphCanvas::SetPinValueFollowUp(GraphPinValueFollowUp&& followUp) noexcept {
+    pinValues_.SetFollowUp(Move(followUp));
+}
+
 Result<GraphAssetField> GraphCanvas::MakeAssetField(GraphAssetFieldArgs&& args) noexcept {
     return assetFieldFactory_.IsBound() ? assetFieldFactory_.Execute(Move(args))
                                         : Result<GraphAssetField>::Success({});

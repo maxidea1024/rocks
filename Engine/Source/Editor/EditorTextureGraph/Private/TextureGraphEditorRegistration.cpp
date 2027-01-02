@@ -36,6 +36,7 @@
 #include <TextureGraph/TextureGraph.h>
 #include <TextureGraphTools/TextureGraphNodeRegistry.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
@@ -52,14 +53,23 @@ constexpr TextLiteral WiresText = Loc("TextureGraphEditor.ToolBar.Wires", "Wires
 constexpr TextLiteral WiresToolTipText =
     Loc("TextureGraphEditor.ToolBar.WiresToolTip", "Choose how wires are drawn");
 
+constexpr TextLiteral ChannelsText = Loc("TextureGraphEditor.ToolBar.Channels", "Channels");
+constexpr TextLiteral ChannelsToolTipText =
+    Loc("TextureGraphEditor.ToolBar.ChannelsToolTip", "Choose the channel that the preview shows");
+
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/TextureGraph");
 constexpr ui::VectorImageKey ExportIcon =
     ui::VectorImageKey::FromPath("TextureGraphEditor/ExportTextures");
 constexpr ui::VectorImageKey TileIcon =
     ui::VectorImageKey::FromPath("TextureGraphEditor/TilePreview");
 
+constexpr ui::VectorImageKey AutoUpdateIcon =
+    ui::VectorImageKey::FromPath("TextureGraphEditor/AutoUpdate");
+constexpr ui::VectorImageKey ChannelsIcon =
+    ui::VectorImageKey::FromPath("TextureGraphEditor/Channels");
+
 // 기본 배치가 바뀌면 올린다. 저장한 옛 배치를 버린다.
-constexpr uint32 LayoutVersion = 1;
+constexpr uint32 LayoutVersion = 2;
 // 그림 계산에 쓰는 worker의 상한이다. 부른 스레드도 계산하므로 코어 하나는 남긴다.
 constexpr uint32 MaxPreviewWorkers = 7;
 
@@ -75,11 +85,34 @@ struct CommandRow {
 constexpr CommandRow CommandRows[] = {
     {TextureGraphEditorExportCommand, Loc("TextureGraphEditor.Commands.Export", "Export Textures"),
      Loc("TextureGraphEditor.Commands.ExportToolTip",
-         "Creates or updates a texture asset for every Output node.")},
+         "Chooses the outputs to create or update as texture assets.")},
     {TextureGraphEditorTilePreviewCommand,
      Loc("TextureGraphEditor.Commands.TilePreview", "Tile Preview"),
      Loc("TextureGraphEditor.Commands.TilePreviewToolTip",
          "Repeats the preview two times in each direction to show its seams.")},
+    {TextureGraphEditorAutoUpdateCommand,
+     Loc("TextureGraphEditor.Commands.AutoUpdate", "Auto Update"),
+     Loc("TextureGraphEditor.Commands.AutoUpdateToolTip",
+         "Computes the previews again after every change of the graph.")},
+    {TextureGraphEditorUpdateCommand, Loc("TextureGraphEditor.Commands.Update", "Update"),
+     Loc("TextureGraphEditor.Commands.UpdateToolTip", "Computes the previews again now.")},
+    {TextureGraphEditorColorChannelCommand,
+     Loc("TextureGraphEditor.Commands.ColorChannel", "Color"),
+     Loc("TextureGraphEditor.Commands.ColorChannelToolTip", "Shows the color of the preview.")},
+    {TextureGraphEditorRedChannelCommand, Loc("TextureGraphEditor.Commands.RedChannel", "Red"),
+     Loc("TextureGraphEditor.Commands.RedChannelToolTip",
+         "Shows only the red channel of the preview.")},
+    {TextureGraphEditorGreenChannelCommand,
+     Loc("TextureGraphEditor.Commands.GreenChannel", "Green"),
+     Loc("TextureGraphEditor.Commands.GreenChannelToolTip",
+         "Shows only the green channel of the preview.")},
+    {TextureGraphEditorBlueChannelCommand, Loc("TextureGraphEditor.Commands.BlueChannel", "Blue"),
+     Loc("TextureGraphEditor.Commands.BlueChannelToolTip",
+         "Shows only the blue channel of the preview.")},
+    {TextureGraphEditorAlphaChannelCommand,
+     Loc("TextureGraphEditor.Commands.AlphaChannel", "Alpha"),
+     Loc("TextureGraphEditor.Commands.AlphaChannelToolTip",
+         "Shows only the alpha channel of the preview.")},
     {TextureGraphEditorHomeCommand, Loc("TextureGraphEditor.Commands.Home", "Home"),
      Loc("TextureGraphEditor.Commands.HomeToolTip", "Goes to the output node on the canvas.")},
     {TextureGraphEditorCurveWiresCommand, Loc("TextureGraphEditor.Commands.CurveWires", "Curve"),
@@ -114,6 +147,31 @@ Result<void> AddToolBarEntries(MenuRegistry& menus, const MenuOwnerToken& owner)
     }
 
     if (auto added =
+            menus.AddEntry(owner, toolBar, TextureGraphEditorPreviewSection,
+                           {.kind = MenuEntryKind::SubMenu,
+                            .name = "Channels",
+                            .label = Text(ChannelsText),
+                            .action = {.icon = ChannelsIcon, .toolTip = Text(ChannelsToolTipText)},
+                            .subMenu = TextureGraphEditorChannelsMenuName});
+        !added) {
+        return added;
+    }
+
+    if (auto added = menus.AddEntry(owner, toolBar, TextureGraphEditorPreviewSection,
+                                    CommandEntry("AutoUpdate", TextureGraphEditorAutoUpdateCommand,
+                                                 AutoUpdateIcon, ui::MenuCheckKind::Check));
+        !added) {
+        return added;
+    }
+
+    if (auto added = menus.AddEntry(
+            owner, toolBar, TextureGraphEditorPreviewSection,
+            CommandEntry("Update", TextureGraphEditorUpdateCommand, ui::icons::Refresh));
+        !added) {
+        return added;
+    }
+
+    if (auto added =
             menus.AddEntry(owner, toolBar, TextureGraphEditorGraphSection,
                            CommandEntry("Home", TextureGraphEditorHomeCommand, GraphHomeIcon));
         !added) {
@@ -134,6 +192,33 @@ Result<void> AddToolBarEntries(MenuRegistry& menus, const MenuOwnerToken& owner)
          .label = Text(WiresText),
          .action = {.icon = GraphWireStyleIcon, .toolTip = Text(WiresToolTipText)},
          .subMenu = TextureGraphEditorWiresMenuName});
+}
+
+Result<void> AddChannelEntries(MenuRegistry& menus, const MenuOwnerToken& owner) noexcept {
+    if (auto added = menus.RegisterMenu(owner, TextureGraphEditorChannelsMenuName); !added) {
+        return added;
+    }
+
+    struct Entry {
+        StringView name;
+        Guid command;
+    };
+
+    constexpr Entry Entries[] = {{"Color", TextureGraphEditorColorChannelCommand},
+                                 {"Red", TextureGraphEditorRedChannelCommand},
+                                 {"Green", TextureGraphEditorGreenChannelCommand},
+                                 {"Blue", TextureGraphEditorBlueChannelCommand},
+                                 {"Alpha", TextureGraphEditorAlphaChannelCommand}};
+    for (const Entry& entry : Entries) {
+        if (auto added = menus.AddEntry(
+                owner, TextureGraphEditorChannelsMenuName, TextureGraphEditorChannelSection,
+                CommandEntry(entry.name, entry.command, {}, ui::MenuCheckKind::Radio));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> AddWireEntries(MenuRegistry& menus, const MenuOwnerToken& owner) noexcept {
@@ -183,6 +268,7 @@ Result<void> TextureGraphEditorRegistration::Register(const Shell& shell,
     kinds_ = &shell.kinds;
     commands_ = &shell.commands;
     notifications_ = &shell.notifications;
+    materials_ = shell.materials;
     Result<void> registered = RegisterKind(lease);
     if (registered) {
         registered = RegisterCommands(lease);
@@ -232,6 +318,7 @@ void TextureGraphEditorRegistration::Release() noexcept {
     kinds_ = nullptr;
     commands_ = nullptr;
     notifications_ = nullptr;
+    materials_ = nullptr;
 }
 
 void TextureGraphEditorRegistration::ReleaseNodes() noexcept {
@@ -324,6 +411,10 @@ Result<void> TextureGraphEditorRegistration::RegisterToolBar(MenuRegistry& menus
     }
 
     if (auto added = AddToolBarEntries(menus, menuOwner_); !added) {
+        return added;
+    }
+
+    if (auto added = AddChannelEntries(menus, menuOwner_); !added) {
         return added;
     }
 
@@ -444,6 +535,7 @@ TextureGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
                                    .visuals = visuals_,
                                    .notifications = notifications_,
                                    .scheduler = EnsureWorkers(),
+                                   .materials = materials_,
                                    .generic = commands_->FindSet(GenericCommandSetName),
                                    .graphEditor = commands_->FindSet(GraphEditorCommandSetName)});
         !built) {

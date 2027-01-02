@@ -49,6 +49,25 @@ GraphPinValueCommit WriterRejected(Text reason = Text()) noexcept {
 
 } // namespace
 
+bool GraphPinValueWriter::AddFollowUp(const GraphPinValuePlace& place,
+                                      const nodegraph::GraphNode& node,
+                                      const nodegraph::GraphPinValue* value,
+                                      nodegraph::GraphCommandList& out) const noexcept {
+    if (!followUp_.IsBound()) {
+        return true;
+    }
+
+    const Result<void> added = followUp_.Execute(place, node, value, out);
+    if (!added) {
+        Log::Warning(LogGraphView,
+                     "The changes that follow a pin value of graph node {Node} could not be made "
+                     "({Error})",
+                     place.node, ErrorCodeName(added.Error()));
+    }
+
+    return added.IsOk();
+}
+
 GraphPinValueCommit GraphPinValueWriter::Build(const SharedPtr<GraphViewModel>& model,
                                                const GraphPinValuePlace& place,
                                                const nodegraph::GraphPinValue& value,
@@ -108,7 +127,8 @@ GraphPinValueCommit GraphPinValueWriter::Build(const SharedPtr<GraphViewModel>& 
     nodegraph::GraphPinValueReject reject;
     auto built = nodegraph::BuildPinValueCommands(*schema, query, info, value, list, reject);
     if (built) {
-        return GraphPinValueCommit{};
+        return list.Size() == 0 || AddFollowUp(place, *target, &value, list) ? GraphPinValueCommit{}
+                                                                             : WriterRejected();
     }
 
     if (reject.nonFinite || reject.reasonCode != 0) {
@@ -280,6 +300,10 @@ bool GraphPinValueWriter::Reset(const SharedPtr<GraphViewModel>& target,
         if (auto added = list.ResetInputDefault(place.graph, place.node, place.pin); !added) {
             Log::Warning(LogGraphView, "Graph node {Node} pin value could not be reset ({Error})",
                          place.node, ErrorCodeName(added.Error()));
+            return false;
+        }
+
+        if (!AddFollowUp(place, *node, nullptr, list)) {
             return false;
         }
     }

@@ -17,6 +17,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::texturegraph::TextureGraphCallPin::defaultValue",
+      "id": "ac98fe7c62a84d978cdb080f1079db57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TextureGraphCallPin::name",
+      "id": "64439fb79f0b4aafa1c6d143744c68ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TextureGraphCallPin::type",
+      "id": "a5215a5946044e39a311a57d5c569c82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TextureGraphCallProperties::inputs",
+      "id": "2b485c256f5e4a099cb8715efc845d73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TextureGraphCallProperties::outputs",
+      "id": "801e96b0be5f47129acfa32eb112aaa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::texturegraph::TexturePinValue::integerValue",
       "id": "6b65e2a1934a435b9ea7653367cf2bd4",
       "aliases": [],
@@ -68,6 +103,20 @@
       "kind": "type",
       "name": "rocks::TextureGraph",
       "id": "7601c49bb0e240958621352bb538e0e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::texturegraph::TextureGraphCallPin",
+      "id": "08a82ae8bc9d459baae4828f82b8ac85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::texturegraph::TextureGraphCallProperties",
+      "id": "0f0dafd701804827ac2ed5b03e596640",
       "aliases": [],
       "retired": false
     },
