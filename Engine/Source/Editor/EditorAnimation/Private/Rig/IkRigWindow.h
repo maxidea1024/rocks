@@ -110,6 +110,11 @@ public:
         return state_;
     }
 
+    // rig를 고치는 일이다. 만들다 실패했거나 놓은 창이면 null이다.
+    IkRigEdits* Edits() const noexcept {
+        return edits_.Get();
+    }
+
     // 목표를 끄는 일이다. viewport와 세부 창이 함께 쓴다.
     IkRigGoalDrag& GoalDrag() noexcept {
         return goalDrag_;

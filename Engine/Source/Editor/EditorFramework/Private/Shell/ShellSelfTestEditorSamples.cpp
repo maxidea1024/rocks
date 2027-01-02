@@ -43,6 +43,8 @@ constexpr EditorSample EditorSamples[] = {
     {"Sample.AnimationComposition", "AnimationComposition", "AnimationCompositionEditor",
      "/Game/SelfTest/AC_SelfTestPlayed", "AnimationCompositionWindowNew.ppm",
      "AnimationCompositionWindowReopened.ppm"},
+    {"Sample.IkRig", "IkRig", "IkRigEditor", "/Game/SelfTest/IK_SelfTestSolved",
+     "IkRigWindowNew.ppm", "IkRigWindowReopened.ppm"},
     {"Sample.Font", "Font", "FontEditor", "/Game/SelfTest/F_SelfTest", "FontWindow.ppm",
      "FontWindowReopened.ppm"},
     {"Sample.FontFace", "FontFace", "FontFaceEditor", "/Game/SelfTest/FF_SelfTest",

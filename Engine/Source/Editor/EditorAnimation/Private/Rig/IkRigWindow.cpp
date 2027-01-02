@@ -5,7 +5,6 @@
 #include "IkRigWindow.h"
 
 #include "../EditorAnimationLog.h"
-#include "../SelfCheckAssets.h"
 #include "Chains/IkRigChainPanel.h"
 #include "Hierarchy/IkRigHierarchyCommands.h"
 #include "Hierarchy/IkRigHierarchyPanel.h"
@@ -16,6 +15,7 @@
 #include "IkRigCommands.h"
 #include "IkRigDetails.h"
 #include "IkRigEdits.h"
+#include "IkRigSelfCheck.h"
 #include "Preview/IkRigPreview.h"
 #include "Solvers/IkRigSolverStack.h"
 
@@ -212,7 +212,7 @@ Result<void> IkRigWindow::BuildActions() noexcept {
     actions_->Start({.state = &state_,
                      .edits = edits_.Get(),
                      .resetPreview = Delegate<void()>::CreateLambda([this]() noexcept {
-                         preview_->Solver().ReleaseGoals();
+                         goalDrag_.DropAll();
                          preview_->ShowReferencePose();
                      }),
                      .notify = IkRigActions::NoticeHandler::CreateRaw(this, &IkRigWindow::Notify)});
@@ -550,17 +550,8 @@ void IkRigWindow::NotifyEditFailed(StringView title, ErrorCode error) noexcept {
     window_->Notify(Move(info), false);
 }
 
-bool IkRigWindow::SelfCheck(const PanelSelfCheckContext&) noexcept {
-    bool passed = true;
-    ExpectSelfCheck(docks_->IsOpen(IkRigViewportTab) && docks_->IsOpen(IkRigOutputLogTab) &&
-                        docks_->IsOpen(IkRigDetailsTab) && docks_->IsOpen(IkRigAssetBrowserTab) &&
-                        docks_->IsOpen(IkRigHierarchyTab) && docks_->IsOpen(IkRigSolverStackTab) &&
-                        docks_->IsOpen(IkRigRetargetingTab),
-                    "IK rig editor",
-                    "the Viewport, Output Log, Details, Asset Browser, Hierarchy, Solver "
-                    "Stack and IK Retargeting tabs are open",
-                    passed);
-    return passed;
+bool IkRigWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    return !isReleased_ && RunIkRigSelfCheck(allocator_, *this, context);
 }
 
 } // namespace rocks::editor

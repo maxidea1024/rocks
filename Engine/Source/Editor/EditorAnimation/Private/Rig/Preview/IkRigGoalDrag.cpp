@@ -35,7 +35,7 @@ const IkRigGoalOffset* FindOffset(Span<const IkRigGoalOffset> offsets, Name goal
 } // namespace ik_rig_goal_drag
 
 IkRigGoalDrag::IkRigGoalDrag(Allocator& allocator) noexcept
-    : allocator_(allocator), starts_(allocator), shown_(allocator) {
+    : allocator_(allocator), starts_(allocator), shown_(allocator), kept_(allocator) {
 }
 
 IkRigGoalDrag::~IkRigGoalDrag() noexcept {
@@ -48,8 +48,7 @@ void IkRigGoalDrag::Start(const StartArgs& args) noexcept {
 
 void IkRigGoalDrag::SetPreview(IkRigPreviewSolver* solver,
                                EditorPreviewViewport* viewport) noexcept {
-    Cancel();
-    DropShown();
+    DropAll();
     solver_ = solver;
     viewport_ = viewport;
 }
@@ -65,11 +64,15 @@ void IkRigGoalDrag::Update() noexcept {
         DropShown();
     }
 
+    if (!kept_.IsEmpty() && args_.state->Revision() != keptRevision_) {
+        DropAll();
+    }
+
     (void)KeepsGoing();
 }
 
 bool IkRigGoalDrag::CanBegin() const noexcept {
-    return args_.state != nullptr && !isActive_ && !isSettling_ && args_.state->CanEdit();
+    return args_.state != nullptr && !isActive_ && !isSettling_;
 }
 
 bool IkRigGoalDrag::Begin(Span<const Name> goals) noexcept {
@@ -90,6 +93,11 @@ bool IkRigGoalDrag::Begin(Span<const Name> goals) noexcept {
         offset.goal = goal;
         offset.position = preview.positionOffset;
         offset.rotation = preview.rotationOffset;
+        if (const IkRigGoalOffset* const kept = ik_rig_goal_drag::FindOffset(kept_.View(), goal);
+            kept != nullptr) {
+            offset = *kept;
+        }
+
         if (auto added = starts_.TryPushBack(offset); !added) {
             Log::Warning(LogEditorAnimation, "The selected goals could not be grabbed ({Error})",
                          ErrorCodeName(added.Error()));
@@ -124,10 +132,7 @@ Result<void> IkRigGoalDrag::Show(Span<const IkRigGoalOffset> offsets) noexcept {
 
     // 자리를 먼저 마련하면 아래의 복사는 실패하지 않는다.
     Result<void> held = shown_.TryReserve(offsets.Size());
-    if (held && solver_ != nullptr) {
-        held = solver_->HoldGoals(offsets);
-    }
-
+    held = held ? Hold(offsets) : Move(held);
     if (!held) {
         return held;
     }
@@ -145,6 +150,17 @@ void IkRigGoalDrag::End(StringView title) noexcept {
 
     // 쓰는 동안의 알림이 이 끌기를 다시 끝내지 않게 먼저 닫는다.
     isActive_ = false;
+    if (!args_.state->CanEdit()) {
+        if (auto kept = KeepShown(); !kept) {
+            Log::Warning(LogEditorAnimation, "The moved goals could not be kept ({Error})",
+                         ErrorCodeName(kept.Error()));
+        }
+
+        DropShown();
+        Redraw();
+        return;
+    }
+
     isSettling_ = !shown_.IsEmpty() && Write(shown_.View(), title).IsOk();
     if (!isSettling_) {
         DropShown();
@@ -161,12 +177,60 @@ void IkRigGoalDrag::Cancel() noexcept {
     }
 }
 
+void IkRigGoalDrag::DropAll() noexcept {
+    const bool isShown = isActive_ || isSettling_ || !kept_.IsEmpty();
+    isActive_ = false;
+    kept_.Clear();
+    DropShown();
+    if (isShown) {
+        Redraw();
+    }
+}
+
 void IkRigGoalDrag::DropShown() noexcept {
     isSettling_ = false;
     shown_.Clear();
-    if (solver_ != nullptr) {
+    // 남긴 값을 주지 못하면 에셋의 값을 보인다.
+    if (solver_ != nullptr && (kept_.IsEmpty() || !Hold({}))) {
         solver_->ReleaseGoals();
     }
+}
+
+Result<void> IkRigGoalDrag::Hold(Span<const IkRigGoalOffset> offsets) noexcept {
+    if (solver_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (kept_.IsEmpty()) {
+        return solver_->HoldGoals(offsets);
+    }
+
+    Array<IkRigGoalOffset> all(allocator_);
+    Result<void> added = all.TryAppend(offsets);
+    for (const IkRigGoalOffset& kept : kept_) {
+        if (added && ik_rig_goal_drag::FindOffset(offsets, kept.goal) == nullptr) {
+            added = all.TryPushBack(kept);
+        }
+    }
+
+    return added ? solver_->HoldGoals(all.View()) : Move(added);
+}
+
+Result<void> IkRigGoalDrag::KeepShown() noexcept {
+    Array<IkRigGoalOffset> all(allocator_);
+    Result<void> added = all.TryAppend(shown_.View());
+    for (const IkRigGoalOffset& kept : kept_) {
+        if (added && ik_rig_goal_drag::FindOffset(shown_.View(), kept.goal) == nullptr) {
+            added = all.TryPushBack(kept);
+        }
+    }
+
+    if (added) {
+        kept_ = Move(all);
+        keptRevision_ = args_.state->Revision();
+    }
+
+    return added;
 }
 
 void IkRigGoalDrag::Redraw() noexcept {
@@ -176,7 +240,8 @@ void IkRigGoalDrag::Redraw() noexcept {
 }
 
 const IkRigGoalOffset* IkRigGoalDrag::Find(Name goal) const noexcept {
-    return ik_rig_goal_drag::FindOffset(shown_.View(), goal);
+    const IkRigGoalOffset* const shown = ik_rig_goal_drag::FindOffset(shown_.View(), goal);
+    return shown != nullptr ? shown : ik_rig_goal_drag::FindOffset(kept_.View(), goal);
 }
 
 Result<void> IkRigGoalDrag::Write(Span<const IkRigGoalOffset> offsets, StringView title) noexcept {

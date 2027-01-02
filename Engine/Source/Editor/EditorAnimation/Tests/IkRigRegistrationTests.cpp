@@ -2,15 +2,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Preview/AnimationSkeletonPreferences.h"
-#include "../Private/Rig/IkRigRegistration.h"
 #include "../Private/Rig/IkRigWindow.h"
 #include "../Private/Rig/Solvers/IkRigSolverStack.h"
-#include "AnimationEditorShellTestBench.h"
-#include "IkRigEditsTestBench.h"
+#include "IkRigShellTestBench.h"
 
 #include <EditorAnimation/IkRigEditorIds.h>
-#include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
@@ -29,40 +25,8 @@ namespace ik_rig_registration_tests_file {
 using namespace rocks;
 using namespace rocks::editor;
 using namespace rocks::editor::ik_rig_edits_test_support;
+using namespace rocks::editor::ik_rig_shell_test_support;
 using namespace rocks::editor::animation_editor_shell_test_support;
-
-namespace {
-
-// viewport와 그 모듈 없이 여는 창이다.
-struct RigShell : EditorShellBench<RigBench, RigId> {
-    RigShell() noexcept
-        : graphs(screen.allocator, *assets.editing, assets.documents),
-          registration(screen.allocator) {
-        ready = ready && registration.Register(Shell(), {});
-    }
-
-    IkRigRegistration::Shell Shell() noexcept {
-        return {.extensions = extensions,
-                .kinds = kinds,
-                .commands = shell.commands,
-                .menus = menus,
-                .notifications = notifications,
-                .skeletons = preferences,
-                .platform = BlendWindowBench::Clipboard()};
-    }
-
-    AssetEditorArgs Args() noexcept {
-        AssetEditorArgs args = EditorArgs();
-        args.graphs = &graphs;
-        return args;
-    }
-
-    AnimationSkeletonPreferences preferences;
-    GraphEditing graphs;
-    IkRigRegistration registration;
-};
-
-} // namespace
 
 TEST(EditorAnimation_IkRigRegistration_AddsTheKindAndTheEditor) {
     RigShell bench;

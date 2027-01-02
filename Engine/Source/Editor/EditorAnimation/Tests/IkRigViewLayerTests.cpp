@@ -302,6 +302,50 @@ TEST(EditorAnimation_IkRigViewLayer_DropsTheAnswerForARemovedGoal) {
     CHECK(bench.Picked({}));
 }
 
+// 사각형은 본만 고르고, 고른 목표를 대신한다.
+TEST(EditorAnimation_IkRigViewLayer_PicksBonesInARectangle) {
+    LayerBench bench;
+    REQUIRE(bench.OpenSolving() && bench.Select({bench.Goal()}));
+    const SkeletonItemRef joints[] = {
+        {.kind = SkeletonItemKind::Bone, .name = bench.assets.Intern("root")},
+        {.kind = SkeletonItemKind::Bone, .name = bench.assets.Intern("arm")}};
+    bench.Layer().OnJointsPicked(joints, {});
+    REQUIRE(bench.Settle());
+    CHECK(bench.Picked({bench.Bone("root"), bench.Bone("arm")}));
+    CHECK(bench.Skeleton().Selection().Items().Size() == 2);
+    bench.Layer().OnJointsPicked({}, {});
+    REQUIRE(bench.Settle());
+    CHECK(bench.Picked({}) && bench.Skeleton().Selection().Items().IsEmpty());
+}
+
+// 메시를 바꾸는 동안 뼈대가 비어도 고른 본은 남는다.
+TEST(EditorAnimation_IkRigViewLayer_KeepsTheBoneOverAMeshChange) {
+    LayerBench bench;
+    REQUIRE(bench.OpenSolving() && bench.Select({bench.Bone("arm")}));
+    REQUIRE(bench.UseMesh(BearId));
+    CHECK(bench.Picked({bench.Bone("arm")}));
+    const Span<const SkeletonItemRef> shown = bench.Skeleton().Selection().Items();
+    REQUIRE(shown.Size() == 1);
+    CHECK(shown[0].name == bench.assets.Intern("arm"));
+}
+
+TEST(EditorAnimation_IkRigViewLayer_StopsAfterRelease) {
+    LayerBench bench;
+    REQUIRE(bench.OpenSolving() && bench.Select({bench.Goal()}));
+    const SharedPtr<IkRigWindow> window = bench.window;
+    const usize records = bench.Records();
+    bench.CloseContent();
+    IkRigViewLayer& layer = window->Preview()->Layer();
+    const SkeletonItemRef joint{.kind = SkeletonItemKind::Bone, .name = bench.assets.Intern("arm")};
+    layer.OnJointsPicked(Span<const SkeletonItemRef>(&joint, 1), {});
+    layer.Update();
+    CHECK(window->State().Selection().Items().Size() == 1);
+    CHECK(window->State().Selection().Items()[0].kind == IkRigItemKind::Goal);
+    CHECK(!layer.Gizmo().Frame().HasValue() && !window->GoalDrag().CanBegin());
+    layer.Release();
+    CHECK(bench.Records() == records);
+}
+
 TEST(EditorAnimation_IkRigViewLayer_FramesTheSelection) {
     LayerBench bench;
     REQUIRE(bench.OpenSolving() && bench.Draw());
@@ -478,6 +522,43 @@ TEST(EditorAnimation_IkRigViewLayer_DropsADrag) {
     CHECK(bench.Records() == records);
     REQUIRE(bench.Settle());
     CHECK(IsNear(bench.SolvedArm(), start));
+}
+
+// 읽기만 하는 rig도 목표를 끌어 본다. 놓은 값은 이 창에만 있고 Reset이 버린다.
+TEST(EditorAnimation_IkRigViewLayer_TriesAReadOnlyRig) {
+    LayerBench bench;
+    REQUIRE(bench.OpenSolving());
+    REQUIRE(bench.assets.Packages().MarkWriteProtected(FixedId(RigId)));
+    REQUIRE(bench.Select({bench.Goal()}));
+    const double start = bench.SolvedArm();
+    const usize records = bench.Records();
+    const auto move = [&bench]() noexcept {
+        const bool grabbed =
+            bench.Grab(EditorViewportGizmoMode::Translate, EditorViewportGizmoPart::TranslateX);
+        const Vec2d to = bench.Dragged(Vec3d(20.0, 0.0, 0.0));
+        bench.Layer().OnDrag(bench.At(to));
+        bench.Layer().OnRelease(bench.At(to));
+        return grabbed && bench.Settle() && bench.Step(0.0);
+    };
+    REQUIRE(move());
+    const double once = bench.SolvedArm();
+    CHECK(once > start + 5.0);
+    CHECK(bench.Records() == records && bench.Written().positionOffset == Vec3d::Zero());
+
+    // 다음 끌기는 놓은 자리에서 잇고, 그만두면 그 자리로 돌아간다.
+    REQUIRE(move());
+    const double twice = bench.SolvedArm();
+    CHECK(twice > once + 5.0);
+    REQUIRE(bench.Grab(EditorViewportGizmoMode::Translate, EditorViewportGizmoPart::TranslateX));
+    bench.Layer().OnDrag(bench.At(bench.Dragged(Vec3d(20.0, 0.0, 0.0))));
+    CHECK(bench.Layer().OnKey({.key = input::Key::Escape, .down = true}));
+    REQUIRE(bench.Settle() && bench.Step(0.0));
+    CHECK(IsNear(bench.SolvedArm(), twice));
+
+    REQUIRE(bench.content.commands->Execute(IkRigResetCommand));
+    REQUIRE(bench.Settle() && bench.Step(0.0));
+    CHECK(bench.Preview().Solver().HeldGoals().IsEmpty() && IsNear(bench.SolvedArm(), start));
+    CHECK(bench.Records() == records);
 }
 
 // --- 키 ---

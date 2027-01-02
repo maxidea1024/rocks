@@ -10,6 +10,7 @@
 #include "../Preview/AnimationSkeletonPreferences.h"
 #include "IkRigCommands.h"
 #include "IkRigCreate.h"
+#include "IkRigSelfCheck.h"
 #include "IkRigWindow.h"
 #include "Preview/IkRigPreview.h"
 
@@ -22,6 +23,7 @@
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
+#include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <IkRig/IkRig.generated.h>
 #include <IkRig/IkRig.h>
@@ -111,7 +113,7 @@ Result<void> IkRigRegistration::Register(const Shell& shell, const ModuleLease& 
     Result<void> ready = RegisterKind(shell, lease);
     ready = ready ? RegisterCommands(shell.commands, lease) : Move(ready);
     ready = ready ? RegisterMenus(shell, lease) : Move(ready);
-    ready = ready ? RegisterEditor(lease) : Move(ready);
+    ready = ready ? RegisterEditor(shell, lease) : Move(ready);
     if (!ready) {
         Log::Error(LogEditorAnimation, "The IK rig editor could not be registered ({Error})",
                    ErrorCodeName(ready.Error()));
@@ -247,8 +249,12 @@ Result<void> IkRigRegistration::RegisterMenus(const Shell& shell,
              })});
 }
 
-Result<void> IkRigRegistration::RegisterEditor(const ModuleLease& lease) noexcept {
+Result<void> IkRigRegistration::RegisterEditor(const Shell& shell,
+                                               const ModuleLease& lease) noexcept {
     using namespace ik_rig_registration;
+    const SkeletonAssetCreateServices services{.allocator = allocator_,
+                                               .extensions = shell.extensions,
+                                               .notifications = shell.notifications};
     auto editor = extensions_->RegisterAssetEditor(
         ObjectTypeIdOf<IkRig>(),
         {.name = IkRigEditorName,
@@ -259,6 +265,10 @@ Result<void> IkRigRegistration::RegisterEditor(const ModuleLease& lease) noexcep
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
                  return SelfCheck(content, context);
+             }),
+         .makeSample = AssetEditorSampleMaker::CreateLambda(
+             [services](const AssetEditorSampleArgs& args) noexcept {
+                 return MakeIkRigSample(services, args);
              }),
          .lease = lease});
     if (!editor) {

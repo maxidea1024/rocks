@@ -59,6 +59,7 @@ constexpr ShellSelfTestCheck Checks[] = {
     {.name = "NewAsset.ControlPatch", .scratchOnly = true},
     {.name = "NewAsset.AnimationBlend", .scratchOnly = true},
     {.name = "NewAsset.AnimationComposition", .seconds = 2, .scratchOnly = true},
+    {.name = "NewAsset.IkRig", .scratchOnly = true},
     {.name = "NewAsset.InputAction", .scratchOnly = true},
     {.name = "NewAsset.InputContext", .scratchOnly = true},
     {.name = "NewAsset.HapticEffect", .scratchOnly = true},
@@ -104,6 +105,8 @@ constexpr ShellSelfTestCheck Checks[] = {
      .seconds = 45,
      .scratchOnly = true,
      .needs = {"MeshPreview.Import"}},
+    // 아직 재지 않아 Sample.AnimationComposition의 값을 빌렸다.
+    {.name = "Sample.IkRig", .seconds = 45, .scratchOnly = true, .needs = {"MeshPreview.Import"}},
     {.name = "Sample.Font", .seconds = 15, .scratchOnly = true, .needs = {"MeshPreview.Import"}},
     {.name = "Sample.FontFace",
      .seconds = 15,
