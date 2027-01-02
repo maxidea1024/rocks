@@ -65,6 +65,7 @@ struct ChildActorTemplatePart;
 class ChildActorComponent;
 class PhysicsScene;
 class NavigationSystem;
+class MovementEventHold;
 class WorldSaveSource;
 struct SavedActorArrival;
 struct SavedChildActor;
@@ -833,6 +834,11 @@ public:
     // Physics 모듈의 PhysicsWorldSubsystem이 꽂고, 없으면 nullptr이다(물리 없는 World).
     PhysicsScene* GetPhysicsScene() const noexcept {
         return physicsScene_;
+    }
+
+    // 이동의 hit과 overlap을 알리지 않는 동안이다(MovementEventHold).
+    bool IsHoldingMovementEvents() const noexcept {
+        return movementEventHold_ != nullptr;
     }
 
     // 이 World의 내비게이션 접점이다(Docs/Design/Navigation 4.6절 NV2a — UE
@@ -3785,10 +3791,14 @@ private:
 
     friend class Actor;
     friend class WorldCreationPermit;
+    friend class MovementEventHold;
     friend class Component;
     friend class SceneComponent;
     friend class PrimitiveComponent;
     friend class ChildActorComponent;
+
+    // 이동의 알림을 쥐고 있으면 component의 overlap을 끝에 견주게 적고 참을 준다.
+    bool HoldOverlaps(ObjectHandle component) noexcept;
 
     // Actor 하나에서 한 타입의 AddComponent 이름 다음 번호다(componentNameCounters_).
     struct ComponentNameCounter {
@@ -5366,6 +5376,8 @@ private:
     const tags::TagDictionary* tags_ = nullptr;
     // 물리 장면 접점이다(빌림 — PhysicsWorldSubsystem이 소유).
     PhysicsScene* physicsScene_ = nullptr;
+    // 지금 쥐고 있는 것이다. 스택에 있다.
+    MovementEventHold* movementEventHold_ = nullptr;
     // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).
     NavigationSystem* navigationSystem_ = nullptr;
     // 저장 상태 접점이다(빌림 — WorldSaveSubsystem이 소유).

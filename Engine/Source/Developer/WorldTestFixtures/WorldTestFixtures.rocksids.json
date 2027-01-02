@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::BytePredictedActor::bytes",
+      "id": "683e37ea71e244f78e70522a89262011",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CheatBravo::power",
       "id": "98203730434c4917b70f60dce1896874",
       "aliases": [],
@@ -3514,6 +3521,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::AvoidanceAgentFixture",
       "id": "1311c54581374cd69e78517c693be4b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::BytePredictedActor",
+      "id": "2895ed3708984ee08aa8fdaaf3f1d2db",
       "aliases": [],
       "retired": false
     },

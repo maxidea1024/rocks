@@ -21,7 +21,7 @@ public:
 
     // 0.01 cm로 줄여 보낸다.
     ROCKS_PROPERTY(Replicated, Predicted, NetPrecision = 0.01) Vec3d place;
-    ROCKS_PROPERTY(Replicated, Predicted, OnReplicated = "OnCharge") int32 charge = 0;
+    ROCKS_PROPERTY(Replicated, Predicted, Notify, OnReplicated = "OnCharge") int32 charge = 0;
 
     ROCKS_NATIVE() int32 chargeCalls = 0;
 
@@ -43,6 +43,20 @@ public:
     }
 
     ROCKS_PROPERTY(Replicated, Predicted, NetMaxCount = 1000) Array<uint8> bytes;
+};
+
+// 예측하는 상태를 자기 형식의 byte로 담는 Actor다.
+ROCKS_CLASS()
+class BytePredictedActor : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit BytePredictedActor(Allocator& allocator) noexcept
+        : Actor(allocator), bytes(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
+    }
+
+    ROCKS_PROPERTY(Replicated, Predicted, NetMaxCount = 8) Array<uint8> bytes;
 };
 
 } // namespace rocks::world_fixture

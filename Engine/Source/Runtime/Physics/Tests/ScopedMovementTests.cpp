@@ -8,6 +8,7 @@
 
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
+#include <World/MovementEventHold.h>
 #include <World/Physics/MoveOptions.h>
 #include <World/ScopedMovementUpdate.h>
 
@@ -672,6 +673,84 @@ TEST(ScopedMovement_RevertMove) {
 
     CHECK(NearX(scene.BodyLocation(mover), before));
     CHECK(scene.log.ContractErrors() == 1);
+}
+
+// 11.3.9절: 알림을 쥐어도 body는 바로 움직여 서로의 지금 자리에 부딪친다. 끝나면 마지막 자리에서
+// 처음과 달라진 겹침만 알린다.
+TEST(MovementEventHold_TellsOnlyWhatChangedAtTheEnd) {
+    ScopedScene scene;
+    REQUIRE(scene.started);
+    const ObjectHandle mover = scene.Box(0.0);
+    const ObjectHandle passed = scene.Trigger(WallX);
+    const ObjectHandle resting = scene.Trigger(WallX, MoveDistance);
+    const ObjectHandle wall = scene.Box(MoveDistance + WallX);
+    REQUIRE((!mover.IsNull() && !passed.IsNull() && !resting.IsNull() && !wall.IsNull()));
+    scene.Settle();
+    const ObjectHandle moverActor = scene.Owner(mover);
+    for (int turn = 0; turn < 2; ++turn) {
+        // 둘째는 겹친 채 시작해 밖을 돌아 제자리로 온다. 아무것도 달라지지 않는다.
+        ScopedRecordingActor::Reset();
+        {
+            MovementEventHold held(scene.GetWorld());
+            if (turn != 0) {
+                REQUIRE(scene.Move(mover, Vec3d(-IntoTrigger, -MoveDistance, 0.0), false));
+            }
+
+            // passed를 지나 벽까지 간다.
+            REQUIRE(scene.Move(mover, Vec3d(MoveDistance * 2.0, 0.0, 0.0)));
+            CHECK(NearX(scene.BodyLocation(mover), scene.Location(mover).x));
+            CHECK(scene.Location(mover).x < MoveDistance + WallX);
+            // 벽이 비켜난 자리까지 더 간다.
+            REQUIRE(scene.Move(wall, Vec3d(Shift, 0.0, 0.0), false));
+            const double stopped = scene.Location(mover).x;
+            REQUIRE(scene.Move(mover, Vec3d(MoveDistance, 0.0, 0.0)));
+            CHECK(NearX(scene.Location(mover), stopped + Shift, StopTolerance));
+            REQUIRE(scene.Move(wall, Vec3d(-Shift, 0.0, 0.0), false));
+            REQUIRE(scene.Move(mover, Vec3d(WallX - scene.Location(mover).x, MoveDistance, 0.0),
+                               false));
+            CHECK(ScopedRecordingActor::count == 0);
+        }
+
+        CHECK(ScopedRecordingActor::Count('H', moverActor) == 0);
+        CHECK(ScopedRecordingActor::Count('B', moverActor) == (turn == 0 ? 1 : 0));
+        CHECK(ScopedRecordingActor::Count('E', moverActor) == 0);
+        CHECK((scene.Overlapping(mover, resting) && !scene.Overlapping(mover, passed)));
+    }
+
+    // 함께 옮긴 둘의 겹침은 그대로다.
+    const ObjectHandle follower = scene.Trigger(WallX, MoveDistance);
+    REQUIRE(!follower.IsNull());
+    scene.Settle();
+    CHECK(scene.Overlapping(mover, follower));
+    ScopedRecordingActor::Reset();
+    {
+        MovementEventHold held(scene.GetWorld());
+        REQUIRE(scene.Move(mover, Vec3d(0.0, MoveDistance, 0.0), false));
+        REQUIRE(scene.Move(follower, Vec3d(0.0, MoveDistance, 0.0), false));
+    }
+
+    CHECK(scene.Overlapping(mover, follower));
+    CHECK(ScopedRecordingActor::Count('B', moverActor) == 0);
+    CHECK(ScopedRecordingActor::Count('E', moverActor) == 1); // resting뿐이다
+
+    // 놓은 뒤의 이동은 보통대로 알린다. 안쪽 것은 아무것도 하지 않는다.
+    REQUIRE(scene.Move(mover, Vec3d(-WallX, -MoveDistance * 2.0, 0.0), false));
+    ScopedRecordingActor::Reset();
+    {
+        MovementEventHold held(scene.GetWorld());
+        {
+            MovementEventHold inner(scene.GetWorld());
+        }
+
+        CHECK(scene.GetWorld().IsHoldingMovementEvents());
+        held.Release();
+        REQUIRE(scene.Move(mover, Vec3d(MoveDistance * 2.0, 0.0, 0.0)));
+        CHECK(ScopedRecordingActor::Count('H', moverActor) == 1);
+    }
+
+    CHECK(ScopedRecordingActor::Count('H', moverActor) == 1);
+    CHECK(!scene.GetWorld().IsHoldingMovementEvents());
+    CHECK(scene.log.ContractErrors() == 0);
 }
 
 // 11.3.8절 4: 중첩 없는 Immediate 범위의 RevertMove는 전파·overlap 갱신이 바로 된다. 범위 중 다른

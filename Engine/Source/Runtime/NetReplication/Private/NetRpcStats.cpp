@@ -52,6 +52,8 @@ constinit DropStat CallDrops[] = {
          "Unreliable RPC calls that waited too long for the object to be registered"),
     Drop(NetRpcDrop::WorldEnded, "net.rpc.dropped_calls.world_ended",
          "RPC calls that waited for the object to be registered when the world ended"),
+    Drop(NetRpcDrop::InNetStep, "net.rpc.dropped_calls.in_net_step",
+         "RPC calls that a client made inside NetStep"),
 };
 
 constinit DropStat SendDrops[] = {
@@ -266,6 +268,8 @@ StringView NetRpcDropName(NetRpcDrop reason) noexcept {
         return "object_too_large";
     case NetRpcDrop::WorldEnded:
         return "world_ended";
+    case NetRpcDrop::InNetStep:
+        return "in_net_step";
     }
 
     return "none";
