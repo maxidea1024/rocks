@@ -34,16 +34,6 @@ PlantGraphMessages::PlantGraphMessages(Allocator& allocator,
 Result<void> PlantGraphMessages::Show(Span<const nodegraph::GraphDiagnostic> items) noexcept {
     Array<Line> lines(allocator_);
     if (!items.IsEmpty()) {
-        const SharedPtr<editor::GraphCanvas> canvas = editor::LockOpenGraphCanvas(canvas_);
-        if (!canvas) {
-            return Result<void>::Failure(ErrorCode::NotReady);
-        }
-
-        auto read = canvas->Model()->Read();
-        if (!read) {
-            return Result<void>::Failure(read.Error());
-        }
-
         for (const nodegraph::GraphDiagnostic& item : items) {
             Line line(allocator_);
             line.severity = item.severity == nodegraph::GraphDiagnosticSeverity::Error
@@ -55,7 +45,7 @@ Result<void> PlantGraphMessages::Show(Span<const nodegraph::GraphDiagnostic> ite
                 return copied;
             }
 
-            if (auto named = ReadNodeName(read.Value(), *canvas, item, line.node); !named) {
+            if (auto named = ReadNodeName(item, line.node); !named) {
                 return named;
             }
 
@@ -70,16 +60,24 @@ Result<void> PlantGraphMessages::Show(Span<const nodegraph::GraphDiagnostic> ite
     return Result<void>::Success();
 }
 
-Result<void> PlantGraphMessages::ReadNodeName(const editor::GraphViewRead& read,
-                                              const editor::GraphCanvas& canvas,
-                                              const nodegraph::GraphDiagnostic& item,
+Result<void> PlantGraphMessages::ReadNodeName(const nodegraph::GraphDiagnostic& item,
                                               String& out) const noexcept {
-    const nodegraph::GraphReadView view = read.View();
+    const SharedPtr<editor::GraphCanvas> canvas = editor::LockOpenGraphCanvas(canvas_);
+    if (!canvas) {
+        return Result<void>::Success();
+    }
+
+    auto read = canvas->Model()->Read();
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
     const nodegraph::Graph* const graph = view.FindGraph(item.graph);
     const nodegraph::GraphNode* const node =
         graph != nullptr ? view.FindNode(*graph, item.node) : nullptr;
     return node != nullptr ? editor::ReadGraphNodeDisplayName(
-                                 view, *node, canvas.PinPresenter().Get(), allocator_, out)
+                                 view, *node, canvas->PinPresenter().Get(), allocator_, out)
                            : Result<void>::Success();
 }
 

@@ -66,6 +66,8 @@ inline constexpr Guid PlantGraphEditorDirectionSideBudCommand{PlantGraphEditorCo
 inline constexpr Guid PlantGraphEditorDirectionLightCommand{PlantGraphEditorCommandDomain, 32};
 inline constexpr Guid PlantGraphEditorDirectionGuideCommand{PlantGraphEditorCommandDomain, 33};
 inline constexpr Guid PlantGraphEditorAutomaticRangeCommand{PlantGraphEditorCommandDomain, 34};
+// 인스턴스가 쓰는 그래프를 연다.
+inline constexpr Guid PlantGraphEditorOpenGraphCommand{PlantGraphEditorCommandDomain, 35};
 
 inline constexpr StringView PlantGraphEditorToolBarName = "AssetEditor.PlantGraphEditor.ToolBar";
 inline constexpr StringView PlantGraphEditorPlantSection = "Plant";
@@ -86,5 +88,15 @@ inline constexpr StringView PlantGraphEditorDirectionMenuName =
     "AssetEditor.PlantGraphEditor.ToolBar.Show.Direction";
 inline constexpr StringView PlantGraphEditorDirectionSection = "Direction";
 inline constexpr StringView PlantGraphEditorWireShapeSection = "WireShape";
+
+// 인스턴스 편집기다(21.9절). 명령과 Show 메뉴는 그래프 편집기의 것을 쓴다.
+inline constexpr StringView PlantInstanceEditorName = "PlantGraphInstanceEditor";
+inline constexpr StringView PlantInstanceEditorPreviewTab = "PlantGraphInstanceEditor.Preview";
+inline constexpr StringView PlantInstanceEditorDetailsTab = "PlantGraphInstanceEditor.Details";
+inline constexpr StringView PlantInstanceEditorMessagesTab = "PlantGraphInstanceEditor.Messages";
+inline constexpr StringView PlantInstanceEditorPreviewSceneTab =
+    "PlantGraphInstanceEditor.PreviewScene";
+inline constexpr StringView PlantInstanceEditorToolBarName =
+    "AssetEditor.PlantGraphInstanceEditor.ToolBar";
 
 } // namespace rocks::plant

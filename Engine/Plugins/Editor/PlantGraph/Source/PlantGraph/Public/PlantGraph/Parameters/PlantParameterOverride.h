@@ -21,7 +21,9 @@ struct PlantParameterOverride {
     ROCKS_PROPERTY() Guid id;
     // 이 값을 적을 때의 형식이다. 그래프의 형식이 바뀌었으면 쓰지 않는다.
     ROCKS_PROPERTY() PlantParameterType type = PlantParameterType::Number;
-    ROCKS_PROPERTY() double number = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Parameter",
+                   Help = "The value that replaces the default of the graph.")
+    double number = 0.0;
     ROCKS_PROPERTY() SoftObjectRef<Asset> object;
 };
 

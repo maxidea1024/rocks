@@ -34,13 +34,21 @@ public:
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<PlantGraph> graph;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Plant",
+                   Help = "The plant graph whose values this instance changes.")
+    SoftObjectRef<PlantGraph> graph;
     // 그래프의 기본값과 다르게 정한 값만 든다. 그래프에 없는 값은 쓰이지 않고 남는다.
-    ROCKS_PROPERTY(EditorOnly) Array<plant::PlantParameterOverride> overrides;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Parameters", FixedSize)
+    Array<plant::PlantParameterOverride> overrides;
     // 비었으면 이 에셋이 든 폴더다.
-    ROCKS_PROPERTY(EditorOnly) String outputFolder;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Export",
+                   Help = "The folder of the exported assets. Empty uses the folder of this asset.")
+    String outputFolder;
     // 만들 에셋의 이름 뒤에 붙는다. 비었으면 이 에셋의 이름이다.
-    ROCKS_PROPERTY(EditorOnly) String outputSuffix;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Export",
+                   Help = "Added to the names of the exported assets. Empty uses the name of this "
+                          "asset.")
+    String outputSuffix;
     // 이 에셋이 만든 것의 기록이다. 그래프의 기록과 따로다.
     ROCKS_PROPERTY(EditorOnly) Array<plant::PlantExportRecord> exports;
     ROCKS_PROPERTY(EditorOnly) Array<plant::PlantBarkRecord> barkSheets;

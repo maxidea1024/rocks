@@ -136,7 +136,9 @@ struct PlantGraphEditorScene {
     }
 
     // id 에셋의 창 내용을 셸 host처럼 만든다. withGraphs가 거짓이면 그래프 편집 기반이 없다.
-    Result<editor::AssetEditorContent> MakeContent(AssetId id, bool withGraphs = true) noexcept {
+    Result<editor::AssetEditorContent>
+    MakeContent(AssetId id, bool withGraphs = true,
+                TypeId type = ObjectTypeIdOf<PlantGraph>()) noexcept {
         using Made = Result<editor::AssetEditorContent>;
         if (Packages().Find(id) == nullptr) {
             if (auto opened = Packages().Open(id); !opened) {
@@ -167,7 +169,7 @@ struct PlantGraphEditorScene {
                                            .graphCommands = withGraphs ? &graphCommands : nullptr,
                                            .bindings = &commands.Bindings(),
                                            .preview = {.worlds = &worlds.host}};
-        return extensions.MakeAssetEditor(ObjectTypeIdOf<PlantGraph>(), args);
+        return extensions.MakeAssetEditor(type, args);
     }
 
     bool OpenWindow(AssetId id) noexcept {
@@ -177,7 +179,7 @@ struct PlantGraphEditorScene {
         }
 
         content = Move(made.Value());
-        window = registration.WindowOf(*content.element);
+        window = registration.GraphWindowOf(*content.element);
         return window && window->Canvas() != nullptr && root->TryAddSlot(content.element, 0) &&
                Paint();
     }

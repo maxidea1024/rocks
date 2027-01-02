@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Instance/PlantInstanceCreation.h"
+#include "../Instance/PlantInstanceWindow.h"
 #include "PlantGraphWindow.h"
 
 #include <Core/Containers/Array.h>
@@ -82,11 +84,18 @@ public:
     bool NeedsFrames() const noexcept;
 
     // content를 내용으로 하는 창이다(없으면 빈 참조). self-test와 시험이 쓴다.
-    SharedPtr<PlantGraphWindow> WindowOf(const ui::Element& content) const noexcept;
+    SharedPtr<PlantEditorWindow> WindowOf(const ui::Element& content) const noexcept;
+    SharedPtr<PlantGraphWindow> GraphWindowOf(const ui::Element& content) const noexcept;
+    SharedPtr<PlantInstanceWindow> InstanceWindowOf(const ui::Element& content) const noexcept;
 
     // 새 PlantGraph를 만들어 저장한다(종류 만들기 — 편집기는 열지 않는다). 실패는 셸 알림으로도
     // 띄운다. 오류: 등록 전이거나 열린 에셋 세션이 없음 NotReady, CreateAsset의 오류.
     Result<AssetId> Create(const editor::AssetCreateArgs& args) noexcept;
+
+    // 인스턴스를 만드는 것이다.
+    PlantInstanceCreation& Instances() noexcept {
+        return creation_;
+    }
 
 private:
     Result<void> RegisterKind(const ModuleLease& lease) noexcept;
@@ -100,10 +109,11 @@ private:
     WorkerScheduler* EnsureWorkers() noexcept;
     void ReleaseNodes() noexcept;
     Result<editor::AssetEditorContent> Make(const editor::AssetEditorArgs& args) noexcept;
-    Result<void> KeepWindow(const SharedPtr<PlantGraphWindow>& window) noexcept;
+    Result<editor::AssetEditorContent> MakeInstance(const editor::AssetEditorArgs& args) noexcept;
     bool SelfCheck(ui::Element& content, const editor::PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
+    PlantInstanceCreation creation_;
     editor::ShellExtensions* extensions_ = nullptr;
     editor::AssetKindRegistry* kinds_ = nullptr;
     editor::EditorCommands* commands_ = nullptr;
@@ -117,10 +127,13 @@ private:
     bool workersStarted_ = false;
     // 만든 창이다. 닫힌 것은 다음 창을 만들 때 치운다.
     Array<WeakPtr<PlantGraphWindow>> windows_;
+    Array<WeakPtr<PlantInstanceWindow>> instances_;
     editor::AssetKindToken kind_;
+    editor::AssetKindToken instanceKind_;
     editor::CommandSetToken commandsToken_;
     editor::MenuOwnerToken menuOwner_;
     editor::ShellExtensionToken editor_;
+    editor::ShellExtensionToken instanceEditor_;
     editor::ShellExtensionToken frame_;
 };
 

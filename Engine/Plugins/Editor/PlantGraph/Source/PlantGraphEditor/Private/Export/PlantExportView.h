@@ -13,18 +13,17 @@
 namespace rocks::editor {
 
 class EditorNotifications;
-class GraphCanvas;
 
 } // namespace rocks::editor
 
 namespace rocks::plant {
 
-// 그래프 창이 쥐는 내보내기다(Docs/Design/Foliage 21.7절). 창을 열고, 도는 것을 나아가게 하고,
-// 결과를 알림과 Messages에 보일 글로 만든다.
+// 그래프 창과 인스턴스 창이 쥐는 내보내기다(Docs/Design/Foliage 21.7절). 창을 열고, 도는 것을
+// 나아가게 하고, 결과를 알림과 Messages에 보일 글로 만든다.
 //
 // 사용 예:
 //   PlantExportView exporting(allocator);
-//   exporting.Connect({.canvas = canvas, .shaper = shaper, .assets = assets, .session = session,
+//   exporting.Connect({.from = canvas, .shaper = shaper, .assets = assets, .session = session,
 //                      .scheduler = scheduler, .notifications = notifications, .graph = asset});
 //   if (exporting.CanOpen()) { exporting.Open({}); }
 //   ...
@@ -36,14 +35,18 @@ namespace rocks::plant {
 // UI 스레드 전용이다.
 class PlantExportView {
 public:
-    // 가리키는 것은 Release까지 산다. notifications는 없어도 된다.
+    // 가리키는 것은 Release까지 산다. notifications와 graphOf는 없어도 된다.
     struct Args {
-        SharedPtr<editor::GraphCanvas> canvas{};
+        // 내보내기 창은 이 요소의 창 위에 열린다.
+        SharedPtr<ui::Element> from{};
+        // 노드가 든 그래프다. Messages의 줄이 노드로 갈 때 쓴다.
+        Delegate<Guid(Guid node)> graphOf{};
         SharedPtr<ui::TextShaper> shaper{};
         editor::EditorAssetSession* assets = nullptr;
         PlantGraphSession* session = nullptr;
         WorkerScheduler* scheduler = nullptr;
         editor::EditorNotifications* notifications = nullptr;
+        // 내보낼 PlantGraph나 PlantGraphInstance다.
         AssetId graph{};
     };
 

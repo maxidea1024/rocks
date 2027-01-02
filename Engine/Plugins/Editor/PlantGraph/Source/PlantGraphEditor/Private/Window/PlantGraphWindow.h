@@ -3,8 +3,8 @@
 #include "../Export/PlantExportView.h"
 #include "../Parameters/PlantParameterEditing.h"
 #include "../Graph/PlantGraphMessages.h"
-#include "../Preview/PlantPreview.h"
 #include "../Session/PlantGraphSession.h"
+#include "PlantEditorWindow.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -55,7 +55,6 @@ class GraphSessionModel;
 class GraphViewRead;
 class GraphVisualRegistry;
 class MessageLogListView;
-class PreviewSceneTab;
 class ShellExtensions;
 struct AssetEditorArgs;
 struct GraphContextMenuContext;
@@ -101,13 +100,10 @@ struct PlantGraphWindowArgs {
 //
 // 수명: host가 쥔 release가 이 객체를 쥔다. 캔버스와 명령 목록은 host 메뉴 문맥 때문에 더 오래 살
 // 수 있다. Release 뒤의 캔버스에는 모델이 없고 명령은 꺼진다. UI 스레드 전용이다.
-class PlantGraphWindow final : private editor::GraphViewModelListener {
+class PlantGraphWindow final : public PlantEditorWindow, private editor::GraphViewModelListener {
 public:
     explicit PlantGraphWindow(Allocator& allocator) noexcept;
-    ~PlantGraphWindow() noexcept;
-
-    PlantGraphWindow(const PlantGraphWindow&) = delete;
-    PlantGraphWindow& operator=(const PlantGraphWindow&) = delete;
+    ~PlantGraphWindow() noexcept override;
 
     // 오류: 재료가 모자람 InvalidArgument, 셸의 그래프 편집 기반이나 캔버스 명령 셋이 없음
     // NotReady, 그래프 세션·캔버스·독 영역의 오류. 실패하면 지은 것을 놓는다.
@@ -116,17 +112,8 @@ public:
     // 도는 계산이 끝나기를 기다리고 그래프와 미리보기를 놓는다. 두 번 불러도 된다.
     void Release() noexcept;
 
-    // 밀린 계산과 화면을 갱신한다(셸 프레임마다).
-    void Update() noexcept;
-    bool NeedsFrames() const noexcept;
-
-    const SharedPtr<ui::DockManager>& Docks() const noexcept {
-        return docks_;
-    }
-
-    const SharedPtr<ui::CommandList>& Commands() const noexcept {
-        return commands_;
-    }
+    void Update() noexcept override;
+    bool NeedsFrames() const noexcept override;
 
     // 캔버스의 GraphEditor 명령 목록이다(툴바 Auto Arrange).
     SharedPtr<ui::CommandList> ElementCommands() const noexcept;
@@ -137,17 +124,6 @@ public:
 
     const PlantGraphSession* Session() const noexcept {
         return session_.Get();
-    }
-
-    const PlantPreview& Preview() const noexcept {
-        return preview_;
-    }
-
-    // 색의 양 끝을 정한다. least가 most보다 크지 않아야 한다.
-    void SetValueRange(const PlantValueRange& range) noexcept;
-
-    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
-        return shaper_;
     }
 
     PlantTableView* DataTable() const noexcept {
@@ -176,8 +152,7 @@ public:
         return isLocked_;
     }
 
-    // 셸 self-test의 내용 검사다. 실패는 Error 로그와 거짓이다. 문서는 바꾸지 않는다.
-    bool SelfCheck(const editor::PanelSelfCheckContext& context) noexcept;
+    bool SelfCheck(const editor::PanelSelfCheckContext& context) noexcept override;
 
 private:
     // --- GraphViewModelListener ---
@@ -190,8 +165,6 @@ private:
     // 세부 정보와 Parameters 탭의 내용을 만든다.
     Result<void> BuildDetails(const PlantGraphWindowArgs& args) noexcept;
     Result<void> BuildDocks(const PlantGraphWindowArgs& args) noexcept;
-    Result<void> BuildPreviewScene(const PlantGraphWindowArgs& args,
-                                   ui::DockManager& area) noexcept;
     Result<void> FollowSelection(const PlantGraphWindowArgs& args) noexcept;
     Result<void> BuildCommands(const PlantGraphWindowArgs& args) noexcept;
 
@@ -214,11 +187,11 @@ private:
     bool ShowsTable() const noexcept;
     // 탭이 보이는 동안만 표를 지금 결과에 맞춘다. 안 보이면 표를 비운다.
     void ShowTable() noexcept;
+    // node가 든 그래프다. 없으면 0이다.
+    Guid GraphOf(Guid node) const noexcept;
     void Regenerate() noexcept;
     void SetLocked(bool isLocked) noexcept;
 
-    Allocator& allocator_;
-    SharedPtr<ui::TextShaper> shaper_;
     const PlantGraphNodeRegistry* nodes_ = nullptr;
     editor::EditorAssetSession* assets_ = nullptr;
     editor::EditDocument* document_ = nullptr;
@@ -233,9 +206,6 @@ private:
     UniquePtr<PlantGraphMessages> messages_;
     SharedPtr<editor::MessageLogListView> messagesView_;
     SharedPtr<PlantTableView> table_;
-    SharedPtr<editor::PreviewSceneTab> previewScene_;
-    SharedPtr<ui::DockManager> docks_;
-    SharedPtr<ui::CommandList> commands_;
     // 캔버스 클립보드가 쓰는 조각 글 문맥이다. 캔버스에서 뗀 뒤 놓는다.
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
     PlantParameterEditing parameters_;
@@ -250,7 +220,6 @@ private:
     UniquePtr<PlantPackageMeshes> meshes_;
     UniquePtr<PlantPackageSurfaces> surfaces_;
     UniquePtr<PlantGraphSession> session_;
-    PlantPreview preview_;
     PlantExportView exporting_;
     Guid viewed_{};
     uint64 assetRevision_ = 0;

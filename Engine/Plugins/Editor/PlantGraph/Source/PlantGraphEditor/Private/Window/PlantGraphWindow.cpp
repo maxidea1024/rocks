@@ -10,6 +10,7 @@
 #include "../PlantGraphEditorLog.h"
 #include "../Table/PlantTableView.h"
 #include "PlantGraphCommands.h"
+#include "PlantWindowParts.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Delegate.h>
@@ -25,9 +26,9 @@
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorViewport/EditorPreviewViewport.h>
-#include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphContextMenuContext.h>
+#include <GraphView/GraphEditorActions.h>
 #include <GraphView/GraphFindResults.h>
 #include <GraphView/GraphPalette.h>
 #include <GraphView/GraphSessionModel.h>
@@ -44,7 +45,6 @@
 #include <PlantGraphTools/Parameters/PlantResolvedDocument.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
-#include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -86,48 +86,6 @@ bool HasEditorParts(const PlantGraphWindowArgs& args) noexcept {
            editor.details.shaper && editor.details.assets != nullptr;
 }
 
-// 노드에 화면에 보일 결과가 있는지다. 접은 노드와 재경유는 계획이 가리킨 곳을 찾는다.
-bool IsViewable(const PlantGraphCatalog& catalog, const nodegraph::GraphNode& node) noexcept {
-    const PlantNodeType* const type = catalog.Find(node.type);
-    return type == nullptr || !IsPlantSettingsPin(type->output);
-}
-
-// 결과를 다른 노드로 보내는지다.
-bool IsConnectedOut(const nodegraph::Graph& graph, Guid node) noexcept {
-    for (const nodegraph::GraphEdge& edge : graph.edges) {
-        if (edge.fromNode == node) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 처음 볼 노드다: 주 그래프의 첫 Export 노드, 없으면 결과를 아무 데도 보내지 않는 첫 노드다.
-Guid FirstViewed(const PlantGraphCatalog& catalog,
-                 const nodegraph::GraphDocument& document) noexcept {
-    const Name exportType = catalog.TypeName(PlantExportNodeType);
-    Guid found{};
-    for (const nodegraph::Graph& graph : document.graphs) {
-        if (graph.id != document.mainGraph) {
-            continue;
-        }
-
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (node.type == exportType) {
-                return node.id;
-            }
-
-            if (found == Guid{} && catalog.Find(node.type) != nullptr &&
-                IsViewable(catalog, node) && !IsConnectedOut(graph, node.id)) {
-                found = node.id;
-            }
-        }
-    }
-
-    return found;
-}
-
 bool HasNode(const nodegraph::GraphDocument& document, Guid id) noexcept {
     for (const nodegraph::Graph& graph : document.graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
@@ -153,61 +111,11 @@ const PlantNodeType* TypeOfNode(const PlantGraphCatalog& catalog,
     return nullptr;
 }
 
-Result<void> AddDiagnostic(Allocator& allocator, const PlantGraphProblem& problem, AssetId asset,
-                           nodegraph::GraphDiagnosticList& out) noexcept {
-    StringBuilder text(allocator);
-    if (auto written = text.TryAppend(PlantGraphProblemMessage(problem.kind)); !written) {
-        return written;
-    }
-
-    const StringView counted = PlantGraphProblemCounts(problem.kind);
-    if (!counted.IsEmpty() && problem.count != 0) {
-        if (auto written = text.TryAppendFormat(" ({} {})", counted, problem.count); !written) {
-            return written;
-        }
-    }
-
-    if (problem.error != ErrorCode::None) {
-        if (auto written = text.TryAppendFormat(" ({})", ErrorCodeName(problem.error)); !written) {
-            return written;
-        }
-    }
-
-    return out.Add(problem.IsWarning() ? nodegraph::GraphDiagnosticSeverity::Warning
-                                       : nodegraph::GraphDiagnosticSeverity::Error,
-                   static_cast<uint32>(problem.kind), asset.value, problem.graph, problem.node,
-                   Name(), text.View());
-}
-
-struct PlantTab {
-    StringView id;
-    TextLiteral title;
-    ui::VectorImageKey icon;
-    SharedPtr<ui::Element> content;
-    ModuleLease lease{};
-};
-
-Result<void> AddPlantTab(Allocator& allocator, ui::DockManager& area,
-                         const SharedPtr<ui::TextShaper>& shaper, const PlantTab& tab) noexcept {
-    auto spawner = ui::MakeDockTabSpawner(allocator, shaper, tab.title, tab.content, tab.lease);
-    if (!spawner) {
-        return Result<void>::Failure(spawner.Error());
-    }
-
-    if (auto added = area.RegisterSpawner(tab.id, Text(tab.title), {}, ui::DockRole::Panel, true,
-                                          true, Move(spawner.Value()));
-        !added) {
-        return added;
-    }
-
-    return area.SetTabIcon(tab.id, tab.icon);
-}
-
 } // namespace
 
 PlantGraphWindow::PlantGraphWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), paletteEntries_(allocator), nodeDetails_(allocator),
-      preview_(allocator), exporting_(allocator) {
+    : PlantEditorWindow(allocator), paletteEntries_(allocator), nodeDetails_(allocator),
+      exporting_(allocator) {
 }
 
 PlantGraphWindow::~PlantGraphWindow() noexcept {
@@ -521,52 +429,16 @@ Result<void> PlantGraphWindow::BuildDocks(const PlantGraphWindowArgs& args) noex
     }
 
     if (ready) {
-        ready = BuildPreviewScene(args, area);
+        ready = BuildPreviewScene(*args.editor, args.viewports, area,
+                                  PlantGraphEditorPreviewSceneTab, PlantGraphEditorDetailsTab);
     }
 
     if (ready) {
         docks_ = Move(docks.Value());
-        if (previewScene_) {
-            editor::ConnectPreviewSceneTab(*preview_.Viewport(), docks_,
-                                           PlantGraphEditorPreviewSceneTab);
-        }
+        ConnectPreviewScene(PlantGraphEditorPreviewSceneTab);
     }
 
     return ready;
-}
-
-Result<void> PlantGraphWindow::BuildPreviewScene(const PlantGraphWindowArgs& args,
-                                                 ui::DockManager& area) noexcept {
-    if (args.viewports == nullptr) {
-        return Result<void>::Success();
-    }
-
-    auto made = SharedPtr<editor::PreviewSceneTab>::TryMake(allocator_);
-    if (!made) {
-        return Result<void>::Failure(made.Error());
-    }
-
-    const PlantPreview* const preview = &preview_;
-    if (auto started =
-            made.Value()->Start({.viewports = args.viewports,
-                                 .settings = args.editor->preview.settings,
-                                 .commands = args.editor->preview.commands,
-                                 .shaper = args.editor->details.shaper,
-                                 .scene = Delegate<editor::EditorPreviewScene*()>::CreateLambda(
-                                     [preview]() noexcept { return preview->Scene(); })});
-        !started) {
-        return started;
-    }
-
-    previewScene_ = Move(made.Value());
-    if (auto added = editor::RegisterPreviewSceneTab(
-            allocator_, area, PlantGraphEditorPreviewSceneTab, previewScene_);
-        !added) {
-        return added;
-    }
-
-    return area.SetClosedPlace(PlantGraphEditorPreviewSceneTab, PlantGraphEditorDetailsTab,
-                               ui::DockSide::Center);
 }
 
 Result<void> PlantGraphWindow::FollowSelection(const PlantGraphWindowArgs& args) noexcept {
@@ -597,39 +469,28 @@ Result<void> PlantGraphWindow::FollowSelection(const PlantGraphWindowArgs& args)
 }
 
 Result<void> PlantGraphWindow::BuildCommands(const PlantGraphWindowArgs& args) noexcept {
-    auto commands = MakePlantGraphCommandList(
-        allocator_,
-        {.set = args.commandSet,
-         .bindings = args.editor->bindings,
-         .canvas = WeakPtr<editor::GraphCanvas>(canvas_),
-         .docks = WeakPtr<ui::DockManager>(docks_),
-         .find = WeakPtr<editor::GraphFindResults>(find_),
-         .exportType = nodes_->Catalog().TypeName(PlantExportNodeType),
-         .regenerate = Delegate<void()>::CreateLambda([this]() noexcept { Regenerate(); }),
-         .stop = Delegate<void()>::CreateLambda([this]() noexcept { session_->Interrupt(); }),
-         .canStop = Delegate<bool()>::CreateLambda(
-             [this]() noexcept { return session_ && session_->NeedsUpdate(); }),
-         .toggleLock = Delegate<void()>::CreateLambda([this]() noexcept { SetLocked(!isLocked_); }),
-         .isLocked = Delegate<bool()>::CreateLambda([this]() noexcept { return isLocked_; }),
-         .view = Delegate<PlantPreviewView()>::CreateLambda(
-             [this]() noexcept { return preview_.View(); }),
-         .setView = Delegate<void(PlantPreviewView)>::CreateLambda(
-             [this](PlantPreviewView view) noexcept { preview_.SetView(view); }),
-         .value = Delegate<PlantPreviewValue()>::CreateLambda(
-             [this]() noexcept { return preview_.Value(); }),
-         .setValue = Delegate<void(PlantPreviewValue)>::CreateLambda(
-             [this](PlantPreviewValue value) noexcept { preview_.SetValue(value); }),
-         .display = Delegate<PlantValueDisplay()>::CreateLambda(
-             [this]() noexcept { return preview_.Display(); }),
-         .setDisplay = Delegate<void(const PlantValueDisplay&)>::CreateLambda(
-             [this](const PlantValueDisplay& display) noexcept { preview_.SetDisplay(display); }),
-         .hasValue =
-             Delegate<bool()>::CreateLambda([this]() noexcept { return preview_.HasValue(); }),
-         .hasDirections =
-             Delegate<bool()>::CreateLambda([this]() noexcept { return preview_.HasDirections(); }),
-         .exportPlants = Delegate<void()>::CreateLambda([this]() noexcept { exporting_.Open({}); }),
-         .canExport =
-             Delegate<bool()>::CreateLambda([this]() noexcept { return exporting_.CanOpen(); })});
+    PlantGraphCommandArgs made{
+        .set = args.commandSet,
+        .bindings = args.editor->bindings,
+        .canvas = WeakPtr<editor::GraphCanvas>(canvas_),
+        .docks = WeakPtr<ui::DockManager>(docks_),
+        .find = WeakPtr<editor::GraphFindResults>(find_),
+        .exportType = nodes_->Catalog().TypeName(PlantExportNodeType),
+        .isOpen = Delegate<bool()>::CreateLambda(
+            [canvas = WeakPtr<editor::GraphCanvas>(canvas_)]() noexcept {
+                return static_cast<bool>(editor::LockOpenGraphCanvas(canvas));
+            }),
+        .regenerate = Delegate<void()>::CreateLambda([this]() noexcept { Regenerate(); }),
+        .stop = Delegate<void()>::CreateLambda([this]() noexcept { session_->Interrupt(); }),
+        .canStop = Delegate<bool()>::CreateLambda(
+            [this]() noexcept { return session_ && session_->NeedsUpdate(); }),
+        .toggleLock = Delegate<void()>::CreateLambda([this]() noexcept { SetLocked(!isLocked_); }),
+        .isLocked = Delegate<bool()>::CreateLambda([this]() noexcept { return isLocked_; }),
+        .exportPlants = Delegate<void()>::CreateLambda([this]() noexcept { exporting_.Open({}); }),
+        .canExport =
+            Delegate<bool()>::CreateLambda([this]() noexcept { return exporting_.CanOpen(); })};
+    BindPlantPreview(made, preview_);
+    auto commands = MakePlantGraphCommandList(allocator_, Move(made));
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
@@ -658,7 +519,7 @@ Result<void> PlantGraphWindow::BuildSession(const PlantGraphWindowArgs& args) no
             return Result<void>::Failure(read.Error());
         }
 
-        viewed_ = FirstViewed(nodes_->Catalog(), read.Value().Document());
+        viewed_ = FirstViewedPlantNode(nodes_->Catalog(), read.Value().Document());
     }
 
     meshes_ = Move(meshes.Value());
@@ -680,7 +541,9 @@ Result<void> PlantGraphWindow::BuildSession(const PlantGraphWindowArgs& args) no
         return started;
     }
 
-    exporting_.Connect({.canvas = canvas_,
+    exporting_.Connect({.from = SharedPtr<ui::Element>(canvas_),
+                        .graphOf = Delegate<Guid(Guid)>::CreateLambda(
+                            [this](Guid node) noexcept { return GraphOf(node); }),
                         .shaper = args.editor->details.shaper,
                         .assets = assets_,
                         .session = session_.Get(),
@@ -699,7 +562,7 @@ Result<void> PlantGraphWindow::MakePlan(PlantGraphPlan& plan,
 
     const nodegraph::GraphDocument& document = read.Value().Document();
     if (viewed_ == Guid{} || !HasNode(document, viewed_)) {
-        viewed_ = FirstViewed(nodes_->Catalog(), document);
+        viewed_ = FirstViewedPlantNode(nodes_->Catalog(), document);
         // 잠근 노드가 없어졌다.
         isLocked_ = false;
         preview_.SetLocked({});
@@ -768,7 +631,7 @@ void PlantGraphWindow::ViewSelection() noexcept {
     const Guid selected = *canvas_->Selection().begin();
     const nodegraph::GraphNode* const node =
         graph != nullptr ? view.FindNode(*graph, selected) : nullptr;
-    if (node != nullptr && selected != viewed_ && IsViewable(nodes_->Catalog(), *node)) {
+    if (node != nullptr && selected != viewed_ && IsPlantNodeViewable(nodes_->Catalog(), *node)) {
         viewed_ = selected;
         session_->Invalidate(PlantGraphSession::Change::Settled);
     }
@@ -839,12 +702,6 @@ bool PlantGraphWindow::NeedsFrames() const noexcept {
             exporting_.NeedsFrames());
 }
 
-void PlantGraphWindow::SetValueRange(const PlantValueRange& range) noexcept {
-    PlantValueDisplay display = preview_.Display();
-    display.range = range;
-    preview_.SetDisplay(display);
-}
-
 bool PlantGraphWindow::ShowsTable() const noexcept {
     return docks_ && docks_->IsOpenInGroup(PlantGraphEditorDataTableTab) &&
            docks_->IsActiveInGroup(PlantGraphEditorDataTableTab);
@@ -878,7 +735,7 @@ void PlantGraphWindow::ShowProblems() noexcept {
     for (const PlantGraphProblem& problem : session_->Problems()) {
         // 불러오는 중인 것은 미리보기가 알린다.
         if (shown && problem.kind != PlantGraphProblemKind::MeshLoading) {
-            shown = AddDiagnostic(allocator_, problem, asset_, diagnostics);
+            shown = AddPlantDiagnostic(allocator_, problem, asset_, diagnostics);
         }
     }
 
@@ -935,6 +792,23 @@ void PlantGraphWindow::ExtendNodeMenu(const editor::GraphContextMenuContext& con
                    .canExecute = Delegate<bool()>::CreateLambda(
                        [this]() noexcept { return exporting_.CanOpen(); }),
                    .toolTip = Text(ExportNodeToolTip)});
+}
+
+Guid PlantGraphWindow::GraphOf(Guid node) const noexcept {
+    auto read = model_->Read();
+    if (!read) {
+        return {};
+    }
+
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        for (const nodegraph::GraphNode& candidate : graph.nodes) {
+            if (candidate.id == node) {
+                return graph.id;
+            }
+        }
+    }
+
+    return {};
 }
 
 void PlantGraphWindow::Regenerate() noexcept {
@@ -1042,11 +916,7 @@ void PlantGraphWindow::Release() noexcept {
         table_->Release();
     }
 
-    if (previewScene_) {
-        previewScene_->Release();
-    }
-
-    preview_.Release();
+    ReleasePreview();
     if (find_) {
         (void)find_->Connect({});
     }

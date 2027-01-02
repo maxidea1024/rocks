@@ -7,6 +7,7 @@
 #include "../Graph/PlantGraphAsset.h"
 #include "../Graph/PlantGraphVisuals.h"
 #include "../PlantGraphEditorLog.h"
+#include "PlantAssetCreation.h"
 #include "PlantGraphCommands.h"
 #include "PlantGraphRangeMenu.h"
 
@@ -14,14 +15,12 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
 #include <EditorFramework/Menus/MenuSectionFill.h>
-#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -34,12 +33,13 @@
 #include <Platform/Thread.h>
 #include <PlantGraph/PlantGraph.generated.h>
 #include <PlantGraph/PlantGraph.h>
+#include <PlantGraph/PlantGraphInstance.generated.h>
+#include <PlantGraph/PlantGraphInstance.h>
 #include <PlantGraphEditor/PlantGraphEditorIds.h>
 #include <PlantGraphTools/Graph/PlantGraphNodeRegistry.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Application/Commands.h>
-#include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::plant {
 
@@ -48,15 +48,67 @@ namespace {
 constexpr TextLiteral KindText = Loc("AssetKind.PlantGraph", "Plant Graph");
 constexpr TextLiteral EditorText = Loc("PlantGraphEditor.Name", "Plant Graph Editor");
 constexpr TextLiteral RangeText = Loc("PlantGraphEditor.ToolBar.Range", "Color Range");
-constexpr TextLiteral CreateFailedText =
-    Loc("PlantGraphEditor.CreateFailed", "{Name} could not be created");
+constexpr TextLiteral InstanceKindText =
+    Loc("AssetKind.PlantGraphInstance", "Plant Graph Instance");
+constexpr TextLiteral InstanceEditorText =
+    Loc("PlantGraphEditor.Instance.EditorName", "Plant Graph Instance Editor");
 
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("PlantGraphEditor/PlantGraph");
+constexpr ui::VectorImageKey InstanceKindIcon =
+    ui::VectorImageKey::FromPath("PlantGraphEditor/PlantGraphInstance");
 
 // 기본 배치가 바뀌면 올린다. 저장한 옛 배치를 버린다.
 constexpr uint32 LayoutVersion = 1;
+constexpr uint32 InstanceLayoutVersion = 1;
 // 식물 계산을 나눌 worker의 상한이다. 계산하는 스레드도 일하므로 코어 하나는 남긴다.
 constexpr uint32 MaxPlantWorkers = 7;
+
+// 닫힌 창을 치우고 새 창을 더한다. 오류: 할당 실패.
+template <class Window>
+Result<void> KeepWindow(Array<WeakPtr<Window>>& windows, const SharedPtr<Window>& window) noexcept {
+    for (usize at = windows.Size(); at > 0; --at) {
+        if (!windows[at - 1].Lock()) {
+            (void)windows.TryRemoveAt(at - 1);
+        }
+    }
+
+    return windows.TryPushBack(WeakPtr<Window>(window));
+}
+
+// 갱신하는 동안 목록이 늘 수 있다(Open Graph).
+template <class Window>
+void UpdateWindows(const Array<WeakPtr<Window>>& windows) noexcept {
+    for (usize at = 0; at < windows.Size(); ++at) {
+        if (const SharedPtr<Window> window = windows[at].Lock()) {
+            window->Update();
+        }
+    }
+}
+
+template <class Window>
+bool AnyNeedsFrames(const Array<WeakPtr<Window>>& windows) noexcept {
+    for (const WeakPtr<Window>& weak : windows) {
+        const SharedPtr<Window> window = weak.Lock();
+        if (window && window->NeedsFrames()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+template <class Window>
+SharedPtr<Window> FindWindow(const Array<WeakPtr<Window>>& windows,
+                             const ui::Element& content) noexcept {
+    for (const WeakPtr<Window>& weak : windows) {
+        SharedPtr<Window> window = weak.Lock();
+        if (window && window->Docks().Get() == &content) {
+            return window;
+        }
+    }
+
+    return {};
+}
 
 } // namespace
 
@@ -68,7 +120,8 @@ void PlantGraphNodesDeleter::operator()(PlantGraphNodeRegistry* nodes) const noe
 }
 
 PlantGraphRegistration::PlantGraphRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), workers_(allocator), windows_(allocator) {
+    : allocator_(allocator), creation_(allocator), workers_(allocator), windows_(allocator),
+      instances_(allocator) {
 }
 
 PlantGraphRegistration::~PlantGraphRegistration() noexcept {
@@ -86,6 +139,7 @@ Result<void> PlantGraphRegistration::Register(const Shell& shell,
     commands_ = &shell.commands;
     notifications_ = &shell.notifications;
     viewports_ = shell.viewports;
+    creation_.Connect(shell.extensions, shell.notifications);
     Result<void> registered = RegisterKind(lease);
     if (registered) {
         registered = RegisterCommands(lease);
@@ -115,8 +169,11 @@ Result<void> PlantGraphRegistration::Register(const Shell& shell,
 void PlantGraphRegistration::Release() noexcept {
     // 편집기를 놓으면 host가 그 창의 내용을 놓는다. 내용이 노드 등록부와 worker를 쓰므로 먼저다.
     editor_.Reset();
+    instanceEditor_.Reset();
     frame_.Reset();
+    creation_.Release();
     kind_.Reset();
+    instanceKind_.Reset();
     menuOwner_.Reset();
     commandsToken_.Reset();
     if (commandSet_) {
@@ -172,6 +229,23 @@ Result<void> PlantGraphRegistration::RegisterKind(const ModuleLease& lease) noex
     }
 
     kind_ = Move(kind.Value());
+    auto instance =
+        kinds_->Register({.type = ObjectTypeIdOf<PlantGraphInstance>(),
+                          .displayName = Text(InstanceKindText),
+                          .icon = InstanceKindIcon,
+                          .tint = ui::ThemeSlot::AccentGreen,
+                          .categories = editor::AssetCategoryBit(editor::AssetCategory::Foliage),
+                          .open = {},
+                          .create = editor::AssetCreator::CreateLambda(
+                              [self](const editor::AssetCreateArgs& args) noexcept {
+                                  return self->creation_.Create(args, {});
+                              }),
+                          .lease = lease});
+    if (!instance) {
+        return Result<void>::Failure(instance.Error());
+    }
+
+    instanceKind_ = Move(instance.Value());
     return Result<void>::Success();
 }
 
@@ -216,6 +290,14 @@ Result<void> PlantGraphRegistration::RegisterToolBar(editor::MenuRegistry& menus
         return registered;
     }
 
+    if (auto registered = RegisterPlantInstanceToolBar(menus, menuOwner_); !registered) {
+        return registered;
+    }
+
+    if (auto registered = creation_.RegisterMenu(menus, menuOwner_); !registered) {
+        return registered;
+    }
+
     return menus.AddDynamicSection(
         menuOwner_, PlantGraphEditorColorMenuName,
         {.name = PlantGraphEditorRangeSection, .heading = Text(RangeText)},
@@ -226,7 +308,7 @@ Result<void> PlantGraphRegistration::RegisterToolBar(editor::MenuRegistry& menus
                  return FillPlantGraphRangeMenu(allocator_,
                                                 opened != nullptr && opened->docks != nullptr
                                                     ? WindowOf(*opened->docks)
-                                                    : SharedPtr<PlantGraphWindow>(),
+                                                    : SharedPtr<PlantEditorWindow>(),
                                                 menu);
              })});
 }
@@ -250,6 +332,25 @@ Result<void> PlantGraphRegistration::RegisterEditor(const ModuleLease& lease) no
     }
 
     editor_ = Move(editor.Value());
+    auto instance = extensions_->RegisterAssetEditor(
+        ObjectTypeIdOf<PlantGraphInstance>(),
+        {.name = PlantInstanceEditorName,
+         .displayName = Text(InstanceEditorText),
+         .make = editor::AssetEditorFactory::CreateLambda(
+             [self](const editor::AssetEditorArgs& args) noexcept {
+                 return self->MakeInstance(args);
+             }),
+         .layoutVersion = InstanceLayoutVersion,
+         .selfCheck = editor::AssetEditorSelfCheck::CreateLambda(
+             [self](ui::Element& content, const editor::PanelSelfCheckContext& context) noexcept {
+                 return self->SelfCheck(content, context);
+             }),
+         .lease = lease});
+    if (!instance) {
+        return Result<void>::Failure(instance.Error());
+    }
+
+    instanceEditor_ = Move(instance.Value());
     return Result<void>::Success();
 }
 
@@ -354,7 +455,7 @@ PlantGraphRegistration::Make(const editor::AssetEditorArgs& args) noexcept {
     }
 
     // 여기부터 실패하면 창이 부서지며 내용을 놓는다.
-    if (auto kept = KeepWindow(window.Value()); !kept) {
+    if (auto kept = KeepWindow(windows_, window.Value()); !kept) {
         return Made::Failure(kept.Error());
     }
 
@@ -372,51 +473,79 @@ PlantGraphRegistration::Make(const editor::AssetEditorArgs& args) noexcept {
                           .release = Move(release.Value())});
 }
 
-Result<void>
-PlantGraphRegistration::KeepWindow(const SharedPtr<PlantGraphWindow>& window) noexcept {
-    for (usize at = windows_.Size(); at > 0; --at) {
-        if (!windows_[at - 1].Lock()) {
-            (void)windows_.TryRemoveAt(at - 1);
-        }
+Result<editor::AssetEditorContent>
+PlantGraphRegistration::MakeInstance(const editor::AssetEditorArgs& args) noexcept {
+    using Made = Result<editor::AssetEditorContent>;
+    if (args.details.assets == nullptr) {
+        return Made::Failure(ErrorCode::InvalidArgument);
     }
 
-    return windows_.TryPushBack(WeakPtr<PlantGraphWindow>(window));
+    if (auto ready = EnsureNodes(args.details.assets->Packages().Registry().Names()); !ready) {
+        return Made::Failure(ready.Error());
+    }
+
+    auto window = SharedPtr<PlantInstanceWindow>::TryMake(allocator_, allocator_);
+    if (!window) {
+        return Made::Failure(window.Error());
+    }
+
+    if (auto built = window.Value()->Build({.editor = &args,
+                                            .extensions = extensions_,
+                                            .commandSet = commandSet_,
+                                            .nodes = nodes_.Get(),
+                                            .scheduler = EnsureWorkers(),
+                                            .kinds = kinds_,
+                                            .viewports = viewports_,
+                                            .notifications = notifications_});
+        !built) {
+        return Made::Failure(built.Error());
+    }
+
+    if (auto kept = KeepWindow(instances_, window.Value()); !kept) {
+        return Made::Failure(kept.Error());
+    }
+
+    auto release = Delegate<void()>::TryCreateLambda(
+        allocator_, [kept = window.Value()]() noexcept { kept->Release(); });
+    if (!release) {
+        return Made::Failure(release.Error());
+    }
+
+    const SharedPtr<ui::DockManager>& docks = window.Value()->Docks();
+    return Made::Success({.element = SharedPtr<ui::Element>(docks),
+                          .commands = window.Value()->Commands(),
+                          .docks = docks,
+                          .release = Move(release.Value())});
 }
 
 void PlantGraphRegistration::Tick() noexcept {
-    for (usize at = 0; at < windows_.Size(); ++at) {
-        if (const SharedPtr<PlantGraphWindow> window = windows_[at].Lock()) {
-            window->Update();
-        }
-    }
+    UpdateWindows(windows_);
+    UpdateWindows(instances_);
 }
 
 bool PlantGraphRegistration::NeedsFrames() const noexcept {
-    for (const WeakPtr<PlantGraphWindow>& weak : windows_) {
-        const SharedPtr<PlantGraphWindow> window = weak.Lock();
-        if (window && window->NeedsFrames()) {
-            return true;
-        }
-    }
-
-    return false;
+    return AnyNeedsFrames(windows_) || AnyNeedsFrames(instances_);
 }
 
 SharedPtr<PlantGraphWindow>
-PlantGraphRegistration::WindowOf(const ui::Element& content) const noexcept {
-    for (const WeakPtr<PlantGraphWindow>& weak : windows_) {
-        SharedPtr<PlantGraphWindow> window = weak.Lock();
-        if (window && window->Docks().Get() == &content) {
-            return window;
-        }
-    }
+PlantGraphRegistration::GraphWindowOf(const ui::Element& content) const noexcept {
+    return FindWindow(windows_, content);
+}
 
-    return {};
+SharedPtr<PlantInstanceWindow>
+PlantGraphRegistration::InstanceWindowOf(const ui::Element& content) const noexcept {
+    return FindWindow(instances_, content);
+}
+
+SharedPtr<PlantEditorWindow>
+PlantGraphRegistration::WindowOf(const ui::Element& content) const noexcept {
+    SharedPtr<PlantEditorWindow> found(FindWindow(windows_, content));
+    return found ? Move(found) : SharedPtr<PlantEditorWindow>(FindWindow(instances_, content));
 }
 
 bool PlantGraphRegistration::SelfCheck(ui::Element& content,
                                        const editor::PanelSelfCheckContext& context) noexcept {
-    if (const SharedPtr<PlantGraphWindow> window = WindowOf(content)) {
+    if (const SharedPtr<PlantEditorWindow> window = WindowOf(content)) {
         return window->SelfCheck(context);
     }
 
@@ -426,38 +555,15 @@ bool PlantGraphRegistration::SelfCheck(ui::Element& content,
 }
 
 Result<AssetId> PlantGraphRegistration::Create(const editor::AssetCreateArgs& args) noexcept {
-    editor::EditorAssetSession* session =
-        extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
-    if (session == nullptr || !session->IsOpen()) {
-        Log::Error(LogPlantGraphEditor,
-                   "'{Path}' could not be created without an open editor asset session", args.path);
-        return Result<AssetId>::Failure(ErrorCode::NotReady);
-    }
-
     const auto init = editor::AssetCreateInitializer::CreateLambda(
-        [this](const editor::AssetCreateInitArgs& init) noexcept {
-            if (auto ready = EnsureNodes(init.packages.Registry().Names()); !ready) {
+        [this](const editor::AssetCreateInitArgs& made) noexcept {
+            if (auto ready = EnsureNodes(made.packages.Registry().Names()); !ready) {
                 return ready;
             }
 
-            return FillNewPlantGraph(nodes_->Registry(), init);
+            return FillNewPlantGraph(nodes_->Registry(), made);
         });
-    editor::AssetOperationReport report(allocator_);
-    const Result<void> created = session->CreateAsset(args.path, args.type, init, report);
-    if (created) {
-        return Result<AssetId>::Success(report.id);
-    }
-
-    Log::Error(LogPlantGraphEditor, "'{Path}' could not be created ({Error}, {Diagnostic})",
-               args.path, ErrorCodeName(created.Error()),
-               AssetDiagnosticName(report.diagnostic.code));
-    ui::NotificationInfo info(allocator_);
-    info.text = Text::Format(CreateFailedText, {{"Name", Text::FromValue(args.path)}});
-    info.subText = Text::FromValue(ErrorCodeName(created.Error()));
-    info.defaultState = ui::NotificationCompletionState::Fail;
-    (void)notifications_->AddShowLogLink(info);
-    (void)notifications_->Add(Move(info));
-    return Result<AssetId>::Failure(created.Error());
+    return CreatePlantAsset(allocator_, extensions_, notifications_, args, init);
 }
 
 } // namespace rocks::plant

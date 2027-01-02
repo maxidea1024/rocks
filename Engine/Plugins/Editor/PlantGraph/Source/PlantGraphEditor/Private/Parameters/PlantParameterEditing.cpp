@@ -5,9 +5,9 @@
 #include "PlantParameterEditing.h"
 
 #include "../PlantGraphEditorLog.h"
+#include "PlantParameterHash.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
@@ -26,57 +26,6 @@ namespace {
 constexpr StringView ParametersFieldName = "parameters";
 constexpr TextLiteral DeleteNodesTitle =
     Loc("PlantGraphEditor.Transaction.DeleteNodes", "Delete Nodes");
-
-template <class T>
-void HashParameterValue(ContentHasher& hasher, const T& value) noexcept {
-    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(&value), sizeof(T)));
-}
-
-void HashParameterText(ContentHasher& hasher, StringView text) noexcept {
-    HashParameterValue(hasher, static_cast<uint64>(text.ByteCount()));
-    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
-}
-
-// 보이는 줄을 정하는 것이다.
-ContentHash HashParameterRows(Span<const PlantGraphParameter> parameters) noexcept {
-    ContentHasher hasher;
-    for (const PlantGraphParameter& parameter : parameters) {
-        HashParameterValue(hasher, parameter.id);
-        HashParameterText(hasher, parameter.name.View());
-        HashParameterText(hasher, parameter.group.View());
-        HashParameterValue(hasher, parameter.type);
-        HashParameterValue(hasher, parameter.minimum);
-        HashParameterValue(hasher, parameter.maximum);
-        HashParameterValue(hasher, static_cast<uint64>(parameter.targets.Size()));
-        for (const PlantParameterTarget& target : parameter.targets) {
-            HashParameterValue(hasher, target.node);
-            HashParameterValue(hasher, static_cast<uint64>(target.path.Size()));
-            for (const PropertyBindingSegment& segment : target.path) {
-                HashParameterValue(hasher, segment.field);
-            }
-
-            HashParameterValue(hasher, static_cast<uint32>(target.isRemapped ? 1 : 0));
-        }
-    }
-
-    return hasher.Finish();
-}
-
-// 계산에 드는 나머지 값이다.
-ContentHash HashParameterNumbers(Span<const PlantGraphParameter> parameters) noexcept {
-    ContentHasher hasher;
-    for (const PlantGraphParameter& parameter : parameters) {
-        HashParameterValue(hasher, parameter.number);
-        HashParameterValue(hasher, parameter.object.asset);
-        HashParameterText(hasher, parameter.object.objectPath.View());
-        for (const PlantParameterTarget& target : parameter.targets) {
-            HashParameterValue(hasher, target.atMinimum);
-            HashParameterValue(hasher, target.atMaximum);
-        }
-    }
-
-    return hasher.Finish();
-}
 
 Result<void> Refused(const editor::CommandResult& result, StringView title) noexcept {
     Log::Warning(LogPlantGraphEditor,
@@ -202,8 +151,8 @@ PlantParameterEditing::Seen PlantParameterEditing::Poll() noexcept {
     ContentHash values{};
     if (auto read =
             Read(Reader::CreateLambda([&](Span<const PlantGraphParameter> parameters) noexcept {
-                rows = HashParameterRows(parameters);
-                values = HashParameterNumbers(parameters);
+                rows = HashPlantParameterRows(parameters);
+                values = HashPlantParameterNumbers(parameters);
                 return Result<void>::Success();
             }));
         !read) {

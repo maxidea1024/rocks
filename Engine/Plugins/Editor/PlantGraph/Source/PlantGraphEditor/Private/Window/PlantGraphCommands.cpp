@@ -4,6 +4,8 @@
 
 #include "PlantGraphCommands.h"
 
+#include "../Preview/PlantPreview.h"
+
 #include "../PlantGraphEditorLog.h"
 
 #include <Core/Containers/Span.h>
@@ -46,6 +48,9 @@ constexpr TextLiteral WiresToolTipText =
 constexpr ui::VectorImageKey RegenerateIcon =
     ui::VectorImageKey::FromPath("PlantGraphEditor/Regenerate");
 constexpr ui::VectorImageKey ExportIcon = ui::VectorImageKey::FromPath("PlantGraphEditor/Export");
+
+constexpr ui::VectorImageKey GraphIcon =
+    ui::VectorImageKey::FromPath("PlantGraphEditor/PlantGraph");
 
 // 뷰포트의 Show 메뉴와 같은 그림이다.
 constexpr ui::VectorImageKey ShowIcon = ui::VectorImageKey::FromPath("Viewport/Show");
@@ -168,7 +173,10 @@ constexpr PlantCommandRow PlantCommandRows[] = {
     {PlantGraphEditorAutomaticRangeCommand,
      Loc("PlantGraphEditor.Commands.AutomaticRange", "Automatic Range"),
      Loc("PlantGraphEditor.Commands.AutomaticRangeToolTip",
-         "Colors from the least to the greatest value of the plant.")}};
+         "Colors from the least to the greatest value of the plant.")},
+    {PlantGraphEditorOpenGraphCommand, Loc("PlantGraphEditor.Commands.OpenGraph", "Open Graph"),
+     Loc("PlantGraphEditor.Commands.OpenGraphToolTip",
+         "Opens the plant graph that this instance changes.")}};
 
 struct PlantValueRow {
     Guid command;
@@ -240,6 +248,14 @@ struct PlantMenuRow {
     ui::VectorImageKey icon{};
     ui::MenuCheckKind check = ui::MenuCheckKind::None;
 };
+
+constexpr PlantMenuRow PlantInstanceMenuRows[] = {
+    {PlantInstanceEditorToolBarName, PlantGraphEditorPlantSection, "Regenerate",
+     PlantGraphEditorRegenerateCommand, RegenerateIcon},
+    {PlantInstanceEditorToolBarName, PlantGraphEditorPlantSection, "Export",
+     PlantGraphEditorExportCommand, ExportIcon},
+    {PlantInstanceEditorToolBarName, PlantGraphEditorPlantSection, "OpenGraph",
+     PlantGraphEditorOpenGraphCommand, GraphIcon}};
 
 constexpr PlantMenuRow PlantMenuRows[] = {
     {PlantGraphEditorToolBarName, PlantGraphEditorPlantSection, "Regenerate",
@@ -434,7 +450,7 @@ void OpenFindResults(const PlantGraphCommandArgs& args) noexcept {
 }
 
 bool HasOpenGraph(const PlantGraphCommandArgs& args) noexcept {
-    return static_cast<bool>(editor::LockOpenGraphCanvas(args.canvas));
+    return args.isOpen.Execute();
 }
 
 ui::CommandAction PartAction(const SharedPtr<PlantGraphCommandArgs>& kept,
@@ -517,6 +533,77 @@ ui::CommandAction AutomaticRangeAction(const SharedPtr<PlantGraphCommandArgs>& k
             })};
 }
 
+// 캔버스가 있는 창의 명령이다.
+Result<void> MapGraphCommands(ui::CommandList& commands,
+                              const SharedPtr<PlantGraphCommandArgs>& kept) noexcept {
+    const auto isOpen = [kept]() noexcept { return HasOpenGraph(*kept); };
+    Result<void> mapped = commands.Map(
+        PlantGraphEditorFindCommand,
+        {.execute = Delegate<void()>::CreateLambda([kept]() noexcept { OpenFindResults(*kept); }),
+         .canExecute = Delegate<bool()>::CreateLambda(isOpen)});
+
+    if (mapped) {
+        mapped = commands.Map(
+            PlantGraphEditorHomeCommand,
+            {.execute = Delegate<void()>::CreateLambda([kept]() noexcept {
+                 if (const auto canvas = editor::LockOpenGraphCanvas(kept->canvas)) {
+                     (void)editor::GoToGraphHome(*canvas, Span<const Name>(&kept->exportType, 1));
+                 }
+             }),
+             .canExecute = Delegate<bool()>::CreateLambda(isOpen)});
+    }
+
+    if (mapped) {
+        mapped =
+            commands.Map(PlantGraphEditorCurveWiresCommand,
+                         editor::GraphWireShapeAction(kept->canvas, editor::GraphWireShape::Curve));
+    }
+
+    if (mapped) {
+        mapped =
+            commands.Map(PlantGraphEditorLineWiresCommand,
+                         editor::GraphWireShapeAction(kept->canvas, editor::GraphWireShape::Line));
+    }
+
+    if (mapped) {
+        mapped = commands.Map(
+            PlantGraphEditorLockPreviewCommand,
+            {.execute =
+                 Delegate<void()>::CreateLambda([kept]() noexcept { kept->toggleLock.Execute(); }),
+             .canExecute = Delegate<bool()>::CreateLambda(isOpen),
+             .isChecked = Delegate<bool()>::CreateLambda(
+                 [kept, isOpen]() noexcept { return isOpen() && kept->isLocked.Execute(); })});
+    }
+
+    return mapped;
+}
+
+Result<void> AddPlantMenuRows(editor::MenuRegistry& menus, const editor::MenuOwnerToken& owner,
+                              Span<const PlantMenuRow> rows) noexcept {
+    for (const PlantMenuRow& row : rows) {
+        if (auto added = menus.AddEntry(owner, row.menu, row.section,
+                                        {.kind = editor::MenuEntryKind::Command,
+                                         .name = row.name,
+                                         .action = {.check = row.check, .icon = row.icon},
+                                         .command = row.command});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AddShowMenu(editor::MenuRegistry& menus, const editor::MenuOwnerToken& owner,
+                         StringView toolBar) noexcept {
+    return menus.AddEntry(owner, toolBar, PlantGraphEditorPlantSection,
+                          {.kind = editor::MenuEntryKind::SubMenu,
+                           .name = "Show",
+                           .label = Text(ShowText),
+                           .action = {.icon = ShowIcon, .toolTip = Text(ShowToolTipText)},
+                           .subMenu = PlantGraphEditorShowMenuName});
+}
+
 } // namespace
 
 Result<void> DefinePlantGraphCommands(ui::CommandSet& set) noexcept {
@@ -550,25 +637,11 @@ Result<void> RegisterPlantGraphToolBar(editor::MenuRegistry& menus,
         }
     }
 
-    for (const PlantMenuRow& row : PlantMenuRows) {
-        if (auto added = menus.AddEntry(owner, row.menu, row.section,
-                                        {.kind = editor::MenuEntryKind::Command,
-                                         .name = row.name,
-                                         .action = {.check = row.check, .icon = row.icon},
-                                         .command = row.command});
-            !added) {
-            return added;
-        }
+    if (auto added = AddPlantMenuRows(menus, owner, PlantMenuRows); !added) {
+        return added;
     }
 
-    if (auto added =
-            menus.AddEntry(owner, PlantGraphEditorToolBarName, PlantGraphEditorPlantSection,
-                           {.kind = editor::MenuEntryKind::SubMenu,
-                            .name = "Show",
-                            .label = Text(ShowText),
-                            .action = {.icon = ShowIcon, .toolTip = Text(ShowToolTipText)},
-                            .subMenu = PlantGraphEditorShowMenuName});
-        !added) {
+    if (auto added = AddShowMenu(menus, owner, PlantGraphEditorToolBarName); !added) {
         return added;
     }
 
@@ -603,15 +676,43 @@ Result<void> RegisterPlantGraphToolBar(editor::MenuRegistry& menus,
          .subMenu = PlantGraphEditorWiresMenuName});
 }
 
+Result<void> RegisterPlantInstanceToolBar(editor::MenuRegistry& menus,
+                                          const editor::MenuOwnerToken& owner) noexcept {
+    auto added = menus.AddSection(owner, PlantInstanceEditorToolBarName,
+                                  {.name = PlantGraphEditorPlantSection});
+    added = added ? AddPlantMenuRows(menus, owner, PlantInstanceMenuRows) : Move(added);
+    return added ? AddShowMenu(menus, owner, PlantInstanceEditorToolBarName) : Move(added);
+}
+
+void BindPlantPreview(PlantGraphCommandArgs& args, PlantPreview& preview) noexcept {
+    PlantPreview* const shown = &preview;
+    args.view =
+        Delegate<PlantPreviewView()>::CreateLambda([shown]() noexcept { return shown->View(); });
+    args.setView = Delegate<void(PlantPreviewView)>::CreateLambda(
+        [shown](PlantPreviewView view) noexcept { shown->SetView(view); });
+    args.value =
+        Delegate<PlantPreviewValue()>::CreateLambda([shown]() noexcept { return shown->Value(); });
+    args.setValue = Delegate<void(PlantPreviewValue)>::CreateLambda(
+        [shown](PlantPreviewValue value) noexcept { shown->SetValue(value); });
+    args.display = Delegate<PlantValueDisplay()>::CreateLambda(
+        [shown]() noexcept { return shown->Display(); });
+    args.setDisplay = Delegate<void(const PlantValueDisplay&)>::CreateLambda(
+        [shown](const PlantValueDisplay& display) noexcept { shown->SetDisplay(display); });
+    args.hasValue =
+        Delegate<bool()>::CreateLambda([shown]() noexcept { return shown->HasValue(); });
+    args.hasDirections =
+        Delegate<bool()>::CreateLambda([shown]() noexcept { return shown->HasDirections(); });
+}
+
 Result<SharedPtr<ui::CommandList>>
 MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) noexcept {
     using Made = Result<SharedPtr<ui::CommandList>>;
     if (!args.set || args.bindings == nullptr || !args.regenerate.IsBound() ||
-        !args.stop.IsBound() || !args.canStop.IsBound() || !args.toggleLock.IsBound() ||
-        !args.isLocked.IsBound() || !args.view.IsBound() || !args.setView.IsBound() ||
-        !args.value.IsBound() || !args.setValue.IsBound() || !args.display.IsBound() ||
-        !args.setDisplay.IsBound() || !args.hasValue.IsBound() || !args.hasDirections.IsBound() ||
-        !args.exportPlants.IsBound() || !args.canExport.IsBound()) {
+        !args.stop.IsBound() || !args.canStop.IsBound() || !args.isOpen.IsBound() ||
+        !args.view.IsBound() || !args.setView.IsBound() || !args.value.IsBound() ||
+        !args.setValue.IsBound() || !args.display.IsBound() || !args.setDisplay.IsBound() ||
+        !args.hasValue.IsBound() || !args.hasDirections.IsBound() || !args.exportPlants.IsBound() ||
+        !args.canExport.IsBound()) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -628,9 +729,7 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
         return Made::Failure(list.Error());
     }
 
-    const auto isOpen = [kept]() noexcept {
-        return static_cast<bool>(editor::LockOpenGraphCanvas(kept->canvas));
-    };
+    const auto isOpen = [kept]() noexcept { return HasOpenGraph(*kept); };
     ui::CommandList& commands = *list.Value();
     Result<void> mapped = commands.Map(PlantGraphEditorRegenerateCommand,
                                        {.execute = Delegate<void()>::CreateLambda(
@@ -640,9 +739,8 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
         mapped = commands.Map(
             PlantGraphEditorStopCommand,
             {.execute = Delegate<void()>::CreateLambda([kept]() noexcept { kept->stop.Execute(); }),
-             .canExecute = Delegate<bool()>::CreateLambda([kept]() noexcept {
-                 return editor::LockOpenGraphCanvas(kept->canvas) && kept->canStop.Execute();
-             })});
+             .canExecute = Delegate<bool()>::CreateLambda(
+                 [kept]() noexcept { return HasOpenGraph(*kept) && kept->canStop.Execute(); })});
     }
 
     if (mapped) {
@@ -654,44 +752,18 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
                                })});
     }
 
-    if (mapped) {
-        mapped = commands.Map(PlantGraphEditorFindCommand,
+    // 인스턴스 편집기에는 그래프가 없다.
+    if (mapped && kept->canvas.Lock()) {
+        mapped = MapGraphCommands(commands, kept);
+    }
+
+    if (mapped && kept->openGraph.IsBound()) {
+        mapped = commands.Map(PlantGraphEditorOpenGraphCommand,
                               {.execute = Delegate<void()>::CreateLambda(
-                                   [kept]() noexcept { OpenFindResults(*kept); }),
-                               .canExecute = Delegate<bool()>::CreateLambda(isOpen)});
-    }
-
-    if (mapped) {
-        mapped = commands.Map(
-            PlantGraphEditorHomeCommand,
-            {.execute = Delegate<void()>::CreateLambda([kept]() noexcept {
-                 if (const auto canvas = editor::LockOpenGraphCanvas(kept->canvas)) {
-                     (void)editor::GoToGraphHome(*canvas, Span<const Name>(&kept->exportType, 1));
-                 }
-             }),
-             .canExecute = Delegate<bool()>::CreateLambda(isOpen)});
-    }
-
-    if (mapped) {
-        mapped =
-            commands.Map(PlantGraphEditorCurveWiresCommand,
-                         editor::GraphWireShapeAction(kept->canvas, editor::GraphWireShape::Curve));
-    }
-
-    if (mapped) {
-        mapped =
-            commands.Map(PlantGraphEditorLineWiresCommand,
-                         editor::GraphWireShapeAction(kept->canvas, editor::GraphWireShape::Line));
-    }
-
-    if (mapped) {
-        mapped = commands.Map(
-            PlantGraphEditorLockPreviewCommand,
-            {.execute =
-                 Delegate<void()>::CreateLambda([kept]() noexcept { kept->toggleLock.Execute(); }),
-             .canExecute = Delegate<bool()>::CreateLambda(isOpen),
-             .isChecked = Delegate<bool()>::CreateLambda(
-                 [kept, isOpen]() noexcept { return isOpen() && kept->isLocked.Execute(); })});
+                                   [kept]() noexcept { kept->openGraph.Execute(); }),
+                               .canExecute = Delegate<bool()>::CreateLambda([kept]() noexcept {
+                                   return HasOpenGraph(*kept) && kept->canOpenGraph.Execute();
+                               })});
     }
 
     for (const PlantPartRow& row : PlantPartRows) {

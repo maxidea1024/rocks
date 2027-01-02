@@ -4,7 +4,7 @@
 
 #include "PlantGraphRangeMenu.h"
 
-#include "PlantGraphWindow.h"
+#include "PlantEditorWindow.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
@@ -25,13 +25,13 @@ constexpr int32 RangeDigits = 3;
 
 // 한쪽이 바뀌면 다른 쪽의 칸도 맞춘다.
 struct RangeSpins {
-    WeakPtr<PlantGraphWindow> window;
+    WeakPtr<PlantEditorWindow> window;
     WeakPtr<ui::SpinBox> least;
     WeakPtr<ui::SpinBox> most;
 };
 
 void ChangeRange(const RangeSpins& spins, bool isLeast, double value) noexcept {
-    const SharedPtr<PlantGraphWindow> window = spins.window.Lock();
+    const SharedPtr<PlantEditorWindow> window = spins.window.Lock();
     const SharedPtr<ui::SpinBox> other = isLeast ? spins.most.Lock() : spins.least.Lock();
     if (!window || !other) {
         return;
@@ -49,7 +49,7 @@ void ChangeRange(const RangeSpins& spins, bool isLeast, double value) noexcept {
     (void)other->SetValue(static_cast<double>(isLeast ? range.most : range.least));
 }
 
-Result<SharedPtr<ui::SpinBox>> MakeRangeSpin(Allocator& allocator, const PlantGraphWindow& window,
+Result<SharedPtr<ui::SpinBox>> MakeRangeSpin(Allocator& allocator, const PlantEditorWindow& window,
                                              const SharedPtr<RangeSpins>& spins,
                                              bool isLeast) noexcept {
     using Made = Result<SharedPtr<ui::SpinBox>>;
@@ -96,7 +96,7 @@ Result<SharedPtr<ui::SpinBox>> MakeRangeSpin(Allocator& allocator, const PlantGr
 } // namespace
 
 Result<void> FillPlantGraphRangeMenu(Allocator& allocator,
-                                     const SharedPtr<PlantGraphWindow>& window,
+                                     const SharedPtr<PlantEditorWindow>& window,
                                      ui::MenuBuilder& menu) noexcept {
     if (!window || !window->Commands() || !window->Preview().HasValue()) {
         return Result<void>::Success();
@@ -117,7 +117,7 @@ Result<void> FillPlantGraphRangeMenu(Allocator& allocator,
         return Result<void>::Failure(most.Error());
     }
 
-    spins.Value()->window = WeakPtr<PlantGraphWindow>(window);
+    spins.Value()->window = WeakPtr<PlantEditorWindow>(window);
     spins.Value()->least = WeakPtr<ui::SpinBox>(least.Value());
     spins.Value()->most = WeakPtr<ui::SpinBox>(most.Value());
     menu.AddWidget(Text(LeastText), least.Value());

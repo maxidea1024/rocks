@@ -20,7 +20,6 @@ struct GraphDiagnostic;
 namespace rocks::editor {
 
 class GraphCanvas;
-class GraphViewRead;
 
 } // namespace rocks::editor
 
@@ -46,7 +45,8 @@ public:
     PlantGraphMessages(const PlantGraphMessages&) = delete;
     PlantGraphMessages& operator=(const PlantGraphMessages&) = delete;
 
-    // 노드의 이름은 지금 문서에서 읽는다. 오류: 문서 읽기와 할당의 오류. 실패하면 앞의 목록이다.
+    // 노드의 이름은 지금 문서에서 읽는다. 캔버스가 없으면 이름 없이 보인다. 오류: 문서 읽기와
+    // 할당의 오류. 실패하면 앞의 목록이다.
     Result<void> Show(Span<const nodegraph::GraphDiagnostic> items) noexcept;
 
     // 보일 listing은 늘 자신이라, 두 부모의 Version을 값 하나로 구현한다.
@@ -81,8 +81,7 @@ private:
         String node;
     };
 
-    Result<void> ReadNodeName(const editor::GraphViewRead& read, const editor::GraphCanvas& canvas,
-                              const nodegraph::GraphDiagnostic& item, String& out) const noexcept;
+    Result<void> ReadNodeName(const nodegraph::GraphDiagnostic& item, String& out) const noexcept;
 
     Allocator& allocator_;
     editor::MessageLogListing* self_ = this;

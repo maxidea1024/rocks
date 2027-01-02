@@ -9,10 +9,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
-#include <GraphView/GraphCanvas.h>
-#include <GraphView/GraphEditorActions.h>
-#include <GraphView/GraphViewModel.h>
-#include <GraphView/GraphViewRead.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
@@ -42,18 +38,6 @@ usize CountOf(Span<const PlantExportItem> items, PlantExportState state) noexcep
     return count;
 }
 
-Guid GraphOf(const nodegraph::GraphDocument& document, Guid node) noexcept {
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& candidate : graph.nodes) {
-            if (candidate.id == node) {
-                return graph.id;
-            }
-        }
-    }
-
-    return {};
-}
-
 } // namespace
 
 PlantExportView::PlantExportView(Allocator& allocator) noexcept
@@ -69,7 +53,7 @@ void PlantExportView::Connect(Args&& args) noexcept {
 }
 
 bool PlantExportView::CanOpen() const noexcept {
-    return args_.canvas && !NeedsFrames() && !(dialog_ && dialog_->IsOpen());
+    return args_.from && !NeedsFrames() && !(dialog_ && dialog_->IsOpen());
 }
 
 void PlantExportView::Open(Guid onlyNode) noexcept {
@@ -104,7 +88,7 @@ Result<void> PlantExportView::TryOpen(Guid onlyNode) noexcept {
     }
 
     auto opened = dialog.Value()->Open(
-        {.from = args_.canvas.Get(),
+        {.from = args_.from.Get(),
          .shaper = args_.shaper,
          .assets = args_.assets,
          .session = args_.session,
@@ -165,14 +149,8 @@ void PlantExportView::HandleWritten(Span<const PlantExportItem> items, bool isCa
 
 Result<void> PlantExportView::KeepNotes(Span<const PlantExportItem> items,
                                         bool isCancelled) noexcept {
-    auto read = args_.canvas->Model()->Read();
-    if (!read) {
-        return Result<void>::Failure(read.Error());
-    }
-
-    const nodegraph::GraphDocument& document = read.Value().Document();
     for (const PlantExportItem& item : items) {
-        const Guid graph = GraphOf(document, item.node);
+        const Guid graph = args_.graphOf.IsBound() ? args_.graphOf.Execute(item.node) : Guid{};
         // 취소해서 하지 못한 것에는 까닭이 없다.
         if (item.state == PlantExportState::Failed && !(isCancelled && item.problem.IsEmpty())) {
             if (auto added =
