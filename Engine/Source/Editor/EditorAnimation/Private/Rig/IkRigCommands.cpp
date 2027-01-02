@@ -5,7 +5,10 @@
 #include "IkRigCommands.h"
 
 #include "../Preview/AnimationPreviewCommandList.h"
+#include "../Preview/AnimationPreviewCommands.h"
+#include "../Preview/AnimationSkeletonCommands.h"
 #include "IkRigActions.h"
+#include "Preview/IkRigPreview.h"
 
 #include <Core/Delegate.h>
 #include <Core/Move.h>
@@ -53,7 +56,7 @@ Delegate<void()> Run(const SharedPtr<IkRigActions>& actions, Action action) noex
 
 } // namespace ik_rig_commands
 
-Result<void> DefineIkRigCommands(ui::CommandSet& set) noexcept {
+Result<void> DefineIkRigCommands(ui::CommandSet& set, Allocator& allocator) noexcept {
     const Text category(ik_rig_commands::CategoryText);
     for (const ik_rig_commands::CommandText& command : ik_rig_commands::Commands) {
         if (auto added =
@@ -63,20 +66,32 @@ Result<void> DefineIkRigCommands(ui::CommandSet& set) noexcept {
         }
     }
 
-    return Result<void>::Success();
+    if (auto defined = DefineAnimationSkeletonCommands(set, IkRigEditorCommandDomain, category);
+        !defined) {
+        return defined;
+    }
+
+    return DefineAnimationPreviewCommands(set, IkRigEditorCommandDomain,
+                                          AnimationPreviewKind::Timeline, category, allocator);
 }
 
 Result<SharedPtr<ui::CommandList>>
 MakeIkRigCommandList(Allocator& allocator, const SharedPtr<ui::CommandSet>& set,
-                     const ui::BindingManager& bindings,
-                     const SharedPtr<IkRigActions>& actions) noexcept {
+                     const ui::BindingManager& bindings, const SharedPtr<IkRigActions>& actions,
+                     const SharedPtr<IkRigPreview>& preview) noexcept {
     using namespace ik_rig_commands;
     using Made = Result<SharedPtr<ui::CommandList>>;
-    if (!actions) {
+    if (!actions || !preview) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto list = MakeOwnedCommandList(allocator, set, bindings);
+    auto list = MakeAnimationPreviewCommandList(
+        allocator, set, bindings,
+        {.domain = IkRigEditorCommandDomain,
+         .kind = AnimationPreviewKind::Timeline,
+         .applyMesh = {},
+         .panel = WeakPtr<AnimationPreviewPanel>(preview->Panel()),
+         .control = WeakPtr<AnimationPreviewControl>(SharedPtr<AnimationPreviewControl>(preview))});
     if (!list) {
         return list;
     }
@@ -85,8 +100,7 @@ MakeIkRigCommandList(Allocator& allocator, const SharedPtr<ui::CommandSet>& set,
         Guid id;
         Action action;
     };
-    const Edit edits[] = {{IkRigResetCommand, &IkRigActions::Reset},
-                          {IkRigAutoChainsCommand, &IkRigActions::CreateChains},
+    const Edit edits[] = {{IkRigAutoChainsCommand, &IkRigActions::CreateChains},
                           {IkRigAutoIkCommand, &IkRigActions::CreateIk}};
     const WeakPtr<IkRigActions> weak(actions);
     for (const Edit& edit : edits) {
@@ -99,6 +113,13 @@ MakeIkRigCommandList(Allocator& allocator, const SharedPtr<ui::CommandSet>& set,
         if (!mapped) {
             return Made::Failure(mapped.Error());
         }
+    }
+
+    // 읽기만 하는 에셋에서도 미리 보기를 처음으로 돌린다.
+    if (auto reset =
+            list.Value()->Map(IkRigResetCommand, {.execute = Run(actions, &IkRigActions::Reset)});
+        !reset) {
+        return Made::Failure(reset.Error());
     }
 
     auto mapped = list.Value()->Map(IkRigAssetSettingsCommand,

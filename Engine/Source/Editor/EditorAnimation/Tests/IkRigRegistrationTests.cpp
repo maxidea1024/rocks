@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Preview/AnimationSkeletonPreferences.h"
 #include "../Private/Rig/IkRigRegistration.h"
 #include "../Private/Rig/IkRigWindow.h"
 #include "AnimationEditorShellTestBench.h"
@@ -28,6 +29,7 @@ using namespace rocks::editor::animation_editor_shell_test_support;
 
 namespace {
 
+// viewport와 그 모듈 없이 여는 창이다.
 struct RigShell : EditorShellBench<RigBench, RigId> {
     RigShell() noexcept
         : graphs(screen.allocator, *assets.editing, assets.documents),
@@ -41,6 +43,7 @@ struct RigShell : EditorShellBench<RigBench, RigId> {
                 .commands = shell.commands,
                 .menus = menus,
                 .notifications = notifications,
+                .skeletons = preferences,
                 .platform = BlendWindowBench::Clipboard()};
     }
 
@@ -50,6 +53,7 @@ struct RigShell : EditorShellBench<RigBench, RigId> {
         return args;
     }
 
+    AnimationSkeletonPreferences preferences;
     GraphEditing graphs;
     IkRigRegistration registration;
 };
@@ -71,11 +75,17 @@ TEST(EditorAnimation_IkRigRegistration_AddsTheKindAndTheEditor) {
     CHECK(creation.createSection.SourcePattern() == "Retargeting");
     CHECK(bench.extensions.AssetEditorName(type) == IkRigEditorName);
     const ui::CommandSet* const set = bench.shell.commands.FindSet(IkRigEditorCommandSetName);
-    REQUIRE(set != nullptr && set->Commands().Size() == 4);
-    // UE처럼 단축키가 없다.
-    for (const ui::CommandInfo& command : set->Commands()) {
-        CHECK(command.defaults.primary == ui::KeyChord{});
+    REQUIRE(set != nullptr);
+    // UE처럼 rig의 명령에는 단축키가 없다.
+    for (const Guid& id : {IkRigResetCommand, IkRigAutoChainsCommand, IkRigAutoIkCommand,
+                           IkRigAssetSettingsCommand}) {
+        const ui::CommandInfo* const command = set->Find(id);
+        REQUIRE(command != nullptr);
+        CHECK(command->defaults.primary == ui::KeyChord{});
     }
+
+    // 재생 명령도 같은 셋에 있다.
+    CHECK(set->Commands().Size() > 4);
 
     CHECK(bench.registration.Register(bench.Shell(), {}).Error() == ErrorCode::AlreadyExists);
     bench.registration.Release();
@@ -93,6 +103,9 @@ TEST(EditorAnimation_IkRigWindow_FollowsTheSelectionAndStopsAfterRelease) {
     AssetEditorContent content = Move(made.Value());
     REQUIRE(content.docks && content.release.IsBound() && content.toolBarEnd);
     CHECK(content.docks->IsOpen(IkRigDetailsTab) && content.docks->IsOpen(IkRigOutputLogTab));
+    CHECK(content.docks->IsOpen(IkRigViewportTab) && content.docks->IsOpen(IkRigAssetBrowserTab));
+    // viewport 모듈이 없으면 조명 설정 탭도 없다.
+    CHECK(!content.docks->IsOpen(IkRigPreviewSceneTab));
     const SharedPtr<IkRigWindow> window = bench.registration.FindWindow(content.docks.Get());
     REQUIRE(window && content.commands == window->Commands());
 

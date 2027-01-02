@@ -7,6 +7,8 @@
 #include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
@@ -50,7 +52,8 @@ bool IkRigState::CanEdit() const noexcept {
 }
 
 bool IkRigState::Update() noexcept {
-    if (args_.document == nullptr || (args_.document->Revision() == seen_ && !isMeshStale_)) {
+    if (args_.document == nullptr ||
+        (args_.document->Revision() == seen_ && StampOfMesh() == meshStamp_)) {
         return false;
     }
 
@@ -66,6 +69,22 @@ bool IkRigState::Update() noexcept {
     }
 
     return read.IsOk();
+}
+
+IkRigState::MeshStamp IkRigState::StampOfMesh() const noexcept {
+    const EditorPackageSet& packages = *args_.packages;
+    const auto generation = [&packages](AssetId asset) noexcept -> uint64 {
+        const EditorPackageInfo* const open = asset.IsNull() ? nullptr : packages.Find(asset);
+        return open != nullptr ? open->generation : 0;
+    };
+    if (mesh_.IsNull()) {
+        return {};
+    }
+
+    const AssetIndex* const index = packages.Index();
+    return {.index = index != nullptr ? index->Revision() : 0,
+            .mesh = generation(mesh_),
+            .skeleton = meshBones_ ? generation(meshBones_->SkeletonAsset()) : 0};
 }
 
 Result<void> IkRigState::Read() noexcept {
@@ -86,8 +105,10 @@ Result<void> IkRigState::Read() noexcept {
         return found;
     }
 
-    if (isMeshStale_ || mesh != mesh_) {
+    if (!isMeshRead_ || mesh != mesh_ || !(StampOfMesh() == meshStamp_)) {
         ReadMesh(mesh);
+        // 읽느라 연 패키지까지 본 값이다.
+        meshStamp_ = StampOfMesh();
     }
 
     selection_.Follow(snapshot_);
@@ -104,7 +125,7 @@ Result<void> IkRigState::Read() noexcept {
 }
 
 void IkRigState::ReadMesh(AssetId mesh) noexcept {
-    isMeshStale_ = false;
+    isMeshRead_ = true;
     if (mesh != mesh_) {
         // 앞의 메시에서 만든 글이다.
         messages_.ClearNotes();
@@ -131,7 +152,7 @@ Result<void> IkRigState::Check(Array<IkRigIssue>& issues,
     ObjectRegistry& registry = args_.packages->Registry();
     const ObjectAccessContext access = args_.packages->Access();
     auto checked = ValidateIkRig(registry, access, args_.rig, issues);
-    if (!checked || !meshBones_) {
+    if (!checked) {
         return checked;
     }
 
@@ -140,7 +161,12 @@ Result<void> IkRigState::Check(Array<IkRigIssue>& issues,
         return Result<void>::Failure(made.Error());
     }
 
-    auto bound = BindIkRig(Move(made.Value()), meshBones_->Input(), allocator_);
+    template_ = Move(made.Value());
+    if (!meshBones_) {
+        return Result<void>::Success();
+    }
+
+    auto bound = BindIkRig(template_, meshBones_->Input(), allocator_);
     return bound ? bindIssues.TryAppend(bound.Value()->Issues())
                  : Result<void>::Failure(bound.Error());
 }

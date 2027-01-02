@@ -39,6 +39,8 @@ public:
     struct StartArgs {
         IkRigState* state = nullptr;
         IkRigEdits* edits = nullptr;
+        // 미리 보기를 기준 자세로 돌리고, 적지 않은 목표의 값을 버린다.
+        Delegate<void()> resetPreview{};
         NoticeHandler notify{};
     };
 
@@ -55,7 +57,8 @@ public:
     // 엔진의 에셋처럼 읽기만 하는 것이면 거짓이다. 메시가 없어도 참이다. 누르면 까닭을 알린다.
     bool CanEdit() const noexcept;
 
-    // 모든 목표의 차이를 0으로 한다.
+    // 미리 보기를 기준 자세로 돌리고 모든 목표의 차이를 0으로 한다. 읽기만 하는 에셋이면 에셋은
+    // 그대로다.
     void Reset() noexcept;
     // 아는 뼈대와 견주어 사슬, 골반, 루트를 만든다. 있던 사슬은 바뀐다.
     void CreateChains() noexcept;

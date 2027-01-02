@@ -4,6 +4,7 @@
 #include "IkRigState.h"
 
 #include <Base/Types.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -11,6 +12,7 @@
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <Object/AssetId.h>
 #include <UiFramework/Application/Platform.h>
 
 namespace rocks::ui {
@@ -26,11 +28,16 @@ class UiTimer;
 
 namespace rocks::editor {
 
+class AnimationSkeletonPreferences;
 class AssetEditorWindow;
+class EditorAssetSession;
+class EditorViewportModuleApi;
 class IkRigActions;
 class IkRigDetails;
 class IkRigEdits;
+class IkRigPreview;
 class MessageLogListView;
+class PreviewSceneTab;
 class ShellExtensions;
 struct IkRigNotice;
 
@@ -40,6 +47,9 @@ struct IkRigWindowArgs {
     ShellExtensions* extensions = nullptr;
     ui::Platform platform{};
     SharedPtr<ui::CommandSet> commandSet{};
+    // 미리 보기의 조명 설정을 맡은 모듈이다. 없으면 Preview Scene Settings 탭이 없다.
+    EditorViewportModuleApi* viewports = nullptr;
+    AnimationSkeletonPreferences* skeletons = nullptr;
 };
 
 // IK Rig 편집기 창의 내용이다(Docs/Design/IkRig 6.6절 — UE FIKRigEditorToolkit). 탭들이 IkRigState
@@ -78,6 +88,11 @@ public:
         return commands_;
     }
 
+    // 미리 보기다. 만들다 실패한 창이면 null이다.
+    const SharedPtr<IkRigPreview>& Preview() const noexcept {
+        return preview_;
+    }
+
     // 툴바 오른쪽 끝의 Asset Settings다.
     const SharedPtr<ui::Element>& ToolBarEnd() const noexcept {
         return toolBarEnd_;
@@ -102,9 +117,23 @@ private:
     Result<void> BuildDetails(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildMessages(const IkRigWindowArgs& args) noexcept;
     Result<void> BuildCommands(const IkRigWindowArgs& args) noexcept;
-    Result<void> BuildDocks() noexcept;
+    Result<void> BuildDocks(const IkRigWindowArgs& args) noexcept;
     Result<void> RegisterTabs(ui::DockManager& area) noexcept;
+    Result<void> PlaceTabs(ui::DockManager& area) noexcept;
     void StartWatching() noexcept;
+
+    // --- 미리 보기(IkRigWindowPreview.cpp) ---
+    Result<void> BuildPreview(const IkRigWindowArgs& args) noexcept;
+    // Asset Browser 탭의 목록이다.
+    Result<void> BuildAnimations(const IkRigWindowArgs& args) noexcept;
+    Result<void> BuildPreviewScene(const IkRigWindowArgs& args, ui::DockManager& area) noexcept;
+    // viewport의 Preview Scene Settings 단추가 그 탭을 열게 한다. docks_가 있어야 한다.
+    void ConnectPreviewScene() noexcept;
+    void UpdatePreview() noexcept;
+    void ReleasePreview() noexcept;
+    // 지금 메시의 스켈레톤을 쓰는 애니메이션인지다.
+    bool ShowsAnimation(AssetId animation) const noexcept;
+
     void Notify(const IkRigNotice& notice) noexcept;
     void NotifyEditFailed(StringView title, ErrorCode error) noexcept;
 
@@ -116,6 +145,7 @@ private:
     IkRigState state_;
     UniquePtr<IkRigEdits> edits_;
     AnimationCells cells_;
+    SharedPtr<IkRigPreview> preview_;
     SharedPtr<IkRigDetails> details_;
     SharedPtr<IkRigActions> actions_;
     SharedPtr<MessageLogListView> messagesView_;
@@ -123,6 +153,14 @@ private:
     SharedPtr<ui::CommandList> commands_;
     SharedPtr<ui::Element> toolBarEnd_;
     SharedPtr<ui::DockManager> docks_;
+
+    SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<ui::Element> animations_;
+    Delegate<void()> refreshAnimations_{};
+    EditorAssetSession* assets_ = nullptr;
+    // 마지막으로 거른 때의 색인 번호와 스켈레톤이다.
+    uint64 listedIndex_ = 0;
+    AssetId listedSkeleton_{};
 
     SharedPtr<ui::UiTimer> watch_;
     // 글 목록을 푼 언어의 번호다.

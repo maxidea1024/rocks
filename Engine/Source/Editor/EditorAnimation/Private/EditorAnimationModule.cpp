@@ -124,8 +124,10 @@ public:
                             .commands = shell->Commands(),
                             .menus = shell->Menus(),
                             .notifications = shell->Notifications(),
+                            .skeletons = skeletonPreferences_,
                             .platform = {.readClipboardText = &platform::ReadClipboardText,
-                                         .writeClipboardText = &platform::WriteClipboardText}},
+                                         .writeClipboardText = &platform::WriteClipboardText},
+                            .viewports = viewports},
                            context.Lease());
         if (!rigs) {
             compositions_.Release();

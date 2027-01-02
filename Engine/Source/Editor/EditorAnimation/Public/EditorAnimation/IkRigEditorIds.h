@@ -11,12 +11,15 @@ namespace rocks::editor {
 inline constexpr StringView IkRigEditorName = "IkRigEditor";
 inline constexpr StringView IkRigDetailsTab = "IkRigEditor.Details";
 inline constexpr StringView IkRigOutputLogTab = "IkRigEditor.OutputLog";
+inline constexpr StringView IkRigViewportTab = "IkRigEditor.Viewport";
+inline constexpr StringView IkRigPreviewSceneTab = "IkRigEditor.PreviewScene";
+inline constexpr StringView IkRigAssetBrowserTab = "IkRigEditor.AssetBrowser";
 
 // 명령 셋이다(부모는 공용 편집 셋).
 inline constexpr StringView IkRigEditorCommandSetName = "Strata.IkRigEditor";
-// 명령 id 영역이다("IKRIGEDT").
+// 명령 id 영역이다("IKRIGEDT"). 재생과 스켈레톤 보기의 명령도 이 영역을 쓴다.
 inline constexpr uint64 IkRigEditorCommandDomain = 0x494b524947454454ull;
-// 모든 목표를 처음 자리로 돌린다.
+// 재생을 멈추고 모든 목표를 처음 자리로 돌린다.
 inline constexpr Guid IkRigResetCommand{IkRigEditorCommandDomain, 1};
 // 아는 뼈대와 견주어 리타깃 사슬을 만든다.
 inline constexpr Guid IkRigAutoChainsCommand{IkRigEditorCommandDomain, 2};

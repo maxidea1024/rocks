@@ -5,9 +5,13 @@
 #include "IkRigRegistration.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreview.h"
+#include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationSkeletonPreferences.h"
 #include "IkRigCommands.h"
 #include "IkRigCreate.h"
 #include "IkRigWindow.h"
+#include "Preview/IkRigPreview.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
@@ -18,6 +22,7 @@
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 #include <IkRig/IkRig.generated.h>
 #include <IkRig/IkRig.h>
 #include <Localization/Loc.h>
@@ -41,9 +46,10 @@ constexpr TextLiteral MeshMenuToolTip =
 constexpr StringView MeshMenuName = "AssetBrowser.AssetContextMenu.SkeletalMesh";
 constexpr StringView MeshMenuSection = "IkRig";
 constexpr StringView MenuOwnerName = "EditorAnimation.IkRigEditor";
+constexpr StringView LodSection = "IkRigPreview";
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/IkRig");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 1;
+constexpr uint32 LayoutVersion = 2;
 
 // 메뉴는 고른 에셋을 다음 메뉴까지만 빌려 준다. 명령이 떠서 쥔다.
 struct CreateRequest {
@@ -100,6 +106,8 @@ Result<void> IkRigRegistration::Register(const Shell& shell, const ModuleLease& 
 
     extensions_ = &shell.extensions;
     platform_ = shell.platform;
+    viewports_ = shell.viewports;
+    skeletons_ = &shell.skeletons;
     Result<void> ready = RegisterKind(shell, lease);
     ready = ready ? RegisterCommands(shell.commands, lease) : Move(ready);
     ready = ready ? RegisterMenus(shell, lease) : Move(ready);
@@ -125,6 +133,8 @@ void IkRigRegistration::Release() noexcept {
     creation_.Reset();
     kind_.Reset();
     windows_.Clear();
+    skeletons_ = nullptr;
+    viewports_ = nullptr;
     extensions_ = nullptr;
 }
 
@@ -173,7 +183,7 @@ Result<void> IkRigRegistration::RegisterCommands(EditorCommands& commands,
             return Result<void>::Failure(made.Error());
         }
 
-        if (auto defined = DefineIkRigCommands(*made.Value()); !defined) {
+        if (auto defined = DefineIkRigCommands(*made.Value(), allocator_); !defined) {
             return defined;
         }
 
@@ -217,6 +227,8 @@ Result<void> IkRigRegistration::RegisterMenus(const Shell& shell,
              [this](ui::ToolBarBuilder& bar, const MenuFillContext& context) noexcept {
                  return FillToolBar(bar, context);
              })});
+    added = added ? RegisterAnimationPreviewLod(shell.menus, menuOwner_, LodSection, *this)
+                  : Move(added);
     if (!added) {
         return added;
     }
@@ -259,6 +271,11 @@ Result<void> IkRigRegistration::RegisterEditor(const ModuleLease& lease) noexcep
 
 Result<AssetEditorContent> IkRigRegistration::Make(const AssetEditorArgs& args) noexcept {
     using Made = Result<AssetEditorContent>;
+    if (args.preview.settings != nullptr) {
+        // 붙이지 못하면 까닭이 로그에 남고, 고른 것은 이번 실행에만 남는다.
+        (void)skeletons_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+    }
+
     auto made = SharedPtr<IkRigWindow>::TryMake(allocator_, allocator_);
     if (!made) {
         return Made::Failure(made.Error());
@@ -268,7 +285,9 @@ Result<AssetEditorContent> IkRigRegistration::Make(const AssetEditorArgs& args) 
     Result<void> built = window->Build({.editor = &args,
                                         .extensions = extensions_,
                                         .platform = platform_,
-                                        .commandSet = commandSet_});
+                                        .commandSet = commandSet_,
+                                        .viewports = viewports_,
+                                        .skeletons = skeletons_});
     built = built ? KeepWindow(window) : Move(built);
     // host가 release를 부른 뒤 놓으면 창 객체가 부서진다.
     auto release = Delegate<void()>::CreateLambda([window]() noexcept { window->Release(); });
@@ -301,6 +320,30 @@ SharedPtr<IkRigWindow> IkRigRegistration::FindWindow(const ui::Element* docks) c
         if (window && !window->IsReleased() && docks != nullptr &&
             static_cast<const ui::Element*>(window->Docks().Get()) == docks) {
             return window;
+        }
+    }
+
+    return {};
+}
+
+AnimationPreviewWindow
+IkRigRegistration::FindPreviewWindow(const ui::Element* docks) const noexcept {
+    const SharedPtr<IkRigWindow> window = FindWindow(docks);
+    return window && window->Preview() ? AnimationPreviewWindow{.panel = window->Preview()->Panel(),
+                                                                .commands = window->Commands()}
+                                       : AnimationPreviewWindow{};
+}
+
+SharedPtr<AnimationPreviewControl>
+IkRigRegistration::FindPreview(const ui::Element* viewport) const noexcept {
+    for (const WeakPtr<IkRigWindow>& weak : windows_) {
+        const SharedPtr<IkRigWindow> window = weak.Lock();
+        const AnimationPreview* const shown = window && !window->IsReleased() && window->Preview()
+                                                  ? window->Preview()->Preview()
+                                                  : nullptr;
+        if (shown != nullptr && viewport != nullptr &&
+            static_cast<const ui::Element*>(shown->Viewport().Get()) == viewport) {
+            return SharedPtr<AnimationPreviewControl>(window->Preview());
         }
     }
 

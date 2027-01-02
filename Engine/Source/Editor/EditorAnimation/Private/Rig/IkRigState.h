@@ -16,6 +16,12 @@
 #include <Localization/TextContext.h>
 #include <Object/AssetId.h>
 
+namespace rocks {
+
+class IkRigTemplate;
+
+} // namespace rocks
+
 namespace rocks::editor {
 
 // IK Rig 창 하나의 탭들이 함께 보는 상태다(Docs/Design/IkRig 6.6절): 읽어 둔 rig, 고른 것, 미리
@@ -38,14 +44,9 @@ public:
     // 그 뒤의 Update는 아무 일도 하지 않는다. 읽어 둔 것은 남는다.
     void Release() noexcept;
 
-    // 문서가 바뀌었으면 다시 읽는다. 읽었으면 참이다. 읽지 못하면 앞의 것이 남고 로그에 한 번
-    // 적는다.
+    // 문서나 미리 보기 메시, 그 스켈레톤이 바뀌었으면 다시 읽는다. 읽었으면 참이다. 읽지 못하면
+    // 앞의 것이 남고 로그에 한 번 적는다.
     bool Update() noexcept;
-    // 미리 보기 메시나 그 스켈레톤이 바뀌었을 때 부른다. 다음 Update가 본을 다시 읽는다.
-    void ReloadMesh() noexcept {
-        isMeshStale_ = true;
-    }
-
     // 다시 읽을 때마다 는다.
     uint64 Revision() const noexcept {
         return revision_;
@@ -76,6 +77,11 @@ public:
         return meshBones_;
     }
 
+    // 지금 rig의 실행 사본이다. 메시가 없어도 있다. 바뀔 때마다 새 객체다.
+    const SharedPtr<const IkRigTemplate>& Template() const noexcept {
+        return template_;
+    }
+
     // ValidateIkRig가 찾은 것과, 메시에 연결하지 못한 것이다.
     Span<const IkRigIssue> Issues() const noexcept {
         return issues_.View();
@@ -93,6 +99,16 @@ public:
     }
 
 private:
+    // 메시와 스켈레톤이 바뀌었는지 보는 값이다. 셋 가운데 하나가 다르면 본을 다시 읽는다.
+    struct MeshStamp {
+        uint64 index = 0;
+        uint64 mesh = 0;
+        uint64 skeleton = 0;
+
+        bool operator==(const MeshStamp&) const noexcept = default;
+    };
+
+    MeshStamp StampOfMesh() const noexcept;
     Result<void> Read() noexcept;
     void ReadMesh(AssetId mesh) noexcept;
     // 메시에 연결해 보고 쉬는 솔버와 없는 본을 모은다.
@@ -106,6 +122,7 @@ private:
     IkRigMessages messages_;
     Array<IkRigIssue> issues_;
     Array<IkRigBindIssue> bindIssues_;
+    SharedPtr<const IkRigTemplate> template_;
     SharedPtr<const IkRigMesh> meshBones_;
     AssetId mesh_{};
     // 마지막으로 읽은 문서의 번호다.
@@ -113,7 +130,8 @@ private:
     uint64 revision_ = 0;
     // 마지막으로 적은 오류다. 같은 오류를 프레임마다 적지 않는다.
     ErrorCode problem_ = ErrorCode::None;
-    bool isMeshStale_ = true;
+    MeshStamp meshStamp_;
+    bool isMeshRead_ = false;
 };
 
 } // namespace rocks::editor

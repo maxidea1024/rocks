@@ -47,6 +47,10 @@ Result<SharedPtr<const IkRigMesh>> IkRigMesh::Read(EditorPackageSet& packages, A
                 return Result<void>::Failure(ErrorCode::NotReady);
             }
 
+            if (const auto owner = AssetOfObject(packages, skeleton)) {
+                out.skeleton_ = owner.Value();
+            }
+
             return ReadObject<Skeleton>(
                 registry, access, skeleton, [&](const Skeleton& shared) noexcept {
                     SkeletonDiagnostic failure;

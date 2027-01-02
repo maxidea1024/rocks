@@ -85,6 +85,7 @@ Result<RigTemplateMatch> IkRigActions::Match() const noexcept {
 }
 
 void IkRigActions::Reset() noexcept {
+    args_.resetPreview.ExecuteIfBound();
     if (CanEdit()) {
         (void)args_.edits->ResetGoalOffsets();
     }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Preview/AnimationPreviewMenus.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -27,7 +29,9 @@ class ToolBarBuilder;
 
 namespace rocks::editor {
 
+class AnimationSkeletonPreferences;
 class EditorNotifications;
+class EditorViewportModuleApi;
 class IkRigWindow;
 class MenuFillContext;
 struct PanelSelfCheckContext;
@@ -38,10 +42,11 @@ struct PanelSelfCheckContext;
 // 사용 예(모듈 Startup과 Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
 //                                .commands = shell->Commands(), .menus = shell->Menus(),
-//                                .notifications = shell->Notifications(), .platform = clipboard},
+//                                .notifications = shell->Notifications(), .skeletons = skeletons,
+//                                .platform = clipboard, .viewports = viewports},
 //                               context.Lease());
 //   registration.Release();
-class IkRigRegistration final {
+class IkRigRegistration final : public AnimationPreviewFinder {
 public:
     // Release까지 산다.
     struct Shell {
@@ -50,7 +55,11 @@ public:
         EditorCommands& commands;
         MenuRegistry& menus;
         EditorNotifications& notifications;
+        // 열린 창이 나눠 쓰는 사용자 설정이다.
+        AnimationSkeletonPreferences& skeletons;
         ui::Platform platform{};
+        // 미리 보기의 조명 설정을 맡은 모듈이다. 없어도 된다.
+        EditorViewportModuleApi* viewports = nullptr;
     };
 
     explicit IkRigRegistration(Allocator& allocator) noexcept;
@@ -67,6 +76,10 @@ public:
     // 독 영역이 docks인 살아 있는 창이다. 없으면 null이다.
     SharedPtr<IkRigWindow> FindWindow(const ui::Element* docks) const noexcept;
 
+    SharedPtr<AnimationPreviewControl>
+    FindPreview(const ui::Element* viewport) const noexcept override;
+    AnimationPreviewWindow FindPreviewWindow(const ui::Element* docks) const noexcept override;
+
 private:
     Result<void> RegisterKind(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterCommands(EditorCommands& commands, const ModuleLease& lease) noexcept;
@@ -80,6 +93,8 @@ private:
     Allocator& allocator_;
     ShellExtensions* extensions_ = nullptr;
     ui::Platform platform_{};
+    EditorViewportModuleApi* viewports_ = nullptr;
+    AnimationSkeletonPreferences* skeletons_ = nullptr;
     // 첫 Register가 만들고 다시 올릴 때도 같은 것을 쓴다. 열린 창의 명령 목록이 함께 쥔다.
     SharedPtr<ui::CommandSet> commandSet_;
     // 툴바와 self-test가 독 영역으로 찾는다.

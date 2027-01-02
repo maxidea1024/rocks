@@ -10,6 +10,7 @@
 #include "IkRigCommands.h"
 #include "IkRigDetails.h"
 #include "IkRigEdits.h"
+#include "Preview/IkRigPreview.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -36,10 +37,15 @@ namespace rocks::editor {
 
 namespace ik_rig_window {
 
-// 오른쪽 기둥의 몫이다.
+// 오른쪽 기둥의 몫, 그 기둥에서 Asset Browser의 몫, 가운데에서 Output Log의 몫이다. UE가 적은
+// 비율(0.8 : 0.2, 0.6 : 0.6, 0.6 : 0.2)이다.
 constexpr float DetailsShare = 0.2f;
+constexpr float AssetBrowserShare = 0.5f;
+constexpr float OutputLogShare = 0.25f;
 // 까닭을 읽을 만큼 알림을 둔다(초).
 constexpr float FailureSeconds = 5.0f;
+constexpr TextLiteral ViewportText = Loc("IkRigEditor.Tab.Viewport", "Viewport");
+constexpr TextLiteral AssetBrowserText = Loc("IkRigEditor.Tab.AssetBrowser", "Asset Browser");
 constexpr TextLiteral DetailsText = Loc("IkRigEditor.Tab.Details", "Details");
 constexpr TextLiteral OutputLogText = Loc("IkRigEditor.Tab.OutputLog", "IK Rig Output Log");
 constexpr TextLiteral NoMessagesText =
@@ -87,6 +93,7 @@ Result<void> IkRigWindow::Build(const IkRigWindowArgs& args) noexcept {
     const AssetDetailsArgs& details = args.editor->details;
     shaper_ = details.shaper;
     window_ = args.editor->window;
+    assets_ = details.assets;
     textRevision_ = ik_rig_window::CurrentTextContext().Revision();
     const IkRigRecordArgs record{.document = details.document,
                                  .commands = details.commands,
@@ -102,8 +109,11 @@ Result<void> IkRigWindow::Build(const IkRigWindowArgs& args) noexcept {
     }
 
     built = built ? BuildMessages(args) : Move(built);
+    built = built ? BuildPreview(args) : Move(built);
     built = built ? BuildCommands(args) : Move(built);
-    built = built ? BuildDocks() : Move(built);
+    built = built ? preview_->Connect(commands_) : Move(built);
+    built = built ? BuildAnimations(args) : Move(built);
+    built = built ? BuildDocks(args) : Move(built);
     if (!built) {
         Release();
     }
@@ -177,9 +187,13 @@ Result<void> IkRigWindow::BuildCommands(const IkRigWindowArgs& args) noexcept {
     actions_ = Move(actions.Value());
     actions_->Start({.state = &state_,
                      .edits = edits_.Get(),
+                     .resetPreview = Delegate<void()>::CreateLambda([this]() noexcept {
+                         preview_->Solver().ReleaseGoals();
+                         preview_->ShowReferencePose();
+                     }),
                      .notify = IkRigActions::NoticeHandler::CreateRaw(this, &IkRigWindow::Notify)});
-    auto commands =
-        MakeIkRigCommandList(allocator_, args.commandSet, *args.editor->bindings, actions_);
+    auto commands = MakeIkRigCommandList(allocator_, args.commandSet, *args.editor->bindings,
+                                         actions_, preview_);
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
@@ -196,7 +210,7 @@ Result<void> IkRigWindow::BuildCommands(const IkRigWindowArgs& args) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> IkRigWindow::BuildDocks() noexcept {
+Result<void> IkRigWindow::BuildDocks(const IkRigWindowArgs& args) noexcept {
     auto made = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -205,15 +219,30 @@ Result<void> IkRigWindow::BuildDocks() noexcept {
     ui::DockManager& area = *made.Value();
     area.SetTextShaper(shaper_);
     Result<void> ready = RegisterTabs(area);
-    ready = ready ? area.OpenTab(IkRigOutputLogTab) : Move(ready);
-    ready = ready
-                ? area.DockAtEdge(IkRigDetailsTab, ui::DockSide::Right, ik_rig_window::DetailsShare)
-                : Move(ready);
+    ready = ready ? PlaceTabs(area) : Move(ready);
+    ready = ready ? BuildPreviewScene(args, area) : Move(ready);
+    // 겹친 탭은 먼저 적은 것이 앞이다.
+    ready = ready ? area.ActivateTab(IkRigDetailsTab) : Move(ready);
     if (ready) {
         docks_ = Move(made.Value());
+        ConnectPreviewScene();
     }
 
     return ready;
+}
+
+Result<void> IkRigWindow::PlaceTabs(ui::DockManager& area) noexcept {
+    using namespace ik_rig_window;
+    Result<void> ready = area.OpenTab(IkRigViewportTab);
+    ready =
+        ready ? area.Dock(IkRigOutputLogTab, IkRigViewportTab, ui::DockSide::Bottom, OutputLogShare)
+              : Move(ready);
+    ready =
+        ready ? area.DockAtEdge(IkRigDetailsTab, ui::DockSide::Right, DetailsShare) : Move(ready);
+    ready = ready ? area.Dock(IkRigAssetBrowserTab, IkRigDetailsTab, ui::DockSide::Bottom,
+                              AssetBrowserShare)
+                  : Move(ready);
+    return ready ? area.SetHideTabWell(IkRigViewportTab, true) : Move(ready);
 }
 
 Result<void> IkRigWindow::RegisterTabs(ui::DockManager& area) noexcept {
@@ -226,6 +255,8 @@ Result<void> IkRigWindow::RegisterTabs(ui::DockManager& area) noexcept {
         ModuleLease lease;
     };
     const Tab tabs[] = {
+        {IkRigViewportTab, ViewportText, panel_icons::Viewport, preview_->Content(), {}},
+        {IkRigAssetBrowserTab, AssetBrowserText, ui::icons::BrowseContent, animations_, {}},
         {IkRigDetailsTab, DetailsText, panel_icons::Details, content_.element, content_.lease},
         {IkRigOutputLogTab,
          OutputLogText,
@@ -271,6 +302,7 @@ void IkRigWindow::Release() noexcept {
         details_->Release();
     }
 
+    ReleasePreview();
     cells_.Clear();
     if (content_.release.IsBound()) {
         Delegate<void()> release = Move(content_.release);
@@ -279,6 +311,7 @@ void IkRigWindow::Release() noexcept {
 
     state_.Release();
     edits_.Reset();
+    assets_ = nullptr;
     window_ = nullptr;
 }
 
@@ -329,6 +362,7 @@ void IkRigWindow::Update() noexcept {
     }
 
     (void)state_.Update();
+    UpdatePreview();
     details_->Update();
     messagesView_->Refresh();
 }
@@ -363,8 +397,10 @@ void IkRigWindow::NotifyEditFailed(StringView title, ErrorCode error) noexcept {
 
 bool IkRigWindow::SelfCheck(const PanelSelfCheckContext&) noexcept {
     bool passed = true;
-    ExpectSelfCheck(docks_->IsOpen(IkRigDetailsTab) && docks_->IsOpen(IkRigOutputLogTab),
-                    "IK rig editor", "the Details and Output Log tabs are open", passed);
+    ExpectSelfCheck(docks_->IsOpen(IkRigViewportTab) && docks_->IsOpen(IkRigOutputLogTab) &&
+                        docks_->IsOpen(IkRigDetailsTab) && docks_->IsOpen(IkRigAssetBrowserTab),
+                    "IK rig editor",
+                    "the Viewport, Output Log, Details and Asset Browser tabs are open", passed);
     return passed;
 }
 

@@ -46,6 +46,11 @@ public:
         return hierarchy_;
     }
 
+    // 메시의 스켈레톤 에셋이다. 대표 에셋이 아니면 빈 id다.
+    AssetId SkeletonAsset() const noexcept {
+        return skeleton_;
+    }
+
     // BindIkRig와 리타깃이 받는 모양이다. 이 객체가 사는 동안 유효하다.
     IkHierarchyInput Input() const noexcept {
         return input_.Input();
@@ -55,6 +60,7 @@ private:
     PoseSkeleton bones_;
     SkeletonHierarchy input_;
     IkHierarchy hierarchy_;
+    AssetId skeleton_{};
 };
 
 } // namespace rocks::editor

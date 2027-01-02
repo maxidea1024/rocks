@@ -8,6 +8,7 @@
 #include "../../Preview/AnimationPreview.h"
 #include "../../Preview/AnimationPreviewAsset.h"
 #include "../../Preview/AnimationPreviewKind.h"
+#include "../../Preview/AnimationPreviewPositionText.h"
 #include "../AnimationBlendEdits.h"
 #include "../AnimationBlendStatus.h"
 
@@ -17,12 +18,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Core/Text/String.h>
 #include <EditorAnimation/AnimationBlendEditorIds.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
-#include <Localization/CultureRules.h>
 #include <Localization/Loc.h>
 #include <Object/SoftObjectRef.h>
 #include <UiFramework/Application/Commands.h>
@@ -41,24 +40,11 @@ constexpr StringView PreviewName = "AnimationBlendPreview";
 // 미리 보기 에셋의 id를 만드는 이름이다.
 constexpr StringView PreviewDomain = "AnimationBlendEditor.Preview";
 
-constexpr TextLiteral PositionFormat =
-    Loc("AnimationPreview.Position.Seconds", "{Position} / {Length} s",
-        {.note = "The current time and the length of the preview animation, in seconds."});
 constexpr TextLiteral SingleFrameText =
     Loc("AnimationBlendEditor.Preview.SingleFrame", "Single frame");
 constexpr TextLiteral SingleFrameToolTip =
     Loc("AnimationBlendEditor.Preview.SingleFrameToolTip",
         "Every sample blended at this point is a single frame, so there is no time to move to.");
-
-Text SecondsText(double seconds, Allocator& allocator) noexcept {
-    constexpr uint8 Digits = 2;
-    TextNumber number = TextNumber::Real(seconds);
-    number.minFractionDigits = Digits;
-    number.maxFractionDigits = Digits;
-    String shown(allocator);
-    CultureRules::Root().FormatNumber(number, true, shown);
-    return Text::FromValue(shown.View());
-}
 
 // 축마다 범위의 가운데다. UE도 미리 보기 점을 여기서 시작한다.
 Optional<Vec2d> CenterOf(Span<const AnimationBlendAxis> axes) noexcept {
@@ -510,8 +496,7 @@ Text AnimationBlendPreview::PositionText() const noexcept {
         return Text(SingleFrameText);
     }
 
-    return PositionFormat.Format({{"Position", SecondsText(Position() * seen_.length, allocator_)},
-                                  {"Length", SecondsText(seen_.length, allocator_)}});
+    return AnimationPreviewPositionText(Position() * seen_.length, seen_.length, allocator_);
 }
 
 Text AnimationBlendPreview::PositionToolTip() const noexcept {

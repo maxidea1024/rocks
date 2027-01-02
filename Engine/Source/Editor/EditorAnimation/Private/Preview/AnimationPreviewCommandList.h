@@ -26,7 +26,8 @@ struct AnimationPreviewCommandListDesc {
     // 재생 명령의 영역과 종류다(DefineAnimationPreviewCommands에 준 것).
     uint64 domain = 0;
     AnimationPreviewKind kind = AnimationPreviewKind::Timeline;
-    // "Apply to Asset" 명령의 id다(DefineAnimationPreviewMeshCommand에 준 것).
+    // "Apply to Asset" 명령의 id다(DefineAnimationPreviewMeshCommand에 준 것). 고른 메시를 바로
+    // 에셋에 적는 창(IK Rig)에는 이 명령이 없다. 그때는 비워 둔다.
     Guid applyMesh{};
     WeakPtr<AnimationPreviewPanel> panel{};
     WeakPtr<AnimationPreviewControl> control{};

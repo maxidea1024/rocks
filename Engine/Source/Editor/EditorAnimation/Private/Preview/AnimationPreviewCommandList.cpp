@@ -54,7 +54,11 @@ MakeAnimationPreviewCommandList(Allocator& allocator, const SharedPtr<ui::Comman
     }
 
     ui::CommandList& list = *made.Value();
-    Result<void> mapped = MapAnimationPreviewMeshCommand(list, desc.applyMesh, desc.panel);
+    Result<void> mapped = Result<void>::Success();
+    if (!(desc.applyMesh == Guid{})) {
+        mapped = MapAnimationPreviewMeshCommand(list, desc.applyMesh, desc.panel);
+    }
+
     if (mapped) {
         mapped = MapAnimationPreviewCommands(list, desc.domain, desc.kind, desc.control);
     }
