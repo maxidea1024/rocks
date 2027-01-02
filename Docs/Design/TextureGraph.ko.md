@@ -351,15 +351,16 @@ FL0b의 hook 묶음과 쿠킹 처리기 묶음은 쓰지 않는다. 텍스처 �
 | 내보낸 텍스처 | 보통의 `Texture2D`라 그대로 쓰인다 |
 | 에셋 명령과 쿠킹 | 성공과 실패를 정하는 규칙은 지금과 같다. 모르는 형식 때문에 실패할 때 플러그인 이름과 까닭을 함께 적는다 |
 
-문구는 세 가지다. 앞의 둘은 FL0e의 것이고 셋째는 이 일이 더한다. `{Plugin}`은 기술자의 `friendlyName`이다.
+플러그인 때문이면 문구는 `MissingPluginText`(BuildTargets 3.15절)의 것이다. 프로젝트가 껐을 때, 이 에디터에 들어 있지 않을 때, 플러그인이 타입을 없앴을 때, 모듈이 시작하지 못했을 때의 넷이다.
 
-| 까닭 | 문구 |
-|---|---|
-| 프로젝트가 껐다 | `{Asset} needs the {Plugin} plugin, which this project turns off. Turn it on in {ProjectFile} and restart the editor.` |
-| 이 에디터에 들어 있지 않다 | `{Asset} needs the {Plugin} plugin, which is not part of this editor build.` |
-| 플러그인은 있지만 편집기가 올라오지 못했다 | `{Asset} cannot be opened because the {Plugin} plugin failed to load. See the Output Log.` |
+플러그인 때문이 아니면 둘로 나눈다(`AssetEditorMissingText`).
 
-어느 플러그인의 것도 아닌 모르는 형식을 두 번 누르면 지금 에셋 브라우저는 로그만 남기고 Reference Viewer는 아무것도 하지 않는다. 두 곳 모두 `No editor is available for {Asset}.`을 알림으로 보인다.
+| 까닭 | 문구 | UE 5.8 |
+|---|---|---|
+| 종류는 있지만 편집을 받지 않는다 | `A {Type} does not support being edited!` | `UAssetEditorSubsystem::CanOpenEditorForAsset`의 문구이고, 같은 실패 알림으로 보인다 |
+| 어느 플러그인의 것도 아닌 모르는 형식 | `No editor is available for {Asset}.` | 대응이 없다. UE는 속성 편집기(`FSimpleAssetEditor`)를 연다 |
+
+UE의 Edit 항목은 이때도 켜져 있고 누르면 알림이 뜬다. Rocks는 항목을 회색으로 두는 지금의 모양을 지키고 툴팁에 까닭을 적는다.
 
 타입 id는 `7601c49bb0e240958621352bb538e0e1`이다. 이동해도 바뀌지 않으므로 FL0e의 조회가 이동 전에 저장한 에셋도 찾는다.
 
