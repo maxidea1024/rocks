@@ -171,6 +171,9 @@ public:
     // Physics는 고정 스텝 수와 무관하게 프레임에 한 번, 첫 고정 스텝 앞에서다(delta는 프레임 값).
     // pause 중에도 불린다(판단은 context.paused로). 편집 프레임에는 불리지 않는다. 이 안에서는
     // tick과 같이 객체를 만들고 파괴할 수 있다(변경 창 안 — 스크립트 요청은 끝에 적용한다).
+    // Subsystem 목록은 Initialize 뒤 바뀌지 않아 훅 안에서 더하거나 뺄 수 없고, 훅 안의
+    // World::Shutdown은 Busy다(요청은 남는다 — OnFrameBegin도 같다). 고치지 않은 Subsystem의 비용은
+    // 프레임마다 빈 가상 함수 11번(프레임 시작 1, 단계마다 시작·끝)이고 할당은 없다.
     virtual void OnPhaseBegin(World&, const TickContext&) noexcept {
     }
 
