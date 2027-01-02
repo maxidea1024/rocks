@@ -25,6 +25,7 @@
 | PH14 | (하위 단계 PH14a — 13장) ISM 인스턴스 body(엔진 런타임 43장 CM6a3 요구): 번호 body 계약(hit·overlap `item` = 인스턴스 번호), `SetBodyIndex`·`BodyIndex`, `CreateBodies`, overlap 합치기 비용. 컴포넌트 연결은 컴포넌트 세션 CM6a3. PH14a 완료(13.2절 — 시험 `PhysicsIndexedBodyTests.cpp`) | PH9c(번호 body) | 13.5절 |
 | PH15 | (하위 단계 PH15a–PH15h — 14장) 물리 재질 마스크(UE `UPhysicalMaterialMask`): 마스크 에셋, 충돌 삼각형의 UV, 머티리얼의 마스크 칸, 질의 hit 재질, 에디터, 교환 | PH7b, PH6e | 14.10절 시험 |
 | PH16 | (하위 단계 PH16a–PH16c) Spawn할 때의 충돌(UE `ESpawnActorCollisionHandlingMethod`). PH16a: `SpawnCollisionMethod`, Actor 필드, `SpawnParams`, Pawn 기본값, 엔진 안에서 늘 만들어야 하는 곳. PH16b: `FindPlayerStart`가 빈 시작 위치를 고름([엔진 런타임](../EngineRuntime/19-GameDirector.ko.md) 19.2절). PH16c: 게임 코드의 prefab Spawn | PH4(질의), 5.6절 | 5.7절 |
+| PH17 | (하위 단계 PH17a–PH17c — [15장](15-PhysicsAssetCreation.ko.md)) 스킨 메시에서 Physics Asset 만들기(UE `FPhysicsAssetUtils::CreateFromSkeletalMesh`) | | |
 | (후속) | 서버 다중 physics system·region 이관(계획 16.5절 — PC07 나머지, 전용 서버 단계), 플랫폼 결정성(PC04·PC08) | | |
 
 PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다. PH13은 [12장](12-Heightfield.ko.md)에 설계와 세부를 함께 둔다. PH8은 설계와 세부를 [8장](08-Constraints.ko.md)에 함께 둔다.
@@ -106,9 +107,14 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 | PMD38 | 인자로 준 Spawn 충돌 규칙은 Actor 필드에 쓰지 않는다(5.7절) | UE는 필드에 써서 남긴다. 한 번의 Spawn에만 쓰는 값이 저장되거나 복제본으로 옮겨 가면 다음에 만들 때 까닭 없이 달라진다 |
 | PMD39 | 자리가 없으면 오류는 `NotFound`다(5.7절) | UE는 null만 준다. 새 `ErrorCode`는 모든 모듈을 다시 짓게 하고, "놓을 자리를 찾지 못했다"와 뜻이 맞는다. 까닭은 Warning 로그에 남는다 |
 | PMD40 | prefab은 최상위 루트가 하나일 때만 옮기고, 깨운 뒤 켜기 전에 본다(5.7절) | 여럿이면 서로의 배치가 깨진다. 루트 아래 다른 Actor의 body가 있어야 겹침을 안다 |
+| PMD41 | `walkPastSmallBones`는 두되 결과를 바꾸지 않는다(15.2절) | UE도 만들 때 읽지 않는다. 설정 창을 UE와 맞춘다 |
+| PMD42 | 형상과 크기를 같은 LOD에서 잰다(15.3절) | UE의 삼각형 캐시는 늘 LOD 0을 읽어 크기를 잰 LOD와 어긋난다(분명한 결함) |
+| PMD43 | convex를 만들지 못한 본에는 body를 두지 않는다(15.5절) | UE는 형상 없는 body를 남긴다. 그 body는 물리 상태가 없어 자식의 관절도 사라진다 |
+| PMD44 | 본의 크기를 기준 자세의 배율을 곱한 cm로 잰다(15.3절) | UE는 본 공간의 수를 cm 설정과 견주어, 뿌리 배율이 100인 뼈대에서 body를 만들지 못한다(분명한 결함). 배율 1에서는 같다 |
 
 ## 7.6 개정 이력
 
+- 개정 151(2027-01-03): 스킨 메시에서 Physics Asset을 만드는 설계(15장, PH17, PMD41–PMD44).
 - 개정 150(2027-01-01): PH16 구현과 교차 검증 반영. 파괴를 요청한 것은 막지 않음(5.6절), `Static` 루트도 옮김, 맵을 채우는 동안은 인자로 준 값만 봄, 편입의 기본은 자리를 지킴, 알아 둘 것(5.7절).
 - 개정 149(2027-01-01): Spawn할 때의 충돌 설계(5.7절, PH16, PMD38–PMD40).
 - 개정 148(2026-12-31): 형상을 다시 만들지 못한 unweld는 그 부분을 끔(7.1.22절).
