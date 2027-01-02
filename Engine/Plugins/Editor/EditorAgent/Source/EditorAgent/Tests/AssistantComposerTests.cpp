@@ -90,6 +90,27 @@ struct ComposerScene {
         return element.GetGeometry().render.Apply(Vec2{}).x;
     }
 
+    // element 아래에서 그려지는 꺾쇠다. 숨긴 것 안은 보지 않는다.
+    static const ui::Element* Chevron(const ui::Element& element) noexcept {
+        if (element.GetVisibility() == ui::Visibility::Hidden ||
+            element.GetVisibility() == ui::Visibility::Collapsed) {
+            return nullptr;
+        }
+
+        constexpr Vec2 Size{AssistantStyle::ChevronSize, AssistantStyle::ChevronSize};
+        if (element.GetGeometry().size == Size) {
+            return &element;
+        }
+
+        for (usize at = 0; at < element.ChildCount(); ++at) {
+            if (const ui::Element* const found = Chevron(*element.ChildAt(at))) {
+                return found;
+            }
+        }
+
+        return nullptr;
+    }
+
     // 보이는 단추 가운데 index번째다. 마지막은 보내기다.
     const ui::Element* Shown(usize index) const noexcept {
         for (usize at = 0; at < bar->ChildCount(); ++at) {
@@ -147,6 +168,25 @@ TEST(AssistantComposerBar_FoldsFromTheRightWhenNarrow) {
         }
 
         CHECK(count >= 4 && right <= width);
+    }
+}
+
+// 이름을 뺀 단추에서도 꺾쇠는 단추 안에 있다. 숨긴 이름이 폭을 차지하면 꺾쇠가 옆 단추의 아이콘에
+// 겹친다.
+TEST(AssistantComposerBar_KeepsTheChevronInsideTheFoldedChoice) {
+    ComposerScene scene;
+    REQUIRE(scene.Build() && scene.chat.FinishTurn());
+    REQUIRE(scene.bar->Refresh(&scene.chat.chat, false));
+    const float widths[] = {700.0f, 260.0f};
+    for (const float width : widths) {
+        REQUIRE(scene.Arrange(width) && scene.Shown(4) != nullptr);
+        for (usize index = 1; index <= 3; ++index) {
+            const ui::Element& choice = *scene.Shown(index);
+            const ui::Element* const chevron = ComposerScene::Chevron(choice);
+            REQUIRE(chevron != nullptr);
+            CHECK(ComposerScene::Left(*chevron) + AssistantStyle::ChevronSize <=
+                  ComposerScene::Left(choice) + choice.GetGeometry().size.x);
+        }
     }
 }
 
