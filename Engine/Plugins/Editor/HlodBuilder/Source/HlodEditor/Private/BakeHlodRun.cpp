@@ -1,0 +1,558 @@
+#include "BakeHlodRun.h"
+
+#include "BakeHlodCommand.h"
+#include "BakeHlodInputs.h"
+
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/ProjectLayout.h>
+#include <Base/TypeTraits.h>
+#include <Core/Error.h>
+#include <Core/Move.h>
+#include <EditorBackend/AssetEditing/AssetWriteScope.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <EditorFramework/Shell/ShellCommandletLevel.h>
+#include <Hlod/HlodLayerProblem.h>
+#include <HlodBuild/HlodJobChoice.h>
+#include <HlodBuild/HlodLevelBake.h>
+#include <HlodBuild/HlodLevelBakeDesc.h>
+#include <HlodBuild/HlodStandInFailure.h>
+#include <Localization/Loc.h>
+#include <Localization/Text.h>
+#include <Platform/Clock.h>
+#include <Platform/File.h>
+#include <Platform/Thread.h>
+#include <Progress/CommandProgress.h>
+#include <Progress/ProgressBinding.h>
+#include <Progress/ProgressHub.h>
+#include <Progress/ProgressScope.h>
+#include <Progress/ProgressTaskHandle.h>
+#include <TargetProfiles/TargetProfile.h>
+#include <World/World.h>
+#include <WorldStreamingEditor/HlodGridPlanner.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr TextLiteral BakeHlodTitle = Loc("HlodEditor.Progress.Bake", "Baking HLOD");
+constexpr ContextId BakeHlodDraftContext{0x42414b45484c4f44ull, 1};
+constexpr uint32 BakeHlodRetryMilliseconds = 100;
+constexpr uint64 BakeHlodNanosecondsPerMillisecond = 1'000'000;
+constexpr usize BakeHlodPathBytes = 260;
+constexpr StringView BakeHlodEngineMount = "/Engine/";
+
+StringView LayerProblemText(HlodLayerProblem problem) noexcept {
+    switch (problem) {
+    case HlodLayerProblem::None:
+        break;
+    case HlodLayerProblem::ValueOutOfRange:
+        return "one of its values is out of range";
+    case HlodLayerProblem::MissingCustomBuilder:
+        return "it uses a custom builder but names none";
+    case HlodLayerProblem::LockedBordersWithTriangleLimit:
+        return "locked borders and a triangle limit cannot be used together";
+    case HlodLayerProblem::EmptyReplacement:
+        return "a material replacement is empty";
+    case HlodLayerProblem::RepeatedReplacement:
+        return "a material is replaced twice";
+    case HlodLayerProblem::ParentCycle:
+        return "its parent layers form a loop";
+    case HlodLayerProblem::TooManyStages:
+        return "it has too many parent layers";
+    case HlodLayerProblem::ParentKeepsSourceMaterials:
+        return "its parent layer needs source materials, but this layer bakes them";
+    }
+
+    return "it is not valid";
+}
+
+StringView GridProblemText(HlodGridProblem problem) noexcept {
+    return problem == HlodGridProblem::TwoStages
+               ? StringView("its HLOD grid is used by two stages; give each stage its own grid")
+               : StringView("the cells of its HLOD grid are too large; set a smaller grid");
+}
+
+// 진단의 이름과 까닭이다(Docs/Design/Hlod 3.8절).
+struct StandInProblemText {
+    StringView code;
+    StringView reason;
+};
+
+StandInProblemText TextOfStandInProblem(HlodStandInProblem problem) noexcept {
+    switch (problem) {
+    case HlodStandInProblem::LayerUnreadable:
+        return {"InvalidHlodSetup", "the layer cannot be opened"};
+    case HlodStandInProblem::BuilderMissing:
+        return {"HlodBuilderMissing", "the builder is not registered"};
+    case HlodStandInProblem::SourceMissing:
+        return {"HlodSourceMissing", "a mesh cannot be read"};
+    case HlodStandInProblem::SourceChanged:
+        return {"HlodSourceChanged", "a mesh was saved during the bake; bake again"};
+    case HlodStandInProblem::None:
+    case HlodStandInProblem::BuildFailed:
+        break;
+    }
+
+    return {"HlodBakeFailed", "the builder failed"};
+}
+
+} // namespace
+
+BakeHlodRun::BakeHlodRun(const BakeHlodInputs& inputs, editor::ShellCommandletContext& context,
+                         const BakeHlodOptions& options) noexcept
+    : inputs_(inputs), context_(context), options_(options), allocator_(context.allocator) {
+}
+
+CommandletStream BakeHlodRun::Notes() const noexcept {
+    return options_.progress.mode == CommandProgressMode::Jsonl ? CommandletStream::Error
+                                                                : CommandletStream::Output;
+}
+
+template <typename... Args>
+Result<void> BakeHlodRun::Line(CommandletStream stream, StringView format,
+                               const Args&... args) const noexcept {
+    constexpr usize LineBytes = 256;
+    StringBuilder<LineBytes> line(allocator_);
+    auto made = line.TryAppendFormat("{}: ", BakeHlodCommandName);
+    made = made ? line.TryAppendFormat(format, args...) : Move(made);
+    made = made ? line.TryAppend("\n") : Move(made);
+    return made ? context_.output.write(context_.output.context, stream, line.View()) : Move(made);
+}
+
+template <typename... Args>
+Result<int32> BakeHlodRun::End(int32 code, StringView format, const Args&... args) const noexcept {
+    auto printed = Line(code == 0 ? Notes() : CommandletStream::Error, format, args...);
+    return printed ? Result<int32>::Success(code) : Result<int32>::Failure(printed.Error());
+}
+
+bool BakeHlodRun::IsStopped() const noexcept {
+    return context_.IsStopRequested() || cancel_.IsCancellationRequested();
+}
+
+StringView BakeHlodRun::PathOf(const AssetId& asset) const noexcept {
+    auto entry = context_.assets.Service().Index().FindById(asset);
+    return entry ? entry.Value()->path.View() : StringView();
+}
+
+bool BakeHlodRun::WaitForLock(uint64 startNanoseconds) const noexcept {
+    const uint64 waited =
+        (platform::MonotonicNanoseconds() - startNanoseconds) / BakeHlodNanosecondsPerMillisecond;
+    if (waited >= options_.waitMilliseconds || IsStopped()) {
+        return false;
+    }
+
+    platform::SleepFor(BakeHlodRetryMilliseconds);
+    return true;
+}
+
+template <class Work>
+auto BakeHlodRun::WithWriteLock(Work&& work) noexcept {
+    using Out = decltype(work(DeclVal<const AssetDatabaseLock&>()));
+    const uint64 start = platform::MonotonicNanoseconds();
+    for (;;) {
+        auto done = Out::Failure(ErrorCode::Busy);
+        {
+            auto scope = context_.assets.BeginWrite();
+            done = scope ? work(scope.Value().Lock()) : Out::Failure(scope.Error());
+        }
+
+        if (done || done.Error() != ErrorCode::Busy || !WaitForLock(start)) {
+            return done;
+        }
+    }
+}
+
+Result<int32> BakeHlodRun::Run() noexcept {
+    auto opened = editor::OpenCommandletLevel(context_, BakeHlodCommandName, options_.level);
+    if (!opened) {
+        return Result<int32>::Failure(opened.Error());
+    }
+
+    if (!opened.Value()) {
+        return Result<int32>::Success(BakeHlodRefused);
+    }
+
+    using Step = Result<int32> (BakeHlodRun::*)() noexcept;
+    constexpr Step Steps[] = {&BakeHlodRun::CheckLevel, &BakeHlodRun::LockLevel,
+                              &BakeHlodRun::FinishPendingEdits};
+    for (const Step step : Steps) {
+        auto code = (this->*step)();
+        if (!code || code.Value() != 0) {
+            return code;
+        }
+    }
+
+    CommandProgressDesc desc;
+    desc.terminationContext = &context_;
+    desc.terminationRequested = [](void* context) noexcept {
+        return static_cast<editor::ShellCommandletContext*>(context)->IsStopRequested();
+    };
+    CommandProgress progress;
+    if (auto started = progress.Start(allocator_, options_.progress, desc); !started) {
+        return End(BakeHlodRefused, "cannot start the progress output ({})",
+                   ErrorCodeName(started.Error()));
+    }
+
+    // 작업과 묶음은 progress보다 먼저 끝난다.
+    auto code = Bake();
+    cancel_ = CancelToken();
+    progress.Flush();
+    progress.Stop();
+    return code;
+}
+
+Result<int32> BakeHlodRun::CheckLevel() noexcept {
+    const editor::EditorLevelSession& levels = context_.levels;
+    const AssetId level = levels.LevelId();
+    if (PathOf(level).StartsWith(BakeHlodEngineMount, StringComparison::IgnoreAsciiCase)) {
+        return End(BakeHlodRefused, "{} belongs to the engine, so its HLOD cannot be saved",
+                   options_.level);
+    }
+
+    // 까닭은 레벨을 연 쪽이 경고 로그로 남겼다.
+    if (levels.IsReadOnly() || levels.OpenResult().failedPlacements != 0) {
+        return End(BakeHlodRefused,
+                   "{} did not open completely, so its HLOD would miss objects; see the log",
+                   options_.level);
+    }
+
+    const EditorPackageSet& packages = context_.assets.Packages();
+    const EditorPackageInfo* package = packages.Find(level);
+    const PackageUnresolvedImport* lost =
+        package != nullptr ? packages.FirstUnresolved(*package) : nullptr;
+    if (lost != nullptr) {
+        return End(BakeHlodRefused,
+                   "{} refers to assets that could not be found (first {}); save it once in the "
+                   "editor",
+                   options_.level, lost->target);
+    }
+
+    return Result<int32>::Success(0);
+}
+
+Result<int32> BakeHlodRun::LockLevel() noexcept {
+    auto held = levelLock_.TryAcquire(context_.assets.Layout().IntermediateDirectory(),
+                                      context_.levels.LevelId());
+    if (!held) {
+        return held.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(held.Error())
+                   : End(BakeHlodRefused, "cannot lock {} for baking ({})", options_.level,
+                         ErrorCodeName(held.Error()));
+    }
+
+    return held.Value()
+               ? Result<int32>::Success(0)
+               : End(BakeHlodRefused, "another bake of the HLOD or the lighting of {} is running",
+                     options_.level);
+}
+
+Result<void> BakeHlodRun::ListActors(Array<Guid>& out) noexcept {
+    World& world = *context_.levels.GetWorld();
+    auto done = Result<void>::Success();
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        done = done ? out.TryPushBack(world.GetEntityId(actor)) : Move(done);
+    });
+    return done;
+}
+
+Result<int32> BakeHlodRun::FinishPendingEdits() noexcept {
+    Array<Guid> before(allocator_);
+    Array<Guid> after(allocator_);
+    auto listed = ListActors(before);
+    context_.worldServices.NotifySaving(context_.levels.LevelId(), false);
+    listed = listed ? ListActors(after) : Move(listed);
+    if (!listed) {
+        return Result<int32>::Failure(listed.Error());
+    }
+
+    bool isSame = before.Size() == after.Size();
+    for (usize index = 0; isSame && index < before.Size(); ++index) {
+        isSame = before[index] == after[index];
+    }
+
+    return isSame ? Result<int32>::Success(0)
+                  : End(BakeHlodRefused,
+                        "opening {} changed its actors; open and save it in the editor first",
+                        options_.level);
+}
+
+Result<int32> BakeHlodRun::Bake() noexcept {
+    TargetProfile profile(allocator_);
+    if (auto read = inputs_.readProfile.Execute(context_.assets, profile); !read) {
+        return End(BakeHlodRefused, "the host target profile cannot be read ({})",
+                   ErrorCodeName(read.Error()));
+    }
+
+    const AssetId level = context_.levels.LevelId();
+    StringBuilder<BakeHlodPathBytes> jobRoot(allocator_);
+    if (auto made = jobRoot.TryAppendFormat(
+            "{}/Hlod/{}", context_.assets.Layout().IntermediateDirectory(), level.value);
+        !made) {
+        return Result<int32>::Failure(made.Error());
+    }
+
+    World& world = *context_.levels.GetWorld();
+    EditorLevelWorldDesc draft;
+    draft.packages = &context_.assets.Packages();
+    draft.types = &context_.assets.Types();
+    draft.names = &context_.assets.Names();
+    draft.settings = world.Settings();
+    draft.name = "HlodLevel";
+    draft.context = BakeHlodDraftContext;
+    platform::FileSystem& files = platform::PhysicalFileSystem();
+    HlodLevelBake bake(allocator_,
+                       HlodLevelBakeDesc{context_.assets.Service(), files, world,
+                                         context_.levels.Level(), level, inputs_.sources,
+                                         inputs_.builders, profile, files, jobRoot.View(), draft});
+
+    // 진행을 끄면 작업이 열리지 않는다. 굽기는 그대로 한다.
+    const Text title = BakeHlodTitle;
+    ProgressTaskDesc taskDesc;
+    taskDesc.title = &title;
+    taskDesc.cancel = ProgressCancel::UserCancellable;
+    ProgressTaskHandle task;
+    if (auto begun = ProgressHub::Get().Begin(taskDesc)) {
+        task = Move(begun.Value());
+        cancel_ = task.Token();
+    }
+
+    Result<int32> code = Open(bake);
+    if (code && code.Value() == 0) {
+        auto binding = ProgressBinding::Bind(task.Id(), ProgressBindingRole::Primary);
+        code = BakeStandIns(bake);
+    }
+
+    if (code && code.Value() == 0) {
+        code = Publish(bake);
+    }
+
+    const bool isCancelled = code && code.Value() == CommandletCancelledExitCode;
+    if (task.IsValid()) {
+        (void)task.Finish(isCancelled                 ? ProgressOutcome::Cancelled
+                          : code && code.Value() == 0 ? ProgressOutcome::Succeeded
+                                                      : ProgressOutcome::Failed);
+    }
+
+    return isCancelled ? End(CommandletCancelledExitCode,
+                             "stopped; run the same command again to continue the bake of {}",
+                             options_.level)
+                       : Move(code);
+}
+
+Result<int32> BakeHlodRun::RefuseSetup(const HlodLevelBake& bake) noexcept {
+    const HlodLayerSet& layers = bake.Layers();
+    if (layers.error != ErrorCode::None) {
+        return End(
+            BakeHlodRefused, "InvalidHlodSetup: the HLOD layer {} '{}' cannot be opened ({})",
+            layers.problemLayer.value, PathOf(layers.problemLayer), ErrorCodeName(layers.error));
+    }
+
+    if (layers.problem != HlodLayerProblem::None) {
+        return End(BakeHlodRefused, "InvalidHlodSetup: the HLOD layer {}: {}",
+                   PathOf(layers.problemLayer), LayerProblemText(layers.problem));
+    }
+
+    return End(BakeHlodRefused, "InvalidHlodSetup: the HLOD layer {}: {}",
+               PathOf(bake.Plan().problemLayer), GridProblemText(bake.Plan().problem));
+}
+
+Result<int32> BakeHlodRun::Open(HlodLevelBake& bake) noexcept {
+    HlodJobChoice choice(allocator_);
+    choice.force = options_.isForced;
+    auto refusal = bake.Collect();
+    const bool isCollected = refusal && refusal.Value() == HlodBakeRefusal::None;
+    if (isCollected) {
+        if (auto reported = ReportSkipped(bake); !reported) {
+            return Result<int32>::Failure(reported.Error());
+        }
+
+        if (IsStopped()) {
+            return Result<int32>::Success(CommandletCancelledExitCode);
+        }
+
+        refusal = WithWriteLock([&](const AssetDatabaseLock& lock) noexcept {
+            return bake.Open(lock, choice, options_.isDiscarding);
+        });
+    }
+
+    if (!refusal) {
+        if (refusal.Error() == ErrorCode::OutOfMemory) {
+            return Result<int32>::Failure(refusal.Error());
+        }
+
+        if (refusal.Error() == ErrorCode::Busy) {
+            return IsStopped()
+                       ? Result<int32>::Success(CommandletCancelledExitCode)
+                       : End(BakeHlodSaveFailed, "another process keeps saving the project; use "
+                                                 "--wait=<seconds>");
+        }
+
+        return isCollected
+                   ? End(BakeHlodSaveFailed, "the HLOD of {} cannot be saved ({}); see the log",
+                         options_.level, ErrorCodeName(refusal.Error()))
+                   : End(BakeHlodRefused, "the objects of {} cannot be collected ({}); see the log",
+                         options_.level, ErrorCodeName(refusal.Error()));
+    }
+
+    switch (refusal.Value()) {
+    case HlodBakeRefusal::None:
+        return Result<int32>::Success(0);
+    case HlodBakeRefusal::NoCells:
+        return End(BakeHlodRefused,
+                   "{} has no streaming cells; turn on Enable Streaming in its World Settings and "
+                   "save it",
+                   options_.level);
+    case HlodBakeRefusal::LayerUnreadable:
+    case HlodBakeRefusal::LayerInvalid:
+    case HlodBakeRefusal::GridInvalid:
+        return RefuseSetup(bake);
+    case HlodBakeRefusal::DataUnreadable:
+        for (const String& file : bake.Target().unreadFiles) {
+            if (auto printed = Line(CommandletStream::Error, "HlodDataUnreadable: {}", file.View());
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        }
+
+        return End(BakeHlodRefused,
+                   "the saved HLOD of {} may be in a file that cannot be read; restore or repair "
+                   "the files above first",
+                   options_.level);
+    case HlodBakeRefusal::JobPending:
+        return End(BakeHlodRefused,
+                   "HlodJobPending: an unfinished bake of {} {}; finish it with the same options "
+                   "or throw it away with --discard",
+                   options_.level,
+                   bake.Job().PendingChoice().force ? StringView("used --force")
+                                                    : StringView("did not use --force"));
+    }
+
+    return Result<int32>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> BakeHlodRun::ReportSkipped(const HlodLevelBake& bake) noexcept {
+    const HlodCollectedSources& collected = bake.Collected();
+    for (const AssetId& parent : bake.Plan().unusedParents) {
+        if (auto printed = Line(CommandletStream::Error,
+                                "warning: the parent of the HLOD layer {} is not used, because "
+                                "the results of the layer are always loaded",
+                                PathOf(parent));
+            !printed) {
+            return printed;
+        }
+    }
+
+    uint32 unsupported = 0;
+    for (const HlodUnsupportedType& type : collected.unsupported) {
+        unsupported += type.components;
+    }
+
+    if (unsupported == 0 && collected.movable == 0) {
+        return Result<void>::Success();
+    }
+
+    return Line(Notes(),
+                "HlodSourceSkipped: left out {} movable components and {} components of types "
+                "without HLOD",
+                collected.movable, unsupported);
+}
+
+Result<void> BakeHlodRun::ReportFailure(const HlodLevelBake& bake, uint32 index,
+                                        const HlodStandInFailure& failure) noexcept {
+    const HlodActorRecord& record = bake.Plan().data.actors[index];
+    StringView cell;
+    for (const HlodCellRecord& candidate : bake.Plan().data.cells) {
+        if (candidate.cell == record.sourceCell) {
+            cell = candidate.name.View();
+        }
+    }
+
+    const StandInProblemText text = TextOfStandInProblem(failure.problem);
+    const StringView subject =
+        failure.asset.IsNull() ? failure.builder.View() : PathOf(failure.asset);
+    return Line(CommandletStream::Error, "{}: cell {}, layer {}: {} ({}, {})", text.code, cell,
+                PathOf(record.layer.asset), text.reason, subject, ErrorCodeName(failure.error));
+}
+
+Result<int32> BakeHlodRun::BakeStandIns(HlodLevelBake& bake) noexcept {
+    HlodStandInRun& run = bake.Run();
+    uint32 counts[5] = {};
+    ProgressScope scope(static_cast<double>(run.Count()));
+    for (uint32 index = 0; index < run.Count(); ++index) {
+        if (IsStopped()) {
+            return Result<int32>::Success(CommandletCancelledExitCode);
+        }
+
+        scope.EnterStep();
+        HlodStandInFailure failure(allocator_);
+        auto outcome = run.Step(index, failure);
+        if (!outcome) {
+            return outcome.Error() == ErrorCode::OutOfMemory
+                       ? Result<int32>::Failure(outcome.Error())
+                       : End(BakeHlodBakeFailed, "the bake of {} stopped ({}); see the log",
+                             options_.level, ErrorCodeName(outcome.Error()));
+        }
+
+        ++counts[static_cast<uint32>(outcome.Value())];
+        if (outcome.Value() == HlodStandInOutcome::Failed) {
+            if (auto reported = ReportFailure(bake, index, failure); !reported) {
+                return Result<int32>::Failure(reported.Error());
+            }
+        }
+    }
+
+    const auto count = [&counts](HlodStandInOutcome outcome) noexcept {
+        return counts[static_cast<uint32>(outcome)];
+    };
+    if (!run.IsComplete()) {
+        return End(BakeHlodBakeFailed,
+                   "{} of {} stand-ins of {} failed and {} were not started, so nothing was "
+                   "published; fix the problems above and bake again",
+                   count(HlodStandInOutcome::Failed), run.Count(), options_.level,
+                   count(HlodStandInOutcome::Blocked));
+    }
+
+    return End(0, "{} stand-ins: {} baked, {} continued, {} unchanged", run.Count(),
+               count(HlodStandInOutcome::Baked), count(HlodStandInOutcome::Resumed),
+               count(HlodStandInOutcome::Reused));
+}
+
+Result<int32> BakeHlodRun::Publish(HlodLevelBake& bake) noexcept {
+    Array<HlodUndeletedAsset> undeleted(allocator_);
+    auto published = WithWriteLock([&](const AssetDatabaseLock& lock) noexcept {
+        undeleted.Clear();
+        return bake.Publish(lock, undeleted);
+    });
+    if (!published) {
+        if (published.Error() == ErrorCode::OutOfMemory) {
+            return Result<int32>::Failure(published.Error());
+        }
+
+        return published.Error() == ErrorCode::Busy && IsStopped()
+                   ? Result<int32>::Success(CommandletCancelledExitCode)
+                   : End(BakeHlodSaveFailed,
+                         "the HLOD of {} was baked but could not be saved ({}); run the same "
+                         "command again to save it",
+                         options_.level, ErrorCodeName(published.Error()));
+    }
+
+    for (const HlodUndeletedAsset& asset : undeleted) {
+        const StringView user =
+            asset.referencers.IsEmpty() ? StringView("nothing") : asset.referencers[0].View();
+        if (auto printed = Line(CommandletStream::Error,
+                                "warning: the old HLOD asset {} could not be deleted ({}, used by "
+                                "{})",
+                                asset.path.View(), ErrorCodeName(asset.error), user);
+            !printed) {
+            return Result<int32>::Failure(printed.Error());
+        }
+    }
+
+    return End(0, "saved the HLOD of {} to {}", options_.level, bake.Target().dataPath.View());
+}
+
+} // namespace rocks
