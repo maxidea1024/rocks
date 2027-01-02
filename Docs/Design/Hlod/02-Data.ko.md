@@ -23,7 +23,7 @@ class HlodLayerAsset final : public Asset {
 - 설정 struct는 모두 둔다. 화면에 먼저 보이는 것은 `kind`에 맞는 것이다. `hlodBatching`을 쓰는 Component가 있으면 층의 종류와 달라도 인스턴스 빌더는 `instances`를, 합치기 빌더는 `merge`를 쓰므로(4.1절) 그 둘은 접힌 묶음으로 늘 보인다. key에는 실제로 불린 빌더의 것만 넣는다. 종류를 바꿨다 되돌려도 값이 남는다.
 - 부모를 따라가다 같은 층이 다시 나오면 저장이 실패한다(`InvalidHlodLayer`, Error). 두 사람이 따로 저장한 층을 소스 관리에서 합치면 저장 검사를 지나지 않은 순환이 생길 수 있어 굽기도 시작할 때 다시 본다. 단계는 8개까지다.
 - 머티리얼을 새로 굽는 층(`Simplify`, `Wrap`, 머티리얼을 굽는 `Merge`)의 부모가 소스 머티리얼을 그대로 쓰는 층(`Instances`, 굽지 않는 `Merge`)이면 저장이 실패한다(`InvalidHlodLayer`). 셀마다 다른 메시와 머티리얼은 더 묶이지 않아 단계를 더해도 얻는 것이 없다. UE도 막는다.
-- 두 검사의 규칙은 `Hlod` 모듈의 `CheckHlodLayer`와 `CheckHlodLayerChain`이다. 저장 전에 부르는 것은 `HlodEditor`가 셸에 건 저장 전 hook(`RegisterAssetPreSave`)이므로 HL4에서 붙는다. 굽기도 같은 함수로 본다.
+- 두 검사의 규칙은 `Hlod` 모듈의 `CheckHlodLayer`와 `CheckHlodLayerChain`이다. 저장 전에 부르는 것은 `HlodEditor`가 셸에 건 저장 전 hook(`RegisterAssetPreSave`)이므로 HL4에서 붙는다. 굽기도 같은 함수로 본다. 저장은 이 층을 고쳐 풀 수 있는 것만 막는다. 부모를 열 수 없거나 부모의 값이 어긋났으면 경고만 남긴다.
 - 사용자가 층을 만들지 않아도 쓸 수 있게 엔진이 기본 둘을 준다: `/Engine/Hlod/DefaultInstances`(부모 `DefaultWrap`)와 `/Engine/Hlod/DefaultWrap`. 가까운 단계는 인스턴스, 먼 단계는 감싼 메시다.
 
 설정 struct의 칸은 4장의 각 빌더 절에 있다.
