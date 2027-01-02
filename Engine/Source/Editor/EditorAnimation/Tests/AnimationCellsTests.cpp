@@ -419,8 +419,8 @@ TEST(EditorAnimation_CellsCheckShowsMixedValues) {
     REQUIRE(box != nullptr && box->IsEnabled());
     CHECK(box->GetState() == ui::CheckState::Indeterminate);
     REQUIRE(Press(box));
-    CHECK(bench.writes == 1 && isOn == Optional<bool>(true));
-    CHECK(box->GetState() == ui::CheckState::Checked);
+    CHECK(bench.writes == 1 && isOn == Optional<bool>(false));
+    CHECK(box->GetState() == ui::CheckState::Unchecked);
     isOn.Reset();
     bench.cells.Refresh();
     CHECK(box->GetState() == ui::CheckState::Indeterminate && bench.writes == 1);

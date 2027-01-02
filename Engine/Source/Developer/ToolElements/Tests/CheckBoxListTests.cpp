@@ -101,7 +101,7 @@ TEST(ToolElements_CheckBoxListHeaderStateFollowsItems) {
     CHECK(list.Count() == 0 && list.HeaderState() == CheckState::Unchecked);
 }
 
-// 머리를 누르면 Checked가 아니면 모두 켜고, Checked면 모두 끈다(콜백 -1).
+// 머리를 누르면 Unchecked면 모두 켜고, 섞였거나 Checked면 모두 끈다(콜백 -1 — UE SCheckBox).
 TEST(ToolElements_CheckBoxListHeaderToggleSetsAll) {
     CheckBoxListFixture fixture;
     REQUIRE(fixture.Make());
@@ -115,14 +115,14 @@ TEST(ToolElements_CheckBoxListHeaderToggleSetsAll) {
 
     REQUIRE(fixture.Click(*header));
     CHECK(fixture.changes == 1 && fixture.lastIndex == -1);
-    CHECK(list.IsItemChecked(0) && list.IsItemChecked(1));
+    CHECK(!list.IsItemChecked(0) && !list.IsItemChecked(1));
     REQUIRE(fixture.bench.Frame());
-    CHECK(header->GetState() == CheckState::Checked);
+    CHECK(header->GetState() == CheckState::Unchecked);
 
     REQUIRE(fixture.Click(*header));
     CHECK(fixture.changes == 2 && fixture.lastIndex == -1);
-    CHECK(!list.IsItemChecked(0) && !list.IsItemChecked(1));
-    CHECK(list.HeaderState() == CheckState::Unchecked);
+    CHECK(list.IsItemChecked(0) && list.IsItemChecked(1));
+    CHECK(list.HeaderState() == CheckState::Checked);
 }
 
 // 행 체크 상자를 누르면 그 항목만 바뀌고 콜백은 항목 번호다. 머리 체크 상자를 빼면 숨는다.

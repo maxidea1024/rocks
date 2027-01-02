@@ -405,6 +405,7 @@ void ListView::KeepTopItemInPlace(uint32 columns) noexcept {
 
 void ListView::SelectionChanged(SelectionCause cause) noexcept {
     ++selectionVersion_;
+    OnSelectionUpdated();
     InvalidatePaint();
     for (usize i = 0; i < items_.Size(); ++i) {
         SyncRowSelection(i);
@@ -1851,6 +1852,45 @@ bool ListView::IsControlDown(uint32 user) const noexcept {
     return app && app->IsControlDown(user);
 }
 
+void ListView::SetClearsSelectionOnEmptyPress(bool clears) noexcept {
+    clearsSelectionOnEmptyPress_ = clears;
+}
+
+bool ListView::ClearSelectionFromEmptyPress(const PointerEvent& event) noexcept {
+    if (!clearsSelectionOnEmptyPress_ || selectionMode_ == ListSelectionMode::None ||
+        event.type != PointerEventType::Down || event.source != PointerSource::Mouse ||
+        event.button != input::MouseButton::Left || IsOverInnerBar(event.position) ||
+        IsShiftDown(event.userId) || IsControlDown(event.userId)) {
+        return false;
+    }
+
+    // 행 위의 누름은 행이 맡는다(고를 수 없는 행과 항목 목록에서 막 빠진 행도 비우지 않는다).
+    for (usize row = 0; row < items_.Size(); ++row) {
+        if (ChildAt(row)->GetGeometry().Contains(event.position)) {
+            return false;
+        }
+    }
+
+    rangeAnchor_.Reset();
+    rangeAnchorKey_.Reset();
+    if (!selected_.IsEmpty()) {
+        selected_.Clear();
+        SelectionChanged(SelectionCause::Pointer);
+    }
+
+    return true;
+}
+
+void ListView::OnItemDoubleClicked(const TableItem&) noexcept {
+}
+
+void ListView::OnSelectionUpdated() noexcept {
+}
+
+bool ListView::IsItemHighlighted(uint64) const noexcept {
+    return false;
+}
+
 void ListView::SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept {
     ReanchorIndices();
     // 고를 수 없는 행의 클릭은 선택을 바꾸지 않는다(UE SObjectTableRow 328행).
@@ -1880,8 +1920,10 @@ KeyReply ListView::OnKeyEvent(const KeyEvent& key) noexcept {
         return Element::OnKeyEvent(key);
     }
 
-    // 방향키는 navigation으로 오고(OnNavigation), 여기서는 Home·End·Ctrl+A·Space만 본다.
+    // 방향키는 navigation으로 오고(OnNavigation), 여기서는 Home·End·PageUp·PageDown·Ctrl+A·Space만
+    // 본다.
     if (event.key == input::Key::Home || event.key == input::Key::End ||
+        event.key == input::Key::PageUp || event.key == input::Key::PageDown ||
         event.key == input::Key::A) {
         if (const auto moved = ApplyNavigationKey(key.user, event.key)) {
             return KeyReply::FromHandled(*moved);
@@ -1995,6 +2037,15 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     case input::Key::End:
         index = ItemCount() - 1;
         break;
+    case input::Key::PageUp:
+    case input::Key::PageDown: {
+        // 지금 보이는 줄 수만큼 옮기고 끝에서 멈춘다(UE SListView::OnKeyDown_Internal — 타일은 줄
+        // 단위로 자른다).
+        const int64 shown = static_cast<int64>(items_.Size());
+        const int64 page = math::Max<int64>(shown - shown % columns, columns);
+        index += pressed == input::Key::PageUp ? -page : page;
+        break;
+    }
     default:
         return {};
     }
@@ -2009,9 +2060,12 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     // 뒤로(UE Private_FindNextSelectableOrNavigableWithIndexAndDirection — 타일도 한 칸씩).
     // 그 방향에 없으면 처리하지 않아 초점이 목록 밖으로 나간다(UE 경계 탈출).
     const int64 current = keyboard ? static_cast<int64>(*keyboard) : index;
-    const bool forward = pressed == input::Key::End    ? false
-                         : pressed == input::Key::Home ? true
-                                                       : index >= current;
+    const bool forward =
+        pressed == input::Key::End || (pressed == input::Key::PageDown && index == count - 1)
+            ? false
+        : pressed == input::Key::Home || (pressed == input::Key::PageUp && index == 0)
+            ? true
+            : index >= current;
     const Optional<uint32> selectable = FindSelectableFrom(index, forward ? 1 : -1);
     if (!selectable) {
         return {};
@@ -2160,7 +2214,11 @@ bool ListView::PressRow(const PointerEvent& event) noexcept {
 
         // 두 번 누르기는 고른 뒤 알린다(UE OnMouseButtonDoubleClick).
         if (event.clickCount >= DoubleClickCount) {
-            itemDoubleClicked_.ExecuteIfBound(key);
+            if (itemDoubleClicked_) {
+                itemDoubleClicked_.Execute(key);
+            } else if (!itemClicked_) {
+                OnItemDoubleClicked(items_[i]);
+            }
         }
 
         return true;
@@ -2246,6 +2304,10 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
         return {.handled = true};
     }
 
+    if (ClearSelectionFromEmptyPress(event)) {
+        return {.handled = true};
+    }
+
     if (!pointerScrolling_ || event.type != PointerEventType::Wheel ||
         !math::IsFinite(event.wheel)) {
         return {};
@@ -2257,10 +2319,7 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
         return {};
     }
 
-    // 한 칸 높이는 고정 행 높이, Measured면 추정 행 높이다.
-    const float row =
-        heightMode_ == ListRowHeightMode::Measured ? EstimatedRowHeight() : rowHeight_;
-    const float step = wheelStep_.ValueOr(row * WheelScrollRows);
+    const float step = wheelStep_.ValueOr(WheelScrollStep);
     const double next = math::Clamp(
         offset_ - static_cast<double>(event.wheel) * step * wheelMultiplier_, 0.0, maxOffset_);
     if (offset_ == next) {

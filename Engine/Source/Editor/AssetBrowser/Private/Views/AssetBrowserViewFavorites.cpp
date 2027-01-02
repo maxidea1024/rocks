@@ -55,6 +55,8 @@ Result<SharedPtr<AssetBrowserSourceArea>> AssetBrowserView::MakeFavoritesArea() 
         return Made::Failure(tree.Error());
     }
 
+    tree.Value()->SetClearsSelectionOnEmptyPress(false);
+    tree.Value()->SetHighlightsSelectionAncestors(true);
     AssetBrowserView* self = this;
     auto ready = tree.Value()->SetRowHeight(AssetBrowserFolderRowHeight);
     if (ready) {

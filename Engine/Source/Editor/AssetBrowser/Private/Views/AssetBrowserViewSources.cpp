@@ -122,6 +122,9 @@ Result<void> AssetBrowserView::BuildSources() noexcept {
         return Result<void>::Failure(favorites.Error());
     }
 
+    // 폴더는 늘 하나가 골라져 있다(UE SPathView ClearSelectionOnClick(false)).
+    tree.Value()->SetClearsSelectionOnEmptyPress(false);
+    tree.Value()->SetHighlightsSelectionAncestors(true);
     AssetBrowserView* self = this;
     const AssetBrowserUserSettings& saved = preferences_.Values();
     const bool expanded = saved.expandProject;
