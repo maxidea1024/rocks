@@ -61,6 +61,27 @@ constexpr StringView DropCheckSoundCaptureFileName = "LevelViewportSoundDrop.ppm
 constexpr double DropCheckCubeHalfExtent = 50.0;
 constexpr double DropCheckTolerance = 0.5;
 
+// 검사하는 동안 이동 격자 스냅을 끄고 끝나면 되돌린다(저장하지 않는다). 큐브는 카메라 앞의 격자에
+// 맞지 않는 자리에 있어, 격자에 붙은 에셋은 큐브의 면에서 벗어난다.
+class DropCheckGridOff final {
+public:
+    explicit DropCheckGridOff(EditorViewportSnapping& snapping) noexcept
+        : snapping_(snapping), wasOn_(snapping.IsOn(EditorViewportSnapKind::Location)) {
+        (void)snapping_.Set(EditorViewportSnapKind::Location, false, EditorViewportSnapSave::Keep);
+    }
+
+    ~DropCheckGridOff() noexcept {
+        (void)snapping_.Set(EditorViewportSnapKind::Location, wasOn_, EditorViewportSnapSave::Keep);
+    }
+
+    DropCheckGridOff(const DropCheckGridOff&) = delete;
+    DropCheckGridOff& operator=(const DropCheckGridOff&) = delete;
+
+private:
+    EditorViewportSnapping& snapping_;
+    bool wasOn_ = false;
+};
+
 // 상한 시계다.
 class PickCheckDeadline {
 public:
@@ -301,6 +322,7 @@ bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) no
         return document->Selection().Count() == 0;
     };
 
+    const DropCheckGridOff gridOff(snapping_);
     // 커서 아래에 놓일 큐브다. 그려져 골라질 때까지 기다려야 놓기가 닿는다.
     const LevelEditorMenuContext menuContext{
         .levels = &session_, .types = session_.Types(), .assets = args_.assets};
