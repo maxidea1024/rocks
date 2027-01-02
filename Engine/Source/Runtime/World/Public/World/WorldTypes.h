@@ -323,6 +323,16 @@ enum class EngineStage : uint8 {
     // 처리 바로 뒤, NetStarted 앞이다. 여기서 Spawn한 Actor는 다음 프레임에 시작한다. 문맥 phase는
     // PrePhysics이고 pause 중에도 돈다.
     ScriptStarted,
+    // 받은 권한 상태로 예측을 바로잡는 자리다(44.2절). NetReceive 바로 뒤, NetInterpolate 앞이다.
+    // 문맥 phase는 PrePhysics이고 pause 중에도 돈다.
+    NetReconcile,
+    // 서버만 옮기는 객체를 보는 시각의 자리에 놓는 자리다(44.2절). NetReconcile 바로 뒤,
+    // ScriptInput 앞이라 첫 Tick이 놓인 뒤의 위치를 본다. 문맥 phase는 PrePhysics이고 pause 중에도
+    // 돈다.
+    NetInterpolate,
+    // 네트워크가 고정 스텝을 끝내는 자리다(44.2절). 고정 스텝마다 맨 뒤, PhysicsSimulate 뒤이고
+    // 문맥은 그 스텝의 것이다. 고정 스텝이 없는 프레임(pause 등)에는 돌지 않는다.
+    NetStepEnd,
     Count
 };
 
@@ -333,9 +343,9 @@ ROCKS_WORLD_API const char* EngineStageName(EngineStage stage) noexcept;
 
 // 엔진 단계 콜백이다. context.phase는 그 자리의 단계(PrePhysics·Physics·PostPhysics·LateUpdate·
 // PreRender)이고, delta·pause 정보는 그 프레임의 값이다.
-// NetStepBegin·PhysicsSimulate·ScriptFixedResume만 그 고정 스텝의 값(고정 스텝 길이·스텝 번호)이다.
-// pause 정책은 콜백이 context.paused로 정한다(CameraUpdate는 pause 중 부르지 않고, 고정 스텝 자리는
-// 고정 스텝이 없으면 돌지 않는다). 실패는 그 프레임 Tick의 실패로 돌아가고
+// NetStepBegin·ScriptFixedResume·PhysicsSimulate·NetStepEnd만 그 고정 스텝의 값(고정 스텝 길이·스텝
+// 번호)이다. pause 정책은 콜백이 context.paused로 정한다(CameraUpdate는 pause 중 부르지 않고, 고정
+// 스텝 자리는 고정 스텝이 없으면 돌지 않는다). 실패는 그 프레임 Tick의 실패로 돌아가고
 // WorldStats::engineStageFailures에 센다. 실패해도 뒤 자리는 그대로 돈다.
 using EngineStageFunction = Result<void> (*)(World& world, const TickContext& context,
                                              void* user) noexcept;

@@ -646,6 +646,14 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
         outcome = Move(received);
     }
 
+    // 받은 상태로 예측을 바로잡고 남의 객체를 놓는다(44.2절). 수신이 실패해도 돈다.
+    for (const EngineStage stage : {EngineStage::NetReconcile, EngineStage::NetInterpolate}) {
+        auto ran = RunEngineStage(stage, TickPhase::PrePhysics, frame);
+        if (!ran && outcome) {
+            outcome = Move(ran);
+        }
+    }
+
     // 스크립트 입력 batch(15.4절 ERD102): 시작 처리 앞이라 여기서 Spawn한 Actor는 이번 시작
     // 처리에서 시작한다.
     if (auto input = RunEngineStage(EngineStage::ScriptInput, TickPhase::PrePhysics, frame);
@@ -717,6 +725,12 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                 auto simulated = RunEngineStage(EngineStage::PhysicsSimulate, phase, fixed);
                 if (!simulated && outcome) {
                     outcome = Move(simulated);
+                }
+
+                // 네트워크가 스텝을 끝낸다(44.2절): 그 스텝의 모든 것이 움직인 뒤다.
+                auto ended = RunEngineStage(EngineStage::NetStepEnd, phase, fixed);
+                if (!ended && outcome) {
+                    outcome = Move(ended);
                 }
             }
 
