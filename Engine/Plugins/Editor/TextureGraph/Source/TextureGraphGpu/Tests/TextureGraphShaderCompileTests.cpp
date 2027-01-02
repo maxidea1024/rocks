@@ -1,4 +1,4 @@
-#include "ShaderCompiler/Tests/ShaderManagerTestSupport.h"
+#include "../../../../../../Source/Developer/ShaderCompiler/Tests/ShaderManagerTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
