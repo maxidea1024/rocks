@@ -1,11 +1,11 @@
-#include <Core/Math/MathUtility.h>
+#include "ScreenCanvasTestSupport.h"
+
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 #include <ScreenCanvas/Private/ScreenCanvasLayer.h>
-#include <ScreenCanvas/Private/ScreenCanvasTarget.h>
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <ScreenCanvas/ScreenCanvasSource.h>
 #include <ScreenCanvas/ScreenCanvasSubsystem.h>
@@ -14,8 +14,6 @@
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/ShowPlayerScreens.h>
-#include <UiWorld/Tests/DebugTextTestSupport.h>
-#include <UiWorld/Tests/IdleViewportHost.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -25,116 +23,6 @@
 // ViewDepth에서 월드 1 cm가 1 픽셀이다.
 
 namespace rocks::screen_canvas_tests {
-
-namespace {
-
-using ui::debug_text_layer_tests::At;
-using ui::debug_text_layer_tests::LayerShaper;
-using ui::debug_text_layer_tests::LayerView;
-using ui::debug_text_layer_tests::ViewHeight;
-using ui::debug_text_layer_tests::ViewWidth;
-
-constexpr LinearColor Red{1.0f, 0.0f, 0.0f, 1.0f};
-constexpr LinearColor Blue{0.0f, 0.0f, 1.0f, 1.0f};
-constexpr AssetId TextureAsset{{1, 1}};
-constexpr AssetId MaterialAsset{{2, 2}};
-
-// 키 둘을 아는 해석기다. ready 전에는 읽는 중이다.
-class CanvasAssets final : public ui::UiAssetResolver {
-public:
-    using UiAssetResolver::UiAssetResolver;
-
-    ~CanvasAssets() noexcept override {
-        ShutdownLifetime();
-    }
-
-    ui::UiAssetState Find(ui::UiAssetKey key) const noexcept override {
-        ui::UiAssetState state;
-        if (ready) {
-            state.status = ui::UiAssetStatus::Ready;
-            const bool texture = key.id == TextureAsset.value;
-            state.kind = texture ? ui::UiAssetKind::Texture : ui::UiAssetKind::Material;
-            state.texture = texture ? ui::UiTextureId{5, 1} : ui::NoUiTexture;
-            state.material = texture ? ui::NoUiMaterial : ui::UiMaterialId{6, 1};
-            state.size = texture ? Vec2(32.0f, 16.0f) : Vec2{};
-        }
-
-        return state;
-    }
-
-    Result<SharedPtr<ui::MaterialBrush>> CreateDynamicMaterial(ui::UiAssetKey) noexcept override {
-        return Result<SharedPtr<ui::MaterialBrush>>::Failure(ErrorCode::Unsupported);
-    }
-
-    uint64 Revision() const noexcept override {
-        return 0;
-    }
-
-    bool ready = true;
-    uint32 acquired = 0;
-    uint32 released = 0;
-
-protected:
-    Result<void> OnAcquire(ui::UiAssetKey) noexcept override {
-        ++acquired;
-        return Result<void>::Success();
-    }
-
-    void OnRelease(ui::UiAssetKey) noexcept override {
-        ++released;
-    }
-};
-
-// 창도 World도 없이 기록만 보는 canvas다. 이 플레이어의 화면은 창의 (200, 0)에서 시작한다.
-struct CanvasBench {
-    CanvasBench() noexcept
-        : viewport(allocator, host), list(allocator), labels(allocator, ui::LabelSharing::PerFrame),
-          images(allocator), assets(allocator), context{viewport, {}, 1, {}, {}},
-          target{context, list, labels, images, 2.0f} {
-        const ui::DebugTextView screen = LayerView();
-        context.view.viewProjection = screen.viewProjection;
-        context.view.rectMin = Vec2(ViewWidth, 0.0f);
-        context.view.rectSize = screen.rectSize;
-        auto made = SharedPtr<LayerShaper>::TryMake(allocator, allocator);
-        REQUIRE(made);
-        shaper = made.Value();
-        labels.SetTextShaper(shaper);
-        REQUIRE(labels.Begin());
-        images.Begin(&assets);
-    }
-
-    Span<const ui::PaintBox> Boxes() const noexcept {
-        return list.Boxes();
-    }
-
-    // index번째 기록이 이 플레이어의 화면에서 차지하는 자리다.
-    Box2<float> RectAt(usize index) const noexcept {
-        const auto bounds = list.Boxes()[index].geometry.WindowBounds();
-        CHECK(bounds);
-        return bounds ? Box2<float>(bounds.Value().min - context.view.rectMin,
-                                    bounds.Value().max - context.view.rectMin)
-                      : Box2<float>{};
-    }
-
-    SystemAllocator allocator;
-    IdleViewportHost host;
-    GameViewportUi viewport;
-    ui::PaintList list;
-    ui::ShapedLabelPool labels;
-    ScreenCanvasImages images;
-    CanvasAssets assets;
-    SharedPtr<LayerShaper> shaper;
-    ui::ScreenDrawContext context;
-    ScreenCanvasTarget target;
-};
-
-bool IsRect(const Box2<float>& rect, Vec2 min, Vec2 max) noexcept {
-    constexpr float Tolerance = 1.0e-3f;
-    return math::Abs(rect.min.x - min.x) < Tolerance && math::Abs(rect.min.y - min.y) < Tolerance &&
-           math::Abs(rect.max.x - max.x) < Tolerance && math::Abs(rect.max.y - max.y) < Tolerance;
-}
-
-} // namespace
 
 // 투영은 플레이어 화면의 픽셀을 주고, 되돌리면 같은 자리를 지나는 반직선이다.
 TEST(ScreenCanvas_ProjectsAndDeprojects) {

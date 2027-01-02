@@ -55,6 +55,10 @@ Result<void> ShowPlayerScreens(World* world, GameViewportUi& viewport, SharedPtr
         const WorldWidgetPlayerView* const view = widgets->PlayerView(index);
         if (drawer == nullptr || view == nullptr || viewport.IsPlayerUiHidden(player)) {
             (void)viewport.SetScreenDrawing(player, {});
+            if (drawer != nullptr) {
+                drawer->HidePlayerScreen(player);
+            }
+
             continue;
         }
 

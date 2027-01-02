@@ -12,7 +12,7 @@ namespace rocks::ui {
 struct UiFrameTexture {
     render::RenderHandle handle{};
     UiTextureSampling sampling = UiTextureSampling::Image;
-    // 부호화된 값을 담은 감마 렌더 타깃이다(53.8절 4항 — UI_SOURCE_GAMMA 셰이더로 읽는다).
+    // 부호화된 값을 담은 감마 렌더 타깃이다(53.8절 4항 — UI_SOURCE의 Gamma로 읽는다).
     bool gammaSource = false;
     // UI 밖에서 만든 텍스처다(LaneUiRenderer::RegisterExternalTexture). 같은 그래프의 앞 pass가
     // 썼을 수 있다.

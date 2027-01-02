@@ -13,6 +13,7 @@
 namespace rocks {
 
 class AssetManager;
+class ScreenHitTarget;
 class ServerCommandHandler;
 
 // 네트워크 클라이언트 World의 시작 상태다(Docs/Design/EngineRuntime 44.6절).
@@ -167,6 +168,16 @@ public:
         return serverCommands_;
     }
 
+    // 위젯 없이 화면에 그린 것을 누르게 하는 쪽을 건다(Gameplay/ScreenHitTarget.h). World에
+    // 하나이고, PlayerController가 포인터로 World의 Actor를 찾기 전에 묻는다. null이면 뗀다.
+    // target은 뗄 때까지 살아 있어야 한다. target이 부르는 게임 코드 안에서 떼도 된다. 오류: 다른
+    // 것이 걸려 있음(Busy).
+    Result<void> SetScreenHitTarget(ScreenHitTarget* target) noexcept;
+
+    ScreenHitTarget* GetScreenHitTarget() const noexcept {
+        return screenHitTarget_;
+    }
+
     // 이 World에서 재생 중인 월드의 진동이다(Docs/Design/InputActions 10.4절).
     WorldHapticPlayer& WorldHaptics() noexcept {
         return worldHaptics_;
@@ -235,6 +246,7 @@ private:
     // Initialize부터 Deinitialize까지 이 Subsystem이 붙은 World다.
     World* world_ = nullptr;
     ServerCommandHandler* serverCommands_ = nullptr;
+    ScreenHitTarget* screenHitTarget_ = nullptr;
     // 클라이언트의 게임 World라 서버의 시작을 기다린다.
     bool waitsForServer_ = false;
     // GameInstance가 World를 끝내려고 플레이어를 정리하는 중이다. 나가는 PlayerState를 간직하지

@@ -904,12 +904,18 @@ TEST(UiRender_LaneRendererReplacesExternalTextures) {
         CHECK(user.HandleOf(external.Value()) == before);
         const uint64 refreshed = user.TextureContentRevision(external.Value());
         CHECK(refreshed > content);
-        REQUIRE(user.UpdateExternalTexture(external.Value(), after, 16, 32));
+        // 다시 저장한 에셋이 한 채널이 되었다.
+        CHECK(user.UpdateExternalTexture(external.Value(), after, 16, 32,
+                                         UiTextureSampling::Premultiplied)
+                  .Error() == ErrorCode::InvalidArgument);
+        REQUIRE(user.UpdateExternalTexture(external.Value(), after, 16, 32,
+                                           UiTextureSampling::Grayscale));
         CHECK(user.HandleOf(external.Value()) == after);
         CHECK(user.TextureContentRevision(external.Value()) > refreshed);
         auto described = user.DescribeTexture(external.Value());
         REQUIRE(described);
         CHECK(described.Value().width == 16 && described.Value().height == 32);
+        CHECK(described.Value().sampling == UiTextureSampling::Grayscale);
         CHECK(described.Value().format == UiTextureFormat::External);
         owner.ReleaseTexture(first.Value());
         REQUIRE(bench.Settle());
@@ -955,6 +961,9 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
         NullUiRenderer null(bench.allocator);
         CHECK(null.CreateTexture({.width = 2, .height = 2, .format = UiTextureFormat::External}, {})
                   .Error() == ErrorCode::InvalidArgument);
+
+        CHECK(owner.RegisterExternalTexture(handle, 2, 2, UiTextureSampling::AlphaMask).Error() ==
+              ErrorCode::InvalidArgument);
 
         // 아직 잇지 않은 handle(Pending)은 NotReady다.
         auto reserved = bench.lane.ReserveHandle(render::RenderResourceKind::Texture);

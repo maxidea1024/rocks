@@ -13,7 +13,8 @@ class CacheRoot;
 // 정점의 uv는 (u — 가로 −1..1, v — 캡 방향 −1..1)이다(Docs/Design/UiToolkit 30.2절).
 // UI 정점이다. material은 머티리얼 pass가 읽는 (로컬 uv xy, 요소 픽셀 크기 zw)다(UE
 // FSlateVertex MaterialTexCoords·PixelSize — Docs/Design/UiToolkit 41.4절 b2). 사각형은 모두
-// 싣고, 선·삼각형 기록은 0이다(머티리얼 brush가 아니다). 다른 pass는 0–2번 attribute만 읽는다.
+// 싣고, 삼각형은 (점의 uv, 모든 점을 감싼 상자의 픽셀 크기)이며 선은 0이다. 다른 pass는 0–2번
+// attribute만 읽는다.
 struct DrawVertex {
     Vec2 position;
     Vec2 uv;
@@ -45,6 +46,8 @@ struct DrawCommand {
     SlotHandle material{};
     // 머티리얼 결과를 부호화하지 않는다(PaintBox::noEncode — 값이 같은 명령끼리만 묶는다).
     bool noEncode = false;
+    // 섞는 방법이다(PaintBox::blend — 값이 같은 명령끼리만 묶는다).
+    PaintBlend blend = PaintBlend::Translucent;
     PaintOperation operation = PaintOperation::Draw;
     Vec4 cornerRadius{};
     // 둥근 상자 명령이다(UW3a — 크기·반경·두께·외곽선 색이 같은 상자만 한 명령에 묶는다).
