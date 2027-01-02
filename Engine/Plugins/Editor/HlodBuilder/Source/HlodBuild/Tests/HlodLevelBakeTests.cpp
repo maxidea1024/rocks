@@ -7,8 +7,11 @@
 #include <Hlod/HlodLayerAsset.generated.h>
 #include <Hlod/HlodLayerAsset.h>
 #include <Hlod/HlodModule.h>
+#include <HlodBuild/DeleteLevelHlod.h>
+#include <HlodBuild/HlodDataValues.h>
 #include <HlodBuild/HlodInstancesBuilder.h>
 #include <HlodBuild/HlodLevelBake.h>
+#include <HlodBuild/PublishHlodData.h>
 #include <HlodBuild/StaticMeshSourceConverter.h>
 #include <HlodBuildInterface/HlodBuilderTable.h>
 #include <HlodBuildInterface/HlodSourceTable.h>
@@ -206,6 +209,37 @@ TEST(HlodLevelBake_BakesPublishesAndReuses) {
     CHECK(!(second == first));
     CHECK(pass.service.Index().FindById(second));
     CHECK(!pass.service.Index().FindById(first));
+}
+
+TEST(HlodLevelBake_DeletesWhatItPublished) {
+    BakeScene scene("hlod-level-bake-delete");
+    REQUIRE((scene.ready && scene.SaveLevelWithChairs(true)));
+    Allocator& allocator = scene.GetAllocator();
+    AssetId published;
+    {
+        BakePass pass(scene);
+        REQUIRE((pass.ready && pass.Finish(HlodStandInOutcome::Baked)));
+        published = pass.bake->Plan().data.hlodLevel;
+    }
+
+    AssetService service(allocator, scene.scene.project.layout, BakePass::Settings(scene));
+    REQUIRE(service.Initialize());
+    Array<HlodUndeletedAsset> undeleted(allocator);
+    const auto remove = [&]() noexcept {
+        return DeleteLevelHlod(allocator, service, scene.scene.lock, FixedId(LevelId),
+                               platform::PhysicalFileSystem(), scene.jobs.Root(), undeleted);
+    };
+    auto deleted = remove();
+    REQUIRE((deleted && deleted.Value() && undeleted.IsEmpty()));
+    CHECK(!service.Index().FindById(published));
+
+    // 레벨은 빈 자료를 계속 가리킨다.
+    HlodPublishTarget target(allocator);
+    REQUIRE(ResolveHlodPublishTarget(allocator, service.Packages(), FixedId(LevelId), target));
+    CHECK((target.isLinked && !target.isNewData));
+    HlodDataValues left(allocator);
+    REQUIRE(ReadHlodData(allocator, service.Packages(), target, left));
+    CHECK((left.hlodLevel.IsNull() && left.actors.IsEmpty() && left.cells.IsEmpty()));
 }
 
 TEST(HlodLevelBake_RefusesWithoutCells) {

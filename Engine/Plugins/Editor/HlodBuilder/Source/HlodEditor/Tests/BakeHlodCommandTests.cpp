@@ -92,6 +92,9 @@ TEST(BakeHlodCommand_ReadsOptions) {
     CHECK(options.waitMilliseconds == 3000);
     CHECK(options.progress.mode == CommandProgressMode::Off);
 
+    CHECK((Reads(options, LevelArgument, "--delete") && options.isDeleting));
+    CHECK(!Reads(options, LevelArgument, "--delete", "--force"));
+    CHECK(!Reads(options, LevelArgument, "--delete", "--discard"));
     CHECK(!Reads(options, "--force"));
     CHECK(!Reads(options, "--level="));
     CHECK(!Reads(options, LevelArgument, LevelArgument));
@@ -131,6 +134,17 @@ TEST(BakeHlodCommand_RefusesWhileAnotherBakeRuns) {
     other.Release();
     CHECK(scene.Run(LevelArgument, QuietArgument) == BakeHlodRefused);
     CHECK(!scene.Said("is running"));
+}
+
+TEST(BakeHlodCommand_DeletesOnlyWhatIsThere) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene(env);
+    REQUIRE(scene.ready);
+    CHECK(scene.Run("--level=/Game/Maps/Missing", "--delete", QuietArgument) == BakeHlodRefused);
+    CHECK(scene.Run(LevelArgument, "--delete", QuietArgument) == 0);
+    CHECK(scene.capture.out.View().Contains("has no saved HLOD"));
+    CHECK(!scene.level.levels->IsOpen());
 }
 
 TEST(BakeHlodCommand_StopsBeforeItStarts) {

@@ -10,16 +10,20 @@
 #include <Base/TypeTraits.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetWriteScope.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorFramework/Shell/ShellCommandletLevel.h>
 #include <Hlod/HlodLayerProblem.h>
+#include <HlodBuild/DeleteLevelHlod.h>
 #include <HlodBuild/HlodJobChoice.h>
 #include <HlodBuild/HlodLevelBake.h>
 #include <HlodBuild/HlodLevelBakeDesc.h>
 #include <HlodBuild/HlodStandInFailure.h>
+#include <HlodBuild/HlodUndeletedAsset.h>
+#include <LevelAssets/LevelAsset.generated.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Platform/Clock.h>
@@ -42,7 +46,6 @@ constexpr TextLiteral BakeHlodTitle = Loc("HlodEditor.Progress.Bake", "Baking HL
 constexpr ContextId BakeHlodDraftContext{0x42414b45484c4f44ull, 1};
 constexpr uint32 BakeHlodRetryMilliseconds = 100;
 constexpr uint64 BakeHlodNanosecondsPerMillisecond = 1'000'000;
-constexpr usize BakeHlodPathBytes = 260;
 constexpr StringView BakeHlodEngineMount = "/Engine/";
 
 StringView LayerProblemText(HlodLayerProblem problem) noexcept {
@@ -98,6 +101,12 @@ StandInProblemText TextOfStandInProblem(HlodStandInProblem problem) noexcept {
     }
 
     return {"HlodBakeFailed", "the builder failed"};
+}
+
+// 하던 일을 두는 폴더다.
+Result<String> HlodJobRoot(Allocator& allocator, const ProjectLayout& layout,
+                           const AssetId& level) noexcept {
+    return TryFormat(allocator, "{}/Hlod/{}", layout.IntermediateDirectory(), level.value);
 }
 
 } // namespace
@@ -167,6 +176,10 @@ auto BakeHlodRun::WithWriteLock(Work&& work) noexcept {
 }
 
 Result<int32> BakeHlodRun::Run() noexcept {
+    if (options_.isDeleting) {
+        return Delete();
+    }
+
     auto opened = editor::OpenCommandletLevel(context_, BakeHlodCommandName, options_.level);
     if (!opened) {
         return Result<int32>::Failure(opened.Error());
@@ -176,6 +189,7 @@ Result<int32> BakeHlodRun::Run() noexcept {
         return Result<int32>::Success(BakeHlodRefused);
     }
 
+    level_ = context_.levels.LevelId();
     using Step = Result<int32> (BakeHlodRun::*)() noexcept;
     constexpr Step Steps[] = {&BakeHlodRun::CheckLevel, &BakeHlodRun::LockLevel,
                               &BakeHlodRun::FinishPendingEdits};
@@ -205,12 +219,97 @@ Result<int32> BakeHlodRun::Run() noexcept {
     return code;
 }
 
+Result<int32> BakeHlodRun::RefuseEngineLevel() noexcept {
+    return PathOf(level_).StartsWith(BakeHlodEngineMount, StringComparison::IgnoreAsciiCase)
+               ? End(BakeHlodRefused, "{} belongs to the engine, so its HLOD cannot be changed",
+                     options_.level)
+               : Result<int32>::Success(0);
+}
+
+Result<int32> BakeHlodRun::FindLevel() noexcept {
+    auto path = context_.assets.Layout().ParsePath(options_.level, nullptr);
+    if (!path) {
+        return path.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(path.Error())
+                   : End(BakeHlodRefused, "'{}' is not a content path; use /Game/<folder>/<name>",
+                         options_.level);
+    }
+
+    auto entry = context_.assets.Service().Index().FindByPath(path.Value());
+    if (!entry || entry.Value()->type != GeneratedType<LevelAsset>::Id()) {
+        return End(BakeHlodRefused, "the level {} was not found", options_.level);
+    }
+
+    level_ = entry.Value()->id;
+    return Result<int32>::Success(0);
+}
+
+Result<int32> BakeHlodRun::Delete() noexcept {
+    using Step = Result<int32> (BakeHlodRun::*)() noexcept;
+    constexpr Step Steps[] = {&BakeHlodRun::FindLevel, &BakeHlodRun::RefuseEngineLevel,
+                              &BakeHlodRun::LockLevel};
+    for (const Step step : Steps) {
+        auto code = (this->*step)();
+        if (!code || code.Value() != 0) {
+            return code;
+        }
+    }
+
+    auto jobRoot = HlodJobRoot(allocator_, context_.assets.Layout(), level_);
+    if (!jobRoot) {
+        return Result<int32>::Failure(jobRoot.Error());
+    }
+
+    Array<HlodUndeletedAsset> undeleted(allocator_);
+    auto deleted = WithWriteLock([&](const AssetDatabaseLock& lock) noexcept {
+        undeleted.Clear();
+        return DeleteLevelHlod(allocator_, context_.assets.Service(), lock, level_,
+                               platform::PhysicalFileSystem(), jobRoot.Value().View(), undeleted);
+    });
+    if (!deleted) {
+        return deleted.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(deleted.Error())
+                   : End(BakeHlodSaveFailed,
+                         "the HLOD of {} could not be deleted ({}); see the log", options_.level,
+                         ErrorCodeName(deleted.Error()));
+    }
+
+    if (!deleted.Value()) {
+        return End(0, "{} has no saved HLOD", options_.level);
+    }
+
+    if (auto reported = ReportUndeleted(undeleted.View()); !reported) {
+        return Result<int32>::Failure(reported.Error());
+    }
+
+    return undeleted.IsEmpty()
+               ? End(0, "deleted the HLOD of {}", options_.level)
+               : End(BakeHlodSaveFailed,
+                     "the level {} no longer uses its HLOD, but {} files are left; run the same "
+                     "command again after fixing the problems above",
+                     options_.level, undeleted.Size());
+}
+
+Result<void> BakeHlodRun::ReportUndeleted(Span<const HlodUndeletedAsset> undeleted) noexcept {
+    for (const HlodUndeletedAsset& asset : undeleted) {
+        const StringView user =
+            asset.referencers.IsEmpty() ? StringView("nothing") : asset.referencers[0].View();
+        if (auto printed = Line(CommandletStream::Error,
+                                "warning: the old HLOD asset {} could not be deleted ({}, used by "
+                                "{})",
+                                asset.path.View(), ErrorCodeName(asset.error), user);
+            !printed) {
+            return printed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<int32> BakeHlodRun::CheckLevel() noexcept {
     const editor::EditorLevelSession& levels = context_.levels;
-    const AssetId level = levels.LevelId();
-    if (PathOf(level).StartsWith(BakeHlodEngineMount, StringComparison::IgnoreAsciiCase)) {
-        return End(BakeHlodRefused, "{} belongs to the engine, so its HLOD cannot be saved",
-                   options_.level);
+    if (auto refused = RefuseEngineLevel(); !refused || refused.Value() != 0) {
+        return refused;
     }
 
     // 까닭은 레벨을 연 쪽이 경고 로그로 남겼다.
@@ -221,7 +320,7 @@ Result<int32> BakeHlodRun::CheckLevel() noexcept {
     }
 
     const EditorPackageSet& packages = context_.assets.Packages();
-    const EditorPackageInfo* package = packages.Find(level);
+    const EditorPackageInfo* package = packages.Find(level_);
     const PackageUnresolvedImport* lost =
         package != nullptr ? packages.FirstUnresolved(*package) : nullptr;
     if (lost != nullptr) {
@@ -235,8 +334,7 @@ Result<int32> BakeHlodRun::CheckLevel() noexcept {
 }
 
 Result<int32> BakeHlodRun::LockLevel() noexcept {
-    auto held = levelLock_.TryAcquire(context_.assets.Layout().IntermediateDirectory(),
-                                      context_.levels.LevelId());
+    auto held = levelLock_.TryAcquire(context_.assets.Layout().IntermediateDirectory(), level_);
     if (!held) {
         return held.Error() == ErrorCode::OutOfMemory
                    ? Result<int32>::Failure(held.Error())
@@ -287,12 +385,9 @@ Result<int32> BakeHlodRun::Bake() noexcept {
                    ErrorCodeName(read.Error()));
     }
 
-    const AssetId level = context_.levels.LevelId();
-    StringBuilder<BakeHlodPathBytes> jobRoot(allocator_);
-    if (auto made = jobRoot.TryAppendFormat(
-            "{}/Hlod/{}", context_.assets.Layout().IntermediateDirectory(), level.value);
-        !made) {
-        return Result<int32>::Failure(made.Error());
+    auto jobRoot = HlodJobRoot(allocator_, context_.assets.Layout(), level_);
+    if (!jobRoot) {
+        return Result<int32>::Failure(jobRoot.Error());
     }
 
     World& world = *context_.levels.GetWorld();
@@ -304,10 +399,10 @@ Result<int32> BakeHlodRun::Bake() noexcept {
     draft.name = "HlodLevel";
     draft.context = BakeHlodDraftContext;
     platform::FileSystem& files = platform::PhysicalFileSystem();
-    HlodLevelBake bake(allocator_,
-                       HlodLevelBakeDesc{context_.assets.Service(), files, world,
-                                         context_.levels.Level(), level, inputs_.sources,
-                                         inputs_.builders, profile, files, jobRoot.View(), draft});
+    HlodLevelBake bake(allocator_, HlodLevelBakeDesc{context_.assets.Service(), files, world,
+                                                     context_.levels.Level(), level_,
+                                                     inputs_.sources, inputs_.builders, profile,
+                                                     files, jobRoot.Value().View(), draft});
 
     // 진행을 끄면 작업이 열리지 않는다. 굽기는 그대로 한다.
     const Text title = BakeHlodTitle;
@@ -540,16 +635,8 @@ Result<int32> BakeHlodRun::Publish(HlodLevelBake& bake) noexcept {
                          options_.level, ErrorCodeName(published.Error()));
     }
 
-    for (const HlodUndeletedAsset& asset : undeleted) {
-        const StringView user =
-            asset.referencers.IsEmpty() ? StringView("nothing") : asset.referencers[0].View();
-        if (auto printed = Line(CommandletStream::Error,
-                                "warning: the old HLOD asset {} could not be deleted ({}, used by "
-                                "{})",
-                                asset.path.View(), ErrorCodeName(asset.error), user);
-            !printed) {
-            return Result<int32>::Failure(printed.Error());
-        }
+    if (auto reported = ReportUndeleted(undeleted.View()); !reported) {
+        return Result<int32>::Failure(reported.Error());
     }
 
     return End(0, "saved the HLOD of {} to {}", options_.level, bake.Target().dataPath.View());
