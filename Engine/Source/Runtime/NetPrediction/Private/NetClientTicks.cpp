@@ -1,0 +1,172 @@
+#include "NetTickWire.h"
+
+#include <Core/Math/MathUtility.h>
+#include <NetPrediction/NetClientTicks.h>
+#include <NetReplication/NetReplicationMessages.h>
+
+namespace rocks::net {
+namespace {
+
+constexpr uint64 TrackedTicks = 64;
+
+} // namespace
+
+NetClientTicks::NetClientTicks(const NetClientTicksDesc& desc) noexcept
+    : settings_(desc.clock), clock_(desc.clock), firstPacket_(desc.firstPacket),
+      worldEpoch_(desc.worldEpoch) {
+}
+
+void NetClientTicks::SetSettings(const NetTickClockSettings& settings) noexcept {
+    const uint64 tickNs = settings_.tickNs;
+    settings_ = settings;
+    settings_.tickNs = tickNs;
+    ApplyTimeScale();
+}
+
+void NetClientTicks::ApplyTimeScale() noexcept {
+    NetTickClockSettings applied = settings_;
+    // 0이면 tick이 흐르지 않는다. Update가 아무것도 정하지 않는다.
+    if (timeScale_ > 0.0F) {
+        applied.tickNs = static_cast<uint64>(static_cast<double>(settings_.tickNs) /
+                                             static_cast<double>(timeScale_));
+    }
+
+    clock_.SetSettings(applied);
+}
+
+void NetClientTicks::OnServerTick(NetTick tick, uint64 arrivalNs) noexcept {
+    if (tick > newestServerTick_) {
+        newestServerTick_ = tick;
+        serverTickNs_ = arrivalNs;
+    }
+}
+
+NetFrameOutcome NetClientTicks::ReadClock(NetBitReader& reader, uint64 arrivalNs,
+                                          uint64 nowNs) noexcept {
+    NetClockFrame frame;
+    if (!ReadClockFrame(reader, frame)) {
+        return NetFrameOutcome::Rejected;
+    }
+
+    // tick이 같은 둘은 차례를 모른다. 멈춘 서버는 계속 알리므로 뒤바뀌어도 곧 맞는다.
+    if (frame.worldEpoch != (worldEpoch_ & NetWorldEpochMask) || frame.serverTick < newestClock_) {
+        return NetFrameOutcome::Accepted;
+    }
+
+    newestClock_ = frame.serverTick;
+    OnServerTick(frame.serverTick, arrivalNs);
+    if (frame.paused != paused_ || frame.timeScale != timeScale_) {
+        paused_ = frame.paused;
+        timeScale_ = frame.timeScale;
+        ApplyTimeScale();
+        // 멈췄던 시간이 앞섬에 섞이지 않게 한다.
+        clock_.Clear();
+    }
+
+    if (frame.hasMargin) {
+        clock_.OnReport(frame.margin, frame.marginTick, nowNs);
+    }
+
+    return NetFrameOutcome::Accepted;
+}
+
+void NetClientTicks::Start(uint64 roundTripNs, uint64 variationNs, uint64 stepCount,
+                           uint64 nowNs) noexcept {
+    NetTickClockSettings scaled = settings_;
+    if (timeScale_ > 0.0F) {
+        scaled.tickNs = static_cast<uint64>(static_cast<double>(settings_.tickNs) /
+                                            static_cast<double>(timeScale_));
+    }
+
+    // 멈춘 서버의 tick은 그사이 나아가지 않았다.
+    const bool flows = !paused_ && timeScale_ > 0.0F;
+    firstTick_ = NetTickClock::FirstTick(scaled, {.serverTick = newestServerTick_,
+                                                  .arrivalNs = flows ? serverTickNs_ : nowNs,
+                                                  .roundTripNs = roundTripNs,
+                                                  .variationNs = variationNs,
+                                                  .nowNs = nowNs});
+    base_ = firstTick_.value - 1 - stepCount;
+    newestSent_ = NetTick(firstTick_.value - 1);
+    position_ = {.tick = newestSent_};
+    arrived_ = ~uint64{0};
+    started_ = true;
+}
+
+void NetClientTicks::Advance(uint64 stepCount, double alpha) noexcept {
+    if (started_) {
+        position_ = {.tick = TickAt(stepCount), .fraction = alpha};
+    }
+}
+
+bool NetClientTicks::WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 redundancy) noexcept {
+    if (!started_ || position_.tick <= newestSent_) {
+        return false;
+    }
+
+    // 번호가 이어져야 하므로, 도착을 모르는 것 가운데 가장 낡은 것까지 통째로 싣는다.
+    uint64 again = 0;
+    const uint64 sent = newestSent_.value + 1 - firstTick_.value;
+    for (uint64 back = math::Min(math::Min(uint64{redundancy}, sent), TrackedTicks); back > 0;
+         --back) {
+        if ((arrived_ >> (back - 1) & 1) == 0) {
+            again = back;
+            break;
+        }
+    }
+
+    const auto fresh = static_cast<uint64>(position_.tick - newestSent_);
+    const auto count = static_cast<uint32>(math::Min(fresh + again, uint64{NetMaxInputTicks}));
+    WriteInputFrame(packet.BeginFrame(NetFrameKind::Input),
+                    {.worldEpoch = worldEpoch_, .newest = position_.tick, .count = count});
+    packet.Track(
+        NetPacketItem{.kind = NetInputItemKind, .first = position_.tick.ToWire(), .second = count});
+    if (!packet.EndFrame()) {
+        return true;
+    }
+
+    // 상한을 넘어 싣지 못한 것은 보낸 때가 없다.
+    const uint64 stamped = math::Min(fresh, uint64{count});
+    clock_.OnSent(NetTick(position_.tick.value + 1 - stamped), position_, nowNs);
+    arrived_ = fresh < TrackedTicks ? arrived_ << fresh : 0;
+    newestSent_ = position_.tick;
+    return false;
+}
+
+void NetClientTicks::OnPacketFate(const NetPacketFate& fate) noexcept {
+    if (!fate.delivered || fate.number < firstPacket_) {
+        return;
+    }
+
+    for (const NetPacketItem& item : fate.items) {
+        const auto newest = static_cast<uint64>(newestSent_ - NetTick::FromWire(item.first));
+        if (item.kind != NetInputItemKind || newest >= TrackedTicks) {
+            continue;
+        }
+
+        arrived_ |= ((uint64{1} << item.second) - 1) << newest;
+    }
+}
+
+NetClientTickState NetClientTicks::Update(uint64 nowNs) noexcept {
+    NetClientTickState state{.held = !started_, .paused = paused_, .timeScale = timeScale_};
+    if (!started_ || paused_ || timeScale_ <= 0.0F) {
+        held_ = false;
+        return state;
+    }
+
+    const NetTickAdjustment next = clock_.Update(position_, nowNs);
+    counts_.holds += next.held && !held_ ? 1 : 0;
+    held_ = next.held;
+    if (next.jump != 0) {
+        ++counts_.jumps;
+        counts_.jumpedTicks += next.jump;
+        base_ += next.jump;
+        position_.tick = position_.tick + next.jump;
+    }
+
+    state.scale = next.scale;
+    state.held = next.held;
+    return state;
+}
+
+} // namespace rocks::net

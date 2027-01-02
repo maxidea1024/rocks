@@ -1,0 +1,80 @@
+#include "NetTickWire.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Time/GameClock.h>
+#include <NetReplication/NetReplicationMessages.h>
+
+namespace rocks::net {
+namespace {
+
+constexpr uint32 CountBits = 4;
+constexpr uint32 MarginBits = 12;
+constexpr double MarginUnits = 16.0;
+constexpr int32 MarginZero = 1 << (MarginBits - 1);
+
+static_assert(NetMaxInputTicks == 1U << CountBits);
+
+NetTick ReadTick(NetBitReader& reader) noexcept {
+    return NetTick::FromWire(static_cast<uint32>(reader.ReadBits(NetSequenceWireBits)));
+}
+
+bool EndsHere(NetBitReader& reader) noexcept {
+    reader.AlignToByte();
+    return !reader.HasFailed() && reader.RemainingBits() == 0;
+}
+
+} // namespace
+
+void WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame) noexcept {
+    writer.WriteBits(frame.worldEpoch & NetWorldEpochMask, NetWorldEpochBits);
+    writer.WriteBits(frame.newest.ToWire(), NetSequenceWireBits);
+    writer.WriteBits(frame.count - 1, CountBits);
+}
+
+bool ReadInputFrame(NetBitReader& reader, NetInputFrame& frame) noexcept {
+    frame.worldEpoch = static_cast<uint8>(reader.ReadBits(NetWorldEpochBits));
+    frame.newest = ReadTick(reader);
+    frame.count = static_cast<uint32>(reader.ReadBits(CountBits)) + 1;
+    // 0번 tick은 없다.
+    return EndsHere(reader) && frame.newest.value >= frame.count;
+}
+
+void WriteClockFrame(NetBitWriter& writer, const NetClockFrame& frame) noexcept {
+    writer.WriteBits(frame.worldEpoch & NetWorldEpochMask, NetWorldEpochBits);
+    writer.WriteBits(frame.serverTick.ToWire(), NetSequenceWireBits);
+    writer.WriteBool(frame.paused);
+    writer.WriteBool(frame.timeScale != 1.0F);
+    if (frame.timeScale != 1.0F) {
+        writer.WriteFloat(frame.timeScale);
+    }
+
+    writer.WriteBool(frame.hasMargin);
+    if (frame.hasMargin) {
+        // 내림이다. 여유가 잰 것보다 커 보이지 않는다.
+        const auto units = math::Clamp(static_cast<int32>(math::Floor(frame.margin * MarginUnits)),
+                                       -MarginZero, MarginZero - 1);
+        writer.WriteBits(static_cast<uint32>(units + MarginZero), MarginBits);
+        writer.WriteBits(frame.marginTick.ToWire(), NetSequenceWireBits);
+    }
+}
+
+bool ReadClockFrame(NetBitReader& reader, NetClockFrame& frame) noexcept {
+    frame.worldEpoch = static_cast<uint8>(reader.ReadBits(NetWorldEpochBits));
+    frame.serverTick = ReadTick(reader);
+    frame.paused = reader.ReadBool();
+    frame.timeScale = reader.ReadBool() ? reader.ReadFloat() : 1.0F;
+    frame.hasMargin = reader.ReadBool();
+    if (frame.hasMargin) {
+        const auto units = static_cast<int32>(reader.ReadBits(MarginBits)) - MarginZero;
+        frame.margin = static_cast<double>(units) / MarginUnits;
+        frame.marginTick = ReadTick(reader);
+    }
+
+    // NaN은 견주기에서 거짓이다.
+    const bool isScale =
+        frame.timeScale >= 0.0F && frame.timeScale <= static_cast<float>(GameClock::MaxTimeScale);
+    return EndsHere(reader) && isScale && frame.serverTick.IsValid() &&
+           (!frame.hasMargin || frame.marginTick.IsValid());
+}
+
+} // namespace rocks::net

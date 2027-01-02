@@ -3,6 +3,7 @@
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetReplication/NetObjectReference.h>
+#include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetSchema.h>
 
 // State frame의 문법이다(Docs/Design/GameNetworking 7.9절). 쓰는 쪽과 읽는 쪽이 함께 쓴다.
@@ -49,8 +50,6 @@ inline constexpr uint32 NetRecordSumBits = 32;
 // 송신 기록의 회차다(NetPacketItem::id의 위 4 bit). 같은 순번 안에서 처음부터 다시 보내기도 하므로
 // 받는 쪽은 회차까지 같아야 앞의 것을 다 받았다고 본다.
 inline constexpr uint32 NetRecordEpochBits = 4;
-// State와 Rpc frame의 머리에 적는 월드 번호의 폭이다.
-inline constexpr uint32 NetWorldEpochBits = 4;
 // 객체의 RPC 흐름의 회차다(8.14절).
 inline constexpr uint32 NetRpcStreamBits = 8;
 
