@@ -168,7 +168,7 @@ Result<void> DuplicateInstances::CaptureOne(PrefabPlacementSync& sync,
 Result<void> DuplicateInstances::Capture(PrefabPlacementSync& sync,
                                          const PlacedPrefabServices& services,
                                          Span<const PlacedPrefabTarget> sources,
-                                         PlacedPrefabFailure* failure) noexcept {
+                                         PlacedPrefabFailure* failure, StringView action) noexcept {
     for (usize index = 0; index < sources.Size(); ++index) {
         PlacedPrefabRefusal refusal = PlacedPrefabRefusal::None;
         auto captured = CaptureOne(sync, services, sources[index], refusal);
@@ -182,8 +182,8 @@ Result<void> DuplicateInstances::Capture(PrefabPlacementSync& sync,
 
         if (refusal != PlacedPrefabRefusal::None) {
             Log::Warning(LogEditorBackend,
-                         "Prefab instance {Instance} cannot be duplicated: {Reason}",
-                         sources[index].instanceGuid, InstanceRefusalText(refusal));
+                         "Prefab instance {Instance} cannot be {Action}: {Reason}",
+                         sources[index].instanceGuid, action, InstanceRefusalText(refusal));
         }
 
         return captured;

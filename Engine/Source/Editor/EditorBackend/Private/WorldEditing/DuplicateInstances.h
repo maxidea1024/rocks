@@ -46,12 +46,13 @@ public:
     }
 
     // sources의 지금 상태를 뜬다. World를 바꾸지 않는다. 실패하면 failure(null 가능)에 그 자리와
-    // 까닭을 둔다. 오류: 사라진 인스턴스 StaleHandle, 그대로 복제할 수 없는 인스턴스(밖에 붙음,
-    // 밖을 가리킴, 기록하지 못하는 값) Unsupported(Warning 로그), CapturePrefabPlacementCopy의
-    // 오류, 할당 실패.
+    // 까닭을 둔다. action은 Warning에 쓰는, 하려던 일이다. 오류: 사라진 인스턴스 StaleHandle,
+    // 그대로 복제할 수 없는 인스턴스(밖에 붙음, 밖을 가리킴, 기록하지 못하는 값)
+    // Unsupported(Warning 로그), CapturePrefabPlacementCopy의 오류, 할당 실패.
     Result<void> Capture(PrefabPlacementSync& sync, const PlacedPrefabServices& services,
                          Span<const PlacedPrefabTarget> sources,
-                         PlacedPrefabFailure* failure = nullptr) noexcept;
+                         PlacedPrefabFailure* failure = nullptr,
+                         StringView action = "duplicated") noexcept;
 
     // 뜬 기록이 ids의 Actor를 가리키는 첫 인스턴스의 색인이다. 없으면 IndexNone이다. 오류:
     // 손상된 값, 할당 실패.
