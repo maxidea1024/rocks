@@ -31,6 +31,22 @@ uint64 ScaleTickNs(uint64 tickNs, float scale) noexcept {
         math::Min(static_cast<double>(tickNs) / static_cast<double>(scale), MaxTickNs));
 }
 
+uint32 CountInputTicksThatFit(NetTick first, uint64 wanted, const NetInputHistory* history,
+                              usize remainingBits) noexcept {
+    const NetInputPieces none;
+    const auto most = static_cast<uint32>(math::Min(wanted, uint64{NetMaxInputTicks}));
+    usize bits = NetWorldEpochBits + NetSequenceWireBits + CountBits;
+    for (uint32 count = 0; count < most; ++count) {
+        const NetInputPieces* pieces = history != nullptr ? history->Find(first + count) : nullptr;
+        bits += (pieces != nullptr ? *pieces : none).BitCount();
+        if (bits > remainingBits) {
+            return count;
+        }
+    }
+
+    return most;
+}
+
 uint32 WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame,
                        const NetInputHistory* history) noexcept {
     writer.WriteBits(frame.worldEpoch & NetWorldEpochMask, NetWorldEpochBits);

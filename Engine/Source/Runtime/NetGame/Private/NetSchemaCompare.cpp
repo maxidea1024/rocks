@@ -37,6 +37,11 @@ StringView RegisteredName(TypeRegistry& types, TypeId id) noexcept {
 struct KnownType {
     const NetSchema* fields = nullptr;
     const NetTypeSchema* rpcs = nullptr;
+    const NetInputSchema* input = nullptr;
+
+    uint32 FieldHash(usize field) const noexcept {
+        return input != nullptr ? input->FieldHash(field) : fields->FieldHash(field);
+    }
 
     uint32 RpcCount() const noexcept {
         return rpcs != nullptr ? static_cast<uint32>(rpcs->Rpcs().Size()) : 0;
@@ -50,13 +55,13 @@ KnownType FindSchema(const NetSchemaTable* table, uint64 id) noexcept {
 
     for (uint32 number = 0; number < table->Count(); ++number) {
         if (table->At(number)->Type().Id().high == id) {
-            return {&table->At(number)->Schema(), table->At(number).Get()};
+            return {&table->At(number)->Schema(), table->At(number).Get(), nullptr};
         }
     }
 
     for (const SharedPtr<const NetInputSchema>& input : table->Inputs()) {
         if (input->Type().Id().high == id) {
-            return {&input->Schema(), nullptr};
+            return {&input->Schema(), nullptr, input.Get()};
         }
     }
 
@@ -76,7 +81,7 @@ Result<void> AddFields(const NetSchemaTable* table, NetSchemaDiffType& type,
     type.fieldCount = static_cast<uint32>(schema.Fields().Size());
     type.rpcCount = known.RpcCount();
     for (usize field = 0; field < schema.Fields().Size(); ++field) {
-        const NetSchemaDiffField added{schema.Fields()[field].name, schema.FieldHash(field)};
+        const NetSchemaDiffField added{schema.Fields()[field].name, known.FieldHash(field)};
         if (auto pushed = target.fields.TryPushBack(added); !pushed) {
             return pushed;
         }
@@ -258,7 +263,7 @@ void DescribeFields(const NetSchemaDiff& diff, const NetSchemaDiffType& type, co
         const NetSchema& schema = *ours.fields;
         OwnFields fields;
         for (usize field = 0; field < schema.Fields().Size(); ++field) {
-            fields.Add(schema.Fields()[field].name, schema.FieldHash(field));
+            fields.Add(schema.Fields()[field].name, ours.FieldHash(field));
         }
 
         comparison.Compare(diff.FieldsOf(type), fields, "");

@@ -71,6 +71,15 @@ void NetInputPieces::Write(NetBitWriter& writer) const noexcept {
     }
 }
 
+usize NetInputPieces::BitCount() const noexcept {
+    usize bits = CountBits;
+    for (const NetInputPiece& piece : pieces_) {
+        bits += SlotBits + LengthBits + piece.bitLength;
+    }
+
+    return bits;
+}
+
 bool NetInputPieces::Skip(NetBitReader& reader) noexcept {
     const uint64 count = reader.ReadBits(CountBits);
     if (count > NetMaxInputMembers) {

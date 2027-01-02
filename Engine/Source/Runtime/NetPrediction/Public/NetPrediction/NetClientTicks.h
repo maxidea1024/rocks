@@ -83,8 +83,8 @@ public:
     void Advance(uint64 stepCount, double alpha) noexcept;
 
     // 아직 보내지 않은 tick이 있으면 Input frame을 쓴다. 도착을 모르는 앞의 것을 redundancy개까지
-    // 겹쳐 싣는다. 다 들지 않으면 낡은 것부터 뺀다. history는 그 tick들의 입력이고 조종하는 것이
-    // 없으면 null이다. 자리가 없어 못 썼으면 참이다.
+    // 겹쳐 싣고, 자리가 모자라면 겹친 것부터 뺀다. history는 그 tick들의 입력이고 조종하는 것이
+    // 없으면 null이다. 보낼 것이 남았으면 참이고 다음 패킷에 다시 부른다.
     bool WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 redundancy,
                     const NetInputHistory* history = nullptr) noexcept;
     void OnPacketFate(const NetPacketFate& fate) noexcept;

@@ -39,6 +39,9 @@ struct NetClockFrame {
     NetTick marginTick{};
 };
 
+// 처음 보내는 입력 가운데 first부터 몇 tick이 remainingBits에 함께 드는지다. 낡은 것부터 센다.
+uint32 CountInputTicksThatFit(NetTick first, uint64 wanted, const NetInputHistory* history,
+                              usize remainingBits) noexcept;
 // 새 것부터 들어가는 데까지 쓰고 그 수를 돌려준다. history에 없는 tick은 조각이 없다. 가장 새 것도
 // 들어가지 않으면 writer가 넘치고 0이다.
 uint32 WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame,

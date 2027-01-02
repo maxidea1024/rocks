@@ -51,6 +51,9 @@ public:
         return hash_;
     }
 
+    // 멤버 하나의 배치와 눌림 표시를 줄인 값이다. 거절된 까닭을 찾을 때 견준다.
+    ROCKS_NETREPLICATION_API uint32 FieldHash(usize field) const noexcept;
+
     usize StateSize() const noexcept {
         return schema_->StateSize();
     }

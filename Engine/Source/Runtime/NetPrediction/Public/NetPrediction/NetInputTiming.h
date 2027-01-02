@@ -9,6 +9,7 @@ namespace rocks::net {
 enum class NetInputArrival : uint8 {
     Waiting,   // 첫 사본이고 아직 그 tick을 돌리지 않았다. queue에 넣는다
     Late,      // 첫 사본이지만 그 tick을 이미 돌렸다
+    TooLate,   // 기억하는 것보다 낡아 첫 사본인지 모른다. 버린다
     TooEarly,  // queue의 깊이보다 먼 tick이다. 버린다
     Duplicate, // 이미 받은 것의 사본이다. 아무 일도 하지 않는다
 };

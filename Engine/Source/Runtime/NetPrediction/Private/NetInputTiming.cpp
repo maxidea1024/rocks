@@ -50,7 +50,7 @@ NetInputArrival NetInputTiming::Arrive(NetTick tick, uint64 arrivalNs) noexcept 
 
     if (ahead <= -int64{RememberedTicks}) {
         AddMargin(-static_cast<double>(RememberedTicks), tick, arrivalNs);
-        return NetInputArrival::Late;
+        return NetInputArrival::TooLate;
     }
 
     Entry& entry = EntryOf(tick);

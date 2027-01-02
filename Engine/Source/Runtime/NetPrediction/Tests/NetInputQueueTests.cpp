@@ -469,51 +469,165 @@ TEST(NetInputLink_TheServerStepsWithWhatTheClientUsed) {
     CHECK(history.Value()->Find(client.TickAt(61)) == nullptr);
 }
 
-// 큰 입력은 겹쳐 싣는 낡은 것부터 빠진다.
-TEST(NetInputLink_DropsTheOldestWhenThePacketIsFull) {
+// 패킷에 다 들지 않는 입력이다. 처음 보내는 것은 나뉘어 모두 가고, 빠지는 것은 겹친 것뿐이다.
+TEST(NetInputLink_SplitsWhatIsNewAndDropsOnlyTheRepeats) {
     Scene scene;
-    NetClientTicks client({.clock = {.tickNs = 1'000}, .firstPacket = 0});
+    NetClientTicks client({.clock = {.tickNs = 1'000}});
     client.OnServerTick(NetTick(100), 1);
     client.Start(0, 0, 0, 1);
     auto history = UniquePtr<NetInputHistory>::TryMake(NetAllocator());
     REQUIRE(history);
-    for (uint64 step = 1; step <= 10; ++step) {
+    const auto record = [&](uint64 step) noexcept {
         NetInputPieces& pieces = history.Value()->Begin(client.TickAt(step));
         for (uint8 slot = 0; slot < 4; ++slot) {
-            scene.Put(pieces, slot, Hold(static_cast<float>(step)));
+            scene.Put(pieces, slot, step == 1 ? Press(1.0f) : Hold(static_cast<float>(step)));
         }
-    }
-
-    client.Advance(10, 0.0);
-    uint8 small[200]{};
-    NetPacketWriter packet(Span<uint8>(small), 4);
-    CHECK(!client.WriteInput(packet, 1, 3, history.Value().Get()));
-    REQUIRE(packet.Items().Size() == 1);
-    const uint32 count = static_cast<uint32>(packet.Items()[0].second);
-    CHECK((count > 1 && count < 10));
-
-    // 읽는 쪽에는 가장 새 것부터 이어진 번호로 온전히 닿는다.
+    };
     NetServerTicks server({.tickNs = 1'000});
     server.Start(NetTick(100));
     REQUIRE(server.Inputs().TryAdd(scene.move));
-    NetFrameReader frames(packet.Body());
-    NetFrameView frame;
-    REQUIRE(frames.Next(frame));
-    NetBitReader reader(frame.content);
-    CHECK(server.ReadInput(reader, 1, scene.context) == NetFrameOutcome::Accepted);
+    // 더 쓸 것이 있는지와 실은 tick의 수를 돌려준다.
+    struct Written {
+        bool more = false;
+        uint64 newest = 0;
+        uint64 count = 0;
+    };
+    const auto write = [&](usize capacity) noexcept {
+        uint8 bytes[1'200]{};
+        NetPacketWriter packet(Span<uint8>(bytes, capacity), 4);
+        Written written{.more = client.WriteInput(packet, 1, 3, history.Value().Get())};
+        if (!packet.Items().IsEmpty()) {
+            written.newest = packet.Items()[0].first;
+            written.count = packet.Items()[0].second;
+        }
+
+        NetFrameReader frames(packet.Body());
+        NetFrameView frame;
+        while (frames.Next(frame)) {
+            NetBitReader reader(frame.content);
+            CHECK(server.ReadInput(reader, 1, scene.context) == NetFrameOutcome::Accepted);
+        }
+
+        return written;
+    };
+
     for (uint64 step = 1; step <= 10; ++step) {
-        server.Run(client.TickAt(step), 1, scene.context);
-        const bool carried = step > 10 - count;
-        CHECK((server.Inputs().Group().At(0).source == NetInputSource::Received) == carried);
+        record(step);
     }
 
-    // 가장 새 것도 들지 않으면 다음 패킷을 기다린다.
+    client.Advance(10, 0.0);
+    // 하나도 들지 않으면 다음 패킷을 기다린다.
+    Written written = write(12);
+    CHECK((written.more && written.count == 0));
+    uint32 packets = 0;
+    uint64 newest = 100;
+    do {
+        written = write(200);
+        CHECK((written.newest > newest && written.count >= written.newest - newest));
+        newest = written.newest;
+        ++packets;
+    } while (written.more && packets < 20);
+
+    CHECK((packets > 1 && packets < 10 && newest == 110));
+    for (uint64 step = 1; step <= 10; ++step) {
+        server.Run(client.TickAt(step), 1, scene.context);
+        CHECK(server.Inputs().Group().At(0).source == NetInputSource::Received);
+        InputMove input;
+        REQUIRE(scene.move->Store(server.Inputs().Group().StateOf(0), &input, scene.context));
+        CHECK(input.jump == (step == 1));
+    }
+
+    CHECK((server.Counts().late == 0 && server.Counts().missed == 0));
+
+    // 하나는 늘 들지만 겹친 셋까지는 들지 않는다.
+    record(11);
     client.Advance(11, 0.0);
-    scene.Put(history.Value()->Begin(client.TickAt(11)), 0, Hold(1.0f));
-    uint8 tiny[12]{};
-    NetPacketWriter full(Span<uint8>(tiny), 4);
-    CHECK(client.WriteInput(full, 1, 3, history.Value().Get()));
-    CHECK((full.FrameCount() == 0 && full.Items().IsEmpty()));
+    written = write(120);
+    CHECK((!written.more && written.newest == 111 && written.count >= 1 && written.count < 4));
+    record(12);
+    client.Advance(12, 0.0);
+    written = write(1'200);
+    CHECK((!written.more && written.newest == 112 && written.count == 4));
+}
+
+// 기억하는 것보다 낡은 사본은 몇 번 와도 세지 않는다.
+TEST(NetInputQueue_IgnoresWhatIsTooOldToKnow) {
+    Scene scene;
+    Queue server(scene);
+    for (uint32 step = 0; step < 64; ++step) {
+        (void)server.Step();
+    }
+
+    server.Arrive(100, Press(1.0f));
+    server.Arrive(100, Press(1.0f));
+    CHECK(server.queue.Group().Counts().lostEdges == 0);
+    server.Arrive(101, Press(1.0f));
+    server.Arrive(101, Press(1.0f));
+    CHECK(server.queue.Group().Counts().lostEdges == 1);
+}
+
+// 클라이언트가 앞 tick부터 다시 돌릴 때 뒤의 값이 섞이지 않는다.
+TEST(NetInputGroup_NeverRepeatsAValueFromTheFuture) {
+    Scene scene;
+    NetInputGroup group;
+    REQUIRE(group.TryAdd(0, scene.move));
+    const InputMove input = Hold(9.0f);
+    REQUIRE(group.Capture(0, NetTick(50), &input, scene.context));
+    group.Advance(NetTick(45), nullptr, scene.context);
+    CHECK(group.At(0).source == NetInputSource::Neutral);
+}
+
+TEST(NetInputGroup_LimitsTheRepeatsAndTheMembers) {
+    Scene scene;
+    Queue server(scene);
+    server.queue.SetMaxRepeat(1'000);
+    server.Arrive(101, Hold(3.0f));
+    for (uint32 step = 0; step <= NetInputGroup::MostRepeat; ++step) {
+        CHECK(server.Step().throttle == 3.0f);
+    }
+
+    CHECK(server.Step().throttle == 0.25f);
+
+    NetInputGroup group;
+    REQUIRE((NetMaxInputMembers + 1) * scene.move->MaxBits() <= NetMaxInputTickBits);
+    for (uint8 slot = 0; slot < NetMaxInputMembers; ++slot) {
+        CHECK(group.TryAdd(slot, scene.move));
+    }
+
+    CHECK(group.TryAdd(200, scene.move).Error() == ErrorCode::CapacityExceeded);
+}
+
+// 메모리가 모자란 입력은 잃은 것과 같다. 그 뒤의 것은 온전하다.
+TEST(NetInputQueue_TreatsAShortageAsALoss) {
+    Scene scene;
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    {
+        ScopedNetAllocatorOverride scope(failing);
+        NetInputPieces pieces;
+        scene.Put(pieces, 0, Press(4.0f));
+        bool succeeded = false;
+        for (uint32 attempt = 1; attempt < 100 && !succeeded; ++attempt) {
+            Queue server(scene);
+            (void)server.Step();
+            failing.FailOnAttempt(attempt);
+            server.Arrive(101, pieces); // 늦은 것
+            server.Arrive(102, pieces);
+            failing.DisableFailure();
+            (void)server.Step();
+            (void)server.Step();
+            const NetInputGroupCounts& counts = server.queue.Group().Counts();
+            succeeded = counts.movedEdges == 1 && counts.repeated == 1;
+            CHECK(counts.rejected == 0);
+            server.Arrive(104, pieces);
+            const InputMove input = server.Step();
+            CHECK((input.jump && input.throttle == 4.0f));
+        }
+
+        CHECK(succeeded);
+    }
+
+    CHECK(system.Stats().liveAllocations == 0);
 }
 
 } // namespace net_input_queue_tests_file

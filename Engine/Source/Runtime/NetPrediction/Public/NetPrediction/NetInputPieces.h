@@ -41,6 +41,8 @@ public:
     Result<void> TryAdd(uint8 slot, const NetInputSchema& schema, Span<const uint8> state,
                         const NetValueContext& context) noexcept;
     void Write(NetBitWriter& writer) const noexcept;
+    // Write가 쓰는 bit 수다.
+    usize BitCount() const noexcept;
 
     // 조각들을 읽지 않고 지나간다. 문법이 틀렸으면 거짓이다: 너무 많거나, 모자라거나, 자리가 같은
     // 것이 둘이다.

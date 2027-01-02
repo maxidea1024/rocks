@@ -99,10 +99,10 @@ TEST(NetInputTiming_LateInputsAreNegativeOnce) {
     timing.Start(NetTick(200));
     CHECK(timing.Arrive(NetTick(137), Base) == NetInputArrival::Late);
     CHECK(IsSmallest(timing, Base, -63.0, 137));
-    CHECK(timing.Arrive(NetTick(136), Base) == NetInputArrival::Late);
+    CHECK(timing.Arrive(NetTick(136), Base) == NetInputArrival::TooLate);
     CHECK(IsSmallest(timing, Base, -64.0, 136));
     timing.Start(NetTick(200));
-    CHECK(timing.Arrive(NetTick(1), Base) == NetInputArrival::Late);
+    CHECK(timing.Arrive(NetTick(1), Base) == NetInputArrival::TooLate);
     CHECK(IsSmallest(timing, Base, -64.0, 1));
 }
 
@@ -145,7 +145,8 @@ TEST(NetInputTiming_StaleInputsDoNotEraseWaitingOnes) {
     }
 
     for (uint64 tick = 1; tick <= 200; ++tick) {
-        CHECK(timing.Arrive(NetTick(tick), Base) == NetInputArrival::Late);
+        CHECK(timing.Arrive(NetTick(tick), Base) ==
+              (tick <= 136 ? NetInputArrival::TooLate : NetInputArrival::Late));
     }
 
     for (uint64 tick = 201; tick <= 216; ++tick) {

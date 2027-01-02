@@ -1,5 +1,6 @@
 #include "NetValueTestSupport.h"
 
+#include <ReflectionTestFixtures/InstancedStructFixture.generated.h>
 #include <ReflectionTestFixtures/NetInputFixture.generated.h>
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
 #include <Base/InitializerList.h>
@@ -225,18 +226,24 @@ TEST(NetInputSchema_RefusesWhatAnInputCannotHold) {
     CHECK(NetInputSchema::TryMake(model.Value(), &failure).Error() == ErrorCode::InvalidArgument);
     CHECK(NetInputSchema::TryMake(TypeLease{}).Error() == ErrorCode::InvalidArgument);
 
-    // 메타컴파일러를 거치지 않은 등록이 컨테이너를 담았다.
-    TypeSchema listed = GeneratedType<reflection_fixture::ReplicatedHit>::Schema();
-    listed.flags = listed.flags | static_cast<uint32>(TypeFlags::NetInput);
-    SystemAllocator allocator;
-    TypeRegistry types(allocator);
-    ModuleRegistration bindings(types, allocator);
-    REQUIRE(generated::CoreTypeBindings::RegisterModuleTypes(bindings));
-    REQUIRE(types.RegisterStruct(listed, GeneratedType<reflection_fixture::ReplicatedHit>::Ops()));
-    auto lease = types.AcquireValueType(listed.id, TypeKind::Struct);
-    REQUIRE(lease);
-    CHECK(NetInputSchema::TryMake(lease.Value(), &failure).Error() == ErrorCode::Unsupported);
-    CHECK(failure.member == StringView("bones"));
+    // 메타컴파일러를 거치지 않은 등록이 컨테이너나 강한 참조를 담았다.
+    const auto refuses = [](TypeSchema schema, RuntimeStructOps ops, StringView member) noexcept {
+        schema.flags = schema.flags | static_cast<uint32>(TypeFlags::NetInput);
+        SystemAllocator allocator;
+        TypeRegistry types(allocator);
+        ModuleRegistration bindings(types, allocator);
+        CHECK(generated::CoreTypeBindings::RegisterModuleTypes(bindings));
+        CHECK(types.RegisterStruct(schema, Move(ops)));
+        auto lease = types.AcquireValueType(schema.id, TypeKind::Struct);
+        NetSchemaFailure refused;
+        CHECK((lease &&
+               NetInputSchema::TryMake(lease.Value(), &refused).Error() == ErrorCode::Unsupported));
+        CHECK(refused.member == member);
+    };
+    using Hit = GeneratedType<reflection_fixture::ReplicatedHit>;
+    using Holder = GeneratedType<reflection_fixture::InstancedRefHolder>;
+    refuses(Hit::Schema(), Hit::Ops(), "bones");
+    refuses(Holder::Schema(), Holder::Ops(), "target");
 }
 
 TEST(NetInputSchema_RefusesBrokenBits) {

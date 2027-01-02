@@ -9,6 +9,9 @@ namespace rocks::net {
 namespace {
 
 constexpr uint64 TrackedTicks = 64;
+// 처음 보내는 것을 이만큼까지 싣는다. 한 frame의 스텝과 건너뛰기를 합친 것보다 많다. 더 낡은 것은
+// 닿아도 서버가 쓰지 못한다.
+constexpr uint64 MostUnsentTicks = 32;
 
 } // namespace
 
@@ -113,6 +116,11 @@ bool NetClientTicks::WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 re
         return false;
     }
 
+    if (position_.tick - newestSent_ > int64{MostUnsentTicks}) {
+        newestSent_ = NetTick(position_.tick.value - MostUnsentTicks);
+        arrived_ = NumericLimits<uint64>::Max();
+    }
+
     // 번호가 이어져야 하므로, 도착을 모르는 것 가운데 가장 낡은 것까지 통째로 싣는다.
     uint64 again = 0;
     const uint64 sent = newestSent_.value + 1 - firstTick_.value;
@@ -124,25 +132,35 @@ bool NetClientTicks::WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 re
         }
     }
 
-    const auto fresh = static_cast<uint64>(position_.tick - newestSent_);
+    // 처음 보내는 것은 낡은 것부터 드는 만큼 싣고 나머지는 다음 패킷에 잇는다. 한 frame에 스텝이
+    // 여럿이면 첫 스텝에 눌림이 있다. 자리가 모자라 빼는 것은 겹쳐 싣는 것뿐이다.
+    NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Input);
+    // 하나도 들지 않으면 그 하나가 넘쳐 frame이 취소된다.
+    const uint32 fresh = math::Max(
+        CountInputTicksThatFit(newestSent_ + 1, static_cast<uint64>(position_.tick - newestSent_),
+                               history, bits.RemainingBits()),
+        1U);
+    const NetTick newest = newestSent_ + fresh;
     const uint32 count = WriteInputFrame(
-        packet.BeginFrame(NetFrameKind::Input),
+        bits,
         {.worldEpoch = worldEpoch_,
-         .newest = position_.tick,
+         .newest = newest,
          .count = static_cast<uint32>(math::Min(fresh + again, uint64{NetMaxInputTicks}))},
         history);
     packet.Track(
-        NetPacketItem{.kind = NetInputItemKind, .first = position_.tick.ToWire(), .second = count});
+        NetPacketItem{.kind = NetInputItemKind, .first = newest.ToWire(), .second = count});
     if (!packet.EndFrame()) {
         return true;
     }
 
-    // 상한을 넘어 싣지 못한 것은 보낸 때가 없다.
-    const uint64 stamped = math::Min(fresh, uint64{count});
-    clock_.OnSent(NetTick(position_.tick.value + 1 - stamped), position_, nowNs);
-    arrived_ = fresh < TrackedTicks ? arrived_ << fresh : 0;
-    newestSent_ = position_.tick;
-    return false;
+    // 나뉘어 간 것도 같은 때의 시계로 적는다.
+    const auto left = static_cast<uint64>(position_.tick - newest);
+    clock_.OnSent(newestSent_ + 1,
+                  {.tick = newest, .fraction = static_cast<double>(left) + position_.fraction},
+                  nowNs);
+    arrived_ = arrived_ << fresh;
+    newestSent_ = newest;
+    return left > 0;
 }
 
 void NetClientTicks::OnPacketFate(const NetPacketFate& fate) noexcept {

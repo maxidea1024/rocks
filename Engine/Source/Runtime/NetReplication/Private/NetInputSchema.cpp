@@ -215,6 +215,11 @@ Result<void> NetInputSchema::TryReadNeutral(NetSchemaFailure& failure) noexcept 
     return Result<void>::Success();
 }
 
+uint32 NetInputSchema::FieldHash(usize field) const noexcept {
+    constexpr uint32 EdgeMark = 0x9E3779B9;
+    return schema_->FieldHash(field) ^ (edges_.Test(field) ? EdgeMark : 0);
+}
+
 Span<const uint8> NetInputSchema::Neutral() const noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(neutral_.Data()), StateSize());
 }

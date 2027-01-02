@@ -46,10 +46,10 @@ public:
     void Start(NetTick lastRun) noexcept;
     // 시작하기 전의 것과 다른 월드의 것은 받고 버린다. context는 구성원의 입력을 읽는 데 쓴다.
     NetFrameOutcome ReadInput(NetBitReader& reader, uint64 arrivalNs,
-                              const NetValueContext& context = {}) noexcept;
+                              const NetValueContext& context) noexcept;
     // tick 하나를 돌리기 시작한다. receiveNs는 이 frame이 수신을 시작한 시각이다. 그
     // 뒤로 Inputs().Group()이 이 스텝의 입력이다.
-    void Run(NetTick tick, uint64 receiveNs, const NetValueContext& context = {}) noexcept;
+    void Run(NetTick tick, uint64 receiveNs, const NetValueContext& context) noexcept;
 
     // 이 연결이 조종하는 묶음이다. 스텝 사이에만 구성원을 바꾼다.
     NetInputQueue& Inputs() noexcept {

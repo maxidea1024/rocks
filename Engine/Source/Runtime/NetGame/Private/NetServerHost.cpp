@@ -527,7 +527,7 @@ void NetServerHost::BeginStep(uint64 fixedStepIndex) noexcept {
     ranTick_ = NetTick(tickBase_ + fixedStepIndex + 1);
     for (Entry& entry : players_) {
         if (entry.ticks) {
-            entry.ticks->Run(ranTick_, receiveNs_);
+            entry.ticks->Run(ranTick_, receiveNs_, {});
         }
     }
 
@@ -554,7 +554,7 @@ NetFrameOutcome NetServerHost::OnFrame(NetSessionPlayer& player, NetFrameKind ki
     if (kind == NetFrameKind::Input) {
         for (Entry& entry : players_) {
             if (entry.connectionId == player.Id() && entry.ticks) {
-                return entry.ticks->ReadInput(reader, player.Connection().LastReceiveNs());
+                return entry.ticks->ReadInput(reader, player.Connection().LastReceiveNs(), {});
             }
         }
 

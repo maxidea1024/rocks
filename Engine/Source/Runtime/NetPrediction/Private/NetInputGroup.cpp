@@ -159,8 +159,8 @@ void NetInputGroup::AddLate(NetTick tick, NetTick next, const NetInputPieces& pi
 
         if (tick > entry.valueTick) {
             const Span<uint8> state = Cell(entry, 0);
+            // 눌림은 다음 Advance가 뗀다.
             platform::MemoryCopy(state.Data(), late.Data(), state.Size());
-            schema.ClearEdges(state);
             entry.valueTick = tick;
         }
     }

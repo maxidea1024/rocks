@@ -44,6 +44,18 @@ bool Build(Packet& packet, Write&& write, usize capacity = 64, usize itemLimit =
     return more;
 }
 
+// 더 쓸 것이 없을 때까지 쓰고 마지막 패킷을 남긴다.
+template <class Write>
+void BuildLast(Packet& packet, Write&& write) noexcept {
+    bool more = true;
+    for (uint32 attempt = 0; more && attempt < 8; ++attempt) {
+        packet = {};
+        more = Build(packet, write);
+    }
+
+    CHECK(!more);
+}
+
 template <class Read>
 NetFrameOutcome Open(const Packet& packet, NetFrameKind kind, Read&& read) noexcept {
     NetFrameReader frames(Span<const uint8>(packet.bytes, packet.size));
@@ -61,7 +73,7 @@ NetFrameOutcome Open(const Packet& packet, NetFrameKind kind, Read&& read) noexc
 
 NetFrameOutcome ToServer(NetServerTicks& server, const Packet& packet, uint64 nowNs) noexcept {
     return Open(packet, NetFrameKind::Input,
-                [&](NetBitReader& reader) noexcept { return server.ReadInput(reader, nowNs); });
+                [&](NetBitReader& reader) noexcept { return server.ReadInput(reader, nowNs, {}); });
 }
 
 NetFrameOutcome ToClient(NetClientTicks& client, const Packet& packet, uint64 nowNs) noexcept {
@@ -101,7 +113,7 @@ NetFrameOutcome GiveInput(NetServerTicks& server, Write&& write, uint64 nowNs = 
     NetBitWriter writer{Span<uint8>(bytes)};
     write(writer);
     NetBitReader reader(writer.View());
-    return server.ReadInput(reader, nowNs);
+    return server.ReadInput(reader, nowNs, {});
 }
 
 // Input 하나가 싣는 것을 (newest, count)로 본다.
@@ -139,10 +151,9 @@ TEST(NetClientTicks_SendsEveryTickOnceAndRepeatsWhatMayBeLost) {
     Packet packet;
     const auto write = [&](uint64 steps, uint32 redundancy = 3) noexcept {
         client.Advance(steps, 0.0);
-        packet = {};
-        CHECK(!Build(packet, [&](NetPacketWriter& writer) noexcept {
+        BuildLast(packet, [&](NetPacketWriter& writer) noexcept {
             return client.WriteInput(writer, Second + steps * TickNs, redundancy);
-        }));
+        });
     };
 
     // 아직 돈 스텝이 없다.
@@ -183,9 +194,16 @@ TEST(NetClientTicks_SendsEveryTickOnceAndRepeatsWhatMayBeLost) {
     write(11);
     CHECK(Carries(packet, 111, 2));
 
-    // 한 번에 16개까지다.
-    write(40);
-    CHECK(Carries(packet, 140, 16));
+    // 패킷 하나에 16개까지다. 나머지는 낡은 것부터 다음 패킷에 잇는다.
+    const auto next = [&](uint64 steps) noexcept {
+        client.Advance(steps, 0.0);
+        packet = {};
+        return Build(packet, [&](NetPacketWriter& writer) noexcept {
+            return client.WriteInput(writer, Second, 3);
+        });
+    };
+    CHECK((next(40) && Carries(packet, 127, 16)));
+    CHECK((!next(40) && Carries(packet, 140, 16)));
     write(41, 100);
     CHECK(Carries(packet, 141, 16));
 
@@ -214,6 +232,10 @@ TEST(NetClientTicks_SendsEveryTickOnceAndRepeatsWhatMayBeLost) {
     Settle(client, old, true);
     write(107, 1);
     CHECK(Carries(packet, 207, 2));
+
+    // 32 tick보다 낡은 것은 닿아도 쓰지 못하므로 싣지 않는다.
+    CHECK((next(200) && Carries(packet, 284, 16)));
+    CHECK((!next(200) && Carries(packet, 300, 16)));
 }
 
 // 서버가 잰 여유를 손으로 알린다. 보낸 입력은 그 자리에서 재어진다.
@@ -226,10 +248,9 @@ struct Told {
     NetClientTickState Frame(int32 margin, bool paused = false) noexcept {
         now += TickNs;
         client.Advance(++steps, 0.0);
-        packet = {};
-        CHECK(!Build(packet, [&](NetPacketWriter& writer) noexcept {
+        BuildLast(packet, [&](NetPacketWriter& writer) noexcept {
             return client.WriteInput(writer, now, 0);
-        }));
+        });
         Tell(margin, paused);
         return client.Update(0, 0, now);
     }
@@ -301,24 +322,24 @@ TEST(NetServerTicks_CountsWhatArrives) {
     NetServerTicks server = Server();
     // 시작하기 전의 것은 세지 않는다.
     CHECK(ToServer(server, packet, Second) == NetFrameOutcome::Accepted);
-    server.Run(NetTick(99), Second);
+    server.Run(NetTick(99), Second, {});
     CHECK((server.Counts().missed == 0 && server.SmallestMargin(Second) == nullptr));
     server.Start(NetTick(100));
     CHECK(ToServer(server, packet, Second) == NetFrameOutcome::Accepted);
-    server.Run(NetTick(101), Second + 5 * Ms);
+    server.Run(NetTick(101), Second + 5 * Ms, {});
     REQUIRE(server.SmallestMargin(Second + 5 * Ms) != nullptr);
     CHECK(server.SmallestMargin(Second + 5 * Ms)->value == 0.5);
-    server.Run(NetTick(102), Second + 15 * Ms);
-    server.Run(NetTick(103), Second + 25 * Ms);
+    server.Run(NetTick(102), Second + 15 * Ms, {});
+    server.Run(NetTick(103), Second + 25 * Ms, {});
     CHECK((server.Counts().missed == 1 && server.Counts().gaps == 0));
 
     client.Advance(40, 0.0);
-    CHECK(!Build(packet, [&](NetPacketWriter& writer) noexcept {
+    BuildLast(packet, [&](NetPacketWriter& writer) noexcept {
         return client.WriteInput(writer, Second, 3);
-    }));
+    });
     CHECK(ToServer(server, packet, Second) == NetFrameOutcome::Accepted); // 125–140
     CHECK((server.Counts().tooEarly == 16 && server.Counts().late == 0));
-    server.Run(NetTick(104), Second + 35 * Ms);
+    server.Run(NetTick(104), Second + 35 * Ms, {});
     CHECK(GiveInput(server, [](NetBitWriter& bits) noexcept {
               bits.WriteBits(Epoch & 0xF, 4);
               bits.WriteBits(105, 32);
@@ -475,7 +496,7 @@ TEST(NetTickLink_ClockFollowsThePauseAndTheTimeScale) {
               bits.WriteBits(0, 4);
               bits.WriteBits(0, 5);
           }) == NetFrameOutcome::Accepted);
-    server.Run(NetTick(107), Second + 20 * Ms);
+    server.Run(NetTick(107), Second + 20 * Ms, {});
     REQUIRE(server.SmallestMargin(Second + 20 * Ms) != nullptr);
     CHECK(math::Abs(server.SmallestMargin(Second + 20 * Ms)->value - 1.0) < 1.0e-6);
     // 바뀌면 앞서 잰 것을 버린다. 배율 0은 길이를 바꾸지 않는다.
@@ -517,9 +538,9 @@ TEST(NetTickLink_TheMarginSurvivesTheWire) {
         server.Start(NetTick(1));
         if (early >= 0) {
             CHECK(ToServer(server, input, arrival) == NetFrameOutcome::Accepted);
-            server.Run(NetTick(2), run);
+            server.Run(NetTick(2), run, {});
         } else {
-            server.Run(NetTick(2), run);
+            server.Run(NetTick(2), run, {});
             CHECK(ToServer(server, input, arrival) == NetFrameOutcome::Accepted);
         }
 
@@ -576,7 +597,7 @@ TEST(NetTickLink_KeepsInputsOnTimeThroughLossPauseAndDelay) {
             if (now % (10 * Ms) == 0) {
                 if (!paused) {
                     ++serverTick;
-                    server.Run(serverTick, now);
+                    server.Run(serverTick, now, {});
                 }
 
                 server.SetState(serverTick, paused, 1.0F);
@@ -726,7 +747,7 @@ TEST(NetTickLink_TakesAnyTimeScale) {
     NetServerTicks server = Server();
     server.SetState(NetTick(9), false, 1.0e-30F);
     server.Start(NetTick(9));
-    server.Run(NetTick(10), Second);
+    server.Run(NetTick(10), Second, {});
     CHECK(server.Counts().missed == 1);
 }
 

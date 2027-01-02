@@ -33,7 +33,8 @@ NetFrameOutcome NetServerTicks::ReadInput(NetBitReader& reader, uint64 arrivalNs
         const NetTick tick(frame.newest.value - back);
         const NetInputArrival arrival = timing_.Arrive(tick, arrivalNs);
         inputs_.Receive(tick, arrival, timing_.LastRun() + 1, entries[back], context);
-        counts_.late += arrival == NetInputArrival::Late ? 1 : 0;
+        counts_.late +=
+            arrival == NetInputArrival::Late || arrival == NetInputArrival::TooLate ? 1 : 0;
         counts_.tooEarly += arrival == NetInputArrival::TooEarly ? 1 : 0;
     }
 

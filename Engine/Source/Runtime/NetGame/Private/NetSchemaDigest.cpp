@@ -322,13 +322,6 @@ Result<void> NetSchemaDigest::TryBuild(ObjectRegistry& objects,
         }
 
         bundle.Update(Span<const uint8>(hash.Value().bytes));
-        if (ROCKS_BUILD_RELEASE == 0 && number > 0 &&
-            types_[number - 1].type.high == types_[number].type.high) {
-            Log::Warning(LogNetGame,
-                         "{First} and {Second} have stable IDs that start with the same 8 bytes. A "
-                         "refused client may be told the wrong one of them",
-                         NetTypeName(table.At(number - 1)->Type()), NetTypeName(type.Type()));
-        }
     }
 
     // 입력은 기본값까지 제 해시에 들어 있다.
@@ -345,6 +338,18 @@ Result<void> NetSchemaDigest::TryBuild(ObjectRegistry& objects,
     algo::Sort(types_.View(), [](const NetTypeHash& left, const NetTypeHash& right) noexcept {
         return GuidLess(left.type, right.type);
     });
+    for (usize index = 1; ROCKS_BUILD_RELEASE == 0 && index < types_.Size(); ++index) {
+        if (types_[index - 1].type.high == types_[index].type.high) {
+            const auto first = AcquireNetType(objects.Types(), types_[index - 1].type);
+            const auto second = AcquireNetType(objects.Types(), types_[index].type);
+            Log::Warning(LogNetGame,
+                         "{First} and {Second} have stable IDs that start with the same 8 bytes. A "
+                         "refused client may be told the wrong one of them",
+                         first ? NetTypeName(first.Value()) : StringView("?"),
+                         second ? NetTypeName(second.Value()) : StringView("?"));
+        }
+    }
+
     const ContentHash whole = bundle.Finish();
     for (usize index = 0; index < ContentHash::Bytes; ++index) {
         hash_.bytes[index] = whole.bytes[index];
