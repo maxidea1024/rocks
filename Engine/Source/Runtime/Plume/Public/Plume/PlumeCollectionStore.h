@@ -45,6 +45,8 @@ namespace rocks {
 //
 // 오류 규칙(Set·Get): 없는 이름 NotFound, 타입 다름 TypeMismatch이고 이름마다 한 번 Warning을
 // 남긴다(PUD537). 값은 바꾸지 않는다. 객체 Set은 없다(컬렉션 안 객체·포트는 자산이 정한다).
+// 머티리얼 파라미터 컬렉션에 이어진 항목(레이아웃 IsDriven)의 Set은 Unsupported이고 이름마다 한 번
+// Warning이다(PUD520·PUD564 — 값은 머티리얼 쪽에서 바꾼다). 그 값은 WriteDriven으로만 쓴다.
 // 스레드: 만든 스레드(World 게임 스레드) 전용이다.
 class ROCKS_PLUME_API PlumeCollectionStore {
 public:
@@ -76,6 +78,15 @@ public:
     // 새 layout을 쓴다. 포트 실행 객체는 그대로다.
     // 오류: null이거나 모양이 다르면 InvalidArgument(아무것도 바꾸지 않음).
     Result<void> ResetToLayout(SharedPtr<const PlumeCollectionLayout> layout) noexcept;
+
+    // 레이아웃만 바꾼다(머티리얼 연결 표를 다시 만든 같은 모양 레이아웃 — 12.13.6절). 값·객체·
+    // dirty는 그대로다. 오류: null이거나 모양이 다르면 InvalidArgument(아무것도 바꾸지 않음).
+    Result<void> Relink(SharedPtr<const PlumeCollectionLayout> layout) noexcept;
+
+    // 머티리얼에 이어진 항목의 값을 written에 쓴다(Set 거절을 넘는다 — 12.13.6절). bytes가 지금
+    // 값과 비트까지 같으면 dirty를 세우지 않고 거짓, 바꿨으면 참이다.
+    // 오류: 항목 번호가 범위 밖이거나 bytes 크기가 항목 크기와 다르면 InvalidArgument.
+    Result<bool> WriteDriven(usize entry, Span<const uint8> bytes) noexcept;
 
     // DataPort 매개변수 객체 slot의 포트 실행 객체를 둔다(만든 쪽이 만들 때 한 번 — 그 뒤 바꾸지
     // 않는다). 저장소가 살아 있는 동안 살고, 이 저장소를 읽는 인스턴스들이 함께 쓴다.
@@ -140,6 +151,9 @@ private:
     Result<void> Read(StringView name, PlumeTypeId type, void* bytes, usize size) const noexcept;
     void WarnOnce(StringView name, StringView message, PlumeTypeId actual,
                   PlumeTypeId requested) const noexcept;
+    // name의 첫 경고면 기억하고 참이다(이름마다 한 번 — PUD537).
+    bool FirstWarning(StringView name) const noexcept;
+    void WarnDrivenOnce(StringView name) const noexcept;
 
     Allocator* allocator_;
     SharedPtr<const PlumeCollectionLayout> layout_;

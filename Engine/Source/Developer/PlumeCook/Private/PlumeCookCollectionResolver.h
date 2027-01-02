@@ -82,6 +82,8 @@ private:
     Result<void> OpenOne(StringView space) noexcept;
     Result<void> ReadCollection(Opened& entry) noexcept;
     Result<void> ReadPorts(const Opened& entry) noexcept;
+    // sourceMaterialCollection 연결을 검사한다(12.13.5절). 타입 다름은 Error와 entry.error.
+    Result<void> CheckMaterialLink(Opened& entry) noexcept;
     void LogOnce(StringView space, StringView reason) const noexcept;
 
     Allocator* allocator_;

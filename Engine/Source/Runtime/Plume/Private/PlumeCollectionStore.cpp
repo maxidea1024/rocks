@@ -434,6 +434,12 @@ Result<int32> PlumeCollectionStore::Lookup(StringView name, PlumeTypeId type,
         return Result<int32>::Failure(ErrorCode::TypeMismatch);
     }
 
+    // 머티리얼 컬렉션이 정하는 값이다(UE CheckConflictWithSourceMpc — 이름 비교는 고침, PUD520).
+    if (write && layout_->IsDriven(static_cast<usize>(index))) {
+        WarnDrivenOnce(name);
+        return Result<int32>::Failure(ErrorCode::Unsupported);
+    }
+
     return Result<int32>::Success(index);
 }
 
@@ -470,17 +476,61 @@ Result<void> PlumeCollectionStore::Read(StringView name, PlumeTypeId type, void*
     return Result<void>::Success();
 }
 
-void PlumeCollectionStore::WarnOnce(StringView name, StringView message, PlumeTypeId actual,
-                                    PlumeTypeId requested) const noexcept {
+bool PlumeCollectionStore::FirstWarning(StringView name) const noexcept {
     for (const String& earlier : warned_) {
         if (EqualsIgnoringAsciiCase(earlier.View(), name)) {
-            return;
+            return false;
         }
     }
 
     // 기억하지 못하면(메모리 부족) 다음에 또 낸다 — 경고가 빠지는 것보다 낫다.
     if (auto added = warned_.TryEmplaceBack(*allocator_); added) {
         (void)added.Value()->TryAppend(name);
+    }
+
+    return true;
+}
+
+void PlumeCollectionStore::WarnDrivenOnce(StringView name) const noexcept {
+    if (!FirstWarning(name)) {
+        return;
+    }
+
+    Log::Warning(LogPlume,
+                 "Plume collection {Collection} parameter {Name} is driven by material collection "
+                 "{Material}; set it on the material collection instead",
+                 layout_->Asset(), name, layout_->MaterialCollection());
+}
+
+Result<void> PlumeCollectionStore::Relink(SharedPtr<const PlumeCollectionLayout> layout) noexcept {
+    if (!layout || !layout->SameShape(*layout_)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    layout_ = Move(layout);
+    return Result<void>::Success();
+}
+
+Result<bool> PlumeCollectionStore::WriteDriven(usize entry, Span<const uint8> bytes) noexcept {
+    const Span<const PlumeCollectionLayoutEntry> entries = layout_->Entries();
+    if (entry >= entries.Size() || entries[entry].size != bytes.Size()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    uint8* const at = written_.Data() + entries[entry].offset;
+    if (platform::MemoryCompare(at, bytes.Data(), bytes.Size()) == 0) {
+        return Result<bool>::Success(false);
+    }
+
+    platform::MemoryCopy(at, bytes.Data(), bytes.Size());
+    dirty_ = true;
+    return Result<bool>::Success(true);
+}
+
+void PlumeCollectionStore::WarnOnce(StringView name, StringView message, PlumeTypeId actual,
+                                    PlumeTypeId requested) const noexcept {
+    if (!FirstWarning(name)) {
+        return;
     }
 
     if (actual.IsValid()) {
