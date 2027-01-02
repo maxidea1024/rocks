@@ -11,6 +11,8 @@ namespace rocks::ui {
 
 // 값 범위가 이보다 좁으면 평평한 곡선으로 보고 0–1의 가운데에 둔다(UE KINDA_SMALL_NUMBER).
 inline constexpr double CurveFlatRange = 1.0e-4;
+// 칸을 나눈 보기에서 칸 하나의 격자 칸 수다(UE).
+inline constexpr int32 CurveLaneDivisions = 4;
 
 // 화면에 더한 곡선 하나다(CurveView만 쓴다).
 struct CurveView::Track {

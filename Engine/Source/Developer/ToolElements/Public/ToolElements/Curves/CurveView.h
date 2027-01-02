@@ -8,9 +8,12 @@
 #include <Core/Text/String.h>
 #include <ToolElements/Editing/EditListener.h>
 #include <ToolElements/Editing/PointerGrip.h>
+#include <ToolElements/Curves/CurveAxisLock.h>
+#include <ToolElements/Curves/CurveFlipDirection.h>
 #include <ToolElements/Curves/CurveGridLine.h>
 #include <ToolElements/Curves/CurveHit.h>
 #include <ToolElements/Editing/SelectMode.h>
+#include <ToolElements/Curves/CurvePasteMode.h>
 #include <ToolElements/Curves/CurveSelection.h>
 #include <ToolElements/Curves/CurveSelectionInfo.h>
 #include <ToolElements/Curves/CurveSide.h>
@@ -23,6 +26,7 @@
 #include <ToolElements/Time/TimeTick.h>
 #include <ToolElements/Time/TimeFormat.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Application/Platform.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::ui {
@@ -34,6 +38,9 @@ class CurveCommandBinding;
 class CurveHandleDrag;
 class CurveKeyDrag;
 class CurveKeyInsertion;
+struct BufferedCurve;
+struct CurveKeyChange;
+struct CurveKeyReplacement;
 class LabelPool;
 class MenuAnchor;
 class TextLabel;
@@ -90,6 +97,8 @@ public:
         // 기본 단축키를 쓴다.
         const CommandSet* commandSet = nullptr;
         const BindingManager* bindings = nullptr;
+        // 키를 복사하고 붙일 클립보드다. 비우면 그 명령이 꺼진다.
+        Platform platform{};
     };
 
     using ChangedHandler = Delegate<void()>;
@@ -150,7 +159,17 @@ public:
     // 키를 옮길 때 맞출 간격이다(초·값 단위). 0이면 맞추지 않는다. 음수·비유한은 0으로 본다.
     void SetTimeSnap(double seconds) noexcept;
     void SetValueSnap(double interval) noexcept;
+    // 지금 쓰는 간격이다. 값 스냅이 보이는 격자를 따르는 동안 값 간격은 0이다.
     const CurveSnap& Snap() const noexcept;
+    // 간격을 기억한 채 스냅을 켜고 끈다(UE Input Snapping·Output Snapping). 간격을 정한 적이 없으면
+    // 시간은 한 프레임(프레임이 없으면 0.1초), 값은 보이는 격자 선에 맞춘다.
+    void SetTimeSnapEnabled(bool enabled) noexcept;
+    bool IsTimeSnapEnabled() const noexcept;
+    void SetValueSnapEnabled(bool enabled) noexcept;
+    bool IsValueSnapEnabled() const noexcept;
+    // 키를 끌 때 한 축만 움직이게 한다. 끄는 동안 Shift를 누르면 끈 방향이 먼저다.
+    void SetAxisLock(CurveAxisLock lock) noexcept;
+    CurveAxisLock AxisLock() const noexcept;
     // 넣거나 옮기는 키의 시간이 머물 범위다. 비우면 막지 않는다. 함께 끄는 키는 간격을 지킨 채
     // 경계에서 멈추고, 이미 밖에 있는 키는 더 멀리만 못 간다. 한계 밖은 어둡게 덮는다. 끄는 중에
     // 바꾸면 다음 끌기부터 쓴다. 오류: 비유한이거나 뒤집힌 범위 InvalidArgument(그대로 둔다).
@@ -163,7 +182,8 @@ public:
     // 가리킨 자리의 툴팁 글을 만드는 함수다. 묶지 않으면 이름·시간·값이다. 가로가 시간이 아니거나
     // 값에 단위가 있는 곡선에 쓴다.
     void SetHoverText(HoverTextHandler&& handler) noexcept;
-    // Enter가 키를 넣는 시간이다.
+    // Enter가 키를 넣고 붙인 키가 놓이는 시간이다. 한 번도 정하지 않고 시간 축도 없으면 붙인 키는
+    // 원래 시간에 놓인다.
     void SetCurrentTime(double time) noexcept;
 
     // 접선 손잡이를 보일 키를 고르는 규칙이다. 기본은 고른 키만이다. 끄는 동안 바꾸면 그 끌기는
@@ -176,6 +196,10 @@ public:
     Result<void> Select(const CurveKeyRef& ref, SelectMode mode) noexcept;
     Result<void> SelectAll() noexcept;
     void ClearSelection() noexcept;
+    // 고른 키가 있는 곡선에서 고른 키와 고르지 않은 키를 바꾼다.
+    Result<void> InvertSelection() noexcept;
+    // 현재 시간의 키와 그 앞(Before)이나 뒤(After)의 모든 키를 고른다.
+    Result<void> SelectFromCurrentTime(CurveSide side) noexcept;
     void SetOnSelectionChanged(ChangedHandler&& handler) noexcept;
     // 고른 키들의 공통 값이다. 선택이나 키가 바뀔 때만 다시 계산하므로 프레임마다 읽어도 된다.
     const CurveSelectionInfo& SelectionInfo() const noexcept;
@@ -216,6 +240,45 @@ public:
     bool IsExtrapolation(CurveSide side, CurveExtrapolation value,
                          CurveId curve = CurveId::None) const noexcept;
     bool CanSetExtrapolation(CurveId curve = CurveId::None) const noexcept;
+
+    // 고른 키를 클립보드에 담는다. 고른 키가 없으면 모든 곡선을 담고, 붙일 때 원래 시간에 놓인다.
+    // 키가 없으면 클립보드를 그대로 둔다. 오류: 클립보드가 없으면 NotReady, 할당 실패.
+    Result<void> CopySelected() noexcept;
+    // 담은 뒤 지운다. 고칠 수 없는 키는 담기만 한다.
+    Result<void> CutSelected() noexcept;
+    // 클립보드의 키를 curve에 붙이고 고른다. None이면 고른 키가 있는 곡선, 그것도 없으면 모든
+    // 곡선이다. 첫 키는 현재 시간에 놓인다(SetCurrentTime). 담은 곡선이 여럿이면 이름이 같은
+    // 것끼리 짝짓고 나머지는 순서대로 붙인다. 클립보드에 곡선 키가 없으면 아무 일도 하지 않는다.
+    // 오류: NotReady, 깨진 형식 CorruptData, SetKeyTimeLimit보다 길면 InvalidArgument, 없는 곡선
+    // NotFound, 읽기 전용 Unsupported.
+    //   (void)view->Paste(CurvePasteMode::Merge);
+    Result<void> Paste(CurvePasteMode mode, CurveId curve = CurveId::None) noexcept;
+    bool CanCopy() const noexcept;
+    bool CanPaste() const noexcept;
+    // 고른 키를 가장 가까운 프레임의 곡선 위로 옮긴다(UE Smart Snap). 한 프레임에 여럿이면 가장
+    // 가까운 키만 남는다. 프레임은 시간 형식의 것이고 없으면 시간 스냅 간격이다. 둘 다 없으면
+    // 아무 일도 하지 않는다.
+    Result<void> SnapSelectedToFrames() noexcept;
+    bool CanSnapSelectedToFrames() const noexcept;
+    // 키가 둘 이상인 모든 곡선에서 첫 키(Before)나 마지막 키(After)의 보간과 접선을 반대쪽 끝
+    // 키에 복사한다. 반복하는 곡선의 이음매를 매끄럽게 할 때 쓴다.
+    Result<void> MatchEndTangents(CurveSide from) noexcept;
+    // 모든 곡선을 자기 키의 시간 범위나 값 범위 안에서 거울로 뒤집는다.
+    Result<void> FlipCurves(CurveFlipDirection direction) noexcept;
+    // 고칠 수 있는 곡선이 하나라도 있는지다.
+    bool HasEditableCurve() const noexcept;
+
+    // 고른 키가 있는 곡선(없으면 모든 곡선)을 보관한다(UE Buffer Curves). 이름이 같은 전의 보관은
+    // 대신한다. 보관한 곡선은 이름이 같은 곡선 뒤에 회색으로 보이고, 화면과 함께 사라진다.
+    Result<void> BufferCurves() noexcept;
+    // 보관한 키로 그 곡선들의 키를 바꾼다. 이름이 같은 것끼리 짝짓고, 하나도 맞지 않으면 수가 같을
+    // 때만 순서대로 짝짓는다. swap이면 지금 키를 대신 보관한다. 오류: 짝지을 수 없으면 NotFound.
+    Result<void> ApplyBufferedCurves(bool swap = false) noexcept;
+    usize BufferedCurveCount() const noexcept;
+    // 보관하거나 바꿀 곡선의 수다.
+    usize TargetCurveCount() const noexcept;
+    void SetBufferedCurvesVisible(bool visible) noexcept;
+    bool AreBufferedCurvesVisible() const noexcept;
 
     // 이 화면의 명령 목록이다(CurveViewCommandIds.h). 도구 막대와 메뉴가 같은 것을 쓴다.
     // Initialize 뒤에만 부른다. 화면이 도구 막대보다 오래 살아야 한다.
@@ -277,19 +340,19 @@ private:
         Zoom,
     };
 
-    // Shift를 누른 채 끌 때 묶인 축이다.
-    enum class AxisLock : uint8 {
-        None,
-        Time,
-        Value,
-    };
-
     void ApplyTextContext(const UiHostServices& host) noexcept override;
 
     Track* FindTrack(CurveId curve) const noexcept;
     const CurveKeyView* FindKey(const CurveKeyRef& ref) const noexcept;
     // 그 곡선의 변환이다. 보기 방식(53.12.5절)에 따라 곡선마다 다르다.
     CurveSpace SpaceOf(const Track& track) const noexcept;
+    // 값 범위가 range인 곡선을 그 칸에 놓는 변환이다.
+    CurveSpace MapSpace(const Interval<double>& range, const Box2<float>& lane) const noexcept;
+    // 그 곡선의 키를 옮길 때의 스냅이다. 격자를 따르면 그 곡선의 값으로 바꾼 격자다.
+    CurveSnap SnapOf(const Track& track) const noexcept;
+    bool HasSelectedKey(const Track& track) const noexcept;
+    // 고른 키가 있는 곡선인지다. 고른 키가 없으면 모두 참이다.
+    bool IsSelectionTarget(const Track& track) const noexcept;
     // Stacked에서 그 곡선의 칸(요소 로컬)이다.
     Box2<float> LaneOf(const Track& track) const noexcept;
     // 곡선마다 맞출 값 범위를 다시 잰다. 키를 누르고 있는 동안에는 바꾸지 않는다(끄는 키가 범위를
@@ -304,6 +367,8 @@ private:
     // 곡선 점과 격자·축 글자를 다시 만든다.
     Result<void> Rebuild() noexcept;
     Result<void> RebuildLabels() noexcept;
+    // 보관한 곡선마다 이름이 같은 곡선을 찾아 점을 만든다.
+    Result<void> RebuildBuffered() noexcept;
     // Stacked의 칸 글자다.
     Result<void> BuildLaneLabels() noexcept;
     // pivot은 글자 상자에서 at에 닿는 자리다(0–1).
@@ -324,6 +389,7 @@ private:
     Result<void> PaintLanes(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintGrid(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintGuide(PaintList& list, int32 layer) const noexcept;
+    Result<void> PaintBuffered(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintTrack(PaintList& list, const Track& track, bool hovered,
                             int32 layer) const noexcept;
     Result<void> PaintKeys(PaintList& list, const Track& track, int32 layer) const noexcept;
@@ -352,6 +418,20 @@ private:
     void EndHandleDrag(bool apply) noexcept;
     void FinishMarquee(uint32 user) noexcept;
     Result<void> AddKeys(CurveId only, double at) noexcept;
+    Result<void> RemoveSelected(const Text& label) noexcept;
+    // refs만 고른다.
+    Result<void> SelectOnly(Span<const CurveKeyRef> refs) noexcept;
+    // 한 묶음으로 새 키를 모두 넣은 뒤 옛 키를 지운다. 넣다가 실패하면 처음으로 돌아가고, 지우다
+    // 실패하면 한 데까지 남는다.
+    Result<void> ReplaceKeys(const Text& label, Array<CurveKeyReplacement>& changes) noexcept;
+    // 한 묶음으로 있는 키를 바꾼다. 실패하면 ReplaceKeys와 같다. 비어 있으면 묶음을 열지 않는다.
+    Result<void> ApplyKeyChanges(const Text& label, Span<const CurveKeyChange> changes) noexcept;
+    // track의 지금 곡선을 떠낸다.
+    Result<UniquePtr<BufferedCurve>> MakeBufferedCurve(const Track& track) const noexcept;
+    // 곡선의 이름을 이 화면의 언어로 out에 쓴다. 오류: 할당 실패.
+    Result<void> ReadCurveName(const Track& track, String& out) const noexcept;
+    // Smart Snap이 맞출 간격이다. 0이면 프레임이 없다.
+    double FrameInterval() const noexcept;
     // 새 키를 놓을 시간이다. 스냅과 시간 한계를 따른다.
     double KeyTimeAt(double time) const noexcept;
     Result<void> SetSelectedPlace(Optional<double> time, Optional<double> value) noexcept;
@@ -394,12 +474,23 @@ private:
     // 다른 방식을 보는 동안의 Absolute 값 범위다.
     Interval<double> absoluteValue_;
     CurveSnap snap_;
+    Platform platform_{};
+    // 마지막으로 정한 간격이다. 스냅을 다시 켤 때 쓴다. 0이면 정한 적이 없다.
+    double timeSnapInterval_ = 0;
+    double valueSnapInterval_ = 0;
+    // 사용자가 시간 스냅을 껐다. 시간 축의 형식이 바뀌어도 켜지 않는다.
+    bool timeSnapOff_ = false;
+    // 값 스냅이 보이는 격자를 따르는지와 그 격자의 작은 간격이다(보기의 값 단위).
+    bool valueSnapToGrid_ = false;
+    double valueGridStep_ = 0;
+    CurveAxisLock axisLock_ = CurveAxisLock::None;
     Optional<Interval<double>> keyTimeLimit_;
     Optional<double> valueGuide_;
     HoverTextHandler hoverText_;
     SharedPtr<TimeScale> timeScale_;
     DelegateHandle timeScaleHandle_;
     double currentTime_ = 0;
+    bool hasCurrentTime_ = false;
     CurveSelection selection_;
     CurveTangentVisibility tangentVisibility_ = CurveTangentVisibility::Selected;
     ChangedHandler onViewChanged_;
@@ -414,6 +505,9 @@ private:
     CurveHit menuHit_;
     double menuTime_ = 0;
     SharedPtr<UiTimer> poll_;
+    Array<UniquePtr<BufferedCurve>> buffered_;
+    bool bufferedVisible_ = true;
+    bool bufferedDirty_ = false;
 
     // 화면에 그릴 것이다. viewDirty_면 다음 배치에서 다시 만든다.
     bool viewDirty_ = true;
@@ -445,7 +539,8 @@ private:
     double pressTime_ = 0;
     // 누른 자리가 키인지 손잡이인지다.
     CurveKeyPart pressPart_ = CurveKeyPart::Key;
-    AxisLock lock_ = AxisLock::None;
+    // Shift를 누른 채 끌 때 묶인 축이다.
+    CurveAxisLock shiftLock_ = CurveAxisLock::None;
     CurveSpace zoomStart_;
     UniquePtr<CurveKeyDrag> drag_;
     UniquePtr<CurveHandleDrag> handleDrag_;

@@ -98,7 +98,7 @@ Result<void> AnimationCurveEditorPanel::Build(AnimationCurveEditorPanelArgs&& ar
     root_ = Move(root.Value());
     view_ = Move(view.Value());
     list_ = Move(list.Value());
-    auto done = view_->Initialize({.listener = this});
+    auto done = view_->Initialize({.listener = this, .platform = args_.platform});
     done = done ? view_->SetTimeScale(args_.scale) : Move(done);
     const SharedPtr<AnimationCurveEditorPanel> self = SharedFromThis();
     done = done ? list_->Initialize({.onSelected = Delegate<void()>::CreateWeak(

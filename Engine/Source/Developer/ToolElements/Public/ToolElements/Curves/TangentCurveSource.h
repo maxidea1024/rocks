@@ -34,6 +34,8 @@ public:
     CurveExtrapolation ExtrapolationAfter() const noexcept override;
     Result<CurveKeyHandle> AddKey(double time, double value,
                                   const CurveKeyShape& shape) noexcept override;
+    Result<void> AddKeys(Span<const CurveKeyView> keys,
+                         Array<CurveKeyHandle>& out) noexcept override;
     Result<void> RemoveKeys(Span<const CurveKeyHandle> keys) noexcept override;
     Result<void> MoveKeys(Span<const CurveKeyMove> moves, EditChange change) noexcept override;
     Result<void> EditKeys(Span<const CurveKeyEdit> edits, EditChange change) noexcept override;
@@ -49,8 +51,8 @@ private:
 
     // 밖에서 바뀐 커브에 핸들 표를 맞춘다.
     Result<void> Sync() noexcept;
-    // 지금 키의 작업 사본을 만든다(한 칸 더 넣을 자리도 잡는다).
-    Result<void> BeginWrite(Array<Entry>& entries) noexcept;
+    // 지금 키의 작업 사본을 만든다(extra칸 더 넣을 자리도 잡는다).
+    Result<void> BeginWrite(Array<Entry>& entries, usize extra = 0) noexcept;
     // BeginWrite에 더해 핸들로 찾는 표를 만든다. 읽기 전용이면 Unsupported다.
     Result<void> BeginEdit(Array<Entry>& entries, Array<uint64>& slots) noexcept;
     static Entry* FindEntry(Array<Entry>& entries, Span<const uint64> slots,

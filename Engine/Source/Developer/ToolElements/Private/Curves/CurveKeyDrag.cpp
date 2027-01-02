@@ -157,7 +157,7 @@ Result<void> CurveKeyDrag::Move(usize index, double time, double value, const Cu
         last.time = shift != 0 ? LimitTime(group, start.time,
                                            CurveSnap::Apply(start.time + shift, snap.time))
                                : start.time;
-        last.value = value != 0 ? CurveSnap::Apply(start.value + value, snap.value) : start.value;
+        last.value = value != 0 ? snap.ApplyValue(start.value + value) : start.value;
     }
 
     return Write(group, false, change);

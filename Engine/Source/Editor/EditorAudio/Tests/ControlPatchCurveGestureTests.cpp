@@ -230,7 +230,7 @@ TEST(EditorAudio_ControlPatchCurveExtrapolationMenu) {
           scene.StoredCurve()->preExtrapolation == before);
     CHECK(scene.Undos() == undos + 1 && scene.IsIdle() && scene.IsUntouched());
 
-    row = scene.OpenSubMenu(onCurve, "Pre-Infinity", "Oscillate");
+    row = scene.OpenSubMenu(onCurve, "Pre-Infinity", "Oscillate (Ping Pong)");
     REQUIRE(row != nullptr);
     row->Invoke();
     REQUIRE(scene.Step());

@@ -125,8 +125,9 @@ Result<void> ControlPatchCurveEditor::Initialize(const SharedPtr<ui::TextShaper>
 
     auto built = ui::EnableEllipsis(*title.Value(), allocator_, shaper, ui::SmallFontSize);
     if (built) {
-        built = view.Value()->Initialize(
-            {.listener = this, .timeFormat = {.display = ui::TimeDisplay::Number}});
+        built = view.Value()->Initialize({.listener = this,
+                                          .timeFormat = {.display = ui::TimeDisplay::Number},
+                                          .platform = EditorClipboardPlatform()});
     }
 
     if (built) {

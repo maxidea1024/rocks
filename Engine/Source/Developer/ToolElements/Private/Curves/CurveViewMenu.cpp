@@ -1,3 +1,4 @@
+#include "BufferedCurve.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
@@ -10,6 +11,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -31,6 +33,23 @@ constexpr TextLiteral CurveMenuAllText = Loc("ToolElements.CurveMenu.AllCurves",
 constexpr TextLiteral CurveMenuAddKeyText = Loc("ToolElements.CurveMenu.AddKey", "Add Key");
 constexpr TextLiteral CurveMenuAddKeyTip =
     Loc("ToolElements.CurveMenu.AddKeyToolTip", "Add a key to this curve at the clicked time.");
+constexpr TextLiteral CurveMenuPasteTip =
+    Loc("ToolElements.CurveMenu.PasteToolTip",
+        "Paste the keys from the clipboard into this curve and replace the keys between the first "
+        "and last pasted key.");
+constexpr TextLiteral CurveMenuBufferText =
+    Loc("ToolElements.CurveMenu.Buffer", "Buffer {Curves, plural, one {# Curve} other {# Curves}}",
+        {.note = "Menu entry: store a copy of the curves."});
+constexpr TextLiteral CurveMenuSwapText =
+    Loc("ToolElements.CurveMenu.SwapBuffered",
+        "Swap {Buffered, plural, one {# Buffered Curve} other {# Buffered Curves}} onto "
+        "{Curves, plural, one {# Selected Curve} other {# Selected Curves}}",
+        {.note = "Menu entry: exchange the stored curves with the current ones."});
+constexpr TextLiteral CurveMenuApplyText =
+    Loc("ToolElements.CurveMenu.ApplyBuffered",
+        "Apply {Buffered, plural, one {# Buffered Curve} other {# Buffered Curves}} onto "
+        "{Curves, plural, one {# Selected Curve} other {# Selected Curves}}",
+        {.note = "Menu entry: replace the keys with the stored ones."});
 constexpr TextLiteral CurveMenuBeforeText =
     Loc("ToolElements.CurveMenu.PreInfinity", "Pre-Infinity",
         {.note = "Submenu: how the curve continues before its first key."});
@@ -121,13 +140,20 @@ Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
     const CommandList& commands = commands_->list;
     MenuBuilder menu(context.Value(), menu_.Get());
     const Track* track = FindTrack(menuHit_.curve);
-    if (menuHit_.IsKey() && !selection_.IsEmpty()) {
+    // 키를 고르는 일이 곡선을 고르는 일보다 잦으므로, 곡선 위가 아니면 고른 키의 메뉴다(UE).
+    if (!selection_.IsEmpty() && (track == nullptr || menuHit_.IsKey())) {
         const CurveSelectionInfo& info = SelectionInfo();
         menu.BeginSection(CurveMenuKeysText.Format({{"Keys", info.keyCount}}));
         if (info.editable) {
+            menu.AddCommand(CurveCutCommand, commands);
+            menu.AddCommand(CurvePasteCommand, commands);
+            menu.AddCommand(CurvePasteMergeCommand, commands);
+            menu.AddCommand(CurvePasteRelativeCommand, commands);
+            menu.AddCommand(CurveCopyCommand, commands);
             menu.AddCommand(CurveDeleteKeysCommand, commands);
             menu.AddCommand(CurveFlattenCommand, commands);
             menu.AddCommand(CurveStraightenCommand, commands);
+            menu.AddCommand(CurveSmartSnapCommand, commands);
             menu.AddSeparator();
             menu.AddCommand(CurveInterpAutoCommand, commands, MenuCheckKind::Radio);
             menu.AddCommand(CurveInterpUserCommand, commands, MenuCheckKind::Radio);
@@ -151,6 +177,18 @@ Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
                      }
                  }),
                  .toolTip = CurveMenuAddKeyTip});
+            menu.AddEntry(
+                CommonText::Paste,
+                {.execute = Delegate<void()>::CreateLambda([this, curve]() noexcept {
+                     if (auto pasted = Paste(CurvePasteMode::Overwrite, curve); !pasted) {
+                         Log::Warning(LogCurveMenu, "The curve keys could not be pasted: {Error}",
+                                      ErrorCodeName(pasted.Error()));
+                     }
+                 }),
+                 .canExecute =
+                     Delegate<bool()>::CreateLambda([this]() noexcept { return CanPaste(); }),
+                 .toolTip = CurveMenuPasteTip},
+                {.key = input::Key::V, .control = true});
             menu.AddSeparator();
             menu.AddSubMenu(CurveMenuBeforeText,
                             MenuFill::CreateLambda([this, curve](MenuBuilder& sub) noexcept {
@@ -167,8 +205,22 @@ Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
     } else {
         menu.BeginSection(CurveMenuAllText);
         menu.AddCommand(CurveAddKeysCommand, commands);
+        menu.AddSeparator();
     }
 
+    const usize targets = TargetCurveCount();
+    menu.AddCommand(CurveBufferCommand, commands, MenuCheckKind::None, {},
+                    CurveMenuBufferText.Format({{"Curves", targets}}));
+    if (HasEditableCurve()) {
+        menu.AddCommand(
+            CurveSwapBufferedCommand, commands, MenuCheckKind::None, {},
+            CurveMenuSwapText.Format({{"Buffered", buffered_.Size()}, {"Curves", targets}}));
+        menu.AddCommand(
+            CurveApplyBufferedCommand, commands, MenuCheckKind::None, {},
+            CurveMenuApplyText.Format({{"Buffered", buffered_.Size()}, {"Curves", targets}}));
+    }
+
+    menu.AddSeparator();
     menu.AddCommand(CurveSelectAllCommand, commands);
     menu.AddCommand(CurveFitCommand, commands);
     menu.AddSeparator();

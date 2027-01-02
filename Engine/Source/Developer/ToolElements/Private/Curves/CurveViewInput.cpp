@@ -200,7 +200,7 @@ PointerReply CurveView::OnPress(const PointerEvent& event, Vec2 local) noexcept 
     button_ = event.button;
     pressAt_ = local;
     dragAt_ = local;
-    lock_ = AxisLock::None;
+    shiftLock_ = CurveAxisLock::None;
     pressPart_ = CurveKeyPart::Key;
     pressTime_ = space_.TimeAt(static_cast<double>(local.x));
     for (const auto& track : tracks_) {
@@ -318,8 +318,7 @@ void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
     const Optional<Interval<double>> range = track->source->ValueRange();
     const bool flat = range && range->Size() == 0;
     const double value =
-        flat ? range->min
-             : CurveSnap::Apply(space.ValueAt(static_cast<double>(local.y)), snap_.value);
+        flat ? range->min : SnapOf(*track).ApplyValue(space.ValueAt(static_cast<double>(local.y)));
     const bool keepShape = ModifiersOf(*this, event.userId).control;
     BeginEdit(CurveAddKeyText);
     auto added = insertion_->Insert(*track->source, track->keys.View(), time, value, keepShape);
@@ -463,17 +462,16 @@ bool CurveView::BeginKeyDrag() noexcept {
 }
 
 void CurveView::UpdateKeyDrag(uint32 user, EditChange change) noexcept {
-    Vec2 to = dragAt_;
+    // Shift는 도구 막대에서 고정한 축 대신 끈 방향으로 묶는다(UE GetSnappedPosition).
     if (!ModifiersOf(*this, user).shift) {
-        lock_ = AxisLock::None;
-    } else {
-        if (lock_ == AxisLock::None) {
-            const Vec2 moved = dragAt_ - pressAt_;
-            lock_ = math::Abs(moved.x) >= math::Abs(moved.y) ? AxisLock::Time : AxisLock::Value;
-        }
-
-        (lock_ == AxisLock::Time ? to.y : to.x) = lock_ == AxisLock::Time ? pressAt_.y : pressAt_.x;
+        shiftLock_ = CurveAxisLock::None;
+    } else if (shiftLock_ == CurveAxisLock::None) {
+        const Vec2 moved = dragAt_ - pressAt_;
+        shiftLock_ =
+            math::Abs(moved.x) >= math::Abs(moved.y) ? CurveAxisLock::Time : CurveAxisLock::Value;
     }
+
+    const CurveAxisLock lock = shiftLock_ != CurveAxisLock::None ? shiftLock_ : axisLock_;
 
     for (usize i = 0; i < drag_->CurveCount(); ++i) {
         const Track* track = FindTrack(drag_->CurveAt(i));
@@ -483,12 +481,14 @@ void CurveView::UpdateKeyDrag(uint32 user, EditChange change) noexcept {
 
         // 끄는 동안 화면을 확대해도 누른 자리의 시간·값에서 잰다.
         const CurveSpace space = SpaceOf(*track);
-        const double time =
-            lock_ == AxisLock::Value ? 0.0 : space.TimeAt(static_cast<double>(to.x)) - pressTime_;
-        const double value = lock_ == AxisLock::Time
-                                 ? 0.0
-                                 : space.ValueAt(static_cast<double>(to.y)) - track->pressValue;
-        if (auto moved = drag_->Move(i, time, value, snap_, change); !moved) {
+        const double time = lock == CurveAxisLock::Value
+                                ? 0.0
+                                : space.TimeAt(static_cast<double>(dragAt_.x)) - pressTime_;
+        const double value =
+            lock == CurveAxisLock::Time
+                ? 0.0
+                : space.ValueAt(static_cast<double>(dragAt_.y)) - track->pressValue;
+        if (auto moved = drag_->Move(i, time, value, SnapOf(*track), change); !moved) {
             Log::Warning(LogCurveInput, "The dragged curve keys could not be moved: {Error}",
                          ErrorCodeName(moved.Error()));
         }

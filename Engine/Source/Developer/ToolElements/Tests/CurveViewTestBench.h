@@ -78,6 +78,8 @@ struct Bench {
     CurveId b = CurveId::None;
     // 만들기 전에 켜면 글마다 그림 하나를 그린다.
     bool drawsText = false;
+    // 만들기 전에 채우면 이 클립보드를 쓴다.
+    Platform platform{};
 
     static bool AddKey(LoggedSource& source, double time, double value,
                        CurveInterp interp = CurveInterp::Linear) noexcept {
@@ -101,7 +103,8 @@ struct Bench {
         }
 
         auto made = SharedPtr<CurveView>::TryMake(allocator, allocator, shaper);
-        if (!made || !made.Value()->Initialize({.fontSize = 8, .listener = &log}) ||
+        if (!made ||
+            !made.Value()->Initialize({.fontSize = 8, .listener = &log, .platform = platform}) ||
             !host.Value()->TryAddChild(made.Value())) {
             return false;
         }

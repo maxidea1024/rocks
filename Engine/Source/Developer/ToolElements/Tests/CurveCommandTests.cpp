@@ -340,7 +340,16 @@ TEST(ToolElements_CurveViewMenuFollowsWhatWasClicked) {
     CHECK(Near(static_cast<double>(KeyOf(bench, 0, 1).time), 3.5));
     CHECK(bench.curves[1].Keys().Size() == 2);
 
-    // 빈 곳: 모든 곡선의 명령이다.
+    // 빈 곳: 고른 키가 있으면 그 키의 명령이다(UE).
+    REQUIRE(bench.Click(bench.At(1, 0.8), input::MouseButton::Right));
+    REQUIRE(bench.view->ContextMenuContent() != nullptr);
+    rows.Clear();
+    CollectRows(*bench.view->ContextMenuContent(), rows);
+    CHECK(HasRow(rows, "Delete") && !HasRow(rows, "Add Key"));
+    REQUIRE(bench.Tap(input::Key::Escape));
+    bench.view->ClearSelection();
+
+    // 고른 키가 없으면 모든 곡선의 명령이다.
     REQUIRE(bench.Click(bench.At(1, 0.8), input::MouseButton::Right));
     REQUIRE(bench.view->ContextMenuContent() != nullptr);
     rows.Clear();

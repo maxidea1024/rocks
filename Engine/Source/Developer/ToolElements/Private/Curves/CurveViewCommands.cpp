@@ -56,12 +56,12 @@ constexpr CurveCommandRow CurveCommandRows[] = {
          "Add a key to every curve at the current time."),
      {.key = input::Key::Enter}},
     {CurveNudgeLeftCommand,
-     Loc("ToolElements.CurveCommands.NudgeLeft", "Move Keys Left"),
+     Loc("ToolElements.CurveCommands.NudgeLeft", "Translate Selected Keys Left"),
      Loc("ToolElements.CurveCommands.NudgeLeftToolTip",
          "Move the selected keys one time step to the left."),
      {.key = input::Key::Left, .control = true}},
     {CurveNudgeRightCommand,
-     Loc("ToolElements.CurveCommands.NudgeRight", "Move Keys Right"),
+     Loc("ToolElements.CurveCommands.NudgeRight", "Translate Selected Keys Right"),
      Loc("ToolElements.CurveCommands.NudgeRightToolTip",
          "Move the selected keys one time step to the right."),
      {.key = input::Key::Right, .control = true}},
@@ -115,7 +115,7 @@ constexpr CurveCommandRow CurveCommandRows[] = {
          "jump."),
      {}},
     {CurveExtrapolateBeforeOscillateCommand,
-     Loc("ToolElements.CurveCommands.ExtrapolateBeforeOscillate", "Oscillate"),
+     Loc("ToolElements.CurveCommands.ExtrapolateBeforeOscillate", "Oscillate (Ping Pong)"),
      Loc("ToolElements.CurveCommands.ExtrapolateBeforeOscillateToolTip",
          "Pre-Infinity: play the curve back and forth."),
      {}},
@@ -141,7 +141,7 @@ constexpr CurveCommandRow CurveCommandRows[] = {
          "jump."),
      {}},
     {CurveExtrapolateAfterOscillateCommand,
-     Loc("ToolElements.CurveCommands.ExtrapolateAfterOscillate", "Oscillate"),
+     Loc("ToolElements.CurveCommands.ExtrapolateAfterOscillate", "Oscillate (Ping Pong)"),
      Loc("ToolElements.CurveCommands.ExtrapolateAfterOscillateToolTip",
          "Post-Infinity: play the curve back and forth."),
      {}},
@@ -174,18 +174,127 @@ constexpr CurveCommandRow CurveCommandRows[] = {
      Loc("ToolElements.CurveCommands.TangentsNoneToolTip", "Hide all tangent handles."),
      {}},
     {CurveViewAbsoluteCommand,
-     Loc("ToolElements.CurveCommands.ViewAbsolute", "Absolute View"),
+     Loc("ToolElements.CurveCommands.ViewAbsolute", "Absolute View Mode"),
      Loc("ToolElements.CurveCommands.ViewAbsoluteToolTip",
          "Show all curves on the same value axis."),
      {}},
     {CurveViewNormalizedCommand,
-     Loc("ToolElements.CurveCommands.ViewNormalized", "Normalized View"),
+     Loc("ToolElements.CurveCommands.ViewNormalized", "Normalized View Mode"),
      Loc("ToolElements.CurveCommands.ViewNormalizedToolTip",
          "Scale each curve to its own value range."),
      {}},
     {CurveViewStackedCommand,
-     Loc("ToolElements.CurveCommands.ViewStacked", "Stacked View"),
+     Loc("ToolElements.CurveCommands.ViewStacked", "Stacked View Mode"),
      Loc("ToolElements.CurveCommands.ViewStackedToolTip", "Show each curve in its own lane."),
+     {}},
+    {CurveCutCommand,
+     CommonText::Cut,
+     Loc("ToolElements.CurveCommands.CutToolTip",
+         "Copy the selected keys to the clipboard and delete them."),
+     {.key = input::Key::X, .control = true}},
+    {CurveCopyCommand,
+     CommonText::Copy,
+     Loc("ToolElements.CurveCommands.CopyToolTip",
+         "Copy the selected keys, or all curves when no key is selected."),
+     {.key = input::Key::C, .control = true}},
+    {CurvePasteCommand,
+     CommonText::Paste,
+     Loc("ToolElements.CurveCommands.PasteToolTip",
+         "Paste the keys from the clipboard and replace the keys between the first and last pasted "
+         "key."),
+     {.key = input::Key::V, .control = true}},
+    {CurvePasteMergeCommand,
+     Loc("ToolElements.CurveCommands.PasteMerge", "Paste & Merge"),
+     Loc("ToolElements.CurveCommands.PasteMergeToolTip",
+         "Paste the keys from the clipboard and keep the keys between them."),
+     {.key = input::Key::V, .shift = true, .control = true}},
+    {CurvePasteRelativeCommand,
+     Loc("ToolElements.CurveCommands.PasteRelative", "Paste Relative"),
+     Loc("ToolElements.CurveCommands.PasteRelativeToolTip",
+         "Paste the keys from the clipboard and align them to the nearest key to the left of the "
+         "current time."),
+     {.key = input::Key::V, .alt = true}},
+    {CurveInvertSelectionCommand,
+     Loc("ToolElements.CurveCommands.InvertSelection", "Invert Selection"),
+     Loc("ToolElements.CurveCommands.InvertSelectionToolTip",
+         "Invert the selection of keys on curves with selected keys."),
+     {.key = input::Key::I, .control = true}},
+    {CurveSelectForwardCommand,
+     Loc("ToolElements.CurveCommands.SelectForward", "Select All Keys Forward"),
+     Loc("ToolElements.CurveCommands.SelectForwardToolTip",
+         "Select all keys forward from the current time."),
+     {.key = input::Key::RightBracket, .control = true}},
+    {CurveSelectBackwardCommand,
+     Loc("ToolElements.CurveCommands.SelectBackward", "Select All Keys Backward"),
+     Loc("ToolElements.CurveCommands.SelectBackwardToolTip",
+         "Select all keys backward from the current time."),
+     {.key = input::Key::LeftBracket, .control = true}},
+    {CurveToggleTimeSnapCommand,
+     Loc("ToolElements.CurveCommands.ToggleTimeSnap", "Input Snapping"),
+     Loc("ToolElements.CurveCommands.ToggleTimeSnapToolTip", "Toggle Time Snapping"),
+     {}},
+    {CurveToggleValueSnapCommand,
+     Loc("ToolElements.CurveCommands.ToggleValueSnap", "Output Snapping"),
+     Loc("ToolElements.CurveCommands.ToggleValueSnapToolTip", "Toggle Value Snapping"),
+     {}},
+    {CurveSmartSnapCommand,
+     Loc("ToolElements.CurveCommands.SmartSnap", "Smart Snap"),
+     Loc("ToolElements.CurveCommands.SmartSnapToolTip",
+         "Snap the selected keys to the closest whole frame. Each key is placed where the curve "
+         "crosses that frame."),
+     {.key = input::Key::H, .control = true}},
+    {CurveMatchLastToFirstCommand,
+     Loc("ToolElements.CurveCommands.MatchLastToFirst", "Match Last Tangent To First"),
+     Loc("ToolElements.CurveCommands.MatchLastToFirstToolTip",
+         "Match the tangents of the last key to those of the first key."),
+     {}},
+    {CurveMatchFirstToLastCommand,
+     Loc("ToolElements.CurveCommands.MatchFirstToLast", "Match First Tangent To Last"),
+     Loc("ToolElements.CurveCommands.MatchFirstToLastToolTip",
+         "Match the tangents of the first key to those of the last key."),
+     {}},
+    {CurveFlipHorizontalCommand,
+     Loc("ToolElements.CurveCommands.FlipHorizontal", "Flip Curve Horizontal"),
+     Loc("ToolElements.CurveCommands.FlipHorizontalToolTip",
+         "Flip every curve horizontally within its keys."),
+     {}},
+    {CurveFlipVerticalCommand,
+     Loc("ToolElements.CurveCommands.FlipVertical", "Flip Curve Vertical"),
+     Loc("ToolElements.CurveCommands.FlipVerticalToolTip",
+         "Flip every curve vertically within its values."),
+     {}},
+    {CurveBufferCommand,
+     Loc("ToolElements.CurveCommands.Buffer", "Buffer Curves"),
+     Loc("ToolElements.CurveCommands.BufferToolTip",
+         "Store a copy of the selected curves which can be applied back onto themselves."),
+     {}},
+    {CurveSwapBufferedCommand,
+     Loc("ToolElements.CurveCommands.SwapBuffered", "Swap Buffered Curves"),
+     Loc("ToolElements.CurveCommands.SwapBufferedToolTip",
+         "Apply the buffered curves to the curves they were stored from and store the current "
+         "curves in the buffer."),
+     {}},
+    {CurveApplyBufferedCommand,
+     Loc("ToolElements.CurveCommands.ApplyBuffered", "Apply Buffered Curves"),
+     Loc("ToolElements.CurveCommands.ApplyBufferedToolTip",
+         "Apply the buffered curves to the curves they were stored from."),
+     {}},
+    {CurveShowBufferedCommand,
+     Loc("ToolElements.CurveCommands.ShowBuffered", "Buffered Curves"),
+     Loc("ToolElements.CurveCommands.ShowBufferedToolTip",
+         "Show buffered curves for the selected curves."),
+     {}},
+    {CurveAxisBothCommand,
+     Loc("ToolElements.CurveCommands.AxisBoth", "Both"),
+     Loc("ToolElements.CurveCommands.AxisBothToolTip", "Move keys in both the X and Y directions."),
+     {}},
+    {CurveAxisTimeCommand,
+     Loc("ToolElements.CurveCommands.AxisTime", "X Only"),
+     Loc("ToolElements.CurveCommands.AxisTimeToolTip", "Move keys only in the X direction."),
+     {}},
+    {CurveAxisValueCommand,
+     Loc("ToolElements.CurveCommands.AxisValue", "Y Only"),
+     Loc("ToolElements.CurveCommands.AxisValueToolTip", "Move keys only in the Y direction."),
      {}},
 };
 
@@ -298,6 +407,160 @@ Result<void> MapKeyCommands(CommandList& list, CurveView* view) noexcept {
         mapped = MapButton(
             list, CurveNudgeRightCommand, [view]() noexcept { Report(view->NudgeSelected(1)); },
             canEdit(), true);
+    }
+
+    return mapped;
+}
+
+Result<void> MapClipboardCommands(CommandList& list, CurveView* view) noexcept {
+    struct Paste {
+        Guid id;
+        CurvePasteMode mode;
+    };
+    constexpr Paste pastes[] = {
+        {CurvePasteCommand, CurvePasteMode::Overwrite},
+        {CurvePasteMergeCommand, CurvePasteMode::Merge},
+        {CurvePasteRelativeCommand, CurvePasteMode::Relative},
+    };
+    auto mapped = MapButton(
+        list, CurveCutCommand, [view]() noexcept { Report(view->CutSelected()); },
+        Delegate<bool()>::CreateLambda(
+            [view]() noexcept { return view->CanCopy() && view->SelectionInfo().editable; }));
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveCopyCommand, [view]() noexcept { Report(view->CopySelected()); },
+            Delegate<bool()>::CreateLambda([view]() noexcept { return view->CanCopy(); }));
+    }
+
+    for (const Paste& entry : pastes) {
+        const CurvePasteMode mode = entry.mode;
+        if (mapped) {
+            mapped = MapButton(
+                list, entry.id, [view, mode]() noexcept { Report(view->Paste(mode)); },
+                Delegate<bool()>::CreateLambda([view]() noexcept { return view->CanPaste(); }));
+        }
+    }
+
+    const auto hasTarget = [view]() noexcept { return view->TargetCurveCount() > 0; };
+    const auto canApply = [view]() noexcept {
+        return view->BufferedCurveCount() > 0 && view->HasEditableCurve();
+    };
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveBufferCommand, [view]() noexcept { Report(view->BufferCurves()); },
+            Delegate<bool()>::CreateLambda(hasTarget));
+    }
+
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveSwapBufferedCommand,
+            [view]() noexcept { Report(view->ApplyBufferedCurves(true)); },
+            Delegate<bool()>::CreateLambda(canApply));
+    }
+
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveApplyBufferedCommand,
+            [view]() noexcept { Report(view->ApplyBufferedCurves()); },
+            Delegate<bool()>::CreateLambda(canApply));
+    }
+
+    if (mapped) {
+        mapped = MapChoice(
+            list, CurveShowBufferedCommand,
+            [view]() noexcept {
+                view->SetBufferedCurvesVisible(!view->AreBufferedCurvesVisible());
+            },
+            [view]() noexcept { return view->AreBufferedCurvesVisible(); });
+    }
+
+    return mapped;
+}
+
+Result<void> MapArrangeCommands(CommandList& list, CurveView* view) noexcept {
+    struct Axis {
+        Guid id;
+        CurveAxisLock lock;
+    };
+    constexpr Axis axes[] = {
+        {CurveAxisBothCommand, CurveAxisLock::None},
+        {CurveAxisTimeCommand, CurveAxisLock::Time},
+        {CurveAxisValueCommand, CurveAxisLock::Value},
+    };
+    const auto canEdit = [view]() noexcept {
+        return Delegate<bool()>::CreateLambda(
+            [view]() noexcept { return view->HasEditableCurve(); });
+    };
+    auto mapped = MapButton(
+        list, CurveInvertSelectionCommand, [view]() noexcept { Report(view->InvertSelection()); },
+        Delegate<bool()>::CreateLambda([view]() noexcept { return !view->Selection().IsEmpty(); }));
+    if (mapped) {
+        mapped = MapButton(list, CurveSelectForwardCommand, [view]() noexcept {
+            Report(view->SelectFromCurrentTime(CurveSide::After));
+        });
+    }
+
+    if (mapped) {
+        mapped = MapButton(list, CurveSelectBackwardCommand, [view]() noexcept {
+            Report(view->SelectFromCurrentTime(CurveSide::Before));
+        });
+    }
+
+    if (mapped) {
+        mapped = MapChoice(
+            list, CurveToggleTimeSnapCommand,
+            [view]() noexcept { view->SetTimeSnapEnabled(!view->IsTimeSnapEnabled()); },
+            [view]() noexcept { return view->IsTimeSnapEnabled(); });
+    }
+
+    if (mapped) {
+        mapped = MapChoice(
+            list, CurveToggleValueSnapCommand,
+            [view]() noexcept { view->SetValueSnapEnabled(!view->IsValueSnapEnabled()); },
+            [view]() noexcept { return view->IsValueSnapEnabled(); });
+    }
+
+    for (const Axis& entry : axes) {
+        const CurveAxisLock lock = entry.lock;
+        if (mapped) {
+            mapped = MapChoice(
+                list, entry.id, [view, lock]() noexcept { view->SetAxisLock(lock); },
+                [view, lock]() noexcept { return view->AxisLock() == lock; });
+        }
+    }
+
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveSmartSnapCommand,
+            [view]() noexcept { Report(view->SnapSelectedToFrames()); },
+            Delegate<bool()>::CreateLambda(
+                [view]() noexcept { return view->CanSnapSelectedToFrames(); }));
+    }
+
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveMatchLastToFirstCommand,
+            [view]() noexcept { Report(view->MatchEndTangents(CurveSide::Before)); }, canEdit());
+    }
+
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveMatchFirstToLastCommand,
+            [view]() noexcept { Report(view->MatchEndTangents(CurveSide::After)); }, canEdit());
+    }
+
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveFlipHorizontalCommand,
+            [view]() noexcept { Report(view->FlipCurves(CurveFlipDirection::Horizontal)); },
+            canEdit());
+    }
+
+    if (mapped) {
+        mapped = MapButton(
+            list, CurveFlipVerticalCommand,
+            [view]() noexcept { Report(view->FlipCurves(CurveFlipDirection::Vertical)); },
+            canEdit());
     }
 
     return mapped;
@@ -416,6 +679,14 @@ Result<void> MapCurveViewCommands(CommandList& list, CurveView& view) noexcept {
     auto mapped = MapViewCommands(list, &view);
     if (mapped) {
         mapped = MapKeyCommands(list, &view);
+    }
+
+    if (mapped) {
+        mapped = MapClipboardCommands(list, &view);
+    }
+
+    if (mapped) {
+        mapped = MapArrangeCommands(list, &view);
     }
 
     if (mapped) {

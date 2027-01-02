@@ -1,3 +1,4 @@
+#include "BufferedCurve.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
@@ -57,8 +58,8 @@ void Include(Optional<Interval<double>>& range, double value) noexcept {
 
 CurveView::CurveView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), tracks_(allocator),
-      selection_(allocator), onKeysChanged_(allocator), valueLines_(allocator),
-      timeTicks_(allocator), scratch_(allocator) {
+      selection_(allocator), onKeysChanged_(allocator), buffered_(allocator),
+      valueLines_(allocator), timeTicks_(allocator), scratch_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -115,6 +116,7 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
     probe_ = probe.Value();
     listener_ = args.listener;
     timeFormat_ = args.timeFormat;
+    platform_ = args.platform;
     fontSize_ = args.fontSize > 0 ? args.fontSize : SmallFontSize;
     initialized_ = true;
     return Result<void>::Success();
@@ -198,6 +200,7 @@ void CurveView::TracksChanged() noexcept {
         InvalidateLayout();
     }
 
+    bufferedDirty_ = true;
     UpdateRanges();
     InvalidateArrangement();
     InvalidatePaint();
@@ -243,6 +246,11 @@ Box2<float> CurveView::LaneOf(const Track& track) const noexcept {
 }
 
 CurveSpace CurveView::SpaceOf(const Track& track) const noexcept {
+    return MapSpace(track.range, LaneOf(track));
+}
+
+CurveSpace CurveView::MapSpace(const Interval<double>& range,
+                               const Box2<float>& lane) const noexcept {
     CurveSpace space = space_;
     if (mode_ == CurveViewMode::Absolute) {
         return space;
@@ -251,15 +259,25 @@ CurveSpace CurveView::SpaceOf(const Track& track) const noexcept {
     Interval<double> shown = space_.Value();
     if (mode_ == CurveViewMode::Stacked) {
         // 칸 아래가 0, 위가 1이 되게 요소 전체의 값 범위를 정한다.
-        const Box2<float> lane = LaneOf(track);
         const auto bottom = static_cast<double>(lane.max.y);
         const double height = bottom - static_cast<double>(lane.min.y);
         shown = {(bottom - static_cast<double>(space_.Size().y)) / height, bottom / height};
     }
 
-    const double scale = track.range.Size();
-    space.MapValue({track.range.min + shown.min * scale, track.range.min + shown.max * scale});
+    const double scale = range.Size();
+    space.MapValue({range.min + shown.min * scale, range.min + shown.max * scale});
     return space;
+}
+
+CurveSnap CurveView::SnapOf(const Track& track) const noexcept {
+    CurveSnap snap = snap_;
+    if (valueSnapToGrid_) {
+        const bool absolute = mode_ == CurveViewMode::Absolute;
+        snap.value = absolute ? valueGridStep_ : valueGridStep_ * track.range.Size();
+        snap.valueOrigin = absolute ? 0.0 : track.range.min;
+    }
+
+    return snap;
 }
 
 CurveSpace CurveView::CurveSpaceOf(CurveId curve) const noexcept {
@@ -494,7 +512,13 @@ Result<void> CurveView::SetTimeScale(SharedPtr<TimeScale> scale) noexcept {
 
 void CurveView::FollowTimeFormat() noexcept {
     const TimeFormat& format = timeScale_->Format();
-    snap_.time = timeScale_->WholeFrames() && format.rate ? format.rate->AsInterval() : 0;
+    const double interval =
+        timeScale_->WholeFrames() && format.rate ? format.rate->AsInterval() : 0.0;
+    if (timeSnapOff_) {
+        timeSnapInterval_ = interval;
+    } else {
+        SetTimeSnap(interval);
+    }
 }
 
 void CurveView::OnTimeScaleChanged(TimeScaleChange change) noexcept {
@@ -542,10 +566,14 @@ void CurveView::SetOnViewChanged(ChangedHandler&& handler) noexcept {
 
 void CurveView::SetTimeSnap(double seconds) noexcept {
     snap_.time = math::IsFinite(seconds) && seconds > 0 ? seconds : 0;
+    timeSnapInterval_ = snap_.time > 0 ? snap_.time : timeSnapInterval_;
+    timeSnapOff_ = false;
 }
 
 void CurveView::SetValueSnap(double interval) noexcept {
     snap_.value = math::IsFinite(interval) && interval > 0 ? interval : 0;
+    valueSnapInterval_ = snap_.value > 0 ? snap_.value : valueSnapInterval_;
+    valueSnapToGrid_ = false;
 }
 
 const CurveSnap& CurveView::Snap() const noexcept {
@@ -594,6 +622,7 @@ void CurveView::SetHoverText(HoverTextHandler&& handler) noexcept {
 void CurveView::SetCurrentTime(double time) noexcept {
     if (math::IsFinite(time)) {
         currentTime_ = time;
+        hasCurrentTime_ = true;
         if (timeScale_) {
             timeScale_->SetCurrentTime(time);
         }
@@ -823,8 +852,16 @@ Result<void> CurveView::Rebuild() noexcept {
             track->sampled = false;
         }
 
+        bufferedDirty_ = true;
         if (auto labels = RebuildLabels(); !labels) {
             return labels;
+        }
+    }
+
+    if (bufferedDirty_) {
+        bufferedDirty_ = false;
+        if (auto buffered = RebuildBuffered(); !buffered) {
+            return buffered;
         }
     }
 

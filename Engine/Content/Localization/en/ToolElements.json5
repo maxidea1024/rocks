@@ -210,9 +210,45 @@
     "ToolElements.CurveCommands.AddKeysToolTip": {
       "source": "Add a key to every curve at the current time."
     },
+    "ToolElements.CurveCommands.ApplyBuffered": {
+      "source": "Apply Buffered Curves"
+    },
+    "ToolElements.CurveCommands.ApplyBufferedToolTip": {
+      "source": "Apply the buffered curves to the curves they were stored from."
+    },
+    "ToolElements.CurveCommands.AxisBoth": {
+      "source": "Both"
+    },
+    "ToolElements.CurveCommands.AxisBothToolTip": {
+      "source": "Move keys in both the X and Y directions."
+    },
+    "ToolElements.CurveCommands.AxisTime": {
+      "source": "X Only"
+    },
+    "ToolElements.CurveCommands.AxisTimeToolTip": {
+      "source": "Move keys only in the X direction."
+    },
+    "ToolElements.CurveCommands.AxisValue": {
+      "source": "Y Only"
+    },
+    "ToolElements.CurveCommands.AxisValueToolTip": {
+      "source": "Move keys only in the Y direction."
+    },
+    "ToolElements.CurveCommands.Buffer": {
+      "source": "Buffer Curves"
+    },
+    "ToolElements.CurveCommands.BufferToolTip": {
+      "source": "Store a copy of the selected curves which can be applied back onto themselves."
+    },
     "ToolElements.CurveCommands.Category": {
       "source": "Curve Editor",
       "note": "Heading of the curve editor shortcuts in the shortcut list."
+    },
+    "ToolElements.CurveCommands.CopyToolTip": {
+      "source": "Copy the selected keys, or all curves when no key is selected."
+    },
+    "ToolElements.CurveCommands.CutToolTip": {
+      "source": "Copy the selected keys to the clipboard and delete them."
     },
     "ToolElements.CurveCommands.DeleteToolTip": {
       "source": "Delete the selected keys."
@@ -248,7 +284,7 @@
       "source": "Post-Infinity: continue in a straight line."
     },
     "ToolElements.CurveCommands.ExtrapolateAfterOscillate": {
-      "source": "Oscillate"
+      "source": "Oscillate (Ping Pong)"
     },
     "ToolElements.CurveCommands.ExtrapolateAfterOscillateToolTip": {
       "source": "Post-Infinity: play the curve back and forth."
@@ -278,7 +314,7 @@
       "source": "Pre-Infinity: continue in a straight line."
     },
     "ToolElements.CurveCommands.ExtrapolateBeforeOscillate": {
-      "source": "Oscillate"
+      "source": "Oscillate (Ping Pong)"
     },
     "ToolElements.CurveCommands.ExtrapolateBeforeOscillateToolTip": {
       "source": "Pre-Infinity: play the curve back and forth."
@@ -306,6 +342,18 @@
     },
     "ToolElements.CurveCommands.FlattenToolTip": {
       "source": "Make the selected tangents horizontal."
+    },
+    "ToolElements.CurveCommands.FlipHorizontal": {
+      "source": "Flip Curve Horizontal"
+    },
+    "ToolElements.CurveCommands.FlipHorizontalToolTip": {
+      "source": "Flip every curve horizontally within its keys."
+    },
+    "ToolElements.CurveCommands.FlipVertical": {
+      "source": "Flip Curve Vertical"
+    },
+    "ToolElements.CurveCommands.FlipVerticalToolTip": {
+      "source": "Flip every curve vertically within its values."
     },
     "ToolElements.CurveCommands.InterpAuto": {
       "source": "Auto"
@@ -337,17 +385,50 @@
     "ToolElements.CurveCommands.InterpUserToolTip": {
       "source": "Cubic interpolation with tangents you set; both sides stay in line."
     },
+    "ToolElements.CurveCommands.InvertSelection": {
+      "source": "Invert Selection"
+    },
+    "ToolElements.CurveCommands.InvertSelectionToolTip": {
+      "source": "Invert the selection of keys on curves with selected keys."
+    },
+    "ToolElements.CurveCommands.MatchFirstToLast": {
+      "source": "Match First Tangent To Last"
+    },
+    "ToolElements.CurveCommands.MatchFirstToLastToolTip": {
+      "source": "Match the tangents of the first key to those of the last key."
+    },
+    "ToolElements.CurveCommands.MatchLastToFirst": {
+      "source": "Match Last Tangent To First"
+    },
+    "ToolElements.CurveCommands.MatchLastToFirstToolTip": {
+      "source": "Match the tangents of the last key to those of the first key."
+    },
     "ToolElements.CurveCommands.NudgeLeft": {
-      "source": "Move Keys Left"
+      "source": "Translate Selected Keys Left"
     },
     "ToolElements.CurveCommands.NudgeLeftToolTip": {
       "source": "Move the selected keys one time step to the left."
     },
     "ToolElements.CurveCommands.NudgeRight": {
-      "source": "Move Keys Right"
+      "source": "Translate Selected Keys Right"
     },
     "ToolElements.CurveCommands.NudgeRightToolTip": {
       "source": "Move the selected keys one time step to the right."
+    },
+    "ToolElements.CurveCommands.PasteMerge": {
+      "source": "Paste & Merge"
+    },
+    "ToolElements.CurveCommands.PasteMergeToolTip": {
+      "source": "Paste the keys from the clipboard and keep the keys between them."
+    },
+    "ToolElements.CurveCommands.PasteRelative": {
+      "source": "Paste Relative"
+    },
+    "ToolElements.CurveCommands.PasteRelativeToolTip": {
+      "source": "Paste the keys from the clipboard and align them to the nearest key to the left of the current time."
+    },
+    "ToolElements.CurveCommands.PasteToolTip": {
+      "source": "Paste the keys from the clipboard and replace the keys between the first and last pasted key."
     },
     "ToolElements.CurveCommands.SelectAll": {
       "source": "Select All Keys"
@@ -355,11 +436,41 @@
     "ToolElements.CurveCommands.SelectAllToolTip": {
       "source": "Select every key of every curve."
     },
+    "ToolElements.CurveCommands.SelectBackward": {
+      "source": "Select All Keys Backward"
+    },
+    "ToolElements.CurveCommands.SelectBackwardToolTip": {
+      "source": "Select all keys backward from the current time."
+    },
+    "ToolElements.CurveCommands.SelectForward": {
+      "source": "Select All Keys Forward"
+    },
+    "ToolElements.CurveCommands.SelectForwardToolTip": {
+      "source": "Select all keys forward from the current time."
+    },
+    "ToolElements.CurveCommands.ShowBuffered": {
+      "source": "Buffered Curves"
+    },
+    "ToolElements.CurveCommands.ShowBufferedToolTip": {
+      "source": "Show buffered curves for the selected curves."
+    },
+    "ToolElements.CurveCommands.SmartSnap": {
+      "source": "Smart Snap"
+    },
+    "ToolElements.CurveCommands.SmartSnapToolTip": {
+      "source": "Snap the selected keys to the closest whole frame. Each key is placed where the curve crosses that frame."
+    },
     "ToolElements.CurveCommands.Straighten": {
       "source": "Straighten"
     },
     "ToolElements.CurveCommands.StraightenToolTip": {
       "source": "Set both tangents of each selected key to their average."
+    },
+    "ToolElements.CurveCommands.SwapBuffered": {
+      "source": "Swap Buffered Curves"
+    },
+    "ToolElements.CurveCommands.SwapBufferedToolTip": {
+      "source": "Apply the buffered curves to the curves they were stored from and store the current curves in the buffer."
     },
     "ToolElements.CurveCommands.TangentsAll": {
       "source": "All Tangents"
@@ -385,20 +496,32 @@
     "ToolElements.CurveCommands.TangentsUserToolTip": {
       "source": "Show the tangent handles of keys whose tangents you set."
     },
+    "ToolElements.CurveCommands.ToggleTimeSnap": {
+      "source": "Input Snapping"
+    },
+    "ToolElements.CurveCommands.ToggleTimeSnapToolTip": {
+      "source": "Toggle Time Snapping"
+    },
+    "ToolElements.CurveCommands.ToggleValueSnap": {
+      "source": "Output Snapping"
+    },
+    "ToolElements.CurveCommands.ToggleValueSnapToolTip": {
+      "source": "Toggle Value Snapping"
+    },
     "ToolElements.CurveCommands.ViewAbsolute": {
-      "source": "Absolute View"
+      "source": "Absolute View Mode"
     },
     "ToolElements.CurveCommands.ViewAbsoluteToolTip": {
       "source": "Show all curves on the same value axis."
     },
     "ToolElements.CurveCommands.ViewNormalized": {
-      "source": "Normalized View"
+      "source": "Normalized View Mode"
     },
     "ToolElements.CurveCommands.ViewNormalizedToolTip": {
       "source": "Scale each curve to its own value range."
     },
     "ToolElements.CurveCommands.ViewStacked": {
-      "source": "Stacked View"
+      "source": "Stacked View Mode"
     },
     "ToolElements.CurveCommands.ViewStackedToolTip": {
       "source": "Show each curve in its own lane."
@@ -430,6 +553,21 @@
     "ToolElements.CurveMenu.AllCurves": {
       "source": "All Curves"
     },
+    "ToolElements.CurveMenu.ApplyBuffered": {
+      "source": "Apply {Buffered, plural, one {# Buffered Curve} other {# Buffered Curves}} onto {Curves, plural, one {# Selected Curve} other {# Selected Curves}}",
+      "note": "Menu entry: replace the keys with the stored ones.",
+      "args": {
+        "Buffered": "number",
+        "Curves": "number"
+      }
+    },
+    "ToolElements.CurveMenu.Buffer": {
+      "source": "Buffer {Curves, plural, one {# Curve} other {# Curves}}",
+      "note": "Menu entry: store a copy of the curves.",
+      "args": {
+        "Curves": "number"
+      }
+    },
     "ToolElements.CurveMenu.Curve": {
       "source": "Curve ''{Name}''",
       "note": "Heading of the menu opened on a curve."
@@ -441,6 +579,9 @@
         "Keys": "number"
       }
     },
+    "ToolElements.CurveMenu.PasteToolTip": {
+      "source": "Paste the keys from the clipboard into this curve and replace the keys between the first and last pasted key."
+    },
     "ToolElements.CurveMenu.PostInfinity": {
       "source": "Post-Infinity",
       "note": "Submenu: how the curve continues after its last key."
@@ -448,6 +589,14 @@
     "ToolElements.CurveMenu.PreInfinity": {
       "source": "Pre-Infinity",
       "note": "Submenu: how the curve continues before its first key."
+    },
+    "ToolElements.CurveMenu.SwapBuffered": {
+      "source": "Swap {Buffered, plural, one {# Buffered Curve} other {# Buffered Curves}} onto {Curves, plural, one {# Selected Curve} other {# Selected Curves}}",
+      "note": "Menu entry: exchange the stored curves with the current ones.",
+      "args": {
+        "Buffered": "number",
+        "Curves": "number"
+      }
     },
     "ToolElements.CurveMenu.Tangents": {
       "source": "Tangents"
@@ -463,6 +612,14 @@
       "source": "Add Keys",
       "note": "Undo entry of the curve editor."
     },
+    "ToolElements.CurveView.ApplyBufferedCurves": {
+      "source": "Apply Buffered Curves",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.CutKeys": {
+      "source": "Cut Keys",
+      "note": "Undo entry of the curve editor."
+    },
     "ToolElements.CurveView.DeleteKeys": {
       "source": "Delete Keys",
       "note": "Undo entry of the curve editor."
@@ -475,12 +632,24 @@
       "source": "Flatten Tangents",
       "note": "Undo entry of the curve editor."
     },
+    "ToolElements.CurveView.FlipCurve": {
+      "source": "Flip Curve",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.MatchTangents": {
+      "source": "Match Tangents",
+      "note": "Undo entry of the curve editor."
+    },
     "ToolElements.CurveView.MoveKeys": {
       "source": "Move Keys",
       "note": "Undo entry of the curve editor."
     },
     "ToolElements.CurveView.NudgeKeys": {
       "source": "Nudge Keys",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.PasteKeys": {
+      "source": "Paste Keys",
       "note": "Undo entry of the curve editor."
     },
     "ToolElements.CurveView.SetExtrapolation": {
@@ -499,6 +668,10 @@
       "source": "Set Key Value",
       "note": "Undo entry of the curve editor."
     },
+    "ToolElements.CurveView.SmartSnap": {
+      "source": "Smart Snap",
+      "note": "Undo entry of the curve editor."
+    },
     "ToolElements.CurveView.StraightenTangents": {
       "source": "Straighten Tangents",
       "note": "Undo entry of the curve editor."
@@ -510,6 +683,10 @@
         "Curves": "number",
         "Keys": "number"
       }
+    },
+    "ToolElements.CurveView.SwapBufferedCurves": {
+      "source": "Swap Buffered Curves",
+      "note": "Undo entry of the curve editor."
     },
     "ToolElements.CurveView.ToggleWeights": {
       "source": "Toggle Weighted Tangents",

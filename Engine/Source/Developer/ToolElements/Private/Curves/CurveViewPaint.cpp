@@ -1,5 +1,6 @@
 #include "../Charts/PowerOfTen.h"
 #include "../Time/TimePaint.h"
+#include "BufferedCurve.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
@@ -32,9 +33,11 @@ constexpr float CurveMajorGridAlpha = 0.10f;
 constexpr float CurveZeroGridAlpha = 0.30f;
 // 칸의 바탕 불투명도와 칸을 나누는 가로선 수다(UE).
 constexpr float CurveLaneAlpha = 0.04f;
-constexpr int32 CurveLaneDivisions = 4;
 // 곡선 두께와 가리킨 곡선에 더하는 두께다(UE).
 constexpr float CurveThickness = 2.0f;
+// 보관한 곡선의 색과 굵기다(UE BufferedCurveColor).
+constexpr LinearColor CurveBufferedColor{0.4f, 0.4f, 0.4f, 1.0f};
+constexpr float CurveBufferedThickness = 1.0f;
 constexpr float CurveHoverThickness = 1.5f;
 // 첫 키 앞과 마지막 키 뒤의 점선이다.
 constexpr float CurveOutsideDash = 4.0f;
@@ -150,6 +153,26 @@ Result<void> CurveView::PaintGuide(PaintList& list, int32 layer) const noexcept 
     for (const auto& track : tracks_) {
         if (auto painted =
                 paint(SpaceOf(*track), mode_ == CurveViewMode::Stacked ? LaneOf(*track) : whole);
+            !painted) {
+            return painted;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CurveView::PaintBuffered(PaintList& list, int32 layer) const noexcept {
+    LineStyle style;
+    style.color = CurveBufferedColor;
+    style.thickness = CurveBufferedThickness;
+    for (const auto& entry : buffered_) {
+        const BufferedCurve& buffered = *entry;
+        const Track* track = FindTrack(buffered.shownWith);
+        if (track == nullptr || buffered.points.IsEmpty() || !IsSelectionTarget(*track)) {
+            continue;
+        }
+
+        if (auto painted = list.TryAddLines(GetGeometry(), buffered.points.View(), style, layer);
             !painted) {
             return painted;
         }
@@ -305,6 +328,10 @@ Result<void> CurveView::OnPaint(PaintList& list, int32 layer) const noexcept {
 
     if (painted) {
         painted = PaintGuide(list, layer);
+    }
+
+    if (painted && bufferedVisible_) {
+        painted = PaintBuffered(list, layer);
     }
 
     for (usize i = 0; painted && i < tracks_.Size(); ++i) {

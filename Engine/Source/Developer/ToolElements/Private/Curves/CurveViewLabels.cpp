@@ -83,10 +83,13 @@ Result<void> CurveView::RebuildLabels() noexcept {
     Result<void> shaped = Result<void>::Success();
     if (mode_ == CurveViewMode::Stacked) {
         valueLines_.Clear();
+        // 칸의 격자는 값 범위를 똑같이 나눈 선이다.
+        valueGridStep_ = 1.0 / CurveLaneDivisions;
         shaped = BuildLaneLabels();
     } else {
         auto step = BuildCurveGridLines(space_.Value(), static_cast<double>(size.y),
                                         size.y / CurveValueGridDivisions, valueLines_);
+        valueGridStep_ = step ? step.Value() / CurveGridMinorDivisions : 0.0;
         shaped = step ? probe_->ShapeValue(*shaper_, "0", fontSize_)
                       : Result<void>::Failure(step.Error());
         // 글자는 선 위에 놓인다. 위쪽 끝에서 잘릴 글자는 내지 않는다.

@@ -153,7 +153,8 @@ Result<void> CurvePane::AddCurveView(float fontSize) noexcept {
 
     auto built = view.Value()->Initialize({.fontSize = fontSize,
                                            .listener = this,
-                                           .timeFormat = {.display = ui::TimeDisplay::Number}});
+                                           .timeFormat = {.display = ui::TimeDisplay::Number},
+                                           .platform = platform_});
     if (built) {
         built = curves_.TryReserve(binding_->Count());
     }

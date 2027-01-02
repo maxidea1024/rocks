@@ -70,6 +70,10 @@ void CurveView::EndEdit(bool applied) noexcept {
 }
 
 Result<void> CurveView::DeleteSelected() noexcept {
+    return RemoveSelected(CurveDeleteKeysText);
+}
+
+Result<void> CurveView::RemoveSelected(const Text& label) noexcept {
     if (editing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -109,7 +113,7 @@ Result<void> CurveView::DeleteSelected() noexcept {
         return Result<void>::Success();
     }
 
-    BeginEdit(CurveDeleteKeysText);
+    BeginEdit(label);
     Result<void> removed = Result<void>::Success();
     usize applied = 0;
     for (; removed && applied < removals.Size(); ++applied) {

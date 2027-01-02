@@ -192,13 +192,13 @@ CurveExtrapolation TangentCurveSource::ExtrapolationAfter() const noexcept {
     return curve_.postExtrapolation;
 }
 
-Result<void> TangentCurveSource::BeginWrite(Array<Entry>& entries) noexcept {
+Result<void> TangentCurveSource::BeginWrite(Array<Entry>& entries, usize extra) noexcept {
     if (auto synced = Sync(); !synced) {
         return synced;
     }
 
     const Span<const TangentCurveKey> keys = curve_.Keys();
-    if (auto reserved = entries.TryReserve(keys.Size() + 1); !reserved) {
+    if (auto reserved = entries.TryReserve(keys.Size() + extra); !reserved) {
         return reserved;
     }
 
@@ -246,42 +246,74 @@ Result<void> TangentCurveSource::Write(Array<Entry>& entries, EditChange change)
 
 Result<CurveKeyHandle> TangentCurveSource::AddKey(double time, double value,
                                                   const CurveKeyShape& shape) noexcept {
+    CurveKeyView key;
+    key.time = time;
+    key.value = value;
+    key.shape = shape;
+    Array<CurveKeyHandle> added(allocator_);
+    if (auto done = TangentCurveSource::AddKeys({&key, 1}, added); !done) {
+        return Result<CurveKeyHandle>::Failure(done.Error());
+    }
+
+    return Result<CurveKeyHandle>::Success(added[0]);
+}
+
+Result<void> TangentCurveSource::AddKeys(Span<const CurveKeyView> keys,
+                                         Array<CurveKeyHandle>& out) noexcept {
+    out.Clear();
     if (readOnly_) {
-        return Result<CurveKeyHandle>::Failure(ErrorCode::Unsupported);
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    if (!FitsCurve(time) || !FitsCurve(value)) {
-        return Result<CurveKeyHandle>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    Array<Entry> entries(allocator_);
-    if (auto begun = BeginWrite(entries); !begun) {
-        return Result<CurveKeyHandle>::Failure(begun.Error());
-    }
-
-    Entry added;
-    added.moved = true;
-    added.key.time = static_cast<float>(time);
-    added.key.value = static_cast<float>(value);
-    added.key.interp = shape.interp;
-    added.key.tangentMode = shape.tangentMode;
-    added.key.tangentWeight = shape.tangentWeight;
-    added.key.arriveTangent = shape.arriveTangent;
-    added.key.leaveTangent = shape.leaveTangent;
-    added.key.arriveTangentWeight = shape.arriveWeight;
-    added.key.leaveTangentWeight = shape.leaveWeight;
-    (void)entries.TryPushBack(added); // BeginWrite가 한 칸 더 잡아 두었다
-    if (auto written = Write(entries, EditChange::Final); !written) {
-        return Result<CurveKeyHandle>::Failure(written.Error());
-    }
-
-    for (usize index = 0; index < entries.Size(); ++index) {
-        if (!entries[index].handle.IsValid()) {
-            return Result<CurveKeyHandle>::Success(handles_.Handles()[index]);
+    for (const CurveKeyView& key : keys) {
+        if (!FitsCurve(key.time) || !FitsCurve(key.value)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return Result<CurveKeyHandle>::Failure(ErrorCode::StaleHandle);
+    if (keys.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<Entry> entries(allocator_);
+    if (auto begun = BeginWrite(entries, keys.Size()); !begun) {
+        return begun;
+    }
+
+    if (auto sized = out.TryResize(keys.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < keys.Size(); ++index) {
+        const CurveKeyShape& shape = keys[index].shape;
+        Entry added;
+        added.moved = true;
+        added.order = static_cast<uint32>(index);
+        added.key.time = static_cast<float>(keys[index].time);
+        added.key.value = static_cast<float>(keys[index].value);
+        added.key.interp = shape.interp;
+        added.key.tangentMode = shape.tangentMode;
+        added.key.tangentWeight = shape.tangentWeight;
+        added.key.arriveTangent = shape.arriveTangent;
+        added.key.leaveTangent = shape.leaveTangent;
+        added.key.arriveTangentWeight = shape.arriveWeight;
+        added.key.leaveTangentWeight = shape.leaveWeight;
+        (void)entries.TryPushBack(added); // BeginWrite가 자리를 잡아 두었다
+    }
+
+    if (auto written = Write(entries, EditChange::Final); !written) {
+        out.Clear();
+        return written;
+    }
+
+    // Write가 entries를 커브의 키 순서로 정렬했다.
+    for (usize index = 0; index < entries.Size(); ++index) {
+        if (!entries[index].handle.IsValid()) {
+            out[entries[index].order] = handles_.Handles()[index];
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> TangentCurveSource::RemoveKeys(Span<const CurveKeyHandle> keys) noexcept {

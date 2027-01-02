@@ -43,6 +43,11 @@ public:
     // 키를 넣고 그 핸들을 돌려준다. 오류: 비유한 값 InvalidArgument, Unsupported, 할당 실패.
     virtual Result<CurveKeyHandle> AddKey(double time, double value,
                                           const CurveKeyShape& shape) noexcept = 0;
+    // 키 여럿을 한 번에 넣고 핸들을 같은 순서로 out에 채운다(붙여넣기 등). keys의 핸들은 보지
+    // 않는다. 기본 구현은 AddKey를 차례로 부르고, 하나라도 실패하면 넣은 것을 지운다. 키를 통째로
+    // 쓸 수 있는 소스는 재정의해 한 번에 쓴다. 오류는 AddKey와 같다.
+    ROCKS_TOOLELEMENTS_API virtual Result<void> AddKeys(Span<const CurveKeyView> keys,
+                                                        Array<CurveKeyHandle>& out) noexcept;
     // 오류: 없는 핸들 NotFound, Unsupported, 할당 실패.
     virtual Result<void> RemoveKeys(Span<const CurveKeyHandle> keys) noexcept = 0;
     // 키의 시간과 값을 바꾼다. 다른 키와 시간이 같아져도 지우지 않는다. 오류: 비유한 값·겹친 핸들
