@@ -42,9 +42,8 @@ inline constexpr uint32 BakeSceneInstancesSchemaVersion = 2;
 inline constexpr uint32 BakeSceneLightsSchemaVersion = 6;
 // StationaryChannels chunk의 schema 판이다(IG6a — 광원마다 채널 하나를 담는다).
 inline constexpr uint32 BakeSceneStationaryChannelsSchemaVersion = 2;
-// MaterialCombos chunk의 schema 판이다(IG4a1 — variantHash·space를 더했다, Docs/Design/Ignis
-// 14.9.6절).
-inline constexpr uint32 BakeSceneMaterialCombosSchemaVersion = 2;
+// MaterialCombos chunk의 schema 판이다(IG4c — 공간을 채널마다 적는다, Docs/Design/Ignis 14.9.11절).
+inline constexpr uint32 BakeSceneMaterialCombosSchemaVersion = 3;
 // MaterialSurfaces chunk의 schema 판이다(IG6d — 머티리얼 배율을 채널에서 떼어 담는다,
 // Docs/Design/Ignis 14.12.5절).
 inline constexpr uint32 BakeSceneMaterialSurfacesSchemaVersion = 3;
@@ -81,9 +80,10 @@ inline constexpr uint32 BakeSceneChunkCount = 11;
 // 표면 규칙(14.9.5·14.9.6절):
 // - materialSurfaces 길이는 materialCombos와 같다. opacityClip은 유한하고 두 배율은 유한한 0
 //   이상이다.
-// - 재질 공간 조합: 있는 채널이 BakeChannelsOf와 같고, 한 변이 [16, 2048]의 2의 거듭제곱이다.
-//   인스턴스 공간 조합: 채널이 모두 없다.
-// - instanceSurfaces는 인스턴스 공간 조합을 쓰는 (인스턴스, section)을 순서대로 빠짐없이 담는다.
+// - 조합의 instanceChannels는 BakeChannelsOf 안에 있다. materialSurfaces에는 나머지 채널만 있고,
+//   한 변이 [16, 2048]의 2의 거듭제곱이다.
+// - instanceSurfaces는 instanceChannels가 있는 조합을 쓰는 (인스턴스, section)을 순서대로 빠짐없이
+//   담고, 있는 채널은 instanceChannels와 같다.
 //   할당이 있으면 Grid(한 변 BakeInstanceGridSize), 없으면 Vertex(크기 = 메시 정점 수)다.
 // - 채널마다 성분 수·값 길이가 맞고 값이 모두 유한하다.
 ROCKS_IGNISCORE_API Result<void> ValidateBakeScene(const BakeScene& scene) noexcept;

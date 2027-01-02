@@ -70,6 +70,7 @@ bool IsValidTickEdgeSource(TickEdgeSource source) noexcept {
     case TickEdgeSource::Attachment:
     case TickEdgeSource::Framework:
     case TickEdgeSource::Target:
+    case TickEdgeSource::Timing:
         return true;
     }
 
@@ -510,8 +511,8 @@ void World::RetrySkippedTickEdges() noexcept {
 
     retriesSkippedTickEdges_ = false;
     // 하나만 걸 수 있으면 앞의 출처가 이긴다.
-    for (const TickEdgeSource source :
-         {TickEdgeSource::Attachment, TickEdgeSource::Framework, TickEdgeSource::Target}) {
+    for (const TickEdgeSource source : {TickEdgeSource::Attachment, TickEdgeSource::Framework,
+                                        TickEdgeSource::Timing, TickEdgeSource::Target}) {
         for (usize index = 0; index < skippedTickEdges_.Size();) {
             const SkippedTickEdge edge = skippedTickEdges_[index];
             const auto cycle = HasSource(edge.sources, source)

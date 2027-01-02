@@ -135,6 +135,7 @@ public:
     ~TestCellSource() override;
     Result<Array<StreamingCellInfo>> MakeCells(Allocator& allocator) noexcept override;
     Result<Array<WorldLayerType>> MakeLayerTypes(Allocator& allocator) noexcept override;
+    Result<Array<StreamingGrid>> MakeHlodGrids(Allocator& allocator) noexcept override;
     Optional<Color> DebugLayerColor(uint16 layer) const noexcept override;
     Result<void> StartPrepare(uint32 cell, LoadPriority priority) noexcept override;
     void SetPreparePriority(uint32 cell, LoadPriority priority) noexcept override;
@@ -174,6 +175,8 @@ struct SceneOptions {
     bool clientOnly = false;
     // 참이면 마지막 셀이 blockOnSlowStreaming 격자의 셀이다.
     bool blocking = false;
+    // 참이면 마지막 셀이 첫 셀을 대신 그리는 HLOD 셀이다.
+    bool hlod = false;
     WorldStreamingMode mode = WorldStreamingMode::BySources;
     // 참이면 칸 상자의 높이가 2D 격자의 쿠킹 셀처럼 내용보다 훨씬 크다.
     bool tallCells = false;
@@ -471,6 +474,15 @@ inline Result<Array<StreamingCellInfo>> TestCellSource::MakeCells(Allocator& all
 
         cell.clientOnlyVisible = options.clientOnly && index + 1 == options.cells;
         cell.blockOnSlowStreaming = options.blocking && index + 1 == options.cells;
+        if (options.hlod && index + 1 == options.cells) {
+            // 설정의 격자는 주 격자 하나다.
+            cell.grid = 1;
+            cell.hlod = true;
+            if (!cell.hlodSources.TryPushBack(HlodCellSource{Guid{1, 1}, 0})) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
         if (options.layered && index + 1 == options.cells && !cell.layers.TryPushBack(uint16{0})) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
@@ -493,6 +505,27 @@ inline Result<Array<WorldLayerType>> TestCellSource::MakeLayerTypes(Allocator& a
     }
 
     return Out::Success(Move(types));
+}
+
+inline Result<Array<StreamingGrid>> TestCellSource::MakeHlodGrids(Allocator& allocator) noexcept {
+    using Out = Result<Array<StreamingGrid>>;
+    Array<StreamingGrid> grids(allocator);
+    if (scene_.options.hlod) {
+        auto name = scene_.names.TryIntern("Main:Hlod0");
+        if (!name) {
+            return Out::Failure(name.Error());
+        }
+
+        StreamingGrid grid;
+        grid.name = name.Value();
+        grid.cellSize = CellSize;
+        grid.loadingRange = LoadingRange;
+        if (auto added = grids.TryPushBack(grid); !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    return Out::Success(Move(grids));
 }
 
 inline Optional<Color> TestCellSource::DebugLayerColor(uint16 layer) const noexcept {

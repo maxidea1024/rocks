@@ -23,6 +23,8 @@ struct HlodGridRecord {
     ROCKS_PROPERTY() uint8 stage = 0;
     // 거짓이면 이 격자의 대신은 늘 올라와 있다.
     ROCKS_PROPERTY() bool spatiallyLoaded = true;
+
+    friend bool operator==(const HlodGridRecord&, const HlodGridRecord&) noexcept = default;
 };
 
 } // namespace rocks

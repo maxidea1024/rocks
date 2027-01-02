@@ -18,6 +18,7 @@
 #include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
@@ -484,6 +485,15 @@ public:
     // NotFound). 그 밖은 Open(id)와 같다.
     Result<ObjectHandle> Open(const LogicalPath& path, Array<EditorWarning>* warnings = nullptr,
                               AssetDiagnostic* failure = nullptr) noexcept;
+
+    // path에 새 에셋을 만들면 안 되는지다: 색인의 에셋, 저장하지 않은 새 에셋, 색인이 읽지 못한
+    // 파일이 그 이름을 쓰고 있다. 비어 있는 이름을 차례로 찾을 때 쓴다(Create는 읽지 못한 파일을
+    // 보지 않는다). 오류: 파일 경로를 만들 수 없음, 할당 실패.
+    //
+    // 사용 예:
+    //   auto taken = packages.IsPathOccupied(path);
+    //   if (taken && !taken.Value()) { auto made = packages.Create(path, type); }
+    Result<bool> IsPathOccupied(const LogicalPath& path) const noexcept;
 
     // path에 새 패키지와 대표 에셋(type)을 만든다(파일은 첫 Save가 만든다). id가 null이면 새로
     // 발급한다. 패키지·대표 에셋(Id()는 패키지 id)을 한 트랜잭션으로 만들고, initializer가 있으면
@@ -1386,7 +1396,16 @@ private:
     Result<void> WriteAndReplace(EditorPackageInfo& info, SavePlan& plan,
                                  Array<EditorWarning>* warnings, AssetDiagnostic& diagnostic,
                                  const DuplicateWrite* duplicate = nullptr) noexcept;
+    // target의 폴더를 정리한 것으로 적는다. 참이면 이번에 처음이라 교체한 뒤 DeleteOrphans를
+    // 부르고, 그 전에 실패하면 ForgetCleanedFolder를 부른다. 적는 할당이 교체 뒤에 실패하지 않도록
+    // 교체 전에 부른다. 오류: 할당 실패(적지 않았다).
+    Result<bool> BeginFolderCleanup(StringView target) noexcept;
+    // path가 있는 폴더를 잊는다. 다음 저장이 다시 정리한다.
+    void ForgetCleanedFolder(StringView path) noexcept;
+    // target의 폴더에 남은 임시 파일을 지운다. 지우지 못하면 경고하고 그 폴더를 잊는다.
     void DeleteOrphans(AssetId id, StringView target, Array<EditorWarning>* warnings) noexcept;
+    // 쓰다 만 임시 파일을 지운다. 지우지 못하면 다음 저장이 그 폴더를 다시 정리한다.
+    void DiscardTemporary(StringView temp) noexcept;
     Result<void> PreparePending(Pending& pending, AssetDiagnostic& diagnostic) noexcept;
     usize LowerBound(AssetId id) const noexcept;
 
@@ -1421,6 +1440,8 @@ private:
     Array<ReferenceEdgeDelta> pendingEdges_;
     // Create의 초기화나 파생 에셋의 생성기를 부르는 동안이다(그 안의 Create·Save는 Busy).
     bool creating_ = false;
+    // 남은 임시 파일을 정리한 폴더다(절대 경로). 저장마다 폴더를 열거하지 않게 한다(7.1절 34.6).
+    HashSet<String> cleanedFolders_;
     // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
     EditorPackageCloseGuard* closeGuard_ = nullptr;
     // 파일을 옮기기 전에 집합 밖의 읽기를 멈춘다(AddOutsideReadStop).

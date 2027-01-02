@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <World/World.h>
+#include <WorldStreaming/IStreamingCellHold.h>
 #include <WorldStreaming/StreamingCellInfo.h>
 #include <WorldStreaming/StreamingCellSelection.h>
 #include <WorldStreaming/StreamingCellSource.h>
@@ -33,7 +34,10 @@ public:
     void Abandon() noexcept;
 
     // 바라지 않는 셀을 놓는다. 편입한 셀을 준비 상태로 낮추거나 다시 올릴 때는 새로 준비한다.
-    void Release(World& world, const StreamingCellSelection& wanted) noexcept;
+    // hold가 null이 아니면 편입한 셀을 내리거나 낮추기 전에 묻고, 참이면 남겨 둔다. 다시 올리기를
+    // 부탁받은 셀은 묻지 않는다.
+    void Release(World& world, const StreamingCellSelection& wanted,
+                 IStreamingCellHold* hold) noexcept;
 
     // 바라는 순서대로 준비를 건다. 걸린 준비가 maxLoading이 되면 멈춘다(0이면 한도 없음).
     void Prepare(const StreamingCellSelection& wanted, uint32 maxLoading) noexcept;
@@ -93,6 +97,8 @@ public:
     StreamingCellState State(uint32 cell) const noexcept;
     ErrorCode Error(uint32 cell) const noexcept;
     ObjectHandle Level(uint32 cell) const noexcept;
+    // 마지막 Release에서 hold가 남겨 둔 셀인지다.
+    bool IsHeld(uint32 cell) const noexcept;
 
 private:
     static constexpr uint32 NoCell = NumericLimits<uint32>::Max();
@@ -104,6 +110,8 @@ private:
         bool tracked = false;
         // 편입한 Level을 내렸다 다시 올린다. Activated일 때만 선다.
         bool reload = false;
+        // 더 바라지 않지만 남겨 두었다. Activated일 때만 선다.
+        bool held = false;
         ObjectHandle level{};
         // 파괴를 요청했고 아직 World에서 정리되지 않은 이 셀의 옛 Level이다.
         ObjectHandle leaving{};
