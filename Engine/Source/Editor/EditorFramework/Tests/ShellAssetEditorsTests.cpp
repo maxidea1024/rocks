@@ -1692,6 +1692,25 @@ TEST(AssetEditorHost_FindInAssetBrowser) {
     CHECK(!list->IsEnabled(editor::AssetEditorFindInAssetBrowserCommand));
 }
 
+// Ctrl+W는 에셋 창을 창의 닫기 단추와 같은 길로 닫는다(UE FTabCommands::CloseMajorTab). 명령을
+// 처리하는 동안에는 창이 남아 있다.
+TEST(AssetEditorHost_CloseCommand) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    const ui::CommandInfo* info = bench.sets.AssetEditor().Find(editor::AssetEditorCloseCommand);
+    REQUIRE(info != nullptr);
+    CHECK(info->defaults.primary == editor::CloseAssetChord);
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    editor::ShellMenuBar* bar = host.FindMenuBar(FixedId(PlainHostId));
+    REQUIRE(bar != nullptr);
+    const ui::CommandList* list = bar->FillContext().FindCommands(editor::AssetEditorCloseCommand);
+    REQUIRE(list != nullptr);
+    CHECK(list->Process(editor::CloseAssetChord, false));
+    REQUIRE(host.FindWindow(FixedId(PlainHostId)) != nullptr);
+    CHECK(host.ShouldCloseWindow(*host.FindWindow(FixedId(PlainHostId))));
+}
+
 // 편집기 등록을 놓으면(세부 2): 그 창의 내용을 놓고 문서를 닫고 다음 Step에 창이 닫힌다. 패키지는
 // dirty로 남는다. 창이 다 빠진 뒤 Tick이 편집기 메뉴를 놓는다. 창을 먼저 닫고 등록을 놓아도 패키지
 // dirty는 그대로다.

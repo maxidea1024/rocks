@@ -63,6 +63,8 @@ inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};
 // 창의 에셋을 주 창 Asset Browser에서 고른다(UE FGlobalEditorCommonCommands::FindInContentBrowser
 // "Browse to Asset" — RocksStrata 26장 26.5절 7, MaterialEditor 5.7절).
 inline constexpr Guid AssetEditorFindInAssetBrowserCommand{AssetEditorCommandDomain, 2};
+// 에셋 창을 닫는다(UE FTabCommands::CloseMajorTab — UE는 에셋 편집기가 메이저 탭이다).
+inline constexpr Guid AssetEditorCloseCommand{AssetEditorCommandDomain, 3};
 
 // Tryout 명령 셋 이름이다(Docs/Design/RocksStrata 35.13절 1 — UE FPlayWorldCommands).
 inline constexpr StringView PlayWorldCommandSetName = "Strata.PlayWorld";

@@ -37,14 +37,20 @@ Result<void> DockManager::SetTabDisplayName(StringView id, const Text& displayNa
     }
 
     if (tab.header && tab.nameHidden) {
-        // 이름을 숨긴 머리는 접근 이름과 툴팁으로 이름을 갖는다. 다시 숨기면 새 이름을 받는다.
+        // 이름을 숨긴 머리는 접근 이름으로 이름을 갖는다. 다시 숨기면 새 이름을 받는다.
         DockTabHeader& header = StaticElementCast<DockTabHeader>(*tab.header);
-        auto set = header.SetNameHidden(false, name, textShaper_);
+        auto set = header.SetNameHidden(false, name);
         if (set) {
-            set = header.SetNameHidden(true, name, textShaper_);
+            set = header.SetNameHidden(true, name);
         }
 
         if (!set) {
+            return set;
+        }
+    }
+
+    if (tab.header && textShaper_) {
+        if (auto set = SetTextToolTip(*tab.header, allocator_, textShaper_, name); !set) {
             return set;
         }
     }

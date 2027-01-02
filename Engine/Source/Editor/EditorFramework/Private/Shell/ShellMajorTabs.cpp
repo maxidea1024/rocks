@@ -159,9 +159,12 @@ void ShellMajorTabs::SetLevelTitle(StringView level, bool dirty) noexcept {
 
     // 레벨 이름은 파일 이름이라 번역하지 않는다.
     if (built && levelLabel_ && title.View() != levelTitle_.View()) {
-        built = levelLabel_->BindText(title.IsEmpty() ? Text(LevelTabText)
-                                                      : Text::FromValue(title.View()),
-                                      shaper_, ui::FontStyle{});
+        const Text shown = title.IsEmpty() ? Text(LevelTabText) : Text::FromValue(title.View());
+        built = levelLabel_->BindText(shown, shaper_, ui::FontStyle{});
+        // 탭 툴팁도 같은 이름이다.
+        if (built) {
+            built = tabs_->SetTabDisplayName(ShellLevelTabId, shown);
+        }
     }
 
     if (!built) {

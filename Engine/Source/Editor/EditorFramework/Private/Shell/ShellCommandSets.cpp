@@ -230,6 +230,13 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                 {.primary = FindInAssetBrowserChord, .secondary = {}}, AssetEditorCommandCategory);
         }
 
+        if (added) {
+            added = assetEditor_.Add(
+                AssetEditorCloseCommand, Loc("Strata.AssetEditor.Close", "Close Asset Editor"),
+                Loc("Strata.AssetEditor.CloseToolTip", "Closes this asset editor window"),
+                {.primary = CloseAssetChord, .secondary = {}}, AssetEditorCommandCategory);
+        }
+
         // Tryout Play·Stop이다(35.13절 1 — UE DebuggerCommands.cpp FPlayWorldCommands). Pause
         // 묶음은 아래다(35.14절 2).
         if (added) {

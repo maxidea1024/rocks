@@ -24,6 +24,8 @@ constexpr LogCategory LogDockTab{"ToolElements.DockTab"};
 // 깜빡임 시간과 횟수다(UE SDockTabDefs — SDockTab.cpp 21·24행: 1초, 초당 두 번).
 constexpr double DockTabFlashSeconds = 1.0;
 constexpr float DockTabFlashCount = 2.0f;
+// 끌면서 탭 위에 머물러야 하는 시간이다(UE SDockTabDefs::DragTimerActivate).
+constexpr double DockTabDragActivateSeconds = 0.75;
 // 닫기 버튼이다(Docs/Design/UiToolkit 6.1절 — UE SDockTab 743–757행 CloseButton, 아이콘
 // StarshipCoreStyle 1866–1869행 close-small Icon16x16). 칸은 아이콘에 UE ContentPadding
 // (0, 1.5, 0, 0)을 더한 크기다.
@@ -272,8 +274,7 @@ Result<void> DockTabHeader::SetIcon(VectorImageKey icon) noexcept {
     return result;
 }
 
-Result<void> DockTabHeader::SetNameHidden(bool hidden, const Text& name,
-                                          const SharedPtr<TextShaper>& shaper) noexcept {
+Result<void> DockTabHeader::SetNameHidden(bool hidden, const Text& name) noexcept {
     if (nameHidden_ == hidden) {
         return Result<void>::Success();
     }
@@ -283,10 +284,6 @@ Result<void> DockTabHeader::SetNameHidden(bool hidden, const Text& name,
     auto set =
         SetAccessibility(shown, {}, hidden ? AccessibleBehavior::Custom : AccessibleBehavior::Auto,
                          AccessibleBehavior::Auto, true);
-    if (set && shaper) {
-        set = SetTextToolTip(*this, allocator_, shaper, shown);
-    }
-
     if (!set) {
         return set;
     }
@@ -336,6 +333,36 @@ void DockTabHeader::OnMouseLeave(uint32) noexcept {
         UpdateCloseButtonVisibility();
         InvalidatePaint();
     }
+}
+
+void DockTabHeader::SetOnDragActivate(Delegate<void()>&& activate) noexcept {
+    onDragActivate_ = Move(activate);
+}
+
+void DockTabHeader::OnDragEnter(const DragEvent&) noexcept {
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (dragTimer_ || foreground_ || !onDragActivate_.IsBound() || !app || !self) {
+        return;
+    }
+
+    auto timer = app->StartTimer(self, DockTabDragActivateSeconds,
+                                 Delegate<void()>::CreateLambda([this]() noexcept {
+                                     // 한 번만 부른다. 콜백 안에서 자기 타이머를 놓아도 된다.
+                                     dragTimer_.Reset();
+                                     onDragActivate_.ExecuteIfBound();
+                                 }));
+    if (!timer) {
+        Log::Warning(LogDockTab, "The tab drag timer could not start ({Error})",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    dragTimer_ = Move(timer.Value());
+}
+
+void DockTabHeader::OnDragLeave(const DragEvent&) noexcept {
+    dragTimer_.Reset();
 }
 
 Vec4 DockTabHeader::Padding() const noexcept {

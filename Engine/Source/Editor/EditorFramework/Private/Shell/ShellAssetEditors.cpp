@@ -593,6 +593,17 @@ Result<void> ShellAssetEditors::MakeCommands(Entry& entry) noexcept {
                  [self, id]() noexcept { return self->CanFindInAssetBrowser(id); })});
     }
 
+    // 명령을 처리하는 동안 창을 부수지 않는다. 다음 프레임에 창의 닫기 단추와 같은 길로 닫는다.
+    if (mapped) {
+        mapped = assetEditor.Value()->Map(
+            AssetEditorCloseCommand,
+            {.execute = Delegate<void()>::CreateLambda([self, id]() noexcept {
+                 if (Entry* closing = self->FindEntry(id)) {
+                     closing->RequestClose();
+                 }
+             })});
+    }
+
     if (!mapped) {
         return mapped;
     }

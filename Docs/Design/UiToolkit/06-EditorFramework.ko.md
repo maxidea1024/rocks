@@ -33,7 +33,9 @@
 - UE 근거: `SDockTab.cpp` 743–757행(닫기 버튼 `ContentPadding(0, 1.5, 0, 0)`, 툴팁 "Close Tab"+단축키)·1050–1056행(보이기 `EVisibility::Hidden` — 자리 유지, hit 없음), 아이콘 `StarshipCoreStyle.cpp` 1866–1869행(`close-small` 16). 스타일은 `DockTabStyle::closeButton`(UE `FDockTabStyle::CloseButtonStyle`)에 둔다.
 - **UE와 다른 점**: UE는 숨긴 버튼을 Hidden(hit 없음)으로 둔다. Rocks는 렌더 불투명도 0으로 두어 hit를 유지한다 — 포인터가 탭에 들어오는 첫 이동에서 버튼 위 누름을 놓치지 않는다(사용자 결정, 개선).
 - 닫기는 버튼 콜백 안에서 탭 머리(그 버튼 포함)를 지우지 않도록 다음 프레임에 한다(자기 콜백 안 제거 금지).
-- 툴팁(UW4e, 2026-12-04): `DockManager::SetTextShaper`로 셰이퍼를 준 도킹 영역은 닫기 버튼에 UE와 같은 툴팁 "Close Tab"을 단다(공용 도우미 `SetTextToolTip` — UiFramework `Popups/TextToolTip.h`). 떼어 낸 창의 영역은 원래 영역의 셰이퍼를 물려받는다. 셰이퍼가 없으면 툴팁이 없다. UE 툴팁의 단축키 표시는 탭 닫기 명령이 생길 때 단다(지금 닫기 명령·단축키가 없다). 접근 이름은 "Close Tab"이다.
+- 툴팁(UW4e, 2026-12-04): `DockManager::SetTextShaper`로 셰이퍼를 준 도킹 영역은 닫기 버튼에 UE와 같은 툴팁 "Close Tab"을 단다(공용 도우미 `SetTextToolTip` — UiFramework `Popups/TextToolTip.h`). 떼어 낸 창의 영역은 원래 영역의 셰이퍼를 물려받는다. 셰이퍼가 없으면 툴팁이 없다. UE 툴팁의 단축키 표시는 닫을 수 있는 메이저 탭이 생길 때 단다(UE Ctrl+W는 메이저 탭만 닫고, 보통 탭의 닫기 명령은 단축키가 비어 있다). 접근 이름은 "Close Tab"이다.
+- 탭 이름 툴팁(2027-01-03, UE SDockTab.cpp 684행 `ToolTipText` = `GetTabLabel`): 셰이퍼와 표시 이름이 있는 탭은 이름이 보이든 숨었든 툴팁으로 이름을 보인다. `SetTabDisplayName`이 함께 바꾼다.
+- 끌면서 머물기(2027-01-03, UE `SDockTab::OnDragEnter`, `DragTimerActivate` 0.75초): 에셋 같은 것을 끌면서 뒤에 있는 탭 위에 0.75초 머물면 그 탭이 앞으로 온다. 그 전에 떠나면 그대로다. 탭 자신을 끄는 것은 이 길이 아니다.
 
 탭을 열거나 닫거나 고를 때 뒤로 가는 탭의 머리만 초점을 놓는다. 다른 묶음의 내용에 있는 초점은 그대로다. `DockManager`는 활성 자식을 비우기 전에 머리의 상태를 바꾼다. 비운 뒤에 바꾸면 모든 초점이 입력 경로 밖으로 보여 풀린다(시험 `GraphView_TabsFollowTheFocus`).
 

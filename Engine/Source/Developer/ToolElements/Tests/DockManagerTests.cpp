@@ -7,6 +7,8 @@
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
+#include <UiCore/ManualClock.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -923,7 +925,8 @@ TEST(ToolElements_MajorDockTabsHideANameBehindItsIcon) {
     REQUIRE(arrange());
     CHECK(home->GetGeometry().size.x == NamelessWidth);
     CHECK(level->GetGeometry().size.x == MajorTabMaxSize.x);
-    CHECK(home->HasToolTip() && !level->HasToolTip());
+    // 툴팁은 이름을 숨겼는지와 관계없이 탭 이름이다(UE SDockTab ToolTipText = GetTabLabel).
+    CHECK(home->HasToolTip() && level->HasToolTip());
     String name(bench.allocator);
     REQUIRE(home->GetAccessibleText(name));
     CHECK(name.View() == "Home");
@@ -939,8 +942,50 @@ TEST(ToolElements_MajorDockTabsHideANameBehindItsIcon) {
     REQUIRE(arrange());
     CHECK(level->GetGeometry().size.x == MajorTabMaxSize.x);
     CHECK(home->GetGeometry().size.x == MajorTabMaxSize.x);
-    CHECK(!home->HasToolTip() && !level->HasToolTip());
+    CHECK(home->HasToolTip() && level->HasToolTip());
     bench.app.SetRoot({});
+}
+
+// 무언가를 끌면서 뒤에 있는 탭 위에 0.75초 머물면 그 탭이 앞으로 온다(UE SDockTab::OnDragEnter).
+// 그 전에 떠나면 그대로다.
+TEST(ToolElements_DockTabComesForwardUnderAHeldDrag) {
+    SystemAllocator allocator;
+    ManualClock clock(10.0);
+    auto manager = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    REQUIRE(manager);
+    constexpr StringView Ids[] = {"First", "Second"};
+    for (const StringView id : Ids) {
+        auto title = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto body = SharedPtr<Frame>::TryMake(allocator, allocator);
+        REQUIRE(title && body);
+        title.Value()->SetDesiredSize({100, 16});
+        REQUIRE(manager.Value()->RegisterTab({id, title.Value(), body.Value()}));
+        REQUIRE(manager.Value()->OpenTab(id));
+    }
+
+    Application app(allocator);
+    app.SetClock(clock.Function());
+    app.SetRoot(manager.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({500, 300}, {}), 1));
+    REQUIRE(manager.Value()->IsActive("Second"));
+    const Geometry& first = manager.Value()->TabHeader("First")->GetGeometry();
+    const Vec2 over = first.render.Apply(first.size * 0.5f);
+    auto files = SharedPtr<OsFileDragOperation>::TryMake(allocator, allocator);
+    REQUIRE(files);
+    REQUIRE(app.BeginExternalDrag(files.Value(), over));
+    clock.Advance(0.5);
+    app.BeginFrame();
+    CHECK(manager.Value()->IsActive("Second"));
+    (void)app.UpdateExternalDrag({250, 200});
+    clock.Advance(0.5);
+    app.BeginFrame();
+    CHECK(manager.Value()->IsActive("Second"));
+    (void)app.UpdateExternalDrag(over);
+    clock.Advance(0.8);
+    app.BeginFrame();
+    CHECK(manager.Value()->IsActive("First"));
+    app.LeaveExternalDrag();
+    app.SetRoot({});
 }
 
 // 옮긴 탭의 머리는 받은 영역의 모양을 따른다.

@@ -6,6 +6,7 @@
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 #include "DockSidebarButton.h"
 #include "DockTabHeader.h"
@@ -268,8 +269,28 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
     }
 
     if (added && tab.nameHidden) {
-        added = header.Value()->SetNameHidden(true, tab.displayName, textShaper_);
+        added = header.Value()->SetNameHidden(true, tab.displayName);
     }
+
+    // 툴팁은 탭 이름이다(UE SDockTab — 좁아져 이름이 잘려도 전체를 볼 수 있다).
+    if (added && textShaper_ && tab.displayName.IsValid()) {
+        added = SetTextToolTip(*header.Value(), allocator_, textShaper_, tab.displayName);
+    }
+
+    DockTabHeader* dragged = header.Value().Get();
+    dragged->SetOnDragActivate(Delegate<void()>::CreateLambda([dragged]() noexcept {
+        auto* owner = ElementCast<DockManager>(dragged->Parent());
+        if (!owner) {
+            return;
+        }
+
+        for (const Tab& candidate : owner->tabs_) {
+            if (candidate.header.Get() == dragged) {
+                (void)owner->ActivateTab(candidate.id.View());
+                return;
+            }
+        }
+    }));
 
     if (!added) {
         return added;
@@ -404,7 +425,7 @@ Result<void> DockManager::SetTabNameHidden(StringView id, bool hidden) noexcept 
 
     if (tab.header) {
         if (auto set = StaticElementCast<DockTabHeader>(*tab.header)
-                           .SetNameHidden(hidden, tab.displayName, textShaper_);
+                           .SetNameHidden(hidden, tab.displayName);
             !set) {
             return set;
         }

@@ -51,10 +51,13 @@ public:
     // 아이콘 색이다(UE SDockTab::IconColor). 비면 전경색이다. 앞에 있거나 올린 탭이 아니면 70%로
     // 흐려진다.
     Result<void> SetIconColor(Optional<LinearColor> color) noexcept;
-    // 이름을 숨기고 아이콘만 가운데에 보인다(DockManager::SetTabNameHidden). name은 접근 이름과
-    // 툴팁(shaper가 있을 때)이 된다. 실패하면 이름이 보이는 채로 남는다.
-    Result<void> SetNameHidden(bool hidden, const Text& name,
-                               const SharedPtr<TextShaper>& shaper) noexcept;
+    // 이름을 숨기고 아이콘만 가운데에 보인다(DockManager::SetTabNameHidden). name은 접근 이름이
+    // 된다. 실패하면 이름이 보이는 채로 남는다.
+    Result<void> SetNameHidden(bool hidden, const Text& name) noexcept;
+    // 무언가를 끌면서 이 탭 위에 DockTabDragActivateSeconds 동안 머물면 부른다(UE
+    // SDockTab::OnDragEnter). 탭을 앞으로 가져와 그 내용에 놓을 수 있게 한다. 콜백 안에서 이 머리를
+    // 지우면 안 된다.
+    void SetOnDragActivate(Delegate<void()>&& activate) noexcept;
     bool IsNameHidden() const noexcept {
         return nameHidden_;
     }
@@ -69,6 +72,8 @@ public:
 
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
+    void OnDragEnter(const DragEvent& event) noexcept override;
+    void OnDragLeave(const DragEvent& event) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
@@ -101,6 +106,9 @@ private:
     DockSidebarButton* sidebarButton_ = nullptr;
     // 깜빡이는 동안의 프레임 타이머와 지난 시간(초)이다.
     SharedPtr<UiTimer> flashTimer_;
+    // 끌기가 탭 위에 머무는 동안의 타이머와 다 머물렀을 때 부를 것이다.
+    SharedPtr<UiTimer> dragTimer_;
+    Delegate<void()> onDragActivate_;
     double flashSeconds_ = 0.0;
     uint32 hoverCount_ = 0;
     bool foreground_ = false;

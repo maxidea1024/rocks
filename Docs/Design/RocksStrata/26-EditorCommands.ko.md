@@ -56,6 +56,7 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 5. **메뉴 단축키 열.** 명령 항목은 `MenuBuilder::AddCommand`가 바인딩에서 지금 chord를 읽는다(메뉴는 열 때마다 채운다 — 재지정이 다음 열기에 보인다).
 6. **Keyboard Shortcuts 패널.** `RegisterShellKeyboardShortcuts(panels, commands, view)`가 셸 패널 뒤에 등록한다(기본 배치에 열지 않는다 — Window 메뉴 패널 목록에 저절로 든다). 내용은 `KeyboardShortcutsView`(요소 하나에 자식 표 하나)이고 `Initialize`가 등록부 관찰자를 붙인 뒤 등록 순서의 셋 전부로 `CommandBindingTable`을 짓는다(이름 칸 최소 폭 `KeyboardShortcutsNameMinWidth` 300 — 독 패널 폭, UE 500은 설정 창 폭). 표 `Initialize`는 한 번뿐이라 셋 목록이 바뀌면(`OnCommandSetsChanged`) 새 표를 지어 자식을 바꾼다(검색 글자는 표가 읽을 길을 내지 않아 비운 채 시작한다). 셋이 하나도 없으면 표 없이 빈 패널이다(오류 아님). 새 표를 짓지 못하면 Error 로그와 함께 옛 표를 떼고 빈 패널로 둔다(놓인 셋을 가리키는 표를 남기지 않는다). 그래서 등록부 알림은 할당하지 않는다(사본 없이 번호로 돌고, 알림 안에서 뗀 관찰자 칸은 비워 두었다가 바깥 알림 끝에 지운다 — 알림 안에서 붙인 관찰자는 다음 알림부터 받는다). 셋을 놓을 때는 기록을 꺼내 알림을 마친 뒤 lease를 놓는다(관찰자가 옛 표를 떼는 동안 셋 코드가 살아 있다). 셋이 남은 채 등록부가 소멸하면 계약 위반이라 Error다. 소멸이 관찰자를 뗀다. 셸은 마지막으로 만든 요소를 약한 참조로 기억한다(self-test가 읽는다 — Output Log와 같다).
 7. **에셋 편집기 명령(MaterialEditor 5.7절 — ME1b2).** 셋 `Strata.AssetEditor`(33장 33.10절 8)에 `AssetEditorFindInAssetBrowserCommand`(`GenericCommandIds.h`)를 더한다: 글 `Loc("Strata.AssetEditor.FindInAssetBrowser", "Browse to Asset")`, 설명 "Browses and selects the asset in the Asset Browser", 기본 Ctrl+B(UE `FGlobalEditorCommonCommands::FindInContentBrowser` — GlobalEditorCommonCommands.cpp 56행). 메뉴 항목 글은 "Find in Asset Browser...", 툴바 글은 "Browse"다(UE 1252·1441행). 창 명령 목록에 Map되어 그 창 에셋을 주 창 Asset Browser에서 고른다. Generic·MainFrame과 부모 관계가 없어 레벨 편집기의 Ctrl+B와 충돌 검사에 걸리지 않는다(창이 다르다).
+8. **에셋 창 닫기(2027-01-03).** 같은 셋에 `AssetEditorCloseCommand`("Close Asset Editor", 기본 Ctrl+W)를 더한다. UE는 에셋 편집기가 메이저 탭이라 `FTabCommands::CloseMajorTab`이 Ctrl+W로 닫는다. Rocks는 창이므로 창의 닫기 단추와 같은 길(저장 물음 포함)로 다음 프레임에 닫는다. 주 창의 레벨 탭은 닫을 수 없어 Ctrl+W가 아무것도 하지 않는다(UE와 같다).
 
 ### 26.6 시험
 
@@ -94,3 +95,4 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 | 6 | 2026-12-12 | 교차 검증 반영: STD86·STD87 등록되지 않은 명령 항목 보존(UE `LoadFromCurrentJsonConfig`, `BindingManager::Register`가 기본과 같은 항목 정리), STD89·26.4절 `FindCommands`는 매핑된 목록 우선(`CommandList::IsMapped`), 26.5절 6 등록부 알림 무할당·lease는 알림 뒤·소멸 Error, STD91·26.2절 AssetEditor 셋, 26.6절 시험 8개·UiFramework 보존 시험, 26.7절 부모 없는 셋 충돌·정의 OOM 주의 |
 | 7 | 2026-12-17 | 26.5절 7: `AssetEditorFindInAssetBrowserCommand`(Browse to Asset, Ctrl+B — UE FindInContentBrowser) — MaterialEditor 5.7절 ME1b2 |
 | 5 | 2026-12-10 | ST5d3 상세: 26.4절 `KeyboardShortcutsView`·패널 ID, 26.5절 6 패널(셋 바뀜에 새 표, 이름 칸 300, 짓기 실패는 빈 패널), 26.6절 self-test 항목·캡처 파일 |
+| 8 | 2027-01-03 | 26.5절 8: `AssetEditorCloseCommand`(에셋 창 닫기, Ctrl+W — UE CloseMajorTab) |

@@ -22,6 +22,8 @@ inline constexpr ui::KeyChord SaveAssetChord{.key = input::Key::S, .control = tr
 // 에셋 창 Browse to Asset 기본 단축키다(UE FGlobalEditorCommonCommands::FindInContentBrowser와 같은
 // Ctrl+B — 26장 26.5절 7).
 inline constexpr ui::KeyChord FindInAssetBrowserChord{.key = input::Key::B, .control = true};
+// 에셋 창 닫기 기본 단축키다(UE FTabCommands::CloseMajorTab과 같은 Ctrl+W).
+inline constexpr ui::KeyChord CloseAssetChord{.key = input::Key::W, .control = true};
 // Open Element Tree 기본 단축키다(UE FMainFrameCommands::OpenWidgetReflector와 같은 Ctrl+Shift+W).
 inline constexpr ui::KeyChord ToggleFullscreenChord{.key = input::Key::F11, .shift = true};
 inline constexpr ui::KeyChord KeyboardShortcutsChord{
