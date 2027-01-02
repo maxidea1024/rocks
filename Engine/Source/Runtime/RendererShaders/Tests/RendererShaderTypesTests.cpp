@@ -205,7 +205,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Polyte의 작은 삼각형을 가상 그림자에 채우는 CS(VirtualShadows 12장)가 더해졌다.
     // 가상 그림자의 상태를 화면에 보이는 CS(VirtualShadows 13.6절)가 더해졌다.
     // 목록이 넘친 patch를 다시 나눌 줄을 정하는 CS(Polyte 9.4절)가 더해졌다.
-    REQUIRE(types.Size() == 597);
+    // patch의 나누기를 세는 CS(Polyte 9.4절)가 더해졌다.
+    REQUIRE(types.Size() == 598);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -792,7 +793,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 48, 42, 18, 13, 2, 19, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 49, 42, 18, 13, 2, 19, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
