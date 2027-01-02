@@ -318,11 +318,17 @@ void AssetBrowserView::FillNewAssetEntries(ui::MenuBuilder& menu, bool basic,
     const uint32 basicBit = AssetCategoryBit(AssetCategory::Basic);
     if (basic) {
         // Basic 범주 종류다(UE "Create Basic Asset").
-        AssetBrowserCreateItem item;
-        for (usize slot = 0; slot < CreateItemSlots(*kinds_); ++slot) {
-            if (ReadCreateItem(*kinds_, slot, item) && item.IsIn(basicBit)) {
-                entry(menu, item);
-            }
+        Array<AssetBrowserCreateItem> items(allocator_);
+        if (auto listed = ListCreateItems(*kinds_, basicBit, items); !listed) {
+            Log::Warning(LogAssetBrowser,
+                         "The Asset Browser could not list the basic asset kinds ({Error})",
+                         ErrorCodeName(listed.Error()));
+            return;
+        }
+
+        // 이 묶음은 머리글이 하나라 종류의 묶음을 보지 않고 이름 차례로 넣는다.
+        for (const AssetBrowserCreateItem& item : items) {
+            entry(menu, item);
         }
 
         return;

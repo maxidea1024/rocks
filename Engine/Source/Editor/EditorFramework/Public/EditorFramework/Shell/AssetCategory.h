@@ -19,21 +19,31 @@ enum class AssetCategory : uint32 {
     Input = 1u << 7,
     Gameplay = 1u << 8,
     Foliage = 1u << 9,
-    Misc = 1u << 10
+    Misc = 1u << 10,
+    AI = 1u << 11,
+    Data = 1u << 12,
+    World = 1u << 13,
+    FX = 1u << 14
 };
 
 // 범주 수다(AssetCategoryAt의 범위).
-inline constexpr uint32 AssetCategoryCount = 11;
+inline constexpr uint32 AssetCategoryCount = 15;
 
 // 범주 bit다(AssetKindDesc::categories에 OR로 넣는다).
 inline constexpr uint32 AssetCategoryBit(AssetCategory category) noexcept {
     return static_cast<uint32>(category);
 }
 
-// 메뉴 순서의 index번째 범주다(0 ≤ index < AssetCategoryCount — 범위 밖은 Misc).
+// 메뉴 순서(Basic 다음은 이름 차례 — UE와 같다)의 index번째 범주다(0 ≤ index < AssetCategoryCount —
+// 범위 밖은 Misc).
 inline constexpr AssetCategory AssetCategoryAt(uint32 index) noexcept {
-    return index < AssetCategoryCount ? static_cast<AssetCategory>(1u << index)
-                                      : AssetCategory::Misc;
+    constexpr AssetCategory Order[AssetCategoryCount] = {
+        AssetCategory::Basic,    AssetCategory::Animation, AssetCategory::AI,
+        AssetCategory::Audio,    AssetCategory::Data,      AssetCategory::Foliage,
+        AssetCategory::FX,       AssetCategory::Gameplay,  AssetCategory::Input,
+        AssetCategory::Material, AssetCategory::Misc,      AssetCategory::Physics,
+        AssetCategory::Texture,  AssetCategory::UI,        AssetCategory::World};
+    return index < AssetCategoryCount ? Order[index] : AssetCategory::Misc;
 }
 
 // 범주의 표시 이름이다(현지화 키 "AssetCategory.<이름>" — UE 범주 이름과 같은 원문).

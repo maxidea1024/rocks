@@ -16,6 +16,10 @@ constexpr TextLiteral AssetCategoryUiText = Loc("AssetCategory.UI", "User Interf
 constexpr TextLiteral AssetCategoryInputText = Loc("AssetCategory.Input", "Input");
 constexpr TextLiteral AssetCategoryGameplayText = Loc("AssetCategory.Gameplay", "Gameplay");
 constexpr TextLiteral AssetCategoryFoliageText = Loc("AssetCategory.Foliage", "Foliage");
+constexpr TextLiteral AssetCategoryAiText = Loc("AssetCategory.AI", "Artificial Intelligence");
+constexpr TextLiteral AssetCategoryDataText = Loc("AssetCategory.Data", "Data");
+constexpr TextLiteral AssetCategoryWorldText = Loc("AssetCategory.World", "World");
+constexpr TextLiteral AssetCategoryFxText = Loc("AssetCategory.FX", "FX");
 constexpr TextLiteral AssetCategoryMiscText = Loc("AssetCategory.Misc", "Miscellaneous");
 
 } // namespace
@@ -42,6 +46,14 @@ Text AssetCategoryText(AssetCategory category) noexcept {
         return Text(AssetCategoryGameplayText);
     case AssetCategory::Foliage:
         return Text(AssetCategoryFoliageText);
+    case AssetCategory::AI:
+        return Text(AssetCategoryAiText);
+    case AssetCategory::Data:
+        return Text(AssetCategoryDataText);
+    case AssetCategory::World:
+        return Text(AssetCategoryWorldText);
+    case AssetCategory::FX:
+        return Text(AssetCategoryFxText);
     case AssetCategory::Misc:
         break;
     }
