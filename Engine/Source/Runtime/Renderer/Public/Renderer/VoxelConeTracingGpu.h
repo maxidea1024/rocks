@@ -158,6 +158,7 @@ struct VoxelConeTracingViewState {
     uint64 seenSceneFrame = 0;
     // 마지막으로 본 머티리얼 표 revision(RenderMaterialTable::Revision)이다.
     uint64 seenMaterialRevision = 0;
+    uint64 seenCollectionRevision = 0;
     // GPU 행이 없어 재질 voxel에서 빠진 행이다. 행을 받으면 그 행이 닿는 페이지를 한 번 다시
     // 만든다.
     struct WaitingRow {

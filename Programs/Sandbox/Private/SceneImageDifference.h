@@ -51,6 +51,10 @@ double SceneHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) 
 // 물체가 velocity를 쓴 화소 수다.
 rocks::usize CountWrittenVelocity(const rocks::Array<rocks::uint8>& velocity) noexcept;
 
+// 물체가 쓴 velocity가 허용(CompareSceneVelocity의 것)보다 큰 화소 수다. 멈춘 물체가 velocity를
+// 써도 세지 않는다.
+rocks::usize CountMovingVelocity(const rocks::Array<rocks::uint8>& velocity) noexcept;
+
 // 화면 귀퉁이의 벽보다 가까운 화소 수다.
 rocks::usize CountPixelsBeforeWall(const rocks::Array<float>& depth) noexcept;
 

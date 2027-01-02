@@ -6,6 +6,8 @@
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
 
 // 머티리얼을 바꿔 끼우는 추출 시험의 도우미다(시험 지원, 공개 헤더가 아니다): 입력 노드 하나를
 // BaseColor에 잇는 머티리얼, 부분의 머티리얼 바꾸기, 조합 찾기.
@@ -61,6 +63,30 @@ inline Result<void> MakeTexCoordMaterial(Fixture& fixture, AssetId id, StringVie
             }
 
             return FirstComponentToBaseColor(graph, node, "Result");
+        });
+}
+
+// custom primitive data의 index번을 읽는 Scalar Parameter다.
+inline material::ScalarParameterProperties PrimitiveDataScalar(uint8 index) noexcept {
+    material::ScalarParameterProperties scalar;
+    scalar.useCustomPrimitiveData = true;
+    scalar.primitiveDataIndex = index;
+    return scalar;
+}
+
+// custom primitive data의 index번을 BaseColor로 쓰는 머티리얼이다.
+inline Result<void> MakePrimitiveDataMaterial(Fixture& fixture, AssetId id, StringView path,
+                                              uint8 index) noexcept {
+    return MakeTestMaterial(
+        fixture.set, id, path, [&](TestMaterialGraph& graph, Material&) noexcept {
+            const Guid node = TestMaterialNode(1);
+            if (auto added =
+                    graph.Add(node, "Material.ScalarParameter", PrimitiveDataScalar(index));
+                !added) {
+                return added;
+            }
+
+            return graph.ToSurface(node, "BaseColor");
         });
 }
 

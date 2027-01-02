@@ -92,6 +92,8 @@ public:
     void RemoveEffect(ObjectHandle component) noexcept override;
     // 행 변환 마커를 세운다(모르는 컴포넌트는 무동작).
     void MarkTransformDirty(ObjectHandle component) noexcept override;
+    // 행이 컴포넌트의 지금 custom primitive data를 다시 받게 한다(모르는 컴포넌트는 무동작).
+    void MarkCustomPrimitiveDataDirty(ObjectHandle component) noexcept override;
     // tick한 효과의 경계를 고친다(10.18.4절 경계 규칙 — 무리 tick은 모든 표현을, 효과 하나의
     // tick은 그 표현만 본다. 모르는 handle은 무동작).
     void OnInstancesTicked() noexcept override;

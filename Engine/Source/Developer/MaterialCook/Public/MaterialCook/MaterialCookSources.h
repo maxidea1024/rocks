@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -118,6 +119,10 @@ public:
 
     // asset 컬렉션의 layout이다(없으면 nullptr).
     const material::MaterialCollectionLayout* FindCollection(Guid asset) const noexcept;
+
+    // asset 컬렉션의 기본값이다(layout의 float4 순, 없으면 비었다). 번역과 번역 키에는 들어가지
+    // 않는다. 에디터의 미리보기가 그릴 때 쓴다.
+    Span<const Vec4> CollectionValues(Guid asset) const noexcept;
 
 private:
     struct OwnedGraph;

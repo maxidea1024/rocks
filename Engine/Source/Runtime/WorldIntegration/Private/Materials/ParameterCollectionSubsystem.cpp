@@ -434,7 +434,20 @@ ParameterCollectionSubsystem::Constants(AssetId collection) const noexcept {
 
     const ParameterCollectionValues& values = entry.Value()->values;
     return Result<ParameterCollectionConstants>::Success(
-        ParameterCollectionConstants{values.Vectors(), values.Version()});
+        ParameterCollectionConstants{values.Vectors(), values.Layout(), values.Version()});
+}
+
+void ParameterCollectionSubsystem::ForEachConstants(
+    void (*visit)(void* context, AssetId collection, const ParameterCollectionConstants& constants),
+    void* context) const noexcept {
+    entries_.ForEach([&](const AssetId& collection, const UniquePtr<Entry>& entry) noexcept {
+        if (entry->state == ParameterCollectionState::Ready) {
+            const ParameterCollectionValues& values = entry->values;
+            visit(
+                context, collection,
+                ParameterCollectionConstants{values.Vectors(), values.Layout(), values.Version()});
+        }
+    });
 }
 
 Result<void> ParameterCollectionSubsystem::Start(Entry& entry) noexcept {

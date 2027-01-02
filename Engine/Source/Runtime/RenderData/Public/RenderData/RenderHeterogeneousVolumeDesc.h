@@ -4,6 +4,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
+#include <RenderData/RenderCustomPrimitiveDataUpdate.h>
 #include <RenderData/RenderIds.h>
 
 namespace rocks::render {
@@ -55,6 +56,9 @@ struct RenderHeterogeneousVolumeDesc {
     RenderMaterialId material;
     // 그리는가다(거짓이면 장면에 남고 그리지 않는다).
     bool visible = true;
+    // 컴포넌트의 custom primitive data다(Docs/Design/Renderer 58.2절). 쓰지 않은 값은 0이고, 비유한
+    // 값은 그릴 때 0이 된다. 테이블이 이 struct를 그대로 복사해 가지므로 가리키지 않고 담는다.
+    float customPrimitiveData[RenderMaxCustomPrimitiveData] = {};
 };
 
 struct RenderHeterogeneousVolumeAdd {

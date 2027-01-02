@@ -198,6 +198,7 @@ protected:
     void OnTick(const TickContext& context) noexcept override;
     // local bounds다(UE CalcBounds — 해상도 ÷ 2를 FrameTransform으로 옮긴 상자).
     bool TryLocalBounds(ComponentBounds& bounds) const noexcept override;
+    void OnCustomPrimitiveDataChanged() noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
     bool CanEditField(const EditQuery& query) const noexcept override;

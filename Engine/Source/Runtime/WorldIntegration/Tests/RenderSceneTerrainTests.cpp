@@ -505,6 +505,73 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     CHECK(LaneRetires(rig) == retires + 2);
 }
 
+// custom primitive data(Renderer 58.7절): 처음 값은 추가에 실리고, 바뀐 값은 값 교체 없이 따로
+// 간다. 여러 번 바꿔도 갱신 하나이고 거부되면 다시 간다. 추가를 보내기 전에 바꾸면 추가에 실린다.
+TEST(WorldIntegration_RenderSceneTerrainCustomPrimitiveData) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    RenderTerrainScene* terrain = rig.world->GetRenderTerrainScene();
+    REQUIRE(terrain != nullptr);
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const uint8 pixels[TextureBytes] = {};
+    auto texture = terrain->AddTexture({TextureSize, TextureSize, TextureMips}, pixels);
+    REQUIRE(texture);
+    const SceneMaterialRef materials[1] = {SceneMaterialRef(MaterialAsset)};
+    const float initial[] = {1.0f};
+    const float beforeSend[] = {2.0f, 3.0f};
+    render::TerrainRenderDesc values = TerrainValues(texture.Value(), 0.0);
+    values.customPrimitiveData = initial;
+    auto component = terrain->AddComponent(ObjectHandle{}, values, materials);
+    REQUIRE(component);
+    REQUIRE(terrain->SetCustomPrimitiveData(component.Value(), beforeSend));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.terrainCustomPrimitiveDataUpdates.IsEmpty());
+    const render::RenderTerrainId id = frame.packets[0].changes.terrainAdds[0].id;
+    const Span<const float> added =
+        frame.packets[0].changes.terrainAdds[0].desc.customPrimitiveData;
+    REQUIRE(added.Size() == 2);
+    CHECK(added[0] == 2.0f && added[1] == 3.0f);
+    rig.connection->Commit(true);
+
+    const float last[] = {5.0f};
+    REQUIRE(terrain->SetCustomPrimitiveData(component.Value(), initial) &&
+            terrain->SetCustomPrimitiveData(component.Value(), last));
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(rig.Frame(frame));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        CHECK(changes.terrainUpdates.IsEmpty() && changes.terrainAdds.IsEmpty());
+        REQUIRE(changes.terrainCustomPrimitiveDataUpdates.Size() == 1);
+        const render::RenderTerrainCustomPrimitiveDataUpdate& update =
+            changes.terrainCustomPrimitiveDataUpdates[0];
+        REQUIRE(update.id == id && update.values.Size() == 1);
+        CHECK(update.values[0] == 5.0f);
+        rig.connection->Commit(round == 1);
+    }
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainCustomPrimitiveDataUpdates.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 비운 값도 간다.
+    REQUIRE(terrain->SetCustomPrimitiveData(component.Value(), {}));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainCustomPrimitiveDataUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.terrainCustomPrimitiveDataUpdates[0].values.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 보내지 못한 값은 뺀 component와 함께 사라진다.
+    REQUIRE(terrain->SetCustomPrimitiveData(component.Value(), last));
+    terrain->RemoveComponent(component.Value());
+    const Result<void> gone = terrain->SetCustomPrimitiveData(component.Value(), last);
+    CHECK(!gone && gone.Error() == ErrorCode::StaleHandle);
+    terrain->RemoveTexture(texture.Value());
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainCustomPrimitiveDataUpdates.IsEmpty());
+    rig.connection->Commit(true);
+}
+
 // 선택 표시와 picking(Renderer 45.2.13절 TNR1e): 표시는 추가의 editorFlags에 실리고, 표시만 바뀌면
 // terrainEditorFlagUpdates로 간다(값 교체 없음 — 거부되면 다시). 지형 id는 받아들여진 뒤에만 그
 // component로 돌아가고, null로 넣은 지형은 표시도 찾기도 없다.

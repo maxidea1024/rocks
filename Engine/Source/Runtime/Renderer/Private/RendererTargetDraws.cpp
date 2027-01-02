@@ -261,6 +261,7 @@ Result<void> RendererGpu::OpenUiMaterialPass(uint32 vertexEntry, uint32 pixelEnt
         out.sharedClampSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
         out.FindTextureSlots(layout, stage);
+        out.FindCollectionSlots(&layout, stage);
 
         for (uint32 noise = 0; noise < UiMaterialNoiseCount; ++noise) {
             entry.targetDrawNoise.textures[noise][stage] =

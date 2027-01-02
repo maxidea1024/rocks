@@ -30,6 +30,7 @@
 namespace rocks::material {
 
 struct MaterialArtifact;
+struct MaterialCollectionValues;
 struct MaterialFormatArtifact;
 struct MaterialParameterInfo;
 struct MaterialPostProcessTraits;
@@ -84,6 +85,9 @@ struct RenderMaterialDesc {
     // 쿠킹 데이터 검증의 테이블 크기다(Material::referencedTextures·parameterCollections 수).
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
+    // Material::parameterCollections 순 기본값이다. 비우면 모든 컬렉션이 없는 것이고, 아니면 수가
+    // parameterCollectionCount와 같아야 한다. 값이 바뀌면 materialReplaces로 다시 준다.
+    Span<const material::MaterialCollectionValues> parameterCollections;
     // Material::referencedTextures 순 텍스처다(수가 referencedTextureCount와 같아야 한다 — 없는
     // 텍스처는 null로 둔다).
     Span<const RenderTextureRef> textures;
