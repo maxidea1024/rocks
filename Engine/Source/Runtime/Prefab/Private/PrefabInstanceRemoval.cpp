@@ -326,6 +326,7 @@ Result<PrefabInstanceId> PrefabWorld::RestoreInstance(PrefabRemovedInstance& rem
     }
 
     // --- 여기부터 실패하지 않는다 ---
+    ++restored_;
     for (const uint32 node : lostNodes) {
         entry.nodes[node] = ObjectHandle{};
     }

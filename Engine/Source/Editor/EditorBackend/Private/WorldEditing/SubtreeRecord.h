@@ -7,6 +7,7 @@
 #include "AttachRecord.h"
 #include "LateEventBindings.h"
 #include "RootLinks.h"
+#include "SnapshotImports.h"
 #include "SnapshotParts.h"
 
 #include <EditorBackend/Transactions/StructuralStep.h>
@@ -61,7 +62,7 @@ struct SubtreeEntry {
     // 리플렉션 밖 데이터의 부가 byte 블록이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.6절
     // NP1 — 형 hook 짝, nodes 순서. hook 있는 노드가 없으면 비었다).
     Array<uint8> nativeData;
-    Array<ObjectHandle> imports;
+    SnapshotImports imports;
     // "없음" 동안 쥐는 강한 import와 그 고정이다(17.11절 c2 리뷰 — 다른 구조 단계가 덮는 것은
     // 기록부가 놓게 한다).
     ImportPins pins;
@@ -178,9 +179,17 @@ public:
     void RefreshPins(const TransactionHistory& history) noexcept override;
     // 항목의 root·owner·imports·고정 대상·자식 순서, 있음 쪽 노드(ended는 뺀다), 안의 부착
     // 기록을 바꾸고 덮개 목록을 다시 만든 뒤 고정(import·있음)을 놓는다(15장 15.13절 4 — 기록부가
-    // RefreshAllPins로 다시 잡는다). root·owner·import·부착 child·parent가 ended면 아무것도 바꾸지
-    // 않고 Destroyed다. 덮개 목록 할당 실패는 그 오류다(handle은 이미 바뀌었다 — 기록부가 비운다).
+    // RefreshAllPins로 다시 잡는다). 되살리거나 없앨 수 없게 된 항목(IsDropped)은 뺀다. 끝난
+    // import는 그 참조만 비운다. Actor 루트의 Level이 끝났거나 바뀌었으면 아무것도 바꾸지 않고
+    // Destroyed다. 덮개 목록 할당 실패는 그 오류다(handle은 이미 바뀌었다 — 기록부가 비운다).
     Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;
+    // 뺄 항목의 노드를 낸다.
+    Result<void> CollectDropped(const ObjectRemapTable& table,
+                                Array<ObjectHandle>& out) const noexcept override;
+    bool HasEffect() const noexcept override {
+        return !entries_.IsEmpty() || !attach_.IsEmpty();
+    }
+
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
     // Spawn 기록이면 Objects(), 삭제 기록이면 비었다.
@@ -203,6 +212,10 @@ private:
         Final
     };
 
+    // table을 따르면 더는 없애거나 되살릴 수 없는 항목인지다. 루트나 owner가 끝났거나, 없음 쪽
+    // 항목의 owner가 새 객체로 바뀌었다(붙잡은 슬롯은 (Outer, 이름)으로 맞추므로 새 Outer 아래에서
+    // 같은 handle로 되살릴 수 없다).
+    static bool IsDropped(const SubtreeEntry& entry, const ObjectRemapTable& table) noexcept;
     // entry의 루트가 지금 World에 있고 파괴 대기가 아닌지다.
     bool IsRootLive(const SubtreeEntry& entry) const noexcept;
     // 있는 항목을 mode로 다시 구하고 통지·덮개 목록을 새로 만든다.
@@ -235,7 +248,7 @@ private:
     // 자리가 없어졌으면(CheckSubobjectPlace) 로드하지 않고 그 오류다. 되살린 루트가 hold에 없거나
     // Outer가 owner가 아니거나 장부 형 노드가 끼면 로드한 것을 Discard하고 InvalidArgument다.
     // loaded는 검사 뒤 한 번 부른다.
-    Result<RootRef<Object>> RestoreSubobject(SubtreeEntry& entry,
+    Result<RootRef<Object>> RestoreSubobject(SubtreeEntry& entry, Span<const ObjectHandle> imports,
                                              const WorldRestoreLoaded& loaded) noexcept;
 
     // 루트가 Level actors에 놓인 Actor인지다(레벨 스크립트 포함).

@@ -1155,8 +1155,10 @@ Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompile
 }
 
 // 스크립트 하나의 인스턴스 매개변수 표다(8.15.4절 — Engine·User index는 이름 표 번호 그대로, 뒤에
-// 바꾼다). 매개변수는 시스템 단계 스크립트에만 있고, 근원은 Engine·User·Unbound만이며, 타입은
-// half 성분이 없는 데이터셋 열 타입이다. 목록 차례로 parameterLayout을 만든다.
+// 바꾼다). 매개변수는 시스템 단계 스크립트에만 있고, 근원은 Engine·User·Collection·Unbound만이며,
+// 타입은 데이터셋 열 타입이다. 목록 차례로 parameterLayout을 만들고 half 성분은 float 열로
+// 넓힌다(형식 16 — Docs/Design/Plume/12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md
+// 12.12.10절 PUD548).
 Result<bool> CompiledReadInstanceParameters(CompiledReadCursor& cursor,
                                             const PlumeCompiledSystemData& data,
                                             PlumeCompiledScriptData& script) noexcept {
@@ -1189,13 +1191,14 @@ Result<bool> CompiledReadInstanceParameters(CompiledReadCursor& cursor,
         }
 
         const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(parameter.type);
-        if (layout == nullptr || !layout->IsDataSetType() || !layout->halfOffsets.IsEmpty()) {
+        if (layout == nullptr || !layout->IsDataSetType()) {
             return Result<bool>::Success(
                 cursor.Fail("a parameter type cannot be a parameter column"));
         }
 
         if (kind != static_cast<uint32>(PlumeUniformSourceKind::Engine) &&
             kind != static_cast<uint32>(PlumeUniformSourceKind::User) &&
+            kind != static_cast<uint32>(PlumeUniformSourceKind::Collection) &&
             kind != static_cast<uint32>(PlumeUniformSourceKind::Unbound)) {
             return Result<bool>::Success(cursor.Fail("a parameter source kind is not allowed"));
         }
@@ -1212,7 +1215,8 @@ Result<bool> CompiledReadInstanceParameters(CompiledReadCursor& cursor,
                 cursor.Fail("a parameter source index is out of range (unbound)"));
         }
 
-        auto added = script.parameterLayout.AddVariable(name, parameter.type);
+        auto added =
+            script.parameterLayout.AddVariable(name, parameter.type, PlumeHalfColumns::Float);
         if (!added) {
             if (added.Error() == ErrorCode::OutOfMemory) {
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);
@@ -1444,17 +1448,17 @@ Result<bool> CompiledReadCollections(CompiledReadCursor& cursor,
     return Result<bool>::Success(true);
 }
 
-// uniform 하나의 Collection 근원 검사다(12.11.7절 — index 범위, 이름은 Name 규칙으로 그 매개변수
-// 이름과 같음(이전 값 uniform은 PREV_를 뗀 이름), 타입이 같음).
+// uniform·매개변수 하나의 Collection 근원 검사다(12.11.7절 — index 범위, 이름은 Name 규칙으로 그
+// 매개변수 이름과 같음(이전 값 uniform은 PREV_를 뗀 이름), 타입이 같음).
 bool CompiledReadCollectionSource(CompiledReadCursor& cursor, const PlumeCompiledSystemData& data,
-                                  const PlumeCompiledUniformData& uniform) noexcept {
-    const int32 index = uniform.source.index;
+                                  StringView name, PlumeTypeId type,
+                                  const PlumeUniformSource& source) noexcept {
+    const int32 index = source.index;
     if (index < 0 || static_cast<usize>(index) >= data.collectionParameters.Size()) {
-        return cursor.Fail("a uniform source index is out of range (collection parameter)");
+        return cursor.Fail("a source index is out of range (collection parameter)");
     }
 
-    StringView name = uniform.name.View();
-    if (uniform.source.previous) {
+    if (source.previous) {
         const usize prefix = PlumePreviousUniformPrefix.ByteCount();
         name = name.SliceBytes(prefix, name.ByteCount() - prefix);
     }
@@ -1465,7 +1469,7 @@ bool CompiledReadCollectionSource(CompiledReadCursor& cursor, const PlumeCompile
         return cursor.Fail("a collection source name differs from its collection parameter");
     }
 
-    return parameter.type == uniform.type ||
+    return parameter.type == type ||
            cursor.Fail("a collection source type differs from its collection parameter");
 }
 
@@ -1514,9 +1518,18 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
     }
 
     for (PlumeCompiledScriptData* script : scripts) {
+        const bool systemStage = script->role == PlumeScriptRole::SystemSpawn ||
+                                 script->role == PlumeScriptRole::SystemUpdate;
         for (PlumeCompiledUniformData& uniform : script->uniforms) {
             if (uniform.source.kind == PlumeUniformSourceKind::Collection) {
-                if (!CompiledReadCollectionSource(cursor, data, uniform)) {
+                // 시스템 단계의 컬렉션 읽기는 인스턴스 매개변수다(형식 16 — 12.12.10절).
+                if (systemStage) {
+                    return Result<bool>::Success(
+                        cursor.Fail("a system stage uniform reads a parameter collection"));
+                }
+
+                if (!CompiledReadCollectionSource(cursor, data, uniform.name.View(), uniform.type,
+                                                  uniform.source)) {
                     return Result<bool>::Success(false);
                 }
 
@@ -1531,6 +1544,15 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
         }
 
         for (PlumeCompiledParameterData& parameter : script->parameters) {
+            if (parameter.source.kind == PlumeUniformSourceKind::Collection) {
+                if (!CompiledReadCollectionSource(cursor, data, parameter.name.View(),
+                                                  parameter.type, parameter.source)) {
+                    return Result<bool>::Success(false);
+                }
+
+                continue;
+            }
+
             auto resolved = CompiledReadResolveName(cursor, table.View(), used, parameter.type,
                                                     parameter.source);
             if (!resolved || !resolved.Value()) {
@@ -2412,9 +2434,9 @@ Result<bool> CompiledReadPortSources(CompiledReadCursor& cursor, PlumeCompiledSy
     return Result<bool>::Success(true);
 }
 
-// 컬렉션 매개변수 표의 정규 차례다(12.11.7절): 형식 순회(스크립트마다 uniform, 그다음 포트 근원
-// Collection)에서 처음 가리킨 차례이고, 모든 줄을 무언가가 가리킨다. 어긋나면 원인 글, 맞으면
-// null이다.
+// 컬렉션 매개변수 표의 정규 차례다(12.11.7절): 형식 순회(스크립트마다 uniform → 인스턴스 매개변수,
+// 그다음 포트 근원 Collection — 형식 16)에서 처음 가리킨 차례이고, 모든 줄을 무언가가 가리킨다.
+// 어긋나면 원인 글, 맞으면 null이다.
 const char* CompiledReadCollectionOrder(const PlumeCompiledSystemData& data,
                                         Span<PlumeCompiledScriptData* const> scripts) noexcept {
     int32 next = 0;
@@ -2429,6 +2451,18 @@ const char* CompiledReadCollectionOrder(const PlumeCompiledSystemData& data,
             }
 
             next += uniform.source.index == next ? 1 : 0;
+        }
+
+        for (const PlumeCompiledParameterData& parameter : script->parameters) {
+            if (parameter.source.kind != PlumeUniformSourceKind::Collection) {
+                continue;
+            }
+
+            if (parameter.source.index > next) {
+                return "collection parameters are not in first use order";
+            }
+
+            next += parameter.source.index == next ? 1 : 0;
         }
     }
 

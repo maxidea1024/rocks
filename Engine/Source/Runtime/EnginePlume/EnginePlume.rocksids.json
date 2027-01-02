@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EffectComponent::collectionOverrides_",
+      "id": "f83d4c79375b4ae597a2fc88ee8be780",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectComponent::customTimeDilation_",
       "id": "bccf3d62f51f48778e61aa820356cf69",
       "aliases": [
@@ -448,6 +455,153 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionSystem::InstanceValues",
+      "id": "162f60e3a1d641adbf0dbc76ac8478d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionSystem::Values",
+      "id": "0622dde26a5d4da28625ad5ed0bc8a15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::CollectionAsset",
+      "id": "1ecef7411b1c48b6b3b641c891d80b84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetBool",
+      "id": "b04bae070a004c7681d93306842cd5df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetColor",
+      "id": "24d893a0a8bb49deb52b2a9ed33f58a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetFloat",
+      "id": "5536e68c25004b6e917893aae519ffe7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetInt",
+      "id": "c96454670ac94c52b388560c7a5d2f19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetPosition",
+      "id": "f46b9b7b1fd542c7a7cb622636bc77cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetQuat",
+      "id": "fee48a1f31a0457785b161c55d2f67be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetVec2",
+      "id": "78c213de06b24c1a870721b17a9cd715",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetVec3",
+      "id": "cd8086f0358943b5bf593f0bb2733193",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::GetVec4",
+      "id": "232dba4be4e64839bef71e6c62c43047",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetBool",
+      "id": "935019fdff734b23b17f53fbfc74afea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetColor",
+      "id": "5320b752e1b44e118335f30247ca1cf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetFloat",
+      "id": "7c3c66e6f15d43c98f7bf59bac3972a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetInt",
+      "id": "47e391f65e3b43d6b804246094b3a483",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetPosition",
+      "id": "395800383578488aa23ef572b00340d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetQuat",
+      "id": "49644b26883d4be396541d74be2091d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetVec2",
+      "id": "461fbfb75a0a4e16b1baf24947f15e5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetVec3",
+      "id": "e784603a07504e69bc99755697fe884b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeCollectionValues::SetVec4",
+      "id": "6cd98484f5ef46bfb6842cb89a98bea1",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::CameraPort",
       "id": "5e66f1c2f2ce4051904f22410fb07f87",
@@ -514,6 +668,20 @@
       "kind": "type",
       "name": "rocks::EffectWarmupOverride",
       "id": "c59c0176617a4783a8e900ce188c42dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCollectionSystem",
+      "id": "2360ce1c4d9644929550bb5f7b6cad68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCollectionValues",
+      "id": "56ae2a1f0a6c4ed39a10d6377cb4265b",
       "aliases": [],
       "retired": false
     },
