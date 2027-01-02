@@ -103,11 +103,9 @@ private:
         WriteVector(writer_, bounds.origin);
         WriteVector(writer_, bounds.boxExtent);
         writer_.WriteF64(bounds.sphereRadius);
-        writer_.WriteList(lodScreenSizes.Size());
-        for (const float size : lodScreenSizes) {
-            writer_.WriteF32(size);
-        }
-
+        // content와 프로필이 정하는 값이라 적지 않는다. 알려면 LOD를 모두 빌드해야 하므로 실제로
+        // 구울 때만 구한다.
+        (void)lodScreenSizes;
         writer_.WriteBool(hasPolyte);
     }
 

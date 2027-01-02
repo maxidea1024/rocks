@@ -139,7 +139,8 @@ TEST(HlodBuildKey_EveryInputChangesIt) {
     CHECK(scene.Differs([&] { facts.bounds.origin.x = 1.0; }));
     CHECK(scene.Differs([&] { facts.bounds.boxExtent.y = 1.0; }));
     CHECK(scene.Differs([&] { facts.bounds.sphereRadius = 1.0; }));
-    CHECK(scene.Differs([&] { facts.lodScreenSizes[0] = 0.5f; }));
+    // 화면 크기는 구울 때만 구하므로 key가 그대로다.
+    CHECK(!scene.Differs([&] { facts.lodScreenSizes[0] = 0.5f; }));
     CHECK(scene.Differs([&] { facts.hasPolyte = true; }));
     CHECK(scene.Differs([&] { scene.input.meshes = {}; }));
     CHECK(scene.Differs([&] { scene.input.sources = {}; }));

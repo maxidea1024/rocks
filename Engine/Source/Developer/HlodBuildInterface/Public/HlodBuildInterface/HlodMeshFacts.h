@@ -19,7 +19,9 @@ struct HlodMeshFacts {
     ContentHash content;
     // 메시의 지역 상자(cm)다.
     ComponentBounds bounds;
-    // 빌드한 LOD마다 그 LOD가 시작되는 화면 크기다(0번이 가장 자세하다).
+    // 빌드한 LOD마다 그 LOD가 시작되는 화면 크기다(0번이 가장 자세하다). 구하려면 LOD를 모두
+    // 빌드해야 하므로 HlodBuilder::UsesLodScreenSizes가 참일 때만 채운다. content와 프로필이 정하는
+    // 값이라 key에는 들지 않는다.
     Array<float> lodScreenSizes;
     // Polyte로 그리는 메시인지다.
     bool hasPolyte = false;

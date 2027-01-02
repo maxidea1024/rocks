@@ -1,11 +1,11 @@
 #include <HlodBuild/PublishHlodData.h>
 
 #include "HlodBuildLog.h"
-#include "HlodTemporaryPackages.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <HlodBuild/HlodDataValues.h>
@@ -194,7 +194,7 @@ Result<void> SaveData(Allocator& allocator, EditorPackageSet& packages,
         return Result<void>::Failure(record.Error());
     }
 
-    HlodTemporaryPackages temporary(allocator, packages);
+    OpenedPackages temporary(allocator, packages);
     if (auto begun = temporary.Begin(); !begun) {
         return begun;
     }
@@ -229,7 +229,7 @@ Result<void> SaveLink(Allocator& allocator, EditorPackageSet& packages,
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    HlodTemporaryPackages temporary(allocator, packages);
+    OpenedPackages temporary(allocator, packages);
     if (auto begun = temporary.Begin(); !begun) {
         return begun;
     }

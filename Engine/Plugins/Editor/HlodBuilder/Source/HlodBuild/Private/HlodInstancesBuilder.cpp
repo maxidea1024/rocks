@@ -327,6 +327,11 @@ Result<void> HlodInstancesBuilder::ReadSettings(const HlodLayerAsset& layer, Typ
     return Result<void>::Success();
 }
 
+bool HlodInstancesBuilder::UsesLodScreenSizes(const InstancedStruct<>& settings) const noexcept {
+    const HlodInstancesSettings* instances = settings.Get<HlodInstancesSettings>();
+    return instances != nullptr && instances->lod == HlodInstanceLod::ByDistance;
+}
+
 Result<void> HlodInstancesBuilder::Build(Allocator& allocator, const HlodBuildInput& input,
                                          HlodBuildOutput& out) const noexcept {
     const HlodInstancesSettings* settings =

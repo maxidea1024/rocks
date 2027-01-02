@@ -38,6 +38,13 @@ public:
                                       Allocator& allocator,
                                       InstancedStruct<>& out) const noexcept = 0;
 
+    // ReadSettings가 고른 settings로 구울 때 HlodMeshFacts::lodScreenSizes를 읽는지다. 거짓인데
+    // 읽으면 비어 있다.
+    virtual bool UsesLodScreenSizes(const InstancedStruct<>& settings) const noexcept {
+        (void)settings;
+        return false;
+    }
+
     // input을 구워 out에 더한다. 작업 스레드에서 여러 셀이 함께 부르므로 input 밖의 것(World,
     // Object, 설정, CVar)을 읽거나 상태를 간직하지 않는다. 오류: 입력이 어긋남(Error 로그), 할당
     // 실패. 실패하면 out은 버린다.
