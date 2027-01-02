@@ -72,8 +72,16 @@ public sealed class EditorTestsTarget : TargetRules
 
     public override bool CheckPublicHeaders => true;
 
-    // The texture graph shader test compiles with the worker (Docs/Design/TextureGraph.ko.md section 10.7).
-    public override IReadOnlyList<string> CompanionTargets => ["ShaderCompileWorker"];
+    // The texture graph shader test compiles with the worker (Docs/Design/TextureGraph.ko.md section 10.7). EditorTests links editor code and the
+    // worker does not, so the worker is not a companion target: it is built first with its own rules, and the test finds it in the sibling output.
+    public override IReadOnlyList<PrerequisiteTarget> PrerequisiteTargets =>
+    [
+        new("ShaderCompileWorker")
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
+            Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
+        }
+    ];
 
     public override string TestExecutable => "EditorTests";
 }

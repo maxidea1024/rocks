@@ -380,7 +380,7 @@ FL0b의 hook 묶음과 쿠킹 처리기 묶음은 쓰지 않는다. 텍스처 �
 | AssetBrowser | 끈 텍스처 그래프의 에셋이 보임. 두 번 누르면 까닭마다 맞는 알림. Open이 회색. 어느 플러그인 것도 아닌 형식 |
 | self-test 목록 | 표에 없으면 건너뜀, 표에 있는데 형식이 없으면 실패 |
 | TextureGraph | 타입 id가 그대로임. 이동 전에 저장한 그래프 패키지를 열어 노드, 핀 값, 연결, 배치가 같음 |
-| TextureGraphGpu | 셰이더를 모든 형식으로 컴파일. 엔진의 `EngineShaderCompileMatrixTests`는 플러그인을 보지 않는다. 시험은 EditorTests에 두고, 워커를 쓰므로 그 타깃의 `CompanionTargets`에 `ShaderCompileWorker`를 더한다 |
+| TextureGraphGpu | 셰이더를 모든 형식으로 컴파일. 엔진의 `EngineShaderCompileMatrixTests`는 플러그인을 보지 않는다. 시험은 EditorTests에 두고, 워커를 쓰므로 그 타깃의 `PrerequisiteTargets`에 `ShaderCompileWorker`를 더한다. 동반 타깃은 매크로가 같아야 하는데, EditorTests는 에디터 코드를 켜고 워커는 켜지 않는다 |
 | Rocks.Build.Tests | `Sandbox`와 `SandboxServer`에 이 플러그인의 모듈이 없음 |
 
 화면으로 두 가지를 확인한다.
