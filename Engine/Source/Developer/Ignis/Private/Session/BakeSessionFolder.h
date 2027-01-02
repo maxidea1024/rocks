@@ -6,15 +6,15 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <LevelAssetsEditor/LevelBakeLock.h>
 #include <Object/AssetId.h>
-#include <Platform/File.h>
 
 namespace rocks::bake_session {
 
 // 굽기 한 번이 쓰는 중간 폴더와 Level의 잠금이다(Docs/Design/Ignis 14.16.4절). 장면마다 폴더가
 // 하나라, 굽는 동안 장면을 고쳐도 도는 worker의 폴더와 새 장면의 폴더가 겹치지 않는다.
 //
-//   <Intermediate>/Ignis/<Level id>/bake.lock
+//   <Intermediate>/Ignis/<Level id>/bake.lock   LevelBakeLock
 //   <Intermediate>/Ignis/<owner id>/<장면 revision>/scene.risc
 //   <Intermediate>/Ignis/<owner id>/<장면 revision>/out/   worker의 결과
 //
@@ -60,9 +60,11 @@ private:
     static void DeleteFolder(StringView path) noexcept;
     Result<void> DeleteOtherRevisions(Span<const ContentHash> keep) const noexcept;
 
-    // 쥔 잠금과 그 Level이다. 순서가 같다.
-    Array<UniquePtr<platform::FileLock>> locks_;
-    Array<AssetId> locked_;
+    bool Holds(const AssetId& level) const noexcept;
+    // level을 잠가 locks_의 끝에 더한다. 다른 곳에서 쥐고 있으면 거짓이다.
+    Result<bool> LockLevel(const AssetId& level) noexcept;
+
+    Array<UniquePtr<LevelBakeLock>> locks_;
     String intermediateDirectory_;
     String ownerDirectory_;
 };
