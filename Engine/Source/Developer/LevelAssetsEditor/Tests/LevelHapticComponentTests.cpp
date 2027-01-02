@@ -86,10 +86,11 @@ bool AddAsset(DescriptorScene& scene, const char* path, TypeId type, uint64 id) 
            scene.set.Save(FixedId(id), scene.lock, EditorSaveOptions{});
 }
 
-bool DependsSoft(const PackageContents& contents, uint64 asset) noexcept {
+// 쿠킹한 레벨이 asset을 함께 읽는지다(LazyLoad가 아닌 값 — AssetSystem 6.3절).
+bool DependsHard(const PackageContents& contents, uint64 asset) noexcept {
     for (const PackageDependencyEntry& entry : contents.dependencies) {
         if (entry.asset == FixedId(asset)) {
-            return entry.kind == PackageDependencyKind::Soft;
+            return entry.kind == PackageDependencyKind::Hard;
         }
     }
 
@@ -128,8 +129,8 @@ TEST(HapticComponent_LevelSaveAndCook) {
     CHECK(cooked.warnings.IsEmpty());
     auto contents = ReadPackage(scene.env.allocator, cooked.sink.Bytes(), {});
     REQUIRE(contents);
-    CHECK(DependsSoft(contents.Value(), EffectId));
-    CHECK(DependsSoft(contents.Value(), AttenuationId));
+    CHECK(DependsHard(contents.Value(), EffectId));
+    CHECK(DependsHard(contents.Value(), AttenuationId));
 
     CookedStreamingLevel cookedLevel(scene, cooked, 70);
     bool found = false;
