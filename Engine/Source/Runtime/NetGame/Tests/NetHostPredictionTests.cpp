@@ -1,6 +1,8 @@
 #include "NetGameRpcTestSupport.h"
 #include "NetPlacementTestSupport.h"
 
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Gameplay/NetStepSubsystem.h>
