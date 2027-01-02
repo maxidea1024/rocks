@@ -25,6 +25,7 @@
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/ActorDuplicate.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
@@ -203,7 +204,10 @@ ObjectHandle TerrainScriptBrushEditing::Duplicate(ObjectHandle brush) noexcept {
 
     // 읽지 못한 것(사라진 brush)은 복제가 실패로 알린다.
     const auto refusal = editor::CheckActorDuplicate(target_.GetWorld(), brush);
-    if (refusal && refusal.Value() != editor::ActorDuplicateRefusal::None) {
+    // 인스턴스의 brush를 복제하면 인스턴스가 통째로 하나 더 생긴다. brush를 더하는 명령이 할 일이
+    // 아니다.
+    if (editor::IsPlacedPrefabObject(target_.GetWorld(), brush) ||
+        (refusal && refusal.Value() != editor::ActorDuplicateRefusal::None)) {
         (void)runner_.End(runner_.Refuse(TerrainScriptBrushNotCopiedText()));
         return {};
     }

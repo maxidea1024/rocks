@@ -7,16 +7,33 @@
 
 #include "DuplicateGraph.h"
 #include "DuplicateRecorded.h"
+#include "PlacedPrefabLookup.h"
 #include "StructuralEntry.h"
 
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Prefab/PrefabInstance.h>
+#include <Prefab/PrefabLevelPlacements.h>
+#include <Prefab/PrefabPlacement.generated.h>
+#include <Prefab/PrefabPlacement.h>
+#include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// actor가 레벨이 추적하고 저장하는 인스턴스의 것인지다.
+bool CanStoreInstance(const World& world, ObjectHandle actor) noexcept {
+    const detail::PlacedPrefabServices services = detail::FindPlacedPrefabServices(world);
+    return services.IsValid() && PrefabPlacementSync::Find(*services.placements) != nullptr &&
+           services.prefabs->FindInstance(services.prefabs->InstanceOf(actor)) != nullptr;
+}
+
+} // namespace
 
 Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle actor) noexcept {
     using Out = Result<ActorDuplicateRefusal>;
@@ -30,7 +47,8 @@ Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle act
     }
 
     // 까닭이 둘이면 사용자가 고칠 수 있는 쪽을 먼저 알린다.
-    if (IsPlacedPrefabObject(world, actor)) {
+    const bool placed = IsPlacedPrefabObject(world, actor);
+    if (placed && !CanStoreInstance(world, actor)) {
         return Out::Success(ActorDuplicateRefusal::PrefabInstance);
     }
 
@@ -41,6 +59,11 @@ Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle act
 
     if (unsaved.Value()) {
         return Out::Success(ActorDuplicateRefusal::Transient);
+    }
+
+    // 인스턴스의 사본은 한 번 더 놓은 것과 같으므로 그 안의 클래스를 보지 않는다.
+    if (placed) {
+        return Out::Success(ActorDuplicateRefusal::None);
     }
 
     auto allowed =
