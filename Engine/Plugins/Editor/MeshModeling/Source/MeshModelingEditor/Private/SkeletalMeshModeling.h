@@ -117,6 +117,7 @@ public:
     void AfterSave() noexcept override;
     bool HasUnapplied() const noexcept override;
     Result<void> ApplyBeforeClose() noexcept override;
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept override;
 
 private:
     Result<void> Start() noexcept;

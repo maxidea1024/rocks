@@ -106,4 +106,4 @@ UE 5.8.4의 `SmoothMeshTool.{h,cpp}`, `OffsetMeshTool.{h,cpp}`, `SmoothingOps/*`
 - 확장: 등록 전에 연 창, 뗀 뒤의 창, 만들기 실패, 저장을 막음. 닫기 물음 둘이 겹칠 때의 모든 답, 버리기를 고른 뒤 끝내기가 취소됨. 저장 뒤 같은 도구가 다시 켜짐(성공, 실패, 끊긴 참조를 물은 뒤 그만둠). 모두 저장은 도구와 남은 변경을 그대로 둠.
 - 패널: 묶음 고르기, 빈 묶음 숨김, 단추의 켜짐, 도구를 바꿀 때 설정이 바뀜, 나뉜 단추의 두 답.
 - 도구: 평평한 면과 공에서 정점의 자리, 경계, 여러 이음매. 수락 뒤 쿠킹까지.
-- 화면: `RocksStrata` self-test가 도구를 켜고, 고치고, 수락하고, 되돌린 네 장면을 찍는다. push 전에 직접 본다.
+- 화면: `RocksStrata` self-test가 Smooth로 네 장면을 찍는다(`SkeletalMeshModelingSelfCheck`): 도구를 고르기 전 `SkeletalMeshToolbox.ppm`, 결과가 나온 도구 `SkeletalMeshToolActive.ppm`, 도구만 끝낸 뒤 `SkeletalMeshToolAccepted.ppm`, 되돌린 뒤 `SkeletalMeshToolUndone.ppm`. 에셋에 적용하고 되돌리는 것도 본다. 창의 검사가 `MeshEditorExtension::SelfCheck`로 부른다. push 전에 직접 본다.

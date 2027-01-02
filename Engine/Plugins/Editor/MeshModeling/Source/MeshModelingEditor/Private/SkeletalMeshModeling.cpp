@@ -7,6 +7,7 @@
 #include "MeshModelingEditorLog.h"
 #include "MeshModelingPreferences.h"
 #include "MeshModelingWindows.h"
+#include "SkeletalMeshModelingSelfCheck.h"
 #include "Toolbox/MeshToolOverlay.h"
 #include "Toolbox/MeshToolbox.h"
 
@@ -370,6 +371,10 @@ bool SkeletalMeshModeling::HasUnapplied() const noexcept {
 
 Result<void> SkeletalMeshModeling::ApplyBeforeClose() noexcept {
     return editing_.FinishAndApply();
+}
+
+bool SkeletalMeshModeling::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    return CheckSkeletalMeshModeling(*this, context);
 }
 
 void SkeletalMeshModeling::RefreshElements() noexcept {
