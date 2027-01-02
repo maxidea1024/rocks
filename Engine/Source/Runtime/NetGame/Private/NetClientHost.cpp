@@ -485,6 +485,14 @@ void NetClientHost::UpdateTicks() noexcept {
         stats.Add(StatClockRestarts, counts.restarts - countedTicks_.restarts);
         stats.Add(StatClockHolds, counts.holds - countedTicks_.holds);
         countedTicks_ = counts;
+        const NetPredictionCounts& predicted = prediction_->Counts();
+        stats.Add(StatPredictMatched, predicted.matched - countedPrediction_.matched);
+        stats.Add(StatPredictCorrections, predicted.corrections - countedPrediction_.corrections);
+        stats.Add(StatPredictResimTicks, predicted.resimTicks - countedPrediction_.resimTicks);
+        stats.Add(StatPredictSnaps, predicted.snaps - countedPrediction_.snaps);
+        stats.Add(StatPredictSkipped, predicted.skipped - countedPrediction_.skipped);
+        stats.Add(StatPredictIncomplete, predicted.incomplete - countedPrediction_.incomplete);
+        countedPrediction_ = predicted;
     }
 }
 
@@ -495,6 +503,10 @@ void NetClientHost::ReleaseTicks() noexcept {
 
     DriveSteps(false);
     ticks_.Reset();
+    if (prediction_ && receiver_ != nullptr) {
+        prediction_->Stop(receiver_->PredictedReplication());
+    }
+
     if (world_ != nullptr) {
         world_->Clock().SetFixedAccumulationHeld(false);
         world_->Clock().SetNetPaused(false);
@@ -513,23 +525,63 @@ void NetClientHost::DriveSteps(bool enabled) noexcept {
     }
 }
 
+template <class Function>
+void NetClientHost::WithPrediction(NetStepSubsystem& steps, Function&& function) noexcept {
+    NetInputClientReferences references(receiver_->Replication(), world_->Objects(),
+                                        world_->Access());
+    NetClientPrediction::Scene scene{.steps = steps,
+                                     .replication = receiver_->PredictedReplication(),
+                                     .references = references,
+                                     .stepSeconds = stepSeconds_,
+                                     .stats = Stats()};
+    function(scene);
+}
+
 void NetClientHost::RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept {
     const NetTick tick = ticks_->TickAt(context.fixedStepIndex + 1);
+    stepSeconds_ = context.deltaSeconds;
+    if (ticks_->HasStarted()) {
+        // 스텝이 접속을 끊으면 ticks_가 사라진다.
+        const NetControlLayout layout = ticks_->Layout();
+        WithPrediction(steps, [&](NetClientPrediction::Scene& scene) noexcept {
+            prediction_->SetSettings(shared_.Replication().prediction);
+            prediction_->RunStep(scene, layout, receiver_->Types().Table(), tick, *inputs_);
+        });
+    }
+
     NetStepContext step{.tick = tick.value,
                         .deltaSeconds = static_cast<float>(context.deltaSeconds),
                         .stepTimeSeconds = static_cast<double>(tick.value) * context.deltaSeconds};
-    if (ticks_->HasStarted()) {
-        NetInputClientReferences references(receiver_->Replication(), world_->Objects(),
-                                            world_->Access());
-        // 스텝이 접속을 끊으면 ticks_가 사라진다.
-        const NetControlLayout layout = ticks_->Layout();
-        control_->Run(steps, layout, receiver_->Types().Table(), step, references,
-                      inputs_->Begin(tick));
-    }
-
     // 이쪽에만 있는 것이다.
     step.flags = NetStepFlags::Authority | NetStepFlags::FirstRun | NetStepFlags::InputReal;
     steps.StepRest(step);
+}
+
+void NetClientHost::EndStep(NetStepSubsystem& steps, const TickContext&) noexcept {
+    if (ticks_ && ticks_->HasStarted()) {
+        WithPrediction(steps, [&](NetClientPrediction::Scene& scene) noexcept {
+            prediction_->EndStep(scene);
+        });
+    }
+}
+
+void NetClientHost::Reconcile() noexcept {
+    if (!ticks_ || !ticks_->HasStarted() || receiver_ == nullptr) {
+        return;
+    }
+
+    auto* const steps = world_->GetSubsystem<NetStepSubsystem>();
+    if (steps == nullptr) {
+        return;
+    }
+
+    const NetControlReport report = ticks_->Control();
+    WithPrediction(*steps, [&](NetClientPrediction::Scene& scene) noexcept {
+        const uint64 begun = platform::MonotonicNanoseconds();
+        if (prediction_->Reconcile(scene, report, *inputs_)) {
+            prediction_->NoteCost(platform::MonotonicNanoseconds() - begun);
+        }
+    });
 }
 
 void NetClientHost::Send() noexcept {
@@ -1043,8 +1095,8 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     }
 
     auto inputs = UniquePtr<NetInputHistory>::TryMake(NetAllocator());
-    auto control = UniquePtr<NetClientControl>::TryMake(NetAllocator());
-    if (!inputs || !control) {
+    auto prediction = UniquePtr<NetClientPrediction>::TryMake(NetAllocator());
+    if (!inputs || !prediction) {
         return Attached::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -1052,8 +1104,9 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     world.Clock().SetFixedAccumulationHeld(true);
     ticks_ = Move(ticks.Value());
     inputs_ = Move(inputs.Value());
-    control_ = Move(control.Value());
+    prediction_ = Move(prediction.Value());
     countedTicks_ = {};
+    countedPrediction_ = {};
     mayPlay_ = false;
     shared_.diagnostics.SetTickRate(accepted.tickRate);
     world_ = &world;

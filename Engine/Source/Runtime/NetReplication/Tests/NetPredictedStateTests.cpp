@@ -272,5 +272,84 @@ TEST(NetPredictedState_CanBeTriedAgainWhenMemoryRunsOut) {
     CHECK((hasRun && failures != 0));
 }
 
+// 담은 값은 서버가 보낸 것과 같은 정밀도다. 객체도 그 값이 된다.
+TEST(NetPredictedState_CapturesWhatTheServerWouldSend) {
+    ReplicationTypes types;
+    Bed bed(types);
+    const NetObjectReference part{.object = bed.id};
+    NetClientReplication& client = bed.client.replication;
+    NetPredictedState mine;
+    CHECK(client.CapturePredicted(part, mine, bed.client.context).Error() == ErrorCode::NotFound);
+    CHECK(client.FindMispredicted(part, mine, bed.client.context).Error() == ErrorCode::NotFound);
+    bed.Predict();
+    bed.Here()->speed = Vec3d(1.23456, 0.0, 0.0);
+    bed.Here()->stamina = 90;
+    auto settled = client.CapturePredicted(part, mine, bed.client.context);
+    CHECK((settled && settled.Value()));
+    CHECK((bed.Here()->speed.x != 1.23456 && math::Abs(bed.Here()->speed.x - 1.23456) < 0.01));
+    settled = client.CapturePredicted(part, mine, bed.client.context);
+    CHECK((settled && !settled.Value() && !mine.IsEmpty()));
+
+    bed.Change(1.23456, 90);
+    bed.Send();
+    auto wrong = client.FindMispredicted(part, mine, bed.client.context);
+    CHECK((wrong && wrong.Value().IsEmpty()));
+    bed.Change(1.23456, 80);
+    bed.Send();
+    wrong = client.FindMispredicted(part, mine, bed.client.context);
+    NetFieldMask stamina;
+    stamina.Set(1);
+    CHECK((wrong && wrong.Value() == stamina));
+
+    StringBuilder<> text(types.allocator);
+    CHECK(client.DescribePredicted(part, 1, &mine, text));
+    CHECK(text.TryAppend(" / "));
+    CHECK(client.DescribePredicted(part, 1, nullptr, text));
+    CHECK(text.View() == StringView("90 / 80"));
+
+    // 담은 것이 없으면 받은 것이 모두 다르다. 예측하지 않는 score는 들지 않는다.
+    mine.Reset();
+    stamina.Set(0);
+    stamina.Set(2);
+    stamina.Set(3);
+    wrong = client.FindMispredicted(part, mine, bed.client.context);
+    CHECK((wrong && wrong.Value() == stamina));
+}
+
+// 참조는 이쪽에서 가리키는 객체로 견준다. 보낼 수 없는 값은 무엇과도 같지 않다.
+TEST(NetPredictedState_ComparesReferencesAsTheyAreHere) {
+    ReplicationTypes types;
+    Bed bed(types);
+    const NetObjectReference part{.object = bed.id};
+    NetClientReplication& client = bed.client.replication;
+    bed.Predict();
+    auto ground = bed.server.Make<ReplicatedRunner>();
+    const NetObjectId groundId = bed.Add(ground);
+    bed.There().ground = WeakObjectRef<Object>(ground.Handle());
+    bed.server.Mark(bed.root.Handle(), "ground");
+    bed.Send();
+    NetPredictedState mine;
+    const auto isWrong = [&](usize field) noexcept {
+        CHECK(client.CapturePredicted(part, mine, bed.client.context));
+        const auto wrong = client.FindMispredicted(part, mine, bed.client.context);
+        CHECK(wrong);
+        return wrong && wrong.Value().Test(field);
+    };
+    constexpr usize Note = 2;
+    constexpr usize Ground = 3;
+    CHECK(isWrong(Ground));
+    bed.Here()->ground = WeakObjectRef<Object>(client.Find(groundId));
+    CHECK(!isWrong(Ground));
+    // 이쪽에만 있는 객체는 서버가 말할 수 없으므로 null과 같다.
+    bed.Here()->ground = WeakObjectRef<Object>();
+    CHECK(isWrong(Ground));
+
+    CHECK(!isWrong(Note));
+    REQUIRE(bed.Here()->note.TryAssign("a note that is longer than thirty two bytes"));
+    CHECK(isWrong(Note));
+    REQUIRE(bed.Here()->note.TryAssign(""));
+    CHECK(!isWrong(Note));
+}
+
 } // namespace net_predicted_state_tests_file
 } // namespace rocks::net::test

@@ -60,6 +60,24 @@ void NetClientControl::Run(NetStepSubsystem& steps, const NetControlLayout& layo
     // 담지 못하면 비어 있고, 서버는 잃은 입력으로 본다.
     (void)group_.Record(inputs, values);
 
+    step.flags = NetStepFlags::FirstRun | NetStepFlags::InputReal;
+    StepMembers(steps, step, values);
+}
+
+void NetClientControl::Replay(NetStepSubsystem& steps, NetStepContext step,
+                              NetReferenceCodec& references, const NetInputPieces* recorded,
+                              NetInputPieces* repeated) noexcept {
+    const NetValueContext values{.references = &references};
+    group_.Advance(NetTick(step.tick), recorded, values);
+    if (recorded == nullptr && repeated != nullptr) {
+        (void)group_.Record(*repeated, values);
+    }
+
+    StepMembers(steps, step, values);
+}
+
+void NetClientControl::StepMembers(NetStepSubsystem& steps, NetStepContext step,
+                                   const NetValueContext& values) noexcept {
     // 줄인 값으로 돌아야 서버와 결과가 같다.
     for (usize index = 0; index < group_.Count(); ++index) {
         const NetInputSchema* schema = group_.At(index).schema.Get();
@@ -75,7 +93,6 @@ void NetClientControl::Run(NetStepSubsystem& steps, const NetControlLayout& layo
         }
     }
 
-    step.flags = NetStepFlags::FirstRun | NetStepFlags::InputReal;
     for (usize index = 0; index < group_.Count(); ++index) {
         step.randomSeed = NetControlSeed(members_[index].told.object);
         (void)steps.Step(members_[index].object, step);

@@ -6,6 +6,7 @@
 #include <Crypto/Channel.h>
 #include <NetBase/NetAddress.h>
 #include <NetBase/NetMemory.h>
+#include <NetPrediction/NetPredictionPlan.h>
 #include <NetPrediction/NetTickSettings.h>
 #include <NetReplication/NetInterest.h>
 #include <NetReplication/NetRpc.h>
@@ -133,6 +134,7 @@ struct NetReplicationSettings {
     NetRpcSettings rpc{};
     // 클라이언트의 tick을 서버에 맞추는 것이다(net.clock.*, net.input.*).
     NetTickSettings ticks{};
+    NetPredictionSettings prediction{};
     // RPC의 부름과 버림과 실행을 한 줄씩 로그로 남긴다. 출시 빌드에서는 남기지 않는다.
     bool logRpc = false;
     // 접속자마다의 송신을 엔진의 worker와 나눠 한다. 끄면 게임 스레드가 모두 한다. 나가는 것은

@@ -374,6 +374,9 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
 
     if (field.predicted) {
         schema_.predictedFields_.Set(index);
+        if (schema_.nodes_[field.node].isRounded) {
+            schema_.roundedFields_.Set(index);
+        }
     }
 
     if (field.group != NetSchemaField::NoGroup) {
@@ -506,6 +509,7 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
         return BuildInteger(node, meta);
     case NetValueForm::Enumeration:
         node.isPlain = true;
+        node.isRounded = true;
         return BuildEnumeration(node);
     case NetValueForm::Real:
     case NetValueForm::Vector:
@@ -588,6 +592,7 @@ Result<void> NetSchemaBuilder::BuildInteger(NetValueNode& node, const FieldNetMe
     }
 
     node.form = NetValueForm::RangedInteger;
+    node.isRounded = true;
     node.minimum = meta.integerMinimum;
     node.span = meta.integerSpan;
     const uint32 cell = scalar_cell::BytesForRange(node.span);
@@ -714,6 +719,7 @@ Result<void> NetSchemaBuilder::BuildReal(NetValueNode& node, const FieldNetMeta&
         observed.kind = NetEncodingKind::Short;
     }
 
+    node.isRounded = true;
     node.unreduced = vector && observed.kind == NetEncodingKind::Full;
     node.stored = observed;
     if (predicted) {
@@ -784,6 +790,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
     uint32 alignment = 1;
     bool hasBlocks = false;
     bool hasObjects = false;
+    bool isRounded = false;
     bool isPlain = true;
     for (usize child = 0; child < shape.children.Size(); ++child) {
         const NetValueShape& member = shape.children[child];
@@ -812,6 +819,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
         alignment = built.stateAlignment > alignment ? built.stateAlignment : alignment;
         hasBlocks = hasBlocks || built.hasBlocks;
         hasObjects = hasObjects || built.hasObjects;
+        isRounded = isRounded || built.isRounded;
         isPlain = isPlain && built.isPlain;
         if (size > NetMaxStateBytes) {
             return Fail(ErrorCode::CapacityExceeded, "the replicated state is larger than 64 KiB");
@@ -824,6 +832,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
     node.hasBlocks = hasBlocks;
     node.isPlain = isPlain;
     node.hasObjects = hasObjects;
+    node.isRounded = isRounded;
     return Result<void>::Success();
 }
 
@@ -862,6 +871,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     uint32 alignment = 1;
     bool hasBlocks = false;
     bool hasObjects = false;
+    bool isRounded = false;
     bool isPlain = true;
     bool holdsText = false;
     for (usize child = 0; child < partCount; ++child) {
@@ -904,6 +914,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
         alignment = built.stateAlignment > alignment ? built.stateAlignment : alignment;
         hasBlocks = hasBlocks || built.hasBlocks;
         hasObjects = hasObjects || built.hasObjects;
+        isRounded = isRounded || built.isRounded;
         isPlain = isPlain && built.isPlain;
     }
 
@@ -914,6 +925,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     NetValueNode& node = schema_.nodes_[index];
     node.entrySize = AlignUp(static_cast<uint32>(size), alignment);
     node.hasObjects = hasObjects;
+    node.isRounded = isRounded;
     if (form == NetValueForm::Optional) {
         node.hasBlocks = hasBlocks;
         node.isPlain = isPlain;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "NetClientCalls.h"
-#include "NetClientControl.h"
+#include "NetClientPrediction.h"
 #include "NetClientJob.h"
 #include "NetClientStart.h"
 #include "NetSchemaDigest.h"
@@ -83,6 +83,9 @@ public:
     // 수신 단계의 끝이다. 못 한 적용을 다시 하고, 이 접속으로는 이어 갈 수 없으면 닫는다.
     void SettleReceiver() noexcept;
 
+    // 받은 것을 객체에 옮긴 바로 뒤다. 예측이 서버와 다르면 바로잡는다. 게임 코드가 돈다.
+    void Reconcile() noexcept;
+
     // 시작 처리 바로 뒤다. 대상이 시작하기를 기다린 RPC를 돌린다. 게임 코드가 돈다.
     void RunStarted() noexcept;
 
@@ -151,6 +154,10 @@ private:
     // 붙은 World의 고정 스텝을 맡거나 놓는다.
     void DriveSteps(bool enabled) noexcept;
     void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+    void EndStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+    // function(NetClientPrediction::Scene&)을 부른다.
+    template <class Function>
+    void WithPrediction(NetStepSubsystem& steps, Function&& function) noexcept;
 
     // 상태를 읽은 결과를 세션에 돌려줄 답으로 바꾼다. 틀린 내용이면 접속을 닫게 적어 둔다.
     NetFrameOutcome Judge(const Result<void>& read) noexcept;
@@ -232,8 +239,11 @@ private:
     // ticks_와 함께 만든다. 스텝이 접속을 끊어도 그 스텝이 끝까지 쓰므로 다음 World를 붙일 때까지
     // 남긴다.
     UniquePtr<NetInputHistory> inputs_;
-    UniquePtr<NetClientControl> control_;
+    UniquePtr<NetClientPrediction> prediction_;
     NetClientTickCounts countedTicks_;
+    NetPredictionCounts countedPrediction_;
+    // 마지막으로 돌린 고정 스텝의 길이다.
+    double stepSeconds_ = 0.0;
     // 이 frame에 겹쳐 보낼 입력의 수다.
     uint32 redundancy_ = 0;
     // 이쪽의 마지막 고정 스텝의 tick이다. 시작하기 전에는 서버에서 들은 것이다.

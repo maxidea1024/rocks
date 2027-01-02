@@ -10,6 +10,7 @@
 #include <NetReplication/NetObjectHost.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetPlacedDirectory.h>
+#include <NetReplication/NetPredictedState.h>
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetRpc.h>
@@ -182,6 +183,31 @@ public:
     ROCKS_NETREPLICATION_API Result<void> BeginReconcile(const NetValueContext& context) noexcept;
     // BeginReconcile 앞과 값이 다른 필드만 한 번씩 알린다(NetApplyKind::Reconcile).
     ROCKS_NETREPLICATION_API void EndReconcile(const NetValueContext& context) noexcept;
+
+    // 예측하는 부분의 지금 Predicted 값을 out에 담는다. 먼저 보내는 정밀도로 줄인 값을 객체에
+    // 쓴다(NetTypeSchema::SettlePredicted). 결과는 그것이 객체를 바꾸었는지다. 실패하면 out은
+    // 비어 있다. 오류: 예측하는 부분이 아니면 NotFound, 객체를 쓸 수 없으면 Registry의 오류,
+    // OutOfMemory.
+    //
+    // 사용 예:
+    //   auto settled = replication.CapturePredicted(part, history.At(tick, member), context);
+    //   if (settled && settled.Value()) { steps.Restore(object); }
+    ROCKS_NETREPLICATION_API Result<bool> CapturePredicted(const NetObjectReference& reference,
+                                                           NetPredictedState& out,
+                                                           const NetValueContext& context) noexcept;
+
+    // 받은 Predicted 값 가운데 state와 다른 필드다(schema 번호). 받은 적이 없는 필드는 들지 않는다.
+    // state가 비었으면 받은 것이 모두 다르다. 오류: CapturePredicted와 같다.
+    ROCKS_NETREPLICATION_API Result<NetFieldMask>
+    FindMispredicted(const NetObjectReference& reference, const NetPredictedState& state,
+                     const NetValueContext& context) noexcept;
+
+    // 예측하는 부분의 필드 하나를 사람이 읽는 글로 쓴다. state가 null이면 받은 값이고, 비었으면
+    // "(none)"이다. 오류: 예측하는 부분이 아니면 NotFound, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribePredicted(const NetObjectReference& reference,
+                                                            usize field,
+                                                            const NetPredictedState* state,
+                                                            StringBuilderBase& out) noexcept;
 
     // 이 객체를 받은 자리로 다시 옮기게 한다. 이쪽 코드가 루트를 바꾼 때처럼 받은 배치를 잃었을 때
     // 부른다. 다음 적용(ApplyPending)에서 한다. 배치를 받은 적이 없거나 끝나지 않은 객체면 아무
@@ -1050,6 +1076,8 @@ private:
     bool IsHeldBack(const Slot& slot, const Part& part, uint32 number) const noexcept;
 
     PredictedFilter predictedFilter_{*this};
+    // FindMispredicted가 받은 값을 바꿔 담는 자리다.
+    NetPredictedState renumbered_;
     NetObjectReference predicted_[NetMaxPredictedParts];
     uint32 predictedCount_ = 0;
     uint32 predictedTick_ = 0;

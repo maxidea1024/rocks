@@ -115,6 +115,11 @@ public:
         return *replication_;
     }
 
+    // 예측을 바로잡을 때 쓴다(NetClientPrediction).
+    NetClientReplication& PredictedReplication() noexcept {
+        return *replication_;
+    }
+
     // 서버가 이쪽에 만들게 한 Actor의 번호다. 그런 Actor가 아니거나 서버가 놓았으면 null이다.
     NetObjectId Find(ObjectHandle actor) const noexcept;
 

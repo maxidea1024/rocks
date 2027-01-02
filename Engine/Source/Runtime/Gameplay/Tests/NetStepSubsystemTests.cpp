@@ -223,8 +223,13 @@ struct Driver final : public NetStepDriver {
         }
     }
 
+    void EndStep(NetStepSubsystem&, const TickContext&) noexcept override {
+        ++ends;
+    }
+
     ObjectHandle group;
     uint32 calls = 0;
+    uint32 ends = 0;
     bool ran = false;
     bool runsRest = true;
 };

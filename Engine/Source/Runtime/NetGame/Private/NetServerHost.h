@@ -161,6 +161,7 @@ private:
     void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override;
 
     void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+    void EndStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
 
     bool FindSender(uint32 link, NetRpcSender& sender) noexcept override;
     bool CanRun(ObjectHandle object) noexcept override;

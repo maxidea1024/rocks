@@ -211,6 +211,18 @@ constinit CVar<int32> InputMaxRepeatVar =
               "missing. After that the objects the client controls run without input.")
         .Range(0, NetInputGroup::MostRepeat)
         .Clamp();
+constinit CVar<int32> PredictMaxResimVar =
+    cvar::Var("net.predict.max_resim_ticks", static_cast<int32>(Defaults.prediction.maxResimTicks))
+        .Help("Most ticks a client runs again to correct a wrong prediction. When more are "
+              "needed it goes on from the state of the server instead.")
+        .Range(0, NetPredictionPlan::MostResimTicks)
+        .Clamp();
+constinit CVar<int32> PredictBudgetVar =
+    cvar::Var("net.predict.budget_ms", static_cast<int32>(Defaults.prediction.budgetMs))
+        .Help("Milliseconds a correction may take. When one takes longer, the client skips the "
+              "check of the next states in proportion, at most 4. 0 never skips.")
+        .Range(0, 1'000)
+        .Clamp();
 constinit CVar<double> InterestCellSizeVar =
     cvar::Var("net.interest.cell_size", Defaults.interest.cellSize)
         .Help("Size in centimeters of the grid cells a server sorts replicated actors into. A "
@@ -478,6 +490,8 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.ticks.intervalMs = static_cast<uint32>(ClockIntervalVar.Get());
     settings.ticks.redundancy = static_cast<uint32>(InputRedundancyVar.Get());
     settings.ticks.maxRepeat = static_cast<uint32>(InputMaxRepeatVar.Get());
+    settings.prediction.maxResimTicks = static_cast<uint32>(PredictMaxResimVar.Get());
+    settings.prediction.budgetMs = static_cast<uint32>(PredictBudgetVar.Get());
     return settings;
 }
 

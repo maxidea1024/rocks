@@ -319,6 +319,7 @@ private:
 
     static Result<void> RunReceive(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunStarted(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunReconcile(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunStepBegin(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunSend(World& world, const TickContext& context, void* user) noexcept;
 

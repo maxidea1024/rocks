@@ -135,6 +135,16 @@ public:
     virtual void CaptureState() noexcept {
     }
 
+    // Predicted 필드를 실제 상태에 옮긴다. 세션에서만 불린다: 예측이 어긋나 서버의 값을 놓은 뒤와,
+    // 필드를 보내는 정밀도로 맞추면서 값이 바뀐 뒤다. CaptureState의 반대이므로, 이어서
+    // CaptureState를 부르면 필드가 그대로여야 한다.
+    //
+    // 사용 예:
+    //   void CaptureState() noexcept override { height = body_.Height(); }
+    //   void RestoreState() noexcept override { body_.SetHeight(height); }
+    virtual void RestoreState() noexcept {
+    }
+
 protected:
     ~NetSteppable() = default;
 };

@@ -294,6 +294,27 @@ void NetStepSubsystem::StepRest(const NetStepContext& context) noexcept {
     }
 }
 
+void NetStepSubsystem::BeginRerun() noexcept {
+    ++serial_;
+    firstLateOrder_ = nextOrder_;
+}
+
+bool NetStepSubsystem::Capture(ObjectHandle object) noexcept {
+    const Entry* entry = Find(object);
+    return entry != nullptr &&
+           Call(
+               *entry, [](NetSteppable& steppable, void*) noexcept { steppable.CaptureState(); },
+               nullptr);
+}
+
+bool NetStepSubsystem::Restore(ObjectHandle object) noexcept {
+    const Entry* entry = Find(object);
+    return entry != nullptr &&
+           Call(
+               *entry, [](NetSteppable& steppable, void*) noexcept { steppable.RestoreState(); },
+               nullptr);
+}
+
 Result<void> NetStepSubsystem::RunSimulate(World&, const TickContext& context,
                                            void* user) noexcept {
     auto& self = *static_cast<NetStepSubsystem*>(user);
@@ -314,7 +335,7 @@ Result<void> NetStepSubsystem::RunSimulate(World&, const TickContext& context,
     return Result<void>::Success();
 }
 
-Result<void> NetStepSubsystem::RunCapture(World&, const TickContext&, void* user) noexcept {
+Result<void> NetStepSubsystem::RunCapture(World&, const TickContext& context, void* user) noexcept {
     auto& self = *static_cast<NetStepSubsystem*>(user);
     for (usize at = 0; at < self.entries_.Size(); ++at) {
         if (self.entries_[at].ranStep == self.serial_) {
@@ -322,6 +343,10 @@ Result<void> NetStepSubsystem::RunCapture(World&, const TickContext&, void* user
                 self.entries_[at],
                 [](NetSteppable& steppable, void*) noexcept { steppable.CaptureState(); }, nullptr);
         }
+    }
+
+    if (self.driver_ != nullptr) {
+        self.driver_->EndStep(self, context);
     }
 
     return Result<void>::Success();

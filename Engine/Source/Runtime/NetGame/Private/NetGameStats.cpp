@@ -309,6 +309,43 @@ constinit NetStat StatInputLostEdges{
     "net.input.lost_edges", NetStatKind::Counter, NetStatScope::Connection,
     NetStatAlways,          NetStatUnit::Count,   "Presses that arrived too late to be used"};
 
+constinit NetStat StatPredictMatched{
+    "net.predict.matched",    NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "States of the server that agreed with the prediction of a client"};
+constinit NetStat StatPredictCorrections{
+    "net.predict.corrections",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "States of the server that differed from the prediction of a client"};
+constinit NetStat StatPredictResimTicks{
+    "net.predict.resim_ticks", NetStatKind::Counter,
+    NetStatScope::Connection,  NetStatAlways,
+    NetStatUnit::Count,        "Ticks a client ran again to correct its prediction"};
+constinit NetStat StatPredictSnaps{
+    "net.predict.snaps",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Times a client went on from the state of the server without running ticks again"};
+constinit NetStat StatPredictSkipped{
+    "net.predict.skipped",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "States a client did not check because a correction had taken too long"};
+constinit NetStat StatPredictIncomplete{
+    "net.predict.incomplete",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "States a client could not check because parts of them had not arrived"};
+
 Result<void> TryRegisterNetGameStats() noexcept {
     NetStat* const stats[] = {
         &StatTickMeasuredHz,      &StatTickDurationMs,       &StatTickDropped,
@@ -328,7 +365,9 @@ Result<void> TryRegisterNetGameStats() noexcept {
         &StatClockJumps,          &StatClockJumpedTicks,     &StatClockRestarts,
         &StatClockHolds,          &StatInputMissed,          &StatInputGaps,
         &StatInputLate,           &StatInputTooEarly,        &StatInputRepeated,
-        &StatInputNeutral,        &StatInputLateEdges,       &StatInputLostEdges};
+        &StatInputNeutral,        &StatInputLateEdges,       &StatInputLostEdges,
+        &StatPredictMatched,      &StatPredictCorrections,   &StatPredictResimTicks,
+        &StatPredictSnaps,        &StatPredictSkipped,       &StatPredictIncomplete};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

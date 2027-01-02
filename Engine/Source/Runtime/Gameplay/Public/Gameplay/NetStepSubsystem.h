@@ -18,6 +18,8 @@ public:
     // 고정 스텝 하나를 돌린다. 맡은 객체를 NetStepSubsystem::ProduceInput과 Step으로 돌리고,
     // 나머지는 StepRest에 맡긴다. context는 그 고정 스텝의 것이다.
     virtual void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept = 0;
+    // 그 스텝의 끝이다. 물리가 돌았고, 스텝을 돈 객체의 CaptureState를 모두 불렀다.
+    virtual void EndStep(NetStepSubsystem& steps, const TickContext& context) noexcept = 0;
 
 protected:
     ~NetStepDriver() = default;
@@ -103,6 +105,15 @@ public:
     // 이 스텝에 아직 돌지 않은 것 가운데 이쪽이 상태를 정하는 것(World::HasActorAuthority)을 모두
     // 돌린다. 입력은 모두의 것을 먼저 만든다. context의 입력과 randomSeed는 객체마다 채운다.
     void StepRest(const NetStepContext& context) noexcept;
+
+    // --- driver가 어긋난 예측을 고칠 때 부르는 것. RunStep 밖이거나, 다른 객체를 돌리기 앞이다 ---
+
+    // 다음 Step이 이 스텝에 이미 돈 객체도 다시 돌게 한다. 다시 돌릴 tick마다 부른다. 등록한
+    // 객체는 모두 돌 수 있다.
+    void BeginRerun() noexcept;
+    // 등록하지 않았거나 꺼졌으면 거짓이다.
+    bool Capture(ObjectHandle object) noexcept;
+    bool Restore(ObjectHandle object) noexcept;
 
 private:
     using Visitor = void (*)(NetSteppable& steppable, void* user) noexcept;

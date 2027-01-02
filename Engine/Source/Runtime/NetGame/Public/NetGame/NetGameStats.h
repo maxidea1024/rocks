@@ -86,6 +86,13 @@ extern ROCKS_NETGAME_API constinit NetStat StatInputRepeated;
 extern ROCKS_NETGAME_API constinit NetStat StatInputNeutral;
 extern ROCKS_NETGAME_API constinit NetStat StatInputLateEdges;
 extern ROCKS_NETGAME_API constinit NetStat StatInputLostEdges;
+// 클라이언트의 예측이 서버와 맞았는지다(NetPredictionCounts).
+extern ROCKS_NETGAME_API constinit NetStat StatPredictMatched;
+extern ROCKS_NETGAME_API constinit NetStat StatPredictCorrections;
+extern ROCKS_NETGAME_API constinit NetStat StatPredictResimTicks;
+extern ROCKS_NETGAME_API constinit NetStat StatPredictSnaps;
+extern ROCKS_NETGAME_API constinit NetStat StatPredictSkipped;
+extern ROCKS_NETGAME_API constinit NetStat StatPredictIncomplete;
 
 // 거리로 거르는 판정이 한 일이다(NetInterestCounts). tick마다 더한다.
 extern ROCKS_NETGAME_API constinit NetStat StatInterestCellMoves;

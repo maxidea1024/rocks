@@ -121,6 +121,45 @@ void NetServerControl::Run(NetStepSubsystem& steps, const NetInputGroup& inputs,
     }
 }
 
+void NetServerControl::EndStep(NetStepSubsystem& steps, const NetServerReplication& replication,
+                               const NetSchemaTable& schemas, ObjectRegistry& registry,
+                               const ObjectAccessContext& access) noexcept {
+    for (Member& member : members_) {
+        member.isSettled = false;
+        const NetObjectPart* part = replication.PartOf(replication.FindReference(member.object));
+        if (part == nullptr) {
+            continue;
+        }
+
+        auto borrowed = registry.ResolveForWrite<Object>(access, member.object);
+        auto object =
+            borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
+        if (!object) {
+            continue;
+        }
+
+        const NetTypeSchema& type = *schemas.At(part->schema);
+        const NetFieldMask changed = type.SettlePredicted(*object.Value(), {});
+        for (usize field = 0; !changed.IsEmpty() && field < type.Schema().Fields().Size();
+             ++field) {
+            if (changed.Test(field)) {
+                member.isSettled = true;
+                const uint32 number = type.Schema().Fields()[field].source;
+                (void)registry.MarkNetDirty(
+                    access, member.object,
+                    type.Type().FieldOps(type.Type().NetFieldAt(number))->fieldId);
+            }
+        }
+    }
+
+    // 여기서부터 게임 코드가 돈다.
+    for (usize index = 0; index < members_.Size(); ++index) {
+        if (members_[index].isSettled) {
+            (void)steps.Restore(members_[index].object);
+        }
+    }
+}
+
 Span<const NetControlMember>
 NetServerControl::Describe(NetReferenceCodec& references,
                            NetControlMember (&members)[NetMaxInputMembers]) noexcept {

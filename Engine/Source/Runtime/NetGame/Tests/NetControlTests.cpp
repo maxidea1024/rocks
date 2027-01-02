@@ -348,6 +348,9 @@ struct Fixture final : public Types, public NetStepDriver {
         }
     }
 
+    void EndStep(NetStepSubsystem&, const TickContext&) noexcept override {
+    }
+
     WorldSubsystemType subsystems[1];
     UniquePtr<World> world;
     NetStepSubsystem* steps = nullptr;

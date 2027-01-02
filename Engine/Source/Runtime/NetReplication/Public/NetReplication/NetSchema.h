@@ -284,6 +284,11 @@ public:
         return predictedFields_;
     }
 
+    // Predicted 필드 가운데 Settle이 값을 바꿀 수 있는 것이다.
+    const NetFieldMask& RoundedFields() const noexcept {
+        return roundedFields_;
+    }
+
     // 앞의 필드 64개 가운데 QuantizePlain에 줄 수 있는 것이다. bit가 필드 번호다.
     uint64 PlainFields() const noexcept {
         return plainFields_;
@@ -343,6 +348,19 @@ public:
     ROCKS_NETREPLICATION_API Result<void> Dequantize(usize field, Span<const uint8> state,
                                                      void* value,
                                                      const NetValueContext& context) const noexcept;
+
+    // 게임 값을, 상대가 받아 되돌린 값으로 바꾼다. 예측하는 쪽과 서버가 스텝마다 불러 같은 값에서
+    // 다음 스텝을 시작한다. value는 원본 필드의 주소다. 결과는 값이 바뀌었는지다. Map과 Set의 키는
+    // 그대로 둔다. 할당하지 않는다.
+    ROCKS_NETREPLICATION_API bool Settle(usize field, void* value,
+                                         const NetValueContext& context) const noexcept;
+
+    // from의 필드를 state에 담되, 객체 참조를 그 객체를 지금 Quantize하면 나올 값으로 바꾼다.
+    // 이쪽에 없는 대상은 null이다. 받은 값을 이쪽 객체의 값과 IsSame으로 견줄 때 쓴다. 실패하면
+    // state는 그대로다. 오류: 지금 답할 수 없는 참조의 오류, OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void>
+    CopyRenumbered(usize field, Span<const uint8> from, Span<uint8> state,
+                   const NetValueContext& context) const noexcept;
 
     ROCKS_NETREPLICATION_API void Write(usize field, Span<const uint8> state, NetBitWriter& writer,
                                         NetAudience audience,
@@ -477,6 +495,7 @@ private:
     NetFieldMask otherFields_{};
     NetFieldMask initialFields_{};
     NetFieldMask predictedFields_{};
+    NetFieldMask roundedFields_{};
     uint64 plainFields_ = 0;
     NetFieldMask groupFields_[NetMaxSchemaGroups] = {};
     usize stateSize_ = 0;

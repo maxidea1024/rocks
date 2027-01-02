@@ -614,6 +614,15 @@ void NetServerHost::RunStep(NetStepSubsystem& steps, const TickContext& context)
     steps.StepRest(step);
 }
 
+void NetServerHost::EndStep(NetStepSubsystem& steps, const TickContext&) noexcept {
+    for (Entry& entry : players_) {
+        if (entry.link != 0 && replication_) {
+            entry.control.EndStep(steps, replication_->Replication(), replication_->Types().Table(),
+                                  world_->Objects(), world_->Access());
+        }
+    }
+}
+
 Result<void> NetServerHost::AddToPredictionGroup(ObjectHandle actor) noexcept {
     if (!replication_ || world_ == nullptr || !world_->HasActor(actor)) {
         return Result<void>::Failure(replication_ ? ErrorCode::NotFound : ErrorCode::NotReady);

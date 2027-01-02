@@ -5,6 +5,7 @@
 #include <NetPrediction/NetControlLayout.h>
 #include <NetPrediction/NetInputQueue.h>
 #include <NetReplication/NetSchemaTable.h>
+#include <NetReplication/NetServerReplication.h>
 
 namespace rocks::net {
 
@@ -30,6 +31,12 @@ public:
     void Run(NetStepSubsystem& steps, const NetInputGroup& inputs, NetStepContext step,
              NetReferenceCodec& references) noexcept;
 
+    // 구성원의 CaptureState를 부른 뒤다. Predicted 필드를 클라이언트가 받을 값으로 맞춘다. 두 쪽이
+    // 다음 스텝을 같은 값에서 시작한다.
+    void EndStep(NetStepSubsystem& steps, const NetServerReplication& replication,
+                 const NetSchemaTable& schemas, ObjectRegistry& registry,
+                 const ObjectAccessContext& access) noexcept;
+
     // 클라이언트에 알릴 구성을 members에 채워 그 부분을 돌려준다. 번호가 없는 것은 뺀다. 복제하지
     // 않는 Component는 번호가 생기지 않으므로 오류를 한 번 남긴다.
     Span<const NetControlMember> Describe(NetReferenceCodec& references,
@@ -43,9 +50,10 @@ private:
         uint16 input = 0; // 알리는 번호다
         uint8 slot = 0;
         bool hasSlot = false;
-        bool isTold = false; // 입력 없이 도는 까닭을 남겼다
-        bool isKept = false; // Sync가 쓴다
-        bool isReal = false; // 이 스텝의 입력이 그 tick의 것이다
+        bool isTold = false;    // 입력 없이 도는 까닭을 남겼다
+        bool isKept = false;    // Sync가 쓴다
+        bool isSettled = false; // EndStep이 쓴다
+        bool isReal = false;    // 이 스텝의 입력이 그 tick의 것이다
     };
 
     Member* Find(ObjectHandle object) noexcept;

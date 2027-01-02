@@ -1,6 +1,7 @@
 #include "NetClientReferences.h"
 #include "NetClientWriteGuard.h"
 #include "NetFieldChange.h"
+#include "NetSumReferences.h"
 
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationStats.h>
@@ -152,6 +153,121 @@ Result<void> NetClientReplication::PlacePredicted(uint32 index, Slot& slot, Part
     }
 
     return placed;
+}
+
+Result<bool> NetClientReplication::CapturePredicted(const NetObjectReference& reference,
+                                                    NetPredictedState& out,
+                                                    const NetValueContext& given) noexcept {
+    using Captured = Result<bool>;
+    const Working working(*this);
+    out.Reset();
+    const Part* part = FindPredicted(reference);
+    if (part == nullptr || !part->predicted) {
+        return Captured::Failure(ErrorCode::NotFound);
+    }
+
+    auto borrowed = registry_->ResolveForWrite<Object>(access_, store_.Object(part->ref));
+    auto object = borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
+    if (!object) {
+        return Captured::Failure(object.Error());
+    }
+
+    const NetValueContext context = WithReferences(given);
+    const NetTypeSchema& type = *store_.Type(part->ref);
+    const NetSchema& schema = type.Schema();
+    if (auto begun = out.TryBegin(schema); !begun) {
+        return Captured::Failure(begun.Error());
+    }
+
+    // 줄인 값을 담는다. 한 번 줄인 값도 다시 줄이면 달라질 수 있고, 서버도 이것을 보낸다.
+    const bool settled = !type.SettlePredicted(*object.Value(), context).IsEmpty();
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (!schema.PredictedFields().Test(field)) {
+            continue;
+        }
+
+        const auto made =
+            schema.Quantize(field, type.Value(*object.Value(), field), out.State(), context);
+        if (made) {
+            continue;
+        }
+
+        if (IsTransient(made.Error())) {
+            out.Reset();
+            return Captured::Failure(made.Error());
+        }
+
+        out.refused_.Set(field);
+    }
+
+    return Captured::Success(settled);
+}
+
+Result<NetFieldMask> NetClientReplication::FindMispredicted(const NetObjectReference& reference,
+                                                            const NetPredictedState& state,
+                                                            const NetValueContext& given) noexcept {
+    using Found = Result<NetFieldMask>;
+    const Working working(*this);
+    const Part* part = FindPredicted(reference);
+    if (part == nullptr || !part->predicted) {
+        return Found::Failure(ErrorCode::NotFound);
+    }
+
+    const NetValueContext context = WithReferences(given);
+    const NetSchema& schema = store_.Type(part->ref)->Schema();
+    const Span<const uint8> received = store_.State(part->ref);
+    const bool isCaptured = state.schema_ == &schema;
+    NetFieldMask wrong;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (!schema.PredictedFields().Test(field) || store_.FieldRevisions(part->ref)[field] == 0) {
+            continue;
+        }
+
+        if (!isCaptured || state.refused_.Test(field)) {
+            wrong.Set(field);
+            continue;
+        }
+
+        if (!schema.FieldNode(field).hasObjects) {
+            if (!schema.IsSame(field, received, state.State())) {
+                wrong.Set(field);
+            }
+
+            continue;
+        }
+
+        // 서버가 이름으로 가리킨 대상에 번호가 생겼을 수 있고, 이쪽에 없는 대상은 null로 놓인다.
+        auto made =
+            renumbered_.schema_ == &schema ? Result<void>::Success() : renumbered_.TryBegin(schema);
+        made = made ? schema.CopyRenumbered(field, received, renumbered_.State(), context)
+                    : Move(made);
+        if (!made) {
+            return Found::Failure(made.Error());
+        }
+
+        if (!schema.IsSame(field, renumbered_.State(), state.State())) {
+            wrong.Set(field);
+        }
+    }
+
+    return Found::Success(wrong);
+}
+
+Result<void> NetClientReplication::DescribePredicted(const NetObjectReference& reference,
+                                                     usize field, const NetPredictedState* state,
+                                                     StringBuilderBase& out) noexcept {
+    const Part* part = FindPredicted(reference);
+    if (part == nullptr || !part->predicted) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const NetSchema& schema = store_.Type(part->ref)->Schema();
+    if (state != nullptr && (state->schema_ != &schema || state->refused_.Test(field))) {
+        return out.TryAppend("(none)");
+    }
+
+    return schema.DescribeValue(field, state != nullptr ? state->State() : store_.State(part->ref),
+                                NetAudience::Controller, sumReferences_.Get(), {}, out);
 }
 
 Result<void> NetClientReplication::BeginReconcile(const NetValueContext& given) noexcept {
