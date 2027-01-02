@@ -28,9 +28,21 @@ constexpr double RimErrors = 6.0;
 // 열린 쪽의 반대편 극에서는 처음부터 아주 가는 삼각형이 모여, 줄인 단계에 뒤집힌 것이 몇 개 남는다.
 // 가운데에서 극 쪽으로 반지름의 이만큼을 넘으면 안쪽 면이 보여도 된다.
 constexpr double PoleShare = 0.95;
+// 성긴 단계의 메시가 구 밖으로 나가도 이 배율의 구 안이다.
+constexpr double LoadingScale = 1.1;
+constexpr double RimLimits[PolyteShadowTally::RimBands - 1] = {2.0, 8.0, 32.0};
 // 페이지의 둘레는 모두 보고 안쪽은 이만큼씩 건너뛴다.
 constexpr uint32 InnerStep = 3;
 constexpr uint32 MaxReported = 4;
+
+usize RimBandOf(double rim) noexcept {
+    usize band = 0;
+    while (band + 1 < PolyteShadowTally::RimBands && rim >= RimLimits[band]) {
+        ++band;
+    }
+
+    return band;
+}
 
 } // namespace polyte_shadow_expectation
 
@@ -72,6 +84,8 @@ PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap&
             Vec3d(Dot(sphere.openSide, projection.axisX), Dot(sphere.openSide, projection.axisY),
                   Dot(sphere.openSide, projection.axisZ));
         ball.twoSided = sphere.twoSided;
+        ball.loading = sphere.loading && !ball.still;
+        ball.texel = texel;
     }
 }
 
@@ -107,6 +121,21 @@ PolyteShadowExpectation::Crossing PolyteShadowExpectation::Cross(const Ball& bal
     return Crossing{(along - half) / squared, (along + half) / squared};
 }
 
+double PolyteShadowExpectation::RimOf(const Ball& ball, const Vec2d& ndc) const noexcept {
+    const double x = ndc.x / map_.projection.scale;
+    const double y = ndc.y / map_.projection.scale;
+    double squared = 0.0;
+    if (map_.clipmap) {
+        squared = math::Square(x - ball.center.x) + math::Square(y - ball.center.y);
+    } else {
+        const Vec3d ray(x, y, 1.0);
+        const double along = Dot(ray, ball.center);
+        squared = Dot(ball.center, ball.center) - along * along / Dot(ray, ray);
+    }
+
+    return (ball.inner - math::Sqrt(math::Max(squared, 0.0))) / ball.texel;
+}
+
 PolyteShadowExpectation::Range PolyteShadowExpectation::RangeOf(const Ball& ball,
                                                                 const Vec2d& ndc) const noexcept {
     Range range;
@@ -123,9 +152,10 @@ PolyteShadowExpectation::Range PolyteShadowExpectation::RangeOf(const Ball& ball
         range.back = inner.enter;
     }
 
-    if (ball.voxel) {
+    if (ball.voxel && range.back != Empty) {
         range.thick = range.back;
         range.back = Empty;
+        range.rim = RimOf(ball, ndc);
     }
 
     return range;
@@ -177,11 +207,16 @@ double PolyteShadowExpectation::Farthest() const noexcept {
 
 PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc,
                                                                 bool onlyStill) const noexcept {
+    using namespace polyte_shadow_expectation;
     Range range;
     for (usize index = 0; index < count_; ++index) {
         const Ball& ball = balls_[index];
         if (onlyStill && !ball.still) {
             continue;
+        }
+
+        if (ball.loading && Cross(ball, ball.outer * LoadingScale, ndc).enter != Empty) {
+            range.loading = true;
         }
 
         Range one = RangeOf(ball, ndc);
@@ -197,6 +232,7 @@ PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc
 
         range.front = math::Min(range.front, one.front);
         range.back = math::Min(range.back, one.back);
+        range.rim = one.thick < range.thick ? one.rim : range.rim;
         range.thick = math::Min(range.thick, one.thick);
         range.inside = range.inside || one.inside;
         range.open = range.open || one.open;
@@ -235,6 +271,11 @@ void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page, PolyteS
                 page.page.y * static_cast<double>(VirtualShadowPageTexels) + y + 0.5;
             const Vec2d ndc(placeX / side * 2.0 - 1.0, 1.0 - placeY / side * 2.0);
             const Range range = RangeAt(ndc, onlyStill);
+            if (range.loading) {
+                ++tally.loading;
+                continue;
+            }
+
             const double front = range.front;
             const double back = range.back;
             const double thick = range.thick;
@@ -249,8 +290,12 @@ void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page, PolyteS
             tally.covered += mustCover ? 1u : 0u;
             tally.coveredStatic += mustCover && onlyStill ? 1u : 0u;
             if (thick < back) {
+                const uint32 hole = depth > thick ? 1u : 0u;
+                const usize band = RimBandOf(range.rim);
                 ++tally.voxels;
-                tally.holes += depth > thick ? 1u : 0u;
+                tally.holes += hole;
+                ++tally.voxelsAtRim[band];
+                tally.holesAtRim[band] += hole;
             }
 
             // 비어 있어도 되는 texel은 depth와 back이 모두 Empty다.

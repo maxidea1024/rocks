@@ -33,6 +33,9 @@ struct PolyteShadowSphere {
     rocks::Vec3d openSide;
     // 안쪽 면도 그린다. openSide가 있을 때만 뜻이 있다.
     bool twoSided = false;
+    // Polyte page가 올라오는 중이라, 제자리에서 변하는 맵에서는 성긴 단계일 수 있다. 그런 물체는
+    // 어차피 다시 그리므로 페이지에 성기다고 적지 않는다(Docs/Design/VirtualShadows 9.6절).
+    bool loading = false;
 };
 
 // 이 맵의 정적 층에도 그리는 구인가다.
@@ -48,6 +51,12 @@ struct PolyteShadowTally {
     // voxel인 구만 꼭 덮어야 하는 texel과, 그 가운데 빠진 것이다.
     rocks::uint32 voxels = 0;
     rocks::uint32 holes = 0;
+    // 둘을 구의 가장자리에서 떨어진 거리(texel)로 나눈 것이다: 2, 8, 32보다 가까운 것과 나머지다.
+    static constexpr rocks::usize RimBands = 4;
+    rocks::uint32 voxelsAtRim[RimBands] = {};
+    rocks::uint32 holesAtRim[RimBands] = {};
+    // 성긴 단계일 수 있는 구(PolyteShadowSphere::loading)가 닿아 견주지 않은 texel이다.
+    rocks::uint32 loading = 0;
     // 가까운 면보다 앞이라 그 면에 눌린 texel이다.
     rocks::uint32 clamped = 0;
     // 열린 반쪽으로 들어가 안쪽 면에 꼭 닿는 texel과, 안쪽 면을 그리지 않아 꼭 비는 texel이다.
@@ -87,6 +96,10 @@ public:
         bool inside = false;
         bool open = false;
         bool beyond = false;
+        // thick을 준 구의 가장자리에서 떨어진 거리(texel)다.
+        double rim = 0.0;
+        // 성긴 단계일 수 있는 구가 닿을 수 있다.
+        bool loading = false;
     };
 
     // spheres는 MaxSpheres개까지다. 이 맵에 그리지 않거나 닿지 않는 구는 뺀다. meshTexels는 그린
@@ -116,6 +129,9 @@ private:
         rocks::Vec3d openSide;
         bool isOpen = false;
         bool twoSided = false;
+        bool loading = false;
+        // 가운데의 깊이에서 texel 하나의 폭(cm)이다.
+        double texel = 1.0;
     };
 
     // 광선이 구에 들어가고 나오는 z(cm)다. 닿지 않으면 둘 다 Empty다.
@@ -125,6 +141,8 @@ private:
     };
 
     Crossing Cross(const Ball& ball, double radius, const rocks::Vec2d& ndc) const noexcept;
+    // 광선이 구의 가장자리에서 안쪽으로 떨어진 거리(texel)다. 광선은 안의 구에 닿아야 한다.
+    double RimOf(const Ball& ball, const rocks::Vec2d& ndc) const noexcept;
     // 구 하나의 답이다. 가까운 면과 먼 면은 보지 않는다.
     Range RangeOf(const Ball& ball, const rocks::Vec2d& ndc) const noexcept;
     // 한쪽이 열린 구의 답이다. outer와 inner는 두 반지름에서 만난 자리다.

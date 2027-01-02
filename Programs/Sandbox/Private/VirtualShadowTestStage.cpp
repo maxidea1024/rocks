@@ -432,6 +432,8 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
     const Span<const render::VirtualShadowMap> maps = maps_.Maps();
     uint32 used = 0;
     uint32 broken = 0;
+    // 요청했는데 그려지지 않은 층의 수다.
+    uint32 undrawn = 0;
     // 요청한 페이지가 모두 풀에 있는가를 표시마다 센다.
     usize wanted = 0;
     for (const render::VirtualShadowPageMark& mark : marks_) {
@@ -455,11 +457,12 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
         }
 
         ++used;
+        bool requested = false;
         for (const render::VirtualShadowPageMark& mark : marks_) {
-            wanted -= mark.map == number && mark.mip == mip && x >= mark.firstX &&
-                              x <= mark.lastX && y >= mark.firstY && y <= mark.lastY
-                          ? 1u
-                          : 0u;
+            const bool covers = mark.map == number && mark.mip == mip && x >= mark.firstX &&
+                                x <= mark.lastX && y >= mark.firstY && y <= mark.lastY;
+            wanted -= covers ? 1u : 0u;
+            requested = requested || covers;
         }
 
         for (uint32 layer = 0; layer < VirtualShadowPoolLayers; ++layer) {
@@ -467,6 +470,19 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
             if (layer == VirtualShadowPoolStaticLayer && !maps[number].usesStaticLayer) {
                 ++uncachedPages_;
                 continue;
+            }
+
+            // 이번에 요청하지 않은 페이지의 버려진 층에는 지난 물체가 남아 있다. 다음에 요청하면
+            // 지우고 다시 그리므로 아무도 읽지 않는다. 받는 곳 mask로 거르는 맵은 그린 층도 늘
+            // 버려진 것으로 적는다.
+            const uint32 valid = layer == VirtualShadowPoolStaticLayer ? VirtualShadowStaticValid
+                                                                       : VirtualShadowDynamicValid;
+            if ((state & valid) == 0) {
+                if (!requested) {
+                    continue;
+                }
+
+                undrawn += render::CullsByVirtualShadowMask(maps[number]) ? 0u : 1u;
             }
 
             const uint32* const texels =
@@ -482,6 +498,7 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
     }
 
     (void)test_.Check(broken == 0 && wanted == 0, "each requested page is in the pool");
+    (void)test_.Check(undrawn == 0, "each layer of a requested page is drawn");
     return used;
 }
 

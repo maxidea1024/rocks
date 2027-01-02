@@ -120,6 +120,10 @@ void DirectionalTest::Compare(VirtualShadowMaskExpectation::Settings settings,
         const bool same = difference.unreceived == 0 &&
                           difference.different <= difference.pixels * ImageShare &&
                           difference.meanDifference <= MeanLimit;
+        printf(
+            "    layer %u: mean %.4f, %.4f against the exact values, %u of %u pixels ambiguous\n",
+            layer, difference.meanDifference, difference.rawMeanDifference, difference.ambiguous,
+            difference.pixels);
         if (!same) {
             printf("    layer %u: %u of %u pixels differ (%u unlit), mean %.4f, worst (%d, %d) is "
                    "%.4f instead of %.4f\n",

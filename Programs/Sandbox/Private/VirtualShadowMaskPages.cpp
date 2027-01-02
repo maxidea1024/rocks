@@ -202,11 +202,13 @@ bool VirtualShadowMaskPages::CopyWithDraws(VirtualShadowMaskPages& out) const no
         }
     }
 
+    // 정적 층을 쓰는 맵을 시험이 정한다. 판마다 광원을 바꿔, 이어서 몇 번 바뀐 광원의 맵에는 정적
+    // 층이 없다.
     for (usize map = 0; map < maps_->Maps().Size(); ++map) {
-        if (!UsesStaticLayer(map)) {
-            out.words_[tableWords + map * VirtualShadowMapWords + VirtualShadowMapFlags] &=
-                ~VirtualShadowMapStaticLayer;
-        }
+        uint32& flags =
+            out.words_[tableWords + map * VirtualShadowMapWords + VirtualShadowMapFlags];
+        flags = UsesStaticLayer(map) ? flags | VirtualShadowMapStaticLayer
+                                     : flags & ~VirtualShadowMapStaticLayer;
     }
 
     // 기록의 다른 bit를 잘못 읽으면 드러나게 나머지를 채운다.

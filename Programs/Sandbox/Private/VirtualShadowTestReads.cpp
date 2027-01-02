@@ -491,8 +491,12 @@ void VirtualShadowTestReads::ComparePoint(const Point& point, const Place& place
     if (shaded) {
         ++tally.shaded;
         const double spread = slack + (local.z - drawn.front) * DepthShare;
-        same = same && distance >= local.z - drawn.back - spread &&
-               distance <= local.z - drawn.front + spread;
+        // 셰이더는 지역 광원의 거리를 광원에서 점으로 가는 광선을 따라 잰다. 맵의 축으로 잰 깊이로
+        // 바꿔 견준다.
+        const double along =
+            projection.orthographic ? distance : distance * local.z / local.Length();
+        same = same && along >= local.z - drawn.back - spread &&
+               along <= local.z - drawn.front + spread;
     } else {
         ++tally.lit;
         tally.saved += drawn.back < local.z - slack ? 1u : 0u;

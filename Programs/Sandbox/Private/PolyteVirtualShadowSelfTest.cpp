@@ -169,6 +169,7 @@ bool PolyteVirtualShadowRun::AddScene() noexcept {
         sphere.voxel = instance.mesh != 0;
         sphere.slack = instance.slack;
         sphere.offsetDisableDistance = instance.offsetDisableDistance;
+        sphere.loading = loadsOnDemand_ && instance.offsetDisableDistance != 0.0;
         // 구의 위쪽 절반이 섹션 0이다. 배율은 x만 뒤집으므로 위쪽은 돌기만 한다.
         sphere.openSide =
             instance.IsOpen() ? Vec3d(turn.At(2, 0), turn.At(2, 1), turn.At(2, 2)) : Vec3d();
@@ -274,6 +275,14 @@ PolyteShadowTally PolyteVirtualShadowRun::Compare() noexcept {
     }
 
     (void)test_.Check(drawFailures_ == 0, "each draw binds its resources");
+    if (tally.holes != 0 || tally.loading != 0) {
+        printf("    %s %s: holes of voxels by texels from the rim: %u of %u below 2, %u of %u "
+               "below 8, %u of %u below 32, %u of %u inside; %u texels may be loading\n",
+               test_.backend, test_.area, tally.holesAtRim[0], tally.voxelsAtRim[0],
+               tally.holesAtRim[1], tally.voxelsAtRim[1], tally.holesAtRim[2], tally.voxelsAtRim[2],
+               tally.holesAtRim[3], tally.voxelsAtRim[3], tally.loading);
+    }
+
     (void)test_.Check(tally.holes * HoleShare <= tally.voxels, "the voxels have few holes");
     total_.covered += tally.covered;
     total_.coveredStatic += tally.coveredStatic;
