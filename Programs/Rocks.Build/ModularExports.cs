@@ -1,4 +1,5 @@
 using System.Reflection.PortableExecutable;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -103,7 +104,7 @@ public static class ModularExports
             // 플러그인 모듈은 플러그인 binaries 폴더다(Docs/Design/ModuleLoader 3.15절).
             string path = Path.Combine(LinkTypes.SharedLibraryDirectory(request.OutputDirectory, module, request.Toolchain.Platform),
                 LinkTypes.SharedLibraryFileName(target, module.Name, request.Toolchain.Platform, request.Configuration));
-            if (!File.Exists(path))
+            if (!PathProbe.IsFile(path))
             {
                 continue;
             }

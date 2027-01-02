@@ -135,12 +135,12 @@ public static class UnityProfile
         string directory = Path.GetFullPath(output);
         RequireOutputName(directory);
         string marker = Path.Combine(directory, MarkerFileName);
-        if (File.Exists(marker))
+        if (PathProbe.IsFile(marker))
         {
             return;
         }
 
-        if (File.Exists(Path.Combine(directory, IncrementalRecordFileName)))
+        if (PathProbe.IsFile(Path.Combine(directory, IncrementalRecordFileName)))
         {
             throw new ArgumentException($"{directory} holds the outputs of another build (it has {IncrementalRecordFileName} but no {MarkerFileName} " +
                 "marker); unity-profile deletes module objects and overwrites build reports, so give it its own output directory.");
@@ -158,7 +158,7 @@ public static class UnityProfile
     {
         string directory = Path.GetFullPath(output);
         RequireOutputName(directory);
-        if (!File.Exists(Path.Combine(directory, MarkerFileName)))
+        if (!PathProbe.IsFile(Path.Combine(directory, MarkerFileName)))
         {
             throw new ArgumentException($"{directory} is not a unity-profile output directory (no {MarkerFileName} marker).");
         }

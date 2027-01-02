@@ -227,7 +227,7 @@ public static class ModuleManifests
     // buildId 모양이 틀리면 null이다(새 GUID를 쓴다 — 읽기 오류로 빌드를 멈추지 않는다).
     private static string? RecycledBuildId(string path, string version, string fingerprint)
     {
-        if (!File.Exists(path))
+        if (!PathProbe.IsFile(path))
         {
             return null;
         }
