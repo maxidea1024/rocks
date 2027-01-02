@@ -406,7 +406,8 @@ public abstract class TestsModule : ModuleRules
         // chapter 40 GM1a) boot HostSettings and read the LevelAssets MapsSettings section.
         // The haptic component tests (Docs/Design/InputActions section 10.8) load their assets with the ComponentAssetLoader of EngineAssets.
         // The character root motion tests (Docs/Design/AnimationComposition) put the root motion provider fixture component on a character.
-        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "Physics", "Navigation", "HostConfig", "LevelAssets", "WorldTestFixtures"],
+        // The fixed step tests (Docs/Design/GameNetworking, network prediction) use the input and replicated types of the reflection fixture.
+        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "Physics", "Navigation", "HostConfig", "LevelAssets", "ReflectionTestFixtures", "WorldTestFixtures"],
         ["EngineAssets"] = ["AssetTestFixtures", "ConfigTestFixtures", "Curves", "ContentHashing"],
         // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars); the sidecar tests (AudioSystem 3.46 AU6b)
         // open a streamed bulk of an AssetManager test scene (AssetRuntime ManagerTestSupport.h uses the asset fixture types); the diagnostics
@@ -607,7 +608,10 @@ public abstract class TestsModule : ModuleRules
         // The bot tests join a server session on the in-process network and replicate placed levels of the reflection fixture classes.
         ["NetBots"] = ["NetTestFixtures", "ReflectionTestFixtures"],
         // The bot tool tests serve their bots from a session on the in-process network (Docs/Design/GameNetworking section 7.58).
-        ["NetBotTool"] = ["NetTestFixtures"],
+        // The sweep tests keep their files in memory (MemoryFileSystem.h of the AssetDatabase Tests, header only).
+        ["NetBotTool"] = ["AssetDatabase", "NetTestFixtures"],
+        // The input queue tests register the input and replicated types of the reflection fixture.
+        ["NetPrediction"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
         // The gameplay debugger category tests (Docs/Design/GameplayDebugger section 4.5) look at characters of two agent sizes.
         ["Navigation"] = ["ConfigTestFixtures", "Gameplay", "ObjectSerialization"],
