@@ -3,6 +3,41 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::confirmed",
+      "id": "ad50bd5dea0542c798f97d63f8fbadaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::maxInfluences",
+      "id": "a31bd55a1eca45dc889c4b06495eb900",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::stiffness",
+      "id": "8cd500472cc34d64a1ba75a13a5ef63c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::type",
+      "id": "be3fe2f0778344389bfa65bab0a26dae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::voxelResolution",
+      "id": "e109eeba385e48bc8ab9056c6fdcac13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::OffsetToolSettings::createShell",
       "id": "b1648f66f6624d68bc29474ac3b276ba",
       "aliases": [],
@@ -131,6 +166,20 @@
       "kind": "field",
       "name": "rocks::editor::SmoothToolSettings::volumeCorrection",
       "id": "0a2e8c262c2347618386fa258e824fab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::BindSkinToolSettings",
+      "id": "0f551d1d298e4283ae12f53e0f26927d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::BindSkinToolType",
+      "id": "b4426fca06f24ca680b2b45b91ba6921",
       "aliases": [],
       "retired": false
     },

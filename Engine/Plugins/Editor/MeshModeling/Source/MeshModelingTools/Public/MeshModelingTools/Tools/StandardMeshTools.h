@@ -18,6 +18,7 @@ public:
 private:
     MeshToolToken smooth_{};
     MeshToolToken offset_{};
+    MeshToolToken bindSkin_{};
 };
 
 } // namespace rocks::editor

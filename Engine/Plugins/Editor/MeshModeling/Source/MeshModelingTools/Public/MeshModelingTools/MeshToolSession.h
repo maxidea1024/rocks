@@ -109,6 +109,10 @@ public:
     // 켜진 도구의 설정 객체다(Inspector에 보인다). 없으면 빈 handle이다.
     ObjectHandle Settings() const noexcept;
 
+    // 지금 본이 바뀌었다. 창이 부른다. 도구를 바로 부를 수 없으면(도구의 함수 안이거나 시작이
+    // 되돌려짐) 부를 수 있게 된 뒤의 Tick에서 한 번 알린다.
+    void NoteCurrentBone() noexcept;
+
     // 관찰자를 더한다. 알림은 더한 순서대로다. 오류: 이미 더한 것 AlreadyExists, 할당 실패.
     Result<void> AddListener(MeshToolListener& listener) noexcept;
     void RemoveListener(MeshToolListener& listener) noexcept;
@@ -209,6 +213,10 @@ private:
     // 단계를 떼고 도구를 부순다. 기록부가 바쁘면 남겨 두고 다음 Tick에 다시 한다.
     void TryRelease() noexcept;
     void LosePress() noexcept;
+    // 알리지 못한 지금 본의 바뀜을 알린다.
+    void SendCurrentBone() noexcept;
+    // 도구가 보이던 미리보기, 색, 글을 거둔다.
+    void ClearShown() noexcept;
     // 등록부가 부른다.
     void OnToolUnregistered(uint64 handle) noexcept;
     void OnToolListChanged() noexcept;
@@ -248,6 +256,8 @@ private:
     bool leaving_ = false;
     bool startUndone_ = false;
     bool pressed_ = false;
+    // 지금 본이 바뀐 것을 도구에 아직 알리지 않았다.
+    bool hasNewBone_ = false;
 };
 
 } // namespace rocks::editor

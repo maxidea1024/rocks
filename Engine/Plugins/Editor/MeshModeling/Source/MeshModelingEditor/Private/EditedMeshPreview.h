@@ -54,6 +54,8 @@ private:
     bool WantsEdited(const SharedPtr<const SkinnedMeshShared>& loaded) noexcept;
     Result<void> Show(const SharedPtr<const SkinnedMeshShared>& loaded) noexcept;
     Result<void> Spawn() noexcept;
+    // 편집 사본의 모양과 색을 그리는 메시에 맞춘다. moved가 참이면 자세가 바뀌었다.
+    Result<void> Redraw(bool moved) noexcept;
     // 지금 자세를 읽는다. 앞과 다르면 참이다.
     Result<bool> ReadPose() noexcept;
     Result<void> CollectPose(const SkeletalMeshComponent& source, Array<SkinningMatrix>& bones,
@@ -72,6 +74,7 @@ private:
     // 쓰지 않는다.
     SharedPtr<const SkinnedMeshShared> stale_{};
     uint64 shownRevision_ = 0;
+    uint64 colorRevision_ = 0;
     uint64 sourceRevision_ = 0;
     // 머티리얼을 정한 원본과 창의 메시다. 슬롯의 머티리얼을 바꾸면 창의 메시가 새로 온다.
     uint64 materialRevision_ = 0;
@@ -79,6 +82,8 @@ private:
     bool shown_ = false;
     bool waits_ = false;
     bool hasPose_ = false;
+    // 그리는 메시의 색 층이 편집 사본의 것이 아니라 도구가 보인 색이다.
+    bool hasColors_ = false;
     ErrorCode reported_ = ErrorCode::None;
 };
 

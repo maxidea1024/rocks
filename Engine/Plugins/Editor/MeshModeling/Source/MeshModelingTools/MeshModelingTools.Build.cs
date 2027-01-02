@@ -16,6 +16,6 @@ public sealed class MeshModelingTools : PluginModuleRules
         "Core", "DynamicMesh", "MeshOperations", "EditorBackend", "EditorViewport", "Localization", "MetaSchema", "ObjectRuntime", "UiCore"
     ];
 
-    // Input: the keys that end a tool. ModuleLoader: the module entry. ObjectSerialization: the remembered settings of a tool. Task: the background operations.
-    protected override string[] PrivateDependencies => ["Input", "ModuleLoader", "ObjectSerialization", "Task"];
+    // Animation: the bones of the mesh. Input: the keys that end a tool. ModuleLoader: the module entry. ObjectSerialization: the remembered settings of a tool. Task: the background operations.
+    protected override string[] PrivateDependencies => ["Animation", "Input", "ModuleLoader", "ObjectSerialization", "Task"];
 }

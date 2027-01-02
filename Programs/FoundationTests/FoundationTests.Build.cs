@@ -362,10 +362,10 @@ public abstract class TestsModule : ModuleRules
         ["LevelMeshBatchingEditor"] = ["AssetTestFixtures", "Config", "ContentHashing", "LevelAssetsEditor", "Mesh", "PrefabEditor", "Tags", "WorldIntegration",
             "WorldTestFixtures"],
         // The mesh tool tests (Docs/Design/MeshModeling section 2.7) run fake tools on a dynamic mesh, a worker and an object registry.
-        ["MeshModelingTools"] = ["Input", "ReflectionTestFixtures", "Task"],
+        ["MeshModelingTools"] = ["Animation", "Input", "ReflectionTestFixtures", "Task"],
         // The Toolbox tests (Docs/Design/MeshModeling section 4.4) open the skeletal mesh editor window of EditorMesh on a mesh of the editor asset
         // session test scene.
-        ["MeshModelingEditor"] = ["Animation", "AssetTestFixtures"],
+        ["MeshModelingEditor"] = ["Animation", "AssetTestFixtures", "SkeletonView"],
         // The agent tool tests (Docs/Design/EditorAgent) edit levels of the editor level session test scene of EditorBackend.
         ["EditorAgent"] = ["AssetTestFixtures", "Config", "ContentHashing", "LevelAssetsEditor", "Tags", "WorldTestFixtures"],
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).

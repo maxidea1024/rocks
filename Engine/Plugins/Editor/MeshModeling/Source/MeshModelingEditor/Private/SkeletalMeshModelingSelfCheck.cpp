@@ -10,8 +10,10 @@
 #include "Toolbox/MeshToolOverlay.h"
 #include "Toolbox/MeshToolbox.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <DynamicMesh/DynamicMesh.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -19,6 +21,8 @@
 #include <EditorMesh/MeshEditorHost.h>
 #include <MeshModelingTools/MeshToolSession.h>
 #include <Platform/Clock.h>
+#include <SkeletonView/SkeletonModel.h>
+#include <SkeletonView/SkeletonSelection.h>
 #include <UiFramework/Layout/WrapStack.h>
 
 namespace rocks::editor {
@@ -32,6 +36,9 @@ constexpr StringView UndoneCaptureName = "SkeletalMeshToolUndone.ppm";
 
 constexpr StringView CheckedGroup = "Deform";
 constexpr StringView CheckedTool = "Smooth";
+constexpr StringView SkinCaptureName = "SkeletalMeshBindSkin.ppm";
+constexpr StringView SkinGroup = "Skin";
+constexpr StringView SkinTool = "BindSkin";
 // 도구의 계산은 작업 스레드에서 돈다. 이 시간이 지나도 결과가 없으면 실패다.
 constexpr double ResultSeconds = 60.0;
 
@@ -55,6 +62,20 @@ bool WaitForResult(const MeshToolSession& session, const PanelSelfCheckContext& 
     const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
     const uint64 start = platform::MonotonicTicks();
     while (session.IsActive() && !session.CanAccept()) {
+        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
+        if (elapsed > ResultSeconds || !context.drawFrames.Execute()) {
+            return false;
+        }
+    }
+
+    return session.IsActive();
+}
+
+// 켜진 도구의 계산이 끝날 때까지 프레임을 그린다.
+bool WaitForIdle(const MeshToolSession& session, const PanelSelfCheckContext& context) noexcept {
+    const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
+    const uint64 start = platform::MonotonicTicks();
+    while (session.IsActive() && session.NeedsTick()) {
         const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
         if (elapsed > ResultSeconds || !context.drawFrames.Execute()) {
             return false;
@@ -123,6 +144,42 @@ void CheckTool(SkeletalMeshModeling& modeling, const DynamicMesh& original,
            "applying the change is one undo step", passed);
 }
 
+// 본의 가중치를 색으로 보이는 도구를 켰다 취소한다.
+void CheckBindSkin(SkeletalMeshModeling& modeling, const PanelSelfCheckContext& context,
+                   bool& passed) noexcept {
+    SkeletalMeshEditing& editing = modeling.Editing();
+    SkeletonSelection& selection = modeling.Host().BoneSelection();
+    SystemAllocator allocator;
+    Array<SkeletonItemRef> picked(allocator);
+    const Span<const SkeletonItem> bones = modeling.Host().Skeleton().Items();
+    if (!Expect(!bones.IsEmpty() && picked.TryAppend(selection.Items()).IsOk(),
+                "the mesh has bones", passed)) {
+        return;
+    }
+
+    modeling.SelectGroup(SkinGroup);
+    Expect(selection.SelectOne(bones[bones.Size() / 2].ref).IsOk(), "a bone is picked", passed);
+    modeling.StartTool(SkinTool);
+    // 이 도구는 확인하기 전에는 수락할 수 없다. 계산이 끝나면 Tick이 필요 없다.
+    if (Expect(WaitForIdle(editing.Session(), context) && DrawSettled(context),
+               "the skin tool finishes its weights", passed)) {
+        Expect(modeling.Preview().IsShown() && !editing.VertexColors().IsEmpty() &&
+                   !editing.Session().CanAccept(),
+               "the viewport shows the weights of the bone", passed);
+        Expect(context.capture.Execute(SkinCaptureName),
+               "the capture of the skin weights is written", passed);
+    }
+
+    if (editing.Session().IsActive()) {
+        modeling.CancelTool();
+    }
+
+    selection.Select(Move(picked));
+    Expect(DrawSettled(context) && editing.VertexColors().IsEmpty() &&
+               !editing.Session().IsActive(),
+           "cancelling the skin tool removes its colors", passed);
+}
+
 } // namespace skeletal_mesh_modeling_self_check_file
 
 using namespace skeletal_mesh_modeling_self_check_file;
@@ -168,6 +225,7 @@ bool CheckSkeletalMeshModeling(SkeletalMeshModeling& modeling,
                "undo returns the mesh", passed);
         Expect(context.capture.Execute(UndoneCaptureName),
                "the capture of the undone change is written", passed);
+        CheckBindSkin(modeling, context, passed);
     }
 
     editing.Session().SetAppliesOnAccept(applies);

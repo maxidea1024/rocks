@@ -1,5 +1,9 @@
 #pragma once
 
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 
@@ -8,6 +12,7 @@ namespace rocks {
 class DynamicMesh;
 class Text;
 class WorkerScheduler;
+struct BoneHierarchy;
 
 } // namespace rocks
 
@@ -42,6 +47,16 @@ public:
     virtual ObjectHandle SettingsOuter() const noexcept {
         return {};
     }
+    // 편집 중인 메시의 본이다. 가중치의 본 번호가 이 번호이고, 자세는 기준 자세다. 도구가 켜진
+    // 동안 바뀌지 않는다. 기본은 null(본이 없음)이다.
+    virtual const BoneHierarchy* Bones() const noexcept {
+        return nullptr;
+    }
+    // 지금 본의 번호다(마지막으로 고른 것). 가중치를 가질 수 없는 것이거나 고른 것이 없으면 비었다.
+    // 바뀌면 창이 MeshToolSession::NoteCurrentBone을 부른다.
+    virtual Optional<uint32> CurrentBone() const noexcept {
+        return {};
+    }
     // 미리보기 viewport다. 창이 없으면 null이다.
     virtual EditorPreviewViewport* Viewport() noexcept {
         return nullptr;
@@ -58,6 +73,13 @@ public:
     // 그린다. mesh는 다음 호출까지 살아 있고 바뀌지 않는다. 기본은 보이지 않는다.
     virtual void ShowPreview(const DynamicMesh* mesh) noexcept {
         (void)mesh;
+    }
+    // 머티리얼 대신 보일 정점 색(선형)이다. 정점 번호로 찾고, 길이는 지금 보이는 메시의
+    // VertexIdLimit이다. 비면 머티리얼로 돌아간다. 창이 베껴 둔다. 오류: 길이가 다르면
+    // InvalidArgument, 할당 실패. 기본은 보이지 않는다.
+    virtual Result<void> ShowVertexColors(Span<const LinearColor> colors) noexcept {
+        (void)colors;
+        return Result<void>::Success();
     }
     // Tick이 필요한지가 바뀌었거나 화면을 다시 그려야 한다. 기본은 할 일이 없다.
     virtual void RequestUpdate() noexcept {
