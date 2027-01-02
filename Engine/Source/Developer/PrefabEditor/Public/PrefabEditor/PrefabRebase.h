@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <Object/EditObjects.h>
 #include <Prefab/PrefabOverrideIssue.h>
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabEditSession.h>
@@ -43,6 +44,8 @@ struct PrefabRebaseStats {
     uint32 inPlace = 0;
     // 오류로 끝난 인스턴스 수다(되돌림·잃음·해석 실패 포함).
     uint32 failed = 0;
+    // 저장하지 않은 prefab 때문에 그대로 둔 인스턴스 수다(PrefabRebaseOptions::isHeld).
+    uint32 held = 0;
 };
 
 // 전파 선택이다.
@@ -56,6 +59,22 @@ struct PrefabRebaseOptions {
     // UpdateLevelInstanceFromWorldAsset의 강제 다시 로드, 16.24.5절). 거짓이면 같은 노드 모양·
     // 바뀐 값만이면 제자리, 아니면 다시 spawn이다(결정적 — 호출자가 고르지 않는다).
     bool respawnOnly = false;
+    // 참이면 다시 spawn한 인스턴스의 옛 객체와 새 객체를 PrefabRebaseResult::replaced와 ended에
+    // 담는다. undo 기록과 선택을 새 객체로 잇는 쪽이 쓴다.
+    bool replaced = false;
+    // prefab의 지금 내용을 아직 퍼뜨리면 안 되는지 답한다(null이면 모두 퍼뜨린다). 편집기는
+    // 저장하지 않은 prefab에 참을 준다. 인스턴스의 새 원형을 만드는 prefab(자기, 기준, 중첩)
+    // 가운데 하나라도 참이면 그 인스턴스는 그대로 두고 PrefabRebaseResult::held에 그 prefab을
+    // 적는다. 오류가 아니다. state로 되돌리는 RespawnPrefabPlacementInstance는 묻지 않는다.
+    //
+    // 사용 예:
+    //   options.isHeld = [](AssetId prefab, void* user) noexcept {
+    //       return static_cast<Packages*>(user)->IsDirty(prefab);
+    //   };
+    //   options.heldUser = &packages;
+    bool (*isHeld)(AssetId prefab, void* user) noexcept = nullptr;
+    // isHeld에 그대로 넘긴다.
+    void* heldUser = nullptr;
     // 있으면 계수를 더한다(null 가능).
     PrefabRebaseStats* stats = nullptr;
 };
@@ -76,7 +95,7 @@ struct PrefabSessionInputs {
 // 인스턴스 하나의 전파 결과다.
 struct PrefabRebaseResult {
     explicit PrefabRebaseResult(Allocator& allocator) noexcept
-        : before(allocator), issues(allocator) {
+        : before(allocator), issues(allocator), replaced(allocator), ended(allocator) {
     }
 
     // 부를 때의 id다.
@@ -96,6 +115,15 @@ struct PrefabRebaseResult {
     // options.issues면 결과 상태의 진단이다(제자리: Capture 진단, 다시 spawn 성공: 다음 spawn·다시
     // 잇기 진단, 되돌림: Capture·되돌림 spawn·다시 잇기 진단).
     Array<PrefabOverrideIssue> issues;
+    // options.replaced이고 인스턴스를 부쉈으면 옛 객체와 새 객체의 짝이다. 되돌린 인스턴스도
+    // 담는다(객체가 새것이다). 제자리로 고쳤으면 빈다. from과 to는 각각 겹치지 않는다.
+    Array<ObjectReplacement> replaced;
+    // options.replaced이고 인스턴스를 부쉈으면 짝이 없는 옛 객체다(원형에서 빠진 노드, 수집이 보지
+    // 않는 실행 중 객체). 잃은 인스턴스는 모든 객체가 여기 든다.
+    Array<ObjectHandle> ended;
+    // options.isHeld가 막아 그대로 두었으면 막은 prefab이다(아니면 null). 그 prefab을 저장하거나
+    // 되돌린 뒤 다시 부르면 이어서 맞춘다.
+    AssetId held{};
 };
 
 // sync가 둔 배치 서비스 World의 레벨 배치 추적 인스턴스 instance 하나를 전파한다(16.7·16.18절):
