@@ -1123,6 +1123,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantGraphPinSettings::name",
+      "id": "7b81ca4909ce4c6b86036192197e08d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphPinSettings::sortPriority",
+      "id": "d9213686facf43ffaa7d055ec357c45b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraphPinSettings::type",
+      "id": "feb746dffc37413eaa89067fa030adc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantGravitySettings::angleCorrection",
       "id": "7842f2471a814c5a8bac36c857623379",
       "aliases": [],
@@ -2754,6 +2775,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantSubgraphPin::id",
+      "id": "9ff3f73a2973416b8246688e43d51c65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSubgraphPin::name",
+      "id": "c1c94950a9b14a0d9d14d4b66d141445",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSubgraphPin::type",
+      "id": "8846532aea0d4e8c96749173a90db9a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSubgraphSettings::graph",
+      "id": "52a2cf01e152484ca46c1ebdcf2f8149",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSubgraphSettings::inputs",
+      "id": "f23b1cf43607487fa390e96923c78035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSubgraphSettings::outputs",
+      "id": "ba29b2d83d754aa9b47c4ab10cf9af86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantSubgraphSettings::overrides",
+      "id": "de1d4883e25544f181b4bdb686b15bb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantTrunkMaterialSettings::generationOffset",
       "id": "c68f12f67d33490d896825b1ad84216b",
       "aliases": [],
@@ -3139,6 +3209,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantGraphPinSettings",
+      "id": "3ad5923aebc244c4afd410ca4315a9f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantGravitySettings",
       "id": "4b264b2c87d74b64bd2fbea57af2334b",
       "aliases": [],
@@ -3356,6 +3433,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantPinType",
+      "id": "bbf2f13e371e4ca5991cd024893c7630",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantPointScatterSettings",
       "id": "0cd7093bde084bcf8ab6e62978dd4b6f",
       "aliases": [],
@@ -3484,6 +3568,20 @@
       "kind": "type",
       "name": "rocks::plant::PlantSpiralForm",
       "id": "b8b825f47fb944a499019e1c4c2e68ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantSubgraphPin",
+      "id": "5a48dad5b3044387acba83651945eb09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantSubgraphSettings",
+      "id": "954f914eaa9b422180d984091d489f0b",
       "aliases": [],
       "retired": false
     },

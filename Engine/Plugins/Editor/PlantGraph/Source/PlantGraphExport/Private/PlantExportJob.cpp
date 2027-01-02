@@ -301,6 +301,7 @@ private:
                 .options = options_,
                 .nodes = nodes_,
                 .document = content_->resolved.Document(),
+                .origins = content_->resolved.Origins(),
                 .node = node,
                 .record = FindPlantRecord(content_->records, item->graph.value, node.node),
                 .coming = content_->missingMaterials.View(),
@@ -497,6 +498,12 @@ private:
 
         PlantExportItem& added = *item.Value();
         added.node = sheet.node;
+        if (const PlantNodeOrigins::Entry* const origin =
+                content.resolved.Origins().Find(sheet.node);
+            origin != nullptr) {
+            added.subgraph = origin->rootNode;
+        }
+
         if (auto named = NamePlantBark(packages_.Layout(), added.graphPath.View(), sheet.settings,
                                        added.sheetPath);
             !named) {
@@ -516,7 +523,7 @@ private:
         }
 
         // 만들 머티리얼의 이름도 겹치지 않아야 한다.
-        if (content.isInstance && !content.sheetMaterials[at].path.IsEmpty()) {
+        if (!content.sheetMaterials[at].path.IsEmpty()) {
             if (auto planned = PlanPath(index, content.sheetMaterials[at].path.View()); !planned) {
                 return planned;
             }
@@ -751,7 +758,8 @@ private:
                     .sheet = content.sheets[at],
                     .record = FindPlantRecord(content.sheetRecords, item->graph.value,
                                               content.sheets[at].node),
-                    .material = content.isInstance ? &content.sheetMaterials[at] : nullptr,
+                    .material = content.sheetMaterials[at].isSeparate ? &content.sheetMaterials[at]
+                                                                      : nullptr,
                     .changed = changed_};
                 auto made =
                     UniquePtr<PlantBarkExport>::TryMake(allocator_, settings, *item, allocator_);

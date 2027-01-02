@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 #include <PlantGraphTools/Surface/PlantBarkLayout.h>
 #include <PlantGraphTools/Skeleton/PlantSkeletonFault.h>
 
@@ -74,7 +75,17 @@ enum class PlantGraphProblemKind : uint8 {
     // 경고: 그래프가 값의 형식을 바꿔 대신하는 값을 쓰지 않았다.
     ParameterTypeChanged,
     // 경고: 대신하는 값이 범위를 벗어나 범위로 잘랐다.
-    ParameterOutOfRange
+    ParameterOutOfRange,
+    // Subgraph 노드에 그래프를 정하지 않았거나 그 그래프를 읽을 수 없다.
+    BadSubgraph,
+    // 그래프가 Subgraph를 지나 자신을 다시 쓴다.
+    SubgraphCycle,
+    // Subgraph가 PlantSubgraphMaxDepth보다 깊이 겹쳐 있다.
+    SubgraphTooDeep,
+    // Subgraph 노드에 적힌 핀이 가리키는 그래프의 지금 핀과 다르다.
+    StaleSubgraph,
+    // 안쪽 그래프의 Graph Input이나 Graph Output이 접은 노드 안에 있다.
+    CollapsedGraphPin
 };
 
 struct PlantGraphProblem {
@@ -91,6 +102,11 @@ struct PlantGraphProblem {
     uint32 count = 0;
     // BadParameter, ParameterTypeChanged, ParameterOutOfRange의 값(PlantGraphParameter::id)이다.
     Guid parameter{};
+    // Subgraph 안의 문제면 안쪽의 식물 그래프와 그 안의 노드, 그 노드가 든 그래프다. node와 graph는
+    // 보는 그래프의 Subgraph 노드다(PlantNodeOrigins::Explain).
+    AssetId insideAsset{};
+    Guid insideNode{};
+    Guid insideGraph{};
 
     // 결과는 나오는 문제인지다.
     bool IsWarning() const noexcept {

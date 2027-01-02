@@ -1,3 +1,5 @@
+#include "../Subgraph/PlantSubgraphOpener.h"
+#include "PlantParameterApplying.h"
 #include "PlantParameterWriter.h"
 
 #include <NodeGraph/GraphClone.h>
@@ -155,23 +157,21 @@ struct ParameterApplier {
 
 } // namespace
 
-PlantResolvedDocument::PlantResolvedDocument(Allocator& allocator) noexcept
-    : allocator_(allocator), document_(allocator) {
-}
-
-Result<void> PlantResolvedDocument::Build(
-    const PlantGraphNodeRegistry& nodes, ObjectRegistry& objects, const ObjectAccessContext& access,
-    const nodegraph::GraphDocument& document, Span<const PlantGraphParameter> parameters,
-    Span<const PlantParameterOverride> overrides, Array<PlantGraphProblem>& problems) noexcept {
-    document_ = nodegraph::GraphDocument(allocator_);
-    nodegraph::GraphDocument resolved(allocator_);
+Result<void> ApplyPlantParameters(const PlantGraphNodeRegistry& nodes, ObjectRegistry& objects,
+                                  const ObjectAccessContext& access,
+                                  const nodegraph::GraphDocument& document,
+                                  Span<const PlantGraphParameter> parameters,
+                                  Span<const PlantParameterOverride> overrides,
+                                  Array<PlantGraphProblem>& problems,
+                                  nodegraph::GraphDocument& out) noexcept {
+    Allocator& allocator = out.graphs.GetAllocator();
+    nodegraph::GraphDocument resolved(allocator);
     if (auto cloned = nodegraph::CloneGraphDocument(document, resolved); !cloned) {
         return cloned;
     }
 
-    ParameterApplier applier{nodes,      resolved,
-                             parameters, overrides,
-                             problems,   PlantParameterWriter(allocator_, objects, access)};
+    ParameterApplier applier{nodes,     resolved, parameters,
+                             overrides, problems, PlantParameterWriter(allocator, objects, access)};
     for (usize at = 0; at < parameters.Size(); ++at) {
         if (auto applied = applier.Apply(at); !applied) {
             return applied;
@@ -182,8 +182,37 @@ Result<void> PlantResolvedDocument::Build(
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    document_ = Move(resolved);
+    out = Move(resolved);
     return Result<void>::Success();
+}
+
+PlantResolvedDocument::PlantResolvedDocument(Allocator& allocator) noexcept
+    : allocator_(allocator), document_(allocator), origins_(allocator) {
+}
+
+Result<void> PlantResolvedDocument::Build(
+    const PlantGraphNodeRegistry& nodes, ObjectRegistry& objects, const ObjectAccessContext& access,
+    const nodegraph::GraphDocument& document, Span<const PlantGraphParameter> parameters,
+    Span<const PlantParameterOverride> overrides, Array<PlantGraphProblem>& problems) noexcept {
+    document_ = nodegraph::GraphDocument(allocator_);
+    origins_ = PlantNodeOrigins(allocator_);
+    return ApplyPlantParameters(nodes, objects, access, document, parameters, overrides, problems,
+                                document_);
+}
+
+Result<void> PlantResolvedDocument::OpenSubgraphs(const PlantGraphNodeRegistry& nodes,
+                                                  ObjectRegistry& objects,
+                                                  const ObjectAccessContext& access, AssetId self,
+                                                  PlantSubgraphSource& source,
+                                                  Array<PlantGraphProblem>& problems) noexcept {
+    PlantSubgraphOpener opener({nodes, objects, access, source, document_, origins_, problems});
+    auto opened = opener.Run(self);
+    if (!opened) {
+        document_ = nodegraph::GraphDocument(allocator_);
+        origins_ = PlantNodeOrigins(allocator_);
+    }
+
+    return opened;
 }
 
 Result<void> PlantResolvedDocument::SetMaterial(const PlantGraphNodeRegistry& nodes,

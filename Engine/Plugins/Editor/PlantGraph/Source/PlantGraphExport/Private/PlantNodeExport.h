@@ -17,6 +17,7 @@
 #include <PlantGraphTools/Graph/PlantGraphPlan.h>
 #include <PlantGraphTools/Graph/PlantGraphProblem.h>
 #include <PlantGraphTools/Graph/PlantGraphRunner.h>
+#include <PlantGraphTools/Subgraph/PlantNodeOrigins.h>
 
 namespace rocks::plant {
 
@@ -30,6 +31,8 @@ public:
         const PlantExportOptions& options;
         const PlantGraphNodeRegistry& nodes;
         const nodegraph::GraphDocument& document;
+        // document를 펼친 기록이다.
+        const PlantNodeOrigins& origins;
         const PlantExportNode& node;
         // 그래프에 있는 이 노드의 기록이다. 없으면 null이다.
         const PlantExportRecord* record;

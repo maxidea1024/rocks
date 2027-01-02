@@ -150,13 +150,13 @@ Result<void> PlantGraphSchema::WriteNewNodeProperties(const nodegraph::GraphRead
                                                       Allocator& allocator,
                                                       Array<uint8>& out) const noexcept {
     out.Clear();
-    const PlantNodeType* const created = catalog_.Find(type.type);
-    if (created == nullptr) {
+    const TypeSchema* const settings = catalog_.SettingsOf(type.type);
+    if (settings == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     // 쓰지 않은 필드는 읽을 때 기본값이다.
-    nodegraph::NodePropertyWriter writer(allocator, created->settings());
+    nodegraph::NodePropertyWriter writer(allocator, *settings);
     auto bytes = writer.Finish();
     if (!bytes) {
         return Result<void>::Failure(bytes.Error());

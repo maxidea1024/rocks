@@ -51,8 +51,12 @@ public:
     // type의 표 행이다. 이 도메인의 종류가 아니면 null이다.
     const PlantNodeType* Find(Name type) const noexcept;
 
-    // 저장되는 이름이 type인 종류의 Name이다. 없으면 None이다.
+    // 저장되는 이름이 type인 종류의 Name이다. Subgraph에 쓰는 세 노드(PlantSubgraphNodes.h)도
+    // 찾는다. 없으면 None이다.
     Name TypeName(StringView type) const noexcept;
+
+    // type의 설정 struct다. Subgraph에 쓰는 세 노드도 찾는다. 이 도메인의 종류가 아니면 null이다.
+    const TypeSchema* SettingsOf(Name type) const noexcept;
 
     // type의 index번째 입력 핀 키다. 범위 밖이면 None이다.
     Name InputKey(Name type, usize index) const noexcept;
@@ -75,12 +79,22 @@ private:
         Name inputs[MaxInputs];
     };
 
+    // 표에 없는 Subgraph의 노드다.
+    struct SubgraphEntry {
+        Name type;
+        const TypeSchema* settings;
+        nodegraph::NodeTypeRegistrationId id;
+    };
+
     const Entry* FindEntry(Name type) const noexcept;
+    Result<void> RegisterSubgraphTypes(nodegraph::NodeTypeRegistry& registry,
+                                       const ModuleLease& lease) noexcept;
     Result<void> RegisterTypes(nodegraph::NodeTypeRegistry& registry, ModuleLease lease) noexcept;
     void Rollback(nodegraph::NodeTypeRegistry& registry) noexcept;
 
     PlantGraphSchema schema_;
     Array<Entry> entries_;
+    Array<SubgraphEntry> subgraphEntries_;
     Name domain_;
     Name output_;
     nodegraph::SchemaRegistrationId schemaId_{};

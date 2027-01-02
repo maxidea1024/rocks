@@ -1,3 +1,5 @@
+#include "../Subgraph/PlantSubgraphRegistration.h"
+
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -56,7 +58,7 @@ Result<void> CollectOpenInputs(const nodegraph::DynamicPinsInput& input,
 } // namespace
 
 PlantGraphCatalog::PlantGraphCatalog(Allocator& allocator) noexcept
-    : schema_(*this, allocator), entries_(allocator) {
+    : schema_(*this, allocator), entries_(allocator), subgraphEntries_(allocator) {
 }
 
 PlantGraphCatalog::~PlantGraphCatalog() noexcept {
@@ -89,7 +91,12 @@ Result<void> PlantGraphCatalog::Register(nodegraph::NodeTypeRegistry& registry,
 
     schemaId_ = schema.Value();
     schemaRegistered_ = true;
-    if (auto types = RegisterTypes(registry, Move(lease)); !types) {
+    auto types = RegisterSubgraphTypes(registry, lease);
+    if (types) {
+        types = RegisterTypes(registry, Move(lease));
+    }
+
+    if (!types) {
         Rollback(registry);
         return types;
     }
@@ -180,7 +187,42 @@ Result<void> PlantGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& regis
     return Result<void>::Success();
 }
 
+Result<void> PlantGraphCatalog::RegisterSubgraphTypes(nodegraph::NodeTypeRegistry& registry,
+                                                      const ModuleLease& lease) noexcept {
+    for (const PlantSubgraphNodeInfo& info : PlantSubgraphNodes()) {
+        auto name = registry.Names().TryIntern(info.type);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        nodegraph::NodeTypeDescriptor descriptor;
+        descriptor.type = name.Value();
+        descriptor.schemaVersion = PlantNodeVersion;
+        descriptor.propertiesStruct = info.settings().id;
+        descriptor.dynamicPins = info.pins;
+        descriptor.menu = info.menu;
+        auto registered = registry.RegisterNodeType(domain_, descriptor, lease);
+        if (!registered) {
+            return Result<void>::Failure(registered.Error());
+        }
+
+        if (auto added =
+                subgraphEntries_.TryPushBack({name.Value(), &info.settings(), registered.Value()});
+            !added) {
+            (void)registry.UnregisterNodeType(registered.Value());
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void PlantGraphCatalog::Rollback(nodegraph::NodeTypeRegistry& registry) noexcept {
+    while (!subgraphEntries_.IsEmpty()) {
+        (void)registry.UnregisterNodeType(subgraphEntries_.Last().id);
+        (void)subgraphEntries_.TryPopBack();
+    }
+
     while (!entries_.IsEmpty()) {
         (void)registry.UnregisterNodeType(entries_.Last().id);
         (void)entries_.TryPopBack();
@@ -204,6 +246,15 @@ Result<void> PlantGraphCatalog::Unregister(nodegraph::NodeTypeRegistry& registry
         }
 
         (void)entries_.TryPopBack();
+    }
+
+    while (!subgraphEntries_.IsEmpty()) {
+        auto removed = registry.UnregisterNodeType(subgraphEntries_.Last().id);
+        if (!removed && removed.Error() != ErrorCode::NotFound) {
+            return removed;
+        }
+
+        (void)subgraphEntries_.TryPopBack();
     }
 
     auto schema = registry.UnregisterSchema(schemaId_);
@@ -231,10 +282,31 @@ const PlantNodeType* PlantGraphCatalog::Find(Name type) const noexcept {
     return entry != nullptr ? entry->node : nullptr;
 }
 
+const TypeSchema* PlantGraphCatalog::SettingsOf(Name type) const noexcept {
+    if (const PlantNodeType* const node = Find(type); node != nullptr) {
+        return &node->settings();
+    }
+
+    for (const SubgraphEntry& entry : subgraphEntries_) {
+        if (entry.type == type) {
+            return entry.settings;
+        }
+    }
+
+    return nullptr;
+}
+
 Name PlantGraphCatalog::TypeName(StringView type) const noexcept {
     for (const Entry& entry : entries_) {
         if (entry.node->type == type) {
             return entry.type;
+        }
+    }
+
+    const Span<const PlantSubgraphNodeInfo> others = PlantSubgraphNodes();
+    for (usize at = 0; at < subgraphEntries_.Size(); ++at) {
+        if (others[at].type == type) {
+            return subgraphEntries_[at].type;
         }
     }
 

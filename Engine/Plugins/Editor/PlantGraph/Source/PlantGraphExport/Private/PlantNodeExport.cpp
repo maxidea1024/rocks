@@ -2,6 +2,7 @@
 #include "PlantNodeExport.h"
 
 #include "PlantAssetAccess.h"
+#include "PlantExportSource.h"
 #include "PlantMeshAssetWriter.h"
 #include "PlantPhysicsWriter.h"
 #include "PlantRecordKeeping.h"
@@ -188,20 +189,19 @@ Result<void> PlantNodeExport::Gather() noexcept {
         return step;
     }
 
-    for (const PlantGraphProblem& problem : problems_) {
+    for (PlantGraphProblem& problem : problems_) {
+        settings_.origins.Explain(problem);
+        StringBuilder text(allocator_);
+        if (auto described = DescribePlantProblem(settings_.service, problem, text); !described) {
+            return described;
+        }
+
         if (problem.IsWarning()) {
-            const StringView counted = PlantGraphProblemCounts(problem.kind);
-            auto warned =
-                counted.IsEmpty() || problem.count == 0
-                    ? Warn("node {}: {}", problem.node, PlantGraphProblemMessage(problem.kind))
-                    : Warn("node {}: {} ({} {})", problem.node,
-                           PlantGraphProblemMessage(problem.kind), counted, problem.count);
-            if (!warned) {
+            if (auto warned = Warn("{}", text.View()); !warned) {
                 return warned;
             }
         } else if (!step && item_.problem.IsEmpty()) {
-            auto stopped =
-                Stop("node {}: {}", problem.node, PlantGraphProblemMessage(problem.kind));
+            auto stopped = Stop("{}", text.View());
             if (StopsRun(stopped.Error())) {
                 return stopped;
             }

@@ -23,6 +23,8 @@ struct PlantExportItem {
     String graphPath;
     // 그래프를 열 수 없거나 Export 노드가 없으면 0이다.
     Guid node{};
+    // 시트가 Subgraph 안의 것이면 그래프에 있는 그 Subgraph 노드다. 아니면 0이다.
+    Guid subgraph{};
     PlantExportState state = PlantExportState::Failed;
     // 나무껍질 시트면 구운 그림들의 이름의 앞부분이고, 아니면 비었다.
     String sheetPath;
@@ -42,6 +44,11 @@ struct PlantExportItem {
     PlantExportFault fault = PlantExportFault::None;
     // 영어 문장이다.
     Array<String> warnings;
+
+    // 그래프에서 보여 줄 노드다.
+    Guid ShownNode() const noexcept {
+        return subgraph == Guid{} ? node : subgraph;
+    }
 
     bool IsBarkSheet() const noexcept {
         return !sheetPath.IsEmpty();

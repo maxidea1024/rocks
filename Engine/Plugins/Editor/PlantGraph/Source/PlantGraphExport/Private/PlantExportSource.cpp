@@ -7,12 +7,14 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Material/MaterialInstance.generated.h>
 #include <PlantGraph/Nodes/PlantBarkSheetSettings.generated.h>
 #include <PlantGraph/PlantGraph.generated.h>
 #include <PlantGraph/PlantGraphInstance.generated.h>
+#include <PlantGraphExport/PlantPackageGraphs.h>
 
 namespace rocks::plant {
 
@@ -27,9 +29,33 @@ struct GraphSheets {
 
     PlantResolvedDocument resolved;
     bool isResolved = false;
-    // 그래프가 끝까지 구운 시트의 노드다.
-    Array<Guid> baked;
+    // 그래프가 끝까지 구운 시트의 기록이다.
+    Array<PlantBarkRecord> baked;
 };
+
+// Subgraph로 넣은 그래프의 시트다. 넣은 쪽의 것과 견준다.
+struct InsideSheets {
+    explicit InsideSheets(Allocator& allocator) noexcept : sheets(allocator) {
+    }
+
+    AssetId asset{};
+    GraphSheets sheets;
+};
+
+bool AreSameBytes(const nodegraph::GraphNode* left, const nodegraph::GraphNode* right) noexcept {
+    if (left == nullptr || right == nullptr) {
+        return false;
+    }
+
+    const Span<const uint8> ours = left->properties.bytes.View();
+    const Span<const uint8> theirs = right->properties.bytes.View();
+    bool isSame = ours.Size() == theirs.Size();
+    for (usize at = 0; isSame && at < ours.Size(); ++at) {
+        isSame = ours[at] == theirs[at];
+    }
+
+    return isSame;
+}
 
 const nodegraph::GraphNode* FindSourceNode(const nodegraph::GraphDocument& document,
                                            const Guid& id) noexcept {
@@ -52,7 +78,7 @@ public:
           isCheck_(isCheck), out_(out), allocator_(out.records.GetAllocator()),
           overrides_(allocator_), graph_(allocator_), outputFolder_(allocator_),
           outputSuffix_(allocator_), ownerPath_(allocator_), graphPath_(allocator_),
-          shared_(allocator_) {
+          shared_(allocator_), inside_(allocator_), copies_(allocator_) {
     }
 
     Result<void> Run() noexcept {
@@ -91,7 +117,7 @@ public:
             step = ListSheets();
         }
 
-        return step && out_.isInstance ? MoveToInstance() : Move(step);
+        return step ? PlaceOutputs() : Move(step);
     }
 
 private:
@@ -124,11 +150,8 @@ private:
 
                 for (const PlantParameterOverride& value : instance.overrides) {
                     PlantParameterOverride copy(allocator_);
-                    copy.id = value.id;
-                    copy.type = value.type;
-                    copy.number = value.number;
                     if (step) {
-                        step = copy.object.TryAssign(value.object);
+                        step = copy.TryCopyFrom(value);
                     }
 
                     if (step) {
@@ -157,7 +180,7 @@ private:
 
     Result<void> ReadGraph(ObjectHandle graph) noexcept {
         ObjectRegistry& registry = packages_.Registry();
-        return ReadPlantAsset<PlantGraph>(
+        auto read = ReadPlantAsset<PlantGraph>(
             registry, packages_.Access(), graph,
             [&](const PlantGraph& value) noexcept -> Result<void> {
                 if (!out_.isInstance) {
@@ -174,26 +197,43 @@ private:
                 auto built =
                     out_.resolved.Build(nodes_, registry, packages_.Access(), value.document,
                                         value.parameters.View(), overrides_.View(), out_.problems);
-                return built && out_.isInstance ? ReadShared(value) : Move(built);
+                return built && out_.isInstance ? ReadShared(graph_.asset, value, shared_)
+                                                : Move(built);
             });
+        if (!read) {
+            return read;
+        }
+
+        const AssetId self = out_.isInstance ? graph_.asset : id_;
+        PlantPackageGraphs graphs(allocator_, packages_);
+        read = out_.resolved.OpenSubgraphs(nodes_, registry, packages_.Access(), self, graphs,
+                                           out_.problems);
+        if (!read || !shared_.isResolved) {
+            return read;
+        }
+
+        Array<PlantGraphProblem> problems(allocator_);
+        return shared_.resolved.OpenSubgraphs(nodes_, registry, packages_.Access(), self, graphs,
+                                              problems);
     }
 
     // 그래프가 제 값으로 굽는 시트다.
-    Result<void> ReadShared(const PlantGraph& graph) noexcept {
-        for (const PlantBarkRecord& record : graph.barkSheets) {
-            if (record.graph != graph_.asset.value || record.fingerprint == ContentHash{}) {
-                continue;
-            }
+    Result<void> ReadShared(AssetId asset, const PlantGraph& graph, GraphSheets& out) noexcept {
+        if (auto copied = CopyPlantRecords(graph.barkSheets, out.baked); !copied) {
+            return copied;
+        }
 
-            if (auto added = shared_.baked.TryPushBack(record.node); !added) {
-                return added;
+        for (usize at = out.baked.Size(); at > 0; --at) {
+            const PlantBarkRecord& record = out.baked[at - 1];
+            if (record.graph != asset.value || record.fingerprint == ContentHash{}) {
+                (void)out.baked.TryRemoveAt(at - 1);
             }
         }
 
         Array<PlantGraphProblem> problems(allocator_);
-        auto built = shared_.resolved.Build(nodes_, packages_.Registry(), packages_.Access(),
-                                            graph.document, graph.parameters.View(), {}, problems);
-        shared_.isResolved = built.IsOk();
+        auto built = out.resolved.Build(nodes_, packages_.Registry(), packages_.Access(),
+                                        graph.document, graph.parameters.View(), {}, problems);
+        out.isResolved = built.IsOk();
         return built || built.Error() != ErrorCode::OutOfMemory ? Result<void>::Success()
                                                                 : Move(built);
     }
@@ -230,21 +270,105 @@ private:
             return false;
         }
 
-        const nodegraph::GraphNode* const ours = FindSourceNode(out_.resolved.Document(), sheet);
-        const nodegraph::GraphNode* const theirs =
-            FindSourceNode(shared_.resolved.Document(), sheet);
-        if (ours == nullptr || theirs == nullptr) {
-            return false;
+        return AreSameBytes(FindSourceNode(out_.resolved.Document(), sheet),
+                            FindSourceNode(shared_.resolved.Document(), sheet));
+    }
+
+    // asset이 제 값으로 굽는 시트다. 그래프를 읽을 수 없으면 빈 것이다.
+    Result<const GraphSheets*> SheetsOf(AssetId asset) noexcept {
+        using Out = Result<const GraphSheets*>;
+        for (const UniquePtr<InsideSheets>& known : inside_) {
+            if (known->asset == asset) {
+                return Out::Success(&known->sheets);
+            }
         }
 
-        const Span<const uint8> left = ours->properties.bytes.View();
-        const Span<const uint8> right = theirs->properties.bytes.View();
-        bool isSame = left.Size() == right.Size();
-        for (usize at = 0; isSame && at < left.Size(); ++at) {
-            isSame = left[at] == right[at];
+        auto made = UniquePtr<InsideSheets>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Out::Failure(made.Error());
         }
 
-        return isSame;
+        InsideSheets& added = *made.Value();
+        added.asset = asset;
+        SoftObjectRef<PlantGraph> reference(allocator_);
+        auto step = reference.TryAssign(asset, StringView());
+        if (step) {
+            auto object = OpenPlantAsset(packages_, reference);
+            step = object ? ReadPlantAsset<PlantGraph>(
+                                packages_.Registry(), packages_.Access(), object.Value(),
+                                [&](const PlantGraph& graph) noexcept {
+                                    return ReadShared(asset, graph, added.sheets);
+                                })
+                          : Result<void>::Failure(object.Error());
+        }
+
+        if (!step && step.Error() == ErrorCode::OutOfMemory) {
+            return Out::Failure(step.Error());
+        }
+
+        if (auto kept = inside_.TryPushBack(Move(made.Value())); !kept) {
+            return Out::Failure(kept.Error());
+        }
+
+        return Out::Success(&added.sheets);
+    }
+
+    // Subgraph 안의 시트를 그 그래프가 이미 똑같이 구웠는지다. 그러면 그 머티리얼을 함께 쓴다.
+    Result<bool> IsBakedInside(const PlantBarkSheetNode& sheet,
+                               const PlantNodeOrigins::Entry& origin) noexcept {
+        auto inside = SheetsOf(origin.asset);
+        if (!inside) {
+            return Result<bool>::Failure(inside.Error());
+        }
+
+        const GraphSheets& theirs = *inside.Value();
+        return Result<bool>::Success(
+            theirs.isResolved &&
+            FindPlantRecord(theirs.baked, origin.asset.value, origin.insideNode) != nullptr &&
+            AreSameBytes(FindSourceNode(out_.resolved.Document(), sheet.node),
+                         FindSourceNode(theirs.resolved.Document(), origin.insideNode)));
+    }
+
+    // 이미 든 시트 가운데 sheet와 같은 것의 번호다. 없으면 sheets의 수다.
+    usize FindListed(const PlantBarkSheetNode& sheet,
+                     const PlantNodeOrigins::Entry* origin) const noexcept {
+        const nodegraph::GraphDocument& document = out_.resolved.Document();
+        for (usize at = 0; at < out_.sheets.Size(); ++at) {
+            const Guid& listed = out_.sheets[at].node;
+            if (listed == sheet.node) {
+                return at;
+            }
+
+            // 한 그래프를 같은 값으로 여러 번 넣었으면 한 번만 굽는다.
+            const PlantNodeOrigins::Entry* const other =
+                origin != nullptr ? out_.resolved.Origins().Find(listed) : nullptr;
+            if (other != nullptr && other->asset == origin->asset &&
+                other->insideNode == origin->insideNode &&
+                AreSameBytes(FindSourceNode(document, listed),
+                             FindSourceNode(document, sheet.node))) {
+                return at;
+            }
+        }
+
+        return out_.sheets.Size();
+    }
+
+    // 그래프와 함께 쓰는 시트다. Subgraph 안의 것이면 그래프가 따로 만든 머티리얼을 쓴다.
+    Result<void> ShareSheet(const PlantBarkSheetNode& sheet, bool isInside) noexcept {
+        if (sheet.settings.material.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        const PlantBarkRecord* const baked =
+            FindPlantRecord(shared_.baked, graph_.asset.value, sheet.node);
+        if (baked == nullptr) {
+            return Warn("the bark sheet is the one of the plant graph, which has not baked it yet; "
+                        "export the plant graph too");
+        }
+
+        return isInside && !baked->material.IsNull()
+                   ? AddCopy({.node = sheet.node, .material = baked->material.asset})
+                   : Result<void>::Success();
     }
 
     Result<void> ListSheets() noexcept {
@@ -258,21 +382,32 @@ private:
             }
 
             for (PlantBarkSheetNode& sheet : found) {
+                const PlantNodeOrigins::Entry* const origin =
+                    out_.resolved.Origins().Find(sheet.node);
+                if (origin != nullptr) {
+                    auto isBaked = IsBakedInside(sheet, *origin);
+                    if (!isBaked) {
+                        return Result<void>::Failure(isBaked.Error());
+                    }
+
+                    if (isBaked.Value()) {
+                        continue;
+                    }
+                }
+
                 if (IsShared(sheet.node)) {
-                    if (!sheet.settings.material.IsNull() && !shared_.baked.Contains(sheet.node)) {
-                        if (auto told = Warn("the bark sheet is the one of the plant graph, which "
-                                             "has not baked it yet; export the plant graph too");
-                            !told) {
-                            return told;
-                        }
+                    if (auto shared = ShareSheet(sheet, origin != nullptr); !shared) {
+                        return shared;
                     }
 
                     continue;
                 }
 
-                usize at = 0;
-                while (at < out_.sheets.Size() && out_.sheets[at].node != sheet.node) {
-                    ++at;
+                const usize at = FindListed(sheet, origin);
+                if (at < out_.sheets.Size() && out_.sheets[at].node != sheet.node) {
+                    if (auto copied = AddCopy({.node = sheet.node, .sheet = at}); !copied) {
+                        return copied;
+                    }
                 }
 
                 auto added = out_.sheetUses.TryPushBack({.exportNode = index, .sheet = at});
@@ -289,10 +424,34 @@ private:
         return Result<void>::Success();
     }
 
-    // 만들 것의 자리를 인스턴스의 것으로 바꾼다.
-    Result<void> MoveToInstance() noexcept {
+    // 시트를 굽지 않고 머티리얼만 바꿀 노드다.
+    struct SheetCopy {
+        Guid node{};
+        // 이 머티리얼이다. null이면 sheet번째 시트의 것이다.
+        AssetId material{};
+        usize sheet = 0;
+    };
+
+    Result<void> AddCopy(const SheetCopy& copy) noexcept {
+        for (const SheetCopy& known : copies_) {
+            if (known.node == copy.node) {
+                return Result<void>::Success();
+            }
+        }
+
+        return copies_.TryPushBack(copy);
+    }
+
+    // 만들 것의 자리를 정한다. 인스턴스의 것과 Subgraph 안의 시트는 이름과 폴더를 바꾼다.
+    Result<void> PlaceOutputs() noexcept {
+        if (!out_.isInstance && out_.sheets.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
         auto step = NamePlantAsset(service_, id_, ownerPath_);
-        if (step) {
+        if (step && !out_.isInstance) {
+            step = graphPath_.TryAssign(ownerPath_.View());
+        } else if (step) {
             step = NamePlantAsset(service_, graph_.asset, graphPath_);
         }
 
@@ -316,21 +475,35 @@ private:
                    ? base.TryAppendFormat("{}", suffix)
                    : base.TryAppendFormat("{}_{}", graph.Value().Name(), suffix);
         for (PlantExportNode& node : out_.exports) {
-            if (step) {
+            if (step && out_.isInstance) {
                 step = Rename(node.settings.folder, node.settings.assetName, folder, suffix,
                               base.View(), "Mesh");
             }
         }
 
         for (PlantBarkSheetNode& sheet : out_.sheets) {
+            const PlantNodeOrigins::Entry* const origin = out_.resolved.Origins().Find(sheet.node);
+            PlantSheetMaterial material(allocator_);
+            material.isSeparate = out_.isInstance || origin != nullptr;
+            // 한 그래프를 여러 번 넣어도 이름이 겹치지 않는다. 노드의 것이라 늘 같다.
+            StringBuilder ending(allocator_);
             if (step) {
-                step = Rename(sheet.settings.folder, sheet.settings.assetName, folder, suffix,
-                              base.View(), "Bark");
+                step = origin != nullptr
+                           ? ending.TryAppendFormat("{}_{:06X}", suffix, sheet.node.low & 0xFFFFFF)
+                           : ending.TryAppendFormat("{}", suffix);
             }
 
-            PlantSheetMaterial material(allocator_);
-            if (step) {
-                step = PlaceMaterial(sheet, folder, suffix, material);
+            if (step && origin != nullptr && sheet.settings.assetName.IsEmpty()) {
+                step = NameInside(origin->asset, sheet.settings.assetName);
+            }
+
+            if (step && material.isSeparate) {
+                step = Rename(sheet.settings.folder, sheet.settings.assetName, folder,
+                              ending.View(), base.View(), "Bark");
+            }
+
+            if (step && material.isSeparate) {
+                step = PlaceMaterial(sheet, folder, ending.View(), material);
             }
 
             if (step && !material.id.IsNull() && !material.isThere) {
@@ -342,7 +515,37 @@ private:
             }
         }
 
+        for (const SheetCopy& copy : copies_) {
+            if (!step) {
+                break;
+            }
+
+            if (!copy.material.IsNull()) {
+                step = SetSheetMaterial(copy.node, copy.material, true);
+            } else if (const PlantSheetMaterial& made = out_.sheetMaterials[copy.sheet];
+                       !made.id.IsNull()) {
+                step = SetSheetMaterial(copy.node, made.id, made.isThere);
+            }
+        }
+
         return step;
+    }
+
+    // Subgraph 안의 시트에 이름이 없으면 그 그래프의 이름에서 짓는다.
+    Result<void> NameInside(AssetId graph, String& name) noexcept {
+        String path(allocator_);
+        if (auto named = NamePlantAsset(service_, graph, path); !named) {
+            return named;
+        }
+
+        auto parsed = packages_.Layout().ParsePath(path.View());
+        if (!parsed) {
+            return Result<void>::Failure(parsed.Error());
+        }
+
+        StringBuilder text(allocator_);
+        auto made = text.TryAppendFormat("{}_Bark", parsed.Value().Name());
+        return made ? name.TryAssign(text.View()) : Move(made);
     }
 
     Result<void> Rename(String& folder, String& name, StringView newFolder, StringView suffix,
@@ -457,14 +660,18 @@ private:
     // 줄기가 이 머티리얼을 쓰게 문서를 고친다.
     Result<void> UseMaterial(PlantBarkSheetNode& sheet, const PlantSheetMaterial& made) noexcept {
         auto step = sheet.settings.material.TryAssign(made.id, StringView());
-        if (!step || (isCheck_ && !made.isThere)) {
-            return step;
+        return step ? SetSheetMaterial(sheet.node, made.id, made.isThere) : Move(step);
+    }
+
+    Result<void> SetSheetMaterial(const Guid& sheet, AssetId material, bool isThere) noexcept {
+        if (isCheck_ && !isThere) {
+            return Result<void>::Success();
         }
 
         for (const FieldSchema& field : GeneratedType<PlantBarkSheetSettings>::Schema().fields) {
             if (StringView(field.name.Data(), field.name.Size()) == "material") {
                 return out_.resolved.SetMaterial(nodes_, packages_.Registry(), packages_.Access(),
-                                                 sheet.node, field.id, made.id);
+                                                 sheet, field.id, material);
             }
         }
 
@@ -485,6 +692,8 @@ private:
     String ownerPath_;
     String graphPath_;
     GraphSheets shared_;
+    Array<UniquePtr<InsideSheets>> inside_;
+    Array<SheetCopy> copies_;
 };
 
 } // namespace
@@ -501,6 +710,30 @@ Result<void> NamePlantAsset(AssetService& service, AssetId asset, String& out) n
 
     out.Clear();
     return Result<void>::Success();
+}
+
+Result<void> DescribePlantProblem(AssetService& service, const PlantGraphProblem& problem,
+                                  StringBuilder<>& out) noexcept {
+    const StringView counted = PlantGraphProblemCounts(problem.kind);
+    auto step =
+        out.TryAppendFormat("node {}: {}", problem.node, PlantGraphProblemMessage(problem.kind));
+    if (step && problem.IsWarning() && !counted.IsEmpty() && problem.count != 0) {
+        step = out.TryAppendFormat(" ({} {})", counted, problem.count);
+    }
+
+    if (!step || problem.insideAsset.IsNull()) {
+        return step;
+    }
+
+    String path(out.GetAllocator());
+    step = NamePlantAsset(service, problem.insideAsset, path);
+    if (step) {
+        step = problem.insideNode == Guid{}
+                   ? out.TryAppendFormat(" (in {})", path)
+                   : out.TryAppendFormat(" (in {}, node {})", path, problem.insideNode);
+    }
+
+    return step;
 }
 
 Result<void> ReadPlantExportSource(AssetService& service, const PlantGraphNodeRegistry& nodes,

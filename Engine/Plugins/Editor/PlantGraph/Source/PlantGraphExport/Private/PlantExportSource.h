@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <PlantGraph/PlantBarkRecord.h>
 #include <PlantGraph/PlantExportRecord.h>
 #include <PlantGraph/PlantGraphInstance.h>
@@ -19,7 +20,7 @@
 // 내보낼 것을 식물 그래프나 그 인스턴스에서 읽는다(Docs/Design/Foliage 21.7, 21.9절).
 namespace rocks::plant {
 
-// 인스턴스가 시트를 구워 넣을 머티리얼이다. 그래프의 머티리얼을 부모로 한다.
+// 인스턴스의 시트나 Subgraph 안의 시트를 구워 넣을 머티리얼이다. 그래프의 머티리얼을 부모로 한다.
 struct PlantSheetMaterial {
     explicit PlantSheetMaterial(Allocator& allocator) noexcept
         : parent(allocator), path(allocator), problem(allocator) {
@@ -27,6 +28,8 @@ struct PlantSheetMaterial {
 
     // 노드가 가리키는 그래프의 머티리얼이다. null이면 만들지 않는다.
     SoftObjectRef<MaterialInstance> parent;
+    // 그래프에 바로 있는 시트면 거짓이다. 노드가 가리키는 머티리얼에 그대로 굽는다.
+    bool isSeparate = false;
     String path;
     AssetId id{};
     bool isThere = false;
@@ -71,7 +74,7 @@ struct PlantExportSource {
     // exports가 쓰는 시트다. 하나씩만 든다. 그래프와 똑같아 함께 쓰는 시트는 없다.
     Array<PlantBarkSheetNode> sheets;
     Array<SheetUse> sheetUses;
-    // 인스턴스면 sheets마다 하나이고, 그래프면 비었다.
+    // sheets마다 하나다.
     Array<PlantSheetMaterial> sheetMaterials;
     // 그 가운데 지금 없는 것이다.
     Array<AssetId> missingMaterials;
@@ -81,6 +84,11 @@ struct PlantExportSource {
 
 // 에셋의 논리 경로다. 어디에도 없으면 비운다. 오류: 할당 실패.
 Result<void> NamePlantAsset(AssetService& service, AssetId asset, String& out) noexcept;
+
+// 문제를 사람이 읽을 영어 문장으로 쓴다. Subgraph 안의 것이면 안쪽 그래프와 노드도 적는다. 오류:
+// 할당 실패.
+Result<void> DescribePlantProblem(AssetService& service, const PlantGraphProblem& problem,
+                                  StringBuilder<>& out) noexcept;
 
 // id의 PlantGraph나 PlantGraphInstance를 out에 읽는다. 연 것은 부른 쪽이 닫는다. isCheck면 아직
 // 없는 머티리얼을 문서에 넣지 않는다.

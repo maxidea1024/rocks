@@ -75,6 +75,16 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
         return "The type of a parameter changed in the graph, so its value here is not used";
     case PlantGraphProblemKind::ParameterOutOfRange:
         return "A parameter is outside its range and was limited to it";
+    case PlantGraphProblemKind::BadSubgraph:
+        return "The plant graph of the Subgraph node could not be read";
+    case PlantGraphProblemKind::SubgraphCycle:
+        return "The graph uses itself through a Subgraph node";
+    case PlantGraphProblemKind::SubgraphTooDeep:
+        return "Subgraph nodes are nested too deeply";
+    case PlantGraphProblemKind::StaleSubgraph:
+        return "The pins of the plant graph changed; open and save the graph that uses it";
+    case PlantGraphProblemKind::CollapsedGraphPin:
+        return "The plant graph has a Graph Input or Graph Output inside a collapsed node";
     }
 
     return StringView();
