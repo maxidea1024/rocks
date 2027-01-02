@@ -13,6 +13,8 @@ namespace {
 constexpr uint64 FailureSalt = 63;
 // 실패 자리를 더 늘려도 끝나지 않으면 멈추는 한도다.
 constexpr uint32 AttemptLimit = 4000;
+// 시도마다 저장하는 값의 시작이다. 처음 값과 같으면 바뀐 것이 없어 전파하지 않는다.
+constexpr int32 FirstSetting = SubobjectActor::DefaultPartSetting + 1;
 
 // 켠 뒤 skip번의 할당은 넘기고 그다음을 실패시키는 allocator다. lasting이면 끌 때까지 모두
 // 실패시킨다.
@@ -136,7 +138,8 @@ uint32 SweepFailures(const char* name, bool lasting) noexcept {
     for (uint32 attempt = 0; attempt < AttemptLimit; ++attempt) {
         Array<ObjectHandle> old(scene.env.allocator);
         if (!ListObjects(side, id, old) ||
-            !SetPartSetting(*scene.author, scene.authored, static_cast<int32>(attempt) + 1) ||
+            !SetPartSetting(*scene.author, scene.authored,
+                            FirstSetting + static_cast<int32>(attempt)) ||
             !scene.SaveAuthored()) {
             CHECK(false);
             return lost;
