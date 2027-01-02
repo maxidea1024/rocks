@@ -234,7 +234,6 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultMenuStyle().keybindingPadding == MenuKeybindingPadding);
     CHECK(DefaultMenuStyle().panelPadding == MenuPanelPadding);
     CHECK(DefaultMenuBarStyle().button.normalPadding == MenuBarButtonPadding);
-    CHECK(DefaultWindowStyle().contentPadding == WindowContentPadding);
     CHECK(DefaultWindowStyle().borderPadding == WindowBorderPadding);
     CHECK(DefaultWindowStyle().appIconPadding == WindowAppIconPadding);
     CHECK(DefaultWindowStyle().titlePadding == WindowTitlePadding);
@@ -377,7 +376,6 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
 
     const WindowStyle* window = core.Find<WindowStyle>("Window");
     REQUIRE(window);
-    CHECK(window->contentPadding == Vec4(5, 3, 5, 5));
     CHECK(window->appIconPadding == Vec4(10, 5, 10, 5));
     CHECK(window->borderPadding == Radii(4.5f));
     CHECK(window->border.cornerRadii == Radii(2.5f));

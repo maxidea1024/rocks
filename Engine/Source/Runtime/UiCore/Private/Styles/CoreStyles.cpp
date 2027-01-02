@@ -1002,7 +1002,6 @@ WindowStyle MakeWindowStyle(const StyleMetrics& metrics) noexcept {
                                             ThemeSlot::InputOutline, ControlOutlineThickness);
     window.outlineInset = WindowOutlineInset;
     window.borderPadding = Uniform(space.xSmall);
-    window.contentPadding = {space.small, space.xxSmall, space.small, space.small};
     return window;
 }
 

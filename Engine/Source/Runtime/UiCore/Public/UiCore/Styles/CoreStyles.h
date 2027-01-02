@@ -369,9 +369,6 @@ inline constexpr float WindowCornerRadius = 2.0f;
 inline constexpr float WindowBorderThickness = 2.0f;
 inline constexpr float WindowOutlineInset = 2.0f;
 inline constexpr Vec4 WindowBorderPadding{3.0f, 3.0f, 3.0f, 3.0f};
-// 창 내용 여백이다(UE 메인 프레임의 도킹 영역이 창 가장자리에서 떨어진 간격 — 사용자 지적
-// 2026-11-26: 내용이 창 외곽선에 붙어 선이 두 겹으로 보였다).
-inline constexpr Vec4 WindowContentPadding{4.0f, 2.0f, 4.0f, 4.0f};
 // 제목 글자 여백(SWindowTitleBar.cpp 297행)과 작은 앱 아이콘이다. UE "AppIcon.Small"은 24x24에 여백
 // (4, 4, 0, 0)이지만(StarshipCoreStyle.cpp 289–290행) 그 SVG는 그림 안에 여백이 있다. Rocks 로고는
 // 칸을 꽉 채워 같은 값이면 제목 막대·메뉴에 붙어 답답했다(사용자 지적 2026-12-08). 그래서 20x20에
