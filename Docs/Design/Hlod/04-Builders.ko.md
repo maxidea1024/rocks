@@ -21,7 +21,7 @@ public:
 - key는 공통 코드가 이 struct에서 만든다. 빌더는 key를 적지 않는다. 자기 빌더를 둔 종류만 아는 값(지형의 높이)은 그 모듈이 정의한 리플렉션 struct 하나에 담아 `HlodSource::custom`에 단다. 공통 코드는 모양을 몰라도 리플렉션으로 모든 칸을 적는다. 그래서 칸을 더하고 key에 넣는 것을 잊을 수 없다.
 - `HlodBuildOutput`은 메시·텍스처·머티리얼 인스턴스의 원본 자료와, 만들 Component의 목록이다. 에셋으로 쓰고 `HlodActor`를 만드는 것은 게시(3.6절)가 게임 스레드에서 한다.
 - 빌더는 층 에셋을 보지 않는다. `ReadSettings`에서 고른 리플렉션 struct 하나(`InstancedStruct`)만 `Build`에 간다. 공통 코드가 그 struct의 Record(`SaveStructRecord`)를 key에 적는다. 층의 다른 종류의 설정을 고쳐도 key가 그대로고, 읽는 값을 key에서 빠뜨릴 수 없다.
-- 메시에서 나온 값(지역 상자, LOD마다의 화면 크기)은 `HlodMeshFacts` 표로 간다. 굽기가 게임 스레드에서 채우고 내용 해시를 함께 적는다. 그래서 인스턴스 빌더는 에셋을 열지 않는다.
+- 메시에서 나온 값(지역 상자, LOD마다의 화면 크기)은 `HlodMeshFacts` 표로 간다. 굽기가 게임 스레드에서 채우고 내용 해시를 함께 적는다. 그래서 인스턴스 빌더는 에셋을 열지 않는다. 화면 크기는 빌더가 `UsesLodScreenSizes`로 쓴다고 답한 대신을 실제로 구울 때만 채운다. 인스턴스 빌더는 `lod`가 `ByDistance`일 때만 쓴다. 값은 쿠킹과 같은 함수로 구한다(`BuildStaticMeshScreenSizes`).
 - 쓸 입력의 묶음을 말하는 `Uses`와 에셋을 여는 `OpenAsset`은 그것을 처음 쓰는 합치기 빌더(HL5)와 함께 더한다. 그 전의 입력에는 청할 묶음도 열 에셋도 없다.
 - `HlodBuilderTable`에 이름으로 등록한다. 플러그인이 꺼지면 함께 빠지고, 그 이름을 쓰는 층은 `HlodBuilderMissing`으로 실패한다.
 
