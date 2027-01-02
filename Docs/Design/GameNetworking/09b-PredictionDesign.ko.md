@@ -35,17 +35,18 @@ pieces := pieceCount(5) (slot(8) bitLength(10) body)*              (9.20절)
 Clock := worldEpoch(4) hasTick(1) [serverTick(32)]                 (없으면 같은 패킷의 앞 State의 것)
          paused(1) hasScale(1) [timeScale(32)]
          hasMargin(1) [minMargin(부호 있는 12, 1/16 tick) minTick(32)]
-         hasControl(1) [layoutVersion(8) complete(1) usedInput(1)]
-         hasLayout(1) [count(5) (slot(8) object(indexBits) generation(8) part)*]
-part  := added(1) (serial(16) | base(8))                           (객체 참조와 같은 형식)
+         hasControl(1) [layoutVersion(8) hasLayout(1) [count(5) (slot(8) object)*] complete(1) usedInput(1)]
+object := State의 객체 참조와 같은 형식. 번호는 늘 24 bit다              (Clock에는 State의 indexBits가 없다)
 ```
 
 - **보내는 차례.** 조종하는 묶음이 있는 연결은 패스마다 첫 패킷에 `State`(묶음의 레코드만) → `Clock` → `State`(나머지) 순으로 쓴다. `State` frame 하나를 더 쓰는 머리가 10 byte쯤이다. 대신 `State` 뒤에 자리를 비워 두지 않아도 되고, 큰 레코드를 가리는 지금의 판정이 그대로다. 묶음의 레코드는 미룬 객체보다도 먼저이고 송신 간격을 따르지 않는다.
 - 묶음이 없으면 `net.clock.interval_ms`(기본 50 ms)마다 보낸다. paused나 배율이 바뀌면 다음에 보낼 수 있는 패스에 바로 싣는다. 예산이 없어 내용을 못 쓰는 패스에는 가지 않는다. 늘 가장 새 값 하나만 싣는다.
 - 월드 번호가 다르거나, 이미 적용한 것보다 낡은 `Clock`은 통째로 버린다.
 - 간격은 창의 절반을 넘지 않는다. 보고 사이가 창보다 길면 클라이언트가 늘 낡은 값으로 보고 건너뛰지 못한다.
-- 형식은 단계마다 쓰는 것만 싣는다. NW11a의 `Input`은 머리뿐이고 `Clock`은 tick을 늘 싣고 `hasControl`부터가 없다. 조각은 NW11b가, 관찰 객체의 `viewTime`은 NW11e가 더한다. 한 묶음으로 나가므로 프로토콜 번호는 한 번만 올린다.
+- 형식은 단계마다 쓰는 것만 싣는다. NW11a의 `Input`은 머리뿐이고 `Clock`은 tick을 늘 싣고 `hasControl`부터가 없다. 조각과 구성은 NW11b가, `complete`와 `usedInput`은 NW11c1이, 관찰 객체의 `viewTime`은 NW11e가 더한다. 한 묶음으로 나가므로 프로토콜 번호는 한 번만 올린다.
 - **`inputAck`와 레코드 안의 `inputLayout`은 만들지 않는다**(7.9절의 형식에서 뺀다). tick T의 입력은 서버의 tick T에서 쓰이므로 `serverTick`이 곧 확인한 입력의 tick이다. 그 tick에 진짜 입력을 썼는지만 `usedInput`으로 알린다(진단). 구성은 상대가 받을 때까지 `Clock`에 되풀이해 싣는다. `State`의 형식은 그대로다.
+- 구성은 묶음이 없어진 것(0개)도 알린다. 그것이 닿은 뒤로는 `hasControl`이 0이다. 잃었다고 판정되면 간격을 기다리지 않고 다시 싣는다.
+- 입력이 없는 구성원도 자리 번호를 갖는다. 스텝은 함께 돌아야 한다.
 - `layoutVersion`은 구성이 바뀔 때마다 1 오른다. 서버는 바로 새 구성으로 돌고 클라이언트가 늦게 따라온다.
 
 **`Input`을 보내는 양.** 아직 한 번도 보내지 않은 것은 모두 싣고, 그 앞으로 도착을 확인하지 못한 것을 `net.input.redundancy`(기본 3)개까지 더 싣는다. 패킷 하나에 16개까지다. 최근 손실률이 2%를 넘으면 6개다. 도착은 패킷의 결말로 안다. 전송층은 항목이 있는 패킷의 결말만 알려 주므로 `Input`마다 항목 하나(`newestTick`, 수)를 적는다. `Clock`의 layout도 항목을 적는다. 서버는 `Input`을 RPC보다 먼저 읽도록 클라이언트가 그 순서로 쓴다.

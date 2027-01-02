@@ -23,7 +23,7 @@ constexpr uint8 Epoch = 0x13; // 아래 4 bit만 간다
 
 // 보낸 패킷 하나다.
 struct Packet {
-    uint8 bytes[64]{};
+    uint8 bytes[1'200]{};
     usize size = 0;
     NetPacketItem items[4]{};
     usize itemCount = 0;
@@ -100,7 +100,7 @@ NetServerTicks Server() noexcept {
 // 손으로 쓴 frame 하나를 준다.
 template <class Write>
 NetFrameOutcome GiveClock(NetClientTicks& client, Write&& write, uint64 nowNs = Second) noexcept {
-    uint8 bytes[64]{};
+    uint8 bytes[128]{};
     NetBitWriter writer{Span<uint8>(bytes)};
     write(writer);
     NetBitReader reader(writer.View());
@@ -514,6 +514,139 @@ TEST(NetTickLink_ClockFollowsThePauseAndTheTimeScale) {
     CHECK(write(Second + 60 * Ms));
     CHECK(ToClient(client, packet, Second + 60 * Ms) == NetFrameOutcome::Accepted);
     CHECK((client.Update(0, 0, Second).timeScale == 0.0F && !client.Update(0, 0, Second).held));
+}
+
+// 구성은 상대가 받을 때까지 되풀이해 가고, 그 뒤로는 번호만 간다.
+TEST(NetTickLink_TellsTheLayoutUntilItArrives) {
+    NetServerTicks server({.tickNs = TickNs, .worldEpoch = Epoch, .firstPacket = 5});
+    NetClientTicks client = Client();
+    server.SetState(NetTick(100), false, 1.0F);
+    uint64 now = Second;
+    Packet packet;
+    const auto write = [&](usize ledger = 8) noexcept {
+        packet = {};
+        CHECK(!Build(
+            packet,
+            [&](NetPacketWriter& writer) noexcept {
+                return server.WriteClock(writer, now, 50 * Ms);
+            },
+            1'200, ledger));
+        return packet.frames == 1;
+    };
+    const auto settle = [&](const Packet& sent, bool delivered, uint64 number) noexcept {
+        server.OnPacketFate({.number = number,
+                             .delivered = delivered,
+                             .items = Span<const NetPacketItem>(sent.items, sent.itemCount)});
+    };
+    // 묶음이 없었으면 아무것도 싣지 않는다.
+    server.SetLayout({});
+    CHECK((write() && packet.itemCount == 0));
+    const usize plainSize = packet.size;
+
+    NetControlMember members[NetMaxInputMembers];
+    for (uint32 index = 0; index < NetMaxInputMembers; ++index) {
+        members[index] = {
+            .slot = static_cast<uint8>(250 + index),
+            .object = {.object = NetObjectId(NetObjectId::MaxIndex - index, 9),
+                       .part = index % 2 == 0 ? index : NetObjectReference::AddedPart + index}};
+    }
+
+    const Span<const NetControlMember> all(members);
+    server.SetLayout(all);
+    CHECK((write() && packet.itemCount == 1)); // 간격을 기다리지 않는다
+    const Packet first = packet;
+    server.SetLayout(all);
+    CHECK(!write());
+    settle(first, false, 20);
+    CHECK((write() && packet.itemCount == 1));
+    CHECK(ToClient(client, packet, now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 1 && client.Layout().count == NetMaxInputMembers));
+    for (uint32 index = 0; index < NetMaxInputMembers; ++index) {
+        CHECK(client.Layout().members[index] == members[index]);
+    }
+
+    now += 50 * Ms;
+    CHECK((write() && packet.itemCount == 1)); // 아직 확인되지 않았다
+    settle(packet, true, 4);                   // 앞 월드의 결말이다
+    now += 50 * Ms;
+    CHECK((write() && packet.itemCount == 1));
+    CHECK(ToClient(client, packet, now) == NetFrameOutcome::Accepted);
+    CHECK(client.LayoutRevision() == 1); // 같은 것이다
+    settle(packet, true, 22);
+    settle(first, false, 20);
+    CHECK(!write());
+    now += 50 * Ms;
+    CHECK((write() && packet.itemCount == 0 && packet.size == plainSize + 2));
+    CHECK(ToClient(client, packet, now) == NetFrameOutcome::Accepted);
+    CHECK(client.Layout().count == NetMaxInputMembers);
+
+    // 수가 같아도 대상이 다르면 다른 구성이다.
+    members[3].object.part += 1;
+    server.SetLayout(all);
+    CHECK((write() && packet.itemCount == 1));
+    CHECK(ToClient(client, packet, now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 2 && client.Layout().members[3] == members[3]));
+    settle(packet, true, 23);
+
+    // 차례도 구성이다. 장부에 자리가 없으면 다음 Clock에 싣는다.
+    const NetControlMember swapped[] = {members[1], members[0]};
+    server.SetLayout(Span<const NetControlMember>(swapped));
+    CHECK((write(0) && packet.itemCount == 0));
+    CHECK(ToClient(client, packet, now) == NetFrameOutcome::Accepted);
+    CHECK(client.LayoutRevision() == 2);
+    CHECK((write() && packet.itemCount == 1));
+    const Packet two = packet;
+    settle(first, true, 23); // 앞 구성의 것이 이제 확인됐다
+    now += 50 * Ms;
+    CHECK((write() && packet.itemCount == 1));
+
+    // 묶음이 없어진 것도 닿을 때까지 알린다. 낡은 구성이 뒤에 와도 되돌리지 않는다.
+    server.SetLayout({});
+    CHECK((write() && packet.itemCount == 1));
+    CHECK(ToClient(client, packet, now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 3 && client.Layout().count == 0));
+    CHECK(ToClient(client, two, now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 3 && client.Layout().count == 0));
+    settle(packet, true, 30);
+    now += 50 * Ms;
+    CHECK((write() && packet.itemCount == 0 && packet.size == plainSize));
+
+    // 번호가 한 바퀴 돌아도 새것을 안다.
+    for (uint32 change = 0; change < 300; ++change) {
+        server.SetLayout(Span<const NetControlMember>(members, 1 + change % 2));
+        CHECK(write());
+        CHECK(ToClient(client, packet, now) == NetFrameOutcome::Accepted);
+        CHECK(client.LayoutRevision() == 4 + change);
+    }
+}
+
+TEST(NetClientTicks_RejectsABrokenLayout) {
+    NetClientTicks client = Client();
+    const auto give = [&](uint32 count, uint32 written, uint8 second, bool isNull) noexcept {
+        return GiveClock(client, [&](NetBitWriter& bits) noexcept {
+            bits.WriteBits(3, 4);
+            bits.WriteBits(50, 32);
+            bits.WriteBits(0, 3); // 멈춤, 배율, 여유
+            bits.WriteBool(true);
+            bits.WriteBits(1, 8);
+            bits.WriteBool(true);
+            bits.WriteBits(count, 5);
+            for (uint32 index = 0; index < written; ++index) {
+                bits.WriteBits(index == 1 ? second : 7 + index, 8);
+                WriteObjectReference(bits,
+                                     isNull ? NetObjectReference{}
+                                            : NetObjectReference{.object = NetObjectId(4, 1)},
+                                     NetObjectId::IndexBits);
+            }
+        });
+    };
+    CHECK(give(17, 17, 8, false) == NetFrameOutcome::Rejected);
+    CHECK(give(2, 2, 7, false) == NetFrameOutcome::Rejected);
+    CHECK(give(1, 1, 8, true) == NetFrameOutcome::Rejected);
+    CHECK(give(3, 2, 8, false) == NetFrameOutcome::Rejected); // 모자란다
+    CHECK((client.LayoutRevision() == 0 && !client.CanStart()));
+    CHECK(give(2, 2, 8, false) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 1 && client.Layout().Members()[1].slot == 8));
 }
 
 // 멈춘 서버에 들어오면 멈춘 동안 지난 시간을 더하지 않는다.

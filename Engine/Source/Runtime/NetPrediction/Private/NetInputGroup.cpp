@@ -12,18 +12,21 @@ void NetInputGroup::SetMaxRepeat(uint32 ticks) noexcept {
     maxRepeat_ = math::Min(ticks, MostRepeat);
 }
 
+uint32 NetInputGroup::BitsOf(const Member& member) noexcept {
+    return member.schema ? member.schema->MaxBits() : 0;
+}
+
 Span<uint8> NetInputGroup::Cell(Entry& entry, usize index) noexcept {
-    const usize size = entry.member.schema->StateSize();
+    const usize size = entry.cells.Size() / 2 * sizeof(uint64);
     return Span<uint8>(reinterpret_cast<uint8*>(entry.cells.Data()) + index * size, size);
 }
 
 Result<void> NetInputGroup::TryAdd(uint8 slot, SharedPtr<const NetInputSchema> schema) noexcept {
-    ROCKS_ASSERT(schema);
     if (Find(slot) != Count()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    const uint32 bits = bits_ + schema->MaxBits();
+    const uint32 bits = bits_ + (schema ? schema->MaxBits() : 0);
     if (Count() >= NetMaxInputMembers || bits > NetMaxInputTickBits) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -33,13 +36,17 @@ Result<void> NetInputGroup::TryAdd(uint8 slot, SharedPtr<const NetInputSchema> s
                 .held = Array<uint64>(NetAllocator()),
                 .heldTicks = Array<NetTick>(NetAllocator()),
                 .valueTick = {}};
-    if (auto sized = entry.cells.TryResize(2 * entry.member.schema->StateSize() / sizeof(uint64));
-        !sized) {
-        return sized;
+    if (const NetInputSchema* own = entry.member.schema.Get()) {
+        if (auto sized = entry.cells.TryResize(2 * own->StateSize() / sizeof(uint64)); !sized) {
+            return sized;
+        }
+
+        own->SetNeutral(Cell(entry, 0));
+        own->SetNeutral(Cell(entry, 1));
+    } else {
+        entry.member.source = NetInputSource::Received;
     }
 
-    entry.member.schema->SetNeutral(Cell(entry, 0));
-    entry.member.schema->SetNeutral(Cell(entry, 1));
     if (auto added = entries_.TryPushBack(Move(entry)); !added) {
         return added;
     }
@@ -54,7 +61,7 @@ bool NetInputGroup::Remove(uint8 slot) noexcept {
         return false;
     }
 
-    bits_ -= At(index).schema->MaxBits();
+    bits_ -= BitsOf(At(index));
     return static_cast<bool>(entries_.TryRemoveAt(index));
 }
 
@@ -75,7 +82,7 @@ usize NetInputGroup::Find(uint8 slot) const noexcept {
 Span<const uint8> NetInputGroup::StateOf(usize index) const noexcept {
     const Entry& entry = entries_[index];
     return Span<const uint8>(reinterpret_cast<const uint8*>(entry.cells.Data()),
-                             entry.member.schema->StateSize());
+                             entry.cells.Size() / 2 * sizeof(uint64));
 }
 
 bool NetInputGroup::ReadPiece(Entry& entry, const NetInputPieces& pieces,
@@ -89,9 +96,13 @@ bool NetInputGroup::ReadPiece(Entry& entry, const NetInputPieces& pieces,
 void NetInputGroup::Advance(NetTick tick, const NetInputPieces* pieces,
                             const NetValueContext& context) noexcept {
     for (Entry& entry : entries_) {
+        entry.member.edgeTick = tick;
+        if (!entry.member.schema) {
+            continue;
+        }
+
         const NetInputSchema& schema = *entry.member.schema;
         const Span<uint8> state = Cell(entry, 0);
-        entry.member.edgeTick = tick;
         if (pieces != nullptr && ReadPiece(entry, *pieces, context)) {
             platform::MemoryCopy(state.Data(), Cell(entry, 1).Data(), state.Size());
             entry.valueTick = tick;
@@ -143,7 +154,7 @@ void NetInputGroup::TakeHeld(Entry& entry, NetTick tick) noexcept {
 void NetInputGroup::AddLate(NetTick tick, NetTick next, const NetInputPieces& pieces,
                             const NetValueContext& context) noexcept {
     for (Entry& entry : entries_) {
-        if (!ReadPiece(entry, pieces, context)) {
+        if (!entry.member.schema || !ReadPiece(entry, pieces, context)) {
             continue;
         }
 
@@ -193,6 +204,7 @@ void NetInputGroup::Hold(Entry& entry, NetTick tick) noexcept {
 Result<void> NetInputGroup::Capture(usize index, NetTick tick, const void* input,
                                     const NetValueContext& context) noexcept {
     Entry& entry = entries_[index];
+    ROCKS_ASSERT(entry.member.schema);
     const Span<uint8> state = Cell(entry, 0);
     entry.member.edgeTick = tick;
     if (auto done = entry.member.schema->Capture(input, state, context); !done) {
@@ -211,6 +223,10 @@ Result<void> NetInputGroup::Record(NetInputPieces& pieces,
                                    const NetValueContext& context) const noexcept {
     pieces.Clear();
     for (usize index = 0; index < Count(); ++index) {
+        if (!At(index).schema) {
+            continue;
+        }
+
         if (auto added = pieces.TryAdd(At(index).slot, *At(index).schema, StateOf(index), context);
             !added) {
             pieces.Clear();

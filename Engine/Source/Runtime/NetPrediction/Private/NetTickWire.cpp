@@ -7,13 +7,17 @@
 namespace rocks::net {
 namespace {
 
-constexpr uint32 CountBits = 4;
+constexpr uint32 TickCountBits = 4;
+// 구성의 번호와 자리 번호의 폭이다.
+constexpr uint32 ControlBits = 8;
+constexpr uint32 LayoutCountBits = 5;
 constexpr uint32 MarginBits = 12;
 constexpr double MarginUnits = 16.0;
 constexpr int32 MarginZero = 1 << (MarginBits - 1);
 constexpr double MaxTickNs = 3.6e12;
 
-static_assert(NetMaxInputTicks == 1U << CountBits);
+static_assert(NetMaxInputTicks == 1U << TickCountBits);
+static_assert(NetMaxInputMembers < 1U << LayoutCountBits);
 
 NetTick ReadTick(NetBitReader& reader) noexcept {
     return NetTick::FromWire(static_cast<uint32>(reader.ReadBits(NetSequenceWireBits)));
@@ -35,7 +39,7 @@ uint32 CountInputTicksThatFit(NetTick first, uint64 wanted, const NetInputHistor
                               usize remainingBits) noexcept {
     const NetInputPieces none;
     const auto most = static_cast<uint32>(math::Min(wanted, uint64{NetMaxInputTicks}));
-    usize bits = NetWorldEpochBits + NetSequenceWireBits + CountBits;
+    usize bits = NetWorldEpochBits + NetSequenceWireBits + TickCountBits;
     for (uint32 count = 0; count < most; ++count) {
         const NetInputPieces* pieces = history != nullptr ? history->Find(first + count) : nullptr;
         bits += (pieces != nullptr ? *pieces : none).BitCount();
@@ -52,7 +56,7 @@ uint32 WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame,
     writer.WriteBits(frame.worldEpoch & NetWorldEpochMask, NetWorldEpochBits);
     writer.WriteBits(frame.newest.ToWire(), NetSequenceWireBits);
     const usize countPosition = writer.BitPosition();
-    writer.WriteBits(frame.count - 1, CountBits);
+    writer.WriteBits(frame.count - 1, TickCountBits);
     const NetInputPieces none;
     uint32 written = 0;
     while (written < frame.count && !writer.HasOverflowed()) {
@@ -69,7 +73,7 @@ uint32 WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame,
     }
 
     if (written > 0) {
-        writer.PatchBits(countPosition, written - 1, CountBits);
+        writer.PatchBits(countPosition, written - 1, TickCountBits);
     }
 
     return written;
@@ -79,7 +83,7 @@ bool ReadInputFrame(NetBitReader& reader, NetInputFrame& frame,
                     Span<NetBitReader> entries) noexcept {
     frame.worldEpoch = static_cast<uint8>(reader.ReadBits(NetWorldEpochBits));
     frame.newest = ReadTick(reader);
-    frame.count = static_cast<uint32>(reader.ReadBits(CountBits)) + 1;
+    frame.count = static_cast<uint32>(reader.ReadBits(TickCountBits)) + 1;
     for (uint32 index = 0; index < frame.count; ++index) {
         entries[index] = reader;
         if (!NetInputPieces::Skip(reader)) {
@@ -108,7 +112,51 @@ void WriteClockFrame(NetBitWriter& writer, const NetClockFrame& frame) noexcept 
         writer.WriteBits(static_cast<uint32>(units + MarginZero), MarginBits);
         writer.WriteBits(frame.marginTick.ToWire(), NetSequenceWireBits);
     }
+
+    writer.WriteBool(frame.hasControl);
+    if (!frame.hasControl) {
+        return;
+    }
+
+    writer.WriteBits(frame.layout.version, ControlBits);
+    writer.WriteBool(frame.hasLayout);
+    if (frame.hasLayout) {
+        writer.WriteBits(frame.layout.count, LayoutCountBits);
+        for (const NetControlMember& member : frame.layout.Members()) {
+            writer.WriteBits(member.slot, ControlBits);
+            WriteObjectReference(writer, member.object, NetObjectId::IndexBits);
+        }
+    }
 }
+
+namespace {
+
+// 구성원의 수와, 자리 번호가 겹치지 않는 것과, null이 아닌 것을 확인한다.
+bool ReadLayout(NetBitReader& reader, NetControlLayout& layout) noexcept {
+    const auto count = static_cast<uint32>(reader.ReadBits(LayoutCountBits));
+    if (count > NetMaxInputMembers) {
+        return false;
+    }
+
+    for (; layout.count < count; ++layout.count) {
+        NetControlMember& member = layout.members[layout.count];
+        member.slot = static_cast<uint8>(reader.ReadBits(ControlBits));
+        member.object =
+            ReadObjectReference(reader, NetObjectId::IndexBits, NetObjectId::MaxIndex + 1);
+        bool repeats = false;
+        for (const NetControlMember& other : layout.Members()) {
+            repeats = repeats || other.slot == member.slot;
+        }
+
+        if (repeats || !member.object.IsNumbered()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
 
 bool ReadClockFrame(NetBitReader& reader, NetClockFrame& frame) noexcept {
     frame.worldEpoch = static_cast<uint8>(reader.ReadBits(NetWorldEpochBits));
@@ -120,6 +168,16 @@ bool ReadClockFrame(NetBitReader& reader, NetClockFrame& frame) noexcept {
         const auto units = static_cast<int32>(reader.ReadBits(MarginBits)) - MarginZero;
         frame.margin = static_cast<double>(units) / MarginUnits;
         frame.marginTick = ReadTick(reader);
+    }
+
+    frame.hasControl = reader.ReadBool();
+    frame.layout = {};
+    if (frame.hasControl) {
+        frame.layout.version = static_cast<uint8>(reader.ReadBits(ControlBits));
+        frame.hasLayout = reader.ReadBool();
+        if (frame.hasLayout && !ReadLayout(reader, frame.layout)) {
+            return false;
+        }
     }
 
     // NaN은 견주기에서 거짓이다.

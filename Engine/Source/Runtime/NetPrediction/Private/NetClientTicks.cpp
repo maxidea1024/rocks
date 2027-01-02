@@ -66,6 +66,14 @@ NetFrameOutcome NetClientTicks::ReadClock(NetBitReader& reader, uint64 arrivalNs
         clock_.Clear();
     }
 
+    // tick이 같은 둘이 뒤바뀌어 왔으면 낡은 구성이 뒤에 온다.
+    const bool isNewer =
+        layoutRevision_ == 0 || static_cast<int8>(frame.layout.version - layout_.version) > 0;
+    if (frame.hasLayout && isNewer) {
+        layout_ = frame.layout;
+        ++layoutRevision_;
+    }
+
     if (frame.hasMargin) {
         clock_.OnReport(frame.margin, frame.marginTick, nowNs);
     }

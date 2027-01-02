@@ -50,6 +50,45 @@ void NetServerTicks::Run(NetTick tick, uint64 receiveNs, const NetValueContext& 
     inputs_.Run(tick, context);
 }
 
+void NetServerTicks::SetLayout(Span<const NetControlMember> members) noexcept {
+    ROCKS_ASSERT(members.Size() <= NetMaxInputMembers);
+    bool same = members.Size() == layout_.count;
+    for (usize index = 0; same && index < members.Size(); ++index) {
+        same = members[index] == layout_.members[index];
+    }
+
+    if (same) {
+        return;
+    }
+
+    ++layoutSerial_;
+    layout_ = {.version = static_cast<uint8>(layoutSerial_),
+               .count = static_cast<uint8>(members.Size())};
+    for (usize index = 0; index < members.Size(); ++index) {
+        layout_.members[index] = members[index];
+    }
+
+    mustSend_ = true;
+}
+
+void NetServerTicks::OnPacketFate(const NetPacketFate& fate) noexcept {
+    if (fate.number < desc_.firstPacket) {
+        return;
+    }
+
+    for (const NetPacketItem& item : fate.items) {
+        if (item.kind != NetLayoutItemKind || item.first != layoutSerial_) {
+            continue;
+        }
+
+        if (fate.delivered) {
+            deliveredLayout_ = layoutSerial_;
+        } else if (deliveredLayout_ != layoutSerial_) {
+            mustSend_ = true;
+        }
+    }
+}
+
 void NetServerTicks::SetState(NetTick lastRun, bool paused, float timeScale) noexcept {
     tick_ = lastRun;
     if (paused == paused_ && timeScale == timeScale_) {
@@ -83,13 +122,22 @@ bool NetServerTicks::WriteClock(NetPacketWriter& packet, uint64 nowNs, uint64 in
         frame.marginTick = margin->tick;
     }
 
+    // 장부에 자리가 없으면 닿았는지 알 수 없다. 구성은 다음 Clock에 싣는다.
+    const bool isPending = layoutSerial_ != deliveredLayout_;
+    frame.layout = layout_;
+    frame.hasControl = isPending || layout_.count != 0;
+    frame.hasLayout = isPending && packet.HasLedgerSpace();
     WriteClockFrame(packet.BeginFrame(NetFrameKind::Clock), frame);
+    if (frame.hasLayout) {
+        packet.Track(NetPacketItem{.kind = NetLayoutItemKind, .first = layoutSerial_});
+    }
+
     if (!packet.EndFrame()) {
         return true;
     }
 
     sentNs_ = nowNs;
-    mustSend_ = false;
+    mustSend_ = isPending && !frame.hasLayout;
     return false;
 }
 

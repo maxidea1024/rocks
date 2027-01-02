@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetTick.h>
+#include <NetPrediction/NetControlLayout.h>
 #include <NetPrediction/NetInputRing.h>
 #include <NetPrediction/NetTickClock.h>
 #include <NetTransport/NetConnection.h>
@@ -62,6 +63,16 @@ public:
     // 다른 월드의 것과 이미 읽은 것보다 낡은 것은 받고 버린다.
     NetFrameOutcome ReadClock(NetBitReader& reader, uint64 arrivalNs, uint64 nowNs) noexcept;
 
+    // 서버가 정한, 이쪽이 조종하는 묶음이다. 비었으면 없다. 대상이 아직 이쪽에 없을 수 있다.
+    const NetControlLayout& Layout() const noexcept {
+        return layout_;
+    }
+
+    // 구성을 새로 받을 때마다 오른다. 0이면 받은 적이 없다.
+    uint32 LayoutRevision() const noexcept {
+        return layoutRevision_;
+    }
+
     // 서버의 tick을 알아 시작할 수 있는지다.
     bool CanStart() const noexcept {
         return newestServerTick_.IsValid();
@@ -116,6 +127,8 @@ private:
     NetTickClock clock_;
     NetTickPosition position_;
     NetClientTickCounts counts_;
+    NetControlLayout layout_;
+    uint32 layoutRevision_ = 0;
     uint64 firstPacket_;
     uint64 base_ = 0; // 스텝 수에 더하면 tick이다. 한 바퀴 돌 수 있다
     NetTick firstTick_;

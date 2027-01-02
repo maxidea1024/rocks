@@ -3,6 +3,7 @@
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetBase/NetTick.h>
+#include <NetPrediction/NetControlLayout.h>
 #include <NetPrediction/NetInputRing.h>
 
 // Input과 Clock frame의 문법이다(Docs/Design/GameNetworking 9.17절).
@@ -10,11 +11,14 @@
 //   Input := worldEpoch(4) newestTick(32) count-1(4) pieces*     (새 것부터. NetInputPieces)
 //   Clock := worldEpoch(4) serverTick(32) paused(1) hasScale(1) [timeScale(32)]
 //            hasMargin(1) [margin(부호 있는 12, 1/16 tick) marginTick(32)]
+//            hasControl(1) [version(8) hasLayout(1) [count(5) (slot(8) object)*]]
 namespace rocks::net {
 
 // Input 하나의 NetPacketItem::kind다. NetRecordKind·NetTokenItemKind·NetRpcItemKind와 겹치지
 // 않는다. first가 newestTick, second가 count다.
 inline constexpr uint32 NetInputItemKind = 6;
+// 구성을 실은 Clock 하나의 것이다. first가 구성의 순번이다.
+inline constexpr uint32 NetLayoutItemKind = 7;
 // Input 하나가 싣는 tick의 상한이다.
 inline constexpr uint32 NetMaxInputTicks = 16;
 
@@ -37,6 +41,11 @@ struct NetClockFrame {
     bool hasMargin = false;
     double margin = 0.0;
     NetTick marginTick{};
+    // 조종하는 묶음이 있거나, 없어진 것을 아직 알리는 중이다.
+    bool hasControl = false;
+    // 거짓이면 layout의 번호만 있다.
+    bool hasLayout = false;
+    NetControlLayout layout{};
 };
 
 // 처음 보내는 입력 가운데 first부터 몇 tick이 remainingBits에 함께 드는지다. 낡은 것부터 센다.

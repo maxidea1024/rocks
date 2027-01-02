@@ -40,6 +40,7 @@ public:
     static constexpr uint32 MostRepeat = 16;
 
     struct Member {
+        // 입력이 없는 구성원이면 null이다. 상태가 비어 있고 늘 Received다.
         SharedPtr<const NetInputSchema> schema;
         uint8 slot = 0;
         NetInputSource source = NetInputSource::Neutral;
@@ -52,9 +53,9 @@ public:
     // 넘겨 이어도 되는 tick 수다(net.input.max_repeat). MostRepeat에서 자른다.
     void SetMaxRepeat(uint32 ticks) noexcept;
 
-    // 구성원 하나를 끝에 더한다. 첫 조각이 올 때까지 중립이다. 오류: 자리가 이미 있으면
-    // AlreadyExists, NetMaxInputMembers나 NetMaxInputTickBits를 넘으면 CapacityExceeded,
-    // OutOfMemory.
+    // 구성원 하나를 끝에 더한다. 입력이 없으면 schema가 null이다. 첫 조각이 올 때까지 중립이다.
+    // 오류: 자리가 이미 있으면 AlreadyExists, NetMaxInputMembers나 NetMaxInputTickBits를 넘으면
+    // CapacityExceeded, OutOfMemory.
     Result<void> TryAdd(uint8 slot, SharedPtr<const NetInputSchema> schema) noexcept;
     // 없으면 거짓이다. 남은 것의 차례는 그대로다.
     bool Remove(uint8 slot) noexcept;
@@ -105,6 +106,7 @@ private:
         NetTick valueTick;
     };
 
+    static uint32 BitsOf(const Member& member) noexcept;
     static Span<uint8> Cell(Entry& entry, usize index) noexcept;
     bool ReadPiece(Entry& entry, const NetInputPieces& pieces,
                    const NetValueContext& context) noexcept;

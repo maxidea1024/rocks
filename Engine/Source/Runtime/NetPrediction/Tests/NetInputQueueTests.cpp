@@ -577,6 +577,27 @@ TEST(NetInputGroup_NeverRepeatsAValueFromTheFuture) {
     CHECK(group.At(0).source == NetInputSource::Neutral);
 }
 
+// 입력이 없는 구성원도 자리를 갖는다. 그 자리의 조각은 보지 않는다.
+TEST(NetInputQueue_KeepsASlotForAMemberWithoutInput) {
+    Scene scene;
+    NetInputQueue queue;
+    const auto silent = queue.TryAdd({});
+    const auto mover = queue.TryAdd(scene.move);
+    REQUIRE((silent && mover && silent.Value() != mover.Value()));
+    NetInputGroup group;
+    REQUIRE((group.TryAdd(silent.Value(), {}) && group.TryAdd(mover.Value(), scene.move)));
+    const InputMove input = Press(2.0f);
+    REQUIRE(group.Capture(1, NetTick(5), &input, scene.context));
+    NetInputPieces pieces;
+    REQUIRE(group.Record(pieces, scene.context));
+    scene.Put(pieces, silent.Value(), Press(9.0f));
+    group.Advance(NetTick(6), &pieces, scene.context);
+    group.AddLate(NetTick(5), NetTick(7), pieces, scene.context);
+    CHECK((group.At(0).source == NetInputSource::Received && group.StateOf(0).IsEmpty()));
+    CHECK((group.At(1).source == NetInputSource::Received && group.Counts().rejected == 0));
+    CHECK((queue.Remove(silent.Value()) && queue.Group().Count() == 1));
+}
+
 TEST(NetInputGroup_LimitsTheRepeatsAndTheMembers) {
     Scene scene;
     Queue server(scene);

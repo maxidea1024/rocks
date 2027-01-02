@@ -3,10 +3,12 @@
 #include <Base/Types.h>
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetTick.h>
+#include <NetPrediction/NetControlLayout.h>
 #include <NetPrediction/NetInputQueue.h>
 #include <NetPrediction/NetInputTiming.h>
 #include <NetTransport/NetConnection.h>
 #include <NetTransport/NetPacketWriter.h>
+#include <NetTransport/NetSendLedger.h>
 
 namespace rocks::net {
 
@@ -16,6 +18,8 @@ struct NetServerTicksDesc {
     // 이 시간의 가장 작은 여유를 알린다(net.clock.window).
     uint32 windowMs = 250;
     uint8 worldEpoch = 0;
+    // 이 월드에서 처음 보낼 패킷의 번호다. 앞 패킷의 결말은 무시한다.
+    uint64 firstPacket = 0;
 };
 
 // 지금까지 센 입력이다.
@@ -56,6 +60,15 @@ public:
         return inputs_;
     }
 
+    // 조종하는 묶음의 구성이다. 바뀌었으면 상대가 받을 때까지 Clock에 싣는다. members는
+    // NetMaxInputMembers개까지다(넘으면 Fatal). 송신 단계마다 그대로 넘겨도 된다.
+    void SetLayout(Span<const NetControlMember> members) noexcept;
+    const NetControlLayout& Layout() const noexcept {
+        return layout_;
+    }
+
+    void OnPacketFate(const NetPacketFate& fate) noexcept;
+
     // 알릴 값이다. 멈춤이나 배율이 바뀌었으면 다음 WriteClock이 간격을 기다리지 않는다.
     void SetState(NetTick lastRun, bool paused, float timeScale) noexcept;
     // 보낼 때가 됐으면 Clock frame을 쓴다. 자리가 없어 못 썼으면 참이다.
@@ -73,6 +86,10 @@ private:
     NetInputTiming timing_;
     NetInputQueue inputs_;
     NetServerTickCounts counts_;
+    NetControlLayout layout_;
+    // 구성의 순번이다. 하위 8 bit가 version이다. 0이면 묶음이 있은 적이 없다.
+    uint32 layoutSerial_ = 0;
+    uint32 deliveredLayout_ = 0;
     uint64 sentNs_ = 0;
     NetTick tick_;
     float timeScale_ = 1.0F;
