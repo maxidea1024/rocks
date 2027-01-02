@@ -320,3 +320,6 @@
 - [24.208 시스템 단계의 쓰지 않은 자기 속성 읽기](24-Revisions/24.208-OwnAttributeReads.ko.md)
 - [24.209 PU11a2 World 컬렉션 값·Sparks·자산 새 판 구현 리뷰](24-Revisions/24.209-Pu11a2ImplementationReview.ko.md)
 - [24.210 PU11a2 첫 시험에서 나온 고침](24-Revisions/24.210-Pu11a2FirstTestFixes.ko.md)
+- [24.211 불 장면 불꽃 값 고침](24-Revisions/24.211-CampfireFlameValues.ko.md)
+- [24.212 불 장면 불꽃 flipbook](24-Revisions/24.212-CampfireFlameFlipbook.ko.md)
+- [24.213 PU11a3 머티리얼 컬렉션 연결 설계](24-Revisions/24.213-Pu11a3Design.ko.md)

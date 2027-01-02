@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -184,7 +185,7 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
                         continue;
                     }
 
-                    if (!Directory.Exists(full))
+                    if (!PathProbe.IsDirectory(full))
                     {
                         continue;
                     }

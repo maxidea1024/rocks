@@ -1,3 +1,5 @@
+using Rocks.Tooling.Common;
+
 namespace Rocks.MetaCompiler;
 
 /// <summary>각 상위 구성 요소까지 symbolic link를 풀어 별칭 경로를 비교한다.</summary>
@@ -43,8 +45,8 @@ internal static class CanonicalPath
             [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
         {
             string candidate = Path.Combine(current, component);
-            FileSystemInfo? entry = Directory.Exists(candidate) ? new DirectoryInfo(candidate) :
-                File.Exists(candidate) ? new FileInfo(candidate) : null;
+            FileSystemInfo? entry = PathProbe.IsDirectory(candidate) ? new DirectoryInfo(candidate) :
+                PathProbe.IsFile(candidate) ? new FileInfo(candidate) : null;
             FileSystemInfo? target = entry?.ResolveLinkTarget(returnFinalTarget: true);
             current = target is null ? candidate : Resolve(target.FullName, depth + 1);
         }

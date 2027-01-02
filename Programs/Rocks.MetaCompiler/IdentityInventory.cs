@@ -44,7 +44,7 @@ internal static class IdentityInventory
 
                 string kind = fields["kind"].GetString()!, name = fields["name"].GetString()!;
                 string id = fields["id"].GetString()!, file = fields["file"].GetString()!;
-                if (!Path.IsPathFullyQualified(file) || !File.Exists(file) || manifest.Resolve(kind, name) != id)
+                if (!Path.IsPathFullyQualified(file) || !PathProbe.IsFile(file) || manifest.Resolve(kind, name) != id)
                 {
                     throw new InvalidDataException($"Invalid identity or source location for {kind} {name} in {path}.");
                 }
