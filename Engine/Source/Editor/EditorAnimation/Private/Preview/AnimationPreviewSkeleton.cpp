@@ -164,7 +164,10 @@ AssetId AnimationPreviewSkeleton::ShownMesh() const noexcept {
     AssetId shown;
     if (args_.preview != nullptr && args_.preview->HasScene()) {
         (void)args_.preview->Scene()->GetWorld().With<SkeletalMeshComponent>(
-            args_.preview->ShownCharacter(), [&shown](SkeletalMeshComponent& mesh) noexcept {
+            // 자세를 고쳐 보이는 캐릭터는 메시를 로드하는 동안 비어 있다.
+            args_.preview->IsEditingPose() ? args_.preview->Character()
+                                           : args_.preview->ShownCharacter(),
+            [&shown](SkeletalMeshComponent& mesh) noexcept {
                 shown = mesh.GetSkinnedAsset().asset;
             });
     }

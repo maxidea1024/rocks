@@ -7,6 +7,7 @@
 #include <EditorViewport/EditorPreviewMesh.h>
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Error.h>
 #include <Core/Math/Shapes.h>
@@ -105,7 +106,8 @@ public:
         return mesh_.Component();
     }
 
-    // 화면에 보이는 캐릭터다. 따라 하는 동안에는 따라 하는 캐릭터고, 그 밖에는 Character와 같다.
+    // 화면에 보이는 캐릭터다. 따라 하거나 자세를 고쳐 보이는 동안에는 그것을 보이는 캐릭터고, 그
+    // 밖에는 Character와 같다.
     ObjectHandle ShownCharacter() const noexcept {
         return ShownMesh().Component();
     }
@@ -119,9 +121,7 @@ public:
     int32 LodCount() const noexcept;
 
     // 화면에 보이는 메시의 지금 상태다(장면이 없으면 기본값).
-    EditorPreviewMeshState Mesh() const noexcept {
-        return ShownMesh().Read();
-    }
+    EditorPreviewMeshState Mesh() const noexcept;
 
     // 다른 World의 캐릭터를 따라 할지다(Docs/Design/AnimationGraph 26.6절). 따라 하는 동안 재생하는
     // 캐릭터는 감추고 멈춰 Drive와 AfterDrive를 부르지 않는다(KeepPlaying이면 부른다). 그만두면
@@ -158,6 +158,27 @@ public:
     // 알아야 한다. 그때의 캐릭터는 앞의 자세 그대로다. 부르는 대상이 부서지기 전에 비운다.
     using AfterDrive = Delegate<void(SkeletalMeshComponent&)>;
     void SetAfterDrive(AfterDrive&& after) noexcept;
+
+    // 재생한 자세를 고치는 함수다(Docs/Design/IkRig 6.8절 — UE IK Rig 편집기의 anim instance).
+    // mesh는 이번 프레임을 재생한 캐릭터고 읽기만 한다. local은 그 캐릭터의 모든 본의 부모 기준
+    // 자세고, 고친 것이 같은 프레임에 보인다. mesh의 메시는 로드되어 있다.
+    using PoseEdit =
+        Delegate<Result<void>(const SkeletalMeshComponent& mesh, Span<Transform3f> local)>;
+
+    // 걸어 두면 재생하는 캐릭터는 감춘 채 LOD 0으로 진행하고, 고친 자세를 다른 캐릭터가 보인다.
+    // 자리, morph, 고른 LOD는 그 캐릭터도 따른다. edit이 오류를 주면 재생한 자세를 그대로 보이고
+    // Failure가 그 오류다. 비우면 재생하는 캐릭터를 다시 보인다. Build 뒤에 부르고, 부르는 대상이
+    // 부서지기 전에 비운다. 장면이 없으면 할 일이 없다. 오류: 다른 캐릭터를 따라 하는 중
+    // Unsupported, 보일 캐릭터를 만들지 못함(걸리지 않는다).
+    //
+    // 사용 예:
+    //   (void)preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this,
+    //   &IkRigPreview::Solve));
+    Result<void> SetPoseEdit(PoseEdit&& edit) noexcept;
+
+    bool IsEditingPose() const noexcept {
+        return edit_.IsBound();
+    }
 
     // 마지막 프레임의 오류다(없으면 None).
     ErrorCode Failure() const noexcept {
@@ -235,8 +256,13 @@ private:
     void ApplyRootMotion(SkeletalMeshComponent& mesh) const noexcept;
     // 화면에 보이는 캐릭터다.
     const EditorPreviewMesh& ShownMesh() const noexcept {
-        return isFollowing_ ? follower_.Mesh() : mesh_;
+        return isFollowing_ || edit_.IsBound() ? follower_.Mesh() : mesh_;
     }
+
+    // 재생하는 캐릭터를 감추거나 보인다.
+    Result<void> ShowPlayed(bool isShown) noexcept;
+    // 재생한 자세를 고쳐 follower_에 넘긴다.
+    Result<void> EditPose(const SkeletalMeshComponent& mesh) noexcept;
 
     // 재생하는 캐릭터와 따라 하는 캐릭터의 한 프레임이다. isShown은 재생하는 캐릭터가 화면에
     // 보이는지다.
@@ -261,6 +287,10 @@ private:
     AnimationPreviewFollower follower_;
     Drive drive_;
     AfterDrive after_;
+    PoseEdit edit_;
+    // EditPose가 쓰는 부모 기준 자세와 component 공간의 자세다.
+    Array<Transform3f> local_;
+    Array<Transform3f> edited_;
     Drawn drawn_;
     // 바닥을 맞춘 메시의 세대다(0이면 아직 없다).
     uint64 stagedGeneration_ = 0;
@@ -276,6 +306,8 @@ private:
     bool isFollowing_ = false;
     // 다음 프레임까지다.
     bool isWatched_ = false;
+    // 재생하는 캐릭터가 이어지지 않은 자리로 옮겨졌다. 보이는 캐릭터를 옮길 때 지운다.
+    bool hasJumped_ = false;
 };
 
 } // namespace rocks::editor

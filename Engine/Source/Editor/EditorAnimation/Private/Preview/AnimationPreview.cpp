@@ -3,6 +3,7 @@
 #include "../EditorAnimationLog.h"
 
 #include <Animation/RootMotionMode.h>
+#include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
@@ -61,7 +62,8 @@ bool Copy(Span<const T> from, Array<T>& to) noexcept {
 } // namespace animation_preview
 
 AnimationPreview::AnimationPreview(Allocator& allocator) noexcept
-    : allocator_(allocator), mesh_(allocator), follower_(allocator), drawn_(allocator) {
+    : allocator_(allocator), mesh_(allocator), follower_(allocator), local_(allocator),
+      edited_(allocator), drawn_(allocator) {
 }
 
 AnimationPreview::~AnimationPreview() noexcept {
@@ -178,6 +180,7 @@ void AnimationPreview::ReleaseScene() noexcept {
 
     mesh_.Forget();
     follower_.Forget();
+    edit_ = {};
     isFollowing_ = false;
     scene_.Reset();
 }
@@ -205,20 +208,57 @@ Result<void> AnimationPreview::SetFollowing(bool isFollowing) noexcept {
         return Result<void>::Success();
     }
 
+    if (edit_.IsBound()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     isFollowing_ = isFollowing;
     // 앞의 캐릭터를 그린 것과 견주지 않는다.
     drawn_.isKnown = false;
-    World& world = scene_->GetWorld();
-    Result<void> shown = world.With<SkeletalMeshComponent>(
-        mesh_.Component(),
-        [isFollowing](SkeletalMeshComponent& mesh) noexcept { mesh.SetVisibility(!isFollowing); });
+    Result<void> shown = ShowPlayed(!isFollowing);
     if (!isFollowing) {
         follower_.Stop();
         return shown;
     }
 
-    auto started = follower_.Start(world);
+    auto started = follower_.Start(scene_->GetWorld());
     return started ? Move(shown) : Move(started);
+}
+
+Result<void> AnimationPreview::SetPoseEdit(PoseEdit&& edit) noexcept {
+    if (isFollowing_) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!scene_) {
+        return Result<void>::Success();
+    }
+
+    // 앞의 캐릭터를 그린 것과 견주지 않는다.
+    drawn_.isKnown = false;
+    hasJumped_ = true;
+    if (edit.IsBound()) {
+        if (auto started = follower_.Start(scene_->GetWorld()); !started) {
+            return started;
+        }
+    } else {
+        follower_.Stop();
+    }
+
+    edit_ = Move(edit);
+    return ShowPlayed(!edit_.IsBound());
+}
+
+Result<void> AnimationPreview::ShowPlayed(bool isShown) noexcept {
+    return scene_->GetWorld().With<SkeletalMeshComponent>(
+        mesh_.Component(),
+        [isShown](SkeletalMeshComponent& mesh) noexcept { mesh.SetVisibility(isShown); });
+}
+
+EditorPreviewMeshState AnimationPreview::Mesh() const noexcept {
+    const EditorPreviewMeshState shown = ShownMesh().Read();
+    // 고친 자세를 보이는 캐릭터는 재생하는 캐릭터의 메시가 로드된 뒤에야 메시를 받는다.
+    return edit_.IsBound() && !shown.isLoaded && !shown.isPending ? mesh_.Read() : shown;
 }
 
 Result<void> AnimationPreview::Follow(const SkeletalMeshComponent& from) noexcept {
@@ -280,6 +320,7 @@ Result<void> AnimationPreview::PlaceCharacter(SkeletalMeshComponent& mesh, const
         placed_.Follow(Vec2d(location.x, location.y), scene_->FloorRadius(), isContinuous);
     if (placed_.HasJumped()) {
         mesh.ResetSceneVelocity();
+        hasJumped_ = true;
     }
 
     return mesh.SetWorldLocationAndRotation(Vec3d(at.x, at.y, location.z), place.rotation);
@@ -301,10 +342,10 @@ void AnimationPreview::UpdateFrame(double seconds) noexcept {
 
     Result<void> updated = Result<void>::Success();
     if (!isFollowing_ || isWatched) {
-        updated = UpdatePlayed(seconds, isOnScreen && !isFollowing_);
+        updated = UpdatePlayed(seconds, isOnScreen && !isFollowing_ && !edit_.IsBound());
     }
 
-    if (isFollowing_ && isOnScreen) {
+    if ((isFollowing_ || edit_.IsBound()) && isOnScreen) {
         Result<void> followed = UpdateFollower();
         updated = updated ? Move(followed) : Move(updated);
     }
@@ -328,8 +369,58 @@ Result<void> AnimationPreview::UpdatePlayed(double seconds, bool isShown) noexce
                 DrawChange(mesh);
             }
 
+            if (edit_.IsBound()) {
+                // 진행하지 못했어도 앞의 자세를 고쳐 보인다.
+                const Result<void> edited = EditPose(mesh);
+                return advanced && !edited ? Result<void>::Failure(edited.Error()) : Move(advanced);
+            }
+
             return advanced;
         });
+}
+
+Result<void> AnimationPreview::EditPose(const SkeletalMeshComponent& mesh) noexcept {
+    const SkinnedMeshShared* const shared = mesh.LoadedSkinnedMesh();
+    const Span<const Transform3f> played = mesh.ComponentSpaceTransforms();
+    if (shared == nullptr || played.Size() != shared->bones.BoneCount()) {
+        return follower_.Take(mesh);
+    }
+
+    const PoseSkeleton& bones = shared->bones;
+    if (auto sized = local_.TryResize(played.Size()); !sized) {
+        return sized;
+    }
+
+    if (auto sized = edited_.TryResize(played.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize bone = 0; bone < played.Size(); ++bone) {
+        const int32 parent = bones.ParentIndex(static_cast<uint32>(bone));
+        local_[bone] =
+            parent < 0 ? played[bone]
+                       : played[bone].RelativeToDiscardShear(played[static_cast<usize>(parent)]);
+    }
+
+    const Result<void> solved = edit_.Execute(mesh, local_.View());
+    for (usize bone = 0; solved && bone < played.Size(); ++bone) {
+        // 부모의 번호가 늘 작다.
+        const int32 parent = bones.ParentIndex(static_cast<uint32>(bone));
+        edited_[bone] = parent < 0 ? local_[bone]
+                                   : Transform3f::MultiplyDiscardShear(
+                                         local_[bone], edited_[static_cast<usize>(parent)]);
+    }
+
+    Result<void> taken =
+        follower_.Take(mesh, solved ? Span<const Transform3f>(edited_.View()) : played);
+    const Transform place(mesh.WorldQuaternion(), mesh.WorldLocation(), Vec3d::One());
+    Result<void> placed = follower_.Place(place, !hasJumped_);
+    hasJumped_ = false;
+    if (!solved) {
+        return Result<void>::Failure(solved.Error());
+    }
+
+    return taken ? Move(placed) : Move(taken);
 }
 
 Result<void> AnimationPreview::UpdateFollower() noexcept {
@@ -354,7 +445,8 @@ void AnimationPreview::DrawChange(const SkeletalMeshComponent& mesh) noexcept {
 Result<void> AnimationPreview::Advance(SkeletalMeshComponent& mesh, double seconds) noexcept {
     // 0은 자동, n + 1은 LOD n이다. AutoLod가 -1이라 하나를 더하면 된다.
     static_assert(AutoLod == -1, "AutoLod must map to forced LOD model 0");
-    if (auto forced = mesh.SetForcedLodModel(lod_ + 1); !forced) {
+    // 고칠 자세에는 고른 LOD와 상관없이 모든 본이 있어야 한다.
+    if (auto forced = mesh.SetForcedLodModel(edit_.IsBound() ? 1 : lod_ + 1); !forced) {
         return forced;
     }
 
@@ -378,6 +470,7 @@ Result<void> AnimationPreview::KeepOnFloor(SkeletalMeshComponent& mesh) noexcept
 
     placed_.Forget();
     mesh.ResetSceneVelocity();
+    hasJumped_ = true;
     return mesh.SetWorldLocationAndRotation(Vec3d(wrapped.x, wrapped.y, location.z),
                                             mesh.WorldQuaternion());
 }

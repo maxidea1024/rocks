@@ -150,6 +150,30 @@ struct PreviewBench {
         });
     }
 
+    // 화면에 보이는 캐릭터의 메시가 로드된 것과 같다. 재생하는 캐릭터와 다를 때만 쓴다.
+    bool LoadShown() noexcept {
+        const auto shared =
+            assets.ReadWithLods(host.allocator, LodCount, 0, mesh_fixture::SkeletonAsset);
+        bool isLoaded = false;
+        const auto entered = GetWorld().With<SkeletalMeshComponent>(
+            preview.ShownCharacter(), [&](SkeletalMeshComponent& mesh) noexcept {
+                isLoaded = shared &&
+                           mesh.ApplyLoadedSkinnedMesh(mesh.GetSkinnedAsset().asset, shared).IsOk();
+            });
+        return entered && isLoaded;
+    }
+
+    // 화면에 보이는 캐릭터의 본 자리다.
+    Vec3 ShownBone(usize bone) noexcept {
+        Vec3 at(-1.0f);
+        (void)GetWorld().With<SkeletalMeshComponent>(
+            preview.ShownCharacter(), [&](SkeletalMeshComponent& mesh) noexcept {
+                const Span<const Transform3f> pose = mesh.ComponentSpaceTransforms();
+                at = pose.Size() > bone ? pose[bone].translation : at;
+            });
+        return at;
+    }
+
     bool ShowHero() noexcept {
         return preview.ShowMesh(mesh_fixture::HeroAsset) && Load();
     }
@@ -369,6 +393,79 @@ TEST(EditorAnimation_PreviewFollowsWhilePaused) {
         bench.Run();
         CHECK(bench.preview.Mesh().lod == lod);
     }
+}
+
+// 고친 자세는 재생한 프레임에 바로 보이고, 재생하는 캐릭터의 자세는 그대로다.
+TEST(EditorAnimation_PreviewShowsTheEditedPose) {
+    PreviewBench bench;
+    REQUIRE(bench.ready && bench.ShowHero() && bench.PlayWalk());
+    bench.DriveByClock();
+    bench.clock.SetPlaying(true);
+    int32 edits = 0;
+    ErrorCode problem = ErrorCode::None;
+    REQUIRE(bench.preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateLambda(
+        [&](const SkeletalMeshComponent&, Span<Transform3f> local) noexcept {
+            ++edits;
+            local[ArmBone].translation.z += 5.0f;
+            return problem == ErrorCode::None ? Result<void>::Success()
+                                              : Result<void>::Failure(problem);
+        })));
+    CHECK(bench.preview.IsEditingPose());
+    CHECK(bench.preview.ShownCharacter() != bench.preview.Character());
+    CHECK(bench.preview.SetFollowing(true).Error() == ErrorCode::Unsupported);
+
+    // 보일 캐릭터는 첫 프레임에 메시를 받는다.
+    bench.Run(0.0);
+    CHECK(edits == 1);
+    REQUIRE(bench.LoadShown());
+    bench.Run();
+    CHECK(edits == 2 && bench.preview.Mesh().isLoaded && bench.IsWalkAt(Frame));
+    Vec3 played(-1.0f);
+    REQUIRE(bench.With([&](SkeletalMeshComponent& mesh) noexcept {
+        played = mesh.ComponentSpaceTransforms()[ArmBone].translation;
+        return !mesh.IsVisible();
+    }));
+    const Vec3 shown = bench.ShownBone(ArmBone);
+    CHECK(Near(shown.x, played.x) && Near(shown.y, played.y));
+    CHECK(Near(shown.z, played.z + 5.0f));
+
+    // 보이는 캐릭터도 root motion을 따른다.
+    Vec3d place(-1.0);
+    REQUIRE(bench.GetWorld().With<SkeletalMeshComponent>(
+        bench.preview.ShownCharacter(),
+        [&](SkeletalMeshComponent& mesh) noexcept { place = mesh.WorldLocation(); }));
+    CHECK(Near(place.x, RootSpeed * Frame));
+
+    // 고치지 못하면 재생한 자세를 보이고 까닭을 알린다.
+    problem = ErrorCode::NotFound;
+    bench.Run(0.0);
+    CHECK(bench.preview.Failure() == ErrorCode::NotFound);
+    CHECK(Near(bench.ShownBone(ArmBone).z, played.z));
+
+    // 그만두면 재생하던 캐릭터를 이어서 보인다.
+    REQUIRE(bench.preview.SetPoseEdit({}));
+    CHECK(!bench.preview.IsEditingPose());
+    CHECK(bench.preview.ShownCharacter() == bench.preview.Character());
+    bench.Run();
+    CHECK(bench.preview.Failure() == ErrorCode::None && bench.IsWalkAt(2.0 * Frame));
+    CHECK(bench.With([](SkeletalMeshComponent& mesh) noexcept { return mesh.IsVisible(); }));
+}
+
+// 낮은 LOD를 골라도 고칠 자세에는 모든 본이 있다.
+TEST(EditorAnimation_PreviewEditsTheFullPoseOfALowLod) {
+    PreviewBench bench;
+    REQUIRE(bench.ready && bench.ShowHero() && bench.PlayWalk());
+    bench.DriveByClock();
+    REQUIRE(bench.preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateLambda(
+        [](const SkeletalMeshComponent&, Span<Transform3f>) noexcept {
+            return Result<void>::Success();
+        })));
+    REQUIRE(bench.preview.SetLod(1));
+    bench.Run();
+    REQUIRE(bench.LoadShown());
+    bench.Run();
+    CHECK(bench.preview.Mesh().lod == 1);
+    CHECK(bench.With([](SkeletalMeshComponent& mesh) noexcept { return mesh.RenderLod() == 0; }));
 }
 
 // 카메라는 첫 메시에만 맞추고, 바닥은 메시마다 맞춘다. 자리는 남는다.

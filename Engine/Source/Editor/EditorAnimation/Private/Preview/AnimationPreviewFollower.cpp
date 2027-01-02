@@ -61,7 +61,16 @@ Result<void> AnimationPreviewFollower::Take(const SkeletalMeshComponent& from) n
         return Result<void>::Success();
     }
 
-    const Span<const Transform3f> pose = from.ComponentSpaceTransforms();
+    Result<void> taken = Take(from, from.ComponentSpaceTransforms());
+    if (taken) {
+        hasAllBones_ = false;
+    }
+
+    return taken;
+}
+
+Result<void> AnimationPreviewFollower::Take(const SkeletalMeshComponent& from,
+                                            Span<const Transform3f> pose) noexcept {
     const Span<const float> morphs = from.MorphWeights();
     // 자리를 먼저 마련하면 아래의 복사는 실패하지 않는다.
     Result<void> reserved = pose_.TryReserve(pose.Size());
@@ -76,7 +85,23 @@ Result<void> AnimationPreviewFollower::Take(const SkeletalMeshComponent& from) n
     (void)morphs_.TryAppend(morphs);
     taken_ = from.GetSkinnedAsset().asset;
     lod_ = from.RenderLod();
+    hasAllBones_ = true;
     return Result<void>::Success();
+}
+
+Result<void> AnimationPreviewFollower::Place(const Transform& place, bool isContinuous) noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return world_->With<SkeletalMeshComponent>(
+        mesh_.Component(), [&place, isContinuous](SkeletalMeshComponent& mesh) noexcept {
+            if (!isContinuous) {
+                mesh.ResetSceneVelocity();
+            }
+
+            return mesh.SetWorldLocationAndRotation(place.translation, place.rotation);
+        });
 }
 
 Result<void> AnimationPreviewFollower::Show(const Optional<int32>& lod) noexcept {
@@ -109,9 +134,13 @@ Result<void> AnimationPreviewFollower::ShowPose(SkeletalMeshComponent& mesh,
                                                 const Optional<int32>& lod) noexcept {
     // 받은 자세에는 lod_가 쓰는 본만 맞게 들어 있다. 더 자세한 LOD를 그리면 나머지 본에 붙은 곳이
     // 늘어난다.
-    const int32 shown = lod ? math::Max(*lod, lod_) : lod_;
     // 0은 자동, n + 1은 LOD n이다.
-    if (auto forced = mesh.SetForcedLodModel(shown + 1); !forced) {
+    int32 forcedLod = lod ? math::Max(*lod, lod_) + 1 : lod_ + 1;
+    if (hasAllBones_) {
+        forcedLod = lod ? *lod + 1 : 0;
+    }
+
+    if (auto forced = mesh.SetForcedLodModel(forcedLod); !forced) {
         return forced;
     }
 
