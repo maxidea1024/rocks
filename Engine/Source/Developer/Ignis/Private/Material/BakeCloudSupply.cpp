@@ -1,5 +1,6 @@
 #include "BakeCloudSupply.h"
 
+#include "BakeCloudContextEval.h"
 #include "BakeMaterialContextEval.h"
 #include "BakeMaterialEvalCommon.h"
 #include "BakeSupplyState.h"

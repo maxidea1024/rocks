@@ -21,6 +21,7 @@
 - [14.9.9 IG4 표면 굽기 구현](14.9.9-IG4SurfaceBaking.ko.md)
 - [14.9.10 IG4b 입력 지문·유효성](14.9.10-IG4bFingerprints.ko.md)
 - [14.9.11 IG4 채널마다 정하는 표면 공간](14.9.11-ChannelSpaces.ko.md)
+- [14.9.12 IG4 머티리얼 평가기 모듈](14.9.12-MaterialEvaluationModule.ko.md)
 - [14.10 IG5 세부](14.10-IG5Details.ko.md)
 - [14.11 IG6 세부](14.11-IG6Details.ko.md)
 - [14.12 IG6d 세부 — CapturedScene 하늘](14.12-IG6dDetails.ko.md)
