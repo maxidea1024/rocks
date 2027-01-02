@@ -1377,7 +1377,7 @@ TEST(EditorPackageSave_IoFailures) {
             continue;
         }
 
-        // 남은 고아는 다음 저장이 지운다. 지울 수 없으면 OrphanNotDeleted 경고.
+        // 지우지 못한 임시 파일은 다음 저장이 지운다. 지울 수 없으면 OrphanNotDeleted 경고.
         files.faults.replace = {};
         Array<EditorWarning> warnings(env.allocator);
         REQUIRE(set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}, &warnings));
@@ -1418,16 +1418,51 @@ TEST(EditorPackageSave_IoFailures) {
     CHECK(warnings[0].diagnostic.code == AssetDiagnosticCode::NotDurable);
     CHECK(scene.project.files.replaces == 1 && !HasTemporary(scene.project.files));
 
-    // 디렉터리 열거 실패: 고아 정리를 못 하면 경고.
-    scene.project.files.faults.replace = {};
-    REQUIRE(scene.project.files.AddDirectory("Sub"));
+    // 디렉터리 열거 실패: 이 폴더를 처음 정리할 때 못 하면 경고하고, 다음 저장이 다시 한다.
+    SaveScene unlisted(env, sources);
+    REQUIRE(unlisted.ready);
+    REQUIRE(unlisted.set.Open(FixedId(HeroId)));
     warnings.Clear();
-    scene.project.files.Remove("");
-    REQUIRE(scene.project.files.AddDirectory("", false, MemoryFault::Enumerate));
+    unlisted.project.files.Remove("");
+    REQUIRE(unlisted.project.files.AddDirectory("", false, MemoryFault::Enumerate));
+    for (uint32 round = 0; round < 2; ++round) {
+        warnings.Clear();
+        REQUIRE(unlisted.set.Save(FixedId(HeroId), unlisted.lock, EditorSaveOptions{}, &warnings));
+        REQUIRE(warnings.Size() == 1);
+        CHECK(warnings[0].kind == EditorWarningKind::OrphanNotDeleted);
+        CHECK(warnings[0].diagnostic.error == FileErrorCode(MemoryError));
+    }
+}
+
+// 폴더 정리는 폴더마다 한 번이다(7.1절 34.6): 처음 저장할 때 남은 임시 파일을 지우고, 그 뒤의
+// 저장은 폴더를 열거하지 않는다(뒤에 생긴 것이 그대로다). 쓰다 만 임시 파일을 지우지 못하면 다음
+// 저장이 다시 정리한다.
+TEST(EditorPackageSave_CleansFolderOnce) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    MemoryFileSystem& files = scene.project.files;
+    constexpr StringView First("Other.rasset.0123abcd-4567-89ab-cdef-0123456789ab.tmp");
+    constexpr StringView Later("Later.rasset.0123abcd-4567-89ab-cdef-0123456789ab.tmp");
+    REQUIRE(files.AddFile(First, sources.leaf.View()));
+    REQUIRE(scene.set.Open(FixedId(HeroId)));
+    REQUIRE(scene.set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
+    CHECK(!files.Has(First));
+    REQUIRE(files.AddFile(Later, sources.leaf.View()));
+    REQUIRE(scene.set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
+    CHECK(files.Has(Later));
+
+    files.faults.replace = MemoryBusy;
+    files.faults.remove = MemoryError;
+    REQUIRE(!scene.set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
+    files.faults.replace = {};
+    files.faults.remove = {};
+    Array<EditorWarning> warnings(env.allocator);
     REQUIRE(scene.set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}, &warnings));
-    REQUIRE(warnings.Size() == 1);
-    CHECK(warnings[0].kind == EditorWarningKind::OrphanNotDeleted);
-    CHECK(warnings[0].diagnostic.error == FileErrorCode(MemoryError));
+    CHECK(warnings.IsEmpty() && !files.Has(Later) && !HasTemporary(files));
 }
 
 // dirty와 hook(7.1절 5·15): MarkDirty는 열리지 않은 id에 NotFound, 세대를 올린다. Tags는 저장마다
