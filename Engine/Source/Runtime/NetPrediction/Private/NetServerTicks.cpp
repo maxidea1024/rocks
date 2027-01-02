@@ -16,9 +16,12 @@ void NetServerTicks::Start(NetTick lastRun) noexcept {
     timing_.Start(lastRun);
 }
 
-NetFrameOutcome NetServerTicks::ReadInput(NetBitReader& reader, uint64 arrivalNs) noexcept {
+NetFrameOutcome NetServerTicks::ReadInput(NetBitReader& reader, uint64 arrivalNs,
+                                          const NetValueContext& context) noexcept {
+    // 새 것부터 적혀 있지만 낡은 것부터 본다. 먼저 끝까지 지나가며 자리를 적는다.
+    NetBitReader entries[NetMaxInputTicks];
     NetInputFrame frame;
-    if (!ReadInputFrame(reader, frame)) {
+    if (!ReadInputFrame(reader, frame, entries)) {
         return NetFrameOutcome::Rejected;
     }
 
@@ -27,8 +30,9 @@ NetFrameOutcome NetServerTicks::ReadInput(NetBitReader& reader, uint64 arrivalNs
     }
 
     for (uint32 back = frame.count; back-- > 0;) {
-        const NetInputArrival arrival =
-            timing_.Arrive(NetTick(frame.newest.value - back), arrivalNs);
+        const NetTick tick(frame.newest.value - back);
+        const NetInputArrival arrival = timing_.Arrive(tick, arrivalNs);
+        inputs_.Receive(tick, arrival, timing_.LastRun() + 1, entries[back], context);
         counts_.late += arrival == NetInputArrival::Late ? 1 : 0;
         counts_.tooEarly += arrival == NetInputArrival::TooEarly ? 1 : 0;
     }
@@ -36,10 +40,13 @@ NetFrameOutcome NetServerTicks::ReadInput(NetBitReader& reader, uint64 arrivalNs
     return NetFrameOutcome::Accepted;
 }
 
-void NetServerTicks::Run(NetTick tick, uint64 receiveNs) noexcept {
-    if (started_ && !timing_.Run(tick, receiveNs)) {
-        ++counts_.missed;
+void NetServerTicks::Run(NetTick tick, uint64 receiveNs, const NetValueContext& context) noexcept {
+    if (!started_) {
+        return;
     }
+
+    counts_.missed += timing_.Run(tick, receiveNs) ? 0 : 1;
+    inputs_.Run(tick, context);
 }
 
 void NetServerTicks::SetState(NetTick lastRun, bool paused, float timeScale) noexcept {

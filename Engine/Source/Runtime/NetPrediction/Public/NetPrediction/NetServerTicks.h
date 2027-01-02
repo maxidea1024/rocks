@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetTick.h>
+#include <NetPrediction/NetInputQueue.h>
 #include <NetPrediction/NetInputTiming.h>
 #include <NetTransport/NetConnection.h>
 #include <NetTransport/NetPacketWriter.h>
@@ -26,12 +27,12 @@ struct NetServerTickCounts {
 };
 
 // 서버가 연결마다 tick을 맞추는 것이다(Docs/Design/GameNetworking 9.17·9.18절). Input frame을 읽어
-// 입력이 얼마나 일찍 오는지 재고, 지금 tick과 그 여유를 Clock frame으로 알린다. 클라이언트의 짝은
-// NetClientTicks다.
+// 입력이 얼마나 일찍 오는지 재고 스텝마다 쓸 입력을 정하며, 지금 tick과 그 여유를 Clock frame으로
+// 알린다. 클라이언트의 짝은 NetClientTicks다.
 //
 // 사용 예:
-//   ticks.ReadInput(reader, connection.LastReceiveNs());   // Input frame마다
-//   ticks.Run(tick, receiveNs);                            // 고정 스텝마다
+//   ticks.ReadInput(reader, connection.LastReceiveNs(), context);   // Input frame마다
+//   ticks.Run(tick, receiveNs, context);                            // 고정 스텝마다
 //   ticks.SetState(lastRunTick, paused, scale);            // 송신 단계마다, 쓰기 앞에
 //   if (ticks.WriteClock(packet, nowNs, NetMsToNs(50))) { /* 다음 패킷에 다시 */ }
 //
@@ -43,10 +44,17 @@ public:
 
     // 이 플레이어가 입력을 보내도 된다. lastRun은 마지막으로 돌린 tick이다.
     void Start(NetTick lastRun) noexcept;
-    // 시작하기 전의 것과 다른 월드의 것은 받고 버린다.
-    NetFrameOutcome ReadInput(NetBitReader& reader, uint64 arrivalNs) noexcept;
-    // tick 하나를 돌리기 시작한다. receiveNs는 이 frame이 수신을 시작한 시각이다.
-    void Run(NetTick tick, uint64 receiveNs) noexcept;
+    // 시작하기 전의 것과 다른 월드의 것은 받고 버린다. context는 구성원의 입력을 읽는 데 쓴다.
+    NetFrameOutcome ReadInput(NetBitReader& reader, uint64 arrivalNs,
+                              const NetValueContext& context = {}) noexcept;
+    // tick 하나를 돌리기 시작한다. receiveNs는 이 frame이 수신을 시작한 시각이다. 그
+    // 뒤로 Inputs().Group()이 이 스텝의 입력이다.
+    void Run(NetTick tick, uint64 receiveNs, const NetValueContext& context = {}) noexcept;
+
+    // 이 연결이 조종하는 묶음이다. 스텝 사이에만 구성원을 바꾼다.
+    NetInputQueue& Inputs() noexcept {
+        return inputs_;
+    }
 
     // 알릴 값이다. 멈춤이나 배율이 바뀌었으면 다음 WriteClock이 간격을 기다리지 않는다.
     void SetState(NetTick lastRun, bool paused, float timeScale) noexcept;
@@ -63,6 +71,7 @@ public:
 private:
     NetServerTicksDesc desc_;
     NetInputTiming timing_;
+    NetInputQueue inputs_;
     NetServerTickCounts counts_;
     uint64 sentNs_ = 0;
     NetTick tick_;

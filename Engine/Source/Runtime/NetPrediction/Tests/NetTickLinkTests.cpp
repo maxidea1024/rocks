@@ -323,6 +323,7 @@ TEST(NetServerTicks_CountsWhatArrives) {
               bits.WriteBits(Epoch & 0xF, 4);
               bits.WriteBits(105, 32);
               bits.WriteBits(1, 4);
+              bits.WriteBits(0, 2 * 5);
           }) == NetFrameOutcome::Accepted);
     CHECK(server.Counts().late == 1);
 
@@ -331,6 +332,7 @@ TEST(NetServerTicks_CountsWhatArrives) {
               bits.WriteBits(4, 4);
               bits.WriteBits(103, 32);
               bits.WriteBits(0, 4);
+              bits.WriteBits(0, 5);
           }) == NetFrameOutcome::Accepted);
     CHECK(server.Counts().late == 1);
 }
@@ -342,6 +344,10 @@ TEST(NetTickLink_RejectsMalformedFrames) {
             bits.WriteBits(3, 4);
             bits.WriteBits(newest, 32);
             bits.WriteBits(countBits, 4);
+            for (uint32 entry = 0; entry <= countBits; ++entry) {
+                bits.WriteBits(0, 5); // 조각이 없다
+            }
+
             bits.WriteBits(0, extraBits);
         });
     };
@@ -353,6 +359,27 @@ TEST(NetTickLink_RejectsMalformedFrames) {
     CHECK(input(50, 0, 8) == NetFrameOutcome::Rejected);
     CHECK(GiveInput(server, [](NetBitWriter& bits) noexcept { bits.WriteBits(1, 32); }) ==
           NetFrameOutcome::Rejected);
+
+    // 조각의 수, 길이, 겹친 자리다.
+    const auto pieces = [&](uint32 pieceCount, uint32 slotStep, uint32 length,
+                            uint32 bodyBits) noexcept {
+        return GiveInput(server, [&](NetBitWriter& bits) noexcept {
+            bits.WriteBits(3, 4);
+            bits.WriteBits(50, 32);
+            bits.WriteBits(0, 4);
+            bits.WriteBits(pieceCount, 5);
+            for (uint32 piece = 0; piece < pieceCount; ++piece) {
+                bits.WriteBits(piece * slotStep, 8);
+                bits.WriteBits(length, 10);
+                bits.WriteBits(0, bodyBits);
+            }
+        });
+    };
+    CHECK(pieces(16, 1, 3, 3) == NetFrameOutcome::Accepted);
+    CHECK(pieces(17, 1, 3, 3) == NetFrameOutcome::Rejected);
+    CHECK(pieces(2, 0, 3, 3) == NetFrameOutcome::Rejected);
+    CHECK(pieces(1, 1, 30, 3) == NetFrameOutcome::Rejected);
+    CHECK(pieces(1, 1, 0, 0) == NetFrameOutcome::Accepted);
 
     NetClientTicks client = Client();
     const auto clock = [&](uint64 tick, bool hasScale, float scale, bool hasMargin,
@@ -446,6 +473,7 @@ TEST(NetTickLink_ClockFollowsThePauseAndTheTimeScale) {
               bits.WriteBits(3, 4);
               bits.WriteBits(107, 32);
               bits.WriteBits(0, 4);
+              bits.WriteBits(0, 5);
           }) == NetFrameOutcome::Accepted);
     server.Run(NetTick(107), Second + 20 * Ms);
     REQUIRE(server.SmallestMargin(Second + 20 * Ms) != nullptr);

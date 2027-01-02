@@ -106,7 +106,8 @@ void NetClientTicks::Advance(uint64 stepCount, double alpha) noexcept {
     }
 }
 
-bool NetClientTicks::WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 redundancy) noexcept {
+bool NetClientTicks::WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 redundancy,
+                                const NetInputHistory* history) noexcept {
     // 장부가 가득 찼으면 다음 frame에 보낸다. 항목이 없는 다른 frame까지 막지 않는다.
     if (!started_ || position_.tick <= newestSent_ || !packet.HasLedgerSpace()) {
         return false;
@@ -124,9 +125,12 @@ bool NetClientTicks::WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 re
     }
 
     const auto fresh = static_cast<uint64>(position_.tick - newestSent_);
-    const auto count = static_cast<uint32>(math::Min(fresh + again, uint64{NetMaxInputTicks}));
-    WriteInputFrame(packet.BeginFrame(NetFrameKind::Input),
-                    {.worldEpoch = worldEpoch_, .newest = position_.tick, .count = count});
+    const uint32 count = WriteInputFrame(
+        packet.BeginFrame(NetFrameKind::Input),
+        {.worldEpoch = worldEpoch_,
+         .newest = position_.tick,
+         .count = static_cast<uint32>(math::Min(fresh + again, uint64{NetMaxInputTicks}))},
+        history);
     packet.Track(
         NetPacketItem{.kind = NetInputItemKind, .first = position_.tick.ToWire(), .second = count});
     if (!packet.EndFrame()) {

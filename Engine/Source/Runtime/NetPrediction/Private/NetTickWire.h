@@ -3,10 +3,11 @@
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetBase/NetTick.h>
+#include <NetPrediction/NetInputRing.h>
 
 // Input과 Clock frame의 문법이다(Docs/Design/GameNetworking 9.17절).
 //
-//   Input := worldEpoch(4) newestTick(32) count-1(4)
+//   Input := worldEpoch(4) newestTick(32) count-1(4) pieces*     (새 것부터. NetInputPieces)
 //   Clock := worldEpoch(4) serverTick(32) paused(1) hasScale(1) [timeScale(32)]
 //            hasMargin(1) [margin(부호 있는 12, 1/16 tick) marginTick(32)]
 namespace rocks::net {
@@ -24,7 +25,7 @@ uint64 ScaleTickNs(uint64 tickNs, float scale) noexcept;
 struct NetInputFrame {
     uint8 worldEpoch = 0; // 하위 4 bit만 싣는다
     NetTick newest;
-    uint32 count = 0; // 1–NetMaxInputTicks. newest까지 번호가 이어진다
+    uint32 count = 0; // 1–NetMaxInputTicks. newest까지 번호가 이어진다. 쓸 때는 바라는 수다
 };
 
 struct NetClockFrame {
@@ -38,10 +39,15 @@ struct NetClockFrame {
     NetTick marginTick{};
 };
 
-void WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame) noexcept;
+// 새 것부터 들어가는 데까지 쓰고 그 수를 돌려준다. history에 없는 tick은 조각이 없다. 가장 새 것도
+// 들어가지 않으면 writer가 넘치고 0이다.
+uint32 WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame,
+                       const NetInputHistory* history) noexcept;
 void WriteClockFrame(NetBitWriter& writer, const NetClockFrame& frame) noexcept;
 // 읽는다. frame이 거기서 끝나지 않거나 값이 범위 밖이면 거짓이다.
-bool ReadInputFrame(NetBitReader& reader, NetInputFrame& frame) noexcept;
+// entries[i]는 newest에서 i만큼 앞의 tick의 조각들이 시작하는 곳이 된다.
+bool ReadInputFrame(NetBitReader& reader, NetInputFrame& frame,
+                    Span<NetBitReader> entries) noexcept;
 bool ReadClockFrame(NetBitReader& reader, NetClockFrame& frame) noexcept;
 
 } // namespace rocks::net

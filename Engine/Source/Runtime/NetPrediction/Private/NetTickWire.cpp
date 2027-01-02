@@ -31,16 +31,46 @@ uint64 ScaleTickNs(uint64 tickNs, float scale) noexcept {
         math::Min(static_cast<double>(tickNs) / static_cast<double>(scale), MaxTickNs));
 }
 
-void WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame) noexcept {
+uint32 WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame,
+                       const NetInputHistory* history) noexcept {
     writer.WriteBits(frame.worldEpoch & NetWorldEpochMask, NetWorldEpochBits);
     writer.WriteBits(frame.newest.ToWire(), NetSequenceWireBits);
+    const usize countPosition = writer.BitPosition();
     writer.WriteBits(frame.count - 1, CountBits);
+    const NetInputPieces none;
+    uint32 written = 0;
+    while (written < frame.count && !writer.HasOverflowed()) {
+        const NetInputPieces* pieces =
+            history != nullptr ? history->Find(NetTick(frame.newest.value - written)) : nullptr;
+        const NetBitMark mark = writer.Mark();
+        (pieces != nullptr ? *pieces : none).Write(writer);
+        if (writer.HasOverflowed() && written > 0) {
+            writer.RollBack(mark);
+            break;
+        }
+
+        written += writer.HasOverflowed() ? 0 : 1;
+    }
+
+    if (written > 0) {
+        writer.PatchBits(countPosition, written - 1, CountBits);
+    }
+
+    return written;
 }
 
-bool ReadInputFrame(NetBitReader& reader, NetInputFrame& frame) noexcept {
+bool ReadInputFrame(NetBitReader& reader, NetInputFrame& frame,
+                    Span<NetBitReader> entries) noexcept {
     frame.worldEpoch = static_cast<uint8>(reader.ReadBits(NetWorldEpochBits));
     frame.newest = ReadTick(reader);
     frame.count = static_cast<uint32>(reader.ReadBits(CountBits)) + 1;
+    for (uint32 index = 0; index < frame.count; ++index) {
+        entries[index] = reader;
+        if (!NetInputPieces::Skip(reader)) {
+            return false;
+        }
+    }
+
     // 0번 tick은 없다.
     return EndsHere(reader) && frame.newest.value >= frame.count;
 }
