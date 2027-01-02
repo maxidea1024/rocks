@@ -586,6 +586,10 @@ struct CookLoadRig {
     ~CookLoadRig() noexcept {
         if (world) {
             CHECK(world->Shutdown());
+            if (afterShutdown != nullptr) {
+                afterShutdown(afterShutdownUser, *world);
+            }
+
             world.Reset();
         }
 
@@ -848,6 +852,10 @@ struct CookLoadRig {
             subsystemTypes[count++] = secondSubsystem.Value();
         }
 
+        if (thirdSubsystem.HasValue()) {
+            subsystemTypes[count++] = thirdSubsystem.Value();
+        }
+
         if (materialCollections) {
             subsystemTypes[count++] = ParameterCollectionSubsystem::Type();
         }
@@ -855,6 +863,7 @@ struct CookLoadRig {
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, count);
         // override 이름은 World name pool 이름이다(객체 override 시험).
         desc.objects.names = &names;
+        desc.outerSubsystems = outerSubsystems;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
             return false;
@@ -1046,7 +1055,7 @@ struct CookLoadRig {
     TestPackageIo io;
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
-    WorldSubsystemType subsystemTypes[7];
+    WorldSubsystemType subsystemTypes[8];
     UniquePtr<World> world;
     bool ready = false;
     // StartWorld 전에 고른다: World에 LineBatchSubsystem을 넣는가다.
@@ -1064,6 +1073,13 @@ struct CookLoadRig {
     // StartWorld 전에 고른다: extraSubsystem 뒤에 더할 두 번째 시험 Subsystem이다(채널 시험의 단계
     // 탐침 — 12.14.12절).
     Optional<WorldSubsystemType> secondSubsystem;
+    // StartWorld 전에 고른다: secondSubsystem 뒤에 더할 세 번째 Subsystem과 World의 바깥 계층
+    // 창이다 (채널 Sparks 시험이 ScriptWorldSubsystem과 그 session을 준다 — 12.14.9절).
+    Optional<WorldSubsystemType> thirdSubsystem;
+    OuterSubsystemLookup outerSubsystems;
+    // World::Shutdown 뒤 World를 지우기 전에 부른다(Sparks session의 EndWorld — 12.14.9절).
+    void (*afterShutdown)(void* user, World& world) = nullptr;
+    void* afterShutdownUser = nullptr;
     // StartWorld 전에 고른다: World에 머티리얼 컬렉션 값(ParameterCollectionSubsystem)을 넣고 같은
     // 관리자를 묶는가다(PU11a3 — 12.13.9절).
     bool materialCollections = false;

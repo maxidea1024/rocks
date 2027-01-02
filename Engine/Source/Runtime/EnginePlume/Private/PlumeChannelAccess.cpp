@@ -326,7 +326,8 @@ PlumeChannelReader::PlumeChannelReader(Allocator& allocator, PlumeChannelAccessT
 
 PlumeChannelReader::PlumeChannelReader(PlumeChannelReader&& other) noexcept
     : allocator_(other.allocator_), target_(Move(other.target_)),
-      previousFrame_(other.previousFrame_), warned_(Move(other.warned_)) {
+      previousFrame_(other.previousFrame_), warned_(Move(other.warned_)),
+      snapshot_(Move(other.snapshot_)) {
 }
 
 PlumeChannelReader& PlumeChannelReader::operator=(PlumeChannelReader&& other) noexcept {
@@ -335,12 +336,17 @@ PlumeChannelReader& PlumeChannelReader::operator=(PlumeChannelReader&& other) no
         target_ = Move(other.target_);
         previousFrame_ = other.previousFrame_;
         warned_ = Move(other.warned_);
+        snapshot_ = Move(other.snapshot_);
     }
 
     return *this;
 }
 
 Result<const PlumeChannelStore*> PlumeChannelReader::Store() const noexcept {
+    if (snapshot_.HasValue()) {
+        return Result<const PlumeChannelStore*>::Success(snapshot_.TryGet());
+    }
+
     auto data = Resolve(target_);
     if (!data) {
         return Result<const PlumeChannelStore*>::Failure(data.Error());
@@ -367,6 +373,31 @@ Result<PlumeChannelSlot> PlumeChannelReader::Find(StringView name,
     }
 
     return FindIn(store.Value()->Layout(), name, kind);
+}
+
+Result<PlumeChannelReader> PlumeChannelReader::Snapshot(int32 first, int32 count) const noexcept {
+    using Out = Result<PlumeChannelReader>;
+    auto store = Store();
+    if (!store) {
+        return Out::Failure(store.Error());
+    }
+
+    const PlumeChannelStore& from = *store.Value();
+    if (first < 0 || count < 0 ||
+        static_cast<usize>(first) + static_cast<usize>(count) > from.Count()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = allocator_ != nullptr ? *allocator_ : detail::EnginePlumeAllocator();
+    PlumeChannelStore copy(allocator, from.LayoutRef());
+    if (auto appended = copy.TryAppend(from, static_cast<usize>(first), static_cast<usize>(count));
+        !appended) {
+        return Out::Failure(appended.Error());
+    }
+
+    PlumeChannelReader made(allocator, PlumeChannelAccessTarget{}, false);
+    made.snapshot_.Emplace(Move(copy));
+    return Out::Success(Move(made));
 }
 
 Result<void> PlumeChannelReader::Read(PlumeChannelSlot slot, int32 index,
