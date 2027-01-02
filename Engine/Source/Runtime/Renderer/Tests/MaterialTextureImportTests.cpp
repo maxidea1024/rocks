@@ -220,7 +220,7 @@ TEST(DeclaredTextures_FailedGrowthKeepsTheSet) {
     test::NFailAllocator memory(bench.allocator);
     render::DeclaredTextures declared(memory);
     REQUIRE(declared.Add(render::GraphTexture{3, 1}));
-    memory.FailOnAttempt(memory.Attempts() + 1);
+    memory.FailOnAttempt(1);
     CHECK(declared.Add(render::GraphTexture{9000, 1}).Error() == ErrorCode::OutOfMemory);
     memory.DisableFailure();
     auto again = declared.Add(render::GraphTexture{9000, 1});
