@@ -110,7 +110,7 @@ struct StructureScene : EditScene {
 
     bool Reopen() noexcept {
         return expanded.SaveSettled() && Levels().Close(true) &&
-               Levels().Open(FixedId(GroupLevelId)).IsOk() && !expanded.Expanded().IsNull();
+               Levels().Open(FixedId(GroupLevelId)).IsOk() && PlacedCount() > 0;
     }
 };
 

@@ -273,21 +273,25 @@ TEST(PlacedPrefabValue_RefusesOutsideReference) {
     ObjectHandle left;
     ObjectHandle right;
     REQUIRE(scene.PlacePair(left, right));
+    // 배치가 둘이라 Expanded()는 쓰지 못한다. 인스턴스 밖의 객체로 보통 Actor를 둔다.
+    SpawnParams params;
+    params.level = scene.Level();
+    auto outside = scene.GetWorld().SpawnActor<SubobjectActor>(params);
+    REQUIRE(outside);
     RefusalCounter refusals;
     REQUIRE(scene.Document().AddListener(refusals));
     const ObjectHandle before = scene.Pointed(left);
     const usize recorded = scene.History().UndoCount();
 
     for (const EditOrigin origin : {EditOrigin::User, EditOrigin::Tool}) {
-        auto refused = scene.Reference(left, "strong", ValueKind::ObjectReference,
-                                       scene.expanded.Expanded(), origin);
+        auto refused =
+            scene.Reference(left, "strong", ValueKind::ObjectReference, outside.Value(), origin);
         REQUIRE(refused);
         CHECK(refused.Value().written == 0 && refused.Value().failed == 1);
         CHECK(refused.Value().firstError == ErrorCode::Unsupported);
     }
 
-    auto weak =
-        scene.Reference(left, "weak", ValueKind::WeakObjectReference, scene.expanded.Expanded());
+    auto weak = scene.Reference(left, "weak", ValueKind::WeakObjectReference, outside.Value());
     CHECK(weak && weak.Value().failed == 1);
     CHECK(scene.Pointed(left) == before);
     CHECK(scene.History().UndoCount() == recorded);
@@ -303,7 +307,7 @@ TEST(PlacedPrefabValue_RefusesOutsideReference) {
     // 고를 때 미리 묻는 답도 같다.
     FieldValue value(env.allocator);
     value.kind = ValueKind::ObjectReference;
-    value.reference = scene.expanded.Expanded();
+    value.reference = outside.Value();
     CHECK(scene.Document().ValueIssue(left, value) == CommandIssue::PlacedPrefabReference);
     value.reference = right;
     CHECK(scene.Document().ValueIssue(left, value) == CommandIssue::None);
