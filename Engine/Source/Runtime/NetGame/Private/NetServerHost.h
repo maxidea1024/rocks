@@ -175,7 +175,7 @@ private:
     void DriveSteps(bool enabled) noexcept;
     // 접속자들이 조종하는 묶음을 지금의 Pawn과 등록에 맞추고 이 tick의 입력을 정한다.
     void PrepareInputs() noexcept;
-    // 이 접속자가 조종하는 Actor들을 controlled_에 담는다.
+    // 이 접속자가 조종하는 Actor들을 controlled_에 담는다. 상태가 한 패킷에 들지 않는 것은 뺀다.
     void ListControlled(const Entry& entry) noexcept;
     Result<void> TryListen(World& world, const MapDesc& map) noexcept;
     Result<void> TryOpenReplication(World& world) noexcept;
@@ -245,6 +245,8 @@ private:
     uint64 lastView_ = 0;
     // 소유한 접속자의 묶음에 더한 Actor다(AddToPredictionGroup).
     Array<ObjectHandle> predicted_{NetAllocator()};
+    // 상태가 커서 묶음에 들지 못한 까닭을 남긴 Actor다.
+    Array<ObjectHandle> toldTooLarge_{NetAllocator()};
     // PrepareInputs가 쓴다.
     Array<ObjectHandle> controlled_{NetAllocator()};
     Array<Guid> writtenRosters_{NetAllocator()};

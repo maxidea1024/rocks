@@ -374,6 +374,7 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
 
     if (field.predicted) {
         schema_.predictedFields_.Set(index);
+        schema_.predictedBits_ += schema_.nodes_[field.node].maxBits;
         if (schema_.nodes_[field.node].isRounded) {
             schema_.roundedFields_.Set(index);
         }

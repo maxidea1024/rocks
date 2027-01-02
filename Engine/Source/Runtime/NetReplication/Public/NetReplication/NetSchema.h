@@ -284,6 +284,11 @@ public:
         return predictedFields_;
     }
 
+    // Predicted 필드가 가장 클 때의 합이다.
+    uint64 PredictedBits() const noexcept {
+        return predictedBits_;
+    }
+
     // Predicted 필드 가운데 Settle이 값을 바꿀 수 있는 것이다.
     const NetFieldMask& RoundedFields() const noexcept {
         return roundedFields_;
@@ -496,6 +501,7 @@ private:
     NetFieldMask initialFields_{};
     NetFieldMask predictedFields_{};
     NetFieldMask roundedFields_{};
+    uint64 predictedBits_ = 0;
     uint64 plainFields_ = 0;
     NetFieldMask groupFields_[NetMaxSchemaGroups] = {};
     usize stateSize_ = 0;

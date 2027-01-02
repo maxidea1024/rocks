@@ -34,9 +34,9 @@ NetPlacementWriter::NetPlacementWriter(World& world, NetServerReplication& repli
                   .bits = Array<uint64>(NetAllocator()),
                   .trim = {}},
       written_(NetAllocator()), still_(NetAllocator()), blocks_(NetAllocator()),
-      fields_(NetAllocator()), links_(NetAllocator()), recheck_(NetAllocator()),
-      toldUnreachable_(NetAllocator()), toldInvalid_(NetAllocator()), toldSocket_(NetAllocator()),
-      toldLoose_(NetAllocator()) {
+      fields_(NetAllocator()), links_(NetAllocator()), selfMoved_(NetAllocator()),
+      recheck_(NetAllocator()), toldUnreachable_(NetAllocator()), toldInvalid_(NetAllocator()),
+      toldSocket_(NetAllocator()), toldLoose_(NetAllocator()) {
 }
 
 Result<ObjectHandle> NetPlacementWriter::TryCreate(ObjectHandle actor, bool companion) noexcept {
@@ -104,25 +104,60 @@ Result<void> NetPlacementWriter::TryStart(ObjectHandle actor, ObjectHandle trans
         return Result<void>::Success();
     }
 
-    auto follows = world_.With<NetTransform>(
-        transform, [](NetTransform& value) noexcept { return value.Placement().Follows(); });
-    if (!follows) {
-        return Result<void>::Failure(follows.Error());
+    auto placement = world_.With<NetTransform>(
+        transform, [](NetTransform& value) noexcept { return value.Placement(); });
+    if (!placement) {
+        return Result<void>::Failure(placement.Error());
     }
 
-    if (!follows.Value()) {
-        if (auto limited = SendOnlyFirst(transform, true); !limited) {
-            return limited;
-        }
+    if (auto limited = LimitSends(actor, transform, placement.Value()); !limited) {
+        return limited;
     }
 
     MarkChanged(actor);
     return Result<void>::Success();
 }
 
-Result<void> NetPlacementWriter::SendOnlyFirst(ObjectHandle transform, bool first) noexcept {
-    return replication_.SetInitialOnlyFields(transform, first ? Span<const Guid>(firstFields_)
-                                                              : Span<const Guid>());
+Result<void> NetPlacementWriter::LimitSends(ObjectHandle actor, ObjectHandle transform,
+                                            const NetPlacement& placement) noexcept {
+    if (!placement.Follows()) {
+        return replication_.SetInitialOnlyFields(transform, firstFields_);
+    }
+
+    const bool isSelfMoved =
+        placement.mode == NetPlacementMode::World && selfMoved_.Contains(actor);
+    return replication_.SetInitialOnlyFields(
+        transform, isSelfMoved ? Span<const Guid>(firstFields_) : Span<const Guid>(),
+        NetInitialOnlyFor::Controller);
+}
+
+void NetPlacementWriter::SetMovedByController(ObjectHandle actor, bool isMoved) noexcept {
+    if (selfMoved_.Contains(actor) == isMoved) {
+        return;
+    }
+
+    const NetObjectId object = replication_.Find(actor);
+    const ObjectHandle transform = TransformOf(object);
+    if (!isMoved) {
+        (void)selfMoved_.Erase(actor);
+    } else if (object.IsNull() || replication_.IsCompanion(object) ||
+               !selfMoved_.InsertOrAssign(actor, true)) {
+        return;
+    }
+
+    auto placement = world_.With<NetTransform>(transform, [&](NetTransform& value) noexcept {
+        NetPlacement next = value.Placement();
+        if (!isMoved && next.Follows()) {
+            // 여전히 따르지만 다른 번호다. 자리가 그대로여도 받는 쪽이 다시 놓는다.
+            next.follows = NetPlacement::NextCount(NetPlacement::NextCount(next.follows));
+            value.SetPlacement(next);
+        }
+
+        return next;
+    });
+    if (placement && !LimitSends(actor, transform, placement.Value()) && isMoved) {
+        (void)selfMoved_.Erase(actor);
+    }
 }
 
 Result<void> NetPlacementWriter::SendAllOnlyFirst(ObjectHandle object) noexcept {
@@ -145,6 +180,7 @@ Result<void> NetPlacementWriter::SendAllOnlyFirst(ObjectHandle object) noexcept 
 
 void NetPlacementWriter::Drop(ObjectHandle actor, ObjectHandle transform) noexcept {
     (void)links_.Erase(actor);
+    (void)selfMoved_.Erase(actor);
     (void)world_.TrackActorTransform(actor, ActorTransformTracking::None);
     (void)world_.DropNetObject(actor, transform);
     MarkAttachedTo(actor);
@@ -351,8 +387,9 @@ Result<void> NetPlacementWriter::Write(const WriteRequest& request, bool& isMovi
 
     // 새 값을 쓰기 전에 부른다. 새 값을 담은 패스에 함께 바뀐다.
     bool limited = false;
-    if (toggled && !object.IsNull()) {
-        auto changed = SendOnlyFirst(transform, !next.Follows());
+    const bool isSwitched = toggled || (next.mode != current.mode && selfMoved_.Contains(actor));
+    if (isSwitched && !object.IsNull()) {
+        auto changed = LimitSends(actor, transform, next);
         limited = static_cast<bool>(changed);
         if (!limited && !last) {
             return changed;
@@ -381,7 +418,7 @@ Result<void> NetPlacementWriter::Write(const WriteRequest& request, bool& isMovi
     });
     if (!written) {
         if (limited) {
-            (void)SendOnlyFirst(transform, !current.Follows());
+            (void)LimitSends(actor, transform, current);
         }
 
         return written;

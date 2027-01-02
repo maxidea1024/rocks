@@ -1,5 +1,7 @@
 #include "NetClientPrediction.h"
 
+#include "NetWorldReceiver.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 
@@ -45,9 +47,32 @@ void NetClientPrediction::RunStep(Scene& scene, const NetControlLayout& layout,
 
     // 객체가 나중에 생기거나 다시 만들어질 수 있으므로 스텝마다 말한다.
     scene.replication.SetPredicted(Span<const NetObjectReference>(parts, count));
+    TellSelfMoved(scene);
     isStepping_ = true;
     control_.Run(scene.steps, layout, schemas, StepAt(scene, tick, NetStepFlags::None),
                  scene.references, inputs.Begin(tick));
+}
+
+void NetClientPrediction::TellSelfMoved(Scene& scene) const noexcept {
+    if (scene.receiver == nullptr) {
+        return;
+    }
+
+    ObjectHandle moved[NetMaxInputMembers];
+    usize count = 0;
+    for (const NetClientControl::Member& member : control_.Members()) {
+        const ObjectHandle actor = scene.steps.FindMovedRoot(member.object);
+        bool isKnown = actor.IsNull();
+        for (usize at = 0; at < count; ++at) {
+            isKnown = isKnown || moved[at] == actor;
+        }
+
+        if (!isKnown) {
+            moved[count++] = actor;
+        }
+    }
+
+    scene.receiver->SetSelfMoved(Span<const ObjectHandle>(moved, count));
 }
 
 void NetClientPrediction::EndStep(Scene& scene) noexcept {

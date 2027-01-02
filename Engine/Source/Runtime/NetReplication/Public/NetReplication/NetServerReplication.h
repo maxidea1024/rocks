@@ -220,6 +220,18 @@ struct NetInitialSync {
 // 한 연결이 예측하는 객체의 상한이다. 예측 묶음의 구성원 수(NetMaxInputMembers)와 같다.
 inline constexpr uint32 NetMaxControlledObjects = 16;
 
+// 한 연결이 예측하는 객체들의 Predicted 필드가 가장 클 때의 합이 이 안이어야 한다. 넘으면 한 패킷에
+// 들지 않아 클라이언트가 한 tick의 상태를 통째로 얻지 못한다. 나머지는 frame의 머리와 다른 필드의
+// 몫이다.
+inline constexpr uint64 NetMaxGroupStateBits = 7'200;
+
+// 처음에만 보내는 필드를 누구에게 그렇게 할지다(NetServerReplication::SetInitialOnlyFields).
+enum class NetInitialOnlyFor : uint8 {
+    Everyone,
+    // 객체를 조종하는 연결만이다. 나머지는 바뀔 때마다 받는다.
+    Controller
+};
+
 // 권한 쪽의 복제다(Docs/Design/GameNetworking 6·7장). 등록한 객체의 상태를 연결마다 필요한 만큼
 // State frame에 싣고, 패킷의 결말로 연결이 가진 상태를 따라간다. 세션과 World를 모른다.
 //
@@ -355,6 +367,9 @@ public:
 
     // 조종하는 연결이다. 없거나 옛 번호면 0이다.
     ROCKS_NETREPLICATION_API uint32 ControllerOf(NetObjectId id) const noexcept;
+
+    // 이 객체의 Predicted 필드가 가장 클 때의 합이다. 부분의 것도 든다. 옛 번호면 0이다.
+    ROCKS_NETREPLICATION_API uint64 PredictedBitsOf(NetObjectId id) const noexcept;
 
     // 조종하는 연결을 바꾼다. 그 연결에서 객체의 역할이 Controlling이 되고 Predicted 필드가 예측
     // 정밀도로 간다. 범위와 소유는 바뀌지 않는다. 0이면 없앤다. 오류는 SetOwner와 같다.
@@ -526,10 +541,14 @@ public:
     // 필드의 새 값을 담을 메모리가 없으면 담을 때까지 앞의 목록이 남는다. 그래서 새 값을 쓰기 전에
     // 부른다. 바꾸면 객체의 다른 필드도 처음부터 다시 가므로 자주 바꾸지 않는다.
     //
+    // who가 Controller면 조종하는 연결에만 그렇게 하고, 그 연결만 처음부터 다시 받는다. 객체마다
+    // 목록은 하나다.
+    //
     // 실패하면 바뀌지 않는다. 바로 앞의 목록으로 되돌리는 것은 실패하지 않는다. 오류: 등록한 객체나
     // 복제 필드가 아니면 NotFound, OutOfMemory.
-    ROCKS_NETREPLICATION_API Result<void> SetInitialOnlyFields(ObjectHandle object,
-                                                               Span<const Guid> fields) noexcept;
+    ROCKS_NETREPLICATION_API Result<void>
+    SetInitialOnlyFields(ObjectHandle object, Span<const Guid> fields,
+                         NetInitialOnlyFor who = NetInitialOnlyFor::Everyone) noexcept;
 
     // 처음에만 보내는 필드(SetInitialOnlyFields와 NetCondition::InitialOnly)의 지금 값을, 이
     // 객체를 아는 연결 모두에 한 번 더 확실히 보낸다. 객체 전체가 처음부터 다시 간다. 그런 필드의
@@ -995,11 +1014,19 @@ private:
         ObjectHandle object{};
         NetFieldMask fields{};
         NetFieldMask wanted{};
+        NetInitialOnlyFor who = NetInitialOnlyFor::Everyone;
+        NetInitialOnlyFor wantedWho = NetInitialOnlyFor::Everyone;
         // 새 값을 담은 패스에 처음부터 다시 보낸다(ResendInitialFields).
         bool resend = false;
 
         bool IsSettled() const noexcept {
-            return !resend && fields == wanted;
+            return !resend && fields == wanted && (fields.IsEmpty() || who == wantedWho);
+        }
+
+        // 바꿔도 조종하는 연결에만 보이는지다.
+        bool IsForController() const noexcept {
+            return !resend && (fields.IsEmpty() || who == NetInitialOnlyFor::Controller) &&
+                   (wanted.IsEmpty() || wantedWho == NetInitialOnlyFor::Controller);
         }
     };
 
@@ -1754,8 +1781,9 @@ private:
     void DescribeRoot(uint32 index, StringBuilderBase& out) const noexcept;
     // 연결이 지금 상태를 모두 확인했는지다.
     bool HasConfirmed(const Connection& connection, uint32 index) const noexcept;
-    // 이 부분의 필드 가운데 InitialOnly이거나 그렇게 정한 것이다.
-    NetFieldMask InitialFieldsOf(const Slot& slot, const NetObjectPart& part) const noexcept;
+    // 이 부분의 필드 가운데 이 연결에 InitialOnly이거나 그렇게 정한 것이다.
+    NetFieldMask InitialFieldsOf(uint32 connection, const Slot& slot,
+                                 const NetObjectPart& part) const noexcept;
 
     // 까닭이다(NetServerReplicationWhy.cpp — 7.31절). 판정이 쓰는 함수로 구한다. IsSending()이면
     // 필터를 묻는 중이라 반쯤 고친 상태일 수 있으므로 읽지 않는다.

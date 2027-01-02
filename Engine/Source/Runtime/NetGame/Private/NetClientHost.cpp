@@ -533,7 +533,8 @@ void NetClientHost::WithPrediction(NetStepSubsystem& steps, Function&& function)
                                      .replication = receiver_->PredictedReplication(),
                                      .references = references,
                                      .stepSeconds = stepSeconds_,
-                                     .stats = Stats()};
+                                     .stats = Stats(),
+                                     .receiver = receiver_};
     function(scene);
 }
 

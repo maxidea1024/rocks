@@ -86,6 +86,16 @@ Result<Transform> WorldOf(World& world, const ReceivedPlacement& placement) noex
     });
 }
 
+bool IsAmong(Span<const ObjectHandle> objects, ObjectHandle object) noexcept {
+    for (const ObjectHandle each : objects) {
+        if (each == object) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 double SpeedOf(const Vec3d& velocity) noexcept {
     return velocity.IsFinite() ? velocity.Length() : 0.0;
 }
@@ -347,6 +357,55 @@ void NetWorldReceiver::PrepareSpawn(NetObjectId id, ObjectHandle root) noexcept 
     }
 }
 
+bool NetWorldReceiver::IsSelfMoved(ObjectHandle actor) const noexcept {
+    return IsAmong(Span<const ObjectHandle>(selfMoved_, selfMovedCount_), actor);
+}
+
+void NetWorldReceiver::SetSelfMoved(Span<const ObjectHandle> actors) noexcept {
+    ROCKS_ASSERT(actors.Size() <= NetMaxInputMembers);
+    ObjectHandle before[NetMaxInputMembers];
+    const usize count = selfMovedCount_;
+    for (usize at = 0; at < count; ++at) {
+        before[at] = selfMoved_[at];
+    }
+
+    // 아래에서 게임 코드가 돌 수 있으므로 먼저 바꾼다.
+    selfMovedCount_ = actors.Size();
+    for (usize at = 0; at < actors.Size(); ++at) {
+        selfMoved_[at] = actors[at];
+    }
+
+    for (usize at = 0; at < count; ++at) {
+        if (!IsSelfMoved(before[at])) {
+            FollowSelfMoved(before[at], false);
+        }
+    }
+
+    const Span<const ObjectHandle> known(before, count);
+    for (const ObjectHandle actor : actors) {
+        if (!IsAmong(known, actor)) {
+            FollowSelfMoved(actor, true);
+        }
+    }
+}
+
+void NetWorldReceiver::FollowSelfMoved(ObjectHandle actor, bool isSelfMoved) noexcept {
+    const Received* entry = received_.Find(actor);
+    ReceivedState state;
+    if (entry == nullptr || !entry->placed || !ReadPlacement(*entry, state) ||
+        !state.placement.Follows() || state.placement.mode != NetPlacementMode::World) {
+        return;
+    }
+
+    const NetObjectId id = entry->id;
+    const bool isStale = entry->follows != state.placement.follows;
+    (void)world_.SetActorMovedByServer(actor, !isSelfMoved);
+    // 조종이 끝났다는 것보다 서버의 자리가 먼저 왔으면 그때 놓지 않았다.
+    if (!isSelfMoved && isStale) {
+        replication_->RequestPlace(id);
+    }
+}
+
 bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
     SettleSavedParts(id, root); // 통지를 받은 코드가 바꿀 수 있으므로 그 뒤에 찾는다
     Received* entry = received_.Find(root);
@@ -378,6 +437,14 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
         return true;
     }
 
+    // 이쪽이 예측하며 옮긴다. 떼는 것만 서버를 따른다.
+    const bool isSelfMoved =
+        follows && placement.mode == NetPlacementMode::World && IsSelfMoved(root);
+    if (isSelfMoved && entry->placed && ParentOf(world_, RootOf(world_, root)).IsNull()) {
+        (void)world_.SetActorMovedByServer(root, false);
+        return true;
+    }
+
     // 서버가 옮기는 것으로 바꾸면 body의 속도가 없어지므로 먼저 읽는다.
     auto moving = world_.With<Actor>(root, [](Actor& value) noexcept { return value.Velocity(); });
     const double speed = math::Max(moving ? SpeedOf(moving.Value()) : 0.0, SpeedOf(state.velocity));
@@ -398,7 +465,7 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
     entry->companionPlace = CompanionPlace::Of(placement);
     entry->follows = placement.follows;
     entry->teleports = placement.teleports;
-    if (!follows) {
+    if (!follows || isSelfMoved) {
         (void)world_.SetActorMovedByServer(root, false);
     }
 

@@ -195,12 +195,18 @@ void NetWorldReplication::SyncPlayer(uint32 connection, ObjectHandle controller,
         // 그사이 다른 연결이 조종하기 시작했으면 그대로 둔다.
         const NetObjectId id = link.controlled[at];
         if (!contains(objects, count, id) && replication_.ControllerOf(id) == connection) {
+            placements_.SetMovedByController(replication_.Parts(id)[0].object, false);
             (void)replication_.SetController(id, 0);
         }
     }
 
     for (uint32 at = 0; at < count; ++at) {
         if (!contains(link.controlled, link.controlledCount, objects[at])) {
+            // 다른 연결이 조종하던 것이면 그쪽이 서버의 자리로 돌아간다. 다음 스텝이 다시 정한다.
+            if (replication_.ControllerOf(objects[at]) != 0) {
+                placements_.SetMovedByController(replication_.Parts(objects[at])[0].object, false);
+            }
+
             (void)replication_.SetController(objects[at], connection);
         }
     }

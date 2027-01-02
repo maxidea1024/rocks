@@ -11,6 +11,8 @@
 
 namespace rocks::net {
 
+class NetWorldReceiver;
+
 // 예측이 틀린 필드 하나다(Docs/Design/GameNetworking 9.28절). 진단에 쓴다.
 struct NetPredictionMiss {
     NetTick tick{};
@@ -41,6 +43,8 @@ public:
         NetReferenceCodec& references;
         double stepSeconds = 0.0;
         NetStatBlock* stats = nullptr;
+        // 이쪽이 루트를 옮기는 Actor를 알린다. null이면 알리지 않는다.
+        NetWorldReceiver* receiver = nullptr;
     };
 
     void SetSettings(const NetPredictionSettings& settings) noexcept {
@@ -102,6 +106,8 @@ private:
         return cells_[tick.value % NetInputHistoryTicks];
     }
 
+    // 지금 구성원 가운데 루트를 옮기는 것을 receiver에 알린다.
+    void TellSelfMoved(Scene& scene) const noexcept;
     static NetStepContext StepAt(const Scene& scene, NetTick tick, NetStepFlags flags) noexcept;
     // 구성원들의 지금 값을 tick의 것으로 적는다. 보내는 정밀도로 줄인 값을 객체에 되쓴다.
     void Record(Scene& scene, NetTick tick, bool isReal) noexcept;

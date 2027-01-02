@@ -44,7 +44,7 @@ public:
     // object를 스텝에 넣는다. Actor나 Component의 OnStart에서 부른다. 객체가 파괴되면 저절로
     // 풀리고, 꺼진 동안에는 돌지 않는다. 스텝 안에서 등록한 것은 다음 스텝부터 돈다. 오류: 이미
     // 등록했으면 AlreadyExists, InputType이 등록된 타입이 아니면 NotFound, NetInput struct가 아니면
-    // InvalidArgument, 할당 실패.
+    // InvalidArgument, MovesRoot가 참인데 루트를 물리로 시뮬레이션하면 Unsupported, 할당 실패.
     template <typename T>
     Result<void> Register(T& object) noexcept {
         static_assert(IsBaseOfV<NetSteppable, T>, "Only a NetSteppable can be registered");
@@ -61,7 +61,7 @@ public:
             });
             return visited && visited.Value();
         };
-        return Add(object.Handle(), object.InputType(), visit);
+        return Add(object.Handle(), object.InputType(), object.MovesRoot(), visit);
     }
 
     // 등록하지 않았으면 아무 일도 없다.
@@ -72,6 +72,10 @@ public:
     // 등록할 때의 입력 타입이다. 입력이 없으면 빈 것이고, 등록하지 않았으면 null이다. 등록을 바꿀
     // 때까지 유효하다.
     const TypeId* FindInputType(ObjectHandle object) const noexcept;
+
+    // object가 루트를 옮기는 Actor다(NetSteppable::MovesRoot). 옮기지 않거나 등록하지 않았으면
+    // null이다.
+    ObjectHandle FindMovedRoot(ObjectHandle object) const noexcept;
 
     // actor와 그 Component 가운데 등록한 것을 등록한 차례로 준다. function은
     // void(ObjectHandle, TypeId inputType) noexcept이고, 도는 동안 등록을 바꾸지 않는다.
@@ -132,6 +136,7 @@ private:
         uint64 order = 0;   // 등록한 차례다
         uint64 ranStep = 0; // 마지막으로 돈 스텝의 serial_이다
         uint32 nextOfActor = NoEntry;
+        bool movesRoot = false;
         bool removed = false;
     };
 
@@ -144,7 +149,8 @@ private:
     static Result<void> RunSimulate(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunCapture(World& world, const TickContext& context, void* user) noexcept;
 
-    Result<void> Add(ObjectHandle object, NetInputType input, Visit visit) noexcept;
+    Result<void> Add(ObjectHandle object, NetInputType input, bool movesRoot, Visit visit) noexcept;
+    bool IsRootSimulated(ObjectHandle actor) const noexcept;
     const Entry* Find(ObjectHandle object) const noexcept;
     Entry* Find(ObjectHandle object) noexcept;
     Result<void> Link(uint32 at) noexcept;

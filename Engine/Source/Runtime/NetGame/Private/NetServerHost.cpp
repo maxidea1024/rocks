@@ -554,14 +554,29 @@ void NetServerHost::ListControlled(const Entry& entry) noexcept {
     controlled_.Clear();
     const auto pawn = world_->With<PlayerController>(
         ControllerOf(entry), [](PlayerController& value) noexcept { return value.PawnHandle(); });
-    // 메모리가 모자라 빠진 것은 이번만 묶음을 떠난다.
+    uint64 bits = 0;
+    const NetServerReplication& replication = replication_->Replication();
+    const auto add = [&](ObjectHandle actor) noexcept {
+        const uint64 more = replication.PredictedBitsOf(replication.Find(actor));
+        if (bits + more <= NetMaxGroupStateBits) {
+            bits += more;
+            // 메모리가 모자라 빠진 것은 이번만 묶음을 떠난다.
+            (void)controlled_.TryPushBack(actor);
+        } else if (!toldTooLarge_.Contains(actor) && toldTooLarge_.TryPushBack(actor)) {
+            Log::Error(
+                LogNetGame,
+                "Actor #{Slot} is not predicted by its player: its Predicted fields can take "
+                "{Bits} bits, and {Used} of the {Most} bits of the player are in use",
+                actor.slot, more, bits, NetMaxGroupStateBits);
+        }
+    };
     if (pawn && !pawn.Value().IsNull()) {
-        (void)controlled_.TryPushBack(pawn.Value());
+        add(pawn.Value());
     }
 
     for (const ObjectHandle actor : predicted_) {
         if (replication_->OwnerConnectionOf(actor) == entry.link && !controlled_.Contains(actor)) {
-            (void)controlled_.TryPushBack(actor);
+            add(actor);
         }
     }
 }
@@ -574,6 +589,12 @@ void NetServerHost::PrepareInputs() noexcept {
     for (usize index = predicted_.Size(); index-- > 0;) {
         if (!world_->HasActor(predicted_[index])) {
             (void)predicted_.TryRemoveAt(index);
+        }
+    }
+
+    for (usize index = toldTooLarge_.Size(); index-- > 0;) {
+        if (!world_->HasActor(toldTooLarge_[index])) {
+            (void)toldTooLarge_.TryRemoveAt(index);
         }
     }
 
@@ -591,6 +612,10 @@ void NetServerHost::PrepareInputs() noexcept {
         inputs.SetMaxRepeat(maxRepeat);
         if (steps != nullptr) {
             entry.control.Sync(*steps, controlled_.View(), replication_->Types().Table(), inputs);
+            for (const ObjectHandle actor : controlled_) {
+                replication_->Placements().SetMovedByController(
+                    actor, entry.control.MovesRootOf(*steps, actor));
+            }
         }
 
         entry.ticks->Run(ranTick_, receiveNs_, {.references = &references});

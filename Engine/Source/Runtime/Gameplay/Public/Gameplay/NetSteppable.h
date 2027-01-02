@@ -131,6 +131,14 @@ public:
 
     virtual void NetStep(const NetStepContext& context) noexcept = 0;
 
+    // NetStep이 Actor의 루트를 옮기는지다. 참이면 위치, 회전, 속도를 Predicted 필드로 갖고
+    // CaptureState와 RestoreState에서 루트와 주고받는다. 세션에서는 조종하는 클라이언트가 서버의
+    // 위치를 따르지 않고 스스로 옮긴다. 루트가 다른 것에 붙어 있는 동안에는 서버의 자리를 따른다.
+    // 등록할 때 한 번 묻는다.
+    virtual bool MovesRoot() const noexcept {
+        return false;
+    }
+
     // 실제 상태를 Predicted 필드에 옮긴다. 스텝의 끝, 물리가 돈 뒤에 불린다.
     virtual void CaptureState() noexcept {
     }

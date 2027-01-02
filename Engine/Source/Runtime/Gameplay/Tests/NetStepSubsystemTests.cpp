@@ -8,6 +8,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldTypes.h>
 #include <stdio.h>
@@ -82,8 +83,17 @@ struct Steps : public NetSteppable {
         Record(tag, 'c');
     }
 
+    void RestoreState() noexcept override {
+        Record(tag, 'r');
+    }
+
+    bool MovesRoot() const noexcept override {
+        return movesRoot;
+    }
+
     char tag = '?';
     NetInputType inputType = NetInputType::Of<InputMove>();
+    bool movesRoot = false;
     bool jump = false;
     uint32 jumps = 0;
     float forward = 0.0f;
@@ -127,6 +137,22 @@ public:
     }
 };
 
+// 물리를 돌리지 않고 시뮬레이션한다고 답한다.
+class SimulatedBody final : public PrimitiveComponent {
+    ROCKS_NATIVE_TYPE(SimulatedBody, PrimitiveComponent, 0x15e8c07bd32f4a96ull,
+                      0xbf4702d96c81ea35ull)
+
+public:
+    explicit SimulatedBody(Allocator& allocator) noexcept : PrimitiveComponent(allocator) {
+    }
+
+    bool IsSimulatingPhysics() const noexcept override {
+        return simulates;
+    }
+
+    bool simulates = true;
+};
+
 struct Fixture {
     explicit Fixture(bool hasAuthority = true) noexcept
         : types(allocator), modules(types, allocator) {
@@ -137,6 +163,7 @@ struct Fixture {
         Keep(GeneratedType<reflection_fixture::InputPress>::Register(types));
         Keep(RegisterNativeClass<StepActor>(types));
         Keep(RegisterNativeClass<StepPart>(types));
+        Keep(RegisterNativeClass<SimulatedBody>(types));
         subsystems[0] = NetStepSubsystem::Type();
         WorldDesc desc;
         desc.name = "Steps";
@@ -193,7 +220,7 @@ struct Fixture {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
-    TypeRegistrationToken tokens[5];
+    TypeRegistrationToken tokens[6];
     uint32 tokenCount = 0;
     WorldSubsystemType subsystems[1];
     UniquePtr<World> world;
@@ -225,11 +252,15 @@ struct Driver final : public NetStepDriver {
 
     void EndStep(NetStepSubsystem&, const TickContext&) noexcept override {
         ++ends;
+        if (recordsEnd) {
+            Record('.', 'e');
+        }
     }
 
     ObjectHandle group;
     uint32 calls = 0;
     uint32 ends = 0;
+    bool recordsEnd = false;
     bool ran = false;
     bool runsRest = true;
 };
@@ -411,6 +442,73 @@ TEST(NetStep_StartsWhatTheSessionRegistersInTheNextStep) {
     fixture.Tick();
     CHECK(LogIs("AnBpBnAxBxAcBc"));
     fixture.steps->SetDriver(nullptr);
+}
+
+// 어긋난 예측을 고치는 세션은 이미 돈 객체를 다시 돌리고 상태를 담고 놓는다.
+TEST(NetStep_RunsAgainForTheSession) {
+    Fixture fixture;
+    const ObjectHandle mine = fixture.Spawn('A');
+    const ObjectHandle other = fixture.Spawn('B');
+    fixture.Tick();
+    Driver driver;
+    driver.group = mine;
+    driver.recordsEnd = true;
+    fixture.steps->SetDriver(&driver);
+    ClearLog();
+    fixture.Tick(2.0);
+    // 모두의 상태를 담은 뒤에 끝을 알린다.
+    CHECK(LogIs("AnBpBnAxBxAcBc.eAnBpBnAxBxAcBc.e"));
+    CHECK((driver.calls == 2 && driver.ends == 2));
+
+    const NetStepContext again{.tick = 7, .flags = NetStepFlags::Resimulating};
+    CHECK(!fixture.steps->Step(mine, again));
+    for (uint32 tick = 0; tick < 2; ++tick) {
+        fixture.steps->BeginRerun();
+        CHECK(fixture.steps->ResetInput(mine, GeneratedType<InputMove>::Id()) != nullptr);
+        CHECK(fixture.steps->Step(mine, again));
+        CHECK(!fixture.steps->Step(mine, again));
+        CHECK((fixture.steps->Capture(mine) && fixture.steps->Restore(mine)));
+    }
+
+    CHECK(LogIs("AnAcArAnAcAr"));
+    CHECK(fixture.world->With<StepActor>(
+        mine, [](StepActor& actor) noexcept { CHECK(actor.last.tick == 7); }));
+
+    CHECK(fixture.world->With<StepActor>(
+        other, [](StepActor& value) noexcept { return value.SetEnabled(false); }));
+    fixture.steps->BeginRerun();
+    CHECK((!fixture.steps->Capture(other) && !fixture.steps->Restore(other)));
+    fixture.steps->Unregister(mine);
+    CHECK((!fixture.steps->Capture(mine) && !fixture.steps->Restore(mine)));
+    CHECK(LogIs(""));
+    fixture.steps->SetDriver(nullptr);
+}
+
+// 루트를 옮기는 것은 등록할 때 정하고, 물리가 옮기는 루트는 받지 않는다.
+TEST(NetStep_KnowsWhoMovesTheRoot) {
+    Fixture fixture;
+    const ObjectHandle actor = fixture.Spawn('A', false);
+    const ObjectHandle part = fixture.AddPart(actor, 'b');
+    const auto add = [&]() noexcept {
+        auto added = fixture.world->With<StepActor>(actor, [&](StepActor& value) noexcept {
+            value.movesRoot = true;
+            return fixture.steps->Register(value);
+        });
+        return added ? ErrorCode::None : added.Error();
+    };
+    auto body = fixture.world->AddComponent<SimulatedBody>(actor);
+    REQUIRE(body);
+    CHECK(fixture.world->With<StepActor>(
+        actor, [&](StepActor& value) noexcept { return value.SetRootComponent(body.Value()); }));
+    CHECK(add() == ErrorCode::Unsupported);
+    CHECK(!fixture.steps->IsRegistered(actor));
+    CHECK(fixture.world->With<SimulatedBody>(
+        body.Value(), [](SimulatedBody& value) noexcept { value.simulates = false; }));
+    CHECK(add() == ErrorCode::None);
+    CHECK(fixture.steps->FindMovedRoot(actor) == actor);
+    CHECK((fixture.steps->IsRegistered(part) && fixture.steps->FindMovedRoot(part).IsNull()));
+    fixture.steps->Unregister(actor);
+    CHECK(fixture.steps->FindMovedRoot(actor).IsNull());
 }
 
 // 스텝 안에서 파괴된 것은 그 뒤로 돌지 않는다.

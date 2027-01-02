@@ -5,6 +5,7 @@
 #include <Object/TypeRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::NetStepSubsystem)
 
@@ -100,7 +101,22 @@ Result<void> NetStepSubsystem::Link(uint32 at) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> NetStepSubsystem::Add(ObjectHandle object, NetInputType input, Visit visit) noexcept {
+ObjectHandle NetStepSubsystem::FindMovedRoot(ObjectHandle object) const noexcept {
+    const Entry* entry = Find(object);
+    return entry != nullptr && entry->movesRoot ? entry->actor : ObjectHandle{};
+}
+
+bool NetStepSubsystem::IsRootSimulated(ObjectHandle actor) const noexcept {
+    const auto root = world_->With<Actor>(
+        actor, [](const Actor& value) noexcept { return value.RootComponent(); });
+    const auto simulated = world_->With<PrimitiveComponent>(
+        root ? root.Value() : ObjectHandle{},
+        [](const PrimitiveComponent& value) noexcept { return value.IsSimulatingPhysics(); });
+    return simulated && simulated.Value();
+}
+
+Result<void> NetStepSubsystem::Add(ObjectHandle object, NetInputType input, bool movesRoot,
+                                   Visit visit) noexcept {
     if (world_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -114,6 +130,7 @@ Result<void> NetStepSubsystem::Add(ObjectHandle object, NetInputType input, Visi
     entry.visit = visit;
     entry.inputType = input.id;
     entry.order = nextOrder_;
+    entry.movesRoot = movesRoot;
     if (world_->HasActor(object)) {
         entry.actor = object;
     } else {
@@ -124,6 +141,14 @@ Result<void> NetStepSubsystem::Add(ObjectHandle object, NetInputType input, Visi
         }
 
         entry.actor = owner.Value();
+    }
+
+    if (movesRoot && IsRootSimulated(entry.actor)) {
+        Log::Error(LogGameplay,
+                   "Actor #{Slot} simulates the physics of its root, so a NetSteppable cannot move "
+                   "it. Turn the simulation off before the object is registered",
+                   entry.actor.slot);
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     if (input.id != TypeId{}) {

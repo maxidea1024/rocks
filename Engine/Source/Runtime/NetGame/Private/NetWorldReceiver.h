@@ -115,6 +115,11 @@ public:
         return *replication_;
     }
 
+    // 이쪽이 조종하며 루트를 옮기는 Actor다(NetSteppable::MovesRoot). 여기 있는 동안 서버의 월드
+    // 자리를 따르지 않고, 빠지면 서버의 자리로 돌아간다. 스텝마다 부른다.
+    // NetMaxInputMembers개까지다.
+    void SetSelfMoved(Span<const ObjectHandle> actors) noexcept;
+
     // 예측을 바로잡을 때 쓴다(NetClientPrediction).
     NetClientReplication& PredictedReplication() noexcept {
         return *replication_;
@@ -457,6 +462,9 @@ private:
     // 이쪽 코드가 더했지만 서버가 복제할 component인지다.
     bool IsLocalCopy(ObjectHandle actor, ObjectHandle component) const noexcept;
     // 서버에 없는 복제 클래스와, 이쪽 코드가 없앤 받은 객체를 타입마다 한 번 알린다.
+    bool IsSelfMoved(ObjectHandle actor) const noexcept;
+    // SetSelfMoved에서 들거나 빠졌다.
+    void FollowSelfMoved(ObjectHandle actor, bool isSelfMoved) noexcept;
     void CheckLocal(ObjectHandle actor) noexcept;
     void WarnLocal(ObjectHandle object) noexcept;
     void WarnDestroyed(ObjectHandle object) noexcept;
@@ -468,6 +476,9 @@ private:
     NetPrefabSource* prefabs_ = &prefabStore_;
     // 받은 Actor다. 서버가 놓거나 없앨 때까지 있다. 이쪽 게임이 먼저 없애도 그렇다.
     HashMap<ObjectHandle, Received> received_;
+    // SetSelfMoved의 것이다.
+    ObjectHandle selfMoved_[NetMaxInputMembers];
+    usize selfMovedCount_ = 0;
     // Adopt가 쓰는 자리다.
     Array<NetBasePart> baseParts_;
     // SpawnFromPrefab이 쓰는 자리다.

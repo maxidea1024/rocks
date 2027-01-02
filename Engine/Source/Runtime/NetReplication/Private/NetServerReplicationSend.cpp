@@ -300,7 +300,10 @@ NetFieldMask NetServerReplication::VisibleFields(uint32 number, const Slot& slot
         }
 
         for (const InitialOnlyFields& entry : slot.options->initialOnly) {
-            fields = !first && entry.object == part.object ? Without(fields, entry.fields) : fields;
+            const bool applies =
+                entry.object == part.object && !first &&
+                (entry.who == NetInitialOnlyFor::Everyone || slot.controller == number);
+            fields = applies ? Without(fields, entry.fields) : fields;
         }
     }
 

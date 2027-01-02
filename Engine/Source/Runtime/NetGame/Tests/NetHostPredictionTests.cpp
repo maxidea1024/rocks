@@ -1,11 +1,13 @@
 #include "NetGameRpcTestSupport.h"
+#include "NetPlacementTestSupport.h"
 
 #include <Core/Assert.h>
 #include <Gameplay/NetStepSubsystem.h>
 #include <NetGame/NetGameStats.h>
 #include <ReflectionTestFixtures/NetInputFixture.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
-#include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <WorldTestFixtures/PredictedActorFixture.generated.h>
 
 // 두 엔진에서 클라이언트의 예측이 서버와 맞는지, 어긋나면 한 번에 고쳐지는지다(Docs/Design/
 // GameNetworking 9.22·9.23절). 무엇을 견줄지의 계산은 NetPredictionPlan의 시험이 본다.
@@ -94,11 +96,88 @@ public:
     NetHost* leaves = nullptr;
 };
 
+// 루트를 스스로 옮긴다. 다른 것에 붙어 있는 동안에는 가만히 있는다.
+class RootRunner final : public PredictedActor, public NetSteppable {
+    ROCKS_NATIVE_TYPE(RootRunner, PredictedActor, 0x7be9d1024cf583a6ull, 0x94c0ea5731db2f68ull)
+
+public:
+    explicit RootRunner(Allocator& allocator) noexcept : PredictedActor(allocator) {
+    }
+
+    void OnStart() noexcept override {
+        CHECK(GetWorld().GetSubsystem<NetStepSubsystem>()->Register(*this));
+    }
+
+    NetInputType InputType() const noexcept override {
+        return NetInputType::Of<InputMove>();
+    }
+
+    void ProduceInput(void* input) noexcept override {
+        static_cast<InputMove*>(input)->forward = 1.0f;
+    }
+
+    bool MovesRoot() const noexcept override {
+        return true;
+    }
+
+    void NetStep(const NetStepContext& context) noexcept override {
+        last = context.tick;
+        if (!isFrozen && IsLoose()) {
+            MoveTo(ActorLocation() +
+                   Vec3d(static_cast<double>(context.Input<InputMove>().forward) * 0.137, 0, 0));
+        }
+    }
+
+    void CaptureState() noexcept override {
+        place = ActorLocation();
+        places[last % NoteCount] = place;
+    }
+
+    void RestoreState() noexcept override {
+        if (IsLoose()) {
+            MoveTo(place);
+        }
+    }
+
+    bool IsLoose() noexcept {
+        return ParentOf(GetWorld(), RootComponent()).IsNull();
+    }
+
+    void MoveTo(const Vec3d& location) noexcept {
+        MoveComponent(GetWorld(), RootComponent(), location);
+    }
+
+    Vec3d places[NoteCount];
+    uint64 last = 0;
+    bool isFrozen = false;
+};
+
+// 상태가 커서 묶음에 들지 못한다.
+class LargeRunner final : public world_fixture::LargePredictedActor, public NetSteppable {
+    ROCKS_NATIVE_TYPE(LargeRunner, world_fixture::LargePredictedActor, 0x2ad8730fe61b94c5ull,
+                      0xc96e15f84da073b2ull)
+
+public:
+    explicit LargeRunner(Allocator& allocator) noexcept : LargePredictedActor(allocator) {
+    }
+
+    void OnStart() noexcept override {
+        CHECK(GetWorld().GetSubsystem<NetStepSubsystem>()->Register(*this));
+    }
+
+    void NetStep(const NetStepContext& context) noexcept override {
+        last = context.tick;
+    }
+
+    uint64 last = 0;
+};
+
 Result<void> RegisterRunnerTypes(TypeRegistry& types) noexcept {
     CHECK(GeneratedType<reflection_fixture::ReplicatedStance>::Register(types));
     CHECK(GeneratedType<InputMove>::Register(types));
-    CHECK(GeneratedType<PredictedActor>::Register(types));
     CHECK(RegisterNativeClass<Runner>(types));
+    CHECK(RegisterNativeClass<RootRunner>(types));
+    CHECK(RegisterNativeClass<LargeRunner>(types));
     return RegisterTestTypes(types);
 }
 
@@ -217,6 +296,80 @@ TEST(NetHostPrediction_ARerunMayLeaveTheServer) {
         return 0u;
     });
     games.ExpectClosed(NetCloseReason::Quit, false);
+}
+
+// 루트를 옮기는 구성원은 서버의 자리를 따르지 않는다. 묶음을 떠나면 서버의 자리로 돌아간다.
+TEST(NetHostPrediction_MovesItsOwnRoot) {
+    PredictionGames games;
+    rules = &games.server.state;
+    World& server = *games.server.Current();
+    World& client = *games.client.Current();
+    const ObjectHandle actor =
+        SpawnReplicated<RootRunner>(games.server, ControllerAt(games.server, 0));
+    REQUIRE(games.RunUntil([&]() noexcept { return !games.Remote(actor).IsNull(); }));
+    const ObjectHandle mine = games.Remote(actor);
+    games.Run(Second);
+    CHECK(client.IsActorMovedByServer(mine));
+
+    const auto agrees = [&]() noexcept {
+        bool same = true;
+        CHECK(server.With<RootRunner>(actor, [&](RootRunner& theirs) noexcept {
+            CHECK(client.With<RootRunner>(mine, [&](RootRunner& ours) noexcept {
+                same = ours.last > theirs.last;
+                for (uint32 back = 0; back < Second; ++back) {
+                    const uint64 at = (theirs.last - back) % NoteCount;
+                    same = same && ours.places[at] == theirs.places[at];
+                }
+            }));
+        }));
+        return same;
+    };
+    CHECK(games.server.Host().AddToPredictionGroup(actor));
+    games.Run(3 * Second);
+    CHECK(!client.IsActorMovedByServer(mine));
+    CHECK(agrees());
+    const double corrections = games.Count(StatPredictCorrections);
+    games.Run(3 * Second);
+    CHECK(agrees());
+    CHECK(games.Count(StatPredictCorrections) == corrections);
+
+    // 붙어 있는 동안에는 서버의 자리를 따르고 떼면 다시 스스로 옮긴다.
+    const ObjectHandle carrier = SpawnReplicated<world_fixture::PlacedActor>(games.server);
+    REQUIRE(games.RunUntil([&]() noexcept { return !games.Remote(carrier).IsNull(); }));
+    AttachActor(server, actor, RootOf(server, carrier));
+    games.Run(Second);
+    CHECK(client.IsActorMovedByServer(mine));
+    CHECK(ParentOf(client, RootOf(client, mine)) == RootOf(client, games.Remote(carrier)));
+    DetachActor(server, actor);
+    games.Run(3 * Second);
+    CHECK(!client.IsActorMovedByServer(mine));
+    CHECK(ParentOf(client, RootOf(client, mine)).IsNull());
+    CHECK(agrees());
+
+    // 서버는 멈춘 채 묶음에서 빠진다. 그 뒤로 이동이 없어도 앞서 간 만큼 돌아온다.
+    CHECK(
+        server.With<RootRunner>(actor, [](RootRunner& value) noexcept { value.isFrozen = true; }));
+    games.server.Host().RemoveFromPredictionGroup(actor);
+    games.Run(Second);
+    CHECK(client.IsActorMovedByServer(mine));
+    CHECK(IsNear(LocationOf(client, mine), LocationOf(server, actor), 0.1));
+}
+
+// 예측하는 상태가 한 패킷에 들지 않는 것은 서버만 돌린다.
+TEST(NetHostPrediction_LeavesOutWhatIsTooLarge) {
+    PredictionGames games;
+    rules = &games.server.state;
+    const ObjectHandle large =
+        SpawnReplicated<LargeRunner>(games.server, ControllerAt(games.server, 0));
+    CHECK(games.server.Host().AddToPredictionGroup(large));
+    REQUIRE(games.RunUntil([&]() noexcept { return !games.Remote(large).IsNull(); }));
+    games.Run(2 * Second);
+    CHECK(games.server.Current()->With<LargeRunner>(
+        large, [](LargeRunner& value) noexcept { CHECK(value.last != 0); }));
+    CHECK(games.client.Current()->With<LargeRunner>(
+        games.Remote(large), [](LargeRunner& value) noexcept { CHECK(value.last == 0); }));
+    // 나머지는 그대로 예측한다.
+    CHECK(games.AgreesOn(Second));
 }
 
 } // namespace rocks::net::test::net_host_prediction_tests_file

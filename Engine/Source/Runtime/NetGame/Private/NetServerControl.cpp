@@ -121,6 +121,18 @@ void NetServerControl::Run(NetStepSubsystem& steps, const NetInputGroup& inputs,
     }
 }
 
+bool NetServerControl::MovesRootOf(const NetStepSubsystem& steps,
+                                   ObjectHandle actor) const noexcept {
+    for (const Member& member : members_) {
+        if (member.hasSlot && member.actor == actor &&
+            steps.FindMovedRoot(member.object) == actor) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void NetServerControl::EndStep(NetStepSubsystem& steps, const NetServerReplication& replication,
                                const NetSchemaTable& schemas, ObjectRegistry& registry,
                                const ObjectAccessContext& access) noexcept {

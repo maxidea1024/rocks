@@ -144,27 +144,6 @@ public:
     ROCKS_PROPERTY() SoftEntityId saved;
 };
 
-// 조종하는 쪽이 예측하는 필드를 둔다. 시험이 이것에서 파생해 스텝을 넣는다.
-ROCKS_CLASS()
-class PredictedActor : public Actor {
-    ROCKS_GENERATED_BODY()
-
-public:
-    explicit PredictedActor(Allocator& allocator) noexcept : Actor(allocator) {
-        PrimaryReplication().filter = NetFilterKind::Always;
-    }
-
-    ROCKS_PROPERTY(Replicated, Predicted, NetPrecision = 0.01) Vec3d place;
-    ROCKS_PROPERTY(Replicated, Predicted, OnReplicated = "OnCharge") int32 charge = 0;
-
-    ROCKS_NATIVE() int32 chargeCalls = 0;
-
-private:
-    void OnCharge() noexcept {
-        ++chargeCalls;
-    }
-};
-
 // Actor와 함께 복제하는 소유 객체다(6.23절 — Component가 아니다).
 ROCKS_CLASS()
 class ReplicatedItem final : public Object {
