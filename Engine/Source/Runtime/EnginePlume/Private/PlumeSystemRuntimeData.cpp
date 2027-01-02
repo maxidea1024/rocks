@@ -621,9 +621,6 @@ Result<UniquePtr<PlumePortRuntime>> RuntimePort(const PlumeSystemRuntimeInput& i
     return PortResult::Failure(error);
 }
 
-// 포트 근원마다 실행 객체를 만들어 portRuntimes·portTable(근원 차례 — User 자리 null)과
-// userPortRuntimes·userPorts(User 근원 차례)에 둔다(9.10.7절). Object 근원은 쿠킹 portObjects의
-// 같은 차례 객체, User 근원은 같은 이름 DataPort User 매개변수의 기본 객체로 만든다.
 // 쿠킹한 컬렉션 표와 시스템 override를 본다(12.12.5절). parameterCollections는 쿠킹이 채우므로
 // 에디터 객체에서는 비어 있고 그때는 보지 않는다. 있으면 수·id(패키지 id)가 형식 표와 같아야
 // 한다(a1 쿠킹 검사의 런타임 짝).
@@ -678,6 +675,10 @@ Result<void> RuntimeCollections(const PlumeSystem& system, const PlumeCompiledSy
         compiled.collections.View(), input.name, data.collectionOverrides, nullptr);
 }
 
+// 포트 근원마다 실행 객체를 만들어 portRuntimes·portTable(근원 차례 — User 자리 null)과
+// userPortRuntimes·userPorts(User 근원 차례)에 둔다(9.10.7절). Object 근원은 쿠킹 portObjects의
+// 같은 차례 객체, User 근원은 같은 이름 DataPort User 매개변수의 기본 객체로 만든다. Collection
+// 근원 자리는 비어 있다(인스턴스가 묶은 저장소가 준다 — 12.12.6절).
 Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemData& compiled,
                           const PlumeSystemRuntimeInput& input,
                           PlumeSystemRuntimeData& out) noexcept {
