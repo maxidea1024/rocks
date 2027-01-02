@@ -15,10 +15,10 @@
 // render target에 그리는 canvas의 시험이다(Docs/Design/ScreenCanvas 7장): 적고 되풀이하기, 에셋과
 // 글리프를 기다리기, 거절하는 것. 줄의 순서와 취소는 RenderTargetPassesTests가 보고, 그린 픽셀은
 // Sandbox 화면이 본다.
+namespace screen_canvas_target_tests_file {
+
 using namespace rocks;
 using namespace rocks::screen_canvas_tests;
-
-namespace screen_canvas_target_tests_file {
 
 template <class T>
 bool SameRecords(Span<const T> a, Span<const T> b) noexcept {
@@ -85,11 +85,8 @@ struct TargetBench : CanvasBench {
     ScreenCanvasServices services;
 };
 
-} // namespace screen_canvas_target_tests_file
-
 // 모든 그리기를 되풀이하면 처음과 같은 기록이 나온다. 부른 뒤에 바뀐 값은 보지 않는다.
 TEST(ScreenCanvasDrawing_ReplaysEveryCall) {
-    using namespace screen_canvas_target_tests_file;
     DrawingBench bench;
     char text[] = "ab";
     Vec2 points[] = {Vec2(0, 0), Vec2(10, 3), Vec2(20, 0)};
@@ -133,7 +130,6 @@ TEST(ScreenCanvasDrawing_ReplaysEveryCall) {
 
 // 읽는 중인 그림과 글꼴은 기다림으로 남고, 준비되면 그때의 크기로 나온다.
 TEST(ScreenCanvasDrawing_WaitsForAssets) {
-    using namespace screen_canvas_target_tests_file;
     DrawingBench bench;
     bench.assets.ready = false;
     bench.shaper->pending = true;
@@ -157,7 +153,6 @@ TEST(ScreenCanvasDrawing_WaitsForAssets) {
 
 // 읽지 못한 에셋은 빠뜨리지 않고 오류로 끝낸다. 시점과 플레이어가 있어야 하는 것은 없다.
 TEST(ScreenCanvasDrawing_ReportsWhatTheScreenLeavesOut) {
-    using namespace screen_canvas_target_tests_file;
     {
         DrawingBench bench;
         bench.assets.failed = true;
@@ -181,7 +176,6 @@ TEST(ScreenCanvasDrawing_ReportsWhatTheScreenLeavesOut) {
 
 // 요청은 글리프를 올릴 때까지 기다리고, 대상 크기의 픽셀로 그린다.
 TEST(ScreenCanvasTargetDraw_WaitsForGlyphs) {
-    using namespace screen_canvas_target_tests_file;
     TargetBench bench;
     bench.shaper->pendingGlyphs = true;
     ScreenCanvasTargetDraw request(bench.allocator, *bench.world, Vec2(64, 32));
@@ -207,7 +201,6 @@ TEST(ScreenCanvasTargetDraw_WaitsForGlyphs) {
 
 // 화면은 있는데 글꼴 서비스나 에셋을 읽는 곳이 끝내 없으면, 그것을 쓰는 그림만 끝낸다.
 TEST(ScreenCanvasTargetDraw_GivesUpWithoutServices) {
-    using namespace screen_canvas_target_tests_file;
     const auto lastError = [](TargetBench& bench, ScreenCanvasTargetDraw& request) noexcept {
         for (uint32 frame = 0; frame < ScreenCanvasTargetDraw::MaxScreenWaits; ++frame) {
             CHECK(request.Repaint(bench.services).Error() == ErrorCode::NotReady);
@@ -238,7 +231,6 @@ TEST(ScreenCanvasTargetDraw_GivesUpWithoutServices) {
 
 // 게임 화면이 생기기 전에 부른 그리기는 화면을 기다린다. 끝내 없으면 뒤 요청을 막지 않게 끝낸다.
 TEST(ScreenCanvasTargetDraw_WaitsForTheScreen) {
-    using namespace screen_canvas_target_tests_file;
     TargetBench bench;
     const ScreenCanvasServices screen = bench.services;
     bench.services = {};
@@ -259,7 +251,6 @@ TEST(ScreenCanvasTargetDraw_WaitsForTheScreen) {
 
 // 그리는 대상을 그림으로 쓰면 안다.
 TEST(ScreenCanvasTargetDraw_KnowsWhatItReads) {
-    using namespace screen_canvas_target_tests_file;
     TargetBench bench;
     const RuntimeRenderTargetId runtime{{3, 1}, 1};
     ScreenCanvasTargetDraw request(bench.allocator, *bench.world, Vec2(64, 32));
@@ -275,7 +266,6 @@ TEST(ScreenCanvasTargetDraw_KnowsWhatItReads) {
 
 // 창구가 그리는 함수를 한 번 부르고, 잘못된 그림과 그릴 수 없는 World를 바로 알린다.
 TEST(ScreenCanvasSubsystem_DrawsToRenderTargets) {
-    using namespace screen_canvas_target_tests_file;
     SystemAllocator allocator;
     TypeRegistry types(allocator);
     const WorldSubsystemType subsystems[] = {RenderSceneSubsystem::Type(),
@@ -314,3 +304,5 @@ TEST(ScreenCanvasSubsystem_DrawsToRenderTargets) {
     CHECK(scene->RenderTargets().Release(target.Value()));
     CHECK(world.Shutdown());
 }
+
+} // namespace screen_canvas_target_tests_file
