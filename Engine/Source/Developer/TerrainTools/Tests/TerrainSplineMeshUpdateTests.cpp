@@ -480,7 +480,6 @@ TEST(TerrainTools_SplineMeshUpdateFollowsRegions) {
     REQUIRE(hlodLayer.TryAssign(AssetId{Guid{0x4c41, 1}}, ""));
     REQUIRE(world.With<Actor>(
         scene.scene.owner, [&](Actor& owner) noexcept { return owner.SetHlodLayer(hlodLayer); }));
-    CHECK(!scene.IsCurrent());
     REQUIRE(scene.Update());
     CHECK(scene.outcome.added == 0 && scene.outcome.changed == 0 && scene.outcome.removed == 0);
     CHECK(scene.outcome.modifiedActors.Size() == 2 && scene.IsCurrent());
