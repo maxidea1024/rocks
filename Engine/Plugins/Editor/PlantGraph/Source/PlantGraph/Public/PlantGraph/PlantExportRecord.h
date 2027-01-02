@@ -37,6 +37,8 @@ struct PlantExportRecord {
         : mesh(allocator), skeleton(allocator), physics(allocator), slots(allocator) {
     }
 
+    // 이 기록을 적은 그래프 에셋이다. 다르면 그래프를 복사할 때 따라온 기록이라 쓰지 않는다.
+    ROCKS_PROPERTY() Guid graph;
     ROCKS_PROPERTY() Guid node;
     ROCKS_PROPERTY() SoftObjectRef<Asset> mesh;
     // 아래 둘은 만든 적이 없으면 비었다. 충돌을 꺼 메시에서 떼어 낸 물리 에셋도 남는다.
@@ -47,6 +49,8 @@ struct PlantExportRecord {
     ROCKS_PROPERTY() ContentHash collision {};
     // 내보낸 내용의 해시다. 0이면 마지막 내보내기가 끝나지 못했다.
     ROCKS_PROPERTY() ContentHash fingerprint {};
+    // 쓰고 난 메시 파일의 지문이다. 지금 파일과 다르면 그 뒤에 누가 메시를 저장했다.
+    ROCKS_PROPERTY() ContentHash meshFile {};
 };
 
 } // namespace rocks::plant

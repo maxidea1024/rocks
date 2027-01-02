@@ -53,6 +53,8 @@ inline constexpr Guid PlantGraphEditorColorByGenerationCommand{PlantGraphEditorC
 inline constexpr Guid PlantGraphEditorColorByAgeCommand{PlantGraphEditorCommandDomain, 23};
 inline constexpr Guid PlantGraphEditorColorByLightCommand{PlantGraphEditorCommandDomain, 24};
 inline constexpr Guid PlantGraphEditorColorByEthyleneCommand{PlantGraphEditorCommandDomain, 25};
+// 내보내기 창을 연다.
+inline constexpr Guid PlantGraphEditorExportCommand{PlantGraphEditorCommandDomain, 26};
 
 inline constexpr StringView PlantGraphEditorToolBarName = "AssetEditor.PlantGraphEditor.ToolBar";
 inline constexpr StringView PlantGraphEditorPlantSection = "Plant";

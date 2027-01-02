@@ -80,6 +80,11 @@ public:
         return lane_.IsLent();
     }
 
+    // PlantComputeLane::Recall과 같다.
+    bool Recall() noexcept {
+        return lane_.Recall();
+    }
+
     // 밀린 일을 한다. 보이는 결과가 바뀌었으면 참이다.
     bool Update() noexcept;
 

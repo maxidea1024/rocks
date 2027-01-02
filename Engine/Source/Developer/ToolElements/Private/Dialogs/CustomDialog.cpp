@@ -134,6 +134,7 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
     title_ = Move(args.title);
     clientSize_ = args.clientSize;
     autoClose_ = args.autoCloseOnButtonPress;
+    canClose_ = Move(args.canClose);
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -459,7 +460,7 @@ Result<void> CustomDialog::Show(const Element& from, ClosedCallback&& onClosed) 
         .size = clientSize_,
         .onCloseRequested = Delegate<void()>::CreateLambda([weak]() noexcept {
             const SharedPtr<CustomDialog> dialog = weak.Lock();
-            if (!dialog) {
+            if (!dialog || (dialog->canClose_.IsBound() && !dialog->canClose_.Execute())) {
                 return;
             }
 

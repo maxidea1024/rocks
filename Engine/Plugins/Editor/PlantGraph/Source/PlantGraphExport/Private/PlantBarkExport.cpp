@@ -591,6 +591,10 @@ Result<void> PlantBarkExport::Paint(Picture& picture) noexcept {
         return StopAt("cannot write", picture.target.path.View(), bulk.Error());
     }
 
+    if (auto added = settings_.changed.TryPushBack(picture.id); !added) {
+        return added;
+    }
+
     auto written =
         EditPlantAsset<Texture2D>(packages_.Registry(), packages_.Access(), picture.object,
                                   [&]([[maybe_unused]] Texture2D& texture) noexcept {
@@ -654,6 +658,11 @@ Result<void> PlantBarkExport::PaintStrip(PlantBarkPainter& painter, const Pictur
 }
 
 Result<void> PlantBarkExport::ShowPictures() noexcept {
+    const AssetId material = settings_.sheet.settings.material.asset;
+    if (auto added = settings_.changed.TryPushBack(material); !added) {
+        return added;
+    }
+
     for (const Picture& picture : pictures_) {
         for (const MaterialInstanceParameter& parameter : material_.Parameters()) {
             if (!IsPlantBarkParameter(parameter.name.View(), picture.channel,
@@ -667,7 +676,6 @@ Result<void> PlantBarkExport::ShowPictures() noexcept {
         }
     }
 
-    const AssetId material = settings_.sheet.settings.material.asset;
     auto marked = packages_.MarkDirty(material);
     // 저장하면 참조를 잃는다. 하나도 쓰기 전에 본다.
     if (marked && packages_.FirstUnresolved(*packages_.Find(material)) != nullptr) {

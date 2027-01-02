@@ -10,6 +10,7 @@
 #include <Platform/Memory.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/PlantGraph.generated.h>
+#include <PlantGraphExport/PlantExportJob.h>
 
 namespace rocks::test::plant_export_again {
 
@@ -334,6 +335,97 @@ TEST(PlantExportAgain_LeavesAnEditedGraphUnsaved) {
           platform::MemoryCompare(after.Data(), before.Data(), after.Size()) == 0);
     project.Read<PlantGraph>(OakPath, [&](const PlantGraph& graph) noexcept {
         CHECK(graph.exports.Size() == 1 && graph.exports[0].node == node);
+    });
+}
+
+// 내보낸 뒤에 누가 메시를 저장했으면 알린다. 다시 쓰면 지워진다.
+TEST(PlantExportAgain_TellsThatTheMeshWasEdited) {
+    Exported exported("plant-again-touched");
+    REQUIRE(exported.isReady);
+    PlantExportProject& project = exported.project;
+    PlantExportOptions check;
+    check.isCheck = true;
+    project.Export(OakPath, check);
+    CHECK(project.Item().state == PlantExportState::Unchanged && !project.Item().isMeshEdited);
+    project.Edit<SkeletalMesh>(
+        MeshPath, [](SkeletalMesh& mesh) noexcept { mesh.virtualGeometry.enabled = false; });
+    project.Export(OakPath, check);
+    CHECK(project.Item().state == PlantExportState::Unchanged && project.Item().isMeshEdited);
+    PlantExportOptions forced;
+    forced.isForced = true;
+    project.Export(OakPath, forced);
+    REQUIRE(project.Item().state == PlantExportState::Written);
+    project.Export(OakPath, check);
+    CHECK(project.Item().state == PlantExportState::Unchanged && !project.Item().isMeshEdited);
+}
+
+// 편집기의 다른 부분이 연 메시를 덮어쓰면 그것을 보이는 창이 알아야 한다.
+TEST(PlantExportAgain_TellsThatAnOpenMeshWasReplaced) {
+    struct Guard final : EditorPackageCloseGuard {
+        Result<void> CheckClose(Span<const AssetId>) noexcept override {
+            return Result<void>::Success();
+        }
+        void OnClosed(Span<const AssetId>) noexcept override {
+        }
+        void OnContentReplaced(AssetId id) noexcept override {
+            meshes += id == mesh ? 1 : 0;
+            ++count;
+        }
+
+        AssetId mesh{};
+        uint32 meshes = 0;
+        uint32 count = 0;
+    };
+
+    Exported exported("plant-again-open");
+    REQUIRE(exported.isReady);
+    PlantExportProject& project = exported.project;
+    EditorPackageSet& packages = project.service->Packages();
+    Guard guard;
+    guard.mesh = project.Id(MeshPath);
+    packages.SetCloseGuard(&guard);
+    const auto write = [&project]() noexcept {
+        PlantExportOptions forced;
+        forced.isForced = true;
+        const AssetId graph = project.Id(OakPath);
+        Array<PlantExportItem> items(project.env.allocator);
+        PlantExportJob job(*project.service, &project.lock, forced, items);
+        bool isGood = job.Start({&graph, 1}, {}).IsOk();
+        while (isGood && !job.IsDone()) {
+            if (job.NeedsWork()) {
+                job.Work();
+            } else {
+                isGood = job.Advance().IsOk();
+            }
+        }
+
+        return isGood && items.Size() == 1 && items[0].state == PlantExportState::Written;
+    };
+    CHECK(write());
+    CHECK(guard.count == 0);
+    (void)project.Open(MeshPath);
+    CHECK(write());
+    // 메시가 가리키는 뼈대도 함께 열려 있다.
+    CHECK(guard.meshes == 1 && guard.count == 2);
+    packages.SetCloseGuard(nullptr);
+}
+
+// 그래프를 복사할 때 따라온 기록은 쓰지 않는다.
+TEST(PlantExportAgain_IgnoresTheRecordOfAnotherGraph) {
+    Exported exported("plant-again-owner");
+    REQUIRE(exported.isReady);
+    PlantExportProject& project = exported.project;
+    project.Read<PlantGraph>(OakPath, [&](const PlantGraph& graph) noexcept {
+        REQUIRE(graph.exports.Size() == 1);
+        CHECK(graph.exports[0].graph == project.Id(OakPath).value);
+    });
+    project.Edit<PlantGraph>(
+        OakPath, [](PlantGraph& graph) noexcept { graph.exports[0].graph = Guid{1, 2}; });
+    project.Export(OakPath);
+    CHECK(project.Item().state == PlantExportState::Written);
+    project.Read<PlantGraph>(OakPath, [&](const PlantGraph& graph) noexcept {
+        REQUIRE(graph.exports.Size() == 1);
+        CHECK(graph.exports[0].graph == project.Id(OakPath).value);
     });
 }
 

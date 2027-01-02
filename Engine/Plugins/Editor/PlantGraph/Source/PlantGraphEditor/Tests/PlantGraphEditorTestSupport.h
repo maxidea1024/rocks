@@ -106,6 +106,7 @@ struct PlantGraphEditorScene {
           graphs(allocator, editing, documents), graphCommands(graphs), browsing(allocator),
           app(allocator), registration(allocator) {
         extensions.AttachAssetSession(&scene.session);
+        scene.session.SetReimportEditing(&editing);
         ready = sessionOpen && worlds.isReady && sets.ok && editing.Start() && graphs.Start() &&
                 StartCommands() && StartUi() && StartDetails();
         extensions.AttachGraphEditing(&graphs);
@@ -115,6 +116,7 @@ struct PlantGraphEditorScene {
         CloseContent();
         registration.Release();
         extensions.AttachGraphEditing(nullptr);
+        scene.session.SetReimportEditing(nullptr);
         notifications.Detach();
     }
 

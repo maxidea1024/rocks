@@ -115,6 +115,19 @@ bool PlantComputeLane::IsLent() const noexcept {
     return isLent_;
 }
 
+bool PlantComputeLane::Recall() noexcept {
+    Task dropped;
+    platform::LockGuard lock(mutex_);
+    if (!task_.IsBound()) {
+        return false;
+    }
+
+    dropped = Move(task_);
+    task_ = {};
+    isLent_ = false;
+    return true;
+}
+
 void PlantComputeLane::Cancel() noexcept {
     UniquePtr<PlantGraphPlan> dropped;
     platform::LockGuard lock(mutex_);

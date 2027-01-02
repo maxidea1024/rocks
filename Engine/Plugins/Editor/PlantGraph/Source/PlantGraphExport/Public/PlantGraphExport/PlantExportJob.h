@@ -65,6 +65,10 @@ public:
     // 아니면 아무 일도 없다. runner를 주면 그것이 기억한 결과를 쓴다.
     ROCKS_PLANTGRAPHEXPORT_API void Work(PlantGraphRunner* runner = nullptr) noexcept;
 
+    // 기록을 적었지만 저장하지 않은 그래프다. 저장하지 않은 편집이 이미 있던 것이다. 되돌리기
+    // 기록이 있는 쪽은 되돌려도 저장할 것이 남는다고 표시해야 한다.
+    Span<const AssetId> UnsavedGraphs() const noexcept;
+
     // 지금 하는 것의 items의 색인이다. 아직 계획하거나 마쳤으면 items의 크기다.
     ROCKS_PLANTGRAPHEXPORT_API usize CurrentItem() const noexcept;
 

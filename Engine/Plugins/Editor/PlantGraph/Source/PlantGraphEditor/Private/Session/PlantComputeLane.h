@@ -87,6 +87,10 @@ public:
     Result<void> Lend(Task&& task) noexcept;
     bool IsLent() const noexcept;
 
+    // 아직 시작하지 않은 task를 물린다. 물렸으면 참이고 IsLent가 거짓이 된다. 시작했으면 아무 일도
+    // 없다.
+    bool Recall() noexcept;
+
     // 기다리는 계획을 버리고 도는 계산을 취소한다.
     void Cancel() noexcept;
 

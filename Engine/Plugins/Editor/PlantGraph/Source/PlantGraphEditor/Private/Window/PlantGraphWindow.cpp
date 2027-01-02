@@ -22,6 +22,7 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphContextMenuContext.h>
 #include <GraphView/GraphFindResults.h>
 #include <GraphView/GraphPalette.h>
 #include <GraphView/GraphSessionModel.h>
@@ -38,6 +39,7 @@
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::plant {
 
@@ -56,6 +58,11 @@ constexpr TextLiteral FindResultsTabText = Loc("PlantGraphEditor.Tab.FindResults
 constexpr TextLiteral MessagesTabText = Loc("PlantGraphEditor.Tab.Messages", "Messages");
 constexpr TextLiteral NoMessagesText =
     Loc("PlantGraphEditor.Messages.None", "The plant was computed without problems.");
+constexpr TextLiteral ExportNodeText =
+    Loc("PlantGraphEditor.Menu.ExportNode", "Export This Node...");
+constexpr TextLiteral ExportNodeToolTip =
+    Loc("PlantGraphEditor.Menu.ExportNodeToolTip",
+        "Writes only the mesh of this node to an asset, after showing what would change.");
 
 bool HasEditorParts(const PlantGraphWindowArgs& args) noexcept {
     const editor::AssetEditorArgs& editor = *args.editor;
@@ -185,7 +192,7 @@ Result<void> AddPlantTab(Allocator& allocator, ui::DockManager& area,
 
 PlantGraphWindow::PlantGraphWindow(Allocator& allocator) noexcept
     : allocator_(allocator), paletteEntries_(allocator), nodeDetails_(allocator),
-      preview_(allocator) {
+      preview_(allocator), exporting_(allocator) {
 }
 
 PlantGraphWindow::~PlantGraphWindow() noexcept {
@@ -516,12 +523,19 @@ Result<void> PlantGraphWindow::BuildCommands(const PlantGraphWindowArgs& args) n
          .value = Delegate<PlantPreviewValue()>::CreateLambda(
              [this]() noexcept { return preview_.Value(); }),
          .setValue = Delegate<void(PlantPreviewValue)>::CreateLambda(
-             [this](PlantPreviewValue value) noexcept { preview_.SetValue(value); })});
+             [this](PlantPreviewValue value) noexcept { preview_.SetValue(value); }),
+         .exportPlants = Delegate<void()>::CreateLambda([this]() noexcept { exporting_.Open({}); }),
+         .canExport =
+             Delegate<bool()>::CreateLambda([this]() noexcept { return exporting_.CanOpen(); })});
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
 
     commands_ = Move(commands.Value());
+    canvas_->SetOnExtendContextMenu(editor::GraphCanvas::ExtendContextMenuHandler::CreateLambda(
+        [this](const editor::GraphContextMenuContext& context, ui::MenuBuilder& menu) noexcept {
+            ExtendNodeMenu(context, menu);
+        }));
     return Result<void>::Success();
 }
 
@@ -555,10 +569,22 @@ Result<void> PlantGraphWindow::BuildSession(const PlantGraphWindowArgs& args) no
         nodeDetails_.Flush();
     }
 
-    return session_->Start(PlantGraphSession::MakePlan::CreateLambda(
-        [this](PlantGraphPlan& plan, Array<PlantGraphProblem>& problems) noexcept {
-            return MakePlan(plan, problems);
-        }));
+    if (auto started = session_->Start(PlantGraphSession::MakePlan::CreateLambda(
+            [this](PlantGraphPlan& plan, Array<PlantGraphProblem>& problems) noexcept {
+                return MakePlan(plan, problems);
+            }));
+        !started) {
+        return started;
+    }
+
+    exporting_.Connect({.canvas = canvas_,
+                        .shaper = args.editor->details.shaper,
+                        .assets = assets_,
+                        .session = session_.Get(),
+                        .scheduler = args.scheduler,
+                        .notifications = args.notifications,
+                        .graph = asset_});
+    return Result<void>::Success();
 }
 
 Result<void> PlantGraphWindow::MakePlan(PlantGraphPlan& plan,
@@ -588,6 +614,8 @@ Result<void> PlantGraphWindow::MakePlan(PlantGraphPlan& plan,
 
 void PlantGraphWindow::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool) noexcept {
     if (session_ && batch.semanticTouched) {
+        // 앞의 내보내기의 문제는 고친 그래프의 것이 아니다.
+        exporting_.ClearNotes();
         session_->Invalidate(batch.interactive ? PlantGraphSession::Change::Dragging
                                                : PlantGraphSession::Change::Settled);
     }
@@ -649,26 +677,37 @@ void PlantGraphWindow::Update() noexcept {
     }
 
     preview_.ShowState(*session_);
+    exporting_.Update();
     ShowProblems();
     canvas_->SyncReadOnly();
 }
 
 bool PlantGraphWindow::NeedsFrames() const noexcept {
-    return !released_ && session_ && (session_->NeedsUpdate() || isSelectionChanged_);
+    return !released_ && session_ &&
+           (session_->NeedsUpdate() || isSelectionChanged_ || exporting_.NeedsFrames());
 }
 
 void PlantGraphWindow::ShowProblems() noexcept {
-    if (shownProblems_ == session_->ProblemRevision()) {
+    const bool isComputed = shownProblems_ != session_->ProblemRevision();
+    if (!isComputed && shownNotes_ == exporting_.NotesRevision()) {
         return;
     }
 
     shownProblems_ = session_->ProblemRevision();
+    shownNotes_ = exporting_.NotesRevision();
     nodegraph::GraphDiagnosticList diagnostics(allocator_);
     Result<void> shown = Result<void>::Success();
     for (const PlantGraphProblem& problem : session_->Problems()) {
         // 불러오는 중인 것은 미리보기가 알린다.
         if (shown && problem.kind != PlantGraphProblemKind::MeshLoading) {
             shown = AddDiagnostic(allocator_, problem, asset_, diagnostics);
+        }
+    }
+
+    for (const nodegraph::GraphDiagnostic& note : exporting_.Notes()) {
+        if (shown) {
+            shown = diagnostics.Add(note.severity, note.code, note.asset, note.graph, note.node,
+                                    note.pin, note.message.View());
         }
     }
 
@@ -687,10 +726,37 @@ void PlantGraphWindow::ShowProblems() noexcept {
                      ErrorCodeName(shown.Error()));
     }
 
-    if (session_->Error() != ErrorCode::None) {
+    if (isComputed && session_->Error() != ErrorCode::None) {
         Log::Error(LogPlantGraphEditor, "The plant graph {Asset} could not be computed ({Error})",
                    asset_, ErrorCodeName(session_->Error()));
     }
+}
+
+void PlantGraphWindow::ExtendNodeMenu(const editor::GraphContextMenuContext& context,
+                                      ui::MenuBuilder& menu) noexcept {
+    if (context.kind != editor::GraphContextMenuKind::Node ||
+        context.section != editor::GraphContextMenuSections::NodeActionsStart) {
+        return;
+    }
+
+    auto read = model_->Read();
+    if (!read) {
+        return;
+    }
+
+    const PlantNodeType* const type =
+        TypeOfNode(nodes_->Catalog(), read.Value().Document(), context.node);
+    if (type == nullptr ||
+        type != nodes_->Catalog().Find(nodes_->Catalog().TypeName(PlantExportNodeType))) {
+        return;
+    }
+
+    menu.AddEntry(Text(ExportNodeText),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [this, node = context.node]() noexcept { exporting_.Open(node); }),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [this]() noexcept { return exporting_.CanOpen(); }),
+                   .toolTip = Text(ExportNodeToolTip)});
 }
 
 void PlantGraphWindow::Regenerate() noexcept {
@@ -773,10 +839,13 @@ void PlantGraphWindow::Release() noexcept {
         isListening_ = false;
     }
 
+    // 세션은 빌려준 계산이 끝나기를 기다린다.
+    exporting_.Interrupt();
     if (session_) {
         session_->Stop();
     }
 
+    exporting_.Release();
     if (previewScene_) {
         previewScene_->Release();
     }
@@ -792,6 +861,7 @@ void PlantGraphWindow::Release() noexcept {
 
     // 캔버스는 독 영역의 탭 생성기가 쥐어 이 객체보다 오래 산다. 문맥과 모델에서 먼저 뗀다.
     if (canvas_) {
+        canvas_->SetOnExtendContextMenu({});
         canvas_->SetClipboard({});
         (void)canvas_->SetModel({});
     }

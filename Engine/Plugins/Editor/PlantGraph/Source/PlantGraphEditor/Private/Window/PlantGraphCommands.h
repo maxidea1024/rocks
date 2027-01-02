@@ -47,6 +47,8 @@ struct PlantGraphCommandArgs {
     Delegate<void(PlantPreviewView)> setView{};
     Delegate<PlantPreviewValue()> value{};
     Delegate<void(PlantPreviewValue)> setValue{};
+    Delegate<void()> exportPlants{};
+    Delegate<bool()> canExport{};
 };
 
 // 식물 그래프 편집기의 명령을 set에 더한다(Docs/Design/Foliage 21.3절). 오류: 할당 실패.

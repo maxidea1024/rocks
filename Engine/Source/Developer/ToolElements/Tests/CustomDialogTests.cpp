@@ -28,7 +28,8 @@ struct CustomDialogFixture {
     int32 clicks[3]{};
 
     // 단추 셋: Save(primary·Confirm), Don't Save, Cancel(Cancel 역할).
-    bool Make(bool withService = true, bool autoClose = true, bool withCancel = true) noexcept {
+    bool Make(bool withService = true, bool autoClose = true, bool withCancel = true,
+              Delegate<bool()>&& canClose = {}) noexcept {
         if (!bench.Make(withService)) {
             return false;
         }
@@ -56,7 +57,8 @@ struct CustomDialogFixture {
         return static_cast<bool>(dialog->Initialize({.title = Loc("Test.Title", "Save Changes"),
                                                      .content = content,
                                                      .buttons = buttons,
-                                                     .autoCloseOnButtonPress = autoClose}));
+                                                     .autoCloseOnButtonPress = autoClose,
+                                                     .canClose = Move(canClose)}));
     }
 
     Result<void> Show() noexcept {
@@ -101,6 +103,31 @@ TEST(ToolElements_CustomDialogButtonClosesWithIndex) {
     CHECK(fixture.Show().Error() == ErrorCode::AlreadyExists);
     REQUIRE(fixture.dialog->PressButton(0));
     CHECK(fixture.clicks[0] == 1 && fixture.closedResult == 0 && fixture.closedCount == 2);
+}
+
+// 창 X는 canClose가 참일 때만 닫는다. Close는 묻지 않는다.
+TEST(ToolElements_CustomDialogAsksBeforeClosingByTheWindow) {
+    CustomDialogFixture fixture;
+    bool canClose = false;
+    uint32 asked = 0;
+    REQUIRE(fixture.Make(true, true, true, Delegate<bool()>::CreateLambda([&]() noexcept {
+                             ++asked;
+                             return canClose;
+                         })));
+    REQUIRE(fixture.Show());
+    REQUIRE(fixture.bench.DialogFrame());
+    fixture.bench.service->RequestClose();
+    CHECK(asked == 1 && fixture.dialog->IsOpen() && fixture.closedCount == 0);
+    canClose = true;
+    fixture.bench.service->RequestClose();
+    CHECK(asked == 2 && !fixture.dialog->IsOpen());
+    CHECK(fixture.closedCount == 1 && fixture.closedResult == CustomDialogClosed);
+    REQUIRE(fixture.bench.DialogFrame());
+
+    canClose = false;
+    REQUIRE(fixture.Show());
+    REQUIRE(fixture.dialog->Close());
+    CHECK(asked == 2 && !fixture.dialog->IsOpen() && fixture.closedCount == 2);
 }
 
 // Enter는 Confirm, Escape는 Cancel 단추다. 처음 초점은 primary 단추다.

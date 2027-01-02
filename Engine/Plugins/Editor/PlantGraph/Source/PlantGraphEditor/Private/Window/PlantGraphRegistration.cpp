@@ -326,7 +326,8 @@ PlantGraphRegistration::Make(const editor::AssetEditorArgs& args) noexcept {
              .scheduler = EnsureWorkers(),
              .generic = commands_->FindSet(editor::GenericCommandSetName),
              .graphEditor = commands_->FindSet(editor::GraphEditorCommandSetName),
-             .viewports = viewports_});
+             .viewports = viewports_,
+             .notifications = notifications_});
         !built) {
         return Made::Failure(built.Error());
     }

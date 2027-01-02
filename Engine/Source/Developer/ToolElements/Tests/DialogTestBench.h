@@ -93,6 +93,10 @@ public:
         if (onCloseRequested.IsBound()) {
             Delegate<void()> callback = Move(onCloseRequested);
             callback.Execute();
+            if (open != 0 && !onCloseRequested.IsBound()) {
+                // 받는 쪽이 닫지 않았다.
+                onCloseRequested = Move(callback);
+            }
         } else {
             (void)CloseModal(open);
         }

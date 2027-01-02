@@ -33,6 +33,8 @@ public:
         const PlantExportNode& node;
         // 그래프에 있는 이 노드의 기록이다. 없으면 null이다.
         const PlantExportRecord* record;
+        // 값을 바꾼 에셋을 더한다.
+        Array<AssetId>& changed;
     };
 
     PlantNodeExport(const Settings& settings, PlantExportItem& item, Allocator& allocator) noexcept;
@@ -104,6 +106,7 @@ private:
     bool IsSkeletal() const noexcept;
     // 이번에 쓸 메시의 기록이다. 다른 메시의 것이거나 없으면 null이다.
     const PlantExportRecord* OwnRecord() const noexcept;
+    bool IsMeshEdited() const noexcept;
 
     Settings settings_;
     EditorPackageSet& packages_;

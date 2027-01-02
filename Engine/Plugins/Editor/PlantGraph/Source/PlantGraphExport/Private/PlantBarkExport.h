@@ -36,6 +36,8 @@ public:
         const PlantBarkSheetNode& sheet;
         // 이 그래프가 적은 이 노드의 기록이다. 없으면 null이다.
         const PlantBarkRecord* record;
+        // 값을 바꾼 에셋을 더한다.
+        Array<AssetId>& changed;
     };
 
     PlantBarkExport(const Settings& settings, PlantExportItem& item, Allocator& allocator) noexcept;

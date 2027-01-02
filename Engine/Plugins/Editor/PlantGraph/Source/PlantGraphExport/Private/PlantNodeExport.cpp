@@ -44,6 +44,16 @@ const PlantExportRecord* PlantNodeExport::OwnRecord() const noexcept {
                : nullptr;
 }
 
+bool PlantNodeExport::IsMeshEdited() const noexcept {
+    const PlantExportRecord* const record = OwnRecord();
+    if (record == nullptr || record->meshFile == ContentHash{}) {
+        return false;
+    }
+
+    auto entry = settings_.service.Index().FindById(record->mesh.asset);
+    return entry && entry.Value()->fingerprint.digest != record->meshFile;
+}
+
 Result<void> PlantNodeExport::EndPhase(Result<void>&& step, Phase next) noexcept {
     const bool isSettled = !step || item_.state != PlantExportState::Failed;
     phase_ = isSettled ? Phase::Done : next;
@@ -151,6 +161,7 @@ Result<void> PlantNodeExport::FindTargets() noexcept {
     }
 
     item_.mesh = targets_.mesh.existing;
+    item_.isMeshEdited = IsMeshEdited();
     if (targets_.problem.issue != PlantExportIssue::None) {
         return StopAt(targets_.problem);
     }
@@ -559,6 +570,16 @@ Result<void> PlantNodeExport::Write() noexcept {
     Output* const outputs[] = {&skeleton_, &physics_, &mesh_};
     const PlantExportTarget* const places[] = {&targets_.skeleton, &targets_.physics,
                                                &targets_.mesh};
+    for (const Output* const output : outputs) {
+        if (output->id.IsNull()) {
+            continue;
+        }
+
+        if (auto added = settings_.changed.TryPushBack(output->id); !added) {
+            return added;
+        }
+    }
+
     auto step = FillOutputs();
     for (usize index = 0; step && index < 3; ++index) {
         const Output& output = *outputs[index];
@@ -619,6 +640,8 @@ Result<void> PlantNodeExport::Save(Output& output, const PlantExportTarget& targ
 
 Result<void> PlantNodeExport::MakeRecord() noexcept {
     const PlantExportRecord* const before = OwnRecord();
+    next_.graph = item_.graph.value;
+    next_.meshFile = packages_.Find(mesh_.id)->fingerprint.digest;
     next_.node = settings_.node.node;
     next_.fingerprint = fingerprint_;
     // 사람이 고친 충돌은 기록과 계속 달라야 다음에도 지킨다.
@@ -671,6 +694,7 @@ Result<void> PlantNodeExport::MakeBrokenRecord() noexcept {
 
     auto step = OwnRecord() != nullptr ? CopyPlantRecord(*OwnRecord(), next_)
                                        : next_.mesh.TryAssign(mesh_.id, "");
+    next_.graph = item_.graph.value;
     next_.node = settings_.node.node;
     next_.fingerprint = ContentHash{};
     if (step && skeleton_.isSaved) {

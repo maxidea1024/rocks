@@ -32,6 +32,8 @@ struct PlantExportItem {
     String meshPath;
     // 쓰지 않았으면 이미 있던 메시다. 없으면 null이다.
     AssetId mesh{};
+    // 이 그래프가 마지막으로 내보낸 뒤에 누가 메시를 저장했다.
+    bool isMeshEdited = false;
 
     // 실패한 까닭을 적은 영어 문장이다. 아래 셋은 그 종류이고, 그 밖의 까닭이면 모두 None이다.
     String problem;

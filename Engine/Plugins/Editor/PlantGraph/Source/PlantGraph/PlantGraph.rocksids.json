@@ -759,8 +759,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::graph",
+      "id": "5560633e2127404fb3c2555f429cea35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantExportRecord::mesh",
       "id": "d23b0a7644c24837b904f9ff408cb7ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::meshFile",
+      "id": "c5954b5389724d00ae230c506238736d",
       "aliases": [],
       "retired": false
     },

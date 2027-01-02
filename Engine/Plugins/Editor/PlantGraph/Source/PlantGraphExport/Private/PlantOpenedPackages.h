@@ -32,6 +32,11 @@ public:
     // 연 차례로 mark번째부터 닫는다. 오류: DiscardOpened의 오류, 할당 실패.
     Result<void> CloseFrom(usize mark) noexcept;
 
+    // 이 일이 열었고 아직 닫지 않은 것인지다. 지금 단계에서 연 것은 Mark나 EndStep 뒤에 안다.
+    bool Contains(AssetId id) const noexcept {
+        return opened_.Contains(id);
+    }
+
 private:
     // 단계 밖에서 열린 것은 이 일의 것이 아니므로 보지 않는다.
     Result<void> Track() noexcept;

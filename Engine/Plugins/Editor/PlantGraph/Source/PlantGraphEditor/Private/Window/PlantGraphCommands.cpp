@@ -42,6 +42,7 @@ constexpr TextLiteral WiresToolTipText =
 
 constexpr ui::VectorImageKey RegenerateIcon =
     ui::VectorImageKey::FromPath("PlantGraphEditor/Regenerate");
+constexpr ui::VectorImageKey ExportIcon = ui::VectorImageKey::FromPath("PlantGraphEditor/Export");
 
 // 뷰포트의 Show 메뉴와 같은 그림이다.
 constexpr ui::VectorImageKey ShowIcon = ui::VectorImageKey::FromPath("Viewport/Show");
@@ -59,6 +60,11 @@ constexpr PlantCommandRow PlantCommandRows[] = {
      Loc("PlantGraphEditor.Commands.RegenerateToolTip",
          "Forgets the computed results and loaded meshes, and computes the plant again."),
      {.primary = {.key = input::Key::F5}, .secondary = {}}},
+    {PlantGraphEditorExportCommand,
+     Loc("PlantGraphEditor.Commands.Export", "Export..."),
+     Loc("PlantGraphEditor.Commands.ExportToolTip",
+         "Writes the meshes of the Export nodes to assets, after showing what would change."),
+     {.primary = {.key = input::Key::E, .control = true}, .secondary = {}}},
     {PlantGraphEditorStopCommand,
      Loc("PlantGraphEditor.Commands.Stop", "Stop"),
      Loc("PlantGraphEditor.Commands.StopToolTip",
@@ -186,6 +192,8 @@ struct PlantMenuRow {
 constexpr PlantMenuRow PlantMenuRows[] = {
     {PlantGraphEditorToolBarName, PlantGraphEditorPlantSection, "Regenerate",
      PlantGraphEditorRegenerateCommand, RegenerateIcon},
+    {PlantGraphEditorToolBarName, PlantGraphEditorPlantSection, "Export",
+     PlantGraphEditorExportCommand, ExportIcon},
     {PlantGraphEditorToolBarName, PlantGraphEditorPlantSection, "LockPreview",
      PlantGraphEditorLockPreviewCommand, ui::icons::Lock, ui::MenuCheckKind::Check},
     {PlantGraphEditorShowMenuName,
@@ -454,7 +462,8 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
     if (!args.set || args.bindings == nullptr || !args.regenerate.IsBound() ||
         !args.stop.IsBound() || !args.canStop.IsBound() || !args.toggleLock.IsBound() ||
         !args.isLocked.IsBound() || !args.view.IsBound() || !args.setView.IsBound() ||
-        !args.value.IsBound() || !args.setValue.IsBound()) {
+        !args.value.IsBound() || !args.setValue.IsBound() || !args.exportPlants.IsBound() ||
+        !args.canExport.IsBound()) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -486,6 +495,15 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
              .canExecute = Delegate<bool()>::CreateLambda([kept]() noexcept {
                  return editor::LockOpenGraphCanvas(kept->canvas) && kept->canStop.Execute();
              })});
+    }
+
+    if (mapped) {
+        mapped = commands.Map(PlantGraphEditorExportCommand,
+                              {.execute = Delegate<void()>::CreateLambda(
+                                   [kept]() noexcept { kept->exportPlants.Execute(); }),
+                               .canExecute = Delegate<bool()>::CreateLambda([kept]() noexcept {
+                                   return HasOpenGraph(*kept) && kept->canExport.Execute();
+                               })});
     }
 
     if (mapped) {

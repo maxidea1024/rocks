@@ -85,6 +85,12 @@ public:
         bool useScrollBox = true;
         float scrollBoxMaxHeight = 300;
         bool autoCloseOnButtonPress = true;
+        // 창 X·Alt+F4로 닫아도 되는지다. 거짓을 돌려주면 그대로 둔다(하던 일을 멈추고 끝나면 스스로
+        // Close를 부른다). 비우면 늘 닫는다. Close와, 호스트가 창을 뺀 것은 묻지 않는다.
+        //
+        // 사용 예:
+        //   .canClose = Delegate<bool()>::CreateLambda([this]() noexcept { return !IsSaving(); })
+        Delegate<bool()> canClose{};
         // 창 client 크기다(0이면 내용에 맞춤 — UE ESizingRule::Autosized).
         Vec2 clientSize{};
         // 단추 최소 폭이다(UE StandardDialog.MinDesiredSlotWidth — 0이면 없음).
@@ -166,6 +172,7 @@ private:
     Optional<usize> cancel_{};
     Optional<usize> initialFocus_{};
     ClosedCallback onClosed_{};
+    Delegate<bool()> canClose_{};
     Vec2 clientSize_{};
     Optional<Vec4> rootPadding_{};
     Optional<Vec4> buttonAreaPadding_{};

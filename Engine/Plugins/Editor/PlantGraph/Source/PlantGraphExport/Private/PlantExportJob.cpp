@@ -101,7 +101,7 @@ public:
           items_(items), allocator_(items.GetAllocator()), first_(items.Size()),
           nodes_(allocator_, *packages_.Registry().Names()), graphs_(allocator_),
           chosen_(allocator_), paths_(allocator_), materials_(allocator_),
-          opened_(packages_, allocator_) {
+          opened_(packages_, allocator_), changed_(allocator_), unsaved_(allocator_) {
     }
 
     ~State() noexcept {
@@ -122,6 +122,10 @@ public:
 
     bool NeedsWork() const noexcept {
         return stage_ == Stage::Nodes && work_ && work_->NeedsWork() && !stopped_;
+    }
+
+    Span<const AssetId> UnsavedGraphs() const noexcept {
+        return unsaved_.View();
     }
 
     usize CurrentItem() const noexcept {
@@ -244,7 +248,6 @@ private:
                 SetProblem(items_[begin_], "the plant graph cannot be opened", read.Error()));
         }
 
-        wasClean_ = !packages_.Find(id)->HasUnsavedContent();
         content_ = Move(content.Value());
         updates_ = Move(updates.Value());
         runner_ = Move(runner.Value());
@@ -279,7 +282,8 @@ private:
                 .nodes = nodes_,
                 .document = content_->document,
                 .node = node,
-                .record = FindPlantRecord(content_->records, node.node)};
+                .record = FindPlantRecord(content_->records, item->graph.value, node.node),
+                .changed = changed_};
             auto work =
                 UniquePtr<PlantNodeExport>::TryMake(allocator_, settings, *item, allocator_);
             if (!work) {
@@ -307,7 +311,21 @@ private:
         auto kept = KeepRecord();
         work_.Reset();
         auto closed = opened_.CloseFrom(nodeMark_);
+        TellChanged();
         return kept ? Move(closed) : Move(kept);
+    }
+
+    // 이 일이 연 것을 닫은 뒤에도 열려 있으면 편집기의 다른 부분이 쓰는 것이다. 창이 새 값을 읽고,
+    // 옛 편집을 되돌려 새 값을 덮지 않게 한다.
+    void TellChanged() noexcept {
+        EditorPackageCloseGuard* const guard = packages_.CloseGuard();
+        for (const AssetId id : changed_) {
+            if (guard != nullptr && packages_.Find(id) != nullptr && !opened_.Contains(id)) {
+                guard->OnContentReplaced(id);
+            }
+        }
+
+        changed_.Clear();
     }
 
     Result<void> KeepRecord() noexcept {
@@ -324,9 +342,9 @@ private:
     }
 
     Result<void> EndGraph() noexcept {
-        auto recorded = options_.isCheck ? Result<void>::Success()
-                                         : Record(items_[begin_].graph, *content_, *updates_,
-                                                  wasClean_, items_[begin_]);
+        auto recorded = options_.isCheck
+                            ? Result<void>::Success()
+                            : Record(items_[begin_].graph, *content_, *updates_, items_[begin_]);
         content_.Reset();
         updates_.Reset();
         runner_.Reset();
@@ -713,7 +731,7 @@ private:
         const PlantTargetRequest request{
             .graph = path.View(),
             .settings = node.settings,
-            .record = FindPlantRecord(content.records, node.node),
+            .record = FindPlantRecord(content.records, graph.value, node.node),
             .needsPhysics = node.settings.meshType == PlantExportMeshType::Skeletal &&
                             node.settings.collision != PlantCollisionMode::None};
         auto found = FindPlantExportTargets(service_, request, targets);
@@ -739,6 +757,7 @@ private:
 
         auto step = BakeOpenSheets(content, begin, end, updates);
         auto closed = packages_.DiscardOpened(before.View());
+        TellChanged();
         return step ? Move(closed) : Move(step);
     }
 
@@ -771,7 +790,9 @@ private:
                     .lock = lock_,
                     .options = options_,
                     .sheet = content.sheets[at],
-                    .record = SheetRecord(content, content.sheets[at].node, item->graph)};
+                    .record = FindPlantRecord(content.sheetRecords, item->graph.value,
+                                              content.sheets[at].node),
+                    .changed = changed_};
                 auto made =
                     UniquePtr<PlantBarkExport>::TryMake(allocator_, settings, *item, allocator_);
                 if (!made) {
@@ -831,12 +852,6 @@ private:
     }
 
     // 그래프를 복사하면 원래 그래프의 기록이 따라온다. 그 그림은 이 그래프의 것이 아니다.
-    static const PlantBarkRecord* SheetRecord(const GraphContent& content, const Guid& node,
-                                              AssetId graph) noexcept {
-        const PlantBarkRecord* const record = FindPlantRecord(content.sheetRecords, node);
-        return record != nullptr && record->graph == graph.value ? record : nullptr;
-    }
-
     static bool IsSheetUsed(const GraphContent& content, const Array<bool>& isExported,
                             usize sheet) noexcept {
         for (usize index = 0; index < isExported.Size(); ++index) {
@@ -894,7 +909,7 @@ private:
     }
 
     Result<void> Record(AssetId id, const GraphContent& content, const RecordUpdates& updates,
-                        bool wasClean, PlantExportItem& item) noexcept {
+                        PlantExportItem& item) noexcept {
         Array<Guid> nodes(allocator_);
         // 바뀔 것이 없으면 읽기 전용인 그래프도 탓하지 않는다.
         RecordUpdates preview(allocator_);
@@ -934,6 +949,8 @@ private:
             return Result<void>::Success();
         }
 
+        // 저장하지 않은 편집이 있으면 함께 저장하지 않는다.
+        const bool wasClean = !packages_.Find(id)->HasUnsavedContent();
         auto step = packages_.CheckWritable(id, nullptr);
         if (step) {
             step = EditPlantAsset<PlantGraph>(
@@ -949,8 +966,9 @@ private:
             step = packages_.MarkDirty(id);
         }
 
-        if (step && wasClean) {
-            step = packages_.Save(id, *lock_, EditorSaveOptions{}, nullptr, nullptr);
+        if (step) {
+            step = wasClean ? packages_.Save(id, *lock_, EditorSaveOptions{}, nullptr, nullptr)
+                            : unsaved_.TryPushBack(id);
         }
 
         if (step || step.Error() == ErrorCode::OutOfMemory) {
@@ -983,6 +1001,9 @@ private:
     Array<PlannedPath> paths_;
     Array<PlannedMaterial> materials_;
     PlantOpenedPackages opened_;
+    // 이번에 값을 바꾼 에셋이다. 알리고 비운다.
+    Array<AssetId> changed_;
+    Array<AssetId> unsaved_;
     Stage stage_ = Stage::Plan;
     usize planned_ = 0;
     // 지금 그래프의 items_의 구간이다.
@@ -992,7 +1013,6 @@ private:
     UniquePtr<GraphContent> content_;
     UniquePtr<RecordUpdates> updates_;
     UniquePtr<PlantGraphRunner> runner_;
-    bool wasClean_ = false;
     // 다음에 볼 Export 노드다.
     usize node_ = 0;
     usize nodeMark_ = 0;
@@ -1049,6 +1069,10 @@ void PlantExportJob::Work(PlantGraphRunner* runner) noexcept {
     if (NeedsWork()) {
         state_->Work(runner);
     }
+}
+
+Span<const AssetId> PlantExportJob::UnsavedGraphs() const noexcept {
+    return state_ ? state_->UnsavedGraphs() : Span<const AssetId>();
 }
 
 usize PlantExportJob::CurrentItem() const noexcept {

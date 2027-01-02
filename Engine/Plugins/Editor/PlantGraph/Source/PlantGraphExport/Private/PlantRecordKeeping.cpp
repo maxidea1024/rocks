@@ -15,6 +15,8 @@ bool IsSameReference(const SoftObjectRef<T>& left, const SoftObjectRef<T>& right
 
 Result<void> CopyPlantRecord(const PlantExportRecord& from, PlantExportRecord& to) noexcept {
     PlantExportRecord copy(to.slots.GetAllocator());
+    copy.graph = from.graph;
+    copy.meshFile = from.meshFile;
     copy.node = from.node;
     copy.collision = from.collision;
     copy.fingerprint = from.fingerprint;
@@ -50,7 +52,8 @@ Result<void> CopyPlantRecord(const PlantExportRecord& from, PlantExportRecord& t
 }
 
 bool AreSamePlantRecords(const PlantExportRecord& left, const PlantExportRecord& right) noexcept {
-    if (left.node != right.node || !IsSameReference(left.mesh, right.mesh) ||
+    if (left.graph != right.graph || left.node != right.node || left.meshFile != right.meshFile ||
+        !IsSameReference(left.mesh, right.mesh) ||
         !IsSameReference(left.skeleton, right.skeleton) ||
         !IsSameReference(left.physics, right.physics) || left.collision != right.collision ||
         left.fingerprint != right.fingerprint || left.slots.Size() != right.slots.Size()) {

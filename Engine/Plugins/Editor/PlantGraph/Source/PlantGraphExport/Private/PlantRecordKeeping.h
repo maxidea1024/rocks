@@ -18,11 +18,12 @@ Result<void> CopyPlantRecord(const PlantBarkRecord& from, PlantBarkRecord& to) n
 bool AreSamePlantRecords(const PlantExportRecord& left, const PlantExportRecord& right) noexcept;
 bool AreSamePlantRecords(const PlantBarkRecord& left, const PlantBarkRecord& right) noexcept;
 
-// node의 기록이다. 없으면 null이다.
+// graph가 적은 node의 기록이다. 없으면 null이다.
 template <class Record>
-const Record* FindPlantRecord(const Array<Record>& records, const Guid& node) noexcept {
+const Record* FindPlantRecord(const Array<Record>& records, const Guid& graph,
+                              const Guid& node) noexcept {
     for (const Record& record : records) {
-        if (record.node == node) {
+        if (record.graph == graph && record.node == node) {
             return &record;
         }
     }

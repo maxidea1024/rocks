@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Export/PlantExportView.h"
 #include "../Graph/PlantGraphMessages.h"
 #include "../Preview/PlantPreview.h"
 #include "../Session/PlantGraphSession.h"
@@ -34,6 +35,7 @@ namespace rocks::ui {
 class CommandList;
 class CommandSet;
 class DockManager;
+class MenuBuilder;
 
 } // namespace rocks::ui
 
@@ -41,6 +43,7 @@ namespace rocks::editor {
 
 class EditDocument;
 class EditorAssetSession;
+class EditorNotifications;
 class EditorViewportModuleApi;
 class GraphCanvas;
 class GraphFindResults;
@@ -52,6 +55,7 @@ class MessageLogListView;
 class PreviewSceneTab;
 class ShellExtensions;
 struct AssetEditorArgs;
+struct GraphContextMenuContext;
 struct PanelSelfCheckContext;
 
 } // namespace rocks::editor
@@ -75,6 +79,8 @@ struct PlantGraphWindowArgs {
     const ui::CommandSet* graphEditor = nullptr;
     // 없으면 Preview Scene Settings 탭이 없다.
     editor::EditorViewportModuleApi* viewports = nullptr;
+    // 내보낸 결과를 알리는 곳이다. 없으면 알리지 않는다.
+    editor::EditorNotifications* notifications = nullptr;
 };
 
 // 식물 그래프 편집기의 창 내용이다(Docs/Design/Foliage 21.3절): 왼쪽 미리보기, 오른쪽 위 그래프,
@@ -134,6 +140,10 @@ public:
         return messages_.Get();
     }
 
+    const PlantExportView& Exporting() const noexcept {
+        return exporting_;
+    }
+
     bool ShowsNodeDetails() const noexcept {
         return nodeDetails_.ShowsNodes();
     }
@@ -170,7 +180,10 @@ private:
     void ViewSelection() noexcept;
     // 읽어 둔 메시나 그림이 낡았으면 다시 계산하게 한다.
     void FollowAssets() noexcept;
-    // 문제를 노드와 Messages에 보인다.
+    // Export 노드의 메뉴에 그 노드만 내보내는 항목을 더한다.
+    void ExtendNodeMenu(const editor::GraphContextMenuContext& context,
+                        ui::MenuBuilder& menu) noexcept;
+    // 계산과 내보내기의 문제를 노드와 Messages에 보인다.
     void ShowProblems() noexcept;
     void Regenerate() noexcept;
     void SetLocked(bool isLocked) noexcept;
@@ -199,9 +212,11 @@ private:
     UniquePtr<PlantPackageSurfaces> surfaces_;
     UniquePtr<PlantGraphSession> session_;
     PlantPreview preview_;
+    PlantExportView exporting_;
     Guid viewed_{};
     uint64 assetRevision_ = 0;
     uint64 shownProblems_ = 0;
+    uint64 shownNotes_ = 0;
     bool isSelectionChanged_ = false;
     bool isListening_ = false;
     bool isLocked_ = false;
