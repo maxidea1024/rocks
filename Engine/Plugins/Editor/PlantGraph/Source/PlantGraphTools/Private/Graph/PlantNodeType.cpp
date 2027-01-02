@@ -1,12 +1,18 @@
+#include "PlantBoneNode.h"
+#include "PlantExportNode.h"
 #include "PlantFoliageNodes.h"
+#include "PlantGraftNodes.h"
 #include "PlantGrowthNodes.h"
 #include "PlantInteractionNode.h"
 #include "PlantLayerWork.h"
 #include "PlantMeshBuilderNode.h"
 #include "PlantNodeWorks.h"
+#include "PlantSurfaceNodes.h"
 
 #include <PlantGraph/Body/PlantBranchRadiusSettings.generated.h>
+#include <PlantGraph/Body/PlantDisplacementSettings.generated.h>
 #include <PlantGraph/Body/PlantMeshDetailSettings.generated.h>
+#include <PlantGraph/Body/PlantProfileDetailSettings.generated.h>
 #include <PlantGraph/Body/PlantShapingSettings.generated.h>
 #include <PlantGraph/Distribution/PlantConditionSettings.generated.h>
 #include <PlantGraph/Distribution/PlantHormoneSettings.generated.h>
@@ -18,15 +24,21 @@
 #include <PlantGraph/Growth/PlantGrowthSettings.generated.h>
 #include <PlantGraph/Growth/PlantLightSenescenceSettings.generated.h>
 #include <PlantGraph/Nodes/PlantAuxinNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantBarkSheetSettings.generated.h>
 #include <PlantGraph/Nodes/PlantBifurcationNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantBoneReductionSettings.generated.h>
 #include <PlantGraph/Nodes/PlantCarveSettings.generated.h>
 #include <PlantGraph/Nodes/PlantDirectionalNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantExportSettings.generated.h>
 #include <PlantGraph/Nodes/PlantFoliageDistributorSettings.generated.h>
 #include <PlantGraph/Nodes/PlantFoliagePaletteSettings.generated.h>
+#include <PlantGraph/Nodes/PlantGraftDistributorSettings.generated.h>
+#include <PlantGraph/Nodes/PlantGraftPaletteSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.generated.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantInteractionSettings.generated.h>
 #include <PlantGraph/Nodes/PlantMeshBuilderSettings.generated.h>
+#include <PlantGraph/Nodes/PlantProfileNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhototropismNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
@@ -101,6 +113,7 @@ constexpr StringView GrowthSettingsCategory = "Growth Settings";
 constexpr StringView MeshCategory = "Mesh";
 constexpr StringView MeshSettingsCategory = "Mesh Settings";
 constexpr StringView FoliageCategory = "Foliage";
+constexpr StringView GraftCategory = "Graft";
 constexpr StringView DistributionCategory = "Distribution Settings";
 
 // 설정 묶음이 놓이는 범주다.
@@ -143,7 +156,14 @@ constexpr PlantNodePin MeshBuilderInputs[] = {
     LayerPin("MeshDetails", PlantPinType::MeshDetails),
     LayerPin("BranchRadius", PlantPinType::BranchRadius),
     LayerPin("SkeletonShaping", PlantPinType::SkeletonShaping),
+    LayerPin("Profile", PlantPinType::PlantProfile),
+    LayerPin("ProfileDetails", PlantPinType::ProfileDetails),
+    LayerPin("Displacement", PlantPinType::Displacement),
+    LayerPin("BarkSheet", PlantPinType::BarkSheet),
 };
+static_assert(MeshBuilderInputs[MeshBuilderDisplacementPin].type == PlantPinType::Displacement);
+
+constexpr PlantNodePin MeshInput[] = {{"Mesh", PlantPinType::Mesh}};
 
 constexpr PlantNodePin FoliageDistributorInputs[] = {
     {"Mesh", PlantPinType::Mesh},
@@ -156,6 +176,40 @@ constexpr PlantNodePin FoliageDistributorInputs[] = {
 static_assert(FoliageDistributorInputs[FoliageDistributorMeshPin].type == PlantPinType::Mesh &&
               FoliageDistributorInputs[FoliageDistributorPalettePin].type ==
                   PlantPinType::FoliagePalette);
+
+// 항목의 수만큼 열린다(OpenGraftPins). PlantGraphCatalog::MaxInputs가 이 수를 담는다.
+constexpr PlantNodePin GraftPaletteInputs[] = {
+    {.key = "Graft1", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft2", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft3", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft4", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft5", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft6", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft7", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft8", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft9", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft10", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft11", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft12", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft13", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft14", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft15", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft16", .type = PlantPinType::Skeleton, .isOptional = true},
+};
+static_assert(Span<const PlantNodePin>(GraftPaletteInputs).Size() ==
+              PlantGraftPaletteSettings::MaxEntries);
+
+constexpr PlantNodePin GraftDistributorInputs[] = {
+    {"Skeleton", PlantPinType::Skeleton},
+    {"GraftPalette", PlantPinType::GraftPalette},
+    LayerPin("ParametricDistribution", PlantPinType::ParametricDistribution),
+    LayerPin("HormoneDistribution", PlantPinType::HormoneDistribution),
+    LayerPin("DistributionOrientation", PlantPinType::DistributionOrientation),
+    LayerPin("DistributionConditions", PlantPinType::DistributionConditions),
+};
+static_assert(GraftDistributorInputs[GraftDistributorSkeletonPin].type == PlantPinType::Skeleton &&
+              GraftDistributorInputs[GraftDistributorPalettePin].type ==
+                  PlantPinType::GraftPalette);
 
 // 다른 노드에 거는 설정 노드의 행이다.
 template <class Settings, PlantPinType Pin>
@@ -280,7 +334,7 @@ constexpr PlantNodeType PlantNodeRows[] = {
      .inputs = MeshBuilderInputs,
      .output = PlantPinType::Mesh,
      .settings = &PlantSettingsSchema<PlantMeshBuilderSettings>,
-     .makeWork = &MakePlantWork<PlantMeshBuilderSettings, &RunMeshBuilder>},
+     .makeWork = &MakeLoadedPlantWork<PlantMeshBuilderWork>},
     LayerRow<PlantMeshDetailSettings, PlantPinType::MeshDetails>(
         "Plant.MeshDetails", "Mesh Details", "divisions sides reduction retention",
         "How finely a Mesh Builder divides branches, and which rings it removes."),
@@ -290,6 +344,56 @@ constexpr PlantNodeType PlantNodeRows[] = {
     LayerRow<PlantShapingSettings, PlantPinType::SkeletonShaping>(
         "Plant.SkeletonShaping", "Skeleton Shaping", "noise bend smooth crooked",
         "Bends or smooths branches before a Mesh Builder builds them."),
+    {.type = "Plant.PlantProfile",
+     .displayName = "Plant Profile",
+     .category = MeshSettingsCategory,
+     .keywords = "cross section shape trunk buttress flute",
+     .tooltip = "Gives the trunk of a Mesh Builder the cross section of a Plant Profile asset.",
+     .inputs = {},
+     .output = PlantPinType::PlantProfile,
+     .settings = &PlantSettingsSchema<PlantProfileNodeSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantProfileWork>},
+    LayerRow<PlantProfileDetailSettings, PlantPinType::ProfileDetails>(
+        "Plant.ProfileDetails", "Profile Details", "cross section falloff scale",
+        "How a Mesh Builder applies a plant profile along branches."),
+    {.type = "Plant.Displacement",
+     .displayName = "Displacement",
+     .category = MeshSettingsCategory,
+     .keywords = "height map bark bump push",
+     .tooltip = "Pushes the bark of a Mesh Builder in and out with a height map.",
+     .inputs = {},
+     .output = PlantPinType::Displacement,
+     .settings = &PlantSettingsSchema<PlantDisplacementSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantDisplacementWork>},
+    {.type = PlantBarkSheetNodeType,
+     .displayName = "Bark Sheet",
+     .category = MeshSettingsCategory,
+     .keywords = "trunk texture atlas bake strip trim",
+     .tooltip = "Packs the bark of every generation into one set of textures, so that the whole "
+                "plant uses one material.",
+     .inputs = {},
+     .output = PlantPinType::BarkSheet,
+     .settings = &PlantSettingsSchema<PlantBarkSheetSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantBarkSheetWork>},
+    {.type = "Plant.BoneReduction",
+     .displayName = "Bone Reduction",
+     .category = MeshCategory,
+     .keywords = "skeleton joint rig wind bend reduce",
+     .tooltip = "Decides how many bones bend a plant in the wind.",
+     .inputs = MeshInput,
+     .output = PlantPinType::Mesh,
+     .settings = &PlantSettingsSchema<PlantBoneReductionSettings>,
+     .makeWork = &MakePlantWork<PlantBoneReductionSettings, &RunBoneReduction>},
+    {.type = PlantExportNodeType,
+     .displayName = "Export",
+     .category = MeshCategory,
+     .keywords = "save asset static skeletal mesh bake write",
+     .tooltip = "Makes a mesh asset from a plant when the graph is exported.",
+     .inputs = MeshInput,
+     .output = PlantPinType::Mesh,
+     .hasOutput = false,
+     .settings = &PlantSettingsSchema<PlantExportSettings>,
+     .makeWork = &MakePlantWork<PlantExportSettings, &RunExport>},
     {.type = "Plant.FoliagePalette",
      .displayName = "Foliage Palette",
      .category = FoliageCategory,
@@ -308,6 +412,25 @@ constexpr PlantNodeType PlantNodeRows[] = {
      .output = PlantPinType::Mesh,
      .settings = &PlantSettingsSchema<PlantFoliageDistributorSettings>,
      .makeWork = &MakePlantWork<PlantFoliageDistributorSettings, &RunFoliageDistributor>},
+    {.type = "Plant.GraftPalette",
+     .displayName = "Graft Palette",
+     .category = GraftCategory,
+     .keywords = "branch twig small plant list",
+     .tooltip = "Lists the small plants that a Graft Distributor joins to branches.",
+     .inputs = GraftPaletteInputs,
+     .openInputs = &OpenGraftPins,
+     .output = PlantPinType::GraftPalette,
+     .settings = &PlantSettingsSchema<PlantGraftPaletteSettings>,
+     .makeWork = &MakePlantWork<PlantGraftPaletteSettings, &RunGraftPalette>},
+    {.type = "Plant.GraftDistributor",
+     .displayName = "Graft Distributor",
+     .category = GraftCategory,
+     .keywords = "branch twig join attach place scatter",
+     .tooltip = "Joins the small plants of a palette to the branches of a plant.",
+     .inputs = GraftDistributorInputs,
+     .output = PlantPinType::Skeleton,
+     .settings = &PlantSettingsSchema<PlantGraftDistributorSettings>,
+     .makeWork = &MakePlantWork<PlantGraftDistributorSettings, &RunGraftDistributor>},
     LayerRow<PlantParametricSettings, PlantPinType::ParametricDistribution>(
         "Plant.ParametricDistribution", "Parametric Distribution", "spacing density angle scale",
         "Places that a distributor in Parametric mode uses."),

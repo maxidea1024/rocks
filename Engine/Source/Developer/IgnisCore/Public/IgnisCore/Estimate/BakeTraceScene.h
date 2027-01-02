@@ -85,7 +85,8 @@ public:
                                             const BakeRayCandidate& b) const noexcept;
 
 private:
-    // (인스턴스, section) 하나의 표면이다. instance가 있으면 값이 인스턴스 공간에 있다.
+    // (인스턴스, section) 하나의 표면이다. instance에 있는 채널은 거기서, 나머지는
+    // material에서 읽는다.
     struct Surface {
         const BakeMaterialSurface* material = nullptr;
         const BakeInstanceSurface* instance = nullptr;

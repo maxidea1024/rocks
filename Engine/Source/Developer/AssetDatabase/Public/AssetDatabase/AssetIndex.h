@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetDatabase/AssetCopyUse.h>
+#include <AssetDatabase/AssetIndexTables.h>
 #include <AssetDatabase/DerivedAssetEdge.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnostic.h>
@@ -8,6 +9,7 @@
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Platform/File.h>
 
 // 에디터 패키지 색인이다(Docs/Design/AssetSystem 7절, 7.1절 11·13 — A2b, UE AssetRegistry
@@ -27,6 +29,12 @@ namespace rocks {
 class StringBuilderBase;
 class TypeRegistry;
 class WorkerScheduler;
+
+namespace asset_index_detail {
+
+struct IndexPublishPlan;
+
+} // namespace asset_index_detail
 
 // 의존 종류 묶음이다(PackageDependencyKind 값 v의 bit 1 << v).
 inline constexpr uint32 DependencyKindBit(PackageDependencyKind kind) noexcept {
@@ -240,18 +248,13 @@ struct AssetIndexRefreshPaths {
     AssetMount mount = AssetMount::Game;
 };
 
-// 색인 게시 준비다(AssetIndex::PrepareRefresh가 채우고 CommitRefresh가 쓴다 — 7.1절 15 A2c2b). 새
-// 항목·진단, 정렬 순서, 같은 id·경로 진단과 결과 배열 자리를 모두 할당해 두고 지금 색인의 항목·
-// 진단은 자리 포인터로 가리킨다(옮기지 않는다). 그래서 준비와 확정 사이에 그 색인을 바꾸면 안
-// 된다(확정이 색인 변경 세대로 단언한다). 복사·이동하지 않는다(가리키는 자리를 지킨다).
+// 색인 게시 준비다(AssetIndex::PrepareRefresh가 채우고 CommitRefresh가 쓴다 — 7.1절 34). 새 항목과
+// 진단, 고칠 자리를 모두 할당해 두고 지금 색인의 내용은 바꾸지 않는다. 준비와 확정 사이에 그 색인을
+// 바꾸면 안 된다(확정이 색인 변경 세대로 단언한다). 복사·이동하지 않는다(가리키는 자리를 지킨다).
 class AssetIndexRefresh {
 public:
-    explicit AssetIndexRefresh(Allocator& allocator) noexcept
-        : added_(allocator), fileDiagnostics_(allocator), neighbors_(allocator),
-          entryOrder_(allocator), flags_(allocator), byId_(allocator), byOwner_(allocator),
-          diagnosticOrder_(allocator), entries_(allocator), diagnostics_(allocator),
-          foundFolders_(allocator), folders_(allocator) {
-    }
+    ROCKS_ASSETDATABASE_API explicit AssetIndexRefresh(Allocator& allocator) noexcept;
+    ROCKS_ASSETDATABASE_API ~AssetIndexRefresh();
 
     AssetIndexRefresh(const AssetIndexRefresh&) = delete;
     AssetIndexRefresh& operator=(const AssetIndexRefresh&) = delete;
@@ -264,22 +267,13 @@ public:
 private:
     friend class AssetIndex;
 
-    // 준비 전 상태로 비운다(용량은 남긴다).
+    // 준비 전 상태로 비운다.
     void Reset() noexcept;
 
-    // 다시 읽은 파일의 항목(0·1개)과 그 파일 진단, 같은 id·경로 진단이다.
+    // 다시 읽은 파일의 항목과 그 파일의 진단이다.
     Array<AssetIndexEntry> added_;
     Array<AssetIndexDiagnostic> fileDiagnostics_;
-    Array<AssetIndexDiagnostic> neighbors_;
-    // 확정 순서의 항목·진단 자리와 항목별 같은 경로(1)·같은 id(2) 표시다.
-    Array<AssetIndexEntry*> entryOrder_;
-    Array<uint8> flags_;
-    Array<usize> byId_;
-    Array<usize> byOwner_;
-    Array<AssetIndexDiagnostic*> diagnosticOrder_;
-    // 자리를 잡아 둔 결과 배열이다(확정은 할당 없이 옮긴다).
-    Array<AssetIndexEntry> entries_;
-    Array<AssetIndexDiagnostic> diagnostics_;
+    UniquePtr<asset_index_detail::IndexPublishPlan> publish_;
     // 검색이 찾은 폴더와 확정할 폴더 테이블(비교 키 순)다. hasFolders_가 거짓이면 확정이 폴더
     // 테이블을 그대로 둔다(한 파일 Refresh).
     Array<AssetIndexFolder> foundFolders_;
@@ -322,8 +316,8 @@ public:
                          const AssetIndexCache* cache = nullptr) noexcept;
 
     // mount 하나만 Rebuild처럼 다시 검색하고 다른 마운트의 항목·진단은 그대로 둔다(4.7절 4 —
-    // 마운트별 감시의 시작). 같은 id·경로 진단은 전체에서 다시 정한다. 오류: mount가 레이아웃에
-    // 없으면 InvalidArgument, 그 Content의 열거 실패, 할당 실패 — 모두 색인 그대로다.
+    // 마운트별 감시의 시작). 같은 id·경로 진단은 바뀐 무리에서 다시 정한다. 오류: mount가
+    // 레이아웃에 없으면 InvalidArgument, 그 Content의 열거 실패, 할당 실패 — 모두 색인 그대로다.
     Result<void> RebuildMount(platform::FileSystem& files, const PackageReadOptions& options,
                               AssetMount mount, const AssetIndexCache* cache = nullptr) noexcept;
 
@@ -347,10 +341,10 @@ public:
 
     // mount Content 상대 이름 fileName(구분자 '/', `.rasset` 확장자 — 색인 항목의 fileName과 같은
     // 철자) 한 파일만 다시 읽는다(저장 뒤 — 7.1절 15 A2c2b). 그 파일의 항목·진단을
-    // 바꾸고(없어졌으면 빼고, 새 파일이면 더한다) 같은 id·경로 진단과 표시는 전체에서 다시 정한다.
-    // 파일 IO·판정 실패는 Rebuild처럼 진단이다(링크·일반 파일이 아닌 것은 색인하지 않는다). 오류:
-    // fileName이 `.rasset`이 아니거나 비었거나 mount가 레이아웃에 없으면 InvalidArgument, 할당
-    // 실패 — 둘 다 색인 그대로다(PrepareRefresh + CommitRefresh).
+    // 바꾸고(없어졌으면 빼고, 새 파일이면 더한다) 같은 id·경로 진단과 표시는 바뀐 무리에서 다시
+    // 정한다. 파일 IO·판정 실패는 Rebuild처럼 진단이다(링크·일반 파일이 아닌 것은 색인하지 않는다).
+    // 오류: fileName이 `.rasset`이 아니거나 비었거나 mount가 레이아웃에 없으면 InvalidArgument,
+    // 할당 실패 — 둘 다 색인 그대로다(PrepareRefresh + CommitRefresh).
     Result<void> Refresh(platform::FileSystem& files, AssetMount mount, StringView fileName,
                          const PackageReadOptions& options) noexcept;
 
@@ -366,12 +360,12 @@ public:
     void CommitRefresh(AssetIndexRefresh& plan) noexcept;
 
     // paths의 파일·하위 트리를 다시 읽어 그 이름들의 항목·진단을 지금 상태로 바꾸고 같은 id·경로
-    // 진단과 표시는 전체에서 다시 정한다(7.1절 16 A2d3 — 감시 갱신이 쓴다). 다시 읽기는 Rebuild와
-    // 같은 규칙이고(캐시는 쓰지 않는다) 하위 트리의 열거 실패는 진단이다 — 단 빈 하위 트리(Content
-    // 전체)의 열거 실패는 Rebuild처럼 오류다. 오류: 이름 규칙 위반·mayDefer 길이 불일치·mayDefer가
-    // 있는데 deferred가 없으면 InvalidArgument, Content 열거 실패, 할당 실패 — 모두 색인
-    // 그대로다(deferred는 붙인 것이 남을 수 있다). 두 단계(PrepareRefreshPaths + CommitRefresh)로도
-    // 할 수 있다(규칙은 PrepareRefresh와 같다).
+    // 진단과 표시는 바뀐 무리에서 다시 정한다(7.1절 16 A2d3 — 감시 갱신이 쓴다). 다시 읽기는
+    // Rebuild와 같은 규칙이고(캐시는 쓰지 않는다) 하위 트리의 열거 실패는 진단이다 — 단 빈 하위
+    // 트리(Content 전체)의 열거 실패는 Rebuild처럼 오류다. 오류: 이름 규칙 위반·mayDefer 길이
+    // 불일치·mayDefer가 있는데 deferred가 없으면 InvalidArgument, Content 열거 실패, 할당 실패 —
+    // 모두 색인 그대로다(deferred는 붙인 것이 남을 수 있다). 두 단계(PrepareRefreshPaths +
+    // CommitRefresh)로도 할 수 있다(규칙은 PrepareRefresh와 같다).
     Result<void> RefreshPaths(platform::FileSystem& files, const AssetIndexRefreshPaths& paths,
                               const PackageReadOptions& options) noexcept;
     Result<void> PrepareRefreshPaths(platform::FileSystem& files,
@@ -395,9 +389,10 @@ public:
     }
 
     // 게시 세대다(Docs/Design/RocksStrata 22장 STD45 — 화면이 "바뀌었으면 다시 모으기"에 쓴다).
-    // 0은 아직 게시가 없음이고, 항목·진단을 바꾸는 확정(Rebuild·RebuildMount·Refresh·RefreshPaths·
-    // CommitRefresh·MarkRootLost)마다, AddFolder·RemoveFolder마다, 그리고 Rebuild가 색인을 비울
-    // 때(실패해 빈 채 남아도) 오른다. 실패한 준비는 올리지 않는다. 같은지 비교에만 쓴다.
+    // 0은 아직 게시가 없음이고, 항목·진단·폴더를 바꾸는 확정(Rebuild·RebuildMount·Refresh·
+    // RefreshPaths·CommitRefresh·MarkRootLost)마다, AddFolder·RemoveFolder마다, 그리고 Rebuild가
+    // 색인을 비울 때(실패해 빈 채 남아도) 오른다. 파일을 다시 읽으면 내용이 같아도 바꾼 것이다.
+    // 아무것도 더하거나 빼지 않은 확정과 실패한 준비는 올리지 않는다. 같은지 비교에만 쓴다.
     //
     // 사용 예:
     //   if (index.Revision() != seen) { seen = index.Revision(); Rebuild list; }
@@ -407,11 +402,11 @@ public:
 
     // 항목 수와 index번째 항목(경로 키 → 파일 이름 순)이다.
     usize Count() const noexcept {
-        return entries_.Size();
+        return tables_.ByPath().Size();
     }
 
     const AssetIndexEntry& At(usize index) const noexcept {
-        return entries_[index];
+        return *tables_.ByPath()[index];
     }
 
     // 모든 마운트의 폴더 수와 index번째 폴더다(마운트 → 비교 키 순 — 7.1절 25).
@@ -427,6 +422,16 @@ public:
     Span<const AssetIndexDiagnostic> Diagnostics() const noexcept {
         return diagnostics_.View();
     }
+
+    // diagnostic(Diagnostics의 것)이 색인에 들지 못한 파일의 것인지다. id나 경로가 겹친 파일은
+    // 저마다 항목이 있어 거짓이다. 읽지 못한 파일의 id를 다른 파일이 쓰고 있을 수 있어 파일
+    // 이름까지 본다. 모든 파일을 읽었는지 알아야 할 때 쓴다(없는 에셋이 정말 없는지).
+    //
+    // 사용 예:
+    //   for (const AssetIndexDiagnostic& diagnostic : index.Diagnostics()) {
+    //       if (index.IsOfUnreadFile(diagnostic)) { ... 없다고 단정하지 않는다 ... }
+    //   }
+    bool IsOfUnreadFile(const AssetIndexDiagnostic& diagnostic) const noexcept;
 
     // 오류: 없으면 NotFound, 같은 id·경로가 둘 이상이면 AlreadyExists(어느 쪽인지 정할 수 없다).
     // FindById는 디스크 항목이 없으면 파생 에셋의 가상 항목도 준다. 그 포인터는 DerivedRevision이
@@ -611,16 +616,23 @@ public:
 
 private:
     // 고아 판정의 진단 사실이다(Orphans·Verify가 한 번 만든다): 진단에 나온 id(정렬),
-    // ImportRecord를 읽지 못한 id(정렬), id를 모르는 진단이 있는지.
+    // ImportRecord를 읽지 못한 id(정렬), id를 모르는 진단이 있는지, 소유 기록이 적은 (소유자,
+    // 출력)의 짝(정렬 — 출력이 많은 소유자의 목록을 항목마다 훑지 않게 한다).
+    struct OwnedOutput {
+        AssetId owner{};
+        AssetId output{};
+    };
     struct OrphanFacts {
         explicit OrphanFacts(Allocator& allocator) noexcept
-            : seen(allocator), unreadableRecords(allocator) {
+            : seen(allocator), unreadableRecords(allocator), owned(allocator) {
         }
 
         Array<AssetId> seen;
         Array<AssetId> unreadableRecords;
+        Array<OwnedOutput> owned;
         bool unidentified = false;
     };
+    static bool IsOwnedBefore(const OwnedOutput& left, const OwnedOutput& right) noexcept;
     Result<void> MakeOrphanFacts(OrphanFacts& facts) const noexcept;
     // facts가 null이면 진단을 직접 훑는다.
     AssetOrphanReason OrphanReasonWith(const AssetIndexEntry& entry,
@@ -704,28 +716,46 @@ private:
                               Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
     // id의 가상 항목이다(없으면 nullptr).
     const AssetIndexEntry* FindDerived(AssetId id) const noexcept;
-    // 항목·진단 자리로 게시를 준비한다(정렬·같은 id·경로 진단·결과 자리 — 할당은 모두 여기서).
-    Result<void> PlanPublish(Span<AssetIndexEntry* const> entries,
-                             Span<AssetIndexDiagnostic* const> diagnostics,
-                             AssetIndexRefresh& plan) const noexcept;
+    // name(mount의 Content 상대 이름) 자신이거나 그 아래일 수 있는 항목을 out에 붙인다. 비교 키로
+    // 찾으므로 대소문자만 다른 이름도 나온다. 부르는 쪽이 파일 이름으로 다시 거른다. 빈 이름은
+    // 마운트 전체다. 오류: 할당 실패.
+    Result<void> CollectNamed(AssetMount mount, StringView name,
+                              Array<AssetIndexEntry*>& out) const noexcept;
+    // 이 마운트와 비교 키의 폴더 기록이 있는지다.
+    bool HasFolder(const AssetIndexFolder& folder) const noexcept;
+    // 마운트 → 비교 키 순인 folders_에서 (mount, key)보다 앞이 아닌 첫 자리다.
+    usize FolderLowerBound(AssetMount mount, StringView key) const noexcept;
+    // CollectNamed의 폴더 쪽이다: name 자신과 그 아래의 폴더 기록을 out에 붙인다.
+    Result<void> CollectNamedFolders(AssetMount mount, StringView name,
+                                     Array<const AssetIndexFolder*>& out) const noexcept;
+    // dropped(folders_의 것 — 정렬된다)를 빼고 plan.foundFolders_를 더한 것이 지금과 다를 때만
+    // 폴더 테이블을 준비한다.
+    Result<void> PlanFolderChanges(Array<const AssetIndexFolder*>& dropped,
+                                   AssetIndexRefresh& plan) const noexcept;
+    // 게시를 준비한다(할당은 모두 여기서). removed는 뺄 항목, added는 더할 항목, dropped는 뺄
+    // 진단의 표시(diagnostics_와 같은 첨자), found는 더할 진단이다. 같은 id·경로 진단은 바뀐
+    // 항목의 무리에서 다시 정하므로 부르는 쪽이 넣지 않는다. added와 found는 확정할 때까지 산다.
+    Result<void> PlanPublish(Array<AssetIndexEntry*>& removed, Array<AssetIndexEntry>& added,
+                             Array<uint8>& dropped, Array<AssetIndexDiagnostic>& found,
+                             AssetIndexRefresh& plan) noexcept;
+    // mount의 항목과 진단을 모두 빼고 added와 found로 바꾼다(RebuildMount·MarkRootLost).
+    Result<void> ReplaceMount(AssetMount mount, Array<AssetIndexEntry>& added,
+                              Array<AssetIndexDiagnostic>& found,
+                              Span<const AssetIndexFolder> folders) noexcept;
     // 준비한 게시를 할당 없이 확정한다.
     void CommitPublish(AssetIndexRefresh& plan) noexcept;
 
     Allocator* allocator_;
     const ProjectLayout* layout_;
     WorkerScheduler* scheduler_;
-    Array<AssetIndexEntry> entries_;
-    // 항목 index를 id 순으로 둔 테이블이다(FindById 이진 검색).
-    Array<usize> byId_;
-    // 참조 기록 항목 index를 owner → 경로 순으로 둔 테이블이다(FindByOwner 이진 검색).
-    Array<usize> byOwner_;
+    AssetIndexTables tables_;
     Array<AssetIndexDiagnostic> diagnostics_;
     // 폴더 테이블이다(마운트 → 비교 키 순 — 7.1절 25).
     Array<AssetIndexFolder> folders_;
     // 게시마다 오르는 세대다(AssetIndexRefresh 대조).
     uint64 revision_ = 0;
     // 파생 에셋의 가상 항목(id 순)과 그 레시피(같은 순서), 선언 간선(declarer 순)이다. 디스크의
-    // 사실이 아니므로 entries_·의존·색인 캐시와 섞지 않는다.
+    // 사실이 아니므로 tables_·의존·색인 캐시와 섞지 않는다.
     Array<AssetIndexEntry> derivedEntries_;
     Array<DerivedAssetRecipe> derivedRecipes_;
     Array<DerivedAssetEdge> derivedEdges_;

@@ -68,7 +68,7 @@ namespace Rocks.Build.Cli
 
             if (args.Length == 0)
             {
-                throw new ArgumentException("Expected build, test, sdk, game, sparks, bootstrap, clean, sdk-register, sdk-unregister, associate, " +
+                throw new ArgumentException("Expected build, test, sdk, game, sparks, bootstrap, clean, clear-compile-store, sdk-register, sdk-unregister, associate, " +
                     "new-project, shell-register, shell-unregister, unity-profile, run-tests, or projectfiles command.");
             }
 
@@ -100,6 +100,8 @@ namespace Rocks.Build.Cli
                 "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "check", "windows-sdk"], StringComparer.Ordinal),
                 // bootstrap한 도구 파일의 BLAKE3를 manifest에 기록한다(Docs/Design/ContentHash.ko.md 4.1.3절).
                 ThirdPartyRecordBlake3Command.Name => new HashSet<string>(["root", "library", "store"], StringComparer.Ordinal),
+                // 작업 사본들이 함께 쓰는 컴파일 결과 저장소를 비운다(Docs/Design/BuildReuse 3.6.3절).
+                ClearCompileStoreCommand.Name => new HashSet<string>(["root"], StringComparer.Ordinal),
                 // 출력 디렉터리 하나를 비운다(Docs/Design/ProjectFiles.ko.md 7.3절 — Visual Studio Clean·Rebuild가 부른다).
                 CleanCommand.Name => new HashSet<string>(["root", "project", "target", "configuration", "platform", "android-abi", "ios-sdk", "output"], StringComparer.Ordinal),
                 // 설치 SDK 등록부와 게임 프로젝트 연결(Docs/Design/ProjectFiles.ko.md 10.1·10.2절).
@@ -179,6 +181,11 @@ namespace Rocks.Build.Cli
             if (args[0] == ThirdPartyRecordBlake3Command.Name)
             {
                 return ThirdPartyRecordBlake3Command.Run(options);
+            }
+
+            if (args[0] == ClearCompileStoreCommand.Name)
+            {
+                return ClearCompileStoreCommand.Run(options);
             }
 
             if (args[0] is not ("build" or "test" or "sdk"))

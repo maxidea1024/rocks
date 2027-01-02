@@ -156,11 +156,10 @@ void Propagate(Span<const IrValue> values, Span<uint8> marks, bool stopAtInterpo
     }
 }
 
-// 단계마다 닿음을 계산해 reached에 합친다(14.9.2절 IG4a2b "단계" — 평가기와 같은 경계). 정점 닿음의
-// 빈도 Pixel 값은 계약 위반이다(번역기 StageViolation).
+// 뿌리를 표시한 reached에 단계마다의 닿음을 더한다(14.9.2절 IG4a2b "단계" — 평가기와 같은 경계).
+// 정점 닿음의 빈도 Pixel 값은 계약 위반이다(번역기 StageViolation).
 Result<void> ReachStages(const material::IrModule& module, const BakeContextTable& table,
-                         BakeScanRoots roots, bool normalChannel, Span<uint8> reached,
-                         BakeMaterialScan& out) noexcept {
+                         Span<uint8> reached, BakeMaterialScan& out) noexcept {
     const Span<const IrValue> values = module.Values();
     bake_material::BakeMaterialStageResults results;
     if (!bake_material::FindBakeMaterialStageResults(module, results)) {
@@ -176,7 +175,6 @@ Result<void> ReachStages(const material::IrModule& module, const BakeContextTabl
         mark = 0;
     }
 
-    MarkUsedResults(module, table.Use(), roots, normalChannel, reached, out);
     Propagate(values, reached, true, out);
     // 규칙이 PixelNormal을 상수로 주면(구름) Normal 결과를 읽지 않는다.
     if (results.normal != material::NoIrValue &&
@@ -331,7 +329,7 @@ void Classify(Span<const IrValue> values, usize slots, IrValueId id, const BakeC
             site.context == texCoord && rule.source == bake_material::BakeContextSource::Geometry;
         const bool instance = readsUv ? TexCoordReadsInstance(values, value) : rule.instance;
         if (instance) {
-            out.space = BakeMaterialSpace::Instance;
+            out.readsInstance = true;
         }
     }
 
@@ -384,21 +382,15 @@ void Classify(Span<const IrValue> values, usize slots, IrValueId id, const BakeC
     }
 }
 
-} // namespace
-
-} // namespace rocks::bake_material_scan
-
-namespace rocks::bake_material {
-
-Result<void> ScanBakeMaterial(const material::IrModule& module,
-                              const material::MaterialTraitsDesc& traits,
-                              const BakeContextTable& table, BakeMaterialScan& out,
-                              BakeScanRoots roots) noexcept {
+// mark가 뿌리를 표시하면 거기서 닿는 값을 훑어 out을 채운다(앞 값을 비운다).
+template <typename Mark>
+Result<void> ScanFrom(const material::IrModule& module, const BakeContextTable& table,
+                      BakeMaterialScan& out, Mark&& mark) noexcept {
     if (table.Size() == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    out.space = BakeMaterialSpace::Material;
+    out.readsInstance = false;
     out.unsupported.Clear();
     out.textures.Clear();
     out.sizedTextures.Clear();
@@ -408,7 +400,7 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     out.profile.Reset();
     out.assignsProfile = false;
     out.contract.Reset();
-    out.skyReads = BakeSkyReads{};
+    out.skyReads = bake_material::BakeSkyReads{};
     out.customPrimitiveData = 0;
 
     const Span<const material::IrValue> values = module.Values();
@@ -417,8 +409,8 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
         return sized;
     }
 
-    for (uint8& mark : reached) {
-        mark = 0;
+    for (uint8& value : reached) {
+        value = 0;
     }
 
     if (auto reserved = out.unsupported.TryReserve(values.Size()); !reserved) {
@@ -434,15 +426,10 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
         return reserved;
     }
 
-    // 노멀 칸은 normal 채널을 쓰는 blend mode에서만, Normal 진입점은 다른 결과에서 PixelNormal이
-    // 닿을 때만 훑는다(14.9.1절 개정 31). lightBake 번역의 노멀 칸은 접선 공간 값이라(표면 기저)
-    // world 노멀만 TransformWorldVectorToTangent로 인스턴스 값이 된다 — 따로 규칙이 없다.
-    // CustomizedUv 결과는 픽셀 TexCoord가 읽는 것만 훑는다(14.9.2절 IG4a2b "단계", 개정 36).
-    const bool normalChannel =
-        traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked;
-    if (auto staged = bake_material_scan::ReachStages(module, table, roots, normalChannel,
-                                                      reached.View(), out);
-        !staged) {
+    // Normal 진입점은 PixelNormal이 닿을 때만, CustomizedUv 결과는 픽셀 TexCoord가 읽는 것만
+    // 훑는다(14.9.1절 개정 31, 14.9.2절 IG4a2b "단계", 개정 36).
+    mark(reached.View());
+    if (auto staged = ReachStages(module, table, reached.View(), out); !staged) {
         return staged;
     }
 
@@ -452,15 +439,53 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
                                                     !(profile == Guid{}));
     }
 
-    const uint32 texCoord = TexCoordContextIndex();
+    const uint32 texCoord = bake_material::TexCoordContextIndex();
     for (usize index = 0; index < values.Size(); ++index) {
         if (reached[index] != 0) {
-            bake_material_scan::Classify(values, slots, static_cast<material::IrValueId>(index),
-                                         table, texCoord, out);
+            Classify(values, slots, static_cast<IrValueId>(index), table, texCoord, out);
         }
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+} // namespace rocks::bake_material_scan
+
+namespace rocks::bake_material {
+
+Result<void> ScanBakeMaterial(const material::IrModule& module,
+                              const material::MaterialTraitsDesc& traits,
+                              const BakeContextTable& table, BakeMaterialScan& out,
+                              BakeScanRoots roots) noexcept {
+    // 노멀 칸은 normal 채널을 쓰는 blend mode에서만 훑는다(14.9.1절 개정 31). lightBake 번역의 노멀
+    // 칸은 접선 공간 값이라(표면 기저) world 노멀만 TransformWorldVectorToTangent로 인스턴스 값이
+    // 된다 — 따로 규칙이 없다.
+    const bool normalChannel =
+        traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked;
+    return bake_material_scan::ScanFrom(module, table, out, [&](Span<uint8> reached) noexcept {
+        bake_material_scan::MarkUsedResults(module, table.Use(), roots, normalChannel, reached,
+                                            out);
+    });
+}
+
+Result<void> ScanBakeMaterialValues(const material::IrModule& module, const BakeContextTable& table,
+                                    Span<const material::IrValueId> values,
+                                    BakeMaterialScan& out) noexcept {
+    for (const material::IrValueId value : values) {
+        if (value != material::NoIrValue && value >= module.Values().Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return bake_material_scan::ScanFrom(module, table, out, [&](Span<uint8> reached) noexcept {
+        for (const material::IrValueId value : values) {
+            if (value != material::NoIrValue) {
+                reached[value] = 1;
+            }
+        }
+    });
 }
 
 } // namespace rocks::bake_material

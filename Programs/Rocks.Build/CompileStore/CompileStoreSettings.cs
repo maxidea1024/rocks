@@ -80,6 +80,11 @@ public sealed record CompileStoreSettings(string Directory, CompileStoreMode Mod
         return new(DirectoryPath.Full(directory), mode) { MaximumBytes = maximum, MinimumFreeBytes = minimumFree };
     }
 
+    /// <summary>
+    /// 저장소를 비운다(Docs/Design/BuildReuse 3.6.3절). 지운 byte 수와, 쓰는 중이라 지우지 못한 파일 수다. 다른 프로세스가 정리 중이면 아무것도 지우지 않고 null이다.
+    /// </summary>
+    public (long Freed, int Left)? Clear() => new StoreCollector(new StoreLayout(Directory), this).Clear();
+
     /// <summary>새 결과를 넣을 만큼 드라이브에 빈 공간이 있는가다. 잴 수 없으면 넣는다(쓰기가 실패하면 그때 그만둔다).</summary>
     internal bool HasRoom() => Space(Directory) is not StoreSpace space ||
         space.Free >= (MinimumFreeBytes ?? Math.Min(DefaultMinimumFreeGibibytes * Gibibyte, space.Total / DefaultMinimumFreeDivisor));

@@ -24,7 +24,7 @@ Result<ContentHash> AssetIndex::ContentDigest(platform::FileSystem& files, Asset
         return Result<Out>::Success(found.Value()->contentHash);
     }
 
-    AssetIndexEntry& entry = entries_[static_cast<usize>(found.Value() - entries_.Data())];
+    AssetIndexEntry& entry = const_cast<AssetIndexEntry&>(*found.Value());
     String path(*allocator_);
     Result<void> step = path.TryAppend(layout_->ContentDirectory(entry.mount));
     if (step) {

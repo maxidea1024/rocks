@@ -160,6 +160,8 @@ bounds 규칙:
 - 다른 Transform으로 편입한 레벨의 shear 갈래(규칙 4)는 월드 상자를 옮긴다. 그 월드 상자는 `TryWorldBoundsFromAssets`로 구한다. 이때 지역 bounds가 있는 Component는 월드 행렬 그대로 옮겨 회전과 크기를 잃지 않고, 없는 Component(인스턴스, leader를 따르는 skinned)는 `Bounds`처럼 위치만 쓴다.
 - Tryout은 스트리밍을 켜지 않은 레벨의 메시를 읽지 않는다(행을 만들지 않는다).
 - 라이트맵 굽기가 쓰는 셀 번호(`ListLevelStreamingOwners`)도 `World` 행을 쓰면 같은 길이다. `SavedLevel`은 저장된 행을 그대로 쓰므로 메시를 읽지 않는다(Ignis 14.17.3절).
+  - 결과에는 셀 표(`LevelStreamingOwners::cells`)와 맵 층 종류(`layerTypes`)도 있다. 표의 자리가 셀 번호다. 칸은 셀 id, 이름, 격자, 층, 상자, 든 행의 수와 해시다. HLOD 굽기가 쓴다(HLOD 3.2절의 3).
+  - id와 행의 해시는 쿠킹과 같은 함수(`StreamingCellPlanId`, `HashHlodSourceRows`)로 낸다. 셀 번호는 볼륨의 벽돌만 든 셀 때문에 쿠킹과 어긋날 수 있으므로(Ignis 14.17.7절), 쿠킹과 견줄 때는 id를 쓴다.
 
 ## 2.6 스트리밍 소스
 

@@ -25,7 +25,7 @@
 
 ### 15.3 Rocks 계약
 
-**의존 API.** 의존의 한쪽은 `TickPoint{object handle, hook}`이다(스케줄러 내부의 `TickTarget`과 구분). hook은 `TickHook::Update`(OnTick)·`Fixed`(OnFixedTick)·`Late`(OnLateTick)다. 간선마다 출처(`TickEdgeSource` — `User`·`Attachment`·`Framework`·`Target`)를 비트로 두고, 모든 출처가 떼면 간선이 없어진다. `Target`은 움직이는 대상을 읽는 기능이 거는 자동 간선이다(대상을 옮기는 것을 먼저 — MotionWarping 2.2절). `Framework`와 나눠, 대상을 바꿀 때 프레임워크가 건 같은 간선을 떼지 않는다. 기억해 둔 간선은 `Attachment`, `Framework`, `Target`의 차례로 다시 건다.
+**의존 API.** 의존의 한쪽은 `TickPoint{object handle, hook}`이다(스케줄러 내부의 `TickTarget`과 구분). hook은 `TickHook::Update`(OnTick)·`Fixed`(OnFixedTick)·`Late`(OnLateTick)다. 간선마다 출처(`TickEdgeSource` — `User`·`Attachment`·`Framework`·`Target`·`Timing`)를 비트로 두고, 모든 출처가 떼면 간선이 없어진다. `Target`은 움직이는 대상을 읽는 기능이 거는 자동 간선이다(대상을 옮기는 것을 먼저 — MotionWarping 2.2절). `Framework`와 나눠, 대상을 바꿀 때 프레임워크가 건 같은 간선을 떼지 않는다. `Timing`은 다른 컴포넌트의 시간을 따르는 기능이 거는 자동 간선이다(AnimationComposition 6.12.3절). 기억해 둔 간선은 `Attachment`, `Framework`, `Timing`, `Target`의 차례로 다시 건다.
 
 ```cpp
 // World 공개 API(S7b, World.h). 대상은 Actor·Component 어느 쪽이든 된다.
