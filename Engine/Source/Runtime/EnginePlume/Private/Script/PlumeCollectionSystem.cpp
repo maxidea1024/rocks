@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <EnginePlume/PlumeCollectionSubsystem.h>
 #include <World/World.h>
 
@@ -34,6 +35,17 @@ PlumeCollectionSubsystem* Usable(const PlumeCollectionSystem& system, AssetId as
                      "Sparks '{Function}': the World has no PlumeCollections "
                      "subsystem",
                      function);
+        return nullptr;
+    }
+
+    // 실리지 않은 자산은 스크립트 쪽 실수라 Warning 뒤 null이다(12.12.9절 — C++ 경로는 Error).
+    const ComponentAssetLoader* loader = world->GetSubsystem<ComponentAssetLoader>();
+    AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
+    if (manager == nullptr || !manager->FindLoadedObject(asset, StringView())) {
+        Log::Warning(LogEnginePlume,
+                     "Sparks '{Function}': asset {Asset} is not loaded in the World", function,
+                     asset);
+        return nullptr;
     }
 
     return collections;

@@ -87,7 +87,7 @@ Result<void> BorrowAsset(AssetManager& manager, const ObjectAccessContext& acces
 
 PlumeCollectionSubsystem::PlumeCollectionSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), worldValues_(allocator), instanceValues_(allocator),
-      created_(allocator), layouts_(allocator), assets_(allocator) {
+      created_(allocator), layouts_(allocator), assets_(allocator), retired_(allocator) {
 }
 
 PlumeCollectionSubsystem::~PlumeCollectionSubsystem() {
@@ -138,6 +138,7 @@ void PlumeCollectionSubsystem::Deinitialize(World&) noexcept {
     instanceValues_.Clear();
     created_.Clear();
     layouts_.Clear();
+    retired_.Clear();
     assets_.Clear();
     world_ = nullptr;
 }
@@ -258,6 +259,21 @@ Result<AssetId> PlumeCollectionSubsystem::InstanceCollection(AssetId instance) n
 Result<SharedPtr<PlumeCollectionStore>>
 PlumeCollectionSubsystem::BuildStore(AssetId collection, AssetId seed,
                                      const SharedPtr<PlumeCollectionStore>& reuse) noexcept {
+    // 실패하면 이번에 새로 쥔 자산 lease를 놓는다(잘못된 자산을 World 끝까지 상주시키지 않는다).
+    const usize heldBefore = assets_.Size();
+    auto built = BuildStoreBody(collection, seed, reuse);
+    if (!built) {
+        while (assets_.Size() > heldBefore) {
+            (void)assets_.TryRemoveAt(assets_.Size() - 1);
+        }
+    }
+
+    return built;
+}
+
+Result<SharedPtr<PlumeCollectionStore>>
+PlumeCollectionSubsystem::BuildStoreBody(AssetId collection, AssetId seed,
+                                         const SharedPtr<PlumeCollectionStore>& reuse) noexcept {
     using Made = Result<SharedPtr<PlumeCollectionStore>>;
     AssetManager* manager = Manager();
     if (manager == nullptr) {
@@ -545,13 +561,16 @@ SharedPtr<PlumeCollectionStore> PlumeCollectionSubsystem::StoreOf(ObjectHandle v
 void PlumeCollectionSubsystem::RequestChangedAssets(AssetManager& manager) noexcept {
     // 한 번도 바꾸지 않은 관리자(게임)면 프레임마다 훑지 않는다.
     const uint64 completed = manager.CompletedRefreshes();
-    if (completed == 0 || completed == seenRefreshes_ || !inbox_) {
+    if (completed == 0 || (completed == seenRefreshes_ && !recheck_) || !inbox_) {
         return;
     }
 
     seenRefreshes_ = completed;
+    recheck_ = false;
     for (HeldAsset& held : assets_) {
-        if (held.nextSerial != 0 || held.nextLease.IsValid() ||
+        // 받은 새 판은 바꾼 다음에 본다(ApplyAssetChanges가 recheck_를 세운다). 기다리는 요청이
+        // 있어도 그 뒤 또 바뀌었으면 새 요청으로 덮는다(옛 callback은 serial이 달라 버린다).
+        if (held.nextLease.IsValid() ||
             !held.watch.NeedsRequest(manager, held.asset, held.failed)) {
             continue;
         }
@@ -609,8 +628,9 @@ void PlumeCollectionSubsystem::OnAssetReady(AssetId asset, uint64 serial,
         }
 
         held.nextSerial = 0;
+        held.nextTicket = LoadTicket();
         // 로드하는 동안 또 바뀌었을 수 있어 다음 프레임에 다시 본다.
-        seenRefreshes_ = 0;
+        recheck_ = true;
         if (!lease) {
             Log::Warning(LogEnginePlume,
                          "Plume parameter collection asset {Asset}: its new version could not be "
@@ -631,25 +651,39 @@ void PlumeCollectionSubsystem::ApplyAssetChanges() noexcept {
         return;
     }
 
+    // 컬렉션과 그것을 가리키는 인스턴스는 함께 지난 판이 되지만 다른 Pump에 올 수 있다. 하나라도
+    // 기다리는 중이면 모두 올 때까지 미룬다(옛 인스턴스가 새 컬렉션을 가리키지 않아 생기는 거짓
+    // 오류).
+    for (const HeldAsset& held : assets_) {
+        if (held.nextSerial != 0) {
+            return;
+        }
+    }
+
     assetsReady_ = false;
-    // 옛 판 lease는 다시 채우기가 끝날 때까지 쥔다(옛 저장소를 읽는 인스턴스가 아직 있다).
-    Array<AssetLease> retired(allocator_);
+    recheck_ = true;
+    Retired retired(allocator_);
     Array<AssetId> changed(allocator_);
     for (HeldAsset& held : assets_) {
         if (!held.nextLease.IsValid()) {
             continue;
         }
 
-        if (!retired.TryPushBack(Move(held.lease)) || !changed.TryPushBack(held.asset)) {
-            Log::Error(LogEnginePlume,
-                       "Plume parameter collection asset {Asset}: out of memory while taking its "
-                       "new version",
-                       held.asset);
+        if (!changed.TryPushBack(held.asset)) {
+            // 바꾸지 않고 옛 판을 둔다(다음 프레임에 다시 해 본다).
+            assetsReady_ = true;
+            continue;
+        }
+
+        if (!retired.leases.TryPushBack(Move(held.lease))) {
+            Log::Warning(LogEnginePlume,
+                         "Plume parameter collection asset {Asset}: out of memory while keeping "
+                         "its old version; effects still bound to it may read released objects",
+                         held.asset);
         }
 
         held.lease = Move(held.nextLease);
         held.nextLease = AssetLease();
-        held.nextTicket = LoadTicket();
     }
 
     // 지난 판 객체의 레이아웃은 버린다(새 판은 객체가 달라 새로 만든다).
@@ -692,11 +726,34 @@ void PlumeCollectionSubsystem::ApplyAssetChanges() noexcept {
     }
 
     for (const ObjectHandle handle : affected) {
-        RefreshValues(handle);
+        if (SharedPtr<PlumeCollectionStore> old = RefreshValues(handle)) {
+            (void)retired.stores.TryPushBack(Move(old));
+        }
+    }
+
+    // 모양이 바뀌어 옛 저장소를 읽는 인스턴스가 있으면, 옛 판 lease를 그 저장소들이 모두 놓일
+    // 때까지 쥔다(12.12.8절 — 옛 저장소의 포트 실행 객체가 옛 판 객체를 가리킬 수 있다).
+    if (!retired.stores.IsEmpty() && !retired.leases.IsEmpty()) {
+        (void)retired_.TryPushBack(Move(retired));
     }
 }
 
-void PlumeCollectionSubsystem::RefreshValues(ObjectHandle handle) noexcept {
+void PlumeCollectionSubsystem::ReleaseRetired() noexcept {
+    for (usize index = retired_.Size(); index > 0; --index) {
+        bool inUse = false;
+        for (const SharedPtr<PlumeCollectionStore>& store : retired_[index - 1].stores) {
+            // 게임 스레드 전용 저장소라 이 순간 값으로 정한다(우리만 쥐면 1).
+            inUse = inUse || store.UseCount() > 1;
+        }
+
+        if (!inUse) {
+            (void)retired_.TryRemoveAt(index - 1);
+        }
+    }
+}
+
+SharedPtr<PlumeCollectionStore>
+PlumeCollectionSubsystem::RefreshValues(ObjectHandle handle) noexcept {
     AssetId collection;
     AssetId seed;
     SharedPtr<PlumeCollectionStore> store;
@@ -707,7 +764,7 @@ void PlumeCollectionSubsystem::RefreshValues(ObjectHandle handle) noexcept {
             store = values.Store();
         });
     if (!read) {
-        return;
+        return SharedPtr<PlumeCollectionStore>();
     }
 
     auto built = BuildStore(collection, seed, store);
@@ -716,25 +773,27 @@ void PlumeCollectionSubsystem::RefreshValues(ObjectHandle handle) noexcept {
                    "Plume parameter collection {Collection}: its values could not be rebuilt from "
                    "the new asset version ({Error}); they keep the old values",
                    collection, ErrorCodeName(built.Error()));
-        return;
+        return SharedPtr<PlumeCollectionStore>();
     }
 
     if (built.Value() == store) {
-        return;
+        return SharedPtr<PlumeCollectionStore>();
     }
 
     // 모양이 바뀌었다. 묶인 인스턴스는 옛 저장소를 그대로 읽는다(반영 목록에서 빠져 값이 멈춘다).
     (void)world_->With<PlumeCollectionValues>(handle, [&](PlumeCollectionValues& values) noexcept {
         values.store_ = Move(built.Value());
     });
+    return store;
 }
 
 void PlumeCollectionSubsystem::PublishAll() noexcept {
+    // 받은 새 판을 먼저 바꾸고(그 뒤 또 바뀐 것을 같은 프레임에 요청한다) 놓일 옛 판을 놓는다.
+    ApplyAssetChanges();
+    ReleaseRetired();
     if (AssetManager* manager = Manager()) {
         RequestChangedAssets(*manager);
     }
-
-    ApplyAssetChanges();
     for (const Held& held : worldValues_) {
         if (SharedPtr<PlumeCollectionStore> store = StoreOf(held.values.Handle())) {
             (void)store->Publish();

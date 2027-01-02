@@ -105,12 +105,18 @@ private:
     Result<SharedPtr<PlumeCollectionStore>>
     BuildStore(AssetId collection, AssetId seed,
                const SharedPtr<PlumeCollectionStore>& reuse) noexcept;
+    Result<SharedPtr<PlumeCollectionStore>>
+    BuildStoreBody(AssetId collection, AssetId seed,
+                   const SharedPtr<PlumeCollectionStore>& reuse) noexcept;
     // 지난 판이 된 쥔 자산의 새 판을 요청한다.
     void RequestChangedAssets(AssetManager& manager) noexcept;
     // 받은 새 판으로 lease를 바꾸고 그 자산에서 만든 값을 다시 채운다.
     void ApplyAssetChanges() noexcept;
-    // 값 하나를 다시 채운다(실패는 Error 로그 — 옛 값이 그대로다).
-    void RefreshValues(ObjectHandle values) noexcept;
+    // 값 하나를 다시 채운다(실패는 Error 로그 — 옛 값이 그대로다). 새 저장소로 바꿨으면 옛 저장소를
+    // 준다(아니면 null).
+    SharedPtr<PlumeCollectionStore> RefreshValues(ObjectHandle values) noexcept;
+    // 옛 저장소를 아무도 읽지 않게 된 옛 판 lease를 놓는다.
+    void ReleaseRetired() noexcept;
     // 새 판 요청의 준비 통지다(inbox가 열려 있을 때).
     void OnAssetReady(AssetId asset, uint64 serial, Result<AssetLease> lease) noexcept;
     // 인스턴스 자산의 컬렉션 자산 id다. 오류: 찾기 오류, collection이 null이면
@@ -147,6 +153,14 @@ public:
     };
 
 private:
+    // 모양이 바뀐 새 판 뒤에도 옛 저장소를 읽는 인스턴스를 위해 쥐는 옛 판이다.
+    struct Retired {
+        explicit Retired(Allocator& allocator) noexcept : leases(allocator), stores(allocator) {
+        }
+
+        Array<AssetLease> leases;
+        Array<SharedPtr<PlumeCollectionStore>> stores;
+    };
     struct CachedLayout {
         AssetId asset{};
         ObjectHandle object{};
@@ -160,10 +174,12 @@ private:
     Array<WeakObjectRef<PlumeCollectionValues>> created_;
     Array<CachedLayout> layouts_;
     Array<HeldAsset> assets_;
+    Array<Retired> retired_;
     SharedPtr<Inbox> inbox_;
     uint64 seenRefreshes_ = 0;
     uint64 nextSerial_ = 1;
     bool assetsReady_ = false;
+    bool recheck_ = false;
 };
 
 } // namespace rocks

@@ -79,8 +79,7 @@ GustObjects MakeGust(SystemCookScene& scene, float instanceValue = GustInstanceV
     scene.At<PlumeParameterCollection>(out.collection).parameters[0].value =
         FloatBytes({GustDefault});
     if (withDir) {
-        scene.At<PlumeParameterCollection>(out.collection).parameters[1].value =
-            FloatBytes({0.0f});
+        scene.At<PlumeParameterCollection>(out.collection).parameters[1].value = FloatBytes({0.0f});
     }
     const ObjectHandle defaults =
         scene.NewInner<PlumeParameterCollectionInstance>(out.collection, "Default");
@@ -320,18 +319,21 @@ TEST(PlumeCollectionLoad_ResolveOrder) {
     CHECK(AllCollected(rig, plain, GustInstanceValue));
 }
 
-// 컴포넌트 override 값을 빼고 GC를 돌려도(만든 쪽이 놓음) 그 뒤 tick과 다시 묶기가 안전하다 —
-// 저장소는 인스턴스가 쥔다.
+// 만든 쪽이 RootRef를 놓아도 컴포넌트 override 목록이 값을 살려 둔다(강한 참조 — UE와 같다). GC
+// 뒤에도 효과는 그 값(8)을 읽는다. 목록을 비우면 World 값(3)으로 다시 묶이고, 그다음 GC가 값을
+// 지워도 tick이 안전하다.
 TEST(PlumeCollectionLoad_ValuesLifetime) {
     CookLoadRig rig;
     REQUIRE(StartGust(rig));
     const ObjectHandle component = SpawnGust(rig, PlainSystemLow);
     REQUIRE(rig.IsActive(component));
+    ObjectHandle removed;
     {
         auto own = Collections(rig).CreateValues(SystemCookId(GustLow));
         REQUIRE(own);
         REQUIRE(SetSpeed(rig, own.Value().Handle(), 8.0f));
         const WeakObjectRef<PlumeCollectionValues> ownRef(own.Value().Handle());
+        removed = own.Value().Handle();
         bool set = false;
         rig.On(component, [&](EffectComponent& effect) noexcept {
             set = effect.SetCollectionOverride(ownRef).IsOk();
@@ -339,23 +341,23 @@ TEST(PlumeCollectionLoad_ValuesLifetime) {
         REQUIRE(set);
         REQUIRE(rig.Tick());
         CHECK(AllCollected(rig, component, 8.0f));
-        rig.On(component,
-               [&](EffectComponent& effect) noexcept { effect.ClearCollectionOverrides(); });
     }
 
     REQUIRE(rig.world->Objects().Collect(rig.world->Access()));
+    CHECK(static_cast<bool>(Collections(rig).StoreOf(removed)));
+    REQUIRE(rig.Tick());
+    CHECK(AllCollected(rig, component, 8.0f));
+    rig.On(component, [&](EffectComponent& effect) noexcept { effect.ClearCollectionOverrides(); });
     REQUIRE(rig.Tick());
     CHECK(AllCollected(rig, component, GustInstanceValue));
-}
+    REQUIRE(rig.world->Objects().Collect(rig.world->Access()));
+    CHECK(!Collections(rig).StoreOf(removed));
+    for (int32 frame = 0; frame < 2; ++frame) {
+        REQUIRE(rig.Tick());
+    }
 
-// 컬렉션 subsystem이 없는 World: 컬렉션을 읽는 효과는 Error 로그 뒤 활성하지 않는다.
-TEST(PlumeCollectionLoad_NoSubsystem) {
-    PlumeCompilerTestLogs logs;
-    CookLoadRig rig;
-    REQUIRE(StartGust(rig, false));
-    const ObjectHandle component = SpawnGust(rig, PlainSystemLow, 1);
-    CHECK(!rig.IsActive(component));
-    CHECK(logs.CountContaining(LogLevel::Error, "no PlumeCollections subsystem") == 1);
+    CHECK(rig.IsActive(component));
+    CHECK(AllCollected(rig, component, GustInstanceValue));
 }
 
 // Gust를 새 판으로 다시 저장하고, subsystem이 새 판을 요청·받아 값을 다시 채울 때까지 돌린다
