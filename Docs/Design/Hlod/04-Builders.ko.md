@@ -144,7 +144,7 @@ public:
 
 **UV 펴기.** 새 도구 `UnwrapMesh`(`MeshTools`)가 xatlas(MIT, 소스 하나)를 감싼다. chart 나누기와 배치가 쉬운 일이 아니고 UE도 이것을 쓴다(HLD6). 작업 스레드 없이 돌려 결과가 결정적이다. chart 사이는 `gutter`(4 texel)만큼 띄우고, 구운 뒤 빈 texel을 모두 가장 가까운 chart의 색으로 메운다. 4 texel이면 mip 2까지 이웃 chart가 섞이지 않는다. 다음 단계가 이어받는 거리는 대개 두 배(mip 1)라 넉넉하다. 가장 먼 단계는 더 작은 mip까지 쓰지만 그때는 chart 하나가 몇 화소다.
 
-합치기에서 머티리얼을 굽는 때는 원래 UV가 겹치지 않는 메시면 그것을 배치만 하고(`LayoutLightmapUvs`), 아니면 펴기를 쓴다. `LayoutLightmapUvs`는 지금 `MeshTools`의 Private에 있다(8.4절 R8). 같은 메시와 같은 머티리얼의 인스턴스들은, 머티리얼이 인스턴스마다 달라지는 값을 읽지 않으면 atlas 자리를 함께 쓴다. 그런 값인지는 따로 늘어놓지 않고 평가기의 판정(`BakeMaterialContextValues.cpp`)으로 안다. HLOD에서는 그 판정이 빼 둔 셋도 달라지는 값으로 친다: `PerInstance*`, `PixelNormal`, 근사로 표시한 view 값(카메라와 반사 벡터). 법선을 world 공간으로 내는 머티리얼(`tangentSpaceNormal`이 거짓)도 함께 쓰지 않는다.
+합치기에서 머티리얼을 굽는 때는 원래 UV가 겹치지 않는 메시면 그것을 배치만 하고(`LayoutLightmapUvs`), 아니면 펴기를 쓴다. `LayoutLightmapUvs`는 지금 `MeshTools`의 Private에 있다(8.4절 R8). 같은 메시와 같은 머티리얼의 인스턴스들은, 머티리얼이 인스턴스마다 달라지는 값을 읽지 않으면 atlas 자리를 함께 쓴다. 그런 값인지는 따로 늘어놓지 않고 평가기의 `BakeHlodProgram::CanShare`로 안다([Ignis 14.9.12절](../Ignis/14-Stages/14.9.12-MaterialEvaluationModule.ko.md)). 변환과 시점에 기대는 값, `PerInstance*`, world 공간 법선을 읽으면 나누지 않고, 읽는 번호의 custom primitive data가 두 인스턴스에서 다를 때도 나누지 않는다. 섞은 slab과 F90을 이은 slab은 늘 나누지 못한다. 그림은 맞고 atlas만 커지므로, 나누지 못한 인스턴스 수를 보고에 적는다.
 
 ## 4.6 머티리얼 굽기
 
@@ -152,6 +152,8 @@ public:
 
 결과 텍스처의 texel마다 소스의 표면 점을 찾고, 그 점에서 소스 머티리얼을 CPU로 평가한다.
 
+- texel마다 표본 넷을 2 × 2로 뽑아 평균을 낸다. 수는 바꿀 수 없다. 평가기가 이 넷의 차이로 소스 텍스처의 mip을 고르기 때문이다. 점마다 따로 평가하면 늘 가장 큰 mip을 읽어 먼 벽돌이 얼룩진다.
+- 머티리얼의 번역과 상수 계산은 굽기의 준비 단계에서 끝낸다. Registry 소유 스레드의 일이기 때문이다. 작업 스레드는 텍스처 빌드와 평가만 한다.
 - 합치기: texel이 소스 삼각형에 바로 대응한다.
 - 줄이기·감싸기: 껍데기의 점에서 법선 양쪽으로 광선을 쏴 소스의 가장 가까운 면을 찾는다. 거리의 상한은 목표 오차의 4배이고, 그 안에 면이 없으면 이웃 texel로 메운다. 메운 비율이 10%를 넘으면 보고에 적는다. masked에서 잘린 점을 만나면, 줄인 masked 삼각형(카드, 철망)은 투명한 texel로 적는다. 모양이 그대로 남아 구멍도 있어야 한다. 줄인 나머지 삼각형과 감싸기는 지나쳐 계속 찾는다. 그러지 않으면 덩굴 카드가 붙은 벽에 잎 사이 모양의 구멍이 난다.
 
@@ -178,7 +180,7 @@ two-sided는 소스에 하나라도 있으면 켠다. 감싸기의 결과는 닫
 
 ### 4.6.3 평가할 수 없는 머티리얼
 
-평가기가 못 읽는 것(Custom HLSL, 장면 텍스처·깊이, 거리장, 런타임 가상 텍스처)은 다음 차례로 푼다. 굽기용 번역은 런타임 가상 텍스처를 끄므로 읽는 노드가 상수를 내고 진단 `VirtualTextureUnavailable`을 Info로만 남긴다. HLOD는 이 진단을 못 읽는 것으로 다룬다.
+평가기가 못 읽는 것(Custom HLSL, 장면 텍스처·깊이, 거리장, 런타임 가상 텍스처)은 다음 차례로 푼다. 굽기용 번역은 런타임 가상 텍스처를 끄므로 읽는 노드가 상수를 내고 진단 `VirtualTextureUnavailable`을 Info로만 남긴다. HLOD는 이 진단을 못 읽는 것으로 다룬다. 정점을 옮기는 데만 쓴 노드도 여기에 든다. 번역한 뒤에는 어디에 쓰였는지 알 수 없기 때문이다.
 
 1. 머티리얼 안에 `Material.ProxyBakePassSwitch`가 있으면 HLOD 굽기는 그 `MaterialProxy` 쪽 입력을 평가한다. 지원하지 않는 노드가 그쪽에 없으면 된다.
 2. 층의 `material.replacements`(머티리얼 → 대신 쓸 머티리얼)에 있으면 그것을 평가한다.
@@ -202,7 +204,6 @@ two-sided는 소스에 하나라도 있으면 켠다. 감싸기의 결과는 닫
 | `metallic`, `roughness`, `specular` | 0, 0.5, 0.5(끌 때의 상수) |
 | `overrideMaterial` | 비어 있음 |
 | `replacements` | 비어 있음 |
-| `samples` | 4 — texel마다 표본 수(고정된 자리) |
 
 UE 기본은 normal만 켠다. Rocks는 셋 다 켠다. 같은 값이면 상수로 접히므로 켜서 드는 비용이 작다.
 
