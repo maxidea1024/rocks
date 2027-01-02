@@ -7,9 +7,12 @@
 #include <Plume/ParticleBuffer.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeDataSetLayout.h>
+#include <Plume/PlumeEmitterInstance.h>
+#include <Plume/PlumeEmitterScripts.h>
 #include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeLwcTile.h>
+#include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeTypeId.h>
@@ -149,6 +152,17 @@ Result<void> PlumeSystemBatch::ShiftTile(PlumeSystemInstance& instance,
     }
 
     instance.users_.SetLwcTileOrigin(SpaceTileOrigin(newTile));
+    // 보간 생성 이전 uniform 사본의 User·Collection position도 옮긴다(PUD547 — 이미터 공간과
+    // 상관없이 uniform은 시뮬레이션 공간 값이다).
+    for (const UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
+        if (emitter->scripts_ != nullptr && !emitter->previousSpawnUniforms_.IsEmpty()) {
+            emitter->scripts_->SpawnPlan().ShiftPreviousPositions(
+                Span<uint32>(emitter->previousSpawnUniforms_.Data(),
+                             emitter->previousSpawnUniforms_.Size()),
+                shiftFloat);
+        }
+    }
+
     // 인스턴스 데이터셋 행(Running만 행이 있다 — PUD146 1).
     if (shiftRows) {
         ParticleBuffer* rows = instanceData_.CurrentData();

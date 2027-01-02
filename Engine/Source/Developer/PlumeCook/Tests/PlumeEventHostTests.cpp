@@ -161,13 +161,15 @@ TEST(PlumeCook_EventHostSpawnedParticles) {
     emitters[EvReceiverSlot].eventHandlers = handlers;
 
     EvSystem system(bench);
-    // 경고는 막지 않는다: System State의 System.CurrentLoopDelay 경고가 늘 붙는다(24.85절).
+    // 메시지도 없다: 지연 없는 System State와 Emitter State 조합의 System.CurrentLoopDelay 읽기는
+    // 처음 값 0이다(06.12.11 uniform 근원 4a, PUD553).
     BenchCompile compiled(bench, system.Request(bench, emitters));
-    if (!compiled.succeeded) {
+    if (!compiled.succeeded || !compiled.messages.IsEmpty()) {
         compiled.PrintMessages();
     }
 
     REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
     const PlumeCompiledSystemData& data = compiled.data;
     REQUIRE(data.emitterOrder.Size() == EvEmitterCount);
     CHECK(data.emitterOrder[0] == static_cast<int32>(EvSourceSlot));
