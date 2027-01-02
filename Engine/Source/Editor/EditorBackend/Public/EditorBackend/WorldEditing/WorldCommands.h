@@ -5,6 +5,7 @@
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/WorldEditing/ActorDuplicate.h>
+#include <EditorBackend/WorldEditing/MakePrefab.h>
 #include <Object/ClassRef.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -35,6 +36,8 @@ public:
     // DuplicateComponents가 여는 범위 이름이다(하나, 여럿).
     static constexpr StringView DuplicateComponentTitle = "Duplicate Component";
     static constexpr StringView DuplicateComponentsTitle = "Duplicate Components";
+    // MakePrefab이 여는 범위 이름이다.
+    static constexpr StringView MakePrefabTitle = "Make Prefab";
 #endif
 
     WorldCommands(Allocator& allocator, EditDocuments& documents) noexcept;
@@ -115,6 +118,26 @@ public:
     CommandResult DuplicateActors(const CommandHeader& header, Span<const ObjectHandle> actors,
                                   const ActorDuplicateOptions& options, bool select,
                                   Array<ObjectHandle>& copies) noexcept;
+
+    // 고른 Actor로 prefab 에셋을 만들고 그 자리를 새 인스턴스로 바꾼다(Docs/Design/Prefab/
+    // 42-Pf10gMakePrefab.ko.md — MakePrefabFromActorsRecorded, 범위 "Make Prefab"). 같은 범위에서
+    // 새 인스턴스의 Actor를 모두 고른다. 결과의 created는 그 첫 Actor다. undo하면 원래 Actor와
+    // 선택이 돌아오고 에셋은 남는다.
+    //
+    // 거부(아무것도 바꾸지 않는다): 빈 actors는 NoTargets, Actor가 아닌 대상은 InvalidTarget(그
+    // 색인)이다. 만들지 못하면 Failed이고 failure(null 가능)에 까닭이 있다. 깊이 0에서 연 범위는
+    // 취소하고, 중첩된 범위면 바깥이 취소한다.
+    //
+    // 사용 예:
+    //   MakePrefabRequest request;
+    //   request.actors = selected;
+    //   request.path = "/Game/Props/Camp";
+    //   MakePrefabFailure failure;
+    //   auto made = commands.MakePrefab(header, assets, request, &failure);
+    //   if (!made.IsSuccess()) { ShowRefusal(failure); }
+    CommandResult MakePrefab(const CommandHeader& header, EditorAssetSession& assets,
+                             const MakePrefabRequest& request,
+                             MakePrefabFailure* failure = nullptr) noexcept;
 
     // 한 Actor의 components를 같은 Actor 안에 복제한다(Docs/Design/RocksStrata 62.6절 —
     // DuplicateComponentsRecorded). 사본을 copies에 components와 같은 차례로 쓴다. 결과의

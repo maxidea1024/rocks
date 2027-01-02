@@ -5,6 +5,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/MakePrefab.h>
+#include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <Object/Event.h>
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.generated.h>
@@ -19,6 +20,8 @@ using namespace rocks;
 namespace make_prefab_tests_file {
 
 using namespace rocks::placed_prefab_edit_test;
+using editor::CommandHeader;
+using editor::CommandResult;
 using editor::FindPlacedPrefab;
 using editor::MakePrefabFailure;
 using editor::MakePrefabFromActorsRecorded;
@@ -290,6 +293,53 @@ TEST(MakePrefab_RefusesUsedPath) {
           ErrorCode::AlreadyExists);
     CHECK(scene.IsAlive(actor));
     CHECK(scene.PlacedCount() == before);
+}
+
+// 명령은 새 인스턴스를 고르고, undo 한 번이 원래 Actor와 선택을 되돌린다. 실패하면 선택도
+// 그대로다.
+TEST(MakePrefab_CommandSelectsInstance) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    MakeScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    const ObjectHandle actor = scene.SpawnPlain(Vec3d(100.0, 0.0, 0.0));
+    const ObjectHandle outside = scene.SpawnPlain(Vec3d(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull() && !outside.IsNull());
+    auto& document = *scene.expanded.levels->Document();
+    const ObjectHandle chosen[] = {actor};
+    REQUIRE(document.Selection().Apply({editor::SelectionMode::Replace, chosen}));
+    const auto isChosen = [&]() noexcept {
+        const Span<const ObjectHandle> now = document.Selection().Elements();
+        return now.Size() == 1 && now[0] == actor;
+    };
+    CommandHeader header;
+    header.document = document.Id();
+    MakePrefabRequest request;
+    request.actors = document.Selection().Elements();
+    request.path = CampPath;
+    editor::WorldCommands& commands = scene.expanded.levels->StructureCommands();
+    editor::EditorAssetSession& assets = scene.expanded.group.base.session;
+
+    const ObjectHandle probe = scene.AddProbe(actor, outside);
+    REQUIRE(!probe.IsNull());
+    const CommandResult refused = commands.MakePrefab(header, assets, request, &scene.failure);
+    CHECK(!refused.IsSuccess());
+    CHECK(scene.failure.refusal == MakePrefabRefusal::OutsideReference);
+    CHECK(isChosen());
+    REQUIRE(EditScene::Point(world, probe, ObjectHandle{}));
+
+    request.actors = document.Selection().Elements();
+    const CommandResult made = commands.MakePrefab(header, assets, request, &scene.failure);
+    REQUIRE(made.IsSuccess());
+    const Guid key = FindPlacedPrefab(world, made.created).key;
+    CHECK(!(key == Guid{}));
+    CHECK(document.Selection().Elements().Size() == scene.ActorsOf(key).Size());
+
+    REQUIRE(world.Settle());
+    REQUIRE(scene.History().Undo());
+    CHECK(scene.IsAlive(actor));
+    CHECK(isChosen());
 }
 
 } // namespace make_prefab_tests_file
