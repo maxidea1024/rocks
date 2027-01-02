@@ -1467,9 +1467,8 @@ double VolumetricCloudSceneOrthoEdgeJitter(VolumetricCloudSceneMode mode,
 }
 
 float VolumetricCloudSceneNearSampleSpacing(VolumetricCloudSceneMode mode) noexcept {
-    const bool perStep = mode == VolumetricCloudSceneMode::CloudTemporal ||
-                         mode == VolumetricCloudSceneMode::CloudTemporalNoDisable;
-    return perStep ? 0.0f : rocks::render::VolumetricCloudDefaultNearSampleSpacing;
+    return SceneClReconstructed(mode) ? 0.0f
+                                      : rocks::render::VolumetricCloudDefaultNearSampleSpacing;
 }
 
 double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& run, rocks::int32 x,
