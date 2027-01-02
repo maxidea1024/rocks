@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Table/PlantTableMark.h"
 #include "PlantPreviewActor.h"
 #include "PlantPreviewDraft.h"
 #include "PlantPreviewView.h"
@@ -79,6 +80,14 @@ public:
     // 뼈대의 선을 값으로 칠한다. 뼈대가 꺼져 있으면 켠다.
     void SetValue(PlantPreviewValue value) noexcept;
 
+    // 자료 표에서 고른 것을 보기 방식과 상관없이 밝힌다. 비우면 지운다. 실패는 로그로 알리고
+    // 밝히지 않는다.
+    void SetMarks(Span<const PlantTableMark> marks) noexcept;
+
+    Span<const PlantTableMark> Marks() const noexcept {
+        return marks_.View();
+    }
+
     // 잠근 노드의 이름이다. 안내 글 앞에 적는다. 비우면 적지 않는다.
     void SetLocked(Text name) noexcept;
 
@@ -127,6 +136,7 @@ private:
     PlantPreviewValues least_;
     PlantPreviewValues most_;
     Array<PlantPreviewLine> bones_;
+    Array<PlantTableMark> marks_;
     PlantPreviewValue value_ = PlantPreviewValue::None;
     bool hasGrowth_ = false;
     PlantPreviewView view_ = PlantPreviewView::Final();

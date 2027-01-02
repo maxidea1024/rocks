@@ -15,6 +15,7 @@ namespace {
 constexpr uint32 SeedColor = render::RenderSimpleColor(120, 220, 90);
 constexpr uint32 BranchColor = render::RenderSimpleColor(240, 180, 60);
 constexpr uint32 BoneColor = render::RenderSimpleColor(90, 190, 255);
+constexpr uint32 MarkColor = render::RenderSimpleColor(255, 235, 40);
 constexpr uint32 BoundsColor = render::RenderSimpleColor(230, 230, 230);
 
 // 점과 가지와 본은 줄기 안에 있어 가려지므로 앞에 그린다.
@@ -107,6 +108,32 @@ Result<void> DrawPlantBones(Span<const PlantPreviewLine> bones,
                             editor::SceneViewElements& out) noexcept {
     for (const PlantPreviewLine& bone : bones) {
         if (auto added = AddJoint(bone, BoneColor, out); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> DrawPlantMarks(Span<const PlantTableMark> marks,
+                            editor::SceneViewElements& out) noexcept {
+    constexpr float MarkSize = 9.0f;
+    constexpr float MarkThickness = 3.0f;
+    for (const PlantTableMark& mark : marks) {
+        if (mark.start != mark.end) {
+            if (auto added =
+                    out.AddLine(render::RenderDepthGroup::Foreground, {.start = Vec3d(mark.start),
+                                                                       .end = Vec3d(mark.end),
+                                                                       .color = MarkColor,
+                                                                       .thickness = MarkThickness});
+                !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        if (auto added = AddDot(mark.end, MarkColor, MarkSize, out); !added) {
             return added;
         }
     }

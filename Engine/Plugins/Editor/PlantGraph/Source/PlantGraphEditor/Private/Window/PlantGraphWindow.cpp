@@ -6,6 +6,7 @@
 
 #include "../Graph/PlantGraphAsset.h"
 #include "../PlantGraphEditorLog.h"
+#include "../Table/PlantTableView.h"
 #include "PlantGraphCommands.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -56,6 +57,9 @@ constexpr TextLiteral DetailsTabText = Loc("PlantGraphEditor.Tab.Details", "Deta
 constexpr TextLiteral PaletteTabText = Loc("PlantGraphEditor.Tab.Palette", "Palette");
 constexpr TextLiteral FindResultsTabText = Loc("PlantGraphEditor.Tab.FindResults", "Find Results");
 constexpr TextLiteral MessagesTabText = Loc("PlantGraphEditor.Tab.Messages", "Messages");
+constexpr TextLiteral DataTableTabText = Loc("PlantGraphEditor.Tab.DataTable", "Data Table");
+constexpr ui::VectorImageKey DataTableIcon =
+    ui::VectorImageKey::FromPath("PlantGraphEditor/DataTable");
 constexpr TextLiteral NoMessagesText =
     Loc("PlantGraphEditor.Messages.None", "The plant was computed without problems.");
 constexpr TextLiteral ExportNodeText =
@@ -350,7 +354,17 @@ Result<void> PlantGraphWindow::BuildLists(const PlantGraphWindowArgs& args) noex
     messages_ = Move(messages.Value());
     messagesView_ = Move(view.Value());
     messagesView_->SetSource(messages_.Get());
-    return Result<void>::Success();
+    auto table = SharedPtr<PlantTableView>::TryMake(allocator_, allocator_, shaper);
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    table_ = Move(table.Value());
+    return table_->Initialize(
+        {.onMarked = Delegate<void(Span<const PlantTableMark>)>::CreateLambda(
+             [this](Span<const PlantTableMark> marks) noexcept { preview_.SetMarks(marks); }),
+         .writeClipboardText = Delegate<Result<void>(StringView)>::CreateLambda(
+             [](StringView text) noexcept { return platform::WriteClipboardText(text); })});
 }
 
 Result<void> PlantGraphWindow::BuildDocks(const PlantGraphWindowArgs& args) noexcept {
@@ -381,7 +395,9 @@ Result<void> PlantGraphWindow::BuildDocks(const PlantGraphWindowArgs& args) noex
         {PlantGraphEditorFindResultsTab, FindResultsTabText, icons::FindResults,
          SharedPtr<ui::Element>(find_)},
         {PlantGraphEditorMessagesTab, MessagesTabText, icons::MessageLog,
-         SharedPtr<ui::Element>(messagesView_)}};
+         SharedPtr<ui::Element>(messagesView_)},
+        {PlantGraphEditorDataTableTab, DataTableTabText, DataTableIcon,
+         SharedPtr<ui::Element>(table_)}};
     const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
     ui::DockManager& area = *docks.Value();
     area.SetTextShaper(shaper);
@@ -410,8 +426,8 @@ Result<void> PlantGraphWindow::BuildDocks(const PlantGraphWindowArgs& args) noex
                                     ui::DockSide::Right, PaletteColumnShare);
     }
 
-    constexpr StringView BesideDetails[] = {PlantGraphEditorFindResultsTab,
-                                            PlantGraphEditorMessagesTab};
+    constexpr StringView BesideDetails[] = {
+        PlantGraphEditorFindResultsTab, PlantGraphEditorMessagesTab, PlantGraphEditorDataTableTab};
     for (const StringView tab : BesideDetails) {
         if (ready) {
             ready = area.SetClosedPlace(tab, PlantGraphEditorDetailsTab, ui::DockSide::Center);
@@ -677,6 +693,7 @@ void PlantGraphWindow::Update() noexcept {
     }
 
     preview_.ShowState(*session_);
+    ShowTable();
     exporting_.Update();
     ShowProblems();
     canvas_->SyncReadOnly();
@@ -685,6 +702,26 @@ void PlantGraphWindow::Update() noexcept {
 bool PlantGraphWindow::NeedsFrames() const noexcept {
     return !released_ && session_ &&
            (session_->NeedsUpdate() || isSelectionChanged_ || exporting_.NeedsFrames());
+}
+
+bool PlantGraphWindow::ShowsTable() const noexcept {
+    return docks_ && docks_->IsOpenInGroup(PlantGraphEditorDataTableTab) &&
+           docks_->IsActiveInGroup(PlantGraphEditorDataTableTab);
+}
+
+void PlantGraphWindow::ShowTable() noexcept {
+    const PlantComputeOutcome* const outcome = ShowsTable() ? session_->Shown() : nullptr;
+    const uint64 job = outcome != nullptr ? outcome->job : 0;
+    if (job == tabledJob_) {
+        return;
+    }
+
+    tabledJob_ = job;
+    if (outcome != nullptr) {
+        table_->Show(outcome->value, job);
+    } else {
+        table_->Clear();
+    }
 }
 
 void PlantGraphWindow::ShowProblems() noexcept {
@@ -846,6 +883,10 @@ void PlantGraphWindow::Release() noexcept {
     }
 
     exporting_.Release();
+    if (table_) {
+        table_->Release();
+    }
+
     if (previewScene_) {
         previewScene_->Release();
     }

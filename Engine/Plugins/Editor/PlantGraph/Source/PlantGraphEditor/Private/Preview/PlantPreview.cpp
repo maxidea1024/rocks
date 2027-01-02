@@ -126,7 +126,7 @@ constexpr TextLiteral ValueNames[PlantPreviewValueCount] = {
 
 PlantPreview::PlantPreview(Allocator& allocator) noexcept
     : allocator_(allocator), actor_(allocator), seeds_(allocator), branches_(allocator),
-      values_(allocator), bones_(allocator) {
+      values_(allocator), bones_(allocator), marks_(allocator) {
 }
 
 PlantPreview::~PlantPreview() noexcept {
@@ -268,6 +268,24 @@ void PlantPreview::SetView(PlantPreviewView view) noexcept {
     viewport_->View().RequestRedraw();
 }
 
+void PlantPreview::SetMarks(Span<const PlantTableMark> marks) noexcept {
+    if (marks.IsEmpty() && marks_.IsEmpty()) {
+        return;
+    }
+
+    marks_.Clear();
+    if (auto kept = marks_.TryAppend(marks); !kept) {
+        marks_.Clear();
+        Log::Warning(LogPlantGraphEditor,
+                     "The selected rows could not be shown in the preview ({Error})",
+                     ErrorCodeName(kept.Error()));
+    }
+
+    if (viewport_) {
+        viewport_->View().RequestRedraw();
+    }
+}
+
 void PlantPreview::SetLocked(Text name) noexcept {
     locked_ = Move(name);
     shownState_ = NumericLimits<uint32>::Max();
@@ -371,6 +389,10 @@ Result<void> PlantPreview::DrawElements(const render::ViewDesc&,
         if (auto drawn = DrawPlantBones(bones_.View(), out); !drawn) {
             return drawn;
         }
+    }
+
+    if (auto drawn = DrawPlantMarks(marks_.View(), out); !drawn) {
+        return drawn;
     }
 
     if (!plant_.HasValue()) {

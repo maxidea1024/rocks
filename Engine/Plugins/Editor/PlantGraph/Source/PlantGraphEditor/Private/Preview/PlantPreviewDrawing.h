@@ -2,6 +2,7 @@
 
 #include "PlantPreviewDraft.h"
 #include "PlantPreviewValue.h"
+#include "../Table/PlantTableMark.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Math/Shapes.h>
@@ -33,6 +34,9 @@ Result<void> DrawPlantBranches(const PlantBranchDrawing& drawing,
                                editor::SceneViewElements& out) noexcept;
 
 Result<void> DrawPlantBones(Span<const PlantPreviewLine> bones,
+                            editor::SceneViewElements& out) noexcept;
+// 자료 표에서 고른 것이다. 길이가 없는 것은 점으로 그린다.
+Result<void> DrawPlantMarks(Span<const PlantTableMark> marks,
                             editor::SceneViewElements& out) noexcept;
 Result<void> DrawPlantBounds(const Box<double>& plant, editor::SceneViewElements& out) noexcept;
 

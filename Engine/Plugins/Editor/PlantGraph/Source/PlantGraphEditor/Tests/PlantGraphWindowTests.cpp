@@ -5,9 +5,13 @@
 #include <World/SceneComponent.h>
 #include <Base/Compiler.h>
 #include <PlantGraphEditor/PlantGraphEditorIds.h>
+#include <PlantGraphEditor/Private/Table/PlantTableView.h>
 #include <PlantGraphTools/Graph/PlantNodeType.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Lists/ListView.h>
 
 // 식물 그래프 편집기 창 시험이다(Docs/Design/Foliage 21.12절).
 #if ROCKS_WITH_EDITOR_DATA
@@ -251,6 +255,52 @@ TEST(PlantGraphEditor_TogglesWhatThePreviewShows) {
     CHECK(window.Session()->Shown()->job == job);
     scene.CloseContent();
     CHECK(!commands->IsEnabled(PlantGraphEditorViewFinalCommand));
+}
+
+// 자료 표는 탭이 보이는 동안만 채우고, 고른 줄을 미리보기에서 밝힌다.
+TEST(PlantGraphEditor_ShowsTheDataTable) {
+    PlantGraphEditorScene scene("plant-graph-table", "plant-graph-table-engine");
+    REQUIRE(scene.ready && scene.Register() && scene.OpenNew() && scene.Settle());
+    REQUIRE(scene.AddFromMenu("Grower") && scene.Settle());
+    REQUIRE(scene.Select(scene.FindNode("Plant.Grower")) && scene.IsCurrent());
+    const PlantGraphWindow& window = *scene.window;
+    const PlantTableView& table = *window.DataTable();
+    const SharedPtr<ui::DockManager> docks = window.Docks();
+    CHECK(!docks->IsOpen(PlantGraphEditorDataTableTab) && table.List() == nullptr);
+    REQUIRE(docks->InvokeTab(PlantGraphEditorDataTableTab) && scene.Settle());
+    REQUIRE(table.List() != nullptr && table.Table().RowCount() > 1);
+    CHECK(table.Table().Kind() == PlantTableKind::Points);
+    CHECK(table.Header()->ColumnCount() == table.Table().Columns().Size());
+    CHECK(table.List()->RowCount() > 0);
+
+    // 높은 점부터 보이게 늘어놓아도 고른 줄은 그대로다.
+    REQUIRE(table.List()->SelectIndex(1));
+    REQUIRE(window.Preview().Marks().Size() == 1);
+    const uint64 chosen = table.List()->SelectedKeys()[0];
+    table.Header()->RequestSort(3);
+    table.Header()->RequestSort(3);
+    REQUIRE(scene.Settle());
+    const PlantTable& rows = table.Table();
+    CHECK(rows.GetOrder() == (PlantTable::Order{.column = 3, .isDescending = true}));
+    CHECK(*rows.Value(rows.RowAt(0), 3) >= *rows.Value(rows.RowAt(1), 3));
+    REQUIRE(table.List()->SelectedKeys().Size() == 1);
+    CHECK(table.List()->SelectedKeys()[0] == chosen);
+
+    // 다른 표를 고르면 고른 줄을 푼다.
+    REQUIRE(table.KindBox()->Select(1));
+    CHECK(rows.Kind() == PlantTableKind::Branches && window.Preview().Marks().IsEmpty());
+    REQUIRE(scene.Settle() && table.List()->SelectIndex(0));
+    CHECK(!window.Preview().Marks().IsEmpty());
+
+    // 탭이 뒤로 가면 표와 표시를 비우고, 다시 앞에 오면 그 종류로 채운다.
+    REQUIRE(docks->InvokeTab(PlantGraphEditorDetailsTab) && scene.Settle());
+    CHECK(rows.RowCount() == 0 && window.Preview().Marks().IsEmpty());
+    REQUIRE(docks->InvokeTab(PlantGraphEditorDataTableTab) && scene.Settle());
+    CHECK(rows.Kind() == PlantTableKind::Branches && rows.RowCount() > 0);
+
+    const SharedPtr<ui::Element> kept = docks;
+    scene.CloseContent();
+    CHECK(scene.Paint());
 }
 
 TEST(PlantGraphEditor_SelfCheckPasses) {

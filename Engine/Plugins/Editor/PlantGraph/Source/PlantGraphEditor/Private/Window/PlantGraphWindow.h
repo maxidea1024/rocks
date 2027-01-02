@@ -63,6 +63,7 @@ struct PanelSelfCheckContext;
 namespace rocks::plant {
 
 class PlantGraphNodeRegistry;
+class PlantTableView;
 
 // 창 하나를 지을 재료다. 포인터가 가리키는 것은 창 내용의 Release까지 산다.
 struct PlantGraphWindowArgs {
@@ -136,6 +137,10 @@ public:
         return preview_;
     }
 
+    PlantTableView* DataTable() const noexcept {
+        return table_.Get();
+    }
+
     const PlantGraphMessages* Messages() const noexcept {
         return messages_.Get();
     }
@@ -185,6 +190,10 @@ private:
                         ui::MenuBuilder& menu) noexcept;
     // 계산과 내보내기의 문제를 노드와 Messages에 보인다.
     void ShowProblems() noexcept;
+    // 자료 표의 탭이 보이는지다.
+    bool ShowsTable() const noexcept;
+    // 탭이 보이는 동안만 표를 지금 결과에 맞춘다. 안 보이면 표를 비운다.
+    void ShowTable() noexcept;
     void Regenerate() noexcept;
     void SetLocked(bool isLocked) noexcept;
 
@@ -201,6 +210,7 @@ private:
     SharedPtr<editor::GraphFindResults> find_;
     UniquePtr<PlantGraphMessages> messages_;
     SharedPtr<editor::MessageLogListView> messagesView_;
+    SharedPtr<PlantTableView> table_;
     SharedPtr<editor::PreviewSceneTab> previewScene_;
     SharedPtr<ui::DockManager> docks_;
     SharedPtr<ui::CommandList> commands_;
@@ -215,6 +225,8 @@ private:
     PlantExportView exporting_;
     Guid viewed_{};
     uint64 assetRevision_ = 0;
+    // 표에 보인 계산이다. 없으면 0이다.
+    uint64 tabledJob_ = 0;
     uint64 shownProblems_ = 0;
     uint64 shownNotes_ = 0;
     bool isSelectionChanged_ = false;
