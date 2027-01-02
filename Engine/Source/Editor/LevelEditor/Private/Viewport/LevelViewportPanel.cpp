@@ -167,7 +167,8 @@ LevelViewportAssetDropArgs LevelViewportPanel::MakeDropArgs() noexcept {
                     if (args_.placement != nullptr) {
                         args_.placement->RememberDroppedAssets(PlacementContext(), assets);
                     }
-                })};
+                }),
+            .snapping = args_.settings != nullptr ? &snapping_ : nullptr};
 }
 
 LevelEditorMenuContext LevelViewportPanel::PlacementContext() noexcept {

@@ -12,6 +12,7 @@
 #include <EditorViewport/EditorViewportGizmoGuide.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGizmoTarget.h>
+#include <EditorViewport/EditorViewportSnapping.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
@@ -36,6 +37,8 @@ constexpr StringView DuplicateActorsDragTitle = "Duplicate and Transform";
 constexpr double GizmoMinimumScale = 0.0001;
 // 시작 크기가 0이라고 보는 절댓값이다(UE FMath::IsNearlyZero 기본 UE_SMALL_NUMBER).
 constexpr double GizmoZeroScale = 1.0e-8;
+// Actor 스냅 거리 비 1의 화면 거리(물리 픽셀)다(UE GetActorSnapDistance).
+constexpr double ActorSnapPixels = 100.0;
 // 축 수다(x·y·z).
 constexpr usize AxisCount = 3;
 // quaternion 성분 수다(x·y·z·w).
@@ -115,8 +118,8 @@ bool CanMoveComponent(World& world, ObjectHandle component) noexcept {
 
 LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorWorldSource& source,
                                        EditorViewportView& viewport) noexcept
-    : allocator_(allocator), worldSource_(source), viewport_(viewport), targets_(allocator),
-      selected_(allocator), roots_(allocator) {
+    : allocator_(allocator), worldSource_(source), viewport_(viewport), sceneSnap_(allocator),
+      targets_(allocator), selected_(allocator), roots_(allocator) {
 }
 
 LevelViewportGizmo::~LevelViewportGizmo() noexcept {
@@ -492,7 +495,8 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         }
     }
 
-    if (World* const world = worldSource_.GetWorld(); world != nullptr) {
+    World* const world = worldSource_.GetWorld();
+    if (world != nullptr) {
         DropLostTargets(*world);
     }
 
@@ -500,7 +504,18 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         snapping_ != nullptr ? snapping_->Current() : EditorViewportSnap{};
     // 축 사이의 비를 지키지 않으면 결과 크기를 축마다 맞춘다.
     const double scaleGrid = snap.preserveNonUniformScale ? 0.0 : snap.scale;
-    if (!ApplyDelta(drag_.Update(pixel, snap), scaleGrid)) {
+    EditorViewportGizmoDelta delta = drag_.Update(pixel, snap);
+    const Optional<EditorViewportProjection> projection = Projection();
+    Optional<SurfaceSearch> surface;
+    // 모드의 대상은 레벨의 것을 고른 것이 아니라 장면에 맞추지 않는다. 누르기만 한 것은 옮기지
+    // 않는다.
+    if (world != nullptr && projection && dragTarget_ == nullptr && snapping_ != nullptr &&
+        EditorViewportGizmoModeOf(drag_.Part()) == EditorViewportGizmoMode::Translate &&
+        (!IsIdentityDelta(delta) || written_)) {
+        delta.translation = SnapToScene(*world, delta.translation, *projection, surface);
+    }
+
+    if (!ApplyDelta(delta, scaleGrid, surface ? &*surface : nullptr)) {
         failed_ = true;
     }
 
@@ -749,8 +764,93 @@ void LevelViewportGizmo::DropLostTargets(World& world) noexcept {
     (void)targets_.TryResize(kept);
 }
 
-bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta,
-                                    double scaleGrid) noexcept {
+Vec3d LevelViewportGizmo::SnapToScene(World& world, const Vec3d& translation,
+                                      const EditorViewportProjection& projection,
+                                      Optional<SurfaceSearch>& surface) noexcept {
+    const EditorViewportSettings& values = snapping_->Values();
+    // 이동 격자가 켜져 있으면 Actor에는 맞추지 않는다(UE).
+    const bool toActors = snapping_->IsOn(EditorViewportSnapKind::Actor) &&
+                          !snapping_->IsOn(EditorViewportSnapKind::Location);
+    const EditorViewportGizmoPart part = drag_.Part();
+    const bool singleAxis = part == EditorViewportGizmoPart::TranslateX ||
+                            part == EditorViewportGizmoPart::TranslateY ||
+                            part == EditorViewportGizmoPart::TranslateZ;
+    const bool toSurface = snapping_->IsOn(EditorViewportSnapKind::Surface) && !singleAxis;
+    if (!toActors && !toSurface) {
+        return translation;
+    }
+
+    Array<ObjectHandle> moved(allocator_);
+    Result<void> ignored = moved.TryReserve(targets_.Size());
+    for (const LevelViewportGizmoTarget& target : targets_) {
+        if (ignored) {
+            ignored = moved.TryPushBack(target.component);
+        }
+    }
+
+    if (ignored) {
+        ignored = sceneSnap_.Ignore(world, moved.View());
+    }
+
+    if (!ignored) {
+        // 자기 자신에 맞추지 않게 이 걸음은 맞추지 않는다.
+        Log::Warning(LogLevelEditor, "The dragged objects could not be snapped ({Error})",
+                     ErrorCodeName(ignored.Error()));
+        return translation;
+    }
+
+    const EditorViewportGizmoDragInfo drag = drag_.Info();
+    Vec3d snapped = translation;
+    if (toActors) {
+        const double distance = static_cast<double>(values.actorSnapScale) * ActorSnapPixels;
+        if (const Optional<Vec3d> found =
+                sceneSnap_.SnapToActor(world, projection, drag, translation, distance)) {
+            snapped = *found;
+            drag_.ShowTranslation(snapped);
+        }
+    }
+
+    if (toSurface) {
+        SurfaceSearch search;
+        search.projection = &projection;
+        search.options.offset = math::Max(static_cast<double>(values.surfaceOffset), 0.0);
+        search.options.alignRotation = values.rotateToSurface;
+        if (part == EditorViewportGizmoPart::TranslateXY) {
+            search.planeNormal = drag.axes[2];
+        } else if (part == EditorViewportGizmoPart::TranslateXZ) {
+            search.planeNormal = drag.axes[1];
+        } else if (part == EditorViewportGizmoPart::TranslateYZ) {
+            search.planeNormal = drag.axes[0];
+        }
+
+        surface = search;
+    }
+
+    return snapped;
+}
+
+Optional<LevelSurfacePlace> LevelViewportGizmo::FindSurface(World& world,
+                                                            const LevelViewportGizmoTarget& target,
+                                                            const Vec3d& location,
+                                                            const SurfaceSearch& search) noexcept {
+    const EditorViewportProjection& projection = *search.projection;
+    const Optional<Vec2d> pixel = projection.WorldToPixel(location);
+    if (!pixel || pixel->x < 0.0 || pixel->y < 0.0 ||
+        pixel->x >= static_cast<double>(projection.PixelSize().x) ||
+        pixel->y >= static_cast<double>(projection.PixelSize().y)) {
+        return {};
+    }
+
+    const Optional<LevelSurfaceHit> hit =
+        search.planeNormal ? sceneSnap_.TraceAlong(world, projection, location, *search.planeNormal)
+                           : sceneSnap_.TraceView(world, projection, *pixel);
+    return hit ? Optional<LevelSurfacePlace>(PlaceOnSurface(
+                     world, target.component, *hit, target.startWorldRotation, search.options))
+               : Optional<LevelSurfacePlace>();
+}
+
+bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta, double scaleGrid,
+                                    const SurfaceSearch* surface) noexcept {
     if (dragTarget_ != nullptr) {
         // 아직 움직이지 않은 걸음은 주지 않는다. 한 번 움직였으면 제자리로 돌아온 걸음도 준다.
         const bool moved = !IsIdentityDelta(delta);
@@ -772,9 +872,20 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta,
         Vec3d worldLocation = target.startWorldLocation;
         Quatd worldRotation = target.startWorldRotation;
         Vec3d relativeScale = target.startRelative.scale;
+        // 면을 따라 돌렸는지다. 면을 벗어난 걸음은 마지막으로 맞춘 회전을 둔다(UE).
+        bool turned = false;
         switch (mode) {
         case EditorViewportGizmoMode::Translate:
             worldLocation = target.startWorldLocation + delta.translation;
+            if (surface != nullptr) {
+                if (const Optional<LevelSurfacePlace> place =
+                        FindSurface(*world, target, worldLocation, *surface)) {
+                    worldLocation = place->location;
+                    worldRotation = place->rotation;
+                    turned = surface->options.alignRotation;
+                }
+            }
+
             break;
         case EditorViewportGizmoMode::Rotate:
             // pivot 둘레로 위치와 회전을 함께 돌린다(UE GizmoManipulationDeltaUpdate). 돌지 않은
@@ -838,7 +949,7 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta,
             return false;
         }
 
-        if (mode == EditorViewportGizmoMode::Rotate) {
+        if (mode == EditorViewportGizmoMode::Rotate || turned) {
             const Quatd& rotation = relative.Value().rotation;
             const double parts[QuaternionCount] = {rotation.x, rotation.y, rotation.z, rotation.w};
             for (usize index = 0; index < QuaternionCount; ++index) {
@@ -862,6 +973,11 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta,
         }
 
         target.locationWritten = true;
+        if (surface != nullptr && &target == &targets_[targets_.Size() - 1]) {
+            // 기즈모는 마지막 대상에 있다. 값 글도 그것이 실제로 간 거리다.
+            drag_.ShowTranslation(worldLocation - target.startWorldLocation);
+        }
+
         for (usize axis = 0; axis < AxisCount; ++axis) {
             if (!WriteComponent(target.component, TranslationPaths[axis],
                                 AxisOf(relative.Value().translation, axis))) {

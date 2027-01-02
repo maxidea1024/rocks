@@ -211,6 +211,7 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Update(const Vec2d& pixel,
     }
 
     pixel_ = pixel;
+    shownTranslation_.Reset();
     switch (EditorViewportGizmoModeOf(part_)) {
     case EditorViewportGizmoMode::Rotate:
         last_ = Rotate(pixel, snap.rotation);
@@ -242,7 +243,7 @@ EditorViewportGizmoDragInfo EditorViewportGizmoDrag::Info() const noexcept {
     }
 
     info.pixel = pixel_;
-    info.translation = last_.translation;
+    info.translation = shownTranslation_ ? *shownTranslation_ : last_.translation;
     info.scale = last_.scale;
     info.scalePixels = (last_.scale - Vec3d(1.0, 1.0, 1.0)) * scaleDivisor_;
     if (EditorViewportGizmoModeOf(part_) == EditorViewportGizmoMode::Rotate &&

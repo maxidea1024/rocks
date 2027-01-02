@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LevelViewportSceneSnap.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Transform.h>
@@ -207,9 +209,28 @@ private:
     bool CollectTargets() noexcept;
     // 끄는 동안 게임이 지웠거나 움직일 수 없게 한 대상을 뺀다. 남은 것은 계속 끌린다.
     void DropLostTargets(World& world) noexcept;
+    // 옮길 것을 놓을 면을 찾는 방법이다.
+    struct SurfaceSearch {
+        const EditorViewportProjection* projection = nullptr;
+        // 평면 끌기면 그 평면의 법선이다. 없으면 화면에서 찾는다.
+        Optional<Vec3d> planeNormal;
+        LevelSurfaceOptions options;
+    };
+
     // 시작 대비 변화를 대상마다 쓴다(열린 Transaction 안 — 실패는 Warning 뒤 거짓).
     // scaleGrid가 0보다 크면 선택의 결과 크기를 잡은 축마다 그 격자에 맞춘다.
-    bool ApplyDelta(const EditorViewportGizmoDelta& delta, double scaleGrid) noexcept;
+    // surface가 있으면 대상마다 면에 놓는다.
+    bool ApplyDelta(const EditorViewportGizmoDelta& delta, double scaleGrid,
+                    const SurfaceSearch* surface) noexcept;
+    // 이동 변화를 장면에 맞춘다(Actor와 표면 — 42.11절 7·8). 바꾼 이동을 돌려주고, 면에 놓을
+    // 것이면 surface를 채운다.
+    Vec3d SnapToScene(World& world, const Vec3d& translation,
+                      const EditorViewportProjection& projection,
+                      Optional<SurfaceSearch>& surface) noexcept;
+    // target이 location으로 갈 때 그 자리의 면이다. 화면 밖이거나 면이 없으면 빈 값이다.
+    Optional<LevelSurfacePlace> FindSurface(World& world, const LevelViewportGizmoTarget& target,
+                                            const Vec3d& location,
+                                            const SurfaceSearch& search) noexcept;
     // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다). 복제 끌기면 문턱을 넘은 첫 걸음에서
     // 먼저 복제한다.
     void StepDrag(const Vec2d& pixel) noexcept;
@@ -270,6 +291,7 @@ private:
     EditorViewportGizmoSpace space_ = EditorViewportGizmoSpace::World;
     EditorViewportGizmoPart hovered_ = EditorViewportGizmoPart::None;
     EditorViewportGizmoDrag drag_;
+    LevelViewportSceneSnap sceneSnap_;
     // 끌기의 pivot(시작 틀 원점)이다.
     Vec3d pivot_{};
     Array<LevelViewportGizmoTarget> targets_;
