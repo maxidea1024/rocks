@@ -1293,7 +1293,9 @@ void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
     entry.content.hasUnapplied = {};
     entry.content.confirmClose = {};
     entry.content.confirmSave = {};
+    entry.content.saveEnded = {};
     entry.content.companions = {};
+    entry.oldSaves = saveTicket_;
     if (askingSave_ == &entry) {
         askingSave_ = nullptr;
     }
@@ -1527,7 +1529,7 @@ void ShellAssetEditors::Save(AssetId id) noexcept {
     }
 
     if (!entry->content.confirmSave.IsBound()) {
-        SaveNow(id);
+        (void)SaveNow(id);
         return;
     }
 
@@ -1563,8 +1565,19 @@ void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
 
     const AssetId id = askingSave_->id;
     askingSave_ = nullptr;
-    if (save) {
-        SaveNow(id);
+    if (!save) {
+        return;
+    }
+
+    if (const SaveResult result = SaveNow(id, {}, {}, ticket); result != SaveResult::Asked) {
+        EndSave(id, ticket, result == SaveResult::Saved);
+    }
+}
+
+void ShellAssetEditors::EndSave(AssetId id, uint64 ticket, bool saved) noexcept {
+    const Entry* entry = ticket == 0 ? nullptr : FindEntry(id);
+    if (entry != nullptr && ticket > entry->oldSaves) {
+        entry->content.saveEnded.ExecuteIfBound(saved);
     }
 }
 
@@ -1604,45 +1617,67 @@ Result<void> ShellAssetEditors::PendingCompanions(const Entry& entry,
     return Result<void>::Success();
 }
 
-bool ShellAssetEditors::AskMissing(const SharedPtr<ui::Element>& from, AssetId id, AssetId next,
-                                   const AssetDiagnostic& failure) noexcept {
+ShellAssetEditors::SaveResult ShellAssetEditors::AskMissing(const SharedPtr<ui::Element>& from,
+                                                            AssetId id, AssetId next,
+                                                            const AssetDiagnostic& failure,
+                                                            uint64 ticket) noexcept {
     if (!from || missing_ == nullptr || !missing_->IsRefusal(failure)) {
-        return false;
+        return SaveResult::Failed;
     }
 
     ShellAssetEditors* self = this;
-    // 이어서 저장할 것이 없으면 빈 값이다.
-    const AssetId rest = next == id ? AssetId{} : next;
-    auto asked = missing_->Ask(*from, Span<const AssetId>(&id, 1),
-                               ShellMissingReferences::SaveCallback::CreateLambda(
-                                   [self, rest, asker = WeakPtr<ui::Element>(from)](
-                                       const MissingReferencesAnswer& answer) noexcept {
-                                       // 묻는 동안 물은 창이 닫혔으면 그 에셋의 창을 쓴다.
-                                       const SharedPtr<ui::Element> window = asker.Lock();
-                                       for (const AssetId asset : answer.assets) {
-                                           self->SaveNow(asset, answer.drops, window);
-                                       }
+    const bool isCompanion = !(next == id);
+    auto saveAgain = ShellMissingReferences::SaveCallback::TryCreateLambda(
+        allocator_, [self, next, isCompanion, ticket, asker = WeakPtr<ui::Element>(from)](
+                        const MissingReferencesAnswer& answer) noexcept {
+            // 묻는 동안 물은 창이 닫혔으면 그 에셋의 창을 쓴다.
+            const SharedPtr<ui::Element> window = asker.Lock();
+            SaveResult result = SaveResult::Failed;
+            for (const AssetId asset : answer.assets) {
+                const bool isNext = asset == next;
+                const SaveResult saved =
+                    self->SaveNow(asset, answer.drops, window, isNext ? ticket : 0);
+                result = isNext ? saved : result;
+            }
 
-                                       if (!rest.IsNull() && answer.isComplete) {
-                                           self->SaveNow(rest, answer.drops, window);
-                                       }
-                                   }),
-                               {});
+            if (isCompanion && answer.isComplete) {
+                result = self->SaveNow(next, answer.drops, window, ticket);
+            }
+
+            if (result != SaveResult::Asked) {
+                self->EndSave(next, ticket, result == SaveResult::Saved);
+            }
+        });
+    if (!saveAgain) {
+        return SaveResult::Failed;
+    }
+
+    auto asked =
+        missing_->Ask(*from, Span<const AssetId>(&id, 1), Move(saveAgain.Value()),
+                      ShellMissingReferences::CancelCallback::CreateLambda(
+                          [self, next, ticket]() noexcept { self->EndSave(next, ticket, false); }));
     // 이미 이 에셋을 묻는 중이면 그 물음이 답을 받는다. 다른 에셋을 묻는 중이면 오류로 보인다.
-    return asked ||
-           (asked.Error() == ErrorCode::AlreadyExists && missing_->FindAsset(id) != nullptr);
+    if (asked) {
+        return SaveResult::Asked;
+    }
+
+    return asked.Error() == ErrorCode::AlreadyExists && missing_->FindAsset(id) != nullptr
+               ? SaveResult::Joined
+               : SaveResult::Failed;
 }
 
-void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
-                                const SharedPtr<ui::Element>& from) noexcept {
+ShellAssetEditors::SaveResult
+ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
+                           const SharedPtr<ui::Element>& from, uint64 ticket) noexcept {
     const Entry* entry = FindEntry(id);
     const SharedPtr<ui::Element>& asker = from ? from
                                           : entry != nullptr && entry->content.element
                                               ? entry->content.element
                                               : anchor_;
     Text problem;
-    if (TrySave(id, approvedDrops, asker, problem) != SaveResult::Failed) {
-        return;
+    const SaveResult result = TrySave(id, approvedDrops, asker, problem, ticket);
+    if (result != SaveResult::Failed) {
+        return result;
     }
 
     if (from) {
@@ -1650,11 +1685,14 @@ void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> appro
     } else {
         ShowError(problem);
     }
+
+    return result;
 }
 
 ShellAssetEditors::SaveResult
 ShellAssetEditors::TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
-                           const SharedPtr<ui::Element>& from, Text& problem) noexcept {
+                           const SharedPtr<ui::Element>& from, Text& problem,
+                           uint64 ticket) noexcept {
     // 딸린 것의 dirty를 읽기 전이다. 실패하면 모두 dirty라 저장에서 빠지지 않는다.
     (void)editing_.Assets().Packages().SyncReferences();
     // 창이 닫히는 중이면 companions는 이미 비었다.
@@ -1698,8 +1736,9 @@ ShellAssetEditors::TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDr
         return SaveResult::Saved;
     }
 
-    if (AskMissing(from, failed, id, failure)) {
-        return SaveResult::Asked;
+    if (const SaveResult asked = AskMissing(from, failed, id, failure, ticket);
+        asked != SaveResult::Failed) {
+        return asked;
     }
 
     StringView other = editing_.FailedFirstPath(id, failure);
