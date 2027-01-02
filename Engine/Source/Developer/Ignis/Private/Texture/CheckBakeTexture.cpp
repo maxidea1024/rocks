@@ -2,6 +2,8 @@
 
 #include "BakeTextureSource.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 namespace rocks::bake_texture {
 
 BakeTextureCheck CheckBakeTextureClass(material::IrTextureKind slot, material::IrTextureKind kind,

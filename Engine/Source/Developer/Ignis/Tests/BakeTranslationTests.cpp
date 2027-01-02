@@ -3,6 +3,7 @@
 #include "../Private/Texture/BakeTextureSource.h"
 #include "../Private/Texture/CheckBakeTexture.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TargetProfiles/TargetProfile.h>

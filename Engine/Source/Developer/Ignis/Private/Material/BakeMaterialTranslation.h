@@ -63,7 +63,8 @@ struct BakeTranslationInputs {
 //
 // 에셋의 문제는 problems에 남기고 성공을 돌려준다. 오류: 할당 실패, 입력이 null(InvalidArgument).
 // 스레드: prepared를 만든 스레드(에디터 Registry 소유 스레드).
-Result<void> TranslateBakeMaterial(Allocator& allocator, const BakeTranslationInputs& inputs,
-                                   BakeMaterialTranslation& out) noexcept;
+ROCKS_IGNIS_API Result<void> TranslateBakeMaterial(Allocator& allocator,
+                                                   const BakeTranslationInputs& inputs,
+                                                   BakeMaterialTranslation& out) noexcept;
 
 } // namespace rocks::bake_material

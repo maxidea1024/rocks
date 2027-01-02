@@ -421,6 +421,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialStageReach.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialSupply.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialTarget.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialTranslation.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialValueBuild.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkyCamera.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkyEmission.h",
