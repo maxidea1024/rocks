@@ -678,7 +678,7 @@ struct Axis
 
   bool get_baseline (hb_tag_t          baseline_tag,
 		     hb_tag_t          script_tag,
-		     hb_tag_t          language_tag,
+		     hb_tag_t          language_tag HB_UNUSED,
 		     const BaseCoord **coord) const
   {
     const BaseScript &base_script = (this+baseScriptList).get_base_script (script_tag);

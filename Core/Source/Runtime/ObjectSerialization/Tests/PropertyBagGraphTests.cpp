@@ -1285,6 +1285,65 @@ TEST(PropertyBagGraph_SchemaLessWalksReachBagRecords) {
     CHECK(ShutdownTypes(types));
 }
 
+// 그래프의 묶음 배치를 모은다: 네 자리(필드·Array 원소·Map 값·struct 멤버)에서 찾고, 같은 배치와 빈
+// 묶음은 담지 않는다. 모은 서술을 생성 스레드에서 등록해 쥐면 다른 스레드의 1단계가 통과한다.
+TEST(PropertyBagGraph_CollectsLayoutsForOffThreadValidate) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterBagFixture(types));
+    Array<uint8> saved(allocator);
+    {
+        ObjectRegistry source(allocator, types, {0x504247, 30});
+        RootRef<PropertyBagHolder> holder = NewHolder(source);
+        WithHolder(source, holder.Handle(), [&](PropertyBagHolder& value) noexcept {
+            CountBag(source, allocator, value.value, 1);
+            REQUIRE(value.list.TryEmplaceBack());
+            REQUIRE(value.list.TryEmplaceBack());
+            CountBag(source, allocator, value.list[0], 2);
+            REQUIRE(value.table.Insert(3u, PropertyBag()));
+            ColorBag(source, allocator, *value.table.Find(3u));
+            KindAssetBag(source, allocator, value.host.bag);
+        });
+        ObjectGraphSaveOptions options;
+        options.writeNodeTable = true;
+        auto bytes =
+            SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle(), options);
+        REQUIRE(bytes);
+        saved = Move(bytes.Value());
+        holder.Reset();
+        REQUIRE(source.Shutdown(source.OwnerAccess()));
+    }
+
+    REQUIRE(types.PropertyBags().Collect());
+    REQUIRE(types.PropertyBags().Count() == 0);
+    Array<Array<PropertyBagPropertyDesc>> layouts(allocator);
+    REQUIRE(CollectGraphPropertyBags(allocator, saved.View(), ObjectGraphLimits{}, layouts));
+    REQUIRE(layouts.Size() == 3);
+    CHECK(types.PropertyBags().Count() == 0);
+    {
+        ObjectRegistry target(allocator, types, {0x504247, 31});
+        CHECK(ValidateOffThread(allocator, target, types, saved.View()) == ErrorCode::WrongThread);
+        Array<TypeLease> leases(allocator);
+        for (const Array<PropertyBagPropertyDesc>& descs : layouts) {
+            auto lease = types.PropertyBags().Acquire(descs.View());
+            REQUIRE(lease);
+            REQUIRE(leases.TryPushBack(Move(lease.Value())));
+        }
+
+        CHECK(ValidateOffThread(allocator, target, types, saved.View()) == ErrorCode::None);
+        REQUIRE(target.Shutdown(target.OwnerAccess()));
+    }
+
+    // 잘린 그래프는 오류이고 out은 빈다.
+    CHECK(!CollectGraphPropertyBags(allocator, saved.View().Slice(0, saved.Size() - 1),
+                                    ObjectGraphLimits{}, layouts));
+    CHECK(layouts.IsEmpty());
+    CHECK(ScanWirePropertyBags(allocator, static_cast<uint32>(WireType::Record), saved.View(),
+                               nullptr, nullptr)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(ShutdownTypes(types));
+}
+
 // 부분 Record 적용(리플렉션 B9n — PartialRecord 문맥도 배치 hook을 구현한다): 묶음 필드·묶음 배열
 // 단위를 staged 객체에 쓰면 배치와 값이 원본과 같고, 묶음 안 weak 참조는 resolve 콜백(weak)으로
 // 푼다.

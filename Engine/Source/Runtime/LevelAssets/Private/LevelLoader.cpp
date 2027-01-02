@@ -10,6 +10,8 @@
 #include <LevelAssets/LevelComponentTable.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssets/LevelStreamingDriver.h>
+#include <Object/PropertyBagLayouts.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <Platform/Clock.h>
 #include <World/LevelKeepAlive.h>
@@ -255,7 +257,7 @@ struct LevelLoader::Request {
         : types(allocator), subobjects(allocator), softCounter(allocator), buffer(allocator),
           decoded(allocator), navigationBuffer(allocator), navigationDecoded(allocator),
           componentRows(allocator), rowReads(allocator), lightingPart(allocator),
-          cellAssets(allocator) {
+          missingLayouts(allocator), layoutLeases(allocator), cellAssets(allocator) {
     }
 
     bool IsCell() const noexcept {
@@ -346,6 +348,16 @@ struct LevelLoader::Request {
     // inline 검증 결과다(worker 검증은 task 끝 상태가 결과다).
     bool validated = false;
     ErrorCode validateError = ErrorCode::None;
+    // 푼 본문 byte다(buffer·decoded나 패키지 bulk를 가리킨다 — 준비가 끝나면 비운다).
+    Span<const uint8> graph{};
+    // worker 검증이 등록되지 않은 PropertyBag 배치를 만났는지와 본문의 배치 서술이다. worker가 쓰고
+    // Game은 검증이 끝난 뒤 본다.
+    bool needsLayouts = false;
+    Array<Array<PropertyBagPropertyDesc>> missingLayouts;
+    // 다시 검증하는 동안 등록을 붙잡는 lease다. 요청과 함께 놓인다.
+    Array<TypeLease> layoutLeases;
+    // 지금까지 건 검증 수다(RetryValidation이 끝을 정한다).
+    uint8 validations = 0;
     // PrepareLevelNow의 요청이다(검증은 inline, 결과는 반환값 — callback 없음, 목록 밖).
     bool synchronous = false;
     // 편입을 LevelStreaming 자리로 미룬 적이 있다(Stats::deferredAdoptions를 한 번 센다).
@@ -1307,9 +1319,21 @@ bool LevelLoader::Step(Request& request) noexcept {
             FinishReads(request);
             break;
         case Request::State::Validating: {
-            const ValidationResult result = ValidationEnded(request);
+            ValidationResult result = ValidationEnded(request);
             if (!result.ended) {
                 return false;
+            }
+
+            if (RetryValidation(request)) {
+                // 배치를 등록하지 못했거나 다시 걸지 못했으면 실패로 간다.
+                if (request.state != Request::State::Validating) {
+                    break;
+                }
+
+                result = ValidationEnded(request);
+                if (!result.ended) {
+                    return false;
+                }
             }
 
             if (result.error != ErrorCode::None) {
@@ -1904,13 +1928,24 @@ void LevelLoader::StartBody(Request& request) noexcept {
     }
 
     request.lightingPart.BeginDecode();
+    request.graph = bytes.Value();
+    StartValidation(request, request.synchronous);
+}
+
+void LevelLoader::StartValidation(Request& request, bool inlined) noexcept {
+    // 다시 걸면 앞 검증의 Stage를 버리고 처음부터 센다.
+    const bool first = request.validations++ == 0;
+    request.validation.Reset();
+    request.stage.Reset();
+    request.needsLayouts = false;
+    request.softCounter.outside = 0;
     WorldBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Cooked;
     // 모르는 타입의 Actor는 경고와 함께 빼고 편입한다(2.5절 LP9 — UE와 같다).
     options.skipUnknownTypes = true;
     options.hooks = &request.softCounter;
     auto stage = BeginLevelBody(
-        allocator_, world_->Objects(), world_->Objects().Types(), world_->Access(), bytes.Value(),
+        allocator_, world_->Objects(), world_->Objects().Types(), world_->Access(), request.graph,
         WorldBodyTables{request.types.View(), request.subobjects.View()}, options);
     if (!stage) {
         Fail(request, stage.Error());
@@ -1921,15 +1956,18 @@ void LevelLoader::StartBody(Request& request) noexcept {
     request.state = Request::State::Validating;
     // 검증은 World의 worker scheduler에서 한다(없거나 동기 요청이면 여기서 — 호스트 구성·
     // PrepareLevelNow).
-    if (WorkerScheduler* scheduler = request.synchronous ? nullptr : world_->GcScheduler()) {
+    if (WorkerScheduler* scheduler = inlined ? nullptr : world_->GcScheduler()) {
         Request* target = &request;
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
-            allocator_, [target](WorkerTaskContext& context) noexcept {
-                // 결과는 task 끝 상태다(실패면 Failed와 그 오류 — Request를 건드리지 않는다).
+            allocator_, [this, target, first](WorkerTaskContext& context) noexcept {
+                // 결과는 task 끝 상태다(실패면 Failed와 그 오류).
                 ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
-                target->lightingPart.Decode();
+                if (first) {
+                    target->lightingPart.Decode();
+                }
+
                 if (auto valid = ValidateWorldBody(*target->stage); !valid) {
-                    context.Fail(valid.Error());
+                    context.Fail(NoteMissingLayouts(*target, valid.Error()));
                 } else if (ErrorCode decoded =
                                DecodeLoadedRows(target->asset, target->componentRows.View(),
                                                 target->rowReads.View());
@@ -1953,12 +1991,63 @@ void LevelLoader::StartBody(Request& request) noexcept {
     }
 
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
-    request.lightingPart.Decode();
+    if (first) {
+        request.lightingPart.Decode();
+    }
+
     auto valid = ValidateWorldBody(*request.stage);
     request.validated = true;
     request.validateError = !valid ? valid.Error()
                                    : DecodeLoadedRows(request.asset, request.componentRows.View(),
                                                       request.rowReads.View());
+}
+
+ErrorCode LevelLoader::NoteMissingLayouts(Request& request, ErrorCode error) const noexcept {
+    if (error != ErrorCode::WrongThread) {
+        return error;
+    }
+
+    if (request.validations == 1) {
+        auto read = CollectGraphPropertyBags(allocator_, request.graph, MakeLevelGraphLimits(),
+                                             request.missingLayouts);
+        if (!read) {
+            return read.Error();
+        }
+    }
+
+    request.needsLayouts = true;
+    return error;
+}
+
+bool LevelLoader::RetryValidation(Request& request) noexcept {
+    // 첫 검증 뒤에는 배치를 등록해 worker에 다시 맡기고, 그래도 모자라면 여기서 검증한다. 여기서는
+    // 등록할 수 없는 배치도 제 오류(또는 모르는 형식 규칙)로 판정한다.
+    constexpr uint8 WorkerValidations = 2;
+    if (!request.needsLayouts || request.validations > WorkerValidations) {
+        return false;
+    }
+
+    if (request.validations == WorkerValidations) {
+        StartValidation(request, true);
+        return true;
+    }
+
+    for (const Array<PropertyBagPropertyDesc>& descs : request.missingLayouts) {
+        auto lease = world_->Objects().Types().PropertyBags().Acquire(descs.View());
+        if (lease) {
+            if (auto kept = request.layoutLeases.TryPushBack(Move(lease.Value())); !kept) {
+                Fail(request, kept.Error());
+                return true;
+            }
+        } else if (lease.Error() == ErrorCode::OutOfMemory) {
+            Fail(request, lease.Error());
+            return true;
+        }
+    }
+
+    request.missingLayouts.Clear();
+    StartValidation(request, false);
+    return true;
 }
 
 LevelLoader::ValidationResult LevelLoader::ValidationEnded(const Request& request) noexcept {
@@ -2072,6 +2161,8 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     request.buffer.Clear();
     request.decoded.Clear();
     request.stored = {};
+    request.graph = {};
+    request.layoutLeases.Clear();
     request.navigationBuffer.Clear();
     request.navigationDecoded.Clear();
     request.navigationStored = {};

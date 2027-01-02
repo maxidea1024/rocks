@@ -1097,6 +1097,8 @@ struct WireScan {
     // struct만 넘긴다.
     WireRecordScanVisit recordVisit = nullptr;
     WireRecordWants recordWants = nullptr;
+    // 있으면 PropertyBag 값마다 부른다(ScanWirePropertyBags — 읽기만 한다).
+    WirePropertyBagVisit bag = nullptr;
     const uint8* readBase = nullptr;
     uint8* writeBase = nullptr;
     usize rewritten = 0;
@@ -1379,6 +1381,13 @@ Result<void> ScanWireValue(WireScan& state, uint32 wire, Span<const uint8> paylo
         auto record = PropertyBagRecordOf(payload);
         if (!record) {
             return Result<void>::Failure(record.Error());
+        }
+
+        if (state.bag != nullptr) {
+            ++state.visited;
+            if (auto visited = state.bag(payload, state.user); !visited) {
+                return visited;
+            }
         }
 
         return record.Value().IsEmpty() ? Result<void>::Success()
@@ -2104,6 +2113,26 @@ Result<WireRecordScan> ScanWireRecords(Allocator& scratch, uint32 wireType,
     result.visited = state.visited;
     result.opaque = state.opaque;
     return Result<WireRecordScan>::Success(result);
+}
+
+Result<WirePropertyBagScan> ScanWirePropertyBags(Allocator& scratch, uint32 wireType,
+                                                 Span<const uint8> payload,
+                                                 WirePropertyBagVisit visit, void* user) noexcept {
+    if (visit == nullptr) {
+        return Result<WirePropertyBagScan>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    WireScan state{scratch};
+    state.bag = visit;
+    state.user = user;
+    if (auto scanned = ScanWireValue(state, wireType, payload, 0); !scanned) {
+        return Result<WirePropertyBagScan>::Failure(scanned.Error());
+    }
+
+    WirePropertyBagScan result;
+    result.values = state.visited;
+    result.opaque = state.opaque;
+    return Result<WirePropertyBagScan>::Success(result);
 }
 
 Result<WireTextScan> ScanWireTexts(Allocator& scratch, uint32 wireType, Span<const uint8> payload,

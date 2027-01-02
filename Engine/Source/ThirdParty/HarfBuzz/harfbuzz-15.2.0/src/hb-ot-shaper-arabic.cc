@@ -175,8 +175,8 @@ record_stch (const hb_ot_shape_plan_t *plan,
 	     hb_buffer_t *buffer);
 
 static bool
-deallocate_buffer_var (const hb_ot_shape_plan_t *plan,
-		       hb_font_t *font,
+deallocate_buffer_var (const hb_ot_shape_plan_t *plan HB_UNUSED,
+		       hb_font_t *font HB_UNUSED,
 		       hb_buffer_t *buffer)
 {
   HB_BUFFER_DEALLOCATE_VAR (buffer, arabic_shaping_action);
