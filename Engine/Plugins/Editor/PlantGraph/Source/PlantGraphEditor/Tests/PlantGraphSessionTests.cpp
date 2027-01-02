@@ -214,6 +214,41 @@ TEST(PlantGraphSession_RegeneratesFromTheStart) {
     CHECK(bench.session.Shown()->computedSteps == 1);
 }
 
+// 내보내기는 도는 계산을 마친 뒤, 기다리는 계산보다 먼저 스레드를 빌리고 기억한 결과를 쓴다.
+TEST(PlantGraphSession_LendsItsThreadAndResults) {
+    SessionBench bench(false);
+    CHECK(
+        bench.session.Lend(PlantComputeLane::Task::CreateLambda([](PlantGraphRunner&) noexcept {}))
+            .Error() == ErrorCode::NotReady);
+    bench.gate.Reset();
+    bench.Start();
+    (void)bench.session.Update();
+    bench.WaitForRun();
+    PlantGraphPlan plan(bench.env.allocator);
+    Array<PlantGraphProblem> problems(bench.env.allocator);
+    REQUIRE(plan.Build(bench.env.nodes, bench.env.objects, bench.env.objects.OwnerAccess(),
+                       bench.document.document, Span<const Guid>(&bench.shown, 1), problems,
+                       &bench.meshes));
+    PlantGraphRunner::Output output(bench.env.allocator);
+    bool isDone = false;
+    REQUIRE(bench.session.Lend(
+        PlantComputeLane::Task::CreateLambda([&](PlantGraphRunner& runner) noexcept {
+            isDone = static_cast<bool>(runner.Run(plan, {}, output));
+        })));
+    CHECK(bench.session.IsLent());
+    CHECK(
+        bench.session.Lend(PlantComputeLane::Task::CreateLambda([](PlantGraphRunner&) noexcept {}))
+            .Error() == ErrorCode::Busy);
+    bench.gate.Signal();
+    for (uint32 wait = 0; wait < 60000 && bench.session.IsLent(); ++wait) {
+        platform::SleepFor(1);
+    }
+
+    REQUIRE(!bench.session.IsLent());
+    CHECK(isDone && output.computedSteps == 0);
+    CHECK(bench.Settle() == 1);
+}
+
 TEST(PlantGraphSession_StopsWhileItComputes) {
     SessionBench bench(false);
     bench.gate.Reset();

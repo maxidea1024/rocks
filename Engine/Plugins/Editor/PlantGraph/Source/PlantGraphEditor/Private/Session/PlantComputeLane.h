@@ -77,6 +77,16 @@ public:
     // 계획의 첫 target을 계산한다. 오류: 시작하지 않았으면 NotReady, 할당 실패.
     Result<uint64> Submit(UniquePtr<PlantGraphPlan>&& plan, Running running) noexcept;
 
+    using Task = Delegate<void(PlantGraphRunner& runner)>;
+
+    // 계산하는 스레드에서 task를 한 번 부른다. 미리보기가 기억한 결과를 함께 쓰려고 실행기를
+    // 빌린다. 도는 계산이 끝난 뒤, 기다리는 계획보다 먼저 한다. 끝나면 IsLent가 거짓이 된다. Stop은
+    // 시작한 task가 끝나기를 기다리고 시작하지 않은 것은 부르지 않는다.
+    //
+    // 오류: 시작하지 않았으면 NotReady, 앞의 것이 끝나지 않았으면 Busy.
+    Result<void> Lend(Task&& task) noexcept;
+    bool IsLent() const noexcept;
+
     // 기다리는 계획을 버리고 도는 계산을 취소한다.
     void Cancel() noexcept;
 
@@ -108,6 +118,8 @@ private:
     UniquePtr<PlantGraphPlan> waiting_ ROCKS_GUARDED_BY(mutex_);
     CancelSource waitingCancel_ ROCKS_GUARDED_BY(mutex_);
     CancelSource runningCancel_ ROCKS_GUARDED_BY(mutex_);
+    Task task_ ROCKS_GUARDED_BY(mutex_);
+    bool isLent_ ROCKS_GUARDED_BY(mutex_) = false;
     UniquePtr<PlantComputeOutcome> done_ ROCKS_GUARDED_BY(mutex_);
     uint64 lastJob_ ROCKS_GUARDED_BY(mutex_) = 0;
     bool isRunning_ ROCKS_GUARDED_BY(mutex_) = false;

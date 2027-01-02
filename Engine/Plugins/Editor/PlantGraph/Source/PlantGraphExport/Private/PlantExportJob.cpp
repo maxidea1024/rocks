@@ -100,7 +100,8 @@ public:
         : service_(service), packages_(service.Packages()), lock_(lock), options_(options),
           items_(items), allocator_(items.GetAllocator()), first_(items.Size()),
           nodes_(allocator_, *packages_.Registry().Names()), graphs_(allocator_),
-          paths_(allocator_), materials_(allocator_), opened_(packages_, allocator_) {
+          chosen_(allocator_), paths_(allocator_), materials_(allocator_),
+          opened_(packages_, allocator_) {
     }
 
     ~State() noexcept {
@@ -110,8 +111,9 @@ public:
         }
     }
 
-    Result<void> Start(Span<const AssetId> graphs) noexcept {
-        return graphs_.TryAppend(graphs);
+    Result<void> Start(Span<const AssetId> graphs, Span<const Guid> chosen) noexcept {
+        auto kept = chosen_.TryAppend(chosen);
+        return kept ? graphs_.TryAppend(graphs) : Move(kept);
     }
 
     bool IsDone() const noexcept {
@@ -192,9 +194,24 @@ private:
             return found;
         }
 
+        LeaveOthers();
         end_ = first_;
         stage_ = end_ < items_.Size() ? Stage::Graph : Stage::Done;
         return Result<void>::Success();
+    }
+
+    bool IsChosen(const Guid& node) const noexcept {
+        return chosen_.IsEmpty() || chosen_.Contains(node);
+    }
+
+    void LeaveOthers() noexcept {
+        for (usize index = first_; index < items_.Size(); ++index) {
+            PlantExportItem& item = items_[index];
+            if (!item.IsBarkSheet() && item.node != Guid{} && !IsChosen(item.node)) {
+                item.state = PlantExportState::NotChosen;
+                item.problem.Clear();
+            }
+        }
     }
 
     // 그래프 하나의 노드들은 이어져 있다.
@@ -243,7 +260,7 @@ private:
             const PlantExportNode& node = content_->exports[node_];
             ++node_;
             PlantExportItem* const item = ItemOf(node.node, begin_, end_);
-            if (item == nullptr || !item->problem.IsEmpty()) {
+            if (item == nullptr || !item->problem.IsEmpty() || !IsChosen(node.node)) {
                 continue;
             }
 
@@ -676,9 +693,13 @@ private:
         return nullptr;
     }
 
-    // node의 메시를 쓸 자리가 있는지다. 연 것은 닫지 않는다. 오류: 할당 실패.
+    // 내보낼 node이고 메시를 쓸 자리가 있는지다. 연 것은 닫지 않는다. 오류: 할당 실패.
     Result<bool> HasPlace(AssetId graph, const GraphContent& content,
                           const PlantExportNode& node) noexcept {
+        if (!IsChosen(node.node)) {
+            return Result<bool>::Success(false);
+        }
+
         String path(allocator_);
         if (auto named = NameGraph(graph, path); !named) {
             return Result<bool>::Failure(named.Error());
@@ -957,6 +978,8 @@ private:
     usize first_;
     PlantGraphNodeRegistry nodes_;
     Array<AssetId> graphs_;
+    // 비었으면 모두 내보낸다.
+    Array<Guid> chosen_;
     Array<PlannedPath> paths_;
     Array<PlannedMaterial> materials_;
     PlantOpenedPackages opened_;
@@ -987,7 +1010,7 @@ PlantExportJob::PlantExportJob(AssetService& service, const AssetDatabaseLock* l
 
 PlantExportJob::~PlantExportJob() noexcept = default;
 
-Result<void> PlantExportJob::Start(Span<const AssetId> graphs) noexcept {
+Result<void> PlantExportJob::Start(Span<const AssetId> graphs, Span<const Guid> chosen) noexcept {
     if (state_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -1002,7 +1025,7 @@ Result<void> PlantExportJob::Start(Span<const AssetId> graphs) noexcept {
         return Result<void>::Failure(state.Error());
     }
 
-    if (auto started = state.Value()->Start(graphs); !started) {
+    if (auto started = state.Value()->Start(graphs, chosen); !started) {
         return started;
     }
 

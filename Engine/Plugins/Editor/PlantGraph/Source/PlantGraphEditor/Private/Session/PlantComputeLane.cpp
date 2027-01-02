@@ -47,6 +47,7 @@ void PlantComputeLane::Stop() noexcept {
         platform::LockGuard lock(mutex_);
         isStopping_ = true;
         waiting_.Reset();
+        task_ = {};
         runningCancel_.Cancel();
     }
 
@@ -56,6 +57,7 @@ void PlantComputeLane::Stop() noexcept {
     isStarted_ = false;
     platform::LockGuard lock(mutex_);
     done_.Reset();
+    isLent_ = false;
 }
 
 Result<uint64> PlantComputeLane::Submit(UniquePtr<PlantGraphPlan>&& plan,
@@ -86,6 +88,31 @@ Result<uint64> PlantComputeLane::Submit(UniquePtr<PlantGraphPlan>&& plan,
 
     changed_.NotifyAll();
     return Result<uint64>::Success(job);
+}
+
+Result<void> PlantComputeLane::Lend(Task&& task) noexcept {
+    ROCKS_ASSERT(task.IsBound());
+    if (!isStarted_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    {
+        platform::LockGuard lock(mutex_);
+        if (isLent_) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        task_ = Move(task);
+        isLent_ = true;
+    }
+
+    changed_.NotifyAll();
+    return Result<void>::Success();
+}
+
+bool PlantComputeLane::IsLent() const noexcept {
+    platform::LockGuard lock(mutex_);
+    return isLent_;
 }
 
 void PlantComputeLane::Cancel() noexcept {
@@ -120,9 +147,10 @@ void PlantComputeLane::Loop() noexcept {
         CancelToken cancel;
         uint64 job = 0;
         bool forgets = false;
+        Task task;
         {
             platform::LockGuard lock(mutex_);
-            while (!waiting_ && !isStopping_) {
+            while (!waiting_ && !task_.IsBound() && !isStopping_) {
                 (void)changed_.Wait(mutex_);
             }
 
@@ -130,21 +158,33 @@ void PlantComputeLane::Loop() noexcept {
                 return;
             }
 
-            plan = Move(waiting_);
-            runningCancel_ = Move(waitingCancel_);
-            cancel = runningCancel_.Token();
-            job = lastJob_;
-            isRunning_ = true;
             forgets = forgets_;
             forgets_ = false;
+            if (task_.IsBound()) {
+                task = Move(task_);
+                task_ = {};
+            } else {
+                plan = Move(waiting_);
+                runningCancel_ = Move(waitingCancel_);
+                cancel = runningCancel_.Token();
+                job = lastJob_;
+                isRunning_ = true;
+            }
         }
 
-        if (beforeRun_.IsBound()) {
+        if (!task.IsBound() && beforeRun_.IsBound()) {
             beforeRun_.Execute(job);
         }
 
         if (forgets) {
             runner_.ClearCache();
+        }
+
+        if (task.IsBound()) {
+            task.Execute(runner_);
+            platform::LockGuard lock(mutex_);
+            isLent_ = false;
+            continue;
         }
 
         auto made = UniquePtr<PlantComputeOutcome>::TryMake(allocator_, allocator_);

@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetService.h>
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
@@ -44,9 +45,11 @@ public:
     PlantExportJob(const PlantExportJob&) = delete;
     PlantExportJob& operator=(const PlantExportJob&) = delete;
 
-    // 한 번만 부른다. 아직 아무것도 열지 않는다. 오류: 두 번째면 AlreadyExists, lock이 없으면
-    // InvalidArgument, 할당 실패.
-    ROCKS_PLANTGRAPHEXPORT_API Result<void> Start(Span<const AssetId> graphs) noexcept;
+    // 한 번만 부른다. 아직 아무것도 열지 않는다. chosen을 주면 그 Export 노드들과 그것이 쓰는
+    // 시트만 내보낸다. 나머지 Export 노드의 결과는 NotChosen이지만, 같은 에셋을 만드는지는 함께
+    // 본다. 오류: 두 번째면 AlreadyExists, lock이 없으면 InvalidArgument, 할당 실패.
+    ROCKS_PLANTGRAPHEXPORT_API Result<void> Start(Span<const AssetId> graphs,
+                                                  Span<const Guid> chosen = {}) noexcept;
 
     // 시작하지 않았거나 모두 마쳤다.
     ROCKS_PLANTGRAPHEXPORT_API bool IsDone() const noexcept;

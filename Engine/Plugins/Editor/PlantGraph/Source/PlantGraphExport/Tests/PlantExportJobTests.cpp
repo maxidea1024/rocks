@@ -125,6 +125,40 @@ TEST(PlantExportJob_KeepsWhatWasWrittenWhenCancelled) {
     CHECK(project.Item(1).state == PlantExportState::Written);
 }
 
+// 고른 노드만 내보낸다. 고르지 않은 노드의 메시와 기록은 그대로다.
+TEST(PlantExportJob_ExportsTheChosenNodes) {
+    PlantExportProject project("plant-export-job-chosen");
+    REQUIRE(project.ready);
+    PlantTree tree = project.Tree();
+    (void)tree.AddExport([](PlantExportSettings& settings) noexcept {
+        CHECK(settings.assetName.TryAssign("First"));
+    });
+    const Guid second = tree.AddExport([](PlantExportSettings& settings) noexcept {
+        CHECK(settings.assetName.TryAssign("Second"));
+    });
+    project.Put(OakPath, tree);
+    project.Export(OakPath);
+    tree.AddExport([](PlantExportSettings& settings) noexcept {
+        CHECK(settings.assetName.TryAssign("Third"));
+    });
+    project.Put(OakPath, tree);
+    project.items.Clear();
+    const AssetId graph = project.Id(OakPath);
+    PlantExportOptions options;
+    options.isForced = true;
+    PlantExportJob job(*project.service, &project.lock, options, project.items);
+    REQUIRE(job.Start({&graph, 1}, {&second, 1}));
+    REQUIRE(RunJob(job, []() noexcept {}));
+    REQUIRE(project.items.Size() == 3);
+    CHECK(project.Item(0).state == PlantExportState::NotChosen);
+    CHECK(project.Item(1).state == PlantExportState::Written);
+    CHECK(project.Item(2).state == PlantExportState::NotChosen &&
+          !project.Has("/Game/Trees/Third"));
+    project.Reopen();
+    project.Read<PlantGraph>(
+        OakPath, [](const PlantGraph& value) noexcept { CHECK(value.exports.Size() == 2); });
+}
+
 // 남의 실행기를 주면 기억한 결과를 쓴다. 끝내지 않고 부수어도 연 패키지를 닫는다.
 TEST(PlantExportJob_SharesResultsAndClosesWhenDropped) {
     PlantExportProject project("plant-export-job-runner");

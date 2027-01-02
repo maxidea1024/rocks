@@ -17,7 +17,9 @@ enum class PlantExportState : uint8 {
     // 쓰지 않고 보기만 했다(PlantExportOptions::isCheck).
     Planned,
     // 그래프에 Export 노드가 없다.
-    NoExportNode
+    NoExportNode,
+    // 내보낼 노드로 고르지 않았다(PlantExportJob::Start의 chosen).
+    NotChosen
 };
 
 } // namespace rocks::plant

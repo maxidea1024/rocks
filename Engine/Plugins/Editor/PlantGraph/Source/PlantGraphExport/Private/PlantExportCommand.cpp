@@ -205,6 +205,8 @@ private:
         case PlantExportState::NoExportNode:
             return text.TryAppendFormat("nothing to export: {} has no Export node\n",
                                         item.graphPath);
+        case PlantExportState::NotChosen:
+            break;
         }
 
         return Result<void>::Success();

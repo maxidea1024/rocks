@@ -3,6 +3,7 @@
 #include "PlantComputeLane.h"
 
 #include <Core/Hash/ContentHash.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
 
 // 편집기 창 하나가 보는 노드를 계산한다(Docs/Design/Foliage 21.4절). 화면을 모른다.
@@ -69,6 +70,15 @@ public:
 
     // 계산을 멈춘다. 다음 Invalidate까지 다시 계산하지 않는다. 계산하는 중이 아니면 아무 일도 없다.
     void Interrupt() noexcept;
+
+    // 내보내기가 계산하는 스레드와 기억한 결과를 빌린다(PlantComputeLane::Lend와 같다).
+    Result<void> Lend(PlantComputeLane::Task&& task) noexcept {
+        return lane_.Lend(Move(task));
+    }
+
+    bool IsLent() const noexcept {
+        return lane_.IsLent();
+    }
 
     // 밀린 일을 한다. 보이는 결과가 바뀌었으면 참이다.
     bool Update() noexcept;
