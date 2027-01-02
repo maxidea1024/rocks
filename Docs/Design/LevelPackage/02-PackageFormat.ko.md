@@ -103,6 +103,10 @@ AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패
   - **레벨 본문**: `WorldBodyLoadOptions::skipUnknownTypes`(기본 거짓). 켜면 Stage가 건너뛰기 hook(진단을 세고 호출자 hook으로 넘긴다)을 graph에 두고, `BeginLevelBody`는 미등록 타입의 `bodyTypes` 행과 미등록 소유 타입의 `bodySubobjects` 행을 판정하지 않고 타입마다 Warning을 남긴다. `ValidateWorldBody`는 건너뛴 노드의 행을 쓰임으로만 세고 버전을 대조하지 않으며, 건너뛴 노드가 있으면 쓰이지 않는 타입 행(타입 없는 건너뛴 선언 subobject의 행)을 손상으로 보지 않는다. 건너뛴 수는 `WorldBodyStage::SkippedNodes()`이고 Commit(Game)이 수와 함께 Warning을 남긴다. 남은 null(Level actors·Actor components 원소, 범위 밖 attachParent)은 World `AdoptLevel`이 정리한다(`droppedEntries` — 6장 기존 동작).
   - **소비자 정책**: 게임 로더(LP5)는 켠다(경고 뒤 그 Actor를 빼고 편입 — UE와 같다). 편집기 열기(LP3 `OpenLevel`)는 켜되 건너뛴 노드가 있으면 패키지를 **읽기 전용**으로 연다(저장이 그 Actor를 조용히 지우지 않게 — UE보다 엄격). 쿠커(LP4)는 끈다(모르는 타입은 쿠킹 오류 `NotFound` — 출시 데이터에서 조용히 빼지 않는다).
   - **범위 밖·후속**: 클래스에서 사라진 SubobjectGuid(`ResolveDeclaredSubobjectNode` `InvalidArgument`)와 추상이 된 타입(`Unsupported`)은 건너뛰지 않는다. 건너뛴 Component가 부착 부모였으면 자식은 AdoptLevel이 떼어 Transform이 바뀐다(로그는 AdoptLevel 몫). 편집기에서 모듈 없이 건너뛴 Actor를 명시로 정리하는 명령과 클래스 이름 바꾸기 리다이렉트(UE CoreRedirects 대응)는 후속이다. 건너뛴 수는 `LoadedLevel::SkippedObjects()`와 로더 Stats `skippedObjects`로 보인다(패키징에서 모듈이 빠진 것을 찾는다).
+- **모르는 형식의 값**(2027-01-02): `InstancedStruct`나 `PropertyBag`이 등록되지 않은 struct·enum을 쓰면 그 값만 비우고 Warning을 남긴다(`WorldBodyLoadOptions::unknownStructType`, 기본은 거부). 값 하나 때문에 레벨 전체를 잃지 않게 한다.
+  - 비우는 곳: 게임의 레벨 읽기, 편집기의 레벨 열기, 사용자가 편집하려고 여는 프리팹의 자기 본문, 게임의 프리팹 spawn.
+  - 편집기는 형이 바뀐 필드와 함께 세어 **읽기 전용**으로 연다(`retypedFields`). 형식을 되돌리고 다시 열면 값이 돌아온다.
+  - 거부하는 곳: 쿠킹과 본문을 다시 쓰는 도구, 편집기의 그 밖의 프리팹 spawn(배치, 펼치기). 값을 잃은 채 저장되거나 출시되지 않게 한다. 배치 하나가 실패해도 레벨은 열린다.
 - 본문 노드 타입 집합과 `bodyTypes`의 TypeId 집합이 다르거나, 스키마 버전이 노드 Record와 다르거나, 선언 subobject 노드의 (소유 타입, SubobjectGuid)가 `bodySubobjects`에 없으면 `CorruptPackage`다.
 
 ## 2.6 상한

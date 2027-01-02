@@ -129,7 +129,8 @@ struct LevelOpenResult {
     // dirty, droppedFields가 0이 아니면 읽기 전용).
     LevelWorldSettingsRepair worldSettingsRepair;
     // 저장 형이 지금 필드 형과 달라 건너뛴 필드 수다(클래스 기본값으로 남는다 — Docs/Design/
-    // ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D4, Sparks 필드 형 바꿈). 0이 아니면 읽기 전용이다.
+    // ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D4, Sparks 필드 형 바꿈)와, 형식이 등록되지
+    // 않아 비운 InstancedStruct·PropertyBag 값 수의 합이다. 0이 아니면 읽기 전용이다.
     uint32 retypedFields = 0;
     // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나 skippedObjects·skippedRecords·
     // droppedEntries·failedActors·unkeptPlacements·failedComponentData·retypedFields 가운데 하나가

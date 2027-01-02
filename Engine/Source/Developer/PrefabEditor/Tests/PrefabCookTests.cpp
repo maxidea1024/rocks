@@ -10,7 +10,9 @@
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
+#include <WorldTestFixtures/PrefabOverrideFixture.generated.h>
 #include <Base/InitializerList.h>
 #include "PrefabLayeredTestScene.h"
 #include "PrefabLevelCookTestRig.h"
@@ -33,6 +35,9 @@ using world_fixture::ReferenceProbeComponent;
 
 namespace {
 
+// 등록되지 않은 struct 시험의 프리팹이다.
+constexpr uint64 UnknownStructId = 5861;
+constexpr const char* UnknownStructPath = "/Game/Prefabs/UnknownStruct";
 // 시험 prefab id·경로다(OuterId는 SaveScene이 만든다).
 constexpr uint64 CookSecondOuterId = 5781;
 constexpr const char* CookSecondOuterPath = "/Game/Prefabs/CookSecondOuter";
@@ -1854,6 +1859,71 @@ TEST(PrefabCook_Over4096PackageRoundTrip) {
     auto spawned = scene.SpawnGame(game);
     REQUIRE(spawned);
     CHECK(spawned.Value().actors.Size() == total);
+}
+
+// 등록되지 않은 struct를 담은 InstancedStruct가 든 프리팹(Docs/Design/LevelPackage/
+// 02-PackageFormat.ko.md 2.5절)이다. 게임 spawn과 SkipAndReport 편집 열기는 그 값만 비운다. 쿠킹,
+// 편집기 spawn, Reject 열기는 값을 잃은 채 저장되거나 출시되지 않게 NotFound로 거부한다.
+TEST(PrefabCook_UnknownStructIsClearedOnlyWhereNothingIsSaved) {
+    using reflection_fixture::DefaultsPair;
+    using world_fixture::PrefabOverrideActor;
+    PrefabCookScene scene("prefab-cook-unknown-struct");
+    REQUIRE(scene.ready);
+    auto pair = GeneratedType<DefaultsPair>::Register(scene.Types());
+    REQUIRE(pair);
+    constexpr int32 KeptValue = 17;
+    const ObjectHandle actor = scene.save.Spawn<PrefabOverrideActor>();
+    REQUIRE(
+        scene.Editor().With<PrefabOverrideActor>(actor, [&](PrefabOverrideActor& value) noexcept {
+            value.value = KeptValue;
+            REQUIRE(value.payload.Emplace<DefaultsPair>(
+                scene.Types(), scene.Editor().Objects().ObjectAllocator()));
+        }));
+    REQUIRE(scene.NewPrefab(UnknownStructId, UnknownStructPath));
+    const ObjectHandle roots[] = {actor};
+    REQUIRE(scene.save.Save(scene.save.Input({}, roots), UnknownStructId));
+    PrefabCookOutput known(scene.Alloc());
+    REQUIRE(scene.Cook(UnknownStructId, known));
+    SharedPtr<const PrefabArchetype> cooked = scene.Game(known.sink.Bytes(), UnknownStructId);
+    SharedPtr<const PrefabArchetype> editor = scene.EditorArchetype(UnknownStructId);
+    REQUIRE(cooked.Get() != nullptr && editor.Get() != nullptr);
+
+    REQUIRE(scene.Editor().With<PrefabOverrideActor>(
+        actor, [](PrefabOverrideActor& value) noexcept { value.payload.Reset(); }));
+    REQUIRE(scene.Types().Unregister(pair.Value()));
+    const auto cleared = [&](World& world, ObjectHandle spawned) noexcept {
+        auto read =
+            world.With<PrefabOverrideActor>(spawned, [&](PrefabOverrideActor& value) noexcept {
+                return value.value == KeptValue && value.payload.IsEmpty();
+            });
+        return read && read.Value();
+    };
+
+    auto game = scene.SpawnGame(cooked);
+    REQUIRE(game);
+    REQUIRE(game.Value().actors.Size() == 1);
+    CHECK(cleared(*scene.game, game.Value().actors[0]));
+    CHECK(game.Value().retypedFields == 0);
+
+    PrefabCookOutput refused(scene.Alloc());
+    CHECK(scene.Cook(UnknownStructId, refused).Error() == ErrorCode::NotFound);
+    CHECK(scene.SpawnEditor(editor).Error() == ErrorCode::NotFound);
+
+    // 저장한 Actor와 entityGuid가 겹치지 않게 먼저 없앤다.
+    REQUIRE(scene.Editor().DestroyActor(actor));
+    REQUIRE(scene.Editor().Settle());
+    PrefabEditSession rejected(scene.Alloc());
+    CHECK(OpenPrefabForEditing(*scene.save.side.prefabs, editor, scene.save.side.level,
+                               RetypedFieldPolicy::Reject, rejected)
+              .Error() == ErrorCode::NotFound);
+    CHECK(rejected.Actors().IsEmpty());
+
+    PrefabEditSession session(scene.Alloc());
+    REQUIRE(OpenPrefabForEditing(*scene.save.side.prefabs, editor, scene.save.side.level,
+                                 RetypedFieldPolicy::SkipAndReport, session));
+    CHECK(session.RetypedFields() == 1);
+    REQUIRE(session.Actors().Size() == 1);
+    CHECK(cleared(scene.Editor(), session.Actors()[0]));
 }
 
 } // namespace rocks::prefab_placement_test::cook_test_file
