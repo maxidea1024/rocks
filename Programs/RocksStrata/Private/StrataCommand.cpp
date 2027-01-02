@@ -20,7 +20,9 @@
 #include <ModuleLoader/ProjectManifestPluginCheck.h>
 #include <Object/ModuleTypeRegistrations.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
+#include <Platform/ProcessEntry.h>
 #include <Platform/StandardStream.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
 
@@ -72,6 +74,51 @@ Result<void> WriteStrataCommandOutput(void*, CommandletStream stream, StringView
 
     return Result<void>::Success();
 }
+
+// 멈추는 중이라고 알렸는지다. 명령은 아무 스레드에서나 물을 수 있다.
+constinit uint32 stopNoticeCount = 0;
+
+// 명령의 멈춤 요청 질문에 답한다(ShellCommandletArgs::isStopRequested). 요청을 처음 본 질문이 한 번
+// 알린다(처리기는 OS 문맥이라 쓰지 않는다).
+bool IsStrataStopRequested() noexcept {
+    if (!launch::IsTerminationRequested()) {
+        return false;
+    }
+
+    if (platform::AtomicExchange<platform::MemoryOrder::Relaxed>(&stopNoticeCount, 1u) == 0) {
+        // 알리지 못해도 멈추는 데는 지장이 없다.
+        (void)WriteStrataCommandOutput(nullptr, CommandletStream::Error,
+                                       "Stopping after the current step; press Ctrl-C again to "
+                                       "end now\n");
+    }
+
+    return true;
+}
+
+// 멈춤 요청을 묻는 명령을 돌리는 동안만 첫 Ctrl-C를 요청으로 받는다(55.3절 7).
+class StrataStopRequestScope {
+public:
+    explicit StrataStopRequestScope(bool isWanted) noexcept
+        : isInstalled_(isWanted &&
+                       platform::InstallTerminationRequestHandler(&launch::RequestTermination)) {
+        if (isWanted && !isInstalled_) {
+            Log::Warning(LogRocksStrata,
+                         "Stop requests could not be received; Ctrl-C ends the command at once");
+        }
+    }
+
+    ~StrataStopRequestScope() {
+        if (isInstalled_) {
+            platform::RemoveTerminationRequestHandler();
+        }
+    }
+
+    StrataStopRequestScope(const StrataStopRequestScope&) = delete;
+    StrataStopRequestScope& operator=(const StrataStopRequestScope&) = delete;
+
+private:
+    bool isInstalled_;
+};
 
 // 모르는 명령 Error다. 아는 명령은 호스트에 든 것과 기능 모듈이 등록한 것(registered)이다.
 void LogUnknownStrataCommand(Allocator& allocator, StringView name,
@@ -350,16 +397,20 @@ int RunShellCommand(launch::ApplicationContext& context, StringView name,
     }
 
     CommandletOutput output{&WriteStrataCommandOutput, nullptr};
-    const auto ran = shell->RunCommandlet({.allocator = &allocator,
-                                           .modules = &modules,
-                                           .settings = &settings.Context(),
-                                           .name = name,
-                                           .arguments = args.View(),
-                                           .projectDirectory = project.directory,
-                                           .projectName = project.name,
-                                           .buildConfiguration = StrataBuildConfiguration(),
-                                           .graphicsBackend = backend},
-                                          output);
+    const bool stopsOnRequest = shell->CommandletStopsOnRequest(name);
+    const StrataStopRequestScope stopRequests(stopsOnRequest);
+    const auto ran =
+        shell->RunCommandlet({.allocator = &allocator,
+                              .modules = &modules,
+                              .settings = &settings.Context(),
+                              .name = name,
+                              .arguments = args.View(),
+                              .projectDirectory = project.directory,
+                              .projectName = project.name,
+                              .buildConfiguration = StrataBuildConfiguration(),
+                              .graphicsBackend = backend,
+                              .isStopRequested = stopsOnRequest ? &IsStrataStopRequested : nullptr},
+                             output);
     return StrataCommandExitCode(name, ran);
 }
 

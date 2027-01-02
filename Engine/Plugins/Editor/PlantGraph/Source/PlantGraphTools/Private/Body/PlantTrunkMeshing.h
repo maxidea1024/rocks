@@ -3,6 +3,7 @@
 #include "PlantBodyWork.h"
 #include "PlantDetailValues.h"
 #include "PlantTrunkMaterials.h"
+#include "PlantTrunkSurface.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
@@ -18,6 +19,7 @@ struct PlantTrunkMeshInputs {
     // 점마다 메시에서 뺄지다.
     Span<const bool> removed;
     Span<const PlantBranchMaterial> materials;
+    PlantTrunkSurface surface;
 };
 
 // 가지마다 고리를 두르고 끝을 막은 메시를 만든다(Docs/Design/Foliage 17.7절 — UE

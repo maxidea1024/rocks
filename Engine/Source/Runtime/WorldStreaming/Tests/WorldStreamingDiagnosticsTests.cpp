@@ -92,7 +92,7 @@ TEST(WorldStreamingDiagnostics_DescribesSourcesLayersAndCells) {
     const StringView described = text.View();
     CHECK(described.Contains("World streaming of StreamingWorld: Running BySources "
                              "performance Good\n"));
-    CHECK(described.Contains("  cells 3 loading 0 loaded 1 activated 1 failed 1\n"));
+    CHECK(described.Contains("  cells 3 loading 0 loaded 1 activated 1 failed 1 held 0\n"));
     CHECK(described.Contains("  source - at (0, 0, 0) wants Activated priority "));
     CHECK(described.Contains(" blocking\n"));
     CHECK(described.Contains(" Loaded effective Loaded\n"));

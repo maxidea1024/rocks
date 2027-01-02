@@ -1,4 +1,5 @@
 // 식물을 해마다 키운다(Docs/Design/Foliage 16.5절 — UE ExecuteGrowthCycle).
+#include "PlantBranchLight.h"
 #include "PlantGrowthState.h"
 #include "PlantLeafing.h"
 
@@ -203,28 +204,6 @@ private:
         return Result<void>::Success();
     }
 
-    // 가지 하나의 빛을 모으는 값이다.
-    struct BranchLight {
-        // 아래 가지 모두의 값이다.
-        double sum = 0.0;
-        float least = 0.0f;
-        uint32 count = 0;
-
-        void Add(float value) noexcept {
-            least = count == 0 ? value : math::Min(least, value);
-            sum += value;
-            ++count;
-        }
-
-        void Add(const BranchLight& other) noexcept {
-            if (other.count > 0) {
-                least = count == 0 ? other.least : math::Min(least, other.least);
-                sum += other.sum;
-                count += other.count;
-            }
-        }
-    };
-
     // 아래 가지부터, 아직 싹트지 않은 눈들의 평균과 아래 가지 모두의 값에서 가장 작은 하나를 빼고
     // 평균한다.
     Result<void> LightBranches() noexcept {
@@ -235,7 +214,7 @@ private:
 
         for (usize index = state_.branches.Size(); index-- > 0;) {
             GrowingBranch& branch = state_.branches[index];
-            BranchLight values = lights_[index];
+            PlantBranchLight values = lights_[index];
             double sum = 0.0;
             uint32 count = 0;
             for (uint32 at = branch.first; at != NoPlantIndex; at = state_.buds[at].next) {
@@ -255,9 +234,7 @@ private:
                 continue;
             }
 
-            const double kept = values.count > 1 ? values.sum - values.least : values.sum;
-            const auto light = static_cast<float>(
-                kept / static_cast<double>(values.count > 1 ? values.count - 1 : 1));
+            const float light = values.Light();
             for (uint32 at = branch.first; at != NoPlantIndex; at = state_.buds[at].next) {
                 state_.buds[at].growth.light.branch = light;
             }
@@ -295,7 +272,7 @@ private:
     Array<uint32> measured_;
     Array<PlantLightBud> lightBuds_;
     Array<PlantBudExposure> exposures_;
-    Array<BranchLight> lights_;
+    Array<PlantBranchLight> lights_;
 };
 
 Result<void> CheckObstacles(Span<const PlantObstacle> obstacles) noexcept {

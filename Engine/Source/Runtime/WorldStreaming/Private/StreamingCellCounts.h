@@ -10,6 +10,8 @@ struct StreamingCellCounts {
     uint32 loaded = 0;
     uint32 activated = 0;
     uint32 failed = 0;
+    // activated 가운데 더 바라지 않지만 IStreamingCellHold가 남겨 둔 셀이다.
+    uint32 held = 0;
 };
 
 } // namespace rocks::detail

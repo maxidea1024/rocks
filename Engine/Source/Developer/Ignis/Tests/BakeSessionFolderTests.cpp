@@ -8,6 +8,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
+#include <LevelAssetsEditor/LevelBakeLock.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::bake_session_folder_tests_file {
@@ -87,6 +88,27 @@ TEST(BakeSessionFolder_LocksMoreLevels) {
     CHECK(busy.IsNull());
     REQUIRE(second.LockMore(Span<const AssetId>(&Owner, 1), busy));
     CHECK(busy == Owner);
+}
+
+// 다른 굽기(HLOD)가 LevelBakeLock으로 쥔 Level은 굽지 못하고, 거꾸로도 그렇다.
+TEST(BakeSessionFolder_SharesTheLevelLock) {
+    TempProject project("BakeSessionFolderShared");
+    LevelBakeLock hlod;
+    auto taken = hlod.TryAcquire(project.Root(), Other);
+    REQUIRE((taken && taken.Value()));
+    AssetId busy;
+    BakeSessionFolder folder;
+    const AssetId levels[] = {Owner, Other};
+    REQUIRE(folder.Lock(project.Root(), Span<const AssetId>(levels), Owner, busy));
+    CHECK((!folder.IsLocked() && busy == Other));
+
+    hlod.Release();
+    busy = AssetId{};
+    REQUIRE(folder.Lock(project.Root(), Span<const AssetId>(levels), Owner, busy));
+    CHECK((folder.IsLocked() && busy.IsNull()));
+    taken = hlod.TryAcquire(project.Root(), Other);
+    REQUIRE(taken);
+    CHECK(!taken.Value());
 }
 
 // 남기라고 한 폴더와 이번 폴더만 남는다. 남긴 폴더의 장면 파일은 다시 쓰지 않는다.

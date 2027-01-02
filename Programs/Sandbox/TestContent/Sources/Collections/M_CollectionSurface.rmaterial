@@ -1,0 +1,212 @@
+// Parameter collection test (make_collections.py): DefaultLit, base color = PC_Tint.Tint, world position offset = PC_Motion.Lift cm up.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,SkinnedMesh,SplineMesh,Terrain,Polyte"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "139dfd88-57be-5af4-8cd0-e32587a9ac08",
+    "graphs": [
+      {
+        "id": "139dfd88-57be-5af4-8cd0-e32587a9ac08",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "b8ff74b6-007b-50d8-be56-75285384780a",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "7c6663e6-9323-5b41-accf-21140c5a3906",
+            "type": "Material.ParameterCollectionValue",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ParameterCollectionValueProperties",
+              "value": {
+                "collection": {
+                  "assetId": "b28fcb8d-d1ea-53cb-8ddb-932b44f8da14",
+                  "expectedClass": "ParameterCollection"
+                },
+                "parameterName": "Tint",
+                "parameterId": "00000000-0000-9c40-0001-000000000003"
+              }
+            }
+          },
+          {
+            "id": "4cdd96f3-1b05-53b5-8159-a1651ecde979",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": true,
+                "b": true,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "f7f41273-2fea-52d9-a56e-7da047aa4ea4",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "5155520b-b8d9-554b-9152-31f344efad27",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "028a3c23-16fe-5888-be48-b49b550bc73a",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "1d914e50-2a40-5400-a298-803091967b8e",
+            "type": "Material.ParameterCollectionValue",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ParameterCollectionValueProperties",
+              "value": {
+                "collection": {
+                  "assetId": "eabaec66-14cd-53b6-b2e6-e798e3ef1183",
+                  "expectedClass": "ParameterCollection"
+                },
+                "parameterName": "Lift",
+                "parameterId": "00000000-0000-9c40-0002-000000000002"
+              }
+            }
+          },
+          {
+            "id": "0ef61cbf-eb43-595a-91df-c410fb4a9133",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "616f16ed-af0d-596c-ac82-72d1ac07cbc0",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 1.0,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "7c6663e6-9323-5b41-accf-21140c5a3906",
+              "Result"
+            ],
+            "to": [
+              "4cdd96f3-1b05-53b5-8159-a1651ecde979",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "4cdd96f3-1b05-53b5-8159-a1651ecde979",
+              "Result"
+            ],
+            "to": [
+              "f7f41273-2fea-52d9-a56e-7da047aa4ea4",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "5155520b-b8d9-554b-9152-31f344efad27",
+              "Result"
+            ],
+            "to": [
+              "f7f41273-2fea-52d9-a56e-7da047aa4ea4",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "028a3c23-16fe-5888-be48-b49b550bc73a",
+              "Result"
+            ],
+            "to": [
+              "f7f41273-2fea-52d9-a56e-7da047aa4ea4",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "f7f41273-2fea-52d9-a56e-7da047aa4ea4",
+              "Result"
+            ],
+            "to": [
+              "b8ff74b6-007b-50d8-be56-75285384780a",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "616f16ed-af0d-596c-ac82-72d1ac07cbc0",
+              "Result"
+            ],
+            "to": [
+              "0ef61cbf-eb43-595a-91df-c410fb4a9133",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "1d914e50-2a40-5400-a298-803091967b8e",
+              "Result"
+            ],
+            "to": [
+              "0ef61cbf-eb43-595a-91df-c410fb4a9133",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "0ef61cbf-eb43-595a-91df-c410fb4a9133",
+              "Result"
+            ],
+            "to": [
+              "b8ff74b6-007b-50d8-be56-75285384780a",
+              "WorldPositionOffset"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

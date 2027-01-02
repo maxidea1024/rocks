@@ -126,6 +126,16 @@ public:
     Result<SharedPtr<ui::DebugTextLayer>> EnsureDebugTextLayer(uint32 index) noexcept;
     // 이미 만든 디버그 글자 Element다(없으면 null).
     SharedPtr<ui::DebugTextLayer> DebugTextLayerAt(uint32 index) const noexcept;
+    // index번째로 더한 플레이어다(없으면 빈 handle).
+    ObjectHandle PlayerAt(uint32 index) const noexcept;
+    // 플레이어의 화면에 바로 그린 것을 보일 Element를 정한다(ShowPlayerScreens —
+    // Docs/Design/ScreenCanvas 3장). 앞의 것은 뗀다. null이면 비운다. 디버그 글자 위, 월드 위젯과
+    // 터치 조작 아래에 화면 전체로 놓고 포인터를 주지 않는다. SetPlayerUiHidden이 함께 숨기고,
+    // 플레이어 layer를 지우면 함께 떨어진다. 오류: 없는 플레이어 NotFound, 할당 실패(이때는
+    // 비어 있다).
+    Result<void> SetScreenDrawing(ObjectHandle player, SharedPtr<ui::Element> drawing) noexcept;
+    // 지금 보이는 그 Element다(없으면 null).
+    SharedPtr<ui::Element> ScreenDrawing(ObjectHandle player) const noexcept;
     // 플레이어의 화면 터치 조작 Element다(PlayerTouchControls — Docs/Design/TouchInput.ko.md
     // 5.3절). 처음 부를 때 만들고, 플레이어가 붙인 위젯보다 아래, 월드 위젯보다 위에 둔다. 플레이어
     // layer를 지우면 함께 사라진다. 오류: 없는 플레이어 NotFound, 할당 실패.
@@ -287,10 +297,10 @@ public:
     // viewport는 PC가 있는 첫 플레이어의 값을 쓴다(UE GetFirstLocalPlayerController — 51.6절 UG2a
     // 3항). 없는 플레이어는 NotFound다.
     Result<void> SetPlayerCursor(ObjectHandle player, bool hasController, bool showCursor) noexcept;
-    // 플레이어의 layer와 월드 위젯 canvas를 숨기거나 보인다(PlayerScreenUi가 PC의 IsGameUiHidden을
-    // 알린다). 전체 화면 canvas는 숨긴 플레이어가 하나라도 있으면 숨는다. 숨긴 UI는 포인터가
-    // 지나가고 키보드 focus와 화면 라우터는 그대로다. 디버그 글자는 남는다. 없는 플레이어는
-    // NotFound다.
+    // 플레이어의 layer, 월드 위젯 canvas, 화면에 바로 그린 것을 숨기거나 보인다(PlayerScreenUi가
+    // PC의 IsGameUiHidden을 알린다). 전체 화면 canvas는 숨긴 플레이어가 하나라도 있으면 숨는다.
+    // 숨긴 UI는 포인터가 지나가고 키보드 focus와 화면 라우터는 그대로다. 디버그 글자는 남는다. 없는
+    // 플레이어는 NotFound다.
     Result<void> SetPlayerUiHidden(ObjectHandle player, bool isHidden) noexcept;
     // SetPlayerUiHidden으로 숨긴 플레이어면 참이다. 없는 플레이어는 거짓이다. 화면 터치 조작이
     // 함께 숨으려고 읽는다(PlayerTouchControls).
@@ -337,6 +347,9 @@ private:
         SharedPtr<ui::AnchorCanvas> worldWidgets;
         // 디버그 글자다(쓰기 전 null).
         SharedPtr<ui::DebugTextLayer> debugTexts;
+        // 화면에 바로 그린 것과 그 자리다(쓰기 전 null).
+        SharedPtr<ui::Overlay> screenDrawing;
+        SharedPtr<ui::Element> drawing;
         // 화면 터치 조작이다(쓰기 전 null).
         SharedPtr<ui::VirtualJoystickElement> touchControls;
         uint32 user = 0;
@@ -345,7 +358,7 @@ private:
         // PC가 있는지와 PC 커서 표시다(PlayerScreenUi::Sync가 알린다).
         bool hasController = false;
         bool showCursor = false;
-        // layer와 worldWidgets를 숨겼다.
+        // layer, worldWidgets, screenDrawing을 숨겼다.
         bool isUiHidden = false;
     };
 

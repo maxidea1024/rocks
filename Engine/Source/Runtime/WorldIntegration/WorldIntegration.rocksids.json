@@ -1942,6 +1942,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptFollowAnimationComposition",
+      "id": "695981ee6f984128abe99ddaf92bb5f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SkeletalMeshComponent::ScriptIsAnimationLayerLoadPending",
       "id": "fa14822eedec4689a502f3f1aa055930",
       "aliases": [],
@@ -2119,6 +2126,13 @@
       "kind": "function",
       "name": "rocks::SkeletalMeshComponent::SmoothedAnimationBlendInput",
       "id": "d363ff8d25534b24abfd4d92bcac807a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::StopFollowingAnimationComposition",
+      "id": "e47b713bfcb54d2e9ba54aaf6ae88c41",
       "aliases": [],
       "retired": false
     },

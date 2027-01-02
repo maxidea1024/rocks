@@ -77,6 +77,8 @@ Result<RootRef<Object>> CommitLevelBody(WorldBodyStage&, ConstructionContext&,
 
 **인스턴스로 열기**(`OpenLevelInstance(world, asset, {transform, instance})`, 개정 28): 도구가 레벨 안의 레벨 인스턴스를 펼쳐 읽기만 할 때 쓴다([Prefab 16.43.2절](../Prefab/35-Pf9cMeshBatch.ko.md) MB5). 아래 열기와 같은 단계를 밟되, 레벨 Transform과 인스턴스 Guid를 편입에 넘기고, 주 Level이 되지 않으며, WorldSettings를 수리하지 않고, 패키지를 읽기 전용이나 dirty로 바꾸지 않는다. 내용이 온전하지 않으면 결과와 Warning으로 알린다.
 
+**주인 없이 열기**(`OpenLevelDetached(world, asset)`, 개정 36): 레벨의 내용을 이어받아 **다른 에셋에 저장**할 도구가 쓴다(HLOD 굽기가 앞 HLOD 레벨에서 바뀐 Actor만 갈아 끼워 새 에셋으로 저장한다, Hlod 3.6절). 인스턴스로 열기와 같되 Entity ID를 바꾸지 않고, 편입한 Level에 레벨 에셋과 조명 자료를 적지 않는다(`World::GetLevelAsset`이 빈 값). 저장은 패키지 없는 Level만 다른 에셋에 받으므로(아래 저장 1) 그대로 `SaveLevel`에 새 에셋을 준다. 원본 패키지는 고치지 않는다. 온전하지 않게 열린 것을 저장하면 내용을 잃으므로, 부르는 쪽이 결과의 `readOnly`를 보고 그만둔다.
+
 **열기**(`LevelAssetsEditor::OpenLevel(world, asset)`):
 
 1. `EditorPackageSet`으로 `LevelAsset` 패키지를 연다(Hard·EditorOnly 의존이 함께 읽힌다).
@@ -105,7 +107,12 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 1. **에셋**: `AssetManager::RequestAsset`으로 `LevelAsset`을 요청한다. Hard 의존(`assetReferences`)이 먼저 상주한다(AS 11절). 결과는 lease다.
 2. **본문 읽기**(3.4절): sidecar면 `OpenStreamedBulk`로 임시 버퍼에 한 번 읽는다. 패키지 안 bulk면 Game 스레드에서 `Package::BulkBytes`의 span을 얻는다(Package 객체 접근은 Game 전용 — `Package.h:67`). span의 byte는 lease를 쥔 동안 바뀌지 않으므로 4단계 worker가 읽어도 된다(로더가 lease를 Validate 끝까지 쥔다).
 3. **해석 시작**(Game lane): `BeginLevelBody`(Cooked) — 표 대조, `bodyTypes` 불일치면 `UnsupportedVersion`(다시 쿠킹).
-4. **검증**(worker lane): `ValidateWorldBody`.
+4. **검증**(worker lane): `ValidateWorldBody`. 처음 보는 PropertyBag 배치를 만나면 다시 검증한다.
+   - 까닭: 묶음 배치는 TypeRegistry를 만든 스레드만 등록할 수 있다. worker 검증은 등록되지 않은 배치에서 `WrongThread`로 멈춘다. 처음에는 이것이 레벨 요청 전체의 실패였다(2027-01-02에 고침).
+   - 순서: worker가 `CollectGraphPropertyBags`로 본문의 배치 서술을 한 번에 모은다 → Game 스레드가 모두 등록해 lease를 쥔다 → worker가 처음부터 다시 검증한다. 모든 배치가 이미 등록된 레벨과 묶음이 없는 레벨에는 비용이 없다.
+   - 등록할 수 없는 배치(가리키는 형식이 없음)가 남아 다시 멈추면 Game 스레드에서 검증한다. 그래서 오류와 모르는 타입 규칙이 동기 로드와 같다. 검증은 많아야 세 번이다.
+   - lease는 준비가 끝나거나 요청이 취소·실패·종료로 사라질 때 놓는다. 그 뒤에는 편입한 객체의 묶음이 배치를 쥔다.
+   - 시험: `LevelPropertyBagLoad_*`(주 레벨과 셀, 취소, World 종료, 없는 형식), `PropertyBagGraph_CollectsLayoutsForOffThreadValidate`.
 5. **생성·편입**(Game lane, 한 번에): World에서 생성 허가를 받아(3.5절 — 허가는 이 단계 안에서만 쥔다) `CommitLevelBody`(prepare = 클러스터 가입) → 6장 cooked 검증(LD5·WorldSettings) → (편집 열기면 WorldSettings 수리 — `LevelBodyAdoptChecks::repairWorldSettings`, WorldSettings 4.3절) → 허가 놓기 → 편입 전 콜백 → `World::AdoptLevel(root, LevelAdoptOptions{levelInstanceGuid, levelAsset, clustered, keepAlive, main})`. 버퍼를 놓는다. 앞 절반(허가부터 콜백까지)은 `PrepareLevelBody`, 뒤 절반은 `AdoptPreparedLevel`이고 `AdoptLevelBody`는 둘을 잇달아 부른다(WorldSettings 4.4절 — WT2).
 6. **결과** `LoadedLevel`: Level handle을 쥔다(move-only). `LevelAsset` lease는 `LevelKeepAlive` 파생에 넣어 편입 옵션으로 Level 레코드에 단다 — World가 소속 Actor를 모두 정리한 뒤 소멸시킨다(6.8절, 회수 통지 없음). `UnloadLevel(LoadedLevel&&)`은 `World::DestroyLevel`만 부른다. 로더는 World Subsystem이라 World 종료 때 남은 티켓을 끝낸다(6.7절).
 

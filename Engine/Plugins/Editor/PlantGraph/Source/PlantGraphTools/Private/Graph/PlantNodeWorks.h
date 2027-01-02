@@ -23,13 +23,16 @@ Settings MakePlantSettings(Allocator& allocator) noexcept {
     }
 }
 
-// MakePlantSettings가 만든 값이 온전한지 본다. 기본 곡선이 빠진 채로 계산하면 틀린 결과를 기억하게
-// 된다. 오류: 할당 실패.
+// MakePlantSettings가 만든 값이 온전한지 본다. 기본 곡선이나 항목이 빠진 채로 계산하면 틀린 결과를
+// 기억하게 된다. 오류: 할당 실패.
 template <class Settings>
 Result<void> CheckNewPlantSettings(const Settings& settings) noexcept {
     if constexpr (requires { settings.HasDefaultCurves(); }) {
         return settings.HasDefaultCurves() ? Result<void>::Success()
                                            : Result<void>::Failure(ErrorCode::OutOfMemory);
+    } else if constexpr (requires { settings.HasDefaults(); }) {
+        return settings.HasDefaults() ? Result<void>::Success()
+                                      : Result<void>::Failure(ErrorCode::OutOfMemory);
     } else {
         return Result<void>::Success();
     }
