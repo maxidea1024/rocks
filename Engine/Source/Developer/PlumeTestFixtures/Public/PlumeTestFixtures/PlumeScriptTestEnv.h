@@ -386,7 +386,9 @@ template <class Parameter>
 PlumeDataSetLayout VmRunParameterLayout(Span<const Parameter> parameters) noexcept {
     PlumeDataSetLayout layout;
     for (const Parameter& parameter : parameters) {
-        Need(static_cast<bool>(layout.AddVariable(parameter.name.View(), parameter.type)),
+        // half 성분은 float 열이다(형식 읽기와 같다 — PlumeHalfColumns::Float, PUD548).
+        Need(static_cast<bool>(layout.AddVariable(parameter.name.View(), parameter.type,
+                                                  PlumeHalfColumns::Float)),
              "Plume script test parameter layout failed");
     }
 
