@@ -105,11 +105,28 @@ Result<void> NavigationWorldSubsystem::DrawDebugInputs(const navigation::NavDebu
     navigation::NavDynamicState& state = *dynamic_;
     if (config.geometry) {
         const PhysicsSettings physics = WorldPhysicsSettings(*world_);
+        navigation::NavDebugCollection& collection = state.debugCollection;
+        const bool surfaces = BuildsFromSurfaces();
+        // 모든 agent를 그릴 때는 agent 0의 바닥을 보인다.
+        const usize agent =
+            config.agent == navigation::NavDrawAllAgents ? 0 : static_cast<usize>(config.agent);
+        if (surfaces && agent < navMeshes_.Size() &&
+            (collection.surfaceAgent != agent ||
+             collection.surfaceSerial != navMeshes_[agent].BuildSerial() ||
+             collection.surfaceVersion != navMeshes_[agent].Version())) {
+            collection.valid = false;
+        }
+
         if (Result<bool> updated = navigation::UpdateDebugCollection(
                 *world_, physics, areas_, state, config.options.fillDistance, viewer,
                 collectWarnings_, state.debugCollection);
             !updated) {
             return Result<void>::Failure(updated.Error());
+        } else if (updated.Value() && surfaces && agent < navMeshes_.Size()) {
+            if (Result<void> added = AppendDebugSurfaces(agent, collection); !added) {
+                collection = navigation::NavDebugCollection();
+                return added;
+            }
         }
 
         navigation::DrawDebugCollection(state.debugCollection, viewer, out);
@@ -119,12 +136,7 @@ Result<void> NavigationWorldSubsystem::DrawDebugInputs(const navigation::NavDebu
         return Result<void>::Success();
     }
 
-    if (Result<void> drawn = navigation::DrawNavElements(state.index, config.options, viewer, out);
-        !drawn) {
-        return drawn;
-    }
-
-    return navigation::DrawNavElements(state.frozenIndex, config.options, viewer, out);
+    return navigation::DrawNavElements(state.index, config.options, viewer, out);
 }
 
 void NavigationWorldSubsystem::DrawDebugText(const DebugDrawView& view,

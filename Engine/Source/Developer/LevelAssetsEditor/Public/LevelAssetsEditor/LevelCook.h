@@ -182,6 +182,13 @@ public:
         navigationChecked_ = true;
     }
 
+    // 프로젝트의 갱신 방식이 DynamicModifiersOnly인지다(ConfigureLevelCookNavigation이 정한다).
+    // 참이면 tile 표면이 없는 navigation 데이터를 Warning으로
+    // 알린다(Docs/Design/Navigation 14.5절).
+    void SetNavigationFollowsModifiers(bool value) noexcept {
+        navigationFollowsModifiers_ = value;
+    }
+
     // 참이면 낡은 HLOD 굽기 결과가 경고가 아니라 오류다(CookSettings::failOnStaleHlod). 등록이 쿠킹
     // 설정에서 옮긴다.
     void SetFailOnStaleHlod(bool value) noexcept {
@@ -208,6 +215,7 @@ private:
     // 프로젝트 agent 지문 표와 검사 여부다.
     Array<NavAgentFingerprint> navigation_;
     bool navigationChecked_ = false;
+    bool navigationFollowsModifiers_ = false;
     bool failOnStaleHlod_ = false;
 
     // 원소 타입별 배치 쿠커다(TypeId 순).

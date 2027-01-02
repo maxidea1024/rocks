@@ -3,12 +3,17 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Navigation/NavDroppedLink.h>
 #include <Navigation/NavTileCoord.h>
 
 namespace rocks {
 
 class NavMeshBuilder;
+
+namespace navigation {
+struct NavTileSurface;
+} // namespace navigation
 
 // 지은 navmesh tile 하나다(Docs/Design/Navigation 4.10절 NV4a2). NavMeshBuilder::BuildTile이 만들고
 // NavMeshBuilder::CommitTiles가 navmesh에 넘긴다. Detour tile 데이터를 소유하는 이동 전용 값이다
@@ -76,6 +81,10 @@ private:
     Array<NavDroppedLink> droppedLinks_;
     // 담긴 off-mesh 연결의 owner다(연결 차례 — CommitTiles의 시작점 연결 판정).
     Array<uint32> linkOwners_;
+    // 형상에서 지은 tile이다. commit이 navmesh가 쥔 그 좌표의 표면을 surface_로 바꾼다(null이면
+    // 지운다). 표면이나 레벨 데이터에서 온 tile은 쥔 표면을 건드리지 않는다.
+    bool replacesSurface_ = false;
+    SharedPtr<const navigation::NavTileSurface> surface_;
 };
 
 } // namespace rocks

@@ -13,10 +13,12 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Memory.h>
+#include <Platform/Sync.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCompiler.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderTargetResource.h>
 #include <RenderBase/TerrainTargetDrawing.h>
@@ -277,6 +279,10 @@ TEST(RenderBase_EngineShaderHostOpensAtLaneStart) {
         ShaderSet* set = processor.resources.Shaders();
         REQUIRE(set != nullptr);
         CHECK(set->State() == ShaderSetState::Ready);
+        // 연 집합은 모두 이 자원의 파이프라인 기록을 쓴다.
+        CHECK(set->PipelineLog() == &processor.resources.PipelineLog());
+        REQUIRE(processor.resources.ProjectShaders() != nullptr);
+        CHECK(processor.resources.ProjectShaders()->PipelineLog() == set->PipelineLog());
         CHECK(set->FindEntry(CopyTexturePixelType.hash).IsOk());
         CHECK(processor.resources.Builtins().ShaderEntries().meshVertex != NoShaderSetEntry);
         CHECK(processor.resources.Problem().IsEmpty());
@@ -1029,6 +1035,7 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
 
         ShaderSet* first = resources.Shaders();
         REQUIRE(first != nullptr);
+        CHECK(first->PipelineLog() == &resources.PipelineLog());
         auto copy = first->FindEntry(CopyTexturePixelType.hash);
         REQUIRE(copy);
         auto request =
@@ -1039,7 +1046,7 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
         // 진행 중 프레임이 옛 집합을 잡고 있다.
         REQUIRE(first->TryAcquireLease());
 
-        // 도우미 캐시도 옛 집합의 파이프라인을 버린다.
+        // 도우미 캐시도 새 집합으로 바뀐다. 코드가 같으므로 파이프라인은 남는다.
         auto utilities = resources.UtilityPipelines();
         REQUIRE(utilities && utilities.Value()->FindOrCreate(request.Value()));
         CHECK(utilities.Value()->Size() == 1);
@@ -1047,13 +1054,17 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
         provider.revision = 2;
         CHECK(resources.ApplyShaderUpdates(&cache));
         CHECK(resources.UtilityPipelines().Value() == utilities.Value() &&
-              utilities.Value()->Size() == 0);
+              utilities.Value()->Size() == 1);
+        // 남은 파이프라인은 이미 새 집합의 것이다(옛 집합을 없애도 그대로다).
+        utilities.Value()->RetireSet(*first);
+        CHECK(utilities.Value()->Size() == 1);
         ShaderSet* second = resources.Shaders();
         REQUIRE(second != nullptr);
+        CHECK(second->PipelineLog() == &resources.PipelineLog());
         CHECK(second != first && second->Epoch() != first->Epoch());
         CHECK(second->State() == ShaderSetState::Ready);
         CHECK(first->State() == ShaderSetState::Retired && !first->TryAcquireLease());
-        CHECK(cache.Size() == 0);
+        CHECK(cache.Size() == 1);
         CHECK(resources.ShaderRevision() == 2 && resources.ShaderSwaps() == 1 &&
               provider.requests == 2);
         // 내장 자원 팩은 새 집합의 항목을 가리킨다.
@@ -1104,6 +1115,57 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
     CHECK(device.PendingRetireCount() == 0);
 }
 
+// 컴파일러는 자원이 열려 있는 동안 하나이고 도우미 캐시도 그것을 쓴다. 닫으면 아직 시작하지 않은
+// 요청은 만들지 않고, 만든 것의 합계를 적은 뒤 사라진다.
+TEST(RenderBase_EngineRenderResourcesOwnTheCompiler) {
+    RecordingDevice device(Allocator_());
+    EngineShaderHost host(Allocator_());
+    REQUIRE(RegisterEngine(host.Registry()));
+    REQUIRE(host.Freeze());
+    ReloadingProvider provider;
+    REQUIRE(host.AttachProvider(provider));
+    EngineRenderResources resources(Allocator_());
+    CHECK(resources.Compiler().Error() == ErrorCode::NotReady);
+    REQUIRE(resources.Open(device, host));
+    auto compiler = resources.Compiler();
+    auto utilities = resources.UtilityPipelines();
+    REQUIRE(compiler && utilities);
+    CHECK(resources.Compiler().Value() == compiler.Value());
+    PipelinePrewarmSettings settings;
+    settings.threads = 1;
+    compiler.Value()->ApplySettings(settings);
+
+    ShaderSet& set = *resources.Shaders();
+    auto copy = set.FindEntry(CopyTexturePixelType.hash);
+    REQUIRE(copy);
+    auto first = FullscreenPipelineRequest(set, copy.Value(), graphics::PixelFormat::RGBA8Unorm);
+    auto second = FullscreenPipelineRequest(set, copy.Value(), graphics::PixelFormat::RGBA16Float);
+    REQUIRE(first && second);
+    platform::ManualResetEvent entered;
+    platform::ManualResetEvent open;
+    device.HoldNextPipeline(entered, open);
+    const auto making = utilities.Value()->Request(first.Value(), PipelinePriority::Normal);
+    REQUIRE(making);
+    (void)entered.Wait();
+    const auto waiting = utilities.Value()->Request(second.Value(), PipelinePriority::Required);
+    CHECK(waiting && compiler.Value()->QueuedCount() == 1);
+    open.Signal();
+    const uint64 before = device.PipelineCreateCalls();
+    resources.Retire(device);
+    // 닫기 전에 작업 스레드가 둘째를 시작했을 수도 있다. 어느 쪽이든 남는 것은 없다.
+    CHECK(device.PipelineCreateCalls() <= before + 1 && device.LivePipelines() == 0);
+    CHECK(resources.Compiler().Error() == ErrorCode::NotReady);
+
+    // 다시 열면 새 컴파일러다.
+    REQUIRE(resources.Open(device, host));
+    REQUIRE(resources.Compiler());
+    CHECK(resources.Compiler().Value()->ThreadCount() == 0);
+    resources.Retire(device);
+    host.DetachProvider(provider);
+    CHECK(device.WaitIdle());
+    CHECK(device.PendingRetireCount() == 0);
+}
+
 // 공급자 경로의 Project 집합(MaterialSystem 11.6절 MDS-3 세부 MRB10): Open이 엔진 집합 다음에
 // Project 집합을 공급자로 열고(첫 요청 — 빈 묶음) 채택 묶음을 Provider로 게시한다. Project
 // revision이 오르면 ApplyShaderUpdates가 엔진 교체 없이 Project 집합만 바꾸고(epoch 바뀜) 묶음을
@@ -1124,6 +1186,7 @@ TEST(RenderBase_EngineRenderResourcesProvideProjectShaders) {
         REQUIRE(resources.Open(device, host));
         ShaderSet* first = resources.ProjectShaders();
         REQUIRE(first != nullptr);
+        CHECK(first->PipelineLog() == &resources.PipelineLog());
         CHECK(first->EntryCount() == 0 && provider.projectRequests == 1);
         CHECK(resources.ProjectShaderRevision() == 1);
         CHECK(published.Source() == ProjectBundleSource::Provider && published.BundleCount() == 0);
@@ -1139,6 +1202,7 @@ TEST(RenderBase_EngineRenderResourcesProvideProjectShaders) {
         CHECK(!resources.ApplyShaderUpdates(&cache));
         ShaderSet* second = resources.ProjectShaders();
         REQUIRE(second != nullptr);
+        CHECK(second->PipelineLog() == &resources.PipelineLog());
         CHECK(second != first && second->Epoch() != first->Epoch());
         CHECK(second->ContainsBundle(ReloadingProvider::BundleId));
         CHECK(!second->ContainsBundle(ReloadingProvider::BundleId + 1));

@@ -1,4 +1,5 @@
 #include "VirtualShadowMaskWorld.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
@@ -66,7 +67,7 @@ bool VirtualShadowMaskWorld::BuildView(uint32 round) noexcept {
     }
 
     view_ = view.Value();
-    screen_ = render::VirtualShadowScreenOf(view_, render::VirtualShadowSettings{});
+    screen_ = render::VirtualShadowScreenOf(view_, PlainVirtualShadowSettings());
     return true;
 }
 

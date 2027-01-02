@@ -1,4 +1,5 @@
 #include "VirtualShadowTestStage.h"
+#include "VirtualShadowTestSettings.h"
 
 #if SANDBOX_POLYTE_BUILD
 #include "SandboxShaders.h"
@@ -131,7 +132,7 @@ bool VirtualShadowTestStage::Open(render::ShaderSet& shaders) noexcept {
 }
 
 render::VirtualShadowScreen VirtualShadowTestStage::Screen() const noexcept {
-    return render::VirtualShadowScreenOf(view_, render::VirtualShadowSettings{});
+    return render::VirtualShadowScreenOf(view_, PlainVirtualShadowSettings());
 }
 
 bool VirtualShadowTestStage::BeginFrame(Span<const PolyteShadowSphere> spheres) noexcept {
@@ -163,7 +164,7 @@ bool VirtualShadowTestStage::BuildLights() noexcept {
     // spot은 늘 가만히 있다.
     lamp.position.x += moved * LampStep;
     sun.direction = (sun.direction + Vec3d(0.0, moved * SunStep, 0.0)).NormalizedOr(sun.direction);
-    render::VirtualShadowSettings settings;
+    render::VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     maps_.Begin(settings);
@@ -431,6 +432,8 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
     const Span<const render::VirtualShadowMap> maps = maps_.Maps();
     uint32 used = 0;
     uint32 broken = 0;
+    // 요청했는데 그릴 준비가 되지 않은 층의 수다. 그렸는지는 깊이로 견준다.
+    uint32 unprepared = 0;
     // 요청한 페이지가 모두 풀에 있는가를 표시마다 센다.
     usize wanted = 0;
     for (const render::VirtualShadowPageMark& mark : marks_) {
@@ -454,11 +457,12 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
         }
 
         ++used;
+        bool requested = false;
         for (const render::VirtualShadowPageMark& mark : marks_) {
-            wanted -= mark.map == number && mark.mip == mip && x >= mark.firstX &&
-                              x <= mark.lastX && y >= mark.firstY && y <= mark.lastY
-                          ? 1u
-                          : 0u;
+            const bool covers = mark.map == number && mark.mip == mip && x >= mark.firstX &&
+                                x <= mark.lastX && y >= mark.firstY && y <= mark.lastY;
+            wanted -= covers ? 1u : 0u;
+            requested = requested || covers;
         }
 
         for (uint32 layer = 0; layer < VirtualShadowPoolLayers; ++layer) {
@@ -466,6 +470,19 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
             if (layer == VirtualShadowPoolStaticLayer && !maps[number].usesStaticLayer) {
                 ++uncachedPages_;
                 continue;
+            }
+
+            // 이번에 요청하지 않은 페이지의 버려진 층에는 지난 물체가 남아 있다. 다음에 요청하면
+            // 지우고 다시 그리므로 아무도 읽지 않는다. 받는 곳 mask로 거르는 맵은 그린 층도 늘
+            // 버려진 것으로 적는다.
+            const uint32 valid = layer == VirtualShadowPoolStaticLayer ? VirtualShadowStaticValid
+                                                                       : VirtualShadowDynamicValid;
+            if ((state & valid) == 0) {
+                if (!requested) {
+                    continue;
+                }
+
+                unprepared += render::CullsByVirtualShadowMask(maps[number]) ? 0u : 1u;
             }
 
             const uint32* const texels =
@@ -476,11 +493,12 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
                                      ? NumericLimits<uint64>::Max()
                                      : LitCells(maps[number], x, y);
             check.Check({maps[number], mip, IntVec2(static_cast<int32>(x), static_cast<int32>(y)),
-                         layer, texels, width, state, cells});
+                         layer, texels, width, state, cells, requested});
         }
     }
 
     (void)test_.Check(broken == 0 && wanted == 0, "each requested page is in the pool");
+    (void)test_.Check(unprepared == 0, "each layer of a requested page is prepared");
     return used;
 }
 

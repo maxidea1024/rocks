@@ -1,4 +1,6 @@
 #include "MaterialSceneVirtualShadow.h"
+#include "VirtualShadowTestSettings.h"
+#include "VolumetricFogTestSettings.h"
 
 #include "MaterialSceneRadiaCommon.h"
 #include "MaterialSceneTerrainContent.h"
@@ -661,20 +663,21 @@ render::ViewDesc MakeVirtualShadowSceneView(VirtualShadowScenePart part, uint32 
 render::RendererSystemSettings
 VirtualShadowSceneSettings(VirtualShadowSceneShadow shadow) noexcept {
     render::RendererSystemSettings settings;
+    settings.virtualShadows = PlainVirtualShadowSettings();
     settings.virtualShadows.enabled = shadow == VirtualShadowSceneShadow::Virtual;
     // 그림마다 프레임 하나라 이력과 흔들기를 끄고, 그늘이 뭉개지지 않게 격자를 촘촘히 한다.
+    settings.volumetricFog = TestVolumetricFogSettings();
     settings.volumetricFog.temporalReprojection = false;
     settings.volumetricFog.jitter = false;
     settings.volumetricFog.conservativeDepth = false;
     settings.volumetricFog.gridPixelSize = 4;
-    // 칸은 중심 한 점에서 그림자를 읽으므로 경계에 걸린 칸은 통째로 빛과 그늘로 갈린다. 기본 깊이
-    // 칸은 바닥 근처에서 35 cm라 칸 하나가 화소의 몫을 0.1 넘게 바꾼다. 거리의 분포는 그대로 두고
-    // 넷으로 더 나눈다.
+    // 칸은 중심 한 점에서 그림자를 읽으므로 경계에 걸린 칸은 통째로 빛과 그늘로 갈린다. 시험의 깊이
+    // 칸 64개는 바닥 근처에서 35 cm라 칸 하나가 화소의 몫을 0.1 넘게 바꾼다. 거리의 분포는 그대로
+    // 두고 넷으로 더 나눈다.
+    const uint32 testDepth = settings.volumetricFog.gridSizeZ;
     settings.volumetricFog.gridSizeZ = render::VolumetricFogMaxGridSizeZ;
-    settings.volumetricFog.depthDistributionScale =
-        render::VolumetricFogDefaultDepthDistributionScale *
-        static_cast<float>(render::VolumetricFogMaxGridSizeZ /
-                           render::VolumetricFogDefaultGridSizeZ);
+    settings.volumetricFog.depthDistributionScale *=
+        static_cast<float>(render::VolumetricFogMaxGridSizeZ / testDepth);
     settings.heterogeneousVolume.jitter = false;
     settings.heterogeneousVolume.continuousLod = false;
     settings.translucencyLightingVolume.dim = 128;
@@ -758,6 +761,49 @@ void CheckVirtualShadowScene(VirtualShadowScenePart part, uint32 light,
 
         check(hasShadow, "scene VS every object casts its shadow with both methods");
     }
+}
+
+void CheckVirtualShadowSceneVisualization(const VirtualShadowSceneVisualizations& images,
+                                          VirtualShadowSceneCheck check) noexcept {
+    constexpr usize Channels = 4;
+    const usize pixels =
+        static_cast<usize>(VirtualShadowSceneSize.x) * static_cast<usize>(VirtualShadowSceneSize.y);
+    const bool isComplete = images.paged.Size() == pixels * Channels &&
+                            images.atlas.Size() == images.paged.Size() &&
+                            images.atlasPlain.Size() == images.paged.Size();
+    check(isComplete, "scene VS visualization images are complete");
+    if (!isComplete) {
+        return;
+    }
+
+    // 덮은 화면은 조명한 화면과 크게 다르다. 그대로 둔 화면은 표시할 때의 반올림만큼만 다를 수
+    // 있다.
+    constexpr int32 CoveredDifference = 40;
+    constexpr int32 Rounding = 1;
+    usize covered = 0;
+    usize changed = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        int32 pagedDifference = 0;
+        int32 atlasDifference = 0;
+        for (usize channel = 0; channel < 3; ++channel) {
+            const usize at = pixel * Channels + channel;
+            const int32 plain = images.atlasPlain[at];
+            pagedDifference =
+                math::Max(pagedDifference, math::Abs(static_cast<int32>(images.paged[at]) - plain));
+            atlasDifference =
+                math::Max(atlasDifference, math::Abs(static_cast<int32>(images.atlas[at]) - plain));
+        }
+
+        covered += pagedDifference >= CoveredDifference ? 1u : 0u;
+        changed += atlasDifference > Rounding ? 1u : 0u;
+    }
+
+    printf("    scene VS visualization: of %zu pixels, %zu covered in the virtual shadow view and "
+           "%zu changed in the atlas view\n",
+           pixels, covered, changed);
+    check(covered >= pixels / 2,
+          "scene VS the visualization covers a view that reads virtual shadows");
+    check(changed == 0, "scene VS the visualization leaves a view that reads the atlas alone");
 }
 
 } // namespace sandbox

@@ -7,6 +7,7 @@
 #include "PolyteTestRenderer.h"
 #include "PolyteTestShape.h"
 #include "SandboxShaders.h"
+#include "VirtualShadowTestHzb.h"
 #include "VirtualShadowTestPass.h"
 #include "VirtualShadowTestReads.h"
 #include "VirtualShadowTestStage.h"
@@ -22,6 +23,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/InstanceRunBatcher.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowCoarsePages.h>
@@ -138,6 +140,31 @@ const MeshInstance OcclusionInstances[] = {
     // 아무것도 막지 않는다.
     {Vec3d(-300.0, -450.0, 0.0), 1.0, true}};
 
+// 셰이더가 구간을 펴는 갈림을 모두 지나게 하는, 묶음마다의 구간 수다(Docs/Design/VirtualShadows
+// 14.5절): 넷보다 적음, 넷부터, 64개. 마지막 묶음은 구간 하나다. 남는 자리는 아무 맵에도 그리지
+// 않는 구간으로 채운다.
+constexpr uint32 BatchRuns[] = {3, 4, render::InstanceRun::BatchSize - 1,
+                                render::InstanceRun::BatchSize, 9};
+
+// 그릴 인스턴스의 이어진 구간이다.
+struct DrawnRun {
+    uint32 firstRow = 0;
+    uint32 count = 0;
+    uint32 group = 0;
+    uint32 maps = 0;
+};
+
+// 그리기 목록 하나에 주는 구간이다.
+struct MeshRunList {
+    explicit MeshRunList(Allocator& allocator) noexcept
+        : drawn(allocator), groups(allocator), batcher(allocator) {
+    }
+
+    Array<DrawnRun> drawn;
+    Array<render::VirtualShadowMeshGroup> groups;
+    render::InstanceRunBatcher batcher;
+};
+
 constexpr uint32 MaxInstances = PolyteShadowExpectation::MaxSpheres;
 static_assert(sizeof(MeshInstances) / sizeof(MeshInstances[0]) <= MaxInstances);
 static_assert(sizeof(OcclusionInstances) / sizeof(OcclusionInstances[0]) <= MaxInstances);
@@ -180,10 +207,10 @@ public:
             uint32 blockers) noexcept
         : test_(test), shaders_(shaders), renderer_(test, device, allocator, shaders),
           stage_(test, renderer_, allocator), pass_(test, allocator),
-          reads_(test, renderer_, allocator), meshes_(allocator), shape_(allocator),
-          scene_(allocator), instances_(instances), blockers_(blockers), candidates_(allocator),
-          blockerCandidates_(allocator), words_(allocator), table_(allocator), flags_(allocator),
-          items_(allocator), expected_(allocator) {
+          reads_(test, renderer_, allocator), hzb_(test, renderer_), meshes_(allocator),
+          shape_(allocator), scene_(allocator), instances_(instances), blockers_(blockers),
+          runs_(allocator), blockerRuns_(allocator), words_(allocator), table_(allocator),
+          flags_(allocator), items_(allocator), expected_(allocator) {
     }
 
     bool Open() noexcept;
@@ -197,10 +224,12 @@ public:
 
 private:
     bool AddScene() noexcept;
-    bool BuildCandidates() noexcept;
-    // [first, last)의 물체를 후보로 넣고 그 그리기를 준다.
-    bool BuildDraws(uint32 first, uint32 last, Array<render::VirtualShadowMeshCandidate>& out,
+    bool BuildRuns() noexcept;
+    // [first, last)의 물체를 구간으로 넣고 그 그리기를 준다.
+    bool BuildDraws(uint32 first, uint32 last, MeshRunList& out,
                     render::VirtualShadowMeshDrawView& draws) noexcept;
+    // out.drawn을 BatchRuns의 모양으로 묶는다.
+    bool BatchDraws(MeshRunList& out) noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame) noexcept;
     bool AddDraws(const render::SceneGpuFrame& frame, const render::VirtualShadowPageBuffers& pages,
                   render::GraphBufferView scene,
@@ -216,6 +245,7 @@ private:
     VirtualShadowTestStage stage_;
     VirtualShadowTestPass pass_;
     VirtualShadowTestReads reads_;
+    VirtualShadowTestHzb hzb_;
     render::VirtualShadowMeshGpu meshes_;
     PolyteTestShape shape_;
     Array<ShaderFloat4> scene_;
@@ -228,8 +258,8 @@ private:
     bool buildsHzb_ = true;
     PolyteShadowSphere spheres_[MaxInstances];
     // 이 프레임의 그리기다. blocker가 붙은 것은 먼저 그리는 구들의 것이다.
-    Array<render::VirtualShadowMeshCandidate> candidates_;
-    Array<render::VirtualShadowMeshCandidate> blockerCandidates_;
+    MeshRunList runs_;
+    MeshRunList blockerRuns_;
     render::VirtualShadowMeshLight lights_[VirtualShadowTestLightCount];
     shader::ShaderFloat3 camera_{};
     render::VirtualShadowMeshTemplate templates_[DrawCount];
@@ -299,6 +329,13 @@ bool MeshRun::AddScene() noexcept {
             static_cast<float>(instance.offsetDisableDistance * instance.offsetDisableDistance);
     }
 
+    // 묶음의 빈 자리를 채우는 행이다. 그려지면 견줄 때 드러나게 첫 구와 겹치는 물체를 둔다.
+    for (uint32 row = 0; row < render::InstanceRun::BatchSize; ++row) {
+        if (!AppendPolyteInstance(scene_, turn, base + instances_[0].offset, 0)) {
+            return false;
+        }
+    }
+
     uint32 first = 0;
     for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
         uint32 count = 0;
@@ -315,14 +352,15 @@ bool MeshRun::AddScene() noexcept {
     return true;
 }
 
-bool MeshRun::BuildCandidates() noexcept {
-    return BuildDraws(blockers_, static_cast<uint32>(instances_.Size()), candidates_, draws_) &&
-           (blockers_ == 0 || BuildDraws(0, blockers_, blockerCandidates_, blockerDraws_));
+bool MeshRun::BuildRuns() noexcept {
+    return BuildDraws(blockers_, static_cast<uint32>(instances_.Size()), runs_, draws_) &&
+           (blockers_ == 0 || BuildDraws(0, blockers_, blockerRuns_, blockerDraws_));
 }
 
-bool MeshRun::BuildDraws(uint32 first, uint32 last, Array<render::VirtualShadowMeshCandidate>& out,
+bool MeshRun::BuildDraws(uint32 first, uint32 last, MeshRunList& out,
                          render::VirtualShadowMeshDrawView& draws) noexcept {
-    out.Clear();
+    out.drawn.Clear();
+    out.groups.Clear();
     bool ok = true;
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
         const uint32 number = stage_.LightNumber(light);
@@ -332,28 +370,102 @@ bool MeshRun::BuildDraws(uint32 first, uint32 last, Array<render::VirtualShadowM
         for (uint32 row = first; row < last; ++row) {
             const MeshInstance& instance = instances_[row];
             const PolyteShadowSphere& sphere = spheres_[row];
-            render::VirtualShadowMeshCandidate candidate;
+            const uint32 maps = render::VirtualShadowMapsTouching(stage_.MapsOf(light),
+                                                                  sphere.center, sphere.radius);
+            if (maps == 0) {
+                continue;
+            }
+
+            render::VirtualShadowMeshGroup group;
             const bool byDistance = instance.offsetDisableDistance != 0.0;
-            candidate.row = row | (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u) |
-                            (instance.deforms || byDistance ? polyte_layout::PolyteDeforms : 0u) |
-                            (byDistance ? polyte_layout::PolyteOffsetByDistance : 0u);
-            candidate.light = light;
-            candidate.maps = render::VirtualShadowMapsTouching(stage_.MapsOf(light), sphere.center,
-                                                               sphere.radius);
-            candidate.firstDraw = instance.missing       ? MissingDraw
-                                  : instance.scale < 0.0 ? MirroredDraw
-                                                         : UprightDraw;
-            candidate.drawCount = instance.missing ? 1u : PolyteTestShape::SectionCount;
-            ok = ok && (candidate.maps == 0 || out.TryPushBack(candidate).IsOk());
+            group.flags = (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u) |
+                          (instance.deforms || byDistance ? polyte_layout::PolyteDeforms : 0u) |
+                          (byDistance ? polyte_layout::PolyteOffsetByDistance : 0u);
+            group.light = light;
+            group.firstDraw = instance.missing       ? MissingDraw
+                              : instance.scale < 0.0 ? MirroredDraw
+                                                     : UprightDraw;
+            group.drawCount = instance.missing ? 1u : PolyteTestShape::SectionCount;
+            // 값이 같은 이웃 행은 구간 하나로 잇는다. 맵은 닿는 것을 모두 넣는다. 상자는 셰이더가
+            // 인스턴스마다 본다.
+            if (!out.drawn.IsEmpty()) {
+                DrawnRun& before = out.drawn.Last();
+                const render::VirtualShadowMeshGroup& kept = out.groups.Last();
+                if (before.firstRow + before.count == row && kept.flags == group.flags &&
+                    kept.light == group.light && kept.firstDraw == group.firstDraw) {
+                    ++before.count;
+                    before.maps |= maps;
+                    continue;
+                }
+            }
+
+            const uint32 index = static_cast<uint32>(out.groups.Size());
+            ok = ok && out.groups.TryPushBack(group).IsOk() &&
+                 out.drawn.TryPushBack(DrawnRun{row, 1, index, maps}).IsOk();
         }
     }
 
-    draws.candidates = out.View();
+    ok = ok && BatchDraws(out);
+    draws.batches = out.batcher.Batches();
+    draws.runs = out.batcher.Runs();
+    draws.groups = out.groups.View();
     draws.drawLists = Span<const uint32>(DrawLists);
     draws.lights = Span<const render::VirtualShadowMeshLight>(lights_);
     draws.cameras = Span<const shader::ShaderFloat3>(&camera_, 1);
     draws.drawCount = DrawCount;
-    return test_.Check(ok && !out.IsEmpty(), "the candidates are listed");
+    return test_.Check(ok && !out.drawn.IsEmpty(), "the instances are listed");
+}
+
+bool MeshRun::BatchDraws(MeshRunList& out) noexcept {
+    const uint32 emptyRow = static_cast<uint32>(instances_.Size());
+    render::InstanceRunBatcher& batcher = out.batcher;
+    batcher.Clear();
+    bool ok = true;
+    usize next = 0;
+    for (usize number = 0; out.drawn.Size() - next > 1; ++number) {
+        const uint32 wanted = BatchRuns[number % (sizeof(BatchRuns) / sizeof(BatchRuns[0]))];
+        const usize taken = out.drawn.Size() - next == 2 ? 1 : 2;
+        // 구간이 많은 묶음에는 긴 구간이 들 자리가 없다. 하나씩 나눠 넣는다.
+        const bool splits = wanted >= render::InstanceRun::BatchSize - 1;
+        uint32 room = render::InstanceRun::BatchSize;
+        uint32 empty = wanted;
+        for (const DrawnRun& run : out.drawn.View().Slice(next, taken)) {
+            room -= run.count;
+            empty -= splits ? run.count : 1u;
+        }
+
+        const auto addEmpty = [&]() noexcept {
+            if (empty != 0) {
+                const uint32 count = room - (empty - 1);
+                ok = ok && batcher.Add(emptyRow, count, 0, 0).IsOk();
+                room -= count;
+                --empty;
+            }
+        };
+        for (const DrawnRun& run : out.drawn.View().Slice(next, taken)) {
+            addEmpty();
+            const uint32 pieces = splits ? run.count : 1u;
+            for (uint32 piece = 0; piece < pieces; ++piece) {
+                ok =
+                    ok && batcher.Add(run.firstRow + piece, run.count / pieces, run.group, run.maps)
+                              .IsOk();
+            }
+        }
+
+        while (empty != 0) {
+            addEmpty();
+        }
+
+        next += taken;
+        ok = ok && batcher.Batches().Size() == number + 1 &&
+             (batcher.Batches()[number] & render::InstanceRun::CountMask) == wanted;
+    }
+
+    for (const DrawnRun& run : out.drawn.View().Slice(next, out.drawn.Size() - next)) {
+        ok = ok && batcher.Add(run.firstRow, run.count, run.group, run.maps).IsOk();
+    }
+
+    return ok && batcher.Finish().IsOk();
 }
 
 bool MeshRun::UploadMesh(render::RenderGraph& graph, DrawRecord& record) noexcept {
@@ -450,8 +562,9 @@ bool MeshRun::AddPasses(const render::SceneGpuFrame& frame) noexcept {
         auto blockers = meshes_.AddView(frame, inputs);
         if (!test_.Check(blockers.IsOk(), "the occluder list is made") ||
             !AddDraws(frame, *pages, scene.Value(), blockers.Value()) ||
-            (buildsHzb_ && !test_.Check(stage_.Pages().BuildHzb(frame, true).IsOk(),
-                                        "the occlusion texture is built"))) {
+            (buildsHzb_ && (!hzb_.AddMarks(frame, *pages, VirtualShadowTestStage::PoolPages) ||
+                            !test_.Check(stage_.Pages().BuildHzb(frame, true).IsOk(),
+                                         "the occlusion texture is built")))) {
             return false;
         }
 
@@ -538,6 +651,8 @@ bool IsBefore(const VirtualShadowMeshReferenceItem& left,
 }
 
 void MeshRun::CompareList() noexcept {
+    (void)test_.Check(draws_.batches.Size() > sizeof(BatchRuns) / sizeof(BatchRuns[0]),
+                      "the batches have every shape");
     const usize tableWords = stage_.Maps().Blocks().Size() * VirtualShadowBlockCells;
     const bool read =
         table_.TryResize(tableWords).IsOk() && flags_.TryResize(stage_.Maps().FlagWords()).IsOk() &&
@@ -681,7 +796,7 @@ bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
     drawFailures_ = 0;
     readsShadows_ = comparesDepth;
     const Span<const PolyteShadowSphere> spheres(spheres_, instances_.Size());
-    bool ok = stage_.BeginFrame(spheres) && BuildCandidates() &&
+    bool ok = stage_.BeginFrame(spheres) && BuildRuns() &&
               (!readsShadows_ || reads_.Build(stage_, spheres));
     ok = ok && renderer_.RunFrame([this](const render::SceneGpuFrame& frame) noexcept {
         return AddPasses(frame);
@@ -761,6 +876,7 @@ void MeshRun::Close() noexcept {
     // 읽기의 경우는 막는 구가 없는 장면이 모두 본다.
     reads_.CheckTotals(blockers_ == 0);
     reads_.Close();
+    hzb_.Close();
     meshes_.Release(renderer_.Device(), renderer_.Retired());
     stage_.Close();
     renderer_.Close();

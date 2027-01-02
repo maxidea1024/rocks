@@ -192,4 +192,22 @@ void CheckVirtualShadowScene(VirtualShadowScenePart part, rocks::uint32 light,
                              const VirtualShadowSceneImages& images, rocks::Allocator& allocator,
                              VirtualShadowSceneCheck check) noexcept;
 
+// 시각화(Docs/Design/VirtualShadows 13.6절)를 켠 표시 화면들이다. 화소는 RGBA8이다.
+struct VirtualShadowSceneVisualizations {
+    explicit VirtualShadowSceneVisualizations(rocks::Allocator& allocator) noexcept
+        : paged(allocator), atlas(allocator), atlasPlain(allocator) {
+    }
+
+    // 가상 그림자를 읽는 화면이다.
+    rocks::Array<rocks::uint8> paged;
+    // 그림자 atlas를 읽는 화면을 시각화를 켜고 그린 것과 끄고 그린 것이다.
+    rocks::Array<rocks::uint8> atlas;
+    rocks::Array<rocks::uint8> atlasPlain;
+};
+
+// 가상 그림자를 읽는 화면만 시각화가 덮었는지 본다. 색 하나하나는
+// RunVirtualShadowVisualizeRounds가 본다.
+void CheckVirtualShadowSceneVisualization(const VirtualShadowSceneVisualizations& images,
+                                          VirtualShadowSceneCheck check) noexcept;
+
 } // namespace sandbox

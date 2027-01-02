@@ -1,3 +1,5 @@
+#include "VirtualShadowTestSettings.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
@@ -113,7 +115,7 @@ TEST(VirtualShadowCoarsePages_CoversTheSunLevels) {
     RandomStream random(1);
     const RenderView view = RandomView(random);
     VirtualShadowMapList maps(allocator);
-    maps.Begin(VirtualShadowSettings{});
+    maps.Begin(PlainVirtualShadowSettings());
     REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
     REQUIRE(maps.AddClipmap(SunKey, 1, 2, Sun(), Vec3d()));
     REQUIRE(maps.Finish());
@@ -143,7 +145,7 @@ TEST(VirtualShadowCoarsePages_ShortClipmapKeepsItsLastLevel) {
     SystemAllocator allocator;
     RandomStream random(2);
     const RenderView view = RandomView(random);
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     VirtualShadowMapList maps(allocator);
@@ -166,7 +168,7 @@ TEST(VirtualShadowCoarsePages_KeepsVisibleLocalMaps) {
         const RenderLightDesc light = RandomLocalLight(random);
         SystemAllocator allocator;
         VirtualShadowMapList maps(allocator);
-        maps.Begin(VirtualShadowSettings{});
+        maps.Begin(PlainVirtualShadowSettings());
         REQUIRE(maps.AddLocalLight(1, light, 3.0, 10.0));
         REQUIRE(maps.Finish());
         Array<VirtualShadowPageMark> marks(allocator);
@@ -219,7 +221,7 @@ TEST(VirtualShadowCoarsePages_SkipsLightsBehindTheCamera) {
     light.position = ViewForwardOf(view) * -2000.0;
     SystemAllocator allocator;
     VirtualShadowMapList maps(allocator);
-    maps.Begin(VirtualShadowSettings{});
+    maps.Begin(PlainVirtualShadowSettings());
     REQUIRE(maps.AddLocalLight(1, light, 3.0, 10.0));
     REQUIRE(maps.Finish());
     Array<VirtualShadowPageMark> marks(allocator);
@@ -232,7 +234,7 @@ TEST(VirtualShadowCoarsePages_ReportsFailedAllocation) {
     RandomStream random(4);
     const RenderView view = RandomView(random);
     VirtualShadowMapList maps(allocator);
-    maps.Begin(VirtualShadowSettings{});
+    maps.Begin(PlainVirtualShadowSettings());
     REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
     REQUIRE(maps.Finish());
     test::NFailAllocator failing(allocator);
@@ -252,7 +254,7 @@ TEST(VirtualShadowRequest_MaskReachHoldsTheRays) {
         const RenderView view = RandomView(random);
         const bool orthographic = view.projection == ViewProjection::Orthographic;
         orthographicViews += orthographic ? 1 : 0;
-        VirtualShadowSettings settings;
+        VirtualShadowSettings settings = PlainVirtualShadowSettings();
         settings.normalBias = random.NextFloatInRange(0.0f, 4.0f);
         settings.screenRayLength = random.NextFloatInRange(0.0f, 0.1f);
         const VirtualShadowScreen screen = VirtualShadowScreenOf(view, settings);
@@ -315,7 +317,7 @@ TEST(VirtualShadowRequest_MaskReachOfTheSun) {
 // 넓은 방향광은 mask를 두지 않는다. 맵 자료에도 없다고 적힌다.
 TEST(VirtualShadowRequest_WideSunHasNoMask) {
     SystemAllocator allocator;
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 9;
     uint32 words[2] = {};
@@ -355,7 +357,7 @@ TEST(VirtualShadowRequest_CoarseOnlyLights) {
     lamp.attenuationRadius = 500.0;
     VirtualShadowMapList maps(allocator);
     for (uint32 frame = 0; frame < 2; ++frame) {
-        maps.Begin(VirtualShadowSettings{});
+        maps.Begin(PlainVirtualShadowSettings());
         const auto lampIndex = maps.AddLocalLight(1, lamp, 3.0, 10.0);
         const auto sunIndex = maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d());
         REQUIRE(lampIndex && sunIndex);
@@ -378,7 +380,7 @@ TEST(VirtualShadowRequest_TexelSizeInTheMapData) {
     SystemAllocator allocator;
     RandomStream random(6);
     VirtualShadowMapList maps(allocator);
-    maps.Begin(VirtualShadowSettings{});
+    maps.Begin(PlainVirtualShadowSettings());
     REQUIRE(maps.AddLocalLight(1, RandomLocalLight(random), 3.0, 10.0));
     REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
     REQUIRE(maps.Finish());
@@ -403,11 +405,11 @@ TEST(VirtualShadowRequest_ScreenInTheMapData) {
         const bool orthographic = view.projection == ViewProjection::Orthographic;
         orthographicViews += orthographic ? 1 : 0;
         VirtualShadowMapList maps(allocator);
-        maps.Begin(VirtualShadowSettings{});
+        maps.Begin(PlainVirtualShadowSettings());
         REQUIRE(maps.AddLocalLight(1, RandomLocalLight(random), 3.0, 10.0));
         REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), view.cameraLocation));
         REQUIRE(maps.Finish());
-        VirtualShadowSettings settings;
+        VirtualShadowSettings settings = PlainVirtualShadowSettings();
         settings.normalBias = 0.5f;
         settings.screenRayLength = 0.02f;
         const VirtualShadowScreen screen = VirtualShadowScreenOf(view, settings);

@@ -95,6 +95,11 @@ public:
     }
 
 private:
+    // 두 Open의 본체다. compiler가 null이면 파이프라인을 미리 만들지 않는다.
+    Result<void> OpenWith(RenderLaneContext& context, ShaderSet& shaders, ShaderSet* projectShaders,
+                          const SharedConstantSlotTable& slots,
+                          const RendererGpuMaterialHooks& hooks,
+                          PipelineCompiler* compiler) noexcept;
     void RetireHandles(RenderLaneContext& context) noexcept;
     // 다시 그릴 view를 게임 lane에 알리고 프레임을 끝낸다.
     void FinishViews(const SceneFramePacket& packet) noexcept;

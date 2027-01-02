@@ -14,7 +14,7 @@
 
 - **켜는 조건.** 안개를 그리고, `r.VolumetricFog`(1)가 켜져 있고, 장면 첫 height fog의 `bEnableVolumetricFog`가 참이며 거리 > 0이어야 한다(R/VolumetricFog.cpp:1353–1362).
 - **격자.**
-  - XY는 `ceil(해상도 / GridPixelSize)`다(16 px — `r.VolumetricFog.GridPixelSize`). Z는 `GridSizeZ` 64다(R/Froxel/FroxelGridUtils.cpp:20–31).
+  - XY는 `ceil(해상도 / GridPixelSize)`다(기본 8 px — `r.VolumetricFog.GridPixelSize`). Z는 `GridSizeZ`(기본 128)다(R/Froxel/FroxelGridUtils.cpp:20–31).
   - Z 분포는 slice = log2(z·B + O)·S(S = `DepthDistributionScale` 32)다. 여기서 N = 근평면 + 9.5, O = (F − N·2^(Z/S))/(F − N), B = (1 − O)/N이다(RC/Public/RenderUtils.h:721–740, S/Common.ush:2427–2441).
   - 근평면은 max(view 근평면, 시작 거리), 원평면은 시작 + view 거리다(R/VolumetricFog.cpp:1364–1370, R/SceneCore.cpp:430).
   - scalability: 그림자 품질 2는 16/64, 3은 8/128, Cine는 4/128이다.
@@ -83,7 +83,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 그림자 있는 local 광원은 따로 주입하지 않는다. UE는 광원마다 GS raster로 따로 주입한다(GLES에는 GS가 없다). Rocks는 LightScattering의 light grid 루프가 `bCastVolumetricShadow` 광원에 그림자 atlas(`ForwardLightShadow`)를 바로 적용한다. froxel마다 같은 그림자 판정이라 결과가 같다(개정 349).
   - 볼륨 머티리얼 voxel화는 머티리얼 볼륨 domain이 들어온 뒤다(VF5 — 그 전에는 height fog·LFV 매질만).
   - VLM 정적 GI 항은 Rocks에 lightmap이 없어 빠진다(Radia 후 Radia 볼륨으로 대체 — 주의).
-- **CVar.** 이름은 `render.volumetric_fog`(1), `.grid_pixel_size`(16), `.grid_size_z`(64), `.depth_distribution_scale`(32), `.temporal_reprojection`(1), `.jitter`(1), `.history_weight`(0.9), `.history_miss_supersample_count`(4), `.inverse_squared_light_distance_bias_scale`(1), `.emissive`(1), `.conservative_depth`(1)이다. 값과 범위는 UE와 같다. 품질 묶음(CVarGroup)은 그림자 품질 묶음에 넣는다.
+- **CVar.** 이름은 `render.volumetric_fog`(1), `.grid_pixel_size`(8), `.grid_size_z`(128), `.depth_distribution_scale`(32), `.temporal_reprojection`(1), `.jitter`(1), `.history_weight`(0.9), `.history_miss_supersample_count`(4), `.inverse_squared_light_distance_bias_scale`(1), `.emissive`(1), `.conservative_depth`(1)이다. 값과 범위는 UE와 같다. 품질 묶음(CVarGroup)은 그림자 품질 묶음에 넣는다.
 - **적용.** height fog pass(28.2절)가 해석 안개의 제외 거리와 `CombineVolumetricFog`를 갖는다. 투명·forward 머티리얼은 픽셀마다 같은 함수를 부른다. 안개가 꺼졌거나 VF가 꺼졌으면 지금 경로와 결과가 같다.
 
 ### 40.3 단계

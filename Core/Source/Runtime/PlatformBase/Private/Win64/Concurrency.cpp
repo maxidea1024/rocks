@@ -228,6 +228,23 @@ unsigned __stdcall ThreadEntry(void* context) noexcept {
     return 0;
 }
 
+int NativePriority(ThreadPriority priority) noexcept {
+    switch (priority) {
+    case ThreadPriority::Lowest:
+        return THREAD_PRIORITY_LOWEST;
+    case ThreadPriority::BelowNormal:
+        return THREAD_PRIORITY_BELOW_NORMAL;
+    case ThreadPriority::Normal:
+        break;
+    case ThreadPriority::AboveNormal:
+        return THREAD_PRIORITY_ABOVE_NORMAL;
+    case ThreadPriority::Highest:
+        return THREAD_PRIORITY_HIGHEST;
+    }
+
+    return THREAD_PRIORITY_NORMAL;
+}
+
 } // namespace
 
 void ApplyCurrentThreadOptions(const ThreadState& state) noexcept {
@@ -248,28 +265,22 @@ void ApplyCurrentThreadOptions(const ThreadState& state) noexcept {
         }
     }
 
-    int priority = THREAD_PRIORITY_NORMAL;
-    switch (state.priority) {
-    case ThreadPriority::Lowest:
-        priority = THREAD_PRIORITY_LOWEST;
-        break;
-    case ThreadPriority::BelowNormal:
-        priority = THREAD_PRIORITY_BELOW_NORMAL;
-        break;
-    case ThreadPriority::Normal:
-        return;
-    case ThreadPriority::AboveNormal:
-        priority = THREAD_PRIORITY_ABOVE_NORMAL;
-        break;
-    case ThreadPriority::Highest:
-        priority = THREAD_PRIORITY_HIGHEST;
-        break;
+    if (state.priority != ThreadPriority::Normal) {
+        static_cast<void>(SetThreadPriority(GetCurrentThread(), NativePriority(state.priority)));
     }
+}
 
-    static_cast<void>(SetThreadPriority(GetCurrentThread(), priority));
+bool SetNativeThreadPriority(ThreadState& state, ThreadPriority priority) noexcept {
+    return SetThreadPriority(*reinterpret_cast<HANDLE*>(state.native), NativePriority(priority)) !=
+           0;
 }
 
 } // namespace detail
+
+bool TrySetCurrentThreadPriority(ThreadPriority priority) noexcept {
+    return static_cast<uint32>(priority) <= static_cast<uint32>(ThreadPriority::Highest) &&
+           SetThreadPriority(GetCurrentThread(), detail::NativePriority(priority)) != 0;
+}
 
 // GetThreadPriority의 값을 가장 가까운 단계로 바꾼다(TIME_CRITICAL·IDLE도 양 끝 단계로).
 bool TryGetCurrentThreadPriority(ThreadPriority& priority) noexcept {

@@ -79,19 +79,16 @@ Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTabl
     return Result<void>::Success();
 }
 
-Result<void> RendererLaneScenes::SetEngineShaders(PipelineCache& cache,
-                                                  ShaderSet& shaders) noexcept {
+void RendererLaneScenes::FollowShaders(PipelineCache& cache, ShaderSet* engineShaders,
+                                       ShaderSet* projectShaders) noexcept {
     if (!open_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+        return;
     }
 
-    return gpu_.ReplaceEngineShaders(cache, shaders);
-}
-
-Result<void> RendererLaneScenes::SetProjectShaders(PipelineCache& cache,
-                                                   ShaderSet* projectShaders) noexcept {
-    if (!open_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+    // 엔진 집합이 먼저다. 머티리얼 판정이 엔진 집합의 셰이더를 함께 쓴다.
+    if (engineShaders != nullptr && engineShaders->Epoch() != failedEngineEpoch_ &&
+        !gpu_.ReplaceEngineShaders(cache, *engineShaders)) {
+        failedEngineEpoch_ = engineShaders->Epoch();
     }
 
     if (auto replaced = gpu_.ReplaceProjectShaders(cache, projectShaders); !replaced) {
@@ -99,14 +96,13 @@ Result<void> RendererLaneScenes::SetProjectShaders(PipelineCache& cache,
                    "Renderer could not take the new project shader set: {Error}; the current "
                    "one stays",
                    ErrorCodeName(replaced.Error()));
-        return replaced;
+        return;
     }
 
     if (projectShaders != nullptr && !gpu_.MaterialContextInstalled()) {
-        return gpu_.InstallMaterialContext(*handles_, hooks_);
+        // 실패한 까닭은 InstallMaterialContext가 적는다. 다음 프레임에 다시 시도한다.
+        (void)gpu_.InstallMaterialContext(*handles_, hooks_);
     }
-
-    return Result<void>::Success();
 }
 
 Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTable& handles,

@@ -10,8 +10,8 @@
 #include <TestSupport/Test.h>
 
 // 셰이더 집합 교체 시험이다(Docs/Design/RenderBase 9.8절, 9.10절 RB4의 교체 성공·실패): 첫 집합,
-// 실패 후보의 거부와 현재 유지, 프레임 경계 교체(옛 집합의 캐시 항목·장치 셰이더 회수, epoch가
-// 다른 새 캐시 항목), lease가 남은 옛 집합의 회수 대기, 공급 대기 후보의 미룸과 공급 실패, 마지막
+// 실패 후보의 거부와 현재 유지, 프레임 경계 교체(옛 집합의 장치 셰이더 회수, 코드가 같은 캐시
+// 항목은 그대로), lease가 남은 옛 집합의 회수 대기, 공급 대기 후보의 미룸과 공급 실패, 마지막
 // 후보 우선, 종료의 closure(lease가 남으면 Busy).
 using namespace rocks;
 using namespace rocks::render;
@@ -96,7 +96,7 @@ TEST(ShaderSetSlot_SwapsAtFrameBoundaryAndKeepsTheCurrentOnFailure) {
     REQUIRE(first != nullptr);
     const uint64 firstEpoch = first->Epoch();
     REQUIRE(cache.FindOrCreate(bench.Copy(*first)));
-    CHECK(cache.Size() == 1 && first->LeaseCount() == 1);
+    CHECK(cache.Size() == 1 && first->LeaseCount() == 0);
 
     // 검사에 실패한 후보는 거부되고 현재 집합이 그대로다.
     CHECK(slot.Propose(bench.Open(true)).Error() == ErrorCode::DependencyFailed);
@@ -112,14 +112,14 @@ TEST(ShaderSetSlot_SwapsAtFrameBoundaryAndKeepsTheCurrentOnFailure) {
     ShaderSet* second = slot.Current();
     REQUIRE(second != nullptr && second != first);
     CHECK(second->Epoch() != firstEpoch && slot.Swaps() == 1);
-    // 옛 집합: 캐시 항목 회수, Retire(새 lease 거부), 회수 대기.
-    CHECK(cache.Size() == 0 && first->State() == ShaderSetState::Retired &&
+    // 옛 집합: Retire(새 lease 거부), 회수 대기. 새 집합에도 코드가 같은 캐시 항목은 남는다.
+    CHECK(cache.Size() == 1 && first->State() == ShaderSetState::Retired &&
           !first->TryAcquireLease());
     CHECK(slot.RetiredCount() == 1 && slot.CollectRetired() == 0);
-    // 새 집합의 캐시 항목은 새 epoch로 만든다(미적중).
+    // 새 집합의 요청은 남은 항목에 적중한다.
     const uint64 missesBefore = cache.Misses();
     REQUIRE(cache.FindOrCreate(bench.Copy(*second)));
-    CHECK(cache.Misses() == missesBefore + 1);
+    CHECK(cache.Misses() == missesBefore && cache.Size() == 1);
     // 후보가 없으면 아무것도 하지 않는다.
     CHECK(!slot.ApplyPending(&cache));
     // 진행 중 프레임이 끝나 lease가 풀리면 옛 집합을 파괴한다.

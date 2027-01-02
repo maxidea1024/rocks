@@ -3,10 +3,12 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Result.h>
 #include <Graphics/Device.h>
+#include <RenderData/ViewDesc.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderParameters.h>
@@ -16,6 +18,8 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/VirtualShadowMaskGpu.h>
+#include <Renderer/VirtualShadowReads.h>
+#include <Renderer/VirtualShadowVisualizeGpu.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 #include "VirtualShadowMaskPages.h"
@@ -50,6 +54,11 @@ public:
         rocks::render::VirtualShadowRayCounts counts;
         double screenRayLength = 0.0;
         rocks::uint32 noiseFrame = 0;
+        // None이 아니면 마스크 대신 시각화(13.6절)를 colorSize 크기로 그린다. pages는
+        // CopyWithDraws로 만든 것이어야 한다.
+        rocks::render::VirtualShadowVisualization visualization =
+            rocks::render::VirtualShadowVisualization::None;
+        rocks::IntVec2 colorSize;
     };
 
     VirtualShadowMaskBench(const char* name, rocks::graphics::Device& device,
@@ -62,6 +71,8 @@ public:
     bool ReadDirectional(rocks::uint32 layers, rocks::Array<float>& out) noexcept;
     // 화소마다 채널 넷이다.
     bool ReadLocal(rocks::Array<rocks::uint16>& out) noexcept;
+    // 마지막 Run의 시각화(RGBA8)를 읽는다. size는 Frame::colorSize다.
+    bool ReadColors(const rocks::IntVec2& size, rocks::Array<rocks::uint32>& out) noexcept;
     void EndRound() noexcept;
     void Close() noexcept;
 
@@ -73,12 +84,24 @@ public:
     }
 
 private:
+    // 마스크와 시각화가 함께 읽는 자원이다.
+    struct Uploads {
+        rocks::render::VirtualShadowReads reads;
+        rocks::render::GraphBufferView lightData;
+        rocks::render::GraphTexture depth;
+        rocks::render::GraphTexture gbufferA;
+        rocks::render::GraphTexture gbufferB;
+    };
+
     bool CommitView(const Frame& frame) noexcept;
     template <typename Get>
     rocks::Result<rocks::render::GraphTexture>
     UploadScreen(rocks::render::RenderGraph& graph, const VirtualShadowMaskWorld& world,
                  rocks::graphics::PixelFormat format, const char* name, bool layered,
                  const Get& get) noexcept;
+    bool Upload(rocks::render::RenderGraph& graph, const Frame& frame, Uploads& out) noexcept;
+    bool AddColors(rocks::render::RenderGraph& graph, const Frame& frame,
+                   rocks::render::GraphTexture& out) noexcept;
     bool AddMasks(rocks::render::RenderGraph& graph, const Frame& frame,
                   rocks::render::VirtualShadowMaskTargets& out) noexcept;
     bool Read(rocks::render::RenderHandle handle, rocks::Span<rocks::uint8> out) noexcept;
@@ -95,9 +118,11 @@ private:
     rocks::render::ConstantBlock viewBlock_;
     rocks::render::SharedConstantBindings bindings_;
     rocks::render::VirtualShadowMaskShaders mask_;
+    rocks::render::VirtualShadowVisualizeShaders visualize_;
     rocks::Array<rocks::uint32> texels_;
     rocks::render::RenderHandle directional_;
     rocks::render::RenderHandle local_;
+    rocks::render::RenderHandle colors_;
     rocks::uint32 round_ = 0;
     rocks::uint32 failures_ = 0;
 };

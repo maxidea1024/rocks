@@ -57,7 +57,6 @@ bool IsCurrent(const NavDebugCollection& collection, const NavDynamicState& stat
                double fillDistance, const Vec3d& viewer) noexcept {
     return collection.valid && collection.fillDistance == fillDistance &&
            collection.indexRevision == state.index.Revision() &&
-           collection.frozenRevision == state.frozenIndex.Revision() &&
            (fillDistance == 0.0 || HorizontalDistanceSquared(collection.center, viewer) <=
                                        math::Square(fillDistance * CollectionMarginRatio));
 }
@@ -134,6 +133,10 @@ bool DrawInputInstances(const NavInstancedSurface& surface, const Vec3d& viewer,
 
 } // namespace
 
+double DebugCollectionReach(double fillDistance) noexcept {
+    return fillDistance * (1.0 + CollectionMarginRatio);
+}
+
 Result<bool> UpdateDebugCollection(World& world, const PhysicsSettings& physics,
                                    const NavAreaTable& areas, const NavDynamicState& state,
                                    double fillDistance, const Vec3d& viewer,
@@ -151,9 +154,9 @@ Result<bool> UpdateDebugCollection(World& world, const PhysicsSettings& physics,
     collection = NavDebugCollection();
     NavGeometry geometry;
     Array<ObjectHandle> handles(NavigationAllocator());
-    const Box<double> box = BoxAround(viewer, fillDistance * (1.0 + CollectionMarginRatio));
-    if (Result<void> collected =
-            CollectElementsInBox(world, physics, areas, state, box, handles, warnings, geometry);
+    const Box<double> box = BoxAround(viewer, DebugCollectionReach(fillDistance));
+    if (Result<void> collected = CollectElementsInBox(world, physics, areas, state, box, true,
+                                                      handles, warnings, geometry);
         !collected) {
         return Result<bool>::Failure(collected.Error());
     }
@@ -162,7 +165,6 @@ Result<bool> UpdateDebugCollection(World& world, const PhysicsSettings& physics,
     collection.center = viewer;
     collection.fillDistance = fillDistance;
     collection.indexRevision = state.index.Revision();
-    collection.frozenRevision = state.frozenIndex.Revision();
     collection.valid = true;
     return Result<bool>::Success(true);
 }

@@ -52,7 +52,7 @@ public:
     Result<void> Propose(UniquePtr<ShaderSet>&& candidate) noexcept;
 
     // 프레임 경계에서 후보를 적용한다. 후보가 없거나 공급 대기면 false(다음 경계로 미룬다), Ready면
-    // 교체하고 true다: 옛 집합의 cache 항목을 RetireSet하고(cache가 null이 아니면) 옛 집합을
+    // 교체하고 true다: cache의 항목을 새 집합으로 ReplaceSet하고(cache가 null이 아니면) 옛 집합을
     // Retire해 회수 대기 목록에 둔다. 후보가 Failed가 되었으면 버리고 거부 수를 올린다(false).
     // 현재 집합이 없으면 Ready 후보를 그대로 현재로 둔다.
     bool ApplyPending(PipelineCache* cache) noexcept;

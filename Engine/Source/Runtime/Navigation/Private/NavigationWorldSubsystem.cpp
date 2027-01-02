@@ -5,6 +5,7 @@
 #include "NavBoxCorners.h"
 #include "NavBuildLimits.h"
 #include "NavRebuildPolicy.h"
+#include "NavTileLayers.h"
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
 #include "NavEditorState.h"
@@ -113,11 +114,11 @@ bool CoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
 
 // 대기 tile 하나의 형상을 geometry에 모은다(CollectElementsInBox). 게임 스레드에서 부른다(worker
 // job은 모은 형상을 소유한다 — 4.10절 NV4b). link는 link 표에서 입력 범위와 닿는 원소를 handle
-// 순으로 더한다(6.3.2절).
+// 순으로 더한다(6.3.2절). withGeometry가 거짓이면 modifier와 link만 모은다.
 Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
                                 const NavAreaTable& areas, const navigation::NavDynamicState& state,
                                 const navigation::NavLinkTable& links, const NavMesh& navMesh,
-                                NavTileCoord coord, Array<ObjectHandle>& handles,
+                                NavTileCoord coord, bool withGeometry, Array<ObjectHandle>& handles,
                                 NavCollectWarnings& warnings, NavGeometry& geometry) noexcept {
     Result<Box<double>> range = NavMeshBuilder::TileInputBounds(navMesh, coord);
     if (!range) {
@@ -125,29 +126,12 @@ Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
     }
 
     if (Result<void> collected = navigation::CollectElementsInBox(
-            world, physics, areas, state, range.Value(), handles, warnings, geometry);
+            world, physics, areas, state, range.Value(), withGeometry, handles, warnings, geometry);
         !collected) {
         return collected;
     }
 
     return navigation::AppendTableLinks(links, &range.Value(), nullptr, geometry);
-}
-
-// 대기 tile 하나를 게임 스레드에서 다시 짓는다(동기 경로 — 모으기 → tile 짓기).
-Result<NavTileData> BuildPendingTile(World& world, const PhysicsSettings& physics,
-                                     const NavAreaTable& areas,
-                                     const navigation::NavDynamicState& state,
-                                     const navigation::NavLinkTable& links, const NavMesh& navMesh,
-                                     NavTileCoord coord, Array<ObjectHandle>& handles,
-                                     NavCollectWarnings& warnings) noexcept {
-    NavGeometry geometry;
-    if (Result<void> collected = CollectPendingTile(world, physics, areas, state, links, navMesh,
-                                                    coord, handles, warnings, geometry);
-        !collected) {
-        return Result<NavTileData>::Failure(collected.Error());
-    }
-
-    return NavMeshBuilder::BuildTile(navMesh, coord, geometry);
 }
 
 // 입력 오류로 다시 짓지 못한 tile Warning이다(그 tile은 이전 것).
@@ -185,9 +169,21 @@ void RunTileJob(navigation::NavTileJob& job) noexcept {
         job.hooks->beforeBuild(job.hooks->context);
     }
 
+    if (job.source == navigation::NavTileSource::Surfaces) {
+        Result<navigation::NavLayerTile> built = navigation::BuildTopLayer(
+            job.context, job.coord, job.layers, job.geometry, job.failedLayer);
+        if (built) {
+            job.built = Move(built.Value());
+        } else {
+            job.error = built.Error();
+        }
+
+        return;
+    }
+
     Result<NavTileData> built = NavMeshBuilder::BuildTile(job.context, job.coord, job.geometry);
     if (built) {
-        job.data = Move(built.Value());
+        job.built.tile = Move(built.Value());
     } else {
         job.error = built.Error();
     }
@@ -278,18 +274,10 @@ bool TileExistsAt(const NavMesh& navMesh, NavTileCoord coord) noexcept {
            state->mesh->getTileRefAt(coord.x, coord.y, 0) != 0;
 }
 
-// 채우다 만 색인을 끈다. 고정 범위가 아직 옮기지 않은 형상을 가리키지 않게 함께 비운다.
-void DropIndex(navigation::NavDynamicState& state) noexcept {
-    state.index.Deactivate();
-    state.frozenIndex.Deactivate();
-    state.frozenRanges.Clear();
-}
-
 // 색인을 비우고 전체 빌드의 수집 범위(ranges — 수집 순)로 다시 채운다. 표지도 다시 맞춘다
 // (navigation system을 늦게 꽂아 어긋난 표지 — 4.10절 NV4a1). 영역·대기를 비운다.
-// DynamicModifiersOnly의 형상은 고정 색인·범위로 간다(geometry는 부른 쪽이 빌드 뒤 frozenGeometry로
-// 옮긴다).
-Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
+// DynamicModifiersOnly는 형상을 넣지 않는다. 활성 tile 모드(activeTiles)면 넣는다(14.5절).
+Result<void> FillIndex(World& world, NavRuntimeGeneration generation, bool activeTiles,
                        navigation::NavDynamicState& state, Span<const NavCollectedRange> ranges,
                        const NavGeometry& geometry) noexcept {
     state.dirtyAreas.Clear();
@@ -300,26 +288,12 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
     state.boundsChanged = false;
     state.boundsRebuildScheduled = false;
     state.boundsRebuildRemaining = 0.0;
-    state.frozenRanges.Clear();
-    state.frozenByLevel.Clear();
-    state.frozenGeometry = NavGeometry();
-    state.frozenGarbage = 0;
-    state.frozenHeightfieldGarbage = 0;
-    state.frozenInstancedGarbage = 0;
-    state.geometryPending = false;
     state.relevantPending.Clear();
     state.instancePending.Clear();
-    state.frozenIndex.Deactivate();
-    const bool freezes = generation == NavRuntimeGeneration::DynamicModifiersOnly;
+    const bool leavesGeometry =
+        generation == NavRuntimeGeneration::DynamicModifiersOnly && !activeTiles;
     if (Result<void> activated = state.index.Activate(); !activated) {
         return activated;
-    }
-
-    if (freezes) {
-        if (Result<void> activated = state.frozenIndex.Activate(); !activated) {
-            state.index.Deactivate();
-            return activated;
-        }
     }
 
     for (const NavCollectedRange& range : ranges) {
@@ -331,7 +305,7 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
                 }
 
                 const NavKind kind = ClassifyElement(primitive);
-                primitive.SetNavigationTrackTag(TrackTagOf(generation, kind));
+                primitive.SetNavigationTrackTag(TrackTagOf(generation, kind, activeTiles));
                 // link는 link 표가 쥔다(6.3.2절).
                 if (kind == NavKind::None || kind == NavKind::Link) {
                     return;
@@ -344,22 +318,8 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
                     return;
                 }
 
-                if (!freezes || kind != NavKind::Geometry) {
+                if (!leavesGeometry || kind != NavKind::Geometry) {
                     placed = PlaceElement(state.index, range.handle, element);
-                    return;
-                }
-
-                if (!range.HasSurface()) {
-                    return;
-                }
-
-                placed = PlaceElement(state.frozenIndex, range.handle, element);
-                if (placed && state.frozenIndex.Find(range.handle) != nullptr) {
-                    if (auto inserted =
-                            state.frozenRanges.Insert(range.handle, range.FrozenRange());
-                        !inserted) {
-                        placed = Result<void>::Failure(inserted.Error());
-                    }
                 }
             });
         // nav 관여 컴포넌트는 낸 modifier가 있으면 색인에 넣는다(2.7.1절).
@@ -373,7 +333,7 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
                 placed = PlaceElement(state.index, range.handle, element);
             });
         if (!placed) {
-            DropIndex(state);
+            state.index.Deactivate();
             return placed;
         }
     }
@@ -630,7 +590,9 @@ bool NavigationWorldSubsystem::RequeueKeptTiles(uint64 replaced) noexcept {
         }
 
         for (const NavTileCoord coord : coords) {
-            if (!pending.Enqueue(coord)) {
+            // 지금 형상으로 다시 짓는다(활성 tile 모드).
+            if (!pending.Enqueue(coord) ||
+                (activeTiles_ && !pending.fromGeometry.Add(navigation::PendingTileKey(coord)))) {
                 return false;
             }
         }
@@ -847,6 +809,10 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     projectGeneration_ = world.Kind() == WorldKind::Editor ? NavRuntimeGeneration::Dynamic
                          : settings != nullptr             ? settings->runtimeGeneration
                                                            : NavRuntimeGeneration::Static;
+    projectStoresSurfaces_ =
+        settings != nullptr &&
+        settings->runtimeGeneration == NavRuntimeGeneration::DynamicModifiersOnly &&
+        !settings->generateOnlyAroundInvokers;
     allowClientSideNavigation_ = settings != nullptr && settings->allowClientSideNavigation;
     // 큰 영역 Warning은 Game·Tryout World만이다(UE GameMode — 편집은 큰 영역이 흔하다).
     dirtyAreaWarningSize_ = settings != nullptr && BuildsOnBeginPlay(world.Kind())
@@ -946,9 +912,7 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     // ApplyMapSettings가 더한다(12.5절).
     tileRebuildCount_ = 0;
     geometryBuilt_ = false;
-    geometryFreezeCount_ = 0;
     dataRequeueRetrying_ = false;
-    freezeRetrying_ = false;
     if (Result<void> configured = ConfigureGeneration(world, projectGeneration_); !configured) {
         return configured;
     }
@@ -1104,14 +1068,6 @@ void NavigationWorldSubsystem::DropFollowedElements() noexcept {
 
     navigation::NavDynamicState& state = *dynamic_;
     state.index.Deactivate();
-    state.frozenIndex.Deactivate();
-    state.frozenRanges.Clear();
-    state.frozenByLevel.Clear();
-    state.frozenGeometry = NavGeometry();
-    state.frozenGarbage = 0;
-    state.frozenHeightfieldGarbage = 0;
-    state.frozenInstancedGarbage = 0;
-    state.geometryPending = false;
     state.instancePending.Clear();
 }
 
@@ -1297,7 +1253,7 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
 
     // 인스턴스 메시의 표면도 그 프레임 바뀜을 한 번에 만든다. 남은 것이 있으면 그 형상 없이 tile을
     // 짓지 않도록 다음 Tick을 기다린다(13.3절).
-    if (!ProcessPendingInstances(false) || fullRebuildRequested_) {
+    if (!ProcessPendingInstances() || fullRebuildRequested_) {
         return;
     }
 
@@ -1315,24 +1271,6 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
     }
 
     QueueDirtyTiles();
-    // 데이터 모드의 첫 다시 짓기 앞에 형상을 고정한다(5.5절 NV5d — 실패는 다음 Tick에 다시).
-    if (!fullRebuildRequested_ && dynamic_->geometryPending && PendingTileCount() > 0) {
-        if (Result<void> frozen = FreezeWorldGeometry(); !frozen) {
-            if (!freezeRetrying_) {
-                freezeRetrying_ = true;
-                Log::Warning(navigation::LogNavigation,
-                             "Navigation geometry could not be frozen ({Error}); navmesh tiles "
-                             "are rebuilt on a later tick",
-                             ErrorCodeName(frozen.Error()));
-            }
-
-            dynamic_->index.Maintain();
-            return;
-        }
-
-        freezeRetrying_ = false;
-    }
-
     if (!fullRebuildRequested_) {
         SortPendingTiles();
         WorkerScheduler* scheduler = world_->GcScheduler();
@@ -1423,16 +1361,45 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
                 return;
             }
         }
+
+        if (!MarkEnteredGeometry(agent)) {
+            RequestFullRebuild("pending tiles", ErrorCode::OutOfMemory);
+            return;
+        }
     }
 
     state.dirtyAreas.Clear();
 }
 
+bool NavigationWorldSubsystem::MarkEnteredGeometry(usize agent) noexcept {
+    if (!activeTiles_ || runtimeGeneration_ != NavRuntimeGeneration::DynamicModifiersOnly) {
+        return true;
+    }
+
+    navigation::NavPendingTiles& pending = dynamic_->pending[agent];
+    Array<NavTileCoord> coords(NavigationAllocator());
+    for (const navigation::NavDirtyArea& area : dynamic_->dirtyAreas) {
+        if ((area.flags & navigation::NavDirtyGeometry) != 0 &&
+            !AppendAreaTiles(navMeshes_[agent], area, coords)) {
+            return false;
+        }
+    }
+
+    for (const NavTileCoord coord : coords) {
+        const uint64 key = navigation::PendingTileKey(coord);
+        if (pending.active.Contains(key) && !pending.fromGeometry.Add(key)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<void> NavigationWorldSubsystem::ListDirtyTiles(usize agent,
                                                       Array<NavTileCoord>& coords) noexcept {
     for (const navigation::NavDirtyArea& area : dynamic_->dirtyAreas) {
-        // 고정 형상과 저장하지 않은 요소의 영역은 셀로 나눈 맵의 agent만 본다(8.7.2절 규칙 6·9).
-        if (area.frozen != navigation::NavDirtyFrozen::None || area.streamedAgentsOnly) {
+        // 저장하지 않은 요소의 영역은 셀로 나눈 맵의 agent만 본다(8.7.2절 규칙 9).
+        if (area.streamedAgentsOnly) {
             continue;
         }
 
@@ -1592,6 +1559,7 @@ void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
     const PhysicsSettings physics = WorldPhysicsSettings(world);
     Array<ObjectHandle> handles(NavigationAllocator());
     Array<NavTileData> built(NavigationAllocator());
+    Array<usize> builtLayers(NavigationAllocator());
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
         navigation::NavPendingTiles& pending = state.pending[agent];
         NavMesh& navMesh = navMeshes_[agent];
@@ -1607,6 +1575,7 @@ void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
         // 앞에서 짓는 중이 아닌 좌표를 상한만큼 짓는다. 짓는 중 좌표는 남긴다(늦게 끝난 job이 새
         // 결과를 옛 결과로 덮지 않게 — 4.10절 NV4b 교차검증 M1). 할당 실패는 그 좌표부터 남기고
         // 다음 Tick에 다시 한다. 입력 오류는 그 좌표를 버린다(그 tile은 이전 것).
+        builtLayers.Clear();
         built.Clear();
         usize kept = 0;
         usize attempted = 0;
@@ -1626,18 +1595,65 @@ void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
                 continue;
             }
 
-            ++attempted;
-            Result<NavTileData> tile =
-                BuildPendingTile(world, physics, areas_, state, *links_, navMesh, entry.coord,
-                                 handles, collectWarnings_);
-            if (tile && built.TryPushBack(Move(tile.Value()))) {
+            navigation::NavTileLayers layers;
+            Result<navigation::NavTileSource> source = ListTileLayers(agent, entry.coord, layers);
+            if (source && source.Value() == navigation::NavTileSource::Keep) {
                 (void)pending.queued.Erase(key);
                 continue;
             }
 
-            if (!tile && tile.Error() != ErrorCode::OutOfMemory) {
-                WarnTileSkipped(entry.coord, agent, tile.Error());
+            ++attempted;
+            const bool surfaces = source && source.Value() == navigation::NavTileSource::Surfaces;
+            NavGeometry geometry;
+            navigation::NavLayerTile result;
+            usize failedLayer = navigation::NavNoLayer;
+            ErrorCode error = source ? ErrorCode::None : source.Error();
+            if (source) {
+                Result<void> collected =
+                    CollectPendingTile(world, physics, areas_, state, *links_, navMesh, entry.coord,
+                                       !surfaces, handles, collectWarnings_, geometry);
+                error = collected ? ErrorCode::None : collected.Error();
+            }
+
+            if (error == ErrorCode::None && surfaces) {
+                Result<navigation::NavLayerTile> tile =
+                    navigation::BuildTopLayer(navMesh, entry.coord, layers, geometry, failedLayer);
+                error = tile ? ErrorCode::None : tile.Error();
+                if (tile) {
+                    result = Move(tile.Value());
+                }
+            } else if (error == ErrorCode::None) {
+                Result<NavTileData> tile =
+                    NavMeshBuilder::BuildTile(navMesh, entry.coord, geometry);
+                error = tile ? ErrorCode::None : tile.Error();
+                if (tile) {
+                    result.tile = Move(tile.Value());
+                }
+            }
+
+            // 손상된 표면을 빼고 다음 Tick에 다시 한다.
+            if (error == ErrorCode::CorruptData &&
+                DropCorruptSurface(agent, entry.coord, failedLayer)) {
+                pending.queue[kept++] = entry;
+                continue;
+            }
+
+            if (error != ErrorCode::None && error != ErrorCode::OutOfMemory) {
+                WarnTileSkipped(entry.coord, agent, error);
                 (void)pending.queued.Erase(key);
+                (void)pending.fromGeometry.Erase(key);
+                continue;
+            }
+
+            if (error == ErrorCode::None && built.TryReserve(built.Size() + 1) &&
+                builtLayers.TryReserve(builtLayers.Size() + 1)) {
+                (void)pending.queued.Erase(key);
+                (void)pending.fromGeometry.Erase(key);
+                if (ResolveLayerTile(agent, entry.coord, result)) {
+                    (void)built.TryPushBack(Move(result.tile));
+                    (void)builtLayers.TryPushBack(result.layer);
+                }
+
                 continue;
             }
 
@@ -1652,7 +1668,8 @@ void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
         }
 
         const usize count = built.Size();
-        if (Result<void> committed = CommitRebuiltTiles(agent, built.View()); !committed) {
+        if (Result<void> committed = CommitLayerTiles(agent, built.View(), builtLayers.View());
+            !committed) {
             RequestFullRebuild("tile commit", committed.Error());
             continue;
         }
@@ -1669,10 +1686,12 @@ void NavigationWorldSubsystem::HarvestTileJobs() noexcept {
 
     // agent마다 끝난 job을 낸 차례로 한 묶음 commit한다.
     Array<NavTileData> built(NavigationAllocator());
+    Array<usize> builtLayers(NavigationAllocator());
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
         navigation::NavPendingTiles& pending = state.pending[agent];
         NavMesh& navMesh = navMeshes_[agent];
         built.Clear();
+        builtLayers.Clear();
         for (UniquePtr<navigation::NavTileJob>& slot : state.jobs) {
             navigation::NavTileJob* job = slot.Get();
             WorkerTaskState taskState = WorkerTaskState::Pending;
@@ -1699,22 +1718,34 @@ void NavigationWorldSubsystem::HarvestTileJobs() noexcept {
                              "a result; queueing it again",
                              job->coord.x, job->coord.y, agent);
                 requeue = true;
+            } else if (job->stale || job->attachStamp != pending.attachStamp) {
+                // 낸 뒤 레벨 데이터를 붙이거나 뗐다(5.5절 NV5d — 살아 있으면 짓기 때 다시 본다).
+                requeue = true;
+            } else if (job->error == ErrorCode::CorruptData &&
+                       DropCorruptSurface(agent, job->coord, job->failedLayer)) {
+                requeue = true;
             } else if (job->error == ErrorCode::OutOfMemory) {
                 WarnTileOutOfMemory(job->coord, agent);
                 requeue = true;
             } else if (job->error != ErrorCode::None) {
                 WarnTileSkipped(job->coord, agent, job->error);
-            } else if (job->stale || job->attachStamp != pending.attachStamp) {
-                // 낸 뒤 레벨 데이터를 붙이거나 뗐다(5.5절 NV5d — 살아 있으면 짓기 때 다시 본다).
-                requeue = true;
-            } else if (job->data.BuildSerial() != navMesh.BuildSerial()) {
+            } else if (job->context.BuildSerial() != navMesh.BuildSerial()) {
                 // 세대 검사: 낸 뒤 다시 지은 navmesh다(그 빌드가 이 좌표를 담았다).
-            } else if (!built.TryPushBack(Move(job->data))) {
+            } else if (!built.TryReserve(built.Size() + 1) ||
+                       !builtLayers.TryReserve(builtLayers.Size() + 1)) {
                 WarnTileOutOfMemory(job->coord, agent);
                 requeue = true;
+            } else if (ResolveLayerTile(agent, job->coord, job->built)) {
+                (void)built.TryPushBack(Move(job->built.tile));
+                (void)builtLayers.TryPushBack(job->built.layer);
             }
 
-            if (requeue && navMesh.IsValid() && !pending.Enqueue(job->coord)) {
+            // 형상으로 지으려던 좌표는 다시 해도 형상부터 짓는다.
+            const bool again = requeue && navMesh.IsValid();
+            const bool geometry =
+                activeTiles_ && job->source == navigation::NavTileSource::Geometry;
+            if (again &&
+                (!pending.Enqueue(job->coord) || (geometry && !pending.fromGeometry.Add(key)))) {
                 RequestFullRebuild("pending tiles", ErrorCode::OutOfMemory);
             }
 
@@ -1726,7 +1757,8 @@ void NavigationWorldSubsystem::HarvestTileJobs() noexcept {
         }
 
         const usize count = built.Size();
-        if (Result<void> committed = CommitRebuiltTiles(agent, built.View()); !committed) {
+        if (Result<void> committed = CommitLayerTiles(agent, built.View(), builtLayers.View());
+            !committed) {
             RequestFullRebuild("tile commit", committed.Error());
             continue;
         }
@@ -1835,10 +1867,26 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
             job.context = *context;
             job.hooks = hooks;
             job.attachStamp = pending.attachStamp;
+            Result<navigation::NavTileSource> source =
+                ListTileLayers(agent, entry.coord, job.layers);
+            if (!source) {
+                WarnTileOutOfMemory(entry.coord, agent);
+                stop = true;
+                pending.queue[kept++] = entry;
+                continue;
+            }
+
+            job.source = source.Value();
+            if (job.source == navigation::NavTileSource::Keep) {
+                (void)pending.queued.Erase(key);
+                continue;
+            }
+
             collected = true;
             if (Result<void> gathered =
                     CollectPendingTile(world, physics, areas_, state, *links_, navMesh, entry.coord,
-                                       handles, collectWarnings_, job.geometry);
+                                       job.source == navigation::NavTileSource::Geometry, handles,
+                                       collectWarnings_, job.geometry);
                 !gathered) {
                 if (gathered.Error() == ErrorCode::OutOfMemory) {
                     WarnTileOutOfMemory(entry.coord, agent);
@@ -1852,12 +1900,13 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
                 continue;
             }
 
-            if (!job.geometry.HasSurface()) {
+            if (job.source == navigation::NavTileSource::Geometry && !job.geometry.HasSurface()) {
                 ++emptyCount;
                 Result<NavTileData> tile =
                     NavMeshBuilder::BuildTile(navMesh, entry.coord, job.geometry);
                 if (tile && empties.TryPushBack(Move(tile.Value()))) {
                     (void)pending.queued.Erase(key);
+                    (void)pending.fromGeometry.Erase(key);
                 } else if (!tile && tile.Error() != ErrorCode::OutOfMemory) {
                     WarnTileSkipped(entry.coord, agent, tile.Error());
                     (void)pending.queued.Erase(key);
@@ -1920,6 +1969,7 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
             submitted = true;
             (void)state.jobs.TryPushBack(Move(made.Value()));
             (void)pending.queued.Erase(key);
+            (void)pending.fromGeometry.Erase(key);
         }
 
         (void)pending.queue.TryResize(kept);
@@ -2210,7 +2260,8 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
             (void)ranges.TryPushBack(range);
         }
 
-        if (auto filled = FillIndex(world, runtimeGeneration_, *dynamic_, ranges.View(), geometry);
+        if (auto filled = FillIndex(world, runtimeGeneration_, activeTiles_, *dynamic_,
+                                    ranges.View(), geometry);
             !filled) {
             return filled;
         }
@@ -2227,7 +2278,7 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     // link 표의 link를 handle 순으로 더한다(tile 다시 짓기와 같은 차례 — 증분 = 전체 byte).
     if (auto linked = navigation::AppendTableLinks(*links_, nullptr, nullptr, geometry); !linked) {
         if (dynamic_) {
-            DropIndex(*dynamic_);
+            dynamic_->index.Deactivate();
         }
 
         return linked;
@@ -2302,12 +2353,6 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
         retry = true;
     }
 
-    // DynamicModifiersOnly는 이 빌드의 형상을 고정한다(FillIndex의 고정 범위가 가리킨다).
-    if (dynamic_ && dynamic_->frozenIndex.IsActive()) {
-        dynamic_->frozenGeometry = Move(geometry);
-        ++geometryFreezeCount_;
-    }
-
     // 다음 Tick에 바로 다시 센다(대기는 이 빌드가 비웠다).
     if (activeTiles_) {
         dynamic_->nextInvokerUpdate = dynamic_->worldTime;
@@ -2333,9 +2378,10 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 bool NavigationWorldSubsystem::BuildAgentNavMesh(usize agent, const NavGeometry& geometry,
                                                  Span<const Box<double>> bounds,
                                                  bool& retry) noexcept {
-    Result<NavMesh> built =
-        NavMeshBuilder::Build(geometry, bounds, agents_[agent].agent, agents_[agent].generation,
-                              areas_, world_->GcScheduler(), static_cast<uint32>(agent));
+    Result<NavMesh> built = NavMeshBuilder::Build(
+        geometry, bounds, agents_[agent].agent, agents_[agent].generation, areas_,
+        world_->GcScheduler(), static_cast<uint32>(agent),
+        StoresSurfaces() || runtimeGeneration_ == NavRuntimeGeneration::DynamicModifiersOnly);
     if (!built) {
         // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
         // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도
@@ -2617,7 +2663,7 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
 
     // link는 다음 Tick 처음에 투영한다(6.3.2절 ND27). 해제·관여 끝은 바로 뺀다.
     if (kind == NavKind::Link) {
-        primitive.SetNavigationTrackTag(TrackTagOf(runtimeGeneration_, kind));
+        primitive.SetNavigationTrackTag(TrackTagOf(runtimeGeneration_, kind, activeTiles_));
         if (Result<void> queued = navigation::QueueLinkProjection(*links_, handle, origin);
             !queued) {
             RequestFullRebuild("navigation link queue", queued.Error());
@@ -2632,24 +2678,18 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
         return;
     }
 
-    // DynamicModifiersOnly의 형상은 전체 빌드 때 고정했다(따라가지 않는다 — 리뷰 M2). 버리는
-    // 등록·값 바뀜은 Static처럼 처음 한 번 알린다(재확인 L2).
-    if (state.frozenIndex.IsActive() && kind == NavKind::Geometry) {
+    // 저장한 표면에서 지으므로 형상은 따라가지 않는다(14.5절). 버리는 등록·값 바뀜은 처음 한 번
+    // 알린다.
+    if (BuildsFromSurfaces() && kind == NavKind::Geometry) {
         kind = NavKind::None;
-        if (FreezesOnNotice(origin)) {
-            if (state.geometryPending) {
-                PushAwaitingFreeze(primitive, origin);
-            } else if (Result<void> frozen = FreezeAdoptedElement(primitive, origin); !frozen) {
-                WarnNotFrozen(handle, frozen.Error());
-            }
-        } else if (change != NavElementChange::Moved) {
+        if (change != NavElementChange::Moved) {
             NoteIgnoredGeometry(primitive, origin);
         }
     }
 
     // 표지는 받는 종류만(Moved를 받음), 색인은 따라가는 None이 아닌 모든 종류다. 영역은 받는
     // 종류만 쌓는다.
-    primitive.SetNavigationTrackTag(TrackTagOf(runtimeGeneration_, kind));
+    primitive.SetNavigationTrackTag(TrackTagOf(runtimeGeneration_, kind, activeTiles_));
     if (indexed) {
         PushElementDirty(previous, handle, origin);
     }
@@ -2685,14 +2725,19 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
     }
 
     if (element.bounds.IsValid()) {
-        PushElementDirty(element, handle, origin);
+        // 메시를 읽기 전에 빈 채로 색인에 든 형상은, 읽힌 때가 처음 들어오는 때다.
+        const bool appeared = element.hasContent && !(indexed && previous.hasContent);
+        PushElementDirty(element, handle, origin, appeared);
     }
 }
 
-void NavigationWorldSubsystem::PushElementDirty(
-    const navigation::NavIndexedElement& element, ObjectHandle handle,
-    const navigation::NavNoticeOrigin& origin) noexcept {
-    if (origin.quiet || !AcceptsKind(runtimeGeneration_, element.kind)) {
+void NavigationWorldSubsystem::PushElementDirty(const navigation::NavIndexedElement& element,
+                                                ObjectHandle handle,
+                                                const navigation::NavNoticeOrigin& origin,
+                                                bool appeared) noexcept {
+    // 활성 tile 모드의 DynamicModifiersOnly는 없던 형상이 처음 들어올 때만 tile을 다시 짓는다.
+    const bool entered = appeared && activeTiles_ && element.kind == NavKind::Geometry;
+    if (origin.quiet || (!AcceptsKind(runtimeGeneration_, element.kind) && !entered)) {
         return;
     }
 
@@ -2712,10 +2757,9 @@ void NavigationWorldSubsystem::PushElementDirty(
 
     bool pushed = true;
     navigation::ForEachArea(element, [&](const Box<double>& bounds) noexcept {
-        pushed = pushed && state.dirtyAreas
-                               .TryPushBack(navigation::NavDirtyArea{
-                                   bounds, flags, origin, navigation::NavDirtyFrozen::None})
-                               .IsOk();
+        pushed =
+            pushed &&
+            state.dirtyAreas.TryPushBack(navigation::NavDirtyArea{bounds, flags, origin}).IsOk();
     });
     if (!pushed) {
         RequestFullRebuild("dirty area", ErrorCode::OutOfMemory);
@@ -2954,30 +2998,6 @@ void NavigationWorldSubsystem::RecollectRelevant(
     }
 }
 
-usize NavigationWorldSubsystem::FrozenIndexCount() const noexcept {
-    return dynamic_ ? dynamic_->frozenGeometry.indices.Size() - dynamic_->frozenGarbage : 0;
-}
-
-usize NavigationWorldSubsystem::FrozenHeightfieldCount() const noexcept {
-    return dynamic_
-               ? dynamic_->frozenGeometry.heightfields.Size() - dynamic_->frozenHeightfieldGarbage
-               : 0;
-}
-
-usize NavigationWorldSubsystem::FrozenStoredHeightfieldCount() const noexcept {
-    return dynamic_ ? dynamic_->frozenGeometry.heightfields.Size() : 0;
-}
-
-usize NavigationWorldSubsystem::FrozenInstancedCount() const noexcept {
-    return dynamic_ ? dynamic_->frozenGeometry.instancedSurfaces.Size() -
-                          dynamic_->frozenInstancedGarbage
-                    : 0;
-}
-
-usize NavigationWorldSubsystem::FrozenStoredIndexCount() const noexcept {
-    return dynamic_ ? dynamic_->frozenGeometry.indices.Size() : 0;
-}
-
 Result<void> NavigationWorldSubsystem::FillModifierIndex() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
     World& world = *world_;
@@ -2995,15 +3015,6 @@ Result<void> NavigationWorldSubsystem::FillModifierIndex() noexcept {
         return activated;
     }
 
-    if (!state.frozenIndex.IsActive()) {
-        if (Result<void> activated = state.frozenIndex.Activate(); !activated) {
-            state.index.Deactivate();
-            return activated;
-        }
-
-        state.geometryPending = true;
-    }
-
     for (const ObjectHandle component : components) {
         Result<void> placed = Result<void>::Success();
         (void)world.With<PrimitiveComponent>(
@@ -3013,7 +3024,7 @@ Result<void> NavigationWorldSubsystem::FillModifierIndex() noexcept {
                 }
 
                 const NavKind kind = ClassifyElement(primitive);
-                primitive.SetNavigationTrackTag(TrackTagOf(runtimeGeneration_, kind));
+                primitive.SetNavigationTrackTag(TrackTagOf(runtimeGeneration_, kind, activeTiles_));
                 if (kind == NavKind::None || kind == NavKind::Geometry || kind == NavKind::Link) {
                     return;
                 }
@@ -3042,6 +3053,14 @@ Result<void> NavigationWorldSubsystem::FillModifierIndex() noexcept {
             state.index.Deactivate();
             return placed;
         }
+    }
+
+    // 표면 없이 붙어 있던 레벨은 지금부터 modifier를 따르지 못한다.
+    if (levelData_) {
+        levelData_->levels.ForEach(
+            [&](const ObjectHandle&, navigation::NavAttachedLevel& record) noexcept {
+                WarnLacksSurfaces(record);
+            });
     }
 
     SyncRelevantSubscriptions();
@@ -3102,226 +3121,6 @@ Result<void> NavigationWorldSubsystem::PushUnstoredElements() noexcept {
     }
 
     return Result<void>::Success();
-}
-
-Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& primitive,
-                                                     ObjectHandle level) noexcept {
-    navigation::NavDynamicState& state = *dynamic_;
-    const ObjectHandle handle = primitive.Handle();
-    // 편입 창에서 값이 바뀐 요소는 옛 범위를 버리고 다시 고정한다(레벨 목록에는 이미 있다).
-    bool listed = false;
-    if (const navigation::NavFrozenRange* old = state.frozenRanges.Find(handle); old != nullptr) {
-        state.DiscardFrozen(*old);
-        (void)state.frozenRanges.Erase(handle);
-        (void)state.frozenIndex.Remove(handle);
-        listed = true;
-    }
-
-    NavGeometry& geometry = state.frozenGeometry;
-    const PhysicsSettings physics = WorldPhysicsSettings(*world_);
-    NavCollectedRange range = BeginRange(handle, geometry);
-    // 실패·버림에서 더한 형상은 버린 것으로 센다(다음 다시 채우기가 거둔다).
-    auto discard = [&]() noexcept {
-        EndRange(range, geometry);
-        state.DiscardFrozen(range.FrozenRange());
-    };
-    if (Result<void> collected =
-            CollectNavElements(*world_, physics, areas_, Span<const ObjectHandle>(&handle, 1),
-                               geometry, &collectWarnings_);
-        !collected) {
-        discard();
-        return collected;
-    }
-
-    EndRange(range, geometry);
-    if (!range.HasSurface()) {
-        // 형상으로 나눈 요소에 표면이 없다(충돌 body 없음 등 — 조용히 빠지지 않게 남긴다).
-        Log::Debug(navigation::LogNavigation,
-                   "Navigation geometry #{Slot} has no surface to freeze", handle.slot);
-        CompactFrozenGeometryIfWasteful();
-        return Result<void>::Success();
-    }
-
-    const navigation::NavIndexedElement element =
-        MakeElement(primitive, NavKind::Geometry, geometry, range);
-    if (Result<void> placed = PlaceElement(state.frozenIndex, handle, element); !placed) {
-        discard();
-        return placed;
-    }
-
-    // 유효하지 않은 상자는 PlaceElement가 Warning 뒤 뺐다.
-    if (state.frozenIndex.Find(handle) == nullptr) {
-        discard();
-        return Result<void>::Success();
-    }
-
-    auto rollback = [&](ErrorCode error) noexcept {
-        (void)state.frozenIndex.Remove(handle);
-        (void)state.frozenRanges.Erase(handle);
-        discard();
-        return Result<void>::Failure(error);
-    };
-    if (auto inserted = state.frozenRanges.Insert(handle, range.FrozenRange()); !inserted) {
-        return rollback(inserted.Error());
-    }
-
-    if (level.IsNull() || listed) {
-        CompactFrozenGeometryIfWasteful();
-        return Result<void>::Success();
-    }
-
-    Array<ObjectHandle>* owned = state.frozenByLevel.Find(level);
-    if (owned == nullptr) {
-        if (auto inserted =
-                state.frozenByLevel.Insert(level, Array<ObjectHandle>(NavigationAllocator()));
-            !inserted) {
-            return rollback(inserted.Error());
-        }
-
-        owned = state.frozenByLevel.Find(level);
-    }
-
-    if (owned == nullptr || !owned->TryPushBack(handle)) {
-        return rollback(ErrorCode::OutOfMemory);
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> NavigationWorldSubsystem::FreezeWorldGeometry() noexcept {
-    navigation::NavDynamicState& state = *dynamic_;
-    World& world = *world_;
-    Array<ObjectHandle> components(NavigationAllocator());
-    if (Result<void> listed = CollectNavComponentHandles(world, components, RetiredLevels());
-        !listed) {
-        return listed;
-    }
-
-    auto reset = [&]() noexcept {
-        state.frozenRanges.Clear();
-        state.frozenByLevel.Clear();
-        state.frozenGeometry = NavGeometry();
-        state.frozenGarbage = 0;
-        state.frozenHeightfieldGarbage = 0;
-        state.frozenInstancedGarbage = 0;
-        state.frozenIndex.Deactivate();
-        return state.frozenIndex.Activate();
-    };
-    if (Result<void> activated = reset(); !activated) {
-        return activated;
-    }
-
-    const bool streams = AnyAgentStreamsCells();
-    for (const ObjectHandle component : components) {
-        Result<void> frozen = Result<void>::Success();
-        (void)world.With<PrimitiveComponent>(
-            component, [&](PrimitiveComponent& primitive) noexcept {
-                if (!primitive.IsRegistered() || ClassifyElement(primitive) != NavKind::Geometry) {
-                    return;
-                }
-
-                // 저장한 navmesh에 들지 않은 셀의 형상은 넣지 않는다(8.7.2절 규칙 6 — Static의
-                // 결과와 같게).
-                const ObjectHandle level = LevelOfComponent(primitive);
-                if (!streams || !LeavesGeometryOut(level)) {
-                    frozen = FreezeElement(primitive, level);
-                }
-            });
-        if (!frozen) {
-            (void)reset();
-            return frozen;
-        }
-    }
-
-    // 고정을 기다리던 것도 지금 World에서 고정했다.
-    (void)state.instancePending.EraseIf(
-        [](const ObjectHandle&, const navigation::NavPendingInstances& pending) noexcept {
-            return pending.freezes;
-        });
-    state.geometryPending = false;
-    ++geometryFreezeCount_;
-    return Result<void>::Success();
-}
-
-void NavigationWorldSubsystem::DropFrozenLevel(ObjectHandle level) noexcept {
-    navigation::NavDynamicState& state = *dynamic_;
-    // 내려가는 레벨의 형상을 뒤늦게 고정하면 뺄 때가 없다.
-    for (auto [component, pending] : state.instancePending) {
-        (void)component;
-        if (pending.freezes && pending.frozenOrigin.adoptedLevel == level) {
-            pending.freezes = false;
-        }
-    }
-
-    Array<ObjectHandle>* owned = state.frozenByLevel.Find(level);
-    if (owned == nullptr) {
-        return;
-    }
-
-    // 저장할 때 비어 있던 자리에 이 형상으로 지은 tile은 떼어 줄 셀이 없다. 다시 지어 지운다.
-    const bool rebuilds =
-        state.index.IsActive() && AnyAgentStreamsCells() && navigation::IsCellLevel(*world_, level);
-    const navigation::NavNoticeOrigin origin{ObjectHandle{}, true};
-    for (const ObjectHandle handle : *owned) {
-        const navigation::NavFrozenRange* range = state.frozenRanges.Find(handle);
-        if (range == nullptr) {
-            continue;
-        }
-
-        const navigation::NavIndexedElement* element = state.frozenIndex.Find(handle);
-        if (rebuilds && element != nullptr) {
-            PushFrozenElement(*element, origin, navigation::NavDirtyFrozen::Removed);
-        }
-
-        state.DiscardFrozen(*range);
-        (void)state.frozenRanges.Erase(handle);
-        (void)state.frozenIndex.Remove(handle);
-    }
-
-    (void)state.frozenByLevel.Erase(level);
-    CompactFrozenGeometryIfWasteful();
-}
-
-void NavigationWorldSubsystem::CompactFrozenGeometryIfWasteful() noexcept {
-    navigation::NavDynamicState& state = *dynamic_;
-    const usize liveIndices = state.frozenGeometry.indices.Size() - state.frozenGarbage;
-    const usize liveHeightfields =
-        state.frozenGeometry.heightfields.Size() - state.frozenHeightfieldGarbage;
-    const usize liveInstanced =
-        state.frozenGeometry.instancedSurfaces.Size() - state.frozenInstancedGarbage;
-    if (state.frozenGarbage > liveIndices || state.frozenHeightfieldGarbage > liveHeightfields ||
-        state.frozenInstancedGarbage > liveInstanced) {
-        CompactFrozenGeometry();
-    }
-}
-
-void NavigationWorldSubsystem::CompactFrozenGeometry() noexcept {
-    navigation::NavDynamicState& state = *dynamic_;
-    NavGeometry compacted;
-    HashMap<ObjectHandle, navigation::NavFrozenRange> ranges(NavigationAllocator());
-    bool ok = true;
-    state.frozenRanges.ForEach([&](const ObjectHandle& handle,
-                                   const navigation::NavFrozenRange& range) noexcept {
-        if (!ok) {
-            return;
-        }
-
-        NavCollectedRange copied = BeginRange(handle, compacted);
-        ok =
-            navigation::AppendFrozenSurface(state.frozenGeometry, range, nullptr, compacted).IsOk();
-        EndRange(copied, compacted);
-        ok = ok && ranges.Insert(handle, copied.FrozenRange()).IsOk();
-    });
-    // 할당에 실패하면 지금 형상을 둔다(다음 빼기 때 다시 한다 — 쓰레기는 쓰임에 영향이 없다).
-    if (!ok) {
-        return;
-    }
-
-    state.frozenGeometry = Move(compacted);
-    state.frozenRanges = Move(ranges);
-    state.frozenGarbage = 0;
-    state.frozenHeightfieldGarbage = 0;
-    state.frozenInstancedGarbage = 0;
 }
 
 void NavigationWorldSubsystem::BumpAttachStamp(usize agent) noexcept {
@@ -3590,8 +3389,7 @@ void NavigationWorldSubsystem::PushLinkDirty(const Box<double>& bounds, ObjectHa
 
     const uint8 flags = DirtyFlagOf(NavKind::Link);
     WarnLargeArea(bounds, flags, source);
-    if (!dynamic_->dirtyAreas.TryPushBack(
-            navigation::NavDirtyArea{bounds, flags, origin, navigation::NavDirtyFrozen::None})) {
+    if (!dynamic_->dirtyAreas.TryPushBack(navigation::NavDirtyArea{bounds, flags, origin})) {
         RequestFullRebuild("dirty area", ErrorCode::OutOfMemory);
     }
 }
@@ -3605,7 +3403,7 @@ bool NavigationWorldSubsystem::RequeueLevelDataTiles() noexcept {
         fullRebuildRequested_ = false;
         ProjectPendingLinks();
         ProcessPendingRelevant();
-        (void)ProcessPendingInstances(false);
+        (void)ProcessPendingInstances();
         fullRebuildRequested_ = true;
     }
 

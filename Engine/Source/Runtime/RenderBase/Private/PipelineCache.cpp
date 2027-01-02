@@ -1,368 +1,729 @@
 #include <RenderBase/PipelineCache.h>
 
-#include <Core/Hash/TypeHash.h>
+#include "PipelineCacheEntry.h"
+#include "PipelineMake.h"
+#include "RemovedPipelines.h"
+
+#include <Platform/Clock.h>
+#include <RenderBase/PipelineCompiler.h>
+#include <RenderBase/PipelineCreationLog.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <string.h>
 
 // 파이프라인 캐시(Docs/Design/RenderBase 9.7절)다. 규칙은 공개 헤더 주석을 따른다.
+//
+// 잠금을 쥔 채로는 표와 목록만 고친다. 드라이버, 로그, 장치의 회수는 잠금을 놓은 뒤에 한다. 그래서
+// 그 일을 하는 객체(PipelineMakeResult, RemovedPipelines)를 늘 잠금보다 먼저 선언한다.
 namespace rocks::render {
 
 namespace pipeline_cache_detail {
 
-// 키 byte를 쌓는다(구조체 padding을 담지 않도록 칸마다 쓴다).
-class KeyWriter {
-public:
-    explicit KeyWriter(Array<uint8>& out) noexcept : out_(out) {
+// 다시 해 보면 될 수 있는 실패라 기억하지 않는가다.
+bool MayRecover(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::Destroyed ||
+           error == ErrorCode::NotReady;
+}
+
+// 항목과 코드 해시를 읽을 수 있는가다. Retire한 집합도 사라질 때까지는 읽을 수 있다.
+bool HasEntries(const ShaderSet& set) noexcept {
+    const ShaderSetState state = set.State();
+    return state == ShaderSetState::Ready || state == ShaderSetState::Retired;
+}
+
+PipelineCacheUser UserOf(const PipelineWork& work) noexcept {
+    return PipelineCacheUser{work.Set().Epoch(), work.PixelSet().Epoch()};
+}
+
+bool IsUser(const PipelineCacheEntry& entry, const PipelineCacheUser& user) noexcept {
+    for (const PipelineCacheUser& known : entry.users) {
+        if (known == user) {
+            return true;
+        }
     }
 
-    template <class T>
-    void Put(const T& value) noexcept {
-        Bytes(&value, sizeof(T));
+    return false;
+}
+
+// user를 항목에 적는다(이미 있으면 그대로다).
+Result<void> AddUser(PipelineCacheEntry& entry, const PipelineCacheUser& user) noexcept {
+    if (IsUser(entry, user)) {
+        return Result<void>::Success();
     }
 
-    void Text(StringView text) noexcept {
-        Put(static_cast<uint32>(text.ByteCount()));
-        Bytes(text.Data(), text.ByteCount());
+    return entry.users.TryPushBack(user) ? Result<void>::Success()
+                                         : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
+// VS와 PS 사이의 연결을 본다. 규칙은 형식 backend의 것이다(D3D 앞부분, Vulkan·GLES location —
+// ShaderSystem 7.2절 7항). compute는 볼 것이 없다. 틀리면 까닭을, 맞으면 빈 글을 돌려준다.
+StringView LinkProblem(const PipelineWork& work) noexcept {
+    if (work.graphics == nullptr) {
+        return StringView();
     }
 
-    void Bytes(const void* data, usize bytes) noexcept {
-        if (bytes == 0) {
+    const char* reason = "";
+    const shader::ShaderStageLinkRule rule =
+        shader::ShaderStageLinkRuleFor(work.Set().Library().Facts().backend);
+    return shader::CheckShaderStageLink(*work.Set().BindingLayout(work.Entry()),
+                                        *work.PixelSet().BindingLayout(work.PixelEntry()), &reason,
+                                        rule)
+               ? StringView()
+               : StringView(reason);
+}
+
+// 작업 스레드가 드라이버를 부르는 동안의 우선순위다(PipelineCompileContext).
+struct DriverPriority {
+    static void Lower(void* user) noexcept {
+        const DriverPriority& self = *static_cast<const DriverPriority*>(user);
+        if (!self.lowers) {
             return;
         }
 
-        auto appended = out_.TryAppendUninitialized(bytes);
-        if (!appended) {
-            failed_ = true;
-            return;
+        (void)platform::TrySetCurrentThreadPriority(platform::ThreadPriority::BelowNormal);
+        // 기다리는 lane은 boosted를 먼저 적고 이 스레드를 올린다. 방금 내린 것이 그것을 덮었을 수
+        // 있으므로 다시 본다.
+        if (self.entry->boosted.Load<platform::MemoryOrder::SequentiallyConsistent>() != 0) {
+            (void)platform::TrySetCurrentThreadPriority(platform::ThreadPriority::Normal);
         }
-
-        memcpy(appended.Value().Data(), data, bytes);
     }
 
-    bool Failed() const noexcept {
-        return failed_;
+    static void Restore(void* user) noexcept {
+        if (static_cast<const DriverPriority*>(user)->lowers) {
+            (void)platform::TrySetCurrentThreadPriority(platform::ThreadPriority::Normal);
+        }
     }
 
-private:
-    Array<uint8>& out_;
-    bool failed_ = false;
+    const PipelineCacheEntry* entry = nullptr;
+    bool lowers = false;
 };
-
-void PutStencil(KeyWriter& key, const graphics::StencilFace& face) noexcept {
-    key.Put(face.compare);
-    key.Put(face.fail);
-    key.Put(face.depthFail);
-    key.Put(face.pass);
-}
-
-void PutNames(KeyWriter& key, const graphics::PipelineBindingNames& names) noexcept {
-    for (uint32 slot = 0; slot < graphics::MaxPipelineNamedSlots; ++slot) {
-        key.Text(names.bufferViews[slot]);
-        key.Text(names.writableBuffers[slot]);
-        key.Text(names.writableTextures[slot]);
-    }
-}
-
-// 키 종류 표지다(같은 epoch의 그래픽·compute 키가 섞이지 않게 맨 앞에 둔다).
-constexpr uint8 GraphicsKeyKind = 0;
-constexpr uint8 ComputeKeyKind = 1;
-
-bool BuildKey(const GraphicsPipelineRequest& request, Array<uint8>& out) noexcept {
-    out.Clear();
-    KeyWriter key(out);
-    const graphics::PipelineDesc& state = request.state;
-    key.Put(GraphicsKeyKind);
-    key.Put(request.set->Epoch());
-    key.Put(request.vertexEntry);
-    key.Put(request.pixelEntry);
-    key.Put(request.pixelSet != nullptr && request.pixelSet != request.set
-                ? request.pixelSet->Epoch()
-                : uint64{0});
-    key.Put(static_cast<uint32>(state.layout.attributes.Size()));
-    for (const graphics::VertexAttribute& attribute : state.layout.attributes) {
-        key.Put(attribute.location);
-        key.Put(attribute.format);
-        key.Put(attribute.stream);
-        key.Put(attribute.offset);
-    }
-
-    key.Put(static_cast<uint32>(state.layout.streams.Size()));
-    for (const graphics::VertexStream& stream : state.layout.streams) {
-        key.Put(stream.stride);
-        key.Put(stream.stepRate);
-    }
-
-    key.Put(state.topology);
-    key.Put(state.colorTargetCount);
-    for (uint32 index = 0; index < state.colorTargetCount && index < graphics::MaxColorTargets;
-         ++index) {
-        const graphics::ColorTargetBlend& blend = state.blend[index];
-        key.Put(state.colorFormats[index]);
-        key.Put(blend.enable);
-        key.Put(blend.sourceColor);
-        key.Put(blend.destinationColor);
-        key.Put(blend.colorOperation);
-        key.Put(blend.sourceAlpha);
-        key.Put(blend.destinationAlpha);
-        key.Put(blend.alphaOperation);
-        key.Put(blend.writeMask);
-    }
-
-    key.Put(state.alphaToCoverage);
-    key.Put(state.depthFormat);
-    const graphics::DepthStencilState& depth = state.depthStencil;
-    key.Put(depth.depthTest);
-    key.Put(depth.depthWrite);
-    key.Put(depth.depthCompare);
-    key.Put(depth.stencilTest);
-    key.Put(depth.stencilReadMask);
-    key.Put(depth.stencilWriteMask);
-    PutStencil(key, depth.front);
-    PutStencil(key, depth.back);
-    key.Put(state.raster.cullMode);
-    key.Put(state.raster.fillMode);
-    key.Put(state.raster.depthBias);
-    key.Put(state.raster.depthBiasSlope);
-    key.Put(state.raster.depthBiasClamp);
-    key.Put(state.raster.depthClamp);
-    key.Put(state.drawConstantBytes);
-    key.Put(state.sampleCount);
-    PutNames(key, state.bindings);
-    return !key.Failed();
-}
-
-bool BuildKey(const ComputePipelineRequest& request, Array<uint8>& out) noexcept {
-    out.Clear();
-    KeyWriter key(out);
-    key.Put(ComputeKeyKind);
-    key.Put(request.set->Epoch());
-    key.Put(request.computeEntry);
-    key.Put(request.state.drawConstantBytes);
-    PutNames(key, request.state.bindings);
-    return !key.Failed();
-}
-
-uint64 HashKey(Span<const uint8> key) noexcept {
-    uint64 hash = MixHash(key.Size());
-    usize index = 0;
-    for (; index + sizeof(uint64) <= key.Size(); index += sizeof(uint64)) {
-        uint64 word = 0;
-        memcpy(&word, key.Data() + index, sizeof(word));
-        hash = HashCombine(hash, word);
-    }
-
-    uint64 tail = 0;
-    if (index < key.Size()) {
-        memcpy(&tail, key.Data() + index, key.Size() - index);
-        hash = HashCombine(hash, tail);
-    }
-
-    return hash;
-}
-
-bool SameKey(Span<const uint8> a, Span<const uint8> b) noexcept {
-    return a.Size() == b.Size() && (a.Size() == 0 || memcmp(a.Data(), b.Data(), a.Size()) == 0);
-}
 
 } // namespace pipeline_cache_detail
 
 using namespace pipeline_cache_detail;
 
-PipelineCache::PipelineCache(Allocator& allocator, graphics::Device& device) noexcept
-    : allocator_(allocator), device_(device), entries_(allocator) {
+PipelineCache::KeyView::KeyView(const PipelineCacheKey& key) noexcept
+    : data(key.bytes.Data()), size(key.bytes.Size()), hash(key.hash) {
+}
+
+bool PipelineCache::KeyView::operator==(const KeyView& other) const noexcept {
+    return size == other.size && (size == 0 || memcmp(data, other.data, size) == 0);
+}
+
+PipelineCache::PipelineCache(Allocator& allocator, graphics::Device& device,
+                             PipelineCompiler* compiler) noexcept
+    : allocator_(allocator), device_(device), compiler_(compiler),
+      gate_(compiler != nullptr ? compiler->gate_ : ownGate_), entries_(allocator),
+      index_(allocator), serials_(allocator) {
+    if (compiler_ != nullptr) {
+        platform::LockGuard lock(gate_);
+        compiler_->AttachLocked(*this);
+    }
 }
 
 PipelineCache::~PipelineCache() noexcept {
     Clear();
+    if (compiler_ != nullptr) {
+        platform::LockGuard lock(gate_);
+        compiler_->DetachLocked(*this);
+    }
 }
 
-const PipelineCache::Entry* PipelineCache::FindLocked(const Entry& candidate) const noexcept {
-    for (const Entry& entry : entries_) {
-        if (entry.hash == candidate.hash && SameKey(entry.key.View(), candidate.key.View())) {
-            return &entry;
+ErrorCode PipelineCache::RefuseLocked(ErrorCode error, StringView reason) noexcept {
+    failure_.Assign(reason.IsEmpty() ? StringView(ErrorCodeName(error)) : reason);
+    return error;
+}
+
+PipelineCacheEntry* PipelineCache::FindLocked(const PipelineCacheKey& key) const noexcept {
+    PipelineCacheEntry* const* found = index_.Find(KeyView(key));
+    return found != nullptr ? *found : nullptr;
+}
+
+Result<void> PipelineCache::AddUserLocked(PipelineCacheEntry& entry,
+                                          const PipelineCacheUser& user) noexcept {
+    const bool abandoned = entry.users.IsEmpty();
+    auto added = AddUser(entry, user);
+    if (added && abandoned) {
+        // 버렸던 것을 다시 쓴다. Readiness의 답이 Missing에서 바뀐다.
+        ++changes_;
+    }
+
+    return added;
+}
+
+Result<PipelineCacheEntry*> PipelineCache::AddLocked(PipelineCacheKey&& key,
+                                                     const PipelineCacheUser& user) noexcept {
+    using Outcome = Result<PipelineCacheEntry*>;
+    // 만든 뒤에 담지 못하는 일이 없도록 자리를 먼저 마련한다.
+    auto made = UniquePtr<PipelineCacheEntry>::TryMake(allocator_, allocator_, Move(key));
+    if (!made || !entries_.TryEnsureCapacity(entries_.Size() + 1)) {
+        return Outcome::Failure(ErrorCode::OutOfMemory);
+    }
+
+    PipelineCacheEntry* entry = made.Value().Get();
+    entry->cache = this;
+    entry->serial = lastSerial_ + 1;
+    entry->index = entries_.Size();
+    if (!AddUser(*entry, user) || !serials_.Insert(entry->serial, entry)) {
+        return Outcome::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!index_.Insert(KeyView(entry->key), entry)) {
+        (void)serials_.Erase(entry->serial);
+        return Outcome::Failure(ErrorCode::OutOfMemory);
+    }
+
+    ++lastSerial_;
+    (void)entries_.TryPushBack(Move(made.Value()));
+    return Outcome::Success(entry);
+}
+
+void PipelineCache::RemoveLocked(PipelineCacheEntry& entry, RemovedPipelines& removed) noexcept {
+    if (compiler_ != nullptr) {
+        if (entry.state == PipelineCacheState::Queued) {
+            compiler_->UnlinkLocked(entry);
+        }
+
+        compiler_->MarkRequiredLocked(entry, false);
+    }
+
+    // 표가 항목의 키 byte를 빌리므로 표에서 먼저 뺀다.
+    (void)index_.Erase(KeyView(entry.key));
+    (void)serials_.Erase(entry.serial);
+    const usize index = entry.index;
+    removed.Add(Move(entries_[index]));
+    (void)entries_.TryRemoveAtSwap(index);
+    if (index < entries_.Size()) {
+        entries_[index]->index = index;
+    }
+
+    ++changes_;
+}
+
+// 조건 변수가 놓았다 다시 잡는 잠금이 gate_인 것을 분석은 모른다.
+void PipelineCache::WaitLocked(PipelineCacheEntry& entry) noexcept ROCKS_NO_THREAD_SAFETY_ANALYSIS {
+    entry.awaited = true;
+    if (entry.worker != nullptr && entry.boosted.Load<platform::MemoryOrder::Relaxed>() == 0) {
+        // 잠금 안이라 그 스레드는 아직 이 항목을 만드는 중이다.
+        entry.boosted.Store<platform::MemoryOrder::SequentiallyConsistent>(1);
+        (void)entry.worker->TrySetPriority(platform::ThreadPriority::Normal);
+    }
+
+    ++waits_;
+    (void)finished_.Wait(gate_);
+}
+
+void PipelineCache::SettleLocked(PipelineCacheEntry& entry, const PipelineMakeResult& made,
+                                 RemovedPipelines& removed) noexcept {
+    finished_.NotifyAll();
+    ++changes_;
+    if (compiler_ != nullptr) {
+        compiler_->MarkRequiredLocked(entry, false);
+    }
+
+    const bool discarded = entry.users.IsEmpty();
+    if (made.pipeline) {
+        // 쓰는 집합이 만드는 동안 사라졌더라도, 장치의 회수는 소유 스레드만 하므로 여기서는
+        // 끝났다고만 적는다.
+        entry.state = PipelineCacheState::Ready;
+        entry.pipeline = made.pipeline.Value();
+        abandoned_ = abandoned_ || discarded;
+        return;
+    }
+
+    const ErrorCode error = made.pipeline.Error();
+    if (discarded || MayRecover(error)) {
+        RemoveLocked(entry, removed);
+        return;
+    }
+
+    entry.state = PipelineCacheState::Failed;
+    entry.error = error;
+    if (auto text = UniquePtr<PipelineFailureText>::TryMake(allocator_, made.text)) {
+        entry.failure = Move(text.Value());
+    }
+}
+
+Result<graphics::PipelineHandle> PipelineCache::FindOrMake(const PipelineWork& work,
+                                                           PipelineCacheKey&& key) noexcept {
+    using Outcome = Result<graphics::PipelineHandle>;
+    const PipelineCacheUser user = UserOf(work);
+    PipelineCreationLog* const log = work.Set().PipelineLog();
+    PipelineMakeResult made;
+    // 작업 스레드가 만든 것을 기다렸을 때의 기록이다.
+    PipelineMakeResult awaited;
+    PipelineCreationLog* firstUse = nullptr;
+    PipelineCacheEntry* entry = nullptr;
+    uint64 waited = 0;
+    bool late = false;
+    const auto run = [&]() noexcept -> Outcome {
+        RemovedPipelines removed(device_);
+        platform::LockGuard lock(gate_);
+        for (PipelineCacheEntry* found = FindLocked(key); found != nullptr;
+             found = FindLocked(key)) {
+            if (found->state == PipelineCacheState::Compiling) {
+                // 기다리는 동안 항목이 사라질 수 있으므로 깨면 처음부터 다시 찾는다.
+                const bool prewarming = found->worker != nullptr;
+                const uint64 began =
+                    prewarming && log != nullptr ? platform::MonotonicNanoseconds() : 0;
+                WaitLocked(*found);
+                late = late || prewarming;
+                waited +=
+                    prewarming && log != nullptr ? platform::MonotonicNanoseconds() - began : 0;
+                continue;
+            }
+
+            if (late && found->late) {
+                // 함께 기다린 lane 가운데 하나만 적는다. 작업 스레드가 적으면 이 프레임이 끝난
+                // 뒤일 수 있다.
+                awaited.log = found->late->log;
+                awaited.record = found->late->record;
+                awaited.record.cause = PipelineCreationCause::Late;
+                awaited.record.blockedNanoseconds = waited;
+                found->late.Reset();
+            }
+
+            auto ready = CheckPipelineSets(work.Set(), work.PixelSet());
+            if (!ready) {
+                // Retire한 집합은 전부터 쓰던 것만 쓸 수 있다. 여기서 쓰는 쪽으로 적으면, 이미
+                // 놓은 집합의 몫이 되살아나 회수되지 않는다. 아직 만들지 않은 것은 만들 수 없다.
+                if (found->state == PipelineCacheState::Queued || !IsUser(*found, user)) {
+                    return Outcome::Failure(RefuseLocked(ready.Error(), StringView()));
+                }
+            } else if (auto added = AddUserLocked(*found, user); !added) {
+                return Outcome::Failure(RefuseLocked(added.Error(), StringView()));
+            }
+
+            if (found->state == PipelineCacheState::Queued) {
+                // 차례를 기다리지 않고 여기서 만든다.
+                compiler_->UnlinkLocked(*found);
+                found->queued.Reset();
+                found->state = PipelineCacheState::Compiling;
+                late = true;
+                entry = found;
+                break;
+            }
+
+            if (found->state == PipelineCacheState::Failed) {
+                return Outcome::Failure(RefuseLocked(
+                    found->error, found->failure ? found->failure->View() : StringView()));
+            }
+
+            if (found->unused) {
+                found->unused = false;
+                firstUse = log;
+            }
+
+            ++hits_;
+            failure_.Assign(StringView());
+            return Outcome::Success(found->pipeline);
+        }
+
+        ++misses_;
+        if (entry == nullptr) {
+            if (auto ready = CheckPipelineSets(work.Set(), work.PixelSet()); !ready) {
+                return Outcome::Failure(RefuseLocked(ready.Error(), StringView()));
+            }
+
+            if (const StringView problem = LinkProblem(work); !problem.IsEmpty()) {
+                return Outcome::Failure(RefuseLocked(ErrorCode::InvalidArgument, problem));
+            }
+
+            auto added = AddLocked(Move(key), user);
+            if (!added) {
+                return Outcome::Failure(RefuseLocked(added.Error(), StringView()));
+            }
+
+            entry = added.Value();
+        }
+
+        {
+            platform::UnlockGuard unlocked(gate_);
+            // lease는 만드는 동안만 잡는다. 만든 파이프라인은 장치 셰이더를 붙잡지 않는다.
+            if (work.Set().TryAcquireLease()) {
+                if (work.PixelSet().TryAcquireLease()) {
+                    graphics::PipelineCompileContext context;
+                    MakePipeline(device_, work, context, made);
+                    work.PixelSet().ReleaseLease();
+                }
+
+                work.Set().ReleaseLease();
+            }
+        }
+
+        made.record.cause = late ? PipelineCreationCause::Late : PipelineCreationCause::Missed;
+        made.record.blockedNanoseconds = made.record.driverNanoseconds + waited;
+        const bool discarded = entry->users.IsEmpty();
+        SettleLocked(*entry, made, removed);
+        if (!made.pipeline) {
+            return Outcome::Failure(RefuseLocked(made.pipeline.Error(), made.text.View()));
+        }
+
+        if (discarded) {
+            return Outcome::Failure(RefuseLocked(ErrorCode::Destroyed, StringView()));
+        }
+
+        failure_.Assign(StringView());
+        return Outcome::Success(made.pipeline.Value());
+    };
+    Outcome result = run();
+    if (firstUse != nullptr) {
+        firstUse->NoteFirstUse();
+    }
+
+    return result;
+}
+
+Result<PipelineTicket> PipelineCache::Enqueue(const PipelineWork& work, PipelineCacheKey&& key,
+                                              PipelinePriority priority) noexcept {
+    using Outcome = Result<PipelineTicket>;
+    const PipelineCacheUser user = UserOf(work);
+    platform::LockGuard lock(gate_);
+    auto ready = CheckPipelineSets(work.Set(), work.PixelSet());
+    if (PipelineCacheEntry* found = FindLocked(key); found != nullptr) {
+        if (!ready) {
+            if (!IsUser(*found, user)) {
+                return Outcome::Failure(RefuseLocked(ready.Error(), StringView()));
+            }
+        } else if (auto added = AddUserLocked(*found, user); !added) {
+            return Outcome::Failure(RefuseLocked(added.Error(), StringView()));
+        }
+
+        if (found->state == PipelineCacheState::Queued) {
+            compiler_->RaiseLocked(*found, priority);
+        } else if (found->state == PipelineCacheState::Compiling &&
+                   priority == PipelinePriority::Required) {
+            compiler_->MarkRequiredLocked(*found, true);
+        }
+
+        failure_.Assign(StringView());
+        return Outcome::Success(PipelineTicket{found->serial});
+    }
+
+    if (!ready) {
+        return Outcome::Failure(RefuseLocked(ready.Error(), StringView()));
+    }
+
+    // 준비를 마친 뒤에 닫혔을 수 있다.
+    if (compiler_->closed_) {
+        return Outcome::Failure(RefuseLocked(ErrorCode::Destroyed, StringView()));
+    }
+
+    if (const StringView problem = LinkProblem(work); !problem.IsEmpty()) {
+        return Outcome::Failure(RefuseLocked(ErrorCode::InvalidArgument, problem));
+    }
+
+    auto queued = UniquePtr<QueuedPipeline>::TryMake(allocator_, allocator_);
+    if (!queued) {
+        return Outcome::Failure(RefuseLocked(queued.Error(), StringView()));
+    }
+
+    if (auto assigned = queued.Value()->Assign(work); !assigned) {
+        return Outcome::Failure(RefuseLocked(assigned.Error(), StringView()));
+    }
+
+    auto added = AddLocked(Move(key), user);
+    if (!added) {
+        return Outcome::Failure(RefuseLocked(added.Error(), StringView()));
+    }
+
+    PipelineCacheEntry& entry = *added.Value();
+    entry.queued = Move(queued.Value());
+    entry.state = PipelineCacheState::Queued;
+    compiler_->EnqueueLocked(entry, priority);
+    failure_.Assign(StringView());
+    return Outcome::Success(PipelineTicket{entry.serial});
+}
+
+// 컴파일러의 잠금이 gate_인 것을 분석은 모른다.
+void PipelineCache::CompileQueued(
+    PipelineCacheEntry& entry, platform::Thread& thread, bool lowersPriority,
+    PipelineMakeResult& made, RemovedPipelines& removed) noexcept ROCKS_NO_THREAD_SAFETY_ANALYSIS {
+    compiler_->UnlinkLocked(entry);
+    entry.state = PipelineCacheState::Compiling;
+    entry.worker = &thread;
+    UniquePtr<QueuedPipeline> queued = Move(entry.queued);
+    {
+        platform::UnlockGuard unlocked(gate_);
+        DriverPriority priority;
+        priority.entry = &entry;
+        priority.lowers = lowersPriority;
+        graphics::PipelineCompileContext context;
+        context.begin = &DriverPriority::Lower;
+        context.end = &DriverPriority::Restore;
+        context.user = &priority;
+        MakePipeline(device_, queued->Work(), context, made);
+        // 상태를 바꾸기 전에 놓는다. 나중에 놓으면 기다리던 Clear가 먼저 돌아가 집합을 없애려다
+        // lease에 막힌다.
+        queued->ReleaseSets();
+    }
+
+    entry.worker = nullptr;
+    made.record.cause = PipelineCreationCause::Prewarm;
+    made.reportsFailure = true;
+    if (made.log != nullptr && entry.awaited) {
+        // 기다린 lane이 적는다. 넘길 자리를 마련하지 못하면 미리 만든 것으로 남는다.
+        if (auto late = UniquePtr<PipelineLateRecord>::TryMake(allocator_)) {
+            late.Value()->record = made.record;
+            late.Value()->log = made.log;
+            entry.late = Move(late.Value());
+            made.log = nullptr;
         }
     }
 
-    return nullptr;
+    entry.unused = made.pipeline.IsOk() && !entry.awaited;
+    SettleLocked(entry, made, removed);
 }
 
-void PipelineCache::ReleaseLeases(Entry& entry) noexcept {
-    entry.set->ReleaseLease();
-    if (entry.pixelSet != nullptr) {
-        entry.pixelSet->ReleaseLease();
-    }
-}
-
-template <class Create>
-Result<graphics::PipelineHandle> PipelineCache::InsertLocked(Entry&& candidate, ShaderSet& set,
-                                                             ShaderSet* pixelSet,
-                                                             Create&& create) noexcept {
-    using Outcome = Result<graphics::PipelineHandle>;
-    if (!entries_.TryReserve(entries_.Size() + 1)) {
-        return Outcome::Failure(ErrorCode::OutOfMemory);
-    }
-
-    if (!set.TryAcquireLease()) {
-        return Outcome::Failure(ErrorCode::Destroyed);
-    }
-
-    if (pixelSet != nullptr && !pixelSet->TryAcquireLease()) {
-        set.ReleaseLease();
-        return Outcome::Failure(ErrorCode::Destroyed);
-    }
-
-    candidate.epoch = set.Epoch();
-    candidate.set = &set;
-    candidate.pixelEpoch = pixelSet != nullptr ? pixelSet->Epoch() : 0;
-    candidate.pixelSet = pixelSet;
-    auto pipeline = create();
-    if (!pipeline) {
-        ReleaseLeases(candidate);
-        return pipeline;
-    }
-
-    candidate.pipeline = pipeline.Value();
-    (void)entries_.TryPushBack(Move(candidate));
-    return pipeline;
-}
-
-Result<graphics::PipelineHandle>
-PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
-    using Outcome = Result<graphics::PipelineHandle>;
+Result<void> PipelineCache::BuildWork(const GraphicsPipelineRequest& request, PipelineWork& work,
+                                      PipelineCacheKey& key) noexcept {
+    const auto refuse = [this](ErrorCode error, StringView reason) noexcept {
+        platform::LockGuard lock(gate_);
+        return Result<void>::Failure(RefuseLocked(error, reason));
+    };
     if (request.set == nullptr) {
-        return Outcome::Failure(ErrorCode::InvalidArgument);
+        return refuse(ErrorCode::InvalidArgument, "the pipeline request has no shader set");
     }
 
-    ShaderSet& set = *request.set;
-    Entry candidate(allocator_);
-    if (!BuildKey(request, candidate.key)) {
-        return Outcome::Failure(ErrorCode::OutOfMemory);
-    }
-
-    candidate.hash = HashKey(candidate.key.View());
-    platform::LockGuard lock(gate_);
-    if (const Entry* found = FindLocked(candidate)) {
-        ++hits_;
-        return Outcome::Success(found->pipeline);
-    }
-
-    ++misses_;
-    ShaderSet* separatePixel =
-        request.pixelSet != nullptr && request.pixelSet != request.set ? request.pixelSet : nullptr;
-    ShaderSet& pixelSet = separatePixel != nullptr ? *separatePixel : set;
-    if (set.State() == ShaderSetState::Retired || pixelSet.State() == ShaderSetState::Retired) {
-        return Outcome::Failure(ErrorCode::Destroyed);
+    work.graphics = &request;
+    const ShaderSet& set = work.Set();
+    const ShaderSet& pixelSet = work.PixelSet();
+    if (!HasEntries(set) || !HasEntries(pixelSet)) {
+        return refuse(CheckPipelineSets(set, pixelSet).Error(), StringView());
     }
 
     const shader::ShaderLibraryEntry* vertexEntry = set.Entry(request.vertexEntry);
     const shader::ShaderLibraryEntry* pixelEntry = pixelSet.Entry(request.pixelEntry);
-    if (set.State() != ShaderSetState::Ready || pixelSet.State() != ShaderSetState::Ready) {
-        return Outcome::Failure(ErrorCode::NotReady);
-    }
-
     if (vertexEntry == nullptr || pixelEntry == nullptr ||
         vertexEntry->stage != shader::ShaderStageVertex ||
         pixelEntry->stage != shader::ShaderStagePixel) {
-        return Outcome::Failure(ErrorCode::InvalidArgument);
+        return refuse(ErrorCode::InvalidArgument,
+                      "the pipeline request needs a vertex and a pixel shader of its sets");
     }
 
-    const char* reason = "";
-    // 연결 규칙은 형식 backend의 것이다(D3D 앞부분, Vulkan·GLES location — ShaderSystem 7.2절 7항).
-    const shader::ShaderStageLinkRule rule =
-        shader::ShaderStageLinkRuleFor(set.Library().Facts().backend);
-    if (!shader::CheckShaderStageLink(*set.BindingLayout(request.vertexEntry),
-                                      *pixelSet.BindingLayout(request.pixelEntry), &reason, rule)) {
-        linkFailure_ = reason;
-        return Outcome::Failure(ErrorCode::InvalidArgument);
+    key.code = set.Library().CodeHash(vertexEntry->codeIndex);
+    key.pixelCode = pixelSet.Library().CodeHash(pixelEntry->codeIndex);
+    return BuildPipelineKey(request.state, key) ? Result<void>::Success()
+                                                : refuse(ErrorCode::OutOfMemory, StringView());
+}
+
+Result<void> PipelineCache::BuildWork(const ComputePipelineRequest& request, PipelineWork& work,
+                                      PipelineCacheKey& key) noexcept {
+    const auto refuse = [this](ErrorCode error, StringView reason) noexcept {
+        platform::LockGuard lock(gate_);
+        return Result<void>::Failure(RefuseLocked(error, reason));
+    };
+    if (request.set == nullptr) {
+        return refuse(ErrorCode::InvalidArgument, "the pipeline request has no shader set");
     }
 
-    auto vertex = set.DeviceShader(request.vertexEntry);
-    if (!vertex) {
-        return Outcome::Failure(vertex.Error());
+    work.compute = &request;
+    const ShaderSet& set = work.Set();
+    if (!HasEntries(set)) {
+        return refuse(CheckPipelineSets(set, set).Error(), StringView());
     }
 
-    auto pixel = pixelSet.DeviceShader(request.pixelEntry);
-    if (!pixel) {
-        return Outcome::Failure(pixel.Error());
+    const shader::ShaderLibraryEntry* computeEntry = set.Entry(request.computeEntry);
+    if (computeEntry == nullptr || computeEntry->stage != shader::ShaderStageCompute) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the pipeline request needs a compute shader of its set");
     }
 
-    return InsertLocked(Move(candidate), set, separatePixel, [&]() noexcept {
-        graphics::PipelineDesc desc = request.state;
-        desc.vertexShader = vertex.Value();
-        desc.pixelShader = pixel.Value();
-        return device_.CreatePipeline(desc);
-    });
+    key.code = set.Library().CodeHash(computeEntry->codeIndex);
+    key.pixelCode = key.code;
+    return BuildPipelineKey(request.state, key) ? Result<void>::Success()
+                                                : refuse(ErrorCode::OutOfMemory, StringView());
+}
+
+Result<graphics::PipelineHandle>
+PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
+    PipelineWork work;
+    PipelineCacheKey key(allocator_);
+    if (auto built = BuildWork(request, work, key); !built) {
+        return Result<graphics::PipelineHandle>::Failure(built.Error());
+    }
+
+    return FindOrMake(work, Move(key));
 }
 
 Result<graphics::PipelineHandle>
 PipelineCache::FindOrCreate(const ComputePipelineRequest& request) noexcept {
-    using Outcome = Result<graphics::PipelineHandle>;
-    if (request.set == nullptr) {
-        return Outcome::Failure(ErrorCode::InvalidArgument);
+    PipelineWork work;
+    PipelineCacheKey key(allocator_);
+    if (auto built = BuildWork(request, work, key); !built) {
+        return Result<graphics::PipelineHandle>::Failure(built.Error());
     }
 
-    ShaderSet& set = *request.set;
-    Entry candidate(allocator_);
-    if (!BuildKey(request, candidate.key)) {
-        return Outcome::Failure(ErrorCode::OutOfMemory);
-    }
-
-    candidate.hash = HashKey(candidate.key.View());
-    platform::LockGuard lock(gate_);
-    if (const Entry* found = FindLocked(candidate)) {
-        ++hits_;
-        return Outcome::Success(found->pipeline);
-    }
-
-    ++misses_;
-    if (set.State() == ShaderSetState::Retired) {
-        return Outcome::Failure(ErrorCode::Destroyed);
-    }
-
-    const shader::ShaderLibraryEntry* computeEntry = set.Entry(request.computeEntry);
-    if (set.State() != ShaderSetState::Ready) {
-        return Outcome::Failure(ErrorCode::NotReady);
-    }
-
-    if (computeEntry == nullptr || computeEntry->stage != shader::ShaderStageCompute) {
-        return Outcome::Failure(ErrorCode::InvalidArgument);
-    }
-
-    auto compute = set.DeviceShader(request.computeEntry);
-    if (!compute) {
-        return Outcome::Failure(compute.Error());
-    }
-
-    return InsertLocked(Move(candidate), set, nullptr, [&]() noexcept {
-        graphics::ComputePipelineDesc desc = request.state;
-        desc.computeShader = compute.Value();
-        return device_.CreateComputePipeline(desc);
-    });
+    return FindOrMake(work, Move(key));
 }
 
-void PipelineCache::RetireSet(const ShaderSet& set) noexcept {
+Result<void> PipelineCache::PrepareRequest() noexcept {
+    return compiler_ != nullptr ? compiler_->Prepare()
+                                : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<PipelineTicket> PipelineCache::Request(const GraphicsPipelineRequest& request,
+                                              PipelinePriority priority) noexcept {
+    PipelineWork work;
+    PipelineCacheKey key(allocator_);
+    if (auto prepared = PrepareRequest(); !prepared) {
+        return Result<PipelineTicket>::Failure(prepared.Error());
+    }
+
+    if (auto built = BuildWork(request, work, key); !built) {
+        return Result<PipelineTicket>::Failure(built.Error());
+    }
+
+    return Enqueue(work, Move(key), priority);
+}
+
+Result<PipelineTicket> PipelineCache::Request(const ComputePipelineRequest& request,
+                                              PipelinePriority priority) noexcept {
+    PipelineWork work;
+    PipelineCacheKey key(allocator_);
+    if (auto prepared = PrepareRequest(); !prepared) {
+        return Result<PipelineTicket>::Failure(prepared.Error());
+    }
+
+    if (auto built = BuildWork(request, work, key); !built) {
+        return Result<PipelineTicket>::Failure(built.Error());
+    }
+
+    return Enqueue(work, Move(key), priority);
+}
+
+PipelineReadiness PipelineCache::Readiness(PipelineTicket ticket) const noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCacheEntry* const* found = serials_.Find(ticket.serial);
+    if (found == nullptr || (*found)->users.IsEmpty()) {
+        return PipelineReadiness::Missing;
+    }
+
+    switch ((*found)->state) {
+    case PipelineCacheState::Queued:
+    case PipelineCacheState::Compiling:
+        return PipelineReadiness::Pending;
+    case PipelineCacheState::Ready:
+        return PipelineReadiness::Ready;
+    case PipelineCacheState::Failed:
+        return PipelineReadiness::Failed;
+    }
+
+    return PipelineReadiness::Missing;
+}
+
+uint64 PipelineCache::Collect() noexcept {
+    RemovedPipelines removed(device_);
+    platform::LockGuard lock(gate_);
+    if (abandoned_) {
+        abandoned_ = false;
+        for (usize index = entries_.Size(); index > 0; --index) {
+            PipelineCacheEntry& entry = *entries_[index - 1];
+            if (entry.users.IsEmpty() && entry.state != PipelineCacheState::Compiling) {
+                RemoveLocked(entry, removed);
+            }
+        }
+    }
+
+    return changes_;
+}
+
+void PipelineCache::ForgetFailuresLocked(RemovedPipelines& removed) noexcept {
     for (usize index = entries_.Size(); index > 0; --index) {
-        Entry& entry = entries_[index - 1];
-        if (entry.epoch != set.Epoch() &&
-            (entry.pixelSet == nullptr || entry.pixelEpoch != set.Epoch())) {
+        if (entries_[index - 1]->state == PipelineCacheState::Failed) {
+            RemoveLocked(*entries_[index - 1], removed);
+        }
+    }
+}
+
+void PipelineCache::ForgetFailures() noexcept {
+    RemovedPipelines removed(device_);
+    platform::LockGuard lock(gate_);
+    ForgetFailuresLocked(removed);
+}
+
+void PipelineCache::DropUsers(const ShaderSet& previous, ShaderSet* next) noexcept {
+    RemovedPipelines removed(device_);
+    platform::LockGuard lock(gate_);
+    const uint64 epoch = previous.Epoch();
+    bool moved = false;
+    for (usize index = entries_.Size(); index > 0; --index) {
+        PipelineCacheEntry& entry = *entries_[index - 1];
+        // 기다리는 요청은 셰이더를 집합에서 얻으므로 새 집합의 것으로 바꿔 쥔다. 바꾸지 못하면 다른
+        // 집합이 함께 청했더라도 만들 수 없다. 그쪽은 번호가 사라진 것을 보고 다시 청한다.
+        if (entry.state == PipelineCacheState::Queued && entry.queued->Uses(epoch) &&
+            (next == nullptr ||
+             !entry.queued->ReplaceSet(previous, *next, entry.key.code, entry.key.pixelCode))) {
+            RemoveLocked(entry, removed);
             continue;
         }
 
-        device_.Retire(entry.pipeline);
-        ReleaseLeases(entry);
-        (void)entries_.TryRemoveAtSwap(index - 1);
+        moved = moved || (entry.state == PipelineCacheState::Queued && next != nullptr &&
+                          entry.queued->Uses(next->Epoch()));
+        const bool hadUsers = !entry.users.IsEmpty();
+        for (usize at = entry.users.Size(); at > 0; --at) {
+            PipelineCacheUser user = entry.users[at - 1];
+            const bool uses = user.epoch == epoch;
+            const bool pixelUses = user.pixelEpoch == epoch;
+            if (!uses && !pixelUses) {
+                continue;
+            }
+
+            (void)entry.users.TryRemoveAtSwap(at - 1);
+            if (next == nullptr || (uses && !next->Library().ContainsCode(entry.key.code)) ||
+                (pixelUses && !next->Library().ContainsCode(entry.key.pixelCode))) {
+                continue;
+            }
+
+            user.epoch = uses ? next->Epoch() : user.epoch;
+            user.pixelEpoch = pixelUses ? next->Epoch() : user.pixelEpoch;
+            // 방금 하나를 뺐으므로 자리가 있다.
+            (void)AddUser(entry, user);
+        }
+
+        if (!entry.users.IsEmpty()) {
+            continue;
+        }
+
+        if (entry.state != PipelineCacheState::Compiling) {
+            RemoveLocked(entry, removed);
+        } else if (hadUsers) {
+            // 만드는 중이라 지울 수 없다. 기다리던 쪽에는 지금부터 없는 것이다.
+            ++changes_;
+            if (compiler_ != nullptr) {
+                compiler_->MarkRequiredLocked(entry, false);
+            }
+        }
+    }
+
+    if (moved) {
+        // 작업 스레드는 회수된 집합의 요청을 건너뛰고 잠들었을 수 있다.
+        compiler_->available_.NotifyAll();
     }
 }
 
-void PipelineCache::Clear() noexcept {
-    platform::LockGuard lock(gate_);
-    for (Entry& entry : entries_) {
-        device_.Retire(entry.pipeline);
-        ReleaseLeases(entry);
-    }
+void PipelineCache::ReplaceSet(const ShaderSet& previous, ShaderSet& next) noexcept {
+    DropUsers(previous, next.State() == ShaderSetState::Ready ? &next : nullptr);
+}
 
-    entries_.Clear();
+void PipelineCache::RetireSet(const ShaderSet& set) noexcept {
+    DropUsers(set, nullptr);
+}
+
+void PipelineCache::Clear() noexcept {
+    RemovedPipelines removed(device_);
+    platform::LockGuard lock(gate_);
+    while (!entries_.IsEmpty()) {
+        // 기다리는 요청을 먼저 모두 지워, 만드는 중인 것만 남긴다.
+        for (usize index = entries_.Size(); index > 0; --index) {
+            if (entries_[index - 1]->state != PipelineCacheState::Compiling) {
+                RemoveLocked(*entries_[index - 1], removed);
+            }
+        }
+
+        if (!entries_.IsEmpty()) {
+            WaitLocked(*entries_[entries_.Size() - 1]);
+        }
+    }
 }
 
 uint64 PipelineCache::Hits() const noexcept {
@@ -375,14 +736,34 @@ uint64 PipelineCache::Misses() const noexcept {
     return misses_;
 }
 
-usize PipelineCache::Size() const noexcept {
+uint64 PipelineCache::Waits() const noexcept {
     platform::LockGuard lock(gate_);
-    return entries_.Size();
+    return waits_;
 }
 
-const char* PipelineCache::LastLinkFailure() const noexcept {
+usize PipelineCache::Size() const noexcept {
     platform::LockGuard lock(gate_);
-    return linkFailure_;
+    usize count = 0;
+    for (const UniquePtr<PipelineCacheEntry>& entry : entries_) {
+        count += entry->state == PipelineCacheState::Ready && !entry->users.IsEmpty() ? 1 : 0;
+    }
+
+    return count;
+}
+
+usize PipelineCache::FailedCount() const noexcept {
+    platform::LockGuard lock(gate_);
+    usize count = 0;
+    for (const UniquePtr<PipelineCacheEntry>& entry : entries_) {
+        count += entry->state == PipelineCacheState::Failed ? 1 : 0;
+    }
+
+    return count;
+}
+
+PipelineFailureText PipelineCache::LastFailure() const noexcept {
+    platform::LockGuard lock(gate_);
+    return failure_;
 }
 
 } // namespace rocks::render

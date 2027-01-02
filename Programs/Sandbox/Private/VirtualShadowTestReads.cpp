@@ -491,8 +491,12 @@ void VirtualShadowTestReads::ComparePoint(const Point& point, const Place& place
     if (shaded) {
         ++tally.shaded;
         const double spread = slack + (local.z - drawn.front) * DepthShare;
-        same = same && distance >= local.z - drawn.back - spread &&
-               distance <= local.z - drawn.front + spread;
+        // 셰이더는 지역 광원의 거리를 광원에서 점으로 가는 광선을 따라 잰다. 맵의 축으로 잰 깊이로
+        // 바꿔 견준다.
+        const double along =
+            projection.orthographic ? distance : distance * local.z / local.Length();
+        same = same && along >= local.z - drawn.back - spread &&
+               along <= local.z - drawn.front + spread;
     } else {
         ++tally.lit;
         tally.saved += drawn.back < local.z - slack ? 1u : 0u;
@@ -559,10 +563,12 @@ void VirtualShadowTestReads::CheckTotals(bool checksEveryCase) noexcept {
         // 직교 깊이의 반올림(VirtualShadowTestDepthShare)은 texel 하나보다 길다. 방향광에서는
         // 치우침이 막은 자기 그림자를 이 오차와 가려낼 수 없다.
         const bool saves = light == VirtualShadowTestSun || total.saved > Enough;
+        // spot의 점은 모두 맵 하나 안에서 고르고, 그 맵의 가장 거친 페이지는 맵 전체다. 그래서 늘
+        // 페이지를 찾는다.
+        const bool misses = light == VirtualShadowTestSpot || total.missing > Enough;
         (void)test_.Check(total.shaded > Enough && total.lit > Enough,
                           "the shadow reads cover shaded and lit points");
-        (void)test_.Check(!checksEveryCase ||
-                              (saves && total.coarser > Enough && total.missing > Enough),
+        (void)test_.Check(!checksEveryCase || (saves && misses && total.coarser > Enough),
                           "the shadow reads cover each case");
     }
 }

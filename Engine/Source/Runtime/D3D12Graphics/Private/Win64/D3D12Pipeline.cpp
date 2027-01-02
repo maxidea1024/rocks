@@ -136,6 +136,7 @@ D3D12_DEPTH_STENCILOP_DESC StencilFaceOf(const StencilFace& face) noexcept {
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation, 내부 잠금으로 직렬화한다).
 Result<ShaderHandle> D3D12Device::CreateShader(const ShaderCodeDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     const char* reason = "";
     auto created = shaders_.Create(desc, ShaderCodeKind::Dxil, &reason);
     if (!created && created.Error() == ErrorCode::InvalidArgument) {
@@ -151,9 +152,11 @@ void D3D12Device::Retire(ShaderHandle shader) noexcept {
 }
 
 // 쿠킹된 DXIL과 정규화 layout으로 만든다(ShaderSystem 16.1절 SSD18). root signature는 두 단계의
-// slot 표·상수 버퍼·진단 버퍼로 만들고 캐시한다(7.2절 4항, RenderBase 9.11절 5항).
+// slot 표·상수 버퍼·진단 버퍼로 만들고 캐시한다(7.2절 4항, RenderBase 9.11절 5항). 드라이버가
+// 컴파일하는 동안에는 잠금을 놓는다(PipelineCompileScope).
 Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         return FailCode<PipelineHandle>(ErrorCode::InvalidArgument,
                                         "pipeline description breaks the pipeline rules");
@@ -195,6 +198,9 @@ Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noe
         return FailCode<PipelineHandle>(ErrorCode::InvalidArgument, error);
     }
 
+    // 잠금을 놓은 동안 다른 스레드가 셰이더를 회수해도 코드가 남는다.
+    const SharedPtr<const DeviceShaderCode> vertexHold = shaders_.Share(desc.vertexShader);
+    const SharedPtr<const DeviceShaderCode> pixelHold = shaders_.Share(desc.pixelShader);
     const DeviceShaderCode* stages[] = {vertex, pixel};
     if (!MatchShaderVertexInputs(vertex->Layout(), desc.layout, error) ||
         !ResolvePipelineSlots(stages, desc.bindings, desc.drawConstantBytes, slots, error)) {
@@ -294,8 +300,14 @@ Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noe
         record.streamMask |= 1u << index;
     }
 
-    if (FAILED(device_->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(record.state.Out())))) {
-        return FailWith<PipelineHandle>("CreateGraphicsPipelineState failed");
+    HRESULT created = S_OK;
+    {
+        PipelineCompileScope compiling(gate_, compiles_);
+        created = device_->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(record.state.Out()));
+    }
+
+    if (FAILED(created)) {
+        return FailWith<PipelineHandle>("CreateGraphicsPipelineState", created);
     }
 
     auto reserved = ReserveRetireCapacity(1);
@@ -329,7 +341,7 @@ Result<void> D3D12Device::RejectDrawConstantSize(bool pipelineBound, usize bytes
 
 Result<void> D3D12Device::Reject(const Diagnostic& message) noexcept {
     auto assigned =
-        lastError_.TryAssign(StringView(message.CStr(), platform::CStringLength(message.CStr())));
+        ErrorText().TryAssign(StringView(message.CStr(), platform::CStringLength(message.CStr())));
     (void)assigned;
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
@@ -555,11 +567,18 @@ Result<ComRef<ID3D12RootSignature>> D3D12Device::RootSignatureFor(const Pipeline
         }
     }
 
-    for (const RootSignatureEntry& entry : rootSignatures_) {
-        if (entry.key.Size() == key.Size() &&
-            memcmp(entry.key.Data(), key.Data(), key.Size()) == 0) {
-            return Outcome::Success(entry.signature.Share());
+    const auto findCached = [&]() noexcept -> const RootSignatureEntry* {
+        for (const RootSignatureEntry& entry : rootSignatures_) {
+            if (entry.key.Size() == key.Size() &&
+                memcmp(entry.key.Data(), key.Data(), key.Size()) == 0) {
+                return &entry;
+            }
         }
+
+        return nullptr;
+    };
+    if (const RootSignatureEntry* cached = findCached(); cached != nullptr) {
+        return Outcome::Success(cached->signature.Share());
     }
 
     D3D12_ROOT_SIGNATURE_DESC desc = {};
@@ -570,11 +589,26 @@ Result<ComRef<ID3D12RootSignature>> D3D12Device::RootSignatureFor(const Pipeline
     ComRef<ID3DBlob> blob;
     ComRef<ID3DBlob> errors;
     RootSignatureEntry entry(allocator_);
-    if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.Out(),
-                                           errors.Out())) ||
-        FAILED(device_->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
-                                            IID_PPV_ARGS(entry.signature.Out())))) {
-        return FailWith<ComRef<ID3D12RootSignature>>("root signature creation failed");
+    const char* stage = "D3D12SerializeRootSignature";
+    HRESULT made = S_OK;
+    {
+        PipelineCompileScope compiling(gate_, compiles_);
+        made = D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.Out(),
+                                           errors.Out());
+        if (SUCCEEDED(made)) {
+            stage = "ID3D12Device::CreateRootSignature";
+            made = device_->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                                IID_PPV_ARGS(entry.signature.Out()));
+        }
+    }
+
+    if (FAILED(made)) {
+        return FailWith<ComRef<ID3D12RootSignature>>(stage, made);
+    }
+
+    // 잠금을 놓은 동안 다른 스레드가 같은 배치를 먼저 넣었으면 그것을 쓰고 방금 만든 것은 버린다.
+    if (const RootSignatureEntry* cached = findCached(); cached != nullptr) {
+        return Outcome::Success(cached->signature.Share());
     }
 
     entry.key = Move(key);

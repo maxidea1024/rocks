@@ -45,15 +45,23 @@ bool ChunkedTileBefore(const ChunkedTile& a, const ChunkedTile& b) noexcept {
 
 // tile이 덮는 World 상자다. Recast 축은 (−X, Z, −Y)이고 원점 기준이다.
 Box<double> TileWorldBox(const NavLevelAgent& agent, const NavLevelTile& tile) noexcept {
-    // 연 데이터는 tile 크기와 magic을 이미 검사했다.
-    dtMeshHeader header;
-    memcpy(&header, tile.bytes.Data(), sizeof(header));
+    // 표면만 있는 좌표는 다시 지을 수 있는 높이 전체를 덮는다.
+    float minHeight = agent.minHeight;
+    float maxHeight = agent.maxHeight;
+    if (!tile.bytes.IsEmpty()) {
+        // 연 데이터는 tile 크기와 magic을 이미 검사했다.
+        dtMeshHeader header;
+        memcpy(&header, tile.bytes.Data(), sizeof(header));
+        minHeight = header.bmin[1];
+        maxHeight = header.bmax[1];
+    }
+
     const double width = static_cast<double>(agent.tileWidth);
     const double maxX = agent.origin.x - static_cast<double>(tile.coord.x) * width;
     const double maxY = agent.origin.y - static_cast<double>(tile.coord.y) * width;
     return Box<double>(
-        Vec3d(maxX - width, maxY - width, agent.origin.z + static_cast<double>(header.bmin[1])),
-        Vec3d(maxX, maxY, agent.origin.z + static_cast<double>(header.bmax[1])));
+        Vec3d(maxX - width, maxY - width, agent.origin.z + static_cast<double>(minHeight)),
+        Vec3d(maxX, maxY, agent.origin.z + static_cast<double>(maxHeight)));
 }
 
 // 중심이 든 묶음 칸 번호다.
@@ -73,6 +81,7 @@ navigation::NavLevelAgentHead HeadOf(const NavLevelAgent& agent) noexcept {
     head.tileWidth = agent.tileWidth;
     head.minHeight = agent.minHeight;
     head.maxHeight = agent.maxHeight;
+    head.hasSurfaces = agent.hasSurfaces;
     return head;
 }
 
@@ -261,9 +270,10 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 
         for (usize i = first; i < end; ++i) {
             const NavLevelTile& tile = agent.tiles[tiles[i].tile];
-            if (!writer.I32(tile.coord.x) || !writer.I32(tile.coord.y) || !writer.I32(0) ||
-                !writer.U32(static_cast<uint32>(tile.bytes.Size())) ||
-                !writer.Bytes(tile.bytes.Data(), tile.bytes.Size())) {
+            if (!navigation::WriteLevelDataTile(writer, tile.coord,
+                                                static_cast<uint32>(tile.bytes.Size())) ||
+                !writer.Bytes(tile.bytes.Data(), tile.bytes.Size()) ||
+                !navigation::WriteLevelDataSurface(writer, tile.surface)) {
                 return FailedBytes(ErrorCode::OutOfMemory);
             }
         }
