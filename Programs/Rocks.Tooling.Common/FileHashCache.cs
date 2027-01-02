@@ -20,7 +20,8 @@ public readonly record struct FileStamp(long Size, long ModifiedTicks, string Fi
 /// 소스 스냅샷을 빌드마다 몇 번씩 다시 해시하던 비용). 정체가 같으면 내용도 같다고 본다.
 /// <list type="bullet">
 /// <item>인스턴스마다 따로 기억한다: <see cref="BuildInputs"/>(빌드 입력 — 크기·수정 시각·파일 ID·바뀐 시각), <see cref="SourceSnapshots"/>(빌드 증거의 소스 스냅샷 — 디렉터리
-/// 열거가 주는 크기·수정 시각), <see cref="HeaderMarks"/>(헤더의 표지). 정체 기준이 달라 섞지 않는다.</item>
+/// 열거가 주는 크기·수정 시각), <see cref="HeaderMarks"/>(헤더의 표지),
+/// <see cref="SourceMarks"/>(소스의 첫 #include 앞의 정의). 정체 기준이 달라 섞지 않는다.</item>
 /// <item>해시한 뒤 정체가 바뀌었으면(쓰는 중인 파일) 기억하지 않는다.</item>
 /// <item>방금 쓴 파일도 기억하지 않는다. 파일 시각은 시계의 눈금마다 바뀌므로, 같은 눈금 안에 같은 크기로 다시 쓰면 정체가 그대로다.</item>
 /// <item><see cref="Attach"/>가 정한 파일에 빌드 사이로 남긴다(Docs/Design/UnityBuildPch.ko.md 4.8절). 도는 중의 <see cref="Share"/>와 끝의 <see cref="Save"/>가
@@ -77,6 +78,9 @@ public sealed class FileHashCache
     /// 헤더에 있는 리플렉션 표지의 종류다(<c>ReflectionHeaderScan</c> — Docs/Design/BuildReuse 9.15절). 해시 대신 판정 결과를 담고, 정체에는 판정한 도구도 넣는다.
     /// </summary>
     public static FileHashCache HeaderMarks { get; } = new();
+
+    /// <summary>C++ 소스가 첫 <c>#include</c> 앞에서 매크로를 정의하는지다(Docs/Design/BuildReuse 9.17절). 담는 방식은 <see cref="HeaderMarks"/>와 같다.</summary>
+    public static FileHashCache SourceMarks { get; } = new();
 
     /// <summary>이 프로세스만 다시 읽는 파일(실행마다 새 폴더에 쓰는 메타 stage)의 해시다. 저장하지 않는다.</summary>
     public static FileHashCache Temporaries { get; } = new();
@@ -170,6 +174,7 @@ public sealed class FileHashCache
         BuildInputs.Save();
         SourceSnapshots.Save();
         HeaderMarks.Save();
+        SourceMarks.Save();
     }
 
     // 지금부터 누가 고치면 수정 시각이 반드시 달라지는지다. 내용을 읽기 전에 묻는다.

@@ -97,11 +97,20 @@ public sealed class SourceTreeSnapshot
 
     /// <summary>path(C++ 소스의 절대 경로)가 첫 #include 앞에서 매크로를 정의하는가(<see cref="UnityBuild.DefinesBeforeFirstInclude"/>).</summary>
     internal bool DefinesBeforeFirstInclude(string path) =>
-        definesFirst.GetOrAdd(path, static key => new(() => UnityBuild.DefinesBeforeFirstInclude(File.ReadAllText(key)))).Value;
+        definesFirst.GetOrAdd(path, static key => new(() => FileVerdicts.Of(FileHashCache.SourceMarks, key, Recognizer,
+            static file => UnityBuild.DefinesBeforeFirstInclude(File.ReadAllText(file)) ? Defines : "") == Defines)).Value;
+
+    private const string Defines = "defines";
+
+    // 위의 판정을 하는 코드다. 이 코드가 든 도구를 다시 지으면 기억한 판정을 모두 버린다.
+    private static readonly string Recognizer = FileVerdicts.RecognizerOf(typeof(UnityBuild));
 
     /// <summary>path(파일의 절대 경로)의 크기다.</summary>
     /// <exception cref="FileNotFoundException">파일이 없다.</exception>
-    internal long Length(string path) => lengths.GetOrAdd(path, static key => new(() => new FileInfo(key).Length)).Value;
+    internal long Length(string path) => lengths.GetOrAdd(path, static key => new(() =>
+        PathProbe.TryStat(key, out PathStat stat) && ((FileAttributes)stat.FileAttributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0
+            ? stat.EndOfFile
+            : new FileInfo(key).Length)).Value;
 
     /// <summary>
     /// 계획이 소스마다 차례로 묻는 것을 나란히 읽어 둔다: 모든 sources의 크기와, scanned의 첫 #include 앞의 정의. 답은 바뀌지 않는다 — 읽지 못한

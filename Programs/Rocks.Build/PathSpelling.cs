@@ -60,6 +60,29 @@ public sealed class PathSpelling
     }
 
     /// <summary>
+    /// paths(전체 경로)의 상위 폴더를 모두 나란히 읽어 둔다. 경로 수천 개를 차례로 바꾸기 전에 부르면 폴더마다의 기다림이 쌓이지 않는다
+    /// (<see cref="ParallelReads"/>). 결과는 바뀌지 않는다: 받은 철자가 디스크와 다른 폴더는 여기서 읽은 것을 쓰지 않고 물을 때 읽는다.
+    /// </summary>
+    public void ReadAhead(IEnumerable<string> paths)
+    {
+        var parents = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string path in paths)
+        {
+            for (string? parent = Path.GetDirectoryName(path); parent is not null && parents.Add(parent); parent = Path.GetDirectoryName(parent))
+            {
+            }
+        }
+
+        string[] directories = [.. parents.Where(directory => !listings.ContainsKey(directory))];
+        var names = new HashSet<string>?[directories.Length];
+        ParallelReads.For(directories.Length, index => names[index] = NamesIn(directories[index]));
+        for (int index = 0; index < directories.Length; ++index)
+        {
+            listings[directories[index]] = names[index];
+        }
+    }
+
+    /// <summary>
     /// 빌드 요청의 경로를 모두 디스크 철자로 바꾼다: 루트·출력·SDK 디렉터리, 모듈의 경로 목록, 툴체인의 도구 경로. 모듈의 상대 경로는
     /// 루트 기준으로 푼다(액션 그래프가 푸는 방식과 같다). 풀 수 없는 경로(잘못된 문자 등)는 받은 그대로 두어 뒤 단계가 지금처럼
     /// 알리게 한다.
@@ -80,6 +103,22 @@ public sealed class PathSpelling
             }
         }
 
+        // 차례로 묻기 전에 읽어 둔다. 풀 수 없는 경로는 여기서 넘어가고 Fix가 받은 그대로 둔다.
+        IEnumerable<string> Known(string path)
+        {
+            try
+            {
+                return [Path.GetFullPath(path, root)];
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return [];
+            }
+        }
+
+        spelling.ReadAhead(request.Modules.SelectMany(module => module.Sources.Concat(module.ReflectionSources).Concat(module.IspcSources)
+            .Concat(module.PublicIncludeDirectories).Concat(module.PrivateIncludeDirectories).Concat(module.PrebuiltLibraries)
+            .Concat(module.RedistributableFiles).Concat(module.AdditionalInputs).Concat(module.UnityExclude)).SelectMany(Known));
         string[] FixAll(IReadOnlyList<string> paths) => paths.Select(Fix).ToArray();
         // 도구 경로는 절대 경로일 때만 바꾼다(이름만 준 도구는 PATH에서 찾는다).
         string Tool(string path) => Path.IsPathFullyQualified(path) ? Fix(path) : path;
@@ -167,21 +206,24 @@ public sealed class PathSpelling
             return known;
         }
 
-        HashSet<string>? names = null;
+        HashSet<string>? names = NamesIn(directory);
+        listings[directory] = names;
+        return names;
+    }
+
+    // 폴더 안 항목의 이름들이다. 없거나 읽지 못하면 null이다.
+    private static HashSet<string>? NamesIn(string directory)
+    {
         try
         {
-            if (PathProbe.IsDirectory(directory))
-            {
-                names = Directory.EnumerateFileSystemEntries(directory, "*", ListingOptions).Select(entry => Path.GetFileName(entry))
-                    .ToHashSet(StringComparer.Ordinal);
-            }
+            return PathProbe.IsDirectory(directory)
+                ? Directory.EnumerateFileSystemEntries(directory, "*", ListingOptions).Select(entry => Path.GetFileName(entry))
+                    .ToHashSet(StringComparer.Ordinal)
+                : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            names = null;
+            return null;
         }
-
-        listings[directory] = names;
-        return names;
     }
 }

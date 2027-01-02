@@ -389,6 +389,7 @@ namespace Rocks.Build.Cli
             // 파일 해시를 빌드 사이에 기억한다(Docs/Design/ReflectionHeaderParser.ko.md HP7c — 툴체인·입력 파일 재해시). 작업 사본의 out 하나를 모든 대상이 함께 쓴다.
             FileHashCache.BuildInputs.Attach(Path.Combine(root, "out", ".rocks-file-hashes.json"));
             FileHashCache.HeaderMarks.Attach(Path.Combine(root, "out", ".rocks-header-marks.json"));
+            FileHashCache.SourceMarks.Attach(Path.Combine(root, "out", ".rocks-source-marks.json"));
             phases.Mark("prepare.file-hashes");
             var evidence = await BuildEvidence.StartAsync(root, Path.GetRelativePath(Path.Combine(root, "out"), output), toolchain.Environment,
                 phases: phases, chain: snapshots);

@@ -222,6 +222,33 @@ internal static class ReflectionHeaderScanTests
             SetChangeTime(header, now);
             Check(Count() == 0, "a header written just now is not remembered");
         }
+
+        RememberedDefines(directory, written, Write);
+    }
+
+    // 소스의 첫 #include 앞의 정의도 같은 방식으로 기억한다. 예와 아니오를 모두 기억한다.
+    private static void RememberedDefines(string directory, DateTime written, Action<string, string, DateTime> write)
+    {
+        const string defines = "#define A 1\n#include <a.h>\n";
+        const string plain = "#include <a.h>\n#define A 1\n";
+        foreach ((string name, string text, string rewritten, bool expected) in new[] { ("defines.cpp", defines, plain, true), ("plain.cpp", plain, defines, false) })
+        {
+            string source = Path.Combine(directory, name);
+            bool Defines() => new SourceTreeSnapshot().DefinesBeforeFirstInclude(source);
+            write(source, text, written);
+            if (OperatingSystem.IsWindows() && PathProbe.TryStat(source, out _))
+            {
+                SetChangeTime(source, written);
+                Check(Defines() == expected, "the source is read");
+                using (new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    Check(Defines() == expected, "an unchanged source is not opened");
+                }
+            }
+
+            write(source, rewritten, written);
+            Check(Defines() != expected, "a source rewritten in place with its old time is read again");
+        }
     }
 
     private static void SetChangeTime(string path, DateTime time)

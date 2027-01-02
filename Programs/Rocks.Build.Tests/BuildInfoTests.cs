@@ -1179,6 +1179,15 @@ internal static class BuildInfoTests
         var spelling = new PathSpelling();
         Check(spelling.Resolve(otherCase) == onDisk && spelling.Resolve(Path.Combine(root, "spelling fixture 한글", "inner dir", "file.name.txt")) == onDisk &&
             spelling.Resolve(Path.Combine(root, "SPELLING FIXTURE 한글")) == PathSpelling.OnDisk(fixture), "a shared instance must give the same spellings");
+        // 폴더를 미리 읽어 두어도 같다. 철자가 다른 경로, 없는 경로, 파일 아래의 경로가 섞여 있어도 된다.
+        string[] mixed = [otherCase, file, Path.Combine(root, "SPELLING FIXTURE 한글", "Missing DIR", "New.TXT"), Path.Combine(file, "under a file"), fixture];
+        var ahead = new PathSpelling();
+        ahead.ReadAhead(mixed);
+        foreach (string path in mixed)
+        {
+            Check(ahead.Resolve(path) == PathSpelling.OnDisk(path), "reading folders ahead must not change the spelling: " + ahead.Resolve(path));
+        }
+
         // 링크는 풀지 않는다: 링크를 거친 경로는 링크 이름 아래에 남고 성분의 철자만 바뀐다.
         string link = Path.Combine(root, "Spelling Link");
         if (OperatingSystem.IsWindows())

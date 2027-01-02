@@ -200,30 +200,11 @@ public static class ReflectionHeaderScan
     }
 
     // 표지를 판정하는 코드다. 이 코드가 든 도구를 다시 지으면 기억한 판정을 모두 버린다.
-    private static readonly string Recognizer = string.Join('/', new[] { typeof(ReflectionHeaderScan), typeof(CppSourceText) }
-        .Select(type => type.Module.ModuleVersionId.ToString("N")));
+    private static readonly string Recognizer = FileVerdicts.RecognizerOf(typeof(ReflectionHeaderScan), typeof(CppSourceText));
 
     // path(헤더 파일)의 표지다. 파일 정체와 판정 코드가 기억한 것과 같으면 열지 않는다(Docs/Design/BuildReuse 9.15절).
-    private static HeaderMarks MarksOf(string path) => MarksStamp(path) is FileStamp stamp
-        ? Enum.Parse<HeaderMarks>(FileHashCache.HeaderMarks.Get(path, stamp, static file => ReadMarks(file).ToString("D"), MarksStamp))
-        : ReadMarks(path);
-
-    // 표지의 정체다. 입력 해시의 정체에 바뀐 시각(NTFS의 ChangeTime)을 더한다. 덮어써 복사하거나 수정 시각을 되돌리면 크기·수정 시각·파일 ID가 그대로일 수
-    // 있지만 바뀐 시각은 달라진다. 방금 쓴 파일인지도 이것으로 본다. 이 값을 믿을 수 없으면 null이라 늘 읽는다: 파일을 이름으로 묻지 못하는 호스트,
-    // 링크, 네트워크 드라이브(서버가 지어낸 값일 수 있다), 바뀐 시각이 없는 파일 시스템(FAT).
-    private static FileStamp? MarksStamp(string path)
-    {
-        if (!PathProbe.TryStat(path, out PathStat stat) || ((FileAttributes)stat.FileAttributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0 ||
-            (stat.DeviceCharacteristics & RemoteDevice) != 0 || stat.ChangeTime <= 0 || stat.FileId == 0 || stat.VolumeSerialNumber == 0)
-        {
-            return null;
-        }
-
-        return new(stat.EndOfFile, stat.ChangeTime, FormattableString.Invariant($"{stat.VolumeSerialNumber:x}:{stat.FileId:x}/{stat.LastWriteTime:x}/{Recognizer}"));
-    }
-
-    // FILE_REMOTE_DEVICE(ntifs.h)다.
-    private const uint RemoteDevice = 0x10;
+    private static HeaderMarks MarksOf(string path) =>
+        Enum.Parse<HeaderMarks>(FileVerdicts.Of(FileHashCache.HeaderMarks, path, Recognizer, static file => ReadMarks(file).ToString("D")));
 
     // path(헤더 파일)의 표지를 읽는다. 파일을 byte로 한 번 읽어 두 종류를 함께 판정한다. 표지 낱말(ROCKS_ + 꼬리)이 없으면 문자열로 바꾸지 않는다 —
     // 대부분의 헤더가 여기서 끝난다(no-op 빌드가 모든 헤더를 훑는다, Docs/Design/BuildReuse 9.2절). 낱말이 있으면
