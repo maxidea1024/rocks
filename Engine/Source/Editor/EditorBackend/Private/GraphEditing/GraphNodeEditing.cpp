@@ -1,6 +1,7 @@
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 
 #include "GraphNodeDocument.h"
+#include "GraphNodeProxy.h"
 #include "GraphNodeRecord.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -38,9 +39,6 @@ struct GraphNodeWrite {
 } // namespace detail
 
 namespace {
-
-// 노드 대리 Registry의 문맥 ID다(다른 Registry와 겹치지 않는 고정 값 — "GRNDPRXY").
-constexpr ContextId GraphNodeProxyContext{0x47524e4450525859, 1};
 
 // graph의 node 배치다(없으면 null).
 const nodegraph::NodeLayout* FindGraphNodeLayout(const nodegraph::GraphDocumentLayout& layout,
@@ -179,43 +177,12 @@ Result<void> GraphNodeEditing::Start(DocumentId document, ObjectHandle object) n
     }
 
     auto started = [&]() noexcept -> Result<void> {
-        RegistryOptions options;
-        options.names = assets.Names();
-        auto objects = UniquePtr<ObjectRegistry>::TryMake(allocator_, allocator_, assets.Types(),
-                                                          GraphNodeProxyContext, options);
-        if (!objects) {
-            return Result<void>::Failure(objects.Error());
+        const detail::GraphNodeProxy proxy{objects_, document_, documents_, editCommands_};
+        if (auto opened = proxy.Open(allocator_, assets, graphs_.Documents(), document); !opened) {
+            return opened;
         }
 
-        objects_ = Move(objects.Value());
-        auto made = UniquePtr<detail::GraphNodeDocument>::TryMake(allocator_, allocator_, *objects_,
-                                                                  graphs_.Documents(), document);
-        if (!made) {
-            return Result<void>::Failure(made.Error());
-        }
-
-        document_ = Move(made.Value());
         document_->SetSuggestions(suggestions_);
-        if (auto begun = document_->Start(); !begun) {
-            return begun;
-        }
-
-        auto documents = UniquePtr<EditDocuments>::TryMake(allocator_, allocator_);
-        if (!documents) {
-            return Result<void>::Failure(documents.Error());
-        }
-
-        documents_ = Move(documents.Value());
-        if (auto registered = documents_->Register(*document_); !registered) {
-            return Result<void>::Failure(registered.Error());
-        }
-
-        auto commands = UniquePtr<EditCommands>::TryMake(allocator_, allocator_, *documents_);
-        if (!commands) {
-            return Result<void>::Failure(commands.Error());
-        }
-
-        editCommands_ = Move(commands.Value());
         if (auto added = document_->History().AddListener(*this); !added) {
             return added;
         }
@@ -264,23 +231,7 @@ void GraphNodeEditing::Stop() noexcept {
         document_->History().RemoveListener(*this);
     }
 
-    // 명령(열린 끌기를 되돌린다) → 문서 등록 해제 → 문서(대리 root를 놓는다) → Registry 순이다.
-    editCommands_ = nullptr;
-    if (documents_ != nullptr && document_ != nullptr) {
-        documents_->Unregister(*document_);
-    }
-
-    documents_ = nullptr;
-    document_ = nullptr;
-    if (objects_ != nullptr) {
-        if (auto shut = objects_->Shutdown(objects_->OwnerAccess()); !shut) {
-            Log::Error(LogEditorBackend, "The graph node registry did not shut down ({Error})",
-                       ErrorCodeName(shut.Error()));
-        }
-
-        objects_ = nullptr;
-    }
-
+    detail::GraphNodeProxy{objects_, document_, documents_, editCommands_}.Close();
     nodes_.Clear();
     pending_ = false;
 }
