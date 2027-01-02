@@ -104,6 +104,19 @@ TEST(WorldIntegration_RenderSceneHeterogeneousVolumes) {
           -1);
     rig.connection->Commit(true);
 
+    // custom primitive data는 값 교체로 간다(58.7절).
+    REQUIRE(rig.world->With<HeterogeneousVolumeComponent>(
+        volume, [](HeterogeneousVolumeComponent& value) noexcept {
+            return value.SetCustomPrimitiveDataFloat(2, 0.75f).IsOk();
+        }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.heterogeneousVolumeRemoves.IsEmpty());
+    REQUIRE(frame.packets[0].changes.heterogeneousVolumeUpdates.Size() == 1);
+    const float (&custom)[render::RenderMaxCustomPrimitiveData] =
+        frame.packets[0].changes.heterogeneousVolumeUpdates[0].desc.customPrimitiveData;
+    CHECK(custom[1] == 0.0f && custom[2] == 0.75f && custom[3] == 0.0f);
+    rig.connection->Commit(true);
+
     // 속성이 바뀌면 다시 만든다(UE MarkRenderStateDirty — 제거 + 추가).
     REQUIRE(rig.world->With<HeterogeneousVolumeComponent>(
         volume, [](HeterogeneousVolumeComponent& value) noexcept {

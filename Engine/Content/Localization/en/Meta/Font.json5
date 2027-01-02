@@ -172,10 +172,6 @@
       "source": "Replace the distance field mode the platform chose, for this face only.",
       "context": "rocks::FontDistanceFieldSettings::overrideModes Help"
     },
-    "3ba629ac-3714-0607-14ac-2e1bb91185e0": {
-      "source": "Font",
-      "context": "Category Font"
-    },
     "3bf21973-e415-18c5-e216-ca9729c8e5ad": {
       "source": "Bold",
       "context": "rocks::PrebakedFontImportOptions::bold DisplayName"

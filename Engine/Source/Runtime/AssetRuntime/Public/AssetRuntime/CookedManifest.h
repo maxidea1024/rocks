@@ -58,10 +58,11 @@ inline constexpr StringView CookedTextDirectoryName = "Localization";
 inline constexpr uint32 CookedManifestMaxBundles = 256;
 
 // bundle 하나의 구성원 수 상한이다(의존 상한과 같다 — 구성원은 그 항목의 의존 대상이다).
-inline constexpr uint32 CookedManifestMaxBundleMembers = 65536;
+inline constexpr uint32 CookedManifestMaxBundleMembers = 131072;
 
-// 항목당 런타임 의존 수 상한이다.
-inline constexpr uint32 CookedManifestMaxDependencies = 65536;
+// 항목당 런타임 의존 수 상한이다. 큰 레벨이 셀마다 만든 HLOD 에셋을 모두 가리킬 수 있게 정했다
+// (Docs/Design/AssetSystem 10.1절 3, object import 상한과 같다).
+inline constexpr uint32 CookedManifestMaxDependencies = 131072;
 
 // 경로 힌트(논리 경로 — AS 4.2절) byte 상한이다.
 inline constexpr uint32 CookedManifestMaxPathBytes = 256;

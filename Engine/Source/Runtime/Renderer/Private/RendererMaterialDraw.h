@@ -12,6 +12,7 @@
 #include <Graphics/DeviceTypes.h>
 #include <Graphics/PipelineState.h>
 #include <Graphics/ShaderBindings.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderResourceMap.h>
@@ -211,6 +212,13 @@ struct MaterialDraw {
     const ShaderResourceMap* passMap = nullptr;
     graphics::ConstantBufferHandle constants;
     uint32 constantSlots[MaterialStageCount] = {};
+    // 파라미터 컬렉션의 상수 블록과 단계 자리다(MaterialSystem 9.9절).
+    graphics::ConstantBufferHandle collections[material::MaxMaterialCollections];
+    uint32 collectionSlots[material::MaxMaterialCollections][MaterialStageCount] = {
+        {NoMaterialBindingSlot, NoMaterialBindingSlot},
+        {NoMaterialBindingSlot, NoMaterialBindingSlot}};
+    static_assert(material::MaxMaterialCollections == 2 && MaterialStageCount == 2,
+                  "every collection slot starts as the none marker");
     uint32 sharedWrapSlots[MaterialStageCount] = {};
     uint32 sharedClampSlots[MaterialStageCount] = {};
     const MaterialTextureBinding* textures = nullptr;

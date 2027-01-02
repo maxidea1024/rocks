@@ -26,7 +26,9 @@ constexpr double DiagnosticsNanosecondsPerSecond = 1e9;
 constexpr double DiagnosticsBitsPerByte = 8.0;
 constexpr double DiagnosticsBitsPerKilobit = 1000.0;
 constexpr uint64 DiagnosticsNanosecondsPerMinute = 60'000'000'000;
+#if ROCKS_WITH_NET_SIMULATION
 constexpr uint64 FreezeNanosecondsPerMillisecond = 1'000'000;
+#endif
 // ring이 꺼진 연결을 연속 캡처할 때 잠시 켜는 크기다. tick마다 비우므로 한 tick 치면 된다.
 constexpr usize SessionRingBytes = usize{256} << 10;
 constexpr usize AddressTextBytes = 96;
@@ -120,6 +122,7 @@ Result<void> AppendEvents(StringBuilderBase& out, const NetConnectionEventLog& e
     return Result<void>::Success();
 }
 
+#if ROCKS_WITH_NET_SIMULATION
 Result<void> AppendConditions(StringBuilderBase& out,
                               const NetSimulationConditions& conditions) noexcept {
     static constexpr const char* Directions[] = {"both", "in", "out"};
@@ -131,6 +134,7 @@ Result<void> AppendConditions(StringBuilderBase& out,
         conditions.rateLimitBytesPerSecond, Directions[static_cast<usize>(conditions.direction)],
         conditions.blocked ? " blocked" : "");
 }
+#endif
 
 bool HasAreaPrefix(StringView name, StringView area) noexcept {
     constexpr StringView Root("net.");

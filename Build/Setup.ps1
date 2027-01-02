@@ -573,6 +573,42 @@ function Get-RocksIspcStatus {
     return New-RocksStatus $true "$version at $configured"
 }
 
+# The newest Windows SDK installer registered on this computer (Visual Studio or the standalone SDK put it there), or $null. It can add
+# features to that SDK; winget would refuse, because the SDK itself is installed already.
+function Get-RocksSdkInstaller {
+    $keys = @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $found = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object {
+            $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like 'Windows Software Development Kit - *' -and
+            $_.PSObject.Properties['BundleCachePath'] -and (Test-Path -LiteralPath $_.BundleCachePath -PathType Leaf) })
+    return Select-RocksFirst ($found | Sort-Object { [version] $_.DisplayVersion } -Descending | ForEach-Object { $_.BundleCachePath })
+}
+
+# cdb.exe opens the crash dumps in the native tests (/t:Test fails without it). The tests look in the same two places (DebuggerProgram.cs).
+function Get-RocksDebuggerStatus([string] $Configured = (Get-RocksEnvironmentValue 'ROCKS_CDB')) {
+    $install = {
+        $features = @('/features', 'OptionId.WindowsDesktopDebuggers', '/quiet', '/norestart')
+        $installer = Get-RocksSdkInstaller
+        if (-not $installer) {
+            Install-RocksWinget 'Microsoft.WindowsSDK.10.0.26100' '' ($features -join ' ')
+            return
+        }
+
+        # The installer needs administrator rights; Windows asks for them.
+        $process = Start-Process -FilePath $installer -ArgumentList $features -Verb RunAs -Wait -PassThru
+        if (@(0, 3010) -notcontains $process.ExitCode) {
+            throw "the Windows SDK installer failed with exit code $($process.ExitCode). Next: open Installed apps, choose Modify for the Windows Software Development Kit, and select Debugging Tools for Windows."
+        }
+    }
+    if ($Configured) {
+        if (Test-Path -LiteralPath $Configured -PathType Leaf) { return New-RocksStatus $true $Configured }
+        return New-RocksStatus $false "ROCKS_CDB points to a missing file: $Configured" $null 'Set ROCKS_CDB to an existing cdb.exe or remove it, then run Setup again.'
+    }
+
+    $default = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64\cdb.exe'
+    if (Test-Path -LiteralPath $default -PathType Leaf) { return New-RocksStatus $true $default }
+    return New-RocksStatus $false "cdb.exe is not installed; the crash tests need it. $(Format-RocksDownload 196)" $install
+}
+
 function Get-RocksAndroidStatus {
     $version = (Get-RocksToolchainTable).android.ndk.version
     $sdk = @((Get-RocksEnvironmentValue 'ANDROID_HOME'), (Get-RocksEnvironmentValue 'ANDROID_SDK_ROOT')) | Where-Object { $_ } | Select-Object -First 1
@@ -887,6 +923,15 @@ function Invoke-RocksSelfTest {
     Assert-Rocks ((ConvertTo-RocksArgument 'a"b') -eq '"a\"b"') 'argument: quote'
     Assert-Rocks ((ConvertTo-RocksArgument '') -eq '""') 'argument: empty'
 
+    # Setup and the crash tests must look for cdb.exe in the same places, or Setup would say OK and the tests would still fail.
+    $finder = Get-Content -LiteralPath (Join-Path $RocksRoot 'Programs\Rocks.ToolTests\DebuggerProgram.cs') -Raw
+    Assert-Rocks ($finder -match '"ROCKS_CDB"' -and $finder -match '"Windows Kits", "10", "Debuggers", "x64", "cdb\.exe"') 'debugger: the crash tests look in the same places'
+    $installer = Get-RocksSdkInstaller
+    Assert-Rocks ($null -eq $installer -or (Split-Path -Leaf $installer) -eq 'winsdksetup.exe') "debugger: the registered SDK installer is winsdksetup.exe ($installer)"
+    $status = Get-RocksDebuggerStatus "${free}:\gone\cdb.exe"
+    Assert-Rocks (-not $status.Ok -and $null -eq $status.Install -and $status.Detail -match 'ROCKS_CDB points to a missing file') 'debugger: a wrong ROCKS_CDB is reported, not installed over'
+    Assert-Rocks ((Get-RocksDebuggerStatus "$system\cmd.exe").Ok) 'debugger: ROCKS_CDB wins over the default place'
+
     # The amount shown before the question comes from the manifests; the build CLI reports the same exit code Setup looks for.
     Assert-Rocks ((Get-RocksThirdPartyLimit) -gt 0) 'third-party: the manifests give a download size'
     Assert-Rocks ((Format-RocksDownload 598) -eq '598 MB to download (about 1 min at 100 Mbit/s)') 'third-party: download text'
@@ -976,7 +1021,8 @@ $steps += @(
     @{ Name = 'C++ build tools'; Check = { Get-RocksBuildToolsStatus } },
     @{ Name = 'LLVM'; Check = { Get-RocksLlvmStatus } },
     @{ Name = 'clang-format'; Check = { Get-RocksClangFormatStatus } },
-    @{ Name = 'ISPC'; Check = { Get-RocksIspcStatus } })
+    @{ Name = 'ISPC'; Check = { Get-RocksIspcStatus } },
+    @{ Name = 'Debugger'; Check = { Get-RocksDebuggerStatus } })
 if ($Android) { $steps += @{ Name = 'Android NDK'; Check = { Get-RocksAndroidStatus } } }
 # These two run the build tools, so they come after everything the tools need.
 $steps += @{ Name = 'Third-party'; Check = { Get-RocksThirdPartyStatus } }

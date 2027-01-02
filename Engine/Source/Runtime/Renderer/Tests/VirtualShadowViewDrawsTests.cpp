@@ -648,6 +648,31 @@ TEST(VirtualShadowSceneState_TerrainLods) {
     CHECK(quiet());
 }
 
+// custom primitive data는 깊이가 머티리얼을 읽는 지형만 상자를 낸다. 모양이 그대로라고 정한 지형은
+// 내지 않는다(Renderer 58.6절).
+TEST(VirtualShadowSceneState_TerrainCustomPrimitiveData) {
+    ViewDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId plain[] = {DrawMaterialId};
+    const RenderMaterialId masked[] = {PolyteSceneBench::MaskedId};
+    RenderTerrainAdd adds[] = {TerrainOf(0, plain), TerrainOf(1, masked), TerrainOf(2, masked)};
+    adds[2].desc.shadowCacheBehavior = RenderShadowCacheBehavior::Rigid;
+    REQUIRE(bench.AddTerrains(adds));
+    TerrainStateBench states(bench);
+    const VirtualShadowSceneState& state = states.state;
+    REQUIRE(states.Update() && state.Changes().Size() == 3);
+    const float values[] = {0.5f};
+    const RenderTerrainCustomPrimitiveDataUpdate updates[] = {
+        {Terrain(0), values}, {Terrain(1), values}, {Terrain(2), values}};
+    SceneChangeList changes;
+    changes.terrainCustomPrimitiveDataUpdates = updates;
+    REQUIRE(bench.Apply(changes) && bench.FinishUpload() && states.Update());
+    REQUIRE(state.Changes().Size() == 1);
+    CHECK(state.Changes()[0].center == adds[1].desc.bounds.origin);
+    REQUIRE(bench.Apply(changes) && bench.FinishUpload() && states.Update());
+    CHECK(state.Changes().IsEmpty());
+}
+
 // 지형은 모양이나 머티리얼이 바뀔 때만 상자를 낸다. 상자가 그대로면 하나, 옮기면 옛 것과 새 것이다.
 TEST(VirtualShadowSceneState_TerrainChanges) {
     ViewDrawsBench bench;

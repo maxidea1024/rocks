@@ -27,6 +27,9 @@ public:
     virtual void RemoveEffect(ObjectHandle component) noexcept = 0;
     // 컴포넌트 변환이 바뀌었다(다음 packet에 이동).
     virtual void MarkTransformDirty(ObjectHandle component) noexcept = 0;
+    // 컴포넌트의 custom primitive data가 바뀌었다(다음 packet에 지금 값 — Docs/Design/Renderer
+    // 58.7절).
+    virtual void MarkCustomPrimitiveDataDirty(ObjectHandle component) noexcept = 0;
     // 무리 tick이 끝났다(phase 끝 — 장면 표현이 tick한 효과를 찾는다).
     virtual void OnInstancesTicked() noexcept = 0;
     // 효과 하나만 tick했다(solo tick·전진 뒤 — 그 효과만 본다). component는 이미 사라졌을 수 있다

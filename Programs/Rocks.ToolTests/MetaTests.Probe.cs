@@ -109,7 +109,7 @@ internal static partial class MetaTests
             }
 
             arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
-            var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
+            var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, TimeLimit: ProbeTimeLimit));
             LastStdErr = result.StdErr;
             if (expectedCode is null)
             {
@@ -175,7 +175,7 @@ internal static partial class MetaTests
                 }
 
                 arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
-                return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
+                return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, TimeLimit: ProbeTimeLimit));
             }
 
             bool ValidationLeaked() => Directory.EnumerateDirectories(temporary.Root, ".rocks-meta-validation-*").Any();
@@ -244,7 +244,7 @@ internal static partial class MetaTests
                 }
 
                 arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
-                return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
+                return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, TimeLimit: ProbeTimeLimit));
             }
 
             var valid = await Run(aliasInput, MetaCompilerArguments.OutputRoot(temporary.Root), real);
@@ -286,7 +286,7 @@ internal static partial class MetaTests
             }
 
             arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
-            var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
+            var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, TimeLimit: ProbeTimeLimit));
             Verify.That(result.ExitCode != 0, "throwing constructor was accepted");
             Verify.Contains("RMC3000", result.StdErr, "generated contract failure");
             Verify.Contains("diagnostic references CLASS a::Thing", result.StdErr, "qualified class reference");
@@ -337,7 +337,7 @@ internal static partial class MetaTests
                 }
 
                 arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
-                var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
+                var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, TimeLimit: ProbeTimeLimit));
                 Verify.That(result.ExitCode != 0, "invalid nested declaration was accepted");
                 Verify.Contains($"{bad}:{line}: error RMC2000".Replace('\\', '/'), result.StdErr.Replace('\\', '/'), "nested source file and physical line");
                 Verify.Contains("hint:", result.StdErr, "nested declaration correction guidance");
@@ -372,7 +372,7 @@ internal static partial class MetaTests
             arguments.AddRange(options.ClangArguments);
             // 타깃 매크로는 시험이 정한다(메타 컴파일러와 같이 — 기본은 에디터 조합).
             arguments.AddRange(TargetMacroArguments.Of(editor));
-            return await ProcessRunner.RunAsync(new(compiler, arguments, options.Root, environment, Timeout: ProbeTimeout));
+            return await ProcessRunner.RunAsync(new(compiler, arguments, options.Root, environment, TimeLimit: ProbeTimeLimit));
         }
 
         public async Task RejectAsync(string source, string code, string reason, IReadOnlyList<string>? extra = null)

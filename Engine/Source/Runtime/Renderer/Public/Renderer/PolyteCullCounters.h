@@ -62,10 +62,12 @@ inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::Pixe
 ROCKS_RENDERER_API PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept;
 
 // 넘친 목록을 담길 때까지 두 배씩 늘린 용량이다. settings의 상한에서 멈춘다. overflow는 상한에서도
-// 담기지 않는 목록이 있는가다.
+// 담기지 않는 culling 목록이 있는가이고, dicingOverflow는 변위 표면을 나눈 목록(patch, 작은
+// 삼각형)이 그런가다.
 struct PolyteCullGrowth {
     PolyteCullCapacity capacity;
     bool overflow = false;
+    bool dicingOverflow = false;
 };
 
 // 사용 예:

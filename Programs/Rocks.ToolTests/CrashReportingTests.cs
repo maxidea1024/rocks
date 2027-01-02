@@ -378,10 +378,7 @@ internal static partial class CrashReportingTests
         // 고정 cdb 명령(설계 17절)으로 덤프를 열고 stack에 실패 함수가 있는지, private PDB로 해석되는지 본다.
         async Task VerifyDebugger(string dump, string frame, string mode)
         {
-            string cdb = Environment.GetEnvironmentVariable("ROCKS_CDB")
-                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Windows Kits", "10", "Debuggers", "x64",
-                    "cdb.exe");
-            Verify.That(File.Exists(cdb), "cdb.exe is required for crash dump verification (Windows Kits 10 Debuggers): " + cdb);
+            string cdb = DebuggerProgram.Find();
             string bin = Path.GetDirectoryName(executable)!;
             // Modular면 probe 함수는 호스트 공유 라이브러리 안에 있다. cdb는 이미지 이름의 식별자가 아닌 글자를 '_'로 바꿔 모듈 이름으로
             // 쓴다(FoundationModular-FoundationTests-Windows-Debug.dll → FoundationModular_FoundationTests_Windows_Debug — BuildTargets BS8d6).
@@ -798,12 +795,9 @@ internal static partial class CrashReportingTests
         }
 
         // 디버거 정책(설계 13.1절)을 cdb로 실제로 띄워 확인한다. probe는 cdb 아래에서 돈다(첫 번째 기회 접근 위반은 디버거가 넘긴다).
-        string cdbPath = Environment.GetEnvironmentVariable("ROCKS_CDB")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Windows Kits", "10", "Debuggers", "x64", "cdb.exe");
-
         async Task<(int ExitCode, string Output)> RunUnderDebugger(string mode, string directory, string commands, bool forceReport)
         {
-            Verify.That(File.Exists(cdbPath), "cdb.exe is required for the debugger policy tests: " + cdbPath);
+            string cdbPath = DebuggerProgram.Find();
             string bin = Path.GetDirectoryName(executable)!;
             var start = new ProcessStartInfo(cdbPath)
             {

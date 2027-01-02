@@ -1,5 +1,6 @@
 #include "../Fingerprint/BakeFingerprints.h"
 #include "BakeTargetLevelLess.h"
+#include "ExtractInstanceSurface.h"
 #include "ExtractState.h"
 #include "ExtractSurfaceKeys.h"
 #include "SkyCaptureKey.h"
@@ -449,7 +450,17 @@ private:
         const usize sections = mesh.lods[record.lod].sections.Size();
         const uint32 first = scene.instances[number].firstMaterial;
         for (usize section = 0; section < sections; ++section) {
-            writer.WriteDigest(state_.materials[scene.instanceMaterials[first + section]].digest);
+            const MaterialRecord& material =
+                state_.materials[scene.instanceMaterials[first + section]];
+            writer.WriteDigest(material.digest);
+            // 읽는 값만 쓴다. 읽지 않는 물체의 지문은 값과 관계없이 그대로다.
+            uint64 reads = CustomPrimitiveDataReadsOf(state_, material);
+            if (material.skyMaterial != NoSkyMaterial) {
+                reads |=
+                    CustomPrimitiveDataReadsOf(state_, state_.skyMaterials[material.skyMaterial]);
+            }
+
+            WriteCustomPrimitiveData(writer, reads, component.customPrimitiveData);
         }
 
         // 물체 경계를 읽는 머티리얼의 결과가 확장을 따른다. 확장이 없는 메시는 적지 않아, 이 값이

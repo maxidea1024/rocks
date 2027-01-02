@@ -208,6 +208,9 @@
 | DLSS를 켜면 매끈한 구름이나 하늘에 8픽셀 간격의 옅은 격자가 보인다 | 7.110 |
 | 가상 그림자 자기 시험이 그림은 맞는데 실패한다 | 7.112 |
 | D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다 | 7.113 |
+| 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다 | 7.115 |
+| 나무가 많은 곳으로 가면 몇 초 멈췄다가 `DXGI_ERROR_DEVICE_HUNG`으로 끝난다 | 7.117 |
+| 카메라를 낮추면 먼 지형이 통째로 사라진다(`Polyte culling lists are full`) | 7.118 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1611,6 +1614,45 @@
 - **고침:** `D3D11Device::ClearWritableBufferView`가 지우기 앞에 그 view의 `DiscardView`를 부른다. 어차피 모두 덮어쓰는 범위이고, view 밖의 값은 남는다.
 - **확인:** RTX 3070 Ti, 드라이버 32.0.15.6094(2027-01-02)에서 즉시와 지연 context, raw와 R32Uint view가 모두 같았다. 시험은 Sandbox `--self-test --self-test-device=d3d11`의 "a clear through a larger view after a smaller one fills the whole larger view"다. WARP에서는 결함이 없어 하드웨어에서 돌려야 잡힌다.
 - **찾는 법:** 버퍼를 이어 쓰지 않게 했을 때만 맞으면 지우기를 의심한다. 그 지우기를 `UpdateSubresource`로 바꿔 맞아지면 이 결함이다.
+
+### 7.114 경로 추적을 켜면 메시가 모두 사라지고 `CapacityExceeded` 오류가 쏟아진다
+
+- **증상:** D3D12에서 하늘과 구름만 남는다. 로그에 `Ray hit lists could not be cleared (CapacityExceeded)`가 프레임마다 수십 줄 찍힌다.
+- **원인:** 경로 추적은 튕길 때마다 머티리얼 묶음 수만큼 dispatch를 한다. 그 table들이 기록 하나의 shader-visible descriptor ring(131,072칸)을 다 썼고, 장치는 그 뒤의 그리기와 dispatch를 경고 한 번만 남기고 버렸다.
+- **고침:** ring이 모자라면 새 descriptor heap으로 갈아탄다(`D3D12Device::SwitchOnlineHeap`, RenderBase 9.11절). 얼마나 썼는지는 장치를 닫을 때의 로그 `D3D12 used up to N shader-visible descriptors in one recording`에 있다.
+
+### 7.115 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다
+
+- **증상:** Windows에서 `/t:Test`의 네이티브 하니스가 `Native.Crash.*` 32개를 실패로 알린다. 네이티브 시험과 `self` 검사는 통과한다.
+- **원인:** Debugging Tools for Windows가 없다. Visual Studio가 까는 Windows SDK에는 이 기능이 들어 있지 않다.
+- **고침:** `Setup.bat`을 다시 실행한다. Windows SDK 설치 프로그램으로 이 기능만 더하며(196 MB), 관리자 권한을 묻는 창이 뜬다. 다른 자리의 `cdb.exe`를 쓰려면 `ROCKS_CDB`에 그 경로를 적는다.
+- **확인:** 새 컴퓨터에서 설치한 뒤 크래시 시험 50개가 모두 통과했다(2027-01-02).
+- **스펙:** [설치 마법사 2절](../Design/SetupWizard.ko.md)
+
+### 7.116 BC1·BC3 텍스처의 초록이 CPU로 셈한 값과 몇 단계 다르다
+
+- **증상:** 쿠킹한 텍스처나 글꼴 페이지를 CPU 기준과 견주는 시험이 NVIDIA GPU에서만 실패한다. 초록만 3단계쯤 다르고(기대 58에 55) 세 그래픽 API가 같은 값을 낸다.
+- **원인:** 결함이 아니다. D3D 명세는 색 블록의 끝점 사이 색에 구현 오차를 허용하고, NVIDIA GPU는 초록을 1/3이 아니라 (80 + 1/4)/256으로 섞는다. 끝점이 멀수록 차이가 커서 초록 범위의 2%쯤 된다.
+- **고침:** 허용 차를 넓히지 않는다. 기준을 D3D 식과 NVIDIA 식으로 셈해(Sandbox `NvidiaColorBlock.h`) 그 가운데 하나와 맞는지 본다. 글꼴 장면은 페이지 전체가 한 식과 맞아야 한다.
+- **찾는 법:** 어긋난 texel의 블록에서 끝점을 꺼내 두 식으로 풀어 본다. 한 색 블록이나 끝점 texel에서도 다르면 이 경우가 아니다.
+
+### 7.117 나무가 많은 곳으로 가면 몇 초 멈췄다가 `DXGI_ERROR_DEVICE_HUNG`으로 끝난다
+
+- **증상:** 나무가 빽빽한 골짜기로 가면 화면이 멈추고 장치를 잃는다. 로그에서 바로 앞줄은 `Render scene captures 1 reflection captures`다.
+- **조건:** 반사 캡처 액터가 있고, 장면에 Polyte 메시가 많다. 대체 메시를 줄이지 않았다(`fallbackPercentTriangles` 1, 기본값).
+- **원인:** 반사 캡처를 Forward+로 찍었다. Polyte는 Deferred에서만 그리므로 캡처는 대체 메시를 그렸다. 나무 약 52만 그루의 여섯 면이 삼각형 약 1.26조 개다. 드라이버는 몇 초 넘게 끝나지 않는 GPU를 다시 시작한다.
+- **확인한 방법:** 캡처 액터만 숨기고 같은 자리를 520프레임 그렸더니 오류가 없었다. 멈춘 실행 때는 다른 시험이 GPU를 함께 썼고 이 실행 때는 아니었다. 삼각형 수는 로그의 인스턴스 수와 메시의 삼각형 수로 셈했다.
+- **고침:** 장면에 Polyte가 있으면 캡처를 Deferred로 찍는다(`ReflectionCaptureRenderPath`). Polyte의 루트 page가 다 올라올 때까지 캡처를 미룬다. 그동안은 `Reflection captures wait for the scene to load` 줄에 기다리는 Polyte 메시의 수가 나온다. Polyte를 쓰지 못하는 메시가 너무 많으면 `Captures draw up to … million triangles` 경고가 나온다. 그때는 Polyte를 켜거나, 대체 메시를 줄이거나, 그리는 거리를 줄인다.
+- **아니었던 것:** Polyte의 변위(tessellation)와 가상 그림자. 둘 다 켠 채 캡처만 숨겼을 때 멈추지 않았다.
+- **스펙:** [Renderer 30.3절](../Design/Renderer/30-RS7Design/30.03-ReflectionCapture.ko.md)
+
+### 7.118 카메라를 낮추면 먼 지형이 통째로 사라진다
+
+- **증상:** 변위를 쓰는 지형에서 카메라를 길가까지 낮추면 호수 건너편 산이 통째로 보이지 않는다. 로그에 `Polyte culling lists are full`이 나오고 patch와 작은 삼각형의 수가 상한(1,048,576과 8,388,608)을 넘는다.
+- **원인:** 변위 표면을 나눈 목록이 넘쳤다. 넘치면 뒤에 오는 표면을 넣지 못해 그 표면이 통째로 빠진다.
+- **고침:** 목록이 차기 전에 작은 삼각형을 키운다(`PolyteDicingQuality`). 그때 `Displaced Polyte surfaces need … patches` 경고가 한 번 나온다. 표면이 빠지지는 않지만 변위의 결이 성겨진다. 제 모양으로 보려면 머티리얼에서 변위를 거리로 없애거나(fade), `render.polyte.dicing_rate`나 두 상한을 올린다.
+- **아직 확인하지 않은 것:** 고친 판으로 같은 자리를 찍은 화면.
+- **스펙:** [Polyte 9.4.1절](../Design/Polyte/09-Displacement.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

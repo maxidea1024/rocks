@@ -143,7 +143,8 @@ public:
         shellBusy_ = busy;
     }
 
-    // 켜져 있고 마감 warningSeconds 안인지다(화면 알림용).
+    // 켜져 있고 마감 warningSeconds 안이며 쓸 것이 있는지다(화면 알림용 — UE CanAutoSave). 고친
+    // 것이 없거나 모두 지난 사본 그대로면 알릴 것이 없다.
     bool IsWarningDue(DateTime now) const noexcept;
     // 켜져 있고 마감이 지났거나 RequestNow를 받았는지다(다음 Tick이 쓰기를 시도한다 — 셸이 비싼
     // 바쁨 판정을 이때만 한다, 32장 개정 7). Start 전·Shutdown 뒤는 거짓이다.
@@ -221,6 +222,19 @@ public:
     const AutosaveEntry* FindEntry(AssetId id) const noexcept;
 
 private:
+    // dirty 패키지 하나를 자동 저장이 어떻게 다루는지다.
+    struct Target {
+        // 레벨 사본을 쓰는 참여자다(에셋이면 없다).
+        AutosaveParticipant* owner = nullptr;
+        // 쓰지 않는 까닭이다(Info 한 번). 설정으로 빼는 것은 까닭 없이 wanted만 거짓이다.
+        StringView skipped;
+        bool wanted = false;
+    };
+
+    // info를 쓸지 정한다. 오류: 대표 에셋 조회 오류.
+    Result<Target> FindTarget(const EditorPackageInfo& info) const noexcept;
+    // 사본이 없거나 낡은 쓸 패키지가 하나라도 있는지다. 정하지 못한 패키지는 있는 것으로 본다.
+    bool HasWork() const noexcept;
     // 표 파일을 읽는다(없으면 exists 거짓). 오류: 상한 초과 CorruptData, IO, 할당 실패.
     Result<void> ReadTableFile(Array<uint8>& bytes, bool& exists) const noexcept;
     // 표 byte를 검증해 entries(id 순, carried), 항목마다 pending 표지(entries와 같은 순서),

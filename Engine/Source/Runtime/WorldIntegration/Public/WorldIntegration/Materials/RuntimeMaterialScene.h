@@ -62,6 +62,8 @@ public:
     RuntimeMaterialParameterState
     FindParameter(const SceneMaterialRef& material, Name parameter,
                   RuntimeMaterialValueKind kind) const noexcept override;
+    Result<uint32> FindPrimitiveDataIndex(const SceneMaterialRef& material, Name parameter,
+                                          RuntimeMaterialValueKind kind) const noexcept override;
 
 private:
     // 값을 적기 전에 볼 결과다. 적을지와 그대로 돌려줄 결과를 정한다.

@@ -139,6 +139,7 @@ public static class MetadataRunner
         var keptDescriptors = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(PathComparer);
         // 건너뛴 모듈의 게시본을 stage로 옮기는 일이다. MetaCompiler를 돌릴 모듈이 처음 쓸 때 한 번만 돈다.
         var stageCopies = new Dictionary<string, Lazy<bool>>(StringComparer.Ordinal);
+        HostTools.Require(compilerTool);
         string? toolId = session?.Records == true ? session.ToolId(compilerTool) : null;
         // 앞단 모드(Docs/Design/ReflectionHeaderParser.ko.md HP5 — ROCKS_META_FRONTEND). shadow는 clang 출력을 게시하고 새 앞단 출력과 대조한다.
         // 검증(test 명령)은 shadow가 기본이다(HPD15 — 로컬 검증 체인이 clang 검사를 유지한다).

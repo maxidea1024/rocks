@@ -323,6 +323,35 @@ TEST(AgentChatClaude_TellsWhatWentWrong) {
     CHECK(!scene.link.running);
 }
 
+// 로그인이 끝난 프로그램은 오류를 답처럼 한 번, 차례의 끝으로 한 번 보낸다(2.1.358의 글). 안내는
+// 하나이고 로그인 안내다.
+TEST(AgentChatClaude_TellsAnExpiredSignInOnce) {
+    ChatScene scene(false);
+    REQUIRE(Start(scene, "hi"));
+    const usize before = scene.chat.Entries().Size();
+    REQUIRE(scene.Hear(
+        R"({"type":"assistant","error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate"}]}})"));
+    CHECK(scene.chat.Entries().Size() == before);
+    REQUIRE(scene.Hear(
+        R"({"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate"})"));
+    CHECK(scene.chat.Entries().Size() == before + 1);
+    CHECK(scene.Last().fault == AgentChatFault::SignIn);
+    CHECK(scene.Last().text.View() == "Failed to authenticate");
+    CHECK(!scene.link.running);
+}
+
+// 오류 뒤에 진짜 답이 오면 차례는 실패가 아니다.
+TEST(AgentChatClaude_ForgetsAnErrorItGotOver) {
+    ChatScene scene(false);
+    REQUIRE(Start(scene, "hi"));
+    REQUIRE(scene.Hear(
+        R"({"type":"assistant","error":"server_error","message":{"role":"assistant","content":[{"type":"text","text":"Overloaded"}]}})"));
+    REQUIRE(scene.Hear(
+        R"({"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done"}]}})"));
+    REQUIRE(scene.Hear(R"({"type":"result","subtype":"success","result":"Done"})"));
+    CHECK(scene.chat.Turns()[0].state == AgentChatTurnState::Completed);
+}
+
 TEST(AgentChatClaude_BypassNeedsNewProgram) {
     ChatScene scene(false);
     REQUIRE(Start(scene, "hi"));

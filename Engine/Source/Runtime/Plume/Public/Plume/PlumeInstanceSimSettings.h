@@ -4,12 +4,14 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Transform.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Object/AssetId.h>
 #include <Plume/PlumeSimUserParameter.h>
 
 namespace rocks {
 
 class IPlumeInstanceOwner;
+class PlumeCollectionStore;
 class PlumePortRuntime;
 
 // 시스템 인스턴스 하나의 실행 설정이다(Docs/Design/Plume/08-Simulation/
@@ -37,6 +39,13 @@ class PlumePortRuntime;
 //   길이다. 인스턴스 수명 동안 바뀌지 않는다(묶음을 옮기거나 ReInit해도 그대로). 바깥이 없으면
 //   null·0이다(PlumeSimulationHost 시험·도구). World 효과는 PlumeWorldSubsystem::AddEffect가
 //   채운다.
+// - collections: 형식 컬렉션 표(PlumeCompiledSystemData::collections) 차례의 값
+// 저장소다(Docs/Design/
+//   Plume/12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.6절 — 해석 순서는
+//   효과 쪽이 정한다). 형식에 컬렉션 표가 있는데 수가 다르거나(빔 포함) null이 있으면
+//   InvalidArgument다(조용한 0 금지). 저장소 레이아웃 asset이 형식 표와 다르면 InvalidArgument,
+//   형식이 읽는 이름이 저장소에 없거나 타입이 다르면 CorruptData다. 바꾸기는
+//   PlumeSystemInstance::SetCollections다.
 //
 // 사용 예:
 //   PlumeInstanceSimSettings instanceSettings;
@@ -47,6 +56,7 @@ class PlumePortRuntime;
 //
 // 수명: userValues는 AddInstance 동안만 유효하면 된다(인스턴스 User 저장소에 복사한다). userPorts
 // 배열은 복사하고, 가리키는 실행 객체는 인스턴스가 제거되거나 다른 객체로 바뀔 때까지 살아야 한다.
+// collections의 저장소는 인스턴스가 SharedPtr로 함께 쥔다(배열은 AddInstance 동안만 유효하면 된다).
 // owner는 인스턴스보다 오래 살아야 한다.
 struct PlumeInstanceSimSettings {
     int32 randomSeedOffset = 0;
@@ -59,6 +69,7 @@ struct PlumeInstanceSimSettings {
     AssetId systemAsset{};
     const IPlumeInstanceOwner* owner = nullptr;
     uint64 ownerTag = 0;
+    Span<const SharedPtr<PlumeCollectionStore>> collections;
 };
 
 } // namespace rocks

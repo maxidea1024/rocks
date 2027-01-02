@@ -199,7 +199,69 @@ bool AutosaveService::IsWarningDue(DateTime now) const noexcept {
         return false;
     }
 
-    return nextDue_ - now <= AutosaveSeconds(settings_.warningSeconds);
+    return nextDue_ - now <= AutosaveSeconds(settings_.warningSeconds) && HasWork();
+}
+
+bool AutosaveService::HasWork() const noexcept {
+    for (usize index = 0; index < set_.Count(); ++index) {
+        const EditorPackageInfo& info = set_.At(index);
+        if (!info.dirty) {
+            continue;
+        }
+
+        // 옮기기만 한 패키지는 내용이 사본과 같으므로 알리지 않는다(경로는 Tick이 맞춘다).
+        const AutosaveEntry* entry = FindEntry(info.id);
+        if (entry != nullptr && entry->package == info.package &&
+            entry->generation == info.generation) {
+            continue;
+        }
+
+        auto target = FindTarget(info);
+        if (!target || target.Value().wanted) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<AutosaveService::Target>
+AutosaveService::FindTarget(const EditorPackageInfo& info) const noexcept {
+    Target target;
+    for (AutosaveParticipant* participant : participants_) {
+        if (target.owner == nullptr && participant->OwnsLevel(info.id)) {
+            target.owner = participant;
+        }
+    }
+
+    const AutosaveEntry* entry = FindEntry(info.id);
+    if (entry != nullptr && entry->carried) {
+        // 지난 세션 사본은 복구·버리기를 고를 때까지 덮지 않는다.
+        target.skipped = "waiting for a restore decision on its previous autosave";
+    } else if (info.readOnly) {
+        target.skipped = "read-only";
+    } else if (info.writeProtected) {
+        target.skipped = "write-protected content";
+    } else if (target.owner != nullptr) {
+        // 레벨 본문은 대상이 없어도 id를 지킨다. 사본 쓰기가 의존 목록을 새로 만든 뒤
+        // 판정한다(Docs/Design/AssetSystem 7.1절 33).
+        target.wanted = settings_.levels;
+    } else if (set_.FirstUnresolved(info) != nullptr) {
+        target.skipped = "missing an import target";
+    } else {
+        auto level = AutosaveIsLevel(set_, info);
+        if (!level) {
+            return Result<Target>::Failure(level.Error());
+        }
+
+        if (level.Value()) {
+            target.skipped = "a level that no level editor autosaves";
+        } else {
+            target.wanted = settings_.assets;
+        }
+    }
+
+    return Result<Target>::Success(target);
 }
 
 bool AutosaveService::IsDue(DateTime now) const noexcept {
@@ -351,51 +413,20 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
         const EditorPackageInfo& info = *found;
 
         const AutosaveEntry* entry = FindEntry(info.id);
-        AutosaveParticipant* owner = nullptr;
-        for (AutosaveParticipant* participant : participants_) {
-            if (owner == nullptr && participant->OwnsLevel(info.id)) {
-                owner = participant;
-            }
+        auto target = FindTarget(info);
+        if (!target) {
+            return Result<Out>::Failure(target.Error());
         }
 
-        // 쓰지 않는 까닭(Info 한 번)과 설정으로 조용히 빼는 경우다.
-        StringView skipped;
-        bool quiet = false;
-        if (entry != nullptr && entry->carried) {
-            // 지난 세션 사본은 복구·버리기를 고를 때까지 덮지 않는다.
-            skipped = "waiting for a restore decision on its previous autosave";
-        } else if (info.readOnly) {
-            skipped = "read-only";
-        } else if (info.writeProtected) {
-            skipped = "write-protected content";
-        } else if (owner != nullptr) {
-            // 레벨 본문은 대상이 없어도 id를 지킨다. 사본 쓰기가 의존 목록을 새로 만든 뒤
-            // 판정한다(Docs/Design/AssetSystem 7.1절 33).
-            quiet = !settings_.levels;
-        } else if (set_.FirstUnresolved(info) != nullptr) {
-            skipped = "missing an import target";
-        } else {
-            auto level = AutosaveIsLevel(set_, info);
-            if (!level) {
-                return Result<Out>::Failure(level.Error());
-            }
-
-            if (level.Value()) {
-                skipped = "a level that no level editor autosaves";
-            } else {
-                quiet = !settings_.assets;
-            }
-        }
-
-        if (!skipped.IsEmpty()) {
-            if (auto noted = NoteOnce(info.id, skipped); !noted) {
+        if (!target.Value().skipped.IsEmpty()) {
+            if (auto noted = NoteOnce(info.id, target.Value().skipped); !noted) {
                 return Result<Out>::Failure(noted.Error());
             }
 
             continue;
         }
 
-        if (quiet) {
+        if (!target.Value().wanted) {
             continue;
         }
 
@@ -416,7 +447,7 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
             continue;
         }
 
-        auto written = WritePackage(info, owner, logical, relative, now);
+        auto written = WritePackage(info, target.Value().owner, logical, relative, now);
         if (!written) {
             return Result<Out>::Failure(written.Error());
         }

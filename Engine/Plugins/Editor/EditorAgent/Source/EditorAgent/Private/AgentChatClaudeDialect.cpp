@@ -75,7 +75,8 @@ Result<void> ReadRules(JsonValue suggestions, String& rules) noexcept {
 
 AgentChatClaudeDialect::AgentChatClaudeDialect(Allocator& allocator) noexcept
     : allocator_(allocator), json_(allocator), sent_(allocator), asked_(allocator),
-      models_(allocator), mode_(allocator), model_(allocator), effort_(allocator) {
+      models_(allocator), mode_(allocator), model_(allocator), effort_(allocator),
+      failure_(allocator) {
 }
 
 Result<void> AgentChatClaudeDialect::BeginControl(Call call, StringView subtype,
@@ -326,6 +327,13 @@ Result<void> AgentChatClaudeDialect::Read(StringView line, Array<AgentChatSignal
     }
 
     if (type == "assistant") {
+        // API에 닿지 못하면 프로그램이 오류를 답처럼 적어 보낸다. 같은 글이 차례의 끝에 다시 오므로
+        // 답에 넣지 않는다.
+        const StringView failure = AgentChatTextOf(root.Find("error"));
+        if (auto kept = failure_.TryAssign(failure); !kept || !failure.IsEmpty()) {
+            return kept;
+        }
+
         const JsonValue message = root.Find("message");
         contextUsed_ = ContextIn(message.Find("usage"));
         return AgentChatReadClaudeMessage(message, writer);
@@ -576,8 +584,8 @@ Result<void> AgentChatClaudeDialect::ReadFinish(JsonValue root,
 
     const StringView subtype = AgentChatTextOf(root.Find("subtype"));
     // API와 로그인 오류는 subtype이 success이고 is_error만 참이다.
-    const bool failed =
-        !cancelled && (AgentChatFlagOf(root.Find("is_error")) || subtype != "success");
+    const bool failed = !cancelled && (AgentChatFlagOf(root.Find("is_error")) ||
+                                       subtype != "success" || !failure_.IsEmpty());
     StringView reason;
     if (failed) {
         const JsonValue errors = root.Find("errors");
@@ -597,9 +605,12 @@ Result<void> AgentChatClaudeDialect::ReadFinish(JsonValue root,
     AgentChatSignal& signal = *added.Value();
     const JsonValue usage = root.Find("usage");
     signal.cancelled = cancelled;
-    signal.fault = !failed                     ? AgentChatFault::None
-                   : reason.Contains("/login") ? AgentChatFault::SignIn
-                                               : AgentChatFault::Reported;
+    // 글은 판마다 다르다. 오류의 이름이 있으면 그것을 믿는다.
+    const bool signIn = failure_.View() == "authentication_failed" || reason.Contains("/login");
+    signal.fault = !failed  ? AgentChatFault::None
+                   : signIn ? AgentChatFault::SignIn
+                            : AgentChatFault::Reported;
+    failure_.Clear();
     // 로그인은 다시 띄워야 읽는다.
     signal.restart = signal.fault == AgentChatFault::SignIn;
     signal.tokensCached = AgentChatCountOf(usage.Find("cache_read_input_tokens"));

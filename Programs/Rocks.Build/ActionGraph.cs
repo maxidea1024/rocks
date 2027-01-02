@@ -49,7 +49,7 @@ internal sealed record NativeAction(string Id, string Module, string Kind, strin
         {
             if (!File.Exists(input))
             {
-                throw new FileNotFoundException("Declared build input does not exist.", input);
+                throw new FileNotFoundException($"Declared build input does not exist: {input}", input);
             }
 
             tokens.Add(input);

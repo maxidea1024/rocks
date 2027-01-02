@@ -1,0 +1,191 @@
+// Renderer CPD7 self-test material (Docs/Design/Renderer 58.9, scene CP): DefaultLit, base color = custom primitive data 1-3, world position offset = custom primitive data 6 cm up, metallic 0, roughness 0.6.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,SkinnedMesh,SplineMesh,Terrain,Polyte"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-58c0-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-58c0-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-58c0-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-58c0-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0001-000000000003",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0001-000000000005",
+            "type": "Material.VectorParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "VectorParameterProperties",
+              "value": {
+                "parameterName": "PrimitiveTint",
+                "parameterId": "00000000-0000-58c1-0001-000000000001",
+                "defaultValue": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 0.0
+                },
+                "useCustomPrimitiveData": true,
+                "primitiveDataIndex": 1
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0001-000000000006",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "PrimitiveLift",
+                "parameterId": "00000000-0000-58c1-0001-000000000002",
+                "defaultValue": 0.0,
+                "useCustomPrimitiveData": true,
+                "primitiveDataIndex": 6
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0001-000000000007",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 1.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0001-000000000008",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-58c0-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0001-000000000002",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0001-000000000005",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-58c0-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0001-000000000008",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0001-000000000008",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0001-000000000001",
+              "WorldPositionOffset"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

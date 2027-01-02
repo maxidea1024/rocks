@@ -87,8 +87,12 @@ inline constexpr usize MaxImportOutputKeyBytes = 64;
 // 소유 기록의 원본·출력 개수 상한이다(하한은 원본 0, 출력 1). 원본 상한은 프레임마다 파일 하나인
 // 시퀀스를 담는다. 임포터 하나의 상한은 AssetImporterInfo::maxSources다(7.1절 28 A2m 4항).
 inline constexpr usize MaxImportSources = 8192;
-// 출력 상한은 큰 레벨의 라이트맵 텍스처 수로 정했다(Docs/Design/Ignis 14.16.2절).
-inline constexpr usize MaxImportOutputs = 8192;
+// 출력 상한은 레벨 하나가 만드는 HLOD 에셋 수로 정했다(Docs/Design/AssetSystem 7.1절 15). 출력
+// 하나는 168 byte와 outputKey라, key가 모두 가장 길어도 목록이 약 58 MiB로 패키지 섹션 상한 64 MiB
+// (PackageMaxSectionBytes) 안이다. 원본 목록과 옵션까지 커서 전체가 넘으면 쓰기가 실패한다.
+inline constexpr usize MaxImportOutputs = 262144;
+// 임포트 옵션 Record의 byte 상한이다.
+inline constexpr usize MaxImportOptionsBytes = 4 * 1024 * 1024;
 // 임포터 하나가 한 번에 만드는 출력의 상한이다(주 출력 포함). 임포트는 출력마다 앞의 출력을 모두
 // 훑으므로 기록의 상한보다 작게 둔다.
 inline constexpr usize MaxImporterOutputs = 1024;
@@ -226,13 +230,13 @@ ROCKS_ASSETDATABASE_API bool IsValidImportTag(StringView prefix, StringView key,
 // self 패키지의 ImportRecord byte를 쓴다(PackageWriteOptions::importRecord에 넘긴다). outputs는
 // outputKey byte 순으로 정렬해 쓰고 sources는 준 순서대로 쓴다.
 // 오류: self·owner가 null이거나 스펙 규칙(AS 7.1절 15 — 소유 기록: importerId·importerName 있음,
-// 원본 0–256개·role 유일, 출력 1–8192개·outputKey 유일·asset 유일·null 아님·type null 아님·self
+// 원본 0–256개·role 유일, 출력 1–262144개·outputKey 유일·asset 유일·null 아님·type null 아님·self
 // 포함, 문자열 상한·UTF-8·NUL 없음, relativePath 형태(IsValidImportSourceLocation), root에 `/`·`\`
 // 없음, options는 Record envelope, 태그 0–256개·(key, value) 쌍 유일·IsValidImportTag(접두는
 // tagPrefix, 비면 importerName), tagPrefix는 비거나 1–MaxImporterNameBytes byte·UTF-8. 참조 기록:
 // importerId null·이름 빈 값·tagPrefix 빈 값·버전 0·원본·옵션·출력·태그 없음)을 어기면
-// InvalidArgument, 전체가
-// Record 기본 한도를 넘으면 CapacityExceeded, 할당 실패.
+// InvalidArgument, 옵션이 MaxImportOptionsBytes를, 원본이나 태그 목록이 Record 기본 한도를, 전체가
+// 패키지 섹션 상한을 넘으면 CapacityExceeded, 할당 실패.
 ROCKS_ASSETDATABASE_API Result<Array<uint8>>
 WriteImportRecord(Allocator& allocator, AssetId self, const ImportRecordInput& input) noexcept;
 
