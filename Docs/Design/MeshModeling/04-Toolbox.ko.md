@@ -50,10 +50,29 @@ UE 5.8을 따른다.
 
 ## 4.3 첫 도구 둘
 
-- **Smooth**: 반복해서 이웃의 가운데로 옮긴다. 설정은 방식(반복, 암시적, 확산), 세기, 횟수, 법선 다시 세기다. 열린 경계와 이음매의 처리, 기본값은 UE `USmoothMeshTool`의 소스를 읽고 구현 전에 이 절에 적는다.
-- **Offset**: 법선 쪽으로 거리만큼 민다. 방식은 정점을 옮기기와 두께를 준 껍질 만들기다. 마찬가지로 `UOffsetMeshTool`의 설정을 먼저 적는다.
+UE 5.8.4의 `SmoothMeshTool.{h,cpp}`, `OffsetMeshTool.{h,cpp}`, `SmoothingOps/*`, `MeshOffsetOps.h`, `Solvers/MeshSmoothing.cpp`에서 확인한 설정과 기본값이다.
 
-둘 다 정점을 옮길 뿐이라 가중치와 morph는 그대로다. 껍질은 정점을 늘리고, 새 정점은 짝의 가중치를 갖는다.
+**Smooth** ("Smoothing Type" 하나와 방식마다의 설정)
+
+| 방식 | 설정(기본값, 범위) | 계산 |
+|---|---|---|
+| Fast Iterative(처음) | Smoothing Per Step(0.8, 0–1), Steps(10, 0–1000), Smooth Boundary(켬) | 정점을 이웃의 가운데 쪽으로 세기만큼 옮기기를 되풀이한다. 경계 정점은 경계 정점만 이웃으로 보고 세기에 0.9를 곱한다. 끄면 움직이지 않는다 |
+| Fast Implicit | Smoothness(0.2, 0–100), Preserve UVs(켬), Volume Correction(0, 0–10) | 원래 자리에 묶은 바이하모닉 방정식을 한 번 푼다 |
+| Iterative Diffusion | Smoothing Per Step(0.8, 0–1), Steps(1, 0–1000), Preserve UVs(켬) | 암시적 바이하모닉 확산을 되풀이한다 |
+
+**Offset** ("Offset Type", Distance(1, -10000–100000), Create Shell(끔, 반복 방식만))
+
+| 방식 | 설정(기본값, 범위) | 계산 |
+|---|---|---|
+| Iterative(처음) | Steps(10, 0–1000), Offset Boundaries(켬), Smoothing Per Step(0, 0–1), Reproject Smooth(끔) | 거리를 걸음 수로 나눠, 걸음마다 다시 센 정점 법선 쪽으로 민다. 다듬기를 켜면 걸음마다 이웃의 가운데로 당기고(경계는 0.2), Reproject를 켜면 밀기만 한 면 위의 가장 가까운 점으로 되돌린다 |
+| Implicit | Smoothness(0.2, 0–100), Preserve UVs(켬) | 민 자리에 묶은 라플라스 변형을 한 번 푼다 |
+
+- 둘 다 끝나면 법선을 다시 센다. 이음매는 남는다.
+- 가중치 맵: 정점 가중치 층이 있으면 세기나 거리에 곱한다. 0인 자리의 값은 Smooth가 배수(0), Offset이 거리(1)다. 층을 칠하는 도구가 없는 동안(MM7 전)에는 고르는 칸을 보이지 않는다.
+- Create Shell은 민 면과 원래 면을 함께 둔다. 거리가 양수면 원래 면을, 음수면 민 면을 뒤집는다. 열린 경계는 띠로 잇고, 경계가 움직이지 않으면 경계를 붙인다. 가중치와 morph는 짝의 것이다.
+- UE와 다른 점: UE는 암시적 방식에서 Create Shell이 꺼진 칸인데도 켜 두었던 값을 그대로 쓴다. 우리는 보이지 않는 값을 쓰지 않는다.
+
+구현 차례: 반복 방식 둘(`SmoothMesh`, `OffsetMesh`) → 희소 행렬 풀이와 암시적 방식, 확산 → 도구와 패널.
 
 ## 4.4 시험과 확인
 
