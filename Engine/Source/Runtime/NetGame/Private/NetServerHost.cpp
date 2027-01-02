@@ -562,7 +562,11 @@ void NetServerHost::ListControlled(const Entry& entry) noexcept {
             bits += more;
             // 메모리가 모자라 빠진 것은 이번만 묶음을 떠난다.
             (void)controlled_.TryPushBack(actor);
-        } else if (!toldTooLarge_.Contains(actor) && toldTooLarge_.TryPushBack(actor)) {
+            return;
+        }
+
+        replication_->Placements().SetMovedByController(actor, false);
+        if (!toldTooLarge_.Contains(actor) && toldTooLarge_.TryPushBack(actor)) {
             Log::Error(
                 LogNetGame,
                 "Actor #{Slot} is not predicted by its player: its Predicted fields can take "

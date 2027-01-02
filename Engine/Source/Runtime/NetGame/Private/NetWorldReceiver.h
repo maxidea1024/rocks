@@ -461,10 +461,10 @@ private:
 
     // 이쪽 코드가 더했지만 서버가 복제할 component인지다.
     bool IsLocalCopy(ObjectHandle actor, ObjectHandle component) const noexcept;
-    // 서버에 없는 복제 클래스와, 이쪽 코드가 없앤 받은 객체를 타입마다 한 번 알린다.
     bool IsSelfMoved(ObjectHandle actor) const noexcept;
     // SetSelfMoved에서 들거나 빠졌다.
     void FollowSelfMoved(ObjectHandle actor, bool isSelfMoved) noexcept;
+    // 서버에 없는 복제 클래스와, 이쪽 코드가 없앤 받은 객체를 타입마다 한 번 알린다.
     void CheckLocal(ObjectHandle actor) noexcept;
     void WarnLocal(ObjectHandle object) noexcept;
     void WarnDestroyed(ObjectHandle object) noexcept;
