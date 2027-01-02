@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -9,7 +10,11 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <MeshModelingTools/MeshToolChange.h>
+#include <Meta/GeneratedType.h>
+#include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
@@ -86,6 +91,24 @@ public:
     // 제스처 밖이면 title의 되돌리기 하나다. MeshTool::OnSettingsChanged는 불리지 않는다. 오류:
     // 설정이 없거나 Start 안이면 NotReady, 경로와 쓰기의 오류(EditField).
     Result<void> EditSetting(StringView field, float value, StringView title) noexcept;
+    // 설정 객체의 열거 필드 하나를 바꾼다. 규칙과 오류는 위와 같다.
+    //
+    // 사용 예:
+    //   (void)context_->EditSetting("element", EditSkinWeightsElement::Edges, "Selection");
+    template <class Enum>
+        requires IsEnumV<Enum>
+    Result<void> EditSetting(StringView field, Enum value, StringView title) noexcept {
+        return EditEnumSetting(field, TypeIdOf<Enum>(), static_cast<int64>(value), title);
+    }
+
+    // 창에서 고른 본의 번호를 bones에 채운다(MeshToolHost::ReadSelectedBones).
+    Result<void> ReadSelectedBones(Array<uint32>& bones) const noexcept;
+    // 지금 본을 bone으로 바꾼다(MeshToolHost::SelectBone). 바뀌면 OnCurrentBoneChanged가 나중에
+    // 불린다.
+    void SelectBone(uint32 bone) noexcept;
+    // 시스템 클립보드의 글이다(MeshToolHost). 오류: 클립보드가 없으면 NotReady, 할당 실패.
+    Result<void> ReadClipboardText(String& text) const noexcept;
+    Result<void> WriteClipboardText(StringView text) noexcept;
 
     // 결과를 편집 중인 메시로 넘긴다. Finish(Accept)에서 부르면 수락의 되돌리기 하나에 든다. 그
     // 밖에서는(고치는 대로 결과인 도구) title의 되돌리기 하나가 되고 도구가 끝나도 남는다. 오류:
@@ -130,6 +153,9 @@ public:
     void RequestUpdate() noexcept;
 
 private:
+    Result<void> EditEnumSetting(StringView field, TypeId type, int64 value,
+                                 StringView title) noexcept;
+
     MeshToolSession& session_;
 };
 

@@ -10,6 +10,34 @@ namespace skin_weight_painter_file {
 // 이보다 적게 움직이면(두 반지름의 합에 견주어) 쌓지 않는다. 가만히 대고 있어도 번지지 않는다.
 constexpr double StampSpacing = 0.05;
 
+// 메시에 넣는 값과 가진 본이 같은가다. 본의 차례는 상관없다.
+bool IsSameInMesh(const EditedBoneWeights& left, const EditedBoneWeights& right) noexcept {
+    if (left.Items().Size() != right.Items().Size()) {
+        return false;
+    }
+
+    for (const EditedBoneWeight& item : left.Items()) {
+        bool isHeld = false;
+        for (const EditedBoneWeight& other : right.Items()) {
+            isHeld |= other.bone == item.bone;
+        }
+
+        if (!isHeld) {
+            return false;
+        }
+    }
+
+    const MeshBoneWeights first = left.ToMesh();
+    const MeshBoneWeights second = right.ToMesh();
+    for (const EditedBoneWeight& item : left.Items()) {
+        if (first.WeightOf(item.bone) != second.WeightOf(item.bone)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace skin_weight_painter_file
 
 using namespace skin_weight_painter_file;
@@ -179,6 +207,62 @@ Result<void> SkinWeightPainter::Relax() noexcept {
 
     return relaxer_.Relax(vertices_.View(), amounts.View(),
                           stroke_.accumulates ? weights_.View() : start_.View(), made_);
+}
+
+Result<void> SkinWeightPainter::Change(Span<const uint32> vertices,
+                                       Span<const EditedBoneWeights> weights,
+                                       Array<uint32>& changed) noexcept {
+    changed.Clear();
+    auto done = touched_.TryReserve(touched_.Size() + vertices.Size());
+    if (done) {
+        done = changed.TryReserve(vertices.Size());
+    }
+
+    if (!done) {
+        return done;
+    }
+
+    for (usize index = 0; index < vertices.Size(); ++index) {
+        const uint32 vertex = vertices[index];
+        if (weights[index] == weights_[vertex]) {
+            continue;
+        }
+
+        if (strongest_[vertex] == 0.0f) {
+            strongest_[vertex] = 1.0f;
+            (void)touched_.TryPushBack(vertex);
+        }
+
+        weights_[vertex] = weights[index];
+        Write(vertex, weights[index]);
+        (void)changed.TryPushBack(vertex);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SkinWeightPainter::RelaxTogether(Span<const uint32> vertices, float amount,
+                                              Array<EditedBoneWeights>& relaxed) noexcept {
+    amounts_.Clear();
+    if (auto sized = amounts_.TryResize(vertices.Size()); !sized) {
+        return sized;
+    }
+
+    for (float& each : amounts_) {
+        each = amount;
+    }
+
+    return relaxer_.Relax(vertices, amounts_.View(), weights_.View(), relaxed);
+}
+
+void SkinWeightPainter::DropRounding() noexcept {
+    for (const uint32 vertex : touched_) {
+        if (!(weights_[vertex] == start_[vertex]) &&
+            IsSameInMesh(weights_[vertex], start_[vertex])) {
+            weights_[vertex] = start_[vertex];
+            Write(vertex, weights_[vertex]);
+        }
+    }
 }
 
 float SkinWeightPainter::PaintedValue(float value, double amount) const noexcept {

@@ -74,15 +74,15 @@ double EnterBox(const Vec3d& min, const Vec3d& max, const Vec3d& origin,
     return enter <= leave ? enter : -1.0;
 }
 
-// 마주 보는 면과 만나는 거리다. 없으면 음수다.
+// 면과 만나는 거리다. 없으면 음수다.
 double HitFace(const Vec3d& a, const Vec3d& b, const Vec3d& c, const Vec3d& origin,
-               const Vec3d& direction) noexcept {
+               const Vec3d& direction, MeshFaceSide facing) noexcept {
     const Vec3d toB = b - a;
     const Vec3d toC = c - a;
     const Vec3d side = Cross(direction, toC);
     // 겉(Cross(c - a, b - a))이 광선을 마주 보면 음수다.
     const double scale = Dot(toB, side);
-    if (!(scale < 0.0)) {
+    if (facing == MeshFaceSide::Front ? !(scale < 0.0) : scale == 0.0) {
         return -1.0;
     }
 
@@ -277,8 +277,8 @@ void MeshBrushSurface::Move(Span<const uint32> vertices, Span<const Vec3d> posit
     }
 }
 
-Optional<MeshBrushHit> MeshBrushSurface::Trace(const Vec3d& origin,
-                                               const Vec3d& direction) const noexcept {
+Optional<MeshBrushHit> MeshBrushSurface::Trace(const Vec3d& origin, const Vec3d& direction,
+                                               MeshFaceSide side) const noexcept {
     const double length = direction.Length();
     if (nodes_.IsEmpty() || !(length > 0.0) || !math::IsFinite(length)) {
         return {};
@@ -310,7 +310,7 @@ Optional<MeshBrushHit> MeshBrushSurface::Trace(const Vec3d& origin,
         for (uint32 index = node.first; index < node.first + node.count; ++index) {
             const MeshIndexTriple corners = mesh_->TriangleVertices(triangles_[index]);
             const double distance = HitFace(positions_[corners[0]], positions_[corners[1]],
-                                            positions_[corners[2]], origin, step);
+                                            positions_[corners[2]], origin, step, side);
             if (distance >= 0.0 && distance < best) {
                 best = distance;
                 found = triangles_[index];
@@ -329,6 +329,37 @@ Optional<MeshBrushHit> MeshBrushSurface::Trace(const Vec3d& origin,
                                                  positions_[corners[2]]),
                                          step * -1.0),
                         .distance = best};
+}
+
+Result<void> MeshBrushSurface::CollectNearRay(const MeshPickRay& ray,
+                                              Array<uint32>& out) const noexcept {
+    uint32 pending[MaxDepth + 2] = {};
+    uint32 waiting = nodes_.IsEmpty() ? 0 : 1;
+    while (waiting > 0) {
+        const Node& node = nodes_[pending[--waiting]];
+        // 상자를 감싼 공이 광선 둘레의 원뿔에 닿는가다.
+        const Vec3d center = (node.min + node.max) * 0.5;
+        const double radius = Distance(node.min, node.max) * 0.5;
+        const double depth = math::Max(Dot(center - ray.origin, ray.direction), 0.0);
+        const double aside = Distance(center, ray.origin + ray.direction * depth);
+        if (aside > radius + ray.reach + ray.slope * (depth + radius)) {
+            continue;
+        }
+
+        if (node.count == 0) {
+            pending[waiting++] = node.first;
+            pending[waiting++] = node.first + 1;
+            continue;
+        }
+
+        for (uint32 index = node.first; index < node.first + node.count; ++index) {
+            if (auto added = out.TryPushBack(triangles_[index]); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void MeshBrushSurface::NextRound() noexcept {

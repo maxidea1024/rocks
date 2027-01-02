@@ -17,6 +17,14 @@ Result<void> MeshToolSession::DrawElements(const render::ViewDesc& view,
     return active_->tool->DrawElements(view, out);
 }
 
+bool MeshToolSession::BlocksPicking() const noexcept {
+    return IsActive() && (!AcceptsInput() || active_->tool->BlocksPicking());
+}
+
+Optional<Box<double>> MeshToolSession::FocusBounds() const noexcept {
+    return AcceptsInput() ? active_->tool->FocusBounds() : Optional<Box<double>>();
+}
+
 bool MeshToolSession::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     if (!AcceptsInput()) {
         return false;
@@ -65,7 +73,7 @@ bool MeshToolSession::OnKey(const EditorViewportKey& key) noexcept {
 }
 
 bool MeshToolSession::OnPress(const EditorViewportPointer& pointer) noexcept {
-    if (!AcceptsInput()) {
+    if (!AcceptsInput() || !active_->tool->BlocksPicking()) {
         return false;
     }
 
@@ -123,6 +131,15 @@ void MeshToolSession::LosePress() noexcept {
     pressed_ = false;
     Call call(*this);
     active_->tool->OnPressLost();
+}
+
+void MeshToolSession::LoseGesture() noexcept {
+    if (gesture_.IsOpen() && AcceptsInput()) {
+        Call call(*this);
+        active_->tool->OnGestureLost();
+    }
+
+    EndGesture();
 }
 
 void MeshToolSession::OnOtherButtonDown(EditorViewportButton button) noexcept {
@@ -203,8 +220,7 @@ void MeshToolSession::OnViewFocusLost() noexcept {
     }
 
     // 누르고 있던 키의 뗌이 오지 않는다.
-    EndGesture();
-
+    LoseGesture();
     RunRequest();
 }
 

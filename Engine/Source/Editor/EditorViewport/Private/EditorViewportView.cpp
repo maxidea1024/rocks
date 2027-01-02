@@ -507,6 +507,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             hookFirst ? PointerOf(event.position, event.userId) : Optional<EditorViewportPointer>();
         if (pointer) {
             pointer->button = *button;
+            pointer->clickCount = math::Max(static_cast<uint32>(event.clickCount), 1u);
         }
 
         if (hookFirst && !pointer) {

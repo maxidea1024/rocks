@@ -7,6 +7,7 @@
 #include "EditedMeshPreview.h"
 #include "MeshModelingEditorLog.h"
 #include "SkeletalMeshModeling.h"
+#include "Toolbox/EditSkinWeightsLayout.h"
 #include "Toolbox/MeshToolOverlay.h"
 #include "Toolbox/MeshToolbox.h"
 
@@ -26,10 +27,15 @@
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <Inspector/InspectorView.h>
 #include <MeshModelingTools/MeshToolSession.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsActions.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.generated.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.h>
 #include <Platform/Clock.h>
 #include <SkeletonView/SkeletonModel.h>
 #include <SkeletonView/SkeletonSelection.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Layout/WrapStack.h>
 
 namespace rocks::editor {
@@ -47,6 +53,8 @@ constexpr StringView SkinCaptureName = "SkeletalMeshBindSkin.ppm";
 constexpr StringView SkinGroup = "Skin";
 constexpr StringView SkinTool = "BindSkin";
 constexpr StringView PaintCaptureName = "SkeletalMeshEditSkinWeights.ppm";
+constexpr StringView VerticesCaptureName = "SkeletalMeshSelectedVertices.ppm";
+constexpr StringView FacesCaptureName = "SkeletalMeshSelectedFaces.ppm";
 constexpr StringView PaintTool = "EditSkinWeights";
 // 도구의 계산은 작업 스레드에서 돈다. 이 시간이 지나도 결과가 없으면 실패다.
 constexpr double ResultSeconds = 60.0;
@@ -213,6 +221,38 @@ Optional<Vec3d> NearestShownVertex(const SkeletalMeshEditing& editing,
     return nearest;
 }
 
+// 정점을 골라 둘레로 넓히고 면으로 바꾸며, 고른 것과 패널을 찍는다(Docs/Design/MeshModeling
+// 7.11절).
+void CheckSelectedWeights(SkeletalMeshModeling& modeling, const EditorViewportPointer& pointer,
+                          const PanelSelfCheckContext& context, bool& passed) noexcept {
+    MeshToolSession& session = modeling.Editing().Session();
+    const SkinWeightPanelLink& panel = modeling.Toolbox()->SkinWeights()->PanelLink();
+    panel.SetEnum("editingMode", TypeIdOf<EditSkinWeightsEditingMode>(),
+                  static_cast<uint64>(EditSkinWeightsEditingMode::Mesh));
+    EditSkinWeightsActions* const actions = panel.Actions();
+    if (!Expect(actions != nullptr, "the tool takes the commands of the panel", passed)) {
+        return;
+    }
+
+    actions->SetElement(EditSkinWeightsElement::Vertices, false);
+    Expect(session.OnPress(pointer), "the press selects a vertex", passed);
+    session.OnRelease(pointer);
+    Expect(actions->HasSelection() && !session.CanAccept(), "a vertex is selected", passed);
+    actions->Run(EditSkinWeightsCommand::GrowSelection);
+    actions->Run(EditSkinWeightsCommand::GrowSelection);
+    // 접힌 묶음을 펴야 행이 보인다.
+    Expect(DrawSettled(context) && modeling.Toolbox()->Settings()->Grid()->ExpandAll().IsOk() &&
+               DrawSettled(context),
+           "the rows of the selection are shown", passed);
+    Expect(context.capture.Execute(VerticesCaptureName),
+           "the capture of the selected vertices is written", passed);
+    actions->SetElement(EditSkinWeightsElement::Faces, true);
+    Expect(actions->HasSelection() && DrawSettled(context),
+           "the vertices become the faces between them", passed);
+    Expect(context.capture.Execute(FacesCaptureName),
+           "the capture of the selected faces is written", passed);
+}
+
 // 고른 본의 가중치를 한 번 칠하고 되돌린 뒤 취소한다.
 void CheckEditSkinWeights(SkeletalMeshModeling& modeling, const PanelSelfCheckContext& context,
                           bool& passed) noexcept {
@@ -252,6 +292,7 @@ void CheckEditSkinWeights(SkeletalMeshModeling& modeling, const PanelSelfCheckCo
                    "the capture of the painted weights is written", passed);
             Expect(history.Undo().IsOk() && DrawSettled(context) && !editing.Session().CanAccept(),
                    "undo returns the weights", passed);
+            CheckSelectedWeights(modeling, pointer, context, passed);
         }
     }
 

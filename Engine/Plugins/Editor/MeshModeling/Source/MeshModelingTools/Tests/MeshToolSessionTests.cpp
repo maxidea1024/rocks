@@ -57,6 +57,8 @@ struct ToolProbe {
     bool takesKeys = false;
     // 누름마다 제스처를 열고, 끝나면 5를 더한 것을 기록한다. 기록하기 전에는 수락할 수 없다.
     bool gestures = false;
+    // 세션이 닫는 제스처에 3을 더한 것을 기록한다.
+    bool keepsLostGesture = false;
 
     MeshToolSession* session = nullptr;
     MeshToolContext* context = nullptr;
@@ -70,6 +72,7 @@ struct ToolProbe {
     uint32 presses = 0;
     uint32 drags = 0;
     uint32 lostPresses = 0;
+    uint32 lostGestures = 0;
     ErrorCode recordInStart = ErrorCode::None;
     ErrorCode commitInStart = ErrorCode::None;
 };
@@ -211,6 +214,12 @@ public:
     void OnRelease(const EditorViewportPointer&) noexcept override {
         if (probe_.gestures) {
             EndStroke();
+        }
+    }
+    void OnGestureLost() noexcept override {
+        ++probe_.lostGestures;
+        if (probe_.keepsLostGesture) {
+            (void)AddRecorded(probe_, *probe_.context, 3);
         }
     }
 
@@ -693,6 +702,27 @@ TEST(MeshToolSession_AGestureIsOneUndo) {
     fixture.session.OnViewFocusLost();
     CHECK(!fixture.first.context->HasGesture());
     CHECK(history.UndoCount() == before + 1);
+}
+
+// 도구는 세션이 닫는 제스처에만 남길 것을 기록하고, 그것도 되돌리기 하나다.
+TEST(MeshToolSession_TellsTheToolAboutALostGesture) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.session.Start("A"));
+    fixture.first.keepsLostGesture = true;
+    TransactionHistory& history = fixture.History();
+    const usize before = history.UndoCount();
+    REQUIRE(fixture.first.context->BeginGesture("Slide"));
+    fixture.first.context->EndGesture();
+    fixture.session.OnViewFocusLost();
+    CHECK(fixture.first.lostGestures == 0u && history.UndoCount() == before);
+
+    REQUIRE(fixture.first.context->BeginGesture("Slide"));
+    fixture.session.OnViewFocusLost();
+    CHECK(fixture.first.lostGestures == 1u && !fixture.first.context->HasGesture() &&
+          fixture.first.value == 3 && history.UndoCount() == before + 1);
+    REQUIRE(history.Undo());
+    CHECK(fixture.first.value == 0);
 }
 
 TEST(MeshToolSession_EndingKeepsTheStrokeInProgress) {

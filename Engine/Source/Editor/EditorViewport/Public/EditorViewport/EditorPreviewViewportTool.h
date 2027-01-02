@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Math/Shapes.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 
@@ -39,6 +41,11 @@ public:
     // 것과 같다). 클릭할 때와 답이 올 때 묻는다. 기본은 거짓이다.
     virtual bool BlocksPicking() const noexcept {
         return false;
+    }
+
+    // F가 카메라를 맞출 범위다. 없으면 창이 고른 것이나 장면 전체에 맞춘다. 기본은 없음이다.
+    virtual Optional<Box<double>> FocusBounds() const noexcept {
+        return {};
     }
 
     // 카메라 조작이 쓰지 않은 키다(카메라보다 먼저 받으려면 OnKey). 누름과 뗌, 되풀이가 모두 온다.

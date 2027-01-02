@@ -8,7 +8,8 @@
 #include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.h>
 #include <RenderData/RenderSimpleElements.h>
 
-// 붓의 그림이다(Docs/Design/MeshModeling 6.5절 — UE UBrushStampIndicator::Render).
+// 붓의 그림이다. 고른 요소는 SkinWeightSelectorDraw.cpp다(Docs/Design/MeshModeling 6.5절 — UE
+// UBrushStampIndicator::Render).
 namespace rocks::editor {
 
 namespace edit_skin_weights_draw_file {
@@ -51,9 +52,7 @@ Result<void> AddCircle(const CirclePlane& plane, double radius, uint32 color, fl
 
 using namespace edit_skin_weights_draw_file;
 
-Result<void> EditSkinWeightsTool::DrawElements(const render::ViewDesc& view,
-                                               SceneViewElements& out) noexcept {
-    (void)view;
+Result<void> EditSkinWeightsTool::DrawBrush(SceneViewElements& out) noexcept {
     const EditSkinWeightsToolSettings* const settings = Settings();
     if (!brush_ || settings == nullptr) {
         return Result<void>::Success();

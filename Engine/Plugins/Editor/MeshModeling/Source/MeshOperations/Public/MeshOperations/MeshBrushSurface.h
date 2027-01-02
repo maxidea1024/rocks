@@ -8,6 +8,8 @@
 #include <Core/Result.h>
 #include <MeshOperations/MeshBrushHit.h>
 #include <MeshOperations/MeshBrushVertex.h>
+#include <MeshOperations/MeshFaceSide.h>
+#include <MeshOperations/MeshPickRay.h>
 
 namespace rocks {
 
@@ -36,8 +38,11 @@ public:
     // vertices의 자리를 positions(정점 번호로 찾는다)의 것으로 바꾼다.
     void Move(Span<const uint32> vertices, Span<const Vec3d> positions) noexcept;
 
-    // 광선을 마주 보는 면 가운데 가장 가까운 것이다. direction은 0이 아니면 길이는 상관없다.
-    Optional<MeshBrushHit> Trace(const Vec3d& origin, const Vec3d& direction) const noexcept;
+    // 광선이 맞힌 가장 가까운 면이다. direction은 0이 아니면 길이는 상관없다.
+    Optional<MeshBrushHit> Trace(const Vec3d& origin, const Vec3d& direction,
+                                 MeshFaceSide side = MeshFaceSide::Front) const noexcept;
+    // ray에 닿았을 수 있는 삼각형을 out에 더한다. 닿지 않은 것도 섞인다. 오류: 할당 실패.
+    Result<void> CollectNearRay(const MeshPickRay& ray, Array<uint32>& out) const noexcept;
 
     // center에서 곧은 거리가 radius보다 가까운 정점을 모은다. 삼각형이 없는 정점은 빠진다.
     // 오류: 할당 실패.

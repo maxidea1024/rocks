@@ -6,6 +6,7 @@
 
 #include "../MeshModelingEditorLog.h"
 #include "../SkeletalMeshModeling.h"
+#include "SkinWeightControls.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -31,8 +32,21 @@ namespace edit_skin_weights_layout_file {
 
 using ElementResult = Result<SharedPtr<ui::Element>>;
 
+constexpr StringView EditingCategory = "Weight Editing Mode";
 constexpr StringView BrushCategory = "Brush";
 constexpr StringView DisplayCategory = "Mesh Display";
+constexpr StringView ElementDisplayCategory = "Mesh Element Display";
+
+constexpr TextLiteral EditingName =
+    Loc("MeshTools.EditSkinWeights.EditingMode", "Weight Editing Mode");
+constexpr TextLiteral EditingToolTip =
+    Loc("MeshTools.EditSkinWeights.EditingMode.ToolTip",
+        "Brush: edit weights by painting on mesh.\n"
+        "Mesh: select vertices/edges/faces to edit weights directly.\n"
+        "Bones: select and manipulate bones to preview deformations.");
+constexpr TextLiteral BrushText = Loc("MeshTools.EditSkinWeights.Brush", "Brush");
+constexpr TextLiteral MeshText = Loc("MeshTools.EditSkinWeights.Mesh", "Mesh");
+constexpr TextLiteral BonesText = Loc("MeshTools.EditSkinWeights.Bones", "Bones");
 
 constexpr TextLiteral ModeName = Loc("MeshTools.EditSkinWeights.Mode", "Brush Mode");
 constexpr TextLiteral ModeToolTip = Loc(
@@ -86,9 +100,9 @@ constexpr Vec2 LinkIconSize{16.0f, 16.0f};
 constexpr Vec4 CellPadding{2.0f, 2.0f, 2.0f, 2.0f};
 
 constexpr StringView LinkTitle = "Link Brush Radius";
-// 막대 셋의 필드다(Bar의 차례).
-constexpr StringView BarFields[] = {"mode", "falloffMode", "colorMode"};
-constexpr StringView BarTags[] = {"ModeBar", "FalloffBar", "ColorBar"};
+// 막대의 필드다(Bar의 차례).
+constexpr StringView BarFields[] = {"editingMode", "mode", "falloffMode", "colorMode"};
+constexpr StringView BarTags[] = {"EditingBar", "ModeBar", "FalloffBar", "ColorBar"};
 constexpr StringView LinkFields[] = {"linksRadius", "radius",   "add",
                                      "replace",     "multiply", "relax"};
 constexpr usize LinkFieldCount = sizeof(LinkFields) / sizeof(LinkFields[0]);
@@ -107,25 +121,13 @@ using namespace edit_skin_weights_layout_file;
 
 EditSkinWeightsLayout::EditSkinWeightsLayout(Allocator& allocator,
                                              SharedPtr<SkeletalMeshModelingLink> link) noexcept
-    : allocator_(allocator), link_(Move(link)) {
-}
-
-EditSkinWeightsToolSettings* EditSkinWeightsLayout::Settings() const noexcept {
-    if (link_->modeling == nullptr) {
-        return nullptr;
-    }
-
-    const ObjectHandle handle = link_->modeling->Editing().Session().Settings();
-    ObjectRegistry& objects = link_->modeling->Host().Document().History().Registry();
-    auto borrowed = objects.Resolve<EditSkinWeightsToolSettings>(objects.OwnerAccess(), handle);
-    auto settings = borrowed ? borrowed.Value().Get()
-                             : Result<EditSkinWeightsToolSettings*>::Failure(borrowed.Error());
-    return settings ? settings.Value() : nullptr;
+    : link_(allocator, Move(link)), selected_(link_) {
 }
 
 EditSkinWeightsLayout::Shape
 EditSkinWeightsLayout::ShapeOf(const EditSkinWeightsToolSettings& settings) noexcept {
-    return {.mode = settings.shownMode,
+    return {.editing = settings.editingMode,
+            .mode = settings.shownMode,
             .linksRadius = settings.linksRadius,
             .color = settings.colorMode};
 }
@@ -133,6 +135,8 @@ EditSkinWeightsLayout::ShapeOf(const EditSkinWeightsToolSettings& settings) noex
 uint64 EditSkinWeightsLayout::ValueOf(const EditSkinWeightsToolSettings& settings,
                                       Bar bar) noexcept {
     switch (bar) {
+    case Bar::Editing:
+        return static_cast<uint64>(settings.editingMode);
     case Bar::Falloff:
         return static_cast<uint64>(settings.falloffMode);
     case Bar::Color:
@@ -146,7 +150,7 @@ uint64 EditSkinWeightsLayout::ValueOf(const EditSkinWeightsToolSettings& setting
 }
 
 Result<void> EditSkinWeightsLayout::Customize(InspectorLayoutBuilder& layout) noexcept {
-    const EditSkinWeightsToolSettings* const settings = Settings();
+    const EditSkinWeightsToolSettings* const settings = link_.Settings();
     if (settings == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -154,22 +158,43 @@ Result<void> EditSkinWeightsLayout::Customize(InspectorLayoutBuilder& layout) no
     shown_ = ShapeOf(*settings);
     rowUi_ = layout.RowUi();
     refresh_ = layout.RefreshRequest();
-    auto added = layout.EditCategory(BrushCategory, InspectorCategoryPriority::Important);
+    // 묶음의 차례는 이름을 준 차례다.
+    auto added = layout.EditCategory(EditingCategory, InspectorCategoryPriority::Important);
+    if (added) {
+        added = AddBar(layout, Bar::Editing);
+    }
+
+    if (added && shown_.editing == EditSkinWeightsEditingMode::Brush) {
+        added = layout.EditCategory(BrushCategory, InspectorCategoryPriority::Important);
+        if (added) {
+            added = AddBrushRows(layout);
+        }
+    }
+
+    if (added && shown_.editing == EditSkinWeightsEditingMode::Mesh) {
+        added = selected_.Customize(layout);
+    }
+
     if (added) {
         added = layout.EditCategory(DisplayCategory, InspectorCategoryPriority::Important);
     }
 
-    constexpr StringView Replaced[] = {"mode",       "falloffMode", "linksRadius", "radius",
-                                       "add",        "replace",     "multiply",    "relax",
-                                       "accumulate", "colorMode",   "colorRamp"};
+    if (added) {
+        added = layout.EditCategory(ElementDisplayCategory, InspectorCategoryPriority::Important);
+    }
+
+    constexpr StringView Replaced[] = {"editingMode",    "mode",           "falloffMode",
+                                       "linksRadius",    "radius",         "add",
+                                       "replace",        "multiply",       "relax",
+                                       "accumulate",     "colorMode",      "colorRamp",
+                                       "element",        "influenceCount", "floodMode",
+                                       "addValue",       "replaceValue",   "averageStrength",
+                                       "relaxStrength",  "mirrorAxis",     "mirrorDirection",
+                                       "pruneThreshold", "clampCount"};
     for (const StringView field : Replaced) {
         if (added) {
             added = layout.HideField(field);
         }
-    }
-
-    if (added) {
-        added = AddBrushRows(layout);
     }
 
     if (added) {
@@ -243,56 +268,71 @@ Result<void> EditSkinWeightsLayout::AddField(InspectorLayoutBuilder& layout, Str
 Result<void> EditSkinWeightsLayout::AddBar(InspectorLayoutBuilder& layout, Bar bar) noexcept {
     InspectorCustomRow row;
     row.tag = BarTags[static_cast<usize>(bar)];
-    row.name = Text(bar == Bar::Mode ? ModeName : bar == Bar::Falloff ? FalloffName : ColorName);
+    row.name = Text(bar == Bar::Editing   ? EditingName
+                    : bar == Bar::Mode    ? ModeName
+                    : bar == Bar::Falloff ? FalloffName
+                                          : ColorName);
     row.editsTargets = true;
     row.makeWholeRow = InspectorRowFactory::CreateLambda(
         [this, bar](Allocator& allocator) noexcept { return MakeBar(allocator, bar); });
-    return layout.AddCustomRow(bar == Bar::Color ? DisplayCategory : BrushCategory, Move(row));
+    return layout.AddCustomRow(bar == Bar::Editing ? EditingCategory
+                               : bar == Bar::Color ? DisplayCategory
+                                                   : BrushCategory,
+                               Move(row));
 }
 
 ElementResult EditSkinWeightsLayout::MakeBar(Allocator& allocator, Bar bar) noexcept {
-    const EditSkinWeightsToolSettings* const settings = Settings();
-    auto control = SharedPtr<ui::SegmentedControl>::TryMake(allocator, allocator, rowUi_.shaper);
-    auto frame = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
-    if (settings == nullptr || !control || !frame) {
-        return ElementResult::Failure(settings == nullptr ? ErrorCode::NotReady
-                                                          : ErrorCode::OutOfMemory);
+    const EditSkinWeightsToolSettings* const settings = link_.Settings();
+    if (settings == nullptr) {
+        return ElementResult::Failure(ErrorCode::NotReady);
     }
 
-    constexpr Choice Modes[] = {{static_cast<uint64>(EditSkinWeightsMode::Add), AddText},
-                                {static_cast<uint64>(EditSkinWeightsMode::Replace), ReplaceText},
-                                {static_cast<uint64>(EditSkinWeightsMode::Multiply), MultiplyText},
-                                {static_cast<uint64>(EditSkinWeightsMode::Relax), RelaxText}};
-    constexpr Choice Falloffs[] = {
+    constexpr SkinWeightChoice Editings[] = {
+        {static_cast<uint64>(EditSkinWeightsEditingMode::Brush), BrushText},
+        {static_cast<uint64>(EditSkinWeightsEditingMode::Mesh), MeshText},
+        {static_cast<uint64>(EditSkinWeightsEditingMode::Bones), BonesText}};
+    constexpr SkinWeightChoice Modes[] = {
+        {static_cast<uint64>(EditSkinWeightsMode::Add), AddText},
+        {static_cast<uint64>(EditSkinWeightsMode::Replace), ReplaceText},
+        {static_cast<uint64>(EditSkinWeightsMode::Multiply), MultiplyText},
+        {static_cast<uint64>(EditSkinWeightsMode::Relax), RelaxText}};
+    constexpr SkinWeightChoice Falloffs[] = {
         {static_cast<uint64>(EditSkinWeightsFalloff::Surface), SurfaceText},
         {static_cast<uint64>(EditSkinWeightsFalloff::Volume), VolumeText}};
-    constexpr Choice Colors[] = {
+    constexpr SkinWeightChoice Colors[] = {
         {static_cast<uint64>(EditSkinWeightsColor::Greyscale), GreyscaleText},
         {static_cast<uint64>(EditSkinWeightsColor::Ramp), RampText},
         {static_cast<uint64>(EditSkinWeightsColor::BoneColors), BoneColorsText},
         {static_cast<uint64>(EditSkinWeightsColor::FullMaterial), FullMaterialText}};
-    const Span<const Choice> choices = bar == Bar::Mode      ? Span<const Choice>(Modes)
-                                       : bar == Bar::Falloff ? Span<const Choice>(Falloffs)
-                                                             : Span<const Choice>(Colors);
-    const TextLiteral toolTip = bar == Bar::Mode      ? ModeToolTip
-                                : bar == Bar::Falloff ? FalloffToolTip
-                                                      : ColorToolTip;
-    ui::SegmentOption options[sizeof(Modes) / sizeof(Modes[0])];
-    for (usize index = 0; index < choices.Size(); ++index) {
-        options[index].value = choices[index].value;
-        options[index].text = Text(choices[index].text);
-        options[index].toolTip = Text(toolTip);
+    Span<const SkinWeightChoice> choices = Editings;
+    TextLiteral toolTip = EditingToolTip;
+    switch (bar) {
+    case Bar::Mode:
+        choices = Modes;
+        toolTip = ModeToolTip;
+        break;
+    case Bar::Falloff:
+        choices = Falloffs;
+        toolTip = FalloffToolTip;
+        break;
+    case Bar::Color:
+        choices = Colors;
+        toolTip = ColorToolTip;
+        break;
+    case Bar::Editing:
+        break;
     }
 
-    const uint64 initial[] = {ValueOf(*settings, bar)};
-    auto ready = control.Value()->Initialize(
-        {.options = Span<const ui::SegmentOption>(options, choices.Size()),
-         .initial = initial,
-         .fontSize = rowUi_.fontSize});
-    if (ready) {
-        ready = frame.Value()->SetPadding(CellPadding);
+    auto control =
+        MakeSkinWeightBar(allocator, rowUi_, choices, toolTip, ValueOf(*settings, bar),
+                          Delegate<void(uint64)>::CreateLambda(
+                              [this, bar](uint64 value) noexcept { Choose(bar, value); }));
+    auto frame = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+    if (!control || !frame) {
+        return ElementResult::Failure(!control ? control.Error() : frame.Error());
     }
 
+    auto ready = frame.Value()->SetPadding(CellPadding);
     if (ready) {
         ready = frame.Value()->TryAddChild(control.Value());
     }
@@ -301,12 +341,10 @@ ElementResult EditSkinWeightsLayout::MakeBar(Allocator& allocator, Bar bar) noex
         return ElementResult::Failure(ready.Error());
     }
 
-    // UE는 색의 막대만 가운데에 제 폭으로 두고, 붓의 막대 둘은 폭을 채운다.
+    // UE는 색의 막대만 가운데에 제 폭으로 두고, 나머지는 폭을 채운다.
     frame.Value()->SetContentAlignment(bar == Bar::Color ? ui::StackAlignment::Center
                                                          : ui::StackAlignment::Fill,
                                        ui::StackAlignment::Center);
-    control.Value()->SetOnValueChanged(ui::SegmentedControl::ValueHandler::CreateLambda(
-        [this, bar](uint64 value) noexcept { Choose(bar, value); }));
     bars_[static_cast<usize>(bar)] = WeakPtr<ui::SegmentedControl>(control.Value());
     return ElementResult::Success(SharedPtr<ui::Element>(Move(frame.Value())));
 }
@@ -366,7 +404,7 @@ ElementResult EditSkinWeightsLayout::MakeLink(Allocator& allocator) noexcept {
 }
 
 void EditSkinWeightsLayout::Follow() noexcept {
-    const EditSkinWeightsToolSettings* const settings = Settings();
+    const EditSkinWeightsToolSettings* const settings = link_.Settings();
     if (settings == nullptr) {
         return;
     }
@@ -383,48 +421,35 @@ void EditSkinWeightsLayout::Follow() noexcept {
             (void)bar->SetValues(Span<const uint64>(&value, 1));
         }
     }
+
+    if (settings->editingMode == EditSkinWeightsEditingMode::Mesh) {
+        selected_.Follow();
+    }
 }
 
 void EditSkinWeightsLayout::Choose(Bar bar, uint64 value) noexcept {
-    const EditSkinWeightsToolSettings* const settings = Settings();
-    if (settings == nullptr) {
+    if (link_.Settings() == nullptr) {
         return;
     }
 
-    MeshEditorHost& host = link_->modeling->Host();
-    const TransactionHistory& history = host.Document().History();
-    const StringView field = BarFields[static_cast<usize>(bar)];
-    const ObjectHandle targets[] = {link_->modeling->Editing().Session().Settings()};
-    PropertyPathBuffer path;
-    if (auto parsed =
-            ParsePropertyPath(history.Registry(), history.Access(), targets[0], field, path);
-        !parsed) {
-        Log::Warning(LogMeshModelingEditor, "The tool setting {Field} was not found: {Error}",
-                     field, ErrorCodeName(parsed.Error()));
-        return;
-    }
-
-    FieldValue chosen(allocator_);
-    chosen.kind = ValueKind::Enum;
-    chosen.signedInteger = static_cast<int64>(value);
-    chosen.type = bar == Bar::Mode      ? TypeIdOf<EditSkinWeightsMode>()
-                  : bar == Bar::Falloff ? TypeIdOf<EditSkinWeightsFalloff>()
-                                        : TypeIdOf<EditSkinWeightsColor>();
-    LogRejected(field, host.Commands().SetProperty({.document = host.Document().Id()}, targets,
-                                                   path.View(), chosen));
+    const TypeId type = bar == Bar::Editing   ? TypeIdOf<EditSkinWeightsEditingMode>()
+                        : bar == Bar::Mode    ? TypeIdOf<EditSkinWeightsMode>()
+                        : bar == Bar::Falloff ? TypeIdOf<EditSkinWeightsFalloff>()
+                                              : TypeIdOf<EditSkinWeightsColor>();
+    link_.SetEnum(BarFields[static_cast<usize>(bar)], type, value);
     Follow();
     // 붓의 키를 도구가 받게 한다.
-    link_->modeling->Editing().FocusViewport();
+    link_.Link().modeling->Editing().FocusViewport();
 }
 
 void EditSkinWeightsLayout::SetLinked(bool linked) noexcept {
-    if (Settings() == nullptr) {
+    if (link_.Settings() == nullptr) {
         return;
     }
 
-    MeshEditorHost& host = link_->modeling->Host();
+    MeshEditorHost& host = link_.Link().modeling->Host();
     const TransactionHistory& history = host.Document().History();
-    const ObjectHandle targets[] = {link_->modeling->Editing().Session().Settings()};
+    const ObjectHandle targets[] = {link_.Link().modeling->Editing().Session().Settings()};
     // 반지름을 옮겨 담으므로 여러 필드가 함께 바뀐다.
     Guid fields[LinkFieldCount];
     for (usize index = 0; index < LinkFieldCount; ++index) {
@@ -444,7 +469,8 @@ void EditSkinWeightsLayout::SetLinked(bool linked) noexcept {
                                    {.document = host.Document().Id()}, targets, fields,
                                    Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
                                        [this, linked](ObjectHandle, uint32) noexcept {
-                                           EditSkinWeightsToolSettings* const settings = Settings();
+                                           EditSkinWeightsToolSettings* const settings =
+                                               link_.Settings();
                                            if (settings == nullptr) {
                                                return Result<bool>::Failure(ErrorCode::NotReady);
                                            }

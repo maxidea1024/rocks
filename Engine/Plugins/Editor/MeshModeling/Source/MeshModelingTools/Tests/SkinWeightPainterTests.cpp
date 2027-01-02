@@ -221,4 +221,81 @@ TEST(SkinWeightPainter_UndoneBonesAreForgotten) {
           bench.WeightOf(Hand) == 0.0f);
 }
 
+// 명령은 한 획에서 여러 번 바꿔도 되돌리는 것이 획 앞의 값이다.
+TEST(SkinWeightPainter_ChangesGivenVertices) {
+    PaintBench bench;
+    REQUIRE(bench.Start());
+    const uint32 vertices[] = {Middle, Middle + 1};
+    const EditedBoneWeights original = bench.painter.Weights()[Middle];
+    EditedBoneWeights half = original;
+    half.SetWeight(Arm, 0.5f, Root);
+    bench.painter.BeginStroke({});
+    const EditedBoneWeights first[] = {half, original};
+    REQUIRE(bench.painter.Change(vertices, first, bench.changed));
+    // 값이 그대로인 정점은 닿은 것이 아니다.
+    REQUIRE(bench.changed.Size() == 1u);
+    CHECK(bench.changed[0] == Middle && bench.painter.StrokeVertices().Size() == 1u &&
+          IsClose(bench.WeightOf(Arm), 0.5));
+    const EditedBoneWeights second[] = {half, half};
+    REQUIRE(bench.painter.Change(vertices, second, bench.changed));
+    CHECK(bench.changed.Size() == 1u && bench.painter.StrokeVertices().Size() == 2u);
+
+    Array<uint32> collected(bench.allocator);
+    Array<EditedBoneWeights> before(bench.allocator);
+    Array<EditedBoneWeights> after(bench.allocator);
+    REQUIRE(bench.painter.CollectStroke(collected, before, after));
+    REQUIRE(before.Size() == 2u);
+    CHECK(before[0] == original && before[1] == original && after[0] == half);
+    bench.painter.RevertStroke();
+    bench.painter.KeepStroke();
+    CHECK(!bench.painter.HasChanges());
+}
+
+// 모두 지금 가중치에서 세므로 먼저 센 정점이 다음 정점에 번지지 않고, 세기만 해서는 바뀌지 않는다.
+TEST(SkinWeightPainter_RelaxesTogether) {
+    PaintBench bench;
+    REQUIRE(bench.Start());
+    SkinWeightStroke dot = FlatStroke(EditSkinWeightsMode::Add, 1.0);
+    dot.radius = 0.5;
+    REQUIRE(bench.Paint(dot));
+    const uint32 forward[] = {Middle, Middle + 1};
+    const uint32 backward[] = {Middle + 1, Middle};
+    Array<EditedBoneWeights> relaxed(bench.allocator);
+    Array<EditedBoneWeights> reversed(bench.allocator);
+    REQUIRE(bench.painter.RelaxTogether(forward, 0.5f, relaxed));
+    REQUIRE(bench.painter.RelaxTogether(backward, 0.5f, reversed));
+    REQUIRE(relaxed.Size() == 2u && reversed.Size() == 2u);
+    CHECK(IsClose(relaxed[0].WeightOf(Arm), 0.5) && relaxed[1].WeightOf(Arm) > 0.0f);
+    CHECK(relaxed[0] == reversed[1] && relaxed[1] == reversed[0]);
+    CHECK(bench.WeightOf(Arm) == 1.0f);
+}
+
+// 메시의 16비트 값이 그대로인 변화는 단계로 남지 않는다.
+TEST(SkinWeightPainter_DropsRounding) {
+    PaintBench bench;
+    REQUIRE(bench.Start());
+    const uint32 vertices[] = {Middle};
+    EditedBoneWeights quarter = bench.painter.Weights()[Middle];
+    quarter.SetWeight(Arm, 0.25f, Root);
+    const EditedBoneWeights start[] = {quarter};
+    bench.painter.SetWeights(vertices, start);
+
+    EditedBoneWeights nearby = quarter;
+    nearby.SetWeight(Arm, 0.250001f, Root);
+    REQUIRE(!(nearby == quarter));
+    const EditedBoneWeights slight[] = {nearby};
+    bench.painter.BeginStroke({});
+    REQUIRE(bench.painter.Change(vertices, slight, bench.changed));
+    bench.painter.DropRounding();
+    CHECK(bench.painter.Weights()[Middle] == quarter);
+
+    EditedBoneWeights distant = quarter;
+    distant.SetWeight(Arm, 0.3f, Root);
+    const EditedBoneWeights clear[] = {distant};
+    REQUIRE(bench.painter.Change(vertices, clear, bench.changed));
+    bench.painter.DropRounding();
+    CHECK(bench.painter.Weights()[Middle] == distant);
+    bench.painter.KeepStroke();
+}
+
 } // namespace skin_weight_painter_tests_file

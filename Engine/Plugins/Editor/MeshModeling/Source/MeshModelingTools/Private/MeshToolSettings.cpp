@@ -25,12 +25,12 @@ void MeshToolSession::SettleEdits(bool keeps) noexcept {
 
     // 도구의 한 획이 결과에 들고 기록부가 쉬게 한다.
     LosePress();
-    EndGesture();
+    LoseGesture();
     Call call(*this);
     host_.SettleEdits(keeps);
 }
 
-Result<void> MeshToolSession::EditSetting(StringView field, float value,
+Result<void> MeshToolSession::EditSetting(StringView field, const FieldValue& value,
                                           StringView title) noexcept {
     const ObjectHandle settings = Settings();
     if (settings.IsNull() || !AcceptsInput()) {
@@ -50,12 +50,9 @@ Result<void> MeshToolSession::EditSetting(StringView field, float value,
         return Result<void>::Failure(token.Error());
     }
 
-    FieldValue written(allocator_);
-    written.kind = ValueKind::Float32;
-    written.float32 = value;
     editsSetting_ = true;
     auto edited = EditField(objects, history.Access(), Span<const ObjectHandle>(&settings, 1),
-                            path.View(), written, EditChangeKind::Committed, EditOrigin::User);
+                            path.View(), value, EditChangeKind::Committed, EditOrigin::User);
     editsSetting_ = false;
     // 쓴 것이 없으면 빈 Transaction이라 목록에 남지 않는다.
     auto closed = token.Value().End();

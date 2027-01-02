@@ -125,6 +125,7 @@ struct ViewportBench {
 // 다른 단추를 받는다(미리보기 조명 끌기 흉내).
 struct RecordingInteraction final : public editor::EditorViewportInteraction {
     bool OnPress(const editor::EditorViewportPointer& pointer) noexcept override {
+        lastClickCount = pointer.clickCount;
         return pointer.button == EditorViewportButton::Left ? takeLeft : takeOther;
     }
 
@@ -159,6 +160,7 @@ struct RecordingInteraction final : public editor::EditorViewportInteraction {
     int32 losses = 0;
     int32 clicks = 0;
     int32 marquees = 0;
+    uint32 lastClickCount = 0;
     editor::EditorViewportClick lastClick{};
     editor::EditorViewportMarquee lastMarquee{};
 };
@@ -793,12 +795,12 @@ TEST(EditorViewport_ViewClickRules) {
     CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
     CHECK(hook.clicks == 1);
     CHECK(hook.lastClick.button == EditorViewportButton::Left);
-    CHECK(!hook.lastClick.doubleClick);
+    CHECK(!hook.lastClick.doubleClick && hook.lastClickCount == 1);
 
     CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left, 2));
     CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
     CHECK(hook.clicks == 2);
-    CHECK(hook.lastClick.doubleClick);
+    CHECK(hook.lastClick.doubleClick && hook.lastClickCount == 2);
 
     CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Middle));
     CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Middle));

@@ -63,7 +63,35 @@ bool MeshToolContext::HasGesture() const noexcept {
 
 Result<void> MeshToolContext::EditSetting(StringView field, float value,
                                           StringView title) noexcept {
-    return session_.EditSetting(field, value, title);
+    FieldValue written(GetAllocator());
+    written.kind = ValueKind::Float32;
+    written.float32 = value;
+    return session_.EditSetting(field, written, title);
+}
+
+Result<void> MeshToolContext::EditEnumSetting(StringView field, TypeId type, int64 value,
+                                              StringView title) noexcept {
+    FieldValue written(GetAllocator());
+    written.kind = ValueKind::Enum;
+    written.signedInteger = value;
+    written.type = type;
+    return session_.EditSetting(field, written, title);
+}
+
+Result<void> MeshToolContext::ReadSelectedBones(Array<uint32>& bones) const noexcept {
+    return session_.host_.ReadSelectedBones(bones);
+}
+
+void MeshToolContext::SelectBone(uint32 bone) noexcept {
+    session_.host_.SelectBone(bone);
+}
+
+Result<void> MeshToolContext::ReadClipboardText(String& text) const noexcept {
+    return session_.host_.ReadClipboardText(text);
+}
+
+Result<void> MeshToolContext::WriteClipboardText(StringView text) noexcept {
+    return session_.host_.WriteClipboardText(text);
 }
 
 Result<void> MeshToolContext::Commit(DynamicMesh&& mesh, StringView title) noexcept {

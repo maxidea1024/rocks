@@ -1,5 +1,8 @@
 #pragma once
 
+#include "EditSelectedWeightsRows.h"
+#include "SkinWeightPanelLink.h"
+
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -8,6 +11,7 @@
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Localization/Loc.h>
 #include <MeshModelingTools/Tools/EditSkinWeightsColor.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsEditingMode.h>
 #include <MeshModelingTools/Tools/EditSkinWeightsMode.h>
 
 namespace rocks::ui {
@@ -23,12 +27,12 @@ struct EditSkinWeightsToolSettings;
 struct SkeletalMeshModelingLink;
 
 // Toolbox에서 Edit Skin Weights의 설정을 보이는 배치다(Docs/Design/MeshModeling 6.1절 — UE
-// FSkinWeightDetailCustomization). 지금 통하는 방식의 붓만 보인다. MeshToolbox가 갖고, 그 보기보다
-// 오래 산다. UI 스레드 전용이다.
+// FSkinWeightDetailCustomization). 고른 편집 방식의 묶음만 보이고, 붓은 지금 통하는 방식의 것만
+// 보인다. MeshToolbox가 갖고, 그 보기보다 오래 산다. UI 스레드 전용이다.
 class EditSkinWeightsLayout {
 public:
-    // 막대 셋이다.
     enum class Bar : uint8 {
+        Editing,
         Mode,
         Falloff,
         Color
@@ -47,17 +51,20 @@ public:
     SharedPtr<ui::SegmentedControl> BarOf(Bar bar) const noexcept {
         return bars_[static_cast<usize>(bar)].Lock();
     }
+    // 시험과 self-check용이다.
+    const SkinWeightPanelLink& PanelLink() const noexcept {
+        return link_;
+    }
+    const EditSelectedWeightsRows& Selected() const noexcept {
+        return selected_;
+    }
 
 private:
-    static constexpr usize BarCount = 3;
-
-    struct Choice {
-        uint64 value = 0;
-        TextLiteral text;
-    };
+    static constexpr usize BarCount = 4;
 
     // 보이는 행을 정하는 값들이다.
     struct Shape {
+        EditSkinWeightsEditingMode editing = EditSkinWeightsEditingMode::Brush;
         EditSkinWeightsMode mode = EditSkinWeightsMode::Add;
         bool linksRadius = true;
         EditSkinWeightsColor color = EditSkinWeightsColor::Greyscale;
@@ -65,7 +72,6 @@ private:
         friend bool operator==(const Shape&, const Shape&) noexcept = default;
     };
 
-    EditSkinWeightsToolSettings* Settings() const noexcept;
     static Shape ShapeOf(const EditSkinWeightsToolSettings& settings) noexcept;
     static uint64 ValueOf(const EditSkinWeightsToolSettings& settings, Bar bar) noexcept;
 
@@ -79,8 +85,8 @@ private:
     void Choose(Bar bar, uint64 value) noexcept;
     void SetLinked(bool linked) noexcept;
 
-    Allocator& allocator_;
-    SharedPtr<SkeletalMeshModelingLink> link_;
+    SkinWeightPanelLink link_;
+    EditSelectedWeightsRows selected_;
     InspectorRowUi rowUi_{};
     InspectorRefreshRequest refresh_{};
     Shape shown_{};

@@ -8,6 +8,8 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -59,6 +61,25 @@ public:
     // 바뀌면 창이 MeshToolSession::NoteCurrentBone을 부른다.
     virtual Optional<uint32> CurrentBone() const noexcept {
         return {};
+    }
+    // 고른 본의 번호를 고른 차례로 bones에 채운다. 가중치를 가질 수 없는 것은 뺀다. 오류: 할당
+    // 실패. 기본은 비운다.
+    virtual Result<void> ReadSelectedBones(Array<uint32>& bones) const noexcept {
+        bones.Clear();
+        return Result<void>::Success();
+    }
+    // 지금 본을 bone으로 바꾸고 본 목록에 보인다. 기본은 할 일이 없다.
+    virtual void SelectBone(uint32 bone) noexcept {
+        (void)bone;
+    }
+    // 시스템 클립보드의 글을 읽고 쓴다. 오류: 클립보드가 없으면 NotReady(기본), 할당 실패.
+    virtual Result<void> ReadClipboardText(String& text) const noexcept {
+        (void)text;
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+    virtual Result<void> WriteClipboardText(StringView text) noexcept {
+        (void)text;
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
     // 미리보기 viewport다. 창이 없으면 null이다.
     virtual EditorPreviewViewport* Viewport() noexcept {

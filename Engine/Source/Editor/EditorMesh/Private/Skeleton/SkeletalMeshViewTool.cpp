@@ -492,14 +492,21 @@ void SkeletalMeshViewTool::WarnPick(ErrorCode error) const noexcept {
 }
 
 bool SkeletalMeshViewTool::Focus() noexcept {
-    if (args_.viewport == nullptr || BlocksPicking()) {
+    if (args_.viewport == nullptr) {
         return false;
     }
 
-    // 숨은 탭에서는 마지막에 그린 자세가 오래되었을 수 있다.
-    ReadPose();
-    const SkeletonViewSettings options = Options();
-    const Optional<Box<double>> box = SelectedSkeletonBounds(FrameOf(options));
+    const EditorPreviewViewportTool* const extension = Extension();
+    Optional<Box<double>> box =
+        extension != nullptr ? extension->FocusBounds() : Optional<Box<double>>();
+    // 확장의 도구가 맞출 것이 없으면 고른 본이다. 칠하는 동안은 본을 보이지 않는다.
+    if (!box.HasValue() && !IsPainting()) {
+        // 숨은 탭에서는 마지막에 그린 자세가 오래되었을 수 있다.
+        ReadPose();
+        const SkeletonViewSettings options = Options();
+        box = SelectedSkeletonBounds(FrameOf(options));
+    }
+
     if (!box.HasValue()) {
         return false;
     }
@@ -507,7 +514,7 @@ bool SkeletalMeshViewTool::Focus() noexcept {
     if (auto framed =
             args_.viewport->View().FrameBox(box.Value().Center(), box.Value().HalfExtents());
         !framed) {
-        Log::Warning(LogEditorMesh, "The preview could not frame the selected bones ({Error})",
+        Log::Warning(LogEditorMesh, "The preview could not frame the selection ({Error})",
                      ErrorCodeName(framed.Error()));
     }
 

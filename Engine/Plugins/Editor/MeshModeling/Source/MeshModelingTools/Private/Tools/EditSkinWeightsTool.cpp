@@ -12,8 +12,9 @@
 #include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.generated.h>
 #include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.h>
 
-// 켜고 끄기, 한 획의 기록, 화면에 보이기다. 누르기와 키는 EditSkinWeightsToolInput.cpp, 붓의 그림은
-// EditSkinWeightsToolDraw.cpp에 있다.
+// 켜고 끄기, 한 획의 기록, 화면에 보이기다. 붓의 누르기와 키는 EditSkinWeightsToolInput.cpp,
+// 고르기는 EditSkinWeightsToolSelect.cpp, 고른 정점의 명령은 EditSkinWeightsToolCommands.cpp,
+// 그림은 EditSkinWeightsToolDraw.cpp에 있다.
 namespace rocks::editor {
 
 namespace edit_skin_weights_tool_file {
@@ -24,8 +25,16 @@ constexpr TextLiteral StartText =
         "Smooth");
 constexpr TextLiteral NoBoneText =
     Loc("MeshTool.EditSkinWeights.NoBone", "Select a bone to paint its weights.");
+constexpr TextLiteral NoBoneToEditText =
+    Loc("MeshTool.EditSkinWeights.NoBoneToEdit", "Select a bone to edit its weights.");
 constexpr TextLiteral NotRecordedText =
-    Loc("MeshTool.EditSkinWeights.NotRecorded", "The stroke could not be recorded and was undone.");
+    Loc("MeshTool.EditSkinWeights.NotRecorded", "The change could not be recorded and was undone.");
+constexpr TextLiteral MeshText =
+    Loc("MeshTool.EditSkinWeights.MeshNotice",
+        "Select vertices, edges or faces to edit their weights. Shift to add, Ctrl to remove, "
+        "Shift+Ctrl to toggle.");
+constexpr TextLiteral BonesText = Loc("MeshTool.EditSkinWeights.BonesNotice",
+                                      "Select and rotate bones to preview the deformation.");
 constexpr StringView StrokeTitle = "Paint Skin Weights";
 
 void LogFailure(StringView what, ErrorCode error) noexcept {
@@ -37,8 +46,16 @@ void LogFailure(StringView what, ErrorCode error) noexcept {
 using namespace edit_skin_weights_tool_file;
 
 EditSkinWeightsTool::EditSkinWeightsTool(Allocator& allocator) noexcept
-    : painter_(allocator), colors_(allocator), surface_(allocator), shownPositions_(allocator),
-      movedVertices_(allocator), changed_(allocator), changedColors_(allocator) {
+    : painter_(allocator), colors_(allocator), selector_(allocator), surface_(allocator),
+      shownPositions_(allocator), movedVertices_(allocator), beforeSelection_(allocator),
+      changed_(allocator), changedColors_(allocator), made_(allocator) {
+}
+
+EditSkinWeightsTool::~EditSkinWeightsTool() noexcept {
+    EditSkinWeightsToolSettings* const settings = context_ != nullptr ? Settings() : nullptr;
+    if (settings != nullptr) {
+        settings->actions = nullptr;
+    }
 }
 
 EditSkinWeightsToolSettings* EditSkinWeightsTool::Settings() const noexcept {
@@ -62,6 +79,12 @@ Result<void> EditSkinWeightsTool::Start(MeshToolContext& context) noexcept {
         return started;
     }
 
+    if (auto started = selector_.Start(painter_.Mesh()); !started) {
+        return started;
+    }
+
+    settings->actions = this;
+    editingMode_ = settings->editingMode;
     ShowMesh();
     UpdateNotice();
     context.FocusViewport();
@@ -97,20 +120,36 @@ bool EditSkinWeightsTool::CanAccept() const noexcept {
 }
 
 bool EditSkinWeightsTool::NeedsTick() const noexcept {
-    return press_ == Press::Stroke && pending_.HasValue();
+    return ((press_ == Press::Stroke || press_ == Press::Select) && pending_.HasValue()) ||
+           pendingHover_.HasValue() || (sliding_ && sliding_->pending.HasValue());
 }
 
 void EditSkinWeightsTool::Tick(double) noexcept {
-    if (!NeedsTick()) {
-        return;
+    if (pending_ && press_ == Press::Stroke) {
+        const EditorViewportPointer pointer = *pending_;
+        pending_ = {};
+        StampAt(pointer);
+    } else if (pending_ && press_ == Press::Select) {
+        const EditorViewportPointer pointer = *pending_;
+        pending_ = {};
+        DragSelect(pointer);
     }
 
-    const EditorViewportPointer pointer = *pending_;
-    pending_ = {};
-    StampAt(pointer);
+    if (pendingHover_) {
+        const EditorViewportPointer pointer = *pendingHover_;
+        pendingHover_ = {};
+        HoverElement(pointer);
+    }
+
+    if (sliding_ && sliding_->pending) {
+        const float value = *sliding_->pending;
+        sliding_->pending = {};
+        ApplySlide(value);
+    }
 }
 
 void EditSkinWeightsTool::OnSettingsChanged() noexcept {
+    FollowEditingMode();
     FollowShift(isShiftHeld_);
     EditSkinWeightsToolSettings* const settings = Settings();
     if (settings == nullptr) {
@@ -128,7 +167,28 @@ void EditSkinWeightsTool::OnSettingsChanged() noexcept {
 }
 
 void EditSkinWeightsTool::OnCurrentBoneChanged() noexcept {
+    ++revision_;
     OnSettingsChanged();
+    UpdateNotice();
+}
+
+EditSkinWeightsEditingMode EditSkinWeightsTool::EditingMode() const noexcept {
+    const EditSkinWeightsToolSettings* const settings = Settings();
+    return settings != nullptr ? settings->editingMode : EditSkinWeightsEditingMode::Brush;
+}
+
+void EditSkinWeightsTool::FollowEditingMode() noexcept {
+    const EditSkinWeightsEditingMode mode = EditingMode();
+    if (mode == editingMode_) {
+        return;
+    }
+
+    editingMode_ = mode;
+    EndKeyGesture();
+    isAdjustHeld_ = false;
+    isShiftHeld_ = false;
+    pendingHover_ = {};
+    selector_.ClearHover();
     UpdateNotice();
 }
 
@@ -148,6 +208,12 @@ void EditSkinWeightsTool::FollowShift(bool held) noexcept {
 }
 
 void EditSkinWeightsTool::UpdateNotice() noexcept {
+    if (editingMode_ != EditSkinWeightsEditingMode::Brush) {
+        ShowNotice(editingMode_ == EditSkinWeightsEditingMode::Mesh ? NoticeKind::Mesh
+                                                                    : NoticeKind::Bones);
+        return;
+    }
+
     const EditSkinWeightsToolSettings* const settings = Settings();
     const bool needsBone = settings != nullptr && settings->shownMode != EditSkinWeightsMode::Relax;
     ShowNotice(needsBone && !context_->CurrentBone() ? NoticeKind::NoBone : NoticeKind::Start);
@@ -159,9 +225,35 @@ void EditSkinWeightsTool::ShowNotice(NoticeKind kind) noexcept {
     }
 
     notice_ = kind;
-    context_->ShowNotice(Text(kind == NoticeKind::NoBone        ? NoBoneText
-                              : kind == NoticeKind::NotRecorded ? NotRecordedText
-                                                                : StartText));
+    const TextLiteral* text = &StartText;
+    switch (kind) {
+    case NoticeKind::NoBone:
+        text = &NoBoneText;
+        break;
+    case NoticeKind::NoBoneToEdit:
+        text = &NoBoneToEditText;
+        break;
+    case NoticeKind::NotRecorded:
+        text = &NotRecordedText;
+        break;
+    case NoticeKind::Mesh:
+        text = &MeshText;
+        break;
+    case NoticeKind::Bones:
+        text = &BonesText;
+        break;
+    case NoticeKind::None:
+    case NoticeKind::Start:
+    case NoticeKind::Result:
+        break;
+    }
+
+    context_->ShowNotice(Text(*text));
+}
+
+void EditSkinWeightsTool::ShowResult(const Text& text) noexcept {
+    notice_ = NoticeKind::Result;
+    context_->ShowNotice(text);
 }
 
 // --- 한 획
@@ -236,7 +328,7 @@ void EditSkinWeightsTool::StampAt(const EditorViewportPointer& pointer) noexcept
     ShowChanged(changed_.View());
 }
 
-Result<void> EditSkinWeightsTool::RecordStroke() noexcept {
+Result<void> EditSkinWeightsTool::RecordStroke(StringView title) noexcept {
     Allocator& allocator = context_->GetAllocator();
     Array<uint32> vertices(allocator);
     Array<EditedBoneWeights> before(allocator);
@@ -256,11 +348,11 @@ Result<void> EditSkinWeightsTool::RecordStroke() noexcept {
     }
 
     UniquePtr<MeshToolChange> change(Move(made.Value()));
-    return context_->Record(change, StrokeTitle);
+    return context_->Record(change, title);
 }
 
-void EditSkinWeightsTool::FinishStroke() noexcept {
-    if (auto recorded = RecordStroke(); !recorded) {
+void EditSkinWeightsTool::FinishStroke(StringView title) noexcept {
+    if (auto recorded = RecordStroke(title); !recorded) {
         // 되돌릴 수 없는 가중치를 남기지 않는다.
         LogFailure("The stroke could not be recorded", recorded.Error());
         painter_.RevertStroke();
@@ -319,6 +411,7 @@ void EditSkinWeightsTool::ShowChanged(Span<const uint32> vertices) noexcept {
         return;
     }
 
+    ++revision_;
     if (!context_->NoteShownWeights(vertices)) {
         // 바뀐 것만 알리지 못하면 모두 다시 보인다.
         context_->ShowPreview(&painter_.Mesh());

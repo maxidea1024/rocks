@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Math/Shapes.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <MeshModelingTools/MeshToolEnd.h>
@@ -59,6 +61,16 @@ public:
     virtual Result<void> DrawElements(const render::ViewDesc& view,
                                       SceneViewElements& out) noexcept;
 
+    // 참인 동안 viewport의 누름은 이 도구의 것이다. 거짓이면 창이 본을 고르고 기즈모로 움직이며,
+    // 도구는 누름을 받지 않는다.
+    virtual bool BlocksPicking() const noexcept {
+        return true;
+    }
+    // F가 카메라를 맞출 범위다. 없으면 창이 고른 것에 맞춘다.
+    virtual Optional<Box<double>> FocusBounds() const noexcept {
+        return {};
+    }
+
     // 참인 동안 프레임마다 Tick이 불린다.
     virtual bool NeedsTick() const noexcept {
         return false;
@@ -75,6 +87,10 @@ public:
     }
     // 사용자가 설정을 고쳤거나, 고친 것을 되돌리거나 다시 했다. 값을 끄는 동안에도 온다.
     virtual void OnSettingsChanged() noexcept {
+    }
+    // 세션이 열린 제스처를 곧 닫는다(초점을 잃음, 저장, 도구를 끝냄). 남길 변경이 있으면 여기서
+    // 기록한다. 도구가 스스로 닫을 때는 불리지 않는다.
+    virtual void OnGestureLost() noexcept {
     }
     // 지금 본(MeshToolContext::CurrentBone)이 바뀌었다. 이 안에서 고르기를 바꾸지 않는다.
     virtual void OnCurrentBoneChanged() noexcept {

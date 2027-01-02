@@ -14,7 +14,7 @@
 #include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.generated.h>
 #include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.h>
 
-// 누르기, 키, B 끌기다(Docs/Design/MeshModeling 6.2절).
+// 누르기, 붓의 키, B 끌기다(Docs/Design/MeshModeling 6.2절).
 namespace rocks::editor {
 
 namespace edit_skin_weights_input_file {
@@ -27,6 +27,7 @@ constexpr float KeyStep = 0.02f;
 constexpr double RadiusPerPixel = 0.001;
 constexpr double StrengthPerPixel = 0.005;
 
+constexpr StringView StrokeTitle = "Paint Skin Weights";
 constexpr StringView RadiusTitle = "Change Brush Radius";
 constexpr StringView StrengthTitle = "Change Brush Strength";
 constexpr StringView FalloffTitle = "Change Brush Falloff";
@@ -102,8 +103,14 @@ bool EditSkinWeightsTool::OnPress(const EditorViewportPointer& pointer) noexcept
     }
 
     EndKeyGesture();
-    FollowShift(pointer.modifiers.shift);
     pending_ = {};
+    pendingHover_ = {};
+    if (editingMode_ == EditSkinWeightsEditingMode::Mesh) {
+        press_ = BeginSelect(pointer);
+        return true;
+    }
+
+    FollowShift(pointer.modifiers.shift);
     if (isAdjustHeld_ && !pointer.modifiers.Any()) {
         press_ = BeginAdjust(pointer);
         return true;
@@ -118,6 +125,13 @@ bool EditSkinWeightsTool::OnPress(const EditorViewportPointer& pointer) noexcept
 }
 
 void EditSkinWeightsTool::OnDrag(const EditorViewportPointer& pointer) noexcept {
+    if (press_ == Press::Select) {
+        // 한 프레임에 여러 번 와도 한 번만 고른다.
+        pending_ = pointer;
+        context_->RequestUpdate();
+        return;
+    }
+
     FollowShift(pointer.modifiers.shift);
     if (press_ == Press::Adjust) {
         Adjust(pointer);
@@ -129,22 +143,29 @@ void EditSkinWeightsTool::OnDrag(const EditorViewportPointer& pointer) noexcept 
 }
 
 void EditSkinWeightsTool::OnRelease(const EditorViewportPointer& pointer) noexcept {
-    FollowShift(pointer.modifiers.shift);
-    EndPress();
+    if (press_ == Press::Select) {
+        pending_ = pointer;
+    } else if (press_ != Press::None) {
+        FollowShift(pointer.modifiers.shift);
+    }
+
+    EndPress(false);
 }
 
 void EditSkinWeightsTool::OnPressLost() noexcept {
-    EndPress();
+    EndPress(true);
 }
 
-void EditSkinWeightsTool::EndPress() noexcept {
+void EditSkinWeightsTool::EndPress(bool isLost) noexcept {
     const Press ended = press_;
-    if (ended == Press::Stroke) {
+    if (ended == Press::Select) {
+        EndSelect(isLost);
+    } else if (ended == Press::Stroke) {
         if (pending_) {
             StampAt(*pending_);
         }
 
-        FinishStroke();
+        FinishStroke(StrokeTitle);
     } else if (ended == Press::Adjust) {
         context_->ShowPointerText({}, {});
         context_->EndGesture();
@@ -156,7 +177,14 @@ void EditSkinWeightsTool::EndPress() noexcept {
 }
 
 void EditSkinWeightsTool::OnHover(const Optional<EditorViewportPointer>& pointer) noexcept {
-    if (pointer) {
+    if (editingMode_ == EditSkinWeightsEditingMode::Mesh) {
+        pendingHover_ = pointer;
+        if (!pointer) {
+            selector_.ClearHover();
+        }
+
+        context_->RequestUpdate();
+    } else if (pointer && editingMode_ == EditSkinWeightsEditingMode::Brush) {
         FollowShift(pointer->modifiers.shift);
         MoveBrush(*pointer);
     }
@@ -172,6 +200,10 @@ void EditSkinWeightsTool::OnViewFocusLost() noexcept {
 // --- 키
 
 bool EditSkinWeightsTool::OnKey(const EditorViewportKey& key) noexcept {
+    if (editingMode_ != EditSkinWeightsEditingMode::Brush) {
+        return false;
+    }
+
     const input::Key code = key.key;
     if (code == input::Key::LeftShift || code == input::Key::RightShift) {
         FollowShift(key.down || key.modifiers.shift);

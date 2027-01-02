@@ -146,6 +146,10 @@ public:
     ObjectHandle SettingsOuter() const noexcept override;
     const BoneHierarchy* Bones() const noexcept override;
     Optional<uint32> CurrentBone() const noexcept override;
+    Result<void> ReadSelectedBones(Array<uint32>& bones) const noexcept override;
+    void SelectBone(uint32 bone) noexcept override;
+    Result<void> ReadClipboardText(String& text) const noexcept override;
+    Result<void> WriteClipboardText(StringView text) noexcept override;
     EditorPreviewViewport* Viewport() noexcept override;
     Result<WorkerScheduler*> Workers() noexcept override;
     void ShowNotice(const Text& notice) noexcept override;

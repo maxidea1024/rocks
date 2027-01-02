@@ -58,6 +58,21 @@ public:
     // 없던 것이다.
     Result<void> Stamp(MeshBrushSurface& surface, const MeshBrushHit& hit,
                        Array<uint32>& changed) noexcept;
+    // vertices[i]의 가중치를 weights[i]로 바꾼다. 한 획에서 여러 번 불러도 되돌리는 것은 획 앞의
+    // 값이다. changed는 값이 바뀐 정점이다. 오류: 할당 실패. 실패하면 아무것도 바꾸지 않는다.
+    Result<void> Change(Span<const uint32> vertices, Span<const EditedBoneWeights> weights,
+                        Array<uint32>& changed) noexcept;
+    // vertices를 이웃의 평균 쪽으로 amount(0–1)만큼 옮긴 값을 지금 가중치에서 세어 relaxed에 쓴다.
+    // 오류: 할당 실패.
+    Result<void> RelaxTogether(Span<const uint32> vertices, float amount,
+                               Array<EditedBoneWeights>& relaxed) noexcept;
+    // 메시에 넣는 값과 가진 본이 획 앞과 같은 정점을 획 앞의 값으로 돌린다.
+    void DropRounding() noexcept;
+    // 획을 시작할 때의 가중치다. 정점 번호로 찾는다.
+    Span<const EditedBoneWeights> StartWeights() const noexcept {
+        return start_.View();
+    }
+
     // 이 획이 닿은 정점이다. KeepStroke나 DropStroke까지 유효하다.
     Span<const uint32> StrokeVertices() const noexcept {
         return touched_.View();

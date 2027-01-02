@@ -25,6 +25,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Object/ObjectRegistry.h>
+#include <PlatformWindow/Clipboard.h>
 #include <SkeletonView/SkeletonItemRef.h>
 #include <SkeletonView/SkeletonModel.h>
 #include <SkeletonView/SkeletonSelection.h>
@@ -442,6 +443,44 @@ Optional<uint32> SkeletalMeshEditing::CurrentBone() const noexcept {
     // 메시의 본은 항목 번호가 곧 본 번호다. 스켈레톤에만 있는 본은 그 뒤에 있다.
     const uint32 item = host_.Skeleton().Find(picked[picked.Size() - 1]);
     return item < bones_.bones.Size() ? Optional<uint32>(item) : Optional<uint32>();
+}
+
+Result<void> SkeletalMeshEditing::ReadSelectedBones(Array<uint32>& bones) const noexcept {
+    bones.Clear();
+    for (const SkeletonItemRef& picked : host_.BoneSelection().Items()) {
+        const uint32 item = picked.kind == SkeletonItemKind::Bone && loaded_
+                                ? host_.Skeleton().Find(picked)
+                                : InvalidMeshId;
+        if (item < bones_.bones.Size()) {
+            if (auto added = bones.TryPushBack(item); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void SkeletalMeshEditing::SelectBone(uint32 bone) noexcept {
+    if (!loaded_ || bone >= bones_.bones.Size()) {
+        return;
+    }
+
+    // 고르기가 바뀌면 본 목록이 그 본으로 스스로 간다.
+    if (auto selected = host_.BoneSelection().SelectOne(
+            {.kind = SkeletonItemKind::Bone, .name = bones_.bones[bone].name});
+        !selected) {
+        Log::Warning(LogMeshModelingEditor, "The bone could not be selected ({Error})",
+                     ErrorCodeName(selected.Error()));
+    }
+}
+
+Result<void> SkeletalMeshEditing::ReadClipboardText(String& text) const noexcept {
+    return platform::ReadClipboardText(text);
+}
+
+Result<void> SkeletalMeshEditing::WriteClipboardText(StringView text) noexcept {
+    return platform::WriteClipboardText(text);
 }
 
 EditorPreviewViewport* SkeletalMeshEditing::Viewport() noexcept {

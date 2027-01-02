@@ -124,9 +124,9 @@ public:
 
     Result<void> DrawElements(const render::ViewDesc& view,
                               SceneViewElements& out) noexcept override;
-    bool BlocksPicking() const noexcept override {
-        return IsActive();
-    }
+    // 켜진 도구를 따른다(MeshTool::BlocksPicking). 도구가 끝나는 중이면 참이다.
+    bool BlocksPicking() const noexcept override;
+    Optional<Box<double>> FocusBounds() const noexcept override;
     bool OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     bool OnKey(const EditorViewportKey& key) noexcept override;
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;
@@ -233,7 +233,9 @@ private:
     Result<void> CommitMesh(DynamicMesh&& mesh, StringView title) noexcept;
     Result<void> BeginGesture(StringView title) noexcept;
     void EndGesture() noexcept;
-    Result<void> EditSetting(StringView field, float value, StringView title) noexcept;
+    // 도구에 알린 뒤 제스처를 닫는다.
+    void LoseGesture() noexcept;
+    Result<void> EditSetting(StringView field, const FieldValue& value, StringView title) noexcept;
     // 시작 단계가 되돌려졌거나 돌아왔다.
     void SetStartUndone(bool undone) noexcept;
 

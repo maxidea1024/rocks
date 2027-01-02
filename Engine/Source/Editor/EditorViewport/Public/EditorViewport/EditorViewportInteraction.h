@@ -27,6 +27,8 @@ struct EditorViewportPointer {
     EditorViewportButton button = EditorViewportButton::Left;
     // 펜 압력(0–1)이다. 압력이 없는 장치는 1이다.
     float pressure = 1.0f;
+    // 같은 자리를 잇달아 누른 횟수다(누름에서만 뜻이 있다). 두 번 누르기의 두 번째 누름이면 2다.
+    uint32 clickCount = 1;
 };
 
 // viewport 클릭이다(42.9절 2 — UE FViewportClick). 끌기 문턱을 넘지 않고, 카메라가 움직이지 않고,

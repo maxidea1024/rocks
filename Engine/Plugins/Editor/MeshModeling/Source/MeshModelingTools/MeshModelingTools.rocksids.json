@@ -73,6 +73,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::addValue",
+      "id": "5e97f3e787c446688ff0a809d854fe1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::averageStrength",
+      "id": "0eea3b628397409f9e8aa2dc5e83142b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::clampCount",
+      "id": "c13fc420d66d4dcc88b8f332e0a24b9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::EditSkinWeightsToolSettings::colorMode",
       "id": "34a5b4392f774ea2af0080dcde1b52d9",
       "aliases": [],
@@ -87,6 +108,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::editingMode",
+      "id": "03da75a595a941f4b61c0868151f5b38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::element",
+      "id": "6307f9c7cb544affafe8ad9ddca9d748",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::EditSkinWeightsToolSettings::falloffMode",
       "id": "d77a070e81e3424eb29b3756a823569a",
       "aliases": [],
@@ -94,8 +129,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::floodMode",
+      "id": "5d50c250ab6841aa81e0f14ddc210dc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::influenceCount",
+      "id": "e2ecbbae838a41028a1f29c4314ed105",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::EditSkinWeightsToolSettings::linksRadius",
       "id": "6af8af40f91046989bb3c71fb6cf3c97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::mirrorAxis",
+      "id": "153cb646f72e49ebbb6979b8e045469c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::mirrorDirection",
+      "id": "12f8bab0f63048de9e298365425bbc06",
       "aliases": [],
       "retired": false
     },
@@ -115,6 +178,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::polygroupEdgeColor",
+      "id": "fabd51bd31ac44feb7ebc060e4e1bcbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::polygroupEdgeThickness",
+      "id": "79513e93044c4994a141918209082693",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::pruneThreshold",
+      "id": "ce7c82f507d14e299a047e984aaa6569",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::EditSkinWeightsToolSettings::radius",
       "id": "a7ffd6422dda4617b8e0991c1eb43eda",
       "aliases": [],
@@ -129,8 +213,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::relaxStrength",
+      "id": "80ca68a71d8d424480136609347c00c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::EditSkinWeightsToolSettings::replace",
       "id": "682d9de50cb44d8ea4712c59311c33a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::replaceValue",
+      "id": "1bbcabd94f9643a2bcc22e2a62b852d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::showPolygroupEdges",
+      "id": "190787ba5d744e0bb18eb3c006dc92fc",
       "aliases": [],
       "retired": false
     },
@@ -283,6 +388,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsAxis",
+      "id": "375d283c650645d4b61709ce5031013c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::editor::EditSkinWeightsBrush",
       "id": "346aa47d0f41453a98446031609b19b0",
       "aliases": [],
@@ -297,8 +409,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsEditingMode",
+      "id": "ebaa6e7517ac4cba8bdd8ca49e4f5165",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsElement",
+      "id": "7eeba1dae92749029a8d4f15a3034aa6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::editor::EditSkinWeightsFalloff",
       "id": "ccaae2371be04c20948701f16a670691",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsFloodMode",
+      "id": "151e8ab706424e45babb1f6fed9793bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsMirrorDirection",
+      "id": "137da19c2804436c80881ac9e1409d64",
       "aliases": [],
       "retired": false
     },
