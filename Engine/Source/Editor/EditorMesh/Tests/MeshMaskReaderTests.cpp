@@ -140,7 +140,8 @@ struct MaskMesh {
             MakeMaterial<Material>("SecondUv", rig.AssetObject(SecondMask)),
             MakeMaterial<Material>("NoPicture", rig.AssetObject(EmptyMask)),
             MakeMaterial<MaterialInstance>("ParentMask", {}, masked)};
-        mesh = Make<StaticMesh>(registry, ObjectTypeIdOf<StaticMesh>(), package.Handle(), "");
+        // 이름 있는 객체가 든 패키지에는 이름 없는 대표 객체를 만들 수 없다.
+        mesh = Make<StaticMesh>(registry, ObjectTypeIdOf<StaticMesh>(), package.Handle(), "Mesh");
         return !mesh.IsNull() &&
                WithBorrow<StaticMesh>(registry, mesh, [&](StaticMesh& value) noexcept {
                    const auto access = registry.OwnerAccess();

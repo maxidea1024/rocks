@@ -125,8 +125,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     }
 
     // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7). 정적 메시에는 충돌
-    // 명령 열일곱(16.4절 4)과 보기 명령 아홉(16.6절 1), 스킨 메시에는 천 칠하기 토글과 칠하기 명령
-    // 일곱(14.6절 1·14.8절 6), 본 보기 명령 열셋(17.5절 10), 본 자세 되돌리기 둘(17.13절 6)도
+    // 명령 열일곱(16.4절 4)과 보기 명령 열(16.6절 1·21.4절), 스킨 메시에는 천 칠하기 토글과 칠하기
+    // 명령 일곱(14.6절 1·14.8절 6), 본 보기 명령 열셋(17.5절 10), 본 자세 되돌리기 둘(17.13절 6)도
     // 있다.
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
@@ -136,7 +136,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(skeletalSet != nullptr);
     CHECK(staticSet == registration.StaticCommandSet());
     CHECK(skeletalSet == registration.SkeletalCommandSet());
-    CHECK(staticSet->Commands().Size() == 30 &&
+    CHECK(staticSet->Commands().Size() == 31 &&
           staticSet->Find(editor::StaticMeshReimportCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
