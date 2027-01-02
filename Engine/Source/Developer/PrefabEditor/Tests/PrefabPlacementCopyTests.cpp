@@ -2,6 +2,7 @@
 
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <Prefab/PrefabInstance.h>
+#include <PrefabEditor/PrefabPlacementCopy.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 
 // 편집기 인스턴스 복사·Tryout 복제 전 sync·편집 World 게임 hook 시험이다(Docs/Design/Prefab/
@@ -177,6 +178,47 @@ TEST(PrefabPlacement_CopyKeepsTheSourceArchetype) {
     CHECK(record->resolvedRevision == source->resolvedRevision);
     // 값이 같으므로 override가 생기지 않는다.
     CHECK(record->overrides.values.IsEmpty());
+}
+
+// 뜨기와 놓기를 나누면 뜨는 동안 World가 그대로이고, 원본과 사본의 객체가 주소로 짝지어진다.
+TEST(PrefabPlacement_CopyPairsEveryObject) {
+    PlacementScene scene("prefab-placement-copy-pairs");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(35));
+    REQUIRE(side.Open());
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    const ObjectHandle actor = side.ActorOf(placed.Value());
+    auto extra = side.world->AddComponent<SaveComponent>(actor);
+    REQUIRE(extra);
+
+    PrefabPlacementCopy copy(scene.env.allocator);
+    REQUIRE(CapturePrefabPlacementCopy(*side.sync, placed.Value(), ThirdInstance, copy));
+    CHECK(side.prefabs->InstanceCount() == 1);
+    CHECK(copy.level == side.level);
+    CHECK(copy.transform.translation == Vec3d(FirstX, 0.0, 0.0));
+    CHECK(copy.placement.instanceGuid == ThirdInstance);
+    CHECK(copy.placement.entityFrame.IsEmpty());
+
+    auto made = SpawnPrefabPlacementCopy(*side.placements, copy, At(0.0, SecondY, 0.0));
+    REQUIRE(made);
+    Array<ObjectReplacement> pairs(scene.env.allocator);
+    REQUIRE(AppendPrefabCopyPairs(*side.prefabs, made.Value(), copy, pairs));
+    CHECK(pairs.Size() == copy.numbers.Size());
+    bool root = false;
+    bool added = false;
+    for (const ObjectReplacement& pair : pairs) {
+        CHECK(pair.from != pair.to);
+        root = root || (pair.from == actor && pair.to == side.ActorOf(made.Value()));
+        added = added || (pair.from == extra.Value() &&
+                          side.world->GetOwningActor(pair.to) == side.ActorOf(made.Value()));
+    }
+
+    CHECK(root);
+    CHECK(added);
+    auto stale = AppendPrefabCopyPairs(*side.prefabs, PrefabInstanceId{}, copy, pairs);
+    CHECK(!stale && stale.Error() == ErrorCode::StaleHandle);
 }
 
 // 원형을 줄 때의 거부다. 실패는 World를 바꾸지 않는다.
