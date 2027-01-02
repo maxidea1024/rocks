@@ -3,6 +3,9 @@
 // 그리는 섹션과 버리는 쪽, 정점의 식은 하드웨어 쪽(PolyteVirtualShadowDepth.rsf)과 같다.
 //
 // root 상수 PolyteListDraw의 polyteListDrawControl.w가 창이 시작하는 word다.
+// voxel의 픽셀을 나누는 thread의 수다. numthreads와 같아야 한다.
+#define GROUP_OPERATION_THREADS 64
+
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteListDrawConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteVirtualShadowRasterParameters.rsh"
@@ -19,7 +22,7 @@
 #include "/Engine/Private/Polyte/PolyteVirtualShadowBrick.rsh"
 #include "/Engine/Shared/PolyteCullLayout.h"
 
-static const uint PolyteShadowRasterThreads = 64u;
+static const uint PolyteShadowRasterThreads = GROUP_OPERATION_THREADS;
 static const uint PolyteShadowWindowCells = VirtualShadowSmallWindowPages * VirtualShadowSmallWindowPages;
 static const uint PolyteShadowWindowTexels = VirtualShadowSmallWindowPages * VirtualShadowPageTexels;
 
@@ -114,6 +117,10 @@ void PolyteVirtualShadowRasterCompute(uint3 groupId : SV_GroupID, uint thread : 
             owner.voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
             owner.deform = deform;
             owner.pose = pose;
+            owner.row = draw.row;
+            owner.flags = draw.flags;
+            owner.word = target.window.layer;
+            owner.wordStride = 0u;
             const PolyteShadowBrickMap map = LoadPolyteShadowBrickMap(target);
             const int2 origin = int2(target.window.page * VirtualShadowPageTexels);
             PolyteBrickScreen screen;
@@ -125,14 +132,7 @@ void PolyteVirtualShadowRasterCompute(uint3 groupId : SV_GroupID, uint thread : 
             screen.clip = int4(origin, origin + lastTexel);
             screen.origin = origin;
             screen.noiseFrame = 0u;
-            [loop]
-            for (uint brick = thread; brick < cluster.brickCount; brick += PolyteShadowRasterThreads) {
-                const uint state =
-                    PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, brick));
-                if ((state & PolyteSectionHidden) == 0u) {
-                    FillPolyteBrick(owner, brick, screen, target.window.layer);
-                }
-            }
+            FillPolyteBricks(owner, screen, thread);
         }
     }
 }

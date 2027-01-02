@@ -40,7 +40,7 @@ cluster마다 메인 화면과 같은 규칙으로 가른다(Polyte 5.5절). 상
 | 4 | voxel cluster면 brick마다 덮는 화소에서 광선을 쏜다. 삼각형은 창의 texel로, brick은 맵의 texel로 돌고 쓸 때 창의 원점을 뺀다. 가림의 잡음이 창을 나누는 자리를 따르지 않는다 |
 
 - **채우는 코드는 하나다.** `PolyteRasterSoftware.rsf`의 정점 뒤의 계산(준비, 모서리식, 줄의 구간, 채우기)을 `PolyteRasterTriangle.rsh`로 옮긴다. 화소를 쓰는 함수 `WritePolyteRasterPixel(int2 pixel, float depth, uint word)`는 include하는 쪽이 먼저 정의한다. 자르는 사각형은 인자다. 메인 화면의 결과는 바뀌지 않는다.
-- **brick도 하나다.** `FillPolyteBrick`을 `PolyteRasterVoxels.rsh`로 옮긴다. 다른 것은 투영, 자를 사각형, 잡음의 프레임, 화소의 ndc다. 가상 그림자의 brick view는 `PolyteVirtualShadowVoxelVertex`가 만드는 것과 같아야 하므로, 만드는 코드를 `PolyteVirtualShadowBrick.rsh`로 옮겨 함께 쓴다. 하드웨어 쪽의 PS도 보간한 ndc 대신 texel의 가운데에서 광선을 만든다. 두 방식이 같은 광선으로 같은 texel을 덮는다. 가림의 잡음은 하드웨어처럼 맵의 texel을 따르고 프레임을 따르지 않는다. 광선을 쏘기 전에 그 화소의 페이지가 그릴 페이지인지와 풀의 깊이를 먼저 본다(`MayWritePolyteRasterPixel`, UE `OcclusionTestPixel`, Polyte 10.6.3절).
+- **brick도 하나다.** `FillPolyteBricks`를 `PolyteRasterVoxels.rsh`로 옮긴다. 다른 것은 투영, 자를 사각형, 잡음의 프레임, 화소의 ndc다. 가상 그림자의 brick view는 `PolyteVirtualShadowVoxelVertex`가 만드는 것과 같아야 하므로, 만드는 코드를 `PolyteVirtualShadowBrick.rsh`로 옮겨 함께 쓴다. 하드웨어 쪽의 PS도 보간한 ndc 대신 texel의 가운데에서 광선을 만든다. 두 방식이 같은 광선으로 같은 texel을 덮는다. 가림의 잡음은 하드웨어처럼 맵의 texel을 따르고 프레임을 따르지 않는다. 광선을 쏘기 전에 그 화소의 페이지가 그릴 페이지인지와 풀의 깊이를 먼저 본다(`MayWritePolyteRasterPixel`, UE `OcclusionTestPixel`, Polyte 10.6.3절).
 - **깊이의 범위.** 하드웨어는 z가 0보다 작은 화소(맵의 먼 면 뒤)를 잘라 낸다. compute에는 그런 단계가 없다. 음수 float의 bit를 그대로 쓰면 가장 큰 수가 되어 풀을 망가뜨린다. 그래서 화소마다 깊이가 0보다 큰지 먼저 보고(NaN도 여기서 걸린다) 1을 넘지 않게 눌러 쓴다. 1을 넘는 것은 누른 정점 사이를 보간하며 생기는 반올림뿐이다.
 - 직교 맵에서 가까운 면보다 앞인 brick은 `PolyteBrickDeviceDepth`가 이미 1로 누른다. 원근 맵에서 가까운 면에 걸친 brick은 하드웨어로 가고 잘린다.
 - 풀에 쓰는 것은 하드웨어처럼 32 bit `InterlockedMax`다. 층은 창에 있다.

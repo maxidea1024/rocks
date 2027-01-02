@@ -1,6 +1,9 @@
 // Polyte 소프트웨어 래스터다(엔진 셰이더 타입 PolyteRasterSoftwareCompute — Docs/Design/Polyte 5.5.2절, UE
 // NaniteRasterizer.usf MicropolyRasterize). 그룹 하나가 cluster 하나를 그린다. 채우는 식은 PolyteRasterTriangle.rsh와
 // PolyteRasterVoxels.rsh이고 가상 그림자의 것과 같다.
+// voxel의 픽셀을 나누는 thread의 수다. numthreads와 같아야 한다.
+#define GROUP_OPERATION_THREADS 64
+
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Private/Polyte/PolyteRaster.rsh"
 #include "/Engine/Private/Polyte/PolyteRasterBrick.rsh"
@@ -18,7 +21,7 @@ bool MayWritePolyteRasterPixel(int2 pixel, float depth, uint word) {
 #include "/Engine/Private/Polyte/PolyteRasterTriangle.rsh"
 #include "/Engine/Private/Polyte/PolyteRasterVoxels.rsh"
 
-[numthreads(64, 1, 1)]
+[numthreads(GROUP_OPERATION_THREADS, 1, 1)]
 void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex) {
     const uint begin = polyteStateRead.Load(PolyteStateMainSoftware * 4u);
     const uint count = polyteStateRead.Load(PolyteStateSoftware * 4u);
@@ -73,6 +76,10 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
             owner.voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
             owner.deform = deform;
             owner.pose = pose;
+            owner.row = draw.row;
+            owner.flags = draw.flags;
+            owner.word = PolyteSurfaceCode(visible, 0u);
+            owner.wordStride = 1u;
             PolyteBrickScreen screen;
             screen.transform = LoadPolyteTransform(draw);
             screen.projection = LoadPolyteBrickProjection(draw.view);
@@ -80,14 +87,7 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
             screen.clip = clip;
             screen.origin = int2(0, 0);
             screen.noiseFrame = LoadPolyteNoiseFrame(draw.view);
-            [loop]
-            for (uint brick = thread; brick < cluster.brickCount; brick += PolyteRasterGroupSize) {
-                const uint state =
-                    PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, brick));
-                if ((state & PolyteSectionHidden) == 0u) {
-                    FillPolyteBrick(owner, brick, screen, PolyteSurfaceCode(visible, brick));
-                }
-            }
+            FillPolyteBricks(owner, screen, thread);
         }
     }
 }
