@@ -50,6 +50,10 @@ public:
     static Result<void> Collect(EditorPackageSet& packages, AssetId skeleton,
                                 Array<AssetId>& out) noexcept;
 
+    // mesh가 있는 스켈레탈 메시인지다. 스켈레톤은 보지 않는다. 오류: 색인이 아직 없음 NotReady.
+    static Result<AnimationPreviewMeshIssue> CheckMesh(EditorPackageSet& packages,
+                                                       AssetId mesh) noexcept;
+
     // mesh를 skeleton의 미리 보기에 쓸 수 있는지다. 끌어 놓은 메시를 받을지 정할 때도 쓴다. 오류:
     // 색인이 아직 없음 NotReady.
     static Result<AnimationPreviewMeshIssue> Check(EditorPackageSet& packages, AssetId skeleton,

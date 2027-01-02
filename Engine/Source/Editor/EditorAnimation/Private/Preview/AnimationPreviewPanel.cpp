@@ -98,6 +98,7 @@ Result<void> AnimationPreviewPanel::Build(AnimationPreviewPanelArgs&& args) noex
     if (auto started = picker_.Start(
             {.assets = assets_,
              .preview = preview_.Get(),
+             .anySkeleton = args_.asset.anySkeleton,
              .notify = Delegate<void(Text&&)>::CreateLambda([this](Text&& text) noexcept {
                  args_.notify.ExecuteIfBound(Move(text), Text());
              })});
@@ -395,8 +396,22 @@ AssetId AnimationPreviewPanel::ShownMesh() const noexcept {
     return shown;
 }
 
+bool AnimationPreviewPanel::CanChangeMesh() const noexcept {
+    return preview_ && !preview_->IsFollowing() &&
+           !(args_.asset.anySkeleton && document_->IsReadOnly());
+}
+
 void AnimationPreviewPanel::ChooseMesh(AssetId mesh) noexcept {
     if (!CanChangeMesh()) {
+        return;
+    }
+
+    if (args_.asset.anySkeleton) {
+        // 화면은 다음 Update가 에셋을 보고 바꾼다.
+        if (!(mesh == read_.mesh)) {
+            WriteMesh(mesh);
+        }
+
         return;
     }
 
@@ -418,12 +433,18 @@ bool AnimationPreviewPanel::CanApplyMesh() const noexcept {
 }
 
 void AnimationPreviewPanel::ApplyMesh() noexcept {
+    if (CanApplyMesh()) {
+        WriteMesh(picker_.Shown());
+    }
+}
+
+void AnimationPreviewPanel::WriteMesh(AssetId mesh) noexcept {
     using namespace animation_preview_panel;
-    if (!CanApplyMesh()) {
+    if (!picker_.CanShow(mesh) || !CanReferenceAsset(assets_->Packages(), args_.id, mesh)) {
+        Notify(Text(ApplyMeshFailedText), ErrorCode::InvalidArgument);
         return;
     }
 
-    const AssetId mesh = picker_.Shown();
     EditorPackageSet* const packages = &assets_->Packages();
     const auto write = args_.asset.write;
     CommandHeader header;

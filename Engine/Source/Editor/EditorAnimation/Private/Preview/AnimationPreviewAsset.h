@@ -31,6 +31,9 @@ struct AnimationPreviewAssetValue {
 struct AnimationPreviewAsset {
     // 에셋의 타입이다.
     TypeId type{};
+    // 스켈레톤이 없는 에셋이다(IK Rig). 어떤 스켈레탈 메시든 보이고, 화면의 메시는 늘 에셋에 적힌
+    // 것이다. read는 스켈레톤을 비워 둔다.
+    bool anySkeleton = false;
     // previewMesh 필드의 id다. 실행 취소가 이 필드만 되돌린다.
     Guid meshField{};
     // out을 채운다. 오류: 객체를 읽는 오류, 스켈레톤의 에셋을 찾지 못함(메시는 채웠다).

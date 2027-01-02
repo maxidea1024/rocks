@@ -49,16 +49,18 @@ void AnimationPreviewMeshPicker::Update(AssetId skeleton, AssetId own) noexcept 
     }
 
     const uint64 revision = args_.assets->Revision();
-    const bool isSkeletonChanged = !(skeleton == skeleton_);
-    if (!isSkeletonChanged && state_ != AnimationPreviewMeshChoice::Waiting &&
+    const bool isOwnChanged = args_.anySkeleton && !(own == own_);
+    const bool isChanged = isOwnChanged || !(skeleton == skeleton_);
+    if (!isChanged && state_ != AnimationPreviewMeshChoice::Waiting &&
         revision == revision_ && ShownGeneration() == generation_) {
         return;
     }
 
     skeleton_ = skeleton;
+    own_ = own;
     revision_ = revision;
     // 색인이 바뀌어도 보던 메시를 쓸 수 있으면 둔다.
-    if (isSkeletonChanged || state_ == AnimationPreviewMeshChoice::Waiting || !IsShownUsable()) {
+    if (isChanged || state_ == AnimationPreviewMeshChoice::Waiting || !IsShownUsable()) {
         Find(own);
     }
 
@@ -66,13 +68,13 @@ void AnimationPreviewMeshPicker::Update(AssetId skeleton, AssetId own) noexcept 
 }
 
 void AnimationPreviewMeshPicker::Find(AssetId own) noexcept {
-    if (skeleton_.IsNull()) {
+    if (skeleton_.IsNull() && !args_.anySkeleton) {
         state_ = AnimationPreviewMeshChoice::NoSkeleton;
         (void)Show({});
         return;
     }
 
-    auto found = AnimationPreviewMeshes::Find(args_.assets->Packages(), skeleton_, own, allocator_);
+    auto found = Pick(own);
     if (!found && found.Error() == ErrorCode::NotReady) {
         // 색인이 생기면 다시 고른다.
         state_ = AnimationPreviewMeshChoice::Waiting;
@@ -98,16 +100,39 @@ void AnimationPreviewMeshPicker::Find(AssetId own) noexcept {
     }
 }
 
+Result<AnimationPreviewMeshPick> AnimationPreviewMeshPicker::Pick(AssetId own) const noexcept {
+    using Picked = Result<AnimationPreviewMeshPick>;
+    EditorPackageSet& packages = args_.assets->Packages();
+    if (!args_.anySkeleton) {
+        return AnimationPreviewMeshes::Find(packages, skeleton_, own, allocator_);
+    }
+
+    if (own.IsNull()) {
+        return Picked::Success({});
+    }
+
+    const auto checked = AnimationPreviewMeshes::CheckMesh(packages, own);
+    if (!checked) {
+        return Picked::Failure(checked.Error());
+    }
+
+    const bool isUsable = checked.Value() == AnimationPreviewMeshIssue::None;
+    return Picked::Success({.mesh = isUsable ? own : AssetId{}, .issue = checked.Value()});
+}
+
 bool AnimationPreviewMeshPicker::IsShownUsable() const noexcept {
     return state_ == AnimationPreviewMeshChoice::Chosen && CanShow(shown_);
 }
 
 bool AnimationPreviewMeshPicker::CanShow(AssetId mesh) const noexcept {
-    if (args_.assets == nullptr || skeleton_.IsNull() || mesh.IsNull()) {
+    if (args_.assets == nullptr || mesh.IsNull() || (skeleton_.IsNull() && !args_.anySkeleton)) {
         return false;
     }
 
-    const auto checked = AnimationPreviewMeshes::Check(args_.assets->Packages(), skeleton_, mesh);
+    EditorPackageSet& packages = args_.assets->Packages();
+    const auto checked = args_.anySkeleton
+                             ? AnimationPreviewMeshes::CheckMesh(packages, mesh)
+                             : AnimationPreviewMeshes::Check(packages, skeleton_, mesh);
     return checked && checked.Value() == AnimationPreviewMeshIssue::None;
 }
 

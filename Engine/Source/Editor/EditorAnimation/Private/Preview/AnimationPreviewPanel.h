@@ -168,12 +168,11 @@ public:
     RelatedAssetSubject RelatedSubject() const noexcept;
 
     // 메시를 고르고 에셋에 적을 수 있는지다. 다른 캐릭터를 따라 하는 동안에는 그 메시를 보이므로
-    // 거짓이다.
-    bool CanChangeMesh() const noexcept {
-        return preview_ && !preview_->IsFollowing();
-    }
+    // 거짓이다. 스켈레톤을 가리지 않는 에셋은 고르면 바로 적으므로, 읽기만 하는 에셋이면 거짓이다.
+    bool CanChangeMesh() const noexcept;
 
-    // 이 창에서만 mesh를 보인다. 보일 수 없으면 알린다. CanChangeMesh가 거짓이면 무동작이다.
+    // 이 창에서만 mesh를 보인다. 스켈레톤을 가리지 않는 에셋이면 에셋에 적는다(실행 취소 한 단계).
+    // 보이거나 적을 수 없으면 알린다. CanChangeMesh가 거짓이면 무동작이다.
     void ChooseMesh(AssetId mesh) noexcept;
 
     // 지금 메시를 에셋의 previewMesh에 적는다. 실행 취소 한 단계다. CanApplyMesh가 거짓이면
@@ -203,6 +202,8 @@ private:
     uint64 Generation() const noexcept;
     // 이벤트를 껐는데 앞에 난 것이 남아 있는지다. Build 뒤에만 부른다.
     bool HidesEvents() const noexcept;
+    // mesh를 에셋의 previewMesh에 적는다. 쓰지 못하면 알린다.
+    void WriteMesh(AssetId mesh) noexcept;
     void KeepLod() noexcept;
     // 고른 LOD가 지금 메시에 없는지다.
     bool IsLodMissing() const noexcept;

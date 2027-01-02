@@ -89,8 +89,8 @@ Result<void> AnimationPreviewMeshes::Collect(EditorPackageSet& packages, AssetId
     return Result<void>::Success();
 }
 
-Result<AnimationPreviewMeshIssue>
-AnimationPreviewMeshes::Check(EditorPackageSet& packages, AssetId skeleton, AssetId mesh) noexcept {
+Result<AnimationPreviewMeshIssue> AnimationPreviewMeshes::CheckMesh(EditorPackageSet& packages,
+                                                                    AssetId mesh) noexcept {
     using CheckResult = Result<AnimationPreviewMeshIssue>;
     const AssetIndex* const index = packages.Index();
     if (index == nullptr) {
@@ -103,8 +103,17 @@ AnimationPreviewMeshes::Check(EditorPackageSet& packages, AssetId skeleton, Asse
         return CheckResult::Success(AnimationPreviewMeshIssue::Missing);
     }
 
-    if (entry.Value()->type != ObjectTypeIdOf<SkeletalMesh>()) {
-        return CheckResult::Success(AnimationPreviewMeshIssue::NotSkeletalMesh);
+    return CheckResult::Success(entry.Value()->type == ObjectTypeIdOf<SkeletalMesh>()
+                                    ? AnimationPreviewMeshIssue::None
+                                    : AnimationPreviewMeshIssue::NotSkeletalMesh);
+}
+
+Result<AnimationPreviewMeshIssue>
+AnimationPreviewMeshes::Check(EditorPackageSet& packages, AssetId skeleton, AssetId mesh) noexcept {
+    using CheckResult = Result<AnimationPreviewMeshIssue>;
+    auto checked = CheckMesh(packages, mesh);
+    if (!checked || checked.Value() != AnimationPreviewMeshIssue::None) {
+        return checked;
     }
 
     // 빈 스켈레톤에는 UsesAnimationSkeleton이 무엇이든 맞다고 한다.

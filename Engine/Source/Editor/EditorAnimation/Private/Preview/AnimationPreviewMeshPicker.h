@@ -28,6 +28,9 @@ enum class AnimationPreviewMeshChoice : uint8 {
 // 목록의 첫째이고, 그 뒤에는 사용자가 고른 것이다. 스켈레톤을 바꾸거나 메시가 쓸 수 없게 되면 다시
 // 고르고, 보던 메시는 저절로 바꾸지 않는다.
 //
+// 스켈레톤을 가리지 않는 에셋이면(Args::anySkeleton) 에셋에 적힌 메시를 그대로 따라간다. 적힌 것이
+// 바뀌면 화면도 바뀌고, 없거나 쓸 수 없으면 대신 고르지 않는다.
+//
 // 사용 예(창):
 //   picker.Start({.assets = &assets, .preview = &preview, .notify = ...});
 //   picker.Update(graph.skeleton.asset, graph.previewMesh.asset);   // 프레임마다
@@ -41,6 +44,8 @@ public:
     struct Args {
         EditorAssetSession* assets = nullptr;
         AnimationPreview* preview = nullptr;
+        // 에셋에 스켈레톤이 없다(AnimationPreviewAsset::anySkeleton).
+        bool anySkeleton = false;
         // 적어 둔 메시를 쓰지 못한 까닭을 한 번 알린다.
         Delegate<void(Text&&)> notify{};
     };
@@ -58,7 +63,8 @@ public:
     // 고른 메시가 있으면 own이 바뀌어도 그대로다.
     void Update(AssetId skeleton, AssetId own) noexcept;
 
-    // mesh를 지금 스켈레톤으로 보일 수 있는지다. 스켈레톤이 없으면 거짓이다.
+    // mesh를 지금 스켈레톤으로 보일 수 있는지다. 스켈레톤이 없으면 거짓이다. 스켈레톤을 가리지
+    // 않으면 있는 스켈레탈 메시인지만 본다.
     bool CanShow(AssetId mesh) const noexcept;
 
     // 이 창에서만 mesh를 보인다. 오류: CanShow가 거짓 InvalidArgument, AnimationPreview::ShowMesh의
@@ -80,6 +86,7 @@ public:
 
 private:
     void Find(AssetId own) noexcept;
+    Result<AnimationPreviewMeshPick> Pick(AssetId own) const noexcept;
     bool IsShownUsable() const noexcept;
     // 메시를 바꾼다. 장면이 없으면 기억만 한다.
     Result<void> Show(AssetId mesh) noexcept;
@@ -90,6 +97,8 @@ private:
     Allocator& allocator_;
     Args args_{};
     AssetId skeleton_{};
+    // 마지막으로 본, 에셋에 적힌 메시다.
+    AssetId own_{};
     AssetId shown_{};
     AnimationPreviewMeshChoice state_ = AnimationPreviewMeshChoice::Waiting;
     // 마지막으로 본 색인과 메시의 세대다.
