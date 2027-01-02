@@ -163,7 +163,8 @@ Array<uint8> CookGustPackage(Allocator& allocator, float instanceValue, bool wit
 }
 
 // 컬렉션 패키지 둘과 시스템 둘을 로드 틀에 넣고 시작한다. collections면 World에
-// PlumeCollectionSubsystem을 넣는다.
+// PlumeCollectionSubsystem을 넣는다. 컬렉션과 인스턴스 자산은 실어 쥔다(subsystem은 실린 자산만
+// 쓴다 — 12.12.4절, 게임 코드가 자산 참조를 쥐는 것과 같다).
 bool StartGust(CookLoadRig& rig, bool collections = true,
                WorldKind kind = WorldKind::Game) noexcept {
     Array<uint8> gust(rig.allocator);
@@ -184,7 +185,8 @@ bool StartGust(CookLoadRig& rig, bool collections = true,
         rig.extraSubsystem = PlumeCollectionSubsystem::Type();
     }
 
-    return rig.StartAssets() && rig.StartWorld(kind) && rig.Settle();
+    return rig.StartAssets() && rig.StartWorld(kind) && rig.Settle() &&
+           rig.Hold(SystemCookId(GustLow)) && rig.Hold(SystemCookId(CalmLow));
 }
 
 // 효과를 붙이고 로드가 끝날 때까지 돌린 뒤 frames 프레임 tick한다.
@@ -236,7 +238,7 @@ bool AllCollected(CookLoadRig& rig, ObjectHandle component, float value) noexcep
             particles = instance->Emitter(0).NumParticles();
         }
     });
-    return particles > 0 && FloatRows(rig, component, "Collected", value) == particles;
+    return particles > 0 && FloatRows(rig, component, "Particles.Collected", value) == particles;
 }
 
 } // namespace

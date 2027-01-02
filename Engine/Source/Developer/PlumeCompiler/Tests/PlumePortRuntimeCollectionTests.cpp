@@ -166,6 +166,9 @@ TEST(PlumePortRuntime_CollectionSource) {
     RuntimeScene graph(env);
     const Guid port = graph.ParticleTickInput("PTick");
     graph.ParticleTickFrom(false, port, "InitCount", "Particles.X1");
+    // 보간 생성이라 갓 생긴 입자도 그 tick에 갱신을 거친다(아니면 새 입자의 X1은 0 — UE와 같다,
+    // PlumePortRuntime_Interpolated의 둘째 경우).
+    graph.interpolation = PlumeInterpolatedSpawnMode::Interpolation;
     RuntimeRun run(env, graph);
     REQUIRE(run.data.portSources.Size() == 1);
     REQUIRE(PlumeTypeRegistry::Name(run.data.portSources[0].type) == RuntimeTickType);
