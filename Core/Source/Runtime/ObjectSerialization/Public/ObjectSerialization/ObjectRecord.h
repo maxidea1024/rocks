@@ -554,6 +554,28 @@ ROCKS_OBJECTSERIALIZATION_API Result<WireRecordScan>
 ScanWireRecords(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
                 WireRecordScanVisit visit, void* user, WireRecordWants wants = nullptr) noexcept;
 
+// ScanWirePropertyBags가 찾은 PropertyBag 값 하나를 받는 콜백이다. content는 값 내용(형식 버전 +
+// 서술 + Record — ReadPropertyBagField가 읽는다)이고 콜백 동안만 유효하다. 실패를 돌려주면 걷기가
+// 그 오류로 끝난다.
+using WirePropertyBagVisit = Result<void> (*)(Span<const uint8> content, void* user) noexcept;
+
+// ScanWirePropertyBags의 결과다(뜻은 WireSoftScan과 같다).
+struct WirePropertyBagScan {
+    usize values = 0;
+    usize opaque = 0;
+};
+
+// 스키마 없이 wireType 값 하나의 PropertyBag 값을 모두 찾아 visit에 넘긴다. 빈 묶음도 넘기고, 묶음
+// 안 struct에 든 묶음은 바깥 묶음 다음에 넘긴다. 내려가는 곳과 오류는 ScanWireNumbers와 같다.
+// 그래프 전체의 묶음 배치가 필요하면 CollectGraphPropertyBags를 쓴다.
+//
+// 사용 예:
+//   auto scanned = ScanWirePropertyBags(allocator, value.wireType, value.payload.View(), &AddBag,
+//                                       &bags);
+ROCKS_OBJECTSERIALIZATION_API Result<WirePropertyBagScan>
+ScanWirePropertyBags(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
+                     WirePropertyBagVisit visit, void* user) noexcept;
+
 // 저장된 필드 값 둘이 같은 값인지 본다. byte와 tag가 모두 같으면 참이다. 다르면 컨테이너
 // 안까지 나란히 내려가며 견주고, 같은 배열을 한쪽은 묶음(PackedRecords)으로, 다른 쪽은
 // RecordList로 저장했으면 원소마다 펼쳐 견준다. 그 밖에 byte가 다르면 거짓이다(항목 순서만 다른
