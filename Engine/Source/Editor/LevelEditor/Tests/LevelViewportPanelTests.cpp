@@ -420,6 +420,8 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         CHECK(panel.Viewport().ViewportType() == EditorViewportType::Top);
         CHECK(commands->IsChecked(EditorViewportTopCommand));
         CHECK(!commands->IsChecked(EditorViewportPerspectiveCommand));
+        // 레벨 viewport의 직교 보기는 Unlit으로 시작한다(UE).
+        CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::Unlit);
         CHECK(commands->Execute(EditorViewportWireframeModeCommand));
         CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::Wireframe);
         CHECK(commands->IsChecked(EditorViewportWireframeModeCommand));

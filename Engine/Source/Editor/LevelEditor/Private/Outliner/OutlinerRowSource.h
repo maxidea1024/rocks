@@ -16,6 +16,7 @@ public:
 
     uint32 RootCount() const noexcept override;
     uint64 RootKey(uint32 index) const noexcept override;
+    Result<void> AppendSelectionAncestors(Array<uint64>& keys) const noexcept override;
     uint32 ChildCount(uint64 parent) const noexcept override;
     uint64 ChildKey(uint64 parent, uint32 index) const noexcept override;
     Result<SharedPtr<ui::Element>> CreateRow(Allocator& allocator) noexcept override;

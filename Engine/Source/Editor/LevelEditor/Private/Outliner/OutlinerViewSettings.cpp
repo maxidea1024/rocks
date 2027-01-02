@@ -83,7 +83,7 @@ Result<SharedPtr<ui::MenuAnchor>> OutlinerView::MakeSettingsButton() noexcept {
     }
 
     if (ready) {
-        ready = anchor.Value()->SetContentPadding(OutlinerBarButtonPadding);
+        ready = anchor.Value()->SetContentPadding(Vec4{});
         anchor.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
     }
 

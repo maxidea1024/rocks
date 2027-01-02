@@ -16,6 +16,28 @@ uint64 OutlinerRowSource::RootKey(uint32 index) const noexcept {
     return index == 0 && view_.Model().HasWorldItem() ? OutlinerWorldItemKey : 0;
 }
 
+Result<void> OutlinerRowSource::AppendSelectionAncestors(Array<uint64>& keys) const noexcept {
+    const OutlinerModel& model = view_.Model();
+    bool any = false;
+    for (const ObjectHandle actor : view_.SyncedActors()) {
+        const uint32 item = model.FindByActor(actor);
+        if (item == OutlinerNoItem) {
+            continue;
+        }
+
+        any = true;
+        for (uint32 at = model.Item(item).parent; at != OutlinerNoItem;
+             at = model.Item(at).parent) {
+            if (auto added = keys.TryPushBack(model.Item(at).key); !added) {
+                return added;
+            }
+        }
+    }
+
+    // World 줄은 모든 항목의 조상이다(41장 41.4절 1).
+    return any ? keys.TryPushBack(OutlinerWorldItemKey) : Result<void>::Success();
+}
+
 uint32 OutlinerRowSource::ChildCount(uint64 parent) const noexcept {
     const OutlinerModel& model = view_.Model();
     if (parent == OutlinerWorldItemKey) {
