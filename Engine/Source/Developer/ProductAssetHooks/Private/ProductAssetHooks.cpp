@@ -1,6 +1,7 @@
 #include <ProductAssetHooks/ProductAssetHooks.h>
 
 #include <AbilitiesCook/AbilityCueTypeHooks.h>
+#include <Ai/Blackboard/BlackboardAssetHooks.h>
 #include <AnimationGraphTools/AnimationGraphTypeHooks.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AudioAssets/WaveTableBankAssetHooks.h>
@@ -103,6 +104,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // 연출 에셋이 맡은 태그(Docs/Design/Abilities 8.5절).
     if (auto registered = RegisterAbilityCueTypeHooks(table, tokens); !registered) {
+        return registered;
+    }
+
+    // 새 blackboard의 자기 Actor key(Docs/Design/RocksStrata 33.12절 16).
+    if (auto registered = RegisterBlackboardAssetHooks(table, tokens); !registered) {
         return registered;
     }
 

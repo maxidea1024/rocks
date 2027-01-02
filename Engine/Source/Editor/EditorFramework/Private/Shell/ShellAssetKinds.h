@@ -1,15 +1,20 @@
 #pragma once
 
+#include "ShellAssetClassPick.h"
+
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 
 namespace rocks {
 
+class TypeLease;
 class TypeRegistry;
 
 } // namespace rocks
@@ -28,6 +33,10 @@ struct ShellAssetKindRow {
     AssetCategory category;
     // 새 에셋 메뉴에서 기본값 객체로 만들 수 있는지다(33.12절 13).
     bool create = false;
+    // 만들기 메뉴의 머리글이다(null이면 없다 — 33.12절 16).
+    const TextLiteral* section = nullptr;
+    // 클래스를 먼저 고르고 만든다(null이면 아니다). create와 함께 쓰지 않는다.
+    const ShellAssetClassPick* classPick = nullptr;
 };
 
 // 셸 기본 종류 표다(시험이 TypeRegistry와 맞는지 본다). LevelAsset은 ShellLevels가 등록한다.
@@ -51,8 +60,8 @@ public:
     // 겹침)는 Error 뒤 그 형식만 빠진다(나머지는 남는다). 오류: 두 번 부름 AlreadyExists, 토큰 칸
     // 할당 실패(아무것도 등록하지 않는다).
     //
-    // editing은 create인 줄이 새 에셋을 만들 때 쓰는 에셋 편집이다. 등록보다 오래 산다. null이면 새
-    // 에셋 메뉴에 나오지 않는다.
+    // editing은 create나 classPick인 줄이 새 에셋을 만들 때 쓰는 에셋 편집이다. 등록보다 오래 산다.
+    // null이면 새 에셋 메뉴에 나오지 않는다.
     Result<void> Register(AssetKindRegistry& kinds, TypeRegistry& types,
                           ShellAssetEditing* editing) noexcept;
 
@@ -65,8 +74,15 @@ public:
     void Reset() noexcept;
 
 private:
+    // row의 클래스를 먼저 고르는 만들기를 더한다. 실패는 Error 로그를 남기고 그 만들기만 빠진다.
+    void RegisterClassPick(AssetKindRegistry& kinds, ShellAssetEditing& editing,
+                           const ShellAssetKindRow& row, const TypeLease& type) noexcept;
+
     Allocator& allocator_;
     Array<AssetKindToken> tokens_;
+    Array<AssetKindToken> creations_;
+    // 클래스를 고르거나 이름을 짓는 요청이다. 등록을 놓으면 끝난다.
+    SharedPtr<AssetBrowsingToken> pending_;
     bool registered_ = false;
 };
 

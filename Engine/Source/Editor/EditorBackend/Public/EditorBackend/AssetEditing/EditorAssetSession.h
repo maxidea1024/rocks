@@ -322,14 +322,15 @@ public:
     // 쓰기 구간 안·저장 전에 한 번 불린다(비어 있으면 대표 객체는 타입 기본값 그대로). 이 첫 저장은
     // 저장 전 hook을 지나지 않는다(AssetEditing 밖 — 5.4절). 성공하면 report.path·id가 만든
     // 에셋이고 Create 단계 하나를 남긴다(되돌리기 = 휴지통 삭제, 다시 하기 = 되살리기 — 복제와
-    // 같다). init이나 저장이 실패하면 새 패키지를 집합에서 닫는다(저장 전이라 파일·색인에 남지
-    // 않는다).
+    // 같다). init 다음에 타입 hook의 원본 재구성(까닭 New)과 설정 정규화를 부른다(asset-new와
+    // 같다 — Docs/Design/RocksStrata 33.12절 16). init이나 hook이나 저장이 실패하면 새 패키지를
+    // 집합에서 닫는다(저장 전이라 파일·색인에 남지 않는다).
     //
     // choice가 Exact면 path 그대로 만든다. 차 있으면 AlreadyExists(진단 DuplicatePath)다.
     //
     // 오류: 열리지 않음·type 0·대상 마운트가 `/Game`이 아님 InvalidArgument(진단 None), 경로 규칙
     // InvalidPath, MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·EditorPackageSet::
-    // Create·init·저장의 오류(진단은 report.diagnostic — init은 args.failure에 남긴다).
+    // Create·init·hook·저장의 오류(진단은 report.diagnostic — init은 args.failure에 남긴다).
     //
     // 사용 예:
     //   const auto init = AssetCreateInitializer::CreateLambda(
@@ -349,7 +350,7 @@ public:
     // 사본을 휴지통으로 보내고 그 오류다(보내지 못하면 Error 로그를 남기고 사본이 남는다). 원본이
     // 닫혀 있었으면 끝에서 다시 닫는다.
     //
-    // 오류: CreateAsset의 경로 규칙과 이름 규칙(차 있으면 다음 이름), source를 찾지 못함
+    // 오류: CreateAsset의 경로 규칙과 이름 규칙(choice도 같다), source를 찾지 못함
     // NotFound, 서비스 복제의 오류, init과 저장의 오류.
     //
     // 사용 예:
@@ -358,8 +359,8 @@ public:
     //       use(report.id);
     //   }
     Result<void> CreateAssetFrom(StringView source, StringView path,
-                                 const AssetCreateInitializer& init,
-                                 AssetOperationReport& report) noexcept;
+                                 const AssetCreateInitializer& init, AssetOperationReport& report,
+                                 AssetNameChoice choice = AssetNameChoice::FirstFree) noexcept;
 
     // CreateLevel: path에 새 빈 레벨(LevelAsset)을
     // 만든다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD68 — Asset Browser "New Level").
@@ -682,10 +683,10 @@ private:
     // targetDirectory가 비면 source의 디렉터리다(Duplicate).
     Result<void> CopyCore(StringView source, StringView targetDirectory,
                           AssetOperationReport& report) noexcept;
-    // 연 쓰기 구간(lock) 안에서 from을 directory의 name으로 복제한다. 차 있으면 복제 이름 규칙의
-    // 다음 이름이다. 이 호출이 연 원본은 끝에서 닫는다.
+    // 연 쓰기 구간(lock) 안에서 from을 directory의 name으로 복제한다. 이름 규칙은 choice다. 이
+    // 호출이 연 원본은 끝에서 닫는다.
     Result<void> CopyLocked(const AssetDatabaseLock& lock, const LogicalPath& from,
-                            StringView directory, StringView name,
+                            StringView directory, StringView name, AssetNameChoice choice,
                             AssetOperationReport& report) noexcept;
     // 복제한 사본(report.path·id)을 열어 init으로 채우고 저장한 뒤 닫는다(CreateAssetFrom).
     Result<void> FillCopy(const AssetDatabaseLock& lock, const AssetCreateInitializer& init,

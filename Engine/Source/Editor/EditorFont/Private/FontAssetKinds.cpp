@@ -35,6 +35,7 @@ namespace {
 namespace font_asset_kinds_file {
 
 constexpr TextLiteral FontKindText = Loc("AssetKind.Font", "Font");
+constexpr TextLiteral FontSectionText = Loc("AssetKind.Section.Font", "Font");
 constexpr TextLiteral FontFaceKindText = Loc("AssetKind.FontFace", "Font Face");
 constexpr TextLiteral CreateFailedText =
     Loc("FontEditor.CreateFailed", "{Name} could not be created");
@@ -87,6 +88,7 @@ Result<void> FontAssetKinds::Register(AssetKindRegistry& kinds, ShellExtensions&
                                     .categories = AssetCategoryBit(AssetCategory::UI),
                                     .open = {},
                                     .create = Move(create),
+                                    .createSection = Text(FontSectionText),
                                     .lease = lease});
         if (!kind) {
             Log::Error(LogEditorFont, "The {Kind} asset kind could not be registered ({Error})",

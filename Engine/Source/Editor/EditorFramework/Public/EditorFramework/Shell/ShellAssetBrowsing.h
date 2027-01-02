@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorFramework/ClassPicker/ClassPickerDialog.h>
 #include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetInlineCreateArgs.h>
 #include <EditorFramework/Shell/AssetPickerDialogArgs.h>
@@ -140,6 +141,24 @@ public:
     // 않는다.
     Result<AssetBrowsingToken> OpenAssetPicker(const ui::Element& owner,
                                                AssetPickerDialogArgs&& args) noexcept;
+
+    // owner가 붙은 창 위에 클래스 고르기 창을 연다(33.12절 16 — 새 에셋이 쓸 클래스를 먼저
+    // 고른다). args.base는 셸의 타입 등록부에서 찾는다. 고르고 닫으면 onPicked를 한 번 부르고,
+    // 취소하면 부르지 않는다. 부르는 쪽은 답을 받을 때까지 토큰을 쥔다. 놓으면 onPicked를
+    // 없애고(창은 남는다), 결과를 버려도 그렇다. 오류: 선택기 재료 없음 NotFound, 묶지 않은
+    // onPicked InvalidArgument, ClassPickerDialog::Open의 오류. 실패하면 onPicked를 부르지 않는다.
+    //
+    // 사용 예:
+    //   auto picking = browsing.OpenClassPicker(
+    //       start.owner,
+    //       {.title = Loc("Demo.Pick", "Pick Ability Class"), .base = ObjectTypeIdOf<Ability>()},
+    //       ClassPickerDialog::PickedCallback::CreateLambda([](TypeId type) noexcept { ... }));
+    //   if (picking) {
+    //       pending_ = Move(picking.Value());  // 멤버다.
+    //   }
+    Result<AssetBrowsingToken>
+    OpenClassPicker(const ui::Element& owner, ClassPickerDialog::Args&& args,
+                    ClassPickerDialog::PickedCallback&& onPicked) noexcept;
 
     // 경로 대화상자를 열 수 있는지다(선택기 재료와 경로 선택기 공장이 있고 열려 있지 않음 —
     // Docs/Design/RocksStrata 38장 세부 5).

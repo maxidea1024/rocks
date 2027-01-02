@@ -1340,6 +1340,88 @@ TEST(EditorAssetSession_CreateAsset) {
     CHECK(calls == 2);
 }
 
+namespace {
+
+// 만들기가 부른 hook의 기록이다(시험 하나가 한 번에 쓴다).
+struct CreateHookCalls {
+    int32 rebuildLevel = -1;
+    int32 normalizeLevel = -1;
+    bool isNew = false;
+    bool failNormalize = false;
+};
+
+CreateHookCalls createHookCalls;
+
+// 대표 객체의 level을 added만큼 올리고 전의 값을 준다. 쓰지 못하면 -1이다.
+int32 RaiseCreatedLevel(const AssetTypeHookContext& context, int32 added) noexcept {
+    auto borrowed = context.registry.ResolveForWrite<EditableAsset>(context.access, context.object);
+    auto value =
+        borrowed ? borrowed.Value().Get() : Result<EditableAsset*>::Failure(borrowed.Error());
+    if (!value) {
+        return -1;
+    }
+
+    const int32 before = value.Value()->level;
+    value.Value()->level += added;
+    return before;
+}
+
+Result<void> RebuildCreated(const AssetTypeHookContext& context, Span<const StringView>,
+                            AssetSourceRebuildSink& sink) noexcept {
+    // 다시 여는 것은 세지 않는다.
+    if (sink.Cause() != AssetSourceRebuildCause::New) {
+        return Result<void>::Success();
+    }
+
+    createHookCalls.isNew = true;
+    createHookCalls.rebuildLevel = RaiseCreatedLevel(context, 10);
+    return Result<void>::Success();
+}
+
+Result<void> NormalizeCreated(const AssetTypeHookContext& context,
+                              Span<const StringView>) noexcept {
+    createHookCalls.normalizeLevel = RaiseCreatedLevel(context, 100);
+    return createHookCalls.failNormalize ? Result<void>::Failure(ErrorCode::CorruptData)
+                                         : Result<void>::Success();
+}
+
+} // namespace
+
+// 만들기는 init 다음에 원본 재구성(까닭 New)과 정규화를 차례로 부르고 그 값을 저장한다. hook이
+// 실패하면 그 오류이고 새 에셋은 남지 않는다.
+TEST(EditorAssetSession_CreateAssetRunsTypeHooks) {
+    createHookCalls = CreateHookCalls{};
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "session-create-hooks", "session-create-hooks-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    AssetTypeHooks hooks;
+    hooks.rebuildSource = &RebuildCreated;
+    hooks.normalizeSettings = &NormalizeCreated;
+    const TypeId type = GeneratedType<EditableAsset>::Id();
+    auto registration = scene.hooks.Register(type, hooks);
+    REQUIRE(registration);
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    AssetOperationReport report(env.allocator);
+    const auto init = editor::AssetCreateInitializer::CreateLambda(
+        [](const editor::AssetCreateInitArgs& args) noexcept {
+            return args.packages.WriteSaveFields(args.asset, &WriteCreatedAssetLevel, nullptr);
+        });
+    REQUIRE(session.CreateAsset("/Game/Created/Hooked", type, init, report));
+    CHECK(createHookCalls.isNew && createHookCalls.rebuildLevel == CreatedAssetLevel);
+    CHECK(createHookCalls.normalizeLevel == CreatedAssetLevel + 10);
+    CHECK(ReadCreatedAssetLevel(session.Packages(), report.id) == CreatedAssetLevel + 110);
+
+    createHookCalls.failNormalize = true;
+    const usize openCount = session.Packages().Count();
+    CHECK(session.CreateAsset("/Game/Created/Refused", type, init, report).Error() ==
+          ErrorCode::CorruptData);
+    CHECK(session.Packages().Count() == openCount);
+    CHECK(scene.Entry("/Game/Created/Refused") == nullptr);
+    CHECK(!FileExists(scene.ContentPath("Created/Refused.rasset").View()));
+}
+
 // 숫자로만 된 이름은 복제 이름 규칙이 `_2`를 붙인다. 사용자가 고른 경로(Exact)는 그대로 쓴다.
 TEST(EditorAssetSession_CreateAssetExactNumericName) {
     AssetEnv env;
@@ -1415,6 +1497,18 @@ TEST(EditorAssetSession_CreateAssetFrom) {
                                     editor::AssetCreateInitializer{}, report));
     CHECK(report.path.View() == "/Game/Other/Copy1");
     CHECK(ReadCreatedAssetLevel(set, report.id) == CreatedAssetLevel);
+
+    // Exact는 경로 그대로 만들고, 쓰는 경로를 거부한다. 숫자뿐인 이름도 바꾸지 않는다.
+    REQUIRE(session.CreateAssetFrom("/Game/Created/Source", "/Game/Other/2024",
+                                    editor::AssetCreateInitializer{}, report,
+                                    editor::AssetNameChoice::Exact));
+    CHECK(report.path.View() == "/Game/Other/2024");
+    CHECK(session
+              .CreateAssetFrom("/Game/Created/Source", "/Game/Other/2024",
+                               editor::AssetCreateInitializer{}, report,
+                               editor::AssetNameChoice::Exact)
+              .Error() == ErrorCode::AlreadyExists);
+    CHECK(report.diagnostic.code == AssetDiagnosticCode::DuplicatePath);
 
     // init 실패는 그 오류이고 사본과 기록이 남지 않는다.
     top = session.History().PeekUndo();

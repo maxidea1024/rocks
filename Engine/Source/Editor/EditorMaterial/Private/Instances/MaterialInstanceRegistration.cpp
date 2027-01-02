@@ -219,7 +219,8 @@ Result<void> MaterialInstanceRegistration::RegisterKinds(const ModuleLease& leas
                                         .displayName = Text(InstanceKindText),
                                         .icon = InstanceKindIcon,
                                         .tint = ui::ThemeSlot::AccentGreen,
-                                        .categories = AssetCategoryBit(AssetCategory::Material),
+                                        .categories = AssetCategoryBit(AssetCategory::Basic) |
+                                                      AssetCategoryBit(AssetCategory::Material),
                                         .create = creator(instance),
                                         .lease = lease});
     if (!kind) {

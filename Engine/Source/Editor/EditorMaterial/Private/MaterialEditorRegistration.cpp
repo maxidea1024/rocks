@@ -571,7 +571,8 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
          .displayName = Text(MaterialKindText),
          .icon = MaterialKindIcon,
          .tint = ui::ThemeSlot::AccentGreen,
-         .categories = AssetCategoryBit(AssetCategory::Material),
+         .categories =
+             AssetCategoryBit(AssetCategory::Basic) | AssetCategoryBit(AssetCategory::Material),
          .open = {},
          .create = AssetCreator::CreateLambda(
              [this](const AssetCreateArgs& args) noexcept { return Create(args); }),

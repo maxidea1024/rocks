@@ -8,6 +8,9 @@
     "TextureGraph.AssetKind": {
       "source": "Texture Graph"
     },
+    "TextureGraph.CreateSection": {
+      "source": "Texture Graph"
+    },
     "TextureGraph.Editor.Commands.AlphaChannel": {
       "source": "Alpha"
     },

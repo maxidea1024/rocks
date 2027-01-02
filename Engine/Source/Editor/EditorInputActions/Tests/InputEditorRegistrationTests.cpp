@@ -177,15 +177,15 @@ TEST(InputEditorRegistration_RegistersKindsAndEditors) {
     struct Expected {
         TypeId type;
         StringView name;
-        StringView menu;
+        StringView section;
         StringView editor;
         bool createsContext;
     };
     const Expected expected[] = {
-        {ObjectTypeIdOf<input::InputAction>(), "Input Action", "", editor::InputActionEditorName,
-         true},
-        {ObjectTypeIdOf<input::InputContext>(), "Input Context", "", editor::InputContextEditorName,
-         false},
+        {ObjectTypeIdOf<input::InputAction>(), "Input Action", "Input Actions",
+         editor::InputActionEditorName, true},
+        {ObjectTypeIdOf<input::InputContext>(), "Input Context", "Input Actions",
+         editor::InputContextEditorName, false},
         {ObjectTypeIdOf<input::HapticEffectAsset>(), "Haptic Effect", "Haptics",
          editor::HapticEffectEditorName, false},
         {ObjectTypeIdOf<input::HapticAttenuation>(), "Haptic Attenuation", "Haptics", "", false}};
@@ -194,7 +194,7 @@ TEST(InputEditorRegistration_RegistersKindsAndEditors) {
         const editor::AssetKindDesc* kind = shell.kinds.FindExact(each.type);
         REQUIRE(kind != nullptr);
         CHECK(kind->displayName.SourcePattern() == each.name);
-        CHECK(kind->createMenu.SourcePattern() == each.menu);
+        CHECK(kind->createMenu.IsEmpty() && kind->createSection.SourcePattern() == each.section);
         CHECK(kind->categories == editor::AssetCategoryBit(editor::AssetCategory::Input));
         CHECK(kind->create.IsBound() && !kind->open.IsBound());
         CHECK(shell.extensions.AssetEditorName(each.type) == each.editor);

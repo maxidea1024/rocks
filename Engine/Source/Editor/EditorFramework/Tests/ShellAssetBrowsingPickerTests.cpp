@@ -9,6 +9,9 @@
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/Button.h>
+#include <World/WorldSettings.generated.h>
+
+#include "ClassPickerTypesFixture.h"
 
 // 에셋 선택기 대화상자의 답과 토큰 시험이다(Docs/Design/RocksStrata 33.12절 10 STD451, 33.13절 4).
 // 선택기는 받은 설정을 적어 두고, 실제 선택기의 검색 칸처럼 초점을 받는 단추 하나다. 고른 것이
@@ -23,6 +26,7 @@ using namespace rocks::editor_session_test;
 using editor::AssetBrowsingToken;
 using editor::AssetPickerCallback;
 using editor::AssetPickerConfig;
+using editor::ClassPickerDialog;
 using editor::ShellAssetBrowsing;
 using editor::ShellExtensions;
 
@@ -57,8 +61,9 @@ struct PickerBench {
         factory_ = Move(factory.Value());
         browsing.SetPickerSource(&extensions, {.allocator = &env.allocator,
                                                .assets = &scene.session,
+                                               .types = &classes.types,
                                                .shaper = dialogs.owner.shaper});
-        ready = true;
+        ready = classes.ready;
     }
 
     ~PickerBench() noexcept {
@@ -76,6 +81,17 @@ struct PickerBench {
                                   }),
                               .onCancelled = Delegate<void()>::CreateLambda(
                                   [this, kept = probe]() noexcept { ++cancelled; })});
+    }
+
+    Result<AssetBrowsingToken> OpenClasses() noexcept {
+        return browsing.OpenClassPicker(
+            *dialogs.opener,
+            {.title = Loc("Test.PickClass", "Pick Class"), .base = ObjectTypeIdOf<WorldSettings>()},
+            ClassPickerDialog::PickedCallback::CreateLambda(
+                [this, kept = probe](TypeId type) noexcept {
+                    ++classPicks;
+                    pickedClass = type;
+                }));
     }
 
     // 선택기에서 두 번 눌러 고른다.
@@ -96,6 +112,7 @@ struct PickerBench {
     }
 
     AssetEnv env;
+    editor::class_picker_test::ClassPickerTypes classes;
     SessionScene scene;
     ui::DialogBench dialogs;
     ShellExtensions extensions;
@@ -104,6 +121,8 @@ struct PickerBench {
     WeakPtr<ui::Element> picker{};
     SharedPtr<int32> probe;
     AssetId last{};
+    TypeId pickedClass{};
+    int32 classPicks = 0;
     int32 chosen = 0;
     int32 cancelled = 0;
     bool ready = false;
@@ -162,6 +181,43 @@ TEST(ShellAssetBrowsing_FailedPickerKeepsNoCallbacks) {
     CHECK(bench.chosen == 0 && bench.cancelled == 0);
     bench.browsing.SetPickerSource(nullptr, {});
     CHECK(bench.Open().Error() == ErrorCode::NotFound && !bench.HoldsCallbacks());
+}
+
+// 클래스를 고르면 한 번 부르고 함수가 사라진다. 취소하거나 토큰을 놓으면 부르지 않는다.
+TEST(ShellAssetBrowsing_ClassPickerAnswersOnce) {
+    PickerBench bench;
+    REQUIRE(bench.ready);
+    const auto picking = bench.OpenClasses();
+    REQUIRE(picking && picking.Value().IsActive() && bench.dialogs.DialogFrame());
+    // 검색 칸에서 아래로 내려 첫 줄을 고르고 Enter로 닫는다.
+    REQUIRE(bench.dialogs.Key(input::Key::Down) && bench.dialogs.DialogFrame());
+    REQUIRE(bench.dialogs.Key(input::Key::Enter));
+    CHECK(bench.classPicks == 1 && !(bench.pickedClass == TypeId{}));
+    CHECK(!picking.Value().IsActive() && !bench.HoldsCallbacks());
+
+    REQUIRE(bench.dialogs.DialogFrame());
+    const auto cancelled = bench.OpenClasses();
+    REQUIRE(cancelled && bench.dialogs.DialogFrame() && bench.dialogs.Key(input::Key::Escape));
+    CHECK(bench.classPicks == 1);
+
+    REQUIRE(bench.dialogs.DialogFrame());
+    auto released = bench.OpenClasses();
+    REQUIRE(released && bench.dialogs.DialogFrame());
+    released.Value().Reset();
+    REQUIRE(bench.dialogs.Key(input::Key::Down) && bench.dialogs.Key(input::Key::Enter));
+    CHECK(bench.classPicks == 1);
+}
+
+// 묶지 않은 함수와 재료가 없는 것은 오류이고 창을 열지 않는다.
+TEST(ShellAssetBrowsing_ClassPickerRejectsMissingParts) {
+    PickerBench bench;
+    REQUIRE(bench.ready);
+    CHECK(bench.browsing
+              .OpenClassPicker(*bench.dialogs.opener, {.base = ObjectTypeIdOf<WorldSettings>()}, {})
+              .Error() == ErrorCode::InvalidArgument);
+    bench.browsing.SetPickerSource(nullptr, {});
+    CHECK(bench.OpenClasses().Error() == ErrorCode::NotFound && !bench.HoldsCallbacks());
+    CHECK(bench.dialogs.service->opens == 0);
 }
 
 } // namespace shell_asset_browsing_picker_tests_file

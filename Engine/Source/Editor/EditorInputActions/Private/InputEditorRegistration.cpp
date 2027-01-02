@@ -69,7 +69,8 @@ constexpr ui::VectorImageKey HapticIcon = ui::VectorImageKey::FromPath("AssetBro
 constexpr ui::VectorImageKey HapticAttenuationIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/HapticAttenuation");
 
-constexpr TextLiteral HapticsMenuText = Loc("AssetKind.HapticsMenu", "Haptics");
+constexpr TextLiteral HapticsSectionText = Loc("AssetKind.HapticsMenu", "Haptics");
+constexpr TextLiteral ActionsSectionText = Loc("InputEditor.ActionsSection", "Input Actions");
 constexpr TextLiteral ActionMenuHeadingText =
     Loc("InputEditor.Menu.ActionActions", "Input Action Actions");
 constexpr TextLiteral CreateContextText =
@@ -217,7 +218,7 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
              .categories = AssetCategoryBit(AssetCategory::Input),
              .create = AssetCreator::CreateLambda(
                  [this](const AssetCreateArgs& args) noexcept { return CreateDefault(args); }),
-             .createMenu = row.isHaptic ? Text(HapticsMenuText) : Text(),
+             .createSection = Text(row.isHaptic ? HapticsSectionText : ActionsSectionText),
              .preview = row.canPreview ? MakePreview() : AssetPreview{},
              .lease = lease});
         if (!kind) {

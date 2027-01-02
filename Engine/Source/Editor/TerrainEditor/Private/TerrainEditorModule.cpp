@@ -7,6 +7,7 @@
 #include "Commandlets/TerrainTransferCommands.h"
 #include "Grass/TerrainSceneGrassRenderer.h"
 #include "Grass/TerrainShellSceneDriver.h"
+#include "Layers/TerrainLayerInfoKind.h"
 #include "Menus/TerrainBuildMenu.h"
 #include "Mode/TerrainEditCommands.h"
 #include "Mode/TerrainEditMode.h"
@@ -91,6 +92,15 @@ public:
             return registered;
         }
 
+        if (auto registered = layerInfoKind_.Register(shell->AssetKinds(), shell->Extensions(),
+                                                      shell->Notifications(), context.Lease());
+            !registered) {
+            Log::Error(LogTerrainEditor,
+                       "The terrain layer info asset kind could not be registered: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
         auto made = UniquePtr<TerrainEditorWorldService>::TryMake(TerrainAllocator(),
                                                                   shell->WorldServices());
         if (!made) {
@@ -168,6 +178,7 @@ public:
         grassRenderer_.Reset();
         grassDriver_.Reset();
         notice_.Reset();
+        layerInfoKind_.Release();
         commandsToken_.Reset();
     }
 
@@ -375,6 +386,7 @@ private:
     // 토큰이 등록을 푼 뒤 부서진다.
     ui::CommandSet commandSet_{allocator_};
     editor::CommandSetToken commandsToken_;
+    TerrainLayerInfoKind layerInfoKind_;
     // 서비스의 콜백이 부르므로 서비스보다 먼저 선언된다.
     UniquePtr<TerrainEditorHoleNotice> notice_;
     // 서비스가 그리는 쪽을 빌린다.

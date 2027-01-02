@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorFramework/ClassPicker/ClassPickerDialog.h>
 #include <EditorFramework/Shell/AssetInlineCreateArgs.h>
 #include <EditorFramework/Shell/AssetPickerDialogArgs.h>
 
@@ -13,6 +14,7 @@ namespace rocks::editor {
 struct AssetBrowsingRequest {
     AssetCreator create{};
     AssetPickerCallback onChosen{};
+    ClassPickerDialog::PickedCallback onClassPicked{};
     Delegate<void()> onCancelled{};
     bool isWaiting = true;
 
@@ -22,6 +24,8 @@ struct AssetBrowsingRequest {
     Result<AssetId> AnswerCreate(const AssetCreateArgs& args) noexcept;
     // 고르기가 끝났다. ids가 비었으면 고르지 않은 것이다.
     void AnswerPick(Span<const AssetId> ids) noexcept;
+    // 클래스를 골랐다.
+    void AnswerClass(TypeId type) noexcept;
 };
 
 } // namespace rocks::editor

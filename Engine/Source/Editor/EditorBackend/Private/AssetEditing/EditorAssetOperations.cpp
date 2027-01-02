@@ -724,11 +724,13 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
 
     const StringView directory =
         targetDirectory.IsEmpty() ? from.Value().Directory() : targetDirectory;
-    return CopyLocked(scope.Value().Lock(), from.Value(), directory, from.Value().Name(), report);
+    return CopyLocked(scope.Value().Lock(), from.Value(), directory, from.Value().Name(),
+                      AssetNameChoice::FirstFree, report);
 }
 
 Result<void> EditorAssetSession::CopyLocked(const AssetDatabaseLock& lock, const LogicalPath& from,
                                             StringView directory, StringView baseName,
+                                            AssetNameChoice choice,
                                             AssetOperationReport& report) noexcept {
     // 원본 경로 키가 둘이면 어느 후보로도 같은 실패다 — 후보를 돌지 않는다(구간을 연 뒤 — Pump가
     // 반영한 색인으로 본다).
@@ -751,8 +753,11 @@ Result<void> EditorAssetSession::CopyLocked(const AssetDatabaseLock& lock, const
     String text(*allocator_);
     AssetDuplicateResult result(*allocator_);
     Result<void> outcome = Result<void>::Failure(ErrorCode::AlreadyExists);
-    for (uint32 attempt = 0; attempt < MaxDuplicateNameAttempts; ++attempt) {
-        if (auto next = names.Next(name); !next) {
+    const bool isExact = choice == AssetNameChoice::Exact;
+    const uint32 attempts = isExact ? 1 : MaxDuplicateNameAttempts;
+    for (uint32 attempt = 0; attempt < attempts; ++attempt) {
+        auto next = isExact ? name.TryAssign(baseName) : names.Next(name);
+        if (!next) {
             outcome = rocks::Move(next);
             break;
         }
@@ -775,6 +780,7 @@ Result<void> EditorAssetSession::CopyLocked(const AssetDatabaseLock& lock, const
         }
 
         if (!free.Value()) {
+            report.diagnostic.code = AssetDiagnosticCode::DuplicatePath;
             continue;
         }
 
@@ -883,20 +889,34 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
         }
 
         const AssetId id = owner.Value();
-        if (init.IsBound()) {
-            ObjectRegistry& registry = set.Registry();
-            auto representative =
-                registry.FindChild(registry.OwnerAccess(), made.Value(), StringView());
-            if (!representative) {
-                return Result<void>::Failure(representative.Error());
-            }
+        ObjectRegistry& registry = set.Registry();
+        auto representative =
+            registry.FindChild(registry.OwnerAccess(), made.Value(), StringView());
+        if (!representative) {
+            return Result<void>::Failure(representative.Error());
+        }
 
+        if (init.IsBound()) {
             if (auto filled = init.Execute({id, representative.Value(), set, &report.diagnostic});
                 !filled) {
                 Log::Error(LogEditorBackend, "The new asset '{Path}' could not be filled ({Error})",
                            candidate.Value().Text(), ErrorCodeName(filled.Error()));
                 return filled;
             }
+        }
+
+        // 타입이 처음 내용을 정한다(asset-new와 같은 차례).
+        Result<void> finished =
+            set.RebuildSource(representative.Value(), id, {}, AssetSourceRebuildCause::New,
+                              ObjectHandle{}, &report.warnings, &report.diagnostic);
+        if (finished) {
+            finished = set.NormalizeSettings(representative.Value(), id, {});
+        }
+
+        if (!finished) {
+            Log::Error(LogEditorBackend, "The new asset '{Path}' could not be prepared ({Error})",
+                       candidate.Value().Text(), ErrorCodeName(finished.Error()));
+            return finished;
         }
 
         if (auto saved = set.Save(id, scope.Value().Lock(), EditorSaveOptions{}, &report.warnings,
@@ -926,7 +946,8 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
 
 Result<void> EditorAssetSession::CreateAssetFrom(StringView source, StringView path,
                                                  const AssetCreateInitializer& init,
-                                                 AssetOperationReport& report) noexcept {
+                                                 AssetOperationReport& report,
+                                                 AssetNameChoice choice) noexcept {
     report.Clear();
     if (!open_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -952,7 +973,7 @@ Result<void> EditorAssetSession::CreateAssetFrom(StringView source, StringView p
     }
 
     if (auto copied = CopyLocked(scope.Value().Lock(), from.Value(), target.Value().Directory(),
-                                 target.Value().Name(), report);
+                                 target.Value().Name(), choice, report);
         !copied) {
         return copied;
     }

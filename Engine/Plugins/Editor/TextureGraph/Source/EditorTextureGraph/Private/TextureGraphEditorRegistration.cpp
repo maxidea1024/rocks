@@ -46,6 +46,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral KindText = Loc("TextureGraph.AssetKind", "Texture Graph");
+constexpr TextLiteral CreateSectionText = Loc("TextureGraph.CreateSection", "Texture Graph");
 constexpr TextLiteral EditorText = Loc("TextureGraph.Editor.Name", "Texture Graph Editor");
 constexpr TextLiteral CreateFailedText =
     Loc("TextureGraph.Editor.CreateFailed", "{Name} could not be created");
@@ -350,6 +351,7 @@ Result<void> TextureGraphEditorRegistration::RegisterKind(const ModuleLease& lea
          .open = {},
          .create = AssetCreator::CreateLambda(
              [self](const AssetCreateArgs& args) noexcept { return self->Create(args); }),
+         .createSection = Text(CreateSectionText),
          .lease = lease});
     if (!kind) {
         return Result<void>::Failure(kind.Error());

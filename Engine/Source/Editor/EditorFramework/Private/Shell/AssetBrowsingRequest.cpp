@@ -12,6 +12,7 @@ void AssetBrowsingRequest::Cancel() noexcept {
     // 함수가 쥔 객체가 사라지며 토큰을 다시 놓을 수 있다. 여기서는 이미 비어 있다.
     const AssetCreator droppedCreate = Move(create);
     const AssetPickerCallback droppedChosen = Move(onChosen);
+    const ClassPickerDialog::PickedCallback droppedClass = Move(onClassPicked);
     const Delegate<void()> droppedCancelled = Move(onCancelled);
 }
 
@@ -51,6 +52,19 @@ void AssetBrowsingRequest::AnswerPick(Span<const AssetId> ids) noexcept {
     } else {
         chosen.ExecuteIfBound(ids);
     }
+}
+
+void AssetBrowsingRequest::AnswerClass(TypeId type) noexcept {
+    if (!isWaiting) {
+        Log::Warning(LogEditorFramework,
+                     "The picked class is not used because the feature that asked for it has "
+                     "ended");
+        return;
+    }
+
+    isWaiting = false;
+    const ClassPickerDialog::PickedCallback picked = Move(onClassPicked);
+    picked.ExecuteIfBound(type);
 }
 
 } // namespace rocks::editor

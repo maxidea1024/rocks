@@ -273,8 +273,9 @@ public abstract class TestsModule : ModuleRules
         // ProductCookProcessors with the host settings and checks the terrain and spline mesh level cookers (Docs/Design/Terrain section 9.7.5).
         // The script tests (Docs/Design/ScriptRuntime/54-EI11.ko.md section 54.7) compile a Sparks program with the script level hook test support
         // and cook with it on the prepare thread.
+        // The created asset test (Docs/Design/RocksStrata section 33.12 item 16) cooks assets with default values through the asset commands.
         ["EditorAssetSourceHost"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "ContentHashing", "HostConfig", "LevelAssets",
-            "ObjectSerialization", "ProductCookProcessors", "ReflectionTestFixtures", "ScriptGame", "ScriptLevelHooks", "ScriptRuntime", "ScriptWorld",
+            "ObjectSerialization", "ProductAssetHooks", "ProductCookProcessors", "ReflectionTestFixtures", "ScriptGame", "ScriptLevelHooks", "ScriptRuntime", "ScriptWorld",
             "SparksCompiler", "SparksTestHost", "SparksVm", "TerrainTools", "World", "WorldBody", "WorldIntegration", "WorldTestFixtures"],
         ["AssetDatabase"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         ["AssetNugget"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ObjectSerialization"],
@@ -385,7 +386,8 @@ public abstract class TestsModule : ModuleRules
         // profile and make a lighting data asset. PhysicsAssets: the shell asset kind tests create physical materials and masks.
         // The lighting view feed tests (Docs/Design/Ignis section 14.19.8, IG7g5b) adopt a level with baked lighting through the registry
         // fixture of StaticLightingWorld.
-        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Font", "Material",
+        // The class pick test (Docs/Design/RocksStrata section 33.12 item 16) creates an ability definition with an ability of the fixture.
+        ["EditorFramework"] = ["Abilities", "AbilitiesTestFixtures", "AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Font", "Material",
             "ObjectSerialization", "PhysicsAssets", "RasterCodec", "ScriptDebug", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
             "StaticLighting", "StaticLightingWorld", "Terrain", "Texture", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
@@ -1192,9 +1194,9 @@ public abstract class TestsModule : ModuleRules
             TestLayer.Foundation => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures"],
             // The editor runner also builds an editor world for the structural edit tests (Docs/Design/RocksStrata section 17.11) and test asset
             // packages for the asset editing tests (section 19.10) and edits the curve sources of an asset (section 29.8).
-            // The composition edit tests compare events with the animation fixture settings.
+            // The composition edit tests compare events with the animation fixture settings. The class pick test picks an ability of the ability fixture.
             TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures",
-                "CurveAssetsTestFixtures", "AnimationTestFixtures"],
+                "CurveAssetsTestFixtures", "AnimationTestFixtures", "AbilitiesTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures", "GameplayStateTreeTestFixtures",
                 "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures", "ScriptWorldTestFixtures",

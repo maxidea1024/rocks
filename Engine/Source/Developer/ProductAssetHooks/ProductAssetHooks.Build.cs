@@ -2,7 +2,7 @@ using Rocks.Build;
 using Rocks.Build.Rules;
 
 // Product asset type hooks (Docs/Design/RocksStrata section 22 STD42, Docs/Design/MeshAnimationAssets 13.1): one registration for the
-// texture, animation, animation graph, control rig, mesh, font, color curve atlas, material, sound graph, level, prefab, baked lighting data and ability cue type hooks, shared by the command-line tool and
+// texture, animation, animation graph, control rig, mesh, font, color curve atlas, material, sound graph, level, prefab, baked lighting data, ability cue and blackboard type hooks, shared by the command-line tool and
 // the editor shell so that both open, edit and duplicate packages with the same hooks. Developer module: the hook modules depend on the
 // cooker.
 public sealed class ProductAssetHooks : EngineModuleRules
@@ -25,6 +25,7 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // SubtitleUi: the subtitle widget class that subtitle WidgetAssets name as their controller
     // (Docs/Design/AudioSystem section 3.59.4). Abilities, GameFeatures and GameplayInteractions: the ability effect, game feature data, state tree,
     // behavior tree, blackboard, environment query and smart object definition assets (Docs/Design/Abilities section 3.6), linked for the same reason.
+    // Ai: the hook that gives a new blackboard its self key (Docs/Design/RocksStrata section 33.12).
     // AbilityCues: the ability cue asset (section 8.4); AbilitiesCook defines its hook. AbilityFeatures: the ability actions that game feature data
     // holds (section 11.2.2). PoseRetarget: the pose retarget asset and, with its dependency, the IK rig (Docs/Design/PoseRetarget section 6.5).
     // IkRigAnimation: the IK rig node of animation graphs (Docs/Design/IkRig section 5.2).
@@ -42,5 +43,5 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // UiWebBrowser: the web browser widget of widget assets (Docs/Design/UiToolkit/54-WebBrowser.ko.md).
     protected override string[] PrivateDependencies =>
         ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAssetTools", "CurveAtlasTools", "FontTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWebBrowser", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "Font", "Hlod", "ControlRigTools", "AnimationBudget", "ControlRigAnimation", "MotionWarping", "MotionWarpingWorld"];
+            "InputActions", "UiScreens", "UiWebBrowser", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "Ai", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "Font", "Hlod", "ControlRigTools", "AnimationBudget", "ControlRigAnimation", "MotionWarping", "MotionWarpingWorld"];
 }
