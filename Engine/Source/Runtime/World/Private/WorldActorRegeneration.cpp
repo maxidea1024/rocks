@@ -939,6 +939,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.worldSettings = levelEntry != nullptr && levelEntry->worldSettings == actor;
         slot.levelScript = levelEntry != nullptr && levelEntry->levelScript == actor;
         slot.parentComponent = entry->parentComponent;
+        slot.derivedChild = entry->derivedChild;
         static_cast<void>(regenerationSlots_.TryPushBack(Move(slot))); // 예약했다
     }
 
@@ -1296,6 +1297,7 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     filled.filled = true;
     filled.fresh = spawned.Value();
     RelinkChildActor(spawned.Value(), filled.parentComponent);
+    FindActorRecord(spawned.Value())->derivedChild = filled.derivedChild;
     // 루트를 나중에 정해도 레코드를 보고 따라간다. 새 것의 배치는 처음 보는 것이다.
     (void)TrackActorTransform(spawned.Value(), filled.transformTracking);
     MarkActorMoved(spawned.Value());

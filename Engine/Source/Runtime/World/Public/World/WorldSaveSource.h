@@ -4,6 +4,7 @@
 #include <Core/Guid.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -32,6 +33,19 @@ struct SavedActorArrival {
     bool replicated = false;
 };
 
+// ChildActorComponent가 만든 Actor 하나다(Docs/Design/EngineRuntime 47.14절). ID가 부모의 ID에서
+// 나와 다시 찾을 수 있는 자식만 알린다.
+struct SavedChildActor {
+    ObjectHandle actor;
+    Guid entity;
+    TypeId type;
+    // 바로 위 부모의 World 안 Entity ID다.
+    Guid parent;
+    // 자식이 아닌 가장 바깥 부모와, 그것을 레벨이 줬는지다.
+    Guid root;
+    bool rootFromLevel = false;
+};
+
 // 게임이 만든 prefab 인스턴스 하나다(WorldSaveSource::OnPrefabSpawned).
 struct SpawnedPrefabInstance {
     AssetId prefab;
@@ -57,6 +71,10 @@ struct SpawnedPrefabInstance {
 //   3. 레벨의 배치까지 만든 뒤 OnLevelReady. 게임이 만들었던 Actor를 여기서 다시 만든다.
 //   4. 게임 중에 파괴되면 OnActorDestroyed(레벨을 내리거나 World가 끝나는 파괴는 부르지 않는다)
 // 주 레벨이면 1보다 먼저 OnMainLevelPreparing이 온다.
+//
+// 자식 Actor(ChildActorComponent)는 부모가 다시 만들므로 위의 함수를 부르지 않는다. 만들 때마다
+// 공개 전에 ApplySavedChildValues, 깨우기 전에 OnChildActorArriving, 없앨 때 OnChildActorEnded를
+// 부른다.
 //
 // 스레드: World의 게임 스레드에서만 부른다. OnLevelReady 말고는 World의 구조를 바꾸면 안 된다.
 class WorldSaveSource {
@@ -96,6 +114,18 @@ public:
     // (World::TellsClientsOfDestroy). 저장했다가 SavedActorArrival::replicated로 돌려준다.
     virtual void OnActorDestroyed(World& world, ObjectHandle actor, const Guid& entity,
                                   bool onClients) noexcept = 0;
+
+    // 공개 전 자식 Actor에 저장된 값을 쓴다. 템플릿의 값을 쓴 뒤다. 그 자식이 World에 들어오지 못할
+    // 수도 있다. 실패를 돌려주면 자식을 만들지 않는다.
+    virtual Result<void> ApplySavedChildValues(ConstructionContext& transaction,
+                                               const SavedChildActor& child) noexcept = 0;
+
+    // 자식 Actor가 World에 들어와 부모에 이어졌다. 아직 등록하지 않았고 hook도 돌지 않았다.
+    virtual void OnChildActorArriving(World& world, const SavedChildActor& child) noexcept = 0;
+
+    // 자식 Actor의 파괴를 요청했다. failed는 자식이나 그 위의 부모를 만들지 못해 되돌리는지다.
+    // 레벨을 내리는 파괴에도 부르고, 재생성하려는 파괴와 World가 끝나는 파괴에는 부르지 않는다.
+    virtual void OnChildActorEnded(const Guid& entity, bool failed) noexcept = 0;
 
 protected:
     ~WorldSaveSource() = default;

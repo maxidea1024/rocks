@@ -19,6 +19,8 @@ namespace rocks {
 //   - 위치: 저장 필드가 있는 Movable Actor의 루트(부모가 없을 때).
 //   - 파괴: 게임이 파괴한 Actor. 다시 올라올 때 깨어나지 않고 사라진다. 저장 필드가 없어도 된다.
 //   - 생성: 게임이 만든 Actor 가운데 Actor::SavesWithWorld가 참인 것. 같은 Entity ID로 다시 만든다.
+// ChildActorComponent가 만든 Actor는 부모가 다시 만들고, 저장 표시가 있는 필드 가운데 템플릿의 값과
+// 달라진 것이 돌아온다(Docs/Design/EngineRuntime 47.14절).
 // 담지 않는 것: 게임이 붙이거나 뗀 Component, 부착, 소유자, prefab을 만들 때 준 override.
 //
 // 사용 예(저장):
@@ -71,6 +73,10 @@ public:
     void OnPrefabSpawned(World& world, const SpawnedPrefabInstance& spawned) noexcept override;
     void OnActorDestroyed(World& world, ObjectHandle actor, const Guid& entity,
                           bool onClients) noexcept override;
+    Result<void> ApplySavedChildValues(ConstructionContext& transaction,
+                                       const SavedChildActor& child) noexcept override;
+    void OnChildActorArriving(World& world, const SavedChildActor& child) noexcept override;
+    void OnChildActorEnded(const Guid& entity, bool failed) noexcept override;
 
 private:
     struct State;

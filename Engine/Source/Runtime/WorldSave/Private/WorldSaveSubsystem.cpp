@@ -1,6 +1,7 @@
 #include <WorldSave/WorldSaveSubsystem.h>
 
 #include "ActorCapture.h"
+#include "ChildActorTracker.h"
 #include "LevelActorTracker.h"
 #include "PendingWorldRestore.h"
 #include "SavedWorldFormat.h"
@@ -18,12 +19,14 @@ using namespace world_save;
 
 struct WorldSaveSubsystem::State {
     explicit State(Allocator& allocator) noexcept
-        : saved(allocator), tracker(allocator, saved), spawned(allocator, saved) {
+        : saved(allocator), tracker(allocator, saved), spawned(allocator, saved),
+          children(allocator, saved) {
     }
 
     SavedWorld saved;
     LevelActorTracker tracker;
     SpawnedActorKeeper spawned;
+    ChildActorTracker children;
     // 게임이 파괴를 요청했지만 아직 World에 있는 Actor를 지운 것으로 적는다. 담기 전에 부른다.
     Result<void> SettleDestroys(World& world) noexcept;
     // 게임이 파괴한 레벨의 Actor다. 여러 번 불러도 같다. onClients는 SavedWorld::removed의 값이다.
@@ -55,6 +58,7 @@ Result<void> WorldSaveSubsystem::State::SettleDestroys(World& world) noexcept {
 void WorldSaveSubsystem::State::AddRemoved(const Guid& entity, bool onClients) noexcept {
     tracker.Forget(entity);
     saved.actors.Erase(entity);
+    saved.children.EraseUnder(entity);
     if (bool* known = saved.removed.Find(entity); known != nullptr) {
         *known = *known || onClients;
         return;
@@ -159,6 +163,10 @@ Result<void> WorldSaveSubsystem::Capture(World& world, SaveData& data) noexcept 
     }
 
     if (auto captured = state_->tracker.CaptureAll(world); !captured) {
+        return captured;
+    }
+
+    if (auto captured = state_->children.CaptureAll(world, state_->spawned.Leaving()); !captured) {
         return captured;
     }
 
@@ -307,6 +315,23 @@ void WorldSaveSubsystem::OnActorDestroyed(World&, ObjectHandle, const Guid& enti
     }
 }
 
+Result<void> WorldSaveSubsystem::ApplySavedChildValues(ConstructionContext& transaction,
+                                                       const SavedChildActor& child) noexcept {
+    return state_ ? state_->children.Apply(transaction, child) : Result<void>::Success();
+}
+
+void WorldSaveSubsystem::OnChildActorArriving(World& world, const SavedChildActor& child) noexcept {
+    if (state_) {
+        state_->children.Track(world, child);
+    }
+}
+
+void WorldSaveSubsystem::OnChildActorEnded(const Guid& entity, bool failed) noexcept {
+    if (state_) {
+        state_->children.End(entity, failed);
+    }
+}
+
 void WorldSaveSubsystem::OnLevelChange(void* owner, World& world, ObjectHandle level,
                                        LevelChange change) noexcept {
     auto& self = *static_cast<WorldSaveSubsystem*>(owner);
@@ -319,6 +344,7 @@ void WorldSaveSubsystem::OnLevelChange(void* owner, World& world, ObjectHandle l
         }
 
         self.state_->tracker.CaptureLevel(world, level);
+        self.state_->children.CaptureLevel(world, level, self.state_->spawned.Leaving());
         self.state_->spawned.CaptureLevel(world, level);
     }
 }

@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Encoding/ByteWriter.h>
+#include <TestSupport/NFailAllocator.h>
 #include <WorldSave/Private/SavedWorldFormat.h>
 #include <string.h>
 
@@ -17,8 +18,13 @@ constexpr Guid SpawnClassId{0x20ull, 2};
 constexpr Guid SpawnPrefabId{0x20ull, 1};
 constexpr Guid SourceId{0x30ull, 1};
 constexpr Guid ObjectType{0x40ull, 1};
-// 고정 부분의 byte 수다: magic, 버전, 목록 셋의 수.
-constexpr usize EmptyBytes = 20;
+constexpr Guid ChildType{0x40ull, 2};
+// 레벨 Actor의 자식과 그 자식, 게임이 만든 Actor의 자식이다.
+constexpr Guid GunId{0x80ull, 2};
+constexpr Guid SightId{0x80ull, 1};
+constexpr Guid SpawnedGunId{0x80ull, 3};
+// 고정 부분의 byte 수다: magic, 버전, 목록 넷의 수.
+constexpr usize EmptyBytes = 24;
 constexpr usize VersionOffset = 4;
 constexpr usize RemovedCountOffset = 8;
 
@@ -44,6 +50,17 @@ SavedSpawn MakeClassSpawn(Allocator& allocator, uint8 value) noexcept {
     CHECK(AddObject(allocator, actor, "", value));
     CHECK(spawn.actors.Insert(SpawnClassId, Move(actor)));
     return spawn;
+}
+
+bool AddChild(Allocator& allocator, SavedWorld& saved, const Guid& entity, const Guid& parent,
+              const Guid& root, bool fromLevel, bool hasValue) noexcept {
+    SavedChild child(allocator);
+    child.parent = parent;
+    child.root = root;
+    child.rootFromLevel = fromLevel;
+    child.type = ChildType;
+    return (!hasValue || AddObject(allocator, child.values, "", 1)) &&
+           saved.children.Set(entity, Move(child)).IsOk();
 }
 
 // 모든 칸을 하나씩 쓰는 상태다. reversed면 넣는 순서를 뒤집는다.
@@ -77,6 +94,12 @@ SavedWorld MakeWorldState(Allocator& allocator, bool reversed = false) noexcept 
         CHECK(saved.spawned.TryPushBack(MakeClassSpawn(allocator, 1)));
     }
 
+    // 총은 값이 없지만 그 자식이 있어 항목이 있다.
+    CHECK(AddChild(allocator, saved, reversed ? SightId : GunId, reversed ? GunId : ActorId,
+                   ActorId, true, reversed));
+    CHECK(AddChild(allocator, saved, reversed ? GunId : SightId, reversed ? ActorId : GunId,
+                   ActorId, true, !reversed));
+    CHECK(AddChild(allocator, saved, SpawnedGunId, SpawnClassId, SpawnClassId, false, true));
     return saved;
 }
 
@@ -93,8 +116,9 @@ TEST(WorldSave_FormatLayoutIsFixed) {
     REQUIRE(saved.removed.Insert(Guid{0x0102030405060708ull, 0x090a0b0c0d0e0f10ull}, true));
     Array<uint8> bytes(allocator);
     REQUIRE(WriteSavedWorld(allocator, saved, {}, bytes));
-    const uint8 expected[] = {'R', 'W', 'S', 'T', 2,  0,  0,  0,  1,  0, 0, 0, 1, 2, 3, 4, 5, 6, 7,
-                              8,   9,   10,  11,  12, 13, 14, 15, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 expected[] = {'R', 'W', 'S', 'T', 3, 0, 0, 0,  1,  0,  0,  0,  1,  2,
+                              3,   4,   5,   6,   7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                              1,   0,   0,   0,   0, 0, 0, 0,  0,  0,  0,  0,  0};
     REQUIRE(bytes.Size() == sizeof(expected));
     CHECK(memcmp(bytes.Data(), expected, sizeof(expected)) == 0);
 
@@ -103,9 +127,11 @@ TEST(WorldSave_FormatLayoutIsFixed) {
     constexpr usize objectBytes = 4 + 16 + 4 + 1;
     constexpr usize actorHeader = 16 + 1 + 4;
     constexpr usize spawnHeader = 4 * 16 + 1 + 4 + 2 * 4;
+    constexpr usize childHeader = 4 * 16 + 1 + 4;
     CHECK(bytes.Size() == EmptyBytes + 2 * 17 + (spawnHeader + 80 + 2 * 16 + actorHeader) +
                               (spawnHeader + actorHeader + 80 + objectBytes) +
-                              (actorHeader + 80 + 2 * objectBytes + 5));
+                              (actorHeader + 80 + 2 * objectBytes + 5) + 3 * childHeader +
+                              2 * objectBytes);
 }
 
 TEST(WorldSave_FormatRoundTripsInFixedOrder) {
@@ -134,6 +160,17 @@ TEST(WorldSave_FormatRoundTripsInFixedOrder) {
     CHECK((prefab.level.cell == 4 && prefab.level.instance == Guid{0x60ull, 1}));
     CHECK(prefab.removed.Size() == 2 && prefab.transform.translation.x == 9.0);
     CHECK(saved.spawned[1].level == SavedLevelKey{});
+    CHECK(saved.children.Count() == 3);
+    const SavedChild* gun = saved.children.Find(GunId);
+    REQUIRE(gun != nullptr);
+    CHECK(gun->parent == ActorId && gun->root == ActorId && gun->rootFromLevel);
+    CHECK(gun->type == ChildType && gun->values.IsEmpty());
+    CHECK(gun->state == SavedChildState::Waiting);
+    const SavedChild* sight = saved.children.Find(SightId);
+    REQUIRE(sight != nullptr);
+    CHECK(sight->parent == GunId && sight->values.Find("", ObjectType) != nullptr);
+    const SavedChild* spawned = saved.children.Find(SpawnedGunId);
+    CHECK(spawned != nullptr && !spawned->rootFromLevel);
     REQUIRE(WriteSavedWorld(allocator, saved, {}, second));
     CHECK(SameBytes(first, second));
 }
@@ -187,6 +224,86 @@ TEST(WorldSave_FormatSurvivesEveryDamagedByte) {
     }
 }
 
+// 앞 버전에는 자식의 목록이 없다.
+TEST(WorldSave_FormatReadsVersionWithoutChildren) {
+    SystemAllocator allocator;
+    SavedWorld saved(allocator);
+    REQUIRE(saved.removed.Insert(Guid{0, 1}, true));
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteSavedWorld(allocator, saved, {}, bytes));
+    ByteWriter(bytes).PatchLittleEndian<uint32>(VersionOffset, OldestSavedWorldFormatVersion);
+    CHECK(ReadSavedWorld(allocator, bytes.View()).Error() == ErrorCode::CorruptData);
+    auto read = ReadSavedWorld(allocator, Span<const uint8>(bytes.Data(), bytes.Size() - 4));
+    REQUIRE(read);
+    CHECK(read.Value().removed.Contains(Guid{0, 1}) && read.Value().children.Count() == 0);
+}
+
+// 가장 바깥 부모가 저장에 없거나 부모의 기록이 끊긴 자식은 쓰지 않는다. 읽을 때는 그런 항목을
+// 거부한다.
+TEST(WorldSave_FormatKeepsOnlyLinkedChildren) {
+    SystemAllocator allocator;
+    const Guid lost{0x90ull, 1};
+    SavedWorld saved = MakeWorldState(allocator);
+    REQUIRE(AddChild(allocator, saved, Guid{0x80ull, 4}, lost, lost, false, true));
+    REQUIRE(AddChild(allocator, saved, Guid{0x80ull, 5}, lost, ActorId, true, true));
+    REQUIRE(AddChild(allocator, saved, Guid{0x80ull, 6}, Guid{0x50ull, 1}, Guid{0x50ull, 1}, true,
+                     true));
+    // 서로를 부모로 적은 것이다.
+    REQUIRE(AddChild(allocator, saved, Guid{0x80ull, 7}, Guid{0x80ull, 8}, ActorId, true, true));
+    REQUIRE(AddChild(allocator, saved, Guid{0x80ull, 8}, Guid{0x80ull, 7}, ActorId, true, true));
+    Array<uint8> bytes(allocator);
+    Array<uint8> plain(allocator);
+    REQUIRE(WriteSavedWorld(allocator, saved, {}, bytes));
+    REQUIRE(WriteSavedWorld(allocator, MakeWorldState(allocator), {}, plain));
+    CHECK(SameBytes(bytes, plain));
+
+    // 마지막 항목의 부모를 없는 것으로 바꾼다. 항목의 끝에서부터 센다.
+    constexpr usize childBytes = 4 * 16 + 1 + 4 + (4 + 16 + 4 + 1);
+    bytes[bytes.Size() - childBytes + 16] ^= 1;
+    CHECK(ReadSavedWorld(allocator, bytes.View()).Error() == ErrorCode::CorruptData);
+}
+
+// 부모를 지우면 자손까지 지운다. 다른 부모의 것은 남는다.
+TEST(WorldSave_SavedChildrenEraseDescendants) {
+    SystemAllocator allocator;
+    SavedWorld saved = MakeWorldState(allocator);
+    CHECK(saved.children.HasUnder(ActorId) && saved.children.HasUnder(GunId));
+    saved.children.EraseUnder(ActorId);
+    CHECK(saved.children.Count() == 1 && saved.children.Find(SpawnedGunId) != nullptr);
+    CHECK(!saved.children.HasUnder(ActorId) && !saved.children.HasUnder(GunId));
+    saved.children.Erase(SpawnedGunId);
+    CHECK(saved.children.Count() == 0 && !saved.children.HasUnder(SpawnClassId));
+}
+
+// 어느 할당이 실패해도 있던 기록은 그대로다.
+TEST(WorldSave_SavedChildrenSurviveAllocationFailure) {
+    bool finished = false;
+    for (uint64 attempt = 1; !finished && attempt < 200; ++attempt) {
+        SystemAllocator system;
+        test::NFailAllocator failing(system);
+        SavedWorld saved = MakeWorldState(failing);
+        SavedChild moved(system);
+        moved.parent = ActorId;
+        moved.root = ActorId;
+        moved.rootFromLevel = true;
+        moved.type = ChildType;
+        failing.FailOnAttempt(attempt);
+        // 부모가 바뀐다.
+        const bool set = saved.children.Set(SightId, Move(moved)).IsOk();
+        finished = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        CHECK(set || !finished);
+        const SavedChild* sight = saved.children.Find(SightId);
+        REQUIRE(sight != nullptr);
+        CHECK(sight->parent == (set ? ActorId : GunId));
+        CHECK(saved.children.HasUnder(GunId) != set);
+        saved.children.EraseUnder(ActorId);
+        CHECK(saved.children.Count() == 1);
+    }
+
+    CHECK(finished);
+}
+
 TEST(WorldSave_FormatRejectsBadValues) {
     SystemAllocator allocator;
     SavedWorld saved(allocator);
@@ -198,8 +315,7 @@ TEST(WorldSave_FormatRejectsBadValues) {
         return ReadSavedWorld(allocator, bytes.View()).Error();
     };
     CHECK(readAfter(VersionOffset, SavedWorldFormatVersion + 1) == ErrorCode::Unsupported);
-    // 앞 버전도 읽지 않는다.
-    CHECK(readAfter(VersionOffset, SavedWorldFormatVersion - 1) == ErrorCode::Unsupported);
+    CHECK(readAfter(VersionOffset, OldestSavedWorldFormatVersion - 1) == ErrorCode::Unsupported);
     CHECK(readAfter(VersionOffset, 0) == ErrorCode::CorruptData);
     // 남은 byte로 될 수 없는 수는 자리를 잡기 전에 거부한다.
     CHECK(readAfter(RemovedCountOffset, 0xffffffffu) == ErrorCode::CorruptData);

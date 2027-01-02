@@ -222,7 +222,12 @@ Result<ObjectHandle> World::MakeChildActor(ObjectHandle component,
     }
 
     apply.AddTo(params);
-    auto spawned = SpawnActorDeferred(request.type, params);
+    auto place = PlaceChildActor(request.owner, component);
+    if (!place) {
+        return Result<ObjectHandle>::Failure(place.Error());
+    }
+
+    auto spawned = SpawnActorPlaced(request.type, params, nullptr, &place.Value());
     if (!spawned) {
         return spawned;
     }
@@ -246,7 +251,10 @@ Result<ObjectHandle> World::MakeChildActor(ObjectHandle component,
 
     FindActorRecord(child)->parentComponent = component;
     FindActorRecord(request.owner)->hasChildActors = true;
-    FindComponentRecord(component)->childActor = child;
+    ComponentRecord& maker = *FindComponentRecord(component);
+    maker.childActor = child;
+    ++maker.childActorsMade;
+    AnnounceSavedChild(child, request.type, place.Value());
     Vec3d classScale = Vec3d::One();
     (void)With<SceneComponent>(RootOf(child), [&classScale](SceneComponent& scene) noexcept {
         classScale = scene.RelativeTransform().scale;
@@ -401,6 +409,15 @@ Result<void> World::ReleaseChildActor(ObjectHandle component) noexcept {
         return Result<void>::Success();
     }
 
+    Array<ObjectHandle> leaving(allocator_);
+    if (auto pushed = leaving.TryPushBack(child); !pushed) {
+        return pushed;
+    }
+
+    if (auto listed = CollectChildActors(child, true, leaving); !listed) {
+        return listed;
+    }
+
     // 거부되면 연결을 그대로 둔다. 끊으면 아무도 없애지 않는 Actor가 남는다.
     auto destroyed = DestroyActor(child);
     if (!destroyed && destroyed.Error() != ErrorCode::Destroyed &&
@@ -414,6 +431,7 @@ Result<void> World::ReleaseChildActor(ObjectHandle component) noexcept {
         entry->childActor = ObjectHandle{};
     }
 
+    ReleaseChildIdentities(leaving.View());
     return Result<void>::Success();
 }
 

@@ -466,7 +466,16 @@ bool SpawnedActorKeeper::SpawnAgain(World& world, ObjectHandle level, SavedSpawn
                    spawn.id, spawn.source, ErrorCodeName(spawned.Error()));
     }
 
+    KeepChildren(spawn);
     return false;
+}
+
+void SpawnedActorKeeper::KeepChildren(const SavedSpawn& spawn) noexcept {
+    saved_.children.ForEach([&](const Guid&, SavedChild& child) noexcept {
+        if (!child.rootFromLevel && spawn.actors.Contains(child.root)) {
+            child.state = SavedChildState::Waiting;
+        }
+    });
 }
 
 Result<void> SpawnedActorKeeper::SpawnActorAgain(World& world, ObjectHandle level,

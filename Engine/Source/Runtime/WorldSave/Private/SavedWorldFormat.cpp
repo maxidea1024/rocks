@@ -1,6 +1,7 @@
 #include "SavedWorldFormat.h"
 
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <string.h>
@@ -10,6 +11,8 @@ namespace rocks::world_save {
 namespace {
 
 constexpr uint8 SavedWorldMagic[4] = {'R', 'W', 'S', 'T'};
+// 자식 Actor의 목록이 생긴 버전이다.
+constexpr uint32 ChildrenVersion = 3;
 constexpr usize GuidBytes = 16;
 constexpr usize CountBytes = 4;
 // 항목 하나의 가장 작은 크기다. 앞에 적힌 수가 남은 byte로 될 수 있는지 먼저 본다.
@@ -18,6 +21,7 @@ constexpr usize RemovedBytes = GuidBytes + 1;
 constexpr usize MinActorBytes = GuidBytes + 1 + CountBytes;
 // 읽기 전에 미리 잡는 Actor 자리의 상한이다.
 constexpr usize MaxActorReserve = 4096;
+constexpr usize MinChildBytes = 4 * GuidBytes + 1 + CountBytes;
 constexpr usize MinSpawnBytes = 4 * GuidBytes + 4 + 1 + 2 * CountBytes;
 
 int ComparePaths(StringView left, StringView right) noexcept {
@@ -37,10 +41,29 @@ bool ObjectLess(const SavedObject& left, const SavedObject& right) noexcept {
     return order != 0 ? order < 0 : GuidLess(left.type, right.type);
 }
 
+// child의 가장 바깥 부모가 저장에 있고, 거기까지 이어지는지다. spawned는 게임이 만든 Actor다.
+bool IsSavedChild(const SavedWorld& saved, const HashSet<Guid>& spawned,
+                  const SavedChild& child) noexcept {
+    const bool hasRoot =
+        child.rootFromLevel ? !saved.removed.Contains(child.root) : spawned.Contains(child.root);
+    return hasRoot && saved.children.ReachesRoot(child);
+}
+
+// spawn의 Actor를 모두 out에 넣는다.
+Result<void> AddSpawnedActors(const SavedSpawn& spawn, HashSet<Guid>& out) noexcept {
+    ErrorCode failure = ErrorCode::None;
+    spawn.actors.ForEach([&](const Guid& entity, const SavedActor&) noexcept {
+        if (auto added = out.Add(entity); !added) {
+            failure = added.Error();
+        }
+    });
+    return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
+}
+
 class SavedWorldWriter {
 public:
     SavedWorldWriter(Allocator& allocator, Array<uint8>& out) noexcept
-        : allocator_(allocator), writer_(out) {
+        : allocator_(allocator), writer_(out), spawned_(allocator) {
     }
 
     Result<void> Write(const SavedWorld& saved, Span<const SavedSpawn> live) noexcept {
@@ -56,6 +79,10 @@ public:
 
         if (auto actors = WriteActors(saved.actors); !actors) {
             return actors;
+        }
+
+        if (auto children = WriteChildren(saved); !children) {
+            return children;
         }
 
         return writer_.Status();
@@ -154,6 +181,48 @@ private:
             WriteTransform(actor.rootWorld);
         }
 
+        return WriteObjects(actor);
+    }
+
+    Result<void> WriteChildren(const SavedWorld& saved) noexcept {
+        struct Entry {
+            Guid entity;
+            const SavedChild* child = nullptr;
+        };
+        Array<Entry> entries(allocator_);
+        ErrorCode failure = ErrorCode::None;
+        saved.children.ForEach([&](const Guid& entity, const SavedChild& child) noexcept {
+            if (!IsSavedChild(saved, spawned_, child)) {
+                return;
+            }
+
+            if (auto pushed = entries.TryPushBack(Entry{entity, &child}); !pushed) {
+                failure = pushed.Error();
+            }
+        });
+        if (failure != ErrorCode::None) {
+            return Result<void>::Failure(failure);
+        }
+
+        entries.Sort([](const Entry& left, const Entry& right) noexcept {
+            return GuidLess(left.entity, right.entity);
+        });
+        WriteCount(entries.Size());
+        for (const Entry& entry : entries) {
+            WriteGuid(entry.entity);
+            WriteGuid(entry.child->parent);
+            WriteGuid(entry.child->root);
+            writer_.WriteU8(entry.child->rootFromLevel ? 1 : 0);
+            WriteGuid(entry.child->type);
+            if (auto written = WriteObjects(entry.child->values); !written) {
+                return written;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> WriteObjects(const SavedActor& actor) noexcept {
         Array<const SavedObject*> objects(allocator_);
         for (const SavedObject& object : actor.objects) {
             if (auto pushed = objects.TryPushBack(&object); !pushed) {
@@ -221,6 +290,10 @@ private:
             if (auto written = WriteSpawn(*entries[index].spawn); !written) {
                 return written;
             }
+
+            if (auto added = AddSpawnedActors(*entries[index].spawn, spawned_); !added) {
+                return added;
+            }
         }
 
         return Result<void>::Success();
@@ -248,6 +321,8 @@ private:
 
     Allocator& allocator_;
     ByteWriter writer_;
+    // 쓴 것 가운데 게임이 만든 Actor다.
+    HashSet<Guid> spawned_;
 };
 
 class SavedWorldReader {
@@ -268,7 +343,7 @@ public:
             return Out::Failure(ErrorCode::CorruptData);
         }
 
-        if (version != SavedWorldFormatVersion) {
+        if (version < OldestSavedWorldFormatVersion || version > SavedWorldFormatVersion) {
             return Out::Failure(ErrorCode::Unsupported);
         }
 
@@ -283,6 +358,12 @@ public:
 
         if (auto read = ReadActors(saved.actors); !read) {
             return Out::Failure(read.Error());
+        }
+
+        if (version >= ChildrenVersion) {
+            if (auto read = ReadChildren(saved); !read) {
+                return Out::Failure(read.Error());
+            }
         }
 
         return reader_.AtEnd() ? Out::Success(Move(saved)) : Out::Failure(ErrorCode::CorruptData);
@@ -413,6 +494,53 @@ private:
             out.rootWorld = ReadTransform();
         }
 
+        return ReadObjects(out);
+    }
+
+    Result<void> ReadChildren(SavedWorld& saved) noexcept {
+        const usize count = ReadCount(MinChildBytes);
+        Guid previous;
+        for (usize index = 0; index < count; ++index) {
+            previous = ReadKey(previous);
+            SavedChild child(allocator_);
+            child.parent = ReadGuid();
+            child.root = ReadGuid();
+            const uint8 fromLevel = reader_.ReadU8();
+            child.type = ReadGuid();
+            if (reader_.Failed() || fromLevel > 1 || child.parent == Guid{} ||
+                child.root == Guid{} || child.type == TypeId{}) {
+                return Corrupt();
+            }
+
+            child.rootFromLevel = fromLevel != 0;
+            if (auto read = ReadObjects(child.values); !read) {
+                return read;
+            }
+
+            if (auto added = saved.children.Set(previous, Move(child)); !added) {
+                return added;
+            }
+        }
+
+        if (reader_.Failed()) {
+            return Corrupt();
+        }
+
+        HashSet<Guid> spawned(allocator_);
+        for (const SavedSpawn& spawn : saved.spawned) {
+            if (auto added = AddSpawnedActors(spawn, spawned); !added) {
+                return added;
+            }
+        }
+
+        bool linked = true;
+        saved.children.ForEach([&](const Guid&, const SavedChild& child) noexcept {
+            linked = linked && IsSavedChild(saved, spawned, child);
+        });
+        return linked ? Result<void>::Success() : Corrupt();
+    }
+
+    Result<void> ReadObjects(SavedActor& out) noexcept {
         const usize count = ReadCount(MinObjectBytes);
         for (usize index = 0; index < count; ++index) {
             SavedObject object(allocator_);

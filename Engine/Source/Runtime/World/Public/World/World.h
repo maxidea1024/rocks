@@ -67,6 +67,7 @@ class PhysicsScene;
 class NavigationSystem;
 class WorldSaveSource;
 struct SavedActorArrival;
+struct SavedChildActor;
 struct SpawnedPrefabInstance;
 class BodyMaterialResolver;
 class ScriptObjectHost;
@@ -3806,6 +3807,8 @@ private:
         // 이 Actor를 자식으로 만든 ChildActorComponent다. 없으면 null이다. 정리가 끝날 때까지
         // 남는다.
         ObjectHandle parentComponent;
+        // entityId를 부모의 ID에서 구했다. 저장 상태 접점에 알린다(47.14절).
+        bool derivedChild = false;
         // 자식 Actor를 만든 적이 있다. 거짓이면 컴포넌트를 훑지 않는다.
         bool hasChildActors = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
@@ -3904,6 +3907,8 @@ private:
         ObjectHandle actor;
         // ChildActorComponent가 만든 Actor다. 파괴를 요청하면 비운다.
         ObjectHandle childActor;
+        // 지금까지 만든 자식의 수다. 자식마다 난수가 달라진다(RandomSeedOf).
+        uint32 childActorsMade = 0;
         // 복제 클래스다(IsReplicatedClass).
         bool netClass = false;
         // Component의 ticks_ 사본이다(등록 때 맞춘다). 이미 해제된 handle이 남아도 해제는 세대로
@@ -4252,6 +4257,12 @@ private:
     void ReleaseOpenRegenerationSlots() noexcept;
     // index 자리를 놓는다(채우지 않았으면 장부 release — ReleaseRegenerationSlot의 본체).
     void ReleaseRegenerationSlotAt(usize index) noexcept;
+    // 자식 Actor를 만들 자리다(47.14절).
+    struct ChildActorPlace {
+        ObjectHandle owner;
+        // 부모의 ID에서 구한 Entity ID다. 비어 있으면 새 값을 받고 저장하지 않는다.
+        Guid entity;
+    };
     // Spawn의 목록·출처·끼울 자리다(재생성 — 없으면 SpawnActorDeferred 기본: 실행 중이면 Runtime
     // 출처·spawnedActors, 아니면 Default·actors 끝).
     struct ActorPlacement {
@@ -4262,8 +4273,10 @@ private:
         bool insert = false;
         uint32 insertAt = 0;
     };
+    // child는 ChildActorComponent가 만드는 Actor일 때만 준다.
     Result<ObjectHandle> SpawnActorPlaced(TypeId type, const SpawnParams& params,
-                                          const ActorPlacement* placement) noexcept;
+                                          const ActorPlacement* placement,
+                                          const ChildActorPlace* child = nullptr) noexcept;
     // 검사를 마친 목록을 끝내는 본체다(목록의 중복·앞 hook이 이미 끝낸 것은 건너뛴다).
     Result<void> EndActorsNow(Span<const ObjectHandle> actors) noexcept;
     Result<void> EndComponentsNow(Span<const ObjectHandle> components) noexcept;
@@ -4457,6 +4470,17 @@ private:
     // 부모가 없어지면서 자식의 파괴를 함께 요청한다.
     void DestroyChildActorOf(ObjectHandle component, EndPlayReason reason) noexcept;
     void DestroyChildActorsOf(ObjectHandle actor, EndPlayReason reason) noexcept;
+    // component가 만들 자식의 자리다. 오류: 컴포넌트의 이름을 읽지 못함(할당 등).
+    Result<ChildActorPlace> PlaceChildActor(ObjectHandle owner, ObjectHandle component) noexcept;
+    // 저장 상태 접점에 알릴 child다. owner는 바로 위 부모다.
+    SavedChildActor DescribeSavedChild(ObjectHandle child, TypeId type,
+                                       const ChildActorPlace& place) const noexcept;
+    // 부모에 이은 child를 저장 상태 접점에 알린다.
+    void AnnounceSavedChild(ObjectHandle child, TypeId type, const ChildActorPlace& place) noexcept;
+    // 파괴를 요청한 자식을 저장 상태 접점에 알린다. 재생성하려는 파괴면 알리지 않는다.
+    void EndSavedChild(const ActorRecord& record) noexcept;
+    // 파괴를 미룬 children의 ID를 지금 놓는다. 같은 자리의 새 자식이 그 ID를 받는다.
+    void ReleaseChildIdentities(Span<const ObjectHandle> children) noexcept;
     // 파괴가 요청된 child를 그 컴포넌트에서 뺀다.
     void ForgetChildActor(const ActorRecord& child) noexcept;
     // component가 살아 있고 자식이 없는지다. 재생성한 자식을 이을 수 있는 자리다.
@@ -5051,6 +5075,8 @@ private:
         bool levelScript = false;
         // 옛 Actor를 자식으로 만든 ChildActorComponent다(47.4절).
         ObjectHandle parentComponent;
+        // 옛 Actor의 ActorRecord::derivedChild다.
+        bool derivedChild = false;
         // 자리를 채운 새 Actor다(채우지 않았거나 되돌렸으면 null — 32.78절 c6a4-D2).
         ObjectHandle fresh;
     };

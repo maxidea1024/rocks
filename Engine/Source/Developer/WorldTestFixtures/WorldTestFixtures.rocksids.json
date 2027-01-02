@@ -2875,6 +2875,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMounted::coins",
+      "id": "79002b35c8a94c4088b967b620b63dab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMounted::coinsAtAwake",
+      "id": "26c67731f2714570931d619a79f5cc35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::WorldSaveStaleActor::coins",
       "id": "a90fcf6d308f422989c2051362e4843a",
       "aliases": [],
@@ -3409,6 +3423,20 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::WorldSaveMeterBox::meter",
       "id": "d9d3093892b0434abdbc51069ad2ebba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::WorldSaveMounted::battery",
+      "id": "21ffe67c13f945088aaeaa8a83a75a09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::WorldSaveMounted::mount",
+      "id": "c489ae197e814cb48e3b5995a30d05dc",
       "aliases": [],
       "retired": false
     },
@@ -4716,6 +4744,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveGun",
+      "id": "a68d41651baa4e40b9b75e5376053734",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::WorldSaveLinkActor",
       "id": "ed117e688f4242c697089723f1018052",
       "aliases": [],
@@ -4737,6 +4772,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveMounted",
+      "id": "279baf0825f14d40a20cf953e36137d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveOtherGun",
+      "id": "9f43848054af4db4817fba86a5733961",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveSight",
+      "id": "927aa70e9258450ea0d518b234f4ebcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::WorldSaveStaleActor",
       "id": "ee8cbd16c0f345129933cddd7aae4f4c",
       "aliases": [],
@@ -4746,6 +4802,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::WorldSaveStats",
       "id": "79adb3a46ead4e7ca263377a52548934",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveTank",
+      "id": "0fee8e5d34704597982c5aa488e905f2",
       "aliases": [],
       "retired": false
     },

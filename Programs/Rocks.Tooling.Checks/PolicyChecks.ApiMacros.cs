@@ -333,6 +333,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/SaveGame/Private/SaveRequest.h",
         "Engine/Source/Runtime/SaveGame/Private/SaveRequestQueue.h",
         // 시험이 저장 필드의 Record와 World 상태의 형식을 직접 쓰고 읽는다(SaveGame SV5 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldSave/Private/SavedChildren.h",
         "Engine/Source/Runtime/WorldSave/Private/SavedFields.h",
         "Engine/Source/Runtime/WorldSave/Private/SavedWorldFormat.h",
         // 시험이 천 인스턴스와 천 로드 사본을 컴포넌트 없이 직접 만든다(EngineModular 링크).
