@@ -250,6 +250,15 @@ Result<void> MeshEditorExtensions::ApplyBeforeClose() noexcept {
     return Result<void>::Success();
 }
 
+bool MeshEditorExtensions::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    for (const UniquePtr<Entry>& entry : entries_) {
+        passed = entry->extension->SelfCheck(context) && passed;
+    }
+
+    return passed;
+}
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA

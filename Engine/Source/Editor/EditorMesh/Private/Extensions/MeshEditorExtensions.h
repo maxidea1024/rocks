@@ -58,6 +58,9 @@ public:
     void AfterSave() noexcept;
     Result<void> ApplyBeforeClose() noexcept;
 
+    // 모든 확장의 셸 self-test다. 하나가 실패해도 나머지를 본다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
 private:
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept : tabs(allocator) {

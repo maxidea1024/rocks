@@ -11,6 +11,7 @@ class DockManager;
 namespace rocks::editor {
 
 class EditorPreviewViewportTool;
+struct PanelSelfCheckContext;
 
 // 스킨 메시 편집기 창 하나에 붙는 확장이다(Docs/Design/MeshModeling 4.1절). 창이 열릴 때 만들고,
 // 창이 문서를 놓을 때나 등록을 놓을 때 부순다. 소멸자가 켜진 도구를 취소하고 듣기를 모두 푼다.
@@ -81,6 +82,13 @@ public:
     // 확장이 부서지면서 버려진다.
     virtual Result<void> ApplyBeforeClose() noexcept {
         return Result<void>::Success();
+    }
+
+    // 셸 self-test다. 미리보기가 메시를 보인 뒤 창의 검사가 부른다. 버려도 되는 프로젝트의 빈
+    // 메시에는 부르지 않는다. 바꾼 것은 되돌린다. 실패는 Error 로그와 거짓이다.
+    virtual bool SelfCheck(const PanelSelfCheckContext& context) noexcept {
+        (void)context;
+        return true;
     }
 };
 
