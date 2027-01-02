@@ -215,6 +215,22 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 public sealed record GitSnapshot(string? Head, bool? Dirty, IReadOnlyList<string> DirtyEntries,
     string? HeadError = null, string? StatusError = null);
 
+/// <summary>
+/// 한 순간에 찍은 저장소 소스와 git 상태다. GitStatus는 <c>git status --porcelain=v1 -z --untracked-files=all</c>의 출력이고, 받지 못했으면 null이다.
+/// Root는 찍은 저장소의 전체 경로다.
+/// </summary>
+public sealed record EvidenceSnapshot(string Root, SourceSnapshot Source, GitSnapshot Git, string? GitStatus);
+
+/// <summary>
+/// 한 프로세스에서 이어 도는 빌드들의 snapshot이다(선행 타깃 — Docs/Design/BuildReuse 9.12절). 다음 빌드도 소스는 시작에 직접 훑는다. 그 소스와
+/// HEAD가 앞 빌드의 것과 같을 때만 앞 빌드의 git 상태를 쓰고 <c>git status</c>를 부르지 않는다.
+/// </summary>
+public sealed class EvidenceSnapshotChain
+{
+    /// <summary>바로 앞 빌드의 snapshot이다. null이면 다음 빌드가 git 상태를 직접 묻는다.</summary>
+    public EvidenceSnapshot? Latest { get; set; }
+}
+
 public sealed record EvidenceStep(string Name, IReadOnlyList<string> Command, int ExitCode,
     long DurationNs, string Status, bool Tests, string? Error = null);
 
@@ -235,6 +251,9 @@ public sealed class BuildEvidenceDocument
     public long FinishedUnixNs { get; set; }
 
     public required SourceSnapshot SourceBefore { get; init; }
+
+    // gitBefore가 바로 앞에 돈 빌드에서 받은 것이다(EvidenceSnapshotChain).
+    public bool GitBeforeFromPreviousBuild { get; init; }
 
     public SourceSnapshot? SourceAfter { get; set; }
 
@@ -287,6 +306,7 @@ public sealed class BuildEvidence
     private readonly string root;
     private readonly IReadOnlyDictionary<string, string?>? environment;
     private readonly BuildEvidenceDocument document;
+    private readonly EvidenceSnapshotChain? chain;
     private string? runnerReport;
     private long testsStartedUnixNs;
     private bool finished;
@@ -295,9 +315,10 @@ public sealed class BuildEvidence
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
 
     private BuildEvidence(string root, string preset, IReadOnlyDictionary<string, string?>? environment,
-        SourceSnapshot source, GitSnapshot git, string? gitStatus)
+        EvidenceSnapshot start, bool gitReused, EvidenceSnapshotChain? chain)
     {
-        GitStatusAtStart = gitStatus;
+        AtStart = start;
+        this.chain = chain;
         this.root = root;
         this.environment = environment;
         OutputDirectory = Path.Combine(root, "out", preset);
@@ -308,12 +329,16 @@ public sealed class BuildEvidence
             OperatingSystem.IsMacOS() ? "Darwin" : OperatingSystem.IsLinux() ? "Linux" : "Unknown",
             Architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(),
             StartedUnixNs = UnixNanoseconds(DateTime.UtcNow),
-            SourceBefore = source,
-            GitBefore = git
+            SourceBefore = start.Source,
+            GitBefore = start.Git,
+            GitBeforeFromPreviousBuild = gitReused
         };
     }
 
     public string OutputDirectory { get; }
+
+    /// <summary>실행을 시작할 때의 소스와 git 상태다.</summary>
+    public EvidenceSnapshot AtStart { get; }
 
     /// <summary>실행을 시작할 때 찍은 저장소 소스 snapshot이다(여러 빌드가 같은 입력으로 돌았는지 비교한다 — 다중 구성 SDK 내보내기).</summary>
     public SourceSnapshot SourceBefore => document.SourceBefore;
@@ -322,16 +347,18 @@ public sealed class BuildEvidence
     /// 실행을 시작할 때 받은 <c>git status --porcelain=v1 -z --untracked-files=all</c> 출력이다. 받지 못했으면(git 작업 사본이 아님, 제한 시간 등)
     /// null이다. 같은 실행이 작업 파일을 구할 때 git을 다시 부르지 않게 한다.
     /// </summary>
-    public string? GitStatusAtStart { get; }
+    public string? GitStatusAtStart => AtStart.GitStatus;
 
     /// <summary>있으면 <see cref="FinishAsync"/>가 구간별 시간을 한 줄로 알린다(<see cref="BuildPhases.Summary"/>).</summary>
     public BuildPhases? Phases { get; set; }
 
     public string EvidencePath => Path.Combine(OutputDirectory, "build-evidence.json");
 
-    // phases가 있으면 소스 snapshot의 안쪽 구간(prepare.source-snapshot.*)을 거기에 적는다.
+    // phases가 있으면 소스 snapshot의 안쪽 구간(prepare.source-snapshot.*)을 거기에 적는다. chain이 있으면 소스와 HEAD가 앞 빌드의 것과 같을 때
+    // 그 git 상태를 쓰고, FinishAsync가 끝의 것을 chain에 남긴다.
     public static async Task<BuildEvidence> StartAsync(string root, string preset,
-        IReadOnlyDictionary<string, string?>? environment = null, CancellationToken cancellationToken = default, BuildPhases? phases = null)
+        IReadOnlyDictionary<string, string?>? environment = null, CancellationToken cancellationToken = default, BuildPhases? phases = null,
+        EvidenceSnapshotChain? chain = null)
     {
         if (string.IsNullOrEmpty(preset) || Path.IsPathRooted(preset) ||
             preset.Replace('\\', '/').Split('/').Any(part => part is "" or "." or ".." ||
@@ -346,6 +373,19 @@ public sealed class BuildEvidence
         {
             throw new DirectoryNotFoundException(root);
         }
+
+        EvidenceSnapshot? previous = chain?.Latest;
+        if (previous is not null && !string.Equals(previous.Root, root, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"The previous snapshot is of {previous.Root}, not {root}", nameof(chain));
+        }
+
+        // 이 빌드가 끝의 것을 찍기 전에 멈추면 그다음 빌드가 옛것을 쓰지 않게 한다.
+        if (chain is not null)
+        {
+            chain.Latest = null;
+        }
+
         // 입력 읽기 자체가 실패하거나 프로세스가 종료되어도 직전 PASS가 남으면 안 된다.
         // out은 입력 스냅샷에서 제외되므로 먼저 증거를 게시해도 소스에는 영향을 주지 않는다.
         string output = Path.Combine(root, "out", preset);
@@ -369,9 +409,10 @@ public sealed class BuildEvidence
             sourceBefore = source,
             startedUnixNs = started
         }, Json));
-        (GitSnapshot git, string? gitStatus) = await CaptureGitAsync(root, environment, cancellationToken);
+        (GitSnapshot git, string? gitStatus, bool gitReused) = await CaptureGitAsync(root, environment, cancellationToken,
+            previous?.Source == source ? previous : null);
         phases?.Mark("prepare.source-snapshot.git");
-        return new(root, preset, environment, source, git, gitStatus);
+        return new(root, preset, environment, new(root, source, git, gitStatus), gitReused, chain);
     }
 
     public void SetConfiguration(string configuration, string target, string? sanitizer,
@@ -489,7 +530,14 @@ public sealed class BuildEvidence
             snapshotError = "Cannot capture final source inputs: " + captureError.Message;
         }
 
-        (document.GitAfter, _) = await CaptureGitAsync(root, environment, cancellationToken);
+        (GitSnapshot gitAfter, string? gitStatusAfter, _) = await CaptureGitAsync(root, environment, cancellationToken, null);
+        document.GitAfter = gitAfter;
+        // 소스를 끝까지 읽지 못했으면 남기지 않는다. 다음 빌드가 직접 찍는다.
+        if (chain is not null && document.SourceAfter is not null)
+        {
+            chain.Latest = new(root, document.SourceAfter, gitAfter, gitStatusAfter);
+        }
+
         document.FinishedUnixNs = UnixNanoseconds(DateTime.UtcNow);
         if (Phases is not null)
         {
@@ -569,10 +617,16 @@ public sealed class BuildEvidence
     private static long UnixNanoseconds(DateTime value) => checked((value.ToUniversalTime().Ticks - DateTime.UnixEpoch.Ticks) * 100);
 
     // git 상태와, status를 받았으면 그 출력(-z)이다. 항목은 git이 -z 없이 내는 것과 같은 모양이되 경로를 따옴표로 감싸지 않는다(한글 경로를 읽을 수 있다).
-    private static async Task<(GitSnapshot Snapshot, string? Status)> CaptureGitAsync(string root,
-        IReadOnlyDictionary<string, string?>? environment, CancellationToken cancellationToken)
+    // sameSource는 소스가 지금과 같은 앞 빌드의 snapshot이다. HEAD도 같으면 그 상태를 그대로 쓴다. 내용을 바꾸지 않고 커밋한 파일도 상태가 달라지므로 HEAD를 본다.
+    private static async Task<(GitSnapshot Snapshot, string? Status, bool Reused)> CaptureGitAsync(string root,
+        IReadOnlyDictionary<string, string?>? environment, CancellationToken cancellationToken, EvidenceSnapshot? sameSource)
     {
         (string? head, string? headError) = await RunGitAsync(["rev-parse", "HEAD"]);
+        if (sameSource?.GitStatus is not null && head is not null && head.Trim() == sameSource.Git.Head)
+        {
+            return (sameSource.Git, sameSource.GitStatus, true);
+        }
+
         (string? status, string? statusError) = await RunGitAsync(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
         string[] entries = [];
         if (status is not null)
@@ -588,7 +642,7 @@ public sealed class BuildEvidence
             }
         }
 
-        return (new(head?.Trim(), status is null ? null : entries.Length != 0, entries, headError, statusError), status);
+        return (new(head?.Trim(), status is null ? null : entries.Length != 0, entries, headError, statusError), status, false);
 
         async Task<(string? Output, string? Error)> RunGitAsync(string[] arguments)
         {

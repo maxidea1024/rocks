@@ -320,18 +320,37 @@ TEST(AutosaveService_WritesDirtyCopies) {
     CHECK(entry.savedAt == scene.At(TestIntervalSeconds));
     CHECK(scene.autosave->NextDue() == scene.At(2 * TestIntervalSeconds));
 
-    // 같은 세대는 다시 쓰지 않는다.
+    // 같은 세대는 다시 쓰지 않는다. 쓸 것이 없으므로 알리지도 않는다.
+    CHECK(!scene.autosave->IsWarningDue(scene.At(2 * TestIntervalSeconds)));
     const AutosaveTickResult again = scene.Tick(2 * TestIntervalSeconds);
     CHECK(again.state == AutosaveTickState::Ran && again.written == 0);
     CHECK(scene.autosave->EntryAt(0).savedAt == scene.At(TestIntervalSeconds));
 
     // 다시 고치면 다시 쓴다.
     REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 6));
+    CHECK(scene.autosave->IsWarningDue(scene.At(3 * TestIntervalSeconds)));
     const AutosaveTickResult changed = scene.Tick(3 * TestIntervalSeconds);
     CHECK(changed.written == 1 && scene.autosave->EntryAt(0).generation == info.generation);
     CHECK(scene.autosave->EntryAt(0).savedAt == scene.At(3 * TestIntervalSeconds));
     CHECK(scene.autosave->LastFailure().code == AssetDiagnosticCode::None &&
           scene.autosave->LastFailure().error == ErrorCode::None);
+}
+
+// 고친 것이 없으면 마감이 가까워도 지나도 알리지 않는다(UE DoPackagesNeedAutoSave). 마감은 다음
+// 주기로 넘어간다.
+TEST(AutosaveService_DoesNotWarnWithoutChanges) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    CHECK(!scene.autosave->IsWarningDue(scene.At(TestIntervalSeconds)));
+    AssetDocument* hero = scene.Open(HeroAutosaveId);
+    REQUIRE(hero != nullptr);
+    CHECK(!scene.autosave->IsWarningDue(scene.At(TestIntervalSeconds - 1)));
+    CHECK(!scene.autosave->IsWarningDue(scene.At(TestIntervalSeconds)));
+    const AutosaveTickResult ran = scene.Tick(TestIntervalSeconds);
+    CHECK(ran.state == AutosaveTickState::Ran && ran.written == 0);
+    CHECK(scene.autosave->NextDue() == scene.At(2 * TestIntervalSeconds));
 }
 
 // 쓰기 보호 패키지(MaterialEditor 5.7절 ME1b4 — `/Engine` 콘텐츠)는 dirty여도 사본을 쓰지 않는다
@@ -346,6 +365,7 @@ TEST(AutosaveService_SkipsWriteProtected) {
     REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 4));
     REQUIRE(scene.set->MarkWriteProtected(FixedId(HeroAutosaveId)));
     CHECK(scene.set->Find(FixedId(HeroAutosaveId))->dirty);
+    CHECK(!scene.autosave->IsWarningDue(scene.At(TestIntervalSeconds)));
 
     const AutosaveTickResult ran = scene.Tick(TestIntervalSeconds);
     CHECK(ran.state == AutosaveTickState::Ran && ran.written == 0 && ran.failed == 0);
@@ -410,6 +430,7 @@ TEST(AutosaveService_Defers) {
     noAssets.assets = false;
     scene.autosave->SetSettings(noAssets);
     REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 7));
+    CHECK(!scene.autosave->IsWarningDue(scene.At(next + 11 * TestIntervalSeconds)));
     const AutosaveTickResult skipped = scene.Tick(next + 11 * TestIntervalSeconds);
     CHECK(skipped.state == AutosaveTickState::Ran && skipped.written == 0);
 }

@@ -828,7 +828,11 @@ Result<void> RendererGpu::AddVoxelViewPasses(
     // 때만이다(36.7.3절 VC8c).
     state.rows.BeginFrame();
     // 재질을 voxel화하지 않아도 본다: 셰이더 컴파일이 끝나면 그 section이 opacity에 들어온다.
-    const bool materialsChanged = renderer_->Materials().Revision() != state.seenMaterialRevision;
+    // 장면의 컬렉션 값이 바뀐 것도 머티리얼이 바뀐 것이다.
+    const bool materialsChanged =
+        renderer_->Materials().Revision() != state.seenMaterialRevision ||
+        scene.ParameterCollections().Revision() != state.seenCollectionRevision;
+    state.seenCollectionRevision = scene.ParameterCollections().Revision();
     state.seenMaterialRevision = renderer_->Materials().Revision();
     const uint32 trackedCount = math::Max(rowCount, state.rows.RowCount());
     usize occupant = 0;

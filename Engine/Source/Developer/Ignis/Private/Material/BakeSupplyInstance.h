@@ -2,6 +2,7 @@
 
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 
 // 공급이 읽는 인스턴스 값이다(Docs/Design/Ignis 14.9.3절). 런타임 GPU Scene 항목
 // (GpuSceneExternalEntry)이 받는 값과 같은 출처이고, 원점을 빼기 전 world 좌표(double, cm)다.
@@ -20,6 +21,8 @@ struct BakeSupplyInstance {
     Vec3d boundsCenter;
     Vec3d boundsExtent;
     double sphereRadius = 0.0;
+    // 컴포넌트의 custom primitive data다(없는 번호는 0 — Docs/Design/Renderer 58.8절).
+    float customPrimitiveData[material::MaxCustomPrimitiveDataFloats] = {};
 };
 
 } // namespace rocks::bake_material

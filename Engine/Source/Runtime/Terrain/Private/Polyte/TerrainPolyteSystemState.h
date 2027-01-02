@@ -106,6 +106,8 @@ struct TerrainPolyteEntry {
     ObjectHandle mesh{};
     AssetId meshAsset{};
     bool isLinked = false;
+    // members의 custom primitive data가 바뀌어 다음 Tick이 메시에 옮긴다.
+    bool hasNewCustomPrimitiveData = false;
     uint64 visited = 0;
 };
 
@@ -156,6 +158,12 @@ struct TerrainPolyteSystem::State {
     bool ForgetGoneMesh(World& world, TerrainPolyteEntry& entry) noexcept;
     // 게임이 쿠킹되지 않은 메시를 heightmap으로 그리는 것을 지형마다 한 번 알린다(16.8절).
     void ReportMissingMesh(const World& world, const Guid& terrain) noexcept;
+    // 이어진 component의 값이 바뀐 묶음마다 메시에 옮긴다. 옮기지 못하면 다음 Tick에 다시 한다.
+    void SyncChangedCustomPrimitiveData(World& world) noexcept;
+    // members의 custom primitive data를 메시에 옮긴다. 메시 하나는 값도 하나라, 서로 다르면 0으로
+    // 그리고 지형마다 한 번 알린다(Docs/Design/Renderer 58.7절). 오류: component나 메시를 빌리지
+    // 못함, 할당 실패.
+    Result<void> SyncCustomPrimitiveData(World& world, TerrainPolyteEntry& entry) noexcept;
     // 이번에 훑지 않은 묶음과 Actor를 지운다.
     void DropUnvisited(World& world) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
@@ -178,6 +186,9 @@ struct TerrainPolyteSystem::State {
     ErrorCode visitError = ErrorCode::None;
     // 쿠킹되지 않은 메시를 알린 지형이다.
     Array<Guid> reportedTerrains{TerrainAllocator()};
+    // custom primitive data가 서로 다르다고 알린 지형이다.
+    Array<Guid> reportedCustomPrimitiveData{TerrainAllocator()};
+    bool hasNewCustomPrimitiveData = false;
     // 번호가 그대로여도 다음 Tick에 훑는다.
     bool needsVisit = true;
     bool isRunning = false;

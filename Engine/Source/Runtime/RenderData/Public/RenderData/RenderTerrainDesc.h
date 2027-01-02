@@ -194,6 +194,10 @@ struct TerrainRenderDesc {
     // 이 component의 머티리얼이 읽는 weightmap이다. WorldIntegration이 고친 weightmap에서
     // virtualTextureEdit를 만들 때만 읽는다. 렌더러는 읽지 않는다.
     Span<const RenderTextureRef> weightmaps;
+    // 머티리얼이 번호로 읽는 값이다(Docs/Design/Renderer 58.2절). 값만 바꿀 때는
+    // SceneChangeList::terrainCustomPrimitiveDataUpdates를 쓴다. 렌더러는 행의 사본을 따로 갖고
+    // RenderTerrainTable::Desc의 것은 비운다.
+    Span<const float> customPrimitiveData;
 };
 
 struct RenderTerrainAdd {
@@ -214,6 +218,13 @@ struct RenderTerrainUpdate {
 struct RenderTerrainEditorFlagsUpdate {
     RenderTerrainId id;
     uint32 editorFlags = 0;
+};
+
+// custom primitive data만 통째로 바꾼다(다른 값은 그대로다 — Docs/Design/Renderer 58.2절). 비유한
+// 값은 0이 되고 RenderMaxCustomPrimitiveData개 뒤는 버린다. 비면 모든 번호가 0이다.
+struct RenderTerrainCustomPrimitiveDataUpdate {
+    RenderTerrainId id;
+    Span<const float> values;
 };
 
 // component가 든 묶음의 Polyte 메시만 바꾼다(TerrainRenderDesc::polyteInstance — 다른 값은

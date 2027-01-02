@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialCollectionEntry.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <Platform/Memory.h>
 
 // 파라미터 컬렉션의 World 값 계산이다(Docs/Design/MaterialSystem 9.8절).
@@ -65,6 +66,7 @@ ParameterCollectionValues::ParameterCollectionValues(Allocator& allocator) noexc
 
 Result<void> ParameterCollectionValues::Build(FlattenedParameterCollection&& flat) noexcept {
     flat_ = Move(flat);
+    layout_ = material::MaterialCollectionSignature(flat_.entries.View(), flat_.vectors.Size());
     vectors_.Clear();
     parameters_.Clear();
     nextSame_.Clear();

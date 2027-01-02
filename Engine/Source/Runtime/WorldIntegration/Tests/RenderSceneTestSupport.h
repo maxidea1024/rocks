@@ -23,6 +23,7 @@
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
@@ -707,8 +708,8 @@ inline bool SetTestMesh(World& world, Allocator& allocator, ObjectHandle mesh,
         }));
 }
 
-// 시험 월드의 Subsystem 수(렌더 장면·line batch)다.
-inline constexpr usize SceneRigSubsystemCount = 2;
+// 시험 월드의 Subsystem 수(렌더 장면·line batch·파라미터 컬렉션)다.
+inline constexpr usize SceneRigSubsystemCount = 3;
 
 struct SceneRig {
     // worldSettings는 World들의 설정 문맥이다. rig보다 오래 산다.
@@ -730,6 +731,8 @@ struct SceneRig {
         subsystems[0] = RenderSceneSubsystem::Type();
         // World 디버그 그리기(Renderer 39.5d절 RS13d1)다.
         subsystems[1] = LineBatchSubsystem::Type();
+        // AssetManager를 걸지 않으면 컬렉션 값이 없다.
+        subsystems[2] = ParameterCollectionSubsystem::Type();
         WorldDesc desc;
         desc.name = "RenderScene";
         desc.context = {0x52534345ull, 1};

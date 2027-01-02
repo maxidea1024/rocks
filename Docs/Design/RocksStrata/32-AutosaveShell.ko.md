@@ -1,6 +1,6 @@
 ## 32. 자동 저장 셸 연결(ST5h 상세 설계)
 
-ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 7(2026-12-12 — ST5h 끝, 열린 메뉴 바쁨).
+ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 9(2027-01-02 — 쓸 것이 없으면 알리지 않음).
 
 ### 32.1 확인한 사실
 
@@ -15,7 +15,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
     - 단추는 "Restore Selected"·"Skip Restore"(377·386행)다.
     - 복구는 사본을 원래 파일 위에 복사하고, 열린 패키지는 내렸다가 다시 읽는다. 실패한 패키지는 메시지 창 "Failed to restore packages!"에 "The following packages could not be restored:" 목록으로 보인다(730–734행).
   - **경고 알림**(`PackageAutoSaver.cpp` 1240–1430행).
-    - 남은 시간이 `AutoSaveWarningInSeconds`보다 작으면 알림을 띄운다. 켜짐·데모·PIE 조건을 보고, 저장할 수 없는 상태(메뉴·모달·느린 작업)면 띄우지 않고 남은 시간을 경고 시간으로 늦춘다.
+    - 남은 시간이 `AutoSaveWarningInSeconds`보다 작으면 알림을 띄운다. 켜짐·데모·PIE 조건을 보고, 저장할 것이 없거나(`DoPackagesNeedAutoSave`) 저장할 수 없는 상태(메뉴·모달·느린 작업)면 띄우지 않고 남은 시간을 경고 시간으로 늦춘다.
     - 글은 "Autosave in {TimeInSecondsUntilAutosave} seconds"(대상 하나), "Autosave in {TimeInSecondsUntilAutosave} seconds for {DirtyPackagesCount} items"(그 밖)다. 마감이 지나면 "Autosave pending"이다. 프레임마다 글을 고친다.
     - 단추 "Cancel"(툴팁 "Postpone Autosave" — 타이머를 처음으로)과 "Save Now"(툴팁 "Force Autosave" — 바로 저장)를 단다. 폭은 240, fire-and-forget 아님, 큰 글꼴·throbber·성공/실패 그림 없음, 상태는 Pending이다.
     - 닫을 때 글과 상태: 저장 "Saving"(Success), 미룸 "Autosave postponed"(None), 실패 "Auto-save failed. Please check the log for the details."(Fail), 할 것 없음 "Already auto-saved."(None)이다. 그 뒤 사라진다.
@@ -112,6 +112,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 6 | 2026-12-12 | ST5h4 구현 기록(32.9절) |
 | 7 | 2026-12-12 | 열린 메뉴 바쁨(STD142 그대로): UiFramework `UiWindowSet::AnyMenusOpen`(UE `AnyMenusVisible`, UiToolkit 44.6절)이 생겨 한계에서 뺐다. 트리를 순회하므로 서비스 `IsDue(now)`가 참인 프레임에만 묻는다 |
 | 8 | 2026-12-14 | 38장 STD205: `AutosaveSettings`를 `LoadingSavingSettings`로 이름을 바꾸고 Startup 범주(`loadLevelAtStartup`)를 더한다(`lastLevel`은 별도 struct `EditorStartupSettings` — 38장 개정 3)(UE `UEditorLoadingSavingSettings` 한 클래스 — 같은 `LoadingSaving` 섹션을 둘로 등록할 수 없다). 이 장의 `AutosaveSettings`는 그 struct의 Auto Save 범주를 뜻한다. 시작 레벨은 자동 저장 복구가 끝난 뒤 연다(38장 세부 1) |
+| 9 | 2027-01-02 | 고친 것이 없어도 주기마다 "Autosave pending" 알림이 뜨던 결함을 고침. 쓸 것이 있을 때만 알린다(19.7절 `IsWarningDue`) |
 
 ### 32.9 구현 기록
 

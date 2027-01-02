@@ -84,3 +84,4 @@
 | 81 | 2027-01-02 | 3.8절 BS8d9: 이미 지은 Monolithic object에서 export 누락을 찾는 명령 `modular-exports`. 묶음마다 CI의 EngineModular 링크에서야 드러나던 것을 빌드 직후에 안다 |
 | 82 | 2027-01-02 | CI `native` 작업의 검증 단계가 서로를 막지 않게 하고 Windows의 commandlet과 Modular 타깃을 묶음 `modular`로 나눴다(3.14절, BD72) |
 | 84 | 2027-01-02 | 3.16절 BS17: 시험 실행 파일을 여러 프로세스로 나눠 돌리는 실행기(BD73). EngineTests가 15분 제한에 끊기던 것을 없앤다. 개정 82의 결정 번호가 3.15절과 겹쳐 BD72으로 고쳤다. Windows의 묶음 `modular`도 셰이더 도구를 받는다(commandlet 시험이 엔진 셰이더를 쿠킹한다) |
+| 85 | 2027-01-02 | 3.14절: CI의 Windows 묶음 `release`가 엔진 모듈을 Release로 컴파일한다(BD74). `EnginePlume`이 Release에서만 컴파일되지 않던 것을 CI가 잡지 못했다 |

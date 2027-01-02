@@ -109,6 +109,7 @@ void TerrainPolyteSystem::Idle() noexcept {
 bool TerrainPolyteSystem::HasPendingWork(World& world, uint64 inputSerial) const noexcept {
     return state_ && state_->isRunning &&
            (state_->needsVisit || state_->inputSerial != inputSerial || state_->hasPendingHashes ||
+            state_->hasNewCustomPrimitiveData ||
             (state_->hasMissing && state_->assetSerial != PolyteAssetSerial(world)));
 }
 
@@ -164,6 +165,7 @@ void TerrainPolyteSystem::Tick(World& world, TerrainWorldSubsystem& terrains,
 #if ROCKS_WITH_EDITOR_DATA
     state.CheckHashes(world, terrains);
 #endif
+    state.SyncChangedCustomPrimitiveData(world);
 }
 
 TerrainPolyteGroupCounts TerrainPolyteSystem::Counts(World& world,

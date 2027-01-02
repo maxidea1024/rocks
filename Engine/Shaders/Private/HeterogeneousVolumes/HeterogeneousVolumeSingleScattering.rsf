@@ -44,6 +44,8 @@
 #define HETEROGENEOUS_VOLUME_PRESHADED 0
 #endif
 
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeConstants.rsh"
+
 #if HETEROGENEOUS_VOLUME_PRESHADED
 // 머티리얼 공급 없이 장면 파라미터(view·메시 pass·draw 상수)만 들인다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -54,6 +56,9 @@
 #define MATERIAL_SUPPLY_VIEW 1
 #define MATERIAL_SUPPLY_VERTEX 1
 #define MATERIAL_SUPPLY_PRIMITIVE 1
+// 물체 행 대신 dispatch 상수의 값을 읽는다(Renderer 58.5절).
+#define MATERIAL_SUPPLY_OBJECT_ROW 0
+#define MATERIAL_PASS_CUSTOM_PRIMITIVE_DATA_ELEMENT(element) hvCustomPrimitiveData[element]
 
 // 루프 안에서 머티리얼을 여러 번 평가하므로 하드웨어 미분 샘플을 mip 0으로 읽고 미분은 0이다(UE USE_ANALYTIC_DERIVATIVES 0 —
 // 볼륨 구름 추적과 같다).
@@ -90,7 +95,6 @@
 #if !ROCKS_BACKEND_GLES
 #include "/Engine/Private/Lighting/RadiaTranslucencyLight.rsh"
 #endif
-#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeConstants.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #if !HETEROGENEOUS_VOLUME_PRESHADED

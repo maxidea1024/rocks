@@ -231,6 +231,38 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
     return Result<void>::Success();
 }
 
+void RenderSceneSubsystem::CopyCustomPrimitiveData(TerrainEntry& entry,
+                                                   Span<const float> values) noexcept {
+    const Span<const float> kept =
+        values.Left(math::Min(values.Size(), usize{render::RenderMaxCustomPrimitiveData}));
+    for (usize index = 0; index < kept.Size(); ++index) {
+        entry.customPrimitiveData[index] = kept[index];
+    }
+
+    entry.customPrimitiveDataCount = static_cast<uint32>(kept.Size());
+}
+
+Result<void> RenderSceneSubsystem::SetCustomPrimitiveData(SlotHandle component,
+                                                          Span<const float> values) noexcept {
+    if (connection_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    TerrainEntry* entry = FindTerrain(component);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (connection_->IsBuildOpen()) {
+        Log::Fatal(LogRenderSceneTerrain,
+                   "Terrain custom primitive data was set between BuildFrame and Commit");
+    }
+
+    CopyCustomPrimitiveData(*entry, values);
+    entry->customPrimitiveDataDirty = entry->addSent;
+    return Result<void>::Success();
+}
+
 void RenderSceneSubsystem::MarkTerrainDirty(TerrainEntry& entry) noexcept {
     entry.dirty = true;
     entry.onlyVirtualTextureEdit = false;
@@ -434,6 +466,8 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
     entry.desc.heightBlocks = {};
     entry.desc.weightmaps = {};
     entry.desc.virtualTexture.textures = {};
+    entry.desc.customPrimitiveData = {};
+    CopyCustomPrimitiveData(entry, desc.customPrimitiveData);
     entry.desc.virtualTextureEdit = render::RenderTerrainVirtualTextureEdit{};
     entry.desc.heightmapSize =
         IntVec2{static_cast<int32>(heightmap->width), static_cast<int32>(heightmap->height)};
@@ -494,6 +528,8 @@ RenderSceneSubsystem::AddComponent(ObjectHandle owner, const render::TerrainRend
     entry.selectionSent = 0;
     entry.selectionInFlight = 0;
     entry.selectionLoaded = false;
+    entry.customPrimitiveDataDirty = false;
+    entry.customPrimitiveDataInFlight = false;
     entry.addSent = false;
     entry.inFlight = false;
     return Result<SlotHandle>::Success(SlotHandle{index, entry.generation});
@@ -798,6 +834,7 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
     usize updateCount = 0;
     usize flagCapacity = 0;
     usize polyteCapacity = 0;
+    usize customDataCapacity = 0;
     for (const TerrainEntry& entry : terrains_) {
         if (entry.live && entry.dirty) {
             addCount += entry.addSent ? 0u : 1u;
@@ -806,6 +843,7 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
 
         flagCapacity += selectionScan && entry.live && entry.addSent ? 1u : 0u;
         polyteCapacity += polyteScan && entry.live && entry.addSent ? 1u : 0u;
+        customDataCapacity += entry.live && entry.customPrimitiveDataDirty ? 1u : 0u;
     }
 
     auto flags = arena.TryNewArray<render::RenderTerrainEditorFlagsUpdate>(flagCapacity);
@@ -818,6 +856,12 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         return Result<void>::Failure(polytes.Error());
     }
 
+    auto customData =
+        arena.TryNewArray<render::RenderTerrainCustomPrimitiveDataUpdate>(customDataCapacity);
+    if (!customData) {
+        return Result<void>::Failure(customData.Error());
+    }
+
     auto adds = arena.TryNewArray<render::RenderTerrainAdd>(addCount);
     auto updates = arena.TryNewArray<render::RenderTerrainUpdate>(updateCount);
     if (!adds || !updates) {
@@ -828,6 +872,7 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
     usize update = 0;
     usize flagCount = 0;
     usize polyteCount = 0;
+    usize customDataCount = 0;
     uint32 waiting = 0;
     for (usize index = 0; index < terrains_.Size(); ++index) {
         TerrainEntry& entry = terrains_[index];
@@ -844,6 +889,23 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
                 entry.selectionInFlight = selection;
                 entry.selectionLoaded = true;
             }
+        }
+
+        const bool sendsCustomData = entry.customPrimitiveDataDirty;
+        const bool sendsValues = entry.dirty;
+        auto values = TerrainCopyToArena<float>(
+            arena, Span<const float>(
+                       entry.customPrimitiveData,
+                       sendsCustomData || sendsValues ? usize{entry.customPrimitiveDataCount} : 0));
+        if (!values) {
+            return Result<void>::Failure(values.Error());
+        }
+
+        if (sendsCustomData) {
+            // 값 교체도 같은 값을 싣지만, 교체는 머티리얼을 기다릴 수 있다.
+            customData.Value()[customDataCount++] =
+                render::RenderTerrainCustomPrimitiveDataUpdate{id, values.Value()};
+            entry.customPrimitiveDataInFlight = true;
         }
 
         if (polyteScan && entry.addSent) {
@@ -900,6 +962,7 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         desc.heightBlocks = blocks.Value();
         desc.virtualTexture.textures = virtualTextures.Value();
         desc.virtualTextureEdit = entry.virtualTextureEdit;
+        desc.customPrimitiveData = values.Value();
         desc.editorFlags = EditorSelectionFlagsOf(entry.owner);
         entry.selectionInFlight = desc.editorFlags;
         desc.polyteInstance = terrainPolyteLinks_.InstanceOf(entry.polyte);
@@ -927,6 +990,9 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
     out.terrainUpdates = Span<const render::RenderTerrainUpdate>(updates.Value().Data(), update);
     out.terrainEditorFlagUpdates =
         Span<const render::RenderTerrainEditorFlagsUpdate>(flags.Value().Data(), flagCount);
+    out.terrainCustomPrimitiveDataUpdates =
+        Span<const render::RenderTerrainCustomPrimitiveDataUpdate>(customData.Value().Data(),
+                                                                   customDataCount);
     out.terrainPolyteUpdates =
         Span<const render::RenderTerrainPolyteUpdate>(polytes.Value().Data(), polyteCount);
     out.pendingLoads += waiting;
@@ -971,6 +1037,9 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
         }
 
         entry.selectionLoaded = false;
+        entry.customPrimitiveDataDirty =
+            entry.customPrimitiveDataDirty && !(accepted && entry.customPrimitiveDataInFlight);
+        entry.customPrimitiveDataInFlight = false;
         TerrainPolyteLinks::CommitLink(entry.polyte, accepted);
         if (!entry.inFlight) {
             continue;
@@ -1130,6 +1199,8 @@ void RenderSceneSubsystem::ClearTerrain() noexcept {
             entry.addSent = false;
             entry.dirty = false;
             entry.inFlight = false;
+            entry.customPrimitiveDataDirty = false;
+            entry.customPrimitiveDataInFlight = false;
         }
     }
 
