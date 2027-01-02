@@ -363,7 +363,8 @@ TEST(FoliageEditor_AssetCreationMakesEmptyTypes) {
     AssetEnv env;
     REQUIRE(env.Ready() && foliage_mode_support::RegisterFoliageModeTypes(env.modules));
     RegistrationScene scene(env);
-    REQUIRE(scene.Register() && scene.kinds.Creations().Size() == 2);
+    // 타입 둘과 숲이다.
+    REQUIRE(scene.Register() && scene.kinds.Creations().Size() == 3);
     const editor::AssetCreator& mesh = scene.kinds.Creations()[0].desc.create;
     const editor::AssetCreator& actor = scene.kinds.Creations()[1].desc.create;
     const auto grass =

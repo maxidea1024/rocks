@@ -22,6 +22,12 @@ const Vec3d Behind(0.0, 700.0, 20.0);
 struct CopyGround {
     CopyGround() noexcept {
         plate = bench.surface.AddPlate(0.0, 0.0, 3000.0);
+        World& world = bench.Current();
+        ObjectHandle owner;
+        REQUIRE(world.With<Component>(
+            plate, [&owner](const Component& value) noexcept { owner = value.GetOwner(); }));
+        REQUIRE(world.With<Actor>(
+            owner, [this](Actor& value) noexcept { return value.SetRootComponent(plate); }));
         REQUIRE(bench.PaintOnce(1000.0, 1000.0) > 0);
     }
 

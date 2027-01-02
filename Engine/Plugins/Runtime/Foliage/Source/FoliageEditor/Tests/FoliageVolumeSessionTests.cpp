@@ -277,7 +277,10 @@ TEST(FoliageEditor_ForestsStopWithTheirLevel) {
 
     scene.Forest().Respawn(Span<const ObjectHandle>(&volume, 1));
     REQUIRE(scene.Forest().IsRunning());
-    REQUIRE(scene.level.levels->Open(FixedId(editor_level_session_test::MainLevelId)));
+    // 레벨을 닫을 때 모드를 먼저 끝내는 것은 편집기 창이 한다. 저장하지 않은 레벨은 버리고 닫는다.
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    REQUIRE(scene.level.levels->Close(true) && scene.service.Volumes() == nullptr);
+    REQUIRE(scene.level.levels->Open(FixedId(editor_level_session_test::OtherLevelId)));
     REQUIRE(scene.service.Volumes() != nullptr && !scene.Forest().IsRunning());
     CHECK(scene.CountBushes() == 0);
 
