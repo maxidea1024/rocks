@@ -23,6 +23,7 @@ constexpr int32 InstanceScore = 7;
 constexpr int32 RevisedLayerScore = 41;
 // Outer 안 Pair 중첩의 NodeGuid다.
 constexpr Guid NestedPair{0x4e455354ull, 1};
+constexpr Guid SecondNestedPair{0x4e455354ull, 2};
 // 해석 실패 시험 World salt다.
 constexpr uint64 MissingSalt = 61;
 constexpr uint64 TryoutSalt = 62;
@@ -394,6 +395,54 @@ TEST(PrefabRebase_NestedChangeRebasesOuter) {
                                 pair.targetNode);
     REQUIRE(inner);
     CHECK(ScoreOf(world, inner.Value()) == RevisedScore);
+}
+
+// 같은 prefab을 두 번 중첩하면 두 중첩의 노드 Guid가 같다. 짝은 중첩 자리까지 보고 지어, 한 중첩의
+// 객체를 다른 중첩의 객체로 잇지 않는다.
+TEST(PrefabRebase_ReplacedObjectsKeepTheirNesting) {
+    SaveScene save("prefab-rebase-twice");
+    REQUIRE(save.ready);
+    PairAuthor pair;
+    REQUIRE(AuthorPair(save, pair));
+    auto first = save.Place(NestedPair, PairId, At(FirstX, 0.0, 0.0));
+    auto second = save.Place(SecondNestedPair, PairId, At(-FirstX, 0.0, 0.0));
+    REQUIRE(first && second);
+    const PrefabInstanceId nestedIds[] = {first.Value(), second.Value()};
+    REQUIRE(save.Save(save.Input(nestedIds), OuterId));
+    auto outer = save.Place(FirstInstance, OuterId, Transform{});
+    REQUIRE(outer);
+
+    const auto inner = [&](PrefabInstanceId id, const Guid& nesting) noexcept {
+        auto found =
+            FindPrefabNode(*save.side.prefabs, id, Span<const Guid>(&nesting, 1), pair.holderNode);
+        return found ? found.Value() : ObjectHandle{};
+    };
+    const ObjectHandle oldFirst = inner(outer.Value(), NestedPair);
+    const ObjectHandle oldSecond = inner(outer.Value(), SecondNestedPair);
+    REQUIRE(!oldFirst.IsNull() && !oldSecond.IsNull() && oldFirst != oldSecond);
+
+    // target을 뺀 원형이라 다시 펼친다.
+    const ObjectHandle roots[] = {pair.holder};
+    REQUIRE(Resave(save, roots));
+    PrefabRebaseOptions options;
+    options.replaced = true;
+    PrefabRebaseResult result(save.scene.env.allocator);
+    REQUIRE(Rebase(save, outer.Value(), result, options));
+    REQUIRE(result.rebased && !result.inPlace);
+
+    const auto replacementOf = [&](ObjectHandle old) noexcept {
+        for (const ObjectReplacement& entry : result.replaced) {
+            if (entry.from == old) {
+                return entry.to;
+            }
+        }
+
+        return ObjectHandle{};
+    };
+    const ObjectHandle newFirst = replacementOf(oldFirst);
+    const ObjectHandle newSecond = replacementOf(oldSecond);
+    CHECK(!newFirst.IsNull() && newFirst == inner(result.current, NestedPair));
+    CHECK(!newSecond.IsNull() && newSecond == inner(result.current, SecondNestedPair));
 }
 
 // 레벨 층 인스턴스(Pair + 추가 중첩 Duo)는 기준 Pair 키가 같아도 Duo만 다시 저장하면 층 키 비교로
