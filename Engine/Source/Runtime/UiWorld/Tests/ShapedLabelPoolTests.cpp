@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -15,7 +16,8 @@ namespace {
 using debug_text_layer_tests::LayerShaper;
 
 struct PoolBench {
-    PoolBench() noexcept : pool(allocator) {
+    explicit PoolBench(LabelSharing sharing = LabelSharing::PerUse) noexcept
+        : pool(allocator, sharing) {
         auto made = SharedPtr<LayerShaper>::TryMake(allocator, allocator);
         REQUIRE(made);
         shaper = made.Value();
@@ -61,19 +63,20 @@ TEST(ShapedLabelPool_ReusesSameTextAndStyle) {
 // 양식의 어느 값이 달라도 다른 레이블이다.
 TEST(ShapedLabelPool_SeparatesStyles) {
     PoolBench bench;
-    ShapedLabelPool::Style styles[7];
+    ShapedLabelPool::Style styles[8];
     styles[1].font.size = 20.0f;
     styles[2].font.typeface = Typeface::Bold;
     styles[3].font.letterSpacing = 50;
     styles[4].font.outline.size = 2;
-    styles[5].shadowOffset = 1.0f;
+    styles[5].shadowOffset = Vec2(1.0f, 0.0f);
     styles[6].font.font.id = {1, 2};
+    styles[7].wrapWidth = 40.0f;
     REQUIRE(bench.pool.Begin());
     for (const auto& style : styles) {
         REQUIRE(bench.Get("a", style) != ShapedLabelPool::None);
     }
 
-    CHECK(bench.shaper->calls == 7 && bench.pool.LabelCount() == 7);
+    CHECK(bench.shaper->calls == 8 && bench.pool.LabelCount() == 8);
     bench.pool.Trim();
     REQUIRE(bench.pool.Begin());
     for (const auto& style : styles) {
@@ -83,7 +86,35 @@ TEST(ShapedLabelPool_SeparatesStyles) {
         CHECK(bench.pool.LabelAt(slot).GetText() == StringView("a"));
     }
 
-    CHECK(bench.shaper->calls == 7);
+    CHECK(bench.shaper->calls == 8);
+}
+
+// 함께 쓰는 저장소는 한 프레임의 같은 글에 한 레이블을 준다. 앞에 새 글이 끼어도 뒤에 나올 글의
+// 레이블을 가져가지 않는다.
+TEST(ShapedLabelPool_SharesLabelsInAFrame) {
+    PoolBench bench(LabelSharing::PerFrame);
+    REQUIRE(bench.pool.Begin());
+    const usize first = bench.Get("a", {});
+    REQUIRE(first != ShapedLabelPool::None);
+    CHECK(bench.Get("a", {}) == first && bench.shaper->calls == 1);
+    const usize second = bench.Get("b", {});
+    REQUIRE(second != ShapedLabelPool::None && second != first);
+    bench.pool.Trim();
+
+    REQUIRE(bench.pool.Begin());
+    REQUIRE(bench.Get("new", {}) != ShapedLabelPool::None);
+    CHECK(bench.Get("a", {}) == first && bench.Get("b", {}) == second);
+    CHECK(bench.shaper->calls == 3 && bench.pool.LabelCount() == 3);
+    bench.pool.Trim();
+
+    // 프레임마다 바뀌는 글 하나는 레이블 둘을 번갈아 쓴다.
+    for (const StringView text : {"1", "2", "3", "4", "5", "6"}) {
+        REQUIRE(bench.pool.Begin());
+        REQUIRE(bench.Get(text, {}) != ShapedLabelPool::None);
+        bench.pool.Trim();
+    }
+
+    CHECK(bench.shaper->calls == 9 && bench.pool.LabelCount() <= 4);
 }
 
 // 글꼴 언어가 바뀌면 찾지 못하고 다시 셰이핑한다.

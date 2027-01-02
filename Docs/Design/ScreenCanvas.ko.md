@@ -1,6 +1,6 @@
 # 화면에 바로 그리기(ScreenCanvas)
 
-설계일 2027-01-02, 개정 2(세 교차 검증 반영). 구현 전이다. 담당은 UI 세션이다.
+설계일 2027-01-02, 개정 3(SC2 구현에서 맞춘 것). SC1·SC2는 구현했다(11장). 담당은 UI 세션이다.
 
 게임 코드가 위젯을 만들지 않고 프레임마다 글자, 선, 상자, 그림을 플레이어의 화면에 바로 그리는 기능이다. 조준선, 표적 표시, 머리 위 이름, 드래그로 고르는 사각형, 시제품 HUD에 쓴다. UE의 `AHUD::DrawHUD`와 `UCanvas`에 대응한다. 글꼴 설계의 [FP5](Font/10-Stages.ko.md)가 이 문서다.
 
@@ -41,7 +41,7 @@ ScreenCanvasSubsystem(World) ─ 소스 목록, 차례, 눌림 영역
 ScreenCanvasLayer(Element) ─ GameViewportUi의 screenDrawing 자리
 ```
 
-새 플러그인 `Engine/Plugins/Runtime/ScreenCanvas`의 모듈 `ScreenCanvas`(ClientOnly)에 둔다. 의존은 UiWorld, UiFramework, UiCore, TextLayout, World, Gameplay다. 전용 서버는 링크하지 않는다.
+새 플러그인 `Engine/Plugins/Runtime/ScreenCanvas`의 모듈 `ScreenCanvas`(ClientOnly)에 둔다. 의존은 UiWorld, UiFramework, UiCore, World, Gameplay다. 전용 서버는 링크하지 않는다.
 
 엔진에는 플러그인을 모르는 연결만 더한다.
 
@@ -84,20 +84,20 @@ public:
 ### 3.2 차례
 
 - 소스는 `AddSource(source, priority)`의 `priority`가 작은 것부터, 같으면 등록한 차례로 부른다. 뒤에 그린 것이 위다.
-- 등록 규칙은 `DebugTextSource`와 같다: 소스는 `RemoveSource`까지 살아 있어야 하고, 부르는 동안 더하거나 빼면 `Busy`다. World가 끝날 때 남은 소스는 부르지 않고 버린다.
+- 등록 규칙은 `DebugTextSource`와 같다: 소스는 `RemoveSource`까지 살아 있어야 하고, 부르는 동안 더하거나 빼면 `WrongContext`다. World가 끝날 때 남은 소스는 부르지 않고 버린다.
 - 화면에서는 디버그 글자 바로 위, 화면 공간 월드 위젯과 터치 조작과 플레이어 위젯의 아래다. UE의 canvas도 Slate 위젯보다 아래이고, `PostRender`가 디버그 글자를 `DrawHUD`보다 먼저 그린다.
 - World가 멈춰 있어도(pause) 불린다. UE와 같다.
 - 시점이 없는 플레이어에게는 부르지 않고 화면을 비운다.
 
 ## 4. 좌표와 시점
 
-- 단위는 **픽셀**이고 플레이어 화면의 왼쪽 위가 (0, 0)이다. UI 배율이 커져도 커지지 않는다(UE canvas와 같다). 기록할 때 UI 배율의 역수를 곱한다.
+- 단위는 **픽셀**이고 플레이어 화면의 왼쪽 위가 (0, 0)이다. UI 배율이 커져도 커지지 않는다(UE canvas와 같다). 기록은 게임 창의 픽셀로 하고 UI 배율을 곱하지 않는다.
 - `Size()`는 그 플레이어의 화면 크기다. 분할 화면이면 자기 몫이다. 화면 밖은 잘린다.
 - `SafeArea()`는 기기의 안전 영역을 뺀 사각형이다. 호스트가 안전 영역을 알게 된 뒤에 더한다. 그 전에는 함수를 두지 않는다. 늘 화면 전체를 주면 맞는 값으로 보인다. UE는 canvas 전체를 안전 영역 안으로 옮기고 `SizeX`를 줄인다. 그러면 화면 전체를 덮는 그림과 `Project`의 자리가 어긋난다. 옮기지 않고 값만 준다.
 - `DpiScale()`은 UI 배율이다. 고해상도 화면에서 크기를 맞추고 싶은 쪽이 곱한다.
 - `Project(Vec3d) → ScreenPoint{position, inFront}`. `PlayerSceneView::Project`를 쓰고 `rectMin`을 빼 플레이어 화면의 좌표로 바꾼다. 카메라 뒤면 `inFront`가 거짓이고 자리는 0이다. UE는 z를 0으로 주고 자리는 뒤집힌 값을 남긴다. 직교 시점은 카메라 뒤도 `PlayerSceneView`가 참을 주므로, 가까운 면과 견주어 뒤를 가린다.
 - `Deproject(Vec2) → Ray`는 그 픽셀에서 나가는 월드의 반직선이다(`PlayerSceneView::RayThrough`). 시점을 역변환하지 못하면 오류다.
-- `SelectActorsInRectangle(a, b, filter, fullyEnclosed, out)`: 두 점이 만드는 사각형과 Actor 경계 상자의 화면 사각형을 견준다(UE `GetActorsInSelectionRectangle`). 카메라 앞뒤에 걸친 상자는 UE처럼 앞쪽 꼭짓점만 쓰면 작아진다. near 평면에서 상자의 모서리를 잘라 구한다.
+- `SelectActorsInRectangle(a, b, out, {type, fullyEnclosed, collidingOnly})`: 두 점이 만드는 사각형과 Actor 경계 상자의 화면 사각형을 견준다(UE `GetActorsInSelectionRectangle`). 카메라 앞뒤에 걸친 상자는 UE처럼 앞쪽 꼭짓점만 쓰면 작아진다. near 평면에서 상자의 모서리를 잘라 구한다.
 
 ## 5. 그리기 함수
 
@@ -118,20 +118,22 @@ public:
 | `DrawBrush(brush, rect, color)` | `K2_DrawBorder` | UE는 텍스처 여섯을 받는다. Rocks의 아홉 조각 brush가 같은 일을 한다 |
 | `FillPolygon(center, radius, sides, color)` | `K2_DrawPolygon` | 변은 3 이상. 첫 꼭짓점은 UE와 같은 자리다 |
 | `FillTriangles(vertices)`, `DrawTriangles(image, vertices)` | `K2_DrawTriangle`, `K2_DrawMaterialTriangle` | 꼭짓점마다 자리, UV, 색(SC3) |
-| `PushClip(rect)`, `PushTransform(matrix)`와 되돌리기 | `PushRelativeTransform`, `ClipX` | 범위 객체로 준다. 되돌리기를 빠뜨릴 수 없다 |
+| `Clip(rect)`, `Transform(matrix)` | `PushRelativeTransform`, `ClipX` | 범위 객체로 준다. 되돌리기를 빠뜨릴 수 없다 |
 
 - 그리기 함수는 오류를 돌려주지 않는다. 유한하지 않은 값은 그 그림만 빠지고, 소스마다 Warning을 한 번 남긴다. 메모리가 모자라면 그 프레임의 화면을 비우고 `ShowPlayerScreens`가 오류를 돌려준다.
 - 기록은 `ScreenCanvas`가 가진 `PaintList`에 바로 쌓는다. Element는 그 목록을 `TryAppendRecorded`로 붙인다. 게임 코드를 `Element::OnPaint`에서 부르지 않는다. 그리는 동안 위젯 트리를 바꿀 수 있기 때문이다.
 - 화면 하나에 그림은 65,536개까지다. 넘으면 넣지 않고 Warning을 한 번 남긴다.
-- 텍스처와 머티리얼은 `SoftObjectRef`나 `RuntimeRenderTargetId`로 준다. 처음 그린 프레임에 읽기 시작하고 준비되면 보인다. 120프레임 동안 그리지 않으면 놓는다. 첫 프레임부터 보여야 하면 `Preload(texture)`로 미리 잡는다.
+- 텍스처와 머티리얼은 `AssetId`(`SoftObjectRef::asset`)로 준다. 텍스처는 `RuntimeRenderTargetId`도 받는다. 처음 그린 프레임에 읽기 시작하고 준비되면 보인다. 120프레임 동안 그리지 않으면 놓는다. 첫 프레임부터 보여야 하면 `Preload(texture)`로 미리 잡는다.
 
 ### 5.1 글자
 
-`ScreenTextOptions`는 `font`(글꼴과 typeface, 비우면 엔진 글꼴 `medium` — UE `AHUD::DrawText`와 같다), `size`, `scale`, `color`, `centerX`, `centerY`, `shadow`·`shadowColor`·`shadowOffset`, `outline`·`outlineColor`, `letterSpacing`, `wrapWidth`다.
+`ScreenTextOptions`는 `font`(`FontStyle` — 글꼴, typeface, 크기, 자간, 외곽선), `scale`, `color`, `centerX`, `centerY`, `shadow`·`shadowColor`·`shadowOffset`, `wrapWidth`다.
+
+- `font`의 글꼴을 비우면 게임의 기본 글꼴 Regular 10이다. 엔진 글꼴 설정의 `medium`을 쓰려면 `EngineFontStyle`로 얻은 값을 준다. UE `AHUD::DrawText`는 비우면 `GetMediumFont`를 쓴다.
 
 - 글자는 `StringView`로 받는다. 번역할 문구는 부르는 쪽이 `Text`를 풀어 넘긴다. 프레임마다 바뀌는 숫자와 이름이 대부분이기 때문이다.
-- 셰이핑한 글은 글, 글꼴과 typeface, 크기, 자간, 줄바꿈 폭이 같으면 다시 쓴다. 색, 자리, 그림자, 외곽선만 바뀌면 다시 셰이핑하지 않는다.
-- `DebugTextLayer`의 레이블 저장소를 UiWorld의 `ShapedLabelPool`로 떼어 둘이 함께 쓴다. 지금 저장소의 열쇠는 글, 크기, 그림자 거리뿐이고 글꼴은 Element에 하나다. 먼저 동작을 바꾸지 않고 떼고, 다음 커밋에서 글꼴, 자간, 줄바꿈 폭을 열쇠에 더한다.
+- 셰이핑한 글은 글, 글꼴과 typeface, 크기, 자간, 줄바꿈 폭이 같으면 다시 쓴다. 색과 자리만 바뀌면 다시 셰이핑하지 않는다.
+- `DebugTextLayer`의 레이블 저장소를 UiWorld의 `ShapedLabelPool`로 떼어 둘이 함께 쓴다. 지금 저장소의 열쇠는 글, 크기, 그림자 거리뿐이고 글꼴은 Element에 하나다. 먼저 동작을 바꾸지 않고 떼고, 글꼴, 자간, 외곽선, 줄바꿈 폭, 그림자를 열쇠에 더한다. 즉시 그리기는 글을 미리 모으지 못하므로 저장소를 `LabelSharing::PerFrame`으로 만든다. 한 프레임의 같은 글이 한 레이블을 쓰고, 앞 프레임에 쓴 레이블은 그 프레임이 끝날 때까지 다른 글에 주지 않는다.
 - `MeasureText`와 `DrawText`는 같은 레이블을 쓴다. 재고 나서 그려도 셰이핑은 한 번이다.
 - `scale`은 글꼴 크기에 곱한다. 래스터한 글자를 늘리지 않는다.
 - 글꼴을 읽는 중이면 그 글자만 빠지고, `MeasureText`는 0을 준다.
@@ -193,7 +195,7 @@ public:
 
 ## 10. 시험
 
-- 차례: priority, 등록 차례, 부르는 동안 더하기와 빼기(`Busy`), World가 먼저 끝남.
+- 차례: priority, 등록 차례, 부르는 동안 더하기와 빼기(`WrongContext`), World가 먼저 끝남.
 - 그리는 동안 플레이어를 빼거나 시점을 바꿈. World를 null로 부르면 앞 화면이 지워짐.
 - 눌림 영역: 겹친 영역 셋, 막지 않는 누름과 그 놓음이 게임에 감, 밖에서 놓음, 누른 채 사라진 영역, 움직이는 영역과 멈춘 커서, 자른 영역, 두 손가락, 커서를 숨김, 위젯이 위에 있음.
 - 플레이어 둘의 크기와 시점, 시점이 없는 플레이어, 숨긴 게임 UI, World를 바꿈.
@@ -208,5 +210,6 @@ public:
 
 ## 11. 개정 기록
 
+- 개정 3(2027-01-02): SC2를 구현하며 맞췄다. 소스를 부르는 동안의 오류는 `WrongContext`다(`DebugTextSource`와 같다). 기본 글꼴, 에셋을 주는 값, 고르는 조건, 범위 함수의 이름, 글자 저장소의 공유 방식을 정했다.
 - 개정 2(2027-01-02): 사실 확인, 반례, 독립 설계의 세 검증을 반영했다. 눌림 영역을 `PlayerController`의 판정으로 바꿨다(SCD7). 플레이어 layer 안에 넣던 Element를 나란한 자리로 옮기고, 비우기를 그 자리에 맡겼다(SCD8). 시점은 사본으로 준다. 글자 저장소의 열쇠, 점선, 안전 영역, UE와 다른 점을 바로잡았다.
 - 개정 1(2027-01-02): 초안.

@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -13,6 +14,15 @@ namespace rocks::ui {
 
 class TextLabel;
 class TextShaper;
+
+// 한 프레임에 같은 글이 여러 번 나올 때의 규칙이다.
+enum class LabelSharing : uint8 {
+    // 나올 때마다 다른 레이블이다. 그린 뒤에도 레이블을 들고 있는 쪽이 쓴다(DebugTextLayer).
+    PerUse,
+    // 한 레이블을 함께 쓴다. 얻은 자리에서 바로 기록하고 잊는 쪽이 쓴다(ScreenCanvas). 글을 미리
+    // 모으지 않고 하나씩 얻어도, 앞 프레임에 쓴 레이블을 다른 글로 바꾸지 않는다.
+    PerFrame
+};
 
 // 프레임마다 글을 바로 그리는 쪽이 셰이핑한 레이블을 다시 쓰는 저장소다(Docs/Design/ScreenCanvas
 // 5.1절). 글과 양식이 앞 프레임과 같으면 셰이핑하지 않는다. 색과 자리는 양식이 아니다: 얻은
@@ -38,13 +48,16 @@ public:
     // 레이블 하나를 정하는 양식이다.
     struct Style {
         FontStyle font{};
-        // 오른쪽과 아래로 민 그림자의 거리(픽셀)와 색이다. 0이면 그림자가 없다.
-        float shadowOffset = 0.0f;
+        // 이 폭(픽셀)에서 줄을 바꾼다. 0이면 바꾸지 않는다.
+        float wrapWidth = 0.0f;
+        // 그림자의 거리(픽셀)와 색이다. 거리가 0이면 그림자가 없다.
+        Vec2 shadowOffset{};
         LinearColor shadowColor{0.0f, 0.0f, 0.0f, 1.0f};
         bool operator==(const Style&) const noexcept = default;
     };
 
-    explicit ShapedLabelPool(Allocator& allocator) noexcept;
+    explicit ShapedLabelPool(Allocator& allocator,
+                             LabelSharing sharing = LabelSharing::PerUse) noexcept;
     ~ShapedLabelPool() noexcept;
     ShapedLabelPool(const ShapedLabelPool&) = delete;
     ShapedLabelPool& operator=(const ShapedLabelPool&) = delete;
@@ -59,7 +72,7 @@ public:
     // 이번 Begin에서 글꼴 언어가 바뀐 것을 알았는지다.
     bool WasStale() const noexcept;
 
-    // 글과 양식이 같고 아직 쓰지 않은 레이블을 얻는다. 없으면 None이다.
+    // 글과 양식이 같은 레이블을 얻는다. PerUse면 아직 쓰지 않은 것만이다. 없으면 None이다.
     usize Take(StringView text, const Style& style) noexcept;
     // 쓰지 않는 레이블이나 새 레이블에 셰이핑한다. 오류: 너무 길거나 큰 글 InvalidArgument, 셰이핑
     // 오류, 할당 실패. 글꼴이 없으면 NotReady다.
@@ -90,6 +103,8 @@ private:
         bool valid = false;
         bool shaped = false;
         bool used = false;
+        // 앞 프레임에 썼고 이번 프레임에는 아직 쓰지 않았다.
+        bool recent = false;
         // 해시가 같은 다음 칸이다(없으면 None).
         usize next = None;
     };
@@ -98,6 +113,7 @@ private:
     Result<void> ShapeSlot(Slot& slot, StringView text, const Style& style) noexcept;
 
     Allocator& allocator_;
+    LabelSharing sharing_ = LabelSharing::PerUse;
     SharedPtr<TextShaper> shaper_;
     Array<Slot> slots_;
     HashMap<uint64, usize> lookup_;

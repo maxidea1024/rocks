@@ -233,7 +233,9 @@ Result<void> DebugTextLayer::GatherLabel(const DebugTextView& view, const Vec3d&
 }
 
 ShapedLabelPool::Style DebugTextLayer::StyleOf(const Request& request) const noexcept {
-    return {FontOf(request.fontSize), request.shadowOffset, DebugShadowColor};
+    return {.font = FontOf(request.fontSize),
+            .shadowOffset = Vec2(request.shadowOffset, request.shadowOffset),
+            .shadowColor = DebugShadowColor};
 }
 
 void DebugTextLayer::MatchLabels() noexcept {

@@ -10,8 +10,8 @@
 // 셰이핑한 레이블의 저장소다(Docs/Design/ScreenCanvas 5.1절).
 namespace rocks::ui {
 
-ShapedLabelPool::ShapedLabelPool(Allocator& allocator) noexcept
-    : allocator_(allocator), slots_(allocator), lookup_(allocator) {
+ShapedLabelPool::ShapedLabelPool(Allocator& allocator, LabelSharing sharing) noexcept
+    : allocator_(allocator), sharing_(sharing), slots_(allocator), lookup_(allocator) {
 }
 
 ShapedLabelPool::~ShapedLabelPool() noexcept = default;
@@ -31,7 +31,9 @@ uint64 ShapedLabelPool::KeyOf(StringView text, const Style& style) noexcept {
     const FontStyle& font = style.font;
     uint64 key = HashStringBytes(text);
     key = HashCombine(key, platform::BitCast<uint32>(font.size));
-    key = HashCombine(key, platform::BitCast<uint32>(style.shadowOffset));
+    key = HashCombine(key, platform::BitCast<uint32>(style.wrapWidth));
+    key = HashCombine(key, platform::BitCast<uint32>(style.shadowOffset.x));
+    key = HashCombine(key, platform::BitCast<uint32>(style.shadowOffset.y));
     key = HashCombine(key, static_cast<uint64>(font.typeface));
     key = HashCombine(key, platform::BitCast<uint32>(font.letterSpacing));
     key = HashCombine(key, platform::BitCast<uint32>(font.outline.size));
@@ -46,6 +48,7 @@ Result<void> ShapedLabelPool::Begin() noexcept {
     lookup_.Clear();
     spare_ = 0;
     for (Slot& slot : slots_) {
+        slot.recent = slot.used;
         slot.used = false;
         slot.shaped = false;
         slot.valid = slot.valid && !stale_;
@@ -83,12 +86,17 @@ usize ShapedLabelPool::Take(StringView text, const Style& style) noexcept {
     Slot& slot = slots_[found];
     // 해시만 같고 글이나 양식이 다르면 새로 셰이핑한다. 찾은 뒤에 Shape가 다른 글로 바꾼 칸도
     // 여기서 걸린다.
-    if (slot.used || !slot.valid || !(slot.style == style) || !(slot.label->GetText() == text)) {
+    const bool shared = sharing_ == LabelSharing::PerFrame;
+    if ((slot.used && !shared) || !slot.valid || !(slot.style == style) ||
+        !(slot.label->GetText() == text)) {
         return None;
     }
 
     slot.used = true;
-    *head = slot.next;
+    if (!shared) {
+        *head = slot.next;
+    }
+
     return found;
 }
 
@@ -97,7 +105,10 @@ Result<usize> ShapedLabelPool::Shape(StringView text, const Style& style) noexce
         return Result<usize>::Failure(ErrorCode::NotReady);
     }
 
-    while (spare_ < slots_.Size() && slots_[spare_].used) {
+    // 글을 하나씩 얻는 쪽은 앞 프레임의 글이 뒤에 다시 나올 수 있으므로 그 레이블을 남긴다.
+    const bool shared = sharing_ == LabelSharing::PerFrame;
+    while (spare_ < slots_.Size() &&
+           (slots_[spare_].used || (shared && slots_[spare_].recent && slots_[spare_].valid))) {
         ++spare_;
     }
 
@@ -119,6 +130,13 @@ Result<usize> ShapedLabelPool::Shape(StringView text, const Style& style) noexce
         return Result<usize>::Failure(shaped.Error());
     }
 
+    if (shared) {
+        if (auto added = lookup_.InsertOrAssign(KeyOf(text, style), spare_); !added) {
+            slot.valid = false;
+            return Result<usize>::Failure(added.Error());
+        }
+    }
+
     slot.used = true;
     slot.shaped = true;
     return Result<usize>::Success(spare_);
@@ -132,10 +150,15 @@ Result<void> ShapedLabelPool::ShapeSlot(Slot& slot, StringView text, const Style
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const float offset = style.shadowOffset;
-    const LinearColor shadow = offset > 0.0f ? style.shadowColor : LinearColor{0, 0, 0, 0};
-    if (auto styled = slot.label->SetParagraphStyle({}, {offset, offset}, shadow); !styled) {
+    const Vec2 offset = style.shadowOffset;
+    const LinearColor shadow = offset == Vec2{} ? LinearColor{0, 0, 0, 0} : style.shadowColor;
+    if (auto styled = slot.label->SetParagraphStyle({}, offset, shadow); !styled) {
         return styled;
+    }
+
+    if (auto wrapped = slot.label->SetWrapping(style.wrapWidth, text::TextAlignment::Left);
+        !wrapped) {
+        return wrapped;
     }
 
     // 셰이핑은 외곽선을 건드리지 않는다.
