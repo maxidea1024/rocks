@@ -26,8 +26,29 @@ using world_fixture::ReferenceProbeComponent;
 inline constexpr uint64 PairPrefabId = 5891;
 inline constexpr StringView PairPrefabPath = "/Game/Props/Pair";
 inline constexpr uint64 PairSalt = 11;
+// 두 루트와 그 probe의 NodeGuid다. 환경이 달라도 같은 prefab이 되게 고정한다.
+inline constexpr Guid PairLeftNode{0x50414952ull, 1};
+inline constexpr Guid PairRightNode{0x50414952ull, 2};
+inline constexpr Guid PairLeftProbeNode{0x50414952ull, 3};
+inline constexpr Guid PairRightProbeNode{0x50414952ull, 4};
 // 어느 에셋도 아닌 ID다.
 inline constexpr uint64 UnknownAssetId = 5899;
+
+// 저작 World에서 더한 probe 둘에 NodeGuid를 준다(SavePrefab guids).
+struct PairGuids {
+    static Result<Guid> Lookup(ObjectHandle handle, void* user) noexcept {
+        const auto& self = *static_cast<const PairGuids*>(user);
+        if (handle == self.left) {
+            return Result<Guid>::Success(PairLeftProbeNode);
+        }
+
+        return handle == self.right ? Result<Guid>::Success(PairRightProbeNode)
+                                    : Result<Guid>::Failure(ErrorCode::NotFound);
+    }
+
+    ObjectHandle left;
+    ObjectHandle right;
+};
 
 // 배치 하나가 펼쳐진 레벨을 연 세션이다.
 struct EditScene {
@@ -103,8 +124,11 @@ struct EditScene {
         if (level && path) {
             SpawnParams params;
             params.level = level.Value();
+            params.entityGuid = PairLeftNode;
             auto left = author->SpawnActor<SubobjectActor>(params);
+            params.entityGuid = PairRightNode;
             auto right = author->SpawnActor<SubobjectActor>(params);
+            PairGuids guids;
             bool linked = left && right;
             if (linked) {
                 auto leftProbe = author->AddComponent<ReferenceProbeComponent>(left.Value());
@@ -112,6 +136,9 @@ struct EditScene {
                 linked = leftProbe && rightProbe &&
                          Point(*author, leftProbe.Value(), right.Value()) &&
                          Point(*author, rightProbe.Value(), left.Value());
+                if (linked) {
+                    guids = {.left = leftProbe.Value(), .right = rightProbe.Value()};
+                }
             }
 
             auto scope = base.session.BeginWrite();
@@ -119,9 +146,12 @@ struct EditScene {
                 base.session.Packages().Create(path.Value(), GeneratedType<PrefabAsset>::Id(),
                                                FixedId(PairPrefabId))) {
                 const ObjectHandle roots[] = {left.Value(), right.Value()};
-                saved = SavePrefab(env.allocator, base.session.Packages(), scope.Value().Lock(),
-                                   *author, MakePrefabBodySaveInput(roots), FixedId(PairPrefabId))
-                            .IsOk();
+                saved =
+                    SavePrefab(
+                        env.allocator, base.session.Packages(), scope.Value().Lock(), *author,
+                        MakePrefabBodySaveInput(roots, PrefabNodeGuids{&PairGuids::Lookup, &guids}),
+                        FixedId(PairPrefabId))
+                        .IsOk();
             }
         }
 
