@@ -25,9 +25,13 @@ public:
     usize AppendChanged(Array<ObjectHandle>& revived,
                         Array<ObjectHandle>& removed) const noexcept override;
     bool Covers(ObjectHandle handle) const noexcept override;
-    // Actor·전·뒤 루트를 바꾼다(15장 15.13절 4). Actor가 ended면 Destroyed, 루트가 ended면 null이다
-    // (루트 없음과 같다).
+    // Actor·전·뒤 루트를 바꾼다(15장 15.13절 4). 하나라도 끝났으면 기록을 비우고, 그 뒤 적용은
+    // 아무것도 하지 않는다. 실패하지 않는다.
     Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;
+    bool HasEffect() const noexcept override {
+        return !actor_.IsNull();
+    }
+
     usize BoxCount() const noexcept override;
     // Actor다(19장 19.3절 — 루트는 Actor 패키지 안이다).
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;

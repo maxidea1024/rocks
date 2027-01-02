@@ -40,7 +40,7 @@ internal sealed class SharedCompileStore
     {
         string directory = Layout.Entries(key);
         hooks.Access?.Invoke(directory);
-        if (!Directory.Exists(directory))
+        if (!PathProbe.IsDirectory(directory))
         {
             yield break;
         }
@@ -79,7 +79,7 @@ internal sealed class SharedCompileStore
             hooks.BlobOpened?.Invoke(path);
             actual = source.Length == output.Size ? Copy(source, destination) : "";
         }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException && !File.Exists(path))
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException && !PathProbe.IsFile(path))
         {
             return false;
         }
@@ -102,7 +102,7 @@ internal sealed class SharedCompileStore
         string path = Layout.Blob(expected);
         hooks.Access?.Invoke(path);
         long size = new FileInfo(file).Length;
-        if (File.Exists(path) && new FileInfo(path).Length == size)
+        if (PathProbe.IsFile(path) && new FileInfo(path).Length == size)
         {
             Touch(path);
             return new(index, expected, size);
@@ -150,7 +150,7 @@ internal sealed class SharedCompileStore
 
         // 같은 입력의 항목이 이미 있으면 그것을 쓴다. 가리키는 blob이 지워진 항목은 방금 넣은 것으로 바꾼다.
         if (ReadEntry(path) is byte[] existing && StoreEntry.Decode(existing, entry.Key) is StoreEntry kept &&
-            kept.Outputs.All(output => File.Exists(Layout.Blob(output.Hash))))
+            kept.Outputs.All(output => PathProbe.IsFile(Layout.Blob(output.Hash))))
         {
             Touch(path);
             return true;

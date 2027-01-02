@@ -25,6 +25,14 @@ constinit CVar<int32> CollisionCpuEnabledVar =
         .Help("Enables the CPU line traces of Plume CollisionQuery ports. 0 makes synchronous "
               "traces report no hit and asynchronous traces queue nothing.");
 
+// 컬렉션 값 반영
+// 시점이다(Docs/Design/Plume/12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.7절 —
+// UE fx.Niagara.WorldManager.TickParameterCollectionsOncePerFrame의 반대 뜻).
+constinit CVar<bool> CollectionsPublishEveryPhaseVar =
+    cvar::Var("plume.collections.publish_every_phase", false)
+        .Help("Publishes Plume parameter collection values before every tick phase instead of "
+              "once at the start of the frame.");
+
 Result<void> Register(config::ConfigContext& context) noexcept {
     // 다른 Plume 모듈도 이 영역을 쓸 수 있다. 먼저 등록한 쪽의 것을 그대로 쓴다.
     if (auto region = context.RegisterConsoleRegion("plume");
@@ -44,7 +52,11 @@ Result<void> Register(config::ConfigContext& context) noexcept {
         return registered;
     }
 
-    return context.Register(CollisionCpuEnabledVar);
+    if (auto registered = context.Register(CollisionCpuEnabledVar); !registered) {
+        return registered;
+    }
+
+    return context.Register(CollectionsPublishEveryPhaseVar);
 }
 
 } // namespace rocks::engine_plume_variables

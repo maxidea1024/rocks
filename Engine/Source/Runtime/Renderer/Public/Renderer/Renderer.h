@@ -224,6 +224,9 @@ struct ReflectionCaptureFrame {
     // capture α(30.3절 — sky light가 있으면 문턱 거리에서 0으로)다.
     bool skyLightPresent = false;
     double skyDistanceThreshold = 0.0;
+    // 이 프레임에 찍은 면(장면을 찍는 sky light의 면 포함)이 보통 메시로 그리는 삼각형
+    // 수다(CountBatchTriangles).
+    uint64 meshTriangles = 0;
 };
 
 // InstanceIndices 상한 기본값이다(장치 texel buffer 원소 최소 보장).
@@ -1209,6 +1212,11 @@ public:
     void RetryReflectionCapture(RenderSceneId scene, uint32 row,
                                 ReflectionCaptureRetry reason) noexcept;
 
+    // GPU 쪽이 Polyte의 셰이더를 다시 열었다. 그리기가 실패해 꺼 두었던 Polyte를 다시 켜고, 모든
+    // 장면의 반사 capture와 장면 sky light capture를 다시 찍게 한다. 꺼져 있는 동안의 cube에는
+    // 그리지 못한 표면이나 대체 메시가 들어 있다. 꺼진 적이 없으면 아무 일도 하지 않는다.
+    void ReopenPolyte() noexcept;
+
     // 장면 scene의 장면 capture sky light를 다음 준비된 프레임에 다시 찍게 한다(30.3절 RS7b5c2 —
     // RendererGpu가 sky face view에서 메시를 건너뛰었거나 찍은 cube가 없을 때). 장면이 없으면
     // 아무것도 하지 않는다.
@@ -1410,12 +1418,15 @@ private:
     // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를
     // 계획한다(30.3절 RS7b5c2 — RenderScene::SkySceneCapture를 고친다).
     void BuildSkyLightFrame(RenderScene& scene) noexcept;
+    // 루트 page를 기다리느라 아직 대체 메시로 그리는 Polyte 메시의 수다. Polyte가 꺼져 있으면
+    // 0이다.
+    uint32 WaitingPolyteMeshes() const noexcept;
     // 실시간 capture 구름 face 값을 채운다(44.5f절 VC6d1 — BuildSkyLightFrame 끝, 실시간 capture일
     // 때).
     void BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept;
     // 장면 capture sky를 찍는 프레임이면 face view 6개를 덧붙인다(반사 capture view 앞).
     Result<void> AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                         uint64 frame, uint32& undrawn) noexcept;
+                                         uint64 frame, RenderPath path, uint32& undrawn) noexcept;
     // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
@@ -1533,7 +1544,9 @@ private:
     bool FirstLightFunctionReport(RenderMaterialId material) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
     Result<void> AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                           uint64 frame, uint32& undrawn) noexcept;
+                                           uint64 frame, RenderPath path, uint32& undrawn) noexcept;
+    // 캡처의 면 view(firstView부터)가 보통 메시로 그리는 삼각형을 세고, 너무 많으면 알린다.
+    void CountCaptureTriangles(usize firstView) noexcept;
     bool CheckView(const RendererFramePacket& packet, usize index) noexcept;
     ViewHistoryEntry* FindHistory(RenderSceneId scene, ViewId view) noexcept;
     void PruneHistory(const RenderScene& scene) noexcept;
@@ -1757,6 +1770,9 @@ private:
     uint32 lastCapturesDropped_ = 0;
     // 장면 준비 전이라 capture를 미뤘음을 알렸는가(Info — 미루기가 끝나면 다시 알릴 수 있다)다.
     bool capturesDeferredReported_ = false;
+    // 캡처가 보통 메시로 그리는 삼각형이 한도를 넘었음을 알렸는가다(한도 안으로 돌아온 캡처가
+    // 있으면 다시 알릴 수 있다).
+    bool captureTrianglesReported_ = false;
     // sky light 알림의 직전 값이다(바뀔 때 한 번 — cube 크기 자름).
     uint32 skyLightClampedResolution_ = 0;
     // 그림자 생략·강등 수가 바뀔 때 Warning 한 번이다(26.4절 — 직전 값).

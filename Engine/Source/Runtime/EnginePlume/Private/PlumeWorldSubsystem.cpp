@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
+#include <EnginePlume/PlumeCollectionSubsystem.h>
 #include <EnginePlume/PlumeSceneBridge.h>
 #include <Plume/PlumeEmitterSimSettings.h>
 #include <Plume/PlumePortCallContext.h>
@@ -19,6 +20,7 @@
 #include <World/SceneComponent.h>
 
 #include "EnginePlumeLog.h"
+#include "EnginePlumeVariables.h"
 #include "PlumeDebugLineSource.h"
 #include "PlumeOwnerVelocity.h"
 #include "PlumeSkinningDataCache.h"
@@ -90,6 +92,9 @@ WorldSubsystemType PlumeWorldSubsystem::Type() noexcept {
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
     type.shouldCreate = &PlumeWorldSubsystemWanted;
+    // 컬렉션 값은 선택 의존이다(만들기·정리 차례만 — 12.12.4절, PUD555).
+    static const SubsystemKey optional[] = {SubsystemKeyOf<PlumeCollectionSubsystem>()};
+    type.optionalDependencies = Span<const SubsystemKey>(optional);
     return type;
 }
 
@@ -459,21 +464,26 @@ PlumeWorldSubsystem::AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uin
     effects_[index].adding = true;
     effects_[index].owner = owner;
     PlumeInstanceSimSettings settings = instanceSettings;
+    // 컬렉션 값이 주어지지 않았으면 소유자 override → 시스템 override → World 값으로 고른다
+    // (12.12.5절).
+    Array<SharedPtr<PlumeCollectionStore>> collectionStores(allocator_);
+    if (settings.collections.IsEmpty() && !data->compiled.collections.IsEmpty()) {
+        auto resolved = ResolveOwnerCollections(*data, owner, collectionStores);
+        if (!resolved) {
+            ReleaseEffectSlot(index, reused);
+            RemoveEmptyEntriesIfIdle();
+            return Result<PlumeEffectHandle>::Failure(resolved.Error());
+        }
+
+        settings.collections = collectionStores.View();
+    }
+
     settings.owner = this;
     settings.ownerTag = PlumeOwnerTag(index, effects_[index].generation);
     PlumeSystemBatch* batch = entry.Value()->batch;
     auto instance = batch->AddInstance(settings);
     if (!instance) {
-        // handle을 내준 적이 없으므로 세대는 올리지 않고 번호를 돌린다.
-        effects_[index].adding = false;
-        effects_[index].owner = PlumeEffectOwner{};
-        if (reused) {
-            // 방금 꺼낸 자리라 용량이 남아 있다(할당하지 않는다).
-            (void)freeEffects_.TryPushBack(index);
-        } else {
-            (void)effects_.TryPopBack();
-        }
-
+        ReleaseEffectSlot(index, reused);
         RemoveEmptyEntriesIfIdle();
         return Result<PlumeEffectHandle>::Failure(instance.Error());
     }
@@ -505,6 +515,98 @@ PlumeWorldSubsystem::AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uin
     // warmup이 뒤 tick에서 넣은 호출을 보낸다(완료 알림 뒤 — 9.15.5절).
     (void)DeliverDeferredCalls();
     return Result<PlumeEffectHandle>::Success(effect);
+}
+
+void PlumeWorldSubsystem::ReleaseEffectSlot(uint32 index, bool reused) noexcept {
+    // handle을 내준 적이 없으므로 세대는 올리지 않고 번호를 돌린다.
+    effects_[index].adding = false;
+    effects_[index].owner = PlumeEffectOwner{};
+    if (reused) {
+        // 방금 꺼낸 자리라 용량이 남아 있다(할당하지 않는다).
+        (void)freeEffects_.TryPushBack(index);
+    } else {
+        (void)effects_.TryPopBack();
+    }
+}
+
+Result<void>
+PlumeWorldSubsystem::ResolveCollections(const PlumeSystemRuntimeData& data,
+                                        Span<const ObjectHandle> overrides,
+                                        Array<SharedPtr<PlumeCollectionStore>>& out) noexcept {
+    PlumeCollectionSubsystem* collections = world_->GetSubsystem<PlumeCollectionSubsystem>();
+    if (collections == nullptr) {
+        Log::Error(LogEnginePlume,
+                   "Plume system {System} reads parameter collections but the World has no "
+                   "PlumeCollections subsystem",
+                   data.name.View());
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 값 만들기 실패는 ResolveStores가 Error 로그를 낸다.
+    return collections->ResolveStores(data, overrides, out);
+}
+
+Result<void>
+PlumeWorldSubsystem::ResolveOwnerCollections(const PlumeSystemRuntimeData& data,
+                                             const PlumeEffectOwner& owner,
+                                             Array<SharedPtr<PlumeCollectionStore>>& out) noexcept {
+    Array<ObjectHandle> overrides(allocator_);
+    if (owner.collectionsOf != nullptr && !owner.component.IsNull()) {
+        if (auto listed = owner.collectionsOf(*world_, owner.component, overrides); !listed) {
+            return listed;
+        }
+    }
+
+    return ResolveCollections(data, overrides.View(), out);
+}
+
+Result<void> PlumeWorldSubsystem::ApplyEffectCollections(EffectRecord& record) noexcept {
+    record.collectionsPending = false;
+    if (record.instance == nullptr || record.data->compiled.collections.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<SharedPtr<PlumeCollectionStore>> stores(allocator_);
+    ErrorCode error = ErrorCode::None;
+    if (auto resolved = ResolveOwnerCollections(*record.data, record.owner, stores); !resolved) {
+        error = resolved.Error();
+    } else if (auto set = record.instance->SetCollections(stores.View()); !set) {
+        error = set.Error();
+    }
+
+    if (error == ErrorCode::None) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogEnginePlume,
+               "Plume system {System} effect could not rebind its parameter collections "
+               "({Error}); the effect completes",
+               record.data->name.View(), ErrorCodeName(error));
+    record.instance->Deactivate(true);
+    return Result<void>::Failure(error);
+}
+
+Result<void> PlumeWorldSubsystem::RebindEffectCollections(PlumeEffectHandle effect) noexcept {
+    if (inGroupTick_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    EffectRecord* record = Find(effect);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 알림 중이면 다음 경계에서 한다(SetEffectSolo와 같은 규칙 — 12.12.8절).
+    if (host_->IsBusy()) {
+        record->collectionsPending = true;
+        return Result<void>::Success();
+    }
+
+    ++deferNotices_;
+    auto applied = ApplyEffectCollections(*record);
+    --deferNotices_;
+    DispatchNotices();
+    return applied;
 }
 
 Result<void> PlumeWorldSubsystem::RemoveEffect(PlumeEffectHandle effect) noexcept {
@@ -824,6 +926,11 @@ void PlumeWorldSubsystem::RelocateEffects() noexcept {
         }
 
         const PlumeEffectHandle effect{static_cast<uint32>(index), effects_[index].generation};
+        // 미룬 컬렉션 다시 묶기(12.12.8절 — 실패는 Error 로그와 완료, 알림은 모은다).
+        if (effects_[index].collectionsPending) {
+            (void)ApplyEffectCollections(effects_[index]);
+        }
+
         // solo를 먼저 맞춘다: home으로 돌아온 인스턴스는 같은 경계에서 원하는 phase로 간다.
         if (effects_[index].solo != effects_[index].instance->IsForcedSolo()) {
             ReconcileSolo(effect);
@@ -1051,6 +1158,14 @@ void PlumeWorldSubsystem::NotifyEffectTicked(ObjectHandle component) noexcept {
 }
 
 void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noexcept {
+    // 컬렉션 값 반영(12.12.7절 — PUD536): 프레임 처음 일 앞, CVar가 참이면 phase마다.
+    if (phase == 0 || engine_plume_variables::CollectionsPublishEveryPhaseVar.GetOrDefault()) {
+        if (PlumeCollectionSubsystem* collections =
+                world_->GetSubsystem<PlumeCollectionSubsystem>()) {
+            collections->PublishAll();
+        }
+    }
+
     if (phase == 0) {
         frameIndex_ = context.frameIndex;
         frameDeltaSeconds_ = static_cast<float>(context.deltaSeconds);

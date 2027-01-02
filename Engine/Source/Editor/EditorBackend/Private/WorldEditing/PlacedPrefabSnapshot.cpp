@@ -1,7 +1,6 @@
 #include "PlacedPrefabSnapshot.h"
 
 #include "ImportExternals.h"
-#include "RemapHandles.h"
 #include "StructuralGraphLimits.h"
 
 #include <EditorBackend/EditorBackendLog.h>
@@ -22,26 +21,6 @@
 #include <World/WorldCreationPermit.h>
 
 namespace rocks::editor::detail {
-
-namespace {
-
-// 스크립트 클래스는 native 부모와 같은 native 키를 쓴다. 그 키를 처음 쓴 형식이 native 형식이다.
-TypeId NearestNativeType(TypeRegistry& types, TypeId type) noexcept {
-    auto lease = types.Acquire(type);
-    while (lease && lease.Value().Schema().baseType != TypeId{}) {
-        auto base = types.Acquire(lease.Value().Schema().baseType);
-        if (!base || base.Value().Ops().nativeType != lease.Value().Ops().nativeType) {
-            break;
-        }
-
-        type = base.Value().Id();
-        lease = Move(base);
-    }
-
-    return type;
-}
-
-} // namespace
 
 PlacedPrefabSnapshot::PlacedPrefabSnapshot(Allocator& allocator) noexcept
     : allocator_(allocator), graph_(allocator), nativeData_(allocator), imports_(allocator),
@@ -100,14 +79,8 @@ Result<void> PlacedPrefabSnapshot::CaptureParts(World& world, Span<const ObjectH
     }
 
     const Span<const GraphExternal> externals = saved.Value().Externals();
-    if (auto reserved = imports_.TryReserve(externals.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const GraphExternal& external : externals) {
-        const TypeId native = NearestNativeType(world.Objects().Types(), external.type);
-        (void)imports_.TryPushBack(
-            Import{external.target, external.type, native, !external.weakOnly});
+    if (auto kept = imports_.Assign(world, externals); !kept) {
+        return kept;
     }
 
     if (auto ordered = orders_.Capture(world, nodes.View()); !ordered) {
@@ -128,56 +101,6 @@ Result<void> PlacedPrefabSnapshot::CaptureParts(World& world, Span<const ObjectH
     return Result<void>::Success();
 }
 
-Result<void> PlacedPrefabSnapshot::ResolveImports(World& world, Array<ObjectHandle>& targets,
-                                                  Array<TypeId>& types) const noexcept {
-    if (!targets.TryReserve(imports_.Size()) || !types.TryReserve(imports_.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    usize lost = 0;
-    for (const Import& import : imports_) {
-        ObjectHandle target = import.target;
-        TypeId type = import.type;
-        if (!target.IsNull()) {
-            auto lease = world.Objects().AcquireType(world.Access(), target);
-            if (lease) {
-                type = lease.Value().Id();
-            } else if (lease.Error() != ErrorCode::StaleHandle &&
-                       lease.Error() != ErrorCode::Destroyed) {
-                return Result<void>::Failure(lease.Error());
-            } else if (import.strong) {
-                // 그 참조만 비운다. 인스턴스를 되살리지 못하는 것보다 낫다.
-                target = {};
-                ++lost;
-            } else {
-                // weak는 handle을 그대로 둔다. 그 객체가 나중에 되살아나면 다시 풀린다.
-                type = {};
-            }
-        }
-
-        // 빈 참조에도 강한 참조는 필드와 맞는 형식이 있어야 한다.
-        if (target.IsNull()) {
-            if (!import.strong) {
-                type = {};
-            } else if (!world.Objects().Types().Acquire(type)) {
-                type = import.nativeType;
-            }
-        }
-
-        (void)targets.TryPushBack(target); // 예약했다
-        (void)types.TryPushBack(type);
-    }
-
-    if (lost > 0) {
-        Log::Warning(LogEditorBackend,
-                     "{Count} object(s) referenced by a deleted prefab instance no longer exist; "
-                     "the references are restored empty",
-                     lost);
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> PlacedPrefabSnapshot::Create(World& world, ObjectHandle level,
                                           const ObjectSlotHold& hold,
                                           Array<GraphDeferredEvent>& events,
@@ -194,8 +117,16 @@ Result<void> PlacedPrefabSnapshot::Create(World& world, ObjectHandle level,
     ObjectAccessScope scope(world.Access());
     Array<ObjectHandle> targets(allocator_);
     Array<TypeId> types(allocator_);
-    if (auto resolved = ResolveImports(world, targets, types); !resolved) {
-        return resolved;
+    auto lost = imports_.Resolve(world, DeadImportMode::Clear, targets, types);
+    if (!lost) {
+        return Result<void>::Failure(lost.Error());
+    }
+
+    if (lost.Value() > 0) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} object(s) referenced by a deleted prefab instance no longer exist; "
+                     "the references are restored empty",
+                     lost.Value());
     }
 
     // stage는 이벤트를 이을 때까지 산다. transaction이 먼저 끝난다.
@@ -304,10 +235,7 @@ void PlacedPrefabSnapshot::Clear() noexcept {
 bool PlacedPrefabSnapshot::RemapObjects(const ObjectRemapTable& table) noexcept {
     // 찍은 노드와 숨긴 Actor는 잡아 둔 슬롯이라 표에 없다.
     bool changed = pins_.Remap(table);
-    for (Import& import : imports_) {
-        changed = MapHandle(import.target, table) || changed;
-    }
-
+    changed = imports_.Remap(table) || changed;
     return orders_.RemapObjects(table) || changed;
 }
 

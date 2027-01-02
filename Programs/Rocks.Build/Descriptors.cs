@@ -757,7 +757,7 @@ public static class PluginCatalog
         var found = new Dictionary<string, PluginDescriptor>(StringComparer.OrdinalIgnoreCase);
         foreach (string root in roots)
         {
-            if (Directory.Exists(root))
+            if (PathProbe.IsDirectory(root))
             {
                 Visit(Path.GetFullPath(root), found);
             }
@@ -906,7 +906,7 @@ public static class PluginCatalog
     {
         string name = Path.GetFileName(directory);
         string candidate = Path.Combine(directory, name + DescriptorReader.PluginExtension);
-        if (File.Exists(candidate))
+        if (PathProbe.IsFile(candidate))
         {
             PluginDescriptor plugin = DescriptorReader.ReadPlugin(candidate);
             foreach ((string reserved, string use) in ReservedNames)

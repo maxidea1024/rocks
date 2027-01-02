@@ -174,19 +174,6 @@ PlumeSpawnRequest ReadSpawnRequest(const PlumeDataSetLayout& layout, const Parti
     return request;
 }
 
-PlumeScriptInputSources InstanceSources(PlumeSystemInstance& instance,
-                                        const PlumeEngineFrame& frame,
-                                        Span<const int32> userIndices,
-                                        Span<uint8> userWarnings) noexcept {
-    PlumeScriptInputSources sources;
-    sources.frame = &frame;
-    sources.previousFrame = &instance.PreviousFrame();
-    sources.users = &instance.Users();
-    sources.userIndices = userIndices;
-    sources.userWarnings = userWarnings;
-    return sources;
-}
-
 } // namespace
 
 PlumeSystemBatch::PlumeSystemBatch() noexcept
@@ -539,6 +526,87 @@ Result<void> PlumeSystemBatch::InitializeUsers(PlumeSystemInstance& instance) no
     return Result<void>::Success();
 }
 
+PlumeScriptInputSources PlumeSystemBatch::InstanceSources(PlumeSystemInstance& instance,
+                                                          const PlumeEngineFrame& frame,
+                                                          Span<const int32> userIndices,
+                                                          Span<uint8> userWarnings) noexcept {
+    PlumeScriptInputSources sources;
+    sources.frame = &frame;
+    sources.previousFrame = &instance.PreviousFrame();
+    sources.users = &instance.Users();
+    sources.userIndices = userIndices;
+    sources.userWarnings = userWarnings;
+    instance.RefreshCollectionSources();
+    sources.collections = instance.collectionSources_.View();
+    sources.collectionReads = instance.collectionReads_.View();
+    sources.tileOrigin = instance.users_.LwcTileOrigin();
+    return sources;
+}
+
+Result<void> PlumeSystemBatch::BindInstanceCollections(
+    PlumeSystemInstance& instance, Span<const SharedPtr<PlumeCollectionStore>> stores) noexcept {
+    // 실행 데이터가 주는 기본값은 없다 — 수가 다르면(빔 포함) 묶지 않는다(조용한 0 금지).
+    if (stores.Size() != compiled_->collections.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<PlumeCollectionRead> reads(detail::PlumeAllocator());
+    if (auto resolved = PlumeResolveCollectionReads(*compiled_, stores, name_.View(), reads);
+        !resolved) {
+        return resolved;
+    }
+
+    Array<SharedPtr<PlumeCollectionStore>> held(detail::PlumeAllocator());
+    Array<PlumeCollectionSnapshot> snapshots(detail::PlumeAllocator());
+    Array<PlumeCollectionSource> sources(detail::PlumeAllocator());
+    if (auto reserved = held.TryReserve(stores.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto resized = sources.TryResize(stores.Size()); !resized) {
+        return resized;
+    }
+
+    for (const SharedPtr<PlumeCollectionStore>& store : stores) {
+        (void)held.TryPushBack(store); // 위에서 자리를 잡았다
+        auto added = snapshots.TryEmplaceBack(detail::PlumeAllocator());
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        // 묶을 때 값(PUD543): 반영 전 Set이 있으면 그 값으로 돈다(다음 반영까지).
+        if (store->IsDirty()) {
+            PlumeCollectionSnapshot& snapshot = *added.Value();
+            const Span<const uint8> written = store->Written();
+            if (auto resized = snapshot.bytes.TryResize(written.Size()); !resized) {
+                return resized;
+            }
+
+            if (!written.IsEmpty()) {
+                platform::MemoryCopy(snapshot.bytes.Data(), written.Data(), written.Size());
+            }
+
+            snapshot.revision = store->Revision();
+            snapshot.active = true;
+        }
+    }
+
+    // 옛 저장소는 이 함수가 끝날 때까지 쥐고 있다: 포트 해제가 옛 저장소의 실행 객체(초기화
+    // 기록)로 한다(12.12.8절).
+    Array<SharedPtr<PlumeCollectionStore>> previous = Move(instance.collections_);
+    instance.collections_ = Move(held);
+    instance.collectionReads_ = Move(reads);
+    instance.collectionSnapshots_ = Move(snapshots);
+    instance.collectionSources_ = Move(sources);
+
+    // 포트 실행 객체가 바뀐 Collection 근원만 User 포트 ValuesOnly 규칙으로 맞춘다(PUD540 — 값만
+    // 바뀌었으면 재설정 없음). AddInstance의 첫 묶기는 포트 칸 전이라 아무것도 하지 않는다.
+    CollectCollectionPorts(instance);
+    Result<void> applied = ApplyPortChange(instance, PlumeUserPortChange::ValuesOnly);
+    previous.Clear();
+    return applied;
+}
+
 Result<PlumeSystemInstance*>
 PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
                               RandomStream& stream) noexcept {
@@ -563,6 +631,10 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
     instance.tickSerial_ = NextPlumeInstanceTickSerialBase();
     if (auto users = InitializeUsers(instance); !users) {
         return InstanceResult::Failure(users.Error());
+    }
+
+    if (auto bound = BindInstanceCollections(instance, instanceSettings.collections); !bound) {
+        return InstanceResult::Failure(bound.Error());
     }
 
     // User 포트 실행 객체·포트 데이터 블록·결합 칸(9.10.3절).

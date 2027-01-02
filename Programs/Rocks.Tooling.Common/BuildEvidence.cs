@@ -223,7 +223,7 @@ public sealed record EvidenceSnapshot(string Root, SourceSnapshot Source, GitSna
 
 /// <summary>
 /// 한 프로세스에서 이어 도는 빌드들의 snapshot이다(선행 타깃 — Docs/Design/BuildReuse 9.12절). 다음 빌드도 소스는 시작에 직접 훑는다. 그 소스와
-/// HEAD가 앞 빌드의 것과 같을 때만 앞 빌드의 git 상태를 쓰고 <c>git status</c>를 부르지 않는다.
+/// HEAD가 앞 빌드의 것과 같을 때만 앞 빌드의 git 상태를 쓰고 <c>git status</c>를 부르지 않는다. 끝에도 도중에 바뀐 것이 없으면 부르지 않는다.
 /// </summary>
 public sealed class EvidenceSnapshotChain
 {
@@ -260,6 +260,9 @@ public sealed class BuildEvidenceDocument
     public required GitSnapshot GitBefore { get; init; }
 
     public GitSnapshot? GitAfter { get; set; }
+
+    // gitAfter가 이 빌드의 시작에 쓴 gitBefore 그대로다. 이어 도는 빌드에서 소스와 HEAD가 바뀌지 않았을 때다(EvidenceSnapshotChain).
+    public bool GitAfterFromStart { get; set; }
 
     public List<EvidenceStep> Steps { get; } = [];
 
@@ -530,8 +533,11 @@ public sealed class BuildEvidence
             snapshotError = "Cannot capture final source inputs: " + captureError.Message;
         }
 
-        (GitSnapshot gitAfter, string? gitStatusAfter, _) = await CaptureGitAsync(root, environment, cancellationToken, null);
+        // 바깥 빌드가 끝에 다시 묻으므로, 이어 도는 빌드는 소스와 HEAD가 그대로면 시작의 상태를 쓴다.
+        (GitSnapshot gitAfter, string? gitStatusAfter, bool gitReused) = await CaptureGitAsync(root, environment, cancellationToken,
+            chain is not null && document.SourceStableDuringRun ? AtStart : null);
         document.GitAfter = gitAfter;
+        document.GitAfterFromStart = gitReused;
         // 소스를 끝까지 읽지 못했으면 남기지 않는다. 다음 빌드가 직접 찍는다.
         if (chain is not null && document.SourceAfter is not null)
         {

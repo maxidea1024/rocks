@@ -18,8 +18,10 @@ public sealed class EnginePlume : EngineModuleRules
     // ComponentAssetShared base of the shared runtime data and the ready notice. Mesh: the public StaticMeshPort header holds
     // SoftObjectRef<StaticMesh> fields (PU8g3b). WorldIntegration: the public SkeletalMeshPort header holds a
     // ClassRef<SkinnedMeshComponent> field (PU8g4b — UE OptionalComponentClass); it also brings AnimationRuntime, whose PoseSkeleton,
-    // skinning matrices and CPU skinning the skeletal mesh port reads.
-    protected override string[] PublicDependencies => ["World", "Plume", "EngineAssets", "Mesh", "WorldIntegration"];
+    // skinning matrices and CPU skinning the skeletal mesh port reads. ScriptWorld: the ScriptWorldSystem base of PlumeCollectionSystem, the
+    // World object Sparks calls for parameter collection values (PU11a2).
+    protected override string[] PublicDependencies =>
+        ["World", "Plume", "EngineAssets", "Mesh", "WorldIntegration", "ScriptWorld"];
 
     // AssetRuntime: the package bulk bytes of the compiled system. ObjectRuntime: resolving the asset objects of a lease. ModuleLoader: the
     // module start context that finds the World subsystem catalog. Mesh: the StaticMesh render data bounds the mesh renderer bounds lookup

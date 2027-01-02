@@ -31,7 +31,8 @@ struct ObjectRemapInput {
 // reload remap의 결과다(15.13절 1): replaced는 값 기록에서 바꾼 handle 자리 수(대상 객체와 참조
 // 기록·상자 안 weak — 구조·선택 단계의 자리는 세지 않는다), rebound는 다시 묶은 필드 기록 수(지금
 // 형의 같은 필드에 그대로 묶인 것도 센다), clearedReferences는 끝난 객체라 null로 바꾼 참조 수,
-// droppedFields는 버린 필드 기록 수, droppedTargets는 끝난 객체라 뺀 값 대상 수,
+// droppedFields는 버린 필드 기록 수, droppedTargets는 끝난 객체라 뺀 값 대상 수, droppedEntries는
+// 이을 수 없어 뺀 구조 항목(만들기·지우기·부착·루트) 수,
 // droppedTransactions는 비어 뺀 Transaction 수, reset은 기록부를 비웠는지다(구간 끝에 비운다).
 struct ObjectRemapOutcome {
     usize replaced = 0;
@@ -39,6 +40,7 @@ struct ObjectRemapOutcome {
     usize clearedReferences = 0;
     usize droppedFields = 0;
     usize droppedTargets = 0;
+    usize droppedEntries = 0;
     usize droppedTransactions = 0;
     bool reset = false;
 };

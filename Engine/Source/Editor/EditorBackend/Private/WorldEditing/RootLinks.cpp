@@ -261,6 +261,14 @@ Result<void> RootLinks::Restore() noexcept {
 
 bool RootLinks::RemapObjects(const ObjectRemapTable& table) noexcept {
     bool changed = false;
+    // 뺀 항목의 노드다. 다시 쓸 객체가 없다.
+    for (usize index = owners_.Size(); index > 0; --index) {
+        if (table.IsEnded(owners_[index - 1]->owner)) {
+            (void)owners_.TryRemoveAt(index - 1, 1);
+            changed = true;
+        }
+    }
+
     for (UniquePtr<RootLinkOwner>& entry : owners_) {
         const ObjectHandle mapped = table.Map(entry->owner);
         changed = changed || mapped != entry->owner;
