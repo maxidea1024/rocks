@@ -168,9 +168,12 @@ D3D12에서 자원마다 `CreateCommittedResource`를 부르면 드라이버가 
 - 비고 나서 제출 1024번 동안 쓰지 않은 heap은 놓는다(UE는 20프레임). 메모리가 모자라 만들지 못하면 빈 heap을 모두 놓고 한 번 더 해 본다.
 - `DeviceMemoryUsage`의 값은 지금처럼 자원의 할당 크기다. heap이 잡고 있지만 쓰지 않는 몫은 `unusedHeapBytes`로 따로 준다. `TextureAllocationBytes`는 작은 텍스처에서 4 KiB 단위로 답한다.
 
-**UE와 다른 것.**
-- 읽기 전용 버퍼: UE는 큰 버퍼 하나를 16 byte 단위로 나누어 쓴다. Rocks는 버퍼마다 상태를 추적하므로 모두 placed 자원이다. 64 KiB보다 작은 버퍼도 64 KiB를 쓴다(committed와 같다).
-- 셰이더가 쓰는 텍스처: UE는 committed에도 `CREATE_NOT_ZEROED`를 준다. 위 표대로 얻는 것이 없고, 0에 기대는 곳이 드러나지 않은 채 깨질 수 있어 주지 않는다.
-- 조각 모음과, 버퍼 heap을 작업 스레드에서 미리 만드는 것은 없다. `unusedHeapBytes`와 heap을 만드는 시간을 잰 뒤에 정한다.
+**UE와 다른 것과 남은 일.**
+- 읽기 전용 버퍼: UE는 큰 버퍼 하나를 16 byte 단위로 나누어 쓴다. Rocks는 버퍼마다 상태를 추적하므로 모두 placed 자원이고, 64 KiB보다 작은 버퍼도 64 KiB를 쓴다(committed와 같다). 남은 일: 아래 진단에서 버리는 몫이 크면 UE처럼 나누어 쓴다.
+- 셰이더가 쓰는 텍스처: UE는 committed에도 `CREATE_NOT_ZEROED`를 준다. Rocks는 0으로 채운다. 위 표대로 CPU 시간에서 얻는 것은 없고, 처음 내용이 0이라고 믿는 곳이 있으면 화면이 깨진다. 남은 일: 그런 곳을 찾아 고친 뒤 UE와 같게 한다.
+- 조각 모음이 없다. 남은 일: `unusedHeapBytes`를 재고 정한다.
+- 버퍼 heap을 작업 스레드에서 미리 만들지 않는다. 남은 일: 한 프레임에 heap이 몇 개 생기고 얼마나 걸리는지 재고 정한다.
+
+**진단.** heap을 만들 때마다 종류와 걸린 시간을 `Graphics.D3D12` 범주의 Debug로 적는다. 장치를 없앨 때 놓은 자원 수, heap 수와 시간, 1 MiB 아래 버퍼가 가장 많았을 때의 수·요청한 크기·차지한 크기를 Info로 적는다.
 
 **시험.** EngineTests `GpuPagePool_*`(페이지를 더하는 때, 고르는 순서, 오래 빈 페이지), `GpuPageAllocator_BestFitTakesTheSmallestHole`. Sandbox `--self-test`의 `RunResourceHeapChecks`(걸러 놓고 다시 만든 자원들의 내용, view가 구간을 붙드는 것, 0으로 채운 버퍼, 검증 오류 0).

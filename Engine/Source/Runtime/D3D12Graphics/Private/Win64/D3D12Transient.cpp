@@ -159,7 +159,7 @@ HRESULT D3D12Device::CreateOwnedResource(const D3D12_RESOURCE_DESC& resource, ui
         }
 
         HRESULT failure = S_OK;
-        auto placed = resourceHeaps_.Place(*kind, bytes, failure);
+        auto placed = resourceHeaps_.Place(*kind, bytes, resource.Width, failure);
         if (!placed) {
             return FAILED(failure) ? failure : E_OUTOFMEMORY;
         }

@@ -50,8 +50,8 @@ ID는 이 문서가 붙인다. CP는 Core 선행, GX는 Graphics 확장, RB는 R
 | GX12 | transient heap·aliasing barrier | 구현(개정 33, 8절 "GX12·RG5 transient aliasing 설계", D3D12·Vulkan; D3D11·GLES는 풀) | GX5 | RG5 | L | 4.4절 |
 | GX13 | subpass·framebuffer fetch(tiled GPU용) | 후속(개정 40 결정: 모바일 렌더러·SH6과 함께) | GX4·GX5 | 모바일 렌더러(RS8 on-tile resolve) | M | 4.4절 |
 | GX14 | 텍스처 할당 크기, 장치 메모리 사용량·예산 | 구현(개정 118) | GX1 | 텍스처 스트리밍 TS3 | S | 4.4절 |
-| GX15 | D3D12 자원을 나누어 놓는 heap | 구현(개정 139), 네이티브 확인 전 | GX11 | 자원을 많이 만드는 프레임 | M | 6.7절 |
 | GX15 | 렌더 타깃 없는 pass | 구현(개정 125, D3D12·Vulkan) | GX4 | 가상 그림자 VS4 | S | 4.4절 |
+| GX16 | D3D12 자원을 나누어 놓는 heap | 구현(개정 139), 네이티브 확인 전 | GX11 | 자원을 많이 만드는 프레임 | M | 6.7절 |
 | RB1 | 렌더 lane·프레임 slot·전달 타입 등록·완료 통지·`RenderHandle` 예약 | 구현(설정 snapshot 포함, 12절) | CP1·CP6·GX7·GX10·GX11 | RB2–RB7 | M | 5절 |
 | RB2 | 장치 자원 소유자·내장 자원 팩·대체 자원 | 부분(lease·Retire는 RB1·RG1 `RenderHandleTable`. 내장 자원 팩 1차·`Pending`·`Failed` 대체는 개정 40 — 18.3절 RR7, 장치 재생성은 후속 RR18) | GX2·GX7·GX8·GX11 | RB6 | M | 6절 |
 | RB3 | 셰이더 집합 | 구현(SH2e3, 엔진 호스트 연결 RR11은 개정 45 — 9.12절, 남은 것은 18.3절 RR9) | SH2·P14·P6b·GX1·GX11·CP7 | RB4 | M | 9.2절 |

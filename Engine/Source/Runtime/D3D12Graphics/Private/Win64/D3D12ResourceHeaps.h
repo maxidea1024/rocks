@@ -73,6 +73,14 @@ struct HeapPlacement {
     HeapBlock block;
 };
 
+// 작은 버퍼(SmallBufferBytes 아래)들이 한때 가장 많이 차지했을 때의 값이다. 버퍼 하나가 64 KiB
+// 단위로 차지하므로 heldBytes와 requestedBytes의 차이가 정렬로 버리는 몫이다.
+struct SmallBufferPeak {
+    uint64 count = 0;
+    uint64 requestedBytes = 0;
+    uint64 heldBytes = 0;
+};
+
 // 읽기 전용 텍스처와 버퍼를 큰 heap 안에 놓는다(RenderBase 6.7절, UE FD3D12PoolAllocator). 자원마다
 // CreateCommittedResource를 부르면 드라이버가 메모리를 그때마다 잡아 하나에 수백 us가 든다.
 // 지형이나 레벨을 켜서 자원 수백 개를 만드는 프레임이 그만큼 멈춘다.
@@ -95,8 +103,10 @@ public:
     // 이 크기를 heap 안에 놓는지다. 거짓이면 committed 자원으로 만든다.
     bool Accepts(ResourceHeapKind kind, uint64 bytes) const noexcept;
 
-    // bytes를 놓을 구간을 잡는다. heap을 새로 만들지 못하면 failure에 이유를 둔다.
-    Result<HeapPlacement> Place(ResourceHeapKind kind, uint64 bytes, HRESULT& failure) noexcept;
+    // bytes를 놓을 구간을 잡는다. heap을 새로 만들지 못하면 failure에 이유를 둔다. requested는
+    // 정렬하기 전의 크기다(진단에만 쓴다).
+    Result<HeapPlacement> Place(ResourceHeapKind kind, uint64 bytes, uint64 requested,
+                                HRESULT& failure) noexcept;
 
     // 오래 빈 heap을 놓는다. submission은 지금까지의 제출 수다.
     void Trim(uint64 submission) noexcept;
@@ -110,20 +120,15 @@ public:
     // heap이 차지하지만 자원이 쓰지 않는 바이트다. 이것만은 잠금 없이 불러도 된다.
     uint64 UnusedBytes() const noexcept;
 
-    // 지금까지 만든 heap 수와 놓은 자원 수다(종료 로그가 적는다).
-    uint32 HeapsCreated() const noexcept {
-        return heapsCreated_;
-    }
-
-    uint64 Placements() const noexcept {
-        return placements_;
-    }
+    // 지금까지의 일을 로그에 적는다(장치를 없앨 때). 놓은 자원이 없으면 적지 않는다.
+    void Report() const noexcept;
 
 private:
     friend class HeapBlock;
 
     // 기록 하나가 제출 50번쯤인 프레임으로 20프레임이다(UE의 FrameLag 20).
     static constexpr uint64 IdleSubmissions = 1024;
+    static constexpr uint64 SmallBufferBytes = 1ull << 20;
     static constexpr usize KindCount = static_cast<usize>(ResourceHeapKind::Count);
 
     struct Kind {
@@ -139,6 +144,7 @@ private:
     struct Block {
         ResourceHeapKind kind = ResourceHeapKind::Textures;
         GpuPagePoolAllocation range;
+        uint64 requested = 0;
         uint32 references = 1;
     };
 
@@ -146,6 +152,9 @@ private:
     bool TrimIdle(uint64 lag) noexcept;
     // 페이지나 구간이 바뀌었다. UnusedBytes의 값을 다시 적는다.
     void PublishUnused() noexcept;
+    static bool IsSmallBuffer(const Block& block) noexcept {
+        return block.kind == ResourceHeapKind::Buffers && block.requested < SmallBufferBytes;
+    }
     void AddReference(SlotHandle slot) noexcept;
     void ReleaseReference(SlotHandle slot) noexcept;
 
@@ -153,7 +162,11 @@ private:
     bool notZeroed_ = false;
     uint64 submission_ = 0;
     uint32 heapsCreated_ = 0;
+    uint64 heapNanoseconds_ = 0;
+    uint64 longestHeapNanoseconds_ = 0;
     uint64 placements_ = 0;
+    SmallBufferPeak smallBuffers_;
+    SmallBufferPeak mostSmallBuffers_;
     // 원자 접근만 한다.
     uint64 unused_ = 0;
     SlotArray<Block> blocks_;

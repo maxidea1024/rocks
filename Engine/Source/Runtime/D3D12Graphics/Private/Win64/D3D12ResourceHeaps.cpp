@@ -1,7 +1,10 @@
 #include "D3D12ResourceHeaps.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Graphics/GraphicsLog.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
+#include <Platform/Clock.h>
 
 namespace rocks::graphics::d3d12 {
 
@@ -24,6 +27,21 @@ const GpuPagePool::Desc& PagesOf(ResourceHeapKind kind) noexcept {
         return TexturePages;
     default:
         return BufferPages;
+    }
+}
+
+constexpr double NanosecondsPerMillisecond = 1.0e6;
+
+const char* NameOf(ResourceHeapKind kind) noexcept {
+    switch (kind) {
+    case ResourceHeapKind::SmallTextures:
+        return "small textures";
+    case ResourceHeapKind::Textures:
+        return "textures";
+    case ResourceHeapKind::Buffers:
+        return "buffers";
+    default:
+        return "acceleration structures";
     }
 }
 
@@ -131,7 +149,9 @@ HRESULT ResourceHeaps::AddHeap(ResourceHeapKind kind) noexcept {
     }
 
     ComRef<ID3D12Heap> heap;
+    const uint64 start = platform::MonotonicNanoseconds();
     const HRESULT created = device_->CreateHeap(&desc, IID_PPV_ARGS(heap.Out()));
+    const uint64 elapsed = platform::MonotonicNanoseconds() - start;
     if (FAILED(created)) {
         return created;
     }
@@ -152,10 +172,16 @@ HRESULT ResourceHeaps::AddHeap(ResourceHeapKind kind) noexcept {
 
     entry.heaps[page.Value()] = Move(heap);
     ++heapsCreated_;
+    heapNanoseconds_ += elapsed;
+    longestHeapNanoseconds_ = elapsed > longestHeapNanoseconds_ ? elapsed : longestHeapNanoseconds_;
+    // 한 프레임에 여럿이 생기면 끊겨 보인다. 몇 개인지는 이 줄의 시각으로 센다.
+    Log::Debug(LogGraphicsD3D12, "D3D12 created a {Size} MiB heap for {Kind} in {Time:.2f} ms",
+               bytes / MiB, StringView(NameOf(kind)),
+               static_cast<double>(elapsed) / NanosecondsPerMillisecond);
     return S_OK;
 }
 
-Result<HeapPlacement> ResourceHeaps::Place(ResourceHeapKind kind, uint64 bytes,
+Result<HeapPlacement> ResourceHeaps::Place(ResourceHeapKind kind, uint64 bytes, uint64 requested,
                                            HRESULT& failure) noexcept {
     Kind& entry = kinds_[static_cast<usize>(kind)];
     failure = S_OK;
@@ -166,6 +192,7 @@ Result<HeapPlacement> ResourceHeaps::Place(ResourceHeapKind kind, uint64 bytes,
             return Result<HeapPlacement>::Failure(ErrorCode::DependencyFailed);
         }
 
+        PublishUnused();
         range = entry.pages.Allocate(bytes);
     }
 
@@ -176,6 +203,7 @@ Result<HeapPlacement> ResourceHeaps::Place(ResourceHeapKind kind, uint64 bytes,
     Block block;
     block.kind = kind;
     block.range = range.Value();
+    block.requested = requested;
     auto added = blocks_.TryAdd(block);
     if (!added) {
         entry.pages.Free(range.Value(), submission_);
@@ -183,6 +211,15 @@ Result<HeapPlacement> ResourceHeaps::Place(ResourceHeapKind kind, uint64 bytes,
     }
 
     ++placements_;
+    if (IsSmallBuffer(block)) {
+        ++smallBuffers_.count;
+        smallBuffers_.requestedBytes += requested;
+        smallBuffers_.heldBytes += block.range.block.reservedSize;
+        if (smallBuffers_.heldBytes > mostSmallBuffers_.heldBytes) {
+            mostSmallBuffers_ = smallBuffers_;
+        }
+    }
+
     PublishUnused();
     HeapPlacement placement;
     placement.heap = entry.heaps[range.Value().page].Get();
@@ -238,6 +275,24 @@ void ResourceHeaps::PublishUnused() noexcept {
     platform::AtomicStore<platform::MemoryOrder::Release>(&unused_, bytes);
 }
 
+void ResourceHeaps::Report() const noexcept {
+    if (placements_ == 0) {
+        return;
+    }
+
+    Log::Info(LogGraphicsD3D12,
+              "D3D12 placed {Resources} textures and buffers in shared heaps; {Heaps} heaps were "
+              "created in {Total:.1f} ms, the longest in {Longest:.1f} ms",
+              placements_, heapsCreated_,
+              static_cast<double>(heapNanoseconds_) / NanosecondsPerMillisecond,
+              static_cast<double>(longestHeapNanoseconds_) / NanosecondsPerMillisecond);
+    Log::Info(LogGraphicsD3D12,
+              "D3D12 buffers under {Limit} KiB held {Held} bytes at most, in {Count} buffers that "
+              "asked for {Requested} bytes",
+              SmallBufferBytes >> 10, mostSmallBuffers_.heldBytes, mostSmallBuffers_.count,
+              mostSmallBuffers_.requestedBytes);
+}
+
 void ResourceHeaps::AddReference(SlotHandle slot) noexcept {
     ++blocks_[slot].references;
 }
@@ -246,6 +301,12 @@ void ResourceHeaps::ReleaseReference(SlotHandle slot) noexcept {
     Block& block = blocks_[slot];
     if (--block.references != 0) {
         return;
+    }
+
+    if (IsSmallBuffer(block)) {
+        --smallBuffers_.count;
+        smallBuffers_.requestedBytes -= block.requested;
+        smallBuffers_.heldBytes -= block.range.block.reservedSize;
     }
 
     kinds_[static_cast<usize>(block.kind)].pages.Free(block.range, submission_);
@@ -260,8 +321,10 @@ bool ChooseTextureHeap(D3D12_RESOURCE_DESC& resource, const PixelFormatInfo& for
         return false;
     }
 
+    // 12바이트 형식(RGB32)은 표준 타일이 없어 4 KiB로 정렬하지 않는다.
     const bool simple =
-        format.kind == PixelFormatKind::Color || format.kind == PixelFormatKind::Compressed;
+        (format.kind == PixelFormatKind::Color || format.kind == PixelFormatKind::Compressed) &&
+        (format.blockBytes & (format.blockBytes - 1)) == 0;
     const bool small = simple && FitsSmallAlignment(resource, format);
     kind = small ? ResourceHeapKind::SmallTextures : ResourceHeapKind::Textures;
     resource.Alignment = small ? D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT : 0;

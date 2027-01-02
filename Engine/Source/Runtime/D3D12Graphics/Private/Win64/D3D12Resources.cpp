@@ -1011,10 +1011,26 @@ Result<TextureHandle> D3D12Device::CreateTextureLocked(const TextureDesc& desc,
     if (!reserved) {
         return Result<TextureHandle>::Failure(reserved.Error());
     }
+    // 업로드를 기록한 뒤에 실패하면 그 기록이 이 자원에 쓴다. 바로 놓으면 heap의 같은 자리를 다음
+    // 자원이 받아 덮이므로, 회수 목록에 넘겨 제출과 fence를 기다린다.
+    ComRef<ID3D12Resource> uploading;
+    HeapBlock uploadingBlock;
+    if (!empty) {
+        uploading = record.resource.Share();
+        uploadingBlock = record.block.Share();
+    }
+
+    const auto abandon = [&](ErrorCode error) noexcept {
+        if (uploading) {
+            Defer(Move(uploading), -1, -1, -1, {}, {}, Move(uploadingBlock));
+        }
+
+        return Result<TextureHandle>::Failure(error);
+    };
     if (!empty) {
         auto uploaded = RecordTextureUpload(record, 0, record.mipLevels, pixels, false);
         if (!uploaded) {
-            return Result<TextureHandle>::Failure(uploaded.Error());
+            return abandon(uploaded.Error());
         }
         // 장치 자원이 Rocks보다 plane이 많으면(D24Unorm은 D24S8 자원의 깊이 plane만 쓴다)
         // 올리지 않은 plane도 쉬는 상태로 옮긴다.
@@ -1034,11 +1050,15 @@ Result<TextureHandle> D3D12Device::CreateTextureLocked(const TextureDesc& desc,
 
     auto views = CreateTextureViews(record, mapping, sampled, desc.swizzle);
     if (!views) {
-        return Result<TextureHandle>::Failure(views.Error());
+        return abandon(views.Error());
     }
 
     auto added = AddTextureRecord(Move(record));
-    if (added && placement != nullptr) {
+    if (!added) {
+        return abandon(added.Error());
+    }
+
+    if (placement != nullptr) {
         TrackPlaced(placement->heap, added.Value().slot, placement->offset, placedBytes);
     }
 
@@ -1240,7 +1260,7 @@ Result<TextureHandle> D3D12Device::AddTextureRecord(TextureRecord&& record) noex
     kept.dsv = record.dsv;
     auto added = textures_.TryAdd(Move(record));
     if (!added) {
-        // 아직 어떤 명령도 이 텍스처를 참조하지 않으므로 바로 놓는다.
+        // 아직 그리기가 이 텍스처를 참조하지 않으므로 descriptor는 바로 놓는다.
         ReleaseTextureViews(kept);
         return Result<TextureHandle>::Failure(added.Error());
     }

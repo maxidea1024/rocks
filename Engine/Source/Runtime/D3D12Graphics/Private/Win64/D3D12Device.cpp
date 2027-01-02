@@ -86,13 +86,7 @@ D3D12Device::~D3D12Device() {
     buffers_.Clear();
     // placed 자원을 모두 놓은 뒤 heap을 놓는다(GX12).
     heaps_.Clear();
-    if (resourceHeaps_.HeapsCreated() != 0) {
-        Log::Info(LogGraphicsD3D12,
-                  "D3D12 placed {Resources} textures and buffers in shared heaps ({Heaps} heaps "
-                  "created)",
-                  resourceHeaps_.Placements(), resourceHeaps_.HeapsCreated());
-    }
-
+    resourceHeaps_.Report();
     resourceHeaps_.Clear();
     // 자원을 놓는 동안 나온 메시지(GPU가 쓰는 자원 파괴 등)는 뒤에 세어 줄 호출이 없다 — 지금
     // 로그로 남긴다.
