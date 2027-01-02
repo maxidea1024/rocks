@@ -166,10 +166,6 @@ public:
     // 나누기 배율을 1에서 다시 정한다. 이미 센 프레임은 옛 설정의 것이라 배율에 쓰지 않는다.
     void RestartDicing() noexcept;
 
-    // 카메라가 한 번에 옮겨 갔다(PolyteDicingQuality::BeginCut). 이미 센 프레임은 옮겨 가기 전의
-    // 것이라 배율에 쓰지 않는다. 이 프레임의 목록을 나누기 전에 부른다.
-    void BeginCut() noexcept;
-
     // 처음 용량을 정한다(시험 — 넘침을 만든다).
     void SetCapacity(const PolyteCullCapacity& capacity) noexcept {
         capacity_ = capacity;
@@ -235,8 +231,6 @@ private:
     // usedDicing은 센 프레임이 쓴 나누기 배율이다. 0이면 배율을 바꾸지 않는다.
     void Accept(const PolyteCullCounters& counters, const PolyteSettings& settings,
                 float usedDicing) noexcept;
-    // 이미 센 프레임의 수를 배율에 쓰지 않게 한다.
-    void ForgetCountedDicing() noexcept;
 
     Allocator* allocator_;
     Shaders shaders_;
@@ -250,8 +244,7 @@ private:
     // 카운터를 옮긴 판과 진행 readback이다.
     RenderHandle board_;
     ReadbackRing ring_;
-    // 판을 만든 프레임과 요청마다의 프레임이 쓴 나누기 배율이다. RestartDicing과 BeginCut 앞의 것은
-    // 0이다.
+    // 판을 만든 프레임과 요청마다의 프레임이 쓴 나누기 배율이다. RestartDicing 앞의 것은 0이다.
     float boardDicing_ = 1.0f;
     float ringDicing_[ReadbackRingSize] = {};
     bool overflowReported_ = false;

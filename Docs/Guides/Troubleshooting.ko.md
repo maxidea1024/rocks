@@ -1661,8 +1661,8 @@
 - **증상:** 컷 다음의 세 프레임쯤 변위를 쓰는 지형만 빠지고 나무와 바위는 온전하다. 경고가 나오지 않을 수 있다.
 - **원인:** 둘이다. 변위 표면을 나눈 목록이 작게(patch 131,072개, 작은 삼각형 2,097,152개) 시작해, 모자란 것을 몇 프레임 뒤에 알고서야 커졌다. 상한 안에서 커질 때는 아무것도 적지 않았다. 다 커진 목록도 새 자리에서 필요한 수를 모르는 첫 프레임에는 넘칠 수 있다.
 - **확인 방법:** `render.polyte.max_patches=131072`와 `render.polyte.max_micro_triangles=2097152`로 낮춰 같은 컷을 돌린다. 시작 크기가 모자라면 `Displaced Polyte surfaces need … patches` 줄에 필요한 수가 나온다.
-- **고침:** 목록을 처음부터 상한의 크기로 만든다. 카메라가 한 번에 옮겨 간 프레임은 배율 0.5로 시작하고 첫 카운터로 바로 맞춘다(`PolyteDicingQuality::BeginCut`). 맞춘 배율이 1보다 작으면 `After the camera moved at once` 줄이 나온다. 다른 Polyte 목록이 작아서 빠졌으면 `Polyte culling lists were too small for a few frames` 줄이 나온다.
-- **아직 확인하지 않은 것:** 고친 판으로 같은 컷을 찍은 화면.
+- **고침:** 목록을 처음부터 상한의 크기로 만든다. 그래도 넘친 프레임은 GPU가 그 프레임 안에서 더 성기게 다시 나눈다(`PolyteTessellate.rsf`의 `BeginPolyteRefit`). 다른 Polyte 목록이 작아서 빠졌으면 `Polyte culling lists were too small for a few frames` 줄이 나온다.
+- **아직 확인하지 않은 것:** 고친 판으로 같은 컷을 찍은 화면. 다 커진 목록이 넘쳤다는 것은 짐작이다.
 - **스펙:** [Polyte 9.4.1절](../Design/Polyte/09-Displacement.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다

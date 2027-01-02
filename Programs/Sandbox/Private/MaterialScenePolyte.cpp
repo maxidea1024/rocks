@@ -149,6 +149,8 @@ constexpr double MinShadowRatio = 0.05;
 // 변위를 끄면 이보다 많은 픽셀의 법선이 크게 달라야 한다. 대조가 허용하는 OutlierRatio보다 크다.
 constexpr double MinDisplacedRatio = 0.05;
 static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparison");
+// 더 성기게 나눈 윤곽은 조금 안으로 들어간다. 빠진 픽셀이 이보다 많으면 버린 patch가 있다.
+constexpr double MaxRefitLostRatio = 0.02;
 // 변위 그림에서 작은 삼각형의 변 길이(픽셀)다. 그림자 지도에서는 구가 화면보다 훨씬 커서 더 성기게
 // 나눈다: 견줄 메시보다는 잘고, 삼각형 수는 기본 목록에 든다.
 constexpr float DisplacedPixels = 1.0f;
@@ -577,6 +579,11 @@ render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase) no
         view.cameraLocation = Vec3d(0.0, CameraMoveSide * phase, CameraMoveUp * phase);
     }
 
+    if (run.cutMicroTriangles != 0 && phase != PolyteScenePhases - 1) {
+        // 물체가 모두 카메라 뒤에 있다.
+        view.cameraLocation = Vec3d(1.0e5, 0.0, 0.0);
+    }
+
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.renderSize = PolyteSceneSize;
     view.bufferSize = view.renderSize;
@@ -610,6 +617,10 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
         PolyteSceneHasLeaves(run.meshes) ? LeavesPixelsPerEdge : FinestPixelsPerEdge;
     settings.polyte.loadAllPages = !run.streamed;
     settings.polyte.tessellation = run.tessellation;
+    if (run.cutMicroTriangles != 0) {
+        settings.polyte.maxMicroTriangles = run.cutMicroTriangles;
+    }
+
     if (PolyteSceneIsDisplaced(run.meshes)) {
         // 두 값의 곱이 작은 삼각형의 변 길이다.
         const float pixels =
@@ -1253,6 +1264,31 @@ void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSce
            covered);
     check(covered != 0 && different >= covered * MinDisplacedRatio,
           "scene PY the displacement changes a visible part of the image");
+}
+
+void CheckPolyteSceneRefit(const PolyteSceneImages& cut, const PolyteSceneImages& reference,
+                           const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(cut, pixels) || !HasSize(reference, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    uint32 covered = 0;
+    uint32 lost = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        const bool shown = IsCovered(reference, pixel);
+        covered += shown ? 1u : 0u;
+        lost += shown && !IsCovered(cut, pixel) ? 1u : 0u;
+    }
+
+    printf("    scene PY after a cut: %u triangles wanted, room for %u; %u of %u pixels lost\n",
+           reference.microTriangles, run.cutMicroTriangles, lost, covered);
+    // 앞의 프레임이 센 것이 있으면 CPU가 배율을 낮춰, 다시 나누는 길을 지나지 않는다.
+    check(cut.patches == 0, "scene PY nothing was split before the camera moved at once");
+    check(covered != 0 && lost <= covered * MaxRefitLostRatio,
+          "scene PY a full displacement list is split again without losing surfaces");
 }
 
 void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,

@@ -240,15 +240,16 @@ constinit CVar<float> PolyteDicingRateVar =
 
 constinit CVar<int32> PolyteMaxPatchesVar =
     cvar::Var("render.polyte.max_patches", static_cast<int32>(PolyteSettings{}.maxPatches))
-        .Help("Most patches that Polyte displacement can hold in one pass. The list starts small "
-              "and grows up to this size (UE r.Nanite.MaxVisiblePatches).")
+        .Help("Most patches that Polyte displacement can hold in one pass. The list always has "
+              "this size; surfaces that need more are split coarser (UE "
+              "r.Nanite.MaxVisiblePatches).")
         .Range(1024, 1 << 25);
 
 constinit CVar<int32> PolyteMaxMicroTrianglesVar =
     cvar::Var("render.polyte.max_micro_triangles",
               static_cast<int32>(PolyteSettings{}.maxMicroTriangles))
-        .Help("Most triangles that Polyte displacement can make in one pass. The list starts small "
-              "and grows up to this size.")
+        .Help("Most triangles that Polyte displacement can make in one pass. The list always has "
+              "this size; surfaces that need more are split coarser.")
         .Range(1024, 1 << 28);
 
 constinit CVar<int32> PipelineHitchThresholdVar =

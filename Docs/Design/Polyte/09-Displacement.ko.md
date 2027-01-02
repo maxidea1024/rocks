@@ -89,8 +89,9 @@ view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessell
 | `PolyteTessellateClusters` | 이번 단계의 cluster 가운데 변위 섹션이 있는 것을 목록에 넣는다 |
 | `PolyteTessellateTriangles` | cluster의 변위 삼각형마다 factor를 구해 완성 patch나 나눌 patch로 보낸다 |
 | `PolyteTessellateSplit` × 3 | 나눌 patch를 나눈다 |
+| `PolyteTessellateRefitRows` | 넘쳤을 때만: 줄마다 센 수를 비운다. 이어서 Triangles와 Split을 한 번 더 한다(9.4.1절) |
 | `PolyteTessellateRows` | 줄의 시작 자리와 간접 그리기 인자를 정한다 |
-| `PolyteTessellateArgs` | 간접 dispatch(Triangles, Split, List) 앞마다 그 인자를 적는다. 마지막 것은 넣으려 한 수를 culling의 카운터(5.4.4절)에 남긴다 |
+| `PolyteTessellateArgs` | 간접 dispatch(Triangles, Split, RefitRows, List) 앞마다 그 인자를 적는다. 넘쳤는지도 여기서 본다. 마지막 것은 넣으려 한 수를 culling의 카운터(5.4.4절)에 남긴다 |
 | `PolyteTessellateList` | 작은 삼각형마다 word 하나를 줄의 구간에 적는다 |
 
 완성 patch의 작은 삼각형 수(`N²`)는 patch를 넣는 자리에서 줄에 바로 더하므로 세는 pass가 따로 없다. 목록에 자리가 없어 버린 patch는 더하지 않는다.
@@ -108,7 +109,7 @@ view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessell
 | 완성 patch | patch마다 word 다섯: 보이는 자리와 삼각형(visibility의 아래 word와 같은 꼴), 꼭짓점 셋(x 16 bit, y 16 bit, z = M − x − y), 줄 번호 20 bit와 factor 셋(4 bit씩) |
 | 작은 삼각형 | 완성 patch의 번호 26 bit와 patch 안 번호 6 bit |
 
-용량은 처음부터 `max_patches`와 `max_micro_triangles`다(PYD99, UE도 상한의 크기로 만든다). 다른 Polyte 목록처럼 작게 시작해 카운터 readback으로 키우면(PYD10), 지형이 처음 보이는 몇 프레임 동안 땅이 빠진다. 기본값이면 목록 하나에 약 68 MiB이고, 변위 머티리얼을 그리지 않는 view와 그림자는 만들지 않는다. 카운터는 Main과 Post, view와 목록 가운데 가장 큰 수를 남긴다. 쓰는 양이 상한에 가까워지면 더 성기게 나눈다(9.4.1절). 그래도 넘친 프레임은 뒤의 patch가 빠진다. 버퍼가 장치의 한도를 넘으면 patch와 작은 삼각형의 용량을 들 때까지 절반씩 줄이고 Warning을 한 번 낸다(`PlacePolyteTessellation`). 줄인 상한은 그다음 프레임부터 쓰고, 설정이 바뀌면 다시 구한다.
+용량은 처음부터 `max_patches`와 `max_micro_triangles`다(PYD99, UE도 상한의 크기로 만든다). 다른 Polyte 목록처럼 작게 시작해 카운터 readback으로 키우면(PYD10), 지형이 처음 보이는 몇 프레임 동안 땅이 빠진다. 기본값이면 목록 하나에 약 68 MiB이고, 변위 머티리얼을 그리지 않는 view와 그림자는 만들지 않는다. 카운터는 Main과 Post, view와 목록 가운데 가장 큰 수를 남긴다. 쓰는 양이 상한에 가까워지면 더 성기게 나눈다(9.4.1절). 그래도 넘친 프레임은 GPU가 다시 나눈다. 버퍼가 장치의 한도를 넘으면 patch와 작은 삼각형의 용량을 들 때까지 절반씩 줄이고 Warning을 한 번 낸다(`PlacePolyteTessellation`). 줄인 상한은 그다음 프레임부터 쓰고, 설정이 바뀌면 다시 구한다.
 
 | CVar | 기본 | 내용 |
 |---|---|---|
@@ -136,8 +137,14 @@ UE는 작은 삼각형을 compute로 래스터하지만 Rocks는 하드웨어로
 - 카운터는 몇 프레임 늦게 온다. 그래서 카운터마다 그것을 센 프레임의 배율을 함께 둔다. 이미 낮춘 배율을 늦게 온 옛 수로 또 낮추지 않는다.
 - 그림자, custom depth, 집기, 선택의 목록(`PolyteListGpu`)은 낮춘 배율을 되돌리지 않는다. 그림자 캐시는 그리는 양이 프레임마다 크게 달라, 되돌리면 다음에 많이 그릴 때 다시 넘친다. 배율을 낮추면 그림자를 다시 그린다. `render.polyte.dicing_rate`, `render.polyte.max_pixels_per_edge`, 두 상한이 바뀌면 1에서 다시 시작하고, 그 전에 센 카운터는 배율에 쓰지 않는다. 그림자 atlas의 캐시와 가상 그림자의 페이지를 모두 다시 그린다.
 - 낮출 때 Warning을 한 번 낸다. 가장 낮은 배율로도 넘치면 표면이 빠진다는 Warning을 따로 낸다.
-- 카메라가 한 번에 옮겨 간 view(`RenderViewResult::historyReset`)는 새 자리의 수를 모른다. 그래서 배율을 0.5 아래로 낮춰 시작하고(`PolyteDicingQuality::BeginCut`), 그 view를 센 첫 카운터가 오면 `그 프레임의 배율 × √(0.8 ÷ 쓴 몫)`으로 바로 맞춘다. 1을 넘지 않는다. 옮겨 가기 전에 센 수는 쓰지 않는다. 반사와 하늘빛 캡처의 면은 늘 처음 그리는 view라 보지 않는다.
-- 그림자 등의 목록은 컷을 보지 않는다. 낮춘 배율을 되돌리지 않으므로 처음 넘칠 때 한 번만 빠지고 다시 그린다.
+- 카운터가 늦으므로 처음 넘친 프레임은 이 배율이 따라가지 못한다. 카메라가 한 번에 옮겨 간 컷이 그렇다. 그래서 GPU가 그 프레임 안에서 다시 나눈다(PYD99).
+  - 나눌 때 본 patch 모두의 작은 삼각형 수를 센다. 자리가 없어 버린 patch도 센다.
+  - 첫 나누기가 끝나 patch나 작은 삼각형이 용량을 넘었으면 카운터를 비우고, factor에 `clamp(0.5 ÷ 쓴 몫, 0.125, 0.5)`를 더 곱해 처음부터 다시 나눈다(`PolyteRefitScale`). factor를 정수로 올리므로 1에 가까운 배율로는 수가 줄지 않을 수 있어 절반부터 시작한다.
+  - 넘치지 않은 프레임에는 둘째 나누기의 간접 dispatch가 모두 0이다.
+  - CPU에는 첫 나누기의 수를 남긴다. 다음 프레임부터는 CPU의 배율이 맞추므로 두 번 나누는 프레임은 readback이 늦는 몇 프레임뿐이다.
+  - view마다, 목록 묶음마다 따로 판정한다. 그래서 여러 view가 CPU의 배율 하나를 함께 써도 넘친 view만 그 프레임에 성기다.
+  - 넘침이 아주 크면(바탕 삼각형만으로 용량을 넘거나, 나눌 patch가 중간 단계에서 버려져 다 세지 못하면) 다시 나눈 것도 넘칠 수 있다. 그때는 뒤의 patch가 빠진다.
+  - Main과 Post는 저마다 나눈다. 한쪽만 다시 나눈 프레임에는 둘이 맞닿은 변의 factor가 달라 실금이 보일 수 있다.
 
 ### 9.4.2 변위가 사라진 cluster
 
@@ -181,7 +188,7 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 
 - 한 자리의 두 정점이 법선이나 UV가 다르면(딱딱한 모서리, UV 이음매) 서로 다른 쪽으로 밀린다.
 - 변위 머티리얼과 다른 머티리얼이 만나는 변. 변위 쪽이 그 변에서 `center`와 같은 값이면 붙는다.
-- 용량이 넘친 프레임. 배율(9.4.1절)이 따라잡을 때까지 몇 프레임이거나, 가장 낮은 배율로도 넘칠 때다.
+- 다시 나눠도(9.4.1절) 용량이 넘친 프레임.
 
 ## 9.8 빌드할 때 굽는 변위(`displacementMaps`)
 
@@ -263,6 +270,7 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 - 변위 식(CPU): fade, 그림자의 최소 변위, 여섯 점 껍질이 밀린 점을 모두 담는다.
 - Newton 역변환(CPU와 셰이더): 임의의 삼각형과 법선에서 `b`와 `t`가 되돌아온다.
 - 컴파일러: 핀이 비었거나 기능이 꺼지면 함수와 매크로가 없다. 켜지면 `Polyte` 판의 래스터, velocity, 그림자, 목록 셰이더가 있다. 다른 정점 입력의 셰이더는 원문이 그대로다.
+- 다시 나누기(9.4.1절): CPU 시험 `Renderer_PolyteTessellationRefitFits`는 배율 0.5에서 한 토막보다 긴 변의 작은 삼각형이 늘 절반 아래로 주는지 본다. probe는 셰이더의 배율이 CPU와 같은지 본다. 장면 PY는 물체가 카메라 뒤에 있다가 대조하는 프레임에 한 번에 나타나게 하고, 작은 삼각형의 상한을 필요한 수의 절반으로 둔다. 그 프레임에 잃은 픽셀이 2%를 넘지 않아야 한다.
 - 장면 PY의 변위 그림: 성긴 구(위도 16칸, 경도 32칸)의 위 반구를 변위 머티리얼로 그린다. 비교할 보통 메시는 같은 구의 삼각형마다 변을 여덟 토막 내고 9.2절의 식대로 CPU에서 민 것이다(`PolyteTestShape::MakeDisplaced`). 셰이더와 나누는 방법이 다르므로 변위 식, 나누기, 역변환을 모두 따로 확인한다.
   - 왼쪽 구는 마스크와 식으로 만든 높이(`M_PolyteDisplaced`), 오른쪽 구는 뒤집힌 변환, WPO, 텍스처 높이(`M_PolyteDisplacedTexture`)다. 높이는 극과 적도에서 중립이라 밀지 않는 아래 반구와 붙는다.
   - 서 있는 그림, 움직이는 그림(GBuffer와 다층 저장), 그림자, 편집(custom depth, 집기, 선택)을 대조한다. 가장자리 픽셀의 한도가 구멍도 잡는다.

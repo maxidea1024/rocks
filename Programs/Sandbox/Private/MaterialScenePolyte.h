@@ -168,6 +168,9 @@ struct PolyteSceneRun {
     float fadeDepth = 0.0f;
     // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
     bool cameraMoves = false;
+    // 0이 아니면 대조하는 프레임에만 물체가 보이고, 작은 삼각형 목록의 상한이 이 값이다. 그 앞의
+    // 프레임은 셀 것이 없어 CPU가 배율을 미리 낮추지 못한다.
+    rocks::uint32 cutMicroTriangles = 0;
 };
 
 inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
@@ -444,6 +447,8 @@ struct PolyteSceneImages {
     rocks::uint32 voxelClusters = 0;
     // 변위 표면을 나눈 patch의 수다(Polyte 9.4절).
     rocks::uint32 patches = 0;
+    // 그 patch들의 작은 삼각형 수다.
+    rocks::uint32 microTriangles = 0;
     // 그림자 atlas의 목록 하나가 나눈 patch의 수 가운데 가장 큰 것이다.
     rocks::uint32 shadowPatches = 0;
 };
@@ -489,6 +494,10 @@ void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,
 void CheckPolyteSceneFadeBoundary(const PolyteSceneImages& partial,
                                   const PolyteSceneImages& reference, const PolyteSceneRun& run,
                                   PolyteSceneCheck check) noexcept;
+// 카메라가 한 번에 옮겨 와 목록이 넘친 프레임(cut)에 빠진 표면이 없는지 본다(Polyte 9.4.1절).
+// reference는 목록이 넉넉한 같은 그림이다.
+void CheckPolyteSceneRefit(const PolyteSceneImages& cut, const PolyteSceneImages& reference,
+                           const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
 void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSceneImages& meshes,
                                   PolyteSceneCheck check) noexcept;
 

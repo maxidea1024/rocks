@@ -35,6 +35,7 @@ TraceScopeName ClustersPassName("Renderer.PolyteTessellateClusters");
 TraceScopeName ArgumentsPassName("Renderer.PolyteTessellateArgs");
 TraceScopeName TrianglesPassName("Renderer.PolyteTessellateTriangles");
 TraceScopeName SplitPassName("Renderer.PolyteTessellateSplit");
+TraceScopeName RefitRowsPassName("Renderer.PolyteTessellateRefitRows");
 TraceScopeName RowsPassName("Renderer.PolyteTessellateRows");
 TraceScopeName ListPassName("Renderer.PolyteTessellateList");
 
@@ -161,6 +162,7 @@ Result<void> PolyteTessellateGpu::Open(ShaderSet& shaders) noexcept {
                                 {&PolyteTessellateArgsComputeType, &opened.arguments},
                                 {&PolyteTessellateTrianglesComputeType, &opened.triangles},
                                 {&PolyteTessellateSplitComputeType, &opened.split},
+                                {&PolyteTessellateRefitRowsComputeType, &opened.refitRows},
                                 {&PolyteTessellateRowsComputeType, &opened.rows},
                                 {&PolyteTessellateListComputeType, &opened.list}};
     for (const Request& request : requests) {
@@ -337,13 +339,20 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
         engine_compute::IndirectGroups{clusters.rasterArguments,
                                        layout::PolyteRasterAddedDispatchOffset},
         0u, false);
-    addCounted(shaders_.triangles, polyte_tessellate::TrianglesPassName,
-               layout::PolyteTessellationArgsTriangles, false);
-    for (uint32 split = 0; split < layout::PolytePatchSplits; ++split) {
-        addCounted(shaders_.split, polyte_tessellate::SplitPassName,
-                   layout::PolyteTessellationArgsSplit, split + 1 == layout::PolytePatchSplits);
-    }
+    const auto addDicing = [&](uint32 trianglesKind) noexcept {
+        addCounted(shaders_.triangles, polyte_tessellate::TrianglesPassName, trianglesKind, false);
+        for (uint32 split = 0; split < layout::PolytePatchSplits; ++split) {
+            addCounted(shaders_.split, polyte_tessellate::SplitPassName,
+                       layout::PolyteTessellationArgsSplit, split + 1 == layout::PolytePatchSplits);
+        }
+    };
 
+    addDicing(layout::PolyteTessellationArgsTriangles);
+    // 카운터는 몇 프레임 늦게 오므로 처음 넘친 프레임은 CPU의 배율이 따라가지 못한다. 그 프레임은
+    // GPU가 더 성기게 다시 나눈다. 넘치지 않았으면 빈 dispatch다.
+    addCounted(shaders_.refitRows, polyte_tessellate::RefitRowsPassName,
+               layout::PolyteTessellationArgsRefit, false);
+    addDicing(layout::PolyteTessellationArgsRefitTriangles);
     add(shaders_.rows, drawn, WrapGroupCount(GroupsFor(rows, layout::PolyteTessellationGroupSize)),
         polyte_tessellate::RowsPassName, engine_compute::IndirectGroups{}, 0u, false);
     addCounted(shaders_.list, polyte_tessellate::ListPassName, layout::PolyteTessellationArgsList,

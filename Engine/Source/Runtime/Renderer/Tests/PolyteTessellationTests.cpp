@@ -390,6 +390,26 @@ TEST(Renderer_PolyteTessellationSplitCount) {
     CHECK(SplitCount(4096) == 8);
 }
 
+// 조금만 넘쳐도 다시 나눈 수가 용량에 들어야 한다. 배율이 1에 가까우면 factor를 올린 값이 그대로라
+// 줄지 않는다.
+TEST(Renderer_PolyteTessellationRefitFits) {
+    CHECK(RefitScale(1.0f) == 0.5f);
+    CHECK(RefitScale(2.0f) == 0.25f);
+    CHECK(RefitScale(100.0f) == 0.125f);
+    EdgeFactorView view;
+    view.nearDepth = 1.0f;
+    const Vec3 from(0.0f, 0.0f, 0.0f);
+    const Vec3 to(1.0f, 0.0f, 0.0f);
+    // 한 토막보다 긴 변은 길이가 얼마든 작은 삼각형이 절반 아래로 준다.
+    for (uint32 tenth = 11; tenth <= 400; ++tenth) {
+        view.scale = static_cast<float>(tenth) * 0.1f;
+        const uint32 before = EdgeFactor(view, from, to, 1.0f, 1.0f);
+        view.scale *= RefitScale(1.0f);
+        const uint32 after = EdgeFactor(view, from, to, 1.0f, 1.0f);
+        CHECK(after * after * 2 <= before * before);
+    }
+}
+
 TEST(Renderer_PolyteTessellationEdgeFactor) {
     EdgeFactorView view;
     view.nearDepth = 10.0f;

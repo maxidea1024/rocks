@@ -46,16 +46,6 @@ public:
         spareUpdates_ = 0;
         measures_ = false;
         helps_ = true;
-        settles_ = false;
-    }
-
-    // 카메라가 한 번에 옮겨 갔다. 새 자리의 수를 알 때까지 성기게 나누고, 다음 Update가 들 만큼
-    // 바로 되돌린다. 옮겨 가기 전에 센 수를 그 Update에 주면 안 된다.
-    void BeginCut() noexcept;
-
-    // BeginCut 뒤에 아직 Update가 없었는가다.
-    bool IsSettling() const noexcept {
-        return settles_;
     }
 
 private:
@@ -71,7 +61,6 @@ private:
     // 거짓이면 더 낮춰도 거의 줄지 않는다. 바탕 삼각형마다 patch 하나는 늘 있다.
     bool helps_ = true;
     bool raises_ = true;
-    bool settles_ = false;
 };
 
 } // namespace rocks::render

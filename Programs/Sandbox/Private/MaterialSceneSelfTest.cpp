@@ -14461,6 +14461,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 const render::PolyteStatistics statistics = gpu.PolyteStatisticsNow();
                 images.voxelClusters = statistics.culling.voxelClusters;
                 images.patches = statistics.culling.patches;
+                images.microTriangles = statistics.culling.microTriangles;
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 const uint32 binCount = PolyteSceneBinCount(run);
                 Check(drawn.polyte.candidates.Size() == (polyte ? drawnCount : 0u) &&
@@ -14659,6 +14660,16 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
             if (DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
                                 content, meshes, flatRun, true, true, removals, flat, skipped)) {
                 CheckPolyteSceneDisplacement(flat, ordinary, &Check);
+            }
+
+            PolyteSceneRun cutRun = run;
+            cutRun.cutMicroTriangles = polyte.microTriangles / 2;
+            PolyteSceneImages cut(allocator);
+            Check(cutRun.cutMicroTriangles != 0, "scene PY counts its displaced triangles");
+            if (cutRun.cutMicroTriangles != 0 &&
+                DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, meshes, cutRun, true, true, removals, cut, skipped)) {
+                CheckPolyteSceneRefit(cut, polyte, cutRun, &Check);
             }
         }
 

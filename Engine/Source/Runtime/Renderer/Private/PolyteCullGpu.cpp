@@ -558,15 +558,6 @@ Result<void> PolyteCullGpu::AddCounters(const SceneGpuFrame& frame) noexcept {
 
 void PolyteCullGpu::RestartDicing() noexcept {
     dicing_.Reset();
-    ForgetCountedDicing();
-}
-
-void PolyteCullGpu::BeginCut() noexcept {
-    dicing_.BeginCut();
-    ForgetCountedDicing();
-}
-
-void PolyteCullGpu::ForgetCountedDicing() noexcept {
     boardDicing_ = 0.0f;
     for (float& scale : ringDicing_) {
         scale = 0.0f;
@@ -628,7 +619,6 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
                   grown.capacity.material);
     }
 
-    const bool settles = usedDicing > 0.0f && dicing_.IsSettling();
     const bool lowered =
         usedDicing > 0.0f &&
         dicing_.Update(PolyteDicingDemand{counters.patches, counters.microTriangles,
@@ -644,14 +634,6 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSetti
                      "render.polyte.max_patches and render.polyte.max_micro_triangles",
                      counters.patches, counters.microTriangles, settings.maxPatches,
                      settings.maxMicroTriangles, dicing_.Scale());
-    }
-
-    if (settles && dicing_.Scale() < 1.0f) {
-        Log::Info(LogRenderer,
-                  "After the camera moved at once, displaced Polyte surfaces needed {Patches} "
-                  "patches and {Triangles} triangles at scale {Used}; they are split at scale "
-                  "{Scale}",
-                  counters.patches, counters.microTriangles, usedDicing, dicing_.Scale());
     }
 
     if (grown.dicingOverflow && dicing_.IsLowest() && !dicingOverflowReported_) {
