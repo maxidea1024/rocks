@@ -469,6 +469,91 @@ TEST(WorldSave_ChildReturnsWithItsLevel) {
     CHECK(View(world, ChildOf(world, FirstEntity)).coins == 0);
 }
 
+// 되살아나는 자식의 hook이 레벨을 내려도 아직 쓰지 않은 값과 막 쓴 값이 모두 남는다.
+TEST(WorldSave_ChildValuesSurviveUnloadInItsHook) {
+    struct Leaving {
+        bool armed = false;
+        bool asked = false;
+    };
+
+    SaveScene scene(159);
+    REQUIRE(scene.ready && scene.save != nullptr);
+    LevelBodyEncodeResult body(scene.allocator);
+    REQUIRE(scene.Author(body, &AuthorTank));
+    World& world = *scene.world;
+    Leaving leaving;
+    const HookScope hook(
+        [](WorldSaveMounted& actor, void* user) noexcept -> Result<void> {
+            Leaving& state = *static_cast<Leaving*>(user);
+            World& owner = actor.GetWorld();
+            if (Is<WorldSaveGun>(owner, actor.Handle())) {
+                // 총이 내리고 그 뒤에 조준경을 만들려 한다.
+                if (state.armed) {
+                    state.armed = false;
+                    state.asked = owner.DestroyLevel(actor.GetLevel()).IsOk();
+                    return Result<void>::Success();
+                }
+
+                return SetChild<WorldSaveSight>(owner, actor.Handle())
+                           ? Result<void>::Success()
+                           : Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            return Result<void>::Success();
+        },
+        &leaving);
+    ObjectHandle level = scene.Load(body, AssetLevel());
+    REQUIRE(!level.IsNull());
+    const ObjectHandle gun = ChildOf(world, FirstEntity);
+    REQUIRE(Change(world, gun, ChangedCoins, ChangedCharge));
+    REQUIRE(Change(world, ChildOf(world, gun), SightCoins, ChangedCharge));
+    REQUIRE(scene.Frame() && scene.Unload(level));
+
+    leaving.armed = true;
+    (void)scene.Load(body, AssetLevel());
+    REQUIRE(leaving.asked);
+    REQUIRE(scene.Frame());
+    CHECK(scene.Find(FirstEntity).IsNull());
+
+    REQUIRE(!scene.Load(body, AssetLevel()).IsNull());
+    const ObjectHandle back = ChildOf(world, FirstEntity);
+    CHECK(View(world, back).coins == ChangedCoins);
+    CHECK(View(world, ChildOf(world, back)).coins == SightCoins);
+}
+
+// 담는 동안 어느 할당이 실패해도 자식의 값은 이번 것이거나 앞에 담은 것이고, 다음에 담으면 모두
+// 이번 값이다.
+TEST(WorldSave_ChildCaptureSurvivesAllocationFailure) {
+    bool finished = false;
+    for (uint64 attempt = 1; !finished && attempt < 4000; ++attempt) {
+        SaveScene scene(160);
+        REQUIRE(scene.ready && scene.save != nullptr);
+        LevelBodyEncodeResult body(scene.allocator);
+        REQUIRE(scene.Author(body, &AuthorTank));
+        World& world = *scene.world;
+        ObjectHandle level = scene.Load(body, AssetLevel());
+        REQUIRE(!level.IsNull());
+        REQUIRE(Change(world, ChildOf(world, FirstEntity), SightCoins, ChangedCharge));
+        PlainSave save(scene.allocator);
+        REQUIRE(scene.save->Capture(world, save));
+        REQUIRE(Change(world, ChildOf(world, FirstEntity), ChangedCoins, ChangedCharge));
+
+        scene.failing.FailOnAttempt(attempt);
+        (void)scene.save->Capture(world, save);
+        finished = scene.failing.Attempts() < attempt;
+        scene.failing.DisableFailure();
+        CHECK(scene.save->SavedChildCount() == 1);
+        REQUIRE(scene.save->Capture(world, save));
+        REQUIRE(scene.Frame() && scene.Unload(level));
+        level = scene.Load(body, AssetLevel());
+        REQUIRE(!level.IsNull());
+        const MountedView view = View(world, ChildOf(world, FirstEntity));
+        CHECK(view.coins == ChangedCoins && view.charge == ChangedCharge);
+    }
+
+    CHECK(finished);
+}
+
 // 저장하지 않는 게임 Actor는 레벨과 함께 사라진다. 그 자식의 기록도 남기지 않는다. 저장하는 것의
 // 자식은 기다린다.
 TEST(WorldSave_ChildRecordsLeaveWithTheirParent) {
