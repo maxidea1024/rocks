@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumeSimulationPosition.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <Plume/PlumeUserNamespace.h>
 
@@ -877,10 +878,9 @@ void PlumeParameterStore::CopyDirty(const Binding& binding) noexcept {
 
 void PlumeParameterStore::RecomputePosition(int32 index) noexcept {
     const Parameter& parameter = parameters_[static_cast<usize>(index)];
-    const Vec3d& source = positions_[static_cast<usize>(parameter.slot)];
-    const float relative[] = {static_cast<float>(source.x - tileOrigin_.x),
-                              static_cast<float>(source.y - tileOrigin_.y),
-                              static_cast<float>(source.z - tileOrigin_.z)};
+    const Vec3 value =
+        PlumeSimulationPosition(positions_[static_cast<usize>(parameter.slot)], tileOrigin_);
+    const float relative[] = {value.x, value.y, value.z};
     platform::MemoryCopy(ValueData() + parameter.offset, relative, sizeof(relative));
 }
 

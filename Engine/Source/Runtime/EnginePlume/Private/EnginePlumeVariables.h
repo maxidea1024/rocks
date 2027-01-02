@@ -33,6 +33,8 @@ extern ROCKS_ENGINEPLUME_API CVar<bool> StaticMeshFailPortVar;
 // 호출할 때 읽는다.
 extern ROCKS_ENGINEPLUME_API CVar<int32> CollisionCpuEnabledVar;
 
+extern ROCKS_ENGINEPLUME_API CVar<bool> CollectionsPublishEveryPhaseVar;
+
 // 콘솔 영역 `plume`과 위의 CVar들을 등록한다. 모듈의 RegisterSettings가 부른다. 오류: 등록 오류
 // 그대로.
 ROCKS_ENGINEPLUME_API Result<void> Register(config::ConfigContext& context) noexcept;

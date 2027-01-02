@@ -333,10 +333,10 @@ TEST(PlumeCompiler_InputNameNewToPool) {
 }
 
 TEST(PlumeCompiler_ParameterLists) {
-    // 같은 이름을 다른 타입으로 읽으면 TypeMismatch다(열이 될 수 없는 half 타입과 섞여도 — 어느
-    // 차례든). 매개변수가 없는 시스템 스크립트는 데이터셋이 하나이고, half 타입 User 읽기는 열이 될
-    // 수 없어 uniform 그대로다. Engine.<f>.의 이미터 이름은 대소문자를 가리지 않고, 없는 이미터
-    // 이름은 매개변수가 아니다.
+    // 같은 이름을 다른 타입으로 읽으면 TypeMismatch다(half 타입과 섞여도 — 어느 차례든). half 타입
+    // User 읽기는 float 열로 넓힌 매개변수다(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.12-Pu11a2CollectionRuntime.ko.md 12.12.10절 PUD548). Engine.<f>.의 이미터 이름은
+    // 대소문자를 가리지 않고, 없는 이미터 이름은 매개변수가 아니다.
     ScriptEnv env;
     const PlumeCompiledScript mismatch = ParamCopyScript(
         env, PlumeScriptRole::SystemSpawn, {{"User.Here", "float"}, {"User.Here", "int"}},
@@ -352,8 +352,10 @@ TEST(PlumeCompiler_ParameterLists) {
         env, PlumeScriptRole::SystemSpawn, {{"Engine.DeltaTime", "float"}, {"User.H", "half"}},
         {{"System.D", "float"}, {"System.H", "half"}});
     REQUIRE(none.succeeded);
-    CHECK(none.parameters.IsEmpty());
-    CHECK(StageUniform(none, "User.H") != nullptr);
+    const PlumeCompiledParameter* widened = FindParameter(none, "User.H");
+    REQUIRE(widened != nullptr);
+    CHECK(widened->type == PlumeTypes::Half);
+    CHECK(StageUniform(none, "User.H") == nullptr);
     CHECK(ParamProgramFits(none));
 
     for (const bool halfFirst : {false, true}) {
