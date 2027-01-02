@@ -3,13 +3,17 @@
 #include "LevelCellCookTestSupport.h"
 #include "LevelStreamingTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <World/Actor.generated.h>
 #include <World/ChildActorComponent.generated.h>
 #include <World/ChildActorComponent.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <WorldTestFixtures/ChildTemplateFixture.generated.h>
 #include <WorldTestFixtures/ChildTemplateFixture.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
+#include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
 
 // 레벨에 놓은 자식 Actor의 템플릿이 저장과 쿠킹을 지나는지 보는 시험이다(Docs/Design/EngineRuntime
 // 47.12절). 자식은 저장하지 않고, 템플릿에만 나오는 에셋은 레벨의 의존으로 남아야 한다.
@@ -72,7 +76,95 @@ bool MakeTemplate(World& world, Array<ChildActorTemplatePart>& parts) noexcept {
            world.DestroyActor(turret.Value());
 }
 
+// type의 자식을 만드는 컴포넌트가 root인 Actor를 location에 놓고 그 컴포넌트를 돌려준다.
+ObjectHandle PlaceMount(DescriptorScene& scene, TypeId type, const Vec3d& location) noexcept {
+    const ObjectHandle mount =
+        scene.AddScene<ChildActorComponent>(scene.Spawn<Actor>(), location, true);
+    CHECK(Done(
+        scene.world->With<ChildActorComponent>(mount, [type](ChildActorComponent& value) noexcept {
+            return value.SetChildActorClass(ClassRef<Actor>(type)).IsOk();
+        })));
+    return mount;
+}
+
 } // namespace
+
+// 자식은 자기 스트리밍 행이 없으므로 부모의 행이 자식의 크기까지 덮는다.
+TEST(ChildActor_StreamingRowCoversChild) {
+    DescriptorScene scene("level-child-bounds");
+    REQUIRE(scene.ready);
+    const Vec3d center(100.0, 200.0, 300.0);
+    const ObjectHandle mount = PlaceMount(scene, ObjectTypeIdOf<TriggerBox>(), center);
+    REQUIRE(!scene.world->ChildActorOf(mount).IsNull());
+    REQUIRE(scene.Save());
+
+    const StreamingActorDescriptor* row = scene.RowOf(scene.world->GetOwningActor(mount));
+    REQUIRE(row != nullptr);
+    CHECK(row->spatiallyLoaded);
+    CHECK(row->boundsMin.x < center.x && row->boundsMin.y < center.y &&
+          row->boundsMin.z < center.z);
+    CHECK(row->boundsMax.x > center.x && row->boundsMax.y > center.y &&
+          row->boundsMax.z > center.z);
+}
+
+// 쿠킹이 빼는 컴포넌트의 자식은 실행 중에 없으므로 행이 덮지 않는다.
+TEST(ChildActor_StreamingRowSkipsEditorOnlyMount) {
+    DescriptorScene scene("level-child-editor-only");
+    REQUIRE(scene.ready);
+    const Vec3d center(100.0, 200.0, 300.0);
+    const ObjectHandle actor = scene.Spawn<Actor>();
+    REQUIRE(!scene.AddScene<SceneComponent>(actor, center, true).IsNull());
+    const ObjectHandle mount = scene.AddScene<world_fixture::EditorMarkerChildActor>(
+        actor, Vec3d(5000.0, 0.0, 0.0), false);
+    REQUIRE(!mount.IsNull());
+    REQUIRE(scene.world->With<ChildActorComponent>(mount, [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+    REQUIRE(!scene.world->ChildActorOf(mount).IsNull());
+    REQUIRE(scene.Save());
+
+    const StreamingActorDescriptor* row = scene.RowOf(actor);
+    REQUIRE(row != nullptr);
+    CHECK(row->boundsMin == center && row->boundsMax == center);
+}
+
+// 자식과 그 아래 객체를 가리키는 약한 참조는 다시 열면 끊기므로 저장을 막고 알린다.
+TEST(ChildActor_WeakReferenceBlocksLevelSave) {
+    DescriptorScene scene("level-child-reference");
+    REQUIRE(scene.ready);
+    const ObjectHandle mount =
+        PlaceMount(scene, ObjectTypeIdOf<TriggerBox>(), Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle child = scene.world->ChildActorOf(mount);
+    REQUIRE(!child.IsNull());
+    auto childRoot = scene.world->With<Actor>(
+        child, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(childRoot && !childRoot.Value().IsNull());
+    auto probe =
+        scene.world->AddComponent<world_fixture::ExpandedReferenceProbe>(scene.Spawn<Actor>());
+    REQUIRE(probe);
+    const auto refer = [&](ObjectHandle target) noexcept {
+        return scene.world
+            ->With<world_fixture::ExpandedReferenceProbe>(
+                probe.Value(),
+                [target](world_fixture::ExpandedReferenceProbe& value) noexcept {
+                    value.single = WeakObjectRef<Object>(target);
+                })
+            .IsOk();
+    };
+
+    const ObjectHandle targets[] = {child, childRoot.Value()};
+    for (const ObjectHandle target : targets) {
+        REQUIRE(refer(target));
+        AssetDiagnostic failure;
+        auto refused = scene.Save(&failure);
+        CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+        CHECK(failure.code == AssetDiagnosticCode::CrossLevelReference);
+    }
+
+    // 자식을 만든 컴포넌트는 저장하는 객체라 가리킬 수 있다.
+    REQUIRE(refer(mount));
+    CHECK(scene.Save());
+}
 
 TEST(ChildActorTemplate_LevelSaveAndCook) {
     DescriptorScene scene("level-child-actor");

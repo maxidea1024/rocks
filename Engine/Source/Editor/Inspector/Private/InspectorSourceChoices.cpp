@@ -408,6 +408,10 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
             continue;
         }
 
+        if (!instanced && node->classFilter && !node->classFilter->Execute(candidate)) {
+            continue;
+        }
+
         auto named = TypeDisplayName(candidate.Schema());
         if (!named) {
             return Result<void>::Failure(named.Error());

@@ -577,12 +577,11 @@ public:
 #endif
 
     // viewport에서 이 Actor의 그림을 눌렀을 때 고를 Actor다(Docs/Design/RocksStrata 42.9절 4).
-    // 기본은 자신이다. 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를
+    // 기본은 자신이고, ChildActorComponent가 만든 자식이면 가장 바깥 부모다(UE
+    // GetRootSelectionParent). 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를
     // 돌려준다. 자신이 아니면 눌린 component는 전하지 않는다. 없어진 Actor를 돌려주면 아무것도
     // 고르지 않는다.
-    virtual ObjectHandle PickTarget() const noexcept {
-        return Handle();
-    }
+    virtual ObjectHandle PickTarget() const noexcept;
 #endif
 
     // 이 클래스가 공간 로드(가까울 때만 읽기)를 받는지다(UE CanChangeIsSpatiallyLoadedFlag —

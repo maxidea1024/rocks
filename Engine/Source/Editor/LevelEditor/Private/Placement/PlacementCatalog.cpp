@@ -3,6 +3,7 @@
 #include "../LevelEditorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/WorldEditing/ActorTypes.h>
 #include <EditorFramework/Style/BasicShapes.h>
 #include <EditorFramework/Style/ClassIcons.h>
 #include <Localization/TextSort.h>
@@ -37,30 +38,6 @@ constexpr StringView PlacementShapeActorType = "StaticMeshActor";
 
 StringView PlacementToolName(const TypeSchema& schema) noexcept {
     return StringView(schema.toolName.Data(), schema.toolName.Size());
-}
-
-// 고를 수 있는 배치 타입인지다(36.3절 14 — Actor 파생 클래스, Abstract·Deprecated·NotPlaceable
-// 아님, allowHidden이 거짓이면 HiddenInPicker도 아님).
-bool IsPlaceableActorType(const TypeLease& lease, bool allowHidden) noexcept {
-    if (lease.Kind() != TypeKind::Class || !lease.IsA(ObjectTypeIdOf<Actor>())) {
-        return false;
-    }
-
-    const TypeSchema& schema = lease.Schema();
-    if (HasFlag(schema.flags, TypeFlags::Abstract) ||
-        HasFlag(schema.flags, TypeFlags::Deprecated)) {
-        return false;
-    }
-
-    if (schema.editor == nullptr) {
-        return true;
-    }
-
-    if (HasFlag(schema.editor->flags, TypeEditFlags::NotPlaceable)) {
-        return false;
-    }
-
-    return allowHidden || !HasFlag(schema.editor->flags, TypeEditFlags::HiddenInPicker);
 }
 
 // 항목 순서다: 보이는 이름(화면 언어 순 — UE도 CompareTo다) → TypeId.
@@ -154,7 +131,7 @@ Result<void> PlacementCatalog::AppendNamed(StringView name, Array<PlacementItem>
         return Result<void>::Failure(lease.Error());
     }
 
-    if (!lease || !IsPlaceableActorType(lease.Value(), true)) {
+    if (!lease || !IsPlaceableActorType(lease.Value(), HiddenActorTypes::Included)) {
         if (NoteLeftOut(name)) {
             Log::Info(LogLevelEditor,
                       "The placement entry '{Type}' is not a registered placeable actor type; it "
@@ -186,7 +163,7 @@ Result<void> PlacementCatalog::AppendShape(StringView path, Array<PlacementItem>
     }
 
     // 놓을 타입이 없으면 도형 전체가 빠진다(Info는 타입 이름으로 한 번 — 36.3절 14).
-    if (!lease || !IsPlaceableActorType(lease.Value(), true)) {
+    if (!lease || !IsPlaceableActorType(lease.Value(), HiddenActorTypes::Included)) {
         if (NoteLeftOut(PlacementShapeActorType)) {
             Log::Info(LogLevelEditor,
                       "The placement entry '{Type}' is not a registered placeable actor type; it "
@@ -237,7 +214,7 @@ Result<void> PlacementCatalog::AppendAsset(StringView name, Array<PlacementItem>
         return Result<void>::Failure(lease.Error());
     }
 
-    if (!lease || !IsPlaceableActorType(lease.Value(), true)) {
+    if (!lease || !IsPlaceableActorType(lease.Value(), HiddenActorTypes::Included)) {
         if (NoteLeftOut(name)) {
             Log::Info(LogLevelEditor,
                       "The placement entry '{Asset}' makes an actor that cannot be placed; it is "
@@ -280,7 +257,7 @@ Result<void> PlacementCatalog::AppendDerived(TypeId base, Array<PlacementItem>& 
             return Result<void>::Failure(lease.Error());
         }
 
-        if (!lease.Value().IsA(base) || !IsPlaceableActorType(lease.Value(), false)) {
+        if (!lease.Value().IsA(base) || !IsPlaceableActorType(lease.Value())) {
             continue;
         }
 
