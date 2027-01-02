@@ -124,6 +124,7 @@ NavIndexedElement MakeElement(const PrimitiveComponent& primitive, NavElementKin
     if (range.instancedEnd != range.firstInstanced) {
         element.instanced = geometry.instancedSurfaces[range.firstInstanced];
         element.bounds = element.instanced->bounds;
+        element.hasContent = true;
         return element;
     }
 
@@ -167,6 +168,7 @@ NavIndexedElement MakeElement(const PrimitiveComponent& primitive, NavElementKin
         return element;
     }
 
+    element.hasContent = true;
     element.bounds = world;
     element.localBounds = local;
     element.hasLocalBounds = localValid && local.IsValid();

@@ -1375,8 +1375,8 @@ TEST(NavLevelAttach_ModifiersOnlyAdoptionWindowCloses) {
 }
 
 TEST(NavLevelAttach_ModifiersOnlyBuildsEmptySavedTiles) {
-    // 저장 때 구멍이 덮어 tile이 없던 레벨 경계 좌표도 다시 짓는다(5.5절 NV5d 리뷰 M-2). 새 tile은
-    // 데이터 tile 수만큼 잡은 자리를 키운다.
+    // 저장 때 구멍이 덮어 tile이 없던 좌표도 표면으로 다시 짓는다(14.4절). 그 좌표의 자리도 붙일
+    // 때 잡아 둔다.
     const Array<uint8> holed = LevelData(WideBox, [](AttachFixture& f) noexcept {
         return f.AddWideFloor() && !f.AddHole(Vec3d::Zero(), {}, WideHoleScale).IsNull();
     });
@@ -1412,8 +1412,7 @@ TEST(NavLevelAttach_ModifiersOnlyBuildsEmptySavedTiles) {
     }
 
     CHECK(navigation.PendingTileCount() == 0u);
-    // 새 tile이 데이터 자리(데이터 tile 수 × 여유)를 넘으므로 자리를 키웠다.
-    CHECK(navMesh.TileCount() > poolBefore);
+    CHECK(navMesh.TilePoolSize() == poolBefore);
     CHECK(navMesh.TileCount() > tilesBefore);
     CHECK(ProjectsSmall(navigation, FarPoint));
 

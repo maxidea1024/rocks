@@ -19,9 +19,14 @@ const Vec3d FlatHole(33.0, 33.0, 0.5);
 constexpr double RaisedFloor = 200.0;
 const Vec3d RaisedPoint(0.0, 0.0, RaisedFloor);
 
-bool AddFloorAt(AttachFixture& fixture, double height, ObjectHandle level = {}) noexcept {
+// height에 윗면이 있는 넓은 바닥과 경계 volume이다.
+bool AddFloorAt(AttachFixture& fixture, double height) noexcept {
     return fixture.AddBox(Vec3d(0.0, 0.0, height - SlabHalfZ),
-                          Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ), level);
+                          Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ)) &&
+           fixture.world
+               ->SpawnActor<NavMeshBoundsVolume>(
+                   SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), WideVolumeScale)))
+               .IsOk();
 }
 
 Array<uint8> FloorData(double height, StringView layer = {}) noexcept {
@@ -40,7 +45,11 @@ Array<uint8> DamagedFloorData() noexcept {
     // World가 쥔 navmesh를 시험이 고친다. 그 World는 더 쓰지 않는다.
     auto& navMesh = const_cast<NavMesh&>(source.Navigation().AgentNavMesh(0));
     NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
-    bool made = state != nullptr && !state->surfaces.IsEmpty();
+    if (state == nullptr || state->surfaces.IsEmpty()) {
+        return none;
+    }
+
+    bool made = true;
     for (auto [key, surface] : state->surfaces) {
         auto damaged = SharedPtr<navigation::NavTileSurface>::TryMake(NavigationAllocator());
         made = made && damaged && damaged.Value()->packed.TryPushBack(uint8{0x5a}).IsOk();
