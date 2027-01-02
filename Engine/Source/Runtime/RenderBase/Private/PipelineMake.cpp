@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
+#include <RenderBase/ComputePipelineState.h>
 #include <RenderBase/PipelineCreationLog.h>
 #include <RenderBase/PipelineCreationTimer.h>
 
@@ -24,7 +25,12 @@ Result<graphics::PipelineHandle> Create(graphics::Device& device, const Pipeline
 
     if (work.compute != nullptr) {
         shaderFailed = false;
-        graphics::ComputePipelineDesc desc = work.compute->state;
+        graphics::ComputePipelineDesc desc;
+        if (auto filled = FillComputeState(*work.Set().BindingLayout(work.Entry()), desc);
+            !filled) {
+            return Outcome::Failure(filled.Error());
+        }
+
         desc.computeShader = first.Value();
         desc.compile = &context;
         return device.CreateComputePipeline(desc);
