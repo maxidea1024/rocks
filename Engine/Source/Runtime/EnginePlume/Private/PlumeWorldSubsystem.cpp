@@ -567,23 +567,23 @@ Result<void> PlumeWorldSubsystem::ApplyEffectCollections(EffectRecord& record) n
     }
 
     Array<SharedPtr<PlumeCollectionStore>> stores(allocator_);
-    auto resolved = ResolveOwnerCollections(*record.data, record.owner, stores);
-    Result<void> set = Result<void>::Success();
-    if (!resolved) {
-        set = resolved;
-    } else {
-        set = record.instance->SetCollections(stores.View());
+    ErrorCode error = ErrorCode::None;
+    if (auto resolved = ResolveOwnerCollections(*record.data, record.owner, stores); !resolved) {
+        error = resolved.Error();
+    } else if (auto set = record.instance->SetCollections(stores.View()); !set) {
+        error = set.Error();
     }
 
-    if (!set) {
-        Log::Error(LogEnginePlume,
-                   "Plume system {System} effect could not rebind its parameter collections "
-                   "({Error}); the effect completes",
-                   record.data->name.View(), ErrorCodeName(set.Error()));
-        record.instance->Deactivate(true);
+    if (error == ErrorCode::None) {
+        return Result<void>::Success();
     }
 
-    return set;
+    Log::Error(LogEnginePlume,
+               "Plume system {System} effect could not rebind its parameter collections "
+               "({Error}); the effect completes",
+               record.data->name.View(), ErrorCodeName(error));
+    record.instance->Deactivate(true);
+    return Result<void>::Failure(error);
 }
 
 Result<void> PlumeWorldSubsystem::RebindEffectCollections(PlumeEffectHandle effect) noexcept {

@@ -55,10 +55,10 @@ public:
 private:
     friend class PlumeCollectionSubsystem;
 
-    SharedPtr<PlumeCollectionStore> store_;
-    AssetId collection_{};
-    AssetId seed_{};
-    World* world_ = nullptr;
+    ROCKS_NATIVE() SharedPtr<PlumeCollectionStore> store_;
+    ROCKS_NATIVE() AssetId collection_{};
+    ROCKS_NATIVE() AssetId seed_{};
+    ROCKS_NATIVE() World* world_ = nullptr;
 };
 
 } // namespace rocks

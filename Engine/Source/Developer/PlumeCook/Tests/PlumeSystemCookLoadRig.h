@@ -557,7 +557,8 @@ private:
 struct CookLoadRig {
     CookLoadRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), io(allocator), worker(allocator) {
+          files(allocator), paths(allocator), io(allocator), worker(allocator),
+          extraLows(allocator), extraFiles(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
@@ -702,6 +703,13 @@ struct CookLoadRig {
              !AddFile(LoadCollisionNumbersLow,
                       LoadCookedCollisionSystem(allocator, LoadCollisionNumbersLow, true)))) {
             return false;
+        }
+
+        // 시험이 더 넣은 패키지다(id 오름차순 — 위 패키지보다 큰 id).
+        for (usize index = 0; index < extraLows.Size(); ++index) {
+            if (!AddFile(extraLows[index], Move(extraFiles[index]))) {
+                return false;
+            }
         }
 
         FillManifestHeader(manifest);
@@ -996,6 +1004,9 @@ struct CookLoadRig {
     // StartWorld 전에 고른다: World에 PhysicsWorldSubsystem을 넣는가와 더할 시험 Subsystem이다.
     bool physics = false;
     Optional<WorldSubsystemType> extraSubsystem;
+    // StartAssets 전에 고른다: 더 쓸 쿠킹 패키지(id 아래 값과 byte — 컬렉션 로드 시험, 12.12.12절).
+    Array<uint64> extraLows;
+    Array<Array<uint8>> extraFiles;
 };
 
 // 슬롯 0 이미터 입자 중 float 속성 name이 value인 수다.
