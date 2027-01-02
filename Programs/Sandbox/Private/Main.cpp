@@ -69,6 +69,9 @@
 //                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
 //                                  --debug-text는 시험용으로 기본 맵의 정육면체 꼭짓점에 디버그
 //                                  글자를 띄운다(HUD가 있어야 보인다 — EngineRuntime 45.10절)
+//                                  --screen-canvas는 시험용으로 기본 맵의 화면에 글자와 도형을 바로
+//                                  그린다(HUD가 있어야 보인다 — ScreenCanvas 9장). 그림은
+//                                  TestContent 쿠킹이 있어야 보인다(--sky hdri)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --log-input은 시험용으로 게임 스레드에 온 입력 이벤트를 하나씩
@@ -289,6 +292,7 @@ int Usage() noexcept {
             "[--conversation=dialogue|chat|subtitles] [--hud-only] "
             "[--world-panel] [--press-world-panel] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... [--debug-text] "
+            "[--screen-canvas] "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
             "[--preview-placement x y z pitch yaw roll scale] "
@@ -655,6 +659,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.ignoreInput = true;
         } else if (Is(argument, "--debug-text")) {
             options.debugText = true;
+        } else if (Is(argument, "--screen-canvas")) {
+            options.screenCanvas = true;
         } else if (Is(argument, "--hud")) {
             options.hud = true;
         } else if (Is(argument, "--world-panel")) {

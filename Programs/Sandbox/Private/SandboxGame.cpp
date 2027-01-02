@@ -7,6 +7,7 @@
 #include "SandboxSpawn.h"
 #include "SandboxTestAssets.h"
 #include "SandboxWorldPanel.h"
+#include "ScreenCanvasSample.h"
 #include "SkyCarrierHud.h"
 #include "SkyCarrierMotion.h"
 #include "SkyCarrierRadio.h"
@@ -488,6 +489,13 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
         DrawSandboxDebugText(world, cube.translation);
     }
 
+    if (game.screenCanvas) {
+        constexpr double CubeHalfSize = 50.0;
+        if (auto sample = SpawnScreenCanvasSample(world, cube.translation, CubeHalfSize); !sample) {
+            return sample;
+        }
+    }
+
     if (game.worldPanel != nullptr) {
         auto panel = SpawnSandboxWorldPanel(world);
         if (!panel) {
@@ -613,6 +621,11 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     auto roomTour = RegisterNativeClass<LightingRoomTourCamera>(types);
     if (!roomTour) {
         return Result<void>::Failure(roomTour.Error());
+    }
+
+    auto canvasSample = RegisterNativeClass<ScreenCanvasSample>(types);
+    if (!canvasSample) {
+        return Result<void>::Failure(canvasSample.Error());
     }
 
     // 월드 글자 장면의 세는 글자다.
