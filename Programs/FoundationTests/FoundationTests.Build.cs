@@ -826,8 +826,9 @@ public abstract class TestsModule : ModuleRules
         // The PU8g5c CollisionQuery cook tests run cooked systems in a physics World (PhysicsWorldSubsystem — Docs/Design/Plume/09-DataPorts/
         // 09.22-Pu8g5CollisionQueryPort.ko.md section 9.22.8). The PU6d3 static switch generator tests compile material variants with the material cook
         // test support (MaterialVariantSceneTestSupport.h through MaterialCookProcessorTestSupport.h: MeshTools, RendererShaders, UiRender — Docs/Design/
-        // Plume/24-Revisions/24.183-Pu6d3StaticSwitchMaterial.ko.md).
-        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration", "Physics", "MeshTools", "RendererShaders", "UiRender"],
+        // Plume/24-Revisions/24.183-Pu6d3StaticSwitchMaterial.ko.md). The effect channel script tests (PU11b1) run Sparks scripts in a
+        // ScriptWorld session with the script world test support.
+        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "ScriptWorld", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration", "Physics", "MeshTools", "RendererShaders", "UiRender"],
         // The Plume tools tests make mesh renderers and static meshes in an editor package with the asset test rig and count the flipbook
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
