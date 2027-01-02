@@ -292,6 +292,16 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureSampleRateShading));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureCompute));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureWaveOperations));
+    // wave 연산은 D3D12와 Vulkan이 장치 요구로 보장하고, 크기를 32로 고정하는 것은 장치마다 다르다
+    // (Docs/Design/Polyte 13.6절).
+    constexpr uint32 WaveFeatures = ShaderFeatureWaveOperations | ShaderFeatureWaveSize32;
+    CHECK((d3d12->features & WaveFeatures) == WaveFeatures);
+    CHECK((vulkan->features & WaveFeatures) == WaveFeatures);
+    CHECK((vulkan->deviceRequirements & DeviceRequiresVulkanSubgroupOperations) != 0);
+    CHECK((d3d11->features & WaveFeatures) == 0);
+    CHECK((pc->features & WaveFeatures) == 0);
+    CHECK((android->features & WaveFeatures) == 0);
+    CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureWaveSize32));
 }
 
 TEST(ShaderFormat_MetalUsesSystemMetalTools) {

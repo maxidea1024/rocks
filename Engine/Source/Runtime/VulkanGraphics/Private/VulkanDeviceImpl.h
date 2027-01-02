@@ -1213,6 +1213,8 @@ private:
     bool sync2_ = false;
     bool rayTracingPipeline_ = false;
     bool rayQuery_ = false;
+    // VK_EXT_subgroup_size_control과 그 기능 둘(subgroupSizeControl·computeFullSubgroups)을 켰다.
+    bool subgroupSizeControl_ = false;
     // maxMemoryAllocationSize(1.1 maintenance3)다.
     uint64 maxAllocationBytes_ = 0;
     DeviceCaps caps_;

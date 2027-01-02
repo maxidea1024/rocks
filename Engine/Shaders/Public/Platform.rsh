@@ -33,6 +33,9 @@
 // - RocksDebugBuffer: 개발 전용 PS job에서 정의 조립이 ROCKS_DEBUG_BUFFER = 1을 넣으면 예약 위치의
 //   RWByteAddressBuffer로 선언된다(7.2절 12항, 16.1절 SSD34 — D3D12 register(u0, space999), SPIR-V
 //   형식 set 3·binding 0). 진단 버퍼 기능이 없는 형식(D3D11·GLES)에서는 오류다.
+// - ROCKS_WAVE_SIZE_32: 웨이브 크기를 32로 고정하는 CS 엔트리의 attribute다. 셰이더 타입이 요구 기능에
+//   ShaderFeatureWaveSize32를 적었을 때만 있다(정의 조립의 ROCKS_REQUIRES_WAVE_SIZE_32). D3D12는
+//   [WaveSize(32)]이고, Vulkan은 SPIR-V에 크기를 적을 수 없어 빈 것이다(장치가 파이프라인을 만들 때 정한다).
 //
 // 사용 예:
 //   ROCKS_IMAGE_FORMAT(rgba8) RWTexture2D<float4> Output;
@@ -88,6 +91,16 @@
 #define ROCKS_ROOT_CONSTANTS(Type, Name) ConstantBuffer<Type> Name : register(b0, space3)
 #else
 #define ROCKS_ROOT_CONSTANTS(Type, Name) cbuffer Name##RootConstants : register(b13) { Type Name; }
+#endif
+
+#if defined(ROCKS_REQUIRES_WAVE_SIZE_32)
+#if defined(ROCKS_BACKEND_D3D12)
+#define ROCKS_WAVE_SIZE_32 [WaveSize(32)]
+#elif defined(ROCKS_BACKEND_VULKAN)
+#define ROCKS_WAVE_SIZE_32
+#else
+#error "ROCKS_REQUIRES_WAVE_SIZE_32 is for D3D12 and Vulkan only"
+#endif
 #endif
 
 #if defined(ROCKS_DEBUG_BUFFER)

@@ -442,6 +442,25 @@ TEST(ShaderSet_RayQueryNeedsTheDeviceFeature) {
     CHECK(device.CreatedShaders() == 0);
 }
 
+// wave 크기 32를 고정하는 셰이더는 그 크기를 쓸 수 없는 장치에서 Unsupported다(Docs/Design/Polyte
+// 13.6절).
+TEST(ShaderSet_WaveSizeNeedsTheDeviceFeature) {
+    Registry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(Allocator_());
+    LibraryOptions options;
+    options.pixelRuntimeFeatures = ShaderFeatureWaveSize32;
+    ShaderSet set(SetDesc(device, types));
+    REQUIRE(OpenWith(set, types, options));
+    REQUIRE(!device.Caps().features.waveSize32);
+    auto pixel = set.FindEntry(SetPixelName.hash);
+    REQUIRE(pixel);
+    CHECK(!set.EntryFeaturesSupported(pixel.Value()));
+    CHECK(set.DeviceShader(pixel.Value()).Error() == ErrorCode::Unsupported);
+    device.MutableCaps().features.waveSize32 = true;
+    CHECK(set.EntryFeaturesSupported(pixel.Value()));
+}
+
 TEST(ShaderSet_ProviderPathWaitsThenChecks) {
     Registry types;
     REQUIRE(types.registered);

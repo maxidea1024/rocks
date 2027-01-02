@@ -269,6 +269,12 @@ struct DeviceFeatures {
     uint8 rayTracingTier = 0;
     bool rayTracingPipeline = false;
     bool rayQuery = false;
+    // compute 셰이더의 wave 크기를 32로 고정할 수 있는가(ShaderFeatureWaveSize32 —
+    // Docs/Design/Polyte 13.6절). D3D12는 OPTIONS1의 WaveOps와 lane 수의 범위가 32를 담는지(Shader
+    // Model 6.6), Vulkan은 VK_EXT_subgroup_size_control의
+    // subgroupSizeControl·computeFullSubgroups와 compute 단계의 크기 범위다. 다른 backend는
+    // 거짓이다.
+    bool waveSize32 = false;
     // 장치가 받는 최고 셰이더 모델(major × 10 + minor, 예: 66)이다. D3D12는
     // D3D12_FEATURE_SHADER_MODEL, D3D11은 FL 11.0의 50이다. Vulkan·OpenGL ES는 0이다(SPIR-V·ESSL
     // 버전은 형식 정의가 정한다).

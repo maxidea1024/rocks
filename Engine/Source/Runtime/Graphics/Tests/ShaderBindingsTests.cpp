@@ -107,6 +107,24 @@ TEST(ShaderBindings_DeviceShaderCodeChecksKindStageAndHeader) {
     broken.bindingLayout = Span<const uint8>(vertex.bytes.Data(), vertex.bytes.Size() - 1);
     CHECK(!DeviceShaderCode(Allocator_()).Load(broken, ShaderCodeKind::Dxil, &reason));
 
+    // wave 크기는 compute에서 32만 정할 수 있다(Docs/Design/Polyte 13.6절).
+    Stage compute(shader::ShaderStageCompute);
+    REQUIRE(compute.Load(ShaderStage::Compute));
+    CHECK(compute.code.WaveSize() == 0);
+    ShaderCodeDesc wave = desc;
+    wave.stage = ShaderStage::Compute;
+    wave.bindingLayout = compute.bytes.View();
+    wave.waveSize = RequiredWaveSize;
+    DeviceShaderCode sized(Allocator_());
+    REQUIRE(sized.Load(wave, ShaderCodeKind::Dxil, &reason));
+    CHECK(sized.WaveSize() == RequiredWaveSize);
+    wave.waveSize = 16;
+    CHECK(!DeviceShaderCode(Allocator_()).Load(wave, ShaderCodeKind::Dxil, &reason));
+    CHECK(strstr(reason, "wave size") != nullptr);
+    ShaderCodeDesc sizedVertex = desc;
+    sizedVertex.waveSize = RequiredWaveSize;
+    CHECK(!DeviceShaderCode(Allocator_()).Load(sizedVertex, ShaderCodeKind::Dxil, &reason));
+
     // 테이블: 만들기·찾기·Retire 뒤 stale.
     DeviceShaderTable table(Allocator_());
     auto handle = table.Create(desc, ShaderCodeKind::Dxil, &reason);

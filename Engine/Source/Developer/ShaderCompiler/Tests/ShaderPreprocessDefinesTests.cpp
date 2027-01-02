@@ -116,6 +116,32 @@ constexpr char PlatformProbe[] = "ROCKS_IMAGE_FORMAT(rgba8) RWTexture2D<float4> 
 
 } // namespace
 
+// wave 크기 32는 요구한 job에서만 정의가 생긴다(Docs/Design/Polyte 13.6절). 형식에 그 기능이 없으면
+// 생기지 않는다.
+TEST(ShaderPreprocessDefines_WaveSizeNeedsTheRequirement) {
+    ShaderFormatDefinition d3d12;
+    ShaderFormatDefinition d3d11;
+    ShaderFormatDefinition vulkan;
+    REQUIRE(LoadFormat("D3D12_SM6", d3d12));
+    REQUIRE(LoadFormat("D3D11_SM5", d3d11));
+    REQUIRE(LoadFormat("VULKAN_SM5", vulkan));
+    ShaderDefineSet set(TestAllocator());
+    ShaderJobTraits traits;
+    traits.requiredFeatures =
+        ShaderFeatureCompute | ShaderFeatureWaveOperations | ShaderFeatureWaveSize32;
+    const StringView name = "ROCKS_REQUIRES_WAVE_SIZE_32";
+    bool found = false;
+    REQUIRE(BuildShaderPreprocessDefines(d3d12, ShaderStageCompute, true, {}, traits, set));
+    CHECK(set.Find(name, found) == StringView("1") && found);
+    REQUIRE(BuildShaderPreprocessDefines(vulkan, ShaderStageCompute, true, {}, traits, set));
+    CHECK(set.Find(name, found) == StringView("1") && found);
+    REQUIRE(BuildShaderPreprocessDefines(d3d11, ShaderStageCompute, true, {}, traits, set));
+    CHECK(set.Find(name, found).IsEmpty() && !found);
+    traits.requiredFeatures = ShaderFeatureCompute | ShaderFeatureWaveOperations;
+    REQUIRE(BuildShaderPreprocessDefines(d3d12, ShaderStageCompute, true, {}, traits, set));
+    CHECK(set.Find(name, found).IsEmpty() && !found);
+}
+
 TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
     ShaderFormatDefinition d3d12;
     ShaderFormatDefinition d3d11;
@@ -145,6 +171,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_FEATURE_TYPED_UAV_LOAD", "1"},
         {"ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT", "1"},
         {"ROCKS_FEATURE_WAVE_OPERATIONS", "1"},
+        {"ROCKS_FEATURE_WAVE_SIZE_32", "1"},
         {"ROCKS_FORMAT_D3D12_SM6", "1"},
         {"ROCKS_HLSL2021", "1"},
         {"ROCKS_PIXEL_SHADER", "1"},
@@ -173,6 +200,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_FEATURE_TYPED_UAV_LOAD", "0"},
         {"ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT", "1"},
         {"ROCKS_FEATURE_WAVE_OPERATIONS", "0"},
+        {"ROCKS_FEATURE_WAVE_SIZE_32", "0"},
         {"ROCKS_FORMAT_D3D11_SM5", "1"},
         {"ROCKS_HLSL2021", "1"},
         {"ROCKS_PLATFORM_CONSOLE", "0"},
@@ -204,7 +232,8 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_FEATURE_SAMPLE_RATE_SHADING", "1"},
         {"ROCKS_FEATURE_TYPED_UAV_LOAD", "0"},
         {"ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT", "1"},
-        {"ROCKS_FEATURE_WAVE_OPERATIONS", "0"},
+        {"ROCKS_FEATURE_WAVE_OPERATIONS", "1"},
+        {"ROCKS_FEATURE_WAVE_SIZE_32", "1"},
         {"ROCKS_FORMAT_VULKAN_SM5", "1"},
         {"ROCKS_HLSL2021", "0"},
         {"ROCKS_PLATFORM_CONSOLE", "0"},

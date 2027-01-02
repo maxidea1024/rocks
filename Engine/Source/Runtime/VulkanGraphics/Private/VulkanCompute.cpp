@@ -60,6 +60,16 @@ VulkanDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     info.stage.pName = entry;
     info.layout = record.layout;
+    // wave 크기는 SPIR-V에 없으므로 여기서 정한다(UE VulkanPipeline.cpp:3043). 그룹을 꽉 찬
+    // subgroup으로 나누게도 한다. 그래야 32개짜리 그룹이 wave 하나다(Docs/Design/Polyte 13.6절).
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupSize = {};
+    subgroupSize.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO;
+    subgroupSize.requiredSubgroupSize = shader->WaveSize();
+    if (shader->WaveSize() != 0) {
+        info.stage.pNext = &subgroupSize;
+        info.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+    }
+
     const char* step = "vkCreateShaderModule";
     VkResult result = VK_SUCCESS;
     {

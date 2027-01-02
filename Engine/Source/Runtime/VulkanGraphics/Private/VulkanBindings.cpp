@@ -15,9 +15,17 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     // maxMemoryAllocationSize는 1.1 core maintenance3 속성이다.
     VkPhysicalDeviceMaintenance3Properties maintenance3 = {};
     maintenance3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES;
+    // subgroup 속성은 1.1 core다. 크기의 범위는 확장이 있을 때만 묻는다.
+    VkPhysicalDeviceSubgroupProperties subgroup = {};
+    subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    subgroup.pNext = &maintenance3;
+    VkPhysicalDeviceSubgroupSizeControlProperties subgroupSize = {};
+    subgroupSize.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
+    subgroupSize.pNext = &subgroup;
     VkPhysicalDeviceProperties2 properties2 = {};
     properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-    properties2.pNext = &maintenance3;
+    properties2.pNext =
+        subgroupSizeControl_ ? static_cast<void*>(&subgroupSize) : static_cast<void*>(&subgroup);
     functions_.vkGetPhysicalDeviceProperties2(physical_, &properties2);
     maxAllocationBytes_ = maintenance3.maxMemoryAllocationSize;
 
@@ -91,6 +99,13 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     features.transientHeaps = true;
     features.rayTracingPipeline = rayTracingPipeline_;
     features.rayQuery = rayQuery_;
+    // 크기 32인 그룹이 subgroup 하나가 되려면 크기의 범위가 32를 담고 compute 단계에서 정할 수
+    // 있어야 한다.
+    features.waveSize32 =
+        subgroupSizeControl_ &&
+        (subgroupSize.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
+        subgroupSize.minSubgroupSize <= RequiredWaveSize &&
+        subgroupSize.maxSubgroupSize >= RequiredWaveSize;
     features.indirectFirstInstance = enabledFeatures_.drawIndirectFirstInstance == VK_TRUE;
     features.multiDrawIndirect = enabledFeatures_.multiDrawIndirect == VK_TRUE;
     features.textureCubeArray = enabledFeatures_.imageCubeArray == VK_TRUE;
@@ -115,12 +130,27 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     features.shaderModel = 0;
     // 형식 장치 요구 비트다(DeviceFeatures::shaderDeviceRequirements — Info().apiVersion과 같은
     // 실효 판).
+    constexpr VkSubgroupFeatureFlags SubgroupOperations =
+        VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_VOTE_BIT |
+        VK_SUBGROUP_FEATURE_ARITHMETIC_BIT | VK_SUBGROUP_FEATURE_BALLOT_BIT |
+        VK_SUBGROUP_FEATURE_SHUFFLE_BIT;
+    // 픽셀 단계에서는 가상 그림자의 mask가 투표 연산을 쓴다(VirtualShadowRays.rsh).
+    constexpr VkShaderStageFlags SubgroupStages =
+        VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    const bool subgroupOperations =
+        (subgroup.supportedOperations & SubgroupOperations) == SubgroupOperations &&
+        (subgroup.supportedStages & SubgroupStages) == SubgroupStages;
     const uint32 apiVersion =
         properties_.apiVersion < RequestedApiVersion ? properties_.apiVersion : RequestedApiVersion;
     features.shaderDeviceRequirements =
         (apiVersion >= VK_API_VERSION_1_1 ? shader::DeviceRequiresVulkan1_1 : 0u) |
         (features.dualSourceBlend ? shader::DeviceRequiresVulkanDualSrcBlend : 0u) |
-        (features.pixelStores ? shader::DeviceRequiresVulkanFragmentStores : 0u);
+        (features.pixelStores ? shader::DeviceRequiresVulkanFragmentStores : 0u) |
+        (subgroupOperations ? shader::DeviceRequiresVulkanSubgroupOperations : 0u);
+    Log::Info(LogGraphicsVulkan,
+              "Vulkan subgroups: size {Size}, operations for shaders {Operations}, fixed size 32 "
+              "{WaveSize32}",
+              subgroup.subgroupSize, subgroupOperations, features.waveSize32);
 }
 
 const DeviceCaps& VulkanDevice::Caps() const noexcept {

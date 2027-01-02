@@ -30,13 +30,18 @@ public:
 
     // desc를 검사해 복사·decode한다. 실패(InvalidArgument, reason에 영어 이유): 종류가 expected가
     // 아님, 코드가 비었거나 Spirv가 4 byte 배수가 아님, layout이 손상되었거나 단계가 desc.stage와
-    // 다름, Essl인데 GLES 헤더가 없거나 손상·단계 불일치, Essl이 아닌데 헤더가 있음. 할당 실패는
-    // OutOfMemory다.
+    // 다름, Essl인데 GLES 헤더가 없거나 손상·단계 불일치, Essl이 아닌데 헤더가 있음, waveSize가
+    // 0이나 RequiredWaveSize가 아니거나 compute가 아닌데 0이 아님. 할당 실패는 OutOfMemory다.
     Result<void> Load(const ShaderCodeDesc& desc, ShaderCodeKind expected,
                       const char** reason) noexcept;
 
     ShaderStage Stage() const noexcept {
         return stage_;
+    }
+
+    // 셰이더가 정한 wave 크기다(ShaderCodeDesc::waveSize). 0이면 정하지 않았다.
+    uint32 WaveSize() const noexcept {
+        return waveSize_;
     }
 
     Span<const uint8> Code() const noexcept {
@@ -54,6 +59,7 @@ public:
 
 private:
     ShaderStage stage_ = ShaderStage::Vertex;
+    uint32 waveSize_ = 0;
     Array<uint8> code_;
     Array<uint8> layoutBytes_;
     Array<uint8> headerBytes_;

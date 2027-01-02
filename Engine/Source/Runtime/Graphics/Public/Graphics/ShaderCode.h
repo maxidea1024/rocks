@@ -49,6 +49,9 @@ struct ShaderHandle {
     bool operator==(const ShaderHandle&) const noexcept = default;
 };
 
+// 셰이더가 고정할 수 있는 wave 크기다(ShaderFeatureWaveSize32 — Docs/Design/Polyte 13.6절).
+inline constexpr uint32 RequiredWaveSize = 32;
+
 // 장치 셰이더 생성 설정이다. byte는 호출 안에서 복사하므로 호출 뒤 버려도 된다.
 // - code: kind 형식의 코드(Spirv는 4 byte 배수).
 // - bindingLayout: ShaderCore EncodeShaderBindingLayout byte(값 1). stage와 같은 단계여야 한다.
@@ -60,6 +63,10 @@ struct ShaderCodeDesc {
     Span<const uint8> code;
     Span<const uint8> bindingLayout;
     Span<const uint8> glesBindingHeader;
+    // 셰이더가 정한 wave 크기다(0 = 정하지 않음). compute만, DeviceFeatures::waveSize32인 장치에서
+    // RequiredWaveSize만 된다. Vulkan은 SPIR-V에 크기가 없어 파이프라인을 만들 때 이 값을 준다.
+    // D3D12는 DXIL에 들어 있어 쓰지 않는다.
+    uint32 waveSize = 0;
     // 걸면 거절한 까닭을 LastError 대신 여기에 적는다(begin과 end는 부르지 않는다). 이 호출
     // 동안만 쓴다.
     PipelineCompileContext* compile = nullptr;

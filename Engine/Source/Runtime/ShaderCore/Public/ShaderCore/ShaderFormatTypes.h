@@ -72,20 +72,27 @@ enum ShaderFeatureBits : uint32 {
     // RayQuery와 RaytracingAccelerationStructure(SM 6.5 inline ray tracing — Docs/Design/RayScene
     // 3장). 런타임 확인 기능이다: 형식이 컴파일할 수 있어도 장치가 광선 추적을 못 할 수 있다. 장치
     // 쪽 값은 DeviceCaps의 rayQuery다.
-    ShaderFeatureRayQuery = 1u << 8
+    ShaderFeatureRayQuery = 1u << 8,
+    // wave 크기를 32로 고정하는 compute 셰이더(Docs/Design/Polyte 13.6절 PYD104, UE
+    // CFLAG_Wave32). waveOperations가 있는 형식에만 둔다. 런타임 확인 기능이다: 쓸 수 있는 크기가
+    // 장치마다 다르다. 장치 쪽 값은 DeviceCaps의 waveSize32다. 이 기능을 적은 셰이더만
+    // ROCKS_WAVE_SIZE_32를 쓸 수 있다.
+    ShaderFeatureWaveSize32 = 1u << 9
 };
 
 // 모든 기능 비트다(SC10이 기능마다 ROCKS_FEATURE_<이름>을 정의한다 — 어휘를 더하면 이 값도 바꾼다).
 inline constexpr uint32 AllShaderFeatures =
     ShaderFeatureCompute | ShaderFeatureWaveOperations | ShaderFeatureVertexViewportLayerOutput |
     ShaderFeatureTypedUavLoad | ShaderFeatureDebugPixelUav | ShaderFeatureSampleRateShading |
-    ShaderFeaturePixelStorage | ShaderFeatureAdaptiveSurface | ShaderFeatureRayQuery;
+    ShaderFeaturePixelStorage | ShaderFeatureAdaptiveSurface | ShaderFeatureRayQuery |
+    ShaderFeatureWaveSize32;
 
 // 런타임 확인 기능 비트 묶음이다. 나머지 기능은 장치 보장 기능이다. 셰이더 라이브러리 항목은
 // 요구 기능 가운데 이 비트만 담는다(12.2절).
 inline constexpr uint32 RuntimeCheckedShaderFeatures =
     ShaderFeatureVertexViewportLayerOutput | ShaderFeatureDebugPixelUav |
-    ShaderFeatureSampleRateShading | ShaderFeaturePixelStorage | ShaderFeatureRayQuery;
+    ShaderFeatureSampleRateShading | ShaderFeaturePixelStorage | ShaderFeatureRayQuery |
+    ShaderFeatureWaveSize32;
 
 // feature 비트 하나가 런타임 확인 기능인가.
 constexpr bool IsRuntimeCheckedShaderFeature(uint32 feature) noexcept {
@@ -113,7 +120,11 @@ enum ShaderDeviceRequirementBits : uint32 {
     DeviceRequiresGlBlendFuncExtended = 1u << 9,
     // Vulkan fragmentStoresAndAtomics 기능(pixelStorage 기능의 장치 보장 — Docs/Design/
     // VirtualShadows 5.6절 VSD13, 정의 이름 "VULKAN_FRAGMENT_STORES"). PC 형식만 요구한다.
-    DeviceRequiresVulkanFragmentStores = 1u << 10
+    DeviceRequiresVulkanFragmentStores = 1u << 10,
+    // Vulkan subgroup 연산(waveOperations 기능의 장치 보장, 정의 이름
+    // "VULKAN_SUBGROUP_OPERATIONS"): compute와 픽셀 단계에서 기본·투표·산술·ballot·shuffle 연산을
+    // 모두 쓸 수 있다.
+    DeviceRequiresVulkanSubgroupOperations = 1u << 11
 };
 
 // 형식의 플랫폼 분류 비트("platformClass" — Docs/Design/ShaderSystem 16.5절 SSD89, UE DDSPI

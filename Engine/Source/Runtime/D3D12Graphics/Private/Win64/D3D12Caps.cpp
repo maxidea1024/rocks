@@ -1,6 +1,7 @@
 #include "D3D12Caps.h"
 
 #include <DxgiGraphics/DxgiAdapter.h>
+#include <Graphics/ShaderCode.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 
 namespace rocks::graphics::d3d12 {
@@ -78,6 +79,9 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
         device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options)));
     const D3D12_RESOURCE_BINDING_TIER tier =
         optionsKnown ? options.ResourceBindingTier : D3D12_RESOURCE_BINDING_TIER_1;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+    const bool options1Known = SUCCEEDED(
+        device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1)));
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
     const bool options5Known = SUCCEEDED(
         device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5)));
@@ -223,6 +227,11 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
         requirements |= shader::DeviceRequiresD3D12ShaderModel6_6;
     }
 
+    // [WaveSize(32)]는 Shader Model 6.6부터이고 lane 수의 범위가 32를 담아야 한다.
+    features.waveSize32 = features.shaderModel >= ShaderModel6_6 && options1Known &&
+                          options1.WaveOps != FALSE &&
+                          options1.WaveLaneCountMin <= RequiredWaveSize &&
+                          options1.WaveLaneCountMax >= RequiredWaveSize;
     if (optionsKnown && options.TypedUAVLoadAdditionalFormats) {
         requirements |= shader::DeviceRequiresD3D12TypedUavLoadAdditionalFormats;
     }

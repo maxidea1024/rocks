@@ -709,8 +709,17 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     structureSupported.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
     structureSupported.pNext = &raySupported;
-    void* const supportedChain = rayExtensions ? static_cast<void*>(&structureSupported)
-                                               : static_cast<void*>(&ycbcrSupported);
+    void* const baseChain = rayExtensions ? static_cast<void*>(&structureSupported)
+                                          : static_cast<void*>(&ycbcrSupported);
+    // wave 크기를 고정하는 compute 셰이더(ShaderFeatureWaveSize32)에 쓴다(1.3 core, UE
+    // VulkanExtensions.cpp:1639). 그룹을 꽉 찬 subgroup으로 나누는 기능까지 있어야 켠다.
+    const bool subgroupSizeExtension =
+        HasExtension(extensions, extensionCount, VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
+    VkPhysicalDeviceSubgroupSizeControlFeatures subgroupSizeSupported = {};
+    subgroupSizeSupported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    subgroupSizeSupported.pNext = baseChain;
+    void* const supportedChain =
+        subgroupSizeExtension ? static_cast<void*>(&subgroupSizeSupported) : baseChain;
     const bool sync2Extension =
         HasExtension(extensions, extensionCount, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2Supported = {};
@@ -746,6 +755,13 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     if (atomic64_) {
         enabled[enabledCount++] = VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME;
         enabled[enabledCount++] = VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME;
+    }
+
+    subgroupSizeControl_ = subgroupSizeExtension &&
+                           subgroupSizeSupported.subgroupSizeControl == VK_TRUE &&
+                           subgroupSizeSupported.computeFullSubgroups == VK_TRUE;
+    if (subgroupSizeControl_) {
+        enabled[enabledCount++] = VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME;
     }
 
     const bool sync2Feature = sync2Extension && sync2Supported.synchronization2 == VK_TRUE;
@@ -809,8 +825,14 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     structureEnabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
     structureEnabled.accelerationStructure = VK_TRUE;
     structureEnabled.pNext = &rayEnabled;
-    void* const enabledChain =
+    VkPhysicalDeviceSubgroupSizeControlFeatures subgroupSizeEnabled = {};
+    subgroupSizeEnabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    subgroupSizeEnabled.subgroupSizeControl = VK_TRUE;
+    subgroupSizeEnabled.computeFullSubgroups = VK_TRUE;
+    subgroupSizeEnabled.pNext =
         rayQuery_ ? static_cast<void*>(&structureEnabled) : static_cast<void*>(&ycbcrEnabled);
+    void* const enabledChain =
+        subgroupSizeControl_ ? static_cast<void*>(&subgroupSizeEnabled) : subgroupSizeEnabled.pNext;
     // 외부 SDK 요청(NGX·XeSS)은 엔진 확장 뒤에 붙인다. 기능 구조는 아래 사슬 고치기가 더한다
     // (NGX는 확장 이름만, XeSS는 기능도 요구한다 — UP4a).
     if (desc.vulkanExtensions != nullptr) {

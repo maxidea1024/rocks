@@ -144,12 +144,18 @@ Result<void> DeviceShaderCode::Load(const ShaderCodeDesc& desc, ShaderCodeKind e
         return Fail(reason, "the GLES binding header is required for ESSL and only for ESSL");
     }
 
+    if (desc.waveSize != 0 &&
+        (desc.waveSize != RequiredWaveSize || desc.stage != ShaderStage::Compute)) {
+        return Fail(reason, "the wave size must be 32, and only a compute shader can set it");
+    }
+
     if (!code_.TryAppend(desc.code) || !layoutBytes_.TryAppend(desc.bindingLayout) ||
         !headerBytes_.TryAppend(desc.glesBindingHeader)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     stage_ = desc.stage;
+    waveSize_ = desc.waveSize;
     const uint32 stageBit = StageBit(desc.stage);
     const shader::ShaderReadStatus layout =
         shader::DecodeShaderBindingLayout(layoutBytes_.View(), layout_);

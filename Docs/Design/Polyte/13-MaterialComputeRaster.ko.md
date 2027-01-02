@@ -197,8 +197,11 @@ UE는 wave 안에서 일을 고르게 나눈다(`WorkDistribution.ush`). thread�
 **wave 크기를 32로 고정한다.** 바로 그리기 표의 창이 32칸이고 이웃의 값을 lane 번호로 읽기 때문이다. 16이면 창이 모자라고, 64면 그룹에 없는 lane을 읽는다.
 
 - D3D12: `[WaveSize(32)]`(Shader Model 6.6, 지금 형식의 판이다).
-- Vulkan: **`VULKAN_SM5` 형식에 wave 연산을 켠다**(사용자 결정 2027-01-02). 지금 꺼진 것은 형식을 처음 만들 때 D3D12에만 적었기 때문이고 다른 까닭은 기록에 없다. UE도 Vulkan SM6에서 쓴다. 할 일은 셋이다. 장치의 subgroup 연산과 단계를 시작할 때 확인한다. 크기 32는 파이프라인의 `requiredSubgroupSize`로 정한다. 그룹 전체가 차는 subgroup(`REQUIRE_FULL_SUBGROUPS`)을 켜고, lane 번호가 그룹 안의 번호 순서와 같은지 시험으로 확인한다. `WaveOperations.rsh`도 그 순서를 가정한다.
-- 크기 32를 쓸 수 없는 장치에서는 변위를 그리지 않고 평평하게 그리며, 시작할 때 로그를 남긴다. 시험에 쓰는 WARP와 lavapipe가 32를 받는지는 MR1에서 확인한다.
+- Vulkan: **`VULKAN_SM5` 형식에 wave 연산을 켠다**(사용자 결정 2027-01-02). 지금 꺼진 것은 형식을 처음 만들 때 D3D12에만 적었기 때문이고 다른 까닭은 기록에 없다. UE도 Vulkan SM6에서 쓴다. 장치의 subgroup 연산과 단계를 시작할 때 확인하고, 모자라면 `VULKAN_SM5`를 고르지 않는다(장치 요구 `VULKAN_SUBGROUP_OPERATIONS`). DXC는 SPIR-V에서 `[WaveSize(32)]`를 버리므로, 크기 32는 파이프라인의 `requiredSubgroupSize`로 정하고 그룹 전체가 차는 subgroup(`REQUIRE_FULL_SUBGROUPS`)을 켠다.
+- 크기 32는 **런타임 확인 기능**이다(형식 기능 `waveSize32`). 쓰는 셰이더만 파이프라인을 만들 때 장치를 본다. 쓸 수 없는 장치에서는 변위를 그리지 않고 평평하게 그리며, 시작할 때 로그를 남긴다.
+- lane 번호와 그룹 안의 번호가 같다고 가정하지 않는다. 스레드의 번호는 `WaveGetLaneIndex()`로 센다. `WaveOperations.rsh`는 그 순서를 가정하며, 장치마다 probe가 확인한다.
+- **다른 thread의 값은 groupshared로 주고받는다.** UE의 `DistributeWork`도 일을 모으는 갈래(`GENERATE_WORK`)에서는 그렇게 한다. 시험에 쓰는 WARP 1.0.23이 thread마다 다른 번호를 준 `WaveReadLaneAt`에서 틀린 값을 주기 때문이다([문제 해결 7.123](../../Guides/Troubleshooting.ko.md)). UE의 `DeduplicateVertIndexes`가 이웃 꼭짓점을 읽는 자리도 같은 방법으로 옮긴다.
+- 확인한 것(2027-01-03, `WorkDistributionProbe`를 낱개로 컴파일해 d3d12에서 돌림): 3070 Ti와 WARP 1.0.23은 크기 32를 만들고, 일 6,218개가 모두 한 번씩 실행됐다. Windows에 든 WARP는 크기 4만 만든다. Vulkan에서는 컴파일과 `spirv-val`만 확인했다. lavapipe는 아직이다.
 - UE의 wave가 32보다 작을 때의 갈래는 옮기지 않는다. `DeduplicateVertIndexes`가 비어 있는 mask를 더하는 결함이 있다(`NaniteRasterizationCommon.ush` 193–194줄).
 
 visibility buffer에 쓰는 장치의 조건(64비트 원자 연산)은 지금의 소프트웨어 래스터와 같다.
@@ -272,7 +275,7 @@ MR1부터 MR5까지를 한 묶음으로 올려 재쿠킹을 한 번으로 줄인
 | MR0 | 지금의 코드에서 13.1절을 다시 재고 factor의 분포를 센다 |
 | MR1a(끝) | 나누기 표와 도구, C++ 참조와 시험 |
 | MR1b(코드 끝) | 지금의 하드웨어 길도 표로 나눈다(PYD108). 장면에서 줄어든 삼각형과 시간은 MR0과 함께 잰다 |
-| MR1c | page의 묶음, `WorkDistribution.rsh`, Vulkan의 wave 연산과 크기 32. C++ 참조와 시험 |
+| MR1c | `WorkDistribution.rsh`, Vulkan의 wave 연산과 크기 32(코드 끝). page의 묶음과 C++ 참조, 시험(남음) |
 | MR2 | 화면의 변위: cluster 래스터, patch 래스터, 마스크 |
 | MR3 | `PolyteTessellateSplit`: 여섯 단계, HZB, Post의 대기열 |
 | MR4 | 가상 그림자의 변위 |

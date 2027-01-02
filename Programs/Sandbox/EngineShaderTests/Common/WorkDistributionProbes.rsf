@@ -1,0 +1,51 @@
+// Common/WorkDistribution.rsh probe다(Docs/Design/Polyte 13.10절). 기대값은 Sandbox
+// WorkDistributionSelfTest.cpp(CPU)다. 그룹마다 일의 수를 다른 모양으로 정하고, 일 하나가 자기 칸에 (받은 스레드
+// 번호 << 16) + 1을 더한다. 칸을 덮은 횟수와 준 스레드, 받은 스레드를 한 번에 본다.
+//
+// 버퍼의 차례: 칸(그룹 × 스레드 × ProbeItemsPerLane), 그룹마다 RunChild를 부른 수, 스레드마다 웨이브 배치(크기 << 16
+// | 번호).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/WorkDistribution.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+#include "/Plugin/EngineShaderTests/Shared/WorkDistributionProbeLayout.h"
+
+RWStructuredBuffer<uint> WorkCells;
+
+static const uint ProbeCallsAt = WORK_PROBE_GROUPS * WORK_PROBE_LANES * WORK_PROBE_ITEMS;
+static const uint ProbeLanesAt = ProbeCallsAt + WORK_PROBE_GROUPS;
+
+groupshared uint ProbeFirstCells[WORK_PROBE_LANES];
+
+struct WorkProbeTask {
+    // 준 스레드의 첫 칸이다.
+    uint firstCell;
+    uint group;
+
+    WorkProbeTask CreateChild(uint sourceLane) {
+        WorkProbeTask child;
+        child.firstCell = ProbeFirstCells[sourceLane];
+        child.group = group;
+        return child;
+    }
+
+    void RunChild(WorkProbeTask parent, bool isActive, uint item) {
+        InterlockedAdd(WorkCells[ProbeCallsAt + parent.group], 1u);
+        if (isActive) {
+            InterlockedAdd(WorkCells[firstCell + item], (WaveGetLaneIndex() << 16) + 1u);
+        }
+    }
+};
+
+ROCKS_WAVE_SIZE_32
+[numthreads(WORK_PROBE_LANES, 1, 1)]
+void WorkDistributionProbe(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint lane = WaveGetLaneIndex();
+    WorkCells[ProbeLanesAt + groupId.x * WORK_PROBE_LANES + groupIndex] = (WaveGetLaneCount() << 16) | lane;
+    WorkProbeTask task;
+    task.group = groupId.x;
+    task.firstCell = (groupId.x * WORK_PROBE_LANES + lane) * WORK_PROBE_ITEMS;
+    ProbeFirstCells[lane] = task.firstCell;
+    DistributeWork(task, WorkProbeItemCount(groupId.x, lane));
+    // 한 셰이더에서 두 번 부를 수 있다(UE는 나눌 것과 그릴 것을 차례로 나눈다). 둘째는 일이 없다.
+    DistributeWork(task, 0u);
+}

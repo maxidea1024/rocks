@@ -65,7 +65,8 @@ constexpr FeatureDefine FeatureDefines[] = {
     {ShaderFeatureSampleRateShading, "ROCKS_FEATURE_SAMPLE_RATE_SHADING"},
     {ShaderFeaturePixelStorage, "ROCKS_FEATURE_PIXEL_STORAGE"},
     {ShaderFeatureAdaptiveSurface, "ROCKS_FEATURE_ADAPTIVE_SURFACE"},
-    {ShaderFeatureRayQuery, "ROCKS_FEATURE_RAY_QUERY"}};
+    {ShaderFeatureRayQuery, "ROCKS_FEATURE_RAY_QUERY"},
+    {ShaderFeatureWaveSize32, "ROCKS_FEATURE_WAVE_SIZE_32"}};
 
 // 플랫폼 분류 정의(SC10, 개정 73)다. 분류마다 늘 0·1로 정의한다(UE DDSPI bIsMobile·bIsPC·bIsConsole
 // — 서로 독립, GLES31_PC는 MOBILE과 PC 둘 다 1).
@@ -169,12 +170,14 @@ void ShaderDefineSet::Reset() noexcept {
 ShaderSourceStatus BuildShaderPreprocessDefines(const ShaderFormatDefinition& format, uint32 stage,
                                                 bool hlsl2021, Span<const ShaderDefine> jobDefines,
                                                 ShaderDefineSet& out) noexcept {
-    return BuildShaderPreprocessDefines(format, stage, hlsl2021, jobDefines, false, out);
+    return BuildShaderPreprocessDefines(format, stage, hlsl2021, jobDefines, ShaderJobTraits{},
+                                        out);
 }
 
 ShaderSourceStatus BuildShaderPreprocessDefines(const ShaderFormatDefinition& format, uint32 stage,
                                                 bool hlsl2021, Span<const ShaderDefine> jobDefines,
-                                                bool debugBuffer, ShaderDefineSet& out) noexcept {
+                                                const ShaderJobTraits& traits,
+                                                ShaderDefineSet& out) noexcept {
     using namespace preprocess_defines_detail;
     using source_detail::MakeSourceStatus;
     out.Reset();
@@ -238,8 +241,14 @@ ShaderSourceStatus BuildShaderPreprocessDefines(const ShaderFormatDefinition& fo
     add(StringView(), "ROCKS_HLSL2021", hlsl2021 ? StringView("1") : StringView("0"));
     add(StringView(), stageName, "1");
     // 개발 전용 PS job의 진단 버퍼(7.2절 12항, 16.1절 SSD34 — 작성자 정의가 아니라 SC10이 넣는다).
-    if (debugBuffer && stage == ShaderStagePixel) {
+    if (traits.debugBuffer && stage == ShaderStagePixel) {
         add(StringView(), "ROCKS_DEBUG_BUFFER", "1");
+    }
+
+    // 셰이더 타입이 wave 크기 32를 요구했다(Docs/Design/Polyte 13.6절). Platform.rsh가 이 정의가
+    // 있을 때만 ROCKS_WAVE_SIZE_32를 만드므로, 요구를 적지 않은 타입은 컴파일되지 않는다.
+    if ((traits.requiredFeatures & format.features & ShaderFeatureWaveSize32) != 0) {
+        add(StringView(), "ROCKS_REQUIRES_WAVE_SIZE_32", "1");
     }
 
     for (const FeatureDefine& feature : FeatureDefines) {

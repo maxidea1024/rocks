@@ -135,6 +135,12 @@ constexpr TestEntry TestEntries[] = {
     {ComputeProbes, "GroupOperationsProbe", ShaderStageCompute, GroupProbe64Forced},
     {ComputeProbes, "GroupOperationsProbe", ShaderStageCompute, GroupProbe256Forced},
     {ComputeProbes, "GroupOperationsProbe", ShaderStageCompute, GroupProbe100Forced},
+    {"/Plugin/EngineShaderTests/Common/WorkDistributionProbes.rsf",
+     "WorkDistributionProbe",
+     ShaderStageCompute,
+     {},
+     static_cast<uint32>(ShaderFeatureCompute | ShaderFeatureWaveOperations |
+                         ShaderFeatureWaveSize32)},
     {UtilityProbes, "UtilityProbePixel", ShaderStagePixel, {}},
     {UtilityProbes, "MipPatternPixel", ShaderStagePixel, {}}};
 

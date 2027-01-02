@@ -274,6 +274,15 @@ TEST(ShaderCore_RegistryRejectsInvalidTypes) {
             desc.stage = ShaderStageVertex | ShaderStagePixel;
         }),
         other([](ShaderTypeDesc& desc) noexcept { desc.requiredFeatures = 1u << 30; }),
+        // wave 크기 32는 compute가 아니거나 wave 연산을 함께 요구하지 않으면 안 된다.
+        other([](ShaderTypeDesc& desc) noexcept {
+            desc.stage = ShaderStagePixel;
+            desc.requiredFeatures = ShaderFeatureWaveOperations | ShaderFeatureWaveSize32;
+        }),
+        other([](ShaderTypeDesc& desc) noexcept {
+            desc.stage = ShaderStageCompute;
+            desc.requiredFeatures = ShaderFeatureWaveSize32;
+        }),
         other([](ShaderTypeDesc& desc) noexcept { desc.renderPaths = 1u << 3; }),
         other([](ShaderTypeDesc& desc) noexcept { desc.flags = 1u << 30; }),
         other(

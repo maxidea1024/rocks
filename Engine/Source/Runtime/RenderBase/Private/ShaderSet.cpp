@@ -464,6 +464,11 @@ bool ShaderSet::FeaturesSupported(const EntryState& state) const noexcept {
         return false;
     }
 
+    // wave 크기 32는 그 크기로 고정할 수 있는 장치만 받는다(Docs/Design/Polyte 13.6절).
+    if ((features & shader::ShaderFeatureWaveSize32) != 0 && !device.waveSize32) {
+        return false;
+    }
+
     // PS 진단 버퍼는 그 자리를 묶는 장치만 받는다(RenderBase 9.11절 6항 — 읽기·비우기는 엔진 셰이더
     // SL2).
     return (features & shader::ShaderFeatureDebugPixelUav) == 0 || device.pixelDebugBuffer;
@@ -508,6 +513,10 @@ ShaderSet::DeviceShader(uint32 entry, graphics::PipelineCompileContext* compile)
     if (code.kind == graphics::ShaderCodeKind::Essl) {
         code.glesBindingHeader =
             view_.Value(state->record, shader::ShaderLibraryValueGlesCopyTable);
+    }
+
+    if ((state->record.runtimeFeatures & shader::ShaderFeatureWaveSize32) != 0) {
+        code.waveSize = graphics::RequiredWaveSize;
     }
 
     code.compile = compile;

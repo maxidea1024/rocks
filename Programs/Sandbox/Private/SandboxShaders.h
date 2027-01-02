@@ -410,6 +410,16 @@ constexpr ShaderTypeDesc MakeGroupOperationsProbe() noexcept {
 }
 
 inline constexpr ShaderTypeDesc GroupOperationsProbe = MakeGroupOperationsProbe();
+
+// 웨이브 안에서 일을 나누는 함수(Docs/Design/Polyte 13.6절)의 probe다. 웨이브 크기를 32로 고정한다.
+inline constexpr ShaderTypeDesc WorkDistributionProbe = [] {
+    ShaderTypeDesc desc =
+        EngineShaderComputeProbeType("EngineShaderWorkDistributionProbe", "WorkDistributionProbe",
+                                     "/Plugin/EngineShaderTests/Common/WorkDistributionProbes.rsf");
+    desc.requiredFeatures |=
+        rocks::shader::ShaderFeatureWaveOperations | rocks::shader::ShaderFeatureWaveSize32;
+    return desc;
+}();
 inline constexpr ShaderTypeDesc MipPatternProbe =
     EngineShaderProbeType("EngineShaderMipPatternProbe",
                           "/Plugin/EngineShaderTests/Utility/UtilityProbes.rsf", "MipPatternPixel");

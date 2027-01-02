@@ -50,6 +50,10 @@ void PrintDeviceError(rocks::graphics::Device& device) noexcept;
 // 돌리고 CPU 기준과 대조한다.
 void RunComputeProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
 
+// WorkDistributionProbes.rsf(웨이브 안에서 일 나누기)를 돌리고 일마다 한 번씩 간 스레드를 CPU
+// 계산과 대조한다.
+void RunWorkDistributionProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+
 // LayeredSurfaceProbes.rsf(화소 데이터 묶기·풀기 왕복)를 돌리고 단어 수·머리·상태를 CPU 계산과
 // 대조한다.
 void RunLayeredSurfaceProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;

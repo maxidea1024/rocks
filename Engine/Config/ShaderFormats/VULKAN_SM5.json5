@@ -26,8 +26,8 @@
     "interStageVectors": 16,
     "rootConstantBytes": 128
   },
-  "features": ["compute", "vertexViewportLayerOutput", "debugPixelUav", "sampleRateShading", "pixelStorage", "adaptiveSurface", "rayQuery"],
-  "deviceRequirements": ["VULKAN_1_1", "VULKAN_DUAL_SRC_BLEND", "VULKAN_FRAGMENT_STORES"],
+  "features": ["compute", "waveOperations", "vertexViewportLayerOutput", "debugPixelUav", "sampleRateShading", "pixelStorage", "adaptiveSurface", "rayQuery", "waveSize32"],
+  "deviceRequirements": ["VULKAN_1_1", "VULKAN_DUAL_SRC_BLEND", "VULKAN_FRAGMENT_STORES", "VULKAN_SUBGROUP_OPERATIONS"],
   "platformClass": ["Pc"],
   "capabilityTier": "Sm5",
   "dualSourceBlending": true,

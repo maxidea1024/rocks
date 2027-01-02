@@ -188,6 +188,16 @@ bool ShaderTypeRegistry::Check(const ShaderTypeDesc* desc, Span<const ShaderType
         return false;
     }
 
+    // wave 크기를 정하는 것은 compute에만 있고 wave 연산이 있어야 뜻이
+    // 있다(Docs/Design/Polyte 13.6절).
+    if ((desc->requiredFeatures & ShaderFeatureWaveSize32) != 0 &&
+        (desc->stage != ShaderStageCompute ||
+         (desc->requiredFeatures & ShaderFeatureWaveOperations) == 0)) {
+        Fail(ErrorCode::InvalidArgument, name,
+             "waveSize32 is for compute shader types that also require waveOperations");
+        return false;
+    }
+
     if (!ValidateShaderPermutationDomain(desc->permutation)) {
         Fail(ErrorCode::InvalidArgument, name,
              "shader type permutation domain is invalid (names, values or more than 65536 "

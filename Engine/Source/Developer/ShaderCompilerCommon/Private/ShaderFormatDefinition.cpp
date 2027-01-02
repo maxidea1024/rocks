@@ -85,7 +85,8 @@ constexpr NameEntry<uint32> FeatureNames[] = {
     {"sampleRateShading", ShaderFeatureSampleRateShading},
     {"pixelStorage", ShaderFeaturePixelStorage},
     {"adaptiveSurface", ShaderFeatureAdaptiveSurface},
-    {"rayQuery", ShaderFeatureRayQuery}};
+    {"rayQuery", ShaderFeatureRayQuery},
+    {"waveSize32", ShaderFeatureWaveSize32}};
 
 // 플랫폼 분류("platformClass" — 16.5절 SSD89, UE DDSPI bIsMobile·bIsPC·bIsConsole)다.
 constexpr NameEntry<uint32> PlatformClassNames[] = {{"Mobile", ShaderPlatformClassMobile},
@@ -109,7 +110,8 @@ constexpr NameEntry<uint32> DeviceRequirementNames[] = {
     {"D3D12_TYPED_UAV_LOAD_ADDITIONAL_FORMATS", DeviceRequiresD3D12TypedUavLoadAdditionalFormats},
     {"VULKAN_DUAL_SRC_BLEND", DeviceRequiresVulkanDualSrcBlend},
     {"GL_blend_func_extended", DeviceRequiresGlBlendFuncExtended},
-    {"VULKAN_FRAGMENT_STORES", DeviceRequiresVulkanFragmentStores}};
+    {"VULKAN_FRAGMENT_STORES", DeviceRequiresVulkanFragmentStores},
+    {"VULKAN_SUBGROUP_OPERATIONS", DeviceRequiresVulkanSubgroupOperations}};
 
 // DXC [[vk::image_format]] 철자(업스트림 DXC SPIR-V 문서의 지원 목록)다. 색인이 비트 번호이므로
 // 끝에만 더한다.

@@ -2,8 +2,10 @@
 //
 // 정의 조립(ShaderPreprocessDefines)이 형식 정의 features 어휘를 늘 0·1로 정의한다:
 // - ROCKS_FEATURE_COMPUTE: compute 단계(모든 형식 1).
-// - ROCKS_FEATURE_WAVE_OPERATIONS: SM 6 웨이브 연산(지금 D3D12_SM6만 1). 웨이브 경로는 CS 전용
-//   Common/WaveOperations.rsh(SL1)에서만 쓴다(결정 SLD5).
+// - ROCKS_FEATURE_WAVE_OPERATIONS: SM 6 웨이브 연산(D3D12_SM6·VULKAN_SM5 1). 그룹 단위 연산은
+//   Common/WaveOperations.rsh(SL1), 웨이브 안에서 일 나누기는 Common/WorkDistribution.rsh로 쓴다(결정 SLD5).
+// - ROCKS_FEATURE_WAVE_SIZE_32: 웨이브 크기를 32로 고정하는 CS(D3D12_SM6·VULKAN_SM5 1). 런타임 확인 기능이라
+//   쓰는 셰이더 타입이 요구 기능에 적고, 엔트리에 ROCKS_WAVE_SIZE_32를 단다(Platform.rsh).
 // - ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT: VS layer·viewport 출력. 런타임 확인 기능이라 원문은
 //   퍼뮤테이션 정의로만 가른다(SS 7.2절 7항).
 // - ROCKS_FEATURE_TYPED_UAV_LOAD: 형식 확장 typed UAV load(지금 D3D12_SM6만 1).
@@ -34,7 +36,7 @@
     !defined(ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT) || !defined(ROCKS_FEATURE_TYPED_UAV_LOAD) || \
     !defined(ROCKS_FEATURE_DEBUG_PIXEL_UAV) || !defined(ROCKS_FEATURE_SAMPLE_RATE_SHADING) ||      \
     !defined(ROCKS_FEATURE_PIXEL_STORAGE) || !defined(ROCKS_FEATURE_ADAPTIVE_SURFACE) ||            \
-    !defined(ROCKS_FEATURE_RAY_QUERY)
+    !defined(ROCKS_FEATURE_RAY_QUERY) || !defined(ROCKS_FEATURE_WAVE_SIZE_32)
 #error "every ROCKS_FEATURE_* must be defined by the shader compiler (ShaderSystem SC10)"
 #endif
 
@@ -45,6 +47,7 @@
     (ROCKS_FEATURE_SAMPLE_RATE_SHADING != 0 && ROCKS_FEATURE_SAMPLE_RATE_SHADING != 1) ||          \
     (ROCKS_FEATURE_PIXEL_STORAGE != 0 && ROCKS_FEATURE_PIXEL_STORAGE != 1) ||                      \
     (ROCKS_FEATURE_ADAPTIVE_SURFACE != 0 && ROCKS_FEATURE_ADAPTIVE_SURFACE != 1) ||                \
-    (ROCKS_FEATURE_RAY_QUERY != 0 && ROCKS_FEATURE_RAY_QUERY != 1)
+    (ROCKS_FEATURE_RAY_QUERY != 0 && ROCKS_FEATURE_RAY_QUERY != 1) ||                              \
+    (ROCKS_FEATURE_WAVE_SIZE_32 != 0 && ROCKS_FEATURE_WAVE_SIZE_32 != 1)
 #error "ROCKS_FEATURE_* must be 0 or 1"
 #endif

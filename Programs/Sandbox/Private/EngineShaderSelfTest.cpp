@@ -399,6 +399,7 @@ uint32 RunEngineShaderChecks(const char* name, Device& device, Allocator& alloca
     // 보조.
     RunColorUtilityProbes(context);
     RunComputeProbes(context, device);
+    RunWorkDistributionProbes(context, device);
     RunLayeredSurfaceProbes(context, device);
     RunLayeredTableProbes(context, device);
     RunParticleSpriteProbes(context, device);

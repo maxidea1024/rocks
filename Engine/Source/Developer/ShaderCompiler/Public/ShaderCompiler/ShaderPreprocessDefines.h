@@ -39,6 +39,16 @@ namespace rocks::shader {
 // 정의 이름의 최대 byte 수다.
 inline constexpr usize MaxShaderDefineNameBytes = 128;
 
+// 정의를 더하게 하는 job의 성질이다. 기본값은 더하는 것이 없다.
+struct ShaderJobTraits {
+    // 참이고 PS면 ROCKS_DEBUG_BUFFER = 1을 더한다(개발 전용 PS job의 진단 버퍼 — 7.2절 12항,
+    // 16.1절 SSD34).
+    bool debugBuffer = false;
+    // 셰이더 타입의 requiredFeatures(ShaderFeatureBits)다. ShaderFeatureWaveSize32가 있고 형식에도
+    // 있으면 ROCKS_REQUIRES_WAVE_SIZE_32 = 1을 더한다(Docs/Design/Polyte 13.6절).
+    uint32 requiredFeatures = 0;
+};
+
 // 조립한 정의 목록이다. 이름·값 byte를 소유하며 Defines()의 view는 다음 조립·파괴 전까지 유효하다.
 class ROCKS_SHADERCOMPILER_API ShaderDefineSet final {
 public:
@@ -57,9 +67,10 @@ public:
     void Reset() noexcept;
 
 private:
-    friend ROCKS_SHADERCOMPILER_API ShaderSourceStatus BuildShaderPreprocessDefines(
-        const ShaderFormatDefinition& format, uint32 stage, bool hlsl2021,
-        Span<const ShaderDefine> jobDefines, bool debugBuffer, ShaderDefineSet& out) noexcept;
+    friend ROCKS_SHADERCOMPILER_API ShaderSourceStatus
+    BuildShaderPreprocessDefines(const ShaderFormatDefinition& format, uint32 stage, bool hlsl2021,
+                                 Span<const ShaderDefine> jobDefines, const ShaderJobTraits& traits,
+                                 ShaderDefineSet& out) noexcept;
 
     struct Entry {
         usize nameOffset = 0;
@@ -81,10 +92,10 @@ ROCKS_SHADERCOMPILER_API ShaderSourceStatus
 BuildShaderPreprocessDefines(const ShaderFormatDefinition& format, uint32 stage, bool hlsl2021,
                              Span<const ShaderDefine> jobDefines, ShaderDefineSet& out) noexcept;
 
-// 위와 같되 debugBuffer가 참이고 PS면 ROCKS_DEBUG_BUFFER = 1을 더한다(개발 전용 PS job의 진단 버퍼
-// — 7.2절 12항, 16.1절 SSD34).
-ROCKS_SHADERCOMPILER_API ShaderSourceStatus BuildShaderPreprocessDefines(
-    const ShaderFormatDefinition& format, uint32 stage, bool hlsl2021,
-    Span<const ShaderDefine> jobDefines, bool debugBuffer, ShaderDefineSet& out) noexcept;
+// 위와 같되 traits가 부르는 정의를 더한다(ShaderJobTraits).
+ROCKS_SHADERCOMPILER_API ShaderSourceStatus
+BuildShaderPreprocessDefines(const ShaderFormatDefinition& format, uint32 stage, bool hlsl2021,
+                             Span<const ShaderDefine> jobDefines, const ShaderJobTraits& traits,
+                             ShaderDefineSet& out) noexcept;
 
 } // namespace rocks::shader

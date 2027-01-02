@@ -81,6 +81,8 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 |---|---|---|
 | `VK_KHR_swapchain` | 장치 확장(선택) | `CreateSwapChain`이 `Unsupported` |
 | `samplerAnisotropy` | 1.0 기능(선택) | 이방성 필터가 이방성 없이 trilinear로 동작한다(UE와 같이 장치 한계로 자른다. `maxAnisotropy`의 계약 "장치 한계로 줄인다"와 같다) |
+| subgroup 연산(기본, 투표, 산술, ballot, shuffle)과 compute·fragment 단계 | 1.1 core 속성(선택) | `VULKAN_SM5`를 고르지 않는다(장치 요구 `VULKAN_SUBGROUP_OPERATIONS`) |
+| `VK_EXT_subgroup_size_control`의 `subgroupSizeControl`, `computeFullSubgroups`와 크기 32 | 장치 확장(선택) | `DeviceCaps::waveSize32`가 거짓이다. 크기 32를 쓰는 compute 셰이더는 `Unsupported`다 |
 | `VK_KHR_calibrated_timestamps` 또는 `VK_EXT_calibrated_timestamps` | 장치 확장(선택) | `clockCalibration` false, `CalibrateClocks`는 `Unsupported` |
 | 음수 viewport 높이 | 1.1 core(maintenance1) | 해당 없음 |
 | `VK_KHR_dedicated_allocation`·`get_memory_requirements2` | 1.1 core | 해당 없음(전용 할당 요구를 따른다) |
@@ -146,6 +148,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - stride는 파이프라인에 들어가므로 파이프라인을 바꾸면 이미 묶은 정점 버퍼가 새 stride로 읽힌다(계약 "새 파이프라인 배치의 stride로 다시 묶인다"를 Vulkan이 그대로 만족한다).
 - 정점 형식 대응은 RenderBase 10.4절 표의 Vulkan 열이다. 장치가 그 형식의 `VERTEX_BUFFER` 기능을 주지 않으면 파이프라인 생성이 `Unsupported`다(OpenGL의 `Bgra8Unorm`과 같은 공개 방식).
 - 셰이더 입력 대조: 값 1의 정점 입력 마스크·attribute 타입(v3)으로 D3D12와 같은 규칙과 같은 진단 문구를 쓴다(`MatchShaderVertexInputs`). 이름 표 밖 자원이나 파이프라인이 선언한 `drawConstantBytes`보다 큰 루트 상수는 `InvalidArgument`다. 진입점 이름은 SPIR-V `OpEntryPoint`에서 읽는다(DXC가 HLSL 엔트리 이름을 그대로 둔다).
+- wave 크기를 정한 compute 셰이더(`ShaderCodeDesc::waveSize`)는 `VkPipelineShaderStageRequiredSubgroupSizeCreateInfo`로 그 크기를 주고 `REQUIRE_FULL_SUBGROUPS`를 켠다. SPIR-V에는 크기가 없다(UE `VulkanPipeline.cpp:3043`).
 - `VkPipelineCache` 하나를 장치 안에서 공유한다(메모리 안, 파일 저장은 RenderBase 9.7절 파이프라인 캐시에서).
 - index 버퍼 offset이 index 크기 배수가 아니거나 정점 버퍼 offset이 4 byte 배수가 아니면 묶지 않은 것으로 보고 그리기를 무시한다(`IgnoredDraws`). Vulkan은 index offset을 그 크기 배수로만 받고(`vkCmdBindIndexBuffer`), 속성 주소가 성분 크기 배수여야 한다(사양 "Vertex Input Address Calculation", 속성 offset은 이미 4 배수다). 이식 규칙으로 `Device.h`의 두 호출 주석에 적는다.
 
@@ -317,3 +320,4 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - 개정 14(2026-12-26): 장치를 잃은 뒤 가득 찬 업로드 ring에서 `StageUpload`가 끝나지 않던 것을 고침(D3D11·D3D12·Vulkan 모두).
 - 개정 15(2026-12-29): 로더·드라이버의 GENERAL 메시지를 검증 범주가 아니라 `Graphics.Vulkan`에 남긴다(12절). 검증 범주의 경고를 실패로 세는 화면 시험이, 남은 implicit layer 항목 때문에 실패하지 않게 한다.
 - 개정 10(2026-11-26): 장치 생성이 쿠킹 보장 샘플링 표(PixelFormat 7.1절)와 형식 능력을 대조한다(3절). 데스크톱은 BC·16비트 unorm·32F 필터, Android는 ASTC LDR·ETC2를 엔진 요구로 두고 없으면 `Unsupported`다.
+- 개정 16(2027-01-03): subgroup 연산의 확인과 wave 크기 32(3절, 7절, [ShaderSystem 7.2절 7항](ShaderSystem/07-BindingConventions.ko.md)).

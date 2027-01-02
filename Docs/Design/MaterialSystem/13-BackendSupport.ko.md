@@ -15,7 +15,7 @@
 | VS·PS UAV 쓰기 | 모든 형식에서 금지(`uavStages`는 CS) | 금지 | 금지 | 금지 | 금지 |
 | half 정밀도 | 없음(모든 형식 float32, 7.2절 5항) | | | | 없음. 모바일 성능 영향은 측정 MM3 |
 | HLSL 2021(임의 HLSL 노드) | 켬 | 끔(SPIRV-Cross 경로로 감) | 켬 | 켬 | 끔 |
-| wave 연산 | 가능(형식 기능) | 불가 | 불가 | 불가 | 불가 |
+| wave 연산 | 가능(형식 기능) | 불가 | 가능(형식 기능) | 불가 | 불가 |
 | GBuffer MRT(GBufferD가 필요한 shading model) | 8, 지원 | 8, 지원 | 8(결정 RN3 장치 요구), 지원 | 8, 지원 | 4, Deferred `Unsupported`·Forward+ 지원(결정 RN4) |
 | scene color·depth 읽기(반투명) | pass가 제공 | 같음 | 같음 | 같음 | pass가 제공(framebuffer fetch는 후속) |
 | 여러 closure 저장(SF4) | 필수 후속([LayeredSurface](../LayeredSurface.ko.md)) | 불가 | 불가 | 불가 | 불가 |

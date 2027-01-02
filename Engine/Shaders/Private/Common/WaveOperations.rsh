@@ -2,7 +2,7 @@
 // UE WaveOpUtil.ush·WaveBroadcastIntrinsics.ush의 그룹 단위 판). CS 전용 API다.
 //
 // 결과는 웨이브가 아니라 그룹(numthreads 전체) 단위로 정의한다. 형식 기능 waveOperations가 있는 형식
-// (지금 D3D12_SM6)은 웨이브 intrinsic + 웨이브 사이 groupshared 합성, 나머지는 groupshared만으로 같은
+// (D3D12_SM6, VULKAN_SM5)은 웨이브 intrinsic + 웨이브 사이 groupshared 합성, 나머지는 groupshared만으로 같은
 // 결과를 낸다: 정수 함수(float 최소·최대 포함)는 두 경로 bit 일치, float 합은 더하는 순서가 달라 허용
 // 오차 안이다. 웨이브 크기는 가정하지 않는다(WaveGetLaneCount). 웨이브는 연속한 SV_GroupIndex 구간이라고
 // 본다(D3D12 구현·UE 원문과 같은 가정 — Sandbox 엔진 셰이더 probe가 장치마다 확인한다).

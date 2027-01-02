@@ -192,9 +192,11 @@ struct JobSource {
     // job의 입력을 모은다. 정의를 조립하지 못하면 그 오류다. job이 살아 있는 동안 쓴다.
     ShaderSourceStatus Make(const ShaderCompileJob& job) noexcept {
         count = 0;
-        const ShaderSourceStatus built =
-            BuildShaderPreprocessDefines(job.format->definition, job.stage, job.options.hlsl2021,
-                                         job.defines, job.developmentOnly, defines);
+        ShaderJobTraits traits;
+        traits.debugBuffer = job.developmentOnly;
+        traits.requiredFeatures = job.requiredFeatures;
+        const ShaderSourceStatus built = BuildShaderPreprocessDefines(
+            job.format->definition, job.stage, job.options.hlsl2021, job.defines, traits, defines);
         if (!built) {
             return built;
         }
