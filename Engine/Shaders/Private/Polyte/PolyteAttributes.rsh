@@ -79,6 +79,13 @@ float3 PolytePerpendicular(float3 normal) {
                                          : normalize(float3(-normal.y, normal.x, 0.0));
 }
 
+// 법선만으로 만든 tangent다(UE NaniteAttributeDecode.ush GetNaniteFallbackTangent). 쌍법선의 부호는 1이다.
+float3 PolyteFallbackTangent(float3 normal) {
+    const float side = normal.z >= 0.0 ? 1.0 : -1.0;
+    const float scale = -1.0 / (side + normal.z);
+    return float3(1.0 + side * scale * normal.x * normal.x, side * normal.x * normal.y * scale, -side * normal.x);
+}
+
 // 저장한 법선이 |z| > |x|인가다. tangent 각을 재는 축을 정한다. 팔면체 격자에는 둘이 꼭 같은 법선이 많아 float로 견주면
 // 인코더와 다른 축을 고를 수 있으므로, 푼 좌표에 격자의 가장 큰 번호를 곱한 정수로 견준다(C++ PolyteTangentFrameOf와 같은 식).
 bool PolyteSwapsTangentAxes(uint packed, uint bits) {

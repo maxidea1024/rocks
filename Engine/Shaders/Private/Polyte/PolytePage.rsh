@@ -62,10 +62,21 @@ uint2 AlignPolyteBits(uint3 words, uint shift) {
     return value;
 }
 
-// place는 목록 항목의 cluster 자리(자리 번호 << 12 | page 안 번호)다.
+// 목록 항목의 cluster 자리(자리 번호 << 12 | page 안 번호)가 가리키는 page의 첫 byte다.
+uint PolytePageAddress(uint place) {
+    return (place >> PolytePlaceUnitShift) * PolyteRootPageWords * 4u;
+}
+
+// 그 cluster의 머리의 첫 byte다.
+uint PolyteClusterAddress(uint place) {
+    return PolytePageAddress(place) +
+           (PolytePageHeaderWords + (place & PolytePlaceClusterBits) * PolyteClusterWords) * 4u;
+}
+
+// place는 목록 항목의 cluster 자리다.
 PolyteCluster LoadPolyteCluster(ByteAddressBuffer pages, uint place) {
-    const uint page = (place >> PolytePlaceUnitShift) * PolyteRootPageWords * 4u;
-    const uint header = page + (PolytePageHeaderWords + (place & PolytePlaceClusterBits) * PolyteClusterWords) * 4u;
+    const uint page = PolytePageAddress(place);
+    const uint header = PolyteClusterAddress(place);
     const uint4 counts = pages.Load4(header + PolyteClusterVertexWord * 4u);
     const uint4 grid = pages.Load4(header + PolyteClusterPositionMin * 4u);
     const uint precision = grid.w;

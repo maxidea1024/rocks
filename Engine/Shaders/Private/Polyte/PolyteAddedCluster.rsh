@@ -14,6 +14,8 @@ struct PolyteAddedCluster {
     bool hardware;
     // 보이는 목록의 자리다.
     uint visible;
+    // cluster의 자리다(PolyteDrawCluster.place).
+    uint place;
     uint row;
     // PolyteDrawCluster.flags다.
     uint flags;
@@ -37,6 +39,7 @@ PolyteAddedCluster LoadPolyteAddedCluster(uint index, uint capacity) {
         draw = (PolyteDrawCluster)0;
     }
 
+    added.place = draw.place;
     added.row = draw.row;
     added.flags = draw.flags;
     added.view = draw.view;

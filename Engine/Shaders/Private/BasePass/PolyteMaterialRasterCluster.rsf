@@ -1,0 +1,207 @@
+// 변위 섹션의 삼각형 묶음을 compute로 그린다(머티리얼 셰이더 타입 PolyteMaterialRasterClusterCompute — Docs/Design/Polyte 13.4절,
+// UE NaniteRasterizer.usf ClusterRasterize와 NaniteDice.ush). 그룹 하나가 묶음 하나(삼각형과 정점이 각각 32개까지)를 맡는다.
+//
+// 1. 스레드마다 정점 하나를 읽어 머티리얼의 정점 함수를 한 번만 계산한다.
+// 2. 삼각형마다 factor 셋을 구한다.
+// 3. 가장 큰 factor가 8 이하면 작은 삼각형을 스레드에 고르게 나눠 바로 그린다. 작은 삼각형 하나가 새 꼭짓점 하나만 계산하고
+//    나머지 둘은 앞의 31개가 계산한 것을 읽는다.
+// 4. 나머지는 한 단계 나눠 patch 대기열에 넣는다.
+//
+// 줄 번호는 compute 줄(목록의 뒤쪽 절반)의 번호다(목록의 배치는 Shared/PolyteMaterialRasterLayout.h).
+#include "/Engine/Private/BasePass/PolyteMaterialRasterCompute.rsh"
+#include "/Engine/Private/Common/WorkDistribution.rsh"
+#include "/Engine/Private/Polyte/PolytePatchQueue.rsh"
+#include "/Engine/Private/Polyte/PolyteVertexReuse.rsh"
+
+// 스레드마다 정점 하나다: 머티리얼의 정점 값, 미는 쪽, WPO를 더하기 전의 자리다.
+groupshared VertexInputVaryings ClusterVertices[PolyteMaterialRasterLanes];
+groupshared float3 ClusterNormals[PolyteMaterialRasterLanes];
+groupshared float3 ClusterPositions[PolyteMaterialRasterLanes];
+// 스레드마다 삼각형 하나다: 꼭짓점을 맡은 스레드 셋(5 bit씩), 변마다의 수 − 1(3 bit씩), cluster 안 번호(7 bit)다. 변마다의 수는
+// 바로 그리면 factor, 아니면 한 단계에서 나눌 수다.
+groupshared uint ClusterTriangles[PolyteMaterialRasterLanes];
+
+struct ClusterTriangle {
+    uint3 cornerLanes;
+    uint3 counts;
+    uint number;
+};
+
+uint PackClusterTriangle(ClusterTriangle tri) {
+    const uint3 counts = tri.counts - 1u;
+    return tri.cornerLanes.x | (tri.cornerLanes.y << 5u) | (tri.cornerLanes.z << 10u) | (counts.x << 15u) |
+           (counts.y << 18u) | (counts.z << 21u) | (tri.number << 24u);
+}
+
+ClusterTriangle UnpackClusterTriangle(uint word) {
+    ClusterTriangle tri;
+    tri.cornerLanes = uint3(word, word >> 5u, word >> 10u) & 31u;
+    tri.counts = (uint3(word >> 15u, word >> 18u, word >> 21u) & 7u) + 1u;
+    tri.number = word >> 24u;
+    return tri;
+}
+
+// 바로 그리는 작은 꼭짓점의 고리다. 한 번에 스레드마다 하나씩 적고, 이번과 바로 앞의 것만 읽는다.
+static const uint DicedPointCount = PolyteMaterialRasterLanes * 2u;
+groupshared float3 DicedPoints[DicedPointCount];
+// 지금까지 나눠 준 횟수다. 모든 스레드가 같다.
+static uint DicedRound = 0u;
+
+// 픽셀을 잃은 작은 삼각형의 수다(스레드마다).
+static uint LostTriangles = 0u;
+
+// 삼각형 하나를 바로 그린다.
+struct ClusterDiceTask {
+    MeshPassPolyteDomain domain;
+    PolytePatchPattern pattern;
+    float4x4 toClip;
+    float2 size;
+    // 보이는 목록의 자리와 삼각형의 번호다.
+    uint visible;
+    uint number;
+    bool flipped;
+    bool twoSided;
+
+    ClusterDiceTask CreateChild(uint sourceLane) {
+        const ClusterTriangle tri = UnpackClusterTriangle(ClusterTriangles[sourceLane]);
+        ClusterDiceTask child;
+        child.domain = domain;
+        child.pattern = FindPolyteImmediatePattern(polytePatchTable, tri.counts);
+        child.toClip = toClip;
+        child.size = size;
+        child.visible = visible;
+        child.number = tri.number;
+        child.flipped = flipped;
+        child.twoSided = twoSided;
+        [unroll]
+        for (uint corner = 0u; corner < 3u; ++corner) {
+            child.domain.vertices[corner] = ClusterVertices[tri.cornerLanes[corner]];
+            child.domain.normals[corner] = ClusterNormals[tri.cornerLanes[corner]];
+        }
+
+        return child;
+    }
+
+    void RunChild(ClusterDiceTask parent, bool isActive, uint item) {
+        const uint own = DicedRound * PolyteMaterialRasterLanes + WaveGetLaneIndex();
+        if (isActive) {
+            const float3 weights =
+                PolytePatchWeights(PolytePatternPlace(polytePatchTable, pattern, PolyteWholePatch(), item));
+            DicedPoints[own % DicedPointCount] = PolyteRasterPoint(domain, weights, toClip, size);
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+        if (isActive) {
+            const uint2 others = own - (item - PolyteImmediateCorners(polytePatchTable, pattern, item));
+            const float3 corners[3] = {DicedPoints[own % DicedPointCount], DicedPoints[others.x % DicedPointCount],
+                                       DicedPoints[others.y % DicedPointCount]};
+            const PolyteDicedTriangle tri = SetupPolyteDicedTriangle(corners, size, flipped, twoSided);
+            LostTriangles += tri.losesPixels ? 1u : 0u;
+            if (tri.isDrawn) {
+                FillPolyteTriangle(tri.screen, PolyteSurfaceCode(visible, number));
+            }
+        }
+
+        DicedRound += 1u;
+    }
+};
+
+// 삼각형 하나를 나눈 patch들을 대기열에 넣는다.
+struct ClusterSplitTask {
+    PolytePatchPattern pattern;
+    uint visible;
+    uint number;
+
+    ClusterSplitTask CreateChild(uint sourceLane) {
+        const ClusterTriangle tri = UnpackClusterTriangle(ClusterTriangles[sourceLane]);
+        ClusterSplitTask child;
+        child.pattern = FindPolytePatchPattern(polytePatchTable, tri.counts);
+        child.visible = visible;
+        child.number = tri.number;
+        return child;
+    }
+
+    void RunChild(ClusterSplitTask parent, bool isActive, uint item) {
+        uint3 corners = PolyteWholePatch();
+        if (isActive) {
+            [unroll]
+            for (uint corner = 0u; corner < 3u; ++corner) {
+                corners[corner] =
+                    PolyteMicroCorner(polytePatchTable, pattern, PolyteWholePatch(), item, corner);
+            }
+        }
+
+        const bool isPushed = isActive && PolytePatchArea(corners) != 0;
+        PushPolytePatches(isPushed, uint4(PolyteSurfaceCode(visible, number), corners));
+    }
+};
+
+ROCKS_WAVE_SIZE_32
+[numthreads(32, 1, 1)]
+void PolyteMaterialRasterClusterCompute(uint3 groupId : SV_GroupID) {
+    const uint lane = WaveGetLaneIndex();
+    const uint state = MeshDraw.instanceListOffset * PolyteBinStateWords * 4u;
+    const uint listCount = polyteBinStateRead.Load(state + PolyteBinStateCount * 4u);
+    const uint listStart = polyteBinStateRead.Load(state + PolyteBinStateStart * 4u);
+    const uint number = UnwrapLinearGroupId(groupId);
+    // 감싼 dispatch의 마지막 줄에는 남는 그룹이 있다.
+    if (number >= listCount) {
+        return;
+    }
+
+    const uint2 item = polyteBinStateRead.Load2((listStart + number * PolyteBatchItemWords) * 4u);
+    const uint visible = item.x;
+    const uint firstTriangle = item.y & PolyteBatchItemTriangleMask;
+    const uint triangleCount = item.y >> PolyteBatchItemCountShift;
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    // 묶음의 삼각형은 모두 한 섹션이다.
+    const uint section = LoadPolyteSection(polytePages, cluster, firstTriangle);
+    const PolyteDiceBase base = LoadPolyteDiceBase(draw, cluster, MeshDraw.vertexInputRecord);
+    const bool hasTriangle = lane < triangleCount;
+    const uint3 corners =
+        hasTriangle ? LoadPolyteTriangle(polytePages, cluster, firstTriangle + lane) : uint3(0u, 0u, 0u);
+    const PolyteVertexReuse reuse = ReusePolyteVertices(corners, hasTriangle);
+
+    ClusterDiceTask dice = (ClusterDiceTask)0;
+    dice.domain = OpenMeshPassPolyteDomain(LoadGpuSceneInstance(draw.row), draw.row, section, base.use);
+    dice.toClip = base.transform.toClip;
+    dice.size = PolyteRasterSize(draw);
+    dice.visible = visible;
+    dice.flipped = IsMeshPassPolyteFlipped(draw);
+    dice.twoSided = IsPolyteRasterTwoSided(draw, section);
+    if (lane < reuse.vertexCount) {
+        const MeshPassPolyteVertices vertices = OpenMeshPassPolyteVertices(draw, cluster);
+        const VertexInputAttributes input = LoadMeshPassPolyteVertex(vertices, reuse.vertexIndex);
+        ClusterVertices[lane] = MeshPassMaterialVertex(input, draw.row);
+        ClusterNormals[lane] = MeshPassPolyteDomainNormal(dice.domain, input);
+        ClusterPositions[lane] = PolyteDicePosition(base, cluster, reuse.vertexIndex);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    uint diced = 0u;
+    uint split = 0u;
+    if (hasTriangle) {
+        const float3 positions[3] = {ClusterPositions[reuse.cornerLanes.x], ClusterPositions[reuse.cornerLanes.y],
+                                     ClusterPositions[reuse.cornerLanes.z]};
+        const uint3 factors = PolyteDiceFactors(base, positions);
+        const bool isDiced = PolyteLargestFactor(factors) <= PolyteImmediatePatchFactor;
+        ClusterTriangle tri;
+        tri.cornerLanes = reuse.cornerLanes;
+        tri.counts = isDiced ? factors : PolyteDiceSplitCounts(factors);
+        tri.number = firstTriangle + lane;
+        ClusterTriangles[lane] = PackClusterTriangle(tri);
+        if (isDiced) {
+            diced = FindPolyteImmediatePattern(polytePatchTable, tri.counts).triangleCount;
+        } else {
+            split = FindPolytePatchPattern(polytePatchTable, tri.counts).triangleCount;
+        }
+    }
+
+    DistributeWork(dice, diced);
+    AddPolytePatchCount(PolytePatchSplitImmediate, diced);
+    AddPolytePatchCount(PolytePatchSplitDropped, LostTriangles);
+    ClusterSplitTask splits = (ClusterSplitTask)0;
+    splits.visible = visible;
+    DistributeWork(splits, split);
+}

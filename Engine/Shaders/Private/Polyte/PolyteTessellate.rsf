@@ -17,6 +17,7 @@
 #include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteDisplacementTable.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolytePatchBounds.rsh"
 #include "/Engine/Private/Polyte/PolytePatchTable.rsh"
 #include "/Engine/Private/Polyte/PolytePose.rsh"
 #include "/Engine/Private/Polyte/PolyteTessellation.rsh"
@@ -57,29 +58,12 @@ struct PolyteBaseTriangle {
     float3 positions[3];
     // clip = (xyz, 1) × 이 행렬이다. w는 view 깊이(직교면 1)다.
     float4x4 toClip;
-    // 표면이 바탕 위치에서 떨어질 수 있는 만큼 넓힌 화면이다. 옆면 넷(PolyteSideDistances의 차례)과 가까운 면에서 이보다 멀리
-    // 바깥이면 밀린 자리도 바깥이다.
-    float4 sidePad;
-    float nearPad;
+    PolytePatchBounds bounds;
     // 인스턴스 배율이다.
     float scale;
     // 화면 밖을 보지 않는다.
     bool always;
-    bool clipsNear;
 };
-
-// 화면의 왼쪽, 오른쪽, 아래, 위 면에서 안쪽으로의 거리에 면의 법선 길이를 곱한 값이다.
-float4 PolyteSideDistances(float4 clip) {
-    precise const float4 distances = float4(clip.w + clip.x, clip.w - clip.x, clip.w + clip.y, clip.w - clip.y);
-    return distances;
-}
-
-// 축마다 pad까지 옮긴 자리가 법선 normal인 면에서 멀어지는 가장 큰 거리다(|normal|을 곱한 값). WPO는 축마다 따로 잘리므로
-// 대각선으로 옮긴 자리는 pad보다 멀리 간다.
-float PolytePlanePad(float3 normal, float pad) {
-    precise const float reach = pad * (abs(normal.x) + abs(normal.y) + abs(normal.z));
-    return reach;
-}
 
 // surface는 이 단계에 고른 cluster의 삼각형이고 줄이 있어야 한다.
 PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster cluster, uint surface, uint row) {
@@ -115,15 +99,10 @@ PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster 
     const uint refit = polyteTessellation.Load(PolyteTessellationRefit * 4u);
     base.use.scale *= refit != 0u ? asfloat(refit) : 1.0;
     const float pad = polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
-    const float3 axisX = float3(base.toClip[0].x, base.toClip[1].x, base.toClip[2].x);
-    const float3 axisY = float3(base.toClip[0].y, base.toClip[1].y, base.toClip[2].y);
-    const float3 axisW = float3(base.toClip[0].w, base.toClip[1].w, base.toClip[2].w);
-    base.sidePad = float4(PolytePlanePad(axisW + axisX, pad), PolytePlanePad(axisW - axisX, pad),
-                          PolytePlanePad(axisW + axisY, pad), PolytePlanePad(axisW - axisY, pad));
-    base.nearPad = PolytePlanePad(axisW, pad);
+    base.bounds = MakePolytePatchBounds(base.toClip, pad, base.use.nearDepth,
+                                        (viewFlags & (PolyteViewOrtho | PolyteViewNoNearClip)) == 0u);
     base.scale = PolyteLargestScale(transform.column0.xyz, transform.column1.xyz, transform.column2.xyz);
     base.always = (draw.flags & PolyteAlwaysVisible) != 0u;
-    base.clipsNear = (viewFlags & (PolyteViewOrtho | PolyteViewNoNearClip)) == 0u;
     const PolytePose pose =
         LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
     const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
@@ -158,19 +137,9 @@ PolytePatchPlaces PolytePlacesOf(PolyteBaseTriangle base, uint3 patchCorners) {
     return places;
 }
 
-// 점들이 모두 넓힌 화면의 한 면 밖인가다. sides는 면마다의 가장 큰 PolyteSideDistances, depth는 가장 큰 view 깊이다.
-bool IsPolyteBeyondView(PolyteBaseTriangle base, float4 sides, float depth) {
-    precise const float ahead = depth - base.use.nearDepth;
-    return any(sides < -base.sidePad) || (base.clipsNear && ahead < -base.nearPad);
-}
-
 // 밀린 patch가 화면에 걸칠 수 있는가다.
 bool IsPolytePatchSeen(PolyteBaseTriangle base, PolytePatchPlaces places) {
-    const float4 sides =
-        max(PolyteSideDistances(places.clip[0]),
-            max(PolyteSideDistances(places.clip[1]), PolyteSideDistances(places.clip[2])));
-    const float depth = max(places.clip[0].w, max(places.clip[1].w, places.clip[2].w));
-    return base.always || !IsPolyteBeyondView(base, sides, depth);
+    return base.always || IsPolytePatchInView(base.bounds, places.clip);
 }
 
 // 화면 밖의 변은 나누지 않는다. 뒤에 있는 변은 깊이를 가까운 면으로 자르므로, 나누면 보이지 않는 자리가 목록을 모두 쓴다. 변의
@@ -183,8 +152,8 @@ uint3 PolytePatchFactors(PolyteBaseTriangle base, PolytePatchPlaces places) {
         const uint next = (edge + 1u) % 3u;
         const float4 clip0 = places.clip[edge];
         const float4 clip1 = places.clip[next];
-        const bool beyond = IsPolyteBeyondView(base, max(PolyteSideDistances(clip0), PolyteSideDistances(clip1)),
-                                               max(clip0.w, clip1.w));
+        const bool beyond = IsPolyteBeyondView(
+            base.bounds, max(PolyteSideDistances(clip0), PolyteSideDistances(clip1)), max(clip0.w, clip1.w));
         factors[edge] = beyond ? 1u
                                : PolyteEdgeFactor(places.positions[edge], places.positions[next], clip0.w, clip1.w,
                                                   base.use.nearDepth, base.use.scale, fadeEnd);

@@ -1,4 +1,4 @@
-// 광선이 맞은 자리에서 머티리얼을 평가하는 CS가 텍스처의 기울기를 이웃 자리 둘에서 구하게 한다(MaterialSystem 7.9절).
+// 광선이 맞은 자리에서 머티리얼을 평가하는 CS와 Polyte의 삼각형을 그리는 CS(Polyte 13.7절)가 텍스처의 기울기를 이웃 자리 둘에서 구하게 한다(MaterialSystem 7.9절).
 // 머티리얼 원문보다 먼저 include한다. 머티리얼을 평가하기 전에 MaterialNeighborX와 MaterialNeighborY를 채워야 한다.
 #pragma once
 

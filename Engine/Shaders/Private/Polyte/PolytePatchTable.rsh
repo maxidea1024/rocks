@@ -34,9 +34,9 @@ PolytePatchPattern EmptyPolytePatchPattern() {
     return pattern;
 }
 
-// 가장 큰 factor의 변이 표의 첫 변이 되게 꼭짓점을 돌리고, 나머지 둘의 차례가 거꾸로면 첫 변의 두 끝을 바꾼다. factor는 1 이상
-// PolytePatchTableFactor 이하다.
-PolytePatchPattern FindPolytePatchPattern(Buffer<uint> table, uint3 factors) {
+// 가장 큰 factor의 변이 표의 첫 변이 되게 꼭짓점을 돌리고, 나머지 둘의 차례가 거꾸로면 첫 변의 두 끝을 바꾼다. firstPattern은
+// 표 둘 가운데 하나의 첫 조합이다.
+PolytePatchPattern FindPolytePatternFrom(Buffer<uint> table, uint firstPattern, uint3 factors) {
     const uint largest = PolyteLargestFactor(factors);
     uint3 ordered = factors;
     uint3 corners = uint3(0u, 1u, 2u);
@@ -50,7 +50,7 @@ PolytePatchPattern FindPolytePatchPattern(Buffer<uint> table, uint3 factors) {
     ordered = flips ? ordered.xzy : ordered;
     const uint number = (ordered.x - 1u) | ((ordered.y - 1u) << PolytePatternFactorBits) |
                         ((ordered.z - 1u) << (PolytePatternFactorBits * 2u));
-    const uint word = table[number];
+    const uint word = table[firstPattern + number];
     PolytePatchPattern pattern;
     pattern.start = word & PolytePatternStartMask;
     pattern.vertexCount = (word >> PolytePatternVertexShift) & PolytePatternVertexMask;
@@ -58,6 +58,17 @@ PolytePatchPattern FindPolytePatchPattern(Buffer<uint> table, uint3 factors) {
     pattern.corners = flips ? corners.yxz : corners;
     pattern.flipsWinding = flips;
     return pattern;
+}
+
+// factor는 1 이상 PolytePatchTableFactor 이하다.
+PolytePatchPattern FindPolytePatchPattern(Buffer<uint> table, uint3 factors) {
+    return FindPolytePatternFrom(table, 0u, factors);
+}
+
+// 바로 그리는 표의 조합이다. factor는 1 이상 PolyteImmediatePatchFactor 이하다. 꼭짓점의 수가 삼각형의 수와 같고, 삼각형 i의 첫
+// 꼭짓점이 꼭짓점 i다.
+PolytePatchPattern FindPolyteImmediatePattern(Buffer<uint> table, uint3 factors) {
+    return FindPolytePatternFrom(table, PolyteImmediatePatternStart, factors);
 }
 
 // 표의 꼭짓점 하나가 놓이는 patch 안의 자리다. 이웃한 두 patch는 나눠 갖는 변에서 같은 정수를 얻는다.
@@ -69,11 +80,22 @@ uint PolytePatternPlace(Buffer<uint> table, PolytePatchPattern pattern, uint3 pa
     return PackPolytePatchPlace(PolyteRoundedPlace(sum.x), PolyteRoundedPlace(sum.y));
 }
 
-// index번째 작은 삼각형의 꼭짓점이다. patch와 같은 방향으로 돈다.
+// index번째 작은 삼각형의 꼭짓점 번호 셋이다. patch와 같은 방향으로 돈다.
+uint3 PolytePatternCorners(Buffer<uint> table, PolytePatchPattern pattern, uint index) {
+    const uint word = table[pattern.start + pattern.vertexCount + index];
+    const uint3 corners =
+        uint3(word, word >> PolytePatternIndexBits, word >> (PolytePatternIndexBits * 2u)) & PolytePatternIndexMask;
+    return pattern.flipsWinding ? corners.xzy : corners;
+}
+
+// 바로 그리는 삼각형 index의 나머지 두 꼭짓점이다. index이거나 그보다 많아야 PolyteImmediatePatchWindow만큼 앞이다. patch와 같은
+// 방향으로 돈다.
+uint2 PolyteImmediateCorners(Buffer<uint> table, PolytePatchPattern pattern, uint index) {
+    return PolytePatternCorners(table, pattern, index).yz;
+}
+
+// index번째 작은 삼각형의 꼭짓점 하나가 놓이는 자리다.
 uint PolyteMicroCorner(Buffer<uint> table, PolytePatchPattern pattern, uint3 patchCorners, uint index,
                        uint cornerIndex) {
-    const uint word = table[pattern.start + pattern.vertexCount + index];
-    const uint corner = pattern.flipsWinding && cornerIndex != 0u ? 3u - cornerIndex : cornerIndex;
-    return PolytePatternPlace(table, pattern, patchCorners,
-                              (word >> (corner * PolytePatternIndexBits)) & PolytePatternIndexMask);
+    return PolytePatternPlace(table, pattern, patchCorners, PolytePatternCorners(table, pattern, index)[cornerIndex]);
 }

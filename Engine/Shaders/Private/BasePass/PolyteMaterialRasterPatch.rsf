@@ -1,0 +1,109 @@
+// 나누기를 마친 변위 patch를 compute로 그린다(머티리얼 셰이더 타입 PolyteMaterialRasterPatchCompute — Docs/Design/Polyte 13.4.8절,
+// UE NaniteRasterizer.usf PatchRasterize). 그룹 하나가 patch를 PolytePatchesPerGroup개까지 차례로 그린다.
+//
+// 스레드 셋이 patch 하나의 바탕 꼭짓점을 하나씩 읽는다. 그다음 patch마다 모든 스레드가 작은 꼭짓점을 나눠 계산해 groupshared에
+// 두고, 작은 삼각형을 나눠 채운다.
+//
+// 줄 번호는 셰이딩 bin 번호다. 줄마다 모은 patch는 Polyte/PolytePatchSplit.rsf가 만든다.
+#include "/Engine/Private/BasePass/PolyteMaterialRasterCompute.rsh"
+
+static const uint PatchCornerCount = PolytePatchesPerGroup * 3u;
+// patch마다 꼭짓점 셋이다: 머티리얼의 정점 값과 미는 쪽이다.
+groupshared VertexInputVaryings PatchVertices[PatchCornerCount];
+groupshared float3 PatchNormals[PatchCornerCount];
+// 지금 그리는 patch의 작은 꼭짓점이다.
+groupshared float3 PatchPoints[PolytePatchTableMaxVertices];
+
+// 목록의 patch 하나다.
+struct RasterPatch {
+    // 바탕 삼각형(visibility의 아래 word와 같은 꼴), 꼭짓점 셋이다.
+    uint4 words;
+    uint3 factors;
+    PolyteDrawCluster draw;
+    PolyteCluster cluster;
+    uint triangleIndex;
+};
+
+// listStart는 줄의 목록이 시작하는 word다.
+RasterPatch LoadRasterPatch(uint listStart, uint index) {
+    const uint2 item = polytePatchSplitRead.Load2((listStart + index * PolyteFinishedPatchWords) * 4u);
+    RasterPatch result;
+    result.words = polytePatchSplitRead.Load4((PolytePatchQueueStart + item.x * PolyteQueuedPatchWords) * 4u);
+    result.factors = UnpackPolytePatchFactors(item.y);
+    result.draw = LoadPolyteDrawCluster((result.words.x >> PolyteVisibilityTriangleBits) - 1u);
+    result.cluster = LoadPolyteCluster(polytePages, result.draw.place);
+    result.triangleIndex = result.words.x & PolyteVisibilityTriangleMask;
+    return result;
+}
+
+// patch의 바탕 삼각형이다. 꼭짓점은 비어 있다.
+MeshPassPolyteDomain OpenRasterPatchDomain(RasterPatch source) {
+    return OpenMeshPassPolyteDomain(LoadGpuSceneInstance(source.draw.row), source.draw.row,
+                                    LoadPolyteSection(polytePages, source.cluster, source.triangleIndex),
+                                    LoadPolyteDisplacement(MeshDraw.vertexInputRecord));
+}
+
+[numthreads(PolyteMaterialRasterLanes, 1, 1)]
+void PolyteMaterialRasterPatchCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint state = (PolytePatchRowStart + MeshDraw.instanceListOffset * PolyteBinStateWords) * 4u;
+    const uint rowCount = polytePatchSplitRead.Load(state + PolyteBinStateCount * 4u);
+    const uint listStart = polytePatchSplitRead.Load(state + PolyteBinStateStart * 4u);
+    const uint first = min(UnwrapLinearGroupId(groupId) * PolytePatchesPerGroup, rowCount);
+    const uint patchCount = min(rowCount - first, PolytePatchesPerGroup);
+    if (groupIndex < patchCount * 3u) {
+        const RasterPatch source = LoadRasterPatch(listStart, first + groupIndex / 3u);
+        const uint3 corners = LoadPolyteTriangle(polytePages, source.cluster, source.triangleIndex);
+        const MeshPassPolyteVertices vertices = OpenMeshPassPolyteVertices(source.draw, source.cluster);
+        const VertexInputAttributes input = LoadMeshPassPolyteVertex(vertices, corners[groupIndex % 3u]);
+        PatchVertices[groupIndex] = MeshPassMaterialVertex(input, source.draw.row);
+        PatchNormals[groupIndex] = MeshPassPolyteDomainNormal(OpenRasterPatchDomain(source), input);
+    }
+
+    // 마지막 그룹의 빈 차례도 돈다. barrier를 모든 스레드가 같은 수만큼 지난다.
+    for (uint index = 0u; index < PolytePatchesPerGroup; ++index) {
+        GroupMemoryBarrierWithGroupSync();
+        const bool isUsed = index < patchCount;
+        RasterPatch source = (RasterPatch)0;
+        MeshPassPolyteDomain domain = (MeshPassPolyteDomain)0;
+        PolytePatchPattern pattern = EmptyPolytePatchPattern();
+        float2 size = float2(0.0, 0.0);
+        if (isUsed) {
+            source = LoadRasterPatch(listStart, first + index);
+            pattern = FindPolytePatchPattern(polytePatchTable, source.factors);
+            domain = OpenRasterPatchDomain(source);
+            size = PolyteRasterSize(source.draw);
+            const uint view = source.draw.view * PolyteViewFloat4Count;
+            const float4x4 toClip =
+                float4x4(polyteViews[view + PolyteViewClip], polyteViews[view + PolyteViewClip + 1u],
+                         polyteViews[view + PolyteViewClip + 2u], polyteViews[view + PolyteViewClip + 3u]);
+            [unroll]
+            for (uint corner = 0u; corner < 3u; ++corner) {
+                domain.vertices[corner] = PatchVertices[index * 3u + corner];
+                domain.normals[corner] = PatchNormals[index * 3u + corner];
+            }
+
+            for (uint number = groupIndex; number < pattern.vertexCount; number += PolyteMaterialRasterLanes) {
+                const float3 weights =
+                    PolytePatchWeights(PolytePatternPlace(polytePatchTable, pattern, source.words.yzw, number));
+                PatchPoints[number] = PolyteRasterPoint(domain, weights, toClip, size);
+            }
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+        if (isUsed) {
+            const bool flipped = IsMeshPassPolyteFlipped(source.draw);
+            const bool twoSided = IsPolyteRasterTwoSided(
+                source.draw, LoadPolyteSection(polytePages, source.cluster, source.triangleIndex));
+            for (uint number = groupIndex; number < pattern.triangleCount; number += PolyteMaterialRasterLanes) {
+                const uint3 places = PolytePatternCorners(polytePatchTable, pattern, number);
+                const float3 corners[3] = {PatchPoints[places.x], PatchPoints[places.y], PatchPoints[places.z]};
+                // 가까운 평면보다 앞에 걸친 작은 삼각형은 그리지 않는다(UE PatchRasterize).
+                const bool isAhead = max(corners[0].z, max(corners[1].z, corners[2].z)) > 1.0;
+                const PolyteDicedTriangle tri = SetupPolyteDicedTriangle(corners, size, flipped, twoSided);
+                if (tri.isDrawn && !isAhead) {
+                    FillPolyteTriangle(tri.screen, source.words.x);
+                }
+            }
+        }
+    }
+}

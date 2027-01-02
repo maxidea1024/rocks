@@ -11,13 +11,19 @@
 // polyteBinState의 앞쪽은 줄마다의 상태(PolyteShadingLayout.h)와 목록의 끝을 세는 줄 하나, 뒤쪽은 목록이다. 목록의
 // 원소는 보이는 cluster의 자리다.
 //
+// PolyteListComputeRows가 있으면 변위 섹션의 삼각형 묶음이 뒤쪽 절반의 줄에 든다(13.7.1절). 항목은 word 둘이고(Shared/
+// PolyteMaterialRasterLayout.h), 수와 자리를 모두 word로 세므로 두 목록이 시작과 넘침의 계산을 함께 쓴다. 간접 인자는
+// dispatch의 것이다.
+//
 // root 상수 PolyteMaterialClusters: polyteMaterialClusterSizes = (줄 수, 목록의 용량, 보이는 목록의 용량, view 하나의 칸
-// 수)다. 메인 view는 칸 수가 0이다.
+// 수와 플래그)다. 메인 view는 칸 수가 0이다.
 #include "/Engine/Generated/RendererShaders/PolyteMaterialClusterConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteMaterialClusterParameters.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Private/Polyte/PolyteAddedCluster.rsh"
+#include "/Engine/Private/Polyte/PolyteBatches.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Shared/PolyteMaterialRasterLayout.h"
 #include "/Engine/Shared/PolyteShadingLayout.h"
 
 // 어느 목록에도 들지 않는다.
@@ -38,8 +44,7 @@ uint PolyteMaterialListEnd() {
 
 // view 하나의 칸 수다.
 uint PolyteListColumns() {
-    return PolyteMaterialClusters.polyteMaterialClusterSizes.w &
-           ~(PolyteListEveryBin | PolyteListVoxels | PolyteListSharedRows);
+    return PolyteMaterialClusters.polyteMaterialClusterSizes.w & ~PolyteListFlags;
 }
 
 bool PolyteListHas(uint flag) {
@@ -92,6 +97,25 @@ uint TakePolyteRangeList(PolyteAddedCluster added, uint range) {
     return list;
 }
 
+// compute 줄의 첫 번호다.
+uint PolyteFirstComputeList() {
+    return PolyteMaterialClusters.polyteMaterialClusterSizes.x / 2u;
+}
+
+// 섹션 구간이 드는 compute 줄이다.
+uint PolyteRangeComputeList(PolyteAddedCluster added, uint range) {
+    uint list = PolyteNoList;
+    if (PolyteListHas(PolyteListComputeRows) && added.cluster.brickCount == 0u) {
+        const uint state =
+            PolyteSectionState(added.row, added.flags, LoadPolyteRangeSection(polytePages, added.cluster, range));
+        const uint bin = state >> PolyteSectionBinShift;
+        const bool drawn = (state & (PolyteSectionDisplaced | PolyteSectionHidden)) == PolyteSectionDisplaced;
+        list = drawn && bin != 0u ? PolyteFirstComputeList() + bin : PolyteNoList;
+    }
+
+    return list;
+}
+
 [numthreads(PolyteMaterialClusterGroupSize, 1, 1)]
 void PolyteMaterialClusterCountCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const PolyteAddedCluster added =
@@ -102,6 +126,13 @@ void PolyteMaterialClusterCountCompute(uint3 groupId : SV_GroupID, uint groupInd
         const uint list = TakePolyteRangeList(added, range);
         if (list != PolyteNoList) {
             polyteBinState.InterlockedAdd(PolyteMaterialListOffset(list, PolyteBinStateCount), 1u);
+        }
+
+        const uint computeList = PolyteRangeComputeList(added, range);
+        if (computeList != PolyteNoList) {
+            const PolyteBatchReader batches = OpenPolyteBatches(polytePages, added.place, added.cluster);
+            polyteBinState.InterlockedAdd(PolyteMaterialListOffset(computeList, PolyteBinStateCount),
+                                          LoadPolyteBatchCount(polytePages, batches, range) * PolyteBatchItemWords);
         }
     }
 }
@@ -124,8 +155,17 @@ void PolyteMaterialClusterArgsCompute(uint3 groupId : SV_GroupID, uint groupInde
         // 목록만큼의 자리가 따로 있다.
         const uint total = start + wanted;
         polyteState.InterlockedMax(PolyteStateMaterialClusters * 4u,
-                                   total - (sizes.w != 0u ? min(total, sizes.z) : 0u));
+                                   total - (PolyteListColumns() != 0u ? min(total, sizes.z) : 0u));
         fitting = min(wanted, sizes.y - min(start, sizes.y));
+    }
+
+    if (PolyteListHas(PolyteListComputeRows) && list >= PolyteFirstComputeList()) {
+        // 묶음마다 그룹 하나다. 접은 dispatch의 남는 그룹은 적어 둔 수로 거른다.
+        const uint items = fitting / PolyteBatchItemWords;
+        polyteBinState.Store(PolyteMaterialListOffset(list, PolyteBinStateCount), items);
+        polyteBinArguments.Store4(list * PolyteBinArgumentWords * 4u,
+                                  uint4(DispatchArgumentsForThreads(items, 1u), 0u));
+        return;
     }
 
     // 칸을 나누지 않는 목록(PolyteListEveryBin)은 voxel이 섞일 수 있어 모두 큰 쪽이다.
@@ -142,6 +182,11 @@ void PolyteMaterialClusterListCompute(uint3 groupId : SV_GroupID, uint groupInde
         LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize),
                                PolyteMaterialClusters.polyteMaterialClusterSizes.z);
     const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
+    PolyteBatchReader batches = (PolyteBatchReader)0;
+    if (PolyteListHas(PolyteListComputeRows) && ranges != 0u && added.cluster.brickCount == 0u) {
+        batches = OpenPolyteBatches(polytePages, added.place, added.cluster);
+    }
+
     for (uint range = 0u; range < ranges; ++range) {
         const uint list = TakePolyteRangeList(added, range);
         if (list != PolyteNoList) {
@@ -151,6 +196,25 @@ void PolyteMaterialClusterListCompute(uint3 groupId : SV_GroupID, uint groupInde
             if (place < PolyteMaterialListEnd()) {
                 polyteBinState.Store(place * 4u, added.visible);
             }
+        }
+
+        // 줄에 들지 않는 구간도 지나가야 다음 구간의 묶음을 읽는다.
+        const uint computeList = PolyteRangeComputeList(added, range);
+        const uint batchCount = batches.rangeCount != 0u ? LoadPolyteBatchCount(polytePages, batches, range) : 0u;
+        uint item = 0u;
+        if (computeList != PolyteNoList) {
+            polyteBinState.InterlockedAdd(PolyteMaterialListOffset(computeList, PolyteBinStateWritten),
+                                          batchCount * PolyteBatchItemWords, item);
+            item += polyteBinState.Load(PolyteMaterialListOffset(computeList, PolyteBinStateStart));
+        }
+
+        for (uint index = 0u; index < batchCount; ++index) {
+            const uint2 batch = NextPolyteBatch(polytePages, batches);
+            if (computeList != PolyteNoList && item + PolyteBatchItemWords <= PolyteMaterialListEnd()) {
+                polyteBinState.Store2(item * 4u, uint2(added.visible, batch.x | (batch.y << PolyteBatchItemCountShift)));
+            }
+
+            item += PolyteBatchItemWords;
         }
     }
 }

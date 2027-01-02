@@ -45,6 +45,12 @@ ROCKS_POLYTE_SHADING_CONSTANT PolyteListVoxels = 1u << 30u;
 // 모든 view가 줄을 함께 쓴다: 줄 번호가 칸 번호다. 가상 그림자는 어느 view든 풀 하나에 그리므로
 // view마다 나누지 않는다(VirtualShadows 5.4절).
 ROCKS_POLYTE_SHADING_CONSTANT PolyteListSharedRows = 1u << 29u;
+// 줄이 두 배다: 앞쪽 절반은 하드웨어, 뒤쪽 절반(절반 + bin)은 compute가 그리는 삼각형 묶음의
+// 목록이다 (13.7.1절, Shared/PolyteMaterialRasterLayout.h). 변위 섹션이 뒤쪽에 든다.
+ROCKS_POLYTE_SHADING_CONSTANT PolyteListComputeRows = 1u << 28u;
+// 칸 수와 함께 쓰는 플래그 전부다.
+ROCKS_POLYTE_SHADING_CONSTANT PolyteListFlags =
+    PolyteListEveryBin | PolyteListVoxels | PolyteListSharedRows | PolyteListComputeRows;
 
 // ---- bin의 플래그(PolyteBinFlags) ----
 ROCKS_POLYTE_SHADING_CONSTANT PolyteBinReceivesDecals = 1u;
