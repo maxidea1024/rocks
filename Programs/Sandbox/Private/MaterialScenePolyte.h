@@ -172,6 +172,9 @@ struct PolyteSceneRun {
     PolyteSceneMeshKind meshes = PolyteSceneMeshKind::Static;
     // 거짓이면 변위를 끈다(render.polyte.tessellation). CheckPolyteSceneDisplacement가 쓴다.
     bool tessellation = true;
+    // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
+    bool cameraMoves = false;
+    // PolyteSceneRuns는 여기까지를 차례로 적는다. 새 필드는 이 아래에 더한다.
     // 참이면 변위 그림의 왼쪽 구에 밀기만 하는 머티리얼을 쓴다. CheckPolyteSceneFadedDisplacement가
     // 쓴다.
     bool displacesOnly = false;
@@ -180,8 +183,6 @@ struct PolyteSceneRun {
     // fadesDisplacement일 때 0이 아니면, 밀기만 하는 머티리얼의 변위가 이 view 깊이(cm)에서
     // 사라진다.
     float fadeDepth = 0.0f;
-    // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
-    bool cameraMoves = false;
     PolyteSceneOffsets offsets = PolyteSceneOffsets::None;
     // 0이 아니면 대조하는 프레임에만 물체가 보이고, 작은 삼각형 목록의 상한이 이 값이다. 그 앞의
     // 프레임은 셀 것이 없어 CPU가 배율을 미리 낮추지 못한다.
