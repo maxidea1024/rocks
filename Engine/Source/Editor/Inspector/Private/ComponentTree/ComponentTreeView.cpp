@@ -57,6 +57,7 @@ Result<void> ComponentTreeView::Initialize(ComponentTreeHost* host) noexcept {
         return Result<void>::Failure(tree.Error());
     }
 
+    tree.Value()->SetHighlightsSelectionAncestors(true);
     auto ready = tree.Value()->SetRowHeight(ComponentTreeRowHeight);
     // 둥근 바탕이 트리를 여백 4로 감싼다(UE SSubobjectInstanceEditor "SCSEditor.Background").
     auto back = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);

@@ -157,8 +157,6 @@ private:
     Result<void> BuildEditing() noexcept;
     Result<void> MapCommands() noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
-    bool CanStep(bool undo) const noexcept;
-    void Step(bool undo) noexcept;
     uint32 CommandUser() const noexcept;
     // 고른 컴포넌트가 있을 때 chord가 트리의 복제·삭제·이름 바꾸기 키인지다. 지금 꺼져 있어도 레벨
     // viewport로 넘기지 않는다(잠긴 탭에서는 편집기 선택이 다른 것이다).

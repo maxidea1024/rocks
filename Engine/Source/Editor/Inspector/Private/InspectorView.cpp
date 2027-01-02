@@ -104,8 +104,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     auto source = UniquePtr<InspectorSource>::TryMake(allocator_, allocator_);
     auto grid = SharedPtr<ui::PropertyGrid>::TryMake(allocator_, allocator_, shaper_, platform_);
     emptyText_ = args.emptyText ? args.emptyText.Value() : NoSelectionText;
-    auto message = ui::MakeCenteredHint(allocator_, shaper_, Text(emptyText_.Value()),
-                                        ui::ColorRef{ui::ColorSource::SubduedForeground});
+    auto message = ui::MakeTopHint(allocator_, shaper_, Text(emptyText_.Value()));
     if (!source || !grid || !message) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -135,6 +134,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     source_->SetNotifications(args.notifications);
     ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
     gridArgs.valueRatio = args.valueColumnRatio;
+    gridArgs.rightColumnWidth = args.rightColumnWidth;
     gridArgs.customFilter = args.customFilter;
     if (state != nullptr) {
         gridArgs.viewOptions = state->ViewOptions();
@@ -676,8 +676,8 @@ Result<void> InspectorView::Arrange(const ui::Geometry& geometry) noexcept {
                                                          {1, 0, 0, 1, 0, top}, {}, {}));
     }
 
-    // 안내 글은 가운데에 둔다(UE SDetailsView 빈 글). 좁은 패널에서는 줄을 바꾼다.
-    return ui::ArrangeCenteredHint(*message_, geometry);
+    // 안내 글은 맨 위 가운데에 둔다(UE SDetailNameArea). 좁은 패널에서는 줄을 바꾼다.
+    return ui::ArrangeTopHint(*message_, geometry);
 }
 
 } // namespace rocks::editor

@@ -63,6 +63,8 @@ public:
         // 값 열 비율이 바뀌면 부른다(저장 — 분할선 끌기를 놓을 때, 비율이 실제로 바뀌었을 때만).
         Delegate<void(float)> onValueRatioChanged{};
         float valueRatio = PropertyGridValueColumnRatio;
+        // 오른쪽(되돌리기) 열의 최소 폭이다(UE FDetailsViewArgs::RightColumnMinWidth).
+        float rightColumnWidth = PropertyGridRightColumnMinWidth;
         // 위 줄(검색 상자·보기 설정)을 둔다. 거짓이면 호출자가 자기 검색 상자 글자를
         // SetSearchText로 넘긴다(UE bCustomFilterAreaLocation — 프로젝트 설정 창, 35.11.32).
         bool showFilterArea = true;

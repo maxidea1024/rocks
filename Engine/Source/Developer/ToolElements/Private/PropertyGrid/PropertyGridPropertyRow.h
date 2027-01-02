@@ -105,6 +105,8 @@ private:
     SharedPtr<PropertyGridRowIndent> indent_;
     SharedPtr<ExpanderArrow> arrow_;
     SharedPtr<CheckBox> editCondition_;
+    // 마지막으로 맞춘 편집 조건이 섞였는지다.
+    bool editConditionMixed_ = false;
     SharedPtr<Splitter> columns_;
     SharedPtr<ResetToDefaultButton> reset_;
     SharedPtr<TextLabel> name_;

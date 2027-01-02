@@ -28,6 +28,13 @@ constexpr float InspectorMaxTreeRatio = 0.95f;
 // 이름 줄의 왼쪽과 위 여백이다(UE SActorDetails — 10·4·0·0).
 constexpr float InspectorNameAreaLeft = 10.0f;
 constexpr float InspectorNameAreaTop = 4.0f;
+// 컴포넌트 트리와 속성 사이 막대의 두께와 색이다(UE SActorDetails PhysicalSplitterHandleSize,
+// StarshipStyle "SplitterDark"). 잡는 폭은 기본 그대로다.
+constexpr float InspectorSplitThickness = 2.0f;
+constexpr Color InspectorSplitColor{32, 32, 32, 255};
+constexpr Color InspectorSplitHoverColor{96, 96, 96, 255};
+// 되돌리기 열의 최소 폭이다(UE SActorDetails RightColumnMinWidth).
+constexpr float InspectorRightColumnWidth = 44.0f;
 // splitter 칸 번호다.
 constexpr usize InspectorTreeSlot = 0;
 constexpr usize InspectorViewSlot = 1;
@@ -74,7 +81,8 @@ Result<void> InspectorPanel::Initialize() noexcept {
                                     .lockable = true,
                                     .customNameArea = true,
                                     .editGate = &placedPrefabs_,
-                                    .notifications = shell_.notifications});
+                                    .notifications = shell_.notifications,
+                                    .rightColumnWidth = InspectorRightColumnWidth});
     view_->SetAssetContext(assets_);
     if (built) {
         built = BuildSplit();
@@ -309,6 +317,14 @@ Result<void> InspectorPanel::BuildSplit() noexcept {
     if (built) {
         tree.Value()->SetVisibility(ui::Visibility::Collapsed);
         split.Value()->SetOrientation(ui::StackDirection::Vertical);
+        built = split.Value()->SetStyle(
+            {.handle = ui::StyleBrush::Color(LinearColor::FromSRGB(InspectorSplitColor)),
+             .handleHighlight =
+                 ui::StyleBrush::Color(LinearColor::FromSRGB(InspectorSplitHoverColor)),
+             .handleSize = InspectorSplitThickness});
+    }
+
+    if (built) {
         built = split.Value()->AddSlot(
             tree.Value(),
             {.minSize = InspectorSplitMinHeight,

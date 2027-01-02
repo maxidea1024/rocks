@@ -65,7 +65,8 @@ void PropertyGridRow::BindCommon(PropertyGrid& grid, const PropertyGrid::Node& n
                                  const TableItem& item) noexcept {
     grid_ = &grid;
     key_ = item.key;
-    depth_ = item.depth;
+    // 범주 바로 아래가 0이다(UE IndentLevel — 맨 위 속성 행은 Panel 그대로).
+    depth_ = item.depth > 0 ? item.depth - 1 : 0;
     stripe_ = node.item.categoryColor;
     InvalidatePaint();
 }

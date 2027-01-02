@@ -21,7 +21,11 @@ public:
     // 값 열 비율이다(이름 열 = 1 − 값). 0.05–0.95 밖·비유한은 잘라 둔다.
     float ValueRatio() const noexcept;
     void SetValueRatio(float ratio) noexcept;
-    // 오른쪽(되돌리기) 열 폭이다(PropertyGridRightColumnMinWidth 이상).
+    // 오른쪽 열의 최소 폭이다(기본 PropertyGridRightColumnMinWidth). 지금 폭이 좁으면 함께
+    // 넓힌다. 기본보다 좁거나 유한하지 않으면 기본이다.
+    float MinRightWidth() const noexcept;
+    void SetMinRightWidth(float width) noexcept;
+    // 오른쪽(되돌리기) 열 폭이다(MinRightWidth 이상).
     float RightWidth() const noexcept;
     void SetRightWidth(float width) noexcept;
     // 올린 손잡이(0 = 이름|값, 1 = 값|오른쪽)다.
@@ -34,6 +38,7 @@ private:
     void Changed() noexcept;
 
     float valueRatio_ = PropertyGridValueColumnRatio;
+    float minRightWidth_ = PropertyGridRightColumnMinWidth;
     float rightWidth_ = PropertyGridRightColumnMinWidth;
     Optional<usize> hovered_{};
     Delegate<void()> changed_;

@@ -1608,6 +1608,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     // 정적 배열은 원소 수를 바꾸지 않는다(머리 단추·원소 메뉴 없음 — UiToolkit 35.14).
     out.fixedCount = node->field != nullptr && node->field->value.kind == ValueKind::StaticArray;
 
+    out.hidesChildren = node->sectionRow;
     out.advanced = node->advanced;
     out.displayName = node->nameText.Clone();
     out.internalName = node->internalName;
