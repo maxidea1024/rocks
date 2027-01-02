@@ -77,7 +77,7 @@ bool FoliagePlantedVolumes::HasPlants(World& world, ObjectHandle volume) noexcep
     }
 
     // 적지 못하면 다음에 다시 본다.
-    (void)known_.Insert(volume, found);
+    (void)known_.InsertOrAssign(volume, found);
     return found.hasPlants;
 }
 

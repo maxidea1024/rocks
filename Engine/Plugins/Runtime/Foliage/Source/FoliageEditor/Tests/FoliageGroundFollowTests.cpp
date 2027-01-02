@@ -59,7 +59,13 @@ TEST(FoliageEditor_PlantsFollowTheSculptedTerrain) {
     GroundBench ground;
     const ObjectHandle plate = ground.bench.surface.AddPlate(40.0, 300.0, 100.0);
     REQUIRE(ground.bench.surface.rig.Tick());
-    const usize onPlate = ground.bench.PaintOnce(300.0, 0.0);
+    // 붓의 구를 판의 높이에 둔다. 땅에 두면 가장자리에서는 구가 판에 닿지 않아 땅에 놓는다.
+    FoliageBrush brush = StrokeBench::BrushAt(300.0, 0.0);
+    brush.center.z = 40.0;
+    FoliageStroke stroke = ground.bench.Begin();
+    const auto painted = stroke.Paint(*ground.bench.grass, brush);
+    REQUIRE(painted && stroke.Finish());
+    const usize onPlate = painted.Value().added;
     REQUIRE(onPlate > 0 && !RowsOf(ground.Current(), plate).IsEmpty());
     FollowRig rig(ground.bench, plate);
     Raise(ground, rig, 2, TerrainHeightsChangeKind::Edited);

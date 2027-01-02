@@ -29,6 +29,9 @@ constexpr TextLiteral ReapplyCheckToolTip =
 Result<void> FoliageTypeDetailsLayout::Customize(editor::InspectorLayoutBuilder& layout) noexcept {
     refresh_ = layout.RefreshRequest();
     auto shown = SortFoliageTypeCategories(layout);
+    // 숲을 뿌리는 값은 칠할 때 쓰지 않으므로 에셋 편집 창에서만 고친다(UE
+    // FoliageTypePaintingCustomization.cpp:50).
+    shown = shown ? layout.HideCategory("Procedural") : Move(shown);
     if (!shown) {
         return shown;
     }

@@ -87,11 +87,17 @@ Text FoliageItemToolTip(const FoliagePaletteItem& item,
                         const editor::AssetKindRegistry* kinds) noexcept {
     const editor::AssetKindDesc* const kind =
         kinds != nullptr ? kinds->Find(FoliageItemClass(item)) : nullptr;
-    return (item.grown > 0 ? GrownItemToolTip : ItemToolTip)
-        .Format({{"Name", FoliageItemName(item)},
-                 {"Type", kind != nullptr ? kind->displayName.Clone() : Text(UnknownKind)},
-                 {"Count", static_cast<int64>(item.placed)},
-                 {"Grown", static_cast<int64>(item.grown)}});
+    const Text type = kind != nullptr ? kind->displayName.Clone() : Text(UnknownKind);
+    const auto count = static_cast<int64>(item.placed);
+    if (item.grown == 0) {
+        return ItemToolTip.Format(
+            {{"Name", FoliageItemName(item)}, {"Type", type.Clone()}, {"Count", count}});
+    }
+
+    return GrownItemToolTip.Format({{"Name", FoliageItemName(item)},
+                                    {"Type", type.Clone()},
+                                    {"Count", count},
+                                    {"Grown", static_cast<int64>(item.grown)}});
 }
 
 Text FoliageItemProblem(const FoliagePaletteItem& item) noexcept {

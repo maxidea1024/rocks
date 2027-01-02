@@ -295,7 +295,7 @@ TEST(FoliageEditor_PlantsGoWithTheirBase) {
     ObjectHandle tableOwner;
     REQUIRE(ground.bench.Current().With<Component>(
         table, [&](const Component& value) noexcept { tableOwner = value.GetOwner(); }));
-    const ObjectHandle part = ground.bench.surface.AddPlate(300.0, 6000.0, 300.0, tableOwner);
+    const ObjectHandle part = ground.bench.surface.AddPlate(50.0, 6000.0, 300.0, tableOwner);
     ground.plate = part;
     REQUIRE(ground.bench.surface.rig.Tick());
     const usize onPart = ground.bench.PaintOnce(6000.0, 0.0);
@@ -384,7 +384,7 @@ TEST(FoliageEditor_PlantsFollowTheRemadeComponent) {
     ObjectHandle tableOwner;
     REQUIRE(ground.bench.Current().With<Component>(
         table, [&](const Component& value) noexcept { tableOwner = value.GetOwner(); }));
-    const ObjectHandle part = ground.bench.surface.AddPlate(300.0, 6000.0, 300.0, tableOwner);
+    const ObjectHandle part = ground.bench.surface.AddPlate(50.0, 6000.0, 300.0, tableOwner);
     REQUIRE(ground.bench.surface.rig.Tick());
     const usize onPart = ground.bench.PaintOnce(6000.0, 0.0);
     REQUIRE(onPart > 0);
@@ -398,14 +398,20 @@ TEST(FoliageEditor_PlantsFollowTheRemadeComponent) {
     ObjectHandle again;
     {
         editor::TransactionScope scope(rig.History(), "Rebuild");
+        // 다시 만드는 것은 기록하지 않지만, 그것을 부른 편집은 소유한 액터의 값을 기록한다.
+        RenameOnce(rig, tableOwner);
         again = Remake(rig, part, place);
     }
 
-    REQUIRE(!again.IsNull() && again != part && rig.keys.Size() == ground.bench.CountAll());
+    REQUIRE(!again.IsNull() && again != part);
+    REQUIRE(rig.keys.Size() == ground.bench.CountAll());
+    // 칸의 경계를 넘은 식생은 번호가 바뀌므로 자리로 견준다.
+    const Array<Vec3d> now = FeetOf(rig.Current(), AllKeys(ground.bench));
     usize moved = 0;
-    for (usize index = 0; index < rig.keys.Size(); ++index) {
-        const Vec3d by = FootOf(rig.Current(), rig.keys[index]) - rig.feet[index];
-        moved += (by - Step).Length() < Tolerance ? 1 : 0;
+    for (const Vec3d& before : rig.feet) {
+        for (const Vec3d& after : now) {
+            moved += (after - before - Step).Length() < Tolerance ? 1 : 0;
+        }
     }
 
     CHECK(moved == onPart && !RowsOf(rig.Current(), again).IsEmpty());
