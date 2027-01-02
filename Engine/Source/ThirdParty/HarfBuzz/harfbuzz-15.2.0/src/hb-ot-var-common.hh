@@ -229,7 +229,7 @@ struct TupleVariationHeader
 
   hb_array_t<const F2DOT14> get_all_tuples (unsigned axis_count) const
   { return StructAfter<UnsizedArrayOf<F2DOT14>> (tupleIndex).as_array ((has_peak () + has_intermediate () * 2) * axis_count); }
-  const F2DOT14* get_all_tuples_base (unsigned axis_count) const
+  const F2DOT14* get_all_tuples_base (unsigned axis_count HB_UNUSED) const
   { return StructAfter<UnsizedArrayOf<F2DOT14>> (tupleIndex).arrayZ; }
   const F2DOT14* get_peak_tuple (unsigned axis_count) const
   { return get_all_tuples_base (axis_count); }
@@ -299,7 +299,7 @@ struct tuple_delta_t
   hb_vector_t<F2DOT14> compiled_peak_coords;
   hb_vector_t<F2DOT14> compiled_interm_coords;
 
-  tuple_delta_t (hb_alloc_pool_t *pool = nullptr) {}
+  tuple_delta_t (hb_alloc_pool_t *pool HB_UNUSED = nullptr) {}
   tuple_delta_t (const tuple_delta_t& o) = default;
   tuple_delta_t& operator = (const tuple_delta_t& o) = default;
 
@@ -1020,7 +1020,7 @@ struct TupleVariationData
     { return compiled_byte_size; }
 
     bool create_from_tuple_var_data (tuple_iterator_t iterator,
-                                     unsigned tuple_var_count,
+                                     unsigned tuple_var_count HB_UNUSED,
                                      unsigned point_count,
                                      bool is_gvar,
                                      const hb_map_t *axes_old_index_tag_map,
@@ -1099,7 +1099,7 @@ struct TupleVariationData
 
     bool create_from_item_var_data (const VarData &var_data,
                                     const hb_vector_t<hb_hashmap_t<hb_tag_t, Triple>>& regions,
-                                    const hb_map_t& axes_old_index_tag_map,
+                                    const hb_map_t& axes_old_index_tag_map HB_UNUSED,
                                     unsigned& item_count,
                                     unsigned& num_tuple_axes,
                                     const hb_inc_bimap_t* inner_map = nullptr)

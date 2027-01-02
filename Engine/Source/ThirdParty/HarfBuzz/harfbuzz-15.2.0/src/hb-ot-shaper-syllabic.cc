@@ -54,7 +54,7 @@ hb_syllabic_insert_dotted_circles (hb_font_t *font,
   if (!font->get_nominal_glyph (0x25CCu, &dottedcircle_glyph))
     return false;
 
-  hb_glyph_info_t dottedcircle = {0};
+  hb_glyph_info_t dottedcircle = {};
   dottedcircle.codepoint = 0x25CCu;
   dottedcircle.ot_shaper_var_u8_category() = dottedcircle_category;
   if (dottedcircle_position != -1)
@@ -149,8 +149,8 @@ hb_syllabic_record_cut_slow (hb_buffer_t *buffer,
 }
 
 HB_INTERNAL bool
-hb_syllabic_clear_var (const hb_ot_shape_plan_t *plan,
-		       hb_font_t *font,
+hb_syllabic_clear_var (const hb_ot_shape_plan_t *plan HB_UNUSED,
+		       hb_font_t *font HB_UNUSED,
 		       hb_buffer_t *buffer)
 {
   HB_BUFFER_DEALLOCATE_VAR (buffer, syllable);

@@ -526,7 +526,7 @@ set_fixed_clamped (HBFixed<Type, fraction_bits> &out, float value)
 
 struct ColorStop
 {
-  void dependv1 (hb_colrv1_depend_context_t * c) const {}
+  void dependv1 (hb_colrv1_depend_context_t * c HB_UNUSED) const {}
 
   void closurev1 (hb_colrv1_closure_context_t* c) const
   {
@@ -594,7 +594,7 @@ struct Extend : HBUINT8
 template <template<typename> class Var>
 struct ColorLine
 {
-  void dependv1 (hb_colrv1_depend_context_t * c) const {}
+  void dependv1 (hb_colrv1_depend_context_t * c HB_UNUSED) const {}
 
   void closurev1 (hb_colrv1_closure_context_t* c) const
   {
@@ -651,7 +651,7 @@ struct ColorLine
     return len;
   }
 
-  HB_INTERNAL static unsigned int static_get_color_stops (hb_color_line_t *color_line,
+  HB_INTERNAL static unsigned int static_get_color_stops (hb_color_line_t *color_line HB_UNUSED,
 							  void *color_line_data,
 							  unsigned int start,
 							  unsigned int *count,
@@ -674,9 +674,9 @@ struct ColorLine
     }
   }
 
-  HB_INTERNAL static hb_paint_extend_t static_get_extend (hb_color_line_t *color_line,
+  HB_INTERNAL static hb_paint_extend_t static_get_extend (hb_color_line_t *color_line HB_UNUSED,
 							  void *color_line_data,
-							  void *user_data)
+							  void *user_data HB_UNUSED)
   {
     const ColorLine *thiz = (const ColorLine *) color_line_data;
     return thiz->get_extend ();
@@ -707,7 +707,7 @@ struct Affine2x3
     return_trace (c->check_struct (this));
   }
 
-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
+  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
 
   void closurev1 (hb_colrv1_closure_context_t* c) const
   { c->num_var_idxes = 6; }
@@ -792,7 +792,7 @@ struct PaintColrLayers
 
 struct PaintSolid
 {
-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
+  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
   void closurev1 (hb_colrv1_closure_context_t* c) const
   {
     c->add_palette_index (paletteIndex);
@@ -854,7 +854,7 @@ struct PaintSolid
 template <template<typename> class Var>
 struct PaintLinearGradient
 {
-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
+  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
 
   void closurev1 (hb_colrv1_closure_context_t* c) const
   {
@@ -898,7 +898,9 @@ struct PaintLinearGradient
     hb_color_line_t cl = {
       (void *) &(this+colorLine),
       (this+colorLine).static_get_color_stops, c,
-      (this+colorLine).static_get_extend, nullptr
+      (this+colorLine).static_get_extend, nullptr,
+      nullptr, nullptr, nullptr, nullptr, /* reserved */
+      nullptr, nullptr, nullptr, nullptr
     };
 
     c->funcs->linear_gradient (c->data, &cl,
@@ -954,7 +956,7 @@ struct PaintRadialGradient
     return (constant = true);
   }
 
-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
+  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
 
   void closurev1 (hb_colrv1_closure_context_t* c) const
   {
@@ -1132,7 +1134,9 @@ struct PaintRadialGradient
     hb_color_line_t cl = {
       (void *) &(this+colorLine),
       (this+colorLine).static_get_color_stops, c,
-      (this+colorLine).static_get_extend, nullptr
+      (this+colorLine).static_get_extend, nullptr,
+      nullptr, nullptr, nullptr, nullptr, /* reserved */
+      nullptr, nullptr, nullptr, nullptr
     };
 
     c->funcs->radial_gradient (c->data, &cl,
@@ -1160,7 +1164,7 @@ struct PaintRadialGradient
 template <template<typename> class Var>
 struct PaintSweepGradient
 {
-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
+  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
 
   void closurev1 (hb_colrv1_closure_context_t* c) const
   {
@@ -1202,7 +1206,9 @@ struct PaintSweepGradient
     hb_color_line_t cl = {
       (void *) &(this+colorLine),
       (this+colorLine).static_get_color_stops, c,
-      (this+colorLine).static_get_extend, nullptr
+      (this+colorLine).static_get_extend, nullptr,
+      nullptr, nullptr, nullptr, nullptr, /* reserved */
+      nullptr, nullptr, nullptr, nullptr
     };
 
     c->funcs->sweep_gradient (c->data, &cl,
@@ -3382,7 +3388,7 @@ void PaintColrGlyph::paint_glyph (hb_paint_context_t *c) const
   const COLR *colr_table = c->get_colr_table ();
   const Paint *paint = colr_table->get_base_glyph_paint (gid);
 
-  hb_glyph_extents_t extents = {0};
+  hb_glyph_extents_t extents = {};
   bool has_clip_box = colr_table->get_clip (gid, &extents, c->instancer);
 
   if (has_clip_box)
