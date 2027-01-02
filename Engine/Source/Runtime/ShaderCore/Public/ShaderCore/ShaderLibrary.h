@@ -268,8 +268,13 @@ public:
     // 항목 코드의 값 byte다(원본을 가리킨다). 없는 값이면 빈 Span이다.
     Span<const uint8> Value(const ShaderLibraryEntry& entry, uint32 valueId) const noexcept;
 
-    // 코드의 SHA-256(코드 표)이다. codeIndex < CodeCount()여야 한다.
+    // 코드의 SHA-256(코드 표)이다. codeIndex < CodeCount()여야 한다. 코드 byte뿐 아니라 바인딩
+    // layout을 포함한 값 전체의 해시라, 이 값이 같으면 장치 셰이더로서 완전히 같다.
     ContentHash CodeHash(uint32 codeIndex) const noexcept;
+
+    // hash의 코드가 이 라이브러리에 있는가다(이진 탐색 — 코드 표는 해시 순이다). 닫힌 view는
+    // 거짓이다. 셰이더 집합을 바꿀 때 어느 파이프라인을 그대로 쓸 수 있는지 고르는 데 쓴다.
+    bool ContainsCode(const ContentHash& hash) const noexcept;
 
     // nameHash의 타입 이름이다(원본을 가리킨다). 없으면 빈 문자열이다.
     StringView TypeName(uint64 nameHash) const noexcept;

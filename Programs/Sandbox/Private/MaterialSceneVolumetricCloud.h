@@ -22,7 +22,7 @@
 // 추적)이고, 시간 run(44.5c절 VC3)은 Mode 0으로 정지 카메라 프레임 다섯을 그린다.
 namespace sandbox {
 
-inline constexpr rocks::uint32 VolumetricCloudSceneRunCount = 6;
+inline constexpr rocks::uint32 VolumetricCloudSceneRunCount = 7;
 // CloudTemporalGone run이 마지막 프레임에 구름 층을 옮기는 고도(km)다: 추적 시작 최대 거리(350 km)
 // 너머라 추적한 텍셀에 구름이 없다.
 inline constexpr float VolumetricCloudSceneGoneBottomKm = 2000.0f;
@@ -46,6 +46,9 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 시간 run의 마지막 프레임에 구름을 없앤다(44.5g절 VC8c 12 — 가까운 구름이 지나간 하늘에
     // history가 남지 않는다).
     CloudTemporalGone,
+    // 끄는 거리 0인 시간 run을 가까운 칸을 나눠 읽는 기본 간격으로 그린다(44.5g절 VC8c 21). 다른
+    // 시간 run은 표본마다 한 자리만 읽는다(VolumetricCloudSceneNearSampleSpacing).
+    CloudTemporalNearSamples,
     // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 위를 보는 카메라에 해가 그림자 맵을 만든다. 기운 해
     // (전체 해상도 추적), 바로 위 해(1/2 추적 — 시간 필터 가중 0.5, 프레임 넷), 기운 해와 반공간
     // 머티리얼(M_VolumeHalfSpace — world X ≥ 0만 매질), 그리고 맵을 만들지 않는 두 run(바로 위 해가
@@ -246,8 +249,8 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // CS)에 CVar render.volumetric_cloud.disable_compute를 켠 run이다(PS 고정 섞기).
     CloudOrthoPixelShader,
     // 장면 CL 볼륨 렌더 타깃 Mode 3·2(44.5g절 VC8e1): 구름 run(Cloud)을 Mode 3(view 크기 추적 —
-    // 재구성 없음, 한 표본 합성)으로 그린 run과, 시간 run(CloudTemporal)과 같은 장면을 Mode 2(view
-    // 크기 재구성 — 1/4 추적, 4 × 4 순환)로 순환 한 번 넘게 그린 run이다.
+    // 재구성 없음, 한 표본 합성)으로 그린 run과, 시간 run(CloudTemporal)과 같은 장면을 기본 표본
+    // 간격과 Mode 2(view 크기 재구성 — 1/4 추적, 4 × 4 순환)로 순환 한 번 넘게 그린 run이다.
     CloudFullTrace,
     CloudTemporalFull,
     // 장면 CL Mode 3 holdout 덮개(44.5g절 VC8e2): Mode 3 run(CloudFullTrace)에 출력 알파 전파,
@@ -509,6 +512,18 @@ rocks::render::VolumetricCloudLayerReferenceResult
 VolumetricCloudSceneOrthoReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& originCm,
                                    const rocks::Vec3d& direction, double jitter,
                                    double orthoFarPlaneCm) noexcept;
+// 위 참조에서 층 경계에 걸린 표본을 가르려고 jitter를 옮기는 폭이다(가까운 칸을 나눠 읽는 수를
+// 곱한다). 인자는 VolumetricCloudSceneOrthoReference와 같다.
+double VolumetricCloudSceneOrthoEdgeJitter(VolumetricCloudSceneMode mode,
+                                           const rocks::Vec3d& originCm,
+                                           const rocks::Vec3d& direction, double jitter,
+                                           double orthoFarPlaneCm) noexcept;
+// run이 가까운 구름의 매질을 읽는 간격(m — VolumetricCloudSettings::nearSampleSpacing)이다.
+// 시간 재구성 run은 0(표본마다 한 자리)이다. 여러 자리에서 읽으면 상수 매질의 추적 값이 프레임마다
+// 거의 같아 이웃 폭 밖의 history가 없고, 자르기를 확인할 텍셀이 남지 않는다. 안개를 나중에 입히는
+// run들은 시간 run과 byte까지 견주므로 함께 0이다. CloudTemporalNearSamples와 그 밖의 run은
+// 기본값이다.
+float VolumetricCloudSceneNearSampleSpacing(VolumetricCloudSceneMode mode) noexcept;
 
 // run readback이다(마지막 프레임): 장면 색(RGBA16Float), 추적 결과 둘(RGBA16Float·RG16Float — 구름
 // run만), 재구성 결과 둘(시간 run만 — 1/2 크기)과 그 프레임 번호, 첫 렌더러 프레임 번호, view다.
@@ -695,9 +710,9 @@ CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, b
 // (6) 기운 run의 격자 텍셀이 회전 기저·FOV로 따로 만든 광선의 CPU 참조와 같다, (7) 끄는 거리 0인
 // 시간 run의 마지막 재구성 텍셀이 그 자리를 마지막으로 추적한 프레임의 광선·파란 잡음 jitter로
 // 계산한 CPU 참조와 같다(min/max 갈래는 그 뒤 프레임이 history를 옮긴 양을 CPU 재구성으로 더한다),
-// (8) 기본 시간 run은 이웃 추적 텍셀의 평균 ± 표준편차(CPU 복제)
-// 안이고(이번에 추적한 자리는 거기에 추적 값을 섞은 값) 합성 하늘이 재구성 휘도다. 모든 추적 대조는
-// 셰이더와 같은 파란 잡음 jitter(CPU 테이블)를 쓴다.
+// 기본 간격으로 가까운 칸을 나눠 읽는 run도 같다, (8) 기본 시간 run은 이웃 추적 텍셀의 평균 ±
+// 표준편차(CPU 복제) 안이고(이번에 추적한 자리는 거기에 추적 값을 섞은 값) 합성 하늘이 재구성
+// 휘도다. 모든 추적 대조는 셰이더와 같은 파란 잡음 jitter(CPU 테이블)를 쓴다.
 void CheckVolumetricCloudScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;

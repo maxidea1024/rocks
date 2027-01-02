@@ -26,6 +26,8 @@ uint32 LastValueOf(EditorViewportVisualizationKind kind) noexcept {
         return render::LastLayeredVisualization;
     case EditorViewportVisualizationKind::RayScene:
         return render::LastRaySceneVisualization;
+    case EditorViewportVisualizationKind::VirtualShadow:
+        return render::LastVirtualShadowVisualization;
     default:
         return 0;
     }
@@ -34,7 +36,7 @@ uint32 LastValueOf(EditorViewportVisualizationKind kind) noexcept {
 // 렌더러에 있는 종류는 모두 메뉴에 한 번씩 있다.
 TEST(EditorViewport_VisualizationMenusListEveryMode) {
     const auto menus = editor::EditorViewportVisualizationMenus();
-    CHECK(menus.Size() == 5);
+    CHECK(menus.Size() == 6);
     for (const EditorViewportVisualizationMenu& menu : menus) {
         const uint32 last = LastValueOf(menu.kind);
         CHECK(last > 0 && menu.items.Size() == last);
@@ -80,8 +82,12 @@ TEST(EditorViewport_VisualizationFillsOneField) {
         EditorViewportVisualization::Of(render::RaySceneVisualization::Instances), view);
     CHECK(view.layeredVisualization == render::LayeredVisualization::None);
     CHECK(view.raySceneVisualization == render::RaySceneVisualization::Instances);
-    editor::ApplyEditorViewportVisualization({}, view);
+    editor::ApplyEditorViewportVisualization(
+        EditorViewportVisualization::Of(render::VirtualShadowVisualization::Cache), view);
     CHECK(view.raySceneVisualization == render::RaySceneVisualization::None);
+    CHECK(view.virtualShadowVisualization == render::VirtualShadowVisualization::Cache);
+    editor::ApplyEditorViewportVisualization({}, view);
+    CHECK(view.virtualShadowVisualization == render::VirtualShadowVisualization::None);
     CHECK(EditorViewportVisualization::Of(render::PolyteVisualization::None).IsNone());
     CHECK(
         EditorViewportVisualization::Of(render::LayeredVisualization::Properties).FollowsPointer());

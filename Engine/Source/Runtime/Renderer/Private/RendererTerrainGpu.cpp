@@ -477,10 +477,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     }
 
     if (!pipeline) {
-        // 장치가 셰이더·파이프라인을 거부하면(DependencyFailed) 이유는 장치 LastError에만 있다.
-        ReportTerrainRecordFailure(
-            *frame.buffers, item.row, TerrainRecordStep::Pipeline, "pipeline", pipeline.Error(),
-            pipeline.Error() == ErrorCode::DependencyFailed ? device.LastError() : StringView());
+        ReportTerrainRecordFailure(*frame.buffers, item.row, TerrainRecordStep::Pipeline,
+                                   "pipeline", pipeline.Error(), frame.cache->LastFailure().View());
         outcome.incomplete = true;
         outcome.retryable = true;
         return Result<bool>::Success(false);

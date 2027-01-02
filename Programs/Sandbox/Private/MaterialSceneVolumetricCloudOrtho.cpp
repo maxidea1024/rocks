@@ -21,11 +21,10 @@ constexpr rocks::int32 OrthoGridStep = 16;
 constexpr double OrthoTopMarginCm = 500.0;
 constexpr rocks::uint32 OrthoMinimumCompared = 50;
 constexpr rocks::uint32 OrthoMinimumBackground = 50;
-// 대조 허용(장면 CL 대조와 같다 — 상대 2%, 절대 2e-3 × 노출), 층 경계 jitter 여유·비율 상한, 배경
+// 대조 허용(장면 CL 대조와 같다 — 상대 2%, 절대 2e-3 × 노출), 층 경계 비율 상한, 배경
 // 허용이다.
 constexpr double OrthoRelative = 0.02;
 constexpr double OrthoAbsolute = 2.0e-3;
-constexpr double OrthoBoundaryJitter = 0.01;
 constexpr double OrthoMaxBoundaryRatio = 0.02;
 constexpr double OrthoBackground = 1.0e-3;
 constexpr double OrthoKmToCm = 100000.0;
@@ -121,7 +120,9 @@ void CheckVolumetricCloudOrthoScene(const VolumetricCloudSceneReadback& run,
                                                    view.orthoFarPlane);
             bool matched = false;
             bool layerBoundary = false;
-            const double offsets[] = {0.0, -OrthoBoundaryJitter, OrthoBoundaryJitter};
+            const double edge = VolumetricCloudSceneOrthoEdgeJitter(run.mode, originCm, forward,
+                                                                    jitter, view.orthoFarPlane);
+            const double offsets[] = {0.0, -edge, edge};
             for (const double offset : offsets) {
                 const rocks::render::VolumetricCloudLayerReferenceResult candidate =
                     VolumetricCloudSceneOrthoReference(run.mode, originCm, forward, jitter + offset,

@@ -1,4 +1,5 @@
 #include "VirtualShadowRendererBench.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -60,7 +61,7 @@ struct Shown {
 };
 
 VirtualShadowSettings SettingsOf(uint32 updates, bool cache = true) noexcept {
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     settings.maxSmallLightUpdates = updates;
@@ -647,6 +648,8 @@ TEST(VirtualShadowSmallLights_RendererDefersMovedObjects) {
     const VirtualShadowMapList& maps = *bench.Virtual().Maps();
     const auto lamp = [&]() noexcept { return bench.Virtual().LightOf(PointRow, 0); };
     REQUIRE(maps.IsFrozen(lamp()));
+    const auto stats = [&bench]() noexcept { return bench.Virtual().LightStats(); };
+    CHECK(stats().smallLights == 1 && stats().deferredLights == 0);
     const auto move = [&](uint32 row, double y) noexcept {
         RenderInstanceTransform moved;
         moved.id = RenderInstanceId{SlotHandle{row, 1}};
@@ -659,8 +662,10 @@ TEST(VirtualShadowSmallLights_RendererDefersMovedObjects) {
     REQUIRE(move(1, 5.0));
     CHECK(!bench.Virtual().Invalidations().IsEmpty());
     CHECK(CountInvalidations(bench, lamp(), whole) == 0 && maps.IsFrozen(lamp()));
+    CHECK(stats().smallLights == 1 && stats().deferredLights == 1);
     REQUIRE(bench.Frame());
     CHECK(CountInvalidations(bench, lamp(), whole) == 1 && whole == 1);
+    CHECK(stats().deferredLights == 0);
     CHECK(maps.Redraws(lamp()) && !maps.IsFrozen(lamp()));
     REQUIRE(bench.Frame());
     CHECK(bench.Virtual().Invalidations().IsEmpty() && maps.IsFrozen(lamp()));

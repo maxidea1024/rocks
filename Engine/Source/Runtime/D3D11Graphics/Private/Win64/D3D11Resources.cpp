@@ -296,6 +296,23 @@ Result<BufferHandle> D3D11Device::CreateBuffer(const BufferDesc& desc,
     return Result<BufferHandle>::Success(BufferHandle{added.Value()});
 }
 
+// D3D11은 읽기 전용 버퍼를 0으로 채우는 명령이 없고, 초기 데이터 없이 만든 내용은 정해져 있지 않다.
+Result<BufferHandle> D3D11Device::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 새 원소는 0이다. 장치 한도보다 큰 메모리는 잡지 않는다(오류는 CreateBuffer가 낸다).
+    Array<uint8> zeros(allocator_);
+    if (desc.size <= caps_.limits.bufferBytes) {
+        if (auto sized = zeros.TryResize(static_cast<usize>(desc.size)); !sized) {
+            return Result<BufferHandle>::Failure(sized.Error());
+        }
+    }
+
+    return CreateBuffer(desc, zeros.View());
+}
+
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). 초기 픽셀은 생성 호출이 올린다.
 Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
                                                  Span<const uint8> pixels) noexcept {
@@ -802,6 +819,7 @@ Result<TextureHandle> D3D11Device::CreateWritableTextureView(TextureHandle textu
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation, 내부 잠금으로 직렬화한다).
 Result<ShaderHandle> D3D11Device::CreateShader(const ShaderCodeDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     const char* reason = "";
     auto created = shaders_.Create(desc, ShaderCodeKind::Dxbc, &reason);
     if (!created && created.Error() == ErrorCode::InvalidArgument) {
@@ -818,9 +836,11 @@ void D3D11Device::Retire(ShaderHandle shader) noexcept {
 }
 
 // 쿠킹된 DXBC(D3D11_SM5 — FXC 또는 SPIRV-Cross 경로)와 정규화 layout으로 만든다(ShaderSystem 16.1절
-// SSD18). 단계별 slot은 layout이 준 register다.
+// SSD18). 단계별 slot은 layout이 준 register다. 드라이버가 셰이더를 만드는 동안에는 잠금을
+// 놓는다(PipelineCompileScope).
 Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         auto failed = Fail("pipeline description breaks the pipeline rules");
         (void)failed;
@@ -868,6 +888,9 @@ Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noe
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 잠금을 놓은 동안 다른 스레드가 셰이더를 회수해도 코드가 남는다.
+    const SharedPtr<const DeviceShaderCode> vertexHold = shaders_.Share(desc.vertexShader);
+    const SharedPtr<const DeviceShaderCode> pixelHold = shaders_.Share(desc.pixelShader);
     const DeviceShaderCode* stages[] = {vertex, pixel};
     if (!MatchShaderVertexInputs(vertex->Layout(), desc.layout, error) ||
         !ResolvePipelineSlots(stages, desc.bindings, desc.drawConstantBytes, record.slots, error)) {
@@ -929,17 +952,6 @@ Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noe
     if (!states) {
         return Result<PipelineHandle>::Failure(states.Error());
     }
-    HRESULT result = device_->CreateVertexShader(vertex->Code().Data(), vertex->Code().Size(),
-                                                 nullptr, record.vertexShader.Out());
-    if (FAILED(result)) {
-        return FailWith<PipelineHandle>("CreateVertexShader", result);
-    }
-
-    result = device_->CreatePixelShader(pixel->Code().Data(), pixel->Code().Size(), nullptr,
-                                        record.pixelShader.Out());
-    if (FAILED(result)) {
-        return FailWith<PipelineHandle>("CreatePixelShader", result);
-    }
 
     // 정점 입력 layout이다(UE D3D11VertexDeclaration.cpp:57–62와 같은 시맨틱·slot 배치).
     D3D11_INPUT_ELEMENT_DESC elements[MaxVertexAttributes] = {};
@@ -957,13 +969,28 @@ Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noe
         elements[index].InstanceDataStepRate = instance ? 1u : 0u;
     }
 
-    if (desc.layout.attributes.Size() != 0) {
-        result = device_->CreateInputLayout(
-            elements, static_cast<UINT>(desc.layout.attributes.Size()), vertex->Code().Data(),
-            vertex->Code().Size(), record.inputLayout.Out());
-        if (FAILED(result)) {
-            return FailWith<PipelineHandle>("CreateInputLayout", result);
+    const char* stage = "CreateVertexShader";
+    HRESULT result = S_OK;
+    {
+        PipelineCompileScope compiling(gate_, compiles_);
+        result = device_->CreateVertexShader(vertex->Code().Data(), vertex->Code().Size(), nullptr,
+                                             record.vertexShader.Out());
+        if (SUCCEEDED(result)) {
+            stage = "CreatePixelShader";
+            result = device_->CreatePixelShader(pixel->Code().Data(), pixel->Code().Size(), nullptr,
+                                                record.pixelShader.Out());
         }
+
+        if (SUCCEEDED(result) && desc.layout.attributes.Size() != 0) {
+            stage = "CreateInputLayout";
+            result = device_->CreateInputLayout(
+                elements, static_cast<UINT>(desc.layout.attributes.Size()), vertex->Code().Data(),
+                vertex->Code().Size(), record.inputLayout.Out());
+        }
+    }
+
+    if (FAILED(result)) {
+        return FailWith<PipelineHandle>(stage, result);
     }
 
     for (usize index = 0; index < desc.layout.streams.Size(); ++index) {
@@ -1045,7 +1072,7 @@ Result<void> D3D11Device::CheckVertexFormats(const VertexLayout& layout) noexcep
             message.Text("vertex format ")
                 .Text(VertexFormatName(attribute.format))
                 .Text(" is not supported as vertex input by this device");
-            auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+            auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
             (void)assigned;
             return Result<void>::Failure(ErrorCode::Unsupported);
         }

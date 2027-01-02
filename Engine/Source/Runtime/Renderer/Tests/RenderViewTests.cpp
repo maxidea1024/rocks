@@ -734,6 +734,33 @@ TEST(SceneVisibility_DrawDistanceScalesBothEnds) {
     CHECK(casts(0, 1));
 }
 
+// 작게 보이는 물체는 그림자를 드리우지 않는다(UE r.Shadow.RadiusThreshold). 화면 하나에서라도 크면
+// 남고, LOD 거리 배율이 거리에 곱해진다.
+TEST(SceneVisibility_SmallShadowCasters) {
+    SystemAllocator allocator;
+    Array<render::RenderViewResult> views(allocator);
+    REQUIRE(views.TryEmplaceBack(allocator) && views.TryEmplaceBack(allocator));
+    views[0].view = render::MakeRenderView(PerspectiveView()).Value();
+    views[0].view.cameraLocation = Vec3d();
+    views[0].view.lodDistanceFactor = 1.0;
+    views[1].view = views[0].view;
+    views[1].view.cameraLocation = Vec3d(9000.0, 0.0, 0.0);
+    const Vec3d origin(10000.0, 0.0, 0.0);
+    const auto casts = [&](double radius, double threshold, usize first, usize count) noexcept {
+        return render::ShadowCasterIsLargeEnough(
+            origin, radius, threshold,
+            Span<const render::RenderViewResult>(views.Data() + first, count));
+    };
+    // 거리 100 m, 문턱 0.01이면 반지름 1 m가 경계다.
+    CHECK(casts(101.0, 0.01, 0, 1) && !casts(99.0, 0.01, 0, 1));
+    CHECK(casts(99.0, 0.01, 0, 2) && !casts(9.0, 0.01, 0, 2));
+    CHECK(casts(0.0, 0.0, 0, 1) && casts(0.0, 0.01, 0, 0));
+    views[0].view.lodDistanceFactor = 0.5;
+    CHECK(casts(51.0, 0.01, 0, 1) && !casts(49.0, 0.01, 0, 1));
+    views[0].view.projection = ViewProjection::Orthographic;
+    CHECK(casts(1.0, 0.01, 0, 1));
+}
+
 // 시험 7(22.11절 (b)): 무작위 장면(위치·회전·비균일·음수 scale·거리 상한·플래그)에서 ParallelFor
 // 결과 = 직렬 참조(같은 식), 원근·직교 view 여러 개. worker 셋으로 batch를 나눠도 같다.
 TEST(SceneVisibility_ParallelMatchesSerialReference) {

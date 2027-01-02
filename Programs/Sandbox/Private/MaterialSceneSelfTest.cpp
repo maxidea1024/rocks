@@ -117,6 +117,7 @@
 #include "PolyteTestShape.h"
 #include "SandboxGame.h"
 #include "SelfTestEnvironment.h"
+#include "VolumetricFogTestSettings.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/CookedManifest.h>
@@ -8007,6 +8008,7 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -8287,6 +8289,7 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -8966,6 +8969,7 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -9414,6 +9418,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.volumetricCloud.renderTargetMode = VolumetricCloudSceneRenderTargetMode(mode);
     desc.volumetricCloud.shadowMapTemporalNewFrameWeight = VolumetricCloudSceneShadowWeight(mode);
     // 맵을 만들지 않는 run 하나는 CVar render.volumetric_cloud.shadow_map을 끈다(44.5d절).
@@ -9434,6 +9439,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // PS 강제 run(44.5g절 VC8a)은 CVar render.volumetric_cloud.disable_compute를 켠다.
     desc.volumetricCloud.disableCompute = mode == VolumetricCloudSceneMode::CloudPixelShader ||
                                           mode == VolumetricCloudSceneMode::CloudOrthoPixelShader;
+    desc.volumetricCloud.nearSampleSpacing = VolumetricCloudSceneNearSampleSpacing(mode);
     // 반투명 위 구름 soft run(44.5f절 VC6h2)은 CVar
     // render.volumetric_cloud.soft_blending_distance_on_translucent를 1e5 km로 둔다.
     if (mode == VolumetricCloudSceneMode::CloudOnTranslucentSoft) {
@@ -9453,6 +9459,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
     if (mode == VolumetricCloudSceneMode::CloudFogLateNoDisable ||
         mode == VolumetricCloudSceneMode::CloudTemporalNoDisable ||
+        mode == VolumetricCloudSceneMode::CloudTemporalNearSamples ||
         VolumetricCloudSceneFogPlate(mode)) {
         desc.volumetricCloud.minDistanceKmToDisableDisocclusion = 0.0f;
     } else if (VolumetricCloudSceneFogWater(mode)) {
@@ -10779,6 +10786,7 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -16715,6 +16723,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -19138,6 +19147,9 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
     uint32 imageCount = 0;
     const usize bytes = static_cast<usize>(VirtualShadowSceneSize.x) *
                         static_cast<usize>(VirtualShadowSceneSize.y) * 4 * sizeof(uint16);
+    // 참이면 장면 색 대신 표시 화면을 읽는다.
+    bool readsDisplay = false;
+    render::VirtualShadowVisualization visualization = render::VirtualShadowVisualization::None;
     // 그림 하나를 frames번 그려 마지막을 out에 읽는다. replaced와 added는 첫 프레임의 광원
     // 변경이다.
     const auto draw = [&](VirtualShadowSceneShadow shadow, uint32 frames,
@@ -19163,8 +19175,8 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
         bool isDrawn = true;
         for (uint32 step = 0; isDrawn && step < frames; ++step) {
             ++frame;
-            const render::ViewDesc view =
-                MakeVirtualShadowSceneView(part, image, frames - 1 - step);
+            render::ViewDesc view = MakeVirtualShadowSceneView(part, image, frames - 1 - step);
+            view.virtualShadowVisualization = visualization;
             gpu.CollectSceneReadbacks(device, VirtualShadowSceneId);
             render::RendererFramePacket packet;
             packet.scene = VirtualShadowSceneId;
@@ -19205,7 +19217,8 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
                 }
 
                 if (isDrawn && isLast) {
-                    auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                    auto handle = graph.ExportTexture(readsDisplay ? outputs[0].displayColor
+                                                                   : outputs[0].sceneColor);
                     isDrawn = handle.IsOk();
                     exported = handle ? handle.Value() : render::RenderHandle{};
                 }
@@ -19220,7 +19233,9 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
 
             isDrawn = device.WaitIdle().IsOk() && isDrawn;
             if (isDrawn && isLast) {
-                isDrawn = ReadExported(device, handles, exported, bytes, out);
+                // 표시 화면은 화소마다 4 byte다.
+                isDrawn = ReadExported(device, handles, exported,
+                                       readsDisplay ? bytes / sizeof(uint16) : bytes, out);
             }
 
             RetireHandle(device, handles, exported, removals);
@@ -19279,6 +19294,21 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
 
         if (ok) {
             CheckVirtualShadowScene(part, light, images, allocator, &Check);
+        }
+
+        // 해 아래에서 시각화를 본다.
+        if (ok && part == VirtualShadowScenePart::Objects && light == 0) {
+            VirtualShadowSceneVisualizations shown(allocator);
+            readsDisplay = true;
+            visualization = render::VirtualShadowVisualization::Detail;
+            ok = draw(VirtualShadowSceneShadow::Virtual, frames, {}, {}, shown.paged) &&
+                 draw(VirtualShadowSceneShadow::Atlas, frames, {}, {}, shown.atlas);
+            visualization = render::VirtualShadowVisualization::None;
+            ok = ok && draw(VirtualShadowSceneShadow::Atlas, frames, {}, {}, shown.atlasPlain);
+            readsDisplay = false;
+            if (ok) {
+                CheckVirtualShadowSceneVisualization(shown, &Check);
+            }
         }
     }
 
@@ -19759,7 +19789,7 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
         isSpotUnseen = isSpotUnseen && (!now.looksAway || !renderers[Cached]->ReadsSpot());
         frozenFrames += renderers[Cached]->FreezesSmallLamp() ? 1u : 0u;
         redrawnFrames += renderers[Cached]->RedrawsSmallLamp() ? 1u : 0u;
-        if (now.compares && !renderers[Cached]->HasDeferredShadows()) {
+        if (!renderers[Cached]->HasDeferredShadows()) {
             report("cache on against off",
                    CompareVirtualShadowCacheImages(cachedImage, uncachedImage));
         } else {
@@ -25891,7 +25921,7 @@ void RunProjectSwapScene(graphics::Device& device, Allocator& allocator,
     bool ok = true;
     for (uint64 index = 0; ok && index < ProjectSwapFrameCount; ++index) {
         const uint64 frame = FirstFrame + index;
-        // 프레임 첫머리 교체다(RendererLaneScenes::SetProjectShaders와 같은 순서).
+        // 프레임 첫머리 교체다(RendererLaneScenes::FollowShaders와 같은 순서).
         if (index == 1) {
             ok = gpu.ReplaceProjectShaders(cache, nullptr).IsOk() &&
                  !gpu.MaterialContextInstalled() && projectShaders.LeaseCount() == leasesBefore;
@@ -26134,7 +26164,7 @@ void RunEngineSwapScene(graphics::Device& device, Allocator& allocator,
     bool ok = true;
     for (uint64 index = 0; ok && index < EngineSwapFrameCount; ++index) {
         const uint64 frame = FirstFrame + index;
-        // 프레임 첫머리 교체다(RendererLaneScenes::SetEngineShaders와 같은 자리). 둘째 프레임은
+        // 프레임 첫머리 교체다(RendererLaneScenes::FollowShaders와 같은 자리). 둘째 프레임은
         // 호스트 교체처럼 옛 집합을 Retire한다(옛 집합 항목은 NotReady가 된다).
         if (index == 1) {
             ok = gpu.ReplaceEngineShaders(cache, second).IsOk() && first.LeaseCount() == 0 &&
@@ -36444,7 +36474,7 @@ RunVolumetricCloudRealTimeCaptureScenes(const VolumetricCloudSceneTarget& target
 }
 
 // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
-// 대조한다: 구름 run 여섯, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
+// 대조한다: 구름 run 일곱, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
 // 셋이다.
 // readback(view·대기 값을 담아 크다) 배열은 이 함수 frame에만 있다(부르는 쪽 frame에 남지 않게
 // ROCKS_NOINLINE).
@@ -36460,13 +36490,16 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     VolumetricCloudSceneReadback cloudRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
-        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
-    const VolumetricCloudSceneMode cloudModes[] = {VolumetricCloudSceneMode::NoCloud,
-                                                   VolumetricCloudSceneMode::Cloud,
-                                                   VolumetricCloudSceneMode::CloudTilted,
-                                                   VolumetricCloudSceneMode::CloudTemporal,
-                                                   VolumetricCloudSceneMode::CloudTemporalNoDisable,
-                                                   VolumetricCloudSceneMode::CloudTemporalGone};
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode cloudModes[] = {
+        VolumetricCloudSceneMode::NoCloud,
+        VolumetricCloudSceneMode::Cloud,
+        VolumetricCloudSceneMode::CloudTilted,
+        VolumetricCloudSceneMode::CloudTemporal,
+        VolumetricCloudSceneMode::CloudTemporalNoDisable,
+        VolumetricCloudSceneMode::CloudTemporalGone,
+        VolumetricCloudSceneMode::CloudTemporalNearSamples};
     static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) == VolumetricCloudSceneRunCount);
     RunVolumetricCloudSceneModes(target, cloudModes, cloudRuns);
 

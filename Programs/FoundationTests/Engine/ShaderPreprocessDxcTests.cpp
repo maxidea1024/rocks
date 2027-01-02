@@ -34,8 +34,6 @@ constexpr char PluginRoot[] = "/Plugin/S7";
 constexpr char Entry[] = "/Plugin/S7/Main.rsf";
 constexpr char ErrorEntry[] = "/Plugin/S7/ErrorMain.rsf";
 constexpr char BuiltinEntry[] = "/Plugin/S7/BuiltinMain.rsf";
-// (나)의 주 파일 이름이다(강제 include를 원문으로 적는다).
-constexpr char WrapperName[] = "/Plugin/S7/S7Wrapper.rsf";
 // 일부러 넣은 오류의 위치다.
 constexpr char BrokenPath[] = "/Plugin/S7/Lib/Broken.rsh";
 constexpr uint32 BrokenLine = 4;
@@ -384,7 +382,6 @@ bool CompileBothWays(const DxcTool& tool, S7Case& test, const char* entry,
 
     DxcCompileRequest rocks;
     rocks.source = test.shader.text.View();
-    rocks.sourceName = entry;
     rocks.arguments = options;
     if (!CompileWithDxc(tool.functions, rocks, outputs.rocks)) {
         return false;
@@ -424,7 +421,6 @@ bool CompileBothWays(const DxcTool& tool, S7Case& test, const char* entry,
     includes.context = &context;
     DxcCompileRequest direct;
     direct.source = wrapper;
-    direct.sourceName = WrapperName;
     direct.arguments = arguments.View();
     direct.includes = &includes;
     return static_cast<bool>(CompileWithDxc(tool.functions, direct, outputs.direct));
@@ -499,7 +495,6 @@ void RunS7(const char* test, const char* formatId, Span<const StringView> option
     REQUIRE(PreprocessShader(s7.tree, Entry, changed.Defines(), changedShader));
     DxcCompileRequest request;
     request.source = changedShader.text.View();
-    request.sourceName = Entry;
     request.arguments = options;
     DxcCompileResult changedResult(DxcTestAllocator());
     REQUIRE(CompileWithDxc(tool.functions, request, changedResult) && changedResult.compiled);

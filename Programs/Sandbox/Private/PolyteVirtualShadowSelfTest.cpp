@@ -41,6 +41,9 @@ using shader::ShaderFloat4;
 constexpr uint32 ShadowFrames = VirtualShadowTestStage::MinFrames;
 // voxel의 구멍은 이만큼에 하나보다 드물다.
 constexpr uint32 HoleShare = 50;
+// page가 올라오는 동안 견주지 않는 texel은 본 것의 이만큼에 하나보다 많지 않다. 그런 구는
+// 하나뿐이다.
+constexpr uint32 LoadingShare = 4;
 // 하드웨어와 compute가 다르게 그린 texel은 이만큼에 하나보다 드물다. 정점이 1/256 texel 격자의 딱
 // 가운데에 놓이면 장치마다 다르게 반올림할 수 있어 0은 아니다.
 constexpr uint32 DifferentShare = 5000;
@@ -52,6 +55,8 @@ constexpr float LongestEdge = static_cast<float>(polyte_layout::PolyteSoftwareMa
 // page를 요청으로 올리는 시험이 이만큼의 프레임 안에 모두 자세해져야 한다. 단계마다 요청이 돌아오는
 // 몇 프레임과 풀을 한 바퀴 보는 여덟 프레임이 걸린다.
 constexpr uint32 MaxLoadingFrames = 240;
+// 요청은 그린 다음 프레임에 읽고 그 뒤에 올린다. 이만큼 잇달아 올라온 page가 없으면 더 없는 것이다.
+constexpr uint32 QuietFrames = 8;
 
 constexpr uint32 MaxShadowInstances = PolyteShadowExpectation::MaxSpheres;
 
@@ -87,6 +92,8 @@ public:
     bool RunFrame() noexcept;
     // 같은 페이지를 요청하며 더 자세해질 것이 없을 때까지 그린 뒤 견준다.
     bool RunUntilDetailed() noexcept;
+    // 새로 올라오는 page가 없을 때까지 더 그린 뒤, 제자리에서 변하는 구까지 견준다.
+    bool RunUntilSettled() noexcept;
     // 페이지를 프레임마다 모두 다시 그리며 막는 물체에 가려진 것을 거르는지 본다. 그림은 거르지
     // 않은 것과 같고 그린 것은 줄어야 한다.
     bool RunOcclusion() noexcept;
@@ -120,6 +127,8 @@ private:
     // 자원을 묶지 못해 건너뛴 그리기 수다.
     uint32 drawFailures_ = 0;
     bool loadsOnDemand_ = false;
+    // 올릴 page가 더 없다.
+    bool settled_ = false;
     bool occludes_ = false;
     bool comparesRasters_ = false;
     float maxPixelsPerEdge_ = 1.0f;
@@ -169,6 +178,8 @@ bool PolyteVirtualShadowRun::AddScene() noexcept {
         sphere.voxel = instance.mesh != 0;
         sphere.slack = instance.slack;
         sphere.offsetDisableDistance = instance.offsetDisableDistance;
+        sphere.loading = loadsOnDemand_ && instance.offsetDisableDistance != 0.0;
+        sphere.settled = settled_;
         // 구의 위쪽 절반이 섹션 0이다. 배율은 x만 뒤집으므로 위쪽은 돌기만 한다.
         sphere.openSide =
             instance.IsOpen() ? Vec3d(turn.At(2, 0), turn.At(2, 1), turn.At(2, 2)) : Vec3d();
@@ -274,10 +285,22 @@ PolyteShadowTally PolyteVirtualShadowRun::Compare() noexcept {
     }
 
     (void)test_.Check(drawFailures_ == 0, "each draw binds its resources");
+    if (tally.holes != 0 || tally.loading != 0) {
+        printf("    %s %s: holes of voxels by texels from the rim: %u of %u below 2, %u of %u "
+               "below 8, %u of %u below 32, %u of %u inside; %u texels may be loading, %u "
+               "settled\n",
+               test_.backend, test_.area, tally.holesAtRim[0], tally.voxelsAtRim[0],
+               tally.holesAtRim[1], tally.voxelsAtRim[1], tally.holesAtRim[2], tally.voxelsAtRim[2],
+               tally.holesAtRim[3], tally.voxelsAtRim[3], tally.loading, tally.settled);
+    }
+
     (void)test_.Check(tally.holes * HoleShare <= tally.voxels, "the voxels have few holes");
+    (void)test_.Check(tally.loading * LoadingShare <= tally.texels + tally.loading,
+                      "most texels are compared while pages load");
     total_.covered += tally.covered;
     total_.coveredStatic += tally.coveredStatic;
     total_.voxels += tally.voxels;
+    total_.voxelsStatic += tally.voxelsStatic;
     total_.clamped += tally.clamped;
     total_.inside += tally.inside;
     total_.open += tally.open;
@@ -325,6 +348,37 @@ bool PolyteVirtualShadowRun::RunUntilDetailed() noexcept {
            test_.backend, test_.area, frames,
            renderer_.Polyte().Streaming().Stats().streamingPages);
     return test_.Check(!waits, "the requested pages become detailed") && ok;
+}
+
+bool PolyteVirtualShadowRun::RunUntilSettled() noexcept {
+    bool ok = true;
+    uint32 quiet = 0;
+    auto revision = renderer_.Binding()->revision;
+    for (uint32 frame = 0; ok && quiet < QuietFrames && frame < MaxLoadingFrames; ++frame) {
+        ok = Draw();
+        ok = test_.Check(renderer_.EndFrame(), "the arena resets") && ok;
+        quiet = renderer_.Binding()->revision == revision ? quiet + 1 : 0;
+        revision = renderer_.Binding()->revision;
+    }
+
+    settled_ = true;
+    if (!test_.Check(quiet == QuietFrames, "the page streaming settles") ||
+        !test_.Check(AddScene(), "the settled instances are written") || !ok) {
+        return false;
+    }
+
+    ok = Draw();
+    if (ok) {
+        // 막는 물체의 장면에는 제자리에서 변하는 구가 없다.
+        bool moves = false;
+        for (const PolyteShadowSphere& sphere : Spheres()) {
+            moves = moves || sphere.loading;
+        }
+
+        (void)test_.Check((Compare().settled != 0) == moves, "the moving spheres are compared");
+    }
+
+    return test_.Check(renderer_.EndFrame(), "the arena resets") && ok;
 }
 
 bool PolyteVirtualShadowRun::CountSteadyFrames(render::PolyteCullCounters& out) noexcept {
@@ -444,7 +498,9 @@ void PolyteVirtualShadowRun::Close() noexcept {
         (void)test_.Check(total_.coarseStatic != 0 && total_.coarse > total_.coarseStatic,
                           "both layers wait for pages at first");
     } else {
-        (void)test_.Check(total_.covered > 100000 && total_.coveredStatic > 50000,
+        // voxel뿐인 장면도 있다.
+        (void)test_.Check(total_.covered + total_.voxels > 100000 &&
+                              total_.coveredStatic + total_.voxelsStatic > 50000,
                           "the spheres cover enough texels");
         // 막는 물체의 장면에는 가까운 면보다 앞인 구가 없고 voxel은 거의 가려진다.
         (void)test_.Check(occludes_ || comparesRasters_ ||
@@ -506,7 +562,7 @@ uint32 RunPolyteVirtualShadowChecks(const char* name, graphics::Device& device,
             }
 
             if (ok && mode.loadsOnDemand) {
-                (void)run.RunUntilDetailed();
+                (void)(run.RunUntilDetailed() && run.RunUntilSettled());
             } else if (ok && mode.occlusion) {
                 (void)run.RunOcclusion();
             } else if (ok && mode.rasters) {

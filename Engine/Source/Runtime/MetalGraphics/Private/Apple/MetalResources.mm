@@ -395,12 +395,26 @@ void MetalDevice::ConfigureLayer(SwapChainRecord& record) noexcept {
 // GPU가 모르는 Shared 버퍼).
 Result<BufferHandle> MetalDevice::CreateBuffer(const BufferDesc& desc,
                                                Span<const uint8> initial) noexcept {
+    return CreateBufferWith(desc, initial, false);
+}
+
+Result<BufferHandle> MetalDevice::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return CreateBufferWith(desc, {}, true);
+}
+
+Result<BufferHandle> MetalDevice::CreateBufferWith(const BufferDesc& desc,
+                                                   Span<const uint8> initial,
+                                                   bool zeroed) noexcept {
     auto valid = ValidateBufferDesc(desc);
     if (valid && HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
         return Result<BufferHandle>::Failure(ErrorCode::Unsupported);
     }
 
-    if (!valid || initial.Size() != desc.size) {
+    if (!valid || initial.Size() != (zeroed ? 0u : desc.size)) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -424,18 +438,21 @@ Result<BufferHandle> MetalDevice::CreateBuffer(const BufferDesc& desc,
         shaderBuffersPrivate_ &&
         HasAnyBufferUsage(desc.usage, BufferUsage::ShaderRead | BufferUsage::ShaderWrite);
     if (record.privateStorage) {
-        // 초기 데이터는 업로드 blit이 쓴다(이 버퍼를 쓰는 제출보다 먼저 flush된다).
         record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
             newBufferWithLength:static_cast<NSUInteger>(desc.size)
                         options:MTLResourceStorageModePrivate]);
         if (!record.buffer) {
             return FailWith<BufferHandle>("newBufferWithLength (private)");
         }
-
-        auto uploaded = RecordBufferUpload(record.buffer.Get(), 0, initial);
-        if (!uploaded) {
-            return Result<BufferHandle>::Failure(uploaded.Error());
+    } else if (zeroed) {
+        record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
+            newBufferWithLength:static_cast<NSUInteger>(desc.size)
+                        options:MTLResourceStorageModeShared]);
+        if (!record.buffer) {
+            return FailWith<BufferHandle>("newBufferWithLength (shared)");
         }
+
+        platform::MemoryZero([record.buffer.Get() contents], static_cast<usize>(desc.size));
     } else {
         record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
             newBufferWithBytes:initial.Data()
@@ -448,9 +465,26 @@ Result<BufferHandle> MetalDevice::CreateBuffer(const BufferDesc& desc,
 
     record.counted = CountedDeviceMemory(
         memoryCounter_, static_cast<uint64>([record.buffer.Get() allocatedSize]), false);
+    // 기록보다 먼저 표에 넣는다. 기록한 뒤에 넣지 못하면 놓은 버퍼가 업로드 기록에 남는다.
     auto added = buffers_.TryAdd(Move(record));
     if (!added) {
         return Result<BufferHandle>::Failure(added.Error());
+    }
+
+    BufferRecord* stored = buffers_.Find(added.Value());
+    if (!stored->privateStorage) {
+        return Result<BufferHandle>::Success(BufferHandle{added.Value()});
+    }
+
+    // 초기 데이터는 업로드 blit이 쓴다(이 버퍼를 쓰는 제출보다 먼저 flush된다).
+    auto uploaded = zeroed ? RecordBufferZero(stored->buffer.Get(), desc.size)
+                           : RecordBufferUpload(stored->buffer.Get(), 0, initial);
+    if (!uploaded) {
+        // 기록이 이미 이 버퍼를 가리킬 수 있으므로 회수 경로로 놓는다.
+        DeferCounted(Move(stored->counted), Move(stored->buffer));
+        auto removed = buffers_.TryRemove(added.Value());
+        (void)removed;
+        return Result<BufferHandle>::Failure(uploaded.Error());
     }
 
     return Result<BufferHandle>::Success(BufferHandle{added.Value()});
@@ -876,6 +910,7 @@ Result<TextureHandle> MetalDevice::CreateWritableTextureView(TextureHandle textu
 
 Result<ShaderHandle> MetalDevice::CreateShader(const ShaderCodeDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     const char* reason = "";
     auto created = shaders_.Create(desc, ShaderCodeKind::Metallib, &reason);
     if (!created && created.Error() == ErrorCode::InvalidArgument) {
@@ -894,6 +929,7 @@ void MetalDevice::Retire(ShaderHandle shader) noexcept {
 // 쿠킹된 metallib(METAL_SM5)와 정규화 layout으로 만든다. 자원 slot은 layout의 Metal 인덱스다.
 Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidatePipelineDesc(desc)) {
         return FailWith<PipelineHandle>("pipeline description breaks the pipeline rules").Error() ==
                        ErrorCode::None
@@ -1108,6 +1144,7 @@ Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noe
 Result<PipelineHandle>
 MetalDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
+    PipelineCompileCall call(compiles_, desc.compile, allocator_);
     if (!ValidateComputePipelineDesc(desc)) {
         auto failed = Fail("compute pipeline needs valid drawConstantBytes");
         (void)failed;

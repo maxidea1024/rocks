@@ -978,6 +978,14 @@ constinit CVar<float> VolumetricCloudViewRaySampleMaxCountVar =
               "r.VolumetricCloud.ViewRaySampleMaxCount).")
         .Range(0.0f, 65536.0f);
 
+constinit CVar<float> VolumetricCloudNearSampleSpacingVar =
+    cvar::Var("render.volumetric_cloud.near_sample_spacing",
+              VolumetricCloudDefaultNearSampleSpacing)
+        .Help("Spacing in meters at which the cloud medium is read close to the camera. Ray march "
+              "steps wider than this read several points and average them, which removes dots in "
+              "thin clouds. 0 reads one point per step.")
+        .Range(0.0f, 1000.0f);
+
 constinit CVar<float> VolumetricCloudReflectionRaySampleMaxCountVar =
     cvar::Var("render.volumetric_cloud.reflection_ray_sample_max_count",
               VolumetricCloudDefaultReflectionRaySampleMaxCount)
@@ -2217,6 +2225,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
         renderer_settings_detail::VolumetricCloudSampleClampCountVar,
         renderer_settings_detail::VolumetricCloudViewRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudNearSampleSpacingVar,
         renderer_settings_detail::VolumetricCloudReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
@@ -2593,6 +2602,7 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.sampleMinCount = static_cast<uint32>(VolumetricCloudSampleMinCountVar.Get());
     settings.sampleClampCount = static_cast<uint32>(VolumetricCloudSampleClampCountVar.Get());
     settings.viewRaySampleMaxCount = VolumetricCloudViewRaySampleMaxCountVar.Get();
+    settings.nearSampleSpacing = VolumetricCloudNearSampleSpacingVar.Get();
     settings.reflectionRaySampleMaxCount = VolumetricCloudReflectionRaySampleMaxCountVar.Get();
     settings.stepSizeOnZeroConservativeDensity =
         static_cast<uint32>(VolumetricCloudStepSizeOnZeroConservativeDensityVar.Get());
