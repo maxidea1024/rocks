@@ -1,10 +1,12 @@
 #include "OutputLogRowSource.h"
 
+#include <Base/InitializerList.h>
 #include <ConsoleUi/ConsoleUiLog.h>
 #include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Time/DateTime.h>
 #include <Localization/Loc.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -12,6 +14,7 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
@@ -34,8 +37,10 @@ namespace rocks::ui {
 
 namespace {
 
-// Filters 단추 아이콘 크기다(UE "Icons.Filter" 16 — 여백은 OutputLogStyle).
-constexpr Vec2 OutputLogFilterIconSize{16, 16};
+// 위 줄 단추의 아이콘 크기다(UE "Icons.Filter"·"Icons.Settings" 16 — 여백은 OutputLogStyle).
+constexpr Vec2 OutputLogBarIconSize{16, 16};
+// 검색 상자가 남는 폭을 나눠 갖는 몫이다(UE 1341행 FillWidth(.65f) — 나머지 두 칸은 1).
+constexpr float OutputLogSearchWeight = 0.65f;
 // 끝에서 이 픽셀 안이면 끝에 있다고 본다(줄 높이 반올림 여유).
 constexpr float OutputLogTailTolerance = 2.0f;
 // 줄 키 = 순서 번호 << 이 값 | 메시지 안 줄 번호다(메시지 하나에 이보다 많은 줄은 앞만 보인다 —
@@ -48,6 +53,7 @@ constexpr TextLiteral OutputLogSearchHint = Loc("ConsoleUi.OutputLog.SearchHint"
 constexpr TextLiteral OutputLogFiltersLabel = Loc("ConsoleUi.OutputLog.Filters", "Filters");
 constexpr TextLiteral OutputLogFiltersToolTip =
     Loc("ConsoleUi.OutputLog.FiltersToolTip", "Add an output log filter.");
+constexpr TextLiteral OutputLogSettingsLabel = Loc("ConsoleUi.OutputLog.Settings", "Settings");
 // Filters 메뉴 문구다(UE SOutputLog.cpp 1944–2063행).
 constexpr TextLiteral OutputLogVerbosityHeading = Loc("ConsoleUi.OutputLog.Verbosity", "Verbosity");
 constexpr TextLiteral OutputLogCategoriesHeading =
@@ -69,6 +75,38 @@ constexpr TextLiteral VerbosityLabels[OutputLogVerbosityCount] = {
 constexpr TextLiteral FilterNoneLabel = Loc("ConsoleUi.OutputLog.FilterNone", "None");
 constexpr TextLiteral FilterFilteredLabel = Loc("ConsoleUi.OutputLog.FilterFiltered", "Filtered");
 constexpr TextLiteral FilterAllLabel = Loc("ConsoleUi.OutputLog.FilterAll", "All");
+
+// 세그먼트마다의 툴팁이다(UE SOutputLog 1971–2040행).
+struct FilterToolTips {
+    TextLiteral none;
+    TextLiteral filtered;
+    TextLiteral all;
+};
+
+constexpr FilterToolTips VerbosityToolTips[OutputLogVerbosityCount] = {
+    {Loc("ConsoleUi.OutputLog.NoMessagesToolTip", "No messages will be shown."),
+     Loc("ConsoleUi.OutputLog.FilteredMessagesToolTip",
+         "Show messages from the enabled categories."),
+     Loc("ConsoleUi.OutputLog.AllMessagesToolTip",
+         "Show all messages, ignoring whether or not the category is enabled.")},
+    {Loc("ConsoleUi.OutputLog.NoWarningsToolTip", "No warnings will be shown."),
+     Loc("ConsoleUi.OutputLog.FilteredWarningsToolTip",
+         "Show warnings from the enabled categories."),
+     Loc("ConsoleUi.OutputLog.AllWarningsToolTip",
+         "Show all warnings, ignoring whether or not the category is enabled.")},
+    {Loc("ConsoleUi.OutputLog.NoErrorsToolTip", "No errors will be shown."),
+     Loc("ConsoleUi.OutputLog.FilteredErrorsToolTip", "Show errors from the enabled categories."),
+     Loc("ConsoleUi.OutputLog.AllErrorsToolTip",
+         "Show all errors, ignoring whether or not the category is enabled.")},
+};
+constexpr TextLiteral OutputLogCategoryFiltersToolTip = Loc(
+    "ConsoleUi.OutputLog.CategoryFiltersToolTip", "Select the log categories that are displayed.");
+constexpr TextLiteral OutputLogShowAllToolTip =
+    Loc("ConsoleUi.OutputLog.ShowAllToolTip", "Filter the Output Log to show all categories");
+constexpr TextLiteral OutputLogCategoryToolTip = Loc(
+    "ConsoleUi.OutputLog.CategoryToolTip", "Filter the Output Log to show category: {Category}");
+constexpr TextLiteral OutputLogClearToolTip =
+    Loc("ConsoleUi.OutputLog.ClearToolTip", "Clears all log messages");
 
 OutputLogVerbosity VerbosityOf(LogLevel level) noexcept {
     switch (level) {
@@ -126,12 +164,50 @@ bool LessFolded(StringView a, StringView b) noexcept {
     return a.ByteCount() < b.ByteCount();
 }
 
+// UE AppendFormatLogLine의 시각 글자다(Misc/OutputDeviceHelper.cpp 20–45행). 대괄호 안 둘째 칸은
+// 프레임 번호의 끝 세 자리다.
+void AppendTimestamp(StringBuilder<>& out, const RingLogEntry& entry,
+                     OutputLogTimestamps timestamps, uint64 startNanoseconds) noexcept {
+    constexpr uint64 FrameDigits = 1000;
+    const uint64 frame = entry.frame % FrameDigits;
+    if (timestamps == OutputLogTimestamps::None) {
+        return;
+    }
+
+    if (timestamps == OutputLogTimestamps::SinceStart) {
+        constexpr double NanosecondsPerSecond = 1.0e9;
+        const double seconds =
+            entry.monotonicNanoseconds > startNanoseconds
+                ? static_cast<double>(entry.monotonicNanoseconds - startNanoseconds) /
+                      NanosecondsPerSecond
+                : 0.0;
+        (void)out.TryAppendFormat("[{:07.2f}][{:3}]", seconds, frame);
+        return;
+    }
+
+    // 시각을 모르는 줄에는 붙이지 않는다.
+    auto time = entry.utcTicks > 0 ? DateTime::TryFromTicks(entry.utcTicks)
+                                   : Result<DateTime>::Failure(ErrorCode::NotFound);
+    if (time && timestamps == OutputLogTimestamps::Local) {
+        time = time.Value().TryToLocal();
+    }
+
+    if (!time) {
+        return;
+    }
+
+    const DateTime& at = time.Value();
+    (void)out.TryAppendFormat("[{:04}.{:02}.{:02}-{:02}.{:02}.{:02}:{:03}][{:3}]", at.Year(),
+                              at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(),
+                              at.Millisecond(), frame);
+}
+
 } // namespace
 
 OutputLog::OutputLog(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
       entries_(allocator), lines_(allocator), visible_(allocator), visibleText_(allocator),
-      categories_(allocator), searchText_(allocator) {
+      categories_(allocator), hiddenNames_(allocator), searchText_(allocator) {
 }
 
 OutputLog::~OutputLog() noexcept = default;
@@ -147,7 +223,7 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
 
     auto rows = SharedPtr<OutputLogRowSource>::TryMake(allocator_, *this);
     auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
-    auto body = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+    auto body = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto menu = MenuAnchor::MakeContextAnchor(allocator_);
     if (!rows || !stack || !body || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -161,6 +237,8 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     sink_ = args.sink;
     onCommand_ = Move(args.onCommand);
     fillRowMenu_ = Move(args.fillRowMenu);
+    fillSettingsMenu_ = Move(args.fillSettingsMenu);
+    onFiltersChanged_ = Move(args.onFiltersChanged);
     rows_ = rows.Value();
     stack_ = stack.Value();
     list_ = list.Value();
@@ -180,8 +258,7 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     auto built = UpdateRowHeight();
     if (built) {
         step = "list";
-        built = body.Value()->TryAddSlot(list_,
-                                         {.rule = StackSizeRule::Fill, .before = style_.textInset});
+        built = body_->Construct({.content = list_, .padding = style_.listPadding});
     }
 
     if (built) {
@@ -271,20 +348,69 @@ void OutputLog::ApplyTextContext(const UiHostServices& host) noexcept {
     RefreshRows(anchor);
 }
 
+Result<SharedPtr<ComboButton>>
+OutputLog::MakeBarButton(const VectorImageKey& icon, const Text& text,
+                         Result<SharedPtr<Element>> (OutputLog::*makeMenu)() noexcept,
+                         SharedPtr<Element>& label) noexcept {
+    using ButtonResult = Result<SharedPtr<ComboButton>>;
+    auto button = SharedPtr<ComboButton>::TryMake(allocator_, allocator_);
+    auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+    auto image = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+    auto made = MakePlainLabel(allocator_, shaper_, text, NormalFontSize);
+    if (!button || !content || !image || !made) {
+        return ButtonResult::Failure(!made ? made.Error() : ErrorCode::OutOfMemory);
+    }
+
+    image.Value()->SetDesiredSize(OutputLogBarIconSize);
+    image.Value()->SetVisibility(Visibility::HitTestInvisible);
+    made.Value()->SetVisibility(Visibility::HitTestInvisible);
+    auto built = image.Value()->SetStyleBrush(
+        StyleBrush::Svg(icon, OutputLogBarIconSize, ThemeSlot::Foreground));
+    if (built) {
+        built = content.Value()->TryAddSlot(image.Value(), {.alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = content.Value()->TryAddSlot(
+            made.Value(), {.before = style_.filterLabelGap, .alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = button.Value()->Construct(
+            {.content = content.Value(),
+             .makeMenu = MenuAnchor::MenuFactory::CreateRaw(this, makeMenu)});
+    }
+
+    if (built) {
+        built =
+            button.Value()->SetThemeComboStyle(SimpleComboBoxStyleName, DefaultSimpleComboBoxStyle);
+    }
+
+    if (!built) {
+        return ButtonResult::Failure(built.Error());
+    }
+
+    label = made.Value();
+    return button;
+}
+
 Result<void> OutputLog::BuildTopBar(VerticalStack& stack,
                                     const SharedPtr<Element>& barEnd) noexcept {
     auto bar = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
-    auto button = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
-    auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
-    auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto label = MakePlainLabel(allocator_, shaper_, OutputLogFiltersLabel, NormalFontSize);
-    if (!bar || !search || !button || !content || !icon || !label) {
-        return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
+    auto gap = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+    if (!bar || !search || !gap) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto filters = MakeBarButton(icons::Filter, OutputLogFiltersLabel, &OutputLog::MakeFiltersMenu,
+                                 filterLabel_);
+    if (!filters) {
+        return Result<void>::Failure(filters.Error());
     }
 
     search_ = search.Value();
-    filters_ = button.Value();
+    filters_ = filters.Value();
     OutputLog* self = this;
     auto built = search_->Initialize(
         {.hint = OutputLogSearchHint,
@@ -295,40 +421,16 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack,
                                   ErrorCodeName(set.Error()));
                  }
              })});
-    icon.Value()->SetDesiredSize(OutputLogFilterIconSize);
-    icon.Value()->SetVisibility(Visibility::HitTestInvisible);
-    label.Value()->SetVisibility(Visibility::HitTestInvisible);
-    if (built) {
-        built = icon.Value()->SetStyleBrush(
-            StyleBrush::Svg(icons::Filter, OutputLogFilterIconSize, ThemeSlot::Foreground));
-    }
-
-    if (built) {
-        built = content.Value()->TryAddSlot(icon.Value(), {.alignment = StackAlignment::Center});
-    }
-
-    if (built) {
-        built = content.Value()->TryAddSlot(
-            label.Value(), {.before = style_.filterLabelGap, .alignment = StackAlignment::Center});
-    }
-
-    if (built) {
-        built = filters_->Construct(
-            {.content = content.Value(),
-             .makeMenu = MenuAnchor::MenuFactory::CreateRaw(this, &OutputLog::MakeFiltersMenu)});
-    }
-
-    if (built) {
-        built = filters_->SetThemeStyle(SimpleLabelButtonStyleName, SimpleLabelButtonStyle);
-    }
-
     if (built) {
         built = SetTextToolTip(*filters_, allocator_, shaper_, OutputLogFiltersToolTip);
     }
 
+    // 남는 폭은 UE 칸 비율로 나눈다(1336–1427행): 검색 상자 0.65, 빈칸(UE 줄 수 한도 글) 1,
+    // 서랍의 Dock in Layout 단추 1(오른쪽 정렬).
     if (built) {
-        built = bar.Value()->TryAddSlot(
-            search_, {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
+        built = bar.Value()->TryAddSlot(search_, {.rule = StackSizeRule::Fill,
+                                                  .weight = OutputLogSearchWeight,
+                                                  .alignment = StackAlignment::Center});
     }
 
     if (built) {
@@ -336,20 +438,38 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack,
             filters_, {.before = style_.barGap, .alignment = StackAlignment::Center});
     }
 
-    if (built && barEnd) {
+    gap.Value()->SetVisibility(Visibility::HitTestInvisible);
+    if (built) {
         built = bar.Value()->TryAddSlot(
-            barEnd, {.before = style_.barGap, .alignment = StackAlignment::Center});
+            gap.Value(), {.rule = StackSizeRule::Fill, .weight = barEnd ? 1.0f : 2.0f});
+    }
+
+    if (built && barEnd) {
+        built = bar.Value()->TryAddSlot(barEnd, {.rule = StackSizeRule::Fill,
+                                                 .before = style_.barGap,
+                                                 .after = style_.barGap,
+                                                 .alignment = StackAlignment::Center,
+                                                 .mainAlignment = StackAlignment::End});
+    }
+
+    if (built && fillSettingsMenu_.IsBound()) {
+        auto settings = MakeBarButton(icons::Settings, OutputLogSettingsLabel,
+                                      &OutputLog::MakeSettingsMenu, settingsLabel_);
+        built = settings ? bar.Value()->TryAddSlot(settings.Value(),
+                                                   {.alignment = StackAlignment::Center})
+                         : Result<void>::Failure(settings.Error());
+        if (built) {
+            settings_ = settings.Value();
+        }
     }
 
     if (built) {
-        built = stack.TryAddSlot(bar.Value(), {});
+        built = stack.TryAddSlot(bar.Value(), {.before = style_.barGap});
     }
 
     if (built) {
         barEnd_ = barEnd;
         bar_ = bar.Value();
-        filterContent_ = content.Value();
-        filterLabel_ = label.Value();
     }
 
     return built;
@@ -397,7 +517,7 @@ Result<void> OutputLog::BuildInput(VerticalStack& stack, Args& args) noexcept {
     }
 
     if (built) {
-        built = stack.TryAddSlot(input.Value(), {.before = style_.barGap});
+        built = stack.TryAddSlot(input.Value(), {});
     }
 
     if (built) {
@@ -483,6 +603,10 @@ Result<void> OutputLog::AddCategory(StringView name) noexcept {
     Category category(allocator_);
     if (auto named = category.name.TryAssign(name); !named) {
         return named;
+    }
+
+    for (const String& hidden : hiddenNames_) {
+        category.enabled = category.enabled && hidden.View() != name;
     }
 
     return categories_.TryInsert(Move(category), at);
@@ -688,8 +812,14 @@ Result<void> OutputLog::LineText(const Line& line, String& out) const noexcept {
     out.Clear();
     StringBuilder<> builder(allocator_);
     if (line.first) {
-        if (auto built = builder.TryAppendFormat("[{}] ", entry.category.View()); !built) {
-            return built;
+        AppendTimestamp(builder, entry, timestamps_, sink_->CreatedNanoseconds());
+        // UE FOutputDeviceHelper::AppendFormatLogLine(68–95행)과 같은 차례다.
+        if (!entry.category.IsEmpty()) {
+            builder.Append(entry.category.View()).Append(": ");
+        }
+
+        if (entry.level != LogLevel::Info) {
+            builder.Append(LogLevelName(entry.level)).Append(": ");
         }
     }
 
@@ -890,6 +1020,75 @@ void OutputLog::ToggleShowAllCategories() noexcept {
     Refilter(true);
 }
 
+void OutputLog::NotifyFiltersChanged() noexcept {
+    onFiltersChanged_.ExecuteIfBound(*this);
+}
+
+Result<void> OutputLog::HideCategories(Span<const String> names) noexcept {
+    bool changed = false;
+    for (const String& name : names) {
+        if (Category* seen = FindCategory(name.View())) {
+            changed = changed || seen->enabled;
+            seen->enabled = false;
+            continue;
+        }
+
+        String copy(allocator_);
+        auto kept = copy.TryAssign(name.View());
+        if (kept) {
+            kept = hiddenNames_.TryPushBack(Move(copy));
+        }
+
+        if (!kept) {
+            return kept;
+        }
+    }
+
+    if (changed) {
+        Refilter(true);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> OutputLog::HiddenCategories(Array<String>& out) const noexcept {
+    const auto add = [&out](StringView name) noexcept {
+        String copy(out.GetAllocator());
+        auto added = copy.TryAssign(name);
+        return added ? out.TryPushBack(Move(copy)) : Move(added);
+    };
+    for (const Category& category : categories_) {
+        if (!category.enabled) {
+            if (auto added = add(category.name.View()); !added) {
+                return added;
+            }
+        }
+    }
+
+    for (const String& name : hiddenNames_) {
+        if (FindCategory(name.View()) == nullptr) {
+            if (auto added = add(name.View()); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void OutputLog::SetTimestamps(OutputLogTimestamps timestamps) noexcept {
+    if (timestamps_ != timestamps) {
+        timestamps_ = timestamps;
+        if (initialized_) {
+            Refilter(true);
+        }
+    }
+}
+
+OutputLogTimestamps OutputLog::Timestamps() const noexcept {
+    return timestamps_;
+}
+
 Result<void> OutputLog::SetSearchText(StringView text) noexcept {
     if (searchText_.View() == text) {
         return Result<void>::Success();
@@ -1036,6 +1235,10 @@ MenuAnchor* OutputLog::FiltersButton() const noexcept {
     return filters_.Get();
 }
 
+MenuAnchor* OutputLog::SettingsButton() const noexcept {
+    return settings_.Get();
+}
+
 MenuAnchor* OutputLog::RowMenu() const noexcept {
     return rowMenu_.Get();
 }
@@ -1093,7 +1296,7 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
 }
 
 Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
-    if (!stack_ || !body_ || !list_ || !bar_ || !filters_ || !filterContent_ || !filterLabel_) {
+    if (!stack_ || !body_ || !bar_ || !filters_ || !filterLabel_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -1102,9 +1305,17 @@ Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto applied = stack_->SetSlotBefore(*body_, style.barGap);
+    const auto setLabelGap = [&style](Element& label) noexcept {
+        return StaticElementCast<StackPanel>(label.Parent())
+            ->SetSlotBefore(label, style.filterLabelGap);
+    };
+    auto applied = stack_->SetSlotBefore(*bar_, style.barGap);
     if (applied) {
-        applied = StaticElementCast<StackPanel>(*body_).SetSlotBefore(*list_, style.textInset);
+        applied = stack_->SetSlotBefore(*body_, style.barGap);
+    }
+
+    if (applied) {
+        applied = body_->SetPadding(style.listPadding);
     }
 
     if (applied) {
@@ -1116,12 +1327,11 @@ Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
     }
 
     if (applied) {
-        applied = StaticElementCast<StackPanel>(*filterContent_)
-                      .SetSlotBefore(*filterLabel_, style.filterLabelGap);
+        applied = setLabelGap(*filterLabel_);
     }
 
-    if (applied && input_) {
-        applied = stack_->SetSlotBefore(*input_, style.barGap);
+    if (applied && settingsLabel_) {
+        applied = setLabelGap(*settingsLabel_);
     }
 
     return applied;
@@ -1153,11 +1363,6 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
     MenuBuilder menu(context.Value(), filters_.Get());
     // Verbosity: 묶음마다 None·Filtered·All 세그먼트 줄이다(UE SOutputLog.cpp 1944–2040행).
     menu.BeginSection(OutputLogVerbosityHeading);
-    // 세그먼트 줄마다 복제해 쓴다(Initialize가 복제한다).
-    const SegmentOption filterOptions[] = {
-        {.value = static_cast<uint64>(OutputLogLevelFilter::None), .text = FilterNoneLabel},
-        {.value = static_cast<uint64>(OutputLogLevelFilter::Filtered), .text = FilterFilteredLabel},
-        {.value = static_cast<uint64>(OutputLogLevelFilter::All), .text = FilterAllLabel}};
     for (usize v = 0; v < OutputLogVerbosityCount; ++v) {
         const auto verbosity = static_cast<OutputLogVerbosity>(v);
         auto segments = SharedPtr<SegmentedControl>::TryMake(allocator_, allocator_, shaper_);
@@ -1165,6 +1370,18 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
             return Result<SharedPtr<Element>>::Failure(segments.Error());
         }
 
+        const FilterToolTips& toolTips = VerbosityToolTips[v];
+        // Initialize가 복제한다.
+        const SegmentOption filterOptions[] = {
+            {.value = static_cast<uint64>(OutputLogLevelFilter::None),
+             .text = FilterNoneLabel,
+             .toolTip = toolTips.none},
+            {.value = static_cast<uint64>(OutputLogLevelFilter::Filtered),
+             .text = FilterFilteredLabel,
+             .toolTip = toolTips.filtered},
+            {.value = static_cast<uint64>(OutputLogLevelFilter::All),
+             .text = FilterAllLabel,
+             .toolTip = toolTips.all}};
         const uint64 current = static_cast<uint64>(LevelFilter(verbosity));
         if (auto ready = segments.Value()->Initialize(
                 {.options = filterOptions, .initial = Span<const uint64>(&current, 1)});
@@ -1175,6 +1392,7 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
         segments.Value()->SetOnValueChanged(
             SegmentedControl::ValueHandler::CreateLambda([self, verbosity](uint64 value) noexcept {
                 self->SetLevelFilter(verbosity, static_cast<OutputLogLevelFilter>(value));
+                self->NotifyFiltersChanged();
             }));
         menu.AddWidget(VerbosityLabels[v], segments.Value());
     }
@@ -1184,11 +1402,14 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
     menu.AddSubMenu(
         OutputLogCategoryFiltersLabel, MenuFill::CreateLambda([self](MenuBuilder& sub) noexcept {
             sub.AddEntry(OutputLogShowAllLabel,
-                         {.execute = Delegate<void()>::CreateLambda(
-                              [self]() noexcept { self->ToggleShowAllCategories(); }),
+                         {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                              self->ToggleShowAllCategories();
+                              self->NotifyFiltersChanged();
+                          }),
                           .isChecked = Delegate<bool()>::CreateLambda(
                               [self]() noexcept { return self->AreAllCategoriesShown(); }),
-                          .check = MenuCheckKind::Check});
+                          .check = MenuCheckKind::Check,
+                          .toolTip = OutputLogShowAllToolTip});
             sub.AddSeparator();
             for (usize c = 0; c < self->categories_.Size(); ++c) {
                 // 분류는 지우지 않고 이름순 자리에만 더해진다 — 메뉴가 열린 동안 번호가 밀릴 수
@@ -1212,15 +1433,35 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
                              {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                                   self->SetCategoryEnabled(key->View(),
                                                            !self->IsCategoryEnabled(key->View()));
+                                  self->NotifyFiltersChanged();
                               }),
                               .isChecked = Delegate<bool()>::CreateLambda([self, key]() noexcept {
                                   return self->IsCategoryEnabled(key->View());
                               }),
-                              .check = MenuCheckKind::Check});
+                              .check = MenuCheckKind::Check,
+                              .toolTip = OutputLogCategoryToolTip.Format(
+                                  {{"Category", Text::FromValue(name)}})});
             }
 
             return Result<void>::Success();
-        }));
+        }),
+        {.toolTip = OutputLogCategoryFiltersToolTip});
+    auto panel = menu.MakePanel();
+    return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
+                 : Result<SharedPtr<Element>>::Failure(panel.Error());
+}
+
+Result<SharedPtr<Element>> OutputLog::MakeSettingsMenu() noexcept {
+    auto context = MenuContext::ForElement(allocator_, *this, shaper_, *settings_);
+    if (!context) {
+        return Result<SharedPtr<Element>>::Failure(context.Error());
+    }
+
+    MenuBuilder menu(context.Value(), settings_.Get());
+    if (auto filled = fillSettingsMenu_.Execute(menu, *this); !filled) {
+        return Result<SharedPtr<Element>>::Failure(filled.Error());
+    }
+
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());
@@ -1248,7 +1489,8 @@ Result<SharedPtr<Element>> OutputLog::MakeRowMenu() noexcept {
                                                 [self]() noexcept { self->SelectAllLines(); })});
     menu.BeginSection();
     menu.AddEntry(OutputLogClearLabel, {.execute = Delegate<void()>::CreateLambda(
-                                            [self]() noexcept { self->ClearLog(); })});
+                                            [self]() noexcept { self->ClearLog(); }),
+                                        .toolTip = OutputLogClearToolTip});
     if (fillRowMenu_.IsBound()) {
         if (auto filled = fillRowMenu_.Execute(menu, *this); !filled) {
             Log::Warning(LogConsoleUi, "The output log menu could not be extended: {Error}",

@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/LogEvent.h>
 #include <Core/Diagnostics/RingLogSink.h>
+#include <Platform/Clock.h>
 
 namespace rocks {
 
@@ -26,6 +27,9 @@ Result<void> AppendRingLogEntryCopy(const RingLogEntry& entry, Array<RingLogEntr
 
     item.level = entry.level;
     item.sequence = entry.sequence;
+    item.utcTicks = entry.utcTicks;
+    item.frame = entry.frame;
+    item.monotonicNanoseconds = entry.monotonicNanoseconds;
     item.lost = entry.lost;
     return out.TryPushBack(Move(item));
 }
@@ -51,7 +55,8 @@ Result<SharedPtr<RingLogSink>> RingLogSink::Create(Allocator& allocator, usize c
 }
 
 RingLogSink::RingLogSink(Allocator& allocator, usize capacity) noexcept
-    : allocator_(allocator), capacity_(capacity), entries_(allocator) {
+    : allocator_(allocator), capacity_(capacity),
+      createdNanoseconds_(platform::MonotonicNanoseconds()), entries_(allocator) {
 }
 
 Result<void> RingLogSink::Write(const LogEvent& event) noexcept {
@@ -95,6 +100,9 @@ Result<void> RingLogSink::Write(const LogEvent& event) noexcept {
 
     slot->level = event.level;
     slot->sequence = nextSequence_++;
+    slot->utcTicks = event.utcTicks;
+    slot->frame = event.frame;
+    slot->monotonicNanoseconds = event.monotonicNanoseconds;
     ++revision_;
     return copied;
 }
@@ -189,6 +197,10 @@ void RingLogSink::Clear() noexcept {
     first_ = 0;
     ++revision_;
     ++clearEpoch_;
+}
+
+uint64 RingLogSink::CreatedNanoseconds() const noexcept {
+    return createdNanoseconds_;
 }
 
 usize RingLogSink::Capacity() const noexcept {

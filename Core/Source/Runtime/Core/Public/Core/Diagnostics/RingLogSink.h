@@ -24,6 +24,11 @@ struct RingLogEntry {
     String message;
     // 받은 순서 번호다(1부터 — Clear해도 이어진다).
     uint64 sequence = 0;
+    // 기록 시각이다(LogEvent의 값 그대로 — 모르면 0).
+    int64 utcTicks = 0;
+    // 기록한 엔진 프레임 번호다.
+    uint64 frame = 0;
+    uint64 monotonicNanoseconds = 0;
     // 가장 오래된 자리를 덮어쓰다 글자 복사가 실패한 항목이다(분류·메시지가 비어 있다 — 화면은
     // 잃었음을 알리는 고정 문구로 보인다, 37.2절).
     bool lost = false;
@@ -91,10 +96,14 @@ public:
     // 그 화면의 기준선을 쓴다, OutputLog::ClearLog).
     void Clear() noexcept;
     usize Capacity() const noexcept;
+    // 이 고리를 만든 단조 시각이다(ns). 화면이 기록 시각을 그 뒤 지난 시간으로 보일 때 기준이다
+    // (호스트는 프로세스를 시작하자마자 고리를 단다).
+    uint64 CreatedNanoseconds() const noexcept;
 
 private:
     Allocator& allocator_;
     usize capacity_ = 0;
+    uint64 createdNanoseconds_ = 0;
     mutable platform::Mutex mutex_;
     Array<RingLogEntry> entries_;
     // 가득 찼을 때 가장 오래된 항목 자리다.

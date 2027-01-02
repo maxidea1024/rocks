@@ -252,13 +252,13 @@
 - **키**(EditorStyle 소유 — ToolElements 부품):
   - float: "FilterBar.Spacing"(small 4 — 칩·줄 사이, 가로·세로 같음. Rocks 값 — 아래 리뷰 반영), "FilterBar.ChipLabelGap"(small 4 — 색 띠와 이름 사이, UE SFilter `GetFilterNamePadding` (4, 1, 4, 1)의 왼쪽).
   - Vec4: "FilterBar.ChipPadding"(hairline, hairline, small, hairline = (1, 1, 4, 1) — UE 칩 바탕 SBorder Padding 1에 이름 오른쪽 4).
-- **`OutputLogStyle` 칸**(struct 우선 — 앱 스타일 키 "OutputLog", `MakeOutputLogStyle(metrics)`가 단계로 채움): `outerPadding`(xSmall 3 — UE SOutputLog ChildSlot Padding(3) 1329행), `barGap`(small 4 — 위 줄·입력 줄과 목록 사이, 검색 상자와 Filters 단추 사이), `textInset`(small 4 — 목록 글자 왼쪽), `filterLabelGap`(xxSmall 2 — Filters 아이콘과 글자 사이). 출처는 아래 리뷰 반영.
+- **`OutputLogStyle` 칸**(struct 우선 — 앱 스타일 키 "OutputLog", `MakeOutputLogStyle(metrics)`가 단계로 채움): `outerPadding`(xSmall 3 — UE SOutputLog ChildSlot Padding(3) 1329행), `barGap`(small 4 — 위 줄의 위와 아래, 검색 상자와 Filters 단추 사이), `listPadding`((8, 3, 0, 4) — 목록 바탕과 글자 사이, 2027-01-03에 UE 값으로 바꿈), `filterLabelGap`(xxSmall 2 — Filters 아이콘과 글자 사이). 출처는 아래 리뷰 반영.
 - **부품이 읽는 법**:
   - FilterBar: 만들 때 기본 단계 값, `Construct`에서 `FindMetric`으로 풀어 칩 줄 간격·칩을 짓는다. `ApplyStyles`(먼저 `Element::ApplyStyles`)가 바뀌면 칩 줄 `SetSpacing`, 칩마다 이름 칸 앞 간격(`SetSlotBefore`)·칩 안 여백(`SetContentPadding`)을 넣고 다 넣었을 때만 기억한다. 뒤에 더한 칩은 기억한 값으로 짓는다.
   - OutputLog: 지을 때 지금 스타일 칸으로 칸 앞 간격을 넣는다. 스타일이 바뀌면(앱 스타일·`SetStyle`) `ApplySpacing`이 목록·본문·Filters 단추·단추 안 글자·입력 줄의 칸 앞 간격을 다시 넣고, 바깥 여백은 측정·배치가 스타일에서 읽는다. 실패하면 Warning과 함께 옛 스타일로 돌린다(다음 revision에 다시 시도).
 - **리뷰 반영(개정 13)**:
   - "FilterBar.Spacing" 4는 Rocks 값으로 고쳐 적는다 — Rocks 칩은 UE 기본 모양 Default(색 띠·SBorder 1·이름 (4, 1, 4, 1))이고, Default 칩 칸은 네 변 3이라 UE는 칩 사이 6·바깥 3이다(SBasicFilterBar.h 961–963행. 처음 인용한 960행 2는 띠 없는 Basic 모양 값). Rocks는 칩 사이에만 단계 값 small을 둔다.
-  - `OutputLogStyle` 출처: `textInset` 4는 Rocks 값(UE "Log.TextBox"는 NormalEditableTextBox 안 여백 (8, 3, 8, 4) — 4는 9분할 이미지 여백), `barGap`은 검색 상자와 Filters 사이(1341행 (0, 0, 4, 0))·위 줄 아래(1336행 (0, 4, 0, 4)의 아래 — 위쪽 4는 두지 않는다(Rocks). UE는 바깥 3에 더해 위 줄 위가 7)·입력 줄 앞(Rocks 값 — UE 입력 줄 칸은 여백 없음), `filterLabelGap`은 1369행 (2, 0, 0, 0)(왼쪽만).
+  - `OutputLogStyle` 출처: `listPadding`은 UE "Log.TextBox"가 물려받는 NormalEditableTextBox 안 여백 (8, 3, 8, 4)이고 오른쪽은 스크롤 막대가 바탕 끝에 붙게 0이다. `barGap`은 1336행 (0, 4, 0, 4)과 1341행 (0, 0, 4, 0), 입력 줄 앞은 0(1438행), `filterLabelGap`은 1369행 (2, 0, 0, 0)이다.
   - `OutputLog::ApplyOutputStyle`: 스타일은 통째로 바뀐다. 여백을 먼저 넣고(`ApplySpacing`), 그 뒤 글꼴 행 높이를 잰다. 여백이 실패하면 옛 여백을 다시 넣고, 행 높이가 실패하면 옛 스타일·옛 여백으로 돌린다(전에는 여백 실패 때 새 글꼴 행 높이가 남았다). 바깥 여백도 칸 간격처럼 음수·비유한이면 InvalidArgument다 — 여백 칸 하나가 잘못되면 색·글꼴을 포함한 스타일 전체가 옛 것으로 남는다(Warning).
   - `FilterBar::ApplyStyles`가 중간에 실패하면 줄 간격과 앞 칩만 새 값이고, 기억한 값은 옛 값이라 그 사이에 더한 칩은 옛 값으로 지어진다(공통 재적용 패턴의 한계 — 다음 revision에 다시 시도).
   - 시험 보강: Output Log 잘못된 바깥 여백이면 스타일·칸 간격이 그대로, FilterBar 있던 칩 셋 모두의 이름 칸 앞 간격, 단축키 칸 충돌 팝업 Override 단추 안 가로 줄 간격, 확인 팝업 Cancel 칸 네 변 0. 엉뚱한 시험에 붙었던 Output Log 시험 주석을 제자리로.
