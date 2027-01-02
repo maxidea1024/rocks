@@ -96,6 +96,27 @@ TEST(PlantBarkFailure_AFailedMeshKeepsTheSheet) {
           project.Item(1).state == PlantExportState::Failed);
 }
 
+// 취소하면 호출이 실패하고 아무것도 남지 않는다.
+TEST(PlantBarkFailure_CancellingLeavesNothing) {
+    PlantBarkProject project("plant-bark-cancel");
+    REQUIRE(project.ready);
+    PlantTree tree = project.Tree();
+    (void)project.AddSheet(tree);
+    (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+    project.Put(OakPath, tree);
+    auto source = CancelSource::Create(project.env.allocator);
+    REQUIRE(source);
+    source.Value().Cancel();
+    PlantExportOptions options;
+    options.cancel = source.Value().Token();
+    const usize files = project.AssetCount();
+    const AssetId id = project.Id(OakPath);
+    auto cancelled =
+        ExportPlantGraphs(*project.service, &project.lock, {&id, 1}, options, project.items);
+    CHECK(!cancelled && cancelled.Error() == ErrorCode::Cancelled);
+    CHECK(project.AssetCount() == files);
+}
+
 // 저장이 어디서 멈추든 다음에 내보내면 온전해진다.
 TEST(PlantBarkFailure_RecoversAfterAFailedSave) {
     for (const bool isNew : {true, false}) {
@@ -105,7 +126,10 @@ TEST(PlantBarkFailure_RecoversAfterAFailedSave) {
             REQUIRE(project.ready);
             PlantTree tree = project.Tree();
             const Guid sheet = project.AddSheet(tree);
-            (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+            // 스킨 메시는 기록이 없으면 스켈레톤이 제 것인 줄 모른다.
+            (void)tree.AddExport([](PlantExportSettings& settings) noexcept {
+                settings.meshType = PlantExportMeshType::Static;
+            });
             project.Put(OakPath, tree);
             if (!isNew) {
                 project.Export(OakPath);
@@ -121,22 +145,14 @@ TEST(PlantBarkFailure_RecoversAfterAFailedSave) {
             isDone = project.Item(0).state == PlantExportState::Written &&
                      project.Item(1).state != PlantExportState::Failed &&
                      project.Item(1).warnings.IsEmpty();
-            bool canRecord = true;
-            for (const PlantExportItem& item : project.items) {
-                for (const String& warning : item.warnings) {
-                    canRecord = canRecord && !warning.View().Contains("cannot keep a record");
-                }
-            }
-
+            // 그래프의 기록을 남기지 못했어도 그렇다.
             project.Export(OakPath);
-            if (canRecord) {
-                CHECK(project.Item(0).state == PlantExportState::Written ||
-                      project.Item(0).state == PlantExportState::Unchanged);
-                CHECK(project.Shows(SheetMaterialPath, BakedColorPath));
-                project.Export(OakPath);
-                CHECK(project.Item(0).state == PlantExportState::Unchanged &&
-                      project.Item(1).state == PlantExportState::Unchanged);
-            }
+            CHECK(project.Item(0).state == PlantExportState::Written ||
+                  project.Item(0).state == PlantExportState::Unchanged);
+            CHECK(project.Shows(SheetMaterialPath, BakedColorPath));
+            project.Export(OakPath);
+            CHECK(project.Item(0).state == PlantExportState::Unchanged &&
+                  project.Item(1).state == PlantExportState::Unchanged);
         }
 
         CHECK(isDone);

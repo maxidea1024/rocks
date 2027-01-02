@@ -8,6 +8,7 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <PlantGraphTools/Graph/PlantGraphProblem.h>
 #include <Texture/Texture.generated.h>
 
@@ -17,6 +18,7 @@ namespace {
 
 // 같은 원본에서 다른 그림이 나오게 고치면 올린다.
 constexpr uint32 BakingRevision = 1;
+constexpr StringView PictureIdDomain = "Rocks.PlantGraph.BakedTexture.v1";
 
 template <class T>
 void HashBarkValue(ContentHasher& hasher, const T& value) noexcept {
@@ -212,7 +214,8 @@ Result<void> PlantBarkExport::CollectPictures() noexcept {
             }
 
             picture.format = ChoosePlantBarkFormat(picture.channel, isDeep,
-                                                   shown->gamma != TextureSourceGamma::Linear);
+                                                   shown->gamma != TextureSourceGamma::Linear,
+                                                   shown->compression);
             if (auto added = pictures_.TryPushBack(Move(picture)); !added) {
                 return added;
             }
@@ -288,19 +291,45 @@ Result<void> PlantBarkExport::FindTarget(PlantAssetPlaces& places, Picture& pict
         return step;
     }
 
+    auto made = NewPictureId(picture.target.path.View());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
     if (entry != nullptr) {
-        return entry->id == picture.recorded
+        return entry->id == picture.recorded || entry->id == made.Value()
                    ? Result<void>::Success()
                    : places.Stop(PlantExportIssue::NotOurs, picture.target);
     }
 
     // 지워진 그림은 같은 번호로 다시 만든다. 그것을 가리키던 것이 끊기지 않는다.
-    if (!picture.recorded.IsNull() && packages_.Find(picture.recorded) == nullptr &&
-        !settings_.service.Index().FindById(picture.recorded)) {
+    if (!picture.recorded.IsNull() && IsFree(picture.recorded)) {
         picture.id = picture.recorded;
+    } else if (IsFree(made.Value())) {
+        // 사람이 그림을 다른 곳으로 옮겼으면 그것이 이 번호를 쓰고 있다. 그때는 새 번호로 만든다.
+        picture.id = made.Value();
     }
 
     return Result<void>::Success();
+}
+
+Result<AssetId> PlantBarkExport::NewPictureId(StringView path) const noexcept {
+    auto parsed = packages_.Layout().ParsePath(path);
+    if (!parsed) {
+        return Result<AssetId>::Failure(parsed.Error());
+    }
+
+    const StringView key = parsed.Value().Key();
+    const GuidByteArray graph = GuidBytes(item_.graph.value);
+    const GuidByteArray node = GuidBytes(settings_.sheet.node);
+    const Span<const uint8> parts[] = {
+        graph.View(), node.View(),
+        Span<const uint8>(reinterpret_cast<const uint8*>(key.Data()), key.ByteCount())};
+    return Result<AssetId>::Success(AssetId{DeriveGuid(PictureIdDomain, parts)});
+}
+
+bool PlantBarkExport::IsFree(AssetId id) const noexcept {
+    return packages_.Find(id) == nullptr && !settings_.service.Index().FindById(id);
 }
 
 Result<void> PlantBarkExport::ReadMaterial() noexcept {
@@ -365,7 +394,7 @@ Result<void> PlantBarkExport::MatchParameter(const Picture& picture, bool& isMat
 
         needsMaterial_ = true;
         auto entry = settings_.service.Index().FindById(shown.Value());
-        if (!entry || shown.Value() == picture.recorded) {
+        if (!entry) {
             continue;
         }
 
@@ -443,6 +472,10 @@ ContentHash PlantBarkExport::Fingerprint() const noexcept {
             HashBarkValue(hasher, source.format);
             HashBarkValue(hasher, source.gamma);
             HashBarkValue(hasher, static_cast<uint8>(source.flipsGreen ? 1 : 0));
+            if (made.textures[index].channel == PlantBarkChannel::Custom) {
+                HashBarkValue(hasher, source.compression);
+            }
+
             hasher.Update(Span<const uint8>(source.pixels.bytes));
         }
     }
@@ -455,8 +488,9 @@ bool PlantBarkExport::IsUnchanged() const noexcept {
         return false;
     }
 
+    // 지문은 기록에 적은 그림의 것이다. 전에 굽던 자리로 돌아오면 그 그림은 옛것일 수 있다.
     for (const Picture& picture : pictures_) {
-        if (picture.target.existing.IsNull()) {
+        if (picture.target.existing.IsNull() || picture.target.existing != picture.recorded) {
             return false;
         }
     }
@@ -670,6 +704,7 @@ Result<void> PlantBarkExport::SaveAll() noexcept {
 }
 
 Result<void> PlantBarkExport::MakeRecord(bool isWhole) noexcept {
+    next_.graph = item_.graph.value;
     next_.node = settings_.sheet.node;
     next_.fingerprint = isWhole ? fingerprint_ : ContentHash{};
     auto step = Result<void>::Success();

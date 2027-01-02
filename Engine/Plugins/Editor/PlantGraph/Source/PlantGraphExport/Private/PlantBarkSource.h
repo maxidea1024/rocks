@@ -19,6 +19,7 @@ struct PlantBarkSource {
     TextureSourceFormat format = TextureSourceFormat::Invalid;
     TextureSourceGamma gamma = TextureSourceGamma::Linear;
     bool flipsGreen = false;
+    TextureCompressionSettings compression = TextureCompressionSettings::Default;
     ContentHash pixels{};
 
     // 8비트를 넘는지다.

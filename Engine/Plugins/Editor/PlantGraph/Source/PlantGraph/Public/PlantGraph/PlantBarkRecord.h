@@ -36,6 +36,8 @@ struct PlantBarkRecord {
         : textures(allocator), material(allocator) {
     }
 
+    // 이 기록을 적은 그래프 에셋이다. 다르면 그래프를 복사할 때 따라온 기록이라 쓰지 않는다.
+    ROCKS_PROPERTY() Guid graph;
     ROCKS_PROPERTY() Guid node;
     ROCKS_PROPERTY() Array<PlantBakedTexture> textures;
     // 그림을 넣은 머티리얼이다.

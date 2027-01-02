@@ -207,18 +207,22 @@ private:
         return Result<void>::Success();
     }
 
+    // 어디에도 없으면 비운다.
+    Result<void> NameGraph(AssetId graph, String& out) noexcept {
+        if (auto entry = service_.Index().FindById(graph); entry) {
+            return out.TryAssign(entry.Value()->path.View());
+        }
+
+        const EditorPackageInfo* const info = packages_.Find(graph);
+        return info != nullptr ? out.TryAssign(info->logicalPath.View()) : Result<void>::Success();
+    }
+
     Result<PlantExportItem*> AddItem(AssetId graph) noexcept {
         using Out = Result<PlantExportItem*>;
         PlantExportItem item(allocator_);
         item.graph = graph;
-        if (auto entry = service_.Index().FindById(graph); entry) {
-            if (auto named = item.graphPath.TryAssign(entry.Value()->path.View()); !named) {
-                return Out::Failure(named.Error());
-            }
-        } else if (const EditorPackageInfo* const info = packages_.Find(graph); info != nullptr) {
-            if (auto named = item.graphPath.TryAssign(info->logicalPath.View()); !named) {
-                return Out::Failure(named.Error());
-            }
+        if (auto named = NameGraph(graph, item.graphPath); !named) {
+            return Out::Failure(named.Error());
         }
 
         auto added = items_.TryPushBack(Move(item));
@@ -252,10 +256,8 @@ private:
             return Result<void>::Success();
         }
 
-        for (const PlantBarkSheetNode& sheet : content.sheets) {
-            if (auto planned = PlanSheet(graph, sheet); !planned) {
-                return planned;
-            }
+        if (auto planned = PlanSheets(graph, content); !planned) {
+            return planned;
         }
 
         for (const PlantExportNode& node : content.exports) {
@@ -277,7 +279,33 @@ private:
         return Result<void>::Success();
     }
 
-    Result<void> PlanSheet(AssetId graph, const PlantBarkSheetNode& sheet) noexcept {
+    Result<void> PlanSheets(AssetId graph, const GraphContent& content) noexcept {
+        Array<bool> isExported(allocator_);
+        for (usize index = 0; !content.sheets.IsEmpty() && index < content.exports.Size();
+             ++index) {
+            auto hasPlace = HasPlace(graph, content, content.exports[index]);
+            if (!hasPlace) {
+                return Result<void>::Failure(hasPlace.Error());
+            }
+
+            if (auto added = isExported.TryPushBack(hasPlace.Value()); !added) {
+                return added;
+            }
+        }
+
+        for (usize at = 0; at < content.sheets.Size(); ++at) {
+            if (auto planned =
+                    PlanSheet(graph, content.sheets[at], IsSheetUsed(content, isExported, at));
+                !planned) {
+                return planned;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 굽지 않을 시트는 다른 것과 겹치지 않는다.
+    Result<void> PlanSheet(AssetId graph, const PlantBarkSheetNode& sheet, bool isUsed) noexcept {
         auto item = AddItem(graph);
         if (!item) {
             return Result<void>::Failure(item.Error());
@@ -291,7 +319,7 @@ private:
             return named;
         }
 
-        if (sheet.error != ErrorCode::None) {
+        if (!isUsed || sheet.error != ErrorCode::None) {
             return Result<void>::Success();
         }
 
@@ -488,15 +516,20 @@ private:
     }
 
     // node의 메시를 쓸 자리가 있는지다. 연 것은 닫지 않는다. 오류: 할당 실패.
-    Result<bool> HasPlace(const GraphContent& content, const PlantExportNode& node,
-                          const PlantExportItem& item) noexcept {
-        if (node.error != ErrorCode::None || !item.problem.IsEmpty()) {
+    Result<bool> HasPlace(AssetId graph, const GraphContent& content,
+                          const PlantExportNode& node) noexcept {
+        String path(allocator_);
+        if (auto named = NameGraph(graph, path); !named) {
+            return Result<bool>::Failure(named.Error());
+        }
+
+        if (node.error != ErrorCode::None) {
             return Result<bool>::Success(false);
         }
 
         PlantExportTargets targets(allocator_);
         const PlantTargetRequest request{
-            .graph = item.graphPath.View(),
+            .graph = path.View(),
             .settings = node.settings,
             .record = FindPlantRecord(content.records, node.node),
             .needsPhysics = node.settings.meshType == PlantExportMeshType::Skeletal &&
@@ -532,8 +565,9 @@ private:
         Array<bool> isExported(allocator_);
         for (const PlantExportNode& node : content.exports) {
             const PlantExportItem* const item = ItemOf(node.node, begin, end);
-            auto hasPlace =
-                item != nullptr ? HasPlace(content, node, *item) : Result<bool>::Success(false);
+            auto hasPlace = item != nullptr && item->problem.IsEmpty()
+                                ? HasPlace(item->graph, content, node)
+                                : Result<bool>::Success(false);
             if (!hasPlace) {
                 return Result<void>::Failure(hasPlace.Error());
             }
@@ -555,7 +589,7 @@ private:
                     .lock = lock_,
                     .options = options_,
                     .sheet = content.sheets[at],
-                    .record = FindPlantRecord(content.sheetRecords, content.sheets[at].node)};
+                    .record = SheetRecord(content, content.sheets[at].node, item->graph)};
                 auto made =
                     UniquePtr<PlantBarkExport>::TryMake(allocator_, settings, *item, allocator_);
                 if (!made) {
@@ -612,6 +646,13 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // 그래프를 복사하면 원래 그래프의 기록이 따라온다. 그 그림은 이 그래프의 것이 아니다.
+    static const PlantBarkRecord* SheetRecord(const GraphContent& content, const Guid& node,
+                                              AssetId graph) noexcept {
+        const PlantBarkRecord* const record = FindPlantRecord(content.sheetRecords, node);
+        return record != nullptr && record->graph == graph.value ? record : nullptr;
     }
 
     static bool IsSheetUsed(const GraphContent& content, const Array<bool>& isExported,

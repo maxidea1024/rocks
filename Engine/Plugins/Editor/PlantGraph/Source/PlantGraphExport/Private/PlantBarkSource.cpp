@@ -12,9 +12,10 @@ namespace rocks::plant {
 
 namespace {
 
-// 열어 둔 원본의 byte로 decode를 부른다.
+// 원본의 byte로 decode를 부른다. 큰 그림이므로 푼 byte를 패키지에 남기지 않는다.
 template <class Decode>
-Result<void> DecodeBark([[maybe_unused]] EditorPackageSet& packages,
+Result<void> DecodeBark([[maybe_unused]] Allocator& allocator,
+                        [[maybe_unused]] EditorPackageSet& packages,
                         [[maybe_unused]] const SoftObjectRef<Texture2D>& texture,
                         [[maybe_unused]] const Decode& decode) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
@@ -31,7 +32,8 @@ Result<void> DecodeBark([[maybe_unused]] EditorPackageSet& packages,
                 return Result<void>::Failure(ErrorCode::NotFound);
             }
 
-            auto bytes = store->Read(value.source.bulk);
+            Array<uint8> scratch(allocator);
+            auto bytes = store->ReadTransientBulk(value.source.bulk, scratch);
             return bytes ? decode(value, bytes.Value()) : Result<void>::Failure(bytes.Error());
         });
 #else
@@ -65,6 +67,7 @@ ReadPlantBarkSource([[maybe_unused]] EditorPackageSet& packages,
                                               source.format = value.source.format;
                                               source.gamma = TextureSourceGammaOf(value);
                                               source.flipsGreen = value.flipGreenChannel != 0;
+                                              source.compression = value.compressionSettings;
                                               source.pixels = value.source.bulk.hash;
                                               return Result<void>::Success();
                                           });
@@ -85,7 +88,7 @@ Result<void> ReadPlantBarkColors(EditorPackageSet& packages,
                                  const SoftObjectRef<Texture2D>& texture,
                                  Array<LinearColor>& out) noexcept {
     return DecodeBark(
-        packages, texture,
+        out.GetAllocator(), packages, texture,
         [&out]([[maybe_unused]] const Texture2D& value,
                [[maybe_unused]] Span<const uint8> bytes) noexcept -> Result<void> {
 #if ROCKS_WITH_EDITOR_DATA
@@ -109,7 +112,7 @@ Result<void> ReadPlantBarkValues(EditorPackageSet& packages,
                                  const SoftObjectRef<Texture2D>& texture, bool isRaw,
                                  Array<float>& out) noexcept {
     return DecodeBark(
-        packages, texture,
+        out.GetAllocator(), packages, texture,
         [&out, isRaw]([[maybe_unused]] const Texture2D& value,
                       [[maybe_unused]] Span<const uint8> bytes) noexcept -> Result<void> {
 #if ROCKS_WITH_EDITOR_DATA

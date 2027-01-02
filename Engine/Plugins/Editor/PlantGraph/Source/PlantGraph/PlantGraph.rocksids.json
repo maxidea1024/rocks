@@ -206,6 +206,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::graph",
+      "id": "eaa0754656834723984e2fbcb77c5611",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantBarkRecord::material",
       "id": "328a9bbb2bf24f6992fb8429980f8daf",
       "aliases": [],

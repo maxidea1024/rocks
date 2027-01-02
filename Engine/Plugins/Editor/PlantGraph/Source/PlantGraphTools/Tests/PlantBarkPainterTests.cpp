@@ -67,6 +67,13 @@ TEST(PlantBarkPainter_FormatsFollowTheChannel) {
           TextureSourceFormat::RGBA16);
     CHECK(!ChoosePlantBarkFormat(PlantBarkChannel::Custom, false, false).isSrgb);
     CHECK(ChoosePlantBarkFormat(PlantBarkChannel::Custom, false, true).isSrgb);
+    const auto custom = [](TextureCompressionSettings compression) noexcept {
+        return ChoosePlantBarkFormat(PlantBarkChannel::Custom, false, true, compression);
+    };
+    CHECK(custom(TextureCompressionSettings::Masks).compression ==
+          TextureCompressionSettings::Masks);
+    CHECK(custom(TextureCompressionSettings::Normalmap).isNormal &&
+          !custom(TextureCompressionSettings::Normalmap).isSrgb);
     const PlantBarkFormat height =
         ChoosePlantBarkFormat(PlantBarkChannel::Displacement, false, true);
     CHECK(height.format == TextureSourceFormat::G16 && !height.isSrgb && height.IsSingle());

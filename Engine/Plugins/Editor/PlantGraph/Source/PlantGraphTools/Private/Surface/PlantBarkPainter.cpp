@@ -132,7 +132,8 @@ void StoreBark(const PlantBarkFormat& format, float value, uint8* out) noexcept 
 
 } // namespace
 
-PlantBarkFormat ChoosePlantBarkFormat(PlantBarkChannel channel, bool isDeep, bool isSrgb) noexcept {
+PlantBarkFormat ChoosePlantBarkFormat(PlantBarkChannel channel, bool isDeep, bool isSrgb,
+                                      TextureCompressionSettings compression) noexcept {
     const TextureSourceFormat color =
         isDeep ? TextureSourceFormat::RGBA16 : TextureSourceFormat::RGBA8;
     switch (channel) {
@@ -164,7 +165,9 @@ PlantBarkFormat ChoosePlantBarkFormat(PlantBarkChannel channel, bool isDeep, boo
         break;
     }
 
-    return {.format = color, .isSrgb = isSrgb};
+    return compression == TextureCompressionSettings::Normalmap
+               ? ChoosePlantBarkFormat(PlantBarkChannel::Normal, isDeep, isSrgb)
+               : PlantBarkFormat{.format = color, .compression = compression, .isSrgb = isSrgb};
 }
 
 Result<void> PlantBarkPainter::Begin(uint32 resolution, const PlantBarkFormat& format) noexcept {

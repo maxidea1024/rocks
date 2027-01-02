@@ -69,6 +69,7 @@ bool AreSamePlantRecords(const PlantExportRecord& left, const PlantExportRecord&
 
 Result<void> CopyPlantRecord(const PlantBarkRecord& from, PlantBarkRecord& to) noexcept {
     PlantBarkRecord copy(to.textures.GetAllocator());
+    copy.graph = from.graph;
     copy.node = from.node;
     copy.fingerprint = from.fingerprint;
     auto step = copy.material.TryAssign(from.material);
@@ -95,8 +96,9 @@ Result<void> CopyPlantRecord(const PlantBarkRecord& from, PlantBarkRecord& to) n
 }
 
 bool AreSamePlantRecords(const PlantBarkRecord& left, const PlantBarkRecord& right) noexcept {
-    if (left.node != right.node || !IsSameReference(left.material, right.material) ||
-        left.fingerprint != right.fingerprint || left.textures.Size() != right.textures.Size()) {
+    if (left.graph != right.graph || left.node != right.node ||
+        !IsSameReference(left.material, right.material) || left.fingerprint != right.fingerprint ||
+        left.textures.Size() != right.textures.Size()) {
         return false;
     }
 

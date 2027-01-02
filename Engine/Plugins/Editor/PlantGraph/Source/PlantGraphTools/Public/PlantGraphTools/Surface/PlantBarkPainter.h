@@ -40,9 +40,11 @@ struct PlantBarkFormat {
     }
 };
 
-// isDeep은 원본 가운데 8비트를 넘는 것이 있는지다. isSrgb는 첫 원본의 것이고 Custom만 본다.
-ROCKS_PLANTGRAPHTOOLS_API PlantBarkFormat ChoosePlantBarkFormat(PlantBarkChannel channel,
-                                                                bool isDeep, bool isSrgb) noexcept;
+// isDeep은 원본 가운데 8비트를 넘는 것이 있는지다. isSrgb와 compression은 첫 원본의 것이고
+// Custom만 본다. compression이 Normalmap이면 노멀과 같이 거른다.
+ROCKS_PLANTGRAPHTOOLS_API PlantBarkFormat ChoosePlantBarkFormat(
+    PlantBarkChannel channel, bool isDeep, bool isSrgb,
+    TextureCompressionSettings compression = TextureCompressionSettings::Default) noexcept;
 
 // 그림 한 장을 띠마다 그린다.
 //

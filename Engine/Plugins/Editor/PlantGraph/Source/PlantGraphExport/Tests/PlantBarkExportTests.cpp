@@ -1,6 +1,8 @@
 // 나무껍질 시트를 에셋으로 굽는 시험이다(Docs/Design/Foliage 20.9절 "에셋").
 #include "PlantBarkProject.h"
 
+#include <Base/InitializerList.h>
+#include <Core/Move.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <PlantGraph/PlantGraph.generated.h>
 #include <Texture/Texture.generated.h>
@@ -86,6 +88,9 @@ TEST(PlantBarkExport_KeepsTheSettingsOfTheTexture) {
     const AssetId color = project.Id(BakedColorPath);
     PlantExportOptions options;
     options.isForced = true;
+    // 머티리얼은 이미 그 그림이라 쓰지 않는다.
+    project.files.faults.readOnlyPath = "Content/Materials/Sheet.rasset";
+    project.Reopen();
     project.Export(OakPath, options);
     CHECK(project.Item(0).state == PlantExportState::Written);
     CHECK(project.Id(BakedColorPath) == color);
@@ -133,6 +138,118 @@ TEST(PlantBarkExport_NoticesWhatChangesThePicture) {
     project.Put(OakPath, tree);
     project.Export(OakPath);
     CHECK(project.Item(0).state == PlantExportState::Written);
+}
+
+// 초록을 뒤집은 원본은 뒤집어 굽는다.
+TEST(PlantBarkExport_TurnsTheGreenOfTheSource) {
+    PlantBarkProject project("plant-bark-green");
+    REQUIRE(project.ready);
+    constexpr StringView TiltedPath = "/Game/Materials/Tilted";
+    project.AddImage(TiltedPath, Color{128, 200, 230, 255}, false);
+    PlantTree tree = project.Tree();
+    const Guid sheet = project.AddSheet(tree);
+    (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+    project.EditSheet(tree, sheet, [&](PlantBarkSheetSettings& settings) noexcept {
+        CHECK(
+            settings.strips[0].textures[1].texture.TryAssign(project.Id(TiltedPath), StringView()));
+    });
+    project.Put(OakPath, tree);
+    project.Export(OakPath);
+    const Color plain = project.Texel(BakedNormalPath, 256, 100);
+    CHECK(plain.g > 190);
+    project.Edit<Texture2D>(TiltedPath,
+                            [](Texture2D& texture) noexcept { texture.flipGreenChannel = 1; });
+    project.Reopen();
+    project.Export(OakPath);
+    const Color turned = project.Texel(BakedNormalPath, 256, 100);
+    CHECK(IsNear(turned, Color{plain.r, static_cast<uint8>(255 - plain.g), plain.b, 255}));
+}
+
+// 그 채널이 없는 띠는 기본값이고 알린다.
+TEST(PlantBarkExport_TellsAStripWithoutAChannel) {
+    PlantBarkProject project("plant-bark-missing-channel");
+    REQUIRE(project.ready);
+    PlantTree tree = project.Tree();
+    const Guid sheet = project.AddSheet(tree);
+    (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+    project.EditSheet(tree, sheet, [&](PlantBarkSheetSettings& settings) noexcept {
+        settings.strips[0].width = 0.5f;
+        settings.strips[0].padding = 0.0f;
+        PlantBarkStrip second(settings.strips.GetAllocator());
+        second.width = 0.5f;
+        second.padding = 0.0f;
+        project.AddTexture(second, PlantBarkChannel::Normal, NormalPath);
+        CHECK(settings.strips.TryPushBack(Move(second)));
+    });
+    project.Put(OakPath, tree);
+    project.Export(OakPath);
+    CHECK(project.Item(0).state == PlantExportState::Written);
+    bool isTold = false;
+    for (const String& warning : project.Item(0).warnings) {
+        isTold = isTold || warning.View().Contains("strip 2 has no BaseColor");
+    }
+
+    CHECK(isTold);
+    CHECK(IsNear(project.Texel(BakedColorPath, 128, 100), BarkColor));
+    const Color empty = project.Texel(BakedColorPath, 384, 100);
+    CHECK(empty.r == empty.g && empty.g == empty.b && !IsNear(empty, BarkColor));
+}
+
+// Custom 채널은 첫 원본의 압축을 따른다.
+TEST(PlantBarkExport_ACustomChannelKeepsItsCompression) {
+    PlantBarkProject project("plant-bark-custom");
+    REQUIRE(project.ready);
+    constexpr StringView MossPath = "/Game/Materials/Moss";
+    constexpr StringView BakedMossPath = "/Game/Trees/Oak_Bark_Moss";
+    project.AddImage(MossPath, Color{10, 20, 30, 255}, false);
+    project.Edit<Texture2D>(MossPath, [](Texture2D& texture) noexcept {
+        texture.compressionSettings = TextureCompressionSettings::Masks;
+    });
+    PlantTree tree = project.Tree();
+    const Guid sheet = project.AddSheet(tree);
+    (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+    project.EditSheet(tree, sheet, [&](PlantBarkSheetSettings& settings) noexcept {
+        project.AddTexture(settings.strips[0], PlantBarkChannel::Custom, MossPath);
+        CHECK(settings.strips[0].textures[2].customName.TryAssign("Moss"));
+    });
+    project.Put(OakPath, tree);
+    project.Export(OakPath);
+    CHECK(project.Item(0).state == PlantExportState::Written && project.Item(0).textures == 3);
+    CHECK(IsNear(project.Texel(BakedMossPath, 256, 100), Color{10, 20, 30, 255}));
+    const auto compression = [&]() noexcept {
+        TextureCompressionSettings found = TextureCompressionSettings::Default;
+        project.Read<Texture2D>(BakedMossPath, [&](const Texture2D& texture) noexcept {
+            found = texture.compressionSettings;
+        });
+        return found;
+    };
+    CHECK(compression() == TextureCompressionSettings::Masks);
+    project.Edit<Texture2D>(MossPath, [](Texture2D& texture) noexcept {
+        texture.compressionSettings = TextureCompressionSettings::Normalmap;
+    });
+    project.Reopen();
+    project.Export(OakPath);
+    CHECK(project.Item(0).state == PlantExportState::Written &&
+          compression() == TextureCompressionSettings::Normalmap);
+}
+
+// 메시와 그림의 경로가 겹치면 둘 다 만들지 않는다.
+TEST(PlantBarkExport_RefusesAMeshWithTheNameOfATexture) {
+    PlantBarkProject project("plant-bark-mesh-name");
+    REQUIRE(project.ready);
+    PlantTree tree = project.Tree();
+    (void)project.AddSheet(tree);
+    (void)tree.AddExport([](PlantExportSettings& settings) noexcept {
+        CHECK(settings.assetName.TryAssign("Oak_Bark_BaseColor"));
+    });
+    project.Put(OakPath, tree);
+    project.Export(OakPath);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(project.Item(index).state == PlantExportState::Failed &&
+              project.Item(index).problem.View().Contains("makes the same asset"));
+    }
+
+    CHECK(!project.Has(BakedColorPath));
 }
 
 TEST(PlantBarkExport_MakesADeletedTextureAgain) {

@@ -34,7 +34,7 @@ public:
         const AssetDatabaseLock* lock;
         const PlantExportOptions& options;
         const PlantBarkSheetNode& sheet;
-        // 그래프에 있는 이 노드의 기록이다. 없으면 null이다.
+        // 이 그래프가 적은 이 노드의 기록이다. 없으면 null이다.
         const PlantBarkRecord* record;
     };
 
@@ -76,6 +76,9 @@ private:
     Result<void> CollectPictures() noexcept;
     Result<void> FindTargets() noexcept;
     Result<void> FindTarget(PlantAssetPlaces& places, Picture& picture) noexcept;
+    // 이 노드가 path에 처음 만드는 그림의 번호다. 기록을 남기지 못했어도 다음에 우리 것인 줄 안다.
+    Result<AssetId> NewPictureId(StringView path) const noexcept;
+    bool IsFree(AssetId id) const noexcept;
     Result<void> ReadMaterial() noexcept;
     Result<void> MatchParameter(const Picture& picture, bool& isMatched) noexcept;
     Result<void> CheckWritable() noexcept;
