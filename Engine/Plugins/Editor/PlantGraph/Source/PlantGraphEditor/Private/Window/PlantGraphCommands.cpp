@@ -36,6 +36,9 @@ constexpr TextLiteral ShowToolTipText =
 constexpr TextLiteral ColorText = Loc("PlantGraphEditor.ToolBar.Color", "Color Skeleton By");
 constexpr TextLiteral ColorToolTipText =
     Loc("PlantGraphEditor.ToolBar.ColorToolTip", "Choose the value that colors the skeleton");
+constexpr TextLiteral DirectionText = Loc("PlantGraphEditor.ToolBar.Direction", "Directions");
+constexpr TextLiteral DirectionToolTipText =
+    Loc("PlantGraphEditor.ToolBar.DirectionToolTip", "Choose the bud direction to draw");
 constexpr TextLiteral WiresText = Loc("PlantGraphEditor.ToolBar.Wires", "Wires");
 constexpr TextLiteral WiresToolTipText =
     Loc("PlantGraphEditor.ToolBar.WiresToolTip", "Choose how wires are drawn");
@@ -138,7 +141,34 @@ constexpr PlantCommandRow PlantCommandRows[] = {
     {PlantGraphEditorColorByEthyleneCommand,
      Loc("PlantGraphEditor.Commands.ColorByEthylene", "Ethylene"),
      Loc("PlantGraphEditor.Commands.ColorByEthyleneToolTip",
-         "Colors the skeleton by the hormone that builds up toward the root.")}};
+         "Colors the skeleton by the hormone that builds up toward the root.")},
+    {PlantGraphEditorShowValueTextCommand,
+     Loc("PlantGraphEditor.Commands.ShowValueText", "Value Text"),
+     Loc("PlantGraphEditor.Commands.ShowValueTextToolTip",
+         "Writes the value that colors the skeleton beside each point.")},
+    {PlantGraphEditorShowValueSpheresCommand,
+     Loc("PlantGraphEditor.Commands.ShowValueSpheres", "Value Spheres"),
+     Loc("PlantGraphEditor.Commands.ShowValueSpheresToolTip",
+         "Draws a sphere at each point, sized by the value that colors the skeleton.")},
+    {PlantGraphEditorDirectionNoneCommand, Loc("PlantGraphEditor.Commands.DirectionNone", "None"),
+     Loc("PlantGraphEditor.Commands.DirectionNoneToolTip", "Draws no directions.")},
+    {PlantGraphEditorDirectionGrowthCommand,
+     Loc("PlantGraphEditor.Commands.DirectionGrowth", "Growth"),
+     Loc("PlantGraphEditor.Commands.DirectionGrowthToolTip", "Draws the way each bud grows.")},
+    {PlantGraphEditorDirectionSideBudCommand,
+     Loc("PlantGraphEditor.Commands.DirectionSideBud", "Side Bud"),
+     Loc("PlantGraphEditor.Commands.DirectionSideBudToolTip",
+         "Draws the way the side bud of each point leaves.")},
+    {PlantGraphEditorDirectionLightCommand,
+     Loc("PlantGraphEditor.Commands.DirectionLight", "Light"),
+     Loc("PlantGraphEditor.Commands.DirectionLightToolTip", "Draws the way to the most light.")},
+    {PlantGraphEditorDirectionGuideCommand,
+     Loc("PlantGraphEditor.Commands.DirectionGuide", "Guide"),
+     Loc("PlantGraphEditor.Commands.DirectionGuideToolTip", "Draws the way each bud is led.")},
+    {PlantGraphEditorAutomaticRangeCommand,
+     Loc("PlantGraphEditor.Commands.AutomaticRange", "Automatic Range"),
+     Loc("PlantGraphEditor.Commands.AutomaticRangeToolTip",
+         "Colors from the least to the greatest value of the plant.")}};
 
 struct PlantValueRow {
     Guid command;
@@ -153,6 +183,28 @@ constexpr PlantValueRow PlantValueRows[] = {
     {PlantGraphEditorColorByAgeCommand, PlantPreviewValue::Age},
     {PlantGraphEditorColorByLightCommand, PlantPreviewValue::Light},
     {PlantGraphEditorColorByEthyleneCommand, PlantPreviewValue::Ethylene}};
+
+struct PlantDirectionRow {
+    Guid command;
+    PlantPreviewDirection direction;
+};
+
+constexpr PlantDirectionRow PlantDirectionRows[] = {
+    {PlantGraphEditorDirectionNoneCommand, PlantPreviewDirection::None},
+    {PlantGraphEditorDirectionGrowthCommand, PlantPreviewDirection::Growth},
+    {PlantGraphEditorDirectionSideBudCommand, PlantPreviewDirection::SideBud},
+    {PlantGraphEditorDirectionLightCommand, PlantPreviewDirection::Light},
+    {PlantGraphEditorDirectionGuideCommand, PlantPreviewDirection::Guide}};
+
+// 켜고 끄는 표시다.
+struct PlantDisplayRow {
+    Guid command;
+    bool PlantValueDisplay::* flag;
+};
+
+constexpr PlantDisplayRow PlantDisplayRows[] = {
+    {PlantGraphEditorShowValueTextCommand, &PlantValueDisplay::hasText},
+    {PlantGraphEditorShowValueSpheresCommand, &PlantValueDisplay::hasSpheres}};
 
 struct PlantPartRow {
     Guid command;
@@ -310,6 +362,48 @@ constexpr PlantMenuRow PlantMenuRows[] = {
      editor::GraphHomeIcon},
     {PlantGraphEditorToolBarName, PlantGraphEditorGraphSection, "AutoArrange",
      editor::GraphAutoArrangeCommand, editor::GraphAutoArrangeIcon},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowValuesSection,
+     "ShowValueText",
+     PlantGraphEditorShowValueTextCommand,
+     {},
+     ui::MenuCheckKind::Check},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowValuesSection,
+     "ShowValueSpheres",
+     PlantGraphEditorShowValueSpheresCommand,
+     {},
+     ui::MenuCheckKind::Check},
+    {PlantGraphEditorDirectionMenuName,
+     PlantGraphEditorDirectionSection,
+     "DirectionNone",
+     PlantGraphEditorDirectionNoneCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorDirectionMenuName,
+     PlantGraphEditorDirectionSection,
+     "DirectionGrowth",
+     PlantGraphEditorDirectionGrowthCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorDirectionMenuName,
+     PlantGraphEditorDirectionSection,
+     "DirectionSideBud",
+     PlantGraphEditorDirectionSideBudCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorDirectionMenuName,
+     PlantGraphEditorDirectionSection,
+     "DirectionLight",
+     PlantGraphEditorDirectionLightCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorDirectionMenuName,
+     PlantGraphEditorDirectionSection,
+     "DirectionGuide",
+     PlantGraphEditorDirectionGuideCommand,
+     {},
+     ui::MenuCheckKind::Radio},
     {PlantGraphEditorWiresMenuName,
      PlantGraphEditorWireShapeSection,
      "CurveWires",
@@ -382,6 +476,47 @@ ui::CommandAction ValueAction(const SharedPtr<PlantGraphCommandArgs>& kept,
             })};
 }
 
+ui::CommandAction DisplayAction(const SharedPtr<PlantGraphCommandArgs>& kept,
+                                bool PlantValueDisplay::* flag) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([kept, flag]() noexcept {
+                PlantValueDisplay display = kept->display.Execute();
+                display.*flag = !(display.*flag);
+                kept->setDisplay.Execute(display);
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [kept]() noexcept { return HasOpenGraph(*kept) && kept->hasValue.Execute(); }),
+            .isChecked = Delegate<bool()>::CreateLambda([kept, flag]() noexcept {
+                return HasOpenGraph(*kept) && kept->display.Execute().*flag;
+            })};
+}
+
+ui::CommandAction DirectionAction(const SharedPtr<PlantGraphCommandArgs>& kept,
+                                  PlantPreviewDirection direction) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([kept, direction]() noexcept {
+                PlantValueDisplay display = kept->display.Execute();
+                display.direction = direction;
+                kept->setDisplay.Execute(display);
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [kept]() noexcept { return HasOpenGraph(*kept) && kept->hasDirections.Execute(); }),
+            .isChecked = Delegate<bool()>::CreateLambda([kept, direction]() noexcept {
+                return HasOpenGraph(*kept) && kept->display.Execute().direction == direction;
+            })};
+}
+
+ui::CommandAction AutomaticRangeAction(const SharedPtr<PlantGraphCommandArgs>& kept) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([kept]() noexcept {
+                PlantValueDisplay display = kept->display.Execute();
+                display.range = {};
+                kept->setDisplay.Execute(display);
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [kept]() noexcept { return HasOpenGraph(*kept) && kept->hasValue.Execute(); }),
+            .isChecked = Delegate<bool()>::CreateLambda([kept]() noexcept {
+                return HasOpenGraph(*kept) && !kept->display.Execute().range.HasValue();
+            })};
+}
+
 } // namespace
 
 Result<void> DefinePlantGraphCommands(ui::CommandSet& set) noexcept {
@@ -407,7 +542,8 @@ Result<void> RegisterPlantGraphToolBar(editor::MenuRegistry& menus,
     }
 
     constexpr StringView Menus[] = {PlantGraphEditorWiresMenuName, PlantGraphEditorShowMenuName,
-                                    PlantGraphEditorColorMenuName};
+                                    PlantGraphEditorColorMenuName,
+                                    PlantGraphEditorDirectionMenuName};
     for (const StringView menu : Menus) {
         if (auto added = menus.RegisterMenu(owner, menu); !added) {
             return added;
@@ -447,6 +583,17 @@ Result<void> RegisterPlantGraphToolBar(editor::MenuRegistry& menus,
         return added;
     }
 
+    if (auto added =
+            menus.AddEntry(owner, PlantGraphEditorShowMenuName, PlantGraphEditorShowValuesSection,
+                           {.kind = editor::MenuEntryKind::SubMenu,
+                            .name = "Direction",
+                            .label = Text(DirectionText),
+                            .action = {.toolTip = Text(DirectionToolTipText)},
+                            .subMenu = PlantGraphEditorDirectionMenuName});
+        !added) {
+        return added;
+    }
+
     return menus.AddEntry(
         owner, PlantGraphEditorToolBarName, PlantGraphEditorGraphSection,
         {.kind = editor::MenuEntryKind::SubMenu,
@@ -462,8 +609,9 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
     if (!args.set || args.bindings == nullptr || !args.regenerate.IsBound() ||
         !args.stop.IsBound() || !args.canStop.IsBound() || !args.toggleLock.IsBound() ||
         !args.isLocked.IsBound() || !args.view.IsBound() || !args.setView.IsBound() ||
-        !args.value.IsBound() || !args.setValue.IsBound() || !args.exportPlants.IsBound() ||
-        !args.canExport.IsBound()) {
+        !args.value.IsBound() || !args.setValue.IsBound() || !args.display.IsBound() ||
+        !args.setDisplay.IsBound() || !args.hasValue.IsBound() || !args.hasDirections.IsBound() ||
+        !args.exportPlants.IsBound() || !args.canExport.IsBound()) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -562,6 +710,22 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
         if (mapped) {
             mapped = commands.Map(row.command, ValueAction(kept, row.value));
         }
+    }
+
+    for (const PlantDisplayRow& row : PlantDisplayRows) {
+        if (mapped) {
+            mapped = commands.Map(row.command, DisplayAction(kept, row.flag));
+        }
+    }
+
+    for (const PlantDirectionRow& row : PlantDirectionRows) {
+        if (mapped) {
+            mapped = commands.Map(row.command, DirectionAction(kept, row.direction));
+        }
+    }
+
+    if (mapped) {
+        mapped = commands.Map(PlantGraphEditorAutomaticRangeCommand, AutomaticRangeAction(kept));
     }
 
     return mapped ? Made::Success(Move(list.Value())) : Made::Failure(mapped.Error());

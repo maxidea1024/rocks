@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlantPreviewDirections.h"
 #include "PlantPreviewValue.h"
 
 #include <Core/CancelToken.h>
@@ -75,7 +76,7 @@ struct PlantPreviewDraft {
 
     explicit PlantPreviewDraft(Allocator& allocator) noexcept
         : trunks(allocator), leaves(allocator), seeds(allocator), branches(allocator),
-          values(allocator), bones(allocator) {
+          values(allocator), directions(allocator), bones(allocator) {
     }
 
     // 비지 않은 것만 있다.
@@ -88,6 +89,8 @@ struct PlantPreviewDraft {
     Array<PlantPreviewValues> values;
     PlantPreviewValues least;
     PlantPreviewValues most;
+    // 선마다 끝점의 방향이다. hasGrowth일 때만 있다.
+    Array<PlantPreviewDirections> directions;
     Array<PlantPreviewLine> bones;
     PlantPreviewCounts counts;
     // 잎의 크기는 들지 않는다. 그릴 것이 없으면 Box::Empty다.

@@ -137,6 +137,13 @@ public:
         return preview_;
     }
 
+    // 색의 양 끝을 정한다. least가 most보다 크지 않아야 한다.
+    void SetValueRange(const PlantValueRange& range) noexcept;
+
+    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
+        return shaper_;
+    }
+
     PlantTableView* DataTable() const noexcept {
         return table_.Get();
     }
@@ -198,6 +205,7 @@ private:
     void SetLocked(bool isLocked) noexcept;
 
     Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
     const PlantGraphNodeRegistry* nodes_ = nullptr;
     editor::EditorAssetSession* assets_ = nullptr;
     editor::EditDocument* document_ = nullptr;

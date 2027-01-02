@@ -368,6 +368,7 @@ Result<void> PlantGraphWindow::BuildLists(const PlantGraphWindowArgs& args) noex
 }
 
 Result<void> PlantGraphWindow::BuildDocks(const PlantGraphWindowArgs& args) noexcept {
+    shaper_ = args.editor->details.shaper;
     if (auto built = preview_.Build(*args.editor, args.viewports); !built) {
         return built;
     }
@@ -540,6 +541,14 @@ Result<void> PlantGraphWindow::BuildCommands(const PlantGraphWindowArgs& args) n
              [this]() noexcept { return preview_.Value(); }),
          .setValue = Delegate<void(PlantPreviewValue)>::CreateLambda(
              [this](PlantPreviewValue value) noexcept { preview_.SetValue(value); }),
+         .display = Delegate<PlantValueDisplay()>::CreateLambda(
+             [this]() noexcept { return preview_.Display(); }),
+         .setDisplay = Delegate<void(const PlantValueDisplay&)>::CreateLambda(
+             [this](const PlantValueDisplay& display) noexcept { preview_.SetDisplay(display); }),
+         .hasValue =
+             Delegate<bool()>::CreateLambda([this]() noexcept { return preview_.HasValue(); }),
+         .hasDirections =
+             Delegate<bool()>::CreateLambda([this]() noexcept { return preview_.HasDirections(); }),
          .exportPlants = Delegate<void()>::CreateLambda([this]() noexcept { exporting_.Open({}); }),
          .canExport =
              Delegate<bool()>::CreateLambda([this]() noexcept { return exporting_.CanOpen(); })});
@@ -701,7 +710,14 @@ void PlantGraphWindow::Update() noexcept {
 
 bool PlantGraphWindow::NeedsFrames() const noexcept {
     return !released_ && session_ &&
-           (session_->NeedsUpdate() || isSelectionChanged_ || exporting_.NeedsFrames());
+           (session_->NeedsUpdate() || isSelectionChanged_ || preview_.NeedsFrames() ||
+            exporting_.NeedsFrames());
+}
+
+void PlantGraphWindow::SetValueRange(const PlantValueRange& range) noexcept {
+    PlantValueDisplay display = preview_.Display();
+    display.range = range;
+    preview_.SetDisplay(display);
 }
 
 bool PlantGraphWindow::ShowsTable() const noexcept {

@@ -4,6 +4,9 @@
 
 #include "PlantPreviewDrawing.h"
 
+#include "PlantValueLayer.h"
+
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <RenderData/RenderSimpleElements.h>
@@ -16,6 +19,7 @@ constexpr uint32 SeedColor = render::RenderSimpleColor(120, 220, 90);
 constexpr uint32 BranchColor = render::RenderSimpleColor(240, 180, 60);
 constexpr uint32 BoneColor = render::RenderSimpleColor(90, 190, 255);
 constexpr uint32 MarkColor = render::RenderSimpleColor(255, 235, 40);
+constexpr uint32 DirectionColor = render::RenderSimpleColor(235, 90, 235);
 constexpr uint32 BoundsColor = render::RenderSimpleColor(230, 230, 230);
 
 // 점과 가지와 본은 줄기 안에 있어 가려지므로 앞에 그린다.
@@ -37,6 +41,36 @@ Result<void> AddJoint(const PlantPreviewLine& line, uint32 color,
     }
 
     return AddDot(line.end, color, JointSize, out);
+}
+
+Result<void> AddFrontLine(const Vec3d& start, const Vec3d& end, uint32 color,
+                          editor::SceneViewElements& out) noexcept {
+    return out.AddLine(render::RenderDepthGroup::Foreground,
+                       {.start = start, .end = end, .color = color});
+}
+
+// 축마다 원 하나씩, 세 원으로 구를 그린다.
+Result<void> AddSphere(const Vec3d& center, double radius, uint32 color,
+                       editor::SceneViewElements& out) noexcept {
+    constexpr uint32 Sides = 16;
+    const Vec3d axes[] = {Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0), Vec3d(0.0, 0.0, 1.0)};
+    for (uint32 circle = 0; circle < 3; ++circle) {
+        const Vec3d& along = axes[circle];
+        const Vec3d& across = axes[(circle + 1) % 3];
+        Vec3d from = center + along * radius;
+        for (uint32 side = 1; side <= Sides; ++side) {
+            const double angle = math::TwoPi<double> * side / Sides;
+            const Vec3d to =
+                center + along * (radius * math::Cos(angle)) + across * (radius * math::Sin(angle));
+            if (auto added = AddFrontLine(from, to, color, out); !added) {
+                return added;
+            }
+
+            from = to;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> AddEdge(const Vec3d& start, const Vec3d& end,
@@ -86,18 +120,69 @@ Result<void> DrawPlantBranches(const PlantBranchDrawing& drawing,
                                editor::SceneViewElements& out) noexcept {
     const auto value = static_cast<usize>(drawing.value);
     const bool isColored = drawing.value != PlantPreviewValue::None;
-    const float least = drawing.least.amounts[value];
-    const float range = drawing.most.amounts[value] - least;
     for (usize index = 0; index < drawing.lines.Size(); ++index) {
         uint32 color = BranchColor;
         if (isColored) {
-            const float amount = drawing.values[index].amounts[value] - least;
-            // 모두 같은 값이면 가장 작은 쪽의 색이다.
-            color = PlantValueColor(range > 0.0f ? amount / range : 0.0f);
+            color = PlantValueColor(drawing.range.ShareOf(drawing.values[index].amounts[value]));
         }
 
         if (auto added = AddJoint(drawing.lines[index], color, out); !added) {
             return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> DrawPlantValueSpheres(Span<const PlantPickedPoint> points,
+                                   const PlantValueFrame& frame,
+                                   editor::SceneViewElements& out) noexcept {
+    constexpr float HeightShare = 0.01f;
+    const auto value = static_cast<usize>(frame.value);
+    for (const PlantPickedPoint& point : points) {
+        const float amount = frame.values[point.line].amounts[value];
+        const float share = frame.range.ShareOf(amount);
+        const float radius =
+            frame.value == PlantPreviewValue::Radius ? amount : share * frame.height * HeightShare;
+        if (!(radius > 0.0f)) {
+            continue;
+        }
+
+        if (auto added = AddSphere(Vec3d(frame.lines[point.line].end), static_cast<double>(radius),
+                                   PlantValueColor(share), out);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> DrawPlantDirections(Span<const PlantPickedPoint> points, const PlantValueFrame& frame,
+                                 PlantPreviewDirection direction,
+                                 editor::SceneViewElements& out) noexcept {
+    constexpr double HeightShare = 0.02;
+    constexpr double TipShare = 0.25;
+    const double length = static_cast<double>(frame.height) * HeightShare;
+    for (const PlantPickedPoint& point : points) {
+        // 방향이 없으면 0이다.
+        const Vec3d axis = Vec3d(frame.directions[point.line].axes[static_cast<usize>(direction)])
+                               .NormalizedOr(Vec3d());
+        if (!(length > 0.0) || axis == Vec3d()) {
+            continue;
+        }
+
+        const Vec3d start(frame.lines[point.line].end);
+        const Vec3d tip = start + axis * length;
+        // 축과 나란하지 않은 쪽으로 화살촉을 벌린다.
+        const Vec3d other = math::Abs(axis.z) < 0.9 ? Vec3d(0.0, 0.0, 1.0) : Vec3d(1.0, 0.0, 0.0);
+        const Vec3d side = Cross(axis, other);
+        const Vec3d across = side * (length * TipShare * 0.5 / side.Length());
+        const Vec3d back = tip - axis * (length * TipShare);
+        for (const Vec3d& end : {start, back + across, back - across}) {
+            if (auto added = AddFrontLine(tip, end, DirectionColor, out); !added) {
+                return added;
+            }
         }
     }
 

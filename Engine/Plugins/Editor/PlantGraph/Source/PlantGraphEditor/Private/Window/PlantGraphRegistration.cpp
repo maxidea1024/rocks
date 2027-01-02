@@ -8,6 +8,7 @@
 #include "../Graph/PlantGraphVisuals.h"
 #include "../PlantGraphEditorLog.h"
 #include "PlantGraphCommands.h"
+#include "PlantGraphRangeMenu.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -18,7 +19,10 @@
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Menus/MenuSectionDesc.h>
+#include <EditorFramework/Menus/MenuSectionFill.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <GraphView/GraphEditorCommandIds.h>
@@ -43,6 +47,7 @@ namespace {
 
 constexpr TextLiteral KindText = Loc("AssetKind.PlantGraph", "Plant Graph");
 constexpr TextLiteral EditorText = Loc("PlantGraphEditor.Name", "Plant Graph Editor");
+constexpr TextLiteral RangeText = Loc("PlantGraphEditor.ToolBar.Range", "Color Range");
 constexpr TextLiteral CreateFailedText =
     Loc("PlantGraphEditor.CreateFailed", "{Name} could not be created");
 
@@ -207,7 +212,23 @@ Result<void> PlantGraphRegistration::RegisterToolBar(editor::MenuRegistry& menus
     }
 
     menuOwner_ = Move(owner.Value());
-    return RegisterPlantGraphToolBar(menus, menuOwner_);
+    if (auto registered = RegisterPlantGraphToolBar(menus, menuOwner_); !registered) {
+        return registered;
+    }
+
+    return menus.AddDynamicSection(
+        menuOwner_, PlantGraphEditorColorMenuName,
+        {.name = PlantGraphEditorRangeSection, .heading = Text(RangeText)},
+        {.menu = editor::MenuDynamicFill::CreateLambda(
+             [this](ui::MenuBuilder& menu, const editor::MenuFillContext& context) noexcept {
+                 const auto* const opened = context.Find<editor::AssetEditorMenuContext>();
+                 // 메뉴 편집기의 미리 보기에는 창이 없다.
+                 return FillPlantGraphRangeMenu(allocator_,
+                                                opened != nullptr && opened->docks != nullptr
+                                                    ? WindowOf(*opened->docks)
+                                                    : SharedPtr<PlantGraphWindow>(),
+                                                menu);
+             })});
 }
 
 Result<void> PlantGraphRegistration::RegisterEditor(const ModuleLease& lease) noexcept {

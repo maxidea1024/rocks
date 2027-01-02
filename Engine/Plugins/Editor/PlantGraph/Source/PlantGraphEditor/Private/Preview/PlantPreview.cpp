@@ -18,6 +18,7 @@
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Localization/Loc.h>
 #include <PlantGraphTools/Graph/PlantGraphProblem.h>
@@ -55,6 +56,8 @@ constexpr TextLiteral ValueText =
 constexpr TextLiteral NoValueText =
     Loc("PlantGraphEditor.Preview.NoValue",
         "{Value}: this plant was not grown, so it has none. {Rest}");
+constexpr TextLiteral ValueCountText =
+    Loc("PlantGraphEditor.Preview.ValueCount", "{Shown} of {Total} points in view. {Rest}");
 constexpr TextLiteral LockedText = Loc("PlantGraphEditor.Preview.Locked", "Previewing {Node}");
 constexpr TextLiteral LockedNoticeText =
     Loc("PlantGraphEditor.Preview.LockedNotice", "Previewing {Node}. {Notice}");
@@ -126,7 +129,8 @@ constexpr TextLiteral ValueNames[PlantPreviewValueCount] = {
 
 PlantPreview::PlantPreview(Allocator& allocator) noexcept
     : allocator_(allocator), actor_(allocator), seeds_(allocator), branches_(allocator),
-      values_(allocator), bones_(allocator), marks_(allocator) {
+      amounts_(allocator), directions_(allocator), bones_(allocator), marks_(allocator),
+      values_(allocator) {
 }
 
 PlantPreview::~PlantPreview() noexcept {
@@ -148,6 +152,14 @@ Result<void> PlantPreview::Build(const editor::AssetEditorArgs& editor,
 
     if (auto ready = viewport.Value()->Initialize(); !ready) {
         return ready;
+    }
+
+    if (auto built = values_.Build(editor.details.shaper); !built) {
+        return built;
+    }
+
+    if (auto placed = viewport.Value()->SetOverlay(values_.Overlay()); !placed) {
+        return placed;
     }
 
     viewport_ = Move(viewport.Value());
@@ -200,6 +212,8 @@ void PlantPreview::ReleaseScene() noexcept {
         viewport_->SetTargetBounds({});
     }
 
+    values_.Clear();
+
     actor_.Forget();
     scene_.Reset();
 }
@@ -213,7 +227,8 @@ void PlantPreview::Show(PlantGraphSession& session) noexcept {
     const Box<float> bounds = draft->bounds;
     seeds_ = Move(draft->seeds);
     branches_ = Move(draft->branches);
-    values_ = Move(draft->values);
+    amounts_ = Move(draft->values);
+    directions_ = Move(draft->directions);
     least_ = draft->least;
     most_ = draft->most;
     hasGrowth_ = draft->hasGrowth;
@@ -332,15 +347,83 @@ void PlantPreview::SetValue(PlantPreviewValue value) noexcept {
     }
 
     value_ = value;
+    // 범위는 앞 값의 단위다.
+    values_.display.range = {};
     shownState_ = NumericLimits<uint32>::Max();
-    if (value != PlantPreviewValue::None && !view_.Shows(PlantPreviewPart::Skeleton)) {
+    if (value != PlantPreviewValue::None) {
         // 값은 뼈대의 선에 칠한다.
-        PlantPreviewView view = view_;
-        view.Set(PlantPreviewPart::Skeleton, true);
-        SetView(view);
-    } else if (viewport_) {
+        ShowSkeleton();
+    }
+
+    if (viewport_) {
         viewport_->View().RequestRedraw();
     }
+}
+
+void PlantPreview::ShowSkeleton() noexcept {
+    PlantPreviewView view = view_;
+    view.Set(PlantPreviewPart::Skeleton, true);
+    SetView(view);
+}
+
+bool PlantPreview::HasValue() const noexcept {
+    return value_ != PlantPreviewValue::None && !branches_.IsEmpty() &&
+           (!NeedsPlantGrowth(value_) || hasGrowth_);
+}
+
+PlantValueRange PlantPreview::ValueRange() const noexcept {
+    const auto value = static_cast<usize>(value_);
+    return values_.display.range.HasValue()
+               ? *values_.display.range
+               : PlantValueRange{.least = least_.amounts[value], .most = most_.amounts[value]};
+}
+
+void PlantPreview::SetDisplay(const PlantValueDisplay& display) noexcept {
+    const PlantValueDisplay& last = values_.display;
+    const bool isMore =
+        (display.hasText && !last.hasText) || (display.hasSpheres && !last.hasSpheres) ||
+        (display.direction != last.direction && display.direction != PlantPreviewDirection::None);
+    values_.display = display;
+    shownState_ = NumericLimits<uint32>::Max();
+    if (isMore) {
+        ShowSkeleton();
+    }
+
+    if (viewport_) {
+        viewport_->View().RequestRedraw();
+    }
+}
+
+Result<void> PlantPreview::DrawValues(editor::SceneViewElements& out) noexcept {
+    const usize lastInView = values_.InViewCount();
+    if (!view_.Shows(PlantPreviewPart::Skeleton)) {
+        values_.Clear();
+    } else {
+        const editor::EditorViewportView& shown = viewport_->View();
+        const auto projection =
+            editor::EditorViewportProjection::Make(shown.Navigation().Camera(), shown.PixelSize());
+        const PlantValueFrame frame{
+            .lines = branches_.View(),
+            .values = amounts_.View(),
+            .directions = directions_.View(),
+            .value = HasValue() ? value_ : PlantPreviewValue::None,
+            .range = ValueRange(),
+            .height = plant_.HasValue() ? static_cast<float>(plant_->max.z - plant_->min.z) : 0.0f,
+            .projection = projection.HasValue() ? &*projection : nullptr,
+            .dpiScale = shown.DpiScale()};
+        if (auto drawn = values_.Draw(frame, out); !drawn) {
+            return drawn;
+        }
+    }
+
+    const bool wasOver = lastInView > PlantValueDisplay::MaxPoints;
+    const bool isOver = values_.InViewCount() > PlantValueDisplay::MaxPoints;
+    if (lastInView != values_.InViewCount() && (wasOver || isOver)) {
+        // 구석의 수를 고친다.
+        shownState_ = NumericLimits<uint32>::Max();
+    }
+
+    return Result<void>::Success();
 }
 
 Text PlantPreview::CornerText(const PlantComputeOutcome& outcome) const noexcept {
@@ -348,6 +431,12 @@ Text PlantPreview::CornerText(const PlantComputeOutcome& outcome) const noexcept
     const PlantPreviewDraft& draft = outcome.draft;
     if (view_.Shows(PlantPreviewPart::Ruler) && plant_.HasValue()) {
         text = Text::Format(RulerText, {{"Step", PlantRulerStep(*plant_)}, {"Rest", text}});
+    }
+
+    if (values_.InViewCount() > values_.DrawnCount()) {
+        text = Text::Format(ValueCountText, {{"Shown", static_cast<uint64>(values_.DrawnCount())},
+                                             {"Total", static_cast<uint64>(values_.InViewCount())},
+                                             {"Rest", text}});
     }
 
     if (value_ == PlantPreviewValue::None || !view_.Shows(PlantPreviewPart::Skeleton) ||
@@ -360,9 +449,10 @@ Text PlantPreview::CornerText(const PlantComputeOutcome& outcome) const noexcept
         return Text::Format(NoValueText, {{"Value", ValueNames[value]}, {"Rest", text}});
     }
 
+    const PlantValueRange range = ValueRange();
     return Text::Format(ValueText, {{"Value", ValueNames[value]},
-                                    {"Least", Rounded(draft.least.amounts[value])},
-                                    {"Most", Rounded(draft.most.amounts[value])},
+                                    {"Least", Rounded(range.least)},
+                                    {"Most", Rounded(range.most)},
                                     {"Rest", text}});
 }
 
@@ -373,16 +463,18 @@ Result<void> PlantPreview::DrawElements(const render::ViewDesc&,
     }
 
     if (view_.Shows(PlantPreviewPart::Skeleton)) {
-        const bool hasValue = !NeedsPlantGrowth(value_) || hasGrowth_;
         if (auto drawn = DrawPlantBranches({.lines = branches_.View(),
-                                            .values = values_.View(),
-                                            .least = least_,
-                                            .most = most_,
-                                            .value = hasValue ? value_ : PlantPreviewValue::None},
+                                            .values = amounts_.View(),
+                                            .value = HasValue() ? value_ : PlantPreviewValue::None,
+                                            .range = ValueRange()},
                                            out);
             !drawn) {
             return drawn;
         }
+    }
+
+    if (auto drawn = DrawValues(out); !drawn) {
+        return drawn;
     }
 
     if (view_.Shows(PlantPreviewPart::Bones)) {

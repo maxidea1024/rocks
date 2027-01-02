@@ -4,6 +4,7 @@
 #include "PlantPreviewActor.h"
 #include "PlantPreviewDraft.h"
 #include "PlantPreviewView.h"
+#include "PlantValueLayer.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -80,6 +81,32 @@ public:
     // 뼈대의 선을 값으로 칠한다. 뼈대가 꺼져 있으면 켠다.
     void SetValue(PlantPreviewValue value) noexcept;
 
+    // 칠할 값이 있는지다. 값을 고르지 않았거나 성장으로 만들지 않아 그 값이 없으면 거짓이다.
+    bool HasValue() const noexcept;
+    // 색의 양 끝이다. 사람이 정하지 않았으면 결과의 가장 작은 값과 가장 큰 값이다.
+    PlantValueRange ValueRange() const noexcept;
+    // 눈의 방향이 있는 결과인지다.
+    bool HasDirections() const noexcept {
+        return !directions_.IsEmpty();
+    }
+
+    const PlantValueDisplay& Display() const noexcept {
+        return values_.display;
+    }
+
+    // 값을 그리는 방법을 바꾼다. 그릴 것을 켜면 뼈대도 켠다. 범위는 least가 most보다 크지 않아야
+    // 한다.
+    void SetDisplay(const PlantValueDisplay& display) noexcept;
+
+    const PlantValueLayer& Values() const noexcept {
+        return values_;
+    }
+
+    // 구석의 글을 고쳐야 해서 프레임이 더 필요한지다.
+    bool NeedsFrames() const noexcept {
+        return viewport_ && shownState_ == NumericLimits<uint32>::Max();
+    }
+
     // 자료 표에서 고른 것을 보기 방식과 상관없이 밝힌다. 비우면 지운다. 실패는 로그로 알리고
     // 밝히지 않는다.
     void SetMarks(Span<const PlantTableMark> marks) noexcept;
@@ -121,6 +148,8 @@ private:
     void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
     }
 
+    Result<void> DrawValues(editor::SceneViewElements& out) noexcept;
+    void ShowSkeleton() noexcept;
     Text CornerText(const PlantComputeOutcome& outcome) const noexcept;
     Result<void> BuildScene(const editor::AssetEditorArgs& editor) noexcept;
     void ReleaseScene() noexcept;
@@ -132,12 +161,15 @@ private:
     Array<Vec3> seeds_;
     Array<PlantPreviewLine> branches_;
     // branches_와 길이가 같다.
-    Array<PlantPreviewValues> values_;
+    Array<PlantPreviewValues> amounts_;
+    // branches_와 길이가 같거나 비었다.
+    Array<PlantPreviewDirections> directions_;
     PlantPreviewValues least_;
     PlantPreviewValues most_;
     Array<PlantPreviewLine> bones_;
     Array<PlantTableMark> marks_;
     PlantPreviewValue value_ = PlantPreviewValue::None;
+    PlantValueLayer values_;
     bool hasGrowth_ = false;
     PlantPreviewView view_ = PlantPreviewView::Final();
     Text locked_;

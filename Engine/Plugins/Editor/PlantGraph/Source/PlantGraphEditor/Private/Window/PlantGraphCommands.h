@@ -2,6 +2,7 @@
 
 #include "../Preview/PlantPreviewValue.h"
 #include "../Preview/PlantPreviewView.h"
+#include "../Preview/PlantValueDisplay.h"
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -47,6 +48,11 @@ struct PlantGraphCommandArgs {
     Delegate<void(PlantPreviewView)> setView{};
     Delegate<PlantPreviewValue()> value{};
     Delegate<void(PlantPreviewValue)> setValue{};
+    Delegate<PlantValueDisplay()> display{};
+    Delegate<void(const PlantValueDisplay&)> setDisplay{};
+    // 칠할 값이 있는지와, 눈의 방향이 있는지다.
+    Delegate<bool()> hasValue{};
+    Delegate<bool()> hasDirections{};
     Delegate<void()> exportPlants{};
     Delegate<bool()> canExport{};
 };

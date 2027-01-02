@@ -106,6 +106,7 @@ TEST(PlantPreviewDraft_DrawsASkeletonAsTubes) {
     CHECK(draft.branches[0].end == draft.branches[1].start);
     // 선마다 끝점의 값이다. 자라지 않은 뼈대에는 나이가 없다.
     REQUIRE(draft.values.Size() == 7 && !draft.hasGrowth);
+    CHECK(draft.directions.IsEmpty());
     constexpr auto Generation = static_cast<usize>(PlantPreviewValue::Generation);
     CHECK(draft.values[0].amounts[Generation] == 1.0f && draft.least.amounts[Generation] == 1.0f);
     CHECK(draft.most.amounts[Generation] > 1.0f);

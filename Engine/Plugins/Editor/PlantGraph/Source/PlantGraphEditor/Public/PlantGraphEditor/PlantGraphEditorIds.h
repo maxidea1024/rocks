@@ -56,6 +56,15 @@ inline constexpr Guid PlantGraphEditorColorByLightCommand{PlantGraphEditorComman
 inline constexpr Guid PlantGraphEditorColorByEthyleneCommand{PlantGraphEditorCommandDomain, 25};
 // 내보내기 창을 연다.
 inline constexpr Guid PlantGraphEditorExportCommand{PlantGraphEditorCommandDomain, 26};
+// 점의 값과 눈의 방향을 미리보기에 그린다.
+inline constexpr Guid PlantGraphEditorShowValueTextCommand{PlantGraphEditorCommandDomain, 27};
+inline constexpr Guid PlantGraphEditorShowValueSpheresCommand{PlantGraphEditorCommandDomain, 28};
+inline constexpr Guid PlantGraphEditorDirectionNoneCommand{PlantGraphEditorCommandDomain, 29};
+inline constexpr Guid PlantGraphEditorDirectionGrowthCommand{PlantGraphEditorCommandDomain, 30};
+inline constexpr Guid PlantGraphEditorDirectionSideBudCommand{PlantGraphEditorCommandDomain, 31};
+inline constexpr Guid PlantGraphEditorDirectionLightCommand{PlantGraphEditorCommandDomain, 32};
+inline constexpr Guid PlantGraphEditorDirectionGuideCommand{PlantGraphEditorCommandDomain, 33};
+inline constexpr Guid PlantGraphEditorAutomaticRangeCommand{PlantGraphEditorCommandDomain, 34};
 
 inline constexpr StringView PlantGraphEditorToolBarName = "AssetEditor.PlantGraphEditor.ToolBar";
 inline constexpr StringView PlantGraphEditorPlantSection = "Plant";
@@ -69,6 +78,12 @@ inline constexpr StringView PlantGraphEditorShowPartsSection = "Parts";
 inline constexpr StringView PlantGraphEditorColorMenuName =
     "AssetEditor.PlantGraphEditor.ToolBar.Show.Color";
 inline constexpr StringView PlantGraphEditorColorSection = "Color";
+// 색의 범위다. 창이 채운다.
+inline constexpr StringView PlantGraphEditorRangeSection = "Range";
+inline constexpr StringView PlantGraphEditorShowValuesSection = "Values";
+inline constexpr StringView PlantGraphEditorDirectionMenuName =
+    "AssetEditor.PlantGraphEditor.ToolBar.Show.Direction";
+inline constexpr StringView PlantGraphEditorDirectionSection = "Direction";
 inline constexpr StringView PlantGraphEditorWireShapeSection = "WireShape";
 
 } // namespace rocks::plant

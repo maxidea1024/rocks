@@ -6,12 +6,18 @@
 #include <Base/Compiler.h>
 #include <PlantGraphEditor/PlantGraphEditorIds.h>
 #include <PlantGraphEditor/Private/Table/PlantTableView.h>
+#include <PlantGraphEditor/Private/Window/PlantGraphRangeMenu.h>
 #include <PlantGraphTools/Graph/PlantNodeType.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 // 식물 그래프 편집기 창 시험이다(Docs/Design/Foliage 21.12절).
 #if ROCKS_WITH_EDITOR_DATA
@@ -20,6 +26,25 @@ namespace rocks::test::plant_graph_window_file {
 
 using namespace rocks::plant;
 using namespace rocks::plant_graph_editor_test;
+
+namespace {
+
+// root 아래의 숫자 칸을 놓인 차례로 모은다.
+bool CollectSpins(ui::Element& root, Array<ui::SpinBox*>& spins) noexcept {
+    if (auto* const spin = ui::ElementCast<ui::SpinBox>(&root)) {
+        return spins.TryPushBack(spin).IsOk();
+    }
+
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        if (!CollectSpins(*root.ChildAt(index), spins)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
 
 TEST(PlantGraphEditor_CreatesAGraphWithTheFirstNodes) {
     PlantGraphEditorScene scene("plant-graph-new", "plant-graph-new-engine");
@@ -255,6 +280,119 @@ TEST(PlantGraphEditor_TogglesWhatThePreviewShows) {
     CHECK(window.Session()->Shown()->job == job);
     scene.CloseContent();
     CHECK(!commands->IsEnabled(PlantGraphEditorViewFinalCommand));
+}
+
+// 값의 글자와 구, 방향, 색의 범위는 다시 계산하지 않고 바뀐다.
+TEST(PlantGraphEditor_DrawsTheValuesOfThePoints) {
+    PlantGraphEditorScene scene("plant-graph-values", "plant-graph-values-engine");
+    REQUIRE(scene.ready && scene.Register() && scene.OpenNew() && scene.Settle());
+    REQUIRE(scene.AddFromMenu("Grower") && scene.Settle());
+    REQUIRE(scene.Select(scene.FindNode("Plant.Grower")) && scene.IsCurrent());
+    PlantGraphWindow& window = *scene.window;
+    const PlantPreview& preview = window.Preview();
+    const SharedPtr<ui::CommandList> commands = window.Commands();
+    const uint64 job = window.Session()->Shown()->job;
+    // 칠하는 값이 없으면 켤 수 없다.
+    CHECK(!commands->IsEnabled(PlantGraphEditorShowValueTextCommand));
+    CHECK(!commands->IsEnabled(PlantGraphEditorAutomaticRangeCommand));
+    REQUIRE(commands->Execute(PlantGraphEditorColorByRadiusCommand));
+    REQUIRE(preview.HasValue());
+    CHECK(commands->Execute(PlantGraphEditorShowValueTextCommand));
+    CHECK(commands->Execute(PlantGraphEditorShowValueSpheresCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorShowValueTextCommand));
+    CHECK(preview.Display().hasText && preview.Display().hasSpheres);
+
+    // 뼈대를 끄고 다른 것을 켜면 뼈대가 다시 켜진다.
+    CHECK(commands->IsChecked(PlantGraphEditorDirectionNoneCommand));
+    REQUIRE(commands->Execute(PlantGraphEditorShowSkeletonCommand));
+    CHECK(!commands->IsChecked(PlantGraphEditorShowSkeletonCommand));
+    REQUIRE(commands->Execute(PlantGraphEditorDirectionGrowthCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorDirectionGrowthCommand));
+    CHECK(!commands->IsChecked(PlantGraphEditorDirectionNoneCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorShowSkeletonCommand));
+
+    // 정한 범위는 다시 계산해도 남고, 다른 값을 고르면 풀린다.
+    const PlantValueRange automatic = preview.ValueRange();
+    constexpr PlantValueRange Chosen{.least = 1.0f, .most = 50.0f};
+    CHECK(commands->IsChecked(PlantGraphEditorAutomaticRangeCommand) && !(automatic == Chosen));
+    window.SetValueRange(Chosen);
+    CHECK(!commands->IsChecked(PlantGraphEditorAutomaticRangeCommand));
+    REQUIRE(scene.Settle());
+    CHECK(window.Session()->Shown()->job == job);
+    REQUIRE(commands->Execute(PlantGraphEditorRegenerateCommand) && scene.Settle());
+    CHECK(window.Session()->Shown()->job != job && preview.ValueRange() == Chosen);
+    REQUIRE(commands->Execute(PlantGraphEditorAutomaticRangeCommand));
+    CHECK(preview.ValueRange() == automatic);
+    window.SetValueRange(Chosen);
+    REQUIRE(commands->Execute(PlantGraphEditorColorByAgeCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorAutomaticRangeCommand));
+
+    scene.CloseContent();
+    CHECK(!commands->IsEnabled(PlantGraphEditorShowValueTextCommand));
+    CHECK(!commands->IsChecked(PlantGraphEditorDirectionGrowthCommand));
+}
+
+// 색의 범위를 적는 칸은 한쪽을 넘겨 적으면 다른 쪽을 맞추고, 창이 닫힌 뒤에도 무사하다.
+TEST(PlantGraphEditor_RangeMenuKeepsTheEndsInOrder) {
+    PlantGraphEditorScene scene("plant-graph-range", "plant-graph-range-engine");
+    REQUIRE(scene.ready && scene.Register() && scene.OpenNew() && scene.Settle());
+    REQUIRE(scene.AddFromMenu("Grower") && scene.Settle());
+    REQUIRE(scene.Select(scene.FindNode("Plant.Grower")) && scene.IsCurrent());
+    auto context = SharedPtr<ui::MenuContext>::TryMake(
+        scene.allocator, scene.allocator, scene.app,
+        ui::MenuLabelFactory::CreateLambda(
+            [&scene](const Text& text, const ui::FontStyle& font) noexcept {
+                return ui::MakeStyledLabel(scene.allocator, SharedPtr<ui::TextShaper>(scene.shaper),
+                                           text, font);
+            }));
+    REQUIRE(context);
+    Array<ui::SpinBox*> spins(scene.allocator);
+    const auto fill = [&](SharedPtr<ui::MenuPanel>& panel) noexcept {
+        ui::MenuBuilder menu(context.Value(), nullptr);
+        if (!FillPlantGraphRangeMenu(scene.allocator, scene.window, menu)) {
+            return false;
+        }
+
+        auto made = menu.MakePanel();
+        if (!made) {
+            return false;
+        }
+
+        panel = Move(made.Value());
+        spins.Clear();
+        return CollectSpins(*panel, spins);
+    };
+
+    // 칠하는 값이 없으면 칸도 없다.
+    SharedPtr<ui::MenuPanel> panel;
+    REQUIRE(fill(panel));
+    CHECK(spins.IsEmpty());
+    REQUIRE(scene.window->Commands()->Execute(PlantGraphEditorColorByRadiusCommand));
+    scene.window->SetValueRange({.least = 2.0f, .most = 2.0f});
+    REQUIRE(fill(panel) && spins.Size() == 2);
+    CHECK(spins[0]->Value() == 2.0 && spins[1]->Value() == 2.0);
+
+    const auto press = [](ui::SpinBox& spin, input::Key key) noexcept {
+        input::InputEvent event;
+        event.type = input::InputEventType::KeyDown;
+        event.key = key;
+        (void)spin.OnKeyEvent({.input = event});
+    };
+    const PlantPreview& preview = scene.window->Preview();
+    press(*spins[0], input::Key::Up);
+    CHECK(spins[0]->Value() > 2.0 && spins[1]->Value() == spins[0]->Value());
+    CHECK(preview.ValueRange().least > 2.0f);
+    CHECK(preview.ValueRange().most == preview.ValueRange().least);
+    press(*spins[1], input::Key::Up);
+    CHECK(spins[1]->Value() > spins[0]->Value());
+    const double least = spins[0]->Value();
+    for (uint32 step = 0; step < 3; ++step) {
+        press(*spins[1], input::Key::Down);
+    }
+
+    CHECK(spins[1]->Value() < least && spins[0]->Value() == spins[1]->Value());
+    scene.CloseContent();
+    press(*spins[0], input::Key::Up);
 }
 
 // 자료 표는 탭이 보이는 동안만 채우고, 고른 줄을 미리보기에서 밝힌다.

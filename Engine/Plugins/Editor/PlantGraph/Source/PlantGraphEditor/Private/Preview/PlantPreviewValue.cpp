@@ -8,9 +8,30 @@
 
 namespace rocks::plant {
 
+namespace {
+
+PlantPreviewDirections DirectionsOf(const PlantBudDirections& bud) noexcept {
+    PlantPreviewDirections directions;
+    const auto set = [&directions](PlantPreviewDirection direction, const Vec3& axis) noexcept {
+        directions.axes[static_cast<usize>(direction)] = axis;
+    };
+    set(PlantPreviewDirection::Growth, bud.apical);
+    set(PlantPreviewDirection::SideBud, bud.axillary);
+    set(PlantPreviewDirection::Light, bud.lightOptimal);
+    set(PlantPreviewDirection::Guide, bud.guide);
+    return directions;
+}
+
+} // namespace
+
 Result<void> GatherPlantValues(const PlantSkeleton& skeleton, PlantPreviewDraft& draft) noexcept {
     draft.hasGrowth = skeleton.HasGrowth() && !skeleton.points.IsEmpty();
     if (auto sized = draft.values.TryReserve(draft.branches.Size()); !sized) {
+        return sized;
+    }
+
+    if (auto sized = draft.directions.TryReserve(draft.hasGrowth ? draft.branches.Size() : 0);
+        !sized) {
         return sized;
     }
 
@@ -30,6 +51,10 @@ Result<void> GatherPlantValues(const PlantSkeleton& skeleton, PlantPreviewDraft&
                 set(PlantPreviewValue::Age, static_cast<float>(growth.development.budAge));
                 set(PlantPreviewValue::Light, growth.light.available);
                 set(PlantPreviewValue::Ethylene, growth.hormones.ethylene);
+                if (auto added = draft.directions.TryPushBack(DirectionsOf(growth.directions));
+                    !added) {
+                    return added;
+                }
             }
 
             const bool isFirst = draft.values.IsEmpty();
