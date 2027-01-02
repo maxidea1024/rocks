@@ -32,9 +32,12 @@
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
+#include <PlantGraph/PlantGraph.generated.h>
+#include <PlantGraph/PlantGraph.h>
 #include <PlantGraphEditor/PlantGraphEditorIds.h>
 #include <PlantGraphTools/Graph/PlantGraphNodeRegistry.h>
 #include <PlantGraphTools/Graph/PlantGraphPlan.h>
+#include <PlantGraphTools/Parameters/PlantResolvedDocument.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
@@ -273,6 +276,7 @@ Result<void> PlantGraphWindow::BuildGraph(const PlantGraphWindowArgs& args) noex
 
     // 여기부터 실패하면 Release가 캔버스에서 모델을 뗀다.
     asset_ = session.Value()->GetAssetId();
+    graph_ = editor.details.object;
     model_ = Move(model.Value());
     clipboardText_ = Move(text.Value());
     canvas_ = Move(canvas.Value());
@@ -632,9 +636,32 @@ Result<void> PlantGraphWindow::MakePlan(PlantGraphPlan& plan,
     }
 
     EditorPackageSet& packages = assets_->Packages();
+    PlantResolvedDocument resolved(allocator_);
+    if (auto made = Resolve(document, resolved, problems); !made) {
+        return made;
+    }
+
     const Guid targets[] = {viewed_};
-    return plan.Build(*nodes_, packages.Registry(), packages.Access(), document, targets, problems,
-                      meshes_.Get(), surfaces_.Get());
+    return plan.Build(*nodes_, packages.Registry(), packages.Access(), resolved.Document(), targets,
+                      problems, meshes_.Get(), surfaces_.Get());
+}
+
+Result<void> PlantGraphWindow::Resolve(const nodegraph::GraphDocument& document,
+                                       PlantResolvedDocument& out,
+                                       Array<PlantGraphProblem>& problems) noexcept {
+    EditorPackageSet& packages = assets_->Packages();
+    auto borrowed = packages.Registry().Resolve<PlantGraph>(packages.Access(), graph_);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto graph = borrowed.Value().Get();
+    if (!graph) {
+        return Result<void>::Failure(graph.Error());
+    }
+
+    return out.Build(*nodes_, packages.Registry(), packages.Access(), document,
+                     graph.Value()->parameters.View(), {}, problems);
 }
 
 void PlantGraphWindow::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool) noexcept {

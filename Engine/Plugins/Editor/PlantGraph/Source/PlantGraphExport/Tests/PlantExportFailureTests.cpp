@@ -49,6 +49,46 @@ TEST(PlantExportFailure_MissingAssetsChangeNothing) {
     CHECK(LeavesNothing(project));
 }
 
+// 밖으로 낸 값이 Export 노드에도 들어가고, 넣을 수 없으면 그 까닭을 알린다.
+TEST(PlantExport_PutsTheParametersFirst) {
+    PlantExportProject project("plant-parameters");
+    REQUIRE(project.ready);
+    PlantTree tree = project.Tree();
+    const Guid exported = tree.AddExport([](PlantExportSettings&) noexcept {});
+    project.Put(OakPath, tree);
+    const auto setTarget = [&](Guid node) noexcept {
+        project.Edit<PlantGraph>(OakPath, [&](PlantGraph& graph) noexcept {
+            Allocator& allocator = graph.parameters.GetAllocator();
+            PlantGraphParameter leaves(allocator);
+            leaves.id = Guid{1, 2};
+            leaves.type = PlantParameterType::Toggle;
+            PlantParameterTarget target(allocator);
+            target.node = node;
+            PropertyBindingSegment segment;
+            for (const FieldSchema& field : GeneratedType<PlantExportSettings>::Schema().fields) {
+                if (StringView(field.name.Data(), field.name.Size()) == "exportFoliage") {
+                    segment.field = field.id;
+                }
+            }
+
+            graph.parameters.Clear();
+            CHECK(target.path.TryPushBack(segment) && leaves.targets.TryPushBack(Move(target)) &&
+                  graph.parameters.TryPushBack(Move(leaves)));
+        });
+        project.Reopen();
+    };
+
+    project.Export(OakPath);
+    CHECK(project.Item().state == PlantExportState::Written && project.Item().attachments > 0);
+    setTarget(exported);
+    project.Export(OakPath);
+    CHECK(project.Item().state == PlantExportState::Written && project.Item().attachments == 0);
+
+    setTarget(Guid{8, 8});
+    CHECK(LeavesNothing(project));
+    CHECK(project.Item().problem.View().Contains("A parameter could not be set on the node"));
+}
+
 // 저장이 어디서 멈추든 다음에 내보내면 온전해진다.
 TEST(PlantExportFailure_RecoversAfterAFailedSave) {
     for (const bool isNew : {true, false}) {

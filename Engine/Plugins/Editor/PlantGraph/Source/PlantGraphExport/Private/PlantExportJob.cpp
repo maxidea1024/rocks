@@ -13,10 +13,11 @@
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
-#include <NodeGraph/GraphClone.h>
 #include <PlantGraph/PlantGraph.generated.h>
 #include <PlantGraph/PlantGraph.h>
 #include <PlantGraphExport/PlantExportJob.h>
+#include <PlantGraphTools/Graph/PlantGraphProblem.h>
+#include <PlantGraphTools/Parameters/PlantResolvedDocument.h>
 
 namespace rocks::plant {
 
@@ -36,8 +37,8 @@ struct PlannedPath {
 // 그래프에서 복사한 내용이다. 에셋을 열면 빌린 그래프를 쓸 수 없다.
 struct GraphContent {
     explicit GraphContent(Allocator& allocator) noexcept
-        : document(allocator), exports(allocator), sheets(allocator), sheetUses(allocator),
-          records(allocator), sheetRecords(allocator) {
+        : resolved(allocator), problems(allocator), exports(allocator), sheets(allocator),
+          sheetUses(allocator), records(allocator), sheetRecords(allocator) {
     }
 
     // index번째 Export 노드가 at번째 시트를 쓰는지다.
@@ -57,7 +58,9 @@ struct GraphContent {
     };
 
     ObjectHandle graph{};
-    nodegraph::GraphDocument document;
+    // 밖으로 낸 값을 넣은 문서와 넣다가 찾은 문제다.
+    PlantResolvedDocument resolved;
+    Array<PlantGraphProblem> problems;
     Array<PlantExportNode> exports;
     // exports가 쓰는 시트다. 하나씩만 든다.
     Array<PlantBarkSheetNode> sheets;
@@ -89,6 +92,27 @@ Result<void> SetProblem(PlantExportItem& item, StringView text, ErrorCode error)
     }
 
     return item.problem.TryAssign(line.View());
+}
+
+// 그래프를 읽지 못한 까닭이다. 밖으로 낸 값을 넣지 못했으면 problems에 그 노드가 있다.
+Result<void> SetReadProblem(PlantExportItem& item, Span<const PlantGraphProblem> problems,
+                            ErrorCode error) noexcept {
+    for (const PlantGraphProblem& problem : problems) {
+        if (problem.IsWarning()) {
+            continue;
+        }
+
+        StringBuilder line(item.problem.GetAllocator());
+        if (auto made = line.TryAppendFormat("node {}: {}", problem.node,
+                                             PlantGraphProblemMessage(problem.kind));
+            !made) {
+            return made;
+        }
+
+        return item.problem.TryAssign(line.View());
+    }
+
+    return SetProblem(item, "the plant graph cannot be opened", error);
 }
 
 } // namespace
@@ -245,7 +269,7 @@ private:
 
             NextGraph();
             return Close(
-                SetProblem(items_[begin_], "the plant graph cannot be opened", read.Error()));
+                SetReadProblem(items_[begin_], content.Value()->problems.View(), read.Error()));
         }
 
         content_ = Move(content.Value());
@@ -280,7 +304,7 @@ private:
                 .lock = lock_,
                 .options = options_,
                 .nodes = nodes_,
-                .document = content_->document,
+                .document = content_->resolved.Document(),
                 .node = node,
                 .record = FindPlantRecord(content_->records, item->graph.value, node.node),
                 .changed = changed_};
@@ -397,14 +421,16 @@ private:
                     }
 
                     return !copied ? Move(copied)
-                                   : nodegraph::CloneGraphDocument(value.document, out.document);
+                                   : out.resolved.Build(nodes_, registry, packages_.Access(),
+                                                        value.document, value.parameters.View(), {},
+                                                        out.problems);
                 });
             !read) {
             return read;
         }
 
-        if (auto listed =
-                ListPlantExports(nodes_, registry, packages_.Access(), out.document, out.exports);
+        if (auto listed = ListPlantExports(nodes_, registry, packages_.Access(),
+                                           out.resolved.Document(), out.exports);
             !listed) {
             return listed;
         }
@@ -415,8 +441,9 @@ private:
     Result<void> ListSheets(GraphContent& out) noexcept {
         for (usize index = 0; index < out.exports.Size(); ++index) {
             Array<PlantBarkSheetNode> found(allocator_);
-            if (auto listed = ListPlantBarkSheets(nodes_, packages_.Registry(), packages_.Access(),
-                                                  out.document, out.exports[index].node, found);
+            if (auto listed =
+                    ListPlantBarkSheets(nodes_, packages_.Registry(), packages_.Access(),
+                                        out.resolved.Document(), out.exports[index].node, found);
                 !listed) {
                 return listed;
             }
@@ -483,7 +510,7 @@ private:
             }
 
             if (!read) {
-                return SetProblem(*item.Value(), "the plant graph cannot be opened", read.Error());
+                return SetReadProblem(*item.Value(), content.problems.View(), read.Error());
             }
 
             item.Value()->state = PlantExportState::NoExportNode;
@@ -892,7 +919,7 @@ private:
                            Array<Guid>& nodes) noexcept {
         for (const Entry& record : records) {
             bool isKnown = false;
-            for (const nodegraph::Graph& graph : content.document.graphs) {
+            for (const nodegraph::Graph& graph : content.resolved.Document().graphs) {
                 for (const nodegraph::GraphNode& node : graph.nodes) {
                     isKnown = isKnown || node.id == record.node;
                 }

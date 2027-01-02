@@ -15,6 +15,7 @@
 #include <GraphView/GraphViewModelListener.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <PlantGraphExport/PlantPackageMeshes.h>
 #include <PlantGraphExport/PlantPackageSurfaces.h>
 
@@ -26,6 +27,7 @@ class WorkerScheduler;
 
 namespace rocks::nodegraph {
 
+struct GraphDocument;
 struct GraphTextContext;
 
 } // namespace rocks::nodegraph
@@ -63,6 +65,7 @@ struct PanelSelfCheckContext;
 namespace rocks::plant {
 
 class PlantGraphNodeRegistry;
+class PlantResolvedDocument;
 class PlantTableView;
 
 // 창 하나를 지을 재료다. 포인터가 가리키는 것은 창 내용의 Release까지 산다.
@@ -188,6 +191,9 @@ private:
     Result<void> BuildCommands(const PlantGraphWindowArgs& args) noexcept;
 
     Result<void> MakePlan(PlantGraphPlan& plan, Array<PlantGraphProblem>& problems) noexcept;
+    // document에 에셋의 밖으로 낸 값을 넣는다.
+    Result<void> Resolve(const nodegraph::GraphDocument& document, PlantResolvedDocument& out,
+                         Array<PlantGraphProblem>& problems) noexcept;
     // 고른 노드에 볼 것이 있으면 볼 노드로 한다. 문서를 읽지 못하면 다음 프레임에 다시 본다.
     void ViewSelection() noexcept;
     // 읽어 둔 메시나 그림이 낡았으면 다시 계산하게 한다.
@@ -209,6 +215,7 @@ private:
     const PlantGraphNodeRegistry* nodes_ = nullptr;
     editor::EditorAssetSession* assets_ = nullptr;
     editor::EditDocument* document_ = nullptr;
+    ObjectHandle graph_{};
     AssetId asset_{};
     SharedPtr<editor::GraphSessionModel> model_;
     SharedPtr<editor::GraphCanvas> canvas_;
