@@ -74,6 +74,8 @@ Result<void> IkRigState::Read() noexcept {
         return read;
     }
 
+    ++revision_;
+
     AssetId mesh{};
     auto found = ReadObject<IkRig>(packages.Registry(), packages.Access(), args_.rig,
                                    [&](const IkRig& rig) noexcept {

@@ -46,6 +46,11 @@ public:
         isMeshStale_ = true;
     }
 
+    // 다시 읽을 때마다 는다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     const IkRigSnapshot& Snapshot() const noexcept {
         return snapshot_;
     }
@@ -105,6 +110,7 @@ private:
     AssetId mesh_{};
     // 마지막으로 읽은 문서의 번호다.
     uint64 seen_ = 0;
+    uint64 revision_ = 0;
     // 마지막으로 적은 오류다. 같은 오류를 프레임마다 적지 않는다.
     ErrorCode problem_ = ErrorCode::None;
     bool isMeshStale_ = true;
