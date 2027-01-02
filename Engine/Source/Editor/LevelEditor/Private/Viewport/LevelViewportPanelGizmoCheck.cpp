@@ -44,7 +44,6 @@ struct GizmoCheckDrag {
     double units = 0.0;
     // 끄는 거리(논리 픽셀)다.
     Vec2d moved{};
-    bool hasText = true;
     // Alt를 누르고 끄는지다(61장 — 복제 끌기).
     bool duplicates = false;
     StringView capture{};
@@ -127,7 +126,6 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
          .direction = Vec3d(),
          .units = 0.0,
          .moved = Vec2d(20.0, 10.0),
-         .hasText = false,
          .capture = "LevelViewportGuideArcball.ppm"},
         {.mode = EditorViewportGizmoMode::Scale,
          .part = EditorViewportGizmoPart::ScaleZ,
@@ -140,7 +138,6 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
          .direction = Vec3d(),
          .units = 0.0,
          .moved = Vec2d(40.0, -40.0),
-         .hasText = false,
          .capture = "LevelViewportGuideUniform.ppm"},
     };
     for (const GizmoCheckDrag& drag : drags) {
@@ -182,8 +179,7 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
         }
 
         expect(guide_->Guide().HasValue(), "a gizmo drag shows its guide");
-        expect(guide_->LabelText().IsEmpty() != drag.hasText,
-               "a single axis or ring drag shows its value");
+        expect(!guide_->LabelText().IsEmpty(), "a gizmo drag shows its value");
         if (context.capture.IsBound()) {
             expect(context.capture.Execute(drag.capture), "the gizmo guide is captured");
         }

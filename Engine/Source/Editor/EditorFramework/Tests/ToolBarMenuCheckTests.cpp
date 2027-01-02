@@ -33,10 +33,12 @@ struct OverflowScene {
     SharedPtr<ui::ToolBar> toolBar;
     PanelSelfCheckContext context;
 
-    bool Make(const Text& label) noexcept {
+    // skipped 콤보는 넘쳐도 넘침 메뉴에 들지 않는다.
+    bool Make(const Text& label, usize skipped = ComboCount) noexcept {
         bench.shaper = ui::MakeShaper(bench.allocator);
         ui::ToolBarBuilder builder(bench.allocator, bench.shaper, {}, ui::ToolBarKind::Slim);
         for (usize index = 0; index < ComboCount; ++index) {
+            builder.SetBlockResize({.appearsInOverflow = index != skipped});
             builder.AddIconComboButton(
                 label.Clone(), ui::icons::Plus,
                 ui::MenuFill::CreateLambda([index](ui::MenuBuilder& menu) noexcept {
@@ -98,6 +100,19 @@ TEST(ToolBarMenuCheck_OpensShownAndOverflowedCombos) {
     // 보이는 콤보와 넘친 콤보(둘 이상)를 모두 보았다.
     CHECK(clipped > 1);
     CHECK(clipped < ComboCount);
+}
+
+// 넘침 메뉴에 들지 않는 콤보는 줄을 차지하지 않는다. 그 뒤의 콤보도 자기 메뉴를 연다.
+TEST(ToolBarMenuCheck_SkipsCombosLeftOutOfOverflow) {
+    OverflowScene scene;
+    REQUIRE(scene.Make(Text(Invariant("Show")), ComboCount - 2));
+    REQUIRE(scene.toolBar->IsBlockClipped(ComboCount - 2));
+    REQUIRE(scene.toolBar->IsBlockClipped(ComboCount - 1));
+    ToolBarMenuCheck menu(scene.context, scene.Finder(ComboCount - 1));
+    REQUIRE(menu.Open());
+    const auto* const panel = ui::ElementCast<ui::MenuPanel>(menu.Content());
+    REQUIRE(panel != nullptr);
+    CHECK(panel->ChildCount() == ComboCount);
 }
 
 // 넘침 메뉴의 줄에 이름이 없으면 사람이 고를 수 없다. 검사는 실패하고 메뉴를 닫는다.
