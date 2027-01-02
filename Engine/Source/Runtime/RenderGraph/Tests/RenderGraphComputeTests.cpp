@@ -532,6 +532,7 @@ struct ComputeSetBench {
         shader::ShaderBindingResource items;
         items.kind = shader::ShaderResourceKind::StorageBufferReadWrite;
         items.shape = shader::ShaderResourceShape::StructuredBuffer;
+        items.structureStride = 4;
         items.name = "Items";
         if (!binding.resources.TryPushBack(items) ||
             !shader::EncodeShaderBindingLayout(binding, layout)) {

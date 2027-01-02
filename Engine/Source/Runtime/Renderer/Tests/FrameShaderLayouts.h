@@ -71,7 +71,7 @@ inline bool CollectFrameShaders(Array<const shader::ShaderTypeDesc*>& out) noexc
     return true;
 }
 
-// 셰이더 하나가 실제로 묶는 상수와 자원이다(root 상수도 적혀 있을 수 있다).
+// 셰이더 하나가 실제로 묶는 상수와 자원이다. root 상수를 읽으면 그 구조체의 이름도 적는다.
 struct ShaderResourceNames {
     StringView type;
     StringView names[17];
@@ -339,6 +339,19 @@ inline bool IsCompiledOut(const shader::ShaderTypeDesc& type,
     return unread;
 }
 
+// CompiledResources에 있는 셰이더가 root 상수를 읽지 않으면 layout에서도 뺀다.
+inline void RemoveUnreadRootConstants(const shader::ShaderTypeDesc& type,
+                                      shader::ShaderBindingLayout& layout) noexcept {
+    for (const shader::ShaderParameterLayout& table : type.parameterLayouts) {
+        shader::ShaderBindingResource constants;
+        constants.name = table.name;
+        if (table.rootConstants && IsCompiledOut(type, constants)) {
+            layout.rootConstantBytes = 0;
+            layout.rootConstantStructId = 0;
+        }
+    }
+}
+
 // 자원 표는 (종류, 자리) 차례여야 하므로 같은 종류의 마지막 자원 뒤에 끼운다.
 inline bool AddDeclared(shader::ShaderBindingLayout& layout, const DeclaredResources& row,
                         StringView name) noexcept {
@@ -381,6 +394,7 @@ inline bool FillFrameLayout(const shader::ShaderTypeDesc& type,
         }
     }
 
+    RemoveUnreadRootConstants(type, layout);
     return true;
 }
 
