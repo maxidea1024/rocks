@@ -55,15 +55,10 @@ inline Array<uint8> CopyBytes(Allocator& allocator, Span<const uint8> bytes) noe
     return copy;
 }
 
-// 채널 패키지(id low)를 쿠킹 byte로 쓴다.
-inline Array<uint8> CookChannel(Allocator& allocator, uint64 low,
-                                const ChannelShape& shape) noexcept {
-    SystemCookScene scene;
-    Need(scene.ready, "cook scene did not start");
-    RootRef<Package> root;
-    const ObjectHandle made =
-        scene.NewRepresentative(SystemCookId(low), TypeIdOf<PlumeChannel>(), root);
-    PlumeChannel& channel = scene.At<PlumeChannel>(made);
+// 시험 장면의 채널 대표 객체 made를 shape대로 채운다.
+template <class Scene>
+void FillChannel(Scene& scene, ObjectHandle made, const ChannelShape& shape) noexcept {
+    PlumeChannel& channel = scene.template At<PlumeChannel>(made);
     for (const ChannelVar& variable : shape.variables) {
         auto added = channel.variables.TryEmplaceBack();
         Need(static_cast<bool>(added), "channel variable was not added");
@@ -75,6 +70,17 @@ inline Array<uint8> CookChannel(Allocator& allocator, uint64 low,
     channel.keepPreviousFrameData = shape.keepPrevious;
     channel.enforceTickGroupReadWriteOrder = shape.enforce;
     channel.finalWritePhase = shape.finalPhase;
+}
+
+// 채널 패키지(id low)를 쿠킹 byte로 쓴다.
+inline Array<uint8> CookChannel(Allocator& allocator, uint64 low,
+                                const ChannelShape& shape) noexcept {
+    SystemCookScene scene;
+    Need(scene.ready, "cook scene did not start");
+    RootRef<Package> root;
+    const ObjectHandle made =
+        scene.NewRepresentative(SystemCookId(low), TypeIdOf<PlumeChannel>(), root);
+    FillChannel(scene, made, shape);
     return CopyBytes(allocator, asset_test::Write(scene.env.allocator, scene.Objects(),
                                                   root.Handle(), CookedOptions())
                                     .View());

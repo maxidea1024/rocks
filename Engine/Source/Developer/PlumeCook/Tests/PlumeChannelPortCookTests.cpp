@@ -6,12 +6,17 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EnginePlume/ChannelReadPort.generated.h>
 #include <EnginePlume/ChannelReadPort.h>
 #include <EnginePlume/ChannelWritePort.generated.h>
 #include <EnginePlume/ChannelWritePort.h>
 #include <EnginePlume/PlumeChannelAccess.h>
 #include <EnginePlume/PlumeChannelSubsystem.h>
+#include <Plume/PlumeEmitterVersion.generated.h>
+#include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumeParameterCollection.generated.h>
+#include <Plume/PlumeParameterCollection.h>
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 // PU11c1a 효과 채널 포트 끝에서 끝 시험이다(Docs/Design/Plume/12-GameplayIntegration/
@@ -39,12 +44,20 @@ struct PortSystem {
     bool publishCpu = true;
     uint32 allocationCount = 64;
     bool readCurrentFrame = false;
+    // 0이면 채널 참조가 빈다.
     uint64 channelLow = MainLow;
+    PlumeChannelAllocationMode allocationMode = PlumeChannelAllocationMode::Static;
+    bool localSpace = false;
+    // 쿠킹 의존 열기에 둘 채널 대표 객체의 모양과 class다(class가 채널이 아니면 모양은 무시).
+    ChannelShape channel;
+    TypeId channelType = TypeIdOf<PlumeChannel>();
 };
 
 // 채널 포트 시스템 패키지 byte다. 포트 기본 객체는 시스템 하위 객체이고 채널은 channelLow다(쿠킹이
-// Hard 의존으로 적으므로 의존 열기에 빈 채널 패키지를 둔다).
-Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system) noexcept {
+// Hard 의존으로 적고 쿠킹 검사가 읽으므로 의존 열기에 system.channel 모양의 채널 패키지를 둔다).
+// warnings가 있으면 쿠킹 경고를 그 뒤에 더한다.
+Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system,
+                            Array<CookDiagnostic>* warnings = nullptr) noexcept {
     EnginePlumeCookScene scene;
     Need(scene.ready, "channel port cook scene did not start");
     SystemCookShape shape;
@@ -55,7 +68,8 @@ Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system) noex
     shape.userChannelRead = system.read;
     shape.spawnCount = LoadArraySpawnCount;
     scene.Build(shape);
-    const AssetId channel = SystemCookId(system.channelLow);
+    scene.At<PlumeEmitterVersion>(scene.emitterVersion).localSpace = system.localSpace;
+    const AssetId channel = system.channelLow != 0 ? SystemCookId(system.channelLow) : AssetId{};
     Array<ObjectHandle> ports(scene.env.allocator);
     if (system.write) {
         const ObjectHandle port = scene.NewInner<ChannelWritePort>(scene.system, WriteObjectName);
@@ -63,7 +77,12 @@ Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system) noex
         value.allocationCount = system.allocationCount;
         value.publishToGame = system.publishGame;
         value.publishToCpu = system.publishCpu;
-        Need(value.channel.TryAssign(channel, StringView()).IsOk(), "write channel was not set");
+        value.allocationMode = system.allocationMode;
+        if (system.channelLow != 0) {
+            Need(value.channel.TryAssign(channel, StringView()).IsOk(),
+                 "write channel was not set");
+        }
+
         Need(ports.TryPushBack(port).IsOk(), "write port was not kept");
     }
 
@@ -71,7 +90,10 @@ Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system) noex
         const ObjectHandle port = scene.NewInner<ChannelReadPort>(scene.system, ReadObjectName);
         ChannelReadPort& value = scene.At<ChannelReadPort>(port);
         value.readCurrentFrame = system.readCurrentFrame;
-        Need(value.channel.TryAssign(channel, StringView()).IsOk(), "read channel was not set");
+        if (system.channelLow != 0) {
+            Need(value.channel.TryAssign(channel, StringView()).IsOk(), "read channel was not set");
+        }
+
         Need(ports.TryPushBack(port).IsOk(), "read port was not kept");
     }
 
@@ -83,13 +105,27 @@ Array<uint8> CookPortSystem(Allocator& allocator, const PortSystem& system) noex
     });
     SystemCookOpener opener;
     RootRef<Package> channelPackage;
-    (void)scene.NewRepresentative(channel, TypeIdOf<PlumeChannel>(), channelPackage);
-    opener.Add(channel, channelPackage.Handle());
+    if (system.channelLow != 0) {
+        const ObjectHandle made =
+            scene.NewRepresentative(channel, system.channelType, channelPackage);
+        if (system.channelType == TypeIdOf<PlumeChannel>()) {
+            FillChannel(scene, made, system.channel);
+        }
+
+        opener.Add(channel, channelPackage.Handle());
+    }
+
     const PackageWriteOptions cooked = CookedOptions();
     scene.profileSettings = cooked.profileSettings;
     scene.cookerVersion = cooked.cookerVersion;
     SystemCookOut out(scene.env.allocator);
     Need(static_cast<bool>(scene.Cook(out, &opener)), "channel port system cook failed");
+    if (warnings != nullptr) {
+        for (const CookDiagnostic& warning : out.warnings) {
+            Need(warnings->TryPushBack(warning).IsOk(), "cook warning was not kept");
+        }
+    }
+
     Array<uint8> bytes(allocator);
     Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
     return bytes;
@@ -198,6 +234,65 @@ int32 CountAt(PlumeChannelSubsystem& channels, int32 index, bool previous = fals
     return value.Value();
 }
 
+// 채널 포트 쿠킹 검사 종류 번호다(12.15.9절 표 — setting 값은 형식처럼 굳은 약속이라 시험이 숫자로
+// 적는다).
+namespace channel_port_check {
+
+constexpr uint32 NoChannel = 1;
+constexpr uint32 NotChannel = 2;
+constexpr uint32 MissingVariables = 3;
+constexpr uint32 PreviousFrameNotKept = 4;
+constexpr uint32 DynamicAllocation = 5;
+constexpr uint32 ZeroAllocation = 6;
+constexpr uint32 NotPublished = 7;
+constexpr uint32 EnforcedReadWrite = 8;
+constexpr uint32 LocalSpacePosition = 9;
+constexpr uint32 InvalidChannel = 10;
+
+} // namespace channel_port_check
+
+// 쿠킹 경고 가운데 포트 쿠킹 검사 종류 kind의 수다.
+int32 CountCheck(const Array<CookDiagnostic>& warnings, uint32 kind) noexcept {
+    int32 count = 0;
+    for (const CookDiagnostic& warning : warnings) {
+        count +=
+            warning.code == AssetDiagnosticCode::PlumePortCookWarning && warning.setting == kind
+                ? 1
+                : 0;
+    }
+
+    return count;
+}
+
+// 포트 쿠킹 검사 경고의 수다.
+int32 CountChecks(const Array<CookDiagnostic>& warnings) noexcept {
+    int32 count = 0;
+    for (const CookDiagnostic& warning : warnings) {
+        count += warning.code == AssetDiagnosticCode::PlumePortCookWarning ? 1 : 0;
+    }
+
+    return count;
+}
+
+// system을 쿠킹하고 그 쿠킹 경고를 돌려준다.
+Array<CookDiagnostic> CookWarnings(const PortSystem& system) noexcept {
+    Array<CookDiagnostic> warnings(TestAllocator());
+    (void)CookPortSystem(TestAllocator(), system, &warnings);
+    return warnings;
+}
+
+PortSystem Writer() noexcept {
+    PortSystem system;
+    system.write = true;
+    return system;
+}
+
+PortSystem Reader() noexcept {
+    PortSystem system;
+    system.read = true;
+    return system;
+}
+
 } // namespace
 
 // Append: 입자 갱신 행마다 원소 하나를 채널에 내고(값 Value·Count·Where) Success가 참이다. 낸
@@ -233,8 +328,8 @@ TEST(PlumeChannelPort_AppendCapacity) {
     CHECK(CountWriteOk(rows) == 1);
 }
 
-// 채널에 없는 가변 핀: 결합 때 Warning 한 번, 그 성분은 건너뛰고 Success 거짓, 쓴 다른 성분은
-// 남는다(PUD593).
+// 채널에 없는 가변 핀: 결합 때 Warning 한 번(쿠킹 검사도 한 번), 그 성분은 건너뛰고 Success 거짓,
+// 쓴 다른 성분은 남는다(PUD593).
 TEST(PlumeChannelPort_MissingVariable) {
     plume_compiler_test::PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -249,8 +344,9 @@ TEST(PlumeChannelPort_MissingVariable) {
     const int32 written = Count(world.Channels(), MainLow);
     CHECK(written > 0);
     CHECK(ValueAt(world.Channels(), MainLow, 0) == static_cast<double>(SystemCookChannelValue));
-    CHECK(logs.CountContaining(LogLevel::Warning, "do not exist in data channel") == 1);
-    CHECK(logs.CountContaining(LogLevel::Warning, "Missing") == 1);
+    // 쿠킹 검사 한 번(12.15.9절)과 실행 결합 한 번이다.
+    CHECK(logs.CountContaining(LogLevel::Warning, "do not exist in data channel") == 2);
+    CHECK(logs.CountContaining(LogLevel::Warning, "Missing") == 2);
 }
 
 // 가시성 셋이 모두 거짓이면 아무것도 쓰지 않는다(UE ShouldPublish — Success 거짓).
@@ -338,6 +434,139 @@ TEST(PlumeChannelPort_WriteThenRead) {
         CHECK(row.readOk);
         CHECK(row.readValue == SystemCookChannelValue);
     }
+}
+
+// 쿠킹 검사(12.15.9절 — PUD600): 맞는 쓰기·읽기 포트는 경고가 없다.
+TEST(PlumeChannelPortCook_CleanPorts) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PortSystem system;
+    system.write = true;
+    system.read = true;
+    CHECK(CountChecks(CookWarnings(system)) == 0);
+    CHECK(logs.CountContaining(LogLevel::Warning, "Plume port") == 0);
+}
+
+// 채널 참조가 빔(종류 1): 쓰기·읽기 둘 다 하나씩.
+TEST(PlumeChannelPortCook_NoChannel) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PortSystem system;
+    system.write = true;
+    system.read = true;
+    system.channelLow = 0;
+    const Array<CookDiagnostic> warnings = CookWarnings(system);
+    CHECK(CountCheck(warnings, channel_port_check::NoChannel) == 2);
+    CHECK(CountChecks(warnings) == 2);
+    CHECK(logs.CountContaining(LogLevel::Warning, "has no data channel") == 2);
+    CHECK(logs.CountContaining(LogLevel::Warning, SystemCookChannelWriteUserName) == 1);
+}
+
+// 채널 자산이 아님(종류 2 — UE 문구).
+TEST(PlumeChannelPortCook_NotChannel) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PortSystem system = Writer();
+    system.channelType = TypeIdOf<PlumeParameterCollection>();
+    const Array<CookDiagnostic> warnings = CookWarnings(system);
+    CHECK(CountCheck(warnings, channel_port_check::NotChannel) == 1);
+    CHECK(CountChecks(warnings) == 1);
+    CHECK(logs.CountContaining(LogLevel::Warning, "does not exist") == 1);
+}
+
+// 채널 변수가 잘못됨(종류 10 — layout 만들기의 Error도 남는다).
+TEST(PlumeChannelPortCook_InvalidChannel) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PortSystem system = Writer();
+    system.channel.variables = Span<const ChannelVar>(BadVars);
+    const Array<CookDiagnostic> warnings = CookWarnings(system);
+    CHECK(CountCheck(warnings, channel_port_check::InvalidChannel) == 1);
+    CHECK(CountChecks(warnings) == 1);
+    CHECK(logs.CountContaining(LogLevel::Warning, "whose variables are invalid") == 1);
+}
+
+// 없는 변수(종류 3): 이름 목록에 Missing만.
+TEST(PlumeChannelPortCook_MissingVariables) {
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PortSystem system = Writer();
+    system.missingPin = true;
+    const Array<CookDiagnostic> warnings = CookWarnings(system);
+    CHECK(CountCheck(warnings, channel_port_check::MissingVariables) == 1);
+    CHECK(CountChecks(warnings) == 1);
+    CHECK(logs.CountContaining(LogLevel::Warning, "do not exist in data channel") == 1);
+    CHECK(logs.CountContaining(LogLevel::Warning, ": Missing") == 1);
+}
+
+// 타입이 다른 변수(종류 3): 채널의 Where가 float이면 position 핀 Where가 맞지 않는다. 읽기 포트는
+// 출력 핀을 본다.
+TEST(PlumeChannelPortCook_TypeMismatch) {
+    constexpr ChannelVar FloatWhere[] = {{"Value", "float"}, {"Where", "float"}, {"Count", "int"}};
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PortSystem system;
+    system.write = true;
+    system.read = true;
+    system.channel.variables = Span<const ChannelVar>(FloatWhere);
+    const Array<CookDiagnostic> warnings = CookWarnings(system);
+    CHECK(CountCheck(warnings, channel_port_check::MissingVariables) == 2);
+    CHECK(logs.CountContaining(LogLevel::Warning, ": Where") == 2);
+}
+
+// 이전 프레임을 두지 않는 채널의 이전 프레임 읽기(종류 4 — PUD589). 지금 프레임 읽기는 괜찮다.
+TEST(PlumeChannelPortCook_PreviousFrameNotKept) {
+    PortSystem system = Reader();
+    system.channel.keepPrevious = false;
+    CHECK(CountCheck(CookWarnings(system), channel_port_check::PreviousFrameNotKept) == 1);
+    system.readCurrentFrame = true;
+    CHECK(CountChecks(CookWarnings(system)) == 0);
+}
+
+// Dynamic 할당(종류 5), Static 0칸(종류 6), 가시성 없음(종류 7).
+TEST(PlumeChannelPortCook_WriteSettings) {
+    PortSystem dynamic = Writer();
+    dynamic.allocationMode = PlumeChannelAllocationMode::Dynamic;
+    Array<CookDiagnostic> warnings = CookWarnings(dynamic);
+    CHECK(CountCheck(warnings, channel_port_check::DynamicAllocation) == 1);
+    CHECK(CountChecks(warnings) == 1);
+
+    PortSystem zero = Writer();
+    zero.allocationCount = 0;
+    warnings = CookWarnings(zero);
+    CHECK(CountCheck(warnings, channel_port_check::ZeroAllocation) == 1);
+    CHECK(CountChecks(warnings) == 1);
+
+    PortSystem hidden = Writer();
+    hidden.publishGame = false;
+    hidden.publishCpu = false;
+    warnings = CookWarnings(hidden);
+    CHECK(CountCheck(warnings, channel_port_check::NotPublished) == 1);
+    CHECK(CountChecks(warnings) == 1);
+}
+
+// 같은 강제 채널의 읽기·쓰기(종류 8 — 읽기 포트 쪽 한 번). 강제가 아니면 없다.
+TEST(PlumeChannelPortCook_EnforcedReadWrite) {
+    PortSystem system;
+    system.write = true;
+    system.read = true;
+    system.channel.enforce = true;
+    Array<CookDiagnostic> warnings = CookWarnings(system);
+    CHECK(CountCheck(warnings, channel_port_check::EnforcedReadWrite) == 1);
+    CHECK(CountChecks(warnings) == 1);
+    system.write = false;
+    CHECK(CountChecks(CookWarnings(system)) == 0);
+}
+
+// 로컬 공간 이미터의 position 핀(종류 9 — PUD594, 값은 바꾸지 않는다).
+TEST(PlumeChannelPortCook_LocalSpacePosition) {
+    PortSystem system;
+    system.write = true;
+    system.read = true;
+    system.localSpace = true;
+    const Array<CookDiagnostic> warnings = CookWarnings(system);
+    CHECK(CountCheck(warnings, channel_port_check::LocalSpacePosition) == 2);
+    CHECK(CountChecks(warnings) == 2);
 }
 
 } // namespace rocks::plume_channel_port_cook_test
