@@ -134,6 +134,11 @@ public:
     // 로그).
     Result<void> SetSync(const PrefabPlacementSyncHook& hook) noexcept;
 
+    // 지금 걸린 sync 몫이다. 없으면 sync가 null이다.
+    const PrefabPlacementSyncHook& SyncHook() const noexcept {
+        return sync_;
+    }
+
     // user가 둔 sync 몫을 지운다(sync는 원소를 그대로 옮겨 적는다). 지금 몫의 user가 user가
     // 아니거나 몫이 없으면(남의 몫을 지우면 새 배치가 조용히 저장에서 빠진다), sync 몫 실행
     // 중이면(실행 중인 몫의 user가 사라진다) 계약 위반이다(Error 로그 뒤 platform::Fatal).

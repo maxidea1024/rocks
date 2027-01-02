@@ -134,6 +134,12 @@ Result<void> RemapPrefabCopyEntities(Allocator& scratch, PrefabPlacementCopy& co
                                                                 table);
 }
 
+Result<void> CollectPrefabCopyEntities(Allocator& scratch, const PrefabPlacementCopy& copy,
+                                       Array<Guid>& out) noexcept {
+    return prefab_editor_detail::CollectPrefabOverrideSetEntities(scratch, copy.placement.overrides,
+                                                                  out);
+}
+
 Result<PrefabInstanceId> SpawnPrefabPlacementCopy(PrefabLevelPlacements& placements,
                                                   PrefabPlacementCopy& copy,
                                                   const Transform& transform,

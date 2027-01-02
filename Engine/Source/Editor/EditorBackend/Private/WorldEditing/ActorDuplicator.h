@@ -38,6 +38,7 @@ class TransactionHistory;
 
 namespace rocks::editor::detail {
 
+class ActorLabelSet;
 class DuplicateInstances;
 
 // 복제한 노드가 아니다.
@@ -110,8 +111,11 @@ public:
     ActorDuplicator(const ActorDuplicator&) = delete;
     ActorDuplicator& operator=(const ActorDuplicator&) = delete;
 
-    // 소스를 모두 읽고 노드, 부착, 옮길 자리, 이름을 정한다. World를 바꾸지 않는다.
+    // 소스를 모두 읽고 노드, 부착, 옮길 자리를 정한다. World를 바꾸지 않는다.
     Result<void> Plan(Span<const DuplicateEntry> sources, const Vec3d& offset) noexcept;
+    // 받은 목록 place번째 사본의 이름을 짓는다. Plan 뒤, Place 전에 모두 부른다. 오류: 이름을
+    // 읽거나 짓지 못함.
+    Result<void> MakeLabel(usize place, ActorLabelSet& labels) noexcept;
     // 그래프로 사본을 만들어 World에 넣는다. 등록하지 않은 상태다(World::SpawnActorDeferred와
     // 같다).
     Result<void> Create() noexcept;
@@ -137,7 +141,6 @@ private:
     Result<void> GatherScenes(const Vec3d& offset) noexcept;
     // 부모가 바뀐 component의 World 자리와, 옮길 루트의 새 상대 위치를 읽는다.
     Result<void> PlanPlace(DuplicateScene& scene, const Vec3d& offset) noexcept;
-    Result<void> MakeLabels() noexcept;
 
     // 저장한 그래프(graph_)에서 사본을 만들어 공개한다(held_에 쥔다).
     Result<void> Build() noexcept;
@@ -177,7 +180,8 @@ private:
     // 소스 안에 있지만 저장하지 않아 뺀 객체다.
     HashSet<ObjectHandle> skipped_;
     Array<DuplicateScene> scenes_;
-    // 받은 목록 차례의 새 이름이다.
+    // 받은 목록 차례의 소스와 새 이름이다.
+    Array<ObjectHandle> ordered_;
     Array<String> labels_;
 
     // stage_가 빌린다.

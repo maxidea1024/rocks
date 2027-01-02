@@ -103,6 +103,9 @@ public:
     Create(Allocator& allocator, PrefabLevelPlacements& placements,
            const PrefabPlacementInputs& inputs = {}) noexcept;
 
+    // placements에 걸린 PrefabPlacementSync다. 걸린 것이 없거나 다른 몫이면 null이다.
+    static PrefabPlacementSync* Find(const PrefabLevelPlacements& placements) noexcept;
+
     // UniquePtr::TryMake가 쓴다(Create로 만든다).
     PrefabPlacementSync(Allocator& allocator, PrefabLevelPlacements& placements,
                         const PrefabPlacementInputs& inputs) noexcept;

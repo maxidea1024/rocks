@@ -78,6 +78,35 @@ void DeleteUnrecordedActor(TransactionHistory& history, World& world, ObjectHand
     history.NoteUnrecorded();
 }
 
+Result<UniquePtr<SubtreeRecord>> MakeSpawnRecord(TransactionHistory& history, World& world,
+                                                 Span<const ObjectHandle> actors,
+                                                 SubtreeRecord::Roots roots,
+                                                 Span<const ObjectHandle> attached) noexcept {
+    using Out = Result<UniquePtr<SubtreeRecord>>;
+    Allocator& allocator = history.GetAllocator();
+    auto made = UniquePtr<SubtreeRecord>::TryMake(allocator, allocator, world,
+                                                  SubtreeRecord::Kind::Spawn, roots);
+    Result<void> ready = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
+    for (usize index = 0; index < actors.Size() && ready; ++index) {
+        ready = made.Value()->AddRoot(actors[index]);
+    }
+
+    for (usize index = 0; index < attached.Size() && ready; ++index) {
+        ready = made.Value()->Attachments().AddCurrent(attached[index]);
+    }
+
+    if (ready) {
+        ready = made.Value()->DescribePresent();
+    }
+
+    // undo가 끊지 못할 참조가 있으면 되살릴 수 없는 기록이 된다(STD429).
+    if (ready) {
+        ready = made.Value()->CheckRootLinks();
+    }
+
+    return ready ? Move(made) : Out::Failure(ready.Error());
+}
+
 Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
                                  ReservedRecord& reservation, bool record,
                                  Span<const ObjectHandle> actors, SubtreeRecord::Roots roots,
@@ -96,27 +125,8 @@ Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
         return Result<void>::Success();
     }
 
-    Allocator& allocator = history.GetAllocator();
-    auto made = UniquePtr<SubtreeRecord>::TryMake(allocator, allocator, world,
-                                                  SubtreeRecord::Kind::Spawn, roots);
+    auto made = MakeSpawnRecord(history, world, actors, roots, attached);
     Result<void> recorded = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
-    for (usize index = 0; index < actors.Size() && recorded; ++index) {
-        recorded = made.Value()->AddRoot(actors[index]);
-    }
-
-    for (usize index = 0; index < attached.Size() && recorded; ++index) {
-        recorded = made.Value()->Attachments().AddCurrent(attached[index]);
-    }
-
-    if (recorded) {
-        recorded = made.Value()->DescribePresent();
-    }
-
-    // undo가 끊지 못할 참조가 있으면 되살릴 수 없는 기록이 된다(STD429).
-    if (recorded) {
-        recorded = made.Value()->CheckRootLinks();
-    }
-
     // 확보한 기록도 그 사이 hook이 Transaction을 닫았으면 실패한다(17.11절 c2 재검토) — 만든
     // Actor를 지운다.
     if (recorded) {

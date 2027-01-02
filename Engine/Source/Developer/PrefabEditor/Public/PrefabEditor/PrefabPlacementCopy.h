@@ -80,6 +80,12 @@ ROCKS_PREFABEDITOR_API Result<void> RemapPrefabCopyEntities(Allocator& scratch,
                                                             PrefabPlacementCopy& copy,
                                                             Span<const EntityRemap> table) noexcept;
 
+// RemapPrefabCopyEntities가 고치는 자리의 빈 아닌 Entity Guid를 out 끝에 더한다. 차례는 정해져
+// 있지 않고 같은 값이 여럿일 수 있다. 오류: 손상된 값 CorruptData, 할당 실패.
+ROCKS_PREFABEDITOR_API Result<void> CollectPrefabCopyEntities(Allocator& scratch,
+                                                              const PrefabPlacementCopy& copy,
+                                                              Array<Guid>& out) noexcept;
+
 // 뜬 사본을 transform(World 좌표)에 놓는다. copy.placement.transform을 그 레벨 좌표로 바꾼다.
 // 주소 목록(placement.overrides.addresses)은 뜬 뒤 바꾸지 않아야 짝을 찾을 수 있다. 오류:
 // SpawnPrefabPlacementAs와 SpawnPrefabPlacement의 오류.

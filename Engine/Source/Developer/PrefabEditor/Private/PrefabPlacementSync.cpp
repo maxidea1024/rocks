@@ -143,6 +143,12 @@ PrefabPlacementSync::Create(Allocator& allocator, PrefabLevelPlacements& placeme
     return made;
 }
 
+PrefabPlacementSync* PrefabPlacementSync::Find(const PrefabLevelPlacements& placements) noexcept {
+    const PrefabPlacementSyncHook& hook = placements.SyncHook();
+    return hook.sync == &PrefabPlacementSync::OnSync ? static_cast<PrefabPlacementSync*>(hook.user)
+                                                     : nullptr;
+}
+
 PrefabPlacementSync::PrefabPlacementSync(Allocator& allocator, PrefabLevelPlacements& placements,
                                          const PrefabPlacementInputs& inputs) noexcept
     : allocator_(allocator), placements_(&placements), inputs_(inputs), guids_(allocator) {

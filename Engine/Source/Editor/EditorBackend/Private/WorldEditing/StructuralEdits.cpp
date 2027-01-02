@@ -625,7 +625,8 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
     // 인스턴스의 Actor는 인스턴스 전체를 지운다. 추적하지 않는 것은 거부한다.
     Array<ObjectHandle> plain(allocator);
     Array<detail::PlacedPrefabTarget> instances(allocator);
-    if (auto split = detail::SplitPlacedActors(world, actors, plain, instances); !split) {
+    if (auto split = detail::SplitPlacedActors(world, actors, "deleted", plain, instances);
+        !split) {
         return split;
     }
 

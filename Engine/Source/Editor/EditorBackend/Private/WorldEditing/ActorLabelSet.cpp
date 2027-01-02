@@ -5,8 +5,11 @@
 #include "ActorLabelSet.h"
 
 #include "ActorLabelText.h"
+#include "PlacedPrefabLookup.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Prefab/PrefabInstance.h>
+#include <Prefab/PrefabSpawn.h>
 
 namespace rocks::editor::detail {
 
@@ -28,6 +31,24 @@ Result<void> ActorLabelSet::Collect(World& world) noexcept {
                 world, actor, [this](StringView name) noexcept { return Add(name); });
         }
     });
+    const PlacedPrefabServices services = FindPlacedPrefabServices(world);
+    if (!collected || !services.IsValid()) {
+        return collected;
+    }
+
+    Array<PrefabInstanceId> instances(allocator_);
+    world.ForEachLevel([&](ObjectHandle level) noexcept {
+        if (collected) {
+            collected = services.prefabs->CollectInstances(level, instances);
+        }
+    });
+    for (usize index = 0; index < instances.Size() && collected; ++index) {
+        const PrefabInstanceRecord* record = services.prefabs->FindInstance(instances[index]);
+        if (record != nullptr && !record->label.IsEmpty()) {
+            collected = Add(record->label.View());
+        }
+    }
+
     return collected;
 }
 

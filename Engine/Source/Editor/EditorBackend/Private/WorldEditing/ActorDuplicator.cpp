@@ -42,8 +42,9 @@ ActorDuplicator::ActorDuplicator(Allocator& allocator, World& world, DuplicateEn
                                  const DuplicateInstances& instances) noexcept
     : allocator_(allocator), world_(world), ids_(ids), instances_(instances), levels_(allocator),
       sources_(allocator), nodes_(allocator), nodeSources_(allocator), nodeIndex_(allocator),
-      skipped_(allocator), scenes_(allocator), labels_(allocator), graph_(allocator),
-      held_(allocator), ownIds_(allocator), table_(allocator), copies_(allocator) {
+      skipped_(allocator), scenes_(allocator), ordered_(allocator), labels_(allocator),
+      graph_(allocator), held_(allocator), ownIds_(allocator), table_(allocator),
+      copies_(allocator) {
 }
 
 Result<void> ActorDuplicator::Plan(Span<const DuplicateEntry> sources,
@@ -51,6 +52,15 @@ Result<void> ActorDuplicator::Plan(Span<const DuplicateEntry> sources,
     offset_ = offset;
     if (auto sized = copies_.TryResize(sources.Size()); !sized) {
         return sized;
+    }
+
+    if (!ordered_.TryReserve(sources.Size()) || !labels_.TryReserve(sources.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const DuplicateEntry& source : sources) {
+        (void)ordered_.TryPushBack(source.actor); // 예약했다
+        (void)labels_.TryPushBack(String(allocator_));
     }
 
     if (auto gathered = GatherSources(sources); !gathered) {
@@ -61,11 +71,7 @@ Result<void> ActorDuplicator::Plan(Span<const DuplicateEntry> sources,
         return gathered;
     }
 
-    if (auto gathered = GatherScenes(offset); !gathered) {
-        return gathered;
-    }
-
-    return MakeLabels();
+    return GatherScenes(offset);
 }
 
 Result<void> ActorDuplicator::GatherSources(Span<const DuplicateEntry> sources) noexcept {
@@ -275,41 +281,11 @@ Result<void> ActorDuplicator::PlanPlace(DuplicateScene& scene, const Vec3d& offs
     return Result<void>::Success();
 }
 
-Result<void> ActorDuplicator::MakeLabels() noexcept {
-    ActorLabelSet labels(allocator_);
-    if (auto collected = labels.Collect(world_); !collected) {
-        return collected;
-    }
-
-    if (auto reserved = labels_.TryReserve(sources_.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (usize place = 0; place < sources_.Size(); ++place) {
-        (void)labels_.TryPushBack(String(allocator_)); // 예약했다
-    }
-
-    // 받은 차례로 짓는다.
-    Array<ObjectHandle> ordered(allocator_);
-    if (auto sized = ordered.TryResize(sources_.Size()); !sized) {
-        return sized;
-    }
-
-    for (const DuplicateSource& source : sources_) {
-        ordered[source.place] = source.actor;
-    }
-
-    for (usize place = 0; place < ordered.Size(); ++place) {
-        String& label = labels_[place];
-        auto made = VisitShownActorLabel(world_, ordered[place], [&](StringView name) noexcept {
-            return labels.MakeUnique(name, label);
-        });
-        if (!made) {
-            return made;
-        }
-    }
-
-    return Result<void>::Success();
+Result<void> ActorDuplicator::MakeLabel(usize place, ActorLabelSet& labels) noexcept {
+    String& label = labels_[place];
+    return VisitShownActorLabel(world_, ordered_[place], [&](StringView name) noexcept {
+        return labels.MakeUnique(name, label);
+    });
 }
 
 Result<void> ActorDuplicator::Create() noexcept {

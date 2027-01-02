@@ -61,7 +61,8 @@ public:
         : allocator_(allocator), names_(allocator), runs_(allocator) {
     }
 
-    // world의 Actor(파괴 대기 제외) 이름을 모은다. 오류: Actor·타입을 읽지 못함, 할당 실패.
+    // world의 Actor(파괴 대기 제외)와 놓은 prefab 인스턴스의 이름을 모은다. 오류: Actor·타입을 읽지
+    // 못함, 할당 실패.
     Result<void> Collect(World& world) noexcept;
 
     // base에서 겹치지 않는 이름을 지어 out에 쓰고 묶음에 더한다. 숫자를 붙여
