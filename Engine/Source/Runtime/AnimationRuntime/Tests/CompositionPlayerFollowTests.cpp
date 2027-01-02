@@ -91,22 +91,28 @@ struct FollowFixture : PlayerFixture {
                leader->section == follower->section && follower->leader == pair.leader;
     }
 
-    // 두 재생이 낸 이벤트가 핸들만 빼고 같은지다.
-    bool SameEvents() const noexcept {
-        if (events.Size() != leaderEvents.Size()) {
-            return false;
-        }
+    // 두 재생이 낸 이벤트가 핸들만 빼고 같은지다. only가 있으면 events에서 그 재생의 것만 본다.
+    bool SameEvents(AnimationCompositionHandle only = {}) const noexcept {
+        usize count = 0;
+        for (const SeenEvent& seen : events) {
+            if (!only.IsNull() && seen.handle != only.id) {
+                continue;
+            }
 
-        for (usize index = 0; index < events.Size(); ++index) {
-            const SeenEvent& left = events[index];
-            const SeenEvent& right = leaderEvents[index];
-            if (left.phase != right.phase || left.time != right.time ||
-                left.immediate != right.immediate) {
+            if (count == leaderEvents.Size()) {
                 return false;
             }
+
+            const SeenEvent& other = leaderEvents[count];
+            if (seen.phase != other.phase || seen.time != other.time ||
+                seen.immediate != other.immediate) {
+                return false;
+            }
+
+            ++count;
         }
 
-        return true;
+        return count == leaderEvents.Size();
     }
 
     AnimationCompositionPlayer other;
@@ -114,8 +120,8 @@ struct FollowFixture : PlayerFixture {
 };
 
 // 경계와 가운데에 일반·즉시 이벤트와 구간 이벤트가 있는 자료다. B는 loops면 되풀이한다.
-MutableData MakeBusy(FollowFixture& fixture, bool loops) noexcept {
-    MutableData data = fixture.MakeEmpty("Body", 2.0f);
+MutableData MakeBusy(FollowFixture& fixture, bool loops, StringView group = "Body") noexcept {
+    MutableData data = fixture.MakeEmpty(group, 2.0f);
     bool filled = data && fixture.AddSection(*data, "A", 0.0f, "B") &&
                   fixture.AddSection(*data, "B", 1.0f, loops ? "B" : "");
     for (const bool immediate : {false, true}) {
@@ -154,6 +160,34 @@ TEST(CompositionPlayerFollow_SamePath) {
             }
         }
     }
+}
+
+// 섹션에 들어간 뒤 남은 시간이 위치를 바꾸지 못할 만큼 짧아도 이벤트가 같다. 따르는 재생을 따르는
+// 재생도 그렇다.
+TEST(CompositionPlayerFollow_TinyCrossing) {
+    FollowFixture fixture;
+    REQUIRE(fixture.ready);
+    const MutableData data = MakeBusy(fixture, true);
+    const MutableData lastData = MakeBusy(fixture, true, "Arm");
+    REQUIRE(data && lastData);
+    AnimationCompositionPlaySettings settings;
+    settings.startSection = fixture.N("B");
+    const Pair pair = fixture.Start(data, data, settings);
+    const AnimationCompositionHandle last = fixture.Play(lastData);
+    REQUIRE(fixture.ready && !last.IsNull() &&
+            fixture.player.Follow(last, fixture.player, pair.follower));
+    // B의 끝에 닿고 아주 조금 더 간다.
+    for (const double step : {1.0 + 1e-10, 0.0, 0.1, 0.5}) {
+        fixture.Forget();
+        fixture.leaderEvents.Clear();
+        REQUIRE(fixture.LeaderFrame(step) && fixture.FollowerFrame(pair, step));
+        CHECK(fixture.IsTogether(pair));
+        CHECK(fixture.player.Find(last)->position == fixture.player.Find(pair.follower)->position);
+        CHECK(fixture.SameEvents(pair.follower) && fixture.SameEvents(last));
+    }
+
+    // B의 처음에서 0.6초를 갔다.
+    CHECK(fixture.IsAt(pair.follower, "B", 1.6f));
 }
 
 // leader가 나중에 진행하면 한 프레임 늦지만 이벤트는 모두 나온다.
@@ -260,13 +294,14 @@ TEST(CompositionPlayerFollow_MidFrameChanges) {
                       f.other.SetPaused(h, true).IsOk() && f.ready;
         },
         1.0f, "B", {0.45f});
-    // 두 번 옮겨도 지나간 것만 나온다.
+    // 두 번 옮겨도 지나간 것만 나온다. 섹션의 경계에 닿으면 반올림에 따라 섹션이 달라지므로 그
+    // 앞에서 멈춘다.
     run(
         [](FollowFixture& f, AnimationCompositionHandle h) noexcept {
             f.ready = f.other.JumpToSection(h, f.N("B")).IsOk() &&
-                      f.other.SetPosition(h, 0.9f, false).IsOk() && f.ready;
+                      f.other.SetPosition(h, 0.87f, false).IsOk() && f.ready;
         },
-        1.0f, "B", {0.45f, 0.95f});
+        0.97f, "A", {0.45f, 0.95f});
 }
 
 // 지난 섹션의 연결을 바꿔도 이미 지나간 길은 그대로다.
@@ -343,9 +378,11 @@ TEST(CompositionPlayerFollow_BlendOut) {
     CHECK(fixture.HasWeight(pair.follower, 0.5f));
     REQUIRE(fixture.LeaderFrame(0.125) && fixture.FollowerFrame(pair, 0.125));
     CHECK(!fixture.other.Find(pair.leader) && !fixture.player.Find(pair.follower));
+    // 둘째 프레임에 블렌드 인을 마치고 바로 블렌드 아웃을 시작했다. 한 프레임의 통지는 종류의
+    // 차례로 나온다(6.5절).
     CHECK(fixture.NoticesAre({{pair.follower.id, Kind::SectionChanged, fixture.N("B"), false},
-                              {pair.follower.id, Kind::BlendedIn, {}, false},
                               {pair.follower.id, Kind::BlendingOut, {}, false},
+                              {pair.follower.id, Kind::BlendedIn, {}, false},
                               {pair.follower.id, Kind::Ended, {}, false}}));
 }
 
@@ -486,11 +523,12 @@ TEST(CompositionPlayerFollow_SamePlayer) {
         data[index] = fixture.Make(Groups[index]);
         REQUIRE(data[index]);
         data[index]->autoBlendOut = false;
+        // 셋째에만 즉시 이벤트가 있다.
+        REQUIRE(index != 2 || PlayerFixture::AddEvent(*data[index], 0.5f, 0.0f, true));
         handles[index] = fixture.Play(data[index]);
     }
 
-    // 셋째가 이끌고 첫째가 맨 뒤다. 셋째와 첫째는 같은 자리에 즉시 이벤트가 있다.
-    REQUIRE(PlayerFixture::AddEvent(*data[2], 0.5f, 0.0f, true));
+    // 셋째가 이끌고 첫째가 맨 뒤다.
     AnimationCompositionPlayer& player = fixture.player;
     REQUIRE(player.Follow(handles[0], player, handles[1]));
     REQUIRE(player.Follow(handles[1], player, handles[2]));
