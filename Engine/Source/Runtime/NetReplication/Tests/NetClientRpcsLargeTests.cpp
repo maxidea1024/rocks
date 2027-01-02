@@ -157,6 +157,28 @@ TEST(NetClientRpcsLarge_KeepTheOrder) {
     CHECK(bed.Carry() == 0);
 }
 
+// 메시지로 가는 것도 부른 때를 갖는다.
+TEST(NetClientRpcsLarge_KeepTheirTime) {
+    ReplicationTypes types;
+    RpcBed bed(types, {.settings = Free});
+    const auto object = bed.Add<RpcCommands>();
+    RpcCommands& theirs = bed.server.Get(object.root);
+    RpcTime heard;
+    theirs.hookUser = &heard;
+    theirs.hook = [](RpcCommands&, int32, void* user) noexcept {
+        const rocks::detail::RpcCall* call = rocks::detail::RpcScope::Current();
+        REQUIRE(call != nullptr);
+        *static_cast<RpcTime*>(user) = call->time;
+    };
+    const RpcTime called{.tick = 98, .fraction = 0.5F, .viewTick = 90, .viewFraction = 0.25F};
+    bed.sender.SetTime(called);
+    bed.On<RpcCommands>(object.id)->SendUpload(BytesOf(types.allocator, 1'500));
+    bed.sender.SetTime({.tick = 99});
+    Courier courier(bed, types.allocator);
+    courier.Drain();
+    CHECK((theirs.log.Size() == 1 && heard == called));
+}
+
 // 상한은 설정과 쌓을 수 있는 것의 절반 가운데 작은 것이다. 넘으면 부른 자리에서 안다.
 TEST(NetClientRpcsLarge_SizesAreLimited) {
     ReplicationTypes types;

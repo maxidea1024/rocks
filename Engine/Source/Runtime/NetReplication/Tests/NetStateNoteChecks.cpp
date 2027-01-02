@@ -132,13 +132,19 @@ uint32 CheckRpcNotes(const NetSchemaTable& table, Span<const uint8> content,
     uint32 count = 0;
     NetStateNoteReader notes(note, content.Size() * NetBitsPerByte);
     NetStateNote item;
+    Optional<RpcTime> time;
     while (notes.Next(item)) {
         ++count;
         CHECK(item.kind == NetNoteKind::Rpc && item.isLoose);
         CHECK(item.start == end);
         NetBitReader reader = At(content, item.start);
         CHECK(reader.ReadBool());
-        const NetRpcItem rpc = ReadRpcItem(reader, header.indexBits, MaxObjects);
+        const NetRpcItem rpc =
+            ReadRpcItem(reader, header.indexBits, MaxObjects, time ? &*time : nullptr);
+        if (rpc.live) {
+            time = rpc.time;
+        }
+
         CheckItem(rpc, reader, item);
         CHECK(rpc.object == item.object);
         CheckRpcNumber(table, item);

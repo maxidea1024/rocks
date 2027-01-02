@@ -15,7 +15,7 @@ NW7에서 만드는 것의 세부다. 8장이 게임이 보는 규칙이고, 이
 
 단계마다 리뷰하고, 빌드와 push는 넷을 한 묶음으로 한다. `NetProtocolVersion`은 이 묶음에서 한 번 올린다(3).
 
-뒤로 미루는 것과 그 자리: 보낸 쪽의 tick·진행률·보간 시각(`RpcTime`)은 tick 시계가 생기는 NW11f에서 RPC와 문맥에 함께 더한다(9.26절). Sparks의 `@rpc`와 문맥 이름은 NW15다. 연결 작업의 병렬화는 NW9다.
+보낸 쪽의 tick·진행률·보간 시각(`RpcTime`)은 tick 시계가 생긴 NW11f에서 RPC와 문맥에 함께 더했다(9.26절). 뒤로 미루는 것과 그 자리: Sparks의 `@rpc`와 문맥 이름은 NW15다. 연결 작업의 병렬화는 NW9다.
 
 ## 8.10 선언과 생성(NW7a)
 
@@ -126,6 +126,7 @@ class NetRpcSink {
 | `ConnectionId()` | `net.conn`에 보이는 번호(`NetPlayer::ConnectionId`) | 0 |
 | `IsFromNetwork()` | 참 | 거짓 |
 | `ServerTick()` | 서버가 받은 tick(pause면 멈춘 tick) | 그 끝의 지금 tick(`NetRpcSink::ServerTick`). 세션이 없으면(단독 실행) 0 = 없음 |
+| `Time()` | `Server` RPC면 보낸 쪽이 부른 때(9.26절). 서버가 보낸 것이면 `ServerTick()`과 같다 | `ServerTick()`과 같다 |
 
 - `RpcContext::Current()`는 도는 RPC가 없으면 비어 있다(`Optional`). 겹쳐 부르면 가장 안쪽의 것이고 본문이 끝나면 바깥 것으로 돌아온다. 네트워크로 온 본문이 다른 `Send…`를 불러 바로 돌면, 안쪽에서는 `IsFromNetwork()`가 거짓이다.
 - RPC 함수를 직접 부르면 보통의 C++ 호출이라 문맥이 바뀌지 않는다.

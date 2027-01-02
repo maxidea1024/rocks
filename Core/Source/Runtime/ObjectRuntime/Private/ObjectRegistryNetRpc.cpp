@@ -175,6 +175,7 @@ RpcSend::RpcSend(Object& object, Guid function, StringView name) noexcept
         call_.registry = registry_;
         call_.object = object_;
         call_.serverTick = registry_->RpcServerTick();
+        call_.time = RpcTime::At(call_.serverTick);
         outer_ = currentCall;
         currentCall = &call_;
     }

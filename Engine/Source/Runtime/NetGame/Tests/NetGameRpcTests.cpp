@@ -23,6 +23,8 @@ TEST(NetGameRpc_CallsRunOnTheServer) {
     CHECK(games.Look(actor, [](RpcActor& value) noexcept { return value.lastAmount; }) == 7);
     CHECK((bodies.count == 1 && bodies.fromNetwork && bodies.inFixedSteps));
     CHECK((bodies.caller == games.server.Host().PlayerAt(0) && bodies.serverTick != 0));
+    CHECK((bodies.time.tick != 0 && bodies.time.tick <= bodies.serverTick + 16));
+    CHECK((bodies.time.viewTick != 0 && bodies.time.viewTick <= bodies.time.tick));
     games.server.WithNetPlayer(0, [&](NetPlayer& player) noexcept {
         CHECK((bodies.connection == player.ConnectionId() && bodies.connection != 0));
     });
@@ -34,6 +36,7 @@ TEST(NetGameRpc_CallsRunOnTheServer) {
         CHECK((value.uses == 2 && value.lastAmount == 8));
     }));
     CHECK((!bodies.fromNetwork && bodies.connection == 0));
+    CHECK((bodies.serverTick != 0 && bodies.time == RpcTime::At(bodies.serverTick)));
     CHECK(bodies.caller == games.server.Host().PlayerAt(0));
     CHECK(games.ServerStats().Total(StatRpcLocal) == 1);
 
@@ -154,6 +157,7 @@ TEST(NetGameRpc_EarlyReliableCallsWaitForTheStart) {
     CHECK(games.server.state.starts == 1);
     games.Run(20);
     CHECK((games.Uses(made) == 1 && bodies.count == 1));
+    CHECK(bodies.time == RpcTime{}); // 부를 때는 이쪽의 tick이 없었다
     CHECK(games.Look(made, [](RpcActor& value) noexcept { return value.waves; }) == 0);
     CHECK((logs.warnings == 0 && logs.errors == 0));
 }
@@ -469,6 +473,45 @@ TEST(NetGameRpc_BodiesMayTearThingsDown) {
         } else if (act == Act::Kick) {
             games.ExpectClosed(NetCloseReason::Kicked);
         }
+    }
+}
+
+// 부른 프레임의 tick과 진행률이다. 보간하지 않으면 마지막에 받은 것을 본다.
+TEST(NetGameRpc_CallsCarryTheirFrame) {
+    SettingsTable settings;
+    BodyLog bodies;
+    config::ConfigContext* const context = &settings.fixture.Context();
+    Games games(GamesSetup{.server = context, .client = context, .clientFrames = 2});
+    games.Join();
+    const ObjectHandle actor = games.SpawnOwned();
+    games.Run(Second);
+    games.StepClient(); // 이제부터 프레임이 tick의 중간에서 끝난다
+    uint64 steps = 0;
+    RpcTime before;
+    for (uint32 call = 0; call < 12; ++call) {
+        if (call == 6) {
+            settings.Set("net.interp.max_delay_ms", "0");
+            games.Run(2);
+        }
+
+        const World& here = *games.client.Current();
+        const uint64 step = here.Clock().FixedStepCount();
+        const auto alpha = static_cast<float>(here.LastStep().interpolationAlpha);
+        games.Use(games.Remote(actor), 1);
+        REQUIRE(games.RunUntil([&]() noexcept { return bodies.count == call + 1; }, 20));
+        const RpcTime time = bodies.time;
+        CHECK((alpha > 0.0F && time.fraction > 0.0F));
+        CHECK((time.fraction <= alpha && alpha - time.fraction <= 1.0F / 256.0F));
+        CHECK((time.viewTick != 0 && time.viewTick <= time.tick));
+        CHECK((call < 6 || time.viewFraction == 0.0F));
+        if (call != 0) {
+            // 마지막에 받은 것은 서버가 보낼 때만 나아간다.
+            CHECK(time.tick - before.tick == step - steps);
+            CHECK((call >= 6 ? time.viewTick >= before.viewTick : time.viewTick > before.viewTick));
+        }
+
+        steps = step;
+        before = time;
     }
 }
 

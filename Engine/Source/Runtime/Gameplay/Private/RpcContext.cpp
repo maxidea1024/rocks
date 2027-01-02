@@ -74,4 +74,8 @@ uint64 RpcContext::ServerTick() const noexcept {
     return call_->serverTick;
 }
 
+RpcTime RpcContext::Time() const noexcept {
+    return call_->time;
+}
+
 } // namespace rocks

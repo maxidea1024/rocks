@@ -267,6 +267,7 @@ TEST(RpcContext_NetworkCallsNameTheConnection) {
     call.registry = &world.Objects();
     call.object = owned;
     call.serverTick = 1234;
+    call.time = {.tick = 1230, .fraction = 0.5F, .viewTick = 1220, .viewFraction = 0.25F};
     call.fromNetwork = true;
     call.connection = 5;
     call.caller = sender;
@@ -274,6 +275,7 @@ TEST(RpcContext_NetworkCallsNameTheConnection) {
         const detail::RpcScope scope(call);
         value.Use(1);
         CHECK((fixture.seen.found && fixture.seen.fromNetwork));
+        CHECK(RpcContext::Current()->Time() == call.time);
         CHECK((fixture.seen.caller == sender && fixture.seen.connection == 5));
         CHECK(fixture.seen.serverTick == 1234);
         // 본문이 부른 RPC는 이쪽이 부른 것이다. 끝나면 바깥 것으로 돌아온다.

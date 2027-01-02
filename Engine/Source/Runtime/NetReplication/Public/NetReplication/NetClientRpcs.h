@@ -11,6 +11,7 @@
 #include <NetTransport/NetSendLedger.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
+#include <Object/RpcTime.h>
 
 namespace rocks {
 class ObjectRegistry;
@@ -86,6 +87,10 @@ public:
     void SetStarted() noexcept {
         started_ = true;
     }
+
+    // 이제부터 부르는 것의 시각이다(9.26절). 프레임마다, 게임 코드가 돌기 앞에 부른다. 부르지
+    // 않았거나 tick이 0이면 모르는 것으로 간다.
+    ROCKS_NETREPLICATION_API void SetTime(const RpcTime& time) noexcept;
 
     // rpc(TypeLease::NetRpcAt)를 지금 보낼 수 있는지다. None이면 된다.
     ROCKS_NETREPLICATION_API NetRpcDrop Check(ObjectHandle object, uint32 rpc) const noexcept;
@@ -202,8 +207,8 @@ private:
     // item으로 보낸 것의 결말이다.
     void Settle(const NetPacketItem& item, bool delivered, NetStatBlock* stats) noexcept;
     // 자리가 모자라면 아무것도 남기지 않고 거짓이다.
-    bool TryWrite(NetPacketWriter& packet, const Stream& stream, const Call& call,
-                  bool reliable) const noexcept;
+    bool TryWrite(NetPacketWriter& packet, const Stream& stream, const Call& call, bool reliable,
+                  const RpcTime* previous) const noexcept;
     void Commit(NetStatBlock* stats) noexcept;
     void ReportOverflow(NetObjectId object, StringView name) noexcept;
 
@@ -219,6 +224,7 @@ private:
     Array<Written> written_;
     Array<Message> messages_; // 도착을 기다리는 것이다
     Array<uint8> scratch_;    // 인자나 메시지를 쓰는 자리다
+    RpcTime time_{};          // SetTime의 것을 wire의 칸에 맞춘 것이다
     uint64 firstPacket_;
     usize pendingBytes_ = 0;
     uint32 cursor_ = 0;

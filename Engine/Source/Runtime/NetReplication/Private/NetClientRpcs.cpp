@@ -49,6 +49,7 @@ struct NetClientRpcs::Call {
     uint16 sequence = 0;
     uint8 number = 0;
     uint64 calledNs = 0;
+    RpcTime time{};      // QuantizeRpcTime의 것이다
     bool waited = false; // 비신뢰 RPC가 송신 단계 하나를 지났다
     bool live = true;    // 거짓이면 빈 순번이다
     bool inFlight = false;
@@ -201,6 +202,10 @@ NetRpcDrop NetClientRpcs::Check(ObjectHandle object, uint32 rpc) const noexcept 
     return FindTarget(object, rpc).drop;
 }
 
+void NetClientRpcs::SetTime(const RpcTime& time) noexcept {
+    time_ = QuantizeRpcTime(time);
+}
+
 NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
                                    Span<const void* const> arguments, uint64 nowNs,
                                    NetStatBlock* stats) noexcept {
@@ -250,6 +255,7 @@ NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
     call.part = target.reference.part;
     call.number = static_cast<uint8>(rpc);
     call.calledNs = nowNs;
+    call.time = time_;
     if (!call.bits.TryAppend(writer.View())) {
         return {.drop = NetRpcDrop::NoMemory};
     }
@@ -576,7 +582,8 @@ bool NetClientRpcs::SendHead(Stream& stream, NetMessageSender& sender,
                                .sequence = head.sequence,
                                .part = head.part,
                                .number = head.number,
-                               .length = head.length});
+                               .length = head.length,
+                               .time = head.time});
     WriteRpcBits(writer, head.bits.View(), head.length);
     writer.AlignToByte();
     const Span<const uint8> message = writer.View();
@@ -656,7 +663,7 @@ void NetClientRpcs::NoteFrame(NetPacketWriter& packet, usize contentStart) noexc
 }
 
 bool NetClientRpcs::TryWrite(NetPacketWriter& packet, const Stream& stream, const Call& call,
-                             bool reliable) const noexcept {
+                             bool reliable, const RpcTime* previous) const noexcept {
     NetBitWriter& writer = packet.Bits();
     const NetBitMark mark = writer.Mark();
     WriteRpcItem(writer,
@@ -667,8 +674,9 @@ bool NetClientRpcs::TryWrite(NetPacketWriter& packet, const Stream& stream, cons
                             .sequence = call.sequence,
                             .part = call.part,
                             .number = call.number,
-                            .length = call.length},
-                 replication_->IndexBits());
+                            .length = call.length,
+                            .time = call.time},
+                 replication_->IndexBits(), previous);
     WriteRpcBits(writer, call.bits.View(), call.length);
 
     // 끝을 알리는 1 bit가 남아야 한다.
@@ -714,12 +722,17 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
     WriteRpcHeader(writer, worldEpoch_, replication_->IndexBits());
     written_.Clear();
     bool more = writer.HasOverflowed();
+    Optional<RpcTime> lastTime;
     const auto take = [&](Stream& stream, uint32 call, bool reliable) noexcept {
         const Call& source = reliable ? stream.reliable[call] : stream.unreliable[call];
         const usize start = writer.BitPosition();
         if (written_.Size() == NetMaxPacketItems || (reliable && packet.RemainingItems() == 0) ||
-            !TryWrite(packet, stream, source, reliable)) {
+            !TryWrite(packet, stream, source, reliable, lastTime ? &*lastTime : nullptr)) {
             return false;
+        }
+
+        if (source.live) {
+            lastTime = source.time;
         }
 
         return written_

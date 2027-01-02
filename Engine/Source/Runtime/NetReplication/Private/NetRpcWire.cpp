@@ -14,7 +14,11 @@ constexpr uint32 NumberBits = 8;
 constexpr uint32 ShortLengthBits = 7;
 constexpr uint32 WholeSequenceBits = 16;
 constexpr uint32 ServerTickBits = 32;
-static_assert(NetBitsPerByte + NetWorldEpochBits + IndexBitsBits + ServerTickBits +
+constexpr uint32 FractionBits = 8;
+constexpr uint32 BehindBits = 12;
+constexpr float FractionSteps = static_cast<float>(1U << FractionBits);
+static_assert(NetRpcTimeBits == 1 + ServerTickBits + FractionBits + 1 + BehindBits + FractionBits);
+static_assert(NetBitsPerByte + NetWorldEpochBits + IndexBitsBits + NetRpcTimeBits +
                   NetObjectId::IndexBits + GenerationBits + NetRpcStreamBits + WholeSequenceBits +
                   1 + NetPartSerialBits + NumberBits + NetRpcLargeLengthBits + NetBitsPerByte <=
               NetRpcMessageOverheadBytes * NetBitsPerByte);
@@ -61,6 +65,55 @@ bool ReadObject(NetBitReader& reader, NetRpcItem& item, uint32 indexBits,
     return true;
 }
 
+// [0, 1)의 값을 그보다 크지 않은 칸으로 한다. 유한하지 않은 것과 범위 밖은 끝으로 모은다.
+uint32 FractionStep(float fraction) noexcept {
+    constexpr uint32 Last = (1U << FractionBits) - 1;
+    if (!(fraction > 0.0F)) {
+        return 0;
+    }
+
+    return fraction < 1.0F ? static_cast<uint32>(fraction * FractionSteps) : Last;
+}
+
+float ReadFraction(NetBitReader& reader) noexcept {
+    return static_cast<float>(reader.ReadBits(FractionBits)) / FractionSteps;
+}
+
+void WriteWholeTime(NetBitWriter& writer, const RpcTime& time) noexcept {
+    writer.WriteBits(static_cast<uint32>(time.tick), ServerTickBits);
+    if (time.tick == 0) {
+        return;
+    }
+
+    writer.WriteBits(FractionStep(time.fraction), FractionBits);
+    writer.WriteBool(time.viewTick != 0);
+    if (time.viewTick != 0) {
+        writer.WriteBits(time.tick - time.viewTick, BehindBits);
+        writer.WriteBits(FractionStep(time.viewFraction), FractionBits);
+    }
+}
+
+RpcTime ReadWholeTime(NetBitReader& reader) noexcept {
+    RpcTime time{.tick = reader.ReadBits(ServerTickBits)};
+    if (time.tick == 0) {
+        return time;
+    }
+
+    time.fraction = ReadFraction(reader);
+    if (reader.ReadBool()) {
+        const uint64 behind = reader.ReadBits(BehindBits);
+        if (behind >= time.tick) {
+            reader.MarkFailed(); // 0번 tick은 없다
+            return {};
+        }
+
+        time.viewTick = time.tick - behind;
+        time.viewFraction = ReadFraction(reader);
+    }
+
+    return time;
+}
+
 // 거짓이면 빈 순번이라 뒤가 없다.
 bool WriteOrder(NetBitWriter& writer, const NetRpcItem& item) noexcept {
     writer.WriteBool(item.reliable);
@@ -103,11 +156,37 @@ NetRpcHeader ReadRpcHeader(NetBitReader& reader) noexcept {
     return header;
 }
 
-void WriteRpcItem(NetBitWriter& writer, const NetRpcItem& item, uint32 indexBits) noexcept {
+RpcTime QuantizeRpcTime(const RpcTime& time) noexcept {
+    if (time.tick == 0) {
+        return {};
+    }
+
+    RpcTime sent{.tick = time.tick,
+                 .fraction = static_cast<float>(FractionStep(time.fraction)) / FractionSteps};
+    // 프레임이 오래 걸리면 이쪽의 tick이 본 것보다 잠시 뒤처진다.
+    if (time.viewTick > time.tick) {
+        sent.viewTick = sent.tick;
+        sent.viewFraction = sent.fraction;
+    } else if (time.viewTick != 0 && time.tick - time.viewTick < uint64{1} << BehindBits) {
+        sent.viewTick = time.viewTick;
+        sent.viewFraction = static_cast<float>(FractionStep(time.viewFraction)) / FractionSteps;
+    }
+
+    return sent;
+}
+
+void WriteRpcItem(NetBitWriter& writer, const NetRpcItem& item, uint32 indexBits,
+                  const RpcTime* previous) noexcept {
     writer.WriteBool(true);
     WriteObject(writer, item, indexBits);
     if (!WriteOrder(writer, item)) {
         return;
+    }
+
+    const bool same = previous != nullptr && *previous == item.time;
+    writer.WriteBool(same);
+    if (!same) {
+        WriteWholeTime(writer, item.time);
     }
 
     WritePart(writer, item.part);
@@ -115,9 +194,19 @@ void WriteRpcItem(NetBitWriter& writer, const NetRpcItem& item, uint32 indexBits
     writer.WriteBits(item.length, NetRpcLengthBits);
 }
 
-NetRpcItem ReadRpcItem(NetBitReader& reader, uint32 indexBits, uint32 maxObjects) noexcept {
+NetRpcItem ReadRpcItem(NetBitReader& reader, uint32 indexBits, uint32 maxObjects,
+                       const RpcTime* previous) noexcept {
     NetRpcItem item;
     if (!ReadObject(reader, item, indexBits, maxObjects) || !ReadOrder(reader, item)) {
+        return item;
+    }
+
+    if (!reader.ReadBool()) {
+        item.time = ReadWholeTime(reader);
+    } else if (previous != nullptr) {
+        item.time = *previous;
+    } else {
+        reader.MarkFailed(); // 앞 항목이 없다
         return item;
     }
 
@@ -176,6 +265,8 @@ void WriteRpcMessage(NetBitWriter& writer, const NetRpcHeader& header, const uin
     WriteRpcHeader(writer, header.worldEpoch, header.indexBits);
     if (serverTick != nullptr) {
         writer.WriteBits(*serverTick, ServerTickBits);
+    } else {
+        WriteWholeTime(writer, item.time);
     }
 
     WriteObject(writer, item, header.indexBits);
@@ -187,11 +278,13 @@ void WriteRpcMessage(NetBitWriter& writer, const NetRpcHeader& header, const uin
 
 NetRpcItem ReadRpcMessage(NetBitReader& reader, uint32 indexBits, uint32 maxObjects,
                           uint32* serverTick) noexcept {
+    NetRpcItem item{.reliable = true, .large = true};
     if (serverTick != nullptr) {
         *serverTick = static_cast<uint32>(reader.ReadBits(ServerTickBits));
+    } else {
+        item.time = ReadWholeTime(reader);
     }
 
-    NetRpcItem item{.reliable = true, .large = true};
     if (!ReadObject(reader, item, indexBits, maxObjects)) {
         return item;
     }

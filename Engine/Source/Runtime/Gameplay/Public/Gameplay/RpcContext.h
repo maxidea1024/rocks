@@ -2,6 +2,7 @@
 
 #include <Core/Optional.h>
 #include <Object/ObjectHandle.h>
+#include <Object/RpcTime.h>
 
 // 지금 도는 RPC의 문맥이다(Docs/Design/GameNetworking 8.12절). RPC의 본문과 검증 함수가 누가 부른
 // 것인지 볼 때 쓴다.
@@ -43,6 +44,15 @@ public:
     // 네트워크로 온 호출은 서버가 받은 tick, 이쪽이 부른 호출은 지금 tick이다(NetTick의 값).
     // 네트워크가 열려 있지 않으면 0이다.
     ROCKS_GAMEPLAY_API uint64 ServerTick() const noexcept;
+
+    // 부른 때다. 네트워크로 온 Server RPC면 보낸 쪽이 말한 값이고, 이쪽이 부른 호출과 서버가 보낸
+    // RPC면 ServerTick과 같다. 모르면 tick이 0이다.
+    //
+    // 사용 예:
+    //   const RpcTime time = RpcContext::Current()->Time();
+    //   // 쏜 사람이 그때 보던 상대의 자리로 판정한다
+    //   const uint64 seen = time.viewTick;
+    ROCKS_GAMEPLAY_API RpcTime Time() const noexcept;
 
 private:
     explicit RpcContext(const detail::RpcCall& call) noexcept : call_(&call) {

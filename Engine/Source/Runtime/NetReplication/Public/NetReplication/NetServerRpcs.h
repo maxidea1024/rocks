@@ -9,6 +9,7 @@
 #include <NetTransport/NetConnection.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
+#include <Object/RpcTime.h>
 
 namespace rocks {
 class ObjectRegistry;
@@ -62,6 +63,9 @@ struct NetServerRpcsDesc {
     NetPlacedDirectory* placed = nullptr;
     // 호스트의 통계다. 있으면 이것보다 오래 살아야 한다.
     NetStatBlock* stats = nullptr;
+    // 부른 때가 서버의 지금 tick보다 이만큼까지 앞설 수 있다. 입력 queue의 깊이다. 넘은 것은
+    // 자른다.
+    uint32 maxLeadTicks = 16;
 };
 
 // 서버가 클라이언트에서 받는 RPC다(Docs/Design/GameNetworking 8.16절). 받을 때 소유·종류·빈도를
@@ -168,6 +172,8 @@ private:
     void EndRead() noexcept;
     // 위반을 알린다. 연결을 닫을 수 있다.
     void Report(Connection& from, StringView rpc, StringView what) noexcept;
+    // 보낸 쪽이 말한 시각에서 있을 수 없는 쪽을 자른다(9.26절).
+    RpcTime Trust(RpcTime time, uint64 serverTick) const noexcept;
     NetFrameOutcome ReadItem(Connection& from, const NetRpcItem& item, NetBitReader& reader,
                              uint64 nowNs, uint64 serverTick) noexcept;
     // 소유부터 참조까지 본다(8.16절의 7–11). waits면 앞의 것이 아직이다. reader는 인자의 처음이다.
@@ -228,6 +234,7 @@ private:
     usize heldCount_ = 0;
     uint64 runs_ = 0;
     uint32 sweep_ = 0;
+    uint32 maxLeadTicks_;
     bool running_ = false;
     bool reading_ = false;
 };

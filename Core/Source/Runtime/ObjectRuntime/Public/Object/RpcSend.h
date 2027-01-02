@@ -6,6 +6,7 @@
 #include <Meta/FunctionNetMeta.h>
 #include <Object/NetRpcSink.h>
 #include <Object/Object.h>
+#include <Object/RpcTime.h>
 #include <Platform/Memory.h>
 
 // 메타 컴파일러가 만드는 보내는 함수(ROCKS_RPC_SENDER)와 받은 RPC를 돌리는 쪽이 쓰는
@@ -20,6 +21,8 @@ struct RpcCall {
     RpcTarget target = RpcTarget::Server;
     // 네트워크로 온 호출은 서버가 받은 tick, 이쪽이 부른 호출은 지금 tick이다. 세션이 없으면 0이다.
     uint64 serverTick = 0;
+    // 부른 때다.
+    RpcTime time{};
     // 아래 셋은 네트워크로 온 호출에만 있다.
     bool fromNetwork = false;
     uint32 connection = 0;

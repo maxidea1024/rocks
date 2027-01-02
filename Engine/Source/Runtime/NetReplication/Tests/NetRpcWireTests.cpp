@@ -48,7 +48,7 @@ TEST(NetRpcWire_ItemsRoundTrip) {
         uint8 bytes[64]{};
         NetBitWriter writer{Span<uint8>(bytes)};
         const usize written = WriteWhole(writer, item);
-        CHECK(written - item.length <= NetRpcMaxItemBits);
+        CHECK(written - item.length <= NetRpcMaxItemBits + NetRpcTimeBits);
         NetBitReader reader(writer.View());
         CHECK(reader.ReadBool());
         const NetRpcItem read = ReadRpcItem(reader, IndexBits, MaxObjects);
@@ -58,6 +58,96 @@ TEST(NetRpcWire_ItemsRoundTrip) {
         CHECK((read.sequence == item.sequence && read.part == item.part));
         CHECK((read.number == item.number && read.length == item.length));
     }
+}
+
+// 부른 때는 앞의 것과 같으면 한 bit다.
+TEST(NetRpcWire_TimesRoundTrip) {
+    const RpcTime times[] = {
+        {},
+        {},
+        {.tick = 1, .fraction = 255.0F / 256.0F},
+        {.tick = 5'000, .fraction = 0.5F, .viewTick = 905, .viewFraction = 0.25F},
+        {.tick = 5'000, .fraction = 0.5F, .viewTick = 905, .viewFraction = 0.25F},
+        {.tick = 0xFFFF'FFFF, .viewTick = 0xFFFF'FFFF}};
+    uint8 bytes[256]{};
+    NetBitWriter writer{Span<uint8>(bytes)};
+    const RpcTime* previous = nullptr;
+    usize sizes[6]{};
+    for (usize at = 0; at < 6; ++at) {
+        NetRpcItem item = LiveItem();
+        item.length = 0;
+        item.time = times[at];
+        CHECK(QuantizeRpcTime(times[at]) == times[at]);
+        const usize start = writer.BitPosition();
+        WriteRpcItem(writer, item, IndexBits, previous);
+        sizes[at] = writer.BitPosition() - start;
+        previous = &times[at];
+    }
+
+    CHECK((sizes[1] == sizes[0] - 32 && sizes[4] == sizes[3] - (NetRpcTimeBits - 1)));
+    NetBitReader reader(writer.View());
+    RpcTime last;
+    for (usize at = 0; at < 6; ++at) {
+        CHECK(reader.ReadBool());
+        last = ReadRpcItem(reader, IndexBits, MaxObjects, at != 0 ? &last : nullptr).time;
+        CHECK((!reader.HasFailed() && last == times[at]));
+    }
+
+    // 앞의 것이 없는데 같다고 할 수 없다.
+    NetRpcItem item = LiveItem();
+    NetBitWriter forged{Span<uint8>(bytes)};
+    WriteRpcItem(forged, item, IndexBits, &item.time);
+    NetBitReader broken(forged.View());
+    (void)broken.ReadBool();
+    (void)ReadRpcItem(broken, IndexBits, MaxObjects);
+    CHECK(broken.HasFailed());
+}
+
+// 본 tick은 0보다 커야 한다.
+TEST(NetRpcWire_ViewsBeforeTheFirstTickFail) {
+    for (const uint64 behind : {uint64{5}, uint64{6}, uint64{4'095}}) {
+        // 5보다 behind만큼 앞이다. 0이면 본 때가 없는 것이 되므로 한 바퀴 돈 수로 적는다.
+        NetRpcItem item = LiveItem();
+        item.time = {.tick = 5, .viewTick = 5 - behind + (uint64{1} << 32)};
+        item.length = 0;
+        for (const bool large : {false, true}) {
+            uint8 bytes[64]{};
+            NetBitWriter writer{Span<uint8>(bytes)};
+            item.large = large;
+            if (large) {
+                WriteRpcMessage(writer, {.worldEpoch = 1, .indexBits = IndexBits}, nullptr, item);
+            } else {
+                WriteRpcItem(writer, item, IndexBits);
+            }
+
+            REQUIRE(!writer.HasOverflowed());
+            writer.AlignToByte();
+            NetBitReader reader(writer.View());
+            if (large) {
+                (void)reader.ReadBits(NetBitsPerByte);
+                (void)ReadRpcHeader(reader);
+                (void)ReadRpcMessage(reader, IndexBits, MaxObjects, nullptr);
+            } else {
+                (void)reader.ReadBool();
+                (void)ReadRpcItem(reader, IndexBits, MaxObjects);
+            }
+
+            CHECK(reader.HasFailed());
+        }
+    }
+}
+
+// 칸에 맞추고, 실을 수 없는 본 때는 모르는 것으로 한다.
+TEST(NetRpcWire_TimesFitTheWire) {
+    const RpcTime time = QuantizeRpcTime(
+        {.tick = 5'000, .fraction = 0.999F, .viewTick = 5'000, .viewFraction = -1.0F});
+    CHECK((time.fraction == 255.0F / 256.0F && time.viewTick == 5'000 && time.viewFraction == 0));
+    const RpcTime ahead = QuantizeRpcTime(
+        {.tick = 5'000, .fraction = 0.25F, .viewTick = 5'001, .viewFraction = 0.75F});
+    CHECK((ahead ==
+           RpcTime{.tick = 5'000, .fraction = 0.25F, .viewTick = 5'000, .viewFraction = 0.25F}));
+    CHECK(QuantizeRpcTime({.tick = 5'000, .viewTick = 904}) == RpcTime{.tick = 5'000});
+    CHECK(QuantizeRpcTime({.fraction = 0.5F, .viewTick = 4}) == RpcTime{});
 }
 
 // 순번은 하위 bit만 간다.
@@ -135,8 +225,9 @@ TEST(NetRpcWire_TheLargestArgumentAlwaysFits) {
     NetRpcItem item{.object = NetObjectId(1, 0), .reliable = true, .sequence = 1};
     item.part = NetObjectReference::AddedPart + 1;
     item.length = NetRpcMaxArgumentBits;
+    item.time = {.tick = 100, .viewTick = 90};
     WriteRpcItem(writer, item, NetObjectId::IndexBits);
-    CHECK(writer.BitPosition() - start == NetRpcHeaderBits + NetRpcMaxItemBits);
+    CHECK(writer.BitPosition() - start == NetRpcHeaderBits + NetRpcMaxItemBits + NetRpcTimeBits);
     for (uint32 bit = 0; bit < item.length; ++bit) {
         writer.WriteBool(true);
     }
@@ -157,6 +248,7 @@ TEST(NetRpcWire_MessagesRoundTrip) {
             item.sequence = 0xFEDC;
             item.part = NetObjectReference::AddedPart + 65'535;
             item.length = length;
+            item.time = {.tick = 5'000, .fraction = 0.5F, .viewTick = 4'990, .viewFraction = 0.25F};
             const uint32 tick = 0xFFFF'FFF0;
             NetBitWriter writer{Span<uint8>(bytes)};
             WriteRpcMessage(writer, {.worldEpoch = 13, .indexBits = NetObjectId::IndexBits},
@@ -185,6 +277,7 @@ TEST(NetRpcWire_MessagesRoundTrip) {
             CHECK((got.reliable && got.live && got.large && got.sequence == item.sequence));
             CHECK((got.part == item.part && got.number == item.number && got.length == length));
             CHECK(gotTick == (byServer ? tick : 0));
+            CHECK(got.time == (byServer ? RpcTime{} : item.time));
             // 모자라거나 남으면 틀린 것이다.
             CHECK(!read(size - 1, got, gotTick));
             if (size < sizeof(bytes)) {

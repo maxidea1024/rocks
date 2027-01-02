@@ -257,6 +257,7 @@ TEST(NetRpcInbox_BodiesSeeTheirContext) {
         CHECK((call->fromNetwork && call->registry == out.registry));
         CHECK((call->target == RpcTarget::AllClients && call->connection == 0));
         CHECK(call->caller.IsNull());
+        CHECK(call->time == RpcTime::At(call->serverTick));
         out.tick = call->serverTick;
         ++out.count;
     };

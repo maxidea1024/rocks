@@ -1064,6 +1064,7 @@ NetRpcDrop NetRpcInbox::Invoke(const Call& call, ObjectHandle object, bool& late
                                          .object = object,
                                          .target = call.Schema().Net().target,
                                          .serverTick = call.serverTick,
+                                         .time = RpcTime::At(call.serverTick),
                                          .fromNetwork = true,
                                          .connection = 0,
                                          .caller = {}});

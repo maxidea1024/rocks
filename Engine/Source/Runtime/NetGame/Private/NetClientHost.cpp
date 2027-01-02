@@ -602,7 +602,23 @@ void NetClientHost::UpdateView() noexcept {
                                  .sendTicks = static_cast<double>(accepted.sendInterval),
                                  .extrapolateSeconds = settings.maxExtrapolateMs * 0.001,
                                  .halfLifeMs = shared_.Replication().prediction.smoothHalfLifeMs};
-    receiver_->SetView(settings.maxDelayMs != 0 ? view_.Time() : NetViewTime{}, track);
+    const NetViewTime seen = settings.maxDelayMs != 0 ? view_.Time() : NetViewTime{};
+    receiver_->SetView(seen, track);
+    if (!calls_) {
+        return;
+    }
+
+    // 시작하기 전의 tick은 이쪽의 것이 아니다. 보간하지 않으면 마지막에 받은 것을 본다.
+    RpcTime time;
+    if (ticks_ && ticks_->HasStarted()) {
+        const NetTick newest = ticks_->NewestServerTick();
+        time = {.tick = ticks_->TickAt(clock.FixedStepCount()).value,
+                .fraction = static_cast<float>(world_->LastStep().interpolationAlpha),
+                .viewTick = (seen.IsValid() ? seen.tick : newest).value,
+                .viewFraction = static_cast<float>(seen.fraction)};
+    }
+
+    calls_->SetTime(time);
 }
 
 void NetClientHost::Interpolate() noexcept {

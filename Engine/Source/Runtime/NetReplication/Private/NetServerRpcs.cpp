@@ -8,7 +8,9 @@
 #include "NetRpcWire.h"
 
 #include <Core/Containers/HashMap.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetRpcStats.h>
@@ -36,6 +38,7 @@ struct NetServerRpcs::Call {
     NetObjectReference target{};
     ObjectHandle object{};
     uint64 serverTick = 0;
+    RpcTime time{};
     uint32 connection = 0;
     uint32 rate = 0;     // NetRpcRates의 번호
     uint32 cost = 0;     // NetRpcCost
@@ -170,7 +173,7 @@ NetServerRpcs::NetServerRpcs(NetServerReplication& replication, ObjectRegistry& 
                              const NetServerRpcsDesc& desc) noexcept
     : replication_(&replication), registry_(&registry), access_(access), host_(&host),
       placed_(desc.placed), stats_(desc.stats), settings_(desc.settings),
-      connections_(NetAllocator()), queue_(NetAllocator()) {
+      connections_(NetAllocator()), queue_(NetAllocator()), maxLeadTicks_(desc.maxLeadTicks) {
 }
 
 NetServerRpcs::~NetServerRpcs() {
@@ -409,8 +412,14 @@ NetFrameOutcome NetServerRpcs::ReadFrame(uint32 connection, NetBitReader& reader
         return outcome;
     }
 
+    Optional<RpcTime> lastTime;
     while (outcome == NetFrameOutcome::Accepted && !from->stopped && reader.ReadBool()) {
-        const NetRpcItem item = ReadRpcItem(reader, header.indexBits, replication_->MaxObjects());
+        const NetRpcItem item = ReadRpcItem(reader, header.indexBits, replication_->MaxObjects(),
+                                            lastTime ? &*lastTime : nullptr);
+        if (item.live) {
+            lastTime = item.time;
+        }
+
         outcome = reader.HasFailed() ? NetFrameOutcome::Rejected
                                      : ReadItem(*from, item, reader, nowNs, serverTick);
     }
@@ -446,6 +455,24 @@ NetFrameOutcome NetServerRpcs::ReadMessage(uint32 connection, Span<const uint8> 
                                  : ReadItem(*from, item, reader, nowNs, serverTick);
     EndRead();
     return outcome;
+}
+
+RpcTime NetServerRpcs::Trust(RpcTime time, uint64 serverTick) const noexcept {
+    const uint64 farthest = serverTick + maxLeadTicks_;
+    if (time.tick > farthest) {
+        time.tick = farthest;
+        time.fraction = 0.0F;
+    }
+
+    // 서버가 아직 돌리지 않은 것은 볼 수 없다.
+    const uint64 newest = math::Min(time.tick, serverTick);
+    if (time.viewTick >= newest && time.viewTick != 0) {
+        const bool passed = time.viewTick > newest || newest == serverTick;
+        time.viewTick = newest;
+        time.viewFraction = passed ? 0.0F : math::Min(time.viewFraction, time.fraction);
+    }
+
+    return time;
 }
 
 NetFrameOutcome NetServerRpcs::ReadItem(Connection& from, const NetRpcItem& item,
@@ -550,6 +577,7 @@ NetFrameOutcome NetServerRpcs::ReadItem(Connection& from, const NetRpcItem& item
         judged = Judge(from, item, peer, arguments, ahead != 0, nowNs);
         if (judged.call) {
             judged.call->serverTick = serverTick;
+            judged.call->time = Trust(item.time, serverTick);
             judged.call->sequence = item.sequence;
         }
     }
@@ -1104,6 +1132,7 @@ NetRpcDrop NetServerRpcs::Invoke(Connection& from, const Call& call, const NetRp
                                          .object = call.object,
                                          .target = RpcTarget::Server,
                                          .serverTick = call.serverTick,
+                                         .time = call.time,
                                          .fromNetwork = true,
                                          .connection = sender.connection,
                                          .caller = sender.player});

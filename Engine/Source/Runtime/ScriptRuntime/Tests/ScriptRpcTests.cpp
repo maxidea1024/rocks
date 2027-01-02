@@ -357,6 +357,7 @@ TEST(ScriptRpc_OpensTheEngineContext) {
         RpcTarget target = RpcTarget::AllClients;
         bool fromNetwork = true;
         uint64 tick = 1;
+        RpcTime time{};
         ErrorCode nested = ErrorCode::None;
     };
     SystemAllocator allocator;
@@ -377,6 +378,7 @@ TEST(ScriptRpc_OpensTheEngineContext) {
                 out.target = call->target;
                 out.fromNetwork = call->fromNetwork;
                 out.tick = call->serverTick;
+                out.time = call->time;
             }
 
             // 스크립트가 도는 동안에는 기다리던 호출을 돌릴 수 없다.
@@ -391,9 +393,32 @@ TEST(ScriptRpc_OpensTheEngineContext) {
     CHECK(seen.object == object);
     CHECK(seen.target == RpcTarget::Server);
     CHECK(!seen.fromNetwork);
-    CHECK(seen.tick == 0);
+    CHECK((seen.tick == 0 && seen.time == RpcTime{}));
     CHECK(seen.nested == ErrorCode::WrongContext);
     CHECK(detail::RpcScope::Current() == nullptr);
+
+    // 세션이 있으면 지금 tick에 부른 것이다.
+    class TickSink final : public NetRpcSink {
+    public:
+        RpcRoute Route(ObjectHandle, uint32) noexcept override {
+            return RpcRoute::Local;
+        }
+
+        void Submit(ObjectHandle, uint32, Span<const void* const>) noexcept override {
+        }
+
+        void Fail(ObjectHandle, uint32, ErrorCode) noexcept override {
+        }
+
+        uint64 ServerTick() const noexcept override {
+            return 77;
+        }
+    };
+    TickSink sink;
+    REQUIRE(bench.registry.SetNetRpcSink(bench.access, &sink));
+    CHECK(bench.Run(object, ExternalLifecycleHook::LateTick));
+    REQUIRE(bench.registry.SetNetRpcSink(bench.access, nullptr));
+    CHECK((seen.count == 2 && seen.tick == 77 && seen.time == RpcTime::At(77)));
 }
 
 // FromNetwork는 엔진 문맥의 값이다(rp-D10). 여기서 부른 호출은 네트워크로 온 호출 안에서도 자기

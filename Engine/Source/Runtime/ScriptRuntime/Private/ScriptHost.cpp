@@ -3156,6 +3156,7 @@ void ScriptHost::BeginRpc(uint64 receiver, sparks::BytecodeRpcTarget target) noe
     call.object = FromVm(receiver);
     call.target = EngineRpcTarget(target);
     call.serverTick = registry_->RpcServerTick();
+    call.time = RpcTime::At(call.serverTick);
     openRpc_ = InitializeAt<detail::RpcScope>(rpcScope_, call);
 }
 

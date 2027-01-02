@@ -56,6 +56,11 @@ public:
     // 신뢰 RPC를 지킬 수 없게 됐으면 접속을 닫을 까닭이다. 아니면 None이다.
     NetCloseReason Failure() const noexcept;
 
+    // 이 프레임에 부르는 것의 시각이다(NetClientRpcs::SetTime).
+    void SetTime(const RpcTime& time) noexcept {
+        rpcs_.SetTime(time);
+    }
+
     const NetClientRpcs& Rpcs() const noexcept {
         return rpcs_;
     }

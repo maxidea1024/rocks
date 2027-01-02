@@ -218,8 +218,10 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     auto rpcs = UniquePtr<NetServerRpcs>::TryMake(
         NetAllocator(), made.Value()->Replication(), world.Objects(), world.Access(),
         static_cast<NetServerRpcHost&>(*this),
-        NetServerRpcsDesc{
-            .settings = settings.rpc, .placed = &made.Value()->Placed(), .stats = &stats});
+        NetServerRpcsDesc{.settings = settings.rpc,
+                          .placed = &made.Value()->Placed(),
+                          .stats = &stats,
+                          .maxLeadTicks = NetInputTiming::QueueTicks});
     if (!rpcs) {
         return Result<void>::Failure(rpcs.Error());
     }

@@ -161,6 +161,82 @@ TEST(NetServerRpcs_BodiesKnowTheirSender) {
     CHECK((HasLog(theirs, {1}) && rocks::detail::RpcScope::Current() == nullptr));
 }
 
+struct HeardTimes {
+    Array<RpcTime> times;
+
+    template <class T>
+    void Listen(T& object) noexcept {
+        object.hookUser = this;
+        object.hook = [](T&, int32, void* user) noexcept {
+            const rocks::detail::RpcCall* call = rocks::detail::RpcScope::Current();
+            REQUIRE(call != nullptr);
+            CHECK(static_cast<HeardTimes*>(user)->times.TryPushBack(call->time));
+        };
+    }
+};
+
+// 부른 때는 RPC마다의 것이다. 다시 보낸 것도 처음의 것을 갖는다.
+TEST(NetServerRpcs_ResentCallsKeepTheirTime) {
+    ReplicationTypes types;
+    RpcBed bed(types);
+    const auto object = bed.Add<RpcCommands>();
+    HeardTimes heard{.times = Array<RpcTime>(types.allocator)};
+    heard.Listen(bed.server.Get(object.root));
+    const RpcTime first{.tick = 98, .fraction = 0.5F, .viewTick = 90, .viewFraction = 0.25F};
+    const RpcTime second{.tick = 99, .viewTick = 91};
+    bed.sender.SetTime(first);
+    bed.On<RpcCommands>(object.id)->SendStep(1);
+    RpcPacket lost;
+    bed.sender.BeginPass(bed.now, &bed.client.stats);
+    bed.Write(lost);
+    bed.Resolve(lost, false);
+    bed.sender.SetTime(second);
+    bed.On<RpcCommands>(object.id)->SendStep(2);
+    bed.On<RpcCommands>(object.id)->SendStep(3);
+    bed.Exchange();
+    REQUIRE(heard.times.Size() == 3);
+    CHECK((heard.times[0] == first && heard.times[1] == second && heard.times[2] == second));
+}
+
+// 있을 수 없는 앞쪽만 자른다. 지난 쪽은 쓰는 코드가 정한다.
+TEST(NetServerRpcs_TimesAreTrimmed) {
+    struct Case {
+        RpcTime said;
+        RpcTime heard;
+    };
+    const Case cases[] = {
+        {{}, {}},
+        {{.tick = 3, .viewTick = 2}, {.tick = 3, .viewTick = 2}},
+        {{.tick = 116, .fraction = 0.5F, .viewTick = 99, .viewFraction = 0.5F},
+         {.tick = 116, .fraction = 0.5F, .viewTick = 99, .viewFraction = 0.5F}},
+        {{.tick = 117, .fraction = 0.5F}, {.tick = 116}},
+        {{.tick = 0xFFFF'FFFF, .viewTick = 0xFFFF'FFFF, .viewFraction = 0.5F},
+         {.tick = 116, .viewTick = 100}},
+        {{.tick = 110, .viewTick = 100, .viewFraction = 0.5F}, {.tick = 110, .viewTick = 100}},
+        {{.tick = 110, .viewTick = 105, .viewFraction = 0.5F}, {.tick = 110, .viewTick = 100}},
+        {{.tick = 90, .fraction = 0.25F, .viewTick = 90, .viewFraction = 0.5F},
+         {.tick = 90, .fraction = 0.25F, .viewTick = 90, .viewFraction = 0.25F}},
+    };
+    ReplicationTypes types;
+    RpcBed bed(types);
+    const auto object = bed.Add<RpcCommands>();
+    HeardTimes heard{.times = Array<RpcTime>(types.allocator)};
+    heard.Listen(bed.server.Get(object.root));
+    for (const Case& each : cases) {
+        bed.sender.SetTime(each.said);
+        bed.On<RpcCommands>(object.id)->SendStep(1);
+        bed.Exchange();
+        REQUIRE(!heard.times.IsEmpty());
+        CHECK(heard.times[heard.times.Size() - 1] == each.heard);
+    }
+
+    bed.tick = 0; // 아직 한 번도 돌지 않았다
+    bed.sender.SetTime({.tick = 10, .viewTick = 9});
+    bed.On<RpcCommands>(object.id)->SendStep(1);
+    bed.Exchange();
+    CHECK(heard.times[heard.times.Size() - 1] == RpcTime{.tick = 10});
+}
+
 // 객체, 이름, 클래스, 에셋이 서버의 것으로 풀린다.
 TEST(NetServerRpcs_ArgumentsResolveHere) {
     ReplicationTypes types;
@@ -1308,6 +1384,15 @@ TEST(NetServerRpcs_RandomBytesAreHarmless) {
     }
 }
 
+// 값마다 정해진 시각이다. 이웃한 둘은 같다.
+RpcTime TimeOfValue(int32 value) noexcept {
+    const auto pair = static_cast<uint64>(value < 0 ? 200 : value / 2);
+    return {.tick = 10 + pair % 80,
+            .fraction = static_cast<float>(pair % 4) * 0.25F,
+            .viewTick = pair % 3 == 0 ? 0 : 5 + pair % 80,
+            .viewFraction = pair % 3 == 0 ? 0.0F : 0.5F};
+}
+
 // 연결은 패킷을 번호 순으로만 넘긴다. 앞 번호가 늦으면 잃은 것이다. 잃고 ACK가 사라져 겹쳐도,
 // 소유와 범위가 바뀌어도, 신뢰 RPC는 부른 순서로 많아야 한 번 돈다. 보낸 쪽이 확정됐다고 한 것은
 // 모두 서버가 받은 것이다.
@@ -1323,6 +1408,10 @@ TEST(NetServerRpcs_RandomDeliveryKeepsTheRules) {
         for (uint32 at = 0; at < Objects; ++at) {
             objects[at] = bed.Add<RpcCommands>(
                 {.filter = at == 2 ? NetObjectFilter::OwnerOnly : NetObjectFilter::Always});
+            bed.server.Get(objects[at].root).hook = [](RpcCommands&, int32 value, void*) noexcept {
+                const rocks::detail::RpcCall* call = rocks::detail::RpcScope::Current();
+                CHECK((call != nullptr && call->time == TimeOfValue(value)));
+            };
         }
 
         Array<RpcPacket> flying(types.allocator);
@@ -1344,8 +1433,10 @@ TEST(NetServerRpcs_RandomDeliveryKeepsTheRules) {
             if (RpcCommands* mine = bed.client.Get<RpcCommands>(objects[pick].id)) {
                 for (uint32 calls = random.NextUInt32() % 4; calls != 0; --calls) {
                     if (random.NextUInt32() % 4 == 0) {
+                        bed.sender.SetTime(TimeOfValue(-1));
                         mine->SendWave(-1);
                     } else {
+                        bed.sender.SetTime(TimeOfValue(next[pick]));
                         mine->SendStep(next[pick]);
                         next[pick] += bed.last.drop == NetRpcDrop::None ? 1 : 0;
                     }
@@ -1370,7 +1461,8 @@ TEST(NetServerRpcs_RandomDeliveryKeepsTheRules) {
 
             bed.sender.BeginPass(bed.now, &bed.client.stats);
             RpcPacket packet;
-            bed.Write(packet, 60 + random.NextUInt32() % 200);
+            // 좁은 것은 부른 때까지 실으면 RPC 하나가 겨우 들어간다.
+            bed.Write(packet, 65 + random.NextUInt32() % 200);
             if (packet.bytes != 0) {
                 CHECK(flying.TryPushBack(packet));
             }
@@ -1417,6 +1509,7 @@ TEST(NetServerRpcs_RandomDeliveryKeepsTheRules) {
             bed.Own(object.id, true);
             bed.Sync();
             const usize before = bed.server.Get(object.root).log.Size();
+            bed.sender.SetTime(TimeOfValue(1'000'000));
             bed.On<RpcCommands>(object.id)->SendStep(1'000'000);
             bed.Exchange();
             CHECK(bed.server.Get(object.root).log.Size() == before + 1);

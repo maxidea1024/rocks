@@ -43,6 +43,7 @@ struct BodyLog {
             self.connection = context->ConnectionId();
             self.caller = context->Caller();
             self.serverTick = context->ServerTick();
+            self.time = context->Time();
         }
 
         if (self.world != nullptr) {
@@ -63,6 +64,7 @@ struct BodyLog {
     uint32 connection = 0;
     ObjectHandle caller;
     uint64 serverTick = 0;
+    RpcTime time{};
     // 정하면 본문이 도는 동안 이 World가 고정 스텝 안인지 적는다.
     World* world = nullptr;
     bool inFixedSteps = false;
@@ -83,6 +85,8 @@ struct GamesSetup {
     Span<const WorldSubsystemType> subsystems{};
     // 있으면 RegisterTestTypes 대신 부른다.
     Result<void> (*registerTypes)(TypeRegistry&) noexcept = nullptr;
+    // 서버의 한 프레임 동안 클라이언트가 도는 짧은 프레임의 수다.
+    uint32 clientFrames = 1;
 };
 
 // 메모리 망으로 이은 전용 서버 엔진과 클라이언트 엔진이다. 시각은 Step으로만 흐른다.
@@ -92,7 +96,9 @@ struct Games {
     }
 
     explicit Games(const GamesSetup& setup) noexcept
-        : server(NetMode::DedicatedServer), client(NetMode::Standalone) {
+        : server(NetMode::DedicatedServer), client(NetMode::Standalone),
+          clientFrames(setup.clientFrames) {
+        client.config.fixedFrameDeltaSeconds /= static_cast<double>(clientFrames);
         server.config.settings = setup.server;
         client.config.settings = setup.client;
         server.state.host.auth = setup.auth != nullptr ? setup.auth : server.state.host.auth;
@@ -131,7 +137,10 @@ struct Games {
     }
 
     void Step() noexcept {
-        StepClient();
+        for (uint32 frame = 0; frame < clientFrames; ++frame) {
+            StepClient();
+        }
+
         StepServer();
     }
 
@@ -310,6 +319,7 @@ struct Games {
 
     Table server;
     Table client;
+    uint32 clientFrames = 1;
 };
 
 } // namespace rocks::net::test::net_game_rpc

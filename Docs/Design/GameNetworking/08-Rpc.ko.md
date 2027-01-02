@@ -62,7 +62,7 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, Door::PlayOpenEffect)
 
 - 서버: 받은 RPC는 `NetReceive`에서 검증한 뒤 대기열에 넣고, 다음 고정 스텝의 `NetStepBegin`에서 받은 순서대로 실행한다(2.6절). **pause 중에는 고정 스텝이 돌지 않으므로 `NetReceive` 끝에서 실행한다**(`net.rpc.paused_executed`). pause를 푸는 요청, 치트, 운영 명령이 pause 중에도 실행돼야 하고 대기열이 차서 연결이 끊기지 않아야 한다. 이때 문맥의 `serverTick`은 멈춘 tick이다.
 - 클라이언트: `State` frame 적용이 끝난 뒤(7.11절 3단계) 그 frame에 실린 순서대로 실행한다. 같은 frame에 실린 그 객체의 상태 변경과 `OnReplicated`가 먼저다. 대상이 켜져 있는데 아직 시작하지 않았으면 루트의 대기열에서 `OnStart` 뒤까지 기다리고, 꺼진 대상이면 첫 시작 처리를 지난 뒤에 돈다(6.19절 "RPC의 대기").
-- 실행 중 문맥 `RpcContext::Current()`(8.12절. `time`은 tick 시계와 함께 NW11에서 더한다):
+- 실행 중 문맥 `RpcContext::Current()`(8.12절):
 
 | 항목 | 뜻 |
 | --- | --- |
