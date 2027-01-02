@@ -19,9 +19,10 @@ inline constexpr uint64 HeavyPackageId = 0x8111;
 inline constexpr uint64 QuickPackageId = 0x8112;
 inline constexpr uint64 OtherPackageId = 0x8113;
 
-// 부모에서 복사하지 않는 필드다.
+// 부모에서 복사하지 않는 필드다. 에셋 id는 에셋마다 다르다.
 inline bool IsOwnField(StringView name) noexcept {
-    return name == "parent" || name == "substitutions" || name == "previewMesh";
+    return name == "assetId_" || name == "parent" || name == "substitutions" ||
+           name == "previewMesh";
 }
 
 // 두 객체의 필드를 하나씩 견준다. 필드가 늘어도 여기서 견준다.
@@ -88,6 +89,20 @@ inline StringView DifferentField(const AnimationComposition& a,
     return comparer.count == 0 ? StringView("no fields") : comparer.different;
 }
 
+// child에 source를 target으로 바꾸는 항목을 더한다. 항목을 더하고 고치는 동안 child를 빌린다.
+inline bool AddSubstitution(ObjectRegistry& registry, ObjectHandle child, AssetId source,
+                            ObjectHandle target) noexcept {
+    return asset_test::WithBorrow<AnimationComposition>(
+        registry, child, [&](AnimationComposition& value) noexcept {
+            const ObjectAccessContext access = registry.OwnerAccess();
+            auto& items = value.substitutions;
+            const auto added = registry.AddElement(access, child, items);
+            return added && items[added.Value()].source.TryAssign(source, StringView()) &&
+                   registry.SetElementReference(access, child, items, added.Value(),
+                                                items[added.Value()].target, target);
+        });
+}
+
 // 부모(scene.composition)와 그 자식, 대신 쓸 클립 둘이다. heavy는 2초이고 배율이 −0.5, quick은
 // 0.1초이고 배율이 4다.
 struct ChildScene {
@@ -113,13 +128,7 @@ struct ChildScene {
     }
 
     bool Replace(const SceneAsset& source, ObjectHandle target) noexcept {
-        const ObjectAccessContext access = registry.OwnerAccess();
-        auto& items = Child()->substitutions;
-        const auto added = registry.AddElement(access, child.object, items);
-        return added &&
-               items[added.Value()].source.TryAssign(scene.Clip(source)->Id(), StringView()) &&
-               registry.SetElementReference(access, child.object, items, added.Value(),
-                                            items[added.Value()].target, target);
+        return AddSubstitution(registry, child.object, scene.Clip(source)->Id(), target);
     }
 
     // 합친 내용으로 read(const AnimationComposition&)를 부른다. read는 아무것도 돌려주지 않는다.
