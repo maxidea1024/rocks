@@ -13,6 +13,18 @@
     <BaseOutputPath>$(MSBuildThisFileDirectory)../out/dotnet/bin/$(MSBuildProjectName)/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../out/dotnet/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
   </PropertyGroup>
+  <!-- The same sources must give the same assemblies in every worktree and at every commit. The metadata step keys its records on the content
+       of the MetaCompiler folder, so a commit id or a checkout path in an assembly would regenerate all metadata after every commit
+       (Docs/Design/BuildReuse section 3.7). -->
+  <PropertyGroup>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+  <!-- Visual Studio keeps the real paths so that breakpoints bind. -->
+  <PropertyGroup Condition="'$(BuildingInsideVisualStudio)' != 'true'">
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))=/_/</PathMap>
+  </PropertyGroup>
   <!-- Visual Studio design-time builds and restores of these projects use their own output so they never race the build tools that
        Build/IdeBuild.ps1 prepares in out/dotnet (Docs/Design/ProjectFiles.ko.md section 6.4). -->
   <PropertyGroup Condition="'$(BuildingInsideVisualStudio)' == 'true'">

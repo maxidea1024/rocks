@@ -20,6 +20,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
+#include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 
 namespace rocks::test::foliage_surface {
 
@@ -81,7 +82,8 @@ struct SurfaceBench {
                                          CHECK(type.collisionProfileName.TryAssign(TreeProfile));
                                      }) &&
                       plants.cooked.Publish()),
-          subsystems{PhysicsWorldSubsystem::Type(), TerrainWorldSubsystem::Type()},
+          subsystems{PhysicsWorldSubsystem::Type(), TerrainWorldSubsystem::Type(),
+                     BodyMaterialResolverSubsystem::Type()},
           rig(plants, WorldKind::Editor, Span<const WorldSubsystemType>(subsystems)) {
         REQUIRE(isPublished && rig.isReady);
     }
@@ -199,7 +201,7 @@ struct SurfaceBench {
     MemoryBulkSource bulks[2] = {MemoryBulkSource(allocator), MemoryBulkSource(allocator)};
     PlantAssets plants{0x464f4c35ull};
     bool isPublished = false;
-    WorldSubsystemType subsystems[2];
+    WorldSubsystemType subsystems[3];
     FoliageWorldRig rig;
 };
 

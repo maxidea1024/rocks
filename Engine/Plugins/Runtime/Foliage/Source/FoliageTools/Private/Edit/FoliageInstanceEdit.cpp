@@ -8,7 +8,7 @@
 
 #include "../Actors/FoliageActorPlace.h"
 #include "../Cells/FoliageCellAccess.h"
-#include "FoliageInstanceEditState.h"
+#include "FoliageEditState.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
@@ -78,13 +78,13 @@ Result<FoliageInstance> MovedFoliageInstance(const FoliageInstance& before, cons
     // 손으로 정한 높이다.
     after.zOffset = 0.0f;
     // 바닥 번호는 before의 것이라 맞다.
-    auto valid = after.Validate(NumericLimits<usize>::Max());
+    auto valid = after.Validate(NumericLimits<usize>::Max(), NumericLimits<usize>::Max());
     return valid ? Out::Success(after) : Out::Failure(valid.Error());
 }
 
 } // namespace
 
-FoliageInstanceEdit::FoliageInstanceEdit(UniquePtr<State>&& state) noexcept
+FoliageInstanceEdit::FoliageInstanceEdit(UniquePtr<FoliageEditState>&& state) noexcept
     : state_(rocks::Move(state)) {
 }
 
@@ -102,7 +102,7 @@ FoliageInstanceEdit::Begin(World& world, FoliageChangeSink& sink,
         return Out::Failure(recording.Error());
     }
 
-    auto made = UniquePtr<State>::TryMake(FoliageAllocator(), world, sink);
+    auto made = UniquePtr<FoliageEditState>::TryMake(FoliageAllocator(), world, sink);
     if (!made) {
         return Out::Failure(made.Error());
     }
@@ -169,21 +169,10 @@ Result<bool> FoliageInstanceEdit::Finish(Array<FoliageKeyChange>& keys) noexcept
         return Out::Success(false);
     }
 
-    auto finished = state_->CrossCells();
-    if (finished) {
-        finished = keys.TryReserve(state_->targets.Size());
-    }
-
-    auto committed = finished ? state_->edits.Commit(state_->sink) : Out::Failure(finished.Error());
+    auto committed = state_->Commit(keys);
     if (!committed || !committed.Value()) {
         Cancel();
         return committed;
-    }
-
-    for (const State::Target& target : state_->targets) {
-        if (!(target.key == target.original)) {
-            (void)keys.TryPushBack(FoliageKeyChange{target.original, target.key});
-        }
     }
 
     state_.Reset();
@@ -197,19 +186,17 @@ void FoliageInstanceEdit::Cancel() noexcept {
     }
 }
 
-void FoliageInstanceEdit::State::Revert() noexcept {
+void FoliageEditState::Revert() noexcept {
     edits.Revert();
     if (!spawnedCells.IsEmpty()) {
         sink.Discard(world, spawnedCells.View());
     }
 }
 
-Result<usize> FoliageInstanceEdit::State::FindOrReadCell(ObjectHandle component) noexcept {
+Result<usize> FoliageEditState::FindOrReadCell(ObjectHandle component) noexcept {
     using Out = Result<usize>;
-    for (usize index = cells.Size(); index > 0; --index) {
-        if (cells[index - 1].component == component) {
-            return Out::Success(index - 1);
-        }
+    if (const usize* known = cellNumbers.Find(component)) {
+        return Out::Success(*known);
     }
 
     Cell cell;
@@ -242,10 +229,17 @@ Result<usize> FoliageInstanceEdit::State::FindOrReadCell(ObjectHandle component)
         copied = cells.TryPushBack(rocks::Move(cell));
     }
 
-    return copied ? Out::Success(cells.Size() - 1) : Out::Failure(copied.Error());
+    if (!copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    // 실패하면 이 편집을 시작하지 못하므로 cells에 남은 것은 상관없다.
+    const usize number = cells.Size() - 1;
+    auto added = cellNumbers.Insert(component, number);
+    return added ? Out::Success(number) : Out::Failure(added.Error());
 }
 
-Result<void> FoliageInstanceEdit::State::Collect(Span<const FoliageInstanceKey> wanted) noexcept {
+Result<void> FoliageEditState::Collect(Span<const FoliageInstanceKey> wanted) noexcept {
     for (const FoliageInstanceKey& key : wanted) {
         if (keys.Contains(key)) {
             continue;
@@ -297,6 +291,11 @@ Result<void> FoliageInstanceEdit::State::Collect(Span<const FoliageInstanceKey> 
         }
     }
 
+    SortTargets();
+    return Result<void>::Success();
+}
+
+void FoliageEditState::SortTargets() noexcept {
     algo::Sort(targets.View(), [](const Target& left, const Target& right) noexcept {
         if (left.cell != right.cell) {
             return left.cell < right.cell;
@@ -305,10 +304,30 @@ Result<void> FoliageInstanceEdit::State::Collect(Span<const FoliageInstanceKey> 
         return left.key.block != right.key.block ? left.key.block < right.key.block
                                                  : left.key.id < right.key.id;
     });
-    return Result<void>::Success();
 }
 
-FoliageInstanceEdit::State::Group FoliageInstanceEdit::State::GroupAt(usize first) const noexcept {
+Result<bool> FoliageEditState::Commit(Array<FoliageKeyChange>& changedKeys) noexcept {
+    using Out = Result<bool>;
+    auto finished = CrossCells();
+    if (finished) {
+        finished = changedKeys.TryReserve(targets.Size());
+    }
+
+    auto committed = finished ? edits.Commit(sink) : Out::Failure(finished.Error());
+    if (!committed || !committed.Value()) {
+        return committed;
+    }
+
+    for (const Target& target : targets) {
+        if (!target.isCopy && !(target.key == target.original)) {
+            (void)changedKeys.TryPushBack(FoliageKeyChange{target.original, target.key});
+        }
+    }
+
+    return committed;
+}
+
+FoliageEditState::Group FoliageEditState::GroupAt(usize first) const noexcept {
     Group group{first, first};
     while (group.last < targets.Size() && targets[group.last].cell == targets[first].cell &&
            targets[group.last].key.block == targets[first].key.block) {
@@ -318,7 +337,7 @@ FoliageInstanceEdit::State::Group FoliageInstanceEdit::State::GroupAt(usize firs
     return group;
 }
 
-Result<void> FoliageInstanceEdit::State::Move(const FoliageEditDelta& delta) noexcept {
+Result<void> FoliageEditState::Move(const FoliageEditDelta& delta) noexcept {
     using Out = Result<void>;
     auto rotation = delta.rotation.TryNormalize();
     if (!rotation || !delta.translation.IsFinite() || !IsFoliageScaleUsable(delta.scale)) {
@@ -345,45 +364,83 @@ Result<void> FoliageInstanceEdit::State::Move(const FoliageEditDelta& delta) noe
         (void)values.TryPushBack(moved.Value());
     }
 
-    for (usize index = 0; index < targets.Size(); ++index) {
-        Target& target = targets[index];
-        if (values[index] == target.now) {
-            continue;
-        }
-
-        if (auto set = edits.Set(target.key.cell, target.key.block, values[index]); !set) {
-            return set;
-        }
-
-        target.now = values[index];
+    if (auto set = SetAll(values.View()); !set) {
+        return set;
     }
 
     isChanged = hasRemoved || !unit.IsIdentity();
     return Out::Success();
 }
 
-TypeId FoliageInstanceEdit::State::ActorClassOf(const Group& group) noexcept {
+Result<void> FoliageEditState::SetGroup(const Group& group,
+                                        Span<const FoliageInstance> values) noexcept {
+    Array<FoliageInstance> changed(FoliageAllocator());
+    if (auto reserved = changed.TryReserve(group.last - group.first); !reserved) {
+        return reserved;
+    }
+
     for (usize index = group.first; index < group.last; ++index) {
-        const FoliageInstanceKey& key = targets[index].key;
-        auto entity = world.With<FoliageCellComponent>(
-            key.cell, [&key](const FoliageCellComponent& component) noexcept {
-                return component.FindActor(key.block, key.id);
-            });
-        const ObjectHandle actor =
-            entity ? ResolveFoliageActor(world, key.cell, entity.Value()) : ObjectHandle{};
-        if (actor.IsNull()) {
-            continue;
+        if (!(values[index] == targets[index].now)) {
+            (void)changed.TryPushBack(values[index]);
+        }
+    }
+
+    if (changed.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const FoliageInstanceKey& key = targets[group.first].key;
+    if (auto set = edits.Set(key.cell, key.block, changed.View()); !set) {
+        return set;
+    }
+
+    for (usize index = group.first; index < group.last; ++index) {
+        targets[index].now = values[index];
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FoliageEditState::SetAll(Span<const FoliageInstance> values) noexcept {
+    for (usize first = 0; first < targets.Size();) {
+        const Group group = GroupAt(first);
+        if (auto set = SetGroup(group, values); !set) {
+            return set;
         }
 
-        if (auto type = world.Objects().AcquireType(world.Access(), actor)) {
-            return type.Value().Id();
+        first = group.last;
+    }
+
+    return Result<void>::Success();
+}
+
+TypeId FoliageEditState::ActorClassOf(const Group& group) noexcept {
+    for (usize index = group.first; index < group.last; ++index) {
+        const TypeId found = ActorClassOf(targets[index].key);
+        if (!(found == TypeId{})) {
+            return found;
         }
     }
 
     return {};
 }
 
-Result<void> FoliageInstanceEdit::State::Duplicate() noexcept {
+TypeId FoliageEditState::ActorClassOf(const FoliageInstanceKey& key) noexcept {
+    auto entity = world.With<FoliageCellComponent>(
+        key.cell, [&key](const FoliageCellComponent& component) noexcept {
+            return component.FindActor(key.block, key.id);
+        });
+    const ObjectHandle actor =
+        entity ? ResolveFoliageActor(world, key.cell, entity.Value()) : ObjectHandle{};
+    if (actor.IsNull()) {
+        return {};
+    }
+
+    auto type = world.Objects().AcquireType(world.Access(), actor);
+    return type ? type.Value().Id() : TypeId{};
+}
+
+Result<void> FoliageEditState::Duplicate() noexcept {
     using Out = Result<void>;
     if (isDuplicated) {
         return Out::Failure(ErrorCode::InvalidArgument);
@@ -408,7 +465,10 @@ Result<void> FoliageInstanceEdit::State::Duplicate() noexcept {
         }
 
         for (usize index = group.first; index < group.last; ++index) {
-            (void)copies.TryPushBack(targets[index].before);
+            // 사본은 손으로 놓은 것이다. 볼륨을 다시 뿌려도 남는다.
+            FoliageInstance copy = targets[index].before;
+            copy.volume = FoliageInstance::NoVolume;
+            (void)copies.TryPushBack(copy);
         }
 
         const TypeId actorClass = ActorClassOf(group);
@@ -433,7 +493,7 @@ Result<void> FoliageInstanceEdit::State::Duplicate() noexcept {
     return Out::Success();
 }
 
-Result<void> FoliageInstanceEdit::State::Remove() noexcept {
+Result<void> FoliageEditState::Remove() noexcept {
     Array<uint32> ids(FoliageAllocator());
     for (usize first = 0; first < targets.Size();) {
         const Group group = GroupAt(first);

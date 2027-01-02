@@ -101,6 +101,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetReplication/Private/NetRpcRates.h",
         "Engine/Source/Runtime/NetReplication/Private/NetRpcWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetSendOrder.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetStateTextParts.h",
         "Engine/Source/Runtime/NetReplication/Private/NetStateWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTokenTable.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
@@ -174,6 +175,22 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/WorldText/Private/TextRenderPageMaterials.h",
         // 시험이 식생 타입의 에셋 hook을 모듈 로드 없이 건다(Foliage 8.8절 — EngineModular 링크).
         "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Cook/FoliageTypeHooks.h",
+        // 시험이 식생 칸·획·뿌리기의 계산을 에디터 없이 직접 돌린다(Foliage — EngineModular 링크).
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Cells/FoliageCellTable.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Edit/FoliageBaseMotion.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Placement/FoliageGroundAlign.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Spawn/FoliageRivalGrid.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Spawn/FoliageSpawnGrid.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Stroke/FoliageStrokeActors.h",
+        "Engine/Plugins/Runtime/Foliage/Source/FoliageTools/Private/Stroke/FoliageStrokeEdits.h",
+        // 시험이 나무의 성장과 몸통의 단계를 하나씩 직접 돌린다(PlantGraph — EngineModular 링크).
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantShaping.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantSubdividing.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Body/PlantThickness.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantBoxTree.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantGrowthState.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantLeafing.h",
+        "Engine/Plugins/Editor/PlantGraph/Source/PlantGraphTools/Private/Growth/PlantRandom.h",
         // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
@@ -548,6 +565,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlumeRender/Private/PlumeParticleFrameBuilder.h",
         // 시험이 World 등록부 에셋 찾기와 Ribbon 정점 다시 만들기를 직접 부른다(Plume PU6 — 10.21절, EngineModular 링크).
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetLookup.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetMeshInfo.h",
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRibbonVertexUpdate.h",
         "Engine/Source/Runtime/Renderer/Private/RendererVirtualShadowDraws.h",
         "Engine/Source/Runtime/TextLayoutBackend/Private/TextLibraries.h",

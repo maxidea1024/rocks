@@ -895,7 +895,7 @@ private:
     Result<void> PushUnstoredElements() noexcept;
     // 요소 상자를 dirty 영역으로 쌓는다(받는 종류만 — 경계 volume은 경계 비교, agent 높이 포함은
     // UseAgentHeight 표지).
-    // appeared는 색인에 없던 요소가 처음 들어왔는지다.
+    // appeared는 없던 내용이 처음 들어왔는지다(색인에 없었거나, 메시를 읽기 전이라 비어 있었다).
     void PushElementDirty(const navigation::NavIndexedElement& element, ObjectHandle handle,
                           const navigation::NavNoticeOrigin& origin,
                           bool appeared = false) noexcept;

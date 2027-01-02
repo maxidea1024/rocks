@@ -36,13 +36,12 @@ Result<void> DescribeAsset(FoliagePaletteItem& item, editor::EditorAssetSession*
     item.isDirty = package != nullptr && package->dirty;
     if (entry != nullptr) {
         item.assetClass = entry->type;
-        return item.name.TryAssign(FoliageAssetName(entry->path.View()));
+    } else {
+        // 아직 저장하지 않은 에셋은 색인에 없다.
+        item.isBroken |= package == nullptr;
     }
 
-    // 아직 저장하지 않은 에셋은 색인에 없다.
-    item.isBroken |= package == nullptr;
-    return package != nullptr ? item.name.TryAssign(FoliageAssetName(package->logicalPath.View()))
-                              : Result<void>::Success();
+    return item.name.TryAssign(FindFoliageAssetName(assets, item.type));
 }
 
 } // namespace
@@ -64,11 +63,12 @@ Result<void> FoliagePaletteItems::Update(const FoliageToolTypes& types,
     usize stale = 0;
     for (usize index = 0; index < types.Count(); ++index) {
         const FoliageToolType& type = types.At(index);
-        placed += type.placed;
+        placed += type.placed - type.grown;
         stale += type.staleActors > 0 ? 1 : 0;
         FoliagePaletteItem item;
         item.type = type.type.asset;
-        item.placed = type.placed;
+        item.placed = type.placed - type.grown;
+        item.grown = type.grown;
         item.staleActors = type.staleActors;
         item.isEnabled = type.isEnabled;
         item.isActor = type.isActor;

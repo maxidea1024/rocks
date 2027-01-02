@@ -107,10 +107,11 @@ NetConnectionBedDesc LaneDesc() noexcept {
 // 세 방식이 같은 패킷을 같은 때에 보내고 받는다. 키가 난수라 봉인하기 앞의 것을 견준다.
 TEST(NetReceiveMode_EveryModeGivesTheSameResult) {
     constexpr uint32 ClientCount = 6;
-    constexpr const NetStat* Totals[] = {&StatSocketRecvDatagrams, &StatSocketRecvBytes,
-                                         &StatSocketSentDatagrams, &StatSocketSentBytes,
-                                         &StatSocketUnknownIndex,  &StatSocketUnknownType,
-                                         &StatCryptoOpenFailed,    &StatCryptoReplayRejected};
+    // 다른 모듈의 변수라 Modular에서는 주소가 상수식이 아니다.
+    const NetStat* const Totals[] = {&StatSocketRecvDatagrams, &StatSocketRecvBytes,
+                                     &StatSocketSentDatagrams, &StatSocketSentBytes,
+                                     &StatSocketUnknownIndex,  &StatSocketUnknownType,
+                                     &StatCryptoOpenFailed,    &StatCryptoReplayRejected};
     uint64 expected = 0;
     // 넷째는 한 tick에 오는 것보다 작은 줄을 거듭 채운다.
     constexpr struct {

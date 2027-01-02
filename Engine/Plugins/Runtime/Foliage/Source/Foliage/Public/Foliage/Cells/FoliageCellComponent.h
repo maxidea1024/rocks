@@ -16,6 +16,7 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <World/SceneComponent.h>
+#include <World/SoftEntityId.h>
 
 namespace rocks {
 
@@ -87,6 +88,12 @@ public:
         return bases_.View();
     }
 
+    // 이 칸에 식생을 심은 볼륨(FoliageVolume)이다. FoliageInstance::volume이 이 번호다. 지운 볼륨의
+    // 줄은 비어 있다. 칸 액터의 Level을 기준으로 푼다(World::Resolve).
+    Span<const SoftEntityId> Volumes() const noexcept {
+        return volumes_.View();
+    }
+
     // 타입마다의 인스턴스다. 등록된 컴포넌트에서는 Types()와 수가 같다.
     Span<const FoliageEditBlock> Blocks() const noexcept {
         return blocks_.View();
@@ -101,9 +108,24 @@ public:
     // 실패.
     Result<uint32> FindOrAddBase(const FoliageBaseRef& base) noexcept;
 
-    // 바닥의 저장된 변환을 바꾼다. 그 바닥의 인스턴스를 새 변환에 맞춰 옮긴 뒤 부른다. 오류: base가
-    // 표 밖 InvalidArgument.
-    Result<void> SetBaseTransform(uint32 base, const Transform& worldTransform) noexcept;
+    // 바닥 base의 줄을 value로 바꾼다. 번호는 그대로다. 바닥이 움직였으면 그 바닥의 인스턴스도 새
+    // 변환에 맞춰 옮긴다. value.component가 비어 있으면 지워진 바닥이다: 그 번호는 다시 쓰지 않고
+    // FoliageCellEditData::RemoveUnused가 뺀다. 오류(그대로다): base가 표 밖 InvalidArgument, 할당
+    // 실패.
+    Result<void> SetBase(uint32 base, const FoliageBaseRef& value) noexcept;
+
+    // volume의 번호다. 없으면 끝에 더한다. 오류: 빈 참조 InvalidArgument, 할당 실패.
+    Result<uint32> FindOrAddVolume(const SoftEntityId& volume) noexcept;
+
+    // 볼륨 volume의 줄을 value로 바꾼다. 번호는 그대로다. value가 비어 있으면 지워진 볼륨이다: 그
+    // 번호는 다시 쓰지 않고 FoliageCellEditData::RemoveUnused가 뺀다. BasesRevision은 바꾸지
+    // 않는다. 오류(그대로다): volume이 표 밖 InvalidArgument, 할당 실패.
+    Result<void> SetVolume(uint32 volume, const SoftEntityId& value) noexcept;
+
+    // 바닥의 표가 바뀔 때마다 커지는 수다. BlockRevision과 같은 규칙이다. 표가 빈 채면 0이다.
+    uint64 BasesRevision() const noexcept {
+        return basesRevision_;
+    }
 
     // 묶음 끝에 인스턴스를 더하고 새 식생 번호를 ids 끝에 차례로 붙인다. instances의 id는 보지
     // 않는다. 오류: block이 표 밖이거나 FoliageInstance::Validate가 거부함 InvalidArgument, 식생
@@ -160,8 +182,8 @@ public:
     // TryWrite의 오류.
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
 
-    // 읽기: 타입과 바닥 표가 이미 채워진 뒤에 불린다. 오류(묶음을 비운다): 타입이 있는데 0 byte
-    // CorruptData, TryRead의 오류.
+    // 읽기: 타입, 바닥, 볼륨 표가 이미 채워진 뒤에 불린다. 오류(묶음을 비운다): 타입이 있는데 0
+    // byte CorruptData, TryRead의 오류.
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
 #endif
 
@@ -201,6 +223,7 @@ private:
     usize LowerActor(uint32 block, uint32 id) const noexcept;
 
     void MarkActorsChanged() noexcept;
+    void MarkBasesChanged() noexcept;
 #endif
 
     ROCKS_PROPERTY(Name = "types") Array<SoftObjectRef<FoliageType>> types_;
@@ -208,6 +231,7 @@ private:
 #if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(EditorOnly, Name = "bases") Array<FoliageBaseRef> bases_;
     ROCKS_PROPERTY(EditorOnly, Name = "actors") Array<FoliageActorRef> actors_;
+    ROCKS_PROPERTY(EditorOnly, Name = "volumes") Array<SoftEntityId> volumes_;
 #endif
 
     ROCKS_NATIVE() Array<FoliageEditBlock> blocks_;
@@ -216,6 +240,7 @@ private:
     ROCKS_NATIVE() Array<FoliageRemovedInstances> removed_;
     // 저장하지 않는다. 자리는 모든 빌드에 있다.
     ROCKS_NATIVE() uint64 actorsRevision_ = 0;
+    ROCKS_NATIVE() uint64 basesRevision_ = 0;
 };
 
 } // namespace rocks

@@ -76,11 +76,17 @@ void NavigationWorldSubsystem::QueueInstances(PrimitiveComponent& primitive,
     navigation::NavDynamicState& state = *dynamic_;
     const ObjectHandle handle = primitive.Handle();
     navigation::NavPendingInstances* pending = state.instancePending.Find(handle);
-    if (pending == nullptr && BuildsFromSurfaces() && state.index.Find(handle) == nullptr &&
-        navigation::ClassifyElement(primitive) == NavKind::Geometry) {
-        // 저장한 표면에서 지으므로 형상을 모으지 않는다(14.6절).
-        NoteIgnoredGeometry(primitive, origin);
-        return;
+    if (pending == nullptr && BuildsFromSurfaces() && state.index.Find(handle) == nullptr) {
+        // 저장한 표면에서 지으므로 형상을 모으지 않는다(14.6절). 아직 관여하지 않는 것은 뺄 것도
+        // 없다.
+        const NavKind kind = navigation::ClassifyElement(primitive);
+        if (kind == NavKind::Geometry) {
+            NoteIgnoredGeometry(primitive, origin);
+        }
+
+        if (kind == NavKind::Geometry || kind == NavKind::None) {
+            return;
+        }
     }
 
     if (pending == nullptr) {

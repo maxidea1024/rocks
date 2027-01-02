@@ -62,13 +62,23 @@ bool FoliageCellEditData::IsEmpty() const noexcept {
 
 usize FoliageCellEditData::ByteSize() const noexcept {
     usize size = types.Size() * sizeof(SoftObjectRef<FoliageType>) +
-                 bases.Size() * sizeof(FoliageBaseRef) + actors.Size() * sizeof(FoliageActorRef) +
-                 blocks.Size() * sizeof(FoliageEditBlock);
+                 bases.Size() * sizeof(FoliageBaseRef) + volumes.Size() * sizeof(SoftEntityId) +
+                 actors.Size() * sizeof(FoliageActorRef) + blocks.Size() * sizeof(FoliageEditBlock);
     for (const FoliageEditBlock& block : blocks) {
         size += block.instances.Size() * sizeof(FoliageInstance);
     }
 
     return size;
+}
+
+void FoliageCellEditData::ForgetVolumes(Span<const bool> isGone) noexcept {
+    for (FoliageEditBlock& block : blocks) {
+        for (FoliageInstance& instance : block.instances) {
+            if (instance.volume < isGone.Size() && isGone[instance.volume]) {
+                instance.volume = FoliageInstance::NoVolume;
+            }
+        }
+    }
 }
 
 Result<usize> FoliageCellEditData::RemoveUnused() noexcept {
@@ -80,11 +90,16 @@ Result<usize> FoliageCellEditData::RemoveUnused() noexcept {
     // 옛 번호 → 새 번호다. 실패할 수 있는 일은 여기까지다.
     Array<uint32> blockNumbers(FoliageAllocator());
     Array<uint32> baseNumbers(FoliageAllocator());
+    Array<uint32> volumeNumbers(FoliageAllocator());
     if (auto reset = ResetFoliageNumbers(blockNumbers, blocks.Size()); !reset) {
         return Out::Failure(reset.Error());
     }
 
     if (auto reset = ResetFoliageNumbers(baseNumbers, bases.Size()); !reset) {
+        return Out::Failure(reset.Error());
+    }
+
+    if (auto reset = ResetFoliageNumbers(volumeNumbers, volumes.Size()); !reset) {
         return Out::Failure(reset.Error());
     }
 
@@ -94,15 +109,24 @@ Result<usize> FoliageCellEditData::RemoveUnused() noexcept {
             if (instance.base < baseNumbers.Size()) {
                 baseNumbers[instance.base] = 0;
             }
+
+            if (instance.volume < volumeNumbers.Size()) {
+                volumeNumbers[instance.volume] = 0;
+            }
         }
     }
 
     const usize removedBases = CompactFoliageRows(bases, baseNumbers);
-    if (removedBases != 0) {
+    const usize removedVolumes = CompactFoliageRows(volumes, volumeNumbers);
+    if (removedBases != 0 || removedVolumes != 0) {
         for (FoliageEditBlock& block : blocks) {
             for (FoliageInstance& instance : block.instances) {
                 if (instance.base < baseNumbers.Size()) {
                     instance.base = baseNumbers[instance.base];
+                }
+
+                if (instance.volume < volumeNumbers.Size()) {
+                    instance.volume = volumeNumbers[instance.volume];
                 }
             }
         }
@@ -128,7 +152,7 @@ Result<usize> FoliageCellEditData::RemoveUnused() noexcept {
     }
 
     (void)actors.TryRemoveAt(kept, actors.Size() - kept);
-    return Out::Success(removedTypes + removedBases);
+    return Out::Success(removedTypes + removedBases + removedVolumes);
 }
 
 } // namespace rocks

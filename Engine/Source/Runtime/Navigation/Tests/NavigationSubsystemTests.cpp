@@ -1705,8 +1705,6 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
     REQUIRE(!bridge.IsNull());
     REQUIRE(fixture.AddVolume());
-    const ObjectHandle box = fixture.AddBox(Vec3d(-PathEndX, 0.0, 50.0), ObstacleHalf);
-    REQUIRE(!box.IsNull());
     REQUIRE(world.BeginPlay());
     NavigationWorldSubsystem* navigation = fixture.Navigation();
     REQUIRE(navigation != nullptr);
@@ -1722,6 +1720,9 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     CHECK(!Crosses(*navigation));
     (void)logs.Pump();
     CHECK(counter.notices == 1u);
+    // 지은 뒤에 놓았으므로 형상은 표면에 없다. 장애물로 바꾸면 바닥에 칠한다.
+    const ObjectHandle box = fixture.AddBox(Vec3d(-PathEndX, 0.0, 50.0), ObstacleHalf);
+    REQUIRE(!box.IsNull());
     TileRebuilds rebuilds;
     REQUIRE(world.With<BoxComponent>(
         box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(true); }));

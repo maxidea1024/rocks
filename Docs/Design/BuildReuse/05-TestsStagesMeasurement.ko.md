@@ -11,7 +11,7 @@
 | T1 key·검증 | T1-1 정규화: 루트·출력 폴더 접두만 바뀌고 `C:\work\rocks2` 같은 접두 겹침, 대소문자, `/I`·`/FI`·`-I` 다음 인자·`-fmacro-prefix-map` 안 경로가 맞게 바뀐다. 루트만 다른 두 계획의 1차 key가 같다. ISPC stage 상대 실행과 무관하다. T1-2 인자 하나만 달라도 miss: `-ffp-contract=off` 제거, `/O2`↔`/Od`, `/MD`↔`/MDd`, `ROCKS_WITH_EDITOR_DATA` 값, 정의 헤더의 `JPH_ENABLE_ASSERTS` 한 줄, 서드파티 `platformDefines`(`ASTCENC_SSE=20`↔`41`), ISPC 판·digest·고정 인자. T1-3 리플렉션 생성 소스·생성 헤더 byte 하나 변경 → miss(입력·의존 기록 두 경로 각각). T1-4 정밀 include 검증(지역 증분의 시험은 10.7절): 앞선 탐색 디렉터리에 같은 이름 생성 → miss, include 스택 디렉터리에 같은 이름 생성 → miss, 대소문자만 다른 이름 생성(Windows) → miss, `.def`·확장자 없는 파일·`.cpp`를 include한 TU에서 같은 이름 생성 → miss, 연 적 없는 헤더 추가 → hit, 연 헤더 삭제 → miss, `__has_include` 대상 생성·삭제 → miss, 매크로 `__has_include`·`__has_include_next`·`#include_next`·`#embed`·`__has_embed`·설명할 수 없는 경로(junction 경유) → 이름 목록 방식. T1-5 지역 증분이 같은 규칙: Core/Public에 무관한 헤더를 더해도 무변경 TU가 다시 컴파일되지 않는다. T1-6 같은 입력으로 PCH를 다시 실행하면 `.pch` byte가 같다(다르면 원인을 기록하고, 소비 key를 PCH 입력 key로 둔 이 설계가 그 영향을 막는지 확인). T1-7 PCH와 탐색 목록이 다른 소비 TU는 저장소를 쓰지 않는다 |
 | T2 결정성 | 실제 툴체인으로 두 임시 루트(긴 이름·비 ASCII 포함)에서 같은 소스 묶음(단독 TU, **PCH 소비 TU, 묶음 TU** 포함)을 컴파일해 object byte가 같다(Debug·Development·Release·Asan·Coverage, Windows. macOS·Android는 그 기계에서). 통과한 구성만 경로 독립이다. T2-2 `__FILE__`이 지금과 같다(소스), 생성 헤더는 `out\Generated\…`. T2-3 여러 prefix map이 함께 맞을 때의 우선순위. T2-4 다른 루트의 object를 링크한 PDB에 링크한 쪽 절대 경로가 있다. T2-5 Coverage: `-fcoverage-compilation-dir=.`로 만든 결과를 llvm-cov가 작업 사본 루트에서 푼다 |
 | T3 저장소 | 2단 조회(후보 여럿 중 맞는 것, 모두 틀림), 게시·hit 왕복, 같은 후보 동시 게시(두 자식 프로세스 gate — 하나만 남고 둘 다 성공, 진 쪽이 사용 시각을 갱신), blob만 있고 항목 없음, 항목만 있고 blob 없음(항목 삭제·miss), 항목 손상(본문 해시·JSON·echo·크기 각각), blob 손상(byte 하나·잘림) → 삭제·miss, 읽는 중 정리 삭제(gate), 정리 대 게시(gate), 후보 상한, 증분 정리(한 번에 shard 하나, 다음 shard 번호 기록, 256번에 한 바퀴), 크기 상한·사용 시각 순·같은 시각이면 이름 순(주입 시계), 잠금을 다른 프로세스가 쥠 → 기다리지 않고 건너뜀, 읽기 전용 루트(조회만), 디스크 가득·권한 오류 주입 → miss·빌드 성공, 연속 IO 오류 → 저장소 끔, 꺼짐·읽기 전용 설정, stdout 정규화 왕복 |
-| T4 통합 | 가짜 컴파일러(입력을 출력으로 베끼는 시험 도구)로: 작업 사본 A 빌드 → B 빌드가 모두 restored, B의 지역 기록으로 다음 빌드 hit, B에서 헤더 수정 → 그 TU만 실행, 저장소 off면 지금과 같은 결과, 빌드 증거의 원본 안정 검사 유지. 게시는 빌드 끝에만 일어나고, 빌드 중 의존 헤더를 바꾼(hook) 빌드는 아무것도 게시하지 않는다. 게시 직전 의존 재해시가 다른 action은 게시하지 않는다. 메타 결과 공유(SCS5): A의 메타 단계 뒤 B의 메타 단계가 MetaCompiler를 띄우지 않는다 |
+| T4 통합 | T4-0 깨끗한 빌드와 견줌: 다른 입력으로 만든 결과가 든 저장소를 두고 지은 작업 사본의 object가 저장소 없이 지은 사본과 byte까지 같다(바뀐 것 없음, 헤더만, 생성 헤더만, PCH 헤더만, 컴파일러 정체, 툴체인 파일 내용). SDK 판과 `INCLUDE`, SDK 헤더의 내용이 바뀌면 모두 컴파일하고, 컴파일러가 읽지 않는 환경 변수는 상관없다. 작업 사본의 경로가 글자로 든 object는 넣지 않는다. 가짜 컴파일러(입력을 출력으로 베끼는 시험 도구)로: 작업 사본 A 빌드 → B 빌드가 모두 restored, B의 지역 기록으로 다음 빌드 hit, B에서 헤더 수정 → 그 TU만 실행, 저장소 off면 지금과 같은 결과, 빌드 증거의 원본 안정 검사 유지. 게시는 빌드 끝에만 일어나고, 빌드 중 의존 헤더를 바꾼(hook) 빌드는 아무것도 게시하지 않는다. 게시 직전 의존 재해시가 다른 action은 게시하지 않는다. 메타 결과 공유(SCS5): A의 메타 단계 뒤 B의 메타 단계가 MetaCompiler를 띄우지 않는다 |
 
 - 시험 위치: 판정·메모·저장소 단위 시험은 `Programs/Rocks.Build.Tests`, MetaCompiler 의존 기록(T6)은 `Programs/Rocks.ToolTests`(meta), 메타 증분(T5)과 실제 툴체인 결정성 시험(T2)은 `Programs/Rocks.Build.IntegrationTests`.
 
@@ -27,10 +27,10 @@
 | SCS1 | 정밀 include 검증([10장](10-IncludeCheck.ko.md)): native key에서 헤더 이름 목록을 빼고 새로 생긴 경쟁 파일과 `__has_include` 답을 본다. shadow로 먼저 넣고, 불일치 0을 확인한 뒤 켰다(2027-01-01). 옛 기록은 다시 컴파일하지 않고 이전한다. 출력 없는 기록 정리. 메타 쪽은 native를 켠 뒤에 한다 | `ActionGraph.cs`(Key), `IncludeInventory.cs`, `IncludeCheck.cs`, `IncrementalStore.cs`, `Executor.cs`, UnityBuildPch 4.1절 개정 |
 | MI3 | 의존 DAG 병렬(2.9절) | `MetadataRunner.cs` |
 | MI4 | MI0 결과에 따라 MetaCompiler 고정 비용 | `Rocks.MetaCompiler/CompilerDriver.cs` |
-| SCS2 | 경로 독립 object(3.4.1절)와 object 이름 변경 — 한 병합으로 묶는다 | `ActionGraph.cs`(`TargetCompileArguments`·`ObjectOf`·link), `Pch.cs`, `BuildInfo.cs`, `ProjectFiles/IntelliSenseArguments.cs`, `CompilationDatabase.cs` |
-| SCS3 | 저장소 본체: 배치·1차 key 정규화·항목 형식·blob·게시·조회·증분 정리·hook | `Programs/Rocks.Build/CompileStore/`(`StoreLayout`·`StoreKey`·`StoreEntry`·`StoreBlobs`·`StoreCollect` — 클래스당 파일) |
-| SCS4 | native 연결: 판정 순서, 복원, 빌드 끝 게시 대기 목록, 보고·요약 줄, 설정, CI 작업 흐름의 `ROCKS_COMPILE_STORE=off` | `NativeBuildEngine.cs`, `Executor.cs`, `NativeBuildModels.cs`(보고), `Rocks.Build.Cli/Program.cs`, `.github/workflows/foundation.yml` |
-| SCS5 | 메타 결과 공유(3.7절), 도구 경로 독립 빌드(`PathMap`·`ContinuousIntegrationBuild`) | `MetadataRunner.cs`, `ShaderParameterRunner.cs`, `Programs/Directory.Build.props` |
+| SCS2(구현) | 경로 독립 object(3.4.1절)와 object·PCH 이름 변경 — 한 병합으로 묶는다 | `ActionGraph.cs`(`TargetCompileArguments`·`ObjectOf`·link), `Pch.cs`, `BuildInfo.cs`, `ProjectFiles/IntelliSenseArguments.cs`, `CompilationDatabase.cs` |
+| SCS3(구현) | 저장소 본체: 배치·1차 key 정규화·항목 형식·blob·게시·조회·증분 정리·hook | `Programs/Rocks.Build/CompileStore/`(`StoreLayout`·`StoreEntry`·`SharedCompileStore`·`StoreCollector`·`CompileStoreSession` — 클래스당 파일) |
+| SCS4(구현) | native 연결: 판정 순서, 복원, 빌드 끝 게시 대기 목록, 보고·요약 줄, 설정, CI 작업 흐름의 `ROCKS_COMPILE_STORE=off` | `NativeBuildEngine.cs`, `Executor.cs`, `NativeBuildModels.cs`(보고), `Rocks.Build.Cli/Program.cs`, `.github/workflows/foundation.yml` |
+| SCS5(구현) | 메타 결과 공유(3.7절), 도구 경로 독립 빌드(`PathMap`, commit 번호 빼기) | `MetadataResultStore.cs`, `MetadataRunner.cs`, `MetadataSession.cs`, `Programs/Directory.Build.props` |
 | SCS6 | 구성·플랫폼별 결정성 확인(T2)과 경로 독립 목록 확장, 끝 측정(5.3절)과 문서 개정 | `NativeCompileProfile.cs`·시험·문서 |
 
 ### 5.3 측정
@@ -46,3 +46,36 @@
 7. S3: 새 작업 사본(C 뒤 하루치 origin)에서 Commandlet Debug. 1.7절의 34%(지금 include 규칙)·67%(상한)와 비교한다.
 8. S4: S3 작업 사본에서 UIDemo 뒤 Sandbox. 1.7절의 46%와 비교한다.
 9. S5: S3 작업 사본에 Core/Public 헤더 하나를 더하는 commit을 만들고 다시 빌드. SCS1 전에는 거의 전부, 뒤에는 0에 가깝게 실행되어야 한다.
+
+#### 5.3.1 PoseBench 실측(2027-01-02 00:44–00:57, SCS4까지, 메타 공유 전)
+
+i9-12900K, Debug, 작업 4개, `--header-checks off`. 다른 작업이 CPU를 45–65% 쓰고 있었으므로 벽시계는 어림값이다. 두 작업 사본은 같은 commit이다.
+
+| 빌드 | 실행 | 받음 | native 액션 | 전체 |
+|---|---|---|---|---|
+| 첫 작업 사본, 빈 저장소 | 432 | 0 | 259초 | 360초 |
+| 둘째 작업 사본, 빈 출력 | 51 | 381 | 15초 | 91초 |
+| 둘째, 변경 없음 | 0 | 0 | 0초 | 28초 |
+| 둘째, 빈 출력, `verify` | 432 | 0(견줌 381, 다름 0) | 223초 | 269초 |
+
+- 컴파일 381개를 모두 받았다. 실행한 51개는 archive 47, PCH 2, link 1, BuildInfo 1이다.
+- 저장소는 335 MiB(항목 381개 3.4 MiB)다. 게시에 4초가 들었다.
+- 둘째 작업 사본에 남은 시간의 가장 큰 몫은 메타 단계 39초였다. SCS5가 줄이려는 부분이다.
+
+#### 5.3.2 PoseBench 실측(2027-01-02 09:43–09:55, 메타 공유까지)
+
+같은 컴퓨터와 설정이고 우선순위는 보통보다 낮다. 트렁크 `a3ad440a63`을 합친 `8616aec7cf`를 두 작업 사본에서 지었다. 다른 네이티브 빌드와 겹쳐 CPU 사용률이 25–83%로 흔들렸으므로 벽시계 대신 CPU 시간(빌드가 띄운 프로세스 전부의 합)과 수로 판단한다.
+
+| 빌드 | 실행 | 받음 | 메타 모듈 21개 | CPU 시간 | 벽시계 | 저장소 |
+|---|---|---|---|---|---|---|
+| 첫 작업 사본, 빈 저장소 | 433 | 0 | 만듦 | 365초 | 163초 | 340 MiB |
+| 둘째 작업 사본, 빈 출력 | 51 | 382 | 모두 받음 | 46초 | 89초 | 340 MiB |
+| 둘째, 변경 없음 | 0 | 0 | 건너뜀 | 22초 | 63초 | 340 MiB |
+| 둘째, `BoneHierarchy.h`에 주석 한 줄 | 23(컴파일 18) | 0 | 1개 만듦 | 77초 | 102초 | 357 MiB |
+| 둘째, 그 줄을 되돌림 | 5 | 18 | 1개 받음 | 21초 | 29초 | 357 MiB |
+| 둘째, 빈 출력, `verify` | 433 | 0(견줌 382, 다름 0) | 만듦 | 419초 | 217초 | 357 MiB |
+
+- 컴파일 382개를 모두 받았다. 실행한 51개는 archive, PCH, link, BuildInfo다. 두 작업 사본의 object 383개는 byte까지 같다(하나는 저장소를 쓰지 않는 BuildInfo다).
+- 저장소에 든 blob 408개에 두 작업 사본의 경로가 글자로 든 것은 없다.
+- **크기**: 이 타깃의 전체 빌드 하나가 340 MiB이고, 중간 헤더 하나를 고친 빌드가 17 MiB를 더했다. 이 컴퓨터에 남은 EngineTests Debug의 object는 4,100개 남짓에 5.5 GiB다. 그때의 한도 32 GiB는 널리 쓰는 헤더가 다른 EngineTests Debug 대여섯 벌이면 차서 100 GiB로 올렸다(BR50).
+- EngineTests의 적중률은 아직 재지 않았다.

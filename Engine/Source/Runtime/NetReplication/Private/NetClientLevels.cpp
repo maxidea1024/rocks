@@ -265,7 +265,7 @@ void NetClientLevels::SendReports(NetMessageSender& sender, bool settled) noexce
         writer.PatchBits(readyAt, ready ? 1 : 0, 1);
         writer.PatchBits(countAt, count, NetLevelItemCountBits);
         writer.AlignToByte();
-        if (!sender.TrySendMessage(writer.View())) {
+        if (!sender.TrySendMessage(writer.View(), {})) {
             return;
         }
 

@@ -2725,7 +2725,9 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
     }
 
     if (element.bounds.IsValid()) {
-        PushElementDirty(element, handle, origin, !indexed);
+        // 메시를 읽기 전에 빈 채로 색인에 든 형상은, 읽힌 때가 처음 들어오는 때다.
+        const bool appeared = element.hasContent && !(indexed && previous.hasContent);
+        PushElementDirty(element, handle, origin, appeared);
     }
 }
 

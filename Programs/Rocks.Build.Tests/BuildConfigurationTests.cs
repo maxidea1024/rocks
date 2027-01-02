@@ -87,7 +87,8 @@ internal static class BuildConfigurationTests
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.RootDirectory)) + Path.DirectorySeparatorChar + "=";
         foreach (var compile in ActionGraph.Create(request).Actions.Where(action => action.Kind == "Compile"))
         {
-            Check(compile.Arguments.Count(argument => argument.Contains("prefix-map", StringComparison.Ordinal)) == 1 &&
+            // Windows는 출력 폴더의 매크로 매핑과 디버그 정보 매핑을 더 받는다(WorkspaceIndependenceTests가 결과를 본다).
+            Check(compile.Arguments.Count(argument => argument.Contains("prefix-map", StringComparison.Ordinal)) == (windows ? 3 : 1) &&
                   compile.Arguments.Contains(prefixMap), $"{compile.Id}: expected {prefixMap}");
         }
 

@@ -25,7 +25,7 @@ struct FoliageCellSwap {
 
 // 식생 정리에서 할 일이다(Docs/Design/Foliage 11.6절 — 명령 Foliage: Clean Up). 하는 쪽은 swaps의
 // 칸을 SwapFoliageCell로 맞바꾸고, 그다음 emptyActors를 지운다. 되돌리기는 거꾸로 하며 swaps를 같은
-// 함수로 다시 맞바꾼다. 묶음과 바닥의 번호가 바뀌므로 고른 식생의 집합은 비운다.
+// 함수로 다시 맞바꾼다. 묶음, 바닥, 볼륨의 번호가 바뀌므로 고른 식생의 집합은 비운다.
 struct FoliageCleanup {
     bool IsEmpty() const noexcept {
         return swaps.IsEmpty() && emptyActors.IsEmpty();
@@ -37,12 +37,13 @@ struct FoliageCleanup {
     Array<FoliageCellSwap> swaps{FoliageAllocator()};
     // 식생이 하나도 없는 칸 Actor다.
     Array<ObjectHandle> emptyActors{FoliageAllocator()};
-    // 뺀 종류와 바닥의 줄 수다.
+    // 뺀 종류, 바닥, 볼륨의 줄 수다.
     usize removedRows = 0;
 };
 
 // 고칠 수 있는 레벨의 칸을 모두 보고 할 일을 만든다. 아무것도 바꾸지 않는다. 획이 열려 있을 때
-// 부르지 않는다. 오류: World에 식생이 없음 DependencyFailed, 할당 실패.
+// 부르지 않는다. 없어진 볼륨이 심은 식생은 손으로 놓은 것으로 바꾼다. 오류: World에 식생이 없음
+// DependencyFailed, 할당 실패.
 //
 // 사용 예:
 //   auto cleanup = PlanFoliageCleanup(world, sink);

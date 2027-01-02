@@ -5,10 +5,12 @@
 
 #include "Assets/FoliageAssetRegistration.h"
 #include "Details/FoliageTypeLayouts.h"
+#include "Details/FoliageVolumeLayout.h"
 #include "FoliageEditorLog.h"
 #include "FoliageEditorWorldService.h"
 #include "Mode/FoliageEditCommands.h"
 #include "Mode/FoliageEditorMode.h"
+#include "Volumes/FoliageVolumeCommands.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -89,6 +91,23 @@ public:
             return registered;
         }
 
+        if (auto registered = volumeLayout_.Register(inspector->ClassLayouts(), service_);
+            !registered) {
+            Log::Error(LogFoliageEditor,
+                       "The foliage volume details could not be registered: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
+        if (auto registered = volumeCommands_.Register(shell->Extensions(), shell->Commands(),
+                                                       commandSet_, service_, context.Lease());
+            !registered) {
+            Log::Error(LogFoliageEditor,
+                       "The foliage volume commands could not be registered: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
         auto serviceToken = service_.Register(shell->WorldServices(), context.Lease());
         if (!serviceToken) {
             Log::Error(LogFoliageEditor,
@@ -112,6 +131,8 @@ public:
     void Shutdown() noexcept override {
         // 모드가 서비스와 명령을 쓴다.
         modeToken_.Reset();
+        volumeCommands_.Release();
+        volumeLayout_.Release();
         layouts_.Release();
         serviceToken_.Reset();
         assets_.Release();
@@ -141,6 +162,8 @@ private:
     FoliageAssetRegistration assets_;
     FoliageEditorWorldService service_;
     FoliageTypeLayouts layouts_;
+    FoliageVolumeLayout volumeLayout_;
+    FoliageVolumeCommands volumeCommands_;
     editor::EditorWorldServiceToken serviceToken_;
     editor::EditorModeToken modeToken_;
 };

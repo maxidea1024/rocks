@@ -22,7 +22,9 @@ struct LoadServing {
 
 Result<void> ServeNetLoad(ModuleLoader& modules, const NetLoadDesc& desc,
                           const NetLoadServeDesc& serve) noexcept {
-    if (!NetLoadField::IsValid(desc) || !IsServableScene(desc.scene) || !serve.address.IsIp()) {
+    const bool hasConditions = desc.roundTripMs != 0 || desc.lossPercent != 0;
+    if (!NetLoadField::IsValid(desc) || !IsServableScene(desc.scene) || !serve.address.IsIp() ||
+        hasConditions) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

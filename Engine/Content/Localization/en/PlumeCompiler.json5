@@ -236,9 +236,21 @@
       "source": "Variable {Name} is in a namespace that isn't valid for reading",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.InvalidSimStageLoop": {
+      "source": "Simulation stage loop starting at {Name} is invalid: {Detail}",
+      "note": "Plume compile message. Name is the first stage name of the loop; Detail is the reason in English."
+    },
     "Plume.Compile.InvalidWriteNamespace": {
       "source": "Variable {Name} is in a namespace that isn't valid for writing in this stage; the write is ignored",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.IterationPortMissing": {
+      "source": "Simulation stage {Name} iterates over a data port, but no data port is bound",
+      "note": "Plume compile message. Name is the simulation stage name."
+    },
+    "Plume.Compile.IterationPortUnsupported": {
+      "source": "Data port {Name} can't be iterated by a simulation stage",
+      "note": "Plume compile message. Name is the data port parameter name."
     },
     "Plume.Compile.LerpPositions": {
       "source": "The Lerp operation can only lerp between two positions, not between a position and another type."
@@ -262,9 +274,25 @@
     "Plume.Compile.OutputTagNotConstant": {
       "source": "Output Compile Tag must be connected to a constant or a uniform variable to work! Ignoring the compile tag."
     },
+    "Plume.Compile.ParameterCollectionNotFound": {
+      "source": "Parameter {Name} can't be read from a parameter collection: {Detail}",
+      "note": "Plume compile message. Name is the NPC. parameter name; Detail is the reason in English."
+    },
+    "Plume.Compile.ParameterCollectionParameterMissing": {
+      "source": "Parameter named {Name} of type {Suggestion} was not found in parameter collection {Detail}",
+      "note": "Plume compile message. Name is the NPC. parameter name, Suggestion its type name and Detail the collection namespace."
+    },
     "Plume.Compile.ParameterNotProvided": {
       "source": "Parameter {Name} is read but nothing provides its value; it will be zero",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.ParticleStateAttributeMissing": {
+      "source": "Particle state attribute {Name} is not an int attribute of this emitter",
+      "note": "Plume compile message. Name is the particle attribute name."
+    },
+    "Plume.Compile.ParticleStateIterationInvalid": {
+      "source": "Simulation stage {Name} can't use particle state iteration because it doesn't update its particles in place",
+      "note": "Plume compile message. Name is the simulation stage name."
     },
     "Plume.Compile.PersistentIdsRequired": {
       "source": "Before the Particles.ID parameter can be used, the 'Requires persistent IDs' option has to be activated in the emitter properties. Note that this comes with additional memory and CPU costs."
@@ -368,6 +396,14 @@
       "source": "The script is too large for the VM ({Name})",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.SimulationStagesNotSupportedOnCpu": {
+      "source": "Simulation stages are not supported on CPU; disable simulation stage {Name} or use GPU simulation",
+      "note": "Plume compile message. Name is the simulation stage name."
+    },
+    "Plume.Compile.StageStaticBindingNotFound": {
+      "source": "Simulation stage thread count is bound to static variable {Name}, which no system or emitter script writes",
+      "note": "Plume compile message. Name is the static variable name."
+    },
     "Plume.Compile.StaticNotResolved": {
       "source": "The static value can't be resolved at compile time"
     },
@@ -396,6 +432,10 @@
     },
     "Plume.Compile.SystemStateNotWritten": {
       "source": "The system has no execution state written by its scripts; it will not run"
+    },
+    "Plume.Compile.TooManySimulationStages": {
+      "source": "Emitter {Name} has more than 100 enabled simulation stages",
+      "note": "Plume compile message. Name is the emitter name."
     },
     "Plume.Compile.TypeMismatch": {
       "source": "Variable {Name} is used with a different type",

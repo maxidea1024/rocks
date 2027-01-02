@@ -403,15 +403,18 @@ TEST(NavLevelDataSurface_StrictlyStaticMapLeavesThemOut) {
     const Array<uint8> first = editor.Exported();
     REQUIRE(HasSurfaces(first));
 
+    // 편집 World의 설정은 주 Level의 것이다.
+    World& world = *editor.fixture.world;
+    const ObjectHandle settings = world.LevelWorldSettings(editor.level);
     MapChoice choice;
     choice.strictlyStatic = true;
-    REQUIRE(SetMap(*editor.fixture.world, choice));
+    REQUIRE(WriteChoice(world, settings, choice));
     const Array<uint8> without = editor.Exported();
     CHECK(!without.IsEmpty());
     CHECK(!HasSurfaces(without));
     CHECK(!editor.Navigation().BuildStatus().storedOutdated);
 
-    REQUIRE(SetMap(*editor.fixture.world, MapChoice{}));
+    REQUIRE(WriteChoice(world, settings, MapChoice{}));
     CHECK(SameBytes(editor.Exported(), first));
 }
 

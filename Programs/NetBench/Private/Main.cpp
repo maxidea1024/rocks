@@ -15,7 +15,7 @@
 // 사용: NetBench [--scene steady|burst|busy|crowd|mixed|upstream]... [--runs N] [--json]
 //   [--connections N] [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N]
 //   [--burst-level N] [--crowd N] [--crowd-movers N] [--tick-rate N] [--warm N] [--ticks N]
-//   [--send-rate N] [--seed N]
+//   [--send-rate N] [--seed N] [--round-trip <ms>] [--loss <%>]
 //   [--set <CVar>=<값>]... (--set=<CVar>=<값>도 같다)
 // --scene이 없으면 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
 //
@@ -24,7 +24,7 @@
 // 재는 대신 장면 하나의 서버를 OS 소켓과 실제 시계로 띄운다(7.59절). 접속자는 NetBot이 붙인다.
 // --connections는 정원이다. --scene이 없으면 steady, --bind가 없으면 127.0.0.1이다. 포트는
 // 다른 서버처럼 --set net.server.port=N으로 바꾼다. --exit-on-input-end는 표준 입력인 pipe가 끝나면
-// 서버를 끝낸다. --runs, --json, --warm, --ticks는 함께 줄 수 없다.
+// 서버를 끝낸다. --runs, --json, --warm, --ticks, --round-trip, --loss는 함께 줄 수 없다.
 namespace {
 
 using namespace rocks;
@@ -110,6 +110,14 @@ void PrintTable(const BenchOptions& options, const NetLoadSummary& result,
         static_cast<unsigned long long>(totals.rpcsEnqueued),
         static_cast<unsigned long long>(totals.rpcsReceived),
         static_cast<unsigned long long>(totals.rpcsExecuted));
+    printf("  last run: %llu records sent, NetDelta fields %llu partial and %llu whole, %llu units "
+           "left out\n",
+           static_cast<unsigned long long>(totals.recordsSent),
+           static_cast<unsigned long long>(totals.deltaPartial),
+           static_cast<unsigned long long>(totals.deltaWhole),
+           static_cast<unsigned long long>(totals.deltaUnitsSkipped));
+    printf("  round trip %u ms, loss %u%%, %llu datagrams dropped\n", load.roundTripMs,
+           load.lossPercent, static_cast<unsigned long long>(totals.droppedDatagrams));
     printf("  plaintext hash %016llx, %llu judgements deferred\n",
            static_cast<unsigned long long>(totals.plaintextHash),
            static_cast<unsigned long long>(totals.deferredJudgements));
@@ -141,12 +149,13 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
     printf(",\"build\":\"%s\",\"connections\":%u,\"actors\":%u,\"movers\":%u,\"neighbors\":%u,"
            "\"mapSideCm\":%.0f,\"burstActors\":%u,\"burstLevelActors\":%u,\"crowdActors\":%u,"
            "\"crowdMovers\":%u,"
-           "\"tickRate\":%u,\"warmTicks\":%u,\"ticks\":%u,\"sendRate\":%u,\"seed\":%llu,"
+           "\"tickRate\":%u,\"warmTicks\":%u,\"ticks\":%u,\"sendRate\":%u,\"roundTripMs\":%u,"
+           "\"lossPercent\":%u,\"seed\":%llu,"
            "\"runs\":%u,\"settings\":{",
            BuildName, load.connections, load.actors, load.movers, load.neighbors, totals.mapSide,
            load.burstActors, load.burstLevelActors, load.crowdActors, load.crowdMovers,
-           load.tickRate, load.warmTicks, load.ticks, load.sendRate,
-           static_cast<unsigned long long>(load.seed), options.runs);
+           load.tickRate, load.warmTicks, load.ticks, load.sendRate, load.roundTripMs,
+           load.lossPercent, static_cast<unsigned long long>(load.seed), options.runs);
     for (usize index = 0; index < options.settingCount; ++index) {
         printf(index == 0 ? "" : ",");
         PrintText(options.settings[index].name);
@@ -171,7 +180,9 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
            "\"bytesPerSecondPerConnection\":%.1f,\"meanScope\":%.1f,\"pending\":%.0f,"
            "\"allocations\":%.0f,\"starved\":%.0f,\"overruns\":%.0f,\"networkOverruns\":%.0f,"
            "\"fieldsQuantized\":%llu,\"fieldsShared\":%llu,\"workers\":%u,\"repaired\":%llu,"
-           "\"rpcsEnqueued\":%llu,\"rpcsReceived\":%llu,\"rpcsExecuted\":%llu,\"goal\":\"%s\"}\n",
+           "\"rpcsEnqueued\":%llu,\"rpcsReceived\":%llu,\"rpcsExecuted\":%llu,"
+           "\"recordsSent\":%llu,\"deltaPartial\":%llu,\"deltaWhole\":%llu,"
+           "\"deltaUnitsSkipped\":%llu,\"goal\":\"%s\"}\n",
            result.totalMiB, result.storeMiB, result.objectMiB, result.connectionMiB,
            result.bytesPerSecond, result.meanScope, result.pending, faults.allocations,
            faults.starved, faults.frameOverruns, faults.networkOverruns,
@@ -180,7 +191,11 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
            static_cast<unsigned long long>(totals.repairedRuns),
            static_cast<unsigned long long>(totals.rpcsEnqueued),
            static_cast<unsigned long long>(totals.rpcsReceived),
-           static_cast<unsigned long long>(totals.rpcsExecuted), GoalName(load, result));
+           static_cast<unsigned long long>(totals.rpcsExecuted),
+           static_cast<unsigned long long>(totals.recordsSent),
+           static_cast<unsigned long long>(totals.deltaPartial),
+           static_cast<unsigned long long>(totals.deltaWhole),
+           static_cast<unsigned long long>(totals.deltaUnitsSkipped), GoalName(load, result));
 }
 
 bool RunScene(ModuleLoader& modules, const BenchOptions& options) noexcept {
@@ -294,6 +309,8 @@ bool ParseNumber(StringView name, StringView value, BenchOptions& options) noexc
         {"--warm", &load.warmTicks, true},
         {"--ticks", &load.ticks, true},
         {"--send-rate", &load.sendRate},
+        {"--round-trip", &load.roundTripMs, true},
+        {"--loss", &load.lossPercent, true},
     };
     for (const auto& number : numbers) {
         if (number.name == name) {

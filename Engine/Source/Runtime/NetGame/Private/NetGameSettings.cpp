@@ -238,6 +238,10 @@ constinit CVar<int32> PriorityStarveVar =
               "net.priority.starved counts the actors that waited longer.")
         .Range(1, 10'000)
         .Clamp();
+constinit CVar<bool> DeltaEnabledVar =
+    cvar::Var("net.delta.enabled", Defaults.send.leavesOutKnownMembers)
+        .Help("Leave the members of NetDelta fields that a client already has out of its updates. "
+              "Turn it off to compare the sent bytes.");
 constinit CVar<bool> RecordGuardsVar =
     cvar::Var("net.debug.record_guards", false)
         .Help("Mark the length of every replicated record so that a serializer that reads less or "
@@ -286,8 +290,9 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     auto registered = context.Register(
         ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar, PlayerNameVar,
         ConnectVar, StartTimeoutVar, ServerStartTimeoutVar, OverlayVar, MaxObjectsVar, MaxGroupsVar,
-        MaxTokensVar, SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar,
-        ChecksumVar, VerifyDirtyVar, WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+        MaxTokensVar, SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, DeltaEnabledVar,
+        RecordGuardsVar, ChecksumVar, VerifyDirtyVar, WarnClientWriteVar, LogApplyVar,
+        FieldStatsVar);
     if (registered) {
         registered = context.Register(RpcRateVar, RpcBurstVar, RpcMaxPerSecondVar, RpcMaxBytesVar,
                                       RpcFloodFactorVar, RpcMaxPendingBytesVar, RpcMaxLargeBytesVar,
@@ -403,6 +408,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.send.createBoost = PriorityCreateBoostVar.Get();
     settings.send.rpcBoost = PriorityRpcBoostVar.Get();
     settings.send.starvePasses = static_cast<uint32>(PriorityStarveVar.Get());
+    settings.send.leavesOutKnownMembers = DeltaEnabledVar.Get();
     settings.rpc.defaultRate = RpcRateVar.Get();
     settings.rpc.defaultBurst = static_cast<uint32>(RpcBurstVar.Get());
     settings.rpc.maxPerSecond = RpcMaxPerSecondVar.Get();
