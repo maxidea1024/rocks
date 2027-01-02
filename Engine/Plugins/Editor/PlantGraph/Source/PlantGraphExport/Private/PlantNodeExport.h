@@ -14,6 +14,8 @@
 #include <PlantGraphTools/Export/PlantExportNodes.h>
 #include <PlantGraphTools/Export/PlantLeafMesh.h>
 #include <PlantGraphTools/Graph/PlantGraphNodeRegistry.h>
+#include <PlantGraphTools/Graph/PlantGraphPlan.h>
+#include <PlantGraphTools/Graph/PlantGraphProblem.h>
 #include <PlantGraphTools/Graph/PlantGraphRunner.h>
 
 namespace rocks::plant {
@@ -27,8 +29,6 @@ public:
         const AssetDatabaseLock* lock;
         const PlantExportOptions& options;
         const PlantGraphNodeRegistry& nodes;
-        // 같은 그래프의 노드들이 계산을 나눠 쓴다.
-        PlantGraphRunner& runner;
         const nodegraph::GraphDocument& document;
         const PlantExportNode& node;
         // 그래프에 있는 이 노드의 기록이다. 없으면 null이다.
@@ -37,10 +37,20 @@ public:
 
     PlantNodeExport(const Settings& settings, PlantExportItem& item, Allocator& allocator) noexcept;
 
-    // 결과는 item에 적는다. 노드의 잘못이나 에셋의 문제면 성공하고 item이 Failed다.
-    //
-    // 오류: 취소, 할당 실패.
-    Result<void> Run() noexcept;
+    // IsDone까지 NeedsWork면 Work를, 아니면 Advance를 부른다. 결과는 item에 적는다. 노드의 잘못이나
+    // 에셋의 문제면 성공하고 item이 Failed다. 두 함수의 오류: 취소, 할당 실패. 그때도 끝난 것이다.
+    bool IsDone() const noexcept {
+        return phase_ == Phase::Done;
+    }
+
+    bool NeedsWork() const noexcept {
+        return phase_ == Phase::Compute || phase_ == Phase::Draft;
+    }
+
+    // 패키지의 소유 스레드다.
+    Result<void> Advance() noexcept;
+    // 에셋을 만지지 않는다. 아무 스레드에서나 부른다.
+    Result<void> Work(PlantGraphRunner& runner) noexcept;
 
     // 그래프에 적을 새 기록이다. HasRecord일 때만 쓴다.
     const PlantExportRecord& Record() const noexcept {
@@ -60,8 +70,22 @@ private:
         bool isSaved = false;
     };
 
-    Result<void> Export() noexcept;
-    Result<void> Compute() noexcept;
+    enum class Phase : uint8 {
+        Begin,
+        Compute,
+        Gather,
+        Draft,
+        Finish,
+        Done
+    };
+
+    // step을 마치고 next로 간다. 실패했거나 결과가 정해졌으면 끝이다.
+    Result<void> EndPhase(Result<void>&& step, Phase next) noexcept;
+    Result<void> Begin() noexcept;
+    Result<void> MakePlan() noexcept;
+    // 계산의 문제와 경고를 item에 적고 잎을 읽는다.
+    Result<void> Gather() noexcept;
+    Result<void> Finish() noexcept;
     Result<void> FindTargets() noexcept;
     Result<void> ReadLeaves() noexcept;
     Result<void> MakeDraft() noexcept;
@@ -81,10 +105,15 @@ private:
     // 이번에 쓸 메시의 기록이다. 다른 메시의 것이거나 없으면 null이다.
     const PlantExportRecord* OwnRecord() const noexcept;
 
-    const Settings& settings_;
+    Settings settings_;
     EditorPackageSet& packages_;
     PlantPackageMeshes meshes_;
     PlantPackageSurfaces surfaces_;
+    PlantGraphPlan plan_;
+    Array<PlantGraphProblem> problems_;
+    // 계획하거나 계산하다가 난 오류다. 까닭은 problems_에 있다.
+    Result<void> computed_ = Result<void>::Success();
+    Phase phase_ = Phase::Begin;
     PlantValue value_;
     PlantExportTargets targets_;
     Array<PlantLeafMesh> leaves_;

@@ -28,8 +28,8 @@ PlantNodeExport::PlantNodeExport(const Settings& settings, PlantExportItem& item
     : PlantExportReport(item, allocator), settings_(settings),
       packages_(settings.service.Packages()),
       meshes_(allocator, packages_, settings.options.scheduler), surfaces_(allocator, packages_),
-      targets_(allocator), leaves_(allocator), leafObjects_(allocator), leafAssets_(allocator),
-      draft_(allocator), next_(allocator) {
+      plan_(allocator), problems_(allocator), targets_(allocator), leaves_(allocator),
+      leafObjects_(allocator), leafAssets_(allocator), draft_(allocator), next_(allocator) {
 }
 
 bool PlantNodeExport::IsSkeletal() const noexcept {
@@ -44,11 +44,55 @@ const PlantExportRecord* PlantNodeExport::OwnRecord() const noexcept {
                : nullptr;
 }
 
-Result<void> PlantNodeExport::Run() noexcept {
-    return Settle(Export(), "the plant cannot be exported to", item_.meshPath.View());
+Result<void> PlantNodeExport::EndPhase(Result<void>&& step, Phase next) noexcept {
+    const bool isSettled = !step || item_.state != PlantExportState::Failed;
+    phase_ = isSettled ? Phase::Done : next;
+    return Settle(Move(step), "the plant cannot be exported to", item_.meshPath.View());
 }
 
-Result<void> PlantNodeExport::Export() noexcept {
+Result<void> PlantNodeExport::Advance() noexcept {
+    switch (phase_) {
+    case Phase::Begin:
+        return EndPhase(Begin(), Phase::Compute);
+    case Phase::Gather:
+        return EndPhase(Gather(), Phase::Draft);
+    case Phase::Finish:
+        return EndPhase(Finish(), Phase::Done);
+    default:
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+}
+
+Result<void> PlantNodeExport::Work(PlantGraphRunner& runner) noexcept {
+    if (phase_ == Phase::Draft) {
+        return EndPhase(MakeDraft(), Phase::Finish);
+    }
+
+    if (phase_ != Phase::Compute) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 계획을 세우지 못했으면 까닭만 적으면 된다.
+    if (computed_) {
+        PlantGraphRunner::Output output(allocator_);
+        computed_ =
+            runner.Run(plan_, settings_.options.cancel, output, settings_.options.scheduler);
+        for (const PlantGraphProblem& problem : output.problems) {
+            if (auto added = problems_.TryPushBack(problem); !added) {
+                return EndPhase(Move(added), Phase::Done);
+            }
+        }
+
+        if (computed_) {
+            value_ = output.values[0];
+        }
+    }
+
+    phase_ = Phase::Gather;
+    return Result<void>::Success();
+}
+
+Result<void> PlantNodeExport::Begin() noexcept {
     if (settings_.node.error != ErrorCode::None) {
         return Stop("the settings of the Export node cannot be read ({})",
                     ErrorCodeName(settings_.node.error));
@@ -58,18 +102,10 @@ Result<void> PlantNodeExport::Export() noexcept {
         return found;
     }
 
-    if (auto computed = Compute(); !computed) {
-        return computed;
-    }
+    return MakePlan();
+}
 
-    if (auto read = ReadLeaves(); !read) {
-        return read;
-    }
-
-    if (auto made = MakeDraft(); !made) {
-        return made;
-    }
-
+Result<void> PlantNodeExport::Finish() noexcept {
     if (auto warned = WarnMovedMesh(); !warned) {
         return warned;
     }
@@ -126,28 +162,20 @@ Result<void> PlantNodeExport::FindTargets() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> PlantNodeExport::Compute() noexcept {
-    PlantGraphPlan plan(allocator_);
-    Array<PlantGraphProblem> problems(allocator_);
+Result<void> PlantNodeExport::MakePlan() noexcept {
     const Guid targets[] = {settings_.node.node};
-    auto step = plan.Build(settings_.nodes, packages_.Registry(), packages_.Access(),
-                           settings_.document, targets, problems, &meshes_, &surfaces_);
-    PlantGraphRunner::Output output(allocator_);
-    if (step) {
-        step = settings_.runner.Run(plan, settings_.options.cancel, output,
-                                    settings_.options.scheduler);
-        for (const PlantGraphProblem& problem : output.problems) {
-            if (auto added = problems.TryPushBack(problem); !added) {
-                return added;
-            }
-        }
-    }
+    computed_ = plan_.Build(settings_.nodes, packages_.Registry(), packages_.Access(),
+                            settings_.document, targets, problems_, &meshes_, &surfaces_);
+    return Result<void>::Success();
+}
 
+Result<void> PlantNodeExport::Gather() noexcept {
+    Result<void> step = Move(computed_);
     if (!step && StopsRun(step.Error())) {
         return step;
     }
 
-    for (const PlantGraphProblem& problem : problems) {
+    for (const PlantGraphProblem& problem : problems_) {
         if (problem.IsWarning()) {
             const StringView counted = PlantGraphProblemCounts(problem.kind);
             auto warned =
@@ -171,8 +199,7 @@ Result<void> PlantNodeExport::Compute() noexcept {
         return step;
     }
 
-    value_ = output.values[0];
-    return Result<void>::Success();
+    return ReadLeaves();
 }
 
 Result<void> PlantNodeExport::ReadLeaves() noexcept {
