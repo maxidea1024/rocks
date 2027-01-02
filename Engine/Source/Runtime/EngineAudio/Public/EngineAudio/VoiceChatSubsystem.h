@@ -14,6 +14,7 @@
 #include <Engine/Engine.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <EngineAudio/AudioPlayback.h>
+#include <Object/ObjectHandle.h>
 #include <Platform/Clock.h>
 #include <VoiceChat/VoiceCodec.h>
 #include <VoiceChat/VoiceReceiver.h>
@@ -36,6 +37,8 @@
 namespace rocks {
 
 class AudioEngineSubsystem;
+class VoiceTalkerComponent;
+class World;
 
 // 말하는 사람의 번호다. 전송 쪽이 정하고 0은 무효다.
 using VoiceTalkerId = uint64;
@@ -61,6 +64,12 @@ enum class VoiceInputState : uint8 {
     Denied
 };
 
+// 월드에 자리가 없는 사람의 목소리를 어떻게 내는가다(voice.unplaced — 3.70.4절).
+enum class UnplacedVoice : uint8 {
+    Play2D,
+    Silent
+};
+
 // 진단용 이름이다(예: Open → "Open"). 모르는 값은 "Unknown"이다.
 ROCKS_ENGINEAUDIO_API const char* VoiceInputStateName(VoiceInputState state) noexcept;
 
@@ -82,6 +91,8 @@ struct VoiceChatStats {
     uint64 refused = 0;
     // 재생을 시작하거나 수신기를 만들지 못해 버린 묶음이다.
     uint64 failed = 0;
+    // 낼 자리가 없거나 재생이 밖에서 끝나 내지 않은 묶음이다.
+    uint64 unheard = 0;
 };
 
 class ROCKS_ENGINEAUDIO_API VoiceChatSubsystem final : public EngineSubsystem,
@@ -168,6 +179,14 @@ public:
         return stats_;
     }
 
+    // 이 사람의 목소리를 낼 자리를 정한다(VoiceTalkerComponent가 부른다 — 3.70.3절). component는
+    // world의 VoiceTalkerComponent고, 앞의 것을 대신한다. 말한 적이 없어도 되고 ForgetTalker가
+    // 지우지 않는다. 오류: talker 0 InvalidArgument, 할당 실패.
+    Result<void> SetTalkerPlace(VoiceTalkerId talker, World& world,
+                                ObjectHandle component) noexcept;
+    // 지금 자리가 component일 때만 지운다. 말하는 중이면 그 말은 더 내지 않는다.
+    void ClearTalkerPlace(VoiceTalkerId talker, ObjectHandle component) noexcept;
+
     // --- 진단 ---
 
     // 내 목소리를 압축하고 풀어 스스로 듣는다(콘솔 voice.loopback). 묶음은 sink에도 그대로 간다.
@@ -204,6 +223,11 @@ private:
         // 이 말을 풀기로 했는가와, 자리가 없어 받지 않기로 했는가다.
         bool accepted = false;
         bool refusing = false;
+        // 이 말은 더 내지 않는다: 자리를 잃었거나 재생이 밖에서 끝났다.
+        bool silenced = false;
+        // 지금 재생이 소리를 내기 시작했는가와, 자리가 곱하는 볼륨이다.
+        bool heard = false;
+        float placeVolume = 1.0f;
     };
 
     // 사람마다 정한 값이다. 자리를 놓아도 남는다.
@@ -211,6 +235,13 @@ private:
         VoiceTalkerId id = 0;
         float volume = 1.0f;
         bool muted = false;
+    };
+
+    // 목소리를 낼 자리다. 컴포넌트는 쓸 때마다 handle로 찾는다.
+    struct Place {
+        VoiceTalkerId id = 0;
+        World* world = nullptr;
+        ObjectHandle component;
     };
 
     void OnVoicePacket(Span<const uint8> bytes) noexcept override;
@@ -231,7 +262,12 @@ private:
     Result<Preference*> EditPreference(VoiceTalkerId id) noexcept;
     bool IsSpeaking(const Talker& talker, uint64 now) const noexcept;
     uint32 CountAccepted(const Talker& except, uint64 now) const noexcept;
-    Result<void> EnsurePlayback(Talker& talker, uint64 now) noexcept;
+    // 이 사람의 재생이 있게 한다. 결과는 묶음을 받을 재생이 있는가다.
+    Result<bool> EnsurePlayback(Talker& talker, uint64 now) noexcept;
+    Result<PlaybackHandle> StartPlayback(Talker& talker) noexcept;
+    const Place* FindPlace(VoiceTalkerId id) const noexcept;
+    // 지금 자리의 컴포넌트에 말하는 상태를 알린다.
+    void NotifyPlace(VoiceTalkerId id, bool talking) noexcept;
     void StopPlayback(Talker& talker) noexcept;
 
     Allocator& allocator_;
@@ -249,6 +285,7 @@ private:
     voicechat::VoiceReceiverSettings receiverSettings_;
     uint32 bitrate_ = voicechat::DefaultVoiceBitrate;
     uint32 maxDecoding_ = 32;
+    UnplacedVoice unplaced_ = UnplacedVoice::Play2D;
     VoiceInputState inputState_ = VoiceInputState::Stopped;
     uint64 nextOpen_ = 0;
     uint32 permissionRequests_ = 0;
@@ -261,6 +298,7 @@ private:
 
     Array<Talker> talkers_;
     Array<Preference> preferences_;
+    Array<Place> places_;
     Array<VoiceTalkEvent> events_;
     VoiceTalkCallback callback_;
     VoiceChatStats stats_;

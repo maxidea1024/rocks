@@ -1,5 +1,4 @@
 #include "AudioTrace.h"
-#include "VoiceChatSettings.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Lifetime/ModuleLease.h>
@@ -31,11 +30,7 @@ class EngineAudioModule final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         auto registered = RegisterEngineAudioSettings(context);
-        if (registered) {
-            registered = RegisterControlMixProfileSettings(context);
-        }
-
-        return registered ? engine_audio_detail::RegisterVoiceSettings(context) : Move(registered);
+        return registered ? RegisterControlMixProfileSettings(context) : Move(registered);
     }
 
     // 오디오 World Subsystem을 World catalog에 올리고(40장 ERD135), 실행 중인 trace 세션에 audio

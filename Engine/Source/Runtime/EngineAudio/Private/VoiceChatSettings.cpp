@@ -16,6 +16,15 @@ constexpr Span<const StringView> CVarEnumNames(VoiceActivation) noexcept {
 
 } // namespace rocks::voicechat
 
+namespace rocks {
+
+constexpr Span<const StringView> CVarEnumNames(UnplacedVoice) noexcept {
+    static constexpr StringView Names[] = {"play_2d", "silent"};
+    return Names;
+}
+
+} // namespace rocks
+
 namespace rocks::engine_audio_detail {
 
 namespace {
@@ -81,6 +90,11 @@ constinit cvar::CVar<int32> VoiceMaxDecodingVar =
               "they start speaking again.")
         .Range(1, static_cast<int32>(MaxVoiceTalkers));
 
+constinit cvar::CVar<UnplacedVoice> VoiceUnplacedVar =
+    cvar::Var("voice.unplaced", UnplacedVoice::Play2D)
+        .Help("How to hear people without a place in the world: play_2d, or silent for games where "
+              "voices come from characters only.");
+
 Result<void> RunVoiceLoopback(cvar::CommandContext& context, bool enabled) noexcept {
     auto* voice = context.Target<VoiceChatSubsystem>();
     if (voice == nullptr) {
@@ -133,15 +147,22 @@ VoiceSettings VoiceFromSettings() noexcept {
     settings.receiver.minDelayMilliseconds = math::Min(static_cast<uint32>(VoiceMinDelayVar.Get()),
                                                        settings.receiver.maxDelayMilliseconds);
     settings.maxDecoding = static_cast<uint32>(VoiceMaxDecodingVar.Get());
+    settings.unplaced = VoiceUnplacedVar.Get();
     return settings;
 }
 
 Result<void> RegisterVoiceSettings(config::ConfigContext& context) noexcept {
+    // voice는 기본 이름 영역이 아니다. 두 번 불러도 된다.
+    if (auto region = context.RegisterConsoleRegion("voice");
+        !region && region.Error() != ErrorCode::AlreadyExists) {
+        return region;
+    }
+
     return context.Register(VoiceActivationVar, VoiceActivationThresholdVar,
                             VoiceActivationReleaseVar, VoiceGateThresholdVar, VoiceGateAttackVar,
                             VoiceGateReleaseVar, VoiceInputGainVar, VoiceBitrateVar,
                             VoiceMinDelayVar, VoiceMaxDelayVar, VoiceMaxDecodingVar,
-                            VoiceLoopbackCommand, VoiceTalkersCommand);
+                            VoiceUnplacedVar, VoiceLoopbackCommand, VoiceTalkersCommand);
 }
 
 Span<cvar::ConsoleCommand* const> VoiceCommands() noexcept {

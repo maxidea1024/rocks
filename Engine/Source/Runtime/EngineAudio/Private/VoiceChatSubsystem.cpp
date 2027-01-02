@@ -7,10 +7,13 @@
 #include <Core/Move.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/VoiceChatSubsystem.h>
+#include <EngineAudio/VoiceTalkerComponent.generated.h>
+#include <EngineAudio/VoiceTalkerComponent.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Clock.h>
 #include <VoiceChat/VoicePacket.h>
+#include <World/World.h>
 
 // 음성 채팅의 마이크와 재생 연결이다(Docs/Design/AudioSystem 3.69.6절).
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::VoiceChatSubsystem)
@@ -95,7 +98,8 @@ const char* VoiceInputStateName(VoiceInputState state) noexcept {
 }
 
 VoiceChatSubsystem::VoiceChatSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), talkers_(allocator), preferences_(allocator), events_(allocator) {
+    : allocator_(allocator), talkers_(allocator), preferences_(allocator), places_(allocator),
+      events_(allocator) {
 }
 
 VoiceChatSubsystem::~VoiceChatSubsystem() = default;
@@ -139,6 +143,8 @@ void VoiceChatSubsystem::Deinitialize(Engine& engine) noexcept {
         RemoveTalker(talkers_.Size() - 1);
     }
 
+    places_.Clear();
+
     if (boundSettings_ != nullptr) {
         for (const cvar::ConsoleCommand* command : engine_audio_detail::VoiceCommands()) {
             (void)boundSettings_->UnbindCommand(*command, *this);
@@ -158,6 +164,7 @@ void VoiceChatSubsystem::ApplySettings() noexcept {
 
     const engine_audio_detail::VoiceSettings settings = engine_audio_detail::VoiceFromSettings();
     maxDecoding_ = settings.maxDecoding;
+    unplaced_ = settings.unplaced;
     if (!IsSameSenderSettings(settings.sender, senderSettings_)) {
         senderSettings_ = settings.sender;
         if (sender_) {
@@ -497,6 +504,10 @@ Result<void> VoiceChatSubsystem::SubmitPacket(VoiceTalkerId id, Span<const uint8
     const bool speaking = IsSpeaking(*talker, now);
     const voicechat::VoicePacketHeader& header = packet.Value().header;
     const bool sameTalk = speaking && talker->talk == header.talk;
+    if (!sameTalk) {
+        talker->silenced = false;
+    }
+
     talker->lastPacket = now;
     talker->talk = header.talk;
     talker->started = true;
@@ -516,9 +527,15 @@ Result<void> VoiceChatSubsystem::SubmitPacket(VoiceTalkerId id, Span<const uint8
         }
     }
 
-    if (auto playing = EnsurePlayback(*talker, now); !playing) {
+    const auto playing = EnsurePlayback(*talker, now);
+    if (!playing) {
         ++stats_.failed;
-        return playing;
+        return Result<void>::Failure(playing.Error());
+    }
+
+    if (!playing.Value()) {
+        ++stats_.unheard;
+        return Result<void>::Success();
     }
 
     return talker->receiver->Push(bytes, arrivalNanoseconds);
@@ -541,17 +558,28 @@ uint32 VoiceChatSubsystem::CountAccepted(const Talker& except, uint64 now) const
     return count;
 }
 
-Result<void> VoiceChatSubsystem::EnsurePlayback(Talker& talker, uint64 now) noexcept {
+Result<bool> VoiceChatSubsystem::EnsurePlayback(Talker& talker, uint64 now) noexcept {
+    using Ensured = Result<bool>;
     if (talker.playback.IsValid()) {
         const PlaybackStatus status = audio_->Status(talker.playback);
         if (status == PlaybackStatus::Pending || status == PlaybackStatus::Playing) {
-            return Result<void>::Success();
+            return Ensured::Success(true);
         }
+
+        if (talker.heard) {
+            // 동시 발음 그룹이나 사라진 자리가 끝냈다. 되살리면 서로 빼앗기를 되풀이한다.
+            StopPlayback(talker);
+            talker.silenced = true;
+        }
+    }
+
+    if (talker.silenced) {
+        return Ensured::Success(false);
     }
 
     // 소리 장치가 없거나 재생이 바로 끝나는 동안 묶음마다 새로 시작하지 않는다.
     if (talker.lastPlay != 0 && ElapsedSince(talker.lastPlay, now) < RetryPlaybackNanoseconds) {
-        return Result<void>::Success();
+        return Ensured::Success(true);
     }
 
     talker.lastPlay = now;
@@ -564,21 +592,54 @@ Result<void> VoiceChatSubsystem::EnsurePlayback(Talker& talker, uint64 now) noex
         }
     }
 
-    // 묶음을 넣기 전에 앞 재생의 권한을 거둔다. 지금부터 온 묶음은 새 재생이 낸다.
-    talker.receiver->BeginPlayback();
-    PlayOptions options;
-    options.volume = TalkerVolume(talker.id);
-    options.remainActiveIfDropped = true;
-    options.suppressSubtitles = true;
-    auto played = audio_->Play2D(talker.sound, Move(options));
+    auto played = StartPlayback(talker);
     if (!played) {
+        if (played.Error() == ErrorCode::NotFound) {
+            // 자리가 없는 사람은 내지 않는다(voice.unplaced).
+            talker.lastPlay = 0;
+            return Ensured::Success(false);
+        }
+
         Log::Warning(LogEngineAudio, "Voice playback could not be started ({Error})",
                      ErrorCodeName(played.Error()));
-        return Result<void>::Failure(played.Error());
+        return Ensured::Failure(played.Error());
     }
 
     talker.playback = played.Value();
-    return Result<void>::Success();
+    talker.heard = false;
+    return Ensured::Success(true);
+}
+
+Result<PlaybackHandle> VoiceChatSubsystem::StartPlayback(Talker& talker) noexcept {
+    using Played = Result<PlaybackHandle>;
+    // 묶음을 넣기 전에 앞 재생의 권한을 거둔다. 지금부터 온 묶음은 새 재생이 낸다.
+    talker.receiver->BeginPlayback();
+    const float volume = TalkerVolume(talker.id);
+    if (const Place* place = FindPlace(talker.id)) {
+        const auto started = place->world->With<VoiceTalkerComponent>(
+            place->component, [&](VoiceTalkerComponent& component) noexcept {
+                return component.StartVoice(talker.sound, volume);
+            });
+        if (started) {
+            talker.placeVolume = started.Value().volume;
+            return Played::Success(started.Value().playback);
+        }
+
+        if (started.Error() != ErrorCode::NotFound && started.Error() != ErrorCode::StaleHandle) {
+            return Played::Failure(started.Error());
+        }
+    }
+
+    if (unplaced_ == UnplacedVoice::Silent) {
+        return Played::Failure(ErrorCode::NotFound);
+    }
+
+    talker.placeVolume = 1.0f;
+    PlayOptions options;
+    options.volume = volume;
+    options.remainActiveIfDropped = true;
+    options.suppressSubtitles = true;
+    return audio_->Play2D(talker.sound, Move(options));
 }
 
 void VoiceChatSubsystem::StopPlayback(Talker& talker) noexcept {
@@ -587,6 +648,7 @@ void VoiceChatSubsystem::StopPlayback(Talker& talker) noexcept {
         talker.playback = {};
     }
 
+    talker.heard = false;
     // 스스로 멈춘 것이므로 다음 말은 기다리지 않고 시작한다.
     talker.lastPlay = 0;
 }
@@ -601,6 +663,8 @@ void VoiceChatSubsystem::UpdateTalkers(uint64 now) noexcept {
             QueueTalkEvent(talker.id, talking);
         }
 
+        talker.heard = talker.heard || (talker.playback.IsValid() &&
+                                        audio_->Status(talker.playback) == PlaybackStatus::Playing);
         const uint64 quiet = ElapsedSince(talker.lastPacket, now);
         if (!talking && quiet >= ForgetNanoseconds) {
             RemoveTalker(index);
@@ -615,6 +679,8 @@ void VoiceChatSubsystem::UpdateTalkers(uint64 now) noexcept {
         if (callback_) {
             callback_(event);
         }
+
+        NotifyPlace(event.talker, event.talking);
     }
 
     events_.Clear();
@@ -681,6 +747,8 @@ Result<VoiceChatSubsystem::Talker*> VoiceChatSubsystem::AddTalker(VoiceTalkerId 
     playable.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
     // 들리지 않는 동안에도 수신기가 흘러가야 다시 들릴 때 지금 말이 나온다.
     playable.virtualizationMode = SoundVirtualizationMode::PlayWhenSilent;
+    // 자리에서 낼 때 컴포넌트에 감쇠가 없으면 쓴다. 감쇠가 없으면 위치가 있어도 2D로 난다.
+    playable.attenuation = SoundAttenuation{};
     auto sound = SoundSourceRef::TryCreate(allocator_, playable);
     if (!sound) {
         return Added::Failure(sound.Error());
@@ -787,7 +855,8 @@ Result<void> VoiceChatSubsystem::SetTalkerVolume(VoiceTalkerId id, float volume)
 
     preference.Value()->volume = volume;
     if (Talker* talker = FindTalker(id); talker != nullptr && talker->playback.IsValid()) {
-        return audio_->SetParameter(talker->playback, PlaybackParameter::Volume, volume);
+        return audio_->SetParameter(talker->playback, PlaybackParameter::Volume,
+                                    math::Min(volume * talker->placeVolume, audio::MaxVoiceGain));
     }
 
     return Result<void>::Success();
@@ -796,6 +865,93 @@ Result<void> VoiceChatSubsystem::SetTalkerVolume(VoiceTalkerId id, float volume)
 float VoiceChatSubsystem::TalkerVolume(VoiceTalkerId id) const noexcept {
     const Preference* preference = FindPreference(id);
     return preference != nullptr ? preference->volume : 1.0f;
+}
+
+const VoiceChatSubsystem::Place* VoiceChatSubsystem::FindPlace(VoiceTalkerId id) const noexcept {
+    for (const Place& place : places_) {
+        if (place.id == id) {
+            return &place;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> VoiceChatSubsystem::SetTalkerPlace(VoiceTalkerId id, World& world,
+                                                ObjectHandle component) noexcept {
+    if (id == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 정리한 뒤에 켜지는 컴포넌트는 남기지 않는다.
+    if (audio_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Place previous;
+    if (const Place* current = FindPlace(id)) {
+        if (current->world == &world && current->component == component) {
+            return Result<void>::Success();
+        }
+
+        previous = *current;
+        *const_cast<Place*>(current) = Place{id, &world, component};
+    } else if (auto pushed = places_.TryPushBack(Place{id, &world, component}); !pushed) {
+        return pushed;
+    }
+
+    bool talking = false;
+    if (Talker* talker = FindTalker(id)) {
+        talking = talker->talking;
+        // 자리를 잃어 내지 않던 말도 여기서 이어 낸다.
+        talker->silenced = false;
+        const bool resume = talker->playback.IsValid() && !IsTalkerMuted(id) &&
+                            talker->receiver->IsTalking(clock_());
+        StopPlayback(*talker);
+        if (resume) {
+            (void)EnsurePlayback(*talker, clock_());
+        }
+    }
+
+    // 알림은 컴포넌트를 파괴하거나 자리를 바꿀 수 있으므로 끝에 한다.
+    if (talking) {
+        if (previous.world != nullptr) {
+            (void)previous.world->With<VoiceTalkerComponent>(
+                previous.component,
+                [](VoiceTalkerComponent& loser) noexcept { loser.NotifyTalking(false); });
+        }
+
+        NotifyPlace(id, true);
+    }
+
+    return Result<void>::Success();
+}
+
+void VoiceChatSubsystem::ClearTalkerPlace(VoiceTalkerId id, ObjectHandle component) noexcept {
+    for (usize index = 0; index < places_.Size(); ++index) {
+        if (places_[index].id != id || places_[index].component != component) {
+            continue;
+        }
+
+        (void)places_.TryRemoveAt(index);
+        if (Talker* talker = FindTalker(id)) {
+            // 멀리서 작게 들리던 말이 2D로 크게 바뀌지 않게, 이 말은 더 내지 않는다.
+            talker->silenced = IsSpeaking(*talker, clock_());
+            StopPlayback(*talker);
+        }
+
+        return;
+    }
+}
+
+void VoiceChatSubsystem::NotifyPlace(VoiceTalkerId id, bool talking) noexcept {
+    if (const Place* found = FindPlace(id)) {
+        const Place place = *found;
+        (void)place.world->With<VoiceTalkerComponent>(
+            place.component, [talking](VoiceTalkerComponent& component) noexcept {
+                component.NotifyTalking(talking);
+            });
+    }
 }
 
 bool VoiceChatSubsystem::IsTalkerTalking(VoiceTalkerId id) const noexcept {
@@ -819,9 +975,11 @@ Result<void> VoiceChatSubsystem::Describe(StringBuilderBase& out) const noexcept
         "dropped={} errors={} loopback={}\n",
         VoiceInputStateName(inputState_), muted_, IsTalking(), LocalLevel(), bitrate_, sent.packets,
         sent.talks, sent.droppedFrames, sent.encodeErrors, loopback_);
-    (void)out.TryAppendFormat("voice talkers={} muted={} refused={} malformed={} failed={}\n",
+    (void)out.TryAppendFormat("voice talkers={} muted={} refused={} malformed={} failed={} "
+                              "unheard={} placed={}\n",
                               static_cast<uint32>(talkers_.Size()), stats_.muted, stats_.refused,
-                              stats_.malformed, stats_.failed);
+                              stats_.malformed, stats_.failed, stats_.unheard,
+                              static_cast<uint32>(places_.Size()));
     for (const Talker& talker : talkers_) {
         const voicechat::VoiceReceiverStats stats = talker.receiver->Stats();
         (void)out.TryAppendFormat(
