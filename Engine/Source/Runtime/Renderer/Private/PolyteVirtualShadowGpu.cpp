@@ -36,6 +36,11 @@ namespace rocks::render {
 namespace polyte_virtual_shadow_gpu {
 
 TraceScopeName DrawPassName("Renderer.PolyteVirtualShadows");
+// 머티리얼 기능마다의 몫이다. 지형의 변위와 식생의 바람 가운데 어느 쪽이 비싼지 가른다.
+polyte_bins::DrawKindScopes KindScopes{{TraceScopeName("Renderer.PolyteVirtualShadows.Displaced"),
+                                        TraceScopeName("Renderer.PolyteVirtualShadows.WorldOffset"),
+                                        TraceScopeName("Renderer.PolyteVirtualShadows.Masked"),
+                                        TraceScopeName("Renderer.PolyteVirtualShadows.Other")}};
 TraceScopeName SoftwarePassName("Renderer.PolyteVirtualShadowSoftware");
 
 // 창 하나의 화소 수다.
@@ -227,6 +232,7 @@ RecordMaterials(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs&
     out.scissor.width = WindowTexels;
     out.scissor.height = WindowTexels;
     out.passName = "virtual shadows";
+    out.scopes = &KindScopes;
     return Out::Success(materials.Value());
 }
 
