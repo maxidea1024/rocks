@@ -85,8 +85,12 @@ TEST(PlacedPrefabSimulation_KeepsPlaceAndValues) {
     const Transform before = FindPlacedPrefab(edit.GetWorld(), edit.expanded.Expanded()).transform;
     const Vec3d delta(30.0, -20.0, 5.0);
     REQUIRE(Push(game, gameActors[0], delta));
+    // setting은 Inspector에서 고칠 수 없는 필드라 옮기지 않는다.
     REQUIRE(game.GetWorld().With<SubobjectSceneComponent>(
-        PartOf(game), [](SubobjectSceneComponent& part) noexcept { part.setting = 33; }));
+        PartOf(game), [](SubobjectSceneComponent& part) noexcept {
+            part.setting = 33;
+            part.SetShouldUpdatePhysicsVolume(!part.ShouldUpdatePhysicsVolume());
+        }));
     CHECK(HasAny(edit, game, gameActors));
 
     const usize recorded = edit.History().UndoCount();
@@ -98,18 +102,20 @@ TEST(PlacedPrefabSimulation_KeepsPlaceAndValues) {
     const auto placeNow = [&]() noexcept {
         return FindPlacedPrefab(edit.GetWorld(), edit.expanded.Expanded()).transform.translation;
     };
-    const auto settingNow = [&]() noexcept {
-        auto read = edit.GetWorld().With<SubobjectSceneComponent>(
-            PartOf(edit), [](SubobjectSceneComponent& part) noexcept { return part.setting; });
-        return read ? read.Value() : 0;
+    const auto valueOf = [](EditScene& scene) noexcept {
+        auto read = scene.GetWorld().With<SubobjectSceneComponent>(
+            PartOf(scene), [](SubobjectSceneComponent& part) noexcept {
+                return part.ShouldUpdatePhysicsVolume() ? 1 : 0;
+            });
+        return read ? read.Value() : -1;
     };
     CHECK(placeNow().Equals(before.translation + delta, 1.0e-6));
-    CHECK(settingNow() == 33);
+    CHECK(valueOf(edit) == valueOf(game) && valueOf(edit) != -1);
     CHECK(!HasAny(edit, game, gameActors));
 
     REQUIRE(edit.History().Undo());
     CHECK(placeNow() == before.translation);
-    CHECK(settingNow() != 33);
+    CHECK(valueOf(edit) != valueOf(game) && valueOf(edit) != -1);
 }
 
 // 루트 둘이 따로 움직이면 자리를 두고 수를 알린다. 함께 움직이면 통째로 옮긴다.
