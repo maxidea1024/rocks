@@ -486,9 +486,10 @@ TEST(MeshBatchRecord_SplineMeshesKeepTheirOwnClass) {
     CHECK(!SameBytes(first.bytes.View(), second.bytes.View()));
     CHECK(BatchErrorOf(recorder.Encode(plain, OwnerValues{}, first)) == ErrorCode::TypeMismatch);
 
+    // 부모 Component의 참조는 견주지 않으므로 비운다.
     ObjectRecordReferences references;
     references.number = [](ObjectHandle, bool, void*) noexcept {
-        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+        return Result<uint32>::Success(0);
     };
     World& world = author.GetWorld();
     auto source = EncodeObjectRecord(allocator, world.Objects(), world.Access(), bent, references,
