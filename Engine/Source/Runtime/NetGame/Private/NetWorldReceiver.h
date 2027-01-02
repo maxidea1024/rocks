@@ -11,6 +11,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <NetGame/NetComponentState.h>
 #include <NetGame/NetTransform.h>
+#include <NetPrediction/NetInputPieces.h>
 #include <NetReplication/NetClientLevels.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetMessageSender.h>
