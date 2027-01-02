@@ -15,6 +15,12 @@
 #include <AudioAssets/SoundWaveShaperPreset.h>
 #include <AudioAssets/SoundWaveShaperPreset.generated.h>
 #include <AudioAssets/SoundEffectChain.h>
+#include <AudioAssets/SoundMidSideSpreaderPreset.h>
+#include <AudioAssets/SoundMidSideSpreaderPreset.generated.h>
+#include <AudioAssets/SoundPannerPreset.h>
+#include <AudioAssets/SoundPannerPreset.generated.h>
+#include <AudioAssets/SoundStereoDelayPreset.h>
+#include <AudioAssets/SoundStereoDelayPreset.generated.h>
 
 // 소리마다 거는 음색·변조 효과 프리셋의 값 스냅숏이다(Docs/Design/AudioSystem 3.72.4절). EQ와
 // dynamics는 SoundEffects.cpp에 있다.
@@ -149,6 +155,62 @@ SoundWaveShaperPreset::MakeEffectValue(SoundEffectValue& out, ObjectRegistry& re
     audio::WaveShaperEffectParams& params = out.params.waveShaper;
     params.amount = amount;
     params.outputGainDb = outputGainDb;
+    return audio_assets_detail::FinishSoundEffect(out, *this);
+}
+
+Result<void>
+SoundStereoDelayPreset::MakeEffectValue(SoundEffectValue& out, ObjectRegistry& registry,
+                                        const ObjectAccessContext& access) const noexcept {
+    (void)registry;
+    (void)access;
+    if (!audio_assets_detail::IsEnumWithin(mode, SoundStereoDelayMode::PingPong) ||
+        !audio_assets_detail::IsEnumWithin(filterType, SoundStereoDelayFilterType::Notch)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    StartSoundEffect(out, audio::AudioEffectKind::StereoDelay);
+    audio::StereoDelayEffectParams& params = out.params.stereoDelay;
+    // 두 열거는 audio의 것과 순서가 같다.
+    params.mode = static_cast<audio::StereoDelayMode>(mode);
+    params.filterType = static_cast<audio::StereoDelayFilterType>(filterType);
+    params.delayMs = delayMs;
+    params.feedback = feedback;
+    params.delayRatio = delayRatio;
+    params.wetLevel = wetLevel;
+    params.dryLevel = dryLevel;
+    params.filterEnabled = filterEnabled;
+    params.filterCutoffHz = filterCutoffHz;
+    params.filterQ = filterQ;
+    return audio_assets_detail::FinishSoundEffect(out, *this);
+}
+
+Result<void>
+SoundMidSideSpreaderPreset::MakeEffectValue(SoundEffectValue& out, ObjectRegistry& registry,
+                                            const ObjectAccessContext& access) const noexcept {
+    (void)registry;
+    (void)access;
+    if (!audio_assets_detail::IsEnumWithin(inputMode, SoundStereoChannelMode::LeftRight) ||
+        !audio_assets_detail::IsEnumWithin(outputMode, SoundStereoChannelMode::LeftRight)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    StartSoundEffect(out, audio::AudioEffectKind::MidSideSpreader);
+    audio::MidSideSpreaderEffectParams& params = out.params.midSideSpreader;
+    params.spread = spread;
+    // 열거는 audio의 것과 순서가 같다.
+    params.input = static_cast<audio::StereoChannelMode>(inputMode);
+    params.output = static_cast<audio::StereoChannelMode>(outputMode);
+    params.equalPower = equalPower;
+    return audio_assets_detail::FinishSoundEffect(out, *this);
+}
+
+Result<void> SoundPannerPreset::MakeEffectValue(SoundEffectValue& out, ObjectRegistry& registry,
+                                                const ObjectAccessContext& access) const noexcept {
+    (void)registry;
+    (void)access;
+    StartSoundEffect(out, audio::AudioEffectKind::Panner);
+    out.params.panner.spread = spread;
+    out.params.panner.pan = pan;
     return audio_assets_detail::FinishSoundEffect(out, *this);
 }
 

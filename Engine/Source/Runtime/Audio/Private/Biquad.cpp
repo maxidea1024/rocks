@@ -32,6 +32,13 @@ BiquadCoefficients Silence() noexcept {
 
 } // namespace
 
+float BandwidthFromQ(float q) noexcept {
+    const double inverse = 1.0 / (q > MinBandwidthQ ? q : MinBandwidthQ);
+    return static_cast<float>(
+        2.0 * platform::PlatformMath::Log2(
+                  0.5 * (inverse + platform::PlatformMath::Sqrt(inverse * inverse + 4.0))));
+}
+
 BiquadCoefficients ComputeBiquad(BiquadType type, uint32 sampleRate, float frequency,
                                  float bandwidthOctaves, float gainDb) noexcept {
     if (sampleRate == 0 || !math::IsFinite(frequency) || !math::IsFinite(bandwidthOctaves) ||

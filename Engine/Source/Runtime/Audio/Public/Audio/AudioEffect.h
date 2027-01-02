@@ -34,10 +34,13 @@ enum class AudioEffectKind : uint8 {
     BitCrusher,
     WaveShaper,
     Foldback,
-    RingModulation
+    RingModulation,
+    StereoDelay,
+    MidSideSpreader,
+    Panner
 };
 
-inline constexpr uint32 AudioEffectKindCount = 12;
+inline constexpr uint32 AudioEffectKindCount = 15;
 
 // EQ 밴드 칸 수다(UE는 배열 길이 제한이 없다 — 07장).
 inline constexpr uint32 MaxEqBands = 8;
@@ -258,6 +261,65 @@ struct RingModulationEffectParams {
     float wetLevel = 1.0f;
 };
 
+// stereo delay가 되먹이는 길이다(UE EStereoDelaySourceEffect).
+enum class StereoDelayMode : uint8 {
+    Normal,
+    // 입력의 좌우를 바꿔 넣는다.
+    Cross,
+    // 메아리가 좌우를 오간다.
+    PingPong
+};
+
+// stereo delay의 필터 종류다(UE EStereoDelayFiltertype).
+enum class StereoDelayFilterType : uint8 {
+    LowPass,
+    HighPass,
+    BandPass,
+    Notch
+};
+
+inline constexpr float MaxStereoDelayMs = 2000.0f;
+inline constexpr float MinStereoDelayCutoffHz = 20.0f;
+inline constexpr float MaxStereoDelayCutoffHz = 20000.0f;
+
+// stereo delay 효과 값이다(UE FSourceEffectStereoDelaySettings 기본값). delayRatio([−1, 1])는
+// 왼쪽을 (1 + ratio)배, 오른쪽을 (1 − ratio)배로 한다. 필터는 되먹임이 지나는 자리에 건다. 되먹임은
+// 필터의 공명만큼 낮춘다(메아리가 커지지 않게).
+struct StereoDelayEffectParams {
+    StereoDelayMode mode = StereoDelayMode::PingPong;
+    float delayMs = 500.0f;
+    float feedback = 0.1f;
+    float delayRatio = 0.2f;
+    float wetLevel = 0.4f;
+    float dryLevel = 1.0f;
+    bool filterEnabled = false;
+    StereoDelayFilterType filterType = StereoDelayFilterType::LowPass;
+    float filterCutoffHz = 20000.0f;
+    float filterQ = 2.0f;
+};
+
+// 두 채널이 뜻하는 것이다(UE EStereoChannelMode).
+enum class StereoChannelMode : uint8 {
+    MidSide,
+    LeftRight
+};
+
+// mid-side 너비 효과 값이다(UE FSourceEffectMidSideSpreaderSettings 기본값). spread 0은 가운데만,
+// 1은 양옆만, 0.5는 그대로다.
+struct MidSideSpreaderEffectParams {
+    float spread = 0.5f;
+    StereoChannelMode input = StereoChannelMode::LeftRight;
+    StereoChannelMode output = StereoChannelMode::LeftRight;
+    bool equalPower = false;
+};
+
+// stereo panner 효과 값이다(UE FSourceEffectPannerSettings 기본값). 둘 다 [−1, 1]이다. spread 1은
+// 그대로, −1은 좌우를 바꾼다. pan −1은 왼쪽이다. 가운데에서 3 dB 작다(같은 세기 법칙).
+struct PannerEffectParams {
+    float spread = 1.0f;
+    float pan = 0.0f;
+};
+
 // 효과 값 묶음이다(kind의 칸만 쓴다 — 고정 크기 POD, 믹서 seqlock으로 넘긴다).
 struct AudioEffectParams {
     AudioEffectKind kind = AudioEffectKind::Eq;
@@ -273,6 +335,9 @@ struct AudioEffectParams {
     WaveShaperEffectParams waveShaper;
     FoldbackEffectParams foldback;
     RingModulationEffectParams ringModulation;
+    StereoDelayEffectParams stereoDelay;
+    MidSideSpreaderEffectParams midSideSpreader;
+    PannerEffectParams panner;
 };
 
 // kind의 UE 기본값으로 채운 값이다.

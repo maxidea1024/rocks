@@ -80,4 +80,4 @@
 - [3.69 AU16 — 음성 채팅(개정 245)](03.69-Au16VoiceChat.ko.md)
 - [3.70 AU16e — 말하는 사람의 자리에서 나는 목소리(개정 249)](03.70-Au16eVoiceTalker.ko.md)
 - [3.71 남은 것과 UE 5.8.4와의 차이(개정 251)](03.71-RemainingWork.ko.md)
-- [3.72 AU17 소리마다 거는 효과(개정 256)](03.72-Au17SoundEffects.ko.md)
+- [3.72 AU17 소리마다 거는 효과(개정 257)](03.72-Au17SoundEffects.ko.md)

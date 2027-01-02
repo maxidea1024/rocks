@@ -2,6 +2,7 @@
 #include "OscillatorShapes.h"
 #include "SoundNodeList.h"
 
+#include <Audio/MidSide.h>
 #include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 
@@ -131,30 +132,12 @@ void ExecuteItdPanner(void* state, const SoundNodeContext& context) noexcept {
 // --- Mid-Side ---
 
 constexpr float DefaultMidSideSpread = 0.5f;
-constexpr double MidSideSquareRootTwo = 1.4142135623730951;
 
 struct MidSideState {
     float mid = 0.0f;
     float side = 0.0f;
     bool started = false;
 };
-
-// 배율(UE UpdateScale): m = √2·cos(spread·π/2), s = √2·sin(spread·π/2), Equal Power가 아니면 [0,
-// 1].
-void MidSideScales(const SoundNodeContext& context, float& mid, float& side) noexcept {
-    float spread = context.FloatIn(2);
-    spread = spread < 0.0f ? 0.0f : (spread > 1.0f ? 1.0f : spread);
-    const double angle = static_cast<double>(spread) * ItdHalf * OscPi;
-    double m = MidSideSquareRootTwo * platform::PlatformMath::Cos(angle);
-    double s = MidSideSquareRootTwo * platform::PlatformMath::Sin(angle);
-    if (!context.BoolIn(3)) {
-        m = m < 0.0 ? 0.0 : (m > 1.0 ? 1.0 : m);
-        s = s < 0.0 ? 0.0 : (s > 1.0 ? 1.0 : s);
-    }
-
-    mid = static_cast<float>(m);
-    side = static_cast<float>(s);
-}
 
 Result<void> DescribeMidSideEncode(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
     layout.AddInput("In Left", SoundPinType::Audio);
@@ -188,9 +171,10 @@ void InitMidSide(void* state, const SoundNodeSettings&, const SoundNodeEnvironme
 // 보고 Side 페이드를 건너뛴다 — 고침).
 template <class Body>
 void RunMidSide(MidSideState& midSide, const SoundNodeContext& context, Body&& body) noexcept {
-    float mid = 0.0f;
-    float side = 0.0f;
-    MidSideScales(context, mid, side);
+    const audio::MidSideGains gains =
+        audio::MakeMidSideGains(context.FloatIn(2), context.BoolIn(3));
+    const auto mid = static_cast<float>(gains.mid);
+    const auto side = static_cast<float>(gains.side);
     if (!midSide.started) {
         midSide.started = true;
         midSide.mid = mid;

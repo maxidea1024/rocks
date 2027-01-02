@@ -2,6 +2,7 @@
 
 #include <Audio/AudioEffect.h>
 #include <Audio/Biquad.h>
+#include <Audio/MidSide.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -25,10 +26,11 @@ constexpr uint32 Block = MaxBlockFrames;
 constexpr double ToneHz = 1000.0;
 // 포화가 결과를 바꾸지 않을 만큼 작은 입력이다.
 constexpr float SmallLevel = 1.0e-3f;
-constexpr AudioEffectKind NewKinds[] = {AudioEffectKind::Filter,        AudioEffectKind::Chorus,
-                                        AudioEffectKind::Phaser,        AudioEffectKind::BitCrusher,
-                                        AudioEffectKind::WaveShaper,    AudioEffectKind::Foldback,
-                                        AudioEffectKind::RingModulation};
+constexpr AudioEffectKind NewKinds[] = {
+    AudioEffectKind::Filter,         AudioEffectKind::Chorus,      AudioEffectKind::Phaser,
+    AudioEffectKind::BitCrusher,     AudioEffectKind::WaveShaper,  AudioEffectKind::Foldback,
+    AudioEffectKind::RingModulation, AudioEffectKind::StereoDelay, AudioEffectKind::MidSideSpreader,
+    AudioEffectKind::Panner};
 
 UniquePtr<AudioEffect> Make(const AudioEffectParams& params, uint32 channels,
                             Allocator& allocator) noexcept {
@@ -670,6 +672,261 @@ TEST(Audio_SoundEffectKinds_RatesAndChannels) {
     CHECK(left && right && differs);
 }
 
+// 첫 frame에 왼쪽 1, 오른쪽 0.5를 넣으면 mode마다 정한 자리에 메아리가 난다.
+TEST(Audio_StereoDelayEffect_Modes) {
+    SystemAllocator allocator;
+    // 왼쪽 줄 150 frame, 오른쪽 줄 50 frame이다.
+    constexpr uint32 Left = 150;
+    constexpr uint32 Right = 50;
+    struct Case {
+        StereoDelayMode mode;
+        // 왼쪽 줄의 첫·둘째 메아리, 오른쪽 줄의 첫·둘째 메아리다.
+        float left[2];
+        uint32 leftAt[2];
+        float right[2];
+        uint32 rightAt[2];
+    };
+
+    const Case cases[] = {
+        {StereoDelayMode::Normal,
+         {1.0f, 0.5f},
+         {Left, 2 * Left},
+         {0.5f, 0.25f},
+         {Right, 2 * Right}},
+        {StereoDelayMode::Cross, {0.5f, 0.25f}, {Left, 2 * Left}, {1.0f, 0.5f}, {Right, 2 * Right}},
+        {StereoDelayMode::PingPong,
+         {0.5f, 0.5f},
+         {Left, Left + Right},
+         {1.0f, 0.25f},
+         {Right, Left + Right}}};
+    for (const Case& entry : cases) {
+        AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::StereoDelay);
+        params.stereoDelay.mode = entry.mode;
+        params.stereoDelay.delayMs = 100.0f * 1000.0f / Rate;
+        params.stereoDelay.delayRatio = 0.5f;
+        params.stereoDelay.feedback = 0.5f;
+        params.stereoDelay.wetLevel = 1.0f;
+        params.stereoDelay.dryLevel = 0.25f;
+        UniquePtr<AudioEffect> effect = Make(params, 3, allocator);
+        CHECK(effect->TailHoldFrames() >= Left && effect->TailHoldFrames() <= Left + 2);
+        float heard[3][400] = {};
+        Run(
+            *effect, 400, 37, allocator,
+            [](uint32 frame, uint32 channel) noexcept {
+                return frame != 0 ? 0.0f : (channel == 0 ? 1.0f : 0.5f);
+            },
+            [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    heard[channel][frame] = output.channels[channel][index];
+                }
+            });
+        CHECK(Within(heard[0][0], 0.25, 1.0e-6) && Within(heard[1][0], 0.125, 1.0e-6));
+        for (uint32 echo = 0; echo < 2; ++echo) {
+            CHECK(Within(heard[0][entry.leftAt[echo]], entry.left[echo], 1.0e-3));
+            CHECK(Within(heard[1][entry.rightAt[echo]], entry.right[echo], 1.0e-3));
+        }
+
+        // 셋째 채널은 그대로 지나간다.
+        CHECK(heard[2][0] == 0.5f && heard[2][Left] == 0.0f);
+    }
+}
+
+// mono는 mode와 상관없이 단순 delay이고, 지연 0의 되먹임은 지연선의 옛 소리를 꺼내지 않는다(UE는 네
+// 초 전 소리를 꺼낸다).
+TEST(Audio_StereoDelayEffect_MonoAndZeroDelay) {
+    SystemAllocator allocator;
+    AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::StereoDelay);
+    params.stereoDelay.delayMs = 0.0f;
+    params.stereoDelay.feedback = 0.5f;
+    params.stereoDelay.wetLevel = 1.0f;
+    params.stereoDelay.dryLevel = 0.0f;
+    UniquePtr<AudioEffect> effect = Make(params, 1, allocator);
+    double late = 0.0;
+    double second = 0.0;
+    Run(
+        *effect, 5 * Rate, Block, allocator,
+        [](uint32 frame, uint32) noexcept { return frame == 0 ? 1.0f : 0.0f; },
+        [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
+            const double value = output.channels[0][index];
+            second = frame == 1 ? value : second;
+            late = frame > 1000 ? math::Max(late, math::Abs(value)) : late;
+        });
+    CHECK(Within(second, 0.5, 1.0e-6));
+    CHECK(late < 1.0e-9);
+}
+
+// 공명이 큰 필터로 되먹여도 메아리가 커지지 않는다(UE는 한 바퀴의 이득이 1을 넘는다).
+TEST(Audio_StereoDelayEffect_ResonantFeedbackIsStable) {
+    SystemAllocator allocator;
+    for (const StereoDelayFilterType type :
+         {StereoDelayFilterType::LowPass, StereoDelayFilterType::HighPass,
+          StereoDelayFilterType::BandPass, StereoDelayFilterType::Notch}) {
+        for (const float cutoff : {200.0f, 2000.0f, 15000.0f}) {
+            AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::StereoDelay);
+            params.stereoDelay.delayMs = 5.0f;
+            params.stereoDelay.feedback = 1.0f;
+            params.stereoDelay.filterEnabled = true;
+            params.stereoDelay.filterType = type;
+            params.stereoDelay.filterCutoffHz = cutoff;
+            params.stereoDelay.filterQ = 10.0f;
+            params.stereoDelay.wetLevel = 1.0f;
+            UniquePtr<AudioEffect> effect = Make(params, 2, allocator);
+            double early = 0.0;
+            double late = 0.0;
+            Run(
+                *effect, 6 * Rate, 480, allocator,
+                [](uint32 frame, uint32) noexcept {
+                    return frame < 480 ? (frame % 7 < 3 ? 0.5f : -0.5f) : 0.0f;
+                },
+                [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
+                    const double value = math::Abs(output.channels[0][index]);
+                    double& peak = frame < 2 * Rate ? early : late;
+                    peak = frame > Rate / 2 && (frame < 2 * Rate || frame > 5 * Rate)
+                               ? math::Max(peak, value)
+                               : peak;
+                });
+            CHECK(late <= early * 1.01 + 1.0e-6);
+        }
+    }
+}
+
+// 지연을 바꾸면 옛 자리와 새 자리를 섞어 옮긴다. 느린 사인에서 이웃한 표본이 뛰지 않고, 끝나면 새
+// 자리에서 난다.
+TEST(Audio_StereoDelayEffect_DelayChangeIsSmooth) {
+    SystemAllocator allocator;
+    AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::StereoDelay);
+    params.stereoDelay.mode = StereoDelayMode::Normal;
+    params.stereoDelay.delayMs = 10.0f;
+    params.stereoDelay.delayRatio = 0.0f;
+    params.stereoDelay.feedback = 0.0f;
+    params.stereoDelay.wetLevel = 1.0f;
+    params.stereoDelay.dryLevel = 0.0f;
+    UniquePtr<AudioEffect> effect = Make(params, 2, allocator);
+    const double step = math::TwoPi<double> * 100.0 / Rate;
+    uint32 offset = 0;
+    double previous = 0.0;
+    double jump = 0.0;
+    double error = 0.0;
+    const auto run = [&](uint32 total, double delay) noexcept {
+        Run(
+            *effect, total, 480, allocator,
+            [&](uint32 frame, uint32) noexcept {
+                return static_cast<float>(PlatformMath::Sin(step * (offset + frame)));
+            },
+            [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
+                const double value = output.channels[0][index];
+                jump = offset + frame > Rate / 10 ? math::Max(jump, math::Abs(value - previous))
+                                                  : jump;
+                previous = value;
+                error =
+                    frame + 480 >= total
+                        ? math::Max(error, math::Abs(value - PlatformMath::Sin(
+                                                                 step * (offset + frame - delay))))
+                        : error;
+            });
+        offset += total;
+    };
+
+    run(9600, 480.0);
+    params.stereoDelay.delayMs = 5.0f;
+    effect->SetParameters(params);
+    run(480, 480.0);
+    error = 0.0;
+    // 옮기는 중에 또 바꾼 값도 결국 닿는다.
+    params.stereoDelay.delayMs = 2.5f;
+    effect->SetParameters(params);
+    run(9600, 120.0);
+    CHECK(error < 1.0e-4);
+    CHECK(jump < 0.02);
+}
+
+// mid-side 너비와 panner의 알려진 값이다. stereo가 아니면 그대로 지나간다.
+TEST(Audio_StereoMatrixEffects_KnownValues) {
+    SystemAllocator allocator;
+    const auto process = [&](const AudioEffectParams& params, float left, float right, double* out,
+                             uint32 channels = 2) noexcept {
+        UniquePtr<AudioEffect> effect = Make(params, channels, allocator);
+        Run(
+            *effect, 1, 1, allocator,
+            [&](uint32, uint32 channel) noexcept { return channel == 0 ? left : right; },
+            [&](uint32, const PlanarView& output, uint32) noexcept {
+                out[0] = output.channels[0][0];
+                out[1] = channels > 1 ? output.channels[1][0] : 0.0;
+            });
+    };
+    const auto is = [](const double* out, double left, double right) noexcept {
+        return Within(out[0], left, 1.0e-6) && Within(out[1], right, 1.0e-6);
+    };
+    double out[2];
+    AudioEffectParams spreader = MakeAudioEffectParams(AudioEffectKind::MidSideSpreader);
+    process(spreader, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.8, 0.2));
+    spreader.midSideSpreader.spread = 0.0f;
+    process(spreader, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.5, 0.5));
+    spreader.midSideSpreader.spread = 1.0f;
+    process(spreader, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.3, -0.3));
+    spreader.midSideSpreader.equalPower = true;
+    process(spreader, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.3 * MidSideSquareRootTwo, -0.3 * MidSideSquareRootTwo));
+    spreader = MakeAudioEffectParams(AudioEffectKind::MidSideSpreader);
+    spreader.midSideSpreader.output = StereoChannelMode::MidSide;
+    process(spreader, 0.8f, 0.2f, out);
+    CHECK(is(out, 1.0, 0.6));
+    spreader.midSideSpreader.input = StereoChannelMode::MidSide;
+    process(spreader, 1.0f, 0.6f, out);
+    CHECK(is(out, 1.0, 0.6));
+    spreader.midSideSpreader.output = StereoChannelMode::LeftRight;
+    process(spreader, 1.0f, 0.6f, out);
+    CHECK(is(out, 0.8, 0.2));
+    spreader.midSideSpreader.spread = 0.0f;
+    process(spreader, 0.7f, 0.0f, out, 1);
+    CHECK(is(out, 0.7, 0.0));
+
+    const double half = PlatformMath::Sqrt(0.5);
+    AudioEffectParams panner = MakeAudioEffectParams(AudioEffectKind::Panner);
+    process(panner, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.8 * half, 0.2 * half));
+    panner.panner.pan = -1.0f;
+    process(panner, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.8, 0.0));
+    panner.panner.pan = 1.0f;
+    process(panner, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.0, 0.2));
+    panner.panner.pan = 0.0f;
+    panner.panner.spread = -1.0f;
+    process(panner, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.2 * half, 0.8 * half));
+    panner.panner.spread = 0.0f;
+    process(panner, 0.8f, 0.2f, out);
+    CHECK(is(out, 0.5, 0.5));
+}
+
+// 자리를 바꾸면 20 ms 동안 옮기고 새 값에 정확히 닿는다.
+TEST(Audio_StereoMatrixEffects_MoveSmoothly) {
+    SystemAllocator allocator;
+    AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::Panner);
+    params.panner.pan = -1.0f;
+    UniquePtr<AudioEffect> effect = Make(params, 2, allocator);
+    params.panner.pan = 1.0f;
+    effect->SetParameters(params);
+    double previous = 1.0;
+    double jump = 0.0;
+    double left = 1.0;
+    double right = 0.0;
+    Run(
+        *effect, 960, 100, allocator, [](uint32, uint32) noexcept { return 1.0f; },
+        [&](uint32, const PlanarView& output, uint32 index) noexcept {
+            left = output.channels[0][index];
+            right = output.channels[1][index];
+            jump = math::Max(jump, math::Abs(left - previous));
+            previous = left;
+        });
+    CHECK(Within(left, 0.0, 1.0e-6) && Within(right, 1.0, 1.0e-6));
+    CHECK(jump < 0.002);
+}
+
 // 블록을 어떻게 나눠도 같고, Reset은 처음으로 되돌린다.
 TEST(Audio_SoundEffectKinds_ChunksAndReset) {
     SystemAllocator allocator;
@@ -746,28 +1003,39 @@ TEST(Audio_SoundEffectKinds_Ranges) {
         AudioEffectKind::kind, [](AudioEffectParams& p) noexcept -> float& { return p.path; },     \
             low, high                                                                              \
     }
-    const Range ranges[] = {ROCKS_TEST_RANGE(Filter, filter.cutoffHz, 20.0f, Open),
-                            ROCKS_TEST_RANGE(Filter, filter.q, 0.5f, 10.0f),
-                            ROCKS_TEST_RANGE(Chorus, chorus.depth, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(Chorus, chorus.frequency, 0.0f, Open),
-                            ROCKS_TEST_RANGE(Chorus, chorus.feedback, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(Chorus, chorus.wetLevel, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(Chorus, chorus.dryLevel, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(Chorus, chorus.spread, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(Phaser, phaser.wetLevel, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(Phaser, phaser.frequency, 0.0f, Open),
-                            ROCKS_TEST_RANGE(Phaser, phaser.feedback, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(BitCrusher, bitCrusher.sampleRate, 0.1f, 96000.0f),
-                            ROCKS_TEST_RANGE(BitCrusher, bitCrusher.bitDepth, 1.0f, 24.0f),
-                            ROCKS_TEST_RANGE(WaveShaper, waveShaper.amount, 0.0f, Open),
-                            ROCKS_TEST_RANGE(WaveShaper, waveShaper.outputGainDb, -60.0f, 20.0f),
-                            ROCKS_TEST_RANGE(Foldback, foldback.inputGainDb, 0.0f, 60.0f),
-                            ROCKS_TEST_RANGE(Foldback, foldback.thresholdDb, -90.0f, 0.0f),
-                            ROCKS_TEST_RANGE(Foldback, foldback.outputGainDb, -90.0f, 20.0f),
-                            ROCKS_TEST_RANGE(RingModulation, ringModulation.frequency, 5.0f, Open),
-                            ROCKS_TEST_RANGE(RingModulation, ringModulation.depth, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(RingModulation, ringModulation.dryLevel, 0.0f, 1.0f),
-                            ROCKS_TEST_RANGE(RingModulation, ringModulation.wetLevel, 0.0f, 1.0f)};
+    const Range ranges[] = {
+        ROCKS_TEST_RANGE(Filter, filter.cutoffHz, 20.0f, Open),
+        ROCKS_TEST_RANGE(Filter, filter.q, 0.5f, 10.0f),
+        ROCKS_TEST_RANGE(Chorus, chorus.depth, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(Chorus, chorus.frequency, 0.0f, Open),
+        ROCKS_TEST_RANGE(Chorus, chorus.feedback, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(Chorus, chorus.wetLevel, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(Chorus, chorus.dryLevel, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(Chorus, chorus.spread, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(Phaser, phaser.wetLevel, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(Phaser, phaser.frequency, 0.0f, Open),
+        ROCKS_TEST_RANGE(Phaser, phaser.feedback, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(BitCrusher, bitCrusher.sampleRate, 0.1f, 96000.0f),
+        ROCKS_TEST_RANGE(BitCrusher, bitCrusher.bitDepth, 1.0f, 24.0f),
+        ROCKS_TEST_RANGE(WaveShaper, waveShaper.amount, 0.0f, Open),
+        ROCKS_TEST_RANGE(WaveShaper, waveShaper.outputGainDb, -60.0f, 20.0f),
+        ROCKS_TEST_RANGE(Foldback, foldback.inputGainDb, 0.0f, 60.0f),
+        ROCKS_TEST_RANGE(Foldback, foldback.thresholdDb, -90.0f, 0.0f),
+        ROCKS_TEST_RANGE(Foldback, foldback.outputGainDb, -90.0f, 20.0f),
+        ROCKS_TEST_RANGE(StereoDelay, stereoDelay.delayMs, 0.0f, 2000.0f),
+        ROCKS_TEST_RANGE(StereoDelay, stereoDelay.feedback, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(StereoDelay, stereoDelay.delayRatio, -1.0f, 1.0f),
+        ROCKS_TEST_RANGE(StereoDelay, stereoDelay.wetLevel, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(StereoDelay, stereoDelay.dryLevel, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(StereoDelay, stereoDelay.filterCutoffHz, 20.0f, 20000.0f),
+        ROCKS_TEST_RANGE(StereoDelay, stereoDelay.filterQ, 0.5f, 10.0f),
+        ROCKS_TEST_RANGE(MidSideSpreader, midSideSpreader.spread, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(Panner, panner.spread, -1.0f, 1.0f),
+        ROCKS_TEST_RANGE(Panner, panner.pan, -1.0f, 1.0f),
+        ROCKS_TEST_RANGE(RingModulation, ringModulation.frequency, 5.0f, Open),
+        ROCKS_TEST_RANGE(RingModulation, ringModulation.depth, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(RingModulation, ringModulation.dryLevel, 0.0f, 1.0f),
+        ROCKS_TEST_RANGE(RingModulation, ringModulation.wetLevel, 0.0f, 1.0f)};
 #undef ROCKS_TEST_RANGE
     SystemAllocator allocator;
     for (const Range& range : ranges) {
@@ -797,6 +1065,15 @@ TEST(Audio_SoundEffectKinds_Ranges) {
     CHECK(!ValidateAudioEffectParams(shape));
     shape = MakeAudioEffectParams(AudioEffectKind::RingModulation);
     shape.ringModulation.shape = static_cast<OscShape>(4);
+    CHECK(!ValidateAudioEffectParams(shape));
+    shape = MakeAudioEffectParams(AudioEffectKind::StereoDelay);
+    shape.stereoDelay.mode = static_cast<StereoDelayMode>(3);
+    CHECK(!ValidateAudioEffectParams(shape));
+    shape = MakeAudioEffectParams(AudioEffectKind::StereoDelay);
+    shape.stereoDelay.filterType = static_cast<StereoDelayFilterType>(4);
+    CHECK(!ValidateAudioEffectParams(shape));
+    shape = MakeAudioEffectParams(AudioEffectKind::MidSideSpreader);
+    shape.midSideSpreader.input = static_cast<StereoChannelMode>(2);
     CHECK(!ValidateAudioEffectParams(shape));
 }
 

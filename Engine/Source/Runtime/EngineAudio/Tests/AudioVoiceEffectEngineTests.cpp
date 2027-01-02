@@ -18,10 +18,16 @@
 #include <AudioAssets/SoundFilterPreset.h>
 #include <AudioAssets/SoundFoldbackPreset.generated.h>
 #include <AudioAssets/SoundFoldbackPreset.h>
+#include <AudioAssets/SoundMidSideSpreaderPreset.generated.h>
+#include <AudioAssets/SoundMidSideSpreaderPreset.h>
+#include <AudioAssets/SoundPannerPreset.generated.h>
+#include <AudioAssets/SoundPannerPreset.h>
 #include <AudioAssets/SoundPhaserPreset.generated.h>
 #include <AudioAssets/SoundPhaserPreset.h>
 #include <AudioAssets/SoundRingModulationPreset.generated.h>
 #include <AudioAssets/SoundRingModulationPreset.h>
+#include <AudioAssets/SoundStereoDelayPreset.generated.h>
+#include <AudioAssets/SoundStereoDelayPreset.h>
 #include <AudioAssets/SoundWaveShaperPreset.generated.h>
 #include <AudioAssets/SoundWaveShaperPreset.h>
 #include <AudioAssets/SoundEqPreset.generated.h>
@@ -380,6 +386,42 @@ TEST(EngineAudio_SoundEffectKindPresetSnapshots) {
     CHECK(value.params.foldback.inputGainDb == 5.0f &&
           value.params.foldback.thresholdDb == -12.0f &&
           value.params.foldback.outputGainDb == -1.0f);
+    REQUIRE(SnapshotPreset<SoundStereoDelayPreset>(
+        rig, AudioEffectKind::StereoDelay, value, [](SoundStereoDelayPreset& preset) noexcept {
+            preset.mode = SoundStereoDelayMode::Cross;
+            preset.delayMs = 250.0f;
+            preset.feedback = 0.3f;
+            preset.delayRatio = -0.4f;
+            preset.wetLevel = 0.5f;
+            preset.dryLevel = 0.6f;
+            preset.filterEnabled = true;
+            preset.filterType = SoundStereoDelayFilterType::BandPass;
+            preset.filterCutoffHz = 900.0f;
+            preset.filterQ = 4.0f;
+        }));
+    const audio::StereoDelayEffectParams& delay = value.params.stereoDelay;
+    CHECK(delay.mode == audio::StereoDelayMode::Cross && delay.delayMs == 250.0f &&
+          delay.feedback == 0.3f && delay.delayRatio == -0.4f && delay.wetLevel == 0.5f &&
+          delay.dryLevel == 0.6f && delay.filterEnabled &&
+          delay.filterType == audio::StereoDelayFilterType::BandPass &&
+          delay.filterCutoffHz == 900.0f && delay.filterQ == 4.0f);
+    REQUIRE(SnapshotPreset<SoundMidSideSpreaderPreset>(
+        rig, AudioEffectKind::MidSideSpreader, value,
+        [](SoundMidSideSpreaderPreset& preset) noexcept {
+            preset.spread = 0.8f;
+            preset.inputMode = SoundStereoChannelMode::MidSide;
+            preset.equalPower = true;
+        }));
+    CHECK(value.params.midSideSpreader.spread == 0.8f &&
+          value.params.midSideSpreader.input == audio::StereoChannelMode::MidSide &&
+          value.params.midSideSpreader.output == audio::StereoChannelMode::LeftRight &&
+          value.params.midSideSpreader.equalPower);
+    REQUIRE(SnapshotPreset<SoundPannerPreset>(rig, AudioEffectKind::Panner, value,
+                                              [](SoundPannerPreset& preset) noexcept {
+                                                  preset.spread = 0.5f;
+                                                  preset.pan = -0.25f;
+                                              }));
+    CHECK(value.params.panner.spread == 0.5f && value.params.panner.pan == -0.25f);
     struct Shape {
         SoundRingModulatorShape asset;
         audio::OscShape expected;

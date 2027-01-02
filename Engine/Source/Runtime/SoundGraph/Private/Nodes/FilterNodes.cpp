@@ -18,8 +18,6 @@ constexpr float DefaultBiquadBandwidth = 1.89997f;
 constexpr float MinBiquadGainDb = -90.0f;
 constexpr float MaxBiquadGainDb = 20.0f;
 constexpr int32 LastBiquadType = static_cast<int32>(audio::BiquadTypeCount) - 1;
-// Q → 대역폭 변환의 Q 하한(UE KINDA_SMALL_NUMBER)이다.
-constexpr float MinFilterQ = 1.0e-4f;
 
 float ClampFilterValue(float value, float low, float high) noexcept {
     return value < low ? low : (value > high ? high : value);
@@ -234,11 +232,7 @@ void NoFilterInit(void*, const SoundNodeSettings&, const SoundNodeEnvironment&) 
 }
 
 void ExecuteQToBandwidth(void*, const SoundNodeContext& context) noexcept {
-    const double q = context.FloatIn(0) > MinFilterQ ? context.FloatIn(0) : MinFilterQ;
-    const double inverse = 1.0 / q;
-    context.FloatOut(0) = static_cast<float>(
-        2.0 * platform::PlatformMath::Log2(
-                  0.5 * (inverse + platform::PlatformMath::Sqrt(inverse * inverse + 4.0))));
+    context.FloatOut(0) = audio::BandwidthFromQ(context.FloatIn(0));
 }
 
 } // namespace

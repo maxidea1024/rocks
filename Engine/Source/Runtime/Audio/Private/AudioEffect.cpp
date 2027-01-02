@@ -10,6 +10,8 @@
 #include "PhaserEffect.h"
 #include "ReverbEffect.h"
 #include "RingModulationEffect.h"
+#include "StereoDelayEffect.h"
+#include "StereoMatrixEffect.h"
 #include "WaveShaperEffect.h"
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -142,10 +144,51 @@ bool IsValidPhaser(const PhaserEffectParams& phaser) noexcept {
                static_cast<uint32>(ControlLfoShape::RandomSampleHold);
 }
 
+bool IsValidStereoDelay(const StereoDelayEffectParams& delay) noexcept {
+    return static_cast<uint32>(delay.mode) <= static_cast<uint32>(StereoDelayMode::PingPong) &&
+           static_cast<uint32>(delay.filterType) <=
+               static_cast<uint32>(StereoDelayFilterType::Notch) &&
+           IsWithin(delay.delayMs, 0.0f, MaxStereoDelayMs) && IsUnit(delay.feedback) &&
+           IsWithin(delay.delayRatio, -1.0f, 1.0f) && IsUnit(delay.wetLevel) &&
+           IsUnit(delay.dryLevel) &&
+           IsWithin(delay.filterCutoffHz, MinStereoDelayCutoffHz, MaxStereoDelayCutoffHz) &&
+           IsWithin(delay.filterQ, MinFilterEffectQ, MaxFilterEffectQ);
+}
+
+bool IsValidMidSideSpreader(const MidSideSpreaderEffectParams& spreader) noexcept {
+    return IsUnit(spreader.spread) &&
+           static_cast<uint32>(spreader.input) <=
+               static_cast<uint32>(StereoChannelMode::LeftRight) &&
+           static_cast<uint32>(spreader.output) <=
+               static_cast<uint32>(StereoChannelMode::LeftRight);
+}
+
 bool IsValidRingModulation(const RingModulationEffectParams& ring) noexcept {
     return static_cast<uint32>(ring.shape) <= static_cast<uint32>(OscShape::Triangle) &&
            IsAtLeast(ring.frequency, MinRingModulationHz) && IsUnit(ring.depth) &&
            IsUnit(ring.dryLevel) && IsUnit(ring.wetLevel);
+}
+
+// 지연선 메모리를 잡고 그것을 넘겨받는 효과를 만든다.
+template <class Effect, class Params>
+Result<UniquePtr<AudioEffect>> MakeLineEffect(Allocator& allocator, uint32 sampleRate,
+                                              uint32 channels, const Params& params) noexcept {
+    const uint32 capacity = Effect::CapacityFor(sampleRate);
+    const usize floats = static_cast<usize>(capacity) * Effect::LineCount(channels);
+    auto memory = allocator.Allocate(floats * sizeof(float), AudioBufferAlignment);
+    if (!memory) {
+        return Result<UniquePtr<AudioEffect>>::Failure(memory.Error());
+    }
+
+    float* lines = static_cast<float*>(memory.Value());
+    auto made = UniquePtr<Effect>::TryMake(allocator, allocator, lines, capacity, sampleRate,
+                                           channels, params);
+    if (!made) {
+        (void)allocator.Deallocate(lines);
+        return Result<UniquePtr<AudioEffect>>::Failure(made.Error());
+    }
+
+    return Result<UniquePtr<AudioEffect>>::Success(UniquePtr<AudioEffect>(Move(made.Value())));
 }
 
 // 할당을 더 하지 않는 효과를 만든다.
@@ -221,6 +264,16 @@ Result<void> ValidateAudioEffectParams(const AudioEffectParams& params) noexcept
         break;
     case AudioEffectKind::RingModulation:
         valid = IsValidRingModulation(params.ringModulation);
+        break;
+    case AudioEffectKind::StereoDelay:
+        valid = IsValidStereoDelay(params.stereoDelay);
+        break;
+    case AudioEffectKind::MidSideSpreader:
+        valid = IsValidMidSideSpreader(params.midSideSpreader);
+        break;
+    case AudioEffectKind::Panner:
+        valid =
+            IsWithin(params.panner.spread, -1.0f, 1.0f) && IsWithin(params.panner.pan, -1.0f, 1.0f);
         break;
     }
 
@@ -301,24 +354,14 @@ Result<UniquePtr<AudioEffect>> CreateAudioEffect(const AudioEffectParams& params
 
         return Created::Success(UniquePtr<AudioEffect>(Move(made.Value())));
     }
-    case AudioEffectKind::Chorus: {
-        const uint32 capacity = ChorusEffect::CapacityFor(sampleRate);
-        const usize floats = static_cast<usize>(capacity) * ChorusEffect::LineCount(channels);
-        auto memory = allocator.Allocate(floats * sizeof(float), AudioBufferAlignment);
-        if (!memory) {
-            return Created::Failure(memory.Error());
-        }
-
-        float* lines = static_cast<float*>(memory.Value());
-        auto made = UniquePtr<ChorusEffect>::TryMake(allocator, allocator, lines, capacity,
-                                                     sampleRate, channels, params.chorus);
-        if (!made) {
-            (void)allocator.Deallocate(lines);
-            return Created::Failure(made.Error());
-        }
-
-        return Created::Success(UniquePtr<AudioEffect>(Move(made.Value())));
-    }
+    case AudioEffectKind::Chorus:
+        return MakeLineEffect<ChorusEffect>(allocator, sampleRate, channels, params.chorus);
+    case AudioEffectKind::StereoDelay:
+        return MakeLineEffect<StereoDelayEffect>(allocator, sampleRate, channels,
+                                                 params.stereoDelay);
+    case AudioEffectKind::MidSideSpreader:
+    case AudioEffectKind::Panner:
+        return MakeSimpleEffect<StereoMatrixEffect>(allocator, sampleRate, channels, params);
     case AudioEffectKind::Filter:
         return MakeSimpleEffect<FilterEffect>(allocator, sampleRate, channels, params.filter);
     case AudioEffectKind::Phaser:

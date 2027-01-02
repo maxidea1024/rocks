@@ -50,6 +50,10 @@ ROCKS_AUDIO_API BiquadCoefficients ComputeBiquad(BiquadType type, uint32 sampleR
                                                  float frequency, float bandwidthOctaves,
                                                  float gainDb) noexcept;
 
+// Q에 해당하는 대역폭(옥타브)이다(UE GetBandwidthFromQ). q는 MinBandwidthQ 이상으로 자른다.
+inline constexpr float MinBandwidthQ = 1.0e-4f;
+ROCKS_AUDIO_API float BandwidthFromQ(float q) noexcept;
+
 // 채널마다 상태를 가진 biquad다(채널 1–MaxOutputChannels, 상태는 객체 안 — 할당 없음).
 class ROCKS_AUDIO_API Biquad {
 public:

@@ -2558,6 +2558,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundMidSideSpreaderPreset::equalPower",
+      "id": "f62a2177b82d43b9954477c2a4494efd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundMidSideSpreaderPreset::inputMode",
+      "id": "ab158cd91f2a48c09ec0f047019d6443",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundMidSideSpreaderPreset::outputMode",
+      "id": "33d10f301fe64b4885d3967a5471d669",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundMidSideSpreaderPreset::spread",
+      "id": "3b05d1b225344320a61f318914bddbaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundModulationDefaults::highPass",
       "id": "d51a725e49204e48a76256572aa64139",
       "aliases": [],
@@ -2651,6 +2679,20 @@
       "kind": "field",
       "name": "rocks::SoundModulationSettings::volumeRouting",
       "id": "194ea3fb32724114be660743b61dc7b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundPannerPreset::pan",
+      "id": "264b90df52ef458298a30e375e59b0a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundPannerPreset::spread",
+      "id": "beed3d7fd16f44f1b2b6e74f4797a434",
       "aliases": [],
       "retired": false
     },
@@ -2875,6 +2917,76 @@
       "kind": "field",
       "name": "rocks::SoundSource::volume",
       "id": "321945e501ff456ab8b015dba9e849c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::delayMs",
+      "id": "a72ae94a5b41486a91a5edc246741e3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::delayRatio",
+      "id": "d60d33d8deeb46a392ab38039b3824cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::dryLevel",
+      "id": "b88e7c9af0594d4fa0f64fbae624a86b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::feedback",
+      "id": "6a1c77ae431c4fccb94c2b4cdad448e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::filterCutoffHz",
+      "id": "d62aeca5e1fe4430a941514c37461caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::filterEnabled",
+      "id": "397aed0e7adb41798eb088d268a2b7cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::filterQ",
+      "id": "4acfbdc2aaab499491f55b6ac4ae506d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::filterType",
+      "id": "0dab5aeed4594a3a9c8cc3f647857726",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::mode",
+      "id": "a78f0a3db7f244a9b263edff7880de2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundStereoDelayPreset::wetLevel",
+      "id": "8fde108e68d04f25a7dfd9d260121cd1",
       "aliases": [],
       "retired": false
     },
@@ -3720,6 +3832,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SoundMidSideSpreaderPreset",
+      "id": "5e6ffaa1966640f18b0d0efa6b556eba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SoundModulationDefaults",
       "id": "d534e2c3694e474ba7ce76ccf75366d4",
       "aliases": [],
@@ -3750,6 +3869,13 @@
       "kind": "type",
       "name": "rocks::SoundNonSpatializedMode",
       "id": "84c8901a531c46aeaf92dc7c4492b094",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundPannerPreset",
+      "id": "d9f84c358d00420fbdbc501d44075352",
       "aliases": [],
       "retired": false
     },
@@ -3820,6 +3946,34 @@
       "kind": "type",
       "name": "rocks::SoundStarvationPolicy",
       "id": "13cdf0cda1b6493b8d301d8e9a20eeee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundStereoChannelMode",
+      "id": "f058aa63ce654d0fad0953ed3e656b4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundStereoDelayFilterType",
+      "id": "f98027c94cdc47f28651a6e771784804",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundStereoDelayMode",
+      "id": "ee5dc1a85789470a9812e6e5f3d40b5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundStereoDelayPreset",
+      "id": "596de59eecda4c9391ded7ea7e263914",
       "aliases": [],
       "retired": false
     },
