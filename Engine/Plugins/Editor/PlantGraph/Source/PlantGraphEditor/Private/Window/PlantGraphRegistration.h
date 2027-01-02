@@ -2,6 +2,7 @@
 
 #include "../Instance/PlantInstanceCreation.h"
 #include "../Instance/PlantInstanceWindow.h"
+#include "../Subgraph/PlantGraphNavigator.h"
 #include "PlantGraphWindow.h"
 
 #include <Core/Containers/Array.h>
@@ -110,10 +111,14 @@ private:
     void ReleaseNodes() noexcept;
     Result<editor::AssetEditorContent> Make(const editor::AssetEditorArgs& args) noexcept;
     Result<editor::AssetEditorContent> MakeInstance(const editor::AssetEditorArgs& args) noexcept;
+    // 열린 그래프 창에서 노드를 보인다.
+    bool Reveal(const PlantGraphPlace& place) noexcept;
     bool SelfCheck(ui::Element& content, const editor::PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     PlantInstanceCreation creation_;
+    // 창이 빌려 쓴다.
+    PlantGraphNavigator navigator_;
     editor::ShellExtensions* extensions_ = nullptr;
     editor::AssetKindRegistry* kinds_ = nullptr;
     editor::EditorCommands* commands_ = nullptr;

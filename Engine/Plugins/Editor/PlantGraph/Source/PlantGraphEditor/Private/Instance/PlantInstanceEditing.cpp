@@ -4,12 +4,9 @@
 
 #include "PlantInstanceEditing.h"
 
-#include "../Parameters/PlantParameterHash.h"
 #include "../PlantGraphEditorLog.h"
-#include "PlantInstanceValue.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -60,62 +57,6 @@ FieldValue NumberField(Allocator& allocator, double number) noexcept {
     return value;
 }
 
-template <class T>
-void AddToHash(ContentHasher& hasher, const T& value) noexcept {
-    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(&value), sizeof(T)));
-}
-
-void AddToHash(ContentHasher& hasher, StringView text) noexcept {
-    AddToHash(hasher, static_cast<uint64>(text.ByteCount()));
-    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
-}
-
-// 인스턴스의 줄을 정하는 것이다.
-ContentHash HashInstanceRows(const PlantGraph* graph, const PlantGraphInstance& instance) noexcept {
-    ContentHasher hasher;
-    AddToHash(hasher, instance.graph.asset);
-    AddToHash(hasher, static_cast<uint32>(graph != nullptr ? 1 : 0));
-    if (graph != nullptr) {
-        AddToHash(hasher, HashPlantParameterRows(graph->parameters.View()));
-        for (const PlantGraphParameter& parameter : graph->parameters) {
-            AddToHash(hasher, parameter.tooltip.View());
-            // 줄의 경고다.
-            const PlantInstanceValue value =
-                ReadPlantInstanceValue(parameter, instance.overrides.View());
-            AddToHash(hasher, value.issue);
-        }
-    }
-
-    // 그래프에 없는 값만 따로 줄이 있다. 있는 값을 처음 적을 때 줄을 다시 지으면 입력 칸의 초점을
-    // 잃는다.
-    for (const PlantParameterOverride& value : instance.overrides) {
-        bool isUsed = false;
-        for (usize at = 0; graph != nullptr && at < graph->parameters.Size(); ++at) {
-            isUsed = isUsed || graph->parameters[at].id == value.id;
-        }
-
-        if (!isUsed) {
-            AddToHash(hasher, value.id);
-        }
-    }
-
-    return hasher.Finish();
-}
-
-// 인스턴스가 적은 값이다.
-ContentHash HashInstanceValues(const PlantGraphInstance& instance) noexcept {
-    ContentHasher hasher;
-    for (const PlantParameterOverride& value : instance.overrides) {
-        AddToHash(hasher, value.id);
-        AddToHash(hasher, value.type);
-        AddToHash(hasher, value.number);
-        AddToHash(hasher, value.object.asset);
-        AddToHash(hasher, value.object.objectPath.View());
-    }
-
-    return hasher.Finish();
-}
-
 } // namespace
 
 PlantInstanceEditing::PlantInstanceEditing(Allocator& allocator) noexcept
@@ -156,6 +97,21 @@ Result<void> PlantInstanceEditing::Read(const Reader& reader) const noexcept {
         });
 }
 
+Result<void> PlantInstanceEditing::ReadValues(const ValuesReader& reader) const noexcept {
+    return Read(Reader::CreateLambda(
+        [&reader](const PlantGraph* graph, const PlantGraphInstance& instance) noexcept {
+            PlantOverrideValues values;
+            values.overrides = instance.overrides.View();
+            values.hasGraph = !instance.graph.IsNull();
+            values.isOpened = graph != nullptr;
+            if (graph != nullptr) {
+                values.parameters = graph->parameters.View();
+            }
+
+            return reader.Execute(values);
+        }));
+}
+
 // ---- 고치기 ----
 
 Result<void> PlantInstanceEditing::Change(const TextLiteral& title, const Edit& edit) noexcept {
@@ -190,31 +146,7 @@ Result<void> PlantInstanceEditing::Change(const TextLiteral& title, const Edit& 
 Result<void> PlantInstanceEditing::Put(const PlantParameterOverride& value,
                                        const TextLiteral& title) noexcept {
     return Change(title, Edit::CreateLambda([&value](PlantGraphInstance& instance) noexcept {
-                      const usize index = FindOverrideIndex(instance.overrides.View(), value.id);
-                      if (index < instance.overrides.Size()) {
-                          PlantParameterOverride& kept = instance.overrides[index];
-                          if (kept.type == value.type && kept.number == value.number &&
-                              kept.object.asset == value.object.asset) {
-                              return Result<bool>::Success(false);
-                          }
-
-                          if (auto copied = kept.object.TryAssign(value.object); !copied) {
-                              return Result<bool>::Failure(copied.Error());
-                          }
-
-                          kept.type = value.type;
-                          kept.number = value.number;
-                          return Result<bool>::Success(true);
-                      }
-
-                      PlantParameterOverride added(instance.overrides.GetAllocator());
-                      added.id = value.id;
-                      added.type = value.type;
-                      added.number = value.number;
-                      auto pushed = added.object.TryAssign(value.object);
-                      pushed = pushed ? instance.overrides.TryPushBack(Move(added)) : Move(pushed);
-                      return pushed ? Result<bool>::Success(true)
-                                    : Result<bool>::Failure(pushed.Error());
+                      return PutPlantOverride(instance.overrides, value);
                   }));
 }
 
@@ -251,14 +183,7 @@ Result<void> PlantInstanceEditing::SetObject(const Guid& id, PlantParameterType 
 
 Result<void> PlantInstanceEditing::Remove(const Guid& id, const TextLiteral& title) noexcept {
     return Change(title, Edit::CreateLambda([&id](PlantGraphInstance& instance) noexcept {
-                      const usize index = FindOverrideIndex(instance.overrides.View(), id);
-                      if (index == instance.overrides.Size()) {
-                          return Result<bool>::Success(false);
-                      }
-
-                      auto removed = instance.overrides.TryRemoveAt(index);
-                      return removed ? Result<bool>::Success(true)
-                                     : Result<bool>::Failure(removed.Error());
+                      return RemovePlantOverride(instance.overrides, id);
                   }));
 }
 
@@ -433,10 +358,10 @@ PlantInstanceEditing::Seen PlantInstanceEditing::Poll() noexcept {
     const uint64 revision = args_.document->Revision();
     ContentHash rows{};
     ContentHash values{};
-    if (auto read = Read(Reader::CreateLambda(
-            [&](const PlantGraph* graph, const PlantGraphInstance& instance) noexcept {
-                rows = HashInstanceRows(graph, instance);
-                values = HashInstanceValues(instance);
+    if (auto read =
+            ReadValues(ValuesReader::CreateLambda([&](const PlantOverrideValues& now) noexcept {
+                rows = HashPlantOverrideRows(graph_.asset, now);
+                values = HashPlantOverrideValues(now.overrides);
                 return Result<void>::Success();
             }));
         !read) {

@@ -150,12 +150,12 @@ void PlantExportView::HandleWritten(Span<const PlantExportItem> items, bool isCa
 Result<void> PlantExportView::KeepNotes(Span<const PlantExportItem> items,
                                         bool isCancelled) noexcept {
     for (const PlantExportItem& item : items) {
-        const Guid graph = args_.graphOf.IsBound() ? args_.graphOf.Execute(item.node) : Guid{};
+        const Guid node = item.ShownNode();
+        const Guid graph = args_.graphOf.IsBound() ? args_.graphOf.Execute(node) : Guid{};
         // 취소해서 하지 못한 것에는 까닭이 없다.
         if (item.state == PlantExportState::Failed && !(isCancelled && item.problem.IsEmpty())) {
-            if (auto added =
-                    notes_.Add(nodegraph::GraphDiagnosticSeverity::Error, 0, item.graph.value,
-                               graph, item.node, Name(), item.problem.View());
+            if (auto added = notes_.Add(nodegraph::GraphDiagnosticSeverity::Error, 0,
+                                        item.graph.value, graph, node, Name(), item.problem.View());
                 !added) {
                 return added;
             }
@@ -167,7 +167,7 @@ Result<void> PlantExportView::KeepNotes(Span<const PlantExportItem> items,
 
         for (const String& warning : item.warnings) {
             if (auto added = notes_.Add(nodegraph::GraphDiagnosticSeverity::Warning, 0,
-                                        item.graph.value, graph, item.node, Name(), warning.View());
+                                        item.graph.value, graph, node, Name(), warning.View());
                 !added) {
                 return added;
             }

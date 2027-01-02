@@ -5,6 +5,7 @@
 #include "PlantInstanceWindow.h"
 
 #include "../PlantGraphEditorLog.h"
+#include "../Subgraph/PlantGraphNavigator.h"
 #include "../Window/PlantGraphCommands.h"
 #include "../Window/PlantWindowParts.h"
 #include "PlantInstanceLayout.h"
@@ -35,7 +36,6 @@
 #include <PlantGraphEditor/PlantGraphEditorIds.h>
 #include <PlantGraphTools/Graph/PlantGraphNodeRegistry.h>
 #include <PlantGraphTools/Graph/PlantGraphPlan.h>
-#include <PlantGraphTools/Parameters/PlantResolvedDocument.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
@@ -116,7 +116,8 @@ Result<void> PlantInstanceWindow::BuildDetails(const PlantInstanceWindowArgs& ar
                    .customize =
                        Delegate<Result<void>(editor::InspectorLayoutBuilder&)>::CreateLambda(
                            [layout = layout_](editor::InspectorLayoutBuilder& builder) noexcept {
-                               return layout->Customize(builder);
+                               auto hidden = builder.HideField("overrides");
+                               return hidden ? layout->Customize(builder) : Move(hidden);
                            })};
     editor::AssetDetailsArgs wanted = args.editor->details;
     wanted.instanceLayouts = layouts_;
@@ -129,10 +130,10 @@ Result<void> PlantInstanceWindow::BuildDetails(const PlantInstanceWindowArgs& ar
     return Result<void>::Success();
 }
 
-Result<void> PlantInstanceWindow::BuildMessages(const PlantInstanceWindowArgs&) noexcept {
-    // 캔버스가 없어 줄이 노드로 가지 않는다.
-    auto messages = UniquePtr<PlantGraphMessages>::TryMake(allocator_, allocator_,
-                                                           WeakPtr<editor::GraphCanvas>());
+Result<void> PlantInstanceWindow::BuildMessages(const PlantInstanceWindowArgs& args) noexcept {
+    // 캔버스가 없어 줄이 그래프의 창을 연다.
+    auto messages = UniquePtr<PlantGraphMessages>::TryMake(
+        allocator_, allocator_, WeakPtr<editor::GraphCanvas>(), args.navigator);
     auto view = SharedPtr<editor::MessageLogListView>::TryMake(allocator_, allocator_);
     if (!messages || !view) {
         return Result<void>::Failure(!messages ? messages.Error() : view.Error());
@@ -231,17 +232,14 @@ Result<void> PlantInstanceWindow::BuildCommands(const PlantInstanceWindowArgs& a
 }
 
 Result<void> PlantInstanceWindow::BuildSession(const PlantInstanceWindowArgs& args) noexcept {
-    EditorPackageSet& packages = assets_->Packages();
-    auto meshes =
-        UniquePtr<PlantPackageMeshes>::TryMake(allocator_, allocator_, packages, args.scheduler);
-    auto surfaces = UniquePtr<PlantPackageSurfaces>::TryMake(allocator_, allocator_, packages);
+    auto sources =
+        UniquePtr<PlantPlanSources>::TryMake(allocator_, allocator_, *assets_, args.scheduler);
     auto session = UniquePtr<PlantGraphSession>::TryMake(allocator_, allocator_, args.scheduler);
-    if (!meshes || !surfaces || !session) {
+    if (!sources || !session) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    meshes_ = Move(meshes.Value());
-    surfaces_ = Move(surfaces.Value());
+    sources_ = Move(sources.Value());
     session_ = Move(session.Value());
     assetRevision_ = assets_->Revision();
     if (auto started = session_->Start(PlantGraphSession::MakePlan::CreateLambda(
@@ -265,15 +263,15 @@ Result<void> PlantInstanceWindow::BuildSession(const PlantInstanceWindowArgs& ar
 Result<void> PlantInstanceWindow::MakePlan(PlantGraphPlan& plan,
                                            Array<PlantGraphProblem>& problems) noexcept {
     EditorPackageSet& packages = assets_->Packages();
-    PlantResolvedDocument resolved(allocator_);
     bool hasGraph = false;
     // 계획은 메시의 패키지를 열 수 있으므로 객체를 빌린 동안에는 사본만 만든다.
     if (auto read = editing_.Read(PlantInstanceEditing::Reader::CreateLambda(
             [&](const PlantGraph* graph, const PlantGraphInstance& instance) noexcept {
                 hasGraph = graph != nullptr;
-                return hasGraph ? resolved.Build(*nodes_, packages.Registry(), packages.Access(),
-                                                 graph->document, graph->parameters.View(),
-                                                 instance.overrides.View(), problems)
+                return hasGraph ? sources_->Resolved().Build(*nodes_, packages.Registry(),
+                                                             packages.Access(), graph->document,
+                                                             graph->parameters.View(),
+                                                             instance.overrides.View(), problems)
                                 : Result<void>::Success();
             }));
         !read) {
@@ -286,30 +284,27 @@ Result<void> PlantInstanceWindow::MakePlan(PlantGraphPlan& plan,
                    : Result<void>::Failure(editing_.GraphError());
     }
 
-    const Guid viewed = FirstViewedPlantNode(nodes_->Catalog(), resolved.Document());
+    // 펼치면 Subgraph가 접은 노드가 되지만 id는 그대로다.
+    const Guid viewed = FirstViewedPlantNode(allocator_, *nodes_, sources_->Resolved().Document());
     if (viewed == Guid{}) {
         return Result<void>::Success();
     }
 
-    const Guid targets[] = {viewed};
-    return plan.Build(*nodes_, packages.Registry(), packages.Access(), resolved.Document(), targets,
-                      problems, meshes_.Get(), surfaces_.Get());
+    if (auto opened = sources_->OpenSubgraphs(*nodes_, editing_.Graph(), problems); !opened) {
+        return opened;
+    }
+
+    return sources_->Plan(*nodes_, viewed, Name(), plan, problems);
 }
 
 void PlantInstanceWindow::FollowAssets() noexcept {
-    bool isStale = meshes_->DropChanged();
-    isStale = surfaces_->DropChanged() || isStale;
     if (assetRevision_ != assets_->Revision()) {
         assetRevision_ = assets_->Revision();
-        // 없던 에셋이 생겼을 수 있다.
+        // 없던 그래프가 생겼을 수 있다.
         editing_.RetryGraph();
-        for (const PlantGraphProblem& problem : session_->Problems()) {
-            isStale = isStale || problem.kind == PlantGraphProblemKind::BadMesh ||
-                      problem.kind == PlantGraphProblemKind::BadSurface;
-        }
     }
 
-    if (isStale) {
+    if (sources_->DropChanged(session_->Problems())) {
         session_->Invalidate(PlantGraphSession::Change::Settled);
     }
 }
@@ -368,13 +363,14 @@ void PlantInstanceWindow::ShowProblems() noexcept {
     shownProblems_ = session_->ProblemRevision();
     shownNotes_ = exporting_.NotesRevision();
     nodegraph::GraphDiagnosticList diagnostics(allocator_);
-    Result<void> shown = Result<void>::Success();
-    for (const PlantGraphProblem& problem : session_->Problems()) {
-        // 불러오는 중인 것은 미리보기가 알린다.
-        if (shown && problem.kind != PlantGraphProblemKind::MeshLoading) {
-            shown = AddPlantDiagnostic(allocator_, problem, editing_.Graph(), diagnostics);
-        }
-    }
+    Array<PlantGraphPlace> places(allocator_);
+    Result<void> shown = ListPlantProblems(allocator_, session_->Problems(),
+                                           {.nodes = *nodes_,
+                                            .assets = *assets_,
+                                            .sources = *sources_,
+                                            .graph = editing_.Graph(),
+                                            .opensGraph = true},
+                                           diagnostics, places);
 
     for (const nodegraph::GraphDiagnostic& note : exporting_.Notes()) {
         shown = shown ? diagnostics.Add(note.severity, note.code, note.asset, note.graph, note.node,
@@ -382,7 +378,7 @@ void PlantInstanceWindow::ShowProblems() noexcept {
                       : Move(shown);
     }
 
-    shown = shown ? messages_->Show(diagnostics.items.View()) : Move(shown);
+    shown = shown ? messages_->Show(diagnostics.items.View(), places.View()) : Move(shown);
     messagesView_->Refresh();
     if (!shown) {
         Log::Warning(LogPlantGraphEditor,
@@ -399,8 +395,7 @@ void PlantInstanceWindow::ShowProblems() noexcept {
 }
 
 void PlantInstanceWindow::Regenerate() noexcept {
-    meshes_->Clear();
-    surfaces_->Clear();
+    sources_->Clear();
     session_->Regenerate();
 }
 

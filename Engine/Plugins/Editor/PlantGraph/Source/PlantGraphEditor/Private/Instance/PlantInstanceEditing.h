@@ -4,8 +4,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "PlantOverrideEditing.h"
+
 #include <Base/Types.h>
-#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
@@ -42,15 +43,8 @@ namespace rocks::plant {
 //                    .instance = instance});
 //   (void)editing.SetNumber(id, PlantParameterType::Number, 250.0);
 //   if (editing.Poll() == PlantInstanceEditing::Seen::Rows) { ... }   // 프레임마다
-class PlantInstanceEditing final {
+class PlantInstanceEditing final : public PlantOverrideEditing {
 public:
-    // 바뀐 것이다. Rows는 그래프나 값의 목록처럼 보이는 줄이 달라지는 것이다.
-    enum class Seen : uint8 {
-        Nothing,
-        Values,
-        Rows
-    };
-
     // 가리키는 것은 Release까지 산다.
     struct Args {
         EditorPackageSet* packages = nullptr;
@@ -69,11 +63,12 @@ public:
     // 끌던 값은 되돌린다. 문서가 열려 있는 동안 부른다. 두 번 불러도 된다.
     void Release() noexcept;
 
-    bool CanEdit() const noexcept;
+    bool CanEdit() const noexcept override;
 
     // 부르는 동안만 유효하다. 안에서 에셋을 열지 않는다. 오류: 놓은 뒤 NotReady, 읽기의 오류,
     // reader의 오류.
     Result<void> Read(const Reader& reader) const noexcept;
+    Result<void> ReadValues(const ValuesReader& reader) const noexcept override;
 
     // 인스턴스가 가리키는 그래프다. 정하지 않았으면 null이다.
     AssetId Graph() const noexcept {
@@ -85,20 +80,15 @@ public:
         return graphError_;
     }
 
-    // id의 값을 적는다. 그래프의 기본값과 같아도 적는다. 끄는 동안에는 되돌리기를 늘리지 않는다.
-    // 오류: 놓은 뒤 NotReady, 읽기 전용 PermissionDenied, 할당 실패. 거절은 Warning을 남긴다.
-    Result<void> SetNumber(const Guid& id, PlantParameterType type, double number) noexcept;
-    Result<void> SetObject(const Guid& id, PlantParameterType type, AssetId asset) noexcept;
-    // id의 값을 지워 그래프의 기본값을 쓰게 한다. 없으면 아무 일도 없다. 오류는 SetNumber와 같다.
-    Result<void> Remove(const Guid& id, const TextLiteral& title) noexcept;
-
-    // 숫자 끌기다. 끄는 동안 SetNumber가 값을 바꾸고, EndDrag까지가 되돌리기 하나다. 이미 끄는
-    // 중이면 앞의 것을 끝낸다. number는 지금 보이는 값이다.
-    void BeginDrag(const Guid& id, PlantParameterType type, double number) noexcept;
-    void EndDrag(double number) noexcept;
-    // 끌기 전으로 되돌린다.
-    void CancelDrag() noexcept;
-    bool IsDragging() const noexcept {
+    Result<void> SetNumber(const Guid& id, PlantParameterType type,
+                           double number) noexcept override;
+    Result<void> SetObject(const Guid& id, PlantParameterType type,
+                           AssetId asset) noexcept override;
+    Result<void> Remove(const Guid& id, const TextLiteral& title) noexcept override;
+    void BeginDrag(const Guid& id, PlantParameterType type, double number) noexcept override;
+    void EndDrag(double number) noexcept override;
+    void CancelDrag() noexcept override;
+    bool IsDragging() const noexcept override {
         return drag_ != 0;
     }
 

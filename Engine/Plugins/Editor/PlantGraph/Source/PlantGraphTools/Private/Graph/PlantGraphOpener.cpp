@@ -119,6 +119,33 @@ PlantGraphOpener::Source PlantGraphOpener::FollowInput(uint32 graph, Guid node, 
     return Fail(PlantGraphProblemKind::MissingInput, node, graph);
 }
 
+// 재경유가 접힌 노드나 안쪽의 입력 경계를 바로 받으면 그것이다. 그 너머의 문제가 난 자리를 알 수
+// 있다. 나머지는 펼친 뒤에 지난다.
+PlantGraphOpener::Source
+PlantGraphOpener::PassReroute(const Source& source, const nodegraph::Graph& graph) const noexcept {
+    const nodegraph::GraphEdge* only = nullptr;
+    for (const nodegraph::GraphEdge& edge : graph.edges) {
+        if (edge.toNode != source.node) {
+            continue;
+        }
+
+        if (only != nullptr) {
+            return {source.node, Name()};
+        }
+
+        only = &edge;
+    }
+
+    const Place* const from = only != nullptr ? places_.Find(only->fromNode) : nullptr;
+    if (from == nullptr) {
+        return {source.node, Name()};
+    }
+
+    const Name type = document_.graphs[from->graph].nodes[from->node].type;
+    const bool isCrossing = type == collapsedType_ || (type == inputType_ && !inputType_.IsNone());
+    return isCrossing ? Source{only->fromNode, only->fromPin} : Source{source.node, Name()};
+}
+
 PlantGraphOpener::Source PlantGraphOpener::Pass(const Source& source, const Place& place) noexcept {
     const nodegraph::Graph& graph = document_.graphs[place.graph];
     const Name type = graph.nodes[place.node].type;
@@ -131,6 +158,10 @@ PlantGraphOpener::Source PlantGraphOpener::Pass(const Source& source, const Plac
 
         return FollowInput(owner->graph, graph.ownerNode,
                            source.pin.IsNone() ? graph.inputs[0].key : source.pin);
+    }
+
+    if (nodes_.Registry().IsReroute(type)) {
+        return PassReroute(source, graph);
     }
 
     uint32 inside = None;

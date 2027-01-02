@@ -3,6 +3,7 @@
 #include "../Export/PlantExportView.h"
 #include "../Graph/PlantGraphMessages.h"
 #include "../Session/PlantGraphSession.h"
+#include "../Session/PlantPlanSources.h"
 #include "../Window/PlantEditorWindow.h"
 #include "PlantInstanceEditing.h"
 
@@ -12,8 +13,6 @@
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <Object/AssetId.h>
-#include <PlantGraphExport/PlantPackageMeshes.h>
-#include <PlantGraphExport/PlantPackageSurfaces.h>
 
 namespace rocks {
 
@@ -44,6 +43,7 @@ struct PanelSelfCheckContext;
 
 namespace rocks::plant {
 
+class PlantGraphNavigator;
 class PlantGraphNodeRegistry;
 class PlantInstanceLayout;
 
@@ -63,6 +63,8 @@ struct PlantInstanceWindowArgs {
     editor::EditorViewportModuleApi* viewports = nullptr;
     // 내보낸 결과를 알리는 곳이다. 없으면 알리지 않는다.
     editor::EditorNotifications* notifications = nullptr;
+    // Messages의 줄이 그래프의 창을 여는 것이다. 없으면 열지 않는다.
+    const PlantGraphNavigator* navigator = nullptr;
 };
 
 // 식물 그래프 인스턴스 편집기의 창 내용이다(Docs/Design/Foliage 21.9절): 왼쪽 미리보기, 오른쪽 값의
@@ -132,8 +134,7 @@ private:
     editor::AssetDetailsContent details_;
     UniquePtr<PlantGraphMessages> messages_;
     SharedPtr<editor::MessageLogListView> messagesView_;
-    UniquePtr<PlantPackageMeshes> meshes_;
-    UniquePtr<PlantPackageSurfaces> surfaces_;
+    UniquePtr<PlantPlanSources> sources_;
     UniquePtr<PlantGraphSession> session_;
     PlantExportView exporting_;
     // 명령 목록이 창보다 오래 살 수 있어 함께 쥔다. Release 뒤에는 거짓이다.

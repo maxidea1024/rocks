@@ -11,6 +11,7 @@
 #include <PlantGraphTools/Graph/PlantGraphNodeRegistry.h>
 #include <PlantGraphTools/Graph/PlantNodeType.h>
 #include <PlantGraphTools/Graph/PlantPinType.h>
+#include <PlantGraphTools/Subgraph/PlantSubgraphNodes.h>
 
 namespace rocks::plant {
 
@@ -41,6 +42,11 @@ constexpr PlantCategoryColor PlantCategoryColors[] = {
     {"Foliage", {0.8f, 0.15f, 0.4f, 1.0f}},
     {"Graft", {0.85f, 0.35f, 0.15f, 1.0f}},
     {"Distribution Settings", {0.5f, 0.25f, 0.8f, 1.0f}}};
+
+// Subgraph에 쓰는 노드의 제목색이다(UE UPVSubgraphSettings). 종류의 표에 없어 따로 등록한다.
+constexpr LinearColor SubgraphTitleColor{0.783538f, 0.086500f, 0.064803f, 1.0f};
+constexpr StringView SubgraphTypes[] = {PlantGraphInputNodeType, PlantGraphOutputNodeType,
+                                        PlantSubgraphNodeType};
 
 LinearColor ColorOfPin(PlantPinType type) noexcept {
     switch (type) {
@@ -107,6 +113,14 @@ MakePlantGraphVisuals(Allocator& allocator, const PlantGraphNodeRegistry& nodes)
 
         if (auto set = visuals.Value()->SetNodeTitleColor(domain, name.Value(),
                                                           TitleColorOfCategory(type.category));
+            !set) {
+            return Made::Failure(set.Error());
+        }
+    }
+
+    for (const StringView type : SubgraphTypes) {
+        if (auto set = visuals.Value()->SetNodeTitleColor(domain, nodes.Catalog().TypeName(type),
+                                                          SubgraphTitleColor);
             !set) {
             return Made::Failure(set.Error());
         }

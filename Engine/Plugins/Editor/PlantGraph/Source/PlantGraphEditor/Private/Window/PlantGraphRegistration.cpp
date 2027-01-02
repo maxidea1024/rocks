@@ -9,6 +9,7 @@
 #include "../PlantGraphEditorLog.h"
 #include "PlantAssetCreation.h"
 #include "PlantGraphCommands.h"
+#include "PlantGraphOutputMenu.h"
 #include "PlantGraphRangeMenu.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -24,6 +25,7 @@
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
@@ -47,6 +49,7 @@ namespace {
 
 constexpr TextLiteral KindText = Loc("AssetKind.PlantGraph", "Plant Graph");
 constexpr TextLiteral EditorText = Loc("PlantGraphEditor.Name", "Plant Graph Editor");
+constexpr TextLiteral OutputText = Loc("PlantGraphEditor.Menu.Output", "Output");
 constexpr TextLiteral RangeText = Loc("PlantGraphEditor.ToolBar.Range", "Color Range");
 constexpr TextLiteral InstanceKindText =
     Loc("AssetKind.PlantGraphInstance", "Plant Graph Instance");
@@ -140,6 +143,9 @@ Result<void> PlantGraphRegistration::Register(const Shell& shell,
     notifications_ = &shell.notifications;
     viewports_ = shell.viewports;
     creation_.Connect(shell.extensions, shell.notifications);
+    navigator_.Start(shell.kinds,
+                     PlantGraphNavigator::Reveal::CreateLambda(
+                         [this](const PlantGraphPlace& place) noexcept { return Reveal(place); }));
     Result<void> registered = RegisterKind(lease);
     if (registered) {
         registered = RegisterCommands(lease);
@@ -172,6 +178,7 @@ void PlantGraphRegistration::Release() noexcept {
     instanceEditor_.Reset();
     frame_.Reset();
     creation_.Release();
+    navigator_.Stop();
     kind_.Reset();
     instanceKind_.Reset();
     menuOwner_.Reset();
@@ -296,6 +303,22 @@ Result<void> PlantGraphRegistration::RegisterToolBar(editor::MenuRegistry& menus
 
     if (auto registered = creation_.RegisterMenu(menus, menuOwner_); !registered) {
         return registered;
+    }
+
+    auto outputs = menus.AddDynamicSection(
+        menuOwner_, PlantGraphEditorShowMenuName,
+        {.name = PlantGraphEditorOutputSection, .heading = Text(OutputText)},
+        {.menu = editor::MenuDynamicFill::CreateLambda(
+             [this](ui::MenuBuilder& menu, const editor::MenuFillContext& context) noexcept {
+                 const auto* const opened = context.Find<editor::AssetEditorMenuContext>();
+                 return FillPlantGraphOutputMenu(allocator_,
+                                                 opened != nullptr && opened->docks != nullptr
+                                                     ? GraphWindowOf(*opened->docks)
+                                                     : SharedPtr<PlantGraphWindow>(),
+                                                 menu);
+             })});
+    if (!outputs) {
+        return outputs;
     }
 
     return menus.AddDynamicSection(
@@ -449,7 +472,8 @@ PlantGraphRegistration::Make(const editor::AssetEditorArgs& args) noexcept {
              .generic = commands_->FindSet(editor::GenericCommandSetName),
              .graphEditor = commands_->FindSet(editor::GraphEditorCommandSetName),
              .viewports = viewports_,
-             .notifications = notifications_});
+             .notifications = notifications_,
+             .navigator = &navigator_});
         !built) {
         return Made::Failure(built.Error());
     }
@@ -496,7 +520,8 @@ PlantGraphRegistration::MakeInstance(const editor::AssetEditorArgs& args) noexce
                                             .scheduler = EnsureWorkers(),
                                             .kinds = kinds_,
                                             .viewports = viewports_,
-                                            .notifications = notifications_});
+                                            .notifications = notifications_,
+                                            .navigator = &navigator_});
         !built) {
         return Made::Failure(built.Error());
     }
@@ -541,6 +566,20 @@ SharedPtr<PlantEditorWindow>
 PlantGraphRegistration::WindowOf(const ui::Element& content) const noexcept {
     SharedPtr<PlantEditorWindow> found(FindWindow(windows_, content));
     return found ? Move(found) : SharedPtr<PlantEditorWindow>(FindWindow(instances_, content));
+}
+
+bool PlantGraphRegistration::Reveal(const PlantGraphPlace& place) noexcept {
+    for (const WeakPtr<PlantGraphWindow>& weak : windows_) {
+        const SharedPtr<PlantGraphWindow> window = weak.Lock();
+        // 닫힌 창의 캔버스에는 모델이 없다.
+        if (window && window->Asset() == place.asset && window->Canvas() != nullptr &&
+            window->Canvas()->Model()) {
+            const Guid nodes[] = {place.node};
+            return window->Canvas()->ShowNodes(place.graph, nodes);
+        }
+    }
+
+    return false;
 }
 
 bool PlantGraphRegistration::SelfCheck(ui::Element& content,

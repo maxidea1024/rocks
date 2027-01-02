@@ -8,6 +8,8 @@
 #include "../Parameters/PlantParameterNodeLayout.h"
 #include "../Parameters/PlantParametersLayout.h"
 #include "../PlantGraphEditorLog.h"
+#include "../Session/PlantNodeOutputs.h"
+#include "../Subgraph/PlantGraphNavigator.h"
 #include "../Table/PlantTableView.h"
 #include "PlantGraphCommands.h"
 #include "PlantWindowParts.h"
@@ -28,6 +30,7 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphContextMenuContext.h>
+#include <GraphView/GraphDisplayName.h>
 #include <GraphView/GraphEditorActions.h>
 #include <GraphView/GraphFindResults.h>
 #include <GraphView/GraphPalette.h>
@@ -42,7 +45,6 @@
 #include <PlantGraphEditor/PlantGraphEditorIds.h>
 #include <PlantGraphTools/Graph/PlantGraphNodeRegistry.h>
 #include <PlantGraphTools/Graph/PlantGraphPlan.h>
-#include <PlantGraphTools/Parameters/PlantResolvedDocument.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
@@ -86,24 +88,12 @@ bool HasEditorParts(const PlantGraphWindowArgs& args) noexcept {
            editor.details.shaper && editor.details.assets != nullptr;
 }
 
-bool HasNode(const nodegraph::GraphDocument& document, Guid id) noexcept {
+const nodegraph::GraphNode* FindPlantNode(const nodegraph::GraphDocument& document,
+                                          Guid id) noexcept {
     for (const nodegraph::Graph& graph : document.graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
             if (node.id == id) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
-const PlantNodeType* TypeOfNode(const PlantGraphCatalog& catalog,
-                                const nodegraph::GraphDocument& document, Guid id) noexcept {
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (node.id == id) {
-                return catalog.Find(node.type);
+                return &node;
             }
         }
     }
@@ -115,7 +105,7 @@ const PlantNodeType* TypeOfNode(const PlantGraphCatalog& catalog,
 
 PlantGraphWindow::PlantGraphWindow(Allocator& allocator) noexcept
     : PlantEditorWindow(allocator), paletteEntries_(allocator), nodeDetails_(allocator),
-      exporting_(allocator) {
+      subgraphs_(allocator), exporting_(allocator) {
 }
 
 PlantGraphWindow::~PlantGraphWindow() noexcept {
@@ -211,7 +201,14 @@ Result<void> PlantGraphWindow::BuildGraph(const PlantGraphWindowArgs& args) noex
     }
 
     isListening_ = true;
-    return Result<void>::Success();
+    return subgraphs_.Start({.canvas = canvas_,
+                             .model = model_,
+                             .assets = assets_,
+                             .document = document_,
+                             .nodes = nodes_,
+                             .navigator = args.navigator,
+                             .window = editor.window,
+                             .self = asset_});
 }
 
 Result<void> PlantGraphWindow::BuildPalette(const PlantGraphWindowArgs& args) noexcept {
@@ -255,8 +252,8 @@ Result<void> PlantGraphWindow::BuildLists(const PlantGraphWindowArgs& args) noex
         return connected;
     }
 
-    auto messages = UniquePtr<PlantGraphMessages>::TryMake(allocator_, allocator_,
-                                                           WeakPtr<editor::GraphCanvas>(canvas_));
+    auto messages = UniquePtr<PlantGraphMessages>::TryMake(
+        allocator_, allocator_, WeakPtr<editor::GraphCanvas>(canvas_), args.navigator);
     auto view = SharedPtr<editor::MessageLogListView>::TryMake(allocator_, allocator_);
     if (!messages || !view) {
         return Result<void>::Failure(!messages ? messages.Error() : view.Error());
@@ -306,7 +303,13 @@ Result<void> PlantGraphWindow::BuildDetails(const PlantGraphWindowArgs& args) no
                         .editing = &parameters_,
                         .shown = Delegate<const editor::GraphNodeEditing*()>::CreateLambda(
                             [this]() noexcept { return nodeDetails_.Nodes(); }),
-                        .model = model_});
+                        .model = model_,
+                        .subgraph = Delegate<Result<void>(editor::InspectorLayoutBuilder&,
+                                                          const editor::GraphNodePlace&)>::
+                            CreateLambda([this](editor::InspectorLayoutBuilder& builder,
+                                                const editor::GraphNodePlace& place) noexcept {
+                                return subgraphs_.AddValueRows(builder, place);
+                            })});
     parametersLayout_->Start({.assets = assets_,
                               .nodes = nodes_,
                               .editing = &parameters_,
@@ -465,6 +468,10 @@ Result<void> PlantGraphWindow::FollowSelection(const PlantGraphWindowArgs& args)
     wiring.tab = PlantGraphEditorDetailsTab;
     wiring.content = &details_;
     wiring.window = args.editor->window;
+    wiring.propertyChange = editor::GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+        [this](editor::GraphNodePropertyChange& change) noexcept {
+            return subgraphs_.Adjust(change);
+        });
     return nodeDetails_.Start(Move(wiring));
 }
 
@@ -504,12 +511,10 @@ Result<void> PlantGraphWindow::BuildCommands(const PlantGraphWindowArgs& args) n
 }
 
 Result<void> PlantGraphWindow::BuildSession(const PlantGraphWindowArgs& args) noexcept {
-    EditorPackageSet& packages = assets_->Packages();
-    auto meshes =
-        UniquePtr<PlantPackageMeshes>::TryMake(allocator_, allocator_, packages, args.scheduler);
-    auto surfaces = UniquePtr<PlantPackageSurfaces>::TryMake(allocator_, allocator_, packages);
+    auto sources =
+        UniquePtr<PlantPlanSources>::TryMake(allocator_, allocator_, *assets_, args.scheduler);
     auto session = UniquePtr<PlantGraphSession>::TryMake(allocator_, allocator_, args.scheduler);
-    if (!meshes || !surfaces || !session) {
+    if (!sources || !session) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -519,13 +524,11 @@ Result<void> PlantGraphWindow::BuildSession(const PlantGraphWindowArgs& args) no
             return Result<void>::Failure(read.Error());
         }
 
-        viewed_ = FirstViewedPlantNode(nodes_->Catalog(), read.Value().Document());
+        viewed_ = FirstViewedPlantNode(allocator_, *nodes_, read.Value().Document());
     }
 
-    meshes_ = Move(meshes.Value());
-    surfaces_ = Move(surfaces.Value());
+    sources_ = Move(sources.Value());
     session_ = Move(session.Value());
-    assetRevision_ = assets_->Revision();
     if (viewed_ != Guid{}) {
         const Guid nodes[] = {viewed_};
         canvas_->SetSelection(nodes);
@@ -561,8 +564,9 @@ Result<void> PlantGraphWindow::MakePlan(PlantGraphPlan& plan,
     }
 
     const nodegraph::GraphDocument& document = read.Value().Document();
-    if (viewed_ == Guid{} || !HasNode(document, viewed_)) {
-        viewed_ = FirstViewedPlantNode(nodes_->Catalog(), document);
+    if (viewed_ == Guid{} || FindPlantNode(document, viewed_) == nullptr) {
+        viewed_ = FirstViewedPlantNode(allocator_, *nodes_, document);
+        viewedOutput_ = {};
         // 잠근 노드가 없어졌다.
         isLocked_ = false;
         preview_.SetLocked({});
@@ -572,19 +576,18 @@ Result<void> PlantGraphWindow::MakePlan(PlantGraphPlan& plan,
         return Result<void>::Success();
     }
 
-    EditorPackageSet& packages = assets_->Packages();
-    PlantResolvedDocument resolved(allocator_);
-    if (auto made = Resolve(document, resolved, problems); !made) {
+    if (auto made = Resolve(document, problems); !made) {
         return made;
     }
 
-    const Guid targets[] = {viewed_};
-    return plan.Build(*nodes_, packages.Registry(), packages.Access(), resolved.Document(), targets,
-                      problems, meshes_.Get(), surfaces_.Get());
+    if (auto opened = sources_->OpenSubgraphs(*nodes_, asset_, problems); !opened) {
+        return opened;
+    }
+
+    return sources_->Plan(*nodes_, viewed_, viewedOutput_, plan, problems);
 }
 
 Result<void> PlantGraphWindow::Resolve(const nodegraph::GraphDocument& document,
-                                       PlantResolvedDocument& out,
                                        Array<PlantGraphProblem>& problems) noexcept {
     EditorPackageSet& packages = assets_->Packages();
     auto borrowed = packages.Registry().Resolve<PlantGraph>(packages.Access(), graph_);
@@ -597,8 +600,8 @@ Result<void> PlantGraphWindow::Resolve(const nodegraph::GraphDocument& document,
         return Result<void>::Failure(graph.Error());
     }
 
-    return out.Build(*nodes_, packages.Registry(), packages.Access(), document,
-                     graph.Value()->parameters.View(), {}, problems);
+    return sources_->Resolved().Build(*nodes_, packages.Registry(), packages.Access(), document,
+                                      graph.Value()->parameters.View(), {}, problems);
 }
 
 void PlantGraphWindow::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool) noexcept {
@@ -631,25 +634,46 @@ void PlantGraphWindow::ViewSelection() noexcept {
     const Guid selected = *canvas_->Selection().begin();
     const nodegraph::GraphNode* const node =
         graph != nullptr ? view.FindNode(*graph, selected) : nullptr;
-    if (node != nullptr && selected != viewed_ && IsPlantNodeViewable(nodes_->Catalog(), *node)) {
+    if (node != nullptr && selected != viewed_ &&
+        IsPlantNodeViewable(allocator_, *nodes_, view.Document(), *graph, *node)) {
         viewed_ = selected;
+        viewedOutput_ = {};
         session_->Invalidate(PlantGraphSession::Change::Settled);
     }
 }
 
-void PlantGraphWindow::FollowAssets() noexcept {
-    bool isStale = meshes_->DropChanged();
-    isStale = surfaces_->DropChanged() || isStale;
-    if (assetRevision_ != assets_->Revision()) {
-        assetRevision_ = assets_->Revision();
-        // 없던 에셋이 생겼을 수 있다.
-        for (const PlantGraphProblem& problem : session_->Problems()) {
-            isStale = isStale || problem.kind == PlantGraphProblemKind::BadMesh ||
-                      problem.kind == PlantGraphProblemKind::BadSurface;
+Result<void> PlantGraphWindow::ListOutputs(PlantNodeOutputs& out) const noexcept {
+    out.items.Clear();
+    if (!model_) {
+        return Result<void>::Success();
+    }
+
+    auto read = model_->Read();
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        if (const nodegraph::GraphNode* const node = view.FindNode(graph, viewed_)) {
+            return ListPlantNodeOutputs(*nodes_, view.Document(), graph, *node, out);
         }
     }
 
-    if (isStale) {
+    return Result<void>::Success();
+}
+
+void PlantGraphWindow::ShowOutput(Name pin) noexcept {
+    if (released_ || !session_ || viewedOutput_ == pin) {
+        return;
+    }
+
+    viewedOutput_ = pin;
+    session_->Invalidate(PlantGraphSession::Change::Settled);
+}
+
+void PlantGraphWindow::FollowAssets() noexcept {
+    if (sources_->DropChanged(session_->Problems())) {
         session_->Invalidate(PlantGraphSession::Change::Settled);
     }
 }
@@ -684,6 +708,7 @@ void PlantGraphWindow::Update() noexcept {
     ViewSelection();
     FollowAssets();
     FollowParameters();
+    subgraphs_.Update();
     if (session_->Update()) {
         preview_.Show(*session_);
     }
@@ -699,7 +724,7 @@ bool PlantGraphWindow::NeedsFrames() const noexcept {
     return !released_ && session_ &&
            (session_->NeedsUpdate() || isSelectionChanged_ || areRowsStale_ ||
             isParameterDragged_ || parameters_.NeedsPoll() || preview_.NeedsFrames() ||
-            exporting_.NeedsFrames());
+            exporting_.NeedsFrames() || subgraphs_.NeedsFrames());
 }
 
 bool PlantGraphWindow::ShowsTable() const noexcept {
@@ -731,13 +756,11 @@ void PlantGraphWindow::ShowProblems() noexcept {
     shownProblems_ = session_->ProblemRevision();
     shownNotes_ = exporting_.NotesRevision();
     nodegraph::GraphDiagnosticList diagnostics(allocator_);
-    Result<void> shown = Result<void>::Success();
-    for (const PlantGraphProblem& problem : session_->Problems()) {
-        // 불러오는 중인 것은 미리보기가 알린다.
-        if (shown && problem.kind != PlantGraphProblemKind::MeshLoading) {
-            shown = AddPlantDiagnostic(allocator_, problem, asset_, diagnostics);
-        }
-    }
+    Array<PlantGraphPlace> places(allocator_);
+    Result<void> shown = ListPlantProblems(
+        allocator_, session_->Problems(),
+        {.nodes = *nodes_, .assets = *assets_, .sources = *sources_, .graph = asset_}, diagnostics,
+        places);
 
     for (const nodegraph::GraphDiagnostic& note : exporting_.Notes()) {
         if (shown) {
@@ -751,7 +774,7 @@ void PlantGraphWindow::ShowProblems() noexcept {
     }
 
     if (shown) {
-        shown = messages_->Show(diagnostics.items.View());
+        shown = messages_->Show(diagnostics.items.View(), places.View());
     }
 
     messagesView_->Refresh();
@@ -779,10 +802,8 @@ void PlantGraphWindow::ExtendNodeMenu(const editor::GraphContextMenuContext& con
         return;
     }
 
-    const PlantNodeType* const type =
-        TypeOfNode(nodes_->Catalog(), read.Value().Document(), context.node);
-    if (type == nullptr ||
-        type != nodes_->Catalog().Find(nodes_->Catalog().TypeName(PlantExportNodeType))) {
+    const nodegraph::GraphNode* const node = FindPlantNode(read.Value().Document(), context.node);
+    if (node == nullptr || node->type != nodes_->Catalog().TypeName(PlantExportNodeType)) {
         return;
     }
 
@@ -812,8 +833,7 @@ Guid PlantGraphWindow::GraphOf(Guid node) const noexcept {
 }
 
 void PlantGraphWindow::Regenerate() noexcept {
-    meshes_->Clear();
-    surfaces_->Clear();
+    sources_->Clear();
     session_->Regenerate();
 }
 
@@ -825,13 +845,15 @@ void PlantGraphWindow::SetLocked(bool isLocked) noexcept {
             return;
         }
 
-        const PlantNodeType* const type =
-            TypeOfNode(nodes_->Catalog(), read.Value().Document(), viewed_);
-        if (type == nullptr) {
+        const nodegraph::GraphNode* const node = FindPlantNode(read.Value().Document(), viewed_);
+        String title(allocator_);
+        if (node == nullptr ||
+            !editor::ReadGraphNodeDisplayName(read.Value().View(), *node,
+                                              canvas_->PinPresenter().Get(), allocator_, title)) {
             return;
         }
 
-        name = Text::FromValue(type->displayName);
+        name = Text::FromValue(title.View());
     }
 
     isLocked_ = isLocked;
@@ -892,6 +914,8 @@ void PlantGraphWindow::Release() noexcept {
     }
 
     parametersContent_.retarget = {};
+    // 값 칸이 닫히며 끌기를 끝내므로 세부 내용 다음이다.
+    subgraphs_.Stop();
     if (nodeLayout_) {
         nodeLayout_->Stop();
     }

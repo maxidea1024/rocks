@@ -70,6 +70,16 @@ public:
                              const ObjectAccessContext& access, const Guid& node, const Guid& field,
                              AssetId material) noexcept;
 
+    // 펼친 문서에서 node의 출력 핀 pin 하나만 볼 노드를 더하고 그 Guid를 준다. 계획의 대상으로 쓰면
+    // 그 핀의 값을 계산한다. 접은 노드를 바로 대상으로 쓰면 첫 출력이다.
+    //
+    // 사용 예(출력이 여럿인 Subgraph에서 고른 것 보기):
+    //   auto shown = resolved.AddPeek(nodes, subgraph, key);
+    //   const Guid targets[] = {shown ? shown.Value() : subgraph};
+    //
+    // 오류: 그런 노드가 없으면 NotFound, 할당 실패.
+    Result<Guid> AddPeek(const PlantGraphNodeRegistry& nodes, const Guid& node, Name pin) noexcept;
+
     const nodegraph::GraphDocument& Document() const noexcept {
         return document_;
     }

@@ -84,6 +84,8 @@ inline constexpr StringView PlantGraphEditorColorSection = "Color";
 // 색의 범위다. 창이 채운다.
 inline constexpr StringView PlantGraphEditorRangeSection = "Range";
 inline constexpr StringView PlantGraphEditorShowValuesSection = "Values";
+// 보는 노드의 출력이 여럿일 때만 차는 Show 메뉴의 절이다.
+inline constexpr StringView PlantGraphEditorOutputSection = "Output";
 inline constexpr StringView PlantGraphEditorDirectionMenuName =
     "AssetEditor.PlantGraphEditor.ToolBar.Show.Direction";
 inline constexpr StringView PlantGraphEditorDirectionSection = "Direction";

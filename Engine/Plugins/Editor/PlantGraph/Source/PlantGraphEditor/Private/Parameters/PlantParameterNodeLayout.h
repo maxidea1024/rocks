@@ -22,6 +22,7 @@ namespace rocks::editor {
 
 class GraphNodeEditing;
 class GraphSessionModel;
+struct GraphNodePlace;
 
 } // namespace rocks::editor
 
@@ -54,6 +55,9 @@ public:
         // 지금 보이는 노드를 찾는 곳이다. 세부 정보가 늦게 만들므로 물어서 얻는다.
         Delegate<const editor::GraphNodeEditing*()> shown{};
         SharedPtr<editor::GraphSessionModel> model;
+        // Subgraph 노드 하나를 골랐을 때 그 그래프의 값을 바꾸는 줄이다.
+        Delegate<Result<void>(editor::InspectorLayoutBuilder&, const editor::GraphNodePlace&)>
+            subgraph{};
     };
 
     explicit PlantParameterNodeLayout(Allocator& allocator) noexcept;
@@ -79,6 +83,7 @@ private:
 
     using SharedPlace = SharedPtr<Place>;
 
+    bool IsSubgraph(const Guid& node) const noexcept;
     Result<void> EditRow(editor::InspectorLayoutBuilder& layout, const Guid& node,
                          PlantParameterField&& field) noexcept;
     Made MakeButton(Allocator& allocator, const SharedPlace& place) noexcept;

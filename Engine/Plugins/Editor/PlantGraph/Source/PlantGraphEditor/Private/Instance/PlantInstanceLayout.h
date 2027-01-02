@@ -28,11 +28,11 @@ class InspectorAssetEntryBox;
 
 namespace rocks::plant {
 
-class PlantInstanceEditing;
+class PlantOverrideEditing;
 
-// 인스턴스 편집기의 세부 정보다(Docs/Design/Foliage 21.9절): 그래프가 밖으로 낸 값마다 줄 하나이고,
-// 값을 바꾸면 인스턴스에 적는다. 되돌리기 화살표는 적은 값을 지운다. 그래프에 없는 값은 Unused에
-// 모은다.
+// 그래프가 밖으로 낸 값을 바꾸는 줄이다(Docs/Design/Foliage 21.9, 21.10절): 인스턴스 편집기와
+// Subgraph 노드의 세부 정보가 쓴다. 값마다 줄 하나이고, 값을 바꾸면 쓰는 쪽에 적는다. 되돌리기
+// 화살표는 적은 값을 지운다. 그래프에 없는 값은 Unused에 모은다.
 //
 // 수명: SharedPtr로 만든다. 줄은 약하게 잡는다. Stop 뒤에는 아무 일도 하지 않는다.
 //
@@ -47,7 +47,7 @@ public:
     explicit PlantInstanceLayout(Allocator& allocator) noexcept;
 
     // editing은 Stop까지 산다.
-    void Start(PlantInstanceEditing& editing) noexcept;
+    void Start(PlantOverrideEditing& editing) noexcept;
     void Stop() noexcept;
 
     Result<void> Customize(editor::InspectorLayoutBuilder& layout) noexcept;
@@ -95,7 +95,7 @@ private:
     bool CanEdit() const noexcept;
 
     Allocator& allocator_;
-    PlantInstanceEditing* editing_ = nullptr;
+    PlantOverrideEditing* editing_ = nullptr;
     editor::InspectorRowUi rowUi_{};
     editor::InspectorRefreshRequest refresh_;
     Array<Cell> cells_;

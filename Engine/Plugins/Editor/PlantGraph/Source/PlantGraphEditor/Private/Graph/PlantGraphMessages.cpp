@@ -19,6 +19,8 @@ namespace rocks::plant {
 namespace {
 
 constexpr TextLiteral GoToNodeText = Loc("PlantGraphEditor.Messages.GoToNode", "Go to Node");
+constexpr TextLiteral OpenGraphText =
+    Loc("PlantGraphEditor.Messages.OpenGraph", "Open Plant Graph");
 
 StringView NameOfSeverity(editor::MessageLogSeverity severity) noexcept {
     return severity == editor::MessageLogSeverity::Error ? "Error" : "Warning";
@@ -26,12 +28,13 @@ StringView NameOfSeverity(editor::MessageLogSeverity severity) noexcept {
 
 } // namespace
 
-PlantGraphMessages::PlantGraphMessages(Allocator& allocator,
-                                       WeakPtr<editor::GraphCanvas> canvas) noexcept
-    : allocator_(allocator), canvas_(Move(canvas)), lines_(allocator) {
+PlantGraphMessages::PlantGraphMessages(Allocator& allocator, WeakPtr<editor::GraphCanvas> canvas,
+                                       const PlantGraphNavigator* navigator) noexcept
+    : allocator_(allocator), canvas_(Move(canvas)), navigator_(navigator), lines_(allocator) {
 }
 
-Result<void> PlantGraphMessages::Show(Span<const nodegraph::GraphDiagnostic> items) noexcept {
+Result<void> PlantGraphMessages::Show(Span<const nodegraph::GraphDiagnostic> items,
+                                      Span<const PlantGraphPlace> places) noexcept {
     Array<Line> lines(allocator_);
     if (!items.IsEmpty()) {
         for (const nodegraph::GraphDiagnostic& item : items) {
@@ -41,6 +44,10 @@ Result<void> PlantGraphMessages::Show(Span<const nodegraph::GraphDiagnostic> ite
                                 : editor::MessageLogSeverity::Warning;
             line.graphId = item.graph;
             line.nodeId = item.node;
+            if (lines.Size() < places.Size()) {
+                line.place = places[lines.Size()];
+            }
+
             if (auto copied = line.text.TryAssign(item.message.View()); !copied) {
                 return copied;
             }
@@ -98,10 +105,23 @@ Result<void> PlantGraphMessages::AppendCopyText(usize index,
 }
 
 bool PlantGraphMessages::CanOpen(usize index) const noexcept {
-    return lines_[index].nodeId != Guid{} && editor::LockOpenGraphCanvas(canvas_);
+    const Line& line = lines_[index];
+    return line.place.asset.IsNull()
+               ? line.nodeId != Guid{} && editor::LockOpenGraphCanvas(canvas_)
+               : navigator_ != nullptr && navigator_->CanOpen(line.place.asset);
 }
 
 void PlantGraphMessages::Open(usize index) noexcept {
+    if (!lines_[index].place.asset.IsNull()) {
+        // 여는 동안 이 목록이 바뀔 수 있다.
+        const PlantGraphPlace place = lines_[index].place;
+        if (navigator_ != nullptr) {
+            navigator_->Open(place);
+        }
+
+        return;
+    }
+
     const SharedPtr<editor::GraphCanvas> canvas = editor::LockOpenGraphCanvas(canvas_);
     if (canvas && lines_[index].nodeId != Guid{}) {
         const Guid nodes[] = {lines_[index].nodeId};
@@ -111,6 +131,10 @@ void PlantGraphMessages::Open(usize index) noexcept {
 }
 
 Text PlantGraphMessages::OpenLabel(usize index) const noexcept {
+    if (!lines_[index].place.asset.IsNull()) {
+        return Text(OpenGraphText);
+    }
+
     return lines_[index].nodeId != Guid{} ? Text(GoToNodeText) : Text();
 }
 

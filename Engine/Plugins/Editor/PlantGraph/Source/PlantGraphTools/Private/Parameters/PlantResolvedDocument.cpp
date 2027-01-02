@@ -2,13 +2,18 @@
 #include "PlantParameterApplying.h"
 #include "PlantParameterWriter.h"
 
-#include <NodeGraph/GraphClone.h>
+#include <Base/InitializerList.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Math/MathUtility.h>
+#include <NodeGraph/GraphClone.h>
+#include <NodeGraph/NodeTypeRegistry.h>
 #include <PlantGraphTools/Parameters/PlantResolvedDocument.h>
 
 namespace rocks::plant {
 
 namespace {
+
+constexpr StringView PeekIdDomain = "Rocks.PlantGraph.SubgraphPeek.v1";
 
 bool UsesNumber(PlantParameterType type) noexcept {
     return type != PlantParameterType::Mesh && type != PlantParameterType::Material;
@@ -213,6 +218,39 @@ Result<void> PlantResolvedDocument::OpenSubgraphs(const PlantGraphNodeRegistry& 
     }
 
     return opened;
+}
+
+Result<Guid> PlantResolvedDocument::AddPeek(const PlantGraphNodeRegistry& nodes, const Guid& node,
+                                            Name pin) noexcept {
+    using Made = Result<Guid>;
+    auto in = nodes.Names().TryIntern(nodegraph::ReroutePinIn);
+    if (!in) {
+        return Made::Failure(in.Error());
+    }
+
+    for (nodegraph::Graph& graph : document_.graphs) {
+        for (const nodegraph::GraphNode& found : graph.nodes) {
+            if (found.id != node) {
+                continue;
+            }
+
+            nodegraph::GraphNode peek(allocator_);
+            peek.id = DeriveGuid(PeekIdDomain, node, node);
+            peek.type = nodes.Registry().RerouteType();
+            peek.typeSchemaVersion = nodegraph::RerouteSchemaVersion;
+            nodegraph::GraphEdge edge;
+            edge.fromNode = node;
+            edge.fromPin = pin;
+            edge.toNode = peek.id;
+            edge.toPin = in.Value();
+            const Guid id = peek.id;
+            auto added = graph.edges.TryPushBack(edge);
+            added = added ? graph.nodes.TryPushBack(Move(peek)) : Move(added);
+            return added ? Made::Success(id) : Made::Failure(added.Error());
+        }
+    }
+
+    return Made::Failure(ErrorCode::NotFound);
 }
 
 Result<void> PlantResolvedDocument::SetMaterial(const PlantGraphNodeRegistry& nodes,

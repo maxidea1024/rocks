@@ -19,6 +19,7 @@
 #include <PlantGraphTools/Graph/PlantGraphNodeRegistry.h>
 #include <PlantGraphTools/Parameters/PlantParameterFields.h>
 #include <PlantGraphTools/Parameters/PlantParameterList.h>
+#include <PlantGraphTools/Subgraph/PlantSubgraphNodes.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/Frame.h>
@@ -31,6 +32,7 @@ namespace rocks::plant {
 namespace {
 
 constexpr StringView NodePropertiesPath = "properties";
+constexpr StringView SubgraphOverridesPath = "properties.overrides";
 constexpr ui::VectorImageKey ParameterIcon =
     ui::VectorImageKey::FromPath("PlantGraphEditor/Parameter");
 constexpr Vec2 ParameterIconSize{16, 16};
@@ -82,13 +84,27 @@ Result<void> PlantParameterNodeLayout::Customize(editor::InspectorLayoutBuilder&
     rowUi_ = layout.RowUi();
     const editor::GraphNodeEditing* const shown =
         args_.shown.IsBound() ? args_.shown.Execute() : nullptr;
-    // 여러 노드의 값이 서로 달라 기본값을 정할 수 없다.
-    if (shown == nullptr || layout.Targets().Size() != 1) {
+    if (shown == nullptr || layout.Targets().IsEmpty()) {
         return Result<void>::Success();
     }
 
     const auto place = shown->FindPlace(layout.Targets()[0]);
     if (!place) {
+        return Result<void>::Success();
+    }
+
+    // 함께 보이는 노드의 종류는 모두 같다.
+    if (IsSubgraph(place->node)) {
+        editor::InspectorFieldEdit hide;
+        hide.hidden = true;
+        auto hidden = layout.EditField(SubgraphOverridesPath, Move(hide));
+        return hidden && layout.Targets().Size() == 1 && args_.subgraph.IsBound()
+                   ? args_.subgraph.Execute(layout, *place)
+                   : Move(hidden);
+    }
+
+    // 여러 노드의 값이 서로 달라 기본값을 정할 수 없다.
+    if (layout.Targets().Size() != 1) {
         return Result<void>::Success();
     }
 
@@ -121,6 +137,14 @@ Result<void> PlantParameterNodeLayout::Customize(editor::InspectorLayoutBuilder&
     }
 
     return Result<void>::Success();
+}
+
+bool PlantParameterNodeLayout::IsSubgraph(const Guid& node) const noexcept {
+    auto read = args_.model->Read();
+    const nodegraph::GraphNode* const found =
+        read ? FindGraphNode(read.Value().Document(), node) : nullptr;
+    return found != nullptr &&
+           found->type == args_.nodes->Catalog().TypeName(PlantSubgraphNodeType);
 }
 
 Result<void> PlantParameterNodeLayout::EditRow(editor::InspectorLayoutBuilder& layout,

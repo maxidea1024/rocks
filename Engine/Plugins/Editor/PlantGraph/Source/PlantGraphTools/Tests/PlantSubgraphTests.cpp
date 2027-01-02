@@ -16,6 +16,7 @@
 #include <PlantGraphTools/Parameters/PlantResolvedDocument.h>
 #include <PlantGraphTools/Subgraph/PlantGraphPins.h>
 #include <PlantGraphTools/Subgraph/PlantSubgraphNodes.h>
+#include <PlantGraphTools/Subgraph/PlantSubgraphRecord.h>
 
 namespace rocks::test::plant_subgraph_file {
 
@@ -294,6 +295,102 @@ TEST(PlantSubgraph_RunsTheInsideNodes) {
     REQUIRE(test.plan.Steps().Size() == 4);
     CHECK(test.plan.Steps()[2].fingerprint == inner);
     CHECK(test.plan.Steps()[3].node == after);
+}
+
+// 출력이 여럿이면 고른 것만 계산한다.
+TEST(PlantSubgraph_PeeksAtOneOutput) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    InsideGraph inside(env);
+    const Guid early =
+        AddPin(env, inside.graph, PlantGraphOutputNodeType, "Early", PlantPinType::Skeleton, -1);
+    inside.graph.Connect(inside.seeds, "Out", early, PlantGraphOutputPin);
+    SubgraphTest test(env);
+    test.Offer(2, inside.graph.document);
+    const Guid node = test.AddFedSubgraph(inside, 2);
+    REQUIRE(test.outer.isReady && inside.graph.isReady);
+
+    const auto peek = [&](Guid pin) noexcept {
+        if (!test.Open()) {
+            return Guid{};
+        }
+
+        auto made = test.resolved.AddPeek(env.nodes, node, test.Key(pin));
+        return made && test.plan.Build(env.nodes, env.objects, env.objects.OwnerAccess(),
+                                       test.resolved.Document(), {&made.Value(), 1}, test.problems)
+                   ? made.Value()
+                   : Guid{};
+    };
+    const Guid first = peek(early);
+    REQUIRE(first != Guid{} && first != node);
+    CHECK(test.HasSteps({OneTreeSteps, 2}));
+    // 다시 만들어도 같은 노드다.
+    CHECK(peek(inside.exit) == first);
+    // 펼친 노드의 핀도 형식을 안다.
+    nodegraph::PinList pins(env.allocator);
+    for (const nodegraph::GraphNode& opened : test.resolved.Document().graphs[0].nodes) {
+        if (opened.id == node) {
+            REQUIRE(env.nodes.Registry().CollectPins(
+                test.resolved.Document(), test.resolved.Document().graphs[0], opened, pins));
+        }
+    }
+
+    const nodegraph::PinDescriptor* const plant = pins.Find(test.Key(inside.exit));
+    REQUIRE(plant != nullptr);
+    CHECK(plant->type == static_cast<nodegraph::PinTypeId>(PlantPinType::Skeleton));
+    CHECK(test.HasSteps(OneTreeSteps));
+    CHECK(test.resolved.AddPeek(env.nodes, Guid{1, 99}, Name()).Error() == ErrorCode::NotFound);
+}
+
+// 고른 출력에서 난 문제도 안쪽의 자리를 안다.
+TEST(PlantSubgraph_PeekFindsTheInsideProblem) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    InsideGraph inside(env);
+    inside.graph.document.graphs[0].edges.Clear();
+    SubgraphTest test(env);
+    test.Offer(2, inside.graph.document);
+    const Guid node = test.AddSubgraph(test.outer, 2, inside.graph.document);
+    REQUIRE(test.outer.isReady && inside.graph.isReady && test.Open());
+    auto made = test.resolved.AddPeek(env.nodes, node, test.Key(inside.exit));
+    REQUIRE(made);
+    CHECK(!test.plan.Build(env.nodes, env.objects, env.objects.OwnerAccess(),
+                           test.resolved.Document(), {&made.Value(), 1}, test.problems));
+    REQUIRE(test.problems.Size() == 1);
+    test.resolved.Origins().Explain(test.problems[0]);
+    CHECK(test.problems[0].kind == PlantGraphProblemKind::MissingInput);
+    CHECK(test.problems[0].node == node && test.problems[0].insideAsset == GraphId(2));
+    // 출력 노드는 경계가 되어 그래프만 안다.
+    CHECK(test.problems[0].insideNode == Guid{});
+}
+
+// 쓴 설정을 다시 읽으면 같다.
+TEST(PlantSubgraph_KeepsTheRecord) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    InsideGraph inside(env);
+    PlantGraphPins pins(env.allocator);
+    REQUIRE(ListPlantGraphPins(env.nodes, env.objects, env.objects.OwnerAccess(),
+                               inside.graph.document, pins));
+    PlantSubgraphSettings written(env.allocator);
+    PlantParameterOverride value(env.allocator);
+    const Guid valueId{1, 7};
+    value.id = valueId;
+    value.type = PlantParameterType::Integer;
+    value.number = 3;
+    REQUIRE(written.graph.TryAssign(GraphId(2), StringView()) &&
+            written.overrides.TryPushBack(Move(value)));
+    written.inputs = Move(pins.inputs);
+    written.outputs = Move(pins.outputs);
+    nodegraph::GraphNode node(env.allocator);
+    REQUIRE(
+        SavePlantSubgraph(env.objects, env.objects.OwnerAccess(), written, node.properties.bytes));
+    PlantSubgraphSettings read(env.allocator);
+    REQUIRE(LoadPlantSubgraph(env.objects, env.objects.OwnerAccess(), node, read));
+    CHECK(read.graph.asset == GraphId(2) && read.overrides.Size() == 1);
+    CHECK(read.overrides[0].id == valueId && read.overrides[0].number == 3.0);
+    CHECK(AreSamePlantPins(read.inputs, written.inputs));
+    CHECK(AreSamePlantPins(read.outputs, written.outputs));
 }
 
 // 같은 그래프를 이어서 두 번, 겹쳐서 두 번 넣는다.

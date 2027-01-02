@@ -5,7 +5,7 @@
 #include "PlantInstanceLayout.h"
 
 #include "../PlantGraphEditorLog.h"
-#include "PlantInstanceEditing.h"
+#include "PlantOverrideEditing.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -17,8 +17,6 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/NativeClass.h>
-#include <PlantGraph/PlantGraph.h>
-#include <PlantGraph/PlantGraphInstance.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Controls/Button.h>
@@ -34,7 +32,6 @@ namespace rocks::plant {
 
 namespace {
 
-constexpr StringView OverridesFieldPath = "overrides";
 constexpr StringView ValuesCategory = "Parameters";
 constexpr StringView UnusedCategory = "Unused";
 constexpr Vec2 UnusedIconSize{16, 16};
@@ -70,7 +67,7 @@ PlantInstanceLayout::PlantInstanceLayout(Allocator& allocator) noexcept
     : allocator_(allocator), cells_(allocator) {
 }
 
-void PlantInstanceLayout::Start(PlantInstanceEditing& editing) noexcept {
+void PlantInstanceLayout::Start(PlantOverrideEditing& editing) noexcept {
     editing_ = &editing;
 }
 
@@ -87,15 +84,14 @@ PlantInstanceLayout::Shown PlantInstanceLayout::ReadShown(const Guid& id) const 
     Shown shown;
     if (editing_ != nullptr) {
         // 읽지 못하면 찾지 못한 것으로 보인다.
-        (void)editing_->Read(PlantInstanceEditing::Reader::CreateLambda(
-            [&](const PlantGraph* graph, const PlantGraphInstance& instance) noexcept {
-                for (usize at = 0; graph != nullptr && at < graph->parameters.Size(); ++at) {
-                    if (graph->parameters[at].id == id) {
-                        shown.value = ReadPlantInstanceValue(graph->parameters[at],
-                                                             instance.overrides.View());
-                        shown.type = graph->parameters[at].type;
-                        shown.minimum = graph->parameters[at].minimum;
-                        shown.maximum = graph->parameters[at].maximum;
+        (void)editing_->ReadValues(PlantOverrideEditing::ValuesReader::CreateLambda(
+            [&](const PlantOverrideValues& values) noexcept {
+                for (const PlantGraphParameter& parameter : values.parameters) {
+                    if (parameter.id == id) {
+                        shown.value = ReadPlantInstanceValue(parameter, values.overrides);
+                        shown.type = parameter.type;
+                        shown.minimum = parameter.minimum;
+                        shown.maximum = parameter.maximum;
                         shown.isFound = true;
                     }
                 }
@@ -113,34 +109,27 @@ Result<void> PlantInstanceLayout::Customize(editor::InspectorLayoutBuilder& layo
     refresh_ = layout.RefreshRequest();
     rowUi_ = layout.RowUi();
     cells_.Clear();
-    if (auto hidden = layout.HideField(OverridesFieldPath); !hidden) {
-        return hidden;
-    }
-
     if (editing_ == nullptr) {
         return Result<void>::Success();
     }
 
-    return editing_->Read(PlantInstanceEditing::Reader::CreateLambda(
-        [&](const PlantGraph* graph, const PlantGraphInstance& instance) noexcept {
-            if (graph == nullptr) {
-                return AddNote(layout,
-                               instance.graph.IsNull() ? ChooseGraphText : GraphNotOpenedText);
+    return editing_->ReadValues(PlantOverrideEditing::ValuesReader::CreateLambda(
+        [&](const PlantOverrideValues& values) noexcept {
+            if (!values.isOpened) {
+                return AddNote(layout, values.hasGraph ? GraphNotOpenedText : ChooseGraphText);
             }
 
-            auto added = graph->parameters.IsEmpty() ? AddNote(layout, NoParametersText)
+            auto added = values.parameters.IsEmpty() ? AddNote(layout, NoParametersText)
                                                      : Result<void>::Success();
-            for (const PlantGraphParameter& parameter : graph->parameters) {
-                added =
-                    added
-                        ? AddParameter(layout, parameter,
-                                       ReadPlantInstanceValue(parameter, instance.overrides.View()))
-                        : Move(added);
+            for (const PlantGraphParameter& parameter : values.parameters) {
+                added = added ? AddParameter(layout, parameter,
+                                             ReadPlantInstanceValue(parameter, values.overrides))
+                              : Move(added);
             }
 
-            for (const PlantParameterOverride& value : instance.overrides) {
+            for (const PlantParameterOverride& value : values.overrides) {
                 bool isUsed = false;
-                for (const PlantGraphParameter& parameter : graph->parameters) {
+                for (const PlantGraphParameter& parameter : values.parameters) {
                     isUsed = isUsed || parameter.id == value.id;
                 }
 

@@ -365,6 +365,10 @@ Result<void> PlantSubgraphOpener::InsertBoundary(Guid outer, uint32 level,
                                                  const PlantSubgraphSettings& node,
                                                  nodegraph::Graph& out) noexcept {
     NamePool& names = settings_.nodes.Names();
+    const nodegraph::GraphSchema* const schema =
+        settings_.nodes.Registry().FindSchema(settings_.nodes.Catalog().Domain());
+    const Span<const nodegraph::PinTypeInfo> types =
+        schema != nullptr ? schema->PinTypes().types : Span<const nodegraph::PinTypeInfo>();
     for (const bool isInput : {true, false}) {
         auto type = names.TryIntern(isInput ? nodegraph::GraphInputNodeTypeName
                                             : nodegraph::GraphOutputNodeTypeName);
@@ -391,9 +395,17 @@ Result<void> PlantSubgraphOpener::InsertBoundary(Guid outer, uint32 level,
                 return Result<void>::Failure(key.Error());
             }
 
-            // 펼칠 때는 키만 본다. 형식은 안쪽 노드의 핀으로 확인한다.
+            // 펼친 노드의 핀을 읽는 쪽이 보일 수 있는 출력을 고를 때 형식을 본다.
+            const usize typeIndex = static_cast<usize>(pin.type);
+            auto typeName = typeIndex < types.Size() ? names.TryIntern(types[typeIndex].name)
+                                                     : Result<Name>::Success(Name());
+            if (!typeName) {
+                return Result<void>::Failure(typeName.Error());
+            }
+
             nodegraph::GraphBoundaryPin made;
             made.key = key.Value();
+            made.type = typeName.Value();
             if (step) {
                 step = pins.TryPushBack(made);
             }

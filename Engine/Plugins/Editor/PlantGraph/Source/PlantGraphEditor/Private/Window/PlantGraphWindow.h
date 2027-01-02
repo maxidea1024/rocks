@@ -4,6 +4,8 @@
 #include "../Parameters/PlantParameterEditing.h"
 #include "../Graph/PlantGraphMessages.h"
 #include "../Session/PlantGraphSession.h"
+#include "../Session/PlantPlanSources.h"
+#include "../Subgraph/PlantSubgraphView.h"
 #include "PlantEditorWindow.h"
 
 #include <Core/Containers/Array.h>
@@ -11,14 +13,13 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <GraphView/GraphDetails.h>
 #include <GraphView/GraphViewModelListener.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
-#include <PlantGraphExport/PlantPackageMeshes.h>
-#include <PlantGraphExport/PlantPackageSurfaces.h>
 
 namespace rocks {
 
@@ -64,11 +65,12 @@ struct PanelSelfCheckContext;
 
 namespace rocks::plant {
 
+class PlantGraphNavigator;
 class PlantGraphNodeRegistry;
 class PlantParameterNodeLayout;
 class PlantParametersLayout;
-class PlantResolvedDocument;
 class PlantTableView;
+struct PlantNodeOutputs;
 
 // 창 하나를 지을 재료다. 포인터가 가리키는 것은 창 내용의 Release까지 산다.
 struct PlantGraphWindowArgs {
@@ -87,6 +89,8 @@ struct PlantGraphWindowArgs {
     editor::EditorViewportModuleApi* viewports = nullptr;
     // 내보낸 결과를 알리는 곳이다. 없으면 알리지 않는다.
     editor::EditorNotifications* notifications = nullptr;
+    // 다른 그래프의 창을 여는 것이다. 없으면 열지 않는다.
+    const PlantGraphNavigator* navigator = nullptr;
 };
 
 // 식물 그래프 편집기의 창 내용이다(Docs/Design/Foliage 21.3절): 왼쪽 미리보기, 오른쪽 위 그래프,
@@ -114,6 +118,15 @@ public:
 
     void Update() noexcept override;
     bool NeedsFrames() const noexcept override;
+
+    // 고치는 그래프다.
+    AssetId Asset() const noexcept {
+        return asset_;
+    }
+
+    PlantSubgraphView& Subgraphs() noexcept {
+        return subgraphs_;
+    }
 
     // 캔버스의 GraphEditor 명령 목록이다(툴바 Auto Arrange).
     SharedPtr<ui::CommandList> ElementCommands() const noexcept;
@@ -147,6 +160,16 @@ public:
         return viewed_;
     }
 
+    // 보는 노드의 출력 가운데 고른 것이다. 고르지 않았으면 비었고 첫 출력을 본다.
+    Name ViewedOutput() const noexcept {
+        return viewedOutput_;
+    }
+
+    // 보는 노드의 출력을 out에 담는다. 오류: 문서 읽기와 할당의 오류.
+    Result<void> ListOutputs(PlantNodeOutputs& out) const noexcept;
+    // 보는 노드의 pin을 본다. 다른 노드를 보면 잊는다.
+    void ShowOutput(Name pin) noexcept;
+
     // 다른 노드를 골라도 보는 노드가 그대로인지다.
     bool IsLocked() const noexcept {
         return isLocked_;
@@ -169,8 +192,8 @@ private:
     Result<void> BuildCommands(const PlantGraphWindowArgs& args) noexcept;
 
     Result<void> MakePlan(PlantGraphPlan& plan, Array<PlantGraphProblem>& problems) noexcept;
-    // document에 에셋의 밖으로 낸 값을 넣는다.
-    Result<void> Resolve(const nodegraph::GraphDocument& document, PlantResolvedDocument& out,
+    // 밖으로 낸 값을 넣은 document를 sources_에 둔다.
+    Result<void> Resolve(const nodegraph::GraphDocument& document,
                          Array<PlantGraphProblem>& problems) noexcept;
     // 고른 노드에 볼 것이 있으면 볼 노드로 한다. 문서를 읽지 못하면 다음 프레임에 다시 본다.
     void ViewSelection() noexcept;
@@ -217,12 +240,12 @@ private:
     editor::AssetDetailsContent details_;
     editor::AssetDetailsContent parametersContent_;
     editor::GraphDetails nodeDetails_;
-    UniquePtr<PlantPackageMeshes> meshes_;
-    UniquePtr<PlantPackageSurfaces> surfaces_;
+    PlantSubgraphView subgraphs_;
+    UniquePtr<PlantPlanSources> sources_;
     UniquePtr<PlantGraphSession> session_;
     PlantExportView exporting_;
     Guid viewed_{};
-    uint64 assetRevision_ = 0;
+    Name viewedOutput_{};
     // 표에 보인 계산이다. 없으면 0이다.
     uint64 tabledJob_ = 0;
     uint64 shownProblems_ = 0;

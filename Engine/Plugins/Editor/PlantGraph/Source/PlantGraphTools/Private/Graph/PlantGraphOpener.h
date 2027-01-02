@@ -61,6 +61,7 @@ private:
     Result<Guid> Resolve(Guid target) noexcept;
     // 접힌 노드의 경계를 한 번 지난다. 경계가 아니면 None을 pin으로 그대로 돌려준다.
     Source Pass(const Source& source, const Place& place) noexcept;
+    Source PassReroute(const Source& source, const nodegraph::Graph& graph) const noexcept;
     // 그래프의 node로 들어오는 pin의 간선이 오는 곳이다. 없으면 빠진 입력 문제다.
     Source FollowInput(uint32 graph, Guid node, Name pin) noexcept;
     Source Fail(PlantGraphProblemKind kind, Guid node, uint32 graph) noexcept;
