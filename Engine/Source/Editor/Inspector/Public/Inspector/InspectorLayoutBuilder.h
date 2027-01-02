@@ -92,6 +92,8 @@ struct InspectorRowMenuItem {
 // 전체 행도), filterText는 검색 글자다(둘 다 Loc — 번역되는 표시 문구, 검색은 filterText 원문).
 // toolTip은 이름 칸 툴팁이다(비면 없음 — 격자가 이름 칸 요소의 툴팁을 서술로 다시 달므로 makeName이
 // 만든 요소에 직접 단 툴팁은 남지 않는다. 필드 경로 행은 비면 필드 도움말이다).
+// makeNameExtension은 이름 바로 뒤에 붙는 작은 요소다(행의 값을 보이는 방식을 바꾸는 단추 등). 값
+// 칸을 만든 뒤에 불린다. 빈 SharedPtr을 돌려주면 없다. 필드 경로 행에는 줄 수 없다.
 // makeWholeRow가 있으면 이름·값 칸 대신 한 행 전체다. 없으면 makeValue가 필수이고 makeName이 비면
 // 기본 이름 칸 (name)이다. visible·enabled(비면 참)는 짓기와 다시 읽기(revision 통지)마다 묻는다 —
 // 보임이 바뀌면 다시 짓고 활성만 바뀌면 행 상태만 고친다. copy·paste(비면 메뉴 없음)·canPaste(비면
@@ -169,6 +171,7 @@ struct InspectorCustomRow {
     bool advanced = false;
     Optional<ui::PropertyGridValueWidth> valueWidth{};
     InspectorRowFactory makeName{};
+    InspectorRowFactory makeNameExtension{};
     InspectorRowFactory makeValue{};
     InspectorRowFactory makeWholeRow{};
     Delegate<bool()> visible{};
@@ -242,13 +245,14 @@ struct InspectorRowUi {
 // tag는 남는다). parent가 비지 않으면 같은 범주에 먼저 더한 그 tag의 묶음 안에 든다(UE
 // IDetailGroup::AddGroup — 그 묶음의 행 뒤, 더한 차례). 묶음의 tag는 범주 안에서 유일하다. 처음에는
 // 펼쳐 있고 initiallyCollapsed면 접힌다(펼침 기억이 있으면 그것). copy·canCopy·paste·canPaste는
-// 머리 행 메뉴·Shift 누름 복사·붙여넣기다(뜻은 InspectorCustomRow와 같다 — 29장 ST6d6, UE 사용자
-// 정의 빌더 머리 행 CopyAction·PasteAction). menuItems는 머리 행 메뉴에 더할 항목이다(행의 것과
-// 같다). afterFields가 참이면 범주의 필드 행 뒤에 온다(맨 위 묶음만 — 29장 ST6d13).
-// expandOnBuild가 참이면 이번에 지은 뒤 사용자가 펼친 것처럼 펼친다(접힘 기억보다 앞선다). 배치가
-// 접힌 묶음에 행을 더한 다음 한 번만 준다(29장 ST6d19). currentName이 있으면 값을 다시 읽을
-// 때마다 물어 name 대신 쓴다(29장 ST6d20). 값에서 온 이름이 바뀌어도 다시 짓지 않는다. 이름 칸은
-// makeWholeRow를 준 배치가 스스로 고치고, 이 이름은 검색과 접근성에 쓰인다.
+// 머리 행 메뉴·Shift 누름 복사·붙여넣기다. toolTip은 머리 행의 툴팁이다(copy 등의 뜻은
+// InspectorCustomRow와 같다 — 29장 ST6d6, UE 사용자 정의 빌더 머리 행 CopyAction·PasteAction).
+// menuItems는 머리 행 메뉴에 더할 항목이다(행의 것과 같다). afterFields가 참이면 범주의 필드 행
+// 뒤에 온다(맨 위 묶음만 — 29장 ST6d13). expandOnBuild가 참이면 이번에 지은 뒤 사용자가 펼친 것처럼
+// 펼친다(접힘 기억보다 앞선다). 배치가 접힌 묶음에 행을 더한 다음 한 번만 준다(29장 ST6d19).
+// currentName이 있으면 값을 다시 읽을 때마다 물어 name 대신 쓴다(29장 ST6d20). 값에서 온 이름이
+// 바뀌어도 다시 짓지 않는다. 이름 칸은 makeWholeRow를 준 배치가 스스로 고치고, 이 이름은 검색과
+// 접근성에 쓰인다.
 //
 // 사용 예(Surface 묶음 안의 Detail 묶음):
 //   InspectorCustomGroup inner;
@@ -262,6 +266,7 @@ struct InspectorCustomGroup {
     StringView parent{};
     Text name{};
     Text filterText{};
+    Text toolTip{};
     bool advanced = false;
     bool initiallyCollapsed = false;
     InspectorRowFactory makeWholeRow{};

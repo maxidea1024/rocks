@@ -118,6 +118,7 @@ struct LayoutState {
         InspectorCustomRow counted = BlankRow("Counted");
         counted.filterText = Text::FromValue("Material Slot");
         counted.toolTip = Text::FromValue("Counted tip");
+        counted.makeNameExtension = InspectorRowFactory::CreateStatic(&MakeBlank);
         counted.makeValue = InspectorRowFactory::CreateRaw(this, &LayoutState::MakeCountedValue);
         counted.enabled = Delegate<bool()>::CreateRaw(this, &LayoutState::Enabled);
         counted.copy = Delegate<void()>::CreateRaw(this, &LayoutState::Copy);
@@ -156,6 +157,7 @@ struct LayoutState {
         InspectorCustomGroup materials;
         materials.tag = "Materials";
         materials.name = Text::FromValue("Materials");
+        materials.toolTip = Text::FromValue("Materials tip");
         materials.rows = Span<InspectorCustomRow>(openChildren, 1);
         if (auto added = layout.AddCustomGroup("Bare", Move(materials)); !added) {
             return added;
@@ -728,6 +730,16 @@ TEST(InspectorCustomRow_FactoriesActionsAndVisibility) {
     auto wholeElement = source.MakeWholeRowElement(Describe(source, whole), fixture.allocator);
     REQUIRE(wholeElement.IsOk());
     CHECK(wholeElement.Value());
+    // 이름 뒤 요소는 준 행에만 있다. 묶음 머리는 툴팁을 보인다.
+    auto extension = source.MakeNameExtension(item, fixture.allocator);
+    REQUIRE(extension.IsOk());
+    CHECK(extension.Value());
+    auto noExtension = source.MakeNameExtension(Describe(source, whole), fixture.allocator);
+    REQUIRE(noExtension.IsOk());
+    CHECK(!noExtension.Value());
+    const uint64 materials = source.FindKey("InspectorProbeComponent/Bare/Materials");
+    REQUIRE(materials != 0);
+    CHECK(Describe(source, materials).toolTip.text.SourcePattern() == "Materials tip");
 
     // 활성은 Describe마다 묻는다.
     state.rowEnabled = false;

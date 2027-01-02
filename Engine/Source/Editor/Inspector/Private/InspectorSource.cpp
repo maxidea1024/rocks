@@ -1815,7 +1815,13 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueCell(const ui::Property
 }
 
 Result<SharedPtr<ui::Element>> InspectorSource::MakeNameExtension(const ui::PropertyGridItem& item,
-                                                                  Allocator&) noexcept {
+                                                                  Allocator& allocator) noexcept {
+    const CustomCall call(*this);
+    if (const InspectorLayoutBuilder::Custom* const custom = CustomOf(item.key);
+        custom != nullptr && !custom->group) {
+        return MakeCustomElement(custom->row.makeNameExtension, allocator, false);
+    }
+
     // 격자는 값 칸을 먼저 만든다 — 같은 행의 배율 칸이 만든 잠금 버튼을 이름 뒤에 둔다(UE
     // FComponentTransformDetails의 자리).
     const InspectorNode* node = table_.Find(item.key);
