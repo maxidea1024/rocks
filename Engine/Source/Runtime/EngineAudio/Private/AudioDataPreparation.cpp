@@ -24,6 +24,8 @@
 #include <AudioAssets/SoundCategory.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
+#include <AudioAssets/SoundEffectChain.generated.h>
+#include <AudioAssets/SoundEffectChain.h>
 #include <AudioAssets/SoundSource.generated.h>
 #include <AudioAssets/SoundSource.h>
 #include <AudioAssets/WaveTableBank.generated.h>
@@ -278,6 +280,17 @@ AudioEngineSubsystem::MakeLoadedCategory(AssetManager& assets, const AssetLease&
         [this](SoundCategory& category, ObjectRegistry& registry,
                const ObjectAccessContext& access) noexcept {
             return category.MakeChain(allocator_, registry, access);
+        });
+}
+
+Result<SoundEffectChainRef>
+AudioEngineSubsystem::MakeLoadedEffectChain(AssetManager& assets,
+                                            const AssetLease& lease) noexcept {
+    return MakeLoadedValue<SoundEffectChain, SoundEffectChainRef>(
+        assets, lease,
+        [this](SoundEffectChain& chain, ObjectRegistry& registry,
+               const ObjectAccessContext& access) noexcept {
+            return chain.MakeRef(allocator_, registry, access);
         });
 }
 

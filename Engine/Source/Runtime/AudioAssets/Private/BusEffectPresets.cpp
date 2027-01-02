@@ -1,3 +1,5 @@
+#include "EffectPresetValues.h"
+
 #include <AudioAssets/AudioObjectKey.h>
 #include <Audio/Decibels.h>
 #include <AudioAssets/BusConvolutionReverbPreset.h>
@@ -22,39 +24,14 @@
 // 버스 효과 프리셋의 값 스냅숏이다(Docs/Design/AudioSystem 3.47.6절 AU7g2b).
 namespace rocks {
 
+using audio_assets_detail::IsEnumWithin;
+using audio_assets_detail::MakeEqParams;
+using audio_assets_detail::ToDynamicsMode;
+using audio_assets_detail::ToPeakMode;
+
 namespace {
 
 inline constexpr LogCategory LogAudioBusEffectAssets{"AudioBusEffectAssets"};
-
-audio::DynamicsMode ModeOf(BusDynamicsType type) noexcept {
-    switch (type) {
-    case BusDynamicsType::Compressor:
-        return audio::DynamicsMode::Compressor;
-    case BusDynamicsType::Limiter:
-        return audio::DynamicsMode::Limiter;
-    case BusDynamicsType::Expander:
-        return audio::DynamicsMode::Expander;
-    case BusDynamicsType::Gate:
-        return audio::DynamicsMode::Gate;
-    case BusDynamicsType::UpwardsCompressor:
-        return audio::DynamicsMode::UpwardsCompressor;
-    }
-
-    return audio::DynamicsMode::Compressor;
-}
-
-audio::EnvelopePeakMode PeakOf(BusDynamicsPeakMode mode) noexcept {
-    switch (mode) {
-    case BusDynamicsPeakMode::MeanSquared:
-        return audio::EnvelopePeakMode::MeanSquared;
-    case BusDynamicsPeakMode::RootMeanSquared:
-        return audio::EnvelopePeakMode::RootMeanSquared;
-    case BusDynamicsPeakMode::Peak:
-        return audio::EnvelopePeakMode::Peak;
-    }
-
-    return audio::EnvelopePeakMode::Peak;
-}
 
 audio::DynamicsLinkMode LinkOf(BusDynamicsLinkMode mode) noexcept {
     switch (mode) {
@@ -67,12 +44,6 @@ audio::DynamicsLinkMode LinkOf(BusDynamicsLinkMode mode) noexcept {
     }
 
     return audio::DynamicsLinkMode::Average;
-}
-
-// 열거 값이 범위 안인지다(직렬화로 들어온 값 방어).
-template <class Enum>
-bool IsEnumWithin(Enum value, Enum last) noexcept {
-    return static_cast<uint32>(value) <= static_cast<uint32>(last);
 }
 
 Result<void> Finish(BusEffectValue& out, const Object& owner) noexcept {
@@ -150,16 +121,9 @@ Result<void> BusEqPreset::MakeEffectValue(BusEffectValue& out, ObjectRegistry& r
                                           const ObjectAccessContext& access) const noexcept {
     (void)registry;
     (void)access;
-    if (bands.Size() > audio::MaxEqBands) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
     out = BusEffectValue{};
-    out.params = audio::MakeAudioEffectParams(audio::AudioEffectKind::Eq);
-    out.params.eq.bandCount = static_cast<uint32>(bands.Size());
-    for (usize index = 0; index < bands.Size(); ++index) {
-        const BusEqBand& band = bands[index];
-        out.params.eq.bands[index] = {band.enabled, band.frequency, band.bandwidth, band.gainDb};
+    if (auto made = MakeEqParams(bands, out.params); !made) {
+        return made;
     }
 
     return Finish(out, *this);
@@ -177,8 +141,8 @@ Result<void> BusDynamicsPreset::MakeEffectValue(BusEffectValue& out, ObjectRegis
     out = BusEffectValue{};
     out.params = audio::MakeAudioEffectParams(audio::AudioEffectKind::Dynamics);
     audio::DynamicsSettings& settings = out.params.dynamics.settings;
-    settings.mode = ModeOf(type);
-    settings.peakMode = PeakOf(peakMode);
+    settings.mode = ToDynamicsMode(type);
+    settings.peakMode = ToPeakMode(peakMode);
     settings.linkMode = LinkOf(linkMode);
     settings.inputGainDb = inputGainDb;
     settings.thresholdDb = thresholdDb;

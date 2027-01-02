@@ -368,8 +368,9 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command) noexce
     // 어느 길로 끝나든 결과를 보낸다. 빠지면 게임 쪽이 재생이 끝날 때까지 교체 중으로 안다.
     GraphReplaceRecord replaced;
     replaced.handle = command.handle;
-    replaced.failed =
-        graph == nullptr || !previous || !TryReplaceGraph(*record, command, *graph, *previous);
+    // 원본이 끝나고 꼬리만 나면 바꿀 소리가 없다.
+    replaced.failed = record->sourceEnded || graph == nullptr || !previous ||
+                      !TryReplaceGraph(*record, command, *graph, *previous);
     record->rejectedGraph.Reset();
     if (replaced.failed) {
         replaced.kept = previous;
@@ -404,8 +405,10 @@ void AudioDeviceContext::FillGraphReplacements(ControlBatch& batch) noexcept {
     while (index < graphReplacing_.Size()) {
         GraphReplaceRecord& replaced = graphReplacing_[index];
         const Record* record = FindRecord(replaced.handle);
-        // 끝난 재생은 게임 쪽도 끝난 것으로 안다. voice가 없으면 페이드할 것이 없다.
-        if (record != nullptr && !replaced.failed && record->graphInstance != nullptr) {
+        // 끝난 재생은 게임 쪽도 끝난 것으로 안다. voice가 없거나 원본이 끝났으면 페이드할 것이
+        // 없다.
+        if (record != nullptr && !replaced.failed && !record->sourceEnded &&
+            record->graphInstance != nullptr) {
             soundgraph::SoundGraphGenerator& generator = *clips_[record->clip].graphGenerator;
             generator.CollectRetired();
             if (generator.LiveInstances() != 1) {

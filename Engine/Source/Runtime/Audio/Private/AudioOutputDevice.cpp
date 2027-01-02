@@ -3,7 +3,9 @@
 #include <Audio/AudioLog.h>
 #include <Audio/AudioOutputDevice.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/FloatingPointEnvironment.h>
 
@@ -219,6 +221,11 @@ Result<void> AudioOutputDevice::OpenWith(AudioOutputBackend& backend,
     // 장치가 rate와 layout(출력 채널 수)을 정한다(UE FMixerDevice와 같다). 믹서 설정의 나머지는
     // 그대로다.
     AudioMixerConfig config = mixerConfig;
+    // 꼬리의 가장 긴 길이는 시간이라 정해진 rate로 옮긴다.
+    const uint64 tailFrames = static_cast<uint64>(mixerConfig.maxTailFrames) *
+                              negotiated.sampleRate / mixerConfig.sampleRate;
+    config.maxTailFrames = static_cast<uint32>(
+        math::Clamp(tailFrames, uint64{1}, uint64{NumericLimits<uint32>::Max()}));
     config.sampleRate = negotiated.sampleRate;
     config.layout = negotiated.layout;
     auto mixer = AudioMixer::TryCreate(config, allocator_);

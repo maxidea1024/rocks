@@ -307,11 +307,15 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     int32 voicesSetting = int32{DefaultMaxActiveVoices};
     int32 busesSetting = int32{audio::DefaultMaxBuses};
     int32 effectsSetting = int32{audio::DefaultMaxEffects};
+    int32 voiceEffectsSetting = int32{audio::DefaultMaxVoiceEffects};
+    int32 tailSetting = DefaultVoiceMaxTailMs;
     int32 reverbQuadSetting = static_cast<int32>(audio::ReverbQuadBehavior::QuadMatched);
     int32 channelsSetting = 0;
     if (engine.Settings() != nullptr) {
         channelsSetting = OutputChannelsVar.Get();
         effectsSetting = MixerMaxEffectsVar.Get();
+        voiceEffectsSetting = MixerMaxVoiceEffectsVar.Get();
+        tailSetting = VoiceMaxTailMsVar.Get();
         reverbQuadSetting = ReverbQuadVar.Get();
         blockSetting = MixerBlockFramesVar.Get();
         bufferSetting = MixerBufferCountVar.Get();
@@ -350,6 +354,11 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     // 버스 몫으로 하나씩 더 잡는다(3.48.3절).
     mixerConfig.maxEffects = static_cast<uint32>(effectsSetting < 1 ? 1 : effectsSetting) + 1;
     mixerConfig.maxBuses += 1;
+    // 소리마다 거는 효과의 칸과 꼬리 상한이다(3.72.2절). 장치가 rate를 정하면 길이를 그 rate로
+    // 옮긴다.
+    mixerConfig.maxVoiceEffects = static_cast<uint32>(voiceEffectsSetting);
+    mixerConfig.maxTailFrames = static_cast<uint32>(
+        static_cast<uint64>(tailSetting) * mixerConfig.sampleRate / TailMillisecondsPerSecond);
     reverbQuad_ = static_cast<audio::ReverbQuadBehavior>(reverbQuadSetting);
     // 출력 채널(3.50.3절): 0이면 장치 기본 채널·위치로 장치가 레이아웃을 고르고(Null이면 Stereo),
     // 1·2·4·6·8이면 그 레이아웃으로 강제한다.
@@ -738,6 +747,8 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
                                      : OcclusionSettings{}.checkIntervalSeconds;
     current_->occlusion.filterScale =
         engine.Settings() != nullptr && engine_audio_detail::OcclusionFilterScaleVar.Get() != 0;
+    current_->voiceEffects =
+        engine.Settings() == nullptr || engine_audio_detail::VoiceEffectsVar.Get() != 0;
     current_->focusInitializeOnFirstUpdate =
         engine.Settings() == nullptr ||
         engine_audio_detail::FocusInitializeOnFirstUpdateVar.Get() != 0;
@@ -1664,6 +1675,47 @@ Result<void> AudioEngineSubsystem::UpdateBusEffectPreset(const BusEffectValue& v
     return PushMixCommand(command);
 }
 
+Result<void> AudioEngineSubsystem::UpdateSoundEffectPreset(const SoundEffectValue& value) noexcept {
+    if (auto valid = ValidateSoundEffectValue(value); !valid) {
+        return valid;
+    }
+
+    if (control_ == nullptr || drained_ || current_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 값 하나를 체인 스냅숏에 실어 넘긴다(제어 pipe가 마지막 참조를 놓는다).
+    auto made = SharedPtr<SoundEffectChainValue>::TryMake(allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    made.Value().Get()->count = 1;
+    made.Value().Get()->entries[0] = value;
+    ControlCommand command;
+    command.type = ControlCommandType::UpdateSoundEffectPreset;
+    command.soundEffects = SoundEffectChainRef(made.Value());
+    command.effectSerial = NextMixBusSerial();
+    return PushMixCommand(command);
+}
+
+Result<void> AudioEngineSubsystem::UpdateSoundEffectChain(SoundEffectChainRef chain) noexcept {
+    // 키가 없으면 어느 재생의 체인인지 알 수 없다.
+    if (!chain || chain.Get()->chainKey == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateSoundEffectChainValue(*chain.Get()); !valid) {
+        return valid;
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::UpdateSoundEffectChain;
+    command.effectSerial = NextMixBusSerial();
+    command.soundEffects = Move(chain);
+    return PushMixCommand(command);
+}
+
 Result<void> AudioEngineSubsystem::ActivateReverb(uint64 tag, const ReverbPresetValue& preset,
                                                   float priority, float volume,
                                                   float fadeSeconds) noexcept {
@@ -2264,6 +2316,12 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         }
     }
 
+    if (options.effectChain) {
+        if (auto valid = ValidateSoundEffectChainValue(*options.effectChain.Get()); !valid) {
+            return valid;
+        }
+    }
+
     if (playable->signalSource && playable->signalSampleRate == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -2431,6 +2489,14 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
         command.category = options.category        ? options.category
                            : sound.Get()->category ? sound.Get()->category
                                                    : defaultCategory_;
+        // 효과 체인: 옵션 > 사운드(3.72.3절).
+        command.soundEffects =
+            options.effectChain ? Move(options.effectChain) : sound.Get()->effectChain;
+        if (command.soundEffects) {
+            const uint64 serial = command.soundEffects.Get()->serial;
+            command.effectSerial = serial != 0 ? serial : NextMixBusSerial();
+        }
+
         if (placement.kind != PlayPlacement::NonSpatial) {
             command.attenuation = Move(options.attenuation);
         }

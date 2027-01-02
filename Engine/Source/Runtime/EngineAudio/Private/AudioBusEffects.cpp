@@ -1,4 +1,5 @@
 #include "AudioDeviceContext.h"
+#include "UpdateTable.h"
 
 #include <Audio/ConvolutionEffect.h>
 #include <Core/Assert.h>
@@ -916,32 +917,24 @@ void AudioDeviceContext::ApplyBusEffectChainOverride(const ControlCommand& comma
 }
 
 void AudioDeviceContext::UpdatePresetTable(uint64 serial, const BusEffectValue& value) noexcept {
-    PresetUpdate* found = nullptr;
-    for (PresetUpdate& update : presetUpdates_) {
-        if (update.value.presetKey == value.presetKey) {
-            found = &update;
-            break;
-        }
+    bool replaced = false;
+    PresetUpdate* found = engine_audio_detail::FindUpdateEntry(
+        presetUpdates_, MaxPresetUpdates,
+        [&](const PresetUpdate& update) noexcept {
+            return update.value.presetKey == value.presetKey;
+        },
+        replaced);
+    if (found == nullptr) {
+        return;
     }
 
-    if (found == nullptr && !presetUpdates_.TryPushBack(PresetUpdate{})) {
-        // 표가 차면 가장 오래된 갱신을 덮는다(그 프리셋의 오래된 스냅숏은 스냅숏 값을 쓴다).
-        found = &presetUpdates_[0];
-        for (PresetUpdate& update : presetUpdates_) {
-            if (update.serial < found->serial) {
-                found = &update;
-            }
-        }
-
-        if (!presetTableWarned_) {
-            presetTableWarned_ = true;
-            Log::Warning(LogAudioBusEffects,
-                         "Bus effect preset update table is full ({Limit} presets); the oldest "
-                         "update is forgotten for snapshots made before it",
-                         MaxPresetUpdates);
-        }
-    } else if (found == nullptr) {
-        found = &presetUpdates_[presetUpdates_.Size() - 1];
+    // 표가 차면 가장 오래된 갱신을 덮는다(그 프리셋의 오래된 스냅숏은 스냅숏 값을 쓴다).
+    if (replaced && !presetTableWarned_) {
+        presetTableWarned_ = true;
+        Log::Warning(LogAudioBusEffects,
+                     "Bus effect preset update table is full ({Limit} presets); the oldest "
+                     "update is forgotten for snapshots made before it",
+                     MaxPresetUpdates);
     }
 
     found->serial = serial;

@@ -131,6 +131,10 @@ inline constexpr uint32 ComponentTextFontAssetSlot = ComponentControlRigAssetSlo
 inline constexpr uint32 ComponentHapticEffectAssetSlot = ComponentTextFontAssetSlot + 1;
 inline constexpr uint32 ComponentHapticAttenuationAssetSlot = ComponentHapticEffectAssetSlot + 1;
 
+// 소리에 거는 효과 체인의 slot이다(AudioComponent — AudioSystem 3.72.3절).
+inline constexpr uint32 ComponentSoundEffectChainAssetSlot =
+    ComponentHapticAttenuationAssetSlot + 1;
+
 static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 

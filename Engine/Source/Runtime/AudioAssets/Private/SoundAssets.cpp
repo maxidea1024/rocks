@@ -6,6 +6,7 @@
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundSource.generated.h>
 #include <AudioAssets/SoundCategory.generated.h>
+#include <AudioAssets/SoundEffectChain.generated.h>
 #include <AudioAssets/SpatializerSourceSettings.generated.h>
 #include <AudioAssets/MixBus.generated.h>
 #include <AudioAssets/MixBusSend.generated.h>
@@ -297,6 +298,20 @@ Result<SoundSourceRef> SoundSource::MakePlayable(Allocator& allocator, ObjectReg
         }
 
         playable.attenuation = Move(snapshot.Value());
+    }
+
+    if (!effectChain.Handle().IsNull()) {
+        auto resolvedChain = registry.Resolve<SoundEffectChain>(access, effectChain.Handle());
+        if (!resolvedChain || !resolvedChain.Value().Get()) {
+            return Made::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto chain = resolvedChain.Value().Get().Value()->MakeRef(allocator, registry, access);
+        if (!chain) {
+            return Made::Failure(chain.Error());
+        }
+
+        playable.effectChain = chain.Value();
     }
 
     // 버스(3.45.7절): 기본 버스와 send다.

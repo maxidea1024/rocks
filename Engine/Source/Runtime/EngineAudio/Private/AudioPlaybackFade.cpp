@@ -164,7 +164,9 @@ void AudioDeviceContext::UpdateFades(ControlBatch& batch, uint64 now) noexcept {
         if (record.state == RecordState::Voiceless || record.state == RecordState::Virtual) {
             EndWithoutVoice(slot, PlaybackEndReason::Stopped, batch);
         } else {
-            RequestStop(record, audio::DefaultStopFadeFrames, PlaybackEndReason::Stopped);
+            // 사용자의 정지와 같이 꼬리를 남긴다.
+            RequestStop(record, audio::DefaultStopFadeFrames, PlaybackEndReason::Stopped,
+                        audio::AudioStopTail::Play);
         }
     }
 }

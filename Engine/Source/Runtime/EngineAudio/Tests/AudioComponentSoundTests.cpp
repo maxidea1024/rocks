@@ -17,6 +17,12 @@
 #include <Engine/Engine.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAudio/AudioComponent.generated.h>
+#include <Audio/Decibels.h>
+#include <AudioAssets/SoundDynamicsPreset.generated.h>
+#include <AudioAssets/SoundDynamicsPreset.h>
+#include <AudioAssets/SoundEffectChain.generated.h>
+#include <AudioAssets/SoundEffectChain.h>
+#include <AudioAssets/SoundEffectPreset.generated.h>
 #include <EngineAudio/AudioComponent.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <Object/EditObjects.h>
@@ -56,7 +62,14 @@ constexpr uint64 PairGroupAsset = 10;
 constexpr uint64 BrokenCategoryAsset = 11;
 constexpr uint64 BrokenGroupAsset = 12;
 constexpr uint64 SoloAsset = 13;
-constexpr uint64 LastAsset = SoloAsset;
+// 문턱이 -24 dB인 dynamics 프리셋, 그것을 거는 체인, 칸이 너무 많은 체인, -24 dB 체인을 단
+// 사운드다.
+constexpr uint64 LimiterPresetAsset = 14;
+constexpr uint64 LimiterChainAsset = 15;
+constexpr uint64 BrokenChainAsset = 16;
+constexpr uint64 ChainedSoundAsset = 17;
+constexpr uint64 LastAsset = ChainedSoundAsset;
+constexpr float ChainThresholdDb = -24.0f;
 constexpr float InnerRadius = 100.0f;
 constexpr double SourceDistance = 300.0;
 constexpr float HalfFalloff = 400.0f;
@@ -121,7 +134,55 @@ struct SoundScene : engine_audio_test::CookedAudioScene {
             return false;
         }
 
+        bool chained = false;
+        if (!AddAsset<SoundDynamicsPreset>(LimiterPresetAsset,
+                                           [](SoundDynamicsPreset& preset) noexcept {
+                                               preset.type = BusDynamicsType::Limiter;
+                                               preset.peakMode = BusDynamicsPeakMode::Peak;
+                                               preset.thresholdDb = ChainThresholdDb;
+                                               preset.kneeBandwidthDb = 0.0f;
+                                               preset.lookAheadMs = 0.0f;
+                                               preset.attackMs = audio::MinDynamicsAttackMs;
+                                               preset.releaseMs = audio::MinDynamicsReleaseMs;
+                                           }) ||
+            !AddChain(LimiterChainAsset, 1) ||
+            !AddChain(BrokenChainAsset, audio::MaxVoiceEffects + 1) ||
+            !AddClip(ChainedSoundAsset, loud.View(), LongFrames,
+                     [&](SoundClip& clip) noexcept {
+                         chained = env.source
+                                       ->SetReference(
+                                           env.source->OwnerAccess(), assets[ChainedSoundAsset - 1],
+                                           clip.effectChain, assets[LimiterChainAsset - 1])
+                                       .IsOk();
+                     }) ||
+            !chained) {
+            return false;
+        }
+
         return StartWorld("AudioComponentSound", LastAsset);
+    }
+
+    // 같은 limiter 프리셋을 count번 거는 체인이다.
+    bool AddChain(uint64 id, uint32 count) noexcept {
+        ObjectRegistry& source = *env.source;
+        bool linked = true;
+        return AddAsset<SoundEffectChain>(
+                   id,
+                   [&](SoundEffectChain& chain) noexcept {
+                       const ObjectHandle owner = assets[id - 1];
+                       for (uint32 entry = 0; entry < count && linked; ++entry) {
+                           auto index =
+                               source.AddElement(source.OwnerAccess(), owner, chain.entries);
+                           linked = index &&
+                                    source
+                                        .SetElementReference(source.OwnerAccess(), owner,
+                                                             chain.entries, index.Value(),
+                                                             chain.entries[index.Value()].preset,
+                                                             assets[LimiterPresetAsset - 1])
+                                        .IsOk();
+                       }
+                   }) &&
+               linked;
     }
 
     // 방향 없는(2D 출력) 선형 감쇠다.
@@ -706,6 +767,51 @@ TEST(EngineAudioComponentSound_CategoryAsset) {
     }));
     REQUIRE(scene.rig.Settle());
     CHECK(scene.Hears(QuietLevel));
+}
+
+// 효과 체인 에셋: 컴포넌트 것이 걸리고, 코드 체인이 참조를 비우며, 비우면 사운드의 것이 걸린다.
+// 늦은 로드는 코드 체인을 덮지 않고, 읽지 못한 체인은 사운드의 것으로 재생한다.
+TEST(EngineAudioComponentSound_EffectChainAsset) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const float limited = audio::DecibelsToLinear(ChainThresholdDb);
+    const auto useChain = [&](AudioComponent& value) noexcept {
+        (void)value.SetEffectChainAsset(scene.Ref<SoundEffectChain>(LimiterChainAsset));
+    };
+    const auto stop = [&](ObjectHandle handle) noexcept {
+        return scene.With(handle, [](AudioComponent& value) noexcept {
+            value.Stop();
+            return true;
+        });
+    };
+    const ObjectHandle component = scene.Spawn(LoudAsset, useChain);
+    REQUIRE(!component.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(limited));
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        value.SetEffectChain(SoundEffectChainRef{});
+        return value.EffectChainAsset().IsNull() && value.Play().IsOk();
+    }));
+    CHECK(scene.Hears(LoudLevel));
+
+    // 로드가 끝나기 전에 코드 체인으로 바꾼다.
+    const ObjectHandle late = scene.Spawn(QuietAsset, useChain);
+    REQUIRE(!late.IsNull());
+    CHECK(stop(component));
+    CHECK(scene.With(late, [](AudioComponent& value) noexcept {
+        value.SetEffectChain(SoundEffectChainRef{});
+        return true;
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(QuietLevel));
+    CHECK(stop(late));
+
+    // 사운드가 가리키는 체인은 사운드와 함께 읽힌다. 컴포넌트의 체인을 읽지 못해도 그것이 걸린다.
+    const ObjectHandle broken = scene.Spawn(ChainedSoundAsset, [&](AudioComponent& value) noexcept {
+        (void)value.SetEffectChainAsset(scene.Ref<SoundEffectChain>(BrokenChainAsset));
+    });
+    REQUIRE(!broken.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(limited));
 }
 
 // 동시 발음 그룹 에셋이 재생 수를 제한한다. 빈 참조와 되풀이는 세지 않는다.
