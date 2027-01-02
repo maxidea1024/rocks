@@ -72,6 +72,7 @@ constexpr StringView CallDrag = "Drag";
 constexpr StringView CallScaleColor = "ScaleColor";
 constexpr StringView CallScaleSize = "ScaleSpriteSize";
 constexpr StringView CallRotationRate = "SpriteRotationRate";
+constexpr StringView CallSubUv = "SubUVAnimation";
 
 // 모듈 static enum 값이다(PlumeLibraryEnums.cpp 차례 — UE enum 차례).
 constexpr int32 SizeUniform = 1;          // PlumeSizeScaleMode Uniform
@@ -81,6 +82,10 @@ constexpr int32 ShapeBoxPlane = 2;        // PlumeLocationShapes BoxPlane
 constexpr int32 LoopDurationInfinite = 1; // PlumeInfiniteLoopDuration Infinite
 constexpr int32 LifeCycleSelf = 1;        // PlumeEmitterLifeCycleMode Self
 constexpr int32 LoopBehaviorOnce = 1;     // PlumeEmitterStateOptions Once
+// SubUV Animation의 Define SubUV Setup Manually Manual 값이다(PlumeAutomaticManual — UE 차례).
+constexpr int32 SubUvSetupManual = 1;
+// VM bool 참이다(모든 bit — 7장).
+constexpr int32 SpritesVmTrue = -1;
 constexpr int32 OffsetModeDefault = 0; // PlumeOffsetMode Default(기본값 None은 Offset을 읽지 않음)
 constexpr int32 LifetimeRandom = 1;    // PlumeLifetimeMode Random
 constexpr int32 SpriteRotationRandom = 1; // PlumeSpriteRotationMode Random
@@ -93,14 +98,16 @@ constexpr StringView NormalizedAgeName = "Particles.NormalizedAge";
 constexpr usize ColorChannels = 4;
 constexpr usize Vec3Channels = 3;
 
-// 렌더러 머티리얼 번호와 경로다(10.20절 장면 기본 반투명, 10.22절 둥근 반투명·가산).
+// 렌더러 머티리얼 번호와 경로다(10.20절 장면 기본 반투명, 10.22절 둥근 반투명·가산, 10.22.4절
+// 불꽃 flipbook 가산).
 constexpr uint32 SpritesMaterialScene = 0;
 constexpr uint32 SpritesMaterialSoft = 1;
 constexpr uint32 SpritesMaterialAdditive = 2;
-constexpr usize SpritesMaterialCount = 3;
+constexpr uint32 SpritesMaterialFlame = 3;
+constexpr usize SpritesMaterialCount = 4;
 constexpr StringView SpritesMaterialPaths[SpritesMaterialCount] = {
     "/Game/Materials/M_ParticleTranslucent", "/Game/Materials/M_ParticleSoft",
-    "/Game/Materials/M_ParticleSoftAdditive"};
+    "/Game/Materials/M_ParticleSoftAdditive", "/Game/Materials/M_ParticleFlameAdditive"};
 
 // 이미터 하나의 모양이다(10.20.3절 표).
 struct SpritesEmitter {
@@ -149,6 +156,11 @@ struct SpritesEmitter {
     float colorEnd[Vec3Channels] = {1.0f, 1.0f, 1.0f};
     // 0보다 크면 수명 끝의 크기 배율이다(Scale Sprite Size Uniform).
     float sizeEnd = 0.0f;
+    // 0보다 크면 SubUV 칸 수(가로, 세로)다: 렌더러 subImageSize와 SubUV Animation(Linear·Manual —
+    // 수명 동안 한 번 재생, 10.22.4절)을 둔다.
+    float subImages[2] = {0.0f, 0.0f};
+    // 렌더러 pivot(UV 공간 — 왼쪽 위 (0, 0))이다.
+    float pivot[2] = {0.5f, 0.5f};
     // 렌더러 머티리얼 번호다(SpritesContext::materials — 0은 장면 기본 머티리얼).
     uint32 material = 0;
 };
@@ -231,45 +243,45 @@ static_assert(PlumeSpritesSystems[PlumeSpritesMany].spriteRenderers ==
 // 그린다.
 constexpr SpritesEmitter CampfireEmitters[] = {
     {.name = "Smoke",
-     .spawnRate = 14.0f,
+     .spawnRate = 10.0f,
      .lifetime = 3.0f,
-     .color = {0.07f, 0.065f, 0.06f, 0.35f},
+     .color = {0.07f, 0.065f, 0.06f, 0.2f},
      .size = 40.0f,
      .sizeMax = 60.0f,
      .box = {40.0f, 40.0f, 10.0f},
      .sortMode = PlumeSortMode::ViewDepth,
      .sortOrderHint = 0,
      .lifetimeMax = 4.5f,
-     .offset = {0.0f, 0.0f, 80.0f},
-     .coneAngle = 10.0f,
-     .speed = 70.0f,
+     .offset = {0.0f, 0.0f, 110.0f},
+     .coneAngle = 30.0f,
+     .speed = 50.0f,
      .gravity = {0.0f, 0.0f, 15.0f},
      .drag = 0.4f,
      .randomRotation = true,
-     .rotationRate = 15.0f,
+     .rotationRate = 25.0f,
      .fade = true,
-     .sizeEnd = 3.5f,
+     .sizeEnd = 3.0f,
      .material = SpritesMaterialSoft},
     {.name = "Flames",
-     .spawnRate = 80.0f,
-     .lifetime = 0.6f,
-     .color = {1.0f, 0.45f, 0.1f, 0.35f},
-     .size = 24.0f,
-     .sizeMax = 40.0f,
+     .spawnRate = 40.0f,
+     .lifetime = 0.7f,
+     .color = {1.0f, 0.35f, 0.08f, 0.16f},
+     .size = 90.0f,
+     .sizeMax = 140.0f,
      .sortOrderHint = 1,
      .lifetimeMax = 1.1f,
-     .speed = -120.0f,
-     .pointOffset = {0.0f, 0.0f, 160.0f},
+     .speed = -70.0f,
+     .pointOffset = {0.0f, 0.0f, 140.0f},
      .cylinderRadius = 22.0f,
-     .cylinderHeight = 8.0f,
-     .gravity = {0.0f, 0.0f, 60.0f},
-     .drag = 0.6f,
-     .randomRotation = true,
-     .rotationRate = 40.0f,
+     .cylinderHeight = 4.0f,
+     .gravity = {0.0f, 0.0f, 40.0f},
+     .drag = 0.8f,
      .fade = true,
-     .colorEnd = {1.0f, 0.2f, 0.04f},
-     .sizeEnd = 0.15f,
-     .material = SpritesMaterialAdditive},
+     .colorEnd = {0.9f, 0.15f, 0.02f},
+     .sizeEnd = 0.6f,
+     .subImages = {8.0f, 8.0f},
+     .pivot = {0.5f, 0.96f},
+     .material = SpritesMaterialFlame},
     {.name = "Embers",
      .spawnRate = 35.0f,
      .lifetime = 1.0f,
@@ -954,6 +966,35 @@ Result<void> SpritesParticleUpdate(SpritesContext& context, PlumeGraphBuilder& g
         }
     }
 
+    if (emitter.subImages[0] > 0.0f) {
+        const float size[] = {emitter.subImages[0], emitter.subImages[1]};
+        if (auto written = SpritesWrite(chain, CallSubUv, "Manual SubImage Size", "vec2",
+                                        Span<const float>(size));
+            !written) {
+            return written;
+        }
+
+        // 렌더러가 이웃 칸을 섞는다(subImageBlend 참 — 마지막 칸 범위가 그에 맞다).
+        if (auto written = SpritesWriteInt(
+                chain, CallSubUv, "Is SubUV Blending Enabled On Renderer", "bool", SpritesVmTrue);
+            !written) {
+            return written;
+        }
+
+        // SubUV Animation Mode Linear(0)은 callee 기본값이다(색인 = Particles.NormalizedAge).
+        auto animated =
+            SpritesThen(context, graph, chain, CallSubUv, PlumeEngineScriptSubUVAnimationId);
+        if (!animated) {
+            return Result<void>::Failure(animated.Error());
+        }
+
+        if (auto set = SpritesStatic(graph, animated.Value(), "Define SubUV Setup Manually",
+                                     SubUvSetupManual);
+            !set) {
+            return set;
+        }
+    }
+
     auto state =
         SpritesThen(context, graph, chain, CallParticleState, PlumeEngineScriptParticleStateId);
     if (!state) {
@@ -1039,6 +1080,11 @@ Result<PlumeEmitterObjects> SpritesEmitterObjects(SpritesContext& context, Objec
     properties.sortMode = emitter.sortMode;
     properties.sortOnlyWhenTranslucent = true;
     properties.sortOrderHint = emitter.sortOrderHint;
+    properties.pivotInUvSpace = Vec2d(emitter.pivot[0], emitter.pivot[1]);
+    if (emitter.subImages[0] > 0.0f) {
+        properties.subImageSize = Vec2d(emitter.subImages[0], emitter.subImages[1]);
+        properties.subImageBlend = true;
+    }
     const ObjectHandle material = emitter.material < SpritesMaterialCount
                                       ? context.materials[emitter.material]
                                       : ObjectHandle{};
@@ -1275,7 +1321,7 @@ Result<void> SavePlumeFireSystems(Allocator& allocator, EditorPackageSet& packag
         return SpritesFail("the project has no name pool", "", ErrorCode::InvalidArgument);
     }
 
-    const uint32 needed[] = {SpritesMaterialSoft, SpritesMaterialAdditive};
+    const uint32 needed[] = {SpritesMaterialSoft, SpritesMaterialAdditive, SpritesMaterialFlame};
     if (auto opened = SpritesOpenMaterials(context, Span<const uint32>(needed)); !opened) {
         return opened;
     }

@@ -25,6 +25,7 @@ struct SceneChangeList;
 class LevelLightingRegistry;
 class RenderSceneConnection;
 class World;
+struct LightBakeInstanceQuery;
 struct LightBakeKey;
 struct LightingAtlasTextures;
 
@@ -102,6 +103,11 @@ public:
     RenderSceneInstanceLighting FindInstance(World& world, ObjectHandle component, uint32 lod,
                                              uint32 texCoordIndex,
                                              const AssetId& mesh) const noexcept;
+
+    // 인스턴스 여럿을 대신하는 항목의 구운 조명이다(Ignis 14.8.12절). 라이트맵은 없고 isBaked와
+    // serial만 쓴다. 굽는 중의 미리보기에서는 찾지 않는다.
+    RenderSceneInstanceLighting FindInstances(World& world,
+                                              const LightBakeInstanceQuery& query) const noexcept;
 
     // 광원 component의 구운 결과다. 유효한 항목이 없거나 준비 전이면 isValid가 거짓이다.
     RenderSceneLightLighting FindLight(World& world, ObjectHandle component) const noexcept;

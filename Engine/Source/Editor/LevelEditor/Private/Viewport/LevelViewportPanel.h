@@ -254,6 +254,12 @@ public:
 
     // gizmo를 끄는 중인지다.
     bool IsDraggingGizmo() const noexcept;
+
+    // 지금 이동 격자(cm)다. 꺼졌거나 설정이 없으면 0이다.
+    double LocationGrid() const noexcept {
+        return args_.settings != nullptr ? snapping_.Current().location : 0.0;
+    }
+
     // 지금 viewport가 바뀌었다(LevelViewportTracker — 모드 Tick은 지금 viewport만 돌린다).
     void OnCurrentViewportChanged() noexcept;
 

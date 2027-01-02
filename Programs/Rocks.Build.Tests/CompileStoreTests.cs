@@ -238,10 +238,10 @@ internal static class CompileStoreTests
         Add(first, "M");
         MetadataResultStore verifier = MetadataResultStore.Open(settings with { Mode = CompileStoreMode.Verify }, near, nearOut)!;
         Add(verifier, "M");
-        Check(!verifier.Restores && verifier.Differences.Count == 0, "verify agrees");
+        Check(!verifier.Restores && verifier.Compared == 1 && verifier.Differences.Count == 0, "verify agrees");
         File.WriteAllText(header, kept + "y");
         Add(verifier, "M");
-        Check(verifier.Differences.ContainsKey("M"), "verify notices a different result");
+        Check(verifier.Compared == 2 && verifier.Differences.ContainsKey("M"), "verify notices a different result");
     }
 
     private static async Task SharesAsync(Workspace near, Workspace far)

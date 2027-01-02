@@ -139,7 +139,7 @@ internal static class PchBuild
             }
 
             string header = absolute(spelling);
-            if (!File.Exists(header))
+            if (!PathProbe.IsFile(header))
             {
                 throw new FileNotFoundException($"Module {module.Name}: PrivatePchHeader does not exist.", header);
             }
@@ -190,7 +190,7 @@ internal static class PchBuild
         string[] extra = defines.Where(define => !sharedNames.ContainsKey(define.Split('=')[0])).ToArray();
         string headerSpelling = provider.SharedPchHeader!.Replace('\\', '/');
         string? sharedHeader = provider.PublicIncludeDirectories.Select(absolute).Select(directory => Path.Combine(directory, headerSpelling))
-            .FirstOrDefault(File.Exists);
+            .FirstOrDefault(PathProbe.IsFile);
         if (sharedHeader is null)
         {
             throw new FileNotFoundException($"Module {provider.Name}: SharedPchHeader '{headerSpelling}' was not found in its public include directories.");
@@ -331,7 +331,7 @@ internal static class AdaptiveUnity
             if (headersByName is null)
             {
                 headersByName = new(NativeToolchains.PathComparer);
-                foreach (string directory in moduleDirectories.Distinct(NativeToolchains.PathComparer).Where(Directory.Exists))
+                foreach (string directory in moduleDirectories.Distinct(NativeToolchains.PathComparer).Where(PathProbe.IsDirectory))
                 {
                     foreach (string header in Fingerprints.TreeFiles(directory, true, output, root))
                     {
@@ -425,7 +425,7 @@ internal static class SharedPchChecks
         }
 
         var failures = new List<string>();
-        string[] headers = closure.Select(entry => entry.Path).Where(File.Exists).ToArray();
+        string[] headers = closure.Select(entry => entry.Path).Where(PathProbe.IsFile).ToArray();
         foreach (string header in headers)
         {
             foreach (string directory in providerIncludes)
@@ -444,7 +444,7 @@ internal static class SharedPchChecks
                     }
 
                     string candidate = Path.Combine(earlier, spelling);
-                    if (File.Exists(candidate) && !NativeToolchains.PathComparer.Equals(Path.GetFullPath(candidate), header))
+                    if (PathProbe.IsFile(candidate) && !NativeToolchains.PathComparer.Equals(Path.GetFullPath(candidate), header))
                     {
                         failures.Add($"Module {consumer} cannot use the shared PCH of {provider}: '{spelling.Replace('\\', '/')}' resolves to {candidate} " +
                             $"before the PCH's {header}. Remove or rename the shadowing header, or set PchUsage = PchUsage.Off for the module.");

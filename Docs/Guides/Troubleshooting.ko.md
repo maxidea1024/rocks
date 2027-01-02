@@ -211,7 +211,9 @@
 | 경로 추적을 켜면 메시가 모두 사라지고 `CapacityExceeded` 오류가 쏟아진다 | 7.114 |
 | 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다 | 7.115 |
 | BC1·BC3 텍스처의 초록이 CPU로 셈한 값과 몇 단계 다르다 | 7.116 |
-| 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다 | 7.117 |
+| 나무가 많은 곳으로 가면 몇 초 멈췄다가 `DXGI_ERROR_DEVICE_HUNG`으로 끝난다 | 7.117 |
+| 카메라를 낮추면 먼 지형이 통째로 사라진다(`Polyte culling lists are full`) | 7.118 |
+| 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다 | 7.119 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1637,6 +1639,30 @@
 - **고침:** 허용 차를 넓히지 않는다. 기준을 D3D 식과 NVIDIA 식으로 셈해(Sandbox `NvidiaColorBlock.h`) 그 가운데 하나와 맞는지 본다. 글꼴 장면은 페이지 전체가 한 식과 맞아야 한다.
 - **찾는 법:** 어긋난 texel의 블록에서 끝점을 꺼내 두 식으로 풀어 본다. 한 색 블록이나 끝점 texel에서도 다르면 이 경우가 아니다.
 
+### 7.117 나무가 많은 곳으로 가면 몇 초 멈췄다가 `DXGI_ERROR_DEVICE_HUNG`으로 끝난다
+
+- **증상:** 나무가 빽빽한 골짜기로 가면 화면이 멈추고 장치를 잃는다. 로그에서 바로 앞줄은 `Render scene captures 1 reflection captures`다.
+- **조건:** 반사 캡처 액터가 있고, 장면에 Polyte 메시가 많다. 대체 메시를 줄이지 않았다(`fallbackPercentTriangles` 1, 기본값).
+- **원인:** 반사 캡처를 Forward+로 찍었다. Polyte는 Deferred에서만 그리므로 캡처는 대체 메시를 그렸다. 나무 약 52만 그루의 여섯 면이 삼각형 약 1.26조 개다. 드라이버는 몇 초 넘게 끝나지 않는 GPU를 다시 시작한다.
+- **확인한 방법:** 캡처 액터만 숨기고 같은 자리를 520프레임 그렸더니 오류가 없었다. 멈춘 실행 때는 다른 시험이 GPU를 함께 썼고 이 실행 때는 아니었다. 삼각형 수는 로그의 인스턴스 수와 메시의 삼각형 수로 셈했다.
+- **고침:** 장면에 Polyte가 있으면 캡처를 Deferred로 찍는다(`ReflectionCaptureRenderPath`). Polyte의 루트 page가 다 올라올 때까지 캡처를 미룬다. 그동안은 `Reflection captures wait for the scene to load` 줄에 기다리는 Polyte 메시의 수가 나온다. Polyte를 쓰지 못하는 메시가 너무 많으면 `Captures draw up to … million triangles` 경고가 나온다. 그때는 Polyte를 켜거나, 대체 메시를 줄이거나, 그리는 거리를 줄인다.
+- **아니었던 것:** Polyte의 변위(tessellation)와 가상 그림자. 둘 다 켠 채 캡처만 숨겼을 때 멈추지 않았다.
+- **스펙:** [Renderer 30.3절](../Design/Renderer/30-RS7Design/30.03-ReflectionCapture.ko.md)
+
+### 7.118 카메라를 낮추면 먼 지형이 통째로 사라진다
+
+- **증상:** 변위를 쓰는 지형에서 카메라를 길가까지 낮추면 호수 건너편 산이 통째로 보이지 않는다. 로그에 `Polyte culling lists are full`이 나오고 patch와 작은 삼각형의 수가 상한(1,048,576과 8,388,608)을 넘는다.
+- **원인:** 변위 표면을 나눈 목록이 넘쳤다. 넘치면 뒤에 오는 표면을 넣지 못해 그 표면이 통째로 빠진다.
+- **고침:** 목록이 차기 전에 작은 삼각형을 키운다(`PolyteDicingQuality`). 그때 `Displaced Polyte surfaces need … patches` 경고가 한 번 나온다. 표면이 빠지지는 않지만 변위의 결이 성겨진다. 제 모양으로 보려면 머티리얼에서 변위를 거리로 없애거나(fade), `render.polyte.dicing_rate`나 두 상한을 올린다.
+- **아직 확인하지 않은 것:** 고친 판으로 같은 자리를 찍은 화면.
+- **스펙:** [Polyte 9.4.1절](../Design/Polyte/09-Displacement.ko.md)
+
+### 7.119 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다
+
+- **증상:** `--level=`과 `--set=asset.cooked_root=`로 연 Sandbox가 1초 만에 종료 코드 1로 끝난다.
+- **원인:** 그 폴더에 `CookedManifest.rman`이 없다. 쿠킹 요약이 `not published`이면 패키지는 있어도 매니페스트는 쓰이지 않는다. Sandbox는 매니페스트가 없으면 에셋 기능을 넣지 않고 시작한다. 전에는 이것을 말없이 했다.
+- **고침:** 쿠킹의 종료 코드를 보고, 로그에서 첫 `[Error]`를 고친 뒤 다시 쿠킹한다. 본 경우는 일부만 복사한 엔진 폴더에 셰이더가 읽는 `Source/ThirdParty/FidelityFX`와 `FidelityFXFrameGeneration`이 없는 것이었다. 지정한 폴더에 매니페스트가 없으면 이제 Sandbox가 Warning `asset.cooked_root has no cooked manifest`를 남긴다(`HasEngineCook`).
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -1835,12 +1861,6 @@
 - **원인:** `AssetEditing::OnContentReplaced`가 기록만 비웠다. 그때 나가는 `HistoryChanged`는 내용이 바뀌었다는 통지가 아니어서 문서 revision이 오르지 않았다.
 - **고침:** 비운 뒤 `TransactionHistory::NoteReplaced(id)`로 그 패키지를 실은 `Unrecorded`를 낸다. 시험은 `AssetUndoKept_ImportEditsOpenAsset`이다.
 - **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
-
-### 7.117 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다
-
-- **증상:** `--level=`과 `--set=asset.cooked_root=`로 연 Sandbox가 1초 만에 종료 코드 1로 끝난다.
-- **원인:** 그 폴더에 `CookedManifest.rman`이 없다. 쿠킹 요약이 `not published`이면 패키지는 있어도 매니페스트는 쓰이지 않는다. Sandbox는 매니페스트가 없으면 에셋 기능을 넣지 않고 시작한다. 전에는 이것을 말없이 했다.
-- **고침:** 쿠킹의 종료 코드를 보고, 로그에서 첫 `[Error]`를 고친 뒤 다시 쿠킹한다. 본 경우는 일부만 복사한 엔진 폴더에 셰이더가 읽는 `Source/ThirdParty/FidelityFX`와 `FidelityFXFrameGeneration`이 없는 것이었다. 지정한 폴더에 매니페스트가 없으면 이제 Sandbox가 Warning `asset.cooked_root has no cooked manifest`를 남긴다(`HasEngineCook`).
 
 ## 3. 항목을 더하는 방법
 

@@ -8,6 +8,7 @@
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/World.h>
 #include <World/WorldLog.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
@@ -123,6 +124,7 @@ Result<int32> InstancedStaticMeshComponent::AddInstance(const Transform& transfo
     RequireReserved(perInstanceSmCustomData_.TryResize((count + 1) * floats));
     AddRandom(count);
     const PrimitiveInstanceId id = ids_.Add();
+    NoteInstancesPlaced();
     OnInstanceGeometryChanged();
     const int32 index = static_cast<int32>(count);
     NoteNavigationChange(index);
@@ -207,6 +209,7 @@ Result<void> InstancedStaticMeshComponent::AddInstances(Span<const Transform> tr
         }
 
         const PrimitiveInstanceId id = ids_.Add();
+        NoteInstancesPlaced();
         OnInstanceGeometryChanged();
         NoteNavigationChange(static_cast<int32>(at));
         Push(InstanceIndexUpdateType::Added, static_cast<int32>(at), -1, TeleportMode::None, id);
@@ -279,6 +282,7 @@ InstancedStaticMeshComponent::SetInstances(InstancedStaticMeshInstances&& instan
     perInstanceRandoms_ = Move(instances.randoms_);
     numCustomDataFloats_ = instances.numCustomDataFloats_;
     ids_.Reset(GetInstanceCount());
+    NoteInstancesPlaced();
     OnInstanceGeometryChanged();
     hasPreparedBounds_ = instances.hasBounds_;
     preparedMeshBounds_ = instances.meshBounds_;
@@ -311,6 +315,7 @@ Result<void> InstancedStaticMeshComponent::RemoveInstance(int32 index) noexcept 
         return reserved;
     }
 
+    NoteInstancesRemoving();
     RemoveOne(index);
     SendNavigationChanges();
     return Result<void>::Success();
@@ -355,6 +360,7 @@ Result<void> InstancedStaticMeshComponent::RemoveInstances(Span<const int32> ind
         return reserved;
     }
 
+    NoteInstancesRemoving();
     for (const int32 index : sorted) {
         RemoveOne(index);
     }
@@ -371,6 +377,7 @@ Result<void> InstancedStaticMeshComponent::ClearInstances() noexcept {
 
     // UE ClearInstances(:4800–4835): 지우기 전 수 − 1을 번호로 보낸다(0개여도 보낸다).
     const int32 last = GetInstanceCount() - 1;
+    NoteInstancesRemoving();
     perInstanceSmData_.Clear();
     perInstanceSmCustomData_.Clear();
     perInstanceRandoms_.Clear();
@@ -417,6 +424,7 @@ Result<void> InstancedStaticMeshComponent::UpdateInstanceTransform(int32 index,
     NoteNavigationChange(index);
     perInstanceSmData_[static_cast<usize>(index)].transform = local;
     NoteNavigationChange(index);
+    NoteInstancesPlaced();
     OnInstanceGeometryChanged();
     SendNavigationChanges();
     Push(InstanceIndexUpdateType::TransformChanged, index, -1, teleport, MatchedIds().IdAt(index));
@@ -457,6 +465,7 @@ Result<void> InstancedStaticMeshComponent::BatchUpdateInstancesTransforms(
              MatchedIds().IdAt(static_cast<int32>(index)));
     }
 
+    NoteInstancesPlaced();
     OnInstanceGeometryChanged();
     SendNavigationChanges();
     Dispatch();
@@ -491,6 +500,7 @@ Result<void> InstancedStaticMeshComponent::BatchUpdateInstancesTransform(
              MatchedIds().IdAt(index));
     }
 
+    NoteInstancesPlaced();
     OnInstanceGeometryChanged();
     SendNavigationChanges();
     Dispatch();
@@ -763,7 +773,41 @@ ContentHash InstancedStaticMeshComponent::InstancesHash() const noexcept {
     return instancesHash_;
 }
 
+ContentHash InstancedStaticMeshComponent::BakedPlacementHash() const noexcept {
+    if (!bakedOrigin_.component.IsNull()) {
+        return bakedOrigin_.placedHash;
+    }
+
+    return keepsPlayedHash_ ? playedHash_ : InstancesHash();
+}
+
 #endif
+
+void InstancedStaticMeshComponent::SetBakedOrigin(const BakedInstanceOrigin& origin) noexcept {
+    bakedOrigin_ = origin;
+    hasUnbakedInstances_ = false;
+    ++bakedOriginRevision_;
+}
+
+bool InstancedStaticMeshComponent::IsInPlayWorld() const noexcept {
+    const WorldKind kind = HasWorld() ? GetWorld().Kind() : WorldKind::Inactive;
+    return kind == WorldKind::Game || kind == WorldKind::Tryout;
+}
+
+void InstancedStaticMeshComponent::NoteInstancesPlaced() noexcept {
+    hasUnbakedInstances_ = hasUnbakedInstances_ || IsInPlayWorld();
+}
+
+void InstancedStaticMeshComponent::NoteInstancesRemoving() noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    // 지문을 견주는 것은 Tryout뿐이다. 자리가 따로 있으면 해시는 그쪽이 준다.
+    if (!keepsPlayedHash_ && !hasUnbakedInstances_ && bakedOrigin_.component.IsNull() &&
+        HasWorld() && GetWorld().Kind() == WorldKind::Tryout) {
+        playedHash_ = InstancesHash();
+        keepsPlayedHash_ = true;
+    }
+#endif
+}
 
 void InstancedStaticMeshComponent::OnTransformUpdated() noexcept {
     StaticMeshComponent::OnTransformUpdated();
@@ -823,6 +867,7 @@ void InstancedStaticMeshComponent::OnInstanceDataAssigned() noexcept {
     // 인스턴스의 custom data가 어긋났을 수 있으면 Warning이다(custom data가 없거나 모두 지웠으면
     // 맞출 값이 없다).
     const bool indexed = ApplyElementEdit();
+    NoteInstancesPlaced();
     ReconcileInstanceFields(!indexed && !perInstanceSmData_.IsEmpty(), false);
 }
 

@@ -3,6 +3,7 @@ using System.Collections.Frozen;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -41,6 +42,8 @@ public sealed class MetadataResultStore
 
     private int published;
 
+    private int compared;
+
     private int errors;
 
     private MetadataResultStore(CompileStoreSettings settings, string root, string output)
@@ -71,6 +74,9 @@ public sealed class MetadataResultStore
     /// <summary>읽거나 쓰지 못한 횟수다.</summary>
     public int Errors => errors;
 
+    /// <summary>저장소의 결과와 견준 모듈 수다(<see cref="CompileStoreMode.Verify"/>). 저장소에 같은 입력의 결과가 없던 모듈은 세지 않는다.</summary>
+    public int Compared => compared;
+
     /// <summary>저장소의 결과와 달랐던 모듈과 그 이유다(<see cref="CompileStoreMode.Verify"/>). 비어 있어야 한다.</summary>
     public IReadOnlyDictionary<string, string> Differences => differences;
 
@@ -89,7 +95,7 @@ public sealed class MetadataResultStore
         foreach ((string path, StoreEntry entry) in store.Candidates(key, () => { }))
         {
             string[] probes = [.. entry.Includes.Rivals.Select(workspace.Localize)];
-            if (entry.Outputs.Count != 1 || !probes.All(File.Exists))
+            if (entry.Outputs.Count != 1 || !probes.All(PathProbe.IsFile))
             {
                 continue;
             }
@@ -151,11 +157,14 @@ public sealed class MetadataResultStore
             string hash = Pack(temporary, contents);
             try
             {
-                if (settings.Mode == CompileStoreMode.Verify && store.Candidates(key, () => { }).FirstOrDefault().Entry is StoreEntry stored &&
-                    (stored.Outputs.Count != 1 || stored.Outputs[0].Hash != hash))
+                if (settings.Mode == CompileStoreMode.Verify && store.Candidates(key, () => { }).FirstOrDefault().Entry is StoreEntry stored)
                 {
-                    differences[module] = "the stored result differs from this build's";
-                    return null;
+                    Interlocked.Increment(ref compared);
+                    if (stored.Outputs.Count != 1 || stored.Outputs[0].Hash != hash)
+                    {
+                        differences[module] = "the stored result differs from this build's";
+                        return null;
+                    }
                 }
 
                 if (settings.Mode != CompileStoreMode.Read && store.AddBlob(0, temporary, hash) is StoredOutput blob &&

@@ -71,6 +71,14 @@ struct FoliageTypeValues final : ComponentAssetShared {
         return enableDensityScaling && !hasCollision && !IsAlwaysNavigable();
     }
 
+    // 조명 굽기가 이 식생을 빛을 가리는 것으로 굽는지다. 화면과 굽기가 달라질 수 있는 식생(움직임,
+    // 줄이기, 로드 때 버리기)은 굽지 않는다. 표시 컴포넌트의 castStaticShadow가 이 값이다. Ignis의
+    // 판정(ExtractSavedInstances)과 같아야 한다.
+    bool OccludesBakedLight(bool hasCollision) const noexcept {
+        return mobility == ComponentMobility::Static && castShadow && castStaticShadow &&
+               !ScalesDensity(hasCollision) && !enableDiscardOnLoad;
+    }
+
     // foliage.cull_distance_scale을 곱한 거리다(cm). 0(자르지 않음)이 아니던 거리는 0이 되지
     // 않는다.
     int32 ScaledStartCullDistance(float scale) const noexcept;
@@ -96,8 +104,7 @@ struct FoliageTypeValues final : ComponentAssetShared {
     bool castShadow = true;
     bool castDynamicShadow = true;
     bool castContactShadow = true;
-    // 표시 컴포넌트에는 아직 쓰지 않는다(ApplyRendering). IsSame도 보지 않는다: 보면 화면이 같은데
-    // 다시 만든다.
+    // 표시 컴포넌트에는 OccludesBakedLight의 답을 쓴다.
     bool castStaticShadow = true;
     bool castShadowAsTwoSided = false;
     bool affectDynamicIndirectLighting = true;
@@ -136,7 +143,8 @@ private:
                             const FoliageTypeStaticMesh& type) noexcept;
     Result<void> CopyPieces(const FoliageTypeOrigin& origin, const FoliageTypeActor& type) noexcept;
     bool HasSamePieces(const FoliageTypeValues& other) const noexcept;
-    Result<void> ApplyRendering(FoliageInstancedStaticMeshComponent& component) const noexcept;
+    Result<void> ApplyRendering(FoliageInstancedStaticMeshComponent& component,
+                                bool hasCollision) const noexcept;
     Result<void> ApplyCollision(FoliageInstancedStaticMeshComponent& component,
                                 bool hasCollision) const noexcept;
 };

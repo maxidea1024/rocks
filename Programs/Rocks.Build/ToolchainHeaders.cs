@@ -1,4 +1,5 @@
 using System.IO.Enumeration;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -26,7 +27,7 @@ internal sealed class ToolchainHeaders
         var headers = new ToolchainHeaders();
         string[] listed = [.. Fingerprints.KeyedEnvironment(toolchain).Where(pair => pair.Key == "INCLUDE" && pair.Value is not null)
             .SelectMany(pair => pair.Value!.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))];
-        foreach (string directory in listed.Where(Directory.Exists).Distinct(IncludeInventory.Names))
+        foreach (string directory in listed.Where(PathProbe.IsDirectory).Distinct(IncludeInventory.Names))
         {
             foreach (string file in Files(directory))
             {
@@ -35,7 +36,7 @@ internal sealed class ToolchainHeaders
         }
 
         // 소유 루트(clang resource 디렉터리, SDK sysroot, NDK)에는 라이브러리와 도구도 있다. include 폴더 아래만 헤더다.
-        foreach (string root in toolchain.OwnedRoots.Values.Where(Directory.Exists).Distinct(IncludeInventory.Names))
+        foreach (string root in toolchain.OwnedRoots.Values.Where(PathProbe.IsDirectory).Distinct(IncludeInventory.Names))
         {
             foreach (string file in Files(root))
             {

@@ -15,6 +15,7 @@
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
 #include <StaticLighting/StaticLightingModule.h>
+#include <StaticLightingWorld/LightBakeInstanceQuery.h>
 #include <StaticLightingWorld/LightingValidityTable.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
@@ -277,7 +278,18 @@ TEST(IgnisValidity_InstancedMesh) {
 
     const auto edit = [&](auto&& change) noexcept {
         CHECK(fixture.Edit<InstancedStaticMeshComponent>(ism, change));
-        return provider.IsInstanceValid(world, ism, entry);
+        const bool isValid = provider.IsInstanceValid(world, ism, entry);
+        // 렌더 장면이 묻는 길도 같은 답이다.
+        LightBakeInstanceQuery query;
+        query.component = ism;
+        query.mesh = fixture.mesh;
+        CHECK(fixture.Edit<InstancedStaticMeshComponent>(
+            ism, [&query](InstancedStaticMeshComponent& mesh) noexcept {
+                query.placedHash = mesh.BakedPlacementHash();
+                return Result<void>::Success();
+            }));
+        CHECK(provider.AreInstancesValid(world, query, entry) == isValid);
+        return isValid;
     };
     using Mesh = InstancedStaticMeshComponent;
     CHECK(!edit([&](Mesh& mesh) noexcept { return mesh.UpdateInstanceTransform(2, at(41.0)); }));

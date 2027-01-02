@@ -3,6 +3,7 @@
 #include "BakeMaterialWarpClassDifference.h"
 #include "BakeMaterialWarpCoverage.h"
 #include "BakeMaterialWarpInputs.h"
+#include "BakeMaterialWarpPass.h"
 #include "BakeMaterialWarpTexture.h"
 #include "BakeMaterialWarpTolerance.h"
 
@@ -81,9 +82,8 @@ struct WarpCase {
     material::IrTextureSampleDesc sample = {};
     // 참이면 bias를 mip으로 읽는 셰이더로 컴파일한다(MATERIAL_FORCE_TEXTURE_MIP).
     bool forcesTextureMip = false;
-    // 참이면 구름 용도다: 픽셀 칸이 볼륨 표본점이고(BakeMaterialWarpInputs.h), CPU는
-    // BakeCloudSupply, GPU는 IgnisCloudEvalPass.rsf다.
-    bool cloud = false;
+    // 표면이 아닌 용도의 pass다. null이면 표면의 것(IgnisMaterialEvalPass.rsf)이다.
+    const WarpPass* pass = nullptr;
 };
 
 // 묶음마다의 경우 표다(BakeMaterialWarp<묶음>Cases.cpp).
@@ -96,8 +96,6 @@ Span<const WarpCase> WarpDoubleCases() noexcept;
 Span<const WarpCase> WarpLibraryCases() noexcept;
 Span<const WarpCase> WarpConstantCases() noexcept;
 Span<const WarpCase> WarpTextureCases() noexcept;
-// 구름 용도의 공급 경우다. 연산을 덮는 경우가 아니므로 덮기 표에 넣지 않는다.
-Span<const WarpCase> WarpCloudCases() noexcept;
 
 // 덮어야 할 (연산, 스칼라 종류) 쌍 표다(BakeMaterialWarpCoverage.cpp — 14.9.2절 IG4a2c "덮기").
 Span<const WarpCoverage> WarpRequiredCoverage() noexcept;
