@@ -309,6 +309,7 @@ public static partial class PolicyChecks
     /// <item>Programs/Commandlet/Private/Win64/</item>
     /// <item>Programs/AudioBench/Private/{Win64,Mac}/: 오디오 부하 측정 도구의 기기 설명(CPU 이름·OS·주파수·전원).</item>
     /// <item>Programs/Sandbox/Private/Win64/: 장치 자기 시험이 native D3D12 queue를 세워 두는 문(D3D12QueueGate).</item>
+    /// <item>Programs/PackageLauncher/Private/Win64/: 압축본의 실행 파일이 게임의 창 찾기, 두 번 실행 판정, 알림 상자에 쓰는 Win32 API.</item>
     /// <item>Programs/LaunchTests/Private/{Win64,Posix}/: Launch 내장 모드 시험 호스트(호스트 진입점·처리되지 않은 예외 처리).</item>
     /// <item>Engine/Source/{Runtime,Developer,Editor}/&lt;Module&gt;/Private/{Win64,Mac,Posix,Apple,Android,IOS}/: 창·그래픽
     /// backend처럼 OS SDK를 직접 쓰는 엔진 모듈 구현. 공개 헤더(Public/)와 공통 구현은 여전히 금지다.</item>
@@ -332,6 +333,12 @@ public static partial class PolicyChecks
 
         // 장치 자기 시험이 GPU가 앞 제출을 쥔 상태를 만들려고 native D3D12 queue를 세운다(Docs/Design/RenderBase).
         if (parts.Length >= 5 && parts[0] == "Programs" && parts[1] == "Sandbox" && parts[2] == "Private")
+        {
+            return parts[3] == "Win64";
+        }
+
+        // 압축본의 실행 파일이다(Windows 전용 — Docs/Design/PackageLauncher.ko.md 4장).
+        if (parts.Length >= 5 && parts[0] == "Programs" && parts[1] == "PackageLauncher" && parts[2] == "Private")
         {
             return parts[3] == "Win64";
         }
