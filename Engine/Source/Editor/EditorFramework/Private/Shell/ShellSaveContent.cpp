@@ -1,9 +1,11 @@
 #include "ShellSaveContent.h"
 
+#include "SaveContentList.h"
 #include "ShellAssetEditing.h"
 #include "ShellMissingReferences.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -15,14 +17,7 @@
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
-#include <UiCore/ColorRef.h>
-#include <UiCore/Styles/CoreStyles.h>
-#include <UiFramework/Controls/CheckBox.h>
-#include <UiFramework/Layout/HorizontalStack.h>
-#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/CommonText.h>
-#include <UiFramework/Text/PlainLabel.h>
-#include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -31,8 +26,6 @@ namespace {
 
 // Save Content 물음 글자다(Docs/Design/RocksStrata 33.10절 10 — UE PackagesDialogModule 문구).
 constexpr TextLiteral SaveContentTitleText = Loc("Shell.SaveContent.Title", "Save Content");
-constexpr TextLiteral SaveContentMessageText =
-    Loc("Shell.SaveContent.Message", "Select Content to Save");
 constexpr TextLiteral SaveContentSaveText = Loc("Shell.SaveContent.SaveSelected", "Save Selected");
 constexpr TextLiteral SaveContentSaveToolTip =
     Loc("Shell.SaveContent.SaveSelectedToolTip", "Attempt to save the selected content");
@@ -50,11 +43,12 @@ constexpr TextLiteral SaveContentFirstFailedText =
         "{Name} could not be saved. {Other} must be saved first, but it could not be saved "
         "({Error}, {Diagnostic}).");
 
-// 행 모양이다(이름 열 최소 폭·열 사이·행 사이·글과 목록 사이 — Autosave Restore 창과 같은 값).
-constexpr float SaveContentNameColumnWidth = 220.0f;
-constexpr float SaveContentColumnGap = 16.0f;
-constexpr float SaveContentRowGap = 2.0f;
-constexpr float SaveContentListGap = 12.0f;
+// 창 크기와 여백이다(UE FPackagesDialogModule::DEFAULT_WINDOW_SIZE, SPackagesDialog). 단추는 저마다
+// 좌우 5라 사이는 10이고 오른쪽 끝에도 5가 남는다.
+constexpr Vec2 SaveContentWindowSize{640.0f, 492.0f};
+constexpr Vec4 SaveContentPadding{16.0f, 16.0f, 16.0f, 16.0f};
+constexpr Vec4 SaveContentButtonArea{0.0f, 16.0f, 5.0f, 0.0f};
+constexpr float SaveContentButtonGap = 10.0f;
 
 bool ContainsAsset(Span<const AssetId> ids, AssetId id) noexcept {
     for (const AssetId each : ids) {
@@ -66,19 +60,11 @@ bool ContainsAsset(Span<const AssetId> ids, AssetId id) noexcept {
     return false;
 }
 
-// 경로 글은 흐린 글자다.
-void MakeSaveContentSubdued(ui::TextLabel& label) noexcept {
-    label.SetColor(ui::ColorRef{.source = ui::ColorSource::SubduedForeground,
-                                .slot = ui::ThemeSlot::White,
-                                .value = LinearColor{1, 1, 1, 1}});
-}
-
 } // namespace
 
 ShellSaveContent::ShellSaveContent(Allocator& allocator, ShellAssetEditing& editing,
                                    SharedPtr<ui::TextShaper> shaper) noexcept
-    : allocator_(allocator), editing_(editing), shaper_(Move(shaper)), rows_(allocator),
-      checks_(allocator) {
+    : allocator_(allocator), editing_(editing), shaper_(Move(shaper)), unchecked_(allocator) {
 }
 
 ShellSaveContent::~ShellSaveContent() noexcept {
@@ -100,6 +86,7 @@ void ShellSaveContent::DetachWindow() noexcept {
 
     prompt_.Reset();
     failureDialog_.Reset();
+    list_.Reset();
     pending_ = {};
     pendingMissing_ = {};
     anchor_.Reset();
@@ -131,10 +118,8 @@ Result<void> ShellSaveContent::CollectRows(Array<SaveContentRow>& out) const noe
             return Result<void>::Failure(path.Error());
         }
 
-        SaveContentRow row{.id = id,
-                           .name = String(allocator_),
-                           .path = String(allocator_),
-                           .first = Array<AssetId>(allocator_)};
+        SaveContentRow row(allocator_);
+        row.id = id;
         auto built = row.name.TryAssign(path.Value().Name());
         if (built) {
             built = row.path.TryAssign(text);
@@ -205,19 +190,17 @@ void ShellSaveContent::Confirm(Continuation&& next) noexcept {
         return;
     }
 
-    rows_.Clear();
-    checks_.Clear();
-    if (auto collected = CollectRows(rows_); !collected) {
+    Array<SaveContentRow> rows(allocator_);
+    if (auto collected = CollectRows(rows); !collected) {
         // 묻지 못한 변경은 버리지 않는다.
         Log::Error(
             LogEditorFramework,
             "The dirty asset packages could not be listed ({Error}); the request is canceled",
             ErrorCodeName(collected.Error()));
-        rows_.Clear();
         return;
     }
 
-    if (rows_.IsEmpty()) {
+    if (rows.IsEmpty()) {
         next.ExecuteIfBound();
         return;
     }
@@ -232,7 +215,7 @@ void ShellSaveContent::Confirm(Continuation&& next) noexcept {
     Result<void> shown = dialog ? Result<void>::Success() : Result<void>::Failure(dialog.Error());
     SharedPtr<ui::Element> content;
     if (shown) {
-        auto built = BuildContent();
+        auto built = BuildContent(Move(rows));
         if (built) {
             content = Move(built.Value());
         } else {
@@ -251,8 +234,15 @@ void ShellSaveContent::Confirm(Continuation&& next) noexcept {
             {.text = ui::CommonText::Cancel,
              .toolTip = SaveContentCancelToolTip,
              .role = ui::CustomDialogButtonRole::Cancel}};
-        shown = dialog.Value()->Initialize(
-            {.title = SaveContentTitleText, .content = content, .buttons = buttons});
+        shown = dialog.Value()->Initialize({.title = SaveContentTitleText,
+                                            .content = content,
+                                            .buttons = buttons,
+                                            .rootPadding = SaveContentPadding,
+                                            .buttonAreaPadding = SaveContentButtonArea,
+                                            .contentAreaPadding = Vec4{},
+                                            .buttonGap = SaveContentButtonGap,
+                                            .useScrollBox = false,
+                                            .clientSize = SaveContentWindowSize});
     }
 
     if (shown) {
@@ -271,8 +261,6 @@ void ShellSaveContent::Confirm(Continuation&& next) noexcept {
     if (!shown) {
         Log::Warning(LogEditorFramework, "The Save Content prompt could not be shown ({Error})",
                      ErrorCodeName(shown.Error()));
-        rows_.Clear();
-        checks_.Clear();
     }
 }
 
@@ -288,98 +276,65 @@ ui::CustomDialog* ShellSaveContent::Dialog() const noexcept {
     return IsContentOpen() ? prompt_.Get() : nullptr;
 }
 
-ui::CheckBox* ShellSaveContent::RowCheck(usize index) const noexcept {
-    return index < checks_.Size() ? checks_[index].Get() : nullptr;
+SaveContentList* ShellSaveContent::List() const noexcept {
+    return IsContentOpen() ? list_.Get() : nullptr;
 }
 
-Result<SharedPtr<ui::Element>> ShellSaveContent::BuildContent() noexcept {
-    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    if (!column) {
-        return Result<SharedPtr<ui::Element>>::Failure(column.Error());
+usize ShellSaveContent::RowCount() const noexcept {
+    const SaveContentList* list = List();
+    return list != nullptr ? list->RowCount() : 0;
+}
+
+Result<SharedPtr<ui::Element>>
+ShellSaveContent::BuildContent(Array<SaveContentRow>&& rows) noexcept {
+    for (SaveContentRow& row : rows) {
+        DescribeRow(row);
     }
 
-    auto message =
-        ui::MakePlainLabel(allocator_, shaper_, SaveContentMessageText, ui::NormalFontSize);
-    Result<void> built = message ? column.Value()->TryAddSlot(message.Value(), ui::Auto)
-                                 : Result<void>::Failure(message.Error());
-    for (usize index = 0; built && index < rows_.Size(); ++index) {
-        built = AddRow(*column.Value(), rows_[index]);
+    auto list = SharedPtr<SaveContentList>::TryMake(allocator_, allocator_, shaper_, Move(rows));
+    if (!list) {
+        return Result<SharedPtr<ui::Element>>::Failure(list.Error());
     }
 
-    if (!built) {
+    if (auto built = list.Value()->Initialize(); !built) {
         return Result<SharedPtr<ui::Element>>::Failure(built.Error());
     }
 
-    return Result<SharedPtr<ui::Element>>::Success(Move(column.Value()));
+    for (usize index = 0; index < list.Value()->RowCount(); ++index) {
+        if (ContainsAsset(unchecked_.View(), list.Value()->Row(index).id)) {
+            list.Value()->SetChosen(index, false);
+        }
+    }
+
+    list_ = list.Value();
+    return Result<SharedPtr<ui::Element>>::Success(Move(list.Value()));
 }
 
-Result<void> ShellSaveContent::AddRow(ui::VerticalStack& column,
-                                      const SaveContentRow& row) noexcept {
-    auto line = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto check = SharedPtr<ui::CheckBox>::TryMake(allocator_, allocator_);
-    if (!line || !check) {
-        return Result<void>::Failure(!line ? line.Error() : check.Error());
+void ShellSaveContent::DescribeRow(SaveContentRow& row) const noexcept {
+    EditorAssetSession& assets = editing_.Assets();
+    auto path = ParseLogicalPath(allocator_, row.path.View());
+    if (!path || !assets.Layout().TryMakeFilePath(path.Value(), row.file)) {
+        row.file.Clear();
     }
 
-    auto name = ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(row.name.View()),
-                                   ui::NormalFontSize);
-    auto path = ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(row.path.View()),
-                                   ui::NormalFontSize);
-    if (!name || !path) {
-        return Result<void>::Failure(!name ? name.Error() : path.Error());
-    }
-
-    // 이름 글이 고르기 칸의 레이블이다(글을 눌러도 고른다 — 처음 켜짐, UE와 같다).
-    MakeSaveContentSubdued(*path.Value());
-    Result<void> built = check.Value()->AddLabel(name.Value());
-    if (built) {
-        built = check.Value()->SetState(ui::CheckState::Checked);
-        ShellSaveContent* self = this;
-        const usize index = checks_.Size();
-        check.Value()->SetOnChanged(Delegate<void(ui::CheckState)>::CreateLambda(
-            [self, index](ui::CheckState state) noexcept {
-                self->HandleRowToggled(index, state);
-            }));
-    }
-
-    if (built) {
-        ui::StackSlot nameSlot = ui::Auto;
-        nameSlot.minSize = SaveContentNameColumnWidth;
-        built = line.Value()->TryAddSlot(check.Value(), nameSlot);
-    }
-
-    if (built) {
-        ui::StackSlot pathSlot = ui::Auto;
-        pathSlot.before = SaveContentColumnGap;
-        pathSlot.alignment = ui::StackAlignment::Center;
-        built = line.Value()->TryAddSlot(path.Value(), pathSlot);
-    }
-
-    if (built) {
-        ui::StackSlot slot = ui::Auto;
-        slot.before = checks_.IsEmpty() ? SaveContentListGap : SaveContentRowGap;
-        built = column.TryAddSlot(line.Value(), slot);
-    }
-
-    if (built) {
-        built = checks_.TryPushBack(check.Value());
-    }
-
-    return built;
-}
-
-void ShellSaveContent::HandleRowToggled(usize index, ui::CheckState state) noexcept {
-    if (index >= rows_.Size() || index >= checks_.Size()) {
+    EditorPackageSet& packages = assets.Packages();
+    const EditorPackageInfo* package = packages.Find(row.id);
+    if (kinds_ == nullptr || package == nullptr) {
         return;
     }
 
-    const bool chosen = state == ui::CheckState::Checked;
-    for (usize other = 0; other < rows_.Size() && other < checks_.Size(); ++other) {
-        const bool linked = chosen ? ContainsAsset(rows_[index].first.View(), rows_[other].id)
-                                   : ContainsAsset(rows_[other].first.View(), rows_[index].id);
-        if (other != index && linked) {
-            (void)checks_[other]->SetState(state);
-        }
+    // 종류는 대표 객체의 형식으로 찾는다(색인에 없는 새 패키지도 같다).
+    auto object = packages.Registry().FindChild(packages.Access(), package->package, "");
+    if (!object) {
+        return;
+    }
+
+    auto type = packages.Registry().AcquireType(packages.Access(), object.Value());
+    const AssetKindDesc* kind = type ? kinds_->Find(type.Value().Id()) : nullptr;
+    if (kind != nullptr) {
+        row.typeName = kind->displayName.Clone();
+        row.icon = kind->icon;
+        row.tint = kind->tint;
     }
 }
 
@@ -393,18 +348,15 @@ void ShellSaveContent::HandleClosed(int32 result) noexcept {
     } else {
         Log::Info(LogEditorFramework, "The Save Content prompt was canceled");
     }
-
-    rows_.Clear();
-    checks_.Clear();
 }
 
 void ShellSaveContent::SaveChosen(Continuation&& next) noexcept {
     Array<AssetId> chosen(allocator_);
-    Result<void> saved = chosen.TryReserve(rows_.Size());
-    for (usize index = 0; saved && index < rows_.Size() && index < checks_.Size(); ++index) {
-        if (checks_[index]->GetState() == ui::CheckState::Checked) {
-            saved = chosen.TryPushBack(rows_[index].id);
-        }
+    Result<void> saved = Result<void>::Success();
+    unchecked_.Clear();
+    for (usize index = 0; saved && index < list_->RowCount(); ++index) {
+        Array<AssetId>& ids = list_->IsChosen(index) ? chosen : unchecked_;
+        saved = ids.TryPushBack(list_->Row(index).id);
     }
 
     if (!saved) {

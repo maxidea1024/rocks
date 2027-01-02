@@ -81,6 +81,8 @@ public:
         Optional<Vec4> rootPadding{};
         Optional<Vec4> buttonAreaPadding{};
         Optional<Vec4> contentAreaPadding{};
+        // 단추 사이 간격이다(비우면 테마 키 CustomDialogButtonGapMetric).
+        Optional<float> buttonGap{};
         CustomDialogPaddingKeys paddingKeys{};
         bool useScrollBox = true;
         float scrollBoxMaxHeight = 300;
@@ -170,6 +172,7 @@ private:
     Optional<Vec4> rootPadding_{};
     Optional<Vec4> buttonAreaPadding_{};
     Optional<Vec4> contentAreaPadding_{};
+    Optional<float> buttonGap_{};
     CustomDialogPaddingKeys paddingKeys_{};
     Spacing spacing_{};
     // 간격을 다시 넣을 칸이다(자식이 쥔다 — 없는 칸은 nullptr).

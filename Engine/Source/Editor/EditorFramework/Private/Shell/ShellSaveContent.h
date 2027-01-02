@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SaveContentRow.h"
+
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -19,12 +21,12 @@ class CustomDialog;
 class Element;
 class MessageDialog;
 class TextShaper;
-class VerticalStack;
-enum class CheckState : uint8;
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
+class AssetKindRegistry;
+class SaveContentList;
 class ShellAssetEditing;
 class ShellMissingReferences;
 struct MissingReferencesAnswer;
@@ -34,17 +36,6 @@ enum class SaveContentButton : uint8 {
     Save,
     DontSave,
     Cancel
-};
-
-// Save Content 물음의 행 하나다(dirty 에셋 패키지).
-struct SaveContentRow {
-    AssetId id{};
-    // 에셋 이름과 경로다(색인 경로가 먼저, 색인에 없으면 집합의 첫 저장 경로).
-    String name;
-    String path;
-    // 이 행보다 먼저 저장해야 하는 dirty 패키지다(EditorPackageSet::PendingSaves — 저장하면 함께
-    // 저장된다, Docs/Design/MeshEditor 10.11절 5).
-    Array<AssetId> first;
 };
 
 // 저장이 처음 실패한 패키지와 그 원인이다(SaveSelected).
@@ -60,9 +51,9 @@ Text SaveContentFailureText(StringView name, StringView first,
                             const SaveContentFailure& failure) noexcept;
 
 // Save Content 물음이다(Docs/Design/RocksStrata 33.10절 10 ST8d2c — UE FEditorFileUtils::
-// SaveDirtyPackages·SPackagesDialog). 에셋 편집 세션의 dirty 패키지(레벨 밖)를 고르기 칸 행으로
-// 보이고 Save Selected·Don't Save·Cancel을 묻는다. 나가기·프로젝트 바꾸기 사슬(ShellExitPrompts)이
-// 레벨 물음 다음에 부른다.
+// SaveDirtyPackages·SPackagesDialog). 에셋 편집 세션의 dirty 패키지(레벨 밖)를 머리 줄이 있는
+// 목록(SaveContentList)으로 보이고 Save Selected·Don't Save·Cancel을 묻는다. 나가기·프로젝트 바꾸기
+// 사슬(ShellExitPrompts)이 레벨 물음 다음에 부른다.
 //
 // 사용 예:
 //   ShellSaveContent content(allocator, assetEditing, shaper);
@@ -98,6 +89,12 @@ public:
         return missing_;
     }
 
+    // 행의 종류 이름과 아이콘을 찾을 등록부다(null이면 비운다). 이 객체보다 오래 살거나 null로
+    // 뗀다.
+    void SetKinds(const AssetKindRegistry* kinds) noexcept {
+        kinds_ = kinds;
+    }
+
     // dirty 패키지가 있는지다(나가기 guard가 묻기 전에 본다). 목록을 얻지 못하면 참이다(묻는
     // 쪽으로 — 조용히 버리지 않는다).
     bool HasDirty() const noexcept;
@@ -124,30 +121,27 @@ public:
 
     // dirty 패키지를 묻는다. 없으면 바로 next를 부른다. Save Selected는 고른 행을 저장하고(실패는
     // 오류 대화상자 뒤 next를 부르지 않는다) 모두 성공하면 next, Don't Save는 next, Cancel·닫기는
-    // 부르지 않는다. 물음이 이미 열려 있으면 Info 뒤 무시, 창이 없으면 Error 뒤 취소한다.
+    // 부르지 않는다. Save Selected로 저장할 때 끈 행은 다음 물음에서도 꺼져 있다(UE). 물음이 이미
+    // 열려 있으면 Info 뒤 무시, 창이 없으면 Error 뒤 취소한다.
     void Confirm(Continuation&& next) noexcept;
 
     // Save Content나 끊긴 참조 물음이 열려 있는지다.
     bool IsPrompting() const noexcept;
 
-    // 열린 물음과 그 행 고르기 칸이다(self-test — 열려 있지 않으면 null·0).
+    // 열린 물음과 그 목록이다(시험·self-test — 열려 있지 않으면 null·0). 행 번호는 CollectRows
+    // 순서다.
     ui::CustomDialog* Dialog() const noexcept;
-    usize RowCount() const noexcept {
-        return checks_.Size();
-    }
-
-    ui::CheckBox* RowCheck(usize index) const noexcept;
+    SaveContentList* List() const noexcept;
+    usize RowCount() const noexcept;
 
     // 저장 실패 대화상자를 띄운다("Packages Failed To Save" — 창이 없으면 Error 로그만). 폴더 Save
     // All(ShellFolderSaving)도 쓴다.
     void ShowFailure(const SaveContentFailure& failure) noexcept;
 
 private:
-    Result<SharedPtr<ui::Element>> BuildContent() noexcept;
-    Result<void> AddRow(ui::VerticalStack& column, const SaveContentRow& row) noexcept;
-    // index번 행을 켜거나 껐다: 켜면 먼저 저장해야 하는 행도 켜고, 끄면 그 행이 먼저 저장돼야 하는
-    // 행도 끈다(사용자가 끈 것을 조용히 저장하지 않는다).
-    void HandleRowToggled(usize index, ui::CheckState state) noexcept;
+    Result<SharedPtr<ui::Element>> BuildContent(Array<SaveContentRow>&& rows) noexcept;
+    // 종류 이름, 아이콘, 파일 경로를 채운다. 찾지 못한 것은 비워 둔다(물음은 그대로 연다).
+    void DescribeRow(SaveContentRow& row) const noexcept;
     void HandleClosed(int32 result) noexcept;
     void SaveChosen(Continuation&& next) noexcept;
     // ids를 저장하고, 끊긴 참조 때문에 거부된 것이 있으면 묻는다. 모두 저장했으면 next를 부른다.
@@ -162,9 +156,11 @@ private:
     SharedPtr<ui::Element> anchor_;
     SharedPtr<ui::CustomDialog> prompt_;
     SharedPtr<ui::MessageDialog> failureDialog_;
-    // 열린 물음의 행과 고르기 칸이다(같은 순서).
-    Array<SaveContentRow> rows_;
-    Array<SharedPtr<ui::CheckBox>> checks_;
+    const AssetKindRegistry* kinds_ = nullptr;
+    // 마지막으로 연 물음의 목록이다(행을 쥔다).
+    SharedPtr<SaveContentList> list_;
+    // 지난 Save Selected에서 끈 패키지다.
+    Array<AssetId> unchecked_;
     Continuation pending_;
     ShellMissingReferences* missing_ = nullptr;
     // 끊긴 참조 물음의 답을 기다리는 다음 할 일이다.

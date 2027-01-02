@@ -73,7 +73,8 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
         !args.paddingKeys.root || !args.paddingKeys.buttonArea || !args.paddingKeys.contentArea ||
         !IsValidLength(args.scrollBoxMaxHeight) || !IsValidLength(args.minButtonWidth) ||
         !IsValidLength(args.iconSize.x) || !IsValidLength(args.iconSize.y) ||
-        !IsValidLength(args.clientSize.x) || !IsValidLength(args.clientSize.y)) {
+        (args.buttonGap && !IsValidLength(*args.buttonGap)) || !IsValidLength(args.clientSize.x) ||
+        !IsValidLength(args.clientSize.y)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -85,6 +86,7 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
     rootPadding_ = args.rootPadding;
     buttonAreaPadding_ = args.buttonAreaPadding;
     contentAreaPadding_ = args.contentAreaPadding;
+    buttonGap_ = args.buttonGap;
     paddingKeys_ = args.paddingKeys;
     spacing_ = ResolveSpacing(nullptr);
     column_ = column.Value().Get();
@@ -381,7 +383,7 @@ CustomDialog::Spacing CustomDialog::ResolveSpacing(const UiHostServices* host) c
             .contentArea =
                 contentAreaPadding_ ? *contentAreaPadding_ : margin(*paddingKeys_.contentArea),
             .iconGap = length(CustomDialogIconGapMetric),
-            .buttonGap = length(CustomDialogButtonGapMetric)};
+            .buttonGap = buttonGap_ ? *buttonGap_ : length(CustomDialogButtonGapMetric)};
 }
 
 Result<void> CustomDialog::ApplySpacing(const Spacing& next) noexcept {

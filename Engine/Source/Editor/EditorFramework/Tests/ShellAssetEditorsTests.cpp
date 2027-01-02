@@ -10,6 +10,7 @@
 #include "../Private/Shell/ShellMissingReferences.h"
 #include "../Private/Shell/ShellProgress.h"
 #include "../Private/Shell/ShellReadOnlyBadge.h"
+#include "../Private/Shell/SaveContentList.h"
 #include "../Private/Shell/ShellSaveContent.h"
 #include "../Private/Shell/ShellUnsavedWork.h"
 #include "ShellNotificationTestSupport.h"
@@ -66,6 +67,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -3644,24 +3646,44 @@ TEST(ShellExitPrompts_LinkedSaveRows) {
     CHECK(!scene.exits->RequestExit());
     REQUIRE(scene.content->Dialog() != nullptr && scene.content->RowCount() == 2);
 
-    // 행은 집합 순서(id)다.
-    ui::CheckBox& first = *scene.content->RowCheck(0);
-    ui::CheckBox& waiting = *scene.content->RowCheck(1);
-    const auto toggle = [](ui::CheckBox& check) noexcept {
+    // 행은 집합 순서(id)다. 행 칸은 창이 한 번 배치된 뒤에 있다.
+    REQUIRE(scene.bench.windows.Step());
+    editor::SaveContentList& list = *scene.content->List();
+    REQUIRE(list.RowCheck(0) != nullptr && list.RowCheck(1) != nullptr);
+    ui::CheckBox& first = *list.RowCheck(0);
+    ui::CheckBox& waiting = *list.RowCheck(1);
+    // 누른 뒤 한 번 그려야 묶인 칸이 새 상태를 읽는다.
+    const auto toggle = [&scene](ui::CheckBox& check) noexcept {
         (void)check.SendKey(0, input::InputEvent::KeyDown(input::Key::Space));
         (void)check.SendKey(0, input::InputEvent::KeyUp(input::Key::Space));
+        (void)scene.bench.windows.Step();
     };
     const auto chosen = [&](bool plainRow, bool graphRow) noexcept {
-        return (first.GetState() == ui::CheckState::Checked) == plainRow &&
-               (waiting.GetState() == ui::CheckState::Checked) == graphRow;
+        return list.IsChosen(0) == plainRow && list.IsChosen(1) == graphRow;
     };
-    CHECK(chosen(true, true));
+    CHECK(chosen(true, true) && list.AllState() == ui::CheckState::Checked);
     toggle(first);
     CHECK(chosen(false, false));
     toggle(waiting);
     CHECK(chosen(true, true));
     toggle(waiting);
+    CHECK(chosen(true, false) && list.AllState() == ui::CheckState::Indeterminate);
+
+    // 목록에서 고른 행의 칸을 누르면 고른 행이 함께 바뀐다.
+    REQUIRE(list.View()->SelectAll());
+    list.ToggleRow(1, true);
+    CHECK(chosen(true, true));
+    list.ToggleRow(1, false);
+    CHECK(chosen(false, false) && list.AllState() == ui::CheckState::Unchecked);
+    list.View()->ClearSelection();
+    list.SetAllChosen(true);
+    list.ToggleRow(1, false);
     CHECK(chosen(true, false));
+
+    // 정렬은 보이는 차례만 바꾼다.
+    const usize top = list.RowAt(0);
+    list.SortBy(editor::SaveContentAssetColumn, ui::ColumnSortMode::Descending);
+    CHECK(list.RowAt(1) == top && chosen(true, false));
     REQUIRE(scene.Press(SaveContentButton::Save));
     CHECK(!set.Find(plain)->dirty && set.Find(graph)->dirty && scene.exits->IsExitConfirmed());
 }

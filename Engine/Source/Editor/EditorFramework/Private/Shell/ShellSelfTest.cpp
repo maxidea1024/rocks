@@ -30,6 +30,7 @@
 #include "ShellOutputFolder.h"
 #include "ShellProjectSwitch.h"
 #include "ShellExitPrompts.h"
+#include "SaveContentList.h"
 #include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
 #include "ShellSelfTestSkeletalMesh.h"
@@ -4168,10 +4169,14 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
     ui::UiWindow* modal = dialog != nullptr ? windows.FindModalWindow(dialog->ModalId()) : nullptr;
     expect(modal != nullptr && windows.ActiveModalWindow() == modal && continued == 0,
            "the Save Content prompt is the active modal window");
-    ui::CheckBox* check = saveContent.RowCheck(0);
+    SaveContentList* list = saveContent.List();
+    ui::CheckBox* check = list != nullptr ? list->RowCheck(0) : nullptr;
     expect(saveContent.RowCount() == 1 && check != nullptr &&
-               check->GetState() == ui::CheckState::Checked,
+               check->GetState() == ui::CheckState::Checked && list->IsChosen(0),
            "the Save Content prompt lists the dirty package, selected");
+    expect(list != nullptr && !list->Row(0).typeName.IsEmpty() && !list->Row(0).icon.IsNull() &&
+               !list->Row(0).file.IsEmpty(),
+           "the Save Content row has the asset type, its icon and the file path");
     ShellImage image(allocator);
     if (modal != nullptr && DrawShellFrames(windows) &&
         CaptureShellWindow(windows, *modal, image)) {
@@ -4190,12 +4195,22 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
                continued == 0,
            "Cancel stops the exit chain");
     dialog = ask();
-    check = saveContent.RowCheck(0);
-    const bool unchecked = check != nullptr && check->SetState(ui::CheckState::Unchecked).IsOk();
+    list = saveContent.List();
+    ui::CheckBox* all = list != nullptr ? list->AllCheck() : nullptr;
+    if (all != nullptr) {
+        // 머리 칸을 사람이 누르듯 끈다.
+        (void)all->SendKey(0, input::InputEvent::KeyDown(input::Key::Space));
+        (void)all->SendKey(0, input::InputEvent::KeyUp(input::Key::Space));
+    }
+
+    const bool unchecked = list != nullptr && !list->IsChosen(0);
     expect(dialog != nullptr && unchecked &&
                choose(*dialog, static_cast<usize>(SaveContentButton::Save)) && continued == 1,
            "Save Selected with nothing chosen saves nothing and continues");
     dialog = ask();
+    list = saveContent.List();
+    expect(list != nullptr && !list->IsChosen(0),
+           "the Save Content prompt keeps the package unselected the next time");
     expect(dialog != nullptr && choose(*dialog, static_cast<usize>(SaveContentButton::DontSave)) &&
                continued == 2,
            "Don't Save continues the exit chain");

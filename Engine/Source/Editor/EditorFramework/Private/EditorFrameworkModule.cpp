@@ -618,6 +618,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellMissingReferences missingReferences(allocator, assetEditing, shaper.Value());
     ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
     saveContent.SetMissingReferences(&missingReferences);
+    saveContent.SetKinds(&kinds);
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
