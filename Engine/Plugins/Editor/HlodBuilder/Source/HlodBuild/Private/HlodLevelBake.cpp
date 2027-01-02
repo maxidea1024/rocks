@@ -9,6 +9,7 @@
 #include <HlodBuild/CollectHlodSources.h>
 #include <HlodBuild/DeleteHlodStaleAssets.h>
 #include <HlodBuild/HlodLevelInstances.h>
+#include <HlodBuild/IsSameHlodData.h>
 #include <HlodBuild/PlanHlodStandIns.h>
 #include <HlodBuild/PublishHlodData.h>
 #include <HlodBuild/ReadHlodLayers.h>
@@ -72,15 +73,8 @@ Result<HlodBakeRefusal> HlodLevelBake::Collect() noexcept {
                                                                : HlodBakeRefusal::GridInvalid);
 }
 
-Result<HlodBakeRefusal> HlodLevelBake::Open(const AssetDatabaseLock& lock,
-                                            const HlodJobChoice& choice, bool discard) noexcept {
+Result<HlodBakeRefusal> HlodLevelBake::ReadPublished() noexcept {
     using Out = Result<HlodBakeRefusal>;
-    // 일부만 굽는 것(3.7.1절)은 이어 쓸 기록을 따로 정해야 한다. 아직 없으므로 전체로 바꿔 굽지
-    // 않고 거절한다.
-    if (!choice.cells.IsEmpty() || !choice.layers.IsEmpty()) {
-        return Out::Failure(ErrorCode::Unsupported);
-    }
-
     EditorPackageSet& packages = desc_.assets.Packages();
     run_.Reset();
     draft_.Reset();
@@ -93,8 +87,60 @@ Result<HlodBakeRefusal> HlodLevelBake::Open(const AssetDatabaseLock& lock,
 
     previous_ = HlodDataValues(allocator_);
     done = ReadHlodData(allocator_, packages, target_, previous_);
-    if (!done) {
-        return Out::Failure(done.Error());
+    return done ? Out::Success(HlodBakeRefusal::None) : Out::Failure(done.Error());
+}
+
+Result<void> HlodLevelBake::StartRun(HlodJobFolder* job) noexcept {
+    if (auto begun = baker_.Begin(); !begun) {
+        return begun;
+    }
+
+    auto draft = UniquePtr<HlodLevelDraft>::TryMake(allocator_, allocator_);
+    if (!draft) {
+        return Result<void>::Failure(draft.Error());
+    }
+
+    draft_ = Move(draft.Value());
+    auto run = UniquePtr<HlodStandInRun>::TryMake(
+        allocator_, allocator_,
+        HlodStandInRunInputs{desc_.assets.Packages(), desc_.assets.Index(), plan_, collected_,
+                             previous_, *draft_, baker_, desc_.sources, job});
+    if (!run) {
+        return Result<void>::Failure(run.Error());
+    }
+
+    run_ = Move(run.Value());
+    auto opened = draft_->Open(desc_.draft, previous_.hlodLevel);
+    return opened ? run_->Begin() : Move(opened);
+}
+
+Result<HlodBakeRefusal> HlodLevelBake::OpenCheck() noexcept {
+    auto read = ReadPublished();
+    if (!read || read.Value() != HlodBakeRefusal::None) {
+        return read;
+    }
+
+    auto started = StartRun(nullptr);
+    return started ? Move(read) : Result<HlodBakeRefusal>::Failure(started.Error());
+}
+
+bool HlodLevelBake::IsUpToDate() const noexcept {
+    return run_ && run_->IsComplete() && target_.isLinked && !target_.isNewData &&
+           IsSameHlodData(previous_, plan_.data);
+}
+
+Result<HlodBakeRefusal> HlodLevelBake::Open(const AssetDatabaseLock& lock,
+                                            const HlodJobChoice& choice, bool discard) noexcept {
+    using Out = Result<HlodBakeRefusal>;
+    // 일부만 굽는 것(3.7.1절)은 이어 쓸 기록을 따로 정해야 한다. 아직 없으므로 전체로 바꿔 굽지
+    // 않고 거절한다.
+    if (!choice.cells.IsEmpty() || !choice.layers.IsEmpty()) {
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    auto read = ReadPublished();
+    if (!read || read.Value() != HlodBakeRefusal::None) {
+        return read;
     }
 
     // 거절할 것이면 레벨을 고치지 않게 일을 먼저 연다.
@@ -107,29 +153,8 @@ Result<HlodBakeRefusal> HlodLevelBake::Open(const AssetDatabaseLock& lock,
         return Out::Success(HlodBakeRefusal::JobPending);
     }
 
-    done = LinkHlodData(allocator_, packages, lock, target_);
-    done = done ? baker_.Begin() : Move(done);
-    if (!done) {
-        return Out::Failure(done.Error());
-    }
-
-    auto draft = UniquePtr<HlodLevelDraft>::TryMake(allocator_, allocator_);
-    if (!draft) {
-        return Out::Failure(draft.Error());
-    }
-
-    draft_ = Move(draft.Value());
-    auto run = UniquePtr<HlodStandInRun>::TryMake(
-        allocator_, allocator_,
-        HlodStandInRunInputs{packages, desc_.assets.Index(), plan_, collected_, previous_, *draft_,
-                             baker_, desc_.sources, job_});
-    if (!run) {
-        return Out::Failure(run.Error());
-    }
-
-    run_ = Move(run.Value());
-    done = draft_->Open(desc_.draft, previous_.hlodLevel);
-    done = done ? run_->Begin() : Move(done);
+    auto done = LinkHlodData(allocator_, desc_.assets.Packages(), lock, target_);
+    done = done ? StartRun(&job_) : Move(done);
     Array<AssetId> kept(allocator_);
     done = done ? run_->ListKeptAssets(kept) : Move(done);
     // 여기서 지우지 못한 것은 확정한 뒤에 다시 지우고 그때 알린다.

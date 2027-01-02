@@ -20,6 +20,12 @@ namespace rocks {
 
 namespace {
 
+// 결과를 그대로 쓸 수 있는지다.
+bool IsUsable(HlodStandInOutcome outcome) noexcept {
+    return outcome == HlodStandInOutcome::Reused || outcome == HlodStandInOutcome::Resumed ||
+           outcome == HlodStandInOutcome::Baked;
+}
+
 Result<bool> FailMissing(const HlodMissingSource& missing, HlodStandInFailure& failure) noexcept {
     failure.problem = HlodStandInProblem::SourceMissing;
     failure.error = missing.error;
@@ -79,8 +85,12 @@ Result<void> HlodStandInRun::Begin() noexcept {
         }
     }
 
+    if (inputs_.job == nullptr) {
+        return outcomes_.TryReserve(Count());
+    }
+
     Array<HlodStandInResult> loaded(allocator_);
-    if (auto read = inputs_.job.Load(loaded); !read) {
+    if (auto read = inputs_.job->Load(loaded); !read) {
         return read;
     }
 
@@ -94,7 +104,7 @@ Result<void> HlodStandInRun::Begin() noexcept {
     for (HlodStandInResult& result : loaded) {
         const Guid entity = HlodActorEntityId(result.layer, result.sourceCell);
         if (!planned.Contains(entity)) {
-            if (auto removed = inputs_.job.Remove(result.sourceCell, result.layer); !removed) {
+            if (auto removed = inputs_.job->Remove(result.sourceCell, result.layer); !removed) {
                 return removed;
             }
 
@@ -132,22 +142,22 @@ Result<HlodStandInOutcome> HlodStandInRun::Step(uint32 index,
         return Result<HlodStandInOutcome>::Failure(ErrorCode::InvalidArgument);
     }
 
+    isLastEmpty_ = false;
     auto outcome = Run(index, failure);
     if (!outcome) {
         return outcome;
     }
 
-    hasFailed_ = hasFailed_ || outcome.Value() == HlodStandInOutcome::Failed ||
-                 outcome.Value() == HlodStandInOutcome::Blocked;
+    isIncomplete_ = isIncomplete_ || !IsUsable(outcome.Value());
     auto added = outcomes_.TryPushBack(outcome.Value());
     return added ? Move(outcome) : Result<HlodStandInOutcome>::Failure(added.Error());
 }
 
 Result<HlodStandInOutcome> HlodStandInRun::Run(uint32 index, HlodStandInFailure& failure) noexcept {
     using Out = Result<HlodStandInOutcome>;
-    auto blocked = IsBlocked(index);
-    if (!blocked || blocked.Value()) {
-        return blocked ? Out::Success(HlodStandInOutcome::Blocked) : Out::Failure(blocked.Error());
+    auto checked = CheckSources(index);
+    if (!checked || !IsUsable(checked.Value())) {
+        return checked;
     }
 
     Array<HlodSource> sources(allocator_);
@@ -172,6 +182,10 @@ Result<HlodStandInOutcome> HlodStandInRun::Run(uint32 index, HlodStandInFailure&
     castShadow_ = prepared.castShadow;
     HlodStandInOutcome outcome = HlodStandInOutcome::Reused;
     auto done = TryReuse(record);
+    if (done && !done.Value() && inputs_.job == nullptr) {
+        return Out::Success(HlodStandInOutcome::Stale);
+    }
+
     if (done && !done.Value()) {
         outcome = HlodStandInOutcome::Resumed;
         done = TryResume(record);
@@ -193,19 +207,25 @@ Result<HlodStandInOutcome> HlodStandInRun::Run(uint32 index, HlodStandInFailure&
     return Out::Success(outcome);
 }
 
-Result<bool> HlodStandInRun::IsBlocked(uint32 index) const noexcept {
+Result<HlodStandInOutcome> HlodStandInRun::CheckSources(uint32 index) const noexcept {
+    using Out = Result<HlodStandInOutcome>;
+    HlodStandInOutcome outcome = HlodStandInOutcome::Reused;
     for (const uint32 source : inputs_.plan.standIns[index].sources) {
         if (source >= outcomes_.Size()) {
-            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            return Out::Failure(ErrorCode::InvalidArgument);
         }
 
         if (outcomes_[source] == HlodStandInOutcome::Failed ||
             outcomes_[source] == HlodStandInOutcome::Blocked) {
-            return Result<bool>::Success(true);
+            return Out::Success(HlodStandInOutcome::Blocked);
+        }
+
+        if (!IsUsable(outcomes_[source])) {
+            outcome = HlodStandInOutcome::MayBeStale;
         }
     }
 
-    return Result<bool>::Success(false);
+    return Out::Success(outcome);
 }
 
 Result<bool> HlodStandInRun::CollectSources(uint32 index, Array<HlodSource>& sources,
@@ -250,7 +270,7 @@ Result<bool> HlodStandInRun::CollectSources(uint32 index, Array<HlodSource>& sou
 
 Result<bool> HlodStandInRun::TryReuse(HlodActorRecord& record) noexcept {
     const uint32* at = previous_.Find(record.entity);
-    if (at == nullptr || inputs_.job.IsForced()) {
+    if (at == nullptr || (inputs_.job != nullptr && inputs_.job->IsForced())) {
         return Result<bool>::Success(false);
     }
 
@@ -288,7 +308,7 @@ Result<bool> HlodStandInRun::TryResume(HlodActorRecord& record) noexcept {
     }
 
     // 에셋은 지우는 규칙이 지운다.
-    auto removed = inputs_.job.Remove(result.sourceCell, result.layer);
+    auto removed = inputs_.job->Remove(result.sourceCell, result.layer);
     return removed ? Result<bool>::Success(false) : Result<bool>::Failure(removed.Error());
 }
 
@@ -314,7 +334,7 @@ Result<bool> HlodStandInRun::Bake(HlodPreparedStandIn& prepared, HlodActorRecord
         return Result<bool>::Success(false);
     }
 
-    auto saved = inputs_.job.Save(result);
+    auto saved = inputs_.job->Save(result);
     saved = saved ? KeepAssets(result, record) : Move(saved);
     return saved ? Result<bool>::Success(true) : Result<bool>::Failure(saved.Error());
 }
@@ -326,6 +346,7 @@ Result<void> HlodStandInRun::Put(const HlodActorRecord& record, bool castShadow,
     request.stage = record.stage;
     request.castShadow = castShadow;
     request.components = components.View();
+    isLastEmpty_ = components.IsEmpty();
     auto made = inputs_.draft.Put(request);
     return made ? inputs_.draft.GetWorld().Settle() : Result<void>::Failure(made.Error());
 }

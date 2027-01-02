@@ -15,7 +15,11 @@ enum class HlodStandInOutcome : uint8 {
     // 굽지 못했다. 까닭은 HlodStandInFailure에 있다.
     Failed,
     // 소스인 앞 단계의 대신을 굽지 못해 시작하지 않았다.
-    Blocked
+    Blocked,
+    // 확인만 할 때(HlodLevelBake::OpenCheck) 쓴다. 지금 구우면 새로 굽는다.
+    Stale,
+    // 확인만 할 때 쓴다. 소스인 앞 단계의 대신이 Stale이라 그것을 굽기 전에는 알 수 없다.
+    MayBeStale
 };
 
 } // namespace rocks

@@ -95,6 +95,9 @@ TEST(BakeHlodCommand_ReadsOptions) {
     CHECK((Reads(options, LevelArgument, "--delete") && options.isDeleting));
     CHECK(!Reads(options, LevelArgument, "--delete", "--force"));
     CHECK(!Reads(options, LevelArgument, "--delete", "--discard"));
+    CHECK((Reads(options, LevelArgument, "--check") && options.isChecking));
+    CHECK(!Reads(options, LevelArgument, "--check", "--force"));
+    CHECK(!Reads(options, LevelArgument, "--check", "--delete"));
     CHECK(!Reads(options, "--force"));
     CHECK(!Reads(options, "--level="));
     CHECK(!Reads(options, LevelArgument, LevelArgument));

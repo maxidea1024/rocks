@@ -92,7 +92,8 @@ struct RunScene : MeshBatchScene {
 
 // 단계 0의 대신 둘과, 둘을 함께 대신하는 단계 1의 대신 하나를 굽는다.
 struct RunPass {
-    RunPass(RunScene& owner, uint64 secondMesh = ChairMesh, double secondX = 1000.0) noexcept
+    RunPass(RunScene& owner, uint64 secondMesh = ChairMesh, double secondX = 1000.0,
+            bool isChecking = false) noexcept
         : owner(owner), plan(owner.GetAllocator()), collected(owner.GetAllocator()),
           draft(owner.GetAllocator()),
           baker(owner.GetAllocator(), *owner.scene.set, owner.scene.project.files,
@@ -100,7 +101,8 @@ struct RunPass {
           job(owner.GetAllocator(), platform::PhysicalFileSystem()),
           run(owner.GetAllocator(),
               HlodStandInRunInputs{*owner.scene.set, owner.scene.project.index, plan, collected,
-                                   owner.published, draft, baker, owner.sources, job}) {
+                                   owner.published, draft, baker, owner.sources,
+                                   isChecking ? nullptr : &job}) {
         ready = AddCell(0, ChairMesh, 0.0) && AddCell(1, secondMesh, secondX) && AddParent();
     }
 
@@ -251,6 +253,30 @@ TEST(HlodStandInRun_BakesOnlyWhatChanged) {
     CHECK(pass.Step(1, failure) == HlodStandInOutcome::Baked);
     CHECK(pass.Step(2, failure) == HlodStandInOutcome::Baked);
     CHECK(pass.run.IsComplete());
+}
+
+// 확인만 할 때는 굽지 않고, 낡은 것과 그 위를 나눠 알린다.
+TEST(HlodStandInRun_ChecksWithoutBaking) {
+    RunScene scene("hlod-run-check");
+    REQUIRE(scene.ready);
+    {
+        RunPass pass(scene);
+        REQUIRE((pass.Begin() && pass.StepAll(HlodStandInOutcome::Baked) && pass.Publish()));
+    }
+
+    {
+        RunPass pass(scene, ChairMesh, 1000.0, true);
+        REQUIRE(pass.Begin());
+        CHECK(pass.StepAll(HlodStandInOutcome::Reused));
+    }
+
+    RunPass pass(scene, ChairMesh, 900.0, true);
+    REQUIRE(pass.Begin());
+    HlodStandInFailure failure(scene.GetAllocator());
+    CHECK(pass.Step(0, failure) == HlodStandInOutcome::Reused);
+    CHECK(pass.Step(1, failure) == HlodStandInOutcome::Stale);
+    CHECK(pass.Step(2, failure) == HlodStandInOutcome::MayBeStale);
+    CHECK(!pass.run.IsComplete());
 }
 
 // 멈춘 굽기의 것을 이어 쓴다.

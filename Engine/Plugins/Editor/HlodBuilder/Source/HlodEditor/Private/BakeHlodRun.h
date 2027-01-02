@@ -50,12 +50,16 @@ private:
     Result<int32> Bake() noexcept;
     Result<int32> Open(HlodLevelBake& bake) noexcept;
     Result<int32> BakeStandIns(HlodLevelBake& bake) noexcept;
+    // 달라질 것을 적는다. 없으면 0, 있으면 BakeHlodOutOfDate다.
+    Result<int32> CheckStandIns(HlodLevelBake& bake) noexcept;
     Result<int32> Publish(HlodLevelBake& bake) noexcept;
 
     Result<void> ReportUndeleted(Span<const HlodUndeletedAsset> undeleted) noexcept;
     Result<void> ReportSkipped(const HlodLevelBake& bake) noexcept;
     Result<void> ReportFailure(const HlodLevelBake& bake, uint32 index,
                                const HlodStandInFailure& failure) noexcept;
+    // index번째 대신이 대신하는 셀의 이름이다.
+    static StringView CellOf(const HlodLevelBake& bake, uint32 index) noexcept;
     Result<int32> RefuseSetup(const HlodLevelBake& bake) noexcept;
 
     Result<void> ListActors(Array<Guid>& out) noexcept;

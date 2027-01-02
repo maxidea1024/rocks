@@ -50,6 +50,8 @@ bool ReadBakeHlodOptions(Span<const StringView> args, BakeHlodOptions& out,
             isValid = ReadBakeHlodFlag(out.isForced);
         } else if (argument == "--discard") {
             isValid = ReadBakeHlodFlag(out.isDiscarding);
+        } else if (argument == "--check") {
+            isValid = ReadBakeHlodFlag(out.isChecking);
         } else if (argument == "--delete") {
             isValid = ReadBakeHlodFlag(out.isDeleting);
         } else if (argument.Split("=", name, value, StringComparison::CaseSensitive)) {
@@ -68,8 +70,10 @@ bool ReadBakeHlodOptions(Span<const StringView> args, BakeHlodOptions& out,
     }
 
     problem = out.level.IsEmpty() ? StringView("--level is missing") : StringView();
-    if (out.isDeleting && (out.isForced || out.isDiscarding)) {
-        problem = "--delete cannot be used with --force or --discard";
+    if ((out.isDeleting || out.isChecking) && (out.isForced || out.isDiscarding)) {
+        problem = "--check and --delete cannot be used with --force or --discard";
+    } else if (out.isDeleting && out.isChecking) {
+        problem = "--check cannot be used with --delete";
     }
 
     return problem.IsEmpty();

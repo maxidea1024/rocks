@@ -12,11 +12,12 @@ struct BakeHlodOptions {
     // 저장과 잠깐 겹쳤다고 실패하지 않게 한다.
     static constexpr uint32 DefaultWaitMilliseconds = 10'000;
     static constexpr StringView Usage =
-        "usage: --run=bake-hlod --level=<level> [--force] [--discard] [--delete]\n"
-        "                       [--wait=<seconds>] [--progress=console|jsonl | --no-progress]\n"
-        "                       [--parent-control]\n"
+        "usage: --run=bake-hlod --level=<level> [--force] [--discard]\n"
+        "                       [--check | --delete] [--wait=<seconds>]\n"
+        "                       [--progress=console|jsonl | --no-progress] [--parent-control]\n"
         "  --force    bake everything again, even what has not changed\n"
         "  --discard  throw away an unfinished bake instead of continuing it\n"
+        "  --check    bake nothing; list what a bake would change and exit with 5 if anything\n"
         "  --delete   remove the saved HLOD of the level instead of baking it\n"
         "  --wait     how long to wait when another process is saving (default 10)\n";
 
@@ -25,6 +26,7 @@ struct BakeHlodOptions {
     CommandProgressOptions progress;
     bool isForced = false;
     bool isDiscarding = false;
+    bool isChecking = false;
     bool isDeleting = false;
 };
 

@@ -22,6 +22,8 @@ inline constexpr int32 BakeHlodRefused = 1;
 inline constexpr int32 BakeHlodMisused = 2;
 inline constexpr int32 BakeHlodBakeFailed = 3;
 inline constexpr int32 BakeHlodSaveFailed = 4;
+// --check가 달라질 것을 찾았다.
+inline constexpr int32 BakeHlodOutOfDate = 5;
 
 // 저장된 레벨 하나의 HLOD를 굽고 게시한다. 오류: 할당 실패, 출력 실패.
 //

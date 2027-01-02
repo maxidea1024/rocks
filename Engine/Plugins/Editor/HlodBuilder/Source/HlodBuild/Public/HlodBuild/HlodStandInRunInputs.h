@@ -27,8 +27,8 @@ struct HlodStandInRunInputs {
     // Begin을 마친 것이다.
     HlodStandInBaker& baker;
     const HlodSourceTable& sources;
-    // Open이 New나 Resumed를 준 것이다.
-    HlodJobFolder& job;
+    // Open이 New나 Resumed를 준 것이다. null이면 굽지 않고 게시된 것이 그대로 맞는지만 본다.
+    HlodJobFolder* job = nullptr;
 };
 
 } // namespace rocks

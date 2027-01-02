@@ -418,10 +418,10 @@ Result<int32> BakeHlodRun::Bake() noexcept {
     Result<int32> code = Open(bake);
     if (code && code.Value() == 0) {
         auto binding = ProgressBinding::Bind(task.Id(), ProgressBindingRole::Primary);
-        code = BakeStandIns(bake);
+        code = options_.isChecking ? CheckStandIns(bake) : BakeStandIns(bake);
     }
 
-    if (code && code.Value() == 0) {
+    if (code && code.Value() == 0 && !options_.isChecking) {
         code = Publish(bake);
     }
 
@@ -432,10 +432,15 @@ Result<int32> BakeHlodRun::Bake() noexcept {
                                                       : ProgressOutcome::Failed);
     }
 
-    return isCancelled ? End(CommandletCancelledExitCode,
-                             "stopped; run the same command again to continue the bake of {}",
-                             options_.level)
-                       : Move(code);
+    if (!isCancelled) {
+        return code;
+    }
+
+    return options_.isChecking
+               ? End(CommandletCancelledExitCode, "stopped the check of {}", options_.level)
+               : End(CommandletCancelledExitCode,
+                     "stopped; run the same command again to continue the bake of {}",
+                     options_.level);
 }
 
 Result<int32> BakeHlodRun::RefuseSetup(const HlodLevelBake& bake) noexcept {
@@ -469,9 +474,10 @@ Result<int32> BakeHlodRun::Open(HlodLevelBake& bake) noexcept {
             return Result<int32>::Success(CommandletCancelledExitCode);
         }
 
-        refusal = WithWriteLock([&](const AssetDatabaseLock& lock) noexcept {
-            return bake.Open(lock, choice, options_.isDiscarding);
-        });
+        refusal = options_.isChecking ? bake.OpenCheck()
+                                      : WithWriteLock([&](const AssetDatabaseLock& lock) noexcept {
+                                            return bake.Open(lock, choice, options_.isDiscarding);
+                                        });
     }
 
     if (!refusal) {
@@ -484,6 +490,11 @@ Result<int32> BakeHlodRun::Open(HlodLevelBake& bake) noexcept {
                        ? Result<int32>::Success(CommandletCancelledExitCode)
                        : End(BakeHlodSaveFailed, "another process keeps saving the project; use "
                                                  "--wait=<seconds>");
+        }
+
+        if (isCollected && options_.isChecking) {
+            return End(BakeHlodRefused, "the saved HLOD of {} cannot be read ({}); see the log",
+                       options_.level, ErrorCodeName(refusal.Error()));
         }
 
         return isCollected
@@ -556,21 +567,26 @@ Result<void> BakeHlodRun::ReportSkipped(const HlodLevelBake& bake) noexcept {
                 collected.movable, unsupported);
 }
 
-Result<void> BakeHlodRun::ReportFailure(const HlodLevelBake& bake, uint32 index,
-                                        const HlodStandInFailure& failure) noexcept {
-    const HlodActorRecord& record = bake.Plan().data.actors[index];
-    StringView cell;
-    for (const HlodCellRecord& candidate : bake.Plan().data.cells) {
-        if (candidate.cell == record.sourceCell) {
-            cell = candidate.name.View();
+StringView BakeHlodRun::CellOf(const HlodLevelBake& bake, uint32 index) noexcept {
+    const HlodDataValues& data = bake.Plan().data;
+    for (const HlodCellRecord& candidate : data.cells) {
+        if (candidate.cell == data.actors[index].sourceCell) {
+            return candidate.name.View();
         }
     }
 
+    return StringView();
+}
+
+Result<void> BakeHlodRun::ReportFailure(const HlodLevelBake& bake, uint32 index,
+                                        const HlodStandInFailure& failure) noexcept {
+    const HlodActorRecord& record = bake.Plan().data.actors[index];
     const StandInProblemText text = TextOfStandInProblem(failure.problem);
     const StringView subject =
         failure.asset.IsNull() ? failure.builder.View() : PathOf(failure.asset);
-    return Line(CommandletStream::Error, "{}: cell {}, layer {}: {} ({}, {})", text.code, cell,
-                PathOf(record.layer.asset), text.reason, subject, ErrorCodeName(failure.error));
+    return Line(CommandletStream::Error, "{}: cell {}, layer {}: {} ({}, {})", text.code,
+                CellOf(bake, index), PathOf(record.layer.asset), text.reason, subject,
+                ErrorCodeName(failure.error));
 }
 
 Result<int32> BakeHlodRun::BakeStandIns(HlodLevelBake& bake) noexcept {
@@ -593,6 +609,17 @@ Result<int32> BakeHlodRun::BakeStandIns(HlodLevelBake& bake) noexcept {
         }
 
         ++counts[static_cast<uint32>(outcome.Value())];
+        if (run.IsLastEmpty()) {
+            if (auto printed =
+                    Line(CommandletStream::Error,
+                         "HlodEmptyResult: cell {}, layer {}: warning: nothing is left "
+                         "to draw, so the cell disappears when it is far away",
+                         CellOf(bake, index), PathOf(bake.Plan().data.actors[index].layer.asset));
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        }
+
         if (outcome.Value() == HlodStandInOutcome::Failed) {
             if (auto reported = ReportFailure(bake, index, failure); !reported) {
                 return Result<int32>::Failure(reported.Error());
@@ -614,6 +641,80 @@ Result<int32> BakeHlodRun::BakeStandIns(HlodLevelBake& bake) noexcept {
     return End(0, "{} stand-ins: {} baked, {} continued, {} unchanged", run.Count(),
                count(HlodStandInOutcome::Baked), count(HlodStandInOutcome::Resumed),
                count(HlodStandInOutcome::Reused));
+}
+
+Result<int32> BakeHlodRun::CheckStandIns(HlodLevelBake& bake) noexcept {
+    HlodStandInRun& run = bake.Run();
+    uint32 stale = 0;
+    uint32 undecided = 0;
+    uint32 failed = 0;
+    ProgressScope scope(static_cast<double>(run.Count()));
+    for (uint32 index = 0; index < run.Count(); ++index) {
+        if (IsStopped()) {
+            return Result<int32>::Success(CommandletCancelledExitCode);
+        }
+
+        scope.EnterStep();
+        HlodStandInFailure failure(allocator_);
+        auto outcome = run.Step(index, failure);
+        if (!outcome) {
+            return outcome.Error() == ErrorCode::OutOfMemory
+                       ? Result<int32>::Failure(outcome.Error())
+                       : End(BakeHlodRefused, "the check of {} stopped ({}); see the log",
+                             options_.level, ErrorCodeName(outcome.Error()));
+        }
+
+        auto printed = Result<void>::Success();
+        const StringView layer = PathOf(bake.Plan().data.actors[index].layer.asset);
+        switch (outcome.Value()) {
+        case HlodStandInOutcome::Stale:
+            ++stale;
+            printed = Line(Notes(), "cell {}, layer {}: out of date", CellOf(bake, index), layer);
+            break;
+        case HlodStandInOutcome::MayBeStale:
+            ++undecided;
+            printed = Line(Notes(), "cell {}, layer {}: may change with the cells it stands for",
+                           CellOf(bake, index), layer);
+            break;
+        case HlodStandInOutcome::Failed:
+            ++failed;
+            printed = ReportFailure(bake, index, failure);
+            break;
+        case HlodStandInOutcome::Blocked:
+            ++failed;
+            break;
+        case HlodStandInOutcome::Reused:
+        case HlodStandInOutcome::Resumed:
+        case HlodStandInOutcome::Baked:
+            break;
+        }
+
+        if (!printed) {
+            return Result<int32>::Failure(printed.Error());
+        }
+    }
+
+    if (failed != 0) {
+        return End(BakeHlodBakeFailed,
+                   "{} of {} stand-ins of {} cannot be baked; fix the problems above", failed,
+                   run.Count(), options_.level);
+    }
+
+    if (bake.IsUpToDate()) {
+        return End(0, "the HLOD of {} is up to date ({} stand-ins)", options_.level, run.Count());
+    }
+
+    // 대신은 모두 맞아도 격자, 셀의 행, 없어진 대신이나 레벨의 연결이 다를 수 있다.
+    auto printed =
+        stale + undecided != 0
+            ? Line(Notes(),
+                   "the HLOD of {} is out of date: {} of {} stand-ins, and {} that may "
+                   "change with them",
+                   options_.level, stale, run.Count(), undecided)
+            : Line(Notes(), "the HLOD of {} is out of date: its cells or its settings changed",
+                   options_.level);
+    return printed ? Result<int32>::Success(BakeHlodOutOfDate)
+                   : Result<int32>::Failure(printed.Error());
 }
 
 Result<int32> BakeHlodRun::Publish(HlodLevelBake& bake) noexcept {

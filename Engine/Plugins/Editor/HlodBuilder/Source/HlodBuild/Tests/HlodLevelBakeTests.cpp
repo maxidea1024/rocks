@@ -211,6 +211,36 @@ TEST(HlodLevelBake_BakesPublishesAndReuses) {
     CHECK(!pass.service.Index().FindById(first));
 }
 
+// 확인은 아무것도 쓰지 않고, 굽기 전에는 다르다고, 구운 뒤에는 같다고 답한다.
+TEST(HlodLevelBake_ChecksWithoutWriting) {
+    BakeScene scene("hlod-level-bake-check");
+    REQUIRE((scene.ready && scene.SaveLevelWithChairs(true)));
+    const auto check = [&](HlodStandInOutcome expected) noexcept {
+        BakePass pass(scene);
+        auto refusal = pass.ready ? pass.bake->Collect()
+                                  : Result<HlodBakeRefusal>::Failure(ErrorCode::InvalidArgument);
+        REQUIRE((refusal && refusal.Value() == HlodBakeRefusal::None));
+        refusal = pass.bake->OpenCheck();
+        REQUIRE((refusal && refusal.Value() == HlodBakeRefusal::None));
+        for (uint32 index = 0; index < pass.bake->Run().Count(); ++index) {
+            HlodStandInFailure failure(scene.GetAllocator());
+            auto outcome = pass.bake->Run().Step(index, failure);
+            CHECK((outcome && outcome.Value() == expected));
+        }
+
+        CHECK(pass.bake->IsUpToDate() == (expected == HlodStandInOutcome::Reused));
+        CHECK(pass.bake->Target().isNewData == (expected == HlodStandInOutcome::Stale));
+    };
+    check(HlodStandInOutcome::Stale);
+    check(HlodStandInOutcome::Stale);
+    {
+        BakePass pass(scene);
+        REQUIRE((pass.ready && pass.Finish(HlodStandInOutcome::Baked)));
+    }
+
+    check(HlodStandInOutcome::Reused);
+}
+
 TEST(HlodLevelBake_DeletesWhatItPublished) {
     BakeScene scene("hlod-level-bake-delete");
     REQUIRE((scene.ready && scene.SaveLevelWithChairs(true)));

@@ -52,14 +52,21 @@ public:
     // 차례가 아님 InvalidArgument, 일의 파일 오류, World의 오류, 할당 실패.
     Result<HlodStandInOutcome> Step(uint32 index, HlodStandInFailure& failure) noexcept;
 
-    // 모두 마쳤고 실패한 것이 없는지다. 참일 때만 게시한다.
+    // 모두 구웠거나 이어 쓰기로 했는지다. 참일 때만 게시한다. 확인만 할 때는 모두 그대로 맞는지다.
     bool IsComplete() const noexcept {
-        return outcomes_.Size() == Count() && !hasFailed_;
+        return outcomes_.Size() == Count() && !isIncomplete_;
+    }
+
+    // 마지막 Step이 새로 굽거나 일에서 이어 쓴 결과가 비었는지다. 소스가 모두 걸러진 것이라 그 셀은
+    // 멀리서 보이지 않는다(HlodEmptyResult).
+    bool IsLastEmpty() const noexcept {
+        return isLastEmpty_;
     }
 
 private:
     Result<HlodStandInOutcome> Run(uint32 index, HlodStandInFailure& failure) noexcept;
-    Result<bool> IsBlocked(uint32 index) const noexcept;
+    // 소스인 앞 단계의 결과를 쓸 수 없으면 Blocked나 MayBeStale이고, 쓸 수 있으면 Reused다.
+    Result<HlodStandInOutcome> CheckSources(uint32 index) const noexcept;
     Result<bool> CollectSources(uint32 index, Array<HlodSource>& sources,
                                 Array<ContentHash>& contents, HlodStandInFailure& failure) noexcept;
     Result<bool> TryReuse(HlodActorRecord& record) noexcept;
@@ -80,7 +87,8 @@ private:
     HashMap<Guid, uint32> resumedByEntity_;
     Array<HlodStandInOutcome> outcomes_;
     bool castShadow_ = true;
-    bool hasFailed_ = false;
+    bool isIncomplete_ = false;
+    bool isLastEmpty_ = false;
 };
 
 } // namespace rocks

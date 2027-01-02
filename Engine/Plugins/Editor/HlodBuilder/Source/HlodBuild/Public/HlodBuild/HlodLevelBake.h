@@ -53,7 +53,15 @@ public:
     Result<HlodBakeRefusal> Open(const AssetDatabaseLock& lock, const HlodJobChoice& choice,
                                  bool discard) noexcept;
 
-    // 대신을 하나씩 굽는 것이다. Open이 None을 준 뒤에 쓴다.
+    // Open 대신 부르면 굽지 않고 지금 구우면 달라질 것을 본다(3.7절 --check). 파일을 쓰지 않고
+    // 하던 일도 보지 않는다. Run의 Step은 Reused, Stale, MayBeStale이나 실패를 준다. 오류: 파일을
+    // 읽는 오류, 할당 실패.
+    Result<HlodBakeRefusal> OpenCheck() noexcept;
+
+    // OpenCheck 뒤에 모두 Step했을 때, 지금 구워 게시해도 레벨의 연결과 자료가 그대로인지다.
+    bool IsUpToDate() const noexcept;
+
+    // 대신을 하나씩 굽는 것이다. Open이나 OpenCheck가 None을 준 뒤에 쓴다.
     HlodStandInRun& Run() noexcept {
         return *run_;
     }
@@ -85,6 +93,10 @@ public:
     }
 
 private:
+    // 게시된 결과를 읽는다.
+    Result<HlodBakeRefusal> ReadPublished() noexcept;
+    // draft_와 run_을 만든다. job이 null이면 확인만 한다.
+    Result<void> StartRun(HlodJobFolder* job) noexcept;
     Result<void> DeleteStale(const AssetDatabaseLock& lock, Span<const AssetId> kept,
                              Array<HlodUndeletedAsset>& undeleted) noexcept;
 
