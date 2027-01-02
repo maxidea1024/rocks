@@ -107,6 +107,7 @@ using editor::AssetKindDesc;
 using editor::AssetKindRegistry;
 using editor::AssetKindToken;
 using editor::AssetOpener;
+using editor::AssetOperationReport;
 using editor::CommandHeader;
 using editor::EditorCommands;
 using editor::EditorLevelSession;

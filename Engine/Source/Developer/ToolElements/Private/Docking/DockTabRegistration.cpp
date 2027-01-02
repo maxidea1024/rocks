@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <ToolElements/Docking/DockTabGroup.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 #include "DockSidebarButton.h"
 #include "DockTabHeader.h"
