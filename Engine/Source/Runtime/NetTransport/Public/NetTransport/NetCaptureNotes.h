@@ -76,10 +76,10 @@ struct NetMessageNoteHead {
     uint32 sequence = 0;  // wire의 10 bit가 아니라 메시지의 온 순번
     uint32 byteCount = 0; // 나누기 전 메시지의 크기
 
-    void Write(uint8 (&bytes)[ByteCount]) const noexcept;
+    ROCKS_NETTRANSPORT_API void Write(uint8 (&bytes)[ByteCount]) const noexcept;
 
     // 모자라면 거짓이다. note는 뒤에 남은 것이 된다.
-    bool Read(Span<const uint8>& note) noexcept;
+    ROCKS_NETTRANSPORT_API bool Read(Span<const uint8>& note) noexcept;
 };
 
 // 쪽지의 번호에 이름과 값 푸는 법을 붙이는 표다(7.66절). 패킷을 보낸 때의 표를 패킷이 가리키고,
