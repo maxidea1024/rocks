@@ -51,3 +51,4 @@
 - [45. 디버그 글자(DrawDebugString)](45-DebugText.ko.md)
 - [46. 스플라인 메시(CM6b)](46-SplineMesh.ko.md)
 - [47. 자식 Actor 컴포넌트(CM5)](47-ChildActor.ko.md)
+- [48. 머티리얼 빌보드(CM8)](48-MaterialBillboard.ko.md)

@@ -4,6 +4,8 @@
 
 ## 11. 개정 기록
 
+- 개정 30(2027-01-02): `DrawSphereComponent`를 구현했다([24.3.6절](../EngineRuntime/24-ComponentData/24.3-Primitives.ko.md)). CM3에서 남은 것은 `CylinderComponent`다.
+- 개정 31(2027-01-03): `MaterialBillboardComponent`(CM8)를 설계하고 데이터와 정점 식을 구현했다([엔진 런타임 48장](../EngineRuntime/48-MaterialBillboard.ko.md), [렌더러 60장](../Renderer/60-ViewMeshDesign.ko.md)). 그리기는 렌더러 작업 뒤다.
 - 개정 29(2026-12-31): CR35의 식생을 [식생](../Foliage/README.ko.md)으로 쓰고 8.5절에 링크. 식생은 플러그인이다(사용자 결정).
 - 개정 28(2026-12-28): CR40의 상세 설계를 [Control Rig](../ControlRig/README.ko.md)로 쓰고 9.6절에 링크. CR44의 상태를 BG5까지로 고쳤다.
 - 개정 27(2026-12-28): 9.6절에 CR42(MW1–MW5)와 CR44(BG1–BG3)의 구현 상태를 적었다.

@@ -7,6 +7,9 @@
 #include <World/Environment/ReflectionSourceType.generated.h>
 #include <World/Environment/SphereReflectionCaptureComponent.generated.h>
 #include <World/Environment/SphereReflectionCaptureComponent.h>
+#include <World/Primitives/ShapeComponent.h>
+#include <World/Primitives/ShapeLineList.h>
+#include <World/Primitives/SphereComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ComponentValueChecks.h>
 
@@ -19,6 +22,17 @@ Result<void> SphereReflectionCaptureComponent::SetInfluenceRadius(float radius) 
     }
 
     return AssignInfluenceRadius(radius);
+}
+
+void SphereReflectionCaptureComponent::AppendEditorSelectionLines(
+    ShapeLineList& lines) const noexcept {
+    // 영향 반지름은 scale을 따르지 않으므로 선에도 곱하지 않는다. UE는 미리보기 구를 자식으로 붙여
+    // scale을 곱하지만, 그러면 실제 영향 범위와 어긋난다.
+    const ShapeAxes axes = ShapeAxes::FromRotation(WorldQuaternion());
+    lines.AddSphere(WorldLocation(), axes, InfluenceBoundingRadius(),
+                    SphereComponent::DefaultSphereColor);
+    lines.AddSphere(WorldLocation(), axes,
+                    static_cast<double>(SphereComponent::DefaultSphereRadius), InnerShapeColor);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

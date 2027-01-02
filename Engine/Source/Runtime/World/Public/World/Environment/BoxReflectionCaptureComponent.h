@@ -27,6 +27,9 @@ public:
     AssetId EditorSprite() const noexcept override;
 #endif
 
+    // 영향 상자와, 전이 거리만큼 안쪽의 상자다(UE DrawBox0, DrawBox1).
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
+
     float BoxTransitionDistance() const noexcept {
         return boxTransitionDistance_;
     }
