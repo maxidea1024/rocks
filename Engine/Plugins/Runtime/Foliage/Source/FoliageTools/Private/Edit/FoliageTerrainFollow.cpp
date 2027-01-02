@@ -173,7 +173,8 @@ Result<void> FoliageEditState::RebindBases(Span<const FoliageBaseRebind> rebinds
             const Optional<Vec3d> local =
                 ground ? ground->LocalOf(FootOf(cell, value)) : Optional<Vec3d>();
             const ObjectHandle component = local ? ground->ComponentAt(*local) : ObjectHandle{};
-            isGone = component.IsNull();
+            // 지우기로 한 지형은 정리하기 전까지 색인에 남아 있다.
+            isGone = component.IsNull() || world.IsPendingDestroy(component);
             if (!isGone) {
                 auto number = bases.Find(cell, component);
                 if (!number) {
