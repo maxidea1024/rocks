@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <ScreenCanvas/ScreenCanvasScope.h>
 #include <ScreenCanvas/ScreenImageOptions.h>
 #include <ScreenCanvas/ScreenPoint.h>
