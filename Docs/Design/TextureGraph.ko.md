@@ -345,7 +345,7 @@ FL0b의 hook 묶음과 쿠킹 처리기 묶음은 쓰지 않는다. 텍스처 �
 | 하는 일 | 동작 |
 |---|---|
 | 에셋 브라우저에서 보기 | 보인다. 형식 이름은 FL0e의 조회에서 얻는다. 그래서 형식 거르개에도 `Unknown`이 아니라 `Texture Graph`로 나오고, 모르는 형식의 Warning은 남기지 않는다. 그림은 모르는 형식의 것이고, 툴팁에 어느 플러그인이 꺼졌는지 적는다 |
-| 두 번 누르기, Reference Viewer의 Open | 창을 열지 않고 아래 문구를 셸 알림으로 보인다. Open 항목은 지금처럼 회색으로 두고 툴팁에 같은 까닭을 적는다 |
+| 두 번 누르기, Reference Viewer의 Open | 창을 열지 않고 아래 문구를 셸 알림으로 보인다. 메뉴의 Edit 항목도 같다 |
 | 옮기기, 이름 바꾸기, 복제, 지우기 | 지금 모르는 형식에 하는 것과 같다. 이 일이 동작을 바꾸지 않는다 |
 | 새로 만들기 | 메뉴에 Texture Graph가 없다 |
 | 내보낸 텍스처 | 보통의 `Texture2D`라 그대로 쓰인다 |
@@ -360,7 +360,7 @@ FL0b의 hook 묶음과 쿠킹 처리기 묶음은 쓰지 않는다. 텍스처 �
 | 종류는 있지만 편집을 받지 않는다 | `A {Type} does not support being edited!` | `UAssetEditorSubsystem::CanOpenEditorForAsset`의 문구이고, 같은 실패 알림으로 보인다 |
 | 어느 플러그인의 것도 아닌 모르는 형식 | `No editor is available for {Asset}.` | 대응이 없다. UE는 속성 편집기(`FSimpleAssetEditor`)를 연다 |
 
-UE의 Edit 항목은 이때도 켜져 있고 누르면 알림이 뜬다. Rocks는 항목을 회색으로 두는 지금의 모양을 지키고 툴팁에 까닭을 적는다.
+Edit 항목은 UE처럼 편집기가 없어도 켜 두고, 누르면 이 알림이 뜬다(UE `FAssetContextMenu::AddCommonMenuOptions`).
 
 타입 id는 `7601c49bb0e240958621352bb538e0e1`이다. 이동해도 바뀌지 않으므로 FL0e의 조회가 이동 전에 저장한 에셋도 찾는다.
 
@@ -378,7 +378,7 @@ UE의 Edit 항목은 이때도 켜져 있고 누르면 알림이 뜬다. Rocks�
 | 자리 | 보는 것 |
 |---|---|
 | EditorFramework 아이콘 | 플러그인 그림이 등록됨. 폴더 없음. 겹치는 key가 있어도 그 뒤의 그림은 등록됨. 할당 실패 |
-| AssetBrowser | 끈 텍스처 그래프의 에셋이 보임. 두 번 누르면 까닭마다 맞는 알림. Open이 회색. 어느 플러그인 것도 아닌 형식 |
+| AssetBrowser | 끈 텍스처 그래프의 에셋이 보임. 두 번 누르거나 Edit를 누르면 까닭마다 맞는 알림. 어느 플러그인 것도 아닌 형식 |
 | self-test 목록 | 표에 없으면 건너뜀, 표에 있는데 형식이 없으면 실패 |
 | TextureGraph | 타입 id가 그대로임. 이동 전에 저장한 그래프 패키지를 열어 노드, 핀 값, 연결, 배치가 같음 |
 | TextureGraphGpu | 셰이더를 모든 형식으로 컴파일. 엔진의 `EngineShaderCompileMatrixTests`는 플러그인을 보지 않는다. 시험은 EditorTests에 두고, 워커를 쓰므로 그 타깃의 `PrerequisiteTargets`에 `ShaderCompileWorker`를 더한다. 동반 타깃은 매크로가 같아야 하는데, EditorTests는 에디터 코드를 켜고 워커는 켜지 않는다 |
