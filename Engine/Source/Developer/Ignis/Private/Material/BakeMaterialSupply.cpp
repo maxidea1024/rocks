@@ -70,7 +70,8 @@ Result<void> BakeMaterialSupply::SetPlace(const BakeSupplyPlace& place) noexcept
     state_.place = BakeSupplyPlace{};
     const bool instanceSpace = state_.space == BakeSupplySpace::Instance;
     const uint32 kinds = (place.quads.IsEmpty() ? 0u : 1u) + (place.vertices.IsEmpty() ? 0u : 1u) +
-                         (place.points.IsEmpty() ? 0u : 1u);
+                         (place.points.IsEmpty() ? 0u : 1u) +
+                         (place.pointQuads.IsEmpty() ? 0u : 1u);
     if (kinds != 1 || state_.view->gridSide == 0 || (instanceSpace && !ValidMesh())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -100,6 +101,24 @@ Result<void> BakeMaterialSupply::SetPlace(const BakeSupplyPlace& place) noexcept
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
         }
+    } else if (!place.pointQuads.IsEmpty()) {
+        if (!instanceSpace || place.pointQuads.Size() != BakeMaterialLanes) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (uint32 quad = 0; quad < BakeMaterialQuads; ++quad) {
+            const BakeSupplyPoint& first = place.pointQuads[BakeMaterialQuadLane(quad, 0)];
+            bool isValid = ValidTriangle(first.triangle);
+            for (uint32 texel = 1; texel < BakeMaterialQuadTexels; ++texel) {
+                const BakeSupplyPoint& point = place.pointQuads[BakeMaterialQuadLane(quad, texel)];
+                isValid =
+                    isValid && point.triangle == first.triangle && point.isFront == first.isFront;
+            }
+
+            if (!isValid) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
     } else {
         if (!instanceSpace || place.vertices.Size() > BakeMaterialLanes) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -124,6 +143,8 @@ bool BakeMaterialSupply::IsPlaced(const BakeMaterialBatch& batch) const noexcept
         return state_.place.vertices.Size() >= batch.laneCount;
     case BakeMaterialBatchKind::Point:
         return state_.place.points.Size() >= batch.laneCount;
+    case BakeMaterialBatchKind::PointQuad:
+        return !state_.place.pointQuads.IsEmpty() && batch.laneCount == BakeMaterialLanes;
     }
 
     return false;
@@ -169,6 +190,7 @@ Result<void> BakeMaterialSupply::Extern(const material::IrValue& value,
     case BakeContextSource::Unsupported:
     case BakeContextSource::Cloud:
     case BakeContextSource::Sky:
+    case BakeContextSource::Hlod:
         break;
     }
 

@@ -34,13 +34,17 @@ enum class BakeMaterialBatchKind : uint8 {
     Vertex = 1,
     // 서로 관계없는 표면 점이다(하늘 광선이 닿은 점 — 14.14.3절). 칸마다 삼각형과 무게중심이 따로
     // 있고 quad가 없다(미분 0, mip 0).
-    Point = 2
+    Point = 2,
+    // 표면 점을 2 × 2 quad로 묶은 것이다(HLOD의 texel마다 표본 넷 — 14.9.12절 "표본점과 mip"). 칸
+    // 배치와 칸 수(늘 64)는 격자와 같고, 자리는 칸마다 삼각형과 무게중심이다. quad의 네 칸은 한
+    // 삼각형이다.
+    PointQuad = 3
 };
 
 struct BakeMaterialBatch {
     BakeMaterialBatchKind kind = BakeMaterialBatchKind::Grid;
-    // 평가하는 칸 수다(1–64). 격자는 늘 64다((quad, 삼각형) 평가 16개 — helper 칸도 평가한다). 정점
-    // 묶음과 점 묶음은 더 적을 수 있다.
+    // 평가하는 칸 수다(1–64). 격자와 PointQuad는 늘 64다((quad, 삼각형) 평가 16개 — helper 칸도
+    // 평가한다). 정점 묶음과 점 묶음은 더 적을 수 있다.
     uint32 laneCount = BakeMaterialLanes;
     // 격자 묶음의 칸마다 삼각형 무게중심 (b1, b2)다(칸 순서로 float 둘 — 보간 v0 + b1 · (v1 − v0) +
     // b2 · (v2 − v0)). quad 네 칸은 한 삼각형을 평가하고, 삼각형 밖을 외삽한 값일 수 있다(14.9.5절
@@ -57,7 +61,7 @@ struct BakeMaterialBatch {
 
     // 이웃 칸이 quad를 이루는지다. 참일 때만 미분과 화면 mip이 있다.
     bool HasQuads() const noexcept {
-        return kind == BakeMaterialBatchKind::Grid;
+        return kind == BakeMaterialBatchKind::Grid || kind == BakeMaterialBatchKind::PointQuad;
     }
 
     // 칸이 삼각형 안의 점인지다. 참이면 정점 단계를 꼭짓점마다 하고 픽셀 단계에서 보간한다.

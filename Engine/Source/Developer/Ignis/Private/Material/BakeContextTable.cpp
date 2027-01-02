@@ -17,6 +17,8 @@ BakeContextRule RuleOf(BakeMaterialUse use, uint32 index, bool isStaticSky) noex
         return CloudContextRule(index);
     case BakeMaterialUse::Sky:
         return SkyContextRule(index, isStaticSky);
+    case BakeMaterialUse::Hlod:
+        break;
     }
 
     return BakeContextRule{BakeMaterialStatus::Contract, false};
@@ -27,7 +29,8 @@ BakeContextRule RuleOf(BakeMaterialUse use, uint32 index, bool isStaticSky) noex
 BakeContextTable::BakeContextTable(Allocator& allocator) noexcept : rules_(allocator) {
 }
 
-Result<void> BakeContextTable::Build(BakeMaterialUse use, bool isStaticSky) noexcept {
+template <typename RuleOf>
+Result<void> BakeContextTable::Fill(BakeMaterialUse use, RuleOf ruleOf) noexcept {
     const usize count = material::MaterialContextValues().Size();
     if (auto sized = rules_.TryResize(count); !sized) {
         return sized;
@@ -35,10 +38,25 @@ Result<void> BakeContextTable::Build(BakeMaterialUse use, bool isStaticSky) noex
 
     use_ = use;
     for (usize index = 0; index < count; ++index) {
-        rules_[index] = BakeContextTable_cpp::RuleOf(use, static_cast<uint32>(index), isStaticSky);
+        rules_[index] = ruleOf(static_cast<uint32>(index));
     }
 
     return Result<void>::Success();
+}
+
+Result<void> BakeContextTable::Build(BakeMaterialUse use, bool isStaticSky) noexcept {
+    if (use == BakeMaterialUse::Hlod) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Fill(use, [use, isStaticSky](uint32 index) noexcept {
+        return BakeContextTable_cpp::RuleOf(use, index, isStaticSky);
+    });
+}
+
+Result<void> BakeContextTable::BuildHlod(const BakeHlodTargetFacts& facts) noexcept {
+    return Fill(BakeMaterialUse::Hlod,
+                [&facts](uint32 index) noexcept { return HlodContextRule(index, facts); });
 }
 
 } // namespace rocks::bake_material

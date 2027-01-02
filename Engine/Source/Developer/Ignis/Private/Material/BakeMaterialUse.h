@@ -14,7 +14,10 @@ enum class BakeMaterialUse : uint8 {
     Cloud = 1,
     // CapturedScene 하늘의 sky 재질이다: 하늘 광선이 닿은 점마다 발광을 읽는다(14.14절). 번역
     // 대상은 보통 렌더링과 같다.
-    Sky = 2
+    Sky = 2,
+    // HLOD가 소스 메시를 대신할 텍스처를 만든다(14.9.12절): 점마다 표면 값과 네 채널을 읽는다. 번역
+    // 대상은 proxyBake다.
+    Hlod = 3
 };
 
 } // namespace rocks::bake_material

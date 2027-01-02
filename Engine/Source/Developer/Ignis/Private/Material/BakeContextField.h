@@ -111,7 +111,16 @@ enum class BakeContextField : uint8 {
     SkyAtmosphereLightIlluminance,
     SkyAtmosphereGroundIlluminance,
     SkyAtmosphereViewLuminance,
-    SkyAtmosphereAerialPerspective
+    SkyAtmosphereAerialPerspective,
+
+    // Hlod — 표본점 값(14.9.12절).
+    HlodCameraVector,
+    HlodCameraPosition,
+    HlodTwoSidedSign,
+    // Hlod — 가시 거리와 소스 인스턴스 값.
+    HlodPixelDepth,
+    HlodInstanceCustomData,
+    HlodInstanceRandom
 };
 
 } // namespace rocks::bake_material

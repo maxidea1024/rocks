@@ -29,9 +29,9 @@ namespace rocks::bake_material {
 // 안 된다. 읽는 노드는 비어 있을 때의 상수를 내고 TranslateBakeMaterial이 문제로 알린다. 표면 값만
 // 읽으므로 다층 표면을 화소에 담는 방식(렌더 경로 DeferredLayered)은 쓰지 않는다.
 // lightBake는 표면만 참이다. 구름과 sky 재질은 보이는 그대로 찍으므로 보통 셰이더의 갈래를
-// 쓴다(14.13.3·14.14.4절).
-material::MaterialTranslationTarget MakeBakeMaterialTarget(BakeMaterialUse use,
-                                                           const shader::ShaderFormatFacts& facts,
-                                                           const ShaderSettings& settings) noexcept;
+// 쓴다(14.13.3·14.14.4절). HLOD는 proxyBake만 참이다(14.9.12절).
+ROCKS_IGNIS_API material::MaterialTranslationTarget
+MakeBakeMaterialTarget(BakeMaterialUse use, const shader::ShaderFormatFacts& facts,
+                       const ShaderSettings& settings) noexcept;
 
 } // namespace rocks::bake_material

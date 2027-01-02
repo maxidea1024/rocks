@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BakeFixedChoice.h"
 #include "BakeMaterialStageState.h"
 
 #include <Core/Containers/Span.h>
@@ -53,9 +54,11 @@ Result<void> FindBakeMaterialStageResults(const material::IrModule& module,
 // 피연산자·피연산자가 하나가 아닌 Interpolate)인 첫 값 번호다(뒤 번호부터 — 없으면 NoIrValue). 위반
 // 값의 피연산자는 퍼뜨리지 않고 나머지는 계속 퍼뜨린다. leaves(값마다 0·1, 비면 없음)가 1인 값도
 // 피연산자로 넘지 않는다(상수 블록 멤버 — 평가기만 준다. 훑기는 멤버 아래까지 본다, 결정 IGD56).
+// choices(값마다, 비면 없음)가 고르지 않은 쪽의 피연산자로도 넘지 않는다.
 ROCKS_IGNIS_API material::IrValueId
 PropagateBakeMaterialReach(Span<const material::IrValue> values, Span<uint8> marks,
-                           bool stopAtInterpolate, Span<const uint8> leaves = {}) noexcept;
+                           bool stopAtInterpolate, Span<const uint8> leaves = {},
+                           Span<const BakeFixedChoice> choices = {}) noexcept;
 
 // 닿음 marks 안에서 평가기가 채우는 첫 문맥 값(출처 Evaluator — PixelNormal과 하늘 용도의
 // ReflectionVector)의 번호다. 없으면 NoIrValue다. 있으면 Normal 결과를 더 읽는다.

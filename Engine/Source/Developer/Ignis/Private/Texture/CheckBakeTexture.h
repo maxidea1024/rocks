@@ -39,10 +39,11 @@ struct BakeTextureCheck {
 };
 
 // kind는 텍스처 클래스의 종류(MaterialTextureKindOf)다. 머티리얼이 읽지 못하는 클래스면 None이다.
-BakeTextureCheck CheckBakeTextureClass(material::IrTextureKind slot, material::IrTextureKind kind,
-                                       bool isRenderTarget) noexcept;
+ROCKS_IGNIS_API BakeTextureCheck CheckBakeTextureClass(material::IrTextureKind slot,
+                                                       material::IrTextureKind kind,
+                                                       bool isRenderTarget) noexcept;
 
-BakeTextureCheck CheckBakeTextureSource(material::IrTextureKind slot,
-                                        const BakeTextureSource& source) noexcept;
+ROCKS_IGNIS_API BakeTextureCheck CheckBakeTextureSource(material::IrTextureKind slot,
+                                                        const BakeTextureSource& source) noexcept;
 
 } // namespace rocks::bake_texture

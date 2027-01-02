@@ -32,10 +32,15 @@ BakeNoScaleAxes NoScaleAxesOf(const BakeSupplyInstance& instance) noexcept {
     return axes;
 }
 
+Span<const BakeSupplyPoint> PointsOf(const BakeSupplyState& state) noexcept {
+    return state.place.points.IsEmpty() ? state.place.pointQuads : state.place.points;
+}
+
 uint32 TriangleOf(const BakeSupplyState& state, uint32 lane) noexcept {
-    return state.place.points.IsEmpty()
+    const Span<const BakeSupplyPoint> points = PointsOf(state);
+    return points.IsEmpty()
                ? state.place.quads[bake_material_supply_geometry::QuadOf(lane)].triangle
-               : state.place.points[lane].triangle;
+               : points[lane].triangle;
 }
 
 bool SampleOf(const BakeSupplyState& state, const BakeMaterialBatch& batch, uint32 lane,
@@ -108,8 +113,9 @@ Vec2d GridPositionOf(const BakeSupplyState& state, const BakeMaterialBatch& batc
     }
 
     // 점의 화면 자리는 격자에서 나오지 않는다. 꼭짓점의 자리는 카메라가 있는 공급이 정한다.
-    if (batch.kind == BakeMaterialBatchKind::Point) {
-        return state.place.points[lane].position;
+    if (batch.kind == BakeMaterialBatchKind::Point ||
+        batch.kind == BakeMaterialBatchKind::PointQuad) {
+        return PointsOf(state)[lane].position;
     }
 
     if (batch.corner < BakeMaterialCorners) {

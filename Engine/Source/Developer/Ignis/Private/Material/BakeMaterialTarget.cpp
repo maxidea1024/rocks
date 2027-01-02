@@ -13,6 +13,7 @@ MakeBakeMaterialTarget(BakeMaterialUse use, const shader::ShaderFormatFacts& fac
     material::MaterialTranslationTarget target = MakeMaterialCookTarget(
         material::MaterialQualityLevel::None, facts, settings, shader::ShaderRenderPathForwardPlus);
     target.lightBake = use == BakeMaterialUse::Surface;
+    target.proxyBake = use == BakeMaterialUse::Hlod;
     target.runtimeVirtualTextures = false;
     return target;
 }

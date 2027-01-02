@@ -2,6 +2,8 @@
 
 #include "BakeContextTable.h"
 #include "BakeCloudRoots.h"
+#include "BakeFixedChoice.h"
+#include "BakeHlodRoots.h"
 #include "BakeMaterialContextValues.h"
 #include "BakeMaterialOperations.h"
 #include "BakeMaterialStageReach.h"
@@ -18,6 +20,7 @@ namespace {
 
 using bake_material::BakeContextField;
 using bake_material::BakeContextTable;
+using bake_material::BakeFixedChoice;
 using bake_material::BakeMaterialScan;
 using bake_material::BakeMaterialStatus;
 using bake_material::BakeMaterialUse;
@@ -89,6 +92,9 @@ bool UsedResult(const IrResult& result, BakeMaterialUse use, BakeScanRoots roots
         return bake_material::IsBakeCloudResult(result);
     case BakeMaterialUse::Sky:
         return result.entry == IrEntry::Surface && result.slot == EmissiveSlot;
+    case BakeMaterialUse::Hlod:
+        // MarkHlodResults가 표시한다.
+        return false;
     }
 
     return false;
@@ -146,11 +152,35 @@ void MarkUsedResults(const material::IrModule& module, BakeMaterialUse use, Bake
     }
 }
 
+// HLOD 용도의 뿌리를 표시한다.
+void MarkHlodResults(const material::IrModule& module, const material::MaterialTraitsDesc& traits,
+                     BakeScanRoots roots, Span<uint8> pixel, BakeMaterialScan& out) noexcept {
+    const auto found = bake_material::FindBakeHlodRoots(module, traits);
+    if (!found) {
+        Remember(out.contract, BakeScanSite{});
+        return;
+    }
+
+    if (roots == BakeScanRoots::Clip) {
+        if (found.Value().opacityMask != material::NoIrValue) {
+            pixel[found.Value().opacityMask] = 1;
+        }
+
+        return;
+    }
+
+    IrValueId values[bake_material::BakeHlodRoots::Count];
+    const uint32 count = found.Value().List(values);
+    for (uint32 index = 0; index < count; ++index) {
+        pixel[values[index]] = 1;
+    }
+}
+
 // 닿음을 퍼뜨리고 순서·범위 위반을 계약 위반으로 남긴다(14.9.1절).
-void Propagate(Span<const IrValue> values, Span<uint8> marks, bool stopAtInterpolate,
-               BakeMaterialScan& out) noexcept {
+void Propagate(Span<const IrValue> values, Span<const BakeFixedChoice> choices, Span<uint8> marks,
+               bool stopAtInterpolate, BakeMaterialScan& out) noexcept {
     const IrValueId violation =
-        bake_material::PropagateBakeMaterialReach(values, marks, stopAtInterpolate);
+        bake_material::PropagateBakeMaterialReach(values, marks, stopAtInterpolate, {}, choices);
     if (violation != material::NoIrValue) {
         Remember(out.contract, SiteOf(values[violation]));
     }
@@ -166,6 +196,11 @@ Result<void> ReachStages(const material::IrModule& module, const BakeContextTabl
         Remember(out.contract, BakeScanSite{});
     }
 
+    Array<BakeFixedChoice> choices(out.unsupported.GetAllocator());
+    if (auto found = bake_material::FindBakeFixedChoices(values, table, choices); !found) {
+        return found;
+    }
+
     Array<uint8> vertex(out.unsupported.GetAllocator());
     if (auto sized = vertex.TryResize(values.Size()); !sized) {
         return sized;
@@ -175,12 +210,12 @@ Result<void> ReachStages(const material::IrModule& module, const BakeContextTabl
         mark = 0;
     }
 
-    Propagate(values, reached, true, out);
+    Propagate(values, choices.View(), reached, true, out);
     // 규칙이 PixelNormal을 상수로 주면(구름) Normal 결과를 읽지 않는다.
     if (results.normal != material::NoIrValue &&
         bake_material::FindReachedEvaluatorContext(values, reached, table) != material::NoIrValue) {
         reached[results.normal] = 1;
-        Propagate(values, reached, true, out);
+        Propagate(values, choices.View(), reached, true, out);
     }
 
     // 표면 데이터 생성은 픽셀 TexCoord를 늘 보간한다(Interpolated). 구름은 공급이 채운다.
@@ -190,7 +225,7 @@ Result<void> ReachStages(const material::IrModule& module, const BakeContextTabl
     bake_material::MarkBakeMaterialVertexRoots(values, reached, results,
                                                bake_material::TexCoordContextIndex(),
                                                texCoordSource, vertex.View());
-    Propagate(values, vertex.View(), false, out);
+    Propagate(values, choices.View(), vertex.View(), false, out);
     for (usize index = 0; index < values.Size(); ++index) {
         if (vertex[index] == 0) {
             continue;
@@ -470,6 +505,11 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     const bool normalChannel =
         traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked;
     return bake_material_scan::ScanFrom(module, table, out, [&](Span<uint8> reached) noexcept {
+        if (table.Use() == BakeMaterialUse::Hlod) {
+            bake_material_scan::MarkHlodResults(module, traits, roots, reached, out);
+            return;
+        }
+
         bake_material_scan::MarkUsedResults(module, table.Use(), roots, normalChannel, reached,
                                             out);
     });
