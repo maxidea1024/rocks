@@ -91,13 +91,14 @@ public:
 
     // --- driver가 RunStep 안에서 부르는 것 ---
 
-    // object의 입력을 새로 만들어 돌려준다. 다음 ProduceInput이나 ResetInput까지 유효하고, Step이
-    // 이것을 쓴다. 등록하지 않았거나 꺼졌거나 입력이 없으면 null이다.
-    void* ProduceInput(ObjectHandle object) noexcept;
+    // object의 입력을 새로 만들어 돌려준다. 스텝이 끝날 때까지 유효하고, Step이 이것을 쓴다.
+    // 등록하지 않았거나 꺼졌거나 등록한 입력이 type이 아니면 null이다. 게임 코드가 도는 사이에
+    // 입력 타입을 바꿔 다시 등록할 수 있으므로 부를 때마다 채울 타입을 말한다.
+    void* ProduceInput(ObjectHandle object, TypeId type) noexcept;
     // 기본값으로 되돌린 입력이다. 받은 입력을 여기에 채운다.
-    void* ResetInput(ObjectHandle object) noexcept;
+    void* ResetInput(ObjectHandle object, TypeId type) noexcept;
     // object의 스텝을 돈다. context의 input은 채워 넘기지 않는다. 등록하지 않았거나 꺼졌거나 이
-    // 스텝에 이미 돌았으면 거짓이다.
+    // 스텝에 이미 돌았거나 이 스텝에 등록했으면 거짓이다.
     bool Step(ObjectHandle object, const NetStepContext& context) noexcept;
     // 이 스텝에 아직 돌지 않은 것 가운데 이쪽이 상태를 정하는 것(World::HasActorAuthority)을 모두
     // 돌린다. 입력은 모두의 것을 먼저 만든다. context의 입력과 randomSeed는 객체마다 채운다.
@@ -139,6 +140,8 @@ private:
     // 지금 돌 수 있으면 visitor를 부르고 참을 준다. 그동안 entries_가 늘 수 있다.
     bool Call(const Entry& entry, Visitor visitor, void* user) noexcept;
     void* ResetInputOf(Entry& entry) noexcept;
+    // 이 스텝에 아직 돌지 않았고, 이 스텝이 시작하기 앞에 등록했다.
+    bool IsDue(const Entry& entry) const noexcept;
     bool RunEntry(uint32 at, const NetStepContext& context) noexcept;
     // 풀렸거나 객체가 사라진 것을 뺀다. 스텝의 처음에만 부르므로 도는 동안 자리가 바뀌지 않는다.
     void Prune() noexcept;
@@ -149,6 +152,8 @@ private:
     World* world_ = nullptr;
     NetStepDriver* driver_ = nullptr;
     uint64 nextOrder_ = 1;
+    // 이 스텝이 시작할 때의 nextOrder_다. 여기부터는 다음 스텝의 것이다.
+    uint64 firstLateOrder_ = 0;
     uint64 serial_ = 0;
     bool hasRemoved_ = false;
 };

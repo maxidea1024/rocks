@@ -17,7 +17,7 @@ namespace rocks::net {
 //   auto table = NetSchemaTable::TryMake(types);
 //   const uint32 number = table.Value().Find(typeId);
 //
-// 입력 타입(NetInput)은 번호를 wire에 싣지 않으므로 따로 둔다. 두 쪽이 같은 것을 가졌는지만 본다.
+// 입력 타입(NetInput)은 번호를 따로 매긴다. 조종하는 묶음의 구성을 알릴 때 쓴다.
 class NetSchemaTable {
 public:
     static constexpr uint32 NotFound = NumericLimits<uint32>::Max();
@@ -45,6 +45,8 @@ public:
         return inputs_.View();
     }
 
+    // Inputs()에서의 자리다. 없으면 NotFound다.
+    ROCKS_NETREPLICATION_API uint32 FindInputNumber(TypeId type) const noexcept;
     // 없으면 null이다.
     ROCKS_NETREPLICATION_API SharedPtr<const NetInputSchema> FindInput(TypeId type) const noexcept;
 

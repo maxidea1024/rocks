@@ -51,8 +51,23 @@ NetFrameOutcome NetClientTicks::ReadClock(NetBitReader& reader, uint64 arrivalNs
         return NetFrameOutcome::Rejected;
     }
 
+    if (frame.worldEpoch != (worldEpoch_ & NetWorldEpochMask)) {
+        return NetFrameOutcome::Accepted;
+    }
+
+    // 구성은 실은 것끼리만 견준다. 서버는 이 패킷이 닿았으면 다시 보내지 않으므로, 구성 없이 나간
+    // 뒤의 Clock이 먼저 왔어도 버리면 안 된다. 번호는 한 바퀴 돌 수 있어 tick이 같을 때만 쓴다.
+    const bool isNewer = frame.serverTick > layoutTick_ ||
+                         (frame.serverTick == layoutTick_ &&
+                          static_cast<int8>(frame.layout.version - layout_.version) > 0);
+    if (frame.hasLayout && isNewer) {
+        layoutRevision_ += layoutRevision_ == 0 || !(frame.layout == layout_) ? 1 : 0;
+        layout_ = frame.layout;
+        layoutTick_ = frame.serverTick;
+    }
+
     // tick이 같은 둘은 차례를 모른다. 멈춘 서버는 계속 알리므로 뒤바뀌어도 곧 맞는다.
-    if (frame.worldEpoch != (worldEpoch_ & NetWorldEpochMask) || frame.serverTick < newestClock_) {
+    if (frame.serverTick < newestClock_) {
         return NetFrameOutcome::Accepted;
     }
 
@@ -64,14 +79,6 @@ NetFrameOutcome NetClientTicks::ReadClock(NetBitReader& reader, uint64 arrivalNs
         ApplyTimeScale();
         // 멈췄던 시간이 앞섬에 섞이지 않게 한다.
         clock_.Clear();
-    }
-
-    // tick이 같은 둘이 뒤바뀌어 왔으면 낡은 구성이 뒤에 온다.
-    const bool isNewer =
-        layoutRevision_ == 0 || static_cast<int8>(frame.layout.version - layout_.version) > 0;
-    if (frame.hasLayout && isNewer) {
-        layout_ = frame.layout;
-        ++layoutRevision_;
     }
 
     if (frame.hasMargin) {

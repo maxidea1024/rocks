@@ -11,6 +11,7 @@ constexpr uint32 TickCountBits = 4;
 // 구성의 번호와 자리 번호의 폭이다.
 constexpr uint32 ControlBits = 8;
 constexpr uint32 LayoutCountBits = 5;
+constexpr uint32 InputTypeBits = 16;
 constexpr uint32 MarginBits = 12;
 constexpr double MarginUnits = 16.0;
 constexpr int32 MarginZero = 1 << (MarginBits - 1);
@@ -124,6 +125,7 @@ void WriteClockFrame(NetBitWriter& writer, const NetClockFrame& frame) noexcept 
         writer.WriteBits(frame.layout.count, LayoutCountBits);
         for (const NetControlMember& member : frame.layout.Members()) {
             writer.WriteBits(member.slot, ControlBits);
+            writer.WriteBits(member.input, InputTypeBits);
             WriteObjectReference(writer, member.object, NetObjectId::IndexBits);
         }
     }
@@ -141,6 +143,7 @@ bool ReadLayout(NetBitReader& reader, NetControlLayout& layout) noexcept {
     for (; layout.count < count; ++layout.count) {
         NetControlMember& member = layout.members[layout.count];
         member.slot = static_cast<uint8>(reader.ReadBits(ControlBits));
+        member.input = static_cast<uint16>(reader.ReadBits(InputTypeBits));
         member.object =
             ReadObjectReference(reader, NetObjectId::IndexBits, NetObjectId::MaxIndex + 1);
         bool repeats = false;

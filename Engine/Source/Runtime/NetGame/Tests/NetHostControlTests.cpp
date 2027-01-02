@@ -53,6 +53,11 @@ struct StepNotes : public NetSteppable {
             leaves->Disconnect();
             leaves = nullptr;
         }
+
+        if (kicks != nullptr) {
+            CHECK(kicks->TryKick(kicked, "Enough"));
+            kicks = nullptr;
+        }
     }
 
     const StepNote* Find(uint64 tick) const noexcept {
@@ -64,6 +69,8 @@ struct StepNotes : public NetSteppable {
     uint64 last = 0;
     uint32 produced = 0;
     NetHost* leaves = nullptr;
+    NetHost* kicks = nullptr;
+    uint32 kicked = 0;
 
 protected:
     ~StepNotes() = default;
@@ -207,6 +214,39 @@ TEST(NetHostControl_OwnedActorsJoinTheGroup) {
     games.Run(Second);
     CHECK(games.LastOf<SteppedTool>(games.client, games.Remote(tool)) == stopped);
     CHECK(games.RanTheSame<SteppedPawn>(games.pawn, Second));
+}
+
+// Pawn을 바꾸면 새 Pawn이 그 자리에서 입력을 잇고, 앞의 Pawn은 서버가 스스로 돌린다.
+TEST(NetHostControl_FollowsThePawnOfThePlayer) {
+    ControlGames games;
+    rules = &games.server.state;
+    const ObjectHandle next = SpawnReplicated<SteppedPawn>(games.server, {});
+    CHECK(games.server.Current()->With<PlayerController>(
+        ControllerAt(games.server, 0),
+        [&](PlayerController& value) noexcept { return value.Possess(next); }));
+    REQUIRE(games.RunUntil([&]() noexcept {
+        return games.LastOf<SteppedPawn>(games.client, games.Remote(next)) != 0;
+    }));
+    games.Run(5 * Second);
+    CHECK(games.RanTheSame<SteppedPawn>(next, 2 * Second));
+    const uint64 stopped = games.LastOf<SteppedPawn>(games.client, games.Remote(games.pawn));
+    games.Run(Second);
+    CHECK(games.LastOf<SteppedPawn>(games.client, games.Remote(games.pawn)) == stopped);
+}
+
+// 서버의 스텝이 그것을 조종하는 접속자를 내보내도 된다.
+TEST(NetHostControl_AStepMayRemoveItsPlayer) {
+    ControlGames games;
+    uint32 player = 0;
+    games.server.WithNetPlayer(0,
+                               [&](NetPlayer& value) noexcept { player = value.ConnectionId(); });
+    rules = &games.server.state;
+    CHECK(games.server.Current()->With<SteppedPawn>(games.pawn, [&](SteppedPawn& value) noexcept {
+        value.kicked = player;
+        value.kicks = &games.server.Host();
+    }));
+    games.ExpectClosed(NetCloseReason::Kicked);
+    games.Run(Second);
 }
 
 // 스텝 안에서 접속을 끊어도 그 스텝은 끝까지 돈다.

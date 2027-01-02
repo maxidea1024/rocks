@@ -99,6 +99,9 @@ struct NetStepContext {
 // NetStep은 입력, 자기의 Predicted 필드, tick, 움직이지 않는 월드만 읽는다. 실제 시각이나 frame의
 // 길이, 동기화하지 않은 난수를 읽으면 서버와 결과가 갈려 보정이 잦아진다.
 //
+// 세션에서 플레이어의 입력으로 돌려면 그 플레이어의 클라이언트에도 있어야 한다. Component는 복제
+// 필드나 RPC를 갖거나 생성자에서 replicated를 켠다. 아니면 서버에서 중립 입력으로만 돈다.
+//
 // 사용 예:
 //   class Hover final : public Component, public NetSteppable {
 //       void OnStart() noexcept override {

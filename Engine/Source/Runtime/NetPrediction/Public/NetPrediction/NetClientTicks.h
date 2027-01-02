@@ -129,6 +129,7 @@ private:
     NetClientTickCounts counts_;
     NetControlLayout layout_;
     uint32 layoutRevision_ = 0;
+    NetTick layoutTick_{}; // layout_을 실은 Clock의 것이다
     uint64 firstPacket_;
     uint64 base_ = 0; // 스텝 수에 더하면 tick이다. 한 바퀴 돌 수 있다
     NetTick firstTick_;

@@ -286,8 +286,9 @@ public:
     // actor를 그것을 소유한 플레이어가 조종하는 묶음에 더한다. 그러면 그 플레이어의 입력으로 Pawn과
     // 같은 스텝에서 돈다. 든 무기처럼 Pawn이 아니면서 함께 예측할 Actor에 쓴다. 서버에서 부른다.
     // 없어지거나 뺄 때까지 남고, 소유자가 바뀌면 새 소유자의 묶음으로 간다. 소유한 플레이어가
-    // 없는 동안에는 서버가 정하는 다른 Actor처럼 돈다. 이미 더했으면 아무것도 하지 않는다. 오류:
-    // 살아 있는 Actor가 아니면 NotFound, 서버의 World가 없으면 NotReady, OutOfMemory.
+    // 없는 동안에는 서버가 정하는 다른 Actor처럼 돈다. 그 플레이어에게 복제되는 Actor여야 한다.
+    // 이미 더했으면 아무것도 하지 않는다. 오류: 살아 있는 Actor가 아니면 NotFound, 서버의 World가
+    // 없으면 NotReady, OutOfMemory.
     //
     // 사용 예:
     //   weapon.SetOwner(pawn);

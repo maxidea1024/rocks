@@ -547,6 +547,7 @@ TEST(NetTickLink_TellsTheLayoutUntilItArrives) {
     for (uint32 index = 0; index < NetMaxInputMembers; ++index) {
         members[index] = {
             .slot = static_cast<uint8>(250 + index),
+            .input = static_cast<uint16>(65'535 - index),
             .object = {.object = NetObjectId(NetObjectId::MaxIndex - index, 9),
                        .part = index % 2 == 0 ? index : NetObjectReference::AddedPart + index}};
     }
@@ -620,6 +621,55 @@ TEST(NetTickLink_TellsTheLayoutUntilItArrives) {
     }
 }
 
+// 구성을 실은 Clock보다 뒤에 나간 Clock이 먼저 와도 구성을 버리지 않는다. 서버는 닿은 것으로 센다.
+TEST(NetTickLink_KeepsALayoutThatIsOvertaken) {
+    NetServerTicks server = Server();
+    NetClientTicks client = Client();
+    uint64 now = Second;
+    const auto write = [&](uint64 tick, uint32 count, usize ledger) noexcept {
+        now += 50 * Ms;
+        NetControlMember members[2];
+        members[0] = {.slot = 1, .object = {.object = NetObjectId(4, 1)}};
+        members[1] = {.slot = 2, .object = {.object = NetObjectId(5, 1)}};
+        server.SetState(NetTick(tick), false, 1.0F);
+        server.SetLayout(Span<const NetControlMember>(members, count));
+        Packet packet;
+        CHECK(!Build(
+            packet,
+            [&](NetPacketWriter& writer) noexcept {
+                return server.WriteClock(writer, now, 50 * Ms);
+            },
+            1'200, ledger));
+        CHECK(packet.frames == 1);
+        return packet;
+    };
+    const Packet older = write(100, 1, 8);
+    const Packet carrying = write(101, 2, 8);
+    const Packet again = write(102, 2, 8);
+    const Packet bare = write(103, 2, 0);
+    CHECK((carrying.itemCount == 1 && bare.itemCount == 0));
+    CHECK(ToClient(client, bare, now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 0 && client.Layout().count == 0));
+    CHECK(ToClient(client, carrying, now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 1 && client.Layout().count == 2));
+    CHECK(ToClient(client, older, now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 1 && client.Layout().count == 2));
+
+    CHECK(ToClient(client, again, now) == NetFrameOutcome::Accepted);
+    CHECK(client.LayoutRevision() == 1); // 다시 알린 같은 것이다
+
+    // 닿지 못한 동안 번호가 반 바퀴 넘게 돌았다.
+    for (uint64 change = 0; change < 200; ++change) {
+        (void)write(104 + change, 1 + static_cast<uint32>(change % 2), 8);
+    }
+
+    CHECK(ToClient(client, write(400, 1, 8), now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 2 && client.Layout().count == 1));
+    // 번호만 보면 새것으로 보이는 아주 낡은 것이다.
+    CHECK(ToClient(client, carrying, now) == NetFrameOutcome::Accepted);
+    CHECK((client.LayoutRevision() == 2 && client.Layout().count == 1));
+}
+
 TEST(NetClientTicks_RejectsABrokenLayout) {
     NetClientTicks client = Client();
     const auto give = [&](uint32 count, uint32 written, uint8 second, bool isNull) noexcept {
@@ -633,6 +683,7 @@ TEST(NetClientTicks_RejectsABrokenLayout) {
             bits.WriteBits(count, 5);
             for (uint32 index = 0; index < written; ++index) {
                 bits.WriteBits(index == 1 ? second : 7 + index, 8);
+                bits.WriteBits(0, 16);
                 WriteObjectReference(bits,
                                      isNull ? NetObjectReference{}
                                             : NetObjectReference{.object = NetObjectId(4, 1)},

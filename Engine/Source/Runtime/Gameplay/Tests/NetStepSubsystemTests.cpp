@@ -208,7 +208,8 @@ struct Driver final : public NetStepDriver {
                                   .flags = NetStepFlags::Authority,
                                   .randomSeed = 7};
         if (!group.IsNull()) {
-            auto* input = static_cast<InputMove*>(steps.ResetInput(group));
+            auto* input =
+                static_cast<InputMove*>(steps.ResetInput(group, GeneratedType<InputMove>::Id()));
             if (input != nullptr) {
                 input->forward = 10.0f;
             }
@@ -378,6 +379,35 @@ TEST(NetStep_AllowsChangesWhileStepping) {
     ClearLog();
 }
 
+// 세션이 맡은 것이 스텝에서 등록한 것은 나머지를 돌릴 때에도 다음 스텝을 기다린다.
+TEST(NetStep_StartsWhatTheSessionRegistersInTheNextStep) {
+    Fixture fixture;
+    const ObjectHandle mine = fixture.Spawn('A');
+    static ObjectHandle late;
+    late = fixture.Spawn('B', false);
+    fixture.Tick();
+    Driver driver;
+    driver.group = mine;
+    fixture.steps->SetDriver(&driver);
+    CHECK(fixture.world->With<StepActor>(mine, [](StepActor& actor) noexcept {
+        actor.onStep = [](Steps& self) noexcept {
+            self.onStep = nullptr;
+            auto& owner = static_cast<StepActor&>(self);
+            auto& steps = *owner.GetWorld().GetSubsystem<NetStepSubsystem>();
+            steps.Unregister(owner.Handle());
+            CHECK(steps.Register(owner));
+            CHECK(owner.GetWorld().With<StepActor>(
+                late, [&](StepActor& value) noexcept { return steps.Register(value); }));
+        };
+    }));
+    ClearLog();
+    fixture.Tick();
+    CHECK(LogIs("AnAxBx"));
+    fixture.Tick();
+    CHECK(LogIs("AnBpBnAxBxAcBc"));
+    fixture.steps->SetDriver(nullptr);
+}
+
 // 스텝 안에서 파괴된 것은 그 뒤로 돌지 않는다.
 TEST(NetStep_StopsWhatIsDestroyedWhileStepping) {
     Fixture fixture;
@@ -464,9 +494,12 @@ TEST(NetStep_LetsTheSessionDriveItsOwn) {
     ClearLog();
     fixture.Tick();
     CHECK((LogIs("Bx") && !driver.ran));
-    CHECK(fixture.steps->ProduceInput(mine) == nullptr);
-    CHECK(fixture.steps->ProduceInput(rest) != nullptr);
-    CHECK((fixture.steps->ResetInput({}) == nullptr && !fixture.steps->Step({}, {})));
+    const TypeId move = GeneratedType<InputMove>::Id();
+    CHECK(fixture.steps->ProduceInput(mine, move) == nullptr);
+    CHECK(fixture.steps->ProduceInput(rest, move) != nullptr);
+    CHECK(fixture.steps->ProduceInput(rest, {}) == nullptr); // 등록한 타입이 아니다
+    CHECK(fixture.steps->ResetInput(rest, {}) == nullptr);
+    CHECK((fixture.steps->ResetInput({}, move) == nullptr && !fixture.steps->Step({}, {})));
 
     // 떼면 단독 실행으로 돌아온다.
     fixture.steps->SetDriver(nullptr);

@@ -76,8 +76,12 @@ uint32 NetSchemaTable::Find(TypeId type) const noexcept {
     return FindSorted(types_.View(), type);
 }
 
+uint32 NetSchemaTable::FindInputNumber(TypeId type) const noexcept {
+    return FindSorted(inputs_.View(), type);
+}
+
 SharedPtr<const NetInputSchema> NetSchemaTable::FindInput(TypeId type) const noexcept {
-    const uint32 found = FindSorted(inputs_.View(), type);
+    const uint32 found = FindInputNumber(type);
     return found != NotFound ? inputs_[found] : SharedPtr<const NetInputSchema>{};
 }
 

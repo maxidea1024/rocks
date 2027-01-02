@@ -228,14 +228,14 @@ void* NetStepSubsystem::ResetInputOf(Entry& entry) noexcept {
     return copied ? entry.input.Data() : nullptr;
 }
 
-void* NetStepSubsystem::ResetInput(ObjectHandle object) noexcept {
+void* NetStepSubsystem::ResetInput(ObjectHandle object, TypeId type) noexcept {
     Entry* entry = Find(object);
-    return entry != nullptr ? ResetInputOf(*entry) : nullptr;
+    return entry != nullptr && entry->inputType == type ? ResetInputOf(*entry) : nullptr;
 }
 
-void* NetStepSubsystem::ProduceInput(ObjectHandle object) noexcept {
+void* NetStepSubsystem::ProduceInput(ObjectHandle object, TypeId type) noexcept {
     Entry* entry = Find(object);
-    void* input = entry != nullptr ? ResetInputOf(*entry) : nullptr;
+    void* input = entry != nullptr && entry->inputType == type ? ResetInputOf(*entry) : nullptr;
     if (input == nullptr) {
         return nullptr;
     }
@@ -247,9 +247,13 @@ void* NetStepSubsystem::ProduceInput(ObjectHandle object) noexcept {
     return produced ? input : nullptr;
 }
 
+bool NetStepSubsystem::IsDue(const Entry& entry) const noexcept {
+    return entry.ranStep != serial_ && entry.order < firstLateOrder_;
+}
+
 bool NetStepSubsystem::RunEntry(uint32 at, const NetStepContext& context) noexcept {
     Entry& entry = entries_[at];
-    if (entry.ranStep == serial_) {
+    if (!IsDue(entry)) {
         return false;
     }
 
@@ -271,14 +275,13 @@ bool NetStepSubsystem::Step(ObjectHandle object, const NetStepContext& context) 
 }
 
 void NetStepSubsystem::StepRest(const NetStepContext& context) noexcept {
-    // 도는 동안 등록된 것은 다음 스텝부터 돈다.
     const auto count = static_cast<uint32>(entries_.Size());
     const auto isMine = [&](const Entry& entry) noexcept {
-        return !entry.removed && entry.ranStep != serial_ && world_->HasActorAuthority(entry.actor);
+        return !entry.removed && IsDue(entry) && world_->HasActorAuthority(entry.actor);
     };
     for (uint32 at = 0; at < count; ++at) {
         if (isMine(entries_[at])) {
-            (void)ProduceInput(entries_[at].object);
+            (void)ProduceInput(entries_[at].object, entries_[at].inputType);
         }
     }
 
@@ -296,6 +299,7 @@ Result<void> NetStepSubsystem::RunSimulate(World&, const TickContext& context,
     auto& self = *static_cast<NetStepSubsystem*>(user);
     self.Prune();
     ++self.serial_;
+    self.firstLateOrder_ = self.nextOrder_;
     if (self.driver_ != nullptr) {
         self.driver_->RunStep(self, context);
     } else {

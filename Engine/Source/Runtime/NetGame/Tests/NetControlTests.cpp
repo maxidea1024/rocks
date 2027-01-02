@@ -26,6 +26,7 @@ namespace net_control_tests_file {
 namespace {
 
 using reflection_fixture::InputFire;
+using reflection_fixture::InputMove;
 
 constexpr double StepSeconds = 1.0 / 60.0;
 constexpr uint32 MaxLog = 64;
@@ -52,6 +53,11 @@ bool LogIs(const char* expected) noexcept {
     return same;
 }
 
+void ClearLog() noexcept {
+    logCount = 0;
+    logText[0] = '\0';
+}
+
 class ControlActor final : public Actor, public NetSteppable {
     ROCKS_NATIVE_TYPE(ControlActor, Actor, 0x5d0e7b41c29f4a83ull, 0x96a1f3d84b7c2e05ull)
 
@@ -64,25 +70,70 @@ public:
     }
 
     NetInputType InputType() const noexcept override {
-        return hasInput ? NetInputType::Of<InputFire>() : NetInputType{};
+        return !hasInput ? NetInputType{}
+               : isPlain ? NetInputType::Of<InputMove>()
+                         : NetInputType::Of<InputFire>();
+    }
+
+    // 다른 입력 타입으로 다시 등록한다.
+    void Change(bool input, bool plain) noexcept {
+        auto& steps = *GetWorld().GetSubsystem<NetStepSubsystem>();
+        steps.Unregister(Handle());
+        hasInput = input;
+        isPlain = plain;
+        CHECK(steps.Register(*this));
     }
 
     void ProduceInput(void* input) noexcept override {
         Record(tag, 'p');
-        *static_cast<InputFire*>(input) = wanted;
+        if (isPlain) {
+            static_cast<InputMove*>(input)->forward = wanted.forward;
+        } else {
+            *static_cast<InputFire*>(input) = wanted;
+        }
+
+        if (changesWhileProducing) {
+            changesWhileProducing = false;
+            Change(true, !isPlain);
+        }
     }
 
     void NetStep(const NetStepContext& context) noexcept override {
         Record(tag, 'n');
         last = context;
-        used = hasInput ? context.Input<InputFire>() : InputFire{};
+        used = hasInput && !isPlain ? context.Input<InputFire>() : InputFire{};
+        if (hasInput && isPlain) {
+            used.forward = context.Input<InputMove>().forward;
+        }
     }
 
     char tag = '?';
     bool hasInput = true;
+    bool isPlain = false; // InputFire 대신 InputMove다
+    bool changesWhileProducing = false;
     InputFire wanted{};
     InputFire used{};
     NetStepContext last;
+};
+
+// 복제하지 않는 Component다.
+class ControlPart final : public Component, public NetSteppable {
+    ROCKS_NATIVE_TYPE(ControlPart, Component, 0x7be2094f6d51ac38ull, 0xc4f7816a3e0d952bull)
+
+public:
+    explicit ControlPart(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    void OnStart() noexcept override {
+        CHECK(GetWorld().GetSubsystem<NetStepSubsystem>()->Register(*this));
+    }
+
+    void NetStep(const NetStepContext& context) noexcept override {
+        Record('+', 'n');
+        seed = context.randomSeed;
+    }
+
+    uint64 seed = 0;
 };
 
 // 번호가 객체의 자리 + 1이다. hidden은 아직 번호가 없거나 이쪽에 없는 것이다.
@@ -108,6 +159,7 @@ public:
                                   TypeId expected) noexcept override {
         // 구성원을 찾을 때에는 타입을 묻지 않는다.
         if (fails && expected != TypeId{} && !reference.IsNull()) {
+            partial->forward = 9.0f; // 앞의 필드는 이미 채웠다
             return Result<ObjectHandle>::Failure(ErrorCode::Busy);
         }
 
@@ -133,6 +185,7 @@ public:
     uint32 count = 0;
     ObjectHandle hidden;
     bool fails = false;
+    InputFire* partial = nullptr;
 };
 
 // 표와 입력이 타입을 쥐므로 그것들보다 나중에 등록을 푼다.
@@ -156,7 +209,7 @@ struct Types {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
-    TypeRegistrationToken tokens[7];
+    TypeRegistrationToken tokens[8];
     uint32 tokenCount = 0;
 };
 
@@ -172,11 +225,17 @@ struct Fixture final : public Types, public NetStepDriver {
         Keep(GeneratedType<reflection_fixture::InputMove>::Register(types));
         Keep(GeneratedType<InputFire>::Register(types));
         Keep(RegisterNativeClass<ControlActor>(types));
+        Keep(RegisterNativeClass<ControlPart>(types));
         auto lease = types.AcquireValueType(GeneratedType<InputFire>::Id(), TypeKind::Struct);
         ROCKS_ASSERT(lease);
         auto schema = NetInputSchema::TryMake(lease.Value());
         ROCKS_ASSERT(schema);
-        const SharedPtr<const NetInputSchema> inputs[] = {Move(schema.Value())};
+        auto plainLease = types.AcquireValueType(GeneratedType<InputMove>::Id(), TypeKind::Struct);
+        ROCKS_ASSERT(plainLease);
+        auto plain = NetInputSchema::TryMake(plainLease.Value());
+        ROCKS_ASSERT(plain);
+        const SharedPtr<const NetInputSchema> inputs[] = {Move(schema.Value()),
+                                                          Move(plain.Value())};
         auto table =
             NetSchemaTable::TryMake({}, Span<const SharedPtr<const NetInputSchema>>(inputs));
         ROCKS_ASSERT(table);
@@ -220,6 +279,11 @@ struct Fixture final : public Types, public NetStepDriver {
             value.wanted.jump = jump;
             value.wanted.target = WeakObjectRef<reflection_fixture::ReplicatedModel>(target);
         }));
+    }
+
+    void Change(ObjectHandle actor, bool hasInput, bool isPlain) noexcept {
+        CHECK(world->With<ControlActor>(
+            actor, [&](ControlActor& value) noexcept { value.Change(hasInput, isPlain); }));
     }
 
     // 마지막 스텝이 쓴 것이다.
@@ -272,6 +336,11 @@ struct Fixture final : public Types, public NetStepDriver {
         const NetStepContext step{.tick = tick, .deltaSeconds = 0.5f};
         if (isServer) {
             server.Sync(stepping, serverActors, schemas, queue);
+            if (!changesAfterSync.IsNull()) {
+                Change(changesAfterSync, true, true);
+                changesAfterSync = {};
+            }
+
             queue.Run(NetTick(tick), {.references = &numbers});
             server.Run(stepping, queue.Group(), step, numbers);
         } else {
@@ -293,6 +362,7 @@ struct Fixture final : public Types, public NetStepDriver {
     uint64 tick = 100;
     uint8 bytes[2'048]{};
     bool isServer = false;
+    ObjectHandle changesAfterSync;
 };
 
 } // namespace
@@ -403,8 +473,11 @@ TEST(NetControl_SkipsWhatTheClientDoesNotHaveYet) {
 
     NetControlLayout layout;
     for (const ObjectHandle actor : {first, second, third}) {
-        layout.members[layout.count] = {.slot = static_cast<uint8>(layout.count * 7),
-                                        .object = Numbers::Of(actor)};
+        layout.members[layout.count] = {
+            .slot = static_cast<uint8>(layout.count * 7),
+            .input = static_cast<uint16>(
+                fixture.schemas.FindInputNumber(GeneratedType<InputFire>::Id()) + 1),
+            .object = Numbers::Of(actor)};
         ++layout.count;
     }
 
@@ -484,6 +557,9 @@ TEST(NetControl_RunsIdleWhenAnInputCannotBeRead) {
     fixture.StepClient(layout);
     REQUIRE(fixture.sent.View().Size() == 1);
     CHECK(fixture.Used(actor).fire.number == 5);
+    fixture.numbers.partial =
+        static_cast<InputFire*>(fixture.steps->ResetInput(actor, GeneratedType<InputFire>::Id()));
+    REQUIRE(fixture.numbers.partial != nullptr);
     fixture.numbers.fails = true;
     fixture.StepServer(Span<const ObjectHandle>(actors), &fixture.sent);
     CHECK((fixture.Used(actor).forward == 0.0f && !fixture.Used(actor).jump));
@@ -491,6 +567,104 @@ TEST(NetControl_RunsIdleWhenAnInputCannotBeRead) {
            !fixture.Last(actor).Has(NetStepFlags::InputReal)));
     fixture.StepClient(layout);
     CHECK((fixture.Used(actor).fire.number == -1 && fixture.Used(actor).forward == 0.0f));
+}
+
+// 클라이언트가 찾을 수 없는 Component는 알리지 않고 서버에서만 돈다.
+TEST(NetControl_DoesNotTellAPartWithoutANumber) {
+    Fixture fixture;
+    const ObjectHandle actor = fixture.Spawn('A');
+    auto part = fixture.world->AddComponent<ControlPart>(actor);
+    REQUIRE(part);
+    fixture.numbers.hidden = part.Value();
+    const ObjectHandle actors[] = {actor};
+    fixture.StepServer(Span<const ObjectHandle>(actors), nullptr);
+    ClearLog();
+    fixture.StepServer(Span<const ObjectHandle>(actors), nullptr);
+    CHECK((logCount == 2 && fixture.Describe().count == 1 && fixture.Describe().count == 1));
+    const auto seed = fixture.world->With<ControlPart>(
+        part.Value(), [](ControlPart& value) noexcept { return value.seed; });
+    REQUIRE(seed);
+    CHECK((seed.Value() != 0 && seed.Value() != fixture.Last(actor).randomSeed));
+}
+
+// 입력 타입을 바꿔 다시 등록하면 자리를 새로 받는다. 한쪽만 바꾼 동안에는 그 입력을 싣지 않는다.
+TEST(NetControl_GivesANewSlotWhenTheInputTypeChanges) {
+    Fixture fixture;
+    const ObjectHandle actor = fixture.Spawn('A');
+    const ObjectHandle other = fixture.Spawn('B');
+    const ObjectHandle actors[] = {actor, other};
+    const Span<const ObjectHandle> all(actors);
+    fixture.StepServer(all, nullptr);
+    fixture.StepServer(all, nullptr);
+    fixture.Want(actor, 1.0f, true);
+    fixture.Want(other, -1.0f);
+    const NetControlLayout before = fixture.Describe();
+    REQUIRE(before.count == 2);
+    fixture.StepClient(before);
+    CHECK((fixture.sent.View().Size() == 2 && fixture.Used(actor).jump));
+
+    // 서버가 알린 구성과 다른 동안에는 돌지 않는다.
+    fixture.Change(actor, true, true);
+    ClearLog();
+    fixture.StepClient(before);
+    CHECK((LogIs("BpBn") && fixture.sent.View().Size() == 1));
+    fixture.StepServer(all, &fixture.sent);
+    CHECK(LogIs("AnBn"));
+    CHECK((fixture.Used(actor).forward == 0.0f && fixture.Used(other).forward == -1.0f));
+    const NetControlLayout plain = fixture.Describe();
+    REQUIRE(plain.count == 2);
+    CHECK((plain.members[0].slot != before.members[0].slot &&
+           plain.members[0].input != before.members[0].input &&
+           plain.members[0].object == before.members[0].object));
+    CHECK(plain.members[1] == before.members[1]);
+    CHECK(fixture.queue.Group().Count() == 2); // 옛 자리는 비웠다
+    fixture.StepClient(plain);
+    CHECK((LogIs("ApBpAnBn") && fixture.sent.View().Size() == 2));
+    fixture.StepServer(all, &fixture.sent);
+    CHECK(
+        (fixture.Used(actor).forward == 1.0f && fixture.Last(actor).Has(NetStepFlags::InputReal)));
+
+    // 입력이 없던 것이 입력을 갖게 돼도 같다.
+    fixture.Change(actor, false, false);
+    fixture.StepServer(all, nullptr);
+    const NetControlLayout silent = fixture.Describe();
+    REQUIRE(silent.count == 2);
+    CHECK((silent.members[0].input == 0 && silent.members[0].slot != plain.members[0].slot));
+    fixture.Change(actor, true, false);
+    fixture.StepServer(all, nullptr);
+    const NetControlLayout again = fixture.Describe();
+    REQUIRE(again.count == 2);
+    CHECK(again.members[0].input == before.members[0].input);
+    CHECK(!fixture.Last(actor).Has(NetStepFlags::InputReal));
+}
+
+// 구성을 맞춘 뒤에 게임 코드가 타입을 바꿔도 옛 모양으로 쓰지 않는다.
+TEST(NetControl_RunsIdleWhenTheInputTypeChangesAfterTheSync) {
+    Fixture fixture;
+    const ObjectHandle actor = fixture.Spawn('A');
+    const ObjectHandle actors[] = {actor};
+    const Span<const ObjectHandle> all(actors);
+    fixture.StepServer(all, nullptr);
+    fixture.StepServer(all, nullptr);
+    fixture.Want(actor, 1.0f);
+    fixture.StepClient(fixture.Describe());
+    fixture.changesAfterSync = actor;
+    ClearLog();
+    fixture.StepServer(all, &fixture.sent);
+    CHECK(LogIs("")); // 이 스텝에 등록한 것은 다음 스텝부터 돈다
+    fixture.StepServer(all, nullptr);
+    CHECK((LogIs("An") && fixture.Used(actor).forward == 0.0f));
+
+    CHECK(fixture.world->With<ControlActor>(
+        actor, [](ControlActor& value) noexcept { value.changesWhileProducing = true; }));
+    const NetControlLayout layout = fixture.Describe();
+    fixture.StepClient(layout);
+    CHECK(LogIs("Ap"));
+    fixture.StepClient(layout);
+    CHECK(LogIs(""));
+    fixture.StepServer(all, nullptr);
+    fixture.StepClient(fixture.Describe());
+    CHECK(LogIs("AnApAn"));
 }
 
 } // namespace net_control_tests_file
