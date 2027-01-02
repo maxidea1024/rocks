@@ -187,7 +187,7 @@ public:
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
 | SC1 | `ShapedLabelPool` 떼기, `screenDrawing` 자리, `PlayerScreenDrawer`와 `ShowPlayerScreens`, 호스트 둘 | 디버그 글자 시험이 그대로 통과 |
-| SC2 | 플러그인, 소스와 Subsystem, 좌표와 시점, 글자·선·사각형·다각형·텍스처·머티리얼·brush, 자르기와 변환 | 10장 시험, Sandbox 장면의 화면 확인 |
+| SC2 | 플러그인, 소스와 Subsystem, 좌표와 시점, 글자·선·사각형·다각형·텍스처·머티리얼·brush, 자르기와 변환 | 10장 시험, `Sandbox --hud --screen-canvas` 화면 확인(그림은 `--sky hdri`로 TestContent 쿠킹을 쓸 때 보인다) |
 | SC3 | 그림을 입힌 삼각형, 섞는 방법, Prebaked 글꼴 | 네 backend의 픽셀 검사 |
 | SC4 | 눌림 영역, `ScreenHitTarget` | 입력 시험(마우스, 두 손가락, 겹침) |
 | SC5 | render target에 그리기 | 7장의 세부 설계 뒤 |
