@@ -21,6 +21,7 @@
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorFramework/Style/BasicShapes.h>
+#include <EditorViewport/EditorViewportSnap.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelEditor/PlacementUserSettings.generated.h>
 #include <Localization/Loc.h>
@@ -196,7 +197,9 @@ Vec3d PlacementMenus::PlacementLocation() const noexcept {
 
     // 지금 viewport가 없으면(패널이 닫혔다) 원점이다(37.7절 10·11 — viewport 전과 같다).
     const Optional<EditorViewportCamera> camera = viewports_->CurrentCamera();
-    return camera.HasValue() ? LevelViewportPlacementLocation(camera.Value()) : Vec3d::Zero();
+    return camera.HasValue() ? SnapToGrid(LevelViewportPlacementLocation(camera.Value()),
+                                          viewports_->CurrentLocationGrid())
+                             : Vec3d::Zero();
 }
 
 CommandResult PlacementMenus::PlaceNamed(Allocator& allocator,

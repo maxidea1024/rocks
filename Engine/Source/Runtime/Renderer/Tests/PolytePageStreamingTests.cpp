@@ -110,6 +110,7 @@ TEST(PolyteStreaming_InstallsTheRootPagesTogether) {
     const uint32 row = streaming.RowOf(7);
     REQUIRE(row != NoPolyteMesh);
     CHECK(streaming.RowOf(6) == NoPolyteMesh && streaming.RowOf(900) == NoPolyteMesh);
+    CHECK(streaming.WaitingRootMeshes() == 1);
 
     // 루트 page 둘만 들어갈 자리면 하나도 올리지 않는다.
     streaming.SetCapacity(0, 0);
@@ -117,6 +118,8 @@ TEST(PolyteStreaming_InstallsTheRootPagesTogether) {
     REQUIRE(streaming.Update());
     CHECK(!streaming.IsReady(row) && streaming.Uploads().IsEmpty());
     CHECK(streaming.Stats().rootPages == 0 && source.reads == 0);
+    // 자리가 없는 메시는 기다리는 것으로 세지 않는다.
+    CHECK(streaming.WaitingRootMeshes() == 0);
     gpu.Upload(streaming);
     CHECK(gpu.rows[row].y == 0);
 

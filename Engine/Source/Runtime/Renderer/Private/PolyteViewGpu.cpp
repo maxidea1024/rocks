@@ -98,7 +98,7 @@ void PolyteViewGpu::BeginFrame(const SceneGpuFrame& frame,
     frame_ = frame.number;
     countedView_ = views_ > 0 ? (countedView_ + 1) % views_ : 0;
     views_ = 0;
-    culling_.Collect(frame.device, settings);
+    culling_.Collect(frame.device, tessellation_.FittingSettings(settings));
     culling_.Request(frame.device, frame.handles, frame.retired);
 }
 
@@ -232,7 +232,7 @@ Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSe
             const auto displaced = tessellation_.AddTessellation(
                 frame, settings,
                 PolyteTessellateInputs{material, Span<const PolyteCullView>(&view, 1),
-                                       inputs.displaced, false});
+                                       inputs.displaced, false, culling_.Dicing().Scale()});
             if (!displaced) {
                 return Result<void>::Failure(displaced.Error());
             }

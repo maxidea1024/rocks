@@ -21,15 +21,14 @@ jobs:
       # Every configuration runs the whole meta check, which takes about 100 minutes on the 3 or 4 core runners. Debug, ASan and Release in one
       # job would pass the 6 hour job limit, so the asan and release suites are their own jobs. The editor suite (Windows only) is its own job
       # too: the Rocks Strata build takes about 50 minutes and its self-test draws thousands of frames on the software device (WARP), about an
-      # hour on 20 hardware threads and several hours on a runner. The modular suite (Windows only) holds the commandlet and the Modular targets: with
-      # the editor module tests the main suite already takes about 4 hours there. macOS has few runners and no editor tests, so it keeps them in
-      # main. The main suite holds everything else.
+      # hour on 20 hardware threads and several hours on a runner. The modular suite builds and tests the Modular targets. On Windows it also holds
+      # the commandlet, because the editor module tests already bring the main suite to about 4 hours there. macOS has no editor tests and keeps the
+      # commandlet in main: Foundation, the commandlet and EngineModular in one macOS job passed the 6 hour limit. The main suite holds everything
+      # else.
       matrix:
         leg: [windows, macos]
         suite: [main, modular, asan, release, editor]
         exclude:
-          - leg: macos
-            suite: modular
           - leg: macos
             suite: editor
         include:
@@ -94,7 +93,7 @@ jobs:
       # Shader tools: Rocks Strata compiles its shaders when it starts, and the commandlet tests cook the engine shader libraries. On Windows the compile worker opens all four together, also when the only
       # format is D3D12.
       - name: Download the shader tools (Windows)
-        if: matrix.suite == 'editor' || matrix.suite == 'modular'
+        if: matrix.leg == 'windows' && (matrix.suite == 'editor' || matrix.suite == 'modular')
         run: |
           foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools', 'D3DCompiler') {
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
@@ -173,7 +172,7 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.leg == 'windows' && matrix.suite == 'main' }}
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EditorTests /p:NativeOutput=out/ci-editor /v:minimal
       - name: Build and test headless commandlet
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (matrix.suite == 'modular' || matrix.leg == 'macos' && matrix.suite == 'main') }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (matrix.leg == 'windows' && matrix.suite == 'modular' || matrix.leg == 'macos' && matrix.suite == 'main') }}
         run: |
           dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Commandlet /p:NativeOutput=out/ci-commandlet /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -184,11 +183,11 @@ jobs:
       # libraries without missing exports, and the tests and the native crash and Launch harness run through the Modular entry
       # (Docs/Design/ModuleLoader section 3.14). The Launch companion targets build next to the output (out/ci-modular-<target>).
       - name: Test FoundationTests as Modular
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (matrix.suite == 'modular' || matrix.leg == 'macos' && matrix.suite == 'main') }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'modular' }}
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=FoundationModular /p:NativeOutput=out/ci-modular /v:minimal
       # Engine layer Modular linking (BS8e): the engine modules link as shared libraries (engine plugin tests excluded until ModuleLoader ML5).
       - name: Test EngineTests as Modular
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (matrix.suite == 'modular' || matrix.leg == 'macos' && matrix.suite == 'main') }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'modular' }}
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineModular /p:NativeOutput=out/ci-engine-modular /v:minimal
       # C++ uses clang-format 21.1.6 installed above; C# uses dotnet format of the SDK pinned by global.json (Build/Format/Rocks.Format.slnx).
       - name: Verify C++ and C# formatting

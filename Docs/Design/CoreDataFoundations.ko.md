@@ -129,6 +129,7 @@ double Floor(double x) noexcept;  double Trunc(double x) noexcept;  double Round
 double Exp2(double x) noexcept;   double Log2(double x) noexcept;
 double Pow(double base, double exponent) noexcept;   // base ≥ 0만(음수·−Inf는 고정 NaN). Pow(x, ±0) = Pow(1, y) = 1(NaN 입력 포함), Pow(±0, y<0) = +Inf, Pow(+Inf, y>0) = +Inf
 double SinPi(double x) noexcept;  double CosPi(double x) noexcept;   // sin(πx)·cos(πx)
+SinCos SinCosPi(double x) noexcept;   // 둘을 한 번에. 따로 부른 것과 bit까지 같다
 double Cos(double x) noexcept;    // 라디안(2026-11-27 — 커브 쿠킹 평가 CurveData D22)
 double Atan(double x) noexcept;   // 라디안, [−π/2, π/2](같은 날 — 같은 이유)
 double Atan2(double y, double x) noexcept;   // 라디안, [−π, π](2026-12-12 — 텍스처 위도·경도 Cube 변환, Renderer 28.10절)

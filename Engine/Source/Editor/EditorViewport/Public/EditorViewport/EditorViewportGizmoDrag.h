@@ -70,6 +70,12 @@ public:
     EditorViewportGizmoDelta Update(const Vec2d& pixel,
                                     const EditorViewportSnap& snap = {}) noexcept;
 
+    // 쓰는 쪽이 장면에 맞춰 바꾼 이번 걸음의 이동(cm — 표면·Actor 스냅)이다. Info의 값만 바뀐다.
+    // 다음 Update는 이것을 잊는다.
+    void ShowTranslation(const Vec3d& translation) noexcept {
+        shownTranslation_ = translation;
+    }
+
     // 끌기를 끝낸다(상태를 지운다).
     void End() noexcept;
 
@@ -124,6 +130,8 @@ private:
     bool wasSnapped_ = false;
     // 크기: 끌 화면 방향(단위, 화면 y 아래)이다.
     Vec2d scaleDirection_{};
+    // ShowTranslation이 준 값이다.
+    Optional<Vec3d> shownTranslation_;
     // 앞 걸음 결과다(맞힘 실패 걸음이 둔다).
     EditorViewportGizmoDelta last_{};
 };

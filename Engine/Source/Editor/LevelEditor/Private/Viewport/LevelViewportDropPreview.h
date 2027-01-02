@@ -125,17 +125,19 @@ private:
 
     // 지금 따라가는 항목이 drag의 것과 같은지다.
     bool IsSameDrag(const AssetDragOperation& drag) const noexcept;
-    // 미리보기를 location에 둔다(없으면 만든다). 실패는 Warning이고 만든 것을 모두 지운다.
+    // 미리보기를 location을 스냅한 자리에 둔다(없으면 만든다). 실패는 Warning이고 만든 것을 모두
+    // 지운다.
     void Place(const Vec3d& location) noexcept;
-    Result<void> Create(const OutlinerEditTarget& target, const Vec3d& location) noexcept;
+    Result<void> Create(const OutlinerEditTarget& target, const LevelDropPlace& place) noexcept;
     // item의 Actor 하나를 만들어 entities_에 더한다.
     Result<void> CreateOne(const OutlinerEditTarget& target, const Item& item,
-                           const Vec3d& location) noexcept;
-    Result<void> MoveActors(World& world, const Vec3d& location) noexcept;
+                           const LevelDropPlace& place) noexcept;
+    Result<void> MoveActors(World& world, const LevelDropPlace& place) noexcept;
     void Destroy() noexcept;
 
     Allocator& allocator_;
     LevelViewportAssetDropArgs args_;
+    LevelViewportSceneSnap sceneSnap_;
     Array<Item> items_;
     // 만든 Actor다. hot reload가 Actor를 다시 만들면 handle은 바뀌고 Entity ID는 남는다.
     Array<Guid> entities_;

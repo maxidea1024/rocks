@@ -65,6 +65,7 @@ bool DeferredIsOrthographicView() {
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Lighting/ScreenIndirectDiffuse.rsh"
+#include "/Engine/Private/Lighting/CaptureFaceSurface.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
@@ -172,7 +173,7 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
     lit.normal = gbuffer.normal;
     lit.cameraVector = cameraVector;
     lit.svPosition = svPosition;
-    const SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
+    SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
     lit.shading = MakeShadingParameters(surface);
     lit.shading.objectShadowReceiver =
         GBufferSelfShadowOnly(gbuffer.perObjectData) ? ObjectShadowReceiverSelf : ObjectShadowReceiverInset;
@@ -193,6 +194,10 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
 #if TOON_SHADING
     ApplyToonSurface(lit.shading, surface);
 #endif
+    if (IsCaptureFaceView()) {
+        ApplyCaptureFaceSurface(lit.shading);
+        surface.roughness = 1.0;
+    }
 
     // 그림자 없는 광원은 화면 AO를 곱한다(UE SurfaceShadow 시작값 — 30.4절 개정 121).
     const float screenAo = DeferredScreenAmbientOcclusion(pixel.xy);

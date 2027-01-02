@@ -119,6 +119,11 @@ Optional<EditorViewportCamera> LevelViewportTracker::CurrentCamera() const noexc
     return Optional<EditorViewportCamera>(panel->Viewport().Navigation().Camera());
 }
 
+double LevelViewportTracker::CurrentLocationGrid() const noexcept {
+    const LevelViewportPanel* panel = Current();
+    return panel != nullptr ? panel->LocationGrid() : 0.0;
+}
+
 bool LevelViewportTracker::ProcessForwardedKey(const ui::KeyChord& chord,
                                                bool repeat) const noexcept {
     LevelViewportPanel* panel = Current();

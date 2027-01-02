@@ -11,13 +11,14 @@
 // 아무것도 하지 않는 물리 장면이다(Physics PhysicsWorldTests의 접점 규칙·중력 넘기기 시험, Plume
 // CollisionQuery 포트 시험 — Docs/Design/Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md
 // 9.22.8절). body를 만들지 않고, line 질의는 기록하고 정한 답을 준다. World::SetPhysicsScene으로
-// 꽂는다(World Initialized 상태 — 장면은 뗄 때까지 산다).
+// 꽂는다(World Initialized 상태 — 장면은 뗄 때까지 산다). line 질의에 답해야 하는 시험은 이것을
+// 잇는다.
 namespace rocks::world_physics_test {
 
 // 프로젝트 기본 중력이다(World 기본 −980과 구별한다).
 inline constexpr double NullPhysicsSceneDefaultGravityZ = -490.0;
 
-class NullPhysicsScene final : public PhysicsScene {
+class NullPhysicsScene : public PhysicsScene {
 public:
     PhysicsSceneStats Stats() const noexcept override {
         return {};
