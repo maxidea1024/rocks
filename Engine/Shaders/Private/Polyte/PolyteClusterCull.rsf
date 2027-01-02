@@ -42,8 +42,9 @@ uint EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
 }
 
 #if POLYTE_VIRTUAL_SHADOWS
-// cluster가 겹치는 페이지 pages(양 끝을 포함한다)를 창으로 나눠, 그릴 페이지가 있는 창마다 항목 하나를 낸다.
-void EmitPolyteWindows(PolyteItem item, uint4 pages, uint2 counts) {
+// cluster가 겹치는 페이지 pages(양 끝을 포함한다)를 창으로 나눠, 그릴 페이지가 있는 창마다 항목 하나를 낸다. hardware는
+// 래스터 방식이고 모든 창이 같다(Docs/Design/VirtualShadows 12.1절).
+void EmitPolyteWindows(PolyteItem item, bool hardware, uint4 pages, uint2 counts) {
     const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
     const bool toStatic = VirtualShadowDrawsStaticLayer(item.row, shadow.data);
     const uint uncached = VirtualShadowUncachedOf(toStatic);
@@ -71,7 +72,7 @@ void EmitPolyteWindows(PolyteItem item, uint4 pages, uint2 counts) {
                 window.mip = shadow.mip;
                 window.map = shadow.map;
                 const uint capacity = PolyteCull.polyteCapacity.z;
-                const uint place = EmitPolyteCluster(item, true, counts);
+                const uint place = EmitPolyteCluster(item, hardware, counts);
                 if (place < capacity) {
                     polyteVisible.Store2((PolyteWindowStart(capacity) + place * PolyteWindowWords) * 4u,
                                          EncodePolyteWindow(window));
@@ -180,13 +181,14 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
 
             if (box.visible && !box.occluded) {
                 const uint2 counts = polytePages.Load2(header + PolyteClusterVertexWord * 4u);
-#if POLYTE_VIRTUAL_SHADOWS
-                EmitPolyteWindows(item, box.pages, counts);
-#else
                 // 붙임이나 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
                 const float edge = largestAxis * bend.maxStretch *
                                    (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;
-                EmitPolyteCluster(item, box.crossesNear || projected < edge, counts);
+                const bool hardware = box.crossesNear || projected < edge;
+#if POLYTE_VIRTUAL_SHADOWS
+                EmitPolyteWindows(item, hardware, box.pages, counts);
+#else
+                EmitPolyteCluster(item, hardware, counts);
 #endif
             } else if (box.deferred) {
                 PushPolyteClusters(item, 1u, true);
