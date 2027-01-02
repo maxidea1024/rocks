@@ -41,9 +41,18 @@ Result<void> SuggestSiblingAssetPath(EditorAssetSession& session, AssetId source
     const ProjectLayout& layout = session.Layout();
     const bool editable = IsEditableContentMount(layout, layout.MountOf(beside.Value()));
     Result<void> built = folder.TryAssign(editable ? beside.Value().Directory() : GameMount);
+    StringView stem = name.stem;
+    if (stem.IsEmpty()) {
+        stem = beside.Value().Name();
+        // 앞부분이 이름의 전부면 남긴다.
+        const usize removed = name.removedPrefix.ByteCount();
+        if (stem.StartsWith(name.removedPrefix) && stem.ByteCount() > removed) {
+            stem = stem.SliceBytes(removed, stem.ByteCount() - removed);
+        }
+    }
+
     String wanted(allocator);
-    const StringView parts[] = {
-        folder.View(), "/", name.stem.IsEmpty() ? beside.Value().Name() : name.stem, name.suffix};
+    const StringView parts[] = {folder.View(), "/", name.prefix, stem, name.suffix};
     for (const StringView part : parts) {
         if (built) {
             built = wanted.TryAppend(part);

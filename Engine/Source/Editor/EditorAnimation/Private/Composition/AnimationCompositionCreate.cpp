@@ -7,6 +7,7 @@
 #include "../AnimationClipFacts.h"
 #include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
+#include "../SourceAssetCreate.h"
 #include "AnimationCompositionIssueTexts.h"
 
 #include <Animation/AnimationClip.generated.h>
@@ -17,19 +18,11 @@
 #include <AnimationTools/ChildAnimationCompositionTag.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
-#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
-#include <EditorBackend/AssetEditing/SiblingAssetPath.h>
-#include <EditorFramework/Shell/AssetBrowsingToken.h>
-#include <EditorFramework/Shell/AssetInlineCreateArgs.h>
-#include <EditorFramework/Shell/ShellAssetBrowsing.h>
-#include <EditorFramework/Shell/ShellExtensions.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 
@@ -186,105 +179,18 @@ SkeletonAssetKind ChildKind(ObjectHandle parent) noexcept {
             })};
 }
 
-// 에셋 하나에서 컴포지션을 만드는 방법이다.
-struct SourceKind {
-    Result<AssetId> (*create)(const SkeletonAssetCreateServices& services,
-                              const AssetCreateArgs& args, AssetId source) noexcept = nullptr;
-    StringView suffix{};
-};
-
-// 이름을 짓는 동안 기억하는 것이다.
-struct SourceNaming {
-    SkeletonAssetCreateServices services;
-    SourceKind kind;
-    AssetId source;
-};
-
-// Asset Browser에서 source로 만들 컴포지션의 이름을 짓게 한다.
-Result<void> BeginNaming(const SkeletonAssetCreateServices& services, ShellAssetBrowsing& browsing,
-                         const SourceKind& kind, AssetId source, StringView folder, StringView name,
-                         AssetBrowsingToken& pending) noexcept {
-    auto asked =
-        SharedPtr<SourceNaming>::TryMake(services.allocator, SourceNaming{services, kind, source});
-    if (!asked) {
-        return Result<void>::Failure(asked.Error());
-    }
-
-    auto begun =
-        browsing.BeginCreate({.folder = folder,
-                              .name = name,
-                              .type = ObjectTypeIdOf<AnimationComposition>(),
-                              .create = AssetCreator::CreateLambda(
-                                  [kept = asked.Value()](const AssetCreateArgs& args) noexcept {
-                                      return kept->kind.create(kept->services, args, kept->source);
-                                  })});
-    if (!begun) {
-        return Result<void>::Failure(begun.Error());
-    }
-
-    pending = Move(begun.Value());
-    return Result<void>::Success();
+SourceAssetKind ClipSource() noexcept {
+    return {.type = ObjectTypeIdOf<AnimationComposition>(),
+            .name = {.suffix = NameSuffix},
+            .failed = CreateFailedText,
+            .create = &CreateAnimationCompositionFromClip};
 }
 
-EditorAssetSession* FindSession(const SkeletonAssetCreateServices& services) noexcept {
-    EditorAssetSession* const session = services.extensions.AssetSession();
-    return session != nullptr && session->IsOpen() ? session : nullptr;
-}
-
-// sources마다 하나씩 만든다.
-void CreateFromSources(const SkeletonAssetCreateServices& services, const SourceKind& kind,
-                       Span<const AssetId> sources, ShellAssetBrowsing* browsing) noexcept {
-    const SharedPtr<AssetBrowsingToken> pending = services.pending.Lock();
-    if (!pending) {
-        // 등록이 끝난 뒤에 남은 메뉴가 불렀다.
-        Log::Warning(LogEditorAnimation,
-                     "Animation compositions are not created because their editor has ended");
-        return;
-    }
-
-    EditorAssetSession* const session = FindSession(services);
-    if (session == nullptr) {
-        Log::Error(LogEditorAnimation,
-                   "Animation compositions could not be created without an open editor asset "
-                   "session");
-        NotifySkeletonAssetCreateFailed(services, CreateFailedText, ErrorCode::NotReady, {});
-        return;
-    }
-
-    Array<AssetId> made(services.allocator);
-    String folder(services.allocator);
-    String name(services.allocator);
-    for (const AssetId source : sources) {
-        auto done =
-            SuggestSiblingAssetPath(*session, source, {.suffix = kind.suffix}, folder, name);
-        if (done && sources.Size() == 1 && browsing != nullptr) {
-            done = BeginNaming(services, *browsing, kind, source, folder.View(), name.View(),
-                               *pending);
-        } else if (done) {
-            done = folder.TryAppend("/");
-            if (done) {
-                done = folder.TryAppend(name.View());
-            }
-
-            // 만들기의 실패는 만드는 쪽이 알린다.
-            const auto created = done ? kind.create(services, {.path = folder.View()}, source)
-                                      : Result<AssetId>::Failure(done.Error());
-            if (created) {
-                (void)made.TryPushBack(created.Value());
-            }
-        }
-
-        if (!done) {
-            Log::Error(LogEditorAnimation,
-                       "An animation composition of the asset {Asset} could not be named ({Error})",
-                       source, ErrorCodeName(done.Error()));
-            NotifySkeletonAssetCreateFailed(services, CreateFailedText, done.Error(), {});
-        }
-    }
-
-    if (!made.IsEmpty() && browsing != nullptr) {
-        (void)browsing->ShowAssets(made.View());
-    }
+SourceAssetKind ParentSource() noexcept {
+    return {.type = ObjectTypeIdOf<AnimationComposition>(),
+            .name = {.suffix = ChildSuffix},
+            .failed = CreateFailedText,
+            .create = &CreateChildAnimationComposition};
 }
 
 } // namespace animation_composition_create
@@ -307,7 +213,7 @@ Result<AssetId> CreateAnimationCompositionFromClip(const SkeletonAssetCreateServ
                                                    const AssetCreateArgs& args,
                                                    AssetId clip) noexcept {
     using namespace animation_composition_create;
-    EditorAssetSession* const session = FindSession(services);
+    EditorAssetSession* const session = FindOpenAssetSession(services);
     FirstClip first;
     Text reason;
     const auto skeleton = session != nullptr
@@ -327,17 +233,14 @@ Result<AssetId> CreateAnimationCompositionFromClip(const SkeletonAssetCreateServ
 void CreateAnimationCompositionsFromClips(const SkeletonAssetCreateServices& services,
                                           Span<const AssetId> clips,
                                           ShellAssetBrowsing* browsing) noexcept {
-    using namespace animation_composition_create;
-    CreateFromSources(services,
-                      {.create = &CreateAnimationCompositionFromClip, .suffix = NameSuffix}, clips,
-                      browsing);
+    CreateAssetsFromSources(services, animation_composition_create::ClipSource(), clips, browsing);
 }
 
 Result<AssetId> CreateChildAnimationComposition(const SkeletonAssetCreateServices& services,
                                                 const AssetCreateArgs& args,
                                                 AssetId parent) noexcept {
     using namespace animation_composition_create;
-    EditorAssetSession* const session = FindSession(services);
+    EditorAssetSession* const session = FindOpenAssetSession(services);
     ObjectHandle opened;
     Text reason;
     const auto skeleton = session != nullptr
@@ -357,14 +260,13 @@ Result<AssetId> CreateChildAnimationComposition(const SkeletonAssetCreateService
 void CreateChildAnimationCompositions(const SkeletonAssetCreateServices& services,
                                       Span<const AssetId> parents,
                                       ShellAssetBrowsing* browsing) noexcept {
-    using namespace animation_composition_create;
-    CreateFromSources(services, {.create = &CreateChildAnimationComposition, .suffix = ChildSuffix},
-                      parents, browsing);
+    CreateAssetsFromSources(services, animation_composition_create::ParentSource(), parents,
+                            browsing);
 }
 
 bool IsIndexedChildComposition(const SkeletonAssetCreateServices& services,
                                AssetId asset) noexcept {
-    EditorAssetSession* const session = animation_composition_create::FindSession(services);
+    EditorAssetSession* const session = FindOpenAssetSession(services);
     const AssetIndex* const index = session != nullptr ? session->Packages().Index() : nullptr;
     const auto entry = index != nullptr
                            ? index->FindById(asset)

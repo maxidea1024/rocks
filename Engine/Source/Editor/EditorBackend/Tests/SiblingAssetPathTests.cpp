@@ -51,6 +51,17 @@ TEST(SiblingAssetPath_StartsBesideTheAsset) {
                                     {.stem = "Falloff", .suffix = "_Curve"}, folder, name));
     CHECK(name.View() == "Falloff_Curve");
 
+    REQUIRE(SuggestSiblingAssetPath(scene.session, FixedId(RockId),
+                                    {.removedPrefix = "Ro", .prefix = "IK_"}, folder, name));
+    CHECK(name.View() == "IK_ck");
+    // 앞부분이 다르거나 이름의 전부면 그대로 둔다.
+    REQUIRE(SuggestSiblingAssetPath(scene.session, FixedId(RockId),
+                                    {.removedPrefix = "SK_", .prefix = "IK_"}, folder, name));
+    CHECK(name.View() == "IK_Rock");
+    REQUIRE(SuggestSiblingAssetPath(scene.session, FixedId(RockId),
+                                    {.removedPrefix = "Rock", .prefix = "IK_"}, folder, name));
+    CHECK(name.View() == "IK_Rock");
+
     CHECK(
         SuggestSiblingAssetPath(scene.session, FixedId(RockId), {.stem = "Bad Name"}, folder, name)
             .Error() == ErrorCode::InvalidArgument);

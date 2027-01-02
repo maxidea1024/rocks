@@ -6,6 +6,7 @@
 
 #include "AssetObject.h"
 #include "EditorAnimationLog.h"
+#include "SourceAssetCreate.h"
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
@@ -13,12 +14,10 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
-#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
-#include <EditorFramework/Shell/ShellExtensions.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
@@ -134,8 +133,8 @@ Result<AssetId> CreateSkeletonAsset(const SkeletonAssetCreateServices& services,
                                     const AssetCreateArgs& args, AssetId skeleton,
                                     const SkeletonAssetKind& kind) noexcept {
     using namespace skeleton_asset_create;
-    EditorAssetSession* session = services.extensions.AssetSession();
-    if (session == nullptr || !session->IsOpen()) {
+    EditorAssetSession* const session = FindOpenAssetSession(services);
+    if (session == nullptr) {
         Log::Error(LogEditorAnimation,
                    "'{Path}' could not be created without an open editor asset session", args.path);
         NotifySkeletonAssetCreateFailed(services, kind.failed, ErrorCode::NotReady, {});
@@ -152,23 +151,11 @@ Result<AssetId> CreateSkeletonAsset(const SkeletonAssetCreateServices& services,
         return Result<AssetId>::Failure(opened.Error());
     }
 
-    AssetOperationReport report(services.allocator);
-    const auto created =
-        session->CreateAsset(args.path, kind.type,
-                             AssetCreateInitializer::CreateLambda(
-                                 [&opened, &kind](const AssetCreateInitArgs& init) noexcept {
-                                     return kind.fill.Execute(init, opened.Value());
-                                 }),
-                             report);
-    if (created) {
-        return Result<AssetId>::Success(report.id);
-    }
-
-    Log::Error(LogEditorAnimation, "'{Path}' could not be created ({Error}, {Diagnostic})",
-               args.path, ErrorCodeName(created.Error()),
-               AssetDiagnosticName(report.diagnostic.code));
-    NotifySkeletonAssetCreateFailed(services, kind.failed, created.Error(), {});
-    return Result<AssetId>::Failure(created.Error());
+    return CreateAnimationAsset(services, args, kind.type, kind.failed,
+                                AssetCreateInitializer::CreateLambda(
+                                    [&opened, &kind](const AssetCreateInitArgs& init) noexcept {
+                                        return kind.fill.Execute(init, opened.Value());
+                                    }));
 }
 
 } // namespace rocks::editor
