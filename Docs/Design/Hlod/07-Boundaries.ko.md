@@ -21,10 +21,13 @@
 
 | 맡는 쪽 | 하는 일 |
 |---|---|
-| HLOD | 정적 인스턴스 묶음의 소스 변환(`InstancedStaticMeshComponent`와 그 파생), 인스턴스 빌더 |
-| 식생 | 식생 타입의 `includeInHlod`(식생 7.4절)와 `hlodLayer`(이 문서의 R5) 칸. HL2와 함께 더한다, 타입마다의 Component에 그 값을 옮기는 것, 스킨 식생의 소스 변환 등록 |
+| HLOD | 저장한 자료의 인스턴스를 소스로 바꾸는 변환(아래), 인스턴스 빌더 |
+| 식생 | 식생 타입의 `includeInHlod`(식생 7.4절)와 `hlodLayer`(이 문서의 R5) 칸. HL2와 함께 더한다, 저장한 자료에서 인스턴스를 내는 소스(`SavedInstanceSource`), 스킨 식생의 소스 변환 등록 |
 
-- 식생 Component는 `InstancedStaticMeshComponent`의 파생이므로 정적 식생은 등록할 것이 없다. 식생 타입의 값은 Component의 `includeInHlod`로 옮겨지고, 층은 식생 Actor 하나에 타입이 여럿이므로 Component가 고른다. 이 때문에 `PrimitiveComponent`가 아니라 소스 변환이 층을 덮어쓸 수 있게 한다(`HlodSource::layerOverride`).
+- **식생은 그리는 Component를 저장하지 않는다.** 칸 Actor의 `FoliageCellComponent`에 자료만 저장하고, 화면의 인스턴스 Component는 저장하지 않는 Actor에 있다. 그런 Actor는 셀의 표에 없어 소스가 되지 않으므로, 지금 코드로는 식생이 HLOD에서 빠진다. 처음 설계는 식생 Component가 저장되는 인스턴스 Component라고 잘못 보았다.
+- 그래서 저장한 자료에서 인스턴스를 얻는 등록부(`LevelAssetsEditor`의 `SavedInstanceSourceRegistry`, Ignis 14.8.11절)를 쓴다. HLOD는 그 위의 변환 하나를 두고 식생을 모른 채로 남는다. 묶음마다 소스 하나다. 지금 계약은 Component 하나에 소스 하나이므로 여럿을 낼 수 있게 넓힌다.
+- 묶음에서 더 받을 값: HLOD에 드는지, 묶음의 층(`HlodSource::layerOverride`), 게임에서 불러올 때 버리는 타입인지(가까이 가면 사라지는 대신이 남으므로 소스에서 뺀다), 화면과 같은 그리기 설정. 그림자를 드리우지 않거나 굽는 빛을 가리지 않는 타입도 HLOD의 소스다.
+- 거리 배율과 밀도 배율은 쓰지 않는다. 화질 설정이 결과에 구워지면 안 된다.
 - 나무 숲의 알맞은 층은 `Instances`다. 나무마다 가장 낮은 LOD(대개 몇십 삼각형)를 인스턴스로 그린다. 숲을 감싸면 덩어리가 된다.
 - 식생 타입의 `includeInHlod` 기본값은 UE처럼 참이다(`InstancedFoliage.cpp:674`. UE에서 거짓인 것은 이 칸이 생기기 전에 저장한 에셋뿐이다). 지면 장식처럼 멀리서 안 보이는 타입은 사용자가 끄거나 인스턴스 빌더의 `filter`로 뺀다.
 - 바람 부는 나무(스킨 인스턴스)는 첫 판에서 쉬는 자세의 정적 메시로 변환한다. 그 정적 메시는 식생이 나무를 내보낼 때 함께 만든 것이고, 없으면 `HlodSourceSkipped`다. `HlodInstancedSkinnedMeshComponent`는 `InstancedSkinnedMeshComponent`(CM11)가 생긴 뒤 단계 HL9에서 더한다.
