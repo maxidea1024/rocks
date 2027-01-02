@@ -18,6 +18,10 @@
 #include <World/Actor.h>
 #include <World/ChildActorComponent.generated.h>
 #include <World/ChildActorComponent.h>
+#include <World/LightBake/LightBakeImportanceVolume.generated.h>
+#include <World/LightBake/LightBakeImportanceVolume.h>
+#include <World/LightBake/LightBakePortal.generated.h>
+#include <World/LightBake/LightBakePortal.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
@@ -82,13 +86,13 @@ void PointAt(StaticMeshWorldRig& rig, StaticMeshPortSettings& settings, ObjectHa
                           "source actor was not set");
 }
 
-// owner에 자식 Actor 컴포넌트를 더해 빈 Actor를 자식으로 만든다. 자식은 만들 때 루트가 없어 부모에
-// 붙지 않는다.
-ObjectHandle AddChildActor(StaticMeshWorldRig& rig, ObjectHandle owner) noexcept {
+// owner에 자식 Actor 컴포넌트를 더해 type의 Actor를 자식으로 만든다. 부모와 같은 클래스는 자식이 될
+// 수 없다.
+ObjectHandle AddChildActor(StaticMeshWorldRig& rig, ObjectHandle owner, TypeId type) noexcept {
     auto mount = rig.world->AddComponent<ChildActorComponent>(owner);
     if (!mount || !rig.world->With<ChildActorComponent>(
-                      mount.Value(), [](ChildActorComponent& value) noexcept {
-                          return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<Actor>()));
+                      mount.Value(), [type](ChildActorComponent& value) noexcept {
+                          return value.SetChildActorClass(ClassRef<Actor>(type));
                       })) {
         return {};
     }
@@ -301,8 +305,10 @@ TEST(EnginePlumeStaticMeshFind_ChildActorAsksItsParent) {
     REQUIRE(rig.ready);
     const ObjectHandle top = rig.SpawnActor();
     const ObjectHandle mesh = rig.AddMeshComponent(top, MeshOneQuad);
-    const ObjectHandle middle = AddChildActor(rig, top);
-    const ObjectHandle child = AddChildActor(rig, middle);
+    const ObjectHandle middle = AddChildActor(rig, top, ObjectTypeIdOf<LightBakePortal>());
+    const ObjectHandle child =
+        AddChildActor(rig, middle, ObjectTypeIdOf<LightBakeImportanceVolume>());
+    // 붙이지 않은 컴포넌트라 부착이 아니라 부모 Actor로 올라가야 메시에 닿는다.
     REQUIRE((!mesh.IsNull() && !child.IsNull()));
     const ObjectHandle anchor = rig.AddSceneComponent(child);
     REQUIRE(!anchor.IsNull());

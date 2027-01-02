@@ -86,6 +86,11 @@ Result<void> World::AppendChildActors(ObjectHandle actor, Array<ObjectHandle>& o
     return Result<void>::Success();
 }
 
+bool World::IsReceivedChildActor(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->receivedChild && !record->parentComponent.IsNull();
+}
+
 Result<void> World::CollectChildActors(ObjectHandle actor, bool includeDescendants,
                                        Array<ObjectHandle>& out) const noexcept {
     const usize first = out.Size();
@@ -161,16 +166,9 @@ Result<ObjectHandle> World::MakeChildActor(ObjectHandle component,
     const ObjectHandle previous = ChildActorOf(component);
     if (const ActorRecord* received = FindActorRecord(previous);
         received != nullptr && received->receivedChild && !hasAuthority_) {
-        auto lease = objects_.AcquireType(Access(), previous);
-        if (!lease) {
-            return Result<ObjectHandle>::Failure(lease.Error());
-        }
-
-        // 서버가 클래스를 바꾸면 새 자식이 클래스의 값보다 먼저 올 수 있다. 뒤늦은 값이 연결을 끊지
-        // 않게 한다(47.15절).
-        if (lease.Value().Id() == request.type) {
-            return Result<ObjectHandle>::Failure(ErrorCode::Unsupported);
-        }
+        // 받은 자식이 있는 자리는 서버가 정한다. 컴포넌트의 클래스는 서버의 것과 다를 수
+        // 있다(47.15절).
+        return Result<ObjectHandle>::Failure(ErrorCode::Unsupported);
     }
 
     if (!previous.IsNull() && request.type != TypeId{}) {
@@ -431,11 +429,10 @@ Result<void> World::ReleaseChildActor(ObjectHandle component) noexcept {
         return Result<void>::Success();
     }
 
-    // 받은 자식은 서버가 없앤다(UE DestroyChildActor — 47.15절).
+    // 받은 자식은 서버가 없앤다. 연결도 그대로 둔다(UE DestroyChildActor — 47.15절).
     if (const ActorRecord* record = FindActorRecord(child);
-        record != nullptr && record->receivedChild) {
-        DetachReceivedChild(child);
-        return Result<void>::Success();
+        record != nullptr && record->receivedChild && !hasAuthority_) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     Array<ObjectHandle> leaving(allocator_);
@@ -551,7 +548,11 @@ Result<ObjectHandle> World::SpawnReceivedChildActor(ObjectHandle component, Type
 
     apply.AddTo(spawn);
     // 새 자식이 전의 자식의 ID를 받는다.
-    if (auto released = ReleaseChildActor(component); !released) {
+    const ObjectHandle previous = ChildActorOf(component);
+    if (const ActorRecord* before = FindActorRecord(previous);
+        before != nullptr && before->receivedChild) {
+        DetachReceivedChild(previous);
+    } else if (auto released = ReleaseChildActor(component); !released) {
         return Out::Failure(released.Error());
     }
 
@@ -582,17 +583,51 @@ Result<ObjectHandle> World::SpawnReceivedChildActor(ObjectHandle component, Type
 }
 
 void World::DetachReceivedChild(ObjectHandle child) noexcept {
+    ActorRecord& record = *FindActorRecord(child);
+    // 다시 만들려고 끝내는 부모면 새 컴포넌트가 이어받는다. 그때까지 ID와 표시를 지킨다.
+    const bool regenerating = IsEndedForRegeneration(record.parentComponent);
+    ForgetChildActor(record);
+    record.parentComponent = ObjectHandle{};
+    (void)detachedChildren_.TryPushBack(child);
+    if (!regenerating || !heldChildren_.TryPushBack(child)) {
+        SeparateReceivedChild(child);
+    }
+}
+
+void World::SeparateReceivedChild(ObjectHandle child) noexcept {
     // 그 자리의 새 자식과 그 자손이 같은 ID를 받을 수 있게 놓는다. 목록을 만들지 못하면 새 자손이
     // 새 ID를 받고 경고한다.
     Array<ObjectHandle> below(allocator_);
     (void)CollectChildActors(child, true, below);
-    ReleaseChildIdentities(Span<const ObjectHandle>(&child, 1));
-    ReleaseChildIdentities(below.View());
-    ActorRecord& record = *FindActorRecord(child);
-    ForgetChildActor(record);
-    record.parentComponent = ObjectHandle{};
-    record.receivedChild = false;
-    (void)detachedChildren_.TryPushBack(child);
+    ReissueChildIdentity(child);
+    for (const ObjectHandle descendant : below) {
+        ReissueChildIdentity(descendant);
+    }
+
+    FindActorRecord(child)->receivedChild = false;
+}
+
+void World::RelinkReceivedChild(ObjectHandle child, ObjectHandle component) noexcept {
+    const ActorRecord* record = FindActorRecord(child);
+    // 새 타입이 ChildActorComponent가 아니면 이을 곳이 없다.
+    if (record == nullptr || !record->receivedChild || !record->parentComponent.IsNull() ||
+        IsPendingDestroyRecord(child) ||
+        !With<ChildActorComponent>(component, [](ChildActorComponent&) noexcept {})) {
+        return;
+    }
+
+    RelinkChildActor(child, component);
+}
+
+void World::SeparateHeldChildren() noexcept {
+    for (const ObjectHandle child : heldChildren_) {
+        const ActorRecord* record = FindActorRecord(child);
+        if (record != nullptr && record->receivedChild && record->parentComponent.IsNull()) {
+            SeparateReceivedChild(child);
+        }
+    }
+
+    heldChildren_.Clear();
 }
 
 void World::ShowDetachedChildren() noexcept {

@@ -191,9 +191,9 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentRecords_(allocator), componentAnchors_(allocator), componentAnchorFrames_(allocator),
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
-      detachedChildren_(allocator), regenerationSlots_(allocator), regenerationEnded_(allocator),
-      regenerationPlaced_(allocator), regenerationListeners_(allocator),
-      regenerationPrepareListeners_(allocator),
+      detachedChildren_(allocator), heldChildren_(allocator), regenerationSlots_(allocator),
+      regenerationEnded_(allocator), regenerationPlaced_(allocator),
+      regenerationListeners_(allocator), regenerationPrepareListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
       worldSettingsListeners_(allocator), levelListeners_(allocator), levelReloaders_(allocator),
@@ -1059,6 +1059,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         // c6a2-D4).
         ReleaseOpenRegenerationSlots();
         regenerationEnded_.Clear();
+        heldChildren_.Clear();
         regenerationPlaced_.Clear();
         // 남은 Actor(EndPlay 뒤 Spawn·Play하지 않은 World)도 종료 이유로 정리한다.
         DestroyAllActors(reason);

@@ -519,8 +519,8 @@ TEST(PhysicsConstraint_ResolvesNameAndOverride) {
     CHECK(swung.z < HangHeight - SwingDropMin);
 }
 
-// 이름이 자식 Actor 컴포넌트를 가리키면 그 자식의 루트를 묶는다. 자식이 없거나 루트가 없으면 대상이
-// 없다.
+// 이름이 자식 Actor 컴포넌트를 가리키면 그 자식의 루트를 묶는다. 자식이 없거나 루트가
+// Primitive가 아니면 대상이 없다.
 TEST(PhysicsConstraint_NamedChildActorUsesItsRoot) {
     SystemAllocator nameAllocator;
     NamePool pool(nameAllocator);
@@ -551,7 +551,7 @@ TEST(PhysicsConstraint_NamedChildActorUsesItsRoot) {
     CHECK(target().IsNull());
 
     REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
-        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<PhysicsTestActor>()));
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<Actor>()));
     }));
     const ObjectHandle child = world.ChildActorOf(mount.Value());
     REQUIRE(!child.IsNull());
@@ -559,6 +559,8 @@ TEST(PhysicsConstraint_NamedChildActorUsesItsRoot) {
 
     auto box = world.AddComponent<BoxComponent>(child);
     REQUIRE(box);
+    REQUIRE(world.With<BoxComponent>(
+        box.Value(), [](BoxComponent& value) noexcept { value.SetSimulatePhysics(true); }));
     REQUIRE(world.With<Actor>(
         child, [&](Actor& value) noexcept { return value.SetRootComponent(box.Value()); }));
     CHECK(target() == box.Value());

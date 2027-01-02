@@ -84,11 +84,12 @@ public:
     // 오류(자식은 없는 채다): 등록 전이면 InvalidArgument, 이 컴포넌트나 Actor가 없어지는 중이거나
     // 자식의 hook이 셋 중 하나를 없앴으면 Destroyed, 조상과 같은 클래스거나 MaxChildActorDepth를
     // 넘으면 InvalidArgument(Error 로그), 그 밖은 Spawn의 오류. 클라이언트 World에서 복제하는
-    // 클래스면 서버가 보내므로 Unsupported다.
+    // 클래스면 서버가 보내므로 Unsupported다. 서버에서 받은 자식이 이어져 있을 때도 Unsupported이고
+    // 그 자식은 남는다.
     Result<ObjectHandle> CreateChildActor(const ChildActorConfigure& configure = {}) noexcept;
 
     // 자식을 없앤다. 없으면 아무것도 하지 않는다. 클래스는 그대로다. 오류: World::DestroyActor의
-    // 것.
+    // 것, 클라이언트 World에서 서버가 보낸 자식이면 Unsupported(서버가 없앤다).
     ROCKS_FUNCTION(ScriptCallable) Result<void> DestroyChildActor() noexcept;
 
     // 자식의 owner를 이 컴포넌트의 Actor로 둔다(UE bSetOwner). 다음에 만드는 자식부터 쓴다.

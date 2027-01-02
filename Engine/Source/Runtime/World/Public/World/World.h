@@ -1845,6 +1845,9 @@ public:
     ObjectHandle ParentActorOf(ObjectHandle actor) const noexcept;
     // component의 자식 Actor다(ChildActorComponent::ChildActor). 없으면 null handle이다.
     ObjectHandle ChildActorOf(ObjectHandle component) const noexcept;
+    // actor가 서버에서 받아 컴포넌트에 이은 자식인지다(SpawnReceivedChildActor). 부모를 다시
+    // 만들어도 이 자식은 새로 만들지 않고 새 부모에 잇는다.
+    bool IsReceivedChildActor(ObjectHandle actor) const noexcept;
     // 서버가 만든 자식 Actor를 클라이언트에 만든다(47.15절). 복제 계층이 부른다. component의
     // 템플릿을 공개 전에 쓰고 component에 이은, 시작하지 않은 Actor를 돌려준다. 이어서
     // MarkActorReceived와 FinishSpawning은 부르는 쪽이 한다. 루트를 붙이는 것도 복제가 한다.
@@ -1857,8 +1860,9 @@ public:
     //   없앤다) 이쪽이 만든 자식은 없앤다.
     //
     // 받은 자식은 서버가 없앤다. component나 부모를 없애도 연결만 끊기고, 그 뒤로는 보통의 받은
-    // Actor다: 부모의 시작을 기다리지 않고 숨김도 따르지 않는다. 끊기면 Entity ID로 찾을 수 없다.
-    // 같은 자리의 새 자식이 그 ID를 받는다.
+    // Actor다: 부모의 시작을 기다리지 않고 숨김도 따르지 않는다. 끊기면 새 Entity ID를 받는다.
+    // 전의 ID는 같은 자리의 새 자식이 받는다. 이어져 있는 동안에는 컴포넌트의 CreateChildActor와
+    // DestroyChildActor가 Unsupported다.
     //
     // 사용 예:
     //   auto child = world.SpawnReceivedChildActor(mount, type, params);
@@ -4516,8 +4520,17 @@ private:
     void EndSavedChild(const ActorRecord& record) noexcept;
     // 파괴를 미룬 children의 ID를 지금 놓는다. 같은 자리의 새 자식이 그 ID를 받는다.
     void ReleaseChildIdentities(Span<const ObjectHandle> children) noexcept;
-    // 받은 child와 부모의 연결을 끊는다. child는 남는다.
+    // 자리에서 구한 child의 ID를 놓고 새 ID를 준다.
+    void ReissueChildIdentity(ObjectHandle child) noexcept;
+    // 받은 child와 부모의 연결을 끊는다. child는 남는다. 부모를 재생성하는 중이면 새 부모가
+    // 이어받을 때까지 ID를 지킨다(heldChildren_).
     void DetachReceivedChild(ObjectHandle child) noexcept;
+    // 연결이 끊긴 받은 child와 그 자손에 새 ID를 주고 보통의 받은 Actor로 둔다.
+    void SeparateReceivedChild(ObjectHandle child) noexcept;
+    // 재생성한 component에 받은 child를 다시 잇는다. 이을 수 없으면 아무것도 하지 않는다.
+    void RelinkReceivedChild(ObjectHandle child, ObjectHandle component) noexcept;
+    // heldChildren_에서 새 부모를 얻지 못한 것을 정리하고 비운다.
+    void SeparateHeldChildren() noexcept;
     // 연결이 끊긴 자식에게 보이는지가 바뀌었다고 알린다. hook을 부를 수 있는 자리에서 부른다.
     void ShowDetachedChildren() noexcept;
     // 파괴가 요청된 child를 그 컴포넌트에서 뺀다.
@@ -5222,6 +5235,8 @@ private:
     Array<ObjectHandle> destroyComponents_;
     // 부모와의 연결이 끊겨 보이는지를 다시 알릴 Actor다(ShowDetachedChildren).
     Array<ObjectHandle> detachedChildren_;
+    // 재생성으로 부모와 끊긴 받은 자식이다. 참조 교체가 끝나면 비운다.
+    Array<ObjectHandle> heldChildren_;
     // 재생성 끝내기가 쥔 자리 테이블이다(RegenerationSlot).
     Array<RegenerationSlot> regenerationSlots_;
     // 지금 재생성 묶음이 끝낸 Actor·component다(IsEndedForRegeneration — 32.79절 c6b-D1).

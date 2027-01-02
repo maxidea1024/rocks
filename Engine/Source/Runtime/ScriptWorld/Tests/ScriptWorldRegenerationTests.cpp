@@ -476,6 +476,38 @@ TEST(ScriptWorld_RegenerationLetsTheParentMakeItsChildActor) {
     CHECK(runners == 1);
 }
 
+// 서버에서 받은 자식은 새 부모가 만들지 않는다. 함께 재생성되면 새 자식이 새 부모에 이어진다.
+TEST(ScriptWorld_RegenerationKeepsAReceivedChildActor) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    World& world = *fixture.world;
+    world.SetHasAuthority(false);
+    auto walker = world.SpawnActor(WalkerType);
+    REQUIRE(walker);
+    const Guid entity = world.GetEntityId(walker.Value());
+    auto mount = world.AddComponent<ChildActorComponent>(walker.Value());
+    REQUIRE(mount);
+    auto runner = world.SpawnReceivedChildActor(mount.Value(), RunnerType, SpawnParams{});
+    REQUIRE(runner && world.MarkActorReceived(runner.Value()));
+    REQUIRE(world.FinishSpawning(runner.Value()));
+    const Guid childEntity = world.GetEntityId(runner.Value());
+    REQUIRE(fixture.Tick());
+
+    REQUIRE(fixture.RequestRebase());
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None);
+    CHECK(result.report.regenerated == 2);
+    CHECK(result.report.regenerationLost == 0);
+    const ObjectHandle fresh = world.FindActorByEntityId(entity);
+    const ObjectHandle child = world.FindActorByEntityId(childEntity);
+    REQUIRE(!fresh.IsNull() && !child.IsNull());
+    CHECK(fresh != walker.Value() && child != runner.Value());
+    CHECK(world.ParentActorOf(child) == fresh);
+    CHECK(world.IsReceivedChildActor(child));
+}
+
 // 종료 hook(Disable)이 바뀐 클래스 객체를 만들려 하면 생성이 실패하고(Busy — Warning 로그, hook은
 // 결과가 없다) reload는 이어진다: 같은 Entity의 새 Actor가 새 revision으로 돈다. 바뀌지 않은 클래스
 // (Watcher)는 종료 중에도 만들 수 있다.

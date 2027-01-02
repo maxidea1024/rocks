@@ -69,6 +69,8 @@ struct ChildLog {
     ObjectHandle parentAtAwake;
     // PartScene이 등록될 때 본 자기 자리다.
     Vec3d registeredAt;
+    // PartScene이 받은 보이기 알림 수다.
+    uint32 visibilityChanges = 0;
     EndPlayReason destroyReason = EndPlayReason::Destroyed;
     bool partReady = true;
 };
@@ -148,7 +150,7 @@ public:
     }
 };
 
-// 등록될 때의 자리를 적는다.
+// 등록될 때의 자리를 적고 보이기 알림을 센다.
 class PartScene final : public SceneComponent {
     ROCKS_NATIVE_TYPE(PartScene, SceneComponent, 0x5ef2083bc7614da9ull, 0x93b6d15e70fa248cull)
 
@@ -160,6 +162,11 @@ protected:
     Result<void> OnRegister() noexcept override {
         g_log.registeredAt = WorldLocation();
         return SceneComponent::OnRegister();
+    }
+
+    void OnVisibilityChanged() noexcept override {
+        SceneComponent::OnVisibilityChanged();
+        ++g_log.visibilityChanges;
     }
 };
 
@@ -988,20 +995,30 @@ TEST(WorldChildActor_ReceivedChildLinksBeforeItsHooks) {
         CHECK(g_log.parentAtAwake == tank.actor);
 
         // 뒤늦게 닿은 클래스의 값이나 이쪽의 요청은 연결을 끊지 않는다.
-        auto again =
-            world.With<ChildActorComponent>(tank.mount, [](ChildActorComponent& value) noexcept {
-                return value.CreateChildActor();
-            });
-        CHECK(!again && again.Error() == ErrorCode::Unsupported);
-        CHECK(world.ChildActorOf(tank.mount) == child.Value());
+        const auto refused = [&](auto&& request) noexcept {
+            auto result = world.With<ChildActorComponent>(tank.mount, request);
+            return !result && result.Error() == ErrorCode::Unsupported &&
+                   world.ChildActorOf(tank.mount) == child.Value();
+        };
+        CHECK(
+            refused([](ChildActorComponent& value) noexcept { return value.CreateChildActor(); }));
+        CHECK(
+            refused([](ChildActorComponent& value) noexcept { return value.DestroyChildActor(); }));
+        for (const TypeId other : {PartActor::StaticTypeId, TypeId{}}) {
+            CHECK(refused([other](ChildActorComponent& value) noexcept {
+                return value.SetChildActorClass(ClassRef<Actor>(other));
+            }));
+        }
+
+        CHECK(world.ParentActorOf(child.Value()) == tank.actor);
         REQUIRE(fixture.Tick());
         CHECK(fixture.PartCount() == 1);
     }
 }
 
-// 부모나 컴포넌트를 없애거나 연결을 놓아도 받은 자식은 남는다. 그 뒤로는 부모를 따르지 않는다.
+// 부모나 컴포넌트를 없애도 받은 자식은 남는다. 그 뒤로는 부모를 따르지 않는다.
 TEST(WorldChildActor_ReceivedChildOutlivesItsParent) {
-    for (const uint32 way : {0u, 1u, 2u}) {
+    for (const bool wholeParent : {true, false}) {
         for (const bool started : {true, false}) {
             Fixture fixture;
             REQUIRE(fixture.valid);
@@ -1013,7 +1030,7 @@ TEST(WorldChildActor_ReceivedChildOutlivesItsParent) {
             auto child = world.SpawnReceivedChildActor(tank.mount, ReplicatedPart::StaticTypeId,
                                                        SpawnParams{});
             REQUIRE(child && world.MarkActorReceived(child.Value()));
-            auto scene = world.AddComponent<SceneComponent>(child.Value());
+            auto scene = world.AddComponent<PartScene>(child.Value());
             REQUIRE(scene && world.FinishSpawning(child.Value()));
             REQUIRE(world.With<SceneComponent>(
                 tank.mount, [](SceneComponent& value) noexcept { value.SetVisibility(false); }));
@@ -1021,15 +1038,9 @@ TEST(WorldChildActor_ReceivedChildOutlivesItsParent) {
             CHECK(g_log.CountOf(ChildEvent::PartStart) == (started ? 1u : 0u));
             CHECK(!fixture.IsShown(scene.Value()));
 
-            if (way == 0) {
-                REQUIRE(world.DestroyActor(tank.actor));
-            } else if (way == 1) {
-                REQUIRE(world.DestroyComponent(tank.mount));
-            } else {
-                REQUIRE(world.With<ChildActorComponent>(
-                    tank.mount,
-                    [](ChildActorComponent& value) noexcept { return value.DestroyChildActor(); }));
-            }
+            const uint32 changes = g_log.visibilityChanges;
+            REQUIRE(wholeParent ? world.DestroyActor(tank.actor)
+                                : world.DestroyComponent(tank.mount));
 
             CHECK(world.ParentComponentOf(child.Value()).IsNull());
             CHECK(world.ChildActorOf(tank.mount).IsNull());
@@ -1039,8 +1050,50 @@ TEST(WorldChildActor_ReceivedChildOutlivesItsParent) {
             CHECK(g_log.CountOf(ChildEvent::PartStart) == 1);
             CHECK(g_log.CountOf(ChildEvent::PartDestroy) == 0);
             CHECK(fixture.IsShown(scene.Value()));
+            CHECK(g_log.visibilityChanges > changes);
         }
     }
+}
+
+// 컴포넌트만 재생성하면 받은 자식은 새 컴포넌트의 자식으로 남는다.
+TEST(WorldChildActor_RegeneratingTheComponentKeepsItsReceivedChild) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    world.SetHasAuthority(false);
+    // 클래스가 복제하지 않아, 잇지 못하면 새 컴포넌트가 자식을 따로 만든다.
+    const auto tank = fixture.Make(TypeId{});
+    auto child =
+        world.SpawnReceivedChildActor(tank.mount, ReplicatedPart::StaticTypeId, SpawnParams{});
+    REQUIRE(child && world.MarkActorReceived(child.Value()));
+    REQUIRE(world.FinishSpawning(child.Value()));
+    REQUIRE(fixture.Tick());
+    ComponentRegenerationRecord record(fixture.system);
+    REQUIRE(world.CaptureComponentRegeneration(tank.mount, record));
+    CHECK(record.receivedChild == child.Value());
+    REQUIRE(world.EndComponentsForRegeneration(Span<const ObjectHandle>(&tank.mount, 1)));
+    CHECK(world.HasActor(child.Value()) && !world.IsPendingDestroy(child.Value()));
+    auto fresh = world.AddComponentForRegeneration(tank.actor, record.type, record);
+    REQUIRE(fresh);
+    struct Pair {
+        ObjectHandle old;
+        ObjectHandle fresh;
+    };
+
+    Pair pair{tank.mount, fresh.Value()};
+    const ActorRegenerationRemap remap = [](void* user, ObjectHandle old) noexcept {
+        const Pair& moved = *static_cast<const Pair*>(user);
+        return old == moved.old ? moved.fresh : old;
+    };
+    REQUIRE(world.RestoreComponentRegeneration(fresh.Value(), record, remap, &pair));
+    CHECK(world.ChildActorOf(fresh.Value()) == child.Value());
+    REQUIRE(world.FinishComponentRegeneration(fresh.Value()));
+    REQUIRE(world.RemapRegeneratedHandles(remap, &pair));
+    REQUIRE(fixture.Tick());
+    CHECK(world.ChildActorOf(fresh.Value()) == child.Value());
+    CHECK(world.ParentActorOf(child.Value()) == tank.actor);
+    CHECK(fixture.PartCount() == 1);
+    CHECK(g_log.CountOf(ChildEvent::PartDestroy) == 0);
 }
 
 // 새 자식이 먼저 오면 그것으로 잇고 받은 옛 자식은 남긴다. 이쪽이 만든 자식이었으면 없앤다. 같은

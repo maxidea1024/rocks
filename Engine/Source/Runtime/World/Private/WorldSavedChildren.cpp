@@ -1,4 +1,5 @@
 #include <ContentHashing/DeriveGuid.h>
+#include <Core/Guid.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <Core/Text/String.h>
@@ -134,6 +135,31 @@ void World::ReleaseChildIdentities(Span<const ObjectHandle> children) noexcept {
         // 미룬 파괴를 적용할 때 새 자식의 기록을 지우지 않게 한다.
         record->derivedChild = false;
     }
+}
+
+void World::ReissueChildIdentity(ObjectHandle child) noexcept {
+    ActorRecord* record = FindActorRecord(child);
+    // 자리에서 구한 ID가 아니면 다른 Actor와 겹치지 않는다.
+    if (record == nullptr || !record->derivedChild || record->state == ActorState::PendingDestroy) {
+        return;
+    }
+
+    ReleaseChildIdentities(Span<const ObjectHandle>(&child, 1));
+    auto fresh = TryNewGuid();
+    const bool issued =
+        fresh && entityIndex_.Reserve(entityIndex_.Count() + 1) &&
+        With<Actor>(child, [&fresh](Actor& value) noexcept { value.entityGuid_ = fresh.Value(); });
+    if (!issued) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Actor #{Actor} could not get a new entity ID after it was separated from its "
+                     "parent; it cannot be found by entity ID",
+                     child.slot);
+        return;
+    }
+
+    record->entityId = fresh.Value();
+    (void)entityIndex_.Insert(record->entityId, child);
 }
 
 } // namespace rocks
