@@ -42,6 +42,9 @@ struct AssetBrowserUserSettings {
     ROCKS_PROPERTY(UserConfig) float sourcesWidth = 230.0f;
     // 소스 패널의 프로젝트 영역을 펼쳤는지다.
     ROCKS_PROPERTY(UserConfig) bool expandProject = true;
+    // 소스 패널의 Favorites 영역을 보이는지와 펼쳤는지다(목록은 AssetBrowserFavoriteSettings).
+    ROCKS_PROPERTY(UserConfig) bool showFavorites = true;
+    ROCKS_PROPERTY(UserConfig) bool expandFavorites = false;
 };
 
 } // namespace rocks::editor

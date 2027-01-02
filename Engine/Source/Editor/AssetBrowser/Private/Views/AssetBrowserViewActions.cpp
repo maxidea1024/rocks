@@ -951,6 +951,15 @@ ui::PointerReply AssetBrowserView::OnPointerEvent(const ui::PointerEvent& event)
     }
 
     // 폴더 트리: 누른 행으로 가서 폴더 메뉴를 연다(36장 36.3절 2 — 행 아래 빈 자리는 지금 폴더).
+    if (ShowsFavorites() && favoriteTree_->GetGeometry().Contains(event.position)) {
+        // Favorites 영역의 빈 자리에는 메뉴가 없다.
+        if (event.type == ui::PointerEventType::Up && FolderKeyAt(event.position) != 0) {
+            OpenTreeMenu(event.position, event.userId);
+        }
+
+        return {.handled = true};
+    }
+
     if (folders_ && folders_->GetGeometry().Contains(event.position)) {
         if (event.type == ui::PointerEventType::Up) {
             OpenTreeMenu(event.position, event.userId);

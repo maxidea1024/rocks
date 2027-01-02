@@ -3,8 +3,29 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::AssetBrowserFavoriteSettings::folders",
+      "id": "39e10f7624a044c2862e1d892579d2a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetBrowserUserSettings::expandFavorites",
+      "id": "55ee8a39c769480c8520d78684cd7d37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AssetBrowserUserSettings::expandProject",
       "id": "a5121cc06e84484592c8fc500ea2b9b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetBrowserUserSettings::showFavorites",
+      "id": "a4a0997eb14d453b815ab4336b736107",
       "aliases": [],
       "retired": false
     },
@@ -33,6 +54,13 @@
       "kind": "field",
       "name": "rocks::editor::AssetBrowserUserSettings::viewMode",
       "id": "4e2011a33a3d484a838469a92b73b10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AssetBrowserFavoriteSettings",
+      "id": "de101db1e8ef49cba400d0be43b308e0",
       "aliases": [],
       "retired": false
     },

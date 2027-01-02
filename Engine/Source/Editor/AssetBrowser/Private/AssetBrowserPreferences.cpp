@@ -14,6 +14,8 @@ constexpr StringView ThumbnailSizeTarget = "Editor.AssetBrowser.thumbnailSize";
 constexpr StringView ShowSourcesTarget = "Editor.AssetBrowser.showSources";
 constexpr StringView SourcesWidthTarget = "Editor.AssetBrowser.sourcesWidth";
 constexpr StringView ExpandProjectTarget = "Editor.AssetBrowser.expandProject";
+constexpr StringView ShowFavoritesTarget = "Editor.AssetBrowser.showFavorites";
+constexpr StringView ExpandFavoritesTarget = "Editor.AssetBrowser.expandFavorites";
 
 StringView NameOf(AssetBrowserViewMode mode) noexcept {
     return mode == AssetBrowserViewMode::List ? StringView("List") : StringView("Tiles");
@@ -86,6 +88,14 @@ Result<void> AssetBrowserPreferences::SetShowSources(bool show) noexcept {
 
 Result<void> AssetBrowserPreferences::SetExpandProject(bool expand) noexcept {
     return SetFlag(&AssetBrowserUserSettings::expandProject, ExpandProjectTarget, expand);
+}
+
+Result<void> AssetBrowserPreferences::SetShowFavorites(bool show) noexcept {
+    return SetFlag(&AssetBrowserUserSettings::showFavorites, ShowFavoritesTarget, show);
+}
+
+Result<void> AssetBrowserPreferences::SetExpandFavorites(bool expand) noexcept {
+    return SetFlag(&AssetBrowserUserSettings::expandFavorites, ExpandFavoritesTarget, expand);
 }
 
 Result<void> AssetBrowserPreferences::SetSourcesWidth(float width) noexcept {

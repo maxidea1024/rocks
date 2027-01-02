@@ -387,14 +387,17 @@ AssetBrowserFolderRow* AssetBrowserView::FolderRowFor(uint64 key) const noexcept
 }
 
 uint64 AssetBrowserView::FolderKeyAt(Vec2 window) const noexcept {
-    if (!folders_) {
-        return 0;
-    }
+    const ui::TreeView* const trees[] = {favoriteTree_.Get(), folders_.Get()};
+    for (const ui::TreeView* tree : trees) {
+        if (tree == nullptr || !tree->GetGeometry().Contains(window)) {
+            continue;
+        }
 
-    for (usize at = 0; at < folders_->ChildCount(); ++at) {
-        auto* row = ui::ElementCast<AssetBrowserFolderRow>(folders_->ChildAt(at));
-        if (row && row->GetGeometry().Contains(window)) {
-            return row->Key();
+        for (usize at = 0; at < tree->ChildCount(); ++at) {
+            auto* row = ui::ElementCast<AssetBrowserFolderRow>(tree->ChildAt(at));
+            if (row && row->GetGeometry().Contains(window)) {
+                return row->Key();
+            }
         }
     }
 
@@ -633,6 +636,8 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                            .toolTip = FolderRenameToolTipText},
                           ShortcutOf(GenericRenameCommand));
         }
+
+        AddFavoriteMenu(menu, folders.View());
         break;
     }
     case AssetBrowserMenuSection::FolderBulk: {

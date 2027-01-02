@@ -117,6 +117,10 @@ inline constexpr VectorImageKey CircleArrowLeft =
     VectorImageKey::FromPath("Common/CircleArrowLeft");
 inline constexpr VectorImageKey CircleArrowRight =
     VectorImageKey::FromPath("Common/CircleArrowRight");
+// 즐겨찾기에 더하기와 빼기다(UE "Icons.Star"·"PropertyWindow.Favorites_Disabled", Rocks가 그린
+// SVG).
+inline constexpr VectorImageKey Star = VectorImageKey::FromPath("Common/Star");
+inline constexpr VectorImageKey StarOutline = VectorImageKey::FromPath("Common/StarOutline");
 // 고치기와 다시 읽기다(UE "Icons.Edit"·"Icons.Refresh").
 inline constexpr VectorImageKey Edit = VectorImageKey::FromPath("Common/Edit");
 inline constexpr VectorImageKey Refresh = VectorImageKey::FromPath("Common/Refresh");

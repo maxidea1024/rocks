@@ -36,6 +36,8 @@ public:
     struct Args {
         Text title{};
         SharedPtr<ui::Element> body{};
+        // SetEmpty(true)일 때 본문 대신 보이는 안내다(없으면 늘 본문이다).
+        Text emptyText{};
         bool expanded = true;
         // 검색 글이 바뀔 때다(비우면 빈 값).
         Delegate<void(StringView)> onSearch{};
@@ -49,6 +51,9 @@ public:
 
     bool IsExpanded() const noexcept;
     bool IsSearching() const noexcept;
+    // 보일 것이 없는지다. 참이면 본문과 검색 칸 대신 안내를 보인다.
+    void SetEmpty(bool empty) noexcept;
+    bool IsEmpty() const noexcept;
     // 검색을 켜고 끈다(검색 단추와 같다 — user가 초점을 받을 사용자다).
     void SetSearching(bool searching, uint32 user) noexcept;
     // 검색 칸이다(시험·self-test — Initialize 전이면 null).
@@ -57,7 +62,9 @@ public:
 
 private:
     Result<SharedPtr<ui::Element>> MakeHeader(const Text& title) noexcept;
-    Result<SharedPtr<ui::Element>> MakeBody(const SharedPtr<ui::Element>& body) noexcept;
+    Result<SharedPtr<ui::Element>> MakeBody(const SharedPtr<ui::Element>& body,
+                                            const Text& emptyText) noexcept;
+    Result<SharedPtr<ui::Element>> MakeEmptyBody(const Text& text) noexcept;
     void HandleExpansion(bool expanded) noexcept;
 
     Allocator& allocator_;
@@ -66,6 +73,9 @@ private:
     SharedPtr<ui::CheckBox> toggle_;
     SharedPtr<ui::SearchBox> search_;
     SharedPtr<ui::Element> searchRow_;
+    // 본문(검색 칸과 body)과 안내다.
+    SharedPtr<ui::Element> content_;
+    SharedPtr<ui::Element> empty_;
     Delegate<void(StringView)> onSearch_;
     Delegate<void(bool)> onExpansionChanged_;
 };

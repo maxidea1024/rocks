@@ -8,6 +8,7 @@
 #include "Views/AssetBrowserView.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
+#include <AssetBrowser/AssetBrowserFavoriteSettings.generated.h>
 #include <AssetBrowser/AssetBrowserUserSettings.generated.h>
 #include <AssetBrowser/AssetBrowserUserSettings.h>
 #include <AssetDatabase/AssetService.h>
@@ -171,9 +172,12 @@ bool CheckReferenceViewerPanel(ui::Element& content,
 
 class AssetBrowserModule final : public ModuleImplementation {
 public:
-    // Asset Browser 사용자 설정(Editor branch AssetBrowser 절 — 52.4절 11)을 등록한다.
+    // Asset Browser 사용자 설정(Editor branch AssetBrowser·
+    // AssetBrowserFavorites 절 — 52.4절 11, 22.5.2절)을 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return context.RegisterSettings<AssetBrowserUserSettings>();
+        auto registered = context.RegisterSettings<AssetBrowserUserSettings>();
+        return registered ? context.RegisterSettings<AssetBrowserFavoriteSettings>()
+                          : Move(registered);
     }
 
     AssetBrowserModule() noexcept : commandSet_(allocator_), roots_(allocator_) {

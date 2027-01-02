@@ -67,4 +67,8 @@ private:
     bool initialized_ = false;
 };
 
+// view가 보는 폴더 행을 만들어 준비한다(트리와 Favorites 영역의 행 원본이 쓴다). 오류: 할당 실패.
+Result<SharedPtr<ui::Element>> MakeAssetBrowserFolderRow(Allocator& allocator,
+                                                         AssetBrowserRowHost& view) noexcept;
+
 } // namespace rocks::editor

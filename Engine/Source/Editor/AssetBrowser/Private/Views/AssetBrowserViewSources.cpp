@@ -34,9 +34,11 @@ constexpr float AreaGap = 2.0f;
 constexpr float AreaHitSize = 8.0f;
 constexpr float AreaHeaderHeight = 32.0f;
 constexpr float AreaMinimumBody = 88.0f;
+constexpr float FavoritesAreaShare = 0.2f;
 constexpr float ProjectAreaShare = 0.8f;
-// 세로로 쌓은 영역 가운데 프로젝트 영역의 번호다.
-constexpr usize ProjectAreaSlot = 0;
+// 세로로 쌓은 영역의 번호다.
+constexpr usize FavoritesAreaSlot = 0;
+constexpr usize ProjectAreaSlot = 1;
 
 constexpr TextLiteral ShowSectionText = Loc("AssetBrowser.Settings.Show", "Show");
 constexpr TextLiteral SourcesPanelText = Loc("AssetBrowser.Settings.SourcesPanel", "Sources Panel");
@@ -115,6 +117,11 @@ Result<void> AssetBrowserView::BuildSources() noexcept {
         return Result<void>::Failure(tree.Error());
     }
 
+    auto favorites = MakeFavoritesArea();
+    if (!favorites) {
+        return Result<void>::Failure(favorites.Error());
+    }
+
     AssetBrowserView* self = this;
     const AssetBrowserUserSettings& saved = preferences_.Values();
     const bool expanded = saved.expandProject;
@@ -144,6 +151,10 @@ Result<void> AssetBrowserView::BuildSources() noexcept {
 
     if (ready) {
         ready = areas.Value()->SetMinimumSlotSize(AreaHeaderHeight);
+    }
+
+    if (ready) {
+        ready = areas.Value()->AddSlot(favorites.Value(), {.value = FavoritesAreaShare});
     }
 
     if (ready) {
@@ -235,23 +246,32 @@ Result<void> AssetBrowserView::BuildSources() noexcept {
     sourcesBox_ = box.Value();
     sourceAreas_ = areas.Value();
     projectArea_ = project.Value();
-    ApplyAreaSizing(expanded);
+    ShowFavoritesArea(saved.showFavorites);
     ShowSourcesPanel(saved.showSources);
     return Result<void>::Success();
 }
 
-void AssetBrowserView::ApplyAreaSizing(bool expanded) noexcept {
-    // 접은 영역은 머리 높이만 쓴다(UE GetPathAreaSizeRule).
-    WarnSourcesFailure(
-        sourceAreas_->SetSlotSizing(ProjectAreaSlot,
-                                    expanded ? ui::SplitterSizeRule::FractionOfParent
-                                             : ui::SplitterSizeRule::SizeToContent,
-                                    expanded ? AreaHeaderHeight + AreaMinimumBody : 0.0f),
-        "size the project area");
+void AssetBrowserView::ApplyAreaSizing() noexcept {
+    if (!sourceAreas_) {
+        return;
+    }
+
+    // 접은 영역은 머리 높이만, 빈 영역은 안내 높이만 쓴다(UE GetExpandedSizeRule).
+    const auto apply = [this](usize slot, bool shares) noexcept {
+        WarnSourcesFailure(
+            sourceAreas_->SetSlotSizing(slot,
+                                        shares ? ui::SplitterSizeRule::FractionOfParent
+                                               : ui::SplitterSizeRule::SizeToContent,
+                                        shares ? AreaHeaderHeight + AreaMinimumBody : 0.0f),
+            "size a source area");
+    };
+    apply(FavoritesAreaSlot,
+          ShowsFavorites() && favoritesArea_->IsExpanded() && !favoritesArea_->IsEmpty());
+    apply(ProjectAreaSlot, projectArea_->IsExpanded());
 }
 
 void AssetBrowserView::ApplyProjectExpansion(bool expanded) noexcept {
-    ApplyAreaSizing(expanded);
+    ApplyAreaSizing();
     // 저장하지 못한 까닭은 쓰기가 로그에 남긴다.
     (void)preferences_.SetExpandProject(expanded);
 }
@@ -291,6 +311,7 @@ void AssetBrowserView::AddShowMenu(ui::MenuBuilder& menu) noexcept {
                                          [self]() noexcept { return self->ShowsSources(); }),
                                      .check = ui::MenuCheckKind::Check,
                                      .toolTip = Text(SourcesPanelToolTipText)});
+    AddShowFavoritesEntry(menu);
 }
 
 void AssetBrowserView::SetFolderSearch(StringView text) noexcept {

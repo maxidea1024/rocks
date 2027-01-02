@@ -111,7 +111,8 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
       createFolderKey_(allocator), createName_(allocator), folderCreateParentKey_(allocator),
       folderCreateName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
       query_(allocator), folderQuery_(allocator), folderMatches_(allocator),
-      expandedBeforeSearch_(allocator), typeFilter_(allocator), dialogTarget_(allocator) {
+      expandedBeforeSearch_(allocator), favorites_(allocator), shownFavorites_(allocator),
+      favoriteQuery_(allocator), typeFilter_(allocator), dialogTarget_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -560,6 +561,7 @@ void AssetBrowserView::SyncFolderTree() noexcept {
     // 트리: 조상을 펼치고 그 폴더를 고른 뒤 보이게 한다. 폴더 검색이 지금 폴더를 걸렀으면 행이
     // 없다.
     UpdateFolderMatches();
+    RefreshFavorites();
     const uint32 folder = CurrentFolder();
     if (folder != AssetBrowserNoFolder && !IsFolderListed(folder)) {
         syncingFolders_ = true;
@@ -710,6 +712,7 @@ void AssetBrowserView::ApplyTextContext(const ui::UiHostServices& host) noexcept
         SyncPath();
         if (folders_) {
             folders_->Refresh();
+            RefreshFavorites();
         }
     }
 
@@ -1202,6 +1205,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     bool passed = saved;
     passed = CheckTree() && passed;
     passed = CheckSourcesPanel() && passed;
+    passed = CheckFavorites() && passed;
     passed = CheckViewFeatures() && passed;
     passed = CheckActions() && passed;
     passed = CheckDropMenu(context) && passed;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Actions/AssetBrowserActionKind.h"
+#include "../AssetBrowserFavorites.h"
 #include "../AssetBrowserPreferences.h"
 #include "../Model/AssetBrowserModel.h"
 #include "AssetBrowserFileDialogPurpose.h"
@@ -57,6 +58,7 @@ class AssetBrowserActions;
 class AssetBrowserAssetRow;
 class AssetBrowserAssetSource;
 class AssetBrowserDialogPrompter;
+class AssetBrowserFavoriteSource;
 class AssetBrowserFolderRow;
 class AssetBrowserFolderSource;
 class ImportFileDialog;
@@ -323,6 +325,13 @@ public:
     // 왼쪽 소스 패널을 보이는지와, 사용자가 고른 보이기(저장한다)다.
     bool ShowsSources() const noexcept;
     void ChooseShowSources(bool show) noexcept;
+    // Favorites 영역이다: 보이는 행 키, 보이기(사용자가 고른 것은 저장한다), 검색, 폴더 더하기와
+    // 빼기.
+    Span<const uint64> ShownFavorites() const noexcept;
+    bool ShowsFavorites() const noexcept;
+    void ChooseShowFavorites(bool show) noexcept;
+    void SetFavoriteSearch(StringView text) noexcept;
+    void SetFavoriteFolders(Span<const uint32> folders, bool isFavorite) noexcept;
     // 잠그면 Browse to Asset이 이 보기를 건너뛴다.
     void SetLocked(bool locked) noexcept;
     bool IsLocked() const noexcept override {
@@ -678,8 +687,8 @@ private:
     Result<void> BuildAssetPanel() noexcept;
     // 프로젝트 영역의 제목이다(기술자 파일 이름, 엔진 전용이면 Engine).
     Text ProjectAreaTitle() const noexcept;
-    // 프로젝트 영역의 펼침에 맞춰 그 칸의 크기 규칙을 바꾼다.
-    void ApplyAreaSizing(bool expanded) noexcept;
+    // 영역의 펼침과 보이기에 맞춰 칸의 크기 규칙을 바꾼다.
+    void ApplyAreaSizing() noexcept;
     void ApplyProjectExpansion(bool expanded) noexcept;
     void ResizeSources(float width) noexcept;
     void ShowSourcesPanel(bool show) noexcept;
@@ -690,6 +699,13 @@ private:
     // 트리에 보이는 폴더인지다(보이기 설정과 폴더 검색).
     bool IsFolderListed(uint32 folder) const noexcept;
     bool CheckSourcesPanel() noexcept;
+    bool CheckFavorites() noexcept;
+    // Favorites 영역이다(22.5.2절): 즐겨 찾는 폴더 목록을 다시 만들고, 지금 폴더면 고른다.
+    Result<SharedPtr<AssetBrowserSourceArea>> MakeFavoritesArea() noexcept;
+    void RefreshFavorites() noexcept;
+    void ShowFavoritesArea(bool show) noexcept;
+    void AddFavoriteMenu(ui::MenuBuilder& menu, Span<const uint32> folders) noexcept;
+    void AddShowFavoritesEntry(ui::MenuBuilder& menu) noexcept;
     // Settings 메뉴의 Show 묶음과 Manage 묶음이다.
     void AddShowMenu(ui::MenuBuilder& menu) noexcept;
     void AddLockMenu(ui::MenuBuilder& menu) noexcept;
@@ -763,6 +779,9 @@ private:
     SharedPtr<ui::SizeBox> sourcesBox_;
     SharedPtr<ui::Splitter> sourceAreas_;
     SharedPtr<AssetBrowserSourceArea> projectArea_;
+    SharedPtr<AssetBrowserSourceArea> favoritesArea_;
+    SharedPtr<AssetBrowserFavoriteSource> favoriteSource_;
+    SharedPtr<ui::TreeView> favoriteTree_;
     float sourcesWidth_ = 0.0f;
     SharedPtr<ui::TreeView> folders_;
     SharedPtr<ui::MenuAnchor> filters_;
@@ -850,6 +869,10 @@ private:
     String folderQuery_;
     Array<bool> folderMatches_;
     Array<uint64> expandedBeforeSearch_;
+    // 즐겨 찾는 폴더와, 지금 보이는 그 폴더들의 행 키, 영역의 검색 글이다.
+    AssetBrowserFavorites favorites_;
+    Array<uint64> shownFavorites_;
+    String favoriteQuery_;
     // 잠갔는지다(UE처럼 저장하지 않는다 — 찾아가기가 이 보기를 건너뛴다).
     bool locked_ = false;
     // 켜진 형식 이름이다(OR).

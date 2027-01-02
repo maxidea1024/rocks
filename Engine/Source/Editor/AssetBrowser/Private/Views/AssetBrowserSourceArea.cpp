@@ -14,6 +14,7 @@
 #include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -30,6 +31,8 @@ constexpr Vec4 SearchPadding{10.0f, 2.0f, 10.0f, 2.0f};
 constexpr float ToggleGap = 10.0f;
 constexpr Vec4 TogglePadding{4.0f, 4.0f, 4.0f, 4.0f};
 constexpr float TreeMargin = 1.0f;
+constexpr float EmptyBodyHeight = 88.0f;
+constexpr Vec4 EmptyBodyPadding{8.0f, 8.0f, 8.0f, 8.0f};
 
 constexpr TextLiteral SearchToggleToolTipText =
     Loc("AssetBrowser.Sources.SearchToggle.ToolTip", "Expands or collapses the search text box");
@@ -55,7 +58,7 @@ Result<void> AssetBrowserSourceArea::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(header.Error());
     }
 
-    auto body = MakeBody(args.body);
+    auto body = MakeBody(args.body, args.emptyText);
     if (!body) {
         return Result<void>::Failure(body.Error());
     }
@@ -151,8 +154,8 @@ Result<SharedPtr<ui::Element>> AssetBrowserSourceArea::MakeHeader(const Text& ti
     return Made::Success(row.Value());
 }
 
-Result<SharedPtr<ui::Element>>
-AssetBrowserSourceArea::MakeBody(const SharedPtr<ui::Element>& body) noexcept {
+Result<SharedPtr<ui::Element>> AssetBrowserSourceArea::MakeBody(const SharedPtr<ui::Element>& body,
+                                                                const Text& emptyText) noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
     auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
@@ -192,7 +195,63 @@ AssetBrowserSourceArea::MakeBody(const SharedPtr<ui::Element>& body) noexcept {
     row.Value()->SetVisibility(ui::Visibility::Collapsed);
     search_ = search.Value();
     searchRow_ = row.Value();
-    return Made::Success(column.Value());
+    content_ = column.Value();
+    if (emptyText.IsEmpty()) {
+        return Made::Success(content_);
+    }
+
+    auto stack = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    auto empty = MakeEmptyBody(emptyText);
+    if (!stack || !empty) {
+        return Made::Failure(empty ? stack.Error() : empty.Error());
+    }
+
+    ready = stack.Value()->TryAddChild(content_);
+    if (ready) {
+        ready = stack.Value()->TryAddChild(empty.Value());
+    }
+
+    empty_ = empty.Value();
+    empty_->SetVisibility(ui::Visibility::Collapsed);
+    return ready ? Made::Success(stack.Value()) : Made::Failure(ready.Error());
+}
+
+Result<SharedPtr<ui::Element>> AssetBrowserSourceArea::MakeEmptyBody(const Text& text) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    auto box = SharedPtr<ui::SizeBox>::TryMake(allocator_, allocator_);
+    auto label =
+        ui::MakeStyledLabel(allocator_, shaper_, text, {ui::Typeface::Italic, ui::NormalFontSize});
+    if (!box || !label) {
+        return Made::Failure(label ? box.Error() : label.Error());
+    }
+
+    auto ready = label.Value()->SetLayoutOptions(0, text::TextAlignment::Center, true);
+    if (ready) {
+        ready = box.Value()->SetHeightOverride(EmptyBodyHeight);
+    }
+
+    if (ready) {
+        ready = box.Value()->TryAddChild(label.Value());
+    }
+
+    if (ready) {
+        ready = label.Value()->SetSlotPlacement({.padding = EmptyBodyPadding});
+    }
+
+    return ready ? Made::Success(box.Value()) : Made::Failure(ready.Error());
+}
+
+void AssetBrowserSourceArea::SetEmpty(bool empty) noexcept {
+    if (!empty_ || IsEmpty() == empty) {
+        return;
+    }
+
+    empty_->SetVisibility(empty ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    content_->SetVisibility(empty ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+}
+
+bool AssetBrowserSourceArea::IsEmpty() const noexcept {
+    return empty_ && empty_->GetVisibility() != ui::Visibility::Collapsed;
 }
 
 bool AssetBrowserSourceArea::IsExpanded() const noexcept {

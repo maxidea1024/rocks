@@ -201,4 +201,16 @@ void AssetBrowserFolderRow::ApplyStyles(const ui::UiHostServices& host) noexcept
     hint_.ApplyStyles(host);
 }
 
+Result<SharedPtr<ui::Element>> MakeAssetBrowserFolderRow(Allocator& allocator,
+                                                         AssetBrowserRowHost& view) noexcept {
+    auto row = SharedPtr<AssetBrowserFolderRow>::TryMake(allocator, allocator, view);
+    if (!row) {
+        return Result<SharedPtr<ui::Element>>::Failure(row.Error());
+    }
+
+    auto ready = row.Value()->Initialize();
+    return ready ? Result<SharedPtr<ui::Element>>::Success(row.Value())
+                 : Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+}
+
 } // namespace rocks::editor

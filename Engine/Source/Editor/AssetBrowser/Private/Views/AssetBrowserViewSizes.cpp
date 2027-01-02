@@ -85,6 +85,7 @@ void AssetBrowserView::AttachPreferences() noexcept {
     // 설정 문맥이 없으면(셸 밖 시험) 자기 값을 쓴다. 붙이지 못한 까닭은 붙이기가 로그에 남긴다.
     if (settingsContext_ != nullptr) {
         (void)preferences_.Attach(*settingsContext_, platform::PhysicalFileSystem());
+        (void)favorites_.Attach(*settingsContext_, platform::PhysicalFileSystem());
     }
 }
 

@@ -1,10 +1,9 @@
 #include "MaterialNodeFavorites.h"
 
-#include "MaterialNameList.h"
-
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorFramework/Settings/UserNameList.h>
 #include <EditorMaterial/MaterialFavoriteSettings.generated.h>
 
 namespace rocks::editor {
@@ -22,7 +21,7 @@ Span<const String> MaterialNodeFavorites::Types() const noexcept {
 }
 
 bool MaterialNodeFavorites::Contains(StringView type) const noexcept {
-    return ContainsMaterialName(Types(), type);
+    return ContainsUserName(Types(), type);
 }
 
 Result<void> MaterialNodeFavorites::Set(StringView type, bool isFavorite) noexcept {
@@ -32,7 +31,7 @@ Result<void> MaterialNodeFavorites::Set(StringView type, bool isFavorite) noexce
 
     Array<String> next(allocator_);
     StringBuilder<MaterialFavoriteTextBytes> text(allocator_);
-    Result<void> made = ToggleMaterialName(Types(), type, isFavorite, next, text);
+    Result<void> made = ToggleUserName(Types(), type, isFavorite, next, text);
     if (!made) {
         Log::Error(LogEditorMaterial, "The favorite nodes could not be changed ({Error})",
                    ErrorCodeName(made.Error()));
@@ -71,7 +70,7 @@ Result<void> MaterialNodeFavorites::Attach(config::ConfigContext& config,
 
 void MaterialNodeFavorites::Detach() noexcept {
     if (attached_ != nullptr) {
-        if (auto kept = CopyMaterialNames(attached_->nodes.View(), own_); !kept) {
+        if (auto kept = CopyUserNames(attached_->nodes.View(), own_); !kept) {
             Log::Warning(LogEditorMaterial,
                          "The favorite nodes could not be kept after the settings were "
                          "released ({Error})",
