@@ -893,7 +893,7 @@ TEST(WorldChildActor_EditingBeforeRegistrationMakesOneChild) {
     const auto tank = fixture.Prepare(TypeId{});
     Guid field;
     for (const FieldSchema& schema : GeneratedType<ChildActorComponent>::Schema().fields) {
-        if (StringView(schema.name) == StringView("childActorClass")) {
+        if (StringView(schema.toolName.Data(), schema.toolName.Size()) == "childActorClass") {
             field = schema.id;
         }
     }
