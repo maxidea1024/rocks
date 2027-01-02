@@ -568,7 +568,16 @@ Result<void> PolyteCullGpu::AddCounters(const SceneGpuFrame& frame) noexcept {
 
     HandBackResource(board_, frame.retired, PolyteCullBoardLabel);
     board_ = exported.Value();
+    boardDicing_ = dicing_.Scale();
     return Result<void>::Success();
+}
+
+void PolyteCullGpu::RestartDicing() noexcept {
+    dicing_.Reset();
+    boardDicing_ = 0.0f;
+    for (float& scale : ringDicing_) {
+        scale = 0.0f;
+    }
 }
 
 void PolyteCullGpu::Collect(graphics::Device& device, const PolyteSettings& settings) noexcept {
@@ -581,9 +590,10 @@ void PolyteCullGpu::Collect(graphics::Device& device, const PolyteSettings& sett
         }
 
         device.ReleaseReadback(handle);
+        const float usedDicing = ringDicing_[ring_.OldestIndex()];
         ring_.PopOldest();
         if (read) {
-            Accept(DecodePolyteCullCounters(Span<const uint8>(bytes)), settings);
+            Accept(DecodePolyteCullCounters(Span<const uint8>(bytes)), settings, usedDicing);
         } else if (!failureReported_) {
             failureReported_ = true;
             Log::Error(LogRenderer,
@@ -594,20 +604,46 @@ void PolyteCullGpu::Collect(graphics::Device& device, const PolyteSettings& sett
     }
 }
 
-void PolyteCullGpu::Accept(const PolyteCullCounters& counters,
-                           const PolyteSettings& settings) noexcept {
+void PolyteCullGpu::Accept(const PolyteCullCounters& counters, const PolyteSettings& settings,
+                           float usedDicing) noexcept {
     counters_ = counters;
     const PolyteCullGrowth grown = GrowPolyteCullCapacity(capacity_, counters, settings);
     if (grown.overflow && !overflowReported_) {
         overflowReported_ = true;
         Log::Warning(LogRenderer,
                      "Polyte culling lists are full: {Nodes} nodes, {Clusters} candidate clusters, "
-                     "{Visible} visible clusters, {Material} material clusters, {Patches} patches "
-                     "and {Triangles} displaced triangles are needed, so some surfaces are not "
-                     "drawn. Raise render.polyte.max_nodes, render.polyte.max_candidate_clusters, "
-                     "render.polyte.max_visible_clusters, render.polyte.max_material_clusters, "
-                     "render.polyte.max_patches or render.polyte.max_micro_triangles",
-                     counters.nodes, counters.clusters, counters.visible, counters.materialClusters,
+                     "{Visible} visible clusters and {Material} material clusters are needed, so "
+                     "some surfaces are not drawn. Raise render.polyte.max_nodes, "
+                     "render.polyte.max_candidate_clusters, render.polyte.max_visible_clusters or "
+                     "render.polyte.max_material_clusters",
+                     counters.nodes, counters.clusters, counters.visible,
+                     counters.materialClusters);
+    }
+
+    const bool lowered =
+        usedDicing > 0.0f &&
+        dicing_.Update(PolyteDicingDemand{counters.patches, counters.microTriangles,
+                                          settings.maxPatches, settings.maxMicroTriangles},
+                       usedDicing);
+    if (lowered && !dicingReported_) {
+        dicingReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Displaced Polyte surfaces need {Patches} patches and {Triangles} triangles, "
+                     "which is close to or over the limits {MaxPatches} and {MaxTriangles}; they "
+                     "are split into larger triangles (scale {Scale}) until they fit. Raise "
+                     "render.polyte.dicing_rate, fade the displacement out with distance, or raise "
+                     "render.polyte.max_patches and render.polyte.max_micro_triangles",
+                     counters.patches, counters.microTriangles, settings.maxPatches,
+                     settings.maxMicroTriangles, dicing_.Scale());
+    }
+
+    if (grown.dicingOverflow && dicing_.IsLowest() && !dicingOverflowReported_) {
+        dicingOverflowReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Displaced Polyte surfaces do not fit even with the largest triangles: "
+                     "{Patches} patches and {Triangles} triangles are needed, so some surfaces are "
+                     "not drawn. Raise render.polyte.max_patches or "
+                     "render.polyte.max_micro_triangles",
                      counters.patches, counters.microTriangles);
     }
 
@@ -634,6 +670,7 @@ void PolyteCullGpu::Request(graphics::Device& device, RenderHandleTable& handles
         auto requested = texture ? device.RequestReadback(texture.Value())
                                  : Result<graphics::ReadbackRequest>::Failure(texture.Error());
         if (requested) {
+            ringDicing_[ring_.writeIndex] = boardDicing_;
             ring_.Push(requested.Value().handle);
         } else if (!failureReported_) {
             failureReported_ = true;

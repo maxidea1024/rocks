@@ -13968,6 +13968,13 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, PolyteSceneM
         return section == 0 ? MaterialIdOf(Upper[object]) : lower;
     }
 
+    if (scene == PolyteSceneCase::Captured) {
+        constexpr TestMaterial Captured[PolyteSceneObjects][PolyteTestShape::SectionCount] = {
+            {TestMaterial::ClearCoat, TestMaterial::PathRoughMetal},
+            {TestMaterial::Cloth, TestMaterial::TwoSidedFoliage}};
+        return MaterialIdOf(Captured[object][section]);
+    }
+
     if (scene == PolyteSceneCase::Still || PolyteSceneIsBaked(scene)) {
         return section == 0 ? MaterialIdOf(TestMaterial::PolyteAttributes)
                             : EngineDefaultMaterialId;
@@ -14032,6 +14039,32 @@ bool PolyteSceneCardsFollow(const render::Renderer& renderer, Allocator& allocat
 }
 
 // 장면 PY의 라이트맵 텍스처 하나를 mip까지 만들어 등록한다. 실패하면 null이다.
+// 캡처의 면마다 물체를 모두 polyte 쪽(또는 모두 보통 메시 쪽)에서, 그것에 맞는 경로로 그리는가다.
+bool PolyteSceneCaptureFollows(Span<const render::RenderViewResult> views, bool polyte) noexcept {
+    const render::RenderPath path =
+        polyte ? render::RenderPath::Deferred : render::RenderPath::ForwardPlus;
+    uint32 faces = 0;
+    usize candidates = 0;
+    usize batches = 0;
+    bool follows = true;
+    for (const render::RenderViewResult& view : views) {
+        if (view.reflectionCapture) {
+            ++faces;
+            follows = follows && view.view.renderPath == path;
+            candidates += view.polyte.candidates.Size();
+            batches += view.baseBatches.Size();
+        }
+    }
+
+    return follows && faces == render::ReflectionCaptureFaceCount && (candidates != 0) == polyte &&
+           (batches != 0) != polyte;
+}
+
+// 장면 SC에 있다. 한 색의 작은 cube를 만들어 handle에 묶는다.
+bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::RenderHandle handle,
+                              const Vec3& color, const Vec3* sun) noexcept;
+
 render::RenderHandle MakePolyteSceneAtlas(graphics::Device& device, Allocator& allocator,
                                           render::RenderHandleTable& handles,
                                           PolyteSceneAtlasTexture texture) noexcept {
@@ -14082,6 +14115,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     desc.frameSlots = render::DefaultFrameSlots;
     // 묶음은 자리 64개씩 행을 갖는다.
     desc.gpuSceneCapacity = 1024;
+    desc.reflectionCaptureResolution = PolyteSceneCaptureSize;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
@@ -14090,11 +14124,13 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.layeredSurfaceStorage = layered;
     gpuDesc.depthPrepass = run.depthPrepass;
+    gpuDesc.exportCaptureFaces = run.scene == PolyteSceneCase::Captured;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene PY renderer opens with its material context");
     render::RenderHandle atlasTextures[PolyteSceneAtlasTextureCount];
+    render::RenderHandle skyCube;
     const auto atlasTexture = [&atlasTextures](PolyteSceneAtlasTexture texture) noexcept {
         return render::RenderTextureRef{atlasTextures[static_cast<uint32>(texture)].slot};
     };
@@ -14103,6 +14139,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             RetireHandle(device, handles, handle, removals);
         }
 
+        RetireHandle(device, handles, skyCube, removals);
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
         for (const render::RenderHandle handle : closed) {
@@ -14162,8 +14199,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         return run.groups ? PolyteSceneGroupTransform(run.scene, object, phase)
                           : PolyteSceneTransform(run.scene, object, phase);
     };
-    const bool lit = run.scene == PolyteSceneCase::Shadowed;
+    const bool lit = PolyteSceneIsLit(run.scene);
     const bool editor = run.scene == PolyteSceneCase::Editor;
+    const bool captured = run.scene == PolyteSceneCase::Captured;
     const bool baked = PolyteSceneIsBaked(run.scene);
     const bool hasVolume = PolyteSceneHasVolume(run.scene);
     render::RenderLightAdd lightAdds[PolyteSceneLights];
@@ -14173,6 +14211,25 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         lightAdds[index].desc =
             baked ? VolumeLightmapSceneLight(VolumeLightmapSceneFrame::SunMasked, Vec3d())
                   : PolyteSceneLight(index, castShadows);
+    }
+
+    render::RenderSkyLightDesc skyLight;
+    if (captured) {
+        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+        skyCube = reserved ? reserved.Value() : render::RenderHandle{};
+        const bool made = reserved && BindSpecifiedCaptureCube(device, allocator, handles, skyCube,
+                                                               Vec3(0.3f, 0.5f, 0.8f), nullptr);
+        Check(made, "scene PY creates its sky cube");
+        if (!made) {
+            return close(false);
+        }
+
+        skyLight.present = true;
+        skyLight.color = Vec3d::Splat(1.0);
+        skyLight.lowerHemisphereIsBlack = false;
+        skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+        skyLight.cubemap = render::RenderTextureRef{skyCube.slot};
+        skyLight.cubemapMips = SpecifiedCaptureCubeMips;
     }
 
     // 구운 그림의 볼륨은 첫 프레임에 올리고 다음 프레임에 켠다. 카메라 둘레의 두 구를 덮는다.
@@ -14331,6 +14388,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderVolumeLightmapAdd>(&volumeAdd, hasVolume ? 1u : 0u);
             packet.changes.lightmapAtlasAdds =
                 Span<const render::RenderLightmapAtlasAdd>(atlasAdds, atlasCount);
+            packet.changes.skyLightChanged = captured;
+            packet.changes.skyLight = skyLight;
         } else if (run.scene == PolyteSceneCase::Moving) {
             for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
                 render::RenderInstanceTransform& transform = transforms[index];
@@ -14344,6 +14403,15 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         } else if (hasVolume && step == 1) {
             packet.changes.volumeLightmapUses =
                 Span<const render::RenderVolumeLightmapUse>(&volumeUse, 1);
+        }
+
+        // 대조할 수 있는 프레임마다 캡처를 하나씩 놓는다. 그 프레임에 여섯 면을 모두 찍는다.
+        render::RenderReflectionCaptureAdd captureAdd;
+        captureAdd.id = render::RenderReflectionCaptureId{SlotHandle{step / PolyteScenePeriod, 1}};
+        captureAdd.desc.influenceRadius = 1.0;
+        if (captured && phase == PolyteScenePeriod - 1) {
+            packet.changes.reflectionCaptureAdds =
+                Span<const render::RenderReflectionCaptureAdd>(&captureAdd, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -14392,6 +14460,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                       "scene PY the baked view reads the static shadows");
                 Check(!cardScene || PolyteSceneCardsFollow(renderer, allocator, drawnCount, polyte),
                       "scene PY captures the cards the requested way");
+                Check(!captured || PolyteSceneCaptureFollows(renderer.Views(), polyte),
+                      "scene PY draws the reflection capture the requested way");
                 const render::GraphTexture textures[ExportCount] = {
                     outputs[0].gbufferA,       outputs[0].gbufferB,
                     outputs[0].gbufferC,       outputs[0].sceneColor,
@@ -14457,6 +14527,15 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                      ReadRadiaCardAtlases(device, handles, gpu, PolyteSceneId,
                                           settings.radia.atlasSize, read) &&
                      CollectPolyteSceneCards(*radia, read, images);
+            }
+
+            if (ok && captured) {
+                const render::RendererGpu::ReflectionCaptureHandles captures =
+                    gpu.LatestReflectionCaptures(PolyteSceneId);
+                const usize bytes = usize{render::ReflectionCaptureFaceCount} * captures.size *
+                                    captures.size * 4 * sizeof(uint16);
+                ok = !captures.faces.IsNull() &&
+                     ReadExported(device, handles, captures.faces, bytes, images.captureFaces);
             }
 
             Check(ok, "scene PY images read back");
@@ -14551,6 +14630,8 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                 CheckPolyteSceneCards(polyte, ordinary, &Check);
             } else if (PolyteSceneIsBaked(run.scene)) {
                 CheckPolyteSceneBaked(polyte, ordinary, run, &Check);
+            } else if (run.scene == PolyteSceneCase::Captured) {
+                CheckPolyteSceneCapture(polyte, ordinary, run, &Check);
             }
         }
 
