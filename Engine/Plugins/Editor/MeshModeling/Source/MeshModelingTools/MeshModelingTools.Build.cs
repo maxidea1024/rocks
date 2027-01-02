@@ -10,12 +10,12 @@ public sealed class MeshModelingTools : PluginModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // EditorViewport: a tool takes the input of a preview viewport. EditorBackend: the changes of a tool go to the history of the document.
-    // MeshOperations, DynamicMesh: what the tools run and edit. Localization, UiCore: the tool names and icons. MetaSchema and ObjectRuntime: the tool settings.
+    // CurveAssets: the color ramp of the weights. MeshOperations, DynamicMesh: what the tools run and edit. Localization, UiCore: the tool names and icons. MetaSchema and ObjectRuntime: the tool settings.
     protected override string[] PublicDependencies =>
     [
-        "Core", "DynamicMesh", "MeshOperations", "EditorBackend", "EditorViewport", "Localization", "MetaSchema", "ObjectRuntime", "UiCore"
+        "Core", "CurveAssets", "DynamicMesh", "MeshOperations", "EditorBackend", "EditorViewport", "Localization", "MetaSchema", "ObjectRuntime", "UiCore"
     ];
 
-    // Animation: the bones of the mesh. Input: the keys that end a tool. ModuleLoader: the module entry. ObjectSerialization: the remembered settings of a tool. Task: the background operations.
-    protected override string[] PrivateDependencies => ["Animation", "Input", "ModuleLoader", "ObjectSerialization", "Task"];
+    // Animation: the bones of the mesh. Curves: the keys of the color ramp. EditorFramework: the lines a tool draws. Input: the keys that end a tool. ModuleLoader: the module entry. ObjectSerialization: the remembered settings of a tool. RenderData: the colors of the brush lines. Task: the background operations.
+    protected override string[] PrivateDependencies => ["Animation", "Curves", "EditorFramework", "Input", "ModuleLoader", "ObjectSerialization", "RenderData", "Task"];
 }

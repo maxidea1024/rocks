@@ -20,8 +20,8 @@
 | Brush | Strength | 1, 0–1. Multiply만 0.9 |
 | Brush | Falloff | 1, 0–1 |
 | Brush | Accumulate | 켬. Relax에서만 보인다 |
-| Color | Color Mode | 막대 Greyscale, Ramp, Bone Colors, Full Material. 기본 Greyscale |
-| Color | Color Ramp | Ramp에서만 보인다. 고칠 수 있는 색 띠. 기본은 같은 간격의 일곱 색(선형): (0.8, 0.4, 0.8), (0, 0, 0.5), (0.2, 0.2, 1), (0, 1, 0), (1, 1, 0), (1, 0.65, 0), (1, 0, 0) |
+| Mesh Display | Color Mode | 막대 Greyscale, Ramp, Bone Colors, Full Material. 기본 Greyscale |
+| Mesh Display | Color Ramp | Ramp에서만 보인다. 고칠 수 있는 색 띠(`ColorCurveSource`, 바깥 커브는 고르지 못한다). 기본은 같은 간격의 일곱 색(선형): (0.8, 0.4, 0.8), (0, 0, 0.5), (0.2, 0.2, 1), (0, 1, 0), (1, 1, 0), (1, 0.65, 0), (1, 0, 0) |
 
 - 네 방식은 Strength와 Falloff를 저마다 기억한다. Radius는 고리 단추가 켜져 있으면 함께 바뀐다. 꺼도 다른 방식의 값은 지금 값에서 시작한다. Falloff Mode는 늘 함께 쓴다.
 - 지난번 값은 2.5절대로 남는다.
@@ -39,7 +39,7 @@
 | `[`, `]` | Radius를 1.1로 나누거나 곱한다. 0.01보다 줄지 않고 1000보다 늘지 않는다. 이미 1000을 넘었으면 늘리지 않는다 |
 | Ctrl+`[`, Ctrl+`]` | Strength ∓0.02 |
 | Ctrl+Shift+`[`, Ctrl+Shift+`]` | 패널에서 고른 방식의 Falloff ∓0.02 |
-| B를 누르고 왼쪽 끌기 | 가로는 Radius, 세로는 Strength. 더 많이 움직인 축 하나만 바뀌고, 축이 바뀌면 그 자리부터 다시 센다. 픽셀(논리)마다 Radius는 0.001×맞은 거리, Strength는 0.005다. 붓은 누른 자리에 머물고 옆에 "Radius: 20.0"이나 "Strength: 0.50"을 쓴다. 맞은 면이 있고 다른 수정키가 없을 때만 시작한다 |
+| B를 누르고 왼쪽 끌기 | 가로는 Radius, 세로는 Strength. 더 많이 움직인 축 하나만 바뀌고, 축이 바뀌면 그 자리부터 다시 센다. 픽셀(논리)마다 Radius는 0.001×맞은 거리, Strength는 0.005다. 붓은 누른 자리에 머물고 옆에 "Radius: 20"이나 "Strength: 0.5"을 쓴다. 맞은 면이 있고 다른 수정키가 없을 때만 시작한다 |
 
 - Shift로 잠깐 바꾼 방식은 설정의 Mode를 건드리지 않는다. 되돌리기에 들어가지 않고 지난번 값으로도 남지 않는다. 설정 객체의 저장하지 않는 필드 하나가 "지금 통하는 방식"을 알리고, 패널은 그동안 Relax의 행을 보인다. 그때 고친 값은 Relax의 것이다.
 - Shift와 Ctrl은 키의 눌림만 세지 않고 포인터가 올 때마다 그 수정키로 맞춘다. 초점을 잃으면 Shift와 B를 뗀 것으로 본다.
@@ -114,6 +114,8 @@ virtual Result<void> UpdateVertexColors(Span<const uint32> vertices, Span<const 
 // 정점 번호로 찾는다. revision이 0이면 모두다. 돌려주는 값이 새 revision이다. 아직 그리지 않았으면 NotReady다.
 virtual Result<uint64> ReadShownPositions(uint64 revision, Array<Vec3d>& positions, Array<uint32>& moved) const noexcept;
 virtual void FocusViewport() noexcept;
+// 포인터 옆에 짧은 글을 보인다. pixel은 viewport 왼쪽 위에서 잰 논리 픽셀이다. 빈 글이면 거둔다.
+virtual void ShowPointerText(const Text& text, const Vec2d& pixel) noexcept;
 ```
 
 - 창은 바뀐 정점을 실제로 다시 그릴 때까지 모은다. 메시 전체를 베끼거나 자세가 바뀌면 모은 것을 비우고 모두 한다. 자리의 revision은 다시 그린 뒤에만 커진다.
@@ -123,11 +125,11 @@ virtual void FocusViewport() noexcept;
 **제스처.** 누름이 이어지는 동안의 변경을 되돌리기 하나로 묶는다.
 
 ```cpp
-// 바깥 Transaction을 연다. EndGesture까지 Record와 EditSettings가 여기에 들고, 되돌리기와 다른 명령은 Busy다.
+// 바깥 Transaction을 연다. EndGesture까지 Record와 EditSetting이 여기에 들고, 되돌리기와 다른 명령은 Busy다.
 Result<void> BeginGesture(StringView title) noexcept;
 void EndGesture() noexcept;
-// 설정 객체를 고치고 값 기록을 남긴다. 제스처 밖이면 저 혼자 되돌리기 하나다. OnSettingsChanged는 부르지 않는다.
-Result<void> EditSettings(StringView title, Delegate<void(Object&)> edit) noexcept;
+// 설정 객체의 실수 필드 하나(경로)를 고치고 값 기록을 남긴다. 제스처 밖이면 저 혼자 되돌리기 하나다. OnSettingsChanged는 부르지 않는다.
+Result<void> EditSetting(StringView field, float value, StringView title) noexcept;
 ```
 
 - 바뀐 것이 없이 닫으면 되돌리기 목록에 아무것도 남지 않는다.
@@ -154,5 +156,6 @@ Result<void> EditSettings(StringView title, Delegate<void(Object&)> edit) noexce
 - 세션: 첫 획 중의 저장, 수락, 도구 바꾸기가 그 획을 남김. 제스처 중의 되돌리기는 Busy. 빈 제스처는 목록에 남지 않음. 제스처 중에 초점 잃기와 도구 끝내기.
 - 도구: 획 하나가 단계 하나. 되돌리고 다시 함. 칠한 본을 되돌린 뒤 지우면 그 본이 아니라 부모로 감. 칠하지 않으면 수락할 수 없음. 기록 실패. 누르고 바로 뗀 클릭. 빈 곳에서 시작해 들어오기, 나갔다 들어오기. Shift와 초점 잃기. Shift 중의 Falloff 키. 0.5와 1000에서의 반지름 키. B 끌기의 축과 되돌리기 하나. 고리 단추. 본이 없을 때의 알림. 획 중의 설정, 본, 자세 바꾸기와 Alt, 오른쪽 단추.
 - 창: 가중치만 바뀐 알림이 메시를 베끼지 않음. 한 프레임 건너뛴 알림이 남아 있음. 색 일부만 고치기. 그리기 전의 자리는 NotReady.
-- 화면: self-test가 팔을 굽힌 채 한 획을 칠한 장면을 찍는다.
+- 화면: self-test가 고른 본에 한 획을 칠한 장면을 찍는다. 창의 공개 API에는 자세를 바꾸는 길이 없으므로, 옮겨진 자리를 맞히는 것은 도구 시험이 보고 팔을 굽힌 화면은 사람이 본다.
+- 패널: 방식에 따라 바뀌는 행, 막대와 되돌리기, 포인터 옆의 글.
 - 속도: 정점 5만과 20만 개에서 찍기 하나(계산, 자세, 그림 갱신)의 시간을 재서 여기에 적는다. 목표는 5만 개에서 8ms 안이다. 넘으면 컴포넌트가 바뀐 정점만 보내는 길을 먼저 만든다.

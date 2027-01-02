@@ -2,11 +2,16 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Toolbox/EditSkinWeightsLayout.h"
 #include "../Private/Toolbox/MeshToolGroups.h"
 #include "SkeletalMeshModelingTestSupport.h"
 
+#include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.generated.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -96,6 +101,81 @@ TEST(MeshToolbox_ActiveTool) {
           !bench.modeling->Overlay()->IsShown());
     bench.Frame();
     CHECK(toolbox.Groups()->ChildCount() == 1u);
+}
+
+// 붓의 설정은 지금 통하는 방식의 것만 보인다. 막대로 고른 것과 되돌린 것이 서로 맞는다.
+TEST(MeshToolbox_SkinWeightSettings) {
+    ModelingBench bench;
+    REQUIRE(bench.ready);
+    ToolProbe probe;
+    MeshToolToken token;
+    REQUIRE(bench.AddTool("Weights", "Skin", TypeIdOf<editor::EditSkinWeightsToolSettings>(), probe,
+                          token));
+    bench.modeling->StartTool("Weights");
+    bench.Frame();
+    editor::MeshToolbox& toolbox = *bench.modeling->Toolbox();
+    const auto settings = [&bench]() noexcept {
+        ObjectRegistry& objects = bench.History().Registry();
+        auto borrowed = objects.Resolve<editor::EditSkinWeightsToolSettings>(
+            objects.OwnerAccess(), bench.Session().Settings());
+        CHECK(borrowed);
+        return borrowed.Value().Get().Value();
+    };
+    const auto shows = [&toolbox](StringView row) noexcept {
+        SystemAllocator allocator;
+        String id(allocator);
+        CHECK(id.TryAssign("EditSkinWeightsToolSettings/") && id.TryAppend(row));
+        return toolbox.Settings()->FindField(id.View()).IsValid();
+    };
+    const auto follow = [&bench, &toolbox]() noexcept {
+        toolbox.ScheduleRefresh();
+        bench.Frame();
+        toolbox.Settings()->FlushPending();
+        bench.Frame();
+    };
+    CHECK(shows("Brush/Radius") && shows("Brush/Strength") && shows("Brush/Falloff"));
+    CHECK(!shows("Brush/Accumulate") && !shows("Mesh Display/ColorRamp"));
+
+    using Layout = editor::EditSkinWeightsLayout;
+    const SharedPtr<ui::SegmentedControl> modes = toolbox.SkinWeights()->BarOf(Layout::Bar::Mode);
+    REQUIRE(modes && modes->SegmentCount() == 4u);
+    CHECK(toolbox.SkinWeights()->BarOf(Layout::Bar::Falloff)->SegmentCount() == 2u);
+    Press(*modes->Segment(1));
+    CHECK(settings()->mode == editor::EditSkinWeightsMode::Replace);
+    REQUIRE(bench.History().Undo());
+    CHECK(settings()->mode == editor::EditSkinWeightsMode::Add);
+
+    // Shift를 누르는 동안 Relax의 행이 보인다.
+    settings()->shownMode = editor::EditSkinWeightsMode::Relax;
+    follow();
+    CHECK(shows("Brush/Accumulate"));
+    CHECK(toolbox.SkinWeights()
+              ->BarOf(Layout::Bar::Mode)
+              ->HasValue(static_cast<uint64>(editor::EditSkinWeightsMode::Relax)));
+    settings()->shownMode = editor::EditSkinWeightsMode::Add;
+    follow();
+    CHECK(!shows("Brush/Accumulate"));
+
+    Press(*toolbox.SkinWeights()->BarOf(Layout::Bar::Color)->Segment(1));
+    CHECK(settings()->colorMode == editor::EditSkinWeightsColor::Ramp);
+    follow();
+    CHECK(shows("Mesh Display/ColorRamp"));
+}
+
+// 도구가 포인터 옆에 쓰는 글은 도구와 함께 사라진다.
+TEST(MeshToolOverlay_PointerText) {
+    ModelingBench bench;
+    REQUIRE(bench.ready);
+    bench.modeling->StartTool("Move");
+    bench.Frame();
+    editor::MeshToolOverlay& overlay = *bench.modeling->Overlay();
+    CHECK(!IsShown(*overlay.PointerText()));
+    bench.modeling->Editing().ShowPointerText(Text(Invariant("Radius: 20")), {40.0, 30.0});
+    bench.Frame();
+    CHECK(IsShown(*overlay.PointerText()));
+    bench.modeling->CancelTool();
+    bench.Frame();
+    CHECK(!IsShown(*overlay.PointerText()) && bench.modeling->Editing().PointerText().IsEmpty());
 }
 
 // 아래 판의 단추는 도구가 없고 적용할 것이 있을 때만 켜진다. 콤보는 원본이 있는 LOD만 보인다.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ShownVertices.h"
+
 #include <Animation/BoneHierarchy.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -79,6 +81,10 @@ public:
     uint64 ColorRevision() const noexcept {
         return colorRevision_;
     }
+    // ShownRevision과 ColorRevision이 같은 동안 바뀐 정점과, 그린 정점의 자리다. 미리보기가 쓴다.
+    ShownVertices& Shown() noexcept {
+        return shown_;
+    }
     // 에셋의 원본이 사본의 것과 달라질 때마다(적용과 그 되돌리기, 새로 읽기) 커진다. 미리보기가
     // 새로 쿠킹한 메시를 기다릴지 본다.
     uint64 SourceRevision() const noexcept {
@@ -90,6 +96,14 @@ public:
     // 도구가 보인 글이다(없으면 비었다).
     const Text& Notice() const noexcept {
         return notice_;
+    }
+
+    // 도구가 포인터 옆에 보일 글과, viewport 왼쪽 위에서 잰 그 자리(논리 픽셀)다.
+    const Text& PointerText() const noexcept {
+        return pointerText_;
+    }
+    Vec2d PointerTextPlace() const noexcept {
+        return pointerTextPlace_;
     }
 
     // 도구를 쓸지다. 끄면 켜진 도구를 끝내고 사본을 놓는다. 오류: 끄는데 도구가 남거나 적용하지
@@ -135,8 +149,15 @@ public:
     EditorPreviewViewport* Viewport() noexcept override;
     Result<WorkerScheduler*> Workers() noexcept override;
     void ShowNotice(const Text& notice) noexcept override;
+    void ShowPointerText(const Text& text, const Vec2d& pixel) noexcept override;
     void ShowPreview(const DynamicMesh* mesh) noexcept override;
     Result<void> ShowVertexColors(Span<const LinearColor> colors) noexcept override;
+    Result<void> NoteShownWeights(Span<const uint32> vertices) noexcept override;
+    Result<void> UpdateVertexColors(Span<const uint32> vertices,
+                                    Span<const LinearColor> colors) noexcept override;
+    Result<uint64> ReadShownPositions(uint64 revision, Array<Vec3d>& positions,
+                                      Array<uint32>& moved) const noexcept override;
+    void FocusViewport() noexcept override;
     void RequestUpdate() noexcept override;
 
     // 세부 판이 하던 편집을 끝내는 함수다(SettleEdits가 부른다). 참이면 확정, 거짓이면 버린다.
@@ -167,9 +188,12 @@ private:
     // 사본을 읽은 때의 본이다.
     BoneHierarchy bones_;
     Array<LinearColor> colors_;
+    ShownVertices shown_;
     MeshToolSession session_;
     const DynamicMesh* preview_ = nullptr;
     Text notice_{};
+    Text pointerText_{};
+    Vec2d pointerTextPlace_{};
     Delegate<void()> changed_{};
     Delegate<void(bool)> settle_{};
     DelegateHandle picked_{};

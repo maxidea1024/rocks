@@ -26,7 +26,8 @@ struct SkeletalMeshModelingLink;
 // 도구가 켜진 동안 viewport 아래 가운데에 뜨는 판이다(Docs/Design/MeshModeling 4.2절 — UE
 // MakeToolAcceptCancelWidget). 도구의 아이콘과 이름, 나뉜 수락 단추, 취소가 있다. 수락 단추는
 // 마지막에 고른 대로 에셋에 적용하거나 도구만 끝내고, 메뉴에서 다른 쪽을 고른다. 완료하는 도구는
-// 취소가 없다. 판 밖은 입력을 받지 않는다. UI 스레드 전용이다.
+// 취소가 없다. 도구가 끄는 값의 글도 누른 자리 옆에 보인다. 판 밖은 입력을 받지 않는다. UI 스레드
+// 전용이다.
 class MeshToolOverlay final : public ui::Element {
     ROCKS_UI_ELEMENT(MeshToolOverlay, ui::Element)
 
@@ -59,6 +60,9 @@ public:
     ui::MenuAnchor* MoreButton() const noexcept {
         return more_.Get();
     }
+    ui::TextLabel* PointerText() const noexcept {
+        return pointerText_.Get();
+    }
     ui::Button* CancelButton() const noexcept {
         return cancel_.Get();
     }
@@ -72,6 +76,7 @@ private:
     Result<SharedPtr<ui::Element>> MakeMoreMenu() noexcept;
     void Refresh() noexcept;
     Result<void> ShowTool() noexcept;
+    Result<void> ShowPointerText() noexcept;
 
     // 요소의 코드다. 맨 먼저 선언해 나머지가 부서진 뒤에 놓는다.
     ModuleLease lease_{};
@@ -79,6 +84,7 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     SharedPtr<SkeletalMeshModelingLink> link_;
     SharedPtr<ui::Frame> panel_;
+    SharedPtr<ui::TextLabel> pointerText_;
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::TextLabel> name_;
     SharedPtr<ui::Button> apply_;

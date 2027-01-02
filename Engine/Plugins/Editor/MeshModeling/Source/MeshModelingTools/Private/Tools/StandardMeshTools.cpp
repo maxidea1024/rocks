@@ -1,4 +1,5 @@
 #include "BindSkinTool.h"
+#include "EditSkinWeightsTool.h"
 #include "OffsetTool.h"
 #include "SmoothTool.h"
 
@@ -12,6 +13,8 @@
 #include <MeshModelingTools/MeshToolRegistry.h>
 #include <MeshModelingTools/Tools/BindSkinToolSettings.generated.h>
 #include <MeshModelingTools/Tools/BindSkinToolSettings.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.generated.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.h>
 #include <MeshModelingTools/Tools/OffsetToolSettings.generated.h>
 #include <MeshModelingTools/Tools/OffsetToolSettings.h>
 #include <MeshModelingTools/Tools/SmoothToolSettings.generated.h>
@@ -29,6 +32,7 @@ constexpr StringView DeformGroup = "Deform";
 
 // 묶음 안의 차례다(UE SkeletalMeshModelingToolsEditorModeToolkit.cpp).
 constexpr int32 BindSkinOrder = 200;
+constexpr int32 EditSkinWeightsOrder = 300;
 constexpr int32 SmoothOrder = 100;
 constexpr int32 OffsetOrder = 200;
 
@@ -99,13 +103,31 @@ Result<void> StandardMeshTools::Register(MeshToolRegistry& registry,
         return Result<void>::Failure(bindSkin.Error());
     }
 
+    auto editSkinWeights = registry.Register(
+        {.id = "EditSkinWeights",
+         .displayName = Text(Loc("MeshTool.EditSkinWeights.Name", "Edit Skin Weights")),
+         .toolTip =
+             Text(Loc("MeshTool.EditSkinWeights.ToolTip", "Tune the per-vertex skin weights.")),
+         .icon = ui::VectorImageKey::FromPath("MeshModeling/EditSkinWeights"),
+         .group = SkinGroup,
+         .order = EditSkinWeightsOrder,
+         .settings = TypeIdOf<EditSkinWeightsToolSettings>(),
+         .canStart = Delegate<bool(const MeshToolHost&)>::CreateStatic(&HasBones),
+         .make = MakeTool::CreateStatic(&Make<EditSkinWeightsTool>),
+         .lease = lease});
+    if (!editSkinWeights) {
+        return Result<void>::Failure(editSkinWeights.Error());
+    }
+
     smooth_ = Move(smooth.Value());
     offset_ = Move(offset.Value());
     bindSkin_ = Move(bindSkin.Value());
+    editSkinWeights_ = Move(editSkinWeights.Value());
     return Result<void>::Success();
 }
 
 void StandardMeshTools::Release() noexcept {
+    editSkinWeights_.Reset();
     bindSkin_.Reset();
     offset_.Reset();
     smooth_.Reset();
