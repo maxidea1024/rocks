@@ -2800,6 +2800,10 @@ void RecordingDevice::DrawIndexed(uint32 indexCount, uint32 instanceCount,
     }
 
     NoteDrawDepthState();
+    if (keepsDrawInputs_ && !drawInputs_.TryPushBack(drawInput_)) {
+        ++validationErrors_;
+    }
+
     Record(Op::DrawIndexed, (static_cast<uint64>(indexCount) << 40) |
                                 (static_cast<uint64>(instanceCount) << 20) | firstIndex);
 }

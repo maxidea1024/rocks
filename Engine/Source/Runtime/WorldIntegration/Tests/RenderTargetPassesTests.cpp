@@ -147,7 +147,8 @@ TEST(WorldIntegration_RenderTargetPassesEndWithoutDrawing) {
     {
         LogErrorCapture errors("WorldIntegration.RenderTargets");
         REQUIRE(rig.Send() == 0);
-        REQUIRE(rig.Send() == 0);
+        // done은 호스트가 통지를 넘길 때 부른다.
+        REQUIRE(rig.PassNotices());
     }
 
     CHECK((done.calls == 0 && second.calls == 1 && second.error == ErrorCode::DependencyFailed));
@@ -169,7 +170,7 @@ TEST(WorldIntegration_RenderTargetPassesRefuseBadTargets) {
     REQUIRE(rig.DrawPasses(&done));
     // 부른 뒤에 대상을 읽게 되어도 그리지 않는다.
     rig.probe.reads = rig.target;
-    REQUIRE((rig.Send() == 0 && rig.Send() == 0));
+    REQUIRE((rig.Send() == 0 && rig.PassNotices()));
     CHECK((done.calls == 1 && done.error == ErrorCode::InvalidArgument));
     rig.probe.reads = {};
 
@@ -179,7 +180,7 @@ TEST(WorldIntegration_RenderTargetPassesRefuseBadTargets) {
     shape.sizeY = TargetHeight;
     shape.format = RenderTargetTextureFormat::RGBA16Float;
     REQUIRE(rig.Targets().Reshape(rig.target, shape));
-    REQUIRE((rig.Send() == 0 && rig.Send() == 0));
+    REQUIRE((rig.Send() == 0 && rig.PassNotices()));
     CHECK((done.calls == 2 && done.error == ErrorCode::StaleHandle));
     CHECK((rig.probe.live == 0 && rig.probe.records == 0));
 }

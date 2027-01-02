@@ -942,7 +942,7 @@ public:
         return copyTargetFormats_.View();
     }
 
-    // 그리기(Draw) 하나가 받은 것이다. 첫 색 대상만 적는다.
+    // 그리기(Draw·DrawIndexed) 하나가 받은 것이다. 첫 색 대상만 적는다.
     struct DrawInput {
         static constexpr usize MaxConstantBytes = 256;
 
