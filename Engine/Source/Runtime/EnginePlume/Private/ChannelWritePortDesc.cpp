@@ -1,5 +1,6 @@
 #include "ChannelWritePortDesc.h"
 
+#include "ChannelPortCookCheck.h"
 #include "ChannelPortNames.h"
 #include "ChannelWritePortInstanceData.h"
 
@@ -117,7 +118,9 @@ constexpr PlumePortClassDesc ChannelWriteDesc{
                PlumePortRuntimeFlags::TickGroups,
     .classFlags = PlumePortClassFlags::None,
     .issueKinds = {},
-    .collectIssues = nullptr};
+    .collectIssues = nullptr,
+    .gpu = nullptr,
+    .cookCheck = &ChannelPortCookCheck};
 
 } // namespace
 

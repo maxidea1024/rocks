@@ -1,5 +1,6 @@
 #include "ChannelReadPortDesc.h"
 
+#include "ChannelPortCookCheck.h"
 #include "ChannelPortNames.h"
 #include "ChannelReadPortInstanceData.h"
 
@@ -123,7 +124,9 @@ constexpr PlumePortClassDesc ChannelReadDesc{
     .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::TickGroups,
     .classFlags = PlumePortClassFlags::None,
     .issueKinds = {},
-    .collectIssues = nullptr};
+    .collectIssues = nullptr,
+    .gpu = nullptr,
+    .cookCheck = &ChannelPortCookCheck};
 
 } // namespace
 

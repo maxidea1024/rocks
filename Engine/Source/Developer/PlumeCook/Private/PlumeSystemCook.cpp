@@ -54,6 +54,7 @@
 #include "PlumeCookCollectionResolver.h"
 #include "PlumeCookCollectionUse.h"
 #include "PlumeCookLog.h"
+#include "PlumeCookPortChecks.h"
 #include "PlumeCookScriptResolver.h"
 #include "PlumeCutoutCook.h"
 #include "PlumeMeshLodCook.h"
@@ -564,6 +565,101 @@ Result<void> SystemCookCheckUserPorts(const CookContext& context, ObjectHandle a
 
         if (auto pushed = userPorts.TryPushBack(object); !pushed) {
             return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 연 포트 로드 의존에서 참조 객체를 찾는다(PlumePortCookFindFunction — user는 CookContext).
+// 9.20.4절 검사가 이미 열었으므로 여는 일은 되풀이 없이 연 패키지를 돌려준다.
+ObjectHandle SystemCookFindLoaded(void* user, const SoftObjectRef<Object>& reference) noexcept {
+    CookContext& context = *static_cast<CookContext*>(user);
+    if (reference.IsNull() || !reference.Validate()) {
+        return ObjectHandle{};
+    }
+
+    auto package = context.dependencies->OpenForReference(reference.asset, nullptr);
+    if (!package) {
+        return ObjectHandle{};
+    }
+
+    auto target =
+        context.registry->FindObject(context.access, package.Value(), reference.objectPath.View());
+    return target ? target.Value() : ObjectHandle{};
+}
+
+// 포트 쿠킹 검사(Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.9절
+// — PUD600)를 돌려 Warning마다 영어 로그와 PlumePortCookWarning 진단을 남긴다. 근원 객체는 Object
+// 근원이 사본, User 근원이 userPorts(User 근원 차례), Collection 근원이 컬렉션 포트 객체다.
+Result<void> SystemCookRunPortChecks(CookContext& context, Allocator& allocator,
+                                     const SystemCookOwners& owners,
+                                     const PlumeCompiledSystemData& compiled,
+                                     const PlumePortObjects& portObjects,
+                                     Span<const ObjectHandle> userPorts,
+                                     Span<const PlumeCookCollectionPort> collectionPorts) noexcept {
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    Array<ObjectHandle> sources(allocator);
+    usize nextUser = 0;
+    for (usize index = 0; index < compiled.portSources.Size(); ++index) {
+        const PlumeCompiledPortSourceData& source = compiled.portSources[index];
+        ObjectHandle object;
+        if (source.kind == PlumePortSourceKind::User) {
+            object = nextUser < userPorts.Size() ? userPorts[nextUser] : ObjectHandle{};
+            ++nextUser;
+        } else if (source.kind == PlumePortSourceKind::Collection) {
+            for (const PlumeCookCollectionPort& port : collectionPorts) {
+                if (EqualsIgnoringAsciiCase(port.name.View(), source.name.View())) {
+                    object = port.object;
+                }
+            }
+        } else if (index < portObjects.objects.Size()) {
+            object = portObjects.objects[index].Handle();
+        }
+
+        if (auto pushed = sources.TryPushBack(object); !pushed) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    Array<bool> localSpace(allocator);
+    for (usize slot = 0; slot < compiled.emitters.Size(); ++slot) {
+        bool local = false;
+        if (compiled.emitters[slot].enabled) {
+            auto version = owners.FindEmitter(static_cast<int32>(slot));
+            if (version) {
+                auto borrowed = registry.Resolve<PlumeEmitterVersion>(access, version.Value());
+                auto value = borrowed ? borrowed.Value().Get()
+                                      : Result<PlumeEmitterVersion*>::Failure(borrowed.Error());
+                local = value && value.Value()->localSpace;
+            }
+        }
+
+        if (auto pushed = localSpace.TryPushBack(local); !pushed) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    Array<PlumePortCookWarning> warnings(allocator);
+    const PlumeCookPortCheckInput input{.registry = registry,
+                                        .access = access,
+                                        .compiled = compiled,
+                                        .sources = sources.View(),
+                                        .localSpace = localSpace.View(),
+                                        .find = &SystemCookFindLoaded,
+                                        .findUser = &context};
+    if (auto checked = PlumeCookRunPortChecks(input, warnings); !checked) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, checked.Error());
+    }
+
+    for (const PlumePortCookWarning& warning : warnings) {
+        Log::Warning(LogPlumeCook, "Plume system cook of {Asset}: {Text}", SystemCookAsset(context),
+                     warning.text.View());
+        if (auto warned =
+                SystemCookWarn(context, AssetDiagnosticCode::PlumePortCookWarning, warning.kind);
+            !warned) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, warned.Error());
         }
     }
 
@@ -1593,6 +1689,19 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         !collected) {
         SystemCookDiscardPorts(registry, access, portObjects);
         return collected;
+    }
+
+    // 포트 쿠킹 검사(12.15.9절)는 로드 의존을 연 뒤에 돈다(검사가 연 채널 자산을 읽는다).
+    {
+        const SystemCookOwners owners(registry, access, system, versions.View(),
+                                      collections.ports.View());
+        if (auto checked =
+                SystemCookRunPortChecks(context, allocator, owners, compiledData, portObjects,
+                                        userPorts.View(), collections.ports.View());
+            !checked) {
+            SystemCookDiscardPorts(registry, access, portObjects);
+            return checked;
+        }
     }
 
     // 저장 태그 자기 확인에 줄 쿠킹 로드 의존의 사본이다(교환 뒤 heldLoads는 편집 값을 쥔다).

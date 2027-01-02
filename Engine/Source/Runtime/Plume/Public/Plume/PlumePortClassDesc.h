@@ -5,6 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Plume/PlumePortClassFlags.h>
+#include <Plume/PlumePortCookCheckFunction.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortGpuDesc.h>
 #include <Plume/PlumePortIssueFunction.h>
@@ -32,6 +33,8 @@ namespace rocks {
 //   빌드에 있고, 편집 데이터가 없는 빌드는 비워 둔다(수집 함수 몸은 편집 데이터 빌드에만).
 // - gpu: GPU 서술(Docs/Design/Plume/08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md 8.28.1절).
 //   targets에 Gpu가 있는 함수가 있으면 반드시 있고 그 함수들과 이름이 맞는다. 없으면 null.
+// - cookCheck: 시스템 쿠킹이 근원마다 부르는 검사다(Docs/Design/Plume/12-GameplayIntegration/
+//   12.15-Pu11c1ChannelPorts.ko.md 12.15.9절 — PUD600). null이면 검사 없음.
 // 수명: 등록표는 이 struct를 값으로 복사하지만 functions 테이블과 모든 문자열(StringView)은 주소를
 // 쥐므로 프로세스 끝까지 살아야 한다(정적 저장소). gpu 서술도 같다.
 struct PlumePortClassDesc {
@@ -46,6 +49,7 @@ struct PlumePortClassDesc {
     Span<const PlumePortIssueKindDesc> issueKinds;
     PlumePortIssueFunction collectIssues = nullptr;
     const PlumePortGpuDesc* gpu = nullptr;
+    PlumePortCookCheckFunction cookCheck = nullptr;
 };
 
 } // namespace rocks
