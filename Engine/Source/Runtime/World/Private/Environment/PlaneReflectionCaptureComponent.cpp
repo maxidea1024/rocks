@@ -7,6 +7,9 @@
 #include <World/Environment/PlaneReflectionCaptureComponent.h>
 #include <World/Environment/ReflectionCaptureComponent.generated.h>
 #include <World/Environment/ReflectionSourceType.generated.h>
+#include <World/Primitives/ShapeComponent.h>
+#include <World/Primitives/ShapeLineList.h>
+#include <World/Primitives/SphereComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ComponentValueChecks.h>
 
@@ -26,6 +29,13 @@ double PlaneReflectionCaptureComponent::InfluenceBoundingRadius() const noexcept
     const Vec3d scale = WorldScale3D();
     return math::Sqrt(scale.y * scale.y + scale.z * scale.z) *
            static_cast<double>(influenceRadiusScale_);
+}
+
+void PlaneReflectionCaptureComponent::AppendEditorSelectionLines(
+    ShapeLineList& lines) const noexcept {
+    lines.AddSphere(WorldLocation(), ShapeAxes::FromRotation(WorldQuaternion()),
+                    InfluenceBoundingRadius(), SphereComponent::DefaultSphereColor);
+    lines.AddBox(WorldMatrix(), Vec3d(1.0, 1.0, 1.0), InnerShapeColor);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

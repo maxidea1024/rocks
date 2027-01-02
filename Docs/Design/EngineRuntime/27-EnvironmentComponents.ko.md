@@ -103,6 +103,16 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 
 값 setter는 렌더 항목을 다시 만들지 않고 값 교체를 보낸다. `RefreshCapture(immediate, smoothBlend)`는 값이 그대로여도 다시 찍게 한다. `runtimeCapture`를 켠 capture는 `runtimeSkylightScale`·`maxViewDistance`·`finiteFarPlane`을 찍을 때 쓴다. Plane은 데이터만 받고 그리지 않는다(Renderer 53.9절).
 
+편집기에서 고른 동안 영향 범위를 선으로 그린다(`AppendEditorSelectionLines`). 모양과 색은 UE의 미리보기 컴포넌트와 같다.
+
+| 클래스 | 바깥 | 안쪽, 색 (100, 90, 40) |
+|---|---|---|
+| Sphere | 영향 반지름의 구, 빨강 | 반지름 32 cm의 구 |
+| Box | 영향 상자, 기본 모양 색 | `boxTransitionDistance`만큼 안쪽의 상자. 전이 거리가 더 긴 축은 0 |
+| Plane | 영향 반지름의 구, 빨강 | 평면의 상자 |
+
+UE는 Sphere의 구에 컴포넌트 scale을 곱한다. 실제 영향 반지름은 scale을 따르지 않으므로 우리는 곱하지 않는다. `captureOffset`의 자리를 보이는 작은 아이콘(UE `CaptureOffset`)은 아직 없다. 컴포넌트 하나가 아이콘을 하나만 낼 수 있다.
+
 `PlanarReflectionComponent`는 SceneCapture 계열이라 넣지 않는다(24.1절 — SceneCapture 선행).
 
 ### 27.7 들이지 않은 UE 속성(사유)
@@ -116,7 +126,7 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 | Fog FSSS(실험) | UE 실험 기능 |
 | SkyAtmosphere `OverrideAtmosphericLight` | 광원 연결(RS9) |
 | `ASkyAtmosphere`·`AExponentialHeightFog`의 편집기 화살표·sprite, Decal Actor 화살표 | 편집기 표시 |
-| 반사 캡처 `MapBuildDataId`·미리보기 shape | 굽는 데이터·편집기 |
+| 반사 캡처 `MapBuildDataId` | 굽는 데이터 |
 | `UPlanarReflectionComponent`·`APlanarReflection` | SceneCapture 계열 |
 
 ### 27.8 결정·시험
