@@ -39,5 +39,17 @@ inline constexpr uint64 AssetBrowserCommandDomain = 0x5354524141534252ull;
 inline constexpr Guid AssetBrowserReferenceViewerCommand{AssetBrowserCommandDomain, 1};
 // Preview Assets(Space — UE FContentBrowserCommands::PreviewAssets)다.
 inline constexpr Guid AssetBrowserPreviewAssetsCommand{AssetBrowserCommandDomain, 2};
+// 고른 에셋이나 폴더를 연다(Enter, Ctrl+E — UE OpenAssetsOrFolders)다.
+inline constexpr Guid AssetBrowserOpenCommand{AssetBrowserCommandDomain, 3};
+// 지금 폴더에 새 폴더를 만든다(Ctrl+Shift+N — UE CreateNewFolder)다.
+inline constexpr Guid AssetBrowserNewFolderCommand{AssetBrowserCommandDomain, 4};
+// 위 폴더로 간다(Ctrl+Backspace — UE GoUpToParentFolder)다.
+inline constexpr Guid AssetBrowserParentFolderCommand{AssetBrowserCommandDomain, 5};
+// 고른 에셋을 저장한다(Ctrl+S — UE SaveSelectedAsset)다.
+inline constexpr Guid AssetBrowserSaveCommand{AssetBrowserCommandDomain, 6};
+// 고른 에셋이 든 폴더를 보인다(Ctrl+B — UE FindInContentBrowser)다.
+inline constexpr Guid AssetBrowserShowInFolderCommand{AssetBrowserCommandDomain, 7};
+// 고른 것의 경로를 복사한다(Ctrl+Shift+C — UE AssetViewCopyObjectPath)다.
+inline constexpr Guid AssetBrowserCopyPathCommand{AssetBrowserCommandDomain, 8};
 
 } // namespace rocks::editor

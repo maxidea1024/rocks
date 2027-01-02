@@ -13,6 +13,8 @@
 
 namespace rocks::ui {
 
+class ComboButton;
+class Frame;
 class ListView;
 class MenuAnchor;
 class MenuBuilder;
@@ -48,6 +50,16 @@ enum class OutputLogLevelFilter : uint8 {
     Filtered,
     // 숨긴다.
     None
+};
+
+// 줄 앞에 붙이는 시각이다(UE ELogTimes — Timecode는 없다). 켜면 이미 있는 줄에도 붙는다(UE는 뒤에
+// 온 줄에만 붙인다).
+enum class OutputLogTimestamps : uint8 {
+    None,
+    Utc,
+    // 고리를 만든 때부터 지난 초다(RingLogSink::CreatedNanoseconds).
+    SinceStart,
+    Local
 };
 
 // 엔진 Output Log다(Docs/Design/UiToolkit 37.3절 — UE SOutputLog).
@@ -90,6 +102,12 @@ public:
         // 행 메뉴 끝에 묶음을 더한다. 메뉴를 열 때마다 부른다. 메뉴가 열려 있는 동안 이 창은 산다.
         // 실패하면 경고하고 기본 항목만 보인다.
         Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillRowMenu{};
+        // 위 줄 오른쪽 끝의 Settings 메뉴를 채운다(UE SOutputLog 1400–1427행). 없으면 단추도 없다.
+        // 메뉴를 열 때마다 부른다.
+        Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillSettingsMenu{};
+        // 사용자가 Filters 메뉴에서 수준이나 분류를 바꿨다(저장할 때 쓴다). 함수로 바꾸면 부르지
+        // 않는다.
+        Delegate<void(OutputLog&)> onFiltersChanged{};
     };
 
     OutputLog(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;
@@ -117,6 +135,18 @@ public:
     // 체크다.
     void ToggleShowAllCategories() noexcept;
     bool AreAllCategoriesShown() const noexcept;
+    // 처음 볼 때 꺼 둘 분류다(저장한 거르기를 되살린다 — 아직 보지 못한 분류의 이름도 기억한다).
+    // 이미 본 분류는 바로 끈다. 오류: 할당 실패.
+    //
+    // 사용 예:
+    //   (void)log->HideCategories(settings.hiddenCategories.View());
+    Result<void> HideCategories(Span<const String> names) noexcept;
+    // 꺼진 분류의 이름을 out에 더한다(HideCategories로 기억하고 아직 보지 못한 것도). 오류: 할당
+    // 실패.
+    Result<void> HiddenCategories(Array<String>& out) const noexcept;
+    // 줄 앞의 시각이다. 바꾸면 보이는 줄을 모두 다시 만든다.
+    void SetTimestamps(OutputLogTimestamps timestamps) noexcept;
+    OutputLogTimestamps Timestamps() const noexcept;
     // 검색 글자다(ASCII 대소문자 무시 부분 문자열 — 검색 상자와 같다).
     Result<void> SetSearchText(StringView text) noexcept;
     // source의 거르기(수준·분류·검색 글자 — 검색 상자 글자도)를 그대로 옮긴다(UE
@@ -148,6 +178,8 @@ public:
     ListView* List() const noexcept;
     SearchBox* Search() const noexcept;
     MenuAnchor* FiltersButton() const noexcept;
+    // Settings 단추다(fillSettingsMenu가 없으면 nullptr).
+    MenuAnchor* SettingsButton() const noexcept;
     MenuAnchor* RowMenu() const noexcept;
     // 입력 줄이다(onCommand가 없으면 nullptr).
     SuggestionTextBox* Input() const noexcept;
@@ -192,7 +224,14 @@ private:
 
     Result<void> BuildTopBar(VerticalStack& stack, const SharedPtr<Element>& barEnd) noexcept;
     Result<void> BuildInput(VerticalStack& stack, Args& args) noexcept;
+    // 아이콘과 글자가 든 위 줄 콤보 단추를 만든다(UE "SimpleComboButton").
+    Result<SharedPtr<ComboButton>>
+    MakeBarButton(const VectorImageKey& icon, const Text& text,
+                  Result<SharedPtr<Element>> (OutputLog::*makeMenu)() noexcept,
+                  SharedPtr<Element>& label) noexcept;
+    void NotifyFiltersChanged() noexcept;
     Result<SharedPtr<Element>> MakeFiltersMenu() noexcept;
+    Result<SharedPtr<Element>> MakeSettingsMenu() noexcept;
     Result<SharedPtr<Element>> MakeRowMenu() noexcept;
     // 지금 스타일 글꼴로 행 높이를 재고 목록에 준다.
     Result<void> UpdateRowHeight() noexcept;
@@ -234,7 +273,8 @@ private:
     // 보이는 줄 index의 줄 키다(목록 항목 키).
     uint64 VisibleLineKey(usize index) const noexcept;
     bool Passes(const Line& line) const noexcept;
-    // 줄의 행 글자를 out에 쓴다("[분류] " + 첫 줄, 이어지는 줄은 그대로, 탭은 공백 넷).
+    // 줄의 행 글자를 out에 쓴다("시각분류: 수준: 글" — 수준은 Info가 아닐 때만. 이어지는 줄은
+    // 글만, 탭은 공백 넷).
     Result<void> LineText(const Line& line, String& out) const noexcept;
     Category* FindCategory(StringView name) noexcept;
     const Category* FindCategory(StringView name) const noexcept;
@@ -249,17 +289,20 @@ private:
     SharedPtr<RingLogSink> sink_;
     Delegate<void(StringView)> onCommand_;
     Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillRowMenu_;
+    Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillSettingsMenu_;
+    Delegate<void(OutputLog&)> onFiltersChanged_;
     SharedPtr<OutputLogRowSource> rows_;
     SharedPtr<VerticalStack> stack_;
     SharedPtr<SearchBox> search_;
-    SharedPtr<MenuAnchor> filters_;
-    // 위 줄(검색·Filters)과 Filters 단추 안 줄·글자다(간격을 다시 넣는다).
+    SharedPtr<ComboButton> filters_;
+    SharedPtr<ComboButton> settings_;
+    // 위 줄과 두 단추 안 글자다(간격을 다시 넣는다).
     SharedPtr<Element> bar_;
     SharedPtr<Element> barEnd_;
-    SharedPtr<Element> filterContent_;
     SharedPtr<Element> filterLabel_;
+    SharedPtr<Element> settingsLabel_;
     SharedPtr<ListView> list_;
-    SharedPtr<Element> body_;
+    SharedPtr<Frame> body_;
     SharedPtr<SuggestionTextBox> input_;
     SharedPtr<MenuAnchor> rowMenu_;
     SharedPtr<UiTimer> timer_;
@@ -276,6 +319,9 @@ private:
     Array<String> visibleText_;
     usize visibleFront_ = 0;
     Array<Category> categories_;
+    // 꺼 두기로 했지만 아직 보지 못한 분류의 이름이다.
+    Array<String> hiddenNames_;
+    OutputLogTimestamps timestamps_ = OutputLogTimestamps::None;
     String searchText_;
     OutputLogLevelFilter levelFilters_[OutputLogVerbosityCount] = {OutputLogLevelFilter::Filtered,
                                                                    OutputLogLevelFilter::Filtered,

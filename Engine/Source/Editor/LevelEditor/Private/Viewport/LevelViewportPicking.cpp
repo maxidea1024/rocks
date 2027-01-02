@@ -96,6 +96,10 @@ void LevelViewportPicking::SetOnPicked(LevelViewportPickedHandler&& handler) noe
     onPicked_ = Move(handler);
 }
 
+void LevelViewportPicking::SetOnMenu(LevelViewportMenuHandler&& handler) noexcept {
+    onMenu_ = Move(handler);
+}
+
 void LevelViewportPicking::ForgetMode() noexcept {
     for (LevelViewportPickEntry& entry : entries_) {
         entry.asksMode = false;
@@ -264,6 +268,10 @@ void LevelViewportPicking::ApplyResult(const render::EditorPickResult& result) n
         // 묻는 동안 대상이 바뀌었을 수 있다.
         if (IsBound()) {
             ApplyClick(entry, PickPoint(result));
+            if (entry.click.button == EditorViewportButton::Right && !entry.modifiers.control &&
+                onMenu_.IsBound()) {
+                onMenu_.Execute(entry.click, result);
+            }
         }
 
         return;

@@ -3,12 +3,15 @@
 #include <EditorFramework/DragDrop/EditorDropHint.h>
 
 #include <Core/Memory/SharedPtr.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
 
 class ListView;
 class ScrollBar;
+class TextLabel;
+class TextShaper;
 
 } // namespace rocks::ui
 
@@ -34,6 +37,9 @@ public:
 
     // 지금 막대다(목록 막대 또는 바깥 막대 — 배치 전이면 nullptr).
     ui::ScrollBar* Bar() const noexcept;
+    // 목록 위 가운데에 text를 보인다(보일 항목이 없을 때의 안내 — UE SAssetView). 빈 글이면 감춘다.
+    // 누름은 받지 않는다. 오류: 할당 실패, 셰이핑 오류.
+    Result<void> ShowMessage(const SharedPtr<ui::TextShaper>& shaper, const Text& text) noexcept;
     // 놓기 판정·처리를 맡을 본체다(이 판보다 오래 산다 — 정하지 않으면 끌기를 받지 않는다).
     void SetDropView(AssetBrowserView& view) noexcept;
     // 놓을 곳 표시를 지운다(안쪽 폴더 카드가 받았다).
@@ -52,6 +58,8 @@ private:
     SharedPtr<ui::Element> content_;
     // 바깥 막대다(content가 목록 그대로면 비어 있다).
     SharedPtr<ui::ScrollBar> bar_;
+    // 처음 보일 때 만든다.
+    SharedPtr<ui::TextLabel> message_;
     ui::ListView* list_ = nullptr;
     AssetBrowserView* dropView_ = nullptr;
     EditorDropHint hint_;

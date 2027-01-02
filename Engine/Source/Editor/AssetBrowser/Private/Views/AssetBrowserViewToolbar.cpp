@@ -34,7 +34,9 @@ constexpr Vec4 BarInnerPadding{4.0f, 2.0f, 4.0f, 2.0f};
 constexpr float BarItemGap = 2.0f;
 constexpr float BarRowHeight = 24.0f;
 constexpr float BarRowGap = 4.0f;
+// 검색 상자의 폭이다(UE ContentBrowserMenus의 SWidgetSizeSwitcher).
 constexpr float SearchMinimumWidth = 180.0f;
+constexpr float SearchMaximumWidth = 640.0f;
 // 오른쪽 위 단추(배치 단추·설정)의 자리다.
 constexpr float BarEndTop = 2.0f;
 constexpr float SettingsGap = 5.0f;
@@ -245,6 +247,8 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakePathRow() noexcept {
                                                          : self->model_.FindFolderByViewKey(key),
                            true);
         }));
+    path.Value()->SetCrumbMenu(
+        ui::Breadcrumb::CrumbMenu::CreateRaw(this, &AssetBrowserView::MakePathMenu));
     const SharedPtr<ui::Element> fixed[] = {add.Value(), save.Value(), back.Value(),
                                             forward.Value()};
     for (const SharedPtr<ui::Element>& part : fixed) {
@@ -266,6 +270,43 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakePathRow() noexcept {
     forward_ = forward.Value();
     path_ = path.Value();
     return MakeToolRow(allocator_, row.Value());
+}
+
+Result<SharedPtr<ui::Element>> AssetBrowserView::MakePathMenu(usize crumb) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    ui::MenuAnchor* const anchor = path_->DelimiterButton(crumb);
+    if (anchor == nullptr) {
+        return Made::Failure(ErrorCode::NotFound);
+    }
+
+    const uint64 parent = path_->CrumbData(crumb);
+    const uint32 count = FolderChildCount(parent);
+    if (count == 0) {
+        return Made::Failure(ErrorCode::NotFound);
+    }
+
+    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *anchor);
+    if (!context) {
+        return Made::Failure(context.Error());
+    }
+
+    AssetBrowserView* self = this;
+    ui::MenuBuilder menu(context.Value(), anchor);
+    for (uint32 index = 0; index < count; ++index) {
+        // 메뉴가 열린 동안 폴더가 사라질 수 있어 키로 찾는다(없어졌으면 Navigate가 알린다).
+        const uint64 key = FolderChildKey(parent, index);
+        menu.AddEntry(FolderText(model_.FindFolderByViewKey(key)),
+                      {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
+                           if (const uint32 folder = self->model_.FindFolderByViewKey(key);
+                               folder != AssetBrowserNoFolder) {
+                               self->Navigate(folder, true);
+                           }
+                       }),
+                       .icon = AssetFolderIcon});
+    }
+
+    auto panel = menu.MakePanel();
+    return panel ? Made::Success(panel.Value()) : Made::Failure(panel.Error());
 }
 
 Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSearchRow() noexcept {
@@ -301,6 +342,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSearchRow() noexcept {
     if (ready) {
         ui::StackSlot slot = BarFillSlot();
         slot.minSize = SearchMinimumWidth;
+        slot.maxSize = SearchMaximumWidth;
         ready = row.Value()->TryAddSlot(search.Value(), slot);
     }
 

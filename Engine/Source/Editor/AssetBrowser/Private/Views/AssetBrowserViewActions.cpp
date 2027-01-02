@@ -622,18 +622,6 @@ void AssetBrowserView::NotifyContentShown(usize count, bool engine, bool plugins
     }
 }
 
-void AssetBrowserView::CopyPath(uint64 key) noexcept {
-    const StringView path = PathOfKey(key);
-    if (path.IsEmpty()) {
-        return;
-    }
-
-    if (auto written = platform::WriteClipboardText(path); !written) {
-        Log::Warning(LogAssetBrowser, "The Asset Browser could not copy '{Path}' ({Error})", path,
-                     ErrorCodeName(written.Error()));
-    }
-}
-
 bool AssetBrowserView::SelectionKindMenu(String& out) const noexcept {
     const ui::ListView* view = AssetView();
     if (kinds_ == nullptr || menus_ == nullptr || !view || view->SelectedKeys().IsEmpty()) {
@@ -722,11 +710,7 @@ void AssetBrowserView::CopyReferences() noexcept {
         return;
     }
 
-    if (auto written = platform::WriteClipboardText(text.View()); !written) {
-        Log::Warning(LogAssetBrowser,
-                     "The Asset Browser could not copy the asset references ({Error})",
-                     ErrorCodeName(written.Error()));
-    }
+    WriteClipboard(text.View());
 }
 
 Result<void> AssetBrowserView::OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept {
@@ -780,6 +764,16 @@ Result<void> AssetBrowserView::BuildCommands() noexcept {
                         [self]() noexcept { self->DeleteFocused(); }),
                     .canExecute = Delegate<bool()>::CreateLambda(
                         [self]() noexcept { return self->CanDeleteFocused(); })}},
+        {.id = GenericCopyCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                        if (self->SelectionIsFolders()) {
+                            self->CopySelectionPaths();
+                        } else {
+                            self->CopyReferences();
+                        }
+                    }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->HasSelection(); })}},
         {.id = GenericUndoCommand,
          .action = {.execute =
                         Delegate<void()>::CreateLambda([self]() noexcept { self->UndoChange(); }),
@@ -820,27 +814,58 @@ Result<void> AssetBrowserView::BuildBrowserCommands() noexcept {
     }
 
     AssetBrowserView* self = this;
-    if (auto mapped =
-            list.Value()->Map(AssetBrowserReferenceViewerCommand,
-                              {.execute = Delegate<void()>::CreateLambda(
-                                   [self]() noexcept { self->ShowSelectionReferences(); }),
-                               .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                   return self->CanShowSelectionReferences();
-                               })});
-        !mapped) {
-        return mapped;
-    }
-
-    if (auto mapped =
-            list.Value()->Map(AssetBrowserPreviewAssetsCommand,
-                              {.execute = Delegate<void()>::CreateLambda(
-                                   [self]() noexcept { self->PreviewSelection(); }),
-                               .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                   AssetId asset{};
-                                   return self->SelectedPreview(asset) != nullptr;
-                               })});
-        !mapped) {
-        return mapped;
+    struct Mapping {
+        Guid id;
+        ui::CommandAction action;
+    };
+    Mapping mappings[] = {
+        {.id = AssetBrowserReferenceViewerCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->ShowSelectionReferences(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->CanShowSelectionReferences(); })}},
+        {.id = AssetBrowserPreviewAssetsCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->PreviewSelection(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                        AssetId asset{};
+                        return self->SelectedPreview(asset) != nullptr;
+                    })}},
+        {.id = AssetBrowserOpenCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->OpenSelection(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->CanOpenSelection(); })}},
+        {.id = AssetBrowserNewFolderCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->CreateFolderAt(0, false, self->CommandUser()); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->CanCreateFolderAt(0); })}},
+        {.id = AssetBrowserParentFolderCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->OpenParentFolder(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                        return self->CurrentFolder() != AssetBrowserNoFolder;
+                    })}},
+        {.id = AssetBrowserSaveCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->SaveSelection(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->CanSaveSelection(); })}},
+        {.id = AssetBrowserShowInFolderCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->ShowSelectionInFolder(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->HasSelection(); })}},
+        {.id = AssetBrowserCopyPathCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->CopySelectionPaths(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->HasSelection(); })}}};
+    for (Mapping& mapping : mappings) {
+        if (auto mapped = list.Value()->Map(mapping.id, Move(mapping.action)); !mapped) {
+            return mapped;
+        }
     }
 
     browserCommands_ = Move(list.Value());
@@ -973,9 +998,14 @@ ui::PointerReply AssetBrowserView::OnPointerEvent(const ui::PointerEvent& event)
     }
 
     if (event.type == ui::PointerEventType::Up) {
-        // 누른 항목이 선택돼 있지 않으면 그것만 고른다(빈 자리는 선택을 비운다 — UE).
-        const uint64 key = AssetKeyAt(event.position);
-        if (key == 0 || !view->IsSelected(key)) {
+        // 누른 항목이 선택돼 있지 않으면 그것만 고른다(빈 자리는 선택을 비운다 — UE). Ctrl을 누르고
+        // 있으면 선택을 두고 어디서나 Add 메뉴를 연다(UE SContentBrowser 5184–5189행).
+        const ui::Application* app = ui::Application::Find(*this);
+        const bool adds =
+            app != nullptr && (app->IsModifierKeyDown(event.userId, input::Key::LeftControl) ||
+                               app->IsModifierKeyDown(event.userId, input::Key::RightControl));
+        const uint64 key = adds ? 0 : AssetKeyAt(event.position);
+        if (!adds && (key == 0 || !view->IsSelected(key))) {
             view->ClearSelection();
             if (key != 0) {
                 if (auto selected = view->SetItemSelection(key, true); !selected) {

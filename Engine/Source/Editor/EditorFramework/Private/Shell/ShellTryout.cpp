@@ -731,6 +731,7 @@ void ShellTryout::StartSession() noexcept {
         return;
     }
 
+    onStarting_.ExecuteIfBound();
     // 게임 화면은 레벨 탭에 있다(43.4.4절 5).
     levels_.RevealLevel();
 

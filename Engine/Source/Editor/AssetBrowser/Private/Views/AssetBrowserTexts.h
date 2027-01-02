@@ -39,6 +39,9 @@ inline constexpr TextLiteral AssetBrowserNewFolderCannotText =
     Loc("AssetBrowser.Menu.NewFolderCannot", "Cannot create new folders in {Folder}.");
 inline constexpr TextLiteral AssetBrowserCopyPathText =
     Loc("AssetBrowser.Menu.CopyPath", "Copy Path");
+// 항목 메뉴와 폴더 메뉴의 파일 관리자 항목이다.
+inline constexpr TextLiteral AssetBrowserShowInExplorerText =
+    Loc("AssetBrowser.Menu.ShowInExplorer", "Show in Explorer");
 // Add 메뉴 묶음 머리글이다(AssetBrowserMenus.cpp 등록과 폴더 메뉴 Add/Import 하위 메뉴).
 inline constexpr TextLiteral AssetBrowserCreateBasicHeadingText =
     Loc("AssetBrowser.Menu.CreateBasicHeading", "Create Basic Asset");

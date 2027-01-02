@@ -1,12 +1,14 @@
 #pragma once
 
 #include "../Modes/LevelEditCommands.h"
+#include "../Selection/LevelActorMenu.h"
 #include "../Selection/LevelDeletion.h"
 #include "LevelNavigationDisplay.h"
 #include "LevelSelectionOutline.h"
 #include "LevelViewportAssetDrop.h"
 #include "LevelViewportDropPreview.h"
 #include "LevelViewportDebugTexts.h"
+#include "LevelViewportMenus.h"
 #include "LevelViewportPicking.h"
 #include "LevelViewportToolbarContext.h"
 #include "LevelViewportTryoutBar.h"
@@ -47,6 +49,8 @@ namespace rocks::ui {
 class Application;
 class CommandList;
 class Frame;
+class MenuAnchor;
+class MenuBuilder;
 class Overlay;
 class TextLabel;
 class TextShaper;
@@ -74,6 +78,7 @@ class LevelViewportTransition;
 class MenuRegistry;
 class PlacementMenus;
 class SceneViewRegistry;
+class ShellAssetBrowsing;
 class ShellMenuToolBar;
 class ShellSceneRendering;
 class ShellLightingState;
@@ -131,6 +136,9 @@ struct LevelViewportPanelArgs {
     EditorWorldSource* tryoutWorld = nullptr;
     // 셸 알림이다(54.7절 — null이면 값을 가져온 결과를 로그에만 남긴다). 패널보다 오래 산다.
     EditorNotifications* notifications = nullptr;
+    // 에셋 브라우저 연결이다(메뉴의 Browse to Asset(s) — null이면 그 묶음이 빠진다). 패널보다 오래
+    // 산다.
+    ShellAssetBrowsing* browsing = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -169,6 +177,8 @@ class LevelViewportPanel final : public ui::Element,
     ROCKS_UI_ELEMENT(LevelViewportPanel, Element)
 
 public:
+    static constexpr StringView MenuContextName = "LevelViewportPanel";
+
     LevelViewportPanel(Allocator& allocator, EditorLevelSession& session,
                        SharedPtr<ui::TextShaper> shaper,
                        const LevelViewportPanelArgs& args) noexcept;
@@ -328,6 +338,9 @@ public:
         return dropPreview_;
     }
 
+    // 오른쪽 메뉴의 section 묶음을 채운다(등록부의 채우기가 부른다 — 42.13절).
+    void FillMenuSection(LevelViewportMenuSection section, ui::MenuBuilder& menu) noexcept;
+
     // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
@@ -418,6 +431,19 @@ private:
     // 소켓의 마름모를 누른 클릭이면 고른 Actor들을 붙이고 참이다.
     bool AttachToClickedSocket(const EditorViewportClick& click) noexcept;
     void RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept;
+    // 오른쪽으로 누른 자리에 메뉴를 연다(42.13절 — LevelViewportPanelMenu.cpp). 결과를 기다리는
+    // 동안 다시 누르기 시작했으면(비행) 열지 않는다.
+    void OpenMenu(const EditorViewportClick& click,
+                  const render::EditorPickResult& result) noexcept;
+    Result<SharedPtr<ui::Element>> MakeMenu() noexcept;
+    // 그 메뉴의 View Options 명령과 Actor 명령을 list에 잇는다.
+    Result<void> MapMenuCommands(ui::CommandList& list) noexcept;
+    // 메뉴를 연 자리에 카메라를 맞춘다.
+    void GoToMenuLocation() noexcept;
+    // 처음 고른 것의 자리와 회전으로 카메라를 옮긴다(원근에서만).
+    void MoveCameraToObject() noexcept;
+    void MoveObjectToCamera() noexcept;
+    bool CanMoveObjects() const noexcept;
     Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
                                 const SharedPtr<ui::Element>& toolBarHint) noexcept override;
     void HideTryoutView() noexcept override;
@@ -525,6 +551,10 @@ private:
     UniquePtr<LevelViewportInteraction> interaction_;
     // viewport 클릭·사각형 선택(42.9절 3·4)과 선택 외곽선 표시(42.9절 5)다.
     LevelViewportPicking picking_;
+    // 오른쪽 메뉴다(42.13절). 문맥의 location이 누른 자리다.
+    LevelEditorMenuContext menuContext_{};
+    LevelActorMenu actorMenu_;
+    SharedPtr<ui::MenuAnchor> contextMenu_;
     LevelSelectionOutline outline_;
     // 편집 World의 디버그 글자와 navmesh 표시 전환이다(37.19절).
     LevelViewportDebugTexts debugTexts_;

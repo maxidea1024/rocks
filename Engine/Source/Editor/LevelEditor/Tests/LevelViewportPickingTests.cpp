@@ -941,6 +941,44 @@ TEST(LevelViewportPicking_ClickRulesFollowUnreal) {
     CHECK(fixture.Records() == ++records);
 }
 
+// 오른쪽 클릭의 선택이 끝나면 메뉴를 연다(42.13절). Ctrl과 왼쪽은 열지 않는다.
+TEST(LevelViewportPicking_RightClickOpensMenuAfterSelecting) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle a = fixture.Spawn(0);
+    REQUIRE(!a.IsNull());
+    usize opened = 0;
+    usize selectedAtOpen = 0;
+    PickFixture* shown = &fixture;
+    fixture.picking.SetOnMenu(editor::LevelViewportMenuHandler::CreateLambda(
+        [&opened, &selectedAtOpen, shown](const EditorViewportClick&,
+                                          const render::EditorPickResult&) noexcept {
+            ++opened;
+            selectedAtOpen = shown->document->Selection().Count();
+        }));
+
+    // 빈 곳이면 고른 것 없이 연다.
+    fixture.Click(EditorViewportButton::Right, NoKeys, Empty);
+    CHECK(opened == 1 && selectedAtOpen == 0);
+    // 누른 Actor는 메뉴가 열릴 때 이미 골라져 있다.
+    fixture.Click(EditorViewportButton::Right, NoKeys, 0);
+    CHECK(opened == 2 && selectedAtOpen == 1);
+    // 빈 곳은 선택을 그대로 두고 연다.
+    fixture.Click(EditorViewportButton::Right, NoKeys, Empty);
+    CHECK(opened == 3 && selectedAtOpen == 1);
+    fixture.Click(EditorViewportButton::Right, CtrlKey, 0);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    CHECK(opened == 3);
+
+    // 잃은 결과는 열지 않는다.
+    REQUIRE(fixture.SendClick(EditorViewportButton::Right, NoKeys) != 0);
+    fixture.picking.DropSent();
+    CHECK(opened == 3);
+    fixture.picking.SetOnMenu({});
+    fixture.Click(EditorViewportButton::Right, NoKeys, 0);
+    CHECK(opened == 3);
+}
+
 // 컴포넌트 고르기(47장 47.1절 — UE GetSelectionElementStatic·SelectComponentElement). 칸 0·3은 a의
 // 두 컴포넌트, 1은 b의 것이다.
 TEST(LevelViewportPicking_ClickPicksComponents) {

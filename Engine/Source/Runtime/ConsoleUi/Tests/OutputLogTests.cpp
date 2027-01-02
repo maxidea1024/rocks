@@ -1,6 +1,8 @@
+#include <Base/InitializerList.h>
 #include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogEvent.h>
+#include <Core/Time/DateTime.h>
 #include <Localization/CodeTextId.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -49,6 +51,7 @@ struct OutputLogBench {
     Array<String> commands{bench.allocator};
     // Make 전에 준다.
     Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillRowMenu;
+    Delegate<Result<void>(MenuBuilder&, OutputLog&)> fillSettingsMenu;
 
     bool Make(bool withInput = true, SharedPtr<RingLogSink> shared = {},
               SharedPtr<Element> barEnd = {}) noexcept {
@@ -75,6 +78,7 @@ struct OutputLogBench {
         OutputLog::Args args{.sink = sink};
         args.barEnd = barEnd;
         args.fillRowMenu = Move(fillRowMenu);
+        args.fillSettingsMenu = Move(fillSettingsMenu);
         if (withInput) {
             args.onCommand =
                 Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
@@ -124,9 +128,9 @@ struct OutputLogBench {
 
 } // namespace
 
-// 줄 글자는 "[분류] 메시지"이고, 여러 줄은 줄마다 행이다(이어지는 줄은 분류 없음). 빈 줄은
-// 건너뛰고(끝 줄바꿈·앞 줄바꿈), CR·CRLF도 줄바꿈이며 탭은 공백 넷이다(UE와 같다). 수준은 첫 줄의
-// 것이다.
+// 줄 글자는 "분류: 수준: 메시지"(Info는 수준 없음 — UE)이고, 여러 줄은 줄마다 행이다(이어지는 줄은
+// 분류 없음). 빈 줄은 건너뛰고(끝 줄바꿈·앞 줄바꿈), CR·CRLF도 줄바꿈이며 탭은 공백 넷이다(UE와
+// 같다). 수준은 첫 줄의 것이다.
 TEST(ConsoleUi_OutputLogSplitsLinesLikeUnreal) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
@@ -135,12 +139,12 @@ TEST(ConsoleUi_OutputLogSplitsLinesLikeUnreal) {
     REQUIRE(bench.Write(LogLevel::Error, "Render", "a\tb"));
     REQUIRE(bench.Write(LogLevel::Info, "Empty", ""));
     REQUIRE(bench.log->VisibleLineCount() == 5);
-    CHECK(bench.log->VisibleLineText(0) == "[Engine] Started");
-    CHECK(bench.log->VisibleLineText(1) == "[Asset] Missing");
+    CHECK(bench.log->VisibleLineText(0) == "Engine: Started");
+    CHECK(bench.log->VisibleLineText(1) == "Asset: Warning: Missing");
     CHECK(bench.log->VisibleLineText(2) == "second");
     CHECK(bench.log->VisibleLineText(3) == "third");
     CHECK(bench.log->VisibleLineLevel(3) == LogLevel::Warning);
-    CHECK(bench.log->VisibleLineText(4) == "[Render] a    b");
+    CHECK(bench.log->VisibleLineText(4) == "Render: Error: a    b");
 }
 
 // 여러 byte 글자가 든 줄도 그대로 보인다(탭 앞뒤·줄 처음과 끝·분류 이름).
@@ -150,8 +154,8 @@ TEST(ConsoleUi_OutputLogShowsNonAsciiText) {
     REQUIRE(bench.Write(LogLevel::Info, "Asset", "C:/\uC791\uC5C5/\uB9F5.umap"));
     REQUIRE(bench.Write(LogLevel::Info, "\uAC8C\uC784", "\uD55C\t\uAE00\t"));
     REQUIRE(bench.log->VisibleLineCount() == 2);
-    CHECK(bench.log->VisibleLineText(0) == "[Asset] C:/\uC791\uC5C5/\uB9F5.umap");
-    CHECK(bench.log->VisibleLineText(1) == "[\uAC8C\uC784] \uD55C    \uAE00    ");
+    CHECK(bench.log->VisibleLineText(0) == "Asset: C:/\uC791\uC5C5/\uB9F5.umap");
+    CHECK(bench.log->VisibleLineText(1) == "\uAC8C\uC784: \uD55C    \uAE00    ");
 }
 
 // 행 색은 수준별이다(경고 Warning·오류 Error·그 밖 글자색 — UE "Log.Warning"·"Log.Error").
@@ -162,9 +166,9 @@ TEST(ConsoleUi_OutputLogColorsRowsByLevel) {
     REQUIRE(bench.Write(LogLevel::Warning, "Engine", "warn"));
     REQUIRE(bench.Write(LogLevel::Fatal, "Engine", "fatal"));
     const OutputLogStyle& style = bench.log->GetStyle();
-    const TextLabel* info = bench.RowWithText("[Engine] info");
-    const TextLabel* warn = bench.RowWithText("[Engine] warn");
-    const TextLabel* fatal = bench.RowWithText("[Engine] fatal");
+    const TextLabel* info = bench.RowWithText("Engine: info");
+    const TextLabel* warn = bench.RowWithText("Engine: Warning: warn");
+    const TextLabel* fatal = bench.RowWithText("Engine: Fatal: fatal");
     REQUIRE(info && warn && fatal);
     CHECK(info->GetColor() == style.text.color);
     CHECK(warn->GetColor() == ColorRef::FromTheme(style.warning));
@@ -190,7 +194,7 @@ TEST(ConsoleUi_OutputLogFiltersByVerbosityAndCategory) {
     // All은 꺼진 분류도 보인다(묶음마다).
     bench.log->SetLevelFilter(OutputLogVerbosity::Messages, OutputLogLevelFilter::All);
     REQUIRE(bench.log->VisibleLineCount() == 1);
-    CHECK(bench.log->VisibleLineText(0) == "[Engine] info");
+    CHECK(bench.log->VisibleLineText(0) == "Engine: info");
     bench.log->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::All);
     CHECK(bench.log->VisibleLineCount() == 2);
     CHECK(bench.log->LevelFilter(OutputLogVerbosity::Errors) == OutputLogLevelFilter::Filtered);
@@ -222,7 +226,7 @@ TEST(ConsoleUi_OutputLogSearchesCaseInsensitively) {
     REQUIRE(bench.Write(LogLevel::Info, "Audio", "Device ready"));
     REQUIRE(bench.log->SetSearchText("map"));
     REQUIRE(bench.log->VisibleLineCount() == 1);
-    CHECK(bench.log->VisibleLineText(0) == "[Engine] Loaded Map");
+    CHECK(bench.log->VisibleLineText(0) == "Engine: Loaded Map");
     REQUIRE(bench.log->SetSearchText("AUDIO"));
     CHECK(bench.log->VisibleLineCount() == 1);
     REQUIRE(bench.log->SetSearchText(""));
@@ -314,7 +318,7 @@ TEST(ConsoleUi_OutputLogCopiesSelectsAllAndOpensMenu) {
     const auto down = input::InputEvent::KeyDown(input::Key::C);
     CHECK(bench.log->OnKeyEvent(KeyEvent{.input = down, .chord = {.control = true}}).IsHandled());
     gOutputLogClipboard = nullptr;
-    CHECK(clipboard.View() == "[Engine] first\n[Engine] third");
+    CHECK(clipboard.View() == "Engine: first\nEngine: third");
     bench.log->SelectAllLines();
     CHECK(list.SelectedKeys().Size() == 3);
 
@@ -352,7 +356,7 @@ TEST(ConsoleUi_OutputLogRowMenuTakesMoreEntries) {
     bench.log->SelectAllLines();
     CHECK(bench.log->HasSelection());
     REQUIRE(bench.log->RowMenu()->OpenAt({4, 4}));
-    CHECK(fills == 1 && picked.View() == "[Engine] broken");
+    CHECK(fills == 1 && picked.View() == "Engine: broken");
     bench.log->RowMenu()->Close();
 
     fails = true;
@@ -377,7 +381,7 @@ TEST(ConsoleUi_OutputLogCopiesFiltersFromAnotherView) {
     REQUIRE(docked.log->CopyFiltersFrom(*drawer.log));
     docked.log->Refresh();
     REQUIRE(docked.log->VisibleLineCount() == 1);
-    CHECK(docked.log->VisibleLineText(0) == "[Asset] loaded rock");
+    CHECK(docked.log->VisibleLineText(0) == "Asset: loaded rock");
     CHECK(!docked.log->IsCategoryEnabled("Engine") && docked.log->IsCategoryEnabled("Asset"));
     CHECK(docked.log->LevelFilter(OutputLogVerbosity::Warnings) == OutputLogLevelFilter::None);
     CHECK(docked.log->Search()->GetText() == "rock");
@@ -398,7 +402,7 @@ TEST(ConsoleUi_OutputLogClearsOnlyThisView) {
     CHECK(first.log->VisibleLineCount() == 0 && second.log->VisibleLineCount() == 1);
     REQUIRE(first.Write(LogLevel::Info, "Engine", "after"));
     REQUIRE(first.log->VisibleLineCount() == 1);
-    CHECK(first.log->VisibleLineText(0) == "[Engine] after");
+    CHECK(first.log->VisibleLineText(0) == "Engine: after");
 }
 
 // 새 줄은 덧붙이기다(Docs/Design/UiToolkit 50.6절 — UE SubmitPendingMessages): 목록은 붙은 행을
@@ -428,8 +432,8 @@ TEST(ConsoleUi_OutputLogAppendsNewLinesAndDropsOverwrittenOnes) {
     list.ResetStats();
     REQUIRE(write(AppendCapacity));
     REQUIRE(bench.log->VisibleLineCount() == AppendCapacity);
-    CHECK(bench.log->VisibleLineText(0) == "[Engine] line 1");
-    CHECK(bench.log->VisibleLineText(AppendCapacity - 1) == "[Engine] line 8");
+    CHECK(bench.log->VisibleLineText(0) == "Engine: line 1");
+    CHECK(bench.log->VisibleLineText(AppendCapacity - 1) == "Engine: line 8");
     CHECK(list.Stats().refreshes == 0 && list.Stats().itemRefreshes == 1);
     CHECK(list.Stats().rowsKept > 0 && list.Stats().rowsCreated == 0);
 
@@ -439,12 +443,12 @@ TEST(ConsoleUi_OutputLogAppendsNewLinesAndDropsOverwrittenOnes) {
     }
 
     REQUIRE(bench.log->VisibleLineCount() == AppendCapacity);
-    CHECK(bench.log->VisibleLineText(0) == "[Engine] line 31");
-    CHECK(bench.log->VisibleLineText(AppendCapacity - 1) == "[Engine] line 38");
+    CHECK(bench.log->VisibleLineText(0) == "Engine: line 31");
+    CHECK(bench.log->VisibleLineText(AppendCapacity - 1) == "Engine: line 38");
     CHECK(list.Stats().refreshes == 0);
     REQUIRE(bench.log->List()->SelectAll());
     REQUIRE(bench.log->SelectedText(text));
-    CHECK(text.View().StartsWith("[Engine] line 31\n") && text.View().EndsWith("line 38"));
+    CHECK(text.View().StartsWith("Engine: line 31\n") && text.View().EndsWith("line 38"));
 
     // 검색 변경은 모두 다시 거른다(Refresh). 그 뒤 새 줄은 새 줄만 거른다.
     REQUIRE(bench.log->SetSearchText("line 3"));
@@ -455,7 +459,7 @@ TEST(ConsoleUi_OutputLogAppendsNewLinesAndDropsOverwrittenOnes) {
     REQUIRE(bench.Write(LogLevel::Info, "Engine", "other"));
     CHECK(bench.log->VisibleLineCount() == matching - 1);
     REQUIRE(write(39));
-    CHECK(bench.log->VisibleLineText(bench.log->VisibleLineCount() - 1) == "[Engine] line 39");
+    CHECK(bench.log->VisibleLineText(bench.log->VisibleLineCount() - 1) == "Engine: line 39");
     CHECK(list.Stats().refreshes == 1);
 
     // sink Clear 뒤에는 모두 다시 짓는다(옛 줄이 남지 않는다).
@@ -463,7 +467,7 @@ TEST(ConsoleUi_OutputLogAppendsNewLinesAndDropsOverwrittenOnes) {
     made.Value()->Clear();
     REQUIRE(bench.Write(LogLevel::Info, "Engine", "fresh"));
     REQUIRE(bench.log->VisibleLineCount() == 1);
-    CHECK(bench.log->VisibleLineText(0) == "[Engine] fresh");
+    CHECK(bench.log->VisibleLineText(0) == "Engine: fresh");
 }
 
 // 글자 복사가 실패해 잃은 항목은 고정 문구로 보인다(37.2절).
@@ -499,7 +503,7 @@ TEST(ConsoleUi_OutputLogSpacingFollowsStyle) {
     REQUIRE(bench.bench.app.SetAppStyle(EditorStyleName));
     REQUIRE(bench.Make());
     ListView& list = *bench.log->List();
-    auto& body = StaticElementCast<StackPanel>(*list.Parent());
+    auto& body = StaticElementCast<Frame>(*list.Parent());
     auto& stack = StaticElementCast<StackPanel>(*body.Parent());
     MenuAnchor& filters = *bench.log->FiltersButton();
     auto& bar = StaticElementCast<StackPanel>(*filters.Parent());
@@ -509,28 +513,29 @@ TEST(ConsoleUi_OutputLogSpacingFollowsStyle) {
     const auto origin = [&stack]() noexcept { return stack.GetGeometry().render.Apply({}); };
     const OutputLogStyle& initial = DefaultOutputLogStyle();
     CHECK(before(body) == initial.barGap);
-    CHECK(before(list) == initial.textInset);
+    CHECK(body.GetPadding() == initial.listPadding);
     CHECK(before(filters) == initial.barGap);
     CHECK(origin() == Vec2(initial.outerPadding, initial.outerPadding));
     REQUIRE(stack.ChildCount() == 3);
     const Element& input = *stack.ChildAt(2);
-    CHECK(before(input) == initial.barGap);
+    CHECK(before(bar) == initial.barGap);
+    CHECK(before(input) == 0.0f);
 
     OutputLogStyle spaced = initial;
     spaced.outerPadding = 5;
     spaced.barGap = 7;
-    spaced.textInset = 6;
+    spaced.listPadding = {6, 2, 0, 2};
     spaced.filterLabelGap = 3;
     REQUIRE(editor->Set<OutputLogStyle>("OutputLog", spaced));
     REQUIRE(bench.bench.Frame());
     CHECK(bench.log->GetStyle() == spaced);
     CHECK(before(body) == 7.0f);
-    CHECK(before(list) == 6.0f);
+    CHECK(body.GetPadding() == spaced.listPadding);
     CHECK(before(filters) == 7.0f);
-    CHECK(before(input) == 7.0f);
+    CHECK(before(bar) == 7.0f);
     CHECK(origin() == Vec2(5, 5));
     // Filters 단추 안 글자는 아이콘 뒤 둘째 칸이다.
-    CHECK(bar.ChildCount() == 2);
+    CHECK(bar.ChildCount() == 3);
     const Element* label = filters.ChildCount() > 0 ? filters.ChildAt(0) : nullptr;
     while (label && label->ChildCount() == 1) {
         label = label->ChildAt(0);
@@ -545,7 +550,7 @@ TEST(ConsoleUi_OutputLogSpacingFollowsStyle) {
     REQUIRE(editor->Set<OutputLogStyle>("OutputLog", broken));
     REQUIRE(bench.bench.Frame());
     CHECK(bench.log->GetStyle() == spaced);
-    CHECK(before(body) == 7.0f && before(input) == 7.0f);
+    CHECK(before(body) == 7.0f && before(bar) == 7.0f);
     bench.bench.app.Shutdown();
 }
 
@@ -615,14 +620,14 @@ TEST(ConsoleUi_OutputLogRowsFollowTheFontLanguage) {
     REQUIRE(bench.Make(false));
     REQUIRE(bench.Write(LogLevel::Info, "Test", "Hello"));
     const float size = bench.log->GetStyle().text.font.size;
-    const TextLabel* row = bench.RowWithText("[Test] Hello");
+    const TextLabel* row = bench.RowWithText("Test: Hello");
     REQUIRE(row && !row->ShapedClusters().IsEmpty());
     CHECK(row->ShapedClusters()[0].advance == size * DefaultTestAdvanceScale);
     CHECK(bench.log->RowHeight() == size * DefaultTestLineHeightScale);
 
     SwitchTestFontLanguage(bench.bench.app, *bench.bench.shaper);
     REQUIRE(bench.bench.Frame());
-    row = bench.RowWithText("[Test] Hello");
+    row = bench.RowWithText("Test: Hello");
     REQUIRE(row && !row->ShapedClusters().IsEmpty());
     CHECK(row->ShapedClusters()[0].advance == size * SwitchedTestAdvanceScale);
     CHECK(bench.log->RowHeight() == size * SwitchedTestLineHeightScale);
@@ -663,6 +668,81 @@ TEST(ConsoleUi_OutputLogKeepsTailAndAnchorAcrossTheFontLanguage) {
     CHECK(bench.log->IsFollowingTail() && list.ScrollOffset() == list.MaxScrollOffset());
     REQUIRE(list.RangeAnchorKey());
     CHECK(*list.RangeAnchorKey() == anchorKey);
+}
+
+// Settings 단추는 메뉴를 채우는 쪽이 있을 때만 있고, 누르면 그 메뉴가 열린다(UE SOutputLog
+// 1400–1427행).
+TEST(ConsoleUi_OutputLogOpensItsSettingsMenu) {
+    OutputLogBench plain;
+    REQUIRE(plain.Make());
+    CHECK(plain.log->SettingsButton() == nullptr);
+
+    OutputLogBench bench;
+    int32 fills = 0;
+    bench.fillSettingsMenu = Delegate<Result<void>(MenuBuilder&, OutputLog&)>::CreateLambda(
+        [&fills](MenuBuilder& menu, OutputLog& log) noexcept {
+            ++fills;
+            OutputLog* shown = &log;
+            menu.AddEntry(Text::FromValue("Time"),
+                          {.execute = Delegate<void()>::CreateLambda([shown]() noexcept {
+                               shown->SetTimestamps(OutputLogTimestamps::SinceStart);
+                           })});
+            return Result<void>::Success();
+        });
+    REQUIRE(bench.Make());
+    REQUIRE(bench.log->SettingsButton());
+    REQUIRE(bench.log->SettingsButton()->Open());
+    REQUIRE(bench.bench.Frame());
+    CHECK(fills == 1);
+}
+
+// 시각은 이미 있는 줄에도 붙는다. 모르는 시각은 붙이지 않는다.
+TEST(ConsoleUi_OutputLogShowsTimestamps) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    LogEvent event;
+    event.category = "Engine";
+    event.message = "Started";
+    event.frame = 12034;
+    event.utcTicks = DateTime::TryFromDate(2027, 1, 3, 4, 5, 6, 78).Value().Ticks();
+    event.monotonicNanoseconds = bench.sink->CreatedNanoseconds() + 12'340'000'000ull;
+    REQUIRE(bench.sink->Write(event));
+    bench.log->Refresh();
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "unknown"));
+    CHECK(bench.log->VisibleLineText(0) == "Engine: Started");
+    bench.log->SetTimestamps(OutputLogTimestamps::Utc);
+    REQUIRE(bench.log->VisibleLineCount() == 2);
+    CHECK(bench.log->VisibleLineText(0) == "[2027.01.03-04.05.06:078][ 34]Engine: Started");
+    CHECK(bench.log->VisibleLineText(1) == "Engine: unknown");
+    bench.log->SetTimestamps(OutputLogTimestamps::SinceStart);
+    CHECK(bench.log->VisibleLineText(0) == "[0012.34][ 34]Engine: Started");
+    bench.log->SetTimestamps(OutputLogTimestamps::None);
+    CHECK(bench.log->VisibleLineText(0) == "Engine: Started");
+}
+
+// 꺼 둔 분류의 이름은 로그가 오기 전에도 기억하고, 온 뒤에는 꺼진 채 보인다.
+TEST(ConsoleUi_OutputLogRemembersHiddenCategories) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "a"));
+    Array<String> names(bench.bench.allocator);
+    for (const StringView name : {StringView("Asset"), StringView("Engine"), StringView("Late")}) {
+        String copy(bench.bench.allocator);
+        REQUIRE(copy.TryAssign(name));
+        REQUIRE(names.TryPushBack(Move(copy)));
+    }
+
+    REQUIRE(bench.log->HideCategories(names.View()));
+    REQUIRE(bench.Write(LogLevel::Info, "Asset", "b"));
+    CHECK(bench.log->VisibleLineCount() == 0);
+    CHECK(!bench.log->IsCategoryEnabled("Asset"));
+    Array<String> hidden(bench.bench.allocator);
+    REQUIRE(bench.log->HiddenCategories(hidden));
+    CHECK(hidden.Size() == 3);
+    bench.log->SetCategoryEnabled("Asset", true);
+    hidden.Clear();
+    REQUIRE(bench.log->HiddenCategories(hidden));
+    CHECK(hidden.Size() == 2 && hidden[0].View() == "Engine" && hidden[1].View() == "Late");
 }
 
 } // namespace rocks::ui

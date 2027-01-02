@@ -949,6 +949,75 @@ TEST(LevelViewportPanel_FrameRequestAndDeleteKey) {
     REQUIRE(scene.levels->Close(true));
 }
 
+// Move Object to Camera와 Move Camera to Object다(42.13절).
+TEST(LevelViewportPanel_MovesObjectToCameraAndBack) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelTryout tryout;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tryout = &tryout,
+                                      .tracker = &scene.tracker};
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                       shaper.Value(), args);
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    const ui::CommandList* const commands = panel.LevelCommands();
+    REQUIRE(commands != nullptr);
+    // 고른 것이 없으면 옮길 것이 없고, 메뉴를 연 적이 없으면 갈 자리가 없다.
+    CHECK(!commands->IsEnabled(LevelEditorMoveObjectToCameraCommand));
+    CHECK(!commands->IsEnabled(LevelEditorMoveCameraToObjectCommand));
+    CHECK(!commands->IsEnabled(LevelEditorGoHereCommand));
+
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
+    const CommandResult placed = OutlinerActions::PlaceActor(
+        target, scene.levels->Document()->Revision(), ObjectTypeIdOf<Actor>(), "Actor",
+        Vec3d(ViewportPanelActorX, 0.0, 0.0), false);
+    REQUIRE(placed.IsSuccess());
+    World& world = *scene.levels->GetWorld();
+    const ObjectHandle root = ViewportPanelRoot(world, placed.created);
+    const auto locationOf = [&world, root]() noexcept {
+        const auto at = world.With<SceneComponent>(
+            root, [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        return at ? at.Value() : Vec3d();
+    };
+
+    EditorViewportCamera camera = panel.Viewport().Navigation().Camera();
+    camera.perspective.location = Vec3d(100.0, 200.0, 300.0);
+    camera.perspective.rotation = Rotator<double>(-20.0, 45.0, 0.0);
+    REQUIRE(panel.Viewport().SetCamera(camera));
+    const usize records = scene.levels->Document()->History().UndoCount();
+    CHECK(commands->Execute(LevelEditorMoveObjectToCameraCommand));
+    CHECK((locationOf() - camera.perspective.location).Length() < 1.0e-6);
+    // 자리와 회전이 기록 하나다.
+    CHECK(scene.levels->Document()->History().UndoCount() == records + 1);
+    CHECK(scene.levels->Document()->History().NextUndoTitle() == StringView("Snap Object to View"));
+
+    camera.perspective.location = Vec3d();
+    camera.perspective.rotation = Rotator<double>();
+    REQUIRE(panel.Viewport().SetCamera(camera));
+    CHECK(commands->Execute(LevelEditorMoveCameraToObjectCommand));
+    const EditorViewportCamera& moved = panel.Viewport().Navigation().Camera();
+    CHECK((moved.perspective.location - Vec3d(100.0, 200.0, 300.0)).Length() < 1.0e-6);
+    CHECK(math::Abs(moved.perspective.rotation.pitch + 20.0) < 1.0e-6);
+    CHECK(math::Abs(moved.perspective.rotation.yaw - 45.0) < 1.0e-6);
+
+    CommandHeader header;
+    header.document = scene.levels->Document()->Id();
+    REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
+    CHECK((locationOf() - Vec3d(ViewportPanelActorX, 0.0, 0.0)).Length() < 1.0e-6);
+
+    made.Value().Reset();
+    REQUIRE(scene.levels->Close(true));
+}
+
 // viewport가 받는 선택·보이기 단축키다(44.4.2절 5): Ctrl+A·Escape·H·Ctrl+H.
 TEST(LevelViewportPanel_SelectionAndVisibilityKeys) {
     AssetEnv env;

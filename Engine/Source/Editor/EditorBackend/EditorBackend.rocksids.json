@@ -148,6 +148,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::OutputLogSettings::clearOnTryout",
+      "id": "ae7fc7a3dc0341af85bc2463ded152f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OutputLogSettings::errors",
+      "id": "4fa5bfe6ac094234a6ea00979ad37803",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OutputLogSettings::hiddenCategories",
+      "id": "5f22cff06380467586830011cac66456",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OutputLogSettings::messages",
+      "id": "594b4ce3a94041e98697281737bc1295",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OutputLogSettings::timestamps",
+      "id": "424afb2f826446ebbbf73bcf871c0770",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OutputLogSettings::warnings",
+      "id": "9284e91c8cc94f51af0f68da543f69f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::RegionAndLanguageSettings::editorFormatCulture",
       "id": "cf1c25c1273545339989ce048f09edd1",
       "aliases": [],
@@ -383,6 +425,27 @@
       "kind": "type",
       "name": "rocks::editor::NavigationBuildUserSettings",
       "id": "d2d895f72d874c52b7c42103b7215a7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OutputLogFilterMode",
+      "id": "1cda16f8858a4c1eb689d184ebb04871",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OutputLogSettings",
+      "id": "d119a10d5896420cb0d775253733631c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OutputLogTimestampMode",
+      "id": "705c80c7dc7f45e48ddd80fd0786b278",
       "aliases": [],
       "retired": false
     },

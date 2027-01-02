@@ -3,6 +3,7 @@
 #include "../LevelEditorLog.h"
 #include "../Outliner/OutlinerLevelTarget.h"
 #include "../Outliner/OutlinerMenus.h"
+#include "../Viewport/LevelViewportMenus.h"
 #include "../Viewport/LevelViewportFocus.h"
 #include "../Viewport/LevelViewportTracker.h"
 #include "PlacementAsset.h"
@@ -178,14 +179,26 @@ Result<void> PlacementMenus::Register(MenuRegistry& registry,
                  })});
     }
 
-    if (added) {
-        added = registry.AddEntry(owner, OutlinerContextMenuName, OutlinerActorAssetSection,
-                                  {.kind = MenuEntryKind::SubMenu,
-                                   .name = OutlinerPlaceActorsEntry,
-                                   .label = Text(PlacementOutlinerSubMenu),
-                                   .action = {.icon = PlacementPlaceActorsIcon,
-                                              .toolTip = Text(PlacementOutlinerToolTip)},
-                                   .subMenu = OutlinerPlaceActorsMenuName});
+    // Outliner와 viewport의 메뉴가 같은 하위 메뉴를 연다(UE FillAddReplaceContextMenuSections).
+    struct Host {
+        StringView menu;
+        StringView section;
+    };
+    const Host hosts[] = {
+        {OutlinerContextMenuName, OutlinerActorAssetSection},
+        {LevelEditorActorMenuName, LevelViewportMenuAssetSection},
+        {LevelEditorEmptySelectionMenuName, LevelViewportMenuGeneralSection},
+    };
+    for (const Host& host : hosts) {
+        if (added) {
+            added = registry.AddEntry(owner, host.menu, host.section,
+                                      {.kind = MenuEntryKind::SubMenu,
+                                       .name = OutlinerPlaceActorsEntry,
+                                       .label = Text(PlacementOutlinerSubMenu),
+                                       .action = {.icon = PlacementPlaceActorsIcon,
+                                                  .toolTip = Text(PlacementOutlinerToolTip)},
+                                       .subMenu = OutlinerPlaceActorsMenuName});
+        }
     }
 
     return added;
@@ -424,7 +437,11 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
 void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type,
                                    StringView asset, AssetId assetId) noexcept {
     String typeName(allocator_);
-    const Vec3d location = PlacementLocation();
+    const Vec3d location =
+        context.location.HasValue()
+            ? SnapToGrid(context.location.Value(),
+                         viewports_ != nullptr ? viewports_->CurrentLocationGrid() : 0.0)
+            : PlacementLocation();
     const CommandResult placed =
         !assetId.IsNull()  ? PlaceAsset(allocator_, context, assetId, location)
         : !asset.IsEmpty() ? PlaceAsset(allocator_, context, type, asset, location)

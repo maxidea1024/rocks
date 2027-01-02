@@ -41,6 +41,22 @@ Result<void> CopyUserNames(Span<const String> names, Array<String>& out) noexcep
     return Result<void>::Success();
 }
 
+Result<void> JoinUserNames(Span<const String> names, StringBuilderBase& text) noexcept {
+    for (usize index = 0; index < names.Size(); ++index) {
+        if (index > 0) {
+            if (auto separated = text.TryAppend(UserNameSeparator); !separated) {
+                return separated;
+            }
+        }
+
+        if (auto written = text.TryAppend(names[index].View()); !written) {
+            return written;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ToggleUserName(Span<const String> names, StringView name, bool isListed,
                             Array<String>& next, StringBuilderBase& text) noexcept {
     for (const String& listed : names) {
@@ -59,19 +75,7 @@ Result<void> ToggleUserName(Span<const String> names, StringView name, bool isLi
         }
     }
 
-    for (usize index = 0; index < next.Size(); ++index) {
-        if (index > 0) {
-            if (auto separated = text.TryAppend(UserNameSeparator); !separated) {
-                return separated;
-            }
-        }
-
-        if (auto written = text.TryAppend(next[index].View()); !written) {
-            return written;
-        }
-    }
-
-    return Result<void>::Success();
+    return JoinUserNames(next.View(), text);
 }
 
 } // namespace rocks::editor

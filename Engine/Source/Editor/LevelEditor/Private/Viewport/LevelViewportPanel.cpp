@@ -60,6 +60,7 @@
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiWorld/DebugTextLayer.h>
@@ -156,8 +157,9 @@ LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession&
                                        const LevelViewportPanelArgs& args) noexcept
     : Element(allocator), allocator_(allocator), session_(session), worldSource_(&session),
       shaper_(Move(shaper)), args_(args), toolbarContext_{this}, deletion_(allocator),
-      snapping_(allocator), picking_(allocator), outline_(allocator), navigationDisplay_(allocator),
-      assetDrop_(allocator, MakeDropArgs()), dropPreview_(allocator, MakeDropArgs()) {
+      snapping_(allocator), picking_(allocator), actorMenu_(allocator), outline_(allocator),
+      navigationDisplay_(allocator), assetDrop_(allocator, MakeDropArgs()),
+      dropPreview_(allocator, MakeDropArgs()) {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
 }
@@ -213,6 +215,11 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
         (void)args_.navigation->OnNeedsRebuildChanged().Remove(needsNavigationChanged_);
     }
 
+    actorMenu_.CloseEditConfirm();
+    if (contextMenu_) {
+        contextMenu_->DisconnectMenu();
+    }
+
     registration_.Reset();
     toolBar_.Reset();
     if (viewport_) {
@@ -240,6 +247,7 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
     modeTimer_.Reset();
 
     picking_.SetOnPicked({});
+    picking_.SetOnMenu({});
     interaction_.Reset();
     gizmo_.Reset();
     assetDrop_.Clear();
@@ -377,6 +385,19 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         [picker](const EditorViewportClick& click, const EditorPickedItem& item) noexcept {
             return picker->interaction_->OnPicked(click, item);
         }));
+    picking_.SetOnMenu(LevelViewportMenuHandler::CreateLambda(
+        [picker](const EditorViewportClick& click,
+                 const render::EditorPickResult& result) noexcept {
+            picker->OpenMenu(click, result);
+        }));
+    auto contextMenu = ui::MenuAnchor::MakeContextAnchor(allocator_);
+    if (!contextMenu) {
+        return Result<void>::Failure(contextMenu.Error());
+    }
+
+    contextMenu_ = Move(contextMenu.Value());
+    contextMenu_->SetMenuFactory(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &LevelViewportPanel::MakeMenu));
     if (args_.modes != nullptr) {
         interaction_->SetYieldQuery(LevelViewportInteraction::YieldQuery::CreateLambda(
             [picker](const ui::KeyChord& chord) noexcept {
@@ -541,6 +562,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     if (built) {
         built = TryAddChild(tryoutBar_);
+    }
+
+    if (built) {
+        built = TryAddChild(contextMenu_);
     }
 
     // 맨 앞이다. 게임 화면은 이 앞에 끼운다(ShowTryoutView).
@@ -914,6 +939,12 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     if (arranged && transition_->GetVisibility() != ui::Visibility::Collapsed) {
         arranged = transition_->ArrangeIfNeeded(
             geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
+    }
+
+    // 메뉴 자리는 원점에 크기 0이다(지점은 OpenAt이 준다).
+    if (arranged) {
+        arranged = contextMenu_->ArrangeIfNeeded(
+            geometry.MakeChild({}, LevelViewportOffset(0, 0), {}, {}));
     }
 
     if (arranged && tryoutView_) {
@@ -1564,7 +1595,12 @@ Result<void> LevelViewportPanel::BuildLevelCommands() noexcept {
         return mapped;
     }
 
+    if (auto mapped = MapMenuCommands(*list.Value()); !mapped) {
+        return mapped;
+    }
+
     levelCommands_ = Move(list.Value());
+    actorMenu_.SetCommands(genericCommands_.Get(), levelCommands_.Get());
     return Result<void>::Success();
 }
 

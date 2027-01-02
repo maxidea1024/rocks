@@ -65,6 +65,12 @@ constexpr TextLiteral NameColumnText = Loc("AssetBrowser.Column.Name", "Name");
 constexpr TextLiteral TypeColumnText = Loc("AssetBrowser.Column.Type", "Type");
 constexpr TextLiteral PathColumnText = Loc("AssetBrowser.Column.Path", "Path");
 constexpr TextLiteral SearchHintText = Loc("AssetBrowser.SearchHint", "Search {Folder}");
+// 보일 것이 없을 때의 안내다(UE SAssetView::GetAssetShowWarningText).
+constexpr TextLiteral EmptyText =
+    Loc("AssetBrowser.Empty", "Drop files here or right click to create content.");
+constexpr TextLiteral EmptyFilteredText =
+    Loc("AssetBrowser.Empty.Filtered",
+        "No results, check your filter.\nDrop files here or right click to create content.");
 // OS 파일 끌기가 받는 동안의 바닥줄이다(23.5절 세부 5 — 외부 끌기는 장식이 없다).
 constexpr TextLiteral FooterDropText =
     Loc("AssetBrowser.Drop.Import", "{Count, plural, one {Import # file} other {Import # files}}");
@@ -948,7 +954,18 @@ void AssetBrowserView::RefreshAssets(bool keepScroll) noexcept {
         WarnFailure(view->SetScrollOffset(restored), "keep the scroll position");
     }
 
+    UpdateEmptyText();
     UpdateFooter();
+}
+
+void AssetBrowserView::UpdateEmptyText() noexcept {
+    const bool filtered = !query_.IsEmpty() || !typeFilter_.IsEmpty();
+    AssetBrowserScrollPanel& panel =
+        mode_ == AssetBrowserViewMode::Tiles ? *tilePanel_ : *listPanel_;
+    WarnFailure(panel.ShowMessage(shaper_, !shown_.IsEmpty() ? Text()
+                                           : filtered        ? Text(EmptyFilteredText)
+                                                             : Text(EmptyText)),
+                "show the empty folder text");
 }
 
 void AssetBrowserView::UpdateFooter() noexcept {
@@ -1144,7 +1161,6 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
     };
     menu.AddEntry(TilesText, mode(AssetBrowserViewMode::Tiles));
     menu.AddEntry(ListText, mode(AssetBrowserViewMode::List));
-    AddThumbnailMenu(menu);
     AddShowMenu(menu);
     menu.AddSeparator();
     menu.AddEntry(AssetBrowserShowEngineText,
@@ -1163,6 +1179,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
                    .isChecked = Delegate<bool()>::CreateLambda(
                        [self]() noexcept { return self->showPlugins_; }),
                    .check = ui::MenuCheckKind::Check});
+    AddThumbnailMenu(menu);
     AddLockMenu(menu);
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
