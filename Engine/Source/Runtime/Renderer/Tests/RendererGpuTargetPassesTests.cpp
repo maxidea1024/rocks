@@ -1,6 +1,9 @@
 #include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "VirtualShadowGpuBench.h"
 
+#include <RenderBase/RenderLane.h>
+#include <RenderBase/RenderNotices.h>
+#include <RenderData/RenderTargetDraw.h>
 #include <RenderGraph/RenderTargetPasses.h>
 #include <TestSupport/Test.h>
 
@@ -27,7 +30,8 @@ private:
 
 } // namespace renderer_gpu_target_passes_tests_file
 
-// lane을 주지 않은 호스트에서는 부르지 않고 한 번만 알린다. 나머지 장면은 그대로 그린다.
+// lane을 주지 않은 호스트에서는 부르지 않고 한 번만 알린다. 요청은 그때마다 오류로 끝나고,
+// 나머지 장면은 그대로 그린다.
 TEST(Renderer_TargetPassesNeedTheLane) {
     using namespace renderer_gpu_target_passes_tests_file;
     texture_cache_test::LogErrorCapture logs("Renderer");
@@ -35,7 +39,6 @@ TEST(Renderer_TargetPassesNeedTheLane) {
     renderer_gpu_virtual_shadow_tests::HeapBench heap;
     REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened && heap.bench->Start());
     const uint32 before = logs.Errors();
-    const usize passCount = heap.bench->passes.Size();
     uint32 calls = 0;
     const CountingPasses passes(calls);
     RenderTargetDrawRequest request;
@@ -47,12 +50,23 @@ TEST(Renderer_TargetPassesNeedTheLane) {
     request.target.height = 4;
     request.passes = &passes;
     heap.bench->targetDraws.requests = Span<const RenderTargetDrawRequest>(&request, 1);
-    heap.bench->targetDraws.oldestLive = request.number;
-    REQUIRE(heap.bench->Frame());
-    CHECK(calls == 0 && logs.Errors() == before + 1);
-    CHECK(heap.bench->passes.Size() == passCount);
-    request.number = 2;
-    heap.bench->targetDraws.oldestLive = request.number;
-    REQUIRE(heap.bench->Frame());
-    CHECK(calls == 0 && logs.Errors() == before + 1);
+    RenderLane lane(heap.allocator, heap.bench->graphs.device);
+    for (uint64 number = 1; number <= 2; ++number) {
+        request.number = number;
+        heap.bench->targetDraws.oldestLive = number;
+        REQUIRE(heap.bench->Frame());
+        CHECK(!heap.bench->passes.IsEmpty());
+
+        RendererFramePacket packet;
+        packet.scene = renderer_gpu_virtual_shadow_tests::Scene;
+        packet.targetDraws = heap.bench->targetDraws;
+        heap.bench->gpu.PostTargetDrawResults(lane, true,
+                                              Span<const RendererFramePacket>(&packet, 1));
+        Array<RenderNotice> notices(heap.allocator);
+        REQUIRE(lane.Notices().TakeAll(notices));
+        RenderTargetDrawTag tag;
+        REQUIRE(notices.Size() == 1 && DecodeRenderTargetDrawTag(notices[0].value, tag));
+        CHECK(tag.number == number && tag.error == ErrorCode::WrongContext && !tag.isWritten);
+        CHECK(calls == 0 && logs.Errors() == before + 1);
+    }
 }

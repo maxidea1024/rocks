@@ -268,6 +268,8 @@ TEST(ScreenCanvasTargetDraw_KnowsWhatItReads) {
 TEST(ScreenCanvasSubsystem_DrawsToRenderTargets) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWorldTypes(modules));
     const WorldSubsystemType subsystems[] = {RenderSceneSubsystem::Type(),
                                              ScreenCanvasSubsystem::Type()};
     WorldDesc desc;
