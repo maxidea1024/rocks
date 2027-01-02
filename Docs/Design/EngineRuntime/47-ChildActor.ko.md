@@ -4,7 +4,7 @@
 
 ## 47. 자식 Actor 컴포넌트(CM5)
 
-설계일 2027-01-02, 개정 3(2027-01-02, 47.11절). CHA1은 코드까지 썼고 네이티브 빌드와 시험 실행은 아직이다. 47.3절의 템플릿, 47.4절의 등록 중 스폰, 47.7절의 주소는 Prefab 담당의 의견(2027-01-02)을 반영했다.
+설계일 2027-01-02, 개정 4(2027-01-02, 47.11절). CHA1은 코드까지 썼고 네이티브 빌드와 시험 실행은 아직이다. 47.3절의 템플릿, 47.4절의 등록 중 스폰, 47.7절의 주소는 Prefab 담당의 의견(2027-01-02)을 반영했다.
 
 [컴포넌트 카탈로그](../ComponentCatalog/03-RequiredComponents.ko.md) CM5의 `ChildActorComponent`다(UE `UChildActorComponent`). Actor 안에 다른 클래스의 Actor를 하나 넣는다. 전차 위의 포탑, 문 옆의 단말기처럼 제 수명과 Tick을 가진 부품이 대표 쓰임이다.
 
@@ -34,13 +34,13 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8), `CAC.cpp` = `E
 
 UE는 클래스 원형의 컴포넌트마다 템플릿 Actor를 하나 둔다. 자식은 클래스 기본값이 아니라 그 템플릿에서 만들어진다. 놓인 인스턴스는 템플릿을 따로 갖지 않고 원형의 것을 쓴다(`CAC.cpp` `Serialize`, `SetChildActorClass`).
 
-**결정:** 템플릿은 클래스 기본값과 다른 필드만 담은 부분 Record의 묶음이다. 자식 Actor와 그 선언 subobject마다 하나씩이다. 쓰기는 `ObjectSerialization/PartialRecord.h`의 `ApplyPartialRecord`를 쓴다. 이 함수는 아직 공개하지 않은 객체에만 쓸 수 있고 `SpawnActorDeferred`는 안에서 공개까지 마친다. 그래서 스폰의 트랜잭션 안에서, 선언 subobject를 만든 뒤 `Commit` 앞에 적용한다. 저장 게임의 값(`ApplySavedActorValues`)보다 먼저 써서 저장 값이 이긴다.
+**결정(개정 4):** 템플릿은 클래스 기본값과 다른 최상위 필드만 담은 `PropertyBag`의 묶음이다. 자식 Actor와 그 선언 subobject마다 하나씩이다. 스폰의 트랜잭션 안에서, 선언 subobject를 만든 뒤 `Commit` 앞에 쓴다. 저장 게임의 값(`ApplySavedActorValues`)보다 먼저 써서 저장 값이 이긴다. 자세한 것은 47.12절이다.
 
 UE처럼 템플릿 Actor를 컴포넌트의 안쪽 객체로 저장하지 않는다. 편입과 레벨 소속 판정은 "Actor는 Outer가 없다"(LP-W1)를 전제한다(`LevelMembership.cpp`, `WorldLevelAdoption.cpp`, `WorldActorAdoption.cpp`). 안쪽 Actor는 장부와 Level 클러스터에 들지 않는데 그 컴포넌트는 바깥 Actor의 소속으로 클러스터에 들어가, 레벨이 내려갈 때까지 남을 수 있다.
 
 지킬 것:
 
-- 레벨 저장과 쿠킹은 Record의 바이트 안을 모른다. 안에 든 에셋 참조, 클래스 사용, 태그, Soft 값을 모으는 길을 둔다. 배치의 override는 `CollectLevelPlacement*`가 그 일을 한다. 빠뜨리면 쿠킹에서 의존 에셋이 조용히 빠진다.
+- 레벨 저장과 쿠킹이 템플릿 안의 에셋 참조, 클래스 사용, 태그, 번역 문구를 빠뜨리지 않아야 한다. 빠뜨리면 쿠킹에서 의존 에셋이 조용히 빠진다.
 - 클래스를 바꾸면 같은 필드의 값만 남긴다(UE `CopyPropertiesForUnrelatedObjects`).
 - 이 몫은 CHA2로 나누고 구현 전에 따로 교차 검증을 받는다. CHA1은 클래스 기본값으로만 만든다.
 
@@ -145,7 +145,7 @@ Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. �
 |---|---|---|---|
 | 자식의 저장 | 레벨에 저장 | 저장하지 않고 다시 만듦 | UE도 템플릿이 있으면 읽은 뒤 다시 만든다 |
 | 고리 검사 | 클래스만 | 클래스와 깊이 한도 | 서로 다른 파생의 고리도 끝나야 한다 |
-| 템플릿 | 안쪽 Actor 객체 | 기본값과 다른 필드의 부분 Record | Rocks의 Actor는 Outer가 없다 |
+| 템플릿 | 안쪽 Actor 객체 | 기본값과 다른 필드의 `PropertyBag` | Rocks의 Actor는 Outer가 없다 |
 | 자식의 이름 | 기억했다가 다시 씀 | 다루지 않음 | 식별은 47.7절의 주소가 맡는다 |
 | 블루프린트 자식 | 됨 | 프리팹 중첩 | 같은 일을 하는 기능이 이미 있다 |
 | 파괴 요청 | 즉시 | 부모의 요청과 같은 때, 정리는 프레임 끝 | Rocks의 파괴는 미룬다 |
@@ -158,3 +158,50 @@ Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. �
 | 1 | 2027-01-02 | 초안 |
 | 2 | 2027-01-02 | 교차 검증과 Prefab 담당의 검토를 반영: 파괴를 요청할 때로 옮김, `RehomeChildren` 예외를 뺌, 붙이는 길, 스폰 Transform과 scale, 시작 규칙, 숨김, 재생성, 저장 진단, 템플릿을 공개 전에 적용 |
 | 3 | 2027-01-02 | CHA1 구현에서 정한 것: 연결을 World 장부에 둠, `RestoreAttachment`로 붙임, `SavesActor`, `MakerOf`와 재생성 자리 |
+| 4 | 2027-01-02 | 템플릿의 저장을 부분 Record에서 `PropertyBag`으로 바꾸고 47.12절을 더함(교차 검증 전) |
+
+### 47.12 템플릿 상세(CHA2)
+
+**왜 `PropertyBag`인가.** 부분 Record를 바이트 배열로 저장하면 리플렉션 인코더가 그 안을 보지 못한다. 배치의 override가 그렇게 저장하고, 그 값으로 Soft 값, 클래스 사용, Entity 값, 태그, 번역 문구 ID, 복제할 때의 참조 바꾸기에 저마다 hook을 두었다(`CollectLevelPlacement*`, `PrefabOverrideSoftValues.cpp`, `PrefabOverrideTextIds.cpp`). 자식 템플릿은 레벨 본문과 프리팹 본문 어느 쪽의 컴포넌트에도 있을 수 있어 그 hook을 두 벌 더 만들어야 한다. `PropertyBag`은 값의 형식을 함께 저장하는 리플렉션 값이라 인코더와 모으기가 다른 필드처럼 지나간다.
+
+**데이터.**
+
+| 타입 | 필드 |
+|---|---|
+| `ChildActorTemplatePart` | `subobjects`(`Array<Guid>` — Actor에서 시작하는 `SubobjectGuid` 사슬, 비면 Actor 자신), `values`(`PropertyBag`) |
+| `ChildActorComponent` | `childActorTemplate_`(`Array<ChildActorTemplatePart>`) |
+
+- 묶음 속성의 `id`는 대상 클래스의 필드 ID, 이름은 필드 이름이다. 상속한 필드의 이름이 겹치면 뒤 것에 번호를 붙인다. 찾을 때는 늘 `id`를 쓴다.
+- 단위는 최상위 필드다. struct의 멤버 하나만 달라도 그 struct를 통째로 담는다. 배치의 override는 멤버 단위라 여기가 더 거칠다. 클래스 기본값에서 같은 struct의 다른 멤버를 나중에 바꾸면 그 템플릿에는 전해지지 않는다.
+- 부분은 `subobjects` 순, 속성은 필드 ID 순으로 둔다. 같은 템플릿이면 같은 바이트다.
+
+**담지 않는 것.** 수집에서 아래 필드는 건너뛴다.
+
+- `Transient`, 이벤트, 소유 목록, 선언 subobject를 가리키는 필드, 복제에서 빼는 필드(`DuplicateTransient`).
+- Actor의 정체성과 자리: Entity ID, owner, instigator, 루트의 상대 Transform의 위치와 회전(UE도 템플릿의 루트 위치를 지우고 컴포넌트에 맞춘다). 루트의 scale은 담는다.
+- `PropertyBag`이 담지 못하는 값: 강한 객체 참조, `InstancedStruct`, `PropertyBag`, `Optional`, 정적 배열, 그리고 그것을 담은 struct. 지금 컴포넌트의 에셋 참조는 모두 `SoftObjectRef`라 담긴다. 걸리는 것은 `AiPerceptionComponent::sensesConfig` 같은 `InstancedStruct` 배열이다. 편집기는 이런 필드를 템플릿에서 읽기 전용으로 보이고, 값을 넣는 API는 `Unsupported`를 돌려준다. 조용히 버리지 않는다.
+
+**쓰기.**
+
+1. `SpawnParams`에 공개 전 콜백을 둔다. `ComponentCreateOptions::prepare`와 같은 모양이다: `prepare(ConstructionContext&, ObjectHandle stagedActor, Span<const ObjectHandle> subobjects, user)`. 자리는 `CreateDeclaredSubobjects`와 클러스터 가입 뒤, `ApplySavedActorValues` 앞이다. 실패하면 Actor를 만들지 않고 그 오류를 돌려준다.
+2. 부분마다 `SubobjectGuid` 사슬로 staged 객체를 찾는다. 없으면 그 부분을 건너뛰고 Warning을 남긴다.
+3. 묶음 값의 Record는 필드 ID가 대상의 필드 ID와 같다. 스키마와 버전을 대상 타입의 것으로 바꾼 머리를 붙여 `ApplyPartialRecord`로 쓴다. 이 함수가 형식을 검사하고 weak 참조를 푼다.
+4. 대상 클래스에 없는 필드와 형식이 달라진 필드는 쓰기 전에 가려낸다. 나머지는 쓴다. 가려낸 필드는 Warning 하나에 모아 적는다.
+
+월드 scale은 CHA1과 같이 지킨다. 템플릿이 준 루트 scale은 공개 전에 들어가므로 `MakeChildActor`가 읽는 클래스 루트의 상대 scale이 곧 템플릿의 값이다.
+
+**복제하는 자식.** 클라이언트에서 만들지 않는 판정은 공개된 자식의 값을 본다(47.4절의 순서 3과 4 사이). 템플릿이 복제를 켜거나 꺼도 맞는다.
+
+**값 넣기(C++와 Sparks).** 실행 중에는 `ChildActorConfigure` 콜백이나 만들어진 자식에 바로 쓰는 것으로 충분하다. 템플릿은 저장하는 값이라 편집기와 도구가 쓴다.
+
+| 함수 | 하는 일 |
+|---|---|
+| `World::CaptureChildActorTemplate(source, out)` | 살아 있는 Actor와 그 클래스 기본값을 견주어 묶음을 만든다 |
+| `ChildActorComponent::SetChildActorTemplate(parts)` | 템플릿을 바꾸고 자식을 다시 만든다 |
+| `ChildActorComponent::ChildActorTemplate()` | 읽는다 |
+
+**클래스 바꾸기.** 필드 ID와 형식이 같은 값만 남긴다. UE는 이름으로 맞추지만 Rocks의 필드 ID는 선언한 클래스에 딸리므로, 공통 기반에서 온 필드가 남는다. subobject는 사슬이 새 클래스에도 있을 때 남긴다. 가려내기는 클래스를 고치는 편집 효과에서 한 번 한다. undo는 클래스와 템플릿을 한 거래로 되돌린다.
+
+**Sparks reload.** 클래스가 재생성되지 않아도 필드가 없어지거나 형식이 바뀔 수 있다. 저장된 값은 그대로 두고 쓸 때 가려낸다. 필드가 되돌아오면 값도 돌아온다.
+
+**시험.** 수집과 적용의 왕복(Actor, 선언 컴포넌트, 중첩 선언 컴포넌트), 기본값과 같은 필드는 담지 않음, struct와 배열과 Soft 참조와 문구와 태그, 담지 못하는 필드의 오류, 사라진 필드와 형식이 바뀐 필드, 클래스 바꾸기, 저장 게임 값이 이김, 레벨과 프리팹 저장 왕복, 쿠킹이 템플릿에만 나오는 에셋을 담음, 프리팹 인스턴스가 템플릿을 override함, 할당 실패마다 반쯤 쓴 자식이 없음.
