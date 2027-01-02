@@ -303,6 +303,7 @@ namespace Rocks.Build.Cli
 
             var context = new BuildContext(root, output, toolchain.Platform, toolchain.Architecture, configuration);
             var rulesPath = options.GetValueOrDefault("rules", HostTool(root, "Rocks.Engine.Rules"));
+            HostTools.Require(rulesPath);
             var ruleSet = RuleLoader.LoadAll(rulesPath, context);
             var rules = RuleLoader.Select(ruleSet, targetName, context.Platform);
             // 모르는 모듈 이름은 출력과 잠금을 만들기 전에 알린다(메타 생성까지 가지 않는다).
@@ -913,7 +914,7 @@ namespace Rocks.Build.Cli
                 Failure = failure
             }, JsonOptions));
 
-        internal static string HostTool(string root, string name) => Path.Combine(root, "out/dotnet/bin", name, "Debug/net10.0", name + ".dll");
+        internal static string HostTool(string root, string name) => HostTools.PathOf(root, name);
 
         internal static NativeConfiguration Configuration(Dictionary<string, string> options) =>
             Enum.TryParse<NativeConfiguration>(options.GetValueOrDefault("configuration", "Debug"), true, out var value) && Enum.IsDefined(value)

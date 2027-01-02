@@ -128,6 +128,9 @@ try
                 DependencyScopeTests.Run(request, root, Pass);
                 RedistributableFilesTests.Run(request, root, Pass);
                 break;
+            case "host-tools":
+                HostToolsTests.Run(root, Pass);
+                break;
             case "step-records":
                 StepRecordTests.Run(root, Pass);
                 break;
@@ -245,6 +248,8 @@ try
 
     await PlatformSelectionTests.RunAsync(request, root);
     Pass("platform routing rejects unknown and mismatched targets");
+
+    HostToolsTests.Run(root, Pass);
 
     DescriptorTests.Run(root, repository);
     Pass("project and plugin descriptors parse strictly and resolve plugins");
