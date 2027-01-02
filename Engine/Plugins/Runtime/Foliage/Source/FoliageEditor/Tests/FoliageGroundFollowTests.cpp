@@ -283,7 +283,8 @@ TEST(FoliageEditor_PlantsMoveToTheResizedTerrain) {
 
 // 지운 지형이 Transaction을 닫을 때까지 정리되지 않아도 같다. 정리가 실패하면 그렇게 된다.
 TEST(FoliageEditor_PlantsLeaveATerrainThatIsStillThere) {
-    for (const bool isReplaced : {true, false}) {
+    const bool cases[] = {true, false};
+    for (const bool isReplaced : cases) {
         GroundBench ground;
         FollowRig rig(ground.bench, ground.cells[0]);
         World& world = rig.Current();
