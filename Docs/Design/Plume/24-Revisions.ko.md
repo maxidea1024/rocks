@@ -319,3 +319,4 @@
 - [24.207 PU11a2 컬렉션 런타임 설계](24-Revisions/24.207-Pu11a2CollectionRuntime.ko.md)
 - [24.208 시스템 단계의 쓰지 않은 자기 속성 읽기](24-Revisions/24.208-OwnAttributeReads.ko.md)
 - [24.209 PU11a2 World 컬렉션 값·Sparks·자산 새 판 구현 리뷰](24-Revisions/24.209-Pu11a2ImplementationReview.ko.md)
+- [24.210 불 장면 불꽃 값 고침](24-Revisions/24.210-CampfireFlameValues.ko.md)
