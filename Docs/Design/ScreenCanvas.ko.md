@@ -220,7 +220,7 @@ public:
 
 `DrawToRenderTarget(target, options, draw)`. `draw`는 같은 `ScreenCanvas`를 받고, 시점이 없어 `Project`는 쓸 수 없다. UE의 `BeginDrawCanvasToRenderTarget`과 `UCanvasRenderTarget2D`에 대응한다.
 
-아래 세부는 제안이다. 줄을 맡은 Terrain 세션, 렌더러를 맡은 Rendering 세션과 정한 뒤 구현한다.
+아래 세부는 제안이다. 줄을 맡은 Terrain 세션의 의견을 반영했다. 렌더러 쪽은 Rendering 세션과 정한 뒤 구현한다.
 
 **부르는 쪽.** `ScreenCanvasSubsystem::DrawToRenderTarget(target, options, draw, done) → 번호`. `draw`는 그 자리에서 한 번 불리고, 기록은 사본으로 남는다. 부른 뒤에 게임의 값이 바뀌어도 그림은 부른 때의 것이다. 크기는 부른 때의 대상 크기이고, 좌표 1은 픽셀 하나다(UI 배율을 곱하지 않는다). 눌림 영역은 넣을 수 없다. 취소와 `done`, 바로 돌려주는 오류는 `RenderTargetScene::DrawMaterial`과 같다.
 
@@ -228,14 +228,31 @@ public:
 
 | 인터페이스 | lane | 하는 일 |
 |---|---|---|
-| `RenderTargetPassSource` | 게임 | 줄이 요청과 함께 갖는다. `Prepare()`는 읽는 중인 텍스처와 머티리얼이 있으면 `NotReady`, 읽지 못했으면 그 오류를 준다. `Record(arena)`는 packet에 실을 기록의 사본을 만든다. `NotReady`로 돌아온 요청을 다시 보낼 수 있어야 하므로 원본은 요청이 끝날 때까지 남는다 |
-| `RenderTargetPasses` | 렌더 | packet의 요청이 가리킨다. `AddPasses(graph, lane, target, width, height)`가 장면의 그래프에 pass를 더한다. 아직 그릴 수 없으면 `NotReady`를 주고 아무것도 더하지 않는다 |
+| `RenderTargetPassSource` | 게임 | 줄이 요청과 함께 갖는다. 아래 함수 넷이 있다 |
+| `RenderTargetPasses` | 렌더 | packet의 요청이 가리킨다. `AddPasses(context)`가 장면의 그래프에 pass를 더한다 |
 
-UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다. "적었다" 표시(7.4절)는 그 pass가 실행될 때 남긴다.
+`RenderTargetPassSource`의 함수:
+
+- `ReadsTarget(target)`: 그리는 것이 그 대상을 읽는가다. 머티리얼이 읽는 텍스처까지 본다. 줄이 요청을 받을 때와 `Prepare` 앞에서 부르고, 참이면 `InvalidArgument`다.
+- `Preload()`: 앞 요청에 막힌 동안에도 텍스처의 mip을 미리 요구한다.
+- `Prepare()`: 읽는 중인 텍스처와 머티리얼이 있으면 `NotReady`, 읽지 못했으면 그 오류다. 끝내 올라오지 않는 mip은 기다리지 않는다(`MissingMips::UseResident`). 기다리면 그 World의 뒤 요청이 모두 막힌다.
+- `Record(arena)`: packet에 실을 사본을 만든다. 렌더러가 `NotReady`를 돌려주거나 packet이 거절되면 다시 불린다. 몇 번을 불러도 결과가 같아야 한다.
+
+`Prepare`와 `Record`는 packet을 만드는 동안 불리므로 그 안에서 render target 창구를 부르지 않는다. 에셋의 사용자는 요청을 더할 때 모두 잡고, 요청이 끝날 때 한 번 놓는다(취소와 장치 손실도 같다).
+
+`AddPasses`의 `context`는 그래프, 장치, lane, 그래프에 가져온 대상과 그 형식, 크기, 부른 때의 시간 넷, 결과를 알리는 객체를 갖는다. 그 객체로 "적었다"와 실행 중의 실패를 요청의 번호에 남긴다. 준비되었는지를 모두 본 뒤에 pass를 더한다. `NotReady`면 아무것도 더하지 않는다. 더하기 시작한 뒤의 실패는 다른 오류다. 그러지 않으면 다시 보낼 때 두 번 그린다. 대상은 Load로 연다. 다른 render target을 읽으면 그 텍스처도 그래프로 가져와 읽기로 적는다. 그래야 앞 요청의 결과를 읽는다.
+
+**머티리얼의 값.** 런타임 머티리얼은 부른 때의 값을 사본에 담는다. `RenderTargetDrawing::HoldMaterial`이 하는 일이다. 요청이 머티리얼의 목록을 줄에 주고, 줄이 `DrawMaterial`과 같은 길로 사본을 쥐고 놓는다.
+
+**줄의 다른 자리.** `OpenTarget`은 `Material`과 같은 검사(2D, 정수가 아닌 형식, 블렌드)를 한다. `Finish`, `CountWait`, `ReportFailure`, `ActionName`은 `Passes`의 갈래와 로그 문장을 따로 둔다.
+
+UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다. "적었다"(7.4절)는 그 pass가 실행될 때 남긴다.
 
 **색.** 대상에는 선형 값을 쓴다. UI 셰이더의 선형 출력을 쓰고, sRGB 형식은 장치가 부호화한다. 화면용 파이프라인은 8 bit 형식 둘뿐이라, 대상의 형식마다 처음 쓸 때 파이프라인을 만든다. 알파는 덮은 정도다(7.2절의 표와 같다). `Additive`와 `Modulate`는 알파를 그대로 둔다.
 
 **글자.** 글리프 아틀라스는 프레임이 지나면 바뀔 수 있다. 줄에서 기다리는 기록은 글리프의 UV가 아니라 글 배치를 갖고, 보낼 때마다 UV를 다시 찾는다.
+
+**시험.** packet이 거절된 뒤 다시 보내기, `NotReady` 뒤에 한 번만 그림, 기다리는 중 취소, 모양이 바뀐 대상(`StaleHandle`), 자기 대상 읽기, 같은 묶음에서 다른 종류와 섞인 순서와 mip, 부른 뒤에 바꾼 런타임 머티리얼 값.
 
 **확인할 것.** 호스트가 packet을 채우는 동안에는 render target 창구를 부르면 치명 오류다. `DrawScreen`이 불리는 자리가 그 안인지 구현 전에 확인하고, 그렇다면 부르는 자리를 앞으로 옮긴다.
 
