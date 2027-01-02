@@ -9,6 +9,8 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssets/LevelInstanceActor.generated.h>
 #include <Object/ClassRef.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
@@ -63,7 +65,8 @@ struct Fixture {
         : types(allocator), modules(types, allocator), documents(allocator),
           commands(allocator, documents), structure(allocator, documents) {
         registered = RegisterWorldTypes(modules).IsOk() &&
-                     (!meshActors || RegisterWorldIntegrationTypes(modules).IsOk());
+                     (!meshActors || (RegisterWorldIntegrationTypes(modules).IsOk() &&
+                                      RegisterLevelAssetsTypes(modules).IsOk()));
         WorldDesc desc;
         desc.name = "OutlinerActions";
         desc.context = {0x4F55544C41ull, 1u};
@@ -666,8 +669,10 @@ TEST(OutlinerActions_PlaceAssetActorsWritesRootField) {
         return mesh ? mesh.Value() : AssetId{};
     };
 
-    const OutlinerAssetPlacement cubes[] = {
-        {ObjectTypeIdOf<StaticMeshActor>(), "staticMesh", "Cube", cube}};
+    const OutlinerAssetPlacement cubes[] = {{.actor = ObjectTypeIdOf<StaticMeshActor>(),
+                                             .rootField = "staticMesh",
+                                             .labelBase = "Cube",
+                                             .asset = cube}};
     auto placed = OutlinerActions::PlaceAssetActors(target, fixture.Revision(), cubes,
                                                     Vec3d(10.0, 20.0, 30.0), false);
     REQUIRE(placed.IsSuccess());
@@ -689,26 +694,60 @@ TEST(OutlinerActions_PlaceAssetActorsWritesRootField) {
     CHECK(fixture.document->History().UndoCount() == before + 1);
 
     // 빈 메시는 InvalidValue이고 아무것도 만들지 않는다(빈 StaticMeshActor로 바꾸지 않는다).
-    const OutlinerAssetPlacement noAsset[] = {
-        {ObjectTypeIdOf<StaticMeshActor>(), "staticMesh", "Cube", AssetId{}}};
+    const OutlinerAssetPlacement noAsset[] = {{.actor = ObjectTypeIdOf<StaticMeshActor>(),
+                                               .rootField = "staticMesh",
+                                               .labelBase = "Cube"}};
     auto empty = OutlinerActions::PlaceAssetActors(target, fixture.Revision(), noAsset,
                                                    Vec3d::Zero(), false);
     CHECK(empty.status == CommandStatus::Rejected);
     CHECK(empty.issue == CommandIssue::InvalidValue);
 
     // 루트에 staticMesh가 없는 타입은 UnknownField로 범위를 취소한다(Actor가 남지 않는다).
-    const OutlinerAssetPlacement wrongRoot[] = {
-        {ObjectTypeIdOf<PointLight>(), "staticMesh", "Light", cube}};
+    const OutlinerAssetPlacement wrongRoot[] = {{.actor = ObjectTypeIdOf<PointLight>(),
+                                                 .rootField = "staticMesh",
+                                                 .labelBase = "Light",
+                                                 .asset = cube}};
     auto rootless = OutlinerActions::PlaceAssetActors(target, fixture.Revision(), wrongRoot,
                                                       Vec3d::Zero(), false);
     CHECK(rootless.status == CommandStatus::Rejected);
     CHECK(rootless.issue == CommandIssue::UnknownField);
     CHECK(fixture.document->History().UndoCount() == before + 1);
 
+    // Actor 자신의 필드라고 하면 루트의 필드를 보지 않는다.
+    const OutlinerAssetPlacement onActor[] = {{.actor = ObjectTypeIdOf<StaticMeshActor>(),
+                                               .rootField = "staticMesh",
+                                               .isActorField = true,
+                                               .labelBase = "Cube",
+                                               .asset = cube}};
+    auto misplaced = OutlinerActions::PlaceAssetActors(target, fixture.Revision(), onActor,
+                                                       Vec3d::Zero(), false);
+    CHECK(misplaced.status == CommandStatus::Rejected);
+    CHECK(misplaced.issue == CommandIssue::UnknownField);
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+    const OutlinerAssetPlacement levels[] = {{.actor = ObjectTypeIdOf<LevelInstanceActor>(),
+                                              .rootField = "level",
+                                              .isActorField = true,
+                                              .labelBase = "House",
+                                              .asset = ball}};
+    auto house =
+        OutlinerActions::PlaceAssetActors(target, fixture.Revision(), levels, Vec3d::Zero(), false);
+    REQUIRE(house.IsSuccess());
+    auto shownLevel = fixture.world->With<LevelInstanceActor>(
+        house.created, [](const LevelInstanceActor& value) noexcept { return value.level.asset; });
+    CHECK(shownLevel && shownLevel.Value() == ball);
+    CHECK(fixture.document->History().UndoCount() == before + 2);
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(!fixture.IsAlive(house.created));
+
     // 여럿이면 같은 자리에 차례로 놓고 모두 고르며, 기록은 준 제목 하나다(42.10절 5).
-    const OutlinerAssetPlacement pair[] = {
-        {ObjectTypeIdOf<StaticMeshActor>(), "staticMesh", "Cube", cube},
-        {ObjectTypeIdOf<StaticMeshActor>(), "staticMesh", "Ball", ball}};
+    const OutlinerAssetPlacement pair[] = {{.actor = ObjectTypeIdOf<StaticMeshActor>(),
+                                            .rootField = "staticMesh",
+                                            .labelBase = "Cube",
+                                            .asset = cube},
+                                           {.actor = ObjectTypeIdOf<StaticMeshActor>(),
+                                            .rootField = "staticMesh",
+                                            .labelBase = "Ball",
+                                            .asset = ball}};
     auto both = OutlinerActions::PlaceAssetActors(
         target, fixture.Revision(), pair, Vec3d(5.0, 0.0, 0.0), false, OutlinerActions::DropTitle);
     REQUIRE(both.IsSuccess());
@@ -743,7 +782,7 @@ TEST(OutlinerActions_PlaceAssetActorsWritesRootField) {
     CHECK(OutlinerActions::PlaceAssetActors(target, fixture.Revision(), {}, Vec3d::Zero(), false)
               .issue == CommandIssue::NoTargets);
     const OutlinerAssetPlacement noField[] = {
-        {ObjectTypeIdOf<StaticMeshActor>(), StringView(), "Cube", cube}};
+        {.actor = ObjectTypeIdOf<StaticMeshActor>(), .labelBase = "Cube", .asset = cube}};
     CHECK(
         OutlinerActions::PlaceAssetActors(target, fixture.Revision(), noField, Vec3d::Zero(), false)
             .issue == CommandIssue::InvalidValue);

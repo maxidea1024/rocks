@@ -18,8 +18,9 @@ public sealed class CommandletTarget : TargetRules
     // Docs/Design/UnrealExchange section 10.5), UiInventorySample and UiConversationSample (asset commands start the Runtime modules of the plugins a project
     // enables — Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5 item 6 b), RenderTrace (its material node —
     // Docs/Design/MaterialSystem section 21.4), and Foliage (levels with foliage and the foliage types can only be cooked with its types and
-    // cook processors — Docs/Design/Foliage section 1.4).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true)];
+    // cook processors — Docs/Design/Foliage section 1.4), and PlantGraph (asset commands read the plant graphs of a project —
+    // Docs/Design/Foliage chapter 15).
+    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true)];
 
     public override bool CheckPublicHeaders => true;
 

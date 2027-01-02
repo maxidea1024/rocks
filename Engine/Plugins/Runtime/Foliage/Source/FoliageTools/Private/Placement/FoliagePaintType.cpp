@@ -1,7 +1,5 @@
 #include <FoliageTools/Placement/FoliagePaintType.h>
 
-#include "../Surface/FoliageMeshVertices.h"
-
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -16,6 +14,7 @@
 #include <Foliage/FoliageTypeActor.h>
 #include <Foliage/FoliageTypeStaticMesh.generated.h>
 #include <Foliage/FoliageTypeStaticMesh.h>
+#include <Mesh/StaticMesh/WithStaticMeshLodVertices.h>
 #include <Object/ObjectRegistry.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/StaticMeshLoadInfo.h>
@@ -44,8 +43,8 @@ Result<void> ReadFoliageShape(ObjectRegistry& registry, ObjectHandle mesh, const
         out.bounds = StaticMeshComponentBounds(data.box, data.sphereRadius);
     }
 
-    auto read = WithFoliageMeshVertices(
-        registry, mesh, [&out](const StaticMeshLodVertices& vertices) noexcept -> Result<void> {
+    auto read = WithStaticMeshLodVertices(
+        registry, mesh, 0, [&out](const StaticMeshLodVertices& vertices) noexcept -> Result<void> {
             out.footprint = MeasureFoliageFootprint(vertices);
             return Result<void>::Success();
         });
@@ -71,8 +70,9 @@ FoliagePaintType::FoliagePaintType(FoliagePlacementRules&& rules) noexcept
     : type_(FoliageAllocator()), rules_(Move(rules)) {
 }
 
-Result<FoliagePaintType> FoliagePaintType::CaptureRules(const SoftObjectRef<FoliageType>& type,
-                                                        const FoliageType& source) noexcept {
+Result<FoliagePaintType>
+FoliagePaintType::CaptureWithoutShape(const SoftObjectRef<FoliageType>& type,
+                                      const FoliageType& source) noexcept {
     using Out = Result<FoliagePaintType>;
     if (type.asset.IsNull()) {
         return Out::Failure(ErrorCode::InvalidArgument);
@@ -111,7 +111,7 @@ Result<FoliagePaintType> FoliagePaintType::CaptureActor(World& world,
         return Out::Failure(known.Error());
     }
 
-    auto made = CaptureRules(type, source);
+    auto made = CaptureWithoutShape(type, source);
     if (made) {
         made.Value().SetShape(shape, source);
         // staticMeshOnly면 정적 메시 식생처럼 칸에 인스턴스만 놓는다.
@@ -126,7 +126,7 @@ Result<FoliagePaintType> FoliagePaintType::Capture(World& world,
                                                    const SoftObjectRef<FoliageType>& type,
                                                    const FoliageType& source) noexcept {
     using Out = Result<FoliagePaintType>;
-    auto made = CaptureRules(type, source);
+    auto made = CaptureWithoutShape(type, source);
     if (!made) {
         return made;
     }

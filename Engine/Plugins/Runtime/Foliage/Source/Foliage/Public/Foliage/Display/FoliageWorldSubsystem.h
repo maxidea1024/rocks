@@ -65,8 +65,9 @@ public:
 
     void OnTick(World& world, const TickContext& context) noexcept override;
 
-    // 읽는 중인 타입이나 아직 만들지 않은 묶음이 있는지다. World::IsLoadSettled의 답에 들어 있다.
-    // 한 자리의 셀만 보는 WorldStreamingSubsystem의 답에는 없으므로 그때는 함께 본다.
+    // 읽는 중인 타입이나 아직 만들지 않은 묶음이 있는지다. 편집 World에서는 마지막 Tick 뒤에 고친
+    // 식생이 있어도 참이다. 그때는 지운 식생의 충돌이 남아 있다. World::IsLoadSettled의 답에 들어
+    // 있다. 한 자리의 셀만 보는 WorldStreamingSubsystem의 답에는 없으므로 그때는 함께 본다.
     bool HasPendingInstances() const noexcept;
 
     // 인스턴스 컴포넌트의 index 번이 어느 식생인지다. 충돌 질의의 결과를 그대로 넣는다. 식생의
@@ -118,6 +119,14 @@ public:
     // 편집 World에 등록된 팔레트(FoliagePaletteActor)다. 보통 하나거나 없고, 병합한 레벨에서는
     // 둘일 수 있다. 다음에 World를 바꿀 때까지 유효하다.
     Span<const ObjectHandle> Palettes() const noexcept;
+
+    // 편집 World에 등록된 식생을 뿌리는 볼륨(FoliageVolume)과 막는 볼륨(FoliageBlockingVolume)이다.
+    // 등록한 차례다. 다음에 World를 바꿀 때까지 유효하다.
+    //
+    // 예(레벨의 볼륨을 모두 다시 뿌린다):
+    //   for (const ObjectHandle volume : foliage->Volumes()) { ... }
+    Span<const ObjectHandle> Volumes() const noexcept;
+    Span<const ObjectHandle> BlockingVolumes() const noexcept;
 #endif
 
     // 게임에서 식생 하나를 없앤다. 메시가 여럿인 식생이면 모두 없앤다. 콘솔 변수로 밀도를 바꿔도
@@ -141,8 +150,10 @@ public:
     bool IsDensityScalingPaused() const noexcept;
 
 private:
+    friend class FoliageBlockingVolume;
     friend class FoliageCellComponent;
     friend class FoliagePaletteActor;
+    friend class FoliageVolume;
 
     struct State;
 
@@ -153,9 +164,13 @@ private:
     void RegisterCell(const FoliageCellComponent& cell) noexcept;
     void UnregisterCell(ObjectHandle cell) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
-    // 팔레트 Actor의 등록 hook이 부른다.
+    // 각 Actor의 등록 hook이 부른다.
     void RegisterPalette(ObjectHandle palette) noexcept;
     void UnregisterPalette(ObjectHandle palette) noexcept;
+    void RegisterVolume(ObjectHandle volume) noexcept;
+    void UnregisterVolume(ObjectHandle volume) noexcept;
+    void RegisterBlockingVolume(ObjectHandle volume) noexcept;
+    void UnregisterBlockingVolume(ObjectHandle volume) noexcept;
 #endif
 
     UniquePtr<State> state_;

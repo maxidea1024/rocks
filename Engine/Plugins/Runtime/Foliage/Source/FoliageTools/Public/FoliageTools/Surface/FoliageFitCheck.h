@@ -4,10 +4,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <FoliageTools/Search/FoliageInstanceKey.h>
+#include <FoliageTools/Search/FoliageRowKey.h>
 #include <FoliageTools/Surface/FoliageFootprint.h>
 #include <FoliageTools/Surface/FoliageSurfaceHit.h>
 #include <World/SceneComponent.h>
@@ -36,6 +38,8 @@ struct FoliageFitPose {
     // 이미 놓인 식생을 다시 볼 때 그 자신이다. 액터 식생이면 selfActor도 준다.
     FoliageInstanceKey self;
     ObjectHandle selfActor;
+    // 이 볼륨들이 심은 식생은 보지 않는다(FoliageSurfaceQuery::ignoredVolumes).
+    const HashSet<FoliageRowKey>* ignoredVolumes = nullptr;
 };
 
 // 밑동의 네 귀퉁이 아래에 같은 바닥이 있는지다. 거짓이면 낭떠러지 끝이라 밑동이 허공에 뜬다.

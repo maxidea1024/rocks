@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Cells/FoliageCellAccess.h"
+#include "../Cells/FoliageCellTable.h"
 #include "FoliageStrokeState.h"
 
 #include <Foliage/Cells/FoliageCellActor.generated.h>
@@ -13,59 +14,38 @@
 #include <Foliage/Cells/FoliageCellGrid.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <FoliageTools/Stroke/FoliageChangeSink.h>
-#include <World/Component.generated.h>
-#include <World/Component.h>
 #include <World/World.h>
 
 namespace rocks {
 
 ObjectHandle FoliageStroke::State::LevelFor(const FoliageSurfaceHit& hit) const noexcept {
-    if (!settings.level.IsNull()) {
-        return settings.level;
-    }
-
-    if (!hit.base.component.IsNull()) {
-        auto owner = world.With<Component>(
-            hit.base.component, [](const Component& base) noexcept { return base.GetOwner(); });
-        auto level = owner ? world.GetActorLevel(owner.Value())
-                           : Result<ObjectHandle>::Failure(owner.Error());
-        if (level) {
-            return level.Value();
-        }
-    }
-
-    return FoliageDefaultLevel(world);
+    return settings.level.IsNull() ? FoliageLevelFor(world, hit.base) : settings.level;
 }
 
 bool FoliageStroke::State::CanEditCell(ObjectHandle cell) noexcept {
     return !EditableFoliageLevel(world, sink, cell).IsNull();
 }
 
-Result<ObjectHandle> FoliageStroke::State::CellAt(ObjectHandle level,
-                                                  const Vec3d& position) noexcept {
+Result<ObjectHandle> FoliageStroke::State::CellAt(ObjectHandle level, const Vec3d& position,
+                                                  FoliageCellTable* table) noexcept {
     using Out = Result<ObjectHandle>;
     auto number = FoliageCellGrid::CellAt(position, settings.gridSize);
     if (!number) {
         return Out::Failure(number.Error());
     }
 
-    for (usize index = 0; index < cells.Size(); ++index) {
-        if (cells[index].level != level || cells[index].cell != number.Value()) {
-            continue;
+    const CellSpot spot{level, number.Value()};
+    ObjectHandle* known = cells.Find(spot);
+    if (known == nullptr) {
+        auto added = cells.Insert(spot, ObjectHandle{});
+        if (!added) {
+            return Out::Failure(added.Error());
         }
 
-        if (world.With<FoliageCellComponent>(cells[index].component,
-                                             [](FoliageCellComponent&) noexcept {})) {
-            return Out::Success(cells[index].component);
-        }
-
-        // 획 도중에 지워진 칸이다. 다시 찾는다.
-        (void)cells.TryRemoveAt(index);
-        break;
-    }
-
-    if (auto reserved = cells.TryReserve(cells.Size() + 1); !reserved) {
-        return Out::Failure(reserved.Error());
+        known = cells.Find(spot);
+    } else if (world.With<FoliageCellComponent>(*known, [](FoliageCellComponent&) noexcept {})) {
+        // 획 도중에 지워진 칸이면 다시 찾는다.
+        return Out::Success(*known);
     }
 
     if (auto reserved = spawnedCells.TryReserve(spawnedCells.Size() + 1); !reserved) {
@@ -78,7 +58,7 @@ Result<ObjectHandle> FoliageStroke::State::CellAt(ObjectHandle level,
     key.gridSize = settings.gridSize;
     key.runtimeGrid = settings.runtimeGrid;
     key.worldLayers = settings.worldLayers.View();
-    auto actor = FindFoliageCell(world, key);
+    auto actor = table != nullptr ? table->Find(key) : FindFoliageCell(world, key);
     if (!actor) {
         return actor;
     }
@@ -90,12 +70,17 @@ Result<ObjectHandle> FoliageStroke::State::CellAt(ObjectHandle level,
         }
 
         (void)spawnedCells.TryPushBack(actor.Value());
+        if (table != nullptr) {
+            if (auto added = table->Add(key, actor.Value()); !added) {
+                return Out::Failure(added.Error());
+            }
+        }
     }
 
     auto component = world.With<FoliageCellActor>(
         actor.Value(), [](const FoliageCellActor& cell) noexcept { return cell.FoliageHandle(); });
     if (component) {
-        (void)cells.TryPushBack(KnownCell{level, number.Value(), component.Value()});
+        *known = component.Value();
     }
 
     return component;

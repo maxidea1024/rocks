@@ -57,12 +57,14 @@ public:
                              : Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory);
     }
 
-    Result<void> Prepare(World&, Array<FoliageBlockChange>&& made) noexcept override {
+    Result<void> Prepare(World&, Array<FoliageBlockChange>&& made,
+                         FoliageRowChanges&& madeRows) noexcept override {
         if (!canPrepare) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         changes = Move(made);
+        rows = Move(madeRows);
         return Result<void>::Success();
     }
 
@@ -100,6 +102,7 @@ public:
     // 마지막 DestroyActors가 받은 Actor의 자리다.
     Array<Vec3d> destroyedAt{FoliageAllocator()};
     Array<FoliageBlockChange> changes{FoliageAllocator()};
+    FoliageRowChanges rows;
 };
 
 struct StrokeBench {
@@ -114,6 +117,7 @@ struct StrokeBench {
         request.id = type.asset;
         auto held = surface.plants.cooked.manager->RequestAsset(request);
         REQUIRE(held && surface.rig.Settle());
+        heldType.Emplace(Move(held.Value()));
         grass = Capture(edit);
         REQUIRE(grass);
     }
@@ -210,6 +214,8 @@ struct StrokeBench {
     SurfaceBench surface;
     FoliageInstanceSearch search;
     SoftObjectRef<FoliageType> type;
+    // 놓은 것이 없는 동안에도 에셋을 메모리에 붙든다.
+    Optional<LoadTicket> heldType;
     RecordingSink sink;
     Optional<FoliagePaintType> grass;
     // 만든 편집하는 판의 수다.

@@ -94,7 +94,54 @@ uint16 ResizeOldHeight(int32 x, int32 y, int32 lastX, int32 lastY) noexcept {
                        static_cast<usize>(math::Clamp(y, 0, lastY)));
 }
 
+// 지형이 바뀐 알림을 적는다.
+struct ReplacementNotes {
+    explicit ReplacementNotes(ResizeScene& target) noexcept : scene(target) {
+        auto added =
+            scene.Subsystem().OnTerrainReplaced().TryAddRaw(this, &ReplacementNotes::Receive);
+        CHECK(added);
+        handle = added ? added.Value() : DelegateHandle{};
+    }
+
+    ~ReplacementNotes() {
+        CHECK(scene.Subsystem().OnTerrainReplaced().Remove(handle));
+    }
+
+    void Receive(const TerrainReplacement& change) noexcept {
+        ++calls;
+        last = change;
+        const TerrainInfo* const info = scene.Subsystem().FindInfo(change.newTerrain);
+        componentsThen = info != nullptr ? info->ComponentCount() : 0;
+    }
+
+    ResizeScene& scene;
+    DelegateHandle handle{};
+    TerrainReplacement last;
+    usize componentsThen = 0;
+    uint32 calls = 0;
+};
+
 } // namespace
+
+// 바꾼 뒤에 한 번 알린다. 그때 새 지형의 칸이 모두 있다. 거부한 크기는 알리지 않는다.
+TEST(Terrain_ResizeTellsReplacement) {
+    ResizeScene scene(2, 2, true);
+    REQUIRE(scene.ready);
+    ReplacementNotes notes(scene);
+    const Guid first = scene.guid;
+    CHECK(!scene.Resize(ResizeTo(7, 3, TerrainResizeMode::Expand)));
+    CHECK(notes.calls == 0);
+    REQUIRE(scene.Resize(ResizeTo(15, 1, TerrainResizeMode::Expand)));
+    CHECK(notes.calls == 1);
+    CHECK(notes.last.oldTerrain == first && notes.last.newTerrain == scene.guid);
+    CHECK(notes.componentsThen == PartsInfo(scene.GetWorld(), scene.guid)->ComponentCount());
+
+    // 잇달아 바꾸면 앞의 새 지형이 다음의 옛 지형이다.
+    const Guid second = scene.guid;
+    REQUIRE(scene.Resize(ResizeTo(7, 1, TerrainResizeMode::Expand)));
+    CHECK(notes.calls == 2);
+    CHECK(notes.last.oldTerrain == second && notes.last.newTerrain == scene.guid);
+}
 
 TEST(Terrain_ResizeSizing) {
     TerrainSizing current;
@@ -521,9 +568,11 @@ TEST(Terrain_ResizeFailsWhole) {
     REQUIRE(patch);
     REQUIRE(TerrainPatchBinding::Bind(world, patch.Value(), settings, discard));
     KeepingSink sink(scene.owner);
+    ReplacementNotes notes(scene);
     const auto resized = ResizeTerrain(scene.GetWorld(), scene.guid,
                                        ResizeTo(15, 1, TerrainResizeMode::Expand), sink);
     CHECK(!resized && resized.Error() == ErrorCode::Busy);
+    CHECK(notes.calls == 0);
     REQUIRE(scene.GetWorld().Settle());
     CHECK(scene.Subsystem().InfoCount() == 1);
     CHECK(PartsInfo(scene.GetWorld(), scene.guid)->ComponentCount() == 4);

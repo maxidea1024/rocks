@@ -6,6 +6,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "FoliageGroundAlign.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
@@ -245,15 +247,7 @@ Quaternion<float> FoliagePlacementRules::RandomizePitch(const Quaternion<float>&
 
 Quaternion<float> FoliagePlacementRules::AlignedRotation(const Quaternion<float>& before,
                                                          const Vec3d& normal) const noexcept {
-    Rotator<double> align = Rotator<double>::FromDirection(normal);
-    // 메시는 X가 아니라 위쪽 축을 따라 만들어져 있다.
-    align.pitch = Rotator<double>::NormalizeAxis(align.pitch - 90.0);
-    if (alignMaxAngle_ > 0.0f) {
-        const double limit = static_cast<double>(alignMaxAngle_);
-        align.pitch = math::Clamp(align.pitch, -limit, limit);
-    }
-
-    auto aligned = (align.ToQuaternion() * Quaternion<double>(before)).TryNormalize();
+    auto aligned = (FoliageNormalRotation(normal, alignMaxAngle_) * Quatd(before)).TryNormalize();
     return aligned ? Quaternion<float>(aligned.Value()) : before;
 }
 

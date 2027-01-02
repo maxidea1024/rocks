@@ -715,6 +715,10 @@ Result<void> ActorDuplicator::CheckRegistered() const noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ActorDuplicator::NoteCopies(TransactionHistory& history) const noexcept {
+    return history.NoteCopies(nodes_.View(), stage_->Nodes());
+}
+
 Result<void> ActorDuplicator::CollectAttached(Array<ObjectHandle>& out) noexcept {
     Array<ObjectHandle> children(allocator_);
     for (const DuplicateScene& scene : scenes_) {

@@ -1,5 +1,7 @@
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 
+#include "FoliageCellAccess.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellActor.generated.h>
@@ -51,17 +53,8 @@ ObjectHandle FoliageDefaultLevel(const World& world) noexcept {
     return main.IsNull() ? world.PersistentLevel() : main;
 }
 
-Result<ObjectHandle> FindFoliageCell(World& world, const FoliageCellKey& key) noexcept {
-    using Out = Result<ObjectHandle>;
-    Array<ObjectHandle> actors(FoliageAllocator());
-    auto listed = world.With<Level>(FoliageLevel(world, key),
-                                    [&actors](Level& level) noexcept -> Result<void> {
-                                        return actors.TryAppend(level.Actors());
-                                    });
-    if (!listed) {
-        return Out::Failure(listed.Error());
-    }
-
+ObjectHandle PickFoliageCell(World& world, const FoliageCellKey& key,
+                             Span<const ObjectHandle> actors) noexcept {
     ObjectHandle best;
     Guid bestEntity;
     for (const ObjectHandle actor : actors) {
@@ -85,7 +78,18 @@ Result<ObjectHandle> FindFoliageCell(World& world, const FoliageCellKey& key) no
         }
     }
 
-    return Out::Success(best);
+    return best;
+}
+
+Result<ObjectHandle> FindFoliageCell(World& world, const FoliageCellKey& key) noexcept {
+    using Out = Result<ObjectHandle>;
+    Array<ObjectHandle> actors(FoliageAllocator());
+    auto listed = world.With<Level>(FoliageLevel(world, key),
+                                    [&actors](Level& level) noexcept -> Result<void> {
+                                        return actors.TryAppend(level.Actors());
+                                    });
+    return listed ? Out::Success(PickFoliageCell(world, key, actors.View()))
+                  : Out::Failure(listed.Error());
 }
 
 Result<SpawnParams> FoliageCellSpawnParams(World& world, const FoliageCellKey& key) noexcept {

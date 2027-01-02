@@ -270,4 +270,38 @@ TEST(TriangleBvh_CoincidentTrianglesAndEmptyInput) {
           ErrorCode::InvalidArgument);
 }
 
+// 한쪽 면만 보는 질의는 그쪽 면 가운데 가장 가까운 것이다. 겹친 앞뒤 면도 가려 낸다.
+TEST(TriangleBvh_ClosestHitOfOneSide) {
+    SystemAllocator allocator;
+    constexpr uint32 Count = 700;
+    Soup soup(allocator);
+    REQUIRE(MakeSoup(11, Count, 25.0f, soup));
+    TriangleBvh bvh(allocator);
+    REQUIRE(bvh.Build(soup.positions.View(), soup.indices.View()));
+    render::LcgFractionStream random(12);
+    for (uint32 query = 0; query < 200; ++query) {
+        const Vec3d origin(NextPoint(random, 130.0f));
+        const Vec3d direction(NextPoint(random, 300.0f));
+        for (uint32 side = 0; side < 2; ++side) {
+            uint32 nearest = TriangleBvhNoTriangle;
+            double nearestT = 2.0;
+            for (usize triangle = 0; triangle < Count; ++triangle) {
+                double t = 0.0;
+                bool back = false;
+                if (ReferenceHit(origin, direction, Corner(soup, triangle, 0),
+                                 Corner(soup, triangle, 1), Corner(soup, triangle, 2), t, back) &&
+                    back == (side == 1) && t < nearestT) {
+                    nearest = static_cast<uint32>(triangle);
+                    nearestT = t;
+                }
+            }
+
+            const TriangleBvhHit hit = bvh.ClosestHit(
+                origin, direction, side == 1 ? TriangleBvhSide::Back : TriangleBvhSide::Front);
+            CHECK(hit.triangle == nearest &&
+                  (nearest == TriangleBvhNoTriangle || hit.backFace == (side == 1)));
+        }
+    }
+}
+
 } // namespace triangle_bvh_tests_file

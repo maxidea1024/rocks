@@ -2,8 +2,10 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Containers/Span.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Transform.h>
@@ -27,6 +29,8 @@
 
 namespace rocks {
 
+class FoliageCellTable;
+
 // FoliageStroke의 내부다(Docs/Design/Foliage 9.7절).
 struct FoliageStroke::State {
     // 규칙을 모두 지난 자리다.
@@ -45,12 +49,20 @@ struct FoliageStroke::State {
         FoliageInstanceGrid grid;
     };
 
-    // 이미 찾은 칸이다.
-    struct KnownCell {
+    // 칸의 자리다.
+    struct CellSpot {
         ObjectHandle level;
         IntVec2 cell{};
-        // FoliageCellComponent다.
-        ObjectHandle component;
+
+        bool operator==(const CellSpot&) const noexcept = default;
+    };
+
+    struct CellSpotHash {
+        uint64 operator()(const CellSpot& spot) const noexcept {
+            return HashCombine(Hash<ObjectHandle>{}(spot.level),
+                               (static_cast<uint64>(static_cast<uint32>(spot.cell.x)) << 32) |
+                                   static_cast<uint32>(spot.cell.y));
+        }
     };
 
     // 칸마다 모은 새 식생이다.
@@ -83,12 +95,6 @@ struct FoliageStroke::State {
     // position이 놓은 식생과 others에서 spacing(0보다 크다)보다 멀면 others에 더하고 참이다.
     Result<bool> TakeSpace(const Vec3d& position, double spacing,
                            CandidateSpacing& others) noexcept;
-    // 정점 색의 규칙이다. 색을 보지 않는 종류나 색이 없는 면이면 참이다. 오류: 메시를 아직 읽는 중
-    // NotReady.
-    Result<bool> AcceptsColor(const FoliagePaintType& type, const FoliageSurfaceHit& hit) noexcept;
-    // 지형 가중치의 규칙이다. bucket에 가중치 묶음을 적는다.
-    Result<bool> AcceptsLayers(const FoliagePaintType& type, const FoliageSurfaceHit& hit,
-                               usize& bucket) noexcept;
     // existing을 가중치 묶음마다 센다.
     Result<void> CountBuckets(const FoliagePaintType& type,
                               Span<const FoliageFoundInstance> existing,
@@ -165,6 +171,11 @@ struct FoliageStroke::State {
     Result<FoliageStrokeOutcome> FillActor(const FoliagePaintType& type,
                                            ObjectHandle actor) noexcept;
 
+    // --- 절차 배치(FoliageStrokeReplace.cpp) ---
+
+    Result<FoliageStrokeOutcome> Replace(Span<const FoliageSpawnedVolume> volumes,
+                                         const FoliageSpawnDifference& difference) noexcept;
+
     // --- 칸과 바닥(FoliageStrokeCells.cpp) ---
 
     // 칸이 든 Level을 고칠 수 있는지다.
@@ -172,8 +183,10 @@ struct FoliageStroke::State {
 
     // hit에 놓는 식생이 들어갈 Level이다.
     ObjectHandle LevelFor(const FoliageSurfaceHit& hit) const noexcept;
-    // position을 받는 칸의 FoliageCellComponent다. 없으면 만든다.
-    Result<ObjectHandle> CellAt(ObjectHandle level, const Vec3d& position) noexcept;
+    // position을 받는 칸의 FoliageCellComponent다. 없으면 만든다. table이 있으면 칸을 거기서
+    // 찾는다. 칸을 많이 찾는 일이 쓴다.
+    Result<ObjectHandle> CellAt(ObjectHandle level, const Vec3d& position,
+                                FoliageCellTable* table = nullptr) noexcept;
 
     World& world;
     FoliageChangeSink& sink;
@@ -184,7 +197,8 @@ struct FoliageStroke::State {
     FoliageVertexColors colors;
     FoliageTerrainWeights weights;
     FoliageStrokeEdits edits;
-    Array<KnownCell> cells{FoliageAllocator()};
+    // 이미 찾은 칸의 FoliageCellComponent다.
+    HashMap<CellSpot, ObjectHandle, CellSpotHash> cells{FoliageAllocator()};
     // 이 획이 만든 칸 Actor다.
     Array<ObjectHandle> spawnedCells{FoliageAllocator()};
     FoliageBaseLookup bases;
