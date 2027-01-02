@@ -24,6 +24,7 @@ Result<void> SphereReflectionCaptureComponent::SetInfluenceRadius(float radius) 
     return AssignInfluenceRadius(radius);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 void SphereReflectionCaptureComponent::AppendEditorSelectionLines(
     ShapeLineList& lines) const noexcept {
     // 영향 반지름은 scale을 따르지 않으므로 선에도 곱하지 않는다. UE는 미리보기 구를 자식으로 붙여
@@ -35,7 +36,6 @@ void SphereReflectionCaptureComponent::AppendEditorSelectionLines(
                     static_cast<double>(SphereComponent::DefaultSphereRadius), InnerShapeColor);
 }
 
-#if ROCKS_WITH_EDITOR_DATA
 AssetId SphereReflectionCaptureComponent::EditorSprite() const noexcept {
     return editor_sprites::SphereReflectionCapture;
 }

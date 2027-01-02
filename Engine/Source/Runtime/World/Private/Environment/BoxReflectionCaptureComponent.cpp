@@ -28,6 +28,7 @@ double BoxReflectionCaptureComponent::InfluenceBoundingRadius() const noexcept {
     return WorldScale3D().Length();
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 void BoxReflectionCaptureComponent::AppendEditorSelectionLines(
     ShapeLineList& lines) const noexcept {
     // 안쪽 상자의 반 크기다(UE :1354). 음수 scale도 크기로 본다. 크기가 0인 축은 나눌 수 없어
@@ -42,7 +43,6 @@ void BoxReflectionCaptureComponent::AppendEditorSelectionLines(
                  InnerShapeColor);
 }
 
-#if ROCKS_WITH_EDITOR_DATA
 AssetId BoxReflectionCaptureComponent::EditorSprite() const noexcept {
     return editor_sprites::BoxReflectionCapture;
 }

@@ -24,10 +24,10 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
     AssetId EditorSprite() const noexcept override;
-#endif
 
     // 영향 구와 가운데의 작은 구다(UE DrawRadius0, DrawRadius1).
     void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
+#endif
 
     float InfluenceRadius() const noexcept {
         return influenceRadius_;

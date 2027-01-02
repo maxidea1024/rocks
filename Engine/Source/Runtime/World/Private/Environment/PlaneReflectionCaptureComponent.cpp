@@ -31,6 +31,7 @@ double PlaneReflectionCaptureComponent::InfluenceBoundingRadius() const noexcept
            static_cast<double>(influenceRadiusScale_);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 void PlaneReflectionCaptureComponent::AppendEditorSelectionLines(
     ShapeLineList& lines) const noexcept {
     lines.AddSphere(WorldLocation(), ShapeAxes::FromRotation(WorldQuaternion()),
@@ -38,7 +39,6 @@ void PlaneReflectionCaptureComponent::AppendEditorSelectionLines(
     lines.AddBox(WorldMatrix(), Vec3d(1.0, 1.0, 1.0), InnerShapeColor);
 }
 
-#if ROCKS_WITH_EDITOR_DATA
 AssetId PlaneReflectionCaptureComponent::EditorSprite() const noexcept {
     return editor_sprites::PlaneReflectionCapture;
 }

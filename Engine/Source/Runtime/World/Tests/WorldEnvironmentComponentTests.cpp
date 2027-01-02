@@ -1001,6 +1001,7 @@ TEST(Environment_ReflectionCaptureRadius) {
     REQUIRE(world.Shutdown());
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 // 고른 동안 그리는 영향 범위다(27.6절). 구는 scale을 따르지 않고, 상자는 scale이 크기다.
 TEST(Environment_ReflectionCaptureSelectionLines) {
     EnvironmentFixture fixture;
@@ -1061,6 +1062,7 @@ TEST(Environment_ReflectionCaptureSelectionLines) {
         }));
     REQUIRE(world.Shutdown());
 }
+#endif
 
 // 27.1·27.4·27.6절: 환경 Actor root(타입·회전·scale·Static), HeightFog 켜고 끄기, root 재사용·거부.
 TEST(Environment_ActorRoots) {
