@@ -221,6 +221,7 @@ TEST(MaterialTextureImport_NextGraphReadsTheReplacement) {
         }
 
         CHECK(!bench.RetireHandle(handles[round]));
+        REQUIRE(bench.handles.Remove(handles[round]));
     }
 
     CHECK(handles[0].slot.index == handles[1].slot.index && !(handles[0] == handles[1]));
