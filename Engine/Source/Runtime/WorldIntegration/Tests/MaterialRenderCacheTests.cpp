@@ -17,10 +17,14 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
+#include <Material/ParameterCollection.generated.h>
+#include <Material/ParameterCollection.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
 #include <Material/ToonProfile.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
@@ -71,6 +75,10 @@ constexpr uint64 GroundA = 0x73;
 constexpr uint64 GroundB = 0x74;
 constexpr uint64 GroundMaterial = 0x83;
 constexpr uint64 GroundInstance = 0x84;
+constexpr uint64 CollectionA = 0x75;
+constexpr uint64 CollectionB = 0x76;
+constexpr uint64 CollectionMaterial = 0x85;
+constexpr uint64 CollectionInstance = 0x86;
 constexpr Guid VolumeParameterId{0x83, 1};
 // 물리 재질 출력 시험의 에셋이다(같은 순서 규칙).
 constexpr uint64 PhysicalSoil = 0x75;
@@ -640,6 +648,57 @@ struct MaterialCacheRig {
                            .IsOk();
             });
         return linked && Publish(id, Move(package.Value()), instance);
+    }
+
+    // scalar count개(기본값 value, value + 1, …)를 가진 컬렉션 패키지다.
+    bool AddCollection(uint64 id, uint32 count, float value) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle collection = Make<ParameterCollection>(
+            registry, GeneratedType<ParameterCollection>::Id(), package.Value().Handle(), "");
+        const bool filled =
+            WithBorrow<ParameterCollection>(registry, collection, [&](ParameterCollection& target) {
+                for (uint32 index = 0; index < count; ++index) {
+                    material::ScalarCollectionParameter parameter;
+                    parameter.id = Guid{id, 1 + index};
+                    parameter.defaultValue = value + static_cast<float>(index);
+                    if (!target.scalars.TryPushBack(parameter)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+        return filled && Publish(id, Move(package.Value()), collection);
+    }
+
+    // collections를 번호 순으로 참조하는 머티리얼 패키지다. 0은 비운 자리다.
+    bool AddCollectionMaterial(uint64 id, Span<const uint64> collections) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool linked = WithBorrow<Material>(registry, material, [&](Material& value) {
+            for (const uint64 collection : collections) {
+                if (!registry.AddReference(access, material, value.parameterCollections,
+                                           HandleOf(collection))) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+        return linked && Publish(id, Move(package.Value()), material);
     }
 
     bool AddGround(uint64 id) noexcept {
@@ -1455,6 +1514,47 @@ TEST(WorldIntegration_MaterialRenderCacheSparseVolumeTextures) {
 
 // 가상 텍스처를 읽는 머티리얼의 desc는 표 칸마다 에셋의 id를 바로 갖는다. 장면 연결이 채울 것이
 // 없다 (VirtualTexture 7.7절). 인스턴스 override는 표 뒤에 붙는다.
+// 컬렉션마다 배치의 서명과 기본값이 번호 순으로 나온다. 지운 컬렉션의 자리는 비고, 인스턴스는
+// 부모의 것을 쓴다.
+TEST(WorldIntegration_MaterialRenderCacheParameterCollections) {
+    constexpr uint32 FirstScalars = 5;
+    constexpr uint64 Collections[] = {CollectionB, 0, CollectionA};
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddCollection(CollectionA, FirstScalars, 1.0f));
+    REQUIRE(rig.AddCollection(CollectionB, 1, 9.0f));
+    REQUIRE(rig.AddCollectionMaterial(CollectionMaterial, Collections));
+    REQUIRE(rig.AddPlainInstance(CollectionInstance, CollectionMaterial));
+    REQUIRE(rig.Start());
+    for (const uint64 asset : {CollectionMaterial, CollectionInstance}) {
+        REQUIRE(rig.materials->Acquire(FixedId(asset)));
+        MaterialRenderInfo info;
+        REQUIRE(rig.Run(FixedId(asset), info));
+        REQUIRE(info.state == MaterialRenderState::Ready);
+        CHECK(info.desc->parameterCollectionCount == 3);
+        const Span<const material::MaterialCollectionValues> found =
+            info.desc->parameterCollections;
+        REQUIRE(found.Size() == 3);
+        CHECK(found[0].collection == FixedId(CollectionB) && found[0].values.Size() == 1);
+        CHECK(found[0].values[0].x == 9.0f);
+        CHECK(found[1].collection.IsNull() && found[1].values.IsEmpty());
+        REQUIRE(found[2].collection == FixedId(CollectionA) && found[2].values.Size() == 2);
+        CHECK(found[2].values[0].w == 4.0f && found[2].values[1].x == 5.0f);
+        CHECK(!(found[0].layout == found[2].layout) && !(found[2].layout == ContentHash{}));
+
+        material::MaterialCollectionEntry entries[FirstScalars];
+        for (uint32 index = 0; index < FirstScalars; ++index) {
+            entries[index] = {Guid{CollectionA, 1 + index}, index / 4,
+                              static_cast<uint8>(index % 4)};
+        }
+
+        CHECK(found[2].layout == material::MaterialCollectionSignature(entries, 2));
+    }
+
+    CHECK(rig.materials->Release(FixedId(CollectionInstance)));
+    CHECK(rig.materials->Release(FixedId(CollectionMaterial)));
+}
+
 TEST(WorldIntegration_MaterialRenderCacheVirtualTextures) {
     MaterialCacheRig rig;
     REQUIRE(rig.ready);

@@ -13,6 +13,7 @@ namespace rocks::render {
 
 class RenderInstanceGroup;
 class RenderScene;
+class RowCustomPrimitiveData;
 struct RenderInstanceGroupValues;
 
 // 스플라인 메시 값이 없는 행의 SplineElementOf다.
@@ -43,9 +44,10 @@ struct GpuInstanceGroupRows {
 };
 
 // 인스턴스 묶음마다의 GPU 테이블 둘이다(Docs/Design/Renderer 55.4절): 묶음 값 InstanceGroupData와
-// 자리마다의 InstanceCustomData. 스플라인 메시의 곡선도 InstanceCustomData에 둔다(56.3절). GPU
-// Scene 행을 나눠 주는 일은 GpuScene이 하고, 이 클래스는 묶음이 어디에 있는지와 두 테이블의 CPU
-// 내용을 갖는다. 놓은 번호와 custom data 구간은 프레임 slot 수만큼 격리한다.
+// 자리마다의 InstanceCustomData. 스플라인 메시의 곡선(56.3절)과 물체의 custom primitive data
+// (58.3절)도 InstanceCustomData에 둔다. GPU Scene 행을 나눠 주는 일은 GpuScene이 하고, 이 클래스는
+// 묶음이 어디에 있는지와 두 테이블의 CPU 내용을 갖는다. 놓은 번호와 custom data 구간은 프레임 slot
+// 수만큼 격리한다.
 //
 // GpuScene만 고친다. 다른 곳은 GpuScene::Groups()로 읽는다.
 //   const GpuInstanceGroupRows* rows = gpuScene.Groups().Find(sceneRow);
@@ -66,7 +68,11 @@ public:
         // 새로 자리를 잡는 스플라인 메시 수와 놓을 수다.
         usize splinesPlaced = 0;
         usize splinesRemoved = 0;
-        // WriteValues, WriteCustom, WriteSpline을 부를 횟수의 합이다.
+        // 새로 자리를 잡는 custom primitive data의 수와 원소 수의 합, 놓을 수다.
+        usize primitiveDataPlaced = 0;
+        usize primitiveDataElements = 0;
+        usize primitiveDataRemoved = 0;
+        // WriteValues, WriteCustom, WriteSpline, WritePrimitiveData를 부를 횟수의 합이다.
         usize writes = 0;
     };
 
@@ -120,6 +126,30 @@ public:
 
     // 장면의 지금 곡선과 이전 프레임의 곡선을 채운다(자리가 없으면 무동작).
     void WriteSpline(const RenderScene& scene, uint32 sceneRow) noexcept;
+
+    // PlacePrimitiveData의 결과다.
+    enum class PrimitiveDataPlacement : uint8 {
+        // 가진 자리를 그대로 쓴다(값도 자리도 없는 것 포함).
+        Kept,
+        // 자리를 얻거나 옮기거나 놓았다. 가리키는 GPU Scene 행을 다시 올려야 한다.
+        Moved,
+        // 테이블이 가득 찼다. 가진 자리가 그대로다.
+        Full
+    };
+
+    // 물체의 값(없으면 nullptr)이 쓸 원소 수다: 지금 값과 이전 값이 반씩이다.
+    static uint32 PrimitiveDataElements(const RowCustomPrimitiveData* data) noexcept;
+
+    // 값이 들어갈 자리를 held에 맞춘다(58.3절). 수가 줄면 가진 자리를 그대로 쓰고, 값이 없어지면
+    // 놓는다.
+    PrimitiveDataPlacement PlacePrimitiveData(const RowCustomPrimitiveData* data, uint64 frame,
+                                              ElementRange& held) noexcept;
+
+    // 자리를 놓는다(없으면 무동작).
+    void RemovePrimitiveData(ElementRange& held, uint64 frame) noexcept;
+
+    // 지금 값과 이전 값을 held에 채운다. 자리에 들어가지 않는 번호는 버리고, 남는 칸은 0이다.
+    void WritePrimitiveData(const RowCustomPrimitiveData* data, const ElementRange& held) noexcept;
 
     // SceneTableBuffer에 줄 내용이다. 올린 뒤 MarkValuesUploaded·MarkCustomUploaded를 부른다(부르기
     // 전까지 바뀐 구간이 쌓인다). 한 번도 자리를 준 적이 없으면 비어 있다.

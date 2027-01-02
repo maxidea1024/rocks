@@ -18,6 +18,7 @@
 #include "SourceShowcase.h"
 #include "SourceShowcases.h"
 #include "TextureStreamingShowcase.h"
+#include "WorldTextShowcase.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -461,6 +462,10 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
                                         game.showcase == SandboxShowcase::TextureStreamingWhole);
     }
 
+    if (game.showcase == SandboxShowcase::WorldText) {
+        return PopulateWorldText(world);
+    }
+
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
         return Result<void>::Failure(start.Error());
@@ -608,6 +613,12 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     auto roomTour = RegisterNativeClass<LightingRoomTourCamera>(types);
     if (!roomTour) {
         return Result<void>::Failure(roomTour.Error());
+    }
+
+    // 월드 글자 장면의 세는 글자다.
+    auto textCounter = RegisterNativeClass<WorldTextCounter>(types);
+    if (!textCounter) {
+        return Result<void>::Failure(textCounter.Error());
     }
 
     auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);

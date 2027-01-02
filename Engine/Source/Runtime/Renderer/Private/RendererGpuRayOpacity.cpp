@@ -9,6 +9,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/RaySceneShaderTypes.h>
@@ -190,8 +191,17 @@ Result<RayOpacityPlan> RendererGpu::RayOpacityPasses::PlanTerrain(const SceneGpu
 uint64 RendererGpu::RayOpacityPasses::OpacityTextures(const SceneGpuFrame& frame,
                                                       RenderMaterialId material) noexcept {
     const MaterialGpu* const owner = gpu_.PrepareMaterial(frame.device, material);
-    return owner != nullptr ? TextureContents(frame.device, frame.handles, owner->textures.View())
-                            : 0;
+    if (owner == nullptr) {
+        return 0;
+    }
+
+    const uint64 textures = TextureContents(frame.device, frame.handles, owner->textures.View());
+    const Renderer& renderer = *gpu_.renderer_;
+    const RenderScene* const scene = renderer.FindScene(renderer.LastScene());
+    const RenderMaterial* const values = renderer.Materials().Find(material);
+    return scene != nullptr && values != nullptr
+               ? scene->ParameterCollections().MixRevision(*values, textures)
+               : textures;
 }
 
 Result<RayOpacityPlan>

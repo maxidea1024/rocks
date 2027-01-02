@@ -21,6 +21,25 @@ constexpr usize ImportSourceFields = 5;
 constexpr usize ImportOutputFields = 3;
 constexpr usize ImportTagFields = 2;
 
+// 출력이 MaxImportOutputs개인 기록을 쓰고 읽는 한도다. 크기는 기록이 드는 패키지 섹션의 상한이고,
+// 처리 수는 출력 하나를 읽는 비용(항목과 필드의 색인, 필드 찾기)의 몇 배다.
+RecordLimits ImportRecordLimits() noexcept {
+    RecordLimits limits;
+    limits.archive.maxTotalBytes = static_cast<usize>(PackageMaxSectionBytes);
+    limits.archive.maxValueBytes = static_cast<usize>(PackageMaxSectionBytes);
+    limits.archive.maxOperations = uint64{64} * MaxImportOutputs;
+    limits.archive.maxWork = 8 * PackageMaxSectionBytes;
+    return limits;
+}
+
+// 출력 목록의 한도다. 기본값(65,536개, 4 MiB)은 MaxImportOutputs에 모자란다.
+RecordListLimits ImportOutputListLimits() noexcept {
+    RecordListLimits limits;
+    limits.maxItems = static_cast<uint32>(MaxImportOutputs);
+    limits.maxPayloadBytes = static_cast<usize>(PackageMaxSectionBytes);
+    return limits;
+}
+
 // Record 계층 오류를 읽기 오류로 바꾼다: 할당 실패·지원 범위 밖 버전은 그대로, 그 밖은 형식 위반
 // CorruptData다(PackageTags와 같은 규칙 — AssetSystem 19장).
 ErrorCode ImportReadError(ErrorCode error) noexcept {
@@ -379,6 +398,10 @@ Result<void> ImportAddOwnerFields(Allocator& allocator, RecordBuilder& record,
         }
     }
 
+    if (input.options.Size() > MaxImportOptionsBytes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     if (!input.options.IsEmpty()) {
         if (auto added = record.AddField(ImportRecordOptionsField, WireType::Record, input.options);
             !added) {
@@ -399,7 +422,7 @@ Result<void> ImportAddOwnerFields(Allocator& allocator, RecordBuilder& record,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    RecordListBuilder outputs(allocator);
+    RecordListBuilder outputs(allocator, ImportOutputListLimits());
     for (usize index : order.Value()) {
         auto built = ImportBuildOutput(allocator, input.outputs[index]);
         if (!built) {
@@ -522,11 +545,11 @@ Result<void> ImportReadSources(Allocator& allocator, const RecordReader& record,
     return roles.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::CorruptData);
 }
 
-// 출력 목록 필드를 읽는다(1–1024개, outputKey 엄격 오름차순, asset 유일·self 포함).
+// 출력 목록 필드를 읽는다(1–MaxImportOutputs개, outputKey 엄격 오름차순, asset 유일·self 포함).
 Result<void> ImportReadOutputs(Allocator& allocator, AssetId self, const RecordReader& record,
                                const FieldView& field, ImportRecord& out) noexcept {
     auto list = RecordListReader::OpenField(record, field, ImportOutputSchema, ImportRecordVersion,
-                                            ImportRecordVersion);
+                                            ImportRecordVersion, ImportOutputListLimits());
     if (!list) {
         return Result<void>::Failure(ImportReadError(list.Error()));
     }
@@ -683,7 +706,7 @@ Result<Array<uint8>> WriteImportRecord(Allocator& allocator, AssetId self,
         return Result<Out>::Failure(ErrorCode::InvalidArgument);
     }
 
-    RecordBuilder record(allocator, ImportRecordSchema, ImportRecordVersion);
+    RecordBuilder record(allocator, ImportRecordSchema, ImportRecordVersion, ImportRecordLimits());
     uint8 version[ImportU32Bytes];
     StoreLittleEndian<uint32>(version, input.importerVersion);
     Result<void> step = ImportAddGuid(record, ImportRecordImporterIdField, input.importerId);
@@ -735,7 +758,7 @@ Result<ImportRecord> ReadImportRecord(Allocator& allocator, AssetId self,
     }
 
     auto record = RecordReader::Open(allocator, bytes, ImportRecordSchema, ImportRecordVersion,
-                                     ImportRecordVersion);
+                                     ImportRecordVersion, ImportRecordLimits());
     if (!record) {
         return Result<Out>::Failure(ImportReadError(record.Error()));
     }
@@ -812,7 +835,7 @@ Result<ImportRecord> ReadImportRecord(Allocator& allocator, AssetId self,
     if (options) {
         const FieldView& field = options.Value();
         if (!ImportFieldIs(field, WireType::Record, 0) || field.payload.IsEmpty() ||
-            !ReadRecordHeader(field.payload)) {
+            field.payload.Size() > MaxImportOptionsBytes || !ReadRecordHeader(field.payload)) {
             return Result<Out>::Failure(ErrorCode::CorruptData);
         }
 

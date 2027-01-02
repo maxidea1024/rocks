@@ -10,6 +10,7 @@
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/TextContext.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <Object/AssetId.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -365,6 +366,23 @@ TEST(MaterialFlatImage_ExplainsLimits) {
     CHECK(image.Update() && image.IsPreparing());
     fakes.materials->reading.state = MaterialFlatState::Ready;
     CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
+
+    // 배치가 맞는 값이 있으면 막지 않고, 다르면 까닭을 알린다. 텍스처를 기다리는 동안에도 앞 판의
+    // 까닭은 남지 않는다.
+    material::MaterialCollectionValues collection;
+    collection.collection = FlatTexture;
+    REQUIRE(fakes.materials->artifacts[0].collectionLayouts.TryPushBack(ContentHash{}));
+    fakes.materials->desc.parameterCollectionCount = 1;
+    fakes.materials->desc.parameterCollections =
+        Span<const material::MaterialCollectionValues>(&collection, 1);
+    REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface, used));
+    CHECK(image.Update() && image.Problem() == MaterialFlatProblem::None && image.IsPreparing());
+    CHECK(!image.Update());
+    collection.layout.bytes[0] = 1;
+    REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface, used));
+    CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
+    fakes.materials->desc.parameterCollectionCount = 0;
+    fakes.materials->desc.parameterCollections = {};
 
     fakes.materials->artifacts.Clear();
     auto cube = fakes.materials->artifacts.TryEmplaceBack(allocator);

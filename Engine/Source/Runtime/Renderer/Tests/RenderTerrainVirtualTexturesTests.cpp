@@ -447,6 +447,32 @@ TEST(RenderTerrainVirtualTextures_FollowsWhatTheTerrainCannotDraw) {
     CHECK(bench.IsOne(0.0, 126.0));
 }
 
+// custom primitive data가 달라진 component만 다시 그린다.
+TEST(RenderTerrainVirtualTextures_FollowsCustomPrimitiveData) {
+    VirtualTextureBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(0, PaintedAt(0.0)) && bench.Add(1, PaintedAt(200.0)) &&
+            bench.Add(2, TerrainAt(400.0)));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.IsClean());
+    const auto change = [&bench](uint32 index, Span<const float> values) noexcept {
+        const RenderTerrainCustomPrimitiveDataUpdate update{Terrain(index), values};
+        SceneChangeList changes;
+        changes.terrainCustomPrimitiveDataUpdates =
+            Span<const RenderTerrainCustomPrimitiveDataUpdate>(&update, 1);
+        return bench.Step(changes);
+    };
+    const float values[] = {0.5f};
+    REQUIRE(change(1, values));
+    CHECK(bench.IsOne(200.0, 326.0));
+    REQUIRE(change(1, values));
+    CHECK(bench.IsClean());
+    REQUIRE(change(2, values));
+    CHECK(bench.IsClean());
+    REQUIRE(change(1, {}));
+    CHECK(bench.IsOne(200.0, 326.0));
+}
+
 // 머티리얼의 새 판과 다른 머티리얼은 다시 그린다. 페이지가 쓰지 않는 LOD의 머티리얼은 아니다.
 TEST(RenderTerrainVirtualTextures_FollowsMaterials) {
     VirtualTextureBench bench;

@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
@@ -1767,9 +1768,18 @@ private:
         RenderResourceState state = RenderResourceState::Ready;
     };
 
+    // 파라미터 컬렉션 하나의 상수 버퍼다.
+    struct CollectionConstants {
+        AssetId collection;
+        ContentHash layout;
+        // 장면의 값이면 RenderMaterialCollectionValues::revision이다.
+        uint64 revision = 0;
+        graphics::ConstantBufferHandle buffer;
+    };
+
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : replacedInstanceData(allocator), viewConstants(allocator),
+            : replacedInstanceData(allocator), collections(allocator), viewConstants(allocator),
               editorViewConstants(allocator), customDepthViewConstants(allocator),
               terrainGrassViewConstants(allocator), surfaceTraceViewConstants(allocator),
               targetDrawViewConstants(allocator), translucentVelocityViewConstants(allocator),
@@ -1828,6 +1838,8 @@ private:
         // 겹침 보기의 광원 목록이 없다고 알렸는가다. 목록이 생기면 거짓으로 돌아간다.
         bool stationaryLightOverlapMissingReported = false;
         UniquePtr<ConstantBlock> sceneConstants;
+        // 장면이 가진 파라미터 컬렉션 값의 버퍼다(MaterialSystem 9.9절). UploadScene이 맞춘다.
+        Array<CollectionConstants> collections;
         // Polyte 섹션 상태 표다(Docs/Design/Polyte 6.3절).
         SceneTableBuffer polyteSections;
         // view 순번마다 View 상수 블록이다(장면마다 따로 — 같은 그래프에 장면이 여럿이어도 섞이지
@@ -2501,6 +2513,10 @@ private:
         // 단계 stage의 자리를 layout에서 찾아 적는다. ResetTextureSlots 뒤에 부른다.
         void FindTextureSlots(const shader::ShaderBindingLayout& layout, uint32 stage) noexcept;
 
+        // 단계 stage의 파라미터 컬렉션 자리를 layout에서 찾아 적는다. layout이 null이면 모두
+        // "없음"이다.
+        void FindCollectionSlots(const shader::ShaderBindingLayout* layout, uint32 stage) noexcept;
+
         void ClearTextureSlots() noexcept {
             textureSlots.Clear();
             textureSamplerSlots.Clear();
@@ -2528,6 +2544,8 @@ private:
         // null이다.
         UniquePtr<ShaderResourceMap> passMap;
         uint32 constantSlots[2] = {};
+        // 파라미터 컬렉션 k(MaterialCollection<k>)의 단계 s 자리는 [k][s]다.
+        uint32 collectionSlots[material::MaxMaterialCollections][2] = {};
         uint32 sharedWrapSlots[2] = {};
         uint32 sharedClampSlots[2] = {};
         // 텍스처 slot k의 단계 s 자리는 [k × 2 + s]다.
@@ -2649,6 +2667,10 @@ private:
         // 자원·셰이더를 갖췄는가(아니면 그리지 않는다 — 실패는 구조가 바뀔 때마다 한 번 로그).
         bool ready = false;
         graphics::ConstantBufferHandle constants;
+        // 읽는 파라미터 컬렉션의 기본값이다(MaterialSystem 9.9절). 셰이더의 자리 순이고, 장면에
+        // 같은 배치의 값이 있으면 그것을 대신 묶는다. 값이 바뀌면 구조가 바뀐 것이라 머티리얼을
+        // 새로 만든다.
+        CollectionConstants collections[material::MaxMaterialCollections];
         // 경로별 base pass다(25.4절 RS2b): base는 ForwardOpaque(Project 라이브러리 경로에
         // ForwardPlus가 있을 때), gbuffer는 GBuffer(Deferred가 있을 때).
         MaterialPassShaders base;
@@ -3214,6 +3236,16 @@ private:
     const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
                                    MaterialGpu& entry,
                                    graphics::ConstantBufferHandle& replaced) noexcept;
+    static Result<graphics::ConstantBufferHandle>
+    CreateCollectionConstants(graphics::Device& device, Span<const Vec4> values) noexcept;
+    // 장면 buffers의 컬렉션 버퍼를 렌더러가 가진 값에 맞춘다. 오류: 할당 실패, 장치 오류(그
+    // 컬렉션은 앞 값 그대로다).
+    Result<void> UploadSceneCollections(graphics::Device& device, SceneBuffers& buffers) noexcept;
+    // 그리기 bound에 셰이더의 지도와 자리, 머티리얼의 상수와 파라미터 컬렉션을 적는다. 컬렉션은
+    // 지금 그리는 장면(Renderer::LastScene)의 값이고, 장면에 없으면 머티리얼의 기본값이다. 머티리얼
+    // 대신 쓸 상수나 pass만의 자원은 부른 쪽이 뒤에 적는다.
+    void BindMaterialShaders(const MaterialPassShaders& shaders, const MaterialGpu& material,
+                             MaterialDraw& bound) const noexcept;
     // 그리기 하나가 머티리얼 대신 쓰는 값이다. 빈 값은 머티리얼 것을 쓴다.
     struct MaterialDrawOverrides {
         Span<const RenderMaterialTextureOverride> textures;

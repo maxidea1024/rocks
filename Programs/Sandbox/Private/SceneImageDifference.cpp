@@ -125,6 +125,18 @@ usize CountWrittenVelocity(const Array<uint8>& velocity) noexcept {
     return written;
 }
 
+usize CountMovingVelocity(const Array<uint8>& velocity) noexcept {
+    usize moving = 0;
+    for (usize pixel = 0; pixel < velocity.Size() / (2 * sizeof(uint16)); ++pixel) {
+        const double x = SceneHalfAt(velocity, pixel * 2);
+        const double y = SceneHalfAt(velocity, pixel * 2 + 1);
+        const bool isWritten = x < static_cast<double>(render::RendererVelocityNotWrittenMarker);
+        moving += isWritten && math::Max(math::Abs(x), math::Abs(y)) > VelocityTolerance ? 1u : 0u;
+    }
+
+    return moving;
+}
+
 usize CountPixelsBeforeWall(const Array<float>& depth) noexcept {
     const float wall = depth.IsEmpty() ? 0.0f : depth[0];
     usize count = 0;

@@ -635,7 +635,7 @@ TEST(CookedManifest_FixedSeedMutationFuzz) {
     CHECK(accepted > 0);
 }
 
-// bundle 구성원 상한(AS 10.1절 3·5): 구성원이 정확히 CookedManifestMaxBundleMembers(65536)개인
+// bundle 구성원 상한(AS 10.1절 3·5): 구성원이 정확히 CookedManifestMaxBundleMembers(131072)개인
 // bundle(구성원 모두 쿠킹된 Soft 의존 대상)은 검증·쓰기·읽기를 통과하고 같은 구성원으로 읽힌다(하나
 // 더면 CookedManifest_FieldRules가 BundleMemberCount로 거부한다).
 TEST(CookedManifest_BundleMemberLimit) {

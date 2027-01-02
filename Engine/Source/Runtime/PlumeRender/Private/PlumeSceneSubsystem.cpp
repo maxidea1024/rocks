@@ -281,6 +281,16 @@ void PlumeSceneSubsystem::MarkTransformDirty(ObjectHandle component) noexcept {
     }
 }
 
+void PlumeSceneSubsystem::MarkCustomPrimitiveDataDirty(ObjectHandle component) noexcept {
+    if (scene_ == nullptr) {
+        return;
+    }
+
+    if (const uint32* index = indexOf_.Find(component)) {
+        scene_->MarkCustomPrimitiveDataDirty(proxies_[*index].primitive);
+    }
+}
+
 void PlumeSceneSubsystem::OnInstancesTicked() noexcept {
     if (plume_ == nullptr || world_ == nullptr) {
         return;

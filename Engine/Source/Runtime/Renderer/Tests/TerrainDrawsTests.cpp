@@ -678,6 +678,75 @@ TEST(Renderer_TerrainEditorFlagsKeepRevision) {
     CHECK((before[0] == after[0] && before[1] == after[1]));
 }
 
+// custom primitive data 갱신(58.6절): 값이 달라진 행만 GPU Scene에 다시 올리고 행 revision은
+// 그대로다. 그림자 서명은 깊이가 머티리얼을 읽는 지형만 달라진다. 죽은 id는 받지 않는다.
+TEST(Renderer_TerrainCustomPrimitiveDataKeepsRevision) {
+    DrawCapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId masked[1] = {MaskedMaterialId};
+    const float first[] = {0.25f};
+    RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)}, {Terrain(1), TerrainAt(200.0)}};
+    adds[1].desc.materials = masked;
+    adds[1].desc.customPrimitiveData = first;
+    REQUIRE(bench.Add(adds));
+    // 행 배열이 자라면 행이 옮겨지므로 desc가 행 안의 값을 가리키지 않는다.
+    CHECK(bench.table.Desc(1).customPrimitiveData.IsEmpty());
+    CHECK(bench.table.CustomPrimitiveDataHash(0) == 0 &&
+          bench.table.CustomPrimitiveDataHash(1) != 0);
+    Array<float> block(bench.allocator);
+    REQUIRE(block.TryResize(bench.table.LodCellCount()));
+    for (float& cell : block) {
+        cell = 0.0f;
+    }
+
+    const auto shadows = [&](Array<render::ShadowStaticCaster>& casters) noexcept {
+        Array<TerrainDrawItem> items(bench.allocator);
+        return render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                                block.View(), true, items, casters)
+                   .IsOk() &&
+               casters.Size() == 2;
+    };
+    Array<render::ShadowStaticCaster> before(bench.allocator);
+    REQUIRE(shadows(before));
+    const uint64 revisions[] = {bench.table.Revision(0), bench.table.Revision(1)};
+    const uint64 changeCount = bench.table.ChangeCount();
+    const float next[] = {0.5f, 2.0f};
+    const render::RenderTerrainCustomPrimitiveDataUpdate updates[] = {
+        {Terrain(0), next}, {Terrain(1), next}, {Terrain(1, 9), first}};
+    SceneChangeList changes;
+    changes.terrainCustomPrimitiveDataUpdates = updates;
+    CHECK(render::HasDrawnSceneChanges(changes) && render::HasSceneChanges(changes));
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.table.ContractViolations() == 1);
+    CHECK(bench.table.Revision(0) == revisions[0] && bench.table.Revision(1) == revisions[1]);
+    CHECK(bench.table.ChangeCount() == changeCount);
+    CHECK(bench.table.CustomPrimitiveDataHash(0) == bench.table.CustomPrimitiveDataHash(1));
+    CHECK(!bench.gpu.UploadRanges().IsEmpty());
+    Array<render::ShadowStaticCaster> after(bench.allocator);
+    REQUIRE(shadows(after));
+    CHECK(before[0] == after[0] && !(before[1] == after[1]));
+
+    // 같은 값과 뒤에 붙은 0은 바뀐 것이 아니다.
+    const float same[] = {0.5f, 2.0f, 0.0f};
+    const render::RenderTerrainCustomPrimitiveDataUpdate repeated[] = {{Terrain(0), same},
+                                                                       {Terrain(1), same}};
+    changes.terrainCustomPrimitiveDataUpdates = repeated;
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.gpu.UploadRanges().IsEmpty());
+
+    // 값 교체는 자기 값을 싣는다.
+    TerrainRenderDesc replaced = adds[1].desc;
+    const RenderTerrainUpdate update[] = {{Terrain(1), replaced}};
+    SceneChangeList replacing;
+    replacing.terrainUpdates = update;
+    REQUIRE(bench.Apply(replacing));
+    Array<render::ShadowStaticCaster> restored(bench.allocator);
+    REQUIRE(shadows(restored));
+    CHECK(restored[1].materialRevision == before[1].materialRevision);
+}
+
 // GPU 간추리기 항목(45.2.12절 TNR1d1): 항목은 기존 목록 뒤에 이어 붙고 값은 GPU Scene 행이다. 후보
 // 번호는 메시 후보 다음부터 보이는 행 순서이고(기다리는 행도 자리를 차지한다) depth는 DepthGroup,
 // base는 FinalGroup이다. 정점을 옮기는 머티리얼의 후보만 늘 보임 bit를 갖는다.

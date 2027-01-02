@@ -62,10 +62,6 @@ enum class EvaluationContext : uint8 {
 // GraphTooDeep). 계획된 번역은 재귀하지 않는다.
 inline constexpr uint32 MaxLoweringDepth = 256;
 
-// 머티리얼 하나가 참조할 수 있는 파라미터 컬렉션 수다(9.7절 — UE
-// MaxNumParameterCollectionsPerMaterial, RE/Public/ParameterCollection.h:13–18).
-inline constexpr usize MaxMaterialCollections = 2;
-
 // post process 머티리얼 하나가 읽을 수 있는 UserSceneTexture 수다(UE
 // kPostProcessMaterialInputCountMax — Renderer/Public/PostProcess/PostProcessMaterialInputs.h:15).
 inline constexpr usize MaxUserSceneTextures = 5;

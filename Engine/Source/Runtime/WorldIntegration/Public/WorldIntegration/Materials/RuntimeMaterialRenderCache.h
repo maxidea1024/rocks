@@ -122,7 +122,8 @@ public:
     Result<AssetId> ParentVirtualTexture(RuntimeMaterialId id,
                                          const RuntimeMaterialParameter& parameter) const noexcept;
     // 그 파라미터에 그려지는 저장소 값이다(바꾼 값이 없으면 null). 이름으로 적은 값과 키로 적은 값
-    // 가운데 마지막에 적은 쪽이고, 종류가 달라 그리지 않는 값은 뺀다. 수명은
+    // 가운데 마지막에 적은 쪽이고, 종류가 달라 그리지 않는 값은 뺀다. 글꼴 파라미터에 그런 값이
+    // 없으면 글꼴 페이지다(RuntimeMaterialStore::SetFontPage). 수명은
     // RuntimeMaterialStore::Find와 같다. 오류: ParentParameter와 같다.
     Result<const RuntimeMaterialValue*>
     AppliedValue(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,

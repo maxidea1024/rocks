@@ -1319,6 +1319,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialArtifact::collectionLayouts",
+      "id": "f3ac08b2056d474eb1aeda69b57d247f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialArtifact::collections",
       "id": "83db11c94e3f4be0a032e8d1cb8442b1",
       "aliases": [],

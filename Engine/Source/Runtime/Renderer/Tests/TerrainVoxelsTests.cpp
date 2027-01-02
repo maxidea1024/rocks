@@ -663,6 +663,17 @@ TEST(TerrainVoxels_TracksOnlyWhatChanges) {
     CollectChanges(bench.tracker, dirty, stale);
     CHECK(bench.tracker.Changes().Size() == 1 && dirty == 0 && stale == 0x3u);
 
+    // custom primitive data만 바뀌면 그 행의 모든 단계가 stale이다.
+    const float values[] = {0.5f};
+    const render::RenderTerrainCustomPrimitiveDataUpdate valueUpdates[] = {{TerrainId(0), values}};
+    SceneChangeList valueChanges;
+    valueChanges.terrainCustomPrimitiveDataUpdates = valueUpdates;
+    REQUIRE(bench.Apply(valueChanges));
+    REQUIRE(bench.Track(BothReady));
+    CollectChanges(bench.tracker, dirty, stale);
+    CHECK(bench.tracker.Changes().Size() == 1 && dirty == 0 && stale == AllFourLevels);
+    first.customPrimitiveData = values;
+
     // 거친 LOD의 머티리얼을 바꾸면 단계 2·3만 dirty다.
     const RenderMaterialId swapped[] = {TexturedMaterialId, TexturedMaterialId};
     first.materials = swapped;

@@ -5,6 +5,8 @@
 #include "BakeMaterialEvalFixture.h"
 #include "BakeMaterialSupplyFixture.h"
 
+#include <Base/InitializerList.h>
+
 using namespace rocks;
 namespace bake_material_supply_tests_file {
 
@@ -75,10 +77,10 @@ TEST(BakeMaterialSupply_SourceTable) {
     CHECK(counts[static_cast<usize>(BakeContextSource::Constant)] == 13);
     CHECK(counts[static_cast<usize>(BakeContextSource::PassThrough)] == 17);
     CHECK(counts[static_cast<usize>(BakeContextSource::Geometry)] == 20);
-    CHECK(counts[static_cast<usize>(BakeContextSource::Primitive)] == 41);
+    CHECK(counts[static_cast<usize>(BakeContextSource::Primitive)] == 43);
     CHECK(counts[static_cast<usize>(BakeContextSource::View)] == 10);
     // 출처 이름이 문맥 값 테이블에 없으면 여기가 늘고 위의 수가 준다.
-    CHECK(counts[static_cast<usize>(BakeContextSource::TypeDefault)] == 116);
+    CHECK(counts[static_cast<usize>(BakeContextSource::TypeDefault)] == 114);
     CHECK(counts[static_cast<usize>(BakeContextSource::Evaluator)] == 1);
     CHECK(counts[static_cast<usize>(BakeContextSource::Unsupported)] == 30);
     CHECK(RuleOf("PixelNormal").source == BakeContextSource::Evaluator);
@@ -394,6 +396,41 @@ TEST(BakeMaterialSupply_Primitive) {
     f.SetUIntArgument(0, 0);
     CHECK(f.Call(supply, "TransformWorldPositionToLocal", batch, true).Error() ==
           ErrorCode::TypeMismatch);
+}
+
+// custom primitive data: 인자 번호부터 읽고, 끝을 넘는 성분은 0이다.
+TEST(BakeMaterialSupply_CustomPrimitiveData) {
+    SupplyFixture f;
+    for (uint32 index = 0; index < 36; ++index) {
+        f.instance.customPrimitiveData[index] = static_cast<float>(index) + 0.5f;
+    }
+
+    BakeMaterialSupply supply = f.InstanceSupply();
+    REQUIRE(supply.SetPlace(f.GridPlace()).IsOk());
+    for (const bool isNarrow : {false, true}) {
+        f.SetUIntArgument(0, 35);
+        REQUIRE(f.Call(supply, "CustomPrimitiveData1", f.Grid(), isNarrow).IsOk());
+        CHECK(f.Value(0) == 35.5f);
+        f.SetUIntArgument(0, 2);
+        REQUIRE(f.Call(supply, "CustomPrimitiveData4", f.Grid(), isNarrow).IsOk());
+        const float middle[] = {2.5f, 3.5f, 4.5f, 5.5f};
+        CHECK(f.Matches(0, middle));
+        f.SetUIntArgument(0, 34);
+        REQUIRE(f.Call(supply, "CustomPrimitiveData4", f.Grid(), isNarrow).IsOk());
+        const float last[] = {34.5f, 35.5f, 0.0f, 0.0f};
+        CHECK(f.Matches(0, last));
+        f.SetUIntArgument(0, 36);
+        REQUIRE(f.Call(supply, "CustomPrimitiveData1", f.Grid(), isNarrow).IsOk());
+        CHECK(f.Value(0) == 0.0f);
+    }
+
+    f.argumentCount = 0;
+    CHECK(f.Call(supply, "CustomPrimitiveData1", f.Grid()).Error() == ErrorCode::TypeMismatch);
+    // 재질 공간에는 물체가 없다.
+    BakeMaterialSupply flat(f.table, f.values, f.view);
+    REQUIRE(flat.SetPlace(f.GridPlace()).IsOk());
+    f.SetUIntArgument(0, 0);
+    CHECK(IsInvalid(f.Call(flat, "CustomPrimitiveData1", f.Grid())));
 }
 
 // 격자 값과 번역 대상 값: texel 중심, 정점 단계의 꼭짓점 위치, 정점 묶음 n = 1.

@@ -13,8 +13,6 @@
 #include <World/Actor.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
-#include <World/PostProcess/PostProcessComponent.generated.h>
-#include <World/PostProcess/PostProcessComponent.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 
@@ -167,37 +165,6 @@ Result<void> SpawnPanels(World& world, const AssetManager& manager, bool whole) 
     return Result<void>::Success();
 }
 
-// 노출을 고정하고 bloom과 vignette를 끈다. 자동 노출이면 한 판이 흐려질 때 다른 판의 밝기도 바뀌고,
-// vignette가 있으면 자리가 다른 판의 색을 견줄 수 없다.
-Result<void> SpawnFixedView(World& world) noexcept {
-    auto actor = world.SpawnActor<Actor>();
-    if (!actor) {
-        return Fail(actor.Error());
-    }
-
-    auto post = world.AddComponent<PostProcessComponent>(actor.Value());
-    if (!post) {
-        return Fail(post.Error());
-    }
-
-    PostProcessSettings settings;
-    settings.overrideBloomIntensity = true;
-    settings.bloomIntensity = 0.0f;
-    settings.overrideVignetteIntensity = true;
-    settings.vignetteIntensity = 0.0f;
-    settings.overrideAutoExposureMinBrightness = true;
-    settings.autoExposureMinBrightness = FixedExposure;
-    settings.overrideAutoExposureMaxBrightness = true;
-    settings.autoExposureMaxBrightness = FixedExposure;
-    settings.overrideAutoExposureBias = true;
-    settings.autoExposureBias = 0.0f;
-    return world.With<PostProcessComponent>(post.Value(),
-                                            [&settings](PostProcessComponent& component) noexcept {
-                                                component.SetUnbound(true);
-                                                return component.SetSettings(settings);
-                                            });
-}
-
 } // namespace
 
 } // namespace TextureStreamingShowcase_cpp
@@ -218,7 +185,7 @@ Result<void> PopulateTextureStreaming(World& world, bool whole) noexcept {
         return Fail(start.Error());
     }
 
-    if (auto view = SpawnFixedView(world); !view) {
+    if (auto view = SpawnFixedView(world, FixedExposure); !view) {
         return view;
     }
 

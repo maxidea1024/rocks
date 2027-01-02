@@ -43,8 +43,8 @@ using renderer_test::SplineBench;
 using renderer_test::TranslationOf;
 
 constexpr const char* TablesFullTemplate =
-    "The instance group tables are full: groups with custom data and spline meshes wait until "
-    "others are removed";
+    "The instance group tables are full: groups with custom data and spline meshes wait, and "
+    "custom primitive data reads zeros, until others are removed";
 
 RenderInstanceAdd PlainAdd(uint32 index, double x = 0.0) noexcept {
     return InstanceAddOf(index, TranslationOf(x), PlainInstanceFlags, SplineBench::MeshId);

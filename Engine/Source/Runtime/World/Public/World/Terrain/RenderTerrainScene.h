@@ -111,6 +111,16 @@ public:
                                           Span<const SceneMaterialRef> baseMaterials,
                                           Span<const SceneTerrainOverlay> overlays) noexcept = 0;
 
+    // component의 custom primitive data만 바꾼다(Docs/Design/Renderer 58.7절). 머티리얼이 번호로
+    // 읽는 값이고, values가 0번부터다. 비면 모든 번호가 0이다. 호출 동안만 빌린다. 값 전체를 다시
+    // 보내지 않으므로 색만 바꾸는 값은 그림자를 다시 그리지 않는다. 처음 값은 AddComponent의 desc에
+    // 싣는다. 오류: 모르는 handle StaleHandle.
+    //
+    // 사용 예:
+    //   scene->SetCustomPrimitiveData(component, terrain.CustomPrimitiveData());
+    virtual Result<void> SetCustomPrimitiveData(SlotHandle component,
+                                                Span<const float> values) noexcept = 0;
+
     // component가 든 묶음을 Polyte로 그릴 메시 component다(Terrain 16.7절 —
     // RenderInstancePolyteOnly 인스턴스를 만드는 정적 메시). null이면 heightmap으로만 그린다.
     // 묶음의 모든 component에 같은 메시를 준다. Polyte를 그리는 view에서는 메시가, 다른 view에서는
