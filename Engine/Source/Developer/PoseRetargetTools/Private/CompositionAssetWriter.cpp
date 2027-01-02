@@ -4,6 +4,7 @@
 #include "ClipRetargetLog.h"
 #include "ClipTarget.h"
 #include "CompositionClips.h"
+#include "MergedCompositionCopy.h"
 #include "OpenedPackages.h"
 #include "OpenedRetarget.h"
 #include "SkeletonSlots.h"
@@ -106,6 +107,7 @@ Result<void> CompositionAssetWriter::Open(ClipRetargetItem& item) noexcept {
     }
 
     source_ = opened.Value();
+    isChild_ = clips.isChild;
     return AddRemap(assets_->sourceSkeletonId, assets_->targetSkeletonId);
 }
 
@@ -132,6 +134,13 @@ Result<void> CompositionAssetWriter::Store(ClipRetargetItem& item) noexcept {
         return Result<void>::Failure(path ? id.Error() : path.Error());
     }
 
+    MergedCompositionCopy merged(set);
+    if (isChild_) {
+        if (auto made = merged.Make(source_, &item.diagnostic); !made) {
+            return made;
+        }
+    }
+
     algo::Sort(remap_.View(),
                [](const PackageAssetRemap& left, const PackageAssetRemap& right) noexcept {
                    return GuidLess(left.from.value, right.from.value);
@@ -141,8 +150,8 @@ Result<void> CompositionAssetWriter::Store(ClipRetargetItem& item) noexcept {
     options.overwrites = item.overwrites;
     // 새 컴포지션을 다시 임포트하면 원본 뼈대의 것으로 돌아간다.
     options.dropsImportRecord = true;
-    auto made = set.Duplicate(item.source, path.Value(), id.Value(), options, *lock_, nullptr,
-                              &item.diagnostic);
+    auto made = set.Duplicate(isChild_ ? merged.Id() : item.source, path.Value(), id.Value(),
+                              options, *lock_, nullptr, &item.diagnostic);
     if (made) {
         item.target = id.Value();
     }

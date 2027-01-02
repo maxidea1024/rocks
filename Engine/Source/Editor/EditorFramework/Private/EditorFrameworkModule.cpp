@@ -1433,6 +1433,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
         ShellLightingViewFeed* lightingViews;
         // 편집 World가 navmesh를 짓기 전에 설정을 넘긴다(Docs/Design/Navigation 15.7절).
         ShellNavigationBuild* navigationBuild;
+        // Tryout이 도는 동안 편집 World의 prefab 인스턴스를 바꾸지 않는다.
+        const ShellTryout* tryout;
         // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
         ShellPreviewWorlds* previewWorlds;
         // 텍스처 미리보기는 장면 프레임 다음이다(TextureEditor 7.2절).
@@ -1446,6 +1448,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
                                   .unbuiltLighting = &unbuiltLighting,
                                   .lightingViews = &lightingViews,
                                   .navigationBuild = &navigationBuild,
+                                  .tryout = &tryout,
                                   .previewWorlds = &previewWorlds,
                                   .texturePreview = &textures};
     PreDrawTargets* preDraw = &preDrawTargets;
@@ -1458,6 +1461,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
         preDraw->lastFrame = now;
         preDraw->sceneRendering->BeginWorldFrame();
         preDraw->navigationBuild->PrepareWorldFrame();
+        preDraw->levelSession->SetPrefabRebasePaused(preDraw->tryout->IsTryoutInProgress());
         preDraw->levelSession->UpdateWorldFrame(frameSeconds);
         preDraw->lightingValidity->UpdateWorld(preDraw->levelSession->GetWorld());
         preDraw->unbuiltLighting->Update(preDraw->lightingValidity->Provider());

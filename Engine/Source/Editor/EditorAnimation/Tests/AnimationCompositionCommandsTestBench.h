@@ -124,6 +124,10 @@ struct CommandsBench {
                 }),
                 .browseAsset =
                     AssetHandler::CreateLambda([this](AssetId clip) noexcept { browsed = clip; }),
+                .openParent = AssetHandler::CreateLambda(
+                    [this](AssetId parent) noexcept { openedParent = parent; }),
+                .browseParent = AssetHandler::CreateLambda(
+                    [this](AssetId parent) noexcept { browsedParent = parent; }),
                 .editCurve = Delegate<void(uint32)>::CreateLambda(
                     [this](uint32 curve) noexcept { editedCurve = Optional<uint32>(curve); })};
     }
@@ -372,6 +376,8 @@ public:
     SharedPtr<AnimationCompositionDropTarget> drops;
     AssetId opened{};
     AssetId browsed{};
+    AssetId openedParent{};
+    AssetId browsedParent{};
     Optional<uint32> editedCurve{};
     Text lastNotice;
     int32 notices = 0;

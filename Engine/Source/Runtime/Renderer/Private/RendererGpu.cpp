@@ -7142,7 +7142,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // Polyte page와 표다(Docs/Design/Polyte 4.1절 — UE FStreamingManager::BeginAsyncUpdate 자리).
     // 어떤 오류든 장면을 멈추지 않고 다음 프레임부터 대체 메시로 그린다(PYD24).
     if (polyteViews_.TakeOpened()) {
-        renderer_->Polyte().MarkAvailable();
+        renderer_->ReopenPolyte();
     }
 
     if (virtualShadowsReopened_) {

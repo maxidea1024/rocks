@@ -1,5 +1,6 @@
 #include "ShellContent.h"
 
+#include "ShellContentMargins.h"
 #include "ShellStatusBar.h"
 #include "ToolPartsGallery.h"
 
@@ -250,11 +251,9 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
 
     auto added = stack.Value()->TryAddSlot(toolBar.Value(), ui::Auto);
     if (added) {
-        added = side.Value()->SetContent(area.Value());
-    }
-
-    if (added) {
-        added = areaLayer.Value()->TryAddSlot(side.Value(), ShellAreaLayer);
+        auto placed = PlaceShellContent(allocator, area.Value(), side.Value());
+        added = placed ? areaLayer.Value()->TryAddSlot(placed.Value(), ShellAreaLayer)
+                       : Result<void>::Failure(placed.Error());
     }
 
     if (added) {

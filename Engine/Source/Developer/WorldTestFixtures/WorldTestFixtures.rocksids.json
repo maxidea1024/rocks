@@ -1529,6 +1529,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::LargePredictedActor::bytes",
+      "id": "a76709c4af3b414c9f31d1b3a00edcef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::LevelSavingComponent::notices",
       "id": "f0357f968fbd481196f1b2314f70f1cc",
       "aliases": [],
@@ -1657,6 +1664,20 @@
       "kind": "field",
       "name": "rocks::world_fixture::PlacedWire::target",
       "id": "3d15bc1f7187478981e2b972531caa47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PredictedActor::charge",
+      "id": "e25b5685c2664854b0762f6e0a0d60e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PredictedActor::place",
+      "id": "80b6678b0f934b589515f053e3f68512",
       "aliases": [],
       "retired": false
     },
@@ -2637,6 +2658,76 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::TemplateBarrel::count",
+      "id": "7d9686b501784fe88bd9f84d30b51f8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplateBarrel::length",
+      "id": "be99eed15c91496eba7ee9dc2898b41d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplateBaseActor::power",
+      "id": "88977c9f0c9c4850b567699a5d522ca8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplatePartComponent::barrels",
+      "id": "739a48c7bf284cbe8acf05e1c3d45f5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplateTurretActor::barrel",
+      "id": "bf031e6721ac4b2598b3e7f13c863fee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplateTurretActor::farIcon",
+      "id": "7b377fd2748449fcadb97cd15bd2a455",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplateTurretActor::heat",
+      "id": "71b95c409a9a4d5ebecfa683303c4b08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplateTurretActor::icon",
+      "id": "706fa61e0bfe4e7ebde4e58e72312bb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplateTurretActor::target",
+      "id": "712c76c468b84626bfbaa6cd63e0b38f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TemplateTurretActor::title",
+      "id": "2b06192a516f44d3b0d178711c312f6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::WorldSaveBattery::charge",
       "id": "b02d9b92e6994159a1d748c13286049c",
       "aliases": [],
@@ -3309,6 +3400,20 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::TemplateTurretActor::part",
+      "id": "86f5f699a5304fc5886d73c0d73854c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::TemplateTurretActor::root",
+      "id": "8e5c2b0d8a3e46d3aecce3927ccd466b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::TunableActor::logic",
       "id": "3e653827219845dcb11bc80f857c6cb8",
       "aliases": [],
@@ -3652,6 +3757,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::EditorMarkerChildActor",
+      "id": "14d77d294a124896ad27875dcd6e3dd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::EditorMarkerComponent",
       "id": "bdd75a6793cf4c2eaf30f9e39bcf870d",
       "aliases": [],
@@ -3890,6 +4002,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::LargePredictedActor",
+      "id": "bcc2758e75814c19824233008867d175",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::LateRootActor",
       "id": "f353125c5cf74d22bab99384aa286201",
       "aliases": [],
@@ -4060,6 +4179,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PlainLevelScript",
       "id": "3a9daa67484541368f2e173ece08e63e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PredictedActor",
+      "id": "4d83642a97fb47d7abb2f7e2b63b1af6",
       "aliases": [],
       "retired": false
     },
@@ -4536,6 +4662,41 @@
       "kind": "type",
       "name": "rocks::world_fixture::TaggedActor",
       "id": "07223a0a4910492693bfba07c16eb602",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TemplateBarrel",
+      "id": "88638296056d448b8bd57ca156657960",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TemplateBaseActor",
+      "id": "4ce42c1e30164f7d9cc7d4f3151d9919",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TemplateLampActor",
+      "id": "a8d68be1033b460cb18d72f6c01fc022",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TemplatePartComponent",
+      "id": "4e7db2fc307d404c9c590b7408c0fd0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TemplateTurretActor",
+      "id": "6ef6bd04ff1740a98b784ba693a25c56",
       "aliases": [],
       "retired": false
     },

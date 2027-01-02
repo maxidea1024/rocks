@@ -95,6 +95,34 @@ usize TransactionHistory::RebindRevived(TransactionTarget& target) noexcept {
     return dropped;
 }
 
+Result<void> TransactionHistory::AddDroppedObjects(ObjectRemapTable& table) const noexcept {
+    // 뺀 객체를 owner로 둔 항목이 또 빠질 수 있어 더 늘지 않을 때까지 본다.
+    Array<ObjectHandle> dropped(allocator_);
+    for (;;) {
+        dropped.Clear();
+        for (const UniquePtr<Transaction>& transaction : transactions_) {
+            for (const TransactionStepLink& step : transaction->steps_) {
+                if (!step->IsStructural()) {
+                    continue;
+                }
+
+                if (auto collected = step->structural->CollectDropped(table, dropped); !collected) {
+                    return collected;
+                }
+            }
+        }
+
+        auto added = table.AddEnded(dropped.View());
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (added.Value() == 0) {
+            return Result<void>::Success();
+        }
+    }
+}
+
 Result<ObjectRemapOutcome>
 TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
     if (!replacing_) {
@@ -110,8 +138,8 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
 
         // 표를 만들지 못하면 옛 객체를 가리키는 기록을 남길 수 없다 — 구간 끝에 비운다.
         Log::Warning(LogEditorBackend,
-                     "The undo history could not be remapped after the Sparks reload ({Error}); "
-                     "it was reset",
+                     "The undo history could not follow the replaced objects ({Error}); it was "
+                     "reset",
                      ErrorCodeName(built.Error()));
         RequestReset();
         replaceChanged_ = true;
@@ -125,6 +153,17 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
 
     // 이미 비우기가 예약됐으면(앞 Remap의 reset 포함) 걷지 않는다 — 구간 끝에 모두 비운다.
     if (resetRequested_) {
+        outcome.reset = true;
+        return Result<ObjectRemapOutcome>::Success(outcome);
+    }
+
+    if (auto widened = AddDroppedObjects(table); !widened) {
+        Log::Warning(LogEditorBackend,
+                     "The undo history could not follow the replaced objects ({Error}); it was "
+                     "reset",
+                     ErrorCodeName(widened.Error()));
+        RequestReset();
+        replaceChanged_ = true;
         outcome.reset = true;
         return Result<ObjectRemapOutcome>::Success(outcome);
     }
@@ -209,6 +248,7 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
 
             step->remapPass = remapPass_;
             if (step->IsStructural()) {
+                const usize entries = step->structural->BoxCount();
                 auto remapped = step->structural->RemapObjects(table);
                 if (!remapped) {
                     if (remapped.Error() == ErrorCode::Destroyed) {
@@ -218,6 +258,8 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
                     }
                 } else {
                     structuralChanged = structuralChanged || remapped.Value();
+                    const usize kept = step->structural->BoxCount();
+                    outcome.droppedEntries += entries > kept ? entries - kept : 0;
                 }
 
                 continue;
@@ -245,8 +287,8 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
     if (failure != ErrorCode::None) {
         // 일부만 바뀐 기록을 남기지 않는다 — 구간 끝에 비운다.
         Log::Warning(LogEditorBackend,
-                     "The undo history could not be remapped after the Sparks reload ({Error}); "
-                     "it was reset",
+                     "The undo history could not follow the replaced objects ({Error}); it was "
+                     "reset",
                      ErrorCodeName(failure));
         RequestReset();
         replaceChanged_ = true;
@@ -255,10 +297,10 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
     }
 
     if (endedSteps > 0) {
-        // 한 단계만 빼면 뒤 Transaction이 그 결과에 기대므로 일부만 남기지 않는다.
+        // 항목만 뺄 수 없는 단계다(Level이 끝남 등).
         Log::Info(LogEditorBackend,
-                  "The Sparks reload ended object(s) that {Count} undo step(s) restore or "
-                  "reattach; the undo history was reset",
+                  "{Count} undo step(s) depend on object(s) that no longer exist; the undo history "
+                  "was reset",
                   endedSteps);
         RequestReset();
         replaceChanged_ = true;
@@ -276,11 +318,18 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
         replaceChanged_ = true;
     }
 
+    if (outcome.droppedEntries > 0) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} recorded change(s) of replaced or removed objects can no longer be "
+                     "undone; they were dropped from the undo history",
+                     outcome.droppedEntries);
+    }
+
     if (outcome.droppedFields + outcome.droppedTargets + outcome.clearedReferences +
             outcome.droppedTransactions >
         0) {
         Log::Info(LogEditorBackend,
-                  "The Sparks reload dropped {Fields} recorded field value(s) and {Targets} "
+                  "The object replacement dropped {Fields} recorded field value(s) and {Targets} "
                   "recorded object(s) and cleared {References} reference(s) to ended objects; "
                   "{Transactions} undo step(s) became empty and were removed",
                   outcome.droppedFields, outcome.droppedTargets, outcome.clearedReferences,

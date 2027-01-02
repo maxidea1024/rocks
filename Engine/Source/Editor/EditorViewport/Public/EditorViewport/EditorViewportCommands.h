@@ -319,10 +319,81 @@ inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommand
      EditorViewportGizmoSpace::Parent},
 };
 
+// 스냅 명령 줄이다(42.11절 3). 글과 기본 단축키는 UE와 같다.
+struct EditorViewportSnapCommand {
+    Guid id;
+    TextLiteral label;
+    TextLiteral description;
+    ui::KeyChord chord;
+};
+
+inline constexpr EditorViewportSnapCommand EditorViewportSnapCommands[] = {
+    {EditorViewportLocationGridSnapCommand,
+     Loc("EditorViewport.Commands.LocationGridSnap", "Grid Snap"),
+     Loc("EditorViewport.Commands.LocationGridSnapToolTip",
+         "Toggle whether objects snap to a grid when you move them.\nUse the submenu to choose the "
+         "grid size."),
+     ui::KeyChord{}},
+    {EditorViewportRotationGridSnapCommand,
+     Loc("EditorViewport.Commands.RotationGridSnap", "Rotation Snap"),
+     Loc("EditorViewport.Commands.RotationGridSnapToolTip",
+         "Toggle whether objects snap to preset angles when you rotate them.\nUse the submenu to "
+         "choose the angle increment."),
+     ui::KeyChord{}},
+    {EditorViewportScaleGridSnapCommand, Loc("EditorViewport.Commands.ScaleGridSnap", "Scale Snap"),
+     Loc("EditorViewport.Commands.ScaleGridSnapToolTip",
+         "Toggle whether objects resize by a preset ratio when you scale them.\nUse the submenu to "
+         "choose the scaling increment."),
+     ui::KeyChord{}},
+    {EditorViewportCurrentSnapToggleCommand,
+     Loc("EditorViewport.Commands.ToggleCurrentTRSSnap", "Toggle Current TRS Snap"),
+     Loc("EditorViewport.Commands.ToggleCurrentTRSSnapToolTip",
+         "Temporarily enables or disables snapping for the current transform mode while held; "
+         "quick-press to toggle permanently."),
+     ui::KeyChord{.key = input::Key::X}},
+    {EditorViewportSurfaceSnappingCommand,
+     Loc("EditorViewport.Commands.SurfaceSnapping", "Surface Snapping"),
+     Loc("EditorViewport.Commands.SurfaceSnappingToolTip",
+         "Toggle whether objects snap to surfaces when you drag them.\nUse the submenu to set up "
+         "the snapping behavior."),
+     ui::KeyChord{.key = input::Key::Z}},
+    {EditorViewportRotateToSurfaceNormalCommand,
+     Loc("EditorViewport.Commands.RotateToSurfaceNormal", "Rotate to Surface Normal"),
+     Loc("EditorViewport.Commands.RotateToSurfaceNormalToolTip",
+         "If enabled, actors rotation will match that of their snapping surface"),
+     ui::KeyChord{}},
+    {EditorViewportDecrementLocationGridCommand,
+     Loc("EditorViewport.Commands.DecrementPositionGridSize", "Grid Size (Position): Decrement"),
+     Loc("EditorViewport.Commands.DecrementPositionGridSizeToolTip",
+         "Decreases the position grid size setting by one"),
+     ui::KeyChord{.key = input::Key::LeftBracket}},
+    {EditorViewportIncrementLocationGridCommand,
+     Loc("EditorViewport.Commands.IncrementPositionGridSize", "Grid Size (Position): Increment"),
+     Loc("EditorViewport.Commands.IncrementPositionGridSizeToolTip",
+         "Increases the position grid size setting by one"),
+     ui::KeyChord{.key = input::Key::RightBracket}},
+    {EditorViewportDecrementRotationGridCommand,
+     Loc("EditorViewport.Commands.DecrementRotationGridSize", "Grid Size (Rotation): Decrement"),
+     Loc("EditorViewport.Commands.DecrementRotationGridSizeToolTip",
+         "Decreases the rotation grid size setting by one"),
+     ui::KeyChord{.key = input::Key::LeftBracket, .shift = true}},
+    {EditorViewportIncrementRotationGridCommand,
+     Loc("EditorViewport.Commands.IncrementRotationGridSize", "Grid Size (Rotation): Increment"),
+     Loc("EditorViewport.Commands.IncrementRotationGridSizeToolTip",
+         "Increases the rotation grid size setting by one"),
+     ui::KeyChord{.key = input::Key::RightBracket, .shift = true}},
+    {EditorViewportActorSnappingCommand,
+     Loc("EditorViewport.Commands.EnableActorSnap", "Actor Snapping"),
+     Loc("EditorViewport.Commands.EnableActorSnapToolTip",
+         "If enabled, actors will snap to the location of other actors when they are within "
+         "distance"),
+     ui::KeyChord{.key = input::Key::K, .shift = true, .control = true}},
+};
+
 // 명령 수다(보기 종류 일곱 + 보기 모드 아홉 + Realtime + Frame Selected + Grid + 표시 항목 되돌리기
 // + 볼륨 표본 + 노출 + gizmo 모드 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기
-// 바닥·배경·후처리와 앞뒤 프로필).
-inline constexpr uint32 EditorViewportCommandCount = 39;
+// 바닥·배경·후처리와 앞뒤 프로필 + 스냅 열하나).
+inline constexpr uint32 EditorViewportCommandCount = 50;
 
 // set에 위의 명령을 모두 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.

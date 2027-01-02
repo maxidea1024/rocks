@@ -314,13 +314,12 @@ Background RB(Dropdown, 0, DropdownOutline, 1) (square); font Regular 9; default
 | ContentArea / TabWell | Color(Panel) / Color(Background) | Color(Background) / Color(Background) |
 | TabPadding | (4,3,10,4) | (4,4,10,4) |
 | OverlapWidth | -2 (gap) | -2 |
-| 탭 위 틈(Rocks `topGap`) | UE 0, Rocks 2 | — |
 | Fg normal/active/foreground/hovered | Foreground / FgHover / Foreground / FgHover | Foreground / White / White / White |
 | Flash color | SelectionColor | SelectionColor |
 | Close button | SVG "Starship/Common/close-small" 16, Foreground / hovered FgHover | same |
-| IconBorderPadding | — | 4 |
+| IconBorderPadding | 1 (FDockTabStyle 기본값) | 4 |
 
-Others: `Docking.Border` RB(Panel,4) (1853); `Docking.Tab.InactiveTabSeparator` Color(Hover) (1927); `Docking.Tab.ActiveTabIndicatorColor` Primary (1929); sidebar border RB(Transparent,5,Hover,1) (2000-2004); StatusBar height 32, bg Color(Panel) (1973-1977). `DockColor_*` FColor(45/54/62) declared 1872-1874 but unused in the shown code.
+Others: `Docking.Border` RB(Panel,4) (1853); `Docking.Tab.InactiveTabSeparator` Color(Hover) (1927 — 쓰이지 않는다. `SDockingTabWell::Construct`가 `SeparatorBrush = nullptr`로 끈다); `Docking.Tab.ActiveTabIndicatorColor` Primary (1929); sidebar border RB(Transparent,5,Hover,1) (2000-2004); StatusBar height 32, bg Color(Panel) (1973-1977). `DockColor_*` FColor(45/54/62) declared 1872-1874 but unused in the shown code.
 
 ### 4.14 Hyperlink (SCS:527-539)
 

@@ -710,6 +710,151 @@ TEST(WorldScriptStage_ScriptStartedFollowsTheStarts) {
     REQUIRE(world.Shutdown());
 }
 
+// 바로잡기(C)와 보간(V)은 수신(T) 바로 뒤, 입력(I) 앞이고 프레임에 한 번이다. pause 중에도 돈다.
+// 스텝의 끝(Z)은 고정 스텝마다 물리(X) 뒤이고 그 스텝의 번호를 받는다. 실패해도 뒤 자리는 돈다.
+TEST(WorldScriptStage_PredictionStagesSurroundTheSteps) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    control = {};
+    control.fixture = &fixture;
+    REQUIRE(world.Initialize());
+    REQUIRE(RegisterScriptStages(world));
+    struct Seen {
+        char mark;
+        TickContext context{};
+        ErrorCode failure = ErrorCode::None;
+        uint64 lastStep = 0;
+    } receive{'T'}, reconcile{'C'}, interpolate{'V'}, begin{'N'}, end{'Z'};
+    const auto record = [](World&, const TickContext& context, void* user) noexcept {
+        auto& seen = *static_cast<Seen*>(user);
+        seen.lastStep = seen.context.fixedStepIndex;
+        seen.context = context;
+        const bool fails = seen.failure != ErrorCode::None;
+        Record(seen.mark, fails ? 'x' : Mark(context));
+        return fails ? Result<void>::Failure(seen.failure) : Result<void>::Success();
+    };
+    REQUIRE(world.SetEngineStage(EngineStage::NetReceive, record, &receive));
+    REQUIRE(world.SetEngineStage(EngineStage::NetReconcile, record, &reconcile));
+    REQUIRE(world.SetEngineStage(EngineStage::NetInterpolate, record, &interpolate));
+    REQUIRE(world.SetEngineStage(EngineStage::NetStepBegin, record, &begin));
+    REQUIRE(world.SetEngineStage(EngineStage::NetStepEnd, record, &end));
+
+    // BeginPlay 전에도 돈다.
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("T!C!V!I!N!X!Z!P!R!E!"));
+    CHECK(reconcile.context.phase == TickPhase::PrePhysics);
+    CHECK(interpolate.context.phase == TickPhase::PrePhysics);
+    CHECK(end.context.phase == TickPhase::Physics);
+    CHECK(end.context.deltaSeconds == Frame);
+
+    REQUIRE(world.BeginPlay());
+    ResetLog();
+    REQUIRE(world.Tick(3.0 * Frame));
+    CHECK(LogIs("T!C!V!I!N!X!Z!N!X!Z!N!X!Z!P!R!E!"));
+    CHECK(end.context.fixedStepIndex == 3 && end.lastStep == 2);
+    CHECK(end.context.fixedStepCount == 3);
+    CHECK(begin.context.fixedStepIndex == end.context.fixedStepIndex);
+    CHECK(reconcile.context.fixedStepCount == 0);
+
+    ResetLog();
+    REQUIRE(world.Tick(Frame * 0.25));
+    CHECK(LogIs("T!C!V!I!P!R!E!"));
+
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("TpCpVpIpPpRpEp"));
+    world.SetPaused(false);
+
+    // 먼저 난 실패가 결과다.
+    receive.failure = ErrorCode::NotReady;
+    reconcile.failure = ErrorCode::Cancelled;
+    ResetLog();
+    CHECK(world.Tick(Frame).Error() == ErrorCode::NotReady);
+    CHECK(LogIs("TxCxV!I!N!X!Z!P!R!E!"));
+    receive.failure = ErrorCode::None;
+    ResetLog();
+    CHECK(world.Tick(Frame).Error() == ErrorCode::Cancelled);
+    CHECK(LogIs("T!CxV!I!N!X!Z!P!R!E!"));
+    reconcile.failure = ErrorCode::None;
+    end.failure = ErrorCode::Busy;
+    ResetLog();
+    CHECK(world.Tick(Frame * 2.0).Error() == ErrorCode::Busy);
+    CHECK(LogIs("T!C!V!I!N!X!ZxN!X!ZxP!R!E!"));
+
+    String text(fixture.allocator);
+    REQUIRE(world.DumpTickGraph(text));
+    CHECK(Has(text, "[engine stage NetReconcile after network receive registered]"));
+    CHECK(Has(text, "[engine stage NetInterpolate after network reconcile registered]"));
+    CHECK(Has(text, "[engine stage NetStepEnd last in each fixed step registered]"));
+    REQUIRE(world.Shutdown());
+}
+
+// 예측하는 객체의 스텝(M)은 고정 스텝마다 스크립트 재개(F) 뒤, 모든 Fixed hook 앞이다. 화면
+// 자리(W)는 물리 결과(P) 뒤, 뼈대 물리의 끝(K) 앞에 프레임마다 한 번이고 pause 중에도 돈다.
+TEST(WorldScriptStage_SteppedObjectsMoveBeforeTheFixedHooks) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    control = {};
+    control.fixture = &fixture;
+    REQUIRE(world.Initialize());
+    REQUIRE(RegisterScriptStages(world));
+    struct Seen {
+        char mark;
+        TickContext context{};
+        ErrorCode failure = ErrorCode::None;
+    } resume{'F'}, simulate{'M'}, view{'W'}, finalize{'K'}, end{'Z'};
+    const auto record = [](World&, const TickContext& context, void* user) noexcept {
+        auto& seen = *static_cast<Seen*>(user);
+        seen.context = context;
+        const bool fails = seen.failure != ErrorCode::None;
+        Record(seen.mark, fails ? 'x' : Mark(context));
+        return fails ? Result<void>::Failure(seen.failure) : Result<void>::Success();
+    };
+    world.ClearEngineStage(EngineStage::ScriptFixedResume);
+    REQUIRE(world.SetEngineStage(EngineStage::ScriptFixedResume, record, &resume));
+    REQUIRE(world.SetEngineStage(EngineStage::StepSimulate, record, &simulate));
+    REQUIRE(world.SetEngineStage(EngineStage::StepView, record, &view));
+    REQUIRE(world.SetEngineStage(EngineStage::SkeletalPhysicsFinalize, record, &finalize));
+    REQUIRE(world.SetEngineStage(EngineStage::NetStepEnd, record, &end));
+    REQUIRE(world.BeginPlay());
+    CHECK(!fixture.Spawn('A', TickPhase::PrePhysics, true).IsNull());
+    REQUIRE(world.Tick(Frame));
+
+    ResetLog();
+    REQUIRE(world.Tick(2.0 * Frame));
+    CHECK(LogIs("I!AuF!M!AfZ!F!M!AfZ!P!W!K!R!AlE!"));
+    CHECK((simulate.context.phase == TickPhase::Physics && simulate.context.fixedStepIndex == 2));
+    CHECK((simulate.context.fixedStepCount == 2 && simulate.context.deltaSeconds == Frame));
+    CHECK((view.context.phase == TickPhase::Physics && view.context.fixedStepCount == 0));
+
+    ResetLog();
+    REQUIRE(world.Tick(Frame * 0.25));
+    CHECK(LogIs("I!AuP!W!K!R!AlE!"));
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("IpPpWpKpRpEp"));
+    world.SetPaused(false);
+
+    simulate.failure = ErrorCode::Cancelled;
+    view.failure = ErrorCode::Busy;
+    ResetLog();
+    CHECK(world.Tick(Frame).Error() == ErrorCode::Cancelled);
+    CHECK(LogIs("I!AuF!MxAfZ!P!WxK!R!AlE!"));
+
+    String text(fixture.allocator);
+    REQUIRE(world.DumpTickGraph(text));
+    CHECK(Has(text, "[engine stage StepSimulate before the fixed hooks of each step registered]"));
+    CHECK(Has(text, "[engine stage StepView after physics results registered]"));
+    CHECK(StringView(EngineStageName(EngineStage::StepSimulate)) == StringView("StepSimulate"));
+    CHECK(StringView(EngineStageName(EngineStage::StepView)) == StringView("StepView"));
+    REQUIRE(world.Shutdown());
+}
+
 // pause 중 입력·재개·프레임 끝은 paused 문맥으로 돌고 고정 재개는 없다. 단일 스텝 프레임은 pause가
 // 아닌 것으로 한 번 돈다. 돌지 않은 자리의 진단 시간은 0이다. BeginPlay 전(Initialized) 프레임에도
 // 네 자리를 부른다.

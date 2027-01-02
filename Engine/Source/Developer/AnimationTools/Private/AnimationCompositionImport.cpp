@@ -1,8 +1,10 @@
 #include <AnimationTools/AnimationCompositionImport.h>
+#include <AnimationTools/ChildAnimationComposition.h>
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/ClipSource.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
+#include <Animation/Composition/AnimationCompositionSubstitution.generated.h>
 #include <Animation/Skeleton.generated.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
@@ -31,6 +33,9 @@ constexpr uint64 TimeStretchCurvePosition = 3;
 // 이름이 잘못된 syncGroup과 syncSlot의 InvalidSetting detail이다.
 constexpr uint64 SyncGroupPosition = 4;
 constexpr uint64 SyncSlotPosition = 5;
+// 파생 컴포지션의 TypeMismatch detail이다(대신 쓸 클립은 TargetPosition + 바꾸기 번호).
+constexpr uint64 ParentPosition = 1;
+constexpr uint64 TargetPosition = 2;
 
 // 명세에서 만든 값이다(출력에 쓰기 전).
 struct CompositionValues {
@@ -253,6 +258,19 @@ Result<void> WriteComposition(ObjectRegistry& registry, const ObjectAccessContex
         return set;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 전에는 파생이었을 수 있다.
+    if (auto set = registry.SetReference(access, output, composition.parent, ObjectHandle{});
+        !set) {
+        return set;
+    }
+
+    if (auto cleared = registry.ClearElements(access, output, composition.substitutions);
+        !cleared) {
+        return cleared;
+    }
+#endif
+
     composition.slotTracks = Move(values.tracks);
     composition.sections = Move(values.sections);
     composition.curves = Move(values.curves);
@@ -282,20 +300,22 @@ Result<void> WriteComposition(ObjectRegistry& registry, const ObjectAccessContex
 Result<void> WarnIssue(AssetImportContext& context, ObjectHandle output,
                        AnimationCompositionDiagnostic* issue) noexcept {
     ObjectRegistry& registry = context.Registry();
-    auto borrowed = registry.Resolve<AnimationComposition>(context.Access(), output);
-    if (!borrowed) {
-        return context.Fail(AssetDiagnosticCode::None, borrowed.Error(), 0);
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        return context.Fail(AssetDiagnosticCode::None, value.Error(), 0);
-    }
-
+    const ObjectAccessContext& access = context.Access();
+    Array<AnimationCompositionDiagnostic> issues(registry.ObjectAllocator());
     AnimationCompositionDiagnostic found;
-    auto valid = ValidateAnimationComposition(registry, context.Access(), *value.Value(), &found);
-    if (valid) {
+    const auto valid = ReadMergedAnimationComposition(
+        registry, access, output,
+        AnimationCompositionReader::CreateLambda([&](const AnimationComposition& merged) noexcept {
+            return ValidateAnimationComposition(registry, access, merged, &found);
+        }),
+        &issues);
+    if (valid && issues.IsEmpty()) {
         return Result<void>::Success();
+    }
+
+    // 부모와 합치면서 찾은 문제가 먼저다. 합친 내용의 위반은 거기서 비롯됐을 수 있다.
+    if (!issues.IsEmpty() && (valid || valid.Error() != ErrorCode::OutOfMemory)) {
+        found = issues[0];
     }
 
     if (found.code == AssetDiagnosticCode::None) {
@@ -316,6 +336,113 @@ Result<void> WarnIssue(AssetImportContext& context, ObjectHandle output,
         found.related == AnimationCompositionNoIndex ? 0 : found.related,
         ClipIssueName(found.clipIssue));
     return context.Warn(AssetDiagnosticCode::AnimationCompositionNotPlayable, detail);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// 출력이 지금 파생 컴포지션인지 본다.
+Result<bool> IsChild(AssetImportContext& context, ObjectHandle output) noexcept {
+    auto borrowed = context.Registry().Resolve<AnimationComposition>(context.Access(), output);
+    if (!borrowed) {
+        (void)context.Fail(AssetDiagnosticCode::None, borrowed.Error(), 0);
+        return Result<bool>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        (void)context.Fail(AssetDiagnosticCode::None, value.Error(), 0);
+        return Result<bool>::Failure(value.Error());
+    }
+
+    return Result<bool>::Success(IsChildAnimationComposition(*value.Value()));
+}
+
+// 부모와 바꿀 클립을 출력에 쓴다. targets는 바꾸기마다의 클립이다.
+Result<void> WriteLink(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle output, const AnimationCompositionImportSpec& spec,
+                       ObjectHandle skeleton, ObjectHandle parent,
+                       Span<const ObjectHandle> targets) noexcept {
+    auto borrowed = registry.ResolveForWrite<AnimationComposition>(access, output);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    AnimationComposition& composition = *value.Value();
+    auto& items = composition.substitutions;
+    auto done = registry.SetReference(access, output, composition.skeleton, skeleton);
+    done = done ? registry.SetReference(access, output, composition.parent, parent) : Move(done);
+    done = done ? registry.ClearElements(access, output, items) : Move(done);
+    for (usize index = 0; done && index < targets.Size(); ++index) {
+        const auto added = registry.AddElement(access, output, items);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        AnimationCompositionSubstitution& item = items[added.Value()];
+        done = item.source.TryAssign(spec.substitutions[index].source, StringView());
+        done = done ? registry.SetElementReference(access, output, items, added.Value(),
+                                                   item.target, targets[index])
+                    : Move(done);
+    }
+
+    return done;
+}
+#endif
+
+// 파생 컴포지션을 만든다. 부모에서 오는 필드는 모두 비운다.
+Result<void> ImportChild(AssetImportContext& context, ObjectHandle output,
+                         const AnimationCompositionImportSpec& spec,
+                         AnimationCompositionDiagnostic* issue) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    ObjectRegistry& registry = context.Registry();
+    const ObjectAccessContext& access = context.Access();
+    auto skeleton = OpenTyped(context, spec.skeleton, TypeIdOf<Skeleton>(), SkeletonPosition);
+    if (!skeleton) {
+        return Result<void>::Failure(skeleton.Error());
+    }
+
+    auto parent = OpenTyped(context, spec.parent, TypeIdOf<AnimationComposition>(), ParentPosition);
+    if (!parent) {
+        return Result<void>::Failure(parent.Error());
+    }
+
+    if (parent.Value() == output) {
+        return Invalid(context, 0);
+    }
+
+    Array<ObjectHandle> targets(registry.ObjectAllocator());
+    for (usize index = 0; index < spec.substitutions.Size(); ++index) {
+        const CompositionImportSubstitution& item = spec.substitutions[index];
+        if (item.source.IsNull() || item.target.IsNull()) {
+            return Invalid(context, index);
+        }
+
+        auto target =
+            OpenTyped(context, item.target, TypeIdOf<AnimationClip>(), TargetPosition + index);
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        if (!targets.TryPushBack(target.Value())) {
+            return OutOfMemory(context);
+        }
+    }
+
+    auto written =
+        WriteLink(registry, access, output, spec, skeleton.Value(), parent.Value(), targets.View());
+    written = written ? ClearMergedAnimationComposition(registry, access, output) : Move(written);
+    return written ? WarnIssue(context, output, issue)
+                   : context.Fail(AssetDiagnosticCode::None, written.Error(), 0);
+#else
+    (void)output;
+    (void)spec;
+    (void)issue;
+    return context.Fail(AssetDiagnosticCode::None, ErrorCode::Unsupported, 0);
+#endif
 }
 
 } // namespace animation_composition_import
@@ -344,8 +471,14 @@ Result<void> ImportAnimationComposition(AssetImportContext& context, ObjectHandl
         return context.Fail(AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch, 0);
     }
 
-    if (spec.skeleton.IsNull() || spec.tracks.IsEmpty() || spec.sections.IsEmpty()) {
+    const bool isChild = !spec.parent.IsNull();
+    if (spec.skeleton.IsNull() ||
+        (!isChild && (spec.tracks.IsEmpty() || spec.sections.IsEmpty()))) {
         return Invalid(context, 0);
+    }
+
+    if (isChild) {
+        return ImportChild(context, output, spec, issue);
     }
 
     // 1. 명세 값과 참조를 모두 만든 뒤에 출력을 바꾼다.
@@ -374,14 +507,27 @@ Result<void> ImportAnimationComposition(AssetImportContext& context, ObjectHandl
         return Result<void>::Failure(keep.Error());
     }
 
-    if (!keep.Value()) {
+    bool keepsSettings = keep.Value();
+#if ROCKS_WITH_EDITOR_DATA
+    // 파생이던 출력의 이벤트와 재생 설정은 비어 있다. 지킬 것이 없다.
+    if (keepsSettings) {
+        const auto wasChild = IsChild(context, output);
+        if (!wasChild) {
+            return Result<void>::Failure(wasChild.Error());
+        }
+
+        keepsSettings = !wasChild.Value();
+    }
+#endif
+
+    if (!keepsSettings) {
         if (auto built = BuildSettings(context, *names, spec, values); !built) {
             return built;
         }
     }
 
     // 2. 출력.
-    if (auto written = WriteComposition(registry, access, output, spec, keep.Value(), values);
+    if (auto written = WriteComposition(registry, access, output, spec, keepsSettings, values);
         !written) {
         return context.Fail(AssetDiagnosticCode::None, written.Error(), 0);
     }

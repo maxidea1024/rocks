@@ -2,6 +2,9 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <Plume/PlumeCollectionRead.h>
+#include <Plume/PlumeCollectionSource.h>
 #include <Plume/PlumeEngineFrame.h>
 
 namespace rocks {
@@ -25,6 +28,11 @@ inline constexpr uint8 PlumeUserWarned = 1;
 //   버퍼(열이 모자람)는 Fatal이다.
 // - previousFrame: 이전 프레임 엔진 값(보간 생성 스크립트의 previous Engine 근원 — 08.18.4절).
 //   그런 원소가 있는 계획을 채우는데 없으면 Fatal이다(보간 이미터를 돌리는 쪽이 늘 준다).
+// - collections·collectionReads: 인스턴스에 묶인 컬렉션 저장소마다 읽을 byte(형식 컬렉션 표 차례)와
+//   형식 컬렉션 매개변수 표 차례의 읽기 풀이다(Docs/Design/Plume/12-GameplayIntegration/
+//   12.12-Pu11a2CollectionRuntime.ko.md 12.12.6절). Collection 근원 원소를 채우는데 풀이가 그
+//   번호보다 짧으면 Fatal이다(묶지 않은 인스턴스를 돌린 호출 결함).
+// - tileOrigin: 인스턴스 LWC tile 원점(cm)이다. Position 꼴 컬렉션 값에서 뺀다.
 // 수명: 채우기 호출 동안만 유효하면 된다.
 struct PlumeScriptInputSources {
     const PlumeEngineFrame* frame = nullptr;
@@ -34,6 +42,9 @@ struct PlumeScriptInputSources {
     Span<uint8> userWarnings;
     const ParticleBuffer* instances = nullptr;
     int32 instanceRow = 0;
+    Span<const PlumeCollectionSource> collections;
+    Span<const PlumeCollectionRead> collectionReads;
+    Vec3d tileOrigin;
 };
 
 } // namespace rocks

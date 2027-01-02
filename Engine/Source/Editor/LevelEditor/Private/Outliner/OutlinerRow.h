@@ -17,8 +17,9 @@ namespace rocks::editor {
 class OutlinerView;
 class OutlinerVisibilityCell;
 
-// 행 높이다(UE SSceneOutliner 행 — 트리 SetRowHeight와 행 ComputeDesiredSize가 같이 쓴다).
-inline constexpr float OutlinerRowHeight = 22.0f;
+// 행 높이다(UE FSceneOutlinerDefaultTreeItemMetrics::RowHeight — 트리 SetRowHeight와 행
+// ComputeDesiredSize가 같이 쓴다).
+inline constexpr float OutlinerRowHeight = 20.0f;
 
 // Outliner 트리 행이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·세부 11 — 견본
 // OutlinerRow 이전, UE SSceneOutlinerTreeRow). 칸은 열 머리의 열 배치(HeaderRow::ColumnLayout)를
@@ -58,7 +59,6 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
     Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
     void ApplyStyles(const ui::UiHostServices& host) noexcept override;
     void OnMouseEnter(uint32 user) noexcept override;

@@ -114,3 +114,4 @@
 - 개정 114(2026-12-31): UE RenderTrace 플러그인의 `MaterialExpressionPhysicalMaterialOutput`을 옮긴다(8.7절 15번 — `Inputs`는 원소가 핀을 만드는 배열). 머티리얼 설정 `RenderTracePhysicalMaterialOutputs`는 노드의 사본이라 `Ignore`다(19.3절 2번). 시험 `UnrealExchange_RenderTraceMaterial*`.
 - 개정 115(2026-12-31): grass 종류의 `InstanceWorldPositionOffsetDisableDistance`를 `worldPositionOffsetDisableDistance`로 옮긴다(24.2절). 임포터의 버전 2.
 - 개정 116(2027-01-01): 머티리얼의 `FontSample`·`FontSampleParameter`를 옮긴다(MaterialSystem 6.15). 글꼴 에셋 자체의 교환은 남은 일이라 UX16a·UX16b로 단계 표에 적었다. 그 전에는 글꼴 참조가 늘 경고가 된다(노드는 `UnsupportedSetting`, 인스턴스 override는 `MissingUnrealDependency`). 시험 `UnrealExchange_MaterialGraphFonts`.
+- 개정 117(2027-01-02): 파생 AnimMontage(Child Montage)를 파생 컴포지션으로 옮긴다(새 21.9절, ACM11d4). `ParentAsset`이 가리키는 부모만 임포트 순서와 누락 판정에 넣는다(9.3절). UE가 부모에서 복사하지 않는 설정 여섯은 부모와 다르면 경고한다. UE 플러그인의 형식은 그대로다.

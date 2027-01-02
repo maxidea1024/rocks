@@ -14,6 +14,7 @@
 - [14.8.9 IG3 조립 메시 추출](14.8.9-AssemblyMeshes.ko.md)
 - [14.8.10 IG3 높이 그림으로 미는 메시 추출](14.8.10-DisplacedMeshes.ko.md)
 - [14.8.11 IG3 저장한 자료로 만드는 인스턴스](14.8.11-SavedInstances.ko.md)
+- [14.8.12 IG3 인스턴스의 "구운 가림" 표지](14.8.12-BakedOccluderMarks.ko.md)
 - [14.9 IG4 세부](14.9-IG4Details.ko.md)
 - [14.9.3 IG4 문맥 값·입력 공급](14.9.3-IG4ContextValues.ko.md)
 - [14.9.4 IG4 텍스처·표면 데이터·시험](14.9.4-IG4Surfaces.ko.md)

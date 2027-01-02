@@ -566,6 +566,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelFill.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelMeasure.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelSource.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelSurroundings.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelThin.h",
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWorkMesh.h",
         "Engine/Source/Runtime/NetGame/Private/NetComponentWriter.h",

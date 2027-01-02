@@ -1,5 +1,6 @@
 #pragma once
 
+#include <NetReplication/NetServerReplication.h>
 #include <Object/ClassRef.h>
 #include <Object/ObjectRegistry.h>
 
@@ -35,6 +36,23 @@ inline Result<void> CheckClassTarget(ObjectRegistry& registry, const ObjectAcces
     const auto checked = rocks::detail::CheckClassReferenceLease(
         registry.AcquireRegisteredType(access, type), base, nullptr);
     return checked ? Result<void>::Success() : Result<void>::Failure(checked.Error());
+}
+
+// connection이 아는 객체의 부분인지다. 모르는 것을 가리키게 두면 보이지 않는 객체를 알아낼 수 있다.
+inline bool KnowsReference(const NetServerReplication& replication, uint32 connection,
+                           const NetObjectReference& reference) noexcept {
+    switch (replication.RpcPeerOf(connection, reference.object).state) {
+    case NetRecordState::Creating:
+    case NetRecordState::Present:
+    case NetRecordState::Paused:
+    case NetRecordState::Binding: // 그 레벨을 이미 올렸다
+        return replication.HasPart(reference);
+    case NetRecordState::None:
+    case NetRecordState::Destroying:
+        break;
+    }
+
+    return false;
 }
 
 } // namespace rocks::net

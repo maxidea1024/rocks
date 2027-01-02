@@ -245,6 +245,30 @@ Result<void> ValidateInstanceSurface(const BakeScene& scene, const BakeInstanceS
     return Result<void>::Success();
 }
 
+// 표면을 빌리는 인스턴스가 빌려 준 쪽과 같은 표면을 쓸 수 있는지 본다.
+bool CanBorrowSurface(const BakeScene& scene, const BakeInstance& borrower) noexcept {
+    if (borrower.surfaceInstance >= scene.instances.Size()) {
+        return false;
+    }
+
+    const BakeInstance& lender = scene.instances[borrower.surfaceInstance];
+    if (lender.surfaceInstance != BakeOwnSurface || lender.allocation != BakeNoAllocation ||
+        borrower.allocation != BakeNoAllocation || lender.mesh != borrower.mesh ||
+        lender.lod != borrower.lod) {
+        return false;
+    }
+
+    const usize sections = scene.meshes[borrower.mesh].sections.Size();
+    for (usize section = 0; section < sections; ++section) {
+        if (scene.instanceMaterials[lender.firstMaterial + section] !=
+            scene.instanceMaterials[borrower.firstMaterial + section]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 표면 배열 둘을 검사한다. 조합·메시·인스턴스·할당 검사를 통과한 뒤에 부른다(번호를 믿는다).
 Result<void> ValidateSurfaces(const BakeScene& scene) noexcept {
     if (scene.materialSurfaces.Size() != scene.materialCombos.Size()) {
@@ -262,6 +286,14 @@ Result<void> ValidateSurfaces(const BakeScene& scene) noexcept {
     usize next = 0;
     for (usize instance = 0; instance < scene.instances.Size(); ++instance) {
         const BakeInstance& owner = scene.instances[instance];
+        if (owner.surfaceInstance != BakeOwnSurface) {
+            if (!CanBorrowSurface(scene, owner)) {
+                return Invalid();
+            }
+
+            continue;
+        }
+
         const usize sections = scene.meshes[owner.mesh].sections.Size();
         for (usize section = 0; section < sections; ++section) {
             const uint32 combo = scene.instanceMaterials[owner.firstMaterial + section];

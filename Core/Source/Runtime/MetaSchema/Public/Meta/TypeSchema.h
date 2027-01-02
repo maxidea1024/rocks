@@ -62,7 +62,10 @@ enum class TypeFlags : uint32 {
     // 클래스만: 이 클래스의 스크립트 파생은 뿌리 subobject가 없어도 기본 뿌리(DefaultSceneRootId)를
     // 받지 않는다(ROCKS_CLASS(NoDefaultRoot) — 상속된다, Docs/Design/ScriptRuntime/08-EI2f9.ko.md
     // f9-D2). 위치가 없는 Actor(LevelScript)용이다.
-    NoDefaultRoot = 512
+    NoDefaultRoot = 512,
+    // struct만: 클라이언트가 tick마다 보내는 입력이다(ROCKS_STRUCT(NetInput), Docs/Design/
+    // GameNetworking 9.19절). base에서 상속된다.
+    NetInput = 1024
 };
 
 // 저장 불가 클래스 비트(Transient·Deprecated — 리플렉션 B9h2)다.

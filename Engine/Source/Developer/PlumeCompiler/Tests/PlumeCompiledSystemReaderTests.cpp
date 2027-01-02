@@ -712,8 +712,17 @@ TEST(PlumeCompiler_CompiledReaderParameterChecks) {
         ReaderRejects(F::ParameterKindInstance, section, "a parameter source kind is not allowed"));
     CHECK(ReaderRejects(F::ParameterKindLive, section, "a parameter source kind is not allowed"));
     CHECK(ReaderRejects(F::ParameterTwice, section, "a parameter name appears twice in a script"));
-    CHECK(ReaderRejects(F::ParameterHalfType, section,
-                        "a parameter type cannot be a parameter column"));
+    // half 매개변수는 받고 float 열로 넓힌다(형식 16 — 12.12.10절 PUD548).
+    {
+        const Array<uint8> bytes = ReaderBuild(F::ParameterHalfType);
+        PlumeCompiledSystemData data;
+        PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        CHECK(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+        CHECK(data.systemUpdate.parameterLayout.FloatComponentCount() == 1);
+        CHECK(data.systemUpdate.parameterLayout.HalfComponentCount() == 0);
+        CHECK(logs.Count(LogLevel::Error, ReaderCorrupt) == 0);
+    }
     CHECK(ReaderRejects(F::ParameterObjectType, section,
                         "a parameter type cannot be a parameter column"));
     CHECK(ReaderRejects(F::ParameterEmitterRange, section,
@@ -1020,7 +1029,7 @@ TEST(PlumeCompiler_CompiledReaderCollections) {
     CHECK(ReaderRejects(F::CollectionParameterOrder, section,
                         "collection parameters are not in first use order"));
     CHECK(ReaderRejects(F::CollectionSourceRange, section,
-                        "a uniform source index is out of range (collection parameter)"));
+                        "a source index is out of range (collection parameter)"));
     CHECK(ReaderRejects(F::CollectionSourceName, section,
                         "a collection source name differs from its collection parameter"));
     CHECK(ReaderRejects(F::CollectionSourceType, section,

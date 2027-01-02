@@ -77,6 +77,8 @@ StringView CommandIssueName(CommandIssue issue) noexcept {
         return "PlacedPrefabAttachment";
     case CommandIssue::PlacedPrefabRoot:
         return "PlacedPrefabRoot";
+    case CommandIssue::ChildActor:
+        return "ChildActor";
     }
 
     return "Unknown";

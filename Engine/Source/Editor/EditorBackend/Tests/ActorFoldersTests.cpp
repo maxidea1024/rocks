@@ -12,7 +12,10 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Level.generated.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -232,6 +235,48 @@ TEST(ActorFolders_CreateNumbersAndUndo) {
     // 없는 부모는 거부하고 아무것도 바꾸지 않는다.
     CHECK(fixture.Create(Guid{1, 2}) == Guid{});
     CHECK(fixture.FolderCount() == 2);
+}
+
+// ChildActorComponent가 만든 자식은 저장하지 않아 폴더가 없다. 기록에 들면 자식을 다시 만든 뒤의
+// undo가 없어진 자식에 쓰려고 한다. 자식에 붙은 다른 Actor는 따라 옮긴다.
+TEST(ActorFolders_ChildActorsAreNotRecorded) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto& history = fixture.document->History();
+    const ObjectHandle actor = fixture.Spawn<Actor>();
+    const ObjectHandle guest = fixture.Spawn<Actor>();
+    auto mount = world.AddComponent<ChildActorComponent>(actor);
+    REQUIRE(mount);
+    REQUIRE(
+        world.With<ChildActorComponent>(mount.Value(), [&](ChildActorComponent& value) noexcept {
+            return value.AttachTo(fixture.RootOf(actor), AttachmentRules::KeepRelativeTransform());
+        }));
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+    const ObjectHandle child = world.ChildActorOf(mount.Value());
+    REQUIRE(!child.IsNull());
+    REQUIRE(world.With<SceneComponent>(fixture.RootOf(guest), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(fixture.RootOf(child), AttachmentRules::KeepRelativeTransform());
+    }));
+
+    const Guid folder = fixture.Create();
+    REQUIRE(folder != Guid{});
+    const ObjectHandle actors[] = {actor};
+    REQUIRE(fixture.MoveTo(folder, actors, {}).IsSuccess());
+    CHECK(fixture.FolderOf(actor) == folder && fixture.FolderOf(guest) == folder);
+    CHECK(fixture.FolderOf(child) == Guid{});
+
+    // 자식을 새로 만든 뒤에도 undo가 모두 되돌린다.
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.CreateChildActor();
+    }));
+    CHECK(!(world.ChildActorOf(mount.Value()) == child));
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().objects.failed == 0 && undone.Value().structuralFailed == 0);
+    CHECK(fixture.FolderOf(actor) == Guid{} && fixture.FolderOf(guest) == Guid{});
 }
 
 TEST(ActorFolders_CreateTakesTopmostSelection) {

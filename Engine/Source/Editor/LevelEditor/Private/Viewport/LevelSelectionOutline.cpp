@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/ActorComponents.h>
 #include <World/World.h>
 
 namespace rocks::editor {
@@ -183,21 +184,16 @@ bool LevelSelectionOutline::CollectDesired(Array<LevelSelectionMark>& out) noexc
     const bool componentsSelected = !selected_.Components().IsEmpty();
     for (const ObjectHandle actor : selected_.Actors()) {
         components_.Clear();
-        auto count = world_->GetComponents(actor, {});
-        if (!count) {
-            continue;
-        }
+        // 자식 Actor도 부모와 함께 표시한다(UE IsActorOrSelectionParentSelected).
+        if (auto listed = AppendShownComponents(*world_, actor, components_); !listed) {
+            if (listed.Error() != ErrorCode::OutOfMemory) {
+                continue;
+            }
 
-        if (auto resized = components_.TryResize(count.Value()); !resized) {
             Log::Warning(LogLevelEditor,
                          "The selection outline could not list components ({Error})",
-                         ErrorCodeName(resized.Error()));
+                         ErrorCodeName(listed.Error()));
             return false;
-        }
-
-        count = world_->GetComponents(actor, components_.View());
-        if (!count) {
-            continue;
         }
 
         for (const ObjectHandle component : components_) {

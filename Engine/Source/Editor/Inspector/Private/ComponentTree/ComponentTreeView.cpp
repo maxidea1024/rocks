@@ -6,6 +6,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -58,8 +59,7 @@ Result<void> ComponentTreeView::Initialize(ComponentTreeHost* host) noexcept {
     }
 
     tree_ = tree.Value();
-    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
-    tree_->SetRowPainting(ui::ListRowPainting::TextColor);
+    tree_->SetRowStyle(ui::DefaultAlternatingTableRowStyle());
     tree_->SetSelectionMode(ui::ListSelectionMode::Multi);
     tree_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
         [this](ui::SelectionCause cause) noexcept { OnTreeSelectionChanged(cause); }));

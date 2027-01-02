@@ -172,6 +172,12 @@ Result<void> SourceCollector::OpenLevel(const LevelTask& task, AssetDiagnostic* 
     }
 
     for (const ObjectHandle actor : actors) {
+        // 자식 Actor는 저장하지 않고 레벨을 열 때마다 컴포넌트가 다시 만든다. 묶으면 메시가 둘이
+        // 된다.
+        if (!world.ParentComponentOf(actor).IsNull()) {
+            continue;
+        }
+
         if (auto collected = CollectActor(actor, task); !collected) {
             return collected;
         }

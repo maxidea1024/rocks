@@ -30,7 +30,7 @@ bake_material::BakeSupplyInstance SupplyInstanceOf(const ExtractState& state,
     const MeshComponent& component = state.meshComponents[record.component];
     const MeshAsset& asset = state.meshes[component.mesh];
     bake_material::BakeSupplyInstance values;
-    values.localToWorld = InstanceWorld(component, record.subIndex);
+    values.localToWorld = InstanceWorld(component, record.element);
     if (auto inverse = values.localToWorld.TryInverse(); inverse) {
         values.worldToLocal = inverse.Value();
     } else {

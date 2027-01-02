@@ -76,6 +76,9 @@ struct EditorViewportGizmoState {
     // 줄인다). 끌지 않으면 0이다.
     Vec3d scaleDrag{};
     float dpiScale = 1.0f;
+    // 축 길이와 고리 반지름에 곱하는 비다(42.11절 1 gizmoScale — UE AxisSizeMultiplier). 굵기와
+    // 평면·가운데 손잡이는 그대로다.
+    float axisScale = 1.0f;
     // 그리지도 맞히지도 않을 부위다(EditorViewportGizmoPartBit의 합 — 대상이 쓰지 않는 부위).
     uint32 hiddenParts = 0;
 };
@@ -90,6 +93,9 @@ constexpr uint32 EditorViewportGizmoPartBit(EditorViewportGizmoPart part) noexce
 
 // UE GetSizeCoefficient()다(요소 단위 → 논리 픽셀 배율).
 inline constexpr double EditorViewportGizmoSizeCoefficient = 1.5;
+// axisScale의 범위다(UE Gizmo Scale 칸).
+inline constexpr float EditorViewportGizmoMinScale = 0.1f;
+inline constexpr float EditorViewportGizmoMaxScale = 10.0f;
 // 잡기 화면 거리 문턱(논리 픽셀 — UE FTransformGizmoStyle::PixelHitDistanceThreshold)이다.
 inline constexpr double EditorViewportGizmoHitThreshold = 15.0;
 

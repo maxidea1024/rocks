@@ -27,10 +27,12 @@ enum class LevelCheckPoint : uint8 {
 // AssetDiagnosticCode의 같은 이름 값으로 옮겨 낸다.
 enum class LevelDiagnosticCode : uint16 {
     // LD6 — 다른 Level·World 밖 객체를 Object 참조(강한·weak)로 가리킨다. 펼친 프리팹 소속
-    // 객체(ExpandedPrefab)의 강한 참조도 이 위반이다. 레벨 스크립트 소속 객체(레벨 스크립트와 그
-    // Outer 아래)의 SoftEntityId가 이 Level actors의 entity가 아닌 값을 가리키는 것도 이 위반이다
-    // (편집기 저장·쿠킹 — Docs/Design/LevelScript 11.8절. object는 그 노드, fieldPath는 값의 경로 —
-    // 텍스트로 쓸 수 없으면 맨 위 필드 뒤 "[...]". 같은 노드·같은 경로는 하나).
+    // 객체(ExpandedPrefab)의 강한 참조도 이 위반이다. ChildActorComponent가 만든 자식 Actor와 그
+    // 아래 객체는 저장하지 않고 다시 만들 때마다 ID가 바뀌므로 weak 참조도 이 위반이다. 레벨
+    // 스크립트 소속 객체(레벨 스크립트와 그 Outer 아래)의 SoftEntityId가 이 Level actors의 entity가
+    // 아닌 값을 가리키는 것도 이 위반이다 (편집기 저장·쿠킹 — Docs/Design/LevelScript 11.8절.
+    // object는 그 노드, fieldPath는 값의 경로 — 텍스트로 쓸 수 없으면 맨 위 필드 뒤 "[...]". 같은
+    // 노드·같은 경로는 하나).
     CrossLevelReference,
     // LD5 — levelScript 필드가 가리키지 않는 레벨 스크립트다(그 Actor마다 하나 — object는 그 Actor,
     // fieldPath는 "actors[i]". 필드가 null인데 하나여도 이 진단이다 —

@@ -12,6 +12,7 @@
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationCompositionSection.generated.h>
 #include <Animation/Composition/AnimationCompositionSegment.generated.h>
+#include <AnimationTools/ChildAnimationComposition.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -19,14 +20,13 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
-#include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ValueSame.h>
 
-// 에셋을 읽고 쓰는 곳이다. 문제와 이름과 번호를 찾는 것은 AnimationCompositionEditsQuery.cpp에
-// 있다.
+// 에셋을 읽고 쓰는 곳이다. 문제와 이름과 번호를 찾는 것은 AnimationCompositionEditsQuery.cpp에,
+// 파생 컴포지션의 편집은 AnimationCompositionEditsChild.cpp에 있다.
 namespace rocks::editor {
 
 namespace animation_composition_edits {
@@ -120,7 +120,8 @@ bool IsSameCurves(const AnimationCurveDraft& a, const AnimationCurveDraft& b) no
 AnimationCompositionEdits::AnimationCompositionEdits(Allocator& allocator) noexcept
     : allocator_(allocator), sources_(allocator), read_(allocator),
       rate_(animation_composition_edits::DefaultRate()), additiveTypes_(allocator),
-      frameRates_(allocator), problems_(allocator), numbers_(allocator), moved_(allocator) {
+      frameRates_(allocator), problems_(allocator), numbers_(allocator), parent_(allocator),
+      moved_(allocator) {
 }
 
 AnimationCompositionEdits::~AnimationCompositionEdits() noexcept = default;
@@ -157,7 +158,7 @@ void AnimationCompositionEdits::Release() noexcept {
 bool AnimationCompositionEdits::CanEdit() const noexcept {
     // 읽지 못한 에셋의 초안은 비어 있다. 그것을 고쳐 쓰면 에셋의 내용이 지워진다.
     return args_.document != nullptr && !args_.document->IsReadOnly() && hasRead_ &&
-           IsWritableObject(*args_.packages, args_.composition);
+           !parent_.IsChild() && IsWritableObject(*args_.packages, args_.composition);
 }
 
 // ---- 읽기 ----
@@ -324,11 +325,55 @@ Result<void> AnimationCompositionEdits::Read() noexcept {
     frameRates_.Clear();
     problems_.Clear();
     skeleton_ = {};
+    isParentUsable_ = false;
     // 읽다가 실패해도 다시 읽을 때를 안다.
     if (auto added = sources_.Add(packages, args_.composition); !added) {
         return added;
     }
 
+    auto linked = ReadObject<AnimationComposition>(
+        packages.Registry(), packages.Access(), args_.composition,
+        [&](const AnimationComposition& composition) noexcept {
+            skeleton_ = composition.skeleton.Handle();
+            return parent_.Read(packages, args_.composition, composition, sources_);
+        });
+    linked = linked ? sources_.Add(packages, skeleton_) : Move(linked);
+    if (!linked) {
+        return linked;
+    }
+
+    // 참조가 끊긴 부모는 합칠 것이 없다. 문제는 아래에서 더한다.
+    const bool isMissing = parent_.IsChild() && parent_.Parent().IsNull();
+    Array<AnimationCompositionDiagnostic> issues(allocator_);
+    bool isMerged = false;
+    auto read = isMissing
+                    ? issues.TryPushBack({.code = AssetDiagnosticCode::InvalidAnimationComposition,
+                                          .error = ErrorCode::NotFound,
+                                          .issue = AnimationCompositionIssue::Parent})
+                    : ReadMergedAnimationComposition(
+                          packages.Registry(), packages.Access(), args_.composition,
+                          AnimationCompositionReader::CreateLambda(
+                              [&](const AnimationComposition& composition) noexcept {
+                                  isMerged = true;
+                                  return ReadContent(composition);
+                              }),
+                          &issues);
+    isParentUsable_ = parent_.IsChild() && isMerged && read.IsOk();
+    const bool isBroken =
+        !isMerged && !issues.IsEmpty() && issues[0].issue == AnimationCompositionIssue::Parent;
+    if (isBroken) {
+        // 부모가 돌아오면 다시 읽는다. 창은 빈 채로 문제를 보인다.
+        read_ = AnimationCompositionDraft(allocator_);
+        rate_ = animation_composition_edits::DefaultRate();
+        read = Result<void>::Success();
+    }
+
+    return read ? AddMergeProblems(issues.View()) : Move(read);
+}
+
+Result<void>
+AnimationCompositionEdits::ReadContent(const AnimationComposition& composition) noexcept {
+    EditorPackageSet& packages = *args_.packages;
     NamePool* const names = packages.Registry().Names();
     const auto defaultSection = names != nullptr
                                     ? names->TryIntern(DefaultAnimationCompositionSectionName)
@@ -337,36 +382,41 @@ Result<void> AnimationCompositionEdits::Read() noexcept {
         return Result<void>::Failure(defaultSection.Error());
     }
 
-    return ReadObject<AnimationComposition>(
-        packages.Registry(), packages.Access(), args_.composition,
-        [&](const AnimationComposition& composition) noexcept {
-            skeleton_ = composition.skeleton.Handle();
-            Array<AnimationCompositionDraftClip> clips(allocator_);
-            auto done = ReadClips(composition, clips);
-            done = done ? sources_.Add(packages, skeleton_) : Move(done);
-            // 블렌드 커브의 키가 없는 것도 문제로 본다.
-            done = done ? sources_.Add(packages, composition.blendIn.customCurve.Handle())
-                        : Move(done);
-            done = done ? sources_.Add(packages, composition.blendOut.customCurve.Handle())
-                        : Move(done);
-            done = done ? read_.Read({.clips = clips.View(),
-                                      .slotTracks = composition.slotTracks.View(),
-                                      .sections = composition.sections.View(),
-                                      .events = composition.events.View(),
-                                      .eventTracks = composition.eventTracks.View(),
-                                      .curves = composition.curves.View(),
-                                      .syncSlot = composition.syncSlot,
-                                      .timeStretchCurve = composition.timeStretchCurve,
-                                      .frame = 1.0 / rate_.AsDecimal(),
-                                      .defaultSection = defaultSection.Value()})
-                        : Move(done);
-            // 보이는 이벤트 트랙은 모두 초안에 있다. 트랙이 없는 에셋에서도 그 줄을 고칠 수 있다.
-            done = done ? read_.Events().EnsureTracks(*names) : Move(done);
-            Array<Optional<ContentHash>> events(allocator_);
-            done = done ? HashEvents(read_, events) : Move(done);
-            done = done ? numbers_.Read(read_, events.View()) : Move(done);
-            return done ? ReadProblems(composition) : Move(done);
-        });
+    Array<AnimationCompositionDraftClip> clips(allocator_);
+    auto done = ReadClips(composition, clips);
+    // 블렌드 커브의 키가 없는 것도 문제로 본다.
+    done = done ? sources_.Add(packages, composition.blendIn.customCurve.Handle()) : Move(done);
+    done = done ? sources_.Add(packages, composition.blendOut.customCurve.Handle()) : Move(done);
+    done = done ? read_.Read({.clips = clips.View(),
+                              .slotTracks = composition.slotTracks.View(),
+                              .sections = composition.sections.View(),
+                              .events = composition.events.View(),
+                              .eventTracks = composition.eventTracks.View(),
+                              .curves = composition.curves.View(),
+                              .syncSlot = composition.syncSlot,
+                              .timeStretchCurve = composition.timeStretchCurve,
+                              .frame = 1.0 / rate_.AsDecimal(),
+                              .defaultSection = defaultSection.Value()})
+                : Move(done);
+    // 보이는 이벤트 트랙은 모두 초안에 있다. 트랙이 없는 에셋에서도 그 줄을 고칠 수 있다.
+    done = done ? read_.Events().EnsureTracks(*names) : Move(done);
+    Array<Optional<ContentHash>> events(allocator_);
+    done = done ? HashEvents(read_, events) : Move(done);
+    done = done ? numbers_.Read(read_, events.View(), parent_.IsChild()) : Move(done);
+    return done ? ReadProblems(composition) : Move(done);
+}
+
+Result<void> AnimationCompositionEdits::AddMergeProblems(
+    Span<const AnimationCompositionDiagnostic> issues) noexcept {
+    for (const AnimationCompositionDiagnostic& issue : issues) {
+        AnimationCompositionProblem problem;
+        problem.diagnostic = issue;
+        if (auto added = problems_.TryPushBack(problem); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void AnimationCompositionEdits::ClearRead() noexcept {
@@ -376,6 +426,8 @@ void AnimationCompositionEdits::ClearRead() noexcept {
     additiveTypes_.Clear();
     frameRates_.Clear();
     problems_.Clear();
+    parent_.Clear();
+    isParentUsable_ = false;
 }
 
 void AnimationCompositionEdits::Reload() noexcept {
@@ -391,13 +443,15 @@ void AnimationCompositionEdits::Reload() noexcept {
 
 bool AnimationCompositionEdits::ReadComposition(
     const Delegate<void(const AnimationComposition&)>& read) const noexcept {
-    return args_.packages != nullptr &&
-           ReadObject<AnimationComposition>(args_.packages->Registry(), args_.packages->Access(),
-                                            args_.composition,
-                                            [&](const AnimationComposition& composition) noexcept {
-                                                read.ExecuteIfBound(composition);
-                                                return Result<void>::Success();
-                                            })
+    const bool isBroken = parent_.IsChild() && !isParentUsable_;
+    return args_.packages != nullptr && !isBroken &&
+           ReadMergedAnimationComposition(
+               args_.packages->Registry(), args_.packages->Access(), args_.composition,
+               AnimationCompositionReader::CreateLambda(
+                   [&](const AnimationComposition& composition) noexcept {
+                       read.ExecuteIfBound(composition);
+                       return Result<void>::Success();
+                   }))
                .IsOk();
 }
 
@@ -634,13 +688,17 @@ AnimationCompositionEdits::EditAsset(StringView title,
             Fail(title, isEditing_ ? ErrorCode::Busy : ErrorCode::PermissionDenied));
     }
 
-    EditorPackageSet& packages = *args_.packages;
-    const auto write = RecordedWrite::CreateLambda([&]() noexcept {
-        return WriteObject<AnimationComposition>(
-            packages.Registry(), packages.Access(), args_.composition,
-            [&](AnimationComposition& target) noexcept { return edit.Execute(target); });
-    });
-    if (auto written = EditRecorded(args_.document->History(), packages, title,
+    return Record(
+        title, RecordedWrite::CreateLambda([&]() noexcept {
+            return WriteObject<AnimationComposition>(
+                args_.packages->Registry(), args_.packages->Access(), args_.composition,
+                [&](AnimationComposition& target) noexcept { return edit.Execute(target); });
+        }));
+}
+
+Result<void> AnimationCompositionEdits::Record(StringView title,
+                                               const RecordedWrite& write) noexcept {
+    if (auto written = EditRecorded(args_.document->History(), *args_.packages, title,
                                     Span<const ObjectHandle>(&args_.composition, 1), write);
         !written) {
         return Result<void>::Failure(Fail(title, written.Error()));

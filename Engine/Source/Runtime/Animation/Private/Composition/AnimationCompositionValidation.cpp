@@ -562,6 +562,10 @@ const char* AnimationCompositionIssueName(AnimationCompositionIssue issue) noexc
         return "TimeStretchCurve";
     case AnimationCompositionIssue::SyncSlot:
         return "SyncSlot";
+    case AnimationCompositionIssue::Parent:
+        return "Parent";
+    case AnimationCompositionIssue::Substitution:
+        return "Substitution";
     }
 
     return "Unknown";

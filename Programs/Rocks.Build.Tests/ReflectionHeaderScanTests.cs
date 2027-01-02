@@ -106,6 +106,18 @@ internal static class ReflectionHeaderScanTests
             Check(failed, "a header that cannot be read fails in the search");
         }
 
+        // 폴더 목록만 미리 읽은 것도 같다. 들어가지 않은 폴더는 물을 때 읽는다. 없는 시작 폴더는 넘어간다.
+        var folders = new SourceTreeSnapshot();
+        folders.ReadAhead([module, Path.Combine(module, "Missing")], (directory, listed, child) => child != "Deep");
+        string early = Path.Combine(hidden, "early.cpp");
+        string late = Path.Combine(second, "late.cpp");
+        File.WriteAllText(early, "");
+        File.WriteAllText(late, "");
+        IReadOnlyList<string> sources = folders.FilesUnder(module, ".cpp");
+        Check(!sources.Contains(early) && sources.Contains(late), "folders are read ahead except the ones that were not entered: " + string.Join(", ", sources));
+        File.Delete(early);
+        File.Delete(late);
+
         // 읽은 뒤의 변경은 이 기억에 보이지 않고, 새 기억에는 보인다.
         File.WriteAllText(marked, "class A {};\n");
         File.WriteAllText(Path.Combine(module, "c.cpp"), "");

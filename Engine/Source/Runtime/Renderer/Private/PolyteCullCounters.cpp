@@ -53,10 +53,11 @@ PolyteCullGrowth GrowPolyteCullCapacity(const PolyteCullCapacity& capacity,
                                              settings.maxVisibleClusters, out.overflow);
     out.capacity.material = GrownListCapacity(capacity.material, counters.materialClusters,
                                               settings.maxMaterialClusters, out.overflow);
-    out.capacity.patches =
-        GrownListCapacity(capacity.patches, counters.patches, settings.maxPatches, out.overflow);
-    out.capacity.microTriangles = GrownListCapacity(
-        capacity.microTriangles, counters.microTriangles, settings.maxMicroTriangles, out.overflow);
+    out.capacity.patches = GrownListCapacity(capacity.patches, counters.patches,
+                                             settings.maxPatches, out.dicingOverflow);
+    out.capacity.microTriangles =
+        GrownListCapacity(capacity.microTriangles, counters.microTriangles,
+                          settings.maxMicroTriangles, out.dicingOverflow);
     return out;
 }
 

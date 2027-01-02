@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 개정 18(2027-01-02 — 행을 떠난 초점 알림, 35.22 — RocksStrata 29장 STD113). 개정 17(2026-12-31 — 경고를 행 전체 폭으로, 35.21 — RocksStrata 29장 ST6d30). 개정 16(2026-12-30 — 이름의 툴팁, 35.20 — RocksStrata 29장 ST6d29). 개정 15(2026-12-29 — 이름 아래 경고가 있는 행의 이름 칸 위아래 여백 4px, RocksStrata 29장 ST6d26). 개정 14(2026-12-28 — 열을 채우는 값 칸, 35.19 — RocksStrata 29장 ST6d23). 개정 13(2026-12-27 — 이름 아래 경고의 줄바꿈). 개정 12(2026-12-24 — 편집 조건 체크 상자의 툴팁과 읽기 전용 행의 체크 상자, 35.18 — RocksStrata 29장 ST6d14). 개정 11(2026-12-26 — 사용자 정의 거르기 `Args::customFilter`, 35.4). 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 19(2027-01-02 — 범주 이름과 그 자식 이름의 가로 위치, 35.23). 개정 18(2027-01-02 — 행을 떠난 초점 알림, 35.22 — RocksStrata 29장 STD113). 개정 17(2026-12-31 — 경고를 행 전체 폭으로, 35.21 — RocksStrata 29장 ST6d30). 개정 16(2026-12-30 — 이름의 툴팁, 35.20 — RocksStrata 29장 ST6d29). 개정 15(2026-12-29 — 이름 아래 경고가 있는 행의 이름 칸 위아래 여백 4px, RocksStrata 29장 ST6d26). 개정 14(2026-12-28 — 열을 채우는 값 칸, 35.19 — RocksStrata 29장 ST6d23). 개정 13(2026-12-27 — 이름 아래 경고의 줄바꿈). 개정 12(2026-12-24 — 편집 조건 체크 상자의 툴팁과 읽기 전용 행의 체크 상자, 35.18 — RocksStrata 29장 ST6d14). 개정 11(2026-12-26 — 사용자 정의 거르기 `Args::customFilter`, 35.4). 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -61,7 +61,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 | 값 칸 폭 | 왼쪽 정렬, 종류별 최소·최대(배열 머리 170 고정, 기본 125) — 35.16 | `SDetailSingleItemRow.cpp` 424–429·586행, `SPropertyEditorArray.cpp` 54–58행 |
 
 - 범주 행: 행 어디든 왼쪽 누름·두 번 누름이면 펼침 토글(Shift는 넘김). 펼침 기본 켬, advanced만 가진 범주는 접힘(UE `DetailCategoryBuilderImpl.cpp` 1080행).
-- 속성 행: 들여쓰기 띠 → 펼침 화살표 → 편집 조건 체크 상자(있을 때, 왼쪽 2 — 없으면 Collapsed) → 이름 | 값 칸 | 오른쪽 열(되돌리기). 편집 조건이 꺼짐(Unchecked)이면 이름·값 모두 비활성이고 체크 상자만 활성(UE 436–453·548–557행). 섞임(Indeterminate — 여러 대상의 값이 갈림)이면 체크 상자는 미정 모양이고 이름·값은 편집 가능으로 보인다(35.12). `enabled=false`도 이름·값 흐림.
+- 속성 행: 들여쓰기 띠 → 펼침 화살표 → 편집 조건 체크 상자(있을 때, 왼쪽 2 — 없으면 Collapsed이지만 칸의 여백은 남는다, 35.22) → 이름 | 값 칸 | 오른쪽 열(되돌리기). 편집 조건이 꺼짐(Unchecked)이면 이름·값 모두 비활성이고 체크 상자만 활성(UE 436–453·548–557행). 섞임(Indeterminate — 여러 대상의 값이 갈림)이면 체크 상자는 미정 모양이고 이름·값은 편집 가능으로 보인다(35.12). `enabled=false`도 이름·값 흐림.
 - 되돌리기 열은 늘 자리를 둔다: 기본과 같으면 빈 아이콘 + 비활성(모든 행 열 맞춤 — UE 739–757행), 값이 비활성이면 누를 수 없다(733–736행). 툴팁 "Reset this property to its default value."(34.4 `ResetToDefaultButton`의 행 모드). 읽기 전용 행도 자리 유지·비표시, Copy만 되고 Paste 비활성(UE 1157–1161행).
 - 고급 펼침 행: TreeArrow(subdued) + 글자 "Advanced"(범주 글자 스타일, 높이 26), 툴팁 "Show Advanced"/"Hide Advanced", 행 어디든 누르면 토글. 일반 행 바로 뒤에 놓이고 펼치면 advanced 행이 그 아래 붙는다. 보이는 advanced 자식이 있을 때만 행이 보이고, 검색 중·"Show All Advanced Details" 켬·advanced만 가진 범주에서는 강제로 펼치고 버튼 비활성(UE `DetailAdvancedDropdownNode.cpp` 41–193행, `DetailCategoryBuilderImpl.cpp` 751–758·1305–1336행).
 - 배열 머리 행: "{n} Array element(s)" — 한 개면 "element", 아니면 "elements"(Set·Map은 "Set"·"Map"), 대상마다 다르면 "Multiple Values". 더하기(툴팁 "Add Element", 아이콘 `PlusCircle` — 없으면 이 단계에서 그림), 비우기(툴팁 "Remove All Elements", 아이콘 `Delete`). 원소 행 이름은 "Index" "[" n "]"("Index"와 괄호는 subdued, 사이 3)이고 값 칸 뒤 원소 메뉴(아래 화살표 SimpleCombo, 여백 2 — Insert·Delete·Duplicate, Duplicate는 `CanArrayDuplicate`).
@@ -311,3 +311,11 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 - 초점을 옮기는 중에 온다. 원본은 이 안에서 행을 다시 짓거나 초점을 옮기지 않고 다음 프레임으로 미룬다.
 - 반납된 행은 알리지 않는다. 다시 보이는 행은 새 값으로 칸을 만든다. 범주 행과 고급 펼침 행은 값 칸이 없어 알리지 않는다.
 - 시험: `ToolElements_PropertyGridRowFocusLeft`.
+
+### 35.23 범주 이름과 프로퍼티 이름의 가로 위치(개정 19)
+
+범주 행과 그 바로 아래 프로퍼티 행의 이름은 같은 x(22)에서 시작한다. 전에는 1px 어긋났다.
+
+- 까닭: UE는 편집 조건 체크 상자를 접어도 그 칸의 여백은 남긴다(`SDetailSingleItemRow`). 우리는 칸까지 없앴다.
+- 이름 앞 자리는 `NameLead(grid)` 하나로 얻는다. 단축키 표(`CommandBindingTable`)도 같은 규칙이다.
+- 시험: `ToolElements_PropertyGridNamesAlignWithTheirCategory`(배율 1·1.25·1.5·2).

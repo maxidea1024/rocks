@@ -334,13 +334,8 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
         return Result<void>::Failure(saved.Error());
     }
 
-    entry.imports.Clear();
-    if (auto reserved = entry.imports.TryReserve(saved.Value().Externals().Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const GraphExternal& external : saved.Value().Externals()) {
-        (void)entry.imports.TryPushBack(external.target);
+    if (auto kept = entry.imports.Assign(world_, saved.Value().Externals()); !kept) {
+        return kept;
     }
 
     // 일반 하위 객체 부분 트리에는 장부 형(SceneComponent)이 없다(진입점이 거부한다).
@@ -642,6 +637,9 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
     Array<GraphDeferredEvent> events(allocator_);
     // 스냅샷을 쓸 때와 같은 한도다.
     const ObjectGraphLimits limits = MakeStructuralGraphLimits();
+    // 항목마다 다시 채운다.
+    Array<ObjectHandle> targets(allocator_);
+    Array<TypeId> types(allocator_);
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
             continue;
@@ -677,10 +675,16 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             loaded.user = &native;
         }
 
+        // 기록이 쥔 강한 import는 다른 기록이 아직 되살리지 못했을 수 있어 그대로 두고 실패로
+        // 알린다. 비운 것은 대상이 끝났다고 remap이 알린 것뿐이다.
         Result<void> restored = Result<void>::Success();
+        auto resolved = entry->imports.Resolve(world_, DeadImportMode::Keep, targets, types);
+        loaded.importTypes = types.View();
         RootRef<Object> revivedRoot;
-        if (roots_ == Roots::Subobject) {
-            auto revived = RestoreSubobject(*entry, loaded);
+        if (!resolved) {
+            restored = Result<void>::Failure(resolved.Error());
+        } else if (roots_ == Roots::Subobject) {
+            auto revived = RestoreSubobject(*entry, targets.View(), loaded);
             if (revived) {
                 revivedRoot = Move(revived.Value());
             } else {
@@ -690,9 +694,8 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             const auto restore = roots_ == Roots::Actor         ? &World::RestoreActor
                                  : roots_ == Roots::LevelScript ? &World::RestoreLevelScript
                                                                 : &World::RestoreComponent;
-            auto revived =
-                (world_.*restore)(entry->owner, entry->snapshot.View(), entry->imports.View(),
-                                  entry->hold, entry->position, loaded);
+            auto revived = (world_.*restore)(entry->owner, entry->snapshot.View(), targets.View(),
+                                             entry->hold, entry->position, loaded);
             if (!revived) {
                 restored = Result<void>::Failure(revived.Error());
             }
@@ -928,6 +931,7 @@ Result<void> SubtreeRecord::DiscardSubobject(SubtreeEntry& entry) noexcept {
 }
 
 Result<RootRef<Object>> SubtreeRecord::RestoreSubobject(SubtreeEntry& entry,
+                                                        Span<const ObjectHandle> imports,
                                                         const WorldRestoreLoaded& loaded) noexcept {
     // owner 자리가 없어졌으면(기록 밖에서 지운 Actor 아래 등) 되살리지 않는다(40.13절 2).
     if (auto placed = CheckSubobjectPlace(world_, entry.owner); !placed) {
@@ -940,7 +944,8 @@ Result<RootRef<Object>> SubtreeRecord::RestoreSubobject(SubtreeEntry& entry,
     ObjectGraphLoadOptions options;
     options.limits = *loaded.limits;
     options.baseOuter = entry.owner;
-    options.imports = entry.imports.View();
+    options.imports = imports;
+    options.importTypes = loaded.importTypes;
     options.revive = &entry.hold;
     options.keepUnresolvedEventBindings = true;
     options.deferredEvents = loaded.deferredEvents;

@@ -10,6 +10,7 @@
 
 namespace rocks::ui {
 
+class CommandList;
 struct KeyChord;
 
 } // namespace rocks::ui
@@ -18,14 +19,15 @@ namespace rocks::editor {
 
 class EditorMode;
 class EditorModeManager;
+class EditorViewportSnapKeys;
 class EditorViewportView;
 class LevelViewportGizmo;
 
 // 레벨 viewport의 합성 입력 hook이다(Docs/Design/RocksStrata 42.9절 2 — viewport 슬롯이 하나라
 // 묶는다). 입력을 줄 순서와 주인을 정한다(51장 51.5절):
 //
-// - 키: Tryout 키는 받지 않는다 → 모드 OnKey → 모드 명령 목록. 받지 않은 키는 비행 조작과 패널
-//   명령으로 간다.
+// - 키: Tryout 키는 받지 않는다 → 모드 OnKey → 모드 명령 목록 → 스냅 키(42.11절 4). 받지 않은 키는
+//   비행 조작과 패널 명령으로 간다. 스냅 키는 gizmo를 끄는 동안에도 받는다.
 // - 누름: 모드 → gizmo. 모드가 자기 gizmo 대상을 주면 gizmo → 모드.
 // - 클릭·사각형: 모드 → 처리기(패널의 picking).
 // - 누름과 키를 받은 쪽만 그 뒤의 끌기·뗌·되풀이를 받는다. 모드가 바뀌면 실제로 뗄 때까지
@@ -59,6 +61,9 @@ public:
     void SetOnMarquee(MarqueeHandler&& handler) noexcept;
     void SetYieldQuery(YieldQuery&& query) noexcept;
     void SetOnModeInput(ModeInputHandler&& handler) noexcept;
+    // 누르고 있는 스냅 키다. commands는 단축키를 찾을 viewport 명령 목록이다. 둘 다 이 객체보다
+    // 오래 산다. 부르지 않으면 스냅 키가 없다.
+    void SetSnapKeys(EditorViewportSnapKeys& keys, const ui::CommandList& commands) noexcept;
 
     // 활성 모드 mode(Selection이면 null)가 곧 끝난다: 모드가 쥔 누름·키·hover와 gizmo 끌기를
     // 끝낸다. 그 단추와 키를 실제로 뗄 때까지 끌기와 뗌을 버린다.
@@ -108,6 +113,7 @@ private:
         Mode,
         // 모드의 명령 목록이다.
         Command,
+        Snap,
         Dropped
     };
 
@@ -126,6 +132,8 @@ private:
     // 모드에 hover를 준다(이미 떠난 모드에 빈 값을 또 주지 않는다).
     void HoverMode(EditorMode* mode, const Optional<EditorViewportPointer>& pointer) noexcept;
     void NotifyModeInput(bool redraw) noexcept;
+    // 새로 누른 키를 스냅 키에 준다. 받았으면 참이고 뗄 때까지 스냅 키의 것이다.
+    bool PressSnapKey(HeldKey& held, const EditorViewportKey& key) noexcept;
 
     EditorViewportView& view_;
     LevelViewportGizmo& gizmo_;
@@ -141,6 +149,8 @@ private:
     MarqueeHandler onMarquee_;
     YieldQuery yields_;
     ModeInputHandler onModeInput_;
+    EditorViewportSnapKeys* snapKeys_ = nullptr;
+    const ui::CommandList* snapCommands_ = nullptr;
 };
 
 } // namespace rocks::editor

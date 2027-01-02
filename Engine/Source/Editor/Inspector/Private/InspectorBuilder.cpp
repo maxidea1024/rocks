@@ -543,6 +543,7 @@ Result<void> InspectorBuilder::CollectFields(Array<Entry>& entries) noexcept {
         frame.topSetter = ops != nullptr && ops->setter != nullptr;
         if (source.layout != nullptr) {
             frame.fieldClass = source.layout->FieldClassOf(tool);
+            frame.classFilter = source.layout->FieldClassFilterOf(tool);
             frame.fieldAsset = source.layout->FieldAssetOf(tool);
         }
 
@@ -1648,6 +1649,9 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
             frame.topSetter = ops != nullptr && ops->setter != nullptr;
             const InspectorLayoutBuilder* const narrowing = ownTargets ? nullptr : source.layout;
             frame.fieldClass = narrowing != nullptr ? narrowing->FieldClassOf(tool) : TypeId{};
+            frame.classFilter = narrowing != nullptr
+                                    ? narrowing->FieldClassFilterOf(tool)
+                                    : SharedPtr<Delegate<bool(const TypeLease&)>>();
             frame.fieldAsset = narrowing != nullptr ? narrowing->FieldAssetOf(tool) : TypeId{};
         }
 
@@ -2199,6 +2203,7 @@ Result<void> InspectorBuilder::StorePath(InspectorNode& node, const Frame& frame
     node.keyStart = keyStart;
     node.keyCount = frame.keyCount;
     node.fieldClass = frame.fieldClass;
+    node.classFilter = frame.classFilter;
     node.fieldAsset = frame.fieldAsset;
     return Result<void>::Success();
 }

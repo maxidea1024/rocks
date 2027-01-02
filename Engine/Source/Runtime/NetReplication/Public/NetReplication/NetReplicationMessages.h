@@ -13,6 +13,8 @@ inline constexpr uint8 NetLastReplicationMessageKind = 31;
 
 // 레코드와 메시지에 싣는 월드 번호의 부분이다.
 inline constexpr uint8 NetWorldEpochMask = 0x0F;
+// State·Rpc·Input·Clock frame의 머리에 적는 월드 번호의 폭이다.
+inline constexpr uint32 NetWorldEpochBits = 4;
 
 // 한 패킷에 들어가지 않는 객체 레코드 하나다(Docs/Design/GameNetworking 3.7절).
 inline constexpr uint8 NetLargeRecordMessageKind = 16;

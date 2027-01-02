@@ -452,6 +452,7 @@ struct SyntheticAsset {
     StringView className;
     Span<const SyntheticDependency> dependencies;
     StringView data = "{}";
+    StringView settings = "{}";
 };
 
 struct SyntheticRedirect {
@@ -495,7 +496,8 @@ inline bool WriteSyntheticBundle(Allocator& allocator, MemoryFiles& files,
                  text.TryAppend("\"}");
         }
 
-        ok = ok && text.TryAppend("], \"diagnostics\": [], \"settings\": {}, \"data\": ") &&
+        ok = ok && text.TryAppend("], \"diagnostics\": [], \"settings\": ") &&
+             text.TryAppend(asset.settings) && text.TryAppend(", \"data\": ") &&
              text.TryAppend(asset.data) && text.TryAppend("}\n");
         StringBuilder<512> path(allocator);
         ok = ok && path.TryAppend(SyntheticDirectory) && path.TryAppend("/assets") &&

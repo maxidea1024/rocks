@@ -141,6 +141,66 @@ TEST(NetReplication_InitialOnlyFieldsGoWithWholeStates) {
           ErrorCode::NotFound);
 }
 
+// 조종하는 연결에만 처음에만 보낸다. 나머지는 바뀔 때마다 받고, 켜고 끌 때 다시 받지 않는다.
+TEST(NetReplication_InitialOnlyFieldsMayFollowTheController) {
+    ReplicationTypes types;
+    ServerSide server(types, {.checksumInterval = 1});
+    ClientSide clients[] = {ClientSide(types, {.checksum = true}),
+                            ClientSide(types, {.checksum = true})};
+    const uint32 links[] = {Connect(server), Connect(server)};
+    Subject subject(server);
+    const auto run = [&](int32 speed) noexcept {
+        REQUIRE(subject.Get().SetSpeed(speed));
+        server.Pass();
+        (void)Deliver(server, clients[0], links[0]);
+        (void)Deliver(server, clients[1], links[1]);
+    };
+    const auto speedAt = [&](usize client) noexcept {
+        return clients[client].Get<ReplicatedWriter>(subject.id)->speed;
+    };
+    run(1);
+    REQUIRE(server.replication.SetController(subject.id, links[0]));
+    REQUIRE(server.replication.SetInitialOnlyFields(subject.root.Handle(), subject.fields,
+                                                    NetInitialOnlyFor::Controller));
+    // 바꾸는 패스의 값은 간다.
+    run(2);
+    CHECK((speedAt(0) == 2 && speedAt(1) == 2));
+    run(3);
+    CHECK((speedAt(0) == 2 && speedAt(1) == 3));
+
+    // 조종이 넘어가면 앞의 연결은 지금 값을 받고 뒤의 연결은 그만 받는다.
+    REQUIRE(server.replication.SetController(subject.id, links[1]));
+    run(4);
+    CHECK((speedAt(0) == 4 && speedAt(1) == 4));
+    run(5);
+    CHECK((speedAt(0) == 5 && speedAt(1) == 4));
+
+    // 목록을 비우면 조종하는 연결만 다시 받는다.
+    REQUIRE(server.replication.SetInitialOnlyFields(subject.root.Handle(), {},
+                                                    NetInitialOnlyFor::Controller));
+    server.Pass();
+    CHECK(server.replication.IsSettled(links[0]));
+    CHECK(!server.replication.IsSettled(links[1]));
+    (void)Deliver(server, clients[1], links[1]);
+    CHECK(speedAt(1) == 5);
+
+    // 모두에게 하던 것을 조종하는 연결로 좁혀도 그때의 값이 모두에게 간다.
+    REQUIRE(subject.Close());
+    run(6);
+    run(7);
+    CHECK((speedAt(0) == 6 && speedAt(1) == 6));
+    REQUIRE(server.replication.SetInitialOnlyFields(subject.root.Handle(), subject.fields,
+                                                    NetInitialOnlyFor::Controller));
+    server.Pass();
+    (void)Deliver(server, clients[0], links[0]);
+    (void)Deliver(server, clients[1], links[1]);
+    CHECK((speedAt(0) == 7 && speedAt(1) == 7));
+    run(8);
+    CHECK((speedAt(0) == 8 && speedAt(1) == 7));
+    CHECK(clients[0].stats.Total(StatReplChecksumMismatch) == 0);
+    CHECK(clients[1].stats.Total(StatReplChecksumMismatch) == 0);
+}
+
 // 바꾸기 바로 앞의 변경과 바꾸는 레코드를 잃어도 그때의 값이 간다. 켤 때도 끌 때도 같다.
 TEST(NetReplication_InitialOnlySwitchesDeliverTheirValue) {
     ReplicationTypes types;
@@ -212,6 +272,21 @@ TEST(NetReplication_InitialOnlySwitchesWaitForTheValue) {
     server.Pass();
     (void)Deliver(server, client, connection);
     CHECK(copy->title.View() == StringView("resting"));
+
+    // 같은 필드를 조종하는 연결로 좁힐 때도 기다린다.
+    REQUIRE(server.replication.SetController(subject.id, connection));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(server.replication.SetInitialOnlyFields(subject.root.Handle(), subject.fields,
+                                                    NetInitialOnlyFor::Controller));
+    subject.SetTitle("narrowed");
+    failing.FailFromAttempt(1);
+    (void)server.replication.BeginPass(++server.tick, server.context);
+    failing.DisableFailure();
+    (void)Deliver(server, client, connection);
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(copy->title.View() == StringView("narrowed"));
 
     // 자리를 잡지 못하면 바뀌지 않고, 다시 부르면 된다.
     Subject other(server);

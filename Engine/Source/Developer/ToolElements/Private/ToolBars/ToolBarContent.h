@@ -26,6 +26,8 @@ struct ToolBarContentArgs {
     // 칸 글자다(묶인 레이블 — 비면 접는다).
     Text label{};
     bool showLabel = true;
+    // 글자 여백을 버린다(아이콘이 다른 요소에 있는 분할 콤보 — UE SToolBarComboButtonBlock).
+    bool bareLabel = false;
     // 아이콘 크기 덮어쓰기다(넘침 버튼 펼침 아이콘 16 — 비우면 스타일 iconSize).
     Optional<float> iconSize{};
     // 만든 칸 글자를 받을 자리다(글을 나중에 바꾸는 단추 — 필요 없으면 null).

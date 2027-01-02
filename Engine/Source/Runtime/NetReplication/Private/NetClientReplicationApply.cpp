@@ -405,7 +405,7 @@ NetFieldMask NetClientReplication::WritePart(uint32 index, Slot& slot, Part& par
     NetValueContext own = context;
     own.owner = &owner;
     const Span<const NetSchemaField> fields = store_.Type(part.ref)->Schema().Fields();
-    const NetFieldMask dirty = store_.DirtyFields(part.ref);
+    NetFieldMask dirty = store_.DirtyFields(part.ref);
     const bool known = slot.changes && slot.changes->HasAny(part.ref);
     const auto position = static_cast<usize>(&part - slot.parts.Data());
     NetFieldMask remaining;
@@ -416,6 +416,15 @@ NetFieldMask NetClientReplication::WritePart(uint32 index, Slot& slot, Part& par
         bool written = false;
         for (; field < fields.Size() && fields[field].source == number; ++field) {
             written = written || dirty.Test(field);
+        }
+
+        if (written && IsHeldBack(slot, part, number)) {
+            const auto held = store_.Type(part.ref)->SchemaFields(number);
+            for (uint32 at = held.first; at < held.first + held.count; ++at) {
+                dirty.Clear(at);
+            }
+
+            continue;
         }
 
         if (written) {
@@ -1000,6 +1009,8 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     lastRevision_ = 0;
     readRevision_ = 0;
     lastServerTick_ = 0;
+    predictedCount_ = 0;
+    predictedTick_ = 0;
     readServerTick_ = 0;
     failure_ = ErrorCode::None;
     typeMismatch_ = false;

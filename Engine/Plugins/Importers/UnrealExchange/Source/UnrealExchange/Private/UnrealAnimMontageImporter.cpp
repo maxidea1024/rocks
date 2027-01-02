@@ -2,13 +2,17 @@
 
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <AnimationTools/AnimationCompositionImport.h>
+#include <AnimationTools/ChildAnimationComposition.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Core/Diagnostics/Log.h>
+#include <UnrealExchange/ExchangeAnimMontageSettings.h>
 #include <UnrealExchange/ExchangeAnimationComposition.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
 #include <UnrealExchange/UnrealAnimMontageImporter.h>
 
-// 교환 AnimMontage A2f 임포터다(Docs/Design/UnrealExchange 21.6절, 10.6절 5–7번).
+// 교환 AnimMontage A2f 임포터다(Docs/Design/UnrealExchange 21.6절, 21.9절, 10.6절
+// 5–7번).
 
 namespace rocks {
 
@@ -16,9 +20,80 @@ namespace unreal_anim_montage_import {
 
 // 임포터 id·버전이다(21.6절).
 constexpr Guid ImporterId{0xf3ab5bc93e8944c5ull, 0x8df9320b671a12f0ull};
-constexpr uint32 ImporterVersion = 2;
+constexpr uint32 ImporterVersion = 3;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
+
+inline constexpr LogCategory LogUnrealAnimMontage{"UnrealAnimMontage"};
+
+// text를 이름으로 옮기면 name인지다. 없는 이름은 어떤 것과도 다르다.
+bool IsName(const NamePool& names, StringView text, Name name) noexcept {
+    const auto found = names.TryFind(text);
+    return found && found.Value() == name;
+}
+
+// UE의 자식은 이 설정들을 부모에서 복사하지 않고 자신의 값으로 재생한다. Rocks의 자식은 부모의 값을
+// 쓰므로 다르면 알린다(21.9절). 견주는 값은 임포트한 부모다.
+Result<void> WarnOwnSettings(AssetImportContext& context,
+                             const AnimationCompositionImportSpec& spec, StringView path) noexcept {
+    ObjectRegistry& registry = context.Registry();
+    const NamePool* names = registry.Names();
+    auto opened = context.OpenAsset(spec.parent);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    auto borrowed = registry.Resolve<AnimationComposition>(context.Access(), opened.Value());
+    if (!borrowed) {
+        return context.Fail(AssetDiagnosticCode::None, borrowed.Error(), 0);
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value || names == nullptr) {
+        return context.Fail(AssetDiagnosticCode::None,
+                            value ? ErrorCode::InvalidArgument : value.Error(), 0);
+    }
+
+    // 쓸 수 없는 부모는 임포트 서비스가 알렸다. 그 필드는 비어 있어 견줄 값이 없다.
+    const AnimationComposition& parent = *value.Value();
+    if (IsChildAnimationComposition(parent)) {
+        return Result<void>::Success();
+    }
+
+    using Row = ExchangeAnimMontageSettingRow;
+    const struct {
+        StringView name;
+        Row row;
+        bool isSame;
+    } settings[] = {
+        {"BlendModeIn", Row::BlendModeIn, spec.blendIn.mode == parent.blendIn.mode},
+        {"BlendModeOut", Row::BlendModeOut, spec.blendOut.mode == parent.blendOut.mode},
+        {"BlendProfileIn", Row::BlendProfileIn,
+         IsName(*names, spec.blendIn.boneProfile, parent.blendIn.boneProfile)},
+        {"BlendProfileOut", Row::BlendProfileOut,
+         IsName(*names, spec.blendOut.boneProfile, parent.blendOut.boneProfile)},
+        {"bEnableAutoBlendOut", Row::EnableAutoBlendOut, spec.autoBlendOut == parent.autoBlendOut},
+        {"TimeStretchCurveName", Row::TimeStretchCurveName,
+         IsName(*names, spec.timeStretchCurve, parent.timeStretchCurve)},
+    };
+    for (const auto& setting : settings) {
+        if (setting.isSame) {
+            continue;
+        }
+
+        Log::Warning(LogUnrealAnimMontage,
+                     "Child AnimMontage {Path} plays with its own {Setting} in Unreal Engine; the "
+                     "imported composition uses the value of its parent",
+                     path, setting.name);
+        if (auto warned = context.Warn(AssetDiagnosticCode::UnsupportedSetting,
+                                       static_cast<uint64>(setting.row));
+            !warned) {
+            return warned;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 } // namespace unreal_anim_montage_import
 
@@ -35,6 +110,7 @@ UnrealAnimMontageImporter::UnrealAnimMontageImporter() noexcept {
 }
 
 Result<void> UnrealAnimMontageImporter::Import(AssetImportContext& context) noexcept {
+    using namespace unreal_anim_montage_import;
     Allocator& allocator = context.Registry().ObjectAllocator();
 
     // 1–3. 문서·클래스·옵션 objectPath.
@@ -80,6 +156,12 @@ Result<void> UnrealAnimMontageImporter::Import(AssetImportContext& context) noex
     if (auto imported = ImportAnimationComposition(context, output.Value(), composition.Spec());
         !imported) {
         return imported;
+    }
+
+    if (!composition.Spec().parent.IsNull()) {
+        if (auto warned = WarnOwnSettings(context, composition.Spec(), asset.objectPath); !warned) {
+            return warned;
+        }
     }
 
     return exchange_detail::AddExchangeTags(context, *options);

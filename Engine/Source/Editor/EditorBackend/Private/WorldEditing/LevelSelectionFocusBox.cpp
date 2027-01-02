@@ -4,6 +4,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/WorldEditing/ActorComponents.h>
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <World/Actor.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -14,25 +15,19 @@ namespace rocks::editor {
 
 namespace {
 
-// actor의 컴포넌트 handle을 out에 담는다(추가 순서). 목록을 읽지 못하면 Warning 뒤 거짓이다(그
+// actor와 그 자식 Actor의 컴포넌트 handle을 out에 담는다. 목록을 읽지 못하면 Warning 뒤 거짓이다(그
 // Actor는 빠진다 — 루트 위치로 대신하지 않는다). 오류: 할당 실패.
 Result<bool> LevelFocusComponentsOf(World& world, ObjectHandle actor,
                                     Array<ObjectHandle>& out) noexcept {
     out.Clear();
-    auto count = world.GetComponents(actor, {});
-    if (count) {
-        if (auto resized = out.TryResize(count.Value()); !resized) {
-            return Result<bool>::Failure(resized.Error());
+    if (auto listed = AppendShownComponents(world, actor, out); !listed) {
+        if (listed.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(listed.Error());
         }
 
-        count = world.GetComponents(actor, out.View());
-    }
-
-    if (!count) {
-        out.Clear();
         Log::Warning(LogEditorBackend,
                      "Frame Selected skips an actor whose components could not be listed ({Error})",
-                     ErrorCodeName(count.Error()));
+                     ErrorCodeName(listed.Error()));
         return Result<bool>::Success(false);
     }
 

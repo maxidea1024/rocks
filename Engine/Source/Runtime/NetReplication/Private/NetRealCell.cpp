@@ -444,6 +444,10 @@ bool IsSingle(const NetValueNode& node) noexcept {
            node.math == NetMathType::Rotator || node.kind == ValueKind::Float32;
 }
 
+uint32 ValueBytes(const NetValueNode& node) noexcept {
+    return ComponentCount(node) * ComponentBytes(node);
+}
+
 uint32 StateBytes(const NetValueNode& node, const NetEncoding& encoding) noexcept {
     const uint32 count = ComponentCount(node);
     switch (encoding.kind) {

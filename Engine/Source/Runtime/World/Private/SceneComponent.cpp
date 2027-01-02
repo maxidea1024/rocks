@@ -846,7 +846,20 @@ bool SceneComponent::IsVisible() const noexcept {
     const bool gameWorld = HasWorld() && (GetWorld().Kind() == WorldKind::Game ||
                                           GetWorld().Kind() == WorldKind::Tryout);
     // 게임 World는 소유 Actor의 숨김도 본다(UE ShouldRender — IsVisible && !Owner->IsHidden).
-    return !(gameWorld && (hiddenInGame_ || GetWorld().IsActorHiddenInGame(GetOwner())));
+    if (gameWorld && (hiddenInGame_ || GetWorld().IsActorHiddenInGame(GetOwner()))) {
+        return false;
+    }
+
+    // 자식 Actor는 부모 컴포넌트가 보일 때만 보인다(UE ShouldRender — 47.5절).
+    const ObjectHandle parent =
+        HasWorld() ? GetWorld().ParentComponentOf(GetOwner()) : ObjectHandle{};
+    if (parent.IsNull()) {
+        return true;
+    }
+
+    auto shown = GetWorld().With<SceneComponent>(
+        parent, [](SceneComponent& scene) noexcept { return scene.IsVisible(); });
+    return !shown || shown.Value();
 }
 
 #if ROCKS_WITH_EDITOR_DATA

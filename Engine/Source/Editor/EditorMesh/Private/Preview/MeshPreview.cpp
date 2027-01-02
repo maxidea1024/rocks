@@ -109,7 +109,8 @@ Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind ki
                                   .commands = editor.preview.commands,
                                   .menus = editor.preview.menus,
                                   .nearPlane = MeshPreviewNearPlane,
-                                  .profiles = viewports});
+                                  .profiles = viewports,
+                                  .settings = editor.preview.settings});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());
     }

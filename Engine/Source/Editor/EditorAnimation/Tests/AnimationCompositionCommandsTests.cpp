@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Composition/AnimationCompositionSegmentText.h"
+#include "AnimationCompositionChildTestBench.h"
 #include "AnimationCompositionCommandsTestBench.h"
 
 #include <Base/InitializerList.h>
@@ -378,6 +379,55 @@ TEST(EditorAnimation_CompositionCommandsDoubleClickOpens) {
     bench.closesOnOpen = true;
     REQUIRE(twice(bench.At(1.5, Base, 0.75f)));
     CHECK(bench.opened == FixedId(RunId) && !bench.commands);
+}
+
+// 파생 컴포지션에서는 구성의 명령이 꺼지고 부모의 묶음이 있다.
+TEST(EditorAnimation_CompositionCommandsOfAChild) {
+    CommandsBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.OpenMenu(bench.Empty(0.5)));
+    CHECK(!bench.HasRow("Find Parent") && !bench.HasRow("Detach From Parent"));
+    REQUIRE(MakeChild(bench.assets) && AddSubstitution(bench.assets, RunId, SprintId) &&
+            bench.Refresh());
+
+    REQUIRE(bench.Select(bench.Segment(0, 1)));
+    REQUIRE(bench.OpenMenu(bench.At(1.5, Base, 0.75f)));
+    CHECK(bench.HasRow("Delete Segment") && !bench.IsOn("Delete Segment"));
+    CHECK(!bench.IsOn("Duplicate") && !bench.IsOn("Reset Segment Length") && bench.IsOn("Copy"));
+    REQUIRE(bench.Invoke("Revert To Parent"));
+    CHECK(bench.assets.Order(0, "Walk,Run,Jog") && bench.Steps() == 1);
+    REQUIRE(bench.Undo() && bench.assets.Order(0, "Walk,Sprint,Jog"));
+    REQUIRE(bench.Select(bench.Segment(0, 0)) && bench.OpenMenu(bench.At(0.5, Base, 0.25f)));
+    CHECK(bench.HasRow("Revert To Parent") && !bench.IsOn("Revert To Parent"));
+
+    REQUIRE(bench.Invoke("Find Parent") && bench.browsedParent == FixedId(BaseId));
+    REQUIRE(bench.OpenMenu(bench.Empty(0.5)) && !bench.IsOn("New Section\xE2\x80\xA6"));
+    REQUIRE(bench.Invoke("Edit Parent") && bench.openedParent == FixedId(BaseId));
+    REQUIRE(bench.OpenMenu(bench.Empty(0.5)) && bench.Invoke("Detach From Parent"));
+    CHECK(!bench.assets.edits.IsChild() && bench.assets.Order(0, "Walk,Sprint,Jog"));
+    REQUIRE(bench.OpenMenu(bench.Empty(0.5)));
+    CHECK(!bench.HasRow("Find Parent") && bench.IsOn("New Section\xE2\x80\xA6"));
+}
+
+// 바꿀 때 가산 종류를 보고, 부모의 클립을 고르면 되돌린다.
+TEST(EditorAnimation_CompositionCommandsReplaceInAChild) {
+    CommandsBench bench;
+    REQUIRE(bench.ready && MakeChild(bench.assets) && bench.Refresh());
+    AnimationCompositionSegmentCommands& segments = bench.commands->Segments();
+    const uint32 walk = NumberOfTrackItem(bench.Segment(0, 0));
+    CHECK(segments.CouldReplace(walk, FixedId(SprintId)));
+    CHECK(segments.CouldReplace(walk, FixedId(WalkId)));
+    CHECK(!segments.CouldReplace(walk, FixedId(LeanId)));
+    CHECK(!segments.CouldReplace(walk, FixedId(GallopId)));
+    segments.ReplaceClip(walk, FixedId(SprintId));
+    CHECK(bench.Refresh() && bench.assets.Order(0, "Sprint,Run,Jog"));
+    CHECK(segments.CanRevert(walk) && bench.notices == 0);
+    segments.ReplaceClip(walk, FixedId(LeanId));
+    segments.ReplaceClip(walk, FixedId(GallopId));
+    CHECK(bench.notices == 2 && bench.assets.Order(0, "Sprint,Run,Jog"));
+    segments.ReplaceClip(walk, FixedId(WalkId));
+    CHECK(bench.Refresh() && bench.assets.Order(0, "Walk,Run,Jog") && !segments.CanRevert(walk));
+    CHECK(SubstitutionCount(bench.assets) == 0 && bench.assets.failures == 0);
 }
 
 } // namespace animation_composition_commands_tests_file

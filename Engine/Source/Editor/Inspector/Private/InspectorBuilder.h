@@ -221,6 +221,8 @@ public:
         // 빈 TypeId, 아래 마디가 물려받는다). fieldAsset은 에셋 참조의 것이다(RestrictFieldAsset).
         TypeId fieldClass{};
         TypeId fieldAsset{};
+        // 같은 후보에 배치가 더한 조건이다(FilterFieldClasses — 없으면 null).
+        SharedPtr<Delegate<bool(const TypeLease&)>> classFilter{};
         // 필드 경로 행(29장 ST6d7)과 그 아래다: 그 행 필드까지의 단계 수(0이면 보통 필드 행), 마디
         // 키 씨앗, 그 행의 persistId(짓는 동안 산다).
         uint32 rowDepth = 0;

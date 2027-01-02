@@ -183,13 +183,13 @@ public:
 
     // 리플렉션 struct를 등록한다(Docs/Design/ReflectionFoundations.ko.md 4.6절, 생성 코드는
     // GeneratedType<S>::Register). 스키마는 클래스와 같은 TypeSchema이고 flags는 struct 플래그
-    // TypeFlags::Atomic만 받는다(ROCKS_STRUCT(Atomic) — 뜻은 Meta/TypeSchema.h TypeFlags, 조회는
-    // StructView::IsAtomic). baseType은 리플렉션 base struct다(리플렉션 B9k — 없으면 0): 먼저
-    // 등록되어 있어야 하고, fields가 base의 모든 필드를 같은 안정 ID·표현으로 펼쳐 담아야 하며,
-    // base가 Atomic이면 파생도 Atomic이어야 한다(TypeLease::IsA가 이 사슬을 본다). 입력 버퍼는 호출
-    // 동안 유효해야 하며 깊게 복사한다. 멤버 struct·enum·base struct·InstancedStruct<Base>의 Base가
-    // 먼저 등록되어 있어야 하고 이 struct가 등록된 동안 의존으로 붙잡힌다(그들의 Unregister는
-    // Busy). 주요 실패:
+    // TypeFlags::Atomic과 NetInput만 받는다(ROCKS_STRUCT(Atomic) — 뜻은 Meta/TypeSchema.h
+    // TypeFlags, 조회는 StructView::IsAtomic). baseType은 리플렉션 base struct다(리플렉션 B9k —
+    // 없으면 0): 먼저 등록되어 있어야 하고, fields가 base의 모든 필드를 같은 안정 ID·표현으로 펼쳐
+    // 담아야 하며, base가 Atomic이면 파생도 Atomic이어야 한다(TypeLease::IsA가 이 사슬을 본다).
+    // 입력 버퍼는 호출 동안 유효해야 하며 깊게 복사한다. 멤버 struct·enum·base
+    // struct·InstancedStruct<Base>의 Base가 먼저 등록되어 있어야 하고 이 struct가 등록된 동안
+    // 의존으로 붙잡힌다(그들의 Unregister는 Busy). 주요 실패:
     // - InvalidArgument: id 0, version 0, 자기 자신이 base, Atomic base 아래의 Atomic이 아닌 파생,
     //   담을 수 없는 InstancedStruct Base, Atomic이 아닌 플래그 비트(클래스 플래그 Abstract·
     //   WorldOnly 포함), 형식에 맞지 않는 타입 도구 이름(IsTypeToolName), 필드 서술 오류(Register와

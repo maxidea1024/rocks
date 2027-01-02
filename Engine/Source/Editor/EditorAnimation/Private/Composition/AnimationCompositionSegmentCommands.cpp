@@ -35,7 +35,7 @@ constexpr StringView PasteTitle = "Paste Segment";
 constexpr StringView PasteManyTitle = "Paste Segments";
 constexpr StringView DuplicateTitle = "Duplicate Segment";
 constexpr StringView DuplicateManyTitle = "Duplicate Segments";
-constexpr StringView ReplaceTitle = "Replace Animation";
+constexpr StringView RevertTitle = "Revert To Parent";
 constexpr StringView ResetTitle = "Reset Segment Length";
 
 constexpr TextLiteral CopyFailedText =
@@ -390,6 +390,18 @@ void AnimationCompositionSegmentCommands::ResetLength() noexcept {
 bool AnimationCompositionSegmentCommands::CouldReplace(uint32 number, AssetId clip) const noexcept {
     const AnimationCompositionEdits& edits = *workspace_.edits;
     const auto at = edits.FindSegment(number);
+    if (at && edits.IsChild()) {
+        // 부모의 클립을 고르면 되돌린다. 가산인 클립의 종류는 바꿀 때 본다.
+        const AssetId source = edits.ParentClip(at->track, at->segment);
+        const bool isPlain = edits.FitsSubstitution(source, AdditiveType::None);
+        return clip == source ||
+               CouldUseAnimationClip(
+                   *workspace_.packages, clip,
+                   {.skeleton = edits.Skeleton(),
+                    .additiveType = isPlain ? Optional<AdditiveType>(AdditiveType::None)
+                                            : Optional<AdditiveType>()});
+    }
+
     return at && CouldUseAnimationClip(*workspace_.packages, clip,
                                        {.skeleton = edits.Skeleton(),
                                         .additiveType = edits.TrackAdditiveType(
@@ -411,18 +423,32 @@ void AnimationCompositionSegmentCommands::ReplaceClip(uint32 number, AssetId cli
         return;
     }
 
-    const Optional<AdditiveType> wanted =
-        edits.TrackAdditiveType(at->track, Optional<uint32>(at->segment));
-    if (wanted && *wanted != replacement.additiveType) {
-        Notify(AnimationCompositionEditErrorText(ErrorCode::TypeMismatch));
+    if (const Text reason = FindAnimationCompositionReplaceProblem(edits, *at, replacement);
+        !reason.IsEmpty()) {
+        Notify(reason);
         return;
     }
 
-    (void)edits.Edit(
-        animation_composition_segment_commands::ReplaceTitle,
-        AnimationCompositionDraftEdit::CreateLambda([&](AnimationCompositionDraft& draft) noexcept {
-            return draft.ReplaceSegmentClip(at->track, at->segment, replacement.clip);
-        }));
+    (void)ReplaceAnimationCompositionClip(edits, *at, replacement);
+}
+
+bool AnimationCompositionSegmentCommands::CanRevert(uint32 number) const noexcept {
+    const AnimationCompositionEdits& edits = *workspace_.edits;
+    const auto at = edits.FindSegment(number);
+    return at && edits.CanReplaceClip(at->track, at->segment) &&
+           edits.HasSubstitution(edits.ParentClip(at->track, at->segment));
+}
+
+void AnimationCompositionSegmentCommands::RevertToParent(uint32 number) noexcept {
+    AnimationCompositionEdits& edits = *workspace_.edits;
+    (void)edits.Revision();
+    if (!CanRevert(number)) {
+        return;
+    }
+
+    const auto at = edits.FindSegment(number);
+    const AssetId source = edits.ParentClip(at->track, at->segment);
+    (void)edits.Substitute(animation_composition_segment_commands::RevertTitle, source, source);
 }
 
 } // namespace rocks::editor

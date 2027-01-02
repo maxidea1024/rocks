@@ -18,6 +18,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
@@ -47,6 +48,7 @@ class AnimationCompositionCommands;
 class AnimationCompositionDetails;
 class AnimationCompositionDropTarget;
 class AnimationCompositionItemDetails;
+class AnimationCompositionParentDocument;
 class AnimationCompositionPreview;
 class AnimationCompositionSectionsPanel;
 class AnimationCurveEditorPanel;
@@ -253,6 +255,11 @@ private:
     Result<void> BuildDetails(const AnimationCompositionWindowArgs& args) noexcept;
     // 고른 것과 바뀐 값을 두 속성 화면에 맞춘다.
     void UpdateDetails(bool isChanged) noexcept;
+    // 두 속성 화면이 보일 객체를 맞춘다. 파생 컴포지션이면 부모를 고칠 수 없게 보인다(14.5절).
+    void UpdateDetailsOwner() noexcept;
+    // content가 object를 보이게 한다. null이면 비운다. 실패는 로그로 남기고 거짓이다.
+    bool ShowDetails(const AssetDetailsContent& content, ObjectHandle object) noexcept;
+    Result<void> OpenParentDocument(ObjectHandle parent) noexcept;
     // 앞에 읽은 것과 다르면 참이다.
     bool ReadSelectedItems() noexcept;
     void ReleaseDetails() noexcept;
@@ -275,6 +282,11 @@ private:
     void OpenClip(AssetId clip) noexcept;
     // Asset Browser에서 보인다.
     void BrowseClip(AssetId clip) noexcept;
+    void OpenParent(AssetId parent) noexcept;
+    void BrowseParent(AssetId parent) noexcept;
+    // 등록된 편집기로 연다. 열 수 없으면 title과 까닭을 알린다.
+    void OpenAsset(TypeId type, AssetId asset, TextLiteral title, TextLiteral noEditor) noexcept;
+    void BrowseAsset(AssetId asset, TextLiteral title) noexcept;
     void Notify(const Text& title, const Text& detail, bool isFailure) noexcept;
     Result<void> FillForSelfCheck() noexcept;
 
@@ -325,6 +337,10 @@ private:
     AssetDetailsContent itemDetails_{};
     EditDocument* document_ = nullptr;
     EditCommands* editCommands_ = nullptr;
+    // 파생 컴포지션일 때 부모를 담는다. 두 속성 화면보다 나중에 부순다.
+    UniquePtr<AnimationCompositionParentDocument> parentDocument_;
+    // 두 속성 화면이 읽는 객체다. 컴포지션 자신이거나 부모이고, 보일 것이 없으면 null이다.
+    ObjectHandle detailsOwner_{};
     // 고른 것의 속성 화면이 대상을 보이는지다.
     bool showsItems_ = false;
     SharedPtr<ui::Element> clips_;

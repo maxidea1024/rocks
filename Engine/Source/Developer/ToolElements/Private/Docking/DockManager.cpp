@@ -605,6 +605,7 @@ Result<void> DockManager::ReopenTab(usize index, SlotHandle stack) noexcept {
     (void)node.tabs.TryInsert(index, at);
     node.selected = at;
     RebuildChildren();
+    MakeTabCurrent(index);
     return Result<void>::Success();
 }
 
@@ -801,6 +802,8 @@ Result<void> DockManager::ActivateTab(StringView id) noexcept {
             if (node.selected != i) {
                 node.selected = i;
                 RebuildChildren();
+                // 앞으로 가져온 탭이 지금 쓰는 탭이다(UE RefreshParentContent).
+                MakeTabCurrent(index);
             }
 
             return Result<void>::Success();
@@ -963,6 +966,10 @@ void DockManager::CloseAt(usize i) noexcept {
     tabs_[i].hiddenPlace = place;
     RebuildChildren();
     DropViews(i);
+    // 남은 앞 탭이 지금 쓰는 탭이 된다(UE RefreshParentContent).
+    if (const Node* node = nodes_.Find(stack); node && !node->tabs.IsEmpty()) {
+        MakeTabCurrent(node->tabs[node->selected]);
+    }
 }
 
 Result<void> DockManager::Dock(StringView id, StringView relativeTo, DockSide side,
@@ -1255,6 +1262,7 @@ Result<void> DockManager::Place(usize index, SlotHandle target, DockSide side, u
 
     ForgetClosedStack(index);
     RebuildChildren();
+    MakeTabCurrent(index);
     return Result<void>::Success();
 }
 

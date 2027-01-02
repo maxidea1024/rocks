@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SharedPtr.h>
@@ -11,6 +12,7 @@
 #include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/RenderInstancePayload.h>
 #include <World/Physics/PhysicsBodyHandle.h>
+#include <WorldIntegration/Components/BakedInstanceOrigin.h>
 #include <WorldIntegration/Components/InstanceIdTable.h>
 #include <WorldIntegration/Components/InstanceIndexListener.h>
 #include <WorldIntegration/Components/InstanceIndexListenerHandle.h>
@@ -86,6 +88,45 @@ public:
     // 없으면 0이다. 인스턴스가 바뀐 뒤 처음 부를 때만 모두 훑는다. 텍스처 스트리밍이 쓴다
     // (Docs/Design/TextureStreaming 5.7.4절).
     float LargestInstanceScale() const noexcept;
+
+    // 인스턴스의 수나 변환이 바뀔 때마다 커지는 수다. 저장하지 않으며 0이 아니다.
+    uint64 InstancesRevision() const noexcept {
+        return instancesRevision_;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 인스턴스의 수와 컴포넌트 공간 변환의 해시다(PlacementHasher, 배열 순서). 구운 조명이 지금
+    // 인스턴스와 맞는지 견주는 데 쓴다(Docs/Design/Ignis 14.8.12절). 바뀐 뒤 처음 부를 때만 모두
+    // 훑으므로, 끌고 있는 동안에는 InstancesRevision이 멎기를 기다렸다 부른다.
+    ContentHash InstancesHash() const noexcept;
+#endif
+
+    // 이 인스턴스들을 구운 조명에서 찾을 자리다. 다른 컴포넌트가 저장한 인스턴스를 그리는 쪽이
+    // 인스턴스를 넣거나 바꾼 뒤마다 쓴다. 쓰면 그때의 인스턴스를 구운 것과 같다고 보고
+    // HasUnbakedInstances가 거짓이 된다.
+    void SetBakedOrigin(const BakedInstanceOrigin& origin) noexcept;
+
+    const BakedInstanceOrigin& BakedOrigin() const noexcept {
+        return bakedOrigin_;
+    }
+
+    // 게임이 실행 중에 인스턴스를 더하거나 옮겼는지다. 그런 것은 구운 그림자에 없으므로 컴포넌트
+    // 전체를 굽지 않은 것으로 그린다. 없앤 것은 세지 않는다. 편집 World에서는 늘 거짓이다.
+    bool HasUnbakedInstances() const noexcept {
+        return hasUnbakedInstances_;
+    }
+
+    // 구운 조명의 답이 달라질 수 있을 때마다(인스턴스의 수·변환, BakedOrigin) 커지는 수다. 0이
+    // 아니다.
+    uint64 BakedPlacementRevision() const noexcept {
+        return instancesRevision_ + bakedOriginRevision_;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 구운 항목의 지문과 견줄 해시다: BakedOrigin이 있으면 그 placedHash, 게임이 인스턴스를 없앤
+    // 뒤면 없애기 전의 것, 아니면 InstancesHash다.
+    ContentHash BakedPlacementHash() const noexcept;
+#endif
 
     // 끝에 하나 더하고 번호를 돌려준다(UE AddInstance — ISM.cpp:3627). custom data는 0으로 붙인다.
     // 통지 Added 하나. 오류: 무효 변환(비유한·정규화 안 된 회전), 알림 중, 할당 실패.
@@ -480,6 +521,12 @@ private:
     bool IsValidCustomDataIndex(int32 instance, int32 dataIndex) const noexcept;
     // 인스턴스 변경 뒤의 공통 처리(bounds 무효화).
     void OnInstanceGeometryChanged() noexcept;
+    // 게임이 실행되는 World인가다(편집 World와 실행하지 않는 World가 아니다).
+    bool IsInPlayWorld() const noexcept;
+    // 인스턴스를 더하거나 옮기는 함수가 부른다.
+    void NoteInstancesPlaced() noexcept;
+    // 인스턴스를 없애기 직전에 부른다.
+    void NoteInstancesRemoving() noexcept;
 
     // --- 인스턴스 body(43.10절 — InstancedStaticMeshPhysics.cpp) ---
 
@@ -588,6 +635,18 @@ private:
     ROCKS_NATIVE() ComponentBounds preparedLocalBounds_;
     // LargestInstanceScale의 결과다. 음수면 다시 구한다.
     ROCKS_NATIVE() mutable float largestInstanceScale_ = -1.0f;
+    ROCKS_NATIVE() uint64 instancesRevision_ = 1;
+    // InstancesHash의 결과와 그때의 판이다.
+    ROCKS_NATIVE() mutable uint64 instancesHashRevision_ = 0;
+    ROCKS_NATIVE() mutable ContentHash instancesHash_;
+    ROCKS_NATIVE() BakedInstanceOrigin bakedOrigin_;
+    ROCKS_NATIVE() uint64 bakedOriginRevision_ = 0;
+    ROCKS_NATIVE() bool hasUnbakedInstances_ = false;
+#if ROCKS_WITH_EDITOR_DATA
+    // 게임이 처음 없애기 직전의 InstancesHash다.
+    ROCKS_NATIVE() bool keepsPlayedHash_ = false;
+    ROCKS_NATIVE() ContentHash playedHash_;
+#endif
     ROCKS_NATIVE() Array<ListenerEntry> listeners_;
     ROCKS_NATIVE() uint32 nextListenerId_ = 1;
     // 알림 깊이다(0이 아니면 인스턴스 변경은 Fatal).
