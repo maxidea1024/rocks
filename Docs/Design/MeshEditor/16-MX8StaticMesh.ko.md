@@ -13,7 +13,7 @@
 | MX8e | viewport 그리기와 Show 토글, 클릭으로 고르기, 화면 글, UV 보기(16.6절) | MX8c·MX8d |
 | MX8f | gizmo로 옮기기·돌리기·크기 바꾸기(16.7절) | MX8e |
 | MX8g | UV 채널 지우기(16.8절) | MX8e |
-| MX8h | Vert Colors·Physical Material Masks 보기(16.6절 1) | 렌더러의 보기 두 가지 |
+| MX8h | Vert Colors·Physical Material Masks 보기([21장](21-MX8hMaterialViews.ko.md)) | MX8e |
 
 뒤로 미루는 것은 둘이다. 기반이 없어서다.
 
@@ -164,7 +164,7 @@ UE 근거는 `StaticMeshEditorViewportClient.cpp`(그리기 505–720행, 글 75
    | 구분선 뒤 | Show Pivot(Alt+P), Bounds, Simple Collision, Complex Collision |
 
    Show 메뉴의 맨 위에 이 묶음을 두고, Grid를 비롯한 공용 묶음이 그 뒤에 온다. 명령은 정적 메시 편집기 명령 셋에 있고 글과 도움말은 UE와 같다. Grid의 Shift+Alt+G는 이 편집기만의 키라 두지 않는다(공용 명령이다).
-   - **Vert Colors·Physical Material Masks**는 렌더러의 보기가 먼저 있어야 하므로 여기서 만들지 않는다(MX8h). Nanite Fallback·Distance Field·Ray Tracing Fallback은 대응하는 자료가 생길 때 더한다.
+   - **Vert Colors·Physical Material Masks**는 [21장](21-MX8hMaterialViews.ko.md)이 정한다(MX8h). Nanite Fallback·Distance Field·Ray Tracing Fallback은 대응하는 자료가 생길 때 더한다.
 2. **그릴 메시**(`MeshDrawGeometry`). 미리보기가 그리고 있는 쿠킹 LOD에서 위치, 접선 기저, UV, 삼각형, 섹션을 푼 사본이다. 편집 중인 원본이 아니라 화면에 보이는 것과 같은 정점이다(UE도 렌더 데이터를 쓴다). 화면에 필요한 보기가 켜졌을 때 읽고, 메시 객체나 LOD가 바뀌면 다시 읽는다. 읽지 못하면 Warning을 한 번 남기고 그 보기를 그리지 않는다. 복잡 충돌은 이 사본이 아니라 미리보기 메시의 충돌 LOD에서 따로 읽는다. 삼각형이 40만 개를 넘으면 변을 모으지 않고 바로 "Too many elements to draw"에 넣는다.
 3. **그리기.** 소켓과 단순 충돌은 편집 중인 메시의 값이라 저장하기 전에도 바로 보인다. 나머지는 미리보기 메시의 값이다.
 
