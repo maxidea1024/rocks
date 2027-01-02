@@ -122,6 +122,10 @@ NetTickAdjustment NetTickClock::Update(const NetTickPosition& position, uint64 n
     } else if (isNew && nowNs - shortSinceNs_ >= windowNs * 2) {
         // 지연 한 번은 서버의 창 하나 동안만 보인다. 그보다 오래 이어진 것이다.
         isShort_ = false;
+        if (tooShort > RestartTicks) {
+            return {.restart = true};
+        }
+
         return {.jump = math::Min(static_cast<uint32>(math::Ceil(tooShort)), MaxJumpTicks)};
     }
 

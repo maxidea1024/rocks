@@ -28,8 +28,7 @@ void NetClientTicks::ApplyTimeScale() noexcept {
     NetTickClockSettings applied = settings_;
     // 0이면 tick이 흐르지 않는다. Update가 아무것도 정하지 않는다.
     if (timeScale_ > 0.0F) {
-        applied.tickNs = static_cast<uint64>(static_cast<double>(settings_.tickNs) /
-                                             static_cast<double>(timeScale_));
+        applied.tickNs = ScaleTickNs(settings_.tickNs, timeScale_);
     }
 
     clock_.SetSettings(applied);
@@ -73,24 +72,32 @@ NetFrameOutcome NetClientTicks::ReadClock(NetBitReader& reader, uint64 arrivalNs
 
 void NetClientTicks::Start(uint64 roundTripNs, uint64 variationNs, uint64 stepCount,
                            uint64 nowNs) noexcept {
+    Place(FirstTick(roundTripNs, variationNs, nowNs), stepCount);
+    started_ = true;
+}
+
+NetTick NetClientTicks::FirstTick(uint64 roundTripNs, uint64 variationNs,
+                                  uint64 nowNs) const noexcept {
     NetTickClockSettings scaled = settings_;
     if (timeScale_ > 0.0F) {
-        scaled.tickNs = static_cast<uint64>(static_cast<double>(settings_.tickNs) /
-                                            static_cast<double>(timeScale_));
+        scaled.tickNs = ScaleTickNs(settings_.tickNs, timeScale_);
     }
 
     // 멈춘 서버의 tick은 그사이 나아가지 않았다.
     const bool flows = !paused_ && timeScale_ > 0.0F;
-    firstTick_ = NetTickClock::FirstTick(scaled, {.serverTick = newestServerTick_,
-                                                  .arrivalNs = flows ? serverTickNs_ : nowNs,
-                                                  .roundTripNs = roundTripNs,
-                                                  .variationNs = variationNs,
-                                                  .nowNs = nowNs});
-    base_ = firstTick_.value - 1 - stepCount;
+    return NetTickClock::FirstTick(scaled, {.serverTick = newestServerTick_,
+                                            .arrivalNs = flows ? serverTickNs_ : nowNs,
+                                            .roundTripNs = roundTripNs,
+                                            .variationNs = variationNs,
+                                            .nowNs = nowNs});
+}
+
+void NetClientTicks::Place(NetTick first, uint64 stepCount) noexcept {
+    firstTick_ = first;
+    base_ = first.value - 1 - stepCount;
     newestSent_ = NetTick(firstTick_.value - 1);
     position_ = {.tick = newestSent_};
     arrived_ = NumericLimits<uint64>::Max();
-    started_ = true;
 }
 
 void NetClientTicks::Advance(uint64 stepCount, double alpha) noexcept {
@@ -100,7 +107,8 @@ void NetClientTicks::Advance(uint64 stepCount, double alpha) noexcept {
 }
 
 bool NetClientTicks::WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 redundancy) noexcept {
-    if (!started_ || position_.tick <= newestSent_) {
+    // 장부가 가득 찼으면 다음 frame에 보낸다. 항목이 없는 다른 frame까지 막지 않는다.
+    if (!started_ || position_.tick <= newestSent_ || !packet.HasLedgerSpace()) {
         return false;
     }
 
@@ -148,7 +156,8 @@ void NetClientTicks::OnPacketFate(const NetPacketFate& fate) noexcept {
     }
 }
 
-NetClientTickState NetClientTicks::Update(uint64 nowNs) noexcept {
+NetClientTickState NetClientTicks::Update(uint64 roundTripNs, uint64 variationNs,
+                                          uint64 nowNs) noexcept {
     NetClientTickState state{.held = !started_, .paused = paused_, .timeScale = timeScale_};
     if (!started_ || paused_ || timeScale_ <= 0.0F) {
         held_ = false;
@@ -158,7 +167,15 @@ NetClientTickState NetClientTicks::Update(uint64 nowNs) noexcept {
     const NetTickAdjustment next = clock_.Update(position_, nowNs);
     counts_.holds += next.held && !held_ ? 1 : 0;
     held_ = next.held;
-    if (next.jump != 0) {
+    if (next.restart) {
+        // tick은 줄지 않는다. 그사이의 입력은 만들지 않는다.
+        const NetTick wanted = FirstTick(roundTripNs, variationNs, nowNs);
+        const NetTick first = wanted > position_.tick ? wanted : position_.tick + 1;
+        const uint64 stepCount = position_.tick.value - base_;
+        ++counts_.restarts;
+        Place(first, stepCount);
+        clock_.Clear();
+    } else if (next.jump != 0) {
         ++counts_.jumps;
         counts_.jumpedTicks += next.jump;
         base_ += next.jump;

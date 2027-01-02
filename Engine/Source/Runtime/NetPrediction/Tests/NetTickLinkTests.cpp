@@ -115,7 +115,7 @@ bool Carries(const Packet& packet, uint64 newest, uint32 count) noexcept {
 TEST(NetClientTicks_NumbersTheStepsOfTheWorld) {
     NetClientTicks client = Client();
     CHECK((!client.CanStart() && !client.HasStarted() && client.TickAt(7) == NetTick{}));
-    CHECK(client.Update(Second).held);
+    CHECK(client.Update(0, 0, Second).held);
     client.OnServerTick(NetTick(100), Second);
     client.OnServerTick(NetTick(99), 2 * Second); // 뒤늦게 온 것은 무시한다
     CHECK((client.CanStart() && client.NewestServerTick() == NetTick(100)));
@@ -123,7 +123,7 @@ TEST(NetClientTicks_NumbersTheStepsOfTheWorld) {
     client.Start(30 * Ms, 0, 7, Second + 20 * Ms);
     CHECK((client.HasStarted() && client.TickAt(7) == NetTick(105)));
     CHECK(client.TickAt(8) == NetTick(106));
-    CHECK(!client.Update(Second).held);
+    CHECK(!client.Update(0, 0, Second).held);
 
     // 스텝을 많이 돌린 World에서도 번호가 작을 수 있다.
     NetClientTicks late = Client();
@@ -317,7 +317,7 @@ TEST(NetTickLink_ClockFollowsThePauseAndTheTimeScale) {
         [&](NetPacketWriter& writer) noexcept { return server.WriteClock(writer, Second, 0); }, 4));
     CHECK(write(Second));
     CHECK(ToClient(client, packet, Second) == NetFrameOutcome::Accepted);
-    CHECK((client.NewestServerTick() == NetTick(100) && !client.Update(Second).paused));
+    CHECK((client.NewestServerTick() == NetTick(100) && !client.Update(0, 0, Second).paused));
     // 간격마다 한 번이다.
     CHECK(!write(Second + 49 * Ms));
     CHECK(write(Second + 50 * Ms));
@@ -328,12 +328,12 @@ TEST(NetTickLink_ClockFollowsThePauseAndTheTimeScale) {
     CHECK(write(Second + 52 * Ms));
     const Packet paused = packet;
     CHECK(ToClient(client, packet, Second + 52 * Ms) == NetFrameOutcome::Accepted);
-    CHECK(client.Update(Second).paused);
+    CHECK(client.Update(0, 0, Second).paused);
     CHECK(!write(Second + 53 * Ms));
     server.SetState(NetTick(106), false, 0.5F);
     CHECK(write(Second + 54 * Ms));
     CHECK(ToClient(client, packet, Second + 54 * Ms) == NetFrameOutcome::Accepted);
-    NetClientTickState state = client.Update(Second);
+    NetClientTickState state = client.Update(0, 0, Second);
     CHECK((!state.paused && state.timeScale == 0.5F));
     // 낡은 것과 다른 월드의 것은 보지 않는다.
     CHECK(ToClient(client, paused, Second) == NetFrameOutcome::Accepted);
@@ -343,7 +343,7 @@ TEST(NetTickLink_ClockFollowsThePauseAndTheTimeScale) {
               bits.WriteBool(true);
               bits.WriteBits(0, 2);
           }) == NetFrameOutcome::Accepted);
-    state = client.Update(Second);
+    state = client.Update(0, 0, Second);
     CHECK((!state.paused && state.timeScale == 0.5F));
     CHECK(client.NewestServerTick() == NetTick(106));
 
@@ -366,7 +366,7 @@ TEST(NetTickLink_ClockFollowsThePauseAndTheTimeScale) {
     CHECK(server.SmallestMargin(Second + 20 * Ms) == nullptr);
     CHECK(write(Second + 60 * Ms));
     CHECK(ToClient(client, packet, Second + 60 * Ms) == NetFrameOutcome::Accepted);
-    CHECK((client.Update(Second).timeScale == 0.0F && !client.Update(Second).held));
+    CHECK((client.Update(0, 0, Second).timeScale == 0.0F && !client.Update(0, 0, Second).held));
 }
 
 // 멈춘 서버에 들어오면 멈춘 동안 지난 시간을 더하지 않는다.
@@ -413,7 +413,7 @@ TEST(NetTickLink_TheMarginSurvivesTheWire) {
             return server.WriteClock(writer, now, 0);
         }));
         CHECK(ToClient(client, clock, arrival) == NetFrameOutcome::Accepted);
-        (void)client.Update(arrival);
+        (void)client.Update(0, 0, arrival);
         const double wanted = math::Max(static_cast<double>(early) / 10.0, -64.0);
         CHECK((client.ExpectedMargin() <= wanted + 1.0e-6 &&
                client.ExpectedMargin() > wanted - 0.0626));
@@ -491,7 +491,7 @@ TEST(NetTickLink_KeepsInputsOnTimeThroughLossPauseAndDelay) {
                     CHECK(up.TryPushBack(sent));
                 }
 
-                const NetClientTickState next = client.Update(now);
+                const NetClientTickState next = client.Update(2 * delay, 0, now);
                 REQUIRE(world.SetFixedAccumulationScale(next.scale));
                 world.SetFixedAccumulationHeld(next.held);
                 world.SetNetPaused(next.paused);
@@ -534,6 +534,86 @@ TEST(NetTickLink_KeepsInputsOnTimeThroughLossPauseAndDelay) {
     const uint64 faster = server.Counts().missed;
     run(5 * Second);
     CHECK(server.Counts().missed == faster);
+}
+
+// 클라이언트만 오래 멈췄으면 건너뛰기로 따라잡지 않고 tick을 다시 놓는다.
+TEST(NetClientTicks_StartsAnewWhenFarBehind) {
+    NetClientTicks client = Client();
+    client.OnServerTick(NetTick(100), Second);
+    client.Start(0, 0, 0, Second);
+    uint64 steps = 0;
+    Packet packet;
+    const auto frame = [&](uint64 nowNs, uint64 serverTick, int32 margin) noexcept {
+        client.Advance(++steps, 0.0);
+        packet = {};
+        CHECK(!Build(packet, [&](NetPacketWriter& writer) noexcept {
+            return client.WriteInput(writer, nowNs, 3);
+        }));
+        const uint64 sent = client.TickAt(steps).value;
+        CHECK(GiveClock(
+                  client,
+                  [&](NetBitWriter& bits) noexcept {
+                      bits.WriteBits(3, 4);
+                      bits.WriteBits(serverTick, 32);
+                      bits.WriteBits(0, 2);
+                      bits.WriteBool(true);
+                      bits.WriteBits(static_cast<uint64>(2'048 + margin * 16), 12);
+                      bits.WriteBits(sent, 32);
+                  },
+                  nowNs) == NetFrameOutcome::Accepted);
+        (void)client.Update(30 * Ms, 0, nowNs);
+    };
+    uint64 now = Second;
+    uint64 serverTick = 1'000;
+    for (uint32 index = 0; index < 60 && client.Counts().restarts == 0; ++index) {
+        now += TickNs;
+        frame(now, ++serverTick, -64);
+    }
+
+    // 서버의 지금 tick에 왕복 3과 여유 1을 더한 것이 다음 스텝이다.
+    CHECK((client.Counts().restarts == 1 && client.Counts().jumps == 0));
+    CHECK(client.TickAt(steps + 1) == NetTick(serverTick + 4));
+    CHECK(client.TickAt(steps) == NetTick(serverTick + 3));
+    // 그사이의 입력은 싣지 않는다.
+    now += TickNs;
+    frame(now, ++serverTick, 1);
+    CHECK(Carries(packet, serverTick + 3, 1));
+    CHECK(client.Counts().restarts == 1);
+}
+
+// 거의 멈춘 배율도 셀 수 있는 길이가 된다.
+TEST(NetTickLink_TakesAnyTimeScale) {
+    NetClientTicks client = Client();
+    CHECK(GiveClock(client, [](NetBitWriter& bits) noexcept {
+              bits.WriteBits(3, 4);
+              bits.WriteBits(9, 32);
+              bits.WriteBits(0b10, 2);
+              bits.WriteFloat(1.0e-30F);
+              bits.WriteBool(false);
+          }) == NetFrameOutcome::Accepted);
+    client.Start(30 * Ms, 30 * Ms, 0, Second);
+    CHECK(client.TickAt(1) == NetTick(11));
+    NetServerTicks server = Server();
+    server.SetState(NetTick(9), false, 1.0e-30F);
+    server.Start(NetTick(9));
+    server.Run(NetTick(10), Second);
+    CHECK(server.Counts().missed == 1);
+}
+
+// 보고 사이가 창보다 길면 클라이언트가 모두 낡은 것으로 본다.
+TEST(NetServerTicks_ReportsAtLeastTwiceAWindow) {
+    NetServerTicks server = Server();
+    server.SetState(NetTick(9), false, 1.0F);
+    const auto writes = [&](uint64 nowNs) noexcept {
+        Packet packet;
+        CHECK(!Build(packet, [&](NetPacketWriter& writer) noexcept {
+            return server.WriteClock(writer, nowNs, Second);
+        }));
+        return packet.frames == 1;
+    };
+    CHECK(writes(Second));
+    CHECK(!writes(Second + 124 * Ms));
+    CHECK(writes(Second + 125 * Ms));
 }
 
 } // namespace net_tick_link_tests_file

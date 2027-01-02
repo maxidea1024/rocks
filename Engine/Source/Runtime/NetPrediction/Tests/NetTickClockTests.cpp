@@ -381,14 +381,23 @@ TEST(NetTickClock_DecidesFromTheNewestReport) {
     // 아무리 모자라도 한 번에 여덟이다.
     NetTickClock jumping(settings);
     for (uint64 ms = 0; ms < 500; ms += 10) {
-        CHECK(report(jumping, ms, 0.0, -30.0).jump == 0);
+        CHECK(report(jumping, ms, 0.0, -15.0).jump == 0);
     }
 
     // 새 보고 없이 시간만 지난 것으로는 건너뛰지 않는다.
     CHECK(jumping.Update(positionAt(500, 0.0), Second + 500 * Ms).jump == 0);
-    CHECK(report(jumping, 500, 0.0, -30.0).jump == NetTickClock::MaxJumpTicks);
+    CHECK(report(jumping, 500, 0.0, -15.0).jump == NetTickClock::MaxJumpTicks);
     // 건너뛴 뒤에는 처음부터 다시 본다.
-    CHECK(report(jumping, 510, 0.0, -30.0).jump == 0);
+    CHECK(report(jumping, 510, 0.0, -15.0).jump == 0);
+
+    // 그보다 모자라면 다시 놓으라고 한다.
+    NetTickClock lost(settings);
+    for (uint64 ms = 0; ms < 500; ms += 10) {
+        CHECK(!report(lost, ms, 0.0, -15.1).restart);
+    }
+
+    const NetTickAdjustment anew = report(lost, 500, 0.0, -15.1);
+    CHECK((anew.restart && anew.jump == 0));
 
     // 스텝 사이의 자리는 여유가 아니다. 꼭 넷이 모자란 것은 건너뛰지 않는다.
     NetTickClock fraction(settings);

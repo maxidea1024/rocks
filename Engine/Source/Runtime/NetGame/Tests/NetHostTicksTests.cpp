@@ -1,6 +1,8 @@
 #include "NetGameRpcTestSupport.h"
 
+#include <Core/Assert.h>
 #include <NetGame/NetGameStats.h>
+#include <World/WorldSettingsValues.h>
 
 // 서버와 클라이언트의 tick을 맞추는 것이 두 엔진에서 이어져 도는지다(Docs/Design/GameNetworking
 // 9.16–9.18절). 계산은 NetPrediction의 시험이 본다.
@@ -13,6 +15,20 @@ namespace {
 
 GameClock& ClockOf(Games& games) noexcept {
     return games.client.Current()->Clock();
+}
+
+// 서버가 그 접속자에 대해 센 것이다.
+const NetStatBlock& PlayerStats(Games& games) noexcept {
+    const NetStatBlock* stats = nullptr;
+    games.server.Host().ServerSession()->ForEachPlayer(
+        [&](NetSessionPlayer& player) noexcept { stats = &player.Connection().Stats(); });
+    ROCKS_ASSERT(stats != nullptr);
+    return *stats;
+}
+
+// 클라이언트가 서버와의 접속에 대해 센 것이다.
+const NetStatBlock& LinkStats(Games& games) noexcept {
+    return games.client.Host().ClientSession()->Connection()->Stats();
 }
 
 uint64 Steps(Table& table) noexcept {
@@ -40,17 +56,17 @@ TEST(NetHostTicks_ClientStepsOnceItMayPlayAndStaysAhead) {
 
     // 처음의 어림이 자리 잡을 때까지 준다.
     games.Run(5 * Second);
-    const uint64 missed = games.ServerStats().Total(StatInputMissed);
+    const uint64 missed = PlayerStats(games).Total(StatInputMissed);
     const uint64 here = Steps(games.client);
     const uint64 there = Steps(games.server);
     games.Run(5 * Second);
-    CHECK(games.ServerStats().Total(StatInputMissed) == missed);
-    CHECK(games.ServerStats().Total(StatInputTooEarly) == 0);
+    CHECK(PlayerStats(games).Total(StatInputMissed) == missed);
+    CHECK(PlayerStats(games).Total(StatInputTooEarly) == 0);
     // 같은 빠르기다. 조절은 1% 안팎이다.
     const uint64 ours = Steps(games.client) - here;
     const uint64 theirs = Steps(games.server) - there;
     CHECK((ours + 5 >= theirs && ours <= theirs + 5));
-    CHECK(games.ClientStats().Total(StatClockJumps) == 0);
+    CHECK(LinkStats(games).Total(StatClockJumps) == 0);
 }
 
 // 서버가 멈추면 클라이언트도 멈추고, 풀면 이어 간다. 클라이언트 자신의 pause는 건드리지 않는다.
@@ -59,7 +75,7 @@ TEST(NetHostTicks_ClientFollowsThePauseOfTheServer) {
     games.Join();
     games.server.Current()->SetPaused(true);
     REQUIRE(games.RunUntil([&]() noexcept { return ClockOf(games).IsNetPaused(); }, 10));
-    CHECK(!ClockOf(games).IsPaused());
+    CHECK(!ClockOf(games).IsGamePaused());
     games.Run(3);
     const uint64 stopped = Steps(games.client);
     games.Run(Second);
@@ -69,9 +85,9 @@ TEST(NetHostTicks_ClientFollowsThePauseOfTheServer) {
     REQUIRE(games.RunUntil([&]() noexcept { return !ClockOf(games).IsNetPaused(); }, 10));
     games.Run(3 * Second);
     CHECK(Steps(games.client) >= stopped + 2 * Second);
-    const uint64 missed = games.ServerStats().Total(StatInputMissed);
+    const uint64 missed = PlayerStats(games).Total(StatInputMissed);
     games.Run(Second);
-    CHECK(games.ServerStats().Total(StatInputMissed) == missed);
+    CHECK(PlayerStats(games).Total(StatInputMissed) == missed);
 }
 
 // 시간 배율은 서버의 것이다.
@@ -90,20 +106,50 @@ TEST(NetHostTicks_ClientFollowsTheTimeScaleOfTheServer) {
     CHECK(games.RunUntil([&]() noexcept { return ClockOf(games).TimeScale() == 1.0; }, 10));
 }
 
+// 배율을 끝까지 올려도 스텝을 버리지 않는다.
+TEST(NetHostTicks_ClientKeepsUpWithTheFastestServer) {
+    Games games;
+    games.Join();
+    CHECK(games.server.Current()->Clock().SetTimeScale(DefaultMaxGlobalTimeDilation));
+    REQUIRE(games.RunUntil(
+        [&]() noexcept { return ClockOf(games).TimeScale() == DefaultMaxGlobalTimeDilation; }, 10));
+    games.Run(3 * Second);
+    const uint64 here = Steps(games.client);
+    games.Run(Second);
+    CHECK(Steps(games.client) - here >= 19 * uint64{Second});
+}
+
+// 클라이언트만 오래 멈췄다 풀려도 곧 다시 제때 보낸다.
+TEST(NetHostTicks_ClientRecoversFromItsOwnPause) {
+    Games games;
+    games.Join();
+    games.client.Current()->SetPaused(true);
+    games.Run(10 * Second);
+    games.client.Current()->SetPaused(false);
+    games.Run(3 * Second);
+    CHECK(LinkStats(games).Total(StatClockRestarts) >= 1);
+    const uint64 missed = PlayerStats(games).Total(StatInputMissed);
+    games.Run(2 * Second);
+    CHECK(PlayerStats(games).Total(StatInputMissed) == missed);
+}
+
 // 서버가 멈춘 채로 접속이 끊겨도 남은 World가 굳지 않는다.
 TEST(NetHostTicks_LosingTheServerReleasesTheClock) {
     Games games;
     games.Join();
+    CHECK(games.server.Current()->Clock().SetTimeScale(0.0));
     games.server.Current()->SetPaused(true);
     REQUIRE(games.RunUntil([&]() noexcept { return ClockOf(games).IsNetPaused(); }, 10));
+    CHECK(ClockOf(games).TimeScale() == 0.0);
     GameClock& clock = ClockOf(games);
     const World* world = games.client.Current();
     games.client.Host().Disconnect();
     bool isReleased = false;
     REQUIRE(games.RunUntil([&]() noexcept {
         if (games.client.Current() == world) {
-            isReleased = isReleased || (!clock.IsNetPaused() && !clock.IsFixedAccumulationHeld() &&
-                                        clock.FixedAccumulationScale() == 1.0);
+            isReleased =
+                isReleased || (!clock.IsNetPaused() && !clock.IsFixedAccumulationHeld() &&
+                               clock.FixedAccumulationScale() == 1.0 && clock.TimeScale() == 1.0);
         }
 
         return games.client.Host().State() == NetHostState::Offline;

@@ -17,6 +17,10 @@ inline constexpr uint32 NetInputItemKind = 6;
 // Input 하나가 싣는 tick의 상한이다.
 inline constexpr uint32 NetMaxInputTicks = 16;
 
+// 배율이 scale일 때 tick 하나의 실제 길이다. scale은 0보다 크다. 거의 멈춘 배율도 한 시간으로
+// 자른다.
+uint64 ScaleTickNs(uint64 tickNs, float scale) noexcept;
+
 struct NetInputFrame {
     uint8 worldEpoch = 0; // 하위 4 bit만 싣는다
     NetTick newest;

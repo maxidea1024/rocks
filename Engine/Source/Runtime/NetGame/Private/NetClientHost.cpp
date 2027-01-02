@@ -10,6 +10,7 @@
 #include "NetWorldReceiver.h"
 
 #include <Base/Compiler.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.h>
@@ -23,6 +24,7 @@
 #include <NetTransport/NetTransportSettings.h>
 #include <Platform/Clock.h>
 #include <World/World.h>
+#include <World/WorldSettingsValues.h>
 
 namespace rocks::net {
 
@@ -263,6 +265,11 @@ void NetClientHost::StartSession(SharedPtr<const NetSharedSecret> secret) noexce
 }
 
 Result<void> NetClientHost::TryStartSession(SharedPtr<const NetSharedSecret> secret) noexcept {
+    // 통계의 자리는 끝점을 만들 때 정해진다.
+    if (auto registered = TryRegisterNetGameStats(); !registered) {
+        return registered;
+    }
+
     NetSessionClientDesc desc;
     if (shared_.settings != nullptr) {
         ApplyNetTransportSettings(desc.endpoint);
@@ -458,19 +465,23 @@ void NetClientHost::UpdateTicks() noexcept {
     }
 
     GameClock& clock = world_->Clock();
-    const NetClientTickState state = ticks_->Update(session_->Endpoint().NowNs());
+    NetConnection* const connection = session_->Connection();
+    const NetClientTickState state = ticks_->Update(
+        connection != nullptr ? connection->Rtt().SmoothedNs() : 0,
+        connection != nullptr ? connection->Rtt().VariationNs() : 0, session_->Endpoint().NowNs());
     clock.SetFixedAccumulationHeld(state.held);
     clock.SetNetPaused(state.paused);
     // 둘 다 범위를 확인한 값이다.
     (void)clock.SetFixedAccumulationScale(state.scale);
     (void)clock.SetTimeScale(state.timeScale);
-    if (NetConnection* connection = session_->Connection()) {
+    if (connection != nullptr) {
         NetStatBlock& stats = connection->Stats();
         const NetClientTickCounts& counts = ticks_->Counts();
         stats.Set(StatClockMargin, ticks_->ExpectedMargin());
         stats.Set(StatClockScale, state.held ? 0.0 : state.scale);
         stats.Add(StatClockJumps, counts.jumps - countedTicks_.jumps);
         stats.Add(StatClockJumpedTicks, counts.jumpedTicks - countedTicks_.jumpedTicks);
+        stats.Add(StatClockRestarts, counts.restarts - countedTicks_.restarts);
         stats.Add(StatClockHolds, counts.holds - countedTicks_.holds);
         countedTicks_ = counts;
     }
@@ -486,6 +497,7 @@ void NetClientHost::ReleaseTicks() noexcept {
         world_->Clock().SetFixedAccumulationHeld(false);
         world_->Clock().SetNetPaused(false);
         (void)world_->Clock().SetFixedAccumulationScale(1.0);
+        (void)world_->Clock().SetTimeScale(1.0);
     }
 }
 
@@ -935,6 +947,9 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     const NetJoinAccepted& accepted = *session_->Accepted();
     TimeStepPolicy policy = world.Clock().Policy();
     policy.fixedStepSeconds = 1.0 / accepted.tickRate;
+    // 서버가 배율을 끝까지 올려도 따라간다(ServerLoop와 같은 하한이다).
+    policy.maxSubsteps =
+        math::Max(policy.maxSubsteps, static_cast<uint32>(DefaultMaxGlobalTimeDilation));
     if (auto set = world.Clock().SetPolicy(policy); !set) {
         return Attached::Failure(set.Error());
     }

@@ -11,6 +11,7 @@ constexpr uint32 CountBits = 4;
 constexpr uint32 MarginBits = 12;
 constexpr double MarginUnits = 16.0;
 constexpr int32 MarginZero = 1 << (MarginBits - 1);
+constexpr double MaxTickNs = 3.6e12;
 
 static_assert(NetMaxInputTicks == 1U << CountBits);
 
@@ -24,6 +25,11 @@ bool EndsHere(NetBitReader& reader) noexcept {
 }
 
 } // namespace
+
+uint64 ScaleTickNs(uint64 tickNs, float scale) noexcept {
+    return static_cast<uint64>(
+        math::Min(static_cast<double>(tickNs) / static_cast<double>(scale), MaxTickNs));
+}
 
 void WriteInputFrame(NetBitWriter& writer, const NetInputFrame& frame) noexcept {
     writer.WriteBits(frame.worldEpoch & NetWorldEpochMask, NetWorldEpochBits);

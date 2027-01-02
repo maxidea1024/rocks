@@ -21,7 +21,8 @@ struct NetClientTicksDesc {
 struct NetClientTickCounts {
     uint64 jumps = 0;
     uint64 jumpedTicks = 0;
-    uint64 holds = 0; // 멈춰 기다리기 시작한 횟수
+    uint64 restarts = 0; // 너무 뒤처져 tick을 다시 놓은 횟수
+    uint64 holds = 0;    // 멈춰 기다리기 시작한 횟수
 };
 
 // World의 시계가 이 frame에 따라야 하는 것이다.
@@ -47,7 +48,7 @@ struct NetClientTickState {
 //                                                  nowNs); }
 //   ticks.Advance(clock.FixedStepCount(), alpha);        // 송신 단계마다
 //   if (ticks.WriteInput(packet, nowNs, redundancy)) { /* 다음 패킷에 다시 */ }
-//   const NetClientTickState next = ticks.Update(nowNs); // 송신 뒤
+//   const NetClientTickState next = ticks.Update(rttNs, variationNs, nowNs); // 송신 뒤
 class ROCKS_NETPREDICTION_API NetClientTicks {
 public:
     explicit NetClientTicks(const NetClientTicksDesc& desc) noexcept;
@@ -85,8 +86,9 @@ public:
     bool WriteInput(NetPacketWriter& packet, uint64 nowNs, uint32 redundancy) noexcept;
     void OnPacketFate(const NetPacketFate& fate) noexcept;
 
-    // 이 frame에 들은 것으로 시계를 정한다. 건너뛰면 tick이 바로 앞으로 간다.
-    NetClientTickState Update(uint64 nowNs) noexcept;
+    // 이 frame에 들은 것으로 시계를 정한다. 건너뛰거나 다시 놓으면 tick이 바로 앞으로
+    // 간다.
+    NetClientTickState Update(uint64 roundTripNs, uint64 variationNs, uint64 nowNs) noexcept;
 
     const NetClientTickCounts& Counts() const noexcept {
         return counts_;
@@ -103,6 +105,9 @@ public:
 
 private:
     void ApplyTimeScale() noexcept;
+    NetTick FirstTick(uint64 roundTripNs, uint64 variationNs, uint64 nowNs) const noexcept;
+    // stepCount번 뒤의 다음 스텝을 first로 한다.
+    void Place(NetTick first, uint64 stepCount) noexcept;
 
     NetTickClockSettings settings_; // tickNs는 배율이 1일 때의 것이다
     NetTickClock clock_;

@@ -1,5 +1,6 @@
 #include "NetTickWire.h"
 
+#include <Core/Math/MathUtility.h>
 #include <NetBase/NetTime.h>
 #include <NetPrediction/NetServerTicks.h>
 #include <NetReplication/NetReplicationMessages.h>
@@ -53,13 +54,14 @@ void NetServerTicks::SetState(NetTick lastRun, bool paused, float timeScale) noe
     // 앞서 잰 것은 시간이 다르게 흐르던 때의 것이다.
     timing_.ClearMargins();
     if (timeScale > 0.0F) {
-        timing_.SetTickNs(static_cast<uint64>(static_cast<double>(desc_.tickNs) /
-                                              static_cast<double>(timeScale)));
+        timing_.SetTickNs(ScaleTickNs(desc_.tickNs, timeScale));
     }
 }
 
 bool NetServerTicks::WriteClock(NetPacketWriter& packet, uint64 nowNs, uint64 intervalNs) noexcept {
-    if (!tick_.IsValid() || (!mustSend_ && nowNs - sentNs_ < intervalNs)) {
+    // 보고 사이가 창보다 길면 클라이언트가 낡은 것으로 보고 움직이지 않는다.
+    const uint64 interval = math::Min(intervalNs, NetMsToNs(desc_.windowMs) / 2);
+    if (!tick_.IsValid() || (!mustSend_ && nowNs - sentNs_ < interval)) {
         return false;
     }
 

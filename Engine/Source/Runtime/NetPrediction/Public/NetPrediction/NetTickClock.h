@@ -15,7 +15,7 @@ struct NetTickClockSettings {
     double maxSlowdown = 0.01;
     // 이보다 많이 모자란 것이 이어지면 건너뛴다(net.clock.jump_ticks).
     uint32 jumpTicks = 4;
-    // 서버가 여유를 모으는 창이다(net.clock.window).
+    // 서버가 여유를 모으는 창이다(net.clock.window_ms).
     uint32 windowMs = 250;
 };
 
@@ -41,6 +41,8 @@ struct NetTickAdjustment {
     bool held = false;
     // 0이 아니면 이만큼 앞으로 간다. 부르는 쪽은 그 tick들을 반복 입력으로 돌리고 보낸다.
     uint32 jump = 0;
+    // 참이면 건너뛰기로 메울 수 없다. NetTickClock::FirstTick으로 tick을 다시 놓고 Clear를 부른다.
+    bool restart = false;
 };
 
 // 클라이언트의 tick이 서버보다 알맞게 앞서도록 빠르기를 정하는 것이다(Docs/Design/GameNetworking
@@ -60,7 +62,9 @@ class ROCKS_NETPREDICTION_API NetTickClock {
 public:
     // 한 번에 건너뛰는 상한이다.
     static constexpr uint32 MaxJumpTicks = 8;
-    // 여유가 이보다 크면 스텝을 멈춘다. 서버의 queue가 차기 전이다.
+    // 모자란 것이 이보다 크면 다시 놓는다. 서버가 그동안 입력을 하나도 쓰지 못했다.
+    static constexpr double RestartTicks = 16.0;
+    // 여유가 목표보다 이만큼 더 크면 스텝을 멈춘다. 서버의 queue가 차기 전이다.
     static constexpr double HoldTicks = 8.0;
 
     explicit NetTickClock(const NetTickClockSettings& settings) noexcept;
