@@ -41,6 +41,10 @@ public:
         return bvh_.ClosestHit(origin, direction);
     }
 
+    const TriangleBvh& Tree() const noexcept {
+        return bvh_;
+    }
+
     SurfacePoint PointAt(uint32 triangle, const Vec3d& position) const noexcept;
 
     // 보간한 정점 법선이다. 법선이 지워지면 삼각형의 면이 향한 쪽이다. 길이는 맞추지 않는다.

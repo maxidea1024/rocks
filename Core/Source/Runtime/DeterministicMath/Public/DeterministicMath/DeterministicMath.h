@@ -53,6 +53,15 @@ ROCKS_DETERMINISTICMATH_API double Pow(double base, double exponent) noexcept;
 ROCKS_DETERMINISTICMATH_API double SinPi(double x) noexcept;
 ROCKS_DETERMINISTICMATH_API double CosPi(double x) noexcept;
 
+// SinPi(x)와 CosPi(x)를 한 번에 구한다. 결과는 둘을 따로 부른 것과 bit까지 같다. 각도가 흩어져 있을
+// 때(고른 방향을 많이 뽑을 때) 훨씬 빠르다.
+struct SinCos {
+    double sine = 0.0;
+    double cosine = 0.0;
+};
+
+ROCKS_DETERMINISTICMATH_API SinCos SinCosPi(double x) noexcept;
+
 // cos(x)(라디안)다. 3단 Cody-Waite π/2 축소(4분면 번호 n ≤ 2^20 — |x| ≲ 2^20·π/2 — 에서 정확 —
 // 정확도 상한 2 ulp)로 sin·cos 핵을 고른다. 그보다 큰 |x|는 CosPi(|x|/π)로 결정적인 [−1, 1] 값을
 // 내지만 정확도는 보장하지 않는다. ±Inf·NaN은 고정 NaN. 커브 쿠킹 평가의 Cardano 세
