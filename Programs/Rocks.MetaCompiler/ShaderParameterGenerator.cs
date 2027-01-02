@@ -311,7 +311,7 @@ internal static class ShaderParameterGenerator
         string unit = string.Concat(options.Inputs.Select(input => $"#include \"{input.Path.Replace('\\', '/')}\"\n"));
         recorder.Mark("ast");
         List<string> astArguments = [.. baseArguments, .. clangCl ? new[] { "/clang:-Xclang", "/clang:-ast-dump=json" } : ["-Xclang", "-ast-dump=json"], "-"];
-        ProcessResult ast = await ClangInvocation.RunAsync(new(compiler, astArguments, root, environment, CompilerDriver.ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2),
+        ProcessResult ast = await ClangInvocation.RunAsync(new(compiler, astArguments, root, environment, CompilerDriver.ValidateGeneratedCode(unit),
             CompactUtf8Output: true), clangCl);
         if (ast.ExitCode != 0 || ast.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
         {
@@ -730,7 +730,7 @@ internal static class ShaderParameterGenerator
             .. clangCl ? new[] { "/w", "/clang:-Xclang", "/clang:-ast-dump=json", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter }
                        : ["-w", "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter], "-"];
         ProcessResult probed = await ClangInvocation.RunAsync(new(compiler, probeArguments, root, environment,
-            CompilerDriver.ValidateGeneratedCode(unit + "#include <Base/Compiler.h>\n" + lines), TimeSpan.FromMinutes(2)), clangCl);
+            CompilerDriver.ValidateGeneratedCode(unit + "#include <Base/Compiler.h>\n" + lines)), clangCl);
         Dictionary<int, string>? answers = probed.ExitCode == 0 ? CanonicalTypeProbe.Read(probed.StdOut) : null;
         if (answers is null)
         {
