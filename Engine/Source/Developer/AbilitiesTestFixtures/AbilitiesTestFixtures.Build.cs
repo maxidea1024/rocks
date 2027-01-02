@@ -2,7 +2,7 @@ using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Abilities reflection test fixture module (Docs/Design/Abilities section 11.4, AB1). Owns the attribute sets, rules, abilities and cue elements the ability system
-// tests use and the identity spec (AbilitiesTestFixtures.rocksids.json). Only the EngineTests executable depends on it.
+// tests use and the identity spec (AbilitiesTestFixtures.rocksids.json). Only the EngineTests and EditorTests executables depend on it.
 public sealed class AbilitiesTestFixtures : EngineModuleRules
 {
     protected override string Group => "Developer";

@@ -160,6 +160,12 @@ TEST(TerrainPaintLayers_KindNamesLayerAfterAsset) {
         scene.Session(), nullptr,
         {.path = "/Game/Layers/Moss", .choice = editor::AssetNameChoice::Exact});
     CHECK(taken.Error() == ErrorCode::AlreadyExists);
+    // 숫자뿐인 이름도 고른 그대로다.
+    const auto digits = TerrainLayerInfoKind::Create(
+        scene.Session(), nullptr,
+        {.path = "/Game/Layers/2024", .choice = editor::AssetNameChoice::Exact});
+    REQUIRE(digits);
+    CHECK(scene.PathOf(digits.Value()) == "/Game/Layers/2024");
 }
 
 // 프로젝트의 기본 layer info가 있으면 그 사본이고, 쓸 수 없으면 Warning을 남기고 새 에셋이다.

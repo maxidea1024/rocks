@@ -1498,6 +1498,18 @@ TEST(EditorAssetSession_CreateAssetFrom) {
     CHECK(report.path.View() == "/Game/Other/Copy1");
     CHECK(ReadCreatedAssetLevel(set, report.id) == CreatedAssetLevel);
 
+    // Exact는 경로 그대로 만들고, 쓰는 경로를 거부한다. 숫자뿐인 이름도 바꾸지 않는다.
+    REQUIRE(session.CreateAssetFrom("/Game/Created/Source", "/Game/Other/2024",
+                                    editor::AssetCreateInitializer{}, report,
+                                    editor::AssetNameChoice::Exact));
+    CHECK(report.path.View() == "/Game/Other/2024");
+    CHECK(session
+              .CreateAssetFrom("/Game/Created/Source", "/Game/Other/2024",
+                               editor::AssetCreateInitializer{}, report,
+                               editor::AssetNameChoice::Exact)
+              .Error() == ErrorCode::AlreadyExists);
+    CHECK(report.diagnostic.code == AssetDiagnosticCode::DuplicatePath);
+
     // init 실패는 그 오류이고 사본과 기록이 남지 않는다.
     top = session.History().PeekUndo();
     const auto broken = editor::AssetCreateInitializer::CreateLambda(

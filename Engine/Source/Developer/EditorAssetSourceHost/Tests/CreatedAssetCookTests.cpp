@@ -26,6 +26,7 @@ using namespace rocks::commandlet_host;
 using namespace rocks::commandlet_test;
 
 // 셸과 편집기 모듈이 기본값으로 만드는 종류다(ShellAssetKinds_CreatableRows가 셸의 목록을 지킨다).
+// HLOD Layer는 에디터 도구만 읽어 쿠킹 대상에서 빠지므로 만들기만 확인한다.
 // Pose Retarget은 만든 뒤 rig 둘을 고르므로 뺀다. 고르기 전의 쿠킹은 오류다.
 constexpr StringView CreatedTypes[] = {
     "MaterialAggregate",    "ParameterCollection",   "SubsurfaceProfile",  "SpecularProfile",
