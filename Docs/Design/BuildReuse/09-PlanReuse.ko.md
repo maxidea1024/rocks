@@ -377,4 +377,16 @@ EngineTests(Debug)의 계획에서 가장 긴 구간은 `native.build-info.graph
 
 `compile_commands.json`과 BuildInfo의 내용은 네 번 모두 같았다.
 
+출력 폴더를 비우고 메타데이터를 공유 저장소에서 모두 받는 계획도 쟀다(같은 날 23:00–23:27, 옛 도구 다음에 새 도구, 한 번씩). 다른 세션의 부하가 더 커서 전체 값은 어림으로만 본다.
+
+| 구간 | 옛 도구 | 새 도구 |
+|---|---|---|
+| 전체 | 1,070초 | 437초 |
+| `metadata.publish` | 140 | 14 |
+| `metadata.cleanup` | 42 | 12 |
+| `native.plan-files` | 62 | 8 |
+| `native.build-info.manifest`(정의 헤더 쓰기가 들어 있다) | 60 | 11 |
+
+생성물 5,995개와 BuildInfo, `compile_commands.json`의 내용은 같았다.
+
 시험은 `Rocks.Build.Tests`의 소스 트리 기억 시험(미리 읽은 소스, 없는 소스)과 `Rocks.Build.IntegrationTests --metadata-publication`(바꾸기·만들기·지우기·그대로가 섞인 출력 200개의 게시와 되돌리기)이다.
