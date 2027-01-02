@@ -350,6 +350,12 @@ public:
     virtual Result<Transform> GetSocketTransform(StringView socket,
                                                  TransformSpace space) const noexcept;
 
+    // 지금까지 순간이동(TeleportMode가 None이 아닌 이동)한 횟수다. 부모가 순간이동한 것도 센다.
+    // 앞서 읽은 값과 다르면 그사이 순간이동했으므로, 두 자리 사이를 이어 그리지 않는다.
+    uint32 TeleportCount() const noexcept {
+        return teleportCount_;
+    }
+
     // --- 절대 Transform·Mobility(23.3절) ---
 
     // 켠 성분은 부모를 무시하고 상대 값을 월드 값으로 쓴다(UE SetAbsolute). 오류: Mobility
@@ -963,6 +969,7 @@ private:
     // 월드 행렬 캐시다(Component::world_를 가리지 않게 worldMatrix_라 한다).
     ROCKS_NATIVE() mutable Mat4d worldMatrix_;
     ROCKS_NATIVE() mutable bool worldDirty_ = true;
+    ROCKS_NATIVE() uint32 teleportCount_ = 0;
     // EditorSprite 상태의 렌더 장면 항목이다. 만들고 지우는 코드는 에디터 데이터 빌드에만 있고,
     // 다른 빌드에서는 늘 비어 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501).
     ROCKS_NATIVE() RenderVisualizerSlot editorSprite_;
