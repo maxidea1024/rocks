@@ -89,6 +89,7 @@ bool SkeletalMeshAnimationCompositions::Advance(
 bool SkeletalMeshAnimationCompositions::AdvanceFrame(
     SkeletalMeshComponent& owner, double delta,
     AnimationCompositionRootMotionScope scope) noexcept {
+    TakeLeaderPaths(owner);
     if (auto begun = player_.BeginFrame(delta, scope); !begun) {
         Log::Warning(
             skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositionEvents,

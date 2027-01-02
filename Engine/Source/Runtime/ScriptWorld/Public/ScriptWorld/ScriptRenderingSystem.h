@@ -11,8 +11,9 @@ namespace rocks {
 //
 // 멤버는 없다. 렌더링 bridge(ScriptRendering)가 host 정의 엔진 함수로 준다:
 // `CreateRenderTarget(width, height, format): RenderTarget?`, `OpenRenderTarget(asset):
-// RenderTarget?`, `CreateMaterial(parent): DynamicMaterial?`. 그래서 ScriptWorld는 렌더 모듈을
-// 모른다.
+// RenderTarget?`, `CreateMaterial(parent): DynamicMaterial?`, 파라미터 컬렉션의 World 값을 다루는
+// `SetCollectionScalar(collection, name, value)` 등(Docs/Design/MaterialSystem 9.8절). 그래서
+// ScriptWorld는 렌더 모듈을 모른다.
 //
 // 사용 예(Sparks):
 //   class Screen : Actor {

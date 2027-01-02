@@ -242,17 +242,19 @@ Vec3 BakeTraceScene::SampleChannel(const Surface& surface,
     const usize first = static_cast<usize>(at.triangle) * BakeTraceScene_cpp::Corners;
     const uint32 vertices[] = {mesh.indices[first], mesh.indices[first + 1],
                                mesh.indices[first + 2]};
-    if (surface.instance != nullptr && surface.instance->sampling == BakeSurfaceSampling::Vertex) {
+    // 채널마다 공간이 다르다. 인스턴스 표면에 없는 채널은 재질 공간에 있다(14.9.11절).
+    const bool isInstance =
+        surface.instance != nullptr && (surface.instance->channels.*channel).IsPresent();
+    if (isInstance && surface.instance->sampling == BakeSurfaceSampling::Vertex) {
         return SampleBakeSurfaceVertices(surface.instance->channels.*channel, vertices, at.weightB,
                                          at.weightC);
     }
 
-    const bool isGrid = surface.instance != nullptr;
-    const Array<Vec2>& uvs = isGrid ? mesh.lightmapUvs : mesh.uv0;
+    const Array<Vec2>& uvs = isInstance ? mesh.lightmapUvs : mesh.uv0;
     const Vec2 uv = uvs[vertices[0]] * (1.0f - at.weightB - at.weightC) +
                     uvs[vertices[1]] * at.weightB + uvs[vertices[2]] * at.weightC;
-    return isGrid ? SampleBakeSurfaceClamp(surface.instance->channels.*channel, uv)
-                  : SampleBakeSurfaceWrap(surface.material->channels.*channel, uv);
+    return isInstance ? SampleBakeSurfaceClamp(surface.instance->channels.*channel, uv)
+                      : SampleBakeSurfaceWrap(surface.material->channels.*channel, uv);
 }
 
 Vec3 BakeTraceScene::SampleEmission(const Surface& surface, const BakeRayCandidate& at,

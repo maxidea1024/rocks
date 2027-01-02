@@ -142,7 +142,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     maskedCombo.variantHash.bytes[ContentHash::Bytes - 1] = 0x22;
     BakeMaterialCombo instanceCombo{Asset(2, 0)};
     instanceCombo.variantHash.bytes[5] = 0x33;
-    instanceCombo.space = BakeMaterialSpace::Instance;
+    instanceCombo.instanceChannels = BakeChannelsOf(BakeBlendMode::Translucent, false);
     CHECK(scene.materialCombos.TryPushBack(maskedCombo).IsOk());
     CHECK(scene.materialCombos.TryPushBack(instanceCombo).IsOk());
 
@@ -429,7 +429,8 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         CHECK(loaded.allocations[1] == (BakeAllocation{2, 4, 1}));
         CHECK(loaded.materialCombos[0] == scene.materialCombos[0]);
         CHECK(loaded.materialCombos[1] == scene.materialCombos[1]);
-        CHECK(loaded.materialCombos[1].space == BakeMaterialSpace::Instance);
+        CHECK(loaded.materialCombos[1].instanceChannels ==
+              BakeChannelsOf(BakeBlendMode::Translucent, false));
         REQUIRE(loaded.materialSurfaces.Size() == 2);
         for (usize index = 0; index < 2; ++index) {
             const BakeMaterialSurface& expected = scene.materialSurfaces[index];
@@ -549,23 +550,24 @@ TEST(BakeScene_RevisionFollowsContentOnly) {
     }));
     // 공간만 다른 장면도 다르다. 쓰는 section이 없는 조합 하나를 더해 공간을 바꾼다(재질 공간이면
     // 채널이 있어야 하고 인스턴스 공간이면 없어야 한다).
-    const auto withUnused = [&](BakeMaterialSpace space) noexcept {
+    const BakeSurfaceChannelUse opaque = BakeChannelsOf(BakeBlendMode::Opaque, false);
+    const auto withUnused = [&](const BakeSurfaceChannelUse& instanceChannels) noexcept {
         BakeScene edited(allocator);
         MakeScene(edited, true);
         BakeMaterialCombo unused{Asset(3, 0)};
-        unused.space = space;
+        unused.instanceChannels = instanceChannels;
         CHECK(edited.materialCombos.TryPushBack(unused).IsOk());
         BakeMaterialSurface& surface = *edited.materialSurfaces.TryEmplaceBack(allocator).Value();
-        if (space == BakeMaterialSpace::Material) {
-            FillChannels(surface.channels, BakeChannelsOf(BakeBlendMode::Opaque, false), 16, 256,
-                         0.0f);
-        }
-
+        FillChannels(surface.channels, opaque.Without(instanceChannels), 16, 256, 0.0f);
         auto revision = BakeSceneRevision(edited);
         CHECK(revision.IsOk());
         return revision.Value();
     };
-    CHECK(withUnused(BakeMaterialSpace::Material) != withUnused(BakeMaterialSpace::Instance));
+    BakeSurfaceChannelUse albedo;
+    albedo.albedo = true;
+    CHECK(withUnused({}) != withUnused(opaque));
+    CHECK(withUnused({}) != withUnused(albedo));
+    CHECK(withUnused(opaque) != withUnused(albedo));
     CHECK(changed([](BakeScene& value) noexcept { value.lights[1].brightness = 3.0f; }));
     CHECK(changed([](BakeScene& value) noexcept { value.lights[1].uniformPenumbraSize = 0.5f; }));
     CHECK(changed([](BakeScene& value) noexcept { value.lights[0].usesShadowChannel = false; }));
@@ -887,7 +889,8 @@ TEST(BakeScene_WriteRejectsInvalidScene) {
     }));
     CHECK(rejected([](BakeScene& value) noexcept { value.portals[1].key = Key(9, 0); }));
     CHECK(rejected([](BakeScene& value) noexcept {
-        value.materialCombos[0].space = static_cast<BakeMaterialSpace>(2);
+        // Masked에는 투과 채널이 없다.
+        value.materialCombos[0].instanceChannels.transmission = true;
     }));
 }
 
@@ -979,6 +982,29 @@ TEST(BakeScene_WriteRejectsInvalidSurfaces) {
         FillChannels(value.instanceSurfaces[1].channels,
                      BakeChannelsOf(BakeBlendMode::Translucent, false), 4, 4, 0.0f);
     }));
+    // 공간이 갈리는 조합: 채널은 한쪽에만 있다.
+    const auto split = [&](bool isInMaterial, bool isOutOfInstances) noexcept {
+        return errorAfter([=](BakeScene& value) noexcept {
+            value.materialCombos[1].instanceChannels.opacity = false;
+            if (isInMaterial) {
+                BakeSurfaceChannelUse opacity;
+                opacity.opacity = true;
+                FillChannels(value.materialSurfaces[1].channels, opacity, 16, 256, 0.0f);
+            }
+
+            for (BakeInstanceSurface& surface : value.instanceSurfaces) {
+                if (isOutOfInstances) {
+                    BakeSurfaceImage& image = surface.channels.opacity;
+                    image.size = 0;
+                    image.components = 0;
+                    image.values.Clear();
+                }
+            }
+        });
+    };
+    CHECK(split(true, true) == ErrorCode::None);
+    CHECK(split(true, false) == ErrorCode::InvalidArgument);
+    CHECK(split(false, true) == ErrorCode::InvalidArgument);
     // Modulate는 castShadowAsMasked일 때만 opacity가 있다.
     const auto modulated = [&](bool castShadowAsMasked) noexcept {
         return errorAfter([castShadowAsMasked](BakeScene& value) noexcept {
