@@ -17,8 +17,11 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/ActorDuplicateContext.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Component.generated.h>
 #include <World/LightBake/LightBakePortalComponent.generated.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -772,6 +775,40 @@ TEST(ComponentDuplicate_UnattachedAndUnsaveableParent) {
     const ObjectHandle childCopy = fixture.DuplicateOne(child);
     CHECK(fixture.ParentOf(childCopy) == passing);
     CHECK(fixture.IsPlaced(childCopy, Vec3d(0.0, 2.0, 0.0)));
+}
+
+// 자식 Actor 안에 붙어 있던 component의 사본은 자식을 만든 컴포넌트에 World 자리를 지켜 붙는다.
+TEST(ComponentDuplicate_LeavesChildActor) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle mount =
+        fixture.AddScene<ChildActorComponent>(fixture.root, Vec3d(1.0, 0.0, 0.0));
+    REQUIRE(!mount.IsNull());
+    REQUIRE(world.With<ChildActorComponent>(mount, [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+    auto inner = world.With<Actor>(world.ChildActorOf(mount),
+                                   [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(inner && !inner.Value().IsNull());
+    REQUIRE(world.With<SceneComponent>(inner.Value(), [](SceneComponent& value) noexcept {
+        return value.SetRelativeLocation(Vec3d(0.0, 4.0, 0.0));
+    }));
+    const ObjectHandle part = fixture.AddScene(inner.Value(), Vec3d(0.0, 0.0, 2.0), "Hand");
+    REQUIRE(!part.IsNull());
+    const ObjectHandle copy = fixture.DuplicateOne(part);
+    const auto placed = [&]() noexcept {
+        return fixture.ParentOf(copy) == mount && fixture.SocketIs(copy, "") &&
+               fixture.IsPlaced(copy, Vec3d(0.0, 4.0, 2.0));
+    };
+    CHECK(placed());
+    REQUIRE(fixture.History().Undo());
+    REQUIRE(fixture.History().Redo());
+    CHECK(placed());
+
+    // 자식의 component는 복제하지 못한다.
+    auto refusal = CheckComponentDuplicate(world, inner.Value());
+    CHECK(refusal && refusal.Value() != ComponentDuplicateRefusal::None);
 }
 
 // 끝 숫자를 올린다. 앞의 0은 이름의 일부다.

@@ -10,7 +10,10 @@
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Level.generated.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/EntityReferenceFixture.generated.h>
@@ -325,6 +328,49 @@ TEST(PlacedPrefabDuplicate_UnsavedPartsAreDropped) {
     CHECK(scene.Pointed(scene.PartOf<ReferenceProbeComponent>(copies[0])).IsNull());
     CHECK(scene.ParentOf(scene.RootOf(copies[0])) == scene.RootOf(copies[1]));
     CHECK(scene.PlaceOf(copies[0]) == before + Vec3d(CopyOffset, 0.0, 0.0));
+}
+
+// 인스턴스의 ChildActorComponent가 만든 자식에 붙은 보통 Actor는 사본 인스턴스의 같은 컴포넌트에
+// 붙고, 자식을 가리키던 참조는 빈다.
+TEST(PlacedPrefabDuplicate_ChildActorsStayOut) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DuplicateScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    TransactionHistory& history = scene.History();
+    const ObjectHandle instance = scene.expanded.Expanded();
+    const ObjectHandle plain = scene.SpawnPlain();
+    auto mount = world.AddComponent<ChildActorComponent>(instance);
+    REQUIRE(!plain.IsNull() && mount);
+    REQUIRE(world.With<SceneComponent>(mount.Value(), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(scene.RootOf(instance), AttachmentRules::KeepWorldTransform());
+    }));
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+    const ObjectHandle child = world.ChildActorOf(mount.Value());
+    REQUIRE(!child.IsNull() && scene.Attach(plain, child));
+    REQUIRE(!scene.AddProbe(plain, child).IsNull());
+    const Vec3d before = scene.PlaceOf(plain);
+    const ObjectHandle sources[] = {plain, instance};
+    ObjectHandle copies[2];
+    REQUIRE(scene.Duplicate(sources, copies));
+    const auto placed = [&]() noexcept {
+        const ObjectHandle copied = scene.PartOf<ChildActorComponent>(copies[1]);
+        const ObjectHandle made = world.ChildActorOf(copied);
+        return !made.IsNull() && !(made == child) &&
+               scene.ParentOf(scene.RootOf(copies[0])) == copied &&
+               scene.Pointed(scene.PartOf<ReferenceProbeComponent>(copies[0])).IsNull() &&
+               (scene.PlaceOf(copies[0]) - before - Vec3d(CopyOffset, 0.0, 0.0)).Length() < 1.0e-6;
+    };
+    CHECK(placed());
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(scene.PlacedCount() == 1);
+        REQUIRE(history.Redo());
+        CHECK(placed());
+    }
 }
 
 // 그대로 저장하지 못하는 인스턴스는 까닭과 함께 거부하고, 함께 고른 것도 만들지 않는다.

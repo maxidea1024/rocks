@@ -5,6 +5,7 @@
 #include "ComponentDuplicator.h"
 
 #include "ActorLabelText.h"
+#include "ChildActorEdits.h"
 #include "StructuralEntry.h"
 
 #include <EditorBackend/EditorBackendLog.h>
@@ -128,7 +129,8 @@ Result<void> ComponentDuplicator::GatherSources(Span<const ObjectHandle> compone
         auto parent = world_.With<SceneComponent>(
             source.component, [](SceneComponent& value) noexcept { return value.Parent(); });
         if (parent) {
-            source.parent = parent.Value();
+            source.parent = AttachTargetOf(world_, parent.Value());
+            source.reparented = !(source.parent == parent.Value());
         } else if (parent.Error() != ErrorCode::TypeMismatch) {
             return Result<void>::Failure(parent.Error());
         }
@@ -423,16 +425,32 @@ Result<void> ComponentDuplicator::Attach(usize index) noexcept {
         return Result<void>::Success();
     }
 
+    const ObjectHandle parent =
+        source.parentSource == NoCopiedParent ? source.parent : copies_[source.parentSource];
     String socket(allocator_);
+    Transform place;
     auto read = world_.With<SceneComponent>(source.component, [&](SceneComponent& value) noexcept {
-        return socket.TryAssign(value.AttachSocketName());
+        place = value.WorldTransformOrComponents();
+        return source.reparented ? Result<void>::Success()
+                                 : socket.TryAssign(value.AttachSocketName());
     });
     if (!read) {
         return read;
     }
 
-    const ObjectHandle parent =
-        source.parentSource == NoCopiedParent ? source.parent : copies_[source.parentSource];
+    if (source.reparented) {
+        return world_.With<SceneComponent>(copy, [&](SceneComponent& value) noexcept {
+            if (auto attached = value.AttachTo(parent, AttachmentRules::KeepRelativeTransform());
+                !attached) {
+                return attached;
+            }
+
+            auto relative = value.TryRelativeTransformForWorld(place);
+            return relative ? value.SetRelativeTransform(relative.Value())
+                            : Result<void>::Failure(relative.Error());
+        });
+    }
+
     return world_.With<SceneComponent>(copy, [&](SceneComponent& value) noexcept {
         return value.AttachTo(parent, AttachmentRules::KeepRelativeTransform(), socket.View());
     });
