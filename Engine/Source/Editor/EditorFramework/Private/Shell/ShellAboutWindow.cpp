@@ -151,6 +151,10 @@ Result<SharedPtr<ui::Element>> ShellAboutWindow::BuildDetails() noexcept {
     title.Value()->SetColor(color);
     auto built =
         details.Value()->TryAddSlot(title.Value(), {.before = AboutLineGap, .after = AboutLineGap});
+    // 버전과 플랫폼 글도 같은 색이다(글 칸은 물려받은 전경색을 쓴다).
+    if (built) {
+        built = details.Value()->SetForegroundColor(color);
+    }
 
     char version[EngineVersion::TextBytes];
     const usize length = build::CurrentEngineVersion().ToChars(version);

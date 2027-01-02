@@ -10,8 +10,9 @@ DrawerStyle DefaultDrawerStyle() noexcept {
         BoxShadow{.offset = {0.0f, DrawerShadowOffsetY},
                   .blur = DrawerShadowBlur,
                   .color = ColorRef::Specified({0.0f, 0.0f, 0.0f, DrawerShadowAlpha})};
-    // 위 여백은 크기 조절 띠 자리다(내용 커서·누름과 겹치지 않게).
-    style.padding = Vec4{0.0f, DrawerResizeHandle, 0.0f, 0.0f};
+    style.outline = StyleBrush::RoundedBox(ThemeSlot::Hover, DrawerCornerRadius, ThemeSlot::Hover,
+                                           DrawerOutlineWidth);
+    style.outline.fill = ColorRef::Specified({0.0f, 0.0f, 0.0f, 0.0f});
     style.handleHighlight = StyleBrush::Color(ThemeSlot::Hover);
     // 바탕 없는 단추에서 세로 여백을 뺀다(상태 표시줄이 한 줄이라 줄 높이가 그대로다).
     ButtonStyle button = DefaultActionButtonStyle(ActionButtonKind::Simple, true).button;
@@ -29,8 +30,7 @@ DrawerStyle DefaultSidebarDrawerStyle(DrawerEdge edge) noexcept {
                                         : Vec4{DrawerCornerRadius, 0.0f, 0.0f, DrawerCornerRadius};
     style.background.shadow.offset = {left ? -DrawerShadowOffsetY : DrawerShadowOffsetY, 0.0f};
 
-    style.padding = left ? Vec4{0.0f, 0.0f, DrawerResizeHandle, 0.0f}
-                         : Vec4{DrawerResizeHandle, 0.0f, 0.0f, 0.0f};
+    style.outline.cornerRadii = style.background.cornerRadii;
     style.sideInset = 0.0f;
     style.farInset = 0.0f;
     style.maxFraction = SidebarDrawerMaxFraction;

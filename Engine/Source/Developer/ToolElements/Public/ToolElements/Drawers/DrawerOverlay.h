@@ -6,6 +6,7 @@
 
 namespace rocks::ui {
 
+class DrawerResizeBand;
 class Frame;
 class UiTimer;
 
@@ -15,7 +16,7 @@ class UiTimer;
 // 않아(SelfHitTestInvisible) 몸체 밖 누름은 아래 부품이 받는다.
 //
 // - 길이(extent — 아래 서랍은 높이, 옆 서랍은 폭): 덮개 길이 × 목표 비율(minExtent 이상,
-//   maxFraction 이하, 맞은편 여백 안). 몸체 안쪽 가장자리 띠(resizeHandle)를 끌어 바꾸고, 끌기가
+//   maxFraction 이하, 맞은편 여백 안). 몸체 바깥 가장자리 띠(resizeHandle)를 끌어 바꾸고, 끌기가
 //   끝나면 SetOnExtentChanged로 비율을 알린다.
 // - 미끄럼: 몸체는 늘 목표 길이로 배치하고 (목표 − 지금 길이)만큼 가장자리 밖으로 민다. 덮개 끝
 //   밖은 잘린다(clip은 몸체 사각형 — 가장자리 쪽을 뺀 세 쪽을 그림자 여백만큼 넓힌다). Open·
@@ -67,6 +68,8 @@ public:
     // Dismiss를 받아 닫히는 중이거나 닫혔는지다.
     bool IsDismissing() const noexcept;
     bool IsResizing() const noexcept;
+    // 크기 조절 띠다(Initialize 전 null — 시험).
+    DrawerResizeBand* ResizeBand() const noexcept;
 
     // 몸체 Frame이다(Initialize 전 null — 바깥 누름 판정·시험).
     Frame* Body() const noexcept;
@@ -97,8 +100,10 @@ private:
     float Along(Vec2 value) const noexcept;
     // 덮개 길이로 푼 목표 길이다.
     float ResolveTargetExtent(float hostExtent) const noexcept;
-    // 크기 조절 띠다(몸체 로컬 — 몸체의 안쪽 가장자리).
+    // 크기 조절 띠다(몸체 로컬 — 몸체의 바로 바깥).
     Box2<float> HandleRect() const noexcept;
+    // 끌기 상태와 띠의 강조를 함께 바꾼다.
+    void SetResizing(bool resizing) noexcept;
     // 몸체 사각형의 왼쪽 위(덮개 로컬 — 미끄럼 전)와 크기다.
     Vec2 BodyOrigin() const noexcept;
     Vec2 BodySize() const noexcept;
@@ -113,6 +118,7 @@ private:
     Allocator& allocator_;
     DrawerStyle style_;
     SharedPtr<Frame> body_;
+    SharedPtr<DrawerResizeBand> band_;
     SharedPtr<UiTimer> timer_;
     Delegate<void()> onDismissed_;
     Delegate<bool()> onDismissRequested_;

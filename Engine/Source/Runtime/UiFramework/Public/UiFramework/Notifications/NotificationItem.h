@@ -166,6 +166,9 @@ private:
     SharedPtr<Element> Self() const noexcept;
     // spacing_을 칸 배치에 다시 넣는다(만든 뒤 테마가 바뀌었을 때).
     void ApplySpacing() noexcept;
+    // throbber가 보이는지다. 보이면 아이콘 칸이 40이고 왼쪽으로 6 나간다.
+    bool IsSpinning() const noexcept;
+    float ColumnGap() const noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -179,6 +182,9 @@ private:
     SharedPtr<Button> copy_;
     SharedPtr<Frame> icon_;
     SharedPtr<Frame> throbber_;
+    // 아이콘과 throbber를 겹친 칸과 아이콘 둘레 여백 틀이다.
+    SharedPtr<Element> iconArea_;
+    SharedPtr<Frame> iconHolder_;
     // 칸 여백을 다시 넣을 묶음이다(content_ 트리가 소유 — 알림과 수명이 같다).
     StackPanel* row_ = nullptr;
     StackPanel* column_ = nullptr;

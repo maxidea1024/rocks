@@ -313,7 +313,7 @@ TEST(ToolElements_DrawerReturnsFocusWhenItCloses) {
     CHECK(!bench.app.GetFocus(0));
 }
 
-// 위 가장자리 띠를 끌면 높이가 바뀌고 최대(층 × 0.9)·최소(120)에서 잘린다. 놓으면 비율을
+// 몸체 위의 바깥 띠를 끌면 높이가 바뀌고 최대(층 × 0.9)·최소(120)에서 잘린다. 놓으면 비율을
 // 알린다.
 TEST(ToolElements_DrawerResizeClampsToMinimumAndMaximum) {
     DrawerBench bench;
@@ -324,11 +324,12 @@ TEST(ToolElements_DrawerResizeClampsToMinimumAndMaximum) {
     REQUIRE(overlay != nullptr);
     const float hostHeight = bench.layer->GetGeometry().size.y;
     const Geometry body = overlay->BodyGeometry();
-    const Vec2 grab = DrawerBench::WindowPoint(body, {body.size.x * 0.5f, 1.0f});
+    const Vec2 grab =
+        DrawerBench::WindowPoint(body, {body.size.x * 0.5f, -DrawerResizeHandle * 0.5f});
     CHECK(!overlay->IsAnimating() && overlay->Openness() == 1.0f && !overlay->IsDismissing());
     CHECK(overlay->QueryMouseCursor(grab) == input::MouseCursor::ResizeVertical);
     REQUIRE(bench.app.RoutePointer({PointerEventType::Down, grab}));
-    CHECK(overlay->IsResizing());
+    CHECK(overlay->IsResizing() && overlay->ResizeBand()->IsHighlighted());
     REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {grab.x, grab.y - DrawerViewport.y}}));
     REQUIRE(bench.Step());
     CHECK(math::Abs(overlay->TargetExtent() - hostHeight * DrawerMaxFraction) < DrawerTolerance);

@@ -18,6 +18,8 @@ namespace rocks::ui {
 
 namespace {
 
+// 뒤에 있는 탭의 색 있는 아이콘 불투명도다(UE SDockTab::GetIconColor).
+constexpr float DimmedIconOpacity = 0.7f;
 constexpr LogCategory LogDockTab{"ToolElements.DockTab"};
 // 깜빡임 시간과 횟수다(UE SDockTabDefs — SDockTab.cpp 21·24행: 1초, 초당 두 번).
 constexpr double DockTabFlashSeconds = 1.0;
@@ -126,6 +128,7 @@ void DockTabHeader::SetLook(DockTabLook look, const DockTabStyle& style) noexcep
 void DockTabHeader::SetForeground(bool foreground) noexcept {
     if (foreground_ != foreground) {
         foreground_ = foreground;
+        UpdateIconOpacity();
         if (closeButton_) {
             if (!foreground_) {
                 Application* app = Application::Find(*this);
@@ -201,7 +204,39 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose,
     return result;
 }
 
+StyleBrush DockTabHeader::IconBrush() const noexcept {
+    StyleBrush brush = StyleBrush::SvgForeground(iconKey_, TabIconSize);
+    if (iconColor_) {
+        brush.fill = ColorRef::Specified(*iconColor_);
+    }
+
+    return brush;
+}
+
+Result<void> DockTabHeader::SetIconColor(Optional<LinearColor> color) noexcept {
+    iconColor_ = color;
+    if (!icon_) {
+        return Result<void>::Success();
+    }
+
+    UpdateIconOpacity();
+    return icon_->SetStyleBrush(IconBrush());
+}
+
+void DockTabHeader::UpdateIconOpacity() noexcept {
+    if (!icon_) {
+        return;
+    }
+
+    const bool dimmed = iconColor_ && !foreground_ && !IsHovered();
+    if (auto set = icon_->SetRenderOpacity(dimmed ? DimmedIconOpacity : 1.0f); !set) {
+        Log::Warning(LogDockTab, "The tab icon opacity could not be set: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
+}
+
 Result<void> DockTabHeader::SetIcon(VectorImageKey icon) noexcept {
+    iconKey_ = icon;
     if (icon.IsNull()) {
         if (icon_) {
             (void)RemoveChild(*icon_);
@@ -212,7 +247,7 @@ Result<void> DockTabHeader::SetIcon(VectorImageKey icon) noexcept {
         return Result<void>::Success();
     }
 
-    const StyleBrush brush = StyleBrush::SvgForeground(icon, TabIconSize);
+    const StyleBrush brush = IconBrush();
     if (icon_) {
         return icon_->SetStyleBrush(brush);
     }
@@ -231,6 +266,7 @@ Result<void> DockTabHeader::SetIcon(VectorImageKey icon) noexcept {
 
     if (result) {
         icon_ = made.Value();
+        UpdateIconOpacity();
     }
 
     return result;
@@ -275,6 +311,7 @@ bool DockTabHeader::IsCloseButtonAt(Vec2 windowPoint) const noexcept {
 }
 
 void DockTabHeader::UpdateCloseButtonVisibility() noexcept {
+    UpdateIconOpacity();
     if (!closeButton_) {
         return;
     }
