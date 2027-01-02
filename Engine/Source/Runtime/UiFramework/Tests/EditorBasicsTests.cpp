@@ -148,12 +148,12 @@ TEST(UiFramework_AccessibleStateReportsCheckAndExpansion) {
     CHECK(!*combo.Value()->GetAccessibleState().expanded);
 }
 
-// 버튼 스타일 값(UE StarshipCoreStyle.cpp 1457–1458·1489–1491·1511행).
+// 버튼 스타일 값(UE StarshipCoreStyle.cpp 1489–1491·1511행, 아이콘 버튼은 UiToolkit 42.8절).
 TEST(UiFramework_ActionButtonBaseStyles) {
     CHECK(SimpleLabelButtonStyle().normalPadding == Vec4(8, 1, 8, 1));
     CHECK(SimpleLabelButtonStyle().pressedPadding == Vec4(8, 2, 8, 0));
     CHECK(SimpleLabelButtonStyle().hovered == SimpleButtonStyle().hovered);
-    CHECK(PrimaryIconButtonStyle().normalPadding == Vec4(4, 1.5f, 4, 1.5f));
+    CHECK(PrimaryIconButtonStyle().normalPadding == Vec4(12, 4, 12, 4));
     CHECK(PrimaryIconButtonStyle().normal == PrimaryButtonStyle().normal);
     CHECK(PrimaryButtonTextStyle().font.typeface == Typeface::Bold);
     CHECK(ButtonTextStyle() == NormalTextStyle());
@@ -339,12 +339,16 @@ TEST(UiFramework_ErrorHintKeepsSpaceAndShowsToolTip) {
     CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
 }
 
-// 종류별 기본 스타일(UE ToolWidgetsStyle.cpp 45–147행): 내용 여백은 (2, 3)의 위·아래를 버튼 스타일
-// NormalPadding 위 값으로 바꾼 것, Positive는 Plus·AccentGreen, Negative는 Warning·Error 색,
-// Simple은 왼쪽 정렬, Primary는 아이콘 버튼 여백이 다르다.
-TEST(UiFramework_ActionButtonStylesFollowUe) {
+// 종류별 기본 스타일(UE ToolWidgetsStyle.cpp 45–147행): Simple 밖의 종류는 아이콘 높이에 단추
+// 여백을 더하면 기본 버튼과 높이가 같고(UiToolkit 42.8절) 내용 여백이 없다. Positive는
+// Plus·AccentGreen, Negative는 Warning·Error 색, Simple은 왼쪽 정렬이다.
+TEST(UiFramework_ActionButtonStylesShareTheBasicButtonShape) {
     const ActionButtonStyle& normal = DefaultActionButtonStyle(ActionButtonKind::Default);
-    CHECK(normal.contentPadding == Vec4(2, ButtonPadding.y, 2, ButtonPadding.y));
+    CHECK(normal.contentPadding == Vec4{} && normal.comboContentPadding == Vec4{});
+    CHECK(normal.button.normalPadding == IconButtonPadding);
+    CHECK(normal.button.pressedPadding == PressedIconButtonPadding);
+    CHECK(normal.button.normal == DefaultButtonStyle().normal);
+    CHECK(ActionButtonIconHeight + IconButtonPadding.y + IconButtonPadding.w == 24.0f);
     CHECK(!normal.icon.HasValue() && normal.horizontalAlignment == StackAlignment::Center);
     const ActionButtonStyle& positive = DefaultActionButtonStyle(ActionButtonKind::Positive);
     REQUIRE(positive.icon.HasValue() && positive.iconTint.HasValue());
@@ -355,7 +359,7 @@ TEST(UiFramework_ActionButtonStylesFollowUe) {
     CHECK(simple.horizontalAlignment == StackAlignment::Start && !simple.iconTint.HasValue());
     CHECK(simple.contentPadding == Vec4(2, 1, 2, 1));
     const ActionButtonStyle& primary = DefaultActionButtonStyle(ActionButtonKind::Primary);
-    CHECK(primary.iconButton == PrimaryIconButtonStyle() && primary.button == PrimaryButtonStyle());
+    CHECK(primary.iconButton == PrimaryIconButtonStyle() && primary.button == primary.iconButton);
     CHECK(primary.text == PrimaryButtonTextStyle());
 }
 

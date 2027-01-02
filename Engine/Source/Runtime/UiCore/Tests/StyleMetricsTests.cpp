@@ -228,7 +228,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultButtonStyle().pressedPadding == PressedButtonPadding);
     CHECK(SimpleButtonStyle().pressedPadding == PressedSimpleButtonPadding);
     CHECK(SimpleLabelButtonStyle().pressedPadding == PressedSimpleLabelButtonPadding);
-    CHECK(PrimaryIconButtonStyle().pressedPadding == PressedPrimaryIconButtonPadding);
+    CHECK(PrimaryIconButtonStyle().pressedPadding == PressedIconButtonPadding);
     CHECK(DefaultMenuStyle().row.pressedPadding == MenuButtonPressedPadding);
     CHECK(DefaultMenuStyle().rowPadding == MenuRowPadding);
     CHECK(DefaultMenuStyle().keybindingPadding == MenuKeybindingPadding);
@@ -277,10 +277,10 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
 
     const ButtonStyle* button = core.Find<ButtonStyle>("Button");
     REQUIRE(button);
-    CHECK(button->normalPadding == Vec4(14, 1.5f, 14, 1.5f));
-    CHECK(button->pressedPadding == Vec4(14, 2.5f, 14, 0.5f));
-    CHECK(button->normal.cornerRadii == Radii(6));
-    CHECK(button->normal.outlineWidth == ControlOutlineThickness);
+    CHECK(button->normalPadding == Vec4(14, 5, 14, 5));
+    CHECK(button->pressedPadding == Vec4(14, 6, 14, 4));
+    CHECK(button->normal.cornerRadii == Radii(9));
+    CHECK(button->normal.outlineWidth == 0.0f);
     CHECK(core.Find<ButtonStyle>("SimpleButton")->normalPadding == Vec4(3, 1.5f, 3, 1.5f));
     CHECK(core.Find<ButtonStyle>("SimpleButton")->pressedPadding == Vec4(3, 2.5f, 3, 0.5f));
     CHECK(core.Find<CheckBoxStyle>("Checkbox")->background.cornerRadii == Radii(3.5f));
@@ -531,7 +531,7 @@ TEST(UiCore_DensityPresetsRebuildStandardStyles) {
     CHECK(styles.FindSet(CoreStyleName).Get() != oldCore.Get());
     const ButtonStyle* button = styles.FindSet(CoreStyleName)->Find<ButtonStyle>(ButtonStyleName);
     REQUIRE(button);
-    // 기본 버튼 가로 여백은 large 단계다(UE ButtonPadding 12).
+    // 기본 버튼 가로 여백은 large 단계다(UE ButtonMargins 12).
     CHECK(button->normalPadding.x == comfortable.spacing.large);
     const StyleSet* editor = styles.FindSetRaw(EditorStyleName);
     REQUIRE(editor);

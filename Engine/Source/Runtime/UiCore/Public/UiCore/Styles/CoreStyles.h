@@ -80,13 +80,16 @@ inline constexpr StringView SegmentedComboRightStyleName = "SegmentedCombo.Right
 // 바뀐다 — 어느 칸이 단계인지는 CoreStyles.cpp의 Make*Style이 정한다.
 
 // UE 5.8 에디터 핵심 스타일 상수다(14장 3절). 대응: FocusOutlineRadius = UE InputFocusRadius,
-// ControlOutlineThickness = InputFocusThickness(CoreStyle.cpp 61–62행),
-// ButtonPadding·PressedButtonPadding = ButtonMargins·PressedButtonMargins(54·56행),
+// ControlOutlineThickness = InputFocusThickness(CoreStyle.cpp 61–62행).
+// ButtonPadding·IconButtonPadding·ButtonCornerRadius는 Rocks 값이다(Docs/Design/UiToolkit 42.8절).
+// 기본 버튼과 주 동작 버튼은 외곽선이 없고 높이가 24다(글 14 + 5×2, 아이콘 16 + 4×2).
 // SimpleButtonPadding·PressedSimpleButtonPadding = SimpleButtonIconOnly 여백(StarshipCoreStyle.cpp
 // 1493–1495행).
 inline constexpr float FocusOutlineRadius = 4.0f;
 inline constexpr float ControlOutlineThickness = 1.0f;
-inline constexpr float ButtonCornerRadius = 4.0f;
+// 기본 버튼 반경은 컨트롤 반경 단계의 1.5배다.
+inline constexpr float ButtonCornerScale = 1.5f;
+inline constexpr float ButtonCornerRadius = 6.0f;
 inline constexpr float CheckBoxCornerRadius = 3.0f;
 // UE SDockTabDefs::TabVerticalPaddingScaleOverride(SDockTab.cpp 30행)다.
 inline constexpr float DockTabVerticalPaddingScale = 0.85f;
@@ -98,17 +101,17 @@ inline constexpr Vec2 PanelTabMaxSize{160.0f, 25.0f};
 // 메이저 탭의 최대 크기다(UE FDockingConstants::MaxMajorTabSize).
 inline constexpr Vec2 MajorTabMaxSize{210.0f, 50.0f};
 inline constexpr float CheckBoxOutlineThickness = 1.0f;
-inline constexpr Vec4 ButtonPadding{12.0f, 1.5f, 12.0f, 1.5f};
-inline constexpr Vec4 PressedButtonPadding{12.0f, 2.5f, 12.0f, 0.5f};
+inline constexpr Vec4 ButtonPadding{12.0f, 5.0f, 12.0f, 5.0f};
+inline constexpr Vec4 PressedButtonPadding{12.0f, 6.0f, 12.0f, 4.0f};
 inline constexpr Vec4 SimpleButtonPadding{2.0f, 1.0f, 2.0f, 1.0f};
 inline constexpr Vec4 PressedSimpleButtonPadding{2.0f, 2.0f, 2.0f, 0.0f};
-// 글자가 있는 단순 버튼 여백과 아이콘이 있는 주 동작 버튼 여백(UE PrimaryButtonLabelAndIcon*Padding
-// — 1457–1458행)이다. 단순 버튼은 UE SimpleButtonLabelAndIcon(4)보다 넓은 8이다 — 올림 배경이
-// 글자에 붙지 않게 한다(Docs/Design/RocksStrata 44.4.5절).
+// 글자가 있는 단순 버튼 여백과 아이콘이 있는 기본·주 동작 버튼 여백이다. 단순 버튼은 UE
+// SimpleButtonLabelAndIcon(4)보다 넓은 8이다 — 올림 배경이 글자에 붙지 않게
+// 한다(Docs/Design/RocksStrata 44.4.5절).
 inline constexpr Vec4 SimpleLabelButtonPadding{8.0f, 1.0f, 8.0f, 1.0f};
 inline constexpr Vec4 PressedSimpleLabelButtonPadding{8.0f, 2.0f, 8.0f, 0.0f};
-inline constexpr Vec4 PrimaryIconButtonPadding{4.0f, 1.5f, 4.0f, 1.5f};
-inline constexpr Vec4 PressedPrimaryIconButtonPadding{4.0f, 2.5f, 4.0f, 0.5f};
+inline constexpr Vec4 IconButtonPadding{12.0f, 4.0f, 12.0f, 4.0f};
+inline constexpr Vec4 PressedIconButtonPadding{12.0f, 5.0f, 12.0f, 3.0f};
 // 눌림 여백은 보통 여백에서 내용을 이만큼 내린 값이다(위 +1·아래 -1 — UE PressedButtonMargins·
 // PressedComboButtonMargin 등, CoreStyle.cpp 54–59행).
 inline constexpr float ButtonPressOffset = 1.0f;

@@ -168,7 +168,7 @@ TEST(ToolElements_ActionButtonClicksOrOpensMenu) {
          .onClicked = Delegate<void()>::CreateLambda([&clicks]() noexcept { ++clicks; }),
          .fontSize = ToolButtonFontSize}));
     CHECK(!save.Value()->IsCombo() && save.Value()->Icon() == nullptr);
-    CHECK(save.Value()->GetStyle() == PrimaryButtonStyle());
+    CHECK(save.Value()->GetStyle() == PrimaryIconButtonStyle());
     REQUIRE(bench.host->TryAddChild(save.Value()));
     REQUIRE(bench.Frame());
     const Vec2 saveAt = BasicsBench::Center(*save.Value());

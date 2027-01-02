@@ -462,3 +462,21 @@
 - **공식**: `colorAxisLabels` 성분 칸 글자 왼쪽 시작 = "VectorInputBox.LabelPadding".x + 막대 폭(`NumericNarrowColorLabelWidth` 2) + 간격. 음수·비유한 간격은 테마 값 오류라 0으로 쓰고(글자가 막대 위로 겹치지 않게), 잘못된 값마다 Warning을 한 번 남긴다(테마 적용마다 상자 수만큼 쌓이지 않게).
 - **부품이 읽는 법**: VectorInputBox가 레이블을 붙일 때 `FindMetric`, `ApplyStyles`에서 `host.Metric`으로 읽어 성분 칸마다 `NumericEntryBox::SetFieldLeadingInset`(새)을 넣는다. 칸은 스핀 `SpinBox::SetLeadingInset`(새 — 글자 칸 왼쪽 = max(contentPadding.x + textPadding.x, inset))과 글자 상자 `EditableTextBox::SetLeadingInset`(새 — 편집기 왼쪽 여백 = max(style.padding.x, inset))에 넘긴다. 셋 다 음수·비유한이면 InvalidArgument, 칸은 Initialize 전이면 NotReady다.
 - **함께 맞춰지는 곳**: Inspector Vector·Rotator·Scale·Quat 값 편집기, `TransformInputBox`(모두 VectorInputBox를 쓴다). GraphView 핀 값 칸의 직접 값(`pinValueAxisTextPadding`)은 Strata가 이 공식으로 바꾼다(52.6절).
+
+### 42.8 기본 버튼 모양(2027-01-03 사용자 결정)
+
+UE 기본 버튼은 낮아서 답답하다. Assistant 카드의 버튼(Allow in this project)을 에디터의 기본 버튼 모양으로 쓴다. 바꾸는 것은 크기와 모양뿐이고 색은 UE 값 그대로다.
+
+| 값 | UE | Rocks |
+|---|---|---|
+| 높이 | 17(글 14 + 1.5×2)이고 `SButton`의 기본 내용 여백(4, 2)을 더하면 21 | **24**(글 14 + 5×2, 아이콘이 있으면 16 + 4×2) |
+| 가로 여백 | 12 | 12(large 단계) |
+| 모서리 반경 | 4 | **6**(`radius.control` × `ButtonCornerScale` 1.5) |
+| 외곽선 | 1(Input, 비활성은 Recessed) | **없음** |
+| 눌림 | 내용이 1 내려감 | 같음 |
+
+1. **바뀌는 것**: "Button"·"PrimaryButton"과 동작 버튼의 Default·Primary·Positive·Negative. 글만 있는 단추, 아이콘이 있는 단추(+ Add), 메뉴를 여는 단추의 높이가 모두 24다. 동작 버튼은 내용이 늘 16이라 단추 여백이 `IconButtonPadding`(12, 4)이고 내용 여백은 0이다.
+2. **바뀌지 않는 것**: 단순 버튼(아이콘 단추), 툴바 단추, 콤보 상자, 탭, 체크 상자, 게임 위젯의 기본 버튼(`GameButtonPadding` 12, 1.5 — UE UMG 값).
+3. **색의 쓰임**: 파랑(Primary)은 대화 상자의 확인처럼 그 화면의 주 동작에만 쓴다. 나머지는 회색(Secondary)이다.
+4. Assistant의 카드 버튼은 `ButtonCornerRadius`·`ButtonPadding`을 읽는다. 기본 버튼을 바꾸면 함께 바뀐다.
+5. 시험: `UiCore_DefaultButtonStyleIsBorderlessWithUeColors`, `UiFramework_ActionButtonStylesShareTheBasicButtonShape`, `UiFramework_ButtonPaddingFollowsPressedState`.

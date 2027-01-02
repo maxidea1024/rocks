@@ -8,8 +8,9 @@ namespace rocks::editor {
 namespace {
 
 constexpr float PlainFade = 0.5f;
-constexpr float CardButtonRadius = 6.0f;
-constexpr Vec4 CardButtonPadding{12, 5, 12, 5};
+// 카드 버튼은 에디터 기본 버튼과 크기와 모양이 같다.
+constexpr float CardButtonRadius = ui::ButtonCornerRadius;
+constexpr Vec4 CardButtonPadding = ui::ButtonPadding;
 constexpr float MenuRadius = 11.0f;
 constexpr float MenuRowRadius = 6.0f;
 constexpr float MenuIconSize = 18.0f;

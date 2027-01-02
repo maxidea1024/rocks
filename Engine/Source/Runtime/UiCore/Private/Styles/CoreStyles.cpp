@@ -27,38 +27,31 @@ Vec4 Uniform(float value) noexcept {
 namespace detail {
 
 ButtonStyle MakeButtonStyle(const StyleMetrics& metrics) noexcept {
-    // StarshipCoreStyle.cpp 1460–1470행: RB(Secondary·Hover·Header, 4, Input, 1), 비활성
-    // RB(Dropdown, 4, Recessed, 1), 전경 ForegroundHover(비활성 Foreground), ButtonPadding
-    // (12, 1.5) — 가로 12는 large 단계, 세로 1.5는 UE 값.
-    const float radius = metrics.radius.control;
+    // 색은 UE "Button"(StarshipCoreStyle.cpp 1460–1470행 — Secondary·Hover·Header, 비활성
+    // Dropdown)이고, 모양은 외곽선 없는 둥근 상자다(Docs/Design/UiToolkit 42.8절). 가로 여백은
+    // large 단계다.
+    const float radius = metrics.radius.control * ButtonCornerScale;
     const Vec4 padding{metrics.spacing.large, ButtonPadding.y, metrics.spacing.large,
                        ButtonPadding.w};
-    return ButtonStyle{
-        StyleBrush::RoundedBox(ThemeSlot::Secondary, radius, ThemeSlot::Input,
-                               ControlOutlineThickness),
-        StyleBrush::RoundedBox(ThemeSlot::Hover, radius, ThemeSlot::Input, ControlOutlineThickness),
-        StyleBrush::RoundedBox(ThemeSlot::Header, radius, ThemeSlot::Input,
-                               ControlOutlineThickness),
-        StyleBrush::RoundedBox(ThemeSlot::Dropdown, radius, ThemeSlot::Recessed,
-                               ControlOutlineThickness),
-        padding,
-        PressedPadding(padding),
-        ColorRef::FromTheme(ThemeSlot::ForegroundHover),
-        ColorRef::FromTheme(ThemeSlot::ForegroundHover),
-        ColorRef::FromTheme(ThemeSlot::ForegroundHover),
-        ColorRef::FromTheme(ThemeSlot::Foreground)};
+    return ButtonStyle{StyleBrush::RoundedBox(ThemeSlot::Secondary, radius),
+                       StyleBrush::RoundedBox(ThemeSlot::Hover, radius),
+                       StyleBrush::RoundedBox(ThemeSlot::Header, radius),
+                       StyleBrush::RoundedBox(ThemeSlot::Dropdown, radius),
+                       padding,
+                       PressedPadding(padding),
+                       ColorRef::FromTheme(ThemeSlot::ForegroundHover),
+                       ColorRef::FromTheme(ThemeSlot::ForegroundHover),
+                       ColorRef::FromTheme(ThemeSlot::ForegroundHover),
+                       ColorRef::FromTheme(ThemeSlot::Foreground)};
 }
 
 ButtonStyle MakePrimaryButtonStyle(const StyleMetrics& metrics) noexcept {
-    // 1445–1455행: RB(Primary·PrimaryHover·PrimaryPress, 4, Input, 1), 나머지는 Button과 같다.
-    const float radius = metrics.radius.control;
+    // 1445–1455행: Primary·PrimaryHover·PrimaryPress로 채우고 나머지는 Button과 같다.
+    const float radius = metrics.radius.control * ButtonCornerScale;
     ButtonStyle primary = MakeButtonStyle(metrics);
-    primary.normal = StyleBrush::RoundedBox(ThemeSlot::Primary, radius, ThemeSlot::Input,
-                                            ControlOutlineThickness);
-    primary.hovered = StyleBrush::RoundedBox(ThemeSlot::PrimaryHover, radius, ThemeSlot::Input,
-                                             ControlOutlineThickness);
-    primary.pressed = StyleBrush::RoundedBox(ThemeSlot::PrimaryPress, radius, ThemeSlot::Input,
-                                             ControlOutlineThickness);
+    primary.normal = StyleBrush::RoundedBox(ThemeSlot::Primary, radius);
+    primary.hovered = StyleBrush::RoundedBox(ThemeSlot::PrimaryHover, radius);
+    primary.pressed = StyleBrush::RoundedBox(ThemeSlot::PrimaryPress, radius);
     return primary;
 }
 
@@ -90,8 +83,8 @@ ButtonStyle MakeSimpleLabelButtonStyle(const StyleMetrics& metrics) noexcept {
 
 ButtonStyle MakePrimaryIconButtonStyle(const StyleMetrics& metrics) noexcept {
     ButtonStyle primary = MakePrimaryButtonStyle(metrics);
-    primary.normalPadding = {metrics.spacing.small, PrimaryIconButtonPadding.y,
-                             metrics.spacing.small, PrimaryIconButtonPadding.w};
+    primary.normalPadding = {metrics.spacing.large, IconButtonPadding.y, metrics.spacing.large,
+                             IconButtonPadding.w};
     primary.pressedPadding = PressedPadding(primary.normalPadding);
     return primary;
 }
