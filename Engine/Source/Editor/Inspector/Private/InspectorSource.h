@@ -202,8 +202,12 @@ public:
     // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 그 객체가
     // 없으면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
     Result<Text> TargetName() const noexcept;
-    // NamedObject의 타입과 그 등록부다(World 문서가 아니거나 읽지 못하면 등록부가 null — 아이콘이
-    // 없다).
+    // 대상이 속한 Actor들을 겹치지 않게 out에 더한다(World 문서가 아니거나 Actor에 속하지 않은
+    // 대상이 있으면 더하지 않는다). 이름 줄이 여럿의 이름을 한꺼번에 바꿀 때 쓴다. 오류: 할당 실패.
+    Result<void> NamedActors(Array<ObjectHandle>& out) const noexcept;
+    // 이름 줄 아이콘의 타입과 그 등록부다: NamedObject의 타입, 여럿이면 대상의 기준 타입(UE
+    // BuildObjectNameArea의 공통 클래스). World 문서가 아니거나 읽지 못하면 등록부가 null이다
+    // (아이콘이 없다).
     TypeRegistry* NamedType(TypeId& type) const noexcept;
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
@@ -348,6 +352,13 @@ public:
                             bool expanded) noexcept override;
     bool InitialExpansion(const ui::PropertyGridItem& item, bool advanced,
                           bool defaultExpanded) const noexcept override;
+    // 구획이다(29장 ST6d32 — 구획 표가 있는 등록부와 보기 기억이 있을 때만). 기준 타입, 그 안에
+    // 보이는 컴포넌트 타입과 그 조상의 표를 쓴다.
+    bool OffersSections() const noexcept override;
+    Result<void> ListSections(Array<ui::PropertyGridSection>& out) noexcept override;
+    bool IsInSection(uint64 categoryKey, StringView section) const noexcept override;
+    Result<void> SelectedSections(Array<String>& out) const noexcept override;
+    void OnSectionsSelected(Span<const String> sections) noexcept override;
     // 되돌리기 화살표다(29장 ST6c2 세부 5): 되돌릴 수 있고 쓸 수 있으며 다른 행이면 모든 대상에
     // ResetToDefault다(바뀐 원소 수는 바로 다시 짓는다). 그 밖·명령 결과가 Success가 아니면
     // Warning.
@@ -841,7 +852,17 @@ private:
         bool skipped = false;
     };
 
+    // 범주 하나가 든 구획 하나다(ListSections가 채운다 — 이름은 등록부의 것).
+    struct SectionLink {
+        uint64 category = 0;
+        StringView section{};
+    };
+
+    // type과 그 조상의 도구 이름을 names에 더한다.
+    Result<void> CollectTypeNames(const TypeLease& type, Array<String>& names) const noexcept;
+
     Allocator& allocator_;
+    Array<SectionLink> sectionLinks_;
     EditDocument* document_ = nullptr;
     EditCommands* commands_ = nullptr;
     uint64 readRevision_ = 0;

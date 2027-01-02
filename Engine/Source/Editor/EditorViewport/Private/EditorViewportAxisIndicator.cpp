@@ -16,8 +16,8 @@ constexpr LinearColor AxisIndicatorColors[3] = {
     {0.594f, 0.0197f, 0.0f, 1.0f}, {0.1349f, 0.3959f, 0.0f, 1.0f}, {0.0251f, 0.207f, 0.85f, 1.0f}};
 // 그림자 밝기 배율(UE HSV V × 0.2 — 색 전체 × 0.2와 같다)이다.
 constexpr float AxisIndicatorShadowScale = 0.2f;
-// 축 선 두께(논리 단위 — AA)다.
-constexpr float AxisIndicatorLineThickness = 1.5f;
+// 축 선 두께(논리 단위 — UE FEditorViewportClient::DrawAxes)다.
+constexpr float AxisIndicatorLineThickness = 1.0f;
 // 글자 칸 한 변(논리 단위)과 글자 그림자 어긋남이다.
 constexpr float AxisIndicatorLabelSize = 10.0f;
 constexpr Vec2 AxisIndicatorLabelShadowOffset{1.0f, 1.0f};

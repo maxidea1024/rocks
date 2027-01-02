@@ -52,7 +52,9 @@ inline constexpr StringView ShellHomeFileMenuName = "Shell.HomeMenu.File";
 inline constexpr StringView ShellHomeEditMenuName = "Shell.HomeMenu.Edit";
 // 셸 묶음 이름이다(자리 대상).
 inline constexpr StringView ShellFileProjectSection = "FileProject";
-inline constexpr StringView ShellFileLevelSection = "FileLevel";
+// File의 Open·Save 묶음이다(UE "FileOpen"·"FileSave"). 차례는 Open, Save, Project, Exit다.
+inline constexpr StringView ShellFileOpenSection = "FileOpen";
+inline constexpr StringView ShellFileSaveSection = "FileSave";
 inline constexpr StringView ShellExitSection = "Exit";
 inline constexpr StringView ShellEditHistorySection = "EditHistory";
 // Edit의 설정 화면 묶음이다(UE Edit "Configuration" — 31장 세부 13). 셸이 기록 묶음 뒤에 올리고

@@ -17,6 +17,7 @@ class RecentProjects;
 class ShellFileNotices;
 class ShellLayout;
 class ShellLevels;
+class ShellAboutWindow;
 class ShellProjectSwitch;
 
 // 셸 항목 이름이다(막대 메뉴 항목은 하위 메뉴 이름의 끝 이름).
@@ -24,6 +25,8 @@ inline constexpr StringView ShellExitEntry = "Exit";
 inline constexpr StringView ShellNewLevelEntry = "NewLevel";
 inline constexpr StringView ShellOpenLevelEntry = "OpenLevel";
 inline constexpr StringView ShellSaveLevelEntry = "SaveCurrentLevel";
+inline constexpr StringView ShellSaveAllEntry = "SaveAll";
+inline constexpr StringView ShellChooseFilesToSaveEntry = "ChooseFilesToSave";
 inline constexpr StringView ShellNewProjectEntry = "NewProject";
 inline constexpr StringView ShellOpenProjectEntry = "OpenProject";
 inline constexpr StringView ShellRecentProjectsEntry = "RecentProjects";
@@ -39,7 +42,8 @@ class ShellMenus {
 public:
     ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
                ShellLevels& levels, ShellFileNotices& fileNotices, RecentProjects& recent,
-               ShellProjectSwitch& projects, ProjectsWindow& projectsWindow) noexcept;
+               ShellProjectSwitch& projects, ProjectsWindow& projectsWindow,
+               ShellAboutWindow& about) noexcept;
 
     ShellMenus(const ShellMenus&) = delete;
     ShellMenus& operator=(const ShellMenus&) = delete;
@@ -76,6 +80,7 @@ private:
     RecentProjects& recent_;
     ShellProjectSwitch& projects_;
     ProjectsWindow& projectsWindow_;
+    ShellAboutWindow& about_;
     MenuOwnerToken owner_;
     platform::Window* window_ = nullptr;
 };

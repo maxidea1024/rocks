@@ -299,6 +299,25 @@ CheckBoxStyle MakeToggleButtonCheckBoxStyle(const StyleMetrics& metrics) noexcep
     return toggle;
 }
 
+CheckBoxStyle MakeBasicFilterButtonStyle(const StyleMetrics& metrics) noexcept {
+    const float radius = metrics.radius.control;
+    const float outline = metrics.spacing.hairline;
+    CheckBoxStyle button = MakeToggleButtonCheckBoxStyle(metrics);
+    button.uncheckedImage =
+        StyleBrush::RoundedBox(ThemeSlot::Header, radius, ThemeSlot::Input, outline);
+    button.uncheckedHoveredImage =
+        StyleBrush::RoundedBox(ThemeSlot::Hover, radius, ThemeSlot::Input, outline);
+    button.uncheckedPressedImage = button.uncheckedHoveredImage;
+    button.checkedImage =
+        StyleBrush::RoundedBox(ThemeSlot::Primary, radius, ThemeSlot::Input, outline);
+    button.checkedHoveredImage =
+        StyleBrush::RoundedBox(ThemeSlot::PrimaryHover, radius, ThemeSlot::Input, outline);
+    button.checkedPressedImage = button.checkedHoveredImage;
+    button.padding = {metrics.spacing.xLarge, metrics.spacing.small, metrics.spacing.xLarge,
+                      metrics.spacing.small};
+    return button;
+}
+
 CheckBoxStyle MakeToggleButtonCheckBoxAltStyle(const StyleMetrics& metrics) noexcept {
     const float radius = metrics.radius.control;
     CheckBoxStyle toggle;
@@ -404,6 +423,11 @@ ComboBoxStyle MakeSimpleComboBoxStyle(const StyleMetrics& metrics) noexcept {
 
 const CheckBoxStyle& DefaultToggleButtonCheckBoxStyle() noexcept {
     static const CheckBoxStyle style = detail::MakeToggleButtonCheckBoxStyle(DefaultStyleMetrics());
+    return style;
+}
+
+const CheckBoxStyle& DefaultBasicFilterButtonStyle() noexcept {
+    static const CheckBoxStyle style = detail::MakeBasicFilterButtonStyle(DefaultStyleMetrics());
     return style;
 }
 

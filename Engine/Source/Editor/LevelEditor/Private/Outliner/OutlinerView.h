@@ -395,6 +395,7 @@ private:
                             const SelectionEvent& event) noexcept override;
 
     Result<void> BuildTopBar() noexcept;
+    Result<void> BuildFooter() noexcept;
     Result<void> BuildHeader() noexcept;
     Result<void> BuildTree() noexcept;
     // 레벨이 없을 때의 자리(안내 글·New Level·Open Level 단추)를 만들어 붙인다(38장 세부 6 —

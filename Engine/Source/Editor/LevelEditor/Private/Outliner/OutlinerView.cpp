@@ -39,7 +39,10 @@ constexpr float OutlinerLabelColumnWeight = 5.0f;
 constexpr float OutlinerTypeColumnWeight = 2.0f;
 // 보이기 눈 열의 고정 폭이다(UE FSceneOutlinerGutter::ConstructHeaderRowColumn).
 constexpr float OutlinerVisibilityColumnWidth = 24.0f;
-constexpr Vec4 OutlinerBarPadding{4, 4, 4, 4};
+// 도구 줄 둘레, 검색 상자와 Create Folder 단추 사이, 상태 줄 둘레다(UE SSceneOutliner::Construct).
+constexpr Vec4 OutlinerBarPadding{8, 8, 8, 4};
+constexpr float OutlinerCreateFolderGap = 4.0f;
+constexpr Vec4 OutlinerFooterPadding{14, 9, 14, 9};
 
 // 패널 문구다(현지화 — 원문 + 안정 키).
 constexpr TextLiteral VisibilityColumnText = Loc("Outliner.Column.Visibility", "Visibility");
@@ -67,7 +70,7 @@ constexpr uint32 PendingRenameMaxFrames = 8;
 // 프레임 시간의 10분의 1을 넘게 쓰지 않는다.
 constexpr uint64 GameRebuildRest = 10;
 
-ui::StackSlot OutlinerPaddedSlot() noexcept {
+ui::StackSlot OutlinerBarSlot() noexcept {
     return {.before = OutlinerBarPadding.y,
             .after = OutlinerBarPadding.w,
             .crossBefore = OutlinerBarPadding.x,
@@ -136,7 +139,6 @@ Result<void> OutlinerView::Initialize() noexcept {
     contextMenu_ = menu.Value();
     contextMenu_->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &OutlinerView::MakeContextMenu));
-    footer_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     empty_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     auto built = BuildCommands();
     if (built) {
@@ -152,7 +154,7 @@ Result<void> OutlinerView::Initialize() noexcept {
     }
 
     if (built) {
-        built = stack_->TryAddSlot(footer_, OutlinerPaddedSlot());
+        built = BuildFooter();
     }
 
     if (built) {
@@ -187,6 +189,27 @@ Result<void> OutlinerView::Initialize() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> OutlinerView::BuildFooter() noexcept {
+    auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!frame) {
+        return Result<void>::Failure(frame.Error());
+    }
+
+    auto built = frame.Value()->Construct({.content = footer_,
+                                           .padding = OutlinerFooterPadding,
+                                           .horizontalAlignment = ui::StackAlignment::Start,
+                                           .verticalAlignment = ui::StackAlignment::Center});
+    if (built) {
+        built = frame.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Header));
+    }
+
+    if (built) {
+        built = stack_->TryAddSlot(frame.Value(), {});
+    }
+
+    return built;
+}
+
 Result<void> OutlinerView::BuildTopBar() noexcept {
     auto search =
         SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, ClipboardPlatform());
@@ -217,18 +240,17 @@ Result<void> OutlinerView::BuildTopBar() noexcept {
 
     // 단추는 줄 높이를 채우지 않고 자기 높이로 가운데 놓는다(채우면 그림이 세로로 늘어난다).
     if (ready) {
-        ready = bar.Value()->TryAddSlot(create.Value(), {.before = OutlinerBarPadding.x,
+        ready = bar.Value()->TryAddSlot(create.Value(), {.before = OutlinerCreateFolderGap,
                                                          .alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {
         ready =
-            bar.Value()->TryAddSlot(settings.Value(), {.before = OutlinerBarPadding.x,
-                                                       .alignment = ui::StackAlignment::Center});
+            bar.Value()->TryAddSlot(settings.Value(), {.alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {
-        ready = stack_->TryAddSlot(bar.Value(), OutlinerPaddedSlot());
+        ready = stack_->TryAddSlot(bar.Value(), OutlinerBarSlot());
     }
 
     if (!ready) {
@@ -791,6 +813,14 @@ void OutlinerView::UpdateFooter() noexcept {
     const auto total = static_cast<int64>(footerCounts_.total);
     const auto selected = static_cast<int64>(footerSelected_);
     Text text;
+    // 거른 결과가 있으면 초록, 없으면 빨강이다(UE FActorBrowsingMode::GetStatusTextColor).
+    ui::ColorRef color{ui::ColorSource::Foreground};
+    if (model_.IsFiltering()) {
+        color = ui::ColorRef::FromTheme(shown == 0 ? ui::ThemeSlot::AccentRed
+                                                   : ui::ThemeSlot::AccentGreen);
+    }
+
+    footer_->SetColor(color);
     if (!model_.IsFiltering()) {
         text = selected == 0
                    ? Text::Format(FooterText, {{"Count", shown}})

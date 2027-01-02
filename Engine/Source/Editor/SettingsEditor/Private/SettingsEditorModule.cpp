@@ -11,6 +11,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
@@ -249,6 +250,16 @@ private:
                              }
                          }),
                          .toolTip = info.menuToolTip}});
+                // UE Edit 메뉴는 두 설정 사이에 Keyboard Shortcuts...를 둔다. 툴바 콤보에는 없다.
+                if (added && place.section == ShellEditConfigurationSection &&
+                    info.container == SettingsContainer::EditorPreferences) {
+                    added =
+                        shell_->Menus().AddEntry(menus_, place.menu, place.section,
+                                                 {.kind = MenuEntryKind::Command,
+                                                  .name = "KeyboardShortcuts",
+                                                  .command = MainFrameKeyboardShortcutsCommand});
+                }
+
                 if (!added) {
                     return added;
                 }

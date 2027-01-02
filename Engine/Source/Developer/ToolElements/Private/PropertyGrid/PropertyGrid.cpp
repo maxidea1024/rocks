@@ -25,6 +25,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -51,6 +52,10 @@ constexpr TextLiteral GridShowAllAdvanced =
     Loc("ToolElements.PropertyGrid.ShowAllAdvanced", "Show All Advanced Details");
 constexpr TextLiteral GridShowChildOnCategoryMatch =
     Loc("ToolElements.PropertyGrid.ShowChildOnCategoryMatch", "Show Child On Category Match");
+constexpr TextLiteral GridShowSections =
+    Loc("ToolElements.PropertyGrid.ShowSections", "Show Sections");
+constexpr TextLiteral GridShowHelperSections =
+    Loc("ToolElements.PropertyGrid.ShowHelperSections", "Show Helper Sections");
 constexpr TextLiteral GridCollapseAll =
     Loc("ToolElements.PropertyGrid.CollapseAll", "Collapse All");
 constexpr TextLiteral GridExpandAll = Loc("ToolElements.PropertyGrid.ExpandAll", "Expand All");
@@ -97,8 +102,9 @@ void WarnGridFailure(const Result<void>& result, StringView action) noexcept {
 PropertyGrid::PropertyGrid(Allocator& allocator, SharedPtr<TextShaper> shaper,
                            Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      viewId_(allocator), spacing_(ResolvePropertyGridSpacing(
-                              [](const auto& key) noexcept { return DefaultMetricValue(key); })),
+      viewId_(allocator), sectionIds_(allocator), selectedSections_(allocator),
+      spacing_(ResolvePropertyGridSpacing(
+          [](const auto& key) noexcept { return DefaultMetricValue(key); })),
       nodes_(allocator), roots_(allocator), visibleRoots_(allocator), advancedExpanded_(allocator),
       savedExpansion_(allocator), savedAdvanced_(allocator), searchText_(allocator),
       words_(allocator), seen_(allocator) {
@@ -189,6 +195,9 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
 
     if (built && args.showFilterArea) {
         built = BuildTopBar();
+        if (built) {
+            built = BuildSectionRow();
+        }
     }
 
     if (built) {
@@ -240,7 +249,7 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     badge.Value()->SetDesiredSize(BadgeSize);
     if (built) {
         built = icon.Value()->SetStyleBrush(
-            StyleBrush::Svg(ViewOptionsIcon, ViewOptionsIconSize, ThemeSlot::Foreground));
+            StyleBrush::SvgForeground(ViewOptionsIcon, ViewOptionsIconSize));
     }
 
     if (built) {
@@ -278,22 +287,23 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
         built = SetTextToolTip(*viewButton_, allocator_, shaper_, ViewOptionsToolTip);
     }
 
-    if (built) {
-        built = bar.Value()->TryAddSlot(
-            search_, {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
-    }
-
-    if (built) {
-        built = bar.Value()->TryAddSlot(
-            viewButton_, {.before = spacing_.searchPadding, .alignment = StackAlignment::Center});
-    }
-
+    // 여백은 검색 상자에만 있고 단추는 줄 끝에 붙는다(UE SDetailsView::Construct).
     const float searchGap = spacing_.searchPadding;
     if (built) {
-        built = stack_->TryAddSlot(bar.Value(), {.before = searchGap,
-                                                 .after = searchGap,
-                                                 .crossBefore = searchGap,
-                                                 .crossAfter = searchGap});
+        built = bar.Value()->TryAddSlot(search_, {.rule = StackSizeRule::Fill,
+                                                  .before = searchGap,
+                                                  .after = searchGap,
+                                                  .crossBefore = searchGap,
+                                                  .crossAfter = searchGap,
+                                                  .alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = bar.Value()->TryAddSlot(viewButton_, {.alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = stack_->TryAddSlot(bar.Value(), {});
     }
 
     if (built) {
@@ -511,6 +521,7 @@ Result<void> PropertyGrid::Refresh() noexcept {
         highlighted_.Reset();
     }
 
+    WarnGridFailure(UpdateSections(), "show its sections");
     return ApplyFilter();
 }
 
@@ -655,12 +666,12 @@ Result<bool> PropertyGrid::Filter(uint64 key, bool ancestorMatched) noexcept {
 
     const bool hasVisibleChildren = !node->children.IsEmpty();
     if (category) {
-        // 범주는 보이는 자식이 있을 때만 보인다.
-        return Result<bool>::Success(hasVisibleChildren);
+        // 범주는 보이는 자식이 있고 고른 구획에 들 때만 보인다.
+        return Result<bool>::Success(hasVisibleChildren && PassesSections(key));
     }
 
     const bool searchOk = !searching || selfMatched || ancestorMatched || hasVisibleChildren;
-    const bool modifiedOk = !options_.showOnlyModified || IsModified(key) || hasVisibleChildren;
+    const bool modifiedOk = !ShowsOnlyModified() || IsModified(key) || hasVisibleChildren;
     if (searching && hasVisibleChildren && !ancestorMatched) {
         // 맞은 자손이 있으면 펼친다(검색이 끝나면 되돌린다).
         if (auto expanded = tree_->SetExpanded(key, true); !expanded) {
@@ -698,7 +709,7 @@ Result<void> PropertyGrid::ApplyFilter() noexcept {
         }
     }
 
-    const bool filtering = !words_.IsEmpty() || options_.showOnlyModified;
+    const bool filtering = !words_.IsEmpty() || ShowsOnlyModified() || FiltersSections();
     empty_->SetVisibility(visibleRoots_.IsEmpty() && filtering ? Visibility::HitTestInvisible
                                                                : Visibility::Collapsed);
     if (badge_) {
@@ -835,11 +846,20 @@ const PropertyGridViewOptions& PropertyGrid::ViewOptions() const noexcept {
 
 Result<void> PropertyGrid::SetViewOptions(const PropertyGridViewOptions& options) noexcept {
     options_ = options;
-    return initialized_ ? ApplyFilter() : Result<void>::Success();
+    if (!initialized_) {
+        return Result<void>::Success();
+    }
+
+    if (auto updated = UpdateSections(); !updated) {
+        return updated;
+    }
+
+    return ApplyFilter();
 }
 
 void PropertyGrid::ViewOptionsChanged() noexcept {
     optionsChanged_.ExecuteIfBound(options_);
+    WarnGridFailure(UpdateSections(), "show its sections");
     if (auto applied = ApplyFilter(); !applied) {
         Log::Warning(LogToolElements, "The property grid could not filter: {Error}",
                      ErrorCodeName(applied.Error()));
@@ -1096,6 +1116,11 @@ Result<SharedPtr<Element>> PropertyGrid::MakeViewMenu() noexcept {
 
     toggle(&PropertyGridViewOptions::showAllAdvanced, GridShowAllAdvanced, menu);
     toggle(&PropertyGridViewOptions::showChildOnCategoryMatch, GridShowChildOnCategoryMatch, menu);
+    if (source_->OffersSections()) {
+        toggle(&PropertyGridViewOptions::showSections, GridShowSections, menu);
+        toggle(&PropertyGridViewOptions::showHelperSections, GridShowHelperSections, menu);
+    }
+
     menu.BeginSection();
     menu.AddEntry(GridCollapseAll, {.execute = Delegate<void()>::CreateLambda(
                                         [self]() noexcept { self->CollapseAll(); })});
@@ -1603,12 +1628,15 @@ Result<void> PropertyGrid::ApplySpacing(const PropertyGridSpacing& spacing) noex
     }
 
     if (applied && bar_) {
-        applied = stack_->SetSlotPadding(*bar_, spacing.searchPadding);
+        applied =
+            StaticElementCast<StackPanel>(*bar_).SetSlotPadding(*search_, spacing.searchPadding);
     }
 
-    if (applied && bar_ && viewButton_) {
-        applied =
-            StaticElementCast<StackPanel>(*bar_).SetSlotBefore(*viewButton_, spacing.searchPadding);
+    if (applied && sectionFrame_) {
+        applied = sectionFrame_->SetPadding(spacing.sectionPadding);
+        if (applied) {
+            applied = sectionRow_->SetSpacing({spacing.sectionGap, spacing.sectionGap});
+        }
     }
 
     return applied;

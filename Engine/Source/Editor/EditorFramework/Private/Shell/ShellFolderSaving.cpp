@@ -6,7 +6,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <UiFramework/Application/Commands.h>
 
 // 셸 폴더 저장이다(Docs/Design/RocksStrata 36장 36.3절 13).
 namespace rocks::editor {
@@ -32,6 +34,46 @@ ShellFolderSaving::ShellFolderSaving(Allocator& allocator, ShellSaveContent* con
                                      const EditorLevelSession& level,
                                      SaveLevelCallback&& saveLevel) noexcept
     : allocator_(allocator), content_(content), level_(level), saveLevel_(Move(saveLevel)) {
+}
+
+ShellFolderSaving::~ShellFolderSaving() noexcept {
+    if (commands_ != nullptr) {
+        (void)commands_->Unmap(MainFrameSaveAllCommand);
+        (void)commands_->Unmap(MainFrameChooseFilesToSaveCommand);
+    }
+}
+
+Result<void> ShellFolderSaving::BindCommands(ui::CommandList& commands) noexcept {
+    if (commands_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    ShellFolderSaving* self = this;
+    auto mapped = commands.Map(
+        MainFrameSaveAllCommand,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { (void)self->SaveAll(); })});
+    if (!mapped) {
+        return mapped;
+    }
+
+    mapped = commands.Map(MainFrameChooseFilesToSaveCommand,
+                          {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                               // 물음이 저장까지 한다. 이어서 할 일은 없다.
+                               self->ConfirmSaveDirty(Continuation::CreateLambda([]() noexcept {}));
+                           })});
+    if (!mapped) {
+        (void)commands.Unmap(MainFrameSaveAllCommand);
+        return mapped;
+    }
+
+    commands_ = &commands;
+    return mapped;
+}
+
+bool ShellFolderSaving::SaveAll() noexcept {
+    // 빈 폴더 이름은 모든 논리 경로의 위다("/Game/...", 플러그인 마운트).
+    const StringView everywhere[] = {StringView()};
+    return SaveUnder(everywhere);
 }
 
 void ShellFolderSaving::ConfirmSaveDirty(Continuation&& next) noexcept {

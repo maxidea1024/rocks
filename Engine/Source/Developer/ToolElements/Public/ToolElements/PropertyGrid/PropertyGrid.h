@@ -15,6 +15,7 @@
 namespace rocks::ui {
 
 class Button;
+class CheckBox;
 class Frame;
 class MenuAnchor;
 class Overlay;
@@ -25,6 +26,7 @@ class TextShaper;
 class TreeView;
 class UiTimer;
 class VerticalStack;
+class WrapStack;
 
 // 고급 펼침 행의 키 표지다(범주 키 | 이 bit — 원본 키는 이 bit를 쓰면 안 된다, Refresh가
 // InvalidArgument).
@@ -137,6 +139,9 @@ public:
     TextLabel* EmptyMessage() const noexcept;
     MenuAnchor* RowMenu() const noexcept;
     ScrollBar* VerticalScrollBar() const noexcept;
+    // 구획 단추 줄과 그 단추다(35.24절 — 위 줄을 숨겼거나 없는 id면 nullptr).
+    WrapStack* SectionRow() const noexcept;
+    CheckBox* SectionButton(StringView id) const noexcept;
     // 지금 붙은 배열 머리 행의 더하기 단추다(없으면 nullptr — 시험용).
     Button* ArrayAddButton(uint64 key) const noexcept;
     // 검색 테두리(검색 중 트리 전체 — UE Searching.SearchActiveBorder)를 그리는지다.
@@ -206,11 +211,27 @@ private:
     void ApplyTextContext(const UiHostServices& host) noexcept override;
     // 미룬 다시 거르기다(프레임 시작 — 검색이 끝났으면 하지 않는다).
     void RunQueuedRefilter() noexcept;
-    // 검색 줄·표·빈 결과 칸에 spacing을 넣는다(행은 다시 묶을 때 읽는다).
+    // 검색 줄·구획 단추 줄·표·빈 결과 칸에 spacing을 넣는다(행은 다시 묶을 때 읽는다).
     Result<void> ApplySpacing(const PropertyGridSpacing& spacing) noexcept;
 
     Result<void> BuildTopBar() noexcept;
     Result<void> BuildBody() noexcept;
+    // 구획 단추 줄이다(PropertyGridSections.cpp). 만들 때는 비어 있고 접혀 있다.
+    Result<void> BuildSectionRow() noexcept;
+    // 원본의 구획과 기억한 고름을 다시 읽고, 구획이 바뀌었으면 단추를 다시 만든다.
+    Result<void> UpdateSections() noexcept;
+    Result<void> MakeSectionButtons(Span<const PropertyGridSection> sections) noexcept;
+    void ClearSectionButtons() noexcept;
+    // 단추를 눌렀다. additive(Ctrl)면 그 구획을 더하거나 빼고, 아니면 그 구획만 남긴다.
+    void SectionPressed(usize index, bool additive) noexcept;
+    // 고른 구획으로 거르는 중인지다(보이는 단추에 고른 것이 있다).
+    bool FiltersSections() const noexcept;
+    // id 단추가 켜진 모양인지다.
+    bool IsSectionShown(StringView id) const noexcept;
+    // 범주 루트가 지금 구획에서 보이는지다.
+    bool PassesSections(uint64 categoryKey) const noexcept;
+    // 바뀐 속성만 보이는지다(보기 설정이나 Modified 단추).
+    bool ShowsOnlyModified() const noexcept;
     Result<void> RebuildNodes() noexcept;
     // key와 자손을 nodes에 넣는다(처음 보는 키는 fresh에 — 성공한 뒤 처음 펼침을 묻는다).
     Result<void> AddNode(HashMap<uint64, Node>& nodes, Array<uint64>& fresh, uint64 key,
@@ -270,6 +291,11 @@ private:
     SharedPtr<Element> bar_;
     SharedPtr<Frame> treeFrame_;
     SharedPtr<Frame> emptyFrame_;
+    // 구획 단추 줄과 그 칸이다(위 줄이 없으면 null). sectionIds_는 단추 차례대로의 id다.
+    SharedPtr<WrapStack> sectionRow_;
+    SharedPtr<Frame> sectionFrame_;
+    Array<String> sectionIds_;
+    Array<String> selectedSections_;
     PropertyGridSpacing spacing_;
     HashMap<uint64, Node> nodes_;
     Array<uint64> roots_;

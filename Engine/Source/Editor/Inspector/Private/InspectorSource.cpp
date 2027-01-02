@@ -223,11 +223,12 @@ MakeNodeOptions(const InspectorValueArgs& args,
 } // namespace
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
-    : allocator_(allocator), rotationStarts_(allocator), ratioStarts_(allocator),
-      warnedLayout_(allocator), customShown_(allocator), customOff_(allocator),
-      warnedKinds_(allocator), targets_(allocator), groups_(allocator), table_(allocator),
-      warnedReads_(allocator), cells_(allocator), companions_(allocator), showChecks_(allocator),
-      showSteps_(allocator), showKeys_(allocator), platformList_(allocator) {
+    : allocator_(allocator), sectionLinks_(allocator), rotationStarts_(allocator),
+      ratioStarts_(allocator), warnedLayout_(allocator), customShown_(allocator),
+      customOff_(allocator), warnedKinds_(allocator), targets_(allocator), groups_(allocator),
+      table_(allocator), warnedReads_(allocator), cells_(allocator), companions_(allocator),
+      showChecks_(allocator), showSteps_(allocator), showKeys_(allocator),
+      platformList_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {

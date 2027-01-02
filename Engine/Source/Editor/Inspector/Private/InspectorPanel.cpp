@@ -2,6 +2,7 @@
 
 #include "ComponentTree/ComponentTreeView.h"
 #include "InspectorLog.h"
+#include "InspectorNameArea.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -24,6 +25,9 @@ constexpr float InspectorSplitMinHeight = 80.0f;
 // 트리 높이 몫의 범위다(손상된 설정이 한쪽을 없애지 않게).
 constexpr float InspectorMinTreeRatio = 0.05f;
 constexpr float InspectorMaxTreeRatio = 0.95f;
+// 이름 줄의 왼쪽과 위 여백이다(UE SActorDetails — 10·4·0·0).
+constexpr float InspectorNameAreaLeft = 10.0f;
+constexpr float InspectorNameAreaTop = 4.0f;
 // splitter 칸 번호다.
 constexpr usize InspectorTreeSlot = 0;
 constexpr usize InspectorViewSlot = 1;
@@ -355,6 +359,12 @@ Result<void> InspectorPanel::BuildSplit() noexcept {
     components_ = tree.Value();
     components_->SetOnPicked(ComponentTreeView::PickedHandler::CreateLambda(
         [this](Span<const ObjectHandle> picked) noexcept { OnComponentsPicked(picked); }));
+    view_->NameArea()->SetNameEditing(
+        {.canEdit = Delegate<bool()>::CreateLambda([this]() noexcept { return CanEdit(); }),
+         .verify = Delegate<bool(StringView, Text&)>::CreateLambda(
+             [](StringView text, Text& error) noexcept { return VerifyActorName(text, error); }),
+         .commit = Delegate<void(StringView)>::CreateLambda(
+             [this](StringView text) noexcept { RenameActors(text); })});
     split_ = split.Value();
     split_->SetOnFinishedResizing(
         Delegate<void()>::CreateLambda([this]() noexcept { SaveSplit(); }));
@@ -479,7 +489,7 @@ Vec2 InspectorPanel::ComputeDesiredSize(float) const noexcept {
     if (nameArea_ && nameArea_->GetVisibility() != ui::Visibility::Collapsed) {
         const Vec2 name = nameArea_->GetDesiredSize();
         size.x = size.x > name.x ? size.x : name.x;
-        size.y += name.y;
+        size.y += name.y + InspectorNameAreaTop;
     }
 
     return size;
@@ -495,12 +505,16 @@ Result<void> InspectorPanel::Arrange(const ui::Geometry& geometry) noexcept {
     float top = 0.0f;
     if (nameArea_ && nameArea_->GetVisibility() != ui::Visibility::Collapsed) {
         const float wanted = nameArea_->GetDesiredSize().y;
-        top = wanted < geometry.size.y ? wanted : geometry.size.y;
-        if (auto placed = nameArea_->ArrangeIfNeeded(
-                geometry.MakeChild({geometry.size.x, top}, {1, 0, 0, 1, 0, 0}, {}, {}));
+        const float width = geometry.size.x - InspectorNameAreaLeft;
+        if (auto placed = nameArea_->ArrangeIfNeeded(geometry.MakeChild(
+                {width > 0 ? width : 0, wanted},
+                {1, 0, 0, 1, InspectorNameAreaLeft, InspectorNameAreaTop}, {}, {}));
             !placed) {
             return placed;
         }
+
+        const float bottom = InspectorNameAreaTop + wanted;
+        top = bottom < geometry.size.y ? bottom : geometry.size.y;
     }
 
     return split_->ArrangeIfNeeded(

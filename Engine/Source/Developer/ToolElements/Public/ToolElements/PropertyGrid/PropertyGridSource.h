@@ -1,7 +1,10 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <ToolElements/PropertyGrid/PropertyGridSection.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -93,6 +96,16 @@ public:
     // DetailCategoryBuilderImpl.cpp 1080행), 속성·묶음·고급은 접힘. 기본 구현은 defaultExpanded다.
     virtual bool InitialExpansion(const PropertyGridItem& item, bool advanced,
                                   bool defaultExpanded) const noexcept;
+
+    // 구획이다(35.24절 — 기본은 없음). OffersSections가 참인 원본만 보기 메뉴에 Show Sections가
+    // 있다. ListSections는 지금 계층에 있는 구획을 단추 차례대로 out에 더한다(격자가 Refresh마다
+    // 부른다). IsInSection은 범주 루트 categoryKey가 그 구획에 드는지다.
+    virtual bool OffersSections() const noexcept;
+    virtual Result<void> ListSections(Array<PropertyGridSection>& out) noexcept;
+    virtual bool IsInSection(uint64 categoryKey, StringView section) const noexcept;
+    // 기억한 고름을 out에 더한다(비면 All). 사용자가 고름을 바꾸면 OnSectionsSelected가 온다.
+    virtual Result<void> SelectedSections(Array<String>& out) const noexcept;
+    virtual void OnSectionsSelected(Span<const String> sections) noexcept;
 };
 
 } // namespace rocks::ui

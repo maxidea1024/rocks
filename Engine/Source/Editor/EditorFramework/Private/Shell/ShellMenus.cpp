@@ -1,5 +1,6 @@
 #include "ShellMenus.h"
 
+#include "ShellAboutWindow.h"
 #include "ShellFileNotices.h"
 #include "ShellLayout.h"
 #include "ProjectsWindow.h"
@@ -30,9 +31,15 @@ constexpr TextLiteral MenuToolsText = Loc("Shell.Menu.Tools", "Tools");
 constexpr TextLiteral MenuBuildText = Loc("Shell.Menu.Build", "Build");
 constexpr TextLiteral ToolsProgrammingText = Loc("Shell.Menu.Tools.Programming", "Programming");
 constexpr TextLiteral MenuHelpText = Loc("Shell.Menu.Help", "Help");
+constexpr TextLiteral FileOpenHeadingText = Loc("Shell.Menu.File.OpenHeading", "Open");
+constexpr TextLiteral FileSaveHeadingText = Loc("Shell.Menu.File.SaveHeading", "Save");
+constexpr TextLiteral FileProjectHeadingText = Loc("Shell.Menu.File.ProjectHeading", "Project");
+constexpr TextLiteral EditHistoryHeadingText = Loc("Shell.Menu.Edit.HistoryHeading", "History");
 constexpr TextLiteral FileExitText = Loc("Shell.Menu.File.Exit", "Exit");
 constexpr TextLiteral FileExitToolTipText =
     Loc("Shell.Menu.File.ExitToolTip", "Closes Rocks Strata");
+constexpr TextLiteral HelpAboutToolTipText =
+    Loc("Shell.Menu.Help.AboutToolTip", "Version and platform information");
 constexpr TextLiteral HelpAboutText = Loc("Shell.Menu.Help.About", "About Rocks Strata");
 constexpr TextLiteral WindowSaveLayoutText = Loc("Shell.Menu.Window.SaveLayout", "Save Layout");
 constexpr TextLiteral WindowSaveLayoutToolTipText =
@@ -61,10 +68,11 @@ Delegate<void()> MakeOpenProjects(ProjectsWindow& window, ProjectsWindowMode mod
 
 ShellMenus::ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
                        ShellLevels& levels, ShellFileNotices& fileNotices, RecentProjects& recent,
-                       ShellProjectSwitch& projects, ProjectsWindow& projectsWindow) noexcept
+                       ShellProjectSwitch& projects, ProjectsWindow& projectsWindow,
+                       ShellAboutWindow& about) noexcept
     : registry_(registry), panels_(panels), layout_(layout), levels_(levels),
       fileNotices_(fileNotices), recent_(recent), projects_(projects),
-      projectsWindow_(projectsWindow) {
+      projectsWindow_(projectsWindow), about_(about) {
 }
 
 Result<void> ShellMenus::Register() noexcept {
@@ -151,25 +159,35 @@ Result<void> ShellMenus::Register() noexcept {
 }
 
 Result<void> ShellMenus::RegisterFile() noexcept {
-    // File: New Level...·Open Level...·Save Current Level 명령 항목(글·단축키·켜짐은
-    // Strata.MainFrame 명령 — 26장 STD89, 33.13절 4, 38장 세부 4)과 맨 끝 Exit 묶음(UE "Exit"
-    // 묶음).
-    auto added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileLevelSection,
-                                    {.kind = MenuEntryKind::Command,
-                                     .name = ShellNewLevelEntry,
-                                     .command = MainFrameNewLevelCommand});
-    if (added) {
-        added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileLevelSection,
-                                   {.kind = MenuEntryKind::Command,
-                                    .name = ShellOpenLevelEntry,
-                                    .command = MainFrameOpenLevelCommand});
-    }
+    // UE File과 같은 차례다: Open, Save, Project, Exit(Docs/Design/RocksStrata 25장). 글, 단축키,
+    // 켜짐은 명령이 정한다.
+    const struct {
+        StringView section;
+        TextLiteral heading;
+        StringView name;
+        Guid command;
+    } entries[] = {
+        {ShellFileOpenSection, FileOpenHeadingText, ShellNewLevelEntry, MainFrameNewLevelCommand},
+        {ShellFileOpenSection, FileOpenHeadingText, ShellOpenLevelEntry, MainFrameOpenLevelCommand},
+        {ShellFileSaveSection, FileSaveHeadingText, ShellSaveLevelEntry, MainFrameSaveLevelCommand},
+        {ShellFileSaveSection, FileSaveHeadingText, ShellSaveAllEntry, MainFrameSaveAllCommand},
+        {ShellFileSaveSection, FileSaveHeadingText, ShellChooseFilesToSaveEntry,
+         MainFrameChooseFilesToSaveCommand},
+    };
+    StringView section;
+    auto added = Result<void>::Success();
+    for (const auto& entry : entries) {
+        if (added && entry.section != section) {
+            section = entry.section;
+            added = registry_.AddSection(owner_, ShellFileMenuName,
+                                         {.name = section, .heading = entry.heading});
+        }
 
-    if (added) {
-        added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileLevelSection,
-                                   {.kind = MenuEntryKind::Command,
-                                    .name = ShellSaveLevelEntry,
-                                    .command = MainFrameSaveLevelCommand});
+        if (added) {
+            added = registry_.AddEntry(
+                owner_, ShellFileMenuName, entry.section,
+                {.kind = MenuEntryKind::Command, .name = entry.name, .command = entry.command});
+        }
     }
 
     if (added) {
@@ -239,12 +257,11 @@ Result<void> ShellMenus::RegisterExit(StringView menu) noexcept {
 }
 
 Result<void> ShellMenus::RegisterProjectEntries(StringView menu) noexcept {
-    // File 맨 앞 프로젝트 묶음이다(UE File › New Project·Open Project·Recent Projects). 앞의 둘은
+    // File의 Project 묶음이다(UE File › New Project·Open Project·Recent Projects). 앞의 둘은
     // 프로젝트 창을 연다(30장 STD126 개정 17, 43.4.3절 8). Recent Projects는 열 때마다 채우는 하위
     // 메뉴다: 최근 순 전부, 없는 경로·지금 프로젝트는 꺼진다. 비면 꺼진 한 줄이다.
     auto added = registry_.AddSection(
-        owner_, menu,
-        {.name = ShellFileProjectSection, .insert = {.position = MenuInsertPosition::First}});
+        owner_, menu, {.name = ShellFileProjectSection, .heading = FileProjectHeadingText});
     if (added) {
         added = registry_.AddEntry(owner_, menu, ShellFileProjectSection,
                                    {.kind = MenuEntryKind::Action,
@@ -327,7 +344,8 @@ Result<void> ShellMenus::RegisterEdit() noexcept {
     // Edit: 레벨 Undo·Redo(글이 기록부 다음 제목을 따른다 — 동적 묶음).
     const ShellLevels* levels = &levels_;
     auto added = registry_.AddDynamicSection(
-        owner_, ShellEditMenuName, {.name = ShellEditHistorySection},
+        owner_, ShellEditMenuName,
+        {.name = ShellEditHistorySection, .heading = EditHistoryHeadingText},
         {.menu = MenuDynamicFill::CreateLambda(
              [levels](ui::MenuBuilder& menu, const MenuFillContext&) noexcept -> Result<void> {
                  levels->AddEditEntries(menu);
@@ -418,14 +436,21 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
 }
 
 Result<void> ShellMenus::RegisterHelp() noexcept {
-    return registry_.AddEntry(owner_, ShellHelpMenuName, ShellHelpAboutSection,
-                              {.kind = MenuEntryKind::Action,
-                               .name = "About",
-                               .label = HelpAboutText,
-                               .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {
-                                              Log::Info(LogEditorFramework,
-                                                        "Rocks Strata (editor shell)");
-                                          })}});
+    ShellAboutWindow* about = &about_;
+    return registry_.AddEntry(
+        owner_, ShellHelpMenuName, ShellHelpAboutSection,
+        {.kind = MenuEntryKind::Action,
+         .name = "About",
+         .label = HelpAboutText,
+         .action = {.execute = Delegate<void()>::CreateLambda([about]() noexcept {
+                        if (auto opened = about->Open(); !opened) {
+                            Log::Warning(LogEditorFramework,
+                                         "The About window could not be "
+                                         "opened ({Error})",
+                                         ErrorCodeName(opened.Error()));
+                        }
+                    }),
+                    .toolTip = HelpAboutToolTipText}});
 }
 
 void ShellMenus::AttachWindow(platform::Window& window) noexcept {
