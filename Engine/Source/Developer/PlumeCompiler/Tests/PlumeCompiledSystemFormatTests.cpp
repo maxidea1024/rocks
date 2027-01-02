@@ -25,7 +25,7 @@ namespace {
 
 constexpr float FormatGravity = 3.0f;
 constexpr usize FormatVersionOffset = 4;
-// 지금 형식 버전이다(PU11a1 컬렉션 표 — 12.11.7절).
+// 지금 형식 버전이다(PU11c1a 가변 핀 — 12.15.3절).
 constexpr uint32 FormatCurrentVersion = 17;
 constexpr usize FormatTextAlignment = 4;
 constexpr StringView FormatEmitterB = "B";
