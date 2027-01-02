@@ -176,6 +176,15 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
             }
         }
 
+        if (params.prepare != nullptr) {
+            auto prepared =
+                params.prepare(transaction, pending.Value(),
+                               Span<const ObjectHandle>(subobjects, subobjectCount), params.user);
+            if (!prepared) {
+                return Result<ObjectHandle>::Failure(prepared.Error());
+            }
+        }
+
         // 저장된 Actor를 다시 만드는 중이면 공개 전에 값을 쓴다(Docs/Design/SaveGame.ko.md 7.1절
         // SV-D27).
         if (RestoresSavedValues(false)) {
@@ -208,13 +217,18 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     };
 
     // 클래스 Tick 기본값(EI3b1d)은 공개 직후, 호출자와 hook 앞에 쓴다 — 지연 Spawn 중 호출자 변경과
-    // OnAwake가 이긴다.
+    // OnAwake가 이긴다. 공개 전 콜백이 준 값도 이긴다.
+    const auto keepsTick = [&params](ObjectHandle object) noexcept {
+        return params.setsTickSettings != nullptr && params.setsTickSettings(object, params.user);
+    };
     auto attached = With<Actor>(handle, [&](Actor& actor) noexcept {
         actor.world_ = this;
         actor.level_ = level;
         actor.entityGuid_ = entityGuid;
         actor.editorPreview_ = editorPreview;
-        ApplyExternalTickDefaults(actor, handle, actor.tickSettings_);
+        if (!keepsTick(handle)) {
+            ApplyExternalTickDefaults(actor, handle, actor.tickSettings_);
+        }
     });
     if (!attached) {
         return rollback(attached.Error());
@@ -222,6 +236,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
 
     for (usize index = 0; index < subobjectCount; ++index) {
         const ObjectHandle part = subobjects[index];
+        if (keepsTick(part)) {
+            continue;
+        }
+
         auto defaulted = With<Component>(part, [this, part](Component& component) noexcept {
             ApplyExternalTickDefaults(component, part, component.tickSettings_);
         });

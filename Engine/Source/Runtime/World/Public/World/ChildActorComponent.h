@@ -6,6 +6,7 @@
 #include <Object/ObjectRefs.h>
 #include <World/Actor.h>
 #include <World/ChildActorConfigure.h>
+#include <World/ChildActorTemplatePart.h>
 #include <World/SceneComponent.h>
 
 namespace rocks {
@@ -41,7 +42,7 @@ public:
     static constexpr uint32 MaxChildActorDepth = 16;
 
     explicit ChildActorComponent(Allocator& allocator) noexcept
-        : SceneComponent(allocator), childActorCreated(allocator) {
+        : SceneComponent(allocator), childActorCreated(allocator), childActorTemplate_(allocator) {
     }
 
     ClassRef<Actor> ChildActorClass() const noexcept {
@@ -55,6 +56,21 @@ public:
     // 오류: 쓰기 통지 실패, 새 자식을 만들지 못한 오류(CreateChildActor). 만들지 못해도 클래스는
     // 바뀌어 있고 자식은 없다.
     Result<void> SetChildActorClass(ClassRef<Actor> childClass) noexcept;
+
+    // 자식을 만들 때 클래스 기본값 위에 쓰는 값이다(UE ChildActorTemplate). 저장되는 값이라 레벨을
+    // 다시 열어도 자식이 같은 모습이다.
+    Span<const ChildActorTemplatePart> ChildActorTemplate() const noexcept {
+        return childActorTemplate_.View();
+    }
+
+    // 템플릿을 바꾼다. 등록된 뒤면 자식을 다시 만든다(붙어 있던 다른 Actor는 SetChildActorClass와
+    // 같이 옮긴다). 지금 것과 같으면 아무것도 하지 않는다. 클래스를 바꾸어도 템플릿은 남고, 새
+    // 클래스에 없는 값은 쓸 때 빠진다. 값은 World::CaptureChildActorTemplate으로 만든다. 이번
+    // 자식에만 줄 값은 템플릿 대신 CreateChildActor의 configure로 넣는다.
+    //
+    // 오류: World 밖이면 InvalidArgument, 비교와 사본의 할당 실패(템플릿은 그대로다), 쓰기 통지
+    // 실패, 새 자식을 만들지 못한 오류(CreateChildActor — 템플릿은 바뀌어 있고 자식은 없다).
+    Result<void> SetChildActorTemplate(const Array<ChildActorTemplatePart>& parts) noexcept;
 
     // 지금의 자식이다. 없거나 없애는 중이면 null handle이다.
     ObjectHandle ChildActor() const noexcept;
@@ -93,14 +109,20 @@ protected:
     void ApplyEditEffects(uint16 effects) noexcept override;
 
 private:
-    // childActorClass setter의 Apply다(편집과 undo가 자식을 다시 만든다).
+    // childActorClass와 childActorTemplate setter의 Apply다(편집, undo, 프리팹 전파가 자식을 다시
+    // 만든다).
     void OnChildActorClassAssigned() noexcept;
+    Result<bool> HasSameTemplate(Span<const ChildActorTemplatePart> parts) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnChildActorClassAssigned", Name = "childActorClass",
                    Edit, Category = "Child Actor", DisplayName = "Child Actor Class",
                    Help = "Actor class created and attached to this component.")
     ClassRef<Actor> childActorClass_;
     ROCKS_SETTER(AssignChildActorClass, childActorClass_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnChildActorClassAssigned",
+                   Name = "childActorTemplate")
+    Array<ChildActorTemplatePart> childActorTemplate_;
+    ROCKS_SETTER(AssignChildActorTemplate, childActorTemplate_)
 };
 
 } // namespace rocks

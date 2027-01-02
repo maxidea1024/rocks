@@ -61,6 +61,7 @@ class StringBuilderBase;
 class ObjectSlotHold;
 class WorldCreationPermit;
 struct ChildActorConfigure;
+struct ChildActorTemplatePart;
 class ChildActorComponent;
 class PhysicsScene;
 class NavigationSystem;
@@ -309,6 +310,22 @@ struct SpawnParams {
     // 수신처럼 옛 값을 이어받을 때다. 이 World의 살아 있는 Actor(파괴 요청 전)와 겹치면
     // AlreadyExists다.
     Guid entityGuid;
+    // 공개 전 Actor와 그 선언 subobject에 값을 넣는다(null이면 부르지 않는다). subobjects는
+    // 클래스의 선언 subobject 표와 같은 순서다. 등록과 게임 hook보다 앞이고 생성 트랜잭션 안이라
+    // World를 바꿀 수 없다. 저장 게임의 값은 이 뒤에 쓰여 이긴다. 실패하면 Actor가 생기지 않고 그
+    // 오류가 결과다. 컴포넌트 하나에는 ComponentCreateOptions::prepare를 쓴다.
+    //
+    // 사용 예:
+    //   params.prepare = [](ConstructionContext& context, ObjectHandle actor,
+    //                       Span<const ObjectHandle>, void* user) noexcept -> Result<void> {
+    //       return ApplyPartialRecord(allocator, context, actor, *static_cast<Bytes*>(user), ...);
+    //   };
+    Result<void> (*prepare)(ConstructionContext& context, ObjectHandle actor,
+                            Span<const ObjectHandle> subobjects, void* user) noexcept = nullptr;
+    // prepare가 object(Actor나 선언 subobject)의 tickSettings를 정했는지다. 참이면 클래스의 Tick
+    // 기본값(Sparks @tick)으로 덮지 않는다.
+    bool (*setsTickSettings)(ObjectHandle object, void* user) noexcept = nullptr;
+    void* user = nullptr;
 
     // 위치·회전만 정한 Spawn 인자다(scale 1).
     static SpawnParams At(const Transform& at, ObjectHandle level = {}) noexcept {
@@ -1837,6 +1854,22 @@ public:
     //   (void)world.CollectChildActors(tank, true, ignored);
     Result<void> CollectChildActors(ObjectHandle actor, bool includeDescendants,
                                     Array<ObjectHandle>& out) const noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // source와 그 선언 subobject의 값 가운데 클래스 기본값과 다른 것을 자식 Actor 템플릿으로
+    // 만든다(ChildActorComponent::SetChildActorTemplate에 넣는다 — 47.12절). 편집할 수 있는 필드만
+    // 담고, 루트의 위치와 회전은 담지 않는다. source는 바뀌지 않는다.
+    //
+    // 오류(out은 빈다): 이 World에 없는 Actor면 StaleHandle, 담을 수 없는 값(객체 참조,
+    // InstancedStruct 등)이 있으면 Unsupported — 어느 필드인지는 Error 로그에 남는다, 할당 실패.
+    //
+    // 사용 예(놓아 둔 포탑의 모습을 전차의 자식에 옮긴다):
+    //   Array<ChildActorTemplatePart> parts(allocator);
+    //   if (auto captured = world.CaptureChildActorTemplate(turret, parts); captured) {
+    //       (void)mount.SetChildActorTemplate(parts);
+    //   }
+    Result<void> CaptureChildActorTemplate(ObjectHandle source,
+                                           Array<ChildActorTemplatePart>& out) noexcept;
+#endif
 
 #if ROCKS_WITH_EDITOR_DATA
     // Actor의 편집기 임시 숨김 사본이다(Actor::IsTemporarilyHiddenInEditor). 레코드가 없으면

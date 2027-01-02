@@ -1,3 +1,5 @@
+#include "ChildActorTemplateApply.h"
+
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
@@ -203,6 +205,23 @@ Result<ObjectHandle> World::MakeChildActor(ObjectHandle component,
 #if ROCKS_WITH_EDITOR_DATA
     params.editorPreview = IsEditorPreviewActor(request.owner);
 #endif
+    ChildActorTemplateApply apply(allocator_);
+    {
+        auto type = objects_.Types().Acquire(request.type);
+        if (!type) {
+            return Result<ObjectHandle>::Failure(type.Error());
+        }
+
+        auto built = With<ChildActorComponent>(
+            component, [this, &apply, &type](ChildActorComponent& value) noexcept {
+                return apply.Build(*this, type.Value(), value.ChildActorTemplate());
+            });
+        if (!built) {
+            return Result<ObjectHandle>::Failure(built.Error());
+        }
+    }
+
+    apply.AddTo(params);
     auto spawned = SpawnActorDeferred(request.type, params);
     if (!spawned) {
         return spawned;

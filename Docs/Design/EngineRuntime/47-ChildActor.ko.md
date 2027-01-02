@@ -177,10 +177,11 @@ Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. �
 - `LazyLoad` 필드(Sparks의 `Soft<…>` 필드도 그렇다)는 `lazyValues`에 담는다. 에셋 의존을 모을 때 바로 읽을 것과 나중에 읽을 것을 필드의 플래그로 가르는데, 한 필드에 섞으면 나중에 읽을 에셋까지 레벨과 함께 읽는다.
 - 선언 subobject는 지금 Actor 바로 아래에만 있다. 사슬이 필요 없다.
 - 단위는 최상위 필드다. struct의 멤버 하나만 달라도 그 struct를 통째로 담는다. 배치의 override는 멤버 단위라 여기가 더 거칠다. 클래스 기본값에서 같은 struct의 다른 멤버를 나중에 바꾸면 그 템플릿에는 전해지지 않는다.
-- 부분은 `subobject` 순, 묶음은 필드 ID 순으로 둔다. 같은 템플릿이면 같은 바이트다.
+- 부분은 Actor가 먼저이고 선언 subobject가 표의 순서로 뒤따른다. 묶음은 클래스 스키마의 필드 순서다. 같은 클래스의 같은 값이면 같은 바이트다.
 
-**담지 않는 것.** 수집에서 아래 필드는 조용히 건너뛴다.
+**담지 않는 것.** 수집은 편집기 데이터가 있는 빌드에서만 된다. 아래 필드는 조용히 건너뛴다.
 
+- 편집할 수 없는 `ReadOnly` 필드. 엔진이 유지하는 상태다(재생성이 옮기는 필드와 같은 규칙이다).
 - `Transient`, 이벤트, 소유 목록, 선언 subobject를 가리키는 필드, 복제에서 빼는 필드(`DuplicateTransient`).
 - 최상위 `EditorOnly` 필드(표시 이름, 폴더, 런타임 grid, 월드 레이어, HLOD 레이어, 컴포넌트 표시 이름). 편집기에서 물건을 정리하는 값이고 자식은 그 목록에 들지 않는다. struct 안의 `EditorOnly` 멤버는 struct와 함께 담고, 쿠킹된 실행에서는 쓸 때 건너뛴다.
 - Actor의 정체성과 자리: Entity ID, owner, instigator, 루트의 부착 부모와 `attachSocket`.
@@ -188,6 +189,7 @@ Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. �
 
 담을 수 없는 값은 건너뛰지 않고 알린다. 수집은 `Unsupported`와 함께 어느 필드인지 로그에 적는다.
 
+- 대상 형식이 없는 `SoftObjectRef<>`. 묶음에 적을 대상 클래스가 없다.
 - 객체 참조는 강한 것과 약한 것 모두 담지 않는다. 템플릿은 World 밖의 값이라 가리킬 객체가 없다.
 - `InstancedStruct`, `PropertyBag`, `Optional`, 정적 배열, 그리고 그것을 담은 struct. 목록을 따로 적어 두지 않고, 그 필드의 서술을 만들어 배치를 등록해 보고 실패하면 담을 수 없는 것으로 본다.
 - 지금 컴포넌트의 에셋 참조는 모두 `SoftObjectRef`라 담긴다. 걸리는 것은 `AiPerceptionComponent::sensesConfig` 같은 `InstancedStruct` 배열이다. 편집기는 이런 필드를 템플릿에서 읽기 전용으로 보인다.
@@ -221,7 +223,7 @@ Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. �
 
 `childActorTemplate_`에도 클래스와 같은 setter를 둔다. 편집, undo, 프리팹 전파가 값을 쓰면 같은 `Rebuild` 효과로 자식을 다시 만든다. setter 안에서는 자식도 부모도 없애지 않는다.
 
-**클래스 바꾸기.** 필드 ID와 형식이 같은 값만 남긴다. UE는 이름으로 맞추지만 Rocks의 필드 ID는 선언한 클래스에 딸리므로, 공통 기반에서 온 필드가 남는다. subobject는 같은 `SubobjectGuid`가 새 클래스에도 있을 때 남긴다. 가려내기는 클래스를 고치는 편집 효과에서 한 번 한다. undo는 클래스와 템플릿을 한 거래로 되돌린다.
+**클래스 바꾸기.** 실행 중 API와 프리팹 전파는 클래스를 바꿔도 템플릿을 고치지 않는다. 새 클래스에 같은 필드 ID와 형식이 있는 값만 쓸 때 쓰이고, 나머지는 Warning 하나로 알린다. 원래 클래스로 되돌리면 값도 돌아온다. 편집 효과 안에서 템플릿을 고치면 undo 기록에 남지 않아, 클래스를 되돌려도 값이 사라진다. 그래서 쓰이지 않는 값을 지우는 일은 편집기가 클래스와 템플릿을 한 거래로 쓸 때 한다(CHA3). UE는 이름으로 맞추지만 Rocks의 필드 ID는 선언한 클래스에 딸리므로, 공통 기반에서 온 필드가 남는다.
 
 **Sparks reload.** 클래스가 재생성되지 않아도 필드가 없어지거나 형식이 바뀔 수 있다. 저장된 값은 그대로 두고 쓸 때 가려낸다. 필드가 되돌아오면 값도 돌아온다. 값이 쓰는 struct나 enum 자체가 없어진 것은 여기에 들지 않는다. 그 묶음은 본문을 읽을 때 비워진다.
 

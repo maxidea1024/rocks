@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <ObjectSerialization/PropertyBagIdentical.h>
 #include <World/Actor.generated.h>
 #include <World/ChildActorComponent.generated.h>
 #include <World/ChildActorComponent.h>
@@ -20,6 +21,71 @@ Result<void> ChildActorComponent::SetChildActorClass(ClassRef<Actor> childClass)
     auto assigned = AssignChildActorClass(childClass);
     if (childActorClass_ != childClass) {
         ReleaseEditEffect(EditEffect::Rebuild);
+        return assigned;
+    }
+
+    (void)TakeEditEffect(EditEffect::Rebuild);
+    if (IsRegistered()) {
+        if (auto created = CreateChildActor(); !created) {
+            return Result<void>::Failure(created.Error());
+        }
+    }
+
+    return assigned;
+}
+
+Result<bool>
+ChildActorComponent::HasSameTemplate(Span<const ChildActorTemplatePart> parts) const noexcept {
+    if (parts.Size() != childActorTemplate_.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    World& world = GetWorld();
+    for (usize index = 0; index < parts.Size(); ++index) {
+        const ChildActorTemplatePart& left = childActorTemplate_[index];
+        const ChildActorTemplatePart& right = parts[index];
+        if (left.subobject != right.subobject || left.values.Size() != right.values.Size() ||
+            left.lazyValues.Size() != right.lazyValues.Size()) {
+            return Result<bool>::Success(false);
+        }
+
+        const usize count = left.values.Size() + left.lazyValues.Size();
+        for (usize at = 0; at < count; ++at) {
+            const bool lazy = at >= left.values.Size();
+            const usize place = lazy ? at - left.values.Size() : at;
+            auto same = PropertyBagIdentical(childActorTemplate_.GetAllocator(), world.Objects(),
+                                             world.Access(),
+                                             lazy ? left.lazyValues[place] : left.values[place],
+                                             lazy ? right.lazyValues[place] : right.values[place]);
+            if (!same || !same.Value()) {
+                return same;
+            }
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<void>
+ChildActorComponent::SetChildActorTemplate(const Array<ChildActorTemplatePart>& parts) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto same = HasSameTemplate(parts.View());
+    if (!same) {
+        return Result<void>::Failure(same.Error());
+    }
+
+    if (same.Value()) {
+        return Result<void>::Success();
+    }
+
+    // SetChildActorClass와 같이 효과를 바로 한다.
+    HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignChildActorTemplate(parts);
+    if (ConsumeEditEffectHold(EditEffect::Rebuild)) {
+        // Apply가 돌지 않았다. 값이 바뀌지 않은 실패다.
         return assigned;
     }
 
@@ -75,7 +141,7 @@ void ChildActorComponent::ApplyEditEffects(uint16 effects) noexcept {
     if (auto created = CreateChildActor(); !created) {
         Log::Warning(LogWorld,
                      "Child actor component #{Slot} could not create its child actor after its "
-                     "class was edited ({Error})",
+                     "class or template was edited ({Error})",
                      Handle().slot, ErrorCodeName(created.Error()));
     }
 }

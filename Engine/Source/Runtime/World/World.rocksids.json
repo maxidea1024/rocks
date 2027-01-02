@@ -612,8 +612,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ChildActorComponent::childActorTemplate_",
+      "id": "b5cde9ab165748019fa70bfba9a77175",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ChildActorComponent::setsChildOwner",
       "id": "d7f3d7e8b6524d8fa3af593cda276aa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorTemplatePart::lazyValues",
+      "id": "7de9ed6e7c5a4b98b09e8b7d8735a96c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorTemplatePart::subobject",
+      "id": "a73179fc63384c9bae353b9077ea6378",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorTemplatePart::values",
+      "id": "5534dcbef2f54a54a41048b86f242a0a",
       "aliases": [],
       "retired": false
     },
@@ -8825,6 +8853,13 @@
       "kind": "type",
       "name": "rocks::ChildActorComponent",
       "id": "b6e22a37b44346b88d188b48610ec1b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ChildActorTemplatePart",
+      "id": "8f2cd27a93754a88b7a8ecee7ffd8537",
       "aliases": [],
       "retired": false
     },
