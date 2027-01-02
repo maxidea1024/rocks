@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
@@ -30,6 +31,8 @@ struct PolyteTessellateInputs {
     Span<const PolyteDisplacedColumn> columns;
     // 약해지는 변위가 0이 아니라 가장 안쪽으로 간다(9.2절).
     bool isShadow = false;
+    // 변 하나의 토막 수에 곱하는 값이다(PolyteDicingQuality::Scale). 목록이 넘치면 1보다 작다.
+    float dicingQuality = 1.0f;
 };
 
 // 변위 표면의 삼각형을 화면 크기에 맞게 나눠 줄마다의 작은 삼각형 목록을 만든다(Docs/Design/Polyte
@@ -53,6 +56,10 @@ public:
         return shaders_.list.map != nullptr;
     }
 
+    // 장치의 버퍼에 드는 만큼으로 낮춘 상한을 넣은 설정이다. 카운터를 읽을
+    // 때(PolyteCullGpu::Collect) 준다. 그러지 않으면 장치가 줄인 목록이 넘친 것을 모른다.
+    PolyteSettings FittingSettings(const PolyteSettings& settings) const noexcept;
+
     // 고른 cluster나 변위 칸이 없으면 빈 결과다. 목록이 넘치면 뒤의 patch가 빠지고, 필요한 수가
     // culling의 카운터에 남는다. 오류: 입력이 모자라거나 줄이 2^20개를 넘으면 InvalidArgument,
     // 장치의 버퍼에 가장 작은 목록도 들지 않으면 CapacityExceeded, 할당·그래프·파이프라인 오류.
@@ -72,6 +79,9 @@ private:
 
     Allocator* allocator_;
     Shaders shaders_;
+    // 장치의 버퍼에 든 가장 작은 두 용량이다.
+    uint32 fittingPatches_ = NumericLimits<uint32>::Max();
+    uint32 fittingTriangles_ = NumericLimits<uint32>::Max();
     bool clampReported_ = false;
 };
 

@@ -102,9 +102,9 @@ Result<GraphBufferView> UploadDisplacement(RenderGraph& graph, uint32 rows,
                 table.Value().Data() + (index * inputs.clusters.columns + column.column) *
                                            layout::PolyteDisplacementFloat4Count;
             out[0] = shader::ShaderFloat4{row.magnitude, row.center, row.fadeStart, row.fadeEnd};
-            out[1] = shader::ShaderFloat4{settings.tessellation ? pixels / diced : 0.0f,
-                                          ortho ? 1.0f : inputs.views[index].nearPlane,
-                                          inputs.isShadow ? 1.0f : 0.0f, 0.0f};
+            out[1] = shader::ShaderFloat4{
+                settings.tessellation ? pixels / diced * inputs.dicingQuality : 0.0f,
+                ortho ? 1.0f : inputs.views[index].nearPlane, inputs.isShadow ? 1.0f : 0.0f, 0.0f};
         }
     }
 
@@ -199,6 +199,13 @@ Result<void> PolyteTessellateGpu::Open(ShaderSet& shaders) noexcept {
     return Result<void>::Success();
 }
 
+PolyteSettings PolyteTessellateGpu::FittingSettings(const PolyteSettings& settings) const noexcept {
+    PolyteSettings fitting = settings;
+    fitting.maxPatches = math::Min(settings.maxPatches, fittingPatches_);
+    fitting.maxMicroTriangles = math::Min(settings.maxMicroTriangles, fittingTriangles_);
+    return fitting;
+}
+
 Result<PolyteTessellationOutput>
 PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                      const PolyteTessellateInputs& inputs) noexcept {
@@ -231,15 +238,18 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
     }
 
     const PolyteTessellationPlaces& places = placed.Value();
-    if (!clampReported_ && places.patchCapacity < culled.capacity.patches) {
-        clampReported_ = true;
-        Log::Warning(
-            LogRenderer,
-            "Polyte displacement lists do not fit in one buffer of this device: {Patches} "
-            "patches and {Triangles} triangles are kept, so some displaced surfaces may be "
-            "missing. Lower render.polyte.max_patches and "
-            "render.polyte.max_micro_triangles, or raise render.polyte.dicing_rate",
-            places.patchCapacity, places.microCapacity);
+    if (places.patchCapacity < culled.capacity.patches ||
+        places.microCapacity < culled.capacity.microTriangles) {
+        fittingPatches_ = math::Min(fittingPatches_, places.patchCapacity);
+        fittingTriangles_ = math::Min(fittingTriangles_, places.microCapacity);
+        if (!clampReported_) {
+            clampReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Polyte displacement lists do not fit in one buffer of this device: "
+                         "{Patches} patches and {Triangles} triangles are kept, so displaced "
+                         "surfaces may be split into larger triangles",
+                         places.patchCapacity, places.microCapacity);
+        }
     }
 
     constexpr uint64 DispatchWords = sizeof(graphics::DispatchIndirectArguments) / sizeof(uint32);

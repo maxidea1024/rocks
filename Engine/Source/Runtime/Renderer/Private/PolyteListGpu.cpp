@@ -8,6 +8,7 @@ namespace rocks::render {
 
 PolyteListGpu::PolyteListGpu(Allocator& allocator) noexcept
     : culling_(allocator), clusters_(allocator), tessellation_(allocator), allocator_(&allocator) {
+    culling_.Dicing().KeepLowered();
 }
 
 Result<void> PolyteListGpu::Open(ShaderSet& shaders) noexcept {
@@ -43,11 +44,24 @@ void PolyteListGpu::BeginFrame(const SceneGpuFrame& frame,
     calls_ = 0;
     counted_ = false;
     const PolyteCullCapacity before = culling_.Capacity();
-    culling_.Collect(frame.device, settings);
+    const uint32 limits[] = {settings.maxPatches, settings.maxMicroTriangles};
+    if (dicingRate_ != settings.dicingRate || pixelsPerEdge_ != settings.maxPixelsPerEdge ||
+        patchLimits_[0] != limits[0] || patchLimits_[1] != limits[1]) {
+        // 설정이 바뀌면 낮춘 배율을 처음부터 다시 정한다.
+        culling_.Dicing().Reset();
+        patchLimits_[0] = limits[0];
+        patchLimits_[1] = limits[1];
+    }
+
+    const float dicing = culling_.Dicing().Scale();
+    culling_.Collect(frame.device, tessellation_.FittingSettings(settings));
     // 스트리밍이 낮춘 화질(streamingQuality)은 보지 않는다. 조금씩 자주 바뀌므로 그때마다 캐시를
     // 모두 버리면 자리가 모자란 장면이 더 느려진다.
-    if (!(before == culling_.Capacity()) || pixelsPerEdge_ != settings.maxPixelsPerEdge ||
-        dicingRate_ != settings.dicingRate || tessellates_ != settings.tessellation) {
+    // 나누기 배율을 낮췄으면 목록이 넘쳤거나 넘칠 뻔한 것이라 다시 그린다. 낮춘 배율은 되돌리지
+    // 않으므로 자주 일어나지 않는다.
+    if (!(before == culling_.Capacity()) || dicing != culling_.Dicing().Scale() ||
+        pixelsPerEdge_ != settings.maxPixelsPerEdge || dicingRate_ != settings.dicingRate ||
+        tessellates_ != settings.tessellation) {
         ++revision_;
         pixelsPerEdge_ = settings.maxPixelsPerEdge;
         dicingRate_ = settings.dicingRate;
@@ -176,7 +190,8 @@ Result<void> PolyteListGpu::AddColumns(const SceneGpuFrame& frame, const PolyteS
     if (!inputs.displaced.IsEmpty()) {
         const auto displaced = tessellation_.AddTessellation(
             frame, settings,
-            PolyteTessellateInputs{list, inputs.views, inputs.displaced, inputs.isShadow});
+            PolyteTessellateInputs{list, inputs.views, inputs.displaced, inputs.isShadow,
+                                   culling_.Dicing().Scale()});
         if (!displaced) {
             return Result<void>::Failure(displaced.Error());
         }

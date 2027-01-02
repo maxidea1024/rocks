@@ -10,6 +10,7 @@
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/PolyteCullCounters.h>
 #include <Renderer/PolyteCullView.h>
+#include <Renderer/PolyteDicingQuality.h>
 #include <Renderer/PolyteSettings.h>
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/ReadbackRing.h>
@@ -149,6 +150,15 @@ public:
         return capacity_;
     }
 
+    // 변위 표면을 나눈 결과가 상한에 들도록 낮춘 배율이다(PolyteTessellateInputs::dicingQuality).
+    const PolyteDicingQuality& Dicing() const noexcept {
+        return dicing_;
+    }
+
+    PolyteDicingQuality& Dicing() noexcept {
+        return dicing_;
+    }
+
     // 처음 용량을 정한다(시험 — 넘침을 만든다).
     void SetCapacity(const PolyteCullCapacity& capacity) noexcept {
         capacity_ = capacity;
@@ -208,7 +218,9 @@ private:
     Result<void> CreateLists(const SceneGpuFrame& frame, const PolyteSettings& settings,
                              const PolyteCullInputs& inputs, uint64 mapInstances) noexcept;
     Result<void> AddPhase(const SceneGpuFrame& frame, uint32 phase, GraphTextureView hzb) noexcept;
-    void Accept(const PolyteCullCounters& counters, const PolyteSettings& settings) noexcept;
+    // usedDicing은 센 프레임이 쓴 나누기 배율이다.
+    void Accept(const PolyteCullCounters& counters, const PolyteSettings& settings,
+                float usedDicing) noexcept;
 
     Allocator* allocator_;
     Shaders shaders_;
@@ -217,11 +229,17 @@ private:
     PolyteCullCapacity capacity_;
     uint32 deferredLimit_ = NumericLimits<uint32>::Max();
     PolyteCullCounters counters_;
+    PolyteDicingQuality dicing_;
     uint64 overflows_ = 0;
     // 카운터를 옮긴 판과 진행 readback이다.
     RenderHandle board_;
     ReadbackRing ring_;
+    // 판을 만든 프레임과 요청마다의 프레임이 쓴 나누기 배율이다.
+    float boardDicing_ = 1.0f;
+    float ringDicing_[ReadbackRingSize] = {};
     bool overflowReported_ = false;
+    bool dicingReported_ = false;
+    bool dicingOverflowReported_ = false;
     bool failureReported_ = false;
 };
 
