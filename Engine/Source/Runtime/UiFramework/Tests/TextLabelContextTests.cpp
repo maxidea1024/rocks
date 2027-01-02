@@ -13,6 +13,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -1190,6 +1191,65 @@ TEST(UiFramework_MenuTextsFollowTheHostLanguage) {
     CHECK(tipLabel->IsTextBound());
     REQUIRE(tipLabel->RefreshText(GermanContext()));
     CHECK(tipLabel->GetText() == StringView(GreetingGerman));
+}
+
+// 나란한 열은 메뉴 한 칸에 들고 폭이 같다. 하위 메뉴가 있는 명령은 단축키를 대문자로 보인다.
+TEST(UiFramework_MenuColumnsAndCommandSubMenu) {
+    SystemAllocator allocator;
+    SwitchingTextContextProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    const SharedPtr<TextShaper> menuShaper = shaper.Value();
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    auto context = SharedPtr<MenuContext>::TryMake(
+        allocator, allocator, app,
+        MenuLabelFactory::CreateLambda(
+            [&allocator, menuShaper](const Text& text, const FontStyle& font) noexcept {
+                return MakeStyledLabel(allocator, menuShaper, text, font);
+            }));
+    REQUIRE(context);
+
+    constexpr Guid SnapId{1, 2};
+    CommandSet set(allocator);
+    REQUIRE(set.Add(SnapId, Text::FromValue("Snap To Grid"), {},
+                    {{.key = input::Key::K, .shift = true}, {}}));
+    BindingManager bindings(allocator);
+    CommandList commands(allocator, set, bindings);
+    REQUIRE(commands.Map(SnapId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}));
+
+    const MenuFill columns[] = {MenuFill::CreateLambda([](MenuBuilder& column) noexcept {
+                                    column.AddEntry(Text::FromValue("A rather long entry"), {});
+                                    column.AddEntry(Text::FromValue("Second"), {});
+                                    return Result<void>::Success();
+                                }),
+                                MenuFill::CreateLambda([](MenuBuilder& column) noexcept {
+                                    column.AddEntry(Text::FromValue("B"), {});
+                                    return Result<void>::Success();
+                                })};
+    MenuBuilder menu(context.Value(), nullptr);
+    menu.AddCommandSubMenu(SnapId, commands, MenuFill::CreateLambda([](MenuBuilder&) noexcept {
+                               return Result<void>::Success();
+                           }),
+                           MenuCheckKind::Check, {}, Text::FromValue("Location"));
+    menu.AddColumns(columns);
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->ChildCount() == 2);
+    auto* row = StaticElementCast<MenuRow>(panel.Value()->ChildAt(0));
+    app.SetRoot(panel.Value());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(row->LabelText() == StringView("Location"));
+    CHECK(row->KeybindingText().IsIdentical(
+        KeyChordText({.key = input::Key::K, .shift = true}).Value().ToUpper()));
+
+    const Element* grid = panel.Value()->ChildAt(1)->ChildAt(0);
+    REQUIRE(grid->ChildCount() == 2);
+    const Geometry& left = grid->ChildAt(0)->GetGeometry();
+    const Geometry& right = grid->ChildAt(1)->GetGeometry();
+    CHECK(left.size.x > 0.0f);
+    CHECK(left.size.x == right.size.x);
+    CHECK(left.size.y == right.size.y);
 }
 
 TEST(UiFramework_MenuSectionsWithoutItemsLeaveNothing) {

@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarComboOptions.h>
 #include <ToolElements/ToolBars/ToolBarOverlay.h>
 
 namespace rocks::ui {
@@ -74,6 +75,27 @@ public:
     //   bar.AddIconComboButton(Loc("View.Show", "Show"), icons::Eye, fillShow, showToolTip);
     void AddIconComboButton(const Text& menuLabel, VectorImageKey icon, MenuFill fill,
                             const Text& toolTip = {}, Delegate<bool()> canExecute = {}) noexcept;
+    // 글·아이콘·보이기가 상태를 따라 바뀌는 콤보다. options의 label과 liveLabel이 모두 비면
+    // 아이콘만 둔다. 넘침 메뉴에서 보일 이름(menuLabel, 비면 label)이 없으면 원인 로그와 함께
+    // 뺀다.
+    //
+    // 사용 예(툴바를 다시 짓지 않고 지금 속도를 보이는 콤보):
+    //   bar.AddComboButton({.menuLabel = Loc("View.Speed", "Camera Speed"),
+    //                       .icon = speedIcon,
+    //                       .liveLabel = Move(speedText)}, fillSpeed);
+    void AddComboButton(ToolBarComboOptions options, MenuFill fill) noexcept;
+    // 분할 콤보다: 왼쪽 단추는 commands의 명령을 부르고, 오른쪽 콤보는 그 선택지를 연다(UE
+    // SToolBarComboButtonBlock의 split button). 둘은 한 칸이라 함께 잘리고 함께 숨는다. 글자는
+    // 오른쪽에 있고 비면 화살표만 남는다. check가 None이면 누르기만 하는 단추이고 오른쪽은
+    // settingsComboButton 모양이다. options의 빈 값은 명령의 것을 쓴다(menuLabel·툴팁·켜짐·
+    // 보이기). Slim 툴바 전용이다. 다른 툴바면 원인 로그와 함께 빼고, id가 정의에 없으면 빌더
+    // 상태가 NotFound다. commands는 만든 툴바보다 오래 산다.
+    //
+    // 사용 예(격자 맞춤을 켜고 끄고, 옆에서 격자 크기를 고른다):
+    //   bar.AddSplitComboButton(GridSnapId, commands, MenuCheckKind::Check,
+    //                           {.icon = gridIcon, .liveLabel = Move(gridText)}, fillSizes);
+    void AddSplitComboButton(Guid id, const CommandList& commands, MenuCheckKind check,
+                             ToolBarComboOptions options, MenuFill fill) noexcept;
     // 바로 앞 단추의 선택지를 여는 좁은 콤보다(UE split button의 오른쪽 — settingsComboButton).
     // 툴바에서는 앞 단추에 맞닿은 세로 말줄임만 보이고, label은 접근 이름과 넘침 메뉴의 하위 메뉴
     // 이름이다. Slim 툴바 전용이다. label이 비었거나 다른 툴바면 원인 로그와 함께 뺀다.
@@ -88,6 +110,22 @@ public:
     // indentedBlockPadding이다(UE AddWidget bNoIndent).
     void AddWidget(const Text& label, ToolBarWidgetFactory factory, bool noIndent = false) noexcept;
     void AddSeparator() noexcept;
+    // 메뉴에서 꺼내 펼친 단추 묶음 뒤의 빈칸이다(폭은 칸 스타일 raisedChildrenRightPadding — UE
+    // RaisedChildrenRightPadding). 늘 넘침 메뉴에 나오지 않는다. 펼친 단추가 모두 숨을 수 있으면
+    // isVisible을 묶어 빈칸도 함께 숨긴다.
+    void AddRaisedSpacer(Delegate<bool()> isVisible = {}) noexcept;
+    // 남는 폭을 받는 칸이다. 뒤 블록이 오른쪽 끝에 붙는다. 잘리지 않고 넘침 메뉴에도 나오지
+    // 않는다(UE FToolMenuEntryStyleData FillSize 1).
+    void AddStretch() noexcept;
+    // 뒤에 더하는 블록들이 좁은 툴바에서 잘리는 차례다(UE FMenuEntryResizeParams — 우선순위가
+    // 높을수록 오래 남는다). BeginSection이 기본값으로 되돌린다. stretch는 쓰지 않는다(AddStretch).
+    //
+    // 사용 예(메뉴에도 있는 펼친 단추 — 먼저 잘리고 넘침 메뉴에는 나오지 않는다):
+    //   bar.SetBlockResize({.priority = 900});
+    //   bar.AddComboButton(...);
+    //   bar.SetBlockResize({.appearsInOverflow = false});
+    //   bar.AddIconCommand(...);
+    void SetBlockResize(const ClippingRowRule& rule) noexcept;
     // 묶음을 시작한다(UE BeginSection — name은 확장 지점 이름, 지금은 쓰지 않는다).
     void BeginSection(StringView name = {}, bool separator = true) noexcept;
     // 글자 보이기 덮어쓰기다(비우면 스타일 showLabels).
@@ -124,6 +162,15 @@ public:
     //   bar.SetNextBlockLabelVisibility(true);
     //   bar.AddComboButton(modeName, modeIcon, fillModes);
     void SetNextBlockLabelVisibility(Optional<bool> visible) noexcept;
+    // 다음에 더하는 블록 하나의 보이기다(블록이 가진 보이기 대신이다). 거짓인 동안 칸이 없고 넘침
+    // 메뉴에도 없다. 툴바를 다시 짓지 않고 경고 단추를 냈다 거둘 때 쓴다. 구분선은 받지 않고 다음
+    // 블록에 넘긴다.
+    //
+    // 사용 예:
+    //   bar.SetNextBlockVisibility(Delegate<bool()>::CreateLambda(
+    //       [view]() noexcept { return !view->IsRealtime(); }));
+    //   bar.AddButton(Text(), warningIcon, turnOn, toolTip);
+    void SetNextBlockVisibility(Delegate<bool()>&& isVisible) noexcept;
     // 다음에 더하는 콤보 하나가 아래 화살표를 보이는가다(처음 보인다). 톱니처럼 그림만으로 메뉴임을
     // 아는 단추가 끈다(Docs/Design/RocksStrata 44.4.5절). 콤보가 아닌 블록은 무시한다.
     void SetNextBlockDownArrow(bool shown) noexcept;
@@ -144,6 +191,9 @@ private:
     void AddComboBlock(const Text& label, VectorImageKey icon, MenuFill fill, const Text& toolTip,
                        Delegate<bool()> canExecute, bool settings,
                        const Text& menuLabel = {}) noexcept;
+    // options와 fill을 콤보 블록에 옮기고 넣는다(block이 null이면 아무것도 하지 않는다).
+    void PushCombo(SharedPtr<ToolBarBlock> block, ToolBarComboOptions options,
+                   MenuFill fill) noexcept;
     // 새 블록을 만든다(실패하면 상태에 남기고 null).
     SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,
                                      const Text& toolTip) noexcept;
@@ -171,6 +221,8 @@ private:
     Delegate<ToolBarOverlay()> nextLiveOverlay_{};
     Optional<bool> nextLabelVisibility_{};
     bool nextDownArrow_ = true;
+    Delegate<bool()> nextVisibility_{};
+    ClippingRowRule resize_{};
     // BeginSection 뒤 첫 블록 앞에 구분선을 넣을지다(UE bSectionNeedsToBeApplied).
     bool sectionPending_ = false;
     bool sectionSeparator_ = false;

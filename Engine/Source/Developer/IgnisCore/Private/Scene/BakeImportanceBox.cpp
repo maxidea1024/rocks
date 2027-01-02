@@ -1,5 +1,7 @@
 #include "BakeImportanceBox.h"
 
+#include "BakeMeshBoxes.h"
+
 namespace rocks::ignis {
 
 namespace BakeImportanceBox_cpp {
@@ -43,28 +45,33 @@ void AddShape(BakeBox& box, const VolumeShape& shape) noexcept {
     }
 }
 
-BakeBox AutomaticBox(const BakeScene& scene) noexcept {
-    BakeBox out;
+ErrorCode MeasureAutomaticBox(const BakeScene& scene, Allocator& allocator, BakeBox& out) noexcept {
+    BakeMeshBoxes boxes(scene, allocator);
+    if (const ErrorCode error = boxes.Prepare(); error != ErrorCode::None) {
+        return error;
+    }
+
+    BakeBox all;
     for (const BakeInstance& instance : scene.instances) {
         if (!HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow)) {
             continue;
         }
 
-        const BakeBox box =
-            TransformBakeBox(instance.localToWorld, BakeMeshBox(scene.meshes[instance.mesh]));
+        const BakeBox box = boxes.InstanceBox(instance);
         if (!box.isEmpty) {
-            out.Add(box.low);
-            out.Add(box.high);
+            all.Add(box.low);
+            all.Add(box.high);
         }
     }
 
-    if (out.isEmpty) {
-        out.Add(Vec3d());
-        return out;
+    if (all.isEmpty) {
+        all.Add(Vec3d());
+        out = all;
+        return ErrorCode::None;
     }
 
-    const Vec3d extent = (out.high - out.low) * 0.5;
-    const Vec3d center = (out.high + out.low) * 0.5;
+    const Vec3d extent = (all.high - all.low) * 0.5;
+    const Vec3d center = (all.high + all.low) * 0.5;
     BakeBox fitted;
     if (extent.LengthSquared() > MaximumAutomaticExtent * MaximumAutomaticExtent) {
         AddAround(fitted, center, Spread(MaximumAutomaticExtent));
@@ -72,7 +79,8 @@ BakeBox AutomaticBox(const BakeScene& scene) noexcept {
         AddAround(fitted, center, extent + Spread(AutomaticExpansion));
     }
 
-    return fitted;
+    out = fitted;
+    return ErrorCode::None;
 }
 
 } // namespace BakeImportanceBox_cpp
@@ -83,15 +91,19 @@ BakeBox BakeShapeBox(const VolumeShape& shape) noexcept {
     return out;
 }
 
-BakeBox BakeImportanceBox(const BakeScene& scene) noexcept {
-    BakeBox out;
+ErrorCode MeasureBakeImportanceBox(const BakeScene& scene, Allocator& allocator,
+                                   BakeBox& out) noexcept {
+    BakeBox shapes;
     for (const BakeImportanceVolume& volume : scene.importanceVolumes) {
-        BakeImportanceBox_cpp::AddShape(out, volume.shape);
+        BakeImportanceBox_cpp::AddShape(shapes, volume.shape);
     }
 
-    return !out.isEmpty && (out.high - out.low).LengthSquared() > 0.0
-               ? out
-               : BakeImportanceBox_cpp::AutomaticBox(scene);
+    if (shapes.isEmpty || !((shapes.high - shapes.low).LengthSquared() > 0.0)) {
+        return BakeImportanceBox_cpp::MeasureAutomaticBox(scene, allocator, out);
+    }
+
+    out = shapes;
+    return ErrorCode::None;
 }
 
 } // namespace rocks::ignis

@@ -431,7 +431,7 @@ private:
         WriteKey(writer, record.key);
         writer.WriteU32(record.subIndex);
         writer.WriteU32(record.lod);
-        WriteReals(writer, InstanceWorld(component, record.subIndex));
+        WriteReals(writer, InstanceWorld(component, record.element));
         WriteReals(writer, component.actorPosition);
         writer.WriteU32(component.flags);
         // 굽는 물체가 하늘 전용이 되면(또는 그 반대) 라이트맵과 그림자가 바뀐다.

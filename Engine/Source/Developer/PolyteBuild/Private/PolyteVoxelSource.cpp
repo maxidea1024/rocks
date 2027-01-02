@@ -39,6 +39,7 @@ Result<void> VoxelSource::Build(const VoxelSurface& base, Span<const VoxelSurfac
         BoxTree::Box box;
         const BoxTree::Box& part = partBoxes[attachment.part];
         placed.placement.Box(part.min, part.max, box.min, box.max);
+        placed.box = box;
         (void)attachments_.TryPushBack(placed);
         (void)boxes.TryPushBack(box);
     }

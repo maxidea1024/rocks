@@ -7,9 +7,12 @@
 #include "PreviewPostProcess.h"
 #include "ViewportTextBox.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
+#include <Platform/Clock.h>
+#include <Platform/File.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
@@ -22,6 +25,7 @@
 #include <EditorViewport/EditorViewportGrid.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
 #include <EditorViewport/EditorViewportProjection.h>
+#include <EditorViewport/EditorViewportSnapCommands.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
 #include <EditorViewport/EditorViewportWorldView.h>
@@ -30,6 +34,7 @@
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
@@ -76,12 +81,16 @@ constexpr ui::AffineTransform2D PreviewOffset(float x, float y) noexcept {
 EditorPreviewViewport::EditorPreviewViewport(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
                                              const EditorPreviewViewportArgs& args) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), args_(args),
-      toolbarContext_{this} {
+      snapping_(allocator), toolbarContext_{this} {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
 }
 
 EditorPreviewViewport::~EditorPreviewViewport() noexcept {
+    if (synced_.IsValid()) {
+        (void)args_.settings->OnSynced().Remove(synced_);
+    }
+
     // view 토큰 → 툴바 → 요소(렌더 타깃) 순서로 놓는다(37.12절 5와 같다).
     registration_.Reset();
     if (scene_ != nullptr) {
@@ -154,6 +163,19 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         // 콤보 글(보기 종류·보기 모드)이 따라간다.
         self->RefreshToolBar();
     }));
+    if (args_.settings != nullptr) {
+        // 붙지 못하면 로그에 남고 자기 값을 쓴다.
+        (void)snapping_.Attach(*args_.settings, platform::PhysicalFileSystem());
+        shownGizmoScale_ = snapping_.GizmoScale();
+        auto synced = args_.settings->OnSynced().TryAddLambda(
+            [self](const config::SyncChanges&) noexcept { self->OnSettingsSynced(); });
+        if (!synced) {
+            return Result<void>::Failure(synced.Error());
+        }
+
+        synced_ = synced.Value();
+    }
+
     if (built) {
         built = BuildCommands();
     }
@@ -161,7 +183,8 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     toolbarTarget_ = {.view = view_.Get(),
                       .commands = commands_.Get(),
                       .shaper = shaper_,
-                      .showMenu = &showMenu_};
+                      .showMenu = &showMenu_,
+                      .snapping = args_.settings != nullptr ? &snapping_ : nullptr};
     if (built) {
         built = TryAddChild(view_);
     }
@@ -562,6 +585,38 @@ const ui::CommandList* EditorPreviewViewport::Commands() const noexcept {
     return commands_.Get();
 }
 
+EditorViewportSnap EditorPreviewViewport::CurrentSnap() const noexcept {
+    return args_.settings != nullptr ? snapping_.Current() : EditorViewportSnap{};
+}
+
+float EditorPreviewViewport::GizmoScale() const noexcept {
+    return args_.settings != nullptr ? snapping_.GizmoScale() : 1.0f;
+}
+
+void EditorPreviewViewport::OnSettingsSynced() noexcept {
+    // Realtime이 꺼져도 바꾼 기즈모 크기가 바로 보인다.
+    if (shownGizmoScale_ != snapping_.GizmoScale()) {
+        shownGizmoScale_ = snapping_.GizmoScale();
+        view_->RequestRedraw();
+    }
+}
+
+bool EditorPreviewViewport::GiveSnapKey(const EditorViewportKey& key) noexcept {
+    const EditorViewportGizmoModes* const modes = tool_ != nullptr ? tool_->GizmoModes() : nullptr;
+    if (args_.settings == nullptr || modes == nullptr || !commands_) {
+        return false;
+    }
+
+    EditorViewportGizmoMode mode = EditorViewportGizmoMode::Select;
+    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
+        if (modes->IsModeActive(command.mode)) {
+            mode = command.mode;
+        }
+    }
+
+    return snapKeys_.OnKey(key, *commands_, mode, platform::MonotonicNanoseconds());
+}
+
 void EditorPreviewViewport::RefreshToolBar() noexcept {
     if (toolBar_) {
         toolBar_->RequestRebuild();
@@ -603,6 +658,10 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
 
     if (mapped) {
         mapped = MapSceneCommands(*list.Value());
+    }
+
+    if (mapped && args_.settings != nullptr) {
+        mapped = MapEditorViewportSnapCommands(*list.Value(), snapping_);
     }
 
     // 도구의 gizmo다(MeshEditor 16.7절 6 — UE FEditorViewportClient의 widget 모드 명령).
@@ -770,6 +829,10 @@ void EditorPreviewViewport::BuildToolBar() noexcept {
         UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, *args_.menus, shaper_, true);
     Result<void> built = toolBar ? toolBar.Value()->AddMenuContext(toolbarContext_)
                                  : Result<void>::Failure(toolBar.Error());
+    if (built) {
+        built = toolBar.Value()->SetStyleName(ui::ViewportToolBarStyleName);
+    }
+
     if (built && commands_) {
         built = toolBar.Value()->AddCommands(*commands_);
     }
@@ -1117,13 +1180,19 @@ void EditorPreviewViewport::OnViewFocusLost() noexcept {
     // 뗌이 오지 않는다. 눌린 채로 두면 돌아온 뒤의 왼쪽 끌기가 카메라 대신 하늘·빛을 돌린다.
     skyKeyDown_ = false;
     lightKeyDown_ = false;
+    snapKeys_.Cancel();
     if (tool_ != nullptr) {
         tool_->OnViewFocusLost();
     }
 }
 
 bool EditorPreviewViewport::OnKey(const EditorViewportKey& key) noexcept {
-    return tool_ != nullptr && tool_->OnKey(key);
+    // 스냅 키가 쥔 키의 되풀이와 뗌은 도구에 가지 않는다.
+    if ((!key.down || key.repeat) && GiveSnapKey(key)) {
+        return true;
+    }
+
+    return (tool_ != nullptr && tool_->OnKey(key)) || (key.down && GiveSnapKey(key));
 }
 
 bool EditorPreviewViewport::OnPress(const EditorViewportPointer& pointer) noexcept {

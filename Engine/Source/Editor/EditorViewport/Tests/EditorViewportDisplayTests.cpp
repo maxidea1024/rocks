@@ -122,4 +122,20 @@ TEST(EditorViewportDisplay_StateReachesTheView) {
     CHECK(display.ShowFlags() == EditorViewportShowFlags{});
 }
 
+// 조명이 있는 모드만 Unlit이 되고 시각화가 빠진다.
+TEST(EditorViewportDisplay_WithoutLighting) {
+    editor::EditorViewportDisplayMode mode;
+    CHECK(mode.WithoutLighting().viewMode == render::RenderViewMode::Unlit);
+    REQUIRE(mode.SetVisualization(
+        EditorViewportVisualization::Of(render::PolyteVisualization::Clusters)));
+    REQUIRE(!mode.visualization.IsNone());
+    CHECK(mode.WithoutLighting().viewMode == render::RenderViewMode::Unlit);
+    CHECK(mode.WithoutLighting().visualization.IsNone());
+    // 고른 값은 그대로다.
+    CHECK(mode.viewMode == render::RenderViewMode::Lit && !mode.visualization.IsNone());
+
+    REQUIRE(mode.SetViewMode(render::RenderViewMode::Wireframe));
+    CHECK(mode.WithoutLighting().viewMode == render::RenderViewMode::Wireframe);
+}
+
 } // namespace editor_viewport_display_tests_file

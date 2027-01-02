@@ -37,11 +37,13 @@ constexpr double GuideLabelHalfHeight = 14.0;
 // 상자와 축·고리 사이 틈이다.
 constexpr double GuideAxisLabelGapPixels = 14.0;
 constexpr double GuideRingLabelGapPixels = 8.0;
-// 이동 글이 붙는 축 위 자리(UE 93.5 px / 1.5)다.
-constexpr double GuideTranslateLabelUnits = 93.5 / EditorViewportGizmoSizeCoefficient;
-// 크기 머리의 시작 자리(몸통 끝)와 가운데다.
-constexpr double GuideScaleHeadUnits = detail::GizmoAxisOffset + detail::GizmoScaleAxisLength;
-constexpr double GuideScaleHeadCenterUnits = GuideScaleHeadUnits + detail::GizmoScaleHeadSize * 0.5;
+// 이동 글은 몸통 끝에서 이만큼 안쪽에 붙는다(UE 10 px — 축 크기 비 1이면 원점에서 93.5 px).
+constexpr double GuideTranslateLabelInsetUnits = 10.0 / EditorViewportGizmoSizeCoefficient;
+// 여러 축의 값을 한 줄에 쓴 글 상자의 너비 절반이다(축 하나마다).
+constexpr double GuideAxisValueHalfWidth = 36.0;
+// 가운데 손잡이에서 글까지의 시작 거리(요소 단위)다.
+constexpr double GuideCenterHandleUnits = detail::GizmoScreenHandleSize;
+constexpr uint32 GuideAxisCount = 3;
 // 화면 방향으로 보기에 너무 짧은 길이(픽셀)와 돌지 않았다고 보는 각(라디안)이다.
 constexpr double GuideMinScreenLength = 1.0e-6;
 constexpr double GuideMinAngle = 1.0e-9;
@@ -120,8 +122,9 @@ Optional<Vec2d> AxisPixel(const GuideContext& context, int32 axis, double units)
 }
 
 // direction(화면 단위 벡터) 쪽으로 틈 gap을 두고 놓은 글 상자의 가운데까지 거리(물리 픽셀)다.
-double LabelDistance(const GuideContext& context, const Vec2d& direction, double gap) noexcept {
-    return (gap + math::Abs(direction.x) * GuideLabelHalfWidth +
+double LabelDistance(const GuideContext& context, const Vec2d& direction, double gap,
+                     double halfWidth = GuideLabelHalfWidth) noexcept {
+    return (gap + math::Abs(direction.x) * halfWidth +
             math::Abs(direction.y) * GuideLabelHalfHeight) *
            context.dpi;
 }
@@ -148,6 +151,58 @@ void SetAxisLabel(const GuideContext& context, Guide& guide, GuideValue kind, do
     guide.label.origin = context.space.originPixel;
 }
 
+// 평면 손잡이의 바깥쪽, 가운데 손잡이면 보이는 축들의 반대쪽에 글 자리를 잡는다. halfWidth는
+// 상자 너비의 절반(논리 픽셀)이다.
+void PlaceCenterLabel(const GuideContext& context, Guide& guide, double halfWidth) noexcept {
+    const Vec2d& origin = context.space.originPixel;
+    const int32 normal = detail::GizmoPlaneNormalIndexOf(context.drag.part);
+    Vec2d anchor = origin;
+    Vec2d outward(0.0, 1.0);
+    if (normal >= 0) {
+        const Vec3d diagonal =
+            context.drag.axes[(normal + 1) % 3] + context.drag.axes[(normal + 2) % 3];
+        const Optional<Vec2d> handle = context.projection.WorldToPixel(
+            context.space.origin +
+            diagonal * (detail::GizmoPlanarOffset * context.space.unitWorld));
+        if (handle) {
+            anchor = *handle;
+            outward = (anchor - origin).NormalizedOr(outward);
+        }
+    } else {
+        Vec2d along;
+        for (int32 axis = 0; axis < 3; ++axis) {
+            const Optional<Vec2d> tip = AxisPixel(context, axis, detail::GizmoAxisOffset);
+            along += tip ? *tip - origin : Vec2d();
+        }
+
+        // 축 셋이 서로 지워지는 방향이면 아래다.
+        outward = along.Length() > context.dpi ? (along * -1.0).NormalizedOr(outward) : outward;
+        anchor = origin + outward * (GuideCenterHandleUnits * context.space.unitPixels);
+    }
+
+    guide.label.center =
+        anchor + outward * LabelDistance(context, outward, GuideAxisLabelGapPixels, halfWidth);
+    guide.label.origin = origin;
+}
+
+// 평면·가운데 이동의 글이다: 움직일 수 있는 축마다 그 축으로 간 거리다.
+void SetMoveLabel(const GuideContext& context, Guide& guide) noexcept {
+    const int32 normal = detail::GizmoPlaneNormalIndexOf(context.drag.part);
+    uint32 count = 0;
+    for (uint32 axis = 0; axis < GuideAxisCount; ++axis) {
+        if (static_cast<int32>(axis) == normal) {
+            continue;
+        }
+
+        guide.label.axes = static_cast<uint8>(guide.label.axes | (1u << axis));
+        guide.label.distances[axis] = Dot(context.drag.translation, context.drag.axes[axis]);
+        ++count;
+    }
+
+    guide.label.kind = GuideValue::AxisDistances;
+    PlaceCenterLabel(context, guide, GuideAxisValueHalfWidth * count);
+}
+
 void MakeTranslateGuide(const GuideContext& context, Guide& guide) noexcept {
     // 시작 자리가 원근 눈 뒤로 갔으면(끄는 중 카메라 이동) 점선·표시 없이 글만 보인다.
     guide.originMark = context.projection.WorldToPixel(context.drag.origin);
@@ -160,7 +215,10 @@ void MakeTranslateGuide(const GuideContext& context, Guide& guide) noexcept {
     if (axis >= 0) {
         SetAxisLabel(context, guide, GuideValue::Distance,
                      Dot(context.drag.translation, context.drag.axes[axis]), axis,
-                     GuideTranslateLabelUnits);
+                     detail::GizmoAxisOffset + context.space.translateLength -
+                         GuideTranslateLabelInsetUnits);
+    } else {
+        SetMoveLabel(context, guide);
     }
 }
 
@@ -176,7 +234,7 @@ void MakeRotateGuide(const GuideContext& context, Guide& guide) noexcept {
     const EditorViewportGizmoDragInfo& drag = context.drag;
     const int32 axis = detail::GizmoAxisIndexOf(drag.part);
     const bool screen = axis < 0;
-    const double ringUnits = screen ? detail::GizmoScreenRingRadius : detail::GizmoRingRadius;
+    const double ringUnits = screen ? context.space.screenRingRadius : context.space.ringRadius;
     const double halfLine =
         screen ? detail::GizmoScreenRingLine * 0.5 : detail::GizmoRingTubeRadius;
     const double ringWorld = ringUnits * context.space.unitWorld;
@@ -239,6 +297,8 @@ void MakeRotateGuide(const GuideContext& context, Guide& guide) noexcept {
 void MakeScaleGuide(const GuideContext& context, Guide& guide) noexcept {
     const EditorViewportGizmoDragInfo& drag = context.drag;
     const int32 single = detail::GizmoAxisIndexOf(drag.part);
+    // 크기 머리의 시작 자리(몸통 끝)다.
+    const double headUnits = detail::GizmoAxisOffset + context.space.scaleLength;
     constexpr Part ScaleAxes[3] = {Part::ScaleX, Part::ScaleY, Part::ScaleZ};
     for (int32 axis = 0; axis < 3; ++axis) {
         if (axis != single && !detail::GizmoScaleDragMovesAxis(drag.part, ScaleAxes[axis])) {
@@ -247,13 +307,12 @@ void MakeScaleGuide(const GuideContext& context, Guide& guide) noexcept {
 
         const double moved =
             detail::GizmoComponent(drag.scalePixels, axis) / context.space.unitPixels;
-        const double head = GuideScaleHeadUnits + moved;
+        const double head = headUnits + moved;
         // 원점 쪽 머리 면이다. 늘리면 몸통 끝 쪽, 원점을 지나면 바깥 면이다. 줄였지만 머리가 원점을
         // 다 지나지 않았으면 몸통이 짧아질 뿐이다(장면 쪽).
         const double passed = head + detail::GizmoScaleHeadSize;
         if (moved > 0.0 || passed < 0.0) {
-            const Optional<Vec2d> from =
-                AxisPixel(context, axis, moved > 0.0 ? GuideScaleHeadUnits : 0.0);
+            const Optional<Vec2d> from = AxisPixel(context, axis, moved > 0.0 ? headUnits : 0.0);
             const Optional<Vec2d> to = AxisPixel(context, axis, moved > 0.0 ? head : passed);
             if (from && to) {
                 AddLine(context, guide, *from, *to,
@@ -265,14 +324,22 @@ void MakeScaleGuide(const GuideContext& context, Guide& guide) noexcept {
         if (axis == single) {
             SetAxisLabel(context, guide, GuideValue::Ratio,
                          detail::GizmoComponent(drag.scale, axis), axis,
-                         GuideScaleHeadCenterUnits + moved);
+                         headUnits + detail::GizmoScaleHeadSize * 0.5 + moved);
         }
+    }
+
+    if (single < 0) {
+        // 평면과 균일은 움직이는 축의 비가 모두 같다.
+        const int32 normal = detail::GizmoPlaneNormalIndexOf(drag.part);
+        guide.label.kind = GuideValue::Ratio;
+        guide.label.value = detail::GizmoComponent(drag.scale, normal >= 0 ? (normal + 1) % 3 : 0);
+        PlaceCenterLabel(context, guide, GuideLabelHalfWidth);
     }
 }
 
 // arcball 안쪽 원 채움이다(화면 원 — 테두리는 장면 쪽이 그린다).
 void MakeArcballGuide(const GuideContext& context, Guide& guide) noexcept {
-    const double radius = detail::GizmoRingRadius * context.space.unitPixels;
+    const double radius = context.space.ringRadius * context.space.unitPixels;
     guide.fan[0] = context.space.originPixel;
     for (uint32 index = 0; index <= Guide::FanSegments; ++index) {
         const double turned = math::TwoPi<double> * index / Guide::FanSegments;
@@ -283,6 +350,17 @@ void MakeArcballGuide(const GuideContext& context, Guide& guide) noexcept {
     guide.fanCount = Guide::MaxFanPoints;
     const LinearColor& color = detail::GizmoWhiteColor;
     guide.fanFill = LinearColor(color.r, color.g, color.b, GuideArcballAlpha);
+    if (context.drag.part != Part::RotateArcball) {
+        return;
+    }
+
+    // 끄는 동안 돈 각을 원 아래에 보인다(축이 걸음마다 달라 부호가 없다).
+    const Vec2d below(0.0, 1.0);
+    guide.label.kind = GuideValue::Angle;
+    guide.label.value = math::RadiansToDegrees(context.drag.angle);
+    guide.label.center = context.space.originPixel +
+                         below * (radius + LabelDistance(context, below, GuideRingLabelGapPixels));
+    guide.label.origin = context.space.originPixel;
 }
 
 // 소수 digits 자리로 반올림한 값이다(-0은 0 — 부호가 거꾸로 보이지 않는다).
@@ -327,6 +405,32 @@ Result<void> AppendDistance(double value, StringBuilderBase& out) noexcept {
     const double shown = RoundDigits(value / chosen->centimeters, chosen->digits);
     return chosen->digits == 2 ? out.TryAppendFormat("{:.2f} {}", shown, chosen->name)
                                : out.TryAppendFormat("{:.1f} {}", shown, chosen->name);
+}
+
+// "X 120.0 cm   Y -30.0 cm"처럼 축마다 쓴다.
+Result<void> AppendAxisDistances(const EditorViewportGizmoGuideLabel& label,
+                                 StringBuilderBase& out) noexcept {
+    constexpr StringView AxisNames[GuideAxisCount] = {"X", "Y", "Z"};
+    bool first = true;
+    for (uint32 axis = 0; axis < GuideAxisCount; ++axis) {
+        if ((label.axes & (1u << axis)) == 0) {
+            continue;
+        }
+
+        if (auto named = out.TryAppendFormat("{}{} ", first ? StringView() : StringView("   "),
+                                             AxisNames[axis]);
+            !named) {
+            return named;
+        }
+
+        if (auto written = AppendDistance(label.distances[axis], out); !written) {
+            return written;
+        }
+
+        first = false;
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -376,6 +480,8 @@ Result<void> AppendEditorViewportGizmoGuideText(const EditorViewportGizmoGuideLa
     switch (label.kind) {
     case GuideValue::Distance:
         return AppendDistance(label.value, out);
+    case GuideValue::AxisDistances:
+        return AppendAxisDistances(label, out);
     case GuideValue::Angle:
         return out.TryAppendFormat("{:+.1f}°", RoundDigits(label.value, 1));
     case GuideValue::Ratio:

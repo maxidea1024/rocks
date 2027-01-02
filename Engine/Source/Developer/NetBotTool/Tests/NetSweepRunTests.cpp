@@ -1,3 +1,5 @@
+#include "../../AssetDatabase/Tests/MemoryFileSystem.h"
+
 #include <Base/InitializerList.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/FileRead.h>
@@ -5,15 +7,17 @@
 #include <Core/Text/NumberText.h>
 #include <NetBotTool/NetSweep.h>
 #include <NetReplication/NetLevelRoster.h>
-#include <Platform/Clock.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
 // 서버와 봇을 띄워 재는 차례와 판정, 점과 축을 도는 차례다(Docs/Design/GameNetworking 7.59절).
-// 시각과 프로세스는 가짜이고 파일은 진짜다.
+// 시각과 프로세스는 가짜이고 파일은 메모리에 있다.
 namespace rocks::net::test {
 namespace net_sweep_run_tests_file {
 namespace {
+
+using asset_database_test::MemoryFileSystem;
+using asset_database_test::MemoryRoot;
 
 constexpr uint64 SecondNs = 1'000'000'000;
 constexpr uint64 Never = ~uint64{0};
@@ -36,6 +40,7 @@ struct Script {
     uint32 dropped = 0;
     uint64 loses = Never; // 이때부터 연결이 하나 적다
     bool floods = false;  // 출력이 끝나지 않는다
+    uint64 joinsFrom = 0; // 이 번호의 묶음부터 연결과 접속이 있다
     StringView closes = {};
     StringView build = "b1";
     StringView garbage = {};
@@ -64,11 +69,7 @@ struct Script {
 
 struct Scratch {
     Scratch() noexcept {
-        CHECK(root.TryAppendFormat("rocks-netsweep-{}", platform::MonotonicNanoseconds()));
-    }
-
-    ~Scratch() noexcept {
-        (void)platform::DeleteDirectoryTree(files, root.View().Data(), root.ByteCount());
+        CHECK((files.Ready() && root.TryAppendFormat("{}/sweep", MemoryRoot)));
     }
 
     String Read(StringView name) noexcept {
@@ -83,7 +84,7 @@ struct Scratch {
         return text;
     }
 
-    platform::FileSystem& files = platform::PhysicalFileSystem();
+    MemoryFileSystem files{NetAllocator(), MemoryRoot};
     StringBuilder<> root{NetAllocator()};
 };
 
@@ -261,7 +262,7 @@ struct FakeSystem final : public NetSweepSystem {
     }
 
     platform::FileSystem& Files() noexcept override {
-        return platform::PhysicalFileSystem();
+        return *files;
     }
 
     void Say(StringView line) noexcept override {
@@ -278,6 +279,7 @@ struct FakeSystem final : public NetSweepSystem {
         return isClean;
     }
 
+    platform::FileSystem* files = nullptr;
     Array<UniquePtr<FakeProcess>> processes{NetAllocator()};
     Span<const Script> scripts;
     usize serversPerRun = 1;
@@ -335,6 +337,7 @@ void FakeProcess::Step() noexcept {
 void FakeProcess::WriteWindow(uint64 sequence) noexcept {
     const double ticks = 2.0;
     const bool isLong = script->losesSample;
+    const bool hasJoins = sequence >= script->joinsFrom;
     StringBuilder<> line(NetAllocator());
     CHECK(line.TryAppendFormat(
         "{{\"v\":1,\"run\":\"{:016x}\",\"seq\":{},\"seconds\":1.0,\"server\":{{\"build\":\"{}\","
@@ -342,8 +345,9 @@ void FakeProcess::WriteWindow(uint64 sequence) noexcept {
         "\"connections\":{},\"objects\":1000,\"tick\":{{\"count\":{},\"overrun\":{},"
         "\"dropped\":{}}},",
         run + (script->mixesRuns ? 1 : 0), sequence, script->build, script->tickRate,
-        connections - script->seatsMissing, connections - (sequence >= script->loses ? 1 : 0),
-        isLong ? 3 : 2, script->overrun, script->dropped));
+        connections - script->seatsMissing,
+        hasJoins ? connections - (sequence >= script->loses ? 1 : 0) : 0, isLong ? 3 : 2,
+        script->overrun, script->dropped));
     CHECK(
         line.TryAppend("\"cpu\":{\"process_s\":0.5,\"lane_s\":0.1,\"network_s\":0.2,\"stage\":{"));
     for (usize stage = 0; stage < NetStageCount; ++stage) {
@@ -354,9 +358,9 @@ void FakeProcess::WriteWindow(uint64 sequence) noexcept {
     CHECK(line.TryAppendFormat(
         "}}}},\"memory\":{{\"net_bytes\":1048576,\"process_bytes\":2097152}},\"traffic\":{{"
         "\"sent_datagrams\":10,\"recv_datagrams\":5,\"sent_wire_bytes\":1000,"
-        "\"recv_wire_bytes\":100}},\"join\":{{\"accepted\":1}},\"samples\":{{\"tick_ms\":[{},{}],"
+        "\"recv_wire_bytes\":100}},\"join\":{{\"accepted\":{}}},\"samples\":{{\"tick_ms\":[{},{}],"
         "\"network_ms\":[0.5,0.25]}}{}{}{}}}\n",
-        static_cast<double>(sequence) + 1.0, ticks,
+        hasJoins ? 1 : 0, static_cast<double>(sequence) + 1.0, ticks,
         script->closes.IsEmpty() ? StringView() : StringView(",\"faults\":{\"session.close."),
         script->closes, script->closes.IsEmpty() ? StringView() : StringView("\":1}")));
     Append(Argument("--set=net.metrics.file="), line.View());
@@ -454,6 +458,7 @@ void MakePlan(NetSweepPlan& plan, StringView more = {}) noexcept {
 struct RunBed {
     explicit RunBed(const Script& with, StringView more = {}) noexcept : script(with) {
         MakePlan(plan, more);
+        system.files = &scratch.files;
         system.scripts = Span<const Script>(&script, 1);
         CHECK(platform::MakeDirectoryTree(scratch.files, scratch.root.View().Data(),
                                           scratch.root.ByteCount()));
@@ -577,14 +582,23 @@ TEST(NetSweepRun_MeasuresTheJoins) {
     CHECK(Value(bed.result, metrics, "measured_seconds") == 4.0);
     CHECK(Value(bed.result, metrics, "other_cpu_cores") == bed.result.noise.otherCpuCores);
 
-    // 뒤에 묶음이 많이 와서 그것들을 둔 자리가 옮겨져도 값이 같다.
-    RunBed longer({.joinSeconds = 3}, "measure: 'join'");
-    longer.plan.warmSeconds = 200;
-    REQUIRE(longer.Run() == NetSweepVerdict::Measured);
-    REQUIRE(longer.result.numbers.Size() == bed.result.numbers.Size());
-    for (const StringView name : {"join_seconds", "joins", "tick_max_ms", "cpu_ms_per_join_most",
-                                  "sent_bytes_per_join", "objects", "workers"}) {
-        CHECK(Value(longer.result, metrics, name) == Value(bed.result, metrics, name));
+    // 봇이 붙기 앞의 묶음은 접속의 값에 들지 않는다.
+    RunBed slow({.joinsFrom = 3, .joinSeconds = 5}, "measure: 'join'");
+    REQUIRE(slow.Run() == NetSweepVerdict::Measured);
+    CHECK(Value(slow.result, metrics, "joins") == 4.0);
+    CHECK(Value(slow.result, metrics, "measured_seconds") == 4.0);
+
+    // 뒤에 묶음이 많이 와서 그것들을 둔 자리가 옮겨져도 값이 같다. 어느 묶음에서 옮겨지든 그렇다.
+    for (uint32 warmSeconds = 1; warmSeconds <= 40; ++warmSeconds) {
+        RunBed longer({.joinSeconds = 3}, "measure: 'join'");
+        longer.plan.warmSeconds = warmSeconds;
+        REQUIRE(longer.Run() == NetSweepVerdict::Measured);
+        REQUIRE(longer.result.numbers.Size() == bed.result.numbers.Size());
+        for (const StringView name :
+             {"join_seconds", "joins", "tick_max_ms", "cpu_ms_per_join_most", "sent_bytes_per_join",
+              "objects", "workers"}) {
+            CHECK(Value(longer.result, metrics, name) == Value(bed.result, metrics, name));
+        }
     }
 }
 
@@ -790,6 +804,7 @@ namespace {
 struct SweepBed {
     SweepBed(Span<const Script> scripts, StringView more) noexcept {
         MakePlan(plan, more);
+        system.files = &scratch.files;
         system.scripts = scripts;
     }
 

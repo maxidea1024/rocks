@@ -57,6 +57,13 @@ public:
         return InverseDirection(point - origin_);
     }
 
+    // 메시 공간의 상자(가운데에서 세 축으로 half까지)를 부품 공간으로 되돌려 감싸는 상자의
+    // 절반이다. 그 가운데는 InversePoint다.
+    Vec3d InverseHalf(const Vec3d& half) const noexcept {
+        return Vec3d(Dot(yz_.GetAbs(), half), Dot(zx_.GetAbs(), half), Dot(xy_.GetAbs(), half)) /
+               math::Abs(determinant_);
+    }
+
     PolyteSphere Sphere(const PolyteSphere& sphere) const noexcept {
         // 가운데를 float로 옮긴 만큼까지 감싸게 조금 키운다.
         const Vec3d center = Point(Vec3d(sphere.center));

@@ -38,7 +38,6 @@
 #include <LevelAssets/LevelAsset.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelEditor/LevelEditorModuleApi.h>
-#include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <LevelEditor/LevelViewportUserSettings.generated.h>
 #include <LevelEditor/OutlinerUserSettings.generated.h>
 #include <LevelEditor/PlacementUserSettings.generated.h>
@@ -205,16 +204,12 @@ class LevelEditorModule final : public LevelEditorModuleApi {
 public:
     // 배치 사용자 설정(Editor branch Placement 절 — 36.3절 15)을 등록한다(HostSettings가 모듈 표
     // 순서로 부른다).
-    // 레벨 viewport 사용자 설정(Editor branch LevelViewport 절 — 37.12절 7)과 조작 설정
-    // (LevelViewportControls 절 — 37.15절 2), Outliner 보기 설정(Outliner 절 — 46.6절)도 등록한다.
+    // 레벨 viewport 사용자 설정(Editor branch LevelViewport 절 — 37.12절 7)과 Outliner 보기
+    // 설정(Outliner 절 — 46.6절)도 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         Result<void> registered = context.RegisterSettings<PlacementUserSettings>();
         if (registered) {
             registered = context.RegisterSettings<LevelViewportUserSettings>();
-        }
-
-        if (registered) {
-            registered = context.RegisterSettings<LevelViewportControlSettings>();
         }
 
         if (registered) {

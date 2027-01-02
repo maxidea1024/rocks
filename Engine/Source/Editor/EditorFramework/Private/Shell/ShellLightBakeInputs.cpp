@@ -7,6 +7,8 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Shell/ShellHostProfile.h>
 #include <Ignis/LightBakeRequest.h>
+#include <LevelAssetsEditor/SavedInstanceSourceRegistry.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
 
@@ -19,6 +21,8 @@ namespace {
 constexpr uint32 NuggetDrainMilliseconds = 10000;
 // UI와 렌더 스레드의 몫으로 남기는 논리 프로세서 수다.
 constexpr uint32 ReservedProcessors = 2;
+// 굽기와, 저장한 인스턴스의 소스 표를 올리는 모듈이 함께 시작하는 모듈이다.
+constexpr StringView BakeModule = "Ignis";
 
 } // namespace
 
@@ -50,6 +54,15 @@ Result<void> ShellLightBakeInputs::Open(ShellHostProfile& host) noexcept {
         return opened;
     }
 
+    if (const ModuleLoadReport loaded = host.Modules().Load(BakeModule); !loaded.IsOk()) {
+        const ErrorCode error =
+            loaded.error != ErrorCode::None ? loaded.error : ErrorCode::Unsupported;
+        Log::Error(LogEditorFramework, "Lighting cannot be built without module {Module} ({Error})",
+                   BakeModule, ErrorCodeName(error));
+        return Result<void>::Failure(error);
+    }
+
+    savedInstances_ = host.Modules().Services().Find<SavedInstanceSourceRegistry>();
     const uint32 processors = platform::LogicalProcessorCount();
     if (processors > ReservedProcessors) {
         WorkerSchedulerConfig config;
@@ -70,6 +83,7 @@ void ShellLightBakeInputs::Fill(LightBakeRequest& request) noexcept {
     request.formats = formats_.View();
     request.scheduler = hasWorkers_ ? &scheduler_ : nullptr;
     request.nuggets = &nuggets_;
+    request.savedInstances = savedInstances_;
 }
 
 Result<void> ShellLightBakeInputs::OpenNuggets(StringView projectRoot) noexcept {

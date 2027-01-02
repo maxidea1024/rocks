@@ -221,26 +221,26 @@ struct cs_interp_env_t : interp_env_t<ARG>
 template <typename ENV, typename PARAM>
 struct path_procs_null_t
 {
-  static void rmoveto (ENV &env, PARAM& param) {}
-  static void hmoveto (ENV &env, PARAM& param) {}
-  static void vmoveto (ENV &env, PARAM& param) {}
-  static void rlineto (ENV &env, PARAM& param) {}
-  static void hlineto (ENV &env, PARAM& param) {}
-  static void vlineto (ENV &env, PARAM& param) {}
-  static void rrcurveto (ENV &env, PARAM& param) {}
-  static void rcurveline (ENV &env, PARAM& param) {}
-  static void rlinecurve (ENV &env, PARAM& param) {}
-  static void vvcurveto (ENV &env, PARAM& param) {}
-  static void hhcurveto (ENV &env, PARAM& param) {}
-  static void vhcurveto (ENV &env, PARAM& param) {}
-  static void hvcurveto (ENV &env, PARAM& param) {}
-  static void moveto (ENV &env, PARAM& param, const point_t &pt) {}
-  static void line (ENV &env, PARAM& param, const point_t &pt1) {}
-  static void curve (ENV &env, PARAM& param, const point_t &pt1, const point_t &pt2, const point_t &pt3) {}
-  static void hflex (ENV &env, PARAM& param) {}
-  static void flex (ENV &env, PARAM& param) {}
-  static void hflex1 (ENV &env, PARAM& param) {}
-  static void flex1 (ENV &env, PARAM& param) {}
+  static void rmoveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void hmoveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void vmoveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void rlineto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void hlineto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void vlineto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void rrcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void rcurveline (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void rlinecurve (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void vvcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void hhcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void vhcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void hvcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void moveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED, const point_t &pt HB_UNUSED) {}
+  static void line (ENV &env HB_UNUSED, PARAM& param HB_UNUSED, const point_t &pt1 HB_UNUSED) {}
+  static void curve (ENV &env HB_UNUSED, PARAM& param HB_UNUSED, const point_t &pt1 HB_UNUSED, const point_t &pt2 HB_UNUSED, const point_t &pt3 HB_UNUSED) {}
+  static void hflex (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void flex (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void hflex1 (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+  static void flex1 (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
 };
 
 template <typename ARG, typename OPSET, typename ENV, typename PARAM, typename PATH=path_procs_null_t<ENV, PARAM>>
@@ -395,7 +395,7 @@ struct cs_opset_t : opset_t<ARG>
     OPSET::flush_args_and_op (op, env, param);
   }
 
-  static void check_width (op_code_t op, ENV &env, PARAM& param)
+  static void check_width (op_code_t op HB_UNUSED, ENV &env HB_UNUSED, PARAM& param HB_UNUSED)
   {}
 
   static void process_post_move (op_code_t op, ENV &env, PARAM& param)
@@ -419,12 +419,12 @@ struct cs_opset_t : opset_t<ARG>
     OPSET::flush_op (op, env, param);
   }
 
-  static void flush_args (ENV &env, PARAM& param)
+  static void flush_args (ENV &env, PARAM& param HB_UNUSED)
   {
     env.pop_n_args (env.argStack.get_count ());
   }
 
-  static void flush_op (op_code_t op, ENV &env, PARAM& param)
+  static void flush_op (op_code_t op HB_UNUSED, ENV &env HB_UNUSED, PARAM& param HB_UNUSED)
   {
   }
 
@@ -752,13 +752,13 @@ struct path_procs_t
   }
 
   /* default actions to be overridden */
-  static void moveto (ENV &env, PARAM& param, const point_t &pt)
+  static void moveto (ENV &env, PARAM& param HB_UNUSED, const point_t &pt)
   { env.moveto (pt); }
 
   static void line (ENV &env, PARAM& param, const point_t &pt1)
   { PATH::moveto (env, param, pt1); }
 
-  static void curve (ENV &env, PARAM& param, const point_t &pt1, const point_t &pt2, const point_t &pt3)
+  static void curve (ENV &env, PARAM& param, const point_t &pt1 HB_UNUSED, const point_t &pt2 HB_UNUSED, const point_t &pt3)
   { PATH::moveto (env, param, pt3); }
 
   static void hflex (ENV &env, PARAM& param)

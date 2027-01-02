@@ -62,7 +62,9 @@ public:
 
     // 연결의 PlayerController와 그 Pawn이다. 없으면 null이다. 송신마다 부른다. 바뀐 것만 적고,
     // 메모리가 없어 못 적은 것은 다음에 다시 한다.
-    void SyncPlayer(uint32 connection, ObjectHandle controller, ObjectHandle pawn) noexcept;
+    // predicted는 함께 예측하는 다른 Actor들이다. NetMaxControlledObjects개까지 쓴다.
+    void SyncPlayer(uint32 connection, ObjectHandle controller, ObjectHandle pawn,
+                    Span<const ObjectHandle> predicted = {}) noexcept;
 
     // actor를 이 그룹에 든 연결에만 보낸다. 붙은 것의 배치도 다시 정하므로 NetServerReplication의
     // 것 대신 이것을 부른다. 아직 등록하지 않았으면 등록할 때 쓴다. 딸린 것은 붙은 곳이 없을 때
@@ -130,6 +132,8 @@ public:
     // NetServerReplication의 같은 이름과 같다. 연결을 쓰는 작업이 부르고, 송신이 끝나면
     // FinishWrites로 센 것을 합친다.
     bool WriteStateAs(uint32 worker, uint32 connection, NetPacketWriter& packet) const noexcept;
+    bool WriteControlledAs(uint32 worker, uint32 connection, NetPacketWriter& packet,
+                           usize reservedBytes) const noexcept;
     void FinishWrites() noexcept;
 
     NetServerReplication& Replication() noexcept {
@@ -161,6 +165,11 @@ public:
     // NetReplicatedTypes의 같은 이름 함수다.
     const SharedPtr<const NetCaptureNames>& CaptureNames() noexcept {
         return types_.CaptureNames();
+    }
+
+    // actor를 소유한 연결이다. 없거나 아직 등록하지 않았으면 0이다.
+    uint32 OwnerConnectionOf(ObjectHandle actor) noexcept {
+        return owners_.FindConnection(actor);
     }
 
     const NetOwnerTree& Owners() const noexcept {
@@ -195,7 +204,9 @@ private:
     // 연결 하나에 마지막으로 적은 값이다.
     struct PlayerLink {
         ObjectHandle controller{};
-        NetObjectId pawn{};
+        // 이 연결이 조종하게 한 것들이다.
+        NetObjectId controlled[NetMaxControlledObjects + 1] = {};
+        uint32 controlledCount = 0;
     };
 
     // 편입을 끝낸, 명단이 있는 Level 하나다.

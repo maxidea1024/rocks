@@ -542,6 +542,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::VoiceTalkerComponent::audioComponentTag",
+      "id": "6cd98e9c22cc4982958e88db3a56045d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VoiceTalkerComponent::talkingEnded",
+      "id": "b3f7915c2fa3448ea75056d7f8c970ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VoiceTalkerComponent::talkingStarted",
+      "id": "988c38c9058d4331956bc2f7a57d7b43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ZoneBusOverride::bus",
       "id": "b4cc5f2cb0f84f8484ca7a593ff92a85",
       "aliases": [],
@@ -758,6 +779,48 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::VoiceTalkerComponent::IsMuted",
+      "id": "e603dc9e5f40419988d267d621937ced",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceTalkerComponent::IsTalking",
+      "id": "745ac4bb25d848c99c70e596afee5496",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceTalkerComponent::Level",
+      "id": "5327168758634be695a0fa32c0dd8b0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceTalkerComponent::SetMuted",
+      "id": "8f30ad2c244449a28748bbaf4f88f4d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceTalkerComponent::SetVolume",
+      "id": "a4d0f6f30e0f4abd98fa094d0e7e0960",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceTalkerComponent::Volume",
+      "id": "1a648c3125db4fa2b15b693b52124893",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::AmbientSound::audio",
       "id": "a82a509f9fbc4fef95a0fa07bf78d970",
@@ -866,6 +929,13 @@
       "kind": "type",
       "name": "rocks::SoundGraphParameterType",
       "id": "27390863412448bab81796865869d3c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VoiceTalkerComponent",
+      "id": "fd6ced7d932846adb17a3635dfd1074e",
       "aliases": [],
       "retired": false
     },

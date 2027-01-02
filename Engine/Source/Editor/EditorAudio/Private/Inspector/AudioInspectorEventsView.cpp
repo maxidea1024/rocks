@@ -167,6 +167,7 @@ Result<void> AudioInspectorEventsView::Initialize() noexcept {
     source_ = source.Value();
     menu_ = menu.Value();
     list_ = list.Value();
+    list_->SetRowStyle(ui::DefaultAlternatingTableRowStyle());
     menu_->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &AudioInspectorEventsView::MakeMenu));
     const AudioInspectorColumnStore store{.preferences = preferences_, .table = EventsTableName};

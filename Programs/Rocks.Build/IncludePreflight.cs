@@ -85,9 +85,19 @@ internal sealed class IncludePreflight(NativeBuildRequest request, IReadOnlyList
             }
         }
 
-        while (pending.TryDequeue(out var current))
+        // 지금 대기 중인 파일까지는 나란히 읽어 둔 것이다. 너비 우선이라 다 쓰면 다음 단계가 모두 대기 중이다.
+        int read = 0;
+        while (pending.Count != 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (read == 0)
+            {
+                read = pending.Count;
+                ReadAhead([.. pending.Select(item => item.Path)]);
+            }
+
+            --read;
+            (string Path, IncludeResolver Resolver) current = pending.Dequeue();
             foreach (IncludeDirective include in DirectivesOf(current.Path))
             {
                 if (include.Conditional || current.Resolver.Find(include, current.Path) is not string path || parents.ContainsKey(path) || !Followed(path) ||
@@ -145,32 +155,39 @@ internal sealed class IncludePreflight(NativeBuildRequest request, IReadOnlyList
     {
         IncludeResolver resolver = ResolverOf(pch);
         var closure = new HashSet<string>(NativeToolchains.PathComparer);
-        var pending = new Stack<string>();
+        var pending = new List<string>();
         foreach (string header in pch.SourceMembers.Select(DirectoryPath.Full))
         {
             closure.Add(header);
-            pending.Push(header);
+            pending.Add(header);
         }
 
         foreach (DependencyEntry entry in DependencyRecord.Read(pch.DependencyRecord!) ?? [])
         {
             if (closure.Add(entry.Path))
             {
-                pending.Push(entry.Path);
+                pending.Add(entry.Path);
             }
         }
 
-        while (pending.TryPop(out string? current))
+        while (pending.Count != 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (IncludeDirective include in DirectivesOf(current))
+            ReadAhead(pending);
+            var next = new List<string>();
+            foreach (string current in pending)
             {
-                if (resolver.Find(include, current) is string path && !closure.Contains(path) && Followed(path))
+                foreach (IncludeDirective include in DirectivesOf(current))
                 {
-                    closure.Add(path);
-                    pending.Push(path);
+                    if (resolver.Find(include, current) is string path && !closure.Contains(path) && Followed(path))
+                    {
+                        closure.Add(path);
+                        next.Add(path);
+                    }
                 }
             }
+
+            pending = next;
         }
 
         return closure;
@@ -179,6 +196,9 @@ internal sealed class IncludePreflight(NativeBuildRequest request, IReadOnlyList
     // 의존 기록에 들고 소유가 있을 수 있는 경로인가(Executor가 기록에서 빼는 것과 같은 조건 + 저장소 안).
     private bool Followed(string path) => followed.GetOrAdd(path, key =>
         DirectoryPath.IsAtOrUnder(key, root) && !inputs.IsToolchainOwned(key) && !inputs.IsProduced(key));
+
+    // 파일을 하나씩 열며 기다리지 않게 나란히 읽어 둔다.
+    private void ReadAhead(IReadOnlyList<string> paths) => ParallelReads.For(paths.Count, index => DirectivesOf(paths[index]));
 
     private IncludeDirective[] DirectivesOf(string path) => directives.GetOrAdd(path, static key => new(() =>
     {

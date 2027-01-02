@@ -37,7 +37,8 @@ inline constexpr uint32 BakeSceneMeshesSchemaVersion = 2;
 inline constexpr uint32 BakeSceneSettingsSchemaVersion = 2;
 // Instances chunk의 schema 판이다(IG8a — level·lightmapResolution과 bakedLevels를 더했다,
 // Docs/Design/Ignis 14.18.4절).
-inline constexpr uint32 BakeSceneInstancesSchemaVersion = 2;
+// IG3e3b가 surfaceInstance를 더했다(14.8.11절).
+inline constexpr uint32 BakeSceneInstancesSchemaVersion = 3;
 // Lights chunk의 schema 판이다(IG7g2 — positionRemainder를 더했다, Docs/Design/Ignis 14.11.2절).
 inline constexpr uint32 BakeSceneLightsSchemaVersion = 6;
 // StationaryChannels chunk의 schema 판이다(IG6a — 광원마다 채널 하나를 담는다).
@@ -84,6 +85,8 @@ inline constexpr uint32 BakeSceneChunkCount = 11;
 //   한 변이 [16, 2048]의 2의 거듭제곱이다.
 // - instanceSurfaces는 instanceChannels가 있는 조합을 쓰는 (인스턴스, section)을 순서대로 빠짐없이
 //   담고, 있는 채널은 instanceChannels와 같다.
+//   표면을 빌리는 인스턴스(surfaceInstance)의 것은 없다. 빌려 준 인스턴스는 자기 표면을 쓰고, 둘 다
+//   할당이 없으며, 메시와 section마다의 조합이 같다.
 //   할당이 있으면 Grid(한 변 BakeInstanceGridSize), 없으면 Vertex(크기 = 메시 정점 수)다.
 // - 채널마다 성분 수·값 길이가 맞고 값이 모두 유한하다.
 ROCKS_IGNISCORE_API Result<void> ValidateBakeScene(const BakeScene& scene) noexcept;

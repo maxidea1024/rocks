@@ -1,5 +1,7 @@
 #pragma once
 
+#include <NetBase/NetBitReader.h>
+#include <NetBase/NetBitWriter.h>
 #include <NetReplication/NetObjectId.h>
 
 namespace rocks::net {
@@ -34,5 +36,15 @@ struct NetObjectReference {
     friend constexpr bool operator==(const NetObjectReference&,
                                      const NetObjectReference&) noexcept = default;
 };
+
+// 배치 참조는 쓰지 않는다. 그것은 자리 번호 0 뒤에 토큰으로 온다(6.58절).
+ROCKS_NETREPLICATION_API void WriteObjectReference(NetBitWriter& writer,
+                                                   const NetObjectReference& reference,
+                                                   uint32 indexBits) noexcept;
+// 틀린 값이거나 번호가 maxObjects 이상이면 reader가 실패한다. 배치 참조의 표지를 읽었으면 placed에
+// 참을 적고 null을 돌려준다. 토큰은 부르는 쪽이 이어 읽는다. placed를 주지 않으면 틀린 값이다.
+ROCKS_NETREPLICATION_API NetObjectReference ReadObjectReference(NetBitReader& reader,
+                                                                uint32 indexBits, uint32 maxObjects,
+                                                                bool* placed = nullptr) noexcept;
 
 } // namespace rocks::net

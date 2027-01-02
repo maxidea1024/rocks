@@ -316,6 +316,16 @@ Result<void> ScriptRuntime::AbsorbRuntimeParts(detail::ScriptRegeneration& work,
         }
     }
 
+    // 만든 객체가 같은 묶음에 있는 것은 그 새 객체가 만든다. 여기서도 만들면 둘이 된다.
+    for (detail::ScriptRegenerationItem& item : work.items) {
+        // component도 답이 있으므로(그 Actor) 자식 Actor에서 시작한 것만 뜻이 있다. component
+        // 하나만 다시 만들 때 Actor가 묶음에 있으면 위에서 이미 부분으로 옮겼다.
+        for (ObjectHandle maker = regenerationHandler_->MakerOf(item.old);
+             !maker.IsNull() && !item.madeByOther; maker = regenerationHandler_->MakerOf(maker)) {
+            item.madeByOther = roots.Find(maker) != nullptr;
+        }
+    }
+
     // 옮긴 item을 뒤에서부터 뺀다(그 부분의 표지는 새 부분 목록이 다시 켰다).
     for (usize at = work.items.Size(); at > 0; --at) {
         if (absorbed[at - 1] != 0) {
@@ -554,6 +564,16 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
 
     // 객체마다 만들고 VM 값을 되쓴다(c4-D5 6).
     for (detail::ScriptRegenerationItem& item : work.items) {
+        if (item.madeByOther) {
+            // 새 부모가 클래스 기본값으로 만든다. 옛 값은 옮기지 않는다.
+            session_.ReleaseSavedValues(item.saved);
+            for (detail::ScriptRegenerationPart& part : item.parts) {
+                session_.ReleaseSavedValues(part.saved);
+            }
+
+            continue;
+        }
+
         if (!room) {
             session_.ReleaseSavedValues(item.saved);
             lose(item, "reserving the regeneration table", ErrorCode::OutOfMemory, false);

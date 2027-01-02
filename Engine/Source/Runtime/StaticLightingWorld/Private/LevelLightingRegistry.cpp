@@ -6,6 +6,7 @@
 #include <StaticLighting/LevelLightingSearch.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
+#include <StaticLightingWorld/LightBakeInstanceQuery.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 #include <StaticLightingWorld/LightingValidityTable.h>
 #include "LevelLightingRegistryInternal.h"
@@ -317,11 +318,31 @@ LightmapInstanceFound LevelLightingRegistry::FindValidInstance(ObjectHandle comp
     }
 
     auto key = MakeLightBakeKey(*world_, allocator_, component);
-    if (!key) {
+    return key ? FindValidEntry(component, key.Value(), lod, nullptr) : LightmapInstanceFound{};
+}
+
+LightmapInstanceFound
+LevelLightingRegistry::FindValidInstances(const LightBakeInstanceQuery& query) noexcept {
+    if (world_ == nullptr) {
         return LightmapInstanceFound{};
     }
 
-    LightmapInstanceFound found = FindInstanceFor(component, key.Value(), lod);
+    auto ref = world_->MakeEntityRef(allocator_, query.component);
+    if (!ref) {
+        return LightmapInstanceFound{};
+    }
+
+    const StringView path = ref.Value().subPath.View();
+    const LightBakeKey key = query.group.HasValue()
+                                 ? MakeLightBakeKey(ref.Value().entity, path, query.group.Value())
+                                 : MakeLightBakeKey(ref.Value().entity, path);
+    return FindValidEntry(query.component, key, 0, &query);
+}
+
+LightmapInstanceFound LevelLightingRegistry::FindValidEntry(
+    ObjectHandle component, const LightBakeKey& key, uint32 lod,
+    [[maybe_unused]] const LightBakeInstanceQuery* query) noexcept {
+    LightmapInstanceFound found = FindInstanceFor(component, key, lod);
 #if ROCKS_WITH_EDITOR_DATA
     const LevelData* data = found.IsFound() ? FindData(found.level) : nullptr;
     if (data != nullptr && data->isOutdated) {
@@ -336,13 +357,14 @@ LightmapInstanceFound LevelLightingRegistry::FindValidInstance(ObjectHandle comp
     const LightingValidityTable* table =
         data != nullptr ? FindUsableTable(*provider, *data) : nullptr;
     const LightmapInstanceEntry* judged =
-        table != nullptr ? table->FindInstance(key.Value(), lod) : nullptr;
+        table != nullptr ? table->FindInstance(key, lod) : nullptr;
     if (judged == nullptr) {
         return found;
     }
 
-    if (!provider->IsInstanceValid(*world_, component, *judged) ||
-        !AreLightsValid(*provider, *table, judged->relevantStaticLights.View())) {
+    const bool isValid = query != nullptr ? provider->AreInstancesValid(*world_, *query, *judged)
+                                          : provider->IsInstanceValid(*world_, component, *judged);
+    if (!isValid || !AreLightsValid(*provider, *table, judged->relevantStaticLights.View())) {
         return LightmapInstanceFound{};
     }
 #endif

@@ -540,6 +540,28 @@ TEST(EditorPreviewScene_BuildsRigFromProfile) {
     CHECK(host.clients.IsEmpty());
 }
 
+// 배경을 숨긴 동안 바꾼 보임 값은 푼 뒤에 나온다.
+TEST(EditorPreviewScene_HidesBackdrop) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    const AssetPreviewProfile profile(host.allocator);
+    auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+    REQUIRE(made);
+    EditorPreviewScene& scene = *made.Value();
+    World& world = scene.GetWorld();
+    scene.SetBackdropHidden(true);
+    CHECK(scene.IsBackdropHidden() && !IsShown(world, scene.Sky()) &&
+          !IsShown(world, scene.Floor()));
+    CHECK(scene.IsEnvironmentVisible() && scene.IsFloorVisible());
+
+    // 설정을 다시 맞춰도 나타나지 않는다.
+    REQUIRE(scene.ApplyProfile(profile));
+    CHECK(!IsShown(world, scene.Sky()) && !IsShown(world, scene.Floor()));
+    scene.SetFloorVisible(false);
+    scene.SetBackdropHidden(false);
+    CHECK(IsShown(world, scene.Sky()) && !IsShown(world, scene.Floor()));
+}
+
 TEST(EditorPreviewScene_SkyAndLightAngles) {
     PreviewHost host;
     REQUIRE(host.registered);

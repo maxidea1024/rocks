@@ -323,6 +323,18 @@ ObjectHandle ScriptWorldRegeneration::FreshRuntimePart(ObjectHandle oldPart) noe
     return ObjectHandle{};
 }
 
+ObjectHandle ScriptWorldRegeneration::MakerOf(ObjectHandle object) noexcept {
+    if (world_ == nullptr) {
+        return ObjectHandle{};
+    }
+
+    if (world_->HasActor(object)) {
+        return world_->ParentComponentOf(object);
+    }
+
+    return world_->GetOwningActor(object);
+}
+
 Result<void> ScriptWorldRegeneration::ListRuntimeParts(ObjectHandle root,
                                                        Array<ObjectHandle>& parts) noexcept {
     return world_ == nullptr ? Result<void>::Success() : ListRuntimeComponents(root, parts);

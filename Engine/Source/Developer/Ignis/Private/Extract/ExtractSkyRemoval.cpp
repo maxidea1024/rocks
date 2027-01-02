@@ -185,6 +185,10 @@ Result<void> RemoveSkyOnly(ExtractState& state, BakeExtractResult& out) noexcept
         instance.firstMaterial = nextSlot;
         nextSlot += SectionCount(scene, instance);
         instance.mesh = meshes[instance.mesh];
+        // 하늘 전용 인스턴스는 표면을 빌려 주지 않으므로 빌려 준 쪽도 남는다.
+        if (instance.surfaceInstance != BakeOwnSurface) {
+            instance.surfaceInstance = instances[instance.surfaceInstance];
+        }
     }
 
     for (uint32 slot = 0; slot < scene.instanceMaterials.Size(); ++slot) {

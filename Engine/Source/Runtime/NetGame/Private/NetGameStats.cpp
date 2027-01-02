@@ -247,6 +247,104 @@ constinit NetStat StatLodSkipped{
     "net.lod.skipped",        NetStatKind::Counter,
     NetStatScope::Connection, NetStatAlways,
     NetStatUnit::Count,       "Objects passed over in a tick because of their send interval"};
+constinit NetStat StatClockMargin{
+    "net.clock.margin",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Ticks the input of a client waits on the server; below 0 it arrives late"};
+constinit NetStat StatClockScale{
+    "net.clock.scale",        NetStatKind::Gauge,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "How fast a client runs its fixed steps to stay ahead of the server"};
+constinit NetStat StatClockJumps{
+    "net.clock.jumps",        NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Times a client jumped ahead because its input stayed late"};
+constinit NetStat StatClockJumpedTicks{
+    "net.clock.jumped_ticks", NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Ticks a client passed over in those jumps"};
+constinit NetStat StatClockRestarts{
+    "net.clock.restarts",     NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Times a client was so far behind that it placed its tick anew"};
+constinit NetStat StatClockHolds{
+    "net.clock.holds",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Times a client stopped its fixed steps because it was too far ahead"};
+constinit NetStat StatInputMissed{
+    "net.input.missed",       NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Server ticks that ran without the input of this client"};
+constinit NetStat StatInputGaps{
+    "net.input.gaps",         NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Those of them for which a newer input had already arrived"};
+constinit NetStat StatInputLate{
+    "net.input.late",         NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Inputs that arrived after the server had run their tick"};
+constinit NetStat StatInputTooEarly{
+    "net.input.too_early",    NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Inputs dropped because they were too far ahead of the server"};
+constinit NetStat StatInputRepeated{
+    "net.input.repeated",     NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Object inputs the server replaced with the previous ones"};
+constinit NetStat StatInputNeutral{
+    "net.input.neutral",      NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Object inputs the server had nothing for, so the object ran idle"};
+constinit NetStat StatInputLateEdges{
+    "net.input.late_edges",   NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Presses that arrived late and were used in a later tick"};
+constinit NetStat StatInputLostEdges{
+    "net.input.lost_edges", NetStatKind::Counter, NetStatScope::Connection,
+    NetStatAlways,          NetStatUnit::Count,   "Presses that arrived too late to be used"};
+
+constinit NetStat StatPredictMatched{
+    "net.predict.matched",    NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "States of the server that agreed with the prediction of a client"};
+constinit NetStat StatPredictCorrections{
+    "net.predict.corrections",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "States of the server that differed from the prediction of a client"};
+constinit NetStat StatPredictResimTicks{
+    "net.predict.resim_ticks", NetStatKind::Counter,
+    NetStatScope::Connection,  NetStatAlways,
+    NetStatUnit::Count,        "Ticks a client ran again to correct its prediction"};
+constinit NetStat StatPredictSnaps{
+    "net.predict.snaps",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Times a client went on from the state of the server without running ticks again"};
+constinit NetStat StatPredictSkipped{
+    "net.predict.skipped",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "States a client did not check because a correction had taken too long"};
+constinit NetStat StatPredictIncomplete{
+    "net.predict.incomplete",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "States a client could not check because parts of them had not arrived"};
 
 Result<void> TryRegisterNetGameStats() noexcept {
     NetStat* const stats[] = {
@@ -263,7 +361,13 @@ Result<void> TryRegisterNetGameStats() noexcept {
         &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes,
         &StatTickJudgeWorkMs,     &StatTickWriteWorkMs,      &StatTickWorkers,
         &StatTickCaptureWorkMs,   &StatTickRepaired,         &StatTickApplyWorkMs,
-        &StatTickPrepareWorkMs};
+        &StatTickPrepareWorkMs,   &StatClockMargin,          &StatClockScale,
+        &StatClockJumps,          &StatClockJumpedTicks,     &StatClockRestarts,
+        &StatClockHolds,          &StatInputMissed,          &StatInputGaps,
+        &StatInputLate,           &StatInputTooEarly,        &StatInputRepeated,
+        &StatInputNeutral,        &StatInputLateEdges,       &StatInputLostEdges,
+        &StatPredictMatched,      &StatPredictCorrections,   &StatPredictResimTicks,
+        &StatPredictSnaps,        &StatPredictSkipped,       &StatPredictIncomplete};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

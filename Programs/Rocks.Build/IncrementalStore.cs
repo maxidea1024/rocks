@@ -369,7 +369,7 @@ internal static class AtomicFiles
 
 internal static class Fingerprints
 {
-    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정과 같은 기준). 파일 ID를 얻지 못하면 기억하지 않는다. 메타 stage의 파일은
+    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정의 셋에 바뀐 시각을 더한 것). 정체를 얻지 못하면 기억하지 않는다. 메타 stage의 파일은
     // 다음 빌드에 다시 나오지 않는 경로라 이 프로세스에서만 기억한다.
     public static string FileHash(string path)
     {
@@ -379,9 +379,8 @@ internal static class Fingerprints
         return Stamp(full) is FileStamp stamp ? cache.Get(full, stamp, ComputeFileHash, Stamp) : ComputeFileHash(full);
     }
 
-    // 빌드 입력의 파일 정체(크기·수정 시각·파일 ID)다. 파일 ID를 얻지 못하면 null이다.
-    internal static FileStamp? Stamp(string path) =>
-        FileIdentity.TryGet(path, out FileIdentity identity) && identity.FileId.Length != 0 ? new FileStamp(identity.Size, identity.ModifiedTicks, identity.FileId) : null;
+    // 빌드 입력의 파일 정체(크기·수정 시각·파일 ID·바뀐 시각)다. 하나라도 얻지 못하면 null이다.
+    internal static FileStamp? Stamp(string path) => FileIdentity.TryGetInput(path, out FileStamp stamp) ? stamp : null;
 
     // 파일 시각은 시스템 시계보다 성기게 간다(Windows 약 16ms).
     private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(50);

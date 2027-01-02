@@ -46,6 +46,7 @@ constexpr ClassIconEntry ClassIconTable[] = {
     {"CameraComponent", "ClassIcons/CameraComponent"},
     {"AudioComponent", "ClassIcons/AudioComponent"},
     {"ReverbZoneComponent", "ClassIcons/AudioVolume"},
+    {"HapticComponent", "ClassIcons/HapticComponent"},
     {"PointLightComponent", "ClassIcons/PointLight"},
     {"SpotLightComponent", "ClassIcons/SpotLight"},
     {"DirectionalLightComponent", "ClassIcons/DirectionalLight"},

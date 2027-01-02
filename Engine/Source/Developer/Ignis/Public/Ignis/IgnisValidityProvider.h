@@ -101,6 +101,8 @@ public:
     const LightingValidityTable* FindTable(AssetId lightingData) noexcept override;
     bool IsInstanceValid(World& world, ObjectHandle component,
                          const LightmapInstanceEntry& entry) noexcept override;
+    bool AreInstancesValid(World& world, const LightBakeInstanceQuery& query,
+                           const LightmapInstanceEntry& entry) noexcept override;
     bool IsLightValid(World& world, ObjectHandle light,
                       const LightBakeLightEntry& entry) noexcept override;
 

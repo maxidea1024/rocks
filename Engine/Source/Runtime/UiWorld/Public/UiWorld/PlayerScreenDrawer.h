@@ -29,6 +29,12 @@ public:
     virtual Result<SharedPtr<Element>>
     DrawPlayerScreen(const ScreenDrawContext& context) noexcept = 0;
 
+    // 이번 프레임에 그 플레이어의 화면을 비웠다(시점이 없거나 UI를 숨겼다). 앞서 그린 것은 보이지
+    // 않는다. 화면에 그린 것을 누르게 하는 쪽은 여기서 영역을 버린다.
+    virtual void HidePlayerScreen(ObjectHandle player) noexcept {
+        (void)player;
+    }
+
 protected:
     // 거는 쪽이 지운다.
     ~PlayerScreenDrawer() = default;

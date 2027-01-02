@@ -975,6 +975,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                     Private = owner.Private,
                     IsStruct = isStruct,
                     Atomic = structSpec?.Atomic ?? false,
+                    NetInput = structSpec?.NetInput ?? false,
                     SettingsBranch = structSpec?.SettingsBranch ?? "",
                     SettingsSection = structSpec?.SettingsSection ?? "",
                     // 기본 도구 이름(한정하지 않은 C++ 이름)과 같은 Name은 지정하지 않은 것과 같다.
