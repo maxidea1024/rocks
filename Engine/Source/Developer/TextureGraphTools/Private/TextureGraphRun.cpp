@@ -26,14 +26,6 @@ LinearColor ColorOfValue(const nodegraph::GraphPinValue& value) noexcept {
         static_cast<float>(value.components[2]), static_cast<float>(value.components[3]));
 }
 
-// 지문에 값 하나를 섞는다(FNV-1a의 64비트 단위다).
-constexpr uint64 MixSignature(uint64 signature, uint64 value) noexcept {
-    constexpr uint64 Prime = 0x100000001B3ull;
-    constexpr uint32 Fold = 32;
-    const uint64 mixed = (signature ^ value) * Prime;
-    return mixed ^ (mixed >> Fold);
-}
-
 uint64 HashBytes(Span<const uint8> bytes) noexcept {
     return Fnv1a64(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()));
 }
@@ -273,13 +265,34 @@ Result<void> TextureGraphRun::LoadTexture(const NodeState& state, TextureNodeCal
         return Result<void>::Success();
     }
 
-    const Result<void> loaded = settings_.loader != nullptr
-                                    ? settings_.loader->LoadTexture(asset, texture)
-                                    : Result<void>::Failure(ErrorCode::NotFound);
+    const bool isMaterial = call.op != TextureNodeOp::Texture;
+    Result<void> loaded = Result<void>::Failure(ErrorCode::NotFound);
+    if (settings_.loader != nullptr && isMaterial) {
+        const bool isFunction = call.op == TextureNodeOp::MaterialFunction;
+        TextureMaterialRequest request{
+            .asset = asset, .isFunction = isFunction, .width = call.width, .height = call.height};
+        if (isFunction) {
+            const int64 output = call.values[TextureMaterialSelectPin].integer;
+            request.output = output > 0 ? static_cast<uint32>(output) : 0;
+        } else {
+            request.attribute = call.Choice<TextureMaterialAttribute>(TextureMaterialSelectPin);
+        }
+
+        loaded = settings_.loader->LoadMaterial(request, texture);
+    } else if (settings_.loader != nullptr) {
+        loaded = settings_.loader->LoadTexture(asset, texture);
+    }
+
     if (!loaded) {
-        return loaded.Error() == ErrorCode::OutOfMemory
-                   ? Result<void>::Failure(loaded.Error())
-                   : Fail(TextureGraphProblemKind::TextureNotLoaded, state.node->id);
+        if (loaded.Error() == ErrorCode::OutOfMemory) {
+            return loaded;
+        }
+
+        return Fail(!isMaterial ? TextureGraphProblemKind::TextureNotLoaded
+                    : loaded.Error() == ErrorCode::NotReady
+                        ? TextureGraphProblemKind::MaterialNotReady
+                        : TextureGraphProblemKind::MaterialNotLoaded,
+                    state.node->id);
     }
 
     call.texture = &texture;
@@ -300,6 +313,64 @@ void TextureGraphRun::ReleaseInputs(const NodeState& state) noexcept {
             }
         }
     }
+}
+
+Result<void> TextureGraphRun::RecordNode(NodeState& state, const TextureNodeCall& call) noexcept {
+    // 입력을 그대로 내는 노드는 입력을 만든 계산이 곧 결과다.
+    if (call.op == TextureNodeOp::InputImage && !call.images[0]->IsConstant()) {
+        auto source = FindSource(state, TextureInputDefaultPin);
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        state.passes[0] = nodes_[source.Value().node].passes[source.Value().output];
+        return Result<void>::Success();
+    }
+
+    if (!IsTextureAssetNode(call.op) && !TextureProgramBuilder::IsConstantResult(call)) {
+        usize sources[MaxTextureNodeInputs];
+        for (usize pin = 0; pin < MaxTextureNodeInputs; ++pin) {
+            sources[pin] = IndexNone;
+            if (call.images[pin] == nullptr || call.images[pin]->IsConstant()) {
+                continue;
+            }
+
+            auto source = FindSource(state, pin);
+            if (!source) {
+                return Result<void>::Failure(source.Error());
+            }
+
+            sources[pin] = nodes_[source.Value().node].passes[source.Value().output];
+        }
+
+        return builder_->Add(call, sources, state.passes);
+    }
+
+    // 자리만 옮기는 노드는 둘째 그림이 비어 있을 수 있다. 첫 그림이 색 하나라 그 색이 결과다.
+    if (TextureProgramBuilder::KeepsConstantImage(call.op)) {
+        return state.results[0].TrySetConstant(call.images[0]->At(0, 0));
+    }
+
+    if (auto computed = RunTextureNode(call, state.results); !computed) {
+        return computed;
+    }
+
+    for (usize at = 0; at < MaxTextureNodeOutputs; ++at) {
+        TextureImage& image = state.results[at];
+        if (image.IsEmpty() || image.IsConstant()) {
+            continue;
+        }
+
+        auto added = builder_->AddImage(Move(image));
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        state.passes[at] = added.Value();
+        image.Reset();
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> TextureGraphRun::Compute(usize index) noexcept {
@@ -328,13 +399,15 @@ Result<void> TextureGraphRun::Compute(usize index) noexcept {
     }
 
     TextureImage texture(allocator_);
-    if (call.op == TextureNodeOp::Texture) {
+    if (IsTextureAssetNode(call.op)) {
         if (auto loaded = LoadTexture(state, call, texture); !loaded) {
             return loaded;
         }
     }
 
-    if (auto computed = RunTextureNode(call, state.results); !computed) {
+    auto computed =
+        builder_ != nullptr ? RecordNode(state, call) : RunTextureNode(call, state.results);
+    if (!computed) {
         return computed;
     }
 
@@ -342,51 +415,72 @@ Result<void> TextureGraphRun::Compute(usize index) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> TextureGraphRun::Run(Guid node, usize output, TextureImage& out) noexcept {
+Result<TextureGraphRun::Source> TextureGraphRun::Prepare(Guid node, usize output,
+                                                         TextureImage& constant) noexcept {
+    using Prepared = Result<Source>;
     if (auto indexed = IndexNodes(); !indexed) {
-        return indexed;
+        return Prepared::Failure(indexed.Error());
     }
 
     Source target{FindNode(node), output};
     if (target.node == IndexNone) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+        return Prepared::Failure(ErrorCode::NotFound);
     }
 
     const NodeState& state = nodes_[target.node];
     if (state.type == nullptr) {
         // 재경유는 이은 출력을 보인다.
         if (!settings_.nodes.Registry().IsReroute(state.node->type)) {
-            return Fail(TextureGraphProblemKind::UnknownNode, node);
+            return Prepared::Failure(Fail(TextureGraphProblemKind::UnknownNode, node).Error());
         }
 
         auto source = Follow(FindFirstEdge(node));
         if (!source) {
-            return Result<void>::Failure(source.Error());
+            return Prepared::Failure(source.Error());
         }
 
         if (source.Value().node == IndexNone) {
-            return out.TrySetConstant(LinearColor::Black());
+            auto black = constant.TrySetConstant(LinearColor::Black());
+            return black ? Prepared::Success(Source{}) : Prepared::Failure(black.Error());
         }
 
         target = source.Value();
     } else if (state.type->op == TextureNodeOp::Output) {
         auto source = FindSource(state, TextureOutputImagePin);
         if (!source) {
-            return Result<void>::Failure(source.Error());
+            return Prepared::Failure(source.Error());
         }
 
         if (source.Value().node == IndexNone) {
             TextureNodeCall call;
-            return ReadPin(state, TextureOutputImagePin, call, out);
+            auto read = ReadPin(state, TextureOutputImagePin, call, constant);
+            return read ? Prepared::Success(Source{}) : Prepared::Failure(read.Error());
         }
 
         target = source.Value();
+    } else if (state.type->op == TextureNodeOp::Graph) {
+        // 펼치지 않은 것은 부를 그래프를 고르지 않은 노드다.
+        auto black = constant.TrySetConstant(LinearColor::Black());
+        return black ? Prepared::Success(Source{}) : Prepared::Failure(black.Error());
     } else if (output >= state.type->outputs.Size()) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+        return Prepared::Failure(ErrorCode::NotFound);
     }
 
     if (auto ordered = Order(target.node); !ordered) {
-        return ordered;
+        return Prepared::Failure(ordered.Error());
+    }
+
+    return Prepared::Success(target);
+}
+
+Result<void> TextureGraphRun::Run(Guid node, usize output, TextureImage& out) noexcept {
+    auto target = Prepare(node, output, out);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    if (target.Value().node == IndexNone) {
+        return Result<void>::Success();
     }
 
     for (const usize index : order_) {
@@ -395,7 +489,45 @@ Result<void> TextureGraphRun::Run(Guid node, usize output, TextureImage& out) no
         }
     }
 
-    out = Move(nodes_[target.node].results[target.output]);
+    out = Move(nodes_[target.Value().node].results[target.Value().output]);
+    return Result<void>::Success();
+}
+
+Result<void> TextureGraphRun::Record(Guid node, usize output, TextureGraphProgram& out) noexcept {
+    out.width = settings_.width;
+    out.height = settings_.height;
+    TextureImage constant(allocator_);
+    auto target = Prepare(node, output, constant);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    if (target.Value().node == IndexNone) {
+        out.color = constant.At(0, 0);
+        return Result<void>::Success();
+    }
+
+    TextureProgramBuilder builder(out);
+    builder_ = &builder;
+    Result<void> computed = Result<void>::Success();
+    for (usize at = 0; at < order_.Size() && computed; ++at) {
+        computed = Compute(order_[at]);
+    }
+
+    builder_ = nullptr;
+    if (!computed) {
+        return computed;
+    }
+
+    const NodeState& state = nodes_[target.Value().node];
+    const usize pass = state.passes[target.Value().output];
+    if (pass != IndexNone) {
+        return builder.Finish(pass);
+    }
+
+    out.color = state.results[target.Value().output].At(0, 0);
+    out.passes.Clear();
+    out.images.Clear();
     return Result<void>::Success();
 }
 
@@ -410,15 +542,15 @@ Result<uint64> TextureGraphRun::SignNode(const NodeState& state) noexcept {
 
         // 이은 입력과 저장 값과 기본값이 서로 섞이지 않게 앞에 표시를 둔다.
         if (source.Value().node != IndexNone) {
-            signature = MixSignature(signature, source.Value().output + 1);
-            signature = MixSignature(signature, nodes_[source.Value().node].signature);
+            signature = MixTextureSignature(signature, source.Value().output + 1);
+            signature = MixTextureSignature(signature, nodes_[source.Value().node].signature);
             continue;
         }
 
-        signature = MixSignature(signature, 0);
+        signature = MixTextureSignature(signature, 0);
         const Name key = settings_.nodes.Catalog().InputKey(state.node->type, pin);
         const nodegraph::PinValueEntry* stored = nodegraph::FindInputDefault(*state.node, key);
-        signature = MixSignature(
+        signature = MixTextureSignature(
             signature, stored != nullptr ? HashBytes(stored->value.bytes.View()) : uint64{0});
     }
 
@@ -466,7 +598,7 @@ Result<void> TextureGraphRun::Sign(Guid node, uint64& out) noexcept {
         nodes_[index].signature = signature.Value();
     }
 
-    out = MixSignature(nodes_[target.node].signature, target.output);
+    out = MixTextureSignature(nodes_[target.node].signature, target.output);
     return Result<void>::Success();
 }
 

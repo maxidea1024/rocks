@@ -108,7 +108,6 @@ TEST(TextureGraphEvaluator_ReportsTheNodeOfAProblem) {
     const TextureEvaluation wide(document, blur, EvaluationSize, EvaluationSize);
     CHECK(!wide.IsOk() && wide.problem.kind == TextureGraphProblemKind::NeedsSingleValue &&
           wide.problem.node == blur);
-    CHECK(!TextureGraphProblemMessage(wide.problem.kind).IsEmpty());
     const TextureEvaluation nothing(document, Guid{1, 2}, EvaluationSize, EvaluationSize);
     CHECK(!nothing.IsOk() && nothing.result.Error() == ErrorCode::NotFound);
 }
@@ -142,6 +141,22 @@ TEST(TextureGraphEvaluator_CollapsedNodeThatFeedsItselfIsACycle) {
         const TextureEvaluation loop(document, shown, EvaluationSize, EvaluationSize);
         CHECK(!loop.IsOk() && loop.problem.kind == TextureGraphProblemKind::Cycle);
         CHECK(computes || loop.problem.node == collapsed);
+    }
+}
+
+// 까닭마다 번역할 문구가 따로 있다. 까닭이 없으면 번역하지 않는 글이다.
+TEST(TextureGraphProblem_EveryKindHasItsOwnText) {
+    CHECK(TextureGraphProblemText(TextureGraphProblemKind::None).IsInvariant());
+    constexpr uint8 Last = static_cast<uint8>(TextureGraphProblemKind::DuplicateOutputName);
+    for (uint8 kind = 1; kind <= Last; ++kind) {
+        const TextLiteral text =
+            TextureGraphProblemText(static_cast<TextureGraphProblemKind>(kind));
+        CHECK(!text.IsInvariant() && !text.Source().IsEmpty());
+        for (uint8 other = 1; other < kind; ++other) {
+            const TextLiteral before =
+                TextureGraphProblemText(static_cast<TextureGraphProblemKind>(other));
+            CHECK(before.Key() != text.Key() && before.Source() != text.Source());
+        }
     }
 }
 

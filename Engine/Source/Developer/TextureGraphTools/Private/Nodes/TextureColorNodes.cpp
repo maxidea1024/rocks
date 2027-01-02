@@ -137,6 +137,10 @@ float BlendChannel(TextureBlendMode mode, float base, float top) noexcept {
         return math::Max(base, top);
     case TextureBlendMode::Difference:
         return math::Abs(base - top);
+    case TextureBlendMode::Divide:
+        return top != 0.0f ? base / top : 0.0f;
+    case TextureBlendMode::Step:
+        return base >= top ? 1.0f : 0.0f;
     default:
         return top;
     }

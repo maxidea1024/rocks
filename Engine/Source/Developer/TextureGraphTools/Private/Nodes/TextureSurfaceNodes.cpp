@@ -1,4 +1,5 @@
 #include "TextureNodeKernels.h"
+#include "TextureNodeSettings.h"
 #include "TexturePixels.h"
 
 #include <Base/NumericLimits.h>
@@ -228,7 +229,7 @@ Result<void> RunTextureDistanceNode(const TextureNodeCall& call, TextureImage& o
         return transformed;
     }
 
-    const float reach = math::Max(call.Float(2) * static_cast<float>(call.width), 1.0f);
+    const float reach = DistanceReachOf(call);
     return ShadeTexture(call, out, [&](uint32 x, uint32 y) noexcept {
         const float distance = squared[static_cast<usize>(y) * call.width + x];
         // 흰 곳이 없는 마스크는 모두 검정이다.

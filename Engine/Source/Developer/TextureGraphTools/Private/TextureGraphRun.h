@@ -2,6 +2,7 @@
 
 #include "Nodes/TextureNodeCall.h"
 #include "Nodes/TextureRowRunner.h"
+#include "TextureProgramBuilder.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -20,6 +21,14 @@
 // 2. Compute: 순서대로 계산하고, 마지막으로 쓴 그림을 놓는다.
 namespace rocks::texturegraph {
 
+// 지문에 값 하나를 섞는다(FNV-1a의 64비트 단위다).
+constexpr uint64 MixTextureSignature(uint64 signature, uint64 value) noexcept {
+    constexpr uint64 Prime = 0x100000001B3ull;
+    constexpr uint32 Fold = 32;
+    const uint64 mixed = (signature ^ value) * Prime;
+    return mixed ^ (mixed >> Fold);
+}
+
 class TextureGraphRun {
 public:
     struct Settings {
@@ -36,6 +45,9 @@ public:
 
     // node의 output번째 출력을 out에 옮긴다. 오류는 TextureGraphEvaluator::Evaluate와 같다.
     Result<void> Run(Guid node, usize output, TextureImage& out) noexcept;
+    // Run과 같지만 그림을 계산하지 않고 셰이더의 계산을 out에 쓴다. 색 하나인 그림만 CPU로 정한다.
+    // out은 비어 있어야 한다.
+    Result<void> Record(Guid node, usize output, TextureGraphProgram& out) noexcept;
     // node의 결과를 정하는 것(종류, 값, 연결)의 지문을 out에 쓴다. 오류는 Run의 순서 찾기와 같다.
     Result<void> Sign(Guid node, uint64& out) noexcept;
 
@@ -67,7 +79,10 @@ private:
         uint32 readers = 0;
         // Sign이 쓰는 지문이다.
         uint64 signature = 0;
+        // Record에서 셰이더가 만드는 결과는 비어 있다.
         TextureImage results[MaxTextureNodeOutputs];
+        // Record에서 결과를 만드는 계산의 색인이다. 색 하나인 결과는 IndexNone이다.
+        usize passes[MaxTextureNodeOutputs] = {IndexNone, IndexNone, IndexNone, IndexNone};
     };
 
     Result<void> Fail(TextureGraphProblemKind kind, Guid node) noexcept;
@@ -83,7 +98,12 @@ private:
     Result<bool> OpenInputs(const NodeState& state, Array<usize>& stack) noexcept;
     // 입력 노드의 지문이 정해진 state의 지문이다.
     Result<uint64> SignNode(const NodeState& state) noexcept;
+    // node의 output을 만드는 노드의 출력을 찾아 순서까지 정한다. 이은 것이 없으면 node가
+    // IndexNone이고 그림은 constant의 색 하나다.
+    Result<Source> Prepare(Guid node, usize output, TextureImage& constant) noexcept;
     Result<void> Compute(usize index) noexcept;
+    // call을 계산하는 대신 builder_에 더한다.
+    Result<void> RecordNode(NodeState& state, const TextureNodeCall& call) noexcept;
     Result<void> ReadPin(const NodeState& state, usize pin, TextureNodeCall& call,
                          TextureImage& constant) noexcept;
     Result<void> ReadConnectedPin(const NodeState& state, usize pin, Source source,
@@ -98,6 +118,8 @@ private:
     Array<NodeState> nodes_;
     // 계산할 노드의 색인이다. 입력이 먼저다.
     Array<usize> order_;
+    // Record에서만 있다.
+    TextureProgramBuilder* builder_ = nullptr;
 };
 
 } // namespace rocks::texturegraph

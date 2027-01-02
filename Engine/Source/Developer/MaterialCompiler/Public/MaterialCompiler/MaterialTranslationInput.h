@@ -4,6 +4,7 @@
 #include <MaterialCompiler/MaterialPreviewRoot.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialCompiler/MaterialCollectionLayout.h>
 #include <MaterialCompiler/MaterialLayerOverride.h>
@@ -70,6 +71,12 @@ struct MaterialTranslationInput {
     // previewNode의 값을 잇는 자리다. Color가 아니면 값의 종류가 맞아야 한다. 종류는 Color로 번역한
     // 결과의 MaterialTranslation::previewRoot로 안다.
     MaterialPreviewRoot previewRoot = MaterialPreviewRoot::Color;
+    // 출력 노드의 핀 이름이다("BaseColor"). previewNode가 출력 노드일 때만 쓰고, 그 핀에 이은 값을
+    // 보인다(텍스처로 굽기 — Docs/Design/TextureGraph.ko.md 5.8절). 잇지 않은 핀이면 번역은
+    // InvalidArgument다.
+    StringView previewPin{};
+    // 보이는 값이 속성 집합일 때 색으로 바꿀 속성의 이름이다. 비었으면 Base Color다.
+    StringView previewAttribute{};
     // 머티리얼이 참조하는 sparse volume texture 에셋 사실이다(6.14절 6항 — 없는 asset 참조는
     // "Requires valid SparseVolumeTexture" 오류다).
     Span<const MaterialSparseVolumeTextureFacts> sparseVolumeTextures{};

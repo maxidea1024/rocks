@@ -56,6 +56,10 @@ struct MaterialNodePreviewInputs {
     StringView formatId;
     material::MaterialTranslationTarget target{};
     const material::MaterialAttributeTable* attributes = nullptr;
+    // 번역할 노드가 결과 노드면 그 핀에 이은 값을 그린다(MaterialAttributeSource::pin).
+    StringView outputPin{};
+    // 그 값이 속성 집합일 때 그릴 속성이다. 비었으면 Base Color다.
+    StringView attribute{};
 };
 
 struct MaterialNodePreview {

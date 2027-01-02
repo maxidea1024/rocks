@@ -15,6 +15,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <EditorMaterial/EditorMaterialModuleApi.h>
+#include <EditorMaterial/MaterialBakery.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <EditorMaterial/MaterialFavoriteSettings.generated.h>
 #include <EditorMaterial/MaterialPlatformStatsSettings.generated.h>
@@ -129,6 +130,10 @@ public:
 
     MaterialParameterEditor& ParameterEditor() noexcept override {
         return parameters_;
+    }
+
+    Result<SharedPtr<MaterialBakery>> MakeBakery(const AssetEditorArgs& args) noexcept override {
+        return registration_.MakeBakery(args);
     }
 
 private:

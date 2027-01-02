@@ -14,9 +14,11 @@ public sealed class TextureGraphTools : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // TextureGraph: the pin value record. NodeGraph: documents, schema, registry and flattening. Texture: the source format and settings of
-    // the written textures.
-    protected override string[] PublicDependencies => ["TextureGraph", "NodeGraph", "Texture"];
+    // the written textures. Localization: the text of the problems.
+    protected override string[] PublicDependencies => ["TextureGraph", "NodeGraph", "Texture", "Localization"];
 
-    // Task: rows of an image run in parallel on the worker scheduler. ObjectRuntime: the Texture2D type id of the texture pins.
-    protected override string[] PrivateDependencies => ["ObjectRuntime", "Task"];
+    // Task: rows of an image run in parallel on the worker scheduler. ContentHashing: the node ids of a
+    // graph that another graph runs. ObjectRuntime: the Texture2D type id of the texture pins.
+    // Material: the type ids of the material pins.
+    protected override string[] PrivateDependencies => ["ContentHashing", "Material", "ObjectRuntime", "Task"];
 }

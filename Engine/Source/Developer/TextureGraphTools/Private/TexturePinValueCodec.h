@@ -4,7 +4,10 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphPinValue.h>
+#include <NodeGraph/NodePropertyReader.h>
+#include <TextureGraphTools/TextureGraphCatalog.h>
 #include <TextureGraphTools/TextureNodePin.h>
 #include <TextureGraphTools/TexturePinType.h>
 
@@ -22,6 +25,17 @@ nodegraph::GraphPinValue DefaultTexturePinValue(const TextureNodePin& pin) noexc
 // CorruptData, 할당 실패.
 Result<void> ReadTexturePinValue(Allocator& allocator, TexturePinType type,
                                  Span<const uint8> record, nodegraph::GraphPinValue& out) noexcept;
+
+// ReadTexturePinValue와 같고, 이미 연 TexturePinValue를 읽는다.
+Result<void> ReadTexturePinFields(nodegraph::NodePropertyReader& reader, TexturePinType type,
+                                  nodegraph::GraphPinValue& out) noexcept;
+
+// node의 pin번째 입력 핀 값이다. 저장 값이 없으면 표의 값이다. text는 node의 저장 값이나 표를
+// 가리킨다. 오류는 ReadTexturePinValue와 같다.
+Result<nodegraph::GraphPinValue> ReadTextureNodePin(Allocator& allocator,
+                                                    const TextureGraphCatalog& catalog,
+                                                    const nodegraph::GraphNode& node,
+                                                    usize pin) noexcept;
 
 // value를 type의 Record로 out 끝에 쓴다. 같은 값은 같은 byte다. 오류: Record 쓰기, 할당 실패.
 Result<void> WriteTexturePinValue(Allocator& allocator, TexturePinType type,

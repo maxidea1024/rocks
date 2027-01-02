@@ -30,17 +30,41 @@ LinearColor AverageOf(const TextureImage& source, SourceRange columns, SourceRan
     return sum / static_cast<float>(count);
 }
 
+// 그림을 그대로 옮긴다.
+Result<void> CopyTextureImage(const TextureImage& from, TextureImage& out) noexcept {
+    if (auto sized = out.TryAllocate(from.Width(), from.Height()); !sized) {
+        return sized;
+    }
+
+    for (uint32 y = 0; y < from.Height(); ++y) {
+        for (uint32 x = 0; x < from.Width(); ++x) {
+            out.At(x, y) = from.At(x, y);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> RunTextureInputNode(const TextureNodeCall& call, TextureImage& out) noexcept {
-    if (call.op == TextureNodeOp::Float) {
+    if (call.op == TextureNodeOp::Float || call.op == TextureNodeOp::InputFloat) {
         const float value = call.Float(0);
         // 알파는 색이 아니라 불투명도라 1로 둔다.
         return out.TrySetConstant(GrayColor(value));
     }
 
-    if (call.op == TextureNodeOp::Color) {
+    if (call.op == TextureNodeOp::Color || call.op == TextureNodeOp::InputColor) {
         return out.TrySetConstant(call.Color(0));
+    }
+
+    if (call.op == TextureNodeOp::InputImage) {
+        return CopyTextureImage(*call.images[0], out);
+    }
+
+    if (call.op == TextureNodeOp::Vector) {
+        return out.TrySetConstant(
+            LinearColor(call.Float(0), call.Float(1), call.Float(2), call.Float(3)));
     }
 
     if (call.texture == nullptr || call.texture->IsEmpty()) {

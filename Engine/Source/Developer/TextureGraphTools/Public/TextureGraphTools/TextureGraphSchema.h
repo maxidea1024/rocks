@@ -49,7 +49,16 @@ public:
                                 nodegraph::GraphPinValueReject& reject) const noexcept override;
     StringView PinValueRejectMessage(uint32 reasonCode) const noexcept override;
 
+    Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
+                                        const nodegraph::NodeTypeDescriptor& type,
+                                        nodegraph::GraphIdSource* ids, Allocator& allocator,
+                                        Array<uint8>& out) const noexcept override;
+
 private:
+    // 다른 그래프를 부르는 노드의 핀 값이다. 그 그래프의 기본값을 보인다.
+    Result<void> DescribeCallPin(const nodegraph::GraphPinValueQuery& query,
+                                 nodegraph::GraphPinValueInfo& out) const noexcept;
+
     const TextureGraphCatalog& catalog_;
     Allocator& scratch_;
 };

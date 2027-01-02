@@ -38,13 +38,16 @@ struct PreviewRun {
     }
 
     PreviewRun(GraphFixture& fixture, Guid node, const MaterialSourceProvider* sources,
-               const MaterialTraitsDesc& traits, MaterialPreviewRoot root) noexcept
+               const MaterialTraitsDesc& traits, MaterialPreviewRoot root, StringView pin = {},
+               StringView attribute = {}) noexcept
         : out(fixture.env.allocator) {
         MaterialTranslationInput input{fixture.document, fixture.env.catalog, fixture.env.names,
                                        traits,           TestAssetId,         {}};
         input.sources = sources;
         input.previewNode = node;
         input.previewRoot = root;
+        input.previewPin = pin;
+        input.previewAttribute = attribute;
         done = fixture.ready ? TranslateMaterial(fixture.env.allocator, input, out)
                              : Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -490,6 +493,28 @@ TEST(MaterialNodePreview_Rejects) {
     const PreviewRun lost(fixture, unknown);
     CHECK(lost.done && !lost.out.succeeded);
     CHECK(HasOnlyErrorAt(lost.out, MaterialDiagnosticCode::MissingInput, unknown));
+}
+
+// 출력 노드의 핀을 고르면 그 핀에 이은 값이 보인다. 속성 집합이면 고른 속성 하나다. 잇지 않은 핀은
+// InvalidArgument다.
+TEST(MaterialNodePreview_ShowsOutputPins) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+    const auto run = [&](StringView pin, StringView attribute) noexcept {
+        return PreviewRun(fixture, OutputNodeId, nullptr, traits, MaterialPreviewRoot::Color, pin,
+                          attribute);
+    };
+    fixture.Connect(AddConstant(fixture, 0.25f), "Result", OutputNodeId, "Roughness");
+    const Guid make = fixture.Add("Material.MakeAttributes");
+    fixture.Connect(PreviewConstant3(fixture, 0.1f, 0.2f, 0.3f), "Result", make, "BaseColor");
+    fixture.Connect(AddConstant(fixture, 0.75f), "Result", make, "Metallic");
+    fixture.Connect(make, "Result", OutputNodeId, "Attributes");
+    CHECK(run("Roughness", {}).Is(0.25f, 0.25f, 0.25f, 1));
+    CHECK(run("Attributes", {}).Is(0.1f, 0.2f, 0.3f, 3));
+    CHECK(run("Attributes", "Metallic").Is(0.75f, 0.75f, 0.75f, 1));
+    CHECK(run("Metallic", {}).done.Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace material_node_preview_tests_file

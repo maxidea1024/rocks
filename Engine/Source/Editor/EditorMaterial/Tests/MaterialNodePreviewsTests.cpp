@@ -6,6 +6,7 @@
 #include "../Private/NodePreviews/MaterialNodeTextures.h"
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "MaterialNodeAssetsTestBench.h"
+#include "MaterialNodeDrawingTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Material/Material.generated.h>
@@ -24,6 +25,7 @@
 namespace material_node_previews_tests_file {
 
 using namespace material_node_assets_test;
+using namespace material_node_drawing_test;
 using editor::MaterialNodeChanges;
 using editor::MaterialNodePicture;
 using editor::MaterialNodePreviewBundles;
@@ -37,7 +39,6 @@ using editor::MaterialNodeTextureState;
 namespace {
 
 constexpr uint64 PicturedMaterialId = 4330;
-constexpr StringView PictureFormat = "D3D12_SM6";
 constexpr Guid PictureOutput{0x4e50, 1};
 constexpr Guid PictureConstant{0x4e50, 2};
 constexpr Guid PictureSum{0x4e50, 3};
@@ -65,71 +66,6 @@ private:
     Allocator& inner_;
 };
 constexpr Guid PictureOther{0x4e50, 6};
-
-// 텍스처를 시험이 정한 때에 준비하는 대역이다.
-struct FakeNodeTextures final : MaterialNodeTextureAccess {
-    explicit FakeNodeTextures(ui::UiRenderer& used) noexcept : renderer(used) {
-    }
-
-    Result<void> Acquire(AssetId) noexcept override {
-        ++held;
-        return Result<void>::Success();
-    }
-
-    void Release(AssetId) noexcept override {
-        --held;
-    }
-
-    MaterialNodeTextureReading Read(AssetId) const noexcept override {
-        return reading;
-    }
-
-    Result<ui::UiTextureId> Share(AssetId) noexcept override {
-        if (refusesShare) {
-            return Result<ui::UiTextureId>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        const uint8 pixel[] = {255, 255, 255, 255};
-        auto made = renderer.CreateTexture({.width = 1, .height = 1}, pixel);
-        shared += made ? 1 : 0;
-        return made;
-    }
-
-    void Unshare(ui::UiTextureId texture) noexcept override {
-        renderer.ReleaseTexture(texture);
-        --shared;
-    }
-
-    // 새 판이 준비됐다.
-    void Finish(uint32 version) noexcept {
-        reading.state = MaterialNodeTextureState::Ready;
-        reading.handle.slot.index = version;
-        reading.handle.slot.generation = 1;
-    }
-
-    ui::UiRenderer& renderer;
-    MaterialNodeTextureReading reading{};
-    int32 held = 0;
-    int32 shared = 0;
-    bool refusesShare = false;
-};
-
-// 표에 오른 묶음을 모두 컴파일한 것으로 한다. failing 형식 묶음은 실패다.
-bool FinishShaders(Allocator& allocator, shader::DevelopmentMaterialBundleTable& table,
-                   uint64 failing = 0) noexcept {
-    auto results = SharedPtr<shader::DevelopmentMaterialResults>::TryMake(allocator, allocator);
-    if (!results) {
-        return false;
-    }
-
-    if (failing != 0 && !results.Value()->AddFailure(PictureFormat, failing,
-                                                     shader::ShaderBundleDropReason::JobFailed,
-                                                     Array<shader::ShaderDiagnostic>(allocator))) {
-        return false;
-    }
-
-    return table.PublishResults(results.Value(), table.Generation()).IsOk();
-}
 
 MaterialNodePreviewBundles::Bundle MakeBundle(Allocator& allocator, uint8 set) noexcept {
     shader::MaterialShaderBundle bundle;

@@ -17,9 +17,17 @@ enum class TexturePinType : uint8 {
     Enum,
     Text,
     // Texture2D 에셋이다.
-    Texture
+    Texture,
+    // Output Settings 노드가 Output 노드에 주는 설정이다. 값 칸이 없고 잇기만 한다.
+    Settings,
+    // TextureGraph 에셋이다.
+    Graph,
+    // Material이나 MaterialInstance 에셋이다.
+    Material,
+    // MaterialFunction 에셋이다.
+    MaterialFunction
 };
 
-inline constexpr uint32 TexturePinTypeCount = 8;
+inline constexpr uint32 TexturePinTypeCount = 12;
 
 } // namespace rocks::texturegraph

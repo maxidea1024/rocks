@@ -140,7 +140,7 @@ public:
     virtual WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept;
 
     // RequestMaterialValues가 받는 가장 큰 한 변이다.
-    static constexpr uint32 MaxMaterialValueSize = 256;
+    static constexpr uint32 MaxMaterialValueSize = 4096;
 
     // 장치를 잃었는지다(어느 스레드에서나 부른다). 잃은 뒤에는 캐시에 남은 텍스처도 표시를 멈춘다.
     // 헤드리스 렌더러는 거짓이다.

@@ -28,6 +28,7 @@ Result<void> RunTextureCurvatureNode(const TextureNodeCall& call, TextureImage& 
 Result<void> RunTextureDistanceNode(const TextureNodeCall& call, TextureImage& out) noexcept;
 Result<void> RunTextureDistortNode(const TextureNodeCall& call, TextureImage& out) noexcept;
 Result<void> RunTextureColorNode(const TextureNodeCall& call, TextureNodeResults results) noexcept;
+Result<void> RunTextureMathNode(const TextureNodeCall& call, TextureImage& out) noexcept;
 Result<void> RunTextureBlendNode(const TextureNodeCall& call, TextureImage& out) noexcept;
 Result<void> RunTextureBlurNode(const TextureNodeCall& call, TextureImage& out) noexcept;
 Result<void> RunTextureWarpNode(const TextureNodeCall& call, TextureImage& out) noexcept;
