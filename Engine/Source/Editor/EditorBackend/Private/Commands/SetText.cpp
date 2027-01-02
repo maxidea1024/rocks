@@ -264,7 +264,8 @@ CommandResult EditCommands::SetText(const CommandHeader& header, Span<const Obje
     TransactionHistory& history = document->History();
     ObjectRegistry& registry = history.Registry();
     const ObjectAccessContext& access = history.Access();
-    if (!CheckTargets(*document, registry, access, targets, result)) {
+    if (!CheckValueTargets(*document, registry, access, targets, path, ToEditOrigin(header.origin),
+                           result)) {
         return result;
     }
 

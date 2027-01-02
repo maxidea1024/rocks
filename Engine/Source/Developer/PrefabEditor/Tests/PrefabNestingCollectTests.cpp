@@ -721,6 +721,59 @@ TEST(PrefabExplicitOverrides_AddressValidation) {
     CHECK(explicitOverrides.Units(deepest) != nullptr);
 }
 
+// 노드의 표지를 복사하고, 편집 앞뒤의 차이를 구해 뺐다가 다시 더한다. 차이에 없는 표지는 그대로다.
+TEST(PrefabExplicitOverrides_ChangesNodeByDifference) {
+    CollectScene scene(310);
+    REQUIRE(scene.ready);
+    auto lease = scene.types.Acquire(GeneratedType<world_fixture::PrefabOverrideActor>::Id());
+    REQUIRE(lease);
+    const PathStep valueSteps[] = {{FieldOf<world_fixture::PrefabOverrideActor>("value")}};
+    const PathStep limitSteps[] = {{FieldOf<world_fixture::PrefabOverrideActor>("limit")}};
+    const Guid scores = FieldOf<world_fixture::PrefabOverrideActor>("scores");
+    const Array<uint8> firstWire = U32Key(scene.allocator, 3);
+    const Array<uint8> secondWire = U32Key(scene.allocator, 5);
+    const PathKey first{ValueKind::UInt32, firstWire.View()};
+    const PathKey second{ValueKind::UInt32, secondWire.View()};
+    const PrefabNodeRef node(Guid{0x41445256, 1});
+    PrefabExplicitOverrides marks(scene.allocator);
+    REQUIRE(marks.Add(node, lease.Value(), valueSteps));
+    REQUIRE(marks.AddKey(node, lease.Value(), scores, first));
+
+    PrefabExplicitNode before(scene.allocator);
+    REQUIRE(marks.CopyNode(node, before));
+    REQUIRE(marks.Remove(node, lease.Value(), valueSteps));
+    REQUIRE(marks.Add(node, lease.Value(), limitSteps));
+    REQUIRE(marks.AddKey(node, lease.Value(), scores, second));
+    PrefabExplicitNode after(scene.allocator);
+    REQUIRE(marks.CopyNode(node, after));
+    PrefabExplicitChange change(scene.allocator);
+    REQUIRE(DiffPrefabExplicitNodes(before, after, change));
+    CHECK(change.added.units.Count() == 1 && change.added.keys.Size() == 1);
+    CHECK(change.removed.units.Count() == 1 && change.removed.keys.IsEmpty());
+
+    REQUIRE(marks.ChangeNode(node, change.removed, change.added));
+    const OverrideSet* units = marks.Units(node);
+    REQUIRE(units != nullptr);
+    CHECK(units->Count() == 1 && units->Contains(Span<const PathStep>(valueSteps)));
+    REQUIRE(marks.Keys(node).Size() == 1);
+    CHECK(marks.Keys(node)[0].key[0] == firstWire[0]);
+    REQUIRE(marks.ChangeNode(node, change.added, change.removed));
+    CHECK(marks.Keys(node).Size() == 2);
+    CHECK(marks.Units(node)->Contains(Span<const PathStep>(limitSteps)));
+
+    // 같은 것을 다시 빼거나 더해도 그대로다.
+    REQUIRE(marks.ChangeNode(node, change.added, change.removed));
+    CHECK(marks.Units(node)->Count() == 1 && marks.Keys(node).Size() == 2);
+    const PrefabExplicitNode nothing(scene.allocator);
+    REQUIRE(marks.ChangeNode(node, nothing, after));
+    CHECK(marks.IsEmpty());
+    CHECK(marks.ChangeNode(PrefabNodeRef(Guid{}), after, nothing).Error() ==
+          ErrorCode::InvalidArgument);
+    PrefabExplicitNode none(scene.allocator);
+    REQUIRE(marks.CopyNode(node, none));
+    CHECK(none.IsEmpty());
+}
+
 // 명시 표지 별칭 옮기기(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절): 옛 주소 표지가 별칭
 // 대상의 정규 주소로 옮겨지고, 대상에 이미 표지가 있으면 단위·key가 합쳐진다(같은 key는 하나).
 // 별칭이 없는 표지와 별칭 없는 원형은 그대로다.

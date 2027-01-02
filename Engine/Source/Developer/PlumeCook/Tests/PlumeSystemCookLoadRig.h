@@ -559,7 +559,7 @@ struct CookLoadRig {
     CookLoadRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
           files(allocator), paths(allocator), io(allocator), worker(allocator),
-          extraLows(allocator), extraFiles(allocator), preparer(allocator) {
+          extraLows(allocator), extraFiles(allocator), preparer(allocator), heldAssets(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
@@ -586,6 +586,7 @@ struct CookLoadRig {
             world.Reset();
         }
 
+        heldAssets.Clear();
         if (manager) {
             CHECK(manager->Shutdown());
         }
@@ -875,6 +876,15 @@ struct CookLoadRig {
     }
 
     // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
+    // 자산 하나를 실어 시험이 끝날 때까지 쥔다(게임 코드가 자산 참조를 쥐는 것과 같다 — 컬렉션
+    // subsystem은 실린 자산만 쓴다, 12.12.4절).
+    bool Hold(AssetId asset) noexcept {
+        AssetRequest request;
+        request.id = asset;
+        auto lease = manager->LoadBlocking(request, "PlumeCook.Hold");
+        return lease && heldAssets.TryPushBack(Move(lease.Value())).IsOk();
+    }
+
     bool Settle() noexcept {
         constexpr uint32 SettleRounds = 1000;
         for (uint32 round = 0; round < SettleRounds; ++round) {
@@ -1042,6 +1052,8 @@ struct CookLoadRig {
     // StartAssets 전에 고른다: Resave로 패키지를 다시 저장하는가다(준비자가 있는 관리자).
     bool refreshable = false;
     asset_test::SavedEntriesPreparer preparer;
+    // Hold가 쥔 자산이다(World를 끝낸 뒤·관리자 Shutdown 전에 놓는다).
+    Array<AssetLease> heldAssets;
 };
 
 // 슬롯 0 이미터 입자 중 float 속성 name이 value인 수다.

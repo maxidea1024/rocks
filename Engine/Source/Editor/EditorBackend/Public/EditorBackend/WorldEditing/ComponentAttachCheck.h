@@ -38,7 +38,7 @@ enum class ComponentAttachAction : uint8 {
     StaticOnMovable,
     // Stationary를 Movable 아래에 놓았다.
     StationaryOnMovable,
-    // 레벨에 놓은 prefab 인스턴스의 컴포넌트다(IsPlacedPrefabObject).
+    // 레벨에 놓았는데 고쳐 저장할 수 없는 prefab 인스턴스의 컴포넌트다.
     PlacedPrefab
 };
 

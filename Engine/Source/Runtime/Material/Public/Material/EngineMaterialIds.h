@@ -24,4 +24,9 @@ inline constexpr AssetId EngineDefaultSurfaceMaterialId{
 inline constexpr AssetId EngineVertexColorMaterialId{
     Guid{0xb954623906024339ull, 0x843c30b748eb1464ull}};
 
+// 머티리얼을 정하지 않은 월드 글자(TextRenderComponent)의 머티리얼이다
+// (`/Engine/Materials/M_TextOpaque`, 원본 Engine/SourceArt/Materials/M_TextOpaque.rmaterial —
+// Docs/Design/Font 18.8절). 이것도 필수 항목이고, 다시 임포트할 때 이 id를 준다.
+inline constexpr AssetId EngineTextMaterialId{Guid{0x4f0c7a5293de4b1bull, 0x8e642d9a51c6f037ull}};
+
 } // namespace rocks

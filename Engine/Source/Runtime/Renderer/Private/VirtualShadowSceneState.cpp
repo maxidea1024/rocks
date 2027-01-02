@@ -546,6 +546,12 @@ VirtualShadowSceneState::ReadTerrain(const VirtualShadowStateInputs& inputs,
         uint64 revision = 0;
         const bool draws = ChooseTerrainShadowItem(table, *inputs.materials, row,
                                                    static_cast<float>(lod), item, &revision);
+        // 모양이 그대로라고 정한 지형은 값이 바뀌어도 페이지를 남긴다(메시와 같다 —
+        // Renderer 58.6절).
+        if (draws && desc.shadowCacheBehavior == RenderShadowCacheBehavior::Auto) {
+            revision = TerrainShadowMaterialRevision(table, item, revision);
+        }
+
         now.materials = Mix(now.materials, draws ? revision + 1 : 0u);
     }
 

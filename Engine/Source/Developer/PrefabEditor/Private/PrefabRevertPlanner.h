@@ -98,6 +98,19 @@ public:
     Result<void> PlanUnit(usize node, Span<const Guid> chain, Span<const PathKey> keys,
                           PrefabRevertRejection& rejection) noexcept;
 
+    // 세운 계획을 모두 버린다.
+    void ClearPlans() noexcept;
+
+    // 계획을 쓰면 값이 바뀌는지다. 저장 형식으로 견줘야 하는 연산(컨테이너 통째 값, key)이 있으면
+    // comparable을 거짓으로 둔다. 그때 결과는 뜻이 없다.
+    bool WouldChange(bool& comparable) const noexcept;
+
+    // 노드 node의 단위 unit 원형 값을 이 인스턴스의 값으로 바꿔 payload에 쓴다(SoftEntityId는
+    // 파생 ID다. 참조는 원형 노드 번호 그대로다). 단위가 없으면 found가 거짓이다. 오류:
+    // ArchetypeUnit의 오류, 손상된 값 CorruptData, 할당 실패.
+    Result<void> InstanceUnit(usize node, Span<const Guid> unit, uint32& wire,
+                              Array<uint8>& payload, bool& found) noexcept;
+
     usize PlanCount() const noexcept {
         return plans_.Size();
     }

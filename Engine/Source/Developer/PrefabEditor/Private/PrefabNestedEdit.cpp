@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -747,6 +748,13 @@ Result<PrefabInstanceId> RemoveNestedLayer(const PrefabNestedEditTarget& target,
     placement.instanceGuid = record.instanceGuid;
     placement.baseRevision = record.resolvedRevision;
     placement.transform = prepared.current.placement.transform;
+#if ROCKS_WITH_EDITOR_DATA
+    placement.folderId = record.folderId;
+    if (auto named = placement.label.TryAssign(record.label.View()); !named) {
+        return PrefabEditFail(failure, named.Error(), asset);
+    }
+#endif
+
     if (!placement.entityFrame.TryAppend(record.entityFrame.View())) {
         return PrefabEditFail(failure, ErrorCode::OutOfMemory, asset);
     }

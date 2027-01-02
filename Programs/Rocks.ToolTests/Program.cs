@@ -288,6 +288,12 @@ internal static class Program
             return limited.Value;
         }
 
+        int? faked = await NativeTestRunnerTests.TryRunChildAsync(args);
+        if (faked.HasValue)
+        {
+            return faked.Value;
+        }
+
         if (args.SequenceEqual(new[] { "--hang" }))
         {
             Console.WriteLine("ready");

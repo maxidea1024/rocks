@@ -160,10 +160,7 @@ NavigationWorldSubsystem::ListStreamedDirtyTiles(usize agent,
         usize kept = first;
         for (usize i = first; i < coords.Size(); ++i) {
             const uint64 key = navigation::TileKeyOf(coords[i]);
-            // 내려간 셀의 바닥 때문에 목록의 tile을 다시 지으면 구멍만 난다(규칙 6).
-            if (streamed.changed.Contains(key) &&
-                (area.frozen != navigation::NavDirtyFrozen::Removed ||
-                 !streamed.coords.Contains(key))) {
+            if (streamed.changed.Contains(key)) {
                 coords[kept++] = coords[i];
             }
         }
@@ -211,19 +208,6 @@ Result<void> NavigationWorldSubsystem::AppendAreaTiles(const NavMesh& navMesh,
 
     // 쓸 수 없는 영역은 닿는 좌표가 없는 것과 같다.
     return Result<void>::Success();
-}
-
-void NavigationWorldSubsystem::PushFrozenDirty(const Box<double>& bounds,
-                                               const navigation::NavNoticeOrigin& origin,
-                                               navigation::NavDirtyFrozen frozen) noexcept {
-    navigation::NavDirtyArea area;
-    area.bounds = bounds;
-    area.flags = navigation::NavDirtyGeometry;
-    area.origin = origin;
-    area.frozen = frozen;
-    if (!dynamic_->dirtyAreas.TryPushBack(area)) {
-        RequestFullRebuild("dirty area", ErrorCode::OutOfMemory);
-    }
 }
 
 } // namespace rocks

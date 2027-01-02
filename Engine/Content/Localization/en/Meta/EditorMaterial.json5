@@ -64,6 +64,10 @@
       "source": "Override Displacement Magnitude",
       "context": "rocks::editor::MaterialInstanceObject::overrideDisplacementMagnitude DisplayName"
     },
+    "13730011-eb02-c4e0-c678-2eec8e67323c": {
+      "source": "Font Value",
+      "context": "rocks::editor::MaterialFontValue::font DisplayName"
+    },
     "140d49dc-4c98-48b0-e753-3c059d6d89a7": {
       "source": "Is Overridden",
       "context": "rocks::editor::MaterialParameterObject::isOverridden DisplayName"
@@ -83,6 +87,10 @@
     "1e591043-e3a6-1e50-ea1b-572d19d7d1e9": {
       "source": "Show Inactive Parameters",
       "context": "rocks::editor::MaterialEditorSettings::showInactiveParameters DisplayName"
+    },
+    "1f87ed0c-e7d8-0746-df0e-c14500f7ace5": {
+      "source": "Material Font Value",
+      "context": "rocks::editor::MaterialFontValue DisplayName"
     },
     "2061beb4-80db-2682-ea84-7bc8573cb7a6": {
       "source": "Scene Texture",
@@ -163,6 +171,10 @@
     "38a9abd9-2e6b-4f28-b4a8-697d916282c2": {
       "source": "Background Type",
       "context": "rocks::editor::MaterialEditorSettings::flatBackground DisplayName"
+    },
+    "3ba629ac-3714-0607-14ac-2e1bb91185e0": {
+      "source": "Font",
+      "context": "Category Font"
     },
     "407248cd-8ed5-4d65-7fc1-80969e54ee2e": {
       "source": "Start Fade Size (Pixels)",
@@ -259,6 +271,10 @@
     "6954ae8d-28f3-f4a6-619d-6206fa00f771": {
       "source": "Ignore",
       "context": "rocks::editor::MaterialDerivedInstanceStats::Ignore DisplayName"
+    },
+    "6a0f4f2d-4114-ac00-8bd5-34c9801edcd9": {
+      "source": "Font",
+      "context": "rocks::editor::MaterialParameterObject::font DisplayName"
     },
     "6af85411-2156-fc3c-12fd-41bc48f11ad5": {
       "source": "Override Diffuse Boost",
@@ -579,6 +595,10 @@
     "fa549f29-314b-22b6-e4f6-72942c5a4e4b": {
       "source": "Checker Color Two",
       "context": "rocks::editor::MaterialEditorSettings::flatCheckerColorTwo DisplayName"
+    },
+    "fc421ecc-b9f3-b85c-19a8-9f07829e57aa": {
+      "source": "Font Page",
+      "context": "rocks::editor::MaterialFontValue::page DisplayName"
     },
     "fd3f5515-9c3f-5305-a4c9-640e410ceca0": {
       "source": "Material Preview Background",

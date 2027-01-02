@@ -96,15 +96,34 @@ bool CheckTargets(EditDocument& document, ObjectRegistry& registry,
                   const ObjectAccessContext& access, Span<const ObjectHandle> targets,
                   CommandResult& result, PlacedTargets placed = PlacedTargets::Refuse) noexcept;
 
+// 놓은 prefab 인스턴스처럼 일부 값만 고칠 수 있는 대상의 path를 문서에 묻는다
+// (EditDocument::FieldIssue). 막으면 거부하고 문서 구독자에게 알린다.
+bool CheckFieldIssue(EditDocument& document, Span<const ObjectHandle> targets, PropertyPath path,
+                     EditOrigin origin, CommandResult& result,
+                     EditChangeKind kind = EditChangeKind::Committed) noexcept;
+
+// 값 명령의 5단계다. CheckTargets에서 대상을 통째로 막는 대신 CheckFieldIssue로 path를 본다. path가
+// 비면 대상만 본다(그 거부는 명령이 한다).
+bool CheckValueTargets(EditDocument& document, ObjectRegistry& registry,
+                       const ObjectAccessContext& access, Span<const ObjectHandle> targets,
+                       PropertyPath path, EditOrigin origin, CommandResult& result,
+                       EditChangeKind kind = EditChangeKind::Committed) noexcept;
+
+// targets가 value를 받지 않으면(EditDocument::ValueIssue) 거부하고 문서 구독자에게 알린다.
+bool CheckValueIssue(EditDocument& document, Span<const ObjectHandle> targets,
+                     const FieldValue& value, CommandResult& result) noexcept;
+
 // 18.6절 6단계의 필드 몫이다(경로 마디마다 — 노출·ReadOnly·canEdit·편집 위치·EnableIf). 값은 보지
 // 않는다(끌기 시작은 값 없이 본다, EditContainer는 컨테이너 필드 경로로 본다). canEdit 질문 출처는
 // origin이다(명령 머리 출처 — ToEditOrigin, 코어 진입점과 같은 출처로 묻는다, 40.11절).
 // editedTogether는 같은 명령이 함께 고치는 최상위 필드다. 그 가운데 하나를 읽는 최상위 EnableIf는
-// 보지 않는다(명령이 조건까지 정한다). 비지 않으면 함수 편집이라 노출이 없는 필드도 받는다.
+// 보지 않는다(명령이 조건까지 정한다). 비지 않으면 함수 편집이라 노출이 없는 필드도 받는다. kind는
+// canEdit에 묻는 변경 종류다.
 bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 const ObjectAccessContext& access, Allocator& allocator,
                 Span<const ObjectHandle> targets, PropertyPath path, EditOrigin origin,
-                CommandResult& result, Span<const Guid> editedTogether = {}) noexcept;
+                CommandResult& result, Span<const Guid> editedTogether = {},
+                EditChangeKind kind = EditChangeKind::Committed) noexcept;
 
 // 기대 revision이 다르면 Conflict로 채우고 참이다(18.6절 8단계).
 bool CheckRevision(const CommandHeader& header, const EditDocument& document,

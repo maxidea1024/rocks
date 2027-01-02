@@ -4,10 +4,6 @@
   "culture": "en",
   "domain": "LevelAssets",
   "texts": {
-    "008dfbc0-3281-4abb-cd30-5bc1abd6e9ae": {
-      "source": "Spatial",
-      "context": "rocks::StreamingCellRecord::spatial DisplayName"
-    },
     "01380a9d-3c2f-b771-7c40-9c731c92fef9": {
       "source": "Key",
       "context": "rocks::LevelNodeTag::key DisplayName"
@@ -16,45 +12,73 @@
       "source": "Raw Bytes",
       "context": "rocks::LevelComponentData::rawBytes DisplayName"
     },
+    "042c6395-218f-eb38-d124-17edad4d3594": {
+      "source": "Names",
+      "context": "rocks::StreamingCellTable::names DisplayName"
+    },
     "045c242b-3c66-6435-8b2d-a38756c5316e": {
       "source": "Level",
       "context": "rocks::LevelInstanceRow::level DisplayName"
+    },
+    "047b530b-aa18-9918-9e84-9b1353aa1638": {
+      "source": "Source Loading Range",
+      "context": "rocks::HlodGridRecord::sourceLoadingRange DisplayName"
+    },
+    "057718a9-21e9-d434-18c9-f76cf231509e": {
+      "source": "Count",
+      "context": "rocks::StreamingCellRange::count DisplayName"
     },
     "06348e57-5d54-4fda-561d-c8f34ff2402b": {
       "source": "World Layer",
       "context": "Category World Layer"
     },
-    "07020f9c-6873-352f-ba53-962004dd2a9d": {
-      "source": "Name",
-      "context": "rocks::StreamingCellRecord::name DisplayName"
+    "0657b798-4208-a508-8970-fc988f1779be": {
+      "source": "Data Types",
+      "context": "rocks::StreamingCellTable::dataTypes DisplayName"
     },
     "0715f4c0-d89e-f350-742b-16b5665d0e98": {
       "source": "Entity",
       "context": "rocks::StreamingActorDescriptor::entity DisplayName"
     },
+    "0c55a153-b05a-373a-2d9a-658bbe9bae6e": {
+      "source": "Lighting Raw Bytes",
+      "context": "rocks::StreamingCellRow::lightingRawBytes DisplayName"
+    },
+    "0d7f2e04-80d4-2038-d119-504cf68a1b71": {
+      "source": "First",
+      "context": "rocks::StreamingCellRange::first DisplayName"
+    },
     "0db69e1c-5d7c-08be-2cc7-4266f5718faa": {
       "source": "Level Component Data",
       "context": "rocks::LevelComponentData DisplayName"
+    },
+    "0f29777e-48c9-f39c-3450-dcef29e3a67f": {
+      "source": "Data Sub Paths",
+      "context": "rocks::StreamingCellTable::dataSubPaths DisplayName"
     },
     "0fff75d2-adf9-fb18-708b-0216826d4c6d": {
       "source": "Body Types",
       "context": "rocks::LevelAsset::bodyTypes DisplayName"
     },
-    "11c2dc4c-77e7-d50f-f174-f89409d33a7d": {
-      "source": "Actor Count",
-      "context": "rocks::StreamingCellRecord::actorCount DisplayName"
+    "118e7ce5-0e5b-ec72-4519-1092400eb200": {
+      "source": "Bounds Max",
+      "context": "rocks::HlodActorRecord::boundsMax DisplayName"
     },
     "12052f7e-2549-6c7a-19fb-0bd9b500971b": {
       "source": "Hash",
       "context": "rocks::LevelComponentData::hash DisplayName"
     },
-    "15f51c4f-d084-d43d-c759-19d426beb751": {
-      "source": "Lighting Codec",
-      "context": "rocks::StreamingCellRecord::lightingCodec DisplayName"
+    "18d609c9-f2ac-ed4f-4c42-caa903414814": {
+      "source": "Layer",
+      "context": "rocks::HlodActorRecord::layer DisplayName"
     },
     "1a453c7b-5308-c4d1-717e-5b27281a7010": {
       "source": "Body",
       "context": "rocks::LevelAsset::body DisplayName"
+    },
+    "1b120e55-7499-fee4-0557-cf178596aa2a": {
+      "source": "Spatial",
+      "context": "rocks::StreamingCellRow::spatial DisplayName"
     },
     "1be4f5d7-8fd1-677f-17bf-d8aeaa16df9a": {
       "source": "Navigation Raw Bytes",
@@ -68,13 +92,17 @@
       "source": "Actor Count",
       "context": "rocks::LevelAsset::actorCount DisplayName"
     },
+    "210d4d92-ae0e-c092-0f97-da5a30197141": {
+      "source": "Cell Min",
+      "context": "rocks::StreamingCellRow::cellMin DisplayName"
+    },
     "21c9bfa4-e056-fee2-e6fc-b91249d99bf3": {
       "source": "Lighting Raw Bytes",
       "context": "rocks::LevelAsset::lightingRawBytes DisplayName"
     },
-    "2343c44f-a38a-2e5f-613c-e37c736d3f0d": {
-      "source": "Cell Min",
-      "context": "rocks::StreamingCellRecord::cellMin DisplayName"
+    "23429ba0-7999-495a-3599-cb98746d168a": {
+      "source": "Block on Slow Streaming",
+      "context": "rocks::StreamingCellRow::blockOnSlowStreaming DisplayName"
     },
     "246f34e2-3ba8-112f-91cf-69ab6ce6703b": {
       "source": "Lighting Textures",
@@ -84,13 +112,13 @@
       "source": "The map that will be loaded by default when no other map is loaded (DEDICATED SERVER).",
       "context": "rocks::MapsSettings::serverDefaultMap Help"
     },
-    "24ca95c3-b85a-2203-132a-9983cfa95a0d": {
-      "source": "Layers",
-      "context": "rocks::StreamingCellRecord::layers DisplayName"
-    },
     "27690bc3-fa74-88fa-d830-5c3966433ec0": {
       "source": "Level Asset",
       "context": "rocks::LevelAsset DisplayName"
+    },
+    "29554dc3-47f4-ae6b-7e13-ab99c9948761": {
+      "source": "Format Version",
+      "context": "rocks::LevelHlodData::formatVersion DisplayName"
     },
     "29901eb8-ad21-bc02-0a33-b7770eb70ac1": {
       "source": "Codec",
@@ -100,6 +128,10 @@
       "source": "Streaming Descriptors",
       "context": "rocks::LevelAsset::streamingDescriptors DisplayName"
     },
+    "2c31ccc4-3171-d26b-4796-948bcaac8df3": {
+      "source": "Stage",
+      "context": "rocks::HlodCellRecord::stage DisplayName"
+    },
     "2c72352c-489c-5b73-ee94-c69234dd04b4": {
       "source": "Streaming Descriptor Kind",
       "context": "rocks::StreamingDescriptorKind DisplayName"
@@ -107,6 +139,14 @@
     "2ce42b65-b3a1-1465-0acd-6b8e7473ba7c": {
       "source": "Default maps of the project.",
       "context": "rocks::MapsSettings Help"
+    },
+    "2d0f4f77-5d29-7c0e-5517-578717a91143": {
+      "source": "Hlod Source Cells",
+      "context": "rocks::StreamingCellTable::hlodSourceCells DisplayName"
+    },
+    "2d6c9943-eadb-7242-5315-01164b962a8e": {
+      "source": "Hlod Grid Record",
+      "context": "rocks::HlodGridRecord DisplayName"
     },
     "2feb42bd-5af2-c0ec-5c23-1f7da7f3667e": {
       "source": "LevelInstance",
@@ -120,17 +160,21 @@
       "source": "Server Default Map",
       "context": "rocks::MapsSettings::serverDefaultMap DisplayName"
     },
-    "34a8ec17-4c64-2033-974b-dd3c56c6a9d6": {
-      "source": "Content Max",
-      "context": "rocks::StreamingCellRecord::contentMax DisplayName"
+    "349596f9-3685-52ca-b15e-966a87b93194": {
+      "source": "Body",
+      "context": "rocks::StreamingCellRow::body DisplayName"
     },
-    "3a87d7dc-10a0-5d00-8e72-fcc9210424ba": {
-      "source": "Navigation Data",
-      "context": "rocks::StreamingCellRecord::navigationData DisplayName"
+    "35c755e1-7ac5-cb6c-1627-fb3637022dc3": {
+      "source": "Hlod Cell Record",
+      "context": "rocks::HlodCellRecord DisplayName"
     },
     "3fbd3e35-9ae1-b84a-88e9-c392a8a62155": {
       "source": "Transform",
       "context": "rocks::LevelInstanceSource::transform DisplayName"
+    },
+    "3fcc6c2a-2717-a205-df7a-02f6223bc8ea": {
+      "source": "Bounds Min",
+      "context": "rocks::HlodActorRecord::boundsMin DisplayName"
     },
     "41cac09e-c88a-a09a-ed57-ce3825190f8e": {
       "source": "Level Mesh Batch Actor",
@@ -140,21 +184,41 @@
       "source": "Source",
       "context": "rocks::LevelInstanceActor::source_ DisplayName"
     },
+    "441daac0-d10c-9627-8d12-5adad04c921f": {
+      "source": "Streaming Cell Data Row",
+      "context": "rocks::StreamingCellDataRow DisplayName"
+    },
     "44cf1cc6-9951-8470-30e9-6de126d72cbd": {
       "source": "Level Instance Source",
       "context": "rocks::LevelInstanceSource DisplayName"
+    },
+    "44ffd0bd-0b0c-09ea-e4d0-f8c6f0ccd9f9": {
+      "source": "Hlod",
+      "context": "rocks::StreamingCellRow::hlod DisplayName"
     },
     "45bebdc5-9f3b-ce9e-2c67-740f2bd7c29e": {
       "source": "Component Data",
       "context": "rocks::LevelAsset::componentData DisplayName"
     },
-    "46af3d01-fc35-fcd6-11b7-f58ec8af0a06": {
-      "source": "Navigation Codec",
-      "context": "rocks::StreamingCellRecord::navigationCodec DisplayName"
+    "45c94b92-bade-52af-ab1a-c5f87b7941f3": {
+      "source": "Base Navigation",
+      "context": "rocks::StreamingCellRow::baseNavigation DisplayName"
+    },
+    "45df4edf-6aed-c5e7-c377-2e47e6e90256": {
+      "source": "Hlod Streaming Grids",
+      "context": "rocks::LevelAsset::hlodStreamingGrids DisplayName"
+    },
+    "4693aab9-b556-ee31-68cf-973facadb6ad": {
+      "source": "Name",
+      "context": "rocks::HlodCellRecord::name DisplayName"
     },
     "476d1b66-dcc4-ba18-0beb-626067a599a5": {
       "source": "Batch Key",
       "context": "rocks::LevelMeshBatchActor::batchKey DisplayName"
+    },
+    "4af01b9f-fdea-057d-8aa8-427acba1002b": {
+      "source": "Grid",
+      "context": "rocks::StreamingCellRow::grid DisplayName"
     },
     "4b545e24-401c-2066-ec62-d73952a94ab4": {
       "source": "Entity Levels",
@@ -164,29 +228,41 @@
       "source": "Default Maps",
       "context": "Category Default Maps"
     },
-    "4d65bba3-eda5-a711-34ba-7d22da8640f0": {
-      "source": "Body Codec",
-      "context": "rocks::StreamingCellRecord::bodyCodec DisplayName"
+    "4c8e07dd-d63f-05e0-d046-3fd3e81a1f7a": {
+      "source": "Subobjects",
+      "context": "rocks::StreamingCellRow::subobjects DisplayName"
     },
-    "4f00310a-f64b-e064-8b16-575da3504be2": {
-      "source": "Grid",
-      "context": "rocks::StreamingCellRecord::grid DisplayName"
+    "4c991100-c13a-d111-b328-0cdaa1815cae": {
+      "source": "Rows",
+      "context": "rocks::HlodCellRecord::rows DisplayName"
     },
-    "4f0f4072-89c2-9cc4-eab0-317f3ab6ed75": {
-      "source": "Hlod",
-      "context": "rocks::StreamingCellRecord::hlod DisplayName"
+    "4d2ae846-83ba-e7f3-f6e7-f096caf3a0b3": {
+      "source": "Entity",
+      "context": "rocks::HlodActorRecord::entity DisplayName"
+    },
+    "4d5b99e3-3a5c-7616-5bd9-da77fad6cf2e": {
+      "source": "Hlod Data",
+      "context": "rocks::LevelAsset::hlodData DisplayName"
+    },
+    "4f5a665c-d06f-0156-61da-8cbcffebf481": {
+      "source": "Body Raw Bytes",
+      "context": "rocks::StreamingCellRow::bodyRawBytes DisplayName"
     },
     "4f7c93d2-4311-dfe6-7d30-eee6fef17136": {
       "source": "Entity",
       "context": "rocks::LevelComponentData::entity DisplayName"
     },
-    "4ffff2e8-21cf-8603-7b87-07c073603a97": {
-      "source": "Cell Max",
-      "context": "rocks::StreamingCellRecord::cellMax DisplayName"
-    },
     "509a6b88-ec5b-1657-193c-006f8501e352": {
       "source": "Instance",
       "context": "rocks::LevelInstanceSource::instance DisplayName"
+    },
+    "512c7c67-d0bd-8f3f-cce5-10c89fcb7c3c": {
+      "source": "Data Hashes",
+      "context": "rocks::StreamingCellTable::dataHashes DisplayName"
+    },
+    "5280cda7-8bc7-09cd-bb49-f0ca8714bc30": {
+      "source": "Raw Bytes",
+      "context": "rocks::StreamingCellDataRow::rawBytes DisplayName"
     },
     "53ff881d-1bfc-323b-af98-10e79890c609": {
       "source": "Runtime layers can be turned on and off by the game. Editor layers only organize actors.",
@@ -195,10 +271,6 @@
     "544b8097-34e9-4ec5-4d0b-2c0f3ec31e7d": {
       "source": "Default Director",
       "context": "rocks::MapsSettings::globalDefaultDirector DisplayName"
-    },
-    "55ee6ec5-4aab-126d-46c2-0769afaec90a": {
-      "source": "Base Navigation",
-      "context": "rocks::StreamingCellRecord::baseNavigation DisplayName"
     },
     "56089d10-b6ed-4d1d-d1c2-0b0551d87162": {
       "source": "Spatially Loaded",
@@ -215,6 +287,14 @@
     "59759fe2-0da2-e3d6-a4b5-e3de58866b62": {
       "source": "Embedded Levels",
       "context": "rocks::LevelAsset::embeddedLevels DisplayName"
+    },
+    "5b294a33-b1ec-b72e-88b0-b9337b790100": {
+      "source": "Publish Id",
+      "context": "rocks::LevelHlodData::publishId DisplayName"
+    },
+    "5ea9db45-0a32-4163-d4ee-b98edaeada4b": {
+      "source": "Streaming Cell Table",
+      "context": "rocks::StreamingCellTable DisplayName"
     },
     "5f335de5-acac-d874-0e40-5e130a03f44c": {
       "source": "Default Modes",
@@ -236,6 +316,10 @@
       "source": "Actor",
       "context": "rocks::StreamingDescriptorKind::Actor DisplayName"
     },
+    "6345ed27-17cb-7e6e-932b-b289421c8b58": {
+      "source": "Assets",
+      "context": "rocks::StreamingCellRow::assets DisplayName"
+    },
     "6493af07-3b9f-94b0-a160-1210327d9522": {
       "source": "Editor Startup Map",
       "context": "rocks::MapsSettings::editorStartupLevel DisplayName"
@@ -244,21 +328,9 @@
       "source": "Kind",
       "context": "rocks::StreamingActorDescriptor::kind DisplayName"
     },
-    "6577dd9b-a7cd-3c18-b3bd-7817ce8ff6d3": {
-      "source": "Component Data",
-      "context": "rocks::StreamingCellRecord::componentData DisplayName"
-    },
-    "65a0602a-708c-dc92-d9bd-c86d2b6102ff": {
-      "source": "Body Raw Bytes",
-      "context": "rocks::StreamingCellRecord::bodyRawBytes DisplayName"
-    },
     "65c5d2c0-c3fb-859c-2a57-6531be5edfea": {
       "source": "Placement",
       "context": "rocks::StreamingDescriptorKind::Placement DisplayName"
-    },
-    "669a23d7-34f6-7b41-8a16-3224f9d39d9c": {
-      "source": "Streaming Cell Record",
-      "context": "rocks::StreamingCellRecord DisplayName"
     },
     "683041b2-3e93-3e4c-27c8-6e439f19956d": {
       "source": "Director to use if not specified in any other way (e.g. per-map default director). Type tool name or TypeId.",
@@ -268,13 +340,21 @@
       "source": "How a streaming level loads this instance. Embedded splits its actors into the cells of the outer level. Standalone loads it as a separate level.",
       "context": "rocks::LevelInstanceActor::runtimeBehavior Help"
     },
+    "698fc688-15ee-9245-a5de-c55bc879e8af": {
+      "source": "Spatially Loaded",
+      "context": "rocks::HlodGridRecord::spatiallyLoaded DisplayName"
+    },
+    "6a069356-6f18-e2c9-b0d8-93d7b17cb462": {
+      "source": "Actor Count",
+      "context": "rocks::StreamingCellRow::actorCount DisplayName"
+    },
     "6bb5a233-bd5c-ac91-a29a-cc44963385e1": {
       "source": "Level whose static meshes were batched into this actor.",
       "context": "rocks::LevelMeshBatchActor::sourceLevel Help"
     },
-    "6cc5bbef-7119-ce49-4f3c-a8830d5f7774": {
-      "source": "Client Only Visible",
-      "context": "rocks::StreamingCellRecord::clientOnlyVisible DisplayName"
+    "6e522575-1830-d665-0dd0-9fc9175c9227": {
+      "source": "Hlod Level",
+      "context": "rocks::LevelHlodData::hlodLevel DisplayName"
     },
     "6e69c065-9e8e-e876-196f-885493acc41b": {
       "source": "Bounds Min",
@@ -288,13 +368,13 @@
       "source": "Entity",
       "context": "rocks::LevelInstanceRow::entity DisplayName"
     },
-    "73e7e780-ad43-f576-1668-60fe28e2a0a3": {
-      "source": "Soft References",
-      "context": "rocks::StreamingCellRecord::softReferences DisplayName"
-    },
     "74a66437-c035-5fd7-e51a-3f231630fd0a": {
       "source": "Level",
       "context": "rocks::LevelInstanceSource::level DisplayName"
+    },
+    "76776985-1884-7166-178d-ba0a94b2514a": {
+      "source": "Lighting Volume",
+      "context": "rocks::StreamingCellRow::lightingVolume DisplayName"
     },
     "78113ca7-389c-32c5-fc56-5ea9197e602f": {
       "source": "Value",
@@ -312,45 +392,57 @@
       "source": "Scene Root",
       "context": "rocks::LevelInstanceActor::sceneRoot DisplayName"
     },
-    "7b5034d8-5fe5-57f5-3e53-f667c4e33035": {
-      "source": "Content Min",
-      "context": "rocks::StreamingCellRecord::contentMin DisplayName"
+    "7cc52fe4-2663-dfb9-1e69-b5e0de78b617": {
+      "source": "Content",
+      "context": "rocks::HlodActorRecord::content DisplayName"
     },
     "7d59eafb-789d-0e50-b99b-3c594e3d98ce": {
       "source": "World Layer Asset",
       "context": "rocks::WorldLayerAsset DisplayName"
     },
-    "80a4fbe2-6f96-34cb-c039-ee86d27ca927": {
-      "source": "Lighting Part",
-      "context": "rocks::StreamingCellRecord::lightingPart DisplayName"
+    "80845906-340d-d4df-ba41-d01f7347a583": {
+      "source": "Actors",
+      "context": "rocks::LevelHlodData::actors DisplayName"
     },
     "824e7589-c70a-fb1b-9595-a05a36dc1e8f": {
       "source": "Level",
       "context": "rocks::LevelEntityLevel::level DisplayName"
     },
+    "841b4851-e869-b6b6-1bc8-359bc0eac76b": {
+      "source": "Grid",
+      "context": "rocks::HlodGridRecord::grid DisplayName"
+    },
     "8496e06d-ec0c-7eef-38bf-1f02a9a500cf": {
       "source": "Level Instance Runtime Behavior",
       "context": "rocks::LevelInstanceRuntimeBehavior DisplayName"
+    },
+    "849a74ae-8d3c-2477-9a3d-2bf550318f08": {
+      "source": "Grids",
+      "context": "rocks::LevelHlodData::grids DisplayName"
+    },
+    "857d2e4e-67af-f14c-4903-bec15e391717": {
+      "source": "Streaming Cell Range",
+      "context": "rocks::StreamingCellRange DisplayName"
     },
     "85d68b01-fcfb-df72-8b7f-a9329e5c8816": {
       "source": "World Layers",
       "context": "rocks::StreamingActorDescriptor::worldLayers DisplayName"
     },
-    "868ff73f-1333-0627-00dd-80303264f31e": {
-      "source": "Y",
-      "context": "rocks::StreamingCellRecord::y DisplayName"
-    },
     "897c20a5-b1c0-661d-ff9e-65e92fe6bfc6": {
       "source": "Streaming Actor Descriptor",
       "context": "rocks::StreamingActorDescriptor DisplayName"
+    },
+    "8980eb4c-c885-9af7-4d1e-d6438fac3ec9": {
+      "source": "Soft Indices",
+      "context": "rocks::StreamingCellTable::softIndices DisplayName"
     },
     "89f9bdc2-6a74-857a-a684-e00b6718a9f8": {
       "source": "Asset References",
       "context": "rocks::LevelAsset::assetReferences DisplayName"
     },
-    "8c3a3637-4228-7e1f-76d9-4d6abbd37762": {
-      "source": "Body Types",
-      "context": "rocks::StreamingCellRecord::bodyTypes DisplayName"
+    "8bd2fa5a-ddc9-053a-0c98-ffdb1c453863": {
+      "source": "Hlod Sources",
+      "context": "rocks::StreamingCellRow::hlodSources DisplayName"
     },
     "8c427edc-48cf-6ed9-bdae-756415d63973": {
       "source": "The class to use when instantiating the transient GameInstance class. Type tool name or TypeId.",
@@ -360,17 +452,33 @@
       "source": "Lighting Codec",
       "context": "rocks::LevelAsset::lightingCodec DisplayName"
     },
+    "8d047334-3575-ea49-1107-c533558626fb": {
+      "source": "Cells",
+      "context": "rocks::LevelHlodData::cells DisplayName"
+    },
     "8e78e6e5-56f0-2efb-0ea4-78074dabae79": {
       "source": "Type",
       "context": "rocks::LevelComponentData::type DisplayName"
+    },
+    "8edd99c2-b5b8-a64b-155b-9ce575624889": {
+      "source": "Grid",
+      "context": "rocks::HlodActorRecord::grid DisplayName"
     },
     "8eedf0f4-336d-ce77-7978-a88248d24e01": {
       "source": "Head",
       "context": "rocks::LevelComponentData::head DisplayName"
     },
+    "90218871-9104-a44b-f54f-4186bdac4870": {
+      "source": "Level Hlod Data",
+      "context": "rocks::LevelHlodData DisplayName"
+    },
     "904cd296-3f60-deaa-c6f6-73a27c21a980": {
       "source": "World Layer Type",
       "context": "rocks::WorldLayerType DisplayName"
+    },
+    "9116a6b1-e6cd-91ac-d344-2aad939dff71": {
+      "source": "Client Only Visible",
+      "context": "rocks::StreamingCellRow::clientOnlyVisible DisplayName"
     },
     "9163c75d-e0aa-fa07-c87e-656f23263df4": {
       "source": "Game Instance",
@@ -380,21 +488,33 @@
       "source": "Editor",
       "context": "rocks::WorldLayerType::Editor DisplayName"
     },
+    "934893f2-71f6-9b6d-b21d-620f3f30cd2f": {
+      "source": "Type Indices",
+      "context": "rocks::StreamingCellTable::typeIndices DisplayName"
+    },
     "966ee0f5-9714-9c95-5dc5-76f2508e46e9": {
       "source": "Game Default Map",
       "context": "rocks::MapsSettings::gameDefaultMap DisplayName"
+    },
+    "96984662-4c36-75c6-f586-fe85446b80bc": {
+      "source": "Content Min",
+      "context": "rocks::StreamingCellRow::contentMin DisplayName"
+    },
+    "973d0449-b217-fc6e-87ba-79a2f45d9a62": {
+      "source": "Cell",
+      "context": "rocks::HlodCellRecord::cell DisplayName"
     },
     "9959cbe7-8680-b81f-54b8-36c4069ea3f5": {
       "source": "Level",
       "context": "rocks::LevelInstanceActor::level DisplayName"
     },
-    "9ae79d97-b266-5bf1-24ef-eb512769462b": {
-      "source": "Assets",
-      "context": "rocks::StreamingCellRecord::assets DisplayName"
+    "9a7198dc-3ee3-fa48-f457-1a94fedde67d": {
+      "source": "Layers",
+      "context": "rocks::StreamingCellTable::layers DisplayName"
     },
-    "9c646f75-067d-6964-37cd-b08a92960afb": {
-      "source": "Lighting Textures",
-      "context": "rocks::StreamingCellRecord::lightingTextures DisplayName"
+    "9e90d1a6-f2e5-a2a1-325e-ca48b62529c2": {
+      "source": "Subobjects",
+      "context": "rocks::StreamingCellTable::subobjects DisplayName"
     },
     "9f622e37-ec99-7f23-a66d-38eadd30df12": {
       "source": "Navigation Data",
@@ -404,21 +524,25 @@
       "source": "Soft References",
       "context": "rocks::LevelAsset::softReferences DisplayName"
     },
+    "9fbd2ce5-c8d1-ce46-b96f-730566984d79": {
+      "source": "Hlod Actor Record",
+      "context": "rocks::HlodActorRecord DisplayName"
+    },
     "a101d5ff-c672-54b8-f240-258ec039a00e": {
       "source": "Body Codec",
       "context": "rocks::LevelAsset::bodyCodec DisplayName"
+    },
+    "a1093a37-eb4f-dafe-d0bc-5167271a4c45": {
+      "source": "Source Cell",
+      "context": "rocks::HlodActorRecord::sourceCell DisplayName"
     },
     "a247acf8-79d2-bcac-4e39-94331f291fac": {
       "source": "Runtime",
       "context": "rocks::WorldLayerType::Runtime DisplayName"
     },
-    "a3b689cc-b978-58df-1d50-19cb7b222f13": {
-      "source": "Body",
-      "context": "rocks::StreamingCellRecord::body DisplayName"
-    },
-    "a5fe807e-e165-a59a-1298-6840669d9ca0": {
-      "source": "Navigation Raw Bytes",
-      "context": "rocks::StreamingCellRecord::navigationRawBytes DisplayName"
+    "a55ec11b-0ea9-eba2-30bc-edf9607e955b": {
+      "source": "Asset Indices",
+      "context": "rocks::StreamingCellTable::assetIndices DisplayName"
     },
     "a64bac50-d0fe-a8b2-67e8-b2cd88b4424a": {
       "source": "Level Instance Row",
@@ -436,6 +560,10 @@
       "source": "Object Count",
       "context": "rocks::LevelAsset::objectCount DisplayName"
     },
+    "ae87ca78-766b-7778-f279-0db68afad0f8": {
+      "source": "Hlod Actors",
+      "context": "rocks::StreamingCellTable::hlodActors DisplayName"
+    },
     "aebb4050-c8d4-2bce-62de-18f18a82f384": {
       "source": "Editor Asset References",
       "context": "rocks::LevelAsset::editorAssetReferences DisplayName"
@@ -443,6 +571,18 @@
     "b00a0c29-516c-71a4-52d2-2a722da8149d": {
       "source": "Level package loaded at this actor's transform in game worlds.",
       "context": "rocks::LevelInstanceActor::level Help"
+    },
+    "b1a49d86-2fd6-a126-a15c-c1df27e90507": {
+      "source": "Types",
+      "context": "rocks::StreamingCellRow::types DisplayName"
+    },
+    "b38fe8c7-90b4-bc6f-14e7-6d739bbb58b3": {
+      "source": "Types",
+      "context": "rocks::StreamingCellTable::types DisplayName"
+    },
+    "b5cd51be-977e-b0c8-d4d3-eff78d2a24dc": {
+      "source": "Source Grid",
+      "context": "rocks::HlodGridRecord::sourceGrid DisplayName"
     },
     "b63673ec-fbc3-b52e-54a8-7ab0fb643df8": {
       "source": "Navigation Outdated",
@@ -452,10 +592,6 @@
       "source": "Maps & Modes",
       "context": "rocks::MapsSettings DisplayName"
     },
-    "b685a186-e927-e492-bee0-35ae474f3882": {
-      "source": "Lighting Volume",
-      "context": "rocks::StreamingCellRecord::lightingVolume DisplayName"
-    },
     "b7d3dcf8-e998-55af-0e15-a0c3c75901f7": {
       "source": "Type",
       "context": "rocks::StreamingActorDescriptor::type DisplayName"
@@ -464,9 +600,25 @@
       "source": "Lighting Bulk",
       "context": "rocks::LevelAsset::lightingBulk DisplayName"
     },
+    "b9d7ddf9-4c86-dae6-adc2-86c38b021756": {
+      "source": "X",
+      "context": "rocks::StreamingCellRow::x DisplayName"
+    },
+    "bac5da46-0ef9-56f8-dc89-1e62234d1002": {
+      "source": "Z",
+      "context": "rocks::StreamingCellRow::z DisplayName"
+    },
     "bc00f3a9-20e1-5030-d6a2-69389395cfc1": {
       "source": "Placement Types",
       "context": "rocks::LevelAsset::placementTypes DisplayName"
+    },
+    "bc6f4da7-c659-db55-7eac-53bf87529ade": {
+      "source": "Data Entities",
+      "context": "rocks::StreamingCellTable::dataEntities DisplayName"
+    },
+    "bca1155b-808b-84df-5c0c-05a4201dca01": {
+      "source": "Assets",
+      "context": "rocks::HlodActorRecord::assets DisplayName"
     },
     "bcff92b4-f166-53a2-1de3-67eace5edc73": {
       "source": "Standalone",
@@ -480,25 +632,65 @@
       "source": "Body Raw Bytes",
       "context": "rocks::LevelAsset::bodyRawBytes DisplayName"
     },
-    "c0eff6b6-67ee-87d7-1355-4b8b192e556d": {
-      "source": "Hierarchy Level",
-      "context": "rocks::StreamingCellRecord::hierarchyLevel DisplayName"
+    "c0668afc-d237-473e-5cf6-9275f6346495": {
+      "source": "Cells",
+      "context": "rocks::StreamingCellTable::cells DisplayName"
+    },
+    "c1fcaf03-a68e-a687-5242-2a428c08a0bd": {
+      "source": "Cell Max",
+      "context": "rocks::StreamingCellRow::cellMax DisplayName"
+    },
+    "c22fc2c7-b697-5338-867d-fe7129c94d0c": {
+      "source": "HLOD Data",
+      "context": "Category HLOD Data"
     },
     "c241a96f-2d0c-58f5-6233-b1a0e3990f49": {
       "source": "Node Tags",
       "context": "rocks::LevelAsset::nodeTags DisplayName"
     },
+    "c28cbe2a-73aa-84c6-9808-fe06eecb736a": {
+      "source": "Hierarchy Level",
+      "context": "rocks::StreamingCellRow::hierarchyLevel DisplayName"
+    },
+    "c3e0f947-5436-47a0-238e-f2da2a9081d7": {
+      "source": "Lighting Codec",
+      "context": "rocks::StreamingCellRow::lightingCodec DisplayName"
+    },
+    "c4a8f23d-14e8-29da-d529-8bf62c6f634e": {
+      "source": "Type",
+      "context": "rocks::StreamingCellDataRow::type DisplayName"
+    },
+    "c548c969-4deb-b77c-280f-3eafc1f089c9": {
+      "source": "Navigation Data",
+      "context": "rocks::StreamingCellRow::navigationData DisplayName"
+    },
+    "c5dc93b9-dc8e-4ca1-34d7-286c4160f6c0": {
+      "source": "Content Max",
+      "context": "rocks::StreamingCellRow::contentMax DisplayName"
+    },
+    "c67b122b-4185-0025-0a3c-472e07b855a0": {
+      "source": "Data Rows",
+      "context": "rocks::StreamingCellTable::dataRows DisplayName"
+    },
+    "c774f2cf-dd53-2876-6a74-350da53f209f": {
+      "source": "Texture Indices",
+      "context": "rocks::StreamingCellTable::textureIndices DisplayName"
+    },
     "c77a9c7a-ab17-5847-3abd-f9ca31377391": {
       "source": "Layer Type",
       "context": "rocks::WorldLayerAsset::layerType DisplayName"
+    },
+    "cbc00130-f7ae-fea4-a44f-a9976f68c2f5": {
+      "source": "Navigation Codec",
+      "context": "rocks::StreamingCellRow::navigationCodec DisplayName"
     },
     "cc46d705-5f2f-8802-41c3-b00009418a3d": {
       "source": "Scene Root",
       "context": "rocks::LevelMeshBatchActor::sceneRoot DisplayName"
     },
-    "d10f0e4a-1d61-df77-8aac-a767a76bd3a1": {
-      "source": "Body Subobjects",
-      "context": "rocks::StreamingCellRecord::bodySubobjects DisplayName"
+    "d0ef76b3-e4e9-bc45-be79-7ce0ee00293f": {
+      "source": "Streaming Cell Row",
+      "context": "rocks::StreamingCellRow DisplayName"
     },
     "d17e6994-5bd9-e05b-46f3-75a7d4251abd": {
       "source": "Sub Path",
@@ -508,6 +700,22 @@
       "source": "Level Entity Level",
       "context": "rocks::LevelEntityLevel DisplayName"
     },
+    "d26981bd-304f-8ee0-a500-06d98ee270cc": {
+      "source": "Textures",
+      "context": "rocks::StreamingCellRow::textures DisplayName"
+    },
+    "d3d0983a-ac21-f0ab-ac0e-473e150a17ff": {
+      "source": "World Layers",
+      "context": "rocks::HlodActorRecord::worldLayers DisplayName"
+    },
+    "d4d76d02-ee11-2345-e287-f1985dbf0431": {
+      "source": "Bulks",
+      "context": "rocks::StreamingCellTable::bulks DisplayName"
+    },
+    "d58ec13a-805e-9288-3e1a-afac467b284f": {
+      "source": "Stage",
+      "context": "rocks::HlodGridRecord::stage DisplayName"
+    },
     "d63b51b1-f981-cd2d-8538-22fdd97d6e1e": {
       "source": "Streaming Layer Types",
       "context": "rocks::LevelAsset::streamingLayerTypes DisplayName"
@@ -516,33 +724,25 @@
       "source": "Runtime Grid",
       "context": "rocks::StreamingActorDescriptor::runtimeGrid DisplayName"
     },
-    "d9090d99-0dd0-aa00-2ca9-a9e07e42230a": {
-      "source": "X",
-      "context": "rocks::StreamingCellRecord::x DisplayName"
+    "d93f1bee-8063-21ed-ed4c-e8e7a08625dc": {
+      "source": "Y",
+      "context": "rocks::StreamingCellRow::y DisplayName"
     },
     "daca76fc-ff24-3511-9bf3-a65b2fdce621": {
       "source": "Identifies the batched content. Written by the batching tool.",
       "context": "rocks::LevelMeshBatchActor::batchKey Help"
     },
-    "dd04a16d-d38b-cf23-a31c-298b6626628c": {
-      "source": "Priority",
-      "context": "rocks::StreamingCellRecord::priority DisplayName"
-    },
     "de22fa55-64bf-dacd-7876-2ef9c16b7567": {
       "source": "Streaming",
       "context": "rocks::LevelAsset::streaming DisplayName"
     },
-    "df170bfe-8d82-7a90-7b52-0d4200a9397e": {
-      "source": "Lighting Raw Bytes",
-      "context": "rocks::StreamingCellRecord::lightingRawBytes DisplayName"
-    },
-    "df2e89af-ae7b-21e0-01ff-dd204ab48850": {
-      "source": "Block on Slow Streaming",
-      "context": "rocks::StreamingCellRecord::blockOnSlowStreaming DisplayName"
-    },
     "e11a3a34-8e6d-d32d-d598-4355438e58cb": {
       "source": "Director to use if not specified in any other way (DEDICATED SERVERS). If not set, the Default Director value will be used. Type tool name or TypeId.",
       "context": "rocks::MapsSettings::globalDefaultServerDirector Help"
+    },
+    "e1cf5081-23d0-5d6a-4aa2-f8e1f3560a59": {
+      "source": "Assets",
+      "context": "rocks::StreamingCellTable::assets DisplayName"
     },
     "e2e2dea5-091d-4224-1812-55e71395d479": {
       "source": "Global Default Server Director",
@@ -552,13 +752,25 @@
       "source": "Body Subobjects",
       "context": "rocks::LevelAsset::bodySubobjects DisplayName"
     },
+    "e41f48a5-69c5-ec83-298e-3604e43ab9c2": {
+      "source": "Priority",
+      "context": "rocks::StreamingCellRow::priority DisplayName"
+    },
+    "e5aebff1-fccb-5d2b-61f0-6625b808bbed": {
+      "source": "Codec",
+      "context": "rocks::StreamingCellDataRow::codec DisplayName"
+    },
+    "e65fd75c-aea7-38e7-daa1-f6f8d4418956": {
+      "source": "Object Count",
+      "context": "rocks::StreamingCellRow::objectCount DisplayName"
+    },
     "e6d2f635-e012-1af7-8336-fd90a4f90485": {
       "source": "Level Node Tag",
       "context": "rocks::LevelNodeTag DisplayName"
     },
-    "e9010094-ece3-4329-6f69-8a587278a2c5": {
-      "source": "Z",
-      "context": "rocks::StreamingCellRecord::z DisplayName"
+    "e8287e56-494b-bba8-e3be-a1aba9cbbcc4": {
+      "source": "Body Codec",
+      "context": "rocks::StreamingCellRow::bodyCodec DisplayName"
     },
     "ea002278-4753-6033-6846-7b4cb2d8085c": {
       "source": "References",
@@ -568,25 +780,57 @@
       "source": "Level Instance Actor",
       "context": "rocks::LevelInstanceActor DisplayName"
     },
+    "eda4aaf9-b5b3-0f3d-5b2d-43a2eb53ea44": {
+      "source": "Data",
+      "context": "rocks::StreamingCellDataRow::data DisplayName"
+    },
     "ee16b896-5cba-5084-0a76-c627a5747d04": {
       "source": "Source Level",
       "context": "rocks::LevelMeshBatchActor::sourceLevel DisplayName"
+    },
+    "ef2144a8-94cb-8151-a9e7-963669ea2f8a": {
+      "source": "Soft References",
+      "context": "rocks::StreamingCellRow::softReferences DisplayName"
+    },
+    "f07c3582-30fa-5ddb-46f8-4210f4137258": {
+      "source": "Navigation Raw Bytes",
+      "context": "rocks::StreamingCellRow::navigationRawBytes DisplayName"
     },
     "f31d34b2-752a-e88b-d6dd-70acb3c90d12": {
       "source": "Lighting Data",
       "context": "rocks::LevelAsset::lightingData DisplayName"
     },
-    "f5a67f4c-c97a-19bb-053b-ea9308c9ef85": {
-      "source": "Object Count",
-      "context": "rocks::StreamingCellRecord::objectCount DisplayName"
+    "f6736341-3386-9717-06d6-41393605b5f8": {
+      "source": "Lighting Part",
+      "context": "rocks::StreamingCellRow::lightingPart DisplayName"
+    },
+    "f6eef37b-3640-962b-1f10-f0ca8f776707": {
+      "source": "Subobject Indices",
+      "context": "rocks::StreamingCellTable::subobjectIndices DisplayName"
+    },
+    "f6f33e40-77e8-fcce-be9a-087ae620781d": {
+      "source": "Key",
+      "context": "rocks::HlodActorRecord::key DisplayName"
+    },
+    "f7847509-115f-e6c0-2795-c45ba8b8f963": {
+      "source": "Layers",
+      "context": "rocks::StreamingCellRow::layers DisplayName"
     },
     "f7f9fd4f-489c-fa26-3326-48f28d9d8a3d": {
       "source": "Game Instance Class",
       "context": "rocks::MapsSettings::gameInstanceClass DisplayName"
     },
+    "f8414343-a90a-1a79-cd9b-9b4466c6d4e0": {
+      "source": "Stage",
+      "context": "rocks::HlodActorRecord::stage DisplayName"
+    },
     "f8a46803-b50c-99aa-09a4-43a07678f012": {
       "source": "The map that will be loaded by default when no other map is loaded.",
       "context": "rocks::MapsSettings::gameDefaultMap Help"
+    },
+    "f8e8a48f-0ae4-d166-50e3-feb958b24386": {
+      "source": "Data Rows",
+      "context": "rocks::StreamingCellRow::dataRows DisplayName"
     },
     "fc337d38-d434-6388-e021-ec075ab60c89": {
       "source": "Runtime Behavior",

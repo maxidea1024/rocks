@@ -619,7 +619,7 @@ TEST(CookedManifest_RoundTrip) {
 // 칸 규칙(AS 10.1절 4–6): 위반이 하나뿐인 모델마다 ValidateCookedManifest·WriteCookedManifest(out
 // 그대로)·ReadCookedManifest(시험 인코더로 쓴 byte)가 같은 칸·항목·asset·related의 CorruptPackage다
 // (위반이 여럿이면 세 경로가 다를 수 있다 — CookedManifest_JudgementOrder). 경계는 받는다(패키지
-// 64 byte·64 GiB, bundle 256개, 의존 65536개, 경로 256 byte, 프로파일 4096 byte, 엔진 버전 칸마다
+// 64 byte·64 GiB, bundle 256개, 의존 131072개, 경로 256 byte, 프로파일 4096 byte, 엔진 버전 칸마다
 // 0xFFFF, 쿠킹하지 않은 Soft 대상).
 TEST(CookedManifest_FieldRules) {
     AssetEnv env;

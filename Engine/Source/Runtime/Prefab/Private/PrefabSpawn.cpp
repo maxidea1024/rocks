@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <ContentHashing/DeriveGuid.h>
@@ -1557,6 +1558,13 @@ struct PrefabSpawnAccess {
         record.level = level;
         record.transform = param.transform;
         record.attachParent = param.attachParent;
+#if ROCKS_WITH_EDITOR_DATA
+        record.folderId = param.folderId;
+        if (auto named = record.label.TryAssign(param.label); !named) {
+            return Out::Failure(named.Error());
+        }
+#endif
+
         if (overrides != nullptr) {
             if (auto copied = CopyPrefabOverrideSet(*overrides, record.overrides); !copied) {
                 return Out::Failure(copied.Error());
@@ -1630,6 +1638,23 @@ struct PrefabSpawnAccess {
         record.transform = transform;
         return Result<void>::Success();
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    static Result<void> SetListing(PrefabWorld& prefabs, PrefabInstanceId instance,
+                                   StringView label, const Guid& folder) noexcept {
+        if (prefabs.FindInstance(instance) == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        PrefabInstanceRecord& record = *prefabs.instances_[instance.slot - 1].record;
+        if (auto named = record.label.TryAssign(label); !named) {
+            return named;
+        }
+
+        record.folderId = folder;
+        return Result<void>::Success();
+    }
+#endif
 
     // 인자 검사·instanceGuid 발급을 마친 결과 자리를 만든다.
     // overrides 집합마다 검증을 한 번 한다(13.6절 1 — 같은 포인터는 앞 인스턴스가 봤다: seen).
@@ -2054,8 +2079,16 @@ Result<void> PrefabWorld::CollectInstances(ObjectHandle level,
 }
 
 Result<uint32> PrefabWorld::InsertInstance(UniquePtr<PrefabInstanceRecord> record) noexcept {
-    const Guid guid = record->key;
-    if (instanceIndex_.Find(guid) != nullptr) {
+    auto slot = TakeInstanceSlot(record->key);
+    if (slot) {
+        instances_[slot.Value()].record = Move(record);
+    }
+
+    return slot;
+}
+
+Result<uint32> PrefabWorld::TakeInstanceSlot(const Guid& key) noexcept {
+    if (instanceIndex_.Find(key) != nullptr) {
         return Result<uint32>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -2075,7 +2108,7 @@ Result<uint32> PrefabWorld::InsertInstance(UniquePtr<PrefabInstanceRecord> recor
         }
     }
 
-    if (auto inserted = instanceIndex_.Insert(guid, slot); !inserted) {
+    if (auto inserted = instanceIndex_.Insert(key, slot); !inserted) {
         if (!reuse) {
             (void)instances_.TryRemoveAt(slot);
         }
@@ -2087,7 +2120,6 @@ Result<uint32> PrefabWorld::InsertInstance(UniquePtr<PrefabInstanceRecord> recor
         (void)freeInstances_.TryRemoveAt(freeInstances_.Size() - 1);
     }
 
-    instances_[slot].record = Move(record);
     return Result<uint32>::Success(slot);
 }
 
@@ -2248,6 +2280,14 @@ Result<void> SetPrefabInstanceTransform(PrefabWorld& prefabs, PrefabInstanceId i
 
     return PrefabSpawnAccess::MoveInstance(prefabs, instance, transform);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SetPrefabInstanceListing(PrefabWorld& prefabs, PrefabInstanceId instance,
+                                      StringView label, const Guid& folder) noexcept {
+    return instance.IsValid() ? PrefabSpawnAccess::SetListing(prefabs, instance, label, folder)
+                              : Result<void>::Failure(ErrorCode::Unsupported);
+}
+#endif
 
 Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
                                     const Guid& node) noexcept {

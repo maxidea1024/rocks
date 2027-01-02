@@ -42,6 +42,20 @@ internal static class FileHashCacheTests
             FileHashCache next = Attached(store);
             Verify.Equal("abba", Hash(next, "first", "x") + Hash(next, "second", "x") + Hash(next, "few", "x") + Hash(next, "file2", "x"), "Merged entries");
         });
+        // 같은 시계 눈금 안에 같은 크기로 다시 쓴 파일은 정체가 그대로다. 기억했으면 옛 해시가 나온다.
+        suite.Add("FileHashCache.FreshFilesAreHashedAgain", () =>
+        {
+            var cache = new FileHashCache();
+            // 시험이 느려도 오래된 파일이 되지 않게 앞날의 시각을 쓴다.
+            var fresh = new FileStamp(1, DateTime.UtcNow.AddHours(1).Ticks, "");
+            Verify.Equal("a", cache.Get("fresh", fresh, _ => "a", _ => fresh), "The first content");
+            Verify.Equal("b", cache.Get("fresh", fresh, _ => "b", _ => fresh), "The content written in the same clock tick");
+            Verify.Equal(("a", "a"), cache.GetDigests("pair", fresh, _ => ("a", "a"), _ => fresh), "The first digests");
+            Verify.Equal(("b", "b"), cache.GetDigests("pair", fresh, _ => ("b", "b"), _ => fresh), "The digests of the same clock tick");
+            var settled = new FileStamp(1, DateTime.UtcNow.AddHours(-1).Ticks, "");
+            Verify.Equal("a", cache.Get("settled", settled, _ => "a", _ => settled), "An older file");
+            Verify.Equal("a", cache.Get("settled", settled, _ => "b", _ => settled), "The remembered hash of an older file");
+        });
         suite.Add("FileHashCache.UnchangedCacheIsNotWritten", () =>
         {
             using TemporaryDirectory temporary = new();

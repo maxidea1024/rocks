@@ -4,6 +4,8 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <ObjectSerialization/ClassDefaults.h>
 #include <Platform/Fatal.h>
 
 namespace rocks::editor {
@@ -97,7 +99,20 @@ void EditDocument::OnBeforeEdit(const EditBatch& batch) noexcept {
     (void)batch;
 }
 
+Result<EditOutcome> EditDocument::RevertToDefault(Span<const ObjectHandle> targets,
+                                                  PropertyPath path, Allocator& scratch,
+                                                  EditOrigin origin) noexcept {
+    TransactionHistory& history = History();
+    return EditRevertToNodeBaseline(history.Registry(), history.Access(), targets, path, scratch,
+                                    origin);
+}
+
 void EditDocument::OnAfterEdit(const EditBatch& batch) noexcept {
+    if (const CommandIssue refused = TakeResultIssue();
+        refused != CommandIssue::None && batch.kind != EditChangeKind::Interactive) {
+        NotifyEditRefused(refused);
+    }
+
     for (const EditObjectResult& result : batch.results) {
         if (result.changed && Contains(result.object)) {
             Bump();

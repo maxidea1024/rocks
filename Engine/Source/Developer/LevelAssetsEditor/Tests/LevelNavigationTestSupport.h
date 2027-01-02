@@ -26,8 +26,9 @@ inline constexpr double StripLength = 2900.0;
 
 // X축으로 뻗은 바닥의 레벨 데이터다(NavLevelDataKind::Whole, 이름 없는 agent 하나). height가 다르면
 // byte도 다르다. 설정 없는 World의 navmesh와 지문이 같다. written은 쓸 상자이고 tile이 없는 자리면
-// 상자만 든 데이터가 된다. 실패하면 비어 있다.
-inline Array<uint8> StripNavigationIn(double height, const Box<double>& written) noexcept {
+// 상자만 든 데이터가 된다. surfaces면 tile 표면도 담는다. 실패하면 비어 있다.
+inline Array<uint8> StripNavigationIn(double height, const Box<double>& written,
+                                      bool surfaces = false) noexcept {
     namespace geometry_test = rocks::test::nav_test_geometry;
     Array<uint8> none(NavigationAllocator());
     NavGeometry geometry;
@@ -43,15 +44,16 @@ inline Array<uint8> StripNavigationIn(double height, const Box<double>& written)
 
     const Box<double> bounds =
         geometry_test::Bounds(50.0, 100.0, height - 100.0, 5900.0, 900.0, height + 100.0);
-    Result<NavMesh> built = geometry_test::BuildIn(geometry, bounds, NavAgentSettings{},
-                                                   NavMeshGenerationSettings{}, areas.Value());
+    Result<NavMesh> built =
+        NavMeshBuilder::Build(geometry, Span<const Box<double>>(&bounds, 1), NavAgentSettings{},
+                              NavMeshGenerationSettings{}, areas.Value(), nullptr, surfaces);
     if (!built) {
         return none;
     }
 
     NavLevelDataWriter writer;
     if (!writer.AddAgent(built.Value(), StringView(), Span<const Box<double>>(&written, 1),
-                         &names.pool)) {
+                         &names.pool, surfaces)) {
         return none;
     }
 
@@ -59,10 +61,11 @@ inline Array<uint8> StripNavigationIn(double height, const Box<double>& written)
     return bytes ? Move(bytes.Value()) : Move(none);
 }
 
-inline Array<uint8> StripNavigation(double height) noexcept {
+inline Array<uint8> StripNavigation(double height, bool surfaces = false) noexcept {
     return StripNavigationIn(height,
                              rocks::test::nav_test_geometry::Bounds(50.0, 100.0, height - 100.0,
-                                                                    5900.0, 900.0, height + 100.0));
+                                                                    5900.0, 900.0, height + 100.0),
+                             surfaces);
 }
 
 // 상자만 있고 tile이 없는 데이터다(바닥이 끝난 자리).

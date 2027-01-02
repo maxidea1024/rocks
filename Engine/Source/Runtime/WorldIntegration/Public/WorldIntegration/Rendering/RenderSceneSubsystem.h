@@ -308,6 +308,11 @@ public:
     // 두고 보낸다. 다시 만드는 동안 그리던 옛 인스턴스도 새 곡선을 받는다(아직 추가 전이면 추가가
     // 최종 곡선을 읽는다).
     void MarkSplineMeshDirty(RenderPrimitiveId primitive) noexcept;
+    // 컴포넌트의 custom primitive data가 바뀌었다(Docs/Design/Renderer 58.7절). 다음 BuildChanges가
+    // 컴포넌트의 지금 값을 읽어 인스턴스를 그대로 두고 보낸다. 한 프레임에 여러 번 불러도 한 번
+    // 보낸다. 다시 만드는 동안 그리던 옛 인스턴스도 새 값을 받는다(아직 추가 전이면 추가가 지금
+    // 값을 읽는다). 모르는 id는 무동작이다.
+    void MarkCustomPrimitiveDataDirty(RenderPrimitiveId primitive) noexcept;
     // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
     // 변환 마커도 함께 세운다. 렌더러가 받아들일 때까지 남는다.
     void ResetSceneVelocity(RenderPrimitiveId primitive) noexcept;
@@ -593,6 +598,8 @@ public:
                                  Span<const SceneMaterialRef> materials) noexcept override;
     Result<void> SetEditorDisplay(SlotHandle component, Span<const SceneMaterialRef> baseMaterials,
                                   Span<const SceneTerrainOverlay> overlays) noexcept override;
+    Result<void> SetCustomPrimitiveData(SlotHandle component,
+                                        Span<const float> values) noexcept override;
     Result<void> SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
     Result<uint32> RequestGrassMap(SlotHandle component,
@@ -915,6 +922,9 @@ private:
         // 스플라인 메시의 곡선이 바뀌었고(MarkSplineMeshDirty), 이번 packet에 실었다.
         bool splineDirty = false;
         bool splineInFlight = false;
+        // custom primitive data가 바뀌었고(MarkCustomPrimitiveDataDirty), 이번 packet에 실었다.
+        bool customDataDirty = false;
+        bool customDataInFlight = false;
         // 메시를 잡지 못한 오류를 로그에 남겼다.
         bool meshErrorReported = false;
         // 이전 변환 지우기 요청(ResetSceneVelocity)과 이번 packet에 실은 것이다.
@@ -1125,6 +1135,15 @@ private:
             immediate = immediate || other.immediate;
             smoothBlend = smoothBlend || other.smoothBlend;
         }
+    };
+
+    // 장면에 보낸 파라미터 컬렉션 하나다(ParameterCollectionConstants::version으로 견준다).
+    struct SentParameterCollection {
+        AssetId collection;
+        uint64 version = 0;
+        uint64 versionInFlight = 0;
+        bool isSent = false;
+        bool isInFlight = false;
     };
 
     // 광원 하나다(역할은 송신 때 정한다).
@@ -1641,6 +1660,14 @@ private:
     // 실패.
     // 곡선이 바뀐 스플라인 메시의 갱신을 싣는다.
     Result<void> BuildSplineMeshUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 값이 바뀐 프리미티브의 custom primitive data를 싣는다. 오류: 할당 실패.
+    Result<void> BuildCustomPrimitiveDataUpdates(FrameArena& arena,
+                                                 render::SceneChangeList& out) noexcept;
+    // 장면에 마지막으로 보낸 뒤 바뀐 파라미터 컬렉션 값을 싣는다(MaterialSystem 9.9절). 오류: 할당
+    // 실패.
+    Result<void> BuildParameterCollectionUpdates(FrameArena& arena,
+                                                 render::SceneChangeList& out) noexcept;
+    void CommitParameterCollections(bool accepted) noexcept;
     Result<void> BuildGroupUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 이번 packet에서 primitive의 묶음 갱신을 받을 장면 인스턴스다. 없으면 null이다.
     render::RenderInstanceId GroupTarget(const Primitive& primitive) const noexcept;
@@ -1789,9 +1816,15 @@ private:
         uint32 selectionSent = 0;
         uint32 selectionInFlight = 0;
         bool selectionLoaded = false;
+        // 머티리얼이 번호로 읽는 값이다(Renderer 58.7절). 렌더러가 가진 것과 다르면 dirty이고, 이번
+        // packet에 실었으면 inFlight다. 추가를 보내기 전의 값은 추가에 실린다.
+        float customPrimitiveData[render::RenderMaxCustomPrimitiveData] = {};
+        uint32 customPrimitiveDataCount = 0;
+        bool customPrimitiveDataDirty = false;
+        bool customPrimitiveDataInFlight = false;
         // 이 component를 대신 그리는 Polyte 메시다(Terrain 16.7절).
         TerrainPolyteLink polyte;
-        // 마지막으로 받은 값(Span은 비운다 — 아래 배열이 사본)이다.
+        // 마지막으로 받은 값(Span은 비운다 — 이 자리의 배열들이 사본)이다.
         render::TerrainRenderDesc desc;
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
@@ -1846,6 +1879,7 @@ private:
 
     // 다음 packet에 값을 싣게 한다.
     static void MarkTerrainDirty(TerrainEntry& entry) noexcept;
+    static void CopyCustomPrimitiveData(TerrainEntry& entry, Span<const float> values) noexcept;
     // 가상 텍스처에 그리는 component의 고친 자리를 모은다. scaleBias는 그 텍스처의 것이다.
     static void AddVirtualTextureEdit(TerrainEntry& entry, const Vec4& scaleBias,
                                       const TerrainTextureEdit& edit, bool movesSurface) noexcept;
@@ -1927,6 +1961,7 @@ private:
     // 미리 쥔 머티리얼이다. 처음 쥘 때 만든다(HoldMaterial).
     SharedPtr<detail::RenderMaterialHoldList> materialHolds_;
     RenderSceneStaticLighting staticLighting_;
+    Array<SentParameterCollection> parameterCollections_;
     // 굽지 않은 정적 메시의 라이트맵 크기 질의와 다음 Prepare가 다시 물을 것인가다.
     RenderUnbuiltLightmapQuery unbuiltLightmapQuery_;
     bool unbuiltLightmapsDirty_ = false;

@@ -90,6 +90,8 @@ public:
     // 글자를 덮지 않는다 — UE와 같다). 격자가 버린 칸은 목록에서 뺀다. 실패한 칸은 다시 보이기 한
     // 번에 Warning 한 줄(첫 행·칸 수)이다.
     void SyncCells(const ui::Element* focus) noexcept;
+    // 초점 때문에 SyncCells가 건너뛴 채 남은 칸이 있는지다. 초점이 떠나면 보기가 다시 읽는다.
+    bool HasSkippedCells() const noexcept;
 
     // 다시 보일 수 있는 값 칸 수다(격자가 아직 쥔 칸 — 시험).
     usize LiveCellCount() const noexcept;
@@ -350,6 +352,8 @@ public:
     // ResetToDefault다(바뀐 원소 수는 바로 다시 짓는다). 그 밖·명령 결과가 Success가 아니면
     // Warning.
     void OnResetToDefault(uint64 key) noexcept override;
+    // 초점이 떠난 행의 칸을 SyncCells가 건너뛰었으면 보기를 깨워 다음 프레임에 다시 읽는다.
+    void OnRowFocusLeft(uint64 key) noexcept override;
     // 단일 값 복사·붙여넣기다(세부 7 — ReflectionText 단일 값 표기, 클립보드는 SetPlatform).
     void OnCopy(uint64 key) noexcept override;
     void OnPaste(uint64 key) noexcept override;
@@ -576,6 +580,9 @@ private:
     void MarkResettable() noexcept;
     // 대상마다 노드 기준과 견줘 되돌릴 수 있는 마디의 differs를 고친다(세부 4 — ReadValues 끝).
     void ReadDefaults() noexcept;
+    // 기본값을 문서가 정하는 대상이면(EditDocument::FindDefaultDifferences) group의 행에 다름을
+    // 쓰고 참이다.
+    Result<bool> ReadDocumentDefaults(ObjectHandle target, uint32 group) noexcept;
     // 행 hook 상태를 읽는다(31장 세부 14 c1 — ReadValues 끝, hook이 없으면 모두 지운다).
     void ReadEditGate() noexcept;
     // 필드 마디마다 대상 타입의 CanEdit에 묻는다(29장 ST6d14 — ReadValues 끝). 빌리지 못한 대상은
@@ -830,6 +837,8 @@ private:
         WeakPtr<ui::Element> element;
         InspectorValueSync sync;
         bool syncsWhileFocused = false;
+        // 마지막 다시 보이기가 초점 때문에 건너뛰었다.
+        bool skipped = false;
     };
 
     Allocator& allocator_;

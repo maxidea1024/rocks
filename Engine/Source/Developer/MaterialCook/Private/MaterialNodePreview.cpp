@@ -61,8 +61,6 @@ namespace material_node_preview_file {
 namespace {
 
 constexpr StringView NoReasonMessage = "This node has no preview";
-constexpr StringView CollectionMessage =
-    "A node that uses a parameter collection cannot be previewed";
 constexpr StringView TextureKindMessage = "Only 2D textures can be previewed on a node";
 constexpr StringView ParameterConflictMessage =
     "Parameters with the same name have different default values";
@@ -90,8 +88,6 @@ Result<void> TakeProblem(const nodegraph::GraphDiagnosticList& diagnostics,
 // 그리지 못하는 까닭의 글이다. 그릴 수 있으면 비었다.
 StringView LimitMessage(UiMaterialLimit limit) noexcept {
     switch (limit) {
-    case UiMaterialLimit::ParameterCollection:
-        return CollectionMessage;
     case UiMaterialLimit::TextureKind:
         return TextureKindMessage;
     case UiMaterialLimit::None:

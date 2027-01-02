@@ -11,6 +11,8 @@
 #define MATERIAL_SUPPLY_VIEW 1
 #define MATERIAL_SUPPLY_VERTEX 1
 #define MATERIAL_SUPPLY_PRIMITIVE 1
+// 물체 행이 없다(custom primitive data는 0이다 — Renderer 58.5절).
+#define MATERIAL_SUPPLY_OBJECT_ROW 0
 #define MATERIAL_SUPPLY_SCENE 1
 #define MATERIAL_SUPPLY_POST_PROCESS 1
 

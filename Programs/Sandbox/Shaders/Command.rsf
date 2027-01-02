@@ -71,6 +71,19 @@ float4 ReaderPS(ReaderOutput input) : SV_Target0 {
     return float4(ReadItems[1].xy, input.color.z, 1.0);
 }
 
+// descriptor table 셋(VS 읽기, PS 읽기, PS 쓰기 셋)을 쓰는 그리기다. ReaderVS와 짝이다.
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture2D<uint> TableMarks0;
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture2D<uint> TableMarks1;
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture2D<uint> TableMarks2;
+
+float4 ThreeTablePS(ReaderOutput input) : SV_Target0 {
+    const uint2 pixel = (uint2)input.position.xy;
+    TableMarks0[pixel] = 0x7AB1E000u;
+    TableMarks1[pixel] = 0x7AB1E001u;
+    TableMarks2[pixel] = 0x7AB1E002u;
+    return float4(ReadItems[1].xy, input.color.z, 1.0);
+}
+
 RWByteAddressBuffer Arguments;
 
 [numthreads(1, 1, 1)]

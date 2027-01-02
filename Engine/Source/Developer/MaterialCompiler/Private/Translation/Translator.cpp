@@ -10,6 +10,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialLoweringContext.h>
 #include <MaterialCompiler/MaterialLoweringTable.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialPrerequisite.h>

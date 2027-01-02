@@ -1,6 +1,6 @@
 # 게임 안 콘솔
 
-기준일: 2027-01-01, 개정 8(열 때 입력 액션 비우기). 구현은 Showcase 세션이 맡는다.
+기준일: 2027-01-02, 개정 9(에디터가 이 모듈을 싣는다). 구현은 Showcase 세션이 맡는다.
 
 실행 중인 게임에서 키 하나(기본 F9)로 여닫는 창이다. 위에는 로그가 흐르고, 맨 아래 줄에 콘솔 명령과 CVar를 입력한다. 출시(Release) 구성으로 만드는 데모에서도 쓴다.
 
@@ -185,6 +185,7 @@ public:
 - 호스트는 viewport의 Application에 텍스트 입력 서비스를 붙여 둔다(`ui::WindowTextInput`). 없으면 Warning을 남기고, 콘솔은 조합 없이 글자를 받는다.
 - 화면 문구는 모두 `Loc(키, 영어 원문)`이고 `GameConsole`과 `ConsoleUi`에 둔다. Runtime 모듈의 문구는 쿠킹에 들어가지만 `Programs` 아래의 것은 들어가지 않는다. 그래서 데모의 `demo.*` 출력과 옵션창의 `Custom`은 영어로만 나온다.
 - 콘솔 설정에 표시 이름이나 Category가 있는 필드를 두면 에디터 메타 테이블(`en/Meta`)도 바뀐다. 이 테이블은 그 HEAD로 지은 RocksStrata로만 만들 수 있으므로, 묶음의 대표와 Localization에 알리고 묶음에서 만든다.
+- 에디터는 게임 안 콘솔을 띄우지 않지만 `GameConsole` 모듈은 싣는다(`RocksStrata.Build.cs`의 `DynamicModules`, `StrataModules.cpp`의 `StrataRuntimeModules`). 그래야 콘솔 설정이 에디터의 설정 화면에 나오고, 그 표시 문구가 `en/Meta`에 들어간다. 빠지면 `text-sync`가 오류로 멈춘다([Strata 40.14절](RocksStrata/40-PeerRequests.ko.md) 7항).
 
 ## 6. 데모의 명령
 
@@ -262,6 +263,7 @@ GC2에서 정한 것:
 
 ## 10. 개정
 
+- 개정 9(2027-01-02): 에디터가 싣는 모듈 목록에 `GameConsole`을 더했다. GC4가 리플렉션 타입 `GameConsoleSettings`를 만들면서 이 목록을 빠뜨려, 합친 뒤의 `text-sync`가 그 타입을 찾지 못하고 멈췄다.
 - 개정 8(2027-01-01): 열 때 입력 액션을 비운다(Game Play 리뷰). 만든 놓음을 평가기가 사람이 뗀 것으로 보아 Released와 Tap이 발동했다. `Flush`가 액션에 단 트리거의 상태를 남기던 것도 고쳤다([InputActions 4.3절](InputActions/04-Evaluation.ko.md)).
 - 개정 7(2027-01-01): GC4의 구현에서 정한 것. 설정을 CVar 대신 `Game` branch의 struct로 두었다. 키의 목록은 CVar로 적을 수 없고, `Engine` branch에 두면 전용 서버가 읽지 못한다. 프레임마다 부르는 `Update`를 더했다.
 - 개정 6(2027-01-01): GC3의 상세 설계. 개정 5대로면 게임 UI를 숨길 때 콘솔도 숨고, IME를 게임의 편집 칸에 빼앗기거나 닫은 뒤 꺼진 채 남았다. 맨 위 canvas와 텍스트 입력의 주인을 더했다. 수정 키, 창 사건, 패드의 처리를 정했다.

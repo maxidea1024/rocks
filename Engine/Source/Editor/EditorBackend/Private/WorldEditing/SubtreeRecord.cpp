@@ -32,12 +32,6 @@ namespace rocks::editor::detail {
 
 namespace {
 
-// 회수가 끝나 붙잡힌 노드인지다(아니면 회수 대기 — 외부 Borrow 등).
-bool IsReclaimed(World& world, ObjectHandle node) noexcept {
-    auto state = world.Objects().InspectLifecycle(world.Access(), node);
-    return state && state.Value() == ObjectLifecycle::Retired;
-}
-
 // 되살리는 항목 하나의 native 편집 데이터 읽기 문맥이다(WorldRestoreLoaded user).
 struct SubtreeNativeRestore {
     World& world;
@@ -322,66 +316,7 @@ void SubtreeRecord::DropSnapshot(SubtreeEntry& entry) noexcept {
     entry.imports.Empty();
     entry.pins.Clear();
     entry.orders.Empty();
-    entry.orderedChildren.Empty();
     entry.hiddenInEditor = false;
-}
-
-Result<void> SubtreeRecord::CaptureOrders(SubtreeEntry& entry) noexcept {
-    entry.orders.Clear();
-    entry.orderedChildren.Clear();
-    // 일반 하위 객체 부분 트리에는 장부 형(SceneComponent)이 없다(진입점이 거부한다).
-    if (roots_ == Roots::Subobject) {
-        return Result<void>::Success();
-    }
-
-    for (const ObjectHandle node : entry.nodes) {
-        // SceneComponent가 아닌 노드(Actor·일반 Component)는 TypeMismatch로 건너뛴다.
-        auto captured = world_.With<SceneComponent>(node, [&](SceneComponent& scene) noexcept {
-            const Span<const ObjectHandle> children = scene.Children();
-            if (children.Size() < 2) {
-                return Result<void>::Success();
-            }
-
-            if (auto room = entry.orders.TryReserve(entry.orders.Size() + 1); !room) {
-                return room;
-            }
-
-            ChildOrder order;
-            order.parent = node;
-            order.start = static_cast<uint32>(entry.orderedChildren.Size());
-            order.count = static_cast<uint32>(children.Size());
-            if (auto appended = entry.orderedChildren.TryAppend(children); !appended) {
-                return appended;
-            }
-
-            (void)entry.orders.TryPushBack(order);
-            return Result<void>::Success();
-        });
-        if (!captured && captured.Error() != ErrorCode::TypeMismatch) {
-            return captured;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-void SubtreeRecord::RestoreOrders(const SubtreeEntry& entry) noexcept {
-    for (const ChildOrder& order : entry.orders) {
-        for (uint32 index = 0; index < order.count; ++index) {
-            const ObjectHandle child = entry.orderedChildren[order.start + index];
-            auto placed = world_.With<SceneComponent>(
-                order.parent, [child, index](SceneComponent& scene) noexcept {
-                    return scene.ReorderChild(child, index);
-                });
-            if (!placed) {
-                Log::Warning(LogEditorBackend,
-                             "The order of the children of scene component #{Slot} could not be "
-                             "restored ({Error})",
-                             order.parent.slot, ErrorCodeName(placed.Error()));
-                break;
-            }
-        }
-    }
 }
 
 Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
@@ -399,17 +334,15 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
         return Result<void>::Failure(saved.Error());
     }
 
-    entry.imports.Clear();
-    if (auto reserved = entry.imports.TryReserve(saved.Value().Externals().Size()); !reserved) {
-        return reserved;
+    if (auto kept = entry.imports.Assign(world_, saved.Value().Externals()); !kept) {
+        return kept;
     }
 
-    for (const GraphExternal& external : saved.Value().Externals()) {
-        (void)entry.imports.TryPushBack(external.target);
-    }
-
-    if (auto captured = CaptureOrders(entry); !captured) {
-        return captured;
+    // 일반 하위 객체 부분 트리에는 장부 형(SceneComponent)이 없다(진입점이 거부한다).
+    if (roots_ != Roots::Subobject) {
+        if (auto captured = entry.orders.Capture(world_, entry.nodes.View()); !captured) {
+            return captured;
+        }
     }
 
     // 리플렉션 밖 데이터는 형 hook 짝이 직접 쓴다(40장 40.6절 3 — 실패는 스냅샷 실패).
@@ -704,6 +637,9 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
     Array<GraphDeferredEvent> events(allocator_);
     // 스냅샷을 쓸 때와 같은 한도다.
     const ObjectGraphLimits limits = MakeStructuralGraphLimits();
+    // 항목마다 다시 채운다.
+    Array<ObjectHandle> targets(allocator_);
+    Array<TypeId> types(allocator_);
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
             continue;
@@ -739,10 +675,16 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             loaded.user = &native;
         }
 
+        // 기록이 쥔 강한 import는 다른 기록이 아직 되살리지 못했을 수 있어 그대로 두고 실패로
+        // 알린다. 비운 것은 대상이 끝났다고 remap이 알린 것뿐이다.
         Result<void> restored = Result<void>::Success();
+        auto resolved = entry->imports.Resolve(world_, DeadImportMode::Keep, targets, types);
+        loaded.importTypes = types.View();
         RootRef<Object> revivedRoot;
-        if (roots_ == Roots::Subobject) {
-            auto revived = RestoreSubobject(*entry, loaded);
+        if (!resolved) {
+            restored = Result<void>::Failure(resolved.Error());
+        } else if (roots_ == Roots::Subobject) {
+            auto revived = RestoreSubobject(*entry, targets.View(), loaded);
             if (revived) {
                 revivedRoot = Move(revived.Value());
             } else {
@@ -752,9 +694,8 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             const auto restore = roots_ == Roots::Actor         ? &World::RestoreActor
                                  : roots_ == Roots::LevelScript ? &World::RestoreLevelScript
                                                                 : &World::RestoreComponent;
-            auto revived =
-                (world_.*restore)(entry->owner, entry->snapshot.View(), entry->imports.View(),
-                                  entry->hold, entry->position, loaded);
+            auto revived = (world_.*restore)(entry->owner, entry->snapshot.View(), targets.View(),
+                                             entry->hold, entry->position, loaded);
             if (!revived) {
                 restored = Result<void>::Failure(revived.Error());
             }
@@ -771,7 +712,7 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
 
         // 노드 순서로 다시 링크한 자식 목록을 원래 순서로 맞춘다(부착 기록보다 먼저 — 17.11절 c3
         // 리뷰).
-        RestoreOrders(*entry);
+        entry->orders.Restore(world_);
         // native 편집 데이터는 등록 전 콜백에서 읽었다. 실패해도 객체는 되살아난 채다(native
         // 상태만 형이 정한 빈 상태) — 구조 실패가 아니라 LastNativeData로 센다(40.6절 3).
         if (native.error != ErrorCode::None) {
@@ -812,6 +753,9 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
     }
 
     (void)BindDeferredEvents(world_.Objects(), world_.Access(), events.View(), true);
+    if (lateEvents_ && firstError == ErrorCode::None) {
+        lateEvents_->BindKept(world_);
+    }
 
     // 되살린 뒤 부착을 전 상태로 옮긴다(되살리지 못한 노드가 낀 항목은 항목별 실패다).
     const Result<void> reattached = attach_.MoveAll(false);
@@ -987,6 +931,7 @@ Result<void> SubtreeRecord::DiscardSubobject(SubtreeEntry& entry) noexcept {
 }
 
 Result<RootRef<Object>> SubtreeRecord::RestoreSubobject(SubtreeEntry& entry,
+                                                        Span<const ObjectHandle> imports,
                                                         const WorldRestoreLoaded& loaded) noexcept {
     // owner 자리가 없어졌으면(기록 밖에서 지운 Actor 아래 등) 되살리지 않는다(40.13절 2).
     if (auto placed = CheckSubobjectPlace(world_, entry.owner); !placed) {
@@ -999,7 +944,8 @@ Result<RootRef<Object>> SubtreeRecord::RestoreSubobject(SubtreeEntry& entry,
     ObjectGraphLoadOptions options;
     options.limits = *loaded.limits;
     options.baseOuter = entry.owner;
-    options.imports = entry.imports.View();
+    options.imports = imports;
+    options.importTypes = loaded.importTypes;
     options.revive = &entry.hold;
     options.keepUnresolvedEventBindings = true;
     options.deferredEvents = loaded.deferredEvents;

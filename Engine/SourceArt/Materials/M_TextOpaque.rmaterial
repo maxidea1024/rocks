@@ -1,0 +1,39 @@
+// World text (Docs/Design/Font 18.8): Unlit, Masked. Emissive = vertex color, mask = alpha of the font page.
+// The edge of a glyph is at alpha 0.5 in both distance field and mask pages, so the clip value is 0.5.
+// TextRenderComponent draws with it when no material is set, and finds it by a fixed asset id:
+//   asset-import /Engine/Materials/M_TextOpaque <this file> --asset-id=4f0c7a52-93de-4b1b-8e64-2d9a51c6f037
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Masked",
+    "traits.opacityMaskClipValue": 0.5,
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0f18-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0f18-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0f18-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0f18-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {"id": "00000000-0000-0f18-0001-000000000003", "type": "Material.VertexColor", "typeVersion": 1, "layout": {"x": -560.0, "y": 0.0}},
+          {"id": "00000000-0000-0f18-0001-000000000004", "type": "Material.FontSampleParameter", "typeVersion": 1, "layout": {"x": -560.0, "y": 260.0}, "properties": {"type": "FontSampleParameterProperties", "value": {"font": {"assetId": "fa1a5838-9f94-4e25-a360-0c6cb7957a31", "expectedClass": "Font"}, "fontTexturePage": 0, "parameterName": "Font", "parameterId": "b7d1e8a4-05c3-4f6e-9a27-61f38c0d5e92"}}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0f18-0001-000000000002", "Result"], "to": ["00000000-0000-0f18-0001-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0f18-0001-000000000003", "Result"], "to": ["00000000-0000-0f18-0001-000000000002", "EmissiveColor"]},
+          {"from": ["00000000-0000-0f18-0001-000000000004", "A"], "to": ["00000000-0000-0f18-0001-000000000001", "OpacityMask"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

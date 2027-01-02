@@ -71,6 +71,10 @@ void HeterogeneousVolumeComponent::ResendRenderValues() noexcept {
     }
 }
 
+void HeterogeneousVolumeComponent::OnCustomPrimitiveDataChanged() noexcept {
+    ResendRenderValues();
+}
+
 void HeterogeneousVolumeComponent::OnVolumeBoundsAssigned() noexcept {
     // bounds가 해상도, 프레임 변환, pivot에서 온다(UE OnSparseVolumeTextureChanged →
     // MarkRenderStateDirty).

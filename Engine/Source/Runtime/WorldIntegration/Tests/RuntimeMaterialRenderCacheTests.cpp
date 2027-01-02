@@ -609,6 +609,222 @@ TEST(WorldIntegration_RuntimeMaterialCacheLastWriteWins) {
     bench.cache.Release(bench.id);
 }
 
+// 글꼴 페이지: 부모를 읽는 중에 넣어도 글꼴 파라미터 모두에 들어가고, 보통 텍스처 파라미터는
+// 그대로다. 이름이나 키로 짚은 텍스처는 적은 순서와 상관없이 페이지를 이긴다. AppliedValue는
+// 그려지는 값을 준다(Docs/Design/Font 18.5절).
+TEST(WorldIntegration_RuntimeMaterialCacheFontPage) {
+    constexpr auto Kind = material::MaterialParameterType::Texture;
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
+    const RuntimeMaterialParameter detail = bench.parent.Named("Detail");
+    const auto shown = [&bench](uint32 parameter) noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        return desc.textures[desc.parameters[parameter].texture].slot;
+    };
+    const auto applied = [&bench](const RuntimeMaterialParameter& parameter) noexcept {
+        auto value = bench.cache.AppliedValue(bench.id, parameter, Kind);
+        return value && value.Value() != nullptr ? value.Value()->texture.asset : AssetId{};
+    };
+    const SlotHandle first = bench.resources.TextureSlot(FirstTexture);
+    const SlotHandle second = bench.resources.TextureSlot(SecondTexture);
+
+    REQUIRE(bench.store.SetFontPage(bench.id, RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    CHECK(bench.Info().state == MaterialRenderState::Loading);
+    bench.parent.parameters[WeightsParameter].isFont = true;
+    bench.ParentReady();
+    bench.cache.Update();
+    REQUIRE(bench.Info().desc != nullptr);
+    CHECK(shown(WeightsParameter) == first && shown(DetailParameter) == ParentTextureSlot);
+    CHECK(applied(weights) == FirstTexture && applied(detail).IsNull());
+
+    // 이름으로 짚은 값이 먼저 있어도, 나중에 넣은 페이지가 덮지 않는다.
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
+    bench.cache.Update();
+    CHECK(shown(WeightsParameter) == second && applied(weights) == SecondTexture);
+    REQUIRE(bench.store.ClearFontPage(bench.id));
+    REQUIRE(bench.store.SetFontPage(bench.id, RuntimeMaterialTexture(FirstTexture)));
+    bench.cache.Update();
+    CHECK(shown(WeightsParameter) == second && applied(weights) == SecondTexture);
+    REQUIRE(bench.store.Clear(bench.id, weights));
+    bench.cache.Update();
+    CHECK(shown(WeightsParameter) == first && applied(weights) == FirstTexture);
+
+    // 종류가 다른 이름 값은 버려지므로 페이지를 가리지 않는다.
+    REQUIRE(bench.store.SetScalar(bench.id, weights, 1.0f));
+    bench.cache.Update();
+    CHECK(shown(WeightsParameter) == first && applied(weights) == FirstTexture);
+
+    // 페이지를 지우면 부모 텍스처로 돌아가고 텍스처를 놓는다.
+    REQUIRE(bench.store.ClearFontPage(bench.id));
+    bench.cache.Update();
+    CHECK(shown(WeightsParameter) == ParentTextureSlot && applied(weights).IsNull());
+    bench.cache.Release(bench.id);
+    CHECK(bench.resources.Find(FirstTexture)->users == 0 &&
+          bench.resources.Find(SecondTexture)->users == 0 &&
+          bench.resources.Find(ParentAsset)->users == 0);
+}
+
+// 부모의 새 판에서 글꼴 파라미터가 늘거나 줄면 페이지가 따라간다. 새 판이 준비될 때까지는 앞 판의
+// 모습으로 그린다.
+TEST(WorldIntegration_RuntimeMaterialCacheFontPageRefreshed) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.parent.parameters[WeightsParameter].isFont = true;
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    REQUIRE(bench.store.SetFontPage(bench.id, RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.MarkSent(bench.id);
+    const auto shown = [&bench](uint32 parameter) noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        return desc.textures[desc.parameters[parameter].texture].slot;
+    };
+    const SlotHandle first = bench.resources.TextureSlot(FirstTexture);
+    REQUIRE(bench.Info().desc != nullptr);
+    CHECK(shown(WeightsParameter) == first && shown(DetailParameter) == ParentTextureSlot);
+
+    RenderResourceSwap swap(bench.allocator);
+    REQUIRE(swap.materials.TryPushBack(ParentAsset));
+    const auto refresh = [&](render::RenderMaterialDesc& next) noexcept {
+        bench.resources.Ensure(ParentAsset).desc = &next;
+        bench.cache.NoteRefreshed(swap);
+    };
+    // 글꼴 파라미터가 둘이 된다.
+    auto more =
+        material::TryCopyMaterialParameters(bench.parent.parameters.View(), bench.allocator);
+    REQUIRE(more);
+    more.Value()[DetailParameter].isFont = true;
+    render::RenderMaterialDesc both = bench.resources.materialDesc;
+    both.parameters = more.Value().View();
+    refresh(both);
+    CHECK(shown(DetailParameter) == ParentTextureSlot);
+    bench.cache.Update();
+    CHECK(shown(WeightsParameter) == first && shown(DetailParameter) == first);
+    bench.cache.MarkSent(bench.id);
+
+    // 글꼴 파라미터가 없어진다. 페이지를 바꿔도 아무 일이 없고, 텍스처를 잡지 않는다.
+    auto none =
+        material::TryCopyMaterialParameters(bench.parent.parameters.View(), bench.allocator);
+    REQUIRE(none);
+    none.Value()[WeightsParameter].isFont = false;
+    render::RenderMaterialDesc plain = bench.resources.materialDesc;
+    plain.parameters = none.Value().View();
+    refresh(plain);
+    bench.cache.Update();
+    CHECK(shown(WeightsParameter) == ParentTextureSlot &&
+          shown(DetailParameter) == ParentTextureSlot);
+    bench.cache.MarkSent(bench.id);
+    REQUIRE(bench.store.SetFontPage(bench.id, RuntimeMaterialTexture(SecondTexture)));
+    bench.cache.Update();
+    CHECK(shown(WeightsParameter) == ParentTextureSlot);
+    CHECK(bench.resources.Find(SecondTexture)->users == 0);
+
+    // 다시 생기면 그동안 바뀐 페이지를 읽는다.
+    bench.cache.MarkSent(bench.id);
+    refresh(both);
+    bench.cache.Update();
+    const SlotHandle second = bench.resources.TextureSlot(SecondTexture);
+    CHECK(shown(WeightsParameter) == second && shown(DetailParameter) == second);
+    bench.cache.Release(bench.id);
+    CHECK(bench.resources.Find(FirstTexture)->users == 0 &&
+          bench.resources.Find(SecondTexture)->users == 0 &&
+          bench.resources.Find(ParentAsset)->users == 0);
+}
+
+// 부모의 새 판을 렌더러가 아직 받지 않은 동안 페이지를 바꾸면, 렌더러에 있는 옛 판에는 그 판의 글꼴
+// 파라미터에만 새 페이지가 들어간다.
+TEST(WorldIntegration_RuntimeMaterialCacheFontPageWhileHeld) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.parent.parameters[WeightsParameter].isFont = true;
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    REQUIRE(bench.store.SetFontPage(bench.id, RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.MarkSent(bench.id);
+
+    // 새 판에서는 Weights가 아니라 Detail이 글꼴 파라미터다.
+    auto parameters =
+        material::TryCopyMaterialParameters(bench.parent.parameters.View(), bench.allocator);
+    REQUIRE(parameters);
+    parameters.Value()[WeightsParameter].isFont = false;
+    parameters.Value()[DetailParameter].isFont = true;
+    render::RenderMaterialDesc next = bench.resources.materialDesc;
+    next.parameters = parameters.Value().View();
+    bench.resources.Ensure(ParentAsset).desc = &next;
+    RenderResourceSwap swap(bench.allocator);
+    REQUIRE(swap.materials.TryPushBack(ParentAsset));
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    REQUIRE(bench.cache.HasUnsentValues(bench.id));
+
+    REQUIRE(bench.store.SetFontPage(bench.id, RuntimeMaterialTexture(SecondTexture)));
+    bench.cache.Update();
+    const auto shown = [](const render::RenderMaterialDesc& desc, uint32 parameter) noexcept {
+        return desc.textures[desc.parameters[parameter].texture].slot;
+    };
+    const SlotHandle second = bench.resources.TextureSlot(SecondTexture);
+    const render::RenderMaterialDesc* const held = bench.cache.PrepareHeldValues(bench.id);
+    REQUIRE(held != nullptr);
+    CHECK(shown(*held, WeightsParameter) == second);
+    CHECK(shown(*held, DetailParameter) == ParentTextureSlot);
+    bench.cache.MarkHeldValuesSent(bench.id);
+    REQUIRE(bench.Info().desc != nullptr);
+    CHECK(shown(*bench.Info().desc, WeightsParameter) == ParentTextureSlot);
+    CHECK(shown(*bench.Info().desc, DetailParameter) == second);
+
+    bench.cache.MarkSent(bench.id);
+    bench.cache.Release(bench.id);
+    CHECK(bench.resources.Find(FirstTexture)->users == 0 &&
+          bench.resources.Find(SecondTexture)->users == 0 &&
+          bench.resources.Find(ParentAsset)->users == 0);
+}
+
+// 삽입 텍스처를 글꼴 페이지로 넣으면 내용이 바뀔 때 다시 보내고, 페이지를 바꾸면 새것을 읽는
+// 중이어도 바로 그리지 않는다(주인이 곧 놓을 수 있다).
+TEST(WorldIntegration_RuntimeMaterialCacheLaneFontPage) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.parent.parameters[WeightsParameter].isFont = true;
+    bench.ParentReady();
+    const render::RenderHandle lane{SlotHandle{70, 3}};
+    REQUIRE(bench.store.SetFontPage(bench.id, RuntimeMaterialTexture(lane, LaneExtent)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    REQUIRE(bench.Info().desc != nullptr);
+    const auto shown = [&bench]() noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        return desc.textures[desc.parameters[WeightsParameter].texture].slot;
+    };
+    CHECK(shown() == lane.slot && bench.cache.UsesLaneTexture(lane));
+    bench.cache.MarkSent(bench.id);
+
+    const uint64 content = bench.Info().desc->textureContentRevision;
+    bench.cache.NoteLaneTextureContent(lane);
+    bench.cache.Update();
+    CHECK(bench.cache.HasUnsentValues(bench.id));
+    CHECK(bench.Info().desc->textureContentRevision == content + 1 && shown() == lane.slot);
+    bench.cache.MarkSent(bench.id);
+
+    bench.SetTexture(FirstTexture, TextureRenderState::Loading);
+    REQUIRE(bench.store.SetFontPage(bench.id, RuntimeMaterialTexture(FirstTexture)));
+    bench.cache.Update();
+    CHECK(shown() == ParentTextureSlot && bench.cache.HasUnsentValues(bench.id));
+    bench.cache.MarkSent(bench.id);
+    bench.cache.DropUnmarkedRetired();
+    CHECK(!bench.cache.UsesLaneTexture(lane));
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.cache.Update();
+    CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
+    bench.cache.Release(bench.id);
+    CHECK(bench.resources.Find(FirstTexture)->users == 0);
+}
+
 // 그리고 있는 머티리얼의 새 텍스처가 실패하면 앞 텍스처를 두고 다른 값은 바뀐다. 그 뒤 다른
 // 텍스처를 정하면 바뀐다.
 TEST(WorldIntegration_RuntimeMaterialCacheFailedTexture) {

@@ -41,8 +41,8 @@ CommandResult OutlinerAttachRejected(const OutlinerEditTarget& target,
         return OutlinerRejected(target, CommandIssue::InvalidTarget);
     }
 
-    target.document->NotifyEditRefused(CommandIssue::PlacedPrefab);
-    return OutlinerRejected(target, CommandIssue::PlacedPrefab);
+    target.document->NotifyEditRefused(CommandIssue::PlacedPrefabAttachment);
+    return OutlinerRejected(target, CommandIssue::PlacedPrefabAttachment);
 }
 
 CommandHeader OutlinerHeader(const OutlinerEditTarget& target, uint64 revision,

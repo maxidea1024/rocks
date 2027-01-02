@@ -44,13 +44,13 @@ Rocks의 목표는 더 좁다. 원형을 저장하거나 인스턴스를 지워�
 
 **E1 — 삭제의 undo는 같은 handle로 되살린다.** 14.7절의 "편집 undo 짝"(`CapturePrefabPlacement` → 파괴 → `SpawnPrefabPlacement`)을 버린다.
 - 다시 펼치면 handle이 바뀐다. 그 앞에 남긴 값 기록, 선택, 다른 Actor의 weak 참조가 모두 끊긴다. 값을 고치고 인스턴스를 지운 뒤 undo를 두 번 하면 두 번째가 갈 곳이 없다.
-- 대신 장부에서 떼고(`DetachInstance`) 보통 삭제처럼 스냅샷을 찍어 없앤다. undo는 되살리고 장부에 다시 넣는다(`AttachInstance`).
+- 대신 추적 항목과 스냅샷을 기록에 두고 Actor를 없앤다. undo는 같은 handle로 되살리고 추적 항목을 다시 넣는다. 방법은 [38장](38-Pf10Stages.ko.md) 16.45.17절이 정한다.
 - 놓기는 같은 기록의 반대 방향이다. 기록 형식은 하나다.
 
 **E2 — 펼치기는 `PrefabSubsystem`, 편집은 World 서비스가 맡는다.**
 - `PrefabSubsystem`을 편집 World와 Tryout World에도 만든다. 원형 공급을 묶을 때까지 아무것도 하지 않는다. 새 subsystem을 만들지 않는 까닭은 Tryout에서 도는 게임 코드(Sparks, 세이브, 네트워킹)가 `GetSubsystem<PrefabSubsystem>`을 찾기 때문이다.
 - `EditorLevelSession::Open`은 레벨을 열기 전에, Tryout은 Level이나 스트리밍 셀을 넣기 전에 편집기 원형 공급을 묶는다. `TryoutStartArgs`에 패키지 집합을 더한다. 미리보기 World와 commandlet은 묶지 않으므로 지금과 같다.
-- 저장 동기화(`PrefabPlacementSync`), 명시 표지, 전파 대기열은 편집 World에만 있는 `PrefabEditService`(EditorBackend, `EditorWorldService`)가 쥔다. 기록부와 Tick이 필요하기 때문이다.
+- 저장 동기화(`PrefabPlacementSync`), 명시 표지, 전파 대기열은 편집 World에만 있는 `PrefabEditService`(EditorBackend, 레벨 세션의 멤버)가 쥔다. 기록부와 Tick이 필요하기 때문이다.
 - 공급의 소유, Tryout의 구성, 거부를 두는 자리는 [38장](38-Pf10Stages.ko.md) 16.45.16절이 정한다.
 - 부수는 차례는 기록부 → 서비스 → World다. 기록이 떼어 둔 추적 항목을 쥔다.
 - `EditorBackend.Build.cs`에 Prefab과 PrefabEditor를 직접 의존으로 더한다. 지금도 LevelMeshBatching을 거쳐 의존하므로 순환은 없다. "EditorBackend는 PrefabEditor를 모른다"고 적은 곳(`WorldInheritedTextHook.h`, 현지화 06장)을 고친다.
@@ -63,7 +63,7 @@ Rocks의 목표는 더 좁다. 원형을 저장하거나 인스턴스를 지워�
 - gizmo만이 아니라 Details, Outliner, 명령, 여러 개 선택, "Keep simulation changes"도 이 길로 보낸다.
 - 루트의 `relativeTransform`을 바로 쓰는 편집은 `CanEdit`가 거부한다. 거부하지 않으면 조용히 override가 된다.
 
-**E5 — 섞인 목록도 한 기록이다.** 보통 Actor와 인스턴스를 함께 지우거나 복제하면 구조 단계 하나다. 서로의 참조를 함께 끊고 함께 잇는다.
+**E5 — 섞인 목록도 한 기록이다.** 보통 Actor와 인스턴스를 함께 지우거나 복제하면 Transaction 하나이고 undo 한 번이다. 안의 단계는 여럿이다(38장 16.45.17절). 서로의 참조를 함께 끊고 함께 잇는다.
 
 **E6 — 원형을 저장하면 펼친 인스턴스를 맞추고 기록을 새 객체에 잇는다.**
 - 시작은 저장이다(P7-D5). `SavePrefab`에 성공한 쪽이 열린 편집 World의 서비스마다 `QueueRebase(prefab)`를 부른다. `packagesChanged`는 저장이 아니라 편집과 undo마다 오므로 쓰지 않는다. 저장하지 않은 prefab 편집은 퍼지지 않는다.
@@ -82,13 +82,14 @@ Rocks의 목표는 더 좁다. 원형을 저장하거나 인스턴스를 지워�
 
 | 편집 | 지금 저장의 결과 | 막는 곳 |
 |---|---|---|
+| 루트가 없는 Actor에 SceneComponent를 더해 루트로 삼기 | 루트와 자리를 조용히 잃음 | Component 더하기가 거부한다 |
 | 인스턴스 루트를 밖의 Component에 붙이기 | 조용히 잃음 | `AttachRecorded`·`DetachRecorded`가 거부한다. 화면의 `CheckAttachActor`는 같은 함수로 먼저 알린다 |
 | 레벨 Actor를 인스턴스 안의 Component에 붙이기 | 저장 거부 | 같다 |
 | 인스턴스 안쪽 루트의 부착을 바꾸기 | 조용히 잃음 | 같다 |
 | 인스턴스의 객체 참조가 밖을 가리키기 | 저장 거부 | 값 편집의 `CanEdit`와 쓰기 검사. `SoftEntityId`는 된다 |
 | 인스턴스의 이벤트 바인딩 | 진단만 남기고 잃음 | 같다 |
 
-UE는 놓은 Blueprint 인스턴스가 레벨의 다른 Actor를 참조하고 다른 Actor에 붙을 수 있다. 그래서 막는 것은 중간 단계다. PF10f가 이 다섯을 저장할 수 있게 하고 막기를 푼다.
+UE는 놓은 Blueprint 인스턴스가 레벨의 다른 Actor를 참조하고 다른 Actor에 붙을 수 있다. 그래서 막는 것은 중간 단계다. PF10f가 이 여섯을 저장할 수 있게 하고 막기를 푼다.
 
 **E9 — 명시 표지는 서비스가 인스턴스마다 쥐고 기록과 함께 움직인다.** 표지가 없으면 열고 저장하기만 해도 원형과 같은 값으로 고정한 override가 사라진다.
 - 펼친 뒤 저장된 override 집합으로 표지를 채운다.
@@ -126,15 +127,15 @@ struct PlacedPrefabFailure {
     PlacedPrefabRefusal refusal = PlacedPrefabRefusal::None;
 };
 
-// prefab들을 level에 놓고 구조 단계 하나로 기록한다. placed는 places와 크기가 같고 같은 자리에
+// prefab들을 level에 놓고 한꺼번에 기록한다(undo 한 번). placed는 places와 크기가 같고 같은 자리에
 // 인스턴스의 열쇠를 받는다. 하나라도 실패하면 아무것도 놓지 않는다.
 Result<void> PlacePrefabsRecorded(TransactionHistory& history, World& world, ObjectHandle level,
                                   Span<const PrefabPlace> places, Span<Guid> placed,
                                   PlacedPrefabFailure* failure = nullptr) noexcept;
 
 // prefab을 놓을 수 있는지다. 에셋을 열지 않고 색인만 본다(끌고 있는 동안 부른다). 원형까지 봐야
-// 아는 까닭(BrokenPrefab)은 놓을 때 나온다.
-PlacedPrefabRefusal CheckPrefabPlace(World& world, ObjectHandle level, AssetId prefab) noexcept;
+// 아는 까닭(BrokenPrefab)과 문서가 아는 까닭(ReadOnlyLevel)은 놓을 때 나온다.
+PlacedPrefabRefusal CheckPrefabPlace(const World& world, ObjectHandle level, AssetId prefab) noexcept;
 
 struct PlacedPrefab {
     Guid key;
@@ -163,13 +164,14 @@ Result<void> MovePlacedPrefabsRecorded(TransactionHistory& history, World& world
 Result<void> RemovePlacedPrefabsRecorded(TransactionHistory& history, World& world,
                                          Span<const Guid> keys) noexcept;
 
-// 저장을 막거나 저장이 버린 것을 인스턴스마다 알린다(저장 결과 창이 쓴다).
+// 저장을 막았거나 저장이 버린 것 하나다. 마지막 기록의 것을 EditorLevelSession::
+// PlacedPrefabIssues()가 준다(저장 결과 창이 쓴다).
 struct PlacedPrefabIssue {
     Guid key;
     ObjectHandle node{};
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    bool blocksSave = false;
 };
-Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcept;
 ```
 
 - 인스턴스는 `PrefabInstanceId`가 아니라 열쇠(`PrefabInstanceRecord::key`)로 주고받는다. id는 되살릴 때마다 바뀌고 열쇠는 그대로다.
@@ -181,48 +183,7 @@ Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcep
 
 #### 16.45.5 기록
 
-구조 단계는 지금의 `SubtreeRecord`에 인스턴스 표를 더한다. 표의 원소는 다음을 쥔다.
-
-| 값 | 쓰임 |
-|---|---|
-| 열쇠 | 적용할 때 추적 항목을 찾는다 |
-| `PrefabDetachedInstance` | 없는 동안의 추적 항목(원형, override 기록, 노드 표, 원점)과 lease |
-| 앵커 표(Component, 앵커, frame) | 되살릴 때 다시 둔다 |
-| 명시 표지 | 되살릴 때 서비스에 돌려준다 |
-| 그래프 하나 | 인스턴스의 모든 루트를 함께 담는다 |
-
-- **그래프 하나**인 까닭은 루트 둘 사이의 필수 강한 참조다. 루트마다 따로 담으면 그런 prefab은 놓기도 지우기도 실패한다(`CheckRootLinks`).
-- **루트 목록은 적용할 때마다 추적 항목에서 다시 얻는다.** 기록한 뒤 원형이 바뀌어 루트가 늘거나 줄 수 있다. 늘어난 루트를 빠뜨리면 본문 Actor로 남아 저장된다.
-- **자리는 인스턴스의 것으로 적는다.** `Describe`가 펼친 Actor를 `Level::Actors()`에서 찾지 않게 한다. 기록부는 적용 전에 모든 단계의 `Prepare`를 부르므로, 놓기의 undo와 삭제의 redo에서 `Prepare`는 아직 펼쳐진 Actor를 본다.
-- 기록 크기(`SnapshotBytes`)에 추적 항목과 override 집합을 더한다. 원형은 공유하므로 세지 않는다.
-
-없애기(삭제, 놓기의 undo):
-1. 앵커 표와 명시 표지를 읽고, 되돌릴 때 쓸 메모리를 먼저 잡는다.
-2. 모든 인스턴스를 `DetachInstance`로 뗀다. Actor가 영속 목록으로 옮겨지지만 앵커는 남아 자리가 바뀌지 않는다.
-3. 지금의 없애기를 한다(들어오는 강한 참조 끊기 → 부착 떼기 → 스냅샷 → `DestroyActor(hold)` → 정리 → 회수).
-
-떼기가 참조 끊기보다 앞선다. `Level.spawnedActors`는 강한 참조 배열이라 나중에 떼면 참조 끊기가 이 장부까지 null로 만든다. 장부 필드 목록(`context.ledger`)에도 `spawnedActors`를 더한다.
-
-되살리기(삭제의 undo, 놓기의 redo):
-1. 지금의 되살리기를 한다. 앵커는 편입 전에 함께 넘긴다.
-2. 인스턴스마다 `AttachInstance`를 부르고 명시 표지를 돌려준다.
-3. 선택과 Outliner 알림은 2 뒤에 낸다. 앞에 내면 보통 Actor로 보인다.
-4. 원형이 그 사이 바뀌었으면 `QueueRebase`를 부른다(E7).
-
-인스턴스는 전부 있거나 전부 없다. 중간에 실패하면 이렇게 한다.
-
-| 실패 | 처리 |
-|---|---|
-| 몇 번째 인스턴스를 떼다가 | 앞서 뗀 것을 다시 넣는다. 단계는 바뀐 것이 없다 |
-| 참조 끊기, 스냅샷, 기록 자리 잡기 | 끊은 것을 되쓰고 모두 다시 넣는다 |
-| 루트 몇 개만 없앴다 | 없앤 루트를 스냅샷으로 되살리고 다시 넣는다. 되살리지 못하면 남은 루트도 없애고 "없음"으로 적는다 |
-| 루트 몇 개만 되살렸다 | 되살린 것을 없애고 "없음"으로 남는다 |
-| 되살린 뒤 다시 넣기 | 같다. 추적 항목 없는 Actor를 본문에 남기지 않는다 |
-| 같은 열쇠의 인스턴스가 이미 있다 | 그 인스턴스는 되살리지 않고 Warning을 낸 뒤 단계를 마친 것으로 본다. 실패로 두면 undo가 그 자리에서 계속 막힌다 |
-
-다시 넣기가 할당 때문에 실패하지 않도록 `DetachInstance`가 자리를 남겨 두고 `AttachInstance`가 그것을 쓴다.
-
-**World의 추가.** `WorldRestoreLoaded`에 앵커 목록을 더한다. 앵커 없이 등록하면 물리, 렌더, 길찾기가 틀린 자리에서 한 번 갱신된다. `SetComponentAnchor`는 등록한 Component만 받으므로 `WorldActorAdoption`처럼 앵커 표에 바로 쓴다. 실패하면 쓴 항목을 지운다.
+인스턴스를 없애고 되살리는 단계, 실패 처리, World에 더하는 함수는 [38장](38-Pf10Stages.ko.md) 16.45.17절에 있다. 처음 안은 `SubtreeRecord`에 인스턴스 표를 더하는 것이었고 그 절이 바꿨다. 여기에는 두 안에 공통인 참조 규칙만 둔다.
 
 **참조.**
 
@@ -234,11 +195,9 @@ Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcep
 | 인스턴스가 밖을 가리키는 참조 | 객체 참조는 E8이 막는다. `SoftEntityId`는 스냅샷에 남는다 | 같다 |
 | 지운 채 저장한 레벨 | 파일의 weak는 null, `SoftEntityId`는 그대로다 | 저장 뒤 undo해도 메모리의 값이 남아 있어 다시 풀린다 |
 
-**handle 바꾸기(`RemapObjects`).** 인스턴스 표의 handle(노드 표, 추가 노드, Actor, Level, 앵커)도 함께 바꾼다. Sparks를 다시 올려 없는 동안의 원형이 옛 타입을 쓰게 되면 그 원형을 버리고, 되살릴 때 다시 해석한다. 기록부를 비우지 않는다.
-
 #### 16.45.6 복제(AD2)
 
-59장 STD425의 `Unsupported`를 없앤다. 복제는 한 Transaction에서 구조 단계 하나다.
+59장 STD425의 `Unsupported`를 없앤다. 복제는 Transaction 하나이고 단계 순서는 38장 16.45.17절이 정한다.
 
 1. 목록을 보통 Actor와 인스턴스로 나눈다. 인스턴스마다 새 `instanceGuid`를, 보통 Actor마다 새 `entityGuid`를 먼저 낸다.
 2. 인스턴스마다 `DuplicatePrefabPlacement`(PF5g2)로 사본을 놓는다. 지금 상태를 뜨고, `entityFrame`을 비우고, 새 `instanceGuid`로 놓는다. 뜬 Transform은 레벨 좌표라 옮김 값은 World 좌표로 바꾼 뒤 더한다.
@@ -246,7 +205,7 @@ Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcep
 4. 놓기 전에 override 안의 `SoftEntityId`를 대응표로 고친다. 길은 공개 `PrefabPlacementRemapHook`이다.
 5. 노드 주소로 옛 handle → 새 handle 표를 만든다.
 6. 보통 Actor를 지금의 복제 순서로 만든다. 집합 밖 import가 5의 표에 있으면 새 handle을 준다.
-7. 명시 표지를 옮기고 모두 한 기록에 넣는다.
+7. 명시 표지를 새 열쇠로 옮기고 모두 한 Transaction에 넣는다.
 
 - 사본끼리의 참조는 사본을 가리킨다(STD421). 본문 → 인스턴스는 객체 참조와 `SoftEntityId` 둘 다, 인스턴스 → 본문과 인스턴스 → 인스턴스는 `SoftEntityId`다. 객체 참조는 E8이 풀릴 때(PF10f) 함께 된다.
 - 11장 14.7절의 "편집 undo 짝"은 E1이 바꾼다. 14.7절의 복제(PF5g2)는 2가 그대로 쓴다.
@@ -277,12 +236,13 @@ Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcep
 | 에셋이 없음, prefab이 아님 | `NotFound`, `TypeMismatch` |
 | 읽기 전용 레벨의 놓기·지우기·복제·옮기기 | `Unsupported`, `ReadOnlyLevel` |
 | 빈 목록, 크기가 다른 결과, 유한하지 않은 Transform | `InvalidArgument` |
-| 레벨 좌표로 바꾼 Transform이 shear | `Unsupported`. 성분마다 계산하는 지금의 역변환은 shear를 알리지 않으므로 되곱해 견주는 검사를 더한다 |
 | Tick이나 hook 안, 다른 편집 진행 중 | `Busy` |
 | 한 레벨의 배치 수 한도 | `CapacityExceeded`. 저장이 아니라 놓을 때 거부한다 |
 | 할당 실패 | `OutOfMemory` |
 
 실패하면 놓은 것을 모두 없애고 World를 부르기 전으로 되돌린다.
+
+옮겨 놓은 Level에서도 shear 오류는 없다. 배치는 레벨 좌표로 저장하지만, 펼치기가 씌우는 계산(`ApplyLevelTransformTo`)이 저장할 때의 계산(`RemoveLevelTransformFrom`)을 성분마다 정확히 되돌리므로 준 World 자리에 그대로 놓인다.
 
 #### 16.45.9 단계
 
@@ -295,7 +255,7 @@ Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcep
 | PF10d | 복제(AD2) | 섞인 목록의 참조가 사본을 가리킨다 |
 | PF10e | Strata 화면: 끌어 놓기, 선택, Outliner, 메뉴 | Strata가 맡는다 |
 | PF10g | 선택한 Actor를 prefab으로 만들기(16.45.14절). PF10d 뒤에 한다. 기록과 undo는 이 장이, 메뉴와 저장할 자리를 고르는 창은 Strata가 맡는다 | 만든 뒤 undo하면 원래 Actor가 같은 handle로 돌아온다 |
-| PF10f | 저장할 수 있는 부착, 밖을 가리키는 객체 참조, 이벤트 바인딩(E8을 푼다). 배치 형식이 바뀌므로 따로 설계하고 교차 검증한다 | E8 표의 다섯 줄이 저장하고 다시 열어도 남는다 |
+| PF10f | 저장할 수 있는 부착, 밖을 가리키는 객체 참조, 이벤트 바인딩(E8을 푼다). 배치 형식이 바뀌므로 따로 설계하고 교차 검증한다 | E8 표의 여섯 줄이 저장하고 다시 열어도 남는다 |
 
 - PF10a만 먼저 넣어도 쓸모가 있다. 지금은 배치가 든 레벨을 Strata에서 볼 수 없다.
 - PF10b는 안에서 나눠 구현하되 트렁크에는 함께 들어간다. 동기화만 켜고 E8이나 E9가 없으면 저장이 막히거나 값을 잃고, 옮기기가 없으면 옮길 때마다 override가 생긴다.
@@ -321,12 +281,12 @@ EditorTests `PlacedPrefab_*`. 먼저 지금 코드에서 실패하는 것을 확
 | 동기화 | 원형과 같은 값의 override가 열고 저장한 뒤에도 남고, 원형을 바꿔도 그 값이다. 편집의 undo가 표지도 되돌린다 |
 | 놓기 | 자리, 열쇠, undo와 redo 뒤 같은 handle, 저장하고 다시 열기, 루트가 여럿이고 서로 강하게 참조하는 prefab, 중첩과 variant |
 | 지우기 | undo 뒤 같은 handle·값·출처·앵커·추적 항목, 뜻이 같은 저장 결과, Actor 하나만 준 경우, 인스턴스 둘, 기록하지 않는 길, 지운 노드와 더한 노드가 있는 인스턴스, 펼치지 못한 배치 |
-| 중간 실패 | 16.45.5절 실패 표의 줄마다 하나, 할당 실패를 자리마다 |
+| 중간 실패 | 38장 16.45.17절 실패 표의 줄마다 하나, 할당 실패를 자리마다 |
 | 참조 | 16.45.5절 참조 표의 줄마다 하나 |
 | 만남 | 16.45.7절 표의 줄마다 하나 |
 | 등록 자리 | 되살릴 때 등록 hook이 앵커를 넣은 World 자리를 본다 |
 | 전파 | 제자리와 다시 펼침, 같은 prefab을 두 번 중첩, 사용자가 더한 노드, 기록과 선택이 이어짐, Transaction이 열린 동안 미룸, Tryout 동안 미룸, 사라진 노드를 참조하는 기록 |
-| 옮기기 | 기록 하나, 취소, 끄는 동안의 저장과 undo, override가 생기지 않음, 옮겨 놓은 Level, shear |
+| 옮기기 | 기록 하나, 취소, 끄는 동안의 저장과 undo, override가 생기지 않음, 옮겨 놓은 Level |
 | 복제 | 사본끼리의 참조, 명시 표지, 섞인 목록의 undo와 redo, `entityFrame`이 있는 인스턴스, 옮겨 놓은 Level |
 | 막기 | E8 표의 줄마다 거부와 까닭 |
 | Sparks 다시 올리기 | 지운 인스턴스가 기록에 있어도 undo가 된다 |
@@ -344,10 +304,10 @@ EditorTests `PlacedPrefab_*`. 먼저 지금 코드에서 실패하는 것을 확
 
 | 지적 | 반영 |
 |---|---|
-| 기록과 `Prepare`가 펼친 Actor에서 Fatal이다 | 16.45.5 자리 |
-| 참조 끊기가 World의 장부를 null로 만든다 | 떼기를 먼저 한다 |
+| 기록과 `Prepare`가 펼친 Actor에서 Fatal이다 | 인스턴스의 단계를 따로 둔다(16.45.17) |
+| 참조 끊기가 World의 장부를 null로 만든다 | 장부 필드(`spawnedActors`)를 끊기에서 뺀다 |
 | 원형이 바뀌면 기록한 루트 목록이 낡는다 | 적용마다 다시 얻는다 |
-| 중간 실패에 반쪽 인스턴스가 본문에 남는다 | 실패 표 |
+| 중간 실패에 반쪽 인스턴스가 본문에 남는다 | 인스턴스 전체를 한 번에 없애고 넣는다(16.45.17) |
 | 동기화를 켜면 원형과 같은 override를 잃는다 | E9 |
 | 밖을 가리키는 객체 참조 하나가 레벨 저장을 막는다 | E8, PF10f |
 | 루트 부착은 저장이 거부하는 것이 아니라 조용히 잃는다 | E8 |

@@ -52,6 +52,9 @@ struct GpuSceneInstance {
     uint group;
     // 스플라인 메시 값의 첫 원소 + 1이다(0이면 스플라인 메시가 아니다 — Renderer 56.3절).
     uint spline;
+    // custom primitive data의 첫 원소 + 1과 지금 값의 float4 수다(값이 없으면 둘 다 0이다 — Renderer 58.3절).
+    uint customData;
+    uint customDataElements;
 };
 
 #if defined(GPU_SCENE_DRAWS_VIRTUAL_SHADOW)
@@ -117,6 +120,8 @@ GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     instance.worldOffsetDisableDistanceSquared = worldOffset.y;
     instance.group = GpuSceneGroupLink(boundsExtent.w);
     instance.spline = GpuSceneSplineLink(boundsExtent.w);
+    instance.customData = (uint)sceneResources_instanceData[base + GpuSceneBoundsPadFloat4].w;
+    instance.customDataElements = (instance.flags >> GpuSceneInstanceCustomDataShift) & GpuSceneInstanceCustomDataMask;
     return instance;
 }
 

@@ -363,10 +363,10 @@ TEST(OutlinerActions_PlacedPrefabStaysAttached) {
     const uint64 revision = fixture.Revision();
     const auto attached = OutlinerActions::Attach(target, revision, placedOnly, parent);
     CHECK(attached.status == CommandStatus::Rejected);
-    CHECK(attached.issue == CommandIssue::PlacedPrefab);
+    CHECK(attached.issue == CommandIssue::PlacedPrefabAttachment);
     const auto detached = OutlinerActions::Detach(target, revision, mixed);
     CHECK(detached.status == CommandStatus::Rejected);
-    CHECK(detached.issue == CommandIssue::PlacedPrefab);
+    CHECK(detached.issue == CommandIssue::PlacedPrefabAttachment);
     CHECK(fixture.Revision() == revision && fixture.ParentOf(child) == parent);
 }
 

@@ -77,6 +77,10 @@ public:
     virtual bool CanPaste(uint64 key) const noexcept;
     virtual void OnCopyCategory(uint64 key) noexcept;
     virtual void OnPasteCategory(uint64 key) noexcept;
+    // 키보드 초점이 key 행(이름·값 칸·단추)을 떠났다. 행 안에서 옮긴 초점은 알리지 않고, 글 칸의
+    // 초점 잃음 확정이 먼저 온다. 초점을 가진 동안 덮지 않은 값 칸을 다시 보이는 자리다. 이 안에서
+    // 행을 다시 짓거나 초점을 옮기지 않는다(다음 프레임으로 미룬다).
+    virtual void OnRowFocusLeft(uint64 key) noexcept;
     // 행 메뉴의 Edit 묶음 끝에 더할 항목이다.
     virtual void CustomMenuItems(uint64 key, MenuBuilder& menu) noexcept;
     // 사용자가 펼침을 바꿨다(저장용 — 범주·속성은 PropertyGrid::MakePersistKey(item, false), 고급은

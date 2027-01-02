@@ -220,6 +220,10 @@
       "source": "Texture Collection Overrides",
       "context": "rocks::MaterialFunctionInstance::textureCollectionOverrides DisplayName"
     },
+    "4566f031-fb03-0f13-a850-1590c8b76298": {
+      "source": "Key",
+      "context": "rocks::FontParameterOverride::key DisplayName"
+    },
     "48c77d01-d8a7-c003-f396-7223543c0505": {
       "source": "Green",
       "context": "rocks::MaskPhysicalMaterials::green DisplayName"
@@ -399,6 +403,10 @@
     "7bb22629-8bbc-2b87-a988-c59fc2b1fed4": {
       "source": "Parameters",
       "context": "rocks::Material::parameters DisplayName"
+    },
+    "7c551ebf-1183-e317-feb9-ab12a632c3d3": {
+      "source": "Font",
+      "context": "rocks::FontParameterOverride::font DisplayName"
     },
     "7d9ea070-c45c-8043-0315-bf514ad06a7b": {
       "source": "Preview Blend Mode",
@@ -628,10 +636,6 @@
       "source": "Value",
       "context": "rocks::UserSceneTextureOverride::value DisplayName"
     },
-    "bca6b2af-1455-12a7-f122-37c3f2bb9bbe": {
-      "source": "Material",
-      "context": "Category Material"
-    },
     "bce79cd8-dcb6-7f88-8876-33008778fa78": {
       "source": "Static Enum Overrides",
       "context": "rocks::MaterialInstance::staticEnumOverrides DisplayName"
@@ -760,9 +764,17 @@
       "source": "User Exposed Caption",
       "context": "rocks::MaterialFunction::userExposedCaption DisplayName"
     },
+    "eb5c7f6c-1e03-8c69-98e1-a93a1ab4274d": {
+      "source": "Font Parameter Override",
+      "context": "rocks::FontParameterOverride DisplayName"
+    },
     "eca6be9c-bd62-c2da-aee4-daebba44d889": {
       "source": "Usage",
       "context": "Category Usage"
+    },
+    "ecd22043-053b-4108-e262-4fc9ddbd5ef9": {
+      "source": "Page",
+      "context": "rocks::FontParameterOverride::page DisplayName"
     },
     "ef1c73bd-87f3-d572-6a67-4d675e4b0d77": {
       "source": "Double Vector Overrides",

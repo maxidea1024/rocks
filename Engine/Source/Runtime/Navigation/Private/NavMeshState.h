@@ -14,6 +14,7 @@
 #include "NavBuildPlan.h"
 #include "NavDetourFilter.h"
 #include "NavQueryContext.h"
+#include "NavTileSurface.h"
 
 #include <DetourNavMesh.h>
 #include <DetourNavMeshQuery.h>
@@ -28,7 +29,8 @@ static_assert(sizeof(dtPolyRef) == sizeof(NavPolyRef), "DT_POLYREF64 must reach 
 struct NavMesh::State {
     State() noexcept
         : bounds(NavigationAllocator()), droppedLinks(NavigationAllocator()),
-          unloadedTiles(NavigationAllocator()), tileBuildNanoseconds(NavigationAllocator()) {
+          unloadedTiles(NavigationAllocator()), tileBuildNanoseconds(NavigationAllocator()),
+          surfaces(NavigationAllocator()) {
     }
 
     ~State() {
@@ -77,6 +79,9 @@ struct NavMesh::State {
     // tile마다 지은 시간(ns)이다(9.6절 — 디버그 표시, 열쇠 TileKeyOf). ROCKS_DEBUG_DRAWING이 0이면
     // 비어 있다. 레벨 데이터에서 붙은 tile은 없다.
     HashMap<uint64, uint64> tileBuildNanoseconds;
+    // 형상으로 지은 좌표의 tile 표면이다(14.5절 — 열쇠 TileKeyOf). tile이 빈 좌표도 표면이 있으면
+    // 든다. plan.keepSurfaces가 거짓이면 비어 있다.
+    HashMap<uint64, SharedPtr<const navigation::NavTileSurface>> surfaces;
 };
 
 namespace navigation {

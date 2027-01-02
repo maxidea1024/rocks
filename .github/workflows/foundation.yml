@@ -45,6 +45,8 @@ jobs:
       # Reflection metadata runs both front ends and compares their outputs byte for byte; the clang front end keeps its checks until they move to
       # generated checks (Docs/Design/ReflectionHeaderParser.ko.md HP5b, HPD15). Local builds use the header front end by default.
       ROCKS_META_FRONTEND: shadow
+      # CI always compiles: results are never restored from a shared store (Docs/Design/BuildReuse section 3.5).
+      ROCKS_COMPILE_STORE: 'off'
     defaults:
       run:
         shell: pwsh
@@ -89,10 +91,10 @@ jobs:
       - name: Download the pinned WARP (Windows)
         if: matrix.leg == 'windows' && (matrix.suite == 'main' || matrix.suite == 'modular')
         run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Direct3DWarp
-      # Shader tools: Rocks Strata compiles its shaders when it starts. On Windows the compile worker opens all four together, also when the only
+      # Shader tools: Rocks Strata compiles its shaders when it starts, and the commandlet tests cook the engine shader libraries. On Windows the compile worker opens all four together, also when the only
       # format is D3D12.
       - name: Download the shader tools (Windows)
-        if: matrix.suite == 'editor'
+        if: matrix.suite == 'editor' || matrix.suite == 'modular'
         run: |
           foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools', 'D3DCompiler') {
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
@@ -214,12 +216,19 @@ jobs:
           $executable = if ($IsWindows) { 'out/ci-logbench-release/bin/LogBench.exe' } else { 'out/ci-logbench-release/bin/LogBench' }
           dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll log-release --root . --native-executable $executable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Warnings that only Release raises (code left unused when checks compile out) need every engine module compiled in Release. The target
+      # Engine holds all runtime modules and engine plugins and links no executable. The sdk jobs check the public headers, so this step does
+      # not (Docs/Design/BuildTargets section 3.14, BD74). Windows only: macOS has few runners.
+      - name: Compile the engine modules in Release (Windows)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'release' && runner.os == 'Windows' }}
+        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Release /p:RocksTarget=Engine /p:HeaderChecks=off /v:minimal
       - name: Preserve reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: foundation-${{ matrix.leg }}-${{ matrix.suite }}
           path: |
+            out/**/tests/batches/*.tests
             out/**/foundation-report.json
             out/**/build-evidence.json
             out/**/*report.json
@@ -245,6 +254,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RequireVerifiedToolchain: 'on'
+      # CI always compiles: results are never restored from a shared store (Docs/Design/BuildReuse section 3.5).
+      ROCKS_COMPILE_STORE: 'off'
     defaults:
       run:
         shell: pwsh

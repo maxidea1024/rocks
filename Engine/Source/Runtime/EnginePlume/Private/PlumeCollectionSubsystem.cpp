@@ -15,6 +15,7 @@
 #include <EnginePlume/PlumeRegistryMeshBoundsLookup.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
 #include <Meta/GeneratedType.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeParameterCollection.generated.h>
 #include <Plume/PlumeParameterCollection.h>
@@ -221,6 +222,10 @@ Result<AssetId> PlumeCollectionSubsystem::InstanceCollection(AssetId instance) n
 
     ObjectRegistry& registry = manager->Registry();
     const ObjectAccessContext access = registry.OwnerAccess();
+    // 자산은 에셋 매니저 Registry에 있다. World tick·효과 더하기 안에서는 World 문맥이 열려 있어
+    // 다른 Registry의 Borrow를 Get이 WrongContext로 거부하므로 자산 문맥을 연다(ObjectRefs.h
+    // Borrow::Get — StaticMeshPortResolve와 같다). 이 범위에서는 World 객체를 건드리지 않는다.
+    const ObjectAccessScope scope(access);
     auto instanceObject = HoldAsset(*manager, instance, "parameter collection instance");
     if (!instanceObject) {
         return Found::Failure(instanceObject.Error());
@@ -290,6 +295,8 @@ PlumeCollectionSubsystem::BuildStoreBody(AssetId collection, AssetId seed,
     }
 
     const ObjectAccessContext access = registry.OwnerAccess();
+    // 자산 문맥을 연다(InstanceCollection과 같은 까닭). 만든 저장소는 Registry 객체가 아니다.
+    const ObjectAccessScope scope(access);
     auto collectionObject = HoldAsset(*manager, collection, "parameter collection");
     if (!collectionObject) {
         return Made::Failure(collectionObject.Error());

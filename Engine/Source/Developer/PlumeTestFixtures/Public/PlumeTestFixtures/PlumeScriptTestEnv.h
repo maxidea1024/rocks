@@ -462,7 +462,9 @@ struct VmRun {
         if (parameters != nullptr) {
             for (int32 index = 0; index < parameters->VariableCount(); ++index) {
                 const PlumeDataSetVariable variable = parameters->Variable(index);
-                Need(static_cast<bool>(parameterLayout.AddVariable(variable.name, variable.type)),
+                // half 성분은 float 열이다(VmRunParameterLayout·형식 읽기와 같다 — PUD548).
+                Need(static_cast<bool>(parameterLayout.AddVariable(variable.name, variable.type,
+                                                                   PlumeHalfColumns::Float)),
                      "Plume script test parameter layout failed");
             }
         }

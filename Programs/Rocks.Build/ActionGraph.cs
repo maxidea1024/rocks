@@ -49,7 +49,7 @@ internal sealed record NativeAction(string Id, string Module, string Kind, strin
         {
             if (!File.Exists(input))
             {
-                throw new FileNotFoundException("Declared build input does not exist.", input);
+                throw new FileNotFoundException($"Declared build input does not exist: {input}", input);
             }
 
             tokens.Add(input);
@@ -219,6 +219,7 @@ internal static class ActionGraph
         string root = DirectoryPath.Full(request.RootDirectory);
         string output = DirectoryPath.Full(request.OutputDirectory, root);
         bool ide = request.PlanMode == NativePlanMode.Ide;
+        var workspace = new WorkspacePaths(root, output);
         string[] targetArguments = TargetCompileArguments(request, root).ToArray();
         var modules = new Dictionary<string, NativeModuleInput>(StringComparer.OrdinalIgnoreCase);
         foreach (var module in request.Modules)
@@ -504,7 +505,13 @@ internal static class ActionGraph
             // BuildInfo)에는 넣지 않는다. clang-cl은 -MD·-MF를 /clang:로만 받는다(실측).
             string[] depfile = windows ? ["/clang:-MD", "/clang:-MF" + NativeAction.DepfilePlaceholder]
                 : ["-MD", "-MF", NativeAction.DepfilePlaceholder];
-            string ObjectOf(string file) => Path.Combine(objectDirectory, Fingerprints.Strings([file])[..20] + (windows ? ".obj" : ".o"));
+            // 물리 action은 소스를 루트 기준 상대 경로로 넘긴다(도구는 루트에서 돈다). clang은 받은 철자 그대로를 익명 namespace 이름의
+            // 해시와 디버그 정보에 쓰므로, 절대 경로면 작업 사본마다 object가 다르다(Docs/Design/BuildReuse 3.4.1절).
+            string[] PhysicalUnit(string file, NativeLanguage language, string objectPath) => windows
+                ? ["-Xclang", "-object-file-name=" + Path.GetFileName(objectPath), .. TranslationUnit(workspace.Relative(file), language)]
+                : TranslationUnit(file, language);
+            // 이름은 작업 사본과 무관한 경로로 정한다. action Id도 이 이름에서 나온다.
+            string ObjectOf(string file) => Path.Combine(objectDirectory, Fingerprints.Strings([workspace.Key(file)])[..20] + (windows ? ".obj" : ".o"));
 
             // 묶음 구성(6절). 손으로 쓴 C++ 소스와 리플렉션 생성 소스는 따로 묶는다(생성 소스는 파일 지역 이름 없이 나오므로 모듈의
             // 충돌 정리와 무관하게 묶을 수 있다 — GSD9). 묶지 않는 소스는 모두 단독 번역 단위다.
@@ -696,7 +703,7 @@ internal static class ActionGraph
                 // --timing: clang -ftime-trace 결과를 출력으로 받아 빌드 끝에 집계한다(12절).
                 string[] timing = request.Timing ? [(windows ? "/clang:" : "") + "-ftime-trace={OUTPUT2}"] : [];
                 planned.Actions.Add(new(id, module.Name, "Compile", request.Toolchain.CompilerPath,
-                    [.. arguments, .. roots, .. forced, .. timing, .. depfile, .. TranslationUnit(unit.File, language)],
+                    [.. arguments, .. roots, .. forced, .. timing, .. depfile, .. PhysicalUnit(unit.File, language, objectPath)],
                     request.Timing ? [objectPath, recordPath, objectPath + TimingReport.TraceExtension] : [objectPath, recordPath],
                     unitInputs, headers, [.. extraInputs, .. ispcHeaderFiles], [.. usesPch ? new[] { pch!.Action.Id } : [], .. ispcActions],
                     [request.ContextFingerprint, request.Configuration.ToString(), module.Optimization.ToString(), .. unit.Members], unit.File,
@@ -919,6 +926,9 @@ internal static class ActionGraph
                         // 링크 임시 폴더 경로가 배포 실행 파일에 새지 않고, 디버거는 기호 경로에서 이름·GUID·age로 찾는다
                         // (Docs/Design/CrashHandlingAndLaunch.ko.md 14.4절 D16).
                         finalArguments.AddRange(["/DEBUG:FULL", "/PDB:{OUTPUT1}", "/PDBALTPATH:%_PDB%"]);
+                        // object의 디버그 정보는 루트 기준 상대 경로다. 링크하는 작업 사본의 절대 경로를 PDB에 적어 디버거가 소스를 찾게 한다
+                        // (Docs/Design/BuildReuse 3.4.1절).
+                        finalArguments.Add("/pdbsourcepath:" + workspace.Root);
                         if (importLibrary is not null)
                         {
                             // 소비 모듈·실행 파일이 링크하는 import 라이브러리다.
@@ -1133,6 +1143,7 @@ internal static class ActionGraph
     /// (로그 호출 위치·assert 위치가 빌드 장소를 담지 않는다). 루트는 소스 루트와, 설치 SDK 게임 빌드면 SDK 루트다. 디버그 정보 경로는
     /// 바꾸지 않으므로 <c>-ffile-prefix-map</c>이 아니다. clang-cl은 이 옵션을 직접 받지 않아 <c>/clang:</c>로 넘긴다. clang은
     /// Windows에서 접두를 구분자·대소문자 무관하게 맞춘다(clang-cl 21.1.6로 확인).</item>
+    /// <item>Windows: object가 작업 사본 경로를 담지 않게 하는 인자(<see cref="WorkspaceIndependentArguments"/>).</item>
     /// </list>
     /// </summary>
     internal static IEnumerable<string> TargetCompileArguments(NativeBuildRequest request, string root)
@@ -1160,6 +1171,37 @@ internal static class ActionGraph
             string mapped = directory.EndsWith(separator) ? directory : directory + separator;
             yield return (windows ? "/clang:" : "") + "-fmacro-prefix-map=" + mapped + "=";
         }
+
+        if (windows)
+        {
+            foreach (string argument in WorkspaceIndependentArguments(root, DirectoryPath.Full(request.OutputDirectory, root)))
+            {
+                yield return argument;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 같은 입력의 object가 어느 작업 사본에서나 같은 byte인가(WorkspaceIndependenceTests가 지키는 목록이다). Coverage는 소스의 절대 경로를
+    /// 커버리지 기록에 담고, Windows 밖의 플랫폼은 아직 확인하지 않았다(Docs/Design/BuildReuse 3.4.1절).
+    /// </summary>
+    internal static bool MakesWorkspaceIndependentObjects(NativePlatform platform, NativeConfiguration configuration) =>
+        platform == NativePlatform.Windows && configuration != NativeConfiguration.Coverage;
+
+    // 작업 사본 경로와 컴파일한 시각을 object에 남기지 않는 인자다(Docs/Design/BuildReuse 3.4.1절). 매핑이 여럿 맞으면 clang은 마지막에 준
+    // 것을 고르므로 출력 폴더의 매크로 매핑이 루트 매핑 뒤에 와야 한다. 진단은 소스를 상대 경로로 넘겨도 절대 경로로 낸다.
+    private static string[] WorkspaceIndependentArguments(string root, string output)
+    {
+        static string Folder(string path) => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
+        return
+        [
+            "/clang:-fmacro-prefix-map=" + Folder(output) + "=out" + Path.DirectorySeparatorChar,
+            "/clang:-fdebug-prefix-map=" + Folder(root) + "=." + Path.DirectorySeparatorChar,
+            "/clang:-fdebug-compilation-dir=.",
+            "/clang:-fdiagnostics-absolute-paths",
+            "-Xclang", "-gno-codeview-command-line",
+            "/Brepro"
+        ];
     }
 
     /// <summary>Release의 최적화된 모듈만 ThinLTO bitcode로 만든다. 최적화를 끈 모듈은 일반 object로 남는다.</summary>

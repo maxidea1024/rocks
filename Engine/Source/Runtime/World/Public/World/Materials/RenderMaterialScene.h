@@ -144,6 +144,12 @@ public:
     virtual RuntimeMaterialParameterState
     FindParameter(const SceneMaterialRef& material, Name parameter,
                   RuntimeMaterialValueKind kind) const noexcept = 0;
+
+    // kind 종류(Scalar나 Vector)의 parameter가 읽는 custom primitive data의 첫 번호다(에셋이면 그
+    // 에셋, 런타임 머티리얼이면 부모). 오류: 머티리얼을 아직 읽지 못함 NotReady, 그런 파라미터가
+    // 없거나 custom primitive data를 읽지 않음 NotFound(읽기에 실패한 머티리얼도 같다).
+    virtual Result<uint32> FindPrimitiveDataIndex(const SceneMaterialRef& material, Name parameter,
+                                                  RuntimeMaterialValueKind kind) const noexcept = 0;
 };
 
 } // namespace rocks
