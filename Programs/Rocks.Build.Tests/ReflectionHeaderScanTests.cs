@@ -41,6 +41,7 @@ internal static class ReflectionHeaderScanTests
         }
 
         Snapshot(root);
+        RememberedMarks(root);
         pass("reflection header scan: byte filter keeps markup, comments and directives are not markup, UTF-8 and UTF-16 BOM, shader parameters");
     }
 
@@ -124,6 +125,48 @@ internal static class ReflectionHeaderScanTests
         Check(Found([first], [], snapshot) == "Marked.h:False" && snapshot.FilesUnder(module, ".cpp").Count == 2, "a snapshot keeps the tree it read");
         Check(Found([first], [], new()) == "" && Found([first], [], null) == "" && new SourceTreeSnapshot().FilesUnder(module, ".cpp").Count == 3,
             "a new snapshot reads the changed tree");
+    }
+
+    // 표지는 파일 정체로 기억한다. 정체가 그대로면 열지 않고, 크기·수정 시각·파일 하나라도 달라지면 다시 읽는다.
+    private static void RememberedMarks(string root)
+    {
+        string module = Path.Combine(root, "remembered-marks");
+        string directory = Directory.CreateDirectory(Path.Combine(module, "Public")).FullName;
+        string header = Path.Combine(directory, "Marked.h");
+        const string marked = "ROCKS_CLASS()\nclass A {};\n";
+        string plain = "class A {};".PadRight(marked.Length);
+        DateTime written = DateTime.UtcNow.AddHours(-1);
+        void Write(string text, DateTime time)
+        {
+            File.WriteAllText(header, text);
+            File.SetLastWriteTimeUtc(header, time);
+        }
+
+        int Count() => ReflectionHeaderScan.Discover(module, [directory], [], new SourceTreeSnapshot()).Count;
+        Write(marked, written);
+        Check(Count() == 1, "the marked header is found");
+        Write(plain, written);
+        bool identified = FileIdentity.TryGet(header, out _);
+        Check(Count() == (identified ? 1 : 0), "an unchanged identity is not read again");
+        Write(plain, written.AddSeconds(1));
+        Check(Count() == 0, "a new time reads the header again");
+        Write(marked + "\n", written.AddSeconds(1));
+        Check(Count() == 1, "a new size reads the header again");
+
+        // 같은 크기와 시각의 다른 파일로 바꿔 놓은 것이다.
+        string other = Path.Combine(directory, "other.tmp");
+        File.WriteAllText(other, plain + "\n");
+        File.SetLastWriteTimeUtc(other, written.AddSeconds(1));
+        File.Move(other, header, overwrite: true);
+        Check(Count() == 0, "another file in its place is read");
+
+        // 방금 쓴 파일은 기억하지 않는다. 시각의 같은 눈금 안에 같은 크기로 다시 쓰면 정체가 그대로이기 때문이다. 눈금의 운에 기대지 않게 시각을
+        // 앞날로 고정한다(정체의 시각은 플랫폼마다 세는 기준 연도가 다르다).
+        DateTime now = DateTime.UtcNow.AddMinutes(10);
+        Write(marked, now);
+        Check(Count() == 1, "a header written just now");
+        Write(plain, now);
+        Check(Count() == 0, "a header written just now is not remembered");
     }
 
     private static byte[] Utf8(string text) => new UTF8Encoding(false).GetBytes(text);

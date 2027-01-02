@@ -19,21 +19,18 @@ try
     // 편집기의 정상 취소 신호(입력 pipe의 끝 — Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.122절 M1)를 떼고 명령을 돈다.
     int exit = await CancelSignal.RunAsync(args, cancellation, BuildCommand.RunAsync);
     // 파일 해시 기억을 다음 빌드에 남긴다(FileHashCache — BuildCommand가 붙였을 때만).
-    FileHashCache.BuildInputs.Save();
-    FileHashCache.SourceSnapshots.Save();
+    FileHashCache.SaveAll();
     return exit;
 }
 catch (OperationCanceledException)
 {
-    FileHashCache.BuildInputs.Save();
-    FileHashCache.SourceSnapshots.Save();
+    FileHashCache.SaveAll();
     return CancelSignal.ReportCancelled();
 }
 catch (Exception error)
 {
     Console.Error.WriteLine($"ROCKS-BUILD-ERROR: {error.Message}");
-    FileHashCache.BuildInputs.Save();
-    FileHashCache.SourceSnapshots.Save();
+    FileHashCache.SaveAll();
     // Visual Studio NMake 빌드(Build/IdeBuild.ps1)에서는 오류 목록에 잡히는 정규 형식 한 줄을 더 낸다(Docs/Design/ProjectFiles.ko.md 7.1절).
     if (Environment.GetEnvironmentVariable("ROCKS_IDE_BUILD") == "1")
     {
@@ -384,6 +381,7 @@ namespace Rocks.Build.Cli
             Directory.CreateDirectory(Path.Combine(output, "Generated"));
             // 파일 해시를 빌드 사이에 기억한다(Docs/Design/ReflectionHeaderParser.ko.md HP7c — 툴체인·입력 파일 재해시). 작업 사본의 out 하나를 모든 대상이 함께 쓴다.
             FileHashCache.BuildInputs.Attach(Path.Combine(root, "out", ".rocks-file-hashes.json"));
+            FileHashCache.HeaderMarks.Attach(Path.Combine(root, "out", ".rocks-header-marks.json"));
             phases.Mark("prepare.file-hashes");
             var evidence = await BuildEvidence.StartAsync(root, Path.GetRelativePath(Path.Combine(root, "out"), output), toolchain.Environment,
                 phases: phases, chain: snapshots);
