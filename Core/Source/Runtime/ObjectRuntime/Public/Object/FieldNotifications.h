@@ -101,6 +101,17 @@ private:
     ObjectAccessContext access_{};
 };
 
+// 일부 통지를 막는다(ObjectRegistry::SetNotifyFilter). 막은 쪽이 나중에 스스로 알린다. 예측을
+// 고치며 같은 값을 여러 번 쓰는 동안 쓴다(Docs/Design/GameNetworking 9.23절).
+class NotifyFilter {
+public:
+    // field는 통지 대상의 ID다. 통지마다 불리므로 가벼워야 하고 registry를 바꾸지 않는다.
+    virtual bool IsMuted(ObjectHandle object, const Guid& field) const noexcept = 0;
+
+protected:
+    ~NotifyFilter() = default;
+};
+
 // 살아 있는 동안 통지를 막는다(ObjectRegistry::SuppressNotifications). 만든 스레드에서 없앤다.
 class ROCKS_OBJECTRUNTIME_API NotifySuppression {
 public:

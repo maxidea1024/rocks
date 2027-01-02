@@ -71,6 +71,10 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
         }
     }
 
+    if (block->kind != ToolBarBlockKind::Stretch) {
+        block->resize = resize_;
+    }
+
     // 구분선은 칸 스타일·겹침·글자 보이기를 받지 않는다(UE 구분선은 툴바 스타일 — 다음 블록에
     // 넘긴다).
     String styleName(allocator_);
@@ -90,6 +94,10 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
         block->labelVisibility = nextLabelVisibility_;
         nextLabelVisibility_ = {};
         nextDownArrow_ = true;
+        if (nextVisibility_.IsBound()) {
+            block->isVisible = Move(nextVisibility_);
+            nextVisibility_ = {};
+        }
     }
 
     status_ = blocks_.TryPushBack(Move(block));
@@ -245,6 +253,112 @@ void ToolBarBuilder::AddIconComboButton(const Text& menuLabel, VectorImageKey ic
     AddComboBlock({}, icon, Move(fill), toolTip, Move(canExecute), false, menuLabel);
 }
 
+void ToolBarBuilder::AddComboButton(ToolBarComboOptions options, MenuFill fill) noexcept {
+    if (!status_) {
+        return;
+    }
+
+    if (options.label.IsEmpty() && options.liveLabel.IsBound()) {
+        options.label = options.liveLabel.Execute();
+    }
+
+    if (options.label.IsEmpty() && options.menuLabel.IsEmpty()) {
+        Log::Warning(LogToolBarBuilder,
+                     "Toolbar combo '{ToolTip}' skipped: it has no name for the overflow menu",
+                     options.toolTip.SourcePattern());
+        DropNextBlockLook();
+        return;
+    }
+
+    auto block =
+        NewBlock(ToolBarBlockKind::ComboButton, options.label, options.icon, options.toolTip);
+    PushCombo(Move(block), Move(options), Move(fill));
+}
+
+void ToolBarBuilder::AddSplitComboButton(Guid id, const CommandList& commands, MenuCheckKind check,
+                                         ToolBarComboOptions options, MenuFill fill) noexcept {
+    if (!status_) {
+        return;
+    }
+
+    const CommandInfo* info = commands.Definitions().Find(id);
+    if (!info) {
+        Log::Warning(LogToolBarBuilder, "Toolbar command {High}:{Low} is not defined", id.high,
+                     id.low);
+        status_ = Result<void>::Failure(ErrorCode::NotFound);
+        return;
+    }
+
+    if (kind_ != ToolBarKind::Slim) {
+        Log::Warning(LogToolBarBuilder,
+                     "Toolbar split combo '{Label}' skipped: only slim toolbars have its style",
+                     commands.LabelOf(id).SourcePattern());
+        DropNextBlockLook();
+        return;
+    }
+
+    if (options.label.IsEmpty() && options.liveLabel.IsBound()) {
+        options.label = options.liveLabel.Execute();
+    }
+
+    if (options.menuLabel.IsEmpty()) {
+        options.menuLabel = commands.LabelOf(id);
+    }
+
+    auto block =
+        NewBlock(ToolBarBlockKind::ComboButton, options.label, options.icon,
+                 options.toolTip.IsEmpty() ? info->description.Clone() : options.toolTip.Clone());
+    if (!block) {
+        return;
+    }
+
+    CommandDelegates delegates = MakeCommandAction(commands, id);
+    block->split = true;
+    block->command = id;
+    block->check = check;
+    block->execute = Move(delegates.execute);
+    block->isChecked = Move(delegates.isChecked);
+    if (!options.canExecute.IsBound()) {
+        options.canExecute = Move(delegates.canExecute);
+    }
+
+    if (!options.isVisible.IsBound()) {
+        options.isVisible = Move(delegates.isVisible);
+    }
+
+    if (!options.describe.IsBound() && options.toolTip.IsEmpty()) {
+        options.describe = Move(delegates.describe);
+    }
+
+    if (!options.liveIcon.IsBound() && !(options.icon == VectorImageKey{})) {
+        options.liveIcon = Move(delegates.icon);
+    }
+
+    PushCombo(Move(block), Move(options), Move(fill));
+}
+
+void ToolBarBuilder::PushCombo(SharedPtr<ToolBarBlock> block, ToolBarComboOptions options,
+                               MenuFill fill) noexcept {
+    if (!block) {
+        return;
+    }
+
+    auto shared = SharedPtr<MenuFill>::TryMake(allocator_, Move(fill));
+    if (!shared) {
+        status_ = Result<void>::Failure(shared.Error());
+        return;
+    }
+
+    block->fill = shared.Value();
+    block->menuLabel = Move(options.menuLabel);
+    block->liveLabel = Move(options.liveLabel);
+    block->liveIcon = Move(options.liveIcon);
+    block->describe = Move(options.describe);
+    block->canExecute = Move(options.canExecute);
+    block->isVisible = Move(options.isVisible);
+    Push(Move(block));
+}
+
 void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill, const Text& toolTip,
                                             Delegate<bool()> canExecute) noexcept {
     if (status_ && (label.IsEmpty() || kind_ != ToolBarKind::Slim)) {
@@ -321,7 +435,36 @@ void ToolBarBuilder::AddSeparator() noexcept {
     Push(NewBlock(ToolBarBlockKind::Separator, {}, {}, {}));
 }
 
+void ToolBarBuilder::AddRaisedSpacer(Delegate<bool()> isVisible) noexcept {
+    auto block = NewBlock(ToolBarBlockKind::Spacer, {}, {}, {});
+    if (!block) {
+        return;
+    }
+
+    block->isVisible = Move(isVisible);
+    const ClippingRowRule kept = resize_;
+    resize_.appearsInOverflow = false;
+    Push(Move(block));
+    resize_ = kept;
+}
+
+void ToolBarBuilder::AddStretch() noexcept {
+    auto block = NewBlock(ToolBarBlockKind::Stretch, {}, {}, {});
+    if (!block) {
+        return;
+    }
+
+    block->resize = {.allowClipping = false, .stretch = true, .appearsInOverflow = false};
+    Push(Move(block));
+}
+
+void ToolBarBuilder::SetBlockResize(const ClippingRowRule& rule) noexcept {
+    resize_ = rule;
+    resize_.stretch = false;
+}
+
 void ToolBarBuilder::BeginSection(StringView, bool separator) noexcept {
+    resize_ = {};
     // 구분선은 묶음의 첫 블록이 들어올 때 넣는다(빈 묶음은 아무것도 남기지 않는다).
     sectionPending_ = true;
     sectionSeparator_ = separator;
@@ -360,6 +503,10 @@ void ToolBarBuilder::SetNextBlockLabelVisibility(Optional<bool> visible) noexcep
     nextLabelVisibility_ = visible;
 }
 
+void ToolBarBuilder::SetNextBlockVisibility(Delegate<bool()>&& isVisible) noexcept {
+    nextVisibility_ = Move(isVisible);
+}
+
 void ToolBarBuilder::SetNextBlockDownArrow(bool shown) noexcept {
     nextDownArrow_ = shown;
 }
@@ -371,6 +518,7 @@ void ToolBarBuilder::DropNextBlockLook() noexcept {
     nextLiveOverlay_ = {};
     nextLabelVisibility_ = {};
     nextDownArrow_ = true;
+    nextVisibility_ = {};
 }
 
 Result<SharedPtr<ToolBar>> ToolBarBuilder::MakeToolBar() noexcept {

@@ -31,3 +31,4 @@
 | AD27 | 리버브 bypass·없음으로 전환해도 꼬리 에너지가 임계 아래로 머문 뒤에 끄고 이력을 지운다(UE는 즉시 지움) | 권장안 |
 | AD28 | Opus 청크는 앞 청크 끝 320 ms(개정 27, 처음 80 ms) 패킷을 복제해 독립 디코드, looping clip은 loop 머리 PCM을 미리 디코드해 둔다 | 권장안 |
 | AD29 | Sound Cue 대응(`SoundEvent`)을 두지 않는다. 랜덤·레이어·switch·지연·loop 같은 합성은 MetaSounds 대응 `SoundGraph`의 노드로만 만든다 | 사용자 결정(2026-11-25) |
+| AD30 | 음성 채팅은 20 ms mono 48 kHz Opus 묶음이고, 받은 묶음은 재생할 때 AudioRT에서 푼다. 잃은 묶음은 FEC와 손실 은닉으로 채우고, 지연은 말마다 도착 편차로 정한다(UE는 0.3초 고정, 손실 채움 없음) | 권장안 |

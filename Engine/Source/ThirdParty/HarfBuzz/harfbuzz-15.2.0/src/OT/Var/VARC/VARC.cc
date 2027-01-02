@@ -253,7 +253,7 @@ struct hb_transforming_pen_context_t
 static void
 hb_transforming_pen_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 			     void *data,
-			     hb_draw_state_t *st,
+			     hb_draw_state_t *st HB_UNUSED,
 			     float to_x, float to_y,
 			     void *user_data HB_UNUSED)
 {
@@ -267,7 +267,7 @@ hb_transforming_pen_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 static void
 hb_transforming_pen_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 			     void *data,
-			     hb_draw_state_t *st,
+			     hb_draw_state_t *st HB_UNUSED,
 			     float to_x, float to_y,
 			     void *user_data HB_UNUSED)
 {
@@ -281,7 +281,7 @@ hb_transforming_pen_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 static void
 hb_transforming_pen_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 				  void *data,
-				  hb_draw_state_t *st,
+				  hb_draw_state_t *st HB_UNUSED,
 				  float control_x, float control_y,
 				  float to_x, float to_y,
 				  void *user_data HB_UNUSED)
@@ -297,7 +297,7 @@ hb_transforming_pen_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 static void
 hb_transforming_pen_cubic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 			      void *data,
-			      hb_draw_state_t *st,
+			      hb_draw_state_t *st HB_UNUSED,
 			      float control1_x, float control1_y,
 			      float control2_x, float control2_y,
 			      float to_x, float to_y,
@@ -315,7 +315,7 @@ hb_transforming_pen_cubic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
 static void
 hb_transforming_pen_close_path (hb_draw_funcs_t *dfuncs HB_UNUSED,
 				void *data,
-				hb_draw_state_t *st,
+				hb_draw_state_t *st HB_UNUSED,
 				void *user_data HB_UNUSED)
 {
   hb_transforming_pen_context_t *c = (hb_transforming_pen_context_t *) data;

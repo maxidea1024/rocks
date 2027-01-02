@@ -7,7 +7,6 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/ColorRef.h>
-#include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
@@ -21,9 +20,6 @@ namespace {
 
 // 칸 사이 간격이다(Outliner 행과 같다).
 constexpr float ElementTreeCellGap = 4.0f;
-// 올린 행·번갈이 행 바탕의 불투명도다(Outliner 행과 같다).
-constexpr float ElementTreeHoveredRowOpacity = 0.45f;
-constexpr float ElementTreeAlternateRowOpacity = 0.65f;
 
 Result<void> PlaceCell(ui::Element& child, const ui::Geometry& row, float x, Vec2 size) noexcept {
     if (child.GetVisibility() == ui::Visibility::Collapsed) {
@@ -108,13 +104,6 @@ Result<void> ElementTreeRow::Bind(ui::TableItem item, const ElementTreeEntry& en
     return bound;
 }
 
-void ElementTreeRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
-}
-
 ui::TextLabel* ElementTreeRow::Cell(ElementTreeColumn column) const noexcept {
     const auto index = static_cast<usize>(column);
     return index < CellCount ? cells_[index].Get() : nullptr;
@@ -156,36 +145,6 @@ Result<void> ElementTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     return arranged;
-}
-
-Result<void> ElementTreeRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = ElementTreeHoveredRowOpacity;
-    } else if (item_.listIndex % 2 != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Header);
-        background.opacity = ElementTreeAlternateRowOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void ElementTreeRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void ElementTreeRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

@@ -93,12 +93,10 @@ TEST(UiFramework_WindowChromeLaysOutTitleBarAndBorder) {
     CHECK(bar.min.x == inset.x && bar.min.y == inset.y && bar.max.x == bench.window.x - inset.z);
     const float barHeight = bar.max.y - bar.min.y;
     CHECK(barHeight >= style.buttonSize.y);
-    // 내용은 제목 막대 아래에서 내용 여백만큼 떨어진다(창 외곽선에 붙지 않는다).
-    const Vec4 pad = style.contentPadding;
+    // 내용은 제목 막대 아래를 남김없이 채운다.
     const auto body = bench.Bounds(*bench.content);
-    CHECK(body.min.x == inset.x + pad.x && body.max.x == bench.window.x - inset.z - pad.z);
-    CHECK(body.min.y == inset.y + barHeight + pad.y &&
-          body.max.y == bench.window.y - inset.w - pad.w);
+    CHECK(body.min.x == inset.x && body.max.x == bench.window.x - inset.z);
+    CHECK(body.min.y == inset.y + barHeight && body.max.y == bench.window.y - inset.w);
     // 버튼은 오른쪽 위에 최소화·최대화·닫기 순으로 붙는다.
     const auto close = bench.Bounds(*bench.bar->ControlButton(WindowButtonRole::Close));
     const auto maximize = bench.Bounds(*bench.bar->ControlButton(WindowButtonRole::Maximize));
@@ -113,6 +111,8 @@ TEST(UiFramework_WindowChromeLaysOutTitleBarAndBorder) {
     bench.chrome->SetMaximized(true);
     REQUIRE(bench.Step());
     CHECK(bench.Bounds(*bench.bar).min.x == 0 && bench.Bounds(*bench.bar).min.y == 0);
+    const auto maximized = bench.Bounds(*bench.content);
+    CHECK(maximized.min.x == 0 && maximized.max == bench.window);
     CHECK(bench.bar->ControlButton(WindowButtonRole::Maximize)->IsMaximized());
 }
 

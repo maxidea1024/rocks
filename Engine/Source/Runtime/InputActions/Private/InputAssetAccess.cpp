@@ -1,8 +1,11 @@
 #include "InputAssetIdCheck.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Attenuation/ShapeAttenuation.h>
 #include <CurveAssets/CurveAssetSlot.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
+#include <InputActions/Haptics/HapticAttenuation.generated.h>
+#include <InputActions/Haptics/HapticAttenuation.h>
 #include <InputActions/Haptics/HapticEffectAsset.generated.h>
 #include <InputActions/Haptics/HapticEffectAsset.h>
 #include <InputActions/InputAssetAccess.h>
@@ -65,6 +68,48 @@ Result<void> CopyHapticEffect(AssetManager& assets, const AssetLease& effect,
     }
 
     return copied;
+}
+
+Result<void> CopyHapticAttenuation(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle attenuation,
+                                   ShapeAttenuationSettings& out) noexcept {
+    auto borrow = registry.Resolve<HapticAttenuation>(access, attenuation);
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<HapticAttenuation*>::Failure(borrow.Error());
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    const HapticAttenuation& asset = *pointer.Value();
+    ShapeAttenuationSettings staged(out.customCurve.GetAllocator());
+    Result<void> copied = staged.TryCopyFrom(asset.attenuation);
+    if (copied && !asset.customCurveAsset.Handle().IsNull()) {
+        auto curve = registry.Resolve<FloatCurveAsset>(access, asset.customCurveAsset.Handle());
+        auto source =
+            curve ? curve.Value().Get() : Result<FloatCurveAsset*>::Failure(curve.Error());
+        copied = source ? staged.customCurve.TryCopyFrom(source.Value()->curve)
+                        : Result<void>::Failure(source.Error());
+    }
+
+    if (copied) {
+        copied = ValidateShapeAttenuation(staged.View());
+    }
+
+    if (copied) {
+        out = Move(staged);
+    }
+
+    return copied;
+}
+
+Result<void> CopyHapticAttenuation(AssetManager& assets, const AssetLease& attenuation,
+                                   ShapeAttenuationSettings& out) noexcept {
+    Result<void> copied = Result<void>::Success();
+    auto opened = assets.With(attenuation, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = assets.Registry();
+        copied = CopyHapticAttenuation(registry, registry.OwnerAccess(), object, out);
+    });
+    return opened ? Move(copied) : Move(opened);
 }
 
 } // namespace rocks::input

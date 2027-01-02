@@ -6,7 +6,9 @@
 #include <AssetCommandlets/ProjectEngineSettings.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Config/ConfigContext.h>
+#include <LevelAssetsEditor/SavedInstanceSourceRegistry.h>
 #include <MaterialCook/MaterialCookFormats.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
 #include <StaticLightingTypes/StaticLightingSettings.generated.h>
@@ -264,6 +266,8 @@ LightBakeRequest BakeLightingRun::MakeRequest() noexcept {
     request.formats = formats_.View();
     request.scheduler = scheduler_.Get();
     request.nuggets = &nuggets_.Get();
+    request.savedInstances =
+        session_.context->modules->Services().Find<SavedInstanceSourceRegistry>();
     request.supportLowQualityLightmaps = isLowQualitySupported_;
     request.overrides = arguments_.overrides;
     request.threads = arguments_.threads;

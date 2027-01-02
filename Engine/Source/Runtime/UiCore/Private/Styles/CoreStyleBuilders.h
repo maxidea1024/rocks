@@ -35,6 +35,7 @@ ChartStyle MakeChartStyle(const StyleMetrics& metrics) noexcept;
 CodeEditorStyle MakeCodeEditorStyle(const StyleMetrics& metrics) noexcept;
 TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept;
 TableRowStyle MakeTableRowStyle() noexcept;
+TableRowStyle MakeAlternatingTableRowStyle() noexcept;
 TableRowStyle MakeSimpleTableRowStyle() noexcept;
 EditableTextBoxStyle MakeEditableTextBoxStyle(const StyleMetrics& metrics) noexcept;
 SearchBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept;
@@ -78,5 +79,17 @@ ToolBarStyle MakeBackplateToolBarStyle(const StyleMetrics& metrics,
 
 // 편집 모드 콤보 칸 스타일이다(EditorModesToolBarStyleName).
 ToolBarStyle MakeEditorModesToolBarStyle(const StyleMetrics& metrics) noexcept;
+
+// 뷰포트 툴바 스타일 종류다(UE "ViewportToolbar"와 변형 — Docs/Design/RocksStrata 44.4.7절).
+enum class ViewportToolBarKind : uint8 {
+    Normal,
+    Raised,
+    TransformTools,
+    TransformToolsRaised,
+    WarningRaised
+};
+
+ToolBarStyle MakeViewportToolBarStyle(const StyleMetrics& metrics,
+                                      ViewportToolBarKind kind) noexcept;
 
 } // namespace rocks::ui::detail

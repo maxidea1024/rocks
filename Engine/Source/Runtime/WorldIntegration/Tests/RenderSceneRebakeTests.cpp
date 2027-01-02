@@ -194,6 +194,11 @@ public:
         return true;
     }
 
+    bool AreInstancesValid(World&, const LightBakeInstanceQuery&,
+                           const LightmapInstanceEntry&) noexcept override {
+        return true;
+    }
+
     bool IsLightValid(World&, ObjectHandle, const LightBakeLightEntry&) noexcept override {
         return true;
     }

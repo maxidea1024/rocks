@@ -12,6 +12,7 @@
 namespace rocks {
 
 struct LightBakeRequest;
+class SavedInstanceSourceRegistry;
 
 } // namespace rocks
 
@@ -20,8 +21,9 @@ namespace rocks::editor {
 class ShellHostProfile;
 
 // 조명 굽기 요청에 넣는 것 가운데 셸이 만들어야 하는 것이다(Docs/Design/Ignis 14.16.7절): 호스트
-// 프로필, 셰이더 형식, 가져온 자료의 너겟 캐시, worker 스레드. bake-lighting 명령이 쓰는 것과
-// 같아야 같은 결과가 나온다. 굽는 동안에만 있으면 되므로 굽기마다 만든다.
+// 프로필, 셰이더 형식, 가져온 자료의 너겟 캐시, worker 스레드, 저장한 인스턴스의 소스.
+// bake-lighting 명령이 쓰는 것과 같아야 같은 결과가 나온다. 굽는 동안에만 있으면 되므로 굽기마다
+// 만든다.
 //
 // 예:
 //   ShellLightBakeInputs inputs(allocator);
@@ -57,6 +59,7 @@ private:
     NuggetSystemClock clock_;
     NuggetCache nuggets_;
     WorkerScheduler scheduler_;
+    const SavedInstanceSourceRegistry* savedInstances_ = nullptr;
     bool hasNuggets_ = false;
     bool hasWorkers_ = false;
 };

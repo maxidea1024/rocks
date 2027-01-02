@@ -240,6 +240,44 @@ Result<void> NetSchema::Dequantize(usize field, Span<const uint8> state, void* v
     return done;
 }
 
+bool NetSchema::Settle(usize field, void* value, const NetValueContext& context) const noexcept {
+    const NetValueNode& node = FieldNode(field);
+    const NetSchemaField& target = fields_[field];
+    void* const member = target.memberAddress != nullptr ? target.memberAddress(value) : value;
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    bool changed = false;
+    WithExactReals([&]() noexcept { changed = ops.Settle(node, member); });
+    if (ops.Clamped()) {
+        NoteClamped(field, context); // 줄인 뒤에는 Quantize가 알 수 없다
+    }
+
+    return changed;
+}
+
+Result<void> NetSchema::CopyRenumbered(usize field, Span<const uint8> from, Span<uint8> state,
+                                       const NetValueContext& context) const noexcept {
+    ROCKS_ASSERT(from.Size() >= stateSize_ && state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    ScratchCell scratch(*allocator_, node.stateSize);
+    auto cell = scratch.TryPrepare();
+    if (!cell) {
+        return Result<void>::Failure(cell.Error());
+    }
+
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    auto made = ops.Copy(node, from.Data() + node.stateOffset, cell.Value());
+    made = made ? ops.Renumber(node, cell.Value()) : Move(made);
+    if (!made) {
+        ops.Release(node, cell.Value());
+        return made;
+    }
+
+    uint8* const target = state.Data() + node.stateOffset;
+    ops.Release(node, target);
+    platform::MemoryCopy(target, cell.Value(), node.stateSize);
+    return made;
+}
+
 void NetSchema::Write(usize field, Span<const uint8> state, NetBitWriter& writer,
                       NetAudience audience, const NetValueContext& context) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);

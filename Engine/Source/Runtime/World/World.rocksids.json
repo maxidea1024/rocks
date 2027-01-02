@@ -598,6 +598,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ChildActorComponent::childActorClass_",
+      "id": "37e541cbdf284a04afd6b5a0ee4640b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorComponent::childActorCreated",
+      "id": "fb4cc0c412214dba8b701f0cdafb4cf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorComponent::childActorTemplate_",
+      "id": "b5cde9ab165748019fa70bfba9a77175",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorComponent::setsChildOwner",
+      "id": "d7f3d7e8b6524d8fa3af593cda276aa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorTemplatePart::lazyValues",
+      "id": "7de9ed6e7c5a4b98b09e8b7d8735a96c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorTemplatePart::subobject",
+      "id": "a73179fc63384c9bae353b9077ea6378",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChildActorTemplatePart::values",
+      "id": "5534dcbef2f54a54a41048b86f242a0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CinematicCameraComponent::cropSettings_",
       "id": "b3947f3e544c4567906e55af964cdaf3",
       "aliases": [],
@@ -8270,8 +8319,29 @@
     },
     {
       "kind": "function",
+      "name": "rocks::Actor::IsChildActor",
+      "id": "82eaedafce574011a4cca1543bfa26fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::Actor::RequestDestroy",
       "id": "68359cc00eb444f6b73ebc0ff2c5e993",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::ScriptParentActor",
+      "id": "8a496e4ec1d04b9f88cb38f42580dbef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::ScriptParentComponent",
+      "id": "699f529c99fe4103b270393e43a440ac",
       "aliases": [],
       "retired": false
     },
@@ -8349,6 +8419,20 @@
       "kind": "function",
       "name": "rocks::CapsuleComponent::UnscaledCapsuleRadius",
       "id": "9617976a7b3f453798230355799e308f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ChildActorComponent::DestroyChildActor",
+      "id": "5cbc870b4a1a4c539b09f1dcb369f37f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ChildActorComponent::ScriptChildActor",
+      "id": "edbdbd444e0f4ba0bff088ecbdc0c396",
       "aliases": [],
       "retired": false
     },
@@ -8762,6 +8846,20 @@
       "kind": "type",
       "name": "rocks::CheatSet",
       "id": "b41f63f4cc6648f8a3bb38a90cca9f24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ChildActorComponent",
+      "id": "b6e22a37b44346b88d188b48610ec1b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ChildActorTemplatePart",
+      "id": "8f2cd27a93754a88b7a8ecee7ffd8537",
       "aliases": [],
       "retired": false
     },

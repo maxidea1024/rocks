@@ -344,7 +344,7 @@ bool NetClientReplication::TellChange(NetObjectId id, ObjectHandle root, ObjectH
     const RuntimeFieldOps& ops = *type.Type().FieldOps(type.Type().NetFieldAt(change.number));
     const bool elements = IsElementContainer(type, range);
     // 첫 값은 시작하기 전에 들어가 있었다. 되돌린 값은 게임 코드가 옛 값으로 맞춘 것을 다시 맞춘다.
-    const bool derived = change.kind == NetApplyKind::Update || change.restored;
+    const bool derived = change.kind != NetApplyKind::Initial || change.restored;
     bool noted = false;
     NetElementIndices indices;
     NetApplyContext notice{.kind = change.kind,

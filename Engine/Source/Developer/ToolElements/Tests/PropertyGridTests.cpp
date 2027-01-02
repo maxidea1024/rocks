@@ -1743,6 +1743,30 @@ TEST(ToolElements_PropertyGridScrollBarRowFocusAndFactories) {
     bench.app.Shutdown();
 }
 
+// 범주 이름과 그 아래 최상위 속성 이름은 같은 x에서 시작한다(UE — 편집 조건이 없어도 그 칸의 여백은
+// 남는다). 화면 배율이 정수가 아니어도 같다.
+TEST(ToolElements_PropertyGridNamesAlignWithTheirCategory) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    const auto left = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).x;
+    };
+    const float scales[] = {1.0f, 1.25f, 1.5f, 2.0f};
+    for (const float scale : scales) {
+        bench.grid->InvalidateLayout();
+        REQUIRE(bench.app.PrepareLayout(Geometry::Root(bench.window, {}), scale));
+        Element* category = bench.grid->RowElement(TransformKey);
+        PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+        REQUIRE(category && category->ChildCount() == 1 && location && location->NameLabel());
+        const Element& stack = *category->ChildAt(0);
+        REQUIRE(stack.ChildCount() >= 2);
+        CHECK(left(*stack.ChildAt(1)) == left(*location->NameLabel()));
+    }
+
+    bench.app.Shutdown();
+}
+
 // 위 줄을 숨기면 검색 상자·보기 설정 단추가 없고 SetSearchText로 거른다(프로젝트 설정 창 —
 // 35.11.32). 처음 볼 때 빈 범주에 나중에 자식이 생겨도 처음 펼침(범주 펼침)을 따른다.
 TEST(ToolElements_PropertyGridHiddenFilterAreaAndLateChildren) {
@@ -1831,7 +1855,8 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     CHECK(StaticElementCast<Frame>(valueCell)->GetPadding() == Vec4(14, 0, 3, 0));
     CHECK(StaticElementCast<Frame>(location->ResetButton()->Parent())->GetPadding() ==
           Vec4(3, 0, 3, 0));
-    CHECK(before(*location->NameLabel()) == 5.0f);
+    // 이름 여백 5에 빈 편집 조건 칸의 여백 4가 더해진다.
+    CHECK(before(*location->NameLabel()) == 9.0f);
     const Element& nameCell = *location->NameLabel()->Parent();
     usize expanderGaps = 0;
     for (usize i = 0; i < nameCell.ChildCount(); ++i) {

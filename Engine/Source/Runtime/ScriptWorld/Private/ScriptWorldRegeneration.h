@@ -34,6 +34,7 @@ public:
     void Reset() noexcept override;
     Result<void> ListRuntimeParts(ObjectHandle root, Array<ObjectHandle>& parts) noexcept override;
     ObjectHandle FreshRuntimePart(ObjectHandle oldPart) noexcept override;
+    ObjectHandle MakerOf(ObjectHandle object) noexcept override;
     void ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept override;
 
 private:

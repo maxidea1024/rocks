@@ -119,7 +119,7 @@ TEST(EditorViewport_GizmoGuideTranslateAxis) {
     CHECK(math::Abs(direction.x * offset.y - direction.y * offset.x) > 14.0);
 }
 
-TEST(EditorViewport_GizmoGuideTranslatePlaneHasNoText) {
+TEST(EditorViewport_GizmoGuideTranslatePlaneShowsEachAxis) {
     auto projection = TopProjection();
     REQUIRE(projection);
     EditorViewportGizmoState state = GuideState(EditorViewportGizmoMode::Translate);
@@ -135,7 +135,17 @@ TEST(EditorViewport_GizmoGuideTranslatePlaneHasNoText) {
         REQUIRE(guide);
         CHECK(guide->lineCount == 1);
         CHECK(guide->originMark.HasValue());
-        CHECK(guide->label.kind == EditorViewportGizmoGuideValue::None);
+        // 평면은 두 축, 가운데 손잡이는 세 축의 거리를 보인다(42.8절 8 STD457).
+        const bool isPlane = part == EditorViewportGizmoPart::TranslateXY;
+        const Vec3d moved = state.frame.origin;
+        CHECK(guide->label.kind == EditorViewportGizmoGuideValue::AxisDistances);
+        CHECK(guide->label.axes == (isPlane ? 0x3 : 0x7));
+        CHECK(math::Abs(guide->label.distances[0] - moved.x) < GuideValueTolerance);
+        CHECK(math::Abs(guide->label.distances[1] - moved.y) < GuideValueTolerance);
+        CHECK(math::Abs(moved.x) > 0.0);
+        // 글 상자가 잡은 손잡이를 덮지 않는다.
+        CHECK((guide->label.center - guide->label.origin).Length() >
+              (isPlane ? 50.0 : 12.0) * EditorViewportGizmoSizeCoefficient);
         state.frame.origin = Vec3d::Zero();
     }
 
@@ -302,7 +312,7 @@ TEST(EditorViewport_GizmoGuideScale) {
         head - along * (200.0 - GuideScaleHeadSizeUnits * EditorViewportGizmoSizeCoefficient)));
     drag.End();
 
-    // 평면은 두 축이 자기 색으로, 글 없이 늘어난다.
+    // 평면은 두 축이 자기 색으로 늘어나고, 두 축이 함께 쓰는 비 하나를 보인다.
     const Vec2d planar = GuidePixel(*projection, Vec3d(1.0, 1.0, 0.0), 50.0);
     REQUIRE(drag.Begin(*projection, state, EditorViewportGizmoPart::ScaleXY, planar));
     (void)drag.Update(planar + (planar - center));
@@ -311,7 +321,18 @@ TEST(EditorViewport_GizmoGuideScale) {
     REQUIRE(guide);
     REQUIRE(guide->lineCount == 2);
     CHECK(!(guide->lines[0].color == guide->lines[1].color));
-    CHECK(guide->label.kind == EditorViewportGizmoGuideValue::None);
+    CHECK(guide->label.kind == EditorViewportGizmoGuideValue::Ratio);
+    CHECK(math::Abs(guide->label.value - drag.Info().scale.x) < GuideValueTolerance);
+    drag.End();
+
+    // 균일 크기도 비 하나다.
+    REQUIRE(drag.Begin(*projection, state, EditorViewportGizmoPart::ScaleUniform, center));
+    (void)drag.Update(center + Vec2d(30.0, -30.0));
+    state.active = EditorViewportGizmoPart::ScaleUniform;
+    guide = MakeEditorViewportGizmoGuide(*projection, state, drag.Info());
+    REQUIRE(guide);
+    CHECK(guide->label.kind == EditorViewportGizmoGuideValue::Ratio);
+    CHECK(guide->label.value > 1.0);
 }
 
 TEST(EditorViewport_GizmoGuideArcballFill) {
@@ -326,12 +347,19 @@ TEST(EditorViewport_GizmoGuideArcballFill) {
     CHECK(hover->lineCount == 0);
     CHECK(!hover->originMark);
 
-    // 끄는 동안도 같은 채움이다.
+    CHECK(hover->label.kind == EditorViewportGizmoGuideValue::None);
+
+    // 끄는 동안도 같은 채움이고, 돈 각이 원 아래에 더 보인다.
     EditorViewportGizmoDrag drag;
     const Vec2d center = *projection->WorldToPixel(Vec3d::Zero());
     REQUIRE(drag.Begin(*projection, state, EditorViewportGizmoPart::RotateArcball, center));
     (void)drag.Update(center + Vec2d(20.0, 5.0));
-    const auto dragged = MakeEditorViewportGizmoGuide(*projection, state, drag.Info());
+    auto dragged = MakeEditorViewportGizmoGuide(*projection, state, drag.Info());
+    REQUIRE(dragged);
+    CHECK(dragged->label.kind == EditorViewportGizmoGuideValue::Angle);
+    CHECK(dragged->label.value > 0.0);
+    CHECK(dragged->label.center.y - center.y > GuideRingUnits * EditorViewportGizmoSizeCoefficient);
+    dragged->label = {};
     CHECK(dragged == hover);
 }
 
@@ -355,6 +383,18 @@ TEST(EditorViewport_GizmoGuideText) {
     CHECK(ShowsText(Value::Angle, -0.01, "+0.0°"));
     CHECK(ShowsText(Value::Ratio, 1.25, "+1.25x"));
     CHECK(ShowsText(Value::Ratio, -0.5, "-0.50x"));
+
+    // 축마다의 거리는 비트를 켠 축만, 저마다 맞는 단위로 쓴다.
+    SystemAllocator allocator;
+    StringBuilder<> text(allocator);
+    EditorViewportGizmoGuideLabel label;
+    label.kind = Value::AxisDistances;
+    label.axes = 0x5;
+    label.distances[0] = 30.0;
+    label.distances[1] = 7.0;
+    label.distances[2] = -250.0;
+    REQUIRE(AppendEditorViewportGizmoGuideText(label, text));
+    CHECK(text.View() == "X 30.0 cm   Z -2.50 m");
 }
 
 TEST(EditorViewport_GizmoGuideLabelStaysInView) {

@@ -139,7 +139,7 @@ struct SingleSubstFormat1_3
     single_subst_closure (c, this+coverage, deltaGlyphID, get_mask ());
   }
 
-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
+  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
 
   void collect_glyphs (hb_collect_glyphs_context_t *c) const
   {
@@ -153,7 +153,7 @@ struct SingleSubstFormat1_3
 
   unsigned
   get_glyph_alternates (hb_codepoint_t  glyph_id,
-                        unsigned        start_offset,
+                        unsigned        start_offset HB_UNUSED,
                         unsigned       *alternate_count  /* IN/OUT.  May be NULL. */,
                         hb_codepoint_t *alternate_glyphs /* OUT.     May be NULL. */) const
   {

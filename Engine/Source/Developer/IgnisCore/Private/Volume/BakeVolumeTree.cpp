@@ -49,7 +49,7 @@ public:
     }
 
     ErrorCode Build() noexcept {
-        if (const ErrorCode error = refiner_.Prepare(); error != ErrorCode::None) {
+        if (const ErrorCode error = refiner_.Prepare(*splitter_); error != ErrorCode::None) {
             return error;
         }
 

@@ -371,6 +371,69 @@ TEST(MeshDistanceField_TwoSidedSurfaces) {
     CHECK(field.IsPresent() && negatives(field) == 0);
 }
 
+// 한 면과 양면이 섞인 메시는 한 면 삼각형을 먼저 보고 부호를 정한다. 그 길의 답이 한 면만 있을 때의
+// 길과 같고, 양면이 가린 뒷면은 세지 않는다.
+TEST(MeshDistanceField_MixedSidesKeepTheSign) {
+    SystemAllocator allocator;
+    Geometry cube(allocator);
+    REQUIRE(MakeCube(40.0f, cube));
+    MeshDistanceFieldResult wanted(allocator);
+    REQUIRE(BuildMeshDistanceField(InputOf(cube), wanted));
+
+    // 폭이 닿지 않는 먼 곳의 양면 사각형은 답을 바꾸지 않는다(상자는 그대로 둔다).
+    Geometry withPlate(allocator);
+    REQUIRE(MakeCube(40.0f, withPlate));
+    const auto base = static_cast<uint32>(withPlate.positions.Size());
+    const Vec3 plate[] = {Vec3(9000.0f, 0.0f, 0.0f), Vec3(9100.0f, 0.0f, 0.0f),
+                          Vec3(9100.0f, 100.0f, 0.0f), Vec3(9000.0f, 100.0f, 0.0f)};
+    const uint32 plateIndices[] = {base, base + 2, base + 1, base, base + 3, base + 2};
+    MeshDistanceFieldSection plateSection;
+    plateSection.firstIndex = static_cast<uint32>(withPlate.indices.Size());
+    plateSection.triangleCount = 2;
+    plateSection.twoSided = true;
+    REQUIRE(withPlate.positions.TryAppend(Span<const Vec3>(plate)));
+    REQUIRE(withPlate.indices.TryAppend(Span<const uint32>(plateIndices)));
+    REQUIRE(withPlate.sections.TryPushBack(plateSection));
+    MeshDistanceFieldResult mixed(allocator);
+    REQUIRE(BuildMeshDistanceField(InputOf(withPlate), mixed));
+    CHECK(!mixed.mostlyTwoSided && SameField(mixed, wanted));
+
+    // 구 안에 양면 상자를 넣으면 상자 안에서는 구의 뒷면이 모두 가려 음수가 없다. 구와 상자 사이는
+    // 여전히 안쪽이다.
+    Geometry ball(allocator);
+    REQUIRE(MakeSphere(60.0, ball));
+    Geometry box(allocator);
+    REQUIRE(MakeCube(25.0f, box));
+    const auto ballVertices = static_cast<uint32>(ball.positions.Size());
+    MeshDistanceFieldSection boxSection;
+    boxSection.firstIndex = static_cast<uint32>(ball.indices.Size());
+    boxSection.triangleCount = 12;
+    boxSection.twoSided = true;
+    REQUIRE(ball.positions.TryAppend(box.positions.View()));
+    for (const uint32 index : box.indices) {
+        REQUIRE(ball.indices.TryPushBack(ballVertices + index));
+    }
+
+    REQUIRE(ball.sections.TryPushBack(boxSection));
+    REQUIRE(BuildMeshDistanceField(InputOf(ball), mixed));
+    uint32 hidden = 0;
+    uint32 hiddenNegative = 0;
+    uint32 between = 0;
+    uint32 betweenPositive = 0;
+    ForEachVoxel(mixed, 0, [&](const Vec3d& position, bool stored, uint8 value) noexcept {
+        const double inBox = CubeDistance(position, 25.0);
+        if (stored && inBox < -1.0) {
+            ++hidden;
+            hiddenNegative += value < 127 ? 1 : 0;
+        } else if (stored && inBox > 1.0 && position.Length() < 58.0 && position.Length() > 50.0) {
+            ++between;
+            betweenPositive += value > 128 ? 1 : 0;
+        }
+    });
+    CHECK(hidden > 0 && hiddenNegative == 0);
+    CHECK(between > 0 && betweenPositive == 0);
+}
+
 TEST(MeshDistanceField_ResolutionFollowsSizeScaleAndLimit) {
     SystemAllocator allocator;
     const struct {

@@ -41,6 +41,10 @@ struct EditorViewportDisplayMode {
     ROCKS_EDITORVIEWPORT_API Result<bool> SetViewMode(render::RenderViewMode mode) noexcept;
     ROCKS_EDITORVIEWPORT_API Result<bool>
     SetVisualization(const EditorViewportVisualization& value) noexcept;
+
+    // 조명 없이 그릴 값이다: 조명이 있는 보기 모드면 Unlit이고 시각화가 없다. 조명이 없는 모드
+    // (Wireframe 등)면 그대로다.
+    ROCKS_EDITORVIEWPORT_API EditorViewportDisplayMode WithoutLighting() const noexcept;
 };
 
 // 카메라 없이 표시 값만 쥐는 화면이다(Tryout 게임 화면 — 카메라는 게임의 것이다).

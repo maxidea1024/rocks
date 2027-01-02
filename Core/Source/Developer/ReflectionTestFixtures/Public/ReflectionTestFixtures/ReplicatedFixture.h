@@ -180,6 +180,31 @@ public:
     ROCKS_PROPERTY(Replicated) int32 turns = 0;
 };
 
+// 조종하는 쪽이 예측하는 값을 둔다.
+ROCKS_CLASS()
+class ReplicatedRunner : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedRunner(Allocator& allocator) noexcept : note(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, Predicted, Notify, NetPrecision = 0.01) Vec3d speed;
+    ROCKS_PROPERTY(Replicated, Predicted, Notify, OnReplicated = "OnStamina") int32 stamina = 100;
+    ROCKS_PROPERTY(Replicated, Predicted, NetMaxCount = 32) String note;
+    ROCKS_PROPERTY(Replicated, Predicted, Transient) WeakObjectRef<Object> ground;
+    ROCKS_PROPERTY(Replicated, Notify) int32 score = 0;
+
+    ROCKS_NATIVE() int32 staminaCalls = 0;
+    ROCKS_NATIVE() int32 previousStamina = -1;
+
+private:
+    void OnStamina(int32 previous) noexcept {
+        ++staminaCalls;
+        previousStamina = previous;
+    }
+};
+
 // bit 멤버는 주소가 없어 복제할 수 없다.
 ROCKS_STRUCT()
 struct ReplicatedBits {

@@ -52,7 +52,7 @@ StringView MetaProblem(const FieldNetMeta& net, bool valueOnly) noexcept {
     return {};
 }
 
-StringView NetMetaProblem(const FieldSchema& field, bool structMember) noexcept {
+StringView NetMetaProblem(const FieldSchema& field, NetMetaPlace place) noexcept {
     if (IsEventField(field) || HasFlag(field.flags, FieldFlags::EditorOnly)) {
         return "an event or EditorOnly field cannot be replicated";
     }
@@ -65,7 +65,11 @@ StringView NetMetaProblem(const FieldSchema& field, bool structMember) noexcept 
         return "only a struct field that is not split can leave members out";
     }
 
-    return MetaProblem(*field.net, structMember);
+    if (field.net->edge && place != NetMetaPlace::InputMember) {
+        return "only a member of an input struct can be a press";
+    }
+
+    return MetaProblem(*field.net, place != NetMetaPlace::ClassField);
 }
 
 } // namespace
@@ -76,18 +80,18 @@ usize NetMetaBlockLayout::Place(usize start) noexcept {
 }
 
 StringView ParameterNetMetaProblem(const FieldNetMeta& net) noexcept {
-    return MetaProblem(net, true);
+    return net.edge ? StringView("an RPC parameter cannot be a press") : MetaProblem(net, true);
 }
 
 Result<NetMetaBlockLayout> ValidateFieldNetMetas(Span<const FieldSchema> fields,
-                                                 bool structMembers) noexcept {
+                                                 NetMetaPlace place) noexcept {
     NetMetaBlockLayout layout;
     for (const FieldSchema& field : fields) {
         if (field.net == nullptr) {
             continue;
         }
 
-        const StringView problem = NetMetaProblem(field, structMembers);
+        const StringView problem = NetMetaProblem(field, place);
         if (!problem.IsEmpty()) {
             LogNetFieldRejected(field, problem);
             return Result<NetMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
@@ -184,8 +188,8 @@ bool SameFieldNetMeta(const FieldNetMeta* left, const FieldNetMeta* right) noexc
 
     return left->condition == right->condition && left->quantize == right->quantize &&
            left->predicted == right->predicted && left->split == right->split &&
-           left->delta == right->delta && left->hasRange == right->hasRange &&
-           left->order == right->order &&
+           left->delta == right->delta && left->edge == right->edge &&
+           left->hasRange == right->hasRange && left->order == right->order &&
            StringView(left->group.Data(), left->group.Size()) ==
                StringView(right->group.Data(), right->group.Size()) &&
            left->integerMinimum == right->integerMinimum &&

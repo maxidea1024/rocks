@@ -12,6 +12,8 @@
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <Progress/ProgressHub.h>
 #include <World/LevelCellSplit.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -30,6 +32,8 @@ constexpr uint32 WaitingFrames = 4;
 constexpr int32 StreamingCellSize = 200;
 // 편집으로 옮긴 메시의 x다(cm).
 constexpr double MovedMeshX = 37.0;
+constexpr Guid InstancedActor{0x49534d00ull, 1};
+constexpr uint32 InstancedBlocks = 20;
 constexpr StringView ExitEarly[] = {"--test-hooks", "--test-exit-after=1"};
 
 bool HasDiagnostic(const LightBakeOutcome& outcome, IgnisDiagnosticCode code,
@@ -255,6 +259,68 @@ TEST(LightBakeSession_BakesAndApplies) {
     REQUIRE(incomplete->instances.TryPopBack());
     CHECK(incomplete->Validate());
     CHECK(StartsAgain(scene, second, request));
+}
+
+// ISM은 인스턴스가 몇이든 항목 하나를 남긴다(14.8.12절). 바뀐 것이 없으면 다시 굽지 않고, 그 항목이
+// 없던 옛 자료는 다시 굽는다.
+TEST(LightBakeSession_InstancedMeshLeavesOneEntry) {
+    SessionScene scene("LightBakeSessionInstanced");
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    SpawnParams params;
+    params.level = scene.mainLevel;
+    params.entityGuid = InstancedActor;
+    auto actor = world.SpawnActor<Actor>(params);
+    REQUIRE(actor);
+    auto component = world.AddComponent<InstancedStaticMeshComponent>(actor.Value());
+    REQUIRE(component);
+    SoftObjectRef<StaticMesh> mesh(scene.env.allocator);
+    REQUIRE(mesh.TryAssign(scene.mesh, ""));
+    auto placed = world.With<InstancedStaticMeshComponent>(
+        component.Value(), [&](InstancedStaticMeshComponent& value) noexcept -> Result<void> {
+            value.SetMobility(ComponentMobility::Static);
+            if (auto set = value.SetStaticMesh(mesh); !set) {
+                return set;
+            }
+
+            for (uint32 index = 0; index < InstancedBlocks; ++index) {
+                auto added = value.AddInstance(Transform(
+                    Quatd::Identity(), Vec3d(10.0 * index, 0.0, 0.0), Vec3d(5.0, 5.0, 5.0)));
+                if (!added) {
+                    return Result<void>::Failure(added.Error());
+                }
+            }
+
+            return Result<void>::Success();
+        });
+    REQUIRE(placed);
+
+    LightBakeRequest request = scene.Request();
+    request.skipIfCurrent = true;
+    LightBakeSession session;
+    REQUIRE(session.Start(world, request));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    REQUIRE(session.Outcome().levels.Size() == 1);
+    const AssetId lighting = session.Outcome().levels[0].data;
+    auto* data = OpenValue<LevelLightingData>(scene.service, lighting);
+    REQUIRE(data != nullptr);
+    CHECK(data->instances.Size() == CornellInstances + 1);
+    const LightBakeKey key = MakeLightBakeKey(
+        InstancedActor,
+        world.MakeEntityRef(scene.env.allocator, component.Value()).Value().subPath.View());
+    usize found = data->instances.Size();
+    for (usize index = 0; index < data->instances.Size(); ++index) {
+        found = data->instances[index].key == key ? index : found;
+    }
+
+    REQUIRE(found < data->instances.Size());
+    CHECK((data->instances[found].atlas < 0 && data->instances[found].lod == 0));
+
+    REQUIRE(session.Start(world, request));
+    CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+
+    REQUIRE(data->instances.TryRemoveAt(found));
+    CHECK(StartsAgain(scene, session, request));
 }
 
 // 결과에 닿는 것이 하나라도 다르면 최신이 아니다. 다른 Level을 고친 것도 그렇다.
@@ -523,6 +589,12 @@ TEST(LightBakeSession_RefusesToStart) {
     CHECK((!started && started.Error() == ErrorCode::InvalidArgument));
     CHECK(session.State() == LightBakeState::Finished);
     CHECK(session.Outcome().error == ErrorCode::InvalidArgument);
+
+    // 소스의 표를 빠뜨리면 식생이 조용히 사라지므로 거부한다.
+    request = scene.Request();
+    request.savedInstances = nullptr;
+    started = session.Start(scene.GetWorld(), request);
+    CHECK((!started && started.Error() == ErrorCode::InvalidArgument));
 
     // 잡지 않은 잠금은 굽기 전에 거부한다. 저장하지 않으면 잠금이 없어도 된다.
     const AssetDatabaseLock released;

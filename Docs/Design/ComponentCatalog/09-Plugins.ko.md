@@ -17,10 +17,10 @@
 | 분류 | 기준 | 수 | 절 |
 |---|---|---|---|
 | 필수 | 정식(표지 없음) 또는 베타 플러그인이고, 계획(EIP 본문·24.1절 표·33.2절 표)이 그 기능을 필수 단계에 둔 것. 행마다 근거를 9.6절 선행에 적는다 | 31 | 9.3절. CM20·CM22–CM29 |
-| 필수(실험 기반) | 실험 플러그인이지만 계획이 그 기능을 필수로 두고 UE에 정식 대안이 없는 것(CD20) | 25 | 9.4절. CM30·CM31 |
+| 필수(실험 기반) | 실험 플러그인이지만 계획이 그 기능을 필수로 두고 UE에 정식 대안이 없는 것(CD20) | 27 | 9.4절. CM30·CM31 |
 | 대체 | Rocks가 다른 구조로 이미 정한 것(CD21) | 28 | 9.5절 |
 | 제외 | deprecated·legacy·"Not supported"와 그에 의존하는 것 | 10 | 9.5절 |
-| 후속 | 계획에 없거나 P3·후속 플랫폼인 기능, 또는 위 분류에 들지 않는 실험 플러그인 | 154 | 9.5절 |
+| 후속 | 계획에 없거나 P3·후속 플랫폼인 기능, 또는 위 분류에 들지 않는 실험 플러그인 | 152 | 9.5절 |
 | 편집기 쪽 | 필수·대체 기능에 딸린 편집기 모듈·편집 도구 표시 | 26 | 9.5절. 런타임 카탈로그 밖(CD17과 같다) |
 | 범위 밖 | 가상 제작·방송·원격 송출·특정 제작 제품·Chaos 전용 도구 등 엔진 범위 밖(CD22) | 124 | 9.5절 |
 | 컴포넌트 아님 | 시험·mock·예시 플러그인 | 20 | 9.5절 |
@@ -107,7 +107,7 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 | `UBuoyancyComponent` | 같은 이름 | CR53·CR16 | CM31 |
 | `UWaterTerrainComponent`(지형 역할을 하는 primitive를 물 정보 텍스처에 기록 — 지형 → 물. 아무 Actor에나 붙는다, `WaterTerrainComponent.h:14`) | 같은 이름 | CR53(물 정보 텍스처), CM1a | CM31 |
 
-같은 플러그인의 `UBakedShallowWaterSimulationComponent`(구운 얕은 물 시뮬레이션)는 고급 fluid라 후속이다(9.5절).
+얕은 물 시뮬레이션의 `UBakedShallowWaterSimulationComponent`(Water)와 `UShallowWaterRiverComponent`(`PL/Experimental/WaterAdvanced`)도 같은 이름으로 들인다(선행 CR53, 묶음 CM31). 고급 fluid라 후속이었으나 사용자 결정(2027-01-03)으로 범위에 넣었다. 상세 설계는 [물](../Water/README.ko.md)이다.
 
 ### 9.5 대체·제외·후속·편집기·범위 밖·아님
 
@@ -133,7 +133,7 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 | `UCascadeParticleSystemComponent`(`PL/FX/Cascade`) | Cascade(CD5·CD16) | 1 |
 | `UDestructibleComponent`(`PL/Runtime/ApexDestruction/Source/ApexDestruction/Public/DestructibleComponent.h:29`) | `UE_DEPRECATED(4.26, "APEX is deprecated. …")` | 1 |
 
-**후속**(154, 들이는 것 자체는 넘길 곳이 정한다)
+**후속**(152, 들이는 것 자체는 넘길 곳이 정한다)
 
 | 묶음 | 플러그인(클래스 수) | 수 | 근거 | 넘길 곳 |
 |---|---|---|---|---|
@@ -143,7 +143,7 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 | 차량 | 실험 `ChaosVehiclesPlugin`(2)·`ChaosModularVehicle`(12)·`Runtime/AudioMotorSim`(10) | 24 | EIP 33.2절 표 "파괴/softbody/vehicle 개별 P3", 16.3절 "soft body·vehicle은 Jolt가 제공하는 범위를 별도 모듈 단계에서 평가" | 물리 문서 vehicle 단계 |
 | 카메라·시네마틱 | `Cameras/GameplayCameras`(7 — 실험, 기본 활성), `CineCameraRigs`(1 — 베타), 실험 `CineCameraSceneCapture`(1), `MovieScene/ActorSequence`(1 — `UCLASS(Experimental)`) | 10 | Rocks 카메라 정본은 `CameraDirector`(CR29, UE `APlayerCameraManager`). 데이터 기반 camera rig·Actor 내장 sequence는 UE에서 실험이고 계획 필수 범위 밖 | 카메라 문서(CR29)·시퀀서(EIP 25절) |
 | AI·게임플레이 확장 | `AI/HTNPlanner`(1 — `.uplugin` "[EXPERIMENTAL]"), 실험 `LearningAgents`(4)·`CommonConversation`(1)·`InteractionInterface`(2)·`AsyncMessageSystem`(1)·`Runtime/InstancedActors`(3) | 12 | 계획 AI는 BT·StateTree·EQS·utility(EIP 19절). InstancedActors는 Mass 위의 상호작용 Actor 인스턴스 계층이다 — 계획의 Mass "Entity presentation bridge"(24.1절 표)는 CM30의 `MassAgentComponent`·`MassVisualizationComponent`가 맡으므로, 그 위 계층은 군중 문서가 CM30 뒤에 판단한다(CD20). 나머지는 계획에 없다 | AI·게임플레이·군중 문서 |
-| 월드·지형·PCG 확장 | 실험 `MeshPartition`(27 — modifier 20종 포함)·`MeshPartitionWater`(4)·`PCGMeshPartitionInterop`(2)·`ProceduralVegetationEditor`(4)·`VirtualHeightfieldMesh`(1)·`FastGeoStreaming`(1)·`WaterAdvanced`(1)·`DaySequence`(1), `SpatialReadiness`(1), Water의 `UBakedShallowWaterSimulationComponent`(1) | 43 | 실험 기능, 고급 fluid는 P3(EIP 21절). DaySequence는 Sequencer 기반 시간대다 — 계획의 time-of-day(EIP 21절 "sky·sun/time-of-day … P2")는 환경 문서가 sky·sun 구조로 정하고, Sequencer 기반 방식은 구조만 참고한다(CD20) | 환경·PCG 문서(EIP 21·24.1절) |
+| 월드·지형·PCG 확장 | 실험 `MeshPartition`(27 — modifier 20종 포함)·`MeshPartitionWater`(4)·`PCGMeshPartitionInterop`(2)·`ProceduralVegetationEditor`(4)·`VirtualHeightfieldMesh`(1)·`FastGeoStreaming`(1)·`DaySequence`(1), `SpatialReadiness`(1) | 41 | 실험 기능. DaySequence는 Sequencer 기반 시간대다 — 계획의 time-of-day(EIP 21절 "sky·sun/time-of-day … P2")는 환경 문서가 sky·sun 구조로 정하고, Sequencer 기반 방식은 구조만 참고한다(CD20) | 환경·PCG 문서(EIP 21·24.1절) |
 | 렌더·VFX 확장 | `NaniteDisplacedMesh`(1 — 베타), 실험 `NiagaraNanite`(1)·`NiagaraUIRenderer`(1), `Runtime/ComputeFramework`(1 — 베타), `Enterprise/LidarPointCloud`(1 — 범용 point cloud 렌더) | 5 | Polyte는 EIP 13.2절 M8–M9. point cloud 렌더는 계획에 없다 | 렌더러·VFX 문서·UI 툴킷 |
 | 미디어·오디오 확장 | 실험 `MediaStream`(1), `Runtime/AudioCapture`(1)·`Soundscape`(1 — 베타)·Synthesis `UEnvelopeFollowerListener`(1)·`Online/OnlineSubsystemUtils` `UVoipListenerSynthComponent`(1) | 5 | 마이크 입력은 AU10, 오디오 분석·VoIP는 AU 9.2절 범위 밖 | 오디오·미디어·온라인 문서 |
 | 가져오기·커스터마이즈 | `Runtime/USDCore`(1)·`Importers/USDImporter`(1), `Mutable`(1 — 베타) | 3 | "선택 USD/Alembic", 고급 interchange M8+(EIP 33절). 캐릭터 커스터마이즈는 계획에 없다 | 가져오기 문서 |
@@ -182,7 +182,7 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 | CR50 | Geometry cache: 정점 애니메이션 track 에셋·재생·스트리밍, Alembic 가져오기(선택 importer) | 없음 | EIP 15절 "geometry cache/Alembic 계열 … M7 이후 편입" | MA·가져오기 문서 |
 | CR51 | 케이블 시뮬레이션: verlet 입자·길이 제약·충돌 질의(CR16). 렌더는 동적 메시(CR37) | 없음 | EIP 16.2절 "rope … 기본 이동과 joint 안정화 이후 개별 모듈로 추가", 16.3절 "fracture·vehicle·cloth·rope·buoyancy는 지원표와 sample을 갖고". 33.2절 표의 P3 목록은 "파괴/softbody/vehicle"뿐이라 rope는 물리 필수(M4–M7) 안에 남는다 — 그래서 케이블은 필수, vehicle은 후속이다 | 물리 문서 |
 | CR52 | 대량 군중 실행 기반(실험 기반): Mass entity·fragment·processor·표현(LOD별 인스턴스·Actor 전환), ZoneGraph 차선·annotation, crowd 차선 관리, 2D 격자 | 없음 | EIP 24.1절 표 "Mass 계열 대량 처리 … Entity presentation bridge P2 · M7", 33.2절 표 "대량 군중용 2D 격자는 … 군중 시스템을 설계할 때 그 단계의 선행 작업으로" | 군중 문서(없음) |
-| CR53 | 물(실험 기반): water body(바다·호수·강·custom)·spline·물 표면 메시와 shading model(EIP 14절 MAT4 water)·수중 후처리·물 충돌·buoyancy 질의·지형 반영 | 없음 | EIP 21절 "M7에는 water surface·underwater 원신호" | 환경 문서(없음) |
+| CR53 | 물(실험 기반): water body(바다·호수·강·custom)·spline·물 표면 메시와 shading model(EIP 14절 MAT4 water)·수중 후처리·물 충돌·buoyancy 질의·지형 반영·얕은 물 시뮬레이션 | 설계(2027-01-03 — 단계 WAT0–WAT12), 구현 시작 전 | EIP 21절 "M7에는 water surface·underwater 원신호", 사용자 결정(2027-01-03) | [물](../Water/README.ko.md) |
 | CR54 | 오디오 게임플레이 확장: 재생 파라미터 묶음(여러 `AudioComponent`에 같은 파라미터·볼륨 수정자), 리버브 존 영역 속성에 submix send·효과 교체 | 설계 일부 | AU 3.15.2절(리버브·안팎 gain·LPF), AU1 파라미터 seqlock, AU10 모듈레이션 | AU |
 
 ### 9.7 선행 → 묶음
@@ -223,7 +223,7 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 | EIP 표지(1.19) | 3부 요약, 개정 범위에 15.1·24.1·33.2절 |
 | EIP 15.1절 | Control Rig·IK Rig·Motion Warping·애니메이션 예산·geometry cache 컴포넌트(CM22·CM28) 링크, Live Link·ML deformer·cloth 계열 후속 |
 | EIP 16.1절 | Physics Control(CM23)·케이블(CM28) 링크, Chaos vehicle·modular vehicle·motor sim 오디오는 vehicle 단계 후속 |
-| EIP 21절 | 물(CM31, 실험 기반 — CD20)·PCG(CM27) 링크, 얕은 물 시뮬레이션은 고급 fluid 후속 |
+| EIP 21절 | 물(CM31, 실험 기반 — CD20)·PCG(CM27) 링크. 얕은 물 시뮬레이션은 개정 30에서 CM31에 넣었다 |
 | EIP 24.1절 표 아래 | Game Features·GAS·StateTree·Smart Objects·Mass·PCG에 딸린 컴포넌트 묶음(CM24–CM27·CM30) 링크 |
 | EIP 33.2절 표 | "nDisplay·DMX·LED stage·전문 방송" 행에 범위 밖 플러그인 목록(9.5절, CD22) 링크 |
 | AU 3.15.2절·9.1절 | 리버브 존 영역 속성에 submix send·효과 교체(CR54), AudioGameplayVolume mutator 대응. Synthesis 신스 컴포넌트 5종도 `SoundGenerator` 구현으로 간다는 것 |

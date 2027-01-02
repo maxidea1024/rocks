@@ -116,13 +116,13 @@ uint16 World::ExternalHooksOf(const Object& value) noexcept {
     return ops.lifecycle != nullptr ? static_cast<uint16>(ops.lifecycleHooks) : uint16{0};
 }
 
-void World::ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
+bool World::ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
                                       TickSettings& settings) noexcept {
     // 함수표는 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다.
     const TypeLease type = value.GetType();
     const ExternalTickDefaults& defaults = type.Ops().externalInstance.tickDefaults;
     if (defaults.set == 0) {
-        return;
+        return false;
     }
 
     TickSettings changed = settings;
@@ -143,7 +143,7 @@ void World::ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
         const TypeId id = type.Schema().id;
         for (const TypeId& warned : invalidTickDefaultTypes_) {
             if (warned == id) {
-                return;
+                return false;
             }
         }
 
@@ -157,12 +157,13 @@ void World::ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
                      object.slot, TickPhaseName(changed.phase), changed.intervalSeconds,
                      TickPhaseName(settings.phase), settings.intervalSeconds,
                      DiagExternalTickDefaultsInvalid);
-        return;
+        return false;
     }
 
     // 직접 쓴다(setter·통지 없음): 생성 경로가 Tick 등록·관찰자보다 앞에서 부르기 때문이다 — 이
     // 자리(RecordComponent·FinishSpawning 앞)를 지킨다.
     settings = changed;
+    return true;
 }
 
 const RuntimeExternalInstanceOps* World::ExternalLifecycleOf(const Object& value,

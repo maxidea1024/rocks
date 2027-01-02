@@ -24,14 +24,20 @@ struct NetMetaBlockLayout {
     usize Place(usize start) noexcept;
 };
 
+// 필드를 선언한 자리다. 자리마다 받는 지정자가 다르다.
+enum class NetMetaPlace : uint8 {
+    ClassField,
+    StructMember, // 값 지정자만 갖는다
+    InputMember   // TypeFlags::NetInput struct의 멤버다. 값 지정자와 edge를 갖는다
+};
+
 // RPC 매개변수(ROCKS_PARAMETER)의 값 지정자가 맞는지다. 거부 이유를 돌려주고, 맞으면 비어 있다.
 StringView ParameterNetMetaProblem(const FieldNetMeta& net) noexcept;
 
-// fields의 복제 블록을 검사한다. 이벤트·EditorOnly 필드에는 둘 수 없고, struct
-// 멤버(structMembers)는 값 지정자만 갖는다. 위반은 원인을 Object.TypeRegistry Error 로그로 남기고
-// InvalidArgument다.
+// fields의 복제 블록을 검사한다. 이벤트·EditorOnly 필드에는 둘 수 없다. 위반은 원인을
+// Object.TypeRegistry Error 로그로 남기고 InvalidArgument다.
 Result<NetMetaBlockLayout> ValidateFieldNetMetas(Span<const FieldSchema> fields,
-                                                 bool structMembers) noexcept;
+                                                 NetMetaPlace place) noexcept;
 
 // 클래스 필드의 함수표가 복제 블록과 맞는지다: 복제 필드는 storage가 있고 객체 밖 필드·런타임 참조
 // 칸이 아니며, onReplicated는 복제 필드에만 있고 call이 있다. 위반은 로그와 거짓이다.

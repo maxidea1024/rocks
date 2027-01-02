@@ -12,6 +12,8 @@ inline constexpr usize MaxBytes = 32;
 uint32 StateBytes(const NetValueNode& node, const NetEncoding& encoding) noexcept;
 uint32 StateAlignment(const NetValueNode& node, const NetEncoding& encoding) noexcept;
 uint64 MaxBits(const NetValueNode& node, const NetEncoding& encoding) noexcept;
+// 게임 값의 크기다.
+uint32 ValueBytes(const NetValueNode& node) noexcept;
 
 // 칸을 0(회전은 항등, 방향은 +X)으로 채운다. 범위에 0이 없으면 가장 가까운 끝이다.
 void Initialize(const NetValueNode& node, uint8* cell) noexcept;

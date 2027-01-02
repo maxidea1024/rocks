@@ -16,7 +16,8 @@ public sealed class Foliage : PluginModuleRules
     // world subsystem. WorldIntegration: the instanced mesh component that shows a block.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "Collision", "CoreTypeBindings", "CurveAssets", "Material", "Mesh", "Terrain", "World", "WorldIntegration"];
 
-    // Config: the settings and console variables the module object registers. EngineAssets: the subsystem loads the foliage types through
+    // Config: the settings and console variables the module object registers. ContentHashing: the hash of where the plants of a block stand,
+    // which tells whether baked lighting still matches them. EngineAssets: the subsystem loads the foliage types through
     // ComponentAssetLoader. ModuleLoader: the module object.
-    protected override string[] PrivateDependencies => ["Config", "EngineAssets", "ModuleLoader"];
+    protected override string[] PrivateDependencies => ["Config", "ContentHashing", "EngineAssets", "ModuleLoader"];
 }

@@ -12,7 +12,7 @@
 ### 9.2 범위 밖
 
 - 콘솔 플랫폼 backend·코덱(UE 클론에도 없다).
-- AudioLink(외부 오디오 미들웨어 연결), VoIP·음성 채팅(네트워크 단계 뒤).
+- AudioLink(외부 오디오 미들웨어 연결).
 - UE 실험 기능: Subsonic, `IAudioMixerGeneratorSource`, AudioChannelAgnosticCore, Harmonix.
 - Interchange 오디오 번역기.
 - 형상 기반 자동 음향(레이 트레이싱 울림 계산). 필요하면 AU10 공간화 확장 위 후속 항목.

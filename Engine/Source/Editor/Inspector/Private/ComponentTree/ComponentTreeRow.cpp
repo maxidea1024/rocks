@@ -21,13 +21,10 @@ namespace rocks::editor {
 
 namespace {
 
-// 칸 값은 Outliner 행과 같다(41장 41.4절 2).
+// 행 왼쪽·오른쪽 여백, 아이콘 크기와 그 오른쪽 간격이다(UE SSubobject_RowWidget — 4·16·6).
 constexpr float ComponentRowCellGap = 4.0f;
 constexpr Vec2 ComponentRowIconSize{16.0f, 16.0f};
 constexpr float ComponentRowIconGap = 6.0f;
-constexpr ui::ThemeSlot ComponentRowIconColor = ui::ThemeSlot::White;
-constexpr float ComponentRowHoveredOpacity = 0.45f;
-constexpr float ComponentRowAlternateOpacity = 0.65f;
 // 행 툴팁이다. 이름 칸은 좁으면 줄여 보이므로 전체 이름을 첫 줄에 둔다.
 constexpr TextLiteral ComponentRowToolTip =
     Loc("Inspector.ComponentTree.RowToolTip", "{Name}\n{Details}");
@@ -95,7 +92,6 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
     }
 
     expander_ = expander.Value();
-    expander_->SetDrawWires(true);
     icon_ = icon.Value();
     icon_->SetDesiredSize(ComponentRowIconSize);
     icon_->SetVisibility(ui::Visibility::HitTestInvisible);
@@ -138,13 +134,15 @@ Result<void> ComponentTreeRow::Bind(ui::TableItem item) noexcept {
 
     item_ = item;
     expander_->Bind(item);
+    // 맨 위 행(Actor)은 화살표 자리가 없다(UE IsRootActorNode). 접기는 방향키로 한다.
+    expander_->SetVisibility(item.depth == 0 ? ui::Visibility::Collapsed : ui::Visibility::Visible);
     name_ = entry.name.Clone();
     renamable_ = entry.renamable;
     editor_->SetVisibility(renamable_ ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     label_->SetVisibility(renamable_ ? ui::Visibility::Collapsed
                                      : ui::Visibility::HitTestInvisible);
-    auto bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(
-        view_.ClassIcon(entry.type), ComponentRowIconSize, ComponentRowIconColor));
+    auto bound = icon_->SetStyleBrush(
+        ui::StyleBrush::SvgForeground(view_.ClassIcon(entry.type), ComponentRowIconSize));
     if (bound) {
         bound = renamable_ ? ShowEditorName()
                            : ui::BindPlainLabel(*label_, view_.Shaper(), name_, ui::NormalFontSize);
@@ -200,13 +198,6 @@ void ComponentTreeRow::ApplyStyles(const ui::UiHostServices& host) noexcept {
     hint_.ApplyStyles(host);
 }
 
-void ComponentTreeRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
-}
-
 ui::TextLabel* ComponentTreeRow::Label() const noexcept {
     return renamable_ ? editor_->Label() : label_.Get();
 }
@@ -230,10 +221,13 @@ Result<void> ComponentTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     float x = ComponentRowCellGap;
-    const Vec2 expanderSize = expander_->ComputeDesiredSize(1);
-    auto arranged =
-        PlaceComponentRowCell(*expander_, geometry, x, {expanderSize.x, geometry.size.y});
-    x += expanderSize.x + ComponentRowCellGap;
+    auto arranged = Result<void>::Success();
+    if (expander_->GetVisibility() != ui::Visibility::Collapsed) {
+        const float expanderWidth = expander_->ComputeDesiredSize(1).x;
+        arranged = PlaceComponentRowCell(*expander_, geometry, x, {expanderWidth, geometry.size.y});
+        x += expanderWidth;
+    }
+
     if (arranged) {
         arranged = PlaceComponentRowCell(*icon_, geometry, x, ComponentRowIconSize);
     }
@@ -252,24 +246,6 @@ Result<void> ComponentTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     return arranged;
 }
 
-Result<void> ComponentTreeRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = ComponentRowHoveredOpacity;
-    } else if (item_.listIndex % 2 != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Header);
-        background.opacity = ComponentRowAlternateOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
 Result<void> ComponentTreeRow::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
     return hint_.Paint(list, layer, GetGeometry());
 }
@@ -286,18 +262,6 @@ void ComponentTreeRow::OnDragLeave(const ui::DragEvent& event) noexcept {
 bool ComponentTreeRow::OnDrop(const ui::DragEvent& event) noexcept {
     hint_.Reset(*this);
     return view_.DropOnRow(item_.key, event);
-}
-
-void ComponentTreeRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void ComponentTreeRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

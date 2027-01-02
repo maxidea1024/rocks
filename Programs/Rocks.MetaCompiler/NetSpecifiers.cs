@@ -38,6 +38,9 @@ internal sealed record NetFieldSpec
     // struct 필드의 갱신에서 바뀌지 않은 멤버를 뺀다(7.72절).
     public bool Delta { get; init; }
 
+    // 입력 struct의 멤버다: 기본값이 아니면 그 tick에 눌린 것이다(9.19절).
+    public bool Edge { get; init; }
+
     // 클라이언트에서 값이 바뀐 뒤 부르는 같은 클래스의 함수 이름이다. 파생 모듈은 기반의 함수표에서 물려받으므로 descriptor에 싣지 않는다.
     public string OnReplicated { get; init; } = "";
 
@@ -61,7 +64,7 @@ internal static partial class NetSpecifiers
     private const int MaxGroups = 8;
     private const double MaxFixedSteps = 4294967295.0;
 
-    private static readonly string[] FlagKeys = ["Replicated", "Predicted", "NetSplit", "NetDelta"];
+    private static readonly string[] FlagKeys = ["Replicated", "Predicted", "NetSplit", "NetDelta", "NetEdge"];
     private static readonly string[] TextKeys = ["OnReplicated", "NetCondition", "NetGroup", "NetRange", "NetQuantize"];
     private static readonly string[] NumberKeys = ["NetPrecision", "NetBits", "NetMaxCount", "NetMaxElementBytes"];
     private static readonly string[] Conditions = ["OwnerOnly", "SkipOwner", "InitialOnly"];
@@ -74,7 +77,10 @@ internal static partial class NetSpecifiers
 
     private static readonly string[] DescriptorKeys =
         ["replicated", "order", "condition", "group", "rangeMinimum", "rangeMaximum", "precision", "quantize", "bits", "maxCount", "maxElementBytes",
-            "predicted", "split", "delta"];
+            "predicted", "split", "delta", "edge"];
+
+    // 입력 struct에 둘 수 있는 값 종류다(RMC3508). 크기가 늘 같고, 잃어도 되는 frame에 이름 표 없이 실을 수 있는 것이다.
+    private static readonly string[] InputKinds = ["Bool", .. IntegerKinds, "Float32", "Float64", "Enum", "Guid", "Struct", "WeakObjectReference"];
 
     // struct 값 가운데 스스로 줄이는 방법을 아는 수학 타입이다(6.3절 표).
     private enum MathShape
@@ -154,6 +160,7 @@ internal static partial class NetSpecifiers
             Predicted = flags.Contains("Predicted"),
             Split = flags.Contains("NetSplit"),
             Delta = flags.Contains("NetDelta"),
+            Edge = flags.Contains("NetEdge"),
             Condition = Choice("NetCondition", Conditions),
             Quantize = Choice("NetQuantize", QuantizeModes),
             Group = Identifier("NetGroup", "NetGroup names a connection group, for example \"RedTeam\"."),
@@ -187,6 +194,45 @@ internal static partial class NetSpecifiers
             }
 
             CheckCounts(model);
+            if (model.NetInput)
+            {
+                CheckInput(model, model, find);
+            }
+        }
+    }
+
+    // 입력 struct의 멤버를 담은 struct 안까지 본다(RMC3508). struct의 순환은 앞에서 막았다.
+    private static void CheckInput(ClassModel input, ClassModel holder, Func<string, ClassModel> find)
+    {
+        if (holder.Fields.Count == 0)
+        {
+            throw new MetadataException($"{holder.Name}: a NetInput struct needs at least one value", "RMC3508",
+                "Add the ROCKS_PROPERTY members that the controlling client sends every tick.").At(input.Site);
+        }
+
+        foreach (FieldModel field in holder.Fields)
+        {
+            if (field.HasElement || !InputKinds.Contains(field.TargetKind))
+            {
+                string message = $"{field.Owner}::{field.Name}: {(field.HasElement ? "a container" : field.TargetKind)} cannot be in NetInput struct {input.Name}";
+                throw new MetadataException(message, "RMC3508",
+                    "An input has a fixed size; use bool, numbers, enums, Guid, WeakObjectRef and structs of them, and send anything else in an RPC.")
+                    .At(ReferenceEquals(input, holder) ? field.Site : input.Site);
+            }
+
+            if (field.TargetKind != "Struct" || ShapeOf(field, find) != MathShape.None)
+            {
+                continue;
+            }
+
+            ClassModel nested = find(field.Reference!);
+            if (nested.NetInput)
+            {
+                throw new MetadataException($"{field.Owner}::{field.Name}: NetInput struct {nested.Name} cannot be a member of another input", "RMC3508",
+                    "Only the outermost struct is an input; hold a plain ROCKS_STRUCT, or derive from the input.").At(ReferenceEquals(input, holder) ? field.Site : input.Site);
+            }
+
+            CheckInput(input, nested, find);
         }
     }
 
@@ -224,6 +270,17 @@ internal static partial class NetSpecifiers
                 throw Rejected(field, "a struct member cannot be replicated on its own", "RMC3501",
                     "Mark the class field that holds the struct as Replicated; members take only NetRange, NetPrecision, NetQuantize, NetBits, NetMaxCount and NetMaxElementBytes.");
             }
+
+            if (net.Edge && !model.NetInput)
+            {
+                throw Rejected(field, "NetEdge needs a NetInput struct", "RMC3501",
+                    "Put NetEdge on a direct member of a ROCKS_STRUCT(NetInput); it marks a press that happens in one tick.");
+            }
+        }
+        else if (net.Edge)
+        {
+            throw Rejected(field, "NetEdge needs a NetInput struct", "RMC3501",
+                "Put NetEdge on a direct member of a ROCKS_STRUCT(NetInput); it marks a press that happens in one tick.");
         }
         else if (!net.Replicated)
         {
@@ -458,6 +515,7 @@ internal static partial class NetSpecifiers
         Cell(net.Predicted, "predicted", "true");
         Cell(net.Split, "split", "true");
         Cell(net.Delta, "delta", "true");
+        Cell(net.Edge, "edge", "true");
         Cell(range, "hasRange", "true");
         Cell(field.NetOrder != 0, "order", $"{field.NetOrder}u");
         Cell(net.Group.Length != 0, "group", view(net.Group));
@@ -520,6 +578,7 @@ internal static partial class NetSpecifiers
         json.WriteBoolean("predicted", net.Predicted);
         json.WriteBoolean("split", net.Split);
         json.WriteBoolean("delta", net.Delta);
+        json.WriteBoolean("edge", net.Edge);
         json.WriteEndObject();
     }
 
@@ -572,6 +631,7 @@ internal static partial class NetSpecifiers
         Flag("Predicted", "predicted");
         Flag("NetSplit", "split");
         Flag("NetDelta", "delta");
+        Flag("NetEdge", "edge");
         Add(texts, "NetCondition", Text("condition"));
         Add(texts, "NetGroup", Text("group"));
         Add(texts, "NetQuantize", Text("quantize"));
@@ -592,7 +652,7 @@ internal static partial class NetSpecifiers
         }
 
         order = Number("order");
-        if (net.IsEmpty || net.Replicated == isStruct || (isStruct && net.HasFieldSpecifier))
+        if (net.IsEmpty || net.Replicated == isStruct || (isStruct ? net.HasFieldSpecifier : net.Edge))
         {
             throw invalid("field net");
         }

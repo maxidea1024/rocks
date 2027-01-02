@@ -1003,6 +1003,8 @@ public:
         // 첫 색 대상 쓰기 mask가 None이 아니다.
         bool colorWrite = true;
         uint32 stencilReference = 0;
+        // 첫 색 대상의 블렌드다.
+        graphics::ColorTargetBlend blend;
     };
 
     // 그리기마다의 깊이·stencil 상태를 그린 순서대로 준다.
@@ -1326,6 +1328,7 @@ private:
         graphics::PixelFormat depthFormat = graphics::PixelFormat::Unknown;
         graphics::DepthStencilState depthStencil;
         bool colorWrite = true;
+        graphics::ColorTargetBlend blend;
     };
 
     Array<PipelineFormat> pipelineFormats_;

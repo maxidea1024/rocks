@@ -13,11 +13,20 @@
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
 #include <EditorViewport/EditorPreviewAlert.h>
 #include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/EditorViewportSnap.h>
+#include <EditorViewport/EditorViewportSnapKeys.h>
+#include <EditorViewport/EditorViewportSnapping.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
 
 namespace rocks::ui {
 
@@ -103,6 +112,9 @@ struct EditorPreviewViewportArgs {
     // 모듈이다. 장면이 설정을 따라갈 때(EditorPreviewScene::FollowSettings)만 저장한다. 없으면 이
     // 창에만 남는다.
     EditorViewportModuleApi* profiles = nullptr;
+    // 선택 — 스냅 설정을 읽고 쓸 문맥이다(Docs/Design/RocksStrata 42.11절). gizmo가 있는 편집기가
+    // 준다. 없으면 이 viewport에는 스냅이 없다.
+    config::ConfigContext* settings = nullptr;
 };
 
 // 미리보기에 끌어 놓는 에셋을 받는 함수 둘이다. 셸 UI 스레드에서 부른다.
@@ -341,6 +353,12 @@ public:
         return toolbarTarget_;
     }
 
+    // 도구가 gizmo를 끌 때 EditorViewportGizmoDrag::Update에 줄 스냅이다. 설정을 주지 않았으면
+    // 모두 꺼져 있다.
+    EditorViewportSnap CurrentSnap() const noexcept;
+    // 도구가 EditorViewportGizmoState::axisScale에 둘 기즈모 크기 비다.
+    float GizmoScale() const noexcept;
+
     // --- ui::Element ---
     Vec2 ComputeDesiredSize(float layoutScale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -412,6 +430,9 @@ private:
     const AssetDragItem* AcceptedItem(const AssetDragOperation& operation) const noexcept;
 
     Result<void> BuildCommands() noexcept;
+    void OnSettingsSynced() noexcept;
+    // 누르고 있는 스냅 키에 준다. 도구에 gizmo가 없으면 받지 않는다.
+    bool GiveSnapKey(const EditorViewportKey& key) noexcept;
     // 배경·바닥·후처리와 프로필 넘기기 명령을 넣는다.
     Result<void> MapSceneCommands(ui::CommandList& list) noexcept;
     void BuildToolBar() noexcept;
@@ -470,6 +491,10 @@ private:
     UniquePtr<PreviewAlertStrip> alert_;
     SharedPtr<ui::CommandList> commands_{};
     ui::MenuFill showMenu_{};
+    EditorViewportSnapping snapping_;
+    EditorViewportSnapKeys snapKeys_{snapping_};
+    float shownGizmoScale_ = 1.0f;
+    DelegateHandle synced_{};
     EditorViewportToolbarTarget toolbarTarget_{};
     EditorPreviewViewportContext toolbarContext_{};
     // 툴바는 문맥·대상보다 나중에 선언해 먼저 부순다.

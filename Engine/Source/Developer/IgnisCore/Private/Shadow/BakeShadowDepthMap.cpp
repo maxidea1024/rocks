@@ -56,12 +56,21 @@ Result<BakeDepthMapUnitData> BakeShadowDepthMap(const BakeScene& scene, const Ba
     BakeDepthMapUnitData out(allocator);
     out.unit = unit;
     Optional<BakeDepthProjection> made;
+    ErrorCode measured = ErrorCode::None;
     RunDeterministicBody([&]() noexcept {
         const BakeLight& light = scene.lights[unit.light];
-        made.Emplace(light, light.type == BakeLightType::Directional ? BakeImportanceBox(scene)
-                                                                     : BakeBox{});
+        BakeBox importance;
+        if (light.type == BakeLightType::Directional) {
+            measured = MeasureBakeImportanceBox(scene, allocator, importance);
+        }
+
+        made.Emplace(light, importance);
         out.worldToLight = made.Value().WorldToLight(scene.origin);
     });
+    if (measured != ErrorCode::None) {
+        return Result<BakeDepthMapUnitData>::Failure(measured);
+    }
+
     const BakeDepthProjection& projection = made.Value();
     const uint32 width = projection.Width();
     if (unit.rect != BakeTexelRect{0, 0, width, projection.Height()}) {

@@ -217,6 +217,21 @@ struct NetInitialSync {
     uint32 blocked = 0;
 };
 
+// 한 연결이 예측하는 객체의 상한이다. 예측 묶음의 구성원 수(NetMaxInputMembers)와 같다.
+inline constexpr uint32 NetMaxControlledObjects = 16;
+
+// 한 연결이 예측하는 객체들의 Predicted 필드가 가장 클 때의 합이 이 안이어야 한다. 넘으면 한 패킷에
+// 들지 않아 클라이언트가 한 tick의 상태를 통째로 얻지 못한다. 나머지는 frame의 머리와 다른 필드의
+// 몫이다.
+inline constexpr uint64 NetMaxGroupStateBits = 7'200;
+
+// 처음에만 보내는 필드를 누구에게 그렇게 할지다(NetServerReplication::SetInitialOnlyFields).
+enum class NetInitialOnlyFor : uint8 {
+    Everyone,
+    // 객체를 조종하는 연결만이다. 나머지는 바뀔 때마다 받는다.
+    Controller
+};
+
 // 권한 쪽의 복제다(Docs/Design/GameNetworking 6·7장). 등록한 객체의 상태를 연결마다 필요한 만큼
 // State frame에 싣고, 패킷의 결말로 연결이 가진 상태를 따라간다. 세션과 World를 모른다.
 //
@@ -352,6 +367,9 @@ public:
 
     // 조종하는 연결이다. 없거나 옛 번호면 0이다.
     ROCKS_NETREPLICATION_API uint32 ControllerOf(NetObjectId id) const noexcept;
+
+    // 이 객체의 Predicted 필드가 가장 클 때의 합이다. 부분의 것도 든다. 옛 번호면 0이다.
+    ROCKS_NETREPLICATION_API uint64 PredictedBitsOf(NetObjectId id) const noexcept;
 
     // 조종하는 연결을 바꾼다. 그 연결에서 객체의 역할이 Controlling이 되고 Predicted 필드가 예측
     // 정밀도로 간다. 범위와 소유는 바뀌지 않는다. 0이면 없앤다. 오류는 SetOwner와 같다.
@@ -523,10 +541,14 @@ public:
     // 필드의 새 값을 담을 메모리가 없으면 담을 때까지 앞의 목록이 남는다. 그래서 새 값을 쓰기 전에
     // 부른다. 바꾸면 객체의 다른 필드도 처음부터 다시 가므로 자주 바꾸지 않는다.
     //
+    // who가 Controller면 조종하는 연결에만 그렇게 하고, 그 연결만 처음부터 다시 받는다. 객체마다
+    // 목록은 하나다.
+    //
     // 실패하면 바뀌지 않는다. 바로 앞의 목록으로 되돌리는 것은 실패하지 않는다. 오류: 등록한 객체나
     // 복제 필드가 아니면 NotFound, OutOfMemory.
-    ROCKS_NETREPLICATION_API Result<void> SetInitialOnlyFields(ObjectHandle object,
-                                                               Span<const Guid> fields) noexcept;
+    ROCKS_NETREPLICATION_API Result<void>
+    SetInitialOnlyFields(ObjectHandle object, Span<const Guid> fields,
+                         NetInitialOnlyFor who = NetInitialOnlyFor::Everyone) noexcept;
 
     // 처음에만 보내는 필드(SetInitialOnlyFields와 NetCondition::InitialOnly)의 지금 값을, 이
     // 객체를 아는 연결 모두에 한 번 더 확실히 보낸다. 객체 전체가 처음부터 다시 간다. 그런 필드의
@@ -678,6 +700,22 @@ public:
     ROCKS_NETREPLICATION_API bool WriteStateAs(uint32 worker, uint32 connection,
                                                NetPacketWriter& packet,
                                                const NetValueContext& context) const noexcept;
+    // 이 연결의 클라이언트가 예측하는 객체들이다(9.22절). NetMaxControlledObjects개까지이고
+    // 송신마다 BeginPass 뒤에 정한다. 이 연결이 조종하지 않거나 등록되지 않은 것은
+    // WriteControlledAs가 아직 완전하지 않은 것으로 본다.
+    ROCKS_NETREPLICATION_API void SetControlled(uint32 connection,
+                                                Span<const NetObjectId> objects) noexcept;
+    // 위 객체들의 레코드만 State frame 하나에 담는다. 간격과 미룬 차례를 따르지 않는다. 패스마다 첫
+    // 패킷에서 WriteStateAs보다 먼저 부른다. 조종하는 연결에 가는 레코드는 Predicted 필드 가운데
+    // 상대가 확인하지 않은 것을 모두 싣는다.
+    //
+    // 이 패킷 하나만 받아도 모든 객체의 Predicted 필드가 이 패스의 값이 되면 참이다. 실은 뒤에
+    // 패킷을 버렸거나 하나라도 들어가지 않았으면 거짓이다. reservedBytes는 뒤에 쓸 frame들의 몫으로
+    // 남기는 byte 수다(그 머리도 센다).
+    ROCKS_NETREPLICATION_API bool WriteControlledAs(uint32 worker, uint32 connection,
+                                                    NetPacketWriter& packet,
+                                                    const NetValueContext& context,
+                                                    usize reservedBytes = 0) const noexcept;
     // 작업이 적어 둔 것을 연결 순으로 합치고 알린다. stats가 null이면 그 수는 버린다.
     ROCKS_NETREPLICATION_API void FinishWrites(NetStatBlock* stats) noexcept;
 
@@ -976,11 +1014,19 @@ private:
         ObjectHandle object{};
         NetFieldMask fields{};
         NetFieldMask wanted{};
+        NetInitialOnlyFor who = NetInitialOnlyFor::Everyone;
+        NetInitialOnlyFor wantedWho = NetInitialOnlyFor::Everyone;
         // 새 값을 담은 패스에 처음부터 다시 보낸다(ResendInitialFields).
         bool resend = false;
 
         bool IsSettled() const noexcept {
-            return !resend && fields == wanted;
+            return !resend && fields == wanted && (fields.IsEmpty() || who == wantedWho);
+        }
+
+        // 바꿔도 조종하는 연결에만 보이는지다.
+        bool IsForController() const noexcept {
+            return !resend && (fields.IsEmpty() || who == NetInitialOnlyFor::Controller) &&
+                   (wanted.IsEmpty() || wantedWho == NetInitialOnlyFor::Controller);
         }
     };
 
@@ -1236,6 +1282,9 @@ private:
         bool asksFilters = false;
         // 보고 있는 객체의 자리다. 0이면 없다.
         uint32 viewTargets[NetMaxViewTargets] = {};
+        // 클라이언트가 예측하는 객체의 번호다. SetControlled가 준 차례다.
+        NetObjectId controlled[NetMaxControlledObjects] = {};
+        uint32 controlledCount = 0;
         // Deferred 순서다. 0이면 없다.
         uint32 deferred[DeferredCount] = {};
         uint8 nextDeferred = 0; // 다음에 볼 종류다
@@ -1295,7 +1344,18 @@ private:
         uint32 since = 0;
         // 상대가 확실히 가진 순번이다. NetDelta 필드의 단위는 이것과 견준다. 0이면 아는 것이 없다.
         uint32 acked = 0;
+        // 확정되지 않은 것을 모두 싣는 필드와, 그 필드의 since다.
+        NetFieldMask repeated{};
+        uint32 repeatedSince = 0;
+
+        uint32 SinceOf(usize field) const noexcept {
+            return repeated.Test(field) ? repeatedSince : since;
+        }
     };
+
+    // 이 연결의 클라이언트가 예측하는데 상대가 가졌는지 모르는 것이 있는지다.
+    bool HasUnconfirmed(const Connection& connection, const Record& record,
+                        uint32 index) const noexcept;
 
     // 갱신에 실을 단위다. NetDelta 필드가 아니면 0이다.
     uint64 UnitsToWrite(const WrittenPart& part, uint32 field, DeltaCounts& counts) const noexcept;
@@ -1721,8 +1781,9 @@ private:
     void DescribeRoot(uint32 index, StringBuilderBase& out) const noexcept;
     // 연결이 지금 상태를 모두 확인했는지다.
     bool HasConfirmed(const Connection& connection, uint32 index) const noexcept;
-    // 이 부분의 필드 가운데 InitialOnly이거나 그렇게 정한 것이다.
-    NetFieldMask InitialFieldsOf(const Slot& slot, const NetObjectPart& part) const noexcept;
+    // 이 부분의 필드 가운데 이 연결에 InitialOnly이거나 그렇게 정한 것이다.
+    NetFieldMask InitialFieldsOf(uint32 connection, const Slot& slot,
+                                 const NetObjectPart& part) const noexcept;
 
     // 까닭이다(NetServerReplicationWhy.cpp — 7.31절). 판정이 쓰는 함수로 구한다. IsSending()이면
     // 필터를 묻는 중이라 반쯤 고친 상태일 수 있으므로 읽지 않는다.

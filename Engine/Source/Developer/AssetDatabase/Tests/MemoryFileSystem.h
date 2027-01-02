@@ -275,8 +275,10 @@ public:
 
         const StringView target(path, pathBytes);
         Node* node = Find(target);
+        const bool isAppend = mode == platform::FileOpenMode::Append;
         const bool create = mode == platform::FileOpenMode::CreateNew ||
-                            mode == platform::FileOpenMode::CreateAlways;
+                            mode == platform::FileOpenMode::CreateAlways ||
+                            (isAppend && node == nullptr);
         if (create) {
             if (!faults.create) {
                 return faults.create;
@@ -296,6 +298,8 @@ public:
                 }
 
                 node = &nodes_[nodes_.Size() - 1];
+            } else if (node->type == platform::FileType::Directory) {
+                return MemoryWrongType;
             } else {
                 node->content.Get()->Clear();
             }
@@ -336,6 +340,11 @@ public:
         const bool writable = mode != platform::FileOpenMode::ReadExisting;
         handle->Reset(node->content, node->fault == MemoryFault::Read,
                       node->fault == MemoryFault::Size, writable, &faults, &writeCalls_);
+        if (isAppend) {
+            uint64 end = 0;
+            (void)handle->Seek(0, platform::FileSeekOrigin::End, end);
+        }
+
         out = handle;
         ++opens;
         return {};
@@ -506,6 +515,12 @@ public:
         Node* source = Find(StringView(from, fromBytes));
         if (source == nullptr) {
             return MemoryMissing;
+        }
+
+        // 디렉터리는 파일로 갈아 끼울 수 없다.
+        const Node* replaced = Find(StringView(to, toBytes));
+        if (replaced != nullptr && replaced->type == platform::FileType::Directory) {
+            return MemoryWrongType;
         }
 
         // 대상 노드를 빼고(열린 핸들은 내용을 쥐고 있다) 원본의 이름을 바꾼다.

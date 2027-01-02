@@ -1165,6 +1165,17 @@ uint32 NetServerReplication::ControllerOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].controller : 0;
 }
 
+uint64 NetServerReplication::PredictedBitsOf(NetObjectId id) const noexcept {
+    uint64 bits = 0;
+    if (IsRegistered(id)) {
+        for (const NetObjectPart& part : slots_[id.Index()].parts) {
+            bits += part.object.IsNull() ? 0 : table_->At(part.schema)->Schema().PredictedBits();
+        }
+    }
+
+    return bits;
+}
+
 bool NetServerReplication::IsInStreamedLevel(NetObjectId id) const noexcept {
     const uint32 level = IsRegistered(id) ? slots_[id.Index()].level : 0;
     return level != 0 && !levels_->IsPersistent(level);

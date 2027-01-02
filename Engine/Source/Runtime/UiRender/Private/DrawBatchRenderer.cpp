@@ -24,6 +24,8 @@ enum class UiShader {
     RoundedBox,
     RoundedImage,
     GammaRoundedImage,
+    CoverageRoundedImage,
+    GrayscaleRoundedImage,
     Line,
     SdfText,
     MsdfText,
@@ -53,6 +55,63 @@ constexpr uint32 UiLineConstantBytes = 32;
 constexpr uint32 SolidAttributeCount = 2;
 constexpr uint32 TexturedAttributeCount = 3;
 constexpr uint32 RoundedImageAttributeCount = 4;
+
+constexpr graphics::VertexAttribute ElementAttributes[] = {
+    {0, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, position)},
+    {1, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, color)},
+    {2, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, uv)},
+    {3, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, material)}};
+constexpr graphics::VertexStream ElementStreams[] = {
+    {sizeof(DrawVertex), graphics::VertexStepRate::Vertex}};
+
+// 섞는 방법의 블렌드 상태다(Docs/Design/ScreenCanvas 5.3절). 픽셀 셰이더가 내는 값은
+// CreateBlendPipeline이 함께 고른다.
+graphics::ColorTargetBlend BlendStateOf(PaintBlend blend) noexcept {
+    using graphics::BlendFactor;
+    graphics::ColorTargetBlend state = render::AlphaBlend();
+    switch (blend) {
+    case PaintBlend::Translucent:
+    case PaintBlend::Opaque:
+        break;
+    case PaintBlend::Additive:
+        // 대상 알파를 올리면 보관 표면을 합칠 때 뒤를 가린다.
+        state = render::AdditiveBlend();
+        state.sourceAlpha = BlendFactor::Zero;
+        break;
+    case PaintBlend::Modulate:
+        state.sourceColor = BlendFactor::DestinationColor;
+        state.destinationColor = BlendFactor::InverseSourceAlpha;
+        state.sourceAlpha = BlendFactor::Zero;
+        state.destinationAlpha = BlendFactor::One;
+        break;
+    case PaintBlend::AlphaComposite:
+        state = render::PremultipliedAlphaBlend();
+        break;
+    case PaintBlend::AlphaHoldout:
+        state.sourceColor = BlendFactor::Zero;
+        state.sourceAlpha = BlendFactor::Zero;
+        break;
+    }
+
+    return state;
+}
+
+// 텍스처를 읽는 source의 셰이더 순열 값이다.
+UiPictureSource PictureSourceOf(UiBlendSource source) noexcept {
+    switch (source) {
+    case UiBlendSource::GammaImage:
+        return UiPictureSource::Gamma;
+    case UiBlendSource::Coverage:
+        return UiPictureSource::Coverage;
+    case UiBlendSource::Grayscale:
+        return UiPictureSource::Grayscale;
+    case UiBlendSource::Color:
+    case UiBlendSource::Image:
+        break;
+    }
+
+    return UiPictureSource::Linear;
+}
 
 // stencil 설정을 desc에 넣는다(45.7절 SH-F4). zone 쓰기는 색을 쓰지 않는다.
 void ApplyPipelineStencil(const UiPipelineStencil& stencil, graphics::PipelineDesc& desc) noexcept {
@@ -99,20 +158,15 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     const bool textured =
         shader != UiShader::Solid && shader != UiShader::Blur && shader != UiShader::Glass;
     const bool roundedImage =
-        shader == UiShader::RoundedImage || shader == UiShader::GammaRoundedImage;
+        shader == UiShader::RoundedImage || shader == UiShader::GammaRoundedImage ||
+        shader == UiShader::CoverageRoundedImage || shader == UiShader::GrayscaleRoundedImage;
     const uint32 attributeCount = roundedImage ? RoundedImageAttributeCount
                                   : textured   ? TexturedAttributeCount
                                                : SolidAttributeCount;
-    const graphics::VertexAttribute attributes[] = {
-        {0, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, position)},
-        {1, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, color)},
-        {2, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, uv)},
-        {3, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, material)}};
-    const graphics::VertexStream streams[] = {
-        {sizeof(DrawVertex), graphics::VertexStepRate::Vertex}};
     graphics::PipelineDesc desc;
     if (!chain) {
-        desc.layout = {Span<const graphics::VertexAttribute>(attributes, attributeCount), streams};
+        desc.layout = {Span<const graphics::VertexAttribute>(ElementAttributes, attributeCount),
+                       ElementStreams};
     }
 
     // 복사 셰이더는 그리기별 상수를 읽지 않는다.
@@ -147,27 +201,33 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
         return CreateUiPipeline(device, shaders, UiSolidVertexType, UiSolidPixelType, desc, output);
     case UiShader::Image:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
-                                UiPixelPermutation(gamma, false));
+                                UiPixelPermutation(gamma, UiPictureSource::Linear));
     case UiShader::GammaImage:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
-                                UiPixelPermutation(gamma, true));
+                                UiPixelPermutation(gamma, UiPictureSource::Gamma));
     case UiShader::Mask:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiMaskPixelType, desc, output);
     case UiShader::Retained:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiRetainedPixelType, desc,
-                                UiPixelPermutation(gamma, false));
+                                UiPixelPermutation(gamma, UiPictureSource::Linear));
     case UiShader::GammaRetained:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiRetainedPixelType, desc,
-                                UiPixelPermutation(gamma, true));
+                                UiPixelPermutation(gamma, UiPictureSource::Gamma));
     case UiShader::RoundedBox:
         return CreateUiPipeline(device, shaders, UiRoundedBoxVertexType, UiRoundedBoxPixelType,
                                 desc, output);
     case UiShader::RoundedImage:
         return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
-                                desc, UiPixelPermutation(gamma, false));
+                                desc, UiPixelPermutation(gamma, UiPictureSource::Linear));
     case UiShader::GammaRoundedImage:
         return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
-                                desc, UiPixelPermutation(gamma, true));
+                                desc, UiPixelPermutation(gamma, UiPictureSource::Gamma));
+    case UiShader::CoverageRoundedImage:
+        return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
+                                desc, UiPixelPermutation(gamma, UiPictureSource::Coverage));
+    case UiShader::GrayscaleRoundedImage:
+        return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
+                                desc, UiPixelPermutation(gamma, UiPictureSource::Grayscale));
     case UiShader::Line:
         return CreateUiPipeline(device, shaders, UiLineVertexType, UiLinePixelType, desc, output);
     case UiShader::SdfText:
@@ -210,6 +270,75 @@ DrawBatchRenderer::CreateSolidPipeline(graphics::Device& device, render::ShaderS
                                        graphics::PixelFormat format,
                                        const UiPipelineStencil& stencil) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::Solid, stencil);
+}
+
+Result<graphics::PipelineHandle> DrawBatchRenderer::CreateBlendPipeline(
+    graphics::Device& device, render::ShaderSet& shaders, graphics::PixelFormat format,
+    PaintBlend blend, UiBlendSource source, const UiPipelineStencil& stencil) noexcept {
+    if (static_cast<uint32>(blend) >= PaintBlendCount ||
+        static_cast<uint32>(source) >= UiBlendSourceCount) {
+        return Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool textured = source != UiBlendSource::Color;
+    const uint32 attributeCount = textured ? TexturedAttributeCount : SolidAttributeCount;
+    graphics::PipelineDesc desc;
+    desc.layout = {Span<const graphics::VertexAttribute>(ElementAttributes, attributeCount),
+                   ElementStreams};
+    desc.drawConstantBytes = UiDrawConstantBytes;
+    desc.colorFormats[0] = format;
+    desc.blend[0] = BlendStateOf(blend);
+    ApplyPipelineStencil(stencil, desc);
+
+    const bool gamma = detail::IsGammaTargetFormat(format);
+    const bool multiplied = blend == PaintBlend::Additive || blend == PaintBlend::Modulate;
+    if (!textured) {
+        // 단색에는 텍스처의 알파가 없어 Opaque는 straight 출력이다. AlphaComposite는 색에 알파를
+        // 곱해야 덮은 결과가 그것과 같다.
+        const bool premultiplied = multiplied || blend == PaintBlend::AlphaComposite;
+        return CreateUiPipeline(device, shaders, UiSolidVertexType,
+                                premultiplied ? UiSolidPremultipliedPixelType : UiSolidPixelType,
+                                desc, UiPixelPermutation(gamma));
+    }
+
+    const UiPictureSource picture = PictureSourceOf(source);
+    if (blend == PaintBlend::Translucent || blend == PaintBlend::AlphaHoldout) {
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
+                                UiPixelPermutation(gamma, picture));
+    }
+
+    const UiBlendOutput output = multiplied ? UiBlendOutput::Premultiplied
+                                 : blend == PaintBlend::Opaque
+                                     ? UiBlendOutput::Coverage
+                                     : UiBlendOutput::PremultipliedTexture;
+    return CreateUiPipeline(device, shaders, UiImageVertexType, UiImageBlendPixelType, desc,
+                            UiImageBlendPermutation(gamma, picture, output));
+}
+
+Result<graphics::PipelineHandle> DrawBatchRenderer::CreateRoundedPicturePipeline(
+    graphics::Device& device, render::ShaderSet& shaders, graphics::PixelFormat format,
+    UiBlendSource source, const UiPipelineStencil& stencil) noexcept {
+    UiShader shader = UiShader::RoundedBox;
+    switch (source) {
+    case UiBlendSource::Color:
+        break;
+    case UiBlendSource::Image:
+        shader = UiShader::RoundedImage;
+        break;
+    case UiBlendSource::GammaImage:
+        shader = UiShader::GammaRoundedImage;
+        break;
+    case UiBlendSource::Coverage:
+        shader = UiShader::CoverageRoundedImage;
+        break;
+    case UiBlendSource::Grayscale:
+        shader = UiShader::GrayscaleRoundedImage;
+        break;
+    default:
+        return Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return CreatePipeline(device, shaders, format, shader, stencil);
 }
 
 Result<graphics::PipelineHandle>

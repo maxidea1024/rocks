@@ -67,6 +67,9 @@ struct BakeMaterialScan {
     // 정점 색이나 world 위치처럼 인스턴스마다 다른 값이 하나라도 닿는다. 채널마다의 공간은
     // ResolveBakeSurfaceSpaces가 정한다(14.9.11절).
     bool readsInstance = false;
+    // 처음 닿은, 인스턴스의 변환에 기대는 값이다(BakeContextRule::dependsOnTransform). 표면을 나눠
+    // 쓰면 대표의 값으로 굳는다(Info IGN047).
+    Optional<BakeScanSite> transform;
     // 미지원 값이다(값 번호 순, (노드, 연산, 문맥 값)마다 하나 — Error IGN005).
     Array<BakeScanSite> unsupported;
     // 처음 닿은 근사 값이다(값 번호 순 — Info IGN021 조합마다 한 번).

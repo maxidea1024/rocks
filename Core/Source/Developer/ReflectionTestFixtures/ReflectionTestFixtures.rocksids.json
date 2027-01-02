@@ -3023,6 +3023,132 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::InputFire::fire",
+      "id": "0879ef1ae94f44a4a3636d3cf543000e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputFire::target",
+      "id": "0096599955cf42c986f9dd2b05fd06eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputMove::forward",
+      "id": "dca149c850184825a4f7f0f6108547b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputMove::jump",
+      "id": "5f1a9df0c3b64ba0b140160861591caa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputMove::look",
+      "id": "711a562236334410b5e83a46b16f381d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputMove::sprint",
+      "id": "e219c211aae04f16ac10de8a00403515",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputMove::stance",
+      "id": "7cf5f15cd40647438228a6af105d87b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputMove::throttle",
+      "id": "ad8ba516fdcf413297bdabfc44321f92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputPress::aim",
+      "id": "1e844fc59708460c80c9451adc917b5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputPress::number",
+      "id": "d87f12f47ed347638014d77593fce60b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputTooLarge::eighth",
+      "id": "cb67e6bee2644387a222333e12347e5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputTooLarge::fifth",
+      "id": "476988d5e2e44721ae858ff1c62d27a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputTooLarge::first",
+      "id": "146b075001e84b93a5537b2514502136",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputTooLarge::fourth",
+      "id": "cfd94a932dd0401a8849b3c190e04963",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputTooLarge::second",
+      "id": "c5c78fb9c0af41959574954026d6d9db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputTooLarge::seventh",
+      "id": "2852b70022784ee89b6d6f03360f037b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputTooLarge::sixth",
+      "id": "1b4b3b9123ba4842b45738c8af21c7ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InputTooLarge::third",
+      "id": "f43bf04a3bce4a15a09dbb18ebdd3872",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::InstancedDepth10::inner",
       "id": "fa6a4908a4f248dbb3230863f13a87d8",
       "aliases": [],
@@ -5783,6 +5909,41 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedReferences::title",
       "id": "79a594cdaab347bf9882017139200c49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::ground",
+      "id": "d24a22134f6942228b508e2bbbc7ff84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::note",
+      "id": "683591ac8c4548859b7e47faaab3fbba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::score",
+      "id": "edcc706e41f4463591867c1942126e36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::speed",
+      "id": "83bf12867c184994aa5edec109a7d750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedRunner::stamina",
+      "id": "d7e55617753f403aba75d3b2665b0dab",
       "aliases": [],
       "retired": false
     },
@@ -9654,6 +9815,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::InputFire",
+      "id": "4e1df3fead1045e388a2f3f9b990807e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::InputMove",
+      "id": "b4c8f759df9c4b4fa011490c6b20e984",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::InputPress",
+      "id": "157027d62c684632ac7ccf7131c38d9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::InputTooLarge",
+      "id": "c349bdd17e414d0fa3af8a124d082a04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::InstancedDepth1",
       "id": "36120e70c79d4a1ea841343e001ce919",
       "aliases": [],
@@ -10489,6 +10678,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedReferences",
       "id": "79959d1a938c4ff599c86ab1fc5505a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedRunner",
+      "id": "f77e614baa2440979d44206cda0f88f3",
       "aliases": [],
       "retired": false
     },

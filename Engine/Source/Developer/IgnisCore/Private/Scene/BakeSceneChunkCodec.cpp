@@ -346,7 +346,7 @@ private:
 
 // 원소마다 적어도 이만큼 byte가 있다(개수 검사용 — 실제보다 작거나 같다).
 constexpr usize MeshMinBytes = 16 + 4 + 4 + 8 * 8;
-constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 6 * 4;
+constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 7 * 4;
 constexpr usize AllocationMinBytes = 12;
 constexpr usize MaterialComboMinBytes = 16 + ContentHash::Bytes + 1;
 constexpr usize LightMinBytes = 16 + 2;
@@ -481,6 +481,7 @@ void EncodeInstances(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         encoder.U32(instance.allocation);
         encoder.U32(instance.level);
         encoder.U32(instance.lightmapResolution);
+        encoder.U32(instance.surfaceInstance);
     }
 
     encoder.Count(scene.instanceMaterials.Size());
@@ -509,6 +510,7 @@ void DecodeInstances(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         instance.allocation = decoder.U32();
         instance.level = decoder.U32();
         instance.lightmapResolution = decoder.U32();
+        instance.surfaceInstance = decoder.U32();
         return instance;
     });
     decoder.Elements(scene.instanceMaterials, 4, [&]() noexcept { return decoder.U32(); });

@@ -663,12 +663,19 @@ public static class MetadataRunner
                     ["milliseconds"] = (long)System.Diagnostics.Stopwatch.GetElapsedTime(publishStart).TotalMilliseconds
                 });
                 // 기록은 게시본으로 끝낸다: 출력의 (크기, 시각, 파일 ID)는 게시한 파일의 것이다(2.5절 출력 검증).
-                foreach ((MetadataModule run, IReadOnlyList<StepKeyPart> parts, MetadataActions.Dependencies dependencies, int? types, MetadataSharing? sharing) in recorded)
+                // 모듈마다의 출력은 나란히 재고 기록은 모듈 순서로 남긴다.
+                var measured = new Dictionary<string, StepOutput>[recorded.Count];
+                string[][] directories = [.. recorded.Select(item => new[] { item.Run.GeneratedPublic, item.Run.GeneratedPrivate, item.Run.GeneratedSource })];
+                ParallelReads.For(recorded.Count, index =>
                 {
-                    string[] directories = [run.GeneratedPublic, run.GeneratedPrivate, run.GeneratedSource];
-                    session.Pend("meta:" + run.Name, new StepRecord(StepRecordStore.KeyOf(parts), parts,
-                        MetadataActions.MeasureOutputs([run.Descriptor, run.BindingSchema, run.Inventory], directories),
-                        [.. directories.Select(Path.GetFullPath)], dependencies.Files, dependencies.Enumerations, dependencies.Probes, types), sharing);
+                    MetadataModule run = recorded[index].Run;
+                    measured[index] = MetadataActions.MeasureOutputs([run.Descriptor, run.BindingSchema, run.Inventory], directories[index]);
+                });
+                for (int index = 0; index < recorded.Count; ++index)
+                {
+                    (MetadataModule run, IReadOnlyList<StepKeyPart> parts, MetadataActions.Dependencies dependencies, int? types, MetadataSharing? sharing) = recorded[index];
+                    session.Pend("meta:" + run.Name, new StepRecord(StepRecordStore.KeyOf(parts), parts, measured[index],
+                        [.. directories[index].Select(Path.GetFullPath)], dependencies.Files, dependencies.Enumerations, dependencies.Probes, types), sharing);
                 }
 
                 if (session.Records && !setSkipped)
@@ -706,6 +713,9 @@ public static class MetadataRunner
                     {
                         if (PathProbe.IsDirectory(path))
                         {
+                            // 파일이 수천 개라 나란히 지우고 남은 폴더를 지운다.
+                            string[] staged = Directory.GetFiles(path, "*", SearchOption.AllDirectories);
+                            ParallelReads.For(staged.Length, index => File.Delete(staged[index]));
                             Directory.Delete(path, true);
                         }
                     });

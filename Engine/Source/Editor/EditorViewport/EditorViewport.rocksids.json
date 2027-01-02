@@ -107,6 +107,160 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::actorSnapScale",
+      "id": "5487e093a06949358a8d8729680655d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::gizmoScale",
+      "id": "453576809f7f4c19bd93f1c3cf437669",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::invertMiddleMousePan",
+      "id": "f6aa51e72abe490cac84c61fde0b0d65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::locationGridIndex",
+      "id": "e59d172521f14ad9b8a4203ddf1ffb3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::locationGridSizes",
+      "id": "7aa56aca3e4547b090b0345e54fb78eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::powerOfTwoLocationGrid",
+      "id": "106feaa74659493d9fb468ad6be0976d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::powerOfTwoLocationGridSizes",
+      "id": "5dce2afb65434d4c9e162e5c963ebdaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::preserveNonUniformScale",
+      "id": "976b9b34b4064f3487a9031c9943fc27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::rotateToSurface",
+      "id": "ef9e672132b84aada16708fa0e96ce72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::rotationDivisionAngles",
+      "id": "b0edeae54c604489b9f790ff92ec36c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::rotationGridAngles",
+      "id": "9ce4b901c24b47c8bc9e1ae67e4a9ff7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::rotationGridIndex",
+      "id": "8e7d9dfd6fa04055bc6e7120f1c2b068",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::rotationGridMode",
+      "id": "cc4661608bc2410ea976283f101bd4ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::scaleGridIndex",
+      "id": "e414da8935be421da482e0692e8556e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::scaleGridSizes",
+      "id": "8356ec96d08242d08424738ef2be6ba6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::snapLocation",
+      "id": "0dd782ecccbb42da8248b862e7d0c36c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::snapRotation",
+      "id": "dd5f78f82fca4c898c84025b1bc3b8f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::snapScale",
+      "id": "b4f4b9979f3845a0ae1c8546432ba70a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::snapToActors",
+      "id": "2f35c39c69024052849c9af113241852",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::snapToSurface",
+      "id": "c703692a13ce480eadc86d73d634e753",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::snapToVertices",
+      "id": "b55212a3af664a089a94dcdf8e6525b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorViewportSettings::surfaceOffset",
+      "id": "7305e1097f2b4a9d8c60847a1f682fbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::editor::AssetPreviewProfile",
       "id": "12e3c49319da4ff896ab34111fab1d53",
@@ -117,6 +271,20 @@
       "kind": "type",
       "name": "rocks::editor::AssetPreviewSettings",
       "id": "886dd615f65e4abc85fe6e183ad2ae34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditorViewportRotationGridMode",
+      "id": "d2fc416fe097433b9cf0f2816dd13b11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditorViewportSettings",
+      "id": "5dcc62d037f74406a6545714392e1f35",
       "aliases": [],
       "retired": false
     }

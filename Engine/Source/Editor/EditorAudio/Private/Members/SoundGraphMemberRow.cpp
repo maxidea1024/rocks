@@ -13,7 +13,6 @@
 #include <SoundGraphTools/SoundGraphCatalog.h>
 #include <SoundGraphTools/SoundGraphSchema.h>
 #include <ToolElements/Controls/InlineEditableText.h>
-#include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Layout/Frame.h>
@@ -38,7 +37,6 @@ constexpr ui::VectorImageKey MemberIcon =
     ui::VectorImageKey::FromPath("GraphView/PinDataConnected");
 constexpr Vec2 MemberIconSize{11.0f, 11.0f};
 constexpr float MemberIconGap = 6.0f;
-constexpr float HoveredOpacity = 0.45f;
 
 } // namespace
 
@@ -209,33 +207,6 @@ Result<void> SoundGraphMemberRow::Arrange(const ui::Geometry& geometry) noexcept
     }
 
     return arranged;
-}
-
-Result<void> SoundGraphMemberRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = HoveredOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void SoundGraphMemberRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void SoundGraphMemberRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

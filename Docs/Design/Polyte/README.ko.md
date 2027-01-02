@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2027-01-01, 개정 92. 상태: **PY1–PY12, PY14, PY15a–PY15f 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a–PY14e는 voxel의 빌드, 인코딩, 래스터, 셰이딩, 깊이만 그리는 view와 카드다. PY14f는 시각화, 쿠킹 연결, 편집기, 장면 PY까지 했고 측정이 남았다, [10장](10-Voxel.ko.md). PY15a–PY15f는 조립 메시의 CPU 빌드와 인코딩, 스트리밍 표, culling부터 셰이딩까지의 그리기, 정적 메시와 스킨 메시 쿠킹이다, [11장](11-Assembly.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2027-01-02, 개정 97. 상태: **PY1–PY12, PY14, PY15a–PY15f 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a–PY14e는 voxel의 빌드, 인코딩, 래스터, 셰이딩, 깊이만 그리는 view와 카드다. PY14f는 시각화, 쿠킹 연결, 편집기, 장면 PY까지 했고 측정이 남았다, [10장](10-Voxel.ko.md). PY15a–PY15f는 조립 메시의 CPU 빌드와 인코딩, 스트리밍 표, culling부터 셰이딩까지의 그리기, 정적 메시와 스킨 메시 쿠킹이다, [11장](11-Assembly.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -111,6 +111,7 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 94 | 2027-01-02 | 변위 목록이 차면 표면을 빠뜨리지 않고 더 성기게 나눔(9.4.1절, PYD97) |
 | 95 | 2027-01-02 | 변위가 사라진 거리의 cluster는 보통 래스터로 그림(9.4.2절, PYD98): 보이는 목록의 `PolyteDrawsFlat`, 섹션 상태 표의 셋째 값 word. Polyte 머티리얼 셰이더를 모두 다시 쿠킹한다 |
 | 96 | 2027-01-02 | 변위 목록을 처음부터 상한의 크기로 만들고, 넘친 프레임은 GPU가 더 성기게 다시 나눔(9.4절, 9.4.1절, PYD99): `PolyteTessellateRefitRows`, 버퍼 머리 12 word. 엔진 셰이더와 Polyte 머티리얼 셰이더를 모두 다시 쿠킹한다 |
+| 97 | 2027-01-02 | voxel을 잴 때 칸마다 둘레의 삼각형을 한 번만 모음(10.3.3절). 결과는 같고, 잔가지 3,000개를 붙인 나무의 계층을 짓는 CPU 시간이 155초에서 41초로 줄었다 |
 | 98 | 2027-01-02 | `render.polyte.tessellation`을 끄면 밀기만 하는 머티리얼은 보통 래스터로 그림(9.4.2절). 나눠도 빠진 표면이 있을 때만 경고(9.4.1절, `PolyteStateDicingLost`). 개정 97은 voxel 쿠킹 쪽이 쓴다 |
 | 99 | 2027-01-02 | WPO가 꺼진 거리의 인스턴스는 보통 래스터로 그림(5.7.4절, PYD100): 섹션 상태의 `PolyteSectionOffsets`. 엔진 셰이더와 Polyte 머티리얼 셰이더를 모두 다시 쿠킹한다 |
 | 100 | 2027-01-02 | 나눈 작은 삼각형 가운데 보이지 않는 몫을 세는 `render.polyte.dicing_statistics`(9.4.3절). 기본은 꺼짐이고 엔진 셰이더만 다시 쿠킹한다 |
