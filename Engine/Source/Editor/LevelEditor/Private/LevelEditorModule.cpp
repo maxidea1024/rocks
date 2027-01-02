@@ -5,6 +5,7 @@
 #include "Modes/EditorModesTab.h"
 #include "Modes/LevelEditorModes.h"
 #include "Modes/LevelModeCommands.h"
+#include "Navigation/NavigationBuildCommand.h"
 #include "Outliner/OutlinerMenus.h"
 #include "Outliner/OutlinerView.h"
 #include "Placement/PlacementMenus.h"
@@ -18,6 +19,7 @@
 #include "Viewport/LevelViewportTracker.h"
 #include "WorldOverride/WorldOverrideMenu.h"
 
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -26,6 +28,7 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/CommandletExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorFramework/Worlds/EditorWorldView.h>
@@ -251,7 +254,11 @@ public:
 
         auto registered = RegisterParts(*shell, *settings, context);
         if (registered) {
-            registered = StartModeParts(*shell, context);
+            registered = RegisterCommandlets(*shell, context);
+            if (registered) {
+                registered = StartModeParts(*shell, context);
+            }
+
             if (!registered) {
                 ReleaseParts();
             }
@@ -297,9 +304,32 @@ private:
         return started;
     }
 
+    // 창 없이 도는 명령을 올린다(Docs/Design/RocksStrata 55장).
+    Result<void> RegisterCommandlets(EditorShell& shell, ModuleStartContext& context) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        auto build = shell.Extensions().RegisterCommandlet(
+            {.name = NavigationBuildCommandName,
+             .run = CommandletExtension::Run::CreateStatic(&RunNavigationBuildCommand),
+             .needsScene = true,
+             .lease = context.Lease()});
+        if (!build) {
+            Log::Error(LogLevelEditor, "The command {Command} could not be registered ({Error})",
+                       NavigationBuildCommandName, ErrorCodeName(build.Error()));
+            return Result<void>::Failure(build.Error());
+        }
+
+        buildNavigationToken_ = Move(build.Value());
+#else
+        (void)shell;
+        (void)context;
+#endif
+        return Result<void>::Success();
+    }
+
     // RegisterParts와 모드 명령을 놓는다. 패널을 먼저 닫아 패널이 쓰는 명령·메뉴·tool bar 확장이
     // 그 뒤에 빠진다.
     void ReleaseParts() noexcept {
+        buildNavigationToken_.Reset();
         activeViewportToken_.Reset();
         thumbnailToken_.Reset();
         viewportToken_.Reset();
@@ -631,6 +661,7 @@ private:
     ShellExtensionToken levelScriptsToken_;
     ShellExtensionToken levelScriptReferencesToken_;
     ShellExtensionToken activeViewportToken_;
+    ShellExtensionToken buildNavigationToken_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;
 };

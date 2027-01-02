@@ -1,14 +1,12 @@
 #pragma once
 
-#include "NavDynamicState.h"
-
 #include <Base/Types.h>
 #include <Navigation/NavGeometry.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::navigation {
 
-// 한 요소가 수집 geometry에 낸 범위다(색인 상자·고정 삼각형).
+// 한 요소가 수집 geometry에 낸 범위다(색인 상자).
 struct NavCollectedRange {
     ObjectHandle handle;
     usize firstVertex = 0;
@@ -23,17 +21,6 @@ struct NavCollectedRange {
     usize instancedEnd = 0;
     usize firstFillMask = 0;
     usize fillMaskEnd = 0;
-
-    // 지을 표면(삼각형, heightfield, 인스턴스 표면)을 냈는지다.
-    bool HasSurface() const noexcept {
-        return indexEnd != firstIndex || heightfieldEnd != firstHeightfield ||
-               instancedEnd != firstInstanced;
-    }
-
-    NavFrozenRange FrozenRange() const noexcept {
-        return {firstIndex,     indexEnd,       firstHeightfield,
-                heightfieldEnd, firstInstanced, instancedEnd};
-    }
 };
 
 // geometry 끝을 범위의 시작으로 잡는다.

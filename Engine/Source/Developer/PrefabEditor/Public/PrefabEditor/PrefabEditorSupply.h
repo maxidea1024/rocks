@@ -23,6 +23,8 @@ public:
     ClassDefaultsConfiguration Configuration() const noexcept override;
     Result<void> Bind(PrefabArchetypeCache& cache, TypeRegistry& types,
                       NamePool* names) noexcept override;
+    // 에셋 색인만 본다. packages에 색인이 없으면 성공이다.
+    Result<void> Check(AssetId asset) const noexcept override;
     // 오류: MakePrefabPlacementArchetypes의 resolve와 같다.
     Result<PrefabPlacementSource> Resolve(AssetId asset,
                                           AssetDiagnostic* failure) noexcept override;

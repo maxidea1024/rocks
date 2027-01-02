@@ -78,7 +78,7 @@ namespace ray_traced = ray_traced_gi_cvars_detail;
 namespace system = renderer_system_cvars_detail;
 
 constinit cvar::CVarGroup GlobalIlluminationGroup =
-    cvar::Group("quality.global_illumination", DefaultIndirectQualityLevel)
+    cvar::Group("quality.global_illumination", DefaultQualityGroupLevel)
         .Help("Global illumination scalability: 0 low (no Radia or ray traced global "
               "illumination), 1 medium, 2 high, 3 epic, 4 "
               "cinematic (UE GlobalIlluminationQuality)")
@@ -189,7 +189,7 @@ constinit cvar::CVarGroup GlobalIlluminationGroup =
                    {translucency::ProbeTraceBudgetVar, 350}});
 
 constinit cvar::CVarGroup ReflectionGroup =
-    cvar::Group("quality.reflections", DefaultIndirectQualityLevel)
+    cvar::Group("quality.reflections", DefaultQualityGroupLevel)
         .Help("Reflection scalability: 0 low and 1 medium (screen space only), 2 high, 3 epic, 4 "
               "cinematic (UE ReflectionQuality)")
         .Level(0, {{system::SsrQualityVar, 0}, {reflection::EnabledVar, false}})

@@ -19,6 +19,9 @@ public static class SourceFreshness
     // 문장에 적는 파일 수의 한도다.
     private const int ShownDifferences = 5;
 
+    // Programs/Directory.Build.props의 PathMap이 저장소 루트 대신 적는 철자다. 도구는 어느 작업 사본에서 지어도 같은 파일이어야 한다.
+    private const string MappedRoot = "/_/";
+
     // PDB 문서의 해시 알고리즘 표시 가운데 SHA-256이다(Portable PDB 규격).
     private static readonly Guid Sha256 = new("8829d00f-11b8-4213-878b-770e8597ac16");
 
@@ -47,6 +50,14 @@ public static class SourceFreshness
     public static IReadOnlyList<string> Differences(string directory, Func<string, string>? relocate = null)
     {
         var differences = new List<string>();
+        // 시험은 DLL을 다른 폴더에 베껴 놓는다. 그때는 도는 프로그램의 저장소를 본다.
+        string? root = RepositoryRoot(directory) ?? RepositoryRoot(AppContext.BaseDirectory);
+        string Resolve(string path)
+        {
+            string actual = root is not null && path.StartsWith(MappedRoot, StringComparison.Ordinal) ? Path.Combine(root, path[MappedRoot.Length..]) : path;
+            return relocate is null ? actual : relocate(actual);
+        }
+
         foreach (string assembly in Directory.EnumerateFiles(directory, "Rocks.*.dll").Order(StringComparer.Ordinal))
         {
             string symbols = Path.ChangeExtension(assembly, ".pdb");
@@ -56,7 +67,7 @@ public static class SourceFreshness
                 continue;
             }
 
-            Compare(symbols, relocate ?? (path => path), differences);
+            Compare(symbols, Resolve, differences);
         }
 
         return differences;
@@ -102,6 +113,19 @@ public static class SourceFreshness
                 differences.Add($"{path}: new");
             }
         }
+    }
+
+    private static string? RepositoryRoot(string directory)
+    {
+        for (string? current = Path.GetFullPath(directory); current is not null; current = Path.GetDirectoryName(current))
+        {
+            if (File.Exists(Path.Combine(current, "Programs", "Directory.Build.props")))
+            {
+                return current;
+            }
+        }
+
+        return null;
     }
 
     // <어셈블리 이름>.csproj가 있는 폴더다. 컴파일한 소스의 상위 폴더에서 찾고, 없으면 null이다.

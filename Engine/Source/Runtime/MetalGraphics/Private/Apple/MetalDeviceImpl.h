@@ -12,6 +12,7 @@
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PipelineCompileState.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/SubstituteTextures.h>
@@ -217,7 +218,8 @@ struct Retired {
     bool pending = false;
 };
 
-// ring에 자리가 없어 따로 잡은 업로드 원본 버퍼다. 그 업로드 묶음의 fence 뒤에 놓는다.
+// ring에 자리가 없어 따로 잡은 업로드 원본 버퍼와, ring을 키우며 놓은 옛 버퍼다. 그 업로드 묶음의
+// fence 뒤에 놓는다.
 struct DedicatedUpload {
     ObjRef<id<MTLBuffer>> buffer;
     uint64 fenceValue = 0;
@@ -234,6 +236,8 @@ struct UploadOp {
         BufferToTexture,
         // texture(slice, level, extent) → buffer(bufferOffset, bytesPerRow, bytesPerImage)
         TextureToBuffer,
+        // target[targetOffset, + size)를 0으로 채운다
+        BufferZero,
         // texture(sourceSlice 0부터, level부터) → targetTexture(targetLevel부터), 모든 slice와
         // mipCount개의 mip
         TextureToTexture
@@ -316,6 +320,7 @@ public:
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                         Span<const uint8> pixels) noexcept override;
     Result<PipelineHandle> CreatePipeline(const PipelineDesc& desc) noexcept override;
@@ -363,6 +368,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -562,6 +570,12 @@ private:
         return Result<T>::Failure(failed.Error());
     }
 
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // 잘못된 인자를 남기고 InvalidArgument를 돌려준다.
     Result<void> Reject(const Diagnostic& message) noexcept;
     Result<void> RejectDrawConstantSize(bool pipelineBound, usize bytes,
@@ -573,7 +587,7 @@ private:
         message.Text("pixel format ")
             .Text(PixelFormatName(format))
             .Text(" is not supported for this use by the Metal device");
-        auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+        auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
         (void)assigned;
         return Result<T>::Failure(ErrorCode::Unsupported);
     }
@@ -627,9 +641,18 @@ private:
 
     // --- 업로드(MetalUpload.mm) ---
 
+    // 업로드 ring을 size byte가 들어갈 때까지 두 배씩 키운다(잠금 안). 옛 버퍼는 그것을 읽는
+    // 업로드의 fence 뒤에 놓는다. 상한에 닿았거나, size가 상한보다 크거나, 메모리를 얻지 못하면
+    // false이고 ring은 그대로다.
+    bool GrowUploadRing(uint64 size) noexcept;
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> PushUpload(const UploadOp& op) noexcept;
     void DropPendingWithoutRecords() noexcept;
+    // CreateBuffer와 CreateZeroedBuffer의 본체다. zeroed면 initial은 비어 있다.
+    Result<BufferHandle> CreateBufferWith(const BufferDesc& desc, Span<const uint8> initial,
+                                          bool zeroed) noexcept;
+    // 새 버퍼 전체를 0으로 채우는 blit을 쌓는다(잠금 안).
+    Result<void> RecordBufferZero(id<MTLBuffer> target, uint64 size) noexcept;
     Result<void> RecordBufferUpload(id<MTLBuffer> target, uint64 offset,
                                     Span<const uint8> data) noexcept;
     // mip 하나(모든 slice·깊이 면, TextureDesc 초기 픽셀 배치)를 slice·plane마다 blit으로 올리는
@@ -738,6 +761,8 @@ private:
     DeviceOwnership ownership_;
     // 장치 내부 잠금이다(자원 표·업로드 기록·회수 목록). fence API는 잡지 않는다.
     mutable platform::Mutex gate_;
+    // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
+    PipelineCompileState compiles_;
     UploadRingAllocator ring_;
     ObjRef<id<MTLBuffer>> ringBuffer_;
     uint8* ringData_ = nullptr;

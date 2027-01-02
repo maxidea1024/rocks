@@ -9,6 +9,7 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Navigation/NavLevelData.h>
 #include <Navigation/NavTileCoord.h>
 #include <Navigation/NavTileData.h>
@@ -17,18 +18,33 @@
 #include <Object/ObjectHandle.h>
 
 #include "NavBoundsTiles.h"
+#include "NavTileSurface.h"
 
 namespace rocks::navigation {
 
-// 좌표 쌓기의 한 항목이다. owner가 null이면 형상 빌드 tile이다. 맨 위 항목의 tile은 navmesh에 있어
-// 비어 있고, 아래 항목은 떼어 둔 tile byte다(5.2절 ND21). 떼어 둘 때 다각형이 없던 좌표는 좌표와
-// 빌드 번호만 든 빈 tile이라 되돌리면 tile이 없는 좌표가 된다.
+// 좌표 쌓기의 한 항목이다. owner가 null이면 형상 빌드 tile이다. 쌓기에서는 tile이 비지 않은 맨 위
+// 항목 하나가 보인다(shown). 보이는 항목의 tile은 navmesh에 있어 여기서는 비어 있고, 나머지는 떼어
+// 둔 tile byte다(5.2절 ND21, 14.5절 ND118). 모두 비었으면 보이는 항목이 없다.
 struct NavTileLayer {
     ObjectHandle owner;
     NavTileData tile;
     // 그 레벨을 편입한 차례다(NavLevelAgentPart::order — 형상 빌드 tile은 0). 아래에서 위로 커진다.
     uint64 order = 0;
+    // 데이터로 온 표면이다(없으면 null). 형상 빌드 tile의 표면은 navmesh 상태가 쥔다.
+    SharedPtr<const NavTileSurface> surface;
+    bool shown = false;
 };
+
+// 보이는 항목의 번호다. 없으면 layers의 크기다.
+inline usize ShownLayerOf(const Array<NavTileLayer>& layers) noexcept {
+    for (usize i = 0; i < layers.Size(); ++i) {
+        if (layers[i].shown) {
+            return i;
+        }
+    }
+
+    return layers.Size();
+}
 
 // 레벨 하나가 agent 하나에 붙인 몫이다.
 struct NavLevelAgentPart {
@@ -69,6 +85,11 @@ struct NavAttachedLevel {
     int32 cellIndex = 0;
     // 스트리밍 셀의 데이터다(NavLevelDataKind::Cell — 상자가 없다).
     bool cell = false;
+    // 표면을 담지 않은 데이터의 agent bit와, 그것을 알렸는지다(14.5절).
+    uint32 surfacelessAgents = 0;
+    bool surfacelessWarned = false;
+    // 손상된 표면을 알렸다.
+    bool corruptSurfaceWarned = false;
 };
 
 // 셀에서 붙일 agent 하나의 몫이다.
@@ -124,7 +145,7 @@ struct NavAgentLevelState {
         : stacks(NavigationAllocator()), baseBounds(NavigationAllocator()) {
     }
 
-    // 레벨 tile이 붙은 좌표의 쌓기다(뒤가 맨 위).
+    // 레벨 항목이 있는 좌표의 쌓기다(뒤가 맨 위).
     HashMap<uint64, Array<NavTileLayer>> stacks;
     // 처음 붙일 때 navmesh가 가진 형상 빌드 경계·높이다(데이터만 있는 navmesh는 없음). 경계는 이
     // 값과 붙은 레벨 상자의 합이다.

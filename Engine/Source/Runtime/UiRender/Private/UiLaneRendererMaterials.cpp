@@ -8,6 +8,7 @@
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialTextureSlot.generated.h>
 #include <RenderBase/BuiltinResources.h>
+#include <RenderBase/PipelineCreationTimer.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <stddef.h>
@@ -605,6 +606,8 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
         return fail("UI material pass binding layouts are missing");
     }
 
+    render::PipelineCreationTimer timer;
+    timer.Start(*project_, vertex.Value(), project_, pixel.Value());
     auto vs = project_->DeviceShader(vertex.Value());
     auto ps = project_->DeviceShader(pixel.Value());
     if (!vs || !ps) {
@@ -657,6 +660,7 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
     desc.vertexShader = vs.Value();
     desc.pixelShader = ps.Value();
     auto created = device.CreatePipeline(desc);
+    timer.Finish(created.IsOk());
     if (!created) {
         return fail(ErrorCodeName(created.Error()));
     }

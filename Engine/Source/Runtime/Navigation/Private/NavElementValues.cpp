@@ -1,6 +1,8 @@
 // 색인에 넣는 요소 값 만들기다(Docs/Design/Navigation 4.10절 NV4a3a).
 #include "NavElementValues.h"
 
+#include "NavDynamicState.h"
+
 #include "NavBoxCorners.h"
 #include "NavigationLog.h"
 
@@ -66,8 +68,11 @@ bool AcceptsKind(NavRuntimeGeneration generation, NavElementKind kind) noexcept 
 }
 
 // 받는 종류만 표지(Moved를 받음)를 켠다 — 표지 값은 종류다.
-uint8 TrackTagOf(NavRuntimeGeneration generation, NavElementKind kind) noexcept {
-    return AcceptsKind(generation, kind) ? static_cast<uint8>(kind) : uint8{0};
+uint8 TrackTagOf(NavRuntimeGeneration generation, NavElementKind kind, bool activeTiles) noexcept {
+    const bool follows = AcceptsKind(generation, kind) ||
+                         (activeTiles && generation == NavRuntimeGeneration::DynamicModifiersOnly &&
+                          kind == NavElementKind::Geometry);
+    return follows ? static_cast<uint8>(kind) : uint8{0};
 }
 
 // 종류의 dirty 영역 표지다(형상 Geometry, 장애물·modifier volume DynamicModifier, 경계
@@ -119,6 +124,7 @@ NavIndexedElement MakeElement(const PrimitiveComponent& primitive, NavElementKin
     if (range.instancedEnd != range.firstInstanced) {
         element.instanced = geometry.instancedSurfaces[range.firstInstanced];
         element.bounds = element.instanced->bounds;
+        element.hasContent = true;
         return element;
     }
 
@@ -162,6 +168,7 @@ NavIndexedElement MakeElement(const PrimitiveComponent& primitive, NavElementKin
         return element;
     }
 
+    element.hasContent = true;
     element.bounds = world;
     element.localBounds = local;
     element.hasLocalBounds = localValid && local.IsValid();

@@ -41,7 +41,8 @@ TEST(VolumetricFog_DepthDistribution) {
     CHECK(math::IsFinite(degenerate.x) && math::IsFinite(degenerate.y));
 }
 
-// supersample 수는 1·4·8·16으로 맞추고, 설정 기본값은 UE r.VolumetricFog.* 기본이다.
+// supersample 수는 1·4·8·16으로 맞추고, 설정 기본값은 품질 묶음
+// quality.shadow의 기본 등급과 UE r.VolumetricFog.* 기본이다.
 TEST(VolumetricFog_SupersampleSnapAndDefaults) {
     CHECK(render::SnapVolumetricFogSupersampleCount(1) == 1);
     CHECK(render::SnapVolumetricFogSupersampleCount(2) == 4);
@@ -49,7 +50,7 @@ TEST(VolumetricFog_SupersampleSnapAndDefaults) {
     CHECK(render::SnapVolumetricFogSupersampleCount(9) == 16);
     CHECK(render::SnapVolumetricFogSupersampleCount(40) == 16);
     const render::VolumetricFogSettings settings;
-    CHECK(settings.enabled && settings.gridPixelSize == 16 && settings.gridSizeZ == 64);
+    CHECK(settings.enabled && settings.gridPixelSize == 8 && settings.gridSizeZ == 128);
     CHECK(settings.depthDistributionScale == 32.0f && settings.historyWeight == 0.9f);
     CHECK(settings.historyMissSupersampleCount == 4 && settings.temporalReprojection &&
           settings.jitter && settings.emissive && settings.conservativeDepth);

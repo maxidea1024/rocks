@@ -79,47 +79,78 @@ uint32 RowInstances::Count(InstanceFacing facing) const noexcept {
 Result<void> RowInstances::Append(InstanceFacing facing, uint32 count, uint32 candidateGroup,
                                   Array<uint32>& indices,
                                   Array<uint32>* candidates) const noexcept {
-    uint32 left = count;
-    if (auto reserved = indices.TryEnsureCapacity(indices.Size() + left); !reserved) {
-        return reserved;
+    const usize firstIndex = indices.Size();
+    const usize firstListed = candidates != nullptr ? candidates->Size() : 0;
+    auto indexRoom = indices.TryAppendUninitialized(count);
+    if (!indexRoom) {
+        return Result<void>::Failure(indexRoom.Error());
     }
 
+    uint32* candidateOut = nullptr;
     if (candidates != nullptr) {
-        if (auto reserved = candidates->TryEnsureCapacity(candidates->Size() + left); !reserved) {
-            return reserved;
+        auto candidateRoom = candidates->TryAppendUninitialized(count);
+        if (!candidateRoom) {
+            (void)indices.TryResize(firstIndex);
+            return Result<void>::Failure(candidateRoom.Error());
         }
+
+        candidateOut = candidateRoom.Value().Data();
     }
 
-    const auto push = [&](uint32 gpuRow, uint32 instance) noexcept {
-        (void)indices.TryPushBack(gpuRow);
-        if (candidates != nullptr) {
-            (void)candidates->TryPushBack(
-                ((firstCandidate_ + instance) & InstanceCandidateIndexMask) | candidateGroup);
+    // 인스턴스마다 도는 안쪽 반복이라 배열의 크기와 용량을 다시 보지 않고 늘린 자리에 바로 쓴다.
+    uint32* const indexOut = indexRoom.Value().Data();
+    uint32 written = 0;
+    const auto write = [&](uint32 gpuRow, uint32 instance) noexcept {
+        indexOut[written] = gpuRow;
+        if (candidateOut != nullptr) {
+            candidateOut[written] =
+                ((firstCandidate_ + instance) & InstanceCandidateIndexMask) | candidateGroup;
         }
+
+        ++written;
     };
     if (group_ == nullptr) {
-        if (left != 0) {
-            push(rows_.first, 0);
+        if (count != 0) {
+            write(rows_.first, 0);
         }
+    } else {
+        ForEachDrawnChunk(
+            *group_, visible_, row_,
+            [&](uint32 chunk, uint32 firstInstance, uint64 wanted) noexcept {
+                if (written == count) {
+                    return;
+                }
 
-        return Result<void>::Success();
+                const uint32 firstRow = rows_.first + chunk * InstanceChunkSlots;
+                const uint64 occupied = group_->OccupiedMask(chunk);
+                const uint64 slots = SlotsOf(chunk, wanted, facing);
+                if (slots == AllChunkSlots && count - written >= InstanceChunkSlots) {
+                    // 꽉 찬 chunk는 자리 번호가 곧 순번이다.
+                    for (uint32 slot = 0; slot < InstanceChunkSlots; ++slot) {
+                        write(firstRow + slot, firstInstance + slot);
+                    }
+
+                    return;
+                }
+
+                for (uint64 rest = slots; rest != 0 && written != count; rest &= rest - 1) {
+                    const uint32 bit =
+                        static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(rest));
+                    // 후보 순번은 그 chunk의 점유한 자리 가운데 몇 번째인가다(부호·움직임과
+                    // 무관하다).
+                    const uint32 rank = static_cast<uint32>(
+                        platform::PlatformMath::PopCount64(occupied & ((uint64{1} << bit) - 1)));
+                    write(firstRow + bit, firstInstance + rank);
+                }
+            });
     }
 
-    ForEachDrawnChunk(
-        *group_, visible_, row_, [&](uint32 chunk, uint32 firstInstance, uint64 wanted) noexcept {
-            const uint64 occupied = group_->OccupiedMask(chunk);
-            uint64 slots = left != 0 ? SlotsOf(chunk, wanted, facing) : 0;
-            while (slots != 0 && left != 0) {
-                const uint32 bit =
-                    static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(slots));
-                slots &= slots - 1;
-                // 후보 순번은 그 chunk의 점유한 자리 가운데 몇 번째인가다(부호·움직임과 무관하다).
-                const uint32 rank = static_cast<uint32>(
-                    platform::PlatformMath::PopCount64(occupied & ((uint64{1} << bit) - 1)));
-                push(rows_.first + chunk * InstanceChunkSlots + bit, firstInstance + rank);
-                --left;
-            }
-        });
+    // count가 Count(facing)을 넘지 않으면 모두 썼다. 줄이는 것은 실패하지 않는다.
+    (void)indices.TryResize(firstIndex + written);
+    if (candidates != nullptr) {
+        (void)candidates->TryResize(firstListed + written);
+    }
+
     return Result<void>::Success();
 }
 

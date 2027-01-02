@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavAreaTable.h>
@@ -16,6 +17,10 @@
 namespace rocks {
 
 class WorkerScheduler;
+
+namespace navigation {
+struct NavTileSurface;
+} // namespace navigation
 
 // 월드 삼각형으로 tile navmesh를 짓는다(Docs/Design/Navigation 2.3절 — UE FRecastNavMeshGenerator의
 // tile 빌드, upstream 직접 경로 heightfield → region → contour → poly mesh → detail mesh, 결정
@@ -58,11 +63,15 @@ public:
     // tile이 link를 받고 Detour가 시작 tile에 담는다. 시작 tile에 담기지 못한 link는
     // NavMesh::DroppedLinks다. link 실패: InvalidArgument(비유한 끝점·반경, area 표에 없는 area —
     // 수집하는 쪽이 모르는 area를 기본 area로 바꿔 넣는다).
+    //
+    // keepSurfaces면 tile마다 표면(modifier를 칠하기 앞의 중간 결과)도 만들어 navmesh가
+    // 쥔다(14.4절). 그 뒤 이 navmesh로 짓는 tile도 표면을 만든다. 표면이 있는 좌표는 형상 없이
+    // BuildTileFromSurface로 다시 짓는다. tile 데이터는 keepSurfaces와 상관없이 같다.
     static Result<NavMesh> Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
                                  const NavAgentSettings& agent,
                                  const NavMeshGenerationSettings& generation,
                                  const NavAreaTable& areas, WorkerScheduler* scheduler = nullptr,
-                                 uint32 agentIndex = 0) noexcept;
+                                 uint32 agentIndex = 0, bool keepSurfaces = false) noexcept;
 
     // navMesh의 빌드 문맥으로 tile 하나를 geometry에서 짓는다(4.10절 NV4a2 — 처음 빌드와 같은 tile
     // 함수라 같은 입력이면 같은 tile 데이터다). geometry는 tile 범위(가장자리 포함)와 겹치는
@@ -82,6 +91,40 @@ public:
     // 거부한다). 실패: NotReady(빈 문맥), InvalidArgument, OutOfMemory.
     static Result<NavTileData> BuildTile(const NavTileBuildContext& context, NavTileCoord tile,
                                          const NavGeometry& geometry) noexcept;
+
+    // 저장한 표면에서 tile 하나를 짓는다(14.5절). inputs에서는 modifier와 link만 쓰고 형상은 보지
+    // 않는다. 표면을 만든 형상과 inputs로 BuildTile을 부른 것과 tile 데이터가 같다. 결과를
+    // commit해도 navmesh가 쥔 표면은 그대로다. 경계 tile 범위 밖 좌표는 빈 tile이다.
+    //
+    // 사용 예(문을 닫은 좌표):
+    //   NavGeometry inputs;                            // 지금 modifier와 link
+    //   (void)inputs.AddBoxModifier(door, Transform(), NavAreaNull);
+    //   auto tile = NavMeshBuilder::BuildTileFromSurface(
+    //       navMesh, coord, *NavMeshBuilder::TileSurface(navMesh, coord), inputs);
+    //
+    // 실패: NotReady(빈 navmesh나 문맥), InvalidArgument(BuildTile과 같은 입력 오류),
+    // CorruptData(손상됐거나 tile 크기가 다른 표면 — 로그 없음, 부른 쪽이 알린다), OutOfMemory.
+    // 스레드: navmesh 판은 소유 스레드 전용이고 문맥 판은 어느 스레드에서나 부른다.
+    static Result<NavTileData> BuildTileFromSurface(const NavMesh& navMesh, NavTileCoord tile,
+                                                    const navigation::NavTileSurface& surface,
+                                                    const NavGeometry& inputs) noexcept;
+    static Result<NavTileData> BuildTileFromSurface(const NavTileBuildContext& context,
+                                                    NavTileCoord tile,
+                                                    const navigation::NavTileSurface& surface,
+                                                    const NavGeometry& inputs) noexcept;
+
+    // navmesh가 쥔 좌표의 표면이다. 없으면 null이다: 표면을 쥐지 않는 navmesh, 걸을 바닥이 없는
+    // 좌표, 레벨 데이터로 붙은 좌표.
+    static SharedPtr<const navigation::NavTileSurface> TileSurface(const NavMesh& navMesh,
+                                                                   NavTileCoord tile) noexcept;
+
+    // 표면의 걸을 수 있는 바닥을 삼각형으로 geometry 뒤에 더한다(월드 cm — 디버그 표시용). 가장자리
+    // 여유는 빼고, 높이가 같은 이웃 칸은 X 방향으로 합친다. 실패: NotReady(빈 navmesh),
+    // InvalidArgument(좌표가 한도 밖), CorruptData(손상된 표면), OutOfMemory(geometry는 더하던 중일
+    // 수 있다).
+    static Result<void> AppendSurfaceGround(const NavMesh& navMesh, NavTileCoord tile,
+                                            const navigation::NavTileSurface& surface,
+                                            NavGeometry& geometry) noexcept;
 
     // navMesh의 빌드 문맥(원점·높이 범위·경계·설정)으로 tiles만 geometry에서 지은 새
     // navmesh다(8.8절 NV9d — 다른 입력으로 지은 tile을 navMesh와 견주거나 대신 저장할 때).
@@ -109,9 +152,11 @@ public:
     // 지은 tile을 navMesh에 넣는다: 좌표마다 있던 tile을 지우고 새 데이터를 더한다(빈 tile은
     // 지우기만). 넣은 tile은 tiles에서 비워진다. navMesh가 바뀌면(지우기나 더하기가 하나라도 됨)
     // 판(Version)이 1 오른다 — 빈 묶음, 없는 tile만 지우는 빈 tile 묶음, 첫 좌표 실패는 그대로.
-    // 실패: NotReady(빈 navmesh), InvalidArgument(다른 navmesh가 지은 tile — 아무것도 바꾸지
-    // 않는다, Warning), CapacityExceeded·InvalidArgument(Detour addTile 실패 — 그 좌표는 지운
-    // 채이고 앞선 좌표는 이미 바뀌었다, Warning).
+    // 형상에서 지은 tile이면 쥔 표면도 그 tile의 것으로 바꾼다(빈 tile도 표면은 남는다).
+    // 실패: NotReady(빈 navmesh), OutOfMemory(표면 자리 — 바꾸지 않는다), InvalidArgument(다른
+    // navmesh가 지은 tile — 아무것도 바꾸지 않는다, Warning),
+    // CapacityExceeded·InvalidArgument(Detour addTile 실패 — 그 좌표는 지운 채이고 앞선 좌표는 이미
+    // 바뀌었다, Warning).
     static Result<void> CommitTiles(NavMesh& navMesh, Span<NavTileData> tiles) noexcept;
 
     // tile을 지을 입력 범위다(월드 cm): tile XY 범위에 가장자리(borderSize·cs)와 여유(한 cell +
@@ -197,12 +242,32 @@ public:
     static Result<NavTileCoord> LevelTileCoord(const NavMesh& navMesh, const NavLevelAgent& data,
                                                NavTileCoord coord) noexcept;
 
+    // data.tiles[index]의 표면을 복사한다(14.4절). 높이 범위만 navMesh 원점으로 옮긴다. 표면이 없는
+    // tile이면 null이다. 내용은 보지 않는다(손상은 BuildTileFromSurface가 알린다). 실패(로그 없음):
+    // LevelTileCoord와 같다, InvalidArgument(범위 밖 index), OutOfMemory.
+    static Result<SharedPtr<const navigation::NavTileSurface>>
+    LevelSurface(const NavMesh& navMesh, const NavLevelAgent& data, usize index) noexcept;
+
+    // LevelTile이 만든 tile에서 표면을 꺼낸다. 표면이 없었으면 null이다.
+    static SharedPtr<const navigation::NavTileSurface> TakeSurface(NavTileData& tile) noexcept;
+
+    // data의 표면을 모두 navMesh가 쥔 표면으로 넣는다. keepSurfaces로 지은 navmesh처럼 되어, 뒤에
+    // 형상에서 다시 지은 tile도 표면을 남긴다. 편집 World가 저장본으로 navmesh를 되살릴 때 쓴다.
+    // 실패: LevelSurface와 같다, InvalidArgument(표면을 담지 않은 data — 로그 없음). 실패하면
+    // navMesh의 표면은 일부만 들어 있을 수 있다.
+    static Result<void> AdoptLevelSurfaces(NavMesh& navMesh, const NavLevelAgent& data) noexcept;
+
+    // 지을 때 표면도 남기는 navmesh인지다(Build의 keepSurfaces, AdoptLevelSurfaces).
+    static bool KeepsSurfaces(const NavMesh& navMesh) noexcept;
+
     // data.tiles[index]를 navMesh 원점으로 옮긴 tile 사본으로 만든다(5.5절 — Recast 이동량
     // (on.x − od.x, od.z − on.z, on.y − od.y), tile 좌표 이동량 X·Y 차이 / tile 폭. header
     // 경계·정점· detail 정점·off-mesh 끝점을 옮기고 BV tree는 그대로). 결과는 navMesh의 빌드 번호를
     // 쥐어 CommitTiles로 붙는다. 데이터 높이 범위는 원점 기준이라, 붙이는 쪽은 od.z − on.z를 더해
-    // SetLevelBounds에 넘긴다. 실패(로그 없음): NotReady, InvalidArgument(CheckLevelOrigin 실패,
-    // 옮긴 tile이 원점의 float 정밀도 한도 밖, 범위 밖 index), OutOfMemory.
+    // SetLevelBounds에 넘긴다. 표면이 있으면 사본을 함께 쥔다(TakeSurface로 꺼낸다. CommitTiles는
+    // 보지 않는다). 표면만 있는 좌표는 빈 tile이다. 실패(로그 없음): NotReady,
+    // InvalidArgument(CheckLevelOrigin 실패, 옮긴 tile이 원점의 float 정밀도 한도 밖, 범위 밖
+    // index), OutOfMemory.
     static Result<NavTileData> LevelTile(const NavMesh& navMesh, const NavLevelAgent& data,
                                          usize index) noexcept;
 
@@ -229,6 +294,13 @@ public:
     // 로그 없음), OutOfMemory.
     static Result<void> SetLevelBounds(NavMesh& navMesh, Span<const Box<double>> bounds,
                                        float minHeight, float maxHeight) noexcept;
+
+private:
+    // 빌드 문맥(navmesh 상태나 그 사본)으로 tile 하나를 짓는다. source가 있으면 그 표면에서 짓는다.
+    template <typename ContextT>
+    static Result<NavTileData> BuildOneTile(const ContextT& context, NavTileCoord tile,
+                                            const NavGeometry& geometry,
+                                            const navigation::NavTileSurface* source) noexcept;
 };
 
 } // namespace rocks

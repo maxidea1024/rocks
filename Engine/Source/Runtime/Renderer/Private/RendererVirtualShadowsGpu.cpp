@@ -36,6 +36,7 @@ Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
     slots_ = &slots;
     request_ = VirtualShadowRequestShaders{};
     mask_ = VirtualShadowMaskShaders{};
+    visualize_ = VirtualShadowVisualizeShaders{};
     if (auto opened = polyte_.Open(shaders, slots); !opened) {
         return opened;
     }
@@ -45,6 +46,11 @@ Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
     }
 
     if (auto opened = OpenVirtualShadowMask(*allocator_, shaders, slots, mask_); !opened) {
+        return opened;
+    }
+
+    if (auto opened = OpenVirtualShadowVisualize(*allocator_, shaders, slots, visualize_);
+        !opened) {
         return opened;
     }
 

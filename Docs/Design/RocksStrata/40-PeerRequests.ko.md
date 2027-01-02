@@ -81,7 +81,7 @@
 6. **시험.**
    - World: `WorldSubsystemGameOnly`·`EditorOnly`가 종류별로 참·거짓.
    - EditorBackend: fixture catalog(판정 없음·게임 전용·편집 전용 셋, 게임 전용에 필수 의존하는 넷째)로 연 편집 World에 판정 없음·편집 전용이 있고 게임 전용은 `NotWanted`, 넷째는 `MissingDependency`. 설정 문맥을 주면 `World::Settings()`가 그것, `names`를 주면 `World::Objects().Names()`가 그것. catalog 없음은 Info 한 번과 subsystem 없음. 다시 `Open`해도 같은 목록(배열 재사용).
-   - self-test: 셸 편집 World(New Level 만들기 검사가 연 레벨)에 `NavigationWorldSubsystem`·`PhysicsWorldSubsystem`이 있고(World 연결점 — 내비게이션·물리 장면이 섰다) `ComponentAssetLoader`가 있고 `LevelLoader`·`Prefab`이 `NotWanted` 생략 목록에 있으며 `Settings()`가 셸 문맥, 이름 pool이 셸 에셋 pool. `RenderSceneSubsystem`은 ST9b가 WorldIntegration을 적재할 때 이 검사에 더한다(40.2절 10).
+   - self-test: 셸 편집 World(New Level 만들기 검사가 연 레벨)에 `NavigationWorldSubsystem`·`PhysicsWorldSubsystem`이 있고(World 연결점 — 내비게이션·물리 장면이 섰다) `ComponentAssetLoader`가 있고 `LevelLoader`·`LevelInstance`가 `NotWanted` 생략 목록에 있고 `Prefab`은 거기 없으며(편집 World가 편집 중인 prefab으로 배치를 펼친다 — Prefab 16.45.16절) `Settings()`가 셸 문맥, 이름 pool이 셸 에셋 pool. `RenderSceneSubsystem`은 ST9b가 WorldIntegration을 적재할 때 이 검사에 더한다(40.2절 10).
    - 회귀: Tryout 시험·self-test(Tryout World는 게임 전용 형을 그대로 만든다), 게임 World(GameInstance) 시험.
 
 ### 40.6 NP1 세부(개정 6)

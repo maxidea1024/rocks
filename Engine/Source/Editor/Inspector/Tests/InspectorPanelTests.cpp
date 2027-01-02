@@ -18,6 +18,7 @@
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
@@ -105,9 +106,13 @@ TEST(InspectorPanel_PlacedPrefabIsReadOnly) {
     CHECK(editable(plain));
 
     editor::PlacedPrefabGate gate(*setup.scene.levels);
-    const editor::InspectorEditState refused = gate.EditState(setup.second, {});
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(setup.Level().Objects(), setup.Level().Access(), setup.second,
+                              "enabled", path)
+                .IsOk());
+    const editor::InspectorEditState refused = gate.EditState(setup.second, path.View());
     CHECK(refused.readOnly && !refused.note.IsEmpty());
-    const editor::InspectorEditState allowed = gate.EditState(setup.first, {});
+    const editor::InspectorEditState allowed = gate.EditState(setup.first, path.View());
     CHECK(!allowed.readOnly && allowed.note.IsEmpty());
 }
 

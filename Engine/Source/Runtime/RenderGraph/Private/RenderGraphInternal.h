@@ -5,6 +5,8 @@
 #include <Platform/Memory.h>
 #include <RenderGraph/RenderGraph.h>
 
+#include "PassMemberSet.h"
+
 // 렌더 그래프 내부 표다(RenderGraph.cpp·GraphCompile.cpp·GraphExecute.cpp가 함께 쓴다). 모든 표는
 // 그래프 수명이며 프레임 arena에 둔다(7.3절 "그래프 수명 할당은 CP3 프레임 arena").
 namespace rocks::render::detail {
@@ -147,6 +149,9 @@ struct SubresourceTrack {
     uint32 lastProducer = GraphIndexNone;
     // 전이 추적 중 이 subresource를 마지막으로 쓴(접근한) pass다(분리 전이의 begin 자리).
     uint32 lastUser = GraphIndexNone;
+    // 이 subresource에 마지막으로 더한 접근의 번호다(GraphState::uses). 지금 더하는 pass의 것인지는
+    // 읽는 쪽이 확인한다(거부한 pass의 번호가 남을 수 있다).
+    uint32 lastUse = GraphIndexNone;
     // 그래프 안 업로드가 내용을 채운다(생산자 pass 없이도 읽을 수 있다).
     bool uploaded = false;
 };
@@ -272,6 +277,9 @@ struct ViewRecord {
     // 텍스처에 맞춰 푼 범위다(접근 선언의 subresource 범위, 버퍼 view는 쓰지 않는다).
     graphics::ResolvedSubresourceRange range;
     SlotHandle device;
+    // 이 view를 마지막으로 선언한 자리다(GraphState::passViews 번호, SubresourceTrack::lastUse와
+    // 같은 규칙).
+    uint32 lastDeclared = GraphIndexNone;
 
     // 쓰기(UAV) view인지다.
     bool Writable() const noexcept {
@@ -321,6 +329,9 @@ struct PassRecord {
     // 이 pass가 선언한 view 번호다(GraphState::passViews의 [firstView, firstView + viewCount)).
     uint32 firstView = 0;
     uint32 viewCount = 0;
+    // 위 두 목록에 든 자원과 view의 번호다(기록 함수가 묻는다).
+    PassMemberSet declaredResources;
+    PassMemberSet declaredViews;
     // 이 pass가 속한 가장 안쪽 그래프 구간이다(없으면 None).
     uint32 scope = GraphIndexNone;
     // 자원 할당·장치 view 생성을 마쳤다(병렬 기록은 재생 전에 모두 마친다).
@@ -559,6 +570,12 @@ Result<void> TrackFinalTransitions(FrameArena& arena, GraphState& state) noexcep
 // 전이 후보 [first, end)에서 필요한 것을 골라 같은 pass·자원·전후 상태의 연속 mip을 범위로 묶어
 // state.transitions에 붙인다.
 Result<void> CollectTransitions(FrameArena& arena, GraphState& state, usize first) noexcept;
+
+// 버퍼 자원을 풀에서 찾는 desc다. 크기를 올려 프레임마다 크기가 바뀌어도 다시 쓰게 한다
+// (GraphResourcePool::PooledBufferDesc). export하는 버퍼는 만든 크기 그대로다: 다음 그래프가 크기를
+// 모르는 채 import해 전체를 view로 본다. Immediate 모드에서 pass가 이미 쓴 버퍼를 나중에 export하면
+// 올린 크기다.
+graphics::BufferDesc PooledDesc(const ResourceRecord& resource) noexcept;
 
 // 두 자원이 같은 풀 키(desc)인지다.
 bool SameResourceKey(const ResourceRecord& left, const ResourceRecord& right) noexcept;

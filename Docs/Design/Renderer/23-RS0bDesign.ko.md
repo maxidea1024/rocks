@@ -252,13 +252,15 @@
 
 - **`RendererGpu::ReplaceEngineShaders(cache, engine)`.** Project 집합 교체(`ReplaceProjectShaders` — MaterialSystem 11.6절 MDS-3 세부)와 같은 자리(프레임 첫머리, 그래프 기록 전)에서 부른다.
   - 같은 집합(포인터·epoch)이면 아무 일도 하지 않는다.
-  - 옛 집합의 cache 항목을 `RetireSet`한다(호스트 교체가 이미 했으면 빈 일).
   - 엔진 쪽 열기(지금 `Open`의 엔진 부분을 `OpenEngineShaders`로 뗀다)를 새 집합으로 다시 한다: 깊이·velocity·그림자·skinned·morph·Wireframe pass, Deferred 조명·반사·SSR, 안개·볼륨 안개·sky·sky light, 굴절·장면 색 복사·반투명 합성·그림자 캐시 복사, 물 합성, rect·광원 profile atlas, AO, subsurface, VCT CS, MSAA resolve다. 새 lease를 잡고 옛 lease를 놓는다.
+  - 열기에 성공하면 cache에 `ReplaceSet(옛 집합, 새 집합)`을 부른다(호스트 교체가 이미 했으면 빈 일). 새 집합에도 코드가 같은 파이프라인은 남는다(PipelinePrewarm 5.2절).
   - 늦게 만드는 파이프라인은 비운다(다음 프레임이 새 집합으로 다시 만든다): HZB, light grid, 인스턴스 culling, 후처리 사슬, 메시 pass 파이프라인 표(`pipelines_`).
   - 머티리얼 GPU 자원은 모두 놓을 목록으로 옮기고 판정 문맥을 다시 건다(모든 머티리얼 다시 판정). 데칼·광원 함수 pass가 엔진 VS(`DeferredDecalVertex`·`FullscreenTriangleVertex`)를 머티리얼마다 들고 있어서다.
   - 장면별 GPU 자원(GPU Scene·history·그림자 캐시 등)은 그대로 둔다.
-  - 실패(새 집합에 필요한 항목 없음·지도 실패): Error 한 줄, 새 lease를 놓고 옛 상태를 그대로 둔다. 옛 집합은 Retired라 그리기 실패가 이어지며, 조용히 넘어가지 않는다.
-- **`RendererLaneScenes::SetEngineShaders(cache, engine)`.** `SetProjectShaders`와 같은 꼴이다. Sandbox `ScreenRenderer::ApplyShaderSwap`은 엔진 집합이 바뀌면(`ApplyShaderUpdates` 참) Project 집합보다 먼저 이것을 부른다.
+  - 실패(새 집합에 필요한 항목 없음·지도 실패): Error 한 줄, 새 lease를 놓고 옛 상태와 그 파이프라인을 그대로 둔다. 옛 집합은 Retired라 이미 만든 파이프라인으로는 계속 그리고, 새로 필요한 것은 만들지 못한다(PipelinePrewarm 5.2절).
+- **`RendererLaneScenes::FollowShaders(cache, engine, project)`(개정 935).** 호스트가 프레임 첫머리에 `ApplyShaderUpdates` 뒤로 프레임마다 부른다. 엔진 집합을 먼저, Project 집합을 그다음에 견줘 바뀐 것만 따라간다. 열지 못한 엔진 집합은 한 번만 시도하고 다음 집합을 기다린다.
+  - Sandbox `ScreenRenderer`와 `SceneLaneRenderer`(에디터 viewport·썸네일)가 같은 함수를 쓴다. 개정 934까지 `SceneLaneRenderer`는 Project 집합만 따라갔다. 에디터에서 엔진 셰이더를 다시 컴파일하면 장면은 회수된 옛 집합에 남아, 이미 만든 파이프라인으로만 그리고 새로 필요한 것은 만들지 못했다.
+  - `ApplyShaderUpdates`에는 장면 캐시를 넘기지 않는다. 넘기면 새 집합을 열기 전에 옛 파이프라인이 회수되어, 여는 데 실패했을 때 그릴 것이 남지 않는다.
 - **시작 직후 헛교체.** `EngineRenderResources::Open`은 공급자 revision을 열기 전에 읽는다. 아직 만들지 않은 형식이면 0인데, 공급자 계약상 처음 만든 라이브러리는 revision 1이다(`ShaderProvider::LibraryRevision` — "1부터", 감시 재컴파일은 첫 라이브러리 뒤부터). 그래서 첫 `ApplyShaderUpdates`가 같은 내용(0 job 빌드)을 revision 1로 다시 열어 교체했다.
   - 고침: 공급자 경로로 연 집합이 Ready이면 기록 revision은 max(읽은 값, 1)이다. Project 집합도 같다(첫 공급이 실패하면 0 그대로 — 첫 성공 revision을 다음 교체가 연다).
 - **시험.**

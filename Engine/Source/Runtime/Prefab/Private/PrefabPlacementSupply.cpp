@@ -15,6 +15,10 @@ Result<void> Adapt(PrefabPlacement& placement, AssetDiagnostic* failure, void* u
 
 } // namespace prefab_placement_supply
 
+Result<void> PrefabPlacementSupply::Check(AssetId) const noexcept {
+    return Result<void>::Success();
+}
+
 Result<void> PrefabPlacementSupply::Adapt(PrefabPlacement&, AssetDiagnostic*) noexcept {
     return Result<void>::Success();
 }

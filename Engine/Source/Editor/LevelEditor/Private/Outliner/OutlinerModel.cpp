@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/NameOrder.h>
+#include <EditorBackend/WorldEditing/ActorFolders.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <Localization/TextContext.h>
 #include <Object/TypeLease.h>
@@ -152,7 +153,7 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor, OutlinerI
     } else {
         const StringView label = object.Label();
         item.hidden = object.IsTemporarilyHiddenInEditor();
-        item.folder = object.FolderId();
+        item.folder = ActorFolders::FolderOf(world, actor);
         item.labelEmpty = label.IsEmpty();
         if (editWorld != nullptr) {
             const Guid entity = object.GetEntityGuid();

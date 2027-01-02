@@ -1,13 +1,12 @@
+#include "../../RenderBase/Tests/CapturedLogs.h"
+
 #include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/RenderDecalTable.h>
 #include <TestSupport/Test.h>
-#include <string.h>
 
 // RS7d1a 시험이다(Docs/Design/Renderer 30.5절): 장면 decal 표(제거 → 추가 → 값 교체, 계약 위반
 // 무시·계수·Error 로그, 다시 추가는 새 generation만)와 장면 변경 목록에서 Renderer가 적용하는
@@ -22,6 +21,7 @@ using render::RenderDecalId;
 using render::RenderDecalTable;
 using render::RenderDecalUpdate;
 using render::SceneChangeList;
+using render::testing::CapturedLogs;
 
 namespace {
 
@@ -30,70 +30,6 @@ constexpr uint64 DoubleInfinityBits = 0x7FF0000000000000ull;
 
 const char ViolationTemplate[] =
     "Render decal {Command} ignored for decal {Index}:{Generation}: {Reason}";
-
-// 로그 수준·템플릿을 세는 sink다(Manual 모드에서 Pump로 받는다).
-class TemplateCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 32;
-    static constexpr usize TextBytes = 128;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (count < MaxRecords) {
-            levels[count] = event.level;
-            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
-                                    ? event.messageTemplate.ByteCount()
-                                    : TextBytes - 1;
-            memcpy(templates[count], event.messageTemplate.Data(), bytes);
-            templates[count][bytes] = 0;
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 Count(LogLevel level, const char* text) const noexcept {
-        uint32 matches = 0;
-        for (uint32 index = 0; index < count; ++index) {
-            matches += levels[index] == level && strcmp(templates[index], text) == 0 ? 1u : 0u;
-        }
-
-        return matches;
-    }
-
-    LogLevel levels[MaxRecords]{};
-    char templates[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-struct CapturedLogs {
-    CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
-        {
-            LogSystem reset(allocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        if (!logs.Start() || !logs.AddSink(capture)) {
-            platform::Fatal("Manual log system did not start");
-        }
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Count(LogLevel level, const char* text) noexcept {
-        (void)logs.Pump();
-        return capture.Count(level, text);
-    }
-
-    SystemAllocator allocator;
-    TemplateCapture capture;
-    LogSystem logs;
-};
 
 RenderDecalId Decal(uint32 index, uint32 generation = 1) noexcept {
     return RenderDecalId{SlotHandle{index, generation}};

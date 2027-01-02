@@ -69,4 +69,15 @@ ROCKS_NAVIGATION_API Result<void> FindMissingLevelAgents(Span<const uint8> data,
                                                          Span<const String> mapAgents,
                                                          Array<String>& out) noexcept;
 
+// data에서 tile은 있지만 표면을 담지 않은 agent의 이름 글자를 out 끝에 더한다(14.5절 — 실행 중
+// modifier를 따르지 못한다). 보는 agent는 mapAgents가 이름을 준 것이고, 비면 모두다. 실패: 열기
+// 오류, OutOfMemory.
+//
+// 사용 예(쿠킹 Warning):
+//   Array<String> surfaceless(allocator);
+//   auto found = FindSurfacelessLevelAgents(bytes, mapAgents.View(), surfaceless);
+ROCKS_NAVIGATION_API Result<void> FindSurfacelessLevelAgents(Span<const uint8> data,
+                                                             Span<const String> mapAgents,
+                                                             Array<String>& out) noexcept;
+
 } // namespace rocks

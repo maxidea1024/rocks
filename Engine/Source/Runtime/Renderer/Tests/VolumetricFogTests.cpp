@@ -23,6 +23,14 @@ render::RenderHeightFogDesc UniformFog(double density) noexcept {
     return fog;
 }
 
+// 시험의 격자다. 제품의 기본값이 바뀌어도 칸 수는 그대로다.
+render::VolumetricFogSettings GridSettings() noexcept {
+    render::VolumetricFogSettings settings;
+    settings.gridPixelSize = 16;
+    settings.gridSizeZ = 64;
+    return settings;
+}
+
 render::RenderView TestView() noexcept {
     render::RenderView view;
     view.renderSize = IntVec2(256, 128);
@@ -33,7 +41,7 @@ render::RenderView TestView() noexcept {
 // 꺼진 조건(안개 없음·볼륨 끔·거리 0·설정 끔)은 그리지 않고, 켜면 격자·근평면 = max(view 근평면,
 // 시작 거리)다.
 TEST(VolumetricFog_ViewEnable) {
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     render::RenderHeightFogDesc fog = UniformFog(1.0e-5);
     const render::RenderView view = TestView();
     const render::VolumetricFogView volume = render::ComputeVolumetricFogView(fog, settings, view);
@@ -47,7 +55,7 @@ TEST(VolumetricFog_ViewEnable) {
     fog.volumetricFog = true;
     fog.volumetricFogDistance = 0.0f;
     CHECK(!render::ComputeVolumetricFogView(fog, settings, view).enabled);
-    render::VolumetricFogSettings off;
+    render::VolumetricFogSettings off = GridSettings();
     off.enabled = false;
     CHECK(!render::ComputeVolumetricFogView(UniformFog(1.0e-5), off, view).enabled);
 
@@ -76,7 +84,7 @@ TEST(VolumetricFog_Phase) {
 TEST(VolumetricFog_UniformColumnMatchesAnalytic) {
     const double density = 2.0e-4;
     const render::RenderHeightFogDesc fog = UniformFog(density);
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     const render::VolumetricFogView volume =
         render::ComputeVolumetricFogView(fog, settings, TestView());
     REQUIRE(volume.enabled);
@@ -107,7 +115,7 @@ TEST(VolumetricFog_UniformColumnMatchesAnalytic) {
 TEST(VolumetricFog_SkyLightingColumnMatchesAnalytic) {
     const double density = 2.0e-4;
     const render::RenderHeightFogDesc fog = UniformFog(density);
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     const render::VolumetricFogView volume =
         render::ComputeVolumetricFogView(fog, settings, TestView());
     REQUIRE(volume.enabled);
@@ -169,7 +177,7 @@ TEST(VolumetricFog_BakedPhaseFollowsTheLight) {
 TEST(VolumetricFog_VolumeLightmapConstants) {
     render::RenderHeightFogDesc fog = UniformFog(1.0e-5);
     fog.volumetricFogStaticLightingScatteringIntensity = 1.5f;
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     const render::VolumetricFogView volume =
         render::ComputeVolumetricFogView(fog, settings, TestView());
     render::HeightFogConstants constants{};
@@ -202,7 +210,7 @@ TEST(VolumetricFog_VolumeLightmapConstants) {
 // 곱한다. 목록보다 뒤의 slice는 기본값이다.
 TEST(VolumetricFog_BakedCellsLightTheColumn) {
     const render::RenderHeightFogDesc fog = UniformFog(2.0e-4);
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     const render::VolumetricFogView volume =
         render::ComputeVolumetricFogView(fog, settings, TestView());
     REQUIRE(volume.enabled);
@@ -238,7 +246,7 @@ TEST(VolumetricFog_BakedCellsLightTheColumn) {
 // 벗어난 구는 더하지 않는다. 열을 지나는 구는 가운데보다 중심에서 벗어난 열에 적게 더한다.
 TEST(VolumetricFog_VolumeSphereColumn) {
     const render::RenderHeightFogDesc fog = UniformFog(0.0);
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     const render::VolumetricFogView volume =
         render::ComputeVolumetricFogView(fog, settings, TestView());
     REQUIRE(volume.enabled);
@@ -278,7 +286,7 @@ TEST(VolumetricFog_VolumeSphereColumn) {
 TEST(VolumetricFog_LocalFogVolumeColumnMatchesAnalytic) {
     SystemAllocator allocator;
     const render::RenderHeightFogDesc fog = UniformFog(0.0);
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     const render::VolumetricFogView volume =
         render::ComputeVolumetricFogView(fog, settings, TestView());
     REQUIRE(volume.enabled);
@@ -327,7 +335,7 @@ TEST(VolumetricFog_LocalFogVolumeColumnMatchesAnalytic) {
 TEST(VolumetricFog_ColumnAtDepthInterpolatesSlices) {
     const render::RenderHeightFogDesc fog = UniformFog(2.0e-4);
     const render::VolumetricFogView volume =
-        render::ComputeVolumetricFogView(fog, render::VolumetricFogSettings{}, TestView());
+        render::ComputeVolumetricFogView(fog, GridSettings(), TestView());
     REQUIRE(volume.enabled);
     render::VolumetricFogColumnInputs inputs;
     inputs.rayDirection = Vec3d(1.0, 0.0, 0.0);
@@ -377,7 +385,7 @@ TEST(VolumetricFog_JitterOffsetHalton) {
 
 // history 사용(UE bTemporalHistoryIsValid): 설정·볼륨·reset·있음·격자·Z 분포가 모두 맞아야 한다.
 TEST(VolumetricFog_HistoryUsable) {
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     const render::VolumetricFogView volume =
         render::ComputeVolumetricFogView(UniformFog(1.0e-5), settings, TestView());
     REQUIRE(volume.enabled);
@@ -387,7 +395,7 @@ TEST(VolumetricFog_HistoryUsable) {
     history.zParams = volume.zParams;
     CHECK(render::VolumetricFogHistoryUsable(settings, volume, false, history));
     CHECK(!render::VolumetricFogHistoryUsable(settings, volume, true, history));
-    render::VolumetricFogSettings noTemporal;
+    render::VolumetricFogSettings noTemporal = GridSettings();
     noTemporal.temporalReprojection = false;
     CHECK(!render::VolumetricFogHistoryUsable(noTemporal, volume, false, history));
     render::VolumetricFogHistoryState other = history;
@@ -406,7 +414,7 @@ TEST(VolumetricFog_HistoryUsable) {
 
 // 시간 상수: frame·supersample(snap)·표지·history 가중치(쓰지 않으면 0)·노출 비·깊이 제약·덮음 비.
 TEST(VolumetricFog_TemporalConstants) {
-    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogSettings settings = GridSettings();
     render::RenderView view = TestView();
     view.frameIndex = 7;
     view.preExposure = 2.0f;
@@ -436,7 +444,7 @@ TEST(VolumetricFog_TemporalConstants) {
           0);
 
     // 시간 재투영을 끄면 jitter·supersample도 없다(UE와 같다).
-    render::VolumetricFogSettings noTemporal;
+    render::VolumetricFogSettings noTemporal = GridSettings();
     noTemporal.temporalReprojection = false;
     noTemporal.conservativeDepth = false;
     render::ApplyVolumetricFogTemporalConstants(noTemporal, volume, view, false, 1.0f, false,

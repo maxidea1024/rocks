@@ -8,6 +8,8 @@
 //   if (range.trace) { const uint count = VolumetricCloudSampleCountOf(range.tMaxCm - range.tMinCm); }
 #pragma once
 
+#include "/Engine/Shared/VolumetricCloudNearDefinitions.h"
+
 static const float VolumetricCloudKilometersToCentimeters = 100000.0;
 static const float VolumetricCloudCentimetersToKilometers = 0.00001;
 static const float VolumetricCloudCentimetersToMeters = 0.01;
@@ -134,6 +136,18 @@ uint VolumetricCloudSampleCountOf(float rangeCm) {
 float VolumetricCloudStepOf(float rangeCm) {
     const uint evaluated = uint(cloudTracing.y * saturate(rangeCm * cloudTracing.z));
     return rangeCm / float(max(max(cloudControl.y, evaluated), 1u));
+}
+
+// 카메라에서 distanceCm 떨어진 표본 칸(길이 stepCm)에서 매질을 읽을 자리의 수다(44.5g절 VC8c 21). 자리 사이의 간격은
+// cloudEmptySpaceSkipping.w(cm)이고 멀어지면 거리에 비례해 넓어진다. w가 0이면 늘 하나다(UE).
+uint VolumetricCloudNearPartCount(float distanceCm, float stepCm) {
+    uint parts = 1u;
+    if (cloudEmptySpaceSkipping.w > 0.0) {
+        const float spacing = max(cloudEmptySpaceSkipping.w, distanceCm * VOLUMETRIC_CLOUD_NEAR_SPACING_PER_DISTANCE);
+        parts = uint(clamp(ceil(stepCm / spacing), 1.0, float(VOLUMETRIC_CLOUD_NEAR_MAX_PARTS)));
+    }
+
+    return parts;
 }
 
 // Henyey–Greenstein(UE HenyeyGreensteinPhase — (1 − g²)/(4π(1 + g² + 2g·cosθ)^1.5))다.

@@ -3,6 +3,7 @@
 #include <Graphics/ShaderBindings.h>
 #include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
+#include <RenderBase/PipelineCreationTimer.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
 // UiRender 셰이더 타입 desc다(Docs/Design/UiToolkit 9.1절 UW1a). 원문 경로는 Engine/Shaders 아래다.
@@ -135,17 +136,6 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ColorVisionPixelDesc,   &HdrCompositePixelDesc,
     &RoundedImageVertexDesc, &RoundedImagePixelDesc};
 
-Result<graphics::ShaderHandle> DeviceShader(render::ShaderSet& shaders,
-                                            const shader::ShaderTypeName& type,
-                                            uint32 permutation) noexcept {
-    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
-    if (!entry) {
-        return Result<graphics::ShaderHandle>::Failure(entry.Error());
-    }
-
-    return shaders.DeviceShader(entry.Value());
-}
-
 } // namespace
 
 bool UiMaterialPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId, uint32,
@@ -212,19 +202,33 @@ Result<graphics::PipelineHandle>
 CreateUiPipeline(graphics::Device& device, render::ShaderSet& shaders,
                  const shader::ShaderTypeName& vertex, const shader::ShaderTypeName& pixel,
                  graphics::PipelineDesc desc, uint32 pixelPermutation) noexcept {
-    auto vs = DeviceShader(shaders, vertex, 0);
+    auto vertexEntry = shaders.FindEntry(vertex.hash);
+    if (!vertexEntry) {
+        return Result<graphics::PipelineHandle>::Failure(vertexEntry.Error());
+    }
+
+    auto pixelEntry = shaders.FindEntry(pixel.hash, shader::NoVertexInputType, pixelPermutation);
+    if (!pixelEntry) {
+        return Result<graphics::PipelineHandle>::Failure(pixelEntry.Error());
+    }
+
+    render::PipelineCreationTimer timer;
+    timer.Start(shaders, vertexEntry.Value(), &shaders, pixelEntry.Value());
+    auto vs = shaders.DeviceShader(vertexEntry.Value());
     if (!vs) {
         return Result<graphics::PipelineHandle>::Failure(vs.Error());
     }
 
-    auto ps = DeviceShader(shaders, pixel, pixelPermutation);
+    auto ps = shaders.DeviceShader(pixelEntry.Value());
     if (!ps) {
         return Result<graphics::PipelineHandle>::Failure(ps.Error());
     }
 
     desc.vertexShader = vs.Value();
     desc.pixelShader = ps.Value();
-    return device.CreatePipeline(desc);
+    auto made = device.CreatePipeline(desc);
+    timer.Finish(made.IsOk());
+    return made;
 }
 
 } // namespace rocks::ui

@@ -1,4 +1,5 @@
 using System.Text;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -253,8 +254,10 @@ internal static class PchBuild
         string[] Forced(string? file) => file is null ? [] : windows ? ["/FI" + file] : ["-include", file];
         // 변형 key: 경로 인자(include 디렉터리)는 뺀다 — 소비 모듈마다 달라서 넣으면 공유 PCH가 모듈마다 하나가 된다. 포함 관계와
         // shadow는 따로 검사한다(8.4절).
-        string key = Fingerprints.Strings([.. common.Where(argument => !IsIncludeArgument(argument)), "prefix", prefixContent, "header", headerSpelling])
-            [..VariantHexLength];
+        // 접두 매핑 인자에 든 작업 사본 경로는 고정 철자로 바꾼다. 그대로 넣으면 PCH 이름이 작업 사본마다 다르다(Docs/Design/BuildReuse 3.4.1절).
+        var workspace = new WorkspacePaths(DirectoryPath.Full(request.RootDirectory), output);
+        string key = Fingerprints.Strings([.. common.Where(argument => !IsIncludeArgument(argument)).Select(workspace.Normalize), "prefix", prefixContent,
+            "header", workspace.Key(headerSpelling)])[..VariantHexLength];
         string directory = Path.Combine(output, DirectoryName, provider, key);
         string pch = Path.Combine(directory, provider + ".pch");
         string record = pch + DependencyRecord.Extension;
