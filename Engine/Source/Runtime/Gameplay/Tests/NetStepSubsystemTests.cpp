@@ -83,6 +83,15 @@ struct Steps : public NetSteppable {
         Record(tag, 'c');
     }
 
+    void OnPredictionCancelled(NetEventKey key) noexcept override {
+        Record(tag, static_cast<char>(key.kind));
+    }
+
+    bool IsSameState(StringView field, Span<const uint8> ours,
+                     Span<const uint8> theirs) const noexcept override {
+        return field == "state" && ours.Size() == theirs.Size();
+    }
+
     void RestoreState() noexcept override {
         Record(tag, 'r');
     }
@@ -482,6 +491,63 @@ TEST(NetStep_RunsAgainForTheSession) {
     CHECK((!fixture.steps->Capture(mine) && !fixture.steps->Restore(mine)));
     CHECK(LogIs(""));
     fixture.steps->SetDriver(nullptr);
+}
+
+// 미룬 함수와 거둘 일은 모두 다시 돈 뒤에 온다. 그만둔 재실행에서는 아무것도 오지 않고, 다음
+// 재실행이 다시 알린다.
+TEST(NetStep_TellsWhatARerunUndidOnlyWhenItIsOver) {
+    Fixture fixture;
+    const ObjectHandle mine = fixture.Spawn('A');
+    const ObjectHandle other = fixture.Spawn('B');
+    static bool happens = true;
+    happens = true;
+    for (const ObjectHandle actor : {mine, other}) {
+        CHECK(fixture.world->With<StepActor>(actor, [](StepActor& value) noexcept {
+            value.onStep = [](Steps& self) noexcept {
+                // 첫 실행에는 '1', 다시 돌 때는 '2'의 일이 난다.
+                if (self.last.Once({static_cast<uint32>(happens ? '1' : '2')})) {
+                    self.last.Defer([&self]() noexcept { Record(self.tag, 'd'); });
+                }
+            };
+        }));
+    }
+
+    fixture.Tick(4.0);
+    const uint64 newest = fixture.world->Clock().FixedStepCount();
+    CHECK(
+        LogIs("ApBpAnAdBnBdAxBxAcBcApBpAnAdBnBdAxBxAcBcApBpAnAdBnBdAxBxAcBcApBpAnAdBnBdAxBxAcBc"));
+    const auto rerun = [&](bool isOver) noexcept {
+        fixture.steps->BeginRepair(newest - 3);
+        CHECK(!fixture.steps->IsStepping());
+        for (uint64 tick = newest - 2; tick <= newest; ++tick) {
+            fixture.steps->BeginRerun();
+            CHECK(fixture.steps->Step(mine, {.tick = tick, .flags = NetStepFlags::Resimulating}));
+        }
+
+        fixture.steps->EndRepair(isOver);
+    };
+    rerun(true); // 같은 일이 다시 났다
+    CHECK(LogIs("AnAnAn"));
+    happens = false;
+    rerun(false);
+    CHECK(LogIs("AnAnAn"));
+    // 상태의 바로 뒤 tick은 확인된 것으로 치고, 가장 새 것은 다음 스텝을 기다린다.
+    rerun(true);
+    CHECK(LogIs("AnAnAnA1AdAdAd"));
+    fixture.Tick();
+    CHECK(LogIs("ApBpAnAdBnBdAxBxAcBcA1"));
+
+    // 맡긴 사이에 꺼지거나 풀린 것은 돌지 않는다.
+    happens = true;
+    fixture.steps->BeginRepair(newest);
+    fixture.steps->BeginRerun();
+    CHECK(fixture.steps->Step(mine, {.tick = newest + 1, .flags = NetStepFlags::Resimulating}));
+    fixture.steps->Unregister(mine);
+    fixture.steps->EndRepair(true);
+    CHECK(LogIs("An"));
+    CHECK((!fixture.steps->IsSameState(mine, "state", {}, {})));
+    CHECK((fixture.steps->IsSameState(other, "state", {}, {})));
+    CHECK((!fixture.steps->IsSameState(other, "other", {}, {})));
 }
 
 // 루트를 옮기는 것은 등록할 때 정하고, 물리가 옮기는 루트는 받지 않는다.

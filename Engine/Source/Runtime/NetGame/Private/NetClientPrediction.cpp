@@ -4,6 +4,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <World/MovementEventHold.h>
 
 namespace rocks::net {
 
@@ -165,6 +166,17 @@ void NetClientPrediction::NoteMiss(Scene& scene, const NetControlReport& report,
     }
 }
 
+bool NetClientPrediction::IsSameState(Scene& scene, const NetClientControl::Member& member,
+                                      const NetPredictedState& state, usize field) noexcept {
+    Span<const uint8> ours;
+    Span<const uint8> theirs;
+    const SharedPtr<const NetTypeSchema> schema = scene.replication.TypeOf(member.told.object);
+    return schema &&
+           scene.replication.FindPredictedBytes(member.told.object, field, state, ours, theirs) &&
+           scene.steps.IsSameState(member.object, schema->Schema().Fields()[field].name, ours,
+                                   theirs);
+}
+
 Result<bool> NetClientPrediction::FindMisses(Scene& scene,
                                              const NetControlReport& report) noexcept {
     const NetValueContext values{.stats = scene.stats};
@@ -190,7 +202,16 @@ Result<bool> NetClientPrediction::FindMisses(Scene& scene,
         }
 
         for (usize field = 0; !wrong.Value().IsEmpty() && field < NetMaxSchemaFields; ++field) {
-            if (wrong.Value().Test(field)) {
+            if (!wrong.Value().Test(field)) {
+                continue;
+            }
+
+            const bool isSame = IsSameState(scene, member, *state, field);
+            if (isStopped_) {
+                return Result<bool>::Success(false); // 게임 코드가 접속을 끝냈다
+            }
+
+            if (!isSame) {
                 hasMissed = true;
                 NoteMiss(scene, report, member.told.object, *state, field);
             }
@@ -207,7 +228,7 @@ bool NetClientPrediction::Reconcile(Scene& scene, const NetControlReport& report
     }
 
     const auto missed = FindMisses(scene, report);
-    if (!missed) {
+    if (!missed || isStopped_) {
         return false; // 다음에 다시 견준다
     }
 
@@ -218,26 +239,35 @@ bool NetClientPrediction::Reconcile(Scene& scene, const NetControlReport& report
 
     const NetValueContext values{.stats = scene.stats};
     NetPredictionRepair repair = plan_.RepairFor(report.tick);
-    isRepairing_ = true;
     uint32 ran = 0;
-    const bool isPlaced = static_cast<bool>(scene.replication.BeginReconcile(values));
-    if (isPlaced) {
-        for (const NetClientControl::Member& member : control_.Members()) {
-            if (!isStopped_) {
-                (void)scene.steps.Restore(member.object);
+    bool isPlaced = false;
+    scene.steps.BeginRepair(report.tick.value);
+    {
+        // 첫 실행에서 이미 알린 hit과 overlap을 되풀이하지 않는다.
+        MovementEventHold held(scene.world);
+        isRepairing_ = true;
+        isPlaced = static_cast<bool>(scene.replication.BeginReconcile(values));
+        if (isPlaced) {
+            for (const NetClientControl::Member& member : control_.Members()) {
+                if (!isStopped_) {
+                    (void)scene.steps.Restore(member.object);
+                }
+            }
+
+            if (repair == NetPredictionRepair::Rerun) {
+                ran = Rerun(scene, report.tick, inputs, repair);
             }
         }
 
-        if (repair == NetPredictionRepair::Rerun) {
-            ran = Rerun(scene, report.tick, inputs, repair);
+        // 필드의 통지를 듣는 코드가 옮긴 것은 처음 있는 일이다.
+        held.Release();
+        if (!isStopped_) {
+            isRepairing_ = false;
+            scene.replication.EndReconcile(values);
         }
     }
 
-    if (!isStopped_) {
-        isRepairing_ = false;
-        scene.replication.EndReconcile(values);
-    }
-
+    scene.steps.EndRepair(isPlaced && !isStopped_ && repair == NetPredictionRepair::Rerun);
     if (!isPlaced) {
         return false; // 다음에 다시 한다
     }

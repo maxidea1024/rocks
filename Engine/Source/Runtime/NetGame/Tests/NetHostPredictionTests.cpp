@@ -4,6 +4,7 @@
 #include <Core/Assert.h>
 #include <Gameplay/NetStepSubsystem.h>
 #include <NetGame/NetGameStats.h>
+#include <NetSocket/NetConditionSimulator.h>
 #include <ReflectionTestFixtures/NetInputFixture.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -67,6 +68,30 @@ public:
         }
 
         last = context.tick;
+        newest = context.Has(NetStepFlags::FirstRun) ? last : newest;
+        // 입력에서만 나오므로 바로잡아도 그대로인 일, 밀기 앞에만 나는 일, 밀린 뒤에만 나는 일이다.
+        Emit(context, Beat, context.tick % 5 == 0);
+        Emit(context, Before, at.y == 0.0);
+        Emit(context, After, at.y != 0.0);
+        if (calls != nullptr && defersCalls) {
+            context.Defer([this]() noexcept { calls(GetWorld()); });
+        } else if (calls != nullptr) {
+            calls(GetWorld());
+        }
+    }
+
+    void Emit(const NetStepContext& context, uint32 kind, bool happens) noexcept {
+        if (happens && context.Once({kind})) {
+            context.Defer([this, kind]() noexcept {
+                CHECK(last == newest); // 모두 다시 돈 뒤다
+                ++told[kind];
+            });
+        }
+    }
+
+    void OnPredictionCancelled(NetEventKey key) noexcept override {
+        CHECK(last == newest);
+        ++cancelled[key.kind];
     }
 
     void CaptureState() noexcept override {
@@ -86,7 +111,16 @@ public:
         Vec3d at{};
     };
 
+    static constexpr uint32 Beat = 0;
+    static constexpr uint32 Before = 1;
+    static constexpr uint32 After = 2;
+
     Vec3d at{};
+    uint64 newest = 0;
+    uint32 told[3]{};
+    uint32 cancelled[3]{};
+    void (*calls)(World& world) noexcept = nullptr;
+    bool defersCalls = false;
     int32 charged = 0;
     int32 push = 0;
     Place places[NoteCount];
@@ -155,6 +189,52 @@ public:
     bool isFrozen = false;
 };
 
+// 상태를 byte로 담는다. 첫 byte의 낮은 bit 하나는 달라도 같다고 본다.
+class ByteRunner final : public world_fixture::BytePredictedActor, public NetSteppable {
+    ROCKS_NATIVE_TYPE(ByteRunner, world_fixture::BytePredictedActor, 0x6d1b72f0ca3e9584ull,
+                      0xe04c8a95d7f21b36ull)
+
+public:
+    explicit ByteRunner(Allocator& allocator) noexcept : BytePredictedActor(allocator) {
+    }
+
+    void OnStart() noexcept override {
+        CHECK(GetWorld().GetSubsystem<NetStepSubsystem>()->Register(*this));
+    }
+
+    void NetStep(const NetStepContext& context) noexcept override {
+        last = context.tick;
+        reruns += context.Has(NetStepFlags::Resimulating) ? 1 : 0;
+    }
+
+    void CaptureState() noexcept override {
+        bytes.Clear();
+        CHECK((bytes.TryPushBack(level) && bytes.TryPushBack(9)));
+    }
+
+    void RestoreState() noexcept override {
+        level = bytes.IsEmpty() ? uint8{0} : bytes[0];
+    }
+
+    bool IsSameState(StringView field, Span<const uint8> ours,
+                     Span<const uint8> theirs) const noexcept override {
+        CHECK(field == "bytes");
+        ++asked;
+        if (leaves != nullptr) {
+            leaves->Disconnect();
+            return false;
+        }
+
+        return ours.Size() == 2 && theirs.Size() == 2 && (ours[0] | 1) == (theirs[0] | 1);
+    }
+
+    uint64 last = 0;
+    uint32 reruns = 0;
+    mutable uint32 asked = 0;
+    NetHost* leaves = nullptr;
+    uint8 level = 4;
+};
+
 // 상태가 커서 묶음에 들지 못한다.
 class LargeRunner final : public world_fixture::LargePredictedActor, public NetSteppable {
     ROCKS_NATIVE_TYPE(LargeRunner, world_fixture::LargePredictedActor, 0x2ad8730fe61b94c5ull,
@@ -181,6 +261,7 @@ Result<void> RegisterRunnerTypes(TypeRegistry& types) noexcept {
     CHECK(RegisterNativeClass<Runner>(types));
     CHECK(RegisterNativeClass<RootRunner>(types));
     CHECK(RegisterNativeClass<LargeRunner>(types));
+    CHECK(RegisterNativeClass<ByteRunner>(types));
     return RegisterTestTypes(types);
 }
 
@@ -278,6 +359,122 @@ TEST(NetHostPrediction_CorrectsWhatOnlyTheServerKnew) {
     CHECK(games.Ours([](Runner& value) { return value.last - value.firstRuns; }) == ticks);
 }
 
+#if ROCKS_WITH_NET_SIMULATION
+// 다시 돌아도 일은 한 번만 알리고, 없어진 일은 거두고, 새 일은 모두 돈 뒤에 알린다.
+TEST(NetHostPrediction_TellsEachEventOnce) {
+    PredictionGames games;
+    // 클라이언트가 서버보다 여러 tick 앞서야 거둘 일이 생긴다.
+    NetConditionSimulator* line = games.client.Host().ClientSession()->Endpoint().Simulator();
+    REQUIRE(line != nullptr);
+    line->SetConditions({.delayMs = 50.0F});
+    games.Run(5 * Second); // 시계가 새 지연에 맞춰진다
+    const auto told = [&](uint32 kind) noexcept {
+        return games.Ours([&](Runner& value) { return value.told[kind]; });
+    };
+    const auto cancelled = [&](uint32 kind) noexcept {
+        return games.Ours([&](Runner& value) { return value.cancelled[kind]; });
+    };
+    // 시작할 때의 어긋남에서 난 것은 빼고 센다.
+    (void)games.Ours([](Runner& value) {
+        value.told[0] = value.told[1] = value.told[2] = 0;
+        value.cancelled[0] = value.cancelled[1] = value.cancelled[2] = 0;
+        return 0u;
+    });
+    const uint64 begun = games.Ours([](Runner& value) { return value.newest; });
+    const double corrections = games.Count(StatPredictCorrections);
+    (void)games.Theirs([](Runner& value) {
+        value.push = 7;
+        return 0u;
+    });
+    const uint64 pushed = games.Theirs([](Runner& value) { return value.last; }) + 1;
+    games.Run(2 * Second);
+    CHECK(games.Count(StatPredictCorrections) == corrections + 1);
+    const uint64 newest = games.Ours([](Runner& value) { return value.newest; });
+    CHECK((told(Runner::Beat) == newest / 5 - begun / 5 && cancelled(Runner::Beat) == 0));
+    // 서버에서는 밀기 앞의 tick에만 났다. 상태가 이미 담았을 수 있는 tick 둘은 거두지 않는다.
+    CHECK(cancelled(Runner::Before) != 0);
+    const uint64 kept = told(Runner::Before) - cancelled(Runner::Before);
+    CHECK((kept + begun + 1 >= pushed && kept + begun <= pushed + 2));
+    CHECK((told(Runner::After) + 2 >= newest - pushed && cancelled(Runner::After) == 0));
+}
+#endif
+
+// byte로 담은 상태는 객체가 같다고 하면 바로잡지 않는다.
+TEST(NetHostPrediction_AsksTheObjectAboutItsBytes) {
+    PredictionGames games;
+    rules = &games.server.state;
+    const ObjectHandle actor =
+        SpawnReplicated<ByteRunner>(games.server, ControllerAt(games.server, 0));
+    CHECK(games.server.Host().AddToPredictionGroup(actor));
+    REQUIRE(games.RunUntil([&]() noexcept { return !games.Remote(actor).IsNull(); }));
+    games.Run(2 * Second);
+    const auto ours = [&](auto&& function) noexcept {
+        CHECK(games.client.Current()->With<ByteRunner>(
+            games.Remote(actor), [&](ByteRunner& value) noexcept { function(value); }));
+    };
+    uint32 reruns = 0;
+    ours([&](ByteRunner& value) noexcept {
+        CHECK((value.last != 0 && value.level == 4));
+        reruns = value.reruns;
+        value.level = 5;
+    });
+    const double corrections = games.Count(StatPredictCorrections);
+    const auto set = [&](uint8 level) noexcept {
+        CHECK(games.server.Current()->With<ByteRunner>(
+            actor, [level](ByteRunner& value) noexcept { value.level = level; }));
+    };
+    set(5);
+    games.Run(Second);
+    set(4); // 이쪽은 5다
+    games.Run(Second);
+    ours([&](ByteRunner& value) noexcept {
+        CHECK((value.asked != 0 && value.level == 5 && value.reruns == reruns));
+    });
+    CHECK(games.Count(StatPredictCorrections) == corrections);
+    set(8);
+    games.Run(Second);
+    ours([&](ByteRunner& value) noexcept { CHECK((value.level == 8 && value.reruns > reruns)); });
+    CHECK(games.Count(StatPredictCorrections) == corrections + 1);
+
+    // 견주다가 접속을 끊어도 된다.
+    rules = &games.client.state;
+    ours([&](ByteRunner& value) noexcept { value.leaves = &games.client.Host(); });
+    set(16);
+    games.ExpectClosed(NetCloseReason::Quit, false);
+}
+
+// 클라이언트의 스텝 안에서 부른 RPC는 재실행마다 나가게 되므로 버린다.
+TEST(NetHostPrediction_DropsCallsFromInsideAStep) {
+    GameLogCounter logs(NetAllocator());
+    logs.expectedText = "was dropped";
+    PredictionGames games;
+    const ObjectHandle actor = games.SpawnOwned();
+    static ObjectHandle target;
+    target = games.Remote(actor);
+    (void)games.Ours([&](Runner& value) {
+        value.calls = [](World& world) noexcept {
+            if (!target.IsNull()) {
+                CHECK(world.With<RpcActor>(target,
+                                           [](RpcActor& called) noexcept { called.SendUse(7); }));
+                target = {};
+            }
+        };
+        return 0u;
+    });
+    games.Run(10);
+    CHECK((target.IsNull() && games.Uses(actor) == 0));
+    CHECK(Games::Drops(games.ClientStats(), NetRpcStage::Call, NetRpcDrop::InNetStep) == 1);
+
+    // 맡긴 것은 첫 실행에서도 나간다.
+    target = games.Remote(actor);
+    (void)games.Ours([](Runner& value) {
+        value.defersCalls = true;
+        return 0u;
+    });
+    REQUIRE(games.RunUntil([&]() noexcept { return games.Uses(actor) == 1; }));
+    CHECK(Games::Drops(games.ClientStats(), NetRpcStage::Call, NetRpcDrop::InNetStep) == 1);
+}
+
 // 다시 돌릴 tick이 한도를 넘으면 서버의 값에서 이어 가고, 그 뒤로 다시 맞는다.
 TEST(NetHostPrediction_GoesOnFromTheServerPastTheLimit) {
     SettingsTable settings;
@@ -300,6 +497,8 @@ TEST(NetHostPrediction_GoesOnFromTheServerPastTheLimit) {
     CHECK(games.Count(StatPredictSnaps) == snaps + 1);
     CHECK(games.Ours([](Runner& value) { return uint32(value.at.y); }) == 7);
     CHECK(games.Ours([](Runner& value) { return value.reruns; }) == 0);
+    // 다시 돌려 보지 않았으므로 일어나지 않았다고 하지 않는다.
+    CHECK(games.Ours([](Runner& value) { return value.cancelled[Runner::Before]; }) == 0);
 }
 
 // 이쪽에서만 고친 값은 서버의 값으로 돌아간다.

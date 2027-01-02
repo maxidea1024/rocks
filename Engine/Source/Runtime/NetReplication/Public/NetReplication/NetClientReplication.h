@@ -205,6 +205,13 @@ public:
     FindMispredicted(const NetObjectReference& reference, const NetPredictedState& state,
                      const NetValueContext& context) noexcept;
 
+    // Array<uint8> 필드의 예측한 내용과 받은 내용이다. 그런 필드가 아니거나 둘 가운데 하나가 없으면
+    // 거짓이다. 둘 다 다음 수신이나 state를 바꿀 때까지 유효하다.
+    ROCKS_NETREPLICATION_API bool FindPredictedBytes(const NetObjectReference& reference,
+                                                     usize field, const NetPredictedState& state,
+                                                     Span<const uint8>& predicted,
+                                                     Span<const uint8>& received) noexcept;
+
     // 예측하는 부분의 필드 하나를 사람이 읽는 글로 쓴다. state가 null이면 받은 값이고, 비었으면
     // "(none)"이다. 오류: 예측하는 부분이 아니면 NotFound, out의 것.
     ROCKS_NETREPLICATION_API Result<void> DescribePredicted(const NetObjectReference& reference,

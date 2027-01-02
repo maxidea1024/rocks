@@ -529,7 +529,8 @@ template <class Function>
 void NetClientHost::WithPrediction(NetStepSubsystem& steps, Function&& function) noexcept {
     NetInputClientReferences references(receiver_->Replication(), world_->Objects(),
                                         world_->Access());
-    NetClientPrediction::Scene scene{.steps = steps,
+    NetClientPrediction::Scene scene{.world = *world_,
+                                     .steps = steps,
                                      .replication = receiver_->PredictedReplication(),
                                      .references = references,
                                      .stepSeconds = stepSeconds_,

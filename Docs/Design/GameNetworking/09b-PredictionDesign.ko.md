@@ -126,6 +126,8 @@ public:
     virtual bool MovesRoot() const noexcept { return false; }
     virtual SceneComponent* ViewRoot() noexcept { return nullptr; }       // 9.24절
     virtual void OnPredictionCancelled(NetEventKey key) noexcept {}
+    // Predicted Array<uint8> 필드가 서버의 것과 같다고 볼지다. field는 그 필드의 이름이다.
+    virtual bool IsSameState(StringView field, Span<const uint8> ours, Span<const uint8> theirs) const noexcept;
 };
 
 struct NetStepContext {
@@ -137,6 +139,7 @@ struct NetStepContext {
     NetViewTime edgeViewTime;     // NetEdge 값을 만든 때에 보던 시각
     template <typename T> const T& Input() const noexcept;
     bool Once(NetEventKey key) const noexcept;
+    template <typename F> void Defer(F&& function) const noexcept;
     uint64 Random(uint32 salt) const noexcept;   // (tick, 객체, salt)로 정해지는 난수(9.14절)
 };
 ```
@@ -164,7 +167,7 @@ struct NetStepContext {
 3. 서버는 그 구성원을 바뀐 것으로 표시한다. 정말 바뀌었는지는 송신 때의 양자화가 가린다.
 
 - 서버의 게임 코드가 스텝 밖에서 `Predicted` 필드를 고치면 다음 `CaptureState`가 덮는다. 실제 상태를 고쳐야 한다. 다르면 개발 빌드에서 한 번 경고한다.
-- **필드 밖의 상태**(9.7절에서 미룬 것)는 `CaptureState`에서 자기 배열을 `Predicted` `Array<uint8>` 필드에 쓰고 `RestoreState`에서 읽는다. 서버의 것은 그 필드의 복제로 온다. 견주기는 `virtual bool IsSameState(Span<const uint8> ours, Span<const uint8> theirs)`를 바꿔 실수의 오차를 봐줄 수 있다(기본은 byte가 같음). `NetMaxCount`를 꼭 적는다(적지 않으면 64개다). byte 배열은 일부만 바뀌어도 통째로 가므로 자주 바뀌는 것은 필드로 둔다.
+- **필드 밖의 상태**(9.7절에서 미룬 것)는 `CaptureState`에서 자기 배열을 `Predicted` `Array<uint8>` 필드에 쓰고 `RestoreState`에서 읽는다. 서버의 것은 그 필드의 복제로 온다. 견주기는 `IsSameState`를 바꿔 실수의 오차를 봐줄 수 있다. byte가 다른 필드에만 묻고, 기본은 다르다고 답한다. `NetMaxCount`를 꼭 적는다(적지 않으면 64개다). byte 배열은 일부만 바뀌어도 통째로 가므로 자주 바뀌는 것은 필드로 둔다.
 - **루트의 위치.** `MovesRoot`가 참인 구성원은 위치·회전·속도와, 서버가 순간이동시킨 횟수를 자기 `Predicted` 필드로 갖는다. 물리로 시뮬레이션하는 루트는 등록이 실패한다. 예측하는 동안:
   - 만들기 레코드 뒤로 조종 연결에는 `NetTransform`의 배치와 속도를 싣지 않는다(`SetInitialOnlyFields`의 `NetInitialOnlyFor::Controller`). 필드의 지정자가 아니라 연결과 객체로 정한다. 구성원이 입력 자리를 얻고 클라이언트에 알릴 번호가 있을 때만이다. 아니면 클라이언트가 그 루트를 옮기지 않으므로 계속 보낸다. 조종이 끝나면 처음부터 다시 싣는다.
   - 루트가 다른 것에 붙어 있는 동안에는 배치를 싣고 클라이언트도 그것을 따른다. 배치는 필드 하나라 붙은 곳만 따로 보낼 수 없고, 붙은 것은 스스로 옮기지도 않는다.
@@ -213,17 +216,39 @@ struct NetStepContext {
 
 - **견주기**는 양자화한 상태로 한다. 객체 참조는 받은 번호를 이쪽에서 그 대상이 갖는 번호로 바꾼 뒤 견준다. `NetTolerance`는 수와 벡터 필드에 달고 단위는 그 값의 단위다. 안이면 같다고 보고 자기 값으로 이어 간다.
 - **재실행의 예산.** 재실행이 `net.predict.budget_ms`(기본 4 ms)를 넘기면 다음 비교를 `min(4, 올림(넘긴 시간 / 예산))`번 건너뛴다. 시간으로 쉬면 다음 frame에는 이미 쉬는 시간이 끝나 있다. 건너뛴 뒤에는 가장 새 권한 상태와 견준다.
-- **통지.** 놓기와 재실행 동안 필드의 통지를 막고, 끝난 뒤 처음과 값이 다른 필드만 한 번 알린다(`NetApplyKind::Reconcile`). 재실행 중에 루트를 옮기며 생기는 overlap과 hit의 통지는 `Once`와 같은 규칙으로 거른다. 물리 body는 끝난 뒤 한 번 옮긴다.
-- `NetStep` 안에서는 RPC를 부를 수 없다. 개발 빌드에서 오류로 알리고 버린다.
+- **통지.** 놓기와 재실행 동안 필드의 통지를 막고, 끝난 뒤 처음과 값이 다른 필드만 한 번 알린다(`NetApplyKind::Reconcile`).
+- **overlap과 hit.** 놓기부터 재실행의 끝까지 World의 이동이 hit과 overlap을 알리지 않게 한다(`MovementEventHold`, [PhysicsModule 11.3.9절](../PhysicsModule/11-CharacterMovementHooks.ko.md)). 물리 body는 첫 실행처럼 바로 움직인다. 미루면 함께 예측하는 둘이 서로의 옛 자리에 부딪쳐 서버와 다른 결과가 나온다. 모두 돈 뒤 쥐기를 그치고, 필드를 통지하고, 옮긴 것의 overlap을 마지막 자리에서 한 번 견주어 처음과 달라진 것만 알린다. 그사이의 hit과 지나치기만 한 overlap은 알리지 않는다. 첫 실행에서 이미 알린 것을 되풀이하는 것이기 때문이다. 보정으로 새로 생긴 hit의 통지도 함께 없어진다. 결과는 서버가 정하고, 효과가 필요하면 `NetStep` 안에서 `Once`로 낸다. 물리 볼륨도 끝에 한 번 고른다. 재실행이 물의 경계를 넘으면 그사이의 스텝은 앞의 볼륨으로 돈다. 캐릭터 이동(NW12)이 볼륨을 상태로 갖게 할 때 정한다.
+- 조종하는 클라이언트의 `NetStep` 안에서는 RPC를 부를 수 없다. 재실행마다 다시 나간다. 로그로 알리고 버린다(`net.rpc.dropped_calls.in_net_step`). 재실행이 되풀이하는 `RestoreState`와 `CaptureState`도 같다. 스텝이 루트를 옮겨 불린 overlap과 hit의 hook도 스텝 안이다. 같은 hook이 서버에서도 돌므로 거기서 처리한다. 입력에 싣거나 스텝 밖에서 부르거나 `Once`와 `Defer`에 맡긴다. 맡긴 함수에서는 첫 실행이든 재실행 뒤든 나간다. 서버의 `NetStep`은 한 번만 돌므로 부를 수 있다.
 - 다른 점이 나면 보정 기록에 남긴다(9.26절).
 - 놓기와 재실행에서는 게임 코드가 돈다. 그 안에서 접속이 끝나면 남은 재실행을 하지 않고 받아 둔 값을 객체에 놓는다. 그 뒤로는 예측하지 않는다.
 
 **`Once(key)`.** key는 `(종류 32 bit, 값 64 bit)`다. 한 tick 안에서 같은 key는 하나로 친다.
 
-- 첫 실행에서는 참이고 기록한다. 서버와 단독 실행에서는 늘 첫 실행이다.
-- 재실행은 옛 key를 **앞뒤 1 tick 안**에서 가장 오래된 것부터 짝짓는다. 짝이 있으면 거짓이다. 사건이 한 tick 밀렸다고 소리를 끊고 다시 내지 않는다.
-- 짝이 없으면 참이다. 부르는 쪽은 그 자리에서 소리를 내지 않고 `context.Defer(함수)`에 맡긴다. 첫 실행에서는 바로, 재실행에서는 모두 끝난 뒤에 돈다. Sparks 14.6절의 규칙과 같다.
-- 짝을 찾지 못한 옛 key는 `OnPredictionCancelled`로 알린다. S+1의 것은 빼고 확인된 것으로 친다. 서버에서 한 tick 먼저 일어나 이미 권한 상태에 들어 있을 수 있다.
+- 첫 실행에서는 그 tick의 첫 번째만 참이고 기록한다. 서버와 단독 실행에서는 늘 첫 실행이다.
+- 기록은 `NetStepSubsystem`이 갖는다(`NetEventLedger`). tick마다 (객체, key)의 목록이고 128칸이다. 객체마다 따로 친다. 메모리가 모자라 적지 못하면 참이다. 소리가 두 번 나는 것이 나지 않는 것보다 낫다.
+- 재실행을 시작하면 S 이후의 기록을 **옛 것**으로 표시한다. 재실행 tick T의 `Once`는 차례로 본다.
+  1. T에 새로 적은 것이 있으면 거짓이다.
+  2. T−1, T, T+1의 옛 것 가운데 가장 오래된 것과 짝짓는다. 단 T가 S+1이면 S의 것보다 T의 것을 먼저 본다. S의 것은 이미 확인된 것이라 T에 제 짝이 따로 있을 수 있다. 짝이 있으면 그 옛 것을 T로 옮겨 적고 거짓이다. 사건이 한 tick 밀렸다고 소리를 끊고 다시 내지 않는다.
+  3. 없으면 적고 참이다.
+- 모두 돈 뒤 남은 옛 것의 처리:
+
+  | 옛 것의 tick | 처리 |
+  | --- | --- |
+  | S, S+1 | 확인된 것으로 친다. 서버에서 한 tick 먼저 일어나 이미 권한 상태에 들어 있을 수 있다 |
+  | S+2부터 마지막 tick N의 앞까지 | `OnPredictionCancelled`로 알린다 |
+  | N | 다음 첫 실행 N+1의 `Once`가 짝지을 수 있게 남긴다. N+1이 돈 뒤에도 남으면 알린다 |
+
+- 그 tick에 돌지 않은 객체(구성에서 빠졌거나 꺼진 것)의 옛 것은 보통 기록으로 되돌린다. 일어나지 않았다는 근거가 없다.
+- 다시 돌리지 않고 놓기만 한 때(`net.predict.snaps`)와 접속이 도중에 끝난 때에는 취소를 알리지 않는다. 다시 돌려 보지 않았으므로 일어났는지 모른다. 그사이 새로 적은 것은 알리지 않았으므로 지운다. 맡은 쪽(`SetDriver`)이 바뀌면 tick의 뜻이 달라지므로 기록을 모두 비운다.
+- 취소를 알릴 때 객체가 꺼져 있으면 알리지 않고 지운다. 꺼진 객체는 자기 효과를 스스로 거둔다.
+- **알 수 없는 것.** 재실행은 S+1부터다. S와 그 앞에서 어긋난 일은 기록만으로 가릴 수 없다. 둘이 있다. 서버가 거절한 발사처럼 **예측이 틀린 바로 그 일**은 그 tick의 상태가 어긋나 S가 되므로 취소로 오지 않는다. 취소로 오는 것은 앞선 어긋남의 여파로 사라진 일이다. S와 그 앞에서 **서버에서만 난 일**도 `Once`에 나오지 않는다. 둘 다 상태에 흔적이 있으므로 필드의 `OnReplicated`에서 `NetApplyKind::Reconcile`일 때 앞뒤 값의 차이로 안다. 헤더에도 적는다.
+- **`Defer(함수)`.** 짝이 없어 참이어도 부르는 쪽은 그 자리에서 소리를 내지 않고 `Defer`에 맡긴다. 재실행의 도중에는 객체가 지난 자리에 있다. 첫 실행에서는 바로 돌고, 재실행에서는 필드의 통지, 취소의 통지, 맡긴 함수의 차례로 돈다. 그사이 객체가 없어졌거나 꺼졌으면 돌지 않는다. 담을 메모리가 모자라면 그 자리에서 돈다. Sparks 14.6절의 규칙과 같다.
+
+  ```cpp
+  if (jumped && context.Once({JumpEvent, 0})) {
+      context.Defer([this]() noexcept { PlayJumpSound(); });
+  }
+  ```
 - 두 쪽의 상태가 같은데 효과만 다른 것은 찾지 못한다. 효과는 `Predicted` 상태와 입력에서만 나와야 한다.
 
 ## 9.24 화면 표현
@@ -279,7 +304,8 @@ NW11에는 아직 예측하는 캐릭터가 없다(NW12). 시험용 `NetSteppabl
 | 시계 | 지연 0·50·150 ms, 흔들림, 손실, 지연이 갑자기 늘거나 줄 때 정한 시간 안에 목표에 닿고 흔들리지 않음. 시계가 200 ppm 다름. 서버가 밀리거나 tick을 버림. 300 ms 멈췄다 몰려옴. 100 ms 걸린 frame 하나와 지연 한 번에는 건너뛰지 않음. 멈춤과 풀림, 시간 배율. tick이 줄지 않음 |
 | 입력 | frame마다 스텝 0·1·3개에서 눌림이 꼭 한 번, 반복에서 눌림이 없음, 늦은 눌림이 딸린 값과 함께 한 번, 겹쳐 온 사본은 아무 일도 없음, 구성이 바뀌는 동안 다른 구성원의 입력이 이어짐, 번호가 한 바퀴 돎, 깨진 frame(퍼징) |
 | 예측 | 손실 0·2·10%에서 입력만으로 움직이면, 입력이 제때 간 tick에는 보정 0. 서버가 밀면 보정 한 번 뒤 같아짐. `complete`가 아닌 상태와 견주지 않음. 구성이 바뀐 뒤 한 번에 회복. 없는 구성원이 있어도 이동이 이어짐. 너무 큰 묶음의 거절. 표의 경우마다 하나 |
-| `Once` | 같은 tick, 1 tick 밀림, 2 tick 밀림, 사라짐, 새로 생김, 같은 key 둘, 서버가 한 tick 먼저, 구성이 바뀐 직후 |
+| `Once` | 같은 tick, 1 tick 밀림, 2 tick 밀림, 사라짐, 새로 생김, 같은 key 둘, 서버가 한 tick 먼저, 구성이 바뀐 직후, 마지막 tick에서 다음 tick으로 밀림, 잇단 두 번의 재실행, 놓기만 함, 도중에 접속이 끝남, 메모리 부족 |
+| 통지 | 재실행 중의 겹침은 마지막에 달라진 것만, hit은 없음, 맡긴 함수는 모두 끝난 뒤, 그사이 없어진 객체, 클라이언트의 `NetStep` 안 RPC는 나가지 않음 |
 | 화면 | 60 Hz tick과 144·30 Hz 화면에서 한 frame의 이동량이 고름, 보정 직후 그린 위치가 그대로, 순간이동, 단독 실행 |
 | 보간 | 서 있다 움직임, 드문 송신, 움직이는 중의 손실, 이어 가다가 표본이 옴, 순간이동, 부모가 바뀜, 한 frame에 온 여러 표본, 역할이 바뀜, 서버가 tick을 버림, 끊겼다 이어진 뒤 지연이 줄어듦 |
 | 단독 실행 | `Predicted` 필드와 그 통지가 갱신됨 |

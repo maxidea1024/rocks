@@ -412,6 +412,9 @@ public:
                                                      const NetValueContext& context,
                                                      bool isFirst) const noexcept;
 
+    // Array<uint8> 필드의 내용이다. 다른 필드면 거짓이다. bytes는 state를 바꿀 때까지 유효하다.
+    bool FindBytes(usize field, Span<const uint8> state, Span<const uint8>& bytes) const noexcept;
+
     // 두 상태에서 이 필드가 같은지다.
     ROCKS_NETREPLICATION_API bool IsSame(usize field, Span<const uint8> left,
                                          Span<const uint8> right) const noexcept;

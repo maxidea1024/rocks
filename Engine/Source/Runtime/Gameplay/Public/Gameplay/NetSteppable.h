@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Hash/TypeHash.h>
+#include <Gameplay/NetEventLedger.h>
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
 #include <Platform/Fatal.h>
@@ -72,6 +73,9 @@ struct NetStepContext {
     uint64 randomSeed = 0;
     TypeId inputType{};
     const void* input = nullptr;
+    // 도는 객체와 그 World의 기록이다. 손으로 만든 문맥이면 null이고, Once는 늘 참이다.
+    ObjectHandle object{};
+    NetEventLedger* events = nullptr;
 
     bool Has(NetStepFlags flag) const noexcept {
         return HasFlag(flags, flag);
@@ -91,6 +95,43 @@ struct NetStepContext {
     // 스텝에서 여럿이 필요하면 salt를 달리한다.
     uint64 Random(uint32 salt) const noexcept {
         return HashCombine(HashCombine(randomSeed, tick), salt);
+    }
+
+    // 소리나 효과처럼 한 번만 낼 일이면 참이다. 예측을 다시 돌 때 이미 낸 것이면 거짓이고, 한 tick
+    // 밀려 다시 나온 것도 같은 일로 본다. 한 스텝에서 같은 key는 첫 번째만 참이다. 참이라고 그
+    // 자리에서 내지 말고 Defer에 맡긴다.
+    //
+    // 다시 도는 것은 받은 상태의 다음 tick부터다. 그 상태보다 앞에서 서버에서만 난 일은 여기에
+    // 나오지 않는다. 그런 일은 필드의 OnReplicated에서 값의 차이로 안다.
+    //
+    // 사용 예:
+    //   if (jumped && context.Once({JumpEvent})) {
+    //       context.Defer([this]() noexcept { PlayJumpSound(); });
+    //   }
+    bool Once(NetEventKey key) const noexcept {
+        return events == nullptr || events->Once(object, tick, key);
+    }
+
+    // 바로 function을 부른다. 예측을 다시 도는 중이면 모두 돌아 객체가 지금의 자리에 온 뒤에
+    // 부르고, 그사이 객체가 없어졌거나 꺼졌거나 접속이 끝났으면 부르지 않는다. 클라이언트도 이
+    // 안에서는 RPC를 부를 수 있다. Once와 함께 쓰지 않으면 다시 돌 때마다 나간다. 담는 것은
+    // DelegateInlineBytes까지다.
+    template <typename F>
+    void Defer(F&& function) const noexcept {
+        if (events == nullptr) {
+            function();
+            return;
+        }
+
+        if (!events->IsRepairing()) {
+            events->Tell(function);
+            return;
+        }
+
+        auto later = Delegate<void()>::CreateLambda(Forward<F>(function));
+        if (!events->TryDefer(object, later)) {
+            events->Tell([&later]() noexcept { later.Execute(); });
+        }
     }
 };
 
@@ -151,6 +192,26 @@ public:
     //   void CaptureState() noexcept override { height = body_.Height(); }
     //   void RestoreState() noexcept override { body_.SetHeight(height); }
     virtual void RestoreState() noexcept {
+    }
+
+    // Once가 참이었던 일이 예측을 바로잡고 보니 일어나지 않았다. 이미 낸 소리나 효과를 거둔다.
+    // 모두 다시 돈 뒤에 불린다. 꺼진 객체에는 알리지 않는다.
+    //
+    // 다시 돌아 본 tick의 것만 안다. 서버가 거절해 바로 그 tick의 상태가 어긋난 일(쏘았다고 본
+    // 발사)은 이미 확인된 tick이라 불리지 않는다. 그런 일은 필드의 OnReplicated에서
+    // NetApplyKind::Reconcile일 때 값의 차이로 거둔다.
+    virtual void OnPredictionCancelled(NetEventKey key) noexcept {
+        static_cast<void>(key);
+    }
+
+    // Predicted Array<uint8> 필드의 예측이 서버의 것과 byte로 다를 때 묻는다. 참이면 같다고 보고
+    // 바로잡지 않는다. 자기 형식으로 담은 실수의 오차를 봐줄 때 쓴다. field는 그 필드의 이름이다.
+    virtual bool IsSameState(StringView field, Span<const uint8> ours,
+                             Span<const uint8> theirs) const noexcept {
+        static_cast<void>(field);
+        static_cast<void>(ours);
+        static_cast<void>(theirs);
+        return false;
     }
 
 protected:

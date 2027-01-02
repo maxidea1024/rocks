@@ -91,8 +91,13 @@ public:
     }
 
     // null이면 단독 실행이다. driver는 이 World보다 오래 살거나 먼저 뗀다.
+    // 바꾸면 tick의 뜻이 달라지므로 Once의 기록을 비운다.
     void SetDriver(NetStepDriver* driver) noexcept {
-        driver_ = driver;
+        if (driver_ != driver) {
+            driver_ = driver;
+            events_.Clear();
+            lastTick_ = 0;
+        }
     }
 
     // --- driver가 RunStep 안에서 부르는 것 ---
@@ -115,9 +120,24 @@ public:
     // 다음 Step이 이 스텝에 이미 돈 객체도 다시 돌게 한다. 다시 돌릴 tick마다 부른다. 등록한
     // 객체는 모두 돌 수 있다.
     void BeginRerun() noexcept;
+    // tick의 받은 상태를 놓고 그 뒤를 다시 돌기 시작한다. 이때부터 EndRepair까지 Once는 전에 난
+    // 일을 가려내고 Defer는 미룬다.
+    void BeginRepair(uint64 tick) noexcept;
+    // 마지막 스텝까지 다시 돌았다. 일어나지 않은 일을 알리고 미룬 함수를 돌린다. 게임 코드가
+    // 돈다. hasRerun이 거짓이면(놓기만 했거나 도중에 그만두었다) 둘 다 하지 않는다.
+    void EndRepair(bool hasRerun) noexcept;
     // 등록하지 않았거나 꺼졌으면 거짓이다.
     bool Capture(ObjectHandle object) noexcept;
     bool Restore(ObjectHandle object) noexcept;
+    // NetSteppable::IsSameState다. 등록하지 않았거나 꺼졌으면 거짓이다.
+    bool IsSameState(ObjectHandle object, StringView field, Span<const uint8> ours,
+                     Span<const uint8> theirs) noexcept;
+
+    // 객체의 NetStep이나 다시 놓는 RestoreState, 그 뒤의 CaptureState가 도는 중이다. 예측을 다시 돌
+    // 때마다 되풀이되는 코드다. NetStepContext::Defer에 맡긴 것은 들지 않는다.
+    bool IsStepping() const noexcept {
+        return stepping_ != 0 && !events_.IsTelling();
+    }
 
 private:
     using Visitor = void (*)(NetSteppable& steppable, void* user) noexcept;
@@ -160,6 +180,8 @@ private:
     // 이 스텝에 아직 돌지 않았고, 이 스텝이 시작하기 앞에 등록했다.
     bool IsDue(const Entry& entry) const noexcept;
     bool RunEntry(uint32 at, const NetStepContext& context) noexcept;
+    // beforeTick 앞에서 일어나지 않은 것으로 밝혀진 일을 객체에 알린다.
+    void TellCancelled(uint64 beforeTick) noexcept;
     // 풀렸거나 객체가 사라진 것을 뺀다. 스텝의 처음에만 부르므로 도는 동안 자리가 바뀌지 않는다.
     void Prune() noexcept;
 
@@ -172,6 +194,9 @@ private:
     // 이 스텝이 시작할 때의 nextOrder_다. 여기부터는 다음 스텝의 것이다.
     uint64 firstLateOrder_ = 0;
     uint64 serial_ = 0;
+    NetEventLedger events_;
+    uint64 lastTick_ = 0; // 마지막으로 처음 돈(FirstRun) tick이다
+    uint32 stepping_ = 0;
     bool hasRemoved_ = false;
 };
 

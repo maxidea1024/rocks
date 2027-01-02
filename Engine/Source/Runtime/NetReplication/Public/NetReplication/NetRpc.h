@@ -36,6 +36,7 @@ enum class NetRpcDrop : uint8 {
     WithObject,        // 보내기 전에 객체가 없어졌다
     ObjectTooLarge,    // 객체가 너무 커서 그 연결에 보내지 못하고 있다
     WorldEnded,
+    InNetStep, // 클라이언트가 NetStep 안에서 불렀다. 예측을 다시 돌 때마다 나가게 된다
 };
 
 // 통계 이름의 마지막 마디다("not_owner"). None이면 "none"이다.

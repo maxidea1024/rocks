@@ -2,6 +2,7 @@
 
 #include "NetWorldReceiver.h"
 
+#include <Gameplay/NetStepSubsystem.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetRpcStats.h>
 #include <NetSession/NetSessionClient.h>
@@ -104,7 +105,10 @@ RpcRoute NetClientCalls::Route(ObjectHandle object, uint32 rpc) noexcept {
     }
 
     const bool forOwner = function != nullptr && function->net->target == RpcTarget::OwnerClient;
-    const NetRpcDrop drop = forOwner ? CheckLocal(object) : rpcs_.Check(object, rpc);
+    const auto* steps = world_.GetSubsystem<NetStepSubsystem>();
+    const NetRpcDrop drop = steps != nullptr && steps->IsStepping() ? NetRpcDrop::InNetStep
+                            : forOwner                              ? CheckLocal(object)
+                                                                    : rpcs_.Check(object, rpc);
     if (drop != NetRpcDrop::None) {
         Drop(object, rpc, {.drop = drop});
         return RpcRoute::Dropped;
