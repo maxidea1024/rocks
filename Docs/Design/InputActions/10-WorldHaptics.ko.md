@@ -123,8 +123,8 @@ UE는 모양 감쇠 하나(`FBaseAttenuationSettings`)를 소리와 진동이 �
 ### 10.7 편집기
 
 - 아이콘: `editor_sprites::HapticComponent`. 그림은 SVG 원본에서 만든다. `autoActivate`에 따라 `AudioComponent`와 같은 규칙으로 색을 나눈다(UE는 그림이 둘이다).
-- 고르면 감쇠의 안쪽과 바깥을 선으로 그린다. 소리와 같은 색과 모양이다. 그리는 코드(`AppendAttenuationArea`)를 World로 옮겨 함께 쓴다. World가 Audio를 보지 않도록 World에는 자기 모양 열거형과 크기만 있는 값 struct를 두고, EngineAudio와 Gameplay가 저마다 채운다. 편집 World에서도 감쇠 에셋은 읽는다.
-- 에셋 만들기 메뉴에 `HapticAttenuation`(표시 이름 "Haptic Attenuation")을 더한다. 창은 공용 에셋 창이다.
+- 고르면 감쇠의 안쪽과 바깥을 선으로 그린다. 소리와 같은 색과 모양이다. 그리는 코드는 World의 `AppendEditorFalloffArea`(`World/Editor/EditorFalloffArea.h`)이고 함께 쓴다. World가 Audio를 보지 않도록 World에는 자기 모양 열거형과 크기만 있는 값 struct(`EditorFalloffArea`)를 두고, EngineAudio와 Gameplay가 저마다 채운다. 편집 World에서도 감쇠 에셋은 읽고, 읽으면 뷰포트를 다시 그리게 한다. 재생할 수 없는 값(음수 거리 등)에는 선이 없다.
+- 에셋 만들기 메뉴에 `HapticAttenuation`(표시 이름 "Haptic Attenuation")을 더한다. Input 아래 Haptics 묶음에 있고, 창은 공용 에셋 창이다.
 
 ### 10.8 단계
 

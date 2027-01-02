@@ -2,6 +2,7 @@
 
 #include <Attenuation/ShapeAttenuationSettings.h>
 #include <Base/Compiler.h>
+#include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -10,6 +11,7 @@
 #include <InputActions/Haptics/HapticEffect.h>
 #include <InputActions/Haptics/HapticEffectAsset.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/Event.h>
 #include <Object/SoftObjectRef.h>
 #include <World/SceneComponent.h>
@@ -113,6 +115,14 @@ public:
     // 진동에도 바로 쓴다. 오류: ValidateShapeAttenuation이 거부하는 값은 InvalidArgument, 할당
     // 실패(모두 그대로).
     Result<void> AdjustAttenuation(const ShapeAttenuationSettings& settings) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 에디터 뷰포트의 표시다(Docs/Design/InputActions 10.7절). 자동으로 재생하지 않는 진동의
+    // 아이콘은 회색이다. 고르면 감쇠 모양을 그린다. 감쇠가 없거나 에셋을 다 읽기 전에는 없다.
+    AssetId EditorSprite() const noexcept override;
+    Color EditorSpriteTint() const noexcept override;
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
+#endif
 
     // 에셋 로드를 기다리는 중이다.
     bool IsAssetLoadPending() const noexcept;

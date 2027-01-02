@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Attenuation/ShapeAttenuation.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -12,6 +13,7 @@
 #include <InputActions/Haptics/HapticAttenuation.generated.h>
 #include <InputActions/Haptics/HapticEffectAsset.generated.h>
 #include <InputActions/InputAssetAccess.h>
+#include <World/Primitives/RenderVisualizerScene.h>
 #include <World/World.h>
 
 // 월드의 진동 컴포넌트의 에셋이다(Docs/Design/InputActions 10.3절). 같은 에셋을 쓰는 컴포넌트는
@@ -370,6 +372,12 @@ void HapticComponent::OnAttenuationReady(const ComponentAssetReady& ready) noexc
                                                 : SharedPtr<const ShapeAttenuationSettings>{});
             }
         });
+#if ROCKS_WITH_EDITOR_DATA
+    // 선택 선이 달라졌다. Realtime을 끈 viewport도 다시 그리게 한다.
+    if (RenderVisualizerScene* scene = ready.world->GetRenderVisualizerScene()) {
+        scene->NotifyVisualizersChanged();
+    }
+#endif
 }
 
 void HapticComponent::PlayAfterLoad() noexcept {
