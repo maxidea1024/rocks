@@ -154,6 +154,8 @@ struct SessionScene {
         request.overrides.disableDenoise = true;
         request.overrides.cpuMemoryBudgetMiB = SessionMemoryMiB;
         request.threads = SessionThreads;
+        // CPU가 모자라 worker가 느린 것은 실패가 아니다.
+        request.stallLimitMilliseconds = 0;
         return request;
     }
 

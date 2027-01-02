@@ -61,7 +61,22 @@ bool NetPacketWriter::EndFrame() noexcept {
     frameBytes_[static_cast<usize>(openKind_)] += static_cast<uint32>(bytes);
     eliciting_ = eliciting_ || IsAckEliciting(openKind_);
     openKind_ = NetFrameKind::Padding;
+    closedFrame_ = frameStart_.bitPosition / NetBitsPerByte;
     return true;
+}
+
+void NetPacketWriter::AddNote(Span<const uint8> first, Span<const uint8> second,
+                              Span<const uint8> third) noexcept {
+    ROCKS_ASSERT(openKind_ == NetFrameKind::Padding && frameCount_ != 0);
+    if (notes_ != nullptr) {
+        notes_->Add(closedFrame_, first, second, third);
+    }
+}
+
+void NetPacketWriter::CutNotes() noexcept {
+    if (notes_ != nullptr) {
+        notes_->Cut();
+    }
 }
 
 void NetPacketWriter::CancelFrame() noexcept {

@@ -203,7 +203,9 @@ TEST(FoliageTools_StreamingCellsCarryOneFoliageCellEach) {
     REQUIRE(cooked != nullptr && cooked->componentData.IsEmpty() &&
             cooked->streamingCells.Size() == 2);
     bool hasCell[2] = {};
-    for (const StreamingCellRecord& cell : cooked->streamingCells) {
+    for (usize index = 0; index < cooked->streamingCells.Size(); ++index) {
+        StreamingCellRecord cell(scene.env.allocator);
+        REQUIRE(ReadStreamingCell(cooked->streamingCells, index, cell));
         REQUIRE(cell.spatial && cell.actorCount == 1 && cell.componentData.Size() == 1);
         CHECK(cell.hierarchyLevel == 0 && cell.y == PlantedCell.y);
         CHECK(cell.x == PlantedCell.x || cell.x == NextCell.x);

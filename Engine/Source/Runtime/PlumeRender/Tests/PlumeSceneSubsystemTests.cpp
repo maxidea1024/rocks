@@ -1,7 +1,12 @@
 #include "PlumeSceneRig.h"
 
+#include "../Private/PlumeRegistryAssetLookup.h"
+
+#include <AssetRuntime/AssetManager.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/Shapes.h>
+#include <Plume/PlumeMeshRenderInfo.h>
+#include <Plume/PlumeMeshRenderInfoLookup.h>
 #include <TestSupport/Test.h>
 
 // Plume 장면 표현 시험이다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절·
@@ -330,6 +335,32 @@ TEST(PlumeRender_SceneEffectTicked) {
     CHECK(rig.plumeScene->FindEffect(other)->seenTickSerial == otherSeen);
     rig.plumeScene->OnEffectTicked(ObjectHandle{});
     CHECK(rig.plumeScene->EffectCount() == 2);
+}
+
+// 기본 에셋 찾기: 에셋 매니저가 없는 World(장면 rig — ComponentAssetLoader 없음)에서는 모든 객체가
+// null id이고 메시 lease는 빈 lease로 성공한다(렌더 캐시가 에셋 id로 스스로 요청 — 10.21.5절).
+TEST(PlumeRender_RegistryAssetLookupWithoutManager) {
+    PlumeSceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle component = rig.Spawn();
+    REQUIRE(!component.IsNull());
+    PlumeRegistryAssetLookup lookup(*rig.world);
+    CHECK(lookup.MeshAsset(component).IsNull());
+    CHECK(lookup.MeshAsset(ObjectHandle{}).IsNull());
+    CHECK(lookup.MaterialAsset(component).IsNull());
+    CHECK(lookup.TextureAsset(component).IsNull());
+    auto lease = lookup.AcquireMeshLease(AssetId{Guid{0x504c4d4553480000ull, 1}});
+    REQUIRE(lease);
+    CHECK(!lease.Value().IsValid());
+    // 메시 정보 찾기도 매니저가 없으면 모든 메시가 NotFound다.
+    PlumeMeshRenderInfo info(TestAllocator());
+    info.lodCount = 3;
+    auto found = lookup.MeshInfo().Find(component, info);
+    REQUIRE(found);
+    CHECK(found.Value() == PlumeMeshRenderInfoStatus::NotFound);
+    CHECK(info.lodCount == 0);
+    CHECK(!lookup.MeshInfo().IsLiveMesh(component));
+    CHECK(!lookup.MeshInfo().IsMaterial(component));
 }
 
 } // namespace plume_scene_subsystem_tests_file

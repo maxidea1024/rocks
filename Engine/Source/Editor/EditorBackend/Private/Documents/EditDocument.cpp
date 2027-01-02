@@ -164,6 +164,12 @@ void EditDocument::NotifyVisibilityChanged() noexcept {
     Publish([this](DocumentListener& listener) noexcept { listener.OnVisibilityChanged(*this); });
 }
 
+void EditDocument::NotifyEditRefused(CommandIssue issue) noexcept {
+    Publish([this, issue](DocumentListener& listener) noexcept {
+        listener.OnEditRefused(*this, issue);
+    });
+}
+
 void EditDocument::NotifyCurrentFolderChanged() noexcept {
     Publish(
         [this](DocumentListener& listener) noexcept { listener.OnCurrentFolderChanged(*this); });

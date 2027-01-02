@@ -130,6 +130,17 @@
 //                                  변수 terrain.debug_view_mode의 보기 모드로 창을 열어 둔다.
 //                                  사용자가 주지 않았으면 --set=render.screen_percentage=100을
 //                                  넣는다(픽셀의 색을 계산과 견준다).
+//                                  --showcase plume-sprites는 Plume 스프라이트 장면이다(Docs/
+//                                  Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md 10.20.3절
+//                                  — 받는 인자는 terrain-holes와 같다). --save-level이 시스템
+//                                  패키지 넷을 레벨보다 먼저 저장하고, 실행은 저장된 패키지를
+//                                  읽는다(없으면 종료 1). 실행은 --fixed-frame-delta가 있어야 하고,
+//                                  쿠킹 Sandbox --level-check=plume-sprites와 같은 레벨 검사를
+//                                  돌려 판정한 뒤 스스로 끝낸다.
+//                                  --showcase plume-fire는 Plume 모닥불 장면이다(Docs/Design/
+//                                  Plume/10-Renderers/10.22-FireShowcase.ko.md — 받는 인자는
+//                                  plume-sprites와 같고 판정은 없다). --capture가 있으면 불이
+//                                  준비된 뒤 화면 셋(경로, 경로-1.png, 경로-2.png)을 남기고 끝낸다.
 //                                  --window-size <W>x<H>는 창의 client 영역 크기(픽셀)다(기본
 //                                  1280x720, 변마다 16–16384, --window가 있어야 한다)
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
@@ -206,6 +217,12 @@
 //                                  없으면 TestContent 쿠킹이다.
 //                                  --view-tag=<태그>는 그 레벨에서 태그를 가진 Actor를 시점으로
 //                                  삼는다
+//                                  --level-check=plume-sprites는 그 레벨(/Game/Maps/PlumeSprites)
+//                                  을 단계로 구동해 화면 다섯 장을 남기고 판정한다(Docs/Design/
+//                                  Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md 10.20.4절 —
+//                                  --level·--window·--capture·--frames·--fixed-frame-delta가
+//                                  있어야 하고 다른 캡처 프레임 인자·--view-tag와 같이 줄 수 없다.
+//                                  --frames는 상한이고 그 전에 단계를 다 돌지 못하면 종료 1)
 //                                  --capture-after-terrain-ready K는 그 레벨의 지형이 다 그려진
 //                                  프레임 R의 K 프레임 뒤(R + K)에 찍고 R + K + 1에서 끝낸다
 //                                  (Docs/Design/Terrain 9.7.7절 — --level·--window·--capture·
@@ -292,10 +309,11 @@ int Usage() noexcept {
             "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
             "[--graphics-menu <1-10>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
-            "--showcase terrain-mountain | --showcase terrain-display | "
+            "--showcase terrain-mountain | --showcase terrain-display | --showcase plume-sprites | "
+            "--showcase plume-fire | "
             "--showcase texture-streaming|texture-streaming-whole] [--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
-            "[--level=<path>[?<options>]] [--view-tag=<tag>] "
+            "[--level=<path>[?<options>]] [--view-tag=<tag>] [--level-check=plume-sprites] "
             "[--config <file>] [--culture=<tag>] "
             "[--format-culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>] | "
@@ -346,6 +364,7 @@ constexpr StringView EditorSourcePrefix = "--editor-source=";
 // 레벨 열기, 시점 태그, 레벨 저장 인자의 앞부분이다.
 constexpr StringView LevelPrefix = "--level=";
 constexpr StringView ViewTagPrefix = "--view-tag=";
+constexpr StringView LevelCheckPrefix = "--level-check=";
 constexpr StringView SaveLevelPrefix = "--save-level=";
 constexpr const char* SaveLevelPolyte = "--save-level-polyte";
 constexpr StringView SaveLevelTerrainMaterialPrefix = "--save-level-terrain-material=";
@@ -738,6 +757,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
         } else if (ParsePrefixed(argument, ViewTagPrefix, options.viewTag)) {
             continue;
+        } else if (StringView levelCheck; ParsePrefixed(argument, LevelCheckPrefix, levelCheck)) {
+            if (!Is(levelCheck, "plume-sprites")) {
+                return Usage();
+            }
+
+            options.levelCheck = sandbox::SandboxLevelCheck::PlumeSprites;
         } else if (Is(argument, SaveLevelPolyte)) {
             saveLevel.usesPolyte = true;
         } else if (ParsePrefixed(argument, SaveLevelTerrainMaterialPrefix,
@@ -800,12 +825,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             } else if (Is(showcase, "texture-streaming-whole")) {
                 options.showcase = sandbox::SandboxShowcase::TextureStreamingWhole;
             } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
-                       Is(showcase, "terrain-display")) {
+                       Is(showcase, "terrain-display") || Is(showcase, "plume-sprites") ||
+                       Is(showcase, "plume-fire")) {
 #if SANDBOX_EDITOR_SOURCE
                 options.showcase =
                     Is(showcase, "terrain-holes")      ? sandbox::SandboxShowcase::TerrainHoles
                     : Is(showcase, "terrain-mountain") ? sandbox::SandboxShowcase::TerrainMountain
-                                                       : sandbox::SandboxShowcase::TerrainDisplay;
+                    : Is(showcase, "terrain-display")  ? sandbox::SandboxShowcase::TerrainDisplay
+                    : Is(showcase, "plume-sprites")    ? sandbox::SandboxShowcase::PlumeSprites
+                                                       : sandbox::SandboxShowcase::PlumeFire;
 #else
                 fprintf(stderr,
                         "error: --showcase %.*s needs the SandboxSource target outside Release "
@@ -998,6 +1026,23 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
+    // 레벨 검사는 레벨의 창 캡처에서만 쓰고, 프레임 상한과 초당 60 고정 프레임 간격이 있어야
+    // 하며(단계 프레임 수가 1/60초 기준), 다른 캡처 프레임 인자·생성 캡처·시점 태그·카메라 경로·
+    // HUD·쇼케이스와 같이 줄 수 없다(검사가 카메라와 캡처를 스스로 정하고 화면을 덮는 것이 없어야
+    // 한다 — Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md 10.20.4절).
+    if (options.levelCheck != sandbox::SandboxLevelCheck::None &&
+        (options.levelPath.IsEmpty() || options.capturePath == nullptr || !options.window ||
+         !options.render || !framesGiven || !options.fixedFrameDelta ||
+         options.fixedFrameRate != 60 || options.captureFrame != 0 ||
+         options.captureAfterSupply != 0 || options.captureAfterHudReady != 0 ||
+         options.captureAfterSceneReady != 0 || options.captureAfterTerrainReady != 0 ||
+         options.captureVideoPath != nullptr || options.captureGeneratedPath != nullptr ||
+         !options.viewTag.IsEmpty() ||
+         options.cameraPath != sandbox::screen::ScreenCameraPath::None || options.hud ||
+         options.showcase != sandbox::SandboxShowcase::None)) {
+        return Usage();
+    }
+
     // 소스 모드는 첫 프레임을 돌리는 엔진 실행에서만 쓴다(39.3절 3).
     if (options.editorSourceProject != nullptr && !engineRun) {
         return Usage();
@@ -1051,6 +1096,14 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         (options.editorSourceProject == nullptr || !options.window || !options.render ||
          options.captureFrame != 0 || options.captureAfterHudReady != 0 || options.hud ||
          skyGiven || previewGiven || (options.capturePath != nullptr && !framesGiven))) {
+        return Usage();
+    }
+
+    // Plume 스프라이트 장면은 레벨 검사를 돌린다. 프레임을 초당 60 고정 간격으로 세고 카메라
+    // 경로를 쓰지 않는다(10.20.4절 PUD456 — 쿠킹 Sandbox `--level-check`와 같은 진행).
+    if (options.showcase == sandbox::SandboxShowcase::PlumeSprites &&
+        (!options.fixedFrameDelta || options.fixedFrameRate != 60 ||
+         options.cameraPath != sandbox::screen::ScreenCameraPath::None)) {
         return Usage();
     }
 

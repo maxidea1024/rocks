@@ -125,6 +125,33 @@ TEST(NetLoad_MixedMovesPartsAndRiders) {
     CHECK(mixed.fieldsShared == mixed.fieldsQuantized);
 }
 
+// 접속자마다 서버를 초당 스무 번 부르고, 서버는 그것을 모두 돌린다. tick이 느려도 그렇다.
+TEST(NetLoad_UpstreamCallsTheServer) {
+    SystemAllocator allocator;
+    NetLoadReport report(allocator);
+    NetLoadDesc desc = SmallLoad(NetLoadScene::Upstream);
+    for (const uint32 rate : {60U, 10U}) {
+        desc.tickRate = rate;
+        desc.warmTicks = rate * 2;
+        desc.ticks = rate * 4;
+        RunTwice(desc, report);
+        const NetLoadTotals& totals = report.totals;
+        CHECK(totals.rpcsReceived == uint64{desc.connections} * 20 * 4);
+        CHECK(totals.rpcsExecuted == totals.rpcsReceived && totals.rpcsEnqueued == 0);
+        uint64 allocations = 0;
+        for (const NetLoadTick& tick : report.ticks) {
+            allocations += tick.network.allocations;
+        }
+
+        // 받은 것마다 부를 때까지 둘 기록 하나와 그 인자다.
+        CHECK(allocations > 0 && allocations <= totals.rpcsReceived * 2);
+    }
+
+    // 부르지 않는 장면의 서버는 받지 않는다.
+    REQUIRE(Run(SmallLoad(NetLoadScene::Steady), report));
+    CHECK(report.totals.rpcsReceived == 0 && report.totals.rpcsExecuted == 0);
+}
+
 #if ROCKS_WITH_NET_SIMULATION
 // 접속자마다 초당 RPC가 스무 번이고 절반은 신뢰다. tick이 느려도 그렇다.
 TEST(NetLoad_BusyCallsRpcsAndLosesPackets) {
@@ -146,6 +173,38 @@ TEST(NetLoad_BusyCallsRpcsAndLosesPackets) {
               totals.rpcsUnreliableSent <= calls / 2 + late);
         CHECK(totals.droppedDatagrams > 0);
     }
+
+    // 하나라도 정하면 장면의 손실은 쓰지 않는다.
+    desc.roundTripMs = 50;
+    REQUIRE(Run(desc, report));
+    CHECK(report.totals.droppedDatagrams == 0);
+}
+
+// 어느 장면에나 망의 조건을 준다. 늦게 확정될수록 더 바뀐 것을 싣는다.
+TEST(NetLoad_ConditionsApplyToEveryScene) {
+    SystemAllocator allocator;
+    NetLoadReport report(allocator);
+    NetLoadDesc desc = SmallLoad(NetLoadScene::Mixed);
+    RunTwice(desc, report);
+    const NetLoadTotals near = report.totals;
+    CHECK(near.droppedDatagrams == 0 && near.recordsSent > 0);
+    // 배치의 단위는 일곱이다. 걷는 것과 도는 것은 자리와 회전이 함께 바뀌어 다섯만 빠진다.
+    CHECK(near.deltaPartial > 0 && near.deltaUnitsSkipped > near.deltaPartial * 5);
+    CHECK(near.deltaUnitsSkipped < near.deltaPartial * 6);
+    desc.roundTripMs = 200;
+    RunTwice(desc, report);
+    CHECK(report.totals.droppedDatagrams == 0);
+    CHECK(report.totals.plaintextHash != near.plaintextHash);
+    desc.lossPercent = 10;
+    RunTwice(desc, report);
+    CHECK(report.totals.droppedDatagrams > 0);
+
+    // 끄면 모두 통째로 간다.
+    const NetLoadSetting settings[] = {{"net.delta.enabled", "false"}};
+    desc.settings = settings;
+    RunTwice(desc, report);
+    CHECK(report.totals.deltaPartial == 0 && report.totals.deltaUnitsSkipped == 0);
+    CHECK(report.totals.deltaWhole > 0);
 }
 #endif
 
@@ -200,6 +259,12 @@ TEST(NetLoad_RefusesWrongValues) {
     CHECK(isRefused(desc));
     desc = SmallLoad(NetLoadScene::Steady);
     desc.tickRate = 1;
+    CHECK(isRefused(desc));
+    desc = SmallLoad(NetLoadScene::Steady);
+    desc.roundTripMs = 2001;
+    CHECK(isRefused(desc));
+    desc = SmallLoad(NetLoadScene::Steady);
+    desc.lossPercent = 91;
     CHECK(isRefused(desc));
     desc = SmallLoad(NetLoadScene::Crowd);
     desc.crowdMovers = desc.crowdActors + 1;

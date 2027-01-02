@@ -35,6 +35,25 @@ NetBitReader Begin(Span<const uint8> message, NetSessionMessageKind kind) noexce
 
 } // namespace
 
+bool IsNetSecretMessageKind(uint8 kind) noexcept {
+    // default를 두지 않는다. 새 종류를 더하면 여기에 적을 때까지 컴파일되지 않는다.
+    switch (static_cast<NetSessionMessageKind>(kind)) {
+    case NetSessionMessageKind::JoinRequest:  // 접속 토큰, 재개 토큰
+    case NetSessionMessageKind::JoinAccepted: // 재개 토큰
+        return true;
+    case NetSessionMessageKind::JoinRejected:
+    case NetSessionMessageKind::WorldReady:
+    case NetSessionMessageKind::PlayerStart:
+    case NetSessionMessageKind::TravelBegin:
+    case NetSessionMessageKind::TravelReady:
+    case NetSessionMessageKind::SchemaList:
+    case NetSessionMessageKind::SchemaDiff:
+        return false;
+    }
+
+    return false;
+}
+
 const char* NetPlatformName(NetPlatform platform) noexcept {
     static constexpr const char* Names[NetPlatformCount] = {"unknown", "windows", "linux",
                                                             "mac",     "android", "ios"};

@@ -22,4 +22,13 @@ inline constexpr uint32 FunctionVersion = 0;
 inline constexpr uint32 GetMousePositionInputs = 1;
 inline constexpr uint32 GetMousePositionOutputs = 2;
 
+// GPU 서술이다(Docs/Design/Plume/08-Simulation/08.29-Pu9g2InfoPortsGpu.ko.md 8.29.3절). word: 0·1
+// 커서 x·y 픽셀, 2·3 정규화 x·y(모두 float bit — 정규화는 CPU가 계산, PUD490).
+inline constexpr StringView GpuInclude =
+    "/Plugin/PlumeMousePositionSample/Private/PlumeMousePositionPort.rsh";
+inline constexpr StringView GpuGetMousePosition = "PlumeMousePositionPort_GetMousePosition";
+inline constexpr uint16 GpuWords = 4;
+inline constexpr uint32 GpuPixelWord = 0;
+inline constexpr uint32 GpuNormalizedWord = 2;
+
 } // namespace rocks::mouse_position_port

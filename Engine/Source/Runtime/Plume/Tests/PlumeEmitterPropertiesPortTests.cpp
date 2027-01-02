@@ -7,6 +7,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <Plume/EmitterPropertiesPort.generated.h>
 #include <Plume/PlumeBounds.h>
 #include <Plume/PlumeCompiledEmitterData.h>
@@ -22,6 +23,7 @@
 #include <Plume/PlumePortCopy.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortFunctionFlags.h>
+#include <Plume/PlumePortGpuDesc.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRoles.h>
 #include <Plume/PlumePortRuntime.h>
@@ -32,6 +34,7 @@
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeTypeId.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
 #include <PlumeVm/PlumeVmExecution.h>
 #include <PlumeVm/PlumeVmExternal.h>
@@ -41,7 +44,8 @@
 
 // PU8f1 이미터 속성 포트 단위 시험이다(Docs/Design/Plume/09-DataPorts/09.12-Pu8fDataPorts.ko.md
 // 9.12.7절): 결합 거절·같음·복사(Functions), 결합된 SetFixedBounds·GetFixedBounds·GetLocalSpace를
-// 행 여럿 문맥으로 직접 부름(Rows), 결합 풀이 함수(Resolve), 서술(Description).
+// 행 여럿 문맥으로 직접 부름(Rows), 결합 풀이 함수(Resolve), 서술(Description), GPU word와 VM
+// 출력 맞댐(GpuWords — 08.31-Pu9g4EmitterPropertiesGpu.ko.md 8.31.7절).
 namespace plume_emitter_properties_port_tests_file {
 
 using namespace rocks;
@@ -71,6 +75,11 @@ constexpr int32 RowValid[] = {VmTrue, VmTrue, VmTrue};
 constexpr float RowLow[] = {-1.0f, -2.0f, -3.0f};
 constexpr float RowHigh[] = {1.0f, 2.0f, 3.0f};
 constexpr int32 RowCount = 3;
+// GPU word(08.31.2절): 0 IsLocalSpace, 1–7 경계, 8–14 고정 경계.
+constexpr uint32 GpuWords = 15;
+constexpr uint32 GpuBoundsWord = 1;
+constexpr uint32 GpuFixedBoundsWord = 8;
+constexpr uint32 QuietNaNBits = 0x7FC00001u;
 
 Allocator& TestAllocator() noexcept {
     static SystemAllocator allocator;
@@ -211,7 +220,99 @@ bool RunGet(const PlumeVmBoundExternal& bound, StringView function, uint32 outpu
     return ran && ran.Value().outputCount[0] == OneRow;
 }
 
+// state를 결합한 VM 읽기 셋의 출력 bit가 같은 state의 GPU word와 같은가(08.31.2절).
+void CheckGpuWordsMatchVm(const PlumePortRuntime& runtime,
+                          PlumeEmitterPropertiesInstance& state) noexcept {
+    uint32 words[GpuWords] = {};
+    Array<uint32> data(TestAllocator());
+    REQUIRE(runtime.WriteGpuWords(&state, Span<uint32>(words), data).IsOk());
+    CHECK(data.IsEmpty());
+    auto local = runtime.Bind(Info("GetLocalSpace", 0, LocalSpaceOutputs), &state);
+    REQUIRE(local.IsOk());
+    int32 valid = 1;
+    float unused[2 * Axes] = {};
+    REQUIRE(RunGet(local.Value(), "GetLocalSpace", LocalSpaceOutputs, valid, unused));
+    CHECK(static_cast<uint32>(valid) == words[0]);
+    const struct {
+        StringView name;
+        uint32 first;
+    } boxes[] = {{"GetBounds", GpuBoundsWord}, {"GetFixedBounds", GpuFixedBoundsWord}};
+    for (const auto& box : boxes) {
+        auto bound = runtime.Bind(Info(box.name, 0, BoundsOutputs), &state);
+        REQUIRE(bound.IsOk());
+        float values[2 * Axes] = {};
+        valid = 1;
+        REQUIRE(RunGet(bound.Value(), box.name, BoundsOutputs, valid, values));
+        CHECK(static_cast<uint32>(valid) == words[box.first]);
+        for (uint32 component = 0; component < 2 * Axes; ++component) {
+            CHECK(platform::BitCast<uint32>(values[component]) == words[box.first + 1 + component]);
+        }
+    }
+}
+
 } // namespace
+
+TEST(PlumeEmitterPropertiesPort_GpuWords) {
+    // GPU word(08.31.2절)가 같은 인스턴스 데이터를 결합한 VM 읽기 셋 출력 bit와 같다. 유효 경계는
+    // 이미터가 있는 호스트 시험(PlumeEmitterPropertiesPort_HostGpuWords)이 본다.
+    PortScene scene;
+    REQUIRE(scene.ready);
+    ObjectHandle handle;
+    EmitterPropertiesPort* port = scene.New("GpuProperties", handle);
+    REQUIRE(port != nullptr);
+    auto made = port->MakeRuntime(PlumePortRuntimeSource{});
+    REQUIRE(made.IsOk());
+    const PlumePortRuntime& runtime = *made.Value();
+
+    // 못 푼 결합: 로컬 공간 거짓, 두 상자 (거짓, 0, 0).
+    PlumeEmitterPropertiesInstance unresolved{};
+    unresolved.slot = -1;
+    CheckGpuWordsMatchVm(runtime, unresolved);
+    uint32 words[GpuWords] = {};
+    Array<uint32> data(TestAllocator());
+    REQUIRE(runtime.WriteGpuWords(&unresolved, Span<uint32>(words), data).IsOk());
+    for (const uint32 word : words) {
+        CHECK(word == 0u);
+    }
+
+    // 로컬 공간 참, 고정 경계 칸 무효 → 참 −1, 고정 상자 (거짓, 0, 0).
+    PlumeBounds slot;
+    PlumeEmitterPropertiesInstance state{};
+    state.fixedBounds = &slot;
+    state.slot = 0;
+    state.localSpace = true;
+    CheckGpuWordsMatchVm(runtime, state);
+    REQUIRE(runtime.WriteGpuWords(&state, Span<uint32>(words), data).IsOk());
+    CHECK(words[0] == static_cast<uint32>(VmTrue));
+
+    // 유효 고정 경계: −0·비정규 수·NaN 성분도 bit가 같다(double → float 변환이 한곳).
+    constexpr double Denormal = 1.0e-40;
+    slot.valid = true;
+    slot.min = Vec3d(-0.0, -1.25, Denormal);
+    slot.max = Vec3d(static_cast<double>(platform::BitCast<float>(QuietNaNBits)), 3.5, 1.0e30);
+    CheckGpuWordsMatchVm(runtime, state);
+    REQUIRE(runtime.WriteGpuWords(&state, Span<uint32>(words), data).IsOk());
+    CHECK(words[GpuFixedBoundsWord] == static_cast<uint32>(VmTrue));
+    CHECK(words[GpuFixedBoundsWord + 1] == 0x80000000u);
+    CHECK(words[GpuFixedBoundsWord + 5] == platform::BitCast<uint32>(3.5f));
+    // 이미터가 없으면 경계는 무효다(고정 칸과 따로).
+    CHECK(words[GpuBoundsWord] == 0u);
+
+    // null 인스턴스·길이 다름은 InvalidArgument와 Error다. 포트 데이터는 쓰지 않는다.
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    uint32 longer[GpuWords + 1] = {};
+    auto noInstance = runtime.WriteGpuWords(nullptr, Span<uint32>(words), data);
+    CHECK((!noInstance && noInstance.Error() == ErrorCode::InvalidArgument));
+    auto wrongSize = runtime.WriteGpuWords(&state, Span<uint32>(longer), data);
+    CHECK((!wrongSize && wrongSize.Error() == ErrorCode::InvalidArgument));
+    CHECK(data.IsEmpty());
+    CHECK(logs.Count(LogLevel::Error,
+                     "Plume emitter properties port has no instance data for GPU words") == 1);
+    CHECK(logs.CountWith(LogLevel::Error,
+                         "Plume emitter properties port got {Count} GPU words instead of {Words}",
+                         "Count=16;Words=15;") == 1);
+}
 
 TEST(PlumeEmitterPropertiesPort_Functions) {
     PortScene scene;
@@ -374,8 +475,17 @@ TEST(PlumeEmitterPropertiesPort_Description) {
     CHECK(byObject.Value() == type.Value());
     CHECK(desc->memberPinName == "Emitter");
     CHECK(desc->instanceDataSize == sizeof(PlumeEmitterPropertiesInstance));
-    CHECK(desc->targets == PlumePortTargets::Cpu);
+    CHECK(desc->targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
     CHECK(desc->runtime == PlumePortRuntimeFlags::RefreshInPlace); // 9.13.5절
+    // GPU 서술(08.31.1절): include 하나, word 15, 읽기 셋.
+    REQUIRE(desc->gpu != nullptr);
+    CHECK(desc->gpu->include == "/Engine/Private/Plume/Ports/PlumeEmitterPropertiesPort.rsh");
+    CHECK(desc->gpu->words == GpuWords);
+    REQUIRE(desc->gpu->functions.Size() == 3);
+    CHECK(desc->gpu->functions[0].name == "GetLocalSpace");
+    CHECK(desc->gpu->functions[0].hlsl == "PlumeEmitterPropertiesPort_GetLocalSpace");
+    CHECK(desc->gpu->functions[1].hlsl == "PlumeEmitterPropertiesPort_GetBounds");
+    CHECK(desc->gpu->functions[2].hlsl == "PlumeEmitterPropertiesPort_GetFixedBounds");
     REQUIRE(desc->functions.Size() == FunctionCount);
     const PlumePortFunction* set = PlumePortRegistry::FindFunction(type.Value(), "SetFixedBounds");
     REQUIRE(set != nullptr);
@@ -408,7 +518,7 @@ TEST(PlumeEmitterPropertiesPort_Description) {
         const PlumePortFunction* read = PlumePortRegistry::FindFunction(type.Value(), name);
         REQUIRE(read != nullptr);
         CHECK(read->version == 0);
-        CHECK(read->targets == PlumePortTargets::Cpu);
+        CHECK(read->targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
         CHECK(read->flags == PlumePortFunctionFlags::Member);
         CHECK(read->roles == 0);
         CHECK(read->inputs.IsEmpty());

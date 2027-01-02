@@ -38,6 +38,8 @@ struct NetHostShared {
     // 게임이 더한 필터와 우선순위다. World를 넘어 남고, 복제를 열 때마다 넘긴다.
     NetFilterSet filters;
     const NetPrioritizer* prioritizer = nullptr;
+    // 서버의 소켓이 죽은 오류다. 그러면 서버는 다시 듣지 않는다.
+    ErrorCode serverFailure = ErrorCode::None;
     // 서버 키를 받았는지다. 듣기 시작할 때 세션으로 옮기므로 desc에는 남지 않는다.
     bool hasServerKey = false;
 
@@ -48,6 +50,8 @@ struct NetHostShared {
     bool TrustsAnyKey() const noexcept;
     // 설정 문맥이 없으면 거짓이다.
     bool SkipsContentCheck() const noexcept;
+    // 보낸 패킷의 캡처에 쪽지를 붙일지다(net.capture.notes). 설정 문맥이 없으면 거짓이다.
+    bool WritesCaptureNotes() const noexcept;
     // 접속할 때 견주는 콘텐츠 해시다. desc.contentHash가 0이면 쿠킹 manifest의 값이고, 그것도
     // 없으면(에디터 원천, 에셋 Subsystem이 없는 엔진) 0이다. 엔진이 초기화된 뒤 부른다.
     NetSessionHash ContentHash() const noexcept;

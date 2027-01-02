@@ -1,3 +1,4 @@
+#include "../../EditorBackend/Tests/PlacedPrefabTestSupport.h"
 #include "../Private/Outliner/OutlinerActions.h"
 
 #include <Base/Compiler.h>
@@ -331,6 +332,39 @@ TEST(OutlinerActions_AttachChecks) {
     CHECK(refused.status == CommandStatus::Rejected);
     CHECK(refused.issue == CommandIssue::InvalidTarget);
     CHECK(fixture.ParentOf(parent).IsNull());
+}
+
+// 레벨에 놓은 prefab 인스턴스는 붙이지도 떼지도 않는다(Docs/Design/Prefab 16.45.16절). 붙은 보통
+// Actor와 섞어도 전체를 거부한다.
+TEST(OutlinerActions_PlacedPrefabStaysAttached) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle parent = fixture.Spawn("Parent");
+    const ObjectHandle child = fixture.Spawn("Child");
+    const ObjectHandle placed = fixture.Spawn("Placed");
+    REQUIRE(!parent.IsNull() && !child.IsNull() && !placed.IsNull());
+    World& world = *fixture.world;
+    const auto target = fixture.Target();
+    const ObjectHandle one[] = {child};
+    REQUIRE(OutlinerActions::Attach(target, fixture.Revision(), one, parent).IsSuccess());
+    placed_prefab_test::PlacedPrefabMark mark(world);
+    REQUIRE(mark.Place(placed));
+
+    const ObjectHandle placedOnly[] = {placed};
+    const ObjectHandle mixed[] = {child, placed};
+    CHECK(OutlinerActions::CheckAttach(world, placedOnly, parent) ==
+          ActorAttachCheck::PlacedPrefab);
+    CHECK(OutlinerActions::CheckAttach(world, one, placed) == ActorAttachCheck::PlacedPrefab);
+    CHECK(OutlinerActions::CheckDetach(world, mixed) == ActorAttachCheck::PlacedPrefab);
+
+    const uint64 revision = fixture.Revision();
+    const auto attached = OutlinerActions::Attach(target, revision, placedOnly, parent);
+    CHECK(attached.status == CommandStatus::Rejected);
+    CHECK(attached.issue == CommandIssue::PlacedPrefab);
+    const auto detached = OutlinerActions::Detach(target, revision, mixed);
+    CHECK(detached.status == CommandStatus::Rejected);
+    CHECK(detached.issue == CommandIssue::PlacedPrefab);
+    CHECK(fixture.Revision() == revision && fixture.ParentOf(child) == parent);
 }
 
 TEST(OutlinerActions_AttachAndDetachAreOneStep) {

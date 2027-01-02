@@ -2,6 +2,7 @@
 
 #include <Core/FileError.h>
 #include <Core/Guid.h>
+#include <Core/Text/Path.h>
 
 // 나누어 하는 원자 교체다(Docs/Design/AssetSystem 7.1절 16·17·10.2절 A4d).
 namespace rocks {
@@ -14,7 +15,7 @@ AtomicFileReplacement::~AtomicFileReplacement() {
 
 Result<void> AtomicFileReplacement::Write(StringView directory, StringView fileName,
                                           Span<const uint8> bytes) noexcept {
-    if (isWritten_ || !target_.View().IsEmpty()) {
+    if (IsUsed()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -23,13 +24,49 @@ Result<void> AtomicFileReplacement::Write(StringView directory, StringView fileN
         return Result<void>::Failure(FileErrorCode(made));
     }
 
+    if (auto built = target_.TryAppendFormat("{}/{}", directory, fileName); !built) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    return WriteTemporary(bytes);
+}
+
+Result<void> AtomicFileReplacement::Write(StringView path, Span<const uint8> bytes) noexcept {
+    const char last = path.IsEmpty() ? '/' : path.Data()[path.ByteCount() - 1];
+    if (IsUsed() || last == '/' || last == platform::NativePathSeparator()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto built = target_.TryAppend(path); !built) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    return WriteTemporary(bytes);
+}
+
+platform::FileStatus AtomicFileReplacement::CreateTemporary(platform::File& file) noexcept {
+    const auto open = [&]() noexcept {
+        return file.Open(files_, temp_.View().Data(), temp_.View().ByteCount(),
+                         platform::FileOpenMode::CreateNew);
+    };
+    const platform::FileStatus opened = open();
+    if (opened.code != platform::FileCode::NotFound) {
+        return opened;
+    }
+
+    const auto folder = Path::Parent(temp_.View());
+    if (!folder || folder.Value().IsEmpty() ||
+        !platform::MakeDirectoryTree(files_, folder.Value().Data(), folder.Value().ByteCount())) {
+        return opened;
+    }
+
+    return open();
+}
+
+Result<void> AtomicFileReplacement::WriteTemporary(Span<const uint8> bytes) noexcept {
     auto guid = TryNewGuid();
     if (!guid) {
         return Result<void>::Failure(guid.Error());
-    }
-
-    if (auto built = target_.TryAppendFormat("{}/{}", directory, fileName); !built) {
-        return Result<void>::Failure(built.Error());
     }
 
     if (auto built =
@@ -39,9 +76,7 @@ Result<void> AtomicFileReplacement::Write(StringView directory, StringView fileN
     }
 
     platform::File file;
-    if (auto opened = file.Open(files_, temp_.View().Data(), temp_.View().ByteCount(),
-                                platform::FileOpenMode::CreateNew);
-        !opened) {
+    if (auto opened = CreateTemporary(file); !opened) {
         return Result<void>::Failure(FileErrorCode(opened));
     }
 

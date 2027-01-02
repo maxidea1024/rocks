@@ -1,3 +1,4 @@
+#include "NetLoadCalls.h"
 #include "NetLoadField.h"
 #include "NetLoadLevel.h"
 #include "NetLoadServer.h"
@@ -7,8 +8,10 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <NetGame/NetGameStats.h>
-#include <NetLoad/NetLoadBot.h>
+#include <NetBots/NetBot.h>
+#include <NetReplication/NetLevelRoster.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetServerLevels.h>
@@ -34,10 +37,13 @@ constexpr uint32 LoadBurstJoinSeconds = 2;
 constexpr double LoadBurstOpenSeconds = 3.5;
 constexpr double LoadBurstCloseSeconds = 4.5;
 constexpr uint32 LoadBurstDestroySeconds = 5;
-// 맵이 가질 수 있는 가장 긴 변(cm)이다.
-constexpr double LoadMaxMapSide = 1e9;
-// Busy의 접속자마다의 RPC다.
+// Busy와 Upstream의 접속자마다의 RPC다.
 constexpr uint32 LoadRpcsPerSecond = 20;
+// Busy의 망이다. 다른 장면은 정하지 않으면 잃지도 늦지도 않는다.
+constexpr uint32 LoadBusyRoundTripMs = 80;
+constexpr uint32 LoadBusyLossPercent = 2;
+constexpr uint32 LoadMaxRoundTripMs = 2000;
+constexpr uint32 LoadMaxLossPercent = 90;
 
 // 장면 하나를 처음부터 끝까지 돌린다. 봇의 할당은 서버의 것과 섞이지 않게 따로 둔다.
 class LoadRun {
@@ -66,10 +72,16 @@ private:
     Result<void> ChangeLevel(uint32 tick) noexcept;
     // 서버가 바꾼 레벨을 봇이 따라 바꿨다고 한다. 아직 말하지 못한 봇은 다음 tick에 잇는다.
     void ReportLevel() noexcept;
+    // 서버가 내보낸 Burst의 레벨을 찾는다.
+    bool FindBurstLevel() noexcept;
     // 레벨을 link만큼 아는 연결의 수다.
     uint32 CountLevelLinks(NetLevelLink link) noexcept;
     bool AreAllPlaying() const noexcept;
     void CallRpcs() noexcept;
+    // 봇이 서버를 부르게 한다. 자기 Pawn을 아직 모르는 봇은 다음 tick에 시작한다.
+    Result<void> CallServer() noexcept;
+    // 봇의 복제 연결 번호다. 없으면 0이다.
+    uint32 LinkOf(NetBot& bot) noexcept;
     void Record() noexcept;
     // 서버의 누적된 수다. 재기 앞에 빼고 뒤에 더해 그사이의 것만 남긴다.
     void AddCounts(bool isEnd) noexcept;
@@ -83,14 +95,19 @@ private:
     NetLoadField field_;
     NetLoadServer server_;
     NetLoadLevel level_;
+    // Upstream의 봇마다의 것이다. bots_가 가리킨다.
+    Array<UniquePtr<NetLoadCalls>> botCalls_{botMemory_};
     // server_의 망을 쓴다.
-    Array<UniquePtr<NetLoadBot>> bots_{botMemory_};
+    Array<UniquePtr<NetBot>> bots_{botMemory_};
     uint32 tick_ = 0;
     uint32 calls_ = 0;
     uint64 frameNs_ = 0;
     // 봇이 보고할 것과, 이미 보고한 봇의 수다.
     LevelWork levelWork_ = LevelWork::None;
     usize levelReports_ = 0;
+    // 서버가 내보낸 레벨과, 그 가운데 Burst의 것이다.
+    Array<NetLevelRosterItem> published_{botMemory_};
+    const NetLevelRosterItem* burstLevel_ = nullptr;
 };
 
 Result<void> LoadRun::Run(ModuleLoader& modules) noexcept {
@@ -118,6 +135,13 @@ Result<void> LoadRun::Run(ModuleLoader& modules) noexcept {
     for (uint32 tick = 0; tick < desc_.warmTicks; ++tick) {
         if (auto stepped = Step(); !stepped) {
             return stepped;
+        }
+    }
+
+    for (const UniquePtr<NetLoadCalls>& calls : botCalls_) {
+        if (!calls->IsOpen()) {
+            Log::Error(LogNetLoad, "Some bots did not learn of their pawns before the measurement");
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
         }
     }
 
@@ -154,22 +178,50 @@ Result<void> LoadRun::Run(ModuleLoader& modules) noexcept {
 
 Result<void> LoadRun::TryJoin() noexcept {
     const ScopedNetAllocatorOverride scope(botMemory_);
-    auto bot = UniquePtr<NetLoadBot>::TryMake(botMemory_);
+    auto bot = UniquePtr<NetBot>::TryMake(botMemory_);
     if (!bot) {
         return Result<void>::Failure(bot.Error());
     }
 
-    NetLoadBotDesc desc;
-    desc.network = &server_.Network();
-    desc.server = server_.Host().ServerSession();
-    desc.number = static_cast<uint32>(bots_.Size()) + 1;
-    desc.seed = desc_.seed;
-    if (desc_.scene == NetLoadScene::Busy) {
-        desc.conditions.lossPercent = 2.0F;
-        desc.conditions.delayMs = 40.0F;
+    const uint32 number = static_cast<uint32>(bots_.Size()) + 1;
+    StringBuilder<32> name(NetAllocator());
+    if (auto written = name.TryAppendFormat("Bot {}", number); !written) {
+        return written;
     }
 
-    if (auto joined = bot.Value()->TryJoin(desc); !joined) {
+    NetSessionServer& server = *server_.Host().ServerSession();
+    NetSessionClientDesc session;
+    session.endpoint.socket.memoryNetwork = &server_.Network();
+    session.endpoint.stats.role = NetStatRole::Client;
+    session.address = server.Endpoint().LocalAddress();
+    session.serverPublicKey = server.Endpoint().PublicKey();
+    session.request.schemaHash = server.SchemaHash();
+    session.request.contentHash = server.ContentHash();
+    session.request.playerName = name.View();
+    session.request.platform = NetLocalPlatform();
+
+    NetBotDesc desc;
+    desc.seed = desc_.seed + number;
+    const bool isGiven = desc_.roundTripMs != 0 || desc_.lossPercent != 0;
+    const bool usesBusy = desc_.scene == NetLoadScene::Busy && !isGiven;
+    const uint32 loss = usesBusy ? LoadBusyLossPercent : desc_.lossPercent;
+    const uint32 roundTrip = usesBusy ? LoadBusyRoundTripMs : desc_.roundTripMs;
+    desc.conditions.lossPercent = static_cast<float>(loss);
+    desc.conditions.delayMs = static_cast<float>(roundTrip) * 0.5F;
+
+    if (desc_.scene == NetLoadScene::Upstream) {
+        auto calls = UniquePtr<NetLoadCalls>::TryMake(botMemory_);
+        if (!calls) {
+            return Result<void>::Failure(calls.Error());
+        }
+
+        desc.feed = calls.Value().Get();
+        if (auto added = botCalls_.TryPushBack(Move(calls.Value())); !added) {
+            return added;
+        }
+    }
+
+    if (auto joined = bot.Value()->TryJoin(Move(session), desc); !joined) {
         return joined;
     }
 
@@ -199,6 +251,12 @@ Result<void> LoadRun::Step(uint32 measured) noexcept {
 
     frameNs_ = platform::MonotonicNanoseconds() - startNs;
     ReportLevel();
+    if (desc_.scene == NetLoadScene::Upstream) {
+        if (auto called = CallServer(); !called) {
+            return called;
+        }
+    }
+
     if (auto stepped = StepBots(); !stepped) {
         return stepped;
     }
@@ -243,7 +301,7 @@ Result<void> LoadRun::RunUntilAllPlay(uint32 wanted) noexcept {
 }
 
 bool LoadRun::AreAllPlaying() const noexcept {
-    for (const UniquePtr<NetLoadBot>& bot : bots_) {
+    for (const UniquePtr<NetBot>& bot : bots_) {
         if (!bot->IsPlaying()) {
             return false;
         }
@@ -260,6 +318,7 @@ Result<void> LoadRun::ChangeLevel(uint32 tick) noexcept {
     if (tick == static_cast<uint32>(LoadBurstOpenSeconds * desc_.tickRate)) {
         levelWork_ = LevelWork::Open;
         levelReports_ = 0;
+        burstLevel_ = nullptr;
         return level_.TryOpen(server_);
     }
 
@@ -285,17 +344,36 @@ void LoadRun::ReportLevel() noexcept {
     }
 
     const ScopedNetAllocatorOverride scope(botMemory_);
-    const NetServerLevels& levels = server_.Host().ServerReplication()->Levels();
+    if (levelWork_ == LevelWork::Open && !FindBurstLevel()) {
+        return; // 서버가 아직 내보내지 않았다
+    }
+
     while (levelReports_ < bots_.Size()) {
-        NetLoadBot& bot = *bots_[levelReports_];
-        const bool isSent = levelWork_ == LevelWork::Open ? bot.TryReportLevel(levels, level_.Key())
-                                                          : bot.TryReportUnload(levels);
+        NetBot& bot = *bots_[levelReports_];
+        const bool isSent = levelWork_ == LevelWork::Open ? bot.TryReportLoaded(*burstLevel_)
+                                                          : bot.TryReportUnloaded(level_.Key());
         if (!isSent) {
             return;
         }
 
         ++levelReports_;
     }
+}
+
+bool LoadRun::FindBurstLevel() noexcept {
+    if (burstLevel_ != nullptr) {
+        return true;
+    }
+
+    if (!server_.Host().ServerReplication()->Levels().TryListPublished(published_)) {
+        return false;
+    }
+
+    for (const NetLevelRosterItem& level : published_) {
+        burstLevel_ = level.key == level_.Key() ? &level : burstLevel_;
+    }
+
+    return burstLevel_ != nullptr;
 }
 
 uint32 LoadRun::CountLevelLinks(NetLevelLink link) noexcept {
@@ -356,6 +434,43 @@ void LoadRun::CallRpcs() noexcept {
     }
 }
 
+uint32 LoadRun::LinkOf(NetBot& bot) noexcept {
+    const NetAddress address = bot.LocalAddress();
+    uint32 link = 0;
+    server_.Host().ServerSession()->Endpoint().ForEachConnection(
+        [&](NetConnection& connection) noexcept {
+            if (connection.RemoteAddress() == address) {
+                link = server_.Host().ReplicationLinkOf(connection.Id());
+            }
+        });
+    return link;
+}
+
+Result<void> LoadRun::CallServer() noexcept {
+    const ScopedNetAllocatorOverride scope(botMemory_);
+    for (uint32 index = 0; index < botCalls_.Size(); ++index) {
+        NetLoadCalls& calls = *botCalls_[index];
+        if (!calls.IsOpen()) {
+            // 시작하기 전에 부르면 서버가 위반으로 센다.
+            const uint32 link = bots_[index]->IsPlaying() ? LinkOf(*bots_[index]) : 0;
+            if (link == 0 || !calls.TryOpen(server_.Host(), link, server_.Pawns())) {
+                continue;
+            }
+        }
+
+        // CallRpcs와 같은 차례다.
+        const uint64 before = uint64{tick_ - 1 + index} * LoadRpcsPerSecond / desc_.tickRate;
+        const uint64 after = uint64{tick_ + index} * LoadRpcsPerSecond / desc_.tickRate;
+        for (uint64 call = before; call < after; ++call) {
+            if (auto called = calls.TryCall(static_cast<int32>(++calls_), call % 2 == 0); !called) {
+                return called;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 uint32 LoadRun::CountObjects() noexcept {
     return server_.Host().ServerReplication()->ObjectCount();
 }
@@ -373,8 +488,14 @@ void LoadRun::AddCounts(bool isEnd) noexcept {
         {&totals.rpcsEnqueued, host.Total(StatRpcEnqueued)},
         {&totals.rpcsConfirmed, host.Total(StatRpcConfirmed)},
         {&totals.rpcsUnreliableSent, host.Total(StatRpcUnreliableSent)},
+        {&totals.rpcsReceived, host.Total(StatRpcReceived)},
+        {&totals.rpcsExecuted, host.Total(StatRpcExecuted)},
         {&totals.fieldsQuantized, host.Total(StatReplQuantized)},
         {&totals.fieldsShared, host.Total(StatReplQuantizedShared)},
+        {&totals.recordsSent, host.Total(StatReplRecordsSent)},
+        {&totals.deltaPartial, host.Total(StatDeltaPartial)},
+        {&totals.deltaWhole, host.Total(StatDeltaWhole)},
+        {&totals.deltaUnitsSkipped, host.Total(StatDeltaUnitsSkipped)},
     };
     for (const auto& count : counts) {
         *count.total = isEnd ? count.now - *count.total : count.now;
@@ -423,7 +544,7 @@ void LoadRun::Finish() noexcept {
     }
 
     totals.mapSide = field_.Side();
-    for (const UniquePtr<NetLoadBot>& bot : bots_) {
+    for (const UniquePtr<NetBot>& bot : bots_) {
         totals.plaintextHash =
             (totals.plaintextHash ^ bot->PlaintextHash()) * 0x0000'0100'0000'01b3;
         totals.droppedDatagrams += bot->DroppedDatagrams();
@@ -433,10 +554,9 @@ void LoadRun::Finish() noexcept {
 bool IsValidLoad(const NetLoadDesc& desc) noexcept {
     const bool hasBurst =
         desc.scene != NetLoadScene::Burst || desc.ticks > LoadBurstDestroySeconds * desc.tickRate;
-    return desc.connections != 0 && desc.neighbors != 0 && desc.ticks != 0 &&
-           desc.movers <= desc.actors && desc.crowdMovers <= desc.crowdActors &&
-           desc.tickRate >= 10 && desc.tickRate <= 240 && desc.mapSide >= 0.0 &&
-           desc.mapSide < LoadMaxMapSide && hasBurst;
+    const bool hasNetwork =
+        desc.roundTripMs <= LoadMaxRoundTripMs && desc.lossPercent <= LoadMaxLossPercent;
+    return NetLoadField::IsValid(desc) && desc.ticks != 0 && hasBurst && hasNetwork;
 }
 
 } // namespace
@@ -453,6 +573,8 @@ StringView NetLoadSceneName(NetLoadScene scene) noexcept {
         return "crowd";
     case NetLoadScene::Mixed:
         return "mixed";
+    case NetLoadScene::Upstream:
+        return "upstream";
     }
 
     return "unknown";

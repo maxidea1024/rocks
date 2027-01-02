@@ -5,7 +5,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <Plume/PlumeMeshMaterialSwap.h>
 #include <Plume/PlumeMeshRenderInfoLookup.h>
+#include <Plume/PlumeMeshRendererSettings.h>
 #include <Plume/PlumeMeshRendererSetup.h>
 #include <Plume/PlumeMeshWarnedSet.h>
 #include <Plume/PlumeParameterStore.h>
@@ -195,6 +197,51 @@ Result<void> ResolveOverrides(const PlumeMeshResolveInput& input, const PlumeMes
     return Result<void>::Success();
 }
 
+// 덮어쓰기를 푼 슬롯 머티리얼에 static bool 바꿈을 건다(UE ApplyMaterialOverrides 끝의
+// MICOverrideMaterials — 10.21-Pu7eRenderConnection.ko.md 10.21.6절 PU7e5b). 같은 원본이 둘이면 앞
+// 것이다(쿠킹이 같은 원본을 한 번만 넣는다).
+void ResolveStaticSwitches(const PlumeMeshRendererSettings& settings,
+                           Array<ObjectHandle>& materials) noexcept {
+    for (ObjectHandle& material : materials) {
+        if (material.IsNull()) {
+            continue;
+        }
+
+        for (const PlumeMeshMaterialSwap& swap : settings.staticSwitchMaterials) {
+            if (swap.original == material) {
+                material = swap.replacement;
+                break;
+            }
+        }
+    }
+}
+
+// LOD 구간의 화면 크기를 entry에 복사한다(10.21-Pu7eRenderConnection.ko.md 10.21.5절). lookup이
+// 계약(Found면 LOD마다 값)을 어기면 Fatal이다. 오류: OutOfMemory.
+Result<void> ResolveLodValues(const PlumeMeshRenderInfo& info, const MeshLodRange& range,
+                              PlumeMeshEntry& entry) noexcept {
+    if (info.lodScreenSizes.Size() != static_cast<usize>(info.lodCount)) {
+        platform::Fatal("Plume mesh render info lookup returned LOD screen sizes that do not match "
+                        "its LOD count");
+    }
+
+    if (range.count <= 0) {
+        return Result<void>::Success();
+    }
+
+    const usize first = static_cast<usize>(range.first);
+    const usize count = static_cast<usize>(range.count);
+    if (auto reserved = entry.screenSizes.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    for (usize lod = first; lod < first + count; ++lod) {
+        (void)entry.screenSizes.TryPushBack(info.lodScreenSizes[lod]);
+    }
+
+    return Result<void>::Success();
+}
+
 // 원소 element를 풀어 out에 더한다(메시가 풀리지 않으면 더하지 않는다). 오류: lookup 오류,
 // OutOfMemory.
 Result<void> ResolveEntry(const PlumeMeshResolveInput& input, usize element,
@@ -222,7 +269,13 @@ Result<void> ResolveEntry(const PlumeMeshResolveInput& input, usize element,
         return applied;
     }
 
+    ResolveStaticSwitches(*input.settings, entry.materials);
+
     const MeshLodRange range = ResolveLodRange(source, info);
+    if (auto copied = ResolveLodValues(info, range, entry); !copied) {
+        return copied;
+    }
+
     entry.sourceIndex = static_cast<int32>(element);
     entry.mesh = picked.Value();
     entry.lodSelection = range.selection;

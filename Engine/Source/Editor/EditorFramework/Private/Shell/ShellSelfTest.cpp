@@ -42,6 +42,7 @@
 #include "ShellSelfTestTryout.h"
 #include "ShellSelfTestHome.h"
 #include "ShellSelfTestLighting.h"
+#include "ShellSelfTestNavigation.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
 #include "ShellSelfTestSidePanel.h"
@@ -90,6 +91,7 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
+#include <ConsoleUi/OutputLog.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Optional.h>
 #include <Core/Math/MathUtility.h>
@@ -134,7 +136,6 @@
 #include <UiFramework/Controls/SuggestionTextBox.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -4788,8 +4789,8 @@ int32 RunShellSelfTest(
     ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting, const ShellHomeParts& home, ShellAssetBrowsing& browsing,
-    ShellSelfTestPlan& plan) noexcept {
+    const ShellLightingParts& lighting, const ShellNavigationParts& navigation,
+    const ShellHomeParts& home, ShellAssetBrowsing& browsing, ShellSelfTestPlan& plan) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -5071,6 +5072,11 @@ int32 RunShellSelfTest(
         if (plan.Begin("Lighting")) {
             expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
                    "the lighting build checks pass");
+        }
+
+        if (plan.Begin("Navigation")) {
+            expect(RunNavigationSelfTest(allocator, windows, assets, levels, navigation),
+                   "the navigation build checks pass");
         }
 
         if (plan.Begin("LevelAssetMenu")) {

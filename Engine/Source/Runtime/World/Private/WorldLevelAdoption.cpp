@@ -169,6 +169,11 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         return Result<LevelAdoption>::Failure(collected.Error());
     }
 
+    // 건너뛴 component의 빈 원소는 본문을 읽을 때 이미 지워지므로 세어도 나오지 않는다.
+    if (batch.skippedObjects < options.skippedObjects) {
+        batch.skippedObjects = options.skippedObjects;
+    }
+
     // 레벨 스크립트(Docs/Design/LevelScript 11.5절 — 바꾸지 않는다): 많아야 하나, Level의
     // levelScript와 같고 충돌체가 없어야 한다.
     auto levelScript = CheckAdoptedLevelScript(batch);
@@ -201,6 +206,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     levelEntry.Value()->streamingCell = options.streamingCell;
     levelEntry.Value()->baseNavigation =
         options.streamingCell == NoStreamingCell || options.baseNavigation;
+    levelEntry.Value()->hasNetKey = options.hasNetKey;
     levelEntry.Value()->lightingData = options.lightingData;
     // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
     levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};

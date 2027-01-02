@@ -58,6 +58,14 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
         }
     }
 
+    if (placements.sources != nullptr) {
+        if (auto collected =
+                CollectLevelPlacementSources(placements.hooks, held, *placements.sources);
+            !collected) {
+            return collected;
+        }
+    }
+
     if (placements.entityValues != nullptr) {
         Array<LevelPlacementEntityValue> values(allocator);
         if (auto collected =
@@ -136,7 +144,7 @@ Result<void> EncodeRecodedLevel(Allocator& allocator, ObjectRegistry& registry,
 
     if (placements == nullptr ||
         (placements->softUses == nullptr && placements->entityValues == nullptr &&
-         placements->classTypes == nullptr)) {
+         placements->classTypes == nullptr && placements->sources == nullptr)) {
         return Result<void>::Success();
     }
 
@@ -336,8 +344,9 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
             // 뒤에는 "Strip이 뺐다"와 "원래 없다"를 가를 수 없다).
             ErrorCode located = ErrorCode::None;
             if (root && componentData != nullptr && componentData->locate != nullptr) {
-                if (auto locatedRows = componentData->locate(
-                        temporary, access, root.Value().Handle(), componentData->user);
+                if (auto locatedRows =
+                        componentData->locate(temporary, access, root.Value().Handle(),
+                                              *stage.Value(), componentData->user);
                     !locatedRows) {
                     located = locatedRows.Error();
                 }

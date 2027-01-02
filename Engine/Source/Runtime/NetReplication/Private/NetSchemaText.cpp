@@ -1,3 +1,5 @@
+#include "NetStateTextParts.h"
+
 #include <NetReplication/NetTypeSchema.h>
 
 namespace rocks::net {
@@ -114,15 +116,6 @@ uint32 CountUnreduced(Span<const NetValueNode> nodes, const NetValueNode& node) 
     }
 
     return count;
-}
-
-uint64 MostBits(const NetSchema& schema) noexcept {
-    uint64 bits = 0;
-    for (usize index = 0; index < schema.Fields().Size(); ++index) {
-        bits += schema.FieldNode(index).maxBits;
-    }
-
-    return bits;
 }
 
 // 줄을 끝내기 전까지의 값의 모양이다.

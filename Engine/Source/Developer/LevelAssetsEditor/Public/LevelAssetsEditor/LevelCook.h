@@ -66,10 +66,11 @@ inline constexpr char LevelComponentDataNuggetBucket[] = "level_component";
 // 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). 판 6: 스트리밍 레벨에 층 종류를 싣는다
 // (Docs/Design/WorldStreaming 3장 streamingLayerTypes). 판 10: 셀의 노드만 쓰는 파생 에셋을 셀의
 // assets에 싣는다(3.6절 규칙 1). 판 11: 콘텐츠 해시를 준다(Docs/Design/GameNetworking 6.69절 —
-// 판을 올려야 재사용한 항목도 해시를 갖는다).
+// 판을 올려야 재사용한 항목도 해시를 갖는다). 판 12: 셀 표를 평평한 배열로 싣는다
+// (Docs/Design/WorldStreaming 3.12절).
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x000000000000000bull}};
+    Guid{0x524f434b4c455656ull, 0x000000000000000cull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
@@ -104,10 +105,18 @@ public:
     // 규칙 6). 그다음 스트리밍 레벨이면 셀에 굽는 레벨(태그 Level.EmbeddedLevel의 닫힘)마다의
     // id·패키지 지문·쿠커 입력·층 입력이다(3.8절 7 — 그 레벨들의 본문 타입은 맨 앞 목록에 합친다).
     // 그다음 스트리밍 레벨이면 조명 자료의 id와 패키지 지문이다(Docs/Design/Ignis 14.17.4절).
+    // 구운 HLOD가 있으면 HLOD 레벨을 굽는 레벨 목록에 더하고 HLOD 자료의 id와 지문도 쓴다
+    // (Docs/Design/Hlod 5.5절).
     // 언제나 참이다. 오류: 등록 전 InvalidArgument, 굽는 레벨이 색인에 없음 NotFound, 쿠커의 오류,
     // 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
+
+    // HLOD 자료를 가리키는 레벨(태그 LevelHlodDataTagKey)이면 failOnStaleHlod를 쓴다. 앞 쿠킹의
+    // 결과를 그대로 쓰는 레벨은 낡음을 보지 않으므로, 설정을 켜면 다시 쿠킹해야 한다
+    // (Docs/Design/Hlod 5.5절). 그 밖의 레벨은 아무것도 쓰지 않는다.
+    void WriteSettingsKey(NuggetKeyWriter& writer,
+                          const AssetIndexEntry& entry) const noexcept override;
 
     Result<void> Cook(CookContext& context) const noexcept override;
 
@@ -126,8 +135,9 @@ public:
     // cookSoftReferences와 무관하게 레벨과 늘 함께 쿠킹한다(Docs/Design/Ignis 14.6.9절 IG1c2, UE
     // ULevel::MapBuildData). 스트리밍 레벨은 자료를 자기 패키지에 나눠
     // 싣으므로 Through다(자료의 텍스처만 대상 — 14.17.4절). 쿠킹 패키지의 참조는 Soft
-    // 그대로다(자료 실패가 레벨 실패가 되지 않는다 — IGD25). 그 밖은 Default다. 할당하지 않고
-    // 상태를 보지 않는다.
+    // 그대로다(자료 실패가 레벨 실패가 되지 않는다 — IGD25). HLOD 자료 간선(태그
+    // LevelHlodDataTagKey)은 그리는 프로파일의 스트리밍 레벨이 자기 자료를 가리킬 때 Through이고
+    // 아니면 Skip이다(Docs/Design/Hlod 5.5절). 그 밖은 Default다. 할당하지 않고 상태를 보지 않는다.
     CookDependencyRule
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
                            const PackageDependencyEntry& dependency) const noexcept override;
@@ -172,6 +182,12 @@ public:
         navigationChecked_ = true;
     }
 
+    // 참이면 낡은 HLOD 굽기 결과가 경고가 아니라 오류다(CookSettings::failOnStaleHlod). 등록이 쿠킹
+    // 설정에서 옮긴다.
+    void SetFailOnStaleHlod(bool value) noexcept {
+        failOnStaleHlod_ = value;
+    }
+
 private:
     friend ROCKS_LEVELASSETSEDITOR_API Result<void>
     RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept;
@@ -192,6 +208,7 @@ private:
     // 프로젝트 agent 지문 표와 검사 여부다.
     Array<NavAgentFingerprint> navigation_;
     bool navigationChecked_ = false;
+    bool failOnStaleHlod_ = false;
 
     // 원소 타입별 배치 쿠커다(TypeId 순).
     Array<LevelPlacementCookerRow> placementCookers_;
@@ -202,7 +219,8 @@ private:
 };
 
 // 쿠킹 처리기 등록이다(state = LevelCookProcessor*, 명령 동안 산다). table의 TypeRegistry를
-// 처리기에 건다. 오류: null state InvalidArgument, CookProcessorTable::Register의 오류.
+// 처리기에 걸고, table에 쿠킹 설정이 있으면 failOnStaleHlod를 옮긴다. 오류: null state
+// InvalidArgument, CookProcessorTable::Register의 오류.
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept;
 

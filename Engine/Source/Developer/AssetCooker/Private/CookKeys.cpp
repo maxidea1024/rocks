@@ -1,11 +1,13 @@
 #include <AssetCooker/CookKeys.h>
 #include <AssetCooker/CookHardEdges.h>
+#include <AssetCooker/CookTargets.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageClassDefaults.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Graph/StrongComponents.h>
 
 namespace rocks {
@@ -355,7 +357,7 @@ private:
 
     // 대상 하나의 cookKey 지역 입력이다. 문자열은 모두 유효한 UTF-8이고(경로 키는 LogicalPath,
     // bundle 이름은 PackageTags reader가 검증) 해시 기록기는 할당하지 않으므로 실패하지 않는다.
-    ContentHash CookLocalKey(usize at) const noexcept {
+    Result<ContentHash> CookLocalKey(usize at) noexcept {
         const CookTarget& target = request_.targets->targets[at];
         const AssetIndexEntry& entry = *nodes_[at];
         NuggetKeyWriter writer;
@@ -374,22 +376,15 @@ private:
             }
         }
 
-        // 이 대상의 제외된 Soft 의존(저장 순서 = AssetId 순)이다.
-        const Array<AssetId>& excluded = request_.targets->excluded;
-        uint64 count = 0;
-        for (const PackageDependencyEntry& dependency : entry.dependencies) {
-            count += dependency.kind == PackageDependencyKind::Soft &&
-                             IsExcluded(excluded, dependency.asset)
-                         ? 1
-                         : 0;
+        // 이 대상의 제외된 Soft 의존이다.
+        Array<AssetId> excluded(allocator_);
+        if (auto collected = CollectExcluded(entry, excluded); !collected) {
+            return Result<ContentHash>::Failure(collected.Error());
         }
 
-        writer.WriteList(count);
-        for (const PackageDependencyEntry& dependency : entry.dependencies) {
-            if (dependency.kind == PackageDependencyKind::Soft &&
-                IsExcluded(excluded, dependency.asset)) {
-                writer.WriteGuid(dependency.asset.value);
-            }
+        writer.WriteList(excluded.Size());
+        for (const AssetId& asset : excluded) {
+            writer.WriteGuid(asset.value);
         }
 
         writer.WriteDigest(buildKeys_[at]);
@@ -414,7 +409,73 @@ private:
 
         auto key = writer.Finish();
         ROCKS_ASSERT(key);
-        return key.Value();
+        return key;
+    }
+
+    // entry와, entry에서 거쳐 가는(CookDependencyRule::Through) 에셋의 제외된 Soft 의존을 out에
+    // 더한다. 거쳐 간 에셋의 내용은 entry의 처리기가 읽으므로 그 에셋이 가리키는 것을 뺐는지도
+    // entry의 입력이다(예: 레벨이 읽는 HLOD 자료의 HLOD 레벨). 에셋마다 저장 순서(AssetId 순)이고,
+    // 거쳐 가는 에셋은 만난 순서다.
+    Result<void> CollectExcluded(const AssetIndexEntry& entry, Array<AssetId>& out) noexcept {
+        const Array<AssetId>& excluded = request_.targets->excluded;
+        if (excluded.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        Array<const AssetIndexEntry*> passed(allocator_);
+        HashSet<AssetId, SeededHash<AssetId>> seen(allocator_);
+        if (auto pushed = passed.TryPushBack(&entry); !pushed) {
+            return pushed;
+        }
+
+        if (auto added = seen.Add(entry.id); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        for (usize index = 0; index < passed.Size(); ++index) {
+            const AssetIndexEntry& from = *passed[index];
+            auto classifier = FindCookDependencyClassifier(request_.processors, from);
+            if (!classifier) {
+                return Result<void>::Failure(classifier.Error());
+            }
+
+            for (const PackageDependencyEntry& dependency : from.dependencies) {
+                if (dependency.kind == PackageDependencyKind::Soft &&
+                    IsExcluded(excluded, dependency.asset)) {
+                    if (auto pushed = out.TryPushBack(dependency.asset); !pushed) {
+                        return pushed;
+                    }
+
+                    continue;
+                }
+
+                if (CookDependencyFollowed(classifier.Value(), request_.profile, from, dependency,
+                                           false, request_.index) != CookDependencyReach::Through) {
+                    continue;
+                }
+
+                auto target = request_.index->FindById(dependency.asset);
+                if (!target) {
+                    // 없거나 둘인 의존은 대상 계산과 처리기가 진단한다.
+                    continue;
+                }
+
+                auto added = seen.Add(dependency.asset);
+                if (!added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                if (added.Value() == InsertOutcome::AlreadyPresent) {
+                    continue;
+                }
+
+                if (auto pushed = passed.TryPushBack(target.Value()); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 대상의 export 클래스가 모두 기본값 테이블에 있고 실패가 아닌지 본다(아니면 진단 — 미등록
@@ -467,7 +528,12 @@ private:
                 continue;
             }
 
-            cookLocal_[at] = CookLocalKey(at);
+            auto local = CookLocalKey(at);
+            if (!local) {
+                return Result<void>::Failure(local.Error());
+            }
+
+            cookLocal_[at] = local.Value();
         }
 
         Array<uint32> first(allocator_);

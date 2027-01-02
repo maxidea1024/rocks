@@ -314,6 +314,14 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
         PlumeExecutionState state = PlumeExecutionState::Active;
         if (!compiledEmitter.enabled) {
             state = PlumeExecutionState::Disabled;
+        } else if ((emitter.simTarget != PlumeSimTarget::Cpu) != compiledEmitter.hasGpuKernel) {
+            // 설정 simTarget과 컴파일 GPU kernel이 어긋난다(08.27.4절 — 보간 생성 어긋남과 같은
+            // 규칙).
+            state = PlumeExecutionState::Disabled;
+            Log::Warning(LogPlume,
+                         "Emitter {Name} simulation target does not match its compiled GPU "
+                         "kernel; the emitter is disabled",
+                         compiledEmitter.name.View());
         } else if (emitter.simTarget != PlumeSimTarget::Cpu) {
             state = PlumeExecutionState::Disabled;
             Log::Warning(LogPlume,

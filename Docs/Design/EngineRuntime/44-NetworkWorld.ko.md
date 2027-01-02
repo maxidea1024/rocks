@@ -403,10 +403,10 @@ ST10d1b(RocksStrata 54장)가 더하는 알림은 다음과 같다.
 | `World::SetEntityLinkFilter(filter, owner)` | 연결을 채우기 바로 앞에 묻는 곳 하나. 채울 자리를 받는다. 거짓이면 채우지 않고 연결을 버린다 |
 | `World::TakeEntityLinkNotice(object, field)` | 지금 알리는 변경이 연결이 채운 자리인지. 한 번 답하면 잊는다. 그 통지를 받은 게임의 쓰기와 가린다 |
 | `World::DropActorEntityLinks(actor, keeps, owner)` | Actor와 그 component의 연결마다 남길지 묻고 버린다. 클라이언트의 복제가 Actor를 놓기 바로 앞에 부른다 |
-| `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없으면 빈 값 |
+| `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없거나, 편입할 때 `LevelAdoptOptions::hasNetKey`를 껐으면(전용 서버에 없는 HLOD 셀) 빈 값 |
 | `SavedActorArrival::restored` | 이 Actor나 그 component에 저장 기록이 하나라도 있었다. 자리만이 아니라 값만 되살린 것도 든다. 복제는 이 Actor를 바뀐 것으로 본다 |
 | `SavedActorArrival::replicated` | `removed`인 Actor가 없어질 때 클라이언트에도 알릴 것이었다(복제하던 중이거나 `StopReplication(false)`로 클라이언트에서 없앴다 — `World::TellsClientsOfDestroy`). `WorldSaveSource`가 파괴를 적을 때 함께 적는다. 명단에 없던 Actor의 끝을 알리는 데 쓴다. World는 명단에 없던 그런 Actor의 ID를 Level 레코드에 남긴다(`World::RemovedNetActors(level)`). 명단에 있던 것이 거짓이면 `keptOnClients`를 세운다. 적을 메모리가 없으면 명단이 온전하지 않은 것으로 한다 |
-| `World::GetLevelRosterState(level)` | 명단이 온전한지와 아니면 그 까닭(명단에 들지 못한 배치의 수와 첫 오류). 배치의 실패가 모두 명단을 줄이지는 않는다. Actor를 World에 넣은 뒤 hook이 실패한 배치의 Actor는 명단에 있고 끝난 구성원이다. 그래서 실패한 수가 아니라, 실패가 있을 때 명단에 넣은 묶음의 수를 배치의 수와 견준다. 모르는 타입이라 건너뛴 Actor와 component의 수(`skippedObjects`)도 적는다. 온전함은 바꾸지 않는다(게임 네트워킹 6.50절) |
+| `World::GetLevelRosterState(level)` | 명단이 온전한지와 아니면 그 까닭(명단에 들지 못한 배치의 수와 첫 오류). 배치의 실패가 모두 명단을 줄이지는 않는다. Actor를 World에 넣은 뒤 hook이 실패한 배치의 Actor는 명단에 있고 끝난 구성원이다. 그래서 실패한 수가 아니라, 실패가 있을 때 명단에 넣은 묶음의 수를 배치의 수와 견준다. 모르는 타입이라 건너뛴 객체의 수(`skippedObjects`)도 적는다. 목록의 빈 원소를 세지 않고 본문을 읽은 단계의 수(`LevelAdoptOptions::skippedObjects`)를 받는다. component의 빈 원소는 읽을 때 이미 지워진다. 온전함은 바꾸지 않는다(게임 네트워킹 6.50절) |
 | `World::ReclaimReceivedActor(actor)` | 서버가 놓은 받은 Actor를 다시 받는 상태로 돌린다: 놓음 표시를 내리고 수명을 멈춘다. 할당하지 않는다. 놓을 때 GC에서 풀어 준 객체(`NewNetObject`)는 다시 쥐지 않는다. 다시 묶는 것은 저장된 구성뿐이고 그것은 Actor가 쥐고 있다. 더 있던 부분은 구성의 레코드가 새로 만든다. 서버가 옮기는지는 뒤에 오는 배치가 정한다. 받은 적이 없으면 `InvalidArgument`, 파괴를 기다리는 중이면 `Destroyed` |
 | `World::RequestLevelReload(level)`·`AddLevelReloader` | 레벨을 올린 곳에 내렸다 다시 올리라고 부탁한다. 월드 스트리밍과 `LevelInstanceSubsystem`이 자기 레벨이면 받는다. 맡은 곳이 없으면 `NotFound`다. 받은 쪽은 부탁만 적고 다음 갱신에 한다. 그래서 통지 안에서도 부를 수 있다. 옛 Level이 World에서 다 정리된 뒤에 올린다. 같은 ID의 Actor가 남아 있으면 편입이 `AlreadyExists`다 |
 

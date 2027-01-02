@@ -133,6 +133,7 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
     prepared.world_ = &world;
     prepared.root_ = Move(root);
     prepared.options_ = Move(options);
+    prepared.options_.skippedObjects = stage.SkippedNodes();
     prepared.options_.clustered = clustered;
     prepared.checks_ = checks;
     prepared.repair_ = repair;
@@ -206,6 +207,7 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
     auto applied = world.ApplyLevelExpandedReferences(result.level, checks.cookedLoad);
     if (applied) {
         result.orphanedReferences = applied.Value().orphaned;
+        result.keptReferences = applied.Value().kept;
     } else {
         usize count = 0;
         (void)world.With<Level>(result.level, [&](Level& level) noexcept {

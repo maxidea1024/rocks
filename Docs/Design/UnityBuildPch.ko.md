@@ -717,7 +717,7 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 | `prepare.source-snapshot.share` | 읽은 해시를 저장 |
 | `prepare.layout` | 모듈 배치 |
 | `metadata.prepare` | 모듈마다의 인자와 정의 헤더 |
-| `metadata.modules` | 모듈마다 그대로인지 확인하고, 그대로면 게시본을 복사하고 아니면 새로 만든다 |
+| `metadata.modules` | 모듈마다 그대로인지 확인하고, 아니면 새로 만든다(앞선 모듈을 건너뛰었으면 그 게시본을 먼저 복사한다) |
 | `metadata.identities` | 모든 명세의 ID가 겹치지 않는지 확인 |
 | `metadata.publish` | 새로 만든 것을 게시 |
 | `metadata.cleanup` | 임시 폴더를 지움 |

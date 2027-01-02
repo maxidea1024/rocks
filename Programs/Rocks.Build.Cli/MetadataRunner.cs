@@ -135,6 +135,10 @@ public static class MetadataRunner
         var reports = new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);
         // on에서 hit라 건너뛴 모듈이다(게시본이 그대로 맞다 — ids verify·게시·기록을 하지 않는다, Docs/Design/BuildReuse 2.7절).
         var skipped = new HashSet<string>(StringComparer.Ordinal);
+        // 건너뛴 모듈의 descriptor다(stage 경로 → 게시 경로). 뒤 모듈의 key가 게시본의 내용을 읽는다.
+        var keptDescriptors = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(PathComparer);
+        // 건너뛴 모듈의 게시본을 stage로 옮기는 일이다. MetaCompiler를 돌릴 모듈이 처음 쓸 때 한 번만 돈다.
+        var stageCopies = new Dictionary<string, Lazy<bool>>(StringComparer.Ordinal);
         string? toolId = session?.Records == true ? session.ToolId(compilerTool) : null;
         // 앞단 모드(Docs/Design/ReflectionHeaderParser.ko.md HP5 — ROCKS_META_FRONTEND). shadow는 clang 출력을 게시하고 새 앞단 출력과 대조한다.
         // 검증(test 명령)은 shadow가 기본이다(HPD15 — 로컬 검증 체인이 clang 검사를 유지한다).
@@ -163,9 +167,6 @@ public static class MetadataRunner
         {
             foreach (MetadataModule run in runs)
             {
-                Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), "Public"));
-                Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), "Private"));
-                Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), MetadataModule.SourceDirectoryName));
                 manifests.Add((run.Manifest, BoundedFile.Read(run.Manifest, BoundedFile.MaximumIdentityBytes)));
             }
 
@@ -296,10 +297,41 @@ public static class MetadataRunner
                 }
             }
 
+            // 건너뛴 모듈 run의 게시본을 stage로 옮긴다. 다 옮긴 뒤에 stage 쌍을 더하므로, 그 전의 판정은 게시본을 그대로 본다(내용은 같다).
+            bool CopyToStage(MetadataModule run)
+            {
+                long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                CopyPublishedToStage(run, StageRoot(run.Name), StageDescriptor(run.Name), StageBindingSchema(run.Name), Inventory(run.Name));
+                TimeSpan copied = System.Diagnostics.Stopwatch.GetElapsedTime(copyStart);
+                lock (moduleGate)
+                {
+                    stagePairs.AddRange(PairsOf(run));
+                    reports[run.Name]["copyMilliseconds"] = (long)copied.TotalMilliseconds;
+                }
+
+                return true;
+            }
+
+            // MetaCompiler가 읽을 앞선 모듈의 stage를 채운다. 인자가 가리키는 다른 모듈의 stage 경로(--import·--include-dir)는 모두 앞선 모듈의 것이다.
+            void StagePredecessors(string consumer)
+            {
+                foreach (string name in predecessors[consumer])
+                {
+                    Lazy<bool>? copy;
+                    lock (moduleGate)
+                    {
+                        copy = stageCopies.GetValueOrDefault(name);
+                    }
+
+                    // 잠금 밖에서 옮긴다. 같은 모듈을 기다리는 다른 모듈은 Lazy가 끝날 때까지 기다린다.
+                    _ = copy?.Value;
+                }
+            }
+
             async Task<int?> RunModuleAsync(MetadataModule run, List<string> arguments, string phaseReport, string dependencyRecord, string? definitionsPath)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                // 판정: 지난 기록이 지금도 맞는가. 앞서 다시 만든(또는 건너뛰어 게시본을 옮긴) 모듈의 게시 경로는 그 stage와 대조한다(2.5절).
+                // 판정: 지난 기록이 지금도 맞는가. 앞서 다시 만든 모듈의 게시 경로는 그 stage와 대조하고(2.5절), 건너뛴 모듈은 게시본을 본다.
                 // shadow는 늘 생성하고, on은 hit면 건너뛴다.
                 string actionId = "meta:" + run.Name;
                 StepJudgement? judgement = null;
@@ -316,33 +348,32 @@ public static class MetadataRunner
                     }
 
                     keyParts = ReflectionKey(session, run, keyArguments, stage, toolId!, definitionsPath, producedLater, frontEnd == MetadataFrontEnd.Header,
-                        shared, sharedToolId, out sharedKey);
+                        keptDescriptors, shared, sharedToolId, out sharedKey);
                     judgement = store.Judge(actionId, keyParts, session.Memo, MetadataActions.Redirect(StagePairsSnapshot(), producedLater));
                 }
 
                 TimeSpan judged = System.Diagnostics.Stopwatch.GetElapsedTime(judgeStart);
-                // on이고 hit면 생성하지 않는다: 이 모듈의 "stage"는 게시본이다(2.7절 3항). 뒤 모듈의 --import·--include-dir가 stage를 가리키고
-                // import 내용 해시도 stage를 읽으므로, 게시본을 stage로 옮겨 인자·key를 shadow와 같게 둔다(파일 복사 — MetaCompiler 실행보다
-                // 훨씬 싸다).
+                // on이고 hit면 생성하지 않는다: 이 모듈의 "stage"는 게시본이다(2.7절 3항). 뒤 모듈의 인자는 여전히 stage를 가리키므로, 그 모듈을
+                // 실제로 다시 만들 때 게시본을 stage로 옮긴다(StagePredecessors). 아무도 다시 만들지 않으면 옮기지 않는다.
                 if (session is { Skips: true } && judgement is { Hit: true })
                 {
-                    long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                    CopyPublishedToStage(run, StageRoot(run.Name), StageDescriptor(run.Name), StageBindingSchema(run.Name), Inventory(run.Name));
-                    TimeSpan copied = System.Diagnostics.Stopwatch.GetElapsedTime(copyStart);
+                    keptDescriptors[Path.GetFullPath(StageDescriptor(run.Name))] = run.Descriptor;
                     lock (moduleGate)
                     {
-                        stagePairs.AddRange(PairsOf(run));
+                        stageCopies.Add(run.Name, new Lazy<bool>(() => CopyToStage(run)));
                         skipped.Add(run.Name);
                         reports[run.Name] = ModuleReport(run.Name, "reflection", TimeSpan.Zero, null, null, null, judgement);
                         reports[run.Name]["skipped"] = true;
                         reports[run.Name]["judgeMilliseconds"] = (long)judged.TotalMilliseconds;
-                        reports[run.Name]["copyMilliseconds"] = (long)copied.TotalMilliseconds;
                     }
 
                     session.NoteSkipped();
                     return null;
                 }
 
+                Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), "Public"));
+                Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), "Private"));
+                Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), MetadataModule.SourceDirectoryName));
                 // 인자는 응답 파일로 넘긴다: 헤더가 많은 모듈은 --input·--include 쌍만으로 Windows 명령줄 상한(32,767자)을 넘는다
                 // (Docs/Design/ReflectionGeneratedSources.ko.md 6.3절). 파일은 한 줄에 인자 하나이고 모듈 출력 루트 밖(stage 바로
                 // 아래)에 둔다 — 출력 루트 안이면 --check의 남는 파일 검사와 게시 대상에 섞인다.
@@ -374,6 +405,12 @@ public static class MetadataRunner
                             Directory.CreateDirectory(staged);
                         }
                     }
+                }
+
+                // 받은 결과는 앞선 모듈의 stage를 읽지 않는다.
+                if (received is null)
+                {
+                    StagePredecessors(run.Name);
                 }
 
                 ProcessResult generated = received is not null ? new ProcessResult(0, received.StdOut, received.StdErr)
@@ -650,7 +687,8 @@ public static class MetadataRunner
     }
 
     private static IReadOnlyList<StepKeyPart> ReflectionKey(MetadataSession session, MetadataModule run, IReadOnlyList<string> arguments, string stage,
-        string toolId, string? definitions, IReadOnlyList<string> produced, bool headerFrontEnd, MetadataResultStore? shared, string? sharedToolId, out string? sharedKey)
+        string toolId, string? definitions, IReadOnlyList<string> produced, bool headerFrontEnd, IReadOnlyDictionary<string, string> kept,
+        MetadataResultStore? shared, string? sharedToolId, out string? sharedKey)
     {
         // include 디렉터리 목록은 clang이 헤더를 찾는 문맥이다. 새 앞단은 모듈 리플렉션 헤더와 import descriptor만 읽으므로(Docs/Design/ReflectionHeaderParser.ko.md
         // 8절) 목록을 key에 넣지 않는다 — 의존 모듈 include 폴더에 파일이 생기거나 지워져도 메타를 다시 돌리지 않는다.
@@ -671,7 +709,7 @@ public static class MetadataRunner
         List<string> inputContents = MetadataActions.Contents(session, run.Headers.Select(header => header.Path), null);
         List<string> definitionContents = definitions is null ? ["none"] : MetadataActions.Contents(session, [definitions], null);
         List<string> manifestContents = MetadataActions.Contents(session, [run.Manifest], null);
-        List<string> importContents = MetadataActions.Contents(session, imports, stage);
+        List<string> importContents = MetadataActions.Contents(session, imports, stage, kept);
         // 지역 key와 같은 값을 작업 사본의 자리를 뺀 철자로 담는다. 구획 이름이 목록의 경계를 가른다.
         sharedKey = shared is null ? null : MetadataResultStore.KeyOf(new[]
         {
@@ -719,8 +757,8 @@ public static class MetadataRunner
         ["reason"] = judgement.Hit ? null : judgement.Reason
     };
 
-    // on에서 건너뛴 모듈의 게시본을 stage로 옮긴다(생성 Public·Private·Source 파일, descriptor, binding schema, inventory). 뒤 모듈의 인자·key가
-    // shadow와 같은 stage 경로를 쓰게 한다(Docs/Design/BuildReuse 2.7절 3항).
+    // on에서 건너뛴 모듈의 게시본을 stage로 옮긴다(생성 Public·Private·Source 파일, descriptor, binding schema, inventory). 뒤 모듈의 MetaCompiler가
+    // shadow와 같은 stage 경로에서 읽게 한다(Docs/Design/BuildReuse 2.7절 9항).
     private static void CopyPublishedToStage(MetadataModule run, string stageRoot, string descriptor, string bindingSchema, string inventory)
     {
         foreach ((string folder, string published) in new[] { ("Public", run.GeneratedPublic), ("Private", run.GeneratedPrivate),

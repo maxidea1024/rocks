@@ -130,6 +130,8 @@ public:
         // 한 패스에 몇 개만 바뀌므로 작업과 묶음을 줄인다. 크기는 나가는 것과 무관하다.
         Server().LimitCaptureBatches(1 + desc.seed % 3, 2 + desc.seed % 2);
         Server().SetTrafficDetail(measuresFields_);
+        // 쪽지는 작업 안에서 메모리를 쓴다. 절반의 판은 쪽지 없이 쓴다.
+        host_.server.takesNotes = measuresFields_;
         const uint32 refineMs = Refines[Below(4)];
         const uint32 delayMs = Delays[Below(4)];
         Interest().SetSettings({.cellSize = Below(2) == 0 ? 700.0 : 5'000.0,

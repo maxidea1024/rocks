@@ -23,6 +23,7 @@
 #include <FontTools/TextLibraryDataCook.h>
 #include <GameFeaturesCook/GameFeatureDataCook.h>
 #include <LevelAssetsEditor/LevelCook.h>
+#include <LevelAssetsEditor/LevelHlodDataCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
 #include <MaterialCook/MaterialFunctionCookProcessor.h>
@@ -137,6 +138,9 @@ struct ProductCookProcessors {
     RichTextStyleSheetCookProcessor richTextStyleSheet;
     // 레벨(LevelPackage 4.1절 — 등록이 처리기 테이블의 TypeRegistry를 건다).
     LevelCookProcessor level;
+    LevelHlodDataCookProcessor levelHlodData;
+    // 에디터 도구만 읽는 설정 에셋이 함께 쓴다(HLOD 층).
+    ToolInputCookProcessor toolInput;
     // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 테이블의
     // TypeRegistry를 건다). 레벨 처리기의 PrefabPlacement 배치 쿠커이기도 하다(16.37.3절 B1).
     PrefabCookProcessor prefab;

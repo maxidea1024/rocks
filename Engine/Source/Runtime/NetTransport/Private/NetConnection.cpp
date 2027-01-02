@@ -199,14 +199,15 @@ void NetConnection::Close(NetCloseReason reason, StringView text) noexcept {
     SetState(NetConnectionState::Closing);
 }
 
-Result<uint32> NetConnection::TrySendMessage(Span<const uint8> message) noexcept {
+Result<uint32> NetConnection::TrySendMessage(Span<const uint8> message,
+                                             const NetMessageOptions& options) noexcept {
     NetJobRunner::RequireOutsideJob(
         "NetConnection::TrySendMessage was called while packets are written");
     if (state_ != NetConnectionState::Open || dropping_ || closeAfterMessages_) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 
-    auto queued = reliable_.TryQueue(message);
+    auto queued = reliable_.TryQueue(message, options);
     if (!queued && queued.Error() == ErrorCode::CapacityExceeded) {
         // 하나라도 빠지면 순서 보장이 깨지므로 이어 갈 수 없다.
         Close(NetCloseReason::ReliableOverflow);
@@ -471,6 +472,7 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, uint64 nowNs,
         captured.connection = id_;
         captured.datagramBytes = static_cast<uint16>(packet.datagramBytes);
         captured.direction = NetCaptureDirection::Received;
+        captured.isGuarded = !keepsCapturedMessages_;
         captured.body = body;
         capture_.Add(captured);
     }
@@ -1021,7 +1023,12 @@ bool NetConnection::SealPacket(const NetPacketWriter& packet, const NetAddress& 
         captured.datagramBytes = static_cast<uint16>(datagramBytes);
         captured.direction = NetCaptureDirection::Sent;
         captured.body = body;
-        capture_.Add(captured);
+        if (options.hasNotes) {
+            captured.notes = notes_.View();
+            captured.isNotesCut = notes_.IsCut();
+        }
+
+        capture_.Add(captured, captured.notes.IsEmpty() ? nullptr : captureNames_);
     }
 
     // 봉인하지 못해도 쓴 항목의 결말은 온다. 그때는 연결이 끝나며 잃은 것으로 알린다.
@@ -1146,6 +1153,11 @@ bool NetConnection::BuildPacket(uint32 worker, bool isDetailed, bool& more) noex
     NetPacketWriter packet(
         Span<uint8>(NextDatagram().Data() + NetTransportHeaderBytes, NetMaxBodyBytes),
         canRecord ? ledger_.FreeItemCount() : 0);
+    if (writesNotes_) {
+        notes_.Clear();
+        packet.SetNotes(&notes_);
+    }
+
     const bool hasAck = history_.HasReceived();
     if (hasAck) {
         packet.BeginFrame(NetFrameKind::Ack);
@@ -1184,7 +1196,8 @@ bool NetConnection::BuildPacket(uint32 worker, bool isDetailed, bool& more) noex
                     {.hasAck = hasAck,
                      .eliciting = packet.HasElicitingFrame(),
                      .shouldRecord = canRecord,
-                     .isDetailed = isDetailed})) {
+                     .isDetailed = isDetailed,
+                     .hasNotes = writesNotes_})) {
         more = false;
         return false;
     }

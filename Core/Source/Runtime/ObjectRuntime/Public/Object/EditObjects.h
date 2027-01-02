@@ -90,6 +90,20 @@ protected:
     ~EditObserver() = default;
 };
 
+// 타입이 아니라 편집기가 정하는 거부다(예: 레벨에 놓은 prefab의 Actor는 아직 고칠 수 없다). 타입의
+// canEdit hook과 같은 자리에서 hook보다 먼저 묻고, 거부의 결과도 같다: EditObjects·EditField와
+// InteractiveEdit의 시작은 Unsupported이고 CanEditTargets는 그 대상의 색인이다. 출처가
+// Propagation이나 Undo인 편집에는 묻지 않는다. 사용자가 새로 고치는 것이 아니기 때문이다. 소유
+// 스레드에서 불린다.
+class EditGuard {
+public:
+    // object의 query 자리를 고쳐도 되는지다. 아무것도 바꾸지 않는다.
+    virtual bool AllowsEdit(ObjectHandle object, const EditQuery& query) const noexcept = 0;
+
+protected:
+    ~EditGuard() = default;
+};
+
 // Registry 범위 관찰자 목록이다(ObjectRegistry::SetEditObservers로 건다 — 목록이 Registry보다 오래
 // 살거나 먼저 떼어야 한다). 소유 스레드에서만 쓴다. 발행 중 추가는 이번 발행에 들어가지 않고 제거는
 // 즉시다(CN-D7·CN-D18). After·Cancelled는 그 편집의 Before를 받았고 아직 등록된 관찰자에게만 간다.
@@ -115,6 +129,15 @@ public:
 
     usize Count() const noexcept;
 
+    // 문지기를 건다. 하나뿐이며 null이면 뗀다. guard는 뗄 때까지 살아야 한다.
+    void SetGuard(const EditGuard* guard) noexcept {
+        guard_ = guard;
+    }
+
+    const EditGuard* Guard() const noexcept {
+        return guard_;
+    }
+
 private:
     friend struct EditDispatch;
 
@@ -125,6 +148,7 @@ private:
     };
 
     Array<Entry> entries_;
+    const EditGuard* guard_ = nullptr;
     uint64 nextSerial_ = 1;
     uint32 dispatching_ = 0;
     bool removed_ = false;

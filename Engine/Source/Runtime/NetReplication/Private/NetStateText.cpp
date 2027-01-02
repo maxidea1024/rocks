@@ -1,4 +1,5 @@
 #include "NetStateTextParts.h"
+#include "NetStateWire.h"
 
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetSchemaTable.h>
@@ -6,6 +7,17 @@
 #include <NetReplication/NetTypeNames.h>
 
 namespace rocks::net {
+
+uint64 MostBits(const NetSchema& schema) noexcept {
+    uint64 bits = 0;
+    for (usize index = 0; index < schema.Fields().Size(); ++index) {
+        const uint32 units = schema.Fields()[index].unitCount;
+        bits += schema.FieldNode(index).maxBits + (units != 0 ? MostFieldMaskBits(units) : 0);
+    }
+
+    return bits;
+}
+
 namespace {
 
 constexpr usize SchemaHashCharacters = 8;
@@ -137,13 +149,9 @@ Result<void> DescribeSchemas(const NetSchemaTable& table, const NetStateStore& s
     for (const uint32 number : order) {
         const NetTypeSchema& type = *table.At(number);
         const NetSchema& schema = type.Schema();
-        uint64 bits = 0;
-        for (usize field = 0; field < schema.Fields().Size(); ++field) {
-            bits += schema.FieldNode(field).maxBits;
-        }
-
         char hash[ContentHash::HexBytes + 1];
         type.Hash().ToHex(hash);
+        const uint64 bits = MostBits(schema);
         const usize count = store.CountOf(type);
         out.AppendFormat("{} {}: {} fields, {} RPCs, {} state bytes, at most {} bits, {} objects\n",
                          StringView(hash, SchemaHashCharacters), schema.Name(),

@@ -215,9 +215,9 @@ private:
     bool CaptureObject(NetStateRef ref, const Object& object, const PlainResult& plain,
                        const NetValueContext& context, NetCaptureResult& result) noexcept;
     // 필드 하나를 양자화하고 그것이 가리키는 대상을 적는다. 적지 못하면 recorded가 거짓이고 그
-    // 필드는 다음에 다시 해야 한다.
+    // 필드는 다음에 다시 해야 한다. 바뀌었으면 units에 바뀐 단위를 적는다(NetSchema::Quantize).
     Result<bool> QuantizeField(NetStateRef ref, const Object& object, usize field,
-                               NetValueContext& context, bool& recorded) noexcept;
+                               NetValueContext& context, bool& recorded, uint64& units) noexcept;
     // 표시된 필드를 다시 읽는다. 있는 객체에서 읽지 못한 것이 있으면 거짓이다.
     bool Reread(NetStateRef ref, uint32 revision, const NetValueContext& context) noexcept;
     // 처음 상태를 담지 못한 채 없어졌으면 뺀다.

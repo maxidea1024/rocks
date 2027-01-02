@@ -3,6 +3,7 @@
 #include "AssistantStyle.h"
 #include "EditorAgentLog.h"
 
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SharedPtr.h>
@@ -15,7 +16,6 @@
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <Localization/Loc.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::editor {

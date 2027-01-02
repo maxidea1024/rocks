@@ -867,51 +867,6 @@
     "ToolElements.MessageDialog.Title": {
       "source": "Message"
     },
-    "ToolElements.OutputLog.Categories": {
-      "source": "Categories"
-    },
-    "ToolElements.OutputLog.CategoryFilters": {
-      "source": "Category Filters"
-    },
-    "ToolElements.OutputLog.Clear": {
-      "source": "Clear Log"
-    },
-    "ToolElements.OutputLog.CommandHint": {
-      "source": "Enter Console Command"
-    },
-    "ToolElements.OutputLog.Errors": {
-      "source": "Errors"
-    },
-    "ToolElements.OutputLog.FilterAll": {
-      "source": "All"
-    },
-    "ToolElements.OutputLog.FilterFiltered": {
-      "source": "Filtered"
-    },
-    "ToolElements.OutputLog.FilterNone": {
-      "source": "None"
-    },
-    "ToolElements.OutputLog.Filters": {
-      "source": "Filters"
-    },
-    "ToolElements.OutputLog.FiltersToolTip": {
-      "source": "Add an output log filter."
-    },
-    "ToolElements.OutputLog.Messages": {
-      "source": "Messages"
-    },
-    "ToolElements.OutputLog.SearchHint": {
-      "source": "Search Log"
-    },
-    "ToolElements.OutputLog.ShowAll": {
-      "source": "Show All"
-    },
-    "ToolElements.OutputLog.Verbosity": {
-      "source": "Verbosity"
-    },
-    "ToolElements.OutputLog.Warnings": {
-      "source": "Warnings"
-    },
     "ToolElements.PropertyGrid.AddElement": {
       "source": "Add Element"
     },

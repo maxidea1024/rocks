@@ -40,7 +40,7 @@ public:
 | backend | 수신 | 송신 | 비고 |
 | --- | --- | --- | --- |
 | Win64 | non-blocking `WSARecvFrom` 반복 | `WSASendTo` 반복 | `SIO_UDP_CONNRESET`을 꺼서 ICMP port unreachable이 수신 오류로 돌아오지 않게 한다. Registered I/O는 NW9g 측정에서 수신·송신이 병목일 때만 더한다 |
-| Posix | `recvmsg` 반복. Linux는 `recvmmsg` | `sendmsg` 반복. Linux는 `sendmmsg` | Linux `UDP_SEGMENT`(GSO)와 `SO_REUSEPORT`는 NW9g의 측정으로 정한다(7.41절) |
+| Posix | `recvmsg` 반복. Linux는 `recvmmsg` | `sendmsg` 반복. Linux는 `sendmmsg` | Linux `UDP_SEGMENT`(GSO)와 `SO_REUSEPORT`는 BS6 뒤의 측정으로 정한다(7.60절) |
 | 메모리 | 프로세스 안 queue | 같은 queue | 시험, 프로세스 안 연결, `NetBot`의 한 프로세스 부하. 시간은 호출자가 넣는다(3.11절) |
 
 - 소켓 옵션: 수신·송신 버퍼(서버 기본 4 MiB, 클라이언트 512 KiB — `net.socket.recv_buffer`·`net.socket.send_buffer`), IP 조각 금지(DF), 수신 시각은 수신 lane이 monotonic clock으로 찍는다.
@@ -149,7 +149,7 @@ Transport 패킷의 평문 본문은 frame의 나열이다. frame은 byte 경계
   - **객체 흐름**: (연결, 루트 복제 객체)마다 있는 **순서 영역**이다. 따로 운반로를 갖지 않는다. 그 객체와 subobject의 신뢰 RPC가 이 흐름의 순번을 받고, 본문은 한 패킷에 들면 객체 레코드나 `Rpc` frame에 그대로 실리고 크면 제어 흐름 메시지로 간다(8.3절). 받는 쪽은 객체 흐름 순번 순서로 실행한다. 서로 다른 객체의 흐름은 서로를 막지 않는다.
 - 순번은 제어 흐름 32 bit, 객체 흐름 16 bit다(wire에는 창 기준 하위 bit만). 받는 쪽은 순번 순서로 전달하고, 먼저 온 것은 창(제어 256개, 객체 32개) 안에서 붙잡아 둔다. 보내는 쪽의 미확정 상한도 같은 수다.
 - 한 패킷에 다 못 싣는 제어 흐름 메시지는 조각으로 나눈다: `Message` frame = 순번, 조각 번호·총수, byte들. 보내는 쪽의 상한은 `net.reliable.max_message`(기본이자 최대 256 KiB)이고, 받는 쪽은 자기 설정과 무관하게 256 KiB까지 받는다(wire 상수). 양쪽 설정이 달라도 위반이 되지 않는다. 참가 전 연결은 4 KiB까지만 받는다(5.1절). 넘으면 보내는 쪽에서 오류다.
-- `Message` frame의 배치(길이 뒤): 순번의 하위 10 bit, 조각인지 1 bit, 조각이면 조각 번호 8 bit와 총수 − 1 8 bit, byte 정렬, 내용. 창이 256이므로 10 bit로 순번이 하나로 정해진다.
+- `Message` frame의 배치(길이 뒤): 순번의 하위 10 bit, 비밀인지 1 bit([7.64절](07i-CaptureNotes.ko.md)), 조각인지 1 bit, 조각이면 조각 번호 8 bit와 총수 − 1 8 bit, byte 정렬, 내용. 창이 256이므로 10 bit로 순번이 하나로 정해진다.
 - 조각은 **1,024 byte 고정**이고 마지막만 짧다. 크기가 정해져 있어 재전송이 (순번, 조각 번호)만으로 된다. 한 패킷에 ACK와 함께 들고, 256 KiB가 꼭 256조각이다. 1,024 byte 이하의 메시지는 나누지 않고 한 패킷에 여럿을 싣는다.
 - **크기 창**: 가장 오래된 미확정 메시지부터 센 크기 합이 512 KiB(wire 상수)를 넘게 새 메시지를 시작하지 않는다. 받는 쪽이 붙잡은 합도 이것을 넘을 수 없고, 넘기면 위반이다(보내는 쪽의 가장 오래된 순번은 받는 쪽의 다음 순번보다 앞서지 않으므로 올바른 상대는 걸리지 않는다). 상대 하나가 쓰게 할 수 있는 메모리가 여기서 정해진다.
 - 위반: 창 밖의 순번, 상한을 넘는 크기, 빈 내용, 마지막이 아닌데 1,024 byte가 아닌 조각, 앞 조각과 다른 총수. 참가 전에는 메시지 크기와 붙잡아 둘 수를 함께 줄인다(`SetReceiveLimits` — 4 KiB, 8개). 이미 받은 조각과 이미 전달한 순번은 버리고 ACK한다. 메모리가 모자라 담지 못하면 위반이 아니고 ACK하지 않는다(다시 온다).

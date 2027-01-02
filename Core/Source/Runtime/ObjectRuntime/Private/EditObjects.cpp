@@ -115,15 +115,27 @@ NotifyGroup OpenNotifyGroup(ObjectRegistry& registry, const ObjectAccessContext&
     return Move(opened.Value());
 }
 
-// objects 중 items 하나라도 타입 hook canEdit이 거부한 첫 대상의 색인이다(모두 받으면
-// NoTargetIndex). 질문 출처는 origin이다. 타입 조회·Resolve 오류는 그 오류다.
+// objects 중 items 하나라도 문지기(EditGuard)나 타입 hook canEdit이 거부한 첫 대상의 색인이다(모두
+// 받으면 NoTargetIndex). 질문 출처는 origin이다. 타입 조회·Resolve 오류는 그 오류다.
 Result<uint32> FindRefusedTarget(ObjectRegistry& registry, const ObjectAccessContext& access,
                                  Span<const ObjectHandle> objects, Span<const EditItem> items,
                                  EditOrigin origin) noexcept {
+    const EditObservers* observers = registry.GetEditObservers();
+    const bool isReplay = origin == EditOrigin::Propagation || origin == EditOrigin::Undo;
+    const EditGuard* guard = observers != nullptr && !isReplay ? observers->Guard() : nullptr;
     for (uint32 index = 0; index < objects.Size(); ++index) {
         auto lease = registry.AcquireType(access, objects[index]);
         if (!lease) {
             return Result<uint32>::Failure(lease.Error());
+        }
+
+        // hook이 없는 타입도 문지기에는 묻는다.
+        for (usize item = 0; guard != nullptr && item < items.Size(); ++item) {
+            const PropertyPath& path = items[item].path;
+            if (!guard->AllowsEdit(objects[index],
+                                   EditQuery{path.steps[0].fieldId, path, origin})) {
+                return Result<uint32>::Success(index);
+            }
         }
 
         const RuntimeTypeOps::EditHookOps hooks = lease.Value().Ops().editHooks;

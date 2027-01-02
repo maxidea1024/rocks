@@ -12,6 +12,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelEntityLookup.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Object/NativeEditData.h>
 #include <Object/TypeLease.h>
 #include <World/EntityRef.h>
@@ -196,6 +197,22 @@ Result<void> ReplaceNativeNodes(NativeRun& run, TryoutLevelBody& body) noexcept 
     return Result<void>::Success();
 }
 
+// 합친 본문의 타입과 그 값이 고른 클래스를 types에 더한다(TypeId 순·중복 없음).
+Result<void> AddBodyClassTypes(const LevelBodyEncodeResult& body, Array<TypeId>& types) noexcept {
+    for (const WorldBodyType& row : body.description.types) {
+        if (auto pushed = types.TryPushBack(row.type); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto added = types.TryAppend(body.classUses.View()); !added) {
+        return added;
+    }
+
+    SortLevelTypes(types);
+    return Result<void>::Success();
+}
+
 } // namespace tryout_level_embed
 
 Result<void> EmbedTryoutLevels(Allocator& allocator, World& edit, EditorPackageSet& packages,
@@ -260,15 +277,26 @@ Result<void> EmbedTryoutLevels(Allocator& allocator, World& edit, EditorPackageS
     LevelRecodeComponentData componentData;
     componentData.cook = &tryout_level_embed::TakeNativeNodes;
     componentData.user = &native;
+    // 안쪽 레벨의 배치와 객체가 쓰는 클래스도 상주시켜야 한다. 바깥 배치의 것까지 다시 모은다.
+    Array<TypeId> classTypes(allocator);
+    Array<AssetId> placedSources(allocator);
+    LevelRecodePlacements placements;
+    placements.hooks = &hooks;
+    placements.classTypes = &classTypes;
+    placements.sources = &placedSources;
     LevelBodyEncodeResult embedded(allocator);
     LevelRecodeReport report;
     auto recoded =
         RecodeLevelBodyCooked(allocator, edit.Objects(), body.level, body.bytes.View(),
                               WorldBodyTables{body.types.View(), body.subobjects.View()},
                               tryout_level_embed::TryoutEmbedRegistryContext, TryoutLevelCopyUse,
-                              embedded, report, nullptr, nullptr, &componentData, &cells);
+                              embedded, report, &placements, nullptr, &componentData, &cells);
     if (recoded) {
         recoded = tryout_level_embed::ReplaceNativeNodes(native, body);
+    }
+
+    if (recoded) {
+        recoded = tryout_level_embed::AddBodyClassTypes(embedded, classTypes);
     }
 
     if (!recoded) {
@@ -285,6 +313,8 @@ Result<void> EmbedTryoutLevels(Allocator& allocator, World& edit, EditorPackageS
     body.types = Move(embedded.description.types);
     body.subobjects = Move(embedded.description.subobjects);
     body.actorCount = embedded.actorCount;
+    body.classTypes = Move(classTypes);
+    body.placedSources = Move(placedSources);
     body.streaming.descriptors = Move(streaming.descriptors);
     body.streaming.embeddedInstances = Move(streaming.embeddedInstances);
     return Result<void>::Success();

@@ -38,6 +38,7 @@ internal static partial class MetaTests
                 "ROCKS_PROPERTY(Replicated, Predicted, Transient) bool jump = false;\n" +
                 "ROCKS_PROPERTY(Replicated, NetMaxCount = 6, NetMaxElementBytes = 32) rocks::OrderedMap<rocks::String, rocks::int32> names;\n" +
                 "ROCKS_SETTER(SetZeta, zeta)\nROCKS_SETTER(SetLocal, local)\nROCKS_PROPERTY(Replicated, Notify) rocks::int32 gold = 0;\nROCKS_SETTER(SetGold, gold)\n" +
+                "ROCKS_PROPERTY(Replicated, NetDelta) Leaf position;\n" +
                 "private:\nvoid OnZeta(rocks::int64) noexcept {}\nvoid OnItems(const rocks::Array<rocks::int32>&) noexcept {}\n};\n" +
                 "ROCKS_CLASS()\nclass Child : public Value {\nROCKS_GENERATED_BODY()\npublic:\n" +
                 "explicit Child(rocks::Allocator& allocator) noexcept : Value(allocator) {}\n" +
@@ -66,6 +67,7 @@ internal static partial class MetaTests
                 ".order=2u,.maxCount=5u}",
                 ".split=true,.order=3u}",
                 ".predicted=true,.order=4u}",
+                ".delta=true,.order=7u}",
                 "detail::ContainerOpsOf<decltype(::probe::Value::items)>()",
                 "OnReplicatedOf<&::probe::Value::zeta>()",
                 ".order=5u,.maxCount=6u,.maxElementBytes=32u}",
@@ -141,6 +143,7 @@ internal static partial class MetaTests
             }
 
             await probe.RejectAsync(BindsPreamble + BindsVec3 + Vec3Class + "ROCKS_PROPERTY(Replicated, NetSplit)" + Vec3Field, "RMC3503", "NetSplit");
+            await probe.RejectAsync(BindsPreamble + BindsVec3 + Vec3Class + "ROCKS_PROPERTY(Replicated, NetDelta)" + Vec3Field, "RMC3503", "NetDelta");
         });
 
         // 값(RMC3500).
@@ -171,6 +174,7 @@ internal static partial class MetaTests
             NetNumber("Predicted"),
             NetStruct("ROCKS_PROPERTY(Replicated) rocks::int32 count = 0;"),
             NetStruct("ROCKS_PROPERTY(NetCondition = \"OwnerOnly\") rocks::int32 count = 0;"),
+            NetStruct("ROCKS_PROPERTY(NetDelta) rocks::int32 count = 0;"),
             NetValue("ROCKS_PROPERTY(Replicated) rocks::uint8 open : 1 = 0;"),
             NetValue("explicit Value(rocks::Allocator& allocator) noexcept : changed(allocator) {}\nROCKS_PROPERTY(Replicated) rocks::Event<> changed;"),
             NetValue(EditorDataOpen + "ROCKS_PROPERTY(EditorOnly, Replicated) rocks::int32 count = 0;\n#endif")],
@@ -204,7 +208,9 @@ internal static partial class MetaTests
             NetNumber("Replicated, Predicted, NetCondition = \"SkipOwner\""),
             NetNumber("Replicated, Predicted, NetCondition = \"InitialOnly\""),
             NetNumber("Replicated, Predicted, NetGroup = \"Team\""),
-            NetNumber("Replicated, NetSplit")],
+            NetNumber("Replicated, NetSplit"),
+            NetNumber("Replicated, NetDelta"),
+            NetValue("ROCKS_PROPERTY(Replicated, NetSplit, NetDelta) Leaf value;", Leaf)],
             "RMC3503", "");
 
         // 수(RMC3505).

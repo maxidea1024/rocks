@@ -344,6 +344,10 @@ Result<void> SourceCollector::CollectActor(ObjectHandle actor, const LevelTask& 
             losses = losses | MeshBatchActorLoss::Streaming;
         }
 
+        if (!value.IncludesInHlod() || !value.HlodLayer().IsNull()) {
+            losses = losses | MeshBatchActorLoss::Hlod;
+        }
+
         return components.TryAppend(value.Components());
     });
     if (!read) {
@@ -403,10 +407,11 @@ Result<void> SourceCollector::CollectActor(ObjectHandle actor, const LevelTask& 
 
     Log::Warning(LogMeshBatch,
                  "Actor {Actor} loses more than its meshes when batched (class behavior: "
-                 "{Behavior}, tags: {Tags}, streaming values: {Streaming})",
+                 "{Behavior}, tags: {Tags}, streaming values: {Streaming}, HLOD values: {Hlod})",
                  reduced.name.View(), HasLoss(losses, MeshBatchActorLoss::ClassBehavior),
                  HasLoss(losses, MeshBatchActorLoss::Tags),
-                 HasLoss(losses, MeshBatchActorLoss::Streaming));
+                 HasLoss(losses, MeshBatchActorLoss::Streaming),
+                 HasLoss(losses, MeshBatchActorLoss::Hlod));
     return report_.reduced.TryPushBack(Move(reduced));
 }
 

@@ -3,8 +3,10 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <NetTransport/NetCaptureNotes.h>
 #include <NetTransport/NetConnectionEvents.h>
 #include <NetTransport/NetProtocol.h>
 
@@ -23,7 +25,8 @@ enum class NetCaptureDirection : uint8 {
     Received = 1,
 };
 
-// 캡처한 패킷 하나다. body는 봉인하기 전(연 뒤)의 평문 frame 나열이다.
+// 캡처한 패킷 하나다. body는 봉인하기 전(연 뒤)의 평문 frame 나열이다. 비밀로 표시한 Message
+// frame(NetMessageHead)은 머리 뒤가 0으로 지워져 있다.
 struct NetCapturedPacket {
     uint64 timeNs = 0;
     uint64 number = 0;
@@ -31,26 +34,42 @@ struct NetCapturedPacket {
     uint32 connection = 0;
     uint16 datagramBytes = 0;
     NetCaptureDirection direction = NetCaptureDirection::Sent;
+    // 상대를 들이기 앞에 받은 것이다. 표시를 믿지 않고 모든 메시지의 내용과, 읽지 못하는 frame부터
+    // 그 뒤를 모두 지웠다. 그때의 0은 상대가 보낸 것이 아니다.
+    bool isGuarded = false;
+    // 주석을 적었으나 자리가 없어 버렸다. 아무것도 쓰지 않은 것과 가른다.
+    bool isNotesCut = false;
     Span<const uint8> body;
+    Span<const uint8> notes; // NetPacketNotes의 형식. 보낸 것에만 있다
+    // 쪽지가 쓰는 이름 표다. ring에서 꺼낸 것에는 names가, 파일에서 읽은 것에는 그 파일 안의 번호가
+    // 있다(0은 없음).
+    const NetCaptureNames* names = nullptr;
+    uint32 namesNumber = 0;
 };
 
 // 연결마다 두는 최근 패킷의 ring이다(Docs/Design/GameNetworking 10.10절). wire는 암호화돼 있어 외부
 // 도구로 볼 수 없으므로 평문을 여기서 뜬다. 넘치면 오래된 것부터 지운다.
+//
+// 비밀은 여기에 담는 사본에서 지운다(7.64절). 자동 dump와 연속 캡처가 모두 이 사본을 읽는다. 넘겨준
+// 본문은 고치지 않는다.
 //
 // 처음 Add에서 자리를 잡는다. 할당이 실패하면 캡처만 꺼진다(통신은 계속한다).
 class ROCKS_NETTRANSPORT_API NetCaptureRing {
 public:
     NetCaptureRing() noexcept;
 
-    // 본문에 쓸 byte 수다. 0이면 끈다. 이미 뜬 것은 버린다. ROCKS_WITH_NET_CAPTURE가 0이면 늘
-    // 꺼져 있다.
+    // 본문, 주석, 항목 표에 쓸 byte 수의 합이다. 0이거나 너무 작으면 끈다. 이미 뜬 것은 버린다.
+    // ROCKS_WITH_NET_CAPTURE가 0이면 늘 꺼져 있다.
     void SetCapacity(usize bytes) noexcept;
 
     bool IsEnabled() const noexcept {
         return capacity_ != 0;
     }
 
-    void Add(const NetCapturedPacket& packet) noexcept;
+    // names는 packet.notes가 쓰는 표다. 이것을 가리키는 패킷이 모두 밀려날 때까지 쥔다. 본문과
+    // 주석이 함께 들어가지 않으면 주석만 버린다.
+    void Add(const NetCapturedPacket& packet,
+             const SharedPtr<const NetCaptureNames>& names = nullptr) noexcept;
 
     uint32 Count() const noexcept {
         return count_;
@@ -61,20 +80,39 @@ public:
         return firstEntry_ + count_;
     }
 
-    // index 0이 가장 오래된 것이다. body는 다음 Add까지 유효하다.
+    // index 0이 가장 오래된 것이다. span과 names는 다음 Add까지 유효하다.
     NetCapturedPacket At(uint32 index) const noexcept;
 
 private:
     struct Entry {
-        NetCapturedPacket packet; // body는 쓰지 않는다
-        uint64 begin = 0;         // 본문 ring의 누적 위치
-        uint32 byteCount = 0;
+        uint64 timeNs = 0;
+        uint64 number = 0;
+        uint64 begin = 0; // 본문 ring의 누적 위치. 본문 뒤에 주석이 있다
+        uint32 tick = 0;
+        uint32 connection = 0;
+        uint32 names = 0; // names_의 누적 위치
+        uint16 bodyBytes = 0;
+        uint16 noteBytes = 0;
+        uint16 datagramBytes = 0;
+        NetCaptureDirection direction = NetCaptureDirection::Sent;
+        bool isGuarded = false;
+        bool isNotesCut = false;
+        bool hasNames = false;
     };
+
+    struct HeldNames {
+        SharedPtr<const NetCaptureNames> names;
+        uint32 packets = 0;
+    };
+
+    bool TryHold(const SharedPtr<const NetCaptureNames>& names, Entry& entry) noexcept;
 
     void DropOldest() noexcept;
 
     Array<Entry> entries_;
     Array<uint8> bytes_;
+    Array<HeldNames> names_; // 뜬 차례다
+    uint32 firstNames_ = 0;  // names_의 누적 위치
     usize capacity_ = 0;
     uint64 firstEntry_ = 0; // entries_의 누적 위치
     uint64 byteBegin_ = 0;
@@ -116,6 +154,7 @@ public:
 
     void Begin(const NetCaptureInfo& info) noexcept;
     void AddConnection(const NetCaptureConnection& connection) noexcept;
+    // packet.names가 처음 보는 표이면 먼저 쓴다. 그 표는 이 호출 동안만 살아 있으면 된다.
     void AddPacket(const NetCapturedPacket& packet) noexcept;
     void AddEvent(uint32 connection, const NetConnectionEvent& event) noexcept;
 
@@ -129,7 +168,10 @@ public:
     Result<Span<const uint8>> TryFinish() noexcept;
 
 private:
+    void AddNames(const NetCaptureNames& names, uint32& number) noexcept;
+
     Array<uint8> bytes_;
+    Array<uint64> names_; // 이미 쓴 표의 Serial. 번호는 자리 + 1이다
     ErrorCode error_ = ErrorCode::None;
 };
 
@@ -141,6 +183,10 @@ public:
     }
 
     virtual void OnConnection(const NetCaptureConnection&) noexcept {
+    }
+
+    // 이름 표다. 이것을 가리키는 첫 패킷보다 먼저 온다. 번호는 1부터다.
+    virtual void OnNames(uint32, Span<const uint8>) noexcept {
     }
 
     virtual void OnPacket(const NetCapturedPacket&) noexcept {

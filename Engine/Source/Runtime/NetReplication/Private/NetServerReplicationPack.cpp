@@ -303,8 +303,11 @@ NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, 
         rpcs_->Track(connection.number, packet,
                      writer.calls.View().Slice(firstRpc, writer.calls.Size() - firstRpc));
         (void)writer.records.TryPushBack(Written{.index = index,
+                                                 .start = static_cast<uint32>(start),
                                                  .bits = static_cast<uint32>(result.bits),
-                                                 .fieldsEnd = connection.traffic.FieldCount()});
+                                                 .fieldsEnd = connection.traffic.FieldCount(),
+                                                 .callsEnd = writer.calls.Size(),
+                                                 .delta = writer.delta});
         packing.hasTried = true;
         packing.hasMore = packing.hasMore || (rpcs.left && isPresent);
         result.fit = Fit::Written;
@@ -650,6 +653,8 @@ bool NetServerReplication::WriteStateAs(uint32 worker, uint32 connection, NetPac
     // 메시지가 앞을 차지한 패킷에서는 들어가지 않아도 다음 패킷에 들어갈 수 있다.
     const bool isRoomy = packet.RemainingContentBytes() >= NetGuaranteedContentBytes;
     NetBitWriter& bits = packet.BeginFrame(NetFrameKind::State);
+    const usize contentStart = bits.BitPosition();
+    target->traffic.BeginNotes(packet.WantsNote());
     WriteStateHeader(bits, NetStateHeader{.worldEpoch = worldEpoch_,
                                           .revision = revision_,
                                           .serverTick = serverTick_,
@@ -688,6 +693,9 @@ bool NetServerReplication::WriteStateAs(uint32 worker, uint32 connection, NetPac
         writer.calls.Clear();
     } else {
         context.stats->Add(StatReplTokenBytes, writer.tokens.DefinitionBits() / NetBitsPerByte);
+        if (packet.WantsNote()) {
+            NoteFrame(writer, *target, contentStart, packet);
+        }
     }
 
     target->counts.deferred += isKept && hasDeferred ? 1 : 0;

@@ -1,3 +1,4 @@
+#include "../Private/NetStateTextParts.h"
 #include "NetPlaceTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -542,7 +543,16 @@ TEST(NetStateText_SchemasAreListedByName) {
     CHECK(server.Lines() == types.table.Count() + 1);
     CHECK(server.LineWith(" ReplicatedModel: ").EndsWith(" bits, 1 objects"));
     CHECK(server.LineWith(" ReplicatedWriter: ").EndsWith(" bits, 0 objects"));
-    CHECK(server.Line(types.table.Count()).StartsWith("14 classes, "));
+    CHECK(server.Line(types.table.Count()).StartsWith("15 classes, "));
+    // 상한에는 NetDelta 필드의 단위 mask도 든다: pose가 4 bit, step이 2 bit다.
+    const NetSchema& mover =
+        types.table.At(types.table.Find(TypeIdOf<reflection_fixture::ReplicatedMover>()))->Schema();
+    uint64 bits = 4 + 2;
+    for (usize field = 0; field < mover.Fields().Size(); ++field) {
+        bits += mover.FieldNode(field).maxBits;
+    }
+
+    CHECK(MostBits(mover) == bits);
     for (usize line = 1; line < types.table.Count(); ++line) {
         // 앞은 해시 여덟 자와 빈칸이다.
         const StringView above = server.Line(line - 1);

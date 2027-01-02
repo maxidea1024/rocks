@@ -28,8 +28,8 @@ constexpr usize TablesExecutionStateCount = 5;
 TEST(Plume_EngineConstantTable) {
     const Span<const PlumeEngineConstant> constants = PlumeEngineConstants();
     REQUIRE(constants.Size() == PlumeEngineConstantCount);
-    CHECK(PlumeEngineConstantCount == 53);
-    // UE FNiagaraConstants::Init SystemParameters 순서 전부.
+    CHECK(PlumeEngineConstantCount == 57);
+    // UE FNiagaraConstants::Init SystemParameters 순서 전부와 끝의 Rocks 단계 반복 정보 넷(PUD513).
     const StringView expected[] = {"Engine.WorldDeltaTime",
                                    "Engine.DeltaTime",
                                    "Engine.InverseDeltaTime",
@@ -82,7 +82,11 @@ TEST(Plume_EngineConstantTable) {
                                    "Engine.Emitter.InstanceSeed",
                                    "Emitter.SpawnGroup",
                                    "Emitter.SpawnInterval",
-                                   "Emitter.InterpSpawnStartDt"};
+                                   "Emitter.InterpSpawnStartDt",
+                                   "Engine.SimulationStage.IterationIndex",
+                                   "Engine.SimulationStage.NumIterations",
+                                   "Engine.SimulationStage.LoopIndex",
+                                   "Engine.SimulationStage.NumLoops"};
     REQUIRE(sizeof(expected) / sizeof(expected[0]) == constants.Size());
     for (usize entry = 0; entry < constants.Size(); ++entry) {
         CHECK(constants[entry].name == expected[entry]);

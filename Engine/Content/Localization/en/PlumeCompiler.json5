@@ -185,6 +185,10 @@
       "source": "The {Name} node cannot have float based numeric input pins.",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.GpuSimulationNotAvailable": {
+      "source": "Emitter {Name} uses GPU simulation, which does not run yet; the emitter is disabled at run time",
+      "note": "Plume compile message. Name is the emitter name."
+    },
     "Plume.Compile.GraphCycle": {
       "source": "The graph contains a cycle"
     },

@@ -16,8 +16,8 @@ class ConfigContext;
 
 namespace rocks::net {
 
-// net.capture.directory·net.capture.max_dumps와 net.* 콘솔 명령을 등록한다. 모듈 RegisterSettings가
-// 부르고, 설정 문맥을 직접 만드는 시험도 부른다. 같은 문맥에 다시 불러도 된다.
+// net.capture.directory·net.capture.max_dumps·net.metrics.*와 net.* 콘솔 명령을 등록한다. 모듈
+// RegisterSettings가 부르고, 설정 문맥을 직접 만드는 시험도 부른다. 같은 문맥에 다시 불러도 된다.
 ROCKS_NETDIAGNOSTICS_API Result<void>
 RegisterNetDiagnosticsSettings(config::ConfigContext& context) noexcept;
 

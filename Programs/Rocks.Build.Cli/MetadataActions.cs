@@ -56,18 +56,24 @@ internal static class MetadataActions
 
     /// <summary>
     /// 파일 목록의 내용 digest다. stage 아래 파일(이번 실행이 만든 것)은 메모를 거치지 않고 직접 해시한다. 없는 파일은 "missing"이다.
+    /// kept는 건너뛴 모듈의 (stage 경로 → 게시 경로)다. 그 stage 파일은 아직 없을 수 있으므로 내용을 게시본에서 읽는다. digest에 적는 경로는
+    /// stage 경로 그대로라 값이 같다.
     /// </summary>
-    public static string ContentsDigest(MetadataSession session, IEnumerable<string> paths, string? stage) => ToolchainIdentity.Digest(Contents(session, paths, stage));
+    public static string ContentsDigest(MetadataSession session, IEnumerable<string> paths, string? stage,
+        IReadOnlyDictionary<string, string>? kept = null) => ToolchainIdentity.Digest(Contents(session, paths, stage, kept));
 
     /// <summary><see cref="ContentsDigest"/>가 해시하는 목록이다: 파일마다 경로(stage는 자리 표시)와 내용 해시.</summary>
-    public static List<string> Contents(MetadataSession session, IEnumerable<string> paths, string? stage)
+    public static List<string> Contents(MetadataSession session, IEnumerable<string> paths, string? stage,
+        IReadOnlyDictionary<string, string>? kept = null)
     {
         var tokens = new List<string>();
         foreach (string path in paths)
         {
             string full = Path.GetFullPath(path);
             tokens.Add(stage is null ? full : ReplacePrefix(full, stage, "<STAGE>"));
-            tokens.Add(!File.Exists(full) ? "missing" : stage is not null && DirectoryPath.IsAtOrUnder(full, stage) ? Hashing.Sha256File(full) : session.Memo.Content(full));
+            string source = kept is not null && kept.TryGetValue(full, out string? published) ? published : full;
+            tokens.Add(!File.Exists(source) ? "missing"
+                : stage is not null && DirectoryPath.IsAtOrUnder(source, stage) ? Hashing.Sha256File(source) : session.Memo.Content(source));
         }
 
         return tokens;

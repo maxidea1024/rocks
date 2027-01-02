@@ -27,6 +27,8 @@ struct NetStateCapture::PlainResult {
     uint64 captured = 0;
     uint64 changed = 0;
     uint64 clamped = 0;
+    // NetDelta 필드에서 바뀐 단위다(NetSchemaField::plainDelta).
+    uint64 units[NetMaxPlainDeltaFields] = {};
 };
 
 namespace {
@@ -188,18 +190,20 @@ ObjectHandle NetStateCapture::TargetOf(uint64 target) const noexcept {
 }
 
 Result<bool> NetStateCapture::QuantizeField(NetStateRef ref, const Object& object, usize field,
-                                            NetValueContext& context, bool& recorded) noexcept {
+                                            NetValueContext& context, bool& recorded,
+                                            uint64& units) noexcept {
     const NetTypeSchema& type = *store_->Type(ref);
     const bool refers = type.Schema().FieldNode(field).hasObjects;
     targets_.Clear();
     context.targets = refers ? &targets_ : nullptr;
-    auto changed =
-        type.Schema().Quantize(field, type.Value(object, field), store_->State(ref), context);
+    auto changed = type.Schema().Quantize(field, type.Value(object, field), store_->State(ref),
+                                          context, &units);
     // 거절한 값이면 상태도 가리키는 것도 그대로다. 다만 그사이 없어진 대상의 번호는 남기지 않는다.
     // 남기면 나중에 들어온 상대가 없는 대상을 기다린다.
     if (refers && !changed && changed.Error() != ErrorCode::OutOfMemory &&
         type.Schema().DropObjects(field, store_->State(ref), context)) {
         recorded = true;
+        units = NetAllUnits;
         return Result<bool>::Success(true);
     }
 
@@ -227,7 +231,8 @@ Result<void> NetStateCapture::CaptureBaseline(NetStateRef ref,
     const NetTypeSchema& type = *store_->Type(ref);
     for (usize field = 0; field < type.Schema().Fields().Size(); ++field) {
         bool recorded = false;
-        const auto done = QuantizeField(ref, *object.Value(), field, stamped, recorded);
+        uint64 units = 0; // 순번을 적지 않는다
+        const auto done = QuantizeField(ref, *object.Value(), field, stamped, recorded, units);
         if (!recorded || (!done && done.Error() == ErrorCode::OutOfMemory)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -457,7 +462,15 @@ void NetStateCapture::QuantizePlain(Job& job, const NetReferenceCodec* known) co
             }
 
             done.captured |= bit;
-            done.changed |= schema.AdoptPlain(field, job.cell, store_->State(ref)) ? bit : 0;
+            uint64 units = 0;
+            if (schema.AdoptPlain(field, job.cell, store_->State(ref), &units)) {
+                done.changed |= bit;
+                if (const NetSchemaField& changed = schema.Fields()[field];
+                    changed.unitCount != 0) {
+                    done.units[changed.plainDelta] = units;
+                }
+            }
+
             done.clamped |= job.cell.clamped ? bit : 0;
         }
     }
@@ -468,10 +481,7 @@ void NetStateCapture::CaptureBatch(usize count, const NetValueContext& context,
     const NetReferenceCodec* const known = context.references;
     runner.Run(count,
                [this, known](usize at, uint32) noexcept { QuantizePlain(*jobs_[at], known); });
-    const NetJobTimes& times = runner.LastTimes();
-    result.work.workNs += times.workNs;
-    result.work.workers = math::Max(result.work.workers, times.workers);
-    result.work.repaired += times.repaired;
+    result.work.Add(runner.LastTimes());
     result.jobs += static_cast<uint32>(count);
     ++result.batches;
 
@@ -530,15 +540,22 @@ bool NetStateCapture::CaptureObject(NetStateRef ref, const Object& object, const
             result.shared += isDone ? 1 : 0;
 
             bool recorded = isDone;
+            uint64 units = NetAllUnits;
+            if (isDone) {
+                const NetSchemaField& schemaField = store_->Type(ref)->Schema().Fields()[field];
+                units = schemaField.unitCount != 0 ? plain.units[schemaField.plainDelta] : units;
+            }
+
             const auto done = isDone ? Result<bool>::Success((plain.changed & bit) != 0)
-                                     : QuantizeField(ref, object, field, own, recorded);
+                                     : QuantizeField(ref, object, field, own, recorded, units);
             if (!recorded || (!done && done.Error() == ErrorCode::OutOfMemory)) {
                 remaining.Set(field);
                 ++result.deferred;
             }
 
             if (created || (done && done.Value())) {
-                store_->SetFieldRevision(ref, field, context.revision);
+                store_->SetUnitRevisions(ref, field, created ? NetAllUnits : units,
+                                         context.revision);
                 changed = true;
             } else if (done) {
                 ++result.unchanged;

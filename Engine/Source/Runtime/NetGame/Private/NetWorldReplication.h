@@ -16,6 +16,7 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Containers/InlineArray.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetReplication/NetLevelRoster.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetReplication/NetStateText.h>
@@ -105,6 +106,16 @@ public:
     Result<void> DescribeLevels(const NetObjectTextOptions& options,
                                 StringBuilderBase& out) const noexcept;
 
+    // 내보낸 레벨의 명단(TryListLevels)이 그것을 마지막으로 읽은 뒤에 바뀌었을 수 있다. 처음에는
+    // 참이다.
+    bool HaveLevelsChanged() const noexcept {
+        return levelsChanged_;
+    }
+
+    // 내보낸 레벨과 번호를 기다리는 레벨의 수, 더 나올 것이 없는지를 담는다(7.58절). 나머지 칸은
+    // 그대로 둔다. 오류면 다시 불러야 한다: OutOfMemory.
+    Result<void> TryListLevels(NetLevelRoster& out) noexcept;
+
     // 번호를 보내고 있는 레벨이다. 같은 레벨을 둘 올렸으면 이어진 쪽이다. 없으면 null이다.
     ObjectHandle FindReplicatedLevel(const Guid& key) const noexcept;
 
@@ -145,6 +156,11 @@ public:
 
     const NetReplicatedTypes& Types() const noexcept {
         return types_;
+    }
+
+    // NetReplicatedTypes의 같은 이름 함수다.
+    const SharedPtr<const NetCaptureNames>& CaptureNames() noexcept {
+        return types_.CaptureNames();
     }
 
     const NetOwnerTree& Owners() const noexcept {
@@ -196,6 +212,11 @@ private:
         bool toldFull = false;
         // 번호가 모자라 켜지 못한 Actor가 있다. 다음 Prepare가 이 레벨만 다시 맞춘다.
         bool resync = false;
+
+        // 번호의 자리가 나기를 기다린다. 언제 날지 모른다.
+        bool WaitsForRoom() const noexcept {
+            return toldFull && id.IsNull() && !refused;
+        }
     };
 
     // 등록하지 않은 채 없어진, 레벨에 놓인 Actor다. 클라이언트의 것도 없애야 한다.
@@ -452,6 +473,8 @@ private:
     // Sweep이 배치도 다시 시작해야 한다.
     bool restartPlacements_ = false;
     bool rescanLevels_ = true;
+    // levels_나 rescanLevels_가 바뀌었다.
+    bool levelsChanged_ = true;
     bool observing_ = false;
     bool listening_ = false;
     bool captureFailed_ = false;

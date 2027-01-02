@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Platform/Clock.h>
 #include <Platform/DynamicLibrary.h>
 #include <Platform/File.h>
 #include <Platform/LocalChannel.h>
@@ -77,6 +78,11 @@ int PlatformCat() noexcept {
                    .status
                ? 0
                : 99;
+}
+
+// 표준 입력이 pipe인지를 종료 코드로 알린다.
+int InputKind() noexcept {
+    return platform::IsStandardInputPipe() ? 41 : 42;
 }
 
 // 시간 제한 표준 입력 읽기(ReadStandardInput timeout)를 본다: 부모가 아직 아무것도 안 썼으면
@@ -250,6 +256,46 @@ int BurnInChild() noexcept {
     }
 }
 
+// 쓸 수 있는 프로세서의 수를 쓰고, 스레드 하나가 CPU를 ms만큼 쓸 때까지 돈다.
+int BurnFor(uint32 ms) noexcept {
+    char text[32];
+    snprintf(text, sizeof(text), "%u", LogicalProcessorCount());
+    uint64 used = 0;
+    while (used < uint64{ms} * 1'000'000) {
+        if (!TryProcessCpuTime(used)) {
+            return 84;
+        }
+    }
+
+    return WriteText(1, text) ? 0 : 84;
+}
+
+// 표준 입력이 끝나면 0으로 끝난다. 열려 있는 것을 몇 번 본 뒤 "open\n"을 쓴다.
+int WaitInputEnd() noexcept {
+    constexpr uint32 OpenChecks = 3;
+    if (!IsStandardInputPipe()) {
+        return 85;
+    }
+
+    static StandardInputEndWatch input;
+    uint64 nowNs = StandardInputEndWatch::CheckIntervalNs;
+    for (uint32 check = 0; !input.HasEnded(nowNs); ++check) {
+        // 간격이 차기 전에는 읽지 않으므로 끝났어도 모른다.
+        if (input.HasEnded(nowNs + StandardInputEndWatch::CheckIntervalNs - 1)) {
+            return 86;
+        }
+
+        if (check == OpenChecks && !WriteText(1, "open\n")) {
+            return 84;
+        }
+
+        nowNs += StandardInputEndWatch::CheckIntervalNs;
+        SleepFor(1);
+    }
+
+    return input.HasEnded(nowNs) ? 0 : 87;
+}
+
 int Priority() noexcept {
     char text[32];
     snprintf(text, sizeof(text), "%d", static_cast<int>(CurrentPriorityRank()));
@@ -383,6 +429,8 @@ int ChannelEcho(const char* prefix) noexcept {
 //                               wait면 기다리고 exit면 바로 끝난다(손자는 출력을 잡고 있다).
 //   inherit-child               "streams" 손자에게 표준 스트림을 물려주고 그 종료 코드로 끝난다.
 //   priority                    자기 우선순위 순위(CurrentPriorityRank)를 쓴다.
+//   burn <ms>                   CPU를 ms만큼 쓰고 LogicalProcessorCount를 쓴다.
+//   input-end                   표준 입력이 끝날 때까지 기다린다(StandardInputEndWatch).
 //   handle-check <h> <id>       handle·fd 값 h가 파일 id를 가리키면 0(물려받음), 아니면 1이다.
 //   signal-self                 자신에게 SIGTERM을 보낸다(신호가 없는 플랫폼은 77).
 //   crash                       중단점으로 끝난다(처리되지 않은 예외·SIGTRAP).
@@ -412,6 +460,10 @@ int RunProcessProbe(int argc, const char* const* argv) noexcept {
 
     if (Equal(mode, "platform-cat")) {
         return PlatformCat();
+    }
+
+    if (Equal(mode, "input-kind")) {
+        return InputKind();
     }
 
     if (Equal(mode, "timed-input")) {
@@ -462,6 +514,14 @@ int RunProcessProbe(int argc, const char* const* argv) noexcept {
 
     if (Equal(mode, "inherit-child")) {
         return InheritChild();
+    }
+
+    if (Equal(mode, "burn") && argc == 4) {
+        return BurnFor(static_cast<uint32>(strtoul(argv[3], nullptr, 10)));
+    }
+
+    if (Equal(mode, "input-end")) {
+        return WaitInputEnd();
     }
 
     if (Equal(mode, "priority")) {

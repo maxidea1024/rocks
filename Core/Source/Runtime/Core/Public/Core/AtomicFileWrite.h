@@ -33,4 +33,13 @@ ROCKS_CORE_API Result<AtomicWriteOutcome>
 WriteFileAtomically(platform::FileSystem& files, Allocator& allocator, StringView directory,
                     StringView fileName, Span<const uint8> bytes) noexcept;
 
+// 위와 같되 대상을 경로 하나로 받는다. 사용자가 준 경로를 나눴다가 다시 붙이지 않으므로 루트 바로
+// 아래("/list.json"), 드라이브 상대("C:list.json"), 이름뿐인 경로도 그 경로를 그대로 연 것과 같은
+// 파일이 된다. 오류: path가 비었거나 구분자로 끝나면 InvalidArgument, 그 밖은 위와 같다.
+//
+//   auto written = WriteFileAtomically(files, allocator, settings.levelsPath, bytes);
+ROCKS_CORE_API Result<AtomicWriteOutcome> WriteFileAtomically(platform::FileSystem& files,
+                                                              Allocator& allocator, StringView path,
+                                                              Span<const uint8> bytes) noexcept;
+
 } // namespace rocks

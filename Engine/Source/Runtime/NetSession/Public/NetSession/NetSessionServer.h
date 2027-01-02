@@ -330,6 +330,11 @@ public:
     // 정원에서 찬 자리 수다. 승인을 기다리는 접속자도 센다.
     uint32 SeatCount() const noexcept;
 
+    // 서버를 띄울 때마다 새로 뽑는 수다(NetServerStatus::instance). 초기화한 뒤에 부른다.
+    uint64 Instance() const noexcept {
+        return instance_;
+    }
+
     const NetSessionLimits& Limits() const noexcept {
         return limits_;
     }

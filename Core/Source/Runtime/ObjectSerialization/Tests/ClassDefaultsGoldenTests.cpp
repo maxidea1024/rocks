@@ -35,7 +35,8 @@ namespace {
 // NetReplication NW6c, 2026-12-26 ReplicatedPlace·ReplicatedLinksChild 추가 — NetReplication
 // NW6d5, 2026-12-28 EditorButtonTarget·EditorButtonChild 추가 — Sparks EI13b,
 // 2026-12-30 RpcModel·RpcModelChild·RpcCommands·RpcEvents·ReplicatedBulk 추가 — NetReplication
-// NW7, 2027-01-01 SubobjectSoftOwner·SubobjectSoftPart 추가 — AssetSystem 5.8절).
+// NW7, 2027-01-01 SubobjectSoftOwner·SubobjectSoftPart 추가 — AssetSystem 5.8절,
+// 2027-01-02 ReplicatedMover 추가 — NetReplication NW10).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -275,6 +276,9 @@ constexpr const char* GoldenLines[] = {
     "790bd7d9-6cdb-4661-823a-05970a419dfd present "
     "7984d05ad1b75d3730de6084e69eb52c961c76a14da7c8263e97ff8f1fca2ca7 "
     "0b96f53333171f10ebcc64bbf51a604485661ac47e2cdb75d0d8e2416c156664",
+    "79679c95-3952-4757-9e07-95d15c14b736 present "
+    "9169b3ca7375f0fd7b6619a78ab7a280a62a7370fa03e5e55a7c5c126133cd10 "
+    "035c2fdb21a2f9f05fd23cea8f0ba5c71485c1f0ada67a55a8beb9d5c2ee9181",
     "797b0cf3-9593-4924-b652-0054e7e1cc74 present "
     "07468c5d71d323a282fa266d558f7466f183209c8b851617203ab0ad3f6916d5 "
     "3dd58fdc239bc8634c8515b2eec2b32d3a9959145d8dde6d623b7bc5ae8a01f2",
@@ -314,6 +318,9 @@ constexpr const char* GoldenLines[] = {
     "88303327-6b0b-4dc6-a3a3-e60ccaf40672 present "
     "f46bbbc723532393f8d9535dfb0132431d1fd958579f6333c5f90b818f184dc7 "
     "e2d5ee574b0307e0ffe28638b15baf7e3fa0212a2c7cbab236b417611004858a",
+    "88ac2d31-f36e-4825-924f-52d0481cea6a present "
+    "7ed9478698d3f863c31a6d90a7d67cbc895cef0a159d56bb41ae258faa09a2b0 "
+    "871ca2afd5470e9381b193e21f56b2f58ca4f7a74640ff7ce7919db3d42aec7a",
     "8b12e84f-72fd-456a-b92a-ecdf51a66685 present "
     "09b290dbb88c3fbc8bbf3071d8e84337bd6699842d1a7be12de8dbe7040f250c "
     "3225c170ab8710990d8d5ced9d91ec3eb0d19cea23a83630138b03dce51d222a",
@@ -485,6 +492,9 @@ constexpr const char* GoldenLines[] = {
     "db8ee814-9e4d-4c81-85c0-276bb29f8e5f present "
     "96ac881b9d6aea32f7cfd05d4a1279d808d4f6e8e7732c921b40ba9c0534a053 "
     "7fc298b9dd76998fe5fc42addd71c940f87a7a847a68ce3e5ffe3c1744fbcd1b",
+    "db97ef81-fd87-4080-b0f4-b64ca261d7e2 present "
+    "6d19950458482af4604ed8ef4a04d7062410675a126bb1d70f0d146ed05debfd "
+    "5d34926771e3bf458122c311582fd1f3b304f8d4e3bfd8fecbbc8e220568bd0c",
     "dc6791d9-efa2-4bdb-b9a3-5f759d6e9377 present "
     "78f32784e06a8b75c654663d3626ee9042dec04f7f52c07d632baa0d9bd0de75 "
     "d7c8b394f938505ed44acbc17b3a35409ea494c940f777e6af9c94cc47ca0171",

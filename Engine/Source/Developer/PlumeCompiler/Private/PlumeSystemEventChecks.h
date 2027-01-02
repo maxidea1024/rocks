@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Plume/PlumeScriptRole.h>
 #include <PlumeCompiler/PlumeCompiledSystem.h>
 #include <PlumeCompiler/PlumeSystemCompileRequest.h>
 
@@ -19,6 +21,16 @@ inline constexpr int32 PlumeEventSourceMissing = -2;
 // PlumeEventSourceMissing이다(요청 검사·합성·결과 형식이 같은 규칙을 쓴다 — 8.21.3절).
 int32 PlumeEventSourceSlot(const PlumeSystemCompileRequest& request, usize emitterIndex,
                            const PlumeSystemCompileEventHandler& handler) noexcept;
+
+// output이 stage의 출력 노드인지 본다(꺼지지 않은 Plume.Output, 역할 role, stageId == stage —
+// 꺼진 노드는 자산 요청처럼 없는 것으로 본다). 처리기(ParticleEvent)·시뮬레이션 단계
+// (ParticleSimulationStage)가 같이 쓴다. 맞으면 빈 값, 아니면 OutputNodeMissing, 노드 property를
+// 읽지 못하면(손상) InvalidNodeProperties다(조용히 OutputNodeMissing으로 바꾸지 않는다).
+// 오류: OutOfMemory.
+Result<Optional<PlumeCompileMessageCode>>
+PlumeCheckStageOutput(const PlumeSystemCompileRequest& request,
+                      const nodegraph::GraphDocument& document, Guid output, Guid stage,
+                      PlumeScriptRole role) noexcept;
 
 // request.emitters[emitterIndex](활성)의 처리기마다 차례로:
 // - id가 빈 값이거나 앞 처리기와 겹침 → InvalidNodeProperties(subject 처리기 id — 이 처리기의

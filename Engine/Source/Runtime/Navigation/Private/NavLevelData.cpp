@@ -1,6 +1,7 @@
 // 레벨 navigation 데이터 쓰기·열기·검사·지문(Docs/Design/Navigation 5.3절 NV5a).
 #include <Navigation/NavLevelData.h>
 
+#include "NavBoxOrder.h"
 #include "NavBoundsTiles.h"
 #include "NavBuildLimits.h"
 #include "NavLevelDataFormat.h"
@@ -381,20 +382,8 @@ bool ValidTile(Span<const uint8> bytes, NavTileCoord coord) noexcept {
     return true;
 }
 
-bool BoxBefore(const Box<double>& a, const Box<double>& b) noexcept {
-    const double left[6] = {a.min.x, a.min.y, a.min.z, a.max.x, a.max.y, a.max.z};
-    const double right[6] = {b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z};
-    for (int i = 0; i < 6; ++i) {
-        if (left[i] != right[i]) {
-            return left[i] < right[i];
-        }
-    }
-
-    return false;
-}
-
 bool SameLevelBox(const Box<double>& a, const Box<double>& b) noexcept {
-    return !BoxBefore(a, b) && !BoxBefore(b, a);
+    return !navigation::BoxComesBefore(a, b) && !navigation::BoxComesBefore(b, a);
 }
 
 bool FiniteBox(const Box<double>& box) noexcept {
@@ -448,7 +437,7 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
         Box<double> box;
         if (!reader.F64(box.min.x) || !reader.F64(box.min.y) || !reader.F64(box.min.z) ||
             !reader.F64(box.max.x) || !reader.F64(box.max.y) || !reader.F64(box.max.z) ||
-            !FiniteBox(box) || (i > 0 && !BoxBefore(agent.boxes[i - 1], box))) {
+            !FiniteBox(box) || (i > 0 && !navigation::BoxComesBefore(agent.boxes[i - 1], box))) {
             return ErrorCode::CorruptData;
         }
 
@@ -777,7 +766,7 @@ Result<void> NavLevelDataWriter::WriteAgent(const NavMesh& navMesh, const NavMes
     }
 
     // 같은 상자(복제한 경계 volume)는 하나만 쓴다(읽기는 엄격한 증가 순서를 요구한다).
-    algo::Sort(sorted.View(), &BoxBefore);
+    algo::Sort(sorted.View(), &navigation::BoxComesBefore);
     usize distinct = 0;
     for (usize i = 0; i < sorted.Size(); ++i) {
         if (distinct == 0 || !SameLevelBox(sorted[distinct - 1], sorted[i])) {

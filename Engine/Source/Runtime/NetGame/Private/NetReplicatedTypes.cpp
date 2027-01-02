@@ -7,6 +7,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
+#include <NetReplication/NetSchemaNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <World/Component.generated.h>
@@ -96,6 +97,24 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+const SharedPtr<const NetCaptureNames>& NetReplicatedTypes::CaptureNames() noexcept {
+    if (captureNames_) {
+        return captureNames_;
+    }
+
+    if (auto made = TryMakeNetCaptureNames(table_); made) {
+        captureNames_ = Move(made.Value());
+    } else if (!isShortageTold_) {
+        isShortageTold_ = true;
+        Log::Warning(LogNetGame,
+                     "There was no memory for the names of the replicated types: {Error}. Captures "
+                     "have no notes until there is",
+                     ErrorCodeName(made.Error()));
+    }
+
+    return captureNames_;
 }
 
 bool NetReplicatedTypes::Contains(TypeId type) const noexcept {

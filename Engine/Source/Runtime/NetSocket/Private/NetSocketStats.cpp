@@ -16,6 +16,14 @@ constinit NetStat StatSocketSentDatagrams{
 constinit NetStat StatSocketSentBytes{"net.socket.sent_bytes", NetStatKind::Counter,
                                       NetStatScope::Lane,      NetStatAlways,
                                       NetStatUnit::Bytes,      "UDP payload bytes sent"};
+constinit NetStat StatSocketRecvWireBytes{
+    "net.socket.recv_wire_bytes", NetStatKind::Counter,
+    NetStatScope::Lane,           NetStatAlways,
+    NetStatUnit::Bytes,           "Received bytes including IP and UDP headers"};
+constinit NetStat StatSocketSentWireBytes{
+    "net.socket.sent_wire_bytes", NetStatKind::Counter,
+    NetStatScope::Lane,           NetStatAlways,
+    NetStatUnit::Bytes,           "Sent bytes including IP and UDP headers"};
 constinit NetStat StatSocketSendBlocked{
     "net.socket.send_blocked", NetStatKind::Counter,
     NetStatScope::Lane,        NetStatAlways,
@@ -44,11 +52,11 @@ constinit NetStat StatSocketSimDropped{
     NetStatUnit::Count,       "Datagrams dropped by the network condition simulator"};
 
 Result<void> TryRegisterNetSocketStats() noexcept {
-    NetStat* const stats[] = {&StatSocketRecvDatagrams, &StatSocketRecvBytes,
-                              &StatSocketSentDatagrams, &StatSocketSentBytes,
-                              &StatSocketSendBlocked,   &StatSocketSendFailed,
-                              &StatSocketRecvOverflow,  &StatSocketRecvTruncated,
-                              &StatSocketBatchSize,     &StatSocketSimDropped};
+    NetStat* const stats[] = {
+        &StatSocketRecvDatagrams, &StatSocketRecvBytes,     &StatSocketSentDatagrams,
+        &StatSocketSentBytes,     &StatSocketRecvWireBytes, &StatSocketSentWireBytes,
+        &StatSocketSendBlocked,   &StatSocketSendFailed,    &StatSocketRecvOverflow,
+        &StatSocketRecvTruncated, &StatSocketBatchSize,     &StatSocketSimDropped};
     return NetStatRegistry::TryRegister(Span<NetStat* const>(stats));
 }
 

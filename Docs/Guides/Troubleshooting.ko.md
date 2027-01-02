@@ -192,6 +192,7 @@
 | 처음 보이거나 폭이 바뀐 프레임에만 줄바꿈 글이나 칩 줄 아래의 내용이 밀리거나 잘린다 | 7.96 |
 | 클래스의 기본 에셋(Soft 기본값)을 바꾼 뒤 그 클래스를 쓰는 에셋이 `CorruptPackage`로 열리지 않는다 | 7.97 |
 | EngineTests와 Commandlet은 되는데 Sandbox만 `undefined symbol`로 링크되지 않는다 | 7.98 |
+| 낮아졌던 창이나 카드가 다시 커졌는데 높이가 처음보다 크거나, 다 들어가는데 스크롤 막대가 남는다 | 7.99 |
 | 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다 | 7.110 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
@@ -1418,7 +1419,7 @@
 - **원인:** EngineModular는 모듈마다 DLL을 만들고 시험은 다른 DLL에 둔다. 선언에 모듈 API 매크로(`ROCKS_<모듈>_API`)가 없으면 DLL 밖에서 부를 수 없다. 단일 실행 파일에서는 매크로가 빈 값이라 드러나지 않는다.
 - **확인한 방법:** 시험이 부르는 선언 68개에 매크로가 없었다. 붙인 뒤 EngineModular 전체가 링크되고, 걸린 모듈 열 개에서 고른 시험 6,491개가 통과했다.
 - **고침:** 함수는 선언 앞에, 클래스는 이름 앞에 매크로를 붙인다. 비공개 헤더는 `PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`에도 넣는다. 넣지 않으면 policy가 `module-api-macro`를 낸다.
-- **빨리 찾는 법:** 링커는 오류 20개에서 멈춘다. 로그에 나온 링크 명령에 `/errorlimit:0`을 더해 따로 돌리면 빠진 이름이 한 번에 모두 나온다. 비공개 선언을 부르는 시험을 더했으면 EngineModular도 한 번 빌드한다.
+- **빨리 찾는 법:** 링커는 오류 20개에서 멈춘다. 로그에 나온 링크 명령에 `/errorlimit:0`을 더해 따로 돌리면 빠진 이름이 한 번에 모두 나온다. EngineTests를 지었으면 EngineModular를 짓지 않고도 `Rocks.ToolTests modular-exports`가 빠진 선언을 찾는다(BuildTargets 3.8절 BS8d9).
 - **스펙:** [BuildTargets 3.8절](../Design/BuildTargets/03-Design/03.08-LinkType.ko.md)
 
 ### 7.91 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다
@@ -1475,6 +1476,14 @@
 - **원인:** 본문이 `.cpp`의 `#if ROCKS_WITH_EDITOR_DATA` 안에 있다. 에디터, Commandlet, EngineTests는 이 값이 1이라 드러나지 않는다. 처음 나온 것은 `PrimitiveComponent::SetBodySettings`였다. 식생 플러그인이 런타임에서 부르기 시작하면서 드러났다.
 - **고침:** 본문과 그것만 쓰는 도우미를 `#if` 앞으로 옮긴다. 정말 에디터에서만 쓰는 함수면 헤더의 선언도 `#if` 안에 두어, 잘못 부르면 컴파일에서 걸리게 한다.
 - **미리 찾기:** 런타임 플러그인이나 컴포넌트에 공개 함수를 더했으면 Sandbox도 짓는다.
+
+### 7.99 낮아졌던 스크롤 칸이 다시 커져도 처음 높이나 막대 없는 모습으로 돌아오지 않는다
+
+- **증상:** 줄을 바꾸는 글이 든 `ScrollView`가 낮은 칸에서 한 번 넘친 뒤, 칸이 다시 커지면 잰 높이가 처음보다 크다. 내용이 꼭 들어가는 높이를 받아도 막대가 남을 수 있다. Windows CI에서 `AssistantRequestCard_KeepsTheButtonsInALowWindow`의 마지막 단언이 실패해 드러났다.
+- **원인:** `ScrollView`가 지난 배치에 막대가 있었는지를 보고 막대 칸을 뺀 폭에서 쟀다. 좁은 폭에서는 글이 더 접혀 높아지므로 한 번 생긴 막대가 스스로를 남긴다.
+- **확인한 방법:** 코드를 읽어 찾았다.
+- **고침:** `ScrollView::MeasureForWidth`와 `Arrange`가 막대 칸이 없는 폭에서 먼저 재고, 넘칠 때만 막대 칸을 뺀다. 시험은 `UiFramework_ScrollViewForgetsTheBarWhenItsContentFitsAgain`이다.
+- **스펙:** [UiToolkit 23.6절](../Design/UiToolkit/23-InputControls2.ko.md)
 
 ### 7.110 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다
 

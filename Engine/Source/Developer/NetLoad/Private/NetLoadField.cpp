@@ -36,6 +36,8 @@ constexpr double LoadDeckHeight = 90.0;    // cm
 constexpr double LoadDeckSpeed = 150.0;    // cm/s
 constexpr double LoadTurretSpeed = 90.0;   // 도/s
 constexpr double LoadPi = 3.14159265358979323846;
+// 맵이 가질 수 있는 가장 긴 변(cm)이다.
+constexpr double LoadMaxMapSide = 1e9;
 
 double LoadFraction(RandomStream& random) noexcept {
     return static_cast<double>(random.NextUInt32()) / 4'294'967'296.0;
@@ -54,6 +56,12 @@ double BounceSign(double value, double side) noexcept {
     return value - period * math::Floor(value / period) > side ? -1.0 : 1.0;
 }
 
+// angle(rad)에서 원을 돌 때 가는 쪽을 보는 회전이다. 자리와 함께 바뀌므로 배치의 단위 둘이 간다.
+Quatd FacingAlongCircle(double angle) noexcept {
+    const double yaw = math::Fmod(angle * 180.0 / LoadPi + 90.0, 360.0);
+    return Rotator<double>(0.0, yaw, 0.0).ToQuaternion();
+}
+
 Result<void> SetVelocity(World& world, ObjectHandle component, const Vec3d& velocity) noexcept {
     return world.With<SceneComponent>(
         component, [&](SceneComponent& scene) noexcept { scene.SetComponentVelocity(velocity); });
@@ -65,6 +73,12 @@ Result<ObjectHandle> RootOf(World& world, ObjectHandle actor) noexcept {
 }
 
 } // namespace
+
+bool NetLoadField::IsValid(const NetLoadDesc& desc) noexcept {
+    return desc.connections != 0 && desc.neighbors != 0 && desc.movers <= desc.actors &&
+           desc.crowdMovers <= desc.crowdActors && desc.tickRate >= 10 && desc.tickRate <= 240 &&
+           desc.mapSide >= 0.0 && desc.mapSide < LoadMaxMapSide;
+}
 
 NetLoadField::NetLoadField(const NetLoadDesc& desc) noexcept
     : desc_(desc), tickSeconds_(1.0 / static_cast<double>(desc.tickRate)) {
@@ -282,8 +296,13 @@ Result<void> NetLoadField::MoveMixed(World& world, uint32 tick, uint32 number) n
         const double angle = seconds * LoadDeckSpeed / LoadDeckRadius;
         const Vec3d toward(math::Cos(angle), math::Sin(angle), 0.0);
         auto moved = world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
-            return scene.SetRelativeLocation(toward * LoadDeckRadius +
-                                             Vec3d(0.0, 0.0, LoadDeckHeight));
+            auto placed = scene.SetRelativeLocation(toward * LoadDeckRadius +
+                                                    Vec3d(0.0, 0.0, LoadDeckHeight));
+            if (!placed) {
+                return placed;
+            }
+
+            return scene.SetRelativeRotation(FacingAlongCircle(angle));
         });
         if (!moved) {
             return moved;
@@ -299,6 +318,13 @@ Result<void> NetLoadField::MoveMixed(World& world, uint32 tick, uint32 number) n
             MoveActor(world, actor, walker.start + toward * LoadCircleRadius, tick, number);
         if (!moved) {
             return moved;
+        }
+
+        auto turned = world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
+            return scene.SetRelativeRotation(FacingAlongCircle(angle));
+        });
+        if (!turned) {
+            return turned;
         }
 
         return SetVelocity(world, root.Value(), Vec3d(-toward.y, toward.x, 0.0) * LoadWalkSpeed);
@@ -357,6 +383,10 @@ Result<void> NetLoadField::Move(NetLoadServer& server, uint32 tick) noexcept {
 
     const Span<const ObjectHandle> pawns = server.Pawns();
     for (uint32 player = 0; player < pawns.Size(); ++player) {
+        if (pawns[player].IsNull()) {
+            continue; // 나간 접속자의 자리다
+        }
+
         auto moved = world.With<NetLoadPawn>(pawns[player], [&](NetLoadPawn& value) noexcept {
             return value.SetActorLocation(PlayerPlace(player));
         });

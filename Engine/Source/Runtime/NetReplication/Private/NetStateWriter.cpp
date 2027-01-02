@@ -9,8 +9,9 @@
 namespace rocks::net {
 
 NetStateWriter::NetStateWriter(const NetServerReferences& shared, NamePool* names) noexcept
-    : tokens(shared, names), records(NetAllocator()), calls(NetAllocator()), parts(NetAllocator()),
-      sums(NetAllocator()), sumReferences(names, shared.PlacedNames()), traffic(NetAllocator()) {
+    : tokens(shared, names), records(NetAllocator()), calls(NetAllocator()), notes(NetAllocator()),
+      parts(NetAllocator()), sums(NetAllocator()), sumReferences(names, shared.PlacedNames()),
+      traffic(NetAllocator()) {
 }
 
 Result<void> NetStateWriter::TryInitialize(uint32 schemas, uint32 maxTokens,

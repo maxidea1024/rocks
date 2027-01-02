@@ -16,6 +16,7 @@
 #include <Plume/PlumeMeshLockedAxisSpace.h>
 #include <Plume/PlumeMeshMaterialOverride.h>
 #include <Plume/PlumeMeshRendererMesh.h>
+#include <Plume/PlumeMeshStaticSwitchMaterial.h>
 #include <Plume/PlumeParameterBinding.h>
 #include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.h>
@@ -31,7 +32,7 @@ class ObjectRegistry;
 // Docs/Design/Plume/10-Renderers.ko.md 10.5절,
 // 10-Renderers/10.14-Pu7RibbonMeshLight.ko.md 10.14.2절). 필드와 기본값은 UE 생성자·InitBindings와
 // 같다. 이전 프레임 binding 다섯은 저장하지 않고 원 binding에서 만든다(PUD198). static bool로 만든
-// 머티리얼 인스턴스(UE MICOverrideMaterials)는 쿠킹이 정하므로 저장하지 않는다(PU7e).
+// 머티리얼 인스턴스(UE MICOverrideMaterials)는 쿠킹이 staticSwitchMaterials에 넣는다(PU7e5b).
 //
 // 사용 예(편집 도구가 이미터 버전에 더함):
 //   auto mesh = registry.NewObject<PlumeMeshRendererProperties>(access, type, version,
@@ -82,6 +83,9 @@ public:
     ROCKS_PROPERTY(DisplayName = "Enable Material Overrides") bool enableMaterialOverrides = false;
     ROCKS_PROPERTY() StructRefArray<PlumeMeshMaterialOverride> overrideMaterials;
     ROCKS_PROPERTY() PlumeRendererMaterialParameters materialParameters;
+    // static bool 머티리얼 바꿈이다(UE MICOverrideMaterials). 시스템 쿠킹 처리기만 쿠킹 사본에
+    // 채우고 편집 패키지에서는 늘 비어 있다(10.21-Pu7eRenderConnection.ko.md 10.21.6절).
+    ROCKS_PROPERTY() StructRefArray<PlumeMeshStaticSwitchMaterial> staticSwitchMaterials;
 
     // --- 그리기 ---
     ROCKS_PROPERTY() PlumeRendererSourceMode sourceMode = PlumeRendererSourceMode::Particles;

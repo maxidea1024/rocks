@@ -1,12 +1,18 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <NetBase/NetMemory.h>
 #include <NetCommandlets/NetReportCommandlet.h>
 #include <NetTransport/NetCapture.h>
 #include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetMessageHead.h>
 #include <NetTransport/NetPacketWriter.h>
+#include <Platform/Clock.h>
+#include <Platform/File.h>
 #include <stdio.h>
+#include <string.h>
 
 namespace rocks::net::test {
 namespace net_report_tests_file {
@@ -102,6 +108,31 @@ struct Output {
     CommandletOutput sink;
 };
 
+// 작업 디렉터리 아래의 폴더다. 소멸할 때 지운다.
+class ScratchFolder {
+public:
+    ScratchFolder() noexcept {
+        const int count =
+            snprintf(path_, sizeof(path_), "rocks-net-report-%llu",
+                     static_cast<unsigned long long>(platform::MonotonicNanoseconds()));
+        REQUIRE(platform::PhysicalFileSystem().MakeDirectory(path_, static_cast<usize>(count)));
+    }
+
+    ~ScratchFolder() noexcept {
+        (void)platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), path_, strlen(path_));
+    }
+
+    ScratchFolder(const ScratchFolder&) = delete;
+    ScratchFolder& operator=(const ScratchFolder&) = delete;
+
+    StringView Path() const noexcept {
+        return StringView(path_);
+    }
+
+private:
+    char path_[64] = {};
+};
+
 } // namespace
 
 TEST(NetReport_SummaryCountsLossAndRtt) {
@@ -182,6 +213,38 @@ TEST(NetReport_WhatWaitedForAStalledPeerGivesNoRtt) {
     CHECK(text.View().Find("214.000", StringComparison::CaseSensitive) == IndexNone);
 }
 
+TEST(NetReport_TellsWhatTheCaptureHid) {
+    for (const bool isGuarded : {false, true}) {
+        uint8 bytes[64] = {};
+        NetPacketWriter packet{Span<uint8>(bytes), NetMaxPacketItems};
+        for (const bool isSecret : {false, true}) {
+            NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Message);
+            NetMessageHead{.sequence = isSecret ? 8U : 7U, .isSecret = isSecret}.Write(bits);
+            bits.WriteBits(0, 24);
+            CHECK(packet.EndFrame());
+        }
+
+        NetCaptureWriter writer;
+        writer.Begin({.tickRate = 60, .buildId = "b"});
+        writer.AddConnection({.id = 4, .address = "a"});
+        NetCapturedPacket captured;
+        captured.connection = 4;
+        captured.number = 1;
+        captured.direction = NetCaptureDirection::Received;
+        captured.isGuarded = isGuarded;
+        captured.body = packet.Body();
+        writer.AddPacket(captured);
+        auto file = writer.TryFinish();
+        REQUIRE(file);
+        StringBuilder<> text(NetAllocator());
+        REQUIRE(WriteNetReport(file.Value(), {.showPacket = true, .packetNumber = 1}, text));
+        CHECK(Contains(text.View(), "guarded") == isGuarded);
+        CHECK(Contains(text.View(), "sequence 8 part 1/1, 3 content bytes, hidden"));
+        CHECK(Contains(text.View(), "sequence 7 part 1/1, 3 content bytes, hidden") == isGuarded);
+        CHECK(Contains(text.View(), "sequence 7 part 1/1, 3 content bytes"));
+    }
+}
+
 TEST(NetReport_ShowsOnePacketAndEvents) {
     NetCaptureWriter writer;
     const Span<const uint8> file = WriteSample(writer);
@@ -241,6 +304,16 @@ TEST(NetReport_CommandChecksItsArguments) {
         {"a.rnetcap", "--packet", "18446744073709551616", ""},
         {"a.rnetcap", "--unknown", "1", ""},
         {"a.rnetcap", "--conn-events", "--packet", "1"},
+        {"a.rnetcap", "--notes", "--conn-events", ""},
+        {"a.rnetcap", "--notes", "--object", "1"},
+        {"a.rnetcap", "--notes", "--diff", "b"},
+        {"a.rnetcap", "--top", "0", ""},
+        {"a.rnetcap", "--object", "0", ""},
+        {"a.rnetcap", "--object", "3.", ""},
+        {"a.rnetcap", "--object", ".3", ""},
+        {"a.rnetcap", "--object", "3.256", ""},
+        {"a.rnetcap", "--object", "16777216", ""},
+        {"a.rnetcap", "--object", "3.1.2", ""},
     };
     for (const auto& usage : usages) {
         usize count = 0;
@@ -257,6 +330,53 @@ TEST(NetReport_CommandChecksItsArguments) {
     Output output;
     CHECK(output.Run(Span<const StringView>(missing)) == 1);
     CHECK(Contains(output.error.View(), "cannot read 'no-such-capture.rnetcap'"));
+}
+
+// 파일 둘을 읽는 길과, 무엇이 잘못됐는지 알리는 글이다.
+TEST(NetReport_CommandReadsFiles) {
+    const ScratchFolder scratch;
+    NetCaptureWriter writer;
+    const Span<const uint8> file = WriteSample(writer);
+    String paths[3] = {String(NetAllocator()), String(NetAllocator()), String(NetAllocator())};
+    const StringView names[] = {"now.rnetcap", "before.json", "broken.rnetcap"};
+    StringBuilder<> json(NetAllocator());
+    REQUIRE(WriteNetReport(file, {.format = NetReportFormat::Json}, json));
+    const Span<const uint8> contents[] = {
+        file,
+        Span<const uint8>(reinterpret_cast<const uint8*>(json.View().Data()),
+                          json.View().ByteCount()),
+        file.Slice(0, file.Size() / 2)};
+    for (usize index = 0; index < 3; ++index) {
+        StringBuilder<> path(NetAllocator());
+        REQUIRE(path.TryAppendFormat("{}/{}", scratch.Path(), names[index]));
+        REQUIRE(paths[index].TryAssign(path.View()));
+        REQUIRE(WriteFileAtomically(platform::PhysicalFileSystem(), NetAllocator(), path.View(),
+                                    contents[index]));
+    }
+
+    const struct {
+        StringView args[5];
+        usize count;
+        int32 code;
+        StringView text;
+    } runs[] = {
+        {{paths[0].View()}, 1, 0, "datagram sizes"},
+        {{paths[0].View(), "--notes", "--top", "3"}, 4, 0, "notes: 0 of 5 sent packets"},
+        {{paths[0].View(), "--diff", paths[1].View()}, 3, 0, "earlier: 0 connections"},
+        {{paths[1].View(), "--diff", paths[0].View()}, 3, 0, "later: 0 connections"},
+        {{paths[0].View(), "--object", "3.1"}, 3, 1, "no notes about that object"},
+        {{paths[0].View(), "--packet", "77"}, 3, 1, "no such packet"},
+        {{paths[2].View()}, 1, 1, "not a readable capture file (CorruptData)"},
+        {{paths[0].View(), "--diff", paths[2].View()}, 3, 1, "one of them is not a readable"},
+        {{paths[0].View(), "--diff", "no-such"}, 3, 1, "cannot read 'no-such'"},
+        {{paths[1].View(), "--diff", paths[0].View(), "--conn", "4"}, 5, 1, "--conn needs"},
+    };
+    for (const auto& run : runs) {
+        Output output;
+        CHECK(output.Run(Span<const StringView>(run.args, run.count)) == run.code);
+        CHECK(Contains(run.code == 0 ? output.out.View() : output.error.View(), run.text));
+        CHECK((run.code == 0 ? output.error.IsEmpty() : output.out.IsEmpty()));
+    }
 }
 
 } // namespace net_report_tests_file

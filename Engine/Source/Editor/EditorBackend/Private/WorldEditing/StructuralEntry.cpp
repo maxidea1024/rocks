@@ -8,6 +8,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -38,6 +39,21 @@ Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept
     }
 
     return Result<bool>::Failure(entered.Error());
+}
+
+Result<void> RefusePlacedPrefab(World& world, Span<const ObjectHandle> objects,
+                                StringView action) noexcept {
+    for (const ObjectHandle object : objects) {
+        if (IsPlacedPrefabObject(world, object)) {
+            Log::Warning(LogEditorBackend,
+                         "Object #{Slot} belongs to a prefab instance in the level; it cannot be "
+                         "{Action} there",
+                         object.slot, action);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void DeleteUnrecordedActor(TransactionHistory& history, World& world, ObjectHandle actor) noexcept {

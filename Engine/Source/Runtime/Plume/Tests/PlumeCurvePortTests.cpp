@@ -3,6 +3,7 @@
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -19,10 +20,17 @@
 #include <Plume/ColorCurvePort.generated.h>
 #include <Plume/CurvePort.generated.h>
 #include <Plume/CurvePortBase.generated.h>
+#include <Plume/PlumeCollectPortIssues.h>
+#include <Plume/PlumeCompiledEmitterData.h>
+#include <Plume/PlumeCompiledPortData.h>
+#include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledSpecifierData.h>
+#include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeCurveIssueKind.h>
 #include <Plume/PlumeCurveLut.h>
 #include <Plume/PlumeCurveLutBake.h>
 #include <Plume/PlumeDataPort.generated.h>
+#include <Plume/PlumeGpuKernelPort.h>
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumePortArgument.h>
 #include <Plume/PlumePortBindInfo.h>
@@ -30,6 +38,9 @@
 #include <Plume/PlumePortCopy.h>
 #include <Plume/PlumePortCopyTarget.h>
 #include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortIssue.h>
+#include <Plume/PlumePortIssueContext.h>
+#include <Plume/PlumePortIssueKindDesc.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortRuntime.h>
@@ -583,6 +594,164 @@ TEST(PlumeCurvePort_Functions) {
     }
 }
 
+TEST(PlumeCurvePort_GpuWords) {
+    // GPU 값(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.5절): word 0–2는 구운 LUT의 minTime·
+    // invTimeRange·samplesMinusOne bit, word 3은 data에 더한 LUT 첫 값 번호(앞 값은 다른 포트 것),
+    // data 끝은 LUT 값 bit. word 수가 다르면·useLut 거짓이면 InvalidArgument와 Error, data는
+    // 그대로.
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    CurveScene scene;
+    REQUIRE(scene.ready);
+    RandomStream random(FunctionSeed);
+    constexpr uint32 Earlier[] = {0x11u, 0x22u};
+    for (usize kind = 0; kind < PortKinds; ++kind) {
+        const PortGolden& golden = Goldens[kind];
+        CurvePortBase* port = scene.At(scene.New(kind, golden.type));
+        REQUIRE(port != nullptr);
+        REQUIRE(FillRandom(random, *port));
+        const TangentCurve* curves[PlumeCurveMaxComponents] = {};
+        const uint32 count = CurvesOf(*port, curves);
+        auto expected =
+            PlumeBakeCurveLut(Span<const TangentCurve* const>(curves, count), port->LutSettings());
+        REQUIRE(expected.IsOk());
+        const PlumeCurveLut& lut = expected.Value();
+        auto runtime = port->MakeRuntime(PlumePortRuntimeSource{});
+        REQUIRE(runtime.IsOk());
+
+        Array<uint32> data(TestAllocator());
+        REQUIRE(static_cast<bool>(data.TryAppend(Span<const uint32>(Earlier, 2))));
+        uint32 words[4] = {};
+        REQUIRE(runtime.Value()->WriteGpuWords(nullptr, Span<uint32>(words, 4), data).IsOk());
+        CHECK(words[0] == platform::BitCast<uint32>(lut.minTime));
+        CHECK(words[1] == platform::BitCast<uint32>(lut.invTimeRange));
+        CHECK(words[2] == platform::BitCast<uint32>(lut.samplesMinusOne));
+        CHECK(words[3] == 2);
+        REQUIRE(data.Size() == 2 + lut.values.Size());
+        CHECK((data[0] == Earlier[0] && data[1] == Earlier[1]));
+        bool same = true;
+        for (usize index = 0; index < lut.values.Size(); ++index) {
+            same = same && data[2 + index] == platform::BitCast<uint32>(lut.values[index]);
+        }
+
+        CHECK(same);
+
+        // word 수가 서술(4)과 다름.
+        const usize before = data.Size();
+        auto shortWords = runtime.Value()->WriteGpuWords(nullptr, Span<uint32>(words, 3), data);
+        CHECK((!shortWords && shortWords.Error() == ErrorCode::InvalidArgument));
+        CHECK(data.Size() == before);
+
+        // useLut 거짓: GPU는 LUT로만 표본한다(PUD488).
+        port->useLut = false;
+        auto keyRuntime = port->MakeRuntime(PlumePortRuntimeSource{});
+        REQUIRE(keyRuntime.IsOk());
+        auto refused = keyRuntime.Value()->WriteGpuWords(nullptr, Span<uint32>(words, 4), data);
+        CHECK((!refused && refused.Error() == ErrorCode::InvalidArgument));
+        CHECK(data.Size() == before);
+    }
+
+    CHECK(logs.Count(LogLevel::Error,
+                     "Plume curve port {Function} got {Count} GPU words instead of {Words}") ==
+          PortKinds);
+    CHECK(logs.CountWith(LogLevel::Error,
+                         "Plume curve port {Function} needs useLut for GPU simulation (GPU curves "
+                         "always sample the LUT)",
+                         "Function=SampleColorCurve;") == 2);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+TEST(PlumeCurvePort_LutRequiredForGpuIssue) {
+    // 포트 문제 LutRequiredForGpu(08.28.4절): useLut 거짓이고 근원이 GPU kernel 포트 칸(그 쪽
+    // 스크립트 ports[slot].source)에 쓰일 때만 Error 하나, 고침은 useLut 켜기다. 근원 없음·다른
+    // 근원·GPU kernel 없음·useLut 참은 문제 없음, 근원 번호 범위 밖은 InvalidArgument.
+    CurveScene scene;
+    REQUIRE(scene.ready);
+    constexpr usize ColorKind = 4;
+    const ObjectHandle handle = scene.New(ColorKind, "GpuLut");
+    CurvePortBase* port = scene.At(handle);
+    REQUIRE(port != nullptr);
+    auto type = PlumeTypeRegistry::Find(Goldens[ColorKind].type);
+    REQUIRE(type.IsOk());
+
+    // 근원 0은 갱신 쪽 slot 0(GPU 칸), 근원 1은 생성 쪽 slot 0(GPU 칸 없음).
+    PlumeCompiledSystemData compiled;
+    for (usize index = 0; index < 2; ++index) {
+        REQUIRE(static_cast<bool>(compiled.portSources.TryEmplaceBack(TestAllocator())));
+        compiled.portSources.Last().type = type.Value();
+    }
+
+    REQUIRE(static_cast<bool>(compiled.emitters.TryEmplaceBack()));
+    PlumeCompiledEmitterData& emitter = compiled.emitters[0];
+    REQUIRE(static_cast<bool>(emitter.particleUpdate.ports.TryEmplaceBack(TestAllocator())));
+    emitter.particleUpdate.ports[0].type = type.Value();
+    emitter.particleUpdate.ports[0].source = 0;
+    REQUIRE(static_cast<bool>(emitter.particleSpawn.ports.TryEmplaceBack(TestAllocator())));
+    emitter.particleSpawn.ports[0].type = type.Value();
+    emitter.particleSpawn.ports[0].source = 1;
+    emitter.hasGpuKernel = true;
+    REQUIRE(static_cast<bool>(emitter.gpuKernel.ports.TryPushBack(PlumeGpuKernelPort{1, 0, 0, 4})));
+    emitter.gpuKernel.portWords = 4;
+
+    ObjectRegistry& registry = scene.Registry();
+    const ObjectAccessContext& access = registry.OwnerAccess();
+    const auto collect = [&](uint32 source, Array<PlumePortIssue>& out) noexcept {
+        const PlumePortIssueContext context{.registry = registry,
+                                            .access = access,
+                                            .port = handle,
+                                            .system = ObjectHandle(),
+                                            .compiled = &compiled,
+                                            .source = source};
+        return PlumeCollectPortIssues(context, out);
+    };
+
+    port->useLut = false;
+    Array<PlumePortIssue> issues(TestAllocator());
+    REQUIRE(collect(0, issues).IsOk());
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].kind == static_cast<uint32>(PlumeCurveIssueKind::LutRequiredForGpu));
+    CHECK(issues[0].detail.IsEmpty());
+    const PlumePortIssueKindDesc* kind =
+        PlumePortRegistry::FindIssueKind(issues[0].portType, issues[0].kind);
+    REQUIRE(kind != nullptr);
+    CHECK(kind->severity == PlumePortIssueSeverity::Error);
+    CHECK(kind->summary.source == "useLut Required");
+    REQUIRE(kind->fix != nullptr);
+
+    for (const uint32 source : {uint32(1), PlumePortIssueNoSource}) {
+        Array<PlumePortIssue> none(TestAllocator());
+        REQUIRE(collect(source, none).IsOk());
+        CHECK(none.IsEmpty());
+    }
+
+    {
+        Array<PlumePortIssue> none(TestAllocator());
+        auto outside = collect(2, none);
+        CHECK((!outside && outside.Error() == ErrorCode::InvalidArgument));
+    }
+
+    emitter.hasGpuKernel = false;
+    {
+        Array<PlumePortIssue> none(TestAllocator());
+        REQUIRE(collect(0, none).IsOk());
+        CHECK(none.IsEmpty());
+    }
+
+    emitter.hasGpuKernel = true;
+    const PlumePortIssueContext fixContext{.registry = registry,
+                                           .access = access,
+                                           .port = handle,
+                                           .system = ObjectHandle(),
+                                           .compiled = &compiled,
+                                           .source = 0};
+    REQUIRE(kind->fix(fixContext, issues[0]).IsOk());
+    CHECK(port->useLut);
+    Array<PlumePortIssue> fixed(TestAllocator());
+    REQUIRE(collect(0, fixed).IsOk());
+    CHECK(fixed.IsEmpty());
+}
+#endif
+
 TEST(PlumeCurvePort_EqualsAndHash) {
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -786,12 +955,21 @@ TEST(PlumeCurvePort_Registration) {
         REQUIRE(byObject.IsOk());
         CHECK(byObject.Value() == type);
 
-        // 서술 golden: 멤버 핀, 함수 하나(이름·판 0·입력 X float·출력 Value 성분 타입), 대상 CPU.
+        // 서술 golden: 멤버 핀, 함수 하나(이름·판 0·입력 X float·출력 Value 성분 타입), 대상
+        // CPU·GPU(08.28.3절 — GPU 서술은 include 하나·word 넷·성분 수 HLSL 함수).
         const PlumePortClassDesc* desc = PlumePortRegistry::Find(type);
         REQUIRE(desc != nullptr);
         CHECK(desc->objectType == KindType(kind));
         CHECK(desc->memberPinName == golden.memberPin);
-        CHECK(desc->targets == PlumePortTargets::Cpu);
+        CHECK(desc->targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
+        REQUIRE(desc->gpu != nullptr);
+        CHECK(desc->gpu->include == "/Engine/Private/Plume/Ports/PlumeCurvePort.rsh");
+        CHECK(desc->gpu->words == 4);
+        REQUIRE(desc->gpu->functions.Size() == 1);
+        CHECK(desc->gpu->functions[0].name == golden.function);
+        constexpr StringView CurveHlsl[] = {"PlumeCurvePort_Sample1", "PlumeCurvePort_Sample2",
+                                            "PlumeCurvePort_Sample3", "PlumeCurvePort_Sample4"};
+        CHECK(desc->gpu->functions[0].hlsl == CurveHlsl[golden.components - 1]);
         CHECK(desc->instanceDataSize == 0);
         CHECK(desc->runtime == PlumePortRuntimeFlags::RefreshInPlace); // 9.13.5절
         REQUIRE(desc->functions.Size() == 1);
@@ -799,7 +977,7 @@ TEST(PlumeCurvePort_Registration) {
         CHECK(function.name == golden.function);
         CHECK(function.version == 0);
         CHECK(function.specifiers.IsEmpty());
-        CHECK(function.targets == PlumePortTargets::Cpu);
+        CHECK(function.targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
         CHECK(function.flags == PlumePortFunctionFlags::Member);
         REQUIRE(function.inputs.Size() == 1);
         CHECK(function.inputs[0].name == "X");

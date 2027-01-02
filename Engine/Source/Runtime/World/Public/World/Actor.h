@@ -34,6 +34,7 @@ namespace detail {
 struct LevelGraphTestAccess;
 struct LevelStripAccess;
 struct EntityRemapAccess;
+class VanishedComponentRelocation;
 } // namespace detail
 
 class ActorDuplicateContext;
@@ -143,7 +144,7 @@ public:
           tags_(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          label_(allocator), worldLayers_(allocator)
+          label_(allocator), worldLayers_(allocator), hlodLayer_(allocator)
 #endif
     {
     }
@@ -499,6 +500,27 @@ public:
     // 사용 예:
     //   (void)actor.SetWorldLayers(Span<const SoftObjectRef<Object>>(&nightLayer, 1));
     Result<void> SetWorldLayers(Span<const SoftObjectRef<Object>> layers) noexcept;
+
+    // --- HLOD 편집 값(Docs/Design/Hlod 2.3절 — UE AActor bEnableAutoLODGeneration·HLODLayer).
+    // HLOD 굽기만 읽는다. 쿠킹 본문·에디터 데이터 없는 빌드에는 없다 ---
+
+    // HLOD의 소스인지다. 거짓이면 이 Actor가 내려간 먼 셀에는 대신 그리는 것이 없다. Embedded 레벨
+    // 인스턴스 Actor가 거짓이면 안쪽 Actor도 모두 아니다.
+    bool IncludesInHlod() const noexcept {
+        return includeInHlod_;
+    }
+
+    // 오류: 파괴 요청된 Actor Destroyed.
+    Result<void> SetIncludeInHlod(bool include) noexcept;
+
+    // 고른 HLOD 층 에셋(HlodLayerAsset)이다. 비면 이 Actor가 든 레벨 인스턴스의 층, 그것도 비면
+    // 맵의 WorldStreamingSettings::defaultHlodLayer를 쓴다.
+    const SoftObjectRef<Object>& HlodLayer() const noexcept {
+        return hlodLayer_;
+    }
+
+    // 오류: 파괴 요청된 Actor Destroyed, 할당 실패(값은 그대로).
+    Result<void> SetHlodLayer(const SoftObjectRef<Object>& layer) noexcept;
 
     // 편집 가능 판정 hook이다(UE AActor::CanEditChange — CanChangeIsSpatiallyLoadedFlag). 공간
     // 로드를 막는 클래스의 spatiallyLoaded를 사용자·도구 편집에서 잠근다. 파생이 자기 CanEdit을
@@ -1007,6 +1029,8 @@ private:
     friend struct detail::LevelStripAccess;
     // 복제 사본의 Entity ID를 다시 매긴다(WorldEntityRemap.cpp — LevelPackage 6.10절).
     friend struct detail::EntityRemapAccess;
+    // 선언이 사라진 root의 자리를 새 root에 준다(World/VanishedComponents.h).
+    friend class detail::VanishedComponentRelocation;
 
 protected:
     // --- 프레임워크 내부 hook(Docs/Design/EngineRuntime 17.8절 ERD19) ---
@@ -1193,6 +1217,17 @@ private:
     ROCKS_PROPERTY(EditorOnly, Edit, Name = "worldLayers", Category = "Actor Streaming",
                    Help = "World layers this actor belongs to.")
     Array<SoftObjectRef<Object>> worldLayers_;
+    // HLOD 칸 둘이다(Docs/Design/Hlod 2.3절 — label_처럼 편집 경로가 바로 쓴다).
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "includeInHlod", Category = "HLOD",
+                   DisplayName = "Include Actor in HLOD",
+                   Help = "Shows a simplified version of the actor while its streaming cell is "
+                          "not loaded.")
+    bool includeInHlod_ = true;
+    ROCKS_PROPERTY(EditorOnly, Edit, LazyLoad, Name = "hlodLayer", Category = "HLOD",
+                   DisplayName = "HLOD Layer", EnableIf = "includeInHlod",
+                   Help = "How the simplified version is made. Empty uses the default HLOD layer "
+                          "of the map.")
+    SoftObjectRef<Object> hlodLayer_;
 #endif
     // 편집기 임시 숨김이다(44.4.2절 1 — 리플렉션 필드가 아니라 저장·복제·Details에 없다). 자리는
     // 모든 빌드에 있고 쿠킹 빌드에서는 늘 거짓이다(리플렉션 선언은 조건 블록 안에 둘 수 없다 —

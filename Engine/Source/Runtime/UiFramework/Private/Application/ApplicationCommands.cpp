@@ -116,18 +116,26 @@ Result<void> Application::SetCommands(const SharedPtr<Element>& scope,
 
 Result<void> Application::AddWindowCommands(const SharedPtr<CommandList>& commands,
                                             const SharedPtr<Element>& scope) noexcept {
-    if (!commands) {
+    return StoreWindowCommands(WindowCommands{
+        .list = commands, .scope = WeakPtr<Element>(scope), .scoped = static_cast<bool>(scope)});
+}
+
+Result<void> Application::AddWindowAccelerators(const SharedPtr<CommandList>& commands) noexcept {
+    return StoreWindowCommands(WindowCommands{.list = commands, .scope = {}, .accelerators = true});
+}
+
+Result<void> Application::StoreWindowCommands(WindowCommands&& entry) noexcept {
+    if (!entry.list) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const auto& entry : windowCommands_) {
-        if (entry.list.Get() == commands.Get()) {
+    for (const WindowCommands& existing : windowCommands_) {
+        if (existing.list.Get() == entry.list.Get()) {
             return Result<void>::Failure(ErrorCode::AlreadyExists);
         }
     }
 
-    return windowCommands_.TryPushBack(
-        {.list = commands, .scope = WeakPtr<Element>(scope), .scoped = static_cast<bool>(scope)});
+    return windowCommands_.TryPushBack(Move(entry));
 }
 
 void Application::RemoveWindowCommands(const CommandList& commands) noexcept {
@@ -142,7 +150,7 @@ void Application::RemoveWindowCommands(const CommandList& commands) noexcept {
 SharedPtr<CommandList> Application::FindWindowCommands(const Element& element,
                                                        Guid id) const noexcept {
     for (const WindowCommands& entry : windowCommands_) {
-        if (!entry.list || !entry.list->IsMapped(id)) {
+        if (entry.accelerators || !entry.list->IsMapped(id)) {
             continue;
         }
 
@@ -160,6 +168,49 @@ SharedPtr<CommandList> Application::FindWindowCommands(const Element& element,
     return {};
 }
 
+bool Application::IsListening(const WindowCommands& entry) const noexcept {
+    if (!entry.scoped) {
+        return true;
+    }
+
+    const SharedPtr<Element> shown = entry.scope.Lock();
+    return shown && root_ && shown->IsInputPathActive(*root_, false, false);
+}
+
+bool Application::ProcessWindowCommands(KeyChord chord, bool repeat) const noexcept {
+    // 꺼진 명령의 단축키도 메뉴를 열지 않는다.
+    bool bound = globalCommands_ && globalCommands_->IsChordBound(chord);
+    // 실행이 목록을 뗄 수 있어 참조를 잡고 부른다.
+    for (usize i = 0; i < windowCommands_.Size(); ++i) {
+        if (windowCommands_[i].accelerators || !IsListening(windowCommands_[i])) {
+            continue;
+        }
+
+        const SharedPtr<CommandList> list = windowCommands_[i].list;
+        bound = bound || list->IsChordBound(chord);
+        if (list->Process(chord, repeat)) {
+            return true;
+        }
+    }
+
+    if (bound) {
+        return false;
+    }
+
+    for (usize i = 0; i < windowCommands_.Size(); ++i) {
+        if (!windowCommands_[i].accelerators) {
+            continue;
+        }
+
+        const SharedPtr<CommandList> list = windowCommands_[i].list;
+        if (list->Process(chord, repeat)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool Application::ProcessCommands(const Element* scope, KeyChord chord,
                                   bool repeat) const noexcept {
     if (!scope) {
@@ -167,23 +218,7 @@ bool Application::ProcessCommands(const Element* scope, KeyChord chord,
             return true;
         }
 
-        // 창 단위 목록(메뉴 막대 가속키 등)이다. 실행이 목록을 뗄 수 있어 참조를 잡고 부른다.
-        for (usize i = 0; i < windowCommands_.Size(); ++i) {
-            const WindowCommands& entry = windowCommands_[i];
-            if (entry.scoped) {
-                const SharedPtr<Element> shown = entry.scope.Lock();
-                if (!shown || !root_ || !shown->IsInputPathActive(*root_, false, false)) {
-                    continue;
-                }
-            }
-
-            const SharedPtr<CommandList> list = entry.list;
-            if (list && list->Process(chord, repeat)) {
-                return true;
-            }
-        }
-
-        return false;
+        return ProcessWindowCommands(chord, repeat);
     }
 
     SharedPtr<CommandList> commands;

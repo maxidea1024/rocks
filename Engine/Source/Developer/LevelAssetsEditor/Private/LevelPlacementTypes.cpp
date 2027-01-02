@@ -133,4 +133,42 @@ Result<void> CollectLevelPlacementClassUses(Allocator& allocator, const AssetTyp
     return AddRegisteredClasses(types, values, out);
 }
 
+Result<void> CollectLevelPlacementSources(const AssetTypeHookTable* table,
+                                          Span<const InstancedStruct<>> placements,
+                                          Array<AssetId>& out) noexcept {
+    for (const InstancedStruct<>& element : placements) {
+        if (element.IsEmpty() || table == nullptr) {
+            continue;
+        }
+
+        const TypeId type = element.Type().Id();
+        const auto* hook = static_cast<const LevelPlacementTypesHook*>(
+            table->FindExtension(type, LevelPlacementTypesExtension));
+        if (hook == nullptr || hook->collectSources == nullptr) {
+            continue;
+        }
+
+        if (auto collected = hook->collectSources(element, out); !collected) {
+            Log::Error(level_placement_types::LogLevelPlacementTypes,
+                       "Level placement source hook for type {Type} failed: {Error}", type,
+                       ErrorCodeName(collected.Error()));
+            return collected;
+        }
+    }
+
+    algo::Sort(out.View(), [](const AssetId& left, const AssetId& right) noexcept {
+        return GuidLess(left.value, right.value);
+    });
+    usize kept = 0;
+    for (usize index = 0; index < out.Size(); ++index) {
+        if (kept == 0 || !(out[kept - 1] == out[index])) {
+            out[kept++] = out[index];
+        }
+    }
+
+    // 축소는 실패하지 않는다.
+    (void)out.TryResize(kept);
+    return Result<void>::Success();
+}
+
 } // namespace rocks

@@ -158,4 +158,4 @@ action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 ### 3.8 시험 환경
 
 - 시험 하네스(Rocks.Build.Tests·IntegrationTests·ToolTests·CI)의 기본은 저장소 **off** 또는 시험마다 만든 임시 `ROCKS_COMPILE_STORE_DIR`다. 사용자의 실제 저장소(기본 작업 사본의 `out/CompileStore`)를 시험이 읽거나 쓰지 않는다.
-- CI 작업 흐름(`.github/workflows/foundation.yml` 등 빌드를 부르는 모든 작업 흐름)에 `ROCKS_COMPILE_STORE=off`와 `ROCKS_META_INCREMENTAL`의 값을 명시한다(8.1절). 저장소의 `off`는 기본값이 `on`일 때만 뜻이 있다(BR47).
+- CI 작업 흐름(`.github/workflows/foundation.yml` 등 빌드를 부르는 모든 작업 흐름)에 `ROCKS_COMPILE_STORE=off`와 `ROCKS_META_INCREMENTAL`의 값을 명시한다(8.1절). 저장소의 `off`는 기본값이 `on`일 때만 뜻이 있다(BR48).
