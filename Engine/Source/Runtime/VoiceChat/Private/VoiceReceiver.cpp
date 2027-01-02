@@ -59,8 +59,11 @@ void Increment(platform::Atomic<uint64>& counter, uint64 amount = 1) noexcept {
 
 class VoiceReceiver::Generator final : public audio::AudioGenerator {
 public:
-    Generator(SharedPtr<VoiceReceiver> receiver, uint32 token) noexcept
-        : receiver_(Move(receiver)), token_(token) {
+    explicit Generator(SharedPtr<VoiceReceiver> receiver) noexcept : receiver_(Move(receiver)) {
+    }
+
+    void SetToken(uint32 token) noexcept {
+        token_ = token;
     }
 
     uint32 Channels() const noexcept override {
@@ -184,21 +187,24 @@ void VoiceReceiver::SetPlaybackBurst(uint32 frames) noexcept {
     playbackBurst_ = math::Min(frames, MaxDelayMilliseconds * SamplesPerMillisecond);
 }
 
+void VoiceReceiver::BeginPlayback() noexcept {
+    // 앞 생성기의 권한을 거둔다. 이제부터 온 묶음은 새 재생의 것이다.
+    (void)consumer_.FetchAdd<MemoryOrder::AcquireRelease>(1);
+    restartStallClock_ = true;
+    stalled_ = false;
+}
+
 Result<UniquePtr<audio::AudioGenerator>>
 VoiceReceiver::CreateGenerator(Allocator& allocator) noexcept {
     using Made = Result<UniquePtr<audio::AudioGenerator>>;
     SharedPtr<VoiceReceiver> self = SharedFromThis();
     ROCKS_ASSERT(self);
-    const uint32 token = consumer_.Load<MemoryOrder::Relaxed>() + 1;
-    auto made = UniquePtr<Generator>::TryMake(allocator, Move(self), token);
+    auto made = UniquePtr<Generator>::TryMake(allocator, Move(self));
     if (!made) {
         return Made::Failure(made.Error());
     }
 
-    consumer_.Store<MemoryOrder::Release>(token);
-    // 이제부터 온 묶음은 새 생성기의 것이다.
-    restartStallClock_ = true;
-    stalled_ = false;
+    made.Value()->SetToken(consumer_.FetchAdd<MemoryOrder::AcquireRelease>(1) + 1);
     return Made::Success(UniquePtr<audio::AudioGenerator>(Move(made.Value())));
 }
 

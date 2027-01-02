@@ -45,6 +45,7 @@ public:
     }
 
     UniquePtr<audio::AudioGenerator> NewGenerator() noexcept {
+        receiver->BeginPlayback();
         auto made = receiver->CreateGenerator(allocator);
         if (!made) {
             platform::Fatal("Voice test generator was not created");

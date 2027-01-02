@@ -20,14 +20,16 @@
 //
 // 사용 예:
 //   auto receiver = VoiceReceiver::TryCreate(allocator, Move(decoder), {});
+//   receiver.Value()->BeginPlayback();
 //   auto generator = receiver.Value()->CreateGenerator(allocator);   // 믹서 생성기 칸에 등록
 //   ...
 //   receiver.Value()->Update(nowNanoseconds);                        // 묶음마다 한 번
 //   (void)receiver.Value()->Push(bytes, arrivalNanoseconds);
 //   ShowSpeaking(talker, receiver.Value()->IsTalking(nowNanoseconds));
 //
-// 스레드: Update·Push·IsTalking·설정·CreateGenerator는 게임 스레드, 생성기는 AudioRT, Level·Stats는
-// 어느 스레드든 부른다. 생성기는 이 객체를 SharedPtr로 들고 있어 재생이 끊겨도 상태가 남는다.
+// 스레드: Update·Push·IsTalking·설정·BeginPlayback은 게임 스레드, CreateGenerator는 아무 스레드,
+// 생성기는 AudioRT, Level·Stats는 어느 스레드든 부른다. 생성기는 이 객체를 SharedPtr로 들고 있어
+// 재생이 끊겨도 상태가 남는다.
 namespace rocks::voicechat {
 
 struct VoiceReceiverSettings {
@@ -93,9 +95,11 @@ public:
     // 출력이 한 번에 요구하는 가장 큰 frame 수(48 kHz)다. 목표 지연의 아래쪽 한계에 더한다(지연은
     // 500 ms를 넘지 않는다).
     void SetPlaybackBurst(uint32 frames) noexcept;
-    // 이 수신기를 읽는 생성기(mono, 48 kHz, 끝을 모름)를 만든다. 한 번에 하나만 소리를 낸다 —
-    // 새로 만들면 앞의 생성기는 그때부터 0을 낸다. 끝난 재생을 다시 만들 때는 그 묶음을 Push하기
-    // 전에 부른다. 오류는 할당 실패다.
+    // 재생을 시작하기 바로 앞에 부른다. 앞의 생성기는 그때부터 0을 내고, 이 뒤에 Push한 묶음은 새
+    // 생성기가 낸다.
+    void BeginPlayback() noexcept;
+    // 이 수신기를 읽는 생성기(mono, 48 kHz, 끝을 모름)를 만든다. 엔진은 제어 스레드에서 부른다. 한
+    // 번에 하나만 소리를 낸다 — 새로 만들면 앞의 생성기는 그때부터 0을 낸다. 오류는 할당 실패다.
     Result<UniquePtr<audio::AudioGenerator>> CreateGenerator(Allocator& allocator) noexcept;
 
     // --- 어느 스레드든 ---

@@ -90,6 +90,7 @@ TEST(VoiceRoundTrip_SurvivesLossReorderingAndDuplicates) {
     auto receiver = VoiceReceiver::TryCreate(allocator, Move(decoder.Value()), {});
     REQUIRE(sender);
     REQUIRE(receiver);
+    receiver.Value()->BeginPlayback();
     auto generator = receiver.Value()->CreateGenerator(allocator);
     REQUIRE(generator);
 
