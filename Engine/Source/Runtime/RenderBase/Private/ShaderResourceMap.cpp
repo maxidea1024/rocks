@@ -373,6 +373,13 @@ ShaderResourceMap::Build(Allocator& allocator, const shader::ShaderParameterLayo
         }
     }
 
+    for (usize index = 0; index < count; ++index) {
+        if (map.entries_[index].HasMember() && map.counts_[index] != 0 &&
+            !map.boundMembers_.TryPushBack(static_cast<uint32>(index))) {
+            return Result<ShaderResourceMap>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     return Result<ShaderResourceMap>::Success(Move(map));
 }
 

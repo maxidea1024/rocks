@@ -228,6 +228,20 @@ TEST(RenderBase_ShaderResourceMapFromGeneratedTable) {
     CHECK(!value.Table()[shared].HasMember() && value.PlacementsOf(shared)[0].sharedSampler &&
           value.PlacementsOf(shared)[0].slot == 2);
     CHECK(EntryOf(value, "RocksDebugBuffer") == value.Table().Size());
+    // 그리기마다 도는 목록은 멤버이면서 자리가 있는 항목 모두이고 표 순서다.
+    usize bound = 0;
+    for (usize index = 0; index < value.Table().Size(); ++index) {
+        if (!value.Table()[index].HasMember() || value.PlacementsOf(index).IsEmpty()) {
+            continue;
+        }
+
+        REQUIRE(bound < value.BoundMembers().Size());
+        CHECK(value.BoundMembers()[bound] == index);
+        ++bound;
+    }
+
+    CHECK(bound == value.BoundMembers().Size());
+    CHECK((bound != 0 && bound < value.Table().Size()));
     CHECK(StringView(ResourceParameterKindName(ResourceParameterKind::WritableBuffer)) ==
           "WritableBuffer");
 
