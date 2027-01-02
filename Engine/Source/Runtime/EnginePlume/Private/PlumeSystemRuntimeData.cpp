@@ -25,7 +25,6 @@
 #include <Plume/PlumeEmitterVersion.h>
 #include <Plume/PlumeLightGather.h>
 #include <Plume/PlumeLightRendererProperties.h>
-#include <Plume/PlumeMakePortRuntime.h>
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeMeshRendererSetup.h>
 #include <Plume/PlumeParameterArchive.h>
@@ -46,6 +45,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 
 #include "EnginePlumeLog.h"
+#include "PlumeMakeRuntimePort.h"
 #include "PlumeRendererMaterialCopy.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeSystemRuntimeData)
@@ -586,39 +586,19 @@ Result<void> RuntimeMeshReaders(const PlumeCompiledSystemData& compiled, StringV
     return Result<void>::Success();
 }
 
-// 포트 근원 하나의 실행 객체를 만든다(9.10.7절). 객체 없음·class 다름은 CorruptData다. 렌더러 정보
-// 포트가 메시 경계를 읽도록 렌더러 경계와 같은 찾기를, 경고 이름으로 "{시스템} port {번호}"를
-// 넘긴다 (09.14절 9.14.3 — warnedMeshes는 실행 설정 읽기 하나의 포트 경고 묶음).
+// 포트 근원 하나의 실행 객체다(PlumeMakeRuntimePort — 이름 "{시스템} port {번호}").
 Result<UniquePtr<PlumePortRuntime>> RuntimePort(const PlumeSystemRuntimeInput& input,
                                                 const PlumeCompiledPortSourceData& source,
                                                 usize index, ObjectHandle object,
                                                 Array<ObjectHandle>& warnedMeshes) noexcept {
-    using PortResult = Result<UniquePtr<PlumePortRuntime>>;
-    ErrorCode error = ErrorCode::CorruptData;
-    if (!object.IsNull()) {
-        StringBuilder<> label(warnedMeshes.GetAllocator());
-        if (!label.TryAppendFormat("{} port {}", input.name, index)) {
-            return PortResult::Failure(ErrorCode::OutOfMemory);
-        }
-
-        PlumePortRuntimeSource portSource;
-        portSource.registry = input.registry;
-        portSource.access = input.access;
-        portSource.meshBounds = input.meshBounds;
-        portSource.warnedMeshes = &warnedMeshes;
-        portSource.label = label.View();
-        auto made = PlumeMakePortRuntime(portSource, object, source.type);
-        if (made) {
-            return made;
-        }
-
-        error = made.Error() == ErrorCode::TypeMismatch ? ErrorCode::CorruptData : made.Error();
-    }
-
-    Log::Error(LogEnginePlume,
-               "Plume system {System} port {Index} ({Name}) has no usable runtime object ({Error})",
-               input.name, index, source.name.View(), ErrorCodeName(error));
-    return PortResult::Failure(error);
+    PlumeRuntimePortInput portInput;
+    portInput.kind = "system";
+    portInput.owner = input.name;
+    portInput.registry = input.registry;
+    portInput.access = input.access;
+    portInput.meshBounds = input.meshBounds;
+    portInput.warnedMeshes = &warnedMeshes;
+    return PlumeMakeRuntimePort(portInput, source.type, source.name.View(), index, object);
 }
 
 // 쿠킹한 컬렉션 표와 시스템 override를 본다(12.12.5절). parameterCollections는 쿠킹이 채우므로

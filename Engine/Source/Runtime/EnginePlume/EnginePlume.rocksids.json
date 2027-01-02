@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EffectComponent::collectionOverrides_",
+      "id": "f83d4c79375b4ae597a2fc88ee8be780",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectComponent::customTimeDilation_",
       "id": "bccf3d62f51f48778e61aa820356cf69",
       "aliases": [
@@ -514,6 +521,13 @@
       "kind": "type",
       "name": "rocks::EffectWarmupOverride",
       "id": "c59c0176617a4783a8e900ce188c42dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCollectionValues",
+      "id": "56ae2a1f0a6c4ed39a10d6377cb4265b",
       "aliases": [],
       "retired": false
     },
