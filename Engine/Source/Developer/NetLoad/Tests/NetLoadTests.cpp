@@ -188,7 +188,9 @@ TEST(NetLoad_ConditionsApplyToEveryScene) {
     RunTwice(desc, report);
     const NetLoadTotals near = report.totals;
     CHECK(near.droppedDatagrams == 0 && near.recordsSent > 0);
-    CHECK(near.deltaPartial > 0 && near.deltaUnitsSkipped >= near.deltaPartial);
+    // 배치의 단위는 일곱이다. 걷는 것과 도는 것은 자리와 회전이 함께 바뀌어 다섯만 빠진다.
+    CHECK(near.deltaPartial > 0 && near.deltaUnitsSkipped > near.deltaPartial * 5);
+    CHECK(near.deltaUnitsSkipped < near.deltaPartial * 6);
     desc.roundTripMs = 200;
     RunTwice(desc, report);
     CHECK(report.totals.droppedDatagrams == 0);
