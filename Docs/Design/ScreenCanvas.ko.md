@@ -47,10 +47,10 @@ ScreenCanvasLayer(Element) ─ GameViewportUi의 screenDrawing 자리
 
 **UiWorld**
 
-- `GameViewportUi`의 플레이어마다 자리 `screenDrawing`을 둔다. Element 하나를 받는다(`SetScreenDrawing(player, element)`). z 순서는 −150이다. 플레이어를 지우면 함께 떼고, `SetPlayerUiHidden`이 함께 숨긴다. 자리는 포인터를 받지 않는다(`HitTestInvisible`).
-- `ui::PlayerScreenDrawer`는 `DrawPlayerScreen(const PlayerScreenContext&) → Result<void>` 하나를 가진 인터페이스다. 문맥은 viewport, 플레이어 handle과 번호, 시점의 사본, 셰이퍼를 담는다. 시점을 참조로 주지 않는다. 그리는 동안 시점 배열이 바뀔 수 있다.
-- `WorldWidgetSubsystem::AddScreenDrawer`·`RemoveScreenDrawer`로 등록한다. `ScreenCanvasSubsystem`은 `WorldWidgetSubsystem`에 의존한다고 선언해 먼저 정리되고, 그때 등록을 푼다.
-- `ui::ShowPlayerScreens(world, viewport, shaper, font)`가 `ShowDebugTexts`를 부르고 이어서 drawer를 플레이어마다 부른다. World가 없거나 시점이 없으면 drawer 없이 `screenDrawing` 자리를 비운다. 호스트는 시점을 정하지 못하면 World에 null을 넘기므로, 비우는 일을 World의 목록에 맡기면 앞 화면이 남는다. drawer 하나를 부를 때마다 그 번호의 플레이어 layer가 그대로인지 보고, 바뀌었으면 나머지 화면을 비우고 끝낸다(`ShowDebugTexts`와 같다).
+- `GameViewportUi`의 플레이어마다 자리 `screenDrawing`을 둔다. Element 하나를 받고, null이면 비운다(`SetScreenDrawing(player, element)`). z 순서는 −150이다. 플레이어를 지우면 함께 떼고, `SetPlayerUiHidden`이 함께 숨긴다. 자리는 포인터를 받지 않는다(`HitTestInvisible`).
+- `ui::PlayerScreenDrawer`는 `DrawPlayerScreen(const ScreenDrawContext&) → Result<SharedPtr<Element>>` 하나를 가진 인터페이스다. 돌려준 Element를 `ShowPlayerScreens`가 자리에 건다. 그리는 쪽은 자리를 만지지 않으므로 비우는 일을 잊을 수 없다. 문맥은 viewport, 플레이어 handle과 번호, 시점의 사본, 셰이퍼를 담는다. 시점을 참조로 주지 않는다. 그리는 동안 시점 배열이 바뀔 수 있다.
+- World 하나에 하나를 `WorldWidgetSubsystem::SetScreenDrawer`로 건다. 이미 있으면 `Busy`다. 여러 기능은 `ScreenCanvasSubsystem`의 소스로 모인다. `ScreenCanvasSubsystem`은 `WorldWidgetSubsystem`에 의존한다고 선언해 먼저 정리되고, 그때 등록을 푼다.
+- `ui::ShowPlayerScreens(world, viewport, shaper, font)`가 `ShowDebugTexts`를 부르고 이어서 drawer를 플레이어마다 부른다. World나 시점이 없거나 게임 UI를 숨긴 플레이어는 drawer를 부르지 않고 `screenDrawing` 자리를 비운다(UE도 `bShowHUD`가 꺼지면 `DrawHUD`를 부르지 않는다). 호스트는 시점을 정하지 못하면 World에 null을 넘기므로, 비우는 일을 World의 목록에 맡기면 앞 화면이 남는다. drawer를 부를 때마다 그 번호의 플레이어가 그대로인지 보고, 바뀌었으면 나머지 화면을 비우고 끝낸다(`ShowDebugTexts`와 같다).
 - 호스트 둘(Sandbox, Tryout)은 이 함수로 바꾼다. Sandbox는 지금 `GameInstanceClient::WithInstance` 안에서, Tryout은 밖에서 부른다. 둘 다 밖에서 부르게 맞춘다. 소스가 `GameInstance`를 쓸 수 있어야 한다.
 
 **Gameplay**
