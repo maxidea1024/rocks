@@ -34,6 +34,9 @@ public:
     // Read까지 유효하다.
     Span<const AssetId> SlotMaterials(const AssetId& mesh) const noexcept;
 
+    // 읽은 메시가 Polyte를 켰는지다(StaticMesh::virtualGeometry). 읽지 않은 메시면 거짓이다.
+    bool UsesPolyte(const AssetId& mesh) const noexcept;
+
     // 읽은 메시의 지역 상자다. 읽지 않은 에셋은 거짓이다.
     bool Find(const AssetId& asset, ComponentBounds& local) noexcept override;
 
@@ -45,6 +48,7 @@ private:
         AssetId mesh;
         ComponentBounds bounds;
         Array<AssetId> materials;
+        bool usesPolyte = false;
     };
 
     // mesh가 있거나 들어갈 자리다.

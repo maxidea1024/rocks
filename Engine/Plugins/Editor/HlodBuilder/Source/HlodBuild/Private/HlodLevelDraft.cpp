@@ -1,9 +1,9 @@
 #include <HlodBuild/HlodLevelDraft.h>
 
 #include "HlodBuildLog.h"
-#include "HlodTemporaryPackages.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashSet.h>
@@ -159,7 +159,7 @@ Result<void> HlodLevelDraft::Retain(Span<const Guid> entities) noexcept {
 
 Result<AssetId> HlodLevelDraft::Save(const AssetDatabaseLock& lock,
                                      const HlodPublishTarget& target) noexcept {
-    HlodTemporaryPackages temporary(allocator_, *packages_);
+    OpenedPackages temporary(allocator_, *packages_);
     if (auto begun = temporary.Begin(); !begun) {
         return Result<AssetId>::Failure(begun.Error());
     }

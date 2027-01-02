@@ -25,6 +25,8 @@ public:
     Result<void> ReadSettings(const HlodLayerAsset& layer, TypeRegistry& types,
                               Allocator& allocator, InstancedStruct<>& out) const noexcept override;
 
+    bool UsesLodScreenSizes(const InstancedStruct<>& settings) const noexcept override;
+
     // 오류: 설정이 HlodInstancesSettings가 아니거나 소스의 메시가 input.meshes에 없음
     // InvalidArgument(Error 로그), 한 묶음의 인스턴스가 int32를 넘음 CapacityExceeded, 할당 실패.
     Result<void> Build(Allocator& allocator, const HlodBuildInput& input,

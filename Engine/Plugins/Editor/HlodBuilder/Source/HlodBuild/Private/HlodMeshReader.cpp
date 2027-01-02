@@ -49,6 +49,11 @@ Span<const AssetId> HlodMeshReader::SlotMaterials(const AssetId& mesh) const noe
     return row != nullptr ? row->materials.View() : Span<const AssetId>{};
 }
 
+bool HlodMeshReader::UsesPolyte(const AssetId& mesh) const noexcept {
+    const MeshRow* row = FindRow(mesh);
+    return row != nullptr && row->usesPolyte;
+}
+
 bool HlodMeshReader::Find(const AssetId& asset, ComponentBounds& local) noexcept {
     const MeshRow* row = FindRow(asset);
     if (row == nullptr) {
@@ -101,6 +106,7 @@ Result<void> HlodMeshReader::ReadSlots(MeshRow& row) noexcept {
         return Result<void>::Failure(value.Error());
     }
 
+    row.usesPolyte = value.Value()->virtualGeometry.enabled;
     const auto& slots = value.Value()->materialSlots;
     for (usize slot = 0; slot < slots.Size(); ++slot) {
         const ObjectHandle material = slots[slot].material.Handle();
