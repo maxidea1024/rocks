@@ -1,9 +1,14 @@
 #include "ChildActorEdits.h"
 
+#include "DeleteRecorded.h"
+
 #include <EditorBackend/EditorBackendLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/WorldEditing/ActorComponents.h>
 #include <Object/ObjectRegistry.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
 
 namespace rocks::editor::detail {
@@ -32,6 +37,53 @@ ObjectHandle AttachTargetOf(World& world, ObjectHandle scene) noexcept {
     }
 
     return target;
+}
+
+Result<void> MoveGuestsToMount(World& world, ObjectHandle component,
+                               Allocator& allocator) noexcept {
+    const ObjectHandle child = world.ChildActorOf(component);
+    if (child.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    Array<ObjectHandle> parts(allocator);
+    if (auto listed = AppendShownComponents(world, child, parts); !listed) {
+        return listed;
+    }
+
+    Array<ObjectHandle> children(allocator);
+    for (const ObjectHandle part : parts) {
+        auto parent = ReadHierarchy(world, part, children);
+        if (!parent) {
+            if (parent.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            return Result<void>::Failure(parent.Error());
+        }
+
+        for (const ObjectHandle guest : children) {
+            // 자식의 것이면 남긴다.
+            bool own = false;
+            for (const ObjectHandle known : parts) {
+                own = own || known == guest;
+            }
+
+            if (own) {
+                continue;
+            }
+
+            auto moved =
+                world.With<SceneComponent>(guest, [component](SceneComponent& scene) noexcept {
+                    return scene.AttachTo(component, AttachmentRules::KeepWorldTransform());
+                });
+            if (!moved) {
+                return moved;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> RefuseChildActorEdit(World& world, ObjectHandle object, StringView action) noexcept {

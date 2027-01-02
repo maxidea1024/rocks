@@ -12,6 +12,7 @@
 #include <WorldTestFixtures/ChildTemplateFixture.generated.h>
 #include <WorldTestFixtures/ChildTemplateFixture.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
+#include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
 
 // 레벨에 놓은 자식 Actor의 템플릿이 저장과 쿠킹을 지나는지 보는 시험이다(Docs/Design/EngineRuntime
@@ -104,6 +105,27 @@ TEST(ChildActor_StreamingRowCoversChild) {
           row->boundsMin.z < center.z);
     CHECK(row->boundsMax.x > center.x && row->boundsMax.y > center.y &&
           row->boundsMax.z > center.z);
+}
+
+// 쿠킹이 빼는 컴포넌트의 자식은 실행 중에 없으므로 행이 덮지 않는다.
+TEST(ChildActor_StreamingRowSkipsEditorOnlyMount) {
+    DescriptorScene scene("level-child-editor-only");
+    REQUIRE(scene.ready);
+    const Vec3d center(100.0, 200.0, 300.0);
+    const ObjectHandle actor = scene.Spawn<Actor>();
+    REQUIRE(!scene.AddScene<SceneComponent>(actor, center, true).IsNull());
+    const ObjectHandle mount = scene.AddScene<world_fixture::EditorMarkerChildActor>(
+        actor, Vec3d(5000.0, 0.0, 0.0), false);
+    REQUIRE(!mount.IsNull());
+    REQUIRE(scene.world->With<ChildActorComponent>(mount, [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+    REQUIRE(!scene.world->ChildActorOf(mount).IsNull());
+    REQUIRE(scene.Save());
+
+    const StreamingActorDescriptor* row = scene.RowOf(actor);
+    REQUIRE(row != nullptr);
+    CHECK(row->boundsMin == center && row->boundsMax == center);
 }
 
 // 자식과 그 아래 객체를 가리키는 약한 참조는 다시 열면 끊기므로 저장을 막고 알린다.

@@ -78,6 +78,10 @@ Result<void> DetachForActorDelete(World& world, const DeleteContext& context,
                                   AttachRecord& attachments, Allocator& allocator) noexcept {
     Array<ObjectHandle> children(allocator);
     for (const RootNode& node : context.nodes) {
+        if (auto moved = MoveGuestsToMount(world, node.handle, allocator); !moved) {
+            return moved;
+        }
+
         auto parent = ReadHierarchy(world, node.handle, children);
         if (!parent) {
             if (parent.Error() == ErrorCode::TypeMismatch) {
@@ -136,6 +140,10 @@ Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> co
                                        AttachRecord& attachments, Allocator& allocator) noexcept {
     Array<ObjectHandle> children(allocator);
     for (const ObjectHandle component : components) {
+        if (auto moved = MoveGuestsToMount(world, component, allocator); !moved) {
+            return moved;
+        }
+
         auto parent = ReadHierarchy(world, component, children);
         if (!parent) {
             if (parent.Error() == ErrorCode::TypeMismatch) {

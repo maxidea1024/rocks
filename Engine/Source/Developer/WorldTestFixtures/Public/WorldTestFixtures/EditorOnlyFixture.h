@@ -5,6 +5,7 @@
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Actor.h>
+#include <World/ChildActorComponent.h>
 #include <World/Component.h>
 #include <World/SceneComponent.h>
 
@@ -29,6 +30,17 @@ class EditorMarkerScene final : public SceneComponent {
 
 public:
     explicit EditorMarkerScene(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+};
+
+// 편집 전용 ChildActorComponent fixture다. 쿠킹이 빼므로 만든 자식은 실행 중에 없다.
+ROCKS_CLASS(EditorOnly)
+class EditorMarkerChildActor final : public ChildActorComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit EditorMarkerChildActor(Allocator& allocator) noexcept
+        : ChildActorComponent(allocator) {
     }
 };
 

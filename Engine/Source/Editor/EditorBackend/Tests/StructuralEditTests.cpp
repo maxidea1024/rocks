@@ -1502,6 +1502,33 @@ TEST(StructuralEdit_DeleteLeavesChildActorsOut) {
         CHECK(fixture.ParentOf(guestRoot) == root);
         return destroyed;
     });
+
+    // 코드가 자식의 컴포넌트에 직접 붙인 Actor는 지우기 전에 컴포넌트로 옮겨 기록한다.
+    for (uint32 round = 0; round < 2; ++round) {
+        auto inner = world.With<Actor>(world.ChildActorOf(mount),
+                                       [](Actor& value) noexcept { return value.RootComponent(); });
+        REQUIRE(inner && !inner.Value().IsNull());
+        REQUIRE(world.With<SceneComponent>(guestRoot, [&inner](SceneComponent& scene) noexcept {
+            return scene.AttachTo(inner.Value(), AttachmentRules::KeepWorldTransform());
+        }));
+        {
+            TransactionScope scope(history, "Delete");
+            if (round == 0) {
+                const ObjectHandle actors[] = {actor.Value()};
+                CHECK(DestroyActorsRecorded(history, world, actors));
+                CHECK(fixture.ParentOf(guestRoot).IsNull());
+            } else {
+                const ObjectHandle components[] = {mount};
+                CHECK(DestroyComponentsRecorded(history, world, components));
+                CHECK(fixture.ParentOf(guestRoot) == root);
+            }
+        }
+
+        CHECK(Near(fixture.WorldOf(guestRoot), guestAt));
+        CHECK(history.Undo());
+        CHECK(fixture.ParentOf(guestRoot) == mount);
+        CHECK(Near(fixture.WorldOf(guestRoot), guestAt));
+    }
 }
 
 // 부모와 자식 Component를 함께 지우면 차례로 승격하고 undo가 둘 다 원래 계층으로 되살린다.

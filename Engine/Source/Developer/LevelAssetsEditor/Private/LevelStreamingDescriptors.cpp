@@ -373,6 +373,16 @@ private:
             return Result<void>::Success();
         }
 
+        // 쿠킹이 빼는 컴포넌트는 실행 중에 자식을 만들지 않는다.
+        auto stripped = IsUnderEditorOnlyClass(registry_, access_, component);
+        if (!stripped) {
+            return Result<void>::Failure(stripped.Error());
+        }
+
+        if (stripped.Value()) {
+            return Result<void>::Success();
+        }
+
         Array<ObjectHandle> components(allocator_);
         auto read = world_.With<Actor>(
             child, [&](Actor& actor) noexcept { return components.TryAppend(actor.Components()); });

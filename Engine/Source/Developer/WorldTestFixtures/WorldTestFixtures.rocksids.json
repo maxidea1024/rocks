@@ -3736,6 +3736,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::EditorMarkerChildActor",
+      "id": "14d77d294a124896ad27875dcd6e3dd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::EditorMarkerComponent",
       "id": "bdd75a6793cf4c2eaf30f9e39bcf870d",
       "aliases": [],
