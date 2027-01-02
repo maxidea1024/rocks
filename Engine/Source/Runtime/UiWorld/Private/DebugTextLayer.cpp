@@ -2,12 +2,10 @@
 
 #include "DebugLineLayout.h"
 
-#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Move.h>
 #include <Localization/Text.h>
-#include <Platform/PlatformMath.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -45,9 +43,8 @@ bool DebugTextView::IsValid() const noexcept {
 }
 
 DebugTextLayer::DebugTextLayer(Allocator& allocator) noexcept
-    : Element(allocator), allocator_(allocator), slots_(allocator), lookup_(allocator),
-      requests_(allocator), items_(allocator), next_(allocator), fills_(allocator),
-      nextFills_(allocator) {
+    : Element(allocator), allocator_(allocator), labels_(allocator), requests_(allocator),
+      items_(allocator), next_(allocator), fills_(allocator), nextFills_(allocator) {
     SetVisibility(Visibility::HitTestInvisible);
     SetClipToBounds(true);
 }
@@ -55,12 +52,12 @@ DebugTextLayer::DebugTextLayer(Allocator& allocator) noexcept
 DebugTextLayer::~DebugTextLayer() noexcept = default;
 
 void DebugTextLayer::SetTextShaper(SharedPtr<TextShaper> shaper) noexcept {
-    if (shaper.Get() == shaper_.Get()) {
+    if (shaper.Get() == labels_.Shaper().Get()) {
         return;
     }
 
     DropLabels();
-    shaper_ = Move(shaper);
+    labels_.SetTextShaper(Move(shaper));
 }
 
 void DebugTextLayer::SetFont(const FontStyle& font) noexcept {
@@ -81,36 +78,29 @@ FontStyle DebugTextLayer::FontOf(float fontSize) const noexcept {
 
 void DebugTextLayer::DropLabels() noexcept {
     Clear();
-    slots_.Clear();
+    labels_.Clear();
     lineFontSize_ = 0.0f;
 }
 
 Result<void> DebugTextLayer::Show(const DebugTextView& view, Span<const DebugTextEntry> texts,
                                   const DebugTextBatch& batch) noexcept {
-    if (!view.IsValid() || !shaper_) {
+    if (!view.IsValid() || !labels_.Shaper()) {
         Clear();
         return Result<void>::Failure(view.IsValid() ? ErrorCode::NotReady
                                                     : ErrorCode::InvalidArgument);
     }
 
-    // 글꼴 언어가 바뀌었으면 같은 글도 새 글리프로 다시 셰이핑한다.
-    const uint64 generation = shaper_->ShapingGeneration();
-    const bool stale = generation != generation_;
-    generation_ = generation;
-    lineFontSize_ = stale ? 0.0f : lineFontSize_;
-    for (Slot& slot : slots_) {
-        slot.used = false;
-        slot.reshaped = false;
-        slot.fontSize = stale ? 0.0f : slot.fontSize;
+    auto begun = labels_.Begin();
+    if (!begun) {
+        Clear();
+        return begun;
     }
 
+    lineFontSize_ = labels_.WasStale() ? 0.0f : lineFontSize_;
     ErrorCode failure = ErrorCode::None;
     auto shown = Gather(view, texts, batch, failure);
     if (shown) {
-        shown = MatchLabels();
-    }
-
-    if (shown) {
+        MatchLabels();
         shown = FillLabels(failure);
     }
 
@@ -131,37 +121,23 @@ Result<void> DebugTextLayer::Show(const DebugTextView& view, Span<const DebugTex
         return shown;
     }
 
-    TrimSlots();
+    labels_.Trim();
     return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
 }
 
 void DebugTextLayer::Clear() noexcept {
-    for (Slot& slot : slots_) {
-        slot.used = false;
-    }
-
+    labels_.ReleaseAll();
     if (!items_.IsEmpty() || !fills_.IsEmpty()) {
         items_.Clear();
         fills_.Clear();
         InvalidatePaint();
     }
 
-    TrimSlots();
+    labels_.Trim();
 }
 
 bool DebugTextLayer::HasPendingText() const noexcept {
-    for (const Slot& slot : slots_) {
-        if (slot.used && slot.label->IsTextPending()) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-uint64 DebugTextLayer::KeyOf(StringView text, float fontSize, float shadowOffset) noexcept {
-    const uint64 sized = HashCombine(HashStringBytes(text), platform::BitCast<uint32>(fontSize));
-    return HashCombine(sized, platform::BitCast<uint32>(shadowOffset));
+    return labels_.HasPendingText();
 }
 
 Result<void> DebugTextLayer::Gather(const DebugTextView& view, Span<const DebugTextEntry> texts,
@@ -256,101 +232,36 @@ Result<void> DebugTextLayer::GatherLabel(const DebugTextView& view, const Vec3d&
     return Result<void>::Success();
 }
 
-Result<void> DebugTextLayer::MatchLabels() noexcept {
-    lookup_.Clear();
-    // 같은 글이 여럿이면 앞 칸부터 준다. 그대로인 화면에서 짝이 바뀌지 않는다.
-    for (usize index = slots_.Size(); index > 0; --index) {
-        Slot& slot = slots_[index - 1];
-        if (slot.fontSize <= 0.0f) {
-            continue;
-        }
+ShapedLabelPool::Style DebugTextLayer::StyleOf(const Request& request) const noexcept {
+    return {FontOf(request.fontSize), request.shadowOffset, DebugShadowColor};
+}
 
-        const uint64 key = KeyOf(slot.label->GetText(), slot.fontSize, slot.shadowOffset);
-        const usize* head = lookup_.Find(key);
-        slot.next = head != nullptr ? *head : NoSlot;
-        if (auto added = lookup_.InsertOrAssign(key, index - 1); !added) {
-            return Result<void>::Failure(added.Error());
-        }
-    }
-
+void DebugTextLayer::MatchLabels() noexcept {
     for (Request& request : requests_) {
-        usize* head = lookup_.Find(KeyOf(request.text, request.fontSize, request.shadowOffset));
-        if (head == nullptr || *head == NoSlot) {
-            continue;
-        }
-
-        Slot& slot = slots_[*head];
-        // 해시만 같고 글이 다르면 새로 셰이핑한다.
-        if (slot.label->GetText() == request.text && slot.fontSize == request.fontSize &&
-            slot.shadowOffset == request.shadowOffset) {
-            slot.used = true;
-            request.slot = *head;
-            *head = slot.next;
-        }
+        request.slot = labels_.Take(request.text, StyleOf(request));
     }
-
-    return Result<void>::Success();
 }
 
 Result<void> DebugTextLayer::FillLabels(ErrorCode& failure) noexcept {
-    usize spare = 0;
     for (Request& request : requests_) {
         if (request.slot != NoSlot || request.text.IsEmpty()) {
             continue;
         }
 
-        while (spare < slots_.Size() && slots_[spare].used) {
-            ++spare;
-        }
-
-        if (spare == slots_.Size()) {
-            auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-            if (!label) {
-                return Result<void>::Failure(label.Error());
-            }
-
-            Slot slot;
-            slot.label = Move(label.Value());
-            if (auto added = slots_.TryPushBack(Move(slot)); !added) {
-                return Result<void>::Failure(added.Error());
-            }
-        }
-
-        Slot& slot = slots_[spare];
-        if (auto shaped = ShapeSlot(slot, request); !shaped) {
-            failure = failure == ErrorCode::None ? shaped.Error() : failure;
+        auto shaped = labels_.Shape(request.text, StyleOf(request));
+        if (shaped) {
+            request.slot = shaped.Value();
             continue;
         }
 
-        slot.used = true;
-        slot.reshaped = true;
-        request.slot = spare;
+        if (shaped.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(shaped.Error());
+        }
+
+        // 그 글자만 빠진다.
+        failure = failure == ErrorCode::None ? shaped.Error() : failure;
     }
 
-    return Result<void>::Success();
-}
-
-Result<void> DebugTextLayer::ShapeSlot(Slot& slot, const Request& request) noexcept {
-    // 셰이핑하다 실패한 레이블은 다음에 짝을 찾지 않게 한다.
-    slot.fontSize = 0.0f;
-    if (request.text.ByteCount() > MaxTextSourceBytes || !request.text.IsValidUtf8() ||
-        request.fontSize > MaxFontSize) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const float offset = request.shadowOffset;
-    const LinearColor shadow = offset > 0.0f ? DebugShadowColor : LinearColor{0, 0, 0, 0};
-    if (auto styled = slot.label->SetParagraphStyle({}, {offset, offset}, shadow); !styled) {
-        return styled;
-    }
-
-    if (auto shaped = shaper_->ShapeStyled(*slot.label, request.text, FontOf(request.fontSize));
-        !shaped) {
-        return shaped;
-    }
-
-    slot.fontSize = request.fontSize;
-    slot.shadowOffset = offset;
     return Result<void>::Success();
 }
 
@@ -361,7 +272,7 @@ void DebugTextLayer::PlaceAbove(const DebugTextView& view) noexcept {
             continue;
         }
 
-        const Vec2 size = slots_[request.slot].label->ComputeDesiredSize(1.0f);
+        const Vec2 size = labels_.LabelAt(request.slot).ComputeDesiredSize(1.0f);
         request.position = Vec2(math::Ceil(request.position.x - size.x * 0.5f),
                                 math::Ceil(request.position.y - size.y));
         const bool visible =
@@ -434,11 +345,10 @@ float DebugTextLayer::PlaceRuns(const DebugTextView& view, usize line, usize& fi
             continue;
         }
 
-        Slot& slot = slots_[request.slot];
-        const Vec2 size = slot.label->ComputeDesiredSize(1.0f);
+        const Vec2 size = labels_.LabelAt(request.slot).ComputeDesiredSize(1.0f);
         height = math::Max(height, size.y);
         if (!visible) {
-            slot.used = false;
+            labels_.Release(request.slot);
             request.slot = NoSlot;
             continue;
         }
@@ -478,7 +388,7 @@ float DebugTextLayer::LineHeightOf(float fontSize, ErrorCode& failure) noexcept 
     }
 
     ui::TextLabel line(allocator_);
-    auto measured = shaper_->ShapeEmptyLine(allocator_, line, FontOf(fontSize));
+    auto measured = labels_.Shaper()->ShapeEmptyLine(allocator_, line, FontOf(fontSize));
     if (measured && !line.IsTextPending()) {
         lineFontSize_ = fontSize;
         lineHeight_ = line.LineHeight();
@@ -500,16 +410,14 @@ Result<void> DebugTextLayer::Commit(const DebugTextView& view) noexcept {
             continue;
         }
 
-        Slot& slot = slots_[request.slot];
+        TextLabel& label = labels_.LabelAt(request.slot);
         const Vec2 position = request.position / view.uiScale;
-        if (auto added = next_.TryPushBack(Item{slot.label.Get(), position, request.color});
-            !added) {
+        if (auto added = next_.TryPushBack(Item{&label, position, request.color}); !added) {
             return Result<void>::Failure(added.Error());
         }
 
-        slot.position = position;
-        slot.label->SetColor(request.color);
-        changed = changed || slot.reshaped;
+        label.SetColor(request.color);
+        changed = changed || labels_.WasShaped(request.slot);
     }
 
     const Box2<float> clip{view.rectMin / view.uiScale,
@@ -541,25 +449,6 @@ Result<void> DebugTextLayer::Commit(const DebugTextView& view) noexcept {
     return Result<void>::Success();
 }
 
-void DebugTextLayer::TrimSlots() noexcept {
-    usize spare = 0;
-    usize kept = 0;
-    for (usize index = 0; index < slots_.Size(); ++index) {
-        if (!slots_[index].used && ++spare > SpareLabels) {
-            continue;
-        }
-
-        if (kept != index) {
-            slots_[kept] = Move(slots_[index]);
-        }
-
-        ++kept;
-    }
-
-    // 범위가 목록 안이라 실패하지 않는다.
-    (void)slots_.TryRemoveAt(kept, slots_.Size() - kept);
-}
-
 Vec2 DebugTextLayer::ComputeDesiredSize(float) const noexcept {
     return {};
 }
@@ -567,15 +456,11 @@ Vec2 DebugTextLayer::ComputeDesiredSize(float) const noexcept {
 Result<void> DebugTextLayer::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     // 레이블은 트리 밖이다. 직접 배치한다.
-    for (const Slot& slot : slots_) {
-        if (!slot.used) {
-            continue;
-        }
-
+    for (const Item& item : items_) {
         const Geometry place = geometry.MakeChild(
-            slot.label->ComputeDesiredSize(1.0f),
-            {pixelSize_, 0, 0, pixelSize_, slot.position.x, slot.position.y}, {}, {});
-        if (auto arranged = slot.label->Arrange(place); !arranged) {
+            item.label->ComputeDesiredSize(1.0f),
+            {pixelSize_, 0, 0, pixelSize_, item.position.x, item.position.y}, {}, {});
+        if (auto arranged = item.label->Arrange(place); !arranged) {
             return arranged;
         }
     }

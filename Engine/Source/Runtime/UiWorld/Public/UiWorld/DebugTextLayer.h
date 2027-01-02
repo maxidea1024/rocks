@@ -2,7 +2,6 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
-#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Rect.h>
@@ -14,6 +13,7 @@
 #include <UiCore/Element.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiWorld/DebugTextView.h>
+#include <UiWorld/ShapedLabelPool.h>
 #include <World/Debug/DebugText.h>
 #include <World/Debug/DebugTextBatch.h>
 
@@ -40,13 +40,13 @@ class ROCKS_UIWORLD_API DebugTextLayer final : public Element {
 
 public:
     // 쓰지 않는 레이블을 이만큼 남긴다.
-    static constexpr usize SpareLabels = 64;
+    static constexpr usize SpareLabels = ShapedLabelPool::SpareLabels;
     // 셰이핑하는 글꼴 크기의 상한이다. 넘는 글자는 InvalidArgument로 빠진다.
-    static constexpr float MaxFontSize = 1000.0f;
+    static constexpr float MaxFontSize = ShapedLabelPool::MaxFontSize;
 
     // 지금 그리는 글자 하나다. label은 다음 Show나 Clear까지 유효하다.
     struct Item {
-        const TextLabel* label = nullptr;
+        TextLabel* label = nullptr;
         // 왼쪽 위 자리다(Element 좌표).
         Vec2 position{};
         LinearColor color{};
@@ -98,7 +98,7 @@ public:
 
     // 들고 있는 레이블 수다(쓰지 않는 것도 센다).
     usize LabelCount() const noexcept {
-        return slots_.Size();
+        return labels_.LabelCount();
     }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -106,23 +106,8 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 private:
-    static constexpr usize NoSlot = NumericLimits<usize>::Max();
+    static constexpr usize NoSlot = ShapedLabelPool::None;
     static constexpr usize NoLine = NumericLimits<usize>::Max();
-
-    struct Slot {
-        SharedPtr<TextLabel> label;
-        // 셰이핑한 크기다. 0이면 다시 셰이핑해야 한다.
-        float fontSize = 0.0f;
-        // 그림자 거리다(픽셀, 0이면 없음).
-        float shadowOffset = 0.0f;
-        // 이번 Show가 새로 셰이핑했는지다(같은 레이블이어도 다시 그려야 한다).
-        bool reshaped = false;
-        // 지금 보이는지와 그 자리다(Element 좌표).
-        bool used = false;
-        Vec2 position{};
-        // 해시가 같은 다음 칸이다(없으면 NoSlot).
-        usize next = NoSlot;
-    };
 
     // 이번 Show가 보일 글자 하나다. text는 Show 동안만 유효하다.
     struct Request {
@@ -142,7 +127,6 @@ private:
         usize slot = NoSlot;
     };
 
-    static uint64 KeyOf(StringView text, float fontSize, float shadowOffset) noexcept;
     // 화면에 보일 수 있는 글자를 requests_에 모은다.
     Result<void> Gather(const DebugTextView& view, Span<const DebugTextEntry> texts,
                         const DebugTextBatch& batch, ErrorCode& failure) noexcept;
@@ -153,10 +137,10 @@ private:
     Result<void> GatherLabel(const DebugTextView& view, const Vec3d& location,
                              Request&& request) noexcept;
     // 앞에서 쓰던 레이블 가운데 글, 크기, 그림자가 같은 것을 찾아 준다.
-    Result<void> MatchLabels() noexcept;
+    void MatchLabels() noexcept;
     // 찾지 못한 글자에 남는 레이블이나 새 레이블을 준다. 첫 셰이핑 오류를 failure에 남긴다.
     Result<void> FillLabels(ErrorCode& failure) noexcept;
-    Result<void> ShapeSlot(Slot& slot, const Request& request) noexcept;
+    ShapedLabelPool::Style StyleOf(const Request& request) const noexcept;
     // font_를 fontSize로 쓴 지정이다.
     FontStyle FontOf(float fontSize) const noexcept;
     // 보이던 글자와 셰이핑한 레이블을 모두 버린다.
@@ -174,20 +158,15 @@ private:
     float LineHeightOf(float fontSize, ErrorCode& failure) noexcept;
     // requests_와 nextFills_로 다음 items_와 fills_를 만들고 바뀌었으면 다시 배치하고 그린다.
     Result<void> Commit(const DebugTextView& view) noexcept;
-    // 쓰지 않는 레이블을 SpareLabels까지만 남긴다.
-    void TrimSlots() noexcept;
 
     Allocator& allocator_;
-    SharedPtr<TextShaper> shaper_;
     FontStyle font_{};
-    Array<Slot> slots_;
-    HashMap<uint64, usize> lookup_;
+    ShapedLabelPool labels_;
     Array<Request> requests_;
     Array<Item> items_;
     Array<Item> next_;
     Array<Fill> fills_;
     Array<Fill> nextFills_;
-    uint64 generation_ = 0;
     // 마지막으로 잰 한 줄 높이와 그 글꼴 크기다(0이면 아직 재지 않았다).
     float lineFontSize_ = 0.0f;
     float lineHeight_ = 0.0f;
