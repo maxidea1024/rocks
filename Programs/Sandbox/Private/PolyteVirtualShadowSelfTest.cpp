@@ -300,6 +300,7 @@ PolyteShadowTally PolyteVirtualShadowRun::Compare() noexcept {
     total_.covered += tally.covered;
     total_.coveredStatic += tally.coveredStatic;
     total_.voxels += tally.voxels;
+    total_.voxelsStatic += tally.voxelsStatic;
     total_.clamped += tally.clamped;
     total_.inside += tally.inside;
     total_.open += tally.open;
@@ -368,7 +369,13 @@ bool PolyteVirtualShadowRun::RunUntilSettled() noexcept {
 
     ok = Draw();
     if (ok) {
-        (void)test_.Check(Compare().settled != 0, "the moving spheres are compared");
+        // 막는 물체의 장면에는 제자리에서 변하는 구가 없다.
+        bool moves = false;
+        for (const PolyteShadowSphere& sphere : Spheres()) {
+            moves = moves || sphere.loading;
+        }
+
+        (void)test_.Check((Compare().settled != 0) == moves, "the moving spheres are compared");
     }
 
     return test_.Check(renderer_.EndFrame(), "the arena resets") && ok;
@@ -491,7 +498,9 @@ void PolyteVirtualShadowRun::Close() noexcept {
         (void)test_.Check(total_.coarseStatic != 0 && total_.coarse > total_.coarseStatic,
                           "both layers wait for pages at first");
     } else {
-        (void)test_.Check(total_.covered > 100000 && total_.coveredStatic > 50000,
+        // voxel뿐인 장면도 있다.
+        (void)test_.Check(total_.covered + total_.voxels > 100000 &&
+                              total_.coveredStatic + total_.voxelsStatic > 50000,
                           "the spheres cover enough texels");
         // 막는 물체의 장면에는 가까운 면보다 앞인 구가 없고 voxel은 거의 가려진다.
         (void)test_.Check(occludes_ || comparesRasters_ ||

@@ -563,10 +563,12 @@ void VirtualShadowTestReads::CheckTotals(bool checksEveryCase) noexcept {
         // 직교 깊이의 반올림(VirtualShadowTestDepthShare)은 texel 하나보다 길다. 방향광에서는
         // 치우침이 막은 자기 그림자를 이 오차와 가려낼 수 없다.
         const bool saves = light == VirtualShadowTestSun || total.saved > Enough;
+        // spot의 점은 모두 맵 하나 안에서 고르고, 그 맵의 가장 거친 페이지는 맵 전체다. 그래서 늘
+        // 페이지를 찾는다.
+        const bool misses = light == VirtualShadowTestSpot || total.missing > Enough;
         (void)test_.Check(total.shaded > Enough && total.lit > Enough,
                           "the shadow reads cover shaded and lit points");
-        (void)test_.Check(!checksEveryCase ||
-                              (saves && total.coarser > Enough && total.missing > Enough),
+        (void)test_.Check(!checksEveryCase || (saves && misses && total.coarser > Enough),
                           "the shadow reads cover each case");
     }
 }

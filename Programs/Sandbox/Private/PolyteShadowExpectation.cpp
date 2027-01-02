@@ -157,6 +157,7 @@ PolyteShadowExpectation::Range PolyteShadowExpectation::RangeOf(const Ball& ball
         range.thick = range.back;
         range.back = Empty;
         range.rim = RimOf(ball, ndc);
+        range.radius = ball.inner / ball.texel;
     }
 
     return range;
@@ -235,6 +236,7 @@ PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc
         range.front = math::Min(range.front, one.front);
         range.back = math::Min(range.back, one.back);
         range.rim = one.thick < range.thick ? one.rim : range.rim;
+        range.radius = one.thick < range.thick ? one.radius : range.radius;
         range.thick = math::Min(range.thick, one.thick);
         range.inside = range.inside || one.inside;
         range.open = range.open || one.open;
@@ -297,9 +299,20 @@ void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page, PolyteS
                 const uint32 hole = depth > thick ? 1u : 0u;
                 const usize band = RimBandOf(range.rim);
                 ++tally.voxels;
+                tally.voxelsStatic += onlyStill ? 1u : 0u;
                 tally.holes += hole;
                 ++tally.voxelsAtRim[band];
                 tally.holesAtRim[band] += hole;
+                // 가장자리에서 먼 구멍은 드물다. 어느 맵의 어느 깊이인지 몇 개만 찍는다.
+                if (hole != 0 && band + 1 == PolyteShadowTally::RimBands &&
+                    tally.holesAtRim[band] <= MaxReported) {
+                    printf("    a hole inside voxels: %s map level %d, mip %u, page (%d, %d), "
+                           "layer %u, texel (%u, %u): depth %.3f cm behind %.3f, %.1f texels from "
+                           "the rim of a radius of %.1f\n",
+                           map_.clipmap ? "directional" : "local", map_.level, mip_, page.page.x,
+                           page.page.y, page.layer, x, y, depth == Empty ? -1.0 : depth, thick,
+                           range.rim, range.radius);
+                }
             }
 
             // 비어 있어도 되는 texel은 depth와 back이 모두 Empty다.

@@ -50,8 +50,9 @@ struct PolyteShadowTally {
     // 구가 꼭 덮어야 하는 texel과, 그 가운데 정적 층의 것이다.
     rocks::uint32 covered = 0;
     rocks::uint32 coveredStatic = 0;
-    // voxel인 구만 꼭 덮어야 하는 texel과, 그 가운데 빠진 것이다.
+    // voxel인 구만 꼭 덮어야 하는 texel과, 그 가운데 정적 층의 것, 빠진 것이다.
     rocks::uint32 voxels = 0;
+    rocks::uint32 voxelsStatic = 0;
     rocks::uint32 holes = 0;
     // 둘을 구의 가장자리에서 떨어진 거리(texel)로 나눈 것이다: 2, 8, 32보다 가까운 것과 나머지다.
     static constexpr rocks::usize RimBands = 4;
@@ -100,8 +101,9 @@ public:
         bool inside = false;
         bool open = false;
         bool beyond = false;
-        // thick을 준 구의 가장자리에서 떨어진 거리(texel)다.
+        // thick을 준 구의 가장자리에서 떨어진 거리와 그 구의 반지름(texel)이다.
         double rim = 0.0;
+        double radius = 0.0;
         // 성긴 단계일 수 있는 구가 닿을 수 있다.
         bool loading = false;
         // 그런 구가 모두 PolyteShadowSphere::settled다.
