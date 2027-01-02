@@ -24,17 +24,17 @@ class NetServerControl {
 public:
     // 구성원을 actors의 지금 등록에 맞춘다. 앞의 Actor가 먼저 든다. 메모리가 모자라 넣지 못한 것은
     // 다음에 다시 한다.
-    void Sync(const NetStepSubsystem& steps, Span<const ObjectHandle> actors,
-              const NetSchemaTable& schemas, NetInputQueue& inputs) noexcept;
+    ROCKS_NETGAME_API void Sync(const NetStepSubsystem& steps, Span<const ObjectHandle> actors,
+                                const NetSchemaTable& schemas, NetInputQueue& inputs) noexcept;
 
     // 구성원의 스텝을 돌린다. 게임 코드가 돈다. step의 flags, randomSeed, 입력은 여기서 채운다.
-    void Run(NetStepSubsystem& steps, const NetInputGroup& inputs, NetStepContext step,
-             NetReferenceCodec& references) noexcept;
+    ROCKS_NETGAME_API void Run(NetStepSubsystem& steps, const NetInputGroup& inputs,
+                               NetStepContext step, NetReferenceCodec& references) noexcept;
 
     // 이 접속자가 actor의 루트를 스스로 옮기는지다(NetSteppable::MovesRoot). 옮기는 구성원을 그쪽에
     // 알릴 수 있을 때만 참이다(Describe).
-    bool MovesRootOf(const NetStepSubsystem& steps, ObjectHandle actor,
-                     NetReferenceCodec& references) const noexcept;
+    ROCKS_NETGAME_API bool MovesRootOf(const NetStepSubsystem& steps, ObjectHandle actor,
+                                       NetReferenceCodec& references) const noexcept;
 
     // 구성원의 CaptureState를 부른 뒤다. Predicted 필드를 클라이언트가 받을 값으로 맞추고 바뀐
     // 것으로 표시한다. 두 쪽이 다음 스텝을 같은 값에서 시작한다.
@@ -44,8 +44,9 @@ public:
 
     // 클라이언트에 알릴 구성을 members에 채워 그 부분을 돌려준다. 번호가 없는 것은 뺀다. 복제하지
     // 않는 Component는 번호가 생기지 않으므로 오류를 한 번 남긴다.
-    Span<const NetControlMember> Describe(NetReferenceCodec& references,
-                                          NetControlMember (&members)[NetMaxInputMembers]) noexcept;
+    ROCKS_NETGAME_API Span<const NetControlMember>
+    Describe(NetReferenceCodec& references,
+             NetControlMember (&members)[NetMaxInputMembers]) noexcept;
 
 private:
     struct Member {

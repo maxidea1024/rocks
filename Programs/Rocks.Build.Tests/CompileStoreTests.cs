@@ -228,9 +228,9 @@ internal static class CompileStoreTests
         File.WriteAllBytes(blob, File.ReadAllBytes(blob)[..^1]);
         Check(Restore() is null && second.Errors == 0, "a damaged result");
 
-        // 작업 사본의 자리를 담은 생성물은 넣지 않는다.
+        // 작업 사본의 자리를 담은 생성물은 넣지 않는다. 역슬래시는 Windows에서만 구분자라 그 플랫폼의 구분자를 쓴다.
         int before = first.Published;
-        foreach (string text in new[] { near + "\\x.h", near.Replace('\\', '/') + "/x.h", "out/one-debug/x.h" })
+        foreach (string text in new[] { near + Path.DirectorySeparatorChar + "x.h", near.Replace('\\', '/') + "/x.h", "out/one-debug/x.h" })
         {
             string original = File.ReadAllText(header);
             File.WriteAllText(header, "// " + text);

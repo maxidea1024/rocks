@@ -79,6 +79,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
         // 시험이 명령줄 언어의 그룹 규칙을 직접 본다(Localization LZ11).
         "Engine/Source/Runtime/EngineAssets/Private/AssetCultureGroups.h",
+        "Engine/Source/Runtime/NetGame/Private/NetClientControl.h",
         "Engine/Source/Runtime/NetGame/Private/NetReplicatedTypes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabArchetypeFinish.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
@@ -115,6 +116,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetGame/Private/NetSchemaCompare.h",
         "Engine/Source/Runtime/NetGame/Private/NetSchemaDigest.h",
         "Engine/Source/Runtime/NetGame/Private/NetServerBots.h",
+        "Engine/Source/Runtime/NetGame/Private/NetServerControl.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
