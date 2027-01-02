@@ -65,6 +65,7 @@
 | BD60 | SDK는 빌드하지 않은 것까지 모든 엔진 플러그인의 `rocksids.json`을 싣는다(3.14절) | 권장안 |
 | BD61 | SDK에서는 에디터가 쿠킹한다: `RocksStrata <프로젝트> --run=asset-cook --profile=<id>`(3.14절, UE와 같음). 3.10절 2항과 3항이 먼저다. 버린 안: `RocksCommandlet`을 SDK에 싣기(라이브러리 이름과 매크로가 에디터와 다름) | 권장안 |
 | BD62 | 시험 전용 모듈은 규칙에 `TestOnly`로 선언(3.3절): Program 타깃에만 들어가고 보통 모듈은 의존하지 못함, 이름 규칙은 없앰 | 권장안 |
+| BD71 | 에디터가 리플렉션 타입이 있는 모듈을 모두 싣고 시작하는지 정책 `editor-reflection-modules`로 봄(3.3절) | 권장안 |
 | BD72 | CI `native` 작업의 검증 단계는 준비가 끝났으면 앞의 검증이 실패해도 돈다. Windows의 commandlet과 Modular 타깃은 묶음 `modular`로 나눈다(3.14절) | 권장안 |
 | BD73 | 시험 실행 파일을 여러 프로세스로 나눠 돌리고, 제한은 마지막 결과부터 잰다(3.16절). 버린 안: 전체 제한만 늘리기, 네이티브 실행기의 미리 나눈 조각, 실패한 시험의 자동 재시도 | 권장안 |
 | BD74 | CI의 Windows 묶음 `release`가 `Engine`을 Release로 컴파일한다. 헤더 검사, 실행 파일 링크, 시험은 없다(3.14절). 버린 안: `EngineTests`의 Release 빌드, `sdk` 작업에 Release를 더하기(디스크) | 권장안 |
