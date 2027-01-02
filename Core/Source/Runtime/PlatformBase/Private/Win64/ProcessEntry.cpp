@@ -17,17 +17,22 @@ namespace {
 
 constinit bool consoleRoutineInstalled = false;
 
-// 콘솔 제어 스레드(OS가 만든다)에서 불린다. Ctrl-C·Ctrl-Break만 받는다. 첫 요청은 처리했다고 알려
-// 프로세스를 살리고, 그 밖(두 번째 요청, 창 닫기·로그오프·시스템 종료)은 다음 처리기(기본: 종료)로
-// 넘긴다.
+// 콘솔 제어 스레드(OS가 만든다)에서 불린다. 첫 Ctrl-C·Ctrl-Break는 처리했다고 알려 프로세스를
+// 살린다. 두 번째 요청과 창 닫기는 여기서 끝낸다. 기본 처리기의 ExitProcess는 다른 스레드를 멈춘 채
+// DLL의 정적 소멸을 돌리므로, 아직 쓰던 메모리가 남은 프로그램이 치명 오류로 끝난다.
 BOOL WINAPI ConsoleControlRoutine(DWORD type) noexcept {
-    if (type != CTRL_C_EVENT && type != CTRL_BREAK_EVENT) {
+    const bool isRequest = type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT;
+    if (!isRequest && type != CTRL_CLOSE_EVENT) {
         return FALSE;
     }
 
-    return detail::DispatchTerminationRequest() == detail::TerminationRequestOutcome::Handled
-               ? TRUE
-               : FALSE;
+    if (isRequest &&
+        detail::DispatchTerminationRequest() == detail::TerminationRequestOutcome::Handled) {
+        return TRUE;
+    }
+
+    // 기본 처리기와 같은 종료 코드다.
+    ExitProcessWithoutTeardown(static_cast<int>(STATUS_CONTROL_C_EXIT));
 }
 
 } // namespace

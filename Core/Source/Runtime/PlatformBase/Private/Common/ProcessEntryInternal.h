@@ -9,7 +9,7 @@ namespace rocks::platform::detail {
 // 요청 하나를 받은 뒤 OS 처리기가 할 일이다.
 enum class TerminationRequestOutcome : uint8 {
     Handled,      // 처리기를 불렀다. 프로세스를 끝내지 않는다
-    PassToSystem, // 처리기가 없거나 두 번째 이후 요청이다. OS 기본 동작(즉시 종료)으로 넘긴다
+    PassToSystem, // 처리기가 없거나 두 번째 이후 요청이다. 바로 끝낸다
 };
 
 // 처리기 칸을 handler로 채운다(비어 있을 때만). 받은 요청 수를 0으로 둔다. 이미 차 있거나 handler가

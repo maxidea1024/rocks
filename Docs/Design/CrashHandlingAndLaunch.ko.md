@@ -1432,7 +1432,7 @@ bool SetCrashAnnotation(CrashAnnotation slot, const char* text, usize bytes) noe
   - 원자 변수로 바꾸지 않는 이유가 있다. 다른 스레드의 종료 요청과 엔진 프레임 경계를 섞으면 "어느 프레임에서 멈추는가"가 경쟁에 달린다.
 - **프로세스 종료 요청은 Launch가 받는다.**
   - Windows는 `SetConsoleCtrlHandler`, POSIX는 SIGINT·SIGTERM `sigaction`이 `launch::RequestTermination()`(원자 표시)만 부른다.
-  - 두 번째 요청은 OS 기본 동작(즉시 종료)으로 간다. Windows는 처리기가 FALSE를 돌려 기본 처리기로 넘기고, POSIX는 설치 전 동작을 되돌린 뒤 같은 신호를 다시 낸다.
+  - 두 번째 요청은 OS 기본 동작(즉시 종료)으로 간다. Windows는 처리기가 기본 처리기와 같은 코드(`STATUS_CONTROL_C_EXIT`)로 `TerminateProcess`를 부르고, POSIX는 설치 전 동작을 되돌린 뒤 같은 신호를 다시 낸다.
   - `handleTerminationRequests`가 켜진 프로그램만 건다. 지금 도구들은 Ctrl-C에 바로 끝나는 동작을 유지한다.
 - **초기화 중 요청.** 엔진 초기화 동안 온 Ctrl-C는 표시만 남고, 초기화를 마친 뒤 첫 프레임의 PumpEvents에서 정상 종료로 이어진다(LC6 리뷰).
 - **다리는 게임 스레드에서 놓는다.** 엔진 호스트가 `EngineHooks::PumpEvents`에서 `launch::IsTerminationRequested()`를 보고 `engine.RequestExit()`를 부른다. 그 뒤는 정상 종료(8.2절)다.
@@ -1717,7 +1717,7 @@ bool SetCrashAnnotation(CrashAnnotation slot, const char* text, usize bytes) noe
     - 시작 단계 이름: `Launch.CommandLine`(실패하면 종료 코드 1과 `Rocks launch: the command line could not be captured (<ErrorCode>)`), `Launch.Settings`, `Launch.TerminationRequests`, `Launch.ToolLog`, 본문 `Main`. 단계 실행기는 `Launch/Private/LaunchStages.h`(시작한 단계만 역순 정리, Abort·Continue 실패)이고 시험이 가짜 단계로 순서를 확인한다.
     - 명령줄 캡처 전 진단(수집기 설치 실패·도구 로그 시작 실패)은 stderr 한 줄, 설정 단계의 경고(도우미 시작 실패·종료 요청 처리기 실패·잘못된 크래시 폴더)는 `Log::Warning`(카테고리 `Launch`, 도구 로그 전이면 비상 경로)이다.
   - **빌드 식별 블록(14.2절).** Launch가 `"engineVersion": "x.y.z", "toolBuildId": "<hex 64>"` 조각을 만들어 `identity`로 넘긴다. `CrashReportingOptions::argumentCount`(새 칸, 모르면 `UnknownArgumentCount`)로 메타데이터 `arguments.count`를 채운다.
-  - **종료 요청.** 첫 Ctrl-C·Ctrl-Break(POSIX SIGINT·SIGTERM)는 `launch::RequestTermination()`만 부르고, 두 번째는 OS 기본 동작이다(Windows는 처리기가 FALSE를 돌려 기본 처리기로, POSIX는 이전 동작을 되돌리고 같은 신호를 다시 낸다). 판정은 Common `DispatchTerminationRequest`에 있고 시험은 OS 신호 없이 그것을 부른다. 실제 콘솔 Ctrl-C 전달 시험은 LC6에 남긴다(24.2절 5).
+  - **종료 요청.** 첫 Ctrl-C·Ctrl-Break(POSIX SIGINT·SIGTERM)는 `launch::RequestTermination()`만 부르고, 두 번째는 OS 기본 동작이다(Windows는 처리기가 같은 코드로 `TerminateProcess`를 부름. 처음에는 기본 처리기로 넘겼는데, 그 `ExitProcess`가 DLL의 정적 소멸을 돌려 에디터에서 치명 오류와 덤프로 2분을 썼다(2027-01-03, `bake-hlod`에서 확인). 처리기를 건 프로세스는 콘솔 창 닫기도 같은 길로 끝난다. POSIX는 이전 동작을 되돌리고 같은 신호를 다시 낸다). 판정은 Common `DispatchTerminationRequest`에 있고 시험은 OS 신호 없이 그것을 부른다. 실제 콘솔 Ctrl-C 전달 시험은 LC6에 남긴다(24.2절 5).
   - **내장 모드의 바깥 보호 프레임.** Fatal 안 보호 함수에서 보고를 마친 예외가 바깥 `RunWithCrashGuard`를 지날 때는 재귀가 아니므로 진단 줄 없이 호스트로 넘긴다(보고 완료 표시로 구분).
   - **진입점 매크로(D3).** `Launch/EntryPoint.h`만 `#if ROCKS_PLATFORM_WINDOWS` 분기를 쓴다(정책 platform-boundary의 예외로 등록, OS 헤더는 여전히 금지). `wWinMain`은 `struct HINSTANCE__`의 앞 선언으로 쓴다.
   - **빌드 규칙.** `NativeModuleInput.WindowsSubsystem { Console, Windows }`(실행 파일에만, 정적 라이브러리에 Windows는 입력 오류). 모든 Windows 링크에 `/PDBALTPATH:%_PDB%`를 넣었다. Rocks.Build.Tests `WindowsSubsystemTests`가 링크 인자·key·검증을 본다.

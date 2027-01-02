@@ -46,11 +46,11 @@ ROCKS_PLATFORMBASE_API bool GetWindowedEntryArguments(int& argc, wchar_t**& argv
 using TerminationRequestHandler = void (*)() noexcept;
 
 // 종료 요청 처리기를 건다. 첫 요청은 handler를 부르고 프로세스를 끝내지 않는다. 두 번째 요청은
-// handler를 부르지 않고 OS 기본 동작(즉시 종료)으로 넘긴다(Windows는 기본 콘솔 처리기가
-// STATUS_CONTROL_C_EXIT로 끝내고, POSIX는 설치 전 동작을 되돌리고 같은 신호를 다시 낸다). 콘솔 창
-// 닫기·로그오프·시스템 종료는 받지 않는다(OS 기본 동작). 프로세스에 하나만 건다. 이미 걸려 있거나
-// handler가 nullptr이거나 OS 등록이 실패하면 false이고 아무것도 바꾸지 않는다. 거는 것과
-// 떼는 것은 주 스레드에서만 한다. 다른 스레드가 이미 돌고 있어도 된다.
+// handler를 부르지 않고 바로 끝낸다(Windows는 정적 소멸 없이 STATUS_CONTROL_C_EXIT로 끝내고,
+// POSIX는 설치 전 동작을 되돌리고 같은 신호를 다시 낸다). Windows의 콘솔 창 닫기도 요청을 거치지
+// 않고 그렇게 끝낸다. 로그오프·시스템 종료는 받지 않는다(OS 기본 동작). 프로세스에 하나만 건다.
+// 이미 걸려 있거나 handler가 nullptr이거나 OS 등록이 실패하면 false이고 아무것도 바꾸지 않는다.
+// 거는 것과 떼는 것은 주 스레드에서만 한다. 다른 스레드가 이미 돌고 있어도 된다.
 //
 // 사용 예(Launch):
 //   if (!InstallTerminationRequestHandler(&OnTerminationRequest)) { ... 경고 ... }
