@@ -1343,11 +1343,11 @@ TEST(NetReplication_ChecksumsKnowWhereSendingRestarted) {
     const uint32 connection = Connect(server);
     auto root = server.Make<ReplicatedModel>();
     ReplicatedModel& model = server.Get(root);
-    model.velocity = Vec3d(0.0137, -0.51, 3.0); // 조종하는 쪽만 정밀한 값을 받는다
+    model.ammo = 5; // 소유한 쪽만 받는다
     const NetObjectId id = Register(server, {.root = root.Handle()});
     server.Pass();
     CHECK(Deliver(server, client, connection) == 1);
-    REQUIRE(server.replication.SetController(id, connection));
+    REQUIRE(server.replication.SetOwner(id, connection));
     TestPacket lost;
     WritePacket(server, connection, lost);
     REQUIRE(lost.itemCount == 1);

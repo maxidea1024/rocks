@@ -3,6 +3,7 @@
 #include "../AnimationClipProblem.h"
 #include "../AssetSources.h"
 #include "AnimationCompositionItemNumbers.h"
+#include "AnimationCompositionParentLink.h"
 #include "AnimationCompositionProblem.h"
 #include "AnimationCompositionSegmentState.h"
 #include "AnimationCompositionShownTimes.h"
@@ -14,6 +15,7 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Optional.h>
 #include <Core/Time/FrameRate.h>
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -82,8 +84,58 @@ public:
     // 다시 읽지 않는다. 화면이 프레임마다 부른다.
     uint64 Revision() noexcept;
 
-    // 읽기 전용이거나, 마지막에 읽지 못했거나, Release 뒤면 거짓이다.
+    // 읽기 전용이거나, 파생 컴포지션이거나, 마지막에 읽지 못했거나, Release 뒤면 거짓이다.
     bool CanEdit() const noexcept;
+
+    // ---- 파생 컴포지션(14.5절) ----
+    //
+    // 부모가 있으면 초안은 부모와 합친 내용이고 CanEdit이 거짓이다. 바꿀 수 있는 것은 클립뿐이다.
+
+    // 부모가 적혀 있는지다. 부모를 쓸 수 없어도 참이다. 그때는 초안이 비어 있고 Parent 문제가 있다.
+    bool IsChild() const noexcept {
+        return parent_.IsChild();
+    }
+
+    // 쓸 수 있는 부모다. 없으면 null이다.
+    ObjectHandle Parent() const noexcept {
+        return isParentUsable_ ? parent_.Parent() : ObjectHandle{};
+    }
+
+    // 부모 에셋이다. 파일이 없으면 찾던 에셋이다. 독립 컴포지션이면 null이다.
+    AssetId ParentAsset() const noexcept {
+        return parent_.ParentAsset();
+    }
+
+    // 자식의 클립을 바꾸거나 부모에서 뗄 수 있는지다.
+    bool CanSubstitute() const noexcept;
+    // 그 세그먼트의 클립을 바꿀 수 있는지다. 독립 컴포지션이면 CanEdit과 같다.
+    bool CanReplaceClip(uint32 track, uint32 segment) const noexcept;
+    // 부모의 그 세그먼트가 쓰는 클립이다. 자식이 아니거나 클립이 없으면 null이다.
+    AssetId ParentClip(uint32 track, uint32 segment) const noexcept {
+        return parent_.ParentClip(track, segment);
+    }
+
+    // 그 세그먼트가 부모와 다른 클립을 쓰는지다.
+    bool IsSubstituted(uint32 track, uint32 segment) const noexcept;
+    // 부모의 클립 source에 바꾸기가 적혀 있는지다. 쓸 수 없는 것도 센다.
+    bool HasSubstitution(AssetId source) const noexcept {
+        return parent_.HasSubstitution(source);
+    }
+
+    // 부모가 더는 쓰지 않는 바꾸기의 source다. 재생에 영향을 주지 않는다.
+    Span<const AssetId> UnusedSubstitutions() const noexcept {
+        return parent_.UnusedSources();
+    }
+
+    // 부모의 클립 source를 가산 종류가 additiveType인 클립으로 바꿀 수 있는지다.
+    bool FitsSubstitution(AssetId source, AdditiveType additiveType) const noexcept;
+    // 부모의 클립 source를 쓰는 모든 세그먼트가 target을 쓰게 한다. target이 source면 바꾸기를
+    // 지운다. 이미 그러면 기록하지 않는다. 놓을 수 있는 클립인지는 부르는 쪽이 먼저 본다. 오류:
+    // CanSubstitute가 거짓 PermissionDenied, 여는 오류와 쓰기의 오류.
+    Result<void> Substitute(StringView title, AssetId source, AssetId target) noexcept;
+    // 합친 내용을 에셋에 쓰고 부모와 바꾸기를 비운다. 그 뒤로 독립 컴포지션이다. 오류:
+    // CanSubstitute가 거짓 PermissionDenied, 합치기와 쓰기의 오류.
+    Result<void> Detach(StringView title) noexcept;
 
     // 끄는 묶음이 열려 있는지다(BeginEdit).
     bool IsEditing() const noexcept {
@@ -161,8 +213,8 @@ public:
     // slot이 든 슬롯 그룹의 이름이다. 스켈레톤에 없는 슬롯이면 빈 Text다.
     Text SlotGroupName(Name slot) const noexcept;
 
-    // 에셋의 나머지 필드를 읽는다. 읽지 못했거나 Release 뒤면 거짓이고 read를 부르지 않는다. read의
-    // 인자는 부르는 동안만 산다.
+    // 에셋의 나머지 필드를 읽는다. 자식이면 부모와 합친 것이다. 읽지 못했거나 Release 뒤면 거짓이고
+    // read를 부르지 않는다. read의 인자는 부르는 동안만 산다.
     bool ReadComposition(const Delegate<void(const AnimationComposition&)>& read) const noexcept;
 
     // ---- 항목의 번호(13.14.3절) ----
@@ -254,7 +306,20 @@ public:
     void EndEdit(bool apply) noexcept;
 
 private:
+    // 세그먼트의 문제인지 가리는 값이다.
+    struct SegmentKey {
+        uint32 number = 0;
+        // 문제가 적히는 클립의 번호다(IssueClip).
+        uint32 clip = 0;
+        // 자식이면 부모의 클립이다.
+        AssetId source{};
+    };
+
     Result<void> Read() noexcept;
+    // 합친 내용이나 독립 컴포지션의 내용을 읽는다.
+    Result<void> ReadContent(const AnimationComposition& composition) noexcept;
+    // 부모와 합치면서 찾은 문제를 더한다.
+    Result<void> AddMergeProblems(Span<const AnimationCompositionDiagnostic> issues) noexcept;
     Result<void> ReadClips(const AnimationComposition& composition,
                            Array<AnimationCompositionDraftClip>& clips) noexcept;
     // draft의 이벤트마다 모든 값의 해시를 out에 쓴다. 구하지 못한 것은 비어 있다. 오류: 할당 실패.
@@ -277,12 +342,18 @@ private:
     Result<void> Write(StringView title, AnimationCompositionDraft& draft) noexcept;
     Result<void> WriteDraft(const AnimationCompositionDraft& draft,
                             Span<const ObjectHandle> clips) noexcept;
+    // write를 한 단계로 기록하고 다시 읽는다. 실패는 알린다.
+    Result<void> Record(StringView title, const RecordedWrite& write) noexcept;
+    Result<void> WriteSubstitution(AssetId source, ObjectHandle target) noexcept;
+    Result<void> WriteDetached() noexcept;
     ErrorCode Fail(StringView title, ErrorCode error) noexcept;
     // clip번의 문제를 갖는 클립의 번호다. 두 번 든 클립의 문제는 앞의 것에만 있다.
     uint32 IssueClip(uint32 clip) const noexcept;
+    SegmentKey KeyOf(uint32 track, uint32 segment,
+                     const AnimationCompositionSegment& value) const noexcept;
     // problem이 그 세그먼트에 보일 문제인지다.
-    bool IsSegmentProblem(const AnimationCompositionProblem& problem, uint32 number,
-                          uint32 issueClip) const noexcept;
+    bool IsSegmentProblem(const AnimationCompositionProblem& problem,
+                          const SegmentKey& key) const noexcept;
     Optional<AnimationCompositionSegmentIndex> FindSegmentIn(const AnimationCompositionDraft& draft,
                                                              uint32 number) const noexcept;
     Optional<uint32> FindSectionIn(const AnimationCompositionDraft& draft,
@@ -315,6 +386,8 @@ private:
     Array<double> frameRates_;
     Array<AnimationCompositionProblem> problems_;
     AnimationCompositionItemNumbers numbers_;
+    AnimationCompositionParentLink parent_;
+    bool isParentUsable_ = false;
 
     // ---- 열린 묶음 ----
 

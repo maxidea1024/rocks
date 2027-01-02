@@ -2227,6 +2227,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     game.showcaseWaitStart = options.showcaseWaitStart;
     game.showcaseRecolor = options.showcaseRecolor;
     game.debugText = options.debugText;
+    game.screenCanvas = options.screenCanvas;
     if (!options.levelPath.IsEmpty()) {
         game.config.defaultMap = LevelPackageMap(options.levelPath, options.levelOptions);
     }

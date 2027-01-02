@@ -114,6 +114,11 @@ public:
     ROCKS_NETREPLICATION_API const void* Value(const Object& object, usize field) const noexcept;
     ROCKS_NETREPLICATION_API void* Value(Object& object, usize field) const noexcept;
 
+    // 객체의 Predicted 필드를 상대가 받아 되돌린 값으로 바꾼다(NetSchema::Settle). 결과는 바뀐
+    // 필드다(schema 번호). 통지하지 않고 바뀌었다고 표시하지도 않는다.
+    ROCKS_NETREPLICATION_API NetFieldMask
+    SettlePredicted(Object& object, const NetValueContext& context) const noexcept;
+
     // 복제 번호 number가 차지하는 첫 schema 번호와 개수다.
     struct FieldRange {
         uint32 first = 0;

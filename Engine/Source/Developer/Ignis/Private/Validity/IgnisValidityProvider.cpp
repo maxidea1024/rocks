@@ -20,8 +20,12 @@
 #include <MeshTools/StaticMeshLodAdjustment.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
+#include <StaticLightingWorld/LightBakeInstanceQuery.h>
 #include <StaticLightingWorld/LightingValidityTable.h>
 #include <TargetProfiles/TargetProfile.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <World/World.h>
 
 // 구운 조명의 유효성 판정이다(Docs/Design/Ignis 14.9.10절 "provider").
 namespace rocks {
@@ -169,6 +173,12 @@ bool IgnisValidityProvider::IsInstanceValid(World& world, ObjectHandle component
         return false;
     }
 
+    if (values.isInstanced) {
+        auto fingerprint =
+            bake_extract::InstancesFingerprint({values.world, state->shapeKey, values.placedHash});
+        return !fingerprint || fingerprint.Value() == entry.inputFingerprint;
+    }
+
     auto shapeKey = bake_extract::BentMeshShapeKey(state->shapeKey, values.bend);
     if (!shapeKey) {
         return true;
@@ -178,6 +188,36 @@ bool IgnisValidityProvider::IsInstanceValid(World& world, ObjectHandle component
         entry.lod, values.world, values.overridesResolution, values.overriddenResolution,
         shapeKey.Value()};
     auto fingerprint = bake_extract::InstanceFingerprint(input);
+    return !fingerprint || fingerprint.Value() == entry.inputFingerprint;
+}
+
+bool IgnisValidityProvider::AreInstancesValid(World& world, const LightBakeInstanceQuery& query,
+                                              const LightmapInstanceEntry& entry) noexcept {
+    if (entry.inputFingerprint == 0) {
+        return true;
+    }
+
+    if (query.mesh.IsNull()) {
+        return false;
+    }
+
+    const AssetState* state = Ask(query.mesh, AssetKind::Mesh);
+    if (state == nullptr || !state->known) {
+        return true;
+    }
+
+    if (state->error != ErrorCode::None) {
+        return false;
+    }
+
+    auto matrix = world.With<SceneComponent>(
+        query.component, [](SceneComponent& value) noexcept { return value.WorldMatrix(); });
+    if (!matrix) {
+        return true;
+    }
+
+    auto fingerprint =
+        bake_extract::InstancesFingerprint({matrix.Value(), state->shapeKey, query.placedHash});
     return !fingerprint || fingerprint.Value() == entry.inputFingerprint;
 }
 

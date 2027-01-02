@@ -327,16 +327,94 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
         return WarnRow(SettingRow::SyncSlotIndex, "SyncSlotIndex");
     }
 
-    Result<void> ReadSettings() noexcept {
+    // 트랙, 섹션, 이벤트다.
+    Result<void> ReadContent() noexcept {
+        if (auto read = ReadTracks(); !read) {
+            return read;
+        }
+
+        if (auto read = ReadSections(); !read) {
+            return read;
+        }
+
+        return exchange_detail::ReadExchangeEvents(
+            *this, input.asset->data, input.asset->objectPath, out.events_, out.eventTracks_);
+    }
+
+    // 부모의 클립 하나를 바꾸는 항목이다.
+    Result<void> ReadSubstitution(JsonValue source, JsonValue target) noexcept {
+        using namespace exchange_animation_composition;
+        constexpr auto Detail = static_cast<uint64>(SettingRow::AssetMappingTable);
+        CompositionImportSubstitution item;
+        bool hasSource = false;
+        bool hasTarget = false;
+        if (auto read = DumpReference(source, item.source, hasSource, Detail); !read) {
+            return read;
+        }
+
+        if (auto read = DumpReference(target, item.target, hasTarget, Detail); !read) {
+            return read;
+        }
+
+        // UE는 대상이 없는 항목의 클립을 바꾸지 않는다.
+        if (!hasSource || !hasTarget) {
+            return Result<void>::Success();
+        }
+
+        if (item.source.IsNull() || item.target.IsNull()) {
+            StringView path;
+            (void)ReadString(Member(item.source.IsNull() ? source : target, "objectPath"), path);
+            Log::Warning(LogUnrealExchangeComposition,
+                         "Unreal AnimMontage {Path} replaces a clip of its parent, but {Clip} was "
+                         "not imported; the composition keeps the clip of the parent",
+                         input.asset->objectPath, path);
+            return WarnRow(SettingRow::AssetMappingTable, path);
+        }
+
+        // UE는 같은 클립의 항목 가운데 처음 것을 쓴다.
+        for (const CompositionImportSubstitution& earlier : out.substitutions_) {
+            if (earlier.source == item.source) {
+                return Result<void>::Success();
+            }
+        }
+
+        return item.source == item.target ? Result<void>::Success()
+                                          : out.substitutions_.TryPushBack(item);
+    }
+
+    // 부모의 클립 대신 쓸 클립이다(UE UAssetMappingTable의 하위 객체 덤프 — 21.9절).
+    Result<void> ReadSubstitutions() noexcept {
+        using namespace exchange_animation_composition;
+        const JsonValue table = Member(input.asset->settings, "AssetMappingTable");
+        if (!table.IsValid() || table.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        const JsonValue properties = Member(table, "properties");
+        const JsonValue items = Member(properties, "MappedAssets");
+        if (!properties.IsObject() || !OptArray(items)) {
+            return Corrupt(static_cast<uint64>(SettingRow::AssetMappingTable));
+        }
+
+        for (usize index = 0; index < items.Size(); ++index) {
+            const JsonValue item = items.At(index);
+            if (auto read =
+                    ReadSubstitution(Member(item, "SourceAsset"), Member(item, "TargetAsset"));
+                !read) {
+                return read;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // UE가 부모에서 자식에 복사하는 설정이다. 자식이면 읽지 않는다.
+    Result<void> ReadInheritedSettings() noexcept {
         using namespace exchange_animation_composition;
         const JsonValue root = out.translated_.Root();
         AnimationCompositionImportSpec& spec = out.spec_;
         if (!OptFloat(Member(root, "BlendOutTriggerTime"), spec.blendOutTriggerTime)) {
             return Corrupt(static_cast<uint64>(SettingRow::BlendOutTriggerTime));
-        }
-
-        if (!OptBool(Member(root, "EnableAutoBlendOut"), spec.autoBlendOut)) {
-            return Corrupt(static_cast<uint64>(SettingRow::EnableAutoBlendOut));
         }
 
         if (!OptFloat(Member(root, "RateScale"), spec.rateScale)) {
@@ -349,6 +427,18 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
 
         if (auto read = ReadBlend("BlendOut", SettingRow::BlendOut, spec.blendOut); !read) {
             return read;
+        }
+
+        return ReadSync(root);
+    }
+
+    // UE가 자식에 복사하지 않는 설정과 스켈레톤이다.
+    Result<void> ReadOwnSettings() noexcept {
+        using namespace exchange_animation_composition;
+        const JsonValue root = out.translated_.Root();
+        AnimationCompositionImportSpec& spec = out.spec_;
+        if (!OptBool(Member(root, "EnableAutoBlendOut"), spec.autoBlendOut)) {
+            return Corrupt(static_cast<uint64>(SettingRow::EnableAutoBlendOut));
         }
 
         if (auto read = ReadBlendMode("BlendModeIn", SettingRow::BlendModeIn, spec.blendIn);
@@ -385,14 +475,11 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
             }
         }
 
-        if (!spec.timeStretchCurve.IsEmpty()) {
+        // 자식은 부모의 커브를 쓰므로 굽는 설정은 부모에서 본다.
+        if (!spec.timeStretchCurve.IsEmpty() && spec.parent.IsNull()) {
             if (auto checked = CheckStretchBake(); !checked) {
                 return checked;
             }
-        }
-
-        if (auto read = ReadSync(root); !read) {
-            return read;
         }
 
         return TranslatedReference(Member(root, "Skeleton"), spec.skeleton,
@@ -401,6 +488,13 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
 
     // 배열이 다 자란 뒤 span과 커브 포인터를 잇는다.
     void Finish() noexcept {
+        AnimationCompositionImportSpec& spec = out.spec_;
+        spec.replaceSettingsOnReimport = true;
+        spec.substitutions = out.substitutions_.View();
+        if (!spec.parent.IsNull()) {
+            return;
+        }
+
         usize start = 0;
         for (usize index = 0; index < out.tracks_.Size(); ++index) {
             const usize count = out.segmentCounts_[index];
@@ -413,20 +507,18 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
             out.curves_[index].curve = &out.curveValues_[index];
         }
 
-        AnimationCompositionImportSpec& spec = out.spec_;
         spec.tracks = out.tracks_.View();
         spec.sections = out.sections_.View();
         spec.curves = out.curves_.View();
         spec.events = out.events_.View();
         spec.eventTracks = out.eventTracks_.View();
-        spec.replaceSettingsOnReimport = true;
     }
 };
 
 ExchangeAnimationComposition::ExchangeAnimationComposition(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), segments_(allocator), tracks_(allocator),
       segmentCounts_(allocator), sections_(allocator), curveValues_(allocator), curves_(allocator),
-      events_(allocator), eventTracks_(allocator), warnings_(allocator) {
+      events_(allocator), eventTracks_(allocator), substitutions_(allocator), warnings_(allocator) {
 }
 
 Result<void> ExchangeAnimationComposition::Build(const ExchangeAnimationCompositionInput& input,
@@ -450,27 +542,34 @@ Result<void> ExchangeAnimationComposition::Build(const ExchangeAnimationComposit
         return done;
     }
 
-    if (auto done = builder.ReadTracks(); !done) {
+    bool hasParent = false;
+    if (auto done = builder.DumpReference(
+            exchange_detail::Member(input.asset->settings, "ParentAsset"), spec_.parent, hasParent,
+            static_cast<uint64>(ExchangeAnimMontageSettingRow::ParentAsset));
+        !done) {
         return done;
     }
 
-    if (auto done = builder.ReadSections(); !done) {
+    // 옮겨지지 않은 부모는 계획이 알렸다. UE가 복사해 둔 내용으로 독립 컴포지션이 된다.
+    const bool isChild = !spec_.parent.IsNull();
+    if (auto done = isChild ? builder.ReadSubstitutions() : builder.ReadContent(); !done) {
         return done;
     }
 
+    // 자식도 읽는다: 시간 늘이기는 이 목록에 있는 이름만 쓴다.
     if (auto done = exchange_detail::ReadExchangeFloatCurves(builder, input.asset->data,
                                                              curveValues_, curves_);
         !done) {
         return done;
     }
 
-    if (auto done = exchange_detail::ReadExchangeEvents(
-            builder, input.asset->data, input.asset->objectPath, events_, eventTracks_);
-        !done) {
-        return done;
+    if (!isChild) {
+        if (auto done = builder.ReadInheritedSettings(); !done) {
+            return done;
+        }
     }
 
-    if (auto done = builder.ReadSettings(); !done) {
+    if (auto done = builder.ReadOwnSettings(); !done) {
         return done;
     }
 

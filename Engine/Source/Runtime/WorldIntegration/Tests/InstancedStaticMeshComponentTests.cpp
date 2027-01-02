@@ -821,6 +821,50 @@ TEST(InstancedStaticMesh_Remove) {
 
 // 43.9절 시험 6: custom data — 같은 개수 유지, 개수 바꾸기 = 0으로 다시 만듦, 값·묶음·범위 쓰기,
 // 범위 밖·비유한 거부.
+#if ROCKS_WITH_EDITOR_DATA
+
+// 수나 변환이 바뀌면 판이 커지고 해시가 달라지며, 되돌리면 해시도 되돌아온다. custom data는 들지
+// 않는다.
+TEST(InstancedStaticMesh_InstancesHash) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle handle = fixture.AddInstanced(actor);
+    REQUIRE(!handle.IsNull());
+    CHECK(world.With<InstancedStaticMeshComponent>(
+        handle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            const ContentHash none = ism.InstancesHash();
+            uint64 revision = ism.InstancesRevision();
+            CHECK(revision != 0);
+            const auto isChanged = [&]() noexcept {
+                const bool grew = ism.InstancesRevision() > revision;
+                revision = ism.InstancesRevision();
+                return grew;
+            };
+            REQUIRE(ism.AddInstance(At(0.0, 0.0, 0.0)) && ism.AddInstance(At(1.0, 0.0, 0.0)));
+            CHECK(isChanged());
+            const ContentHash two = ism.InstancesHash();
+            CHECK(two != none && ism.InstancesHash() == two && !isChanged());
+
+            REQUIRE(ism.UpdateInstanceTransform(1, At(2.0, 0.0, 0.0)));
+            CHECK(isChanged() && ism.InstancesHash() != two);
+            REQUIRE(ism.UpdateInstanceTransform(1, At(1.0, 0.0, 0.0)));
+            CHECK(isChanged() && ism.InstancesHash() == two);
+
+            REQUIRE(ism.SetNumCustomDataFloats(1) && ism.SetCustomDataValue(0, 0, 3.0f));
+            CHECK(ism.InstancesHash() == two);
+            REQUIRE(ism.RemoveInstance(0));
+            CHECK(isChanged() && ism.InstancesHash() != two);
+            REQUIRE(ism.ClearInstances());
+            CHECK(isChanged() && ism.InstancesHash() == none);
+        }));
+    REQUIRE(world.Shutdown());
+}
+
+#endif
+
 TEST(InstancedStaticMesh_CustomData) {
     Fixture fixture;
     REQUIRE(fixture.registered);

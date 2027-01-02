@@ -98,7 +98,7 @@ double RingDistance(const EditorViewportProjection& projection, const detail::Gi
     const uint32 samples = basis.full ? HitRingSamples : HitRingSamples / 2;
     const double start = basis.full ? 0.0 : -math::HalfPi<double>;
     const double sweep = basis.full ? math::TwoPi<double> : math::Pi<double>;
-    const double radius = detail::GizmoRingRadius * space.unitWorld;
+    const double radius = space.ringRadius * space.unitWorld;
     double nearest = HitUnreachable;
     Optional<Vec2d> previous;
     for (uint32 index = 0; index <= samples; ++index) {
@@ -127,7 +127,7 @@ double PartDistance(const EditorViewportProjection& projection, const detail::Gi
             return HitUnreachable;
         }
 
-        const double bodyEnd = detail::GizmoAxisOffset + detail::GizmoTranslateAxisLength;
+        const double bodyEnd = detail::GizmoAxisOffset + space.translateLength;
         const double body = AxisSegmentDistance(projection, space, axis, detail::GizmoAxisOffset,
                                                 bodyEnd, detail::GizmoAxisRadius, pixel);
         const double head = AxisSegmentDistance(projection, space, axis, bodyEnd,
@@ -142,7 +142,7 @@ double PartDistance(const EditorViewportProjection& projection, const detail::Gi
             return HitUnreachable;
         }
 
-        const double bodyEnd = detail::GizmoAxisOffset + detail::GizmoScaleAxisLength;
+        const double bodyEnd = detail::GizmoAxisOffset + space.scaleLength;
         const double body = AxisSegmentDistance(projection, space, axis, detail::GizmoAxisOffset,
                                                 bodyEnd, detail::GizmoAxisRadius, pixel);
         const double head = AxisSegmentDistance(projection, space, axis, bodyEnd,
@@ -172,7 +172,7 @@ double PartDistance(const EditorViewportProjection& projection, const detail::Gi
         return RingDistance(projection, space, axis, detail::GizmoRingTubeRadius, pixel);
     case Part::RotateScreen: {
         const double reach = (pixel - space.originPixel).Length();
-        return math::Abs(reach - detail::GizmoScreenRingRadius * space.unitPixels);
+        return math::Abs(reach - space.screenRingRadius * space.unitPixels);
     }
     default:
         return HitUnreachable;
@@ -210,7 +210,7 @@ EditorViewportGizmoPart HitTestEditorViewportGizmo(const EditorViewportProjectio
     // arcball은 다른 부위가 없을 때만 고리 안쪽에서 잡힌다(UE HitPriority −10).
     if (best == Part::None && state.mode == EditorViewportGizmoMode::Rotate &&
         (state.hiddenParts & EditorViewportGizmoPartBit(Part::RotateArcball)) == 0 &&
-        (pixel - space.originPixel).Length() <= detail::GizmoRingRadius * space.unitPixels) {
+        (pixel - space.originPixel).Length() <= space.ringRadius * space.unitPixels) {
         return Part::RotateArcball;
     }
 

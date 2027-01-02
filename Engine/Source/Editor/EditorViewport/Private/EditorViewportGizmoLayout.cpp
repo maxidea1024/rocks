@@ -23,7 +23,8 @@ Optional<GizmoSpace> MakeGizmoSpace(const EditorViewportProjection& projection,
                                     const EditorViewportGizmoState& state) noexcept {
     const EditorViewportGizmoFrame& frame = state.frame;
     if (!frame.origin.IsFinite() || !frame.axisX.IsFinite() || !frame.axisY.IsFinite() ||
-        !frame.axisZ.IsFinite() || !math::IsFinite(state.dpiScale) || state.dpiScale <= 0.0f) {
+        !frame.axisZ.IsFinite() || !math::IsFinite(state.dpiScale) || state.dpiScale <= 0.0f ||
+        !math::IsFinite(state.axisScale) || state.axisScale <= 0.0f) {
         return Optional<GizmoSpace>();
     }
 
@@ -41,6 +42,10 @@ Optional<GizmoSpace> MakeGizmoSpace(const EditorViewportProjection& projection,
     space.viewDirection = projection.ViewDirectionTo(frame.origin);
     space.unitPixels = static_cast<double>(state.dpiScale) * EditorViewportGizmoSizeCoefficient;
     space.unitWorld = worldPerPixel * space.unitPixels;
+    space.translateLength = GizmoTranslateAxisLength * state.axisScale;
+    space.scaleLength = GizmoScaleAxisLength * state.axisScale;
+    space.ringRadius = GizmoRingRadius * state.axisScale;
+    space.screenRingRadius = GizmoScreenRingRadius * state.axisScale;
     space.originPixel = *pixel;
     return Optional<GizmoSpace>(space);
 }

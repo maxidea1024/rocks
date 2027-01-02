@@ -177,7 +177,9 @@ TEST(AssetBrowserTileMetrics_StepsThroughSizes) {
     AssetThumbnailSize size = AssetThumbnailSize::Tiny;
     CHECK(StepThumbnailSize(size, -1) == AssetThumbnailSize::Tiny);
     CHECK(!AssetTileMetricsOf(size).hasCaption);
-    CHECK(AssetTileMetricsOf(size).Height() == AssetTileMetricsOf(size).Width());
+    // UE 타일 칸이다: 너비는 썸네일 + 8, 높이는 썸네일 + 9(이름이 있으면 67을 더한다).
+    CHECK(AssetTileMetricsOf(size).Width() == 72.0f);
+    CHECK(AssetTileMetricsOf(size).Height() == 73.0f);
     while (size != AssetThumbnailSize::Huge) {
         const AssetTileMetrics smaller = AssetTileMetricsOf(size);
         const AssetThumbnailSize next = StepThumbnailSize(size, 1);
@@ -190,6 +192,8 @@ TEST(AssetBrowserTileMetrics_StepsThroughSizes) {
     }
 
     CHECK(StepThumbnailSize(size, 1) == AssetThumbnailSize::Huge);
+    CHECK(AssetTileMetricsOf(size).Width() == 144.0f);
+    CHECK(AssetTileMetricsOf(size).Height() == 212.0f);
 }
 
 } // namespace asset_browser_preferences_tests_file

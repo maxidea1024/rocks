@@ -295,7 +295,7 @@ void AnimationCompositionItemNumbers::AddState(const ContentHash& hash, Content&
 }
 
 void AnimationCompositionItemNumbers::LinkSegments(const Track& before, const Track& after,
-                                                   Content& next) noexcept {
+                                                   Content& next, bool keepsPlaces) noexcept {
     using namespace animation_composition_item_numbers;
     const Span<Segment> old = content_.segments.View().Slice(before.first, before.count);
     const Span<Segment> now = next.segments.View().Slice(after.first, after.count);
@@ -310,9 +310,15 @@ void AnimationCompositionItemNumbers::LinkSegments(const Track& before, const Tr
     LinkBy(old, now, [](const Segment& a, const Segment& b) noexcept {
         return !a.clip.IsNull() && a.clip == b.clip;
     });
+    for (usize index = 0; keepsPlaces && old.Size() == now.Size() && index < now.Size(); ++index) {
+        if (now[index].number == NoId && !old[index].isLinked) {
+            now[index].number = old[index].number;
+            old[index].isLinked = true;
+        }
+    }
 }
 
-void AnimationCompositionItemNumbers::Link(Content& next) noexcept {
+void AnimationCompositionItemNumbers::Link(Content& next, bool keepsPlaces) noexcept {
     using namespace animation_composition_item_numbers;
     content_.Visit([](auto& items) noexcept {
         for (auto& item : items) {
@@ -342,7 +348,7 @@ void AnimationCompositionItemNumbers::Link(Content& next) noexcept {
     for (const Track& after : next.tracks) {
         for (const Track& before : content_.tracks) {
             if (after.number != NoId && after.number == before.number) {
-                LinkSegments(before, after, next);
+                LinkSegments(before, after, next, keepsPlaces);
             }
         }
     }
@@ -397,9 +403,9 @@ void AnimationCompositionItemNumbers::LinkEvents(Content& next) noexcept {
     NumberRest(next.events, next_.event);
 }
 
-Result<void>
-AnimationCompositionItemNumbers::Read(const AnimationCompositionDraft& draft,
-                                      Span<const Optional<ContentHash>> events) noexcept {
+Result<void> AnimationCompositionItemNumbers::Read(const AnimationCompositionDraft& draft,
+                                                   Span<const Optional<ContentHash>> events,
+                                                   bool keepsPlaces) noexcept {
     Content next(allocator_);
     if (auto taken = Take(draft, events, next); !taken) {
         return taken;
@@ -408,7 +414,7 @@ AnimationCompositionItemNumbers::Read(const AnimationCompositionDraft& draft,
     const bool isKnown = next.KnowsEvents();
     const ContentHash hash = HashOf(next);
     if (!isKnown || !Recall(hash, next)) {
-        Link(next);
+        Link(next, keepsPlaces);
     }
 
     // 다시 넣어 최근에 쓴 것으로 만든다.

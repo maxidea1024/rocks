@@ -60,10 +60,7 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
     Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
     void OnDragLeave(const ui::DragEvent& event) noexcept override;
     bool OnDrop(const ui::DragEvent& event) noexcept override;
@@ -85,7 +82,6 @@ private:
     // 이름이 빈 멤버의 글이다. 이름을 고치는 동안에는 숨긴다.
     SharedPtr<ui::TextLabel> unnamed_;
     Optional<bool> dropBelow_{};
-    uint32 hoverCount_ = 0;
     bool selected_ = false;
     bool running_ = false;
 };

@@ -77,7 +77,7 @@ UE `PerDeviceOverrides`·`DeviceProperties`는 7.4절이다.
 - PlayerController가 사라지거나 LocalPlayer 연결이 끊기면 호스트가 0을 쓴다.
 - 엔진 종료·패드 해제 때도 0이다.
 
-UE `UForceFeedbackComponent`는 7.4절이다.
+월드의 한 자리에서 나는 진동(UE `UForceFeedbackComponent`)은 [10장](10-WorldHaptics.ko.md)이다.
 
 ### 6.4 플랫폼 출력
 

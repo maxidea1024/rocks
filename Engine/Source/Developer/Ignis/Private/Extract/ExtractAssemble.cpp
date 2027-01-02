@@ -4,6 +4,7 @@
 #include "ExtractState.h"
 #include "IsComponent.h"
 #include "LightValues.h"
+#include "SharedSurfaces.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
@@ -63,7 +64,7 @@ Vec3d OriginOf(const ExtractState& state) noexcept {
             const Vec3d local((corner & 1) != 0 ? bounds.boxMax.x : bounds.boxMin.x,
                               (corner & 2) != 0 ? bounds.boxMax.y : bounds.boxMin.y,
                               (corner & 4) != 0 ? bounds.boxMax.z : bounds.boxMin.z);
-            const Vec3d point = InstanceWorld(component, instance.subIndex).TransformPoint(local);
+            const Vec3d point = InstanceWorld(component, instance.element).TransformPoint(local);
             low = Vec3d(math::Min(low.x, point.x), math::Min(low.y, point.y),
                         math::Min(low.z, point.z));
             high = Vec3d(math::Max(high.x, point.x), math::Max(high.y, point.y),
@@ -406,7 +407,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         BakeMaterialCombo combo;
         combo.material = record.material;
         combo.variantHash = record.variantHash;
-        combo.space = record.space;
+        combo.instanceChannels = record.instanceChannels;
         (void)scene.materialCombos.TryPushBack(combo);
     }
 
@@ -438,8 +439,16 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         return sized;
     }
 
+    SharedSurfaces surfaces(state, scene);
+    if (auto started = surfaces.Start(); !started) {
+        return started;
+    }
+
+    uint32 previousComponent = NumericLimits<uint32>::Max();
     for (const uint32 recordNumber : order) {
         const InstanceRecord& record = state.instances[recordNumber];
+        const bool isFirst = record.component != previousComponent;
+        previousComponent = record.component;
         const MeshComponent& component = state.meshComponents[record.component];
         const MeshAsset& mesh = state.meshes[component.mesh];
         BakeInstance instance;
@@ -448,8 +457,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         instance.mesh = sceneMesh[lodBase[component.mesh] + record.lod];
         instance.lod = record.lod;
         instance.firstMaterial = static_cast<uint32>(scene.instanceMaterials.Size());
-        instance.localToWorld =
-            TransformOf(InstanceWorld(component, record.subIndex), scene.origin);
+        instance.localToWorld = TransformOf(InstanceWorld(component, record.element), scene.origin);
         instance.flags = record.flags;
         instance.diffuseBoost = component.diffuseBoost;
         instance.emissiveBoost = component.emissiveBoost;
@@ -465,13 +473,30 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }
         }
 
+        auto surface = surfaces.OwnerOf(record.component, instance);
+        if (!surface) {
+            return Result<void>::Failure(surface.Error());
+        }
+
+        instance.surfaceInstance = surface.Value();
         // 라이트맵이 없어도 직접광을 가린 물체는 자료에 남는다(9.6절). 런타임이 그 물체의 그림자가
         // 구운 mask에 이미 있는지를 묻는다.
         constexpr uint32 ShadowBit = BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
-        const bool isBakedOccluder =
-            !component.instanced && !component.skyOnly && (record.flags & ShadowBit) != 0;
+        const bool isBakedOccluder = !component.skyOnly && (record.flags & ShadowBit) != 0;
         uint64 fingerprint = 0;
-        if (record.resolution > 0 || isBakedOccluder) {
+        if (component.instanced) {
+            // 컴포넌트의 인스턴스는 순서에서 이어져 있다. 항목은 그 첫째가 모두를 대신한다
+            // (14.8.12절).
+            if (isBakedOccluder && isFirst && component.givesEntry) {
+                auto made =
+                    InstancesFingerprint({component.world, mesh.shapeKey, component.placedHash});
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                fingerprint = made.Value();
+            }
+        } else if (record.resolution > 0 || isBakedOccluder) {
             const InstanceFingerprintInput input{record.lod, component.world,
                                                  component.overridesResolution,
                                                  component.overriddenResolution, mesh.shapeKey};

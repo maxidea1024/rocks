@@ -349,6 +349,17 @@ struct PeerServer final : public NetSessionServerHandler {
         }
     }
 
+    // 시작한 엔진은 tick마다 입력을 보낸다.
+    NetFrameOutcome OnFrame(NetSessionPlayer& player, NetFrameKind kind,
+                            NetBitReader& reader) noexcept override {
+        if (kind == NetFrameKind::Input) {
+            ++inputFrames;
+            return NetFrameOutcome::Accepted;
+        }
+
+        return state != nullptr ? state->OnFrame(player, kind, reader) : NetFrameOutcome::Rejected;
+    }
+
     NetFrameOutcome OnMessage(NetSessionPlayer& player,
                               Span<const uint8> message) noexcept override {
         if (state == nullptr) {
@@ -389,6 +400,7 @@ struct PeerServer final : public NetSessionServerHandler {
     uint32 ready = 0;
     uint32 left = 0;
     uint32 stateFrames = 0;
+    uint32 inputFrames = 0;
     bool startPlayers = true;
     bool running = false;
     NetAuthNone openAuth;

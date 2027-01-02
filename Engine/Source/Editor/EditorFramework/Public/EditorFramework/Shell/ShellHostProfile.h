@@ -57,6 +57,11 @@ public:
     // 모듈을 올리지 못함, 설정을 읽지 못함, 할당 실패.
     Result<void> ReadRenderPaths(uint32& renderPaths) noexcept;
 
+    // 호스트 서비스를 찾을 로더다.
+    ModuleLoader& Modules() const noexcept {
+        return modules_;
+    }
+
     EditorAssetSession& Assets() const noexcept {
         return assets_;
     }

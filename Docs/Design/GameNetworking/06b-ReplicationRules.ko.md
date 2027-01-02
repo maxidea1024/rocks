@@ -58,6 +58,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 | RMC3505 | 클래스의 복제 필드 수(기반 포함)가 256을 넘음, 그룹이 8개를 넘음 |
 | RMC3506 | `NetArray`·`NetList`·`NetMap`·`NetSet`의 자리: `Replicated` 클래스 필드에만 쓴다. struct 멤버와 `Replicated`가 없는 필드는 거부한다(중첩과 강한 참조 원소는 보통 컨테이너의 오류 그대로다 — RMC2304·2305) |
 | RMC3507 | 이전 값을 받는 `OnReplicated`(이전 값, `NetElementChanges`)를 복사할 수 없는 값에 씀: 강한 참조를 담은 필드와 컨테이너. 이전 대상이 이미 회수됐을 수 있다 |
+| RMC3508 | 입력 struct(`ROCKS_STRUCT(NetInput)`, 9.19절)에 둘 수 없는 것: 문자열·컨테이너·이름·에셋·강한 참조, 다른 입력 struct, 값이 하나도 없음. 담은 struct 안까지 본다 |
 
 - 나머지 지정자는 `Replicated`와 함께만 쓴다. `Replicated`는 클래스 필드에만 쓴다. struct 멤버에는 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`·`NetMaxCount`·`NetMaxElementBytes`만 쓸 수 있고, 그 struct를 복제할 때 적용된다.
 - `EditorOnly`·이벤트·bitfield·`Digest256`·`InstancedStruct`·`PropertyBag` 필드에는 쓸 수 없다. `Transient`와는 함께 쓸 수 있다(저장하지 않지만 복제하는 값).

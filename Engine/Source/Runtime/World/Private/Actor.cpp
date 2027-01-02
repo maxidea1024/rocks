@@ -373,6 +373,42 @@ void Actor::DisableComponentsSimulatePhysics() noexcept {
     }
 }
 
+bool Actor::IsChildActor() const noexcept {
+    return !ParentComponent().IsNull();
+}
+
+ObjectHandle Actor::ParentComponent() const noexcept {
+    return world_ != nullptr ? world_->ParentComponentOf(Handle()) : ObjectHandle{};
+}
+
+ObjectHandle Actor::ParentActor() const noexcept {
+    return world_ != nullptr ? world_->ParentActorOf(Handle()) : ObjectHandle{};
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+ObjectHandle Actor::PickTarget() const noexcept {
+    ObjectHandle target = Handle();
+    if (world_ == nullptr) {
+        return target;
+    }
+
+    for (ObjectHandle parent = ParentActor(); !parent.IsNull();
+         parent = world_->ParentActorOf(target)) {
+        target = parent;
+    }
+
+    return target;
+}
+#endif
+
+WeakObjectRef<SceneComponent> Actor::ScriptParentComponent() const noexcept {
+    return WeakObjectRef<SceneComponent>(ParentComponent());
+}
+
+WeakObjectRef<Actor> Actor::ScriptParentActor() const noexcept {
+    return WeakObjectRef<Actor>(ParentActor());
+}
+
 bool Actor::CheckStillInWorld() noexcept {
     // UE AActor::CheckStillInWorld(Actor.cpp:2300–2350).
     if (world_ == nullptr || world_->IsPendingDestroy(Handle())) {

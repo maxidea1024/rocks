@@ -13,6 +13,7 @@ namespace rocks {
 class AssetDatabaseLock;
 class AssetService;
 class NuggetCache;
+class SavedInstanceSourceRegistry;
 struct TargetProfile;
 class WorkerScheduler;
 
@@ -46,6 +47,9 @@ struct LightBakeRequest {
     Span<const shader::ShaderFormatFacts> formats;
     WorkerScheduler* scheduler = nullptr;
     NuggetCache* nuggets = nullptr;
+    // 호스트 서비스의 것이다(ModuleLoader::Services). 빠뜨리면 식생이 조용히 사라지므로 null이면
+    // LightBakeSession::Start가 InvalidArgument다.
+    const SavedInstanceSourceRegistry* savedInstances = nullptr;
     bool supportLowQualityLightmaps = true;
     // 이번 굽기에만 쓰는 설정이다.
     LightBakeSettingOverrides overrides;

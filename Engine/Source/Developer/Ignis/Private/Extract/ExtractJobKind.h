@@ -12,6 +12,8 @@ enum class ExtractJobKind : uint8 {
     // World 순회: 컴포넌트를 모으는 일과 그 값을 읽는 일이다.
     ListComponents,
     ReadComponent,
+    // 저장한 인스턴스를 구간으로 나눠 읽는 일이다.
+    ReadSavedInstances,
     ReadMesh,
     ReadBentMesh,
     // 광원과 하늘의 텍스처다.

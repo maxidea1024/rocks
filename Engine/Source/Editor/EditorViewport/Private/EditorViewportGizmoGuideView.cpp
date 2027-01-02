@@ -32,7 +32,7 @@ constexpr uint32 GuideMarkSegments = 24;
 // 넓이가 있는 부채꼴의 최소 점 수(가운데 + 호 둘)다.
 constexpr uint32 GuideFanMinimumPoints = 3;
 // 값 글의 byte 수다(넘으면 할당한다).
-constexpr usize GuideTextBytes = 32;
+constexpr usize GuideTextBytes = 64;
 
 } // namespace
 

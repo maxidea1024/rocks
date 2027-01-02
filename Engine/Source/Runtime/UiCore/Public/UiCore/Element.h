@@ -487,6 +487,14 @@ public:
     // 사용 예(목록 — 초점이 없으면 선택 바탕이 옅어진다):
     //   void OnFocusWithinChanged(uint32, bool) noexcept override { InvalidatePaint(); }
     virtual void OnFocusWithinChanged(uint32 user, bool within) noexcept;
+    // user의 초점이 focused로 바뀌었고, 이 요소가 focused 자신이거나 그 조상이다(UE
+    // SWidget::OnFocusChanging). OnFocusWithinChanged와 달리 자손 사이에서 옮긴 초점도 알린다.
+    // 바깥 조상부터 안쪽 순서로, OnFocusWithinChanged 뒤에 온다. 같은 제약(초점·트리를 바꾸지
+    // 않음)을 따른다. 기본은 아무것도 하지 않는다.
+    //
+    // 사용 예(독 영역 — 초점이 든 묶음의 앞 탭이 지금 쓰는 탭이 된다):
+    //   void OnFocusMovedWithin(uint32, const Element& focused) noexcept override { ... }
+    virtual void OnFocusMovedWithin(uint32 user, const Element& focused) noexcept;
 
     // 초점을 쥔 채 이 요소(또는 조상)가 비활성이 되었거나(enabled 거짓) 다시 활성이 되었다
     // (Docs/Design/UiToolkit 20.5절). 초점은 그대로라 OnFocusLost는 오지 않는다. 비활성인 동안

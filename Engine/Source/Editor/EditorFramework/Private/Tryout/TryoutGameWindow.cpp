@@ -135,7 +135,7 @@ Result<UniquePtr<platform::Window>> TryoutGameWindow::MakeWindow(const Args& arg
     }
 
     // 둘레는 주 창의 배율로 어림하고, 첫 배치 뒤에 실제 둘레로 맞춘다(FitContent).
-    const Vec4 inset = style.borderPadding + style.contentPadding;
+    const Vec4 inset = style.borderPadding;
     const float barHeight = ui::WindowTitleBar::DesiredHeight(style, titleHeight);
     const float scale = math::Max(primary.DpiScale(), 0.1f);
     const TryoutWindowFrame frame{.leading = ScaledPixels(inset.x, inset.y + barHeight, scale),

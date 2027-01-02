@@ -19,6 +19,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiWindowHost",
         "Engine/Source/Runtime/ConsoleUi",
         "Engine/Source/Runtime/GameConsole",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas",
         "Engine/Source/Developer/ToolElements",
         "Engine/Source/Editor/EditorFramework",
     ];

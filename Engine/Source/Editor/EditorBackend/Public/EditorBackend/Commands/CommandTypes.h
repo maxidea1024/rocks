@@ -89,6 +89,9 @@ enum class CommandIssue : uint8 {
     PlacedPrefabAttachment,
     // 놓은 인스턴스의 루트 없는 Actor에 SceneComponent를 더하려 했다(새 루트가 된다).
     PlacedPrefabRoot,
+    // 대상이 ChildActorComponent가 만든 자식 Actor의 객체다. 자식은 저장하지 않고 컴포넌트가 다시
+    // 만들므로 고친 값이 남지 않는다.
+    ChildActor,
 };
 
 // 명령 머리다(18.5절). transactionId가 0이면 명령이 자기 범위를 연다(열린 Transaction이 있으면 그

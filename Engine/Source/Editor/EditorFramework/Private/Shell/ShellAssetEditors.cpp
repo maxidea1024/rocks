@@ -3,6 +3,7 @@
 #include "EditorWindowSize.h"
 #include "ShellAssetEditing.h"
 #include "ShellAssetReimport.h"
+#include "ShellContentMargins.h"
 #include "ShellMissingReferences.h"
 #include "ShellProgress.h"
 #include "ShellReadOnlyBadge.h"
@@ -694,10 +695,10 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
 
     // 내용 칸은 내용 위에 서랍 층을 겹친다(서랍 아래 끝 = 상태 표시줄 위 끝 — 주 창 독 영역 칸과
     // 같다).
-    Result<void> added = side.Value()->SetContent(entry.content.element);
-    if (added) {
-        added = cell.Value()->TryAddSlot(side.Value(), ShellDrawerCellContentLayer);
-    }
+    auto placed = PlaceShellContent(allocator_, entry.content.element, side.Value());
+    Result<void> added = placed
+                             ? cell.Value()->TryAddSlot(placed.Value(), ShellDrawerCellContentLayer)
+                             : Result<void>::Failure(placed.Error());
 
     if (added && drawerBar) {
         added = drawerBar->Attach(cell.Value(), ShellDrawerCellDrawerLayer);

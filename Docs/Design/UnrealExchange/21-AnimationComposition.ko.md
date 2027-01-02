@@ -11,6 +11,7 @@ UE `UAnimMontage`를 Rocks `AnimationComposition`으로 옮긴다([AnimationComp
 | ACM9c | AnimMontage 추출(UE 플러그인, 21.4절) | 없음 |
 | ACM9d | 컴포지션 임포트 서비스와 교환 임포터(21.5절, 21.6절), golden 묶음 | ACM9a–c |
 | ACM11a3 | 본별 블렌드 프로필과 관성 블렌드 임포트(21.8절) | ACM9d, ACM11a2 |
+| ACM11d4 | 파생 AnimMontage(Child Montage) 임포트(21.9절) | ACM9d, ACM11d1 |
 
 ### 21.2 스켈레톤 슬롯 그룹
 
@@ -91,7 +92,7 @@ struct AnimationCompositionImportSpec {
 ### 21.6 교환 임포터 `unreal_anim_montage`
 
 - **세그먼트:** `class`가 `AnimSequence`가 아니면 `UnsupportedAsset` / `Unsupported`다. 명령은 그 AnimMontage를 건너뛴 것으로 센다(10.5절 8번). 일부 세그먼트를 빼면 뒤의 시간이 모두 밀리므로 빼고 진행하지 않는다. 클립이 빈 세그먼트도 같은 이유로 `InvalidSource`다. 진단의 detail은 모든 트랙을 이어 센 세그먼트 번호다. 음수 `loopCount`는 `CorruptBundle`이다(0은 형식에 맞는 값이라 21.5절의 검증이 알린다).
-- **AnimMontage를 가리키는 의존:** 순서와 누락 판정에 쓰지 않는다(9.3절).
+- **AnimMontage를 가리키는 의존:** 순서와 누락 판정에 쓰지 않는다(9.3절). `ParentAsset`이 가리키는 부모만 쓴다(21.9절).
 - **섹션:** `nextSection`이 null이면 비운다. 없는 섹션을 가리키면 UE는 거기서 끝나므로(이름은 대소문자를 가리지 않는다) 비우고 경고를 낸다. `metadataCount`가 0이 아니어도 경고를 낸다. 둘 다 `UnsupportedSetting`이고 detail은 설정 표의 `CompositeSections` 행 번호다. 그 행은 덤프에 없는 자리 표시다.
 - **설정 표:**
 
@@ -108,7 +109,8 @@ struct AnimationCompositionImportSpec {
 | `SyncSlotIndex` | `syncSlot` | 번호의 트랙이 쓰는 슬롯 이름. `SyncGroup`이 있는데 범위 밖이면 경고하고 비운다(첫 트랙). UE는 그런 AnimMontage를 그룹에 넣지 않는다. 다시 가져올 때 보존한 값의 슬롯이 새 트랙에 없으면 이벤트나 `timeStretchCurve`가 맞지 않을 때와 같이 값을 두고 알린다(`AnimationCompositionNotPlayable`) |
 | `TimeStretchCurveName` | `timeStretchCurve` | 그 이름의 커브가 `data.curves`에 있을 때만 옮긴다(이름은 대소문자를 가리지 않고, 커브의 이름을 쓴다). 커브가 없으면 UE도 쓰지 않으므로 비운다 |
 | `TimeStretchCurve` | 없음 | 구운 표식은 버린다. 커브를 옮기는데 `SamplingRate`가 60이 아니거나 `CurveValueMinPrecision`이 0.01이 아니면 경고한다(Rocks는 기본값으로만 굽는다) |
-| `MetaData`, `ParentAsset`, `AssetMappingTable` | 없음 | 비어 있지 않으면 경고 |
+| `ParentAsset`, `AssetMappingTable` | `parent`, `substitutions` | 코드가 본다(21.9절) |
+| `MetaData` | 없음 | 비어 있지 않으면 경고 |
 | `bEnableRootMotionTranslation`, `bEnableRootMotionRotation`, `RootMotionRootLock` | 없음 | UE 4.5에서 없어진 설정. 앞의 둘 가운데 하나라도 켜졌으면 경고. UE가 로드할 때 클립에 옮겨 적는다 |
 | `bLoop`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, AnimMontage가 쓰지 않는 값 |
 
@@ -149,3 +151,26 @@ UE `USkeleton::BlendProfiles`를 `Skeleton::blendProfiles`로 옮기고, AnimMon
 두 임포터의 출력이 바뀌므로 `unreal_skeleton`과 `unreal_anim_montage`의 버전을 올린다.
 
 **시험.** 스켈레톤 변환은 방식 셋, 고친 항목마다의 경고와 형식 거부를 본다. 서비스는 새 임포트, 재임포트의 바꾸기·더하기·남기기, 겹친 이름을 본다. AnimMontage 변환은 방식과 프로필, 다른 스켈레톤의 프로필, 형식 거부를, 서비스는 필드와 재임포트, 스켈레톤에 없는 프로필의 경고를 본다. UE 자기 시험은 프로필이 있는 스켈레톤의 덤프 모양과 AnimMontage의 참조 경로를 본다. golden의 스켈레톤과 AnimMontage에도 프로필과 관성 블렌드를 넣고, 스켈레톤 임포트 → AnimMontage 임포트 → 검증을 이어서 본다.
+
+### 21.9 파생 AnimMontage
+
+UE Child Montage를 파생 컴포지션으로 옮긴다([AnimationComposition 14장](../AnimationComposition/14-ChildComposition.ko.md)). UE 플러그인은 바꾸지 않는다. `ParentAsset`은 참조로, `AssetMappingTable`은 하위 객체 덤프로 이미 나온다.
+
+```json
+"ParentAsset": { "objectPath": "/Game/A/AM_Base.AM_Base" },
+"AssetMappingTable": { "subobject": "AssetMappingTable_0", "class": "/Script/Engine.AssetMappingTable",
+  "properties": { "MappedAssets": [
+    { "SourceAsset": { "objectPath": "/Game/A/Swing.Swing" }, "TargetAsset": { "objectPath": "/Game/A/Heavy.Heavy" } }] } }
+```
+
+- **명세:** `AnimationCompositionImportSpec`에 `parent`(AssetId)와 `substitutions`(`source`, `target`)를 더한다. `parent`가 있으면 서비스는 스켈레톤, 부모, 바꾸기만 쓴다. 합쳐서 얻는 필드는 비운다(14.1절). 트랙과 섹션이 없어도 된다.
+- **변환:** 부모가 있으면 `data`의 트랙, 섹션, 이벤트를 읽지 않는다. UE가 부모에서 복사해 둔 사본이다. 읽으면 부모가 낸 경고를 자식이 다시 낸다.
+- **바꾸기 항목:** UE처럼 같은 `SourceAsset`은 처음 것만 쓴다. `TargetAsset`이 null이거나 `SourceAsset`과 같으면 뺀다. 옮겨지지 않은 클립을 가리키는 항목은 빼고 `AssetMappingTable` 행의 경고를 낸다.
+- **순서:** 부모를 자식보다 먼저 임포트한다. 에셋의 `ParentAsset`이 가리키는 의존만 순서와 누락 판정에 넣는다(`IsExchangeReference`). UE의 부모는 한 단계이고 클립은 AnimMontage를 참조로 옮기지 않으므로 순환이 생기지 않는다. 손상된 묶음의 순환은 `UnsupportedCycle`이다.
+- **부모가 없을 때:** 묶음에도 프로젝트에도 없거나 건너뛴 부모는 `MissingUnrealDependency` 경고다. 자식은 UE가 복사해 둔 내용으로 독립 컴포지션이 된다. 보이는 결과는 같고 부모와의 연결만 잃는다. 부모의 임포트가 실패했으면 자식도 실패한다(9.3절).
+- **재임포트:** 부모와 바꾸기는 트랙처럼 늘 명세 값이다. 자식이 독립 AnimMontage로 바뀌었으면 부모와 바꾸기를 비우고, 비어 있던 이벤트와 재생 설정은 `replaceSettingsOnReimport`와 상관없이 명세 값으로 채운다.
+- **검증:** 부모와 합친 내용을 검증한다. 부모를 쓸 수 없거나 규칙을 어긴 바꾸기도 `AnimationCompositionNotPlayable` 경고다.
+
+**UE가 복사하지 않는 설정.** UE의 자식은 `BlendModeIn`, `BlendModeOut`, `BlendProfileIn`, `BlendProfileOut`, `bEnableAutoBlendOut`, `TimeStretchCurveName`을 부모에서 받지 않고 자신의 값으로 재생한다. 새로 만든 자식은 이 값이 기본값이다. Rocks의 자식은 부모의 값을 쓴다(14.2절). 값이 다르면 결과가 달라지므로 설정마다 그 행의 `UnsupportedSetting` 경고를 낸다. 비교하는 값은 임포트한 뒤의 Rocks 부모다. Rocks에서 부모를 고쳤거나 부모가 묶음에 없어도 실제로 재생할 값과 비교한다.
+
+**시험.** 변환은 부모와 항목의 대응, UE의 겹친 항목 규칙, 부모가 없을 때, 거부를 본다. 서비스는 새 임포트, 독립 컴포지션과 자식이 서로 바뀌는 재임포트, 합친 내용의 검증, 거부를 본다. 순서는 부모가 먼저 오는지, notify가 가리키는 AnimMontage는 그대로 빠지는지, 없는 부모, 순환을 본다. 명령은 자식이 부모보다 이름이 앞서는 묶음의 새 임포트와 재임포트, 복사되지 않는 설정의 경고, 부모가 빠진 묶음을 본다. UE 자기 시험은 덤프의 모양을 본다.

@@ -20,7 +20,9 @@ struct LightValues;
 // 함수를 부른다. 0은 "굽기 대상이 아님"이고 계산한 지문은 0이 아니다.
 
 // 항목 지문의 정의 버전이다(LevelLightingData::fingerprintVersion). 아래 두 지문이나 메시 모양 키에
-// 드는 값을 바꾸거나, 굽기가 자료에 새로 넣는 것이 생기면 올린다. 2: 볼륨 라이트맵.
+// 드는 값을 바꾸거나, 굽기가 자료에 새로 넣는 것이 생기면 올린다. 2: 볼륨 라이트맵. 버전이 다른
+// 자료는 판정하지 않고 모두 유효로 본다. 그래서 새로 넣는 것이 빠져도 옛 모습 그대로 그려지면
+// 올리지 않는다: 인스턴스의 구운 가림 항목(14.8.12절)이 그렇다.
 inline constexpr uint32 BakeFingerprintVersion = 2;
 
 // 인스턴스 LOD 하나의 지문 재료다.
@@ -37,6 +39,20 @@ struct InstanceFingerprintInput {
 
 ROCKS_IGNIS_API Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexcept;
 
+// 인스턴스 여럿을 대신하는 항목 하나의 지문 재료다(14.8.12절).
+struct InstancesFingerprintInput {
+    // 인스턴스를 가진 컴포넌트의 world 행렬이다.
+    Mat4d world;
+    // ComputeStaticMeshBakeShapeKey 값이다.
+    ContentHash shapeKey{};
+    // 인스턴스가 놓인 자리 전부의 해시다(InstancedStaticMeshComponent::InstancesHash,
+    // SavedInstanceGroup::placedHash).
+    ContentHash placedHash{};
+};
+
+ROCKS_IGNIS_API Result<uint64>
+InstancesFingerprint(const InstancesFingerprintInput& input) noexcept;
+
 // 컴포넌트가 굽는 모양의 키다: 메시 모양 키와 곡선 값(InstanceValues::bend)을 섞는다. bend가 0이면
 // shapeKey 그대로다. 추출과 편집기 판정이 함께 쓴다. 오류: 기록기 오류.
 Result<ContentHash> BentMeshShapeKey(const ContentHash& shapeKey, const ContentHash& bend) noexcept;
@@ -51,6 +67,7 @@ enum class FingerprintKind : uint32 {
     Light = 2,
     Level = 3,
     Bake = 4,
+    Instances = 5,
 };
 
 // 지문 하나의 머리를 쓴다.

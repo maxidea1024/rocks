@@ -20,6 +20,9 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
@@ -290,6 +293,49 @@ TEST(PlacedPrefab_RefusesValueEdits) {
     fixture.document->SetPlacedPrefabsLocked(false);
     CHECK(fixture.commands.SetProperty(fixture.Header(), one, path.View(), value).IsSuccess());
     CHECK(fixture.LocationOf(fixture.placed) == MovedLocation);
+}
+
+// 자식 Actor는 컴포넌트가 다시 만들어 고친 값이 남지 않는다. 레벨에서는 값을 고치지 못하고, 부모
+// 컴포넌트의 값은 고친다.
+TEST(ChildActorValues_RefusedInLevel) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto mount = world.AddComponent<ChildActorComponent>(fixture.plain);
+    REQUIRE(mount);
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+    const ObjectHandle child = world.ChildActorOf(mount.Value());
+    REQUIRE(!child.IsNull());
+    const ObjectHandle childRoot = fixture.RootOf(child);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(world.Objects(), world.Access(), childRoot, LocationPath, path));
+    FieldValue value(fixture.allocator);
+    value.kind = ValueKind::Float64;
+    value.float64 = MovedLocation;
+
+    const double before = fixture.LocationOf(child);
+    const ObjectHandle targets[] = {childRoot};
+    const CommandResult refused =
+        fixture.commands.SetProperty(fixture.Header(), targets, path.View(), value);
+    CHECK(refused.status == CommandStatus::Rejected && refused.issue == CommandIssue::ChildActor);
+    CHECK(fixture.counter.refused == 1 && fixture.counter.last == CommandIssue::ChildActor);
+    auto direct = EditField(world.Objects(), world.Access(), targets, path.View(), value,
+                            EditChangeKind::Committed, EditOrigin::Tool);
+    CHECK(!direct && direct.Error() == ErrorCode::Unsupported);
+    CHECK(fixture.LocationOf(child) == before);
+    CHECK(fixture.document->History().UndoCount() == 0);
+
+    // 컴포넌트는 레벨이 저장한다.
+    const ObjectHandle own[] = {mount.Value()};
+    CHECK(fixture.commands.SetProperty(fixture.Header(), own, path.View(), value).IsSuccess());
+    CHECK(world.ChildActorOf(mount.Value()) == child);
+
+    // 레벨 편집이 아닌 문서는 고친다.
+    fixture.document->SetPlacedPrefabsLocked(false);
+    CHECK(fixture.commands.SetProperty(fixture.Header(), targets, path.View(), value).IsSuccess());
+    CHECK(fixture.LocationOf(child) == MovedLocation);
 }
 
 TEST(PlacedPrefab_RefusesStructure) {

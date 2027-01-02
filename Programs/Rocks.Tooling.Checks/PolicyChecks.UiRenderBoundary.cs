@@ -16,6 +16,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiWidget/Public",
         "Engine/Source/Runtime/UiScreens/Public",
         "Engine/Source/Runtime/UiWebBrowser/Public",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Public",
     ];
 
     // 그래픽 계층 이름공간(rocks::graphics·rocks::render)의 사용·선언과 그 모듈 헤더 include다.
@@ -36,6 +37,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiWidget/UiWidget.Build.cs",
         "Engine/Source/Runtime/UiScreens/UiScreens.Build.cs",
         "Engine/Source/Runtime/UiWebBrowser/UiWebBrowser.Build.cs",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/ScreenCanvas.Build.cs",
     ];
 
     // 의존 목록의 그래픽 계층 모듈 이름(문자열 리터럴)이다.

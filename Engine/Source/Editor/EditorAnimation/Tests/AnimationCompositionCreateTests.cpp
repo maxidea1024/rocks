@@ -4,6 +4,7 @@
 
 #include "../Private/AssetObject.h"
 #include "../Private/Composition/AnimationCompositionCreate.h"
+#include "AnimationCompositionChildTestBench.h"
 #include "AnimationCompositionEditorTestBench.h"
 
 // 새 컴포지션 시험이다(Docs/Design/AnimationComposition 13.2절): 스켈레톤을 고르거나 클립에서
@@ -201,6 +202,40 @@ TEST(EditorAnimation_CompositionCreateEndsWithTheRegistration) {
     CHECK(bench.pickers == pickers && bench.browser.begun == 1);
     // 기능이 끝난 뒤이므로 알림은 없다.
     CHECK(bench.Find("/Game/Walk_Composition").IsNull() && bench.list->Count() == 0);
+}
+
+// 자식에는 부모와 스켈레톤만 적힌다. 자식은 부모가 될 수 없다.
+TEST(EditorAnimation_CompositionCreateAChild) {
+    CreateBench bench;
+    REQUIRE(bench.ready);
+    const AssetId parents[] = {FixedId(CompositionId)};
+    CHECK(!IsIndexedChildComposition(bench.Services(), parents[0]));
+    CreateChildAnimationCompositions(bench.Services(), parents, &bench.browsing);
+    REQUIRE(bench.browser.begun == 1 && bench.browser.name.View() == "Attack_Child");
+    CHECK(bench.browser.type == ObjectTypeIdOf<AnimationComposition>());
+
+    CreateChildAnimationCompositions(bench.Services(), parents, nullptr);
+    const AssetId made = bench.Find("/Game/Attack_Child");
+    REQUIRE(!made.IsNull());
+    CHECK(IsIndexedChildComposition(bench.Services(), made) && bench.list->Count() == 0);
+    const auto object = OpenAssetObject(bench.assets.Packages(), made);
+    REQUIRE(object);
+    bool isChild = false;
+    REQUIRE(ReadObject<AnimationComposition>(
+        bench.assets.Packages().Registry(), bench.assets.Packages().Access(), object.Value(),
+        [&](const AnimationComposition& child) noexcept {
+            isChild = child.parent.Handle() == bench.assets.Asset(CompositionId) &&
+                      child.skeleton.Handle() == bench.assets.Asset(SkeletonId) &&
+                      child.slotTracks.IsEmpty() && child.sections.IsEmpty();
+            return Result<void>::Success();
+        }));
+    CHECK(isChild);
+
+    const auto refused = CreateChildAnimationComposition(
+        bench.Services(),
+        {.path = "/Game/Grandchild", .type = ObjectTypeIdOf<AnimationComposition>()}, made);
+    CHECK(refused.Error() == ErrorCode::InvalidArgument && bench.list->Count() == 1);
+    CHECK(bench.Find("/Game/Grandchild").IsNull());
 }
 
 } // namespace animation_composition_create_tests_file

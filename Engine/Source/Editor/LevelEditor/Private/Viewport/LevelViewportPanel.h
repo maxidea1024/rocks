@@ -22,6 +22,8 @@
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorFramework/Worlds/EditorWorldView.h>
+#include <EditorViewport/EditorViewportSnapKeys.h>
+#include <EditorViewport/EditorViewportSnapping.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeListener.h>
@@ -252,6 +254,12 @@ public:
 
     // gizmo를 끄는 중인지다.
     bool IsDraggingGizmo() const noexcept;
+
+    // 지금 이동 격자(cm)다. 꺼졌거나 설정이 없으면 0이다.
+    double LocationGrid() const noexcept {
+        return args_.settings != nullptr ? snapping_.Current().location : 0.0;
+    }
+
     // 지금 viewport가 바뀌었다(LevelViewportTracker — 모드 Tick은 지금 viewport만 돌린다).
     void OnCurrentViewportChanged() noexcept;
 
@@ -461,7 +469,7 @@ private:
     void UpdateLegendNote() noexcept;
     // 저장된 viewport 값을 넣는다(처리기를 달기 전 — 시작 값을 다시 저장하지 않는다).
     void ApplySavedSettings() noexcept;
-    // 조작 설정(LevelViewportControlSettings)을 조작에 넣는다(37.15절 2 — 시작·Sync마다). 문맥에
+    // 조작 설정(EditorViewportSettings)을 조작에 넣는다(37.15절 2 — 시작·Sync마다). 문맥에
     // 등록되지 않았으면 기본값이고 Warning 한 번이다.
     void ApplyControlSettings() noexcept;
     // 설정 Sync가 끝났다(조작 설정과 navmesh 표시를 맞춘다).
@@ -495,6 +503,10 @@ private:
     SharedPtr<EditorViewportView> viewport_;
     // gizmo 끌기 가이드 덧층이다(42.8절 8 — viewport와 같은 자리, gizmo가 쓴다).
     SharedPtr<EditorViewportGizmoGuideView> guide_;
+    // 스냅 설정과 누르고 있는 스냅 키다(42.11절 — gizmo와 명령 목록이 쓴다).
+    EditorViewportSnapping snapping_;
+    EditorViewportSnapKeys snapKeys_{snapping_};
+    float shownGizmoScale_ = 1.0f;
     // 변환 gizmo다(Docs/Design/RocksStrata 42.8절 2 — viewport 입력 hook, 요소보다 먼저 푼다).
     UniquePtr<LevelViewportGizmo> gizmo_;
     // gizmo와 picking을 묶은 viewport 입력 hook이다(42.9절 2 — gizmo보다 먼저 푼다).

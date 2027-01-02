@@ -4,6 +4,7 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Math/MathUtility.h>
+#include <Font/PrebakedFontMetrics.h>
 #include <FontTools/PrebakedFontOptionIssue.h>
 #include <TextLayout/FontGlyphBaker.h>
 
@@ -23,6 +24,9 @@ constexpr int32 MaxDistanceFieldScale = 64;
 constexpr int32 MaxScanRadiusScale = 4;
 // 거리장의 이웃 글자가 섞이지 않는 가장 작은 간격이다(UE와 같다).
 constexpr int32 MinDistanceFieldPadding = 4;
+// 간격의 반까지 거리를 적는다(marginX·marginY).
+static_assert(static_cast<float>(MinDistanceFieldPadding / 2) >=
+              PrebakedFontMetrics::DistanceFieldMargin);
 constexpr float MinDistanceFieldRadius = 1.0f;
 // 8 bit의 한 단계가 1/4 화소를 넘지 않는 반경이다.
 constexpr float MaxDistanceFieldRadius = 32.0f;

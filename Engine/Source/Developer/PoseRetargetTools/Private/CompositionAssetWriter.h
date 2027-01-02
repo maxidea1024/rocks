@@ -40,8 +40,9 @@ public:
     // 오류: OutOfMemory.
     Result<void> AddRemap(AssetId from, AssetId to) noexcept;
 
-    // 참조를 바꿔 복제한다. 성공하면 item.target이 그 id다. 실패하면 덮어쓰려던 파일은 그대로다.
-    // 오류(item.diagnostic): EditorPackageSet::Duplicate의 것, OutOfMemory.
+    // 참조를 바꿔 복제한다. 파생 컴포지션은 부모와 합친 것을 복제한다. 성공하면 item.target이 그
+    // id다. 실패하면 덮어쓰려던 파일은 그대로다. 오류(item.diagnostic):
+    // EditorPackageSet::Duplicate의 것, MergedCompositionCopy::Make의 것, OutOfMemory.
     Result<void> Store(ClipRetargetItem& item) noexcept;
 
     // 만든 컴포지션을 열어 어긴 규칙을 item.compositionIssues에 적고 경고한다. 오류
@@ -57,6 +58,8 @@ private:
     Allocator* allocator_;
     Array<PackageAssetRemap> remap_;
     ObjectHandle source_;
+    // 원본이 파생 컴포지션이다. 새 에셋은 부모와 합친 독립 컴포지션이 된다.
+    bool isChild_ = false;
 };
 
 } // namespace rocks::clip_retarget

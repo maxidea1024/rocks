@@ -19,6 +19,10 @@ void AddOldAttack(ClipRetargetBatchScene& scene) noexcept;
 void AddTrack(ClipRetargetBatchScene& scene, AnimationComposition& composition,
               StringView slot) noexcept;
 
+// parent의 구성을 쓰고 from 대신 to를 쓰는 파생 컴포지션 name을 더한다.
+AnimationComposition* AddChild(ClipRetargetBatchScene& scene, StringView name, StringView parent,
+                               StringView from, StringView to) noexcept;
+
 // skeleton의 group에 slot을 더한다. 없는 그룹은 만든다.
 void AddSlot(ClipRetargetBatchScene& scene, Skeleton& skeleton, StringView group,
              StringView slot) noexcept;

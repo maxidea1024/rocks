@@ -427,8 +427,11 @@ public:
     // 사용 예(커서 밑의 것이 무엇인지 묻는 명령):
     //   if (const SharedPtr<Element> under = app.HoveredElement()) { Explain(*under); }
     SharedPtr<Element> HoveredElement(uint32 user = 0) const noexcept;
+    // 어느 사용자든 초점을 target 자신이 쥐고 있는지다(자손의 초점은 세지 않는다 — UE
+    // HasKeyboardFocus). 목록이 선택 바탕의 짙고 옅음을 고를 때 쓴다.
+    bool HasFocus(const Element& target) const noexcept;
     // 어느 사용자든 초점이 target이나 그 자손에 있는지다(UE HasFocusedDescendants와
-    // HasAnyUserFocus를 함께 본 것 — 목록이 선택 바탕의 짙고 옅음을 고를 때).
+    // HasAnyUserFocus를 함께 본 것).
     bool IsFocusWithin(const Element& target) const noexcept;
     // 그 사용자의 모든 포인터(커서와 닿은 손가락)를 hover에서 지우고 툴팁을 닫는다. 사용자가 사라질
     // 때 쓴다.

@@ -6,62 +6,10 @@
 #include <Font/Font.generated.h>
 #include <Font/PrebakedFontReading.h>
 #include <Object/ObjectRegistry.h>
-#include <Texture/Texture.generated.h>
 
 namespace rocks::detail {
 
 namespace {
-
-// 그릴 수 없는 글꼴의 상태다. 오류: 글꼴을 읽지 못함.
-Result<TextRenderFontState> ReadProblemState(ObjectRegistry& registry,
-                                             ObjectHandle object) noexcept {
-    using State = Result<TextRenderFontState>;
-    auto resolved = registry.Resolve<Font>(registry.OwnerAccess(), object);
-    if (!resolved) {
-        return State::Failure(resolved.Error());
-    }
-
-    auto font = resolved.Value().Get();
-    if (!font) {
-        return State::Failure(font.Error());
-    }
-
-    return State::Success(font.Value()->cacheType == FontCacheType::OnDemand
-                              ? TextRenderFontState::OnDemand
-                              : TextRenderFontState::Invalid);
-}
-
-// 글꼴이 Hard로 쥔 페이지 텍스처들의 에셋 번호를 읽는다.
-Result<void> AssignPages(ObjectRegistry& registry, ObjectHandle object,
-                         Array<AssetId>& pages) noexcept {
-    auto resolved = registry.Resolve<Font>(registry.OwnerAccess(), object);
-    if (!resolved) {
-        return Result<void>::Failure(resolved.Error());
-    }
-
-    auto font = resolved.Value().Get();
-    if (!font) {
-        return Result<void>::Failure(font.Error());
-    }
-
-    for (const ObjectHandle page : font.Value()->prebaked.pages.View()) {
-        auto texture = registry.Resolve<Texture2D>(registry.OwnerAccess(), page);
-        if (!texture) {
-            return Result<void>::Failure(texture.Error());
-        }
-
-        auto value = texture.Value().Get();
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
-
-        if (auto pushed = pages.TryPushBack(value.Value()->Id()); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
 
 Result<void> AssignFont(ObjectRegistry& registry, ObjectHandle object, AssetId asset,
                         Allocator& allocator, TextFontShared& font) noexcept {
@@ -74,16 +22,17 @@ Result<void> AssignFont(ObjectRegistry& registry, ObjectHandle object, AssetId a
     if (problem.Value() != nullptr) {
         Log::Warning(LogWorldText, "Font {Asset} is not drawn by text render components: {Reason}",
                      asset, problem.Value());
-        auto state = ReadProblemState(registry, object);
-        if (!state) {
-            return Result<void>::Failure(state.Error());
+        const auto cacheType = ReadFontCacheType(registry, registry.OwnerAccess(), object);
+        if (!cacheType) {
+            return Result<void>::Failure(cacheType.Error());
         }
 
-        font.state = state.Value();
+        font.state = cacheType.Value() == FontCacheType::OnDemand ? TextRenderFontState::OnDemand
+                                                                  : TextRenderFontState::Invalid;
         return Result<void>::Success();
     }
 
-    return AssignPages(registry, object, font.pages);
+    return ReadPrebakedFontPages(registry, registry.OwnerAccess(), object, font.pages);
 }
 
 } // namespace

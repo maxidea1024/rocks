@@ -17,6 +17,7 @@
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Menus/MenuEntryDesc.h>
@@ -32,6 +33,8 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellFrameExtension.h>
 #include <EditorFramework/Shell/TryoutExtension.h>
+#include <InputActions/Haptics/HapticAttenuation.generated.h>
+#include <InputActions/Haptics/HapticAttenuation.h>
 #include <InputActions/Haptics/HapticEffectAsset.generated.h>
 #include <InputActions/Haptics/HapticEffectAsset.h>
 #include <InputActions/InputAction.generated.h>
@@ -63,6 +66,8 @@ constexpr ui::VectorImageKey ActionIcon = ui::VectorImageKey::FromPath("AssetBro
 constexpr ui::VectorImageKey ContextIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/InputContext");
 constexpr ui::VectorImageKey HapticIcon = ui::VectorImageKey::FromPath("AssetBrowser/HapticEffect");
+constexpr ui::VectorImageKey HapticAttenuationIcon =
+    ui::VectorImageKey::FromPath("AssetBrowser/HapticAttenuation");
 
 constexpr TextLiteral HapticsMenuText = Loc("AssetKind.HapticsMenu", "Haptics");
 constexpr TextLiteral ActionMenuHeadingText =
@@ -152,10 +157,13 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
         TypeId type;
         TextLiteral text;
         ui::VectorImageKey icon;
+        // 비면 공용 에셋 창으로 연다.
         StringView editor;
-        TextLiteral editorText;
+        Optional<TextLiteral> editorText;
         // 만들기 메뉴에서 Input 아래에 한 겹 더 둔다.
         bool isHaptic = false;
+        // 브라우저에서 미리 재생한다.
+        bool canPreview = false;
     };
     if (auto preview = RegisterPreview(shell, lease); !preview) {
         return preview;
@@ -169,29 +177,38 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
          Loc("InputEditor.ContextEditor", "Input Context Editor")},
         {ObjectTypeIdOf<input::HapticEffectAsset>(), Loc("AssetKind.HapticEffect", "Haptic Effect"),
          HapticIcon, HapticEffectEditorName,
-         Loc("InputEditor.HapticEditor", "Haptic Effect Editor"), true}};
+         Loc("InputEditor.HapticEditor", "Haptic Effect Editor"), true, true},
+        {ObjectTypeIdOf<input::HapticAttenuation>(),
+         Loc("AssetKind.HapticAttenuation", "Haptic Attenuation"),
+         HapticAttenuationIcon,
+         StringView(),
+         {},
+         true}};
     for (usize index = 0; index < KindCount; ++index) {
         const KindRow& row = rows[index];
-        auto editor = shell.extensions.RegisterAssetEditor(
-            row.type,
-            {.name = row.editor,
-             .displayName = Text(row.editorText),
-             .make = AssetEditorFactory::CreateLambda(
-                 [this, type = row.type](const AssetEditorArgs& args) noexcept {
-                     return Make(type, args);
-                 }),
-             .windowWidth = WindowWidth,
-             .windowHeight = WindowHeight,
-             .selfCheck = AssetEditorSelfCheck::CreateLambda(
-                 [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
-                     return SelfCheck(content, context);
-                 }),
-             .lease = lease});
-        if (!editor) {
-            return Result<void>::Failure(editor.Error());
+        if (!row.editor.IsEmpty()) {
+            auto editor = shell.extensions.RegisterAssetEditor(
+                row.type,
+                {.name = row.editor,
+                 .displayName = Text(row.editorText.Value()),
+                 .make = AssetEditorFactory::CreateLambda(
+                     [this, type = row.type](const AssetEditorArgs& args) noexcept {
+                         return Make(type, args);
+                     }),
+                 .windowWidth = WindowWidth,
+                 .windowHeight = WindowHeight,
+                 .selfCheck = AssetEditorSelfCheck::CreateLambda(
+                     [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                         return SelfCheck(content, context);
+                     }),
+                 .lease = lease});
+            if (!editor) {
+                return Result<void>::Failure(editor.Error());
+            }
+
+            editors_[index] = Move(editor.Value());
         }
 
-        editors_[index] = Move(editor.Value());
         auto kind = shell.kinds.Register(
             {.type = row.type,
              .displayName = Text(row.text),
@@ -201,7 +218,7 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
              .create = AssetCreator::CreateLambda(
                  [this](const AssetCreateArgs& args) noexcept { return CreateDefault(args); }),
              .createMenu = row.isHaptic ? Text(HapticsMenuText) : Text(),
-             .preview = row.isHaptic ? MakePreview() : AssetPreview{},
+             .preview = row.canPreview ? MakePreview() : AssetPreview{},
              .lease = lease});
         if (!kind) {
             return Result<void>::Failure(kind.Error());

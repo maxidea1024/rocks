@@ -12,7 +12,11 @@ enum class ToolBarBlockKind : uint8 {
     Toggle,
     ComboButton,
     Widget,
-    Separator
+    Separator,
+    // 펼친 단추 묶음 뒤의 빈칸이다(폭은 스타일 raisedChildrenRightPadding).
+    Spacer,
+    // 남는 폭을 받아 뒤 블록을 오른쪽 끝으로 민다.
+    Stretch
 };
 
 } // namespace rocks::ui

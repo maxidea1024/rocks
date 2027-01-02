@@ -787,8 +787,6 @@ TEST(Plume_OtherAssetsPackageRoundTrip) {
         Array<ObjectHandle> objects(scene.env.allocator);
         PlumeParameterCollection* value = scene.At<PlumeParameterCollection>(collection);
         value->collectionNamespace = scene.Of("Weather");
-        REQUIRE(value->sourceMaterialCollection.TryAssign(asset_test::FixedId(0x9302), StringView())
-                    .IsOk());
         REQUIRE(SavePlumeParameters(store, scene.env.names, value->parameters, objects).IsOk());
         REQUIRE(objects.Size() == 1);
         REQUIRE(scene.AddRef(collection, &PlumeParameterCollection::parameterObjects, objects[0]));
@@ -805,7 +803,8 @@ TEST(Plume_OtherAssetsPackageRoundTrip) {
         const PlumeParameterCollection* copy = scene.Loaded<PlumeParameterCollection>(loaded);
         REQUIRE(copy != nullptr);
         CHECK(copy->collectionNamespace == scene.Of("Weather"));
-        CHECK(copy->sourceMaterialCollection.asset == asset_test::FixedId(0x9302));
+        // 머티리얼 컬렉션 연결은 비어 있다(연결 왕복은 PlumeCollectionMaterialLink 시험 — 12.13절).
+        CHECK(copy->sourceMaterialCollection.Handle().IsNull());
         CHECK(SameParameters(copy->parameters,
                              scene.At<PlumeParameterCollection>(collection)->parameters));
         REQUIRE(copy->parameterObjects.Size() == 1);

@@ -542,6 +542,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationComposition::parent",
+      "id": "a1b39544a520455695739ecc9e0f8b63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationComposition::previewMesh",
       "id": "c874c5eb7beb4daf83b355c8c6314382",
       "aliases": [],
@@ -565,6 +572,13 @@
       "kind": "field",
       "name": "rocks::AnimationComposition::slotTracks",
       "id": "93c48c471cee46fda9753ff6c226f741",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::substitutions",
+      "id": "9c7b935005704b288bed358f0ab9f94e",
       "aliases": [],
       "retired": false
     },
@@ -712,6 +726,20 @@
       "kind": "field",
       "name": "rocks::AnimationCompositionSlotTrack::slot",
       "id": "acc35b86037d42fd9731987edc08583e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSubstitution::source",
+      "id": "160b114fa081440c9e68a1b485810bad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSubstitution::target",
+      "id": "219aad0c341644d9a512fd93e9beafa4",
       "aliases": [],
       "retired": false
     },
@@ -1591,6 +1619,13 @@
       "kind": "type",
       "name": "rocks::AnimationCompositionSlotTrack",
       "id": "68617397cdbe439aa2e22cc5c810c540",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionSubstitution",
+      "id": "c22db1caaa864d9dbd87a6961a6a41dc",
       "aliases": [],
       "retired": false
     },

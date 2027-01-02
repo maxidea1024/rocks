@@ -55,6 +55,27 @@ constexpr TextLiteral CloseSidebarTabToolTip =
     Loc("ToolElements.DockTab.CloseSidebarTabToolTip",
         "Close this tab, removing it from the sidebar and its parent tab well.");
 
+// 닫기 묶음이다(UE SDockingTabStack
+// CloseTab·CloseTabsToTheLeft·CloseTabsToTheRight·CloseOtherTabs).
+constexpr TextLiteral CloseThisTabText =
+    Loc("ToolElements.DockTab.CloseThis", "Close", {.note = "Tab context menu entry."});
+constexpr TextLiteral CloseThisTabToolTip =
+    Loc("ToolElements.DockTab.CloseThisToolTip", "Close this tab.");
+constexpr TextLiteral CloseLeftTabsText =
+    Loc("ToolElements.DockTab.CloseLeft", "Close Tabs to the Left",
+        {.note = "Tab context menu entry."});
+constexpr TextLiteral CloseLeftTabsToolTip =
+    Loc("ToolElements.DockTab.CloseLeftToolTip", "Closes all tabs to the left of the active tab.");
+constexpr TextLiteral CloseRightTabsText =
+    Loc("ToolElements.DockTab.CloseRight", "Close Tabs to the Right",
+        {.note = "Tab context menu entry."});
+constexpr TextLiteral CloseRightTabsToolTip = Loc(
+    "ToolElements.DockTab.CloseRightToolTip", "Closes all tabs to the right of the active tab.");
+constexpr TextLiteral CloseOtherTabsText = Loc(
+    "ToolElements.DockTab.CloseOthers", "Close Other Tabs", {.note = "Tab context menu entry."});
+constexpr TextLiteral CloseOtherTabsToolTip =
+    Loc("ToolElements.DockTab.CloseOthersToolTip", "Closes all tabs except for the active tab.");
+
 // 바탕 없이 아이콘만 Primary 계열 색으로 그리는 단추다(UE Docking.UnhideTabwellButton — 보통
 // Primary, 올림 PrimaryHover, 눌림 PrimaryPress, 여백 0).
 ButtonStyle MakeUnhideTabWellButtonStyle() noexcept {
@@ -384,7 +405,8 @@ Result<SharedPtr<Element>> DockManager::MakeTabContextMenu() noexcept {
 
     // 숨길 수 있는지는 열 때 정한다(메뉴가 열린 동안 배치는 바뀌지 않는다). Fixed 영역도 숨길 수
     // 있다 — 숨김은 배치 변경이 아니다.
-    const bool canHide = CanHideTabWell(contextTab_.View());
+    // 메이저 탭 줄은 숨기지 않는다(UE CanSetAsActiveTab).
+    const bool canHide = look_ != DockTabLook::Major && CanHideTabWell(contextTab_.View());
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     menu.BeginSection(TabOptionsHeading);
     menu.AddEntry(
@@ -399,12 +421,75 @@ Result<SharedPtr<Element>> DockManager::MakeTabContextMenu() noexcept {
          .canExecute = Delegate<bool()>::CreateLambda([canHide]() noexcept { return canHide; }),
          .toolTip = HideTabsToolTip});
     AddDockToSidebarEntry(menu);
+    if (const usize index = FindTab(contextTab_.View()); index != MaxSize) {
+        AddCloseEntries(menu, index);
+    }
+
     auto panel = menu.MakePanel();
     if (!panel) {
         return Result<SharedPtr<Element>>::Failure(panel.Error());
     }
 
     return Result<SharedPtr<Element>>::Success(panel.Value());
+}
+
+void DockManager::AddCloseEntries(MenuBuilder& menu, usize index) noexcept {
+    menu.BeginSection();
+    const bool closable = tabs_[index].closable;
+    menu.AddEntry(CloseThisTabText, {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                                         RequestCloseTab(contextTab_.View());
+                                     }),
+                                     .canExecute = Delegate<bool()>::CreateLambda(
+                                         [closable]() noexcept { return closable; }),
+                                     .toolTip = CloseThisTabToolTip});
+    const auto neighbors = [this, &menu, index](const TextLiteral& label, const TextLiteral& tip,
+                                                bool before, bool after) noexcept {
+        const bool any = CloseNeighbors(index, before, after, false);
+        menu.AddEntry(
+            label, {.execute = Delegate<void()>::CreateLambda([this, before, after]() noexcept {
+                        if (const usize tab = FindTab(contextTab_.View()); tab != MaxSize) {
+                            (void)CloseNeighbors(tab, before, after, true);
+                        }
+                    }),
+                    .canExecute = Delegate<bool()>::CreateLambda([any]() noexcept { return any; }),
+                    .toolTip = tip});
+    };
+    neighbors(CloseLeftTabsText, CloseLeftTabsToolTip, true, false);
+    neighbors(CloseRightTabsText, CloseRightTabsToolTip, false, true);
+    neighbors(CloseOtherTabsText, CloseOtherTabsToolTip, true, true);
+}
+
+bool DockManager::CloseNeighbors(usize index, bool before, bool after, bool request) noexcept {
+    // 문서 탭과 메이저 탭끼리만 함께 닫는다(UE
+    // CanCloseTabsInDirectionOfTab·CloseDocumentAndMajorTabs).
+    const auto closesTogether = [this](usize tab) noexcept {
+        return look_ == DockTabLook::Major || tabs_[tab].role == DockRole::Document;
+    };
+    const Node* node = nodes_.Find(tabs_[index].stack);
+    if (node == nullptr || !closesTogether(index)) {
+        return false;
+    }
+
+    bool found = false;
+    bool passed = false;
+    for (usize tab : node->tabs) {
+        if (tab == index) {
+            passed = true;
+            continue;
+        }
+
+        if (!(passed ? after : before) || !tabs_[tab].closable || !closesTogether(tab)) {
+            continue;
+        }
+
+        found = true;
+        if (request) {
+            // 다음 프레임에 닫으므로 도는 동안 목록이 바뀌지 않는다.
+            RequestCloseTab(tabs_[tab].id.View());
+        }
+    }
+
+    return found;
 }
 
 void DockManager::AddDockToSidebarEntry(MenuBuilder& menu) noexcept {
@@ -444,6 +529,7 @@ DockManager::MakeSidebarContextMenu(const SharedPtr<MenuContext>& context) noexc
                    }),
                    .toolTip = UndockFromSidebarToolTip});
     if (index != MaxSize && tabs_[index].closable) {
+        menu.BeginSection();
         menu.AddEntry(CloseSidebarTabText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [this]() noexcept { RequestCloseTab(contextTab_.View()); }),

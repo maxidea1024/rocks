@@ -6,6 +6,7 @@
 #include "../Private/Composition/AnimationCompositionWindow.h"
 #include "../Private/Composition/Preview/AnimationCompositionPreview.h"
 #include "../Private/Preview/AnimationPreviewCommands.h"
+#include "AnimationCompositionChildTestBench.h"
 #include "AnimationCompositionEditorTestBench.h"
 
 #include <EditorAnimation/AnimationCompositionEditorIds.h>
@@ -33,6 +34,7 @@ using namespace rocks::editor::animation_composition_editor_test_support;
 namespace {
 
 constexpr StringView ClipMenu = "AssetBrowser.AssetContextMenu.AnimationClip";
+constexpr StringView CompositionMenu = "AssetBrowser.AssetContextMenu.AnimationComposition";
 
 AnimationCompositionRegistration::Shell ShellOf(CompositionEditorBench& bench) noexcept {
     return {.extensions = bench.extensions,
@@ -206,6 +208,54 @@ TEST(EditorAnimation_CompositionRegistrationAddsTheClipMenu) {
     const auto late = bench.browser.create.Execute({.path = "/Game/Late"});
     CHECK(late.Error() == ErrorCode::Cancelled);
     CHECK(bench.assets.assets.Entry("/Game/Late") == nullptr);
+}
+
+// 컴포지션의 문맥 메뉴에서 자식을 만든다. 고른 것에 자식이 있으면 항목이 없다.
+TEST(EditorAnimation_CompositionRegistrationAddsTheChildMenu) {
+    CompositionEditorBench bench;
+    REQUIRE(bench.ready && MakeChild(bench.assets));
+    AnimationCompositionRegistration registration(bench.screen.allocator);
+    REQUIRE(registration.Register(ShellOf(bench), {}));
+    auto host = bench.menus.CreateOwner("Test.Host", {});
+    REQUIRE(host && bench.menus.RegisterMenu(host.Value(), CompositionMenu, {}));
+    auto anchor = ui::MenuAnchor::MakeContextAnchor(bench.screen.allocator);
+    REQUIRE(anchor && bench.root->TryAddChild(anchor.Value()) && bench.screen.Paint());
+    const AssetId assets[] = {FixedId(BaseId), FixedId(CompositionId)};
+    usize count = 1;
+    anchor.Value()->SetMenuFactory(ui::MenuAnchor::MenuFactory::CreateLambda([&]() noexcept {
+        using Made = Result<SharedPtr<ui::Element>>;
+        AssetContextMenuContext selected{.assets = Span<const AssetId>(assets, count),
+                                         .browsing = &bench.browsing};
+        MenuFillContext context;
+        auto menuContext = ui::MenuContext::ForElement(bench.screen.allocator, *anchor.Value(),
+                                                       bench.screen.MakeShaper(), *anchor.Value());
+        if (!menuContext || !context.Add(selected)) {
+            return Made::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ui::MenuBuilder menu(menuContext.Value(), anchor.Value().Get());
+        if (auto filled = bench.menus.Fill(CompositionMenu, menu, context); !filled) {
+            return Made::Failure(filled.Error());
+        }
+
+        auto panel = menu.MakePanel();
+        return panel ? Made::Success(SharedPtr<ui::Element>(panel.Value()))
+                     : Made::Failure(panel.Error());
+    }));
+    REQUIRE(anchor.Value()->OpenAt({}, 0, ui::FocusCause::Pointer) && bench.screen.Paint());
+    ui::MenuRow* const row =
+        BlendWindowBench::FindRow(anchor.Value()->MenuContent(), "Create Child Composition");
+    REQUIRE(row != nullptr);
+    row->Invoke();
+    CHECK(bench.browser.begun == 1 && bench.browser.name.View() == "Base_Child");
+
+    anchor.Value()->Close();
+    count = 2;
+    REQUIRE(bench.screen.Paint() && anchor.Value()->OpenAt({}, 0, ui::FocusCause::Pointer) &&
+            bench.screen.Paint());
+    CHECK(BlendWindowBench::FindRow(anchor.Value()->MenuContent(), "Create Child Composition") ==
+          nullptr);
+    anchor.Value()->DisconnectMenu();
 }
 
 } // namespace animation_composition_registration_tests_file

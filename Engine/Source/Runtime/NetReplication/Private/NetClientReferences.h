@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NetPartialReferences.h"
+#include <NetReplication/NetPartialReferences.h>
 #include "NetPlacedNames.h"
 #include "NetReferenceChecks.h"
 #include "NetTokenTable.h"
@@ -63,6 +63,10 @@ public:
         indexBits_ = indexBits;
     }
 
+    // 서버가 이 객체를 가리킬 때 쓸 값이다. 이쪽에만 있는 객체는 null이다. 예측한 값을 받은 값과
+    // 견주려고 담을 때 쓴다. 오류: OutOfMemory.
+    Result<NetObjectReference> FindObject(ObjectHandle object, bool allowPlaced) noexcept override;
+    Result<void> CheckName(Name name) noexcept override;
     Result<ObjectHandle> ObjectOf(const NetObjectReference& reference,
                                   TypeId expected) noexcept override;
     Result<NetObjectReference> ReadObject(NetBitReader& reader) noexcept override;

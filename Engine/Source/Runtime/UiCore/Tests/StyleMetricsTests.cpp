@@ -234,14 +234,13 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultMenuStyle().keybindingPadding == MenuKeybindingPadding);
     CHECK(DefaultMenuStyle().panelPadding == MenuPanelPadding);
     CHECK(DefaultMenuBarStyle().button.normalPadding == MenuBarButtonPadding);
-    CHECK(DefaultWindowStyle().contentPadding == WindowContentPadding);
     CHECK(DefaultWindowStyle().borderPadding == WindowBorderPadding);
     CHECK(DefaultWindowStyle().appIconPadding == WindowAppIconPadding);
     CHECK(DefaultWindowStyle().titlePadding == WindowTitlePadding);
     CHECK(DefaultEditableTextBoxStyle().padding == EditableTextBoxPadding);
     CHECK(DefaultToolTipStyle().shortcutPadding == ToolTipShortcutPadding);
     CHECK(DefaultDockTabStyle().tabPadding == Vec4(4, 3, 10, 4));
-    CHECK(DefaultDockTabStyle().topGap == 2.0f);
+    CHECK(DefaultDockTabStyle().iconBorderPadding == 1.0f);
     CHECK(DefaultMajorDockTabStyle().tabPadding == Vec4(4, 4, 10, 4));
     CHECK(DefaultMajorDockTabStyle().maxTabSize == MajorTabMaxSize);
     CHECK(DefaultMajorDockTabStyle().foregroundForeground == ColorRef::FromTheme(ThemeSlot::White));
@@ -296,7 +295,7 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     const DockTabStyle* tab = core.Find<DockTabStyle>("Docking.Tab");
     REQUIRE(tab);
     CHECK(tab->tabPadding == Vec4(5, 4.5f, 10, 5));
-    CHECK(tab->tabGap == 3.0f && tab->topGap == 3.0f);
+    CHECK(tab->tabGap == 3.0f);
     CHECK(tab->foreground.cornerRadii == Vec4(6, 6, 0, 0));
 
     const ComboBoxStyle* combo = core.Find<ComboBoxStyle>("ComboBox");
@@ -377,7 +376,6 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
 
     const WindowStyle* window = core.Find<WindowStyle>("Window");
     REQUIRE(window);
-    CHECK(window->contentPadding == Vec4(5, 3, 5, 5));
     CHECK(window->appIconPadding == Vec4(10, 5, 10, 5));
     CHECK(window->borderPadding == Radii(4.5f));
     CHECK(window->border.cornerRadii == Radii(2.5f));

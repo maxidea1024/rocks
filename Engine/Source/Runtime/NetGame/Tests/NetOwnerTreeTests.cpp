@@ -211,6 +211,32 @@ TEST(NetOwnerTree_ConnectionNumbersAreNotInherited) {
     CHECK(server.Connection(pawn) == 0);
 }
 
+// 함께 예측하는 Actor도 그 연결이 조종한다. 묶음을 떠나면 놓고, 남은 것은 건드리지 않는다.
+TEST(NetOwnerTree_ThePredictedActorsAreControlledToo) {
+    ServerWorld server;
+    const uint32 one = server.Connect();
+    const uint32 two = server.Connect();
+    const ObjectHandle controller = server.Spawn(PlainType(), false);
+    const ObjectHandle pawn = server.Spawn(PlainType(), true, controller);
+    const ObjectHandle weapon = server.Spawn(PlainType(), true, controller);
+    server.Frame();
+    NetWorldReplication& replication = *server.replication;
+    const auto controls = [&](uint32 forPawn, uint32 forWeapon) noexcept {
+        return server.Server().ControllerOf(server.Find(pawn)) == forPawn &&
+               server.Server().ControllerOf(server.Find(weapon)) == forWeapon;
+    };
+    const ObjectHandle both[] = {pawn, weapon};
+    replication.SyncPlayer(one, controller, pawn, Span<const ObjectHandle>(both));
+    CHECK(controls(one, one));
+    replication.SyncPlayer(one, controller, {}, Span<const ObjectHandle>(&weapon, 1));
+    CHECK(controls(0, one));
+    // 그사이 다른 연결이 가져간 것은 놓지 않는다.
+    replication.SyncPlayer(two, {}, {}, Span<const ObjectHandle>(&weapon, 1));
+    CHECK(controls(0, two));
+    replication.SyncPlayer(one, controller, pawn);
+    CHECK(controls(one, two));
+}
+
 TEST(NetOwnerTree_PawnsPassBetweenPlayers) {
     ServerWorld server;
     const uint32 one = server.Connect();

@@ -127,6 +127,10 @@ inline constexpr uint32 ComponentControlRigAssetSlot = ComponentPoseRetargetAsse
 // 월드 글자의 글꼴 slot이다(TextRenderComponent — Font 18.6절).
 inline constexpr uint32 ComponentTextFontAssetSlot = ComponentControlRigAssetSlot + 1;
 
+// 월드의 진동의 효과와 감쇠 에셋 slot이다(HapticComponent — InputActions 10.3절).
+inline constexpr uint32 ComponentHapticEffectAssetSlot = ComponentTextFontAssetSlot + 1;
+inline constexpr uint32 ComponentHapticAttenuationAssetSlot = ComponentHapticEffectAssetSlot + 1;
+
 static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
