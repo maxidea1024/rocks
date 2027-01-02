@@ -91,6 +91,8 @@ public:
         Delegate<void(StringView)> onCommand{};
         SuggestionTextBox::SuggestionFactory onSuggestions{};
         SuggestionTextBox::HistoryFactory onHistory{};
+        // 입력 상자 앞에 둘 요소다(에디터의 실행기 콤보 "Cmd"). onCommand가 있을 때만 쓴다.
+        SharedPtr<Element> commandStart{};
         // 입력 줄 힌트다(빈 Text면 힌트 없음).
         Text commandHint = OutputLogCommandHint;
         // 입력 줄의 제안 목록을 둘 자리다. 입력 줄이 화면 아래 끝에 있지 않아도 로그 위로 열려면
@@ -149,6 +151,13 @@ public:
     OutputLogTimestamps Timestamps() const noexcept;
     // 검색 글자다(ASCII 대소문자 무시 부분 문자열 — 검색 상자와 같다).
     Result<void> SetSearchText(StringView text) noexcept;
+    // category의 첫 줄 바탕을 옅게 칠한다(행 메뉴 "Highlight category" — UE
+    // SetCategoryToHighlight). 한 번에 분류 하나이고, 빈 글이면 지운다. 오류: 할당 실패.
+    //
+    // 사용 예:
+    //   (void)log->HighlightCategory("Renderer");
+    Result<void> HighlightCategory(StringView category) noexcept;
+    StringView HighlightedCategory() const noexcept;
     // source의 거르기(수준·분류·검색 글자 — 검색 상자 글자도)를 그대로 옮긴다(UE
     // FOutputLogFilter::ExportSettings → ApplySettings — 서랍의 로그를 독 탭으로 옮길 때). source만
     // 본 분류도 더한다. 오류: 할당·셰이핑 오류(일부만 옮겨졌을 수 있다).
@@ -233,6 +242,14 @@ private:
     Result<SharedPtr<Element>> MakeFiltersMenu() noexcept;
     Result<SharedPtr<Element>> MakeSettingsMenu() noexcept;
     Result<SharedPtr<Element>> MakeRowMenu() noexcept;
+    // 행 메뉴 끝에 menuCategory_의 강조를 켜고 끄는 묶음을 더한다(분류가 없으면 아무것도 하지
+    // 않는다).
+    void AddCategoryEntries(MenuBuilder& menu) noexcept;
+    // 화면 자리 position에 있는 행의 분류를 menuCategory_에 둔다(행이 없거나 이어지는 줄이면 빈
+    // 글).
+    Result<void> PickMenuCategory(Vec2 position) noexcept;
+    // 보이는 줄 index의 분류다(이어지는 줄은 분류 글자가 없어 빈 글이다).
+    StringView VisibleLineCategory(usize index) const noexcept;
     // 지금 스타일 글꼴로 행 높이를 재고 목록에 준다.
     Result<void> UpdateRowHeight() noexcept;
     // 스타일을 바꾸고(글꼴이 바뀌면 행 높이를 다시 잰다) 행을 다시 셰이핑한다.
@@ -301,6 +318,8 @@ private:
     SharedPtr<Element> barEnd_;
     SharedPtr<Element> filterLabel_;
     SharedPtr<Element> settingsLabel_;
+    // commandStart가 있을 때 그것과 입력 상자를 담은 줄이다(간격을 다시 넣는다).
+    SharedPtr<Element> inputRow_;
     SharedPtr<ListView> list_;
     SharedPtr<Frame> body_;
     SharedPtr<SuggestionTextBox> input_;
@@ -323,6 +342,9 @@ private:
     Array<String> hiddenNames_;
     OutputLogTimestamps timestamps_ = OutputLogTimestamps::None;
     String searchText_;
+    // 바탕을 칠할 분류와 행 메뉴를 연 줄의 분류다.
+    String highlighted_;
+    String menuCategory_;
     OutputLogLevelFilter levelFilters_[OutputLogVerbosityCount] = {OutputLogLevelFilter::Filtered,
                                                                    OutputLogLevelFilter::Filtered,
                                                                    OutputLogLevelFilter::Filtered};

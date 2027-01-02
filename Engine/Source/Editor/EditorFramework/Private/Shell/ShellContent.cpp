@@ -4,6 +4,7 @@
 #include "ShellOutputLogPreferences.h"
 #include "ShellStatusBar.h"
 #include "ToolPartsGallery.h"
+#include "../Console/ConsoleExecutorCombo.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
@@ -21,6 +22,11 @@
 #include <UiCore/Brush.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/OutputLogStyle.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/ComboButton.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -97,6 +103,23 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, TextLiteral hi
         });
 }
 
+// 콘솔 입력은 첫 사용자의 초점만 옮긴다.
+constexpr uint32 ConsoleUser = 0;
+
+// Cmd를 고르면 그 탭의 입력 상자로 간다.
+void FocusLogInput(const ui::OutputLog& log) noexcept {
+    ui::Application* app = ui::Application::Find(log);
+    if (app == nullptr || log.Input() == nullptr) {
+        return;
+    }
+
+    if (auto focused = app->SetFocus(ConsoleUser, log.Input()->Box()->Editor()); !focused) {
+        Log::Warning(LogEditorFramework,
+                     "The console input could not take keyboard focus ({Error})",
+                     ErrorCodeName(focused.Error()));
+    }
+}
+
 // Output Log 패널 내용을 만드는 함수다(21.3절 3): 고리를 읽는 OutputLog다. 콘솔 입력 줄은 독 탭에만
 // 있다(서랍은 바로 아래 상태 표시줄에 입력이 있다 — 44.4.3 2, UE MakeOutputLogDrawerWidget). 만든
 // 부품은 log.view가 약하게 기억한다.
@@ -123,6 +146,15 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
                     console, &ui::ConsoleSession::Suggest);
                 args.onHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
                     console, &ui::ConsoleSession::ListHistory);
+                ui::OutputLog* const shown = view.Value().Get();
+                auto executor = MakeConsoleExecutorCombo(
+                    allocator, source->shaper, ui::OutputLogStyle{}.barGap,
+                    Delegate<void()>::CreateLambda([shown]() noexcept { FocusLogInput(*shown); }));
+                if (!executor) {
+                    return Result<SharedPtr<ui::Element>>::Failure(executor.Error());
+                }
+
+                args.commandStart = executor.Value();
             }
 
             if (source->menus != nullptr) {

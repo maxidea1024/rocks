@@ -1,10 +1,46 @@
 #include "OutputLogRowSource.h"
+#include "OutputLogFold.h"
 
 #include <ConsoleUi/OutputLog.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
+
+namespace {
+
+// 강조한 분류의 바탕이다(UE FCategoryLineHighlighter — 선택 색의 알파에 0.2를 곱한다).
+constexpr float LineHighlightOpacity = 0.2f;
+
+} // namespace
+
+void OutputLogRow::SetLineHighlighted(bool highlighted) noexcept {
+    if (highlighted_ != highlighted) {
+        highlighted_ = highlighted;
+        InvalidatePaint();
+    }
+}
+
+Result<void> OutputLogRow::OnPaint(PaintList& list, int32 layer) const noexcept {
+    // 줄 전체가 아니라 글자가 있는 폭만 칠한다(UE와 같다).
+    const Geometry& area = GetGeometry();
+    const Vec2 size{math::Min(GetDesiredSize().x, area.size.x), area.size.y};
+    if (highlighted_ && size.x > 0) {
+        const StyleBrush brush = StyleBrush::Color(ThemeSlot::Highlight);
+        if (auto painted = list.TryAddBrush(area.MakeChild(size, {}, {}, {}),
+                                            brush.Resolve(list.Theme(), list.ColorContext()),
+                                            LinearColor{1, 1, 1, LineHighlightOpacity}, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    return TextLabel::OnPaint(list, layer);
+}
 
 OutputLogRowSource::OutputLogRowSource(OutputLog& owner) noexcept : owner_(owner) {
 }
@@ -53,7 +89,7 @@ Result<void> OutputLogRowSource::BindRow(Element& row, TableItem item) noexcept 
     }
 
     // 행은 CreateRow가 만든 OutputLogRow다.
-    TextLabel& label = StaticElementCast<OutputLogRow>(row);
+    OutputLogRow& label = StaticElementCast<OutputLogRow>(row);
     const StringView text = owner_.VisibleLineText(item.listIndex);
     const OutputLogStyle& style = owner_.style_;
     const TextShapeRun runs[] = {{.byteEnd = text.ByteCount(), .font = style.text.font}};
@@ -73,7 +109,29 @@ Result<void> OutputLogRowSource::BindRow(Element& row, TableItem item) noexcept 
         label.SetColor(style.text.color);
     }
 
-    return Result<void>::Success();
+    const StringView category = owner_.VisibleLineCategory(item.listIndex);
+    label.SetLineHighlighted(!category.IsEmpty() && category == owner_.HighlightedCategory());
+    return MarkSearch(label, text);
+}
+
+Result<void> OutputLogRowSource::MarkSearch(TextLabel& label, StringView text) const noexcept {
+    const StringView word = owner_.searchText_.View();
+    Array<TextByteRange> found(owner_.allocator_);
+    for (usize at = 0; !word.IsEmpty() && at < text.ByteCount();) {
+        const usize next = FindFolded(text.SliceBytes(at, text.ByteCount() - at), word);
+        if (next == StringView::NotFound) {
+            break;
+        }
+
+        const usize begin = at + next;
+        at = begin + word.ByteCount();
+        if (auto added = found.TryPushBack({begin, at}); !added) {
+            return added;
+        }
+    }
+
+    return label.SetHighlightRanges(static_cast<const Array<TextByteRange>&>(found).View(),
+                                    ColorRef::FromTheme(ThemeSlot::Highlight));
 }
 
 Result<void> OutputLogRowSource::UpdateRow(Element& row, TableItem previous,
