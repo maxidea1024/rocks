@@ -156,6 +156,8 @@ TEST(LevelPropertyBagLoad_OpensUnseenLayouts) {
             CellSceneOptions options;
             options.workerValidation = worker;
             options.decorate = &AddBags;
+            // 셀이 있는 주 레벨은 스트리밍이 있는 World에서만 열린다.
+            options.streaming = !cell;
             CellLoadScene scene("level-bag-load", options);
             REQUIRE(scene.ready);
             REQUIRE(ForgetLayouts(scene));
@@ -185,6 +187,8 @@ TEST(LevelPropertyBagLoad_ReleasesLayoutsWhenStopped) {
             CellSceneOptions options;
             options.workerValidation = true;
             options.decorate = &AddBags;
+            // 셀이 있는 주 레벨은 스트리밍이 있는 World에서만 열린다.
+            options.streaming = !cell;
             // scene이 worker를 멈춘 뒤에 사라진다.
             WorkerGate gate;
             CellLoadScene scene("level-bag-stop", options);
