@@ -62,6 +62,29 @@ public sealed class SourceTreeSnapshot
         directories.GetOrAdd(directory, static path => new(() => List(path))).Value;
 
     /// <summary>
+    /// starts(절대 경로)와 그 아래 폴더의 목록을 나란히 읽어 둔다. 폴더를 차례로 묻는 계산 앞에 부르면 폴더마다의 기다림이 쌓이지 않는다
+    /// (<see cref="ParallelReads"/>). 답은 바뀌지 않는다: 읽어 두지 않은 폴더는 물을 때 읽고, 읽지 못한 폴더는 물을 때 같은 오류를 낸다.
+    /// 디렉터리 링크에는 들어가지 않는다.
+    /// </summary>
+    /// <param name="starts">시작할 폴더. 없는 폴더는 넘어간다.</param>
+    /// <param name="enter">폴더의 경로와 목록, 하위 폴더 이름을 받아 그 하위 폴더에 들어갈지 정한다. 여러 스레드에서 불린다.</param>
+    public void ReadAhead(IEnumerable<string> starts, Func<string, SourceDirectory, string, bool> enter) => ParallelReads.Walk(starts, directory =>
+    {
+        SourceDirectory? listing;
+        try
+        {
+            listing = Directory(directory);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+
+        return listing is null ? [] : [.. listing.Directories.Where(child => !child.Link && enter(directory, listing, child.Name))
+            .Select(child => Path.Join(directory, child.Name))];
+    });
+
+    /// <summary>
     /// 링크를 푼 경로의 기억이다(<c>MetadataLayout.Canonical</c>이 읽고 쓴다): 풀린 디렉터리와 구성 요소 철자를 이은 경로 → 푼 경로. 값은
     /// 키만으로 정해지므로 여러 스레드가 같은 키를 함께 풀어도 결과가 같다.
     /// </summary>
