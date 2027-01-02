@@ -405,13 +405,12 @@ internal static class BuildInfoGenerator
         var digests = new FileDigests();
         RememberPlanInputs(request, digests);
         phase?.Invoke("build-info.inputs");
-        NativePlan plan = ActionGraph.Create(request);
+        // 계획은 소스를 하나씩 묻는다. 물을 것을 나란히 읽어 둔다(Docs/Design/BuildReuse 9.15절). 이 기억은 여기서 세우는 두 계획만 쓴다.
+        NativeBuildRequest planning = request with { Snapshot = ReadPlannedSources(request) };
+        NativePlan plan = ActionGraph.Create(planning);
         phase?.Invoke("build-info.graph");
         // 정의 헤더는 manifest의 입력(내용 해시)이다. 읽기 전에 쓴다 — 엔진도 최종 계획의 생성 파일을 다시 쓰고, 같으면 건드리지 않는다.
-        foreach (PlannedFile file in plan.GeneratedFiles)
-        {
-            AtomicFile.WriteIfChanged(file.Path, new UTF8Encoding(false).GetBytes(file.Content));
-        }
+        PlannedFile.Write(plan.GeneratedFiles);
 
         var modules = request.Modules.ToDictionary(module => module.Name, StringComparer.OrdinalIgnoreCase);
         // 소스가 없는 실행 파일은 대상이 아니다(생성 TU만으로 main 없는 link를 시도하지 않는다 — 지금은 ActionGraph가 먼저 거부한다).
@@ -485,14 +484,12 @@ internal static class BuildInfoGenerator
 
         phase?.Invoke("build-info.write");
         // 정의 TU를 더한 모듈만 다시 계획한다(Docs/Design/BuildReuse 9.8절).
-        (NativeBuildRequest injected, NativePlan extended) = ActionGraph.AddSources(request, plan, sources);
-        return new(injected, extended, digests, fingerprintHex, ids);
+        (NativeBuildRequest injected, NativePlan extended) = ActionGraph.AddSources(planning, plan, sources);
+        return new(injected with { Snapshot = request.Snapshot }, extended, digests, fingerprintHex, ids);
     }
 
-    // 계획이 읽는 소스의 해시와 include 디렉터리의 헤더 목록을 계획보다 먼저 읽어 둔다. 계획은 소스의 첫 #include 앞, 소스 크기, 헤더의 존재로 묶음과
-    // PCH를 정하고, 뒤에서 그 계획을 다시 쓴다(ActionGraph.AddSources). 계획이 읽은 뒤에 바뀐 파일은 빌드 끝의 값이 여기서 읽은 값과 달라
-    // "빌드 중 입력이 바뀌었다"로 실패한다. 읽지 못하는 파일은 두고, 계획이나 매니페스트가 까닭을 알린다.
-    private static void RememberPlanInputs(NativeBuildRequest request, FileDigests digests)
+    // 이 요청이 계획하는 모듈이다.
+    private static IEnumerable<NativeModuleInput> PlannedModules(NativeBuildRequest request)
     {
         var modules = new Dictionary<string, NativeModuleInput>(StringComparer.OrdinalIgnoreCase);
         foreach (NativeModuleInput module in request.Modules)
@@ -500,7 +497,35 @@ internal static class BuildInfoGenerator
             modules.TryAdd(module.Name, module);
         }
 
-        string[] paths = [.. LinkClosure.Reachable(request.Targets.Count == 0 ? modules.Keys : request.Targets, modules).Select(name => modules[name])
+        return LinkClosure.Reachable(request.Targets.Count == 0 ? modules.Keys : request.Targets, modules).Select(name => modules[name]);
+    }
+
+    private static SourceTreeSnapshot ReadPlannedSources(NativeBuildRequest request)
+    {
+        SourceTreeSnapshot snapshot = request.Snapshot ?? new();
+        var sources = new List<string>();
+        var scanned = new List<string>();
+        foreach (NativeModuleInput module in PlannedModules(request))
+        {
+            string[] written = [.. module.Sources.Select(source => DirectoryPath.Full(source, request.RootDirectory))];
+            sources.AddRange(written);
+            sources.AddRange(module.ReflectionSources.Select(source => DirectoryPath.Full(source, request.RootDirectory)));
+            if (ActionGraph.ScansSources(request, module))
+            {
+                scanned.AddRange(written.Where(source => ActionGraph.LanguageOf(source) == NativeLanguage.Cpp));
+            }
+        }
+
+        snapshot.ReadSources(sources, scanned);
+        return snapshot;
+    }
+
+    // 계획이 읽는 소스의 해시와 include 디렉터리의 헤더 목록을 계획보다 먼저 읽어 둔다. 계획은 소스의 첫 #include 앞, 소스 크기, 헤더의 존재로 묶음과
+    // PCH를 정하고, 뒤에서 그 계획을 다시 쓴다(ActionGraph.AddSources). 계획이 읽은 뒤에 바뀐 파일은 빌드 끝의 값이 여기서 읽은 값과 달라
+    // "빌드 중 입력이 바뀌었다"로 실패한다. 읽지 못하는 파일은 두고, 계획이나 매니페스트가 까닭을 알린다.
+    private static void RememberPlanInputs(NativeBuildRequest request, FileDigests digests)
+    {
+        string[] paths = [.. PlannedModules(request)
             .SelectMany(module => module.PublicIncludeDirectories.Concat(module.PrivateIncludeDirectories).Concat(module.Sources).Concat(module.ReflectionSources))
             .Select(path => DirectoryPath.Full(path, request.RootDirectory)).Distinct(NativeToolchains.PathComparer)];
         digests.Load(paths.Where(PathProbe.IsFile));
