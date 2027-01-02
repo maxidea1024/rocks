@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/TypeKey.h>
 #include <EnginePlume/PlumeCollectionValues.h>
 #include <Object/AssetId.h>
@@ -15,10 +16,14 @@
 #include <Plume/PlumeCollectionLayout.h>
 #include <Plume/PlumeCollectionStore.h>
 #include <World/World.h>
+#include <WorldIntegration/Materials/ParameterCollectionChange.h>
 
 namespace rocks {
 
 class NamePool;
+class ObjectRegistry;
+class ParameterCollectionSubsystem;
+struct ObjectAccessContext;
 class PlumeParameterCollection;
 struct PlumeSystemRuntimeData;
 
@@ -77,6 +82,12 @@ public:
     Result<RootRef<PlumeCollectionValues>> CreateValues(AssetId collection,
                                                         AssetId seed = AssetId{}) noexcept;
 
+    // 머티리얼 파라미터 컬렉션 연결(sourceMaterialCollection — Docs/Design/Plume/
+    // 12-GameplayIntegration/12.13-Pu11a3MaterialCollectionLink.ko.md): World 값은 그 World의
+    // 머티리얼 컬렉션 값(ParameterCollectionSubsystem)을 따라간다. 머티리얼 Set·ResetValues 알림이
+    // 이어진 항목의 written에 바로 쓰고, 효과는 다음 반영부터 본다. 만든 값은 만들 때 한 번 받고,
+    // 사본(시스템 override)은 자산 값 그대로다(PUD561). 이어진 이름의 Plume Set은 Unsupported다.
+    //
     // 살아 있는 모든 값의 저장소를 반영한다(PUD536 — PlumeWorldSubsystem이 프레임 처음에 부른다).
     // 먼저 자산 새 판을 본다(12.12.8절 — PUD546): 쥔 컬렉션·인스턴스 자산이 지난 판이 되면 새 판을
     // 요청하고, 받은 다음 프레임에 그 자산에서 만든 값을 새 기본값으로 다시 채운다(게임이 Set한
@@ -97,9 +108,24 @@ public:
                                Array<SharedPtr<PlumeCollectionStore>>& out) noexcept;
 
 private:
+    // 머티리얼 컬렉션 하나를 따라가는 상태다(12.13.6절 — 관찰자는 컬렉션마다 하나).
+    struct MaterialFollow {
+        AssetId material{};
+        ParameterCollectionObserverHandle observer;
+        bool observed = false;
+        // Reloaded 뒤 다음 반영에서 연결 표를 다시 만든다.
+        bool relink = false;
+        // 머티리얼 월드 값 없음·Use 오류·Failed를 한 번씩만 알린다.
+        bool warnedMissing = false;
+        bool warnedUse = false;
+        bool warnedFailed = false;
+    };
+
     // 값 하나를 만든다(collection 자산의 레이아웃, seed 인스턴스 자산 또는 — seed가 비면 — 기본
     // 인스턴스 입힘, 포트 실행 객체).
-    Result<RootRef<PlumeCollectionValues>> MakeValues(AssetId collection, AssetId seed) noexcept;
+    // material: 0 받지 않음(사본), 1 만들 때 한 번(만든 값), 2 따라감(World 값 — PUD561).
+    Result<RootRef<PlumeCollectionValues>> MakeValues(AssetId collection, AssetId seed,
+                                                      uint8 material) noexcept;
     // 값 하나의 저장소를 만든다(MakeValues의 본문). reuse가 있고 새 레이아웃과 모양·객체가 같으면
     // reuse를 새 기본값으로 되돌려 그것을 준다(자산 새 판의 제자리 갱신).
     Result<SharedPtr<PlumeCollectionStore>>
@@ -123,9 +149,32 @@ private:
     // InvalidArgument(Error).
     Result<AssetId> InstanceCollection(AssetId instance) noexcept;
     // collection 자산의 레이아웃이다(AssetId와 자산 객체마다 하나 — 캐시).
-    Result<SharedPtr<const PlumeCollectionLayout>> LayoutOf(AssetId collection, ObjectHandle object,
-                                                            const PlumeParameterCollection& asset,
-                                                            NamePool& names) noexcept;
+    // sourceMaterialCollection이 있으면 상주한 머티리얼 컬렉션을 펼쳐 연결 표를 얹는다(12.13.4절 —
+    // 펼치기 실패는 Error 로그와 그 오류).
+    Result<SharedPtr<const PlumeCollectionLayout>>
+    LayoutOf(AssetId collection, ObjectHandle object, const PlumeParameterCollection& asset,
+             ObjectRegistry& registry, const ObjectAccessContext& access, NamePool& names) noexcept;
+    // layout에 머티리얼 연결 표를 얹는다(연결이 없으면 그대로).
+    Result<SharedPtr<const PlumeCollectionLayout>>
+    LinkMaterial(SharedPtr<const PlumeCollectionLayout> layout,
+                 const PlumeParameterCollection& asset, ObjectRegistry& registry,
+                 const ObjectAccessContext& access, NamePool& names) noexcept;
+    // 그 World의 머티리얼 컬렉션 값이다(없으면 null).
+    ParameterCollectionSubsystem* Materials() const noexcept;
+    // store의 머티리얼을 쓰기 시작한다. follow면 관찰자를 건다. 머티리얼이 Ready면 이어진 값을 모두
+    // 쓰고 곧바로 반영한다(처음 값 — 나눠 쓰기 전).
+    void StartMaterial(PlumeCollectionStore& store, bool follow) noexcept;
+    MaterialFollow* FindFollow(AssetId material) noexcept;
+    // store의 이어진 항목에 지금 머티리얼 값을 쓴다. change가 있으면 그 이름만이다.
+    void FillFromMaterial(PlumeCollectionStore& store,
+                          const ParameterCollectionChange* change) noexcept;
+    // 머티리얼을 따르는 World 값마다 FillFromMaterial을 부른다.
+    void FillFollowers(AssetId material, const ParameterCollectionChange* change) noexcept;
+    void OnMaterialChanged(const ParameterCollectionChange& change) noexcept;
+    // Reloaded된 머티리얼의 연결 표를 다시 만들어 저장소 레이아웃을 바꾼다(반영 때).
+    void RelinkMaterials() noexcept;
+    // handle이 World 값인가.
+    bool IsWorldValue(ObjectHandle handle) const noexcept;
     AssetManager* Manager() const noexcept;
     // asset의 상주 lease를 쥐고(처음 부를 때 얻는다) 대표 객체 handle을 준다. 오류: 상주하지 않음
     // (AcquireResidentLease — Error 로그), 할당 실패.
@@ -175,6 +224,7 @@ private:
     Array<CachedLayout> layouts_;
     Array<HeldAsset> assets_;
     Array<Retired> retired_;
+    Array<UniquePtr<MaterialFollow>> materials_;
     SharedPtr<Inbox> inbox_;
     uint64 seenRefreshes_ = 0;
     uint64 nextSerial_ = 1;
