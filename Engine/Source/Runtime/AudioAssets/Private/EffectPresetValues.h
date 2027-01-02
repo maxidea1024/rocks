@@ -2,6 +2,7 @@
 
 #include <Audio/AudioEffect.h>
 #include <AudioAssets/BusEffectTypes.h>
+#include <AudioAssets/SoundEffectPreset.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 
@@ -20,5 +21,8 @@ audio::EnvelopePeakMode ToPeakMode(BusDynamicsPeakMode mode) noexcept;
 
 // bands를 EQ 값으로 바꾼다(종류도 정한다). audio::MaxEqBands보다 많으면 InvalidArgument다.
 Result<void> MakeEqParams(const Array<BusEqBand>& bands, audio::AudioEffectParams& out) noexcept;
+
+// 소리 효과 값에 프리셋(owner)의 키를 적고 값 범위를 본다.
+Result<void> FinishSoundEffect(SoundEffectValue& out, const SoundEffectPreset& owner) noexcept;
 
 } // namespace rocks::audio_assets_detail

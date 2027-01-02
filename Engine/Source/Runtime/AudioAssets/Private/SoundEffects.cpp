@@ -21,11 +21,6 @@ namespace {
 
 inline constexpr LogCategory LogSoundEffectAssets{"SoundEffectAssets"};
 
-Result<void> Finish(SoundEffectValue& out, const Object& owner) noexcept {
-    out.presetKey = AudioObjectKey(owner.Handle());
-    return ValidateSoundEffectValue(out);
-}
-
 } // namespace
 
 Result<void> SoundEqPreset::MakeEffectValue(SoundEffectValue& out, ObjectRegistry& registry,
@@ -37,7 +32,7 @@ Result<void> SoundEqPreset::MakeEffectValue(SoundEffectValue& out, ObjectRegistr
         return made;
     }
 
-    return Finish(out, *this);
+    return audio_assets_detail::FinishSoundEffect(out, *this);
 }
 
 Result<void>
@@ -66,7 +61,7 @@ SoundDynamicsPreset::MakeEffectValue(SoundEffectValue& out, ObjectRegistry& regi
     settings.inputGainDb = inputGainDb;
     settings.outputGainDb = outputGainDb;
     settings.analogMode = analogMode;
-    return Finish(out, *this);
+    return audio_assets_detail::FinishSoundEffect(out, *this);
 }
 
 Result<void> ValidateSoundEffectValue(const SoundEffectValue& value) noexcept {

@@ -1,5 +1,7 @@
 #include "EffectPresetValues.h"
 
+#include <AudioAssets/AudioObjectKey.h>
+
 // 효과 프리셋이 함께 쓰는 값 변환이다.
 namespace rocks::audio_assets_detail {
 
@@ -46,6 +48,11 @@ Result<void> MakeEqParams(const Array<BusEqBand>& bands, audio::AudioEffectParam
     }
 
     return Result<void>::Success();
+}
+
+Result<void> FinishSoundEffect(SoundEffectValue& out, const SoundEffectPreset& owner) noexcept {
+    out.presetKey = AudioObjectKey(owner.Handle());
+    return ValidateSoundEffectValue(out);
 }
 
 } // namespace rocks::audio_assets_detail

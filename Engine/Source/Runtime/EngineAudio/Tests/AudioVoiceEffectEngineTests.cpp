@@ -12,6 +12,7 @@
 #include <AudioAssets/SoundEffectPreset.generated.h>
 #include <AudioAssets/SoundEqPreset.generated.h>
 #include <AudioAssets/SoundEqPreset.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Math/MathUtility.h>
