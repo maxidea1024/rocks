@@ -142,6 +142,15 @@ TEST(UnrealExchangePoseRetarget_Converts) {
     CHECK(retarget.SourceRig() == SourceRigId && retarget.TargetRig() == TargetRigId);
     CHECK(retarget.SourcePreviewMesh() == SourceMeshId &&
           retarget.TargetPreviewMesh() == TargetMeshId);
+    const PoseRetargetPreview& preview = retarget.Preview();
+    CHECK(preview.sourceOffset == Vec3(0.0f, -50.0f, 0.0f) &&
+          preview.targetOffset == Vec3(100.0f, 0.0f, 0.0f) && preview.targetScale == 2.0f);
+    CHECK(!preview.showsSourceMesh && preview.showsTargetMesh);
+    CHECK(preview.showsSourceSkeleton && !preview.showsTargetSkeleton);
+    CHECK(!preview.overridesSourceColor && preview.sourceColor == LinearColor::Blue());
+    CHECK(preview.overridesTargetColor &&
+          preview.targetColor == LinearColor(0.25f, 0.5f, 0.75f, 1.0f));
+    CHECK(!preview.ignoresRootLock && preview.showsDebug && !preview.timesSteps);
 
     REQUIRE(retarget.SourcePoses().Size() == 2 && retarget.TargetPoses().Size() == 2);
     const RetargetPose& bent = retarget.SourcePoses()[1];
@@ -588,6 +597,7 @@ TEST(UnrealExchangePoseRetarget_Writes) {
           retarget.targetRig.Handle() == scene.assets[RetargetAssetScene::TargetPackage]);
     CHECK(retarget.sourcePreviewMesh.asset == SourceMeshId &&
           retarget.targetPreviewMesh.asset == TargetMeshId);
+    CHECK(retarget.preview.targetScale == 2.0f && !retarget.preview.showsSourceMesh);
     CHECK(retarget.sourcePoses.Size() == 2 && retarget.targetPoses.Size() == 2 &&
           retarget.sourcePose == scene.Intern("Bent") && retarget.chainMap.Size() == 5 &&
           retarget.curves.maps.Size() == 2);

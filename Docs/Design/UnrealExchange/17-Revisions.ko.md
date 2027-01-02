@@ -115,3 +115,4 @@
 - 개정 115(2026-12-31): grass 종류의 `InstanceWorldPositionOffsetDisableDistance`를 `worldPositionOffsetDisableDistance`로 옮긴다(24.2절). 임포터의 버전 2.
 - 개정 116(2027-01-01): 머티리얼의 `FontSample`·`FontSampleParameter`를 옮긴다(MaterialSystem 6.15). 글꼴 에셋 자체의 교환은 남은 일이라 UX16a·UX16b로 단계 표에 적었다. 그 전에는 글꼴 참조가 늘 경고가 된다(노드는 `UnsupportedSetting`, 인스턴스 override는 `MissingUnrealDependency`). 시험 `UnrealExchange_MaterialGraphFonts`.
 - 개정 117(2027-01-02): 파생 AnimMontage(Child Montage)를 파생 컴포지션으로 옮긴다(새 21.9절, ACM11d4). `ParentAsset`이 가리키는 부모만 임포트 순서와 누락 판정에 넣는다(9.3절). UE가 부모에서 복사하지 않는 설정 여섯은 부모와 다르면 경고한다. UE 플러그인의 형식은 그대로다.
+- 개정 118(2027-01-03): IK Retargeter의 미리 보기 값을 `PoseRetarget::preview`로 옮긴다(26.4절, 포즈 리타깃 RTG8a). `TargetMeshScale`은 0.0001 이상으로 자르고, 사용자 설정인 `BoneDrawSize`는 버린다. UE 플러그인의 형식은 그대로다.

@@ -8,6 +8,9 @@
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
+#if ROCKS_WITH_EDITOR_DATA
+#include <PoseRetarget/PoseRetargetPreview.h>
+#endif
 #include <PoseRetarget/RetargetChainMap.h>
 #include <PoseRetarget/RetargetCurveOutput.h>
 #include <PoseRetarget/RetargetGameValueInfo.h>
@@ -67,6 +70,8 @@ public:
     // 모듈을 모르므로 타입을 좁히지 않는다.
     ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> sourcePreviewMesh;
     ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> targetPreviewMesh;
+    // 편집기가 두 캐릭터를 놓고 보이는 방법이다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Preview") PoseRetargetPreview preview;
 #endif
 };
 

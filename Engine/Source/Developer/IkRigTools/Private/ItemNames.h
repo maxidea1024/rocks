@@ -5,8 +5,8 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
-#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <Core/Text/UniqueName.h>
 
 namespace rocks::ik_rig_edit_detail {
 
@@ -30,31 +30,9 @@ bool IsNameTaken(Span<const Item> items, Name name, usize ignored) noexcept {
 template <class Item>
 Result<Name> ChooseUniqueName(Span<const Item> items, StringView text, usize ignored,
                               NamePool& names, Allocator& allocator) noexcept {
-    auto name = names.TryIntern(text);
-    if (!name) {
-        return name;
-    }
-
-    if (name.Value().IsNone()) {
-        return Result<Name>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const NameTextParts parts = SplitNameText(text);
-    int64 number = parts.HasNumber() ? parts.GetNumber() : 0;
-    while (IsNameTaken(items, name.Value(), ignored)) {
-        ++number;
-        StringBuilder<ItemNameBytes> numbered(allocator);
-        if (auto written = numbered.TryAppendFormat("{}_{}", parts.base, number); !written) {
-            return Result<Name>::Failure(written.Error());
-        }
-
-        name = names.TryIntern(numbered.View());
-        if (!name) {
-            return name;
-        }
-    }
-
-    return name;
+    return rocks::ChooseUniqueName(text, names, allocator, [&](Name name) noexcept {
+        return IsNameTaken(items, name, ignored);
+    });
 }
 
 // 대소문자만 다른 이름은 다른 글이다. Name의 비교는 대소문자를 가리지 않는다.

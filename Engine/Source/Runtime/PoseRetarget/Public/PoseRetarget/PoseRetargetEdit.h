@@ -7,6 +7,7 @@
 #include <Object/ObjectHandle.h>
 #include <PoseRetarget/RetargetChainMapRows.h>
 #include <PoseRetarget/RetargetChainMatch.h>
+#include <PoseRetarget/RetargetPoseUsers.h>
 #include <PoseRetarget/RetargetSide.h>
 
 // 리타깃 에셋을 고치는 함수다(Docs/Design/PoseRetarget 5.1절 — UE UIKRetargeterController).
@@ -83,6 +84,25 @@ ROCKS_POSERETARGET_API Result<void> RemoveRetargetStepOverrides(ObjectRegistry& 
                                                                 const ObjectAccessContext& access,
                                                                 ObjectHandle retarget,
                                                                 ObjectHandle step) noexcept;
+
+// side의 리타깃 pose의 이름을 바꾸고, 그 이름을 쓰는 곳이 모두 따르게 한다: 에셋이 고른 pose,
+// 프로필이 고른 pose, 대상의 pose를 적는 step의 칸(RetargetStepDefinition::TargetPoseField), 그
+// 칸을 바꾸는 프로필의 value. 대소문자만 바꿔도 된다. 이름이 겹친 pose가 있으면 앞의 것을 바꾼다.
+// 오류: InvalidArgument(빈 이름), NotFound(없는 pose), AlreadyExists(그쪽의 다른 pose가 쓰는 이름),
+// NotReady(step을 고쳐야 하는데 assets에 이름 저장소가 없음). OutOfMemory나 Busy면 step 일부가 이미
+// 바뀌었을 수 있다.
+//
+//   (void)RenameRetargetPose(assets, access, asset, RetargetSide::Target, pose, aPose);
+ROCKS_POSERETARGET_API Result<void> RenameRetargetPose(ObjectRegistry& assets,
+                                                       const ObjectAccessContext& access,
+                                                       ObjectHandle retarget, RetargetSide side,
+                                                       Name from, Name to) noexcept;
+
+// side의 리타깃 pose를 쓰는 곳이다. 지우기 전에 사용자에게 알릴 때 쓴다. 에셋은 바뀌지 않는다. 읽지
+// 못하는 step은 건너뛴다. 오류: InvalidArgument(빈 이름), OutOfMemory.
+ROCKS_POSERETARGET_API Result<RetargetPoseUsers>
+FindRetargetPoseUsers(ObjectRegistry& assets, const ObjectAccessContext& access,
+                      ObjectHandle retarget, RetargetSide side, Name pose) noexcept;
 
 // 에셋의 어느 step도 쓰지 않는 이름이다. base를 쓰고 있으면 `IK_1`, `IK_2`처럼 번호를 센다. 있는
 // step의 이름을 바꿀 때는 그 step을 ignoredStep에 준다. 자기 이름은 겹친 것으로 세지 않는다. 오류:

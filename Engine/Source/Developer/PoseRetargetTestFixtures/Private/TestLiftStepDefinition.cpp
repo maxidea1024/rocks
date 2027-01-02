@@ -167,6 +167,10 @@ void TestLiftStepDefinition::Validate(RetargetValidateContext& context) const no
     }
 }
 
+RetargetPoseField TestLiftStepDefinition::TargetPoseField() noexcept {
+    return {"settings.poseName", &settings.poseName};
+}
+
 Result<void> TestLiftStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
     edit.Chain(settings.sourceChain, RetargetSide::Source);
     return Result<void>::Success();

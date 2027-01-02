@@ -21,6 +21,7 @@ public:
     CreateStep(RetargetStepCreateContext& context) const noexcept override;
     void Validate(RetargetValidateContext& context) const noexcept override;
     RetargetDrivenFieldList DrivenFields() const noexcept override;
+    RetargetPoseField TargetPoseField() noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Settings") AdditivePoseSettings settings;
 };

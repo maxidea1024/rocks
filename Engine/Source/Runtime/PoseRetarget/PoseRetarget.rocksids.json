@@ -892,6 +892,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PoseRetarget::preview",
+      "id": "c60e4f457d4b4c688cad657ce9cb6283",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PoseRetarget::profiles",
       "id": "cf8ec3c3e96c450d9d23b060da83d1ff",
       "aliases": [],
@@ -964,6 +971,104 @@
       "kind": "field",
       "name": "rocks::PoseRetarget::targetRig",
       "id": "96898ef316b5416fa34cd7c31c7722e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::ignoresRootLock",
+      "id": "3d43eadde513415184e2740fd7ef06cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::overridesSourceColor",
+      "id": "a3a8af28947745debeb2f5eda1eb6d21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::overridesTargetColor",
+      "id": "a65f4e9ffebb4b649b54c473d658a986",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::showsDebug",
+      "id": "feda49f6bb1d471e89696bacd3b4bfb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::showsSourceMesh",
+      "id": "fafac1da5a4941f2990cf067c6695428",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::showsSourceSkeleton",
+      "id": "2072fbf887974aaeba0d8d952e38fb05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::showsTargetMesh",
+      "id": "9bbd96a536ee47a98cced82ac09bf6ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::showsTargetSkeleton",
+      "id": "78e5a01fe9434c3fb4e852b1ab121fd8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::sourceColor",
+      "id": "a3be529eea0e4faa91747d127b6df517",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::sourceOffset",
+      "id": "1ea4089d25da4c7ea88a2717de511e5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::targetColor",
+      "id": "8b4a8a671ae94b4f8f26fe6c3bdf62ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::targetOffset",
+      "id": "a73d9b55e6b049f4a948f262a5747665",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::targetScale",
+      "id": "7305f780f4d248558647d2ba6fd27d8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PoseRetargetPreview::timesSteps",
+      "id": "e2c12a177ca940e5b80e76dcb2d18c58",
       "aliases": [],
       "retired": false
     },
@@ -2042,6 +2147,13 @@
       "kind": "type",
       "name": "rocks::PoseRetarget",
       "id": "ff8007b733b34ecd9540677744b0d8e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PoseRetargetPreview",
+      "id": "95045ad223904d6892538cf1b6038ff6",
       "aliases": [],
       "retired": false
     },

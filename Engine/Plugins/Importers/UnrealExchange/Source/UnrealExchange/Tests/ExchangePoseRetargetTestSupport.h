@@ -64,8 +64,11 @@ inline constexpr StringView Document = R"json({
   "TargetIKRigAsset": {"objectPath": "/Game/A/Target.Target"},
   "SourcePreviewMesh": {"objectPath": "/Game/A/SourceMesh.SourceMesh"},
   "TargetPreviewMesh": {"objectPath": "/Game/A/TargetMesh.TargetMesh"},
-  "TargetMeshOffset": {"X": 100, "Y": 0, "Z": 0}, "TargetMeshScale": 1, "BoneDrawSize": 2,
-  "bIgnoreRootLockInPreview": true, "bDebugDraw": true},
+  "TargetMeshOffset": {"X": 100, "Y": 0, "Z": 0}, "TargetMeshScale": 2, "BoneDrawSize": 2,
+  "SourceMeshOffset": {"X": 0, "Y": -50, "Z": 0}, "bShowSourceMesh": false,
+  "bShowTargetSkeleton": false, "bOverrideTargetSkeletonColor": true,
+  "TargetOverideColor": {"R": 0.25, "G": 0.5, "B": 0.75, "A": 1},
+  "bIgnoreRootLockInPreview": false, "bDebugDraw": true},
 "data": {
   "sourcePoses": [
     {"name": "Default Pose", "RootTranslationOffset": {"X": 0, "Y": 0, "Z": 0}, "bones": []},

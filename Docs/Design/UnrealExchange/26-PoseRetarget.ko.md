@@ -72,7 +72,7 @@ UE의 `UIKRetargeter`를 Rocks `PoseRetarget`으로 옮긴다([PoseRetarget](../
 | `sourcePoses`, `targetPoses` | `sourcePoses`, `targetPoses` | `RootTranslationOffset` → `pelvisOffset` |
 | 고른 pose | `sourcePose`, `targetPose` | pose op이 있으면 그것이 고른 것이다 |
 | op의 `ChainMapping` | `chainMap` | 아래 |
-| 미리 보기의 자리·색·보이기 | 버림 | 편집기 값 |
+| 미리 보기의 자리·크기·색·보이기 | `preview` | 편집기 전용([포즈 리타깃 7.2절](../PoseRetarget/07-Editor.ko.md)). `BoneDrawSize`는 사용자 설정이라 버린다 |
 
 **op.** 차례를 지킨다. 칸의 이름은 코드의 표(`ExchangeRetargetOp.h`)가 정본이다. 표 하나로 읽기와 프로필(26.5절)을 함께 한다.
 
@@ -157,7 +157,7 @@ UE에는 op의 설정 전체를 바꾸는 **프로필**과 칸 하나씩 바꾸�
 |---|---|---|---|
 | 0 | `SourceIKRigAsset`, `TargetIKRigAsset` | `sourceRig`, `targetRig` | rig를 열 수 없으면 실패 `MissingDependency`, rig가 아니면 `TypeMismatch` |
 | 1 | `SourcePreviewMesh`, `TargetPreviewMesh` | 같은 이름 | 편집기 전용. `references`에 없으면 비우고 경고 `MissingUnrealDependency` |
-| 2 | 미리 보기 값 | 버림 | |
+| 2 | 미리 보기 값 | `preview` | `TargetMeshScale`은 0.0001 이상으로 자른다. `BoneDrawSize`는 버린다 |
 | 3 | `data.sourcePoses`, `targetPoses` | 같은 이름 | |
 | 4 | `data.ops` | `steps`, `sourceScale`, `curves` | |
 | 5 | op의 `ChainMapping` | `chainMap` | |

@@ -8,7 +8,7 @@
 
 | 자리 | 하는 일 |
 |---|---|
-| `Runtime/PoseRetarget` | 에셋에 더하는 미리 보기 칸(7.2절) |
+| `Runtime/PoseRetarget` | 에셋에 더하는 미리 보기 칸(7.2절), step까지 고치는 편집 함수(pose의 이름 바꾸기, 쓰는 곳 찾기) |
 | `Developer/PoseRetargetTools` | 화면과 트랜잭션을 모르는 편집 함수: 리타깃 pose, 자동 맞추기, 프로필(7.3절, 7.4절) |
 | `Editor/EditorAnimation`의 `Private/Retarget` | 창, 탭, 명령, 실행 취소, 미리 보기(7.5절–7.13절) |
 
@@ -41,7 +41,7 @@
 | `showsDebug` | 참 | step의 디버그 그리기 |
 | `timesSteps` | 거짓 | step마다 걸린 시간을 잰다 |
 
-본의 크기(UE `BoneDrawSize`)는 다른 애니메이션 창과 같은 사용자 설정을 쓴다. 에셋마다 두지 않는다.
+UE에서 가져올 때 이 칸도 옮긴다([교환 26장](../UnrealExchange/26-PoseRetarget.ko.md)). 본의 크기(UE `BoneDrawSize`)는 다른 애니메이션 창과 같은 사용자 설정을 쓴다. 에셋마다 두지 않는다.
 
 골반의 높이를 고치지 않겠다고 한 메시(7.4절)는 창이 열려 있는 동안만 기억한다. 에셋에 적지 않는다.
 
@@ -57,14 +57,17 @@ auto made = DuplicateRetargetPose(*retarget, RetargetSide::Target, currentPose, 
 | `AddRetargetPose(side, name)` | 빈 pose를 더하고 고른다. 이름이 겹치면 번호를 센다 |
 | `DuplicateRetargetPose(side, from, name)` | 복제하고 고른다. `from`이 비면(기준 pose) 빈 pose를 만든다 |
 | `RenameRetargetPose(side, from, name)` | 이름을 바꾼다. 그 이름을 쓰는 곳이 모두 따른다(아래) |
-| `RemoveRetargetPose(side, name)` | 지운다. 고른 pose였으면 기준 pose를 고른다. step과 프로필의 것은 그대로 두고, 쓰던 곳을 돌려주어 창이 알린다 |
+| `RemoveRetargetPose(side, name)` | 지운다. 고른 pose였으면 기준 pose를 고른다. step과 프로필의 것은 그대로 두고, 창이 지우기 전에 쓰는 곳을 찾아 알린다 |
 | `ResetRetargetPose(side, pose, bones)` | 본의 회전을 지운다. 골반이 있으면 이동도 지운다. 목록이 비면 모두다 |
 | `SetRetargetBoneRotation(side, pose, bone, rotation)` | 본 하나의 회전을 적는다. 0.05도보다 작으면 줄을 지운다 |
+| `SetRetargetPelvisOffset(side, pose, offset)` | 골반의 이동을 적는다 |
+| `EditableRetargetPose(side)` | 고칠 pose의 이름을 준다. 기준 pose를 골랐으면 만들어 고른다(아래) |
+| `FindRetargetPoseUsers(side, pose)` | 쓰는 곳(에셋, step, 프로필)을 찾는다 |
 | `CaptureRetargetPose(side, name, reference, captured)` | 재생 중인 자세(본마다의 부모 기준 변환)로 pose를 만든다 |
 
 - **기준 pose.** UE에는 지울 수 없는 `Default Pose`가 늘 하나 있고 사용자가 그것을 고친다. Rocks는 이름이 비면 메시의 기준 pose다(2.2절). 기준 pose를 고른 채 본을 돌리거나 자동 맞추기를 누르면, 그 편집과 같은 실행 취소 단계에서 `Default Pose`라는 pose를 만들고 고른다(RTD52). 그래서 처음 열어 바로 본을 돌리는 흐름이 UE와 같다. 그 이름이 이미 있으면 번호를 센다. 있는 것에 적으면 앞에 맞춘 값을 잃는다. 콤보의 첫 줄은 `Reference Pose`다.
 - **고치는 pose는 콤보의 것 하나다.** 화면에 세우는 pose, 맞추기가 읽는 pose, 적는 pose가 모두 같다. 프로필이 pose를 바꾸는 중이어도 pose를 고치는 모드에서는 콤보의 것을 세운다(7.7절).
-- **이름이 쓰이는 곳.** 에셋의 `sourcePose`와 `targetPose`, 프로필의 두 칸, 대상 pose의 이름을 적는 step의 칸(`AdditivePose`의 `settings.pose`), 그 칸을 바꾸는 프로필의 `value`다. step은 그 칸의 경로를 `RetargetStepDefinition::TargetPoseField()`로 알린다. 기본은 빈 글이다. 다른 모듈의 step도 같은 길로 따라온다.
+- **이름이 쓰이는 곳.** 에셋의 `sourcePose`와 `targetPose`, 프로필의 두 칸, 대상 pose의 이름을 적는 step의 칸(`AdditivePose`의 `settings.pose`), 그 칸을 바꾸는 프로필의 `value`다. step은 그 칸의 경로와 자리를 `RetargetStepDefinition::TargetPoseField()`로 알린다. 기본은 없음이다. 다른 모듈의 step도 같은 길로 따라온다.
 - 줄의 차례는 뼈대의 차례로 맞춘다. 메시에 없는 본의 줄은 지우지 않고 끝에 둔다.
 - **클립에서 pose 만들기.** 본의 회전은 `기준 회전⁻¹ · 가져온 부모 기준 회전`이다. 골반만은 부모가 기준 pose에 있다고 보고 `기준 회전⁻¹ · (부모의 기준 component 회전⁻¹ · 가져온 component 회전)`으로 구한다. 리타깃 pose는 골반 위의 본을 옮기지 않기 때문이다. 프레임은 0에서 마지막 키까지다.
 - 리타깃 pose의 값은 원본의 크기 설정(4.4절)을 곱하기 앞의 것이다. 이 절과 7.4절의 함수는 모두 크기를 곱하지 않은 메시 공간에서 잰다.

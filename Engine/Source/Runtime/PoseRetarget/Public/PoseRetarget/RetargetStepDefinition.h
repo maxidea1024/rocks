@@ -10,6 +10,7 @@
 #include <Object/Object.h>
 #include <Object/ObjectHandle.h>
 #include <PoseRetarget/RetargetDrivenFieldList.h>
+#include <PoseRetarget/RetargetPoseField.h>
 #include <PoseRetarget/RetargetStep.h>
 
 namespace rocks {
@@ -76,6 +77,16 @@ public:
     // 프로필이 커브나 게임 값에 이을 수 있는 칸이다. 적은 칸은 만든 step의 CreateDrivenSettings가
     // 받아야 한다. 글자는 정적이어야 한다. isEnabled는 적지 않아도 이을 수 있다.
     virtual RetargetDrivenFieldList DrivenFields() const noexcept {
+        return {};
+    }
+
+    // 대상의 리타깃 pose 하나를 이름으로 적는 칸이다. 편집기가 pose의 이름을 바꿀 때 따라 고친다
+    // (RenameRetargetPose). 적지 않는 step은 만들지 않는다.
+    //
+    //   RetargetPoseField TargetPoseField() noexcept override {
+    //       return {"settings.pose", &settings.pose};
+    //   }
+    virtual RetargetPoseField TargetPoseField() noexcept {
         return {};
     }
 

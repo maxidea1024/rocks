@@ -226,4 +226,8 @@ RetargetDrivenFieldList AdditivePoseStepDefinition::DrivenFields() const noexcep
     return {Step, {}};
 }
 
+RetargetPoseField AdditivePoseStepDefinition::TargetPoseField() noexcept {
+    return {"settings.pose", &settings.pose};
+}
+
 } // namespace rocks

@@ -6,6 +6,7 @@
 #include <Core/Text/EditDistance.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Text/UniqueName.h>
 #include <IkRig/IkRig.generated.h>
 #include <PoseRetarget/ChainRetargetStepDefinition.generated.h>
 #include <PoseRetarget/ChainRetargetStepDefinition.h>
@@ -19,6 +20,7 @@
 #include <PoseRetarget/RetargetChainMap.generated.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
 #include <PoseRetarget/RetargetOverride.generated.h>
+#include <PoseRetarget/RetargetPose.generated.h>
 #include <PoseRetarget/RetargetProfile.generated.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>
 #include <PoseRetarget/RootMotionStepDefinition.generated.h>
@@ -176,6 +178,74 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> RenamePose(RetargetSide side, Name from, Name to) noexcept {
+        Array<RetargetPose>& poses =
+            side == RetargetSide::Source ? retarget_.sourcePoses : retarget_.targetPoses;
+        RetargetPose* renamed = nullptr;
+        for (RetargetPose& pose : poses) {
+            // 이름이 겹치면 모든 곳이 앞의 것을 쓴다.
+            if (renamed == nullptr && pose.name == from) {
+                renamed = &pose;
+            } else if (pose.name == to) {
+                return Result<void>::Failure(ErrorCode::AlreadyExists);
+            }
+        }
+
+        if (renamed == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (side == RetargetSide::Target) {
+            if (auto changed = RenamePoseInSteps(from, to); !changed) {
+                return changed;
+            }
+        }
+
+        renamed->name = to;
+        const auto rename = [&](Name& used) noexcept { used = used == from ? to : used; };
+        rename(side == RetargetSide::Source ? retarget_.sourcePose : retarget_.targetPose);
+        for (RetargetProfile& profile : retarget_.profiles) {
+            rename(side == RetargetSide::Source ? profile.sourcePose : profile.targetPose);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> FindPoseUsers(RetargetSide side, Name pose, RetargetPoseUsers& out) noexcept {
+        const bool isTarget = side == RetargetSide::Target;
+        out.isSelected = (isTarget ? retarget_.targetPose : retarget_.sourcePose) == pose;
+        Array<PoseStep> steps(allocator_);
+        if (isTarget) {
+            if (auto read = ReadPoseSteps(steps); !read) {
+                return read;
+            }
+        }
+
+        for (const PoseStep& step : steps) {
+            if (step.pose == pose) {
+                if (auto added = out.steps.TryPushBack(step.name); !added) {
+                    return added;
+                }
+            }
+        }
+
+        for (const RetargetProfile& profile : retarget_.profiles) {
+            bool isUsed = isTarget ? profile.changesTargetPose && profile.targetPose == pose
+                                   : profile.changesSourcePose && profile.sourcePose == pose;
+            for (const RetargetOverride& change : profile.overrides) {
+                isUsed = isUsed || NamesPose(change, steps.View(), pose);
+            }
+
+            if (isUsed) {
+                if (auto added = out.profiles.TryPushBack(profile.name); !added) {
+                    return added;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> RemoveStepOverrides(ObjectHandle wanted) noexcept {
         Array<Name> removed(allocator_);
         Array<Name> kept(allocator_);
@@ -214,15 +284,6 @@ public:
             return Result<Name>::Failure(ErrorCode::NotReady);
         }
 
-        auto wanted = pool->TryIntern(base);
-        if (!wanted) {
-            return wanted;
-        }
-
-        if (wanted.Value().IsNone()) {
-            return Result<Name>::Failure(ErrorCode::InvalidArgument);
-        }
-
         Array<Name> used(allocator_);
         auto read = VisitSteps([&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
             return step == ignored ? Result<void>::Success() : used.TryPushBack(definition.name);
@@ -231,22 +292,9 @@ public:
             return Result<Name>::Failure(read.Error());
         }
 
-        const NameTextParts parts = SplitNameText(base);
-        int64 number = math::Max<int64>(parts.GetNumber(), 0);
-        while (retarget_detail::HasName(used.View(), wanted.Value())) {
-            ++number;
-            StringBuilder<EditedNameBytes> text(allocator_);
-            if (auto written = text.TryAppendFormat("{}_{}", parts.base, number); !written) {
-                return Result<Name>::Failure(written.Error());
-            }
-
-            wanted = pool->TryIntern(text.View());
-            if (!wanted) {
-                return wanted;
-            }
-        }
-
-        return wanted;
+        return ChooseUniqueName(base, *pool, allocator_, [&](Name name) noexcept {
+            return retarget_detail::HasName(used.View(), name);
+        });
     }
 
     // T를 만들어 step 목록 끝에 넣고 채운다.
@@ -342,6 +390,97 @@ private:
                 return Result<void>::Success();
             },
             BorrowFor::Reading);
+    }
+
+    // 대상의 리타깃 pose를 이름으로 적는 step이다.
+    struct PoseStep {
+        ObjectHandle step;
+        Name name;
+        StringView field;
+        Name pose;
+    };
+
+    Result<void> ReadPoseSteps(Array<PoseStep>& out) noexcept {
+        return VisitSteps(
+            [&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
+                if constexpr (IsSameV<RemoveCvRefT<decltype(definition)>, RetargetStepDefinition>) {
+                    const RetargetPoseField field = definition.TargetPoseField();
+                    if (field.name != nullptr) {
+                        return out.TryPushBack({step, definition.name, field.field, *field.name});
+                    }
+                }
+
+                return Result<void>::Success();
+            },
+            BorrowFor::Reading);
+    }
+
+    // change가 steps 가운데 하나의 pose 칸에 pose의 이름을 적는지다.
+    bool NamesPose(const RetargetOverride& change, Span<const PoseStep> steps,
+                   Name pose) const noexcept {
+        const NamePool* const pool = assets_.Names();
+        if (pool == nullptr || change.chain != Name{} || change.step == Name{}) {
+            return false;
+        }
+
+        for (const PoseStep& step : steps) {
+            if (step.name == change.step && step.field == change.field.View()) {
+                auto value = pool->TryFind(change.value.View());
+                return value && value.Value() == pose;
+            }
+        }
+
+        return false;
+    }
+
+    // step의 칸과, 그 칸을 바꾸는 프로필의 값이다.
+    Result<void> RenamePoseInSteps(Name from, Name to) noexcept {
+        Array<PoseStep> steps(allocator_);
+        if (auto read = ReadPoseSteps(steps); !read) {
+            return read;
+        }
+
+        NamePool* const pool = assets_.Names();
+        if (pool == nullptr) {
+            return steps.IsEmpty() ? Result<void>::Success()
+                                   : Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        auto text = pool->Acquire(to);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        for (const PoseStep& step : steps) {
+            if (step.pose != from) {
+                continue;
+            }
+
+            bool isOpen = false;
+            auto changed = EditObject<RetargetStepDefinition>(
+                assets_, access_, step.step, purpose_, isOpen,
+                [&](RetargetStepDefinition& definition) noexcept {
+                    *definition.TargetPoseField().name = to;
+                    return Result<void>::Success();
+                });
+            if (!changed) {
+                return changed;
+            }
+        }
+
+        for (RetargetProfile& profile : retarget_.profiles) {
+            for (RetargetOverride& change : profile.overrides) {
+                if (!NamesPose(change, steps.View(), from)) {
+                    continue;
+                }
+
+                if (auto written = change.value.TryAssign(text.Value().View()); !written) {
+                    return written;
+                }
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 프로필에서 key가 name인 값을 모두 지운다.
@@ -690,6 +829,35 @@ Result<void> RemoveRetargetStepOverrides(ObjectRegistry& assets, const ObjectAcc
     return PoseRetargetEditor::Open(
         assets, access, retarget, BorrowFor::Writing,
         [&](PoseRetargetEditor& editor) noexcept { return editor.RemoveStepOverrides(step); });
+}
+
+Result<void> RenameRetargetPose(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                ObjectHandle retarget, RetargetSide side, Name from,
+                                Name to) noexcept {
+    if (from.IsNone() || to.IsNone()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return PoseRetargetEditor::Open(
+        assets, access, retarget, BorrowFor::Writing,
+        [&](PoseRetargetEditor& editor) noexcept { return editor.RenamePose(side, from, to); });
+}
+
+Result<RetargetPoseUsers> FindRetargetPoseUsers(ObjectRegistry& assets,
+                                                const ObjectAccessContext& access,
+                                                ObjectHandle retarget, RetargetSide side,
+                                                Name pose) noexcept {
+    RetargetPoseUsers users(assets.ObjectAllocator());
+    if (pose.IsNone()) {
+        return Result<RetargetPoseUsers>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto found = PoseRetargetEditor::Open(assets, access, retarget, BorrowFor::Reading,
+                                          [&](PoseRetargetEditor& editor) noexcept {
+                                              return editor.FindPoseUsers(side, pose, users);
+                                          });
+    return found ? Result<RetargetPoseUsers>::Success(Move(users))
+                 : Result<RetargetPoseUsers>::Failure(found.Error());
 }
 
 Result<Name> UniqueRetargetStepName(ObjectRegistry& assets, const ObjectAccessContext& access,

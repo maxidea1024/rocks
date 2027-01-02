@@ -25,6 +25,7 @@ public:
     void Validate(RetargetValidateContext& context) const noexcept override;
     RetargetDrivenFieldList DrivenFields() const noexcept override;
     Result<void> EditChains(RetargetChainEdit& edit) noexcept override;
+    RetargetPoseField TargetPoseField() noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Lift") Name bone;
     ROCKS_PROPERTY(Edit, Category = "Lift", Units = "Centimeters") float height = 10.0f;

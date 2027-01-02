@@ -18,6 +18,7 @@
 #include <PoseRetarget/OffsetGoalStepSettings.h>
 #include <PoseRetarget/PelvisRetargetSettings.h>
 #include <PoseRetarget/PinBoneSettings.h>
+#include <PoseRetarget/PoseRetargetPreview.h>
 #include <PoseRetarget/RetargetChainMap.h>
 #include <PoseRetarget/RetargetCurveOutput.h>
 #include <PoseRetarget/RetargetGameValueInfo.h>
@@ -218,6 +219,11 @@ public:
         return steps_.View();
     }
 
+    // 편집기의 화면에서 두 메시를 놓고 보이는 방법이다.
+    const PoseRetargetPreview& Preview() const noexcept {
+        return preview_;
+    }
+
     const RetargetSourceScale& SourceScale() const noexcept {
         return sourceScale_;
     }
@@ -248,6 +254,7 @@ private:
     AssetId targetRig_;
     AssetId sourcePreviewMesh_;
     AssetId targetPreviewMesh_;
+    PoseRetargetPreview preview_;
     Array<RetargetPose> sourcePoses_;
     Array<RetargetPose> targetPoses_;
     Name sourcePose_;

@@ -152,28 +152,40 @@ struct ExchangePoseRetargetBuilder : exchange_detail::ExchangeMeshContext {
 
     Result<void> ReadSettings() noexcept {
         using Row = ExchangePoseRetargetRow;
+        // PoseRetargetPreview::targetScale이 받는 가장 작은 값이다.
+        constexpr double LeastPreviewScale = 0.0001;
         const JsonValue settings = input.asset->settings;
+        PoseRetargetPreview& preview = out.preview_;
+        const Field sourceColor[] = {{"R", preview.sourceColor.r},
+                                     {"G", preview.sourceColor.g},
+                                     {"B", preview.sourceColor.b},
+                                     {"A", preview.sourceColor.a}};
+        const Field targetColor[] = {{"R", preview.targetColor.r},
+                                     {"G", preview.targetColor.g},
+                                     {"B", preview.targetColor.b},
+                                     {"A", preview.targetColor.a}};
         const Field fields[] = {
             // 아래에서 읽는다.
             Field::Ignored("SourceIKRigAsset"),
             Field::Ignored("TargetIKRigAsset"),
             Field::Ignored("SourcePreviewMesh"),
             Field::Ignored("TargetPreviewMesh"),
-            // UE 편집기의 화면에만 쓴다.
-            Field::Ignored("TargetMeshOffset"),
-            Field::Ignored("TargetMeshScale"),
-            Field::Ignored("SourceMeshOffset"),
-            Field::Ignored("bShowSourceMesh"),
-            Field::Ignored("bShowTargetMesh"),
-            Field::Ignored("bShowSourceSkeleton"),
-            Field::Ignored("bShowTargetSkeleton"),
-            Field::Ignored("bOverrideSourceSkeletonColor"),
-            Field::Ignored("SourceOverideColor"),
-            Field::Ignored("bOverrideTargetSkeletonColor"),
-            Field::Ignored("TargetOverideColor"),
-            Field::Ignored("bIgnoreRootLockInPreview"),
-            Field::Ignored("bDebugDraw"),
-            Field::Ignored("bProfileOps"),
+            // 편집기의 화면에만 쓴다.
+            {"SourceMeshOffset", preview.sourceOffset},
+            {"TargetMeshOffset", preview.targetOffset},
+            {"TargetMeshScale", preview.targetScale, exchange_detail::AtLeast(LeastPreviewScale)},
+            {"bShowSourceMesh", preview.showsSourceMesh},
+            {"bShowTargetMesh", preview.showsTargetMesh},
+            {"bShowSourceSkeleton", preview.showsSourceSkeleton},
+            {"bShowTargetSkeleton", preview.showsTargetSkeleton},
+            {"bOverrideSourceSkeletonColor", preview.overridesSourceColor},
+            {"SourceOverideColor", Span<const Field>(sourceColor)},
+            {"bOverrideTargetSkeletonColor", preview.overridesTargetColor},
+            {"TargetOverideColor", Span<const Field>(targetColor)},
+            {"bIgnoreRootLockInPreview", preview.ignoresRootLock},
+            {"bDebugDraw", preview.showsDebug},
+            {"bProfileOps", preview.timesSteps},
+            // 본의 크기는 에셋이 아니라 사용자 설정이다.
             Field::Ignored("BoneDrawSize"),
         };
         Reader reader = MakeReader(Row::EditorValues, "settings");
@@ -1075,6 +1087,7 @@ Result<void> ExchangePoseRetarget::Write(ObjectRegistry& registry,
         retarget.profiles = Move(profiles_);
         retarget.gameValues = Move(gameValues_);
 #if ROCKS_WITH_EDITOR_DATA
+        retarget.preview = preview_;
         auto source = retarget.sourcePreviewMesh.TryAssign(sourcePreviewMesh_, StringView());
         return source ? retarget.targetPreviewMesh.TryAssign(targetPreviewMesh_, StringView())
                       : Move(source);
