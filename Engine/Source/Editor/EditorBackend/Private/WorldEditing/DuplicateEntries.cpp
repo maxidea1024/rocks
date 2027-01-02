@@ -6,6 +6,7 @@
 
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/ActorDuplicate.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
@@ -71,7 +72,11 @@ Result<void> AddDuplicateEntry(DuplicateGathering& state, Array<DuplicateEntry>&
 Result<void> CheckDuplicateEntry(World& world, DuplicateGathering& state,
                                  const Array<DuplicateEntry>& out, usize index) noexcept {
     const ObjectHandle actor = out[index].actor;
-    auto refusal = CheckActorDuplicate(world, actor);
+    // 고른 인스턴스는 부르는 쪽이 이미 갈랐다. 일부로 든 것은 인스턴스에서 떼어 복제할 수 없다.
+    auto refusal =
+        IsPlacedPrefabObject(world, actor)
+            ? Result<ActorDuplicateRefusal>::Success(ActorDuplicateRefusal::PrefabInstance)
+            : CheckActorDuplicate(world, actor);
     if (!refusal) {
         if (state.owners[index] != NoDuplicateOwner) {
             Log::Warning(LogEditorBackend,

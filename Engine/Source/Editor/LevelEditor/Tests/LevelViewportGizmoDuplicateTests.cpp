@@ -1,4 +1,5 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../../EditorBackend/Tests/PlacedPrefabTestSupport.h"
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
@@ -216,6 +217,13 @@ TEST(LevelViewportGizmo_AltDragRefusals) {
     REQUIRE(drag.Selection().Count() == 2);
     CHECK(refuses());
     CHECK(drag.ActorCount() == actors + 1 && drag.History().UndoCount() == undos + 2);
+
+    // 놓은 prefab 인스턴스는 끌어서 복제하지 않는다(Docs/Design/Prefab 16.45.20절).
+    REQUIRE(drag.SelectOnly(drag.source));
+    placed_prefab_test::PlacedPrefabMark mark(*drag.world);
+    REQUIRE(mark.Place(drag.source));
+    CHECK(refuses());
+    REQUIRE(mark.Release(drag.source));
 
     // 막힌 것이 없으면 받는다(위의 누름이 자리를 잃어 거부된 것이 아니다).
     REQUIRE(drag.SelectOnly(drag.source));
