@@ -324,7 +324,7 @@ PR 8이 `GraphView`, `MaterialCompiler`, `MaterialCook`, `EditorMaterial`, `UiCo
 
 FL0b의 hook 묶음과 쿠킹 처리기 묶음은 쓰지 않는다. 텍스처 그래프는 에셋 hook도 쿠킹 처리기도 등록하지 않는다. 문서와 배치가 모두 EditorOnly라 쿠킹한 에셋은 비어 있다.
 
-**설치 SDK의 게임 빌드.** 지금 SDK의 Game 타깃 빌드는 엔진 플러그인 기술자를 보지 않아, 프로젝트가 엔진 플러그인을 적기만 해도(켜든 끄든) "unknown plugin" 오류로 멈춘다([Rocks Strata](RocksStrata/README.ko.md) 30.7절). 적지 않은 프로젝트는 기본으로 켜져 있고 빌드도 된다. 그래서 텍스처 그래프를 끄는 것은 FL0d가 이 오류를 없앤 뒤에야 SDK 프로젝트에서 온전하다. 이동은 FL0d를 기다리지 않고, 그때까지 이 한계를 [저장소 배치](../Guides/RepositoryLayout.ko.md)에 적는다.
+**설치 SDK의 게임 빌드.** SDK의 세 변형이 모든 엔진 플러그인을 싣고 게임 빌드가 그 기술자를 읽으므로(FL0d = [빌드 타깃](BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절 BS14c), SDK 프로젝트도 텍스처 그래프를 끌 수 있다.
 
 **번역.** 플러그인의 문구 테이블은 실행 중에 읽지 않는다. `HostTextService`는 엔진과 프로젝트의 루트만 읽는다. 영어는 원문이 코드에 있어 그대로 나온다. 지금은 영어 테이블만 있으므로 화면은 바뀌지 않지만, 번역을 넣기 전에 플러그인의 루트도 읽게 해야 한다(Localization의 후속). `EditorAgent`도 같다.
 
@@ -397,4 +397,4 @@ FL0b의 hook 묶음과 쿠킹 처리기 묶음은 쓰지 않는다. 텍스처 �
 | TP1 | `git mv`와 10.3절, 10.5절의 아이콘 폴더, self-test 목록 | PR 8, Localization의 커밋, FL0a, FL0b, PS1, PS2 |
 | TP2 | 10.6절의 화면과 문구, 끈 프로젝트의 화면 확인 | TP1, FL0e |
 
-TP1에서 Rocks Strata 22장과 30.7절, [저장소 배치](../Guides/RepositoryLayout.ko.md), 이 문서 3장, 6.4절, 7장, 9장의 경로를 고친다.
+**TP1은 코드와 시험까지 끝났다(2027-01-03).** 이 문서 3장, 6.4절, 7장, 9장의 경로를 고쳤다. Rocks Strata 22장과 30.7절, 저장소 배치에는 옛 경로도 SDK의 한계를 적을 까닭도 남지 않아 고칠 것이 없었다. 남은 확인은 빌드한 뒤에 한다: 10.7절의 첫째 화면, 그리고 이동 전 에디터가 저장한 그래프 패키지를 열어 견주기.

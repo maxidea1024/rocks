@@ -1,3 +1,5 @@
+#include "ShaderCompiler/Tests/ShaderManagerTestSupport.h"
+
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
@@ -5,7 +7,6 @@
 #include <Platform/Process.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
-#include <ShaderCompiler/Tests/ShaderManagerTestSupport.h>
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderPermutation.h>
 #include <ShaderCore/ShaderType.h>
