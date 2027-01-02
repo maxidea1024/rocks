@@ -10,20 +10,18 @@
 #include <Animation/AnimationDiagnostic.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
-#include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/PoseSkeletonReport.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
-#include <IkRigAnimation/SkeletonHierarchy.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 
 namespace rocks::editor {
 
-Result<IkHierarchy> ReadIkRigMesh(EditorPackageSet& packages, AssetId mesh,
-                                  Allocator& allocator) noexcept {
-    using Made = Result<IkHierarchy>;
+Result<SharedPtr<const IkRigMesh>> IkRigMesh::Read(EditorPackageSet& packages, AssetId mesh,
+                                                   Allocator& allocator) noexcept {
+    using Made = Result<SharedPtr<const IkRigMesh>>;
     if (mesh.IsNull()) {
         return Made::Failure(ErrorCode::NotFound);
     }
@@ -33,9 +31,14 @@ Result<IkHierarchy> ReadIkRigMesh(EditorPackageSet& packages, AssetId mesh,
         return Made::Failure(opened.Error());
     }
 
+    auto made = SharedPtr<IkRigMesh>::TryMake(allocator, allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    IkRigMesh& out = *made.Value();
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
-    PoseSkeleton bones(allocator);
     PoseSkeletonReport report(allocator);
     Result<void> read = ReadObject<SkeletalMesh>(
         registry, access, opened.Value(), [&](const SkeletalMesh& value) noexcept {
@@ -47,7 +50,7 @@ Result<IkHierarchy> ReadIkRigMesh(EditorPackageSet& packages, AssetId mesh,
             return ReadObject<Skeleton>(
                 registry, access, skeleton, [&](const Skeleton& shared) noexcept {
                     SkeletonDiagnostic failure;
-                    auto built = BuildPoseSkeleton(value, shared, bones, report, &failure);
+                    auto built = BuildPoseSkeleton(value, shared, out.bones_, report, &failure);
                     if (!built) {
                         Log::Error(LogEditorAnimation,
                                    "The mesh {Mesh} does not fit its skeleton: {Issue} (bone "
@@ -58,17 +61,15 @@ Result<IkHierarchy> ReadIkRigMesh(EditorPackageSet& packages, AssetId mesh,
                     return built;
                 });
         });
-    SkeletonHierarchy input(allocator);
     if (read) {
-        read = input.Fill(bones);
+        read = out.input_.Fill(out.bones_);
     }
 
-    IkHierarchy hierarchy(allocator);
     if (read) {
-        read = hierarchy.Build(input.Input());
+        read = out.hierarchy_.Build(out.Input());
     }
 
-    return read ? Made::Success(Move(hierarchy)) : Made::Failure(read.Error());
+    return read ? Made::Success(Move(made.Value())) : Made::Failure(read.Error());
 }
 
 } // namespace rocks::editor
