@@ -292,7 +292,12 @@ TEST(StructuralRemap_DroppedComponentLeavesNoRecord) {
     REQUIRE(fixture.Start());
     TransactionHistory& history = fixture.History();
     const ObjectHandle old = fixture.Spawn();
-    REQUIRE(!old.IsNull() && !fixture.AddScene(old).IsNull());
+    REQUIRE(!old.IsNull());
+    // 루트가 없으면 더한 Component가 루트가 되어 지울 수 없으므로 루트를 먼저 둔다.
+    const ObjectHandle root = fixture.AddScene(old);
+    REQUIRE(!root.IsNull());
+    REQUIRE(fixture.world->With<Actor>(
+        old, [root](Actor& value) noexcept { return value.SetRootComponent(root); }));
     ObjectHandle component{};
     {
         TransactionScope scope(history, "Add Component");
@@ -300,6 +305,8 @@ TEST(StructuralRemap_DroppedComponentLeavesNoRecord) {
         REQUIRE(added);
         component = added.Value();
     }
+
+    REQUIRE(fixture.RootOf(old) == root);
 
     {
         TransactionScope scope(history, "Delete Component");
