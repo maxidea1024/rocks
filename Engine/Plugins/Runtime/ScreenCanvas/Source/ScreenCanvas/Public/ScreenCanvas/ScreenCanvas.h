@@ -46,7 +46,8 @@ struct ScreenCanvasTarget;
 // 스레드: World의 게임 스레드 전용이다.
 class ROCKS_SCREENCANVAS_API ScreenCanvas {
 public:
-    // 한 화면에 그리는 도형과 글리프의 상한이다. 넘는 것은 빠지고 Warning을 한 번 남긴다.
+    // 한 화면에 그리는 도형과 글리프의 상한이다. 그리기를 시작할 때 보므로 마지막 글은 조금 넘을 수
+    // 있다. 그 뒤의 것은 빠지고 Warning을 한 번 남긴다.
     static constexpr usize MaxShapes = 65536;
 
     explicit ScreenCanvas(const ScreenCanvasTarget& target) noexcept;
@@ -93,8 +94,8 @@ public:
 
     // --- 선과 도형 ---
 
-    // 두 점을 잇는다. 두께가 0이면 1픽셀이다. 가로세로 선은 픽셀에 맞추고, 기운 선은 가장자리를
-    // 부드럽게 한다.
+    // 두 점을 잇는다. 두께가 0이면 1픽셀이다. 가로세로 선은 픽셀에 맞추고 1픽셀보다 얇아지지
+    // 않으며, 기운 선은 가장자리를 부드럽게 한다.
     void DrawLine(Vec2 from, Vec2 to, LinearColor color, float thickness = 1.0f) noexcept;
     // 대시와 빈칸이 모두 dashLength인 선이다. 1보다 짧으면 실선이다.
     void DrawDashedLine(Vec2 from, Vec2 to, LinearColor color, float dashLength,

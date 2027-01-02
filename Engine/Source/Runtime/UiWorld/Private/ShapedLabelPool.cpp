@@ -1,5 +1,6 @@
 #include <UiWorld/ShapedLabelPool.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -9,6 +10,18 @@
 
 // 셰이핑한 레이블의 저장소다(Docs/Design/ScreenCanvas 5.1절).
 namespace rocks::ui {
+
+namespace {
+
+uint64 CombineColor(uint64 key, const LinearColor& color) noexcept {
+    for (const float part : {color.r, color.g, color.b, color.a}) {
+        key = HashCombine(key, platform::BitCast<uint32>(part));
+    }
+
+    return key;
+}
+
+} // namespace
 
 ShapedLabelPool::ShapedLabelPool(Allocator& allocator, LabelSharing sharing) noexcept
     : allocator_(allocator), sharing_(sharing), slots_(allocator), lookup_(allocator) {
@@ -28,6 +41,8 @@ const SharedPtr<TextShaper>& ShapedLabelPool::Shaper() const noexcept {
 }
 
 uint64 ShapedLabelPool::KeyOf(StringView text, const Style& style) noexcept {
+    // Style이 견주는 값을 모두 넣는다. 빠진 값만 다른 두 양식은 같은 키를 두고 서로 밀어내 매
+    // 프레임 다시 셰이핑한다.
     const FontStyle& font = style.font;
     uint64 key = HashStringBytes(text);
     key = HashCombine(key, platform::BitCast<uint32>(font.size));
@@ -36,7 +51,17 @@ uint64 ShapedLabelPool::KeyOf(StringView text, const Style& style) noexcept {
     key = HashCombine(key, platform::BitCast<uint32>(style.shadowOffset.y));
     key = HashCombine(key, static_cast<uint64>(font.typeface));
     key = HashCombine(key, platform::BitCast<uint32>(font.letterSpacing));
-    key = HashCombine(key, platform::BitCast<uint32>(font.outline.size));
+    key = HashCombine(key, platform::BitCast<uint32>(font.skew));
+    key = CombineColor(key, style.shadowColor);
+    const FontOutline& outline = font.outline;
+    key = HashCombine(key, platform::BitCast<uint32>(outline.size));
+    key = HashCombine(key, (outline.mitered ? 1u : 0u) | (outline.separateFillAlpha ? 2u : 0u) |
+                               (outline.applyToDropShadows ? 4u : 0u));
+    key = HashCombine(key, static_cast<uint64>(outline.color.source));
+    key = HashCombine(key, static_cast<uint64>(outline.color.slot));
+    key = CombineColor(key, outline.color.value);
+    key = HashCombine(key, platform::BitCast<uint32>(outline.color.saturationScale));
+    key = HashCombine(key, platform::BitCast<uint32>(outline.color.valueScale));
     return HashCombine(HashCombine(key, font.font.id.high), font.font.id.low);
 }
 

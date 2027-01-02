@@ -12,6 +12,8 @@ namespace rocks {
 namespace {
 
 constexpr uint32 MinPolygonSides = 3;
+// 채운 사각형으로 그리는 선의 가장 얇은 폭이다. 더 얇으면 픽셀에 맞출 때 폭이 0이 될 수 있다.
+constexpr float MinSolidWidth = 1.0f;
 
 Box2<float> RectOf(Vec2 min, Vec2 max) noexcept {
     return Box2<float>(min, max);
@@ -137,7 +139,8 @@ usize ScreenCanvas::LabelOf(StringView text, const ScreenTextOptions& options) n
     style.font.size *= options.scale;
     style.wrapWidth = options.wrapWidth;
     style.shadowOffset = options.shadow ? options.shadowOffset : Vec2{};
-    style.shadowColor = options.shadowColor;
+    // 쓰지 않는 색으로 레이블이 나뉘지 않게 한다.
+    style.shadowColor = options.shadow ? options.shadowColor : LinearColor{};
     if (!math::IsFinite(style.font.size) || style.font.size <= 0.0f) {
         Note(ErrorCode::InvalidArgument);
         return ui::ShapedLabelPool::None;
@@ -244,7 +247,7 @@ void ScreenCanvas::DrawLine(Vec2 from, Vec2 to, LinearColor color, float thickne
     }
 
     // 가로세로 선은 사각형으로 칠해 픽셀에 맞춘다.
-    const float half = (thickness == 0.0f ? 1.0f : thickness) * 0.5f;
+    const float half = math::Max(thickness, MinSolidWidth) * 0.5f;
     const Vec2 side = from.x == to.x ? Vec2(half, 0.0f) : Vec2(0.0f, half);
     FillRect(RectOf(ComponentMin(from, to) - side, ComponentMax(from, to) + side), color);
 }
@@ -264,7 +267,8 @@ void ScreenCanvas::DrawPolyline(Span<const Vec2> points, LinearColor color,
 
 void ScreenCanvas::DrawBox(const Box2<float>& rect, LinearColor color, float thickness,
                            float dashLength) noexcept {
-    if (!IsRect(rect) || !math::IsFinite(thickness) || thickness < 0.0f) {
+    if (!IsRect(rect) || !math::IsFinite(thickness) || thickness < 0.0f ||
+        !math::IsFinite(dashLength) || dashLength < 0.0f) {
         Note(ErrorCode::InvalidArgument);
         return;
     }
@@ -276,7 +280,7 @@ void ScreenCanvas::DrawBox(const Box2<float>& rect, LinearColor color, float thi
         return;
     }
 
-    const float half = (thickness == 0.0f ? 1.0f : thickness) * 0.5f;
+    const float half = math::Max(thickness, MinSolidWidth) * 0.5f;
     const Box2<float> outer = RectOf(rect.min - Vec2(half, half), rect.max + Vec2(half, half));
     const Box2<float> inner = RectOf(rect.min + Vec2(half, half), rect.max - Vec2(half, half));
     if (inner.min.x >= inner.max.x || inner.min.y >= inner.max.y) {

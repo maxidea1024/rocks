@@ -201,6 +201,19 @@ TEST(ScreenCanvas_DrawsLines) {
     CHECK(canvas.FirstError() == ErrorCode::None);
 }
 
+// 1픽셀보다 얇은 가로세로 선도 1픽셀 폭으로 남는다. 픽셀에 맞추면 폭이 0이 될 수 있다.
+TEST(ScreenCanvas_KeepsThinLinesVisible) {
+    CanvasBench bench;
+    ScreenCanvas canvas(bench.target);
+    canvas.DrawLine(Vec2(10, 20), Vec2(30, 20), Red, 0.5f);
+    canvas.DrawLine(Vec2(10, 40), Vec2(10, 20), Red, 0.0f);
+    canvas.DrawBox({Vec2(10, 10), Vec2(30, 20)}, Red, 0.66f);
+    REQUIRE(bench.Boxes().Size() == 6);
+    CHECK(IsRect(bench.RectAt(0), Vec2(10.0f, 19.5f), Vec2(30.0f, 20.5f)));
+    CHECK(IsRect(bench.RectAt(1), Vec2(9.5f, 20.0f), Vec2(10.5f, 40.0f)));
+    CHECK(IsRect(bench.RectAt(2), Vec2(9.5f, 9.5f), Vec2(30.5f, 10.5f)));
+}
+
 // 테두리의 네 조각은 겹치지 않고, 안이 없으면 통째로 채운다.
 TEST(ScreenCanvas_DrawsBoxesAndShapes) {
     CanvasBench bench;
@@ -244,6 +257,8 @@ TEST(ScreenCanvas_SkipsBadValues) {
     canvas.DrawLine(Vec2(0, 0), Vec2(nan, 3), Red);
     canvas.DrawLine(Vec2(0, 0), Vec2(5, 0), Red, -1.0f);
     canvas.DrawBox({Vec2(0, 0), Vec2(5, 5)}, Red, nan);
+    canvas.DrawBox({Vec2(0, 0), Vec2(5, 5)}, Red, 1.0f, nan);
+    canvas.DrawBox({Vec2(0, 0), Vec2(5, 5)}, Red, 1.0f, -4.0f);
     canvas.DrawText("a", Vec2(nan, 0));
     canvas.DrawText("a", Vec2(0, 0), {.scale = 0.0f});
     canvas.DrawTexture(TextureAsset, {Vec2(0, 0), Vec2(5, 5)}, {.rotation = nan});
@@ -276,6 +291,35 @@ TEST(ScreenCanvas_DrawsAndMeasuresText) {
     canvas.DrawText("", Vec2(0, 0));
     CHECK(canvas.MeasureText("") == Vec2{} && bench.Boxes().Size() == 4);
     CHECK(canvas.FirstError() == ErrorCode::None);
+}
+
+// 외곽선색만 다른 같은 글을 번갈아 그려도 양식마다 한 번만 셰이핑한다.
+TEST(ScreenCanvas_SharesLabelsPerStyle) {
+    CanvasBench bench;
+    ScreenTextOptions red;
+    red.font.outline.size = 1.0f;
+    red.font.outline.color = ui::ColorRef::Specified(Red);
+    ScreenTextOptions blue = red;
+    blue.font.outline.color = ui::ColorRef::Specified(Blue);
+    // 그림자를 끄면 그 색은 양식에 들지 않는다.
+    blue.shadowColor = Red;
+    ScreenTextOptions unusedShadow = blue;
+    unusedShadow.shadowColor = Blue;
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(bench.labels.Begin());
+        bench.list.Clear();
+        ScreenCanvas canvas(bench.target);
+        for (uint32 count = 0; count < 3; ++count) {
+            canvas.DrawText("100", Vec2(0, 0), red);
+            canvas.DrawText("100", Vec2(50, 0), blue);
+            canvas.DrawText("100", Vec2(90, 0), unusedShadow);
+        }
+
+        CHECK(canvas.FirstError() == ErrorCode::None);
+        bench.labels.Trim();
+    }
+
+    CHECK(bench.shaper->calls == 2 && bench.labels.LabelCount() == 2);
 }
 
 // 글꼴을 읽는 동안이나 글꼴 서비스가 없을 때는 글자만 빠지고 크기는 0이다.
