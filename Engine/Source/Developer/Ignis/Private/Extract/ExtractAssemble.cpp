@@ -4,6 +4,7 @@
 #include "ExtractState.h"
 #include "IsComponent.h"
 #include "LightValues.h"
+#include "SharedSurfaces.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
@@ -438,6 +439,11 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         return sized;
     }
 
+    SharedSurfaces surfaces(state, scene);
+    if (auto started = surfaces.Start(); !started) {
+        return started;
+    }
+
     for (const uint32 recordNumber : order) {
         const InstanceRecord& record = state.instances[recordNumber];
         const MeshComponent& component = state.meshComponents[record.component];
@@ -464,6 +470,12 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }
         }
 
+        auto surface = surfaces.OwnerOf(record.component, instance);
+        if (!surface) {
+            return Result<void>::Failure(surface.Error());
+        }
+
+        instance.surfaceInstance = surface.Value();
         // 라이트맵이 없어도 직접광을 가린 물체는 자료에 남는다(9.6절). 런타임이 그 물체의 그림자가
         // 구운 mask에 이미 있는지를 묻는다.
         constexpr uint32 ShadowBit = BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);

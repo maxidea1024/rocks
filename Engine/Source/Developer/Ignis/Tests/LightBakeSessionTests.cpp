@@ -524,6 +524,12 @@ TEST(LightBakeSession_RefusesToStart) {
     CHECK(session.State() == LightBakeState::Finished);
     CHECK(session.Outcome().error == ErrorCode::InvalidArgument);
 
+    // 소스의 표를 빠뜨리면 식생이 조용히 사라지므로 거부한다.
+    request = scene.Request();
+    request.savedInstances = nullptr;
+    started = session.Start(scene.GetWorld(), request);
+    CHECK((!started && started.Error() == ErrorCode::InvalidArgument));
+
     // 잡지 않은 잠금은 굽기 전에 거부한다. 저장하지 않으면 잠금이 없어도 된다.
     const AssetDatabaseLock released;
     request = scene.Request();

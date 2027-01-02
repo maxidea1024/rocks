@@ -10,6 +10,7 @@ namespace rocks {
 class BakeExtractCache;
 class EditorPackageSet;
 class NuggetCache;
+class SavedInstanceSourceRegistry;
 struct TargetProfile;
 class WorkerScheduler;
 
@@ -48,6 +49,9 @@ inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
 // null이면
 //   모두 새로 만든다(결과는 같다). 추출하는 사이에 에셋이 바뀌어 앞뒤가 다른 판을 읽었으면
 //   NotReady다. 그대로 다시 추출하면 된다. 한 cache로 두 추출을 함께 돌리지 않는다.
+// - savedInstances: 저장한 자료로 만드는 인스턴스(식생)를 내는 소스의 표다(14.8.11절). 호스트
+// 서비스에서
+//   꺼내 넘긴다. null이면 그런 인스턴스가 굽기에서 빠진다. 추출하는 동안 바뀌지 않는다.
 // - evaluateSurfaces: 거짓이면 머티리얼 표면을 평가하지 않는다. 지문만 필요할 때(구운 결과가
 //   최신인지 확인) 쓴다. 지문은 같고, scene.materialSurfaces·instanceSurfaces의 채널이 비어
 //   굽기에 넘길 수 없다.
@@ -75,6 +79,7 @@ struct BakeExtractOptions {
     uint64 surfaceWorkingBytes = BakeSurfaceWorkingBytes;
     NuggetCache* nuggets = nullptr;
     BakeExtractCache* cache = nullptr;
+    const SavedInstanceSourceRegistry* savedInstances = nullptr;
     bool evaluateSurfaces = true;
     bool supportLowQualityLightmaps = true;
     LightBakeSettingOverrides overrides;

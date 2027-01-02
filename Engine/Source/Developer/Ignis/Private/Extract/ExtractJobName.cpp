@@ -10,6 +10,8 @@ StringView ExtractJobName(ExtractJobKind kind) noexcept {
         return "ListComponents";
     case ExtractJobKind::ReadComponent:
         return "ReadComponent";
+    case ExtractJobKind::ReadSavedInstances:
+        return "ReadSavedInstances";
     case ExtractJobKind::ReadMesh:
         return "ReadMesh";
     case ExtractJobKind::ReadBentMesh:

@@ -55,19 +55,19 @@ bool IsSkyCaptureTarget(const ExtractState& state, const MeshComponent& componen
 }
 
 Result<void> CollectSkyCapture(ExtractState& state) noexcept {
-    // Static sky light의 하늘은 굽는 물체와 광원만 본다(UE bStaticSceneOnly).
-    const bool seesMovable =
-        state.CapturesSky() && state.skies[0].sky.mobility == BakeLightMobility::Stationary;
+    const bool seesMovable = state.CapturesUnbaked(false);
     if (!seesMovable || state.skies[0].emissiveOnly) {
         state.skyOnlyLights.Clear();
     }
 
-    if (seesMovable) {
-        for (SkyMeshCandidate& candidate : state.skyMeshes) {
-            if (auto added = AddMeshComponent(state, candidate.mesh, Move(candidate.component));
-                !added) {
-                return added;
-            }
+    for (SkyMeshCandidate& candidate : state.skyMeshes) {
+        if (!state.CapturesUnbaked(candidate.isStatic)) {
+            continue;
+        }
+
+        if (auto added = AddMeshComponent(state, candidate.mesh, Move(candidate.component));
+            !added) {
+            return added;
         }
     }
 
