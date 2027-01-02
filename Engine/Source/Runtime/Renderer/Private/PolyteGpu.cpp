@@ -200,7 +200,7 @@ Result<GraphBufferView> PolyteGpu::UploadPatchTable(const SceneGpuFrame& frame) 
             return Result<GraphBufferView>::Failure(built.Error());
         }
 
-        table.bytes = engine_compute::BytesOf(words.View());
+        table.bytes = engine_compute::BytesOf(Span<const uint32>(words.View()));
         table.all = true;
         if (auto updated = patchTable_.Update(frame, *allocator_, table); !updated) {
             return Result<GraphBufferView>::Failure(updated.Error());
