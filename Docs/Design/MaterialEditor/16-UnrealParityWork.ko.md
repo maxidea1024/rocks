@@ -12,7 +12,7 @@
 |---|---|---|
 | ME10a | 그래프 위의 이동 줄: 뒤로, 앞으로, 그래프 종류 그림, 에셋 이름, "Material Graph"(`SMaterialEditorTitleBar.cpp`) | 16.2절. 코드 끝, 화면 확인 전 |
 | ME10b | 노드 메뉴의 Collapse Nodes와 Expand Node, 접은 그래프로 들어가기(`MaterialEditor.cpp` `OnCollapseNodes`, `OnExpandNodes`) | [NodeGraph 11.4.27절](../NodeGraph/11-ModulesAndView/11.4.27-CollapseNodes.ko.md). 코드 끝, 화면 확인 전. 함수 호출 노드를 펴는 것과 Collapse to Function은 남았다 |
-| ME10c | Diff 메뉴와 견주는 창(`MaterialEditor.cpp`의 툴바 확장) | 두 그래프의 차이를 내는 `ComputeGraphDiff`는 있고 창이 없다 |
+| ME10c | Diff 메뉴와 견주는 창(`MaterialEditor.cpp`의 툴바 확장) | 두 그래프의 차이를 내는 `ComputeGraphDiff`는 있고 창이 없다. UE의 메뉴(`SMaterialRevisionMenu`)는 소스 컨트롤의 이력에서 견줄 판을 고른다. Rocks에는 소스 컨트롤 기반이 없으므로 그것이 먼저다 |
 | ME10d | Substrate 탭: 단순화 미리보기, 표면의 구조, 예산, 쓰는 기능. 핀 메뉴의 Slab 만들기와 섞기 명령 | 없다 |
 
 - 팔레트 위쪽의 여백과 글도 이때 UE에 맞췄다(안쪽 2, "Category: " 뒤에 간격 없음).
