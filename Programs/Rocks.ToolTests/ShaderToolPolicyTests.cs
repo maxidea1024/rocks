@@ -35,6 +35,58 @@ internal static class ShaderToolPolicyTests
         suite.Add("Policy.RepositoryEngineRuntimeCoverage",
             () => NoFailures(EngineRuntimeCoverage.Check(options.Root, ReleaseExclusion.DefaultRulesAssembly(options.Root))));
         suite.Add("Policy.EngineRuntimeCoverageControls", RuntimeCoverageControls);
+        suite.Add("Policy.RepositoryEditorReflectionModules",
+            () => NoFailures(EditorReflectionModules.Check(options.Root, ReleaseExclusion.DefaultRulesAssembly(options.Root))));
+        suite.Add("Policy.EditorReflectionModuleControls", EditorReflectionControls);
+    }
+
+    // 에디터가 싣고 시작하는 리플렉션 모듈(Docs/Design/BuildTargets 3.3절 BD70)의 음성 대조다.
+    private static void EditorReflectionControls()
+    {
+        NativeModuleInput[] modules =
+        [
+            new() { Name = "Editor", Kind = NativeModuleKind.Executable, PublicDependencies = ["Launch"], DynamicModules = ["Shell", "Ai", "Console"] },
+            new() { Name = "Launch" }, new() { Name = "Shell", PublicDependencies = ["World"] }, new() { Name = "World" },
+            new() { Name = "Ai", PrivateDependencies = ["Navigation"] }, new() { Name = "Navigation" }, new() { Name = "Console" }, new() { Name = "Lost" },
+            new() { Name = "Exchange", PublicDependencies = ["ExchangeTypes"] }, new() { Name = "ExchangeTypes" }
+        ];
+        IReadOnlyList<CheckFailure> Check(string module, params string[] started) =>
+            EditorReflectionModules.Analyze(modules, [module], ["Editor"], ["Exchange"], started, NativePlatform.Windows);
+        void Single(IReadOnlyList<CheckFailure> failures, string expected) =>
+            Verify.That(failures.Count == 1 && failures[0].ToString().Contains(expected, StringComparison.Ordinal), $"expected '{expected}': " + string.Join('\n', failures));
+
+        // 실행 파일의 링크 의존, 이름으로 시작한 모듈과 그 링크 의존, 플러그인 모듈은 시작한다.
+        foreach (string module in new[] { "Launch", "World", "Ai", "Navigation", "Exchange", "ExchangeTypes" })
+        {
+            NoFailures(Check(module, "Shell", "Ai"));
+        }
+
+        Single(Check("Lost", "Shell", "Ai"), "module Lost has reflected types but RocksStrata does not carry it");
+        // 시작 목록에 적어도 싣지 않으면 시작할 수 없다.
+        Single(Check("Lost", "Shell", "Lost"), "does not carry it");
+        Single(Check("Console", "Shell", "Ai"), "module Console has reflected types but RocksStrata never starts it");
+        Single(Check("Navigation", "Shell"), "never starts it");
+
+        const string source = "constexpr StringView First[] = {\n    \"Ai\", \"World\",\n};\nconstexpr StringView Second[] = {\"Shell\"};\n";
+        Verify.That(EditorReflectionModules.ListedModules(source, "First").SequenceEqual(["Ai", "World"]), "the module list must be read in order");
+        Verify.That(EditorReflectionModules.ListedModules(source, "Second").SequenceEqual(["Shell"]), "the second module list must be read");
+        Verify.That(EditorReflectionModules.ListedModules(source, "Third").Count == 0, "a missing module list is empty");
+
+        using TemporaryDirectory temporary = new();
+        const string entry = """{ "schema": 1, "entries": [{ "kind": "KIND", "name": "a", "id": "0", "aliases": [], "retired": RETIRED }] }""";
+        NativeModuleInput Module(string name, string kind, string retired, bool testOnly = false)
+        {
+            temporary.Write($"Engine/Source/Runtime/{name}/{name}.rocksids.json",
+                entry.Replace("KIND", kind, StringComparison.Ordinal).Replace("RETIRED", retired, StringComparison.Ordinal));
+            return new() { Name = name, ModuleDirectory = $"Engine/Source/Runtime/{name}", TestOnly = testOnly };
+        }
+
+        NativeModuleInput[] files =
+        [
+            Module("Live", "type", "false"), Module("Retired", "type", "true"), Module("Field", "field", "false"), Module("Fixture", "type", "false", testOnly: true),
+            new() { Name = "Plain", ModuleDirectory = "Engine/Source/Runtime/Plain" }, new() { Name = "Vendor" }
+        ];
+        Verify.That(EditorReflectionModules.ReflectionModules(temporary.Root, files).SequenceEqual(["Live"]), "only a live type of a product module counts");
     }
 
     // 엔진 런타임 모듈을 게임 구성으로 짓는 타깃(Docs/Design/BuildTargets 3.14절 BD54)의 음성 대조다.
