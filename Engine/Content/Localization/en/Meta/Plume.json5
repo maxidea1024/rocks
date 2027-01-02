@@ -104,6 +104,10 @@
       "source": "Kill and Clear",
       "context": "rocks::PlumeCullReaction::KillAndClear DisplayName"
     },
+    "0ac9c565-9101-03af-9d7b-5c61b6f677ff": {
+      "source": "Stage Name End",
+      "context": "rocks::PlumeSimStageLoop::stageNameEnd DisplayName"
+    },
     "0be4c6a6-d135-87ac-58c0-c42bdc2d5633": {
       "source": "Desired Age No Seek",
       "context": "rocks::PlumeAgeUpdateMode::DesiredAgeNoSeek DisplayName"
@@ -159,6 +163,10 @@
     "0f2a7d55-995c-1cf7-054b-a8a5321ddccf": {
       "source": "Type",
       "context": "rocks::PlumeChannelVariable::type DisplayName"
+    },
+    "101ed41d-4927-fbac-c5d7-4377af59ed16": {
+      "source": "Custom",
+      "context": "rocks::PlumeGpuDispatchType::Custom DisplayName"
     },
     "1020e84b-8fb7-0501-5a0e-9a553b608cd6": {
       "source": "Numeric Output Type Selection",
@@ -340,6 +348,10 @@
       "source": "Sprite Renderer Info Port",
       "context": "rocks::SpriteRendererInfoPort DisplayName"
     },
+    "1c8c28ca-3766-4b93-b7b7-0fbf9a3b8048": {
+      "source": "Sim Stages",
+      "context": "rocks::PlumeEmitterVersion::simStages DisplayName"
+    },
     "1d257d1d-3f4b-6bbf-f16f-446ae90d569c": {
       "source": "Float Array Port",
       "context": "rocks::FloatArrayPort DisplayName"
@@ -379,6 +391,10 @@
     "1f70dde0-9960-500d-3515-9e32f9921ea2": {
       "source": "Simulation",
       "context": "rocks::PlumeMeshPivotOffsetSpace::Simulation DisplayName"
+    },
+    "1ff55218-641b-ddd3-92bc-325f3875b29b": {
+      "source": "Override Gpu Dispatch Num Threads",
+      "context": "rocks::PlumeSimulationStage::overrideGpuDispatchNumThreads DisplayName"
     },
     "2010c56c-b753-90bf-f512-b7c88c97ac59": {
       "source": "Run Update Script",
@@ -443,6 +459,10 @@
     "23eaef5f-4efd-fbf7-ebe8-0cc0b1cdcb94": {
       "source": "Plume Script Variable",
       "context": "rocks::PlumeScriptVariable DisplayName"
+    },
+    "247a4321-7c34-31bf-400a-fdfa2e439fa8": {
+      "source": "Particle Iteration State Binding",
+      "context": "rocks::PlumeSimulationStage::particleIterationStateBinding DisplayName"
     },
     "247fe9e4-b676-3b62-592b-375ca090e53a": {
       "source": "Dynamic Material 1Binding",
@@ -544,6 +564,10 @@
       "source": "Scaled Uniformly",
       "context": "rocks::PlumeRibbonUvDistributionMode::ScaledUniformly DisplayName"
     },
+    "2c29c49c-0aec-bf05-e9e8-da075d1a5a30": {
+      "source": "Direct Dispatch Element Type",
+      "context": "rocks::PlumeSimulationStage::directDispatchElementType DisplayName"
+    },
     "2c5ee6f5-9c6c-1717-b49d-a2f90a59145b": {
       "source": "U 1Override Binding",
       "context": "rocks::PlumeRibbonRendererProperties::u1OverrideBinding DisplayName"
@@ -560,9 +584,17 @@
       "source": "Use Material Cutout Texture",
       "context": "rocks::PlumeSpriteRendererProperties::useMaterialCutoutTexture DisplayName"
     },
+    "2f063aea-f489-4e5d-a897-24e76499dbb1": {
+      "source": "Particles",
+      "context": "rocks::PlumeIterationSource::Particles DisplayName"
+    },
     "2f6d5706-f883-323f-6735-fc1669fc7d05": {
       "source": "Plume Script",
       "context": "rocks::PlumeScript DisplayName"
+    },
+    "2f975a25-0602-7625-63c7-17cd4f3e15e4": {
+      "source": "Plume Iteration Source",
+      "context": "rocks::PlumeIterationSource DisplayName"
     },
     "2fa3ed06-a56b-822e-c46c-b8998ca34733": {
       "source": "Velocity Binding",
@@ -644,6 +676,10 @@
       "source": "Plume Gpu Translucent Latency",
       "context": "rocks::PlumeGpuTranslucentLatency DisplayName"
     },
+    "37ebc042-e011-6c01-1473-622407a3aecd": {
+      "source": "Override Gpu Dispatch Num Threads Z",
+      "context": "rocks::PlumeSimulationStage::overrideGpuDispatchNumThreadsZ DisplayName"
+    },
     "381512a6-49ab-6f24-6e0a-ee42ba31eb9e": {
       "source": "Source Event Name",
       "context": "rocks::PlumeEventHandler::sourceEventName DisplayName"
@@ -700,6 +736,10 @@
       "source": "Layout Hash",
       "context": "rocks::PlumeRecording::layoutHash DisplayName"
     },
+    "3eca2825-70be-6bb6-3330-4d7708597cec": {
+      "source": "Sim Stage Loops",
+      "context": "rocks::PlumeEmitterVersion::simStageLoops DisplayName"
+    },
     "3f23491b-f3a6-5b9d-b1c3-565afa0ad35c": {
       "source": "Sort Mode",
       "context": "rocks::PlumeSpriteRendererProperties::sortMode DisplayName"
@@ -707,6 +747,10 @@
     "3f26520d-872e-4a35-754a-dbf60476b222": {
       "source": "Cull Reaction",
       "context": "rocks::PlumeScaleProfile::cullReaction DisplayName"
+    },
+    "3f3b9bdd-0079-22d8-6e71-af91e63d3ed8": {
+      "source": "Num Loops Binding",
+      "context": "rocks::PlumeSimStageLoop::numLoopsBinding DisplayName"
     },
     "4048213d-7127-dec5-4110-00d7d3113e59": {
       "source": "Asleep and Clear",
@@ -731,6 +775,10 @@
     "41fccdd2-91f7-6427-7526-9f0d3b0bb4cf": {
       "source": "No Interpolation",
       "context": "rocks::PlumeInterpolatedSpawnMode::NoInterpolation DisplayName"
+    },
+    "42702fd0-f6ca-a6b7-be94-dcb2b1e0cb25": {
+      "source": "Disable Partial Particle Update",
+      "context": "rocks::PlumeSimulationStage::disablePartialParticleUpdate DisplayName"
     },
     "429c95cf-cec9-f7ee-7c90-a066a13c294a": {
       "source": "Age",
@@ -808,6 +856,10 @@
       "source": "Render Custom Depth",
       "context": "rocks::PlumeRenderOverrides::renderCustomDepth DisplayName"
     },
+    "48948f13-a243-a98a-a1fc-a63d484f7d3f": {
+      "source": "Num Groups",
+      "context": "rocks::PlumeDirectDispatchElementType::NumGroups DisplayName"
+    },
     "48ad6437-279c-09b2-28e1-fa2d6cefca8f": {
       "source": "Index",
       "context": "rocks::PlumeParticleId::index DisplayName"
@@ -884,9 +936,17 @@
       "source": "Pivot Offset Space",
       "context": "rocks::PlumeMeshRendererMesh::pivotOffsetSpace DisplayName"
     },
+    "4ee184d3-411b-f520-9cb1-99df359f9929": {
+      "source": "Particle Iteration State Enabled",
+      "context": "rocks::PlumeSimulationStage::particleIterationStateEnabled DisplayName"
+    },
     "4f35ab27-7bdd-6460-67c8-2ba3972a4f3a": {
       "source": "Override Optimize Threshold",
       "context": "rocks::CurvePortBase::overrideOptimizeThreshold DisplayName"
+    },
+    "4f8ffa43-2f4a-32eb-2301-443d077b2765": {
+      "source": "Override Gpu Dispatch Num Threads X",
+      "context": "rocks::PlumeSimulationStage::overrideGpuDispatchNumThreadsX DisplayName"
     },
     "4f926bfc-6621-ae34-c417-7c0b977c7bd3": {
       "source": "Child Variable Name",
@@ -963,6 +1023,10 @@
     "537f7493-89f4-1031-0043-21e6184f1880": {
       "source": "Cast Shadows",
       "context": "rocks::PlumeSpriteRendererProperties::castShadows DisplayName"
+    },
+    "5380f095-c5c7-b941-a748-6fa192bfd396": {
+      "source": "Num Threads No Clipping",
+      "context": "rocks::PlumeDirectDispatchElementType::NumThreadsNoClipping DisplayName"
     },
     "54815d09-771e-034e-d4bd-0c955435cafd": {
       "source": "Variables",
@@ -1060,6 +1124,10 @@
       "source": "Locked Axis Enable",
       "context": "rocks::PlumeMeshRendererProperties::lockedAxisEnable DisplayName"
     },
+    "5e11d900-9566-076a-d7ef-9b05b8b110da": {
+      "source": "Gpu Dispatch Force Linear",
+      "context": "rocks::PlumeSimulationStage::gpuDispatchForceLinear DisplayName"
+    },
     "5e2e688a-6789-65c3-4112-31e7a10ee2de": {
       "source": "High",
       "context": "rocks::PlumeScaleUpdateFrequency::High DisplayName"
@@ -1084,6 +1152,10 @@
       "source": "Pause",
       "context": "rocks::PlumeCullReaction::Pause DisplayName"
     },
+    "60343464-4a30-da0f-34e4-c03d2fe9a6f0": {
+      "source": "Iteration Source",
+      "context": "rocks::PlumeSimulationStage::iterationSource DisplayName"
+    },
     "605974fb-d8b2-0718-30f8-03c8fc1ffc36": {
       "source": "System Spawn",
       "context": "rocks::PlumeScriptRole::SystemSpawn DisplayName"
@@ -1107,6 +1179,10 @@
     "62ddf86f-64f6-14ef-a3f2-cefa161424ef": {
       "source": "Id Array Port",
       "context": "rocks::IdArrayPort DisplayName"
+    },
+    "63301425-a50b-c400-2f4b-7120193cf4fc": {
+      "source": "Data Port",
+      "context": "rocks::PlumeIterationSource::DataPort DisplayName"
     },
     "63569c27-c8a8-5e09-201d-44fb1c556327": {
       "source": "Change Note",
@@ -1356,6 +1432,10 @@
       "source": "Provided Dependencies",
       "context": "rocks::PlumeScriptVersion::providedDependencies DisplayName"
     },
+    "71a67cd5-1333-f83b-0541-e18c6e4e0bfb": {
+      "source": "Original",
+      "context": "rocks::PlumeMeshStaticSwitchMaterial::original DisplayName"
+    },
     "71d0410d-eb61-2333-0a92-782e6d92a844": {
       "source": "Medium",
       "context": "rocks::PlumeScaleUpdateFrequency::Medium DisplayName"
@@ -1408,9 +1488,21 @@
       "source": "Random Seed",
       "context": "rocks::PlumeSystem::randomSeed DisplayName"
     },
+    "756109ad-6f6f-73e5-e250-5119090a15f9": {
+      "source": "Plume Sim Stage Execute Behavior",
+      "context": "rocks::PlumeSimStageExecuteBehavior DisplayName"
+    },
     "75673bab-1691-5b33-9f49-301f8bc632c1": {
       "source": "Parent Version",
       "context": "rocks::PlumeEmitterVersion::parentVersion DisplayName"
+    },
+    "756a4d7f-6c24-9736-2fec-73008946bab5": {
+      "source": "On Simulation Reset",
+      "context": "rocks::PlumeSimStageExecuteBehavior::OnSimulationReset DisplayName"
+    },
+    "75bf0415-9b28-9ec4-d8ee-7ce6c3bd431c": {
+      "source": "Replacement",
+      "context": "rocks::PlumeMeshStaticSwitchMaterial::replacement DisplayName"
     },
     "75daf333-dd18-15f1-4f82-ce69ff0ed909": {
       "source": "Name",
@@ -1484,6 +1576,10 @@
       "source": "Plume Emitter Binding Mode",
       "context": "rocks::PlumeEmitterBindingMode DisplayName"
     },
+    "7e0e65fa-a3d9-dccf-5df1-83ae9f8fd9c9": {
+      "source": "Plume Sim Stage Loop",
+      "context": "rocks::PlumeSimStageLoop DisplayName"
+    },
     "7e105991-8bb0-7e1e-f19a-fc84c3aa650a": {
       "source": "Source Hash",
       "context": "rocks::PlumeCurveLut::sourceHash DisplayName"
@@ -1491,6 +1587,10 @@
     "7e996bc9-7098-c729-943e-7972ae5c4069": {
       "source": "Default",
       "context": "rocks::PlumeMeshFacingMode::Default DisplayName"
+    },
+    "7ef7ed53-986b-ca4d-768b-edeb32bd80a5": {
+      "source": "Enabled Binding",
+      "context": "rocks::PlumeSimulationStage::enabledBinding DisplayName"
     },
     "7f2bbdf1-f0f4-c624-1c0e-acd855676a29": {
       "source": "None",
@@ -1552,6 +1652,10 @@
       "source": "Values",
       "context": "rocks::MatrixArrayPort::values DisplayName"
     },
+    "84d1ee1e-8b82-d229-f73d-75e3f3cb2d7e": {
+      "source": "Enabled",
+      "context": "rocks::PlumeSimulationStage::enabled DisplayName"
+    },
     "84e9a0f8-7075-dcff-8886-91f63d1189a1": {
       "source": "Enabled Rgb",
       "context": "rocks::PlumePixelCoverageMode::EnabledRgb DisplayName"
@@ -1560,6 +1664,10 @@
       "source": "Name",
       "context": "rocks::PlumeUserParameterBinding::name DisplayName"
     },
+    "85938d35-656b-1365-fbfd-a0c6cd5c9b5e": {
+      "source": "Stage Name Start",
+      "context": "rocks::PlumeSimStageLoop::stageNameStart DisplayName"
+    },
     "860b8733-4c3c-95e5-f85c-b04e59b28832": {
       "source": "Color Binding",
       "context": "rocks::PlumeRibbonRendererProperties::colorBinding DisplayName"
@@ -1567,6 +1675,10 @@
     "861c5062-c928-66fa-1925-ae4e9ed5d5fd": {
       "source": "Automatic",
       "context": "rocks::PlumePixelCoverageMode::Automatic DisplayName"
+    },
+    "86631a94-1e65-1993-6410-7af2678196b7": {
+      "source": "Enabled",
+      "context": "rocks::PlumeSimStageLoop::enabled DisplayName"
     },
     "868ae466-d257-3ab5-f8ab-08fe027f1fa2": {
       "source": "Dynamic Material Binding",
@@ -1648,6 +1760,10 @@
       "source": "System Update",
       "context": "rocks::PlumeScriptRole::SystemUpdate DisplayName"
     },
+    "8b3ff447-0e2c-2de9-e1e5-0052916a5d9c": {
+      "source": "Execute Behavior",
+      "context": "rocks::PlumeSimulationStage::executeBehavior DisplayName"
+    },
     "8b45ed6a-16ab-e571-7784-ecc274c56b8d": {
       "source": "Plume System",
       "context": "rocks::PlumeSystem DisplayName"
@@ -1655,6 +1771,10 @@
     "8c06ac6f-9081-69dc-53b2-f6bd7e5eeca2": {
       "source": "Variable Type",
       "context": "rocks::PlumeMaterialAttributeBinding::variableType DisplayName"
+    },
+    "8c52f20a-19ee-3833-8472-8969c740be97": {
+      "source": "Parameter Collections",
+      "context": "rocks::PlumeSystem::parameterCollections DisplayName"
     },
     "8c73d68c-6c4f-77a8-86fe-83c0752fae57": {
       "source": "Attribute Capture Mode",
@@ -1860,6 +1980,10 @@
       "source": "Source",
       "context": "rocks::PlumeAttributeBinding::source DisplayName"
     },
+    "9d8261c3-27bf-e8b3-a7b0-827f8df0e088": {
+      "source": "Always",
+      "context": "rocks::PlumeSimStageExecuteBehavior::Always DisplayName"
+    },
     "9e3a97eb-2718-bcc2-ae1f-efb7da1c509b": {
       "source": "Description",
       "context": "rocks::PlumeLibraryParameter::description DisplayName"
@@ -1875,6 +1999,10 @@
     "9f14a760-97da-4828-32da-13a116e3eaff": {
       "source": "Trailing Edge Mode",
       "context": "rocks::PlumeRibbonUvSettings::trailingEdgeMode DisplayName"
+    },
+    "a00544d3-b881-280b-40ff-5cc30fbbaed2": {
+      "source": "Element Count Y",
+      "context": "rocks::PlumeSimulationStage::elementCountY DisplayName"
     },
     "a0173534-c449-13dc-ed8a-31c08dea8eeb": {
       "source": "Gpu Sync Mode",
@@ -1904,6 +2032,10 @@
       "source": "Enabled Rgba",
       "context": "rocks::PlumePixelCoverageMode::EnabledRgba DisplayName"
     },
+    "a1fa8e1c-4d30-4f43-d0b7-c3659b066363": {
+      "source": "Element Count Z",
+      "context": "rocks::PlumeSimulationStage::elementCountZ DisplayName"
+    },
     "a21ace8f-144d-3478-29e2-4775f071c85d": {
       "source": "IPlume Particle Callback Handler",
       "context": "rocks::IPlumeParticleCallbackHandler DisplayName"
@@ -1919,6 +2051,10 @@
     "a2dfe8a1-6768-b322-0ac1-7518dcd66fbe": {
       "source": "Emitter Binding",
       "context": "rocks::ParticleReadPort::emitterBinding DisplayName"
+    },
+    "a34f2fbf-f2ff-5767-dbbb-0a636f812568": {
+      "source": "Three D",
+      "context": "rocks::PlumeGpuDispatchType::ThreeD DisplayName"
     },
     "a38c2f8c-06a6-eeb8-ee61-38f4e0b48d67": {
       "source": "Plume Module Dependency Constraint",
@@ -1959,6 +2095,10 @@
     "a75d1d0e-710c-3b5f-379c-c363cc07d4a2": {
       "source": "Tick Count",
       "context": "rocks::PlumeWarmup::tickCount DisplayName"
+    },
+    "a79e03f3-d52c-4d44-98b2-77cd35ef72fa": {
+      "source": "Not on Simulation Reset",
+      "context": "rocks::PlumeSimStageExecuteBehavior::NotOnSimulationReset DisplayName"
     },
     "a7aca233-3f3c-e85b-f76b-7e80679a6686": {
       "source": "Sprite Facing Binding",
@@ -2148,6 +2288,10 @@
       "source": "Bit 4",
       "context": "rocks::PlumeStencilWriteMask::Bit4 DisplayName"
     },
+    "b5319cdd-a48c-6ba5-2bb0-3e0a146eb128": {
+      "source": "Num Loops",
+      "context": "rocks::PlumeSimStageLoop::numLoops DisplayName"
+    },
     "b5ab629a-9809-d75c-0372-19c5f8deb0fd": {
       "source": "Plume Mesh Renderer Properties",
       "context": "rocks::PlumeMeshRendererProperties DisplayName"
@@ -2187,6 +2331,10 @@
     "b951f542-c5d9-586e-94bc-b9f0dfbfb44f": {
       "source": "Plume Ribbon Shape Mode",
       "context": "rocks::PlumeRibbonShapeMode DisplayName"
+    },
+    "b9a8bb64-1698-13b9-92a7-a65057299420": {
+      "source": "Particle Iteration State Range",
+      "context": "rocks::PlumeSimulationStage::particleIterationStateRange DisplayName"
     },
     "b9babd5b-d16c-1ebb-4807-749a1e75a687": {
       "source": "Graph Layout",
@@ -2232,6 +2380,14 @@
       "source": "Plume Particle Id",
       "context": "rocks::PlumeParticleId DisplayName"
     },
+    "bdc8a2cb-2f68-fad3-5833-c54c45104dd3": {
+      "source": "Name",
+      "context": "rocks::PlumeSimulationStage::name DisplayName"
+    },
+    "bde4c9e9-4564-df8c-4299-3ac434690466": {
+      "source": "Override Gpu Dispatch Num Threads Y",
+      "context": "rocks::PlumeSimulationStage::overrideGpuDispatchNumThreadsY DisplayName"
+    },
     "be74cc06-715c-437d-5d20-5d4856aa1d91": {
       "source": "Particle Spawn",
       "context": "rocks::PlumeEmitterVersion::particleSpawn DisplayName"
@@ -2251,6 +2407,10 @@
     "c04ce751-1f27-3335-b8f7-a62edca222cc": {
       "source": "Plume Warmup",
       "context": "rocks::PlumeWarmup DisplayName"
+    },
+    "c0999bac-ee84-6fef-19e3-e16d2e28d8e0": {
+      "source": "Static Switch Materials",
+      "context": "rocks::PlumeMeshRendererProperties::staticSwitchMaterials DisplayName"
     },
     "c109a072-167d-f151-c5bd-227fb7df8ee0": {
       "source": "Renderer Visibility Tag Binding",
@@ -2300,6 +2460,10 @@
       "source": "Spawn Number",
       "context": "rocks::PlumeEventHandler::spawnNumber DisplayName"
     },
+    "c4010a18-294a-eba7-9fb0-7b063400a9b6": {
+      "source": "Num Iterations",
+      "context": "rocks::PlumeSimulationStage::numIterations DisplayName"
+    },
     "c4224608-5afd-0937-8967-c419d6ad4b8c": {
       "source": "Interpolated Spawn",
       "context": "rocks::PlumeEmitterVersion::interpolatedSpawn DisplayName"
@@ -2340,6 +2504,10 @@
       "source": "Plume Library Parameter",
       "context": "rocks::PlumeLibraryParameter DisplayName"
     },
+    "c5cd18e8-c1cb-0d21-a0bb-b7597b4d7988": {
+      "source": "Num Threads",
+      "context": "rocks::PlumeDirectDispatchElementType::NumThreads DisplayName"
+    },
     "c606bed2-c924-2e00-7f07-979da4448f23": {
       "source": "Parameter Objects",
       "context": "rocks::PlumeParameterCollection::parameterObjects DisplayName"
@@ -2367,6 +2535,10 @@
     "c72c05bb-0277-8420-c5a3-f99b288746d7": {
       "source": "Screen Space Tessellation",
       "context": "rocks::PlumeRibbonRendererProperties::screenSpaceTessellation DisplayName"
+    },
+    "c73da41d-855c-2d83-68c9-f6852e1ed486": {
+      "source": "Two D",
+      "context": "rocks::PlumeGpuDispatchType::TwoD DisplayName"
     },
     "c7a292cc-f3f1-73e4-b85e-dace00bdbfea": {
       "source": "Blue Curve",
@@ -2584,6 +2756,10 @@
       "source": "Lod Range",
       "context": "rocks::PlumeMeshRendererMesh::lodRange DisplayName"
     },
+    "d9afa3b8-024b-90df-d02e-019dd258385b": {
+      "source": "Element Count X",
+      "context": "rocks::PlumeSimulationStage::elementCountX DisplayName"
+    },
     "da3aa590-2101-2279-4a15-ab25f449116f": {
       "source": "Disable Debug Switches",
       "context": "rocks::PlumeCookOptions::disableDebugSwitches DisplayName"
@@ -2595,6 +2771,10 @@
     "da568c87-694e-a47c-c856-e2a0031e892f": {
       "source": "Is Static",
       "context": "rocks::PlumeStoredParameter::isStatic DisplayName"
+    },
+    "da8cb3ba-a4fd-3f77-d0c5-1352b24be9e5": {
+      "source": "Plume Mesh Static Switch Material",
+      "context": "rocks::PlumeMeshStaticSwitchMaterial DisplayName"
     },
     "da9355e3-720e-ae31-26f4-5128d01b6863": {
       "source": "Explicit Emitter",
@@ -2804,6 +2984,14 @@
       "source": "Graph",
       "context": "rocks::PlumeEmitterVersion::graph DisplayName"
     },
+    "e9d8f755-3740-7f5b-c489-e8b51d1fbe3e": {
+      "source": "One D",
+      "context": "rocks::PlumeGpuDispatchType::OneD DisplayName"
+    },
+    "e9ea9472-2295-6e47-1e08-8b94a49a0f5b": {
+      "source": "Direct Set",
+      "context": "rocks::PlumeIterationSource::DirectSet DisplayName"
+    },
     "ea15ec20-819c-b850-8490-03dd8c3ac4e9": {
       "source": "Alpha Threshold",
       "context": "rocks::PlumeSpriteRendererProperties::alphaThreshold DisplayName"
@@ -2832,6 +3020,10 @@
       "source": "Scale",
       "context": "rocks::PlumeRibbonUvSettings::scale DisplayName"
     },
+    "eaf7f44d-ac5f-83ab-992c-c97041cd5b7b": {
+      "source": "Data Port",
+      "context": "rocks::PlumeSimulationStage::dataPort DisplayName"
+    },
     "eb0bead6-b9f8-4cff-3621-df270d274b53": {
       "source": "Emitter Version",
       "context": "rocks::PlumeEmitterSlot::emitterVersion DisplayName"
@@ -2840,6 +3032,10 @@
       "source": "Flipbook Suffix Num Digits",
       "context": "rocks::PlumeMeshRendererProperties::flipbookSuffixNumDigits DisplayName"
     },
+    "eba535f9-0bb8-4fb9-1055-92832a20417f": {
+      "source": "Id",
+      "context": "rocks::PlumeSimulationStage::id DisplayName"
+    },
     "ebf1d190-594c-2bfd-2919-72cee99548c4": {
       "source": "Sync Gpu to Cpu",
       "context": "rocks::PlumeGpuSyncMode::SyncGpuToCpu DisplayName"
@@ -2847,6 +3043,14 @@
     "ec29e935-bfd6-a8e0-d017-c39d06a340a2": {
       "source": "Screen",
       "context": "rocks::PlumeRibbonFacingMode::Screen DisplayName"
+    },
+    "ec47cc2d-c5c3-ee30-b2ab-ff7b0804e4c7": {
+      "source": "Direct Dispatch Type",
+      "context": "rocks::PlumeSimulationStage::directDispatchType DisplayName"
+    },
+    "ec593e25-862c-a819-043f-c0b7f4c6dcbb": {
+      "source": "Plume Simulation Stage",
+      "context": "rocks::PlumeSimulationStage DisplayName"
     },
     "ec9d92ce-8af7-d6e2-dbae-b038309a592a": {
       "source": "Values",
@@ -2927,6 +3131,10 @@
     "f324aaed-093f-d181-21ae-fe1924920f37": {
       "source": "Value",
       "context": "rocks::PlumeMaterialVectorParameter::value DisplayName"
+    },
+    "f3477cfa-93e9-de7b-cac3-fd23132e5709": {
+      "source": "Plume Direct Dispatch Element Type",
+      "context": "rocks::PlumeDirectDispatchElementType DisplayName"
     },
     "f3e7a900-60f6-519c-0ba8-a582fc691a38": {
       "source": "Approximate",
@@ -3047,6 +3255,10 @@
     "fe012c87-b015-a286-a2df-c268f018a695": {
       "source": "Id",
       "context": "rocks::PlumeEmitterSlot::id DisplayName"
+    },
+    "fe0468fc-6f82-e70d-7117-998751fcd02f": {
+      "source": "Plume Gpu Dispatch Type",
+      "context": "rocks::PlumeGpuDispatchType DisplayName"
     },
     "ff0369d4-d9ed-00da-35b4-9826de4b484c": {
       "source": "Offset",

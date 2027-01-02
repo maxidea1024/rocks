@@ -154,7 +154,7 @@ internal static partial class SelfTests
                 phases.RecordTo(evidence);
                 Verify.Equal(previousStatus, evidence.GitStatusAtStart, preset + ": git status at the start");
                 BuildEvidenceDocument report = await evidence.FinishAsync();
-                Verify.That(report.Status == "PASS" && report.GitBeforeFromPreviousBuild, preset + ": " + report.Error);
+                Verify.That(report.Status == "PASS" && report.GitBeforeFromPreviousBuild && report.GitAfterFromStart, preset + ": " + report.Error);
                 Verify.That(report.Steps.Any(step => step.Name == "prepare.source-snapshot.files"), preset + ": the sources are scanned at the start");
                 previousStatus = chain.Latest!.GitStatus;
             }
@@ -172,7 +172,16 @@ internal static partial class SelfTests
             Verify.That(edited.GitStatusAtStart!.Contains("source.h", StringComparison.Ordinal), "A changed source refreshes the status");
             BuildEvidenceDocument editedReport = await edited.FinishAsync();
             Verify.That(editedReport.Status == "PASS" && !editedReport.GitBeforeFromPreviousBuild, "A changed source asks git again");
-            Verify.Equal("FAIL", (await main.FinishAsync()).Status, "The outer build still sees the edit");
+
+            // 도중에 커밋하면 끝에 다시 묻는다.
+            BuildEvidence committing = await BuildEvidence.StartAsync(temporary.Root, "committing", chain: chain);
+            await GitAsync("add", "Engine/source.h");
+            await GitAsync("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--no-gpg-sign", "-m", "third");
+            BuildEvidenceDocument committingReport = await committing.FinishAsync();
+            Verify.That(committingReport.GitBeforeFromPreviousBuild && !committingReport.GitAfterFromStart &&
+                !chain.Latest!.GitStatus!.Contains("source.h", StringComparison.Ordinal), "A commit during the build asks git at the end");
+            BuildEvidenceDocument mainReport = await main.FinishAsync();
+            Verify.That(mainReport.Status == "FAIL" && !mainReport.GitAfterFromStart, "The outer build still sees the edit and asks git at the end");
 
             // 다른 저장소의 snapshot은 받지 않는다.
             using TemporaryDirectory other = new();
@@ -196,7 +205,7 @@ internal static partial class SelfTests
             BuildEvidence edited = await BuildEvidence.StartAsync(temporary.Root, "edited", chain: chain);
             temporary.Write("Engine/source.h", "B\n");
             BuildEvidenceDocument report = await edited.FinishAsync();
-            Verify.That(report.Status == "FAIL" && !report.SourceStableDuringRun, "An edit during a chained build");
+            Verify.That(report.Status == "FAIL" && !report.SourceStableDuringRun && !report.GitAfterFromStart, "An edit during a chained build");
 
             // 앞 빌드가 끝난 뒤에 고치고 이 빌드의 도중에 되돌린 것도 잡는다. 앞 빌드의 끝을 시작으로 삼으면 놓친다.
             temporary.Write("Engine/source.h", "C\n");
