@@ -10,6 +10,7 @@ namespace rocks {
 
 class LightingValidityTable;
 class World;
+struct LightBakeInstanceQuery;
 
 // 에디터 조명 유효성 판정 hook이다(Docs/Design/Ignis 11.3.1·14.9.10절). 구운 결과가 지금 편집
 // 상태와 맞는지를 Ignis가 판정한다 — 지문의 재료(메시 원본·조명 자료의 EditorOnly 칸)를 에디터
@@ -42,6 +43,10 @@ public:
     // 아직 모르면 참이다.
     virtual bool IsInstanceValid(World& world, ObjectHandle component,
                                  const LightmapInstanceEntry& entry) noexcept = 0;
+
+    // query의 인스턴스들의 지금 지문이 entry와 같은지다(14.8.12절). 재료를 아직 모르면 참이다.
+    virtual bool AreInstancesValid(World& world, const LightBakeInstanceQuery& query,
+                                   const LightmapInstanceEntry& entry) noexcept = 0;
 
     // light(살아 있는 광원 컴포넌트)의 지금 지문이 entry(판정 테이블의 항목)와 같은지다.
     virtual bool IsLightValid(World& world, ObjectHandle light,
