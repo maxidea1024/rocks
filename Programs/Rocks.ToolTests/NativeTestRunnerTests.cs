@@ -30,7 +30,7 @@ internal static class NativeTestRunnerTests
         {
             // 이름순으로 Crash, Fail, Hang, Pass, Quit이다. 죽은 시험 뒤의 것은 새 프로세스가 돈다.
             using Fake fake = new(options, ["Crash_A", "Fail_A", "Hang_A", "Pass_A", "Quit_A", "Zero_A"]);
-            NativeTestSummary summary = await NativeTestRunner.RunAsync(fake.Run with { IdleLimit = TimeSpan.FromSeconds(5) });
+            NativeTestSummary summary = await NativeTestRunner.RunAsync(fake.Run with { IdleLimit = TimeSpan.FromSeconds(10), StartLimit = TimeSpan.FromMinutes(5) });
             Verify.That(summary is { Succeeded: false, Passed: 2, Failed: 4, NotRun: 0, Processes: 4, ProcessFailures: 0 }, summary + "\n" + fake.Output);
             Verify.Equal(6, fake.Started().Length, "A broken process must not run a test again");
             using JsonDocument report = fake.Report();

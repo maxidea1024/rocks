@@ -416,7 +416,7 @@ public sealed class NativeTestRunner
                     TimeSpan passedTime = Stopwatch.GetElapsedTime(last);
                     last = Stopwatch.GetTimestamp();
                     idle = moved ? TimeSpan.Zero : idle + (passedTime < TimeSpan.FromSeconds(5) ? passedTime : PollInterval);
-                    TimeSpan limit = ended ? run.EndLimit : run.IdleLimit;
+                    TimeSpan limit = ended ? run.EndLimit : left.Count == names.Count ? run.StartLimit ?? run.IdleLimit : run.IdleLimit;
                     if (idle > limit && !process.IsCompleted)
                     {
                         interruption = ended

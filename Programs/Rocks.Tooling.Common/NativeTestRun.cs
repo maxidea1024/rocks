@@ -50,6 +50,10 @@ public sealed record NativeTestRun(string Executable, string WorkingDirectory, s
     // 저장소의 상태를 글로 준다. 시험이 git 없이 지문을 바꿀 때 쓴다.
     internal Func<CancellationToken, Task<string>>? SourceState { get; init; }
 
+    // 첫 시험이 시작하기까지의 제한이다. null이면 IdleLimit과 같다. 시험이 IdleLimit을 짧게 두어도 바쁜 컴퓨터에서 프로세스가 켜지는 시간은
+    // 세지 않게 한다.
+    internal TimeSpan? StartLimit { get; init; }
+
     // END 뒤에 출력이 닫히기를 기다리는 시간이다.
     internal TimeSpan EndLimit { get; init; } = TimeSpan.FromMinutes(1);
 }
