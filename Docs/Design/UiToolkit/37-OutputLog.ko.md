@@ -41,7 +41,7 @@
 - 목록:
   - 가상 `ListView`이고 행 높이는 고정 한 줄이다(Mono 글꼴 줄 높이).
   - 여러 줄 메시지는 줄마다 행으로 나누고 수준·분류는 첫 줄의 것을 쓴다.
-  - 행 글자는 `"[Category] Message"`다. UE 기본 형식(분류: 메시지)과 같은 정보이고, UiDemo 앞 견본의 모양을 잇는다.
+  - 행 글자는 UE와 같은 `"Category: Level: Message"`다(Level은 Info가 아닐 때만 — 2027-01-03 개정, RocksStrata 21.8절). `SetTimestamps`를 켜면 앞에 시각이 붙는다.
   - 색은 수준별이다: Warning은 `Warning`, Error·Fatal은 `Error`, 그 밖은 `Foreground`.
   - 고르기는 여러 개(Shift·Ctrl)이고, Ctrl+C·행 메뉴 Copy가 고른 줄을 클립보드에 넣는다.
   - 행 메뉴: Copy, Select All, Clear Log(UE "Clear Log" — sink를 비운다).

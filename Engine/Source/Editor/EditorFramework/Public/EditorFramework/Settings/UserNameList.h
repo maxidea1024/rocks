@@ -23,6 +23,10 @@ ROCKS_EDITORFRAMEWORK_API bool ContainsUserName(Span<const String> names, String
 ROCKS_EDITORFRAMEWORK_API Result<void> CopyUserNames(Span<const String> names,
                                                      Array<String>& out) noexcept;
 
+// names의 설정 값 글을 빈 text에 쓴다. 오류: 할당 실패.
+ROCKS_EDITORFRAMEWORK_API Result<void> JoinUserNames(Span<const String> names,
+                                                     StringBuilderBase& text) noexcept;
+
 // names에서 name을 넣거나 뺀 목록을 빈 next에 만들고, 그 설정 값 글을 빈 text에 쓴다. 넣은 이름은
 // 끝에 선다. 오류: 할당 실패.
 ROCKS_EDITORFRAMEWORK_API Result<void> ToggleUserName(Span<const String> names, StringView name,

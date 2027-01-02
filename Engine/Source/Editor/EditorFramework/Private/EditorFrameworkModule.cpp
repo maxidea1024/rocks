@@ -42,6 +42,7 @@
 #include "Shell/ShellLightBake.h"
 #include "Shell/ShellLightingMenu.h"
 #include "Shell/ShellLightingPreferences.h"
+#include "Shell/ShellOutputLogPreferences.h"
 #include "Shell/ShellLightingResults.h"
 #include "Shell/ShellLightingSettingsNotice.h"
 #include "Shell/ShellLightingValidity.h"
@@ -119,6 +120,7 @@
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
 #include <EditorBackend/Documents/SideDrawerSettings.generated.h>
+#include <EditorBackend/Diagnostics/OutputLogSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.h>
 #include <EditorBackend/Navigation/NavigationBuildUserSettings.generated.h>
@@ -663,12 +665,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
         LoadConsoleHistory(allocator, console);
     }
 
+    ShellOutputLogPreferences outputLogPreferences(allocator);
+    if (!headless && args.settings != nullptr) {
+        outputLogPreferences.Attach(*args.settings, platform::PhysicalFileSystem());
+    }
+
+    tryout.SetOnStarting(Delegate<void()>::CreateRaw(&outputLogPreferences,
+                                                     &ShellOutputLogPreferences::OnTryoutStarting));
+    ROCKS_ON_SCOPE_EXIT {
+        tryout.SetOnStarting({});
+    };
     ShellOutputLog outputLog{.sink = args.logSink,
                              .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
                                                     : SharedPtr<ui::TextShaper>(),
                              .view = {},
                              .console = &console,
-                             .menus = &menus};
+                             .menus = &menus,
+                             .preferences = &outputLogPreferences};
     // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(50장). 소스와 장면 연결이 선 뒤 켠다.
     ShellUnsavedEditsView unsavedEditsView(assetEditing.Editing(), assetSource, sceneConnection);
     ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),
@@ -2477,6 +2490,11 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
 
     // 창 오른쪽 옆 칸의 상태(RocksStrata 20.13절 7)다.
     if (auto registered = context.RegisterSettings<SideDrawerSettings>(); !registered) {
+        return registered;
+    }
+
+    // Output Log 창의 시각 표시와 거르기(RocksStrata 21.8절)다.
+    if (auto registered = context.RegisterSettings<OutputLogSettings>(); !registered) {
         return registered;
     }
 

@@ -1,6 +1,7 @@
 #include "ShellContent.h"
 
 #include "ShellContentMargins.h"
+#include "ShellOutputLogPreferences.h"
 #include "ShellStatusBar.h"
 #include "ToolPartsGallery.h"
 
@@ -134,6 +135,17 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
                             return filled ? menus->Fill(ShellOutputLogContextMenuName, menu, fill)
                                           : Move(filled);
                         });
+            }
+
+            if (ShellOutputLogPreferences* preferences = source->preferences) {
+                args.fillSettingsMenu =
+                    Delegate<Result<void>(ui::MenuBuilder&, ui::OutputLog&)>::CreateRaw(
+                        preferences, &ShellOutputLogPreferences::FillMenu);
+                args.onFiltersChanged = Delegate<void(ui::OutputLog&)>::CreateRaw(
+                    preferences, &ShellOutputLogPreferences::SaveFilters);
+                if (auto shown = preferences->Show(view.Value()); !shown) {
+                    return Result<SharedPtr<ui::Element>>::Failure(shown.Error());
+                }
             }
 
             if (auto ready = view.Value()->Initialize(Move(args)); !ready) {

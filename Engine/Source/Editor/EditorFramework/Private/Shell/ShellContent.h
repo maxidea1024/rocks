@@ -29,6 +29,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class ShellExtensions;
+class ShellOutputLogPreferences;
 
 // 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100·20.10절 STD158·20.11절
 // STD164): 위 주 툴바 줄, 주 독 영역(그 위에 서랍 층을 겹친다), 아래 한 줄 상태 표시줄(서랍 단추
@@ -91,6 +92,8 @@ struct ShellOutputLog {
     ui::ConsoleSession* console = nullptr;
     // 행 메뉴에 ShellOutputLogContextMenuName을 더한다(null이면 기본 항목만 있다).
     MenuRegistry* menus = nullptr;
+    // 시각 표시·거르기 설정과 Settings 메뉴다(null이면 Settings 단추가 없다).
+    ShellOutputLogPreferences* preferences = nullptr;
 };
 
 // 셸 기본 패널 둘을 등록하고 연다(owner는 EditorFramework). Output Log 패널은 log의 고리를 읽는

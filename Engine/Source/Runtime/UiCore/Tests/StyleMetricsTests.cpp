@@ -338,8 +338,8 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(core.Find<OutputLogStyle>("OutputLog")->background.cornerRadii == Radii(6));
     const OutputLogStyle* log = core.Find<OutputLogStyle>("OutputLog");
     REQUIRE(log);
-    CHECK(log->outerPadding == 4.5f && log->barGap == 5.0f && log->textInset == 5.0f &&
-          log->filterLabelGap == 3.0f);
+    CHECK(log->outerPadding == 4.5f && log->barGap == 5.0f &&
+          log->listPadding == Vec4(8, 3, 0, 4) && log->filterLabelGap == 3.0f);
     const ChartStyle* chart = core.Find<ChartStyle>(ChartStyleName);
     REQUIRE(chart);
     CHECK(chart->plotMargin == ChartPlotMargin && chart->legendSpacing == ChartLegendSpacing);
