@@ -21,6 +21,7 @@
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLens.h>
 #include <Renderer/PostVisualizeMotion.h>
+#include <Renderer/ReflectionCaptureCost.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneConstantsSetup.h>
@@ -1984,13 +1985,18 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, Span<const 
     // 장면 capture sky face view(30.3절 RS7b5c2)와 반사 capture face view(30.3절 RS7b2)다(packet
     // view 뒤, 이력 없음 — sky가 먼저라 같은 프레임 반사 capture가 새 sky로 셰이딩된다).
     const usize packetViews = viewCount_;
-    if (auto sky = AddSkyLightCaptureViews(scene, gpuScene, frame, undrawn); !sky) {
+    const RenderPath capturePath = ReflectionCaptureRenderPath(
+        Views(), PolyteRowSource(scene, gpuScene, meshes_, polyte_).IsActive());
+    if (auto sky = AddSkyLightCaptureViews(scene, gpuScene, frame, capturePath, undrawn); !sky) {
         return sky;
     }
 
-    if (auto captures = AddReflectionCaptureViews(scene, gpuScene, frame, undrawn); !captures) {
+    if (auto captures = AddReflectionCaptureViews(scene, gpuScene, frame, capturePath, undrawn);
+        !captures) {
         return captures;
     }
+
+    CountCaptureTriangles(packetViews);
 
     if (undrawn > 0) {
         undrawnInstances_ += undrawn;
@@ -3710,7 +3716,8 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
 }
 
 Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                               uint64 frame, uint32& undrawn) noexcept {
+                                               uint64 frame, RenderPath path,
+                                               uint32& undrawn) noexcept {
     skyLight_.firstCaptureView = static_cast<uint32>(viewCount_);
     if (!skyLight_.captureViews) {
         return Result<void>::Success();
@@ -3731,7 +3738,9 @@ Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const G
         desc.outputSize = IntVec2(size, size);
         // 장면 capture는 1, 하늘 메시 실시간 capture는 2⁻⁴다(53.2절 — 대기 capture와 같은 배율).
         desc.preExposure = skyLight_.exposure;
-        desc.renderPath = RenderPath::ForwardPlus;
+        // 하늘 메시에는 Polyte가 없다.
+        desc.renderPath = skyLight_.skyMeshes ? RenderPath::ForwardPlus : path;
+        desc.subsurfaceEnable = false;
         desc.post.antiAliasing = AntiAliasingMethod::None;
         desc.subsurfaceTransmittanceDistance = captureSubsurfaceTransmittanceDistance_;
         auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
@@ -3759,7 +3768,8 @@ Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const G
 }
 
 Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                                 uint64 frame, uint32& undrawn) noexcept {
+                                                 uint64 frame, RenderPath path,
+                                                 uint32& undrawn) noexcept {
     const int32 size = static_cast<int32>(reflectionCaptureResolution_);
     for (uint32 jobIndex = 0; jobIndex < reflectionCaptures_.jobs.Size(); ++jobIndex) {
         ReflectionCaptureFrameJob& job = reflectionCaptures_.jobs[jobIndex];
@@ -3784,7 +3794,9 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
             desc.bufferSize = IntVec2(size, size);
             desc.outputSize = IntVec2(size, size);
             desc.preExposure = 1.0f;
-            desc.renderPath = RenderPath::ForwardPlus;
+            desc.renderPath = path;
+            // Forward+로 찍은 캡처와 같도록 화면 공간 산란을 하지 않는다.
+            desc.subsurfaceEnable = false;
             desc.post.antiAliasing = AntiAliasingMethod::None;
             desc.subsurfaceTransmittanceDistance = captureSubsurfaceTransmittanceDistance_;
             auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
@@ -3808,6 +3820,33 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
     }
 
     return Result<void>::Success();
+}
+
+void Renderer::CountCaptureTriangles(usize firstView) noexcept {
+    uint64 triangles = 0;
+    for (usize index = firstView; index < viewCount_; ++index) {
+        triangles += CountBatchTriangles(views_[index].baseBatches.View(), meshes_);
+    }
+
+    reflectionCaptures_.meshTriangles = triangles;
+    if (viewCount_ == firstView) {
+        return;
+    }
+
+    const bool tooMany = triangles > ReflectionCaptureTriangleLimit;
+    if (tooMany && !captureTrianglesReported_) {
+        constexpr uint64 Million = 1'000'000;
+        Log::Warning(LogRenderer,
+                     "Captures draw up to {Count} million triangles of ordinary meshes this frame "
+                     "({Views} faces, "
+                     "limit {Limit} million); the GPU may take seconds or be reset. Use Polyte, "
+                     "simpler fallback "
+                     "meshes or a shorter draw distance (reported once)",
+                     triangles / Million, static_cast<uint32>(viewCount_ - firstView),
+                     ReflectionCaptureTriangleLimit / Million);
+    }
+
+    captureTrianglesReported_ = tooMany;
 }
 
 void Renderer::PruneHistory(const RenderScene& scene) noexcept {

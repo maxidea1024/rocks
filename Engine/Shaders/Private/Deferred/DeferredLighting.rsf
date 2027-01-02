@@ -53,7 +53,12 @@ float4 ReflectionEnvironmentPixel(float4 svPosition : SV_Position) : SV_Target0 
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
-    const DeferredPixel decoded = DecodeDeferredPixel(svPosition);
+    DeferredPixel decoded = DecodeDeferredPixel(svPosition);
+    // 캡처의 면은 반사광을 지우므로 ClearCoat의 겉층도 없다(Forward+의 ForwardSkyLight와 같다).
+    if (IsCaptureFaceView() && SkyLightingUsesClearCoatLayers(decoded.lit.shading)) {
+        decoded.lit.shading.shadingModel = ShadingModelDefaultLit;
+    }
+
     const float viewDepth = mul(float4(decoded.position, 1.0), translatedWorldToView).z;
     const float4 ssr = DeferredScreenReflections(svPosition);
     const LightingSplit sky =

@@ -224,6 +224,9 @@ struct ReflectionCaptureFrame {
     // capture α(30.3절 — sky light가 있으면 문턱 거리에서 0으로)다.
     bool skyLightPresent = false;
     double skyDistanceThreshold = 0.0;
+    // 이 프레임에 찍은 면(장면을 찍는 sky light의 면 포함)이 보통 메시로 그리는 삼각형
+    // 수다(CountBatchTriangles).
+    uint64 meshTriangles = 0;
 };
 
 // InstanceIndices 상한 기본값이다(장치 texel buffer 원소 최소 보장).
@@ -1415,7 +1418,7 @@ private:
     void BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept;
     // 장면 capture sky를 찍는 프레임이면 face view 6개를 덧붙인다(반사 capture view 앞).
     Result<void> AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                         uint64 frame, uint32& undrawn) noexcept;
+                                         uint64 frame, RenderPath path, uint32& undrawn) noexcept;
     // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
@@ -1533,7 +1536,9 @@ private:
     bool FirstLightFunctionReport(RenderMaterialId material) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
     Result<void> AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
-                                           uint64 frame, uint32& undrawn) noexcept;
+                                           uint64 frame, RenderPath path, uint32& undrawn) noexcept;
+    // 캡처의 면 view(firstView부터)가 보통 메시로 그리는 삼각형을 세고, 너무 많으면 알린다.
+    void CountCaptureTriangles(usize firstView) noexcept;
     bool CheckView(const RendererFramePacket& packet, usize index) noexcept;
     ViewHistoryEntry* FindHistory(RenderSceneId scene, ViewId view) noexcept;
     void PruneHistory(const RenderScene& scene) noexcept;
@@ -1757,6 +1762,9 @@ private:
     uint32 lastCapturesDropped_ = 0;
     // 장면 준비 전이라 capture를 미뤘음을 알렸는가(Info — 미루기가 끝나면 다시 알릴 수 있다)다.
     bool capturesDeferredReported_ = false;
+    // 캡처가 보통 메시로 그리는 삼각형이 한도를 넘었음을 알렸는가다(한도 안으로 돌아온 캡처가
+    // 있으면 다시 알릴 수 있다).
+    bool captureTrianglesReported_ = false;
     // sky light 알림의 직전 값이다(바뀔 때 한 번 — cube 크기 자름).
     uint32 skyLightClampedResolution_ = 0;
     // 그림자 생략·강등 수가 바뀔 때 Warning 한 번이다(26.4절 — 직전 값).
