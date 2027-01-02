@@ -190,6 +190,29 @@ TEST(HlodStandInBaker_KeyFollowsTheContentOfTheStageBelow) {
     CHECK(!(prepared.key == first));
 }
 
+// 준비한 뒤에 저장한 메시로 구운 결과는 쓰지 않는다.
+TEST(HlodStandInBaker_RefusesMeshSavedWhileBaking) {
+    BakerScene scene("hlod-baker-changed");
+    REQUIRE(scene.ready);
+    HlodStandInBaker baker = scene.MakeBaker();
+    REQUIRE(baker.Begin());
+    HlodPreparedStandIn prepared(scene.GetAllocator());
+    HlodStandInFailure failure(scene.GetAllocator());
+    auto ready = scene.Prepare(baker, prepared, failure);
+    REQUIRE((ready && ready.Value()));
+    REQUIRE(scene.EditAsset<StaticMesh>(ChairMesh, [](StaticMesh& mesh) noexcept {
+        mesh.virtualGeometry.enabled = !mesh.virtualGeometry.enabled;
+        return true;
+    }));
+    REQUIRE(scene.scene.set->Save(FixedId(ChairMesh), scene.scene.lock, EditorSaveOptions{}));
+    Array<HlodOutputComponent> components(scene.GetAllocator());
+    auto baked = baker.Bake(prepared, components, failure);
+    REQUIRE(baked);
+    CHECK((!baked.Value() && components.IsEmpty()));
+    CHECK((failure.problem == HlodStandInProblem::SourceChanged &&
+           failure.asset == FixedId(ChairMesh)));
+}
+
 // 한 대신의 실패는 오류가 아니고 까닭을 남긴다.
 TEST(HlodStandInBaker_ReportsWhatIsMissing) {
     BakerScene scene("hlod-baker-missing");

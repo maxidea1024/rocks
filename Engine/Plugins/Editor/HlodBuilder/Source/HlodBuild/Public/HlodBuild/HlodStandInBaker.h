@@ -83,6 +83,7 @@ private:
                            HlodPreparedStandIn& out, HlodStandInFailure& failure) noexcept;
     Result<bool> ReadMeshes(HlodPreparedPart& part, HlodStandInFailure& failure) noexcept;
     Result<bool> ReadScreenSizes(HlodPreparedPart& part, HlodStandInFailure& failure) noexcept;
+    Result<bool> CheckUnchanged(const HlodPreparedPart& part, HlodStandInFailure& failure) noexcept;
     Result<void> MakeKey(Span<const ContentHash> contents, HlodPreparedStandIn& out) noexcept;
 
     Allocator& allocator_;

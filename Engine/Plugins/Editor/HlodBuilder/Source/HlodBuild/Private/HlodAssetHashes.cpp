@@ -28,6 +28,17 @@ Result<ContentHash> HlodAssetHashes::Mesh(const AssetId& mesh) noexcept {
     return Closure(mesh, DependencyKindBit(PackageDependencyKind::Build), meshes_);
 }
 
+Result<bool> HlodAssetHashes::IsMeshUnchanged(const AssetId& mesh) noexcept {
+    const ContentHash* before = meshes_.Find(mesh);
+    if (before == nullptr) {
+        return Result<bool>::Success(true);
+    }
+
+    Known fresh(allocator_);
+    auto now = Closure(mesh, DependencyKindBit(PackageDependencyKind::Build), fresh);
+    return now ? Result<bool>::Success(now.Value() == *before) : Result<bool>::Failure(now.Error());
+}
+
 Result<ContentHash> HlodAssetHashes::Material(const AssetId& material) noexcept {
     return Closure(material,
                    DependencyKindBit(PackageDependencyKind::Hard) |

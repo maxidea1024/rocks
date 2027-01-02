@@ -37,6 +37,10 @@ public:
     // 머티리얼을 평가한 결과를 정하는 것이다. Hard와 Build 의존을 따라간다(부모, 텍스처, 함수).
     Result<ContentHash> Material(const AssetId& material) noexcept;
 
+    // Mesh로 구한 뒤로 그 파일들이 그대로인지다. 다른 프로세스가 저장한 것도 안다. 바뀌지 않은
+    // 파일은 다시 읽지 않는다. Mesh로 구한 적이 없으면 참이다. 오류: Mesh와 같다.
+    Result<bool> IsMeshUnchanged(const AssetId& mesh) noexcept;
+
 private:
     using Known = HashMap<AssetId, ContentHash, SeededHash<AssetId>>;
 

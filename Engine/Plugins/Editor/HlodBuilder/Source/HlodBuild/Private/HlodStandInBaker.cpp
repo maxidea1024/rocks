@@ -188,13 +188,14 @@ Result<bool> HlodStandInBaker::ReadMeshes(HlodPreparedPart& part,
             continue;
         }
 
-        if (auto read = meshes_.Read(mesh); !read) {
-            return Refuse(failure, HlodStandInProblem::SourceMissing, read.Error(), mesh);
-        }
-
+        // 해시를 먼저 구해야 읽는 사이에 바뀐 것도 CheckUnchanged가 찾는다.
         auto content = hashes_.Mesh(mesh);
         if (!content) {
             return Refuse(failure, HlodStandInProblem::SourceMissing, content.Error(), mesh);
+        }
+
+        if (auto read = meshes_.Read(mesh); !read) {
+            return Refuse(failure, HlodStandInProblem::SourceMissing, read.Error(), mesh);
         }
 
         HlodMeshFacts facts(allocator_);
@@ -257,12 +258,36 @@ Result<bool> HlodStandInBaker::Bake(HlodPreparedStandIn& prepared, Array<HlodOut
         }
     }
 
+    for (const HlodPreparedPart& part : prepared.parts) {
+        auto same = CheckUnchanged(part, failure);
+        if (!same || !same.Value()) {
+            return same;
+        }
+    }
+
     if (auto reserved = out.TryReserve(out.Size() + built.components.Size()); !reserved) {
         return Result<bool>::Failure(reserved.Error());
     }
 
     for (HlodOutputComponent& component : built.components) {
         (void)out.TryPushBack(Move(component));
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 바뀐 내용으로 구운 결과에 옛 key가 붙지 않게 한다.
+Result<bool> HlodStandInBaker::CheckUnchanged(const HlodPreparedPart& part,
+                                              HlodStandInFailure& failure) noexcept {
+    for (const HlodMeshFacts& facts : part.meshes) {
+        auto same = hashes_.IsMeshUnchanged(facts.mesh);
+        if (!same) {
+            return Refuse(failure, HlodStandInProblem::SourceChanged, same.Error(), facts.mesh);
+        }
+
+        if (!same.Value()) {
+            return Refuse(failure, HlodStandInProblem::SourceChanged, ErrorCode::Busy, facts.mesh);
+        }
     }
 
     return Result<bool>::Success(true);

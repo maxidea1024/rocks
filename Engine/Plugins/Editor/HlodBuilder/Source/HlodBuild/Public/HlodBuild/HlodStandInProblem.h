@@ -13,6 +13,8 @@ enum class HlodStandInProblem : uint8 {
     BuilderMissing,
     // 메시를 열거나 빌드할 수 없다(HlodSourceMissing).
     SourceMissing,
+    // 굽는 동안 메시의 파일이 바뀌었다(HlodSourceChanged).
+    SourceChanged,
     // 빌더가 실패했다.
     BuildFailed
 };
