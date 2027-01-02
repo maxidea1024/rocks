@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderClothUpdate.h>
 #include <RenderData/RenderCustomDepth.h>
+#include <RenderData/RenderCustomPrimitiveDataUpdate.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderLightmapTexelMarks.h>
@@ -14,6 +15,7 @@
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderOcclusionTest.h>
+#include <RenderData/RenderParameterCollectionUpdate.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/RenderInstanceLods.h>
@@ -40,9 +42,10 @@
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
 // profile 추가 → profile 갱신 → 머티리얼 추가 → 머티리얼 갱신 → 메시 추가 → 인스턴스 제거 →
-// 인스턴스 추가 → 변환 갱신 → 묶음 갱신 → 스플라인 메시 갱신 → 플래그 갱신 → 머티리얼 배정 → 메시
-// 제거 → 머티리얼 제거 → profile 제거(23.4절 테이블·32.6.5절 — 같은 packet에서 인스턴스를 지우거나
-// 다른 머티리얼로 다시 묶은 뒤 옛 머티리얼을 지우고, 그 머티리얼이 놓은 profile을 지울 수 있다).
+// 인스턴스 추가 → 변환 갱신 → 묶음 갱신 → 스플라인 메시 갱신 → custom primitive data 갱신 → 플래그
+// 갱신 → 머티리얼 배정 → 메시 제거 → 머티리얼 제거 → profile 제거(23.4절 테이블·32.6.5절 — 같은
+// packet에서 인스턴스를 지우거나 다른 머티리얼로 다시 묶은 뒤 옛 머티리얼을 지우고, 그 머티리얼이
+// 놓은 profile을 지울 수 있다).
 // 같은 목록 안 같은 id 명령은 목록 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역
 // 테이블이다(장면 여럿이 같이 쓴다).
 //
@@ -260,6 +263,10 @@ struct RenderInstanceDesc {
     //   const RenderMaterialId polyteMaterials[] = {maskedLeaf, {}};
     //   desc.polyteSectionMaterials = polyteMaterials;
     Span<const RenderMaterialId> polyteSectionMaterials;
+    // 머티리얼이 번호로 읽는 물체의 값(custom primitive data — 58.2절)이다. 비유한 값은 0이 되고
+    // RenderMaxCustomPrimitiveData개 뒤는 버린다. 바꾸려면
+    // SceneChangeList::customPrimitiveDataUpdates를 쓴다. 장면이 복사한다(packet arena 수명).
+    Span<const float> customPrimitiveData;
 };
 
 struct RenderMeshAdd {
@@ -418,6 +425,10 @@ struct SceneChangeList {
     Span<const RenderInstanceGroupUpdate> instanceGroupUpdates;
     // 스플라인 메시의 곡선과 휜 상자다(56.2절 — 추가와 변환 뒤에 적용한다).
     Span<const RenderSplineMeshUpdate> splineMeshUpdates;
+    // 물체의 custom primitive data다(58.2절 — 추가와 변환 뒤에 적용한다).
+    Span<const RenderCustomPrimitiveDataUpdate> customPrimitiveDataUpdates;
+    // 이 장면의 파라미터 컬렉션 값이다(MaterialSystem 9.9절). 다른 목록과 순서가 없다.
+    Span<const RenderParameterCollectionUpdate> parameterCollectionUpdates;
     // 변환과 같은 단계에 적용한다(추가 뒤).
     Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
@@ -489,6 +500,9 @@ struct SceneChangeList {
     // 지형 component의 편집 선택 표시만 바꾼다(값 교체 다음에 적용한다). 행 revision이 오르지 않아
     // 그림자 캐시가 그대로다(Docs/Design/Renderer 45.2.13절).
     Span<const RenderTerrainEditorFlagsUpdate> terrainEditorFlagUpdates;
+    // 지형 component의 custom primitive data만 바꾼다(값 교체 다음에 적용한다). 행 revision은
+    // 오르지 않는다. 깊이가 머티리얼을 읽는 지형만 그림자를 다시 그린다(Renderer 58.6절).
+    Span<const RenderTerrainCustomPrimitiveDataUpdate> terrainCustomPrimitiveDataUpdates;
     // 지형 component를 대신 그리는 Polyte 메시만 바꾼다(값 교체 다음에 적용한다). 행 revision은
     // 오르지 않는다: 무엇으로 그리는지가 바뀌면 그림자의 정적 caster 목록이 바뀐다(지형 16.6절).
     Span<const RenderTerrainPolyteUpdate> terrainPolyteUpdates;
@@ -564,7 +578,8 @@ inline bool HasDrawnSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.meshUpdates.IsEmpty() ||
         !changes.transforms.IsEmpty() || !changes.instanceGroupUpdates.IsEmpty() ||
-        !changes.splineMeshUpdates.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
+        !changes.splineMeshUpdates.IsEmpty() || !changes.customPrimitiveDataUpdates.IsEmpty() ||
+        !changes.parameterCollectionUpdates.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
         !changes.flagUpdates.IsEmpty() || !changes.sectionStateUpdates.IsEmpty() ||
         !changes.instanceLods.IsEmpty() || !changes.skinPoses.IsEmpty() ||
         !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
@@ -584,12 +599,13 @@ inline bool HasDrawnSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.virtualTextureVolumeUpdates.IsEmpty() ||
         !changes.virtualTextureInvalidates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
-        !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
-        !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
-        !changes.lightmapAtlasReplaces.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
-        !changes.volumeLightmapAdds.IsEmpty() || !changes.volumeLightmapUses.IsEmpty() ||
-        !changes.volumeLightmapRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
-        !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.terrainEditorFlagUpdates.IsEmpty() ||
+        !changes.terrainCustomPrimitiveDataUpdates.IsEmpty() ||
+        !changes.terrainPolyteUpdates.IsEmpty() || !changes.terrainEditorDisplayUpdates.IsEmpty() ||
+        !changes.lightmapAtlasAdds.IsEmpty() || !changes.lightmapAtlasReplaces.IsEmpty() ||
+        !changes.lightmapAtlasRemoves.IsEmpty() || !changes.volumeLightmapAdds.IsEmpty() ||
+        !changes.volumeLightmapUses.IsEmpty() || !changes.volumeLightmapRemoves.IsEmpty() ||
+        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
            changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||

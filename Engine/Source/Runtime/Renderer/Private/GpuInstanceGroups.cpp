@@ -4,6 +4,7 @@
 #include <Renderer/ElementRangeList.h>
 #include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/RowCustomPrimitiveData.h>
 #include <Renderer/SplineMeshValues.h>
 #include <Shared/InstanceGroupLayout.h>
 #include <Shared/SplineMeshLayout.h>
@@ -19,6 +20,19 @@ constexpr uint32 FloatIntegerLimit = 1u << 24;
 constexpr uint32 FloatsPerElement = 4;
 // 배율 0의 끝 거리²(cm²)다. 0은 끝 거리가 없다는 뜻이다.
 constexpr double MinEndDistanceSquared = 1e-6;
+
+// out의 elements개를 값으로 채운다. 값이 모자라면 0이고, 넘는 값은 버린다.
+void PackFloats(Span<const float> values, uint32 elements, shader::ShaderFloat4* out) noexcept {
+    for (uint32 element = 0; element < elements; ++element) {
+        float packed[FloatsPerElement] = {};
+        for (uint32 index = 0; index < FloatsPerElement; ++index) {
+            const usize at = usize{element} * FloatsPerElement + index;
+            packed[index] = at < values.Size() ? values[at] : 0.0f;
+        }
+
+        out[element] = {packed[0], packed[1], packed[2], packed[3]};
+    }
+}
 
 } // namespace
 
@@ -61,8 +75,9 @@ GpuInstanceGroups::GpuInstanceGroups(Allocator& allocator, uint32 elementLimit,
 Result<void> GpuInstanceGroups::Reserve(usize sceneRows, const UpdateBounds& bounds) noexcept {
     Result<void> reserved = numbers_.Reserve(bounds.placed, bounds.removed);
     if (reserved) {
-        reserved = customRanges_.Reserve(bounds.placed + bounds.splinesPlaced,
-                                         bounds.removed + bounds.splinesRemoved);
+        reserved = customRanges_.Reserve(
+            bounds.placed + bounds.splinesPlaced + bounds.primitiveDataPlaced,
+            bounds.removed + bounds.splinesRemoved + bounds.primitiveDataRemoved);
     }
 
     const auto ensure = [&reserved](auto& values, usize capacity) noexcept {
@@ -74,7 +89,8 @@ Result<void> GpuInstanceGroups::Reserve(usize sceneRows, const UpdateBounds& bou
     const usize numbers =
         math::Min<usize>(numbers_.HighWater() + bounds.placed, numbers_.Capacity());
     const usize custom = math::Min<usize>(customRanges_.HighWater() + bounds.customElements +
-                                              bounds.splinesPlaced * SplineMeshElementCount,
+                                              bounds.splinesPlaced * SplineMeshElementCount +
+                                              bounds.primitiveDataElements,
                                           customRanges_.Capacity());
     ensure(numberOf_, sceneRows);
     ensure(splineOf_, sceneRows);
@@ -193,16 +209,8 @@ void GpuInstanceGroups::WriteCustom(const RenderInstanceGroup& group, uint32 sce
     const uint32 first = rows->custom.first + firstSlot * rows->elementsPerSlot;
     shader::ShaderFloat4* out = custom_.Data() + first;
     for (uint32 slot = firstSlot; slot < firstSlot + count; ++slot) {
-        const Span<const float> values = group.CustomData(slot);
-        for (uint32 element = 0; element < rows->elementsPerSlot; ++element, ++out) {
-            float packed[FloatsPerElement] = {};
-            for (uint32 index = 0; index < FloatsPerElement; ++index) {
-                const usize at = usize{element} * FloatsPerElement + index;
-                packed[index] = at < values.Size() ? values[at] : 0.0f;
-            }
-
-            *out = {packed[0], packed[1], packed[2], packed[3]};
-        }
+        PackFloats(group.CustomData(slot), rows->elementsPerSlot, out);
+        out += rows->elementsPerSlot;
     }
 
     (void)dirtyCustom_.TryPushBack(ElementRange{first, count * rows->elementsPerSlot});
@@ -238,6 +246,55 @@ void GpuInstanceGroups::WriteSpline(const RenderScene& scene, uint32 sceneRow) n
     PackSplineMesh(*scene.PreviousSplineMesh(sceneRow),
                    custom_.Data() + first + SplineMeshFloat4Count);
     (void)dirtyCustom_.TryPushBack(ElementRange{first, SplineMeshElementCount});
+}
+
+uint32 GpuInstanceGroups::PrimitiveDataElements(const RowCustomPrimitiveData* data) noexcept {
+    if (data == nullptr) {
+        return 0;
+    }
+
+    const usize floats = math::Max(data->Current().Size(), data->Previous().Size());
+    return static_cast<uint32>((floats + FloatsPerElement - 1) / FloatsPerElement) * 2u;
+}
+
+GpuInstanceGroups::PrimitiveDataPlacement
+GpuInstanceGroups::PlacePrimitiveData(const RowCustomPrimitiveData* data, uint64 frame,
+                                      ElementRange& held) noexcept {
+    const uint32 needed = PrimitiveDataElements(data);
+    if (needed <= held.count && (needed != 0 || held.count == 0)) {
+        return PrimitiveDataPlacement::Kept;
+    }
+
+    if (needed != 0 && !customRanges_.CanTake(needed)) {
+        return PrimitiveDataPlacement::Full;
+    }
+
+    RemovePrimitiveData(held, frame);
+    if (needed != 0) {
+        held = ElementRange{customRanges_.Take(needed), needed};
+        (void)custom_.TryResize(customRanges_.HighWater());
+    }
+
+    return PrimitiveDataPlacement::Moved;
+}
+
+void GpuInstanceGroups::RemovePrimitiveData(ElementRange& held, uint64 frame) noexcept {
+    if (held.count != 0) {
+        customRanges_.Release(held, frame);
+        held = ElementRange{};
+    }
+}
+
+void GpuInstanceGroups::WritePrimitiveData(const RowCustomPrimitiveData* data,
+                                           const ElementRange& held) noexcept {
+    if (data == nullptr || held.count == 0) {
+        return;
+    }
+
+    const uint32 half = held.count / 2u;
+    PackFloats(data->Current(), half, custom_.Data() + held.first);
+    PackFloats(data->Previous(), half, custom_.Data() + held.first + half);
+    (void)dirtyCustom_.TryPushBack(held);
 }
 
 SceneTableContents GpuInstanceGroups::Values() const noexcept {

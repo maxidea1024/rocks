@@ -11,6 +11,8 @@
 #define MATERIAL_SUPPLY_VIEW 1
 #define MATERIAL_SUPPLY_VERTEX 1
 #define MATERIAL_SUPPLY_PRIMITIVE 1
+// 물체 행이 없다(custom primitive data는 0이다 — Renderer 58.5절).
+#define MATERIAL_SUPPLY_OBJECT_ROW 0
 // LightVector(UE 광원 함수 문맥 — 구면 좌표 벡터)를 공급한다.
 #define MATERIAL_SUPPLY_LIGHT 1
 

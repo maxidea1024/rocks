@@ -23,6 +23,9 @@ bool IsFiniteVec4(const Vec4& value) noexcept {
            math::IsFinite(value.w);
 }
 
+// 지형 행은 이전 값을 따로 두지 않는다. 늘 같은 프레임 번호를 주면 이전 값이 지금 값을 따른다.
+constexpr uint64 TerrainCustomDataFrame = 0;
+
 // 바깥 GPU 행 값이다(지형은 정적이라 이전 변환은 현재와 같다).
 GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
     GpuSceneExternalEntry entry;
@@ -302,6 +305,9 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
     row.desc.heightBlocks = row.heightBlocks.View();
     row.desc.virtualTexture.textures = row.virtualTextures.View();
     row.desc.weightmaps = {};
+    // 행 배열이 자라면 행이 옮겨지므로 desc가 행 안의 값을 가리키지 않는다.
+    row.desc.customPrimitiveData = {};
+    row.customPrimitiveData.Reset(desc.customPrimitiveData, TerrainCustomDataFrame);
     row.sentFlags = (desc.visibleInMainPass ? RenderInstanceVisible : 0u) |
                     (desc.castShadow ? RenderInstanceCastShadow : 0u);
     row.negativeDeterminant = row.desc.localToWorld.Determinant() < 0.0;
@@ -311,6 +317,7 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
 void RenderTerrainTable::SyncGpuRow(Row& row, GpuScene& gpuScene) noexcept {
     GpuSceneExternalEntry entry = TerrainGpuEntry(row.desc);
     entry.worldOffsetExtent = row.worldOffsetExtent;
+    entry.customPrimitiveData = row.customPrimitiveData.Current();
     if (row.gpuRow != NoTerrainGpuRow) {
         auto updated = gpuScene.UpdateExternalRow(row.gpuRow, entry);
         if (!updated && !row.gpuDirty) {
@@ -471,6 +478,20 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         Row& row = rows_[update.id.slot.index];
         row.desc.editorFlags = update.editorFlags;
         SyncGpuRow(row, gpuScene);
+    }
+
+    for (const RenderTerrainCustomPrimitiveDataUpdate& update :
+         changes.terrainCustomPrimitiveDataUpdates) {
+        if (!IsLive(update.id)) {
+            Violation("custom primitive data update", update.id, "terrain id is not live");
+            continue;
+        }
+
+        // revision은 그대로 둔다. 값을 읽는 쪽은 CustomPrimitiveDataHash를 견준다(58.6절).
+        Row& row = rows_[update.id.slot.index];
+        if (row.customPrimitiveData.Update(update.values, TerrainCustomDataFrame)) {
+            SyncGpuRow(row, gpuScene);
+        }
     }
 
     for (const RenderTerrainPolyteUpdate& update : changes.terrainPolyteUpdates) {

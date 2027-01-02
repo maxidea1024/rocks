@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/Device.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <RenderBase/RenderHandle.h>
 #include <UiRender/DrawBatchRenderer.h>
 #include <UiRender/UiMaterialPass.h>
@@ -37,6 +38,8 @@ struct UiMaterialGpuState {
     // 만들기에 성공했다(실패면 이 revision 동안 Tint다).
     bool ready = false;
     graphics::ConstantBufferHandle constants{};
+    // artifact 컬렉션 slot마다의 기본값이다(읽지 않는 slot은 비었다).
+    graphics::ConstantBufferHandle collections[material::MaxMaterialCollections];
     // artifact 텍스처 slot마다의 렌더 handle이다(빈 handle은 흰 텍스처).
     Array<render::RenderHandle> textures;
 };
@@ -68,6 +71,11 @@ struct UiMaterialPipeline {
     // 만들기에 실패했다(셰이더 교체·Close까지 다시 만들지 않는다).
     bool failed = false;
     uint32 constantSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
+    // 셰이더가 읽는 파라미터 컬렉션 상수의 slot이다([컬렉션][단계]).
+    uint32 collectionSlots[material::MaxMaterialCollections][UiMaterialStageCount] = {
+        {NoUiMaterialSlot, NoUiMaterialSlot}, {NoUiMaterialSlot, NoUiMaterialSlot}};
+    static_assert(material::MaxMaterialCollections == 2 && UiMaterialStageCount == 2,
+                  "the slot initializers list every collection and stage");
     uint32 wrapSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
     uint32 clampSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
     // 텍스처 slot k의 단계 s slot은 [k * UiMaterialStageCount + s]다.
@@ -96,6 +104,9 @@ struct UiMaterialBinding {
     graphics::PipelineHandle pipeline{};
     graphics::ConstantBufferHandle constants{};
     uint32 constantSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
+    graphics::ConstantBufferHandle collections[material::MaxMaterialCollections];
+    uint32 collectionSlots[material::MaxMaterialCollections][UiMaterialStageCount] = {
+        {NoUiMaterialSlot, NoUiMaterialSlot}, {NoUiMaterialSlot, NoUiMaterialSlot}};
     uint32 wrapSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
     uint32 clampSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
     // noise 샘플러 slot이다(텍스처는 textures에 함께 든다 — 41.17절 5항).
@@ -142,7 +153,8 @@ struct UiMaterialGpuCache {
 
 // 머티리얼 명령 하나를 기록한다(41.11절 b3b 11항): 루트 상수 → 단계별 상수 버퍼·공유 샘플러 →
 // 텍스처 → 그리기 → 공유 샘플러 slot 지움. 파이프라인은 호출자가 먼저 정한다. 공유 샘플러 값
-// 묶기가 실패하면 그리지 않고(slot은 지운다) 거짓을 돌려준다(호출자가 pass마다 한 번 로그).
+// 묶기가 실패하거나 셰이더가 읽는 컬렉션의 버퍼가 없으면 그리지 않고(slot은 지운다) 거짓을
+// 돌려준다(호출자가 pass마다 한 번 로그).
 bool RecordUiMaterialDraw(graphics::CommandContext& commands, const UiMaterialBinding& binding,
                           const UiMaterialConstants& constants, uint32 indexCount,
                           uint32 firstIndex) noexcept;

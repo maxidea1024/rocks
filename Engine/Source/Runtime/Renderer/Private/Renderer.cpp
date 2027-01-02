@@ -353,6 +353,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 가상 텍스처 볼륨(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체)과 그 요청이다.
     // 다른 것을 읽지 않고 실패하지 않으므로, 게임이 다시 보내지 않는 요청을 먼저 받는다.
     scene.VirtualTextureVolumes().Apply(packet.changes);
+    scene.ParameterCollections().Apply(packet.changes.parameterCollectionUpdates);
     scene.ApplyVirtualTextureRequests(packet.changes);
 
     if (auto copied = terrainGrassMaps_.TryAppend(packet.terrainGrassMaps); !copied) {

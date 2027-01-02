@@ -38,6 +38,34 @@ double WorldSphereRadius(const BakeSupplyInstance& instance) noexcept {
     return scaled < diagonal ? scaled : diagonal;
 }
 
+// 인자 번호부터 결과 성분 수만큼 읽는다. 끝을 넘는 성분은 0이다(MaterialPassSupply.rsh의 custom
+// primitive data와 같다).
+Result<void> ReadCustomPrimitiveData(const BakeSupplyInstance& instance,
+                                     const material::IrValue& value,
+                                     Span<const bake_material::BakeMaterialSlot> arguments,
+                                     const bake_material::BakeMaterialBatch& batch,
+                                     bake_material::BakeMaterialSlot out) noexcept {
+    constexpr uint32 Count = static_cast<uint32>(material::MaxCustomPrimitiveDataFloats);
+    if (arguments.IsEmpty() || arguments[0].width != 1) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const uint32 lanes = LaneCount(batch, out);
+    for (uint32 lane = 0; lane < lanes; ++lane) {
+        const uint32 first = arguments[0].Lane(lane)[0];
+        double values[MaxElements] = {};
+        for (uint32 component = 0; component < value.type.components; ++component) {
+            if (first < Count && component < Count - first) {
+                values[component] = instance.customPrimitiveData[first + component];
+            }
+        }
+
+        Write(value.type, values, out.Lane(lane));
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 } // namespace rocks::bake_material_context_eval
@@ -271,6 +299,8 @@ Result<void> FillPrimitive(const BakeSupplyState& state, BakeContextField field,
         return MapVector(value, arguments, batch, out, [&toLocal](const Vec3d& input) noexcept {
             return toLocal.TransformVector(input);
         });
+    case BakeContextField::CustomPrimitiveData:
+        return ReadCustomPrimitiveData(instance, value, arguments, batch, out);
     case BakeContextField::LocalToWorld:
     case BakeContextField::WorldToLocal: {
         const Mat4d& matrix = field == BakeContextField::LocalToWorld ? toWorld : toLocal;

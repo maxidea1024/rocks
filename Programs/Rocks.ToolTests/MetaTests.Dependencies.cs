@@ -26,7 +26,7 @@ internal static partial class MetaTests
                 : ["-x", "c++", "-fsyntax-only", "-Xclang", "-ast-dump=json", "-I", include, "-"];
             MetaRunRecorder recorder = MetaRunRecorder.Begin();
             ProcessResult result = await ClangInvocation.RunAsync(new(resolved, arguments, temporary.Root, environment,
-                "#include \"Included.h\"\nIncluded value;\n", ProbeTimeout), clangCl);
+                "#include \"Included.h\"\nIncluded value;\n", TimeLimit: ProbeTimeLimit), clangCl);
             Verify.Equal(0, result.ExitCode, result.StdErr);
             string record = temporary.FilePath("record.json");
             recorder.WriteDependencyRecord(record);
@@ -55,7 +55,7 @@ internal static partial class MetaTests
             Verify.That(ResponseFile.ExceedsHostLimit(resolved, arguments), "the command must exceed the limit");
             MetaRunRecorder recorder = MetaRunRecorder.Begin();
             ProcessResult result = await ClangInvocation.RunAsync(new(resolved, arguments, temporary.Root, environment,
-                "#include \"Included.h\"\nstatic_assert(sizeof(NAME) == 6 && NAME[3] == '\\\\');\nIncluded value;\n", ProbeTimeout), clangCl);
+                "#include \"Included.h\"\nstatic_assert(sizeof(NAME) == 6 && NAME[3] == '\\\\');\nIncluded value;\n", TimeLimit: ProbeTimeLimit), clangCl);
             Verify.Equal(0, result.ExitCode, result.StdErr);
             string record = temporary.FilePath("record.json");
             recorder.WriteDependencyRecord(record);

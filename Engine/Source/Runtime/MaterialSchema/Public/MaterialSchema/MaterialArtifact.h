@@ -30,7 +30,8 @@ struct MaterialArtifact {
     explicit MaterialArtifact(Allocator& allocator) noexcept
         : traits(allocator), constants(allocator), program(allocator), parameters(allocator),
           textures(allocator), textureSamples(allocator), textureSampleFactors(allocator),
-          collections(allocator), userSceneTextures(allocator), physicalMaterialOutputs(allocator) {
+          collections(allocator), collectionLayouts(allocator), userSceneTextures(allocator),
+          physicalMaterialOutputs(allocator) {
     }
 
     // 셰이더 집합 id다(8.6절 — 라이브러리 묶음 id는 앞 8 byte).
@@ -54,6 +55,9 @@ struct MaterialArtifact {
     ROCKS_PROPERTY() Array<MaterialTextureSampleFactor> textureSampleFactors;
     // 컬렉션 순(MaterialCollection<k>) → Material::parameterCollections 번호다.
     ROCKS_PROPERTY() Array<uint32> collections;
+    // collections와 순서와 수가 같은 layout 서명이다(MaterialCollectionSignature). 셰이더가 읽는
+    // 자리가 지금 컬렉션의 자리와 같은지 로드가 견준다(9.9절).
+    ROCKS_PROPERTY() Array<ContentHash> collectionLayouts;
     // 사용자 장면 텍스처 이름이다(UE UserSceneTexture).
     ROCKS_PROPERTY() Array<Name> userSceneTextures;
     // 물리 재질 출력의 번호 순서다(MaterialCustomOutputKind::assetField — 21.5절). 칸 i는 출력 i의

@@ -1,10 +1,16 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <Material/ParameterCollection.generated.h>
+#include <Material/ParameterCollection.h>
+#include <MaterialCompiler/MaterialIrCollection.h>
 #include <MaterialCompiler/MaterialTranslation.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialTranslationLinker.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
+#include <MaterialSchema/Nodes/Parameters/ParameterCollectionValueProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/ParameterCollectionValueProperties.h>
 
 // 파라미터 표·연결 시험이다(Docs/Design/Ignis 결정 IGD55): 번역 모듈에서 바로 만든 표가 쿠킹
 // 결과와 같고(값 비교는 MaterialCook_ProcessorCooksMaterial이 쿠킹 쪽을 본다), 값 충돌·없는
@@ -147,6 +153,54 @@ TEST(MaterialCook_LinkerLinksTranslationModule) {
     MaterialTranslationLinkSource broken = source;
     broken.origins = {};
     CHECK(linker.Link(broken).Error() == ErrorCode::InvalidArgument);
+}
+
+// 컬렉션마다 번호와 번역이 쓴 배치의 서명이 나란히 나온다. 번역 뒤에 배치가 달라졌으면 잇지 않는다.
+TEST(MaterialCook_LinkerSignsCollectionLayouts) {
+    constexpr uint64 CollectionIdValue = 0x9b1;
+    constexpr usize CollectionPackage = 2;
+    constexpr Guid FogId{0x73, 1};
+    LinkerScene linked;
+    REQUIRE(linked.ready);
+    ProcessorScene& scene = linked.scene;
+    const ObjectHandle collection =
+        scene.MakeAsset<ParameterCollection>(CollectionIdValue, CollectionPackage);
+    REQUIRE(!collection.IsNull());
+    REQUIRE(asset_test::WithBorrow<ParameterCollection>(
+        *scene.env.source, collection, [&](ParameterCollection& value) noexcept {
+            material::ScalarCollectionParameter fog;
+            fog.id = FogId;
+            return value.scalars.TryPushBack(fog).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::ParameterCollectionValueProperties fog;
+            fog.collection.assetId = asset_test::FixedId(CollectionIdValue);
+            fog.parameterId = FogId;
+            return scene.AddNode(value.graph, Guid{0x20, 9}, "Material.ParameterCollectionValue",
+                                 &fog);
+        }));
+    REQUIRE(scene.Sync() && linked.Translate());
+
+    MaterialTranslationLinker linker(scene.env.allocator, linked.Inputs());
+    REQUIRE(linker.AddOrigins(linked.Source().origins));
+    REQUIRE(linker.Finish(*scene.env.source->Names(), linked.parameters));
+    material::IrCollection used;
+    used.asset = asset_test::FixedId(CollectionIdValue).value;
+    used.vectors = 1;
+    MaterialTranslationLinkSource source = linked.Source();
+    source.collections = Span<const material::IrCollection>(&used, 1);
+    auto links = linker.Link(source);
+    REQUIRE(links);
+    REQUIRE(links.Value().collections.Size() == 1 && links.Value().collectionLayouts.Size() == 1);
+    CHECK(links.Value().collections[0] == 0);
+    const material::MaterialCollectionEntry entry{FogId, 0, 0};
+    CHECK(links.Value().collectionLayouts[0] ==
+          material::MaterialCollectionSignature(
+              Span<const material::MaterialCollectionEntry>(&entry, 1), 1));
+
+    used.vectors = 2;
+    CHECK(linker.Link(source).Error() == ErrorCode::InvalidArgument);
 }
 
 // 같은 키의 기본값이 다르면 Finish가 충돌을 알리고 잇지 않는다. 참조 표에 텍스처가 없거나 입력이

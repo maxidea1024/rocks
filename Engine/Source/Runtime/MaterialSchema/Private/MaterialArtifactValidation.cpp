@@ -1,4 +1,5 @@
 #include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialCustomOutputKind.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
@@ -162,6 +163,11 @@ Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
             sample.kind != MaterialTextureSampleKind::NotSampled) {
             return corrupt();
         }
+    }
+
+    if (artifact.collections.Size() > MaxMaterialCollections ||
+        artifact.collectionLayouts.Size() != artifact.collections.Size()) {
+        return corrupt();
     }
 
     for (uint32 collection : artifact.collections) {

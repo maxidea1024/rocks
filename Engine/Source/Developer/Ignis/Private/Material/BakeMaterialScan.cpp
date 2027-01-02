@@ -9,6 +9,7 @@
 
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCompiler/MaterialIrTextureSample.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 
 namespace rocks::bake_material_scan {
@@ -294,6 +295,21 @@ void AddSkyReads(BakeContextField field, bake_material::BakeSkyReads& reads) noe
     }
 }
 
+// 문맥 값 CustomPrimitiveData가 읽는 번호다. 번역기가 번호를 상수로 준다. 상수가 아니면 모든
+// 번호다.
+uint64 CustomPrimitiveDataReads(Span<const IrValue> values, const IrValue& value) noexcept {
+    constexpr uint32 Count = static_cast<uint32>(material::MaxCustomPrimitiveDataFloats);
+    constexpr uint64 All = (uint64{1} << Count) - 1;
+    if (value.operandCount == 0 || value.operands[0] >= values.Size() ||
+        values[value.operands[0]].op != IrOp::Constant) {
+        return All;
+    }
+
+    const uint32 first = static_cast<uint32>(values[value.operands[0]].immediate[0]);
+    const uint64 components = (uint64{1} << value.type.components) - 1;
+    return first < Count ? (components << first) & All : 0;
+}
+
 void Classify(Span<const IrValue> values, usize slots, IrValueId id, const BakeContextTable& table,
               uint32 texCoord, BakeMaterialScan& out) noexcept {
     const IrValue& value = values[id];
@@ -307,6 +323,10 @@ void Classify(Span<const IrValue> values, usize slots, IrValueId id, const BakeC
                 : bake_material::BakeContextRule{BakeMaterialStatus::Contract, false};
         status = rule.status;
         AddSkyReads(rule.field, out.skyReads);
+        if (rule.field == BakeContextField::CustomPrimitiveData) {
+            out.customPrimitiveData |= CustomPrimitiveDataReads(values, value);
+        }
+
         const bool readsUv =
             site.context == texCoord && rule.source == bake_material::BakeContextSource::Geometry;
         const bool instance = readsUv ? TexCoordReadsInstance(values, value) : rule.instance;
@@ -389,6 +409,7 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     out.assignsProfile = false;
     out.contract.Reset();
     out.skyReads = BakeSkyReads{};
+    out.customPrimitiveData = 0;
 
     const Span<const material::IrValue> values = module.Values();
     Array<uint8> reached(out.unsupported.GetAllocator());

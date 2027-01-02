@@ -59,8 +59,10 @@ namespace Rocks.Build.Cli
         // 두 번 하지 않는다, Docs/Design/ReflectionHeaderParser.ko.md HP7c).
         // sdkVariant가 Editor·Server면 SDK 내보내기가 부른 그 변형 타깃의 build다(Docs/Design/RocksStrata 30.4절 1, Docs/Design/BuildTargets 3.7절
         // BS7b). 빌드가 끝나면 그 구성의 변형으로 조립에 더한다.
+        // snapshots가 있으면 선행 타깃 빌드다. 소스와 HEAD가 바로 앞 빌드와 같으면 그 git 상태를 쓴다(Docs/Design/BuildReuse 9.12절).
         internal static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken, UnityProfileRun? profile,
-            SdkAssembly? sdkAssembly = null, bool prerequisites = true, NativeToolchain? knownToolchain = null, SdkVariant? sdkVariant = null)
+            SdkAssembly? sdkAssembly = null, bool prerequisites = true, NativeToolchain? knownToolchain = null, SdkVariant? sdkVariant = null,
+            EvidenceSnapshotChain? snapshots = null)
         {
             if (sdkVariant is not null && (sdkVariant == SdkVariant.Game || sdkAssembly is null || args.Length == 0 || args[0] != "build"))
             {
@@ -303,6 +305,7 @@ namespace Rocks.Build.Cli
 
             var context = new BuildContext(root, output, toolchain.Platform, toolchain.Architecture, configuration);
             var rulesPath = options.GetValueOrDefault("rules", HostTool(root, "Rocks.Engine.Rules"));
+            HostTools.Require(rulesPath);
             var ruleSet = RuleLoader.LoadAll(rulesPath, context);
             var rules = RuleLoader.Select(ruleSet, targetName, context.Platform);
             // 모르는 모듈 이름은 출력과 잠금을 만들기 전에 알린다(메타 생성까지 가지 않는다).
@@ -383,7 +386,7 @@ namespace Rocks.Build.Cli
             FileHashCache.BuildInputs.Attach(Path.Combine(root, "out", ".rocks-file-hashes.json"));
             phases.Mark("prepare.file-hashes");
             var evidence = await BuildEvidence.StartAsync(root, Path.GetRelativePath(Path.Combine(root, "out"), output), toolchain.Environment,
-                phases: phases);
+                phases: phases, chain: snapshots);
             // 나란히 도는 다른 빌드가 방금 읽은 소스를 다시 읽지 않게 바로 저장한다(Docs/Design/UnityBuildPch.ko.md 4.8절).
             FileHashCache.SourceSnapshots.Share();
             phases.Mark("prepare.source-snapshot.share");
@@ -422,6 +425,8 @@ namespace Rocks.Build.Cli
 
                 // 선행 타깃을 자기 규칙으로, 같은 옵션(구성·도구 체인·플랫폼·빌드 방식)으로 따로 빌드한다(3.11절). 목록은 이미 평탄하므로 안쪽
                 // 빌드는 선행 타깃을 다시 펼치지 않는다. 출력은 그 타깃의 기본 출력이고 --output이면 형제 디렉터리다.
+                // 선행 빌드는 바로 이어서 돈다. 소스가 그대로면 git status를 시작에 다시 부르지 않는다. 첫 빌드는 이 빌드의 시작, 그다음은 앞 빌드의 끝의 것을 쓴다.
+                var prerequisiteSnapshots = new EvidenceSnapshotChain { Latest = evidence.AtStart };
                 foreach (TargetRules prerequisite in prerequisiteTargets)
                 {
                     string[] prerequisiteArguments = ["build", .. options.Where(pair => pair.Key is not ("target" or "output" or TestJobsOption))
@@ -432,7 +437,8 @@ namespace Rocks.Build.Cli
                     Console.WriteLine($"Prerequisite target {prerequisite.Name}: building before {targetName}.");
                     var prerequisiteStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     // 선행 빌드는 주 빌드와 같은 컴파일러·플랫폼 옵션이라 같은 툴체인이다(다시 찾지 않는다).
-                    int prerequisiteExit = await RunAsync(prerequisiteArguments, cancellationToken, null, null, prerequisites: false, knownToolchain: toolchain);
+                    int prerequisiteExit = await RunAsync(prerequisiteArguments, cancellationToken, null, null, prerequisites: false, knownToolchain: toolchain,
+                        snapshots: prerequisiteSnapshots);
                     evidence.RecordStep("prerequisite", prerequisiteArguments, prerequisiteExit,
                         System.Diagnostics.Stopwatch.GetElapsedTime(prerequisiteStart));
                     if (prerequisiteExit != 0)
@@ -763,7 +769,7 @@ namespace Rocks.Build.Cli
                             "--compile-commands", result.CompilationDatabasePath, "--json", Path.Combine(output, "tool-objects-report.json") };
                         var objectsStart = System.Diagnostics.Stopwatch.GetTimestamp();
                         var objects = await ProcessRunner.RunAsync(new("dotnet", objectsCommand, root, toolchain.Environment,
-                            Timeout: TimeSpan.FromMinutes(10)), cancellationToken);
+                            TimeLimit: CheckTimeLimit("objects"), Purpose: "running the objects checks"), cancellationToken);
                         Console.Write(objects.StdOut);
                         Console.Error.Write(objects.StdErr);
                         evidence.RecordStep("objects", objectsCommand, objects.ExitCode, System.Diagnostics.Stopwatch.GetElapsedTime(objectsStart),
@@ -873,12 +879,12 @@ namespace Rocks.Build.Cli
                     {
                         var command = new[] { HostTool(root, "Rocks.ToolTests") }.Concat(check).ToArray();
                         var checkStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                        // 제한은 멈춘 검사를 끊는 장치다. meta는 시험마다 MetaCompiler·Clang을 띄우고 실행 하나가 AST JSON을 두 벌
+                        // 제한은 멈춘 검사를 끊는 장치다(CheckTimeLimit). meta는 시험마다 MetaCompiler·Clang을 띄우고 실행 하나가 AST JSON을 두 벌
                         // (에디터·게임 조합) 읽어 CPU를 25초 가까이 쓴다. 3–4코어 CI 러너에서 약 100분 걸리므로 다른 검사보다
-                        // 넉넉히 둔다(탐침 하나의 멈춤은 MetaTests.ProbeTimeout이 끊는다).
-                        TimeSpan checkLimit = check[0] == "meta" ? TimeSpan.FromMinutes(150) : TimeSpan.FromMinutes(10);
-                        var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: checkLimit,
-                            OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine), cancellationToken);
+                        // 넉넉히 둔다(탐침 하나의 멈춤은 MetaTests.ProbeTimeLimit이 끊는다).
+                        ProcessTimeLimit? checkLimit = check[0] == "meta" ? null : CheckTimeLimit(check[0]);
+                        var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: MetaCheckLimit,
+                            OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine, TimeLimit: checkLimit, Purpose: $"running the {check[0]} checks"), cancellationToken);
                         evidence.RecordStep(check[0], command, tested.ExitCode, System.Diagnostics.Stopwatch.GetElapsedTime(checkStart), tests: true);
                         if (tested.ExitCode != 0)
                         {
@@ -900,6 +906,15 @@ namespace Rocks.Build.Cli
 
         internal static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
+        // meta 검사의 고정 제한이다. 이 안에 끝나지 않으면 일하는 중이어도 끊는다.
+        private static readonly TimeSpan MetaCheckLimit = TimeSpan.FromMinutes(150);
+
+        // 시험 뒤의 도구 검사(self, native, objects) 하나의 시간 제한이다(Docs/Design/UnityBuildPch.ko.md 13.1절). 바쁜 PC에서 늦은 검사는 끊지 않는다.
+        private static ProcessTimeLimit CheckTimeLimit(string check) =>
+            new(TimeSpan.FromMinutes(10), Idle: TimeSpan.FromMinutes(10), Maximum: TimeSpan.FromMinutes(60),
+                Extended: cpu => Console.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"Tests: the {check} checks passed 10 minutes but are still working ({cpu.TotalSeconds:0} s of CPU time); they may run up to 60 minutes.")));
+
         // 빌드를 시작하기 전에 실패 상태의 action-report.json을 쓴다. 빌드가 끝나야 실제 결과로 바뀐다.
         internal static void WritePendingReport(string output, string failure) =>
             AtomicFile.WriteIfChanged(Path.Combine(output, "action-report.json"), JsonSerializer.Serialize(new NativeBuildResult
@@ -913,7 +928,7 @@ namespace Rocks.Build.Cli
                 Failure = failure
             }, JsonOptions));
 
-        internal static string HostTool(string root, string name) => Path.Combine(root, "out/dotnet/bin", name, "Debug/net10.0", name + ".dll");
+        internal static string HostTool(string root, string name) => HostTools.PathOf(root, name);
 
         internal static NativeConfiguration Configuration(Dictionary<string, string> options) =>
             Enum.TryParse<NativeConfiguration>(options.GetValueOrDefault("configuration", "Debug"), true, out var value) && Enum.IsDefined(value)

@@ -87,8 +87,7 @@ void D3D12Device::EndNativeCommands() noexcept {
     // root를 다시 걸고(ApplyRootBindings), heap과 묶인 pipeline은 지금 다시 건다.
     appliedGraphicsRoot_ = nullptr;
     appliedComputeRoot_ = nullptr;
-    ID3D12DescriptorHeap* heaps[] = {online_.Get(), onlineSamplers_.Get()};
-    list_->SetDescriptorHeaps(2, heaps);
+    BindOnlineHeaps();
     if (const PipelineRecord* pipeline = pipelines_.Find(boundPipeline_)) {
         list_->SetPipelineState(pipeline->state.Get());
         if (!pipeline->compute) {

@@ -100,7 +100,7 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 
 머티리얼 pass는 `MATERIAL_SUPPLY_VIEW`·`MATERIAL_SUPPLY_VERTEX`·`MATERIAL_SUPPLY_PRIMITIVE`를 1로 정의한 뒤 `MaterialContext.rsh` → 공급 함수 `/Engine/Private/BasePass/MaterialPassSupply.rsh` → `/Engine/Private/Material/MaterialCommon.rsh` 순으로 include한다(공급 함수는 생성 원문 `/Engine/Generated/Material.rsh` — `MaterialCommon.rsh` 끝 — 보다 먼저 선언돼야 하고 문맥 구조체 타입이 필요하다. 개정 20). PRIMITIVE 값과 `TexCoord`는 pass가 `Evaluate*` 전에 채우는 정적 상태(현재 인스턴스·단계별 UV)를 읽는다(문맥 구조체는 생성 표가 정해 인스턴스 칸이 없다). 나머지 기능(SKIN·LIGHTMAP·LIGHT·SKY·SCENE 등)은 공급하지 않으므로 UE 기본값이다(21.4절).
 
-- **함수 수.** VIEW 37(개정 611 — `DepthOfFieldFunction`), VERTEX 4(개정 136 — `TransformTangentNormalToWorld`), PRIMITIVE 60(생성 표 `MaterialContext.rsh`). 값의 출처는 다음과 같다.
+- **함수 수.** VIEW 37(개정 611 — `DepthOfFieldFunction`), VERTEX 4(개정 136 — `TransformTangentNormalToWorld`), PRIMITIVE 62(개정 936 — custom primitive data의 이전 값 둘, 생성 표 `MaterialContext.rsh`). 값의 출처는 다음과 같다.
 
 | 묶음 | 함수 예 | 출처 |
 |---|---|---|
@@ -114,7 +114,7 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 | 정점 | `MaterialPassTexCoord`·`TransformTangentVectorToWorld`·`WorldToTangent` | 21.5절 정점 입력·법선 변환 |
 | 인스턴스·local 변환(현재·이전, double 판 포함) | `MaterialPassLocalToWorldDouble`·`TransformLocalPositionToWorld` 등 | GPU Scene 항목(21.7절). 역변환은 셰이더에서 3×4 역행렬 |
 | bounds | `ObjectBounds`·`ObjectLocalBoundsMin` 등 | GPU Scene 항목 bounds |
-| 인스턴스 값 | `PerInstanceRandom`·`PerInstanceFadeAmount`·`PerInstanceCustomData*`·`CustomPrimitiveData*` | 항목 칸이 생길 때까지 UE의 "데이터 없음" 기본값 — custom data는 MS4·RS 후속 |
+| 인스턴스 값 | `PerInstanceRandom`·`PerInstanceFadeAmount`·`PerInstanceCustomData*`·`CustomPrimitiveData*` | 항목 칸이 생길 때까지 UE의 "데이터 없음" 기본값 — custom data는 55.4절(인스턴스)과 58장(primitive) |
 | 미리 skin된 bounds | `PreSkinnedLocalBounds*` | 정적 메시는 local bounds와 같다(UE 정적 메시와 같다) |
 
 - `MaterialInputs`의 view 칸(실시간·pre-exposure·FOV·temporal 번호·mip bias·이전 행렬 등)은 같은 `View` 값으로 채운다. RS0에 없는 값(노출 — RS6)은 UE의 "노출 없음" 값(pre-exposure 1)이다.
@@ -167,7 +167,7 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 | `PerInstanceRandom` | 항목 칸(RS0 CPU는 0 — UE 비인스턴스 `RandomID` 0) | 인스턴스 번호로 같은 칸 | `:1982–1990` |
 | `PerInstanceFadeAmount` | 1(UE 비인스턴스 `PerInstanceParams.x` = 1). 인스턴스 묶음은 55.4절 | 같음 | `:1994–2010` |
 | `PerInstanceCustomData*(i, 기본값)` | 기본값 인자(custom data 없음 — UE 범위 밖이면 기본값). 인스턴스 묶음은 55.4절 | 같음 | `:1501–1593` |
-| `CustomPrimitiveData1·4` | 0(UE custom data 없는 primitive) — MS4·RS 후속에서 칸 | 같음 | |
+| `CustomPrimitiveData1·4` | 컴포넌트의 값(58.5절). 값이 없는 번호와 물체 행이 없는 pass는 0 | 같음(정점의 이전 프레임 평가는 이전 값) | |
 | `DistanceCullFade` | 1 | 1(UE fade 없는 primitive는 `FadeTimeScaleBias` (0, 1)) — fade 단계에서 칸 | `:2013–2020` |
 
 - **양면 픽셀 노멀.** UE는 tangent 공간 노멀 머티리얼의 world 노멀을 `TwoSidedSign`으로 뒤집는다(`MaterialTemplate.ush:4378–4381`). 뒤집을지는 머티리얼 속성(`tangentSpaceNormal`)이 정하므로 생성 원문 `EvaluateMaterialNormal`이 뒤집어야 한다(MSR21, 21.9절). pass는 `EvaluateMaterialNormal` 결과를 그대로 `pixelNormal`에 넣고 그 뒤 `ReflectionVector`를 채운다. MSR21 전에는 양면 머티리얼의 뒷면 노멀이 뒤집히지 않는다(RS0 Unlit에서 노멀은 PixelNormal·ReflectionVector 노드만 읽는다).
@@ -179,7 +179,7 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 
 | float4 | 내용 |
 |---|---|
-| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 5 Masked Polyte(Polyte 4.1절), 7 한 점 정적 그림자(30.6.10절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
+| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 5 Masked Polyte(Polyte 4.1절), 7 한 점 정적 그림자(30.6.10절), 9–12 custom primitive data의 원소 수(58.3절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
 | 1–3 | 현재 local → 상대 world 행렬의 열 셋(행 벡터 `p·M`의 열 — `dot(float4(p, 1), 열 j)` = world j − 상위 j) |
 | 4 | 이전 위치 상위 xyz, w = local 경계 구 반지름(메시 에셋 bounds — `ObjectRadius`, 21.6.1절) |
 | 5–7 | 이전 local → 상대 world 행렬의 열 셋 |

@@ -185,7 +185,7 @@ internal static class IdentityCompilerTests
 
             args.AddRange(extra);
             args.AddRange(MetaCompilerArguments.FrontEndArguments());
-            return await ProcessRunner.RunAsync(new(executable, args, options.Root, environment, Timeout: MetaTests.ProbeTimeout));
+            return await ProcessRunner.RunAsync(new(executable, args, options.Root, environment, TimeLimit: MetaTests.ProbeTimeLimit));
         }
 
         public async Task Success(params string[] extra)

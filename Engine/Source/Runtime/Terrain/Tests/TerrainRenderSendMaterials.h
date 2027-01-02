@@ -245,6 +245,11 @@ public:
         return RuntimeMaterialParameterState::Unknown;
     }
 
+    Result<uint32> FindPrimitiveDataIndex(const SceneMaterialRef&, Name,
+                                          RuntimeMaterialValueKind) const noexcept override {
+        return Result<uint32>::Failure(ErrorCode::Unsupported);
+    }
+
     // 사용자가 남은 머티리얼이다(모르거나 놓았으면 null).
     const Material* Find(RuntimeMaterialId id) const noexcept {
         for (usize index = 0; index < createdCount; ++index) {

@@ -42,7 +42,7 @@ struct ObjectGraphLimits {
     // CapacityExceeded)와 AssignExternalIndices의 count, 복원의 header externalCount(넘으면
     // CapacityExceeded)에 건다. 외부 번호가 외부 참조 비트와 겹치지 않게 2^31 − 1 이하여야 한다
     // (넘으면 저장·복원 모두 옵션 오류 InvalidArgument).
-    uint32 maxExternalReferences = 65536;
+    uint32 maxExternalReferences = 131072;
     // 원본과 migration 결과를 검증한 TLV 수의 누계다(중첩 struct Record의 TLV 포함). Record 하나를
     // 열 때도 남은 누계를 그 Record의 필드 수 한도로 쓴다(큰 입력이 누계 검사 전에 색인을 할당하지
     // 않게).

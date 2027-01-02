@@ -26,8 +26,10 @@ struct RayOpacityKey {
     RenderMeshId mesh;
     uint32 section = 0;
     RenderMaterialId material;
-    // 지형만 채운다(8.2.5절). row는 지형 테이블의 행이다.
+    // 지형과, 파라미터 컬렉션을 읽는 머티리얼만 채운다. 컬렉션의 값은 장면마다 다르다
+    // (Docs/Design/MaterialSystem 9.9절).
     RenderSceneId scene = {};
+    // 지형만 채운다(8.2.5절). 지형 테이블의 행이다.
     uint32 row = NoRayOpacityRow;
     ViewId view = {};
     // 반투명 구획의 투과 테이블이다(10.13.4절). 아니면 마스크의 불투명도 테이블이다.

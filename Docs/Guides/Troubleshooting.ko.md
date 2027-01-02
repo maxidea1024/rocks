@@ -208,6 +208,7 @@
 | DLSS를 켜면 매끈한 구름이나 하늘에 8픽셀 간격의 옅은 격자가 보인다 | 7.110 |
 | 가상 그림자 자기 시험이 그림은 맞는데 실패한다 | 7.112 |
 | D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다 | 7.113 |
+| 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다 | 7.115 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1611,6 +1612,27 @@
 - **고침:** `D3D11Device::ClearWritableBufferView`가 지우기 앞에 그 view의 `DiscardView`를 부른다. 어차피 모두 덮어쓰는 범위이고, view 밖의 값은 남는다.
 - **확인:** RTX 3070 Ti, 드라이버 32.0.15.6094(2027-01-02)에서 즉시와 지연 context, raw와 R32Uint view가 모두 같았다. 시험은 Sandbox `--self-test --self-test-device=d3d11`의 "a clear through a larger view after a smaller one fills the whole larger view"다. WARP에서는 결함이 없어 하드웨어에서 돌려야 잡힌다.
 - **찾는 법:** 버퍼를 이어 쓰지 않게 했을 때만 맞으면 지우기를 의심한다. 그 지우기를 `UpdateSubresource`로 바꿔 맞아지면 이 결함이다.
+
+### 7.114 경로 추적을 켜면 메시가 모두 사라지고 `CapacityExceeded` 오류가 쏟아진다
+
+- **증상:** D3D12에서 하늘과 구름만 남는다. 로그에 `Ray hit lists could not be cleared (CapacityExceeded)`가 프레임마다 수십 줄 찍힌다.
+- **원인:** 경로 추적은 튕길 때마다 머티리얼 묶음 수만큼 dispatch를 한다. 그 table들이 기록 하나의 shader-visible descriptor ring(131,072칸)을 다 썼고, 장치는 그 뒤의 그리기와 dispatch를 경고 한 번만 남기고 버렸다.
+- **고침:** ring이 모자라면 새 descriptor heap으로 갈아탄다(`D3D12Device::SwitchOnlineHeap`, RenderBase 9.11절). 얼마나 썼는지는 장치를 닫을 때의 로그 `D3D12 used up to N shader-visible descriptors in one recording`에 있다.
+
+### 7.115 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다
+
+- **증상:** Windows에서 `/t:Test`의 네이티브 하니스가 `Native.Crash.*` 32개를 실패로 알린다. 네이티브 시험과 `self` 검사는 통과한다.
+- **원인:** Debugging Tools for Windows가 없다. Visual Studio가 까는 Windows SDK에는 이 기능이 들어 있지 않다.
+- **고침:** `Setup.bat`을 다시 실행한다. Windows SDK 설치 프로그램으로 이 기능만 더하며(196 MB), 관리자 권한을 묻는 창이 뜬다. 다른 자리의 `cdb.exe`를 쓰려면 `ROCKS_CDB`에 그 경로를 적는다.
+- **확인:** 새 컴퓨터에서 설치한 뒤 크래시 시험 50개가 모두 통과했다(2027-01-02).
+- **스펙:** [설치 마법사 2절](../Design/SetupWizard.ko.md)
+
+### 7.116 BC1·BC3 텍스처의 초록이 CPU로 셈한 값과 몇 단계 다르다
+
+- **증상:** 쿠킹한 텍스처나 글꼴 페이지를 CPU 기준과 견주는 시험이 NVIDIA GPU에서만 실패한다. 초록만 3단계쯤 다르고(기대 58에 55) 세 그래픽 API가 같은 값을 낸다.
+- **원인:** 결함이 아니다. D3D 명세는 색 블록의 끝점 사이 색에 구현 오차를 허용하고, NVIDIA GPU는 초록을 1/3이 아니라 (80 + 1/4)/256으로 섞는다. 끝점이 멀수록 차이가 커서 초록 범위의 2%쯤 된다.
+- **고침:** 허용 차를 넓히지 않는다. 기준을 D3D 식과 NVIDIA 식으로 셈해(Sandbox `NvidiaColorBlock.h`) 그 가운데 하나와 맞는지 본다. 글꼴 장면은 페이지 전체가 한 식과 맞아야 한다.
+- **찾는 법:** 어긋난 texel의 블록에서 끝점을 꺼내 두 식으로 풀어 본다. 한 색 블록이나 끝점 texel에서도 다르면 이 경우가 아니다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
