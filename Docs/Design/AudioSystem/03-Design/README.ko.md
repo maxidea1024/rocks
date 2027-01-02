@@ -79,3 +79,4 @@
 - [3.68 그래프 오류가 표시되는 노드와 출력 로그(개정 243)](03.68-GraphErrorsAndOutputLog.ko.md)
 - [3.69 AU16 — 음성 채팅(개정 245)](03.69-Au16VoiceChat.ko.md)
 - [3.70 AU16e — 말하는 사람의 자리에서 나는 목소리(개정 249)](03.70-Au16eVoiceTalker.ko.md)
+- [3.71 남은 것과 UE 5.8.4와의 차이(개정 251)](03.71-RemainingWork.ko.md)
