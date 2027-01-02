@@ -722,6 +722,12 @@ Result<void> AddEditorStyles(StyleSet& styles, const StyleMetrics& metrics) noex
         added = AddOwnedMetricKeys(styles, MetricOwner::EditorStyle, metrics);
     }
 
+    // 편집기의 진행 막대는 양 끝이 둥글다(9.1절 — UE 기본은 네모다). 편집기 창의 막대는 모두 이
+    // 키를 따르고, 게임의 기본(CoreStyle)은 그대로 네모다.
+    if (added) {
+        added = styles.Set<ProgressBarStyle>("ProgressBar", RoundedProgressBarStyle());
+    }
+
     // 동작 버튼 일곱 항목(UE FToolWidgetsStyle — 부모가 AppStyle인 별도 집합, ToolWidgetsStyle.cpp
     // 38–147행. Rocks는 ToolElements 몫인 EditorStyle에 둔다 — 42.7절 UWS3c3a).
     struct ActionEntry {

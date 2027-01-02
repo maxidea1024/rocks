@@ -251,6 +251,13 @@ const ProgressBarStyle& DefaultProgressBarStyle() noexcept {
     return style;
 }
 
+const ProgressBarStyle& RoundedProgressBarStyle() noexcept {
+    static const ProgressBarStyle style{StyleBrush::Pill(ThemeSlot::Foldout),
+                                        StyleBrush::Pill(ThemeSlot::PrimaryHover),
+                                        StyleBrush::Pill(ThemeSlot::PrimaryHover)};
+    return style;
+}
+
 const EditableTextStyle& DefaultEditableTextStyle() noexcept {
     static const EditableTextStyle style{
         NormalTextStyle(), ColorRef::FromTheme(ThemeSlot::Highlight),
