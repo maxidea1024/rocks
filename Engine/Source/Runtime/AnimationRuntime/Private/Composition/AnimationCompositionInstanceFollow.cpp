@@ -49,6 +49,7 @@ void AnimationCompositionInstance::AddPathRange(const AnimationCompositionRange&
     piece.begin = range.begin;
     piece.end = range.end;
     piece.enters = pathEntered_;
+    piece.isPassed = true;
     pathEntered_ = false;
     path_.Add(piece);
 }
@@ -214,6 +215,7 @@ AnimationCompositionInstance::PieceOf(const AnimationCompositionInstance& leader
     const bool fits =
         begin.section == end.section && begin.position == piece.begin && end.position == piece.end;
     own.begin = fits ? begin.position : end.position;
+    own.isPassed = piece.isPassed && fits;
     return own;
 }
 
@@ -305,9 +307,16 @@ void AnimationCompositionInstance::PlaceOnPath(uint32 section, float position,
     firedBeforeStart_ = false;
     firedAfterStart_ = false;
     positionChanged_ = positionChanged_ || !isSamePosition;
+    if (!isSamePosition) {
+        // 앞서 들어간 섹션을 아직 전하지 않았으면 떠나기 전에 적는다.
+        AddPathEntry();
+    }
+
     start_.section = section;
     start_.position = position;
-    if (!isSamePosition) {
+    // 섹션에 들어간 것은 뒤따르는 구간이 전한다. 옮긴 것으로 적으면 이 재생을 따르는 재생이 다르게
+    // 지나간다.
+    if (!isSamePosition && !enters) {
         AddPathMove();
     }
 
@@ -329,12 +338,21 @@ Result<void> AnimationCompositionInstance::StepPath() noexcept {
     Result<void> result = Result<void>::Success();
     while (nextPiece_ < script_.Size()) {
         AnimationCompositionPathPiece& piece = script_[nextPiece_];
+        const bool wasChanged = positionChanged_;
         PlaceOnPath(piece.section, piece.begin, piece.enters);
         piece.enters = false;
-        if (piece.begin != piece.end && WalkPiece(piece.end, result)) {
-            // 나머지는 처리기가 돌아온 뒤에 지나간다.
-            piece.begin = start_.position;
-            return result;
+        if (piece.begin != piece.end) {
+            if (WalkPiece(piece.end, result)) {
+                // 나머지는 처리기가 돌아온 뒤에 지나간다.
+                piece.begin = start_.position;
+                return result;
+            }
+        } else if (piece.isPassed) {
+            // leader는 흘러 들어갔으므로 옮긴 자리로 보지 않는다.
+            positionChanged_ = wasChanged;
+            if (auto passed = PassPlace(); !passed && result) {
+                result = Move(passed);
+            }
         }
 
         ++nextPiece_;
@@ -414,10 +432,22 @@ void AnimationCompositionInstance::ArriveOnPath(const Moment& moment) noexcept {
 
 Result<void>
 AnimationCompositionInstance::PassRange(const AnimationCompositionRange& range) noexcept {
-    if (range.begin == range.end) {
-        return Result<void>::Success();
-    }
+    return range.begin == range.end ? Result<void>::Success() : TakeRange(range);
+}
 
+Result<void> AnimationCompositionInstance::PassPlace() noexcept {
+    AnimationCompositionRange range;
+    range.section = start_.section;
+    range.begin = start_.position;
+    range.end = start_.position;
+    range.enteredPosition = start_.position;
+    start_.rate = 1.0f;
+    start_.stretch = nullptr;
+    return TakeRange(range);
+}
+
+Result<void>
+AnimationCompositionInstance::TakeRange(const AnimationCompositionRange& range) noexcept {
     ++frameRanges_;
     Result<void> result = Result<void>::Success();
     if (!Data().syncMarkers.IsEmpty()) {
