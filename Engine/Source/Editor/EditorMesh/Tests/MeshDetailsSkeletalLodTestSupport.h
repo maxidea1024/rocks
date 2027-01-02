@@ -9,8 +9,10 @@ namespace mesh_details_test {
 inline constexpr StringView SkeletalLodFields[] = {"sourceLods"};
 
 struct SkeletalLods : Sections {
-    explicit SkeletalLods(Scene& scene, bool reduction = true) noexcept
-        : Sections(scene, MeshEditorKind::Skeletal, true, reduction), scene(scene) {
+    explicit SkeletalLods(Scene& scene, bool reduction = true,
+                          editor::MeshEditorExtensions* extensions = nullptr) noexcept
+        : Sections(scene, MeshEditorKind::Skeletal, true, reduction, nullptr, nullptr, extensions),
+          scene(scene) {
     }
 
     uint64 ReductionKey(uint32 lod, StringView tag) noexcept {

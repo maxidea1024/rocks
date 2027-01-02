@@ -137,7 +137,7 @@ Result<void> BuildOptions(const ExchangeKindRequest& request, const ExchangeAsse
         const ExchangeDependency& dependency = asset.dependencies[index];
         // 순서를 정하지 않는 대상은 아직 임포트하지 않았을 수 있다. 넣으면 저장한 기록이 순서에
         // 따라 달라진다.
-        if (!IsExchangeReferenceTarget(asset.exchangeClass, dependency.targetClass)) {
+        if (!IsExchangeReference(asset, dependency)) {
             continue;
         }
 

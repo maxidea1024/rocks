@@ -629,6 +629,17 @@ usize CompiledWriteScriptCount(const PlumeCompiledSystem& compiled) noexcept {
     return count;
 }
 
+// 외부 함수 선언의 가변 핀 목록 하나다(버전 17 — 12-GameplayIntegration/
+// 12.15-Pu11c1ChannelPorts.ko.md 12.15.3절): 수, (이름, 타입) 차례.
+void CompiledWriteVariadic(ByteWriter& writer,
+                           const Array<PlumeCompiledVariadicPin>& pins) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(pins.Size()));
+    for (const PlumeCompiledVariadicPin& pin : pins) {
+        CompiledWriteText(writer, pin.name.View());
+        CompiledWriteText(writer, pin.type.View());
+    }
+}
+
 // 포트 원소 하나다(09.8.8절 형식).
 bool CompiledWritePort(ByteWriter& writer, const PlumeCompiledPortData& port) noexcept {
     CompiledWriteText(writer, port.name.View());
@@ -686,6 +697,10 @@ Result<void> CompiledWritePortBindings(const PlumeCompiledSystem& compiled,
                 CompiledWriteText(writer, specifier.key.View());
                 CompiledWriteText(writer, specifier.value.View());
             }
+
+            // 가변 핀 목록(버전 17 — 12.15.3절): 입력, 출력 차례로 수와 (이름, 타입).
+            CompiledWriteVariadic(writer, external.variadicInputs);
+            CompiledWriteVariadic(writer, external.variadicOutputs);
         }
     }
 

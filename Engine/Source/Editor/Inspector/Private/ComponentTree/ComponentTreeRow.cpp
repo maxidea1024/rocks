@@ -25,6 +25,8 @@ namespace {
 constexpr float ComponentRowCellGap = 4.0f;
 constexpr Vec2 ComponentRowIconSize{16.0f, 16.0f};
 constexpr float ComponentRowIconGap = 6.0f;
+// 이름과 그 뒤 글 사이다(UE GetObjectContextText 칸 — 왼쪽 4).
+constexpr float ComponentRowNoteGap = 4.0f;
 // 행 툴팁이다. 이름 칸은 좁으면 줄여 보이므로 전체 이름을 첫 줄에 둔다.
 constexpr TextLiteral ComponentRowToolTip =
     Loc("Inspector.ComponentTree.RowToolTip", "{Name}\n{Details}");
@@ -55,7 +57,8 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
         allocator_, allocator_, view_.Shaper(),
         ui::Platform{.readClipboardText = &platform::ReadClipboardText,
                      .writeClipboardText = &platform::WriteClipboardText});
-    if (!expander || !icon || !label || !editor) {
+    auto note = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+    if (!expander || !icon || !label || !editor || !note) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -87,6 +90,10 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
         ready = TryAddChild(editor.Value());
     }
 
+    if (ready) {
+        ready = TryAddChild(note.Value());
+    }
+
     if (!ready) {
         return ready;
     }
@@ -113,6 +120,9 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
     editor_ = editor.Value();
     editor_->SetVisibility(ui::Visibility::Collapsed);
     editor_->SetClipping(ui::ElementClipping::OnDemand);
+    note_ = note.Value();
+    note_->SetVisibility(ui::Visibility::Collapsed);
+    note_->SetClipping(ui::ElementClipping::OnDemand);
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -146,6 +156,12 @@ Result<void> ComponentTreeRow::Bind(ui::TableItem item) noexcept {
     if (bound) {
         bound = renamable_ ? ShowEditorName()
                            : ui::BindPlainLabel(*label_, view_.Shaper(), name_, ui::NormalFontSize);
+    }
+
+    const bool hasNote = !entry.note.IsEmpty();
+    note_->SetVisibility(hasNote ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
+    if (bound && hasNote) {
+        bound = ui::BindPlainLabel(*note_, view_.Shaper(), entry.note, ui::NormalFontSize);
     }
 
     if (bound) {
@@ -206,6 +222,10 @@ ui::InlineEditableText* ComponentTreeRow::Editor() const noexcept {
     return renamable_ ? editor_.Get() : nullptr;
 }
 
+ui::TextLabel* ComponentTreeRow::Note() const noexcept {
+    return note_.Get();
+}
+
 ui::Frame* ComponentTreeRow::Icon() const noexcept {
     return icon_.Get();
 }
@@ -241,6 +261,14 @@ Result<void> ComponentTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     } else if (arranged) {
         arranged =
             PlaceComponentRowCell(*label_, geometry, x, {nameWidth, label_->GetDesiredSize().y});
+    }
+
+    // 뒤의 글은 이름이 쓰고 남은 자리에 놓는다.
+    if (arranged && note_->GetVisibility() != ui::Visibility::Collapsed) {
+        const float noteStart = Label()->GetDesiredSize().x + ComponentRowNoteGap;
+        const float noteWidth = nameWidth > noteStart ? nameWidth - noteStart : 0.0f;
+        arranged = PlaceComponentRowCell(*note_, geometry, x + noteStart,
+                                         {noteWidth, note_->GetDesiredSize().y});
     }
 
     return arranged;

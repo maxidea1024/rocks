@@ -542,7 +542,8 @@ TEST(InspectorButtons_WrapAndGrowTheRow) {
     REQUIRE(row != 0u);
     const ui::Element* line = view.Grid()->RowElement(row);
     REQUIRE(line != nullptr);
-    CHECK(line->GetGeometry().size.y == ui::PropertyGridRowMinHeight);
+    CHECK(line->GetGeometry().size.y ==
+          ui::PropertyGridRowMinHeight + ui::PropertyGridRowSeparator);
 
     REQUIRE(bench.Settle(NarrowArea, SettleFrames));
     const ui::Button* lower = FindButton(&view, "Count Down");

@@ -29,7 +29,8 @@ bool EditorViewportSnapKeys::OnKey(const EditorViewportKey& key, const ui::Comma
             }
 
             held.isHeld = false;
-            const bool isTap = now - held.since < EditorViewportSnapTapNanoseconds;
+            const bool isTap = held.kind != EditorViewportSnapKind::Vertex &&
+                               now - held.since < EditorViewportSnapTapNanoseconds;
             if (held.turnedOn && isTap) {
                 (void)snapping_.SaveNow();
             } else if (held.turnedOn || isTap) {
@@ -55,16 +56,23 @@ bool EditorViewportSnapKeys::OnKey(const EditorViewportKey& key, const ui::Comma
                              .alt = key.modifiers.alt,
                              .super = key.modifiers.super};
     constexpr Guid SlotCommands[SlotCount] = {EditorViewportCurrentSnapToggleCommand,
-                                              EditorViewportSurfaceSnappingCommand};
+                                              EditorViewportSurfaceSnappingCommand,
+                                              EditorViewportVertexSnapHoldCommand};
     for (usize index = 0; index < SlotCount; ++index) {
         Held& held = held_[index];
         if (key.repeat || held.isHeld || !IsChordOf(commands, SlotCommands[index], chord)) {
             continue;
         }
 
-        const EditorViewportSnapKind kind = static_cast<Slot>(index) == Slot::Grid
-                                                ? EditorViewportGridSnapOf(mode)
-                                                : EditorViewportSnapKind::Surface;
+        const Slot slot = static_cast<Slot>(index);
+        if (slot == Slot::Vertex && !commands.IsMapped(EditorViewportVertexSnappingCommand)) {
+            continue;
+        }
+
+        const EditorViewportSnapKind kind = slot == Slot::Grid ? EditorViewportGridSnapOf(mode)
+                                            : slot == Slot::Surface
+                                                ? EditorViewportSnapKind::Surface
+                                                : EditorViewportSnapKind::Vertex;
         held = {.isHeld = true,
                 .turnedOn = !snapping_.IsOn(kind),
                 .key = key.key,

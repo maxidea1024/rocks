@@ -25,6 +25,8 @@ constexpr TextLiteral HomeTabText = Loc("Shell.MajorTab.Home", "Home");
 constexpr TextLiteral LevelTabText = Loc("Shell.MajorTab.LevelEditor", "Level Editor");
 // 레벨 에셋 종류와 같은 아이콘이다(UE SLevelEditor::GetTabIcon).
 constexpr ui::VectorImageKey LevelTabIcon = ui::VectorImageKey::FromPath("AssetBrowser/Level");
+// 레벨 에셋의 색이다(UE LevelEditor.AssetColor).
+constexpr Color LevelTabColor{255, 156, 0, 255};
 constexpr ui::VectorImageKey HomeTabIcon = ui::VectorImageKey::FromPath("GraphView/Home");
 // 저장하지 않은 편집 마커다(UE SLevelEditor::GetTabSuffix).
 constexpr StringView LevelTabDirtyMark = "*";
@@ -65,6 +67,10 @@ Result<void> ShellMajorTabs::Initialize(HomeFactory&& makeHome,
     // 나중에 연 탭이 앞에 선다(STD393 — 레벨 탭으로 시작한다).
     if (added) {
         added = AddTab(ShellLevelTabId, LevelTabText, LevelTabIcon, level_, levelLabel_);
+    }
+
+    if (added) {
+        added = tabs_->SetTabIconColor(ShellLevelTabId, LinearColor::FromSRGB(LevelTabColor));
     }
 
     return added;

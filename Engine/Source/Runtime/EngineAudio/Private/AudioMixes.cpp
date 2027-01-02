@@ -251,6 +251,8 @@ bool AudioDeviceContext::IsMixCommand(ControlCommandType type) noexcept {
     case ControlCommandType::SetBusEffectChainOverride:
     case ControlCommandType::ClearBusEffectChainOverride:
     case ControlCommandType::UpdateBusEffectPreset:
+    case ControlCommandType::UpdateSoundEffectPreset:
+    case ControlCommandType::UpdateSoundEffectChain:
     case ControlCommandType::StartCapture:
     case ControlCommandType::StopCapture:
     case ControlCommandType::SetModulationRouting:
@@ -317,6 +319,8 @@ void AudioDeviceContext::ApplyMixCommand(const ControlCommand& command, uint64 n
     case ControlCommandType::SetBusEffectChainOverride:
     case ControlCommandType::ClearBusEffectChainOverride:
     case ControlCommandType::UpdateBusEffectPreset:
+    case ControlCommandType::UpdateSoundEffectPreset:
+    case ControlCommandType::UpdateSoundEffectChain:
     case ControlCommandType::StartCapture:
     case ControlCommandType::StopCapture:
     case ControlCommandType::SetModulationRouting:
@@ -558,14 +562,14 @@ void AudioDeviceContext::UpdateMixes(uint64 now) noexcept {
 
 void AudioDeviceContext::UpdatePassiveMixes(uint64 now) noexcept {
     // UE UpdatePassiveSoundMixModifiers(AD 2775–2830): 배정 자리 안의 재생(정지 요청·steal fade
-    // 중은 뺀다), 잎 분류만, 경계 포함.
+    // 중과 꼬리만 나는 것은 뺀다), 잎 분류만, 경계 포함.
     for (PassiveMix& passive : passive_) {
         passive.seen = false;
     }
 
     for (Record& record : records_) {
         if ((record.state != RecordState::Submitted && record.state != RecordState::Deferred) ||
-            record.stopRequested) {
+            record.stopRequested || record.sourceEnded) {
             continue;
         }
 

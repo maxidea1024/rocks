@@ -457,6 +457,17 @@ public:
         last = entity;
     }
 
+    Result<void> ApplySavedChildValues(ConstructionContext&,
+                                       const SavedChildActor&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    void OnChildActorArriving(World&, const SavedChildActor&) noexcept override {
+    }
+
+    void OnChildActorEnded(const Guid&, bool) noexcept override {
+    }
+
     uint32 count = 0;
     Guid last;
 };

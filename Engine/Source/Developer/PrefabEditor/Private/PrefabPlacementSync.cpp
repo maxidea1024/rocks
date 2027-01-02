@@ -1,9 +1,12 @@
+#include "PrefabLevelSpace.h"
+
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabOverrideIssue.h>
+#include <PrefabEditor/PrefabPlacementCopy.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/LevelTransform.h>
 #include <World/World.h>
@@ -15,8 +18,6 @@ namespace prefab_placement_sync {
 
 constexpr LogCategory LogPrefabPlacementSync{"Prefab"};
 
-// World 좌표 transform을 level의 레벨 좌표로 바꾼다(Docs/Design/Prefab 16.42절 T4 — 배치 기록은
-// 레벨 좌표다). 항등 Level이면 그대로다. 오류: level이 이 World의 Level이 아님 StaleHandle.
 Result<Transform> ToLevelSpace(World& world, ObjectHandle level,
                                const Transform& transform) noexcept {
     auto levelTransform = world.GetLevelTransform(level);
@@ -140,6 +141,12 @@ PrefabPlacementSync::Create(Allocator& allocator, PrefabLevelPlacements& placeme
 
     made.Value()->set_ = true;
     return made;
+}
+
+PrefabPlacementSync* PrefabPlacementSync::Find(const PrefabLevelPlacements& placements) noexcept {
+    const PrefabPlacementSyncHook& hook = placements.SyncHook();
+    return hook.sync == &PrefabPlacementSync::OnSync ? static_cast<PrefabPlacementSync*>(hook.user)
+                                                     : nullptr;
 }
 
 PrefabPlacementSync::PrefabPlacementSync(Allocator& allocator, PrefabLevelPlacements& placements,
@@ -327,66 +334,16 @@ Result<PrefabInstanceId> DuplicatePrefabPlacement(PrefabPlacementSync& sync,
                                                   const Transform& transform,
                                                   Array<PrefabOverrideIssue>* issues,
                                                   AssetDiagnostic* failure) noexcept {
-    if (instanceGuid == Guid{}) {
-        Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
-                   "Prefab instance copy needs a non-empty instance guid; an empty guid cannot key "
-                   "a tracked instance");
-        return Result<PrefabInstanceId>::Failure(ErrorCode::InvalidArgument);
-    }
-
     // 실패한 복사의 진단은 남기지 않는다(들어올 때 크기로 되돌린다 — 줄이기는 실패하지 않는다).
     const usize issueMark = issues != nullptr ? issues->Size() : 0;
-    const auto fail = [&](ErrorCode error) noexcept {
-        if (issues != nullptr) {
-            (void)issues->TryResize(issueMark);
-        }
-
-        return Result<PrefabInstanceId>::Failure(error);
-    };
-
-    PrefabLevelPlacements& placements = sync.Placements();
-    PrefabWorld& prefabs = placements.Prefabs();
-    PrefabPlacementCaptureInput input;
-    // 추적 항목이 없으면(무효·낡은 id) 기본 입력으로 Capture가 그 오류를 낸다.
-    if (const PrefabInstanceRecord* sourceRecord = prefabs.FindInstance(source);
-        sourceRecord != nullptr) {
-        if (auto filled = sync.FillCaptureInput(source, *sourceRecord, input); !filled) {
-            return fail(filled.Error());
-        }
-    } else {
-        input.guids = sync.Guids();
-    }
-
-    PrefabPlacement captured(placements.GetAllocator());
-    if (auto made = CapturePrefabPlacement(prefabs, source, input, captured, issues, failure);
-        !made) {
-        return fail(made.Error());
-    }
-
-    // Capture가 성공했으면 source는 살아 있는 추적 인스턴스다(Level은 spawn 전에 읽어 둔다 —
-    // spawn이 인스턴스 표를 키우면 record 포인터가 낡는다).
-    const PrefabInstanceRecord* record = prefabs.FindInstance(source);
-    if (record == nullptr) {
-        Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
-                   "Prefab instance copy lost its source instance after capture; fill or capture "
-                   "must not destroy the tracked instance");
-        return fail(ErrorCode::StaleHandle);
-    }
-
-    const ObjectHandle level = record->level;
-    // 복제본은 새 정체성이라 틀을 비운다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O4).
-    captured.instanceGuid = instanceGuid;
-    captured.entityFrame.Clear();
-    // transform은 World 좌표다 — 배치 기록의 레벨 좌표로 바꿔 넣는다(16.42절 T4).
-    auto local = prefab_placement_sync::ToLevelSpace(prefabs.GetWorld(), level, transform);
-    if (!local) {
-        return fail(local.Error());
-    }
-
-    captured.transform = local.Value();
-    auto spawned = SpawnPrefabPlacement(placements, level, captured, issues, failure);
-    if (!spawned) {
-        return fail(spawned.Error());
+    PrefabPlacementCopy copy(sync.Placements().GetAllocator());
+    const Result<void> captured =
+        CapturePrefabPlacementCopy(sync, source, instanceGuid, copy, issues, failure);
+    auto spawned =
+        captured ? SpawnPrefabPlacementCopy(sync.Placements(), copy, transform, issues, failure)
+                 : Result<PrefabInstanceId>::Failure(captured.Error());
+    if (!spawned && issues != nullptr) {
+        (void)issues->TryResize(issueMark);
     }
 
     return spawned;

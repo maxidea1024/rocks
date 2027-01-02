@@ -83,6 +83,17 @@ public:
 
     void OnActorDestroyed(World&, ObjectHandle, const Guid&, bool) noexcept override {
     }
+
+    Result<void> ApplySavedChildValues(ConstructionContext&,
+                                       const SavedChildActor&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    void OnChildActorArriving(World&, const SavedChildActor&) noexcept override {
+    }
+
+    void OnChildActorEnded(const Guid&, bool) noexcept override {
+    }
 };
 
 // 노드 handle마다 정한 NodeGuid를 돌려주는 콜백 표다(AddComponent한 Component 노드).

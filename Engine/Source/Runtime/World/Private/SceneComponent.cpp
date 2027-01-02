@@ -353,6 +353,10 @@ void SceneComponent::UpdateOverlaps() noexcept {
     }
 
     World& world = GetWorld();
+    if (world.HoldOverlaps(Handle())) {
+        return;
+    }
+
     auto state = world.GetActorState(GetOwner());
     if (!state || state.Value() != ActorState::Playing) {
         return;
@@ -488,6 +492,7 @@ Result<void> SceneComponent::SetRelativeScale(const Vec3d& scale) noexcept {
 
 void SceneComponent::InvalidateWorld() noexcept {
     boundsDirty_ = true;
+    teleportCount_ += detail::t_moveTeleport != TeleportMode::None ? 1 : 0;
     // 깨끗한 노드의 조상은 모두 깨끗하다(계산이 부모부터 이뤄지므로). 따라서 이미 dirty인 노드의
     // 자손은 모두 dirty이며 더 내려갈 필요가 없다. 순간이동은 앞의 이동으로 이미 dirty인 자손에도
     // 적는다.

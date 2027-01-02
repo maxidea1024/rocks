@@ -1943,6 +1943,7 @@ void LevelLoader::StartValidation(Request& request, bool inlined) noexcept {
     options.configuration = ClassDefaultsConfiguration::Cooked;
     // 모르는 타입의 Actor는 경고와 함께 빼고 편입한다(2.5절 LP9 — UE와 같다).
     options.skipUnknownTypes = true;
+    options.unknownStructType = UnknownStructTypePolicy::ReportAndClear;
     options.hooks = &request.softCounter;
     auto stage = BeginLevelBody(
         allocator_, world_->Objects(), world_->Objects().Types(), world_->Access(), request.graph,

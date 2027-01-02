@@ -256,7 +256,8 @@ public:
     }
 
     Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
-        if (diagnostic.kind == FieldDiagnosticKind::RetypedField) {
+        if (diagnostic.kind == FieldDiagnosticKind::RetypedField ||
+            diagnostic.kind == FieldDiagnosticKind::UnknownStructType) {
             ++retypedFields;
         } else if (diagnostic.kind == FieldDiagnosticKind::SubobjectRecordSkipped) {
             ++skippedRecords;
@@ -1451,6 +1452,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     options.hooks = &hooks;
     options.skipUnknownTypes = true;
     options.retypedField = RetypedFieldPolicy::SkipAndReport;
+    options.unknownStructType = UnknownStructTypePolicy::ReportAndClear;
     options.diagnostic = &code;
     auto stage =
         BeginLevelBody(allocator, world.Objects(), world.Objects().Types(), world.Access(),
@@ -1603,9 +1605,9 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     // 안내는 지금 할 수 있는 동작까지다(c2-D11 b — 읽기 전용 풀기 명령은 Strata 후속).
     if (result.retypedFields != 0) {
         Log::Warning(LogLevelEditing,
-                     "Level {Level} opened read-only: {Retyped} stored field values changed type; "
-                     "they were reset to the class defaults; restore the old field types to keep "
-                     "them",
+                     "Level {Level} opened read-only: {Retyped} stored field values changed type "
+                     "or use types that are not registered; they were reset; restore the old types "
+                     "to keep them",
                      asset.value, result.retypedFields);
     }
 

@@ -181,6 +181,7 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
     target_.Set(args.kind, *args.document, *args.commands, args.mesh);
     reductionAvailable_ = args.reductionAvailable;
     lodImport_ = args.lodImport;
+    extensions_ = args.extensions;
     window_ = args.window;
     started_ = true;
     // 닫혀 있는 동안 에셋이 바뀌었을 수 있다.
@@ -201,6 +202,7 @@ void MeshDetailsLayout::Release() noexcept {
     (void)preview_->OnChanged().Remove(previewChanged_);
     preview_ = nullptr;
     lodImport_ = nullptr;
+    extensions_ = nullptr;
     window_ = nullptr;
     target_.Reset();
     refresh_ = InspectorRefreshRequest();

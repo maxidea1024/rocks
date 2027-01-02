@@ -47,7 +47,10 @@ struct ExpandedScene {
         }
     }
 
-    bool Start(AssetEnv& env, bool withCatalog = true) noexcept {
+    // levelAllocator는 레벨 세션(World와 기록)이 쓰는 allocator다. 이 장면보다 오래 산다. null이면
+    // env의 것이다.
+    bool Start(AssetEnv& env, bool withCatalog = true,
+               Allocator* levelAllocator = nullptr) noexcept {
         auto added = catalog.Add("PlacedPrefabLevelTests", types);
         if (!added || !group.Start(env)) {
             return false;
@@ -60,7 +63,8 @@ struct ExpandedScene {
         config.types = &env.types;
         config.names = &env.names;
         config.subsystemCatalog = withCatalog ? &catalog : nullptr;
-        auto made = UniquePtr<EditorLevelSession>::TryMake(env.allocator, env.allocator, config);
+        Allocator& owned = levelAllocator != nullptr ? *levelAllocator : env.allocator;
+        auto made = UniquePtr<EditorLevelSession>::TryMake(env.allocator, owned, config);
         if (!made) {
             return false;
         }

@@ -118,7 +118,9 @@ TEST(UiFramework_ScrollBarPaintsStyleStatesAndThickness) {
     // 트랙은 None이라 손잡이 하나만 그린다: RB(Hover, 4).
     REQUIRE(paint());
     REQUIRE(list.Boxes().Size() == 1);
-    CHECK(list.Boxes()[0].roundedBox && list.Boxes()[0].color == ValueStyleColor(ThemeSlot::Hover));
+    LinearColor resting = ValueStyleColor(ThemeSlot::Hover);
+    resting.a *= ScrollThumbNormalOpacity;
+    CHECK(list.Boxes()[0].roundedBox && list.Boxes()[0].color == resting);
     CHECK(list.Boxes()[0].cornerRadius == Vec4(4, 4, 4, 4));
     // 올림·끌기: RB(Hover2, 4). 끌기를 놓으면 다시 보통이다.
     bar.OnMouseEnter(0);
@@ -130,9 +132,9 @@ TEST(UiFramework_ScrollBarPaintsStyleStatesAndThickness) {
     CHECK(list.Boxes()[0].color == ValueStyleColor(ThemeSlot::Hover2));
     CHECK(bar.OnPointerEvent({PointerEventType::Up, {4, 10}}).releaseCapture);
     REQUIRE(paint());
-    CHECK(list.Boxes()[0].color == ValueStyleColor(ThemeSlot::Hover));
+    CHECK(list.Boxes()[0].color == resting);
     // 손잡이 최소 길이는 UE MinThumbSize 35다.
-    REQUIRE(bar.SetState(0, 0.01f));
+    REQUIRE(bar.SetState(0, 0));
     REQUIRE(paint());
     CHECK(list.Boxes()[0].geometry.size.y == MinScrollThumbLength);
 }
@@ -177,6 +179,39 @@ TEST(UiFramework_ProgressBarPaintsStyleAndFillOverride) {
     REQUIRE(paint());
     CHECK(list.Boxes()[1].color ==
           ValueStyleColor(ThemeSlot::PrimaryHover) * LinearColor(0.5f, 0.5f, 0.5f, 1));
+}
+
+// 양 끝이 둥근 채움은 두께보다 짧아지지 않는다(짧으면 모양이 찌그러진다).
+TEST(UiFramework_RoundProgressBarKeepsItsEnds) {
+    SystemAllocator allocator;
+    ProgressBar bar(allocator);
+    REQUIRE(bar.SetStyle(RoundedProgressBarStyle()));
+    REQUIRE(bar.Arrange(Geometry::Root({100, 8}, {})));
+    PaintList list(allocator);
+    const auto fillAt = [&](float value) noexcept {
+        list.Clear();
+        CHECK(bar.SetValue(value).IsOk());
+        CHECK(bar.OnPaint(list, 0).IsOk());
+        const Geometry& fill = list.Boxes()[list.Boxes().Size() - 1].geometry;
+        return Vec2{fill.render.Apply({}).x, fill.size.x};
+    };
+    // 0이면 바탕만 있다.
+    (void)fillAt(0.0f);
+    CHECK(list.Boxes().Size() == 1);
+    CHECK(fillAt(0.01f) == Vec2(0, 8));
+    CHECK(fillAt(0.5f) == Vec2(0, 50));
+    CHECK(fillAt(1.0f) == Vec2(0, 100));
+
+    // 오른쪽에서 차면 오른쪽 끝에, 가운데에서 차면 가운데에 붙어 있다.
+    REQUIRE(bar.SetDirection(ProgressDirection::RightToLeft));
+    CHECK(fillAt(0.01f) == Vec2(92, 8));
+    REQUIRE(bar.SetDirection(ProgressDirection::FromCenterHorizontal));
+    CHECK(fillAt(0.01f) == Vec2(46, 8));
+
+    // 기본(네모) 채움은 진행 값 그대로다.
+    REQUIRE(bar.SetStyle(DefaultProgressBarStyle()));
+    REQUIRE(bar.SetDirection(ProgressDirection::LeftToRight));
+    CHECK(fillAt(0.01f) == Vec2(0, 1));
 }
 
 TEST(UiFramework_ThrobberDefaultPieceIsCircle) {

@@ -11,13 +11,13 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <ScreenCanvas/ScreenCanvasScope.h>
-#include <ScreenCanvas/ScreenHitOptions.h>
 #include <ScreenCanvas/ScreenImageOptions.h>
-#include <ScreenCanvas/ScreenPoint.h>
-#include <ScreenCanvas/ScreenRay.h>
 #include <ScreenCanvas/ScreenSelectOptions.h>
 #include <ScreenCanvas/ScreenTextOptions.h>
 #include <ScreenCanvas/ScreenVertex.h>
+#include <ScreenCanvasBase/ScreenHitOptions.h>
+#include <ScreenCanvasBase/ScreenPoint.h>
+#include <ScreenCanvasBase/ScreenRay.h>
 #include <UiCore/Brush.h>
 #include <UiCore/GlyphResolver.h>
 #include <UiCore/PaintMesh.h>
@@ -30,6 +30,7 @@ namespace ui {
 struct UiAssetState;
 } // namespace ui
 
+class ScreenCanvasDrawing;
 struct ScreenCanvasFont;
 struct ScreenCanvasTarget;
 
@@ -79,7 +80,7 @@ public:
     // 월드 자리가 화면의 어디인지다(UE Project). Transform을 곱하지 않은 화면의 픽셀이다.
     ScreenPoint Project(const Vec3d& location) const noexcept;
     // 화면의 pixel에서 월드로 나가는 반직선이다(UE Deproject). 오류: 유한하지 않은 pixel이거나
-    // 시점을 되돌릴 수 없으면 InvalidArgument.
+    // 시점을 되돌릴 수 없으면 InvalidArgument, render target에 그리는 중이면 WrongContext.
     Result<ScreenRay> Deproject(Vec2 pixel) const noexcept;
 
     // from과 to가 만드는 화면의 사각형에 걸친 Actor를 actors에 담는다(UE
@@ -194,12 +195,28 @@ public:
     ErrorCode FirstError() const noexcept;
 
 private:
+    friend class ScreenCanvasComponentPainter;
+    friend class ScreenCanvasDrawing;
     friend class ScreenCanvasScope;
+
+    // Clip과 Transform의 범위를 시작하고, Restore로 되돌릴 상태를 준다. 나중에 시작한 것부터
+    // 되돌린다.
+    ScreenCanvasState BeginClip(const Box2<float>& rect) noexcept;
+    ScreenCanvasState BeginTransform(const ui::AffineTransform2D& transform) noexcept;
+    void Restore(const ScreenCanvasState& state) noexcept;
 
     // 더 그릴 수 있는지다(잘라내지 못한 범위나 상한을 넘은 뒤에는 거짓).
     bool CanDraw() noexcept;
     void Note(ErrorCode error) noexcept;
     void Note(const Result<void>& result) noexcept;
+    // render target에 그릴 때 부른 그리기를 적는 곳이다. 적지 않으면 null이다.
+    ScreenCanvasDrawing* Recording() const noexcept;
+    // 에셋을 읽는 중이라 빠진 것이 있다. 화면은 다음 프레임에 다시 그린다.
+    void Wait() noexcept;
+    // 글꼴 서비스나 에셋을 읽는 곳이 아직 없어 빠진 것이 있다.
+    void WaitForService() noexcept;
+    // 에셋을 읽지 못해 빠진 것이 있다. 화면은 그대로 두고 render target은 오류로 끝낸다.
+    void Miss() noexcept;
     // 지금 변환에서 rect를 차지하는 자리다.
     ui::Geometry PlaceOf(const Box2<float>& rect) const noexcept;
     ui::Geometry Ground() const noexcept;
@@ -224,6 +241,8 @@ private:
                           const ScreenTextOptions& options) noexcept;
     void DrawImage(ui::UiAssetKey key, bool material, const Box2<float>& rect,
                    const ScreenImageOptions& options) noexcept;
+    void PaintImage(ui::UiAssetKey key, bool material, const Box2<float>& rect,
+                    const ScreenImageOptions& options) noexcept;
     void DrawStroke(Span<const Vec2> points, LinearColor color, float thickness,
                     float dashLength) noexcept;
 

@@ -114,7 +114,8 @@ constexpr PlumePortFunction Function(StringView name, Span<const PlumePortArgume
                              .version = names::FunctionVersion,
                              .targets = targets,
                              .roles = roles,
-                             .flags = flags};
+                             .flags = flags,
+                             .variadicTypes = {}};
 }
 
 // 읽기 함수(Length·IsValidIndex·LastIndex·Get — 08.30.1절)다: 멤버, 역할 0, CPU·GPU.

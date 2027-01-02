@@ -126,23 +126,16 @@ bool OutlinerView::CheckContextMenu() noexcept {
     }
 
     MenuRegistry& registry = *menus_;
-    // World 줄 Hierarchy는 맨 앞(41장 41.4절 5), Asset Options는 ActorEdit 앞, Actor Options는
-    // ActorEdit 뒤, Preview는 그 뒤, 배치 묶음은 History 앞이다(36장 36.3절 17·19·20, 54.7절).
-    const StringView shellSections[] = {OutlinerWorldSection,        OutlinerActorAssetSection,
-                                        OutlinerActorEditSection,    OutlinerActorOptionsSection,
-                                        OutlinerActorPreviewSection, OutlinerPlaceActorsSection,
-                                        OutlinerHistorySection,      OutlinerCurrentFolderSection};
+    // UE와 같은 차례다: Hierarchy, Outliner, Asset Options, Actor Options, Preview, 현재 폴더.
+    const StringView shellSections[] = {OutlinerWorldSection,        OutlinerItemsSection,
+                                        OutlinerActorAssetSection,   OutlinerActorOptionsSection,
+                                        OutlinerActorPreviewSection, OutlinerCurrentFolderSection};
     expect(OutlinerMenuHasSections(registry, allocator_, shellSections),
-           "the Outliner context menu has the World, ActorAsset, ActorEdit, ActorOptions, "
-           "ActorPreview, PlaceActors and History sections");
-    // Duplicate·Delete·Rename은 Generic 명령 항목이고 범위 목록이 있다(26장 STD88·STD89).
-    expect(
-        OutlinerMenuHasEntry(registry, allocator_, OutlinerDuplicateEntry, MenuEntryKind::Command),
-        "the Outliner context menu has the Duplicate command entry");
-    expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerRenameEntry, MenuEntryKind::Command),
-           "the Outliner context menu has the Rename command entry");
-    expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerDeleteEntry, MenuEntryKind::Command),
-           "the Outliner context menu has the Delete command entry");
+           "the Outliner context menu has the World, Items, ActorAsset, ActorOptions, "
+           "ActorPreview and CurrentFolder sections");
+    expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerPlaceActorsEntry,
+                                MenuEntryKind::SubMenu),
+           "the Outliner context menu has the Place Actor submenu");
     expect(static_cast<bool>(commands_), "the Outliner has its scoped command list");
     expect(static_cast<bool>(MakeContextMenu()),
            "the Outliner context menu is built from the registry");

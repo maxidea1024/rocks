@@ -39,6 +39,23 @@ void PlumePortRuntime::FrameEndInstance(void* data,
     (void)context;
 }
 
+Result<void> PlumePortRuntime::AppendSpawns(void* data, const PlumePortInstanceContext& context,
+                                            int32 emitter,
+                                            Array<PlumePortSpawnEntry>& out) const noexcept {
+    (void)data;
+    (void)context;
+    (void)emitter;
+    (void)out;
+    return Result<void>::Success();
+}
+
+void PlumePortRuntime::BeginSpawnRun(void* data, int32 emitter,
+                                     const PlumePortSpawnEntry* entry) const noexcept {
+    (void)data;
+    (void)emitter;
+    (void)entry;
+}
+
 PlumePortTickGroups PlumePortRuntime::TickGroups(const void* data) const noexcept {
     (void)data;
     return PlumePortTickGroups{};

@@ -50,7 +50,8 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Runtime/RenderTrace/RenderTrace", "Runtime/RenderTrace/RenderTraceMaterial", "Runtime/ScreenCanvas/ScreenCanvas", "Samples/PlumeMousePositionSample/PlumeMousePositionSample", "Runtime/Foliage/Foliage", "Runtime/Foliage/FoliageTools", "Editor/PlantGraph/PlantGraph", "Editor/PlantGraph/PlantGraphTools", "Editor/PlantGraph/PlantGraphExport", "Editor/HlodBuilder/HlodBuild"];
 
     // Editor plugin modules whose tests EditorTests runs, spelled like PluginTestModules. The EditorTests target enables these plugins.
-    private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent", "Runtime/Foliage/FoliageEditor", "Editor/HlodBuilder/HlodEditor"];
+    private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent", "Runtime/Foliage/FoliageEditor", "Editor/MeshModeling/MeshModelingTools",
+        "Editor/MeshModeling/MeshOperations", "Editor/MeshModeling/MeshModelingEditor", "Editor/HlodBuilder/HlodEditor"];
 
     // Engine modules EngineTests links (only the top modules tests use; lower dependencies propagate).
     private static readonly string[] EngineTestDependencies = ["Attenuation", "SaveGame", "VoiceChat", "VirtualTextureTypes", "Font", "Hlod", "GameFonts", "WorldSave", "NetBase", "NetSocket", "NetTransport", "NetSession", "NetReplication", "NetPrediction", "NetBots", "NetGame", "ModularGameplay", "ProceduralMesh", "GameplayDebugger", "GameFeatures", "GameFeaturesCook", "Abilities", "AbilityCues", "AbilityFeatures", "AbilitiesCook", "ProductCookProcessors", "NetDiagnostics", "DedicatedServer", "IgnisCommandlets", "ProductAssetHooks", "NetCommandlets", "NetLoad", "NetBotTool", "NetTestFixtures", "HttpRequest", "HttpCache", "RasterCodec", "RemoteImage", "UiRemoteImage", "PlatformWindowTestFixtures", "UiCore", "UiFramework", "ConsoleUi", "GameConsole", "ToolElements", "UiRender", "UiWidget", "UiScreens", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "UiWorld", "SubtitleUi", "PlatformWindow", "Physics", "Navigation", "Terrain", "TerrainMaterial", "TerrainTools", "StaticLightingTypes", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "IgnisCore", "IgnisCpu", "IgnisRunner", "Ignis", "InputActions", "CurveAssets", "CurveAssetTools", "FontTools", "CurveAtlas", "CurveAtlasTools", "Engine", "Gameplay", "GameplayTasks", "Ai", "PropertyBinding", "StateTree", "StateTreeDebug", "BehaviorTreeDebug", "GameplayStateTree", "WorldConditions", "SmartObjects", "GameplayInteractions", "WorldIntegration", "Graphics", "RenderBase", "RenderGraph", "RendererShaders", "Renderer", "ShaderCore", "ThirdPartyStore", "PinnedWarp", "ShaderToolLoader", "ShaderCompiler", "DevelopmentShaderProvider", "ShaderFormatVulkan", "VulkanGraphics", "OpenGLGraphics", "D3D12Graphics", "SpatialIndex", "DynamicMesh", "DynamicMeshFramework", "MotionWarping", "AnimationBudget", "IkRig", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "PoseRetargetTools", "Tags", "PolyteData", "MeshSource", "MeshTools", "MeshReduction", "PolyteBuild", "MeshRepresentation", "Cloth", "Animation", "AnimationTools", "AnimationRuntime", "AnimationGraph", "AnimationGraphTools", "AnimationDebug", "Material", "MaterialSchema", "MaterialCompiler", "MaterialCook", "MaterialRuntime", "Texture", "TextureStreaming", "ImageCodec", "VdbCodec", "TextureTools", "TextureGraph", "TextureGraphTools", "SparksTestHost", "SparksTools", "SparksDictionaryExport", "ScriptRuntime", "ScriptWorld", "ScriptInput", "ScriptAudio", "ScriptRendering", "ScriptSave", "ScriptAssets", "ScriptPrefab", "ScriptStreaming", "ScriptTerrain", "ScriptGame", "ScriptModules", "ScriptEval", "ScriptLevelHooks", "EngineAssets", "AssetDatabase", "AssetCommandlets", "AssetNugget", "AssetCooker", "EditorAssetSource", "EditorAssetSourceHost", "TargetProfiles", "Audio", "AudioOpus", "AudioMiniaudio", "EngineAudio", "GameplayAudio", "SoundGraph", "SoundGraphTools", "PlumeVm", "Plume", "PlumeSchema", "PlumeCompiler", "PlumeCook", "PlumeTools", "EnginePlume", "PlumeRender", "AudioTools", "DialogueTools", "NodeGraph", "NodeGraphTools", "TextLayoutBackend", "TextCatalog", "SplashScreen", "UiWindowHost", "ToolFontSet", "Prefab", "PrefabEditor", "WorldStreamingEditor", "HlodBuildInterface", "WorldStreaming", "DesktopDialogs", "LocalizationTools", "AssetTextSource", "UiBudgetAnalysis", "UiBudgetModels", "UiSampleContent", "UiAssetTools", "MeshComponentCook", "LevelMeshBatching", "LevelMeshBatchingCommandlets", "PlumeCommandlets", "PoseRetargetCommandlets", "MotionWarpingWorld", "ControlRig", "ControlRigAnimation", "ControlRigTools", "WorldText"];
@@ -346,7 +347,8 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/NodeGraph section 11.4 NG5a).
         ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
         // The mesh details tests (Docs/Design/MeshEditor section 8.10) open mesh packages with the editor asset session test scene of EditorBackend.
-        ["EditorMesh"] = ["Animation", "AssetTestFixtures"],
+        // The mask reader tests (MeshMaskReaderTests.cpp) load textures through the AssetRuntime manager test rig.
+        ["EditorMesh"] = ["Animation", "AssetRuntime", "AssetTestFixtures"],
         // The blend edit tests (Docs/Design/AnimationBlend section 10.10) open blend packages with the same session test scene.
         // The blend grid tests record icons with the GraphView test icon probe (GraphViewTestIconProbe.h).
         // The event comparison tests (Docs/Design/AnimationComposition section 13.14.3) put the fixture settings into events.
@@ -365,6 +367,11 @@ public abstract class TestsModule : ModuleRules
         // The mesh batch job tests (Docs/Design/RocksStrata section 56.6) batch levels of the editor level session test scene of EditorBackend.
         ["LevelMeshBatchingEditor"] = ["AssetTestFixtures", "Config", "ContentHashing", "LevelAssetsEditor", "Mesh", "PrefabEditor", "Tags", "WorldIntegration",
             "WorldTestFixtures"],
+        // The mesh tool tests (Docs/Design/MeshModeling section 2.7) run fake tools on a dynamic mesh, a worker and an object registry.
+        ["MeshModelingTools"] = ["Animation", "CurveAssets", "Input", "ReflectionTestFixtures", "Task"],
+        // The Toolbox tests (Docs/Design/MeshModeling section 4.4) open the skeletal mesh editor window of EditorMesh on a mesh of the editor asset
+        // session test scene.
+        ["MeshModelingEditor"] = ["Animation", "AssetTestFixtures", "SkeletonView"],
         // The agent tool tests (Docs/Design/EditorAgent) edit levels of the editor level session test scene of EditorBackend.
         ["EditorAgent"] = ["AssetTestFixtures", "Config", "ContentHashing", "LevelAssetsEditor", "Tags", "WorldTestFixtures"],
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
@@ -443,9 +450,10 @@ public abstract class TestsModule : ModuleRules
         // The level thumbnail test draws through the shell scene service on a recording device (Docs/Design/RocksStrata section 52.6).
         // The asset drop test fills the viewport scene view, which reads the render CVars of a Config test fixture context (section 42.10).
         // The level script reference test holds a value deeper than the path limit (Docs/Design/LevelScript section 11.10). The shared view
-        // test reads the editor view of the effects World subsystem (EnginePlume — Docs/Design/RocksStrata section 37.21).
+        // test reads the editor view of the effects World subsystem (EnginePlume — Docs/Design/RocksStrata section 37.21). The vertex snap
+        // mesh tests load cooked meshes with the cooked scene of the Ai tests (Ai and Engine — Docs/Design/RocksStrata section 42.11).
         ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ReflectionTestFixtures", "EnginePlume", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
-            "UiRender", "SparksTools", "SourceCodeAccess"],
+            "UiRender", "SparksTools", "SourceCodeAccess", "Ai", "Engine"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
         ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],
@@ -719,7 +727,8 @@ public abstract class TestsModule : ModuleRules
         // AU10f5e2).
         ["SoundGraph"] = ["AudioTools"],
         // The screen canvas text tests draw with the prebaked fonts of the world text test support (Docs/Design/ScreenCanvas.ko.md section 5.3).
-        ["ScreenCanvas"] = ["AssetTestFixtures", "WorldText"],
+        // The component tests compile Sparks with the engine schema (section 12.5).
+        ["ScreenCanvas"] = ["AssetTestFixtures", "Font", "Gameplay", "ObjectSerialization", "ScreenCanvasBase", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldText"],
         // The engine shader compile matrix (Docs/Design/EngineShaders section 7.6) compiles the engine shader types RenderBase registers; the shader
         // parameter struct tests compile the generated fixture structs (Docs/Design/ShaderSystem section 16.2 SSD58).
         // The renderer shader tests compile the mesh pass types with the shader compile manager test support (Docs/Design/Renderer section 21.11).
@@ -829,8 +838,9 @@ public abstract class TestsModule : ModuleRules
         // The PU8g5c CollisionQuery cook tests run cooked systems in a physics World (PhysicsWorldSubsystem — Docs/Design/Plume/09-DataPorts/
         // 09.22-Pu8g5CollisionQueryPort.ko.md section 9.22.8). The PU6d3 static switch generator tests compile material variants with the material cook
         // test support (MaterialVariantSceneTestSupport.h through MaterialCookProcessorTestSupport.h: MeshTools, RendererShaders, UiRender — Docs/Design/
-        // Plume/24-Revisions/24.183-Pu6d3StaticSwitchMaterial.ko.md).
-        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration", "Physics", "MeshTools", "RendererShaders", "UiRender"],
+        // Plume/24-Revisions/24.183-Pu6d3StaticSwitchMaterial.ko.md). The effect channel script tests (PU11b1) run Sparks scripts in a
+        // ScriptWorld session with the script world test support.
+        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "ScriptWorld", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration", "Physics", "MeshTools", "RendererShaders", "UiRender"],
         // The Plume tools tests make mesh renderers and static meshes in an editor package with the asset test rig and count the flipbook
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],

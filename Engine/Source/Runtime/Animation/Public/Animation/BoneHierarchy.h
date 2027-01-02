@@ -93,6 +93,11 @@ ValidateBoneHierarchy(const BoneHierarchy& hierarchy, Allocator& scratch,
 // 거부한다). 바꾼 회전 수를 돌려준다(이미 길이² = 1이면 바꾸지 않는다).
 ROCKS_ANIMATION_API uint32 NormalizeBoneReferencePose(BoneHierarchy& hierarchy) noexcept;
 
+// from을 to에 통째로 베낀다(원래 이름까지). to에 있던 것은 지운다. 오류: 할당 실패(to는 정해지지
+// 않은 값이므로 쓰지 않는다). 스레드: from을 읽기만 한다.
+ROCKS_ANIMATION_API Result<void> CopyBoneHierarchy(const BoneHierarchy& from,
+                                                   BoneHierarchy& to) noexcept;
+
 // name인 본의 번호다(Name 비교 규칙, 앞에서부터 첫 일치). 없으면 NoParentBone이다.
 ROCKS_ANIMATION_API int32 FindBoneIndex(const BoneHierarchy& hierarchy, Name name) noexcept;
 

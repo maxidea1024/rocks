@@ -51,6 +51,16 @@ inline constexpr float MaxPitch = 2.0f;
 // 제어 쪽 기본값이다. stop fade는 UE au.SourceFadeMin(512 frame)이다.
 inline constexpr uint32 DefaultStopFadeFrames = 512;
 inline constexpr uint32 DefaultParamRampFrames = 256;
+
+// voice 효과다(3.72.2절): voice 하나의 효과 수, 받을 수 있는 채널 수, 칸 수의 기본값과 상한, 꼬리
+// 길이 상한의 기본값(48 kHz에서 30초)이다.
+inline constexpr uint32 MaxVoiceEffects = 8;
+inline constexpr uint32 MaxVoiceEffectChannels = 2;
+inline constexpr uint32 DefaultMaxVoiceEffects = 256;
+inline constexpr uint32 MaxMixerVoiceEffects = 4096;
+inline constexpr uint32 DefaultMaxTailFrames = 1440000;
+// 꼬리가 끝났다고 보는 크기(−96 dB, UE ENVELOPE_TAIL_THRESHOLD)다.
+inline constexpr float VoiceTailSilence = 1.58489e-5f;
 // 게시 ramp 길이 상한(frame — 0.1 s × 192 kHz, 모듈레이션 묶음 간격 ramp — 3.53.5절)이다.
 inline constexpr uint32 MaxParamRampFrames = 19200;
 
@@ -298,6 +308,18 @@ struct AudioEffectHandle {
     }
 };
 
+// voice 하나에 거는 효과 체인이다(3.72.2절, UE FMixerSourceVoiceInitParams::SourceEffectChain).
+// 앞에서부터 차례로 걸린다.
+struct AudioVoiceEffects {
+    uint32 count = 0;
+    AudioEffectHandle effects[MaxVoiceEffects];
+    // bit가 켜진 효과는 건너뛴다(재생 중에는 AudioMixer::PublishVoiceEffectBypass로 바꾼다).
+    uint32 bypassMask = 0;
+    // 원본이 끝나거나 멈춘 뒤에도 메아리와 잔향을 마저 낸다(UE bPlayEffectChainTails). 거짓이면
+    // 짧게 줄이고 끝낸다.
+    bool playTails = false;
+};
+
 // 버스 효과 체인 하나다(3.47.6절). id는 버스 안에서 체인을 가리고(같은 id면 fade 상태를 잇는다),
 // keys[i]가 유효하면 효과 i(dynamics)의 외부 key 버스다. fadeTarget은 [0, 1]이고 fadeFrames 동안
 // ramp한다(0이면 바로 — 새 체인은 0에서 시작).
@@ -399,6 +421,10 @@ struct AudioVoiceParams {
     // 거리 감쇠 × 차폐 볼륨이다([0, 1] — 3.45.5절). LPF·HPF 뒤에 건다(post 신호). gain은 그
     // 앞에 건다(pre 신호).
     float attenuationGain = 1.0f;
+    // voice 효과 뒤에 거는 이득이다([0, MaxVoiceGain] — 3.72.2절). gain은 효과 앞이라 원본이 끝난
+    // 뒤의 꼬리에는 들리지 않는다. 음소거처럼 꼬리까지 줄일 것은 여기에 둔다. 효과가 없으면 gain에
+    // 곱한 것과 같다.
+    float outputGain = 1.0f;
     // mono clip의 2D 재생을 center 칸에만 보낸다(center가 있는 출력에서 — UE SoundClass
     // bCenterChannelOnly, 3.50.4절). 방위각 패닝·2채널 이상 clip에는 영향이 없다.
     bool centerChannelOnly = false;
@@ -409,6 +435,14 @@ struct AudioVoiceParams {
     // 꺼지면 같은 길이로 이어 낸다. 시작 전 voice는 시작을 미룬다. 정지 중 voice는 일시정지되면
     // 소리 없이 정지 fade만 마친다.
     bool paused = false;
+};
+
+// 정지가 효과의 꼬리(메아리·잔향)를 남기는지다(3.72.2절).
+enum class AudioStopTail : uint8 {
+    // 원본만 fade로 끝내고, 꼬리를 내는 voice(AudioVoiceEffects::playTails)면 꼬리를 마저 낸다.
+    Play,
+    // 꼬리까지 fade로 끝낸다. voice를 빼앗거나 가상화할 때 쓴다.
+    Cut
 };
 
 enum class AudioRtCommandType : uint8 {
@@ -443,6 +477,8 @@ struct AudioRtCommand {
     uint32 stopAllEpoch = 0;
     // plugin voice로 시작한다(3.55.2절 — PreparePlay가 plugin·채널 수를 검사했다).
     bool spatialize = false;
+    // Stop이 효과의 꼬리를 남기는지다(3.72.2절).
+    AudioStopTail stopTail = AudioStopTail::Play;
 };
 
 enum class AudioVoiceState : uint8 {
@@ -484,6 +520,8 @@ struct AudioVoiceStatus {
     // 읽지 않은 누적 seqlock을 MaxUnreadReadAttempts번 모두 찢어진 채로 읽었다(값을 모른다 — 0으로
     // 보지 말고 다음 조회에 다시 본다).
     bool unreadReadFailed = false;
+    // 원본은 끝났고 효과의 꼬리만 나고 있다(3.72.2절 — Finished면 거짓).
+    bool sourceEnded = false;
 };
 
 // CollectFinished가 돌려주는 terminal 기록이다.
@@ -562,6 +600,11 @@ struct AudioMixerConfig {
     uint32 maxBuses = DefaultMaxBuses;
     // 효과 칸 수다([1, MaxMixerEffects] — 3.47.6절).
     uint32 maxEffects = DefaultMaxEffects;
+    // voice 효과 칸 수다([0, MaxMixerVoiceEffects] — 3.72.2절). 버스 효과 칸과 따로라 소리가 많아도
+    // 버스의 효과가 자리를 잃지 않는다.
+    uint32 maxVoiceEffects = DefaultMaxVoiceEffects;
+    // 원본이 끝난 뒤 효과의 꼬리를 낼 수 있는 가장 긴 시간(frame)이다. 넘으면 짧게 내리고 끝낸다.
+    uint32 maxTailFrames = DefaultMaxTailFrames;
     DynamicsSettings masterLimiter = DefaultMasterLimiterSettings();
     bool masterLimiterEnabled = true;
     // 스트림 링이 refill 수위(용량의 절반) 아래로 내려가면 블록 끝에 Signal할 신호다(디코드

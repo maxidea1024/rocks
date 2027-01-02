@@ -142,6 +142,23 @@ public:
                                        const AudioVoiceRoute& route,
                                        const AudioVoiceSpatialization& spatialization) noexcept;
 
+    // voice 효과를 묶는 Play다(3.72.2절). effects의 효과는 AcquireVoiceEffect로 잡은 것이고
+    // 채널이 clip과 같아야 하며 voice 하나에만 묶인다. 어기거나 수가 MaxVoiceEffects를 넘으면
+    // InvalidArgument, 이전 generation의 효과는 StaleHandle이다. 묶음은 ReleaseVoice나
+    // AbandonPreparedPlay가 푼다. 그 밖의 규칙은 위와 같다.
+    //
+    // 사용 예:
+    //   auto echo = mixer.AcquireVoiceEffect(Move(effect.Value()));
+    //   AudioVoiceEffects effects;
+    //   effects.effects[effects.count++] = echo.Value();
+    //   effects.playTails = true;   // 소리가 끝난 뒤에도 메아리를 마저 낸다.
+    //   auto play = mixer.PreparePlay(voice, clip, 0, false, params, route, {}, effects);
+    Result<AudioRtCommand> PreparePlay(AudioVoiceHandle voice, AudioClipId clip, uint32 startFrame,
+                                       bool loop, const AudioVoiceParams& params,
+                                       const AudioVoiceRoute& route,
+                                       const AudioVoiceSpatialization& spatialization,
+                                       const AudioVoiceEffects& effects) noexcept;
+
     // Master 하나로 가는 기본 라우팅이다(level 1, post, 필터 없음).
     static AudioVoiceRoute MasterRoute() noexcept;
 
@@ -155,8 +172,8 @@ public:
 
     // 시각 지정 Stop·SetParams·SetMasterGain 명령을 만들고 순번을 매긴다. Reserved voice는
     // InvalidArgument, 이전 generation은 StaleHandle, 범위 밖 파라미터는 InvalidArgument.
-    Result<AudioRtCommand> MakeStop(AudioVoiceHandle voice, uint64 mixFrame,
-                                    uint32 fadeFrames) noexcept;
+    Result<AudioRtCommand> MakeStop(AudioVoiceHandle voice, uint64 mixFrame, uint32 fadeFrames,
+                                    AudioStopTail tail = AudioStopTail::Play) noexcept;
     Result<AudioRtCommand> MakeSetParams(AudioVoiceHandle voice, uint64 mixFrame,
                                          const AudioVoiceParams& params,
                                          uint32 rampFrames) noexcept;
@@ -215,13 +232,23 @@ public:
     // CapacityExceeded다 (실패하면 효과는 놓인다).
     Result<AudioEffectHandle> AcquireEffect(UniquePtr<AudioEffect> effect) noexcept;
 
+    // voice에 묶을 효과를 voice 효과 칸에 둔다(3.72.2절). null, 1·2채널이 아님, MaxFrames() < 블록
+    // frame, InputChannelOverride가 0도 그 채널도 아님, Convolution은 InvalidArgument, 칸이 없으면
+    // CapacityExceeded다(실패하면 효과는 놓인다). 이 칸의 효과는 버스 plan에 넣을 수 없다.
+    Result<AudioEffectHandle> AcquireVoiceEffect(UniquePtr<AudioEffect> effect) noexcept;
+
+    // voice에 묶인 효과를 끄고 켠다(mask의 bit = 효과 순서, 켜진 bit가 건너뛸 효과). 다음 블록부터
+    // 짧게 섞어 옮긴다. 거부 규칙은 MakeStop과 같다.
+    Result<void> PublishVoiceEffectBypass(AudioVoiceHandle voice, uint32 mask) noexcept;
+
     // 효과 값을 효과 seqlock에 출판한다. RT가 다음 블록 시작에 읽어 SetParameters를 부른다. kind가
     // 효과와 다르거나 값 검사 실패는 InvalidArgument, 잡지 않은 칸·이전 generation은 StaleHandle.
     Result<void> PublishEffectParams(AudioEffectHandle effect,
                                      const AudioEffectParams& params) noexcept;
 
     // 효과 칸을 놓고 효과를 돌려준다(generation을 올린다). 가장 최근 plan에 있거나 RT가 그 효과가
-    // 빠진 plan을 아직 채택하지 않았으면 Busy, 잡지 않은 칸·이전 generation은 StaleHandle.
+    // 빠진 plan을 아직 채택하지 않았으면 Busy, 잡지 않은 칸·이전 generation은 StaleHandle. voice
+    // 효과는 voice에 묶여 있으면 Busy다.
     Result<UniquePtr<AudioEffect>> ReleaseEffect(AudioEffectHandle effect) noexcept;
 
     // 그 버스 칸의 출력이 무음(|y| ≤ 1e−8)으로 그 칸의 autoDisableFrames 이상 이어졌는지다(RT가
@@ -310,8 +337,10 @@ public:
         return publishedPlanSerial_;
     }
 
-    // stop mailbox에 쓴다(3.23.3절). 다음 블록 시작에 적용된다. 거부 규칙은 MakeStop과 같다.
-    Result<void> RequestStop(AudioVoiceHandle voice, uint32 fadeFrames) noexcept;
+    // stop mailbox에 쓴다(3.23.3절). 다음 블록 시작에 적용된다. 거부 규칙은 MakeStop과 같다. 앞서
+    // 낸 것보다 fade가 짧거나 처음으로 Cut일 때만 바뀐다(Cut은 되돌리지 않는다 — 3.72.2절).
+    Result<void> RequestStop(AudioVoiceHandle voice, uint32 fadeFrames,
+                             AudioStopTail tail = AudioStopTail::Play) noexcept;
 
     // 장치 stop-all epoch를 올린다(3.23.4절). 그 시점에 살아 있던 voice와 그 전에 만든 Play를
     // 끝낸다.
@@ -401,6 +430,42 @@ private:
         uint64 releaseMixFrame = UnsetMixFrame;
         // 이 수명에서 RequestStop으로 낸 fade의 최소값이다. mailbox에는 줄어든 값만 쓴다(3.23.3절).
         uint32 requestedStopFade = NumericLimits<uint32>::Max();
+        // 꼬리를 자르는 정지를 냈는지와, Play가 꼬리를 내는지다(3.72.2절).
+        bool requestedStopCut = false;
+        bool playsTail = false;
+        // 묶은 voice 효과다(3.72.2절).
+        uint32 effectCount = 0;
+        AudioEffectHandle effects[MaxVoiceEffects];
+    };
+
+    // PreparePlay가 쓰고 RT가 Play를 받을 때 읽는 voice 효과 묶음이다(startRoute와 같은 규칙).
+    struct StartVoiceEffects {
+        uint32 count = 0;
+        uint32 bypassMask = 0;
+        bool playTails = false;
+        uint32 slots[MaxVoiceEffects] = {};
+        uint32 generations[MaxVoiceEffects] = {};
+        AudioEffect* effects[MaxVoiceEffects] = {};
+    };
+
+    // voice 효과의 RT 상태다(3.72.2절). bound.count가 0이면 나머지를 쓰지 않는다.
+    struct VoiceEffectState {
+        StartVoiceEffects bound;
+        // 효과마다 효과 뒤 소리의 비율(bypass면 0)과, 한 번이라도 켜졌는지다.
+        GainRamp mix[MaxVoiceEffects];
+        bool running[MaxVoiceEffects] = {};
+        uint64 lastBypass = 0;
+        // 효과 뒤의 이득과 끝내는 fade다.
+        GainRamp outputGain;
+        GainRamp tailFade;
+        // 정지가 꼬리까지 끝낸다(tailFade로 줄인다).
+        bool cutStop = false;
+        // 원본이 끝났다. endReason은 그때 정해진 terminal 사유다.
+        bool sourceEnded = false;
+        AudioVoiceEndReason endReason = AudioVoiceEndReason::NaturalEnd;
+        // 원본이 끝난 뒤 지난 frame과 그중 마지막으로 이어진 조용한 frame이다.
+        uint64 tailFrames = 0;
+        uint64 silentFrames = 0;
     };
 
     // 장면 일시정지 상태다(3.44.5절).
@@ -590,11 +655,12 @@ private:
         SignalSendSlot signalSends[MaxSignalBusSends];
         uint32 lastRouteVersion = 0;
         uint64 lastRouteSequence = 0;
+        VoiceEffectState effects;
     };
 
-    // seqlock 내용 word 수다: generation, 순번 하위·상위, 파라미터 15개(비트 패턴).
+    // seqlock 내용 word 수다: generation, 순번 하위·상위, 파라미터 16개(비트 패턴).
     // AudioMixer.cpp의 SeqlockWord 열거와 static_assert로 묶는다.
-    static constexpr uint32 SeqlockWords = 18;
+    static constexpr uint32 SeqlockWords = 19;
 
     // 공간 seqlock 내용 word 수다: generation, 순번 하위·상위, AudioSpatialParams float 30개
     // (AudioMixerSpatial.cpp의 묶기와 static_assert로 묶는다 — 3.55.2절).
@@ -618,8 +684,12 @@ private:
         // seqlock: version(홀수 = 쓰는 중)과 내용.
         uint32 version = 0;
         uint32 contents[SeqlockWords] = {};
-        // stop mailbox {generation:32, fadeFrames:32}. 0은 비었다는 뜻이다.
+        // stop mailbox {generation:32, 꼬리 자름:1, fadeFrames:31}. 0은 비었다는 뜻이다.
         uint64 mailbox = 0;
+        // voice 효과의 bypass word {generation:32, 게시됨:1, mask:31}와, 원본이 끝난 수명의
+        // generation이다(RT → 제어 — 3.72.2절).
+        uint64 effectBypass = 0;
+        uint32 sourceEndedGeneration = 0;
         // 시작: startMixFrame을 쓴 뒤 startGeneration을 출판한다.
         uint64 startMixFrame = UnsetMixFrame;
         uint32 startGeneration = 0;
@@ -643,6 +713,7 @@ private:
         // 시작 라우팅이다. PreparePlay가 Play 명령을 내기 전에 쓰고 그 수명 동안 다시 쓰지 않는다
         // (명령 링 게시가 RT에 보이게 한다 — 원자값이 아니다).
         AudioVoiceRoute startRoute;
+        StartVoiceEffects startEffects;
         // 공간 seqlock(3.55.2절 — 제어가 쓰고 RT가 읽는다)과, startRoute처럼 PreparePlay가 쓰는
         // plugin 시작 값(설정·첫 공간 파라미터)이다.
         uint32 spatialVersion = 0;
@@ -717,6 +788,10 @@ private:
         uint32 generation = 1;
         bool acquired = false;
         bool inLatestPlan = false;
+        // voice에 묶여 있다(voice 효과 칸만 — 3.72.2절).
+        bool bound = false;
+        // 전에 다른 voice에서 쓰였다. 다시 묶을 때 남은 소리를 지운다.
+        bool played = false;
         uint64 removedAtSerial = 0;
         AudioEffectKind kind = AudioEffectKind::Eq;
         UniquePtr<AudioEffect> effect;
@@ -789,8 +864,8 @@ private:
                      AudioVoiceParams& params) noexcept;
     void ApplySeqlock(uint32 index, VoiceSlot& slot, bool immediate) noexcept;
     void AdoptLifetime(VoiceSlot& slot, uint32 generation) noexcept;
-    void ApplyStop(uint32 index, VoiceSlot& slot, uint32 fadeFrames, uint64 frame,
-                   AudioVoiceEndReason reason, bool countIgnored) noexcept;
+    void ApplyStop(uint32 index, VoiceSlot& slot, uint32 fadeFrames, AudioStopTail tail,
+                   uint64 frame, AudioVoiceEndReason reason, bool countIgnored) noexcept;
     void ApplyCommand(const AudioRtCommand& command, uint64 frame) noexcept;
     void StartVoice(uint32 index, VoiceSlot& slot, const AudioRtCommand& command,
                     uint64 frame) noexcept;
@@ -805,6 +880,27 @@ private:
     void Finish(uint32 index, VoiceSlot& slot, AudioVoiceEndReason reason, uint64 frame) noexcept;
     void RenderSegment(uint32 offset, uint32 frames) noexcept;
     void RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint32 frames) noexcept;
+    // 채운 원본 조각을 gain부터 send까지 처리한다. offset은 블록 안 위치다.
+    void RenderVoiceOutput(uint32 index, VoiceSlot& slot, const PlanarView& voice, uint32 offset,
+                           bool pauseRamping) noexcept;
+    // voice 효과(AudioMixerVoiceEffects.cpp — 3.72.2절).
+    Result<void> ValidateVoiceEffects(const AudioVoiceEffects& effects,
+                                      uint32 channels) const noexcept;
+    void BindVoiceEffects(AudioVoiceHandle voice, const AudioVoiceEffects& effects) noexcept;
+    void UnbindVoiceEffects(ControlVoice& slot) noexcept;
+    void StartVoiceEffectState(uint32 index, VoiceSlot& slot) noexcept;
+    void ApplyVoiceEffectBypass(uint32 index, VoiceSlot& slot, bool immediate) noexcept;
+    void ProcessVoiceEffectSeqlocks() noexcept;
+    // 이 정지가 꼬리를 남기는지다(아니면 효과 뒤에서 줄인다).
+    static bool KeepsTail(const VoiceEffectState& state, AudioStopTail tail) noexcept;
+    // 받아들였으면 참이다(이미 더 일찍 끝나는 중이면 거짓).
+    bool StopVoiceEffects(VoiceSlot& slot, uint32 fadeFrames, AudioStopTail tail,
+                          AudioVoiceEndReason reason) noexcept;
+    void EndVoiceSource(uint32 index, VoiceSlot& slot, AudioVoiceEndReason reason) noexcept;
+    void RunVoiceEffects(VoiceSlot& slot, const PlanarView& voice) noexcept;
+    uint64 VoiceTailHoldFrames(const VoiceSlot& slot) const noexcept;
+    // 효과 seqlock의 새 값을 그 효과에 준다(AudioMixerEffects.cpp).
+    void ApplyEffectSeqlock(uint32 index, uint32 generation, AudioEffect& effect) noexcept;
     uint32 FillInput(VoiceSlot& slot, uint32 frames) noexcept;
     void AdvanceCursor(VoiceSlot& slot, uint32 consumed) noexcept;
     // 생성기 FIFO가 생성 누계 until frame 앞까지 담도록 생성기를 부른다(끝을 알면 멈춘다).
@@ -1007,6 +1103,7 @@ private:
     PlanarBuffer effectWorkA_;
     PlanarBuffer effectWorkB_;
     PlanarBuffer effectDownmix_;
+    PlanarBuffer voiceEffectScratch_;
     Array<PlanarBuffer> keyBuffers_;
     // voice send scratch(pre 사본, pre·post pan 출력, send 필터 사본)와 dry 사본, 마스터 gain 곡선.
     PlanarBuffer preScratch_;

@@ -5,6 +5,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 
@@ -41,6 +42,13 @@ Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
                                  ReservedRecord& reservation, bool record,
                                  Span<const ObjectHandle> actors, SubtreeRecord::Roots roots,
                                  Span<const ObjectHandle> attached = {}) noexcept;
+
+// RecordSpawnedActors가 넣을 단계를 만들고, undo가 끊지 못할 참조가 없는지 본다. 기록부에 넣지
+// 않는다. 오류: 할당 실패, 되돌릴 수 없는 참조 Unsupported.
+Result<UniquePtr<SubtreeRecord>> MakeSpawnRecord(TransactionHistory& history, World& world,
+                                                 Span<const ObjectHandle> actors,
+                                                 SubtreeRecord::Roots roots,
+                                                 Span<const ObjectHandle> attached) noexcept;
 
 // children(만든 SceneComponent) 가운데 지금 붙어 있는 것을 생성 기록에 넣을
 // 차례(AttachRecord::AddCurrent)로 out에 더한다. 되살리기는 뒤에서부터 붙이므로 한 부모 안에서는

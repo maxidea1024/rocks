@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "MeshLodImport.h"
+#include "Extensions/MeshEditorExtensions.h"
 
 #include "EditorMeshLog.h"
 #include "MeshFileImport.h"
@@ -130,6 +131,7 @@ Result<void> MeshLodImport::Start(const StartArgs& args) noexcept {
     assets_ = args.assets;
     readers_ = args.readers;
     window_ = args.window;
+    extensions_ = args.extensions;
     target_.Set(args.kind, *args.document, *args.commands, args.mesh);
     return Result<void>::Success();
 }
@@ -151,6 +153,7 @@ void MeshLodImport::SetPresenter(ImportFileDialog::Presenter&& presenter) noexce
 void MeshLodImport::Release() noexcept {
     // 떠 있는 물음은 그 task가 대화상자를 쥔 채 끝낸다. 결과는 문서가 없으므로 버린다.
     target_.Reset();
+    extensions_ = nullptr;
     document_ = nullptr;
     assets_ = nullptr;
     readers_ = nullptr;
@@ -632,6 +635,11 @@ void MeshLodImport::Run(uint32 lod, StringView path) noexcept {
     if (!history.CheckIdle() || !history.CheckCommandEntry()) {
         Log::Warning(LogEditorMesh, "LOD {Lod} was not imported because another edit is open", lod);
         ShowFailure(lod, ImportEditOpenReasonText());
+        return;
+    }
+
+    if (extensions_ != nullptr && !extensions_->BeforeMeshEdit("Import LOD")) {
+        ShowFailure(lod, ImportMeshEditsReasonText());
         return;
     }
 

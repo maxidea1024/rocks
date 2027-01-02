@@ -18,9 +18,10 @@ public sealed class RocksStrataTarget : TargetRules
     // (enabledByDefault false). They are listed so that projects can enable them, and so that text-sync, which starts every carried plugin, finds
     // their reflection types and writes their source texts (Docs/Design/RocksStrata section 40.14 item 7). RenderTrace adds its material node to the
     // material editor for projects that enable it (Docs/Design/MaterialSystem section 21.4). PlantGraph is off by default as well: it is listed for
-    // projects that grow their own plants (Docs/Design/Foliage chapter 15).
+    // projects that grow their own plants (Docs/Design/Foliage chapter 15). ScreenCanvas is listed for projects that draw on the screen from Sparks
+    // (Docs/Design/ScreenCanvas.ko.md chapter 12).
     public override IReadOnlyList<PluginReference> Plugins =>
-        [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true)];
+        [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true), new("ScreenCanvas", true)];
 
     // The Editor variant of the installed SDK is this target, so it builds every engine plugin. A project can then enable a plugin that is off here
     // (Docs/Design/BuildTargets section 3.14).

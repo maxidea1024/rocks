@@ -35,6 +35,11 @@ extern ROCKS_ENGINEPLUME_API CVar<int32> CollisionCpuEnabledVar;
 
 extern ROCKS_ENGINEPLUME_API CVar<bool> CollectionsPublishEveryPhaseVar;
 
+// 참이면 enforceTickGroupReadWriteOrder 채널의 늦은 쓰기에 (채널, 쓴 단계)마다 한 번 Warning을
+// 낸다(UE fx.Niagara.DataChannels.WarnOnLateWrites — Docs/Design/Plume/12-GameplayIntegration/
+// 12.14-Pu11b1ChannelCore.ko.md 12.14.6절). 기본은 Release 구성이 아니면 참이다. 소비할 때 읽는다.
+extern ROCKS_ENGINEPLUME_API CVar<bool> ChannelsWarnOnLateWritesVar;
+
 // 콘솔 영역 `plume`과 위의 CVar들을 등록한다. 모듈의 RegisterSettings가 부른다. 오류: 등록 오류
 // 그대로.
 ROCKS_ENGINEPLUME_API Result<void> Register(config::ConfigContext& context) noexcept;

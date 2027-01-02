@@ -70,18 +70,26 @@ Guid LevelFoldersFieldId() noexcept {
 }
 
 Result<void> CollectActorTree(World& world, ObjectHandle actor, Array<ObjectHandle>& out) noexcept {
-    const usize first = out.Size();
-    if (auto pushed = out.TryPushBack(actor); !pushed) {
+    Array<ObjectHandle> tree(out.GetAllocator());
+    if (auto pushed = tree.TryPushBack(actor); !pushed) {
         return pushed;
     }
 
     Array<ObjectHandle> parts(out.GetAllocator());
     Array<ObjectHandle> attached(out.GetAllocator());
-    // out 자체가 너비 우선 대기열이다(부착은 순환이 없다).
-    for (usize index = first; index < out.Size(); ++index) {
+    // tree 자체가 너비 우선 대기열이다(부착은 순환이 없다).
+    for (usize index = 0; index < tree.Size(); ++index) {
+        // ChildActorComponent가 만든 자식은 저장하지 않고 Outliner에도 없어 폴더가 뜻이 없다. 그
+        // 아래에 붙은 다른 Actor는 계속 따라간다.
+        if (index == 0 || world.ParentComponentOf(tree[index]).IsNull()) {
+            if (auto pushed = out.TryPushBack(tree[index]); !pushed) {
+                return pushed;
+            }
+        }
+
         parts.Clear();
         attached.Clear();
-        auto listed = world.With<Actor>(out[index], [&parts](Actor& value) noexcept {
+        auto listed = world.With<Actor>(tree[index], [&parts](Actor& value) noexcept {
             return parts.TryAppend(value.Components());
         });
         if (!listed) {
@@ -107,7 +115,7 @@ Result<void> CollectActorTree(World& world, ObjectHandle actor, Array<ObjectHand
 
         for (const ObjectHandle child : attached) {
             const ObjectHandle owner = world.GetOwningActor(child);
-            if (owner.IsNull() || owner == out[index] || world.IsPendingDestroy(owner)) {
+            if (owner.IsNull() || owner == tree[index] || world.IsPendingDestroy(owner)) {
                 continue;
             }
 
@@ -119,7 +127,7 @@ Result<void> CollectActorTree(World& world, ObjectHandle actor, Array<ObjectHand
             }
 
             if (root.Value() == child) {
-                if (auto pushed = out.TryPushBack(owner); !pushed) {
+                if (auto pushed = tree.TryPushBack(owner); !pushed) {
                     return pushed;
                 }
             }

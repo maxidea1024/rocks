@@ -154,12 +154,17 @@ public:
     void SetViewportType(EditorViewportType type) noexcept;
 
     // 지금 보기 종류의 보기 모드다(원근·직교가 따로 기억한다 — UE PerspViewModeIndex·
-    // OrthoViewModeIndex, 기본 둘 다 Lit).
+    // OrthoViewModeIndex, 기본 둘 다 Lit, 레벨 viewport의 직교는 Unlit).
     render::RenderViewMode ViewMode() const noexcept override;
     // 지금 보기 종류의 보기 모드를 바꾼다(같으면 아무 일도 없다). 값이 렌더러 보기 모드 밖이면
     // InvalidArgument(바꾸지 않는다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
     // 시각화를 보이고 있었으면 그것도 끈다.
     Result<void> SetViewMode(render::RenderViewMode mode) noexcept override;
+
+    // 직교 보기의 처음 보기 모드를 정한다. 화면을 보이기 전에 부른다(바뀜 처리기를 부르지 않는다).
+    // 레벨 viewport가 Unlit을 준다(UE SLevelViewport OrthoViewModeIndex). 오류는 SetViewMode와
+    // 같다.
+    Result<void> SetInitialOrthoViewMode(render::RenderViewMode mode) noexcept;
 
     // 지금 보기 종류가 장면 대신 보이는 시각화다(Docs/Design/Polyte 6.5.4절 — 원근·직교가 따로
     // 기억한다, 기본 없음).

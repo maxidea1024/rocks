@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/SkeletalContentImport.h"
+#include "MeshEditorExtensionTestSupport.h"
 #include "MeshImportFlowTestSupport.h"
 
 #include <EditorFramework/Shell/AssetWindowReimport.h>
@@ -143,7 +144,8 @@ public:
 
 // 시험 장면 Body의 내용 임포트다: 읽기 등록부, 파일 물음의 대역, 창의 대역, 기본 원본.
 struct Flow {
-    explicit Flow(Scene& scene, Allocator* importAllocator = nullptr) noexcept
+    explicit Flow(Scene& scene, Allocator* importAllocator = nullptr,
+                  editor::MeshEditorExtensions* extensions = nullptr) noexcept
         : scene(scene), readers(scene.allocator), app(scene.allocator), script(scene.allocator),
           window(scene.allocator, "Reimport Content"), main(scene.allocator), files(scene) {
         auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
@@ -171,7 +173,8 @@ struct Flow {
                              .assets = &scene.assets.session,
                              .readers = &readers,
                              .window = &window,
-                             .reimport = &main})
+                             .reimport = &main,
+                             .extensions = extensions})
                     .IsOk();
         import->SetElement(SharedPtr<ui::Element>(root.Value()));
         import->SetPresenter(script.Presenter());
@@ -809,6 +812,23 @@ TEST(SkeletalContentImportFlow_SessionAllocationFailures) {
     run(SkeletalMeshContent::SkinWeights, 1, MeshNoIndex);
     REQUIRE(flow.Import(SkeletalMeshContent::SkinWeights) == ErrorCode::None && flow.succeeded);
     run(SkeletalMeshContent::Geometry, 2, 1);
+}
+
+// 메시 도구의 변경을 먼저 적용하지 못하면 임포트하지 않고 까닭을 알린다.
+TEST(SkeletalContentImportFlow_MeshEditsComeFirst) {
+    SystemAllocator allocator;
+    mesh_editor_extension_test::MeshEditGate gate(allocator);
+    Scene scene;
+    REQUIRE(scene.ready);
+    Flow flow(scene, nullptr, &gate.extensions);
+    REQUIRE(flow.ready);
+    const uint64 revision = scene.bodyDoc->Revision();
+    (void)flow.Read(SkeletalMeshContent::SkinWeights, SkinName, "grown");
+    CHECK(gate.calls == 1u && flow.done == 1u && !flow.succeeded && flow.window.errors == 1u &&
+          scene.bodyDoc->Revision() == revision);
+    gate.error = ErrorCode::None;
+    CHECK(flow.Read(SkeletalMeshContent::SkinWeights, SkinName, "grown") == ErrorCode::None);
+    CHECK(gate.calls == 2u && flow.done == 2u && flow.succeeded);
 }
 
 } // namespace skeletal_content_import_flow_tests_file

@@ -24,10 +24,12 @@ Result<void> NameFindTab::Start(StartArgs&& args) noexcept {
     }
 
     auto state = SharedPtr<NameFindState>::TryMake(allocator_, allocator_, *args.packages);
-    auto replacer = SharedPtr<NameReplacer>::TryMake(
-        allocator_, allocator_,
-        NameReplacer::Args{
-            .history = args.history, .packages = args.packages, .parameters = args.parameters});
+    auto replacer =
+        SharedPtr<NameReplacer>::TryMake(allocator_, allocator_,
+                                         NameReplacer::Args{.history = args.history,
+                                                            .packages = args.packages,
+                                                            .parameters = args.parameters,
+                                                            .extensions = args.extensions});
     if (!state || !replacer) {
         return Result<void>::Failure(!state ? state.Error() : replacer.Error());
     }

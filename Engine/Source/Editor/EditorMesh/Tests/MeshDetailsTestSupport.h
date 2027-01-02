@@ -590,7 +590,8 @@ struct Details {
     // 행이 부를 곳이다(보기보다 오래 산다).
     Details(Scene& scene, MeshEditorKind kind, AssetDocument* document, ObjectHandle mesh,
             bool reduction = true, MeshLodImport* lodImport = nullptr,
-            editor::AssetEditorWindow* window = nullptr) noexcept
+            editor::AssetEditorWindow* window = nullptr,
+            editor::MeshEditorExtensions* extensions = nullptr) noexcept
         : editors(scene.allocator), preview(scene.allocator) {
         auto state = SharedPtr<MeshDetailsLayout>::TryMake(scene.allocator, scene.allocator);
         if (!state) {
@@ -606,7 +607,8 @@ struct Details {
                              .reductionAvailable = reduction,
                              .lodImport = lodImport,
                              .window = window,
-                             .preview = &preview})
+                             .preview = &preview,
+                             .extensions = extensions})
                     .IsOk() &&
                 editor::RegisterDefaultValueEditors(editors).IsOk();
         if (!ready) {
@@ -851,11 +853,11 @@ inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
 // 바로 다시 짓는다).
 struct Sections : Details {
     Sections(Scene& scene, MeshEditorKind kind, bool allLods = true, bool reduction = true,
-             MeshLodImport* lodImport = nullptr,
-             editor::AssetEditorWindow* window = nullptr) noexcept
+             MeshLodImport* lodImport = nullptr, editor::AssetEditorWindow* window = nullptr,
+             editor::MeshEditorExtensions* extensions = nullptr) noexcept
         : Details(scene, kind, kind == MeshEditorKind::Skeletal ? scene.bodyDoc : scene.boxDoc,
                   kind == MeshEditorKind::Skeletal ? scene.body : scene.box, reduction, lodImport,
-                  window),
+                  window, extensions),
           allocator(scene.allocator),
           type(kind == MeshEditorKind::Skeletal ? "SkeletalMesh" : "StaticMesh") {
         if (ready && allLods) {

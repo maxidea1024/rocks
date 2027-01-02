@@ -25,7 +25,7 @@
 | ID | 요구 | 상태 | 확인 근거 | 정본 |
 |---|---|---|---|---|
 | CR9 | 에셋 런타임 A1–A5: 패키지·로더·`AssetLease`(WorldOnly 클래스 멤버 허용 — A0-B), 클래스 기본값 레코드(A5). 컴포넌트가 메시·머티리얼·사운드를 필드로 잡는 전제 | A1–A3 완료, A4 진행(A4c2까지) | 메모리·AssetSystem 1절 | [에셋 시스템](../AssetSystem/README.ko.md) |
-| CR9a | Prefab PF1(클래스 원형·default subobject) — 컴포넌트를 클래스 원형으로 선언하고 `ChildActorComponent`가 템플릿 Actor를 갖는 전제 | 설계만 | PF 5.2절 | PF |
+| CR9a | Prefab PF1(클래스 원형·default subobject) — 컴포넌트를 클래스 원형으로 선언하는 전제 | 구현 | PF 5.2절 | PF |
 | CR10 | 커브 에셋(Curve 에셋 층 — 타임라인·햅틱 효과·감쇠 커브) | 구현(값 타입 층 CV1–CV11, 에셋 층 CA1–CA7 — 2026-11-28) | `Engine/Source/Runtime/CurveAssets`·`CurveAtlas` | CurveData, [커브 에셋](../CurveAssets/README.ko.md) |
 
 ### 4.3 렌더
@@ -71,7 +71,7 @@
 | CM2 시각화 | CM1a, CR5, CR12, CR23(RN RS13) |
 | CM3 충돌 형상 | CM0, CR16, CR17(CR7은 해소 — 이벤트 필드). `DrawSphereComponent`만 CM2(CR23)도 |
 | CM4 오디오·햅틱·입력 | CM0, CR10, CR11, CR20, CR21, CR26 |
-| CM5 게임플레이 도구 | CM0, CR9a(`ChildActorComponent`), CR10(`TimelineComponent` — CR7은 해소, 이벤트 필드), CR18·CM1a·CR14(`TextRenderComponent`). `PathMoverComponent`는 CM12(8.6절) |
+| CM5 게임플레이 도구 | CM0, CR10(`TimelineComponent` — CR7은 해소, 이벤트 필드), CR18·CM1a·CR14(`TextRenderComponent`). `PathMoverComponent`는 CM12(8.6절) |
 | CM6 인스턴싱·스플라인 메시 | CM1a, CM5(스플라인), RN RS4 |
 | CM7 skinned 계열 | CM1a, CR19, RN RS12, CR16(`SkeletalMeshComponent`의 ragdoll·physics asset — 없으면 그 기능만 후속) |
 | CM8 대기·후처리·decal·rect | CM1b, RN RS5·RS6·RS7·RS9, CR17 |

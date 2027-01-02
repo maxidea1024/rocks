@@ -23,6 +23,7 @@ class World;
 namespace rocks::ui {
 
 class CommandList;
+class Frame;
 class MenuAnchor;
 class TextShaper;
 class TreeView;
@@ -156,8 +157,6 @@ private:
     Result<void> BuildEditing() noexcept;
     Result<void> MapCommands() noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
-    bool CanStep(bool undo) const noexcept;
-    void Step(bool undo) noexcept;
     uint32 CommandUser() const noexcept;
     // 고른 컴포넌트가 있을 때 chord가 트리의 복제·삭제·이름 바꾸기 키인지다. 지금 꺼져 있어도 레벨
     // viewport로 넘기지 않는다(잠긴 탭에서는 편집기 선택이 다른 것이다).
@@ -178,6 +177,7 @@ private:
     TypeRegistry* types_ = nullptr;
     ObjectHandle actor_{};
     SharedPtr<ui::TreeView> tree_;
+    SharedPtr<ui::Frame> back_;
     PickedHandler pickedHandler_;
     ComponentTreeHost* host_ = nullptr;
     // Generic 명령 목록이다(Duplicate·Delete·Rename — 셸 명령이 없으면 비었다).

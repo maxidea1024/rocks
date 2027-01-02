@@ -9,7 +9,7 @@ namespace rocks::editor::detail {
 // 선택 변경 기록이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.4절): 앞·뒤 목록
 // 전체(순서 복원)를 갖고 적용 방향의 목록으로 선택을 바꾼다. 내용이 아니고(ChangesContent 거짓 —
 // revision을 올리지 않는다) 객체를 붙잡지 않는다(TouchesObjects·Covers 거짓). 선택이 바뀌었으면
-// 바꾼 수 1을 내 기록부의 쓴 것 판정에 든다. 문서를 닫으면 집합을 뗀다(DetachSelection — 19장
+// 바꾼 수 1을 내 기록부의 쓴 것 판정에 든다. 문서를 닫으면 집합을 뗀다(DetachFrom — 19장
 // 19.5절): 그 뒤 적용은 아무것도 하지 않고 HasEffect가 거짓이다.
 class SelectionStep final : public StructuralStep {
 public:
@@ -37,7 +37,8 @@ public:
         return false;
     }
 
-    bool DetachSelection(const SelectionSet& selection) noexcept override;
+    // 주인은 선택 집합(const SelectionSet*)이다.
+    bool DetachFrom(const void* owner) noexcept override;
 
     // 앞·뒤 목록의 handle을 바꾸고 ended를 뺀다(15장 15.13절 4 — 선택은 내용이 아니라 Destroyed를
     // 내지 않는다). 할당하지 않는다.

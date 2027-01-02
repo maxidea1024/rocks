@@ -476,6 +476,62 @@ TEST(InspectorFieldEdit_AfterValue) {
           ErrorCode::NotReady);
 }
 
+// 필드 경로 행의 값 칸 뒤에도 붙고, 같은 필드의 보통 행에는 붙지 않는다. 값을 배치가 대는 행은 받지
+// 않는다.
+TEST(InspectorFieldEdit_AfterValueOfPathRows) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+
+    struct PathLayout {
+        Result<void> Customize(InspectorLayoutBuilder& layout) noexcept {
+            InspectorCustomRow row;
+            row.tag = "Row";
+            row.field = "plain";
+            row.makeAfterValue = editor::InspectorRowFactory::CreateRaw(this, &PathLayout::Make);
+            if (auto added = layout.AddCustomRow("LOD", Move(row)); !added) {
+                return added;
+            }
+
+            InspectorCustomRow own;
+            own.tag = "Own";
+            own.name = Text(Invariant("Own"));
+            own.makeValue = editor::InspectorRowFactory::CreateRaw(this, &PathLayout::Make);
+            own.makeAfterValue = editor::InspectorRowFactory::CreateRaw(this, &PathLayout::Make);
+            CHECK(layout.AddCustomRow("LOD", Move(own)).Error() == ErrorCode::InvalidArgument);
+            return Result<void>::Success();
+        }
+
+        Result<SharedPtr<ui::Element>> Make(Allocator& allocator) noexcept {
+            ++calls;
+            auto made = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+            return made ? Result<SharedPtr<ui::Element>>::Success(made.Value())
+                        : Result<SharedPtr<ui::Element>>::Failure(made.Error());
+        }
+
+        uint32 calls = 0;
+    } layout;
+    EditBench bench(fixture, layout);
+    editor::InspectorValueEditors editors(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultValueEditors(editors).IsOk());
+    auto shaper = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(shaper.IsOk());
+    bench.source.SetValueEditors(&editors, editor::InspectorUiContext{.shaper = shaper.Value()});
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(bench.source.SetTargets(fixture.Targets(targets)).IsOk());
+
+    auto path = bench.source.MakeValueElement(Describe(bench.source, bench.Key("LOD/Row")),
+                                              fixture.allocator);
+    REQUIRE(path.IsOk() && path.Value());
+    CHECK(layout.calls == 1u && path.Value()->ChildCount() == 2u);
+    REQUIRE(
+        bench.source
+            .MakeValueElement(Describe(bench.source, bench.Key("Paths/plain")), fixture.allocator)
+            .IsOk());
+    CHECK(layout.calls == 1u);
+}
+
 // 같은 필드의 경로 행 자신은 제 기록을 따르고 보통 행만 꾸민다. 경로 행의 자식인 필드는 꾸민다.
 // 숨긴 필드는 조용히 넘어간다.
 TEST(InspectorFieldEdit_BesidePathRows) {

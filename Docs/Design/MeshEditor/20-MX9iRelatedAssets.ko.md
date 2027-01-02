@@ -9,7 +9,7 @@
 | MX9i1 | 관련 에셋 찾기(`RelatedAssetFinder`), 연 에셋의 기록(`RelatedAssetHistory`), 두 편집기 모듈이 기록을 함께 얻는 `SkeletonViewModuleApi`, 셸의 `PhysicsAsset` 종류 | 없음 |
 | MX9i2 | 창 틀의 오른쪽 툴바 칸(MXR20), 단추 줄(`RelatedAssetBar`), 스킨 메시 창에 붙이기 | MX9i1 |
 | MX9i3 | 애니메이션 블렌드·컴포지션·그래프 창에 붙이기(AnimationComposition 세션이 구현했다. 규칙은 AnimationBlend 10.11.7절) | MX9i2 |
-| MX9i4 | Toolbox 탭 | 스킨 메시를 고치는 모델링 도구. 아직 없어 기다린다 |
+| MX9i4 | Toolbox 탭 | 스킨 메시를 고치는 모델링 도구. [메시 모델링 도구](../MeshModeling/README.ko.md) 설계로 옮겼다 |
 
 ## 20.2 결정
 

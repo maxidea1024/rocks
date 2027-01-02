@@ -458,7 +458,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     pool_->SetTransientAliasing(packet.system.transientAliasing);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                                        context.FrameNumber(), packet.scenes, packet.removedScenes,
-                                       sceneOutputs_, sceneRetired_, &display);
+                                       sceneOutputs_, sceneRetired_, &display, &context);
         !recorded && !scenesWarned_) {
         scenesWarned_ = true;
         Log::Warning(LogSandboxScreen, "A renderer scene could not be recorded: {Error}",

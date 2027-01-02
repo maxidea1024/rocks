@@ -205,6 +205,25 @@ TEST(WorldChildActorTemplate_RoundTrips) {
     CHECK(world.ChildActorOf(mount) == child);
 }
 
+// 받은 자식도 이쪽 컴포넌트의 템플릿을 공개 전에 받는다.
+TEST(WorldChildActorTemplate_ReceivedChildGetsTheTemplate) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Array<ChildActorTemplatePart> parts(fixture.system);
+    REQUIRE(world.CaptureChildActorTemplate(fixture.MakeTurret(), parts));
+    const ObjectHandle mount = fixture.MakeMount(TypeId{});
+    REQUIRE(!mount.IsNull() && fixture.SetTemplate(mount, parts));
+    world.SetHasAuthority(false);
+    auto child =
+        world.SpawnReceivedChildActor(mount, ObjectTypeIdOf<TemplateTurretActor>(), SpawnParams{});
+    REQUIRE(child);
+    auto power = world.With<TemplateTurretActor>(
+        child.Value(), [](TemplateTurretActor& value) noexcept { return value.power; });
+    CHECK(power && power.Value() == 9);
+    REQUIRE(world.FinishSpawning(child.Value()));
+}
+
 // 기본값 그대로면 담을 것이 없고, 객체 참조가 있으면 담지 않고 알린다.
 TEST(WorldChildActorTemplate_RefusesObjectReferences) {
     Fixture fixture;

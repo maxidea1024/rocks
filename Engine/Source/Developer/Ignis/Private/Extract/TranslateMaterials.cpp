@@ -1,7 +1,9 @@
 #include "TranslateMaterials.h"
 
 #include "../Material/BakeContextTable.h"
-#include "../Material/BakeMaterialScan.h"
+#include "../Material/BakeMaterialAssets.h"
+#include "../Material/BakeMaterialTarget.h"
+#include "../Material/BakeMaterialTranslation.h"
 #include "../Material/BakeMaterialValueBuild.h"
 #include "../Validity/AssetStamp.h"
 #include "../Validity/PassingFailure.h"
@@ -13,18 +15,11 @@
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetRuntime/OutermostPackage.h>
-#include <Material/EngineMaterialIds.h>
-#include <Material/MaterialInstance.generated.h>
-#include <Material/MaterialInstance.h>
-#include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialLightBakeResolve.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
-#include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookReference.h>
-#include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <Object/ObjectRegistry.h>
 #include <RenderData/MaterialEnums.h>
@@ -42,23 +37,6 @@ using bake_material::BakeMaterialUse;
 // 추출을 멈추는 오류다(나머지 열기·조립 실패는 문제로 적는다).
 bool IsHardFailure(ErrorCode error) noexcept {
     return error == ErrorCode::OutOfMemory;
-}
-
-// 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서. 표면 값만 읽으므로
-// 다층 표면을 화소에 담는 방식(렌더 경로 DeferredLayered)은 쓰지 않는다. lightBake는
-// 표면만 참이다. 구름과 하늘에 찍는 sky 재질은 보이는 그대로 찍으므로 보통 셰이더의 갈래를
-// 쓴다(14.13.3·14.14.4절).
-material::MaterialTranslationTarget BakeTarget(const ExtractState& state,
-                                               const shader::ShaderFormatFacts& facts,
-                                               BakeMaterialUse use) noexcept {
-    material::MaterialTranslationTarget target =
-        MakeMaterialCookTarget(material::MaterialQualityLevel::None, facts,
-                               state.profile.shaderSettings, shader::ShaderRenderPathForwardPlus);
-    target.lightBake = use == BakeMaterialUse::Surface;
-    // 구운 결과가 그때 카메라가 본 페이지에 따라 달라지면 안 된다. 읽는 노드는 비어 있을 때의
-    // 상수를 내고 CheckTranslation이 알린다(VirtualTexture 7.7절).
-    target.runtimeVirtualTextures = false;
-    return target;
 }
 
 Result<void> AddNote(Array<MaterialNote>& notes, IgnisDiagnosticCode code,
@@ -92,73 +70,43 @@ struct MaterialPass {
     bool isKnown = true;
 };
 
-// 번역의 문제와 훑기다. 번역을 나눠 쓰는 조합들에 한 번이다.
-Result<void> CheckTranslation(const MaterialPass& pass, MaterialTranslationRecord& out) noexcept {
-    const material::MaterialTranslation& translation = out.translation;
-    if (!translation.succeeded) {
-        for (const nodegraph::GraphDiagnostic& item : translation.diagnostics.items) {
-            if (item.severity == nodegraph::GraphDiagnosticSeverity::Error) {
-                return AddFailure(out.notes, MaterialTranslationErrorBase + item.code, item.node);
+// 번역의 문제를 진단으로 옮긴다. 번역을 나눠 쓰는 조합들에 한 번이다.
+Result<void> NoteProblems(MaterialTranslationRecord& out) noexcept {
+    using Kind = bake_material::BakeTranslationProblemKind;
+    bool isVirtualTextureNoted = false;
+    for (const bake_material::BakeTranslationProblem& problem : out.problems) {
+        const bake_material::BakeScanSite& site = problem.site;
+        Result<void> added = Result<void>::Success();
+        switch (problem.kind) {
+        case Kind::Failed:
+            added = AddFailure(out.notes, MaterialTranslationErrorBase + problem.code, site.node);
+            break;
+        case Kind::VirtualTextureUnavailable:
+            // 번역마다 한 번 알린다.
+            if (!isVirtualTextureNoted) {
+                added = AddNote(out.notes, IgnisDiagnosticCode::MaterialApproximated,
+                                IgnisDiagnosticSeverity::Warning, site.Detail(), site.node);
+                isVirtualTextureNoted = true;
             }
+
+            break;
+        case Kind::UndeclaredDependency:
+            added = AddFailure(out.notes, MaterialDependencyMissing);
+            break;
+        case Kind::Unsupported:
+            added = AddNote(out.notes, IgnisDiagnosticCode::MaterialUnsupportedOperation,
+                            IgnisDiagnosticSeverity::Error, site.Detail(), site.node);
+            break;
+        case Kind::Contract:
+            added = AddFailure(out.notes, MaterialContractViolation, site.node);
+            break;
         }
 
-        return AddFailure(out.notes, MaterialTranslationErrorBase);
-    }
-
-    // 가상 텍스처를 읽는 노드가 상수를 냈으면 구운 색이 보이는 색과 다르다. 번역마다 한 번 알린다.
-    for (const nodegraph::GraphDiagnostic& item : translation.diagnostics.items) {
-        if (item.code != material::ToDiagnosticCode(
-                             material::MaterialDiagnosticCode::VirtualTextureUnavailable)) {
-            continue;
-        }
-
-        bake_material::BakeScanSite site;
-        site.op = material::IrOp::VirtualTextureLoad;
-        site.node = item.node;
-        if (auto added = AddNote(out.notes, IgnisDiagnosticCode::MaterialApproximated,
-                                 IgnisDiagnosticSeverity::Warning, site.Detail(), site.node);
-            !added) {
-            return added;
-        }
-
-        break;
-    }
-
-    // 번역 의존은 모은 참조 안이어야 한다(쿠킹 MaterialDependencyUndeclared와 같은 검사).
-    for (const material::MaterialTranslationDependency& dependency : translation.dependencies) {
-        bool declared = false;
-        for (const MaterialCookReference& reference : pass.prepared.Sources().References()) {
-            declared = declared || reference.asset.value == dependency.asset;
-        }
-
-        if (!declared) {
-            return AddFailure(out.notes, MaterialDependencyMissing);
-        }
-    }
-
-    bake_material::BakeMaterialScan& scan = out.scan;
-    if (auto scanned = bake_material::ScanBakeMaterial(translation.module, pass.prepared.Traits(),
-                                                       pass.table, scan);
-        !scanned) {
-        return scanned;
-    }
-
-    for (const bake_material::BakeScanSite& site : scan.unsupported) {
-        if (auto added = AddNote(out.notes, IgnisDiagnosticCode::MaterialUnsupportedOperation,
-                                 IgnisDiagnosticSeverity::Error, site.Detail(), site.node);
-            !added) {
+        if (!added) {
             return added;
         }
     }
 
-    if (scan.contract.HasValue()) {
-        const bake_material::BakeScanSite& site = scan.contract.Value();
-        if (auto added = AddFailure(out.notes, MaterialContractViolation, site.node); !added) {
-            return added;
-        }
-    }
-
-    out.usable = scan.unsupported.IsEmpty() && !scan.contract.HasValue();
     return Result<void>::Success();
 }
 
@@ -208,37 +156,6 @@ Result<void> BuildValues(const MaterialPass& pass, ObjectHandle representative,
     return AddFailure(record.notes, MaterialContractViolation);
 }
 
-// 인스턴스 사슬의 에셋을 적는다. 준비한 것의 참조에는 부모가 없다.
-Result<void> NoteParents(const MaterialPass& pass, ObjectHandle representative,
-                         Array<AssetId>& dependencies) noexcept {
-    ObjectHandle current = representative;
-    for (usize step = 0; step < MaxMaterialInstanceChain && !current.IsNull(); ++step) {
-        auto id = OutermostPackageId(pass.registry, pass.access, current);
-        if (!id) {
-            return Result<void>::Failure(id.Error());
-        }
-
-        if (auto noted = NoteRead(pass.state, pass.game, id.Value(), dependencies); !noted) {
-            return noted;
-        }
-
-        auto instance = pass.registry.Resolve<MaterialInstance>(pass.access, current);
-        if (!instance) {
-            // 사슬의 끝인 Material이다.
-            break;
-        }
-
-        auto value = instance.Value().Get();
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
-
-        current = value.Value()->parent.Handle();
-    }
-
-    return Result<void>::Success();
-}
-
 // 머티리얼을 쓰지 못한 까닭이 잠깐의 것이면 적는다.
 void NoteFailure(const MaterialPass& pass, ErrorCode error) noexcept {
     pass.state.hasPassingFailure =
@@ -252,29 +169,26 @@ Result<void> NotePrepared(MaterialPass& pass, ObjectHandle representative,
         return Result<void>::Success();
     }
 
-    if (auto noted = NoteParents(pass, representative, record.dependencies); !noted) {
-        return noted;
+    Array<AssetId> assets(pass.state.allocator);
+    if (auto listed = bake_material::ListBakeMaterialAssets(pass.registry, pass.access,
+                                                            representative, pass.prepared, assets);
+        !listed) {
+        return listed;
     }
 
-    const MaterialCookSources& sources = pass.prepared.Sources();
-    for (const MaterialCookReference& reference : sources.References()) {
-        if (auto noted = NoteRead(pass.state, pass.game, reference.asset, record.dependencies);
-            !noted) {
+    for (const AssetId& asset : assets) {
+        if (auto noted = NoteRead(pass.state, pass.game, asset, record.dependencies); !noted) {
             return noted;
         }
+    }
 
-        // 있는데 열지 못한 참조는 잠깐의 실패일 수 있다.
+    // 있는데 열지 못한 참조는 잠깐의 실패일 수 있다.
+    for (const MaterialCookReference& reference : pass.prepared.Sources().References()) {
         if (reference.object.IsNull() && !reference.asset.IsNull() &&
             bake_validity::ReadAssetStamp(pass.game.packages, reference.asset).kind !=
                 bake_validity::AssetStamp::Kind::Missing) {
             pass.isKnown = false;
             pass.state.hasPassingFailure = true;
-        }
-    }
-
-    for (const AssetId& base : sources.BaseAssets()) {
-        if (auto noted = NoteRead(pass.state, pass.game, base, record.dependencies); !noted) {
-            return noted;
         }
     }
 
@@ -325,11 +239,6 @@ Result<ObjectHandle> PrepareMaterial(MaterialPass& pass, MaterialRecord& record,
     return Result<ObjectHandle>::Success(representative.Value());
 }
 
-// 메시 섹션에 그릴 수 있는 도메인인지다(렌더러 ChooseSectionMaterial). Volume은 따로 다룬다.
-bool IsMeshDomain(MaterialDomain domain) noexcept {
-    return domain == MaterialDomain::Surface || domain == MaterialDomain::Volume;
-}
-
 // 키의 번역을 이번 추출의 것과 간직한 것에서 찾아 번호를 돌려준다. 없으면
 // NoMaterialTranslation이다.
 Result<uint32> FindTranslation(ExtractState& state, const ContentHash& key) noexcept {
@@ -368,16 +277,20 @@ Result<void> MakeTranslation(const MaterialPass& pass, MaterialRecord& record) n
 
     MaterialTranslationRecord& translation = *made.Value();
     translation.key = record.translationKey;
-    NamePool& names = *pass.registry.Names();
-    if (auto translated = material::TranslateMaterial(
-            state.allocator, pass.prepared.Input(pass.catalog, names, nullptr, pass.target),
-            translation.translation);
+    bake_material::BakeTranslationInputs inputs;
+    inputs.prepared = &pass.prepared;
+    inputs.catalog = &pass.catalog;
+    inputs.names = pass.registry.Names();
+    inputs.target = &pass.target;
+    inputs.table = &pass.table;
+    if (auto translated =
+            bake_material::TranslateBakeMaterial(state.allocator, inputs, translation);
         !translated) {
         return translated;
     }
 
-    if (auto checked = CheckTranslation(pass, translation); !checked) {
-        return checked;
+    if (auto noted = NoteProblems(translation); !noted) {
+        return noted;
     }
 
     if (state.cache != nullptr) {
@@ -394,12 +307,14 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     const bool isCloud = pass.use == BakeMaterialUse::Cloud;
     record.evaluated = record.material;
     auto representative = PrepareMaterial(pass, record, record.evaluated);
-    if (!isCloud && representative && !representative.Value().IsNull() &&
-        !IsMeshDomain(pass.prepared.Traits().domain)) {
-        // 렌더러와 같은 대체다. 빈 slot 대체처럼 진단은 없다. 원래 머티리얼에도 기댄다: 도메인을
-        // 고치면 대체하지 않는다.
-        record.evaluated = EngineDefaultSurfaceMaterialId;
-        representative = PrepareMaterial(pass, record, record.evaluated);
+    if (!isCloud && representative && !representative.Value().IsNull()) {
+        // 빈 slot 대체처럼 진단은 없다. 원래 머티리얼에도 기댄다: 도메인을 고치면 대체하지 않는다.
+        const AssetId evaluated =
+            bake_material::ResolveBakeMeshMaterial(record.material, pass.prepared.Traits().domain);
+        if (!(evaluated == record.material)) {
+            record.evaluated = evaluated;
+            representative = PrepareMaterial(pass, record, record.evaluated);
+        }
     }
 
     if (!representative) {
@@ -585,7 +500,8 @@ Result<void> TranslateMaterials(ExtractState& state, MaterialTranslationSetup& s
         return built;
     }
 
-    const material::MaterialTranslationTarget target = BakeTarget(state, setup.facts, use);
+    const material::MaterialTranslationTarget target =
+        bake_material::MakeBakeMaterialTarget(use, setup.facts, state.profile.shaderSettings);
     return state.lane.RunEach(
         ExtractJobKind::TranslateMaterial, missing.Size(),
         [&](ExtractGame& game, usize index) noexcept -> Result<void> {

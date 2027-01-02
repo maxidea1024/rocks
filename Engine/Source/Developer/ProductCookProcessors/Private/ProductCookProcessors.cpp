@@ -193,6 +193,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterPlumeChannelCookProcessor(&processors.plumeChannel, table);
+        !registered) {
+        return registered;
+    }
+
     table.SetScriptClassCookSource(&processors.scriptClasses);
     if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
         return registered;

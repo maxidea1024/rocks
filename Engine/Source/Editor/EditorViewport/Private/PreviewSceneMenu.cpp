@@ -129,7 +129,7 @@ void AppendPreviewSceneCombo(ui::ToolBarBuilder& bar, EditorPreviewViewport& vie
                                                    SelectedPreviewProfileIndex(*settings))}})
             : Text(PreviewSceneMenuEmptyToolTip);
     EditorPreviewViewport* target = &viewport;
-    bar.SetBlockResize({.priority = EditorViewportCameraPriority});
+    bar.SetBlockResize({.priority = EditorViewportPreviewScenePriority});
     bar.AddIconComboButton(Text(PreviewSceneMenuLabel), panel_icons::PreviewScene,
                            ui::MenuFill::CreateLambda([target](ui::MenuBuilder& menu) noexcept {
                                return FillPreviewSceneMenu(menu, *target);

@@ -1,0 +1,348 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::confirmed",
+      "id": "ad50bd5dea0542c798f97d63f8fbadaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::maxInfluences",
+      "id": "a31bd55a1eca45dc889c4b06495eb900",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::stiffness",
+      "id": "8cd500472cc34d64a1ba75a13a5ef63c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::type",
+      "id": "be3fe2f0778344389bfa65bab0a26dae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::BindSkinToolSettings::voxelResolution",
+      "id": "e109eeba385e48bc8ab9056c6fdcac13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsBrush::falloff",
+      "id": "a5c337cb0c644182a97678419f7582c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsBrush::radius",
+      "id": "647ea9bee3b2495ca78faf55a9d32c33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsBrush::strength",
+      "id": "70cdd113192247ff82523cbd620c740d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::accumulate",
+      "id": "dc59a2d14a594a89bfb807b8345cc429",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::add",
+      "id": "95269064e9d14ca6aba15554d1e06721",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::colorMode",
+      "id": "34a5b4392f774ea2af0080dcde1b52d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::colorRamp",
+      "id": "88c7b0a08de54f018c2af9bfc738bc27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::falloffMode",
+      "id": "d77a070e81e3424eb29b3756a823569a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::linksRadius",
+      "id": "6af8af40f91046989bb3c71fb6cf3c97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::mode",
+      "id": "3578e0f299704d18b80f13f91e748eb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::multiply",
+      "id": "8a4369c602ea478ea0af793563d706db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::radius",
+      "id": "a7ffd6422dda4617b8e0991c1eb43eda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::relax",
+      "id": "bfb73264294a488485a574029e7f7e83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditSkinWeightsToolSettings::replace",
+      "id": "682d9de50cb44d8ea4712c59311c33a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::createShell",
+      "id": "b1648f66f6624d68bc29474ac3b276ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::distance",
+      "id": "fccc72ad6d3d4856a3fe95bc330c7e2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::offsetBoundaries",
+      "id": "7151c9d4fdd547d8a562b2384035755d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::preserveUvs",
+      "id": "ad2e7e8cd6734539a63c84154085e4f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::reprojectSmooth",
+      "id": "6a1d25277dab4296867efdbb6a7e0168",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::smoothingPerStep",
+      "id": "a16c7812b6b04a29a1047cb8968c4e89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::smoothness",
+      "id": "a85ed7c4d421441eb05d156aeae5301e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::steps",
+      "id": "24c5b3324f9e4431961d7c45fc5dcd4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::type",
+      "id": "f25470eed7064177b2ffc4e8f2606265",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::diffusionPreserveUvs",
+      "id": "8d100897ac33467b83090ce7d8d3dec6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::diffusionSteps",
+      "id": "6a0beff91d1f4b3f84d2120906927ff5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::diffusionStrength",
+      "id": "eadaae61332e4389b1eedc0e22daf06e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::implicitPreserveUvs",
+      "id": "b4de6840872b46b198f5626ce447557f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::iterativeSteps",
+      "id": "15aa0a3e925d48c99937a85e4742d577",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::iterativeStrength",
+      "id": "03bf3d55bff44e16b4115c569f197e74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::smoothBoundary",
+      "id": "a98df4fa74964283b20546424f133fa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::smoothness",
+      "id": "71cb06334c2c4cb79f31488dd8ed7dda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::type",
+      "id": "d3dd722c5b954397b8db1586aa64dc78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::volumeCorrection",
+      "id": "0a2e8c262c2347618386fa258e824fab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::BindSkinToolSettings",
+      "id": "0f551d1d298e4283ae12f53e0f26927d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::BindSkinToolType",
+      "id": "b4426fca06f24ca680b2b45b91ba6921",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsBrush",
+      "id": "346aa47d0f41453a98446031609b19b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsColor",
+      "id": "ab5fd3f7689d4bd99c1d08fbe7aa15ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsFalloff",
+      "id": "ccaae2371be04c20948701f16a670691",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsMode",
+      "id": "d773ee7bbfa747b482d3fc93fead9499",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditSkinWeightsToolSettings",
+      "id": "c1e69e6de0104a9b942b736c7d693c6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OffsetToolSettings",
+      "id": "66149ae074ae4bf88faf903343ae2c96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OffsetToolType",
+      "id": "5712f8277980466189f8047c62278801",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SmoothToolSettings",
+      "id": "1723c94b90804898a7e8aeae45f9ff6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SmoothToolType",
+      "id": "6fc8b191021d480eac5f09cf2e21e126",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

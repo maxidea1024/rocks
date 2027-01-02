@@ -91,6 +91,7 @@ Result<void> SkeletonTreeView::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(tree.Error());
     }
 
+    tree.Value()->SetHighlightsSelectionAncestors(true);
     auto ready = BuildHeader();
     if (ready) {
         ready = tree.Value()->SetRowHeight(SkeletonTreeRowHeight);

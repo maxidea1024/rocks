@@ -245,7 +245,7 @@ inline constexpr MetricKey<float> MessageDialogApplyToAllGapMetric{
     [](const StyleMetrics& m) noexcept { return m.spacing.xLarge; }};
 inline constexpr MetricKey<Vec4> CustomDialogRootPaddingMetric{
     "CustomDialog.RootPadding", 10, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
-        return Vec4{m.spacing.medium, m.spacing.medium, m.spacing.medium, m.spacing.medium};
+        return Vec4{m.spacing.small, m.spacing.small, m.spacing.small, m.spacing.small};
     }};
 inline constexpr MetricKey<Vec4> CustomDialogButtonAreaPaddingMetric{
     "CustomDialog.ButtonAreaPadding", 11, MetricOwner::EditorStyle,
@@ -457,6 +457,18 @@ inline constexpr MetricKey<Vec4> PropertyGridEmptyMessagePaddingMetric{
         return Vec4{m.spacing.xxSmall, PropertyGridEmptyMessageTop, m.spacing.xxSmall,
                     m.spacing.xxSmall};
     }};
+// 디테일 격자의 구획 단추 줄이다(Docs/Design/UiToolkit 35.24절 — UE SDetailsView.cpp 413행 줄 여백
+// (8, 2, 8, 7)과 InnerSlotPadding 4). 아래 7은 단계 밖 값이다.
+inline constexpr float PropertyGridSectionPaddingBottom = 7.0f;
+inline constexpr MetricKey<float> PropertyGridSectionGapMetric{
+    "PropertyGrid.SectionGap", 63, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<Vec4> PropertyGridSectionPaddingMetric{
+    "PropertyGrid.SectionPadding", 31, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.small * 2, m.spacing.xxSmall, m.spacing.small * 2,
+                    PropertyGridSectionPaddingBottom};
+    }};
 inline constexpr MetricKey<Vec4> FilterBarChipPaddingMetric{
     "FilterBar.ChipPadding", 25, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
         return Vec4{m.spacing.hairline, m.spacing.hairline, m.spacing.small, m.spacing.hairline};
@@ -539,6 +551,8 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &DistributionRowGapMetric,
     // 디테일 격자의 경고 줄.
     &PropertyGridWarningIconGapMetric,
+    // 디테일 격자의 구획 단추 줄.
+    &PropertyGridSectionGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
@@ -580,6 +594,8 @@ inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &PropertyGridEmptyMessagePaddingMetric,
     // 디테일 격자의 경고 줄.
     &PropertyGridWarningPaddingMetric,
+    // 디테일 격자의 구획 단추 줄.
+    &PropertyGridSectionPaddingMetric,
 };
 
 inline constexpr usize FloatMetricKeyCount =

@@ -16,7 +16,10 @@ namespace rocks::bake_material {
 // instance의 축 크기를 뺀 축이다.
 BakeNoScaleAxes NoScaleAxesOf(const BakeSupplyInstance& instance) noexcept;
 
-// lane 칸의 삼각형 번호다(격자 묶음).
+// 점으로 놓인 묶음(Point·PointQuad)의 자리다. 다른 묶음은 비어 있다.
+Span<const BakeSupplyPoint> PointsOf(const BakeSupplyState& state) noexcept;
+
+// lane 칸의 삼각형 번호다(격자와 점 묶음).
 uint32 TriangleOf(const BakeSupplyState& state, uint32 lane) noexcept;
 
 // lane 칸의 표본점이다(인스턴스 공간). 격자 묶음의 픽셀 단계에 barycentrics가 없으면 거짓이다.

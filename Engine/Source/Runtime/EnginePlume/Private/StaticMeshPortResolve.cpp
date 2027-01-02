@@ -52,9 +52,9 @@ bool HasMeshReference(World& world, ObjectHandle component) noexcept {
 }
 
 // UE FindStaticMeshComponent: StaticMeshActor root(처음 Actor만), 아니면 메시가 비지 않은 첫
-// 정적 메시 컴포넌트다. 없으면 빈 handle이다. UE는 재귀가 있으면 ChildActor 부모 Actor로 올라가
-// 되풀이한다. Rocks에는 ChildActor가 없어 재귀 자리가 없다(PUO38).
-ObjectHandle FindInActor(World& world, ObjectHandle actor) noexcept {
+// 정적 메시 컴포넌트다. withParents면 없을 때 자식 Actor의 부모 Actor에서 되풀이한다. 없으면 빈
+// handle이다.
+ObjectHandle FindInActor(World& world, ObjectHandle actor, bool withParents) noexcept {
     auto root = world.With<StaticMeshActor>(actor, [](StaticMeshActor& meshActor) noexcept {
         return meshActor.StaticMeshComponentHandle();
     });
@@ -63,14 +63,18 @@ ObjectHandle FindInActor(World& world, ObjectHandle actor) noexcept {
     }
 
     ObjectHandle found;
-    (void)world.With<Actor>(actor, [&](Actor& owner) noexcept {
-        for (const ObjectHandle component : owner.Components()) {
-            if (IsStaticMeshComponent(world, component) && HasMeshReference(world, component)) {
-                found = component;
-                return;
+    while (found.IsNull() && !actor.IsNull()) {
+        (void)world.With<Actor>(actor, [&](Actor& owner) noexcept {
+            for (const ObjectHandle component : owner.Components()) {
+                if (IsStaticMeshComponent(world, component) && HasMeshReference(world, component)) {
+                    found = component;
+                    return;
+                }
             }
-        }
-    });
+        });
+        actor = withParents ? world.ParentActorOf(actor) : ObjectHandle{};
+    }
+
     return found;
 }
 
@@ -160,7 +164,7 @@ Result<void> FromUserValue(const StaticMeshPortResolveInput& input,
     }
 
     if (world.With<Actor>(object, [](Actor&) noexcept {})) {
-        const ObjectHandle component = FindInActor(world, object);
+        const ObjectHandle component = FindInActor(world, object, true);
         if (!component.IsNull()) {
             return ComponentMesh(world, component, out);
         }
@@ -191,7 +195,7 @@ Result<void> FromAttachParent(World& world, ObjectHandle effectComponent,
         return Result<void>::Success();
     }
 
-    const ObjectHandle component = FindInActor(world, rootActor.Value());
+    const ObjectHandle component = FindInActor(world, rootActor.Value(), true);
     if (!component.IsNull()) {
         return ComponentMesh(world, component, out);
     }
@@ -242,7 +246,7 @@ Result<void> ResolveStaticMeshPortSource(const StaticMeshPortResolveInput& input
                     world->Resolve(ref.Value(), OwnerLevel(*world, input.effectComponent));
                 if (!actor.IsNull()) {
                     sourceStep = true;
-                    const ObjectHandle component = FindInActor(*world, actor);
+                    const ObjectHandle component = FindInActor(*world, actor, false);
                     if (!component.IsNull()) {
                         if (auto mesh = ComponentMesh(*world, component, out); !mesh) {
                             return mesh;

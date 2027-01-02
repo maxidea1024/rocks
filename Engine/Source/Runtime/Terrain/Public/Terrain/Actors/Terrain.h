@@ -54,6 +54,11 @@ public:
     // 복제하면 이 지형을 주인으로 가리키는 region도 모두 함께 복제한다(Docs/Design/Terrain 19.5절).
     // terrainGuid가 같아도 다른 주인을 가리키는 region은 더하지 않는다.
     Result<void> AppendDuplicateParts(Array<ObjectHandle>& out) const noexcept override;
+    // patch와 brush가 이 지형과 함께 edit layer의 GUID를 저장한다.
+    bool RenewsDuplicateIds() const noexcept override {
+        return true;
+    }
+
     // TerrainProxy의 것에 더해 edit layer의 GUID를 새로 짓는다.
     Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept override;
 

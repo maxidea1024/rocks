@@ -1,13 +1,21 @@
 #include <Animation/Tests/CompositionTestSupport.h>
 #include <Animation/Tests/EventSettingsTestSupport.h>
 
+#include "../../AssetDatabase/Tests/MemoryFileSystem.h"
+#include "ChildCompositionTestSupport.h"
+
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
 #include <AnimationTools/AnimationNameEditing.h>
 #include <AnimationTools/AnimationSlotTag.h>
 #include <AnimationTools/AnimationTypeHooks.h>
+#include <AnimationTools/ChildAnimationCompositionTag.h>
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetMount.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
+#include <AssetRuntime/PackageTags.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Base/Compiler.h>
 #include <TestSupport/Test.h>
@@ -311,6 +319,227 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     CHECK(table.Register(TypeIdOf<AnimationAsset>(), marker));
     CHECK(table.Register(ClipType(), marker));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// package를 그 타입 hook의 태그와 함께 저장해 files에 더한다.
+bool AddEditorFile(CookFixture& fixture, const AssetTypeHookTable& table, const SceneAsset& asset,
+                   TypeId type, uint64 id, StringView name,
+                   asset_database_test::MemoryFileSystem& files) noexcept {
+    ObjectRegistry& registry = *fixture.env.source;
+    Allocator& allocator = fixture.env.allocator;
+    AssetTagSink sink(allocator);
+    Array<PackageTagInput> inputs(allocator);
+    if (!table.CollectTags(registry, registry.OwnerAccess(), asset.object, type,
+                           asset_test::FixedId(id), sink)) {
+        return false;
+    }
+
+    for (const PackageTag& tag : sink.Tags()) {
+        if (!inputs.TryPushBack(PackageTagInput{tag.key.View(), tag.value.View()})) {
+            return false;
+        }
+    }
+
+    const auto encoded = WritePackageTags(allocator, inputs.View());
+    if (!encoded) {
+        return false;
+    }
+
+    PackageWriteOptions options = asset_test::EditorOptions();
+    options.tags = encoded.Value().View();
+    const Array<uint8> bytes = asset_test::Write(allocator, registry, asset.package, options);
+    return !bytes.IsEmpty() && files.AddFile(name, bytes.View());
+}
+
+bool Contains(Span<const AssetId> assets, uint64 id) noexcept {
+    bool isFound = false;
+    for (const AssetId asset : assets) {
+        isFound = isFound || asset == asset_test::FixedId(id);
+    }
+
+    return isFound;
+}
+
+} // namespace
+
+// 파생 컴포지션: 합친 내용을 쿠킹하고, 성공하든 실패하든 자식을 비운다.
+TEST(AnimationCompositionCook_Child) {
+    using namespace rocks::child_composition_test;
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    CompositionScene& scene = fixture.scene;
+    Allocator& allocator = fixture.env.allocator;
+    ObjectRegistry& registry = *fixture.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    SceneAsset child;
+    SceneAsset heavy;
+    SceneAsset blank;
+    REQUIRE(scene.Create<AnimationComposition>(ChildPackageId, child) &&
+            scene.Create<AnimationComposition>(OtherPackageId, blank) &&
+            scene.CreateClip(HeavyPackageId, 60, 1.0f, heavy));
+    AnimationComposition& value =
+        *asset_test::Pointer<AnimationComposition>(registry, child.object);
+    AnimationComposition& empty =
+        *asset_test::Pointer<AnimationComposition>(registry, blank.object);
+    REQUIRE(scene.SetSkeleton(blank.object, &empty, scene.skeleton.object) &&
+            scene.SetSkeleton(child.object, &value, scene.skeleton.object) &&
+            registry.SetReference(access, child.object, value.parent, scene.composition.object) &&
+            registry.AddElement(access, child.object, value.substitutions) &&
+            value.substitutions[0].source.TryAssign(asset_test::FixedId(SwingPackageId),
+                                                    StringView()) &&
+            registry.SetElementReference(access, child.object, value.substitutions, 0,
+                                         value.substitutions[0].target, heavy.object));
+
+    DefaultCookProcessor fallback;
+    AnimationClipCookProcessor clipCook;
+    CookedFile skeleton(allocator);
+    CookedFile swapped(allocator);
+    CookedFile recover(allocator);
+    CookedFile curve(allocator);
+    CookedFile cooked(allocator);
+    REQUIRE(fixture.Cook(fallback, scene.skeleton, SkeletonPackageId, skeleton));
+    REQUIRE(fixture.Cook(clipCook, heavy, HeavyPackageId, swapped));
+    REQUIRE(fixture.Cook(clipCook, scene.recover, RecoverPackageId, recover));
+    REQUIRE(fixture.Cook(fallback, scene.curve, CurvePackageId, curve));
+    REQUIRE(fixture.Cook(fixture.processor, child, ChildPackageId, cooked));
+    CHECK(DifferentField(empty, value) == StringView() &&
+          value.parent.Handle() == scene.composition.object && value.substitutions.Size() == 1);
+
+    // 부모와 바뀐 클립 없이 로드된다.
+    constexpr usize Count = 5;
+    Array<uint8> files[Count] = {asset_test::Copy(allocator, skeleton.sink.Bytes()),
+                                 asset_test::Copy(allocator, swapped.sink.Bytes()),
+                                 asset_test::Copy(allocator, recover.sink.Bytes()),
+                                 asset_test::Copy(allocator, curve.sink.Bytes()),
+                                 asset_test::Copy(allocator, cooked.sink.Bytes())};
+    ObjectRegistry& target = *fixture.env.target;
+    RootRef<Object> roots[Count];
+    ObjectHandle handles[Count];
+    REQUIRE(asset_test::LoadAll(fixture.env, target, files, PackageKind::Cooked, nullptr, roots,
+                                handles));
+    const auto found = target.FindObject(target.OwnerAccess(), handles[Count - 1], StringView());
+    REQUIRE(found);
+    const AnimationComposition& loaded =
+        *asset_test::Pointer<AnimationComposition>(target, found.Value());
+    CHECK(!IsChildAnimationComposition(loaded) && loaded.substitutions.IsEmpty());
+    REQUIRE(loaded.clips.Size() == 2 && loaded.slotTracks.Size() == 2);
+    CHECK(loaded.slotTracks[0].segments[0].clipEndTime == 2.0f &&
+          loaded.slotTracks[0].segments[0].playRate == 2.0f);
+    CHECK(loaded.sections.Size() == 3 && loaded.events.Size() == 2);
+    CHECK(ValidateAnimationComposition(target, target.OwnerAccess(), loaded));
+
+    // 합친 내용이 규칙을 어긴다.
+    scene.Value()->rateScale = ClipNaN();
+    CookedFile invalid(allocator);
+    CHECK(fixture.Cook(fixture.processor, child, ChildPackageId, invalid).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(invalid.failure.code == AssetDiagnosticCode::InvalidAnimationComposition &&
+          invalid.sink.Bytes().IsEmpty() && DifferentField(empty, value) == StringView());
+    scene.Value()->rateScale = 1.0f;
+
+    // 쓸 수 없는 바꾸기와 부모다.
+    scene.Clip(heavy)->rateScale = 0.0f;
+    CookedFile substitution(allocator);
+    CHECK(!fixture.Cook(fixture.processor, child, ChildPackageId, substitution));
+    CHECK(substitution.failure.code == AssetDiagnosticCode::InvalidAnimationComposition &&
+          substitution.sink.Bytes().IsEmpty() && DifferentField(empty, value) == StringView());
+    scene.Clip(heavy)->rateScale = 1.0f;
+    REQUIRE(registry.SetReference(access, child.object, value.parent, child.object));
+    CookedFile parent(allocator);
+    CHECK(!fixture.Cook(fixture.processor, child, ChildPackageId, parent));
+    CHECK(parent.failure.code == AssetDiagnosticCode::InvalidAnimationComposition &&
+          parent.sink.Bytes().IsEmpty() && DifferentField(empty, value) == StringView());
+}
+
+// 파생 컴포지션의 의존: 부모와 대신 쓰는 클립이 Build 의존이다. 쿠킹할 대상은 지금의 부모에서
+// 읽으므로, 자식을 다시 저장하지 않아도 부모가 새로 쓰는 클립이 들어간다.
+TEST(AnimationCompositionCook_ChildDependencies) {
+    using namespace rocks::child_composition_test;
+    using asset_database_test::MemoryFileSystem;
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    CompositionScene& scene = fixture.scene;
+    Allocator& allocator = fixture.env.allocator;
+    ObjectRegistry& registry = *fixture.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    AssetTypeHookTable table(allocator, fixture.env.types);
+    Array<AssetTypeHookRegistration> tokens(allocator);
+    REQUIRE(RegisterAnimationTypeHooks(nullptr, table, tokens));
+    const TypeId type = GeneratedType<AnimationComposition>::Id();
+    SceneAsset child;
+    SceneAsset heavy;
+    SceneAsset quick;
+    REQUIRE(scene.Create<AnimationComposition>(ChildPackageId, child) &&
+            scene.CreateClip(HeavyPackageId, 60, 1.0f, heavy) &&
+            scene.CreateClip(QuickPackageId, 3, 1.0f, quick));
+    AnimationComposition& value =
+        *asset_test::Pointer<AnimationComposition>(registry, child.object);
+    REQUIRE(scene.SetSkeleton(child.object, &value, scene.skeleton.object) &&
+            registry.SetReference(access, child.object, value.parent, scene.composition.object) &&
+            registry.AddElement(access, child.object, value.substitutions) &&
+            registry.AddElement(access, child.object, value.substitutions) &&
+            value.substitutions[1].source.TryAssign(asset_test::FixedId(SwingPackageId),
+                                                    StringView()) &&
+            registry.SetElementReference(access, child.object, value.substitutions, 1,
+                                         value.substitutions[1].target, heavy.object));
+    AssetDependencySink build(allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, child.object, type,
+                                           asset_test::FixedId(ChildPackageId), build));
+    REQUIRE(build.Dependencies().Size() == 3);
+    CHECK(build.Dependencies()[0].asset == asset_test::FixedId(SkeletonPackageId) &&
+          build.Dependencies()[1].asset == asset_test::FixedId(CompositionPackageId) &&
+          build.Dependencies()[2].asset == asset_test::FixedId(HeavyPackageId));
+
+    // 지금의 부모와 자식을 저장하고 id인 것의 의존을 구한다.
+    const auto collect = [&](uint64 id, Array<AssetId>& out) noexcept {
+        ProjectLayout layout(allocator);
+        if (!layout.Initialize(asset_database_test::MemoryRoot, StringView())) {
+            return false;
+        }
+
+        MemoryFileSystem files(allocator, layout.ContentDirectory(AssetMount::Game));
+        AssetIndex index(allocator, layout);
+        if (!files.Ready() ||
+            !AddEditorFile(fixture, table, scene.composition, type, CompositionPackageId,
+                           "Parent.rasset", files) ||
+            !AddEditorFile(fixture, table, child, type, ChildPackageId, "Child.rasset", files) ||
+            !index.Rebuild(files, PackageReadOptions{})) {
+            return false;
+        }
+
+        const auto entry = index.FindById(asset_test::FixedId(id));
+        return entry &&
+               fixture.processor.AppendIndexedCookDependencies(*entry.Value(), index, out).IsOk();
+    };
+    Array<AssetId> targets(allocator);
+    REQUIRE(collect(ChildPackageId, targets));
+    CHECK(Contains(targets.View(), HeavyPackageId) && Contains(targets.View(), RecoverPackageId) &&
+          Contains(targets.View(), CurvePackageId) && !Contains(targets.View(), SwingPackageId) &&
+          !Contains(targets.View(), QuickPackageId) &&
+          !Contains(targets.View(), CompositionPackageId));
+
+    // 부모만 새 클립을 쓴다.
+    REQUIRE(AddAnimationCompositionClip(registry, access, scene.composition.object, quick.object));
+    targets.Clear();
+    REQUIRE(collect(ChildPackageId, targets));
+    CHECK(Contains(targets.View(), QuickPackageId) && !Contains(targets.View(), SwingPackageId));
+
+    // 부모가 없는 컴포지션은 더하지 않는다.
+    targets.Clear();
+    REQUIRE(collect(CompositionPackageId, targets));
+    CHECK(targets.IsEmpty());
+    REQUIRE(registry.SetReference(access, child.object, value.parent, ObjectHandle{}));
+    REQUIRE(collect(ChildPackageId, targets));
+    CHECK(targets.IsEmpty());
+    AssetDependencySink independent(allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, child.object, type,
+                                           asset_test::FixedId(ChildPackageId), independent));
+    CHECK(independent.Dependencies().Size() == 1);
+    tokens.Clear();
+}
+#endif // ROCKS_WITH_EDITOR_DATA
 
 // 처리기 등록과 정체성.
 TEST(AnimationCompositionCook_Registration) {

@@ -9,7 +9,8 @@ namespace rocks::ui {
 // 값 열 기본 비율·오른쪽(되돌리기) 열 최소 폭이다(이름 열 = 나머지).
 inline constexpr float PropertyGridValueColumnRatio = 0.6f;
 inline constexpr float PropertyGridRightColumnMinWidth = 22.0f;
-// 범주·속성·고급 행 최소 높이와 행 아래 구분선(GridLine)이다.
+// 범주·속성·고급 행의 칸 최소 높이와 그 아래에 더하는 구분선(GridLine)이다. 행 간격은 둘의 합
+// 27이다.
 inline constexpr float PropertyGridRowMinHeight = 26.0f;
 inline constexpr float PropertyGridRowSeparator = 1.0f;
 // 깊이 한 단계 들여쓰기(범주 바로 아래는 0)와 들여쓰기 띠 그림자 높이다.

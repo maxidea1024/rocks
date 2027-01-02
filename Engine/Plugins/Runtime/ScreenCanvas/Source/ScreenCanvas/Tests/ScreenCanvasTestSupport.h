@@ -15,6 +15,7 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiWorld/GameViewportUi.h>
+#include <UiWorld/ScreenDrawContext.h>
 #include <UiWorld/Tests/DebugTextTestSupport.h>
 #include <UiWorld/Tests/IdleViewportHost.h>
 
@@ -84,7 +85,10 @@ public:
 
     ui::UiAssetState Find(ui::UiAssetKey key) const noexcept override {
         ui::UiAssetState state;
-        if (ready) {
+        if (failed) {
+            state.status = ui::UiAssetStatus::Failed;
+            state.error = ErrorCode::NotFound;
+        } else if (ready) {
             state.status = ui::UiAssetStatus::Ready;
             const bool texture = !(key.id == MaterialAsset.value);
             state.kind = texture ? ui::UiAssetKind::Texture : ui::UiAssetKind::Material;
@@ -107,6 +111,7 @@ public:
     }
 
     bool ready = true;
+    bool failed = false;
     uint32 acquired = 0;
     uint32 released = 0;
 
@@ -126,7 +131,7 @@ struct CanvasBench {
     CanvasBench() noexcept
         : viewport(allocator, host), list(allocator), labels(allocator, ui::LabelSharing::PerFrame),
           images(allocator), fonts(allocator), assets(allocator), context{viewport, {}, 1, {}, {}},
-          target{context, list, labels, images, fonts, 2.0f} {
+          target{context.view, list, labels, images, fonts, 2.0f, {}, 1} {
         const ui::DebugTextView screen = LayerView();
         context.view.viewProjection = screen.viewProjection;
         context.view.rectMin = Vec2(ViewWidth, 0.0f);

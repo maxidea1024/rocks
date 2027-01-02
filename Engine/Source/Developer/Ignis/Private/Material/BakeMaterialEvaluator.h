@@ -2,6 +2,7 @@
 
 #include "BakeContextTable.h"
 #include "BakeMaterialBatch.h"
+#include "BakeFixedChoice.h"
 #include "BakeMaterialEvaluatorOptions.h"
 #include "BakeMaterialInputs.h"
 #include "BakeMaterialSlot.h"
@@ -128,6 +129,8 @@ private:
     material::MaterialConstants constants_;
     Array<uint8> constantLeaves_;
     Array<uint32> constantMembers_;
+    // 조건이 굽기 전체에서 정해지는 Select·Branch의 선택이다(HLOD 용도만 채운다).
+    Array<BakeFixedChoice> choices_;
     // 단계별 닿음이다(값 번호마다 0·1).
     Array<uint8> pixelReach_;
     Array<uint8> vertexReach_;

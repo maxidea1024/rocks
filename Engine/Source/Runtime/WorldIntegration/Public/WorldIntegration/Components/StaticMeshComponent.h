@@ -92,6 +92,15 @@ public:
     // 로드 사본을 지운다(bounds 무효화·렌더 상태 갱신·물리 상태 다시 만들기 — 33.4절).
     void ClearLoadedMeshInfo() noexcept;
 
+    // --- 소켓(30.3.1절) ---
+
+    // 아래 넷은 읽은 메시의 소켓을 본다. 메시를 읽기 전에는 소켓이 없다.
+    bool HasAnySockets() const noexcept override;
+    Result<void> CollectSockets(Array<ComponentSocket>& out) const noexcept override;
+    bool HasSocket(StringView socket) const noexcept override;
+    Result<Transform> GetSocketTransform(StringView socket,
+                                         TransformSpace space) const noexcept override;
+
     // 메시 요청이 통지를 기다리는지다(IsReadyToStart가 본다 — ERD78). loader 항목에서 읽으므로
     // 다른 코드가 slot을 놓아도 어긋나지 않는다. World 밖·등록 전·loader 없음이면 거짓이다.
     bool IsMeshLoadPending() const noexcept;
@@ -466,6 +475,9 @@ protected:
     virtual void OnMeshInfoChanged() noexcept {
     }
 
+    // 메시 공간의 소켓 변환을 컴포넌트 공간으로 옮긴다. 메시를 휘는 파생이 재정의한다.
+    virtual Transform PlaceSocket(const Transform& socket) const noexcept;
+
     // OnLoadedMeshChanged가 렌더 상태를 다루는 방법이다. InPlace는 파생 클래스가 장면의
     // 프리미티브를 이미 고쳤을 때이고 렌더 상태를 건드리지 않는다.
     enum class LoadedMeshRenderChange : uint8 {
@@ -659,12 +671,17 @@ private:
     // 요청). SetStaticMesh가 부르고, `staticMesh` 필드 Apply라 리플렉션 쓰기(setter
     // AssignStaticMesh — 편집·경로 쓰기)와 undo·취소 되쓰기도 부른다(33.3절 1 ERD168).
     void RestartMeshLoad() noexcept;
+    const StaticMeshSocketInfo* FindSocket(StringView socket) const noexcept;
+    // 소켓이 생기거나 옮겨졌거나 없어졌으면 자식에게 알린다.
+    void NotifySocketsMoved() noexcept;
     // 시스템 상태 하나를 지금 다시 만든다(실패는 Warning — 조용히 넘기지 않는다).
     void RecreateLoadedMeshState(SystemStateKind kind) noexcept;
 
     // 로드 사본(저장하지 않는다 — 30.3절).
     ROCKS_NATIVE() bool loadedMeshInfo_ = false;
     ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_;
+    // 마지막으로 알렸을 때 소켓이 있었는지다.
+    ROCKS_NATIVE() bool hadSockets_ = false;
     // 메시 UV로 쓸 수 없는 override 마스크들의 키다(슬롯·메시·머티리얼·UV 채널). 없으면 0이다.
     uint64 UnusableMaskKey() const noexcept;
 

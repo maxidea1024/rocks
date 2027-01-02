@@ -42,6 +42,8 @@ struct DuplicateComponent {
     uint32 firstNode = 0;
     // SceneComponent가 붙어 있는 곳이다. 없으면 null이다.
     ObjectHandle parent{};
+    // 자식 Actor 안에 붙어 있어 parent를 그것을 만든 컴포넌트로 바꿨다. 사본은 World 자리를 지킨다.
+    bool reparented = false;
     // 부모도 함께 복제하면 그 sources_ 색인이다.
     uint32 parentSource = NoCopiedParent;
     // Actor의 루트 component다.

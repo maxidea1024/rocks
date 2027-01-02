@@ -4,6 +4,7 @@
 
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
+#include "Extensions/MeshEditorExtensions.h"
 
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Inspector/InspectorLayoutBuilder.h>
@@ -156,6 +157,11 @@ void MeshDetailsLayout::AskRemoval(LodRemoval what, uint32 lod) noexcept {
 
     // 이미 묻고 있으면 그 답을 기다린다.
     if (closeReply_.IsBound() || (dialog_ && dialog_->IsOpen())) {
+        return;
+    }
+
+    // 답은 물을 때의 문서에만 쓰므로 묻기 전에 적용한다.
+    if (extensions_ != nullptr && !extensions_->BeforeMeshEdit("Remove LOD")) {
         return;
     }
 

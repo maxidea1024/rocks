@@ -8,6 +8,7 @@
 #include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
+#include <AnimationTools/ChildAnimationComposition.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 
@@ -106,16 +107,19 @@ Result<void> FindMissingSlots(EditorPackageSet& set, const OpenedRetarget& asset
 
         return Result<void>::Success();
     };
-    return ReadAsset<AnimationComposition>(
-        set, composition, [&](const AnimationComposition& value) noexcept {
-            return ReadAsset<Skeleton>(
-                set, assets.sourceSkeleton, [&](const Skeleton& source) noexcept {
-                    return ReadAsset<Skeleton>(set, assets.targetSkeleton,
-                                               [&](const Skeleton& target) noexcept {
-                                                   return compare(value, source, target);
-                                               });
-                });
-        });
+    const auto read = [&](const AnimationComposition& value) noexcept {
+        return ReadAsset<Skeleton>(
+            set, assets.sourceSkeleton, [&](const Skeleton& source) noexcept {
+                return ReadAsset<Skeleton>(set, assets.targetSkeleton,
+                                           [&](const Skeleton& target) noexcept {
+                                               return compare(value, source, target);
+                                           });
+            });
+    };
+    return ReadMergedAnimationComposition(
+        set.Registry(), set.Access(), composition,
+        AnimationCompositionReader::CreateLambda(
+            [&read](const AnimationComposition& value) noexcept { return read(value); }));
 }
 
 Result<void> SaveMissingSlots(EditorPackageSet& set, const AssetDatabaseLock& lock,

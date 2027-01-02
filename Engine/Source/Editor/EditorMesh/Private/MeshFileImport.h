@@ -142,4 +142,7 @@ Result<void> CarryImportedMorphs(const MeshEditTarget& target, NamePool& names, 
 void WarnDroppedMorphs(Allocator& allocator, NamePool& names, uint32 lod,
                        Span<const Name> morphs) noexcept;
 
+// 편집 중인 메시를 먼저 적용하지 못해 임포트하지 못한 까닭이다(Docs/Design/MeshModeling 3.4절).
+Text ImportMeshEditsReasonText() noexcept;
+
 } // namespace rocks::editor

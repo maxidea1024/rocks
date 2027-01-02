@@ -1,4 +1,5 @@
 #include "InspectorActorLayout.h"
+#include "InspectorDefaultSections.h"
 #include "InspectorGalleryPage.h"
 #include "InspectorLog.h"
 #include "InspectorPanel.h"
@@ -171,6 +172,11 @@ public:
           viewStates_{InspectorViewState(allocator_), InspectorViewState(allocator_),
                       InspectorViewState(allocator_), InspectorViewState(allocator_)},
           detailsState_(allocator_), worldSettingsState_(allocator_) {
+        // 구획 단추는 Inspector 탭에서만 처음부터 보인다(UE SActorDetails bShowSectionSelector —
+        // 다른 보기는 보기 메뉴로 켠다).
+        for (InspectorViewState& state : viewStates_) {
+            state.SetViewOptions({.showSections = true});
+        }
     }
 
     // Inspector 사용자 설정(Editor branch Inspector 절 — 31장 STD137)을 등록한다(HostSettings가
@@ -197,6 +203,10 @@ public:
 
         if (registered) {
             registered = RegisterDefaultClassLayouts(layouts_);
+        }
+
+        if (registered) {
+            registered = RegisterDefaultSections(layouts_);
         }
 
         if (!registered) {
@@ -227,7 +237,8 @@ public:
                                [this, index](const PanelContext& panelContext) noexcept {
                                    return MakePanel(panelContext, index);
                                }),
-                           .icon = panel_icons::Details},
+                           .icon = panel_icons::Details,
+                           .menu = PanelMenuPlace::Inspector},
                  .placement = placement,
                  .lease = context.Lease(),
                  .selfCheck = index == 0 ? PanelSelfCheck::CreateStatic(&CheckInspectorPanel)

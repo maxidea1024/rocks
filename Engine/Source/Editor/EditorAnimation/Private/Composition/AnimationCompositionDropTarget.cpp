@@ -42,6 +42,16 @@ constexpr TextLiteral NoTrackText =
     Loc("AnimationCompositionEditor.Drop.NoTrack", "Drop on a slot track",
         {.note = "Shown while an animation is dragged outside the slots of the timeline."});
 
+constexpr TextLiteral ReplaceText =
+    Loc("AnimationCompositionEditor.Drop.Replace", "Replace {Old} with {New}",
+        {.note = "Shown while an animation is dragged over a segment of a child composition. "
+                 "{Old} and {New} are animations."});
+constexpr TextLiteral NoSegmentText =
+    Loc("AnimationCompositionEditor.Drop.NoSegment", "Drop on a segment to replace its animation",
+        {.note = "Shown while an animation is dragged over a child composition."});
+constexpr TextLiteral OnlyOneText =
+    Loc("AnimationCompositionEditor.Drop.OnlyOne", "Only one animation can replace another");
+
 } // namespace animation_composition_drop_target
 
 AnimationCompositionDropTarget::AnimationCompositionDropTarget(Allocator& allocator) noexcept
@@ -150,14 +160,25 @@ bool AnimationCompositionDropTarget::Drop(const ui::DragEvent& event) noexcept {
         return false;
     }
 
+    // 실패는 edits가 알린다.
+    return plan.spot->segment
+               ? ReplaceAnimationCompositionClip(
+                     *workspace_.edits, {.track = plan.spot->track, .segment = *plan.spot->segment},
+                     segments_[0])
+                     .IsOk()
+               : Insert(*plan.spot).IsOk();
+}
+
+Result<void> AnimationCompositionDropTarget::Insert(const Spot& spot) noexcept {
+    using namespace animation_composition_drop_target;
     AnimationCompositionEdits& edits = *workspace_.edits;
     Array<ui::TrackItemId> items(allocator_);
-    const auto done = edits.Edit(
+    auto done = edits.Edit(
         segments_.Size() > 1 ? AddManyTitle : AddTitle,
         AnimationCompositionDraftEdit::CreateLambda([&](AnimationCompositionDraft& draft) noexcept {
             AnimationCompositionInserted inserted(allocator_);
-            auto placed = InsertAnimationCompositionSegments(
-                draft, plan.spot->track, plan.spot->time, newSlot_, segments_.View(), inserted);
+            auto placed = InsertAnimationCompositionSegments(draft, spot.track, spot.time, newSlot_,
+                                                             segments_.View(), inserted);
             for (const uint32 id : inserted.ids) {
                 placed = placed
                              ? items.TryPushBack(ToTrackItemId(AnimationTimelineItemKind::Segment,
@@ -167,12 +188,12 @@ bool AnimationCompositionDropTarget::Drop(const ui::DragEvent& event) noexcept {
 
             return placed;
         }));
-    // 실패는 edits가 알린다. 그 알림이 창을 닫았으면 고를 화면이 없다.
+    // 실패의 알림이 창을 닫았으면 고를 화면이 없다.
     if (done && workspace_.IsReady()) {
         SelectAnimationTimelineItems(*workspace_.timeline, *workspace_.rows, items.View());
     }
 
-    return done.IsOk();
+    return done;
 }
 
 // ---- 읽기 ----
@@ -182,8 +203,15 @@ void AnimationCompositionDropTarget::ReadDragged(const AssetDragOperation& drag)
     segments_.Clear();
     refusal_ = {};
     const Span<const AssetDragItem> items = drag.Items();
-    if (!workspace_.edits->CanEdit()) {
+    (void)workspace_.edits->Revision();
+    const bool isChild = workspace_.edits->IsChild();
+    if (isChild ? !workspace_.edits->CanSubstitute() : !workspace_.edits->CanEdit()) {
         refusal_ = AnimationCompositionEditErrorText(ErrorCode::PermissionDenied);
+        return;
+    }
+
+    if (isChild && items.Size() > 1) {
+        refusal_ = Text(animation_composition_drop_target::OnlyOneText);
         return;
     }
 
@@ -240,6 +268,31 @@ AnimationCompositionDropTarget::FindSpot(Vec2 position) const noexcept {
 }
 
 AnimationCompositionDropTarget::Plan
+AnimationCompositionDropTarget::MakeReplacePlan(Vec2 position) noexcept {
+    using namespace animation_composition_drop_target;
+    Plan plan;
+    const AnimationCompositionEdits& edits = *workspace_.edits;
+    const ui::TrackItemId item = workspace_.timeline->Lanes().HitTest(position).id;
+    const auto at = KindOfTrackItem(item) == AnimationTimelineItemKind::Segment
+                        ? edits.FindSegment(NumberOfTrackItem(item))
+                        : Optional<AnimationCompositionSegmentIndex>();
+    if (!at || !edits.CanReplaceClip(at->track, at->segment) || segments_.IsEmpty()) {
+        plan.hint = Text(NoSegmentText);
+        return plan;
+    }
+
+    plan.hint = FindAnimationCompositionReplaceProblem(edits, *at, segments_[0]);
+    if (plan.hint.IsEmpty()) {
+        plan.spot = Spot{.track = at->track, .segment = Optional<uint32>(at->segment)};
+        plan.hint =
+            ReplaceText.Format({{"Old", edits.ClipName(edits.SegmentClip(at->track, at->segment))},
+                                {"New", clips_[0].name.Clone()}});
+    }
+
+    return plan;
+}
+
+AnimationCompositionDropTarget::Plan
 AnimationCompositionDropTarget::MakePlan(Vec2 position) noexcept {
     Plan plan;
     ui::TrackLaneView& lanes = workspace_.timeline->Lanes();
@@ -252,6 +305,11 @@ AnimationCompositionDropTarget::MakePlan(Vec2 position) noexcept {
     // 화면의 줄과 초안의 줄이 같은 때의 것이어야 한다.
     lanes.Refresh();
     AnimationCompositionEdits& edits = *workspace_.edits;
+    if (edits.IsChild()) {
+        lanes.ClearInsertMark();
+        return MakeReplacePlan(position);
+    }
+
     const Optional<Spot> spot = FindSpot(position);
     if (!spot) {
         lanes.ClearInsertMark();

@@ -54,7 +54,7 @@ bool AddBags(DescriptorScene& scene, ObjectHandle actor) noexcept {
                        }));
 }
 
-// 등록을 지울 수 있는 struct를 담은 묶음을 둔다.
+// 등록을 지울 수 있는 struct를 담은 묶음과 그렇지 않은 묶음을 둔다.
 bool AddPairBag(DescriptorScene& scene, ObjectHandle actor) noexcept {
     auto made = scene.world->AddComponent<CommandBagProbeComponent>(actor);
     return made &&
@@ -62,7 +62,11 @@ bool AddPairBag(DescriptorScene& scene, ObjectHandle actor) noexcept {
                made.Value(), [&](CommandBagProbeComponent& value) noexcept {
                    DefaultsPair pair;
                    pair.u = PairValue;
-                   return Describe(scene, value.bag, PairId, "Pair",
+                   return value.bags.TryEmplaceBack().IsOk() &&
+                          Describe(scene, value.bags[0], SpeedId, "Speed",
+                                   PropertyBagPropertyType::Float32) &&
+                          value.bags[0].SetFloat64("Speed", SpeedValue).IsOk() &&
+                          Describe(scene, value.bag, PairId, "Pair",
                                    PropertyBagPropertyType::Struct,
                                    GeneratedType<DefaultsPair>::Id()) &&
                           value.bag.SetStruct("Pair", GeneratedType<DefaultsPair>::Id(), &pair)
@@ -83,29 +87,43 @@ usize HeldLayouts(CellLoadScene& scene) noexcept {
     return layouts.Count();
 }
 
-// level에서 AddBags가 둔 값을 가진 Component 수다.
-usize BagsIn(World& world, ObjectHandle level) noexcept {
+// level에서 check가 참인 CommandBagProbeComponent의 수다.
+template <class Check>
+usize CountComponents(World& world, ObjectHandle level, Check&& check) noexcept {
     usize found = 0;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
         const ObjectHandle component = world.FindComponent<CommandBagProbeComponent>(actor);
         auto owner = world.GetActorLevel(actor);
-        if (component.IsNull() || !owner || owner.Value() != level) {
-            return;
+        if (!component.IsNull() && owner && owner.Value() == level &&
+            Done(world.With<CommandBagProbeComponent>(component, check))) {
+            ++found;
         }
-
-        found += Done(world.With<CommandBagProbeComponent>(
-                     component,
-                     [](CommandBagProbeComponent& value) noexcept {
-                         auto count = value.bag.GetInt64("Count");
-                         auto speed = value.bags.Size() == 1 ? value.bags[0].GetFloat64("Speed")
-                                                             : Result<double>::Success(0.0);
-                         return count && count.Value() == CountValue && speed &&
-                                speed.Value() == SpeedValue;
-                     }))
-                     ? 1
-                     : 0;
     });
     return found;
+}
+
+bool HasSpeed(const CommandBagProbeComponent& value) noexcept {
+    if (value.bags.Size() != 1) {
+        return false;
+    }
+
+    auto speed = value.bags[0].GetFloat64("Speed");
+    return speed && speed.Value() == SpeedValue;
+}
+
+// AddBags가 둔 값을 가진 Component 수다.
+usize BagsIn(World& world, ObjectHandle level) noexcept {
+    return CountComponents(world, level, [](CommandBagProbeComponent& value) noexcept {
+        auto count = value.bag.GetInt64("Count");
+        return count && count.Value() == CountValue && HasSpeed(value);
+    });
+}
+
+// AddPairBag이 둔 것 가운데 형식이 사라진 묶음만 빈 Component 수다.
+usize ClearedIn(World& world, ObjectHandle level) noexcept {
+    return CountComponents(world, level, [](CommandBagProbeComponent& value) noexcept {
+        return value.bag.IsEmpty() && HasSpeed(value);
+    });
 }
 
 LevelLoadOptions MapOptions(CellLoadScene& scene, bool cell) noexcept {
@@ -144,6 +162,22 @@ bool DrainWorker(CellLoadScene& scene) noexcept {
 
     auto marker = scene.scheduler.Submit(Move(body.Value()));
     return marker && marker.Value().Wait().IsOk();
+}
+
+// 등록을 지울 수 있는 struct를 pair로 등록하고 AddPairBag으로 꾸미는 장면이다.
+CellSceneOptions PairOptions(TypeRegistrationToken& pair) noexcept {
+    CellSceneOptions options;
+    options.decorate = &AddPairBag;
+    options.prepare = [](DescriptorScene& scene, void* user) noexcept {
+        auto registered = GeneratedType<DefaultsPair>::Register(scene.env.types);
+        if (registered) {
+            *static_cast<TypeRegistrationToken*>(user) = registered.Value();
+        }
+
+        return registered.IsOk();
+    };
+    options.prepareUser = &pair;
+    return options;
 }
 
 } // namespace
@@ -226,36 +260,49 @@ TEST(LevelPropertyBagLoad_ReleasesLayoutsWhenStopped) {
     }
 }
 
-// 등록할 수 없는 배치(담긴 struct의 형식이 사라졌다)는 worker가 검증해도 그 자리에서 검증한 것과
-// 같은 오류다.
-TEST(LevelPropertyBagLoad_MissingTypeFailsLikeSynchronous) {
-    CellSceneOptions options;
-    options.workerValidation = true;
-    options.decorate = &AddPairBag;
-    TypeRegistrationToken pair{};
-    options.prepare = [](DescriptorScene& scene, void* user) noexcept {
-        auto registered = GeneratedType<DefaultsPair>::Register(scene.env.types);
-        if (registered) {
-            *static_cast<TypeRegistrationToken*>(user) = registered.Value();
+// 담긴 struct의 형식이 사라진 묶음만 비우고 레벨은 연다. 검증을 worker에 맡겨도 같다.
+TEST(LevelPropertyBagLoad_MissingTypeClearsOnlyItsBag) {
+    for (const bool worker : {false, true}) {
+        for (const bool cell : {false, true}) {
+            TypeRegistrationToken pair{};
+            CellSceneOptions options = PairOptions(pair);
+            options.workerValidation = worker;
+            options.streaming = !cell;
+            CellLoadScene scene("level-bag-missing", options);
+            REQUIRE(scene.ready);
+            REQUIRE(ForgetLayouts(scene));
+            REQUIRE(scene.source.env.types.Unregister(pair));
+            PrepareRecord record;
+            auto ticket = scene.loader->RequestPreparedLevel(
+                scene.Map(), MapOptions(scene, cell),
+                RecordPrepared(scene.source.env.allocator, record));
+            REQUIRE(ticket);
+            REQUIRE(scene.loader->FinishRequest(ticket.Value()));
+            REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
+            auto adopted = AdoptPreparedLevel(*scene.world, Move(*record.prepared));
+            REQUIRE(adopted);
+            CHECK(ClearedIn(*scene.world, adopted.Value().level) == 1);
         }
+    }
+}
 
-        return registered.IsOk();
-    };
-    options.prepareUser = &pair;
-    CellLoadScene scene("level-bag-missing", options);
+// 편집기도 그 묶음만 비우고 연다. 저장하면 값을 잃으므로 읽기 전용이다. 쿠킹은 거부한다.
+TEST(LevelPropertyBagLoad_MissingTypeOpensReadOnlyInTheEditor) {
+    TypeRegistrationToken pair{};
+    const CellSceneOptions options = PairOptions(pair);
+    CellLoadScene scene("level-bag-missing-editor", options);
     REQUIRE(scene.ready);
     REQUIRE(ForgetLayouts(scene));
+    const EditorPackageInfo* before = scene.source.set.Find(FixedId(MainId));
+    REQUIRE(before != nullptr && !before->readOnly);
     REQUIRE(scene.source.env.types.Unregister(pair));
-    const LevelLoadOptions load = MapOptions(scene, true);
-    const ErrorCode expected = scene.loader->PrepareLevelNow(scene.Map(), load).Error();
-    CHECK(expected == ErrorCode::NotFound);
-    PrepareRecord record;
-    auto ticket = scene.loader->RequestPreparedLevel(
-        scene.Map(), load, RecordPrepared(scene.source.env.allocator, record));
-    REQUIRE(ticket);
-    REQUIRE(scene.loader->FinishRequest(ticket.Value()));
-    CHECK(record.calls == 1 && record.error == expected);
-    CHECK(HeldLayouts(scene) == 0);
+    CellCook refused(scene.source.env.allocator);
+    CHECK(!CookMain(scene.source, refused, options.cook));
+    REQUIRE(scene.source.StartWorld(2));
+    CHECK(ClearedIn(*scene.source.world, scene.source.level) == 2);
+    const EditorPackageInfo* after = scene.source.set.Find(FixedId(MainId));
+    CHECK(after != nullptr && after->readOnly);
+    CHECK(!scene.source.Save());
 }
 
 } // namespace level_property_bag_load_tests_file

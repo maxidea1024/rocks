@@ -23,7 +23,8 @@ struct MaterialTraitsDesc;
 // 번역 모듈 훑기다(Docs/Design/Ignis 14.9.1절 "연산 상태 검사"·"공간 판정"). 굽기가 쓰는 진입점
 // 결과(표면 용도는 Surface의 BaseColor·Emissive·Normal·ShadingModel, Opacity, OpacityMask,
 // Normal, Vertex의 CustomizedUv 칸. 구름 용도는 소멸·albedo·발광·AO와 고급 볼륨 출력 0–6 —
-// 14.13.3절. 하늘 용도는 발광과 CustomizedUv, 읽히는 Normal — 14.14.6절)에서 닿는 값만 본다. 용도와
+// 14.13.3절. 하늘 용도는 발광과 CustomizedUv, 읽히는 Normal — 14.14.6절. HLOD 용도는
+// FindBakeHlodRoots — 14.9.12절)에서 닿는 값만 본다. 용도와
 // 문맥 값 규칙은 테이블에서 온다. 평가 전에 조합(번역)마다 한 번 한다.
 //
 // 사용 예:

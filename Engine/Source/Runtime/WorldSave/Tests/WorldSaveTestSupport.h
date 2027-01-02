@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -146,7 +147,7 @@ struct SaveScene {
         desc.kind = kind;
         desc.hasAuthority = authority;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, count);
-        auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto made = UniquePtr<World>::TryMake(allocator, failing, types, desc);
         if (!made || !made.Value()->Initialize()) {
             return UniquePtr<World>();
         }
@@ -217,6 +218,8 @@ struct SaveScene {
     }
 
     SystemAllocator allocator;
+    // World가 쓴다. 시험이 정하지 않으면 실패하지 않는다.
+    test::NFailAllocator failing{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
     UniquePtr<World> world;

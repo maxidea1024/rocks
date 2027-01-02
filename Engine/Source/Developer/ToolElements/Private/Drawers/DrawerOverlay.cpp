@@ -5,6 +5,7 @@
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Frame.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
+#include <ToolElements/Drawers/DrawerResizeBand.h>
 #include <ToolElements/ToolElementsLog.h>
 
 namespace rocks::ui {
@@ -44,6 +45,12 @@ Result<void> DrawerOverlay::Initialize(const SharedPtr<Element>& content) noexce
         return Result<void>::Failure(body.Error());
     }
 
+    auto band =
+        SharedPtr<DrawerResizeBand>::TryMake(allocator_, allocator_, style_.handleHighlight);
+    if (!band) {
+        return Result<void>::Failure(band.Error());
+    }
+
     Result<void> built = body.Value()->Construct({.content = content, .padding = style_.padding});
     if (built) {
         // 테마를 따르는 바탕이다(테마가 바뀌면 다시 풀린다).
@@ -54,11 +61,16 @@ Result<void> DrawerOverlay::Initialize(const SharedPtr<Element>& content) noexce
         built = Element::TryAddChild(body.Value());
     }
 
+    if (built) {
+        built = Element::TryAddChild(band.Value());
+    }
+
     if (!built) {
         return built;
     }
 
     body_ = body.Value();
+    band_ = band.Value();
     return Result<void>::Success();
 }
 
@@ -118,7 +130,7 @@ void DrawerOverlay::SnapClosed() noexcept {
     dismissing_ = true;
     if (resizing_) {
         // 끌던 중이면 그 길이를 남기고 끝낸다(capture는 떼어진 요소에서 Application이 거둔다).
-        resizing_ = false;
+        SetResizing(false);
         onExtentChanged_.ExecuteIfBound(fraction_);
     }
 
@@ -144,6 +156,17 @@ bool DrawerOverlay::IsDismissing() const noexcept {
 
 bool DrawerOverlay::IsResizing() const noexcept {
     return resizing_;
+}
+
+DrawerResizeBand* DrawerOverlay::ResizeBand() const noexcept {
+    return band_.Get();
+}
+
+void DrawerOverlay::SetResizing(bool resizing) noexcept {
+    resizing_ = resizing;
+    if (band_) {
+        band_->SetResizing(resizing);
+    }
 }
 
 Frame* DrawerOverlay::Body() const noexcept {
@@ -196,7 +219,15 @@ Result<void> DrawerOverlay::Arrange(const Geometry& geometry) noexcept {
 
     // 몸체는 늘 목표 길이로 두고 가장자리 밖으로 민다(UE SDrawerOverlay 렌더 offset — 내용 배치가
     // 애니메이션 중에 바뀌지 않는다).
-    return body_->ArrangeInSlot(BodyGeometry());
+    const Geometry body = BodyGeometry();
+    auto arranged = body_->ArrangeInSlot(body);
+    if (!arranged) {
+        return arranged;
+    }
+
+    const Box2<float> handle = HandleRect();
+    return band_->ArrangeInSlot(
+        body.MakeChild(handle.max - handle.min, {1, 0, 0, 1, handle.min.x, handle.min.y}, {}, {}));
 }
 
 Geometry DrawerOverlay::ClipGeometry() const noexcept {
@@ -229,13 +260,12 @@ PointerReply DrawerOverlay::OnPreviewPointerDown(const PointerEvent& event) noex
         return Element::OnPreviewPointerDown(event);
     }
 
-    resizing_ = true;
+    SetResizing(true);
     resizeSource_ = event.source;
     resizeUser_ = event.userId;
     resizePointer_ = event.pointerId;
     grabPosition_ = Along(local);
     grabExtent_ = TargetExtent();
-    InvalidatePaint();
     return {.handled = true, .capture = true};
 }
 
@@ -264,8 +294,7 @@ PointerReply DrawerOverlay::OnPointerEvent(const PointerEvent& event) noexcept {
         return {.handled = true};
     case PointerEventType::Up:
     case PointerEventType::Cancel:
-        resizing_ = false;
-        InvalidatePaint();
+        SetResizing(false);
         onExtentChanged_.ExecuteIfBound(fraction_);
         return {.handled = true, .releaseCapture = true};
     default:
@@ -279,8 +308,7 @@ void DrawerOverlay::OnPointerCaptureLost(PointerSource source, uint32 userId,
                                          uint32 pointerId) noexcept {
     if (resizing_ && source == resizeSource_ && userId == resizeUser_ &&
         pointerId == resizePointer_) {
-        resizing_ = false;
-        InvalidatePaint();
+        SetResizing(false);
         onExtentChanged_.ExecuteIfBound(fraction_);
     }
 
@@ -322,15 +350,13 @@ bool DrawerOverlay::SupportsKeyboardFocus() const noexcept {
 }
 
 Result<void> DrawerOverlay::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {
-    if (!resizing_ || style_.handleHighlight.mode == BrushMode::None || !body_) {
+    // 외곽선은 내용 위에 그린다(UE Docking.Sidebar.Border).
+    if (!body_ || CurrentExtent() <= 0.0f || style_.outline.mode == BrushMode::None) {
         return Result<void>::Success();
     }
 
-    const Box2<float> handle = HandleRect();
-    return list.TryAddBrush(BodyGeometry().MakeChild(handle.max - handle.min,
-                                                     {1, 0, 0, 1, handle.min.x, handle.min.y}, {},
-                                                     {}),
-                            style_.handleHighlight.Resolve(list.Theme(), list.ColorContext()),
+    return list.TryAddBrush(BodyGeometry(),
+                            style_.outline.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
 }
 
@@ -376,11 +402,11 @@ Box2<float> DrawerOverlay::HandleRect() const noexcept {
     const Vec2 size = BodySize();
     switch (style_.edge) {
     case DrawerEdge::Bottom:
-        return {{}, {size.x, style_.resizeHandle}};
+        return {{0.0f, -style_.resizeHandle}, {size.x, 0.0f}};
     case DrawerEdge::Left:
-        return {{size.x - style_.resizeHandle, 0.0f}, size};
+        return {{size.x, 0.0f}, {size.x + style_.resizeHandle, size.y}};
     case DrawerEdge::Right:
-        return {{}, {style_.resizeHandle, size.y}};
+        return {{-style_.resizeHandle, 0.0f}, {0.0f, size.y}};
     }
 
     return {};
@@ -389,7 +415,7 @@ Box2<float> DrawerOverlay::HandleRect() const noexcept {
 bool DrawerOverlay::IsOnHandle(Vec2 local) const noexcept {
     const Box2<float> handle = HandleRect();
     const Vec2 point = local - BodyOrigin();
-    // 다 열린 몸체의 안쪽 가장자리 띠다(움직이는 동안은 끌지 않는다).
+    // 다 열린 몸체의 바깥 가장자리 띠다(움직이는 동안은 끌지 않는다).
     return !timer_ && progress_ >= 1.0f && point.x >= handle.min.x && point.x < handle.max.x &&
            point.y >= handle.min.y && point.y < handle.max.y;
 }

@@ -21,9 +21,14 @@ ActionButtonStyle MakeActionButtonStyle(const StyleMetrics& metrics, ActionButto
     // Positive = + Plus AccentGreen, Negative = + Warning·Error 아이콘(색 Warning·Error —
     // SActionButton.cpp 171–188행), Simple = SimpleButtonLabelAndIcon·왼쪽·전경색 아이콘(글자
     // 없으면 아이콘 전용 "SimpleButton"), Simple 콤보 = "SimpleComboButton"과 그 단추, Primary =
-    // "PrimaryButton"·PrimaryButtonText·아이콘이 있으면 PrimaryButtonLabelAndIcon 여백.
+    // "PrimaryButton"·PrimaryButtonText. Simple 밖의 종류는 기본 버튼과 높이와 가로 여백이 같다.
+    // 내용이 늘 아이콘 높이 16이므로(글자만 있어도) 단추 여백은 IconButtonPadding이고 내용 여백은
+    // 없다(Docs/Design/UiToolkit 42.8절).
     ActionButtonStyle style;
+    style.iconButton = MakePrimaryIconButtonStyle(metrics);
     style.button = MakeButtonStyle(metrics);
+    style.button.normalPadding = style.iconButton.normalPadding;
+    style.button.pressedPadding = style.iconButton.pressedPadding;
     style.iconButton = style.button;
     style.comboButton = MakeComboButtonStyle(metrics);
     style.text = ButtonTextStyle();
@@ -32,8 +37,8 @@ ActionButtonStyle MakeActionButtonStyle(const StyleMetrics& metrics, ActionButto
     case ActionButtonKind::Default:
         break;
     case ActionButtonKind::Primary:
-        style.button = MakePrimaryButtonStyle(metrics);
-        style.iconButton = MakePrimaryIconButtonStyle(metrics);
+        style.button = MakePrimaryIconButtonStyle(metrics);
+        style.iconButton = style.button;
         style.text = PrimaryButtonTextStyle();
         break;
     case ActionButtonKind::Positive:
@@ -59,11 +64,11 @@ ActionButtonStyle MakeActionButtonStyle(const StyleMetrics& metrics, ActionButto
         }
 
         style.iconButton = style.button;
+        style.contentPadding = modify(style.button);
+        style.comboContentPadding = modify(style.button);
         break;
     }
 
-    style.contentPadding = modify(style.button);
-    style.comboContentPadding = modify(style.button);
     return style;
 }
 

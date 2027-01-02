@@ -52,6 +52,10 @@ public:
         Optional<StyleBrush> bodyBrush{};
         // 0이면 SmallFontSize(SmallBold)다.
         float fontSize = 0;
+        // 본문이 머리 아래 남은 높이를 모두 쓴다(UE SExpandableArea 본문 칸의 FillHeight). 끄면
+        // 본문은 제 높이를 지킨다. 트리나 목록처럼 스스로 스크롤하는 본문을 분할 막대 칸에 둘 때
+        // 켠다.
+        bool fillBody = false;
     };
     using ExpansionHandler = Delegate<void(bool)>;
 
@@ -115,6 +119,7 @@ private:
     ExpandableAreaStyle style_{};
     bool styleExplicit_ = false;
     bool bodyDiffers_ = false;
+    bool fillBody_ = false;
     bool expanded_ = true;
     bool animate_ = true;
     float maxHeight_ = 0;

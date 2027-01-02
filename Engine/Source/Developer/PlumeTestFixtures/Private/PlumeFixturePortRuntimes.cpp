@@ -119,6 +119,59 @@ ErrorCode NoRows(const PlumeVmExternalContext& context) noexcept {
     return ErrorCode::None;
 }
 
+// 가변 성분 수 표다(userData로 수를 넘긴다 — 값은 0..PlumeFixtureMaxVariadicComponents).
+constexpr uint32 VariadicCounts[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+static_assert(sizeof(VariadicCounts) / sizeof(VariadicCounts[0]) ==
+              PlumeFixtureMaxVariadicComponents + 1);
+
+uint32 CountOf(const PlumeVmExternalContext& context) noexcept {
+    return *static_cast<const uint32*>(context.UserData());
+}
+
+// 가변 핀 목록의 성분 수다(float 1, vec3 3 — Gather·Spread가 받는 타입). 모르는 타입이면 거짓.
+bool VariadicComponents(Span<const PlumeCompiledVariadicPin> pins, uint32& out) noexcept {
+    out = 0;
+    for (const PlumeCompiledVariadicPin& pin : pins) {
+        if (pin.type.View() == "float") {
+            out += 1;
+        } else if (pin.type.View() == "vec3") {
+            out += 3;
+        } else {
+            return false;
+        }
+    }
+
+    return out <= PlumeFixtureMaxVariadicComponents;
+}
+
+// 출력 0 = 입력 0 × (입력 1.. 합), 가변 성분 수는 userData(Gather).
+ErrorCode GatherRows(const PlumeVmExternalContext& context) noexcept {
+    const uint32 count = CountOf(context);
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        float sum = 0.0f;
+        for (uint32 input = 0; input < count; ++input) {
+            sum += context.InputFloat(1 + input, row);
+        }
+
+        context.SetOutputFloat(0, row, context.InputFloat(0, row) * sum);
+    }
+
+    return ErrorCode::None;
+}
+
+// 출력 0 = 가변 성분 수, 출력 1.. = 입력 0(Spread).
+ErrorCode SpreadRows(const PlumeVmExternalContext& context) noexcept {
+    const uint32 count = CountOf(context);
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        context.SetOutputFloat(0, row, static_cast<float>(count));
+        for (uint32 output = 0; output < count; ++output) {
+            context.SetOutputFloat(1 + output, row, context.InputFloat(0, row));
+        }
+    }
+
+    return ErrorCode::None;
+}
+
 bool LinearMode(Span<const PlumeCompiledSpecifierData> specifiers) noexcept {
     return specifiers.Size() == 1 && specifiers[0].key.View() == "Mode" &&
            specifiers[0].value.View() == "Linear";
@@ -158,6 +211,19 @@ public:
 
         if (info.function == "Counter" && Shape(info, 0, 0, 1)) {
             return Bound(&CounterRows, nullptr);
+        }
+
+        uint32 components = 0;
+        if (info.function == "Gather" && info.variadicOutputs.IsEmpty() &&
+            VariadicComponents(info.variadicInputs, components) &&
+            Shape(info, 0, 1 + components, 1)) {
+            return Bound(&GatherRows, &VariadicCounts[components]);
+        }
+
+        if (info.function == "Spread" && info.variadicInputs.IsEmpty() &&
+            VariadicComponents(info.variadicOutputs, components) &&
+            Shape(info, 0, 1, 1 + components)) {
+            return Bound(&SpreadRows, &VariadicCounts[components]);
         }
 
         return NotFound();

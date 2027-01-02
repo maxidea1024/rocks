@@ -3,6 +3,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -13,8 +14,9 @@ namespace rocks::editor {
 
 namespace {
 
-// 행 안 여백이다(메시지 행과 같다).
-constexpr float CategoryRowPadding = 6.0f;
+// 글 둘레 여백이다.
+constexpr float CategoryRowPadding = 4.0f;
+constexpr TextLiteral CategoryCountText = Loc("Shell.MessageLog.CategoryCount", "{Name} ({Count})");
 
 } // namespace
 
@@ -46,12 +48,18 @@ Result<void> MessageLogCategoryRow::Initialize() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> MessageLogCategoryRow::Bind(ui::TableItem item, const Text& name) noexcept {
+Result<void> MessageLogCategoryRow::Bind(ui::TableItem item, const Text& name,
+                                         usize messageCount) noexcept {
     if (!initialized_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto bound = ui::BindPlainLabel(*name_, shaper_, name, ui::NormalFontSize);
+    const Text shown =
+        messageCount == 0
+            ? name.Clone()
+            : Text::Format(CategoryCountText,
+                           {{"Name", name.Clone()}, {"Count", static_cast<uint64>(messageCount)}});
+    auto bound = ui::BindPlainLabel(*name_, shaper_, shown, ui::NormalFontSize);
     if (!bound) {
         Log::Warning(LogEditorFramework,
                      "Message Log category row {Key} could not be bound ({Error})", item.key,

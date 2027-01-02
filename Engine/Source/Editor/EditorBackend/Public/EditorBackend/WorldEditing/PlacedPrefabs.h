@@ -52,7 +52,9 @@ enum class PlacedPrefabRefusal : uint8 {
     // 인스턴스가 밖의 객체를 가리킨다.
     OutsideReference,
     // 저장할 수 없는 부착이다.
-    Attachment
+    Attachment,
+    // 배치 기록에 담지 못하는 값이 있다(더한 객체의 이벤트 연결, 바꾸거나 뗀 루트 등).
+    NotSaveable
 };
 
 // 놓을 prefab 하나다.

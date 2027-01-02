@@ -41,6 +41,9 @@ StringView WhyDropped(NetRpcDrop reason) noexcept {
         return "the connection is closing";
     case NetRpcDrop::WrongSide:
         return "it cannot be called on this side of the connection";
+    case NetRpcDrop::InNetStep:
+        return "a client may not call it inside NetStep, which runs again when a prediction is "
+               "corrected. Put it in the input, or call it after the step";
     default:
         return NetRpcDropName(reason);
     }

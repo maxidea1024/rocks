@@ -38,6 +38,7 @@
 #include <EnginePlume/Tests/EnginePlumeSkeletalMeshPackages.h>
 #include <EnginePlume/Tests/EnginePlumeStaticMeshPackages.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
+#include <Material/MaterialModule.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
@@ -67,6 +68,7 @@
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Debug/LineBatchSubsystem.h>
+#include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/ShapeComponent.generated.h>
@@ -207,6 +209,27 @@ class CookLoadActor final : public Actor {
 public:
     explicit CookLoadActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
+};
+
+// Physics 고정 스텝마다 fixed(user, World)를 부르는 시험 actor다(Fixed hook — 효과 채널의 고정 스텝
+// 쓰기 시험, Docs/Design/Plume/12-GameplayIntegration/12.14-Pu11b1ChannelCore.ko.md 12.14.12절).
+// 콜백은 시험이 두고 끝에 비운다.
+class CookLoadFixedActor final : public Actor {
+    ROCKS_NATIVE_TYPE(CookLoadFixedActor, Actor, 0x3d8f61a2c94b07e5ull, 0x9a2e5c17b0f43d68ull)
+
+public:
+    explicit CookLoadFixedActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryTick().fixedTick = true;
+    }
+
+    void OnFixedTick(const TickContext&) noexcept override {
+        if (fixed != nullptr) {
+            fixed(user, GetWorld());
+        }
+    }
+
+    static inline void (*fixed)(void* user, World& world) = nullptr;
+    static inline void* user = nullptr;
 };
 
 // 처리기로 쿠킹한 시스템 패키지(id systemLow) byte다. corrupt면 compiled를 손상 byte로 두고 기본
@@ -561,14 +584,21 @@ struct CookLoadRig {
           files(allocator), paths(allocator), io(allocator), worker(allocator),
           extraLows(allocator), extraFiles(allocator), preparer(allocator), heldAssets(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
+                RegisterMaterialTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
+        auto fixedToken = RegisterNativeClass<CookLoadFixedActor>(types);
         auto box = RegisterNativeClass<engine_plume_collision_test::CollisionQueryBox>(types);
-        ready = ready && token.IsOk() && box.IsOk();
+        ready = ready && token.IsOk() && fixedToken.IsOk() && box.IsOk();
         // 하나만 성공해도 그것은 소멸자가 놓는다.
         if (token) {
             actorToken = token.Value();
             registeredActor = true;
+        }
+
+        if (fixedToken) {
+            fixedActorToken = fixedToken.Value();
+            registeredFixedActor = true;
         }
 
         if (box) {
@@ -583,6 +613,10 @@ struct CookLoadRig {
     ~CookLoadRig() noexcept {
         if (world) {
             CHECK(world->Shutdown());
+            if (afterShutdown != nullptr) {
+                afterShutdown(afterShutdownUser, *world);
+            }
+
             world.Reset();
         }
 
@@ -598,6 +632,10 @@ struct CookLoadRig {
 
         if (registeredActor) {
             CHECK(types.Unregister(actorToken).IsOk());
+        }
+
+        if (registeredFixedActor) {
+            CHECK(types.Unregister(fixedActorToken).IsOk());
         }
 
         CHECK(modules.Unregister());
@@ -841,17 +879,34 @@ struct CookLoadRig {
             subsystemTypes[count++] = extraSubsystem.Value();
         }
 
+        if (secondSubsystem.HasValue()) {
+            subsystemTypes[count++] = secondSubsystem.Value();
+        }
+
+        if (thirdSubsystem.HasValue()) {
+            subsystemTypes[count++] = thirdSubsystem.Value();
+        }
+
+        if (materialCollections) {
+            subsystemTypes[count++] = ParameterCollectionSubsystem::Type();
+        }
+
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, count);
         // override 이름은 World name pool 이름이다(객체 override 시험).
         desc.objects.names = &names;
+        desc.outerSubsystems = outerSubsystems;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
             return false;
         }
 
         world = Move(created.Value());
+        // 머티리얼 컬렉션 값은 같은 관리자를 묶는다(같은 이름 pool — 12.13.4절).
         return world->Initialize().IsOk() &&
                world->GetSubsystem<ComponentAssetLoader>()->BindManager(*manager).IsOk() &&
+               (!materialCollections || world->GetSubsystem<ParameterCollectionSubsystem>()
+                                            ->BindManager(*manager)
+                                            .IsOk()) &&
                (kind == WorldKind::Editor || world->BeginPlay().IsOk());
     }
 
@@ -1021,8 +1076,10 @@ struct CookLoadRig {
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken actorToken{};
+    TypeRegistrationToken fixedActorToken{};
     TypeRegistrationToken boxToken{};
     bool registeredActor = false;
+    bool registeredFixedActor = false;
     bool registeredBox = false;
     NamePool names;
     CookedManifest manifest;
@@ -1031,7 +1088,7 @@ struct CookLoadRig {
     TestPackageIo io;
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
-    WorldSubsystemType subsystemTypes[5];
+    WorldSubsystemType subsystemTypes[8];
     UniquePtr<World> world;
     bool ready = false;
     // StartWorld 전에 고른다: World에 LineBatchSubsystem을 넣는가다.
@@ -1046,6 +1103,19 @@ struct CookLoadRig {
     // StartWorld 전에 고른다: World에 PhysicsWorldSubsystem을 넣는가와 더할 시험 Subsystem이다.
     bool physics = false;
     Optional<WorldSubsystemType> extraSubsystem;
+    // StartWorld 전에 고른다: extraSubsystem 뒤에 더할 두 번째 시험 Subsystem이다(채널 시험의 단계
+    // 탐침 — 12.14.12절).
+    Optional<WorldSubsystemType> secondSubsystem;
+    // StartWorld 전에 고른다: secondSubsystem 뒤에 더할 세 번째 Subsystem과 World의 바깥 계층
+    // 창이다 (채널 Sparks 시험이 ScriptWorldSubsystem과 그 session을 준다 — 12.14.9절).
+    Optional<WorldSubsystemType> thirdSubsystem;
+    OuterSubsystemLookup outerSubsystems;
+    // World::Shutdown 뒤 World를 지우기 전에 부른다(Sparks session의 EndWorld — 12.14.9절).
+    void (*afterShutdown)(void* user, World& world) = nullptr;
+    void* afterShutdownUser = nullptr;
+    // StartWorld 전에 고른다: World에 머티리얼 컬렉션 값(ParameterCollectionSubsystem)을 넣고 같은
+    // 관리자를 묶는가다(PU11a3 — 12.13.9절).
+    bool materialCollections = false;
     // StartAssets 전에 고른다: 더 쓸 쿠킹 패키지(id 아래 값과 byte — 컬렉션 로드 시험, 12.12.12절).
     Array<uint64> extraLows;
     Array<Array<uint8>> extraFiles;

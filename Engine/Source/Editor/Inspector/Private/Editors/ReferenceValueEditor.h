@@ -295,11 +295,15 @@ Result<InspectorValueCell> MakeReferenceValue(const InspectorValueArgs& args,
     }
 
     if (built) {
-        built = line.SetSlotBefore(*use.Value(), InspectorValueButtonGap);
+        built = line.SetSlotBefore(*use.Value(), InspectorAssetButtonAfterCombo);
     }
 
     if (built) {
         built = line.TryAddChild(browse.Value());
+    }
+
+    if (built) {
+        built = line.SetSlotBefore(*browse.Value(), InspectorAssetButtonGap);
     }
 
     if (!built) {

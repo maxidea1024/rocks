@@ -19,6 +19,7 @@ class EditorPackageSet;
 namespace rocks::editor {
 
 class MaterialParameterEditor;
+class MeshEditorExtensions;
 class TransactionHistory;
 
 // 고칠 것이다. 모두 Run이 도는 동안 산다.
@@ -60,6 +61,8 @@ public:
         EditorPackageSet* packages = nullptr;
         // null이면 머티리얼의 파라미터는 고치지 못한 것으로 센다.
         MaterialParameterEditor* parameters = nullptr;
+        // 메시를 고치기 전에 알릴 확장들이다(Docs/Design/MeshModeling 3.4절 — 없어도 된다).
+        MeshEditorExtensions* extensions = nullptr;
     };
 
     NameReplacer(Allocator& allocator, const Args& args) noexcept

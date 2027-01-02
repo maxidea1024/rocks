@@ -248,6 +248,16 @@ void SpringArmComponent::UpdateDesiredArmLocation(bool doTrace, bool locationLag
     NotifyChildSocketsChanged();
 }
 
+Result<void> SpringArmComponent::CollectSockets(Array<ComponentSocket>& out) const noexcept {
+    ComponentSocket item(out.GetAllocator());
+    if (auto named = item.name.TryAssign(StringView(SocketName)); !named) {
+        return named;
+    }
+
+    return out.TryPushBack(Move(item)) ? Result<void>::Success()
+                                       : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
 bool SpringArmComponent::HasSocket(StringView socket) const noexcept {
     return socket == StringView(SocketName);
 }

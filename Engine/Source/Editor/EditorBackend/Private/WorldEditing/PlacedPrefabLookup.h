@@ -65,8 +65,8 @@ Result<void> AppendInstanceNodes(World& world, const PrefabWorld& prefabs,
 
 // actors를 보통 Actor와 인스턴스로 나눈다. 인스턴스의 Actor 하나는 인스턴스 전체를 뜻하고(E3) 같은
 // 인스턴스는 한 번만 넣는다. 오류: 추적하지 않는 인스턴스의 Actor나 서비스가 없는 World의 인스턴스
-// Actor Unsupported(Warning), 할당 실패.
-Result<void> SplitPlacedActors(World& world, Span<const ObjectHandle> actors,
+// Actor Unsupported(Warning), 할당 실패. action은 그 Warning에 쓰는, 하려던 일이다("deleted").
+Result<void> SplitPlacedActors(World& world, Span<const ObjectHandle> actors, StringView action,
                                Array<ObjectHandle>& plain,
                                Array<PlacedPrefabTarget>& instances) noexcept;
 

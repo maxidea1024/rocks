@@ -102,6 +102,9 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 565 | `ComponentPoseRetargetAssetSlot` | PoseRetargetComponent가 노드의 것 대신 쓸 에셋(PoseRetarget 5.3절) |
 | 566 | `ComponentControlRigAssetSlot` | ControlRigComponent 컨트롤 rig(ControlRig 12.1절) |
 | 567 | `ComponentTextFontAssetSlot` | TextRenderComponent 글꼴(Font 18.6절) |
+| 568, 569 | `ComponentHapticEffectAssetSlot`, `ComponentHapticAttenuationAssetSlot` | HapticComponent 효과와 감쇠(InputActions 10.3절) |
+| 570 | `ComponentSoundEffectChainAssetSlot` | AudioComponent 효과 체인(AudioSystem 3.72.3절) |
+| 571–698 | `ComponentBillboardCurveAssetSlotFirst`, 128개 | MaterialBillboardComponent 요소의 크기와 불투명도 커브([48장](48-MaterialBillboard.ko.md) 48.5절) |
 
 메시 슬롯 기본 머티리얼(`MeshMaterialSlot::material`)은 hard 참조라 메시와 함께 상주한다(따로 요청하지 않는다 — 메시 통지에서 읽는다). 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + override 머티리얼 범위. 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 메시 슬롯 머티리얼로 그린다(Warning).
 

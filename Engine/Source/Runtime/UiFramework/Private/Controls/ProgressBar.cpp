@@ -19,6 +19,21 @@ Vec2 ProgressBarAtLeastMarquee(Vec2 size, Vec2 requested, Vec2 marquee) noexcept
             requested.y > 0 ? size.y : math::Max(size.y, marquee.y)};
 }
 
+// 양 끝이 반원인 brush다. 길이가 두께보다 짧으면 모양이 찌그러지므로 원보다 짧게 그리지 않는다.
+bool HasRoundEnds(const Brush& brush) noexcept {
+    return brush.mode == BrushMode::RoundedBox &&
+           brush.outline.rounding == BrushRounding::HalfHeight;
+}
+
+// 채움의 한 축을 minimum보다 짧지 않게 늘린다. 앞뒤 빈자리의 비율을 지키므로 막대의 시작, 끝,
+// 가운데에 붙은 채움은 늘어도 그 자리에 붙어 있다.
+void GrowFill(float& size, float& offset, float minimum, float length) noexcept {
+    const float slack = length - size;
+    const float grown = math::Min(math::Max(size, minimum), length);
+    offset = slack > 0 ? (length - grown) * (offset / slack) : 0.0f;
+    size = grown;
+}
+
 } // namespace
 
 ProgressBar::ProgressBar(Allocator& allocator) noexcept : Frame(allocator), value_(*this, 0.0f) {
@@ -268,11 +283,17 @@ Result<void> ProgressBar::OnPaint(PaintList& list, int32 layer) const noexcept {
         }
     }
 
-    const auto part = area.MakeChild(size, {1, 0, 0, 1, offset.x, offset.y}, {}, {});
     const Brush fill = marquee_      ? style_.marquee.Resolve(list.Theme(), context)
                        : customFill_ ? fillBrush_
                                      : style_.fill.Resolve(list.Theme(), context);
     if (fillStyle_ == ProgressFillStyle::Scale || marquee_) {
+        if (HasRoundEnds(fill)) {
+            const float round = math::Min(area.size.x, area.size.y);
+            GrowFill(size.x, offset.x, round, area.size.x);
+            GrowFill(size.y, offset.y, round, area.size.y);
+        }
+
+        const auto part = area.MakeChild(size, {1, 0, 0, 1, offset.x, offset.y}, {}, {});
         return list.TryAddBrush(part, fill, fillColor_, layer);
     }
 

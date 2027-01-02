@@ -17,8 +17,8 @@ namespace rocks::editor {
 namespace {
 
 // 행 이름 꼴이다(UE GetActorDisplayText·GetDisplayString과 같은 순서).
-constexpr TextLiteral ComponentTreeActorName =
-    Loc("Inspector.ComponentTree.ActorName", "{Name} (Instance)");
+constexpr TextLiteral ComponentTreeActorNote =
+    Loc("Inspector.ComponentTree.ActorNote", "(Instance)");
 constexpr TextLiteral ComponentTreeDeclaredName =
     Loc("Inspector.ComponentTree.DeclaredName", "{Type} ({Field})");
 
@@ -269,9 +269,9 @@ Result<void> ComponentTreeModel::Describe(World& world, ComponentTreeItem& item)
             return read;
         }
 
-        const Text name =
+        item.name =
             label.View().IsEmpty() ? typeName.Value().Clone() : Text::FromValue(label.View());
-        item.name = Text::Format(ComponentTreeActorName, {{"Name", name.Clone()}});
+        item.note = Text(ComponentTreeActorNote);
         item.toolTip =
             Text::Format(ComponentTreeActorToolTip, {{"Class", typeName.Value().Clone()}});
         return Result<void>::Success();

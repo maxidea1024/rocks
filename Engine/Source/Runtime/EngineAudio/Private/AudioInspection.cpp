@@ -312,7 +312,7 @@ void AudioDeviceContext::ApplyAudition(const ControlBatch& batch) noexcept {
 }
 
 PlaybackActivity AudioDeviceContext::ActivityOf(const Record& record) noexcept {
-    if (record.stopRequested) {
+    if (record.stopRequested || record.sourceEnded) {
         return PlaybackActivity::Stopping;
     }
 

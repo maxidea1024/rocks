@@ -15,8 +15,6 @@ namespace {
 inline constexpr LogCategory LogAudioSpatial{"AudioSpatial"};
 
 // 한 번 Warning 고리의 종류다.
-constexpr uint8 SpatialWarnAmbisonics = 1;
-constexpr uint8 SpatialWarnPlugin = 2;
 
 // 청자–원천 방향을 정할 수 없는 거리(cm — UE GetSafeNormal SMALL_NUMBER)다.
 constexpr double MinSpatialDirectionLength = 1.0e-8;
@@ -31,22 +29,22 @@ Vec3 ToSpatialFloat(const Vec3d& value) noexcept {
 
 } // namespace
 
-bool AudioDeviceContext::WarnSpatialOnce(const SoundPlayable& playable, uint8 kind) noexcept {
+bool AudioDeviceContext::WarnSoundOnce(const SoundPlayable& playable, SoundWarning kind) noexcept {
     // 에셋 사운드는 에셋 id, 메모리 사운드는 스냅숏 주소로 가린다(고리가 넘치면 오래된 것부터
     // 잊는다 — 같은 사운드가 다시 Warning할 수 있다).
     const bool hasAsset = playable.asset != AssetId{};
-    for (const SpatialWarned& warned : spatialWarned_) {
+    for (const WarnedSound& warned : warnedSounds_) {
         if (warned.kind == kind &&
             (hasAsset ? warned.asset == playable.asset : warned.playable == &playable)) {
             return false;
         }
     }
 
-    SpatialWarned& slot = spatialWarned_[spatialWarnedNext_];
+    WarnedSound& slot = warnedSounds_[warnedSoundsNext_];
     slot.asset = playable.asset;
     slot.playable = hasAsset ? nullptr : &playable;
     slot.kind = kind;
-    spatialWarnedNext_ = (spatialWarnedNext_ + 1) % MaxSpatialWarnedSounds;
+    warnedSoundsNext_ = (warnedSoundsNext_ + 1) % MaxWarnedSounds;
     return true;
 }
 
@@ -61,7 +59,7 @@ void AudioDeviceContext::DecideSpatialization(Record& record) noexcept {
             record.soundfield = true;
         } else {
             ++ambisonicsIgnored_;
-            if (WarnSpatialOnce(playable, SpatialWarnAmbisonics)) {
+            if (WarnSoundOnce(playable, SoundWarning::Ambisonics)) {
                 Log::Warning(LogAudioSpatial,
                              "Sound {Asset} is marked ambisonic but has {Channels} channels; "
                              "playing it as a normal sound",
@@ -95,7 +93,7 @@ void AudioDeviceContext::DecideSpatialization(Record& record) noexcept {
 
     if (reason != nullptr) {
         ++spatializerFallbacks_;
-        if (WarnSpatialOnce(playable, SpatialWarnPlugin)) {
+        if (WarnSoundOnce(playable, SoundWarning::SpatializerPlugin)) {
             Log::Warning(LogAudioSpatial,
                          "Sound {Asset} asks for plugin spatialization but {Reason}; using "
                          "panning",

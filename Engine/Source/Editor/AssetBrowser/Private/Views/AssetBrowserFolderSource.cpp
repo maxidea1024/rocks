@@ -25,14 +25,7 @@ uint64 AssetBrowserFolderSource::ChildKey(uint64 parent, uint32 index) const noe
 }
 
 Result<SharedPtr<ui::Element>> AssetBrowserFolderSource::CreateRow(Allocator& allocator) noexcept {
-    auto row = SharedPtr<AssetBrowserFolderRow>::TryMake(allocator, allocator, view_);
-    if (!row) {
-        return Result<SharedPtr<ui::Element>>::Failure(row.Error());
-    }
-
-    auto ready = row.Value()->Initialize();
-    return ready ? Result<SharedPtr<ui::Element>>::Success(row.Value())
-                 : Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+    return MakeAssetBrowserFolderRow(allocator, view_);
 }
 
 Result<void> AssetBrowserFolderSource::BindRow(ui::Element& row, ui::TableItem item) noexcept {

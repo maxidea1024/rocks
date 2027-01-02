@@ -252,6 +252,11 @@ public:
         return gizmo_.Get();
     }
 
+    // viewport의 입력을 나누는 곳이다(Initialize 뒤 늘 있다 — 시험).
+    LevelViewportInteraction* Interaction() noexcept {
+        return interaction_.Get();
+    }
+
     // gizmo를 끄는 중인지다.
     bool IsDraggingGizmo() const noexcept;
 
@@ -400,12 +405,18 @@ private:
     void UpdateSkippedModes() noexcept;
     // 활성 모드의 표시를 낸다. 실패는 모드가 바뀔 때까지 한 번만 Error로 남기고 나머지를 그린다.
     void DrawMode(SceneViewElements& out) noexcept;
-    // 지금 viewport이고 활성 모드가 바라면 Tick 타이머를 걸고, 아니면 놓는다.
+    // 지금 viewport이고 활성 모드가 Tick을 바라는지다.
+    bool TicksMode() const noexcept;
+    // 활성 모드의 Tick이나 사라지는 스냅 점이 있으면 프레임 타이머를 걸고, 아니면 놓는다.
     void UpdateModeTimer() noexcept;
     void TickMode(double seconds) noexcept;
 
     // viewport 클릭·사각형을 picking 대기열에 넣는다(42.9절 2·3 — 실패는 Warning).
     void RequestClickPick(const EditorViewportClick& click) noexcept;
+    // 소켓 스냅이 켜져 있고 소켓을 누르거나 그릴 수 있는 화면인지다(42.11절 9).
+    bool UsesSockets() const noexcept;
+    // 소켓의 마름모를 누른 클릭이면 고른 Actor들을 붙이고 참이다.
+    bool AttachToClickedSocket(const EditorViewportClick& click) noexcept;
     void RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept;
     Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
                                 const SharedPtr<ui::Element>& toolBarHint) noexcept override;
@@ -413,6 +424,7 @@ private:
     bool CanEjectTryoutView() const noexcept override;
     void EjectTryoutView(const Optional<TryoutViewPoint>& point) noexcept override;
     TryoutViewPoint EjectedViewPoint() const noexcept override;
+    Optional<TryoutEjectedView> EjectedView() const noexcept override;
     // 게임 화면과 그 툴바를 뗀다(없으면 툴바만 닫는다).
     void RemoveTryoutView() noexcept;
     // 조종을 놓은 화면이면 편집 World, 편집 카메라, 고른 Realtime으로 돌아간다.

@@ -1037,8 +1037,8 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
 
         Log::Warning(LogPrefabEditSession,
                      "Prefab {Prefab} opened read-only: {Retyped} stored field values changed "
-                     "type; they were reset to the class defaults; restore the old field types to "
-                     "keep them",
+                     "type or use types that are not registered; they were reset; restore the old "
+                     "types to keep them",
                      asset.value, out.retypedFields_);
     }
 

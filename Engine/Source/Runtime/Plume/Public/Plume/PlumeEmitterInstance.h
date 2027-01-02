@@ -12,6 +12,8 @@
 #include <Plume/PlumeEngineEmitterFrame.h>
 #include <Plume/PlumeEventSpawnEntry.h>
 #include <Plume/PlumeExecutionState.h>
+#include <Plume/PlumePortSpawnEntry.h>
+#include <Plume/PlumePortSpawnSink.h>
 #include <Plume/PlumeScriptInputSources.h>
 #include <Plume/PlumeSpawnRequest.h>
 #include <PlumeVm/PlumeVmExecution.h>
@@ -226,6 +228,10 @@ private:
     Array<usize> handlerUniformStarts_;
     Array<ParticleBuffer*> grabbed_;
     Array<PlumeEventSpawnEntry> eventSpawns_;
+    // 포트 생성 목록과 그 실행을 알릴 곳이다(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.15-Pu11c1ChannelPorts.ko.md 12.15.7절 — 묶음이 step마다 채우고 tick 동안 sink를 둔다).
+    Array<PlumePortSpawnEntry> portSpawns_;
+    PlumePortSpawnSink* portSpawnSink_ = nullptr;
     bool eventSpawnWarned_ = false; // 생성 목록 메모리 부족 경고를 냈다(이미터 객체마다 한 번)
     Array<PlumeVmDataSetBinding> bindings_;
     bool eventsOpen_ = false;

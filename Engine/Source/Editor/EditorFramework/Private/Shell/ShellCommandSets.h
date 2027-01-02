@@ -8,6 +8,10 @@ namespace rocks::editor {
 inline constexpr usize ShellCommandSetCount = 5;
 // Save Current Level 기본 단축키다(UE FMainFrameCommands::SaveCurrent와 같은 Ctrl+S).
 inline constexpr ui::KeyChord SaveLevelChord{.key = input::Key::S, .control = true};
+// Save All·Choose Files to Save...다(UE FMainFrameCommands).
+inline constexpr ui::KeyChord SaveAllChord{.key = input::Key::S, .shift = true, .control = true};
+inline constexpr ui::KeyChord ChooseFilesToSaveChord{
+    .key = input::Key::S, .shift = true, .control = true, .alt = true};
 // Open Level 기본 단축키다(UE FGlobalEditorCommonCommands::OpenLevel과 같은 Ctrl+O).
 inline constexpr ui::KeyChord OpenLevelChord{.key = input::Key::O, .control = true};
 // New Level 단축키다(UE FLevelEditorCommands::NewLevel Ctrl+N — 38장 세부 4).
@@ -19,6 +23,9 @@ inline constexpr ui::KeyChord SaveAssetChord{.key = input::Key::S, .control = tr
 // Ctrl+B — 26장 26.5절 7).
 inline constexpr ui::KeyChord FindInAssetBrowserChord{.key = input::Key::B, .control = true};
 // Open Element Tree 기본 단축키다(UE FMainFrameCommands::OpenWidgetReflector와 같은 Ctrl+Shift+W).
+inline constexpr ui::KeyChord ToggleFullscreenChord{.key = input::Key::F11, .shift = true};
+inline constexpr ui::KeyChord KeyboardShortcutsChord{
+    .key = input::Key::K, .control = true, .alt = true};
 inline constexpr ui::KeyChord OpenElementTreeChord{
     .key = input::Key::W, .shift = true, .control = true};
 // 서랍 기본 단축키다(UE OpenContentBrowserDrawer Ctrl+Space·OpenOutputLogDrawer Alt+~).

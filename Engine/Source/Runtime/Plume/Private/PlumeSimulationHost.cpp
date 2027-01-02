@@ -382,9 +382,14 @@ Result<void> PlumeSimulationHost::AdvanceInternal(PlumeSystemInstance& instance,
         ++solo->advancing_;
     }
 
+    // warmup tick에는 채널 쓰기·생성을 하지 않는다(포트 문맥 warmingUp — 12-GameplayIntegration/
+    // 12.15-Pu11c1ChannelPorts.ko.md 12.15.8절, PUD599).
+    instance.warmingUp_ += warmup ? 1 : 0;
     for (int32 index = 0; index < ticks && !instance.removed_; ++index) {
         ticking.TickInternal(args);
     }
+
+    instance.warmingUp_ -= warmup ? 1 : 0;
 
     if (solo != nullptr) {
         --solo->advancing_;

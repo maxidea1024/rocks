@@ -29,8 +29,10 @@ inline constexpr double EditorViewportCameraSpeedSliderMax = 32.0;
 inline constexpr float EditorViewportCameraSpeedExponent = 3.0f;
 
 // 툴바가 좁아질 때 오래 남는 차례다(UE ResizeParams.ClippingPriority). 높을수록 오래 남는다.
-inline constexpr int32 EditorViewportCameraPriority = 1100;
+// 미리 보기 장면 콤보(UE CreatePreviewProfileSubmenu)가 가장 오래 남는다.
+inline constexpr int32 EditorViewportPreviewScenePriority = 1100;
 inline constexpr int32 EditorViewportTransformPriority = 1000;
+inline constexpr int32 EditorViewportSettingsPriority = 1000;
 inline constexpr int32 EditorViewportSnappingPriority = 900;
 inline constexpr int32 EditorViewportMenuPriority = 800;
 // 펼친 단추 뒤의 빈칸은 먼저 없앤다.
@@ -56,6 +58,9 @@ struct EditorViewportToolbarTarget {
     const ui::MenuFill* showMenu = nullptr;
     // 선택 — 스냅과 기즈모 크기다. 기즈모가 있는 viewport만 준다.
     EditorViewportSnapping* snapping = nullptr;
+    // 카메라 속도와 Frame Selected를 "Camera Movement" 하위 메뉴에 묶는다(UE 레벨 viewport
+    // CreateCameraMovementSubmenu). 에셋 미리 보기는 Movement 묶음에 바로 둔다.
+    bool cameraMovementMenu = false;
 };
 
 // viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·44.4.7절·48.4절 4 — UE

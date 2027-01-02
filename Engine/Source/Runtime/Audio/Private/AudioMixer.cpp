@@ -45,6 +45,10 @@ constexpr uint32 StreamRefillDivisor = 2;
 // terminal word의 사유 mask다.
 constexpr uint64 ReasonMask = NumericLimits<uint8>::Max();
 
+// 정지 mailbox의 아래 word다: 맨 위 bit가 꼬리 자름, 나머지가 fade frame이다(3.72.2절).
+constexpr uint32 StopCutBit = 0x80000000u;
+constexpr uint32 MaxStopFadeFrames = StopCutBit - 1;
+
 // seqlock 내용 word 색인이다.
 enum SeqlockWord : uint32 {
     SeqlockGeneration,
@@ -65,6 +69,7 @@ enum SeqlockWord : uint32 {
     SeqlockRotationY,
     SeqlockRotationZ,
     SeqlockRotationW,
+    SeqlockOutputGain,
     SeqlockWordCount
 };
 
@@ -105,7 +110,9 @@ bool IsValidParams(const AudioVoiceParams& params) noexcept {
            params.nonSpatializedAmount <= 1.0f && math::IsFinite(params.lowPassCutoffHz) &&
            params.lowPassCutoffHz >= 0.0f && math::IsFinite(params.highPassCutoffHz) &&
            params.highPassCutoffHz >= 0.0f && math::IsFinite(params.attenuationGain) &&
-           params.attenuationGain >= 0.0f && params.attenuationGain <= MaxAttenuationGain;
+           params.attenuationGain >= 0.0f && params.attenuationGain <= MaxAttenuationGain &&
+           math::IsFinite(params.outputGain) && params.outputGain >= 0.0f &&
+           params.outputGain <= MaxVoiceGain;
 }
 
 // loop 구간의 [시작, 끝)이다. 0/0이면 clip 전체다.
@@ -151,7 +158,8 @@ Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
         config.maxVoices > MaxMixerVoices || config.maxClips == 0 ||
         config.maxClips > MaxMixerClips || config.maxBuses == 0 ||
         config.maxBuses > MaxMixerBuses || config.maxEffects == 0 ||
-        config.maxEffects > MaxMixerEffects) {
+        config.maxEffects > MaxMixerEffects || config.maxVoiceEffects > MaxMixerVoiceEffects ||
+        config.maxTailFrames == 0) {
         return Result<AudioMixer>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -567,6 +575,7 @@ Result<AudioVoiceHandle> AudioMixer::AcquireVoice() noexcept {
             slot.state = ControlState::Reserved;
             slot.releaseMixFrame = UnsetMixFrame;
             slot.requestedStopFade = NumericLimits<uint32>::Max();
+            slot.requestedStopCut = false;
             nextVoiceSearch_ = (index + 1) % count;
             return Result<AudioVoiceHandle>::Success(AudioVoiceHandle{index, slot.generation});
         }
@@ -592,6 +601,16 @@ Result<AudioRtCommand>
 AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClipId clip, uint32 startFrame, bool loop,
                         const AudioVoiceParams& params, const AudioVoiceRoute& route,
                         const AudioVoiceSpatialization& spatialization) noexcept {
+    return PreparePlay(voice, clip, startFrame, loop, params, route, spatialization,
+                       AudioVoiceEffects{});
+}
+
+Result<AudioRtCommand> AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClipId clip,
+                                               uint32 startFrame, bool loop,
+                                               const AudioVoiceParams& params,
+                                               const AudioVoiceRoute& route,
+                                               const AudioVoiceSpatialization& spatialization,
+                                               const AudioVoiceEffects& effects) noexcept {
     ControlVoice* slot = FindControl(voice);
     if (slot == nullptr || clip.index >= clips_.Size() || !clips_[clip.index].registered ||
         clips_[clip.index].generation != clip.generation) {
@@ -632,6 +651,10 @@ AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClipId clip, uint32 startFr
         return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto checked = ValidateVoiceEffects(effects, desc.channelCount); !checked) {
+        return Result<AudioRtCommand>::Failure(checked.Error());
+    }
+
     // clip을 voice에 묶고 사용 수를 올린다. ReleaseVoice가 내린다(해제된 PCM을 읽지 않게).
     ++clips_[clip.index].users;
     slot->clipIndex = clip.index;
@@ -641,6 +664,7 @@ AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClipId clip, uint32 startFr
     sharedVoices_[voice.index].startSpatialSettings =
         spatialization.enabled ? spatialization.settings : nullptr;
     sharedVoices_[voice.index].startSpatial = spatialization.initial;
+    BindVoiceEffects(voice, effects);
 
     AudioRtCommand command;
     command.type = AudioRtCommandType::Play;
@@ -668,12 +692,13 @@ Result<void> AudioMixer::AbandonPreparedPlay(AudioVoiceHandle voice) noexcept {
 
     ROCKS_ASSERT(clips_[slot->clipIndex].users > 0);
     --clips_[slot->clipIndex].users;
+    UnbindVoiceEffects(*slot);
     slot->state = ControlState::Reserved;
     return Result<void>::Success();
 }
 
 Result<AudioRtCommand> AudioMixer::MakeStop(AudioVoiceHandle voice, uint64 mixFrame,
-                                            uint32 fadeFrames) noexcept {
+                                            uint32 fadeFrames, AudioStopTail tail) noexcept {
     if (auto checked = CheckCommandTarget(voice); !checked) {
         return Result<AudioRtCommand>::Failure(checked.Error());
     }
@@ -683,6 +708,7 @@ Result<AudioRtCommand> AudioMixer::MakeStop(AudioVoiceHandle voice, uint64 mixFr
     command.voice = voice;
     command.mixFrame = mixFrame;
     command.fadeFrames = fadeFrames;
+    command.stopTail = tail;
     command.sequence = ++nextSequence_;
     return Result<AudioRtCommand>::Success(command);
 }
@@ -760,7 +786,8 @@ Result<void> AudioMixer::PublishParams(AudioVoiceHandle voice,
         FloatBits(params.soundfieldRotation.x),
         FloatBits(params.soundfieldRotation.y),
         FloatBits(params.soundfieldRotation.z),
-        FloatBits(params.soundfieldRotation.w)};
+        FloatBits(params.soundfieldRotation.w),
+        FloatBits(params.outputGain)};
     for (uint32 word = 0; word < SeqlockWords; ++word) {
         AtomicStore<MemoryOrder::Relaxed>(&shared.contents[word], words[word]);
     }
@@ -769,20 +796,36 @@ Result<void> AudioMixer::PublishParams(AudioVoiceHandle voice,
     return Result<void>::Success();
 }
 
-Result<void> AudioMixer::RequestStop(AudioVoiceHandle voice, uint32 fadeFrames) noexcept {
+Result<void> AudioMixer::RequestStop(AudioVoiceHandle voice, uint32 fadeFrames,
+                                     AudioStopTail tail) noexcept {
     if (auto checked = CheckCommandTarget(voice); !checked) {
         return checked;
     }
 
     // mailbox에는 이 수명에서 낸 fade의 최소값만 쓴다. 값이 줄기만 하므로 RT가 언제 읽어도 가장
-    // 이른 끝을 보고, 같은 값이 되돌아오는 ABA도 없다(3.23.3절).
+    // 이른 끝을 보고, 같은 값이 되돌아오는 ABA도 없다(3.23.3절). 꼬리를 자르라는 표시도 켜지기만
+    // 한다(3.72.2절).
     ControlVoice& control = controlVoices_[voice.index];
-    if (fadeFrames >= control.requestedStopFade) {
+    fadeFrames = fadeFrames < MaxStopFadeFrames ? fadeFrames : MaxStopFadeFrames;
+    // 꼬리만 나는 voice의 정지는 꼬리를 줄여 끝낸다.
+    const bool tailing = AtomicLoad<MemoryOrder::Acquire>(
+                             &sharedVoices_[voice.index].sourceEndedGeneration) == voice.generation;
+    const bool cut = control.requestedStopCut || tail == AudioStopTail::Cut || tailing;
+    const bool firstCut = cut && !control.requestedStopCut;
+    // 꼬리를 남긴 정지의 fade는 원본의 것이라, 처음 자르는 정지는 자기 fade를 쓴다(합치면 나던
+    // 꼬리가 뚝 끊긴다).
+    const bool replaces = firstCut && control.playsTail;
+    if (!firstCut && fadeFrames >= control.requestedStopFade) {
         return Result<void>::Success();
     }
 
-    control.requestedStopFade = fadeFrames;
-    const uint64 value = (static_cast<uint64>(voice.generation) << HighWordShift) | fadeFrames;
+    if (replaces || fadeFrames < control.requestedStopFade) {
+        control.requestedStopFade = fadeFrames;
+    }
+
+    control.requestedStopCut = cut;
+    const uint64 value = (static_cast<uint64>(voice.generation) << HighWordShift) |
+                         (cut ? StopCutBit : 0u) | control.requestedStopFade;
     AtomicStore<MemoryOrder::Release>(&sharedVoices_[voice.index].mailbox, value);
     return Result<void>::Success();
 }
@@ -825,6 +868,7 @@ Result<void> AudioMixer::ReleaseVoice(AudioVoiceHandle voice) noexcept {
     if (slot->state == ControlState::Finished && CompletedMixFrame() >= slot->releaseMixFrame) {
         ROCKS_ASSERT(clips_[slot->clipIndex].users > 0);
         --clips_[slot->clipIndex].users;
+        UnbindVoiceEffects(*slot);
     } else if (slot->state != ControlState::Reserved) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -865,6 +909,9 @@ Result<AudioVoiceStatus> AudioMixer::QueryVoice(AudioVoiceHandle voice) const no
     } else {
         status.state = started ? AudioVoiceState::Playing : AudioVoiceState::Prepared;
     }
+
+    status.sourceEnded = !finished && AtomicLoad<MemoryOrder::Acquire>(
+                                          &shared.sourceEndedGeneration) == voice.generation;
 
     ReadUnread(voice.index, voice.generation, status);
     return Result<AudioVoiceStatus>::Success(status);
@@ -980,6 +1027,9 @@ void AudioMixer::AdoptLifetime(VoiceSlot& slot, uint32 generation) noexcept {
     slot.pauseGain.Reset(1.0f);
     slot.unreadFrames = 0;
     slot.unreadDirty = false;
+    slot.effects.bound.count = 0;
+    slot.effects.cutStop = false;
+    slot.effects.sourceEnded = false;
 }
 
 void AudioMixer::Finish(uint32 index, VoiceSlot& slot, AudioVoiceEndReason reason,
@@ -995,8 +1045,16 @@ void AudioMixer::Finish(uint32 index, VoiceSlot& slot, AudioVoiceEndReason reaso
     AtomicStore<MemoryOrder::Release>(&shared.terminal, word);
 }
 
-void AudioMixer::ApplyStop(uint32 index, VoiceSlot& slot, uint32 fadeFrames, uint64 frame,
-                           AudioVoiceEndReason reason, bool countIgnored) noexcept {
+void AudioMixer::ApplyStop(uint32 index, VoiceSlot& slot, uint32 fadeFrames, AudioStopTail tail,
+                           uint64 frame, AudioVoiceEndReason reason, bool countIgnored) noexcept {
+    // 꼬리를 남기는 정지는 fade가 0이어도 원본만 바로 끝낸다(3.72.2절). 원본이 이미 끝났으면 끝난
+    // 까닭은 그때 것이다.
+    const bool hasEffects = slot.effects.bound.count != 0;
+    const bool keepsTail = hasEffects && KeepsTail(slot.effects, tail);
+    if (slot.effects.sourceEnded) {
+        reason = slot.effects.endReason;
+    }
+
     switch (slot.state) {
     case AudioVoiceState::Prepared:
         // 시작 전 Stop은 fade 없이 바로 끝낸다(UE StopInternal). 뒤에 오는 Play는 무시된다.
@@ -1005,8 +1063,10 @@ void AudioMixer::ApplyStop(uint32 index, VoiceSlot& slot, uint32 fadeFrames, uin
     case AudioVoiceState::Playing:
         // 시작 수위를 기다리는 스트림 voice와 일시정지로 시작을 미룬 voice는 낸 소리가 없으므로
         // 바로 끝낸다(3.40.1·3.44.5절).
-        if (fadeFrames == 0 || slot.awaitingStream || slot.startDeferred) {
+        if ((fadeFrames == 0 && !keepsTail) || slot.awaitingStream || slot.startDeferred) {
             Finish(index, slot, reason, frame);
+        } else if (hasEffects) {
+            StopVoiceEffects(slot, fadeFrames, tail, reason);
         } else {
             slot.state = AudioVoiceState::Stopping;
             slot.stopReason = reason;
@@ -1016,9 +1076,17 @@ void AudioMixer::ApplyStop(uint32 index, VoiceSlot& slot, uint32 fadeFrames, uin
         return;
     case AudioVoiceState::Stopping:
         // 반복 Stop은 남은 fade보다 일찍 끝날 때만 받아들인다(steal의 fade 0 포함).
-        if (fadeFrames == 0) {
+        if (fadeFrames == 0 && !keepsTail) {
             Finish(index, slot, reason, frame);
             return;
+        }
+
+        if (hasEffects) {
+            if (StopVoiceEffects(slot, fadeFrames, tail, reason)) {
+                return;
+            }
+
+            break;
         }
 
         if (fadeFrames < slot.fade.RemainingFrames()) {
@@ -1054,7 +1122,8 @@ void AudioMixer::ProcessStopAll(uint64 frame) noexcept {
         VoiceSlot& slot = voices_[index];
         if (slot.state == AudioVoiceState::Prepared || slot.state == AudioVoiceState::Playing ||
             slot.state == AudioVoiceState::Stopping) {
-            ApplyStop(index, slot, fadeFrames, frame, AudioVoiceEndReason::StoppedAll, false);
+            ApplyStop(index, slot, fadeFrames, AudioStopTail::Cut, frame,
+                      AudioVoiceEndReason::StoppedAll, false);
         }
     }
 }
@@ -1080,7 +1149,9 @@ void AudioMixer::ProcessMailboxes(uint64 frame) noexcept {
             AdoptLifetime(slot, generation);
         }
 
-        ApplyStop(index, slot, static_cast<uint32>(value & LowWordMask), frame,
+        const uint32 word = static_cast<uint32>(value & LowWordMask);
+        ApplyStop(index, slot, word & MaxStopFadeFrames,
+                  (word & StopCutBit) != 0 ? AudioStopTail::Cut : AudioStopTail::Play, frame,
                   AudioVoiceEndReason::Stopped, true);
     }
 }
@@ -1134,6 +1205,7 @@ bool AudioMixer::ReadSeqlock(uint32 index, uint32& generation, uint64& sequence,
     params.lowPassCutoffHz = BitsFloat(words[SeqlockLowPass]);
     params.highPassCutoffHz = BitsFloat(words[SeqlockHighPass]);
     params.attenuationGain = BitsFloat(words[SeqlockAttenuation]);
+    params.outputGain = BitsFloat(words[SeqlockOutputGain]);
     params.rampFrames = words[SeqlockRampFrames];
     params.elevationDegrees = BitsFloat(words[SeqlockElevation]);
     params.soundfieldRotation =
@@ -1219,6 +1291,8 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
                      defaults.highPassCutoffHz, clamped);
     params.attenuationGain = ClampCounted(params.attenuationGain, 0.0f, MaxAttenuationGain,
                                           defaults.attenuationGain, clamped);
+    params.outputGain =
+        ClampCounted(params.outputGain, 0.0f, MaxVoiceGain, defaults.outputGain, clamped);
     params.elevationDegrees =
         ClampCounted(params.elevationDegrees, -NumericLimits<float>::Max(),
                      NumericLimits<float>::Max(), defaults.elevationDegrees, clamped);
@@ -1244,11 +1318,16 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
 
     const uint32 ramp =
         immediate ? 0u : (rampFrames < MaxRatioInterpFrames ? rampFrames : MaxRatioInterpFrames);
+    // 효과가 없으면 효과 뒤 이득도 gain에 곱한다(3.72.2절).
+    const float gain =
+        slot.effects.bound.count != 0 ? params.gain : params.gain * params.outputGain;
     if (immediate) {
-        slot.gain.Reset(params.gain);
+        slot.gain.Reset(gain);
+        slot.effects.outputGain.Reset(params.outputGain);
         slot.attenuation.Reset(params.attenuationGain);
     } else {
-        slot.gain.SetTarget(params.gain, ramp);
+        slot.gain.SetTarget(gain, ramp);
+        slot.effects.outputGain.SetTarget(params.outputGain, ramp);
         slot.attenuation.SetTarget(params.attenuationGain, ramp);
     }
 
@@ -1380,6 +1459,7 @@ void AudioMixer::StartVoice(uint32 index, VoiceSlot& slot, const AudioRtCommand&
     slot.sourceCursor = command.startFrame;
     slot.skipDebt = 0.0;
     slot.skipUntilFed = clips_[slot.clipIndex].streamStartNow;
+    StartVoiceEffectState(index, slot);
     // plugin voice는 패닝 전에 정한다(external이면 2D 맵 — 3.55.2절).
     StartSpatializer(index, slot, command);
     ApplyParams(slot, initial, 0, true);
@@ -1433,9 +1513,11 @@ void AudioMixer::UpdatePauseState(VoiceSlot& slot) noexcept {
         break;
     case PauseState::PausingOut:
     case PauseState::Paused:
-        // 정지가 걸린 Paused voice는 다시 읽지 않는다(꼬리 없이 fade만 마친다 — 3.44.5절).
+        // 정지가 걸린 Paused voice는 다시 읽지 않는다(꼬리 없이 fade만 마친다 — 3.44.5절). 정지
+        // fade를 마치고 효과의 꼬리를 내던 voice는 다시 낸다(3.72.2절).
         if (!wanted &&
-            !(slot.pauseState == PauseState::Paused && slot.state == AudioVoiceState::Stopping)) {
+            !(slot.pauseState == PauseState::Paused && slot.state == AudioVoiceState::Stopping &&
+              !(slot.effects.sourceEnded && slot.effects.tailFade.Target() != 0.0f))) {
             slot.pauseState = PauseState::ResumingIn;
             slot.pauseGain.SetTarget(1.0f, PauseRampFrames(slot.pauseGain.Current(), 1.0f));
             slot.unreadDirty = true;
@@ -1582,7 +1664,8 @@ void AudioMixer::ApplyCommand(const AudioRtCommand& command, uint64 frame) noexc
         StartVoice(index, slot, command, frame);
         return;
     case AudioRtCommandType::Stop:
-        ApplyStop(index, slot, command.fadeFrames, frame, AudioVoiceEndReason::Stopped, true);
+        ApplyStop(index, slot, command.fadeFrames, command.stopTail, frame,
+                  AudioVoiceEndReason::Stopped, true);
         return;
     case AudioRtCommandType::SetParams:
         // 두 최신값 경로(seqlock·SetParams)는 제어 순번으로 비교한다(3.23.2절).
@@ -1633,6 +1716,7 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     AdoptPlan();
     ProcessBusSeqlocks();
     ProcessEffectSeqlocks();
+    ProcessVoiceEffectSeqlocks();
     // 신호 버스 블록 시작(3.54.3절 — 이월 버퍼를 이번 블록으로).
     BeginSignalBlock();
 
@@ -1899,13 +1983,167 @@ void AudioMixer::PayStreamSkip(VoiceSlot& slot) noexcept {
     }
 }
 
+void AudioMixer::RenderVoiceOutput(uint32 index, VoiceSlot& slot, const PlanarView& voice,
+                                   uint32 offset, bool pauseRamping) noexcept {
+    const uint32 rendered = voice.frameCount;
+    const uint32 sourceChannels = voice.channelCount;
+    const uint32 outputs = OutputChannelCount();
+    const bool hasEffects = slot.effects.bound.count != 0;
+    // PreEffect 신호 send(3.54.3절): 재생 gain 앞 사본에 정지 fade·일시정지 gain만
+    // 곱한다(같은 시작 ramp 상태의 사본으로).
+    if (HasSignalSend(slot, AudioSignalStage::PreEffect)) {
+        const PlanarView early = WithChannels(signalPreScratch_.View(rendered), sourceChannels);
+        CopyView(early, voice);
+        GainRamp fade = slot.fade;
+        fade.Apply(early);
+        if (hasEffects) {
+            GainRamp output = slot.effects.tailFade;
+            output.Apply(early);
+        }
+
+        if (pauseRamping) {
+            GainRamp pause = slot.pauseGain;
+            pause.Apply(early);
+        }
+
+        MixSignalSends(slot, early, AudioSignalStage::PreEffect, offset, rendered);
+    }
+
+    // UE 순서(3.45.5절): gain·fade·pause gain까지가 pre, 필터와 감쇠 뒤가 post다.
+    slot.gain.Apply(voice);
+    slot.fade.Apply(voice);
+    // 효과는 재생 gain 뒤, PostEffect send와 필터 앞이다(3.72.2절). 일시정지 gain은 효과 뒤라
+    // 꼬리도 함께 줄어든다.
+    if (hasEffects) {
+        RunVoiceEffects(slot, voice);
+    }
+
+    if (pauseRamping) {
+        slot.pauseGain.Apply(voice);
+    }
+
+    MixSignalSends(slot, voice, AudioSignalStage::PostEffect, offset, rendered);
+
+    const bool hasPre = HasPreSend(slot);
+    const PlanarView pre = WithChannels(preScratch_.View(rendered), sourceChannels);
+    if (hasPre) {
+        CopyView(pre, voice);
+    }
+
+    slot.lowPass.Process(voice);
+    slot.highPass.Process(voice);
+    slot.attenuation.Apply(voice);
+    MeterVoice(index, slot.generation, voice);
+    // plugin voice(3.55.2절): 필터·감쇠 뒤 소스를 plugin에 넘긴다. external이면 출력을
+    // 쓰지 않는다(send 소스는 2D 맵 — ApplyParams).
+    const bool pluginOutput = slot.spatialized && !spatializerExternal_;
+    const PlanarView pluginOut =
+        WithChannels(spatializerOut_.View(rendered), SpatializerOutputChannels);
+    if (slot.spatialized) {
+        Clear(pluginOut);
+        spatializer_->Process(index, slot.spatial, voice, pluginOut);
+    }
+
+    MixSignalSends(slot, pluginOutput ? pluginOut : voice, AudioSignalStage::PostAttenuation,
+                   offset, rendered);
+    // 앰비소닉 버스 인코드(3.55.3절): 패닝 전 소스(plugin voice의 post는 plugin
+    // stereo의 FL·FR 위치)을 FOA로 바꾼다. 이득 ramp는 두 지점 모두 사본으로 쓰고 한
+    // 번 진행한다.
+    const bool foaPostWanted = HasAmbisonicSend(slot, AudioSendStage::PostAttenuation);
+    const bool foaPreWanted = hasPre && HasAmbisonicSend(slot, AudioSendStage::PreAttenuation);
+    const PlanarView foaPost = foaPost_.View(rendered);
+    const PlanarView foaPre = foaPre_.View(rendered);
+    if (foaPostWanted) {
+        if (pluginOutput) {
+            EncodeSpatializerFoa(pluginOut, foaPost);
+        } else {
+            EncodeFoa(slot, voice, foaPost);
+        }
+    }
+
+    if (foaPreWanted) {
+        EncodeFoa(slot, pre, foaPre);
+    }
+
+    for (uint32 source = 0; source < sourceChannels; ++source) {
+        for (GainRamp& gain : slot.encodeGains[source]) {
+            gain.Advance(rendered);
+        }
+    }
+    // pre는 같은 시작 ramp 상태의 사본으로 pan한다(두 단계가 같은 채널 맵 구간).
+    // 0인 칸은 건너뛴다(activeOutputs — 3.50.4절). pre는 쓰는 칸만 복사한다.
+    GainRamp preGains[MaxClipChannels][MaxOutputChannels];
+    if (hasPre) {
+        for (uint32 source = 0; source < sourceChannels; ++source) {
+            for (uint32 output = 0; output < outputs; ++output) {
+                if ((slot.activeOutputs[source] >> output) & 1u) {
+                    preGains[source][output] = slot.channelGains[source][output];
+                }
+            }
+        }
+    }
+
+    const PlanarView postPan = WithChannels(postPan_.View(rendered), outputs);
+    Clear(postPan);
+    if (pluginOutput) {
+        // plugin stereo를 출력 2D 맵으로 섞는다(방위각 패닝·spread·비공간화 섞기
+        // 없음). 채널 이득은 pre 패닝만 쓰므로 진행만 한다.
+        for (uint32 side = 0; side < SpatializerOutputChannels; ++side) {
+            for (uint32 output = 0; output < outputs; ++output) {
+                const float gain = spatializerMap_.gains[side][output];
+                if (gain == 0.0f) {
+                    continue;
+                }
+
+                const float* from = pluginOut.channels[side];
+                float* to = postPan.channels[output];
+                for (uint32 frame = 0; frame < rendered; ++frame) {
+                    to[frame] += gain * from[frame];
+                }
+            }
+        }
+
+        for (uint32 source = 0; source < sourceChannels; ++source) {
+            for (uint32 output = 0; output < outputs; ++output) {
+                if ((slot.activeOutputs[source] >> output) & 1u) {
+                    slot.channelGains[source][output].Advance(rendered);
+                }
+            }
+        }
+    } else {
+        for (uint32 source = 0; source < sourceChannels; ++source) {
+            for (uint32 output = 0; output < outputs; ++output) {
+                if ((slot.activeOutputs[source] >> output) & 1u) {
+                    slot.channelGains[source][output].MixAdd(voice.channels[source],
+                                                             postPan.channels[output], rendered);
+                }
+            }
+        }
+    }
+
+    const PlanarView prePan = WithChannels(prePan_.View(rendered), outputs);
+    if (hasPre) {
+        Clear(prePan);
+        for (uint32 source = 0; source < sourceChannels; ++source) {
+            for (uint32 output = 0; output < outputs; ++output) {
+                if ((slot.activeOutputs[source] >> output) & 1u) {
+                    preGains[source][output].MixAdd(pre.channels[source], prePan.channels[output],
+                                                    rendered);
+                }
+            }
+        }
+    }
+
+    MixSends(slot, postPan, hasPre ? &prePan : nullptr, foaPostWanted ? &foaPost : nullptr,
+             foaPreWanted ? &foaPre : nullptr, offset, rendered);
+}
+
 void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint32 frames) noexcept {
     const AudioClipDesc& desc = clips_[slot.clipIndex].desc;
     const bool signalSource = clips_[slot.clipIndex].signal;
     const bool generatorSource = clips_[slot.clipIndex].generator != nullptr;
     AudioStreamRing* stream = clips_[slot.clipIndex].stream;
     const uint32 sourceChannels = desc.channelCount;
-    const uint32 outputs = OutputChannelCount();
     const uint64 segmentStartFrame = mixFrame_ + offset;
     // 일시정지로 미룬 시작(3.44.5절): 풀린 구간에서 최신 파라미터를 ramp 없이 맞추고 시작한다.
     if (slot.startDeferred) {
@@ -1936,21 +2174,26 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
     }
 
     UpdatePauseState(slot);
+    VoiceEffectState& effects = slot.effects;
+    const bool hasEffects = effects.bound.count != 0;
     uint32 produced = 0;
     while (produced < frames) {
         if (slot.pauseState == PauseState::Paused) {
             // 원본을 읽지 않는다: 리샘플러·커서·스트림·필터·gain ramp가 멈춘다. 정지 fade만 진행해
             // 소리 없이 끝낸다(3.44.5절).
             const uint32 rest = frames - produced;
-            if (slot.state == AudioVoiceState::Stopping) {
-                const uint32 fadeRemaining = slot.fade.RemainingFrames();
+            // 정지를 마치고 효과의 꼬리만 내던 voice는 멈춰 둔다(3.72.2절).
+            const bool tailing = effects.sourceEnded && effects.tailFade.Target() != 0.0f;
+            if (slot.state == AudioVoiceState::Stopping && !tailing) {
+                GainRamp& stopFade = effects.cutStop ? effects.tailFade : slot.fade;
+                const uint32 fadeRemaining = stopFade.RemainingFrames();
                 if (fadeRemaining <= rest) {
                     Finish(index, slot, slot.stopReason,
                            segmentStartFrame + produced + fadeRemaining);
                     return;
                 }
 
-                slot.fade.Advance(rest);
+                stopFade.Advance(rest);
             }
 
             // 소리를 내지 않으니 빠지는 send는 바로 비운다(3.45.5절).
@@ -1962,20 +2205,20 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
         }
 
         // 굶음 Skip 빚은 끝 판정 전에 갚는다(갚으면 cursor가 움직인다 — 3.46.11절).
-        if (stream != nullptr && slot.skipDebt >= 1.0) {
+        if (stream != nullptr && slot.skipDebt >= 1.0 && !effects.sourceEnded) {
             PayStreamSkip(slot);
         }
 
         uint32 chunk = frames - produced;
         // 요구 입력이 scratch를 넘으면 출력을 줄인다(pitch·rate 비율이 크면).
-        uint32 needed = slot.resampler.InputFramesNeeded(chunk).Value();
+        uint32 needed = effects.sourceEnded ? 0u : slot.resampler.InputFramesNeeded(chunk).Value();
         while (needed > MaxBlockFrames && chunk > 1) {
             chunk /= 2;
             needed = slot.resampler.InputFramesNeeded(chunk).Value();
         }
 
         // 생성기 원본은 이 조각의 입력을 먼저 생성해 끝(EndFrame)을 안다(3.57.8절).
-        if (generatorSource) {
+        if (generatorSource && !effects.sourceEnded) {
             PrimeGenerator(slot.clipIndex, slot.sourceCursor + needed);
         }
 
@@ -1984,7 +2227,7 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
         AudioVoiceEndReason ending = AudioVoiceEndReason::None;
         const bool endKnown =
             !generatorSource || clips_[slot.clipIndex].generatorEnd != NoGeneratorEndFrame;
-        if (!slot.loop && endKnown) {
+        if (!slot.loop && endKnown && !effects.sourceEnded) {
             const uint64 sourceFrames =
                 generatorSource ? clips_[slot.clipIndex].generatorEnd : desc.frameCount;
             const int64 remaining =
@@ -1998,12 +2241,30 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
             }
         }
 
-        if (slot.state == AudioVoiceState::Stopping) {
+        if (slot.state == AudioVoiceState::Stopping && !effects.cutStop && !effects.sourceEnded) {
             const uint32 fadeRemaining = slot.fade.RemainingFrames();
             if (fadeRemaining < chunk ||
                 (fadeRemaining == chunk && ending == AudioVoiceEndReason::None)) {
                 chunk = fadeRemaining;
                 ending = slot.stopReason;
+            }
+        }
+
+        // 효과 voice는 꼬리 상한과, 꼬리까지 끝내는 fade의 끝에서 자른다(3.72.2절).
+        bool outputEnded = false;
+        if (hasEffects) {
+            if (effects.sourceEnded && effects.tailFade.Target() != 0.0f &&
+                config_.maxTailFrames - effects.tailFrames < chunk) {
+                chunk = static_cast<uint32>(config_.maxTailFrames - effects.tailFrames);
+            }
+
+            if (effects.tailFade.Target() == 0.0f && effects.tailFade.RemainingFrames() <= chunk) {
+                if (effects.tailFade.RemainingFrames() < chunk) {
+                    ending = AudioVoiceEndReason::None;
+                }
+
+                chunk = effects.tailFade.RemainingFrames();
+                outputEnded = true;
             }
         }
 
@@ -2013,9 +2274,17 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
         if (pauseRamping && slot.pauseGain.RemainingFrames() < chunk) {
             chunk = slot.pauseGain.RemainingFrames();
             ending = AudioVoiceEndReason::None;
+            outputEnded = false;
         }
 
-        if (chunk > 0) {
+        if (chunk > 0 && effects.sourceEnded) {
+            // 원본이 끝난 뒤에는 0을 넣고 효과의 꼬리를 낸다(3.72.2절).
+            const PlanarView voice = WithChannels(voiceScratch_.View(chunk), sourceChannels);
+            Clear(voice);
+            RenderVoiceOutput(index, slot, voice, offset + produced, pauseRamping);
+            effects.tailFrames += chunk;
+            produced += chunk;
+        } else if (chunk > 0) {
             // 스트림 원본은 링에 있는 만큼만 낸다(3.40.1절 굶음). 수와 상태는 한 스냅숏에서 읽는다
             // (끝 판정이 그 사이의 마지막 Write·MarkEnded를 "모자람"으로 보지 않게).
             AudioStreamSnapshot snapshot;
@@ -2045,147 +2314,7 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                     AdvanceCursor(slot, consumed);
                 }
 
-                // PreEffect 신호 send(3.54.3절): 재생 gain 앞 사본에 정지 fade·일시정지 gain만
-                // 곱한다(같은 시작 ramp 상태의 사본으로).
-                if (HasSignalSend(slot, AudioSignalStage::PreEffect)) {
-                    const PlanarView early =
-                        WithChannels(signalPreScratch_.View(rendered), sourceChannels);
-                    CopyView(early, voice);
-                    GainRamp fade = slot.fade;
-                    fade.Apply(early);
-                    if (pauseRamping) {
-                        GainRamp pause = slot.pauseGain;
-                        pause.Apply(early);
-                    }
-
-                    MixSignalSends(slot, early, AudioSignalStage::PreEffect, offset + produced,
-                                   rendered);
-                }
-
-                // UE 순서(3.45.5절): gain·fade·pause gain까지가 pre, 필터와 감쇠 뒤가 post다.
-                slot.gain.Apply(voice);
-                slot.fade.Apply(voice);
-                if (pauseRamping) {
-                    slot.pauseGain.Apply(voice);
-                }
-
-                MixSignalSends(slot, voice, AudioSignalStage::PostEffect, offset + produced,
-                               rendered);
-
-                const bool hasPre = HasPreSend(slot);
-                const PlanarView pre = WithChannels(preScratch_.View(rendered), sourceChannels);
-                if (hasPre) {
-                    CopyView(pre, voice);
-                }
-
-                slot.lowPass.Process(voice);
-                slot.highPass.Process(voice);
-                slot.attenuation.Apply(voice);
-                MeterVoice(index, slot.generation, voice);
-                // plugin voice(3.55.2절): 필터·감쇠 뒤 소스를 plugin에 넘긴다. external이면 출력을
-                // 쓰지 않는다(send 소스는 2D 맵 — ApplyParams).
-                const bool pluginOutput = slot.spatialized && !spatializerExternal_;
-                const PlanarView pluginOut =
-                    WithChannels(spatializerOut_.View(rendered), SpatializerOutputChannels);
-                if (slot.spatialized) {
-                    Clear(pluginOut);
-                    spatializer_->Process(index, slot.spatial, voice, pluginOut);
-                }
-
-                MixSignalSends(slot, pluginOutput ? pluginOut : voice,
-                               AudioSignalStage::PostAttenuation, offset + produced, rendered);
-                // 앰비소닉 버스 인코드(3.55.3절): 패닝 전 소스(plugin voice의 post는 plugin
-                // stereo의 FL·FR 위치)을 FOA로 바꾼다. 이득 ramp는 두 지점 모두 사본으로 쓰고 한
-                // 번 진행한다.
-                const bool foaPostWanted = HasAmbisonicSend(slot, AudioSendStage::PostAttenuation);
-                const bool foaPreWanted =
-                    hasPre && HasAmbisonicSend(slot, AudioSendStage::PreAttenuation);
-                const PlanarView foaPost = foaPost_.View(rendered);
-                const PlanarView foaPre = foaPre_.View(rendered);
-                if (foaPostWanted) {
-                    if (pluginOutput) {
-                        EncodeSpatializerFoa(pluginOut, foaPost);
-                    } else {
-                        EncodeFoa(slot, voice, foaPost);
-                    }
-                }
-
-                if (foaPreWanted) {
-                    EncodeFoa(slot, pre, foaPre);
-                }
-
-                for (uint32 source = 0; source < sourceChannels; ++source) {
-                    for (GainRamp& gain : slot.encodeGains[source]) {
-                        gain.Advance(rendered);
-                    }
-                }
-                // pre는 같은 시작 ramp 상태의 사본으로 pan한다(두 단계가 같은 채널 맵 구간).
-                // 0인 칸은 건너뛴다(activeOutputs — 3.50.4절). pre는 쓰는 칸만 복사한다.
-                GainRamp preGains[MaxClipChannels][MaxOutputChannels];
-                if (hasPre) {
-                    for (uint32 source = 0; source < sourceChannels; ++source) {
-                        for (uint32 output = 0; output < outputs; ++output) {
-                            if ((slot.activeOutputs[source] >> output) & 1u) {
-                                preGains[source][output] = slot.channelGains[source][output];
-                            }
-                        }
-                    }
-                }
-
-                const PlanarView postPan = WithChannels(postPan_.View(rendered), outputs);
-                Clear(postPan);
-                if (pluginOutput) {
-                    // plugin stereo를 출력 2D 맵으로 섞는다(방위각 패닝·spread·비공간화 섞기
-                    // 없음). 채널 이득은 pre 패닝만 쓰므로 진행만 한다.
-                    for (uint32 side = 0; side < SpatializerOutputChannels; ++side) {
-                        for (uint32 output = 0; output < outputs; ++output) {
-                            const float gain = spatializerMap_.gains[side][output];
-                            if (gain == 0.0f) {
-                                continue;
-                            }
-
-                            const float* from = pluginOut.channels[side];
-                            float* to = postPan.channels[output];
-                            for (uint32 frame = 0; frame < rendered; ++frame) {
-                                to[frame] += gain * from[frame];
-                            }
-                        }
-                    }
-
-                    for (uint32 source = 0; source < sourceChannels; ++source) {
-                        for (uint32 output = 0; output < outputs; ++output) {
-                            if ((slot.activeOutputs[source] >> output) & 1u) {
-                                slot.channelGains[source][output].Advance(rendered);
-                            }
-                        }
-                    }
-                } else {
-                    for (uint32 source = 0; source < sourceChannels; ++source) {
-                        for (uint32 output = 0; output < outputs; ++output) {
-                            if ((slot.activeOutputs[source] >> output) & 1u) {
-                                slot.channelGains[source][output].MixAdd(
-                                    voice.channels[source], postPan.channels[output], rendered);
-                            }
-                        }
-                    }
-                }
-
-                const PlanarView prePan = WithChannels(prePan_.View(rendered), outputs);
-                if (hasPre) {
-                    Clear(prePan);
-                    for (uint32 source = 0; source < sourceChannels; ++source) {
-                        for (uint32 output = 0; output < outputs; ++output) {
-                            if ((slot.activeOutputs[source] >> output) & 1u) {
-                                preGains[source][output].MixAdd(pre.channels[source],
-                                                                prePan.channels[output], rendered);
-                            }
-                        }
-                    }
-                }
-
-                MixSends(slot, postPan, hasPre ? &prePan : nullptr,
-                         foaPostWanted ? &foaPost : nullptr, foaPreWanted ? &foaPre : nullptr,
-                         offset + produced, rendered);
+                RenderVoiceOutput(index, slot, voice, offset + produced, pauseRamping);
             }
 
             if (rendered < chunk) {
@@ -2199,17 +2328,28 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                     slot.skipDebt += static_cast<double>(silent) * slot.resampler.FrameRatio();
                 }
 
-                if (slot.state == AudioVoiceState::Stopping) {
-                    slot.fade.Advance(silent);
+                if (hasEffects) {
+                    // 효과가 있으면 굶은 동안에도 0을 넣고 돌린다(메아리가 끊기지 않게 —
+                    // 3.72.2절).
+                    const PlanarView quiet =
+                        WithChannels(voiceScratch_.View(silent), sourceChannels);
+                    Clear(quiet);
+                    RenderVoiceOutput(index, slot, quiet, offset + produced + rendered,
+                                      pauseRamping);
+                } else {
+                    if (slot.state == AudioVoiceState::Stopping) {
+                        slot.fade.Advance(silent);
+                    }
+
+                    if (pauseRamping) {
+                        slot.pauseGain.Advance(silent);
+                    }
+
+                    // 빠지는 send만 진행한다(무음이라 끝나면 비운다 — 3.45.5절).
+                    AdvanceRemovingSends(slot, silent);
+                    AdvanceSignalSends(slot, silent);
                 }
 
-                if (pauseRamping) {
-                    slot.pauseGain.Advance(silent);
-                }
-
-                // 빠지는 send만 진행한다(무음이라 끝나면 비운다 — 3.45.5절).
-                AdvanceRemovingSends(slot, silent);
-                AdvanceSignalSends(slot, silent);
                 if (ending == AudioVoiceEndReason::NaturalEnd) {
                     ending = AudioVoiceEndReason::None;
                 }
@@ -2223,9 +2363,33 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
             produced += chunk;
         }
 
-        if (ending != AudioVoiceEndReason::None) {
+        if (ending != AudioVoiceEndReason::None && hasEffects) {
+            EndVoiceSource(index, slot, ending);
+        } else if (ending != AudioVoiceEndReason::None) {
             Finish(index, slot, ending, segmentStartFrame + produced);
             return;
+        }
+
+        if (outputEnded) {
+            Finish(index, slot, effects.sourceEnded ? effects.endReason : slot.stopReason,
+                   segmentStartFrame + produced);
+            return;
+        }
+
+        if (effects.sourceEnded && effects.tailFade.Target() != 0.0f) {
+            const uint64 hold = VoiceTailHoldFrames(slot);
+            if (effects.silentFrames >= hold) {
+                // 조각을 어떻게 나눠도 같은 frame에 끝난다(기준이 줄었으면 이 조각의 시작까지만
+                // 앞당긴다).
+                const uint64 extra = effects.silentFrames - hold;
+                Finish(index, slot, effects.endReason,
+                       segmentStartFrame + produced - (extra < chunk ? extra : chunk));
+                return;
+            }
+
+            if (effects.tailFrames >= config_.maxTailFrames) {
+                effects.tailFade.SetTarget(0.0f, DefaultStopFadeFrames);
+            }
         }
 
         if (pauseRamping && slot.pauseGain.RemainingFrames() == 0) {

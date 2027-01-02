@@ -124,7 +124,7 @@ struct MenuWindow {
         }
     }
 
-    static constexpr usize MaxRows = 4;
+    static constexpr usize MaxRows = 8;
 
     Allocator& allocator;
     ui::Application app;
@@ -141,7 +141,8 @@ struct MenuWindow {
 
 } // namespace
 
-// 고른 것이 있으면 두 줄이 켜지고 저마다 자기 일을 한다. 문맥에 레벨이나 창이 없으면 줄이 없다.
+// 고른 것이 있으면 복제와 지우기가 켜지고 저마다 자기 일을 한다. 잘라내기·복사·붙여넣기는 모드가
+// 받을 때만 켜진다. 문맥에 레벨이나 창이 없으면 줄이 없다.
 TEST(LevelEditMenu_RunsLevelCommands) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -178,12 +179,12 @@ TEST(LevelEditMenu_RunsLevelCommands) {
     context.tryout = &tryout;
     // 줄은 메뉴를 열 때 켜짐을 정하므로 상태를 바꿀 때마다 다시 채운다.
     const auto enabled = [&](bool expected) noexcept {
-        return window.Fill(menus, &context) && window.rowCount == 2 &&
-               window.rows[0]->IsEnabled() == expected && window.rows[1]->IsEnabled() == expected;
+        return window.Fill(menus, &context) && window.rowCount == 5 &&
+               window.rows[3]->IsEnabled() == expected && window.rows[4]->IsEnabled() == expected;
     };
     CHECK(enabled(false));
-    REQUIRE(window.rowCount == 2);
-    CHECK(window.rows[0]->LabelText() == "Duplicate" && window.rows[1]->LabelText() == "Delete");
+    REQUIRE(window.rowCount == 5);
+    CHECK(window.rows[3]->LabelText() == "Duplicate" && window.rows[4]->LabelText() == "Delete");
 
     const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
     const CommandResult placed =
@@ -203,8 +204,8 @@ TEST(LevelEditMenu_RunsLevelCommands) {
 
     World* world = scene.levels->GetWorld();
     SelectionSet& selection = scene.levels->Document()->Selection();
-    REQUIRE(window.rowCount == 2);
-    MenuWindow::Press(*window.rows[0]);
+    REQUIRE(window.rowCount == 5);
+    MenuWindow::Press(*window.rows[3]);
     REQUIRE(selection.Elements().Size() == 1);
     const ObjectHandle copy = selection.Elements()[0];
     CHECK(copy != placed.created && world->HasActor(copy));
@@ -212,8 +213,8 @@ TEST(LevelEditMenu_RunsLevelCommands) {
     CHECK(window.list->Count() == 0);
 
     REQUIRE(window.Fill(menus, &context));
-    REQUIRE(window.rowCount == 2);
-    MenuWindow::Press(*window.rows[1]);
+    REQUIRE(window.rowCount == 5);
+    MenuWindow::Press(*window.rows[4]);
     CHECK(selection.Elements().IsEmpty());
     CHECK(world->HasActor(placed.created) && !world->IsPendingDestroy(placed.created));
 

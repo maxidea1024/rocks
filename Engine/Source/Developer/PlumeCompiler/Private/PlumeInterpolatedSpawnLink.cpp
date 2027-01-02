@@ -576,6 +576,24 @@ bool LinkSameSpecifiers(Span<const PlumePortSpecifierValue> left,
     return true;
 }
 
+// 두 가변 핀 목록이 (이름 글, 타입) 차례까지 같은가다(12-GameplayIntegration/
+// 12.15-Pu11c1ChannelPorts.ko.md 12.15.3절).
+bool LinkSameVariadic(Span<const PlumeCompiledVariadicName> left,
+                      Span<const PlumeCompiledVariadicName> right, NamePool& names) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].type != right[index].type ||
+            !LinkSameText(left[index].name, right[index].name, names)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 외부 함수·통계 scope 선언을 합친다(같은 선언은 한 번).
 Result<void> LinkMapDeclarations(LinkState& state, LinkSide& side, NamePool& names) noexcept {
     const PlumeIrScript& ir = side.script.ir;
@@ -600,7 +618,11 @@ Result<void> LinkMapDeclarations(LinkState& state, LinkSide& side, NamePool& nam
                 LinkSameTypes(other.outputs, declared.outputs) &&
                 otherCompiled.functionVersion == compiled.functionVersion &&
                 LinkSameSpecifiers(otherCompiled.specifiers.View(), compiled.specifiers.View(),
-                                   names)) {
+                                   names) &&
+                LinkSameVariadic(otherCompiled.variadicInputs.View(),
+                                 compiled.variadicInputs.View(), names) &&
+                LinkSameVariadic(otherCompiled.variadicOutputs.View(),
+                                 compiled.variadicOutputs.View(), names)) {
                 found = static_cast<uint32>(earlier);
             }
         }
@@ -617,6 +639,8 @@ Result<void> LinkMapDeclarations(LinkState& state, LinkSide& side, NamePool& nam
             copy.function = compiled.function;
             copy.functionVersion = compiled.functionVersion;
             if (!copy.specifiers.TryAppend(compiled.specifiers.View()) ||
+                !copy.variadicInputs.TryAppend(compiled.variadicInputs.View()) ||
+                !copy.variadicOutputs.TryAppend(compiled.variadicOutputs.View()) ||
                 !state.externals.TryPushBack(declared) ||
                 !state.compiledExternals.TryPushBack(Move(copy))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);

@@ -550,6 +550,12 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
     for (usize index = 0; index < componentCount; ++index) {
         const ActorRecord* current = FindActorRecord(actor);
         const ObjectHandle component = current->components[index];
+        if (const ObjectHandle received = ChildActorOf(component); IsReceivedChildActor(received)) {
+            if (auto kept = record.receivedChildren.TryPushBack({component, received}); !kept) {
+                return fail(kept.Error());
+            }
+        }
+
         children.Clear();
         auto listed = With<SceneComponent>(component, [&children](SceneComponent& scene) noexcept {
             for (const ObjectHandle child : scene.Children()) {
@@ -577,8 +583,10 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
                 return fail(owner.Error());
             }
 
-            // 이 Actor가 만든 자식 Actor는 새 Actor가 다시 만든다(EngineRuntime 47.4절).
-            if (owner.Value() == actor || ParentActorOf(owner.Value()) == actor) {
+            // 이 Actor가 만든 자식 Actor는 새 Actor가 다시 만든다(EngineRuntime 47.4절). 서버에서
+            // 받은 자식은 남는다.
+            if (owner.Value() == actor ||
+                (ParentActorOf(owner.Value()) == actor && !IsReceivedChildActor(owner.Value()))) {
                 continue;
             }
 
@@ -681,7 +689,9 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
     changed += RemapEntityLinks(remap, user);
     RemapKeptReferences(remap, user);
     RemapPlacedComponents(remap, user);
-    // 끝낸 객체 테이블은 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
+    // 새 부모를 얻지 못한 받은 자식은 여기서 보통의 받은 Actor가 된다.
+    SeparateHeldChildren();
+    // 끝낸 객체 테이블은 이 참조 교체가 끝나면 비운다(32.79절 c6b-D1).
     regenerationEnded_.Clear();
     remappingHandles_ = false;
     // 유효 WorldSettings가 재생성으로 바뀌었으면 끝에 한 번 알린다(Level 레코드 handle은 새 Actor가
@@ -939,6 +949,9 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.worldSettings = levelEntry != nullptr && levelEntry->worldSettings == actor;
         slot.levelScript = levelEntry != nullptr && levelEntry->levelScript == actor;
         slot.parentComponent = entry->parentComponent;
+        slot.derivedChild = entry->derivedChild;
+        slot.childNumber = entry->childNumber;
+        slot.receivedChild = entry->receivedChild;
         static_cast<void>(regenerationSlots_.TryPushBack(Move(slot))); // 예약했다
     }
 
@@ -1174,11 +1187,20 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
 
 Result<ObjectHandle>
 World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& record) noexcept {
+    // 자식 Actor를 끝내는 동안 hook이 부모를 없앴거나 새 자식을 만들었으면 다시 만들지 않는다.
+    // 만들면 부모 없이 남거나 자식이 둘이 된다. 새 자식은 ID도 같으므로 먼저 본다.
+    const usize at = FindOpenRegenerationSlot(record.entityGuid);
+    // 받은 자식은 부모 없이도 산다.
+    if (at != Array<RegenerationSlot>::NotFound && !regenerationSlots_[at].receivedChild &&
+        !regenerationSlots_[at].parentComponent.IsNull() &&
+        !CanLinkChildActor(regenerationSlots_[at].parentComponent)) {
+        return Result<ObjectHandle>::Failure(ErrorCode::Destroyed);
+    }
+
     if (entityIndex_.Contains(record.entityGuid)) {
         return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
     }
 
-    const usize at = FindOpenRegenerationSlot(record.entityGuid);
     if (at == Array<RegenerationSlot>::NotFound) {
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1186,12 +1208,6 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     // 옛 목록·출처로 만들고, 편집 World의 actors면 원래 순서 자리에 끼운다: 끝내기 전 자리에서 같은
     // Level의 아직 채우지 않은 앞 자리(잃었거나 아직 만들지 않은 Actor) 수를 뺀다(c6a-D2).
     const RegenerationSlot& slot = regenerationSlots_[at];
-    // 자식 Actor를 끝내는 동안 hook이 부모를 없앴거나 새 자식을 만들었으면 다시 만들지 않는다.
-    // 만들면 부모 없이 남거나 자식이 둘이 된다.
-    if (!slot.parentComponent.IsNull() && !CanLinkChildActor(slot.parentComponent)) {
-        return Result<ObjectHandle>::Failure(ErrorCode::Destroyed);
-    }
-
     // WorldSettings 자리는 WorldSettings 파생만 채운다(Level 0번·레코드 handle — Docs/Design/
     // WorldSettings 2.5절).
     if (slot.worldSettings) {
@@ -1296,6 +1312,14 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     filled.filled = true;
     filled.fresh = spawned.Value();
     RelinkChildActor(spawned.Value(), filled.parentComponent);
+    FindActorRecord(spawned.Value())->derivedChild = filled.derivedChild;
+    FindActorRecord(spawned.Value())->childNumber = filled.childNumber;
+    FindActorRecord(spawned.Value())->receivedChild = filled.receivedChild;
+    if (filled.receivedChild && ParentComponentOf(spawned.Value()).IsNull() &&
+        !heldChildren_.TryPushBack(spawned.Value())) {
+        SeparateReceivedChild(spawned.Value());
+    }
+
     // 루트를 나중에 정해도 레코드를 보고 따라간다. 새 것의 배치는 처음 보는 것이다.
     (void)TrackActorTransform(spawned.Value(), filled.transformTracking);
     MarkActorMoved(spawned.Value());
@@ -1342,6 +1366,11 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
 #else
     static_cast<void>(fields);
 #endif
+
+    // 등록하기 전에 이어야 새 컴포넌트가 자식을 따로 만들지 않는다.
+    for (const ActorRegenerationRecord::ReceivedChild& received : record.receivedChildren) {
+        RelinkReceivedChild(map(received.child), map(received.component));
+    }
 
     const ObjectHandle owner = map(record.owner);
     const ObjectHandle instigator = map(record.instigator);
@@ -1488,6 +1517,10 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
     record.actor = actor;
     record.netReceived = entry->netReceived;
     record.transformTracking = entry->transformTracking;
+    if (const ObjectHandle received = ChildActorOf(component); IsReceivedChildActor(received)) {
+        record.receivedChild = received;
+    }
+
     // 이름·출처(c6a-D5)와 앵커·frame(c6a-D3)이다.
     if (auto named = objects_.GetName(Access(), component, record.name); !named) {
         return fail(named.Error());
@@ -1572,7 +1605,8 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
     for (usize position = 0; position < children.Size(); ++position) {
         // 이 컴포넌트가 만든 자식 Actor는 새 컴포넌트가 다시 만든다(EngineRuntime 47.4절).
         if (const ObjectHandle child = ChildActorOf(component);
-            !child.IsNull() && GetOwningActor(children[position]) == child) {
+            !child.IsNull() && !IsReceivedChildActor(child) &&
+            GetOwningActor(children[position]) == child) {
             continue;
         }
 
@@ -1718,6 +1752,7 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
     static_cast<void>(fields);
 #endif
 
+    RelinkReceivedChild(map(record.receivedChild), component);
     if (!record.enabled) {
         auto disabled = With<Component>(
             component, [](Component& value) noexcept { return value.SetEnabled(false); });

@@ -59,6 +59,61 @@ TEST(DynamicMeshChange_RandomEditsGoBackAndForth) {
     }
 }
 
+// 이름이 있는 층을 켜고, 끄고, 이름을 바꾼 것도 오간다. 이름이 다른 메시에는 적용하지 않는다.
+TEST(DynamicMeshChange_NamedLayersGoBackAndForth) {
+    SystemAllocator allocator;
+    DynamicMesh before(allocator);
+    BuildGrid(before, 3, 3);
+    FillLayers(before);
+    REQUIRE(before.Attributes().AddMorphLayer("Frown"));
+    REQUIRE(before.Attributes().MorphLayer(1)->Set(4, Vec3(1, 2, 3)) == MeshEditStatus::Ok);
+    DynamicMesh after(allocator);
+    REQUIRE(after.CopyFrom(before));
+    MeshAttributes& attributes = after.Attributes();
+    REQUIRE(attributes.RemoveSkinLayer(0) && attributes.AddSkinLayer("High"));
+    REQUIRE(attributes.RenameMorphLayer(0, "Grin") && attributes.RemoveMorphLayer(1));
+    MeshChange change(allocator);
+    REQUIRE(change.Capture(before, after));
+    CHECK(!change.IsEmpty() && !change.ChangesTopology() && change.ByteSize() > 0);
+    DynamicMesh mesh(allocator);
+    REQUIRE(mesh.CopyFrom(before));
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(change.Apply(mesh));
+        CHECK(IsSound(mesh) && IsExactlySame(mesh, after));
+        REQUIRE(change.Revert(mesh));
+        CHECK(IsSound(mesh) && IsExactlySame(mesh, before));
+    }
+
+    // 값은 같고 이름만 다르다.
+    REQUIRE(mesh.Attributes().RenameMorphLayer(1, "Other"));
+    DynamicMesh kept(allocator);
+    REQUIRE(kept.CopyFrom(mesh));
+    CHECK(change.Apply(mesh).Error() == ErrorCode::InvalidArgument && IsExactlySame(mesh, kept));
+    REQUIRE(change.Capture(before, kept));
+    CHECK(!change.IsEmpty() && change.Apply(before) && IsExactlySame(before, kept));
+
+    REQUIRE(change.Capture(kept, kept));
+    CHECK(change.IsEmpty() && change.ByteSize() == 0);
+}
+
+TEST(DynamicMeshChange_NamedLayersOutOfMemoryChangesNothing) {
+    SystemAllocator system;
+    MeshChange change(system);
+    DynamicMesh after(system);
+    const auto build = [](DynamicMesh& mesh) noexcept { BuildGrid(mesh, 2, 2); };
+    DynamicMesh before(system);
+    build(before);
+    REQUIRE(after.CopyFrom(before));
+    REQUIRE(after.Attributes().AddSkinLayer("A profile whose name does not fit inside a string"));
+    REQUIRE(after.Attributes().AddMorphLayer("A morph whose name does not fit inside a string"));
+    REQUIRE(after.Attributes().MorphLayer(0)->Set(3, Vec3(1, 0, 0)) == MeshEditStatus::Ok);
+    REQUIRE(change.Capture(before, after));
+    CheckFailures(4, build, [&](DynamicMesh& mesh) noexcept {
+        const auto applied = change.Apply(mesh);
+        return applied ? ErrorCode::None : applied.Error();
+    });
+}
+
 // 기록이 맞지 않는 메시에는 거부하거나, 적용했으면 이웃 관계가 맞아야 한다.
 TEST(DynamicMeshChange_OtherMeshesAreRefusedOrStaySound) {
     uint32 refused = 0;

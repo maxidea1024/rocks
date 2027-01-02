@@ -9,6 +9,7 @@
 #include <AudioAssets/AttenuationSettings.h>
 #include <AudioAssets/ConcurrencyGroup.h>
 #include <AudioAssets/SoundCategory.h>
+#include <AudioAssets/SoundEffectChain.h>
 #include <AudioAssets/SoundSource.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <Base/TypeTraits.h>
@@ -236,6 +237,18 @@ public:
     // 것을 쓴다.
     void SetCategory(SoundCategoryChainRef chain) noexcept;
 
+    // 다음 Play부터 사운드의 효과 체인 대신 걸 체인 에셋이다(UE SetSourceEffectChain — 3.72.3절).
+    // 빈 참조면 사운드 것을 건다. 사운드의 효과를 끄려면 칸이 없는 체인을 넣는다. 오류: 할당
+    // 실패(그대로).
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> SetEffectChainAsset(const SoftObjectRef<SoundEffectChain>& asset) noexcept;
+    const SoftObjectRef<SoundEffectChain>& EffectChainAsset() const noexcept {
+        return effectChainAsset_;
+    }
+
+    // 다음 Play부터 걸 체인을 코드로 정한다. 에셋 참조는 비운다. 빈 ref면 사운드 것을 건다.
+    void SetEffectChain(SoundEffectChainRef chain) noexcept;
+
     // 레벨에 저장되는 재생 층 모듈레이션이다(UE ModulationRouting — 3.63.15절). 등록된 동안이면
     // 모듈레이터를 바로 로드하고, 준비되면 재생 중인 소리에도 라우팅을 낸다(기본값은 다음
     // Play부터). 코드로 정한 값(SetModulation 등)이 있으면 그것을 쓴다. 오류: 대상 하나의
@@ -347,7 +360,8 @@ public:
     ROCKS_FUNCTION(Pure, ScriptCallable)
     bool IsVirtualized() const noexcept;
 
-    // 재생을 멈춘다(없으면 할 일 없음). 로드를 기다리는 재생은 취소한다.
+    // 재생을 멈춘다(없으면 할 일 없음). 로드를 기다리는 재생은 취소한다. 효과
+    // 체인이 꼬리를 남기면 메아리는 마저 난다.
     void Stop(uint32 fadeFrames = audio::DefaultStopFadeFrames) noexcept;
 
     // 재생 결과가 아직 끝나지 않았거나(Pending·Playing) 로드를 기다리는 재생이 있다. 일시정지여도
@@ -520,6 +534,7 @@ private:
     static void OnSoundReady(const ComponentAssetReady& ready) noexcept;
     static void OnAttenuationReady(const ComponentAssetReady& ready) noexcept;
     static void OnCategoryReady(const ComponentAssetReady& ready) noexcept;
+    static void OnEffectChainReady(const ComponentAssetReady& ready) noexcept;
     static void OnConcurrencyReady(const ComponentAssetReady& ready) noexcept;
     // 준비된 값을 컴포넌트에 넣고(실패면 Warning 뒤 빈 값) 기다리던 재생을 잇는다.
     template <class Value>
@@ -535,11 +550,14 @@ private:
 #endif
     void ApplyLoadedCategory(const ComponentAssetReady& ready,
                              SoundCategoryChainRef chain) noexcept;
+    void ApplyLoadedEffectChain(const ComponentAssetReady& ready,
+                                SoundEffectChainRef chain) noexcept;
     void ApplyLoadedConcurrency(const ComponentAssetReady& ready,
                                 SoundConcurrencyEntry entry) noexcept;
     void RequestSound() noexcept;
     void RequestAttenuation() noexcept;
     void RequestCategory() noexcept;
+    void RequestEffectChain() noexcept;
     void RequestConcurrency() noexcept;
     // 동시 발음 그룹 요청과 에셋에서 온 항목을 놓는다(참조 목록과 코드 항목은 그대로).
     void DropConcurrencyAssets() noexcept;
@@ -551,6 +569,7 @@ private:
     void RestartSoundLoad() noexcept;
     void RestartAttenuationLoad() noexcept;
     void RestartCategoryLoad() noexcept;
+    void RestartEffectChainLoad() noexcept;
     void RestartConcurrencyLoad() noexcept;
 
     // 재생할 사운드 에셋이다(UE Sound). 리플렉션 쓰기는 setter와 Apply를 지나 다시 로드한다.
@@ -574,6 +593,12 @@ private:
                    Help = "Sound category used instead of the category of the sound.")
     SoftObjectRef<SoundCategory> categoryAsset_;
     ROCKS_SETTER(AssignCategoryAsset, categoryAsset_)
+    // 사운드의 효과 체인 대신 걸 체인이다(3.72.3절).
+    ROCKS_PROPERTY(ReadOnly, Apply = "RestartEffectChainLoad", Name = "effectChain", Edit,
+                   Category = "Effects", DisplayName = "Source Effect Chain",
+                   Help = "Effect chain used instead of the effect chain of the sound.")
+    SoftObjectRef<SoundEffectChain> effectChainAsset_;
+    ROCKS_SETTER(AssignEffectChainAsset, effectChainAsset_)
     // 저장된 SoundGraph 파라미터다(3.63.15절).
     ROCKS_PROPERTY(ReadOnly, Apply = "RestartParameterLoad", Name = "parameters", Edit,
                    Category = "Parameters",
@@ -633,6 +658,8 @@ private:
     ROCKS_NATIVE() uint32 concurrencyCount_ = 0;
     ROCKS_NATIVE() SoundConcurrencyEntry concurrency_[MaxConcurrencyGroups];
     ROCKS_NATIVE() SoundCategoryChainRef category_;
+    ROCKS_NATIVE() SoundEffectChainRef effectChain_;
+    ROCKS_NATIVE() bool effectChainFromAsset_ = false;
     // 재생별 일시정지 값이다(UE bIsPaused도 UPROPERTY가 아니다 — 3.58.1절).
     ROCKS_NATIVE() bool paused_ = false;
     // 재생 층 모듈레이션(3.53.4절)이다.

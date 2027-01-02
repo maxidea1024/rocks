@@ -24,6 +24,11 @@ namespace rocks::editor {
 
 // 값 칸 안쪽 칸과 아이콘 단추 사이 여백이다.
 inline constexpr float InspectorValueButtonGap = 2.0f;
+// 에셋·객체 칸의 사용·찾아보기 단추 간격이다: 콤보 뒤 첫 단추, 썸네일 아래 줄의 첫 단추, 단추 사이.
+// UE는 단추(20×18)를 22 폭 상자 가운데에 두고 상자 양옆에 2를 둔다(SPropertyEditorAsset ButtonBox).
+inline constexpr float InspectorAssetButtonAfterCombo = 7.0f;
+inline constexpr float InspectorAssetButtonLead = 3.0f;
+inline constexpr float InspectorAssetButtonGap = 6.0f;
 
 // 값 칸 인자로 만드는 공개 MakeValueIconButton(<Inspector/InspectorValueIconButton.h>)이다.
 Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args,

@@ -39,6 +39,10 @@ constexpr TextLiteral PlacementPlaceActorsHeading =
 constexpr TextLiteral PlacementRecentHeading = Loc("LevelEditor.Placement.Recent", "Recent");
 constexpr TextLiteral PlacementOutlinerSubMenu =
     Loc("LevelEditor.Placement.PlaceActor", "Place Actor");
+constexpr TextLiteral PlacementOutlinerToolTip =
+    Loc("LevelEditor.Placement.PlaceActorToolTip", "Templates for adding a new actor to the world");
+constexpr ui::VectorImageKey PlacementPlaceActorsIcon =
+    ui::VectorImageKey::FromPath("Actors/PlaceActors");
 // 꺼진 항목 툴팁이다(STD186).
 constexpr TextLiteral PlacementNoLevelToolTip =
     Loc("LevelEditor.Placement.NoLevel", "Open a level to place actors.");
@@ -164,15 +168,24 @@ Result<void> PlacementMenus::Register(MenuRegistry& registry,
                  })});
     }
 
+    // Outliner 문맥 메뉴의 Asset Options 묶음에 든다(UE FillAddReplaceContextMenuSections).
     if (added) {
         added = registry.AddDynamicSection(
-            owner, OutlinerContextMenuName,
-            {.name = OutlinerPlaceActorsSection,
-             .insert = {.position = MenuInsertPosition::Before, .target = OutlinerHistorySection}},
+            owner, OutlinerPlaceActorsMenuName, {.name = OutlinerPlaceActorsEntry},
             {.menu = MenuDynamicFill::CreateLambda(
                  [self](ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept {
                      return self->FillOutliner(menu, fill);
                  })});
+    }
+
+    if (added) {
+        added = registry.AddEntry(owner, OutlinerContextMenuName, OutlinerActorAssetSection,
+                                  {.kind = MenuEntryKind::SubMenu,
+                                   .name = OutlinerPlaceActorsEntry,
+                                   .label = Text(PlacementOutlinerSubMenu),
+                                   .action = {.icon = PlacementPlaceActorsIcon,
+                                              .toolTip = Text(PlacementOutlinerToolTip)},
+                                   .subMenu = OutlinerPlaceActorsMenuName});
     }
 
     return added;
@@ -325,24 +338,8 @@ Result<void> PlacementMenus::RecentItems(const LevelEditorMenuContext& context,
 Result<void> PlacementMenus::FillOutliner(ui::MenuBuilder& menu,
                                           const MenuFillContext& fill) noexcept {
     const LevelEditorMenuContext* context =
-        FindPlacementMenuContext(fill, OutlinerPlaceActorsSection);
-    if (context == nullptr) {
-        return Result<void>::Success();
-    }
-
-    PlacementMenus* self = this;
-    const LevelEditorMenuContext captured = *context;
-    // 모듈 객체·문맥 값은 inline 한도를 넘는다 — allocator에 만든다.
-    auto categories =
-        ui::MenuFill::TryCreateLambda(allocator_, [self, captured](ui::MenuBuilder& sub) noexcept {
-            return self->FillCategories(sub, captured);
-        });
-    if (!categories) {
-        return Result<void>::Failure(categories.Error());
-    }
-
-    menu.AddSubMenu(Text(PlacementOutlinerSubMenu), Move(categories.Value()));
-    return Result<void>::Success();
+        FindPlacementMenuContext(fill, OutlinerPlaceActorsEntry);
+    return context != nullptr ? FillCategories(menu, *context) : Result<void>::Success();
 }
 
 Result<void> PlacementMenus::FillCategories(ui::MenuBuilder& menu,

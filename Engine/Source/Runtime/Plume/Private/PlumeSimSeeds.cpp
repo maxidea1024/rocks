@@ -42,6 +42,11 @@ uint32 PlumeParticleEventSpawnRun(uint32 handler, uint32 row) noexcept {
     return EventSpawnRunMark | (PlumeSeedMix(handler, row) & EventRunHashMask);
 }
 
+uint32 PlumeParticlePortSpawnRun(uint32 entry) noexcept {
+    constexpr uint32 PortSpawnRunMark = 0x40000000u;
+    return PortSpawnRunMark | (PlumeSeedMix(PlumePortSpawnRunTag, entry) & EventRunHashMask);
+}
+
 uint32 PlumeParticleEventRun(uint32 handler, uint32 row) noexcept {
     return EventHandlerRunMark | (PlumeSeedMix(handler, row) & EventRunHashMask);
 }

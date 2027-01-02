@@ -20,6 +20,7 @@ ButtonStyle MakePrimaryIconButtonStyle(const StyleMetrics& metrics) noexcept;
 CheckBoxStyle MakeCheckBoxStyle(const StyleMetrics& metrics) noexcept;
 CheckBoxStyle MakeTransparentCheckBoxStyle(const StyleMetrics& metrics) noexcept;
 CheckBoxStyle MakeToggleButtonCheckBoxStyle(const StyleMetrics& metrics) noexcept;
+CheckBoxStyle MakeBasicFilterButtonStyle(const StyleMetrics& metrics) noexcept;
 CheckBoxStyle MakeToggleButtonCheckBoxAltStyle(const StyleMetrics& metrics) noexcept;
 CheckBoxStyle MakeRadioButtonStyle(const StyleMetrics& metrics) noexcept;
 DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept;

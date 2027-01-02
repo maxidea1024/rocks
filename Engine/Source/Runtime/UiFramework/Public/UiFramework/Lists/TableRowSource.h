@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -42,6 +43,10 @@ public:
     // 계층 다시 만들기가 끝났다(succeeded가 거짓이면 트리는 앞 계층을 그대로 보인다 — 원본은
     // 앞 계층의 자원을 놓지 않는다). 기본은 아무것도 하지 않는다.
     virtual void EndHierarchy(bool succeeded) noexcept;
+    // 접혀 있어 트리에 없는 고른 항목의 모든 조상 키를 keys 뒤에 붙인다. 밖(문서)의 선택을 보이는
+    // 트리가 재정의하고, 겹치는 키와 보이지 않는 키가 있어도 된다. TreeView가 조상 강조를 켰을 때만
+    // 묻는다. 기본은 아무것도 붙이지 않는다. 오류: 할당 실패(강조만 빠진다).
+    virtual Result<void> AppendSelectionAncestors(Array<uint64>& keys) const noexcept;
     virtual uint32 ChildCount(uint64 parent) const noexcept;
     virtual uint64 ChildKey(uint64 parent, uint32 index) const noexcept;
     virtual Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept = 0;

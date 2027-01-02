@@ -491,6 +491,7 @@ void World::FlushDestroys() noexcept {
         FlushDestroyRound();
     }
 
+    ShowDetachedChildren();
     FinishLevelDestroys();
     // Tick이 넘긴 항목을 여기서 다 비웠으면 넘김이 끝난 것이다(Settle·EndPlay·Shutdown — 요약을
     // 지금 남긴다).
@@ -504,6 +505,7 @@ bool World::FlushDestroys(uint32& rounds) noexcept {
         --rounds;
     }
 
+    ShowDetachedChildren();
     // 넘기는 항목이 남아도 소속 Actor가 모두 정리된 Level은 회수한다.
     FinishLevelDestroys();
     return destroyComponents_.Size() == 0 && destroyActors_.Size() == 0;

@@ -20,6 +20,7 @@ using bake_material::BakeMaterialBatch;
 using bake_material::BakeMaterialBatchKind;
 using bake_material::BakeMaterialEvaluator;
 using bake_material::BakeMaterialLanes;
+using bake_material::BakeMaterialQuadLane;
 using bake_material::BakeMaterialQuads;
 using bake_material::BakeMaterialSupply;
 
@@ -27,15 +28,6 @@ constexpr uint32 QuadSide = bake_material::BakeMaterialQuadLanes;
 constexpr uint32 QuadTexels = QuadSide * QuadSide;
 constexpr uint32 MaxRoots = 6;
 constexpr double TexelCenter = 0.5;
-
-// 묶음 안 quad 번호와 quad 칸의 lane 번호다(칸 = y × 8 + x).
-uint32 LaneOf(uint32 quad, uint32 texel) noexcept {
-    constexpr uint32 Side = bake_material::BakeMaterialGridSide;
-    constexpr uint32 Row = bake_material::BakeMaterialQuadSide;
-    const uint32 x = (quad % Row) * QuadSide + texel % QuadSide;
-    const uint32 y = (quad / Row) * QuadSide + texel / QuadSide;
-    return y * Side + x;
-}
 
 bool IsGrid(const BakeSurfaceEvaluation& evaluation) noexcept {
     return evaluation.vertices.IsEmpty();
@@ -80,7 +72,7 @@ void PlaceQuad(const BakeSurfaceEvaluation& evaluation, const BakeSurfaceQuad& q
         const Vec2d center = centerOf(texel);
         const Vec2 weights =
             BakeGridBarycentrics(shape, Vec2d(center.x + shift.x, center.y + shift.y));
-        const uint32 lane = LaneOf(slot, texel);
+        const uint32 lane = BakeMaterialQuadLane(slot, texel);
         out.barycentrics[lane * bake_material::BakeMaterialBarycentrics] = weights.x;
         out.barycentrics[lane * bake_material::BakeMaterialBarycentrics + 1] = weights.y;
         out.elements[lane] = (quad.texelY + texel / QuadSide) * evaluation.view.gridSide +
@@ -98,7 +90,7 @@ void PlaceGrid(const BakeSurfaceEvaluation& evaluation, uint32 batch, Batch& out
         PlaceQuad(evaluation, quad, slot, out);
         for (uint32 texel = 0; present && texel < QuadTexels; ++texel) {
             if (((quad.lanes >> texel) & 1u) != 0) {
-                out.resultLanes |= uint64{1} << LaneOf(slot, texel);
+                out.resultLanes |= uint64{1} << BakeMaterialQuadLane(slot, texel);
             }
         }
     }

@@ -576,6 +576,20 @@ TEST(SkinnedMesh_PoseQueries) {
         // 원문 hook(이름 pool TryFind — pool에 없는 원문은 없음).
         CHECK(c.HasSocket("grip") && c.HasSocket("arm") && !c.HasSocket("nope") &&
               !c.HasSocket("missing") && !c.HasSocket(""));
+        rocks::Array<rocks::ComponentSocket> attachable(allocator);
+        REQUIRE(c.HasAnySockets() && c.CollectSockets(attachable));
+        uint32 sockets = 0;
+        uint32 bones = 0;
+        for (const rocks::ComponentSocket& item : attachable) {
+            const bool isBone = item.type == rocks::ComponentSocketType::Bone;
+            // 소켓이 모두 본보다 앞에 온다.
+            CHECK(isBone || bones == 0);
+            bones += isBone ? 1 : 0;
+            sockets += isBone ? 0 : 1;
+            CHECK(c.HasSocket(item.name.View()));
+        }
+
+        CHECK(sockets != 0 && bones == static_cast<uint32>(c.NumBones()));
         auto hooked = c.GetSocketTransform("grip", rocks::TransformSpace::Component);
         REQUIRE(hooked);
         CHECK(NearPoint(hooked.Value().translation, 11.0, 0.0, 0.0));

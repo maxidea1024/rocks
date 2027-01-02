@@ -1,4 +1,5 @@
 #include <Base/InitializerList.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Gameplay/NetStepSubsystem.h>
@@ -9,6 +10,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldTypes.h>
 #include <stdio.h>
@@ -83,22 +85,40 @@ struct Steps : public NetSteppable {
         Record(tag, 'c');
     }
 
+    void OnPredictionCancelled(NetEventKey key) noexcept override {
+        Record(tag, static_cast<char>(key.kind));
+    }
+
+    bool IsSameState(StringView field, Span<const uint8> ours,
+                     Span<const uint8> theirs) const noexcept override {
+        return field == "state" && ours.Size() == theirs.Size();
+    }
+
     void RestoreState() noexcept override {
         Record(tag, 'r');
+        if (onRestore != nullptr) {
+            onRestore(*this);
+        }
     }
 
     bool MovesRoot() const noexcept override {
         return movesRoot;
     }
 
+    ObjectHandle ViewRoot() const noexcept override {
+        return viewRoot;
+    }
+
     char tag = '?';
     NetInputType inputType = NetInputType::Of<InputMove>();
     bool movesRoot = false;
+    ObjectHandle viewRoot;
     bool jump = false;
     uint32 jumps = 0;
     float forward = 0.0f;
     NetStepContext last;
     void (*onStep)(Steps& self) noexcept = nullptr;
+    void (*onRestore)(Steps& self) noexcept = nullptr;
 
 protected:
     ~Steps() = default;
@@ -484,6 +504,63 @@ TEST(NetStep_RunsAgainForTheSession) {
     fixture.steps->SetDriver(nullptr);
 }
 
+// 미룬 함수와 거둘 일은 모두 다시 돈 뒤에 온다. 그만둔 재실행에서는 아무것도 오지 않고, 다음
+// 재실행이 다시 알린다.
+TEST(NetStep_TellsWhatARerunUndidOnlyWhenItIsOver) {
+    Fixture fixture;
+    const ObjectHandle mine = fixture.Spawn('A');
+    const ObjectHandle other = fixture.Spawn('B');
+    static bool happens = true;
+    happens = true;
+    for (const ObjectHandle actor : {mine, other}) {
+        CHECK(fixture.world->With<StepActor>(actor, [](StepActor& value) noexcept {
+            value.onStep = [](Steps& self) noexcept {
+                // 첫 실행에는 '1', 다시 돌 때는 '2'의 일이 난다.
+                if (self.last.Once({static_cast<uint32>(happens ? '1' : '2')})) {
+                    self.last.Defer([&self]() noexcept { Record(self.tag, 'd'); });
+                }
+            };
+        }));
+    }
+
+    fixture.Tick(4.0);
+    const uint64 newest = fixture.world->Clock().FixedStepCount();
+    CHECK(
+        LogIs("ApBpAnAdBnBdAxBxAcBcApBpAnAdBnBdAxBxAcBcApBpAnAdBnBdAxBxAcBcApBpAnAdBnBdAxBxAcBc"));
+    const auto rerun = [&](bool isOver) noexcept {
+        fixture.steps->BeginRepair(newest - 3);
+        CHECK(!fixture.steps->IsStepping());
+        for (uint64 tick = newest - 2; tick <= newest; ++tick) {
+            fixture.steps->BeginRerun();
+            CHECK(fixture.steps->Step(mine, {.tick = tick, .flags = NetStepFlags::Resimulating}));
+        }
+
+        fixture.steps->EndRepair(isOver);
+    };
+    rerun(true); // 같은 일이 다시 났다
+    CHECK(LogIs("AnAnAn"));
+    happens = false;
+    rerun(false);
+    CHECK(LogIs("AnAnAn"));
+    // 상태의 바로 뒤 tick은 확인된 것으로 치고, 가장 새 것은 다음 스텝을 기다린다.
+    rerun(true);
+    CHECK(LogIs("AnAnAnA1AdAdAd"));
+    fixture.Tick();
+    CHECK(LogIs("ApBpAnAdBnBdAxBxAcBcA1"));
+
+    // 맡긴 사이에 꺼지거나 풀린 것은 돌지 않는다.
+    happens = true;
+    fixture.steps->BeginRepair(newest);
+    fixture.steps->BeginRerun();
+    CHECK(fixture.steps->Step(mine, {.tick = newest + 1, .flags = NetStepFlags::Resimulating}));
+    fixture.steps->Unregister(mine);
+    fixture.steps->EndRepair(true);
+    CHECK(LogIs("An"));
+    CHECK((!fixture.steps->IsSameState(mine, "state", {}, {})));
+    CHECK((fixture.steps->IsSameState(other, "state", {}, {})));
+    CHECK((!fixture.steps->IsSameState(other, "other", {}, {})));
+}
+
 // 루트를 옮기는 것은 등록할 때 정하고, 물리가 옮기는 루트는 받지 않는다.
 TEST(NetStep_KnowsWhoMovesTheRoot) {
     Fixture fixture;
@@ -623,6 +700,7 @@ TEST(NetStep_RegistersAllOrNothing) {
     for (uint32 attempt = 1; attempt < 30 && !registered; ++attempt) {
         fixture.world->ClearEngineStage(EngineStage::StepSimulate);
         fixture.world->ClearEngineStage(EngineStage::NetStepEnd);
+        fixture.world->ClearEngineStage(EngineStage::StepView);
         NetStepSubsystem fresh(failing);
         REQUIRE(fresh.Initialize(*fixture.world));
         failing.FailOnAttempt(attempt);
@@ -645,6 +723,391 @@ TEST(NetStep_RegistersAllOrNothing) {
     }
 
     CHECK(registered);
+}
+
+namespace {
+
+// 스텝마다 루트를 pace만큼 옮기고, 그리는 것을 루트 아래에 둔 Actor다.
+struct ViewFixture : public Fixture {
+    explicit ViewFixture(bool isServer = false) noexcept {
+        world->SetDedicatedServer(isServer);
+        pace = Vec3d(10.0, 0.0, 0.0);
+        auto spawned = world->SpawnActorDeferred<StepActor>();
+        ROCKS_ASSERT(spawned);
+        actor = spawned.Value();
+        root = Add();
+        CHECK(world->With<StepActor>(
+            actor, [&](StepActor& value) noexcept { CHECK(value.SetRootComponent(root)); }));
+        body = Add();
+        CHECK(world->With<SceneComponent>(body, [&](SceneComponent& value) noexcept {
+            CHECK(value.AttachTo(root));
+            CHECK(value.SetRelativeLocation(Vec3d(0.0, 3.0, 0.0)));
+        }));
+        CHECK(world->With<StepActor>(actor, [&](StepActor& value) noexcept {
+            value.movesRoot = true;
+            value.viewRoot = body;
+            value.onStep = [](Steps& self) noexcept {
+                auto& mover = static_cast<StepActor&>(self);
+                Move(mover.GetWorld(), mover.RootComponent(), pace, TeleportMode::None);
+            };
+        }));
+        CHECK(world->FinishSpawning(actor));
+        Tick();
+    }
+
+    ObjectHandle Add() noexcept {
+        auto added = world->AddComponent<SceneComponent>(actor);
+        ROCKS_ASSERT(added);
+        return added.Value();
+    }
+
+    static void Move(World& world, ObjectHandle component, const Vec3d& by,
+                     TeleportMode teleport) noexcept {
+        CHECK(world.With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
+            Transform moved = value.RelativeTransform();
+            moved.translation = moved.translation + by;
+            CHECK(value.SetRelativeTransform(moved, teleport));
+        }));
+    }
+
+    Vec3d Where(ObjectHandle component) noexcept {
+        const auto found = world->With<SceneComponent>(
+            component, [](const SceneComponent& value) noexcept { return value.WorldLocation(); });
+        CHECK(found);
+        return found ? found.Value() : Vec3d{};
+    }
+
+    Transform RelativeOfBody() noexcept {
+        const auto found = world->With<SceneComponent>(
+            body, [](const SceneComponent& value) noexcept { return value.RelativeTransform(); });
+        CHECK(found);
+        return found ? found.Value() : Transform::Identity();
+    }
+
+    // 그린 것이 루트보다 뒤처진 만큼이다.
+    double Lag() noexcept {
+        return Where(root).x - Where(body).x;
+    }
+
+    static inline Vec3d pace{};
+    ObjectHandle actor;
+    ObjectHandle root;
+    ObjectHandle body;
+};
+
+bool IsAbout(double left, double right) noexcept {
+    return left - right < 1.0e-4 && right - left < 1.0e-4;
+}
+
+} // namespace
+
+// 144 Hz와 30 Hz의 화면에서 그린 것은 frame마다 같은 거리를 간다. 루트는 그렇지 않다.
+TEST(NetStep_DrawsAnEvenMotionAtAnyFrameRate) {
+    for (const double rate : {144.0, 30.0}) {
+        ViewFixture fixture;
+        fixture.Tick(2.0);
+        double last = fixture.Where(fixture.body).x;
+        for (uint32 frame = 0; frame < 40; ++frame) {
+            CHECK(fixture.world->Tick(1.0 / rate));
+            const double now = fixture.Where(fixture.body).x;
+            CHECK(IsAbout(now - last, 600.0 / rate));
+            last = now;
+        }
+
+        CHECK(IsAbout(fixture.Where(fixture.body).y, 3.0));
+    }
+}
+
+TEST(NetStep_LeavesTheViewAloneOnADedicatedServer) {
+    ViewFixture fixture(true);
+    fixture.Tick(0.5);
+    fixture.Tick(0.75);
+    CHECK(fixture.Lag() == 0.0);
+}
+
+// 순간이동, 스텝 밖의 이동, 돌지 않은 스텝, 붙어 있는 동안에는 잇지 않는다.
+TEST(NetStep_DrawsTheRootWhereThereIsNothingToBlend) {
+    ViewFixture fixture;
+    World& world = *fixture.world;
+    fixture.Tick(1.5);
+    CHECK(IsAbout(fixture.Lag(), 5.0));
+
+    fixture.Move(world, fixture.root, Vec3d(50.0, 0.0, 0.0), TeleportMode::None);
+    fixture.Tick(0.1);
+    CHECK(IsAbout(fixture.Lag(), 0.0));
+
+    CHECK(world.With<StepActor>(fixture.actor, [](StepActor& actor) noexcept {
+        actor.onStep = [](Steps& self) noexcept {
+            auto& mover = static_cast<StepActor&>(self);
+            ViewFixture::Move(mover.GetWorld(), mover.RootComponent(), ViewFixture::pace,
+                              TeleportMode::TeleportPhysics);
+        };
+    }));
+    fixture.Tick(1.0);
+    CHECK(IsAbout(fixture.Lag(), 0.0));
+
+    Driver idle;
+    idle.runsRest = false;
+    fixture.steps->SetDriver(&idle);
+    fixture.Tick(1.0);
+    CHECK(IsAbout(fixture.Lag(), 0.0));
+    fixture.steps->SetDriver(nullptr);
+
+    const ObjectHandle carrier = fixture.Spawn('P', false);
+    auto part = world.AddComponent<SceneComponent>(carrier);
+    REQUIRE(part);
+    CHECK(world.With<SceneComponent>(fixture.root, [&](SceneComponent& value) noexcept {
+        CHECK(value.AttachTo(part.Value()));
+    }));
+    fixture.Tick(1.0);
+    CHECK(IsAbout(fixture.Lag(), 0.0));
+}
+
+// 끄거나 등록을 풀면 게임이 정한 상대 변환으로 돌아간다. 그사이 바꾼 것도 지킨다.
+TEST(NetStep_ReturnsTheViewToItsBase) {
+    ViewFixture fixture;
+    fixture.Tick(1.5);
+    CHECK(IsAbout(fixture.Lag(), 5.0));
+    Transform base = Transform::Identity();
+    base.translation = Vec3d(0.0, 0.0, 40.0);
+    CHECK(fixture.steps->SetViewBase(fixture.actor, base));
+    CHECK(fixture.steps->SetViewBase({}, base).Error() == ErrorCode::NotFound);
+    Transform broken = base;
+    broken.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+    CHECK(fixture.steps->SetViewBase(fixture.actor, broken).Error() == ErrorCode::InvalidArgument);
+    fixture.Tick(1.0);
+    CHECK(IsAbout(fixture.Lag(), 5.0));
+    CHECK(IsAbout(fixture.Where(fixture.body).z, 40.0));
+
+    CHECK(fixture.world->With<StepActor>(
+        fixture.actor, [](StepActor& actor) noexcept { CHECK(actor.SetEnabled(false)); }));
+    fixture.Tick(1.0);
+    CHECK(fixture.RelativeOfBody().translation == base.translation);
+    CHECK(fixture.world->With<StepActor>(
+        fixture.actor, [](StepActor& actor) noexcept { CHECK(actor.SetEnabled(true)); }));
+    fixture.Tick(1.0);
+    fixture.Tick(1.0);
+    CHECK(IsAbout(fixture.Lag(), 5.0));
+    fixture.steps->Unregister(fixture.actor);
+    CHECK(fixture.RelativeOfBody().translation == base.translation);
+}
+
+// 회전하고 크기가 있는 루트 아래에서도 그린 자리가 맞다.
+TEST(NetStep_DrawsBelowATurnedAndScaledRoot) {
+    ViewFixture fixture;
+    CHECK(fixture.world->With<SceneComponent>(fixture.root, [](SceneComponent& value) noexcept {
+        Transform turned = value.RelativeTransform();
+        turned.rotation = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
+        turned.scale = Vec3d(2.0, 2.0, 2.0);
+        CHECK(value.SetRelativeTransform(turned));
+    }));
+    fixture.Tick(1.0);
+    fixture.Tick(1.5);
+    // 쉬는 자리 (0, 3, 0)은 90도 돌고 두 배가 되어 x로 -6이다.
+    CHECK(IsAbout(fixture.Lag(), 5.0 + 6.0));
+}
+
+// 루트의 바로 아래가 아니면 그대로 둔다.
+TEST(NetStep_RefusesAViewThatIsNotRightBelowTheRoot) {
+    ViewFixture fixture;
+    const ObjectHandle deep = fixture.Add();
+    CHECK(fixture.world->With<SceneComponent>(
+        deep, [&](SceneComponent& value) noexcept { CHECK(value.AttachTo(fixture.body)); }));
+    CHECK(fixture.world->With<StepActor>(
+        fixture.actor, [&](StepActor& actor) noexcept { actor.viewRoot = deep; }));
+    fixture.Tick(1.5);
+    fixture.Tick(1.0);
+    CHECK(fixture.Lag() == 0.0);
+    CHECK(IsAbout(fixture.Where(deep).x, fixture.Where(fixture.root).x));
+}
+
+// 서버가 100 cm 앞으로 민 것을 바로잡는다. 놓는 것은 RestoreState가 순간이동으로 한다.
+void CorrectBy100(ViewFixture& fixture) noexcept {
+    CHECK(fixture.world->With<StepActor>(fixture.actor, [](StepActor& actor) noexcept {
+        actor.onRestore = [](Steps& self) noexcept {
+            auto& mover = static_cast<StepActor&>(self);
+            ViewFixture::Move(mover.GetWorld(), mover.RootComponent(), Vec3d(90.0, 0.0, 0.0),
+                              TeleportMode::TeleportPhysics);
+        };
+    }));
+    const double before = fixture.Where(fixture.root).x;
+    fixture.steps->BeginRepair(1);
+    CHECK(fixture.steps->Restore(fixture.actor));
+    fixture.steps->BeginRerun();
+    CHECK(fixture.steps->Step(fixture.actor, {.tick = 2, .flags = NetStepFlags::Resimulating}));
+    fixture.steps->EndRepair(true);
+    CHECK(fixture.Where(fixture.root).x == before + 100.0);
+}
+
+// 바로잡은 자리로 바로 뛰지 않는다. RestoreState가 순간이동으로 놓아도 같다.
+TEST(NetStep_GlidesAfterACorrection) {
+    ViewFixture fixture;
+    fixture.Tick(1.5);
+    const double drawn = fixture.Where(fixture.body).x;
+    CorrectBy100(fixture);
+    CHECK(fixture.world->Tick(0.0));
+    // 시계는 한 frame에 적어도 0.5 ms를 가고, 그동안 0.3 cm를 간다.
+    CHECK(IsAbout(fixture.Where(fixture.body).x, drawn + 0.3));
+    CHECK(fixture.world->With<StepActor>(
+        fixture.actor, [](StepActor& actor) noexcept { actor.onStep = nullptr; }));
+    for (uint32 frame = 0; frame < 60; ++frame) {
+        fixture.Tick();
+    }
+
+    CHECK(IsAbout(fixture.Lag(), 0.0));
+}
+
+// 따라가는 도중에 순간이동하면 도착한 자리를 바로 그린다. 그 frame에 스텝이 돌아도 같다.
+TEST(NetStep_TeleportsDropTheRestOfACorrection) {
+    for (const bool isInsideTheStep : {false, true}) {
+        ViewFixture fixture;
+        fixture.Tick(1.5);
+        CorrectBy100(fixture);
+        fixture.Tick(0.1);
+        CHECK(fixture.Lag() > 50.0);
+        if (isInsideTheStep) {
+            CHECK(fixture.world->With<StepActor>(fixture.actor, [](StepActor& actor) noexcept {
+                actor.onStep = [](Steps& self) noexcept {
+                    auto& mover = static_cast<StepActor&>(self);
+                    ViewFixture::Move(mover.GetWorld(), mover.RootComponent(), ViewFixture::pace,
+                                      TeleportMode::TeleportPhysics);
+                };
+            }));
+        } else {
+            fixture.Move(*fixture.world, fixture.root, Vec3d(5'000.0, 0.0, 0.0),
+                         TeleportMode::TeleportPhysics);
+        }
+
+        fixture.Tick(1.0);
+        CHECK(fixture.Lag() >= 0.0);
+        CHECK(fixture.Lag() < 10.0); // 한 스텝의 거리 안이다
+    }
+}
+
+// 먼저 돈 다른 객체가 같은 스텝에서 민 것도 매끄럽다.
+TEST(NetStep_BlendsWhatAnotherObjectPushed) {
+    ViewFixture fixture;
+    static ObjectHandle pushed;
+    pushed = fixture.root;
+    const ObjectHandle first = fixture.Spawn('E');
+    CHECK(fixture.world->With<StepActor>(first, [](StepActor& actor) noexcept {
+        actor.onStep = [](Steps& self) noexcept {
+            auto& pusher = static_cast<StepActor&>(self);
+            ViewFixture::Move(pusher.GetWorld(), pushed, Vec3d(10.0, 0.0, 0.0), TeleportMode::None);
+        };
+    }));
+    fixture.Tick(); // 여기서 시작하고 등록한다
+    // 미는 것이 먼저 돌게 다시 등록한다.
+    fixture.steps->Unregister(fixture.actor);
+    fixture.Tick();
+    CHECK(fixture.world->With<StepActor>(
+        fixture.actor, [&](StepActor& actor) noexcept { CHECK(fixture.steps->Register(actor)); }));
+    fixture.Tick(1.0);
+    fixture.Tick(1.5);
+    CHECK(IsAbout(fixture.Lag(), 10.0)); // 한 스텝의 20 cm의 반이다
+}
+
+// 콜백 안에서 등록을 풀어도 된다. 그린 것은 쉬는 자리로 돌아간다.
+TEST(NetStep_LetsACallbackUnregister) {
+    ViewFixture fixture;
+    fixture.Tick(1.5);
+    CHECK(fixture.world->With<StepActor>(fixture.actor, [](StepActor& actor) noexcept {
+        actor.onRestore = [](Steps& self) noexcept {
+            auto& mover = static_cast<StepActor&>(self);
+            mover.GetWorld().GetSubsystem<NetStepSubsystem>()->Unregister(mover.Handle());
+        };
+    }));
+    fixture.steps->BeginRepair(1);
+    CHECK(fixture.steps->Restore(fixture.actor));
+    fixture.steps->EndRepair(false);
+    CHECK(fixture.RelativeOfBody().translation == Vec3d(0.0, 3.0, 0.0));
+    fixture.Tick(1.0);
+    CHECK(fixture.RelativeOfBody().translation == Vec3d(0.0, 3.0, 0.0));
+}
+
+// 잠깐 쓸 수 없게 되거나 옮기던 component만 없어져도 쉬는 자리를 잃지 않는다.
+TEST(NetStep_KeepsTheBaseThroughInterruptions) {
+    ViewFixture fixture;
+    World& world = *fixture.world;
+    const Vec3d base(0.0, 3.0, 0.0);
+    fixture.Tick(1.5);
+    const auto scaleRoot = [&](double scale) noexcept {
+        CHECK(world.With<SceneComponent>(fixture.root, [&](SceneComponent& value) noexcept {
+            CHECK(value.SetRelativeScale(Vec3d(scale, scale, scale)));
+        }));
+    };
+    scaleRoot(0.0);
+    fixture.Tick(1.0);
+    scaleRoot(1.0);
+    fixture.Tick(1.0);
+    CHECK(IsAbout(fixture.Lag(), 5.0));
+
+    const auto setAbsolute = [&](bool isAbsolute) noexcept {
+        CHECK(world.With<SceneComponent>(fixture.body, [&](SceneComponent& value) noexcept {
+            CHECK(value.SetAbsolute(false, isAbsolute, false));
+        }));
+    };
+    setAbsolute(true);
+    fixture.Tick(1.0);
+    CHECK(fixture.RelativeOfBody().translation == base);
+    setAbsolute(false);
+    fixture.Tick(1.0);
+    fixture.Tick(1.0);
+    CHECK(IsAbout(fixture.Lag(), 5.0));
+
+    // 옮기는 일을 component에 맡긴다.
+    fixture.steps->Unregister(fixture.actor);
+    const ObjectHandle part = fixture.AddPart(fixture.actor, 'm');
+    CHECK(world.With<StepPart>(part, [&](StepPart& value) noexcept {
+        value.movesRoot = true;
+        value.viewRoot = fixture.body;
+        value.onStep = [](Steps& self) noexcept {
+            auto& mover = static_cast<StepPart&>(self);
+            const auto root =
+                mover.GetWorld().With<Actor>(mover.GetOwner(), [](const Actor& actor) noexcept {
+                    return actor.RootComponent();
+                });
+            REQUIRE(root);
+            ViewFixture::Move(mover.GetWorld(), root.Value(), ViewFixture::pace,
+                              TeleportMode::None);
+        };
+    }));
+    fixture.Tick(1.0); // 여기서 시작하고 등록한다
+    fixture.Tick(1.0);
+    fixture.Tick(1.0);
+    CHECK(IsAbout(fixture.Lag(), 5.0));
+    CHECK(world.DestroyComponent(part));
+    fixture.Tick(1.0);
+    fixture.Tick(1.0);
+    CHECK(fixture.RelativeOfBody().translation == base);
+}
+
+// 뒤집힌 루트 아래에서도 그린 회전이 앞 스텝과 지금 스텝의 사이에 있다.
+TEST(NetStep_TurnsBelowAMirroredRoot) {
+    ViewFixture fixture;
+    World& world = *fixture.world;
+    CHECK(world.With<SceneComponent>(fixture.root, [](SceneComponent& value) noexcept {
+        CHECK(value.SetRelativeScale(Vec3d(-1.0, 1.0, 1.0)));
+    }));
+    CHECK(world.With<StepActor>(fixture.actor, [](StepActor& actor) noexcept {
+        actor.onStep = [](Steps& self) noexcept {
+            auto& mover = static_cast<StepActor&>(self);
+            CHECK(mover.GetWorld().With<SceneComponent>(
+                mover.RootComponent(), [](SceneComponent& value) noexcept {
+                    CHECK(value.SetRelativeRotator(Rotator<double>(0.0, 40.0, 0.0)));
+                }));
+        };
+    }));
+    fixture.Tick(1.25); // 0도에서 40도로 가는 스텝의 1/4이다
+    const auto axis = [&](ObjectHandle component) noexcept {
+        const auto matrix = world.With<SceneComponent>(
+            component, [](const SceneComponent& value) noexcept { return value.WorldMatrix(); });
+        CHECK(matrix);
+        return matrix ? matrix.Value().GetScaledAxis(1) : Vec3d{};
+    };
+    const Vec3d expected =
+        Rotator<double>(0.0, 10.0, 0.0).ToQuaternion().RotateVector(Vec3d::UnitY());
+    CHECK((axis(fixture.body) - expected).Length() < 1.0e-6);
 }
 
 } // namespace net_step_subsystem_tests_file

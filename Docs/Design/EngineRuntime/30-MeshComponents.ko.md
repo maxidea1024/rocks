@@ -72,6 +72,17 @@ bounds(UE `CalcBounds` — `:662`):
 - 로드 정보가 있으면 지역 bounds = 메시 확장 bounds에 `boundsScale`을 곱한 것(상자 extent·구 반지름 — UE는 TransformBy 뒤 곱하지만 extent·반지름 변환이 extent에 선형이라 같다)을 `TryLocalBounds`로 준다. `Bounds()`가 월드 행렬로 옮기고, `CalcBounds(Transform)`은 같은 지역 bounds를 그 Transform 행렬로 옮긴다(24.3.6절 `TransformComponentBounds`, Shape와 같다).
 - 없으면 `TryLocalBounds`가 거짓 → 기본 `CalcBounds`(위치의 점, extent·반지름 0)다. UE의 메시 없음 결과와 같다.
 
+#### 30.3.1 소켓(ST9c5d)
+
+메시의 소켓(`StaticMesh::sockets`)에 다른 컴포넌트와 Actor를 붙인다. 이 절 전에는 이름을 적어도 컴포넌트 원점에 붙었다.
+
+- 로드 사본: `StaticMeshLoadInfo::sockets`는 소켓마다 이름과 메시 공간 변환을 담은 공유 사본이다. 소켓이 없으면 null이다. `ReadStaticMeshSockets`가 에셋 범위 안에서 읽고, 같은 메시의 컴포넌트들이 나눈다. 이름이 없는 소켓은 뺀다. 변환이 유한하지 않으면 Warning을 남기고 그 메시를 소켓 없이 쓴다.
+- 조회: `HasSocket`, `GetSocketTransform`(UE `UStaticMeshComponent::GetSocketTransform`). 이름은 대소문자를 가리지 않는다. 월드 값은 소켓 변환과 컴포넌트 변환을 성분별로 곱한 것이라 비균일 배율에서도 실패하지 않는다. 없는 이름은 컴포넌트 자신이다.
+- 목록: `HasAnySockets`와 `CollectSockets`(23장, UE `HasAnySockets`·`QuerySupportedSockets`).
+- 자식에게 알림: 사본이 들어오거나 바뀌거나 지워질 때 소켓이 있거나 있었으면 `NotifyChildSocketsChanged`를 부른다. 메시를 읽는 동안 자식은 컴포넌트 원점에 있다(ERD290).
+- 휘는 메시(46장)는 `PlaceSocket`을 재정의한다. 진행 축 값의 단면에 나머지 두 축의 위치, 회전, 배율을 싣는다(UE `USplineMeshComponent::GetSocketTransform`). 곡선을 바꾸면 자식도 따라간다.
+- 인스턴스 메시의 소켓은 UE처럼 컴포넌트 기준이다. 인스턴스마다의 소켓은 없다.
+
 ### 30.4 StaticMeshActor
 
 `StaticMeshActor` : `Actor`(UE `AStaticMeshActor` — `E/Private/StaticMeshActor.cpp:27`). `StaticMeshComponent` root를 선언 subobject `Root`(SpawnActor부터 있다 — [Prefab](../Prefab/07-Pf1ClassSubobjects.ko.md) 10.7절, PF1e 2026-11-29)로 갖는다(24.2.5절 규칙, 필드 `staticMeshComponent`). 기본값(`InitSubobjectDefaults` — UE 생성자):
@@ -115,6 +126,7 @@ bounds(UE `CalcBounds` — `:662`):
 | ERD62 | 슬롯 overlay 길이 | 있는 원소는 그대로 쓰고, 늘릴 때만 상한 — 로드 정보 있으면 UE 조건(슬롯 수 미만), 없으면 메시 슬롯 상한 | 로드 전 편집 데이터 거부 회피 |
 | ERD63 | Mobility | `SetStaticMesh`만 Static 거부(Stationary는 된다), 나머지는 보지 않음 | UE setter |
 | ERD64 | 늦은 로드 정보 | `ApplyLoadedMeshInfo`가 요청 참조와 지금 메시를 대조 | 메시 교체와 로드 완료의 순서 |
+| ERD290 | 읽기 전의 소켓 | 없는 이름처럼 컴포넌트 자신을 주고, 읽으면 자식에게 알린다 | 메시는 나중에 들어온다. 저장한 상대 변환은 소켓 기준이라 읽은 뒤 제자리에 온다. 읽기 전에 KeepWorld로 붙이면 원점 기준으로 계산되므로 `IsMeshLoadPending`을 먼저 본다 |
 
 시험 `WorldIntegration/Tests/StaticMeshComponentTests.cpp`(`MeshComponent_` 접두):
 1. MeshComponent·StaticMeshComponent 기본값(30.2·30.3절 표, 그림자·occluder 켬, profile "BlockAllDynamic").
@@ -123,6 +135,7 @@ bounds(UE `CalcBounds` — `:662`):
 4. bounds: 로드 정보 없음 = 위치 점, `ApplyLoadedMeshInfo`(에셋 Registry에서 만든 StaticMesh — 확장 bounds)·회전·비균일 scale·`boundsScale` 손계산 대조, `CalcBounds(Transform)`, 요청 참조 불일치·null 거부, `SetStaticMesh`·`ClearLoadedMeshInfo`가 정보와 캐시를 지움, `NumMaterials`.
 5. StaticMeshActor root·profile "BlockAll"·Static·overlap 꺼짐·useDefaultCollision, 선언 root(Spawn 전 메시 지정·root 교체 뒤 접근자·저장·편입 왕복 — PF1e).
 6. 리플렉션 형태(Abstract·base·필드 수)와 저장 왕복(soft 참조 AssetId·경로, override 배열 null 원소 포함).
+7. 소켓(`StaticMeshSocketTests.cpp`, `StaticMeshLoadTests.cpp`): 읽은 이름과 변환, 이름 없는 소켓, 유한하지 않은 값, 들어오고 지워질 때 자식의 자리, 없는 이름, 비균일 배율, 다른 할당기의 사본, 휘는 메시의 세 진행 축과 곡선 바꾸기, 로더를 지나는 길.
 
 ### 30.8 표시·보조 컴포넌트 필드 편집(CR8)
 

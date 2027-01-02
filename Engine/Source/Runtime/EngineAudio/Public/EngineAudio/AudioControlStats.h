@@ -165,6 +165,12 @@ struct AudioControlStats {
     uint64 effectRebuilds = 0;
     uint64 effectCreateFailures = 0;
     uint64 effectKeyFallbacks = 0;
+    // 소리마다 거는 효과(3.72.3절): 지금 잡은 효과 수, 원본이 끝나고 꼬리만 나는 재생 수(현재값),
+    // 효과를 만들지 못해 체인 없이 낸 수, voice 여유를 지키려고 자른 꼬리 수(누계)다.
+    uint32 liveVoiceEffects = 0;
+    uint32 tailPlaybacks = 0;
+    uint64 voiceEffectFailures = 0;
+    uint64 tailCuts = 0;
     // convolution(3.56.7절): 지금 convolution 효과 수·그 분할 합·공유 분할 메모리 byte(현재값),
     // 마지막·최대 분할 생성 시간(μs — 캐시 적중은 세지 않는다)이다.
     uint32 convolutionEffects = 0;

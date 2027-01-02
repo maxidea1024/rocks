@@ -7031,7 +7031,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                          RenderGraph& graph, PipelineCache& cache,
                                          RenderSceneId scene, Array<RendererSceneOutput>& outputs,
                                          Array<RenderHandle>& retired,
-                                         RendererDisplayTarget* display) noexcept {
+                                         RendererDisplayTarget* display,
+                                         RenderLaneContext* lane) noexcept {
     if (shaders_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -8066,7 +8067,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // render target 그리기(Docs/Design/RenderTargetTexture 7.4절)다. 이 장면의 머티리얼이 결과를
     // 같은 프레임에 읽도록 머티리얼을 그리는 첫 pass보다 앞에 둔다. view가 없어도 그린다.
     if (!renderer_->TargetDraws().requests.IsEmpty()) {
-        TargetDrawFrame targetDraw{&device, &handles, &graph, &cache, &buffers, &importedTextures};
+        TargetDrawFrame targetDraw{&device,  &handles,          &graph, &cache,
+                                   &buffers, &importedTextures, lane};
         const GraphBufferView targetReads[] = {
             instanceDataView.Value(), groupViews.groups,       groupViews.custom,
             skinDataView.Value(),     terrainDataView.Value(), particleDataView.Value(),

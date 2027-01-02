@@ -3,6 +3,8 @@
 #include <AudioAssets/AttenuationSettings.generated.h>
 #include <AudioAssets/ConcurrencyGroup.generated.h>
 #include <AudioAssets/SoundCategory.generated.h>
+#include <AudioAssets/SoundEffectChain.generated.h>
+#include <AudioAssets/SoundEffectPreset.generated.h>
 #include <AudioAssets/SoundSource.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
@@ -36,7 +38,8 @@ bool AudioComponent::IsAssetLoadPending() const noexcept {
 
     bool pending = IsAudioAssetLoading(*this, ComponentSoundAssetSlot) ||
                    IsAudioAssetLoading(*this, ComponentSoundAttenuationAssetSlot) ||
-                   IsAudioAssetLoading(*this, ComponentSoundCategoryAssetSlot);
+                   IsAudioAssetLoading(*this, ComponentSoundCategoryAssetSlot) ||
+                   IsAudioAssetLoading(*this, ComponentSoundEffectChainAssetSlot);
     for (uint32 index = 0; index < concurrencyAssets_.Size() && index < MaxConcurrencyGroups;
          ++index) {
         pending =
@@ -58,6 +61,7 @@ Result<void> AudioComponent::OnRegister() noexcept {
     RequestSound();
     RequestAttenuation();
     RequestCategory();
+    RequestEffectChain();
     RequestConcurrency();
     RequestParameters();
     RequestModulators();
@@ -88,6 +92,12 @@ void AudioComponent::OnUnregister() noexcept {
     if (categoryFromAsset_) {
         category_ = SoundCategoryChainRef{};
         categoryFromAsset_ = false;
+    }
+
+    ReleaseAudioAsset(*this, ComponentSoundEffectChainAssetSlot);
+    if (effectChainFromAsset_) {
+        effectChain_ = SoundEffectChainRef{};
+        effectChainFromAsset_ = false;
     }
 
     DropConcurrencyAssets();
@@ -174,6 +184,29 @@ void AudioComponent::SetCategory(SoundCategoryChainRef chain) noexcept {
     (void)categoryAsset_.TryAssign(AssetId{}, StringView());
     category_ = Move(chain);
     categoryFromAsset_ = false;
+    PlayAfterLoad();
+}
+
+Result<void>
+AudioComponent::SetEffectChainAsset(const SoftObjectRef<SoundEffectChain>& asset) noexcept {
+    const bool codeValue = effectChain_ && !effectChainFromAsset_;
+    if (asset == effectChainAsset_ && !codeValue) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = effectChainAsset_.TryAssign(asset); !assigned) {
+        return assigned;
+    }
+
+    RestartEffectChainLoad();
+    return Result<void>::Success();
+}
+
+void AudioComponent::SetEffectChain(SoundEffectChainRef chain) noexcept {
+    ReleaseAudioAsset(*this, ComponentSoundEffectChainAssetSlot);
+    (void)effectChainAsset_.TryAssign(AssetId{}, StringView());
+    effectChain_ = Move(chain);
+    effectChainFromAsset_ = false;
     PlayAfterLoad();
 }
 
@@ -276,6 +309,17 @@ void AudioComponent::RestartCategoryLoad() noexcept {
     PlayAfterLoad();
 }
 
+void AudioComponent::RestartEffectChainLoad() noexcept {
+    ReleaseAudioAsset(*this, ComponentSoundEffectChainAssetSlot);
+    effectChain_ = SoundEffectChainRef{};
+    effectChainFromAsset_ = false;
+    if (IsRegistered()) {
+        RequestEffectChain();
+    }
+
+    PlayAfterLoad();
+}
+
 void AudioComponent::RestartConcurrencyLoad() noexcept {
     DropConcurrencyAssets();
     concurrencyCount_ = 0;
@@ -306,6 +350,11 @@ void AudioComponent::RequestAttenuation() noexcept {
 
 void AudioComponent::RequestCategory() noexcept {
     RequestAudioAsset(*this, ComponentSoundCategoryAssetSlot, categoryAsset_, &OnCategoryReady);
+}
+
+void AudioComponent::RequestEffectChain() noexcept {
+    RequestAudioAsset(*this, ComponentSoundEffectChainAssetSlot, effectChainAsset_,
+                      &OnEffectChainReady);
 }
 
 void AudioComponent::RequestConcurrency() noexcept {
@@ -419,6 +468,17 @@ void AudioComponent::OnCategoryReady(const ComponentAssetReady& ready) noexcept 
                  &AudioComponent::ApplyLoadedCategory);
 }
 
+void AudioComponent::OnEffectChainReady(const ComponentAssetReady& ready) noexcept {
+    DeliverAsset(
+        ready,
+        ReadSharedValue<SoundEffectChainRef>(ready,
+                                             [](AudioEngineSubsystem& engine, AssetManager& assets,
+                                                const AssetLease& lease) noexcept {
+                                                 return engine.MakeLoadedEffectChain(assets, lease);
+                                             }),
+        &AudioComponent::ApplyLoadedEffectChain);
+}
+
 void AudioComponent::OnConcurrencyReady(const ComponentAssetReady& ready) noexcept {
     DeliverAsset(ready,
                  ReadSharedValue<SoundConcurrencyEntry>(
@@ -463,7 +523,7 @@ void AudioComponent::OnModulatorReady(const ComponentAssetReady& ready) noexcept
         &AudioComponent::ApplyLoadedModulator);
 }
 
-// 아래 넷은 요청한 에셋을 지금 참조와 대조한다. 늦게 끝난 옛 요청이 바뀐 참조 자리에 들어가지 않게
+// 아래는 요청한 에셋을 지금 참조와 대조한다. 늦게 끝난 옛 요청이 바뀐 참조 자리에 들어가지 않게
 // 한다(EngineRuntime ERD64). 실패면 값이 비어 있다.
 void AudioComponent::ApplyLoadedSound(const ComponentAssetReady& ready,
                                       SoundSourceRef sound) noexcept {
@@ -489,6 +549,14 @@ void AudioComponent::ApplyLoadedCategory(const ComponentAssetReady& ready,
     if (categoryAsset_.asset == ready.asset) {
         categoryFromAsset_ = static_cast<bool>(chain);
         category_ = Move(chain);
+    }
+}
+
+void AudioComponent::ApplyLoadedEffectChain(const ComponentAssetReady& ready,
+                                            SoundEffectChainRef chain) noexcept {
+    if (effectChainAsset_.asset == ready.asset) {
+        effectChainFromAsset_ = static_cast<bool>(chain);
+        effectChain_ = Move(chain);
     }
 }
 

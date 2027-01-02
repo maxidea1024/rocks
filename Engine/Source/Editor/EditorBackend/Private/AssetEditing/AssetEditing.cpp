@@ -77,7 +77,7 @@ AssetEditing::~AssetEditing() {
     // 문서 소멸자가 Fatal로 알린다. 떼기는 기록부 적용·통지 안에서만 실패한다 — 그 안의 소멸은
     // 계약 위반이다.
     for (usize index = documents_.Size(); index > 0; --index) {
-        if (!History().DetachSelection(documents_[index - 1]->Selection())) {
+        if (!History().DetachSteps(&documents_[index - 1]->Selection())) {
             platform::Fatal("Asset editing is destroyed while its transaction history is applying "
                             "or notifying; destroy it outside history callbacks");
         }
@@ -211,7 +211,7 @@ Result<void> AssetEditing::CloseDocument(AssetDocument& document) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (auto detached = History().DetachSelection(document.Selection()); !detached) {
+    if (auto detached = History().DetachSteps(&document.Selection()); !detached) {
         return detached;
     }
 
@@ -655,7 +655,7 @@ void AssetEditing::OnClosed(Span<const AssetId> ids) noexcept {
             continue;
         }
 
-        if (auto detached = History().DetachSelection(documents_[at]->Selection()); !detached) {
+        if (auto detached = History().DetachSteps(&documents_[at]->Selection()); !detached) {
             Log::Error(LogEditorBackend,
                        "The selection steps of a closed asset document could not be detached "
                        "({Error})",

@@ -83,6 +83,9 @@ CT3에서 쓰는 사실은 다음과 같다.
 - **행.** 클래스 아이콘(16×16 SVG)과 이름이다. 선언 subobject는 이름 뒤에 필드 이름을 괄호로 보인다. 툴팁은 Class·Source·Mobility·Editor Only이고 Actor 행은 Class만이다. Asset 줄은 CT3에서 더한다.
 - **고르기.** 47.1의 규칙이다. 선택은 되돌리기 기록 하나다. Ctrl·Shift로 여럿을 고르면 속성은 공통 필드를 보인다.
 - **속성 대상.** 컴포넌트를 골랐으면 그 컴포넌트들, 아니면 Actor다. 이름 줄은 늘 소유 Actor의 아이콘과 이름이다(47.1).
+- **이름 줄의 모양.** 여백은 (10, 4, 0, 0)이다(UE `SActorDetails`). 이름은 아이콘에서 8 떨어지고 뒤가 3이며, 크기 11의 흰색이다(UE "DetailsView.NameTextBlockStyle"). 패널이 아닌 보기(에셋 창)의 이름 줄은 아래에 4를 둔다(UE `SDetailsView`).
+- **이름 고치기.** 이름을 눌러 초점을 준 뒤 다시 누르거나 F2로 고친다. 규칙과 기록은 Outliner의 이름 바꾸기와 같은 `ActorRename`이다. Actor를 여럿 골랐으면 이름 칸(모두 같은 이름일 때만 글이 있다) 뒤에 "N objects"를 보이고, 고친 이름을 모두에게 준다(기록 하나, "Rename Multiple Actors"). WorldSettings·LevelScript가 섞였거나 Actor에 속하지 않은 것을 골랐거나 Tryout 중이면 고치지 못한다. 툴팁은 UE와 같은 글이다. UE와 다른 점: 이름이 빈 Actor는 타입 이름을 보이므로, 바꾸지 않고 확정하면 적지 않는다.
+- **트리의 바탕.** 트리는 둘레 (2, 4, 2, 0) 안의 둥근 바탕(Recessed, 반경 4)에 여백 4로 놓인다(UE "SCSEditor.Background"). 검색 상자는 UE처럼 Blueprint 창에만 있는 것이라 두지 않는다.
 - **잠금.** 잠근 탭은 자기 Actor와 컴포넌트 선택을 따로 갖고 편집기 선택을 바꾸지 않는다.
 - **읽는 쪽 고치기(STD292).** Outliner는 Actor 행만 맞춘다. 외곽선은 고른 컴포넌트가 보통 선택색(`SelectedComponent` — 그 컴포넌트만의 외곽선)이고 그 Actor의 나머지는 약한 색(`Subdued`)이다. 고른 컴포넌트가 없으면 Actor 전체가 보통 선택색이다. F는 고른 컴포넌트의 범위다. Actor 명령(복제·부착)은 Actor만 본다.
 - **viewport 고르기.** 47.1의 UE 조건과 같다. 컴포넌트가 골라져 있으면 Ctrl·Shift를 무시한다.
@@ -92,7 +95,7 @@ CT3에서 쓰는 사실은 다음과 같다.
 
 1. **`LevelSelectionView`**(EditorBackend `WorldEditing`)는 선택 원소를 고른 순서 그대로 Actor와 컴포넌트로 나눈다. 파괴 대기·이 World에 없는 것은 뺀다. `ManipulationRoots`는 옮길 SceneComponent 목록이다: 컴포넌트가 있으면 SceneComponent만(조상이 함께 골라졌으면 자식은 뺀다), 없으면 Actor들의 루트(조상 Actor가 함께 골라졌으면 뺀다)다.
 2. **클래스 아이콘**은 LevelEditor의 `PlacementCatalog`에서 EditorFramework `Style/ClassIcons`로 옮긴다. Inspector와 LevelEditor가 같은 표를 쓴다. 컴포넌트 타입 이름도 표에 넣는다(광원·모양·메시·데칼·안개·반사 캡처는 Actor 그림을 같이 쓰고, `Component`·`SceneComponent`·`CameraComponent`·`AudioComponent`는 새 SVG다). 타입 사슬을 올라 처음 만나는 이름이다. `ClassIconCache`가 타입마다 이름을 기억하고 찾지 못하면 Warning 한 번과 기본 그림이다.
-3. **행 이름.** 선언 subobject는 `이름 (필드 이름)`이고, 이름은 타입 표시 이름이다. 더한 컴포넌트는 `label`이고, 비면 기본 이름이다(47.6.1절 3). Actor 행은 `{label} (Instance)`다(UE와 같은 글).
+3. **행 이름.** 선언 subobject는 `이름 (필드 이름)`이고, 이름은 타입 표시 이름이다. 더한 컴포넌트는 `label`이고, 비면 기본 이름이다(47.6.1절 3). Actor 행은 이름이 `label`이고, 4 떨어져 "(Instance)"를 따로 보인다(`ComponentTreeItem::note`, UE `GetObjectContextText`).
 4. **트리 키**는 객체 handle을 섞은 값이다. 새로 생긴 항목만 펼치고, 사용자가 접은 항목은 다시 지어도 접힌 채다. 접힌 부모 아래의 고른 컴포넌트는 고른 채로 남고 펼치면 다시 강조한다. 밖(viewport·되돌리기)에서 온 선택은 접힌 조상을 펼쳐 보인다. 트리를 짓지 못하면 Warning을 남기고 접었다가 다음 문서 바뀜에서 다시 짓는다.
 5. **맞추기.** 문서 선택이 바뀌면 트리 선택을 알림 없이 맞춘다. 사용자가 트리에서 고르면 `EditCommands::Select`(Replace `[Actor, 컴포넌트…]`) 한 번이다. Actor 행이 고른 것에 들어 있으면 Actor만 보낸다. 모두 풀린 선택은 보내지 않고 앞 선택으로 되돌린다.
 6. **비율**은 `InspectorUserSettings::componentTreeRatio`(0.05–0.95, 기본 0.2)다. 끌기가 끝날 때 한 번 저장한다. 탭 넷이 같은 값을 쓴다.
@@ -199,3 +202,5 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 | 10 | 2026-12-25 | 직접 고른 컴포넌트의 외곽선 표시가 `SelectedComponent`로 바뀜(렌더 45.2.13절 TNR1e) |
 | 11 | 2026-12-31 | 더할 때 이동성을 부모에 맞춤(47.6.1 4·6): Spline Mesh를 움직이는 루트에 더하면 붙이지 못해 실패했다. 연 범위 안에서 더하는 `AddWithin` |
 | 12 | 2027-01-02 | 행을 UE `SSubobject_RowWidget` 값으로 바꿈: 높이 24, 왼쪽 여백 4, 맨 위 행은 화살표 자리 없음, 아이콘 뒤 6, 계층 선 없음, 아이콘은 행 글자색. 바탕과 선택 색은 목록이 칠한다(UI 툴킷 53.16.3절) |
+| 13 | 2027-01-02 | 이름 줄을 UE처럼 고침(47.4): 여백과 글꼴, 눌러서 이름 바꾸기(여럿이면 한꺼번에), "(Instance)"를 따로 보임, 트리의 둥근 바탕 |
+| 14 | 2027-01-03 | 문맥 메뉴에서 Undo·Redo를 없애고 편집 묶음에 제목 "Edit"를 둠(UE 컴포넌트 메뉴). 고른 행의 조상을 강조함. UE의 Cut·Copy·Paste는 아직 없음 |

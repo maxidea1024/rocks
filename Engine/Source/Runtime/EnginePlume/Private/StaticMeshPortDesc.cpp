@@ -308,7 +308,8 @@ StaticMeshFunction(StringView name, Span<const PlumePortArgument> inputs,
                              .version = names::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
                              .roles = roles,
-                             .flags = flags};
+                             .flags = flags,
+                             .variadicTypes = {}};
 }
 
 constexpr PlumePortFunction StaticMeshPortFunctions[] = {

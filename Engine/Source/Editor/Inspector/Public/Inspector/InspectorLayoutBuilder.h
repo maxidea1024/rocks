@@ -118,10 +118,11 @@ struct InspectorRowMenuItem {
 // filterText가 비면 이름을 바꾼 행도 필드 표시 이름으로 찾는다. enabled가 거짓이면 행과 자식이
 // 꺼지고 쓰기를 거절한다. makeValue를 주면 값 칸만 그 요소로 바뀌고 나머지는 필드 행 그대로다(UE
 // IDetailPropertyRow::CustomWidget의 ValueContent). 그 칸의 쓰기와 다시 보이기는 배치 주인 몫이다.
-// 다른 칸 공장·복사·붙여넣기·되돌리기·메뉴 항목은 함께 줄 수 없다. 경로는 필드와 배열 번호만
-// 지난다(Set·Map 키, Optional 안은 안 된다). 없는 필드·번호나 노출되지 않은 필드면 행이 없고
-// Warning이다. InstancedStruct 필드는 지금 담긴 struct의 멤버로 풀고, 비었거나 대상마다 형이
-// 다르면 조용히 행이 없다(29장 ST6d9). 지나는 배열의 원소 수나 담긴 형이 바뀌면 다시 짓는다.
+// makeAfterValue는 그 값 칸 뒤에 붙는 요소다(뜻은 InspectorFieldEdit의 것과 같고, 필드 경로 행만
+// 받는다). 이름과 행 전체의 공장·복사·붙여넣기·되돌리기·메뉴 항목은 함께 줄 수 없다. 경로는 필드와
+// 배열 번호만 지난다(Set·Map 키, Optional 안은 안 된다). 없는 필드·번호나 노출되지 않은 필드면
+// 행이 없고 Warning이다. InstancedStruct 필드는 지금 담긴 struct의 멤버로 풀고, 비었거나 대상마다
+// 형이 다르면 조용히 행이 없다(29장 ST6d9). 지나는 배열의 원소 수나 담긴 형이 바뀌면 다시 짓는다.
 // objects를 주면 보기 대상 대신 그 객체들의 필드다(같은 문서의 객체 — 경로는 objects의 공통
 // 타입에서 푼다, 읽기·쓰기·되돌리기도 objects다). 문서에 없는 객체는 빼고, 남은 것이 없으면 행이
 // 없다. 둘 다 Warning이다.
@@ -170,6 +171,7 @@ struct InspectorCustomRow {
     Optional<ui::PropertyGridValueWidth> valueWidth{};
     InspectorRowFactory makeName{};
     InspectorRowFactory makeValue{};
+    InspectorRowFactory makeAfterValue{};
     InspectorRowFactory makeWholeRow{};
     Delegate<bool()> visible{};
     Delegate<bool()> enabled{};
@@ -414,6 +416,19 @@ public:
     // 사용 예(WorldSettings의 ClassRef<Actor> 필드를 GameDirector로):
     //   layout.RestrictFieldClass("directorOverride", GeneratedType<GameDirector>::Id());
     Result<void> RestrictFieldClass(StringView toolName, TypeId base) noexcept;
+    // 기준 타입의 최상위 필드 하나와 그 아래 행의 ClassReference 후보 가운데 accepts가 참을 돌려준
+    // 클래스만 남긴다(기반 하나로 적을 수 없는 조건 — UE OnlyPlaceable). RestrictFieldClass와 함께
+    // 쓰면 둘 다 통과해야 한다. accepts는 후보를 물을 때마다 불리므로 잡은 상태는 보기가 놓이거나
+    // 다시 지어질 때까지 살아야 한다. 그 밖의 규칙과 오류는 RestrictFieldClass와 같고, 빈 accepts는
+    // InvalidArgument다.
+    //
+    // 사용 예(놓을 수 있는 Actor만):
+    //   layout.FilterFieldClasses("childActorClass",
+    //       Delegate<bool(const TypeLease&)>::CreateLambda([](const TypeLease& type) noexcept {
+    //           return IsPlaceableActorType(type);
+    //       }));
+    Result<void> FilterFieldClasses(StringView toolName,
+                                    Delegate<bool(const TypeLease&)>&& accepts) noexcept;
     // 기준 타입의 최상위 필드 하나와 그 아래 행의 에셋 참조(AssetId·SoftObjectRef·에셋 문서의 객체
     // 참조)가 받는 에셋을 base나 그 파생(interface면 구현도)으로 더 좁힌다(필드 형을 적은 모듈이 그
     // 에셋 형을 몰라 SoftObjectRef<Object>로 둔 칸). 고르는 창의 후보, Use Selected, 끌어 놓기,
@@ -565,6 +580,9 @@ public:
     bool IsInitiallyCollapsed(StringView category) const noexcept;
     // RestrictFieldClass의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldClassOf(StringView toolName) const noexcept;
+    // FilterFieldClasses의 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
+    SharedPtr<Delegate<bool(const TypeLease&)>>
+    FieldClassFilterOf(StringView toolName) const noexcept;
     // RestrictFieldAsset의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldAssetOf(StringView toolName) const noexcept;
     // SetFieldToggle의 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
@@ -632,8 +650,6 @@ public:
         // 필드 경로 행의 자식 행 이름이다(row.childNames에서 옮겼다 — 기록의 row.childNames는 빈
         // Span).
         Array<Text> childNames;
-        // 값 칸 뒤에 붙는 요소다(inPlace만 — InspectorFieldEdit::makeAfterValue).
-        InspectorRowFactory makeAfterValue{};
     };
 
     // 기록한 범주 머리 내용이다(원본이 TakeCategoryHeaders로 자기 저장소로 옮긴다).
@@ -682,6 +698,7 @@ private:
         HiddenCategory,
         HiddenField,
         FieldClass,
+        FieldClassFilter,
         FieldAsset,
         FieldToggle,
         FieldNote,
@@ -703,6 +720,8 @@ private:
         Text displayName{};
         // 좁힐 형이다(RestrictFieldClass와 RestrictFieldAsset만).
         TypeId type{};
+        // 클래스 후보의 조건이다(FilterFieldClasses만).
+        SharedPtr<Delegate<bool(const TypeLease&)>> classFilter{};
         // 범주 머리 내용 공장이다(SetCategoryHeader만).
         InspectorRowFactory header{};
         // 고급 행 펼침이다(SetShowAdvanced만).

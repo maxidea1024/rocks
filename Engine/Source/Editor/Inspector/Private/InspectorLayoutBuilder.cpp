@@ -157,6 +157,29 @@ Result<void> InspectorLayoutBuilder::RestrictFieldClass(StringView toolName, Typ
     return Record(EditKind::FieldClass, toolName, InspectorCategoryPriority::Default, Text(), base);
 }
 
+Result<void>
+InspectorLayoutBuilder::FilterFieldClasses(StringView toolName,
+                                           Delegate<bool(const TypeLease&)>&& accepts) noexcept {
+    if (!accepts.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto kept = SharedPtr<Delegate<bool(const TypeLease&)>>::TryMake(allocator_);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    if (auto recorded = Record(EditKind::FieldClassFilter, toolName,
+                               InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    *kept.Value() = Move(accepts);
+    edits_[edits_.Size() - 1].classFilter = Move(kept.Value());
+    return Result<void>::Success();
+}
+
 Result<void> InspectorLayoutBuilder::RestrictFieldAsset(StringView toolName, TypeId base) noexcept {
     if (base == TypeId{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -323,6 +346,12 @@ bool InspectorLayoutBuilder::IsFieldHidden(StringView toolName) const noexcept {
 TypeId InspectorLayoutBuilder::FieldClassOf(StringView toolName) const noexcept {
     const Edit* const edit = LastEdit(EditKind::FieldClass, toolName);
     return edit != nullptr ? edit->type : TypeId{};
+}
+
+SharedPtr<Delegate<bool(const TypeLease&)>>
+InspectorLayoutBuilder::FieldClassFilterOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldClassFilter, toolName);
+    return edit != nullptr ? edit->classFilter : SharedPtr<Delegate<bool(const TypeLease&)>>();
 }
 
 TypeId InspectorLayoutBuilder::FieldAssetOf(StringView toolName) const noexcept {
@@ -514,7 +543,7 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
 
     // 값을 배치가 대는 행에는 대상도, 필드 칸의 모양도 뜻이 없다.
     if (!row.objects.IsEmpty() || row.slider || !row.childNames.IsEmpty() ||
-        row.acceptsAsset.IsBound() || row.hidesToggle) {
+        row.acceptsAsset.IsBound() || row.hidesToggle || row.makeAfterValue.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -887,7 +916,7 @@ Result<void> InspectorLayoutBuilder::EditField(StringView path,
     custom.row.slider = edit.slider;
     custom.row.enabled = Move(edit.enabled);
     custom.row.acceptsAsset = Move(edit.acceptsAsset);
-    custom.makeAfterValue = Move(edit.makeAfterValue);
+    custom.row.makeAfterValue = Move(edit.makeAfterValue);
     return customs_.TryPushBack(Move(custom));
 }
 

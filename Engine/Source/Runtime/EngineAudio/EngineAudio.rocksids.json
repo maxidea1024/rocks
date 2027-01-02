@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::effectChainAsset_",
+      "id": "e3244d1fa4b54b1abcc0fcf01e8d2b85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::enableHighPassFilter",
       "id": "72fc45a074e94ed491d75aa2fba6a765",
       "aliases": [],
@@ -698,6 +705,13 @@
       "kind": "function",
       "name": "rocks::AudioComponent::SetCategoryAsset",
       "id": "1c34cadad18d4ac98ff58f29fa2a56b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetEffectChainAsset",
+      "id": "c82d763f89bb4bceaaeb91f74abb291f",
       "aliases": [],
       "retired": false
     },

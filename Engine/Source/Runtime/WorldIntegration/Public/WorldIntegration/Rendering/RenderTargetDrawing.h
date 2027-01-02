@@ -59,6 +59,10 @@ public:
     // RenderTargetScene::DrawMaterial, CancelDraw다.
     Result<uint64> Draw(const RenderTargetRef& target, const SceneMaterialRef& material,
                         RenderTargetDrawDone&& done) noexcept;
+    // RenderTargetScene::DrawPasses다.
+    Result<uint64> DrawPasses(const RenderTargetRef& target,
+                              UniquePtr<RenderTargetPassSource>&& passes,
+                              RenderTargetDrawDone&& done) noexcept;
     void Cancel(uint64 number) noexcept;
     // 지우기를 줄의 끝에 넣는다. 읽는 중인 대상은 기다린다. 오류: 대상을 쓸 수 없는
     // 까닭(WriteTarget — NotReady는 아니다), CapacityExceeded, 할당 실패.
@@ -140,12 +144,13 @@ private:
         RenderTargetDrawDone done;
     };
 
-    // 쓸 대상이다. Material이면 머티리얼을 그릴 수 있는지, Copy면 2D인지도 본다. 오류: 7.1절의 표,
-    // 대상을 읽는 중이면 NotReady.
+    // 쓸 대상이다. Material과 Passes면 블렌드하며 그릴 수 있는지, Copy면 2D인지도 본다.
+    // 오류: 7.1절의 표, 대상을 읽는 중이면 NotReady.
     Result<RenderTargetWriteTarget> OpenTarget(const RenderTargetRef& target,
                                                RenderTargetDrawQueue::Kind kind) const noexcept;
-    // 머티리얼이 아닌 요청을 줄에 넣는다. entry의 kind, target과 그 종류의 값이 차 있다.
-    Result<void> AddEntry(RenderTargetDrawQueue::Entry&& entry) noexcept;
+    // 머티리얼이 아닌 요청을 줄에 넣는다. entry의 kind, target과 그 종류의 값이 차 있다. number를
+    // 주면 요청의 번호를 적는다.
+    Result<void> AddEntry(RenderTargetDrawQueue::Entry&& entry, uint64* number = nullptr) noexcept;
     // 열린 묶음이 지키는 대상인가다. 그러면 Warning을 남긴다.
     bool IsProtected(const RenderTargetRef& target) const noexcept;
     Group* FindGroup(uint64 number) noexcept;
@@ -168,11 +173,13 @@ private:
     void ReleaseHeld(usize index) noexcept;
     // 요청을 지금 보낼 수 있는지 보고 out을 채운다. 오류: NotReady면 다음 프레임에 다시 보고, 그
     // 밖이면 그 오류로 끝낸다.
-    Result<void> Prepare(RenderTargetDrawQueue::Entry& entry,
+    Result<void> Prepare(RenderTargetDrawQueue::Entry& entry, FrameArena& arena,
                          render::RenderTargetDrawRequest& out) noexcept;
     Result<void> PrepareCopy(RenderTargetDrawQueue::Entry& entry,
                              const RenderTargetWriteTarget& target,
                              render::RenderTargetDrawRequest& out) noexcept;
+    Result<void> PreparePasses(RenderTargetDrawQueue::Entry& entry, FrameArena& arena,
+                               render::RenderTargetDrawRequest& out) noexcept;
     // 끝난 요청 하나를 마무리한다.
     void Finish(RenderTargetDrawQueue::Entry& entry, bool callsDone) noexcept;
     void ReportFailure(const RenderTargetDrawQueue::Entry& entry, ErrorCode error) noexcept;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BakeHlodContextValues.h"
 #include "BakeMaterialContextValues.h"
 #include "BakeMaterialUse.h"
 
@@ -28,7 +29,11 @@ public:
 
     // use의 규칙을 채운다. isStaticSky는 Sky 용도만 읽는다: Static sky light인가다(시간 0이 정확한
     // 값이다 — SkyContextRule). 오류: 할당 실패.
+    // Hlod 용도는 BuildHlod를 쓴다(InvalidArgument).
     Result<void> Build(BakeMaterialUse use, bool isStaticSky = false) noexcept;
+
+    // Hlod 용도의 규칙을 채운다. facts는 번역 대상의 값이다. 오류: 할당 실패.
+    Result<void> BuildHlod(const BakeHlodTargetFacts& facts) noexcept;
 
     // Build에 준 용도다.
     BakeMaterialUse Use() const noexcept {
@@ -46,6 +51,9 @@ public:
     }
 
 private:
+    template <typename RuleOf>
+    Result<void> Fill(BakeMaterialUse use, RuleOf ruleOf) noexcept;
+
     Array<BakeContextRule> rules_;
     BakeMaterialUse use_ = BakeMaterialUse::Surface;
 };

@@ -260,6 +260,21 @@ Result<NetFieldMask> NetClientReplication::FindMispredicted(const NetObjectRefer
     return Found::Success(wrong);
 }
 
+bool NetClientReplication::FindPredictedBytes(const NetObjectReference& reference, usize field,
+                                              const NetPredictedState& state,
+                                              Span<const uint8>& predicted,
+                                              Span<const uint8>& received) noexcept {
+    const Part* part = FindPredicted(reference);
+    if (part == nullptr || !part->predicted) {
+        return false;
+    }
+
+    const NetSchema& schema = store_.Type(part->ref)->Schema();
+    return state.schema_ == &schema && !state.refused_.Test(field) &&
+           schema.FindBytes(field, state.State(), predicted) &&
+           schema.FindBytes(field, store_.State(part->ref), received);
+}
+
 Result<void> NetClientReplication::DescribePredicted(const NetObjectReference& reference,
                                                      usize field, const NetPredictedState* state,
                                                      StringBuilderBase& out) noexcept {

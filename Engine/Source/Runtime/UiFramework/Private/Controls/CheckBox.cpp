@@ -141,11 +141,6 @@ Result<void> CheckBox::AddLabel(const SharedPtr<Element>& label) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto placed = label->SetSlotPlacement({.padding = {CheckBoxLabelGap, 0.0f, 0.0f, 0.0f}});
-        !placed) {
-        return placed;
-    }
-
     label->SetVisibility(Visibility::HitTestInvisible);
     return TryAddChild(label);
 }
@@ -300,8 +295,9 @@ Result<void> CheckBox::OnPaint(PaintList& list, int32 layer) const noexcept {
 }
 
 void CheckBox::OnActivated() noexcept {
+    // 값이 섞인 상태(Undetermined)는 끈다(UE SCheckBox::ToggleCheckedState).
     const CheckState next =
-        state_.Get() == CheckState::Checked ? CheckState::Unchecked : CheckState::Checked;
+        state_.Get() == CheckState::Unchecked ? CheckState::Checked : CheckState::Unchecked;
     if (state_.IsBound()) {
         // 묶인 상태는 모델이 정한다 — 바뀔 값만 알린다(UE SCheckBox ToggleCheckedState).
         onChanged_.ExecuteIfBound(next);

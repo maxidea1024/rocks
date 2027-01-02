@@ -122,6 +122,9 @@ public:
     }
 
 protected:
+    // 고른 동안 그리는 안쪽 모양의 색이다(UE ReflectionCaptureComponent.cpp:310).
+    static constexpr Color InnerShapeColor = Color(100, 90, 40, 255);
+
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;

@@ -4,6 +4,7 @@
 #include <UiFramework/Text/TextLabel.h>
 #include <UiWorld/UiAssetBrushes.h>
 
+#include "ScreenCanvasDrawing.h"
 #include "ScreenCanvasTarget.h"
 #include "ScreenHitList.h"
 
@@ -29,24 +30,16 @@ bool IsRect(const Box2<float>& rect) noexcept {
 } // namespace
 
 ScreenCanvasScope::~ScreenCanvasScope() noexcept {
-    canvas_.transform_ = previous_;
-    canvas_.clip_ = previousClip_;
-    if (clipped_) {
-        canvas_.target_.list.PopClip();
-    }
-
-    if (hides_) {
-        --canvas_.hidden_;
-    }
+    canvas_.Restore(previous_);
 }
 
 ScreenCanvas::ScreenCanvas(const ScreenCanvasTarget& target) noexcept : target_(target) {
-    const Vec2 origin = target.context.view.rectMin;
+    const Vec2 origin = target.view.rectMin;
     transform_ = {1, 0, 0, 1, origin.x, origin.y};
 }
 
 Vec2 ScreenCanvas::Size() const noexcept {
-    return target_.context.view.rectSize;
+    return target_.view.rectSize;
 }
 
 float ScreenCanvas::DpiScale() const noexcept {
@@ -54,19 +47,23 @@ float ScreenCanvas::DpiScale() const noexcept {
 }
 
 ObjectHandle ScreenCanvas::Player() const noexcept {
-    return target_.context.player;
+    return target_.player;
 }
 
 uint32 ScreenCanvas::PlayerIndex() const noexcept {
-    return target_.context.playerIndex;
+    return target_.playerIndex;
 }
 
 Vec3d ScreenCanvas::ViewLocation() const noexcept {
-    return target_.context.view.origin;
+    return target_.view.origin;
 }
 
 ScreenPoint ScreenCanvas::Project(const Vec3d& location) const noexcept {
-    const PlayerSceneView& view = target_.context.view;
+    if (target_.drawing != nullptr) {
+        return {};
+    }
+
+    const PlayerSceneView& view = target_.view;
     Vec2 pixel;
     if (!view.Project(location, pixel)) {
         return {};
@@ -85,7 +82,12 @@ ScreenPoint ScreenCanvas::Project(const Vec3d& location) const noexcept {
 }
 
 Result<ScreenRay> ScreenCanvas::Deproject(Vec2 pixel) const noexcept {
-    const PlayerSceneView& view = target_.context.view;
+    if (target_.drawing != nullptr) {
+        // 시점이 없다.
+        return Result<ScreenRay>::Failure(ErrorCode::WrongContext);
+    }
+
+    const PlayerSceneView& view = target_.view;
     ScreenRay ray;
     return view.RayThrough(pixel + view.rectMin, ray.start, ray.direction)
                ? Result<ScreenRay>::Success(ray)
@@ -118,6 +120,29 @@ void ScreenCanvas::Note(const Result<void>& result) noexcept {
     }
 }
 
+ScreenCanvasDrawing* ScreenCanvas::Recording() const noexcept {
+    ScreenCanvasDrawing* const drawing = target_.drawing;
+    return drawing != nullptr && drawing->IsRecording() ? drawing : nullptr;
+}
+
+void ScreenCanvas::Wait() noexcept {
+    if (target_.drawing != nullptr) {
+        target_.drawing->Wait();
+    }
+}
+
+void ScreenCanvas::WaitForService() noexcept {
+    if (target_.drawing != nullptr) {
+        target_.drawing->WaitForService();
+    }
+}
+
+void ScreenCanvas::Miss() noexcept {
+    if (target_.drawing != nullptr) {
+        Note(ErrorCode::DependencyFailed);
+    }
+}
+
 ErrorCode ScreenCanvas::FirstError() const noexcept {
     return error_;
 }
@@ -133,6 +158,7 @@ ui::Geometry ScreenCanvas::PlaceOf(const Box2<float>& rect) const noexcept {
 usize ScreenCanvas::LabelOf(StringView text, const ScreenTextOptions& options) noexcept {
     if (!target_.labels.Shaper()) {
         // 글꼴 서비스가 아직 없다. 글자만 빠진다.
+        WaitForService();
         return ui::ShapedLabelPool::None;
     }
 
@@ -192,9 +218,17 @@ void ScreenCanvas::DrawText(StringView text, Vec2 position,
         return;
     }
 
+    if (ScreenCanvasDrawing* const recording = Recording()) {
+        Note(recording->AddText(transform_, text, position, options));
+    }
+
     if (ScreenCanvasFont* const font = FontOf(options)) {
         if (font->state == ScreenCanvasFontState::Prebaked) {
             DrawPrebakedText(*font, text, position, options);
+        } else if (font->state == ScreenCanvasFontState::Loading) {
+            Wait();
+        } else {
+            Miss();
         }
 
         return;
@@ -207,6 +241,7 @@ void ScreenCanvas::DrawText(StringView text, Vec2 position,
 
     ui::TextLabel& label = target_.labels.LabelAt(slot);
     if (label.IsTextPending()) {
+        Wait();
         return;
     }
 
@@ -236,6 +271,10 @@ void ScreenCanvas::FillRect(const Box2<float>& rect, LinearColor color) noexcept
         return;
     }
 
+    if (ScreenCanvasDrawing* const recording = Recording()) {
+        Note(recording->AddRect(transform_, rect, color));
+    }
+
     ui::PaintBox box;
     box.geometry = PlaceOf(rect);
     box.color = color;
@@ -245,6 +284,10 @@ void ScreenCanvas::FillRect(const Box2<float>& rect, LinearColor color) noexcept
 void ScreenCanvas::DrawStroke(Span<const Vec2> points, LinearColor color, float thickness,
                               float dashLength) noexcept {
     if (CanDraw()) {
+        if (ScreenCanvasDrawing* const recording = Recording()) {
+            Note(recording->AddStroke(transform_, points, color, thickness, dashLength));
+        }
+
         ui::LineStyle style;
         style.color = color;
         style.thickness = thickness == 0.0f ? 1.0f : thickness;
@@ -316,12 +359,20 @@ void ScreenCanvas::DrawBox(const Box2<float>& rect, LinearColor color, float thi
 
 void ScreenCanvas::FillTriangles(Span<const Vec2> vertices, LinearColor color) noexcept {
     if (!vertices.IsEmpty() && CanDraw()) {
+        if (ScreenCanvasDrawing* const recording = Recording()) {
+            Note(recording->AddTriangles(transform_, vertices, color));
+        }
+
         Note(target_.list.TryAddTriangles(Ground(), vertices, color, 0));
     }
 }
 
 void ScreenCanvas::FillTriangles(Span<const ScreenVertex> vertices, ui::PaintBlend blend) noexcept {
     if (!vertices.IsEmpty() && CanDraw()) {
+        if (ScreenCanvasDrawing* const recording = Recording()) {
+            Note(recording->AddMesh(transform_, {}, vertices, blend));
+        }
+
         DrawMesh(vertices, {.blend = blend});
     }
 }
@@ -389,19 +440,35 @@ void ScreenCanvas::DrawBrush(const ui::Brush& brush, const Box2<float>& rect,
         return;
     }
 
+    if (ScreenCanvasDrawing* const recording = Recording()) {
+        Note(recording->AddBrush(transform_, brush, rect, color));
+    }
+
     Note(target_.list.TryAddBrush(PlaceOf(rect), brush, color, 0));
 }
 
 bool ScreenCanvas::FindImage(ui::UiAssetKey key, bool material, ui::UiAssetState& state) noexcept {
     auto used = target_.images.Use(key);
     if (!used) {
-        Note(used.Error());
+        if (target_.drawing != nullptr && used.Error() == ErrorCode::NotReady) {
+            // 게임 화면이 아직 없어 에셋을 읽을 곳이 없다.
+            WaitForService();
+        } else {
+            Note(used.Error());
+        }
+
         return false;
     }
 
     state = used.Value();
     if (state.status != ui::UiAssetStatus::Ready) {
-        // 읽는 중이면 기다리고, 실패는 해석기가 이미 알렸다.
+        // 실패는 해석기가 이미 알렸다.
+        if (state.status == ui::UiAssetStatus::Loading) {
+            Wait();
+        } else {
+            Miss();
+        }
+
         return false;
     }
 
@@ -416,8 +483,16 @@ bool ScreenCanvas::FindImage(ui::UiAssetKey key, bool material, ui::UiAssetState
 void ScreenCanvas::DrawImageTriangles(ui::UiAssetKey key, bool material,
                                       Span<const ScreenVertex> vertices,
                                       ui::PaintBlend blend) noexcept {
+    if (vertices.IsEmpty() || !CanDraw()) {
+        return;
+    }
+
+    if (ScreenCanvasDrawing* const recording = Recording()) {
+        Note(recording->AddMesh(transform_, {key, material}, vertices, blend));
+    }
+
     ui::UiAssetState state;
-    if (!vertices.IsEmpty() && CanDraw() && FindImage(key, material, state)) {
+    if (FindImage(key, material, state)) {
         DrawMesh(vertices, {.resource = state.texture, .material = state.material, .blend = blend});
     }
 }
@@ -428,6 +503,15 @@ void ScreenCanvas::DrawImage(ui::UiAssetKey key, bool material, const Box2<float
         return;
     }
 
+    if (ScreenCanvasDrawing* const recording = Recording()) {
+        Note(recording->AddImage(transform_, {key, material}, rect, options));
+    }
+
+    PaintImage(key, material, rect, options);
+}
+
+void ScreenCanvas::PaintImage(ui::UiAssetKey key, bool material, const Box2<float>& rect,
+                              const ScreenImageOptions& options) noexcept {
     if (!IsRect(rect) || !options.uvStart.IsFinite() || !options.uvEnd.IsFinite() ||
         !math::IsFinite(options.rotation) || !options.pivot.IsFinite() ||
         !options.color.IsFinite()) {
@@ -476,16 +560,16 @@ void ScreenCanvas::DrawTextureAtSize(AssetId texture, Vec2 position, float scale
         return;
     }
 
-    auto used = target_.images.Use(ui::UiAssetKey{texture.value});
-    if (!used) {
-        Note(used.Error());
-        return;
+    if (ScreenCanvasDrawing* const recording = Recording()) {
+        Note(recording->AddSizedTexture(transform_, texture, position, scale, color));
     }
 
-    if (used.Value().status == ui::UiAssetStatus::Ready) {
+    const ui::UiAssetKey key{texture.value};
+    ui::UiAssetState state;
+    if (FindImage(key, false, state)) {
         ScreenImageOptions options;
         options.color = color;
-        DrawTexture(texture, RectOf(position, position + used.Value().size * scale), options);
+        PaintImage(key, false, RectOf(position, position + state.size * scale), options);
     }
 }
 
@@ -539,11 +623,17 @@ void ScreenCanvas::AddHitArea(StringView name, const Box2<float>& rect,
     Note(target_.hits->Add(name, PlaceOf(rect), clip_, options));
 }
 
-ScreenCanvasScope ScreenCanvas::Clip(const Box2<float>& rect) noexcept {
-    const uint32 previous = clip_;
+ScreenCanvasState ScreenCanvas::BeginClip(const Box2<float>& rect) noexcept {
+    ScreenCanvasState previous;
+    previous.transform = transform_;
+    previous.clip = clip_;
     Result<void> pushed = IsRect(rect) ? target_.list.PushClip(PlaceOf(rect))
                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
     const bool clipped = pushed.IsOk();
+    if (ScreenCanvasDrawing* const recording = clipped ? Recording() : nullptr) {
+        Note(recording->PushClip(transform_, rect));
+    }
+
     if (clipped && target_.hits != nullptr) {
         if (const auto added = target_.hits->AddClip(clip_, PlaceOf(rect)); added) {
             clip_ = added.Value();
@@ -555,13 +645,38 @@ ScreenCanvasScope ScreenCanvas::Clip(const Box2<float>& rect) noexcept {
     // 자르지 못하면 범위 밖으로 넘치게 그리지 않고 그 범위를 그리지 않는다.
     Note(pushed);
     hidden_ += pushed ? 0 : 1;
-    return ScreenCanvasScope(*this, transform_, previous, clipped, !pushed);
+    previous.clipped = clipped;
+    previous.hides = !pushed;
+    return previous;
+}
+
+ScreenCanvasState ScreenCanvas::BeginTransform(const ui::AffineTransform2D& transform) noexcept {
+    ScreenCanvasState previous;
+    previous.transform = transform_;
+    previous.clip = clip_;
+    transform_ = transform_.Compose(transform);
+    return previous;
+}
+
+void ScreenCanvas::Restore(const ScreenCanvasState& state) noexcept {
+    transform_ = state.transform;
+    clip_ = state.clip;
+    if (state.clipped) {
+        target_.list.PopClip();
+        if (ScreenCanvasDrawing* const recording = Recording()) {
+            Note(recording->PopClip());
+        }
+    }
+
+    hidden_ -= state.hides ? 1 : 0;
+}
+
+ScreenCanvasScope ScreenCanvas::Clip(const Box2<float>& rect) noexcept {
+    return ScreenCanvasScope(*this, BeginClip(rect));
 }
 
 ScreenCanvasScope ScreenCanvas::Transform(const ui::AffineTransform2D& transform) noexcept {
-    const ui::AffineTransform2D previous = transform_;
-    transform_ = transform_.Compose(transform);
-    return ScreenCanvasScope(*this, previous, clip_, false, false);
+    return ScreenCanvasScope(*this, BeginTransform(transform));
 }
 
 } // namespace rocks

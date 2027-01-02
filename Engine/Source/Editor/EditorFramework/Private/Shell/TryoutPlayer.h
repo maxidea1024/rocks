@@ -224,8 +224,8 @@ public:
         return scripts_;
     }
 
-    // 게임 화면이 든 창의 배치가 끝났으면 게임 UI를 그린다(다른 창이면 무동작). fontRevision은 창
-    // 집합의 FontContentRevision이다.
+    // 게임 장면을 보이는 요소(TryoutGameScreen::SceneElement)가 든 창의 배치가 끝났으면 게임 UI나
+    // 월드 위젯을 그린다(다른 창이면 무동작). fontRevision은 창 집합의 FontContentRevision이다.
     void DrawUi(ui::UiWindow& window, ui::UiDrawBuffer& buffer, uint64 fontRevision) noexcept;
 
     // 패널 World가 지금 게임 World를 따라가게 한다. 게임 프레임 밖에서 부른다.

@@ -95,6 +95,36 @@ TEST(UiFramework_SplitterMeasuresSlotsAtTheirWidths) {
     bench.app.SetRoot({});
 }
 
+// 칸의 규칙을 바꾸면 내용 크기와 나눈 몫을 오간다. 몫과 이웃 칸의 값은 그대로다.
+TEST(UiFramework_SplitterChangesSlotSizing) {
+    SystemAllocator allocator;
+    SplitterBench bench(allocator);
+    auto made = SharedPtr<Splitter>::TryMake(allocator, allocator);
+    auto first = bench.Pane(allocator, {40, 10});
+    auto second = bench.Pane(allocator);
+    REQUIRE(made && first && second);
+    bench.splitter = made.Value();
+    Splitter& split = *bench.splitter;
+    REQUIRE(split.AddSlot(first.Value(), {.value = 1}));
+    REQUIRE(split.AddSlot(second.Value(), {.value = 3}));
+    REQUIRE(split.SetSlotSizing(0, SplitterSizeRule::SizeToContent, 0));
+    REQUIRE(bench.Layout(405));
+    CHECK(SplitterNear(split.SlotLength(0), 40.0f) && SplitterNear(split.SlotLength(1), 360.0f));
+
+    REQUIRE(split.SetSlotSizing(0, SplitterSizeRule::FractionOfParent, 0));
+    REQUIRE(bench.Layout(405));
+    CHECK(SplitterNear(split.SlotLength(0), 100.0f) && SplitterNear(split.SlotLength(1), 300.0f));
+    REQUIRE(split.SetSlotSizing(0, SplitterSizeRule::FractionOfParent, 150));
+    REQUIRE(bench.Layout(405));
+    CHECK(SplitterNear(split.SlotLength(0), 150.0f));
+
+    CHECK(split.SetSlotSizing(2, SplitterSizeRule::SizeToContent, 0).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(split.SetSlotSizing(0, SplitterSizeRule::SizeToContent, -1).Error() ==
+          ErrorCode::InvalidArgument);
+    bench.app.SetRoot({});
+}
+
 TEST(UiFramework_SplitterLaysOutFractionsContentAndCollapsedSlots) {
     SystemAllocator allocator;
     SplitterBench bench(allocator);

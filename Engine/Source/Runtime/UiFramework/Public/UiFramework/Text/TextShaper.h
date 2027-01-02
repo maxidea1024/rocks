@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Localization/Text.h>
+#include <UiCore/PaintList.h>
 #include <UiFramework/Text/ParagraphShapeOptions.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShapeRun.h>
@@ -73,6 +75,15 @@ public:
     // 셰이퍼 안의 실패는 셰이퍼가 스스로 한다. 여러 번 불러도 한 번 오른다. 기본 구현은 아무 일도
     // 하지 않는다(글꼴을 기다리지 않는 셰이퍼).
     virtual void RequestReshape() noexcept {
+    }
+    // boxes가 그리는 이 셰이퍼의 글리프 가운데 아직 거리장의 자리표시이거나 GPU에 올리지 않은 것이
+    // 있는지다. 프레임마다 다시 그리지 않고 한 번 그려 남기는 쪽(render target에 그리는 글자)이 그
+    // 프레임을 미루는 데 쓴다. 기록한 프레임에 묻는다. 기본 구현은 거짓이다.
+    //
+    // 사용 예:
+    //   if (shaper.HasPendingGlyphs(list.Boxes())) { /* 다음 프레임에 다시 기록한다 */ }
+    virtual bool HasPendingGlyphs(Span<const PaintBox>) const noexcept {
+        return false;
     }
 };
 

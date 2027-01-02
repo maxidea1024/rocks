@@ -74,6 +74,23 @@ constinit cvar::BootCVar<int32> MixerMaxEffectsVar =
         .Help("Mixer bus effect slots. Fixed after startup.")
         .Range(1, int32{audio::MaxMixerEffects} - 1);
 
+// 소리마다 거는 효과다(3.72.2·3.72.3절). UE에는 칸 수와 꼬리 길이의 상한이 없다.
+constinit cvar::BootCVar<int32> MixerMaxVoiceEffectsVar =
+    cvar::Boot("audio.mixer.maxvoiceeffects", int32{audio::DefaultMaxVoiceEffects})
+        .Help("Effect slots for the effect chains of playing sounds. Fixed after startup.")
+        .Range(1, int32{audio::MaxMixerVoiceEffects});
+
+constinit cvar::BootCVar<int32> VoiceMaxTailMsVar =
+    cvar::Boot("audio.voice.maxtailms", DefaultVoiceMaxTailMs)
+        .Help("Longest effect tail (milliseconds) played after a sound ends. Fixed after startup.")
+        .Range(1, MaxVoiceMaxTailMs);
+
+// UE au.DisableSourceEffects의 반대다.
+constinit cvar::CVar<int32> VoiceEffectsVar =
+    cvar::Var("audio.effects.voices", 1)
+        .Help("0 plays new sounds without their effect chains. Read every frame.")
+        .Range(0, 1);
+
 // UE au.DisableQuadReverb·au.EnableReverbStereoFlipForQuad를 한 값으로 둔다(3.47.6절).
 constinit cvar::BootCVar<int32> ReverbQuadVar =
     cvar::Boot("audio.reverb.quad", int32{1})
@@ -400,17 +417,18 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     using namespace engine_audio_detail;
     auto registered = context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, InterruptOtherAppsVar, MixerBlockFramesVar,
-        MixerMaxBusesVar, MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar,
-        OutputChannelsVar, SpatializationPluginVar, DeviceStallMsVar, DeviceRetryMsVar,
-        AudioDevicesCommand, AudioDeviceCommand, VoicesScaleVar, VoicesCountVar, AudioQualityGroup,
-        AudioStatsCommand, AudioBeatClocksCommand, AudioModulationCommand,
-        AudioSaveMixProfileCommand, AudioLoadMixProfileCommand, AudioSignalBusesCommand,
-        AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand,
-        AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar,
-        StreamRingFramesVar, StreamMaxStreamsVar, StreamWideStreamsVar, StreamCacheKilobytesVar,
-        StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar,
-        MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar,
-        OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
+        MixerMaxBusesVar, MixerMaxEffectsVar, MixerMaxVoiceEffectsVar, VoiceMaxTailMsVar,
+        VoiceEffectsVar, ReverbQuadVar, ReverbMultichannelVar, OutputChannelsVar,
+        SpatializationPluginVar, DeviceStallMsVar, DeviceRetryMsVar, AudioDevicesCommand,
+        AudioDeviceCommand, VoicesScaleVar, VoicesCountVar, AudioQualityGroup, AudioStatsCommand,
+        AudioBeatClocksCommand, AudioModulationCommand, AudioSaveMixProfileCommand,
+        AudioLoadMixProfileCommand, AudioSignalBusesCommand, AudioPlaybacksCommand,
+        AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand, AudioStopCaptureCommand,
+        MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar, StreamRingFramesVar,
+        StreamMaxStreamsVar, StreamWideStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
+        ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar, MusicVolumeVar,
+        EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar, OcclusionCheckIntervalVar,
+        OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
         VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar,
         ModulationEnabledVar, ModulationForceClampVar, ConcurrencyIncludeVolumeModulationVar,

@@ -83,6 +83,8 @@ struct InspectorNode {
     // 배치가 좁힌 ClassReference 후보 기반이다(InspectorLayoutBuilder::RestrictFieldClass — 최상위
     // 필드와 그 아래 마디, 없으면 빈 TypeId).
     TypeId fieldClass{};
+    // 같은 후보에 배치가 더한 조건이다(InspectorLayoutBuilder::FilterFieldClasses — 없으면 null).
+    SharedPtr<Delegate<bool(const TypeLease&)>> classFilter{};
     // 배치가 좁힌 에셋 참조의 형이다(InspectorLayoutBuilder::RestrictFieldAsset — 규칙이 같다).
     TypeId fieldAsset{};
     // 원소 행의 번호다(아니면 InspectorNoElement).

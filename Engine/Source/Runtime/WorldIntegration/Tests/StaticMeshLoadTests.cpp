@@ -805,6 +805,20 @@ struct LoadRig {
                         id == MeshH ? CollisionChannel::Pawn : CollisionChannel::WorldDynamic;
                 }
 
+                if (id == MeshA) {
+                    MeshSocket socket(allocator);
+                    auto name = names.TryIntern("Top");
+                    if (!name) {
+                        return false;
+                    }
+
+                    socket.name = name.Value();
+                    socket.relativeLocation = Vec3d(0.0, 0.0, half);
+                    if (!value.sockets.TryPushBack(Move(socket))) {
+                        return false;
+                    }
+                }
+
                 if (!AddCollision(id, half, value.simpleCollision, bulk) ||
                     !AddTriangles(id, value, bulk) || !AddCooked(id, half, value, bulk)) {
                     return false;
@@ -2749,6 +2763,31 @@ TEST(MeshShare_LoaderSharedValueRules) {
 // MeshA를 slots·half로 다시 저장한 판이다.
 bool CookMeshA(LoadRig& version, usize slots, double half) noexcept {
     return version.ready && version.AddMesh(MeshA, slots, half);
+}
+
+// 쿠킹한 메시의 소켓이 로더를 지나 들어오고, 소켓이 없는 메시로 바꾸면 없어진다.
+TEST(MeshLoad_SocketsArriveWithMesh) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    REQUIRE(rig.world->With<StaticMeshComponent>(
+        mesh, [](StaticMeshComponent& component) noexcept { CHECK(!component.HasAnySockets()); }));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.world->With<StaticMeshComponent>(mesh, [&](StaticMeshComponent& component) {
+        CHECK(component.HasSocket("top"));
+        auto place = component.GetSocketTransform("Top", TransformSpace::Component);
+        REQUIRE(place);
+        CHECK(place.Value().translation == Vec3d(0.0, 0.0, HalfA));
+    }));
+
+    ObjectHandle bareActor;
+    ObjectHandle bare;
+    REQUIRE(rig.Spawn(MeshB, bareActor, bare) && rig.Settle());
+    REQUIRE(rig.world->With<StaticMeshComponent>(bare, [](StaticMeshComponent& component) noexcept {
+        CHECK(component.HasLoadedMeshInfo() && !component.HasAnySockets());
+    }));
 }
 
 #if !ROCKS_BUILD_RELEASE

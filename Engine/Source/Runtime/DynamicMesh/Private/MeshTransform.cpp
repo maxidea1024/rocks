@@ -1,5 +1,6 @@
 // 메시를 변환으로 옮긴다(Docs/Design/DynamicMesh 6.3절).
 #include <Core/Math/MathUtility.h>
+#include <DynamicMesh/DynamicMesh.h>
 #include <DynamicMesh/MeshAttributes.h>
 #include <DynamicMesh/MeshOverlay.h>
 #include <DynamicMesh/MeshTransform.h>
@@ -27,19 +28,36 @@ Result<void> MoveMesh(DynamicMesh& mesh, bool mirrored, Point&& point, Normal&& 
         }
     }
 
+    // morph의 차이는 위치처럼 배율과 회전을 받는다. 접선과 같다.
+    MeshAttributes& attributes = mesh.Attributes();
+    for (uint32 index = 0; index < attributes.MorphLayerCount(); ++index) {
+        for (const uint32 vertex : mesh.Vertices()) {
+            if (!Vec3(tangent(Vec3d(attributes.MorphLayer(index)->Get(vertex)))).IsFinite()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
     // 위에서 확인했으므로 아래의 쓰기는 거부되지 않는다.
     for (const uint32 vertex : mesh.Vertices()) {
         (void)mesh.SetPosition(vertex, point(mesh.Position(vertex)).Value());
     }
 
-    if (MeshNormalOverlay* const normals = mesh.Attributes().Normals()) {
+    for (uint32 index = 0; index < attributes.MorphLayerCount(); ++index) {
+        MeshMorphLayer& morph = *attributes.MorphLayer(index);
+        for (const uint32 vertex : mesh.Vertices()) {
+            (void)morph.Set(vertex, Vec3(tangent(Vec3d(morph.Get(vertex)))));
+        }
+    }
+
+    if (MeshNormalOverlay* const normals = attributes.Normals()) {
         for (const uint32 element : normals->Elements()) {
             const Vec3d value(normals->GetValue(element));
             (void)normals->SetValue(element, Vec3(UnitOr(normal(value), rotate(value))));
         }
     }
 
-    if (MeshTangentOverlay* const tangents = mesh.Attributes().Tangents()) {
+    if (MeshTangentOverlay* const tangents = attributes.Tangents()) {
         for (const uint32 element : tangents->Elements()) {
             const Vec4 before = tangents->GetValue(element);
             const Vec3d value(before.x, before.y, before.z);

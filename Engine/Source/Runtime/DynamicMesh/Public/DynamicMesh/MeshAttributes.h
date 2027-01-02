@@ -2,7 +2,9 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <DynamicMesh/MeshMorphLayer.h>
 #include <DynamicMesh/MeshOverlay.h>
+#include <DynamicMesh/MeshSkinLayer.h>
 #include <DynamicMesh/MeshTriangleLayer.h>
 #include <DynamicMesh/MeshVertexLayer.h>
 
@@ -24,6 +26,8 @@ struct MeshAppendOffsets;
 class ROCKS_DYNAMICMESH_API MeshAttributes {
 public:
     static constexpr uint32 MaxUvLayers = 8;
+    // 이름이 있는 층의 이름 길이 상한이다.
+    static constexpr usize MaxLayerNameBytes = 3072;
 
     MeshAttributes(const MeshAttributes&) = delete;
     MeshAttributes& operator=(const MeshAttributes&) = delete;
@@ -35,6 +39,20 @@ public:
     Result<void> SetGroupLayerCount(uint32 count) noexcept;
     // 정점 가중치 층의 수를 정한다. 오류: allocator 오류.
     Result<void> SetWeightLayerCount(uint32 count) noexcept;
+
+    // 이름이 name인 스킨 가중치 층이나 morph 층을 켜고 번호를 준다. 이미 있으면 그 번호다. 이름의
+    // 대소문자(ASCII)는 가리지 않는다. 이름이 빈 스킨 층은 기본 가중치이고, morph의 이름은 비울 수
+    // 없다. 오류: 유효하지 않은 UTF-8이거나 MaxLayerNameBytes보다 긴 이름은 InvalidArgument, 그
+    // 밖은 allocator 오류다.
+    Result<uint32> AddSkinLayer(StringView name) noexcept;
+    Result<uint32> AddMorphLayer(StringView name) noexcept;
+    // 층을 없앤다. 뒤의 층은 번호가 하나씩 준다. 없는 번호면 거짓이다.
+    bool RemoveSkinLayer(uint32 layer) noexcept;
+    bool RemoveMorphLayer(uint32 layer) noexcept;
+    // 층의 이름을 바꾼다. 오류: 없는 번호, 다른 층이 쓰는 이름, 층을 켤 때 거부하는 이름은
+    // InvalidArgument, 그 밖은 allocator 오류다.
+    Result<void> RenameSkinLayer(uint32 layer, StringView name) noexcept;
+    Result<void> RenameMorphLayer(uint32 layer, StringView name) noexcept;
 
     Result<void> EnableNormals() noexcept;
     Result<void> EnableTangents() noexcept;
@@ -56,6 +74,18 @@ public:
     uint32 WeightLayerCount() const noexcept {
         return static_cast<uint32>(weights_.Size());
     }
+
+    uint32 SkinLayerCount() const noexcept {
+        return static_cast<uint32>(skins_.Size());
+    }
+
+    uint32 MorphLayerCount() const noexcept {
+        return static_cast<uint32>(morphs_.Size());
+    }
+
+    // 이름으로 찾은 층의 번호다. 없으면 InvalidMeshId다.
+    uint32 FindSkinLayer(StringView name) const noexcept;
+    uint32 FindMorphLayer(StringView name) const noexcept;
 
     // 아래는 모두 층이 없으면 nullptr이다.
     MeshUvOverlay* UvLayer(uint32 layer) noexcept {
@@ -114,6 +144,22 @@ public:
         return layer < weights_.Size() ? weights_[layer].Get() : nullptr;
     }
 
+    MeshSkinLayer* SkinLayer(uint32 layer) noexcept {
+        return layer < skins_.Size() ? skins_[layer].Get() : nullptr;
+    }
+
+    const MeshSkinLayer* SkinLayer(uint32 layer) const noexcept {
+        return layer < skins_.Size() ? skins_[layer].Get() : nullptr;
+    }
+
+    MeshMorphLayer* MorphLayer(uint32 layer) noexcept {
+        return layer < morphs_.Size() ? morphs_[layer].Get() : nullptr;
+    }
+
+    const MeshMorphLayer* MorphLayer(uint32 layer) const noexcept {
+        return layer < morphs_.Size() ? morphs_[layer].Get() : nullptr;
+    }
+
 private:
     friend class DynamicMesh;
     friend class MeshChange;
@@ -128,6 +174,8 @@ private:
         bool tangents = false;
         bool colors = false;
         bool materials = false;
+        uint32 skins = 0;
+        uint32 morphs = 0;
 
         friend bool operator==(const LayerSet&, const LayerSet&) noexcept = default;
     };
@@ -136,7 +184,8 @@ private:
     static constexpr uint32 OverlaySlots = MaxUvLayers + 3;
 
     explicit MeshAttributes(Allocator& allocator) noexcept
-        : uvs_(allocator), groups_(allocator), weights_(allocator) {
+        : uvs_(allocator), groups_(allocator), weights_(allocator), skins_(allocator),
+          morphs_(allocator) {
     }
 
     MeshAttributes(MeshAttributes&&) noexcept = default;
@@ -200,6 +249,7 @@ private:
     void ForEachOverlay(Visit&& visit) const noexcept;
     template <typename Visit>
     void ForEachTriangleLayer(Visit&& visit) const noexcept;
+    // 가중치, 스킨 가중치, morph 층이다. visit는 세 타입을 모두 받는다.
     template <typename Visit>
     void ForEachVertexLayer(Visit&& visit) const noexcept;
 
@@ -214,6 +264,16 @@ private:
     Result<void> SetLayerCount(Array<UniquePtr<Layer>>& layers, uint32 count,
                                Args&&... args) noexcept;
 
+    template <typename Layer>
+    static uint32 FindNamed(const Array<UniquePtr<Layer>>& layers, StringView name) noexcept;
+    template <typename Layer>
+    Result<uint32> AddNamed(Array<UniquePtr<Layer>>& layers, StringView name) noexcept;
+    template <typename Layer>
+    bool RemoveNamed(Array<UniquePtr<Layer>>& layers, uint32 layer) noexcept;
+    template <typename Layer>
+    Result<void> RenameNamed(Array<UniquePtr<Layer>>& layers, uint32 layer,
+                             StringView name) noexcept;
+
     const DynamicMesh* mesh_ = nullptr;
     Array<UniquePtr<MeshUvOverlay>> uvs_;
     UniquePtr<MeshNormalOverlay> normals_;
@@ -222,6 +282,8 @@ private:
     UniquePtr<MeshTriangleLayer> materials_;
     Array<UniquePtr<MeshTriangleLayer>> groups_;
     Array<UniquePtr<MeshVertexLayer>> weights_;
+    Array<UniquePtr<MeshSkinLayer>> skins_;
+    Array<UniquePtr<MeshMorphLayer>> morphs_;
     usize vertexCapacity_ = 0;
     usize triangleCapacity_ = 0;
     // 켜고 끈 횟수와 없앤 층의 버전을 더한 값이다.

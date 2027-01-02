@@ -45,10 +45,12 @@ Result<void> OutlinerVisibilityCell::OnPaint(ui::PaintList& list, int32 layer) c
         return Result<void>::Success();
     }
 
-    const ui::ThemeSlot color =
-        hoverCount_ != 0 && !rowSelected_ ? ui::ThemeSlot::ForegroundHover : ui::ThemeSlot::White;
-    const ui::StyleBrush icon = ui::StyleBrush::Svg(
-        visible ? OutlinerVisibleIcon : OutlinerHiddenIcon, OutlinerVisibilityIconSize, color);
+    // 그 밖에는 행의 글자색이다(고른 행이면 고른 색).
+    const ui::VectorImageKey image = visible ? OutlinerVisibleIcon : OutlinerHiddenIcon;
+    const ui::StyleBrush icon =
+        hoverCount_ != 0 && !rowSelected_
+            ? ui::StyleBrush::Svg(image, OutlinerVisibilityIconSize, ui::ThemeSlot::ForegroundHover)
+            : ui::StyleBrush::SvgForeground(image, OutlinerVisibilityIconSize);
     const ui::Geometry& cell = GetGeometry();
     const Vec2 offset = (cell.size - OutlinerVisibilityIconSize) * 0.5f;
     return list.TryAddBrush(

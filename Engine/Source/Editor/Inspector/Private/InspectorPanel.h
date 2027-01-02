@@ -136,6 +136,9 @@ private:
     void ShowComponents(ObjectHandle actor, Span<const ObjectHandle> components) noexcept;
     // ComponentTreeHost다(InspectorPanelComponents.cpp).
     ComponentEditTarget EditTarget() noexcept override;
+    // 이름 줄에서 고치는 글의 검사와 확정이다(47.1절). 여럿을 골랐으면 모두 그 이름이 된다.
+    static bool VerifyActorName(StringView text, Text& error) noexcept;
+    void RenameActors(StringView text) noexcept;
     bool CanEdit() const noexcept override;
     void DuplicateComponents(Span<const ObjectHandle> components) noexcept override;
     const EditorCommands* ShellCommands() const noexcept override;

@@ -7,6 +7,7 @@
 #include "../Private/MeshLodImport.h"
 #include "../Private/Morphs/MorphTargetEdits.h"
 #include "../Private/Morphs/MorphTargetImport.h"
+#include "MeshEditorExtensionTestSupport.h"
 #include "MeshImportFlowTestSupport.h"
 #include "MorphTargetTestSupport.h"
 
@@ -94,7 +95,8 @@ Result<void> ReadShape(Span<const AssetImportSource> sources,
 
 // 탭을 창에 붙이고 파일 물음의 대역을 단 자리다. Body에는 morph가 없다.
 struct ImportBench {
-    explicit ImportBench(bool withReaders = true) noexcept
+    explicit ImportBench(bool withReaders = true,
+                         editor::MeshEditorExtensions* extensions = nullptr) noexcept
         : generic(scene.allocator), readers(scene.allocator), app(scene.allocator),
           script(scene.allocator), window(scene.allocator, "Import Morph Target"), files(scene),
           tools(scene.allocator) {
@@ -116,6 +118,7 @@ struct ImportBench {
                           .readers = withReaders ? &readers : nullptr,
                           .window = &window,
                           .shaper = scene.shaper,
+                          .extensions = extensions,
                           .platform = {.readClipboardText = &ReadTestClipboard,
                                        .writeClipboardText = &WriteTestClipboard}})) {
             return;
@@ -626,6 +629,19 @@ TEST(MorphTargetImportFlow_LodImportCarriesFromBaked) {
     CHECK(lods.import->ImportFile(1, bench.files.PathOf(OtherFile).View()));
     CHECK(lods.window.errors == 0u && lods.window.detail.View() == "" &&
           bench.Records("Smile", 1, SmileFile) && bench.Delta("Smile", 1, 3) == Vec3(0, 0, 60));
+}
+
+// 메시 도구의 변경을 먼저 적용하지 못하면 임포트하지 않고 까닭을 알린다.
+TEST(MorphTargetImportFlow_MeshEditsComeFirst) {
+    SystemAllocator allocator;
+    mesh_editor_extension_test::MeshEditGate gate(allocator);
+    ImportBench bench(true, &gate.extensions);
+    REQUIRE(bench.ready);
+    REQUIRE(bench.ImportNew(SmileFile, "up"));
+    CHECK(gate.calls == 1u && bench.List().RootCount() == 0u && bench.window.errors == 1u);
+    gate.error = ErrorCode::None;
+    REQUIRE(bench.ImportNew(SmileFile, "up"));
+    CHECK(gate.calls == 2u && bench.List().RootCount() == 1u && bench.window.errors == 1u);
 }
 
 } // namespace morph_target_import_flow_tests_file

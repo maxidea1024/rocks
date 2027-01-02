@@ -30,6 +30,11 @@ public:
         return MaxBlockFrames;
     }
 
+    // lookahead만큼 늦게 나온다.
+    uint32 TailHoldFrames() const noexcept override {
+        return bypass_ ? 0 : processor_.LookaheadFrames();
+    }
+
 private:
     DynamicsProcessor processor_;
     bool bypass_ = false;

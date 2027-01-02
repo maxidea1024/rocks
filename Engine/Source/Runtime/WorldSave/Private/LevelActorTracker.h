@@ -1,7 +1,7 @@
 #pragma once
 
-#include "SavedFieldCapture.h"
 #include "SavedWorld.h"
+#include "TrackedObjects.h"
 
 #include <World/WorldSaveSource.h>
 
@@ -33,20 +33,6 @@ public:
     Result<void> CaptureAll(World& world) noexcept;
 
 private:
-    // 저장 필드가 있는 객체 하나의 기준이다. handle 대신 이름 경로로 다시 찾는다(스크립트를 다시
-    // 읽으면 객체가 새로 만들어진다).
-    struct TrackedObject {
-        explicit TrackedObject(Allocator& allocator) noexcept
-            : path(allocator), baseline(allocator) {
-        }
-
-        String path;
-        TypeId type;
-        Array<SavedFieldHash> baseline;
-        // 마지막으로 물었을 때 저장할 필드가 있었는지다(SV-D39).
-        bool isUsed = false;
-    };
-
     // 저장 필드가 있는 레벨 Actor 하나다.
     struct TrackedActor {
         explicit TrackedActor(Allocator& allocator) noexcept : objects(allocator) {
@@ -63,14 +49,7 @@ private:
         bool rootWarned = false;
     };
 
-    Result<void> TrackObject(World& world, ObjectHandle actor, ObjectHandle object,
-                             const Guid& entity, const SavedActor* restored,
-                             TrackedActor& out) noexcept;
     Result<void> CaptureActor(World& world, const Guid& entity, TrackedActor& actor) noexcept;
-    Result<SavedFieldCapture> CaptureObject(World& world, ObjectHandle actor, const Guid& entity,
-                                            TrackedObject& tracked, SavedActor& out) noexcept;
-    Result<void> KeepObject(const SavedActor& from, StringView path, TypeId type,
-                            SavedActor& out) noexcept;
     // before는 앞서 담은 상태다(없으면 null).
     void CaptureRoot(World& world, ObjectHandle handle, const Guid& entity,
                      const SavedActor* before, TrackedActor& actor, SavedActor& out) noexcept;

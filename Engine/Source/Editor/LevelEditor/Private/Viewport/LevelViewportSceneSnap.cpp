@@ -227,6 +227,22 @@ Result<void> LevelViewportSceneSnap::Ignore(World& world, Span<const ObjectHandl
     return added;
 }
 
+bool LevelViewportSceneSnap::IsIgnored(ObjectHandle actor, ObjectHandle component) const noexcept {
+    for (const ObjectHandle ignored : ignoredActors_) {
+        if (ignored == actor) {
+            return true;
+        }
+    }
+
+    for (const ObjectHandle ignored : ignoredComponents_) {
+        if (!component.IsNull() && ignored == component) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void LevelViewportSceneSnap::Trace(World& world, const Vec3d& start, const Vec3d& end) noexcept {
     QueryParams params;
     params.traceTag = "EditorSnap";

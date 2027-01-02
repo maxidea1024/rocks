@@ -25,6 +25,7 @@ ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 �
 | STD36 | **사람 없는 실행은 사용자 파일을 쓰지 않는다.** self-test·snapshot은 저장 배치를 읽지도 쓰지도 않는다(결정적 — 설정 시스템 봉인 모드와 같은 뜻). self-test는 메모리 안 왕복으로 배치 경로를 검사한다(20.5절) | 시험 폴더를 따로 받는다 — 셸 명령줄이 늘고 파일 규칙은 EditorTests가 이미 본다 | 확정(권장안) |
 | STD37 | **패널 메뉴는 Window 메뉴다.** 패널 목록(등록 순서 — 열려 있으면 체크 표시, 누르면 열고 앞으로), 구분선, Save Layout·Reset Layout. Reset Layout은 시작 때 떠 둔 기본 배치로 되돌린다. 이름 붙인 사용자 배치(UE Save Layout As·Load Layout)는 이름 입력 modal(ST5e) 뒤다 | 패널 목록에 토글(누르면 닫기) — UE Window 메뉴도 열기·앞으로만 한다 | 확정(권장안) |
 | STD279 | **주 창은 처음 최대화로 연다.** 사람 실행의 주 창(레벨 편집기)은 `WindowDesc::initiallyMaximized`로 최대화해 열고 복원 크기는 1280×720(작업 영역 가운데)이다 — UE `FRootWindowLocation` 기본값(`InitiallyMaximized` 참, `WindowSize` 1280×720 — `MainFrame/Private/Frame/RootWindowLocation.h` 35–40행)과 같다. 홈 창(43장)도 최대화라 홈 → 에디터 다시 실행 사이에 창 크기가 바뀌지 않는다. 사람 없는 실행(self-test·snapshot)은 숨긴 창을 지금처럼 1600×900으로 둔다(배치·캡처 검사가 모니터와 무관한 크기를 본다). 위치·크기·최대화 저장은 20.6절 한계 그대로다 | 고정 1600×900(지금 — 홈 창 최대화 뒤 작은 창으로 바뀜) | 확정(권장안) |
+| STD463 | **패널 메뉴는 쓰임으로 나눈다**(STD37의 "등록 순서" 한 목록을 대신함 — UE `FMainMenu::RegisterWindowMenu`·`WorkspaceMenuStructure`). 등록하는 쪽이 `PanelDesc::menu`(`PanelMenuPlace`)로 자리를 고른다. Window는 "Level Editor"(맨 앞에 Inspector 하위 메뉴, 이어서 패널), "Log"(Message Log·Output Log), "Layout"(Save Layout, Reset Layout, 구분선, Enable Fullscreen) 묶음이다. Tools는 "Tools"(Audio Inspector)와 "Instrumentation"의 Debug 하위 메뉴(Element Tree·Tool Parts)다. 항목은 이름순이고 탭 아이콘이 붙는다. 다른 메뉴가 여는 패널(Editor Preferences·Project Settings·Keyboard Shortcuts·Translations·Reference Viewer)은 `Hidden`이라 두 번 보이지 않는다. Enable Fullscreen(Shift+F11)은 주 창을 테두리 없는 전체 화면과 창 모드 사이에서 바꾼다 | UE처럼 Viewport·Outliner·Content Browser도 하위 메뉴로 — 우리는 탭이 하나뿐이라 한 번 더 누르게만 된다. 탭이 늘면 Inspector처럼 묶는다 | 확정(UE 일치) |
 
 ### 20.3 `LayoutFile`(EditorFramework 공개)
 
@@ -54,7 +55,7 @@ public:
 1. 폴더: 사람 있는 실행은 `UserDataDirectory` + `/RocksStrata/Config/Layouts`. 뿌리를 얻지 못하면 Error를 남기고 그 실행은 저장·복원을 끈다(창은 기본 배치로 연다). 사람 없는 실행은 끈다(STD36).
 2. 시작: 기본 패널을 등록·연 뒤(`RegisterShellPanels`) `CaptureDefault`가 기본 배치를 메모리에 떠 두고(Reset Layout이 쓴다), 저장이 켜져 있으면 `RestoreSaved`가 저장 배치를 적용한다.
 3. 종료: `UiWindowSet::Run`이 돌아온 뒤 `Save`. 실패는 `LayoutSaveFailed`(11). 읽지 못한 파일로 막힌 저장(`CanSave` 거짓)은 건너뛴다 — 덮어쓰지 않는 것이 의도이고 원인은 복원 때 Error로 남았다.
-4. Window 메뉴(STD37): 패널 항목은 `MenuCheckKind::Check`이고 `isChecked`가 `PanelRegistry::IsOpen`(주 독 영역에서 열림)이다. Save Layout은 `ShellLayout::Save`(꺼져 있거나 읽지 못한 파일로 막히면 비활성), Reset Layout은 `ShellLayout::Reset`(기본 배치 사본을 `RestoreLayout`). 실패는 Warning이다(메뉴 동작은 실행을 멈추지 않는다).
+4. Window 메뉴(STD37·STD463): 패널 항목은 `MenuCheckKind::Check`이고 `isChecked`가 `PanelRegistry::IsOpen`(주 독 영역에서 열림)이다. Save Layout은 `ShellLayout::Save`(꺼져 있거나 읽지 못한 파일로 막히면 비활성), Reset Layout은 `ShellLayout::Reset`(기본 배치 사본을 `RestoreLayout`). 실패는 Warning이다(메뉴 동작은 실행을 멈추지 않는다).
 5. 셸 문자열(16.13절 표에 더함): `Menu.Window.SaveLayout`("Save Layout", 툴팁 "Saves the current panel layout"), `Menu.Window.ResetLayout`("Reset Layout", 툴팁 "Restores the default panel layout").
 
 ### 20.5 시험
@@ -80,6 +81,7 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 18 | 2027-01-03 | STD463: 패널 메뉴를 묶음으로 나누고 아이콘을 붙임, Enable Fullscreen, Tools의 Tools·Instrumentation 묶음 |
 | 16 | 2026-12-31 | 20.13절: 창 오른쪽의 옆 칸(패널을 탭 없이 나란히 두는 자리), Alt+F1·F1, 상태 표시줄 단추 |
 | 17 | 2026-12-31 | 20.13절 5·10: 옆 칸 머리 줄의 그림과 높이, 상태 표시줄 단추의 글자를 세로 가운데에(UiToolkit 32.6절) |
 | 15 | 2026-12-30 | 확장 패널의 `placement.edge`를 닫힌 자리로 선언한다(20.12절 3) |

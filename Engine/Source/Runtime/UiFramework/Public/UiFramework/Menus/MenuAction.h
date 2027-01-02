@@ -7,11 +7,14 @@
 
 namespace rocks::ui {
 
-// 메뉴 항목의 체크 표시 종류다(UE EUserInterfaceActionType ToggleButton·RadioButton).
+// 메뉴 항목의 체크 표시 종류다(UE EUserInterfaceActionType ToggleButton·RadioButton·Check).
 enum class MenuCheckKind : uint8 {
     None,
+    // 켜고 끄는 항목이다. 꺼져 있어도 빈 체크 상자를 보인다.
     Check,
-    Radio
+    Radio,
+    // 상자 없이, 켜진 동안에만 체크 표시를 보인다. 탭 목록처럼 "지금 그렇다"만 알리는 항목에 쓴다.
+    Mark
 };
 
 // 메뉴 항목 하나의 동작이다(UE FUIAction + 항목 표시 정보 — Docs/Design/UiToolkit 9.1절 UW7c).

@@ -15,6 +15,7 @@
 #include <Meta/Annotations.h>
 #include <World/ActorPlacement.h>
 #include <World/Component.h>
+#include <World/ComponentSocket.h>
 #include <World/Physics/TeleportMode.h>
 #include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/ScopedMovementRecord.h>
@@ -340,6 +341,21 @@ public:
         return attachSocket_.View();
     }
 
+    // 붙일 수 있는 소켓이나 본이 하나라도 있는지다(UE HasAnySockets).
+    virtual bool HasAnySockets() const noexcept {
+        return false;
+    }
+
+    // 붙일 수 있는 소켓과 본을 out 끝에 더한다(UE QuerySupportedSockets). 기본은 더하지 않는다.
+    // 오류: 할당 실패(앞의 몇은 이미 더했을 수 있다).
+    //
+    // 사용 예:
+    //   Array<ComponentSocket> sockets(allocator);
+    //   if (component.HasAnySockets() && component.CollectSockets(sockets)) { ... }
+    virtual Result<void> CollectSockets(Array<ComponentSocket>&) const noexcept {
+        return Result<void>::Success();
+    }
+
     // name socket이 있는지다(기본은 없음 — 메시 계열이 재정의한다).
     virtual bool HasSocket(StringView) const noexcept {
         return false;
@@ -349,6 +365,12 @@ public:
     // 자신이다(space가 Component면 단위). 오류: 월드 Transform 분해 실패.
     virtual Result<Transform> GetSocketTransform(StringView socket,
                                                  TransformSpace space) const noexcept;
+
+    // 지금까지 순간이동(TeleportMode가 None이 아닌 이동)한 횟수다. 부모가 순간이동한 것도 센다.
+    // 앞서 읽은 값과 다르면 그사이 순간이동했으므로, 두 자리 사이를 이어 그리지 않는다.
+    uint32 TeleportCount() const noexcept {
+        return teleportCount_;
+    }
 
     // --- 절대 Transform·Mobility(23.3절) ---
 
@@ -963,6 +985,7 @@ private:
     // 월드 행렬 캐시다(Component::world_를 가리지 않게 worldMatrix_라 한다).
     ROCKS_NATIVE() mutable Mat4d worldMatrix_;
     ROCKS_NATIVE() mutable bool worldDirty_ = true;
+    ROCKS_NATIVE() uint32 teleportCount_ = 0;
     // EditorSprite 상태의 렌더 장면 항목이다. 만들고 지우는 코드는 에디터 데이터 빌드에만 있고,
     // 다른 빌드에서는 늘 비어 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501).
     ROCKS_NATIVE() RenderVisualizerSlot editorSprite_;

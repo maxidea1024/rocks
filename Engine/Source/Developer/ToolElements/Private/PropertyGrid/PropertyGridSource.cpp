@@ -93,4 +93,23 @@ bool PropertyGridSource::InitialExpansion(const PropertyGridItem&, bool,
     return defaultExpanded;
 }
 
+bool PropertyGridSource::OffersSections() const noexcept {
+    return false;
+}
+
+Result<void> PropertyGridSource::ListSections(Array<PropertyGridSection>&) noexcept {
+    return Result<void>::Success();
+}
+
+bool PropertyGridSource::IsInSection(uint64, StringView) const noexcept {
+    return false;
+}
+
+Result<void> PropertyGridSource::SelectedSections(Array<String>&) const noexcept {
+    return Result<void>::Success();
+}
+
+void PropertyGridSource::OnSectionsSelected(Span<const String>) noexcept {
+}
+
 } // namespace rocks::ui

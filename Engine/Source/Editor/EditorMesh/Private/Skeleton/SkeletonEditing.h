@@ -52,6 +52,8 @@ public:
         SharedPtr<SkeletonState> state{};
         AssetEditorWindow* window = nullptr;
         ui::Platform platform{};
+        // 참을 돌려주는 동안 아무것도 고칠 수 없다(메시 도구가 켜진 동안). 없어도 된다.
+        Delegate<bool()> blocked{};
     };
 
     explicit SkeletonEditing(Allocator& allocator) noexcept : allocator_(allocator) {

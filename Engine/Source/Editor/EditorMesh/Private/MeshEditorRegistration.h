@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Extensions/MeshEditorExtensionRegistry.h"
 #include "Collision/CollisionWorker.h"
 #include "MeshEditorWindow.h"
 
@@ -74,6 +75,11 @@ public:
     // 않는다.
     void Release() noexcept;
 
+    // 스킨 메시 편집기의 확장이다(Docs/Design/MeshModeling 4.1절). Register 앞뒤로 언제든 더한다.
+    MeshEditorExtensionRegistry& MeshExtensions() noexcept {
+        return meshExtensions_;
+    }
+
     bool IsRegistered() const noexcept {
         return extensions_ != nullptr;
     }
@@ -127,6 +133,8 @@ private:
     SharedPtr<ui::CommandSet> skeletalCommands_;
     // 만든 창 내용이다(메뉴와 self-test 검사가 창 내용으로 찾는다 — 놓인 창은 다음 Make가 치운다).
     Array<WeakPtr<MeshEditorWindow>> windows_;
+    // 등록을 놓으면 windows_에서 뺀다.
+    MeshEditorExtensionRegistry meshExtensions_;
     AssetKindToken staticKind_;
     AssetKindToken skeletalKind_;
     AssetKindToken lodSettingsKind_;

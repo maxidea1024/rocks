@@ -151,6 +151,15 @@ public:
     using ElementFocus = Delegate<bool()>;
     void SetElementFocus(ElementFocus&& focus) noexcept;
 
+    // 프레임마다 메시의 LOD와 자세를 맞춘 뒤에 부르는 함수다. World를 바꿔도 된다. 스킨 메시만
+    // 부르고, 로드 전에도 부른다. 부르는 대상이 부서지기 전에 비운다.
+    using SkeletalFrame = Delegate<void(double seconds)>;
+    void SetSkeletalFrame(SkeletalFrame&& frame) noexcept;
+
+    // 메시 컴포넌트를 보이거나 숨긴다(처음은 보임). 숨겨도 자세와 LOD는 계속 맞춘다. 오류: 장면이
+    // 없음 NotReady.
+    Result<void> SetMeshShown(bool shown) noexcept;
+
     // 미리보기 장면이 있는가다(시험).
     bool HasScene() const noexcept {
         return static_cast<bool>(scene_);
@@ -246,6 +255,7 @@ private:
     SkinnedLodShown skinnedLodShown_{};
     StaticMeshShown staticMeshShown_{};
     StaticMeshFrame staticMeshFrame_{};
+    SkeletalFrame skeletalFrame_{};
     MorphWeights morphWeights_{};
     bool morphFailureReported_ = false;
     BonePose bonePose_{};

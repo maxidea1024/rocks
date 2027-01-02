@@ -114,8 +114,9 @@ inline constexpr ui::VectorImageKey OutlinerFolderOpenIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/FolderOpen");
 inline constexpr ui::VectorImageKey OutlinerCreateFolderIcon =
     ui::VectorImageKey::FromPath("Outliner/CreateFolder");
-// 검색 줄 오른쪽 단추(폴더 만들기·설정)의 그림 둘레 여백이다(단순 버튼 여백에 더한다).
-inline constexpr Vec4 OutlinerBarButtonPadding{2.0f, 1.0f, 2.0f, 1.0f};
+// 폴더 만들기 단추의 그림 둘레 여백이다(단순 버튼 여백에 더한다, 28×22 — UE SButton 기본
+// ContentPadding). 설정 단추는 여백이 없다(20×18 — UE SComboButton).
+inline constexpr Vec4 OutlinerCreateFolderPadding{4.0f, 2.0f, 4.0f, 2.0f};
 inline constexpr ui::ThemeSlot OutlinerFolderIconColor = ui::ThemeSlot::AccentFolder;
 inline constexpr TextLiteral OutlinerFolderTypeText = Loc("Outliner.Folder.Type", "Folder");
 
@@ -283,6 +284,11 @@ public:
     // 같은지 본다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
+    // 트리를 마지막으로 맞춘 문서 선택의 Actor다(접혀 보이지 않는 것도 있다).
+    Span<const ObjectHandle> SyncedActors() const noexcept {
+        return syncedActors_.View();
+    }
+
     const OutlinerModel& Model() const noexcept {
         return model_;
     }
@@ -395,6 +401,7 @@ private:
                             const SelectionEvent& event) noexcept override;
 
     Result<void> BuildTopBar() noexcept;
+    Result<void> BuildFooter() noexcept;
     Result<void> BuildHeader() noexcept;
     Result<void> BuildTree() noexcept;
     // 레벨이 없을 때의 자리(안내 글·New Level·Open Level 단추)를 만들어 붙인다(38장 세부 6 —
@@ -556,6 +563,10 @@ private:
     // Hierarchy 묶음을 채운다(UE FillDefaultContextBaseMenu — World 줄 항목, Create Folder·Create
     // Subfolder, 폴더만 골랐으면 Select, 고른 것이 있으면 Move To — OutlinerViewFolders.cpp).
     void FillHierarchySection(ui::MenuBuilder& menu) noexcept;
+    // 문맥 메뉴 "Outliner" 묶음이다: Move To, 폴더만 골랐으면 Edit.
+    void FillItemsSection(ui::MenuBuilder& menu) noexcept;
+    // Duplicate·Delete·Rename의 Edit 하위 메뉴를 더한다. 명령 목록이 없으면 더하지 않는다.
+    void AddEditMenu(ui::MenuBuilder& menu) noexcept;
     Result<void> FillFolderSelect(ui::MenuBuilder& menu) noexcept;
     Result<void> FillMoveTo(ui::MenuBuilder& menu) noexcept;
     // 고른 폴더 안의 Actor를 고른다(폴더 고름은 풀린다 — 없으면 거짓).

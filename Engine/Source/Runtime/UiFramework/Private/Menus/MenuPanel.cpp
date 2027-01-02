@@ -1,6 +1,7 @@
 #include "../Effects/GlassBackground.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuPanel.h>
 
@@ -44,6 +45,13 @@ Result<void> MenuPanel::AddRow(const SharedPtr<MenuRow>& row) noexcept {
     // 용량을 미리 잡았으므로 실패하지 않는다.
     (void)rows_.TryPushBack(row.Get());
     row->SetPanel(this);
+    // 체크 칸은 가장 넓은 체크 표시에 맞추고 모든 항목이 함께 쓴다(UE SLinkedBox).
+    const Vec2 check = row->CheckSize();
+    checkColumn_ = {math::Max(checkColumn_.x, check.x), math::Max(checkColumn_.y, check.y)};
+    for (MenuRow* each : rows_) {
+        each->SetCheckColumn(checkColumn_);
+    }
+
     return Result<void>::Success();
 }
 
@@ -100,10 +108,6 @@ void MenuPanel::JoinColumn(MenuPanel& holder, MenuPanel* previous) noexcept {
     }
 }
 
-float MenuPanel::OutlineWidth() const noexcept {
-    return isColumn_ ? 0.0f : context_->Style().outline.outlineWidth;
-}
-
 bool MenuPanel::IsRoot() const noexcept {
     return owner_ != nullptr && owner_ == context_->Root();
 }
@@ -138,13 +142,12 @@ float MenuPanel::MaxScrollOffset() const noexcept {
 }
 
 float MenuPanel::ContentTop() const noexcept {
-    return OutlineWidth() + context_->Style().panelPadding.y;
+    return context_->Style().panelPadding.y;
 }
 
 float MenuPanel::ViewHeight() const noexcept {
-    const float outline = OutlineWidth();
     const Vec4 pad = context_->Style().panelPadding;
-    return math::Max(0.0f, GetGeometry().size.y - 2 * outline - pad.y - pad.w);
+    return math::Max(0.0f, GetGeometry().size.y - pad.y - pad.w);
 }
 
 void MenuPanel::ScrollIntoView(usize index) noexcept {
@@ -528,17 +531,15 @@ Vec2 MenuPanel::ComputeDesiredSize(float) const noexcept {
         size.y += desired.y;
     }
 
-    // 외곽선 두께와 패널 안쪽 여백만큼 둘레를 둔다.
-    const float outline = OutlineWidth();
+    // 외곽선은 내용 위에 겹쳐 그리므로 자리를 차지하지 않는다.
     const Vec4 pad = context_->Style().panelPadding;
-    return {size.x + 2 * outline + pad.x + pad.z, size.y + 2 * outline + pad.y + pad.w};
+    return {size.x + pad.x + pad.z, math::Min(size.y + pad.y + pad.w, MenuMaxHeight)};
 }
 
 Result<void> MenuPanel::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    const float outline = OutlineWidth();
     const Vec4 pad = context_->Style().panelPadding;
-    const float left = outline + pad.x;
+    const float left = pad.x;
     float content = 0;
     for (usize i = 0; i < ChildCount(); ++i) {
         if (ChildAt(i)->GetVisibility() != Visibility::Collapsed) {
@@ -546,7 +547,7 @@ Result<void> MenuPanel::Arrange(const Geometry& geometry) noexcept {
         }
     }
 
-    // 스크롤 범위를 정한다. 위치 막대는 오른쪽 여백 안에 그리므로 항목 폭은 줄이지 않는다.
+    // 스크롤 범위를 정한다. 위치 막대는 항목 위에 겹쳐 그리므로 항목 폭은 줄이지 않는다.
     maxScroll_ = math::Max(0.0f, content - ViewHeight());
     scroll_ = math::Clamp(scroll_, 0.0f, maxScroll_);
     arranged_ = true;
@@ -555,7 +556,7 @@ Result<void> MenuPanel::Arrange(const Geometry& geometry) noexcept {
         pendingScroll_ = IndexNone;
     }
 
-    const float width = math::Max(0.0f, geometry.size.x - 2 * outline - pad.x - pad.z);
+    const float width = math::Max(0.0f, geometry.size.x - pad.x - pad.z);
     float y = ContentTop() - scroll_;
     for (usize i = 0; i < ChildCount(); ++i) {
         Element* item = ChildAt(i);
@@ -597,10 +598,9 @@ Result<void> MenuPanel::OnPaintOverlay(PaintList& list, int32 layer) const noexc
         const float total = view + maxScroll_;
         const float length = math::Max(style.scrollThumbWidth * 2, view * view / total);
         const float top = ContentTop() + (view - length) * (scroll_ / maxScroll_);
-        // 오른쪽 여백(panelPadding.z) 안이다 — 항목 강조와 겹치지 않는다.
-        const float thumbWidth = math::Min(style.scrollThumbWidth, style.panelPadding.z);
-        const float x = GetGeometry().size.x - OutlineWidth() - style.panelPadding.z +
-                        (style.panelPadding.z - thumbWidth) * 0.5f;
+        // 외곽선 바로 안쪽의 오른쪽 끝이다.
+        const float thumbWidth = style.scrollThumbWidth;
+        const float x = GetGeometry().size.x - style.outline.outlineWidth - thumbWidth;
         auto drawn = list.TryAddBrush(
             GetGeometry().MakeChild({thumbWidth, length}, {1, 0, 0, 1, x, top}, {}, {}),
             style.scrollThumb.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1},

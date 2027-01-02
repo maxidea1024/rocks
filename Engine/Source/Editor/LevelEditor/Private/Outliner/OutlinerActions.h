@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <EditorBackend/WorldEditing/ActorRename.h>
 #include <Object/AssetId.h>
 
 namespace rocks::editor {
@@ -15,16 +16,6 @@ namespace rocks::editor {
 class EditCommands;
 class EditDocument;
 class WorldCommands;
-
-// 이름 검사 결과다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.5절 세부 3 — UE
-// FActorTreeItem::ValidateLabel).
-enum class OutlinerLabelIssue : uint8 {
-    None,
-    // 앞뒤 공백을 자르면 비었다("The name cannot be empty").
-    Empty,
-    // Actor::MaxLabelBytes를 넘는다("The name is too long").
-    TooLong
-};
 
 // Outliner 동작의 대상이다(레벨 세션에서 만든다 — 시험은 자기 World·문서·명령으로 만든다). 모두
 // 같은 문서(World 문서)와 그 표를 가리킨다.
@@ -70,13 +61,13 @@ struct OutlinerAssetPlacement {
 //
 // 사용 예:
 //   OutlinerEditTarget target{&allocator, world, document, &commands, &structure};
-//   if (OutlinerActions::ValidateLabel(text) == OutlinerLabelIssue::None) {
+//   if (OutlinerActions::ValidateLabel(text) == ActorLabelIssue::None) {
 //       auto renamed = OutlinerActions::Rename(target, document->Revision(), actor, text);
 //   }
 class OutlinerActions final {
 public:
     // 이름 바꾸기 범위·부착 범위 제목이다(UE ActorTreeItem.cpp 279행·ActorMode.cpp 846·904행).
-    static constexpr StringView RenameTitle = "Rename Actor";
+    static constexpr StringView RenameTitle = ActorRename::OneTitle;
     static constexpr StringView AttachTitle = "Attach actors";
     static constexpr StringView DetachTitle = "Detach actors";
     // 배치 범위 제목이다(Docs/Design/RocksStrata STD186 — UE
@@ -87,7 +78,7 @@ public:
 
     // 앞뒤 ASCII 공백을 자른 이름이다(UE FText::TrimPrecedingAndTrailing).
     static StringView TrimLabel(StringView text) noexcept;
-    static OutlinerLabelIssue ValidateLabel(StringView text) noexcept;
+    static ActorLabelIssue ValidateLabel(StringView text) noexcept;
 
     // actor의 label을 자른 text로 바꾼다(범위 "Rename Actor" 안 SetProperty). 지금 label과 같으면
     // 아무것도 하지 않고 성공이다(기록 없음). 검사에 걸리면 Rejected·InvalidValue다.
