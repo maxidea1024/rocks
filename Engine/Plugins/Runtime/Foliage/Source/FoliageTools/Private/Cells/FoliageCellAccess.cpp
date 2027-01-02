@@ -7,7 +7,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Foliage/Display/FoliageWorldSubsystem.h>
+#include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <FoliageTools/Stroke/FoliageChangeSink.h>
+#include <FoliageTools/Surface/FoliageSurfaceBase.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
 #include <World/World.h>
@@ -29,6 +31,14 @@ ObjectHandle EditableFoliageLevel(World& world, FoliageChangeSink& sink,
     return level && IsSavedFoliageCell(world, owner.Value()) && sink.CanEdit(world, level.Value())
                ? level.Value()
                : ObjectHandle{};
+}
+
+ObjectHandle FoliageLevelFor(World& world, const FoliageSurfaceBase& base) noexcept {
+    auto owner = world.With<Component>(
+        base.component, [](const Component& value) noexcept { return value.GetOwner(); });
+    auto level =
+        owner ? world.GetActorLevel(owner.Value()) : Result<ObjectHandle>::Failure(owner.Error());
+    return level ? level.Value() : FoliageDefaultLevel(world);
 }
 
 } // namespace rocks

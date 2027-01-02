@@ -17,6 +17,7 @@
 namespace rocks {
 
 class FoliageChangeSink;
+struct FoliageEditState;
 class FoliagePaintType;
 class World;
 
@@ -84,15 +85,13 @@ public:
     void Cancel() noexcept;
 
 private:
-    struct State;
-
-    explicit FoliageInstanceEdit(UniquePtr<State>&& state) noexcept;
+    explicit FoliageInstanceEdit(UniquePtr<FoliageEditState>&& state) noexcept;
 
     // 고치기 전마다 부른다. 기록할 수 없게 되었으면 취소한다.
     Result<void> CheckOpen() noexcept;
 
     // 끝났으면 비어 있다.
-    UniquePtr<State> state_;
+    UniquePtr<FoliageEditState> state_;
 };
 
 } // namespace rocks

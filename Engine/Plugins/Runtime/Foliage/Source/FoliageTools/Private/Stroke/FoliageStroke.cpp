@@ -140,6 +140,14 @@ Result<FoliageStrokeOutcome> FoliageStroke::EraseOnActor(const FoliagePaintType&
                 : Result<FoliageStrokeOutcome>::Failure(open.Error());
 }
 
+Result<FoliageStrokeOutcome>
+FoliageStroke::Replace(Span<const FoliageSpawnedVolume> volumes,
+                       const FoliageSpawnDifference& difference) noexcept {
+    auto open = CheckOpen();
+    return open ? state_->Replace(volumes, difference)
+                : Result<FoliageStrokeOutcome>::Failure(open.Error());
+}
+
 bool FoliageStroke::HasPlaced(const FoliageInstanceKey& key) const noexcept {
     return state_ && state_->edits.IsAdded(key);
 }

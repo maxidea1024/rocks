@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <FoliageTools/Stroke/FoliageBrush.h>
@@ -19,6 +20,8 @@ class FoliageInstanceSearch;
 class FoliagePaintType;
 class World;
 struct FoliageInstanceKey;
+struct FoliageSpawnDifference;
+struct FoliageSpawnedVolume;
 
 // 단추를 누른 때부터 뗄 때까지의 획 하나다(Docs/Design/Foliage 9.7절). 붓이 움직일 때마다 함수
 // 하나를 부르고 Finish나 Cancel로 끝낸다. 끝내지 않고 없애면 취소다.
@@ -96,6 +99,12 @@ public:
     // 없음 DependencyFailed.
     Result<FoliageStrokeOutcome> EraseOnActor(const FoliagePaintType& type,
                                               ObjectHandle actor) noexcept;
+
+    // volumes가 심은 식생을 difference만큼 바꾼다(절차 배치). difference는 같은 volumes로 방금 구한
+    // 것이어야 하고, 이 획의 settings와 gridSize, runtimeGrid, worldLayers가 같아야 한다. 오류:
+    // difference의 번호가 틀림 InvalidArgument, 그 밖의 오류면 일부만 바꾸었을 수 있다.
+    Result<FoliageStrokeOutcome> Replace(Span<const FoliageSpawnedVolume> volumes,
+                                         const FoliageSpawnDifference& difference) noexcept;
 
     // 이 획이 놓은 식생인지다. 끝난 획이면 거짓이다.
     //

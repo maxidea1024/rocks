@@ -6,7 +6,7 @@
 
 편집 World의 Actor 여럿을 한 번에 복제하고 기록하는 함수 `DuplicateActorsRecorded`다. Duplicate 명령(Strata)과 지형의 script brush 목록이 쓴다. [40장](40-PeerRequests.ko.md) NP3(편집 데이터 hook의 용도 `Duplicate`)을 여기서 쓴다.
 
-상태: 개정 5(2026-12-29 — `Terrain`을 복제할 수 있음, AD3b 리뷰 반영). 개정 4는 일부와 등록 전 hook(Terrain AD3b)이다. 개정 3은 AD1 구현이다. 바뀐 것은 59.10절에 있다.
+상태: 개정 6(2027-01-01 — 원본과 사본의 짝, 59.11절. 식생 FL4d). 개정 5(2026-12-29 — `Terrain`을 복제할 수 있음, AD3b 리뷰 반영). 개정 4는 일부와 등록 전 hook(Terrain AD3b)이다. 개정 3은 AD1 구현이다. 바뀐 것은 59.10절에 있다.
 
 ### 59.1 확인한 UE 5.8 사실
 
@@ -169,6 +169,7 @@ EditorTests의 `ActorDuplicate_*`.
 | 한도 | 노드가 4096개를 넘는 복제 |
 | 실패 | 등록 실패, 편집 데이터의 쓰기와 읽기 실패, 할당 실패를 자리마다 |
 | 일부 | 일부의 일부, 목록에도 있는 일부, 까닭마다 거부, undo와 redo |
+| 짝 | Actor와 Component의 짝, 사본의 사본, 닫힌 뒤와 열린 Transaction이 없을 때는 비어 있음 |
 | 등록 전 hook | 때와 차례, 묶음마다 다른 새 Guid, hook의 실패, redo에서 부르지 않음 |
 
 ### 59.10 교차 검증에서 바뀐 것
@@ -186,3 +187,24 @@ EditorTests의 `ActorDuplicate_*`.
 | 기본 그래프 한도 | 레벨 본문과 같은 한도 |
 | `EntityRef`를 고친다 | `EntityRef`는 저장하는 필드가 아니다. `SoftEntityId`만 고친다 |
 | UE 사실 여섯 줄 | 근거와 조건을 고쳤다(59.1절) |
+
+### 59.11 원본과 사본의 짝
+
+사본을 만든 것을 보고 딸린 자료도 복사하려는 플러그인이 쓴다. 식생은 바위의 사본에 그 위의 풀을 복사한다([Foliage 12.7절](../Foliage/12-Fl4Details.ko.md)).
+
+```cpp
+// EditorBackend/Transactions/CopiedObject.h
+struct CopiedObject {
+    ObjectHandle source;
+    ObjectHandle copy;
+};
+
+// TransactionHistory
+Result<void> NoteCopies(Span<const ObjectHandle> sources, Span<const ObjectHandle> copies) noexcept;
+Result<void> CollectOpenCopies(Array<CopiedObject>& out) const noexcept;
+```
+
+- `DuplicateActorsRecorded`와 [`DuplicateComponentsRecorded`](62-ComponentDuplicate.ko.md)가 복제한 모든 객체(Actor, Component, 그 하위 객체)의 짝을 구조 단계를 기록하기 전에 남긴다. 남기지 못하면(할당 실패) 복제도 실패하고 사본을 지운다.
+- 읽는 때는 `TransactionClosingListener` 안이다. 닫거나 취소하면 버린다. undo와 redo에는 없다. 읽는 쪽이 그때 만든 것은 같은 Transaction에 들어 함께 되돌아간다.
+- 같은 Transaction에서 지운 객체도 들어 있다. 저장하지 않는 객체(생성 함수가 만든 Component)는 복제하지 않으므로 짝이 없다.
+- 뒤에 생길 붙이기(AD4)도 원본이 살아 있으면 같은 함수로 남긴다.

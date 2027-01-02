@@ -20,6 +20,15 @@ struct TriangleBvhHit {
     bool backFace = false;
 };
 
+// 광선 질의가 볼 삼각형의 쪽이다.
+enum class TriangleBvhSide : uint8 {
+    Both,
+    // 광선이 앞면으로 들어가는 것만이다.
+    Front,
+    // 광선이 뒷면에서 나오는 것만이다.
+    Back
+};
+
 // 이진 BVH다. 답은 나무 모양과 무관하게 정해진다: 거리는 모든 삼각형 가운데 가장 작은 값이고, 같은
 // 거리에서 맞은 삼각형은 번호가 작은 쪽이다. 계산은 모두 double이라 한 모서리를 나눠 가진 두 삼각형
 // 사이로 광선이 새지 않는다.
@@ -51,8 +60,10 @@ public:
 
     // origin에서 origin + direction까지의 선분이 처음 맞는 삼각형이다. 모서리와 꼭짓점에 닿은 것도
     // 맞은 것이고, 삼각형 면과 나란한 광선은 그 삼각형을 맞지 않는다.
-    TriangleBvhHit ClosestHit(const Vec3d& origin, const Vec3d& direction) const noexcept {
-        return ClosestHitAfter(origin, direction, 0.0, TriangleBvhNoTriangle);
+    // side로 한쪽 면만 볼 수 있다.
+    TriangleBvhHit ClosestHit(const Vec3d& origin, const Vec3d& direction,
+                              TriangleBvhSide side = TriangleBvhSide::Both) const noexcept {
+        return ClosestHitAfter(origin, direction, 0.0, TriangleBvhNoTriangle, side);
     }
 
     // 같은 선분에서 distance가 minimum 이상이고 skip이 아닌 첫 삼각형이다. 광선 하나가 지나는
@@ -65,7 +76,8 @@ public:
     //       hit = bvh.ClosestHitAfter(origin, direction, NextStart(hit), hit.triangle);
     //   }
     TriangleBvhHit ClosestHitAfter(const Vec3d& origin, const Vec3d& direction, double minimum,
-                                   uint32 skip) const noexcept;
+                                   uint32 skip,
+                                   TriangleBvhSide side = TriangleBvhSide::Both) const noexcept;
 
 private:
     // count가 0이면 안쪽 마디이고 first는 왼쪽 자식이다(오른쪽은 first + 1). 아니면 잎이고

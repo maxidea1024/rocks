@@ -259,6 +259,7 @@ CommandResult PlacementMenus::PlaceAsset(Allocator& allocator,
     const PlacementEditTarget edit = MakePlacementEditTarget(allocator, context);
     const OutlinerAssetPlacement items[] = {{.actor = asset.actor,
                                              .rootField = asset.rootField,
+                                             .isActorField = asset.isActorField,
                                              .labelBase = asset.Name(),
                                              .asset = found ? id : AssetId{}}};
     return OutlinerActions::PlaceAssetActors(edit.target, edit.revision, items, location,
