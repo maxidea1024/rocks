@@ -1,5 +1,5 @@
 #include "../Private/RendererMaterialDraw.h"
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "RuntimeVirtualTextureTestBench.h"
 
 #include <Base/InitializerList.h>
@@ -235,7 +235,7 @@ TEST(RuntimeVirtualTextureFeedback_BindsWithTheMaterial) {
 
 // 판을 만들지 못한 장면은 적지 않고, 이어지는 실패는 한 번만 알린다.
 TEST(RuntimeVirtualTextureFeedback_ReportsAFailedBoardOnce) {
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     Bench bench;
     RuntimeVirtualTextureFeedback feedback;

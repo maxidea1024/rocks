@@ -97,10 +97,10 @@ bool ShaderSetSlot::ApplyPending(PipelineCache* cache) noexcept {
         }
     }
 
-    // 옛 집합의 파이프라인 캐시 항목과 장치 셰이더를 회수한다(epoch가 달라 새 항목과 섞이지
-    // 않는다).
+    // 새 집합에 같은 코드가 없는 파이프라인과 옛 집합의 장치 셰이더를 회수한다. 교체와 회수는 모두
+    // 이 lane이 하므로 current_는 여기서 바뀌지 않는다.
     if (cache != nullptr) {
-        cache->RetireSet(*previous);
+        cache->ReplaceSet(*previous, *Current());
     }
 
     previous->Retire();

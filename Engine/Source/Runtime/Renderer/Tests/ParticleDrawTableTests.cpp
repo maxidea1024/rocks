@@ -1,5 +1,5 @@
 #include "../../../../Shaders/Shared/ParticleSpriteRecordLayout.h"
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "RendererTestMaterials.h"
 
 #include <Base/InitializerList.h>
@@ -741,7 +741,7 @@ TEST(ParticleDrawTable_OrderRecordSurvivesMemoryFailure) {
     screen.view = render::ViewId{SlotHandle{3, 1}};
     const uint32 farFirst[2] = {1, 0};
 
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     test::NFailAllocator failing(bench.allocator);
     // 화면마다 기록 하나다. 기록 배열이 처음 자라는 자리와, 이미 기록이 있을 때 다시 자라는 자리를

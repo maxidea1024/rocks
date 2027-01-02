@@ -626,6 +626,16 @@ public:
     virtual Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                               Span<const uint8> initial) noexcept = 0;
 
+    // 내용이 모두 0인 버퍼를 만든다. 크기만큼의 0을 CPU에서 만들어 올리지 않으므로 큰 버퍼는
+    // 이것으로 만든다. D3D12는 만든 자원이 이미 0이고, Vulkan과 Metal은 GPU가 채운다. D3D11과 GL
+    // ES는 그런 명령이 없어 CPU의 0을 넘긴다. 첫 내용은 CreateBuffer의 initial과 같은 때에
+    // 들어간다. 실패: CreateBuffer와 같다. 가속 구조 저장소는 빌드가 채우므로 InvalidArgument다.
+    // 사용 예(큰 표를 늘린다 — 옛 내용은 GPU가 옮긴다):
+    //   auto grown = device.CreateZeroedBuffer(biggerDesc);
+    //   device.UploadBufferFromBuffer(grown.Value(), 0, current, 0, currentBytes);
+    //   device.Retire(current);
+    virtual Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept = 0;
+
     // buffer의 범위를 셰이더가 읽거나(Read, SRV) 쓰는(ReadWrite, UAV) view를 만든다(GX2). view는
     // 버퍼 자원을 붙들므로 버퍼를 먼저 Retire해도 view가 산다. Read view는
     // CommandContext::SetBufferView로 묶고, ReadWrite view는 compute 단계(GX3·GX4)에서 묶는다.
@@ -1040,6 +1050,16 @@ public:
     virtual Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                          TextureHandle source, uint32 sourceMip,
                                          uint32 mipCount) noexcept = 0;
+
+    // 버퍼 구간을 다른 버퍼로 복사한다(GPU 복사). 큰 버퍼로 바꾸며 옛 내용을 옮길 때 쓴다. 프레임
+    // 기록이 아니라 업로드 기록에 쌓이고, 실행 순서는 UpdateBuffer와 같다: 앞서 부른 업로드 뒤,
+    // 뒤에 부른 업로드와 다음 제출 앞이다. 그래서 복사한 뒤 UpdateBuffer로 올린 값이 남는다. 부른
+    // 뒤 source를 바로 Retire해도 된다(복사가 끝날 때까지 장치가 붙든다). 프레임 안에서 순서대로
+    // 복사하려면 CommandContext::CopyBuffer를 쓴다. 실패: 모르는 handle StaleHandle, 같은
+    // 버퍼이거나 CheckBufferCopy 규칙 위반 InvalidArgument.
+    virtual Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                                BufferHandle source, uint64 sourceOffset,
+                                                uint64 size) noexcept = 0;
 
     // RenderTarget 텍스처의 모든 mip과 층(cube 면, 3D 깊이 면)을 color로 지운다
     // (Docs/Design/RenderTargetTexture 5.1절). 패스의 load clear는 mip과 층 하나씩이라 패스가

@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Thread.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCreationLog.h>
 #include <RenderBase/ShaderParameters.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderBindingLayout.h>
@@ -544,7 +545,8 @@ TEST(PipelineCache_HitsMissesLinkAndRetire) {
         auto named = cache.FindOrCreate(request);
         REQUIRE(named);
         CHECK(cache.Misses() == 5 && cache.Size() == 5);
-        CHECK(set.LeaseCount() == 5);
+        // lease는 만드는 동안만 잡는다.
+        CHECK(set.LeaseCount() == 0);
         // VS·PS 순서가 뒤바뀐 요청은 단계 검사로 거부한다.
         GraphicsPipelineRequest swapped = request;
         swapped.vertexEntry = request.pixelEntry;
@@ -574,15 +576,48 @@ TEST(PipelineCache_HitsMissesLinkAndRetire) {
         request.pixelEntry = TypedShader<SetTestPixel>::Find(linked).Value().Entry();
         const uint64 calls = device.PipelineCreateCalls();
         CHECK(cache.FindOrCreate(request).Error() == ErrorCode::InvalidArgument);
-        CHECK(cache.LastLinkFailure()[0] != '\0');
+        CHECK(!cache.LastFailure().View().IsEmpty());
         CHECK(device.PipelineCreateCalls() == calls && cache.Size() == 0);
         linked.Retire();
         CHECK(cache.FindOrCreate(request).Error() == ErrorCode::Destroyed);
     }
 }
 
-// pixelSet(23.5절 개정 33): VS와 PS를 다른 집합에서 잇는다. 키에 PS 집합 epoch가 들고, 항목은 두
-// 집합의 lease를 잡으며, 어느 쪽 집합을 Retire해도 그 항목이 Retire된다.
+// 기록에는 VS와 PS의 이름이 남고, 집합이 사라진 뒤에도 읽을 수 있다.
+TEST(PipelineCache_GraphicsWritesTheCreationLog) {
+    Registry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(Allocator_());
+    PipelineCreationLog log;
+    {
+        ShaderSetDesc desc = SetDesc(device, types);
+        desc.pipelineLog = &log;
+        ShaderSet set(desc);
+        REQUIRE(OpenWith(set, types, {}));
+        PipelineCache cache(Allocator_(), device);
+        GraphicsPipelineRequest request;
+        request.set = &set;
+        request.vertexEntry = TypedShader<SetTestVertex>::Find(set).Value().Entry();
+        request.pixelEntry = TypedShader<SetTestPixel>::Find(set).Value().Entry();
+        request.state.colorFormats[0] = graphics::PixelFormat::RGBA8Unorm;
+        REQUIRE(cache.FindOrCreate(request));
+        REQUIRE(cache.FindOrCreate(request));
+        request.state.raster.cullMode = graphics::CullMode::Front;
+        REQUIRE(cache.FindOrCreate(request));
+    }
+
+    CHECK(log.Stats().Created() == 2 && log.Stats().failed == 0);
+    PipelineCreationRecord records[3];
+    REQUIRE(log.Slowest(records) == 2);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(StringView(records[index].shaders[0]) == SetTestVertex::Type.name);
+        CHECK(StringView(records[index].shaders[1]) == SetTestPixel::Type.name);
+        CHECK(records[index].bundleId == 0 && records[index].permutations[0] == 0);
+    }
+}
+
+// pixelSet(23.5절 개정 33): VS와 PS를 다른 집합에서 잇는다. 키는 코드의 내용이라 집합이 달라도
+// 코드가 같으면 항목 하나를 함께 쓰고, 쓰던 집합이 모두 사라질 때 Retire된다.
 TEST(PipelineCache_PixelSetFromAnotherShaderSet) {
     Registry types;
     REQUIRE(types.registered);
@@ -604,22 +639,30 @@ TEST(PipelineCache_PixelSetFromAnotherShaderSet) {
     auto first = cache.FindOrCreate(request);
     REQUIRE(first);
     CHECK(device.LastPipelineVertexShader() == vertex.Value().DeviceShader().Value());
-    CHECK(vertexSet.LeaseCount() == 1 && pixelSet.LeaseCount() == 1);
-    // 같은 번호라도 PS 집합이 VS 집합이면 다른 항목이다(키의 PS 집합 epoch).
+    CHECK(vertexSet.LeaseCount() == 0 && pixelSet.LeaseCount() == 0);
+    // PS 집합이 달라도 코드가 같으면 같은 항목이다.
     GraphicsPipelineRequest same = request;
     same.pixelSet = nullptr;
     auto other = cache.FindOrCreate(same);
     REQUIRE(other);
-    CHECK(!(other.Value() == first.Value()) && cache.Size() == 2);
-    CHECK(vertexSet.LeaseCount() == 2 && pixelSet.LeaseCount() == 1);
-    CHECK(cache.FindOrCreate(request).Value() == first.Value() && cache.Hits() == 1);
-    // PS 집합을 Retire하면 그 집합을 쓴 항목만 Retire되고 두 lease를 놓는다.
+    CHECK(other.Value() == first.Value() && cache.Size() == 1 && cache.Hits() == 1);
+    CHECK(cache.FindOrCreate(request).Value() == first.Value() && cache.Hits() == 2);
+    // PS 집합을 Retire해도 VS 집합만으로 쓰는 몫이 남아 있다.
     cache.RetireSet(pixelSet);
-    CHECK(cache.Size() == 1 && vertexSet.LeaseCount() == 1 && pixelSet.LeaseCount() == 0);
+    CHECK(cache.Size() == 1 && device.LivePipelines() == 1);
     pixelSet.Retire();
     CHECK(cache.FindOrCreate(request).Error() == ErrorCode::Destroyed);
     cache.RetireSet(vertexSet);
-    CHECK(cache.Size() == 0 && vertexSet.LeaseCount() == 0);
+    CHECK(cache.Size() == 0 && device.LivePipelines() == 0);
+
+    // 두 집합의 쌍으로만 쓴 항목은 PS 집합만 사라져도 Retire된다.
+    ShaderSet lastPixelSet(SetDesc(device, types));
+    REQUIRE(OpenWith(lastPixelSet, types, {}));
+    request.pixelSet = &lastPixelSet;
+    REQUIRE(cache.FindOrCreate(request));
+    CHECK(cache.Size() == 1);
+    cache.RetireSet(lastPixelSet);
+    CHECK(cache.Size() == 0 && device.LivePipelines() == 0);
 }
 
 TEST(ShaderBindingMap_RootConstantsAndBlocks) {

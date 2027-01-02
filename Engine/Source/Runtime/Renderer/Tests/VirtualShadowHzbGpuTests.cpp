@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "VirtualShadowGpuBench.h"
 
 #include <Core/Containers/Array.h>
@@ -19,9 +19,9 @@
 // 시험(VirtualShadowOcclusionTests)과 실제 장치의 자기 시험이 본다.
 namespace rocks::render::virtual_shadow_hzb_gpu_tests {
 
+using render::testing::CapturedLogs;
 using renderer_gpu_virtual_shadow_tests::Bench;
 using renderer_gpu_virtual_shadow_tests::HeapBench;
-using renderer_test::CapturedLogs;
 
 constexpr uint32 PoolPages = 1024;
 constexpr StringView NewPass = "Renderer.VirtualShadowNewHzb";

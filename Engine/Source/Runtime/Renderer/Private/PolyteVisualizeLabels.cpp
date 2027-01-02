@@ -1,24 +1,19 @@
 #include <Renderer/PolyteVisualizeLabels.h>
 
 #include <Core/Math/Color.h>
-#include <Core/Text/StringBuilder.h>
 #include <Renderer/PolyteFallbackRows.h>
 #include <Renderer/PolyteStatistics.h>
 #include <Renderer/PostCanvasText.h>
 #include <Shared/PolyteVisibilityLayout.h>
 
+#include "VisualizationLabelWriter.h"
+
 namespace rocks::render {
 
 namespace polyte_visualize_labels {
 
-constexpr int32 LabelX = 20;
-constexpr int32 LabelY = 20;
-constexpr int32 LabelStep = 14;
 // Overview의 칸 안에서 이름의 자리다.
 constexpr int32 TileInset = 6;
-constexpr usize LineBytes = 160;
-constexpr LinearColor TitleColor{1.0f, 1.0f, 0.0f, 1.0f};
-constexpr LinearColor TextColor{1.0f, 1.0f, 1.0f, 1.0f};
 
 const char* NameOf(PolyteVisualization mode) noexcept {
     switch (mode) {
@@ -57,42 +52,8 @@ const char* NameOf(PolyteVisualization mode) noexcept {
     return "";
 }
 
-// 줄을 위에서 아래로 쌓는다.
-class LabelWriter {
-public:
-    explicit LabelWriter(PostCanvasText& canvas) noexcept : canvas_(canvas) {
-    }
-
-    void Text(const char* text, LinearColor color = TextColor) noexcept {
-        Add(LabelX, y_, StringView(text), color);
-        y_ += LabelStep;
-    }
-
-    template <class... Arguments>
-    void Format(LinearColor color, StringView format, const Arguments&... arguments) noexcept {
-        char storage[LineBytes];
-        FixedStringBuilder line{Span<char>(storage)};
-        if (line.TryAppendFormat(format, arguments...).IsOk()) {
-            Add(LabelX, y_, line.View(), color);
-            y_ += LabelStep;
-        }
-    }
-
-    void Add(int32 x, int32 y, StringView text, LinearColor color) noexcept {
-        count_ += canvas_.AddShadowedString(x, y, text, color) ? 1u : 0u;
-    }
-
-    uint32 Count() const noexcept {
-        return count_;
-    }
-
-private:
-    PostCanvasText& canvas_;
-    int32 y_ = LabelY;
-    uint32 count_ = 0;
-};
-
-void AddMeaning(LabelWriter& writer, const PolyteVisualizationLabels& labels) noexcept {
+void AddMeaning(VisualizationLabelWriter& writer,
+                const PolyteVisualizationLabels& labels) noexcept {
     switch (labels.mode) {
     case PolyteVisualization::RasterMode:
         writer.Text("Blue: software");
@@ -117,8 +78,8 @@ void AddMeaning(LabelWriter& writer, const PolyteVisualizationLabels& labels) no
              ++index) {
             const PolyteFallbackReason reason = static_cast<PolyteFallbackReason>(index);
             if (labels.fallbacks->counts[index] != 0) {
-                writer.Format(LinearColor::FromSRGB(PolyteFallbackColorOf(reason)), "{}: {}",
-                              PolyteFallbackNameOf(reason), labels.fallbacks->counts[index]);
+                writer.FormatColored(LinearColor::FromSRGB(PolyteFallbackColorOf(reason)), "{}: {}",
+                                     PolyteFallbackNameOf(reason), labels.fallbacks->counts[index]);
             }
         }
 
@@ -128,37 +89,37 @@ void AddMeaning(LabelWriter& writer, const PolyteVisualizationLabels& labels) no
     }
 }
 
-void AddStatistics(LabelWriter& writer, const PolyteStatistics& statistics) noexcept {
+void AddStatistics(VisualizationLabelWriter& writer, const PolyteStatistics& statistics) noexcept {
     const PolyteCullCounters& culling = statistics.culling;
     const PolyteStreamingStats& streaming = statistics.streaming;
-    writer.Format(TextColor, "Instances {} ({} tested twice), nodes {}, candidate clusters {}",
+    writer.Format("Instances {} ({} tested twice), nodes {}, candidate clusters {}",
                   culling.instances, culling.postInstances, culling.nodes, culling.clusters);
-    writer.Format(TextColor, "Clusters {}: software {}, hardware {}", culling.visible,
+    writer.Format("Clusters {}: software {}, hardware {}", culling.visible,
                   culling.softwareClusters, culling.hardwareClusters);
-    writer.Format(TextColor, "Triangles {}: software {}, hardware {}",
+    writer.Format("Triangles {}: software {}, hardware {}",
                   uint64{culling.softwareTriangles} + culling.hardwareTriangles,
                   culling.softwareTriangles, culling.hardwareTriangles);
-    writer.Format(TextColor, "Voxels: clusters {} (hardware {}), bricks {}", culling.voxelClusters,
+    writer.Format("Voxels: clusters {} (hardware {}), bricks {}", culling.voxelClusters,
                   culling.hardwareVoxels, culling.bricks);
-    writer.Format(TextColor, "Displacement: patches {}, small triangles {} (largest pass)",
-                  culling.patches, culling.microTriangles);
-    writer.Format(TextColor, "Meshes {} of {} ready, list overflows {}", streaming.readyMeshes,
+    writer.Format("Displacement: patches {}, small triangles {} (largest pass)", culling.patches,
+                  culling.microTriangles);
+    writer.Format("Meshes {} of {} ready, list overflows {}", streaming.readyMeshes,
                   streaming.meshes, statistics.overflows);
-    writer.Format(TextColor, "Pages: root {}, streamed {}, requested {}, reading {}",
-                  streaming.rootPages, streaming.streamingPages, streaming.requestedPages,
-                  streaming.pendingReads);
-    writer.Format(TextColor, "Pages evicted {}, failed {}, quality {:.2f}", streaming.evictedPages,
+    writer.Format("Pages: root {}, streamed {}, requested {}, reading {}", streaming.rootPages,
+                  streaming.streamingPages, streaming.requestedPages, streaming.pendingReads);
+    writer.Format("Pages evicted {}, failed {}, quality {:.2f}", streaming.evictedPages,
                   streaming.failedPages, statistics.quality);
 }
 
 // 첫 칸은 원래 화면이고 이름 대신 위의 줄이 있다.
-void AddTileNames(LabelWriter& writer, IntVec2 size) noexcept {
+void AddTileNames(VisualizationLabelWriter& writer, IntVec2 size) noexcept {
     constexpr int32 Columns = static_cast<int32>(polyte_layout::PolyteOverviewColumns);
     constexpr int32 Rows = static_cast<int32>(polyte_layout::PolyteOverviewRows);
     for (int32 tile = 1; tile < Columns * Rows; ++tile) {
-        writer.Add(tile % Columns * size.x / Columns + TileInset,
-                   tile / Columns * size.y / Rows + TileInset,
-                   StringView(NameOf(static_cast<PolyteVisualization>(tile))), TitleColor);
+        writer.AddAt(tile % Columns * size.x / Columns + TileInset,
+                     tile / Columns * size.y / Rows + TileInset,
+                     StringView(NameOf(static_cast<PolyteVisualization>(tile))),
+                     VisualizationLabelWriter::TitleColor);
     }
 }
 
@@ -171,8 +132,8 @@ uint32 AddPolyteVisualizationLabels(PostCanvasText& canvas,
         return 0;
     }
 
-    LabelWriter writer(canvas);
-    writer.Text(NameOf(labels.mode), TitleColor);
+    VisualizationLabelWriter writer(canvas);
+    writer.Title(NameOf(labels.mode));
     AddMeaning(writer, labels);
     if (labels.statistics != nullptr) {
         AddStatistics(writer, *labels.statistics);

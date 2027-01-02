@@ -130,7 +130,7 @@ Result<void> AllocateResource(FrameArena& arena, GraphState& state, uint32 index
 
     auto acquired = resource.kind == GraphResourceKind::Texture
                         ? state.pool->AcquireTexture(resource.textureDesc, pixels)
-                        : state.pool->AcquireBuffer(resource.bufferDesc);
+                        : state.pool->AcquireBuffer(PooledDesc(resource));
     if (!acquired) {
         return Result<void>::Failure(
             RecordGraphError(state, acquired.Error(), false, "'{}' could not be allocated ({})",
@@ -746,8 +746,20 @@ Result<void> PreparePass(FrameArena& arena, GraphState& state, uint32 pass) noex
             created = texture ? Result<SlotHandle>::Success(texture.Value().slot)
                               : Result<SlotHandle>::Failure(texture.Error());
         } else {
-            auto buffer = state.device->CreateBufferView(graphics::BufferHandle{resource.device},
-                                                         view.bufferDesc);
+            graphics::BufferViewDesc desc = view.bufferDesc;
+            // 풀의 버퍼는 그래프가 만든 크기보다 클 수 있다. 전체 view는 만든 크기까지만 본다
+            // (셰이더의 GetDimensions가 그 크기다).
+            if (!resource.imported && desc.elementCount == 0) {
+                auto resolved = graphics::ResolveBufferView(resource.bufferDesc, desc);
+                if (!resolved) {
+                    return Result<void>::Failure(resolved.Error());
+                }
+
+                desc.elementCount = resolved.Value().elementCount;
+            }
+
+            auto buffer =
+                state.device->CreateBufferView(graphics::BufferHandle{resource.device}, desc);
             created = buffer ? Result<SlotHandle>::Success(buffer.Value().slot)
                              : Result<SlotHandle>::Failure(buffer.Error());
         }

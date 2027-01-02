@@ -204,14 +204,20 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
                               const VirtualShadowMeshViewInputs& inputs) noexcept {
     using namespace virtual_shadow_mesh_gpu;
     using Out = Result<VirtualShadowMeshList>;
-    if (views_ >= viewCount_ || inputs.draws.candidates.IsEmpty() ||
+    if (inputs.draws.overflowed) {
+        Log::Error(LogRenderer,
+                   "The instances of the virtual shadow meshes do not fit in one list");
+        return Out::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (views_ >= viewCount_ || inputs.draws.batches.IsEmpty() ||
         inputs.templates.Size() != inputs.draws.drawCount || inputs.pages == nullptr ||
         inputs.pages->redraw == nullptr || inputs.scans == nullptr || !inputs.scans->ready) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
     RenderGraph& graph = frame.graph;
-    const uint32 candidates = static_cast<uint32>(inputs.draws.candidates.Size());
+    const uint32 batches = static_cast<uint32>(inputs.draws.batches.Size());
     const uint32 slots =
         static_cast<uint32>(inputs.templates.Size()) * layout::VirtualShadowMeshWindowSizes;
     const uint32 capacity =
@@ -297,10 +303,11 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
     }
 
     VirtualShadowMeshConstants constants{};
-    constants.virtualShadowMeshSizes = shader::ShaderUint4{
-        candidates, slots, capacity, VirtualShadowPoolRowPages(inputs.poolPages)};
+    constants.virtualShadowMeshSizes =
+        shader::ShaderUint4{batches, slots, capacity, VirtualShadowPoolRowPages(inputs.poolPages)};
     constants.virtualShadowMeshPlaces =
         shader::ShaderUint4{places.drawLists, places.lights, places.cameras, places.templates};
+    constants.virtualShadowMeshRuns = shader::ShaderUint4{places.runs, places.groups, 0, 0};
     shader::ShaderFloat3 high;
     shader::ShaderFloat3 low;
     SplitDoubleFloat(inputs.camera, high, low);
@@ -315,9 +322,7 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
                                            BindingNames(), parameters, constants,
                                            GraphTextureView{}, groups, name, indirect);
     };
-    if (auto added = dispatch(shaders_.cull, CullPassName,
-                              WrapGroupCount(GroupsFor(candidates, GroupThreads)));
-        !added) {
+    if (auto added = dispatch(shaders_.cull, CullPassName, WrapGroupCount(batches)); !added) {
         return Out::Failure(added.Error());
     }
 

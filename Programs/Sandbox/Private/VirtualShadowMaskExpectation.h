@@ -46,8 +46,12 @@ public:
         rocks::uint32 unreceived = 0;
         // 일부 광선만 막힌 화소의 수다.
         rocks::uint32 partial = 0;
-        // 그림의 평균의 차이다.
+        // 그림의 평균의 차이다. 첫째는 나올 수 있는 값의 폭을 뺀 것이고, 둘째는 기대값과 그대로
+        // 견준 것이다. 표면이 자기와 같은 깊이를 견주는 화소가 많으면 둘째만 크다.
         double meanDifference = 0.0;
+        double rawMeanDifference = 0.0;
+        // 반올림에 따라 답이 갈리는 화소의 수다.
+        rocks::uint32 ambiguous = 0;
         // 가장 크게 다른 화소다.
         rocks::IntVec2 worst;
         double worstActual = 0.0;

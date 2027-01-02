@@ -7,13 +7,13 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 
 // 게임이 부른 가상 텍스처의 다시 그리기와 미리 부르기를 장면이 받는 시험이다
 // (Docs/Design/VirtualTexture 8.3–8.4절).
 using namespace rocks;
 using namespace rocks::render;
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 
 namespace virtual_texture_request_tests_file {
 

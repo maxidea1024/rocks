@@ -1,11 +1,15 @@
 #include <RenderGraph/GraphResourcePool.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <Platform/Memory.h>
 
 namespace rocks::render {
 
 namespace {
+
+constexpr LogCategory LogGraphPool{"RenderGraph.Pool"};
 
 // 텍스처 byte 추정이다(모든 mip·slice·깊이 면, 장치 정렬 제외, TextureDataBytes).
 uint64 TextureBytes(const graphics::TextureDesc& desc) noexcept {
@@ -55,6 +59,26 @@ bool GraphResourcePool::SameTextureKey(const graphics::TextureDesc& left,
            left.usage == right.usage && left.mipLevels == right.mipLevels &&
            left.sampleCount == right.sampleCount && left.swizzle == right.swizzle &&
            left.sampler == right.sampler;
+}
+
+graphics::BufferDesc
+GraphResourcePool::PooledBufferDesc(const graphics::BufferDesc& desc) noexcept {
+    if (!graphics::ValidateBufferDesc(desc) ||
+        graphics::HasAnyBufferUsage(desc.usage, graphics::BufferUsage::Constant |
+                                                    graphics::BufferUsage::AccelerationStructure) ||
+        desc.size > NumericLimits<uint64>::Max() - GraphBufferPageBytes) {
+        return desc;
+    }
+
+    graphics::BufferDesc pooled = desc;
+    pooled.size =
+        (desc.size + GraphBufferPageBytes - 1) / GraphBufferPageBytes * GraphBufferPageBytes;
+    // desc의 크기가 원소의 배수이므로 내림해도 desc보다 작아지지 않는다.
+    if (desc.stride != 0) {
+        pooled.size = pooled.size / desc.stride * desc.stride;
+    }
+
+    return pooled;
 }
 
 bool GraphResourcePool::SameBufferKey(const graphics::BufferDesc& left,
@@ -134,26 +158,16 @@ Result<GraphResourcePool::Acquired> GraphResourcePool::Acquire(const Key& key,
         entry.device = created.Value().slot;
         entry.bytes = TextureBytes(key.textureDesc);
     } else {
-        // 장치 계약이 생성 때 초기 내용을 요구하므로 0으로 채워 만든다. 가속 구조 저장소만 초기
-        // 내용을 받지 않는다(BufferUsage::AccelerationStructure).
-        const usize size = static_cast<usize>(key.bufferDesc.size);
-        const bool fills = graphics::AllowsBufferTransfer(key.bufferDesc.usage);
-        auto zeros = allocator_.Allocate(fills ? size : 1, alignof(uint64));
-        if (!zeros) {
-            return Result<Acquired>::Failure(zeros.Error());
-        }
-
-        platform::MemoryZero(zeros.Value(), fills ? size : 1);
-        auto created = device_.CreateBuffer(
-            key.bufferDesc,
-            Span<const uint8>(static_cast<const uint8*>(zeros.Value()), fills ? size : 0));
-        (void)allocator_.Deallocate(zeros.Value());
+        // 내용이 0인 버퍼로 만든다. 크기만큼의 0을 올리지 않는다. 가속 구조 저장소는 빌드가 채운다.
+        auto created = graphics::AllowsBufferTransfer(key.bufferDesc.usage)
+                           ? device_.CreateZeroedBuffer(key.bufferDesc)
+                           : device_.CreateBuffer(key.bufferDesc, {});
         if (!created) {
             return Result<Acquired>::Failure(created.Error());
         }
 
         entry.device = created.Value().slot;
-        entry.bytes = size;
+        entry.bytes = static_cast<usize>(key.bufferDesc.size);
     }
 
     auto added = entries_.TryAdd(entry);
@@ -163,7 +177,9 @@ Result<GraphResourcePool::Acquired> GraphResourcePool::Acquire(const Key& key,
     }
 
     bytes_ += entry.bytes;
+    textureBytes_ += key.texture ? entry.bytes : 0u;
     ++created_;
+    LogChange("created", key, 0);
     Acquired acquired;
     acquired.entry = GraphPoolEntry{added.Value()};
     acquired.device = entry.device;
@@ -286,22 +302,24 @@ usize GraphResourcePool::CollectReturned() noexcept {
 
 usize GraphResourcePool::Evict(uint64 frame) noexcept {
     frame_ = frame > frame_ ? frame : frame_;
+    ReportUse();
     (void)CollectReturned();
     EvictTransient(frame);
-    if (bytes_ <= config_.budgetBytes) {
-        return 0;
-    }
+    const bool overBudget = textureBytes_ > config_.budgetBytes;
 
-    // 후보: 쓰지 않음, retainFrames가 지났고, 마지막 사용 fence가 GPU에서 끝났다.
+    // 후보: 쓰지 않음, 유지 프레임 수가 지났고, 마지막 사용 fence가 GPU에서 끝났다.
     struct Candidate {
         SlotHandle slot;
         uint64 lastFrame = 0;
+        bool texture = false;
     };
 
     Array<Candidate> candidates(allocator_);
     for (auto it = entries_.begin(); it != entries_.end(); ++it) {
         const Entry& entry = *it;
-        if (entry.state != EntryState::Free || entry.lastFrame + config_.retainFrames > frame) {
+        const uint32 retain = entry.key.texture ? config_.retainFrames : config_.bufferRetainFrames;
+        if (entry.state != EntryState::Free || entry.lastFrame + retain > frame ||
+            (entry.key.texture && !overBudget)) {
             continue;
         }
 
@@ -310,19 +328,19 @@ usize GraphResourcePool::Evict(uint64 frame) noexcept {
             continue;
         }
 
-        if (!candidates.TryPushBack(Candidate{it.Handle(), entry.lastFrame})) {
+        if (!candidates.TryPushBack(Candidate{it.Handle(), entry.lastFrame, entry.key.texture})) {
             break;
         }
     }
 
-    // 오래된 순으로 예산 아래가 될 때까지 회수한다.
+    // 텍스처는 오래된 순으로 예산 아래가 될 때까지, 버퍼는 모두 회수한다.
     algo::Sort(candidates.View(), [](const Candidate& left, const Candidate& right) noexcept {
         return left.lastFrame < right.lastFrame;
     });
     usize evicted = 0;
     for (const Candidate& candidate : candidates) {
-        if (bytes_ <= config_.budgetBytes) {
-            break;
+        if (candidate.texture && textureBytes_ <= config_.budgetBytes) {
+            continue;
         }
 
         auto taken = entries_.TryTake(candidate.slot);
@@ -330,13 +348,58 @@ usize GraphResourcePool::Evict(uint64 frame) noexcept {
             continue;
         }
 
+        LogChange("evicted", taken.Value().key, frame - taken.Value().lastFrame);
         RetireEntry(taken.Value());
         bytes_ -= taken.Value().bytes;
+        textureBytes_ -= candidate.texture ? taken.Value().bytes : 0u;
         ++evicted_;
         ++evicted;
     }
 
     return evicted;
+}
+
+void GraphResourcePool::LogChange(StringView change, const Key& key, uint64 unusedFrames) noexcept {
+    if (!key.texture) {
+        Log::Debug(LogGraphPool,
+                   "Graph pool {Change} a buffer of {Bytes} bytes (usage {Usage}, unused for "
+                   "{Frames} frames)",
+                   change, key.bufferDesc.size, static_cast<uint32>(key.bufferDesc.usage),
+                   unusedFrames);
+        return;
+    }
+
+    const graphics::TextureDesc& desc = key.textureDesc;
+    Log::Debug(LogGraphPool,
+               "Graph pool {Change} a {Width}x{Height} {Format} texture ({Slices} slices, {Mips} "
+               "mips, usage {Usage}, unused for {Frames} frames)",
+               change, desc.width, desc.height,
+               StringView(graphics::GetPixelFormatInfo(desc.format).name),
+               graphics::TextureSliceCount(desc), desc.mipLevels, static_cast<uint32>(desc.usage),
+               unusedFrames);
+}
+
+void GraphResourcePool::ReportUse() noexcept {
+    if (++reportFrames_ < GraphPoolReportFrames) {
+        return;
+    }
+
+    const graphics::UploadStats uploads = device_.UploadStatistics();
+    const uint64 created = created_ - reportedCreated_;
+    const LogLevel level = created >= reportFrames_ ? LogLevel::Info : LogLevel::Debug;
+    Log::Write(level, LogGraphPool,
+               RuntimeTemplate{StringView(
+                   "Graph pool, last {Frames} graphs: {Created} resources created, {Reused} "
+                   "reused, {Dedicated} uploads outside the upload ring, {Wraps} ring wraps; "
+                   "holds {Mebibytes} MiB")},
+               reportFrames_, created, reused_ - reportedReused_,
+               uploads.dedicatedUploads - reportedDedicatedUploads_,
+               uploads.ringWraps - reportedRingWraps_, bytes_ >> 20);
+    reportFrames_ = 0;
+    reportedCreated_ = created_;
+    reportedReused_ = reused_;
+    reportedDedicatedUploads_ = uploads.dedicatedUploads;
+    reportedRingWraps_ = uploads.ringWraps;
 }
 
 void GraphResourcePool::Clear() noexcept {
@@ -350,6 +413,7 @@ void GraphResourcePool::Clear() noexcept {
 
         RetireEntry(entry);
         bytes_ -= entry.bytes;
+        textureBytes_ -= entry.key.texture ? entry.bytes : 0u;
         auto removed = entries_.TryRemove(slot);
         (void)removed;
     }

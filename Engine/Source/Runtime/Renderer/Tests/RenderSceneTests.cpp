@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "RendererTestMaterials.h"
 
 #include <Core/Diagnostics/LogSystem.h>
@@ -57,7 +57,7 @@ using render::SkinRecordBoneElements;
 using render::SkinRecordElementFloats;
 using render::SkinRecordHeaderElements;
 
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 
 constexpr const char* SceneViolationTemplate =
     "Render scene {Command} ignored for instance {Index}:{Generation}: {Reason}";

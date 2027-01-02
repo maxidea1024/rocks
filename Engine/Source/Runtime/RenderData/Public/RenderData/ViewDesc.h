@@ -214,6 +214,18 @@ enum class PolyteVisualization : uint8 {
 inline constexpr uint8 LastPolyteVisualization =
     static_cast<uint8>(PolyteVisualization::AssemblyParts);
 
+// 가상 그림자 시각화다(Docs/Design/VirtualShadows 13.6절 — UE r.Shadow.Virtual.Visualize). 화소마다
+// 방향광, 없으면 그 화소에 닿는 첫 지역 광원의 그림자를 본다.
+enum class VirtualShadowVisualization : uint8 {
+    None = 0,
+    // 읽는 clipmap 단계나 mip의 색이다. 페이지의 가장자리는 어둡다.
+    Detail = 1,
+    // 그 페이지를 이번 프레임에 얼마나 새로 그렸는지다.
+    Cache = 2
+};
+inline constexpr uint8 LastVirtualShadowVisualization =
+    static_cast<uint8>(VirtualShadowVisualization::Cache);
+
 // 표면 저장 시각화다(Docs/Design/LayeredSurface 13장 — UE Substrate 보기 메뉴). 표면이 없는 화소는
 // 어둡다.
 enum class LayeredVisualization : uint8 {
@@ -455,6 +467,10 @@ struct ViewDesc {
     // 톤 매핑한 화면을 Polyte의 상태로 덮는다(Docs/Design/Polyte 6.5절 — 에디터 보기 메뉴·시험).
     // 장치가 Polyte를 지원하지 않으면 한 번 알리고 화면을 그대로 둔다.
     PolyteVisualization polyteVisualization = PolyteVisualization::None;
+    // 톤 매핑한 화면을 가상 그림자의 상태로 덮는다(Docs/Design/VirtualShadows 13.6절 — 에디터 보기
+    // 메뉴·시험). 가상 그림자를 읽는 Deferred view만 그린다. 다른 view면 한 번 알리고 화면을 그대로
+    // 둔다.
+    VirtualShadowVisualization virtualShadowVisualization = VirtualShadowVisualization::None;
     // 톤 매핑한 화면을 표면 저장의 상태로 덮는다(Docs/Design/LayeredSurface 13장 — 에디터 보기
     // 메뉴·시험). Deferred view만 그린다. Forward+ view면 한 번 알리고 화면을 그대로 둔다.
     LayeredVisualization layeredVisualization = LayeredVisualization::None;

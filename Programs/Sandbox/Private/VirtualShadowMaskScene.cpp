@@ -1,4 +1,5 @@
 #include "VirtualShadowMaskScene.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Renderer/VirtualShadowDetail.h>
@@ -66,7 +67,7 @@ void VirtualShadowMaskScene::BuildLights() noexcept {
 }
 
 bool VirtualShadowMaskScene::BuildMaps() noexcept {
-    maps_.Begin(render::VirtualShadowSettings{});
+    maps_.Begin(PlainVirtualShadowSettings());
     for (uint32 index = 0; index < LightCount; ++index) {
         auto added = maps_.AddClipmap(index, 0, 1, lights_[index], world_.View().cameraLocation);
         if (!added) {

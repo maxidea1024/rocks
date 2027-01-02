@@ -1,8 +1,5 @@
 #include <Renderer/VirtualShadowRequestGpu.h>
 
-#include <Core/Diagnostics/Log.h>
-#include <Core/Move.h>
-#include <Renderer/RendererLog.h>
 #include <RendererShaders/VirtualShadowShaderParameters.h>
 #include <RendererShaders/VirtualShadowShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
@@ -10,6 +7,7 @@
 #include "EngineComputeDispatch.h"
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
+#include "VirtualShadowSharedPass.h"
 
 namespace rocks::render {
 
@@ -79,30 +77,10 @@ Result<void> AddPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shader
 Result<void> OpenVirtualShadowRequest(Allocator& allocator, ShaderSet& shaders,
                                       const SharedConstantSlotTable& slots,
                                       VirtualShadowRequestShaders& out) noexcept {
-    auto pass =
-        post_pass::OpenPass(allocator, shaders, VirtualShadowRequestComputeType, 0,
-                            shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>(),
-                            virtual_shadow_request_gpu::BindingNames());
-    if (!pass) {
-        return Result<void>::Failure(pass.Error());
-    }
-
-    if (!shaders.EntryFeaturesSupported(pass.Value().entry)) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    const char* reason = nullptr;
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(pass.Value().entry)};
-    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
-    if (!slotMap) {
-        Log::Error(LogRenderer, "Virtual shadow request shared constant map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(slotMap.Error());
-    }
-
-    out.pass = Move(pass.Value());
-    out.slots = slotMap.Value();
-    return Result<void>::Success();
+    return OpenVirtualShadowSharedPass(
+        allocator, shaders, slots, VirtualShadowRequestComputeType,
+        shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>(),
+        virtual_shadow_request_gpu::BindingNames(), out.pass, out.slots);
 }
 
 Result<void> AddVirtualShadowRequestPass(RenderGraph& graph, PipelineCache& cache,

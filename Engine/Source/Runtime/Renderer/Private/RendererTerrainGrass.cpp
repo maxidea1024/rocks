@@ -255,11 +255,9 @@ Result<RenderHandle> RendererGpu::AddTerrainGrassPass(
     auto pipeline = frame.cache->FindOrCreate(pipelineRequest);
     if (!pipeline) {
         Log::Error(LogRenderer,
-                   "The terrain grass map pipeline could not be created: {Error} (device: "
-                   "{Device})",
-                   ErrorCodeName(pipeline.Error()),
-                   pipeline.Error() == ErrorCode::DependencyFailed ? device.LastError()
-                                                                   : StringView());
+                   "The terrain grass map pipeline could not be created: {Error} "
+                   "({Reason})",
+                   ErrorCodeName(pipeline.Error()), frame.cache->LastFailure().View());
         return Exported::Failure(pipeline.Error());
     }
 

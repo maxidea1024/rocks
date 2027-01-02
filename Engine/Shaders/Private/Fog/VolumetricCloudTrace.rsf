@@ -547,31 +547,67 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
             }
 
             const float stepMeters = stepCm * VolumetricCloudCentimetersToMeters;
-            const float3 translated = origin + direction * t;
-            const float density = VolumetricCloudUpdate(translated, 0.0, cloudEmptySpaceSkipping.x);
-            const bool inLayer = VolumetricCloudPassNormAltitude > 0.0 && VolumetricCloudPassNormAltitude < 1.0;
+            // 가까운 칸은 매질을 여러 자리에서 읽어 평균한다(44.5g절 VC8c 21 — UE에 없음). 한 자리만 읽으면 간격보다 얇은
+            // 구름이 걸린 픽셀과 놓친 픽셀이 점으로 갈린다. 조명은 칸마다 한 번이라 값이 싸다.
+            const uint parts = VolumetricCloudNearPartCount(t, stepCm);
+            const float partCm = stepCm / float(parts);
+            const float cellStart = t - jitter * stepCm;
+            float density = 0.0;
+            bool inLayer = false;
+            // 읽은 자리의 소멸 합이다. 나머지 값은 소멸로 가중한 평균이고, 자리가 하나면 그 값 그대로다.
+            float partWeights = 0.0;
+            float sampleT = t;
+            float3 extinction = float3(0.0, 0.0, 0.0);
+            float3 albedo = float3(0.0, 0.0, 0.0);
+            float3 emissive = float3(0.0, 0.0, 0.0);
+            float ambientOcclusion = 0.0;
+            float normAltitude = 0.0;
+            float altitudeInLayerCm = 0.0;
+#if VOLUMETRIC_CLOUD_PHASE_PER_SAMPLE
+            float basePhase0 = 0.0;
+            float basePhase1 = 0.0;
+#endif
+            [loop] for (uint part = 0u; part < parts; ++part) {
+                const float partT = parts == 1u ? t : cellStart + (float(part) + jitter) * partCm;
+                const float partDensity = VolumetricCloudUpdate(origin + direction * partT, 0.0, cloudEmptySpaceSkipping.x);
+                density = max(density, partDensity);
+                if (partDensity > 0.0 && VolumetricCloudPassNormAltitude > 0.0 && VolumetricCloudPassNormAltitude < 1.0) {
+                    const float partNormAltitude = VolumetricCloudPassNormAltitude;
+                    const float partAltitudeCm = VolumetricCloudPassAltitudeInLayer;
+                    const SurfaceAttributes surface = EvaluateMaterialSurface(VolumetricCloudInputs);
+                    const float3 partExtinction = clamp(surface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
+                    const float partWeight = max(partExtinction.x, max(partExtinction.y, partExtinction.z));
+                    partWeights += partWeight;
+                    const float share = partWeights > 0.0 ? partWeight / partWeights : (inLayer ? 0.0 : 1.0);
+                    inLayer = true;
+                    extinction += partExtinction;
+                    // 실시간 sky light capture는 발광을 64512로 자른다(44.5f절 VC6d1 — UE MaterialMaxEmissiveValue, cloudFog.w).
+                    emissive += clamp(surface.emissive, 0.0, cloudFog.w > 0.0 ? cloudFog.w : VolumetricCloudMaxCoefficient);
+                    albedo += (saturate(surface.baseColor) - albedo) * share;
+                    ambientOcclusion += (surface.ambientOcclusion - ambientOcclusion) * share;
+                    normAltitude += (partNormAltitude - normAltitude) * share;
+                    altitudeInLayerCm += (partAltitudeCm - altitudeInLayerCm) * share;
+                    sampleT += (partT - sampleT) * share;
+#if VOLUMETRIC_CLOUD_PHASE_PER_SAMPLE
+                    basePhase0 += (VolumetricCloudLightPhase(phaseCos0) - basePhase0) * share;
+                    basePhase1 += (VolumetricCloudLightPhase(phaseCos1) - basePhase1) * share;
+#endif
+                }
+            }
+
+            extinction /= float(parts);
+            emissive /= float(parts);
+            const float3 translated = origin + direction * sampleT;
             // 보수 밀도 0이면 설정 수만큼 건너뛴다(UE :858–866 — i += 수 − 1, t += 수 × step).
             float advance = stepCm;
             if (!(density > 0.0)) {
                 sampleIndex += skipSamples - 1u;
                 advance = float(skipSamples) * stepCm;
             } else if (inLayer) {
-                const SurfaceAttributes surface = EvaluateMaterialSurface(VolumetricCloudInputs);
-                const float3 extinction = clamp(surface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
-                const float3 albedo = saturate(surface.baseColor);
-                // 실시간 sky light capture는 발광을 64512로 자른다(44.5f절 VC6d1 — UE MaterialMaxEmissiveValue, cloudFog.w).
-                const float3 emissive =
-                    clamp(surface.emissive, 0.0, cloudFog.w > 0.0 ? cloudFog.w : VolumetricCloudMaxCoefficient);
-#if VOLUMETRIC_CLOUD_PHASE_PER_SAMPLE
-                const float basePhase0 = VolumetricCloudLightPhase(phaseCos0);
-                const float basePhase1 = VolumetricCloudLightPhase(phaseCos1);
-#endif
-                const float normAltitude = VolumetricCloudPassNormAltitude;
                 // closest 깊이 앞 표본이다(UE :838–839).
-                const bool closestSample = minMax && t <= closestCm;
-                const float altitudeInLayerCm = VolumetricCloudPassAltitudeInLayer;
+                const bool closestSample = minMax && sampleT <= closestCm;
 #if VOLUMETRIC_CLOUD_OVERRIDE_AMBIENT_OCCLUSION
-                float3 skyHere = distantSky * surface.ambientOcclusion;
+                float3 skyHere = distantSky * ambientOcclusion;
 #else
                 float3 skyHere = distantSky * saturate(cloudShadow.z + normAltitude);
 #endif
@@ -736,17 +772,17 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
                 // 앞 깊이(UE :1226–1230 — 소멸이 있으면 min(투과율) 가중)다.
                 if (any(extinction > 0.0)) {
                     const float weight = min(transmittance.x, min(transmittance.y, transmittance.z)) * stepWeight;
-                    weightedT += t * weight;
+                    weightedT += sampleT * weight;
                     weights += weight;
                     if (closestSample) {
-                        closestWeightedT += t * weight;
+                        closestWeightedT += sampleT * weight;
                         closestWeights += weight;
                     }
                 }
 
                 transmittance *= segment0;
                 // closest 투과율은 closest 깊이가 t보다 멀 때만 줄인다(UE :1436–1438).
-                if (minMax && closestCm > t) {
+                if (minMax && closestCm > sampleT) {
                     closestTransmittance *= segment0;
                 }
                 tracing = !all(transmittance < cloudTracing.w);
