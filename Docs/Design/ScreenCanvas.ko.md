@@ -1,6 +1,6 @@
 # 화면에 바로 그리기(ScreenCanvas)
 
-설계일 2027-01-02, 개정 3(SC2 구현에서 맞춘 것). SC1·SC2는 구현했다(11장). 담당은 UI 세션이다.
+설계일 2027-01-02, 개정 4(SC3의 세부 설계). SC1·SC2는 구현했다(11장). 담당은 UI 세션이다.
 
 게임 코드가 위젯을 만들지 않고 프레임마다 글자, 선, 상자, 그림을 플레이어의 화면에 바로 그리는 기능이다. 조준선, 표적 표시, 머리 위 이름, 드래그로 고르는 사각형, 시제품 HUD에 쓴다. UE의 `AHUD::DrawHUD`와 `UCanvas`에 대응한다. 글꼴 설계의 [FP5](Font/10-Stages.ko.md)가 이 문서다.
 
@@ -117,7 +117,7 @@ public:
 | `DrawMaterial(material, rect, options)` | `DrawMaterial`, `K2_DrawMaterial` | 영역이 UserInterface인 머티리얼만 받는다(SCD5) |
 | `DrawBrush(brush, rect, color)` | `K2_DrawBorder` | UE는 텍스처 여섯을 받는다. Rocks의 아홉 조각 brush가 같은 일을 한다 |
 | `FillPolygon(center, radius, sides, color)` | `K2_DrawPolygon` | 변은 3 이상. 첫 꼭짓점은 UE와 같은 자리다 |
-| `FillTriangles(vertices)`, `DrawTriangles(image, vertices)` | `K2_DrawTriangle`, `K2_DrawMaterialTriangle` | 꼭짓점마다 자리, UV, 색(SC3) |
+| `FillTriangles(vertices)`, `DrawTriangles(texture, vertices)`, `DrawMaterialTriangles(material, vertices)` | `K2_DrawTriangle`, `K2_DrawMaterialTriangle` | 꼭짓점마다 자리, UV, 색(SC3) |
 | `Clip(rect)`, `Transform(matrix)` | `PushRelativeTransform`, `ClipX` | 범위 객체로 준다. 되돌리기를 빠뜨릴 수 없다 |
 
 - 그리기 함수는 오류를 돌려주지 않는다. 유한하지 않은 값은 그 그림만 빠지고, 소스마다 Warning을 한 번 남긴다. 메모리가 모자라면 그 프레임의 화면을 비우고 `ShowPlayerScreens`가 오류를 돌려준다.
@@ -141,6 +141,45 @@ public:
 ### 5.2 다시 그리기
 
 `PaintList`의 기록(상자와 점)이 앞 프레임과 같으면 화면을 다시 그리지 않는다. 상자의 비교는 이미 있다(`PaintBox::operator==`). 글자의 색, 외곽선, 그림자, 텍스처 번호가 모두 기록에 들어 있어 따로 견줄 것이 없다. 텍스처의 내용만 바뀐 것은 UI 렌더러가 알린다(`TextureContentRevision`).
+
+### 5.3 그림을 입힌 삼각형, 섞는 방법, 미리 구운 글꼴(SC3)
+
+**삼각형.** `DrawTriangles(texture, vertices, blend)`와 `DrawMaterialTriangles(material, vertices)`가 점 셋마다 삼각형 하나를 그린다. 점은 자리, UV, 색을 가진다(`ScreenVertex`). 그림 없이 점마다 색만 다른 삼각형은 `FillTriangles(vertices)`다.
+
+- `PaintPoint`에 `uv`를 더하고, `PaintList`에 점 배열을 그대로 받는 `TryAddMesh`를 더한다. 단색인 `TryAddTriangles`는 그대로 둔다. 점 풀, 자르기, 변환, 캐시 붙이기는 지금의 Mesh 기록이 쓰는 길을 쓴다.
+- 머티리얼 삼각형의 정점 `material` 칸은 xy가 점의 UV, zw가 삼각형 묶음을 감싸는 상자의 로컬 크기다.
+- 점은 픽셀에 맞추지 않는다. 지금의 삼각형과 같다.
+- 한 번에 65,536점까지다. 넘으면 나눠 기록하고, 3으로 나누어떨어지지 않으면 `InvalidArgument`다.
+
+**섞는 방법.** `ui::PaintBlend`를 `PaintBox`와 `DrawCommand`에 더한다. 값이 다른 명령은 묶지 않는다. 텍스처, 단색 상자, 삼각형에 쓴다. 머티리얼은 자기 블렌드를 쓰고, 둥근 상자, 선, 거리장 글자에 `Translucent`가 아닌 값을 주면 기록할 때 `InvalidArgument`다.
+
+아래에서 `c`는 텍스처 색 × 정점 색, `a`는 그 알파, `v`는 정점 알파(불투명도를 곱한 값)다.
+
+| 값 | 결과 색 | 대상 알파 | UE `FBatchedElements`와 다른 점 |
+|---|---|---|---|
+| `Translucent`(기본) | `c × a + 대상 × (1 - a)` | 덮은 만큼 오른다 | 없다 |
+| `Opaque` | `c × v + 대상 × (1 - v)` | 덮은 만큼 오른다 | UE는 불투명도도 무시한다. 흐려지는 UI 안에서 혼자 남는다 |
+| `Additive` | `c × a + 대상` | 그대로 | UE는 알파를 무시하고 `c`를 더한다. 투명한 곳에 남은 색까지 더해지고 불투명도가 듣지 않는다 |
+| `Modulate` | `대상 × (1 - a + c × a)` | 그대로 | UE는 `대상 × c`다. 알파가 1이면 같다 |
+| `AlphaComposite` | `c × v + 대상 × (1 - a)` | 덮은 만큼 오른다 | 없다. 텍스처의 색에 알파가 이미 곱해져 있다 |
+| `AlphaHoldout` | `대상 × (1 - a)` | 같은 비율로 준다 | 없다 |
+
+- 식의 `c`는 대상 공간의 값이다. 감마 대상에서는 부호화한 뒤에 곱하고 더한다. UI 머티리얼과 같다.
+- `Modulate`는 UI가 그려지는 대상에 이미 있는 색에만 듣는다. HDR 출력처럼 UI를 투명한 층에 따로 그려 합치면 뒤의 장면을 곱하지 못한다. UI 머티리얼의 `Modulate`에도 있는 한계다.
+- UE의 `Masked`는 두지 않는다. 텍스처의 알파로 잘라 낸 그림은 `Translucent`로 그린다.
+- 픽셀 셰이더의 출력은 넷이다: 지금의 `(c, a)`(`Translucent`, `AlphaHoldout`), `(c × a, a)`(`Additive`, `Modulate`), `(c, v)`(`Opaque`), `(c × v, a)`(`AlphaComposite`). 나머지는 파이프라인의 블렌드 상태다.
+- 파이프라인은 그 섞는 방법을 처음 그릴 때 만든다. 쓰지 않는 게임은 비용이 없다. 만들지 못하면 stencil 변형처럼 Error를 한 번 남기고 그 명령을 건너뛴다.
+- 알파를 미리 곱한 텍스처(보관 표면)는 `Translucent`만 받는다. 다른 값이면 그리지 않고, 읽기 방식이 틀린 명령과 함께 센다.
+
+**미리 구운 글꼴.** `ScreenTextOptions::font`의 글꼴이 Prebaked면 `DrawText`와 `MeasureText`가 그 길로 간다. 부르는 쪽은 같다.
+
+- 글꼴 값은 `Font` 모듈의 `PrebakedFontMetrics`로 읽는다. `WorldText`의 `TextFontShared`는 Private라 쓰지 않고, 읽는 함수의 공용 부분을 옮길지는 구현할 때 정한다. 같은 코드를 두 벌 만들지 않는다.
+- 페이지는 그림과 같은 길(`ScreenCanvasImages`)로 읽는다. 쓰는 페이지가 모두 준비될 때까지 글을 그리지 않는다. 일부 글자만 보이는 일이 없다.
+- 크기는 글꼴 크기를 픽셀로 바꾼 값 ÷ `EmSize()`를 배율로 쓴다. 줄바꿈 폭(`wrapWidth`)은 Prebaked 배치에 없으므로 0이 아니면 Warning을 한 번 남기고 줄을 바꾸지 않는다. 외곽선은 거리장 페이지에서만 그린다.
+- 마스크 페이지는 텍스처 × 색이다. 거리장 페이지는 `PaintDistanceField`의 `Sdf`로 그린다. 거리는 샘플의 A에 있고, 전체 spread는 `2 × distanceFieldRadius` 화소다.
+- 그림자는 같은 사각형을 옮겨 먼저 그린다.
+
+**시험.** 섞는 방법 여섯 × 대상 공간 둘의 픽셀 값을 식에서 구한 값과 견준다. 자른 영역(stencil 변형), 불투명도 0.5, 투명한 대상에 그린 뒤 합치기, 섞는 방법이 다른 명령이 묶이지 않음, 점별 UV와 색의 보간, 머티리얼 삼각형의 UV, 페이지가 둘인 글, 읽는 중인 페이지, 잰 크기와 그린 크기를 본다.
 
 ## 6. 눌림 영역(SC4)
 
@@ -181,6 +220,7 @@ public:
 | SCD6 | 안전 영역을 좌표에 섞지 않는다 | 4장 |
 | SCD7 | 눌림 영역은 UI Element가 아니라 `PlayerController`가 판정한다 | Element의 hit 판정은 맨 위 하나만 준다. 겹친 영역이 함께 받지 못한다. 받지 않은 누름도 마우스 capture를 시작하며 놓음을 잃고, 월드 위젯과 Actor의 들어옴을 막는다. 움직이는 영역은 프레임마다 화면 전체의 hit 격자를 다시 만든다 |
 | SCD8 | 화면을 비우는 일은 `GameViewportUi`의 자리가 맡는다 | World나 시점이 없을 때 그리는 쪽을 찾을 수 없다 |
+| SCD9 | `Additive`, `Modulate`, `Opaque`가 불투명도를 따른다 | UE의 식은 알파를 무시해, 서서히 사라지는 UI 안에서 그 그림만 그대로 남는다. 알파가 1이면 결과가 UE와 같다 |
 
 ## 9. 단계
 
@@ -210,6 +250,7 @@ public:
 
 ## 11. 개정 기록
 
+- 개정 4(2027-01-02): 5.3절에 SC3의 세부를 적었다. 점별 UV 기록, 섞는 방법 여섯의 식, 미리 구운 글꼴의 그리기를 정했다.
 - 개정 3(2027-01-02): SC2를 구현하며 맞췄다. 소스를 부르는 동안의 오류는 `WrongContext`다(`DebugTextSource`와 같다). 기본 글꼴, 에셋을 주는 값, 고르는 조건, 범위 함수의 이름, 글자 저장소의 공유 방식을 정했다.
 - 개정 2(2027-01-02): 사실 확인, 반례, 독립 설계의 세 검증을 반영했다. 눌림 영역을 `PlayerController`의 판정으로 바꿨다(SCD7). 플레이어 layer 안에 넣던 Element를 나란한 자리로 옮기고, 비우기를 그 자리에 맡겼다(SCD8). 시점은 사본으로 준다. 글자 저장소의 열쇠, 점선, 안전 영역, UE와 다른 점을 바로잡았다.
 - 개정 1(2027-01-02): 초안.
