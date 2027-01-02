@@ -323,9 +323,9 @@ Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
                                             ImportedTextures& imported,
                                             RenderTextureRef texture) noexcept;
 
-Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
-                                       RenderGraph& graph, ImportedTextures& imported,
-                                       RenderHandle handle) noexcept;
+ROCKS_RENDERER_API Result<GraphTexture>
+ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+                  ImportedTextures& imported, RenderHandle handle) noexcept;
 
 // 머티리얼 텍스처 자리에 묶으려고 들인 텍스처다. rejected가 null이 아니면 그 자리에 묶을 수 없는
 // 텍스처이고(까닭의 영어 문구) texture는 null이다.
