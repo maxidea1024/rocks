@@ -301,7 +301,7 @@ Result<void> EditorPackageSet::WriteCopyFile(const EditorPackageInfo& info, Asse
         temp.View().Data(), temp.View().ByteCount(), absolutePath.Data(), absolutePath.ByteCount());
     const bool notDurable = replaced.code == platform::FileCode::NotDurable;
     if (!replaced && !notDurable) {
-        (void)files.Delete(temp.View().Data(), temp.View().ByteCount());
+        DiscardTemporary(temp.View());
         return fail(AssetDiagnosticCode::None, FileErrorCode(replaced));
     }
 
