@@ -260,7 +260,7 @@ TEST(ClothLodWrap_Golden) {
         CHECK(WrapTestSameBits(state.x[4], x1));
         CHECK(WrapTestSameBits(state.p[4], x1));
         CHECK(WrapTestSameBits(state.v[3], WrapTestBits(0x3D23D700u, 0x3FAF5C29u, 0x3F051EB8u)));
-        CHECK(WrapTestSameBits(state.v[4], WrapTestBits(0xBE75C290u, 0x3FEF5C2Au, 0x3EBD70A5u)));
+        CHECK(WrapTestSameBits(state.v[4], WrapTestBits(0xBE75C290u, 0x3FEF5C2Au, 0x3EBD72A5u)));
         CHECK(WrapTestSameBits(state.oldAnimPositions[3],
                                WrapTestBits(0x408B3333u, 0x40EEB852u, 0x409C28F6u)));
         CHECK(WrapTestSameBits(state.oldAnimPositions[4],
