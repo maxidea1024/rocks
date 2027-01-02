@@ -1845,6 +1845,32 @@ public:
     ObjectHandle ParentActorOf(ObjectHandle actor) const noexcept;
     // component의 자식 Actor다(ChildActorComponent::ChildActor). 없으면 null handle이다.
     ObjectHandle ChildActorOf(ObjectHandle component) const noexcept;
+    // 서버가 만든 자식 Actor를 클라이언트에 만든다(47.15절). 복제 계층이 부른다. component의
+    // 템플릿을 공개 전에 쓰고 component에 이은, 시작하지 않은 Actor를 돌려준다. 이어서
+    // MarkActorReceived와 FinishSpawning은 부르는 쪽이 한다. 루트를 붙이는 것도 복제가 한다.
+    //
+    // - type은 서버가 만든 클래스다. component의 클래스와 달라도 된다.
+    // - params의 level은 비어 있으면 부모의 Level이고, 위치를 주지 않으면 component의 자리다.
+    //   transient는 늘 켠다. prepare와 entityGuid는 줄 수 없다.
+    // - Entity ID는 서버의 자식과 같은 방법으로 구한다. 레벨이 준 부모의 자식이면 서버와 같다.
+    // - component에 다른 자식이 있으면 새것으로 잇는다. 받은 자식은 연결만 끊고(서버의 파괴가
+    //   없앤다) 이쪽이 만든 자식은 없앤다.
+    //
+    // 받은 자식은 서버가 없앤다. component나 부모를 없애도 연결만 끊기고, 그 뒤로는 보통의 받은
+    // Actor다: 부모의 시작을 기다리지 않고 숨김도 따르지 않는다. 끊기면 Entity ID로 찾을 수 없다.
+    // 같은 자리의 새 자식이 그 ID를 받는다.
+    //
+    // 사용 예:
+    //   auto child = world.SpawnReceivedChildActor(mount, type, params);
+    //   if (child && world.MarkActorReceived(child.Value())) {
+    //       (void)world.FinishSpawning(child.Value());
+    //   }
+    //
+    // 오류: component가 이 World의 ChildActorComponent가 아님, 없어지는 중(Destroyed), 권한 World나
+    // 줄 수 없는 인자(InvalidArgument), 템플릿과 Spawn의 오류. 실패하면 새 Actor가 없다. 전의
+    // 자식과는 이미 끊겼을 수 있다.
+    Result<ObjectHandle> SpawnReceivedChildActor(ObjectHandle component, TypeId type,
+                                                 const SpawnParams& params) noexcept;
     // actor의 ChildActorComponent들이 만든 Actor를 out 뒤에 더한다(UE AActor::GetAllChildActors).
     // includeDescendants면 자식의 자식까지, 가까운 것부터다. 오류: 이 World에 없는 Actor면
     // StaleHandle, 할당 실패(그때까지 더한 것은 남는다).
@@ -3814,6 +3840,8 @@ private:
         bool derivedChild = false;
         // 그 컴포넌트가 몇 번째로 만든 자식인지다. 자식마다 난수가 달라진다(RandomSeedOf).
         uint32 childNumber = 0;
+        // 서버가 만든 자식이다(SpawnReceivedChildActor). 부모와 함께 없애지 않는다.
+        bool receivedChild = false;
         // 자식 Actor를 만든 적이 있다. 거짓이면 컴포넌트를 훑지 않는다.
         bool hasChildActors = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
@@ -4267,6 +4295,8 @@ private:
         ObjectHandle owner;
         // 부모의 ID에서 구한 Entity ID다. 비어 있으면 새 값을 받고 저장하지 않는다.
         Guid entity;
+        // 서버가 만들었다. 저장된 값을 쓰지 않는다.
+        bool received = false;
     };
     // Spawn의 목록·출처·끼울 자리다(재생성 — 없으면 SpawnActorDeferred 기본: 실행 중이면 Runtime
     // 출처·spawnedActors, 아니면 Default·actors 끝).
@@ -4486,6 +4516,10 @@ private:
     void EndSavedChild(const ActorRecord& record) noexcept;
     // 파괴를 미룬 children의 ID를 지금 놓는다. 같은 자리의 새 자식이 그 ID를 받는다.
     void ReleaseChildIdentities(Span<const ObjectHandle> children) noexcept;
+    // 받은 child와 부모의 연결을 끊는다. child는 남는다.
+    void DetachReceivedChild(ObjectHandle child) noexcept;
+    // 연결이 끊긴 자식에게 보이는지가 바뀌었다고 알린다. hook을 부를 수 있는 자리에서 부른다.
+    void ShowDetachedChildren() noexcept;
     // 파괴가 요청된 child를 그 컴포넌트에서 뺀다.
     void ForgetChildActor(const ActorRecord& child) noexcept;
     // component가 살아 있고 자식이 없는지다. 재생성한 자식을 이을 수 있는 자리다.
@@ -5083,6 +5117,7 @@ private:
         // 옛 Actor의 ActorRecord::derivedChild와 childNumber다.
         bool derivedChild = false;
         uint32 childNumber = 0;
+        bool receivedChild = false;
         // 자리를 채운 새 Actor다(채우지 않았거나 되돌렸으면 null — 32.78절 c6a4-D2).
         ObjectHandle fresh;
     };
@@ -5185,6 +5220,8 @@ private:
     Array<ObjectHandle> pendingComponentStart_;
     Array<ObjectHandle> destroyActors_;
     Array<ObjectHandle> destroyComponents_;
+    // 부모와의 연결이 끊겨 보이는지를 다시 알릴 Actor다(ShowDetachedChildren).
+    Array<ObjectHandle> detachedChildren_;
     // 재생성 끝내기가 쥔 자리 테이블이다(RegenerationSlot).
     Array<RegenerationSlot> regenerationSlots_;
     // 지금 재생성 묶음이 끝낸 Actor·component다(IsEndedForRegeneration — 32.79절 c6b-D1).

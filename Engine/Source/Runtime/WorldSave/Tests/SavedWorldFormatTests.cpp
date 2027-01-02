@@ -224,18 +224,37 @@ TEST(WorldSave_FormatSurvivesEveryDamagedByte) {
     }
 }
 
-// 앞 버전에는 자식의 목록이 없다.
-TEST(WorldSave_FormatReadsVersionWithoutChildren) {
+// 형식 버전이 2이던 때 쓴 byte를 읽는다. 자식의 목록이 없다. 이 byte는 고치지 않는다.
+TEST(WorldSave_FormatReadsVersionTwo) {
     SystemAllocator allocator;
-    SavedWorld saved(allocator);
-    REQUIRE(saved.removed.Insert(Guid{0, 1}, true));
+    const uint8 old[] = {'R', 'W', 'S', 'T', 2,  0,  0,  0,  1,  0, 0, 0, 1, 2, 3, 4, 5, 6, 7,
+                         8,   9,   10,  11,  12, 13, 14, 15, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    auto read = ReadSavedWorld(allocator, old);
+    REQUIRE(read);
+    const bool* onClients =
+        read.Value().removed.Find(Guid{0x0102030405060708ull, 0x090a0b0c0d0e0f10ull});
+    CHECK(onClients != nullptr && *onClients);
+    CHECK(read.Value().removed.Count() == 1 && read.Value().children.Count() == 0);
+    for (usize size = 0; size < sizeof(old); ++size) {
+        CHECK(!ReadSavedWorld(allocator, Span<const uint8>(old, size)));
+    }
+
+    // 값, 위치, prefab과 클래스로 만든 것을 모두 쓰는 상태다. 버전 2의 배치는 목록 셋까지 3과 같다.
+    SavedWorld saved = MakeWorldState(allocator);
+    saved.children.EraseUnder(ActorId);
+    saved.children.EraseUnder(SpawnClassId);
     Array<uint8> bytes(allocator);
     REQUIRE(WriteSavedWorld(allocator, saved, {}, bytes));
     ByteWriter(bytes).PatchLittleEndian<uint32>(VersionOffset, OldestSavedWorldFormatVersion);
+    // 버전 2의 끝에 남은 byte는 손상이다.
     CHECK(ReadSavedWorld(allocator, bytes.View()).Error() == ErrorCode::CorruptData);
-    auto read = ReadSavedWorld(allocator, Span<const uint8>(bytes.Data(), bytes.Size() - 4));
-    REQUIRE(read);
-    CHECK(read.Value().removed.Contains(Guid{0, 1}) && read.Value().children.Count() == 0);
+    auto full = ReadSavedWorld(allocator, Span<const uint8>(bytes.Data(), bytes.Size() - 4));
+    REQUIRE(full);
+    Array<uint8> again(allocator);
+    Array<uint8> plain(allocator);
+    REQUIRE(WriteSavedWorld(allocator, full.Value(), {}, again));
+    REQUIRE(WriteSavedWorld(allocator, saved, {}, plain));
+    CHECK(SameBytes(again, plain));
 }
 
 // 가장 바깥 부모가 저장에 없거나 부모의 기록이 끊긴 자식은 쓰지 않는다. 읽을 때는 그런 항목을

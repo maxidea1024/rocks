@@ -107,7 +107,8 @@ void World::AnnounceSavedChild(ObjectHandle child, TypeId type,
 }
 
 void World::EndSavedChild(const ActorRecord& record) noexcept {
-    if (record.derivedChild && saveSource_ != nullptr && !HasEndedPlay() &&
+    // 받은 자식의 상태는 서버가 저장한다.
+    if (record.derivedChild && !record.receivedChild && saveSource_ != nullptr && !HasEndedPlay() &&
         FindOpenRegenerationSlot(record.entityId) == Array<RegenerationSlot>::NotFound) {
         bool failed = false;
         for (const ActorRecord* above = &record; above != nullptr;

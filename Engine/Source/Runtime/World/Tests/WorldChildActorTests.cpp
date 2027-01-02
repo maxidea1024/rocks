@@ -942,4 +942,160 @@ TEST(WorldChildActor_SurvivesAllocationFailure) {
     CHECK(finished);
 }
 
+// 받은 자식은 hook보다 먼저 부모에 이어지고, 부모보다 늦게 등록돼도 그대로 남는다.
+TEST(WorldChildActor_ReceivedChildLinksBeforeItsHooks) {
+    for (const bool parentFirst : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        World& world = *fixture.world;
+        world.SetHasAuthority(false);
+        const auto tank = fixture.Prepare(ReplicatedPart::StaticTypeId, At(3.0, 4.0, 5.0));
+        REQUIRE(!parentFirst || world.FinishSpawning(tank.actor));
+        CHECK(world.ChildActorOf(tank.mount).IsNull());
+        auto child =
+            world.SpawnReceivedChildActor(tank.mount, ReplicatedPart::StaticTypeId, SpawnParams{});
+        REQUIRE(child);
+        CHECK(world.ChildActorOf(tank.mount) == child.Value());
+        CHECK(world.ParentComponentOf(child.Value()) == tank.mount);
+        CHECK(g_log.CountOf(ChildEvent::PartAwake) == 0);
+        REQUIRE(world.MarkActorReceived(child.Value()));
+        REQUIRE(parentFirst || world.FinishSpawning(tank.actor));
+        CHECK(world.ChildActorOf(tank.mount) == child.Value());
+        REQUIRE(world.FinishSpawning(child.Value()));
+        CHECK(g_log.parentAtAwake == tank.actor);
+
+        // 뒤늦게 닿은 클래스의 값이나 이쪽의 요청은 연결을 끊지 않는다.
+        auto again =
+            world.With<ChildActorComponent>(tank.mount, [](ChildActorComponent& value) noexcept {
+                return value.CreateChildActor();
+            });
+        CHECK(!again && again.Error() == ErrorCode::Unsupported);
+        CHECK(world.ChildActorOf(tank.mount) == child.Value());
+        REQUIRE(fixture.Tick());
+        CHECK(fixture.PartCount() == 1);
+    }
+}
+
+// 부모나 컴포넌트를 없애거나 연결을 놓아도 받은 자식은 남는다. 그 뒤로는 부모를 따르지 않는다.
+TEST(WorldChildActor_ReceivedChildOutlivesItsParent) {
+    for (const uint32 way : {0u, 1u, 2u}) {
+        for (const bool started : {true, false}) {
+            Fixture fixture;
+            REQUIRE(fixture.valid);
+            World& world = *fixture.world;
+            world.SetHasAuthority(false);
+            const auto tank = fixture.Prepare(ReplicatedPart::StaticTypeId);
+            REQUIRE(fixture.Enable<Actor>(tank.actor, started));
+            REQUIRE(world.FinishSpawning(tank.actor));
+            auto child = world.SpawnReceivedChildActor(tank.mount, ReplicatedPart::StaticTypeId,
+                                                       SpawnParams{});
+            REQUIRE(child && world.MarkActorReceived(child.Value()));
+            auto scene = world.AddComponent<SceneComponent>(child.Value());
+            REQUIRE(scene && world.FinishSpawning(child.Value()));
+            REQUIRE(world.With<SceneComponent>(
+                tank.mount, [](SceneComponent& value) noexcept { value.SetVisibility(false); }));
+            REQUIRE(fixture.Tick());
+            CHECK(g_log.CountOf(ChildEvent::PartStart) == (started ? 1u : 0u));
+            CHECK(!fixture.IsShown(scene.Value()));
+
+            if (way == 0) {
+                REQUIRE(world.DestroyActor(tank.actor));
+            } else if (way == 1) {
+                REQUIRE(world.DestroyComponent(tank.mount));
+            } else {
+                REQUIRE(world.With<ChildActorComponent>(
+                    tank.mount,
+                    [](ChildActorComponent& value) noexcept { return value.DestroyChildActor(); }));
+            }
+
+            CHECK(world.ParentComponentOf(child.Value()).IsNull());
+            CHECK(world.ChildActorOf(tank.mount).IsNull());
+            REQUIRE(fixture.Tick());
+            REQUIRE(fixture.Tick());
+            CHECK(world.HasActor(child.Value()) && !world.IsPendingDestroy(child.Value()));
+            CHECK(g_log.CountOf(ChildEvent::PartStart) == 1);
+            CHECK(g_log.CountOf(ChildEvent::PartDestroy) == 0);
+            CHECK(fixture.IsShown(scene.Value()));
+        }
+    }
+}
+
+// 새 자식이 먼저 오면 그것으로 잇고 받은 옛 자식은 남긴다. 이쪽이 만든 자식이었으면 없앤다. 같은
+// 자리의 새 자식이 같은 ID를 받는지는 WorldChildActorIdentityTests가 본다.
+TEST(WorldChildActor_ReceivedChildReplacesThePrevious) {
+    for (const bool local : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        World& world = *fixture.world;
+        world.SetHasAuthority(false);
+        const auto tank =
+            fixture.Make(local ? PartActor::StaticTypeId : ReplicatedPart::StaticTypeId);
+        if (!local) {
+            auto first = world.SpawnReceivedChildActor(tank.mount, ReplicatedPart::StaticTypeId,
+                                                       SpawnParams{});
+            REQUIRE(first && world.MarkActorReceived(first.Value()));
+            REQUIRE(world.FinishSpawning(first.Value()));
+        }
+
+        const ObjectHandle previous = world.ChildActorOf(tank.mount);
+        REQUIRE(!previous.IsNull());
+        auto next =
+            world.SpawnReceivedChildActor(tank.mount, OtherPart::StaticTypeId, SpawnParams{});
+        REQUIRE(next && world.MarkActorReceived(next.Value()));
+        REQUIRE(world.FinishSpawning(next.Value()));
+        CHECK(world.ChildActorOf(tank.mount) == next.Value());
+        CHECK(world.ParentActorOf(previous).IsNull() || local);
+        CHECK(world.IsPendingDestroy(previous) == local);
+        // 서버의 파괴가 옛 자식을 없애도 새 연결은 그대로다.
+        REQUIRE(local || world.DestroyActor(previous));
+        REQUIRE(fixture.Tick());
+        CHECK(!world.HasActor(previous));
+        CHECK(world.ChildActorOf(tank.mount) == next.Value());
+    }
+}
+
+// 권한 World와 줄 수 없는 인자는 거부하고, 없어지는 부모에는 만들지 않는다.
+TEST(WorldChildActor_ReceivedChildChecksItsArguments) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    const auto tank = fixture.Make(TypeId{});
+    const auto spawn = [&](const SpawnParams& params) noexcept {
+        auto child = world.SpawnReceivedChildActor(tank.mount, PartActor::StaticTypeId, params);
+        return child ? ErrorCode::None : child.Error();
+    };
+    CHECK(spawn(SpawnParams{}) == ErrorCode::InvalidArgument);
+    world.SetHasAuthority(false);
+    SpawnParams named;
+    named.entityGuid = Guid{1, 2};
+    CHECK(spawn(named) == ErrorCode::InvalidArgument);
+    CHECK(!world.SpawnReceivedChildActor(tank.root, PartActor::StaticTypeId, SpawnParams{}));
+    REQUIRE(world.DestroyActor(tank.actor));
+    CHECK(spawn(SpawnParams{}) == ErrorCode::Destroyed);
+    CHECK(fixture.PartCount() == 0);
+}
+
+// 어느 할당이 실패해도 이어지지 않은 새 Actor가 남지 않는다.
+TEST(WorldChildActor_ReceivedChildSurvivesAllocationFailure) {
+    bool finished = false;
+    for (uint64 attempt = 1; !finished && attempt < 2000; ++attempt) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        World& world = *fixture.world;
+        world.SetHasAuthority(false);
+        const auto tank = fixture.Make(TypeId{});
+        fixture.failing.FailOnAttempt(attempt);
+        auto child =
+            world.SpawnReceivedChildActor(tank.mount, PartActor::StaticTypeId, SpawnParams{});
+        finished = fixture.failing.Attempts() < attempt;
+        fixture.failing.DisableFailure();
+        CHECK(fixture.PartCount() == (child ? 1u : 0u));
+        CHECK(world.ChildActorOf(tank.mount).IsNull() != child.IsOk());
+        CHECK(!finished || child);
+        REQUIRE(fixture.Tick());
+    }
+
+    CHECK(finished);
+}
+
 } // namespace world_child_actor_tests_file

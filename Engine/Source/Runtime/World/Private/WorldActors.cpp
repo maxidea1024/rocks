@@ -190,7 +190,7 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
         // SV-D27).
         // 자식 Actor는 부모가 다시 만들 때마다 이 길로 온다(EngineRuntime 47.14절).
         if (child != nullptr) {
-            if (child->entity != Guid{} && saveSource_ != nullptr) {
+            if (child->entity != Guid{} && !child->received && saveSource_ != nullptr) {
                 auto restored = saveSource_->ApplySavedChildValues(
                     transaction, DescribeSavedChild(pending.Value(), type, *child));
                 if (!restored) {

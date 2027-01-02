@@ -138,6 +138,51 @@ TEST(WorldChildActor_IdentityComesFromTheParent) {
     CHECK(seeds[0] == seeds[1] && remade[0] == remade[1]);
 }
 
+// 받은 자식은 서버의 자식과 같은 ID를 받는다. 새 자식이 먼저 와도 그 ID는 새것이 받는다.
+TEST(WorldChildActor_ReceivedChildSharesTheServerIdentity) {
+    Guid server;
+    Guid serverSight;
+    {
+        Scene scene(5);
+        REQUIRE(scene.ready);
+        const ObjectHandle gun = scene.Child(scene.Spawn(TankId));
+        REQUIRE(!gun.IsNull() && scene.SetChild<WorldSaveSight>(gun));
+        server = scene.world->GetEntityId(gun);
+        serverSight = scene.world->GetEntityId(scene.Child(gun));
+    }
+
+    Scene scene(6);
+    REQUIRE(scene.ready);
+    World& world = *scene.world;
+    world.SetHasAuthority(false);
+    SpawnParams named;
+    named.entityGuid = TankId;
+    auto tank = world.SpawnActor<WorldSaveTank>(named);
+    REQUIRE(tank);
+    WarningCounter counter;
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Debug;
+    LogSystem logs(scene.allocator, config);
+    const LogInstallScope installed(logs);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    ObjectHandle last;
+    for (uint32 round = 0; round < 2; ++round) {
+        auto gun = world.SpawnReceivedChildActor(scene.Mount(tank.Value()),
+                                                 ObjectTypeIdOf<WorldSaveGun>(), SpawnParams{});
+        REQUIRE(gun && gun.Value() != last && world.MarkActorReceived(gun.Value()));
+        REQUIRE(world.FinishSpawning(gun.Value()));
+        // 받은 자식이 이쪽에서 만든 자식도 같은 ID를 받는다.
+        REQUIRE(scene.SetChild<WorldSaveSight>(gun.Value()));
+        CHECK(world.FindActorByEntityId(server) == gun.Value());
+        CHECK(world.FindActorByEntityId(serverSight) == scene.Child(gun.Value()));
+        last = gun.Value();
+    }
+
+    (void)logs.Pump();
+    CHECK(counter.count == 0);
+}
+
 // 자리의 ID를 다른 Actor가 쓰고 있으면 알리고 새 ID를 준다.
 TEST(WorldChildActor_TakenIdentityWarns) {
     Guid taken;
