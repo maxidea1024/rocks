@@ -187,7 +187,7 @@ class SampleSource final : public PropertyGridSource {
 public:
     explicit SampleSource(Allocator& allocator) noexcept
         : allocator_(allocator), copies(allocator), pastes(allocator), resets(allocator),
-          expansions(allocator), arrayActions(allocator) {
+          expansions(allocator), arrayActions(allocator), focusLeft(allocator) {
     }
 
     uint32 RootCount() const noexcept override {
@@ -505,6 +505,10 @@ public:
         Record(pastes, key);
     }
 
+    void OnRowFocusLeft(uint64 key) noexcept override {
+        Record(focusLeft, key);
+    }
+
     bool CanCopy(uint64) const noexcept override {
         return true;
     }
@@ -557,6 +561,7 @@ public:
     Array<uint64> resets;
     Array<Expansion> expansions;
     Array<uint64> arrayActions;
+    Array<uint64> focusLeft;
     // 기록하지 못한 콜백 수다(시험이 0인지 본다).
     uint32 lostRecords = 0;
     Element* notesValueCheck = nullptr;
@@ -1631,6 +1636,30 @@ TEST(ToolElements_PropertyGridRowFocusNavigationAndPersistKeys) {
     REQUIRE(plain && advanced);
     CHECK(plain.Value().View() == "Sample/Sample");
     CHECK(advanced.Value().View() == "Sample/Sample/Advanced");
+    bench.app.Shutdown();
+}
+
+// 초점이 속성 행을 떠날 때만 원본에 알린다. 행에서 값 칸으로 옮긴 초점은 떠난 것이 아니다.
+TEST(ToolElements_PropertyGridRowFocusLeft) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.source.notesEnabled = true;
+    REQUIRE(grid.UpdateItemStates());
+    Element* notes = grid.RowElement(NotesKey);
+    Element* location = grid.RowElement(LocationKey);
+    REQUIRE(notes && location && bench.source.notesValueCheck);
+
+    REQUIRE(bench.app.SetFocus(0, *notes, FocusCause::Navigation));
+    REQUIRE(bench.app.SetFocus(0, *bench.source.notesValueCheck));
+    CHECK(bench.source.focusLeft.IsEmpty());
+    REQUIRE(bench.app.SetFocus(0, *location, FocusCause::Navigation));
+    REQUIRE(bench.source.focusLeft.Size() == 1);
+    CHECK(bench.source.focusLeft[0] == NotesKey);
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    REQUIRE(bench.source.focusLeft.Size() == 2);
+    CHECK(bench.source.focusLeft[1] == LocationKey);
     bench.app.Shutdown();
 }
 

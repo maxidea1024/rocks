@@ -3286,6 +3286,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::parameterCollectionOverrides",
+      "id": "5f62afbf2f6c4a8f8fca4d00536d5249",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::parameterCollections",
       "id": "6180152afc834cfcb9c7f45c758cdc9c",
       "aliases": [],

@@ -10,7 +10,7 @@
 // 스레드: 렌더 lane 전용이다.
 namespace rocks::render {
 
-class RowCustomPrimitiveData {
+class ROCKS_RENDERER_API RowCustomPrimitiveData {
 public:
     // 처음 값이나 이어지지 않는 값을 넣는다. 이전 값도 같다. frame 동안 오는 갱신도 이전 값을
     // 남기지 않는다.

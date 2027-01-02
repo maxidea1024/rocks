@@ -123,6 +123,8 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    // 초점을 가진 동안 덮지 않은 값 칸을 초점이 떠난 뒤 다시 보인다.
+    void OnFocusWithinChanged(uint32 user, bool within) noexcept override;
 
 private:
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;

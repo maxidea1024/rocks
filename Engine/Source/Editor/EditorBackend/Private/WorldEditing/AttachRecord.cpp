@@ -316,15 +316,39 @@ bool AttachRecord::Covers(ObjectHandle) const noexcept {
     return false;
 }
 
+bool AttachRecord::DropsEntry(AttachEntry& entry, const ObjectRemapTable& table) noexcept {
+    if (table.IsEnded(entry.child) || table.IsEnded(entry.after.parent)) {
+        return true;
+    }
+
+    if (!table.IsEnded(entry.before.parent)) {
+        return false;
+    }
+
+    // 지금 없는 child는 되살아날 때 붙을 부모만 잃었다. 없애기 직전에 뗀 World 자리로 되살린다.
+    // 살아 있는 child에 그렇게 하면 undo가 child를 지금 부모에서 떼어 낸다.
+    if (!entry.after.parent.IsNull() || IsLive(world_, entry.child)) {
+        return true;
+    }
+
+    entry.before.parent = {};
+    entry.before.socket.Clear();
+    entry.before.relative = entry.after.relative;
+    entry.before.index = 0;
+    return false;
+}
+
 Result<bool> AttachRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
-    for (const UniquePtr<AttachEntry>& entry : entries_) {
-        if (table.IsEnded(entry->child) || table.IsEnded(entry->before.parent) ||
-            table.IsEnded(entry->after.parent)) {
-            return Result<bool>::Failure(ErrorCode::Destroyed);
+    bool changed = false;
+    for (usize index = entries_.Size(); index > 0; --index) {
+        AttachEntry& entry = *entries_[index - 1];
+        changed = changed || table.IsEnded(entry.before.parent);
+        if (DropsEntry(entry, table)) {
+            (void)entries_.TryRemoveAt(index - 1, 1);
+            changed = true;
         }
     }
 
-    bool changed = false;
     const auto remap = [&table, &changed](ObjectHandle& handle) noexcept {
         const ObjectHandle mapped = table.Map(handle);
         changed = changed || mapped != handle;

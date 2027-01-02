@@ -565,6 +565,11 @@ struct ObjectGraphLoadOptions {
     // importTypes를 이것으로 만들고, 1단계가 기록한 기대 형식을 생성자 전에 실제 타입으로
     // 판정한다). 배열은 호출 동안 유효해야 한다.
     Span<const ObjectHandle> imports;
+    // 편의 복원 전용, 선택: imports와 같은 크기의 타입이다(아니면 InvalidArgument). null인 import를
+    // 받게 한다. 그 참조는 null로 읽는다. 강한 값이 쓰는 import면 찍을 때의 타입을 줘야 하고(필드와
+    // 맞는지 본다), weak만 쓰면 비워도 된다. null이 아닌 import의 자리는 보지 않는다. 없으면 null
+    // import는 오류다.
+    Span<const TypeId> importTypes;
     // 편의 복원 전용: 붙잡힌 슬롯 묶음이다(ConstructionContext::ReviveFrom — Docs/Design/
     // RocksStrata/17-StructuralChanges.ko.md 17.4절). (Outer, 이름)이 묶음 항목과 같은 노드는 그
     // 슬롯에 같은 handle로 되살아난다. 복원 동안 살아 있어야 한다. 다른 Registry의 묶음은

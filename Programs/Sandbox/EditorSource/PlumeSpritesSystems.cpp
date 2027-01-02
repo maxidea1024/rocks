@@ -76,6 +76,7 @@ constexpr StringView CallRotationRate = "SpriteRotationRate";
 // 모듈 static enum 값이다(PlumeLibraryEnums.cpp 차례 — UE enum 차례).
 constexpr int32 SizeUniform = 1;          // PlumeSizeScaleMode Uniform
 constexpr int32 SizeRandomUniform = 2;    // PlumeSizeScaleMode RandomUniform
+constexpr int32 ShapeCylinder = 1;        // PlumeLocationShapes Cylinder
 constexpr int32 ShapeBoxPlane = 2;        // PlumeLocationShapes BoxPlane
 constexpr int32 LoopDurationInfinite = 1; // PlumeInfiniteLoopDuration Infinite
 constexpr int32 LifeCycleSelf = 1;        // PlumeEmitterLifeCycleMode Self
@@ -83,6 +84,7 @@ constexpr int32 LoopBehaviorOnce = 1;     // PlumeEmitterStateOptions Once
 constexpr int32 OffsetModeDefault = 0; // PlumeOffsetMode Default(기본값 None은 Offset을 읽지 않음)
 constexpr int32 LifetimeRandom = 1;    // PlumeLifetimeMode Random
 constexpr int32 SpriteRotationRandom = 1; // PlumeSpriteRotationMode Random
+constexpr int32 VelocityFromPoint = 1;    // PlumeVelocityMode FromPoint
 constexpr int32 VelocityInCone = 2;       // PlumeVelocityMode InCone
 // PlumeScaleSpriteSizeMode Uniform이다(기본 Uniform Curve는 PU8 전 컴파일되지 않는다).
 constexpr int32 ScaleSizeUniform = 0;
@@ -130,6 +132,12 @@ struct SpritesEmitter {
     // 0보다 크면 Add Velocity를 원뿔(축 +Z, 이 각도 — 도)로 두고 속력은 speed다.
     float coneAngle = 0.0f;
     float speed = 0.0f;
+    // coneAngle이 0이고 speed가 0이 아니면 Add Velocity를 From Point(점 = 이미터 원점 +
+    // pointOffset, 속력 speed — 음수면 그 점으로 모인다)로 둔다.
+    float pointOffset[Vec3Channels] = {0.0f, 0.0f, 0.0f};
+    // 0보다 크면 생성 위치가 상자 대신 원기둥(반지름 cylinderRadius, 높이 cylinderHeight)이다.
+    float cylinderRadius = 0.0f;
+    float cylinderHeight = 0.0f;
     // Gravity Force(cm/s²)·Drag 값이다(모두 0이면 그 모듈 없음).
     float gravity[Vec3Channels] = {0.0f, 0.0f, 0.0f};
     float drag = 0.0f;
@@ -243,23 +251,24 @@ constexpr SpritesEmitter CampfireEmitters[] = {
      .sizeEnd = 3.5f,
      .material = SpritesMaterialSoft},
     {.name = "Flames",
-     .spawnRate = 90.0f,
-     .lifetime = 0.7f,
-     .color = {1.0f, 0.5f, 0.12f, 0.5f},
-     .size = 25.0f,
-     .sizeMax = 45.0f,
-     .box = {50.0f, 50.0f, 10.0f},
+     .spawnRate = 80.0f,
+     .lifetime = 0.6f,
+     .color = {1.0f, 0.45f, 0.1f, 0.35f},
+     .size = 24.0f,
+     .sizeMax = 40.0f,
      .sortOrderHint = 1,
-     .lifetimeMax = 1.3f,
-     .coneAngle = 15.0f,
-     .speed = 120.0f,
-     .gravity = {0.0f, 0.0f, 80.0f},
+     .lifetimeMax = 1.1f,
+     .speed = -120.0f,
+     .pointOffset = {0.0f, 0.0f, 160.0f},
+     .cylinderRadius = 22.0f,
+     .cylinderHeight = 8.0f,
+     .gravity = {0.0f, 0.0f, 60.0f},
      .drag = 0.6f,
      .randomRotation = true,
      .rotationRate = 40.0f,
      .fade = true,
-     .colorEnd = {1.0f, 0.25f, 0.05f},
-     .sizeEnd = 0.35f,
+     .colorEnd = {1.0f, 0.2f, 0.04f},
+     .sizeEnd = 0.15f,
      .material = SpritesMaterialAdditive},
     {.name = "Embers",
      .spawnRate = 35.0f,
@@ -618,6 +627,32 @@ Result<void> SpritesConeVelocity(SpritesContext& context, PlumeGraphBuilder& gra
     return SpritesStatic(graph, velocity.Value(), "Velocity Mode", VelocityInCone);
 }
 
+// Add Velocity를 From Point 모드(점 = 이미터 원점 + emitter.pointOffset, 속력 emitter.speed)로
+// 잇는다(10.22절 PUD554 — 음의 속력이면 그 점으로 모인다).
+Result<void> SpritesPointVelocity(SpritesContext& context, PlumeGraphBuilder& graph,
+                                  PlumeGraphChain& chain, const SpritesEmitter& emitter) noexcept {
+    const float speed[] = {emitter.speed};
+    if (auto written = SpritesWrite(chain, CallVelocity, "Origin Offset", "vec3",
+                                    Span<const float>(emitter.pointOffset));
+        !written) {
+        return written;
+    }
+
+    if (auto written =
+            SpritesWrite(chain, CallVelocity, "Velocity Speed", "float", Span<const float>(speed));
+        !written) {
+        return written;
+    }
+
+    auto velocity =
+        SpritesThen(context, graph, chain, CallVelocity, PlumeEngineScriptAddVelocityId);
+    if (!velocity) {
+        return Result<void>::Failure(velocity.Error());
+    }
+
+    return SpritesStatic(graph, velocity.Value(), "Velocity Mode", VelocityFromPoint);
+}
+
 // `<call>.<input>`(type)에 수명 비율 값 Lerp(start, end, Particles.NormalizedAge)를 쓴다(커브 대신
 // — 10.22절 PUD552). start·end는 type의 성분 수다.
 Result<void> SpritesOverLife(PlumeGraphBuilder& graph, PlumeGraphChain& chain, StringView call,
@@ -740,10 +775,25 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
         }
     }
 
-    if (SpritesAnyNonZero(emitter.box)) {
-        if (auto written =
-                SpritesWrite(chain, CallShape, "Box Size", "vec3", Span<const float>(emitter.box));
-            !written) {
+    const bool cylinder = emitter.cylinderRadius > 0.0f;
+    if (cylinder || SpritesAnyNonZero(emitter.box)) {
+        if (cylinder) {
+            const float radius[] = {emitter.cylinderRadius};
+            const float height[] = {emitter.cylinderHeight};
+            if (auto written = SpritesWrite(chain, CallShape, "Cylinder Radius", "float",
+                                            Span<const float>(radius));
+                !written) {
+                return written;
+            }
+
+            if (auto written = SpritesWrite(chain, CallShape, "Cylinder Height", "float",
+                                            Span<const float>(height));
+                !written) {
+                return written;
+            }
+        } else if (auto written = SpritesWrite(chain, CallShape, "Box Size", "vec3",
+                                               Span<const float>(emitter.box));
+                   !written) {
             return written;
         }
 
@@ -763,7 +813,8 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
             return Result<void>::Failure(shape.Error());
         }
 
-        if (auto set = SpritesStatic(graph, shape.Value(), "Shape Primitive", ShapeBoxPlane);
+        if (auto set = SpritesStatic(graph, shape.Value(), "Shape Primitive",
+                                     cylinder ? ShapeCylinder : ShapeBoxPlane);
             !set) {
             return set;
         }
@@ -779,6 +830,10 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
     if (emitter.coneAngle > 0.0f) {
         if (auto cone = SpritesConeVelocity(context, graph, chain, emitter); !cone) {
             return cone;
+        }
+    } else if (emitter.speed != 0.0f) {
+        if (auto point = SpritesPointVelocity(context, graph, chain, emitter); !point) {
+            return point;
         }
     } else if (SpritesAnyNonZero(emitter.velocity)) {
         if (auto written = SpritesWrite(chain, CallVelocity, "Velocity", "vec3",

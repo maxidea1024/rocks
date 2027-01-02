@@ -18,7 +18,7 @@ namespace rocks {
 // 컬렉션 연결(sourceMaterialCollection)의 타입은 연결을 구현하는 PU11에서 좁힌다.
 //
 // 스레드: 자산 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_PLUME_API PlumeParameterCollection final : public Asset {
     ROCKS_GENERATED_BODY()
 

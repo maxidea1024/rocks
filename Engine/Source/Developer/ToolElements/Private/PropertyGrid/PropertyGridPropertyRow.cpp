@@ -987,6 +987,14 @@ void PropertyGridPropertyRow::Unbind() noexcept {
     PropertyGridRow::Unbind();
 }
 
+void PropertyGridPropertyRow::OnFocusWithinChanged(uint32 user, bool within) noexcept {
+    PropertyGridRow::OnFocusWithinChanged(user, within);
+    // 반납된 행은 격자가 없다.
+    if (!within && grid_ != nullptr) {
+        grid_->Source().OnRowFocusLeft(key_);
+    }
+}
+
 Result<void> PropertyGridPropertyRow::ApplyNameHighlight(const UiHostServices* host) noexcept {
     if (!highlightName_ || !name_ || !grid_) {
         return Result<void>::Success();

@@ -8,7 +8,8 @@ namespace rocks::editor {
 
 // reload remap의 조회 표다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 3·4 —
 // TransactionHistory::RemapObjects가 만들어 구조 단계 StructuralStep::RemapObjects에 넘긴다).
-// pairs는 from으로, ended는 handle로 정렬해 쥐고 조회는 이진 탐색이다. 만든 뒤에는 바뀌지 않는다.
+// pairs는 from으로, ended는 handle로 정렬해 쥐고 조회는 이진 탐색이다. 만든 뒤에는 기록부가 끝난
+// 것을 더할 때(AddEnded)만 바뀐다.
 //
 // 사용 예(구조 단계):
 //   if (table.IsEnded(root)) { return Result<void>::Failure(ErrorCode::Destroyed); }
@@ -24,6 +25,10 @@ public:
     // 중복, to가 from 집합에 있음, from이 ended에도 있음, to가 ended에도 있음, ended에 null이면
     // InvalidArgument, 할당 실패 OutOfMemory(둘 다 표는 앞 그대로다).
     Result<void> Build(const ObjectRemapInput& input) noexcept;
+
+    // 기록에서 뺄 항목의 노드를 끝난 것으로 더한다. null, pairs의 from이나 to, 이미 끝난 것은
+    // 건너뛴다. 돌려주는 값은 더한 수다. 오류: 할당 실패(표는 앞 그대로다).
+    Result<usize> AddEnded(Span<const ObjectHandle> handles) noexcept;
 
     // old가 pairs의 from이면 그 to, 아니면 null이다.
     ObjectHandle Fresh(ObjectHandle old) const noexcept;

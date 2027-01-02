@@ -161,6 +161,64 @@ void ResetResult(PrefabRebaseResult& out, PrefabInstanceId instance) noexcept {
     out.before.archetype = SharedPtr<const PrefabArchetype>{};
     out.before.placement = PrefabPlacement(out.issues.GetAllocator());
     out.issues.Clear();
+    out.replaced.Clear();
+    out.ended.Clear();
+    out.held = AssetId{};
+    out.key = Guid{};
+    out.level = ObjectHandle{};
+}
+
+// asset 원형을 만드는 prefab 가운데 options.isHeld가 막는 첫 prefab이다(없으면 null). 구성이 있는
+// prefab은 마지막 걷기가 남긴 의존(PrefabKeyMemo)을 본다. 메모는 구성이 없는 prefab에는 없다.
+AssetId HeldSource(const PrefabWorld& prefabs, AssetId asset,
+                   const PrefabRebaseOptions& options) noexcept {
+    if (options.isHeld(asset, options.heldUser)) {
+        return asset;
+    }
+
+    const PrefabKeyMemo* memo =
+        prefabs.Cache().FindKeyMemo(asset, ClassDefaultsConfiguration::Editor);
+    if (memo != nullptr) {
+        for (const PrefabKeyMemoDependency& dependency : memo->dependencies) {
+            if (options.isHeld(dependency.asset, options.heldUser)) {
+                return dependency.asset;
+            }
+        }
+    }
+
+    return AssetId{};
+}
+
+// 인스턴스를 새 원형으로 맞춰야 하는지다. 키가 같으면 거짓이다. 저장하지 않은 prefab이 막으면
+// result.held를 적고 거짓이다. 막은 prefab이 깨져 있어 키를 구하지 못했을 때도 같다. 오류: 키
+// 비교의 오류.
+Result<bool> NeedsRebase(PrefabLevelPlacements& placements, const PrefabInstanceRecord& record,
+                         const PrefabRebaseOptions& options, PrefabRebaseResult& result,
+                         AssetDiagnostic* failure) noexcept {
+    result.key = record.key;
+    result.level = record.level;
+    auto changed = Changed(placements, record, failure);
+    if (options.isHeld == nullptr || (changed && !changed.Value())) {
+        return changed;
+    }
+
+    AssetId held = HeldSource(placements.Prefabs(), record.asset, options);
+    for (const PrefabLayeredNested& layer : record.archetype->LayeredNested()) {
+        if (held.IsNull()) {
+            held = HeldSource(placements.Prefabs(), layer.prefab, options);
+        }
+    }
+
+    if (held.IsNull()) {
+        return changed;
+    }
+
+    result.held = held;
+    if (options.stats != nullptr) {
+        ++options.stats->held;
+    }
+
+    return Result<bool>::Success(false);
 }
 
 // 결과 원소 오류를 적고 첫 실패의 진단을 호출자 칸에 둔다(failure는 만들 때 비운다).
@@ -544,6 +602,11 @@ void RespawnRebaseGroup(PrefabLevelPlacements& placements, ObjectHandle level,
         input.issues = options.issues ? &result.issues : nullptr;
         input.before = options.before ? &result.before : nullptr;
         input.current = &result.current;
+        if (options.replaced) {
+            input.replaced = &result.replaced;
+            input.ended = &result.ended;
+        }
+
         if (staged.session != nullptr) {
             PrefabSessionRespawnHooks(*staged.session, input);
         }
@@ -821,7 +884,7 @@ Result<void> RebasePrefabInstance(PrefabPlacementSync& sync,
     // 키 먼저(싸다): 같으면 아무것도 하지 않는다. 해석 실패는 인스턴스를 그대로 둔다.
     PrefabLevelPlacements& placements = sync.Placements();
     AssetDiagnostic diagnostic;
-    auto changed = Changed(placements, *record, &diagnostic);
+    auto changed = NeedsRebase(placements, *record, options, out, &diagnostic);
     if (!changed) {
         failures.Note(out, changed.Error(), diagnostic, record->asset);
         return failures.Outcome();
@@ -885,7 +948,7 @@ Result<void> RebasePrefabEditInstance(PrefabEditSession& session, PrefabLevelPla
         return failures.Outcome();
     }
 
-    auto changed = Changed(placements, *record, &diagnostic);
+    auto changed = NeedsRebase(placements, *record, options, out, &diagnostic);
     if (!changed) {
         failures.Note(out, changed.Error(), diagnostic, record->asset);
         return failures.Outcome();
@@ -1042,7 +1105,7 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
             continue;
         }
 
-        auto changed = Changed(placements, *record, &diagnostic);
+        auto changed = NeedsRebase(placements, *record, options, result, &diagnostic);
         if (!changed) {
             notes.Note(result, changed.Error(), diagnostic, record->asset);
             continue;

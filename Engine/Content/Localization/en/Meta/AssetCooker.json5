@@ -176,6 +176,10 @@
       "source": "Profile",
       "context": "rocks::CookReport::profile DisplayName"
     },
+    "f04977a9-654e-41d9-12d2-49062901c78d": {
+      "source": "Fail on Stale Hlod",
+      "context": "rocks::CookSettings::failOnStaleHlod DisplayName"
+    },
     "f3dd018b-dca5-b5f9-5409-70e8fbde14d3": {
       "source": "Directories",
       "context": "rocks::PrimaryAssetRule::directories DisplayName"
