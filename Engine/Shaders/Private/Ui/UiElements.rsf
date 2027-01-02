@@ -4,10 +4,18 @@
 //
 // 엔트리: UiSolidVertex·UiSolidPixel(단색), UiImageVertex·UiImagePixel(텍스처 × 색),
 // UiMaskPixel(R 채널을 덮임률로 — 글리프 mask), UiRetainedPixel(premultiplied 보관 표면 × 색조),
-// UiAlphaMaskPixel(A 채널을 덮임률로 — 모양 그림자 마스크, Docs/Design/UiToolkit 45.6절 6항). 픽셀
+// UiAlphaMaskPixel(A 채널을 덮임률로 — 모양 그림자 마스크, Docs/Design/UiToolkit 45.6절 6항),
+// UiSolidPremultipliedPixel·UiImageBlendPixel(섞는 방법 — Docs/Design/ScreenCanvas 5.3절). 픽셀
 // 엔트리는 대상 공간 순열(UiOutput.rsh)을 갖는다.
+//
+// UI_BLEND_OUTPUT(UiImageBlendPixel만)은 블렌드 상태에 넘길 값이다: 0 색에 알파를 곱함, 1 텍스처의
+// 알파를 읽지 않고 정점 알파로 덮음, 2 알파가 이미 곱해진 텍스처.
 
 #include "/Engine/Private/Ui/UiOutput.rsh"
+
+#ifndef UI_BLEND_OUTPUT
+#define UI_BLEND_OUTPUT 0
+#endif
 
 struct UiDrawConstants {
     float4 screen;
@@ -37,6 +45,12 @@ float4 UiSolidPixel(UiSolidOutput input) : SV_Target0 {
     return UiOutputColor(input.color);
 }
 
+// 알파는 대상 공간으로 바꾼 뒤에 곱한다(블렌드가 알파를 곱하는 straight 출력과 같은 차례다).
+float4 UiSolidPremultipliedPixel(UiSolidOutput input) : SV_Target0 {
+    const float4 color = UiOutputColor(input.color);
+    return float4(color.rgb * color.a, color.a);
+}
+
 struct UiImageInput {
     float2 position : ATTRIBUTE0;
     float4 color : ATTRIBUTE1;
@@ -62,6 +76,18 @@ UiImageOutput UiImageVertex(UiImageInput input) {
 
 float4 UiImagePixel(UiImageOutput input) : SV_Target0 {
     return UiOutputColor(UiSourceColor(UiTexture.Sample(UiTextureSampler, input.uv)) * input.color);
+}
+
+float4 UiImageBlendPixel(UiImageOutput input) : SV_Target0 {
+    const float4 sampled = UiSourceColor(UiTexture.Sample(UiTextureSampler, input.uv));
+    const float4 color = UiOutputColor(sampled * input.color);
+#if UI_BLEND_OUTPUT == 1
+    return float4(color.rgb, input.color.a);
+#elif UI_BLEND_OUTPUT == 2
+    return float4(color.rgb * input.color.a, color.a);
+#else
+    return float4(color.rgb * color.a, color.a);
+#endif
 }
 
 float4 UiMaskPixel(UiImageOutput input) : SV_Target0 {

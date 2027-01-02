@@ -247,6 +247,7 @@ Result<void> AudioInspectorValueTable::BuildTable() noexcept {
 
     list_ = list.Value();
     list_->SetSelectionMode(ui::ListSelectionMode::Multi);
+    list_->SetRowStyle(ui::DefaultAlternatingTableRowStyle());
     list_->SetHeaderRow(header_);
     if (auto linked = LinkAudioInspectorColumns(allocator_, *header_, *list_, store); !linked) {
         return linked;

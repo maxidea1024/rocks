@@ -39,6 +39,16 @@ Result<void> UserSettingsWriter::Write(StringView target, StringView value) noex
 }
 
 Result<void> UserSettingsWriter::Write(Span<const UserSettingValue> values) noexcept {
+    const Result<void> applied = Apply(values);
+    return applied ? Save() : Result<void>::Failure(applied.Error());
+}
+
+Result<void> UserSettingsWriter::Apply(StringView target, StringView value) noexcept {
+    const UserSettingValue single{target, value};
+    return Apply(Span<const UserSettingValue>(&single, 1));
+}
+
+Result<void> UserSettingsWriter::Apply(Span<const UserSettingValue> values) noexcept {
     if (config_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -71,7 +81,14 @@ Result<void> UserSettingsWriter::Write(Span<const UserSettingValue> values) noex
 
         Log::Error(category_, "The {Subject} setting {Setting} could not be changed ({Error})",
                    subject_, target, ErrorCodeName(applied.Error()));
-        return applied;
+    }
+
+    return applied;
+}
+
+Result<void> UserSettingsWriter::Save() noexcept {
+    if (config_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     auto saved = config::SaveUserConfig(*config_, *files_);

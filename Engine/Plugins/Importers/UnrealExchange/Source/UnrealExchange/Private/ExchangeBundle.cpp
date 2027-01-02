@@ -1,4 +1,5 @@
 #include "ExchangeInternal.h"
+#include "ExchangeJsonRead.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
@@ -1253,6 +1254,7 @@ bool IsExchangeReplaceableTarget(ExchangeClass source, ExchangeClass target) noe
            target == ExchangeClass::SkeletalMeshLodSettings ||
            target == ExchangeClass::PhysicalMaterialMask ||
            (source == ExchangeClass::LandscapeGrassType && target == ExchangeClass::StaticMesh) ||
+           (source == ExchangeClass::AnimMontage && target == ExchangeClass::AnimMontage) ||
            (source == ExchangeClass::IKRigDefinition && target == ExchangeClass::SkeletalMesh) ||
            (source == ExchangeClass::ControlRig &&
             exchange_bundle_targets::IsControlRigTarget(target));
@@ -1278,6 +1280,23 @@ bool IsExchangeReferenceTarget(ExchangeClass source, ExchangeClass target) noexc
     default:
         return true;
     }
+}
+
+bool IsExchangeReference(const ExchangeAsset& asset,
+                         const ExchangeDependency& dependency) noexcept {
+    if (IsExchangeReferenceTarget(asset.exchangeClass, dependency.targetClass)) {
+        return true;
+    }
+
+    if (asset.exchangeClass != ExchangeClass::AnimMontage ||
+        dependency.targetClass != ExchangeClass::AnimMontage) {
+        return false;
+    }
+
+    const JsonValue parent = exchange_detail::Member(asset.settings, "ParentAsset");
+    StringView path;
+    return exchange_detail::ReadString(exchange_detail::Member(parent, "objectPath"), path) &&
+           path == dependency.objectPath;
 }
 
 ExchangeBundle::ExchangeBundle(Allocator& allocator) noexcept

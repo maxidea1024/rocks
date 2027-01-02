@@ -159,11 +159,12 @@ TEST(BakeFingerprint_SameWithoutSurfaces) {
     REQUIRE(full.lightFingerprints.Size() == full.scene.lights.Size());
     const LightBakeKey ismKey = fixture.KeyOf(ism);
     for (usize index = 0; index < full.scene.instances.Size(); ++index) {
-        // ISM의 인스턴스와, 할당도 정적 그림자도 없는 인스턴스만 0이다.
+        // ISM의 둘째부터와, 할당도 정적 그림자도 없는 인스턴스만 0이다. ISM의 첫째는 모두를
+        // 대신한다.
         const BakeInstance& instance = full.scene.instances[index];
-        const bool isIsm = instance.key == ismKey;
+        const bool isOther = instance.key == ismKey && instance.subIndex != 0;
         const bool isPublished = instance.allocation != BakeNoAllocation || CastsShadow(instance);
-        CHECK((full.instanceFingerprints[index] != 0) == (!isIsm && isPublished));
+        CHECK((full.instanceFingerprints[index] != 0) == (!isOther && isPublished));
     }
 
     for (const uint64 fingerprint : full.lightFingerprints) {
@@ -616,12 +617,20 @@ TEST(BakeFingerprint_RemovedAndInstanced) {
     REQUIRE(BuildMixedScene(fixture, ism));
     ChangeChain chain(fixture);
     REQUIRE(chain.ready);
-    // ISM은 라이트맵을 받지 않아 항목 지문이 없다(가림만 — 레벨 지문).
-    chain.Step("ISM instance moved", Expect::Level, [&]() noexcept {
+    // 어느 인스턴스를 옮겨도 ISM의 항목 하나가 달라진다.
+    chain.Step("ISM instance moved", Expect::Item, [&]() noexcept {
         return fixture.Edit<InstancedStaticMeshComponent>(
             ism, [](InstancedStaticMeshComponent& mesh) noexcept {
                 return mesh.UpdateInstanceTransform(
                     0, Transform(Quatd::Identity(), MovedPlace, Vec3d(IsmSize, IsmSize, IsmSize)));
+            });
+    });
+
+    chain.Step("ISM instance added", Expect::Item, [&]() noexcept {
+        return fixture.Edit<InstancedStaticMeshComponent>(
+            ism, [](InstancedStaticMeshComponent& mesh) noexcept {
+                auto added = mesh.AddInstance(Transform::Identity());
+                return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
             });
     });
 

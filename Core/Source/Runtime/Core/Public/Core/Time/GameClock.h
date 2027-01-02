@@ -25,7 +25,8 @@
 // - unscaled: maxFrameDeltaSeconds로 자른 실제 시간. pause·scale과 무관하게 흐르며
 //   UI·timeout에 쓴다.
 // - 게임 시간(game): Clamp(unscaled, 게임 프레임 시간 범위) × timeScale, pause면 0. 가변
-//   Update와 고정 accumulator가 같은 값을 쓰므로 scale·pause를 두 번 적용하지 않는다.
+//   Update와 고정 accumulator가 같은 값을 쓰므로 scale·pause를 두 번 적용하지 않는다. 고정
+//   accumulator만 여기에 SetFixedAccumulationScale의 배율을 더 곱한다(기본 1).
 // - 고정 시간: 정수 스텝 번호 × fixedStepSeconds. 누적 덧셈 오차가 쌓이지 않는다.
 //
 // 스레드: 동기화하지 않는 값 타입이다. 한 스레드(보통 게임 스레드)에서만 변경한다.
@@ -68,7 +69,8 @@ struct StepPlan {
     double interpolationAlpha = 0.0;
     // 프레임 상한으로 잘라낸 실제 시간이다(realDelta - unscaledDelta).
     double clampedSeconds = 0.0;
-    // maxSubsteps를 넘어 버린 게임 시간이다. 0이 아니면 시뮬레이션이 실제보다 느리게 진행했다.
+    // maxSubsteps를 넘어 버린 누적 시간이다(누적 배율을 곱한 값). 0이 아니면 시뮬레이션이 실제보다
+    // 느리게 진행했다.
     double droppedSeconds = 0.0;
     // 이 계획의 프레임 번호다. 첫 Advance가 1이다.
     uint64 frameIndex = 0;
@@ -83,9 +85,10 @@ struct StepPlan {
 // 한 시간 도메인(엔진 전체 또는 World 하나)의 게임 시계다. pause와 timeScale은 서로 독립 상태라서
 // pause를 풀면 직전 scale이 그대로 적용된다. 상태 변경은 다음 Advance부터 반영된다(프레임 경계).
 //
-// pause는 두 상태다(엔진 런타임 5.1절). 게임이 스스로 거는 게임 pause(SetPaused)와 에디터·디버거가
-// 거는 디버그 pause(SetDebugPaused)는 서로의 값을 바꾸지 않으며, 둘 중 하나라도 켜져 있으면
-// 멈춘다(IsPaused). 그래서 에디터가 Pause 뒤 Resume해도 게임이 건 pause는 남는다.
+// pause는 세 상태다(엔진 런타임 5.1절). 게임이 스스로 거는 게임 pause(SetPaused), 에디터·디버거가
+// 거는 디버그 pause(SetDebugPaused), 접속한 서버가 멈춰 있는 네트워크 pause(SetNetPaused)는 서로의
+// 값을 바꾸지 않으며, 하나라도 켜져 있으면 멈춘다(IsPaused). 그래서 에디터가 Pause 뒤 Resume해도
+// 게임이 건 pause는 남는다.
 class ROCKS_CORE_API GameClock {
 public:
     GameClock() noexcept = default;
@@ -103,8 +106,8 @@ public:
     // InvalidArgument이며 상태를 바꾸지 않는다. 0은 허용한다(같은 시각에 두 번 호출).
     Result<StepPlan> Advance(double realDeltaSeconds) noexcept;
 
-    // pause 상태(게임·디버그 어느 쪽이든)에서 디버그 단일 스텝을 요청한다. 다음 Advance가 이를
-    // 소비해 두 pause를 모두 무시하고 고정 스텝 정확히 한 번(fixedSteps = 1)과 가변 delta =
+    // pause 상태(어느 쪽이든)에서 디버그 단일 스텝을 요청한다. 다음 Advance가 이를
+    // 소비해 pause를 모두 무시하고 고정 스텝 정확히 한 번(fixedSteps = 1)과 가변 delta =
     // debugDeltaSeconds(생략하면 fixedStepSeconds)를 계획하고 singleStep을 세운다. pause 상태는
     // 바꾸지 않으므로 그다음 Advance는 다시 멈춘다. 실제·unscaled 시간은 측정값 그대로 흐르고 고정
     // 누적은 바뀌지 않는다. 같은 프레임의 중복 요청은 마지막 delta로 덮는다. IsPaused가 거짓이거나
@@ -164,15 +167,15 @@ public:
     }
 
     // 게임 pause를 바꾼다. 게임 코드·스크립트가 쓴다(UE UGameplayStatics::SetGamePaused 대응).
-    // 디버그 pause는 그대로 둔다. 풀어서 두 pause가 모두 꺼지면 대기 중인 단일 스텝 요청은 버린다 —
-    // 디버그 pause가 남아 있으면 요청도 남는다.
+    // 디버그 pause는 그대로 둔다. 풀어서 pause가 모두 꺼지면 대기 중인 단일 스텝 요청은 버린다 —
+    // 다른 pause가 남아 있으면 요청도 남는다.
     void SetPaused(bool paused) noexcept {
         gamePaused_ = paused;
         DropSingleStepWhenRunning();
     }
 
     // 디버그 pause를 바꾼다. 에디터 Tryout의 Pause·Resume과 디버거만 쓴다(UE
-    // UWorld::bDebugPauseExecution 대응). 게임 pause는 그대로 둔다. 풀어서 두 pause가 모두 꺼지면
+    // UWorld::bDebugPauseExecution 대응). 게임 pause는 그대로 둔다. 풀어서 pause가 모두 꺼지면
     // 대기 중인 단일 스텝 요청은 버린다.
     //
     // 사용 예(에디터 Resume — 게임이 스스로 건 pause는 남는다):
@@ -183,10 +186,50 @@ public:
         DropSingleStepWhenRunning();
     }
 
-    // 실제로 멈췄는가다(게임 pause 또는 디버그 pause). 게임 delta 0과 World의 "pause 중 실행"
+    // 네트워크 pause를 바꾼다. 네트워크 클라이언트가 서버의 멈춤을 따라갈 때만 쓴다
+    // (Docs/Design/EngineRuntime 44.1절). 게임 pause와 디버그 pause는 그대로 둔다.
+    //
+    // 사용 예(서버가 다시 도는 것을 들었다):
+    //   world.Clock().SetNetPaused(false);
+    void SetNetPaused(bool paused) noexcept {
+        netPaused_ = paused;
+        DropSingleStepWhenRunning();
+    }
+
+    // 고정 스텝이 쌓이는 빠르기다(Docs/Design/EngineRuntime 44.1절). 스텝의 길이와 가변 delta, 게임
+    // 시간은 그대로이고 스텝이 도는 잦기만 바뀐다. 네트워크 클라이언트가 서버의 tick을 따라가는 데
+    // 쓴다. 게임의 느린 화면에는 SetTimeScale을 쓴다. 단일 스텝과 SetPolicy는 이 값을 보지도
+    // 바꾸지도 않는다.
+    //
+    // 사용 예:
+    //   (void)clock.SetFixedAccumulationScale(1.02);   // 스텝이 2% 자주 돈다
+    //
+    // 오류: [MinFixedAccumulationScale, MaxFixedAccumulationScale] 밖이거나 NaN이면
+    // InvalidArgument고 값은 그대로다.
+    Result<void> SetFixedAccumulationScale(double scale) noexcept;
+
+    static constexpr double MinFixedAccumulationScale = 0.9;
+    static constexpr double MaxFixedAccumulationScale = 1.1;
+
+    double FixedAccumulationScale() const noexcept {
+        return fixedAccumulationScale_;
+    }
+
+    // 켜면 가변 Update는 그대로 돌고 고정 스텝만 쌓이지 않는다. 남은 누적과 보간 비율은 그대로라
+    // 풀면 이어서 쌓인다. 게임 전체를 멈추려면 SetPaused를 쓴다. 디버그 단일 스텝은 이것을 보지
+    // 않고 한 번 돈다.
+    void SetFixedAccumulationHeld(bool held) noexcept {
+        fixedAccumulationHeld_ = held;
+    }
+
+    bool IsFixedAccumulationHeld() const noexcept {
+        return fixedAccumulationHeld_;
+    }
+
+    // 실제로 멈췄는가다(셋 중 하나라도 켜져 있다). 게임 delta 0과 World의 "pause 중 실행"
     // Tick은 이 값을 따른다.
     bool IsPaused() const noexcept {
-        return gamePaused_ || debugPaused_;
+        return gamePaused_ || debugPaused_ || netPaused_;
     }
 
     // 게임 pause만 본다. UE UGameplayStatics::IsGamePaused는 이름과 달리 실제 정지(디버그 pause
@@ -198,6 +241,11 @@ public:
     // 디버그 pause만 본다.
     bool IsDebugPaused() const noexcept {
         return debugPaused_;
+    }
+
+    // 네트워크 pause만 본다.
+    bool IsNetPaused() const noexcept {
+        return netPaused_;
     }
 
     // 지금까지 진행한 게임 시간(가변 delta의 합)이다.
@@ -239,6 +287,9 @@ private:
     double timeScale_ = 1.0;
     bool gamePaused_ = false;
     bool debugPaused_ = false;
+    bool netPaused_ = false;
+    bool fixedAccumulationHeld_ = false;
+    double fixedAccumulationScale_ = 1.0;
     double accumulator_ = 0.0;
     double gameTime_ = 0.0;
     double unscaledTime_ = 0.0;

@@ -55,7 +55,8 @@ Result<SharedPtr<const PlumeCollectionLayout>> LayoutInvalid(AssetId asset, Stri
 } // namespace
 
 PlumeCollectionLayout::PlumeCollectionLayout(Allocator& allocator) noexcept
-    : namespace_(allocator), entries_(allocator), defaults_(allocator), defaultObjects_(allocator) {
+    : namespace_(allocator), entries_(allocator), defaults_(allocator), defaultObjects_(allocator),
+      materialLinks_(allocator), driven_(allocator) {
 }
 
 Result<SharedPtr<const PlumeCollectionLayout>>
@@ -235,6 +236,94 @@ bool PlumeCollectionLayout::SameShape(const PlumeCollectionLayout& other) const 
     }
 
     return true;
+}
+
+Result<SharedPtr<const PlumeCollectionLayout>>
+PlumeCollectionLayout::WithMaterialLinks(Allocator& allocator, const PlumeCollectionLayout& base,
+                                         AssetId material,
+                                         Span<const PlumeCollectionMaterialLink> links) noexcept {
+    using Out = Result<SharedPtr<const PlumeCollectionLayout>>;
+    const usize count = base.entries_.Size();
+    for (usize index = 0; index < links.Size(); ++index) {
+        const PlumeCollectionMaterialLink& link = links[index];
+        if (link.entry >= count || (index > 0 && links[index - 1].entry >= link.entry)) {
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const PlumeTypeId type = base.entries_[link.entry].type;
+        if (type != (link.vector ? PlumeTypes::Color : PlumeTypes::Float)) {
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    auto made = SharedPtr<PlumeCollectionLayout>::TryMake(allocator, allocator);
+    if (!made) {
+        return Out::Failure(made.Error());
+    }
+
+    PlumeCollectionLayout& layout = *made.Value();
+    layout.asset_ = base.asset_;
+    if (auto copied = layout.namespace_.TryAppend(base.namespace_.View()); !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    for (const PlumeCollectionLayoutEntry& entry : base.entries_) {
+        auto added = layout.entries_.TryEmplaceBack(allocator);
+        if (!added) {
+            return Out::Failure(added.Error());
+        }
+
+        PlumeCollectionLayoutEntry& copy = *added.Value();
+        if (auto copied = copy.name.TryAppend(entry.name.View()); !copied) {
+            return Out::Failure(copied.Error());
+        }
+
+        copy.type = entry.type;
+        copy.offset = entry.offset;
+        copy.size = entry.size;
+        copy.objectSlot = entry.objectSlot;
+    }
+
+    if (auto copied = layout.defaults_.TryAppend(base.defaults_.View()); !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    if (auto copied = layout.defaultObjects_.TryAppend(base.defaultObjects_.View()); !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    if (!material.IsNull()) {
+        layout.materialCollection_ = material;
+        if (auto copied = layout.materialLinks_.TryAppend(links); !copied) {
+            return Out::Failure(copied.Error());
+        }
+
+        if (auto sized = layout.driven_.TryResize(count); !sized) {
+            return Out::Failure(sized.Error());
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            layout.driven_[index] = false;
+        }
+
+        for (const PlumeCollectionMaterialLink& link : links) {
+            layout.driven_[link.entry] = true;
+        }
+    }
+
+    return Out::Success(SharedPtr<const PlumeCollectionLayout>(Move(made.Value())));
+}
+
+AssetId PlumeCollectionLayout::MaterialCollection() const noexcept {
+    return materialCollection_;
+}
+
+Span<const PlumeCollectionMaterialLink> PlumeCollectionLayout::MaterialLinks() const noexcept {
+    return materialLinks_.View();
+}
+
+bool PlumeCollectionLayout::IsDriven(usize entry) const noexcept {
+    return !driven_.IsEmpty() && driven_[entry];
 }
 
 } // namespace rocks

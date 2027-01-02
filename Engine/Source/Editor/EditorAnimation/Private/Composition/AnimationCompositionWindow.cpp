@@ -17,6 +17,7 @@
 #include "AnimationCompositionDropTarget.h"
 #include "AnimationCompositionIssueTexts.h"
 #include "AnimationCompositionItemDetails.h"
+#include "AnimationCompositionParentDocument.h"
 #include "AnimationCompositionRows.h"
 #include "AnimationCompositionSectionCommands.h"
 #include "AnimationCompositionSegmentCommands.h"
@@ -75,6 +76,9 @@ constexpr TextLiteral DetailsText = Loc("AnimationCompositionEditor.Tab.Details"
 constexpr TextLiteral NothingSelectedText =
     Loc("AnimationCompositionEditor.Details.NothingSelected",
         "Select a section, a segment or an event to see its details");
+constexpr TextLiteral NoParentText =
+    Loc("AnimationCompositionEditor.Details.NoParent",
+        "The details come from the parent, and the parent cannot be used");
 constexpr TextLiteral SectionsText =
     Loc("AnimationCompositionEditor.Tab.Sections", "Composition Sections");
 constexpr TextLiteral CurveEditorText =
@@ -114,6 +118,17 @@ constexpr TextLiteral NoClipEditorText =
     Loc("AnimationCompositionEditor.Clip.NoEditor", "Animation clips have no editor.");
 constexpr TextLiteral BrowseClipFailedText =
     Loc("AnimationCompositionEditor.Clip.BrowseFailed", "The animation clip could not be shown");
+constexpr TextLiteral OpenParentFailedText =
+    Loc("AnimationCompositionEditor.Parent.OpenFailed", "The parent could not be opened");
+constexpr TextLiteral NoParentEditorText =
+    Loc("AnimationCompositionEditor.Parent.NoEditor", "Animation compositions have no editor.");
+constexpr TextLiteral BrowseParentFailedText =
+    Loc("AnimationCompositionEditor.Parent.BrowseFailed", "The parent could not be shown");
+constexpr TextLiteral UnusedReplacementText =
+    Loc("AnimationCompositionEditor.Notice.UnusedReplacement",
+        "The parent no longer uses {Name}. Click to remove its replacement.",
+        {.note = "Notice of a child composition. {Name} is an animation."});
+constexpr StringView RemoveUnusedTitle = "Remove Unused Replacement";
 constexpr TextLiteral EditFailedText =
     Loc("AnimationCompositionEditor.Edit.NotChanged", "The animation composition was not changed");
 
@@ -408,6 +423,10 @@ AnimationCompositionWindow::BuildCommands(const AnimationCompositionWindowArgs& 
                               self, &AnimationCompositionWindow::OpenClip),
                           .browseAsset = AnimationCompositionCommands::AssetHandler::CreateWeak(
                               self, &AnimationCompositionWindow::BrowseClip),
+                          .openParent = AnimationCompositionCommands::AssetHandler::CreateWeak(
+                              self, &AnimationCompositionWindow::OpenParent),
+                          .browseParent = AnimationCompositionCommands::AssetHandler::CreateWeak(
+                              self, &AnimationCompositionWindow::BrowseParent),
                           .editCurve = Delegate<void(uint32)>::CreateWeak(
                               self, &AnimationCompositionWindow::EditCurve)});
     return started ? drops_->Start(MakeWorkspace(args.platform)) : Move(started);
@@ -458,6 +477,10 @@ AnimationCompositionWindow::BuildDetails(const AnimationCompositionWindowArgs& a
     }
 
     shown.instanceLayouts = layout_->Layouts();
+    shown.emptyText = animation_composition_window::NoParentText;
+    // 자식이면 부모를 보인다. 대상은 아래에서 준다.
+    detailsOwner_ = edits_.IsChild() ? ObjectHandle{} : composition_;
+    shown.object = detailsOwner_;
     auto made = args.extensions->MakeAssetDetails(shown);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -474,6 +497,7 @@ AnimationCompositionWindow::BuildDetails(const AnimationCompositionWindowArgs& a
     }
 
     itemDetails_ = Move(items.Value());
+    UpdateDetailsOwner();
     return Result<void>::Success();
 }
 
@@ -695,6 +719,8 @@ void AnimationCompositionWindow::Release() noexcept {
         }
     }
 
+    parentDocument_.Reset();
+    detailsOwner_ = {};
     document_ = nullptr;
     editCommands_ = nullptr;
     window_ = nullptr;
@@ -801,6 +827,19 @@ Result<void> AnimationCompositionWindow::FillStatusMenu(ui::MenuBuilder& menu) n
 
     if (edits_.HasUnevenFrameRates()) {
         menu.AddEntry(AnimationCompositionFrameRateText(), {.icon = look.icon});
+    }
+
+    for (const AssetId source : edits_.UnusedSubstitutions()) {
+        menu.AddEntry(UnusedReplacementText.Format({{"Name", edits_.ClipName(source)}}),
+                      {.execute = Delegate<void()>::CreateLambda([weak, source]() noexcept {
+                           const SharedPtr<AnimationCompositionWindow> self = weak.Lock();
+                           if (self && !self->isReleased_) {
+                               (void)self->edits_.Substitute(RemoveUnusedTitle, source, source);
+                           }
+                       }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [allowed = edits_.CanSubstitute()]() noexcept { return allowed; }),
+                       .icon = look.icon});
     }
 
     return Result<void>::Success();
@@ -948,27 +987,91 @@ bool AnimationCompositionWindow::ReadSelectedItems() noexcept {
     return changed.Value();
 }
 
+Result<void> AnimationCompositionWindow::OpenParentDocument(ObjectHandle parent) noexcept {
+    EditorPackageSet& packages = session_->Packages();
+    const auto package = packages.Registry().GetOutermost(packages.Access(), parent);
+    if (!package) {
+        return Result<void>::Failure(package.Error());
+    }
+
+    auto made = UniquePtr<AnimationCompositionParentDocument>::TryMake(
+        allocator_, allocator_, document_->Editing(), edits_.ParentAsset(), package.Value());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start(); !started) {
+        return started;
+    }
+
+    parentDocument_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+bool AnimationCompositionWindow::ShowDetails(const AssetDetailsContent& content,
+                                             ObjectHandle object) noexcept {
+    if (!content.retarget.IsBound()) {
+        return false;
+    }
+
+    // 문서를 비우면 처음 대상으로 돌아간다. 보일 것이 없어도 문서는 준다.
+    AssetDetailsTargets targets{.document = document_, .commands = editCommands_};
+    const Span<const ObjectHandle> objects(&object, 1);
+    if (!object.IsNull()) {
+        targets.objects = objects;
+        if (parentDocument_) {
+            targets.document = parentDocument_.Get();
+            targets.commands = nullptr;
+        }
+    }
+
+    const auto shown = content.retarget.Execute(targets);
+    if (!shown) {
+        Log::Warning(LogEditorAnimation, "The details could not be shown: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+
+    return shown.IsOk();
+}
+
+void AnimationCompositionWindow::UpdateDetailsOwner() noexcept {
+    const ObjectHandle wanted = edits_.IsChild() ? edits_.Parent() : composition_;
+    if (wanted == detailsOwner_) {
+        return;
+    }
+
+    // 앞의 부모 문서를 부수기 전에 두 화면이 놓게 한다.
+    (void)ShowDetails(details_, {});
+    (void)ShowDetails(itemDetails_, {});
+    showsItems_ = false;
+    detailsOwner_ = {};
+    parentDocument_.Reset();
+    if (wanted.IsNull()) {
+        return;
+    }
+
+    if (edits_.IsChild()) {
+        if (auto opened = OpenParentDocument(wanted); !opened) {
+            Log::Warning(LogEditorAnimation,
+                         "The details of the parent could not be shown: {Error}",
+                         ErrorCodeName(opened.Error()));
+            return;
+        }
+    }
+
+    // 실패하면 다음 프레임에 다시 해 본다.
+    detailsOwner_ = ShowDetails(details_, wanted) ? wanted : ObjectHandle{};
+}
+
 void AnimationCompositionWindow::UpdateDetails(bool isChanged) noexcept {
     // 화면을 짓다가 실패한 창은 여기 오지 않는다.
+    UpdateDetailsOwner();
     const bool isSelectionChanged = ReadSelectedItems();
-    const bool hasItems = itemLayout_->HasItems();
-    if (hasItems != showsItems_ && itemDetails_.retarget.IsBound()) {
-        const ObjectHandle objects[] = {composition_};
-        AssetDetailsTargets targets;
-        if (hasItems) {
-            targets.document = document_;
-            targets.commands = editCommands_;
-            targets.objects = objects;
-        }
-
+    const bool hasItems = itemLayout_->HasItems() && !detailsOwner_.IsNull();
+    if (hasItems != showsItems_) {
         // 실패하면 다음 프레임에 다시 해 본다.
-        const auto shown = itemDetails_.retarget.Execute(targets);
-        showsItems_ = shown ? hasItems : showsItems_;
-        if (!shown) {
-            Log::Warning(LogEditorAnimation,
-                         "The details of the selected items could not be shown: {Error}",
-                         ErrorCodeName(shown.Error()));
-        }
+        const bool isShown = ShowDetails(itemDetails_, hasItems ? detailsOwner_ : ObjectHandle{});
+        showsItems_ = isShown ? hasItems : showsItems_;
     } else if (isChanged || isSelectionChanged) {
         // 다른 것을 골랐으면 행을 다시 짓는다.
         itemLayout_->Refresh();
@@ -1007,25 +1110,42 @@ bool AnimationCompositionWindow::CanUseClip(AssetId clip) noexcept {
 
 void AnimationCompositionWindow::OpenClip(AssetId clip) noexcept {
     using namespace animation_composition_window;
-    const TypeId type = ObjectTypeIdOf<AnimationClip>();
-    if (kinds_ != nullptr && kinds_->CanOpen(type)) {
-        // 실패는 여는 쪽이 알린다(AssetOpener).
-        (void)kinds_->Open(type, clip);
-        return;
-    }
-
-    Log::Warning(LogEditorAnimation, "Nothing can open the animation clip {Clip}", clip);
-    Notify(Text(OpenClipFailedText), Text(NoClipEditorText), true);
+    OpenAsset(ObjectTypeIdOf<AnimationClip>(), clip, OpenClipFailedText, NoClipEditorText);
 }
 
 void AnimationCompositionWindow::BrowseClip(AssetId clip) noexcept {
+    BrowseAsset(clip, animation_composition_window::BrowseClipFailedText);
+}
+
+void AnimationCompositionWindow::OpenParent(AssetId parent) noexcept {
     using namespace animation_composition_window;
-    const auto shown = browsing_ != nullptr ? browsing_->ShowAsset(clip)
+    OpenAsset(ObjectTypeIdOf<AnimationComposition>(), parent, OpenParentFailedText,
+              NoParentEditorText);
+}
+
+void AnimationCompositionWindow::BrowseParent(AssetId parent) noexcept {
+    BrowseAsset(parent, animation_composition_window::BrowseParentFailedText);
+}
+
+void AnimationCompositionWindow::OpenAsset(TypeId type, AssetId asset, TextLiteral title,
+                                           TextLiteral noEditor) noexcept {
+    if (kinds_ != nullptr && kinds_->CanOpen(type)) {
+        // 실패는 여는 쪽이 알린다(AssetOpener).
+        (void)kinds_->Open(type, asset);
+        return;
+    }
+
+    Log::Warning(LogEditorAnimation, "Nothing can open the asset {Asset}", asset);
+    Notify(Text(title), Text(noEditor), true);
+}
+
+void AnimationCompositionWindow::BrowseAsset(AssetId asset, TextLiteral title) noexcept {
+    const auto shown = browsing_ != nullptr ? browsing_->ShowAsset(asset)
                                             : Result<void>::Failure(ErrorCode::NotReady);
     if (!shown) {
-        Log::Warning(LogEditorAnimation, "The animation clip {Clip} could not be shown ({Error})",
-                     clip, ErrorCodeName(shown.Error()));
-        Notify(Text(BrowseClipFailedText), Text::FromValue(ErrorCodeName(shown.Error())), true);
+        Log::Warning(LogEditorAnimation, "The asset {Asset} could not be shown ({Error})", asset,
+                     ErrorCodeName(shown.Error()));
+        Notify(Text(title), Text::FromValue(ErrorCodeName(shown.Error())), true);
     }
 }
 

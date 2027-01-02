@@ -208,9 +208,12 @@
 | DLSS를 켜면 매끈한 구름이나 하늘에 8픽셀 간격의 옅은 격자가 보인다 | 7.110 |
 | 가상 그림자 자기 시험이 그림은 맞는데 실패한다 | 7.112 |
 | D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다 | 7.113 |
+| 경로 추적을 켜면 메시가 모두 사라지고 `CapacityExceeded` 오류가 쏟아진다 | 7.114 |
 | 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다 | 7.115 |
+| BC1·BC3 텍스처의 초록이 CPU로 셈한 값과 몇 단계 다르다 | 7.116 |
 | 나무가 많은 곳으로 가면 몇 초 멈췄다가 `DXGI_ERROR_DEVICE_HUNG`으로 끝난다 | 7.117 |
 | 카메라를 낮추면 먼 지형이 통째로 사라진다(`Polyte culling lists are full`) | 7.118 |
+| 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다 | 7.119 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1653,6 +1656,12 @@
 - **고침:** 목록이 차기 전에 작은 삼각형을 키운다(`PolyteDicingQuality`). 그때 `Displaced Polyte surfaces need … patches` 경고가 한 번 나온다. 표면이 빠지지는 않지만 변위의 결이 성겨진다. 제 모양으로 보려면 머티리얼에서 변위를 거리로 없애거나(fade), `render.polyte.dicing_rate`나 두 상한을 올린다.
 - **아직 확인하지 않은 것:** 고친 판으로 같은 자리를 찍은 화면.
 - **스펙:** [Polyte 9.4.1절](../Design/Polyte/09-Displacement.ko.md)
+
+### 7.119 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다
+
+- **증상:** `--level=`과 `--set=asset.cooked_root=`로 연 Sandbox가 1초 만에 종료 코드 1로 끝난다.
+- **원인:** 그 폴더에 `CookedManifest.rman`이 없다. 쿠킹 요약이 `not published`이면 패키지는 있어도 매니페스트는 쓰이지 않는다. Sandbox는 매니페스트가 없으면 에셋 기능을 넣지 않고 시작한다. 전에는 이것을 말없이 했다.
+- **고침:** 쿠킹의 종료 코드를 보고, 로그에서 첫 `[Error]`를 고친 뒤 다시 쿠킹한다. 본 경우는 일부만 복사한 엔진 폴더에 셰이더가 읽는 `Source/ThirdParty/FidelityFX`와 `FidelityFXFrameGeneration`이 없는 것이었다. 지정한 폴더에 매니페스트가 없으면 이제 Sandbox가 Warning `asset.cooked_root has no cooked manifest`를 남긴다(`HasEngineCook`).
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

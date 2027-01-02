@@ -71,9 +71,7 @@ Vec4 WindowChrome::Inset() const noexcept {
 Vec2 WindowChrome::ComputeDesiredSize(float) const noexcept {
     const Vec4 inset = Inset();
     const Vec2 bar = titleBar_ ? titleBar_->GetDesiredSize() : Vec2{};
-    const Vec4 pad = style_.contentPadding;
-    const Vec2 body =
-        content_ ? content_->GetDesiredSize() + Vec2{pad.x + pad.z, pad.y + pad.w} : Vec2{};
+    const Vec2 body = content_ ? content_->GetDesiredSize() : Vec2{};
     return {math::Max(bar.x, body.x) + inset.x + inset.z, bar.y + body.y + inset.y + inset.w};
 }
 
@@ -95,12 +93,10 @@ Result<void> WindowChrome::Arrange(const Geometry& geometry) noexcept {
     }
 
     if (content_) {
-        // 내용은 제목 막대 아래에서 내용 여백만큼 띄운다.
-        const Vec4 pad = style_.contentPadding;
-        const Vec2 body{math::Max(0.0f, width - pad.x - pad.z),
-                        math::Max(0.0f, height - barHeight - pad.y - pad.w)};
-        auto placed = content_->ArrangeIfNeeded(GetGeometry().MakeChild(
-            body, {1, 0, 0, 1, inset.x + pad.x, inset.y + barHeight + pad.y}, {}, {}));
+        // 내용은 제목 막대 아래를 채운다. 둘레 여백은 내용의 몫이다(UE SWindow도 두지 않는다).
+        const Vec2 body{width, height - barHeight};
+        auto placed = content_->ArrangeIfNeeded(
+            GetGeometry().MakeChild(body, {1, 0, 0, 1, inset.x, inset.y + barHeight}, {}, {}));
         if (!placed) {
             return placed;
         }

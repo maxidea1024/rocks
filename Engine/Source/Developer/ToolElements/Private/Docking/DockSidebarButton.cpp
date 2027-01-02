@@ -1,5 +1,6 @@
 #include "DockSidebarButton.h"
 
+#include "CurrentTabIndicator.h"
 #include "DockTabLooks.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -25,22 +26,18 @@ constexpr LogCategory LogDockSidebar{"ToolElements.DockSidebar"};
 constexpr VectorImageKey PinnedIcon = VectorImageKey::FromPath("Common/Pinned");
 constexpr VectorImageKey UnpinnedIcon = VectorImageKey::FromPath("Common/Unpinned");
 constexpr Vec2 PinIconSize{16.0f, 16.0f};
+// 고정 단추는 그림 둘레에 여백 2가 있다(UE SCheckBox Padding 2).
+constexpr Vec2 PinButtonSize{20.0f, 20.0f};
 constexpr Vec2 SidebarIconSize{16.0f, 16.0f};
-// 단추 위아래 여백과 아이콘·이름·고정 단추 사이 간격이다(UE STabDrawerButton 여백 (0, 5)).
-constexpr float SidebarButtonEndPadding = 5.0f;
-constexpr float SidebarButtonGap = 4.0f;
-// 탭 머리의 닫기 칸 높이와 같다 — 사이드바 폭이 탭 줄 높이와 같아진다.
-constexpr float SidebarButtonLineExtent = 18.0f;
+// 아이콘·이름·고정 단추 칸의 위아래 여백이다(UE STabDrawerButton — 고정 단추 칸의 아래만 4).
+constexpr float SidebarSlotPadding = 5.0f;
+constexpr float SidebarPinBottomPadding = 4.0f;
+// 열린 단추의 테두리다(UE Docking.Sidebar.Border_SquareLeft·SquareRight).
+constexpr float OpenBorderRadius = 5.0f;
+constexpr float OpenBorderWidth = 1.0f;
 
 constexpr TextLiteral PinTabText = Loc("ToolElements.DockTab.Pin", "Pin Tab");
 constexpr TextLiteral UnpinTabText = Loc("ToolElements.DockTab.Unpin", "Unpin Tab");
-
-// 탭 바탕의 둥근 모서리(위 두 곳)를 사이드바 바깥쪽으로 돌린다. 순서는 왼쪽 위·오른쪽 위·오른쪽
-// 아래·왼쪽 아래다.
-Vec4 TurnCornerRadii(Vec4 radii, bool rightSide) noexcept {
-    return rightSide ? Vec4{radii.w, radii.x, radii.y, radii.z}
-                     : Vec4{radii.y, radii.z, radii.w, radii.x};
-}
 
 } // namespace
 
@@ -183,7 +180,7 @@ void DockSidebarButton::UpdatePinButton() noexcept {
 
     // 숨김은 불투명도 0이다(자리는 늘 두고, 첫 이동의 누름도 놓치지 않는다 — 닫기 단추와 같다).
     if (updated) {
-        updated = pin_->SetRenderOpacity(pinned_ || open_ || hoverCount_ != 0 ? 1.0f : 0.0f);
+        updated = pin_->SetRenderOpacity(pinned_ || current_ || hoverCount_ != 0 ? 1.0f : 0.0f);
     }
 
     if (!updated) {
@@ -193,13 +190,28 @@ void DockSidebarButton::UpdatePinButton() noexcept {
     }
 }
 
-void DockSidebarButton::SetState(bool open, bool pinned) noexcept {
+void DockSidebarButton::SetState(bool open, bool pinned, bool sideOpen) noexcept {
+    if (sideOpen_ != sideOpen) {
+        sideOpen_ = sideOpen;
+        InvalidateLayout();
+    }
+
     if (open_ == open && pinned_ == pinned) {
         return;
     }
 
     open_ = open;
     pinned_ = pinned;
+    UpdatePinButton();
+    InvalidatePaint();
+}
+
+void DockSidebarButton::SetCurrent(bool current) noexcept {
+    if (current_ == current) {
+        return;
+    }
+
+    current_ = current;
     UpdatePinButton();
     InvalidatePaint();
 }
@@ -248,10 +260,10 @@ PointerReply DockSidebarButton::OnPointerEvent(const PointerEvent& event) noexce
 
 Vec2 DockSidebarButton::ComputeDesiredSize(float) const noexcept {
     const Vec2 text = label_ ? label_->GetDesiredSize() : Vec2{};
-    const float across = (style_.tabPadding.y + style_.tabPadding.w) * style_.verticalPaddingScale;
-    const float icon = icon_ ? SidebarIconSize.y + SidebarButtonGap : 0.0f;
-    return {math::Max(text.y, SidebarButtonLineExtent) + across,
-            icon + text.x + SidebarButtonGap + PinIconSize.y + SidebarButtonEndPadding * 2.0f};
+    const float icon = icon_ ? SidebarIconSize.y + SidebarSlotPadding * 2.0f : 0.0f;
+    const float pin = SidebarSlotPadding + PinButtonSize.y + SidebarPinBottomPadding;
+    return {style_.maxTabSize.y, style_.tabPadding.y + icon + text.x + SidebarSlotPadding * 2.0f +
+                                     pin + style_.tabPadding.w};
 }
 
 Result<void> DockSidebarButton::Arrange(const Geometry& geometry) noexcept {
@@ -261,15 +273,15 @@ Result<void> DockSidebarButton::Arrange(const Geometry& geometry) noexcept {
     }
 
     const Vec2 size = geometry.size;
-    const float bottom = math::Max(0.0f, size.y - SidebarButtonEndPadding);
-    const float pinTop = math::Max(0.0f, bottom - PinIconSize.y);
+    const float bottom = size.y - style_.tabPadding.w - SidebarPinBottomPadding;
+    const float pinTop = math::Max(0.0f, bottom - PinButtonSize.y);
     auto placed = pin_->ArrangeIfNeeded(GetGeometry().MakeChild(
-        PinIconSize, {1, 0, 0, 1, (size.x - PinIconSize.x) * 0.5f, pinTop}, {}, {}));
+        PinButtonSize, {1, 0, 0, 1, (size.x - PinButtonSize.x) * 0.5f, pinTop}, {}, {}));
     if (!placed) {
         return placed;
     }
 
-    float top = SidebarButtonEndPadding;
+    float top = style_.tabPadding.y + SidebarSlotPadding;
     if (icon_) {
         placed = icon_->ArrangeIfNeeded(GetGeometry().MakeChild(
             SidebarIconSize, {1, 0, 0, 1, (size.x - SidebarIconSize.x) * 0.5f, top}, {}, {}));
@@ -277,29 +289,49 @@ Result<void> DockSidebarButton::Arrange(const Geometry& geometry) noexcept {
             return placed;
         }
 
-        top += SidebarIconSize.y + SidebarButtonGap;
+        top += SidebarIconSize.y + SidebarSlotPadding * 2.0f;
     }
 
-    // 이름은 90도 돌린다. 지역 x축이 왼쪽 줄은 위로, 오른쪽 줄은 아래로 간다.
+    // 이름은 90도 돌린다. 왼쪽 사이드바는 위에서 아래로 읽고 오른쪽은 그 반대다. 그쪽 서랍이 열리면
+    // 서로 바뀐다(UE STabDrawerButton::UpdateAppearance).
     const Vec2 text = label_->GetDesiredSize();
-    const float room = math::Max(0.0f, pinTop - SidebarButtonGap - top);
+    const float room = math::Max(0.0f, pinTop - SidebarSlotPadding * 2.0f - top);
     const Vec2 box{math::Min(text.x, room), text.y};
     const float left = (size.x - box.y) * 0.5f;
-    const AffineTransform2D turn = rightSide_ ? AffineTransform2D{0, -1, 1, 0, left + box.y, top}
-                                              : AffineTransform2D{0, 1, -1, 0, left, top + box.x};
+    const bool upward = rightSide_ != sideOpen_;
+    const AffineTransform2D turn = upward ? AffineTransform2D{0, -1, 1, 0, left + box.y, top}
+                                          : AffineTransform2D{0, 1, -1, 0, left, top + box.x};
     return label_->ArrangeIfNeeded(GetGeometry().MakeChild(box, turn, {}, {}));
 }
 
 Result<void> DockSidebarButton::OnPaint(PaintList& list, int32 layer) const noexcept {
-    StyleBrush brush =
-        open_ ? style_.foreground : (hoverCount_ != 0 ? style_.hovered : StyleBrush::None());
-    if (brush.mode == BrushMode::None) {
-        return Result<void>::Success();
+    auto painted = Result<void>::Success();
+    // 열렸거나 올린 단추는 Panel 사각형이다(UE Docking.SidebarButton.Opened·Closed).
+    if (open_ || hoverCount_ != 0) {
+        painted = list.TryAddBrush(
+            GetGeometry(),
+            StyleBrush::Color(ThemeSlot::Panel).Resolve(list.Theme(), list.ColorContext()),
+            {1, 1, 1, 1}, layer);
     }
 
-    brush.cornerRadii = TurnCornerRadii(brush.cornerRadii, rightSide_);
-    return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
-                            {1, 1, 1, 1}, layer);
+    if (painted && open_) {
+        StyleBrush border = StyleBrush::RoundedBox(LinearColor{0, 0, 0, 0}, OpenBorderRadius,
+                                                   LinearColor{0, 0, 0, 0}, OpenBorderWidth);
+        border.outlineColor = ColorRef::FromTheme(ThemeSlot::Hover);
+        // 모서리는 왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래 순서다. 내용 쪽은 네모나다.
+        border.cornerRadii = rightSide_ ? Vec4{0.0f, OpenBorderRadius, OpenBorderRadius, 0.0f}
+                                        : Vec4{OpenBorderRadius, 0.0f, 0.0f, OpenBorderRadius};
+        painted = list.TryAddBrush(GetGeometry(), border.Resolve(list.Theme(), list.ColorContext()),
+                                   {1, 1, 1, 1}, layer);
+    }
+
+    if (!painted || !current_) {
+        return painted;
+    }
+
+    return PaintCurrentTabIndicator(
+        list, GetGeometry(), style_.currentIndicator.Resolve(list.Theme(), list.ColorContext()),
+        rightSide_ ? CurrentIndicatorEdge::Right : CurrentIndicatorEdge::Left, layer);
 }
 
 void DockSidebarButton::ApplyStyles(const UiHostServices& host) noexcept {
@@ -315,7 +347,7 @@ void DockSidebarButton::ApplyStyles(const UiHostServices& host) noexcept {
 }
 
 ColorRef DockSidebarButton::PaintForegroundColor(bool) const noexcept {
-    return open_              ? style_.foregroundForeground
+    return current_           ? style_.activeForeground
            : hoverCount_ != 0 ? style_.hoveredForeground
                               : style_.normalForeground;
 }

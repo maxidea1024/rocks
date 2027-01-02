@@ -74,13 +74,15 @@ NetObjectId NetServerReplication::IdAt(uint32 index) const noexcept {
                : NetObjectId{};
 }
 
-NetFieldMask NetServerReplication::InitialFieldsOf(const Slot& slot,
+NetFieldMask NetServerReplication::InitialFieldsOf(uint32 connection, const Slot& slot,
                                                    const NetObjectPart& part) const noexcept {
     NetFieldMask fields = table_->At(part.schema)->Schema().InitialFields();
     if (slot.options) {
         for (const InitialOnlyFields& entry : slot.options->initialOnly) {
-            for (usize word = 0; entry.object == part.object && word < NetFieldMask::WordCount;
-                 ++word) {
+            const bool applies =
+                entry.object == part.object && (entry.who == NetInitialOnlyFor::Everyone ||
+                                                (connection != 0 && slot.controller == connection));
+            for (usize word = 0; applies && word < NetFieldMask::WordCount; ++word) {
                 fields.words[word] |= entry.fields.words[word];
             }
         }
@@ -194,7 +196,7 @@ void NetServerReplication::DescribePart(const Slot& slot, usize number,
     own.stats = nullptr;
     const NetFieldMask unmarked = live ? capture_.UnmarkedFields(ref, own) : NetFieldMask{};
     const NetFieldMask lost = live ? capture_.FieldsWithoutTarget(ref) : NetFieldMask{};
-    const NetFieldMask initial = InitialFieldsOf(slot, part);
+    const NetFieldMask initial = InitialFieldsOf(options.connection, slot, part);
     NetFieldMask closed;
     if (slot.options) {
         for (const ClosedFields& entry : slot.options->closed) {
@@ -412,7 +414,7 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
                                   .schema = &schema,
                                   .state = store_.State(ref),
                                   .fields = VisibleFields(connection, slot, part, schema, true),
-                                  .initial = InitialFieldsOf(slot, part),
+                                  .initial = InitialFieldsOf(connection, slot, part),
                                   .audience =
                                       controlling ? NetAudience::Controller : NetAudience::Observer,
                                   .references = &names});

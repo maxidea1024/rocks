@@ -92,6 +92,12 @@ constexpr TextLiteral TimeStretchCurveText =
         "The time stretch curve does not exist in the composition.");
 constexpr TextLiteral SyncSlotText =
     Loc("AnimationCompositionEditor.Issue.SyncSlot", "No track uses the sync slot.");
+constexpr TextLiteral ParentText =
+    Loc("AnimationCompositionEditor.Issue.Parent",
+        "The parent cannot be used. It must use the same skeleton and have no parent of its own.");
+constexpr TextLiteral SubstitutionText =
+    Loc("AnimationCompositionEditor.Issue.Substitution",
+        "A replacement animation cannot be used in place of the animation in the parent.");
 
 // ---- 문제가 아닌 알림 ----
 
@@ -197,6 +203,10 @@ Text AnimationCompositionIssueText(const AnimationCompositionDiagnostic& issue) 
         return Text(TimeStretchCurveText);
     case AnimationCompositionIssue::SyncSlot:
         return Text(SyncSlotText);
+    case AnimationCompositionIssue::Parent:
+        return Text(ParentText);
+    case AnimationCompositionIssue::Substitution:
+        return Text(SubstitutionText);
     }
 
     return Text(FailedText);

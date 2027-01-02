@@ -909,7 +909,35 @@ TEST(BakeMaterialValues_ProfileApproximation) {
     }
 }
 
-// 근사 진단 위치의 순서: 근사 값 → profile → 정점 평가 조합의 미분이다.
+// 인스턴스의 변환에 기대는 값은 결과에 닿을 때만 적는다. 정점 색은 인스턴스 공간이지만 아니다.
+TEST(BakeMaterialValues_TransformDependence) {
+    const struct {
+        StringView name;
+        material::IrType type;
+        bool isStored;
+        bool dependsOnTransform;
+    } cases[] = {{"VertexNormal", material::IrFloat(3), true, true},
+                 {"VertexNormal", material::IrFloat(3), false, false},
+                 {"VertexColor", material::IrFloat(4), true, false}};
+    for (const auto& item : cases) {
+        EvalFixture f;
+        const material::IrValueId value =
+            f.Input(item.name, item.type, material::IrFrequency::Pixel);
+        const material::IrValueId constant = f.Float(0.5f);
+        f.Extra(material::IrEntry::Surface, "BaseColor", item.isStored ? value : constant);
+        f.Extra(material::IrEntry::Surface, "Unused", value);
+        REQUIRE(f.BuildModule(Span<const material::IrValueId>()));
+        BakeMaterialScan scan(f.allocator);
+        REQUIRE(ScanBakeMaterial(f.module, material::MaterialTraitsDesc{}, f.table, scan).IsOk());
+        CHECK(scan.readsInstance == item.isStored);
+        CHECK(scan.transform.HasValue() == item.dependsOnTransform);
+        if (item.dependsOnTransform) {
+            CHECK(scan.transform.Value().context == ContextIndex(item.name));
+        }
+    }
+}
+
+// 근사 진단 위치의 순서: 근사 값 → profile → 정점에서 평가하는 채널의 미분이다.
 TEST(BakeMaterialValues_ApproximateSiteOrder) {
     BakeScanSite time;
     time.op = material::IrOp::Extern;
@@ -919,15 +947,13 @@ TEST(BakeMaterialValues_ApproximateSiteOrder) {
     derivative.op = material::IrOp::Ddx;
     EvalFixture f;
     BakeMaterialScan scan(f.allocator);
-    CHECK(scan.ApproximateSite(true, true) == nullptr);
-    scan.derivative = derivative;
-    CHECK(scan.ApproximateSite(true, false) == nullptr);
-    CHECK(scan.ApproximateSite(true, true) == &scan.derivative.Value());
+    CHECK(scan.ApproximateSite(true, nullptr) == nullptr);
+    CHECK(scan.ApproximateSite(true, &derivative) == &derivative);
     scan.profile = profile;
-    CHECK(scan.ApproximateSite(false, true) == &scan.derivative.Value());
-    CHECK(scan.ApproximateSite(true, true) == &scan.profile.Value());
+    CHECK(scan.ApproximateSite(false, &derivative) == &derivative);
+    CHECK(scan.ApproximateSite(true, &derivative) == &scan.profile.Value());
     scan.approximate = time;
-    CHECK(scan.ApproximateSite(true, true) == &scan.approximate.Value());
+    CHECK(scan.ApproximateSite(true, &derivative) == &scan.approximate.Value());
 }
 
 // 인스턴스 사슬의 profile override는 조합 값에 남는다(번역 키는 같다).

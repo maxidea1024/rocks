@@ -19,6 +19,8 @@ constexpr AssetId SkeletonId{Guid{0x91, 1}};
 constexpr AssetId SwingId{Guid{0x91, 2}};
 constexpr AssetId RecoverId{Guid{0x91, 3}};
 constexpr AssetId CurveId{Guid{0x91, 4}};
+constexpr AssetId ParentId{Guid{0x91, 5}};
+constexpr AssetId HeavyId{Guid{0x91, 6}};
 
 // UE 기본값과 다른 값으로 채운 AnimMontage다. 경고가 없는 문서다.
 constexpr StringView Document = R"({
@@ -77,7 +79,8 @@ struct Attempt {
         ready = env.registered && source.Parse(Document).Succeeded() &&
                 ToText(source.Root(), edits, allocator, text) &&
                 document.Parse(text.View()).Succeeded() && Add("/Game/A/Sk.Sk", SkeletonId) &&
-                Add("/Game/A/Curve.Curve", CurveId) &&
+                Add("/Game/A/Curve.Curve", CurveId) && Add("/Game/A/Base.Base", ParentId) &&
+                Add("/Game/A/Heavy.Heavy", HeavyId) &&
                 (!withClips || (Add("/Game/A/Swing.Swing", SwingId) &&
                                 Add("/Game/A/Recover.Recover", RecoverId)));
         if (!ready) {
@@ -358,9 +361,6 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
             {{"settings.bEnableRootMotionTranslation", "true"}, "bEnableRootMotionTranslation"},
             {{"settings.bEnableRootMotionRotation", "true"}, "bEnableRootMotionRotation"},
             {{"settings.MetaData", "[{}]"}, "MetaData"},
-            {{"settings.ParentAsset", R"({"objectPath": "/Game/A/P.P"})"}, "ParentAsset"},
-            {{"settings.AssetMappingTable", R"({"objectPath": "/Game/A/T.T"})"},
-             "AssetMappingTable"},
             {{"data.sections.1.metadataCount", "2"}, "CompositeSections"},
         };
         for (const auto& item : cases) {
@@ -411,6 +411,109 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
               ended.composition.Spec().sections[1].nextSection.IsEmpty() &&
               ended.OnlyWarns(static_cast<uint64>(ExchangeAnimMontageSettingRow::CompositeSections),
                               1));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 파생 AnimMontage(21.9절): 부모와 바꿀 클립, UE가 복사하지 않는 설정만 명세에 남는다.
+TEST(UnrealExchangeAnimMontage_Child) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        constexpr JsonEdit Parent{"settings.ParentAsset", R"({"objectPath": "/Game/A/Base.Base"})"};
+        // 겹친 항목은 처음 것을, 바꾸지 않는 항목은 빼고 쓴다.
+        constexpr JsonEdit Table{"settings.AssetMappingTable",
+                                 R"({"subobject": "AssetMappingTable_0",
+"class": "/Script/Engine.AssetMappingTable", "properties": {"MappedAssets": [
+  {"SourceAsset": {"objectPath": "/Game/A/Swing.Swing"},
+   "TargetAsset": {"objectPath": "/Game/A/Heavy.Heavy"}},
+  {"SourceAsset": {"objectPath": "/Game/A/Swing.Swing"},
+   "TargetAsset": {"objectPath": "/Game/A/Recover.Recover"}},
+  {"SourceAsset": {"objectPath": "/Game/A/Recover.Recover"}, "TargetAsset": null},
+  {"SourceAsset": null, "TargetAsset": {"objectPath": "/Game/A/Heavy.Heavy"}},
+  {"SourceAsset": {"objectPath": "/Game/A/Heavy.Heavy"},
+   "TargetAsset": {"objectPath": "/Game/A/Heavy.Heavy"}}]}})"};
+        {
+            // 내용은 부모의 사본이라 읽지 않는다. 깨져 있어도, 굽기 설정이 달라도 상관없다.
+            const JsonEdit edits[] = {Parent,
+                                      Table,
+                                      {"data.slotTracks", "3"},
+                                      {"data.sections", "3"},
+                                      {"data.events", "3"},
+                                      {"settings.SyncGroup", R"("Feet")"},
+                                      {"settings.TimeStretchCurve", R"({"SamplingRate": 240})"},
+                                      {"settings.TimeStretchCurveName", R"("GLOW")"}};
+            Attempt attempt(allocator, env, edits);
+            REQUIRE(attempt.Built());
+            CHECK(attempt.composition.Warnings().IsEmpty());
+            const AnimationCompositionImportSpec& spec = attempt.composition.Spec();
+            CHECK(spec.skeleton == SkeletonId && spec.parent == ParentId &&
+                  spec.replaceSettingsOnReimport);
+            REQUIRE(spec.substitutions.Size() == 1);
+            CHECK(spec.substitutions[0].source == SwingId &&
+                  spec.substitutions[0].target == HeavyId);
+            CHECK(spec.tracks.IsEmpty() && spec.sections.IsEmpty() && spec.events.IsEmpty() &&
+                  spec.eventTracks.IsEmpty() && spec.curves.IsEmpty() && spec.syncGroup.IsEmpty());
+            CHECK(!spec.autoBlendOut && spec.blendIn.mode == CompositionBlendMode::Standard &&
+                  spec.blendOut.mode == CompositionBlendMode::Inertial &&
+                  spec.blendIn.boneProfile == "Fast" && spec.blendOut.boneProfile.IsEmpty() &&
+                  spec.timeStretchCurve == "Glow");
+        }
+
+        {
+            Attempt attempt(allocator, env, Span<const JsonEdit>(&Parent, 1));
+            CHECK(attempt.Built() && attempt.composition.Spec().parent == ParentId &&
+                  attempt.composition.Spec().substitutions.IsEmpty());
+        }
+
+        {
+            // 옮겨지지 않은 클립이다.
+            const JsonEdit edits[] = {
+                Parent, {"settings.AssetMappingTable", R"({"subobject": "T", "properties": {
+"MappedAssets": [{"SourceAsset": {"objectPath": "/Game/A/Swing.Swing"},
+"TargetAsset": {"objectPath": "/Game/A/Gone.Gone"}}]}})"}};
+            Attempt attempt(allocator, env, edits);
+            CHECK(attempt.Built() && attempt.composition.Spec().substitutions.IsEmpty() &&
+                  attempt.OnlyWarns(RowOf("AssetMappingTable"), 1));
+        }
+
+        {
+            // 옮겨지지 않은 부모다. UE가 복사해 둔 내용으로 독립 컴포지션이 된다.
+            const JsonEdit edits[] = {
+                {"settings.ParentAsset", R"({"objectPath": "/Game/A/Gone.Gone"})"}, Table};
+            Attempt attempt(allocator, env, edits);
+            REQUIRE(attempt.Built());
+            const AnimationCompositionImportSpec& spec = attempt.composition.Spec();
+            CHECK(spec.parent.IsNull() && spec.substitutions.IsEmpty() && spec.tracks.Size() == 2 &&
+                  spec.sections.Size() == 3 && spec.rateScale == 1.5f &&
+                  attempt.composition.Warnings().IsEmpty());
+        }
+
+        const struct {
+            JsonEdit edit;
+            StringView row;
+        } rejected[] = {
+            {{"settings.ParentAsset", "3"}, "ParentAsset"},
+            {{"settings.AssetMappingTable", "3"}, "AssetMappingTable"},
+            {{"settings.AssetMappingTable", R"({"subobject": "T"})"}, "AssetMappingTable"},
+            {{"settings.AssetMappingTable",
+              R"({"subobject": "T", "properties": {"MappedAssets": 3}})"},
+             "AssetMappingTable"},
+            {{"settings.AssetMappingTable",
+              R"({"subobject": "T", "properties": {"MappedAssets": [{"SourceAsset": 3}]}})"},
+             "AssetMappingTable"},
+            {{"settings.AssetMappingTable",
+              R"({"subobject": "T", "properties": {"MappedAssets": [{"TargetAsset": 3}]}})"},
+             "AssetMappingTable"},
+        };
+        for (const auto& item : rejected) {
+            // 앞의 편집이 이긴다.
+            const JsonEdit edits[] = {item.edit, Parent};
+            Attempt attempt(allocator, env, edits);
+            CHECK(attempt.Failed(AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,
+                                 RowOf(item.row)));
+        }
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -558,7 +661,7 @@ TEST(UnrealExchangeAnimMontage_ImportCommand) {
         CHECK(tool.Out("SK_Column_Skeleton") && tool.Out("DefaultSlot") && tool.Out("Opening") &&
               tool.Out("rateScale=1.5"));
         const StringView importInfo[] = {ComboAsset, "--import", scene.project.View()};
-        CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_anim_montage 2 current"));
+        CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_anim_montage 3 current"));
 
         CHECK(tool.Info(info) == 0);
         String before(allocator);

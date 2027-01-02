@@ -225,6 +225,7 @@ struct EditorShellBench {
                  [this](const AssetDetailsTargets& targets) noexcept {
                      ++retargets;
                      shownObjects = targets.objects.Size();
+                     showsReadOnly = shownObjects > 0 && targets.commands == nullptr;
                      return Result<void>::Success();
                  })});
     }
@@ -287,6 +288,7 @@ struct EditorShellBench {
     // 속성 화면의 대상을 바꾼 횟수와 마지막 대상의 수다.
     int32 retargets = 0;
     usize shownObjects = 0;
+    bool showsReadOnly = false;
     bool picksSkeleton = false;
     // 속성 화면에 창의 배치를 걸었는지다.
     bool hasLayout = false;

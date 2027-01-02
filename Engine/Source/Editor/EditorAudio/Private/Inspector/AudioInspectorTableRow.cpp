@@ -21,8 +21,6 @@ namespace {
 // 칸 안 좌우 여백이다(헤더 글자와 맞춘다).
 constexpr float CellPadding = 6.0f;
 constexpr Vec2 CellIconSize{16.0f, 16.0f};
-constexpr float HoveredRowOpacity = 0.45f;
-constexpr float AlternateRowOpacity = 0.65f;
 constexpr float FadedRowOpacity = 0.45f;
 
 } // namespace
@@ -186,29 +184,6 @@ ui::Geometry AudioInspectorTableRow::IconGeometry(usize column) const noexcept {
 }
 
 Result<void> AudioInspectorTableRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    bool hasBackground = true;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = HoveredRowOpacity;
-    } else if (item_.listIndex % 2 != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Header);
-        background.opacity = AlternateRowOpacity;
-    } else {
-        hasBackground = false;
-    }
-
-    if (hasBackground) {
-        auto painted =
-            list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                             LinearColor{1, 1, 1, 1}, layer);
-        if (!painted) {
-            return painted;
-        }
-    }
-
     for (usize column = 0; column < cells_.Size(); ++column) {
         const Cell& cell = cells_[column];
         if (cell.icon.IsNull() || !header_->ColumnLayout(column).visible) {
@@ -261,18 +236,6 @@ ui::PointerReply AudioInspectorTableRow::OnPointerEvent(const ui::PointerEvent& 
 
 input::MouseCursor AudioInspectorTableRow::QueryMouseCursor(Vec2 position) const noexcept {
     return IconAt(position) ? input::MouseCursor::Hand : Element::QueryMouseCursor(position);
-}
-
-void AudioInspectorTableRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void AudioInspectorTableRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

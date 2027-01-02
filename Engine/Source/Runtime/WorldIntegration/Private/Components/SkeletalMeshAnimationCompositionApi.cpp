@@ -213,6 +213,21 @@ Result<void> SkeletalMeshComponent::SetAnimationCompositionPaused(AnimationCompo
                                   : Result<void>::Failure(ErrorCode::StaleHandle);
 }
 
+Result<void>
+SkeletalMeshComponent::FollowAnimationComposition(AnimationCompositionHandle handle,
+                                                  ObjectHandle leaderMesh,
+                                                  AnimationCompositionHandle leader) noexcept {
+    return animationCompositions_
+               ? animationCompositions_->Follow(*this, handle, leaderMesh, leader)
+               : Result<void>::Failure(ErrorCode::StaleHandle);
+}
+
+Result<void> SkeletalMeshComponent::StopFollowingAnimationComposition(
+    AnimationCompositionHandle handle) noexcept {
+    return animationCompositions_ ? animationCompositions_->StopFollowing(*this, handle)
+                                  : Result<void>::Failure(ErrorCode::StaleHandle);
+}
+
 Optional<AnimationCompositionStatus>
 SkeletalMeshComponent::FindAnimationComposition(AnimationCompositionHandle handle) const noexcept {
     if (!animationCompositions_) {

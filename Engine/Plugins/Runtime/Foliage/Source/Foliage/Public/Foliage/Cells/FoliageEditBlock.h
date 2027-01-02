@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
 #include <Foliage/Cells/FoliageInstance.h>
 #include <Foliage/FoliageAllocator.h>
 
@@ -21,6 +22,9 @@ struct FoliageEditBlock {
     uint32 nextId = FirstId;
     // FoliageCellComponent::BlockRevision의 수다. 저장하지 않는다.
     uint64 revision = 0;
+    // FoliageCellComponent::PlacementHash의 결과와 그때의 revision이다. 저장하지 않는다.
+    mutable uint64 placementHashRevision = 0;
+    mutable ContentHash placementHash{};
 };
 
 } // namespace rocks

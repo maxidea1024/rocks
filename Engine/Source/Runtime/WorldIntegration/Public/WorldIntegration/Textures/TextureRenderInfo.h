@@ -56,6 +56,9 @@ struct TextureRenderInfo {
     graphics::PixelFormat format = graphics::PixelFormat::Unknown;
     // 에셋의 텍스처 묶음이다(UE LODGroup). 도구 화면이 알파를 투명도로 보일지 정하는 데 쓴다.
     TextureGroup group = TextureGroup::World;
+    // 에셋의 압축 설정이다(UE CompressionSettings). 한 채널 텍스처가 회색 그림인지 덮임률인지는
+    // swizzle만으로 알 수 없어 UI가 이 값으로 정한다. render target은 Default다.
+    TextureCompressionSettings compression = TextureCompressionSettings::Default;
     // 쿠킹 swizzle(sampler type 계약 — 셰이더가 적용한다, RenderBase 6.5절)이다.
     graphics::ChannelSwizzle swizzle;
     // 논리 크기(쿠킹 mip 0)와 쿠킹 mip 수다(선택 mip 유무와 상관없다 — TextureStreaming 4.3절).

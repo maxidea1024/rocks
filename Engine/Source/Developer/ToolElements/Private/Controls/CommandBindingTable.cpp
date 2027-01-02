@@ -705,6 +705,12 @@ Result<void> CommandBindingTable::AddLead(HorizontalStack& line, uint32 depth, b
     return built;
 }
 
+float CommandBindingTable::NameLead() const noexcept {
+    // 디테일 격자의 속성 이름과 같다(PropertyGridPropertyRow::NameLead — 편집 조건 칸의 여백이
+    // 남는다).
+    return spacing_.expanderPadding + spacing_.namePadding;
+}
+
 Result<void> CommandBindingTable::AddHeaderRow(CommandBindingRowKind kind, const Text& shown,
                                                uint32 depth, bool expanded,
                                                Delegate<void()>&& onClicked) noexcept {
@@ -729,9 +735,8 @@ Result<void> CommandBindingTable::AddHeaderRow(CommandBindingRowKind kind, const
     auto built = AddLead(*line.Value(), depth, true, expanded);
     if (built) {
         built = line.Value()->TryAddSlot(
-            label.Value(),
-            {.before = category ? spacing_.categoryNamePadding : spacing_.namePadding,
-             .alignment = StackAlignment::Center});
+            label.Value(), {.before = category ? spacing_.categoryNamePadding : NameLead(),
+                            .alignment = StackAlignment::Center});
     }
 
     if (built) {
@@ -863,7 +868,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set, const Com
     built = AddLead(*line.Value(), depth, false, false);
     if (built) {
         built = line.Value()->TryAddSlot(
-            nameBox.Value(), {.before = spacing_.namePadding, .alignment = StackAlignment::Center});
+            nameBox.Value(), {.before = NameLead(), .alignment = StackAlignment::Center});
     }
 
     const SharedPtr<Element> cells[] = {primary.Value(), secondary.Value(), reset.Value()};

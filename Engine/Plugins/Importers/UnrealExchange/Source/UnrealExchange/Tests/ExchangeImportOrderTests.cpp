@@ -403,6 +403,66 @@ TEST(UnrealExchange_PlanAnimMontageReferences) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// AnimMontage의 부모(ParentAsset)는 자식보다 먼저 온다. 같은 에셋이 notify 속성으로도 가리키는
+// 다른 AnimMontage는 여전히 순서에 들지 않는다. 없는 부모는 경고이고, 실패한 부모는 자식을 막고,
+// 부모의 순환은 실패한다.
+TEST(UnrealExchange_PlanAnimMontageParents) {
+    SystemAllocator allocator;
+    {
+        constexpr StringView OnBase = R"({"ParentAsset": {"objectPath": "/Game/B/Base.Base"}})";
+        constexpr StringView OnGone = R"({"ParentAsset": {"objectPath": "/Game/Ext/Gone.Gone"}})";
+        constexpr StringView OnLoop = R"({"ParentAsset": {"objectPath": "/Game/A/Loop.Loop"}})";
+        constexpr StringView OnBroken =
+            R"({"ParentAsset": {"objectPath": "/Game/B/Broken.Broken"}})";
+        const SyntheticDependency toBase[] = {{"/Game/A/Loop.Loop", "AnimMontage"},
+                                              {"/Game/B/Base.Base", "AnimMontage"}};
+        const SyntheticDependency toGone[] = {{"/Game/Ext/Gone.Gone", "AnimMontage"}};
+        const SyntheticDependency toLoop[] = {{"/Game/A/Loop.Loop", "AnimMontage"}};
+        const SyntheticDependency toKnot[] = {{"/Game/A/Knot.Knot", "AnimMontage"}};
+        const SyntheticDependency toBroken[] = {{"/Game/B/Broken.Broken", "AnimMontage"}};
+        const SyntheticDependency toClip[] = {{"/Game/Ext/Clip.Clip", "AnimSequence"}};
+        // 부모도 notify로 자식을 가리킨다.
+        const SyntheticDependency toAttack[] = {{"/Game/A/Attack.Attack", "AnimMontage"}};
+        constexpr StringView OnKnot = R"({"ParentAsset": {"objectPath": "/Game/A/Knot.Knot"}})";
+        const SyntheticAsset assets[] = {
+            {"/Game/A/Attack.Attack", "AnimMontage", toBase, "{}", OnBase},
+            {"/Game/A/Blocked.Blocked", "AnimMontage", toBroken, "{}", OnBroken},
+            {"/Game/A/Knot.Knot", "AnimMontage", toLoop, "{}", OnLoop},
+            {"/Game/A/Loop.Loop", "AnimMontage", toKnot, "{}", OnKnot},
+            {"/Game/A/Orphan.Orphan", "AnimMontage", toGone, "{}", OnGone},
+            {"/Game/B/Base.Base", "AnimMontage", toAttack},
+            {"/Game/B/Broken.Broken", "AnimMontage", toClip},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(UnitOfAsset(plan, 0).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 0).depth == 1);
+        CHECK(UnitOfAsset(plan, 5).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 5).depth == 0);
+        CHECK(UnitOfAsset(plan, 4).state == ExchangeUnitState::Ready);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
+              HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
+                            ExchangeIssue::MissingTarget, 4));
+        CHECK(UnitOfAsset(plan, 6).state == ExchangeUnitState::Failed &&
+              UnitOfAsset(plan, 1).state == ExchangeUnitState::Failed);
+        CHECK(&UnitOfAsset(plan, 2) == &UnitOfAsset(plan, 3) &&
+              UnitOfAsset(plan, 2).memberCount == 2 &&
+              UnitOfAsset(plan, 2).failure == AssetDiagnosticCode::UnsupportedCycle);
+
+        // 의존 하나하나의 판정이다.
+        const Span<const ExchangeAsset> read = bundle.Assets();
+        CHECK(!IsExchangeReference(read[0], read[0].dependencies[0]) &&
+              IsExchangeReference(read[0], read[0].dependencies[1]) &&
+              !IsExchangeReference(read[5], read[5].dependencies[0]) &&
+              IsExchangeReference(read[6], read[6].dependencies[0]));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // IK rig는 메시를 Hard로 가리키지만(UE가 스켈레톤 사본에 메시를 적는다) 미리 보기에만 쓴다(25.2절).
 // 묶음에 있는 메시 뒤에 오고, 없는 메시는 경고뿐이다. 메시를 쓰는 다른 에셋과, rig를 가리키는
 // 에셋은 대상이 없으면 실패한다.

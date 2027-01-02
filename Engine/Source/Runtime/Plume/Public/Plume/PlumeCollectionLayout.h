@@ -12,6 +12,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Plume/PlumeCollectionLayoutEntry.h>
+#include <Plume/PlumeCollectionMaterialLink.h>
 
 namespace rocks {
 
@@ -58,7 +59,24 @@ public:
     int32 Find(StringView name) const noexcept;
 
     // 이름·타입·offset 목록이 같은가(자산 새 판에서 저장소 제자리 갱신을 가른다 — 12.12.8절).
+    // 머티리얼 연결은 보지 않는다.
     bool SameShape(const PlumeCollectionLayout& other) const noexcept;
+
+    // base와 같은 배치에 머티리얼 파라미터 컬렉션 연결 표를 얹은 새 레이아웃이다(Docs/Design/
+    // Plume/12-GameplayIntegration/12.13-Pu11a3MaterialCollectionLink.ko.md 12.13.4절). links는
+    // PlumeLinkMaterialCollection의 결과(항목 순서)다. material이 비면 연결이 없는 레이아웃이다.
+    // 오류: links의 항목 번호가 범위 밖이거나 겹치거나 순서가 아니거나, 항목 타입이 Float(scalar)·
+    // Color(vector)가 아니면 InvalidArgument, OutOfMemory.
+    static Result<SharedPtr<const PlumeCollectionLayout>>
+    WithMaterialLinks(Allocator& allocator, const PlumeCollectionLayout& base, AssetId material,
+                      Span<const PlumeCollectionMaterialLink> links) noexcept;
+
+    // 따라갈 머티리얼 파라미터 컬렉션이다(연결이 없으면 빈 id).
+    AssetId MaterialCollection() const noexcept;
+    // 머티리얼 연결 표다(항목 순서).
+    Span<const PlumeCollectionMaterialLink> MaterialLinks() const noexcept;
+    // 항목이 머티리얼 값으로 정해지는가(그 이름의 Set은 거절된다 — PUD520). 전제: entry < 항목 수.
+    bool IsDriven(usize entry) const noexcept;
 
     explicit PlumeCollectionLayout(Allocator& allocator) noexcept;
 
@@ -68,6 +86,10 @@ private:
     Array<PlumeCollectionLayoutEntry> entries_;
     Array<uint8> defaults_;
     Array<ObjectHandle> defaultObjects_;
+    AssetId materialCollection_;
+    Array<PlumeCollectionMaterialLink> materialLinks_;
+    // 항목마다 연결 여부다(연결이 없으면 비어 있다).
+    Array<bool> driven_;
 };
 
 } // namespace rocks

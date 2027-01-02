@@ -19,10 +19,12 @@ public sealed class Gameplay : EngineModuleRules
     // AssetRuntime: PlayerController holds the leases of the input context assets it applied (Docs/Design/InputActions section 5.4).
     // GameplayTasks: AiController is a gameplay task owner and adds a GameplayTasksComponent to its pawn (Docs/Design/AiRuntime
     // section 7.6).
-    protected override string[] PublicDependencies => ["Engine", "World", "Input", "InputActions", "AssetRuntime", "GameplayTasks"];
+    // Attenuation: the attenuation values of HapticComponent (Docs/Design/InputActions section 10.3).
+    protected override string[] PublicDependencies => ["Engine", "World", "Input", "InputActions", "AssetRuntime", "GameplayTasks", "Attenuation"];
 
     // LevelAssets: BuildGameStartConfig reads MapsSettings (Docs/Design/EngineRuntime section 40, ERD136). LevelAssets does not depend
     // on Gameplay, so there is no cycle.
     // Tags: FindTagOwner finds the object that keeps the tags of an actor (Docs/Design/Abilities section 2.7).
-    protected override string[] PrivateDependencies => ["LevelAssets", "Tags"];
+    // EngineAssets: HapticComponent loads its effect and attenuation with ComponentAssetLoader.
+    protected override string[] PrivateDependencies => ["LevelAssets", "Tags", "EngineAssets"];
 }

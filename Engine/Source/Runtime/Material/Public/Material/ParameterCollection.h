@@ -16,8 +16,10 @@ namespace rocks {
 // UE 5.8처럼 다른 컬렉션을 상속할 수 있다(MaterialParameterCollection.h:217–228): 부모의 항목과
 // layout을 물려받고 기본값만 덮는다. 상속 사슬 순환은 오류다.
 //
+// Sparks에서는 이 타입의 값을 `World.Rendering.SetCollectionScalar` 등에 준다(9.8절).
+//
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_MATERIAL_API ParameterCollection final : public Asset {
     ROCKS_GENERATED_BODY()
 

@@ -19,8 +19,11 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Lights/PointLightComponent.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -1166,6 +1169,40 @@ TEST(LevelSelectionOutline_MarksEveryComponentOfSelection) {
     marks.Clear();
     fixture.Click(EditorViewportButton::Left, NoKeys, 0);
     CHECK(marks.IsEmpty());
+}
+
+// 자식 Actor의 컴포넌트를 누르면 부모가 골라지고, 자식도 함께 표시된다.
+TEST(LevelSelectionOutline_ChildActorFollowsParent) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle parent = fixture.Spawn(0);
+    REQUIRE(!parent.IsNull());
+    auto mount = world.AddComponent<ChildActorComponent>(parent);
+    REQUIRE(mount);
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+    const ObjectHandle child = world.ChildActorOf(mount.Value());
+    REQUIRE(!child.IsNull());
+    auto target =
+        world.With<Actor>(child, [](Actor& value) noexcept { return value.PickTarget(); });
+    REQUIRE(target);
+    CHECK(target.Value() == parent);
+    auto childRoot =
+        world.With<Actor>(child, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(childRoot);
+
+    LevelSelectionOutline outline(fixture.allocator);
+    REQUIRE(outline.Bind(fixture.world.Get(), fixture.document.Get()));
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    bool marked = false;
+    for (const editor::LevelSelectionMark& entry : outline.Marked()) {
+        marked = marked || (entry.component == childRoot.Value() &&
+                            entry.mark == EditorSelectionMark::Selected);
+    }
+
+    CHECK(marked);
 }
 
 // 직접 고른 컴포넌트는 SelectedComponent, 같은 Actor의 나머지는 Subdued다(47.4절 — UE

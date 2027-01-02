@@ -3,10 +3,12 @@
 #include "LevelViewportGizmo.h"
 
 #include <Core/Move.h>
+#include <EditorViewport/EditorViewportSnapKeys.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
+#include <Platform/Clock.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -83,6 +85,12 @@ void LevelViewportInteraction::SkipModes(bool skips) noexcept {
     skipsModes_ = skips;
 }
 
+void LevelViewportInteraction::SetSnapKeys(EditorViewportSnapKeys& keys,
+                                           const ui::CommandList& commands) noexcept {
+    snapKeys_ = &keys;
+    snapCommands_ = &commands;
+}
+
 void LevelViewportInteraction::EndMode(EditorMode* mode) noexcept {
     // 건너뛰는 동안 모드가 쥔 것은 없다. 끌던 선택은 이어진다.
     if (skipsModes_) {
@@ -106,7 +114,7 @@ void LevelViewportInteraction::EndMode(EditorMode* mode) noexcept {
     for (usize index = 0; index < input::KeyCount; ++index) {
         HeldKey& held = keys_[index];
         const KeyOwner owner = held.owner;
-        if (owner == KeyOwner::None) {
+        if (owner == KeyOwner::None || owner == KeyOwner::Snap) {
             continue;
         }
 
@@ -147,13 +155,17 @@ bool LevelViewportInteraction::OnKey(const EditorViewportKey& key) noexcept {
                 }
             });
             NotifyModeInput(true);
+        } else if (owner == KeyOwner::Snap) {
+            (void)snapKeys_->OnKey(key, *snapCommands_, gizmo_.Mode(),
+                                   platform::MonotonicNanoseconds());
         }
 
         return owner != KeyOwner::None;
     }
 
     // gizmo를 끄는 동안에는 이미 쥔 키의 되풀이도 편집하지 않는다. 뗌은 위에서 그대로 준다.
-    if (owner == KeyOwner::Dropped || (owner != KeyOwner::None && press_ == PressOwner::Gizmo)) {
+    if (owner == KeyOwner::Dropped || owner == KeyOwner::Snap ||
+        (owner != KeyOwner::None && press_ == PressOwner::Gizmo)) {
         return true;
     }
 
@@ -175,9 +187,14 @@ bool LevelViewportInteraction::OnKey(const EditorViewportKey& key) noexcept {
     }
 
     const ui::KeyChord chord = ViewportModeChord(key);
-    if (owner == KeyOwner::None &&
-        (press_ == PressOwner::Gizmo || (yields_.IsBound() && yields_.Execute(chord)))) {
-        return false;
+    if (owner == KeyOwner::None) {
+        if (yields_.IsBound() && yields_.Execute(chord)) {
+            return false;
+        }
+
+        if (press_ == PressOwner::Gizmo) {
+            return PressSnapKey(held, key);
+        }
     }
 
     bool taken = false;
@@ -211,7 +228,17 @@ bool LevelViewportInteraction::OnKey(const EditorViewportKey& key) noexcept {
     NotifyModeInput(taken);
 
     // 쥔 키의 되풀이는 이번에 받지 않았어도 다른 쪽에 가지 않는다.
-    return taken || owner != KeyOwner::None;
+    return taken || owner != KeyOwner::None || PressSnapKey(held, key);
+}
+
+bool LevelViewportInteraction::PressSnapKey(HeldKey& held, const EditorViewportKey& key) noexcept {
+    if (snapKeys_ == nullptr ||
+        !snapKeys_->OnKey(key, *snapCommands_, gizmo_.Mode(), platform::MonotonicNanoseconds())) {
+        return false;
+    }
+
+    held = {.owner = KeyOwner::Snap, .user = key.user};
+    return true;
 }
 
 bool LevelViewportInteraction::PressMode(EditorMode* mode,
@@ -401,6 +428,10 @@ void LevelViewportInteraction::OnMarquee(const EditorViewportMarquee& marquee) n
 }
 
 void LevelViewportInteraction::OnViewFocusLost() noexcept {
+    if (snapKeys_ != nullptr) {
+        snapKeys_->Cancel();
+    }
+
     // 받은 누름과 키의 끝은 이미 왔다.
     gizmo_.OnViewFocusLost();
 }

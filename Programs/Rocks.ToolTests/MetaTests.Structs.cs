@@ -210,7 +210,7 @@ internal static partial class MetaTests
         AddRejectGroup(context, "Meta.StructMembersNeedPropertyOrNative", [
             Preamble + "ROCKS_STRUCT()\nstruct Leaf {\nROCKS_PROPERTY() rocks::int32 count = 0;\nrocks::int32 hidden = 0;\n};\n}\n"],
             "RMC2000", "PROPERTY or NATIVE");
-        AddRejectGroup(context, "Meta.StructSpecifiersAreRestricted", new[] { "WorldOnly", "Abstract", "Version=0", "Version=\"2\"", "Binds=1", "Atomic=1", "Atomic=\"yes\"", "Atomic, Atomic" }
+        AddRejectGroup(context, "Meta.StructSpecifiersAreRestricted", new[] { "WorldOnly", "Abstract", "Version=0", "Version=\"2\"", "Binds=1", "Atomic=1", "NetInput=1", "Atomic=\"yes\"", "Atomic, Atomic" }
             .Select(spec => Preamble + $"ROCKS_STRUCT({spec})\nstruct Leaf {{\nROCKS_PROPERTY() rocks::int32 count = 0;\n}};\n}}\n"), "RMC2000", "specifier");
         // 리플렉션 B9b2: Atomic은 STRUCT 전용 지정자다(Docs/Design/ReflectionExtensions.ko.md 3.1·15절). CLASS 지정자 표에는 없으므로
         // ROCKS_CLASS(Atomic)은 모르는 지정자 오류다.

@@ -179,7 +179,7 @@ bool MaterialSizeValid(uint32 size) noexcept {
 }
 
 Result<void> ValidateMaterialSurface(const BakeMaterialSurface& surface,
-                                     BakeMaterialSpace space) noexcept {
+                                     const BakeSurfaceChannelUse& instanceChannels) noexcept {
     if (static_cast<uint8>(surface.blendMode) >
         static_cast<uint8>(BakeBlendMode::TranslucentColoredTransmittance)) {
         return Invalid();
@@ -194,11 +194,13 @@ Result<void> ValidateMaterialSurface(const BakeMaterialSurface& surface,
         return Invalid();
     }
 
-    // 인스턴스 공간 조합의 값은 instanceSurfaces에만 있다.
-    const BakeSurfaceChannelUse use =
-        space == BakeMaterialSpace::Material
-            ? BakeChannelsOf(surface.blendMode, surface.castShadowAsMasked)
-            : BakeSurfaceChannelUse{};
+    const BakeSurfaceChannelUse all = BakeChannelsOf(surface.blendMode, surface.castShadowAsMasked);
+    if (instanceChannels.Without(all).HasAny()) {
+        return Invalid();
+    }
+
+    // 인스턴스 공간 채널의 값은 instanceSurfaces에만 있다.
+    const BakeSurfaceChannelUse use = all.Without(instanceChannels);
     for (const BakeSurfaceChannelInfo& info : BakeSurfaceChannelTable) {
         const BakeSurfaceImage& image = surface.channels.*info.image;
         const bool present = use.*info.use;
@@ -212,7 +214,8 @@ Result<void> ValidateMaterialSurface(const BakeMaterialSurface& surface,
     return Result<void>::Success();
 }
 
-// scene의 instance·section(인스턴스 공간 조합 combo를 쓴다)의 표면이 규칙에 맞는지 본다.
+// scene의 instance·section(인스턴스 공간 채널이 있는 조합 combo를 쓴다)의 표면이 규칙에 맞는지
+// 본다.
 Result<void> ValidateInstanceSurface(const BakeScene& scene, const BakeInstanceSurface& surface,
                                      usize instance, usize section, uint32 combo) noexcept {
     if (surface.instance != instance || surface.section != section) {
@@ -229,9 +232,7 @@ Result<void> ValidateInstanceSurface(const BakeScene& scene, const BakeInstanceS
         return Invalid();
     }
 
-    const BakeMaterialSurface& material = scene.materialSurfaces[combo];
-    const BakeSurfaceChannelUse use =
-        BakeChannelsOf(material.blendMode, material.castShadowAsMasked);
+    const BakeSurfaceChannelUse& use = scene.materialCombos[combo].instanceChannels;
     for (const BakeSurfaceChannelInfo& info : BakeSurfaceChannelTable) {
         const BakeSurfaceImage& image = surface.channels.*info.image;
         const bool present = use.*info.use;
@@ -244,6 +245,30 @@ Result<void> ValidateInstanceSurface(const BakeScene& scene, const BakeInstanceS
     return Result<void>::Success();
 }
 
+// 표면을 빌리는 인스턴스가 빌려 준 쪽과 같은 표면을 쓸 수 있는지 본다.
+bool CanBorrowSurface(const BakeScene& scene, const BakeInstance& borrower) noexcept {
+    if (borrower.surfaceInstance >= scene.instances.Size()) {
+        return false;
+    }
+
+    const BakeInstance& lender = scene.instances[borrower.surfaceInstance];
+    if (lender.surfaceInstance != BakeOwnSurface || lender.allocation != BakeNoAllocation ||
+        borrower.allocation != BakeNoAllocation || lender.mesh != borrower.mesh ||
+        lender.lod != borrower.lod) {
+        return false;
+    }
+
+    const usize sections = scene.meshes[borrower.mesh].sections.Size();
+    for (usize section = 0; section < sections; ++section) {
+        if (scene.instanceMaterials[lender.firstMaterial + section] !=
+            scene.instanceMaterials[borrower.firstMaterial + section]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 표면 배열 둘을 검사한다. 조합·메시·인스턴스·할당 검사를 통과한 뒤에 부른다(번호를 믿는다).
 Result<void> ValidateSurfaces(const BakeScene& scene) noexcept {
     if (scene.materialSurfaces.Size() != scene.materialCombos.Size()) {
@@ -252,7 +277,7 @@ Result<void> ValidateSurfaces(const BakeScene& scene) noexcept {
 
     for (usize combo = 0; combo < scene.materialCombos.Size(); ++combo) {
         if (auto valid = ValidateMaterialSurface(scene.materialSurfaces[combo],
-                                                 scene.materialCombos[combo].space);
+                                                 scene.materialCombos[combo].instanceChannels);
             !valid) {
             return valid;
         }
@@ -261,10 +286,18 @@ Result<void> ValidateSurfaces(const BakeScene& scene) noexcept {
     usize next = 0;
     for (usize instance = 0; instance < scene.instances.Size(); ++instance) {
         const BakeInstance& owner = scene.instances[instance];
+        if (owner.surfaceInstance != BakeOwnSurface) {
+            if (!CanBorrowSurface(scene, owner)) {
+                return Invalid();
+            }
+
+            continue;
+        }
+
         const usize sections = scene.meshes[owner.mesh].sections.Size();
         for (usize section = 0; section < sections; ++section) {
             const uint32 combo = scene.instanceMaterials[owner.firstMaterial + section];
-            if (scene.materialCombos[combo].space != BakeMaterialSpace::Instance) {
+            if (!scene.materialCombos[combo].instanceChannels.HasAny()) {
                 continue;
             }
 
@@ -297,12 +330,6 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
     if (ValidateLightBakeWorldSettings(LightBakeWorldSettingsFrom(scene.settings)) !=
         LightBakeWorldSettingsField::None) {
         return bake_scene_validate::Invalid();
-    }
-
-    for (const BakeMaterialCombo& combo : scene.materialCombos) {
-        if (static_cast<uint8>(combo.space) > static_cast<uint8>(BakeMaterialSpace::Instance)) {
-            return bake_scene_validate::Invalid();
-        }
     }
 
     for (usize index = 1; index < scene.materialCombos.Size(); ++index) {

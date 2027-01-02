@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NetPartialReferences.h"
+#include <NetReplication/NetPartialReferences.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashSet.h>
@@ -200,8 +200,6 @@ public:
     Result<void> CheckClass(TypeId type, TypeId base) noexcept override;
 
 private:
-    // 이 연결이 아는 객체의 부분인지다.
-    bool Knows(const NetObjectReference& reference) const noexcept;
     // 레벨에 저장된 이름으로 온 것이다. 이 연결이 닿을 수 없으면 null이다. 오류: OutOfMemory.
     Result<NetObjectReference> Resolve(const NetPlacedName& name) noexcept;
 

@@ -265,7 +265,8 @@ TEST(ToolElements_DockHideTabWellContextMenu) {
     REQUIRE(bench.Layout());
     MenuAnchor* anchor = bench.ContextAnchor();
     REQUIRE(anchor && anchor->MenuContent());
-    CHECK(bench.CountRows(*anchor->MenuContent()) == 2);
+    // Hide Tabs·Dock to Sidebar와 닫기 넷이다.
+    CHECK(bench.CountRows(*anchor->MenuContent()) == 6);
     MenuRow* row = bench.FirstRow(*anchor->MenuContent());
     REQUIRE(row);
     CHECK(row->IsEnabled());
@@ -309,14 +310,18 @@ TEST(ToolElements_DockHideTabWellContextMenu) {
     CHECK(fixed.area->IsTabWellHidden("Viewport"));
 }
 
-// 메이저 탭에는 오른쪽 누름 메뉴가 없다(UiToolkit 33.26절).
-TEST(ToolElements_DockMajorTabsHaveNoContextMenu) {
+// 메이저 탭도 닫기 묶음이 있는 메뉴를 연다. 탭 줄은 숨길 수 없다(UE CanSetAsActiveTab).
+TEST(ToolElements_DockMajorTabsCannotHideTheirTabWell) {
     SystemAllocator allocator;
     HideTabWellBench bench(allocator, true, DockTabMode::Fixed, DockTabLook::Major);
     const Element* header = bench.area->TabHeader("Viewport");
     REQUIRE(header);
     bench.Click(HideTabWellBench::Center(*header), input::MouseButton::Right);
-    CHECK(!bench.area->IsTabContextMenuOpen());
+    REQUIRE(bench.area->IsTabContextMenuOpen());
+    REQUIRE(bench.Layout());
+    MenuRow* row = bench.FirstRow(*bench.ContextAnchor()->MenuContent());
+    REQUIRE(row);
+    CHECK(!row->IsEnabled());
 }
 
 // 셰이퍼가 없는 영역은 오른쪽 누름에 메뉴를 열지 않는다.

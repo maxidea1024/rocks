@@ -188,8 +188,4 @@ Result<void> ElementTreeSource::BindRow(ui::Element& row, ui::TableItem item) no
     return ui::StaticElementCast<ElementTreeRow>(row).Bind(item, entries_[index]);
 }
 
-void ElementTreeSource::SetRowSelected(ui::Element& row, ui::TableItem, bool selected) noexcept {
-    ui::StaticElementCast<ElementTreeRow>(row).SetSelected(selected);
-}
-
 } // namespace rocks::editor

@@ -32,6 +32,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [18-MX2c4Reduction](18-MX2c4Reduction.ko.md) | MX2c4 세부: 정적 메시의 축소 묶음과 LOD 수, 줄인 LOD의 섹션 정보, LOD 머리의 삼각형·정점 수, Polyte 설정 모으기와 viewport 통계, 단계 MX2c4a–MX2c4c |
 | [19-MX10SkeletalReduction](19-MX10SkeletalReduction.ko.md) | MX10 세부: 스킨 메시의 축소 묶음, LOD 수, LOD 단추(Remove this LOD, Remove Geometry), 섹션 묶음이 바뀔 때의 규칙, Skeleton 탭의 LOD Bone Reduction, 단계 MX10a–MX10c |
 | [20-MX9iRelatedAssets](20-MX9iRelatedAssets.ko.md) | MX9i 세부(MX9i1·MX9i2 구현): 같은 스켈레톤을 쓰는 에셋으로 가는 툴바 오른쪽 단추 줄, 관련 에셋 찾기와 최근 기록, 창 틀의 오른쪽 툴바 칸(MXR20) |
+| [21-MX8hMaterialViews](21-MX8hMaterialViews.ko.md) | MX8h 세부: 정적 메시 창의 정점 색 보기와 물리 재질 마스크 보기, 결정 MXD45–MXD48, 단계 MX8h1·MX8h2 |
 
 ## 요약
 
@@ -53,6 +54,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 131 | 2027-01-02 | MX8h 설계(21장): 정점 색과 물리 재질 마스크 보기. 렌더러의 보기를 기다리지 않고 미리보기 메시의 머티리얼을 바꿔 그린다(UE와 같다) |
 | 130 | 2026-12-31 | 창 툴바의 오른쪽 칸(`toolBarEnd`)이 툴바와 같은 바탕을 그린다(20.5절 1). self-test 캡처에서 그 자리만 어두웠다. 129는 Showcase의 몫이다 |
 | 128 | 2026-12-31 | MX9i1·MX9i2 구현: 관련 에셋 찾기와 기록, 단추 줄, 스킨 메시 창에 붙임(20.4절 7–9, 20.6절). 빌드와 시험은 다음 묶음에서 한다 |
 | 127 | 2026-12-31 | MX9i 설계(20장): 관련 에셋 줄, 결정 MXD41–MXD44, 요청 MXR20. Toolbox는 모델링 도구가 생길 때까지 기다린다(MX9i4). 126은 Ignis의 몫이다. 설계 리뷰 반영: 창 에셋의 값은 창이 넘김, 연 에셋을 기록에 적음, 기록을 나누는 `SkeletonViewModuleApi`, 셸의 `PhysicsAsset` 종류 |

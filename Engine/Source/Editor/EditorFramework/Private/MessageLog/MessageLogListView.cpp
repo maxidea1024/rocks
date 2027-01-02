@@ -145,8 +145,7 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
 
     rowMenu_->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &MessageLogListView::MakeRowMenu));
-    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다(53.16절).
-    messages_->SetRowPainting(ui::ListRowPainting::TextColor);
+    messages_->SetRowStyle(ui::DefaultAlternatingTableRowStyle());
     messages_->SetSelectionMode(ui::ListSelectionMode::Multi);
     // 두 번 누르기는 고른 뒤 알린다(ListView). 그 메시지의 위치를 연다.
     messages_->SetOnItemDoubleClicked(

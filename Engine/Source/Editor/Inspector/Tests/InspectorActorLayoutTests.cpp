@@ -5,8 +5,13 @@
 #include <Base/Compiler.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Localization/CodeTextId.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
+#include <World/WorldSettings.generated.h>
+#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <WorldTestFixtures/SubobjectFixture.generated.h>
 
 // Inspector Actor 배치·객체 구획 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 3 — 창 없이):
 // Transform 범주 맨 앞·Location·Rotation·Scale 순서, Location 성분 쓰기가 루트 구성 요소에 가고
@@ -384,6 +389,42 @@ TEST(InspectorActorLayout_SectionFilteringAndHiding) {
     CHECK(fixture.History().NextUndoTitle() == StringView("Set Where"));
     sectionOutsider = {};
     sectionRoot = {};
+}
+
+// 자식 Actor 클래스의 후보는 놓을 수 있는 Actor만이고 이 컴포넌트를 가진 Actor의 클래스는 빠진다
+// (Docs/Design/EngineRuntime 47.8절).
+TEST(InspectorActorLayout_ChildActorClassChoices) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto owner = fixture.world->SpawnActor<world_fixture::SubobjectActor>();
+    REQUIRE(owner);
+    auto component = fixture.world->AddComponent<ChildActorComponent>(owner.Value());
+    REQUIRE(component);
+    editor::InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultClassLayouts(layouts).IsOk());
+    editor::InspectorSource source(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    const ObjectHandle targets[] = {component.Value()};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+
+    Array<editor::InspectorTypeChoice> choices(fixture.allocator);
+    const uint64 row = source.FindKey("ChildActorComponent/Child Actor/childActorClass");
+    REQUIRE(source.Handle(row).ClassChoices(choices).IsOk());
+    const auto offers = [&choices](TypeId type) noexcept {
+        for (const editor::InspectorTypeChoice& choice : choices) {
+            if (choice.type == type) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    CHECK(offers(GeneratedType<Actor>::Id()));
+    CHECK(offers(GeneratedType<world_fixture::PlacementFixtureZoneVolume>::Id()));
+    CHECK(!offers(GeneratedType<world_fixture::SubobjectActor>::Id()));
+    CHECK(!offers(GeneratedType<world_fixture::PlacementFixtureFixedActor>::Id()));
+    CHECK(!offers(GeneratedType<world_fixture::PlacementFixtureHiddenActor>::Id()));
+    CHECK(!offers(GeneratedType<WorldSettings>::Id()));
 }
 
 } // namespace inspector_actor_layout_tests_file

@@ -62,14 +62,29 @@ uint32 AnimationCompositionEdits::IssueClip(uint32 clip) const noexcept {
     return clip;
 }
 
+AnimationCompositionEdits::SegmentKey
+AnimationCompositionEdits::KeyOf(uint32 track, uint32 segment,
+                                 const AnimationCompositionSegment& value) const noexcept {
+    return {.number = SegmentNumber(track, segment),
+            .clip = IssueClip(value.clip),
+            .source = ParentClip(track, segment)};
+}
+
 bool AnimationCompositionEdits::IsSegmentProblem(const AnimationCompositionProblem& problem,
-                                                 uint32 number, uint32 issueClip) const noexcept {
+                                                 const SegmentKey& key) const noexcept {
     if (problem.kind != AnimationTimelineItemKind::None) {
-        return problem.kind == AnimationTimelineItemKind::Segment && problem.number == number;
+        return problem.kind == AnimationTimelineItemKind::Segment && problem.number == key.number;
+    }
+
+    const uint32 index = problem.diagnostic.index;
+    if (problem.diagnostic.issue == AnimationCompositionIssue::Substitution) {
+        // 그 바꾸기를 쓰려던 세그먼트다.
+        const auto items = parent_.Substitutions();
+        return !key.source.IsNull() && index < items.Size() && items[index].source == key.source;
     }
 
     return animation_composition_edits_query::IsClipIssue(problem.diagnostic.issue) &&
-           problem.diagnostic.index == issueClip;
+           index == key.clip;
 }
 
 const AnimationCompositionDiagnostic*
@@ -110,10 +125,9 @@ AnimationCompositionEdits::FindSegmentIssue(uint32 track, uint32 segment) const 
         return nullptr;
     }
 
-    const uint32 number = SegmentNumber(track, segment);
-    const uint32 clip = IssueClip(value->clip);
+    const SegmentKey key = KeyOf(track, segment, *value);
     for (const AnimationCompositionProblem& problem : problems_) {
-        if (IsSegmentProblem(problem, number, clip)) {
+        if (IsSegmentProblem(problem, key)) {
             return &problem.diagnostic;
         }
     }
@@ -124,8 +138,7 @@ AnimationCompositionEdits::FindSegmentIssue(uint32 track, uint32 segment) const 
 bool AnimationCompositionEdits::IsProblemOf(const AnimationCompositionProblem& problem,
                                             uint32 track, uint32 segment) const noexcept {
     const AnimationCompositionSegment* const value = Draft().FindSegmentValue(track, segment);
-    return value != nullptr &&
-           IsSegmentProblem(problem, SegmentNumber(track, segment), IssueClip(value->clip));
+    return value != nullptr && IsSegmentProblem(problem, KeyOf(track, segment, *value));
 }
 
 AnimationCompositionSegmentState
@@ -136,15 +149,14 @@ AnimationCompositionEdits::SegmentState(uint32 track, uint32 segment) const noex
         return State::Broken;
     }
 
-    const uint32 number = SegmentNumber(track, segment);
-    const uint32 clip = IssueClip(value->clip);
+    const SegmentKey key = KeyOf(track, segment, *value);
     // 뒤집혔거나 음수인 구간은 클립을 되돌려도 고쳐지지 않는다.
     const bool isOrdered = value->clipStartTime >= 0.0f &&
                            value->clipStartTime < value->clipEndTime &&
                            math::IsFinite(value->clipEndTime);
     State state = State::Ready;
     for (const AnimationCompositionProblem& problem : problems_) {
-        if (!IsSegmentProblem(problem, number, clip)) {
+        if (!IsSegmentProblem(problem, key)) {
             continue;
         }
 

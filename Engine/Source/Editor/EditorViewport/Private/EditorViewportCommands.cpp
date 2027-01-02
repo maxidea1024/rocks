@@ -20,7 +20,8 @@ static_assert(sizeof(EditorViewportGizmoSpaceCommands) /
               static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1);
 static_assert(static_cast<size_t>(EditorViewportType::Back) + 1 + render::LastRenderViewMode + 1 +
                   5 + static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1 + 2 +
-                  static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1 + 7 ==
+                  static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1 + 7 +
+                  sizeof(EditorViewportSnapCommands) / sizeof(EditorViewportSnapCommands[0]) ==
               EditorViewportCommandCount);
 
 Result<void> AddViewportCommand(ui::CommandSet& set, Guid id, TextLiteral label,
@@ -157,6 +158,14 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
     for (const EditorViewportGizmoSpaceCommand& command : EditorViewportGizmoSpaceCommands) {
         if (auto added = AddViewportCommand(set, command.id, command.label, command.description,
                                             ui::KeyChord{});
+            !added) {
+            return added;
+        }
+    }
+
+    for (const EditorViewportSnapCommand& command : EditorViewportSnapCommands) {
+        if (auto added = AddViewportCommand(set, command.id, command.label, command.description,
+                                            command.chord);
             !added) {
             return added;
         }

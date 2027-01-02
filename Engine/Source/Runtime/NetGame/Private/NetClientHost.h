@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetClientCalls.h"
+#include "NetClientPrediction.h"
 #include "NetClientJob.h"
 #include "NetClientStart.h"
 #include "NetSchemaDigest.h"
@@ -9,6 +10,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <NetGame/NetHostTypes.h>
+#include <NetPrediction/NetClientTicks.h>
 #include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionClient.h>
 #include <World/CheatSystem.h>
@@ -28,7 +30,8 @@ struct NetHostShared;
 // 키를 차례로 준비한 뒤 세션을 열고, 받아들여지면 서버의 월드를 연다. 끝나면(IsDone) 버린다.
 class NetClientHost final : private NetSessionClientHandler,
                             private NetServerBrowserHandler,
-                            private CheatForwarder {
+                            private CheatForwarder,
+                            private NetStepDriver {
 public:
     explicit NetClientHost(NetHostShared& shared) noexcept;
     ~NetClientHost() noexcept;
@@ -79,6 +82,9 @@ public:
 
     // 수신 단계의 끝이다. 못 한 적용을 다시 하고, 이 접속으로는 이어 갈 수 없으면 닫는다.
     void SettleReceiver() noexcept;
+
+    // 받은 것을 객체에 옮긴 바로 뒤다. 예측이 서버와 다르면 바로잡는다. 게임 코드가 돈다.
+    void Reconcile() noexcept;
 
     // 시작 처리 바로 뒤다. 대상이 시작하기를 기다린 RPC를 돌린다. 게임 코드가 돈다.
     void RunStarted() noexcept;
@@ -145,6 +151,13 @@ private:
 
     // 붙은 World의 Authority 치트를 이쪽으로 받거나 그만 받는다.
     void ForwardCheats(bool enabled) noexcept;
+    // 붙은 World의 고정 스텝을 맡거나 놓는다.
+    void DriveSteps(bool enabled) noexcept;
+    void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+    void EndStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+    // function(NetClientPrediction::Scene&)을 부른다.
+    template <class Function>
+    void WithPrediction(NetStepSubsystem& steps, Function&& function) noexcept;
 
     // 상태를 읽은 결과를 세션에 돌려줄 답으로 바꾼다. 틀린 내용이면 접속을 닫게 적어 둔다.
     NetFrameOutcome Judge(const Result<void>& read) noexcept;
@@ -182,6 +195,12 @@ private:
     void EndCalls(NetCloseReason reason) noexcept;
     // 비정상으로 끝날 때 서버가 받았다고 알리지 않은 신뢰 RPC를 남긴다.
     void ReportUnconfirmed() const noexcept;
+    // 서버가 시작해도 된다고 했고 그 tick을 들었으면 이쪽의 tick을 놓는다(9.18절).
+    void StartTicks() noexcept;
+    // 이 frame의 송신이 끝났다. 들은 것으로 World의 시계를 조절한다.
+    void UpdateTicks() noexcept;
+    // 더 따라갈 서버가 없다. World의 시계를 그대로 돌게 놓아 준다.
+    void ReleaseTicks() noexcept;
     // 보낼 RPC를 고른다. 신뢰 RPC를 지킬 수 없게 됐으면 닫는다.
     void PrepareCalls() noexcept;
 
@@ -215,6 +234,19 @@ private:
     // 붙은 World에서 부른 RPC다. 세션과 받는 쪽보다 먼저 없앤다.
     UniquePtr<NetClientCalls> calls_;
     NetClientStart start_;
+    // World를 붙일 때부터 접속이 닫히거나 World가 끝날 때까지다.
+    UniquePtr<NetClientTicks> ticks_;
+    // ticks_와 함께 만든다. 스텝이 접속을 끊어도 그 스텝이 끝까지 쓰므로 다음 World를 붙일 때까지
+    // 남긴다.
+    UniquePtr<NetInputHistory> inputs_;
+    UniquePtr<NetClientPrediction> prediction_;
+    NetClientTickCounts countedTicks_;
+    NetPredictionCounts countedPrediction_;
+    // 마지막으로 돌린 고정 스텝의 길이다.
+    double stepSeconds_ = 0.0;
+    // 이 frame에 겹쳐 보낼 입력의 수다.
+    uint32 redundancy_ = 0;
+    // 이쪽의 마지막 고정 스텝의 tick이다. 시작하기 전에는 서버에서 들은 것이다.
     NetTick tick_{1};
     // 세션이 살아 있는 동안의 마지막 수신 단계다. 닫힌 뒤에는 기다림을 세지 않는다.
     uint64 settledNs_ = 0;
@@ -227,6 +259,7 @@ private:
     bool sessionClosed_ = false;
     bool retries_ = false;
     bool accepted_ = false;
+    bool mayPlay_ = false; // 서버가 시작해도 된다고 했다
     bool openingWorld_ = false;
     bool triedWorld_ = false;
     bool leftByGame_ = false;

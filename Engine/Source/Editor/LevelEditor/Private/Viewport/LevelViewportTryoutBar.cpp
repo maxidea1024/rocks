@@ -12,6 +12,7 @@
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -154,6 +155,10 @@ void LevelViewportTryoutBar::BuildToolBar(ui::Application& app) noexcept {
                                                         args_.shaper, true);
     Result<void> built = toolBar ? toolBar.Value()->AddMenuContext(context_)
                                  : Result<void>::Failure(toolBar.Error());
+    if (built) {
+        built = toolBar.Value()->SetStyleName(ui::ViewportToolBarStyleName);
+    }
+
     if (built && commands_) {
         built = toolBar.Value()->AddCommands(*commands_);
     }
@@ -200,10 +205,11 @@ Result<void> LevelViewportTryoutBar::Arrange(const ui::Geometry& geometry) noexc
         return Result<void>::Success();
     }
 
-    // 툴바는 왼쪽부터 놓인다. 남은 자리에 들어가지 않는 안내는 그리지 않는다(크기 0).
+    // 툴바의 콤보는 오른쪽에 붙는다. 남은 왼쪽 자리에 들어가지 않는 안내는 그리지 않는다(크기 0).
     const Vec2 size = hint_->GetDesiredSize();
-    const float left = geometry.size.x - size.x - TryoutBarHintMargin;
-    const bool fits = left >= host_->GetDesiredSize().x + TryoutBarHintMargin;
+    const float left = TryoutBarHintMargin;
+    const bool fits =
+        left + size.x + TryoutBarHintMargin + host_->GetDesiredSize().x <= geometry.size.x;
     return hint_->ArrangeIfNeeded(geometry.MakeChild(
         fits ? size : Vec2{}, {1, 0, 0, 1, left, (geometry.size.y - size.y) * 0.5f}, {}, {}));
 }

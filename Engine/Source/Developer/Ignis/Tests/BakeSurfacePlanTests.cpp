@@ -49,7 +49,7 @@ TEST(BakeSurfacePlan_Passes) {
     SurfaceFixture f;
     AddAllOutputs(f, false);
     f.traits.blendMode = BlendMode::Masked;
-    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.Build());
     CHECK(f.plan.channels == BakeChannelsOf(BakeBlendMode::Masked, false));
     REQUIRE(f.plan.passCount == 2);
     const BakeSurfacePass& color = f.plan.passes[0];
@@ -67,17 +67,51 @@ TEST(BakeSurfacePlan_Passes) {
     CHECK(!Has(detail.roots.opacity) && !Has(detail.roots.baseColor));
 
     f.settings.exportResolutionScale = 64.0f;
-    auto large = f.Plan(BakeMaterialSpace::Material);
+    auto large = f.Plan();
     REQUIRE(large.IsOk());
     CHECK(large.Value().passCount == 1);
     CHECK(large.Value().passes[0].size == 2048);
     CHECK(large.Value().passes[0].channels == large.Value().channels);
 
-    auto instance = f.Plan(BakeMaterialSpace::Instance);
+    auto instance = f.Plan(f.Instanced);
     REQUIRE(instance.IsOk());
     CHECK(instance.Value().passCount == 1);
     CHECK(instance.Value().passes[0].size == 0);
     CHECK(instance.Value().passes[0].channels == instance.Value().channels);
+    CHECK(instance.Value().PassCountOf(true) == 1 && instance.Value().PassCountOf(false) == 0);
+}
+
+// 공간이 갈리는 조합은 재질 공간 pass 뒤에 인스턴스 공간 pass가 하나 온다(14.9.11절). blend mode가
+// 쓰지 않는 채널은 무시한다.
+TEST(BakeSurfacePlan_SplitSpaces) {
+    SurfaceFixture f;
+    AddAllOutputs(f, false);
+    f.traits.blendMode = BlendMode::Masked;
+    REQUIRE(f.BuildModule());
+    BakeSurfaceChannelUse asked;
+    asked.albedo = true;
+    asked.transmission = true;
+    auto made = f.Plan(asked);
+    REQUIRE(made.IsOk());
+    const BakeSurfacePlan& plan = made.Value();
+    BakeSurfaceChannelUse albedo;
+    albedo.albedo = true;
+    CHECK(plan.instanceChannels == albedo);
+    REQUIRE(plan.passCount == 3);
+    CHECK(!plan.passes[0].isInstanced && plan.passes[0].size == BakeColorChannelBaseSize);
+    CHECK(plan.passes[0].channels.emissive && !plan.passes[0].channels.albedo);
+    CHECK(!plan.passes[1].isInstanced && plan.passes[1].size == BakeDetailChannelBaseSize);
+    CHECK(plan.passes[1].channels.opacity && plan.passes[1].channels.normal);
+    CHECK(plan.passes[2].isInstanced && plan.passes[2].size == 0);
+    CHECK(plan.passes[2].channels == albedo);
+
+    // 재질 공간에 남는 것이 세부 채널뿐이면 색 pass가 없다.
+    asked.emissive = true;
+    made = f.Plan(asked);
+    REQUIRE(made.IsOk());
+    REQUIRE(made.Value().passCount == 2);
+    CHECK(made.Value().passes[0].size == BakeDetailChannelBaseSize);
+    CHECK(made.Value().passes[1].isInstanced);
 }
 
 // 뿌리: 채널 식이 읽는 결과만 남긴다.
@@ -116,7 +150,7 @@ TEST(BakeSurfacePlan_NeededRoots) {
         f.traits.blendMode = item.blendMode;
         f.settings.castShadowAsMasked = item.castShadowAsMasked;
         f.shadingModels = item.shadingModels;
-        REQUIRE(f.Build(BakeMaterialSpace::Instance));
+        REQUIRE(f.Build(f.Instanced));
         const BakeSurfaceRoots& roots = f.plan.passes[0].roots;
         CHECK(Has(roots.baseColor) == item.baseColor);
         CHECK(Has(roots.emissive) == item.emissive);
@@ -139,7 +173,7 @@ TEST(BakeSurfacePlan_Values) {
     f.traits.opacityMaskClipValue = Clip;
     f.settings.diffuseBoost = 2.0f;
     f.settings.emissiveBoost = 3.0f;
-    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.Build());
     CHECK(f.plan.blendMode == BakeBlendMode::Masked);
     CHECK(f.plan.twoSided && !f.plan.castShadowAsMasked && !f.plan.constant);
     CHECK(f.plan.opacityClip == Clip);
@@ -148,14 +182,14 @@ TEST(BakeSurfacePlan_Values) {
 
     f.traits.tangentSpaceNormal = false;
     f.traits.opacityMaskClipValue = Float16::FromBits(0x7e00).ToFloat();
-    auto world = f.Plan(BakeMaterialSpace::Material);
+    auto world = f.Plan();
     REQUIRE(world.IsOk());
     CHECK(!world.Value().options.signedNormal);
     CHECK(world.Value().opacityClip == 0.0f);
 
     f.traits.domain = MaterialDomain::DeferredDecal;
     f.traits.opacityMaskClipValue = Float16::FromBits(0x7c00).ToFloat();
-    auto decal = f.Plan(BakeMaterialSpace::Material);
+    auto decal = f.Plan();
     REQUIRE(decal.IsOk());
     CHECK(decal.Value().options.signedNormal);
     CHECK(decal.Value().opacityClip == NumericLimits<float>::Max());
@@ -167,7 +201,7 @@ TEST(BakeSurfacePlan_Contracts) {
         SurfaceFixture f;
         f.Output(entry, slot, scalar ? f.Float(1.0f) : f.Color(1.0f, 1.0f, 1.0f));
         CHECK(f.BuildModule());
-        auto made = f.Plan(BakeMaterialSpace::Material);
+        auto made = f.Plan();
         return made ? ErrorCode::None : made.Error();
     };
     CHECK(errorOf(IrEntry::Surface, "BaseColor", false) == ErrorCode::None);
@@ -184,7 +218,7 @@ TEST(BakeSurfacePlan_Contracts) {
     AddAllOutputs(f, false);
     f.traits.blendMode = static_cast<BlendMode>(8);
     REQUIRE(f.BuildModule());
-    auto made = f.Plan(BakeMaterialSpace::Material);
+    auto made = f.Plan();
     CHECK((!made && made.Error() == ErrorCode::InvalidArgument));
 }
 

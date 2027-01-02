@@ -5,6 +5,8 @@
 #include <LevelMeshBatchingTestFixtures/LevelMeshBatchingTestFixtures.module.generated.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 
 // 묶지 못하는 컴포넌트와 묶으면서 잃는 것의 보고 시험이다(Docs/Design/Prefab/
@@ -42,6 +44,31 @@ struct SkipScene : MeshBatchScene {
 };
 
 } // namespace
+
+// 자식 Actor는 레벨을 열 때마다 컴포넌트가 다시 만든다. 묶으면 같은 메시가 둘이 되므로 모으지
+// 않는다.
+TEST(MeshBatchSkip_ChildActorsAreNotSources) {
+    SkipScene scene("mesh-batch-child");
+    REQUIRE(scene.ready);
+    {
+        LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
+        REQUIRE(author.ready);
+        author.Mesh(ChairMesh, Slot(0));
+        auto mount = author.GetWorld().AddComponent<ChildActorComponent>(author.Host(Slot(1)));
+        REQUIRE(mount);
+        CHECK(author.Edit<ChildActorComponent>(
+            mount.Value(), [](ChildActorComponent& value) noexcept {
+                return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<StaticMeshActor>()));
+            }));
+        CHECK(!author.GetWorld().ChildActorOf(mount.Value()).IsNull());
+        REQUIRE(author.Save());
+    }
+
+    REQUIRE(scene.Batch());
+    CHECK(scene.report.sourceComponents == 1);
+    CHECK(scene.report.skipped.IsEmpty());
+    CHECK(scene.report.instances == 1);
+}
 
 TEST(MeshBatchSkip_EachReasonIsReported) {
     SkipScene scene("mesh-batch-skip");

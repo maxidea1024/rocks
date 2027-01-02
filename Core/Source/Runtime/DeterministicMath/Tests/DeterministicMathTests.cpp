@@ -172,6 +172,37 @@ TEST(DeterministicMath_ExactCasesAndSpecialValues) {
     CHECK(Bits(Lanczos(0.5, 0)) == CanonicalNaN);
 }
 
+// 한 번에 구한 것이 따로 부른 것과 bit까지 같다: 특수값, 4분면의 경계 둘레, 흩어진 값.
+TEST(DeterministicMath_SinCosPiMatchesBoth) {
+    const auto check = [](double x) {
+        const SinCos both = SinCosPi(x);
+        CHECK(Bits(both.sine) == Bits(SinPi(x)) && Bits(both.cosine) == Bits(CosPi(x)));
+    };
+    const double infinity = 1e300 * 1e300;
+    const double special[] = {0.0,   1e-320,   4503599627370495.5,  4503599627370497.0,
+                              1e300, infinity, infinity - infinity, 2251799813685247.75,
+                              5e-324};
+    for (const double x : special) {
+        check(x);
+        check(-x);
+    }
+
+    for (int eighth = -40; eighth <= 40; ++eighth) {
+        const double x = eighth * 0.125;
+        check(x);
+        check(x + 1e-13);
+        check(x - 1e-13);
+    }
+
+    uint64 state = 1;
+    for (int index = 0; index < 20000; ++index) {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        const double unit = static_cast<double>(state >> 32) / 4294967296.0;
+        check(unit * 2.0);
+        check((unit - 0.5) * 3000.0);
+    }
+}
+
 TEST(DeterministicMath_AccuracyAgainstReferenceTables) {
     // 기준값은 400비트 고정소수점으로 계산해 가장 가까운 double로 반올림한
     // 값이다(MathReference.cs). 상한은 헤더와 CoreDataFoundations.ko.md 2.2절에 적은 값이다.

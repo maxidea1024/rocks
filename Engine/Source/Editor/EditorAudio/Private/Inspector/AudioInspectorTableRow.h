@@ -82,8 +82,6 @@ public:
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
     input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     struct Cell {
@@ -110,7 +108,6 @@ private:
     Array<Cell> cells_;
     IconHandler onIcon_;
     ui::TableItem item_{};
-    uint32 hoverCount_ = 0;
     bool selected_ = false;
     bool faded_ = false;
 };
