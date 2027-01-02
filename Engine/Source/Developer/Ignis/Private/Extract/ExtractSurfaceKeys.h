@@ -70,7 +70,7 @@ private:
     Result<ContentHash> RecordDigest(const MaterialRecord& record) noexcept;
     Result<void> WriteTextures(NuggetKeyWriter& writer, const MaterialRecord& record) noexcept;
     Result<void> WriteHead(NuggetKeyWriter& writer, uint32 combo,
-                           const bake_surface::BakeSurfacePlan& plan) noexcept;
+                           const bake_surface::BakeSurfacePlan& plan, bool isInstanced) noexcept;
 
     ExtractState& state_;
     // ExtractState::materials 번호마다의 해시다(아직 계산하지 않았으면 빈다).

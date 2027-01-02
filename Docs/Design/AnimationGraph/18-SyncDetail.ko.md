@@ -9,7 +9,7 @@ AG6의 구현 방법이다. 규칙은 [7장](07-SyncGroups.ko.md)이 정하고, 
 | 클립, 블렌드, 표본의 그룹과 역할 | 무작위 재생의 그룹. UE에도 없다 |
 | `Sync` 노드 | 레이어와 부르는 그래프에서 그룹을 함께 쓰기(AG7) |
 | `requiredSyncGroup`, 동기 그룹의 값 노드 | Sparks에 내놓기, 그룹을 보이는 디버그 화면(AG8) |
-| 컴포지션의 `syncGroup`(ACM11c의 앞부분), UE에서 가져오기 | 컴포지션끼리 맞추기(ACM11c의 뒷부분, UE `MontageSync_Follow`) |
+| 컴포지션의 `syncGroup`(ACM11c의 앞부분), UE에서 가져오기 | 컴포지션끼리 맞추기([컴포지션 6.12절](../AnimationComposition/06-Playback.ko.md), UE `MontageSync_Follow`) |
 
 ## 18.2 설정
 

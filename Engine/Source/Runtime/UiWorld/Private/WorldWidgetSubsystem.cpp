@@ -118,6 +118,7 @@ void WorldWidgetSubsystem::Deinitialize(World&) noexcept {
     entries_.Clear();
     designs_.Reset();
     views_.Clear();
+    screenDrawer_ = nullptr;
     renderer_ = nullptr;
     laneRenderer_ = nullptr;
     world_ = nullptr;
@@ -197,6 +198,15 @@ const WorldWidgetPlayerView* WorldWidgetSubsystem::PlayerView(uint32 playerId) c
     }
 
     return nullptr;
+}
+
+Result<void> WorldWidgetSubsystem::SetScreenDrawer(PlayerScreenDrawer* drawer) noexcept {
+    if (drawer != nullptr && screenDrawer_ != nullptr && screenDrawer_ != drawer) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    screenDrawer_ = drawer;
+    return Result<void>::Success();
 }
 
 WorldWidgetSubsystem::Entry*

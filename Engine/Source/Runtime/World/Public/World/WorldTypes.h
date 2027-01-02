@@ -253,7 +253,7 @@ struct TickPoint {
 };
 
 // Tick 의존의 출처다. 같은 간선을 여러 출처가 걸 수 있고, 모든 출처가 뗄 때 간선이 없어진다. 엔진이
-// 거는 자동 간선(Attachment·Framework·Target)은 순환을 만들면 걸지 않고 Warning을 남긴다(사용자
+// 거는 자동 간선(User가 아닌 것)은 순환을 만들면 걸지 않고 Warning을 남긴다(사용자
 // 간선은 CycleDetected로 거부 — Docs/Design/EngineRuntime 15.3절 ERD2).
 enum class TickEdgeSource : uint8 {
     // AddTickPrerequisite를 부른 사용자 코드다.
@@ -264,7 +264,9 @@ enum class TickEdgeSource : uint8 {
     Framework = 1 << 2,
     // 움직이는 대상을 읽는 기능이다(대상을 옮기는 것 → 이 Actor를 옮기는 것, Docs/Design/
     // MotionWarping 2.2절). 대상을 바꿀 때 Framework가 건 같은 간선을 떼지 않도록 나눈다.
-    Target = 1 << 3
+    Target = 1 << 3,
+    // 다른 컴포넌트의 시간을 따르는 기능이다(Docs/Design/AnimationComposition 6.12.3절).
+    Timing = 1 << 4
 };
 
 // 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD102). 한 프레임의

@@ -25,6 +25,8 @@ void AnimationCompositionInstance::BeginFrame(double now,
     peakWeight_ = WeightAt(now);
     frameRanges_ = 0;
     frameMoves_ = 0;
+    pathStarted_ = false;
+    pathDone_ = false;
     frozen_ = false;
     rangesDropped_ = false;
     noticeFailure_ = ErrorCode::None;
@@ -581,6 +583,7 @@ Result<void> AnimationCompositionInstance::Commit(const AnimationCompositionRang
                timeline_.Section(range.section).name);
     }
 
+    AddPathRange(range);
     const Span<const AnimationCompositionRange> one(&range, 1);
     const bool extractsMotion =
         scope_ == AnimationCompositionRootMotionScope::All ||

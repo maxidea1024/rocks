@@ -406,7 +406,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         BakeMaterialCombo combo;
         combo.material = record.material;
         combo.variantHash = record.variantHash;
-        combo.space = record.space;
+        combo.instanceChannels = record.instanceChannels;
         (void)scene.materialCombos.TryPushBack(combo);
     }
 
