@@ -61,6 +61,11 @@
           },
           {
             "id": "978181e7-bf01-57d7-8dad-b98eb65cda05",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "4433f1f1-a11b-572a-b76c-957a5615ef46",
             "type": "Material.SurfaceFromShadingModel",
             "typeVersion": 1,
             "properties": {
@@ -69,11 +74,6 @@
                 "shadingModelOverride": "Unlit"
               }
             }
-          },
-          {
-            "id": "4433f1f1-a11b-572a-b76c-957a5615ef46",
-            "type": "Material.Multiply",
-            "typeVersion": 1
           }
         ],
         "edges": [
@@ -139,31 +139,11 @@
           },
           {
             "from": [
-              "85b4de57-8d3c-56e3-b71c-4c4b1a1c39e7",
-              "Result"
-            ],
-            "to": [
-              "978181e7-bf01-57d7-8dad-b98eb65cda05",
-              "EmissiveColor"
-            ]
-          },
-          {
-            "from": [
-              "978181e7-bf01-57d7-8dad-b98eb65cda05",
-              "Result"
-            ],
-            "to": [
-              "cb6261fa-cb1f-57f0-80ab-98424163405e",
-              "Surface"
-            ]
-          },
-          {
-            "from": [
               "4a750777-1383-5472-aee9-f0cdb02d935d",
               "A"
             ],
             "to": [
-              "4433f1f1-a11b-572a-b76c-957a5615ef46",
+              "978181e7-bf01-57d7-8dad-b98eb65cda05",
               "A"
             ]
           },
@@ -173,8 +153,28 @@
               "A"
             ],
             "to": [
-              "4433f1f1-a11b-572a-b76c-957a5615ef46",
+              "978181e7-bf01-57d7-8dad-b98eb65cda05",
               "B"
+            ]
+          },
+          {
+            "from": [
+              "85b4de57-8d3c-56e3-b71c-4c4b1a1c39e7",
+              "Result"
+            ],
+            "to": [
+              "4433f1f1-a11b-572a-b76c-957a5615ef46",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "978181e7-bf01-57d7-8dad-b98eb65cda05",
+              "Result"
+            ],
+            "to": [
+              "4433f1f1-a11b-572a-b76c-957a5615ef46",
+              "Opacity"
             ]
           },
           {
@@ -184,7 +184,7 @@
             ],
             "to": [
               "cb6261fa-cb1f-57f0-80ab-98424163405e",
-              "Opacity"
+              "Surface"
             ]
           }
         ],

@@ -61,8 +61,9 @@ def color_page_material():
     })
     vertex = graph.add("Material.VertexColor")
     color = graph.append(graph.append(page["R"], page["G"]), page["B"])
-    graph.surface("Unlit", EmissiveColor=graph.mul(color, vertex["Result"]))
-    graph.out(Opacity=graph.mul(page["A"], vertex["A"]))
+    # Translucent의 불투명도는 표면 노드에 준다. 출력 노드의 Opacity는 AlphaComposite에서만 쓰인다.
+    graph.surface("Unlit", EmissiveColor=graph.mul(color, vertex["Result"]),
+                  Opacity=graph.mul(page["A"], vertex["A"]))
     return graph.document(
         "World text scene (make_world_text.py): color and alpha of the font page times the vertex "
         "color.", {"traits.blendMode": "Translucent"})
