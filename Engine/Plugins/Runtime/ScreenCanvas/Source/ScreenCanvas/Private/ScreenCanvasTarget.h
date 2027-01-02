@@ -11,6 +11,7 @@
 namespace rocks {
 
 class ScreenCanvasDrawing;
+class ScreenCanvasMaterialCopies;
 class ScreenHitList;
 class World;
 
@@ -34,6 +35,8 @@ struct ScreenCanvasTarget {
     ScreenHitList* hits = nullptr;
     // 그리기를 적어 되풀이하는 곳이다. render target에 그릴 때만 있다.
     ScreenCanvasDrawing* drawing = nullptr;
+    // 그리는 런타임 머티리얼의 값을 담는 곳이다. drawing과 함께 있다.
+    ScreenCanvasMaterialCopies* materials = nullptr;
 };
 
 } // namespace rocks

@@ -6,6 +6,7 @@
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <ScreenCanvas/ScreenCanvasSource.h>
+#include <ScreenCanvasBase/ScreenCanvasComponent.h>
 #include <ScreenCanvasBase/ScreenCanvasComponentList.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWorld/GameViewportUi.h>
@@ -13,6 +14,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "ScreenCanvasCVars.h"
+#include "ScreenCanvasComponentPainter.h"
 #include "ScreenCanvasComponentSource.h"
 #include "ScreenCanvasHits.h"
 #include "ScreenCanvasLayer.h"
@@ -96,6 +98,11 @@ Result<void> ScreenCanvasSubsystem::Initialize(World& world) noexcept {
         }
     }
 
+    if (auto* const components = world.GetSubsystem<ScreenCanvasComponentList>();
+        components != nullptr) {
+        components->SetTargetPainter(this);
+    }
+
     hits_ = Move(hits.Value());
     world_ = &world;
     assets_ = FindAssetManager(world);
@@ -111,6 +118,12 @@ void ScreenCanvasSubsystem::Deinitialize(World& world) noexcept {
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay != nullptr && hits_ && gameplay->GetScreenHitTarget() == hits_.Get()) {
         (void)gameplay->SetScreenHitTarget(nullptr);
+    }
+
+    // 목록은 이 Subsystem보다 오래 산다.
+    auto* const components = world.GetSubsystem<ScreenCanvasComponentList>();
+    if (components != nullptr && components->TargetPainter() == this) {
+        components->SetTargetPainter(nullptr);
     }
 
     hits_.Reset();
@@ -394,6 +407,28 @@ Result<uint64> ScreenCanvasSubsystem::DrawRecorded(const RenderTargetRef& target
 
     return targets.DrawPasses(target, UniquePtr<RenderTargetPassSource>(Move(made.Value())),
                               Move(done));
+}
+
+Result<void> ScreenCanvasSubsystem::PaintTarget(ScreenCanvasComponent& component,
+                                                const RenderTargetRef& target) noexcept {
+    struct Painting {
+        ScreenCanvasComponent& component;
+        Allocator& allocator;
+    };
+    Painting painting{component, allocator_};
+    auto drawn = DrawRecorded(target,
+                              [](void* context, ScreenCanvas& canvas) noexcept {
+                                  const Painting& value = *static_cast<const Painting*>(context);
+                                  ScreenCanvasComponentPainter painter(canvas, value.allocator);
+                                  auto painted = value.component.DrawTarget(painter, canvas.Size());
+                                  // 짝이 맞지 않은 범위도 잘못된 그림이다.
+                                  const bool paired = painter.Finish();
+                                  return painted && !paired
+                                             ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                                             : Move(painted);
+                              },
+                              &painting, {});
+    return drawn ? Result<void>::Success() : Result<void>::Failure(drawn.Error());
 }
 
 void ScreenCanvasSubsystem::HidePlayerScreen(ObjectHandle player) noexcept {

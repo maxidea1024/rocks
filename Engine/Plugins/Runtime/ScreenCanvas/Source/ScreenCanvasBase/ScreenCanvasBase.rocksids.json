@@ -479,6 +479,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::ReceivePaintRenderTarget",
+      "id": "bbbe3aa25aec4843b14b5a528a0b64c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::ScreenCanvasComponent::SelectActors",
       "id": "e67adbdf146a4951915bebd39b7594b6",
       "aliases": [],

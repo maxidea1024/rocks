@@ -24,6 +24,8 @@
 #include <Texture/Texture.h>
 #include <World/Actor.h>
 #include <World/Component.h>
+#include <World/Materials/SceneMaterialRef.h>
+#include <World/Textures/RenderTargetRef.h>
 
 namespace rocks {
 
@@ -43,10 +45,10 @@ class ScreenCanvasPainter;
 //       }
 //   }
 //
-// 그리기 함수는 자기 ReceiveDrawScreen 안에서만 듣는다. 밖에서 부르면 아무것도 하지 않고 Warning을
-// 한 번 남긴다. 자리와 크기는 픽셀이고 원점은 플레이어 화면의 왼쪽 위다. 뒤에 그린 것이 위다.
-// 잘못된 값(유한하지 않음, 음수 크기)이면 그 그림만 빠지고 Warning을 한 번 남긴다. 에셋은 처음 쓸
-// 때 읽기 시작하고 준비될 때까지 보이지 않는다. null이면 그리지 않는다.
+// 그리기 함수는 자기 ReceiveDrawScreen과 ReceivePaintRenderTarget 안에서만 듣는다. 밖에서 부르면
+// 아무것도 하지 않고 Warning을 한 번 남긴다. 자리와 크기는 픽셀이고 원점은 플레이어 화면의 왼쪽
+// 위다. 뒤에 그린 것이 위다. 잘못된 값(유한하지 않음, 음수 크기)이면 그 그림만 빠지고 Warning을 한
+// 번 남긴다. 에셋은 처음 쓸 때 읽기 시작하고 준비될 때까지 보이지 않는다. null이면 그리지 않는다.
 //
 // 전용 서버에도 있지만 거기서는 그리지 않는다. 쓰는 게임은 ScreenCanvas 플러그인을 서버 타깃에도
 // 켠다.
@@ -77,6 +79,23 @@ public:
     // 않으므로 누름을 기억하면 on Disable에서 지운다.
     ROCKS_FUNCTION(ScriptOverridable)
     virtual Result<void> ReceiveHitArea(const ScreenAreaHit& hit) noexcept;
+
+    // PaintRenderTarget이 부른다. 그동안의 그리기가 그 render target으로 간다. size는 대상의 픽셀
+    // 크기다. 대상에 이미 있는 그림 위에 그린다. Error를 돌려주거나 중단하면 아무것도 그리지
+    // 않는다. Project, Deproject, SelectActors, AddHitArea는 쓸 수 없다.
+    //
+    // 사용 예(Sparks):
+    //   on Start() {
+    //       Sign = World.Rendering.CreateRenderTarget(256, 64,
+    //                                                 RenderTargetTextureFormat.RGBA8Srgb);
+    //       PaintRenderTarget(Sign);
+    //   }
+    //   override fn ReceivePaintRenderTarget(size: vec2): Result<void> {
+    //       FillRect(vec2(0.0, 0.0), size, Color(A: 1.0));
+    //       DrawText("Gate 7", size * 0.5, ScreenTextStyle(CenterX: true, CenterY: true));
+    //   }
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual Result<void> ReceivePaintRenderTarget(Vec2 size) noexcept;
 
     // --- 글자 ---
 
@@ -166,6 +185,24 @@ public:
     // Warning을 한 번 남긴다.
     ROCKS_FUNCTION(ScriptCallable) void Pop() noexcept;
 
+    // --- Sparks bridge가 부르는 함수(ScreenCanvasScript, Docs/Design/ScreenCanvas 12.4절) ---
+    //
+    // Sparks에는 같은 이름으로 보인다. 없는 target과 material이면 그리지 않는다.
+
+    void DrawRenderTarget(const RenderTargetRef& target, Vec2 position, Vec2 size,
+                          const ScreenImageStyle& style) noexcept;
+    void DrawDynamicMaterial(RuntimeMaterialId material, Vec2 position, Vec2 size,
+                             const ScreenImageStyle& style) noexcept;
+    void DrawRenderTargetTriangles(const RenderTargetRef& target,
+                                   Span<const ScreenTrianglePoint> points,
+                                   ScreenBlend blend) noexcept;
+    void DrawDynamicMaterialTriangles(RuntimeMaterialId material,
+                                      Span<const ScreenTrianglePoint> points) noexcept;
+    // ReceivePaintRenderTarget을 그 자리에서 한 번 부르고, 그린 것을 target에 남긴다. 꺼져 있거나
+    // 시작하기 전에도, ReceiveDrawScreen 안에서도 된다. 하지 못하면 컴포넌트마다 Warning을 한 번
+    // 남긴다. 그리는 쪽이 없는 서버에서는 재정의를 부르지 않고 조용히 끝난다.
+    void PaintRenderTarget(const RenderTargetRef& target) noexcept;
+
     // --- ScreenCanvas 모듈이 부르는 함수 ---
 
     // 지금 그리고 사건을 받는지다: 시작했고, 소유 Actor까지 켜져 있고, 파괴를 기다리지 않는다.
@@ -176,6 +213,9 @@ public:
     // ReceiveDrawScreen을 재정의했으면 부른다. 그동안 그리기 함수가 painter로 간다. 오류: 재정의가
     // 돌려준 것, 중단했으면 DependencyFailed.
     Result<void> DrawScreen(ScreenCanvasPainter& painter, const ScreenDrawInfo& info) noexcept;
+    // ReceivePaintRenderTarget을 부른다. 그동안 그리기 함수가 painter로 가고, 끝나면 앞의 받는
+    // 쪽으로 돌아간다. 오류는 DrawScreen과 같다.
+    Result<void> DrawTarget(ScreenCanvasPainter& painter, Vec2 size) noexcept;
     // ReceiveHitArea를 재정의했으면 부른다. 오류는 DrawScreen과 같다.
     Result<void> NotifyHitArea(const ScreenAreaHit& hit) noexcept;
 
@@ -185,6 +225,7 @@ protected:
 
 private:
     bool HasScript(StringView name) const noexcept;
+    Result<void> TryPaintRenderTarget(const RenderTargetRef& target) noexcept;
     // 그리는 중이면 받는 쪽이다. 아니면 function을 알리고 null이다.
     ScreenCanvasPainter* Painter(StringView function) noexcept;
 
@@ -192,6 +233,9 @@ private:
     ROCKS_NATIVE() ScreenCanvasPainter* painter_ = nullptr;
     ROCKS_NATIVE() bool active_ = false;
     ROCKS_NATIVE() bool warnedOutside_ = false;
+    // ReceivePaintRenderTarget을 부르는 중이다.
+    ROCKS_NATIVE() bool paintsTarget_ = false;
+    ROCKS_NATIVE() bool warnedTarget_ = false;
 };
 
 } // namespace rocks

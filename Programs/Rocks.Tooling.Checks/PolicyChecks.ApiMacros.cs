@@ -309,6 +309,7 @@ public static partial class PolicyChecks
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasFonts.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasImages.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasLayer.h",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasMaterialCopies.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasTargetDraw.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenHitList.h",
         // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).

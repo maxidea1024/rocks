@@ -1,6 +1,6 @@
 # 화면에 바로 그리기(ScreenCanvas)
 
-설계일 2027-01-02, 개정 12(SC6b 설계). SC1·SC2·SC3·SC4·SC5는 구현했다(11장). 담당은 UI 세션이다.
+설계일 2027-01-02, 개정 13(SC6b 구현). SC1·SC2·SC3·SC4·SC5·SC6b는 구현했다(11장). 담당은 UI 세션이다.
 
 게임 코드가 위젯을 만들지 않고 프레임마다 글자, 선, 상자, 그림을 플레이어의 화면에 바로 그리는 기능이다. 조준선, 표적 표시, 머리 위 이름, 드래그로 고르는 사각형, 시제품 HUD에 쓴다. UE의 `AHUD::DrawHUD`와 `UCanvas`에 대응한다. 글꼴 설계의 [FP5](Font/10-Stages.ko.md)가 이 문서다.
 
@@ -246,7 +246,7 @@ public:
 
 `RenderTargetPassSource`의 함수:
 
-- `ReadsTarget(target)`: 그리는 것이 그 대상을 읽는가다. 머티리얼이 읽는 텍스처까지 본다. 줄이 요청을 받을 때와 `Prepare` 앞에서 부르고, 참이면 `InvalidArgument`다.
+- `ReadsTarget(target)`: 그리는 것이 그 대상을 읽는가다. 그림으로 바로 그리는 것만 본다. 머티리얼이 읽는 것은 렌더 lane이 그리기 전에 견주어 `InvalidArgument`로 거절한다(`UiLaneRenderer`). 줄이 요청을 받을 때와 `Prepare` 앞에서 부르고, 참이면 `InvalidArgument`다.
 - `Preload()`: 앞 요청에 막힌 동안에도 그림이 쓰는 에셋을 미리 읽는다.
 - `Prepare()`: 읽는 중인 텍스처와 머티리얼이 있으면 `NotReady`, 읽지 못했으면 그 오류다. UI의 텍스처는 머티리얼이 읽는 것까지 `TextureUserKind::Full`로 잡으므로(`UiAssetBrushes`) 모든 mip이 올라와야 준비된 것이다. 그래서 낮은 mip으로 그린 흐린 그림이 남지 않는다. mip을 끝내 읽지 못하면 기다리지 않고 `DependencyFailed`로 끝낸다.
 - `Record(arena)`: packet에 실을 사본을 만든다. 렌더러가 `NotReady`를 돌려주거나 packet이 거절되면 다시 불린다. 몇 번을 불러도 결과가 같아야 한다.
@@ -317,6 +317,7 @@ ScreenCanvas가 `RenderTargetPassSource`를(`ScreenCanvasTargetDraw`), UiRender�
 ## 11. 개정 기록
 
 - 개정 11(2027-01-02): 12장에 SC6의 설계를 적었다. 스크립트의 기반은 컴포넌트이고, 서버에서도 컴파일되도록 UI에 의존하지 않는 Runtime 모듈에 둔다.
+- 개정 13(2027-01-03): SC6b를 구현하며 맞췄다. 재정의가 없으면 Warning을 남긴다. 머티리얼이 대상을 읽는 것은 렌더 lane이 거절한다. 값을 바꾸는 머티리얼의 견본은 파라미터가 있는 UserInterface 시험 에셋과 함께 더한다.
 - 개정 12(2027-01-03): 12.4절에 SC6b의 설계를 적었다. UI가 런타임 머티리얼을 그리는 길을 `UiAssetBrushes`에 두고, 스크립트 함수는 새 모듈 `ScreenCanvasScript`의 bridge가 더한다.
 - 개정 9(2027-01-02): SC5를 구현하며 맞췄다. 그린 결과가 아니라 canvas의 호출을 적어 보낼 때마다 되풀이한다. 잘못되거나 읽지 못한 그림이 있으면 요청 전체를 오류로 끝내고, 올리지 않은 글리프와 아직 없는 게임 화면을 기다린다. 지우기는 `RenderTargetScene::Clear`에 맡겨 `options`를 뺐다.
 - 개정 10(2027-01-02): SC5 리뷰를 반영했다. 묶음 안에서 바로 거절된 그리기를 묶음의 실패로 적고, 글리프는 이 그림의 것만 상한을 두어 기다린다. 글꼴 서비스나 에셋을 읽는 곳이 없는 화면도 끝낸다. 대상 에셋은 다 읽은 뒤에 부른다고 정하고, 5장의 시험 문단을 되돌렸다.
@@ -447,8 +448,9 @@ UE의 `UCanvasRenderTarget2D::UpdateResource`와 `ReceiveUpdate`에 대응한다
 **스크립트 쪽 규칙.**
 
 - null이면 아무것도 하지 않는다. 그리기 함수의 나머지 규칙은 12.3절과 같다.
+- `ReceivePaintRenderTarget`을 재정의하지 않은 컴포넌트는 Warning 한 번을 남기고 아무것도 그리지 않는다. 부른 쪽의 실수이므로 조용히 넘기지 않는다.
 - `PaintRenderTarget`은 컴포넌트가 꺼져 있거나 시작하기 전에도, `ReceiveDrawScreen` 안에서도 부를 수 있다. 끝나면 앞의 그리는 쪽으로 돌아간다. `ReceivePaintRenderTarget` 안에서 자기의 것을 다시 부르면 거절한다(`WrongContext`).
-- 재정의가 실패하거나 중단하면 아무것도 그리지 않는다. render target의 그림은 한 번 그리고 남으므로 반쯤 그린 것을 남기지 않는다(7장).
+- 재정의가 실패하거나 중단하거나, 넣은 자르기를 빼지 않고 끝나면 아무것도 그리지 않는다. render target의 그림은 한 번 그리고 남으므로 반쯤 그린 것을 남기지 않는다(7장).
 - 바로 안 오류는 컴포넌트마다 Warning 한 번이다. 나중의 실패는 render target의 줄이 알린다. 연 에셋을 읽는 중이면 `NotReady`다. `target.IsReady()`를 본 뒤에 부른다.
 - 서버에는 그리는 쪽이 없다. 재정의를 부르지 않고 Warning도 없이 끝난다(`RenderTarget.Draw`와 같다).
 
@@ -464,7 +466,7 @@ UE의 `UCanvasRenderTarget2D::UpdateResource`와 `ReceiveUpdate`에 대응한다
 - 키는 사용자가 되지 않는다. 만든 쪽이 놓으면 이미 그리던 것은 마지막 값으로 남는다.
 - `UiAssetResolver::CreateDynamicMaterial`은 런타임 머티리얼 키를 받지 않는다(`InvalidArgument`). 값은 저장소에서 바꾼다.
 
-**C++ canvas.** `DrawMaterial`과 `DrawMaterialTriangles`에 `RuntimeMaterialId`를 받는 것을 더한다. 화면은 프레임 끝의 값을 그린다. 한 프레임에 값을 바꿔 가며 여러 번 그려도 모두 마지막 값이다(UE도 그렇다). render target에 그릴 때는 부른 때의 값이다(7장): 요청이 값의 사본(`RuntimeMaterialStore::CaptureValues`)을 만들어 끝날 때까지 쥔다. 사본은 머티리얼과 값의 판마다 하나라, 값을 바꾸지 않고 여러 번 그리면 하나를 함께 쓴다.
+**C++ canvas.** `DrawMaterial`과 `DrawMaterialTriangles`에 `RuntimeMaterialId`를 받는 것을 더한다. 화면은 프레임 끝의 값을 그린다. 한 프레임에 값을 바꿔 가며 여러 번 그려도 모두 마지막 값이다(UE도 그렇다). render target에 그릴 때는 부른 때의 값이다(7장): 요청이 값의 사본(`RuntimeMaterialStore::CaptureValues`)을 만들어 끝날 때까지 쥔다. 사본은 요청 안에서 머티리얼과 값의 판마다 하나라, 값을 바꾸지 않고 여러 번 그리면 하나를 함께 쓴다. 없는 머티리얼은 `InvalidArgument`다.
 
 ### 12.5 시험
 

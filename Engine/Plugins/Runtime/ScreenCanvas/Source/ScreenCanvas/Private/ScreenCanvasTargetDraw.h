@@ -11,6 +11,7 @@
 #include "ScreenCanvasDrawing.h"
 #include "ScreenCanvasFonts.h"
 #include "ScreenCanvasImages.h"
+#include "ScreenCanvasMaterialCopies.h"
 
 namespace rocks {
 
@@ -37,11 +38,11 @@ struct ScreenCanvasServices {
 };
 
 // canvas로 render target에 그리는 요청 하나다(Docs/Design/ScreenCanvas 7장). 부른 그리기의 사본과
-// 그 글꼴, 그림의 사용을 요청이 끝날 때까지 쥔다. 게임 스레드 전용이다.
+// 그 글꼴, 그림의 사용, 머티리얼 값의 사본을 요청이 끝날 때까지 쥔다. 게임 스레드 전용이다.
 class ROCKS_SCREENCANVAS_API ScreenCanvasTargetDraw final : public RenderTargetPassSource {
 public:
-    // 그리는 함수와 그 값이다.
-    using Painter = void (*)(void* context, ScreenCanvas& canvas) noexcept;
+    // 그리는 함수와 그 값이다. 오류를 돌려주면 아무것도 그리지 않는다.
+    using Painter = Result<void> (*)(void* context, ScreenCanvas& canvas) noexcept;
 
     // 게임 화면과 그 글꼴 서비스가 생기기를 기다리는 프레임 수다. 없는 World가 뒤 요청을 막지 않게
     // 한다.
@@ -55,7 +56,7 @@ public:
     ~ScreenCanvasTargetDraw() noexcept override;
 
     // painter를 한 번 부르며 적는다. 화면이 아직 없어도 된다. 오류: 그리기의 첫 오류
-    // (ScreenCanvas::FirstError).
+    // (ScreenCanvas::FirstError), 없으면 painter의 오류.
     Result<void> Draw(const ScreenCanvasServices& services, Painter painter,
                       void* context) noexcept;
     // 적은 것을 새로 기록한다. 오류: 에셋을 읽는 중이거나 글리프를 아직 올리지 않았으면 NotReady,
@@ -81,6 +82,8 @@ private:
     World& world_;
     ui::WorldWidgetPlayerView view_;
     ui::ShapedLabelPool labels_;
+    // images_가 사본의 사용을 먼저 놓는다.
+    ScreenCanvasMaterialCopies materials_;
     ScreenCanvasImages images_;
     ScreenCanvasFonts fonts_;
     ScreenCanvasDrawing drawing_;

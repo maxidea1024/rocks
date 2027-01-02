@@ -14,6 +14,7 @@
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Assets/UiAssetResolver.h>
+#include <UiWorld/UiAssetBrushes.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/ScreenDrawContext.h>
 #include <UiWorld/Tests/DebugTextTestSupport.h>
@@ -90,7 +91,8 @@ public:
             state.error = ErrorCode::NotFound;
         } else if (ready) {
             state.status = ui::UiAssetStatus::Ready;
-            const bool texture = !(key.id == MaterialAsset.value);
+            const bool texture =
+                !(key.id == MaterialAsset.value) && ui::RuntimeMaterialOf(key).IsNull();
             state.kind = texture ? ui::UiAssetKind::Texture : ui::UiAssetKind::Material;
             state.texture = key.id == TextureAsset.value ? ui::UiTextureId{5, 1}
                             : texture                    ? ui::UiTextureId{7, 1}

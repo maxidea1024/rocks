@@ -45,10 +45,11 @@ struct RenderResourceSwap;
 //   값을 바꾸고 바로 놓을 수 있다).
 // - 부모가 준비될 때 없는 이름·다른 종류의 값은 값마다 Warning 한 번을 남기고 뺀다.
 // - 부모가 Failed면 Failed다.
-// - 부모나 텍스처를 고쳐 저장해 새 판이 오면(NoteRefreshed) 새 판으로 사본을 다시 만든다. 앞 사본은
-//   옛 판의 artifact와 텍스처를 빌리므로, 렌더러가 새 사본을 받을 때까지 HasPendingRefresh가 참이고
-//   연결이 옛 판을 놓지 않는다. 연결이 새 판의 교체를 미루는 동안(SVT 준비) 바뀐 값은 렌더러에
-//   있는 옛 판의 배치로 만들어 준다(PrepareHeldValues).
+// - 부모나 텍스처를 고쳐 저장해 새 판이 오면(NoteRefreshed) 새 판으로 사본을 다시 만든다. 렌더러에
+//   없는 사본은 그때 바로 버린다. 렌더러에 있는 앞 사본은 옛 판의 artifact와 텍스처를 빌리므로,
+//   렌더러가 새 사본을 받을 때까지 HasPendingRefresh가 참이고 연결이 옛 판을 놓지 않는다. 연결이 새
+//   판의 교체를 미루는 동안(SVT 준비) 바뀐 값은 렌더러에 있는 옛 판의 배치로 만들어
+//   준다(PrepareHeldValues).
 //
 // 사용 예(장면 연결):
 //   cache.AttachStore(world.RuntimeMaterials(), names);
@@ -100,8 +101,16 @@ public:
     // 바뀐다).
     void Update() noexcept;
     bool Find(RuntimeMaterialId id, MaterialRenderInfo& out) const noexcept;
+    // Find가 주는 사본의 번호다. 새 사본을 만들 때마다 오르고 캐시 안에서 겹치지 않는다. 사본이
+    // 없거나 모르는 번호면 0이다. MarkSent를 부르지 않는 쪽(UI 에셋 브러시)이 값이 바뀐 것을 안다.
+    uint64 ValuesRevision(RuntimeMaterialId id) const noexcept;
     // 부모 에셋이다(모르는 번호면 null id — 로그용).
     AssetId ParentOf(RuntimeMaterialId id) const noexcept;
+    // 이 머티리얼을 쓰다 만난 problem을 처음 알리는가다(RuntimeMaterialStore::NoteReported). 그릴
+    // 때마다 새로 만드는 값의 사본도 원본의 것으로 센다. 부르는 쪽의 번호는 ExternalProblemBit를
+    // 켜고 1 << 63을 끈다(이 캐시가 적는 번호와 겹치지 않는다). 저장소가 떨어졌으면 참이다.
+    bool NoteReported(RuntimeMaterialId id, uint64 problem) const noexcept;
+    static constexpr uint64 ExternalProblemBit = 1ull << 62;
     // parameter를 type 값으로 바꿀 수 있는지다. 장면이 아직 쓰지 않는 머티리얼은 부모 에셋에
     // 묻는다. 부모가 준비되기 전이면 알 수 없어 성공이다. 오류: 없는 파라미터 NotFound, 종류가
     // 다르면 TypeMismatch, 이름이 둘 이상이면 InvalidArgument, 다른 pool의 이름 WrongContext.
@@ -133,6 +142,10 @@ public:
     bool HasUnsentValues(RuntimeMaterialId id) const noexcept;
     // 지금 사본을 실은 packet(추가나 값 교체)이 받아들여졌다.
     void MarkSent(RuntimeMaterialId id) noexcept;
+    // 렌더러가 그 머티리얼을 지웠고 지운 packet의 lane 마커도 도달했다. 다른 사용자(UI)가 남아
+    // 사본을 계속 쓸 때, 렌더러가 빌리던 사본을 놓고 옛 판을 더 붙잡지 않게 한다. 모르는 번호는
+    // 무동작이다.
+    void MarkRemoved(RuntimeMaterialId id) noexcept;
     // 통째 교체를 기다리는 동안 보낼 값이다: 렌더러에 있는 판의 배치에 저장소의 지금 값을 넣는다.
     // 보낼 것이 없으면 null이다. 다음 PrepareHeldValues·Update·MarkSent·Release까지 유효하다.
     // 할당에 실패하면 Error를 한 번 남기고 null이며 다음에 다시 만든다.
@@ -254,6 +267,8 @@ private:
     bool FindTexture(const RenderTargetRef& texture, TextureUserKind user,
                      TextureRenderInfo& out) const noexcept;
     void DropSnapshot(UniquePtr<Snapshot>& snapshot) noexcept;
+    // 렌더러가 빌리지 않는 지금 사본을 버린다. 다음 Update가 다시 만들 때까지 Find는 Loading이다.
+    void DropCurrent(Entry& entry) noexcept;
     void ReleaseEntry(Entry& entry) noexcept;
     // 재지 않는 사용자가 있는지에 맞춰 부모의 사용자와 자기 텍스처의 재지 않는 사용자를 맞춘다.
     // 메모리가 모자라면 다음 Update에서 다시 한다.
@@ -270,6 +285,8 @@ private:
     bool laneContentChanged_ = false;
     // Entry::textureChangeSerial이 이 값인 머티리얼의 텍스처가 바뀌었다.
     uint64 textureChangeSerial_ = 1;
+    // 마지막으로 만든 사본의 번호다.
+    uint64 valuesRevision_ = 0;
     bool hasTextureChanges_ = false;
     uint32 unmarkedRetired_ = 0;
     // 놓을 목록에 있는 사본 수다.

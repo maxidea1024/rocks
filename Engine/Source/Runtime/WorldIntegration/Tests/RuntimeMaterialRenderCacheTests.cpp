@@ -1314,4 +1314,61 @@ TEST(WorldIntegration_RuntimeMaterialCacheParentRecovers) {
     CHECK(!bench.cache.HasPendingRefresh());
 }
 
+// 렌더러에 보내지 않는 쪽(UI)만 쓰는 머티리얼이다. 사본마다 번호가 오르고, 부모의 새 판이 오면 옛
+// 판을 바로 놓고 새로 만든다. 저장소에서 지워도 옛 판을 붙잡지 않는다.
+TEST(WorldIntegration_RuntimeMaterialCacheUnsentCopies) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    CHECK(bench.cache.ValuesRevision(bench.id) == 0);
+    bench.ParentReady();
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.Update();
+    const uint64 first = bench.cache.ValuesRevision(bench.id);
+    REQUIRE((first != 0 && bench.Info().state == MaterialRenderState::Ready));
+    bench.cache.Update();
+    CHECK(bench.cache.ValuesRevision(bench.id) == first);
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.5f));
+    bench.cache.Update();
+    const uint64 second = bench.cache.ValuesRevision(bench.id);
+    CHECK(second > first);
+
+    RenderResourceSwap swap(bench.allocator);
+    REQUIRE(swap.materials.TryPushBack(ParentAsset));
+    bench.cache.NoteRefreshed(swap);
+    CHECK(!bench.cache.HasPendingRefresh() && bench.Info().desc == nullptr);
+    bench.cache.Update();
+    REQUIRE(bench.Info().state == MaterialRenderState::Ready);
+    CHECK(bench.cache.ValuesRevision(bench.id) > second);
+    CHECK(bench.Info().desc->parameters[WetnessParameter].defaults[0] == 0.5);
+
+    REQUIRE(bench.store.Release(bench.id));
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    CHECK(!bench.cache.HasPendingRefresh());
+    bench.cache.Release(bench.id);
+}
+
+// 장면이 그 머티리얼을 지웠지만 UI가 계속 쓴다. 지운 것이 렌더러에 닿은 뒤로는 옛 판을 붙잡지
+// 않는다.
+TEST(WorldIntegration_RuntimeMaterialCacheRemovedFromRenderer) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    REQUIRE((bench.cache.Acquire(bench.id) && bench.cache.Acquire(bench.id)));
+    bench.cache.Update();
+    bench.cache.MarkSent(bench.id);
+    bench.cache.Release(bench.id);
+    RenderResourceSwap swap(bench.allocator);
+    REQUIRE(swap.materials.TryPushBack(ParentAsset));
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    CHECK(bench.cache.HasPendingRefresh());
+    bench.cache.MarkRemoved(bench.id);
+    CHECK(!bench.cache.HasPendingRefresh());
+    bench.cache.Update();
+    CHECK(bench.Info().state == MaterialRenderState::Ready);
+    bench.cache.MarkRemoved(RuntimeMaterialId{});
+    bench.cache.Release(bench.id);
+}
+
 } // namespace runtime_material_render_cache_tests_file

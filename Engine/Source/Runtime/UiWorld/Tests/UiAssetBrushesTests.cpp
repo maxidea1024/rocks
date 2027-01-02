@@ -2,10 +2,12 @@
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 #include <RenderBase/Tests/RecordingDevice.h>
+#include <WorldIntegration/Tests/RuntimeMaterialTestSupport.h>
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/UniquePtr.h>
@@ -32,6 +34,8 @@
 #include <UiWorld/MakeUiMaterialDesc.h>
 #include <UiWorld/UiAssetBrushes.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
+#include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Textures/RuntimeRenderTargetStore.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
@@ -673,6 +677,43 @@ struct BrushRig {
     UniquePtr<ui::LaneUiRenderer> ui;
     UniquePtr<ui::UiAssetBrushes> brushes;
     Array<render::RenderNotice> notices{allocator};
+    bool ready = false;
+};
+
+// 런타임 머티리얼과 그 캐시다. 부모는 파라미터가 있는 가짜이고, 값으로 넣는 텍스처는 BrushRig의
+// 에셋이다. 해석기가 캐시를 빌리므로 BrushRig보다 먼저 만든다.
+struct RuntimePaint {
+    RuntimePaint() noexcept : parent(allocator), store(allocator), cache(allocator, resources) {
+        parent.Install(resources);
+        // 부모의 칸 0은 렌더 lane에 직접 만든 텍스처라 UI가 쓸 수 없다.
+        auto& entry = resources.Ensure(test::runtime_material_test_support::ParentAsset);
+        entry.state = MaterialRenderState::Ready;
+        entry.textures = Span<const AssetId>(&parentTexture, 1);
+        for (const uint64 texture : {TextureA, TextureB}) {
+            auto& made = resources.Ensure(FixedId(texture));
+            made.textureState = TextureRenderState::Ready;
+            made.dimension = graphics::TextureDimension::Texture2D;
+        }
+
+        auto made = store.Create(test::runtime_material_test_support::ParentAsset);
+        ready = parent.ready && made && cache.AttachStore(store, &parent.names).IsOk();
+        if (made) {
+            id = made.Value();
+        }
+    }
+
+    bool SetTexture(StringView name, const RuntimeMaterialTexture& texture) noexcept {
+        auto interned = parent.names.TryIntern(name);
+        return interned && store.SetTexture(id, interned.Value(), texture).IsOk();
+    }
+
+    SystemAllocator allocator;
+    test::runtime_material_test_support::ParentMaterial parent;
+    test::render_scene_test_support::FakeResources resources;
+    RuntimeMaterialStore store;
+    RuntimeMaterialRenderCache cache;
+    AssetId parentTexture;
+    RuntimeMaterialId id;
     bool ready = false;
 };
 
@@ -1474,6 +1515,79 @@ TEST(UiWorld_AssetBrushesRuntimeRenderTarget) {
     CHECK(rig.brushes->RecordCount() == 0);
     rig.textures->DetachStore(store);
     rig.Close();
+}
+
+// 런타임 머티리얼: 키가 번호를 담고, 값만 바꾸면 UI 머티리얼의 번호가 그대로다. 쓰지 않게 된
+// 텍스처는 놓는다. 쓸 수 없는 텍스처는 통째로 실패하고 값을 고치면 살아난다. 잇지 않은 호스트는
+// Unsupported다.
+TEST(UiWorld_AssetBrushesRuntimeMaterial) {
+    CHECK(ui::UiAssetKeyOf(RuntimeMaterialId{}).IsNull());
+    CHECK(ui::RuntimeMaterialOf(KeyOf(TextureA)).IsNull());
+    BrushWarnings warnings;
+    REQUIRE(warnings.started);
+    RuntimePaint paint;
+    REQUIRE(paint.ready);
+    const ui::UiAssetKey key = ui::UiAssetKeyOf(paint.id);
+    CHECK(ui::RuntimeMaterialOf(key) == paint.id && ui::RuntimeRenderTargetOf(key).IsNull());
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddTexture(TextureB, TextureAvailability::GPU));
+    REQUIRE(rig.Start());
+    auto lease = rig.brushes->Acquire(key);
+    REQUIRE(lease);
+    CHECK(rig.brushes->Find(key).error == ErrorCode::Unsupported);
+
+    // 부모의 칸을 읽는 동안은 lane 텍스처라 그리지 못한다.
+    rig.brushes->AttachRuntimeMaterials(&paint.cache);
+    CHECK(rig.brushes->Find(key).status == ui::UiAssetStatus::Loading);
+    REQUIRE(rig.Run());
+    CHECK(rig.brushes->Find(key).status == ui::UiAssetStatus::Failed);
+    CHECK(rig.brushes->Find(key).error == ErrorCode::Unsupported);
+    const uint32 reported = warnings.Count();
+
+    REQUIRE((paint.SetTexture("Weights", RuntimeMaterialTexture(FixedId(TextureA))) &&
+             paint.SetTexture("Detail", RuntimeMaterialTexture(FixedId(TextureB)))));
+    rig.RunFrames();
+    const ui::UiAssetState state = rig.brushes->Find(key);
+    REQUIRE(state.status == ui::UiAssetStatus::Ready);
+    CHECK(state.kind == ui::UiAssetKind::Material && !state.material.IsNull());
+    CHECK(rig.brushes->RecordCount() == 3 && warnings.Count() == reported);
+    CHECK(rig.brushes->CreateDynamicMaterial(key).Error() == ErrorCode::InvalidArgument);
+
+    const uint64 revision = rig.brushes->Revision();
+    auto wetness = paint.parent.names.TryIntern("Wetness");
+    REQUIRE((wetness && paint.store.SetScalar(paint.id, wetness.Value(), 0.5f)));
+    REQUIRE((paint.SetTexture("Detail", RuntimeMaterialTexture(FixedId(TextureA)))));
+    rig.ui->FlushMaterialUpdates();
+    (void)rig.brushes->Update();
+    CHECK(rig.ui->HasPendingMaterialUpdates());
+    CHECK(rig.brushes->Find(key).material == state.material);
+    CHECK(rig.brushes->Revision() == revision && rig.brushes->RecordCount() == 2);
+
+    // 같은 까닭의 실패는 원본마다 한 번 알린다.
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(paint.SetTexture("Detail",
+                                 RuntimeMaterialTexture(render::RenderHandle{{70, 3}},
+                                                        render::RenderTextureExtent{8, 8, 1})));
+        rig.RunFrames();
+        CHECK(rig.brushes->Find(key).error == ErrorCode::Unsupported);
+        REQUIRE(paint.SetTexture("Detail", RuntimeMaterialTexture(FixedId(TextureB))));
+        rig.RunFrames();
+        CHECK(rig.brushes->Find(key).status == ui::UiAssetStatus::Ready);
+    }
+
+    CHECK(warnings.Count() == reported);
+
+    // 저장소에서 지워도 그리던 것은 남는다.
+    REQUIRE(paint.store.Release(paint.id));
+    rig.RunFrames();
+    CHECK(rig.brushes->Find(key).status == ui::UiAssetStatus::Ready);
+    rig.brushes->AttachRuntimeMaterials(nullptr);
+    CHECK(rig.brushes->Find(key).error == ErrorCode::Unsupported);
+    CHECK(rig.brushes->RecordCount() == 1 && rig.ui->LiveMaterials() == 0);
+    lease.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0 && paint.cache.Count() == 0);
 }
 
 // MakeUiMaterialDesc: 칸 수가 다르면 InvalidArgument, 같으면 필드를 옮긴다.

@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Core/Traits.h>
 #include <Core/TypeKey.h>
+#include <ScreenCanvasBase/ScreenTargetPainter.h>
 #include <UiWorld/PlayerScreenDrawer.h>
 #include <World/Textures/RenderTargetRef.h>
 #include <World/World.h>
@@ -36,7 +37,8 @@ struct ScreenCanvasTarget;
 // 화면에서는 디버그 글자 위, 화면 공간 월드 위젯과 플레이어 위젯 아래다.
 // 스레드: World의 게임 스레드 전용이다.
 class ROCKS_SCREENCANVAS_API ScreenCanvasSubsystem final : public WorldSubsystem,
-                                                           private ui::PlayerScreenDrawer {
+                                                           private ui::PlayerScreenDrawer,
+                                                           private ScreenTargetPainter {
 public:
     explicit ScreenCanvasSubsystem(Allocator& allocator) noexcept;
     ~ScreenCanvasSubsystem() noexcept override;
@@ -91,12 +93,14 @@ public:
             target,
             [](void* context, ScreenCanvas& canvas) noexcept {
                 (*static_cast<Stored*>(context))(canvas);
+                return Result<void>::Success();
             },
             const_cast<void*>(static_cast<const void*>(&draw)), Move(done));
     }
 
 private:
-    using Painter = void (*)(void* context, ScreenCanvas& canvas) noexcept;
+    // 오류를 돌려주면 아무것도 그리지 않는다.
+    using Painter = Result<void> (*)(void* context, ScreenCanvas& canvas) noexcept;
 
     struct SourceEntry {
         ScreenCanvasSource* source = nullptr;
@@ -109,6 +113,8 @@ private:
     Result<SharedPtr<ui::Element>>
     DrawPlayerScreen(const ui::ScreenDrawContext& context) noexcept override;
     void HidePlayerScreen(ObjectHandle player) noexcept override;
+    Result<void> PaintTarget(ScreenCanvasComponent& component,
+                             const RenderTargetRef& target) noexcept override;
     // 켜진 ScreenCanvasComponent와 그것을 부르는 소스를 맞춘다(Docs/Design/ScreenCanvas 12.2절).
     // 스크립트를 부르지 않는다. 오류: OutOfMemory.
     Result<void> SyncComponents() noexcept;

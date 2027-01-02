@@ -750,6 +750,24 @@ bool RenderSceneConnection::FindMaterial(const SceneMaterialRef& material,
                                 : resources_.FindMaterial(material.asset, out);
 }
 
+void RenderSceneConnection::NoteMaterialRemoved(usize index) noexcept {
+    const Retiring& entry = releases_[index];
+    if (entry.kind != RetiringKind::Material || !entry.material.IsRuntime() ||
+        materials_.Find(entry.material) != nullptr) {
+        return;
+    }
+
+    // 놓은 뒤 다시 썼다가 또 놓았으면 마지막 것이 알린다. 적은 차례라 뒤에만 있다.
+    for (usize later = index + 1; later < releases_.Size(); ++later) {
+        if (releases_[later].kind == RetiringKind::Material &&
+            releases_[later].material == entry.material) {
+            return;
+        }
+    }
+
+    runtimeMaterials_.MarkRemoved(entry.material.runtime);
+}
+
 void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
     switch (entry.kind) {
     case RetiringKind::Texture:
@@ -1570,6 +1588,7 @@ void RenderSceneConnection::MarkRetiring() noexcept {
         Retiring& entry = releases_[index];
         if (entry.markerNeeded && !marker) {
             // lane이 멈췄다(종료). 그 뒤로 렌더 작업이 없으므로 바로 놓는다.
+            NoteMaterialRemoved(index);
             ReleaseResource(entry);
             continue;
         }
@@ -1591,6 +1610,7 @@ void RenderSceneConnection::Update() noexcept {
     for (usize index = 0; index < releases_.Size(); ++index) {
         const Retiring& entry = releases_[index];
         if (entry.markerSet && lane_.IsReached(entry.marker)) {
+            NoteMaterialRemoved(index);
             ReleaseResource(entry);
             continue;
         }

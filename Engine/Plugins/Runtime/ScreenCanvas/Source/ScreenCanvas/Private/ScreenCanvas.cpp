@@ -3,8 +3,11 @@
 #include <Core/Math/MathUtility.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiWorld/UiAssetBrushes.h>
+#include <World/World.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "ScreenCanvasDrawing.h"
+#include "ScreenCanvasMaterialCopies.h"
 #include "ScreenCanvasTarget.h"
 #include "ScreenHitList.h"
 
@@ -578,6 +581,38 @@ void ScreenCanvas::DrawMaterial(AssetId material, const Box2<float>& rect,
     DrawImage(ui::UiAssetKey{material.value}, true, rect, options);
 }
 
+ui::UiAssetKey ScreenCanvas::KeyOf(RuntimeMaterialId material) noexcept {
+    if (Recording() == nullptr) {
+        return ui::UiAssetKeyOf(material);
+    }
+
+    auto* const scene = target_.world->GetSubsystem<RenderSceneSubsystem>();
+    if (scene == nullptr) {
+        Note(ErrorCode::Unsupported);
+        return {};
+    }
+
+    const auto copy = target_.materials->Capture(scene->RuntimeMaterials(), material);
+    if (!copy) {
+        // 없거나 놓은 머티리얼은 잘못된 값이다.
+        Note(copy.Error() == ErrorCode::NotFound ? ErrorCode::InvalidArgument : copy.Error());
+        return {};
+    }
+
+    return ui::UiAssetKeyOf(copy.Value());
+}
+
+void ScreenCanvas::DrawMaterial(RuntimeMaterialId material, const Box2<float>& rect,
+                                const ScreenImageOptions& options) noexcept {
+    if (!CanDraw()) {
+        return;
+    }
+
+    if (const ui::UiAssetKey key = KeyOf(material); !key.IsNull()) {
+        DrawImage(key, true, rect, options);
+    }
+}
+
 void ScreenCanvas::DrawTriangles(AssetId texture, Span<const ScreenVertex> vertices,
                                  ui::PaintBlend blend) noexcept {
     DrawImageTriangles(ui::UiAssetKey{texture.value}, false, vertices, blend);
@@ -591,6 +626,17 @@ void ScreenCanvas::DrawTriangles(RuntimeRenderTargetId texture, Span<const Scree
 void ScreenCanvas::DrawMaterialTriangles(AssetId material,
                                          Span<const ScreenVertex> vertices) noexcept {
     DrawImageTriangles(ui::UiAssetKey{material.value}, true, vertices, ui::PaintBlend::Translucent);
+}
+
+void ScreenCanvas::DrawMaterialTriangles(RuntimeMaterialId material,
+                                         Span<const ScreenVertex> vertices) noexcept {
+    if (vertices.IsEmpty() || !CanDraw()) {
+        return;
+    }
+
+    if (const ui::UiAssetKey key = KeyOf(material); !key.IsNull()) {
+        DrawImageTriangles(key, true, vertices, ui::PaintBlend::Translucent);
+    }
 }
 
 bool ScreenCanvas::Preload(AssetId asset) noexcept {

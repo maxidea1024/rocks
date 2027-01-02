@@ -47,7 +47,7 @@ public abstract class TestsModule : ModuleRules
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
     // EngineTests target enables these plugins (EngineTestsTarget.Plugins); EngineTests links their modules.
-    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Runtime/RenderTrace/RenderTrace", "Runtime/RenderTrace/RenderTraceMaterial", "Runtime/ScreenCanvas/ScreenCanvas", "Samples/PlumeMousePositionSample/PlumeMousePositionSample", "Runtime/Foliage/Foliage", "Runtime/Foliage/FoliageTools", "Editor/PlantGraph/PlantGraph", "Editor/PlantGraph/PlantGraphTools", "Editor/PlantGraph/PlantGraphExport", "Editor/HlodBuilder/HlodBuild"];
+    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Runtime/RenderTrace/RenderTrace", "Runtime/RenderTrace/RenderTraceMaterial", "Runtime/ScreenCanvas/ScreenCanvas", "Runtime/ScreenCanvas/ScreenCanvasScript", "Samples/PlumeMousePositionSample/PlumeMousePositionSample", "Runtime/Foliage/Foliage", "Runtime/Foliage/FoliageTools", "Editor/PlantGraph/PlantGraph", "Editor/PlantGraph/PlantGraphTools", "Editor/PlantGraph/PlantGraphExport", "Editor/HlodBuilder/HlodBuild"];
 
     // Editor plugin modules whose tests EditorTests runs, spelled like PluginTestModules. The EditorTests target enables these plugins.
     private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent", "Runtime/Foliage/FoliageEditor", "Editor/MeshModeling/MeshModelingTools",
@@ -722,9 +722,11 @@ public abstract class TestsModule : ModuleRules
         // The SoundGraph clip stream tests encode PCM16 platform data for resident compressed clips (Docs/Design/AudioSystem section 3.57.34
         // AU10f5e2).
         ["SoundGraph"] = ["AudioTools"],
+        // The bridge test installs the bridge in a session without the rendering bridge (section 12.4).
+        ["ScreenCanvasScript"] = ["ScriptAssets", "ScriptRendering", "ScriptRuntime", "ScriptWorld"],
         // The screen canvas text tests draw with the prebaked fonts of the world text test support (Docs/Design/ScreenCanvas.ko.md section 5.3).
         // The component tests compile Sparks with the engine schema (section 12.5).
-        ["ScreenCanvas"] = ["AssetTestFixtures", "Font", "Gameplay", "ObjectSerialization", "ScreenCanvasBase", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldText"],
+        ["ScreenCanvas"] = ["AssetTestFixtures", "Font", "Gameplay", "ObjectSerialization", "ScreenCanvasBase", "ScreenCanvasScript", "ScriptAssets", "ScriptRendering", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldText"],
         // The engine shader compile matrix (Docs/Design/EngineShaders section 7.6) compiles the engine shader types RenderBase registers; the shader
         // parameter struct tests compile the generated fixture structs (Docs/Design/ShaderSystem section 16.2 SSD58).
         // The renderer shader tests compile the mesh pass types with the shader compile manager test support (Docs/Design/Renderer section 21.11).

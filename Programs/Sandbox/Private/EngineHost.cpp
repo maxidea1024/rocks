@@ -2583,6 +2583,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                             textures->Cache(), sceneCaches->Materials(), screenHost->UiRenderer());
                         if (brushes) {
                             uiBrushes = Move(brushes.Value());
+                            uiBrushes->AttachRuntimeMaterials(&sceneConnection->RuntimeMaterials());
                             bridge.AttachUiBrushes(uiBrushes.Get());
                         } else {
                             Log::Warning(LogSandboxHost,

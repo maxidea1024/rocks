@@ -265,6 +265,11 @@ public:
     const RuntimeMaterialRenderCache& RuntimeMaterials() const noexcept {
         return runtimeMaterials_;
     }
+    // UI 에셋 브러시에 잇는 것이다(ui::UiAssetBrushes::AttachRuntimeMaterials). packet을 만드는
+    // 동안(IsBuildOpen)에는 바꾸지 않는다.
+    RuntimeMaterialRenderCache& RuntimeMaterials() noexcept {
+        return runtimeMaterials_;
+    }
 
     // 이번 packet까지 보내면 렌더러가 material을 저장한 내용 그대로, 텍스처의 모든 mip과 함께
     // 그리는가다. 한 번 그린 결과를 두고 쓰는 쪽(지형 grass map — Renderer 55.7절, 머티리얼로
@@ -843,6 +848,9 @@ private:
     void RetireLaneAtlasTextures(const render::RenderLightmapAtlasDesc& desc) noexcept;
     // 로그에 적을 에셋이다(런타임 머티리얼이면 부모).
     AssetId LoggedAssetOf(const SceneMaterialRef& material) const noexcept;
+    // 마커가 도달한 releases_[index]가 런타임 머티리얼의 마지막 제거면 캐시에 알린다(UI가 그
+    // 머티리얼을 계속 쓸 수 있다). ReleaseResource 바로 앞에 부른다.
+    void NoteMaterialRemoved(usize index) noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
     // 마커가 필요한 항목과 런타임 머티리얼 사본에 lane 마커를 하나 건다. lane이 멈췄으면 바로
     // 놓고, 할당 실패면 그대로 두어 다음 Commit이 다시 건다(lane이 아직 읽을 수 있다).

@@ -8,6 +8,7 @@
   "enabledByDefault": false,
   "modules": [
     { "name": "ScreenCanvasBase", "type": "Runtime" },
+    { "name": "ScreenCanvasScript", "type": "Runtime" },
     { "name": "ScreenCanvas", "type": "ClientOnly" }
   ]
 }

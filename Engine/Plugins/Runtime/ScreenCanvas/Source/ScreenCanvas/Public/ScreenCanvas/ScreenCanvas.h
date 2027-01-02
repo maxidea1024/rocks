@@ -22,6 +22,7 @@
 #include <UiCore/GlyphResolver.h>
 #include <UiCore/PaintMesh.h>
 #include <UiCore/UiAssetKey.h>
+#include <World/Materials/SceneMaterialRef.h>
 #include <World/Textures/RenderTargetRef.h>
 
 namespace rocks {
@@ -142,6 +143,16 @@ public:
     // 머티리얼을 rect에 그린다. 영역이 UserInterface인 머티리얼만 그린다.
     void DrawMaterial(AssetId material, const Box2<float>& rect,
                       const ScreenImageOptions& options = {}) noexcept;
+    // 실행 중에 값을 바꾸는 머티리얼이다(RuntimeMaterialStore). 화면에는 프레임 끝의 값으로
+    // 그려지므로 한 프레임에 값을 바꿔 가며 여러 번 그려도 모두 마지막 값이다. render target에는
+    // 부른 때의 값으로 그린다.
+    //
+    // 사용 예:
+    //   auto& materials = world.GetSubsystem<RenderSceneSubsystem>()->RuntimeMaterials();
+    //   (void)materials.SetScalar(gauge_, names.Health, health);
+    //   canvas.DrawMaterial(gauge_, {Vec2{20, 20}, Vec2{220, 40}});
+    void DrawMaterial(RuntimeMaterialId material, const Box2<float>& rect,
+                      const ScreenImageOptions& options = {}) noexcept;
     // 점 셋마다 텍스처를 입힌 삼각형 하나를 그린다(UE K2_DrawTriangle).
     void DrawTriangles(AssetId texture, Span<const ScreenVertex> vertices,
                        ui::PaintBlend blend = ui::PaintBlend::Translucent) noexcept;
@@ -150,6 +161,8 @@ public:
     // 점 셋마다 머티리얼을 입힌 삼각형 하나를 그린다(UE K2_DrawMaterialTriangle). 영역이
     // UserInterface인 머티리얼만 그린다.
     void DrawMaterialTriangles(AssetId material, Span<const ScreenVertex> vertices) noexcept;
+    void DrawMaterialTriangles(RuntimeMaterialId material,
+                               Span<const ScreenVertex> vertices) noexcept;
     // UI brush(둥근 상자, 아홉 조각 테두리 등)를 rect에 그린다.
     void DrawBrush(const ui::Brush& brush, const Box2<float>& rect,
                    LinearColor color = LinearColor{1, 1, 1, 1}) noexcept;
@@ -224,6 +237,9 @@ private:
     usize LabelOf(StringView text, const ScreenTextOptions& options) noexcept;
     // 그릴 수 있는 에셋의 상태다. 읽는 중이거나, 실패했거나, 종류가 다르면 거짓이다.
     bool FindImage(ui::UiAssetKey key, bool material, ui::UiAssetState& state) noexcept;
+    // 런타임 머티리얼을 그릴 키다. render target에 적는 중이면 지금 값의 사본이다. 그릴 수 없으면
+    // 오류를 적고 null이다.
+    ui::UiAssetKey KeyOf(RuntimeMaterialId material) noexcept;
     void DrawMesh(Span<const ScreenVertex> vertices, const ui::PaintMesh& mesh) noexcept;
     void DrawImageTriangles(ui::UiAssetKey key, bool material, Span<const ScreenVertex> vertices,
                             ui::PaintBlend blend) noexcept;

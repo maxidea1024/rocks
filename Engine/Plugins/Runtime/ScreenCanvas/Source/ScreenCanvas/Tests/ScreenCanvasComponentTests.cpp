@@ -1,5 +1,6 @@
 #include "ScreenCanvasTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Error.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -11,6 +12,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/ScreenHitTarget.h>
+#include <Material/Material.generated.h>
 #include <Object/PropertyPath.h>
 #include <ScreenCanvas/Private/ScreenCanvasComponentPainter.h>
 #include <ScreenCanvas/Private/ScreenCanvasLayer.h>
@@ -19,15 +21,23 @@
 #include <ScreenCanvasBase/ScreenCanvasBaseModule.h>
 #include <ScreenCanvasBase/ScreenCanvasComponent.generated.h>
 #include <ScreenCanvasBase/ScreenCanvasComponentList.h>
+#include <ScreenCanvasScript/ScreenCanvasScriptBridge.h>
+#include <ScriptAssets/ScriptAssetBridge.h>
+#include <ScriptAssets/ScriptAssetLookup.h>
+#include <ScriptRendering/ScriptRenderingBridge.h>
 #include <ScriptRuntime/Tests/EngineSchemaTestSupport.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
+#include <Texture/RenderTargetTexture.h>
+#include <Texture/Texture.generated.h>
 #include <UiWorld/ShowPlayerScreens.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // Sparks로 화면에 그리기의 시험이다(Docs/Design/ScreenCanvas 12장). 빌드가 만든 schema로 컴파일한
 // 컴포넌트를 게임 World에 놓는다. ScreenCanvas 모듈에는 리플렉션 형식이 없으므로, 여기서 컴파일되는
@@ -130,24 +140,83 @@ constexpr StringView MarkProgram = R"(class Mark : ScreenCanvasComponent {
 
 class Silent : ScreenCanvasComponent {
 }
+
+class Sign : ScreenCanvasComponent {
+    var Mode: int = 0;
+    var Painted: int = 0;
+    var Width: int = 0;
+    var High: int = 0;
+    var Base: MaterialBase? = null;
+    var Target: RenderTarget? = null;
+    var Paint: DynamicMaterial? = null;
+
+    override fn ReceiveDrawScreen(info: ScreenDrawInfo): Result<void> {
+        _ = info;
+        DrawAll();
+        if (Target == null) {
+            Target = World.Rendering.CreateRenderTarget(64, 32, RenderTargetTextureFormat.RGBA8);
+            if (let parent = Base) { Paint = World.Rendering.CreateMaterial(parent); }
+        } else {
+            PaintRenderTarget(Target);
+            FillRect(vec2(10.0, 10.0), vec2(20.0, 30.0), Color(R: 1.0, A: 1.0));
+        }
+    }
+
+    override fn ReceivePaintRenderTarget(size: vec2): Result<void> {
+        Painted += 1;
+        Width = Math.RoundToInt(size.X);
+        High = Math.RoundToInt(size.Y);
+        if (Mode == 1) { PaintRenderTarget(Target); }
+        if (Mode == 2) { return Error.Failed; }
+        if (Mode == 3) { PushClip(vec2(0.0, 0.0), vec2(1.0, 1.0)); }
+        if (Mode == 4) { AddHitArea("Sign", vec2(0.0, 0.0), size, ScreenHitOptions()); }
+        FillRect(vec2(0.0, 0.0), size, Color(A: 1.0));
+        DrawDynamicMaterial(Paint, vec2(0.0, 0.0), size, ScreenImageStyle());
+    }
+
+    fn DrawAll() {
+        let tint = Color(R: 0.25, G: 0.5, B: 0.75, A: 1.0);
+        let style = ScreenImageStyle(UvEnd: vec2(0.5, 1.0), Tint: tint, Blend: ScreenBlend.Additive);
+        let corners: Array<ScreenTrianglePoint> = [
+            ScreenTrianglePoint(Position: vec2(1.0, 1.0), Tint: tint),
+            ScreenTrianglePoint(Position: vec2(9.0, 1.0), Uv: vec2(1.0, 0.0), Tint: tint),
+            ScreenTrianglePoint(Position: vec2(1.0, 9.0), Uv: vec2(0.0, 1.0), Tint: tint)];
+        let none: Array<ScreenTrianglePoint> = [];
+        DrawRenderTarget(Target, vec2(1.0, 2.0), vec2(30.0, 40.0), style);
+        DrawDynamicMaterial(Paint, vec2(5.0, 6.0), vec2(7.0, 8.0), ScreenImageStyle());
+        DrawRenderTargetTriangles(Target, corners, ScreenBlend.Modulate);
+        DrawDynamicMaterialTriangles(Paint, corners);
+        DrawRenderTargetTriangles(Target, none, ScreenBlend.Opaque);
+    }
+}
 )";
 
 constexpr StringView MarkNames[] = {
-    "Mark",          "Mark.Mode",     "Mark.Draws",         "Mark.Width",   "Mark.Player",
-    "Mark.Released", "Mark.Disabled", "Mark.HasController", "Mark.Pressed", "Mark.Found",
-    "Mark.InFront",  "Mark.Ray",      "Mark.Ready",         "Mark.Art",     "Mark.Paint",
-    "Mark.Other",    "Silent"};
+    "Mark",         "Mark.Mode",     "Mark.Draws",    "Mark.Width",
+    "Mark.Player",  "Mark.Released", "Mark.Disabled", "Mark.HasController",
+    "Mark.Pressed", "Mark.Found",    "Mark.InFront",  "Mark.Ray",
+    "Mark.Ready",   "Mark.Art",      "Mark.Paint",    "Mark.Other",
+    "Silent",       "Sign",          "Sign.Mode",     "Sign.Painted",
+    "Sign.Width",   "Sign.High",     "Sign.Base",     "Sign.Target",
+    "Sign.Paint"};
 
 constexpr NamedProgram MarkScript{.text = MarkProgram, .names = MarkNames};
 
 // 프로그램이 쓰는 엔진 모듈의 선언이다.
-constexpr StringView MarkSchemas[] = {
-    "ScriptRuntime.sparkbind.json5",   "Collision.sparkbind.json",
-    "CoreTypeBindings.sparkbind.json", "Font.sparkbind.json",
-    "Gameplay.sparkbind.json",         "InputActions.sparkbind.json",
-    "Material.sparkbind.json",         "ScreenCanvasBase.sparkbind.json",
-    "ScriptWorld.sparkbind.json",      "ScriptWorld.sparkbind.json5",
-    "Texture.sparkbind.json",          "World.sparkbind.json"};
+constexpr StringView MarkSchemas[] = {"ScriptRuntime.sparkbind.json5",
+                                      "Collision.sparkbind.json",
+                                      "CoreTypeBindings.sparkbind.json",
+                                      "Font.sparkbind.json",
+                                      "Gameplay.sparkbind.json",
+                                      "InputActions.sparkbind.json",
+                                      "Material.sparkbind.json",
+                                      "ScreenCanvasBase.sparkbind.json",
+                                      "ScreenCanvasScript.sparkbind.json5",
+                                      "ScriptRendering.sparkbind.json5",
+                                      "ScriptWorld.sparkbind.json",
+                                      "ScriptWorld.sparkbind.json5",
+                                      "Texture.sparkbind.json",
+                                      "World.sparkbind.json"};
 
 constexpr double Frame = 1.0 / 60.0;
 constexpr Vec2 PlayerScreenSize(ViewWidth, ViewHeight);
@@ -163,6 +232,21 @@ public:
     int64 (*read)(void* context) noexcept = nullptr;
     void* context = nullptr;
     int64 seen = -1;
+};
+
+// AssetManager 없이 시험의 두 에셋이 무엇인지 답한다.
+class MarkAssets final : public ScriptAssetLookup {
+public:
+    Result<AssetId> FindByPath(StringView) const noexcept override {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<TypeId> AssetType(AssetId asset) const noexcept override {
+        using Found = Result<TypeId>;
+        return asset == MaterialAsset  ? Found::Success(GeneratedType<Material>::Id())
+               : asset == TextureAsset ? Found::Success(GeneratedType<Texture2D>::Id())
+                                       : Found::Failure(ErrorCode::NotFound);
+    }
 };
 
 // 플레이어 하나와 PlayerController, 스크립트 session이 있는 게임 World다. withScreen이 거짓이면
@@ -208,19 +292,26 @@ struct MarkBench {
 
         const sparks::BytecodeModule* const module = Compile(compiled);
         StringBuilder<256> reason(allocator);
+        for (const ScriptSessionExtension& extension :
+             {assets.Extension(), rendering.Extension(), screen.Extension()}) {
+            if (!session.AddExtension(extension)) {
+                return FailWith("extension", extension.name);
+            }
+        }
+
         if (module == nullptr || !session.AddModule(*module, reason)) {
             return FailWith("session", reason.View());
         }
 
         const WorldSubsystemType subsystems[] = {
-            ScriptWorldSubsystem::Type(), GameplayWorldSubsystem::Type(),
+            ScriptWorldSubsystem::Type(),      GameplayWorldSubsystem::Type(),
             ScreenCanvasComponentList::Type(), ui::WorldWidgetSubsystem::Type(),
-            ScreenCanvasSubsystem::Type()};
+            RenderSceneSubsystem::Type(),      ScreenCanvasSubsystem::Type()};
         WorldDesc desc;
         desc.name = "ScreenMarks";
         desc.context = {0x53434d4b, 1};
         desc.timeStep = {Frame, 0.25, 8};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, withScreen ? 5 : 3);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, withScreen ? 6 : 3);
         desc.objects.names = &names;
         desc.outerSubsystems = {&test::script_world::FindSession, &session};
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -273,11 +364,15 @@ struct MarkBench {
         return ui::ShowPlayerScreens(world.Get(), viewport, {}).IsOk();
     }
 
-    // 화면에 걸린 기록의 수다.
-    usize Shown() const noexcept {
+    // 화면에 걸린 기록이다. 다음 Draw까지 유효하다.
+    Span<const ui::PaintBox> Boxes() const noexcept {
         const auto drawing = viewport.ScreenDrawing(player);
-        return drawing ? ui::ElementCast<ScreenCanvasLayer>(drawing.Get())->Shown().Boxes().Size()
-                       : 0;
+        return drawing ? ui::ElementCast<ScreenCanvasLayer>(drawing.Get())->Shown().Boxes()
+                       : Span<const ui::PaintBox>();
+    }
+
+    usize Shown() const noexcept {
+        return Boxes().Size();
     }
 
     int64 Read(ObjectHandle mark, StringView field) noexcept {
@@ -293,11 +388,11 @@ struct MarkBench {
                                                   MarkScript.IdOf(field), value));
     }
 
-    void SetMode(ObjectHandle mark, int64 mode) noexcept {
+    void SetMode(ObjectHandle mark, int64 mode, StringView field = "Mark.Mode") noexcept {
         FieldValue value(allocator);
         value.kind = ValueKind::Int64;
         value.signedInteger = mode;
-        Write(mark, "Mark.Mode", value);
+        Write(mark, field, value);
     }
 
     void SetAsset(ObjectHandle mark, StringView field, AssetId asset) noexcept {
@@ -332,6 +427,10 @@ struct MarkBench {
     NamePool names;
     Compiled compiled;
     Compiled reloaded;
+    MarkAssets lookup;
+    ScriptAssetBridge assets{nullptr, &lookup};
+    ScriptRenderingBridge rendering{assets};
+    ScreenCanvasScriptBridge screen{allocator, rendering};
     ScriptSession session;
     IdleViewportHost host;
     UniquePtr<World> world;
@@ -472,7 +571,8 @@ TEST(ScreenCanvasComponent_ChangesItselfWhileDrawing) {
     REQUIRE(bench.Tick() && bench.Draw());
     // 셋 모두 이번 그림은 남고, 다른 표시에 부른 그리기는 빠진다.
     CHECK(bench.Shown() == 3);
-    CHECK(logs.Contains("is ignored outside its own ReceiveDrawScreen"));
+    CHECK(logs.Contains("is ignored outside its own ReceiveDrawScreen and "
+                        "ReceivePaintRenderTarget"));
     REQUIRE(bench.Draw());
     CHECK(bench.Shown() == 1);
     CHECK(bench.Read(disabling, "Mark.Draws") == 1 && bench.Read(calling, "Mark.Draws") == 2);
@@ -584,6 +684,14 @@ TEST(ScreenCanvasComponentPainter_MatchesTheCanvas) {
     painter.DrawMaterial(material, Vec2(1, 2), Vec2(3, 4), ScreenImageStyle{});
     painter.DrawTriangles(texture, points, ScreenBlend::Opaque);
     painter.DrawMaterialTriangles(material, points);
+    const RuntimeRenderTargetId board{{3, 1}, 1};
+    const RuntimeMaterialId paint{{4, 1}, 1};
+    painter.DrawRenderTarget(board, Vec2(1, 2), Vec2(3, 4), style);
+    painter.DrawRenderTarget(TextureAsset, Vec2(1, 2), Vec2(3, 4), ScreenImageStyle{});
+    painter.DrawDynamicMaterial(paint, Vec2(1, 2), Vec2(3, 4), ScreenImageStyle{});
+    painter.DrawRenderTargetTriangles(board, points, ScreenBlend::Opaque);
+    painter.DrawRenderTargetTriangles(TextureAsset, points, ScreenBlend::Additive);
+    painter.DrawDynamicMaterialTriangles(paint, points);
     CHECK(painter.Finish() && drawn.FirstError() == ErrorCode::None);
 
     CanvasBench direct;
@@ -619,6 +727,17 @@ TEST(ScreenCanvasComponentPainter_MatchesTheCanvas) {
     canvas.DrawMaterial(MaterialAsset, {Vec2(1, 2), Vec2(4, 6)});
     canvas.DrawTriangles(TextureAsset, vertices, ui::PaintBlend::Opaque);
     canvas.DrawMaterialTriangles(MaterialAsset, vertices);
+    canvas.DrawTexture(board, {Vec2(1, 2), Vec2(4, 6)},
+                       {.uvEnd = Vec2(0.5f, 1.0f),
+                        .color = tint,
+                        .rotation = 30.0f,
+                        .pivot = Vec2(0.0f, 1.0f),
+                        .blend = ui::PaintBlend::Additive});
+    canvas.DrawTexture(TextureAsset, {Vec2(1, 2), Vec2(4, 6)});
+    canvas.DrawMaterial(paint, {Vec2(1, 2), Vec2(4, 6)});
+    canvas.DrawTriangles(board, vertices, ui::PaintBlend::Opaque);
+    canvas.DrawTriangles(TextureAsset, vertices, ui::PaintBlend::Additive);
+    canvas.DrawMaterialTriangles(paint, vertices);
     REQUIRE(script.Boxes().Size() == direct.Boxes().Size());
     for (usize index = 0; index < script.Boxes().Size(); ++index) {
         const ui::PaintBox& one = script.Boxes()[index];
@@ -667,6 +786,110 @@ TEST(ScreenCanvasComponentPainter_EndsWhatIsLeft) {
     CHECK(canvas.FirstError() == ErrorCode::InvalidArgument && bench.Boxes().Size() == 1);
 }
 
+// 실행 중에 만든 render target과 머티리얼의 네 그리기가 인자를 그대로 옮긴다. 없는 값은 그리지
+// 않는다. render target에 그린 뒤에는 화면 그리기가 이어진다.
+TEST(ScreenCanvasComponent_DrawsRuntimeImages) {
+    Logs logs;
+    MarkBench bench;
+    REQUIRE(bench.ready);
+    CanvasAssets images(bench.allocator);
+    REQUIRE(bench.viewport.App().SetAssetResolver(&images));
+    const ObjectHandle sign = bench.Add("Sign");
+    bench.SetAsset(sign, "Sign.Base", MaterialAsset);
+    REQUIRE(bench.Tick() && bench.Draw());
+    CHECK(bench.Shown() == 0 && bench.Read(sign, "Sign.Painted") == 0);
+    CHECK(logs.Warnings() == 0);
+
+    REQUIRE(bench.Draw());
+    CHECK(bench.Read(sign, "Sign.Painted") == 1);
+    CHECK(bench.Read(sign, "Sign.Width") == 64 && bench.Read(sign, "Sign.High") == 32);
+    const Span<const ui::PaintBox> boxes = bench.Boxes();
+    REQUIRE(boxes.Size() == 5);
+    const LinearColor tint{0.25f, 0.5f, 0.75f, 1.0f};
+    const auto place = boxes[0].geometry.WindowBounds();
+    REQUIRE(place);
+    CHECK(IsRect(place.Value(), Vec2(1, 2), Vec2(31, 42)));
+    CHECK((boxes[0].resource == ui::UiTextureId{7, 1} && boxes[0].color == tint));
+    CHECK(boxes[0].blend == ui::PaintBlend::Additive && boxes[0].uvEnd == Vec2(0.5f, 1.0f));
+    CHECK((boxes[1].material == ui::UiMaterialId{6, 1}));
+    CHECK((boxes[2].resource == ui::UiTextureId{7, 1}));
+    CHECK(boxes[2].blend == ui::PaintBlend::Modulate);
+    CHECK((boxes[3].material == ui::UiMaterialId{6, 1}));
+    CHECK(boxes[4].color == LinearColor(1.0f, 0.0f, 0.0f, 1.0f));
+
+    // 렌더러에 잇지 않은 World라 그림은 거절된다. 한 번만 알리고, 값의 사본은 남지 않는다.
+    CHECK(logs.Contains("PaintRenderTarget of a screen canvas component failed"));
+    CHECK(logs.Warnings() == 1);
+    REQUIRE(bench.Draw());
+    CHECK(bench.Read(sign, "Sign.Painted") == 2 && logs.Warnings() == 1);
+    CHECK(bench.world->GetSubsystem<RenderSceneSubsystem>()->RuntimeMaterials().Count() == 1);
+    CHECK(bench.session.Runtime()->Session().Faults().IsEmpty());
+    REQUIRE(bench.viewport.App().SetAssetResolver(nullptr));
+}
+
+// 자기 안에서 다시 부름, 실패, 남긴 범위, 화면만의 함수는 그 까닭으로 거절된다. 화면은 이어서
+// 그려진다.
+TEST(ScreenCanvasComponent_RefusesBadTargetPaint) {
+    struct Case {
+        int64 mode;
+        ErrorCode error;
+    };
+
+    for (const Case& value : {Case{1, ErrorCode::WrongContext}, Case{3, ErrorCode::InvalidArgument},
+                              Case{4, ErrorCode::WrongContext}}) {
+        Logs logs;
+        MarkBench bench;
+        REQUIRE(bench.ready);
+        const ObjectHandle sign = bench.Add("Sign");
+        bench.SetMode(sign, value.mode, "Sign.Mode");
+        REQUIRE(bench.Tick() && bench.Draw() && bench.Draw());
+        CHECK(bench.Read(sign, "Sign.Painted") == 1 && bench.Shown() == 1);
+        CHECK(logs.Warnings() == 1 && logs.Contains(ErrorCodeName(value.error)));
+    }
+
+    Logs logs;
+    MarkBench bench;
+    REQUIRE(bench.ready);
+    const ObjectHandle sign = bench.Add("Sign");
+    bench.SetMode(sign, 2, "Sign.Mode");
+    REQUIRE(bench.Tick() && bench.Draw() && bench.Draw());
+    CHECK(bench.Shown() == 1);
+    // 스크립트의 오류는 렌더러에 잇지 않은 World의 것(Unsupported)보다 먼저다.
+    CHECK(!logs.Contains(ErrorCodeName(ErrorCode::Unsupported)));
+    CHECK(logs.Contains("PaintRenderTarget of a screen canvas component failed"));
+}
+
+// 시작하기 전과 꺼진 동안에도 부를 수 있다. 재정의하지 않았거나 없는 대상이면 알린다.
+TEST(ScreenCanvasComponent_PaintsWhileDisabled) {
+    Logs logs;
+    MarkBench bench;
+    REQUIRE(bench.ready);
+    RenderTargetTextureDesc shape;
+    shape.sizeX = 16;
+    shape.sizeY = 8;
+    auto& targets = bench.world->GetSubsystem<RenderSceneSubsystem>()->RenderTargets();
+    const auto target = targets.Create(shape);
+    REQUIRE(target);
+    const ObjectHandle sign = bench.Add("Sign");
+    const ObjectHandle silent = bench.Add("Silent");
+    const auto paint = [&](ObjectHandle component, const RenderTargetRef& to) noexcept {
+        bench.With(component,
+                   [&](ScreenCanvasComponent& value) noexcept { value.PaintRenderTarget(to); });
+    };
+    paint(sign, target.Value());
+    CHECK(bench.Read(sign, "Sign.Painted") == 1 && bench.Read(sign, "Sign.Width") == 16);
+    paint(sign, RenderTargetRef{});
+    CHECK(bench.Read(sign, "Sign.Painted") == 1 && logs.Warnings() == 1);
+    REQUIRE(bench.Tick());
+    bench.With(sign, [](ScreenCanvasComponent& value) noexcept { CHECK(value.SetEnabled(false)); });
+    paint(sign, target.Value());
+    CHECK(bench.Read(sign, "Sign.Painted") == 2 && logs.Warnings() == 1);
+
+    paint(silent, target.Value());
+    CHECK(logs.Contains("does not override ReceivePaintRenderTarget") && logs.Warnings() == 2);
+    REQUIRE(targets.Release(target.Value()));
+}
+
 // 프로그램을 다시 읽어도 그림과 누름이 이어진다.
 TEST(ScreenCanvasComponent_SurvivesReload) {
     Logs logs;
@@ -693,6 +916,10 @@ TEST(ScreenCanvasComponent_LivesWithoutTheScreen) {
     REQUIRE(bench.Tick());
     const auto& list = *bench.world->GetSubsystem<ScreenCanvasComponentList>();
     CHECK(list.Components().Size() == 1 && bench.Read(mark, "Mark.Draws") == 0);
+    // 그리는 쪽이 없으면 재정의도 부르지 않는다.
+    bench.With(mark, [](ScreenCanvasComponent& value) noexcept {
+        value.PaintRenderTarget(RuntimeRenderTargetId{{1, 1}, 1});
+    });
     REQUIRE(bench.world->DestroyActor(bench.owner) && bench.Tick());
     CHECK(list.Components().IsEmpty() && logs.Warnings() == 0);
 }

@@ -208,6 +208,8 @@ Result<void> ShellSceneConnection::Build(AssetPrepareService& service,
         return ShellSceneStageFailure(stage, "scene connection", started.Error());
     }
 
+    // 실행 중에 값을 바꾸는 머티리얼도 게임 UI에 그린다.
+    brushes_->AttachRuntimeMaterials(&connection_->RuntimeMaterials());
     // 원천 실행이라 기본 머티리얼 셰이더 묶음 게시를 기다린다(MDS-3c — 셸 엔진 셰이더 호스트).
     connection_->AttachShaderHost(modules_.Services().Find<render::EngineShaderHost>());
     auto engineSubsystem = UniquePtr<RenderSceneEngineSubsystem>::TryMake(allocator_, allocator_);
@@ -403,6 +405,10 @@ void ShellSceneConnection::Teardown() noexcept {
     if (engineSubsystem_.Get() != nullptr) {
         engineSubsystem_->Attach(nullptr);
         engineSubsystem_.Reset();
+    }
+
+    if (brushes_.Get() != nullptr) {
+        brushes_->AttachRuntimeMaterials(nullptr);
     }
 
     // 남은 연결 World는 연결 소멸이 수를 Error로 남긴다(편집 World가 먼저 부서져야 한다).

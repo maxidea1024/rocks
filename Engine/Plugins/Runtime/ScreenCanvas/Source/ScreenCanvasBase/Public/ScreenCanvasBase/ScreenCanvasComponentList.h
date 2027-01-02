@@ -10,6 +10,8 @@
 
 namespace rocks {
 
+class ScreenTargetPainter;
+
 // 게임 World의 켜진 ScreenCanvasComponent 목록이다(Docs/Design/ScreenCanvas 12.2절). 컴포넌트가
 // 스스로 들고 난다. ScreenCanvas 모듈이 읽어 화면에 그린다. 서버에서는 읽는 곳이 없다.
 //
@@ -29,6 +31,15 @@ public:
         return components_.View();
     }
 
+    // 컴포넌트가 render target에 그리는 길이다(없으면 null). 건 쪽이 없어지기 전에 뗀다.
+    void SetTargetPainter(ScreenTargetPainter* painter) noexcept {
+        targetPainter_ = painter;
+    }
+
+    ScreenTargetPainter* TargetPainter() const noexcept {
+        return targetPainter_;
+    }
+
 private:
     friend class ScreenCanvasComponent;
 
@@ -36,6 +47,7 @@ private:
     void Remove(ObjectHandle component) noexcept;
 
     Array<ObjectHandle> components_;
+    ScreenTargetPainter* targetPainter_ = nullptr;
 };
 
 } // namespace rocks

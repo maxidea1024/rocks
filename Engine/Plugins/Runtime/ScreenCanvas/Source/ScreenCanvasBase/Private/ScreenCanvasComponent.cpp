@@ -6,6 +6,7 @@
 #include <ScreenCanvasBase/ScreenCanvasComponent.generated.h>
 #include <ScreenCanvasBase/ScreenCanvasComponentList.h>
 #include <ScreenCanvasBase/ScreenCanvasPainter.h>
+#include <ScreenCanvasBase/ScreenTargetPainter.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -28,6 +29,11 @@ Result<void> ScreenCanvasComponent::ReceiveHitArea(const ScreenAreaHit& hit) noe
     return Result<void>::Failure(ErrorCode::DependencyFailed);
 }
 
+Result<void> ScreenCanvasComponent::ReceivePaintRenderTarget(Vec2 size) noexcept {
+    (void)size;
+    return Result<void>::Failure(ErrorCode::DependencyFailed);
+}
+
 Result<void> ScreenCanvasComponent::DrawScreen(ScreenCanvasPainter& painter,
                                                const ScreenDrawInfo& info) noexcept {
     if (!HasScript("ReceiveDrawScreen")) {
@@ -38,6 +44,54 @@ Result<void> ScreenCanvasComponent::DrawScreen(ScreenCanvasPainter& painter,
     auto drawn = ReceiveDrawScreen(info);
     painter_ = nullptr;
     return drawn;
+}
+
+Result<void> ScreenCanvasComponent::DrawTarget(ScreenCanvasPainter& painter, Vec2 size) noexcept {
+    ScreenCanvasPainter* const previous = painter_;
+    painter_ = &painter;
+    paintsTarget_ = true;
+    auto drawn = ReceivePaintRenderTarget(size);
+    paintsTarget_ = false;
+    painter_ = previous;
+    return drawn;
+}
+
+Result<void> ScreenCanvasComponent::TryPaintRenderTarget(const RenderTargetRef& target) noexcept {
+    auto* const list = GetWorld().GetSubsystem<ScreenCanvasComponentList>();
+    ScreenTargetPainter* const painter = list != nullptr ? list->TargetPainter() : nullptr;
+    if (target.IsNull() || painter == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (paintsTarget_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // 부르면서 재정의하지 않은 것은 실수다.
+    return HasScript("ReceivePaintRenderTarget") ? painter->PaintTarget(*this, target)
+                                                 : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void ScreenCanvasComponent::PaintRenderTarget(const RenderTargetRef& target) noexcept {
+    const auto painted = TryPaintRenderTarget(target);
+    if (painted || warnedTarget_) {
+        return;
+    }
+
+    warnedTarget_ = true;
+    const StringView hint =
+        painted.Error() == ErrorCode::NotFound
+            ? "the component does not override ReceivePaintRenderTarget, or the render target is "
+              "gone"
+        : painted.Error() == ErrorCode::NotReady
+            ? "the render target asset is still loading, wait for IsReady"
+        : painted.Error() == ErrorCode::WrongContext
+            ? "ReceivePaintRenderTarget cannot paint again or use the screen"
+            : "nothing was drawn";
+    Log::Warning(LogScreenCanvasComponent,
+                 "World {World}: PaintRenderTarget of a screen canvas component failed: {Error} "
+                 "({Hint})",
+                 GetWorld().Name(), ErrorCodeName(painted.Error()), hint);
 }
 
 Result<void> ScreenCanvasComponent::NotifyHitArea(const ScreenAreaHit& hit) noexcept {
@@ -80,7 +134,7 @@ ScreenCanvasPainter* ScreenCanvasComponent::Painter(StringView function) noexcep
         warnedOutside_ = true;
         Log::Warning(LogScreenCanvasComponent,
                      "{Function} of a screen canvas component is ignored outside its own "
-                     "ReceiveDrawScreen",
+                     "ReceiveDrawScreen and ReceivePaintRenderTarget",
                      function);
     }
 
@@ -174,6 +228,39 @@ void ScreenCanvasComponent::DrawMaterialTriangles(
     const Array<ScreenTrianglePoint>& points) noexcept {
     if (ScreenCanvasPainter* const painter = Painter("DrawMaterialTriangles"); painter != nullptr) {
         painter->DrawMaterialTriangles(material, points.View());
+    }
+}
+
+void ScreenCanvasComponent::DrawRenderTarget(const RenderTargetRef& target, Vec2 position,
+                                             Vec2 size, const ScreenImageStyle& style) noexcept {
+    ScreenCanvasPainter* const painter = Painter("DrawRenderTarget");
+    if (painter != nullptr && !target.IsNull()) {
+        painter->DrawRenderTarget(target, position, size, style);
+    }
+}
+
+void ScreenCanvasComponent::DrawDynamicMaterial(RuntimeMaterialId material, Vec2 position,
+                                                Vec2 size, const ScreenImageStyle& style) noexcept {
+    ScreenCanvasPainter* const painter = Painter("DrawDynamicMaterial");
+    if (painter != nullptr && !material.IsNull()) {
+        painter->DrawDynamicMaterial(material, position, size, style);
+    }
+}
+
+void ScreenCanvasComponent::DrawRenderTargetTriangles(const RenderTargetRef& target,
+                                                      Span<const ScreenTrianglePoint> points,
+                                                      ScreenBlend blend) noexcept {
+    ScreenCanvasPainter* const painter = Painter("DrawRenderTargetTriangles");
+    if (painter != nullptr && !target.IsNull()) {
+        painter->DrawRenderTargetTriangles(target, points, blend);
+    }
+}
+
+void ScreenCanvasComponent::DrawDynamicMaterialTriangles(
+    RuntimeMaterialId material, Span<const ScreenTrianglePoint> points) noexcept {
+    ScreenCanvasPainter* const painter = Painter("DrawDynamicMaterialTriangles");
+    if (painter != nullptr && !material.IsNull()) {
+        painter->DrawDynamicMaterialTriangles(material, points);
     }
 }
 

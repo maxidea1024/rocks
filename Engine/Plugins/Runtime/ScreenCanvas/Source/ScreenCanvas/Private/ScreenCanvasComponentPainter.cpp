@@ -196,6 +196,43 @@ void ScreenCanvasComponentPainter::DrawMaterialTriangles(
     }
 }
 
+void ScreenCanvasComponentPainter::DrawRenderTarget(const RenderTargetRef& target, Vec2 position,
+                                                    Vec2 size,
+                                                    const ScreenImageStyle& style) noexcept {
+    const Box2<float> rect = RectAt(position, size);
+    const ScreenImageOptions options = rocks::ToOptions(style);
+    if (target.IsRuntime()) {
+        canvas_.DrawTexture(target.runtime, rect, options);
+    } else {
+        canvas_.DrawTexture(target.asset, rect, options);
+    }
+}
+
+void ScreenCanvasComponentPainter::DrawDynamicMaterial(RuntimeMaterialId material, Vec2 position,
+                                                       Vec2 size,
+                                                       const ScreenImageStyle& style) noexcept {
+    canvas_.DrawMaterial(material, RectAt(position, size), rocks::ToOptions(style));
+}
+
+void ScreenCanvasComponentPainter::DrawRenderTargetTriangles(const RenderTargetRef& target,
+                                                             Span<const ScreenTrianglePoint> points,
+                                                             ScreenBlend blend) noexcept {
+    WithVertices(points, [&](Span<const ScreenVertex> vertices) noexcept {
+        if (target.IsRuntime()) {
+            canvas_.DrawTriangles(target.runtime, vertices, BlendOf(blend));
+        } else {
+            canvas_.DrawTriangles(target.asset, vertices, BlendOf(blend));
+        }
+    });
+}
+
+void ScreenCanvasComponentPainter::DrawDynamicMaterialTriangles(
+    RuntimeMaterialId material, Span<const ScreenTrianglePoint> points) noexcept {
+    WithVertices(points, [&](Span<const ScreenVertex> vertices) noexcept {
+        canvas_.DrawMaterialTriangles(material, vertices);
+    });
+}
+
 bool ScreenCanvasComponentPainter::Preload(const SoftObjectRef<Texture>& texture) noexcept {
     return HasAsset(texture) && canvas_.Preload(texture.asset);
 }

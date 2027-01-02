@@ -1,15 +1,18 @@
 #include "ScreenCanvasTestSupport.h"
 
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <ScreenCanvas/Private/ScreenCanvasDrawing.h>
+#include <ScreenCanvas/Private/ScreenCanvasMaterialCopies.h>
 #include <ScreenCanvas/Private/ScreenCanvasTargetDraw.h>
 #include <ScreenCanvas/ScreenCanvasSubsystem.h>
 #include <Texture/RenderTargetTexture.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWorld/UiAssetBrushes.h>
 #include <World/World.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // render target에 그리는 canvas의 시험이다(Docs/Design/ScreenCanvas 7장): 적고 되풀이하기, 에셋과
@@ -76,6 +79,7 @@ struct TargetBench : CanvasBench {
             services,
             [](void* context, ScreenCanvas& canvas) noexcept {
                 (*static_cast<Drawer*>(context))(canvas);
+                return Result<void>::Success();
             },
             &drawer);
     }
@@ -273,11 +277,50 @@ TEST(ScreenCanvasTargetDraw_KnowsWhatItReads) {
     CHECK(!request.ReadsTarget(RuntimeRenderTargetId{{4, 1}, 1}));
 }
 
+// 그리기를 기다리는 동안 머티리얼의 값을 바꾸거나 놓아도 부른 때의 값이 남는다. 값이 그대로면
+// 사본을 함께 쓰고, 요청이 끝나면 모두 놓는다.
+TEST(ScreenCanvasMaterialCopies_KeepTheValues) {
+    SystemAllocator allocator;
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    const auto level = names.TryIntern("Level");
+    REQUIRE(level);
+    RuntimeMaterialStore store(allocator);
+    const auto source = store.Create(MaterialAsset);
+    REQUIRE((source && store.SetScalar(source.Value(), level.Value(), 0.25f)));
+    {
+        ScreenCanvasMaterialCopies copies(allocator);
+        const auto first = copies.Capture(store, source.Value());
+        REQUIRE(first);
+        CHECK(!(first.Value() == source.Value()));
+        const auto again = copies.Capture(store, source.Value());
+        CHECK((again && again.Value() == first.Value() && copies.Count() == 1));
+
+        REQUIRE(store.SetScalar(source.Value(), level.Value(), 0.75f));
+        const auto second = copies.Capture(store, source.Value());
+        REQUIRE(second);
+        CHECK(!(second.Value() == first.Value()) && copies.Count() == 2);
+        REQUIRE(store.Release(source.Value()));
+        CHECK(copies.Capture(store, source.Value()).Error() == ErrorCode::NotFound);
+
+        const RuntimeMaterialValue* const old = store.FindValue(first.Value(), level.Value());
+        const RuntimeMaterialValue* const latest = store.FindValue(second.Value(), level.Value());
+        REQUIRE(old != nullptr && latest != nullptr);
+        CHECK(old->numbers[0] == 0.25 && latest->numbers[0] == 0.75);
+        CHECK(store.Count() == 2);
+    }
+
+    CHECK(store.Count() == 0);
+    CHECK(names.Shutdown());
+}
+
 // 창구가 그리는 함수를 한 번 부르고, 잘못된 그림과 그릴 수 없는 World를 바로 알린다.
 TEST(ScreenCanvasSubsystem_DrawsToRenderTargets) {
     using namespace screen_canvas_target_tests_file;
     SystemAllocator allocator;
     TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWorldTypes(modules));
     const WorldSubsystemType subsystems[] = {RenderSceneSubsystem::Type(),
                                              ScreenCanvasSubsystem::Type()};
     WorldDesc desc;
@@ -311,6 +354,23 @@ TEST(ScreenCanvasSubsystem_DrawsToRenderTargets) {
               .Error() == ErrorCode::InvalidArgument);
     CHECK(!canvases->DrawToRenderTarget(RuntimeRenderTargetId{{90, 1}, 1}, draw));
     CHECK(calls == 1);
+
+    // 런타임 머티리얼은 사본으로 그리고, 거절된 요청의 사본은 남지 않는다.
+    auto& materials = scene->RuntimeMaterials();
+    const auto paint = materials.Create(MaterialAsset);
+    REQUIRE(paint);
+    uint32 during = 0;
+    const auto drawPaint = [&](ScreenCanvas& canvas) noexcept {
+        canvas.DrawMaterial(paint.Value(), {Vec2(0, 0), Vec2(8, 8)});
+        canvas.DrawMaterial(paint.Value(), {Vec2(8, 0), Vec2(16, 8)});
+        during = materials.Count();
+    };
+    CHECK(canvases->DrawToRenderTarget(target.Value(), drawPaint).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(during == 2 && materials.Count() == 1);
+    REQUIRE(materials.Release(paint.Value()));
+    CHECK(canvases->DrawToRenderTarget(target.Value(), drawPaint).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(scene->RenderTargets().Release(target.Value()));
     CHECK(world.Shutdown());
 }

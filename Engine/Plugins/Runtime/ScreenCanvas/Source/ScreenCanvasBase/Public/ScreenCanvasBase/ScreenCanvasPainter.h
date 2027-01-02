@@ -20,6 +20,8 @@
 #include <ScreenCanvasBase/ScreenTrianglePoint.h>
 #include <Texture/Texture.h>
 #include <World/Actor.h>
+#include <World/Materials/SceneMaterialRef.h>
+#include <World/Textures/RenderTargetRef.h>
 
 namespace rocks {
 
@@ -51,6 +53,15 @@ public:
                                ScreenBlend blend) noexcept = 0;
     virtual void DrawMaterialTriangles(const SoftObjectRef<MaterialBase>& material,
                                        Span<const ScreenTrianglePoint> points) noexcept = 0;
+    virtual void DrawRenderTarget(const RenderTargetRef& target, Vec2 position, Vec2 size,
+                                  const ScreenImageStyle& style) noexcept = 0;
+    virtual void DrawDynamicMaterial(RuntimeMaterialId material, Vec2 position, Vec2 size,
+                                     const ScreenImageStyle& style) noexcept = 0;
+    virtual void DrawRenderTargetTriangles(const RenderTargetRef& target,
+                                           Span<const ScreenTrianglePoint> points,
+                                           ScreenBlend blend) noexcept = 0;
+    virtual void DrawDynamicMaterialTriangles(RuntimeMaterialId material,
+                                              Span<const ScreenTrianglePoint> points) noexcept = 0;
     virtual bool Preload(const SoftObjectRef<Texture>& texture) noexcept = 0;
     virtual bool PreloadMaterial(const SoftObjectRef<MaterialBase>& material) noexcept = 0;
     virtual ScreenPoint Project(const Vec3d& location) noexcept = 0;

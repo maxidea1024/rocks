@@ -11,6 +11,12 @@ public sealed class SandboxTarget : TargetRules
 
     public override bool CheckPublicHeaders => true;
 
+    // Sandbox runs no Sparks program. It reaches ScriptGame only through the script bridge module of ScreenCanvas (Docs/Design/ScreenCanvas.ko.md
+    // section 12.4), so it takes neither script source nor external script modules (Docs/Design/SparksRelease.ko.md section 6).
+    public override ScriptEvalPolicy ScriptEval => ScriptEvalPolicy.Off;
+
+    public override ExternalModulesPolicy ExternalModules => ExternalModulesPolicy.Off;
+
     // Engine plugins linked into the sample (Docs/Design/BuildTargets section 3.9): UiInventorySample, the inventory screen types the test
     // content project enables (Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5 item 6 b), UiConversationSample, the
     // dialogue, chat and subtitle samples (53.09-Uh4Design.ko.md section 53.9.5), ScreenCanvas, which --screen-canvas

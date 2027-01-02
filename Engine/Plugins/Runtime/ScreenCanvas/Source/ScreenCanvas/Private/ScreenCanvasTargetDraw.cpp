@@ -42,8 +42,9 @@ ScreenCanvasServices ScreenCanvasServices::Find(World& world) noexcept {
 
 ScreenCanvasTargetDraw::ScreenCanvasTargetDraw(Allocator& allocator, World& world,
                                                Vec2 size) noexcept
-    : world_(world), labels_(allocator, ui::LabelSharing::PerFrame), images_(allocator),
-      fonts_(allocator), drawing_(allocator), list_(allocator), batch_(allocator) {
+    : world_(world), labels_(allocator, ui::LabelSharing::PerFrame), materials_(allocator),
+      images_(allocator), fonts_(allocator), drawing_(allocator), list_(allocator),
+      batch_(allocator) {
     view_.rectSize = size;
 }
 
@@ -67,11 +68,12 @@ Result<void> ScreenCanvasTargetDraw::Paint(const ScreenCanvasServices& services,
     ScreenCanvasTarget target{view_, list_, labels_, images_, fonts_};
     target.world = &world_;
     target.drawing = &drawing_;
+    target.materials = &materials_;
     ScreenCanvas canvas(target);
-    painter(context, canvas);
+    auto painted = painter(context, canvas);
     labels_.Trim();
     const ErrorCode error = canvas.FirstError();
-    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+    return error == ErrorCode::None ? Move(painted) : Result<void>::Failure(error);
 }
 
 Result<void> ScreenCanvasTargetDraw::Draw(const ScreenCanvasServices& services, Painter painter,
@@ -97,6 +99,7 @@ Result<void> ScreenCanvasTargetDraw::Repaint(const ScreenCanvasServices& service
         services,
         [](void* context, ScreenCanvas& canvas) noexcept {
             static_cast<const ScreenCanvasDrawing*>(context)->Replay(canvas);
+            return Result<void>::Success();
         },
         &drawing_);
     if (!drawn) {

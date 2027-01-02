@@ -1,0 +1,61 @@
+{
+    // C++ 리플렉션 함수 없이 ScreenCanvasScriptBridge가 정의하는 Sparks 선언이다(Docs/Design/ScreenCanvas
+    // 12.4절). ID와 서술자는 ScreenCanvasScriptBridge.cpp와 같아야 한다.
+    format: 1,
+    package: "Rocks",
+    module: "ScreenCanvasScript",
+    hostDefined: true,
+    types: [
+        {
+            extends: "ScreenCanvasComponent",
+            functions: [
+                // 만들거나 연 render target을 그린다. null이면 그리지 않는다.
+                {
+                    name: "DrawRenderTarget", id: "00000000534353430000004452540001",
+                    parameters: [
+                        { name: "target", type: "RenderTarget?" },
+                        { name: "position", type: "vec2" },
+                        { name: "size", type: "vec2" },
+                        { name: "style", type: "ScreenImageStyle" },
+                    ],
+                },
+                // 실행 중에 값을 바꾸는 머티리얼을 그린다. 영역이 UserInterface인 것만 그린다. 화면에는
+                // 프레임 끝의 값으로, render target에는 부른 때의 값으로 그린다.
+                {
+                    name: "DrawDynamicMaterial", id: "000000005343534300000044444d0001",
+                    parameters: [
+                        { name: "material", type: "DynamicMaterial?" },
+                        { name: "position", type: "vec2" },
+                        { name: "size", type: "vec2" },
+                        { name: "style", type: "ScreenImageStyle" },
+                    ],
+                },
+                // 점 셋마다 render target을 입힌 삼각형 하나를 그린다.
+                {
+                    name: "DrawRenderTargetTriangles", id: "00000000534353430000004452545401",
+                    parameters: [
+                        { name: "target", type: "RenderTarget?" },
+                        { name: "points", type: "Array<ScreenTrianglePoint>" },
+                        { name: "blend", type: "ScreenBlend" },
+                    ],
+                },
+                // 점 셋마다 머티리얼을 입힌 삼각형 하나를 그린다.
+                {
+                    name: "DrawDynamicMaterialTriangles", id: "000000005343534300000044444d5401",
+                    parameters: [
+                        { name: "material", type: "DynamicMaterial?" },
+                        { name: "points", type: "Array<ScreenTrianglePoint>" },
+                    ],
+                },
+                // 그 자리에서 ReceivePaintRenderTarget을 한 번 부르고, 그린 것을 target에 남긴다. 서버에서는
+                // 아무것도 하지 않는다.
+                {
+                    name: "PaintRenderTarget", id: "00000000534353430000005052540001",
+                    parameters: [
+                        { name: "target", type: "RenderTarget?" },
+                    ],
+                },
+            ],
+        },
+    ],
+}

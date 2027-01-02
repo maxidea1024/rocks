@@ -39,6 +39,15 @@ public:
                        Span<const ScreenTrianglePoint> points, ScreenBlend blend) noexcept override;
     void DrawMaterialTriangles(const SoftObjectRef<MaterialBase>& material,
                                Span<const ScreenTrianglePoint> points) noexcept override;
+    void DrawRenderTarget(const RenderTargetRef& target, Vec2 position, Vec2 size,
+                          const ScreenImageStyle& style) noexcept override;
+    void DrawDynamicMaterial(RuntimeMaterialId material, Vec2 position, Vec2 size,
+                             const ScreenImageStyle& style) noexcept override;
+    void DrawRenderTargetTriangles(const RenderTargetRef& target,
+                                   Span<const ScreenTrianglePoint> points,
+                                   ScreenBlend blend) noexcept override;
+    void DrawDynamicMaterialTriangles(RuntimeMaterialId material,
+                                      Span<const ScreenTrianglePoint> points) noexcept override;
     bool Preload(const SoftObjectRef<Texture>& texture) noexcept override;
     bool PreloadMaterial(const SoftObjectRef<MaterialBase>& material) noexcept override;
     ScreenPoint Project(const Vec3d& location) noexcept override;

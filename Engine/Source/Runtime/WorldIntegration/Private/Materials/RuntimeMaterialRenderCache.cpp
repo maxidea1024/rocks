@@ -59,7 +59,7 @@ uint32 VirtualTextureOrdinal(Span<const material::MaterialParameterInfo> paramet
 }
 
 // 이미 알린 문제(RuntimeMaterialStore::NoteReported) 가운데 텍스처의 것이다. 나머지는 값의
-// 번호(32 bit)다.
+// 번호(32 bit)다. 1 << 62는 이 캐시를 쓰는 쪽의 것이다(NoteReported).
 constexpr uint64 TextureProblemBit = 1ull << 63;
 
 } // namespace
@@ -163,6 +163,8 @@ struct RuntimeMaterialRenderCache::Entry {
     // 텍스처의 그림이 늦게 바뀐 번호다(RenderMaterialDesc::lateTextureRevision). 값을 바꾼 쪽은
     // Update가 새 텍스처를 언제 보일지 모른다.
     uint64 lateTextureRevision = 0;
+    // 지금 사본의 번호다(ValuesRevision).
+    uint64 valuesRevision = 0;
     // 지금 사본이 옛 판을 빌린다(새 판으로 다시 만들어야 한다).
     bool rebuildPending = false;
     // 렌더러가 옛 판을 빌린 사본을 쓸 수 있다(새 사본을 받을 때까지).
@@ -586,9 +588,13 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
             return;
         }
 
-        if (entry.current) {
+        if (entry.current && (entry.currentSent || entry.accepted)) {
             entry.rebuildPending = true;
             entry.refreshPending = true;
+        } else if (entry.current) {
+            // 렌더러가 빌리지 않는 사본이 옛 판을 붙잡게 두지 않는다. 저장소에서 지워진 머티리얼은
+            // 다시 만들지 못하므로 끝나지 않는다.
+            DropCurrent(entry);
         }
 
         if (!parentChanged) {
@@ -604,6 +610,16 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
             entry.info = MaterialRenderInfo{};
         }
     });
+}
+
+void RuntimeMaterialRenderCache::DropCurrent(Entry& entry) noexcept {
+    DropSnapshot(entry.current);
+    entry.unmeasuredDirty = true;
+    entry.rebuildPending = false;
+    entry.layout.dirty = true;
+    if (entry.info.state != MaterialRenderState::Failed) {
+        entry.info = MaterialRenderInfo{};
+    }
 }
 
 bool RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& layout,
@@ -1410,6 +1426,7 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
     }
 
     entry.current = Move(made.Value());
+    entry.valuesRevision = ++valuesRevision_;
     entry.currentSent = false;
     entry.rebuildPending = false;
     // 렌더러가 받은 앞 사본이 없으면 옛 판을 빌린 것도 없다.
@@ -1435,9 +1452,19 @@ bool RuntimeMaterialRenderCache::Find(RuntimeMaterialId id,
     return true;
 }
 
+uint64 RuntimeMaterialRenderCache::ValuesRevision(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->valuesRevision : 0;
+}
+
 AssetId RuntimeMaterialRenderCache::ParentOf(RuntimeMaterialId id) const noexcept {
     const Entry* entry = FindEntry(id);
     return entry != nullptr ? entry->parent : AssetId{};
+}
+
+bool RuntimeMaterialRenderCache::NoteReported(RuntimeMaterialId id, uint64 problem) const noexcept {
+    const AttachedStore* attached = StoreOf(id);
+    return attached == nullptr || attached->store->NoteReported(id, problem);
 }
 
 bool RuntimeMaterialRenderCache::HasUnsentValues(RuntimeMaterialId id) const noexcept {
@@ -1455,6 +1482,25 @@ void RuntimeMaterialRenderCache::MarkSent(RuntimeMaterialId id) noexcept {
     entry->refreshPending = entry->rebuildPending;
     RetireAccepted(*entry);
     DropKept(*entry);
+}
+
+void RuntimeMaterialRenderCache::MarkRemoved(RuntimeMaterialId id) noexcept {
+    Entry* entry = FindEntry(id);
+    if (entry == nullptr) {
+        return;
+    }
+
+    if (entry->accepted) {
+        entry->unmeasuredDirty = true;
+        DropSnapshot(entry->accepted);
+    }
+
+    DropKept(*entry);
+    entry->currentSent = false;
+    entry->refreshPending = false;
+    if (entry->rebuildPending) {
+        DropCurrent(*entry); // 이제 놓일 옛 판을 빌린다
+    }
 }
 
 void RuntimeMaterialRenderCache::RetireAccepted(Entry& entry) noexcept {
