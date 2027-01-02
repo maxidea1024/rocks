@@ -17,8 +17,13 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/LevelNodeTags.h>
+#include "LevelStreamingTestSupport.h"
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/World.h>
+#include <WorldTestFixtures/ChildTemplateFixture.generated.h>
+#include <WorldTestFixtures/ChildTemplateFixture.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -333,6 +338,41 @@ TEST(LevelNodeTags_NearestTypeHook) {
                                  scene.world->Access(), nodes, nearest));
     REQUIRE(nearest.Tags().Size() == 1);
     CHECK(nearest.Tags()[0].key.View() == NodeTagsKey);
+    REQUIRE(scene.world->Shutdown());
+}
+
+// 자식 Actor는 저장하지 않으므로 그 컴포넌트는 태그를 내지 못한다. 태그 hook을 가진 타입을 쓰는
+// 클래스를 자식으로 두면 저장이 알린다.
+TEST(LevelNodeTags_WarnsAboutChildActors) {
+    using world_fixture::TemplatePartComponent;
+    using world_fixture::TemplateTurretActor;
+    NodeTagsScene scene;
+    REQUIRE(scene.ready);
+    auto hook = RegisterLevelNodeTags(scene.hooks, GeneratedType<TemplatePartComponent>::Id(),
+                                      NodeTagsActorHook);
+    REQUIRE(hook);
+    level_streaming_test::DescriptorLogs logs("child actors are not saved");
+    REQUIRE(logs.started);
+    const ObjectHandle actor = scene.Spawn("");
+    auto mount = scene.world->AddComponent<ChildActorComponent>(actor);
+    REQUIRE(mount);
+    const auto saves = [&](TypeId type, uint32 expected) noexcept {
+        logs.counter.warnings = 0;
+        const bool set = scene.world
+                             ->With<ChildActorComponent>(
+                                 mount.Value(),
+                                 [type](ChildActorComponent& value) noexcept {
+                                     return value.SetChildActorClass(ClassRef<Actor>(type));
+                                 })
+                             .IsOk();
+        const bool saved = scene.Save().IsOk();
+        (void)logs.logs.Pump();
+        return set && saved && logs.counter.warnings == expected;
+    };
+    CHECK(saves(TypeId{}, 0));
+    CHECK(saves(ObjectTypeIdOf<Actor>(), 0));
+    CHECK(saves(ObjectTypeIdOf<TemplateTurretActor>(), 1));
+    CHECK(scene.CountTags(NodeTagsActorKey) == 0);
     REQUIRE(scene.world->Shutdown());
 }
 
