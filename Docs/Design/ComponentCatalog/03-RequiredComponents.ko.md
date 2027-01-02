@@ -121,7 +121,7 @@ UE 근거: `UActorComponent`의 tick·태그·AssetUserData·자동 활성·Edit
 |---|---|---|---|
 | `UArrowComponent` | `ArrowComponent` | CR23(디버그 그리기) | CM2 |
 | `UBillboardComponent` | `BillboardComponent` | CR23, 텍스처 에셋(A5) | CM2 |
-| `UMaterialBillboardComponent` | `MaterialBillboardComponent` | CM2 + 머티리얼(CR14) | CM8 |
+| `UMaterialBillboardComponent` | `MaterialBillboardComponent`([엔진 런타임 48장](../EngineRuntime/48-MaterialBillboard.ko.md)) | CM2 + 머티리얼(CR14) | CM8 |
 | `UDrawFrustumComponent` | `DrawFrustumComponent` | CR23 | CM2 |
 | `UDrawSphereComponent` | `DrawSphereComponent` | CR23 + `SphereComponent`(CM3) | CM3 |
 | `ULineBatchComponent` | `LineBatchComponent` | CR23 — World의 지속 디버그 선 묶음(개발 빌드) | CM2 |

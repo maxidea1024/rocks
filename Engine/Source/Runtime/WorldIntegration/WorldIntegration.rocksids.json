@@ -444,6 +444,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialBillboardComponent::elements_",
+      "id": "d3a4e78c62bb4d3aa51cf1985a89a416",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialBillboardElement::distanceToOpacityCurve",
+      "id": "57b941e0deab4a4ab21e4177d0ea7287",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialBillboardElement::distanceToSizeCurve",
+      "id": "8e9871a29d364b8fa7a18719611765c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialBillboardElement::halfHeight",
+      "id": "aef41736093c434dbf7905f0eeb2d57d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialBillboardElement::halfWidth",
+      "id": "c0771559420e4b188e64435a0de8a76b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialBillboardElement::material",
+      "id": "adc2c4d32e6743408f1ad8f2731b54c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialBillboardElement::sizeIsInScreenSpace",
+      "id": "5f36eb5c94f843b3b9dc8040ec84c1aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshComponent::materialSlotsOverlayMaterial_",
       "id": "ead37360cc994d1f8d7d9003a5999f13",
       "aliases": [],
@@ -2322,6 +2371,20 @@
       "kind": "type",
       "name": "rocks::LodSyncTarget",
       "id": "833e51fdc6d74fc1bb294b4ffb59d51a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MaterialBillboardComponent",
+      "id": "523b63083d37444c80923a9ede262b03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MaterialBillboardElement",
+      "id": "d3b42ca47a344c1d95d3896080a77a1d",
       "aliases": [],
       "retired": false
     },
