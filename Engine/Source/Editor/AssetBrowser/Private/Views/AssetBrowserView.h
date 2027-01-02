@@ -48,6 +48,7 @@ class TextLabel;
 class TextShaper;
 class TileView;
 class TreeView;
+class UiTimer;
 class VerticalStack;
 
 } // namespace rocks::ui
@@ -257,6 +258,7 @@ public:
     }
 
     AssetId AssetIdOf(uint64 key) const noexcept override;
+    bool IsUnsaved(AssetId asset) const noexcept override;
 
     // 폴더 카드 형식 글자를 지금 문맥으로 푼 것이다(열 폭 재기).
     StringView FolderTypeName() const noexcept override {
@@ -395,6 +397,7 @@ protected:
     // 창 언어가 바뀌었거나 처음 측정된다: 글자를 받는 부품용 문구를 다시 풀고, 바뀌었으면 경로
     // 막대와 목록을 새로 고친다.
     void ApplyTextContext(const ui::UiHostServices& host) noexcept override;
+    void OnUiHostServicesChanged() noexcept override;
 
 private:
     // 글자를 받는 부품용 문구를 붙은 창의 언어로 푼다(트리 밖이면 원문 — ResolveDisplayText).
@@ -757,6 +760,8 @@ private:
     void SyncFolderTree() noexcept;
     void SyncPath() noexcept;
     void UpdateFooter() noexcept;
+    // 보이는 행의 저장 안 된 표시를 지금 상태로 맞춘다(바뀐 행만 다시 그린다).
+    void RefreshUnsavedMarks() noexcept;
     // 보일 것이 없으면 까닭과 할 일을 적는다.
     void UpdateEmptyText() noexcept;
     void UpdateHistoryButtons() noexcept;
@@ -927,6 +932,8 @@ private:
     // 바닥줄이 말하는 OS 끌기 받을 파일 수다(0이면 원래 문구).
     usize footerDrop_ = 0;
     uint64 subscription_ = 0;
+    // 저장 안 된 표시를 다시 보는 타이머다(패키지 집합은 바뀜을 알리지 않는다).
+    SharedPtr<ui::UiTimer> unsavedTimer_;
     bool initialized_ = false;
     // 목록을 정렬한 언어다(형식 이름 순서는 글자가 그대로여도 언어마다 다르다).
     CultureTag sortedCulture_;

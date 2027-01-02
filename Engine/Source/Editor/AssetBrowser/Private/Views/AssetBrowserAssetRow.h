@@ -58,6 +58,9 @@ public:
     ui::TextLabel* TypeLabel() const noexcept;
     // 폴더 카드인가다(self-test).
     bool ShowsFolder() const noexcept;
+    // 저장 안 된 표시(왼쪽 아래 별표)를 지금 상태로 맞춘다. 바뀌었을 때만 다시 그린다.
+    void RefreshUnsaved() noexcept;
+    bool ShowsUnsaved() const noexcept;
     // 본체의 타일 크기에 맞춘다(크기를 바꿨을 때 — 이름 편집은 이어진다). 목록 보기면 무동작이다.
     void ApplyThumbnailSize() noexcept;
     // 이 크기의 타일이 이름과 형식을 보이는지다(가장 작은 타일은 이름을 고치는 동안만 보인다).
@@ -93,11 +96,14 @@ private:
     // 썸네일과 종류 그림을 지금 크기로 보인다.
     Result<void> ShowPicture(AssetId asset, ui::VectorImageKey icon, ui::ThemeSlot tint,
                              bool isFolder) noexcept;
-    // 이름과 형식 글의 보임과 툴팁을 지금 크기에 맞춘다. type은 폴더 카드면 null이다.
-    Result<void> SyncCaption(StringView name, const AssetBrowserType* type) noexcept;
+    // 이름과 형식 글의 보임을 지금 크기에 맞춘다.
+    void SyncCaption() noexcept;
     Result<void> ArrangeTile(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeFolderTag(const ui::Geometry& thumbnail) noexcept;
     Result<void> MakeFolderTag() noexcept;
+    Result<void> MakeUnsavedBadge() noexcept;
+    // 목록 아이콘(왼쪽 위가 at)의 왼쪽 아래에 별표를 놓는다.
+    Result<void> ArrangeListBadge(const ui::Geometry& row, Vec2 at) noexcept;
     Result<void> PaintTile(ui::PaintList& list, int32 layer) const noexcept;
     // 마우스가 타일 위에 있거나 놓을 수 있는 것을 끌고 있는지다.
     bool IsLifted() const noexcept;
@@ -121,7 +127,11 @@ private:
     // 가장 작은 폴더 타일의 그림 위에 겹치는 이름이다(목록 행은 없다).
     SharedPtr<ui::Frame> folderTag_;
     SharedPtr<ui::TextLabel> folderTagLabel_;
+    // 저장 안 된 표시다. 타일은 상태 막대 안의 별표, 목록은 별표만이다.
+    SharedPtr<ui::Frame> unsaved_;
     ui::TableItem item_{};
+    // 지금 항목의 에셋이다(폴더 카드는 null id).
+    AssetId asset_;
     uint32 hoverCount_ = 0;
     bool selected_ = false;
     bool showsFolder_ = false;
