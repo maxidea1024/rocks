@@ -141,6 +141,9 @@ protected:
     // 메뉴에 보일 것이 있는지다. 거짓이면 오른쪽 단추는 고르기만 한다. 기본은 본이나 가상 본을
     // 골랐을 때다.
     virtual bool HasContextMenu() const noexcept;
+    // 항목 item을 트리에서 뺄지다. 본과 소켓의 거르기에 더한다. 보이는 자손이 있으면 자리는 지킨다.
+    // 답이 바뀌면 RefreshFilter를 부른다. 기본은 거짓이다.
+    virtual bool IsItemHidden(uint32 item) const noexcept;
     // 행을 모두 다시 묶기 직전이다. 거르기는 이미 새 모델의 것이다. 행을 반납하면 초점을 잃은 칸이
     // 확정하므로 고치던 것을 여기서 버린다.
     virtual void PrepareRows() noexcept;
@@ -161,6 +164,8 @@ protected:
     }
 
     bool IsSearching() const noexcept;
+    // 거르기를 다시 하고 행을 맞춘다.
+    void RefreshFilter() noexcept;
     // 상태의 고른 것을 트리에 보인다.
     void ShowPicked() noexcept;
     // 고른 것이 보이게 부모를 펼치고 스크롤한다.

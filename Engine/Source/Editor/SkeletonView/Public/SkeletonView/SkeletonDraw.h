@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Optional.h>
@@ -35,10 +36,14 @@ ROCKS_SKELETONVIEW_API Result<void> MarkSelectedJoints(const SkeletonPose& pose,
                                                        Array<bool>& out) noexcept;
 
 // mode로 그리는 관절에 표시한다(UE CalculateBonesToDraw). 자세를 구하지 않는 관절은 언제나 빠진다.
-// 오류: 할당 실패.
+// accents에 색이 있는 관절은 고르지 않았어도 그린다(None이면 그리지 않는다). 오류: 할당 실패.
 ROCKS_SKELETONVIEW_API Result<void> FindDrawnJoints(const SkeletonPose& pose,
                                                     Span<const bool> selected, BoneDrawMode mode,
+                                                    Span<const uint32> accents,
                                                     Array<bool>& out) noexcept;
+
+// 선형 색을 accents에 적을 색으로 바꾼다. 0이 되지 않는다.
+ROCKS_SKELETONVIEW_API uint32 SkeletonAccentColor(const LinearColor& color) noexcept;
 
 struct SkeletonJointDrawOptions {
     BoneDrawMode mode = BoneDrawMode::Selected;
@@ -46,6 +51,9 @@ struct SkeletonJointDrawOptions {
     bool multiColor = false;
     // 관절 구의 반지름(cm)이다.
     double size = 1.0;
+    // 관절마다의 강조색이다(SkeletonAccentColor). 0이면 없고, 배열이 비면 모두 없다. 고른 본의 색이
+    // 먼저이고, 고른 본의 자손이라도 강조색을 쓴다.
+    Span<const uint32> accents{};
 };
 
 // DrawSkeletonJoints가 더하는 선 수의 상한이다. 그리기 전에 너무 많은지 본다.
@@ -56,7 +64,7 @@ ROCKS_SKELETONVIEW_API usize CountSkeletonJointLines(Span<const bool> drawn) noe
 //
 // 사용 예:
 //   ROCKS_RETURN_IF_ERROR(MarkSelectedJoints(pose, selection, selected));
-//   ROCKS_RETURN_IF_ERROR(FindDrawnJoints(pose, selected.View(), mode, drawn));
+//   ROCKS_RETURN_IF_ERROR(FindDrawnJoints(pose, selected.View(), mode, {}, drawn));
 //   return DrawSkeletonJoints(pose, selected.View(), drawn.View(), {.mode = mode}, out);
 ROCKS_SKELETONVIEW_API Result<void>
 DrawSkeletonJoints(const SkeletonPose& pose, Span<const bool> selected, Span<const bool> drawn,

@@ -1,15 +1,15 @@
-#include "SkeletonBonePicker.h"
+#include <SkeletonView/SkeletonBonePicker.h>
 
-#include "../EditorMeshLog.h"
-#include "SkeletonBonePickerRow.h"
-#include "SkeletonState.h"
+#include "SkeletonViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Input/InputTypes.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonBonePickerRow.h>
 #include <SkeletonView/SkeletonModel.h>
+#include <SkeletonView/SkeletonModelSource.h>
 #include <UiCore/KeyEvent.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -37,7 +37,7 @@ constexpr float LineThickness = 1.0f;
 
 void WarnPicker(const Result<void>& result, StringView action) noexcept {
     if (!result) {
-        Log::Warning(LogEditorMesh, "The bone picker could not {Action}: {Error}", action,
+        Log::Warning(LogSkeletonView, "The bone picker could not {Action}: {Error}", action,
                      ErrorCodeName(result.Error()));
     }
 }
@@ -54,8 +54,8 @@ SkeletonBonePicker::SkeletonBonePicker(Allocator& allocator) noexcept
 }
 
 SkeletonBonePicker::~SkeletonBonePicker() noexcept {
-    if (args_.state) {
-        (void)args_.state->OnModelChanged().RemoveAll(this);
+    if (args_.source) {
+        (void)args_.source->OnModelChanged().RemoveAll(this);
     }
 
     if (tree_) {
@@ -68,7 +68,7 @@ Result<void> SkeletonBonePicker::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args.state || !args.shaper || args.title.IsEmpty() || !args.onPicked.IsBound()) {
+    if (!args.source || !args.shaper || args.title.IsEmpty() || !args.onPicked.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -88,7 +88,7 @@ Result<void> SkeletonBonePicker::Initialize(Args&& args) noexcept {
         return ready;
     }
 
-    if (auto heard = args_.state->OnModelChanged().TryAddRaw(this, &SkeletonBonePicker::Sync);
+    if (auto heard = args_.source->OnModelChanged().TryAddRaw(this, &SkeletonBonePicker::Sync);
         !heard) {
         return Result<void>::Failure(heard.Error());
     }
@@ -159,7 +159,7 @@ Result<void> SkeletonBonePicker::SetSearchText(StringView text) noexcept {
 }
 
 Result<void> SkeletonBonePicker::Collect() noexcept {
-    const SkeletonModel& model = args_.state->Model();
+    const SkeletonModel& model = args_.source->Model();
     if (auto assigned = keys_.Assign(model); !assigned) {
         return assigned;
     }
@@ -168,7 +168,8 @@ Result<void> SkeletonBonePicker::Collect() noexcept {
                                  .sockets = SkeletonSocketFilter::None,
                                  .flatten = true,
                                  .hideParents = true,
-                                 .skeletonBonesOnly = true});
+                                 .skeletonBonesOnly = !args_.showsMeshOnlyBones,
+                                 .bonesOnly = true});
 }
 
 void SkeletonBonePicker::Sync() noexcept {
@@ -190,7 +191,7 @@ void SkeletonBonePicker::Pick(uint64 key) noexcept {
     }
 
     // 받는 쪽이 메뉴를 닫으면 이 판이 없어진다. 부른 뒤에는 아무것도 만지지 않는다.
-    const Name bone = args_.state->Model().Items()[item].ref.name;
+    const Name bone = args_.source->Model().Items()[item].ref.name;
     const Delegate<void(Name)> picked = Move(args_.onPicked);
     picked.ExecuteIfBound(bone);
 }
@@ -246,7 +247,7 @@ Result<void> SkeletonBonePicker::BindRow(ui::Element& row, ui::TableItem item) n
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return static_cast<SkeletonBonePickerRow&>(row).Bind(item, args_.state->Model().TextOf(bone),
+    return static_cast<SkeletonBonePickerRow&>(row).Bind(item, args_.source->Model().TextOf(bone),
                                                          searchText_.View(), args_.shaper);
 }
 
@@ -254,7 +255,7 @@ SkeletonBonePickerRow* SkeletonBonePicker::FindRow(StringView name) const noexce
     for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
         auto* const row = ui::ElementCast<SkeletonBonePickerRow>(tree_->ChildAt(index));
         const uint32 item = row != nullptr ? keys_.ItemOf(row->Item().key) : NoSkeletonItem;
-        if (item != NoSkeletonItem && args_.state->Model().TextOf(item) == name) {
+        if (item != NoSkeletonItem && args_.source->Model().TextOf(item) == name) {
             return row;
         }
     }

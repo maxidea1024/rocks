@@ -41,14 +41,20 @@ Result<void> SkeletonTreeKeys::AssignAll(const SkeletonModel& model) noexcept {
 
     for (uint32 item = 0; item < count; ++item) {
         const SkeletonItemRef& ref = model.Items()[item].ref;
-        const uint32 next = static_cast<uint32>(serials_.Count()) + 1;
-        const auto serial = serials_.FindOrAdd(ref.name, next);
-        if (!serial) {
-            return Result<void>::Failure(serial.Error());
+        // 더한 행은 이름이 없고 번호가 이미 저마다 다르다.
+        uint32 serial = ref.number;
+        if (ref.kind != SkeletonItemKind::Extra) {
+            const uint32 next = static_cast<uint32>(serials_.Count()) + 1;
+            const auto found = serials_.FindOrAdd(ref.name, next);
+            if (!found) {
+                return Result<void>::Failure(found.Error());
+            }
+
+            serial = *found.Value().value;
         }
 
-        uint64 key = static_cast<uint64>(*serial.Value().value) * SkeletonItemKindCount +
-                     static_cast<uint64>(ref.kind);
+        uint64 key =
+            static_cast<uint64>(serial) * SkeletonItemKindCount + static_cast<uint64>(ref.kind);
         // 같은 키가 둘이면 목록이 행을 만들지 못한다. 망가진 에셋의 겹친 이름은 번호로 가른다.
         if (items_.Find(key) != nullptr) {
             key |= (static_cast<uint64>(item) + 1) << RepeatShift;

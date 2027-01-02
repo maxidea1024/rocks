@@ -45,6 +45,11 @@ uint32 SimpleColorOf(const LinearColor& color) noexcept {
     return RenderSimpleColor(encoded.r, encoded.g, encoded.b);
 }
 
+// 관절의 강조색이다(없으면 0).
+uint32 AccentOf(Span<const uint32> accents, usize joint) noexcept {
+    return joint < accents.Size() ? accents[joint] : 0;
+}
+
 // 번호마다 다른 색이다(UE FLinearColor::IntToDistinctColor, 채도 0.75, 회전 90).
 uint32 DistinctColor(uint32 index) noexcept {
     constexpr double GoldenRatio = 1.618033988749895;
@@ -211,8 +216,12 @@ Result<void> MarkSelectedJoints(const SkeletonPose& pose, const SkeletonSelectio
     return Result<void>::Success();
 }
 
+uint32 SkeletonAccentColor(const LinearColor& color) noexcept {
+    return SimpleColorOf(color);
+}
+
 Result<void> FindDrawnJoints(const SkeletonPose& pose, Span<const bool> selected, BoneDrawMode mode,
-                             Array<bool>& out) noexcept {
+                             Span<const uint32> accents, Array<bool>& out) noexcept {
     const Span<const SkeletonJoint> joints = pose.Joints();
     if (auto sized = ResizeFalse(out, joints.Size()); !sized) {
         return sized;
@@ -241,7 +250,8 @@ Result<void> FindDrawnJoints(const SkeletonPose& pose, Span<const bool> selected
     }
 
     for (usize joint = 0; joint < joints.Size(); ++joint) {
-        out[joint] = out[joint] && joints[joint].evaluated;
+        const bool isAccented = mode != BoneDrawMode::None && AccentOf(accents, joint) != 0;
+        out[joint] = (out[joint] || isAccented) && joints[joint].evaluated;
     }
 
     return Result<void>::Success();
@@ -287,6 +297,8 @@ Result<void> DrawSkeletonJoints(const SkeletonPose& pose, Span<const bool> selec
         affected[joint] = parent >= 0 && (selected[above] || affected[above]);
         if (selected[joint]) {
             colors[joint] = selectedColor;
+        } else if (const uint32 accent = AccentOf(options.accents, joint); accent != 0) {
+            colors[joint] = accent;
         } else if (affected[joint]) {
             colors[joint] = affectedColor;
         } else if (joints[joint].ref.kind == SkeletonItemKind::VirtualBone) {

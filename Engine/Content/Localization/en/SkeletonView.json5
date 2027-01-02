@@ -50,6 +50,9 @@
     "SkeletonTree.BoneActionsHeading": {
       "source": "Selected Bone Actions"
     },
+    "SkeletonTree.BonePicker.Search": {
+      "source": "Search..."
+    },
     "SkeletonTree.Bones.All": {
       "source": "Show All Bones"
     },

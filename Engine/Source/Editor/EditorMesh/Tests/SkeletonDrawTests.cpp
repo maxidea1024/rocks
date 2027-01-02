@@ -81,7 +81,7 @@ struct DrawBench {
     // 고른 관절로 mode의 그리는 관절을 비트로 준다.
     uint32 Drawn(BoneDrawMode mode) noexcept {
         if (!MarkSelectedJoints(pose, selection, selected) ||
-            !FindDrawnJoints(pose, selected.View(), mode, drawn)) {
+            !FindDrawnJoints(pose, selected.View(), mode, accents, drawn)) {
             return ~0u;
         }
 
@@ -96,8 +96,10 @@ struct DrawBench {
     bool Draw(BoneDrawMode mode, bool multiColor = false) noexcept {
         elements.Clear();
         return Drawn(mode) != ~0u &&
-               DrawSkeletonJoints(pose, selected.View(), drawn.View(),
-                                  {.mode = mode, .multiColor = multiColor, .size = 1.0}, elements)
+               DrawSkeletonJoints(
+                   pose, selected.View(), drawn.View(),
+                   {.mode = mode, .multiColor = multiColor, .size = 1.0, .accents = accents},
+                   elements)
                    .IsOk();
     }
 
@@ -121,6 +123,7 @@ struct DrawBench {
     editor::SkeletonSelection selection;
     Array<bool> selected;
     Array<bool> drawn;
+    Span<const uint32> accents{};
     editor::SceneViewElements elements;
     bool ready = false;
 };
@@ -226,6 +229,30 @@ TEST(SkeletonDraw_MultiColor) {
     CHECK(bench.Count(editor::SkeletonJointElement(Spine), Encoded(second.r, second.g, second.b)) ==
           46u);
     CHECK(bench.Count(editor::SkeletonJointElement(VirtualHand), Encoded(0.4f, 0.4f, 1.0f)) == 30u);
+}
+
+// 강조한 본은 고르지 않아도 그리고, 고른 본의 자손이어도 강조색이다. 고른 본의 색이 먼저다.
+TEST(SkeletonDraw_Accents) {
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const uint32 blue = editor::SkeletonAccentColor(LinearColor(0.0f, 0.0f, 1.0f));
+    const uint32 green = Encoded(0.2f, 1.0f, 0.2f);
+    CHECK(blue == Encoded(0.0f, 0.0f, 1.0f) &&
+          editor::SkeletonAccentColor(LinearColor(0.0f, 0.0f, 0.0f)) != 0);
+    // tail은 자세를 구하지 않으므로 강조해도 그리지 않는다. 가상 본은 목록이 짧아 강조가 없다.
+    const uint32 accents[] = {0, blue, blue, blue};
+    bench.accents = accents;
+    CHECK(bench.Drawn(BoneDrawMode::Selected) == (Bit(Spine) | Bit(Hand)));
+    CHECK(bench.Drawn(BoneDrawMode::None) == 0u);
+
+    const uint32 spine[] = {Spine};
+    REQUIRE(bench.Pick(spine) && bench.Draw(BoneDrawMode::Selected));
+    CHECK(bench.Count(editor::SkeletonJointElement(Spine), blue) == 0u &&
+          bench.Count(editor::SkeletonJointElement(Spine), green) > 0u);
+    CHECK(bench.Count(editor::SkeletonJointElement(Hand), blue) == 30u);
+    REQUIRE(bench.Draw(BoneDrawMode::All, true));
+    CHECK(bench.Count(editor::SkeletonJointElement(Hand), blue) == 30u &&
+          bench.Count(editor::SkeletonJointElement(VirtualHand), blue) == 0u);
 }
 
 // 원점에서 떨어진 뿌리는 원점까지 빨간 뿔로 잇는다.

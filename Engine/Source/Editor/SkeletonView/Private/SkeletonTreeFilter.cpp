@@ -26,9 +26,17 @@ bool PassesBoneFilter(const SkeletonItem& item, SkeletonBoneFilter filter) noexc
 // 자손을 뺀 item만의 상태다.
 SkeletonItemMatch MatchItem(const SkeletonModel& model, uint32 item, StringView text,
                             const SkeletonTreeFilter::Options& options) noexcept {
+    if (item < options.hidden.Size() && options.hidden[item]) {
+        return SkeletonItemMatch::Hidden;
+    }
+
     const SkeletonItem& entry = model.Items()[item];
-    if (options.skeletonBonesOnly &&
-        (entry.ref.kind != SkeletonItemKind::Bone || entry.number == NoSkeletonItem)) {
+    const bool wantsBones = options.bonesOnly || options.skeletonBonesOnly;
+    if (wantsBones && entry.ref.kind != SkeletonItemKind::Bone) {
+        return SkeletonItemMatch::Hidden;
+    }
+
+    if (options.skeletonBonesOnly && entry.number == NoSkeletonItem) {
         return SkeletonItemMatch::Hidden;
     }
 

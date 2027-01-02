@@ -19,6 +19,7 @@ namespace skeleton_model_tests_file {
 
 using editor::NoSkeletonItem;
 using editor::SkeletonBoneFilter;
+using editor::SkeletonExtraRow;
 using editor::SkeletonItem;
 using editor::SkeletonItemKind;
 using editor::SkeletonItemMatch;
@@ -322,6 +323,123 @@ TEST(SkeletonSelection_KeepsItemsByName) {
     CHECK(changes == 3 && selection.Items().IsEmpty());
     selection.Clear();
     CHECK(changes == 3);
+}
+
+// 더한 행은 부모 아래의 맨 앞에 받은 차례로 온다. 다른 항목의 번호와 가상 본·소켓·본의 차례는
+// 그대로다.
+TEST(SkeletonModel_ExtrasComeFirst) {
+    SystemAllocator allocator;
+    ModelRig rig(allocator);
+    REQUIRE(Fill(rig));
+    SkeletonModel& model = rig.model;
+    const SkeletonItemRef hand{.kind = SkeletonItemKind::Bone, .name = rig.Of("hand_l")};
+    const SkeletonItemRef spine{.kind = SkeletonItemKind::Bone, .name = rig.Of("spine")};
+    const SkeletonItemRef goal{.kind = SkeletonItemKind::Extra, .number = 7};
+    // 받은 차례로 더하므로 앞에서 더한 행 아래에도 둘 수 있다.
+    const SkeletonExtraRow rows[] = {{.number = 7, .parent = spine, .text = "goal"},
+                                     {.number = 3, .parent = spine, .text = "settings"},
+                                     {.number = 9, .parent = spine, .text = "last"},
+                                     {.number = 4, .parent = goal, .text = "under goal"},
+                                     {.number = 5, .parent = {}, .text = "lost"}};
+    REQUIRE(model.SetExtras(rows));
+    CHECK(model.Items().Size() == 17);
+    CHECK(Same(NamesOf(allocator, model, model.ChildrenOf(1)),
+               "goal settings last Hat Back VB spine_hand arm_l arm_r"));
+    CHECK(Same(NamesOf(allocator, model, model.Roots()), "lost root"));
+    CHECK(model.PreOrder().Size() == model.Items().Size());
+    CHECK(model.Find(hand) == 3);
+    const uint32 found = model.Find(goal);
+    REQUIRE(found == 12);
+    CHECK(model.Items()[found].parent == 1 && !model.Items()[found].inMesh);
+    CHECK(Same(NamesOf(allocator, model, model.ChildrenOf(found)), "under goal"));
+    // 이름이 아니라 번호로 찾는다.
+    CHECK(model.Find({.kind = SkeletonItemKind::Extra, .number = 8}) == NoSkeletonItem);
+    CHECK(model.Find({.kind = SkeletonItemKind::Extra, .name = rig.Of("goal")}) == NoSkeletonItem);
+
+    // 다시 주면 전의 것은 없다. 에셋의 글은 그대로다.
+    const SkeletonExtraRow moved[] = {{.number = 7, .parent = hand, .text = "new goal"}};
+    REQUIRE(model.SetExtras(moved));
+    CHECK(model.Items().Size() == 13 && model.Find(goal) == 12);
+    CHECK(Same(NamesOf(allocator, model, model.ChildrenOf(3)), "new goal Grip"));
+    CHECK(
+        Same(NamesOf(allocator, model, model.ChildrenOf(1)), "Hat Back VB spine_hand arm_l arm_r"));
+
+    SkeletonModel plain(allocator);
+    REQUIRE(rig.Build(plain));
+    CHECK(!model.HasSameItems(plain));
+    REQUIRE(model.SetExtras({}));
+    CHECK(model.HasSameItems(plain) && model.Find(goal) == NoSkeletonItem);
+}
+
+// 글만 다른 행도 다른 모델이다. 번호가 겹치면 받지 않고 모델을 비운다.
+TEST(SkeletonModel_ExtrasCompareAndReject) {
+    SystemAllocator allocator;
+    ModelRig rig(allocator);
+    REQUIRE(Fill(rig));
+    SkeletonModel other(allocator);
+    REQUIRE(rig.Build(other));
+    const SkeletonExtraRow left[] = {{.number = 1, .text = "aa"}};
+    const SkeletonExtraRow right[] = {{.number = 1, .text = "bb"}};
+    REQUIRE(rig.model.SetExtras(left) && other.SetExtras(right));
+    CHECK(!rig.model.HasSameItems(other));
+    REQUIRE(other.SetExtras(left));
+    CHECK(rig.model.HasSameItems(other));
+
+    const SkeletonExtraRow repeated[] = {{.number = 1, .text = "a"}, {.number = 1, .text = "b"}};
+    CHECK(rig.model.SetExtras(repeated).Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.model.Items().IsEmpty() && rig.model.PreOrder().IsEmpty() &&
+          rig.model.Roots().IsEmpty());
+}
+
+// 더한 행의 키와 고른 것은 번호를 따른다. 행이 옮겨 가도 남고, 없어지면 빠진다.
+TEST(SkeletonModel_ExtrasKeepKeysAndSelection) {
+    SystemAllocator allocator;
+    ModelRig rig(allocator);
+    REQUIRE(Fill(rig));
+    const SkeletonItemRef hand{.kind = SkeletonItemKind::Bone, .name = rig.Of("hand_l")};
+    const SkeletonItemRef first{.kind = SkeletonItemKind::Extra, .number = 0};
+    const SkeletonItemRef second{.kind = SkeletonItemKind::Extra, .number = 1};
+    const SkeletonExtraRow both[] = {{.number = 0, .parent = hand, .text = "goal"},
+                                     {.number = 1, .parent = hand, .text = "goal"}};
+    REQUIRE(rig.model.SetExtras(both));
+    editor::SkeletonTreeKeys keys(allocator);
+    REQUIRE(keys.Assign(rig.model));
+    const uint64 firstKey = keys.KeyOf(rig.model.Find(first));
+    const uint64 secondKey = keys.KeyOf(rig.model.Find(second));
+    CHECK(firstKey != 0 && secondKey != 0 && firstKey != secondKey);
+    for (uint32 item = 0; item < rig.model.Items().Size(); ++item) {
+        CHECK(keys.ItemOf(keys.KeyOf(item)) == item);
+    }
+
+    SkeletonSelection selection(allocator);
+    REQUIRE(selection.SelectOne(first) && selection.Toggle(second));
+    CHECK(selection.Items().Size() == 2 && !selection.HasSocket());
+
+    const SkeletonExtraRow left[] = {{.number = 1, .text = "renamed"}};
+    REQUIRE(rig.model.SetExtras(left) && keys.Assign(rig.model));
+    CHECK(keys.KeyOf(rig.model.Find(second)) == secondKey);
+    CHECK(keys.ItemOf(firstKey) == NoSkeletonItem);
+    selection.KeepIn(rig.model);
+    REQUIRE(selection.Items().Size() == 1);
+    CHECK(selection.Items()[0] == second && !second.IsJoint() && !second.IsRenamable());
+}
+
+// 감춘 항목은 맞지 않지만, 보이는 자손이 있으면 자리를 지킨다. 목록이 짧으면 나머지는 보인다.
+TEST(SkeletonTreeFilter_HiddenItems) {
+    SystemAllocator allocator;
+    ModelRig rig(allocator);
+    REQUIRE(Fill(rig));
+    SkeletonTreeFilter filter(allocator);
+    // root, spine, arm_l, hand_l을 차례로 본다.
+    const bool hidden[] = {false, false, true, false};
+    REQUIRE(filter.Apply(rig.model, {.sockets = SkeletonSocketFilter::None, .hidden = hidden}));
+    CHECK(filter.MatchOf(2) == SkeletonItemMatch::Descendant);
+    CHECK(filter.MatchOf(3) == SkeletonItemMatch::Shown);
+    CHECK(filter.MatchOf(4) == SkeletonItemMatch::Shown);
+    const bool leaves[] = {false, false, true, true};
+    REQUIRE(filter.Apply(rig.model, {.sockets = SkeletonSocketFilter::None, .hidden = leaves}));
+    CHECK(filter.MatchOf(2) == SkeletonItemMatch::Hidden);
+    CHECK(filter.MatchOf(3) == SkeletonItemMatch::Hidden);
 }
 
 // 같은 종류에 같은 이름이 둘인 망가진 에셋도 행마다 키가 다르다. 찾기는 먼저 것을 준다.

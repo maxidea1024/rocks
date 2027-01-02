@@ -2,11 +2,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonBonePicker.h"
-#include "../Private/Skeleton/SkeletonBonePickerRow.h"
+#include "SkeletonModelTestSupport.h"
 #include "SkeletonTreeEditTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <SkeletonView/SkeletonBonePicker.h>
+#include <SkeletonView/SkeletonBonePickerRow.h>
+#include <SkeletonView/SkeletonModelSource.h>
 
 // Skeleton Tree 탭의 가상 본 화면 시험이다(Docs/Design/MeshEditor 17.9절 MX9e1): 접두사와 이름 칸,
 // 문맥 메뉴, 타깃 본 고르개.
@@ -50,6 +52,24 @@ struct PickerBench : SocketTreeBench {
     usize Records() noexcept {
         return assets.scene.bodyDoc->History().UndoCount();
     }
+};
+
+// 시험이 만든 모델을 주는 소스다.
+class RigSource final : public editor::SkeletonModelSource {
+public:
+    explicit RigSource(Allocator& allocator) noexcept : rig(allocator), changed(allocator) {
+    }
+
+    const editor::SkeletonModel& Model() const noexcept override {
+        return rig.model;
+    }
+
+    MulticastDelegate<void()>& OnModelChanged() noexcept override {
+        return changed;
+    }
+
+    skeleton_model_test::ModelRig rig;
+    MulticastDelegate<void()> changed;
 };
 
 } // namespace
@@ -238,6 +258,57 @@ TEST(SkeletonBonePicker_Enter) {
     REQUIRE(picker->List()->SelectedKey().HasValue());
     bench.Press(input::Key::Enter);
     CHECK(!add.IsOpen() && bench.IsPicked(OnVirtual, "VB spine_tail"));
+}
+
+// 메시에만 있는 본은 그렇게 하라고 했을 때만 보인다. 가상 본, 소켓, 더한 행은 언제나 없다. 모델이
+// 바뀌면 행도 바뀐다.
+TEST(SkeletonBonePicker_MeshOnlyBones) {
+    using skeleton_model_test::BoneSpec;
+    PickerBench bench;
+    REQUIRE(bench.ready);
+    Allocator& allocator = bench.assets.scene.allocator;
+    auto source = SharedPtr<RigSource>::TryMake(allocator, allocator);
+    REQUIRE(source);
+    skeleton_model_test::ModelRig& rig = source.Value()->rig;
+    constexpr BoneSpec meshBones[] = {{"root", NoParentBone}, {"extra_tail", 0}};
+    constexpr BoneSpec skeletonBones[] = {{"root", NoParentBone}, {"hand", 0}};
+    REQUIRE(rig.ready && rig.MeshBones(meshBones) && rig.SkeletonBones(skeletonBones) &&
+            rig.AddVirtual("VB hand", "root", "hand") &&
+            rig.AddSocket(rig.meshSockets, "Hat", "root") && rig.Build(rig.model).IsOk());
+    const editor::SkeletonExtraRow goal[] = {
+        {.number = 1, .parent = {.name = rig.Of("hand")}, .text = "goal"}};
+    REQUIRE(rig.model.SetExtras(goal));
+    for (const bool shown : {false, true}) {
+        auto picker = SharedPtr<SkeletonBonePicker>::TryMake(allocator, allocator);
+        auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        REQUIRE(picker && root);
+        REQUIRE(picker.Value()->Initialize(
+            {.source = source.Value(),
+             .shaper = bench.assets.scene.shaper,
+             .title = Text::FromValue("Pick"),
+             .showsMeshOnlyBones = shown,
+             .onPicked = Delegate<void(Name)>::CreateLambda([](Name) noexcept {})}));
+        REQUIRE(root.Value()->TryAddChild(picker.Value()));
+        bench.app.SetRoot(root.Value());
+        bench.Frames();
+        CHECK(picker.Value()->FindRow("root") != nullptr &&
+              picker.Value()->FindRow("hand") != nullptr);
+        CHECK((picker.Value()->FindRow("extra_tail") != nullptr) == shown);
+        CHECK(picker.Value()->FindRow("VB hand") == nullptr &&
+              picker.Value()->FindRow("Hat") == nullptr &&
+              picker.Value()->FindRow("goal") == nullptr);
+
+        // 모델을 다시 만들면 알림을 듣고 새 본을 보인다.
+        if (shown) {
+            constexpr BoneSpec late[] = {{"late", 0}};
+            REQUIRE(rig.MeshBones(late) && rig.Build(rig.model).IsOk());
+            source.Value()->changed.Broadcast();
+            bench.Frames();
+            CHECK(picker.Value()->FindRow("late") != nullptr);
+        }
+
+        bench.app.SetRoot({});
+    }
 }
 
 } // namespace skeleton_virtual_bone_tree_tests_file

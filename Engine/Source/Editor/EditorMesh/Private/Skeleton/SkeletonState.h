@@ -13,6 +13,7 @@
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Object/ObjectHandle.h>
 #include <SkeletonView/SkeletonModel.h>
+#include <SkeletonView/SkeletonModelSource.h>
 #include <SkeletonView/SkeletonSelection.h>
 #include <SkeletonView/SkeletonTreeFilter.h>
 
@@ -30,7 +31,7 @@ class EditDocument;
 //   auto state = SharedPtr<SkeletonState>::TryMake(allocator, allocator);
 //   state.Value()->Start({.document = document, .mesh = mesh});
 //   state.Value()->OnModelChanged().TryAddRaw(this, &SkeletonTree::Sync);
-class SkeletonState final : private DocumentListener {
+class SkeletonState final : public SkeletonModelSource, private DocumentListener {
 public:
     // document는 Release까지 산다. mesh는 그 문서의 SkeletalMesh다.
     struct StartArgs {
@@ -39,7 +40,7 @@ public:
     };
 
     explicit SkeletonState(Allocator& allocator) noexcept;
-    ~SkeletonState() noexcept;
+    ~SkeletonState() noexcept override;
 
     SkeletonState(const SkeletonState&) = delete;
     SkeletonState& operator=(const SkeletonState&) = delete;
@@ -50,7 +51,7 @@ public:
     // 문서를 놓는다. 모델과 고른 것은 마지막 값으로 남아서 아직 살아 있는 요소가 읽어도 된다.
     void Release() noexcept;
 
-    const SkeletonModel& Model() const noexcept {
+    const SkeletonModel& Model() const noexcept override {
         return model_;
     }
 
@@ -76,7 +77,7 @@ public:
 
     // 모델의 보이는 값이나 소켓 거르기가 바뀔 때마다 부른다. 고른 것은 그 앞에 새 모델에 맞춰져
     // 있으므로, 듣는 쪽은 고른 것도 다시 읽는다(없어진 것을 뺀 것은 따로 알리지 않는다).
-    MulticastDelegate<void()>& OnModelChanged() noexcept {
+    MulticastDelegate<void()>& OnModelChanged() noexcept override {
         return modelChanged_;
     }
 

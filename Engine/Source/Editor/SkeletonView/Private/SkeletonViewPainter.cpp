@@ -81,7 +81,8 @@ Result<uint32> SkeletonViewPainter::Draw(const SkeletonViewFrame& frame,
     linesLeft_ = SkeletonViewMaxLines;
     Result<void> drawn = MarkSelectedJoints(frame.pose, frame.selection, selected_);
     if (drawn) {
-        drawn = FindDrawnJoints(frame.pose, selected_.View(), frame.options.boneDrawMode, drawn_);
+        drawn = FindDrawnJoints(frame.pose, selected_.View(), frame.options.boneDrawMode,
+                                frame.accents, drawn_);
     }
 
     uint32 skipped = 0;
@@ -109,7 +110,8 @@ Result<uint32> SkeletonViewPainter::Draw(const SkeletonViewFrame& frame,
     drawn = DrawSkeletonJoints(frame.pose, selected_.View(), drawn_.View(),
                                {.mode = frame.options.boneDrawMode,
                                 .multiColor = frame.options.multiColorBones,
-                                .size = frame.boneSize},
+                                .size = frame.boneSize,
+                                .accents = frame.accents},
                                out);
     return drawn ? Skipped::Success(skipped) : Skipped::Failure(drawn.Error());
 }

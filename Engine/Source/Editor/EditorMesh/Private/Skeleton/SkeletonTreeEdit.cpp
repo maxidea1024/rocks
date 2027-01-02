@@ -2,7 +2,6 @@
 
 #include "../EditorMeshLog.h"
 #include "SkeletonBlendHeader.h"
-#include "SkeletonBonePicker.h"
 #include "SkeletonBoneReduction.h"
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
@@ -17,6 +16,7 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonBonePicker.h>
 #include <SkeletonView/SkeletonModel.h>
 #include <SkeletonView/SkeletonSelection.h>
 #include <ToolElements/Controls/InlineEditableText.h>
@@ -173,7 +173,7 @@ Result<void> SkeletonTree::FillVirtualBoneMenu(ui::MenuBuilder& menu,
     }
 
     auto ready = picker.Value()->Initialize(
-        {.state = args_.state,
+        {.source = args_.state,
          .shaper = args_.shaper,
          .platform = args_.platform,
          .title = Text(PickTargetText),

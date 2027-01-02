@@ -1,7 +1,6 @@
 #include "CurveInfoRows.h"
 
 #include "../EditorMeshLog.h"
-#include "../Skeleton/SkeletonBonePicker.h"
 #include "../Skeleton/SkeletonState.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -10,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonBonePicker.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
@@ -525,7 +525,7 @@ CurveInfoRows::ElementResult CurveInfoRows::MakeBoneMenu(const SharedPtr<BoneCel
     }
 
     auto ready =
-        picker.Value()->Initialize({.state = args_.skeleton,
+        picker.Value()->Initialize({.source = args_.skeleton,
                                     .shaper = args_.shaper,
                                     .platform = args_.platform,
                                     .title = Text(PickBoneText),

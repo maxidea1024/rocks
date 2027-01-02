@@ -13,8 +13,8 @@ namespace rocks::editor {
 class SkeletonModel;
 
 // Skeleton 트리 행의 키다(Docs/Design/MeshEditor 17.4절). 항목 번호는 모델을 다시 만들면 달라지므로
-// 종류와 이름마다 바뀌지 않는 키를 준다. 그래서 펼침과 목록의 선택이 모델이 바뀐 뒤에도 남는다.
-// 소유 스레드 전용이다.
+// 종류와 이름(더한 행은 번호)마다 바뀌지 않는 키를 준다. 그래서 펼침과 목록의 선택이 모델이 바뀐
+// 뒤에도 남는다. 소유 스레드 전용이다.
 //
 // 사용 예:
 //   ROCKS_RETURN_IF_ERROR(keys.Assign(model));

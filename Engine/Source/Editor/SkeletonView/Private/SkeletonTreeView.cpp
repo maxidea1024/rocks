@@ -237,12 +237,30 @@ Result<void> SkeletonTreeView::Collect() noexcept {
         return assigned;
     }
 
+    Array<bool> hidden(allocator_);
+    if (auto sized = hidden.TryResize(model.Items().Size()); !sized) {
+        return sized;
+    }
+
+    for (uint32 item = 0; item < hidden.Size(); ++item) {
+        hidden[item] = IsItemHidden(item);
+    }
+
     const SkeletonViewSettings view = Source().Options();
     return filter_.Apply(model, {.text = searchText_.View(),
                                  .bones = boneFilter_,
                                  .sockets = Source().SocketFilter(),
                                  .flatten = view.flattenWhenFiltering,
-                                 .hideParents = view.hideParentsWhenFiltering});
+                                 .hideParents = view.hideParentsWhenFiltering,
+                                 .hidden = hidden.View()});
+}
+
+bool SkeletonTreeView::IsItemHidden(uint32) const noexcept {
+    return false;
+}
+
+void SkeletonTreeView::RefreshFilter() noexcept {
+    Sync();
 }
 
 void SkeletonTreeView::HandleModelChanged() noexcept {

@@ -5,7 +5,7 @@
 namespace rocks::editor {
 
 uint32 SkeletonPose::Find(const SkeletonItemRef& ref) const noexcept {
-    const uint32* found = ref.IsSocket() ? nullptr : byName_.Find(ref.name);
+    const uint32* found = ref.IsJoint() ? byName_.Find(ref.name) : nullptr;
     return found != nullptr ? *found : NoSkeletonJoint;
 }
 

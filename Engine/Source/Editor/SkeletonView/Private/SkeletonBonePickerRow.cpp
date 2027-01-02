@@ -1,4 +1,4 @@
-#include "SkeletonBonePickerRow.h"
+#include <SkeletonView/SkeletonBonePickerRow.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>

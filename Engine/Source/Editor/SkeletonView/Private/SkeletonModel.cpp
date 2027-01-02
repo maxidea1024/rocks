@@ -69,7 +69,8 @@ using namespace skeleton_model_file;
 SkeletonModel::SkeletonModel(Allocator& allocator) noexcept
     : items_(allocator), children_(allocator), childBegin_(allocator), preOrder_(allocator),
       text_(allocator), bones_(allocator), virtualBones_(allocator), skeletonSockets_(allocator),
-      meshSockets_(allocator), blendProfiles_(allocator) {
+      meshSockets_(allocator), extraText_(allocator), extras_(allocator),
+      blendProfiles_(allocator) {
 }
 
 Result<void> SkeletonModel::Build(const Input& input) noexcept {
@@ -110,9 +111,30 @@ Result<void> SkeletonModel::Build(const Input& input) noexcept {
 
     if (!built) {
         Clear();
+        return built;
     }
 
+    assetItems_ = items_.Size();
     return built;
+}
+
+Result<void> SkeletonModel::SetExtras(Span<const SkeletonExtraRow> rows) noexcept {
+    // 줄이기는 실패하지 않는다.
+    (void)items_.TryResize(assetItems_);
+    extraText_.Clear();
+    extras_.Clear();
+    Result<void> added = Result<void>::Success();
+    for (const SkeletonExtraRow& row : rows) {
+        added = added ? AddExtra(row) : Move(added);
+    }
+
+    added = added ? LinkChildren() : Move(added);
+    added = added ? OrderItems() : Move(added);
+    if (!added) {
+        Clear();
+    }
+
+    return added;
 }
 
 void SkeletonModel::SetLodBones(Span<const Name> required, Span<const Name> weighted) noexcept {
@@ -144,7 +166,8 @@ bool SkeletonModel::IsSame(const SkeletonModel& other) const noexcept {
 
 bool SkeletonModel::HasSameItems(const SkeletonModel& other) const noexcept {
     if (hasSkeleton_ != other.hasSkeleton_ || items_.Size() != other.items_.Size() ||
-        StringView::CompareBytes(text_.View(), other.text_.View()) != 0) {
+        StringView::CompareBytes(text_.View(), other.text_.View()) != 0 ||
+        StringView::CompareBytes(extraText_.View(), other.extraText_.View()) != 0) {
         return false;
     }
 
@@ -170,10 +193,16 @@ Span<const uint32> SkeletonModel::ChildrenOf(uint32 item) const noexcept {
 
 StringView SkeletonModel::TextOf(uint32 item) const noexcept {
     const SkeletonItem& entry = items_[item];
-    return text_.View().SliceBytes(entry.textBegin, entry.textBytes);
+    const String& text = entry.ref.kind == SkeletonItemKind::Extra ? extraText_ : text_;
+    return text.View().SliceBytes(entry.textBegin, entry.textBytes);
 }
 
 uint32 SkeletonModel::Find(const SkeletonItemRef& ref) const noexcept {
+    if (ref.kind == SkeletonItemKind::Extra) {
+        const uint32* const extra = extras_.Find(ref.number);
+        return extra != nullptr ? *extra : NoSkeletonItem;
+    }
+
     const uint32* found = IndexOf(ref.kind).Find(ref.name);
     return found != nullptr ? *found : NoSkeletonItem;
 }
@@ -288,15 +317,8 @@ Result<void> SkeletonModel::AddItem(SkeletonItem item, NamePool& names) noexcept
         return Result<void>::Failure(lease.Error());
     }
 
-    const StringView text = lease.Value().View();
-    item.textBegin = static_cast<uint32>(text_.View().ByteCount());
-    item.textBytes = static_cast<uint32>(text.ByteCount());
-    if (auto kept = text_.TryAppend(text); !kept) {
-        return kept;
-    }
-
     const uint32 index = static_cast<uint32>(items_.Size());
-    if (auto added = items_.TryPushBack(item); !added) {
+    if (auto added = AddRow(item, lease.Value().View()); !added) {
         return added;
     }
 
@@ -305,6 +327,32 @@ Result<void> SkeletonModel::AddItem(SkeletonItem item, NamePool& names) noexcept
     }
 
     return Result<void>::Success();
+}
+
+Result<void> SkeletonModel::AddRow(SkeletonItem item, StringView text) noexcept {
+    String& texts = item.ref.kind == SkeletonItemKind::Extra ? extraText_ : text_;
+    item.textBegin = static_cast<uint32>(texts.ByteCount());
+    item.textBytes = static_cast<uint32>(text.ByteCount());
+    auto kept = texts.TryAppend(text);
+    return kept ? items_.TryPushBack(item) : Move(kept);
+}
+
+Result<void> SkeletonModel::AddExtra(const SkeletonExtraRow& row) noexcept {
+    if (extras_.Find(row.number) != nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 index = static_cast<uint32>(items_.Size());
+    const SkeletonItem item{
+        .ref = {.kind = SkeletonItemKind::Extra, .number = row.number},
+        .parent = Find(row.parent),
+    };
+    if (auto added = AddRow(item, row.text); !added) {
+        return added;
+    }
+
+    auto indexed = extras_.InsertOrAssign(row.number, index);
+    return indexed ? Result<void>::Success() : Result<void>::Failure(indexed.Error());
 }
 
 uint32 SkeletonModel::FindJoint(Name name) const noexcept {
@@ -354,7 +402,21 @@ Result<void> SkeletonModel::LinkChildren() noexcept {
 
     childBegin_[0] = 0;
     for (uint32 group = 0; group <= count; ++group) {
-        uint32 firstBone = childBegin_[group];
+        // 더한 행은 맨 앞에 거꾸로 들어갔다. 받은 차례로 되돌린다.
+        uint32 extraEnd = childBegin_[group];
+        while (extraEnd < childBegin_[group + 1] &&
+               items_[children_[extraEnd]].ref.kind == SkeletonItemKind::Extra) {
+            ++extraEnd;
+        }
+
+        for (uint32 front = childBegin_[group], back = extraEnd; front + 1 < back; ++front) {
+            --back;
+            const uint32 first = children_[front];
+            children_[front] = children_[back];
+            children_[back] = first;
+        }
+
+        uint32 firstBone = extraEnd;
         while (firstBone < childBegin_[group + 1] &&
                items_[children_[firstBone]].ref.kind != SkeletonItemKind::Bone) {
             ++firstBone;
@@ -371,6 +433,7 @@ Result<void> SkeletonModel::LinkChildren() noexcept {
 }
 
 Result<void> SkeletonModel::OrderItems() noexcept {
+    preOrder_.Clear();
     if (auto reserved = preOrder_.TryReserve(items_.Size()); !reserved) {
         return reserved;
     }
@@ -415,6 +478,9 @@ void SkeletonModel::Clear() noexcept {
     virtualBones_.Clear();
     skeletonSockets_.Clear();
     meshSockets_.Clear();
+    extraText_.Clear();
+    extras_.Clear();
+    assetItems_ = 0;
     blendProfiles_.Clear();
     hasSkeleton_ = false;
 }
@@ -422,6 +488,7 @@ void SkeletonModel::Clear() noexcept {
 HashMap<Name, uint32>& SkeletonModel::IndexOf(SkeletonItemKind kind) noexcept {
     switch (kind) {
     case SkeletonItemKind::Bone:
+    case SkeletonItemKind::Extra:
         break;
     case SkeletonItemKind::VirtualBone:
         return virtualBones_;
@@ -437,6 +504,7 @@ HashMap<Name, uint32>& SkeletonModel::IndexOf(SkeletonItemKind kind) noexcept {
 const HashMap<Name, uint32>& SkeletonModel::IndexOf(SkeletonItemKind kind) const noexcept {
     switch (kind) {
     case SkeletonItemKind::Bone:
+    case SkeletonItemKind::Extra:
         break;
     case SkeletonItemKind::VirtualBone:
         return virtualBones_;

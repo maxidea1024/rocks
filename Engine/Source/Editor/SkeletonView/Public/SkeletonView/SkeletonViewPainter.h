@@ -38,6 +38,8 @@ struct SkeletonViewFrame {
     double boneSize = 1.0;
     bool areSocketsShown = false;
     bool areNamesShown = false;
+    // 관절마다의 강조색이다(SkeletonJointDrawOptions::accents).
+    Span<const uint32> accents{};
 };
 
 // ref가 화면에 있을 수 있는 본이나 소켓이면 그 자리(frame.pose의 공간)다.

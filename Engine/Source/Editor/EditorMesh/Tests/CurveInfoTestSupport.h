@@ -13,8 +13,6 @@
 #include "../Private/Curves/CurveNameEntry.h"
 #include "../Private/Curves/MeshCurveTools.h"
 #include "../Private/Skeleton/MeshSkeletonTools.h"
-#include "../Private/Skeleton/SkeletonBonePicker.h"
-#include "../Private/Skeleton/SkeletonBonePickerRow.h"
 #include "../Private/Skeleton/SkeletonDetailsPanel.h"
 #include "../Private/Skeleton/SkeletonDetailsTab.h"
 #include "GenericCommandsTestSupport.h"
@@ -25,6 +23,8 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <SkeletonView/SkeletonBonePicker.h>
+#include <SkeletonView/SkeletonBonePickerRow.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/ManualClock.h>

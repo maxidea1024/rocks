@@ -67,6 +67,11 @@ public:
         bool hideParents = false;
         // 스켈레톤에 있는 본만 맞는다. 가상 본과 메시에만 있는 본은 맞지 않는다.
         bool skeletonBonesOnly = false;
+        // 본만 맞는다. 메시에만 있는 본도 맞고, 가상 본, 소켓, 더한 행은 맞지 않는다.
+        bool bonesOnly = false;
+        // 항목마다 참이면 맞지 않는다. 항목 수보다 짧으면 나머지는 모두 거짓이다. 위의 거르기에
+        // 더한다.
+        Span<const bool> hidden{};
     };
 
     explicit SkeletonTreeFilter(Allocator& allocator) noexcept

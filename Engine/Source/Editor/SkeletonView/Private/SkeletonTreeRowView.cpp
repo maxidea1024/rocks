@@ -78,8 +78,10 @@ constexpr float IconGap = 6.0f;
 // 번호 글의 길이 상한이다("<4294967295>").
 constexpr usize NumberTextCapacity = 16;
 
-ui::VectorImageKey IconOf(const SkeletonItem& item) noexcept {
+ui::VectorImageKey DefaultIconOf(const SkeletonItem& item) noexcept {
     switch (item.ref.kind) {
+    case SkeletonItemKind::Extra:
+        return {};
     case SkeletonItemKind::VirtualBone:
         return VirtualBoneIcon;
     case SkeletonItemKind::SkeletonSocket:
@@ -106,6 +108,7 @@ bool IsSubdued(const SkeletonItem& item) noexcept {
         return item.shared;
     case SkeletonItemKind::VirtualBone:
     case SkeletonItemKind::MeshSocket:
+    case SkeletonItemKind::Extra:
         break;
     }
 
@@ -199,11 +202,10 @@ Result<void> SkeletonTreeRowView::BindName(uint32 item) noexcept {
     const SkeletonModel& model = tree_.Source().Model();
     const SkeletonItem& entry = model.Items()[item];
     name_->SetColor(TitleColorOf(item));
-    const bool slanted = entry.ref.kind == SkeletonItemKind::Bone && !entry.required;
-    auto bound =
-        name_->BindText(Text::FromValue(model.TextOf(item)), tree_.Shaper(),
-                        {.typeface = slanted ? ui::Typeface::Italic : ui::Typeface::Regular,
-                         .size = ui::NormalFontSize});
+    auto bound = name_->BindText(
+        Text::FromValue(model.TextOf(item)), tree_.Shaper(),
+        {.typeface = IsSlanted(entry) ? ui::Typeface::Italic : ui::Typeface::Regular,
+         .size = ui::NormalFontSize});
     return bound ? HighlightSkeletonName(allocator_, *name_, model.TextOf(item), model.TextOf(item),
                                          tree_.SearchText())
                  : Move(bound);
@@ -213,8 +215,18 @@ Result<void> SkeletonTreeRowView::BindCells(uint32) noexcept {
     return Result<void>::Success();
 }
 
+ui::VectorImageKey SkeletonTreeRowView::IconOf(const SkeletonItem& entry) const noexcept {
+    return DefaultIconOf(entry);
+}
+
+bool SkeletonTreeRowView::IsSlanted(const SkeletonItem& entry) const noexcept {
+    return entry.ref.kind == SkeletonItemKind::Bone && !entry.required;
+}
+
 Text SkeletonTreeRowView::ToolTipOf(const SkeletonItem& entry) const noexcept {
     switch (entry.ref.kind) {
+    case SkeletonItemKind::Extra:
+        return {};
     case SkeletonItemKind::VirtualBone:
         return Text(VirtualBoneToolTip);
     case SkeletonItemKind::SkeletonSocket:

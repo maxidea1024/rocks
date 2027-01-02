@@ -16,6 +16,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <SkeletonView/SkeletonExtraRow.h>
 #include <SkeletonView/SkeletonItemRef.h>
 
 namespace rocks::editor {
@@ -70,7 +71,7 @@ struct SkeletonItem {
 // 트리와 viewport가 함께 읽는다. 에셋을 붙들지 않는다. 소유 스레드 전용이다.
 //
 // 항목의 차례는 메시의 본(항목 번호가 곧 메시의 본 번호다), 스켈레톤에만 있는 본, 가상 본, 스켈레톤
-// 소켓, 메시 소켓이다. 본은 언제나 부모가 앞에 있다.
+// 소켓, 메시 소켓, 쓰는 쪽이 더한 행이다. 본은 언제나 부모가 앞에 있다.
 //
 // 사용 예:
 //   SkeletonModel model(allocator);
@@ -102,6 +103,16 @@ public:
     // 실패하면 빈 모델이다.
     Result<void> Build(const Input& input) noexcept;
 
+    // 본 아래에 더할 행을 바꾼다. 전에 더한 것은 모두 빠진다. Build하면 없어지므로 다시 준다. 부모
+    // 아래에서는 rows의 차례대로 가장 앞에 온다. 항목 번호는 소켓 다음이라 다른 항목의 번호는
+    // 그대로다.
+    // 오류: 번호가 겹침 InvalidArgument, 할당 실패. 실패하면 빈 모델이다.
+    //
+    //   const SkeletonExtraRow rows[] = {
+    //       {.number = 1, .parent = {.name = hand}, .text = "hand_goal"}};
+    //   ROCKS_RETURN_IF_ERROR(model.SetExtras(rows));
+    Result<void> SetExtras(Span<const SkeletonExtraRow> rows) noexcept;
+
     // 그리는 LOD의 본 이름들이다. 가중치가 있는 본의 조상도 가중치가 있는 것으로 본다(UE
     // ActiveBoneIndices). 모르는 이름은 무시한다.
     void SetLodBones(Span<const Name> required, Span<const Name> weighted) noexcept;
@@ -123,8 +134,8 @@ public:
     // 뿌리 항목의 번호들이다. 아래의 형제 차례와 같은 차례다.
     Span<const uint32> Roots() const noexcept;
 
-    // item의 자식 번호들이다. 가상 본과 소켓이 앞이고(나중에 만든 것이 먼저), 본은 이름의 앞부분,
-    // 끝 숫자, 길이의 차례다(UE FSkeletonTreeBuilder).
+    // item의 자식 번호들이다. 더한 행, 가상 본과 소켓이 앞이고(나중에 만든 것이 먼저), 본은 이름의
+    // 앞부분, 끝 숫자, 길이의 차례다(UE FSkeletonTreeBuilder).
     Span<const uint32> ChildrenOf(uint32 item) const noexcept;
 
     // 부모가 앞에 오게 트리를 깊이 우선으로 훑은 항목 번호들이다.
@@ -155,6 +166,9 @@ private:
                             NamePool& names) noexcept;
     // 이름을 담고 찾을 수 있게 항목을 더한다. 같은 종류에 같은 이름이 있으면 먼저 것을 찾는다.
     Result<void> AddItem(SkeletonItem item, NamePool& names) noexcept;
+    // 글 text와 함께 항목을 더한다. 찾을 수 있게 하지는 않는다.
+    Result<void> AddRow(SkeletonItem item, StringView text) noexcept;
+    Result<void> AddExtra(const SkeletonExtraRow& row) noexcept;
     // 이름이 name인 본이나 가상 본이다(없으면 NoSkeletonItem).
     uint32 FindJoint(Name name) const noexcept;
     Result<void> LinkChildren() noexcept;
@@ -175,6 +189,12 @@ private:
     HashMap<Name, uint32> virtualBones_;
     HashMap<Name, uint32> skeletonSockets_;
     HashMap<Name, uint32> meshSockets_;
+    // 더한 행의 글이다. 다시 더할 때 이것만 비운다.
+    String extraText_;
+    // 더한 행의 번호마다 항목 번호다.
+    HashMap<uint32, uint32> extras_;
+    // 더한 행을 뺀 항목의 수다.
+    usize assetItems_ = 0;
     Array<BoneBlendProfile> blendProfiles_;
     bool hasSkeleton_ = false;
 };

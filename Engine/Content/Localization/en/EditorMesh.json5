@@ -1744,9 +1744,6 @@
     "SkeletonTree.BlendProfile.WeightHeading": {
       "source": "Blend Profiles - Weight"
     },
-    "SkeletonTree.BonePicker.Search": {
-      "source": "Search..."
-    },
     "SkeletonTree.BoneReductionHeading": {
       "source": "LOD Bone Reduction"
     },

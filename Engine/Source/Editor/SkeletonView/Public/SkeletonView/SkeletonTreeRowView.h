@@ -8,6 +8,7 @@
 #include <SkeletonView/SkeletonItemRef.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Element.h>
+#include <UiCore/VectorImageKey.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
 namespace rocks::ui {
@@ -73,6 +74,10 @@ protected:
     virtual Result<void> BindName(uint32 item) noexcept;
     // 이름 열 뒤의 칸을 맞춘다. 기본은 아무것도 하지 않는다.
     virtual Result<void> BindCells(uint32 item) noexcept;
+    // 행의 아이콘이다. 기본은 본과 소켓의 것이고, Extra는 더한 쪽이 이어받아 준다.
+    virtual ui::VectorImageKey IconOf(const SkeletonItem& entry) const noexcept;
+    // 이름을 기울여 쓸지다. 기본은 지금 그리는 LOD가 쓰지 않는 본이다.
+    virtual bool IsSlanted(const SkeletonItem& entry) const noexcept;
     // 행의 도움말이다.
     virtual Text ToolTipOf(const SkeletonItem& entry) const noexcept;
     // 이름의 칸을 row의 x부터 놓고 쓴 폭을 돌려준다. 폭은 width를 넘지 않는다.
@@ -83,7 +88,7 @@ protected:
     // ---- 이어받는 쪽이 쓰는 것 ----
 
     // 이름의 글자 색이다. 거르기로 자리만 지키는 항목과 메시에 쓰이지 않는 본은 흐리다.
-    ui::ColorRef TitleColorOf(uint32 item) const noexcept;
+    virtual ui::ColorRef TitleColorOf(uint32 item) const noexcept;
     // 기본 이름 레이블을 보이거나 접는다.
     void ShowTitle(bool shown) noexcept;
     // child를 row의 x에 높이 가운데로 놓는다.

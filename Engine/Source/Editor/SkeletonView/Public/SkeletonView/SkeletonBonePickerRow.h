@@ -21,7 +21,7 @@ inline constexpr float SkeletonBonePickerRowHeight = 20.0f;
 
 // 본 고르개의 행이다(Docs/Design/MeshEditor 17.9절): 펼침 화살표와 이름. 바탕은 목록이 칠한다.
 // 고르개가 행을 다시 쓰므로 Bind가 값을 바꾼다. 소유 스레드 전용이다.
-class SkeletonBonePickerRow final : public ui::Element {
+class ROCKS_SKELETONVIEW_API SkeletonBonePickerRow final : public ui::Element {
     ROCKS_UI_ELEMENT(SkeletonBonePickerRow, ui::Element)
 
 public:
