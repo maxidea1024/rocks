@@ -913,6 +913,10 @@
     "ToolElements.FilterBar.BulkOptions": {
       "source": "Bulk Filter Options"
     },
+    "ToolElements.FilterBar.CategoryFilters": {
+      "source": "{Category} Filters",
+      "note": "Menu heading and entry for all filters of a category, for example Basic."
+    },
     "ToolElements.FilterBar.DisableAll": {
       "source": "Disable All Filters"
     },
@@ -934,6 +938,10 @@
     },
     "ToolElements.FilterBar.Options": {
       "source": "Filter Options"
+    },
+    "ToolElements.FilterBar.OtherFilters": {
+      "source": "Other Filters",
+      "note": "Menu heading above the remaining filter categories."
     },
     "ToolElements.FilterBar.Remove": {
       "source": "Remove: {Filter}",
@@ -960,6 +968,14 @@
     },
     "ToolElements.FilterBar.ResetToolTip": {
       "source": "Resets current filter selection"
+    },
+    "ToolElements.FilterBar.TypeFilters": {
+      "source": "Type Filters",
+      "note": "Menu heading above the categories of type filters."
+    },
+    "ToolElements.FilterBar.TypeToolTip": {
+      "source": "Filter by {Filter}",
+      "note": "Filter is a type name, for example Static Mesh."
     },
     "ToolElements.FlameChart.EventToolTip": {
       "source": "{Name}\nDuration: {Duration}\nStart: {Start}",

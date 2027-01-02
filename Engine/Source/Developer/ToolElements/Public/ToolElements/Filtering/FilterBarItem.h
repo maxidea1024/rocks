@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Localization/Text.h>
 #include <UiCore/ThemeColors.h>
+#include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
 
@@ -15,6 +17,17 @@ struct FilterBarItem {
     Text name{};
     Text category{};
     ThemeSlot color = ThemeSlot::Primary;
+    // 메뉴에서 이 필터를 함께 보일 다른 범주다(UE FCustomClassFilterData::AddCategory). 칩은 하나고
+    // 판정도 category로만 한다. category와 같은 것과 겹친 것은 한 번만 보인다. Construct 동안만
+    // 빌린다.
+    //   const Text more[] = {Loc("Actors.Geometry", "Geometry")};
+    //   items[0].extraCategories = more;
+    Span<const Text> extraCategories{};
+    // 메뉴 항목의 아이콘과 설명이다. 타입 필터의 설명이 비면 "Filter by 이름"이다.
+    VectorImageKey icon{};
+    Text toolTip{};
+    // 에셋이나 Actor의 타입을 고르는 필터인지다. SubMenus 메뉴가 "Type Filters"에 이름순으로 둔다.
+    bool isType = false;
 };
 
 } // namespace rocks::ui

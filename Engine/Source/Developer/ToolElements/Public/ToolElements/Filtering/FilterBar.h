@@ -3,7 +3,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Text/String.h>
+#include <Localization/TextContext.h>
+#include <ToolElements/Filtering/FilterBarCategory.h>
 #include <ToolElements/Filtering/FilterBarItem.h>
+#include <ToolElements/Filtering/FilterBarMenuLayout.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -11,13 +14,16 @@ namespace rocks::ui {
 class Button;
 class FilterChip;
 class MenuAnchor;
+class MenuBuilder;
+struct MenuAction;
 class TextShaper;
 class WrapStack;
 
 // 켤 수 있는 필터 칩 줄이다(Docs/Design/UiToolkit 41.1절 — UE SBasicFilterBar·SFilter).
 // - 앞의 깔때기 아이콘 단추(툴팁 "Open the Add Filter Menu to add or manage filters.")는 필터
 //   목록 메뉴를 연다: 맨 위 "Reset Filters"(칩을 모두 지움 — 칩이 없으면 쓸 수 없음), 그 아래 범주
-//   묶음마다 체크 항목(고르면 칩을 더하고 켜며, 체크된 것을 고르면 칩을 지운다).
+//   묶음마다 체크 항목(고르면 칩을 더하고 켜며, 체크된 것을 고르면 칩을 지운다). 범주가 많으면
+//   Args::menuLayout으로 하위 메뉴에 나눈다.
 // - 칩은 색 띠 + 이름이다. 누르면 켬·끔(꺼진 칩은 흐리다), Ctrl+누름은 모두 켬, Alt+누름은 모두 끔,
 //   두 번 누름은 이것만 켬, 가운데 단추는 지움이다.
 // - 칩 문맥 메뉴(오른쪽 단추·Shift+F10): "Filter Options"(Remove: 이름, Enable Only This: 이름),
@@ -48,6 +54,13 @@ public:
         // 참이면 추가 단추를 칩 줄에 넣지 않는다. 호출자가 DetachedAddButton을 다른 자리(보통 검색
         // 상자 왼쪽)에 놓는다. 칩이 하나도 없으면 막대의 높이는 0이다.
         bool detachAddButton = false;
+        // 추가 메뉴에서 범주를 놓는 모양이다.
+        FilterBarMenuLayout menuLayout = FilterBarMenuLayout::Sections;
+        // 범주의 설명과 아이콘이다(복제해 쥔다).
+        Span<const FilterBarCategory> categories{};
+        // SubMenus에서 하위 메뉴 대신 맨 위에 펼칠 타입 범주다(UE CategoryToExpand). 그 범주에 타입
+        // 필터가 없으면 펼치지 않는다.
+        Text expandedCategory{};
         // 칩 집합·켬이 바뀐 직후 동기로 부른다. 콜백 안에서 막대를 바꿔도 된다(다시 알린다).
         Delegate<void()> onChanged{};
     };
@@ -104,6 +117,8 @@ private:
     struct Entry {
         Text name;
         Text category;
+        Text toolTip;
+        VectorImageKey icon{};
         ThemeSlot color = ThemeSlot::Primary;
         SharedPtr<FilterChip> chip;
         // 칩 안 이름 글자다(띠와의 간격을 다시 넣는다 — 부모는 칩 안 가로 줄).
@@ -111,6 +126,33 @@ private:
         bool enabled = false;
     };
 
+    // 추가 메뉴의 범주 하나다. 같은 이름이라도 타입 필터와 나머지는 따로다.
+    struct Category {
+        explicit Category(Allocator& allocator) noexcept : items(allocator) {
+        }
+
+        Text name;
+        Text toolTip;
+        VectorImageKey icon{};
+        bool isType = false;
+        // 필터 번호다(더한 순서).
+        Array<usize> items;
+    };
+
+    // item을 name 범주에 넣는다. 범주가 없으면 만든다.
+    Result<void> AddToCategory(const Text& name, bool isType, usize item,
+                               Span<const FilterBarCategory> details) noexcept;
+    // 이 창의 문구 문맥이다(이름순 정렬). 트리 밖이면 원문이다.
+    TextContextSnapshot MenuTextContext() const noexcept;
+    void AddFilterRow(MenuBuilder& menu, usize index) noexcept;
+    // 범주 전체를 켜고 끄는 항목의 동작이다. 일부만 더해졌으면 미정으로 보인다.
+    MenuAction MakeCategoryAction(usize category) noexcept;
+    void AddCategorySubMenu(MenuBuilder& menu, usize category) noexcept;
+    Result<void> AddSubMenuSections(MenuBuilder& menu) noexcept;
+    usize AddedCount(const Category& category) const noexcept;
+    // 범주의 필터를 모두 더하거나 지우고 한 번 알린다(UE FilterByTypeCategory).
+    Result<void> ToggleCategory(usize category) noexcept;
+    Result<void> AttachChip(usize index, bool enabled) noexcept;
     Result<SharedPtr<FilterChip>> MakeChip(usize index) noexcept;
     Result<SharedPtr<Element>> MakeAddMenu() noexcept;
     Result<SharedPtr<Element>> MakeChipMenu() noexcept;
@@ -125,6 +167,9 @@ private:
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     Array<Entry> entries_;
+    Array<Category> categories_;
+    FilterBarMenuLayout menuLayout_ = FilterBarMenuLayout::Sections;
+    Text expandedCategory_;
     float fontSize_ = 0;
     // 테마 키에서 푼 여백이다(만들 때 기본 단계 값 — Construct·ApplyStyles가 읽는다).
     float spacing_;

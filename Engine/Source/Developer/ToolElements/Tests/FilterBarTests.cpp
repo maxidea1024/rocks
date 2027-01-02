@@ -487,6 +487,107 @@ TEST(ToolElements_FilterBarDetachesItsAddButton) {
     CHECK(add->Open().Error() == ErrorCode::NotReady);
 }
 
+// 하위 메뉴 모양(Docs/Design/UiToolkit 41.1절 3 — UE SAssetFilterBar): 펼친 범주, 이름순 타입
+// 범주, 나머지 범주, 범주 전체 켜고 끄기, 한 필터가 여러 범주에 드는 것.
+TEST(ToolElements_FilterBarSubMenuLayout) {
+    FilterBarBench bench;
+    auto shaper =
+        SharedPtr<test::ToolElementsTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<FilterBar>::TryMake(bench.allocator, bench.allocator, shaper.Value());
+    auto root = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(made && root);
+    constexpr TextLiteral common = Loc("Test.Filter.Common", "Common");
+    constexpr TextLiteral geometry = Loc("Test.Filter.Geometry", "Geometry");
+    constexpr TextLiteral audio = Loc("Test.Filter.Audio", "Audio");
+    constexpr TextLiteral state = Loc("Test.Filter.State", "State");
+    // 같은 범주를 두 번 적어도 한 번만 보인다.
+    const Text more[] = {geometry, common};
+    const FilterBarItem items[] = {
+        {.name = FilterTestMesh, .category = common, .extraCategories = more, .isType = true},
+        {.name = Loc("Test.Filter.Light", "Light"), .category = common, .isType = true},
+        {.name = Loc("Test.Filter.Brush", "Brush"), .category = geometry, .isType = true},
+        {.name = Loc("Test.Filter.Sound", "Sound"), .category = audio, .isType = true},
+        {.name = Loc("Test.Filter.Modified", "Modified"), .category = state},
+        {.name = Loc("Test.Filter.Hidden", "Hidden"), .category = state}};
+    int32 changes = 0;
+    REQUIRE(made.Value()->Construct(
+        {.filters = items,
+         .menuLayout = FilterBarMenuLayout::SubMenus,
+         .expandedCategory = common,
+         .onChanged = Delegate<void()>::CreateLambda([&changes]() noexcept { ++changes; })}));
+    bench.root = root.Value();
+    bench.bar = made.Value();
+    FilterBar& bar = *bench.bar;
+    REQUIRE(bench.root->TryAddChild(bench.bar));
+    bench.app.SetRoot(bench.root);
+    REQUIRE(bench.Frame());
+    MenuAnchor& add = *bar.AddButton();
+    const auto open = [&bench, &add]() noexcept { return bench.Click(add) && bench.Frame(); };
+    REQUIRE(open());
+    CHECK(FilterBarBench::CountHeadings(add) == 3);
+    CHECK(FilterBarBench::HasHeading(add, "COMMON FILTERS") &&
+          FilterBarBench::HasHeading(add, "TYPE FILTERS") &&
+          FilterBarBench::HasHeading(add, "OTHER FILTERS"));
+    // 펼친 범주는 전체 항목과 그 타입이고, 하위 메뉴로는 다시 나오지 않는다.
+    MenuRow* all = FilterBarBench::FindRow(add, "Common Filters");
+    REQUIRE(all && FilterBarBench::FindRow(add, "Mesh") && FilterBarBench::FindRow(add, "Light"));
+    CHECK(!all->HasSubMenu() && !FilterBarBench::FindRow(add, "Common"));
+    CHECK(!FilterBarBench::FindRow(add, "Brush"));
+    // 타입 범주는 이름순(Audio, Geometry), 그 뒤가 나머지(State)다.
+    const auto place = [&add](const MenuRow* row) noexcept {
+        MenuPanel* panel = FilterBarBench::Panel(add);
+        usize index = 0;
+        while (index < panel->ChildCount() && panel->ChildAt(index) != row) {
+            ++index;
+        }
+
+        return index;
+    };
+    MenuRow* audioRow = FilterBarBench::FindRow(add, "Audio");
+    MenuRow* geometryRow = FilterBarBench::FindRow(add, "Geometry");
+    MenuRow* stateRow = FilterBarBench::FindRow(add, "State");
+    REQUIRE(audioRow && geometryRow && stateRow);
+    CHECK(geometryRow->HasSubMenu() && geometryRow->CheckKind() == MenuCheckKind::Check);
+    CHECK(place(audioRow) < place(geometryRow) && place(geometryRow) < place(stateRow));
+    // 하위 메뉴 안의 타입도 이름순이다(Brush, Mesh).
+    REQUIRE(geometryRow->OpenSubMenuFocused(0));
+    REQUIRE(bench.Frame());
+    const MenuRow* brush = FilterBarBench::FindRow(*geometryRow, "Brush");
+    const MenuRow* mesh = FilterBarBench::FindRow(*geometryRow, "Mesh");
+    MenuPanel* geometryPanel = FilterBarBench::Panel(*geometryRow);
+    REQUIRE(brush && mesh && geometryPanel);
+    CHECK(geometryPanel->ChildCount() == 2 && geometryPanel->ChildAt(0) == brush);
+
+    // 전체 항목은 범주의 타입을 모두 더하고 한 번 알린다.
+    REQUIRE(bench.Click(*all));
+    CHECK(bar.IsEnabled(0) && bar.IsEnabled(1) && !bar.IsAdded(2) && changes == 1);
+    REQUIRE(bench.Frame());
+    REQUIRE(open());
+    CHECK(FilterBarBench::FindRow(add, "Common Filters")->IsChecked());
+    // Geometry에는 Mesh만 더해졌다. 일부만 더해진 타입 범주를 누르면 지운다.
+    geometryRow = FilterBarBench::FindRow(add, "Geometry");
+    REQUIRE(geometryRow);
+    CHECK(!geometryRow->IsChecked() && geometryRow->IsUndetermined());
+    REQUIRE(bench.Click(*geometryRow));
+    CHECK(!bar.IsAdded(0) && bar.IsAdded(1) && changes == 2);
+
+    // 나머지 범주는 일부만 더해졌으면 마저 더한다.
+    REQUIRE(bar.AddFilter(4));
+    REQUIRE(bench.Frame());
+    REQUIRE(open());
+    stateRow = FilterBarBench::FindRow(add, "State");
+    REQUIRE(stateRow && stateRow->IsUndetermined());
+    REQUIRE(bench.Click(*stateRow));
+    CHECK(bar.IsAdded(4) && bar.IsAdded(5) && changes == 4);
+    REQUIRE(bench.Frame());
+    REQUIRE(open());
+    stateRow = FilterBarBench::FindRow(add, "State");
+    REQUIRE(stateRow && stateRow->IsChecked());
+    REQUIRE(bench.Click(*stateRow));
+    CHECK(!bar.IsAdded(4) && !bar.IsAdded(5) && changes == 5);
+}
+
 // 범주 묶기(Docs/Design/Localization 9.2c절 LZ2c3c1): 빈 범주 두 형태(빈 Text·FromValue(""))는 제목
 // 없는 한 묶음이고, 글자가 같은 FromValue 범주 둘은 한 묶음이다(Text::IsIdentical — 깊은 비교).
 TEST(ToolElements_FilterBarGroupsCategoriesByIdentity) {

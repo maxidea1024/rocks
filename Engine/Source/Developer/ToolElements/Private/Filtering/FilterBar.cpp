@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
+#include <Localization/TextSort.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/ToolElementsLog.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -38,6 +39,20 @@ constexpr TextLiteral FilterAddToolTip =
 constexpr TextLiteral FilterResetLabel = Loc("ToolElements.FilterBar.Reset", "Reset Filters");
 constexpr TextLiteral FilterResetToolTip =
     Loc("ToolElements.FilterBar.ResetToolTip", "Resets current filter selection");
+// 하위 메뉴 모양의 제목과 설명이다(UE SAssetFilterBar 1050·1148행, SBasicFilterBar 1655행,
+// AssetFilterBar.cpp 51행).
+constexpr TextLiteral FilterTypeHeading =
+    Loc("ToolElements.FilterBar.TypeFilters", "Type Filters",
+        {.note = "Menu heading above the categories of type filters."});
+constexpr TextLiteral FilterOtherHeading =
+    Loc("ToolElements.FilterBar.OtherFilters", "Other Filters",
+        {.note = "Menu heading above the remaining filter categories."});
+constexpr TextLiteral FilterCategoryHeading =
+    Loc("ToolElements.FilterBar.CategoryFilters", "{Category} Filters",
+        {.note = "Menu heading and entry for all filters of a category, for example Basic."});
+constexpr TextLiteral FilterTypeToolTip =
+    Loc("ToolElements.FilterBar.TypeToolTip", "Filter by {Filter}",
+        {.note = "Filter is a type name, for example Static Mesh."});
 constexpr TextLiteral FilterOptionsHeading =
     Loc("ToolElements.FilterBar.Options", "Filter Options");
 // 칩 이름이 든 항목은 서식이다(UE "Remove: {0}" 등 — Filter는 필터 이름 Text).
@@ -81,7 +96,7 @@ bool SameFilterCategory(const Text& a, const Text& b) noexcept {
 
 FilterBar::FilterBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), entries_(allocator),
-      spacing_(DefaultMetricValue(FilterBarSpacingMetric)),
+      categories_(allocator), spacing_(DefaultMetricValue(FilterBarSpacingMetric)),
       chipLabelGap_(DefaultMetricValue(FilterBarChipLabelGapMetric)),
       chipPadding_(DefaultMetricValue(FilterBarChipPaddingMetric)) {
 }
@@ -122,10 +137,29 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
         entry.name = item.name.Clone();
         entry.category = item.category.Clone();
         entry.color = item.color;
-        if (auto copied = entries_.TryPushBack(Move(entry)); !copied) {
+        entry.icon = item.icon;
+        entry.toolTip = item.toolTip.IsEmpty() && item.isType
+                            ? FilterTypeToolTip.Format({{"Filter", item.name}})
+                            : item.toolTip.Clone();
+        const usize index = entries_.Size();
+        auto copied = entries_.TryPushBack(Move(entry));
+        if (copied) {
+            copied = AddToCategory(item.category, item.isType, index, args.categories);
+        }
+
+        for (const Text& extra : item.extraCategories) {
+            if (copied) {
+                copied = AddToCategory(extra, item.isType, index, args.categories);
+            }
+        }
+
+        if (!copied) {
             return copied;
         }
     }
+
+    menuLayout_ = args.menuLayout;
+    expandedCategory_ = Move(args.expandedCategory);
 
     auto row = SharedPtr<WrapStack>::TryMake(allocator_, allocator_);
     auto add = SharedPtr<ActionButton>::TryMake(allocator_, allocator_, shaper_);
@@ -346,11 +380,20 @@ Result<void> FilterBar::AddFilter(usize index, bool enabled) noexcept {
                                                               : ErrorCode::NotReady);
     }
 
-    Entry& entry = entries_[index];
-    if (entry.chip) {
+    if (entries_[index].chip) {
         return SetFilterEnabled(index, enabled);
     }
 
+    auto attached = AttachChip(index, enabled);
+    if (attached) {
+        Changed();
+    }
+
+    return attached;
+}
+
+Result<void> FilterBar::AttachChip(usize index, bool enabled) noexcept {
+    Entry& entry = entries_[index];
     auto chip = MakeChip(index);
     if (!chip) {
         return Result<void>::Failure(chip.Error());
@@ -364,7 +407,6 @@ Result<void> FilterBar::AddFilter(usize index, bool enabled) noexcept {
     entry.chip = chip.Value();
     entry.enabled = enabled;
     ApplyChipLook(entry);
-    Changed();
     return Result<void>::Success();
 }
 
@@ -511,6 +553,193 @@ MenuAnchor* FilterBar::ChipMenu() const noexcept {
     return chipMenu_.Get();
 }
 
+Result<void> FilterBar::AddToCategory(const Text& name, bool isType, usize item,
+                                      Span<const FilterBarCategory> details) noexcept {
+    for (Category& category : categories_) {
+        if (category.isType == isType && SameFilterCategory(category.name, name)) {
+            return category.items.Contains(item) ? Result<void>::Success()
+                                                 : category.items.TryPushBack(item);
+        }
+    }
+
+    Category category(allocator_);
+    category.name = name.Clone();
+    category.isType = isType;
+    for (const FilterBarCategory& detail : details) {
+        if (SameFilterCategory(detail.name, name)) {
+            category.toolTip = detail.toolTip.Clone();
+            category.icon = detail.icon;
+        }
+    }
+
+    auto added = category.items.TryPushBack(item);
+    return added ? categories_.TryPushBack(Move(category)) : Move(added);
+}
+
+TextContextSnapshot FilterBar::MenuTextContext() const noexcept {
+    const UiHostServices* host = FindUiHostServices();
+    return host && host->TextContext().IsValid() ? host->TextContext()
+                                                 : TextContextSnapshot::Source();
+}
+
+usize FilterBar::AddedCount(const Category& category) const noexcept {
+    usize count = 0;
+    for (const usize index : category.items) {
+        count += IsAdded(index) ? 1 : 0;
+    }
+
+    return count;
+}
+
+Result<void> FilterBar::ToggleCategory(usize category) noexcept {
+    // 알림이 막대를 바꿀 수 있으므로 모두 마친 뒤 한 번 알린다.
+    const Category& target = categories_[category];
+    const usize added = AddedCount(target);
+    // 일부만 더해졌으면 타입 범주는 지우고 나머지 범주는 마저 더한다(UE IsTypeCategoryInUse는
+    // 하나라도, IsFrontendFilterCategoryInUse는 모두 쓰일 때 참이다).
+    const bool removes = target.isType ? added > 0 : added == target.items.Size();
+    Result<void> done = Result<void>::Success();
+    bool changed = false;
+    for (const usize index : target.items) {
+        if (!done || IsAdded(index) != removes) {
+            continue;
+        }
+
+        done = !removes                      ? AttachChip(index, true)
+               : DetachChip(entries_[index]) ? Result<void>::Success()
+                                             : Result<void>::Failure(ErrorCode::NotFound);
+        changed = changed || static_cast<bool>(done);
+    }
+
+    if (changed) {
+        Changed();
+    }
+
+    return done;
+}
+
+void FilterBar::AddFilterRow(MenuBuilder& menu, usize index) noexcept {
+    FilterBar* self = this;
+    menu.AddEntry(entries_[index].name,
+                  {.execute = Delegate<void()>::CreateLambda([self, index]() noexcept {
+                       auto toggled = self->IsAdded(index) ? self->RemoveFilter(index)
+                                                           : self->AddFilter(index);
+                       if (!toggled) {
+                           Log::Warning(LogToolElements,
+                                        "A filter could not be added or removed: {Error}",
+                                        ErrorCodeName(toggled.Error()));
+                       }
+                   }),
+                   .isChecked = Delegate<bool()>::CreateLambda(
+                       [self, index]() noexcept { return self->IsAdded(index); }),
+                   .check = MenuCheckKind::Check,
+                   .icon = entries_[index].icon,
+                   .toolTip = entries_[index].toolTip.Clone()});
+}
+
+MenuAction FilterBar::MakeCategoryAction(usize category) noexcept {
+    FilterBar* self = this;
+    return {.execute = Delegate<void()>::CreateLambda([self, category]() noexcept {
+                if (auto toggled = self->ToggleCategory(category); !toggled) {
+                    Log::Warning(LogToolElements,
+                                 "A filter category could not be added or removed: {Error}",
+                                 ErrorCodeName(toggled.Error()));
+                }
+            }),
+            .isChecked = Delegate<bool()>::CreateLambda([self, category]() noexcept {
+                const Category& target = self->categories_[category];
+                return self->AddedCount(target) == target.items.Size();
+            }),
+            .isUndetermined = Delegate<bool()>::CreateLambda([self, category]() noexcept {
+                const Category& target = self->categories_[category];
+                const usize added = self->AddedCount(target);
+                return added > 0 && added < target.items.Size();
+            }),
+            .check = MenuCheckKind::Check,
+            .toolTip = categories_[category].toolTip.Clone()};
+}
+
+void FilterBar::AddCategorySubMenu(MenuBuilder& menu, usize category) noexcept {
+    FilterBar* self = this;
+    menu.AddSubMenu(
+        categories_[category].name,
+        MenuFill::CreateLambda([self, category](MenuBuilder& sub) noexcept -> Result<void> {
+            const Category& source = self->categories_[category];
+            Array<usize> order(self->allocator_);
+            if (auto copied = order.TryAppend(source.items.View()); !copied) {
+                return copied;
+            }
+
+            // 타입은 이름순, 나머지는 더한 순서다(UE).
+            if (source.isType) {
+                auto sorted = SortByShownText(order.View(), self->MenuTextContext(),
+                                              [self](usize index, ShownTextKey& key) noexcept {
+                                                  return key.Append(self->entries_[index].name);
+                                              });
+                if (!sorted) {
+                    return sorted;
+                }
+            }
+
+            for (const usize index : order) {
+                self->AddFilterRow(sub, index);
+            }
+
+            return Result<void>::Success();
+        }),
+        MakeCategoryAction(category));
+}
+
+Result<void> FilterBar::AddSubMenuSections(MenuBuilder& menu) noexcept {
+    Array<usize> types(allocator_);
+    for (usize i = 0; i < categories_.Size(); ++i) {
+        const Category& category = categories_[i];
+        if (!category.isType) {
+            continue;
+        }
+
+        if (expandedCategory_.IsEmpty() || !SameFilterCategory(category.name, expandedCategory_)) {
+            if (auto added = types.TryPushBack(i); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        const Text heading = FilterCategoryHeading.Format({{"Category", category.name}});
+        menu.BeginSection(heading);
+        MenuAction all = MakeCategoryAction(i);
+        all.icon = category.icon;
+        menu.AddEntry(heading, Move(all));
+        menu.AddSeparator();
+        for (const usize index : category.items) {
+            AddFilterRow(menu, index);
+        }
+    }
+
+    auto sorted = SortByShownText(types.View(), MenuTextContext(),
+                                  [this](usize index, ShownTextKey& key) noexcept {
+                                      return key.Append(categories_[index].name);
+                                  });
+    if (!sorted) {
+        return sorted;
+    }
+
+    menu.BeginSection(FilterTypeHeading);
+    for (const usize index : types) {
+        AddCategorySubMenu(menu, index);
+    }
+
+    menu.BeginSection(FilterOtherHeading);
+    for (usize i = 0; i < categories_.Size(); ++i) {
+        if (!categories_[i].isType) {
+            AddCategorySubMenu(menu, i);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<SharedPtr<Element>> FilterBar::MakeAddMenu() noexcept {
     auto context = MenuContext::ForElement(allocator_, *this, shaper_, *addButton_);
     if (!context) {
@@ -526,37 +755,19 @@ Result<SharedPtr<Element>> FilterBar::MakeAddMenu() noexcept {
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RemoveAll(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->HasAnyFilters(); }),
+         .icon = icons::ResetToDefault,
          .toolTip = FilterResetToolTip});
-    // 범주마다 묶음이다(처음 나온 순서). 체크는 칩이 있는지다.
-    for (usize first = 0; first < entries_.Size(); ++first) {
-        bool seen = false;
-        for (usize before = 0; before < first && !seen; ++before) {
-            seen = SameFilterCategory(entries_[before].category, entries_[first].category);
+    if (menuLayout_ == FilterBarMenuLayout::SubMenus) {
+        if (auto added = AddSubMenuSections(menu); !added) {
+            return Result<SharedPtr<Element>>::Failure(added.Error());
         }
-
-        if (seen) {
-            continue;
-        }
-
-        menu.BeginSection(entries_[first].category);
-        for (usize i = first; i < entries_.Size(); ++i) {
-            if (!SameFilterCategory(entries_[i].category, entries_[first].category)) {
-                continue;
+    } else {
+        // 범주마다 묶음이다(처음 나온 순서). 체크는 칩이 있는지다.
+        for (const Category& category : categories_) {
+            menu.BeginSection(category.name);
+            for (const usize index : category.items) {
+                AddFilterRow(menu, index);
             }
-
-            menu.AddEntry(entries_[i].name,
-                          {.execute = Delegate<void()>::CreateLambda([self, i]() noexcept {
-                               auto toggled =
-                                   self->IsAdded(i) ? self->RemoveFilter(i) : self->AddFilter(i);
-                               if (!toggled) {
-                                   Log::Warning(LogToolElements,
-                                                "A filter could not be added or removed: {Error}",
-                                                ErrorCodeName(toggled.Error()));
-                               }
-                           }),
-                           .isChecked = Delegate<bool()>::CreateLambda(
-                               [self, i]() noexcept { return self->IsAdded(i); }),
-                           .check = MenuCheckKind::Check});
         }
     }
 
