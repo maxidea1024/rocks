@@ -323,6 +323,7 @@ EditorViewportGizmoState LevelViewportGizmo::MakeState(const EditorViewportGizmo
     state.mode = mode_;
     state.frame = frame;
     state.dpiScale = dpiScale;
+    state.axisScale = snapping_ != nullptr ? snapping_->GizmoScale() : 1.0f;
     const EditorViewportGizmoTarget* target = drag_.IsActive() ? dragTarget_ : ModeTarget();
     if (target == nullptr) {
         return state;
@@ -495,7 +496,11 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         DropLostTargets(*world);
     }
 
-    if (!ApplyDelta(drag_.Update(pixel))) {
+    const EditorViewportSnap snap =
+        snapping_ != nullptr ? snapping_->Current() : EditorViewportSnap{};
+    // 축 사이의 비를 지키지 않으면 결과 크기를 축마다 맞춘다.
+    const double scaleGrid = snap.preserveNonUniformScale ? 0.0 : snap.scale;
+    if (!ApplyDelta(drag_.Update(pixel, snap), scaleGrid)) {
         failed_ = true;
     }
 
@@ -744,7 +749,8 @@ void LevelViewportGizmo::DropLostTargets(World& world) noexcept {
     (void)targets_.TryResize(kept);
 }
 
-bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept {
+bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta,
+                                    double scaleGrid) noexcept {
     if (dragTarget_ != nullptr) {
         // 아직 움직이지 않은 걸음은 주지 않는다. 한 번 움직였으면 제자리로 돌아온 걸음도 준다.
         const bool moved = !IsIdentityDelta(delta);
@@ -796,7 +802,9 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
                 // ScaleSignModifier).
                 const double sign = start < -GizmoZeroScale ? -1.0 : 1.0;
                 const double wanted = zeroed ? start + (factor - 1.0) * sign : start * factor;
-                const double scaled = ClampScale(wanted, start);
+                // 잡지 않은 축은 그대로 둔다.
+                const double scaled =
+                    ClampScale(factor != 1.0 ? SnapToGrid(wanted, scaleGrid) : wanted, start);
                 AxisOf(relativeScale, axis) = scaled;
                 AxisOf(ratio, axis) = math::Abs(start) > GizmoZeroScale ? scaled / start : 1.0;
             }

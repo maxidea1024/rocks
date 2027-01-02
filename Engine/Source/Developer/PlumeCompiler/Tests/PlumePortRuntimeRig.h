@@ -593,6 +593,10 @@ struct RuntimeRun {
 
             if (source.type == PlumeEnsureFixturePorts().port) {
                 table.entries[index] = scale;
+            } else if (source.kind == PlumePortSourceKind::Collection) {
+                // 컬렉션 자리는 스크립트가 없다(script −1 — 실행 객체는 인스턴스의 컬렉션 저장소가
+                // 준다). 공유 표에 주면 거부되는지 보도록 입자 쪽 객체를 넣는다(시험이 비운다).
+                table.entries[index] = particle;
             } else if (source.script == RuntimeSystemUpdate) {
                 table.entries[index] = system;
             } else {

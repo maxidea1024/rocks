@@ -177,7 +177,11 @@ TEST(ToolElements_DockSidebarGivesTheRoomAndTakesItBack) {
     // 닫힌 서랍은 트리에 노출하지 않는다.
     CHECK(!bench.IsActiveChild(area.SidebarDrawer("Outliner")));
     const float sidebar = SidebarBench::Width(*button);
-    CHECK(SidebarBench::Left(*bench.bodies[Viewport]) == sidebar + 2.0f);
+    // UE 사이드바 값이다: 폭 25, 단추 최대 길이 160, 첫 단추 위 39, 내용과 붙음.
+    CHECK(sidebar == 25.0f);
+    CHECK(button->GetGeometry().size.y == 160.0f);
+    CHECK(button->GetGeometry().render.Apply({}).y == 39.0f);
+    CHECK(SidebarBench::Left(*bench.bodies[Viewport]) == sidebar);
     CHECK(SidebarBench::Width(*bench.bodies[Viewport]) > viewportWidth);
 
     // 오른쪽 묶음의 탭은 오른쪽으로 간다.
@@ -217,6 +221,7 @@ TEST(ToolElements_DockSidebarDrawerOpensAndClosesByPresses) {
     REQUIRE(drawer);
     CHECK(bench.IsActiveChild(drawer));
     CHECK(content->IsWithin(*drawer));
+    CHECK(area.IsCurrentTab("Outliner"));
     // 폭 비율은 접기 전 독 내용 폭에 대한 몫이다.
     CHECK(math::Abs(drawer->CurrentExtent() / drawer->GetGeometry().size.x -
                     outlinerWidth / SidebarWindow.x) < 0.01f);
@@ -230,6 +235,7 @@ TEST(ToolElements_DockSidebarDrawerOpensAndClosesByPresses) {
     // 밖을 누르면 접히고 초점을 내놓는다.
     bench.Click(SidebarBench::Center(*bench.bodies[Details]));
     CHECK(!area.IsActive("Outliner"));
+    CHECK(!area.IsCurrentTab("Outliner"));
     REQUIRE(bench.Frames());
     CHECK(!bench.IsActiveChild(drawer));
     CHECK(!bench.app.GetFocus(0));

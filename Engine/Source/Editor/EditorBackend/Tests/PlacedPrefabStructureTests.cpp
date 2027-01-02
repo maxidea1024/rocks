@@ -183,6 +183,45 @@ TEST(PlacedPrefabStructure_RemovedComponentIsSaved) {
     CHECK(scene.ComponentCount(actors[0]) + scene.ComponentCount(actors[1]) == 2 * before - 1);
 }
 
+// 더한 컴포넌트를 지웠다가 undo로 되살린 뒤 다른 것을 지워 회수가 돌아도, 되살린 것은 남고
+// 저장된다.
+TEST(PlacedPrefabStructure_RevivedComponentSurvivesCollection) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StructureScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    const ObjectHandle actor = scene.expanded.Expanded();
+    const usize before = scene.ComponentCount(actor);
+    const CommandResult kept = scene.Add(actor, GeneratedType<SceneComponent>::Id());
+    const CommandResult other = scene.Add(actor, GeneratedType<SceneComponent>::Id());
+    REQUIRE(kept.IsSuccess() && other.IsSuccess());
+
+    editor::WorldCommands& commands = scene.Levels().StructureCommands();
+    const ObjectHandle first[] = {kept.created};
+    REQUIRE(commands.DestroyObjects(scene.Header(), first).IsSuccess());
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    REQUIRE(scene.History().Undo());
+    REQUIRE(scene.IsAlive(kept.created));
+
+    const ObjectHandle second[] = {other.created};
+    REQUIRE(commands.DestroyObjects(scene.Header(), second).IsSuccess());
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    CHECK(scene.IsAlive(kept.created));
+    CHECK(!scene.IsAlive(other.created));
+    CHECK(scene.ComponentCount(actor) == before + 1);
+
+    // 회수가 돈 뒤에도 지운 쪽은 undo로 돌아온다.
+    REQUIRE(scene.History().Undo());
+    CHECK(scene.IsAlive(kept.created) && scene.IsAlive(other.created));
+    REQUIRE(scene.History().Redo());
+
+    REQUIRE(scene.Reopen());
+    CHECK(scene.ComponentCount(scene.expanded.Expanded()) == before + 1);
+}
+
 // 인스턴스 안의 컴포넌트끼리는 붙이고, Actor의 루트와 밖은 거부한다.
 TEST(PlacedPrefabStructure_AttachesInsideOnly) {
     AssetEnv env;

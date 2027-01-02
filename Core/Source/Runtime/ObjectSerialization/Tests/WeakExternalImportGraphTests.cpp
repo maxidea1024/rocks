@@ -322,6 +322,101 @@ TEST(WeakExternalImport_StageAcceptsDeadWeakOnlyImports) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 편의 복원의 importTypes(Docs/Design/Prefab/40-Pf10cPropagation.ko.md "import의 형"): 형을 준 null
+// import는 빈 참조로 읽는다. 강한 값이 쓰는 자리는 필드와 맞는 형이 있어야 하고, weak만 쓰는 자리는
+// 비워도 된다. null이 아닌 자리의 형은 보지 않는다. 수가 다르면 InvalidArgument다.
+TEST(WeakExternalImport_TypedNullImportsLoadAsNull) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry objects(allocator, types, {0x574549, 6});
+        RootRef<WeakHolder> holder = New<WeakHolder>(objects);
+        RootRef<WeakTarget> weakTarget = New<WeakTarget>(objects);
+        RootRef<WeakTarget> strongTarget = New<WeakTarget>(objects);
+        const ObjectHandle weakHandle = weakTarget.Handle();
+        const ObjectHandle strongHandle = strongTarget.Handle();
+        With(objects, holder.Handle(), [&](WeakHolder& value) noexcept {
+            value.target = WeakObjectRef<WeakTarget>(weakHandle);
+        });
+        SetStrong(objects, holder.Handle(), &WeakHolder::strong, strongHandle);
+        Recorder recorder;
+        auto saved = SaveImporting(allocator, objects, holder.Handle(), &recorder);
+        REQUIRE(saved);
+        const Span<const GraphExternal> externals = saved.Value().Externals();
+        REQUIRE(externals.Size() == 2);
+        const usize weakSlot = externals[0].target == weakHandle ? 0 : 1;
+        const usize strongSlot = 1 - weakSlot;
+        REQUIRE(externals[weakSlot].target == weakHandle);
+        REQUIRE(externals[strongSlot].target == strongHandle);
+
+        const TypeId known = TypeIdOf<WeakTarget>();
+        const TypeId other = TypeIdOf<WeakOther>();
+        const TypeId unregistered{0x6f3a91c5d2e84b07ull, 0x9c5e27b1a4d8f360ull};
+        struct Example {
+            ObjectHandle weak;
+            ObjectHandle strong;
+            TypeId weakType;
+            TypeId strongType;
+            ErrorCode expected;
+        };
+        const Example examples[] = {
+            // 둘 다 비움, weak만 비움, strong만 비움.
+            {{}, {}, known, known, ErrorCode::None},
+            {{}, strongHandle, known, known, ErrorCode::None},
+            {weakHandle, {}, known, known, ErrorCode::None},
+            // weak만 쓰는 자리는 형이 없어도 된다.
+            {{}, {}, TypeId{}, known, ErrorCode::None},
+            // 산 대상의 자리에 준 형은 보지 않는다.
+            {weakHandle, strongHandle, other, unregistered, ErrorCode::None},
+            // 강한 값이 쓰는 자리는 형이 있어야 하고, 필드와 맞고 등록된 것이어야 한다.
+            {{}, {}, known, TypeId{}, ErrorCode::StaleHandle},
+            {{}, {}, known, other, ErrorCode::TypeMismatch},
+            {{}, {}, known, unregistered, ErrorCode::NotFound},
+        };
+        for (const Example& example : examples) {
+            ObjectHandle imports[2];
+            imports[weakSlot] = example.weak;
+            imports[strongSlot] = example.strong;
+            TypeId importTypes[2];
+            importTypes[weakSlot] = example.weakType;
+            importTypes[strongSlot] = example.strongType;
+            ObjectGraphLoadOptions options;
+            options.imports = imports;
+            options.importTypes = importTypes;
+            auto loaded = LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                                          saved.Value().Bytes(), Move(options));
+            if (example.expected != ErrorCode::None) {
+                CHECK(loaded.Error() == example.expected);
+                continue;
+            }
+
+            REQUIRE(loaded);
+            With(objects, loaded.Value().Handle(), [&](WeakHolder& value) noexcept {
+                CHECK(value.target.Handle() == example.weak);
+                CHECK(value.strong.Handle() == example.strong);
+            });
+        }
+
+        // 수가 다르면 내용을 보기 전에 거부한다. 형을 주지 않은 null import는 오류다.
+        const ObjectHandle nulls[2] = {};
+        const TypeId single[] = {known};
+        ObjectGraphLoadOptions mismatched;
+        mismatched.imports = nulls;
+        mismatched.importTypes = single;
+        CHECK(LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                              saved.Value().Bytes(), Move(mismatched))
+                  .Error() == ErrorCode::InvalidArgument);
+        ObjectGraphLoadOptions untyped;
+        untyped.imports = nulls;
+        CHECK(!LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                               saved.Value().Bytes(), Move(untyped)));
+    }
+
+    CHECK(types.Shutdown());
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // import 참조 수(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W3): 노드 값 가운데 mask가
 // 켠 외부 참조를 가리키는 값(강한·weak·배열 원소마다)을 센다. Validate 전·범위 밖 노드·길이 다른
 // mask는 InvalidArgument다.

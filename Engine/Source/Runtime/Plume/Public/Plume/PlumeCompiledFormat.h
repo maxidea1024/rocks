@@ -36,8 +36,11 @@ namespace rocks {
 // 단계·묶음 구간 구역(08.32-Pu10aSimulationStages.ko.md 8.32.9절)을 둔다. 버전 15는
 // ParameterLayouts 이름 표 뒤에 매개변수 컬렉션 표와 컬렉션 매개변수 표, uniform·매개변수 근원
 // Collection(5)과 포트 근원 Collection(3)을 둔다(Docs/Design/Plume/12-GameplayIntegration/
-// 12.11-Pu11a1CollectionCompile.ko.md 12.11.7절).
-inline constexpr uint32 PlumeCompiledFormatVersion = 15;
+// 12.11-Pu11a1CollectionCompile.ko.md 12.11.7절). 버전 16은 인스턴스 매개변수 근원 Collection과
+// half 성분 타입 매개변수(열은 float)를 허용하고, 시스템 단계 uniform 근원 Collection을 거부하며,
+// 컬렉션 표 정규 차례에 인스턴스 매개변수 근원을
+// 넣는다(12.12-Pu11a2CollectionRuntime.ko.md 12.12.10절).
+inline constexpr uint32 PlumeCompiledFormatVersion = 16;
 
 // sections를 종류 순으로 out에 쓴다(out은 비우고 쓴다). 빈 구역은 테이블에 넣지 않는다. 같은 입력은
 // 같은 byte다(쿠킹 결정성).

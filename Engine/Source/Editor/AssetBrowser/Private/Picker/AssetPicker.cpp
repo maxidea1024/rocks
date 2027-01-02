@@ -2,6 +2,7 @@
 
 #include "../Model/AssetBrowserAssetLookup.h"
 #include "../AssetBrowserLog.h"
+#include "../Views/AssetBrowserAssetRow.h"
 #include "../Views/AssetBrowserAssetSource.h"
 #include "../Views/AssetBrowserClipboard.h"
 #include "../Views/AssetBrowserDragStart.h"
@@ -177,8 +178,13 @@ Result<void> AssetPicker::BuildParts() noexcept {
     }
 
     ui::ListView& list = *view.Value();
-    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
-    list.SetRowPainting(ui::ListRowPainting::TextColor);
+    // 타일은 카드를 스스로 칠한다.
+    if (mode == AssetBrowserViewMode::Tiles) {
+        list.SetRowPainting(ui::ListRowPainting::TextColor);
+    } else {
+        list.SetRowStyle(AssetListRowStyle());
+    }
+
     list.SetSelectionMode(config_.selection == AssetPickerSelectionMode::Single
                               ? ui::ListSelectionMode::Single
                               : ui::ListSelectionMode::Multi);

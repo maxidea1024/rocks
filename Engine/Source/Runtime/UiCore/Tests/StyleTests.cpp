@@ -272,6 +272,12 @@ TEST(UiCore_TableRowStylesMatchUnreal) {
           row->inactiveHovered == row->inactive);
     CHECK(row->text == ColorRef::FromTheme(ThemeSlot::Foreground));
     CHECK(row->selectedText == ColorRef::FromTheme(ThemeSlot::ForegroundHover));
+    // 줄무늬는 홀수 행 바탕만 다르다(StarshipCoreStyle.cpp "TableView.AlternatingRow").
+    const TableRowStyle* alternating = styles.Find<TableRowStyle>("TableView.AlternatingRow");
+    REQUIRE(alternating && *alternating == DefaultAlternatingTableRowStyle());
+    TableRowStyle striped = *row;
+    striped.oddRow = StyleBrush::Color(ThemeSlot::Background);
+    CHECK(*alternating == striped);
     CHECK(simple->evenRow == StyleBrush::None() && simple->oddRow == StyleBrush::None());
     CHECK(simple->evenRowHovered == row->evenRowHovered && simple->active == row->active);
     CHECK(simple->selectedText == ColorRef::FromTheme(ThemeSlot::ForegroundInverted));

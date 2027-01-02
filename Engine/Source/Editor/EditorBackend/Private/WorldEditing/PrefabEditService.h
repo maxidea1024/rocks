@@ -2,6 +2,7 @@
 
 #include "PrefabMarkRecorder.h"
 #include "PrefabMarkStore.h"
+#include "PlacedPrefabRebase.h"
 #include "PlacedPrefabRules.h"
 #include "PlacedPrefabValues.h"
 
@@ -35,8 +36,11 @@ public:
     // document에 물려받은 문구의 질의와 표지 기록을 걸고 subsystem의 배치에 동기화를 건다.
     // subsystem은 공급이 붙어 있어야 한다. 오류: 공급이 없음 NotReady, 동기화가 이미 걸려 있음
     // AlreadyExists, 할당 실패. 실패하면 아무것도 걸려 있지 않다.
-    static Result<UniquePtr<PrefabEditService>>
-    Create(Allocator& allocator, PrefabSubsystem& subsystem, WorldDocument& document) noexcept;
+    // packages는 저장하지 않은 prefab을 가리는 데 쓰고 서비스보다 오래 산다.
+    static Result<UniquePtr<PrefabEditService>> Create(Allocator& allocator,
+                                                       PrefabSubsystem& subsystem,
+                                                       WorldDocument& document,
+                                                       const EditorPackageSet& packages) noexcept;
 
     // UniquePtr::TryMake가 쓴다(Create로 만든다).
     PrefabEditService(Allocator& allocator, PrefabWorld& prefabs,
@@ -51,6 +55,15 @@ public:
 
     PrefabPlacementSync& Sync() noexcept {
         return *sync_;
+    }
+
+    // prefab을 저장한 뒤 인스턴스를 맞추는 쪽이다.
+    detail::PlacedPrefabRebase& Rebase() noexcept {
+        return *rebase_;
+    }
+
+    const detail::PlacedPrefabRebase& Rebase() const noexcept {
+        return *rebase_;
     }
 
     // 마지막으로 배치를 기록할 때(저장이나 Tryout의 복제) 만난 것이다.
@@ -89,6 +102,8 @@ private:
     Array<PlacedPrefabIssue> issues_;
     // 표지를 읽으므로 먼저 부순다.
     UniquePtr<PrefabPlacementSync> sync_;
+    // 동기화를 쓰므로 먼저 부순다.
+    UniquePtr<detail::PlacedPrefabRebase> rebase_;
 };
 
 } // namespace rocks::editor

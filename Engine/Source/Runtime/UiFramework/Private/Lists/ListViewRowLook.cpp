@@ -55,9 +55,16 @@ void ListView::OnChildHoverChanged(Element& child) noexcept {
     }
 }
 
-void ListView::OnFocusWithinChanged(uint32 user, bool within) noexcept {
-    Element::OnFocusWithinChanged(user, within);
+void ListView::OnFocusReceived(uint32 user) noexcept {
+    Element::OnFocusReceived(user);
     // 초점은 선택한 행의 바탕만 바꾼다.
+    if (rowPainting_ == ListRowPainting::Styled && !selected_.IsEmpty()) {
+        InvalidatePaint();
+    }
+}
+
+void ListView::OnFocusLost(uint32 user) noexcept {
+    Element::OnFocusLost(user);
     if (rowPainting_ == ListRowPainting::Styled && !selected_.IsEmpty()) {
         InvalidatePaint();
     }
@@ -102,7 +109,8 @@ Result<void> ListView::OnPaint(PaintList& list, int32 layer) const noexcept {
                       whole.layout.TryInverse(inverse);
     const float barLeft = clip ? inverse.Apply(bar_->GetGeometry().layout.Apply({})).x : 0.0f;
     const Application* app = Application::Find(*this);
-    const bool focused = app && app->IsFocusWithin(*this);
+    // 행 안의 요소(이름을 고치는 칸 등)가 초점을 쥐면 옅은 선택이다(UE HasKeyboardFocus).
+    const bool focused = app && app->HasFocus(*this);
     for (usize i = 0; i < items_.Size(); ++i) {
         const Element& row = *ChildAt(i);
         const bool hovered = app && app->IsHoveredByAnyUser(row);

@@ -39,7 +39,6 @@ constexpr ui::VectorImageKey ParameterIcon =
     ui::VectorImageKey::FromPath("GraphView/PinDataConnected");
 constexpr Vec2 ParameterIconSize{11.0f, 11.0f};
 constexpr float ParameterIconGap = 6.0f;
-constexpr float HoveredOpacity = 0.45f;
 constexpr float DropLineThickness = 2.0f;
 
 ui::Brush DropLineBrush() noexcept {
@@ -251,21 +250,6 @@ Result<void> AnimationGraphMemberRow::Arrange(const ui::Geometry& geometry) noex
                     : Move(arranged);
 }
 
-Result<void> AnimationGraphMemberRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = animation_graph_member_row::HoveredOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
 Result<void> AnimationGraphMemberRow::OnPaintOverlay(ui::PaintList& list,
                                                      int32 layer) const noexcept {
     using namespace animation_graph_member_row;
@@ -278,18 +262,6 @@ Result<void> AnimationGraphMemberRow::OnPaintOverlay(ui::PaintList& list,
     return list.TryAddBrush(
         row.MakeChild({row.size.x, DropLineThickness}, {1, 0, 0, 1, 0, y}, {}, {}), DropLineBrush(),
         list.Theme().Get(ui::ThemeSlot::Primary), layer);
-}
-
-void AnimationGraphMemberRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void AnimationGraphMemberRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 bool AnimationGraphMemberRow::IsBelow(const ui::DragEvent& event) const noexcept {

@@ -48,18 +48,37 @@ public:
     // 않는다.
     void BeginSection(const Text& heading = Text()) noexcept;
     // 하위 메뉴 항목이다(UE FMenuBuilder::AddSubMenu). action은 행 모양만 정한다 — check·isChecked
-    // (라디오·체크 표시)·canExecute(꺼짐)·icon·toolTip을 쓰고, execute는 쓰지 않는다(누르면 하위
-    // 메뉴가 열린다 — UE AddSubMenu(…, FUIAction, EUserInterfaceActionType)와 같다).
+    // (라디오·체크 표시)·canExecute(꺼짐)·icon·toolTip을 쓴다. execute가 비면 누를 때 하위 메뉴가
+    // 열린다. execute를 주면 누를 때 메뉴를 모두 닫고 그것을 부르며, 하위 메뉴는 머물거나 오른쪽
+    // 방향키로 연다(UE AddSubMenu(…, FUIAction, EUserInterfaceActionType)와 같다).
     //
     // 사용 예(지금 값이 있으면 체크된 라디오 하위 메뉴):
     //   menu.AddSubMenu(label, Move(fill), {.isChecked = isSet, .check = MenuCheckKind::Radio,
     //                                       .toolTip = toolTip});
     void AddSubMenu(const Text& label, MenuFill fill, MenuAction action = {}) noexcept;
+    // 누르면 명령을 부르고, 머물면 그 선택지를 여는 하위 메뉴 항목이다(켜고 끄는 격자 맞춤과 격자
+    // 크기처럼). 이름·설명·사용 가능·체크는 AddCommand와 같고 단축키는 대문자로 보인다(UE
+    // ToolMenus와 같다). labelOverride가 비지 않았으면 명령 이름 대신 보인다. id가 정의에 없으면
+    // 빌더 상태가 NotFound다.
+    //
+    // 사용 예:
+    //   menu.AddCommandSubMenu(GridSnapId, commands, Move(fillSizes), MenuCheckKind::Check, icon);
+    void AddCommandSubMenu(Guid id, const CommandList& commands, MenuFill fill,
+                           MenuCheckKind check = MenuCheckKind::None, VectorImageKey icon = {},
+                           const Text& labelOverride = {}) noexcept;
     // 위젯 항목이다(UE FMenuBuilder::AddWidget — Docs/Design/UiToolkit 32.4절, 툴바 넘침 메뉴의
     // 위젯 칸). [라벨(Text::IsEmpty면 없음)][위젯(남은 폭)]을 항목 여백(rowPadding) 안에 둔다. 항목
     // 판정(글자 점프·끌어 놓기)에는 들지 않는다 — 위젯이 자기 입력을 받는다. widget이 null이면 빌더
-    // 상태가 InvalidArgument다.
-    void AddWidget(const Text& label, const SharedPtr<Element>& widget) noexcept;
+    // 상태가 InvalidArgument다. icon을 주면 항목 아이콘과 같은 자리에 보인다.
+    void AddWidget(const Text& label, const SharedPtr<Element>& widget,
+                   VectorImageKey icon = {}) noexcept;
+    // 메뉴 여럿을 나란한 열로 둔다(폭은 모두 같다). 왼쪽·오른쪽 키가 열 사이를 오간다. 열의 항목은
+    // 보통 항목과 같고, 누르면 메뉴 전체가 닫힌다. columns는 이 호출 안에서만 부른다.
+    //
+    // 사용 예(흔한 각도와 한 바퀴를 나눈 각도를 나란히):
+    //   const MenuFill columns[] = {MakeCommonAngles(), MakeDivisionAngles()};
+    //   menu.AddColumns(columns);
+    void AddColumns(Span<const MenuFill> columns) noexcept;
 
     Result<SharedPtr<MenuPanel>> MakePanel() noexcept;
 

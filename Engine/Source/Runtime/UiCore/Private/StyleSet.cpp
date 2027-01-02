@@ -605,6 +605,11 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
+        added = styles.Set<TableRowStyle>("TableView.AlternatingRow",
+                                          detail::MakeAlternatingTableRowStyle());
+    }
+
+    if (added) {
         added = styles.Set<TableRowStyle>("SimpleTableView.Row", detail::MakeSimpleTableRowStyle());
     }
 
@@ -758,6 +763,27 @@ Result<void> AddEditorStyles(StyleSet& styles, const StyleMetrics& metrics) noex
     if (added) {
         added = styles.Set<ToolBarStyle>(EditorModesToolBarStyleName,
                                          detail::MakeEditorModesToolBarStyle(metrics));
+    }
+
+    // 뷰포트 툴바와 변형이다(UE StarshipStyle.cpp 2619–2995행 — Docs/Design/RocksStrata 44.4.7절).
+    struct ViewportEntry {
+        StringView name;
+        detail::ViewportToolBarKind kind;
+    };
+    constexpr ViewportEntry viewports[] = {
+        {ViewportToolBarStyleName, detail::ViewportToolBarKind::Normal},
+        {ViewportToolBarRaisedStyleName, detail::ViewportToolBarKind::Raised},
+        {ViewportTransformToolBarStyleName, detail::ViewportToolBarKind::TransformTools},
+        {ViewportTransformToolBarRaisedStyleName,
+         detail::ViewportToolBarKind::TransformToolsRaised},
+        {ViewportWarningToolBarRaisedStyleName, detail::ViewportToolBarKind::WarningRaised}};
+    for (const ViewportEntry& viewport : viewports) {
+        if (!added) {
+            break;
+        }
+
+        added = styles.Set<ToolBarStyle>(viewport.name,
+                                         detail::MakeViewportToolBarStyle(metrics, viewport.kind));
     }
 
     return added;

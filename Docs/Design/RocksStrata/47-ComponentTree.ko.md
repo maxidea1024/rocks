@@ -198,3 +198,4 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 | 9 | 2026-12-24 | 고른 행의 글자색: UE는 `TableView.Row`의 `SelectedTextColor`(흰색)로 바꾼다(`StarshipCoreStyle.cpp` 2192행). 컴포넌트 트리, Message Log, Projects, 클로딩 목록, 오디오 표가 회색 그대로라 파란 바탕에서 읽기 어려웠다. `EditorFramework/Style/ListRowColors.h`의 `ListRowTextColor`·`ListRowAccentColor`를 함께 쓴다. 강조색 글자(위치 링크)는 바탕과 같은 파랑이라 보이지 않던 것도 고침 |
 | 10 | 2026-12-25 | 직접 고른 컴포넌트의 외곽선 표시가 `SelectedComponent`로 바뀜(렌더 45.2.13절 TNR1e) |
 | 11 | 2026-12-31 | 더할 때 이동성을 부모에 맞춤(47.6.1 4·6): Spline Mesh를 움직이는 루트에 더하면 붙이지 못해 실패했다. 연 범위 안에서 더하는 `AddWithin` |
+| 12 | 2027-01-02 | 행을 UE `SSubobject_RowWidget` 값으로 바꿈: 높이 24, 왼쪽 여백 4, 맨 위 행은 화살표 자리 없음, 아이콘 뒤 6, 계층 선 없음, 아이콘은 행 글자색. 바탕과 선택 색은 목록이 칠한다(UI 툴킷 53.16.3절) |

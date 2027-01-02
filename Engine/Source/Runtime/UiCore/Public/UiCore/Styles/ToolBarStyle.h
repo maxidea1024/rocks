@@ -37,6 +37,16 @@ inline constexpr StringView BackplateRightComboToolBarStyleName = "Toolbar.Backp
 // UE LevelEditorToolBar.cpp 1351–1460행). 바탕이 있는 보통 콤보이고 아이콘 16, 글자와의 사이 6,
 // 좌우 10이다.
 inline constexpr StringView EditorModesToolBarStyleName = "Toolbar.EditorModes";
+// 뷰포트 툴바다(UE "ViewportToolbar" — 에디터 스타일 집합, Docs/Design/RocksStrata 44.4.7절).
+// 높이 32, 아이콘 16이다. 접힌 콤보는 ViewportToolBarStyleName, 그 메뉴에서 꺼내 펼친 단추는 Raised
+// 이름을 쓴다. Transform 묶음은 펼친 단추 사이가 붙는 TransformTools 이름이다.
+inline constexpr StringView ViewportToolBarStyleName = "ViewportToolbar";
+inline constexpr StringView ViewportToolBarRaisedStyleName = "ViewportToolbar.Raised";
+inline constexpr StringView ViewportTransformToolBarStyleName = "ViewportToolbar.TransformTools";
+inline constexpr StringView ViewportTransformToolBarRaisedStyleName =
+    "ViewportToolbar.TransformTools.Raised";
+// 눌러서 고칠 것을 알리는 펼친 단추다(실시간 꺼짐).
+inline constexpr StringView ViewportWarningToolBarRaisedStyleName = "ViewportToolbarWarning.Raised";
 
 // 단계 밖 UE 여백 값이다(나머지 여백은 단계 — Docs/Design/UiToolkit 42.7절 UWS3c3a): 들여 쓴 위젯
 // 칸 왼쪽 18(2329행), Slim 바탕 세로 6(2366행), Slim 구분선 세로 -5(2381행), Slim 넘침 칸
@@ -67,6 +77,12 @@ struct ToolBarStyle {
     // 앞 단추의 선택지를 여는 좁은 콤보다(UE SettingsComboButton — 세로 말줄임 그림만,
     // ToolBarBuilder::AddSettingsComboButton).
     ComboButtonStyle settingsComboButton{};
+    // 분할 콤보(누르면 켜고 끄는 토글 + 선택지를 여는 콤보)의 두 쪽이다(UE ".SplitToggleButton"·
+    // ".SplitComboButton"). 비우면 toggleButton과 comboButton이다.
+    Optional<CheckBoxStyle> splitToggleButton{};
+    Optional<ComboButtonStyle> splitComboButton{};
+    // 분할 콤보의 어느 쪽이든 올렸을 때 블록 전체에 까는 바탕이다(UE BlockHovered).
+    StyleBrush blockHovered = StyleBrush::None();
     Vec4 buttonPadding{};
     Vec4 comboButtonPadding{};
     // 선택지 콤보의 칸 여백이다. 앞 단추가 오른쪽 칸 여백을 버리므로 왼쪽 0이면 둘이 맞닿는다(UE는
@@ -88,6 +104,8 @@ struct ToolBarStyle {
     // 글자가 보일 때의 아이콘 여백이다(UE IconPaddingWithVisibleLabel — 비우면 iconPadding).
     Optional<Vec4> iconPaddingWithVisibleLabel{};
     bool showLabels = true;
+    // 메뉴에서 꺼내 펼친 단추 묶음 뒤의 빈칸이다(UE RaisedChildrenRightPadding).
+    float raisedChildrenRightPadding = 0.0f;
     ToolBarWrapButtonStyle wrapButton{};
     bool operator==(const ToolBarStyle&) const noexcept = default;
 };
