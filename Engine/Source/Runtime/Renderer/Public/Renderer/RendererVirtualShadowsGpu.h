@@ -198,6 +198,8 @@ private:
         float maxPixelsPerEdge = 0.0f;
         float minPixelsPerEdgeHardware = 0.0f;
         float dicingRate = 0.0f;
+        // 목록이 차서 낮춘 나누기 배율이다(Docs/Design/Polyte 9.4.1절).
+        float dicingQuality = 0.0f;
         bool computeRaster = false;
         bool tessellation = false;
 

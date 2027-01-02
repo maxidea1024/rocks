@@ -88,7 +88,8 @@ float4 LayeredClosureLightingPixel(float4 svPosition : SV_Position) : SV_Target0
     [loop]
     for (uint closureIndex = 0u; closureIndex < layered.header.closureCount; ++closureIndex) {
         // 복합 closure의 거칠기는 자기 단어에 있고, 한 겹이면 최상층 거칠기가 GBuffer에 있다.
-        const LayeredSlab slab = ReadLayeredSlab(reader, layered, decoded.gbuffer.roughness);
+        LayeredSlab slab = ReadLayeredSlab(reader, layered, decoded.gbuffer.roughness);
+        ApplyCaptureFaceToLayeredSlab(slab);
         const LayeredClosureInput closure = MakeLayeredClosureInput(decoded, layered, slab, pixel);
         const float2 share = LayeredLightShare(layered, slab, closure.scatters);
         [branch] if (any(share > 0.0) && LayeredClosureSelected(closureIndex)) {
@@ -127,7 +128,8 @@ float4 LayeredClosureReflectionPixel(float4 svPosition : SV_Position) : SV_Targe
     float scatter = 0.0;
     [loop]
     for (uint closureIndex = 0u; closureIndex < layered.header.closureCount; ++closureIndex) {
-        const LayeredSlab slab = ReadLayeredSlab(reader, layered, decoded.gbuffer.roughness);
+        LayeredSlab slab = ReadLayeredSlab(reader, layered, decoded.gbuffer.roughness);
+        ApplyCaptureFaceToLayeredSlab(slab);
         const LayeredClosureInput closure = MakeLayeredClosureInput(decoded, layered, slab, pixel);
         sky.normal = closure.lit.normal;
         // 묶은 간접광을 구한 거칠기다. 자기 것이 아니면 첫 closure의 것이다.
