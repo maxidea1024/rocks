@@ -98,8 +98,9 @@ TEST(GameplayDiagnostics_ConsoleDumpsDescribeEveryLayer) {
         CHECK(Contains(subsystems, "GameInstance subsystems (1 initialized"));
         CHECK(Contains(subsystems, "1. DiagGame"));
         CHECK(Contains(subsystems, "LocalPlayer 0 subsystems (1 initialized"));
-        CHECK(Contains(subsystems, "World Arena subsystems (1 initialized"));
-        CHECK(Contains(subsystems, "1. Gameplay"));
+        CHECK(Contains(subsystems, "World Arena subsystems (2 initialized"));
+        CHECK(Contains(subsystems, "1. NetStep"));
+        CHECK(Contains(subsystems, "2. Gameplay"));
 
         run("world.dumpticks Arena");
         const StringView ticks = console->text.View();
