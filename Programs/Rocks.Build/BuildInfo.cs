@@ -25,6 +25,9 @@ internal sealed class FileDigests
 
     private readonly Dictionary<string, string[]> trees = new(NativeToolchains.PathComparer);
 
+    // 함께 읽어 둔 폴더 목록이다(ReadAhead). 없으면 Tree가 폴더마다 읽는다.
+    private SourceTreeSnapshot? listings;
+
     public static bool IsText(string path) => TextExtensions.Contains(Path.GetExtension(path));
 
     public string Raw(string path) => Get(path).Raw;
@@ -39,13 +42,44 @@ internal sealed class FileDigests
         string full = DirectoryPath.Full(path);
         if (!files.TryGetValue(full, out var digest))
         {
-            // 파일 정체가 같으면 지난 빌드의 값을 쓴다(FileHashCache — 매니페스트가 소스·헤더 전부를 빌드마다 다시 읽던 비용).
-            digest = Fingerprints.Stamp(full) is FileStamp stamp ? FileHashCache.BuildInputs.GetDigests(full, stamp, Compute, Fingerprints.Stamp) : Compute(full);
+            digest = Read(full);
             files.Add(full, digest);
         }
 
         return digest;
     }
+
+    // 파일 정체가 같으면 지난 빌드의 값을 쓴다(FileHashCache — 매니페스트가 소스·헤더 전부를 빌드마다 다시 읽던 비용).
+    private static (string Raw, string Normalized) Read(string full) =>
+        Fingerprints.Stamp(full) is FileStamp stamp ? FileHashCache.BuildInputs.GetDigests(full, stamp, Compute, Fingerprints.Stamp) : Compute(full);
+
+    /// <summary>아직 읽지 않은 파일을 여러 개씩 함께 읽어 둔다. 읽지 못한 파일은 두고, 나중에 <see cref="Get"/>이 그 오류를 낸다.</summary>
+    public void Load(IEnumerable<string> paths)
+    {
+        string[] missing = [.. paths.Select(DirectoryPath.Full).Where(path => !files.ContainsKey(path)).Distinct(NativeToolchains.PathComparer)];
+        var read = new (string Raw, string Normalized)?[missing.Length];
+        ParallelReads.For(missing.Length, index =>
+        {
+            try
+            {
+                read[index] = Read(missing[index]);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+            }
+        });
+        for (int index = 0; index < missing.Length; ++index)
+        {
+            if (read[index] is (string, string) digest)
+            {
+                files.Add(missing[index], digest);
+            }
+        }
+    }
+
+    /// <summary>include 폴더들의 목록을 여러 개씩 함께 읽어 둔다. 그 뒤의 <see cref="Tree"/>가 쓴다.</summary>
+    public void ReadAhead(IEnumerable<string> directories, string? exclude, string? buildRoot) =>
+        listings = Fingerprints.ReadAhead(directories, true, exclude, buildRoot);
 
     // Fingerprints.TreeFiles와 같은 열거를 메모한다. 같은 인자의 두 번째 요청은 디스크를 다시 열지 않는다.
     public IReadOnlyList<string> Tree(string root, bool headersOnly, string? exclude, string? buildRoot)
@@ -53,7 +87,7 @@ internal sealed class FileDigests
         string key = string.Join('\0', DirectoryPath.Full(root), headersOnly ? "1" : "0", exclude ?? "", buildRoot ?? "");
         if (!trees.TryGetValue(key, out string[]? list))
         {
-            list = Fingerprints.TreeFiles(root, headersOnly, exclude, buildRoot).ToArray();
+            list = Fingerprints.TreeFiles(root, headersOnly, exclude, buildRoot, listings).ToArray();
             trees.Add(key, list);
         }
 
@@ -353,7 +387,7 @@ internal static class BuildInfoGenerator
         string directory = DirectoryOf(output);
         // 앞 실행이 AtomicFile 쓰기 중 끝났으면 임시 파일이 남는다. 지우지 못하면(다른 프로그램이 잡고 있음 등) 경고만 하고 빌드는
         // 계속한다 — 임시 파일은 입력이 아니다. 이번 실행에 없는 실행 파일의 BuildInfo는 지우지 않는다.
-        if (Directory.Exists(directory))
+        if (PathProbe.IsDirectory(directory))
         {
             foreach (string temporary in Directory.EnumerateFiles(directory, "*.tmp"))
             {
@@ -466,26 +500,20 @@ internal static class BuildInfoGenerator
             modules.TryAdd(module.Name, module);
         }
 
-        foreach (string name in LinkClosure.Reachable(request.Targets.Count == 0 ? modules.Keys : request.Targets, modules))
+        string[] paths = [.. LinkClosure.Reachable(request.Targets.Count == 0 ? modules.Keys : request.Targets, modules).Select(name => modules[name])
+            .SelectMany(module => module.PublicIncludeDirectories.Concat(module.PrivateIncludeDirectories).Concat(module.Sources).Concat(module.ReflectionSources))
+            .Select(path => DirectoryPath.Full(path, request.RootDirectory)).Distinct(NativeToolchains.PathComparer)];
+        digests.Load(paths.Where(PathProbe.IsFile));
+        string[] directories = [.. paths.Where(PathProbe.IsDirectory)];
+        digests.ReadAhead(directories, request.OutputDirectory, request.RootDirectory);
+        foreach (string directory in directories)
         {
-            NativeModuleInput module = modules[name];
-            foreach (string path in module.PublicIncludeDirectories.Concat(module.PrivateIncludeDirectories).Concat(module.Sources).Concat(module.ReflectionSources))
+            try
             {
-                string full = DirectoryPath.Full(path, request.RootDirectory);
-                try
-                {
-                    if (File.Exists(full))
-                    {
-                        digests.Normalized(full);
-                    }
-                    else if (Directory.Exists(full))
-                    {
-                        digests.Tree(full, true, request.OutputDirectory, request.RootDirectory);
-                    }
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                }
+                digests.Tree(directory, true, request.OutputDirectory, request.RootDirectory);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
             }
         }
     }
@@ -716,11 +744,11 @@ internal static class BuildInfoGenerator
             // 산출한 action의 입력이 대신한다.
             foreach (string declared in action.DeclaredInputs.Where(value => !produced.Contains(DirectoryPath.Full(value))))
             {
-                if (File.Exists(declared))
+                if (PathProbe.IsFile(declared))
                 {
                     Add(declared);
                 }
-                else if (Directory.Exists(declared))
+                else if (PathProbe.IsDirectory(declared))
                 {
                     foreach (string file in Enumerate(declared, false, null, null))
                     {
