@@ -3013,6 +3013,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::InlineOwnerAsset::pair",
+      "id": "53fdb2f437f24d68a968bb77281b7897",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::InlineOwnerAsset::part",
       "id": "253bb0816aae40b49fa63a7105140f70",
       "aliases": [],

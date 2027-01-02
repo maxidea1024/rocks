@@ -49,6 +49,7 @@ bool InlineHasObject(void* user, ObjectHandle object, uint32 objectIndex) noexce
 bool PointsAtReference(const FieldSchema& field, PathSelector selector) noexcept {
     switch (field.value.kind) {
     case ValueKind::Array:
+    case ValueKind::StaticArray:
         return selector == PathSelector::Index;
     case ValueKind::Map:
         return selector == PathSelector::Key;

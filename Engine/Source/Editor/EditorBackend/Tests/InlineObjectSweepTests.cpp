@@ -118,6 +118,31 @@ TEST(InlineObjectSweep_KeepsReachableObjects) {
     CHECK(scene.base.IsAlive(loose));
 }
 
+// 대상 하나가 다른 대상의 안쪽 객체면 바깥 것과 함께 지운다.
+TEST(InlineObjectSweep_TargetsInsideEachOther) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    InlineScene scene(env);
+    REQUIRE(scene.Start());
+    const PathStep child[] = {{FieldIdOf<InlinePart>("child")}};
+    const ObjectHandle top = scene.Make<InlineHealPart>("part");
+    REQUIRE(scene.Set(top, child, IdOf<InlineHealPart>()).IsSuccess());
+    const ObjectHandle middle = scene.Read(top, child);
+    REQUIRE(scene.Set(middle, child, IdOf<InlineHealPart>()).IsSuccess());
+    const ObjectHandle bottom = scene.Read(middle, child);
+
+    const ObjectHandle targets[] = {top, middle};
+    REQUIRE(scene.base.commands
+                .SetInlineObject(scene.Header(), targets, PropertyPath{.steps = child}, TypeId{})
+                .IsSuccess());
+    CHECK(scene.base.IsAlive(top));
+    CHECK(!scene.base.IsAlive(middle));
+    CHECK(!scene.base.IsAlive(bottom));
+    REQUIRE(scene.History().Undo());
+    CHECK(scene.Read(top, child) == middle);
+    CHECK(scene.Read(middle, child) == bottom);
+}
+
 TEST(InlineObjectSweep_EditFields) {
     AssetEnv env;
     REQUIRE(env.Ready());

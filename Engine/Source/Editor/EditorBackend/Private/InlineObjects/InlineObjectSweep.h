@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
@@ -43,10 +44,13 @@ public:
     Result<void> Run() noexcept;
 
 private:
-    // 지울 후보다. kept가 참이면 남긴다.
+    // 지울 후보다. kept가 참이면 남긴다. outer는 이 후보를 안에 담은 가장 가까운 후보의
+    // 번호다(없으면 NoOuter — 대상 하나가 다른 대상의 안쪽 객체일 때만 있다).
+    static constexpr uint32 NoOuter = NumericLimits<uint32>::Max();
     struct Candidate {
         InlineObjectRemoval removal;
         bool kept = false;
+        uint32 outer = NoOuter;
     };
 
     // 후보를 강하게 가리키는 참조 하나다.
@@ -65,7 +69,9 @@ private:
     Result<void> Collect(const Place& place, Array<InlineObjectRemoval>& out) const noexcept;
     // 앞뒤를 견주어 candidates_를 채운다.
     Result<void> FindCandidates() noexcept;
-    // 후보와 그 안의 객체를 members_에 넣는다.
+    // 후보마다 outer를 정한다.
+    Result<void> FindOuters() noexcept;
+    // 후보와 그 안의 객체를 members_에 넣는다. 객체는 가장 안쪽 후보의 것이다.
     Result<void> CollectMembers() noexcept;
     // 후보를 가리키는 참조를 edges_에 모은다.
     Result<void> CollectEdges() noexcept;

@@ -73,6 +73,7 @@ struct InlineOwnerAsset final : Asset {
     ROCKS_PROPERTY(Edit, Instanced) ObjectRefArray<InlinePart> parts;
     ROCKS_PROPERTY(Edit, Instanced) ObjectRefMap<int32, InlinePart> named;
     ROCKS_PROPERTY(Edit) InlineSlot slot;
+    ROCKS_PROPERTY(Edit, Instanced) ObjectRef<InlinePart> pair[2];
     // 만들지 않고 고르는 참조다.
     ROCKS_PROPERTY(Edit) ObjectRef<InlinePart> chosen;
 };

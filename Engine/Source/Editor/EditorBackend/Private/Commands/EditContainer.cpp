@@ -5,6 +5,7 @@
 #include "CommandDefaults.h"
 #include "CommandValidation.h"
 
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathKey.h>
@@ -420,7 +421,14 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
     Array<ObjectHandle> copies(allocator_);
     if (inlineCopy) {
         if (auto made = CopyInlineElements(*document, targets, path, sweep, copies); !made) {
-            detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
+            // 만든 사본을 지운 기록이 실행 취소 목록에 남지 않도록 통째로 취소한다. 바깥 범위가
+            // 열려 있으면 바깥의 일은 두고 사본만 지운다.
+            if (nested) {
+                detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
+            } else {
+                (void)CancelFailedEdit(history, begun.Value(), scopeTitle);
+            }
+
             Fail(result, made.Error());
             result.revision = document->Revision();
             return result;
@@ -452,7 +460,13 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
         }
     }
 
-    detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
+    // 사본을 만들었지만 아무 대상도 쓰지 못했으면 만든 기록까지 취소한다.
+    if (inlineCopy && !nested && !result.IsSuccess() && result.outcome.written == 0) {
+        (void)CancelFailedEdit(history, begun.Value(), scopeTitle);
+    } else {
+        detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
+    }
+
     result.revision = document->Revision();
     return result;
 }

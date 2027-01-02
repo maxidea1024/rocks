@@ -153,7 +153,7 @@ Result<void> InlineObjectSweep::FindCandidates() noexcept {
             continue;
         }
 
-        if (auto added = candidates_.TryPushBack({entry, false}); !added) {
+        if (auto added = candidates_.TryPushBack({.removal = entry}); !added) {
             return added;
         }
     }
@@ -161,21 +161,72 @@ Result<void> InlineObjectSweep::FindCandidates() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> InlineObjectSweep::CollectMembers() noexcept {
+Result<void> InlineObjectSweep::FindOuters() noexcept {
     ObjectRegistry& registry = document_.History().Registry();
     const ObjectAccessContext& access = document_.History().Access();
-    for (usize at = 0; at < candidates_.Size(); ++at) {
-        const usize first = nodes_.Size();
+    HashMap<ObjectHandle, uint32> places(allocator_);
+    for (uint32 at = 0; at < candidates_.Size(); ++at) {
+        if (auto added = places.InsertOrAssign(candidates_[at].removal.object, at); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    for (Candidate& candidate : candidates_) {
+        for (ObjectHandle at = candidate.removal.holder; !at.IsNull();) {
+            if (const uint32* found = places.Find(at); found != nullptr) {
+                candidate.outer = *found;
+                break;
+            }
+
+            auto outer = registry.GetOuter(access, at);
+            if (!outer) {
+                return Result<void>::Failure(outer.Error());
+            }
+
+            at = outer.Value();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InlineObjectSweep::CollectMembers() noexcept {
+    if (auto found = FindOuters(); !found) {
+        return found;
+    }
+
+    ObjectRegistry& registry = document_.History().Registry();
+    const ObjectAccessContext& access = document_.History().Access();
+    Array<ObjectHandle> inside(allocator_);
+    for (uint32 at = 0; at < candidates_.Size(); ++at) {
+        inside.Clear();
         if (auto collected =
-                CollectAssetSubtree(registry, access, candidates_[at].removal.object, nodes_);
+                CollectAssetSubtree(registry, access, candidates_[at].removal.object, inside);
             !collected) {
             return collected;
         }
 
-        for (usize node = first; node < nodes_.Size(); ++node) {
-            if (auto added = members_.InsertOrAssign(nodes_[node], static_cast<uint32>(at));
-                !added) {
-                return Result<void>::Failure(added.Error());
+        // 다른 후보 안의 것은 그 후보가 이미 모은다.
+        if (candidates_[at].outer == NoOuter) {
+            if (auto added = nodes_.TryAppend(inside.View()); !added) {
+                return added;
+            }
+        }
+
+        for (const ObjectHandle object : inside) {
+            // 이 후보 안의 더 안쪽 후보가 먼저 가져갔으면 둔다.
+            bool deeper = false;
+            if (const uint32* held = members_.Find(object); held != nullptr) {
+                for (uint32 up = candidates_[*held].outer; up != NoOuter && !deeper;
+                     up = candidates_[up].outer) {
+                    deeper = up == at;
+                }
+            }
+
+            if (!deeper) {
+                if (auto added = members_.InsertOrAssign(object, at); !added) {
+                    return Result<void>::Failure(added.Error());
+                }
             }
         }
     }
@@ -279,6 +330,15 @@ void InlineObjectSweep::KeepReachable() noexcept {
                 changed = true;
             }
         }
+
+        // 안쪽 후보를 남기려면 그것을 담은 후보도 남아야 한다.
+        for (const Candidate& candidate : candidates_) {
+            if (candidate.kept && candidate.outer != NoOuter &&
+                !candidates_[candidate.outer].kept) {
+                candidates_[candidate.outer].kept = true;
+                changed = true;
+            }
+        }
     }
 }
 
@@ -303,11 +363,23 @@ Result<void> InlineObjectSweep::CutLinks() noexcept {
         return Result<void>::Success();
     }
 
-    // 지울 후보가 가진 필드만 본다. 남긴 객체의 끊을 수 없는 모양은 상관이 없다.
+    // 지울 후보가 가진 필드 가운데 다른 지울 후보를 가리키는 객체의 것만 본다. 남긴 객체나 제 안만
+    // 가리키는 객체의 끊을 수 없는 모양은 상관이 없다.
     const auto removedOwner = +[](void* user, const StrongReferenceField& entry) noexcept {
         const auto& sweep = *static_cast<const InlineObjectSweep*>(user);
         const usize owner = sweep.CandidateOf(entry.owner);
-        return owner != sweep.candidates_.Size() && !sweep.candidates_[owner].kept;
+        if (owner == sweep.candidates_.Size() || sweep.candidates_[owner].kept) {
+            return false;
+        }
+
+        for (const Edge& edge : sweep.edges_) {
+            if (edge.owner == entry.owner && edge.candidate != owner &&
+                !sweep.candidates_[edge.candidate].kept) {
+                return true;
+            }
+        }
+
+        return false;
     };
     auto cut = document_.History().CutStrongReferences(nodes_.View(), removedOwner,
                                                        &InlineObjectSweep::LinksRemoved, this);
@@ -334,7 +406,9 @@ Result<void> InlineObjectSweep::Run() noexcept {
     KeepReachable();
     Array<InlineObjectRemoval> removed(allocator_);
     for (const Candidate& candidate : candidates_) {
-        if (!candidate.kept) {
+        // 지울 후보 안의 것은 그 후보와 함께 지워진다.
+        const bool inside = candidate.outer != NoOuter && !candidates_[candidate.outer].kept;
+        if (!candidate.kept && !inside) {
             if (auto added = removed.TryPushBack(candidate.removal); !added) {
                 return added;
             }

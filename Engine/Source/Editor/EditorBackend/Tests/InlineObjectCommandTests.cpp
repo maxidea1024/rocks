@@ -346,6 +346,49 @@ TEST(InlineObjectCommand_DuplicateElementCopiesObject) {
     CHECK(scene.Read(scene.Owner(), last).IsNull());
 }
 
+// 사본을 만들지 못한 복제는 기록을 남기지 않고 다시 실행 목록도 지우지 않는다.
+TEST(InlineObjectCommand_FailedDuplicateLeavesNoRecord) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    InlineScene scene(env);
+    REQUIRE(scene.Start());
+    REQUIRE(!scene.MakeElement<InlineHealPart>(0).IsNull());
+    REQUIRE(!scene.Make<InlineDamagePart>("part").IsNull());
+    REQUIRE(scene.History().Undo());
+    REQUIRE(scene.History().CanRedo().allowed);
+
+    InlineObjectInitializers initializers(env.allocator);
+    REQUIRE(initializers.Register(IdOf<InlineHealPart>(),
+                                  InlineObjectInitializer::CreateStatic(&Refuse)));
+    scene.base.editing->SetInlineObjectInitializers(&initializers);
+    const usize before = scene.base.ObjectCount();
+    CHECK(!scene.Edit(scene.Element(0), ContainerOp::Duplicate));
+    CHECK(scene.ElementCount() == 1);
+    CHECK(scene.base.ObjectCount() == before);
+    CHECK(!scene.History().IsOpen());
+    CHECK(scene.History().CanRedo().allowed);
+    scene.base.editing->SetInlineObjectInitializers(nullptr);
+}
+
+TEST(InlineObjectCommand_StaticArrayElement) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    InlineScene scene(env);
+    REQUIRE(scene.Start());
+    const Guid pair = FieldIdOf<InlineOwnerAsset>("pair");
+    const PathStep second[] = {{.fieldId = pair, .index = 1, .selector = PathSelector::Index}};
+    REQUIRE(scene.Set(scene.Owner(), second, IdOf<InlineHealPart>()).IsSuccess());
+    const ObjectHandle made = scene.Read(scene.Owner(), second);
+    CHECK(scene.base.IsAlive(made));
+    REQUIRE(scene.Set(scene.Owner(), second, TypeId{}).IsSuccess());
+    CHECK(!scene.base.IsAlive(made));
+
+    // 배열 전체는 객체 하나의 자리가 아니다.
+    const PathStep whole[] = {{pair}};
+    CHECK(scene.Set(scene.Owner(), whole, IdOf<InlineHealPart>()).status ==
+          CommandStatus::Rejected);
+}
+
 TEST(InlineObjectCommand_SeveralTargets) {
     AssetEnv env;
     REQUIRE(env.Ready());
