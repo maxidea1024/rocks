@@ -5,6 +5,8 @@
 #include "PlantGraphWindow.h"
 
 #include "../Graph/PlantGraphAsset.h"
+#include "../Parameters/PlantParameterNodeLayout.h"
+#include "../Parameters/PlantParametersLayout.h"
 #include "../PlantGraphEditorLog.h"
 #include "../Table/PlantTableView.h"
 #include "PlantGraphCommands.h"
@@ -17,6 +19,8 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <EditorBackend/GraphEditing/GraphNodeObject.generated.h>
+#include <EditorBackend/GraphEditing/GraphNodeObject.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -52,6 +56,7 @@ namespace {
 // 미리보기를 넓게 둔다.
 constexpr float PreviewColumnShare = 0.45f;
 constexpr float DetailsRowShare = 0.4f;
+constexpr float ParametersRowShare = 0.35f;
 constexpr float PaletteColumnShare = 0.25f;
 
 constexpr TextLiteral PreviewTabText = Loc("PlantGraphEditor.Tab.Preview", "Preview");
@@ -60,9 +65,12 @@ constexpr TextLiteral DetailsTabText = Loc("PlantGraphEditor.Tab.Details", "Deta
 constexpr TextLiteral PaletteTabText = Loc("PlantGraphEditor.Tab.Palette", "Palette");
 constexpr TextLiteral FindResultsTabText = Loc("PlantGraphEditor.Tab.FindResults", "Find Results");
 constexpr TextLiteral MessagesTabText = Loc("PlantGraphEditor.Tab.Messages", "Messages");
+constexpr TextLiteral ParametersTabText = Loc("PlantGraphEditor.Tab.Parameters", "Parameters");
 constexpr TextLiteral DataTableTabText = Loc("PlantGraphEditor.Tab.DataTable", "Data Table");
 constexpr ui::VectorImageKey DataTableIcon =
     ui::VectorImageKey::FromPath("PlantGraphEditor/DataTable");
+constexpr ui::VectorImageKey ParametersIcon =
+    ui::VectorImageKey::FromPath("PlantGraphEditor/Parameter");
 constexpr TextLiteral NoMessagesText =
     Loc("PlantGraphEditor.Messages.None", "The plant was computed without problems.");
 constexpr TextLiteral ExportNodeText =
@@ -226,10 +234,10 @@ Result<void> PlantGraphWindow::Build(const PlantGraphWindowArgs& args) noexcept 
     assets_ = args.editor->details.assets;
     document_ = args.editor->details.document;
     using Step = Result<void> (PlantGraphWindow::*)(const PlantGraphWindowArgs&) noexcept;
-    constexpr Step Steps[] = {&PlantGraphWindow::BuildGraph,      &PlantGraphWindow::BuildPalette,
-                              &PlantGraphWindow::BuildLists,      &PlantGraphWindow::BuildDocks,
-                              &PlantGraphWindow::FollowSelection, &PlantGraphWindow::BuildCommands,
-                              &PlantGraphWindow::BuildSession};
+    constexpr Step Steps[] = {&PlantGraphWindow::BuildGraph,    &PlantGraphWindow::BuildPalette,
+                              &PlantGraphWindow::BuildLists,    &PlantGraphWindow::BuildDetails,
+                              &PlantGraphWindow::BuildDocks,    &PlantGraphWindow::FollowSelection,
+                              &PlantGraphWindow::BuildCommands, &PlantGraphWindow::BuildSession};
     for (const Step step : Steps) {
         if (auto built = (this->*step)(args); !built) {
             Release();
@@ -371,18 +379,77 @@ Result<void> PlantGraphWindow::BuildLists(const PlantGraphWindowArgs& args) noex
              [](StringView text) noexcept { return platform::WriteClipboardText(text); })});
 }
 
+Result<void> PlantGraphWindow::BuildDetails(const PlantGraphWindowArgs& args) noexcept {
+    using Customize = Delegate<Result<void>(editor::InspectorLayoutBuilder&)>;
+    parameters_.Connect({.packages = &assets_->Packages(),
+                         .commands = args.editor->details.commands,
+                         .document = document_,
+                         .graph = graph_});
+    auto node = SharedPtr<PlantParameterNodeLayout>::TryMake(allocator_, allocator_);
+    auto list = SharedPtr<PlantParametersLayout>::TryMake(allocator_, allocator_);
+    if (!node || !list) {
+        return Result<void>::Failure(!node ? node.Error() : list.Error());
+    }
+
+    nodeLayout_ = Move(node.Value());
+    parametersLayout_ = Move(list.Value());
+    nodeLayout_->Start({.packages = &assets_->Packages(),
+                        .nodes = nodes_,
+                        .editing = &parameters_,
+                        .shown = Delegate<const editor::GraphNodeEditing*()>::CreateLambda(
+                            [this]() noexcept { return nodeDetails_.Nodes(); }),
+                        .model = model_});
+    parametersLayout_->Start({.assets = assets_,
+                              .nodes = nodes_,
+                              .editing = &parameters_,
+                              .model = model_,
+                              .canvas = WeakPtr<editor::GraphCanvas>(canvas_)});
+    detailsLayouts_[0] = {
+        .type = TypeIdOf<editor::GraphNodeObject>(),
+        .customize = Customize::CreateLambda(
+            [layout = nodeLayout_](editor::InspectorLayoutBuilder& builder) noexcept {
+                return layout->Customize(builder);
+            })};
+    // 밖으로 낸 값은 Parameters 탭이 보인다.
+    detailsLayouts_[1] = {
+        .type = TypeIdOf<PlantGraph>(),
+        .customize = Customize::CreateLambda([](editor::InspectorLayoutBuilder& builder) noexcept {
+            return builder.HideField("parameters");
+        })};
+    parametersLayouts_[0] = {
+        .type = TypeIdOf<PlantGraph>(),
+        .customize = Customize::CreateLambda(
+            [layout = parametersLayout_](editor::InspectorLayoutBuilder& builder) noexcept {
+                return layout->Customize(builder);
+            })};
+    editor::AssetDetailsArgs wanted = args.editor->details;
+    wanted.instanceLayouts = detailsLayouts_;
+    auto details = args.extensions->MakeAssetDetails(wanted);
+    if (!details) {
+        return Result<void>::Failure(details.Error());
+    }
+
+    details_ = Move(details.Value());
+    wanted.instanceLayouts = parametersLayouts_;
+    auto parameters = args.extensions->MakeAssetDetails(wanted);
+    if (!parameters) {
+        return Result<void>::Failure(parameters.Error());
+    }
+
+    parametersContent_ = Move(parameters.Value());
+    canvas_->SetOnConfirmDelete(editor::GraphCanvas::ConfirmDeleteHandler::CreateLambda(
+        [this](Span<const Guid>, Delegate<void()>&& removeNodes) noexcept {
+            return parameters_.RemoveNodes(removeNodes);
+        }));
+    return Result<void>::Success();
+}
+
 Result<void> PlantGraphWindow::BuildDocks(const PlantGraphWindowArgs& args) noexcept {
     shaper_ = args.editor->details.shaper;
     if (auto built = preview_.Build(*args.editor, args.viewports); !built) {
         return built;
     }
 
-    auto details = args.extensions->MakeAssetDetails(args.editor->details);
-    if (!details) {
-        return Result<void>::Failure(details.Error());
-    }
-
-    details_ = Move(details.Value());
     auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
     if (!docks) {
         return Result<void>::Failure(docks.Error());
@@ -395,6 +462,8 @@ Result<void> PlantGraphWindow::BuildDocks(const PlantGraphWindowArgs& args) noex
         {PlantGraphEditorGraphTab, GraphTabText, icons::Graph, SharedPtr<ui::Element>(canvas_)},
         {PlantGraphEditorDetailsTab, DetailsTabText, icons::Details, details_.element,
          details_.lease},
+        {PlantGraphEditorParametersTab, ParametersTabText, ParametersIcon,
+         parametersContent_.element, parametersContent_.lease},
         {PlantGraphEditorPaletteTab, PaletteTabText, icons::Palette,
          SharedPtr<ui::Element>(palette_)},
         {PlantGraphEditorFindResultsTab, FindResultsTabText, icons::FindResults,
@@ -424,6 +493,11 @@ Result<void> PlantGraphWindow::BuildDocks(const PlantGraphWindowArgs& args) noex
     if (ready) {
         ready = area.Dock(PlantGraphEditorDetailsTab, PlantGraphEditorGraphTab,
                           ui::DockSide::Bottom, DetailsRowShare);
+    }
+
+    if (ready) {
+        ready = area.Dock(PlantGraphEditorParametersTab, PlantGraphEditorPreviewTab,
+                          ui::DockSide::Bottom, ParametersRowShare);
     }
 
     if (ready) {
@@ -717,6 +791,28 @@ void PlantGraphWindow::FollowAssets() noexcept {
     }
 }
 
+void PlantGraphWindow::FollowParameters() noexcept {
+    const PlantParameterEditing::Seen seen = parameters_.Poll();
+    const bool isDragging = document_->OpenDrags() != 0;
+    if (seen != PlantParameterEditing::Seen::Nothing) {
+        exporting_.ClearNotes();
+        session_->Invalidate(isDragging ? PlantGraphSession::Change::Dragging
+                                        : PlantGraphSession::Change::Settled);
+        isParameterDragged_ = isDragging;
+    } else if (isParameterDragged_ && !isDragging) {
+        isParameterDragged_ = false;
+        session_->Invalidate(PlantGraphSession::Change::Settled);
+    }
+
+    areRowsStale_ = areRowsStale_ || seen == PlantParameterEditing::Seen::Rows;
+    // 끄는 칸을 다시 지으면 끌기가 끊긴다.
+    if (areRowsStale_ && !isDragging) {
+        areRowsStale_ = false;
+        nodeLayout_->Refresh();
+        parametersLayout_->Refresh();
+    }
+}
+
 void PlantGraphWindow::Update() noexcept {
     if (released_ || !session_) {
         return;
@@ -724,6 +820,7 @@ void PlantGraphWindow::Update() noexcept {
 
     ViewSelection();
     FollowAssets();
+    FollowParameters();
     if (session_->Update()) {
         preview_.Show(*session_);
     }
@@ -737,7 +834,8 @@ void PlantGraphWindow::Update() noexcept {
 
 bool PlantGraphWindow::NeedsFrames() const noexcept {
     return !released_ && session_ &&
-           (session_->NeedsUpdate() || isSelectionChanged_ || preview_.NeedsFrames() ||
+           (session_->NeedsUpdate() || isSelectionChanged_ || areRowsStale_ ||
+            isParameterDragged_ || parameters_.NeedsPoll() || preview_.NeedsFrames() ||
             exporting_.NeedsFrames());
 }
 
@@ -914,6 +1012,20 @@ void PlantGraphWindow::Release() noexcept {
     }
 
     details_.retarget = {};
+    if (parametersContent_.release.IsBound()) {
+        const Delegate<void()> release = Move(parametersContent_.release);
+        release.Execute();
+    }
+
+    parametersContent_.retarget = {};
+    if (nodeLayout_) {
+        nodeLayout_->Stop();
+    }
+
+    if (parametersLayout_) {
+        parametersLayout_->Stop();
+    }
+
     if (isListening_) {
         model_->RemoveListener(*this);
         isListening_ = false;
@@ -946,6 +1058,7 @@ void PlantGraphWindow::Release() noexcept {
     // 캔버스는 독 영역의 탭 생성기가 쥐어 이 객체보다 오래 산다. 문맥과 모델에서 먼저 뗀다.
     if (canvas_) {
         canvas_->SetOnExtendContextMenu({});
+        canvas_->SetOnConfirmDelete({});
         canvas_->SetClipboard({});
         (void)canvas_->SetModel({});
     }
@@ -954,6 +1067,7 @@ void PlantGraphWindow::Release() noexcept {
         (void)palette_->SetEntries({});
     }
 
+    parameters_.Release();
     clipboardText_.Reset();
     model_.Reset();
 }

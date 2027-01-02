@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Export/PlantExportView.h"
+#include "../Parameters/PlantParameterEditing.h"
 #include "../Graph/PlantGraphMessages.h"
 #include "../Preview/PlantPreview.h"
 #include "../Session/PlantGraphSession.h"
@@ -65,6 +66,8 @@ struct PanelSelfCheckContext;
 namespace rocks::plant {
 
 class PlantGraphNodeRegistry;
+class PlantParameterNodeLayout;
+class PlantParametersLayout;
 class PlantResolvedDocument;
 class PlantTableView;
 
@@ -184,6 +187,8 @@ private:
     Result<void> BuildSession(const PlantGraphWindowArgs& args) noexcept;
     Result<void> BuildPalette(const PlantGraphWindowArgs& args) noexcept;
     Result<void> BuildLists(const PlantGraphWindowArgs& args) noexcept;
+    // 세부 정보와 Parameters 탭의 내용을 만든다.
+    Result<void> BuildDetails(const PlantGraphWindowArgs& args) noexcept;
     Result<void> BuildDocks(const PlantGraphWindowArgs& args) noexcept;
     Result<void> BuildPreviewScene(const PlantGraphWindowArgs& args,
                                    ui::DockManager& area) noexcept;
@@ -198,6 +203,8 @@ private:
     void ViewSelection() noexcept;
     // 읽어 둔 메시나 그림이 낡았으면 다시 계산하게 한다.
     void FollowAssets() noexcept;
+    // 밖으로 낸 값이 바뀌었으면 다시 계산하고 줄을 다시 짓는다.
+    void FollowParameters() noexcept;
     // Export 노드의 메뉴에 그 노드만 내보내는 항목을 더한다.
     void ExtendNodeMenu(const editor::GraphContextMenuContext& context,
                         ui::MenuBuilder& menu) noexcept;
@@ -231,7 +238,14 @@ private:
     SharedPtr<ui::CommandList> commands_;
     // 캔버스 클립보드가 쓰는 조각 글 문맥이다. 캔버스에서 뗀 뒤 놓는다.
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
+    PlantParameterEditing parameters_;
+    SharedPtr<PlantParameterNodeLayout> nodeLayout_;
+    SharedPtr<PlantParametersLayout> parametersLayout_;
+    // 내용이 배치를 빌리므로 내용보다 먼저 만든다.
+    editor::InspectorInstanceLayout detailsLayouts_[2];
+    editor::InspectorInstanceLayout parametersLayouts_[1];
     editor::AssetDetailsContent details_;
+    editor::AssetDetailsContent parametersContent_;
     editor::GraphDetails nodeDetails_;
     UniquePtr<PlantPackageMeshes> meshes_;
     UniquePtr<PlantPackageSurfaces> surfaces_;
@@ -245,6 +259,9 @@ private:
     uint64 shownProblems_ = 0;
     uint64 shownNotes_ = 0;
     bool isSelectionChanged_ = false;
+    // 끌기가 끝나면 밖으로 낸 값의 줄을 다시 짓는다.
+    bool areRowsStale_ = false;
+    bool isParameterDragged_ = false;
     bool isListening_ = false;
     bool isLocked_ = false;
     bool released_ = false;

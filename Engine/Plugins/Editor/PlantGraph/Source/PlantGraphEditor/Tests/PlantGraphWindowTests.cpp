@@ -105,7 +105,8 @@ TEST(PlantGraphEditor_WindowShowsTabsAndRunsCommands) {
 
     // 놓은 뒤에는 명령이 모두 꺼진다.
     scene.CloseContent();
-    CHECK(scene.detailsReleased == 1);
+    // 세부 정보와 Parameters 탭이다.
+    CHECK(scene.detailsReleased == 2);
     CHECK(!commands->IsEnabled(PlantGraphEditorRegenerateCommand));
     CHECK(!commands->IsEnabled(PlantGraphEditorStopCommand));
     CHECK(!commands->IsEnabled(PlantGraphEditorFindCommand));

@@ -37,7 +37,8 @@ public:
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument document;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout layout;
     // 밖으로 낸 값이다. 보이는 차례다(Docs/Design/Foliage 21.9절).
-    ROCKS_PROPERTY(EditorOnly) Array<plant::PlantGraphParameter> parameters;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Parameters", FixedSize)
+    Array<plant::PlantGraphParameter> parameters;
     // Export 노드마다 마지막으로 만든 것이다(Docs/Design/Foliage 19.5절).
     ROCKS_PROPERTY(EditorOnly) Array<plant::PlantExportRecord> exports;
     // Bark Sheet 노드마다 마지막으로 구운 것이다(Docs/Design/Foliage 20.7절).

@@ -15,6 +15,7 @@ inline constexpr StringView PlantGraphEditorPaletteTab = "PlantGraphEditor.Palet
 inline constexpr StringView PlantGraphEditorFindResultsTab = "PlantGraphEditor.FindResults";
 inline constexpr StringView PlantGraphEditorMessagesTab = "PlantGraphEditor.Messages";
 inline constexpr StringView PlantGraphEditorDataTableTab = "PlantGraphEditor.DataTable";
+inline constexpr StringView PlantGraphEditorParametersTab = "PlantGraphEditor.Parameters";
 inline constexpr StringView PlantGraphEditorPreviewSceneTab = "PlantGraphEditor.PreviewScene";
 
 // 명령 셋이다(부모는 GraphEditor 셋).
