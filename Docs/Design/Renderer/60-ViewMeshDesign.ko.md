@@ -83,16 +83,60 @@ WPO의 최대 변위와 켜짐은 머티리얼에서 정적 메시와 같이 얻
 
 정점은 지금 프레임의 로컬 위치 하나뿐이고 셰이더가 거기에 이전 변환을 곱한다. UE처럼 이전 `localToWorld`를 그대로 쓰면, 도는 부모에 붙은 빌보드가 화면에서 멈춰 있어도 velocity를 낸다. 그러면 TAA와 motion blur가 번진다. 분명한 결함이므로 고친다.
 
-**이 종류의 행은 이전 변환으로 "지금의 회전과 scale에 이전 위치를 넣은 행렬"을 쓴다.** 위치가 그대로면 움직인 행으로 보지 않는다. velocity를 쓰는 행을 고르는 나머지 규칙(WPO, 픽셀 애니메이션, 반투명 velocity)은 정적 메시와 같다.
+**이 종류의 행은 이전 변환으로 "지금의 회전과 scale에 이전 위치를 넣은 행렬"을 쓴다.** 위치가 그대로면 움직인 행으로 보지 않는다. 이전 변환을 적는 자리가 셋(그 프레임의 첫 갱신, teleport, 다음 프레임의 정리 — `RenderScene.cpp:777`, `:789`, `:1056`)이므로 함수 하나를 함께 쓴다.
+
+ velocity를 쓰는 행을 고르는 나머지 규칙(WPO, 픽셀 애니메이션, 반투명 velocity)은 정적 메시와 같다.
 
 ### 60.8 경계와 컬링
 
-- 월드 경계는 원점을 중심으로 반지름 `boundsRadius`인 공과 그 상자다. **행의 회전과 scale을 곱하지 않는다.** 그림이 둘 다 따르지 않기 때문이다. 변환이 바뀌면 중심만 옮긴다.
-- `unbounded`면 아주 큰 상자이고 가림 판정에서 뺀다(`RenderOcclusionTest::Never`).
+- 호출자는 월드의 반지름 `boundsRadius`를 준다. 그림이 물체의 회전과 scale을 따르지 않기 때문이다.
+- GPU Scene과 머티리얼의 경계 노드는 로컬 경계에 행렬을 곱해 쓴다. 그래서 행에는 **행렬을 곱하면 그 공을 담는 로컬 경계**를 둔다. CPU의 월드 경계도 지금의 함수로 이 값에서 얻는다. CPU와 GPU의 식이 갈라지지 않는다.
+  - 상자: 중심 0, 로컬 축 i의 반 크기 = `boundsRadius` × (역행렬에서 로컬 좌표 i를 만드는 세 계수의 길이). TRS 행렬이면 반지름 ÷ 그 축의 scale이다.
+  - 공: 행렬의 세 축이 서로 수직이면 `boundsRadius` ÷ 가장 작은 축 scale, 아니면 상자의 반 대각선.
+- 이렇게 얻은 월드 경계는 처음의 공보다 클 수 있지만 작지는 않다.
+- **변환의 회전이나 scale이 바뀌면 로컬 경계를 다시 구해 올린다.** 위치만 바뀌면 그대로다. 호출자는 변환만 보내고, 계산은 `RenderScene`이 한다.
+- `unbounded`면 아주 큰 상자이고 가림 판정에서 뺀다(`RenderOcclusionTest::Never`). 원점이 화면 밖이어도 frustum 판정을 통과해야 한다.
 - GPU 인스턴스 컬링의 목록에는 다른 물체처럼 요소마다 항목 하나를 넣는다. pass의 그리기 전체가 그 목록을 읽으므로 빠지면 안 된다.
 - 행렬을 뒤집을 수 없으면(scale 0) 그 행을 그리지 않는다.
 
-**메시가 있다는 가정.** 지금 여러 곳이 "Particles가 아니면 메시가 있다"고 본다. `GpuScene.cpp:114`(Polyte 가능), `GpuScene.cpp:181`(메시가 없으면 Fatal), `RenderScene.cpp:657`, `:794`(경계 갱신의 null 역참조), `:2410`이다. 종류를 받는 판정 함수 하나(`HasMesh`)로 모두 바꾼다.
+### 60.8.1 행의 종류를 가르는 자리
+
+지금 코드의 `Particles` 비교는 뜻이 둘이다. "메시가 없다"는 판정 함수 `HasMesh(kind)`로 바꾸고, "입자다"는 그대로 둔다. 새 종류가 따로 할 일이 있는 곳은 갈래를 더한다. 줄 번호는 `origin/feature/polyte-instance-runs`(4e504e95c2)의 것이다. 구현을 시작할 때 다시 찾는다.
+
+**Renderer**
+
+| 자리 | 지금의 뜻 | 바꿀 것 |
+|---|---|---|
+| `GpuScene.cpp:128` `IsPolyteKind` | 입자가 아니면 Polyte 가능 | `ViewMesh`도 거짓. 쓰는 곳(`PolyteRowSource`, `PolyteSectionTable`, `PolyteRowOf`)은 그대로 |
+| `GpuScene.cpp:197` | 메시 없음 | `HasMesh`(아니면 Fatal) |
+| `RenderScene.cpp:674` | 메시 없음 | `HasMesh`. section 항목은 묘사에서 만든다 |
+| `RenderScene.cpp:821` 경계 갱신 | 입자이거나 동적 정점 | `HasMesh`로 null 역참조를 막는다. `ViewMesh`의 경계는 묘사 갱신으로만 바뀌므로 계약 위반 |
+| `RenderScene.cpp:1999` | 입자(프레임 항목 비우기) | 그대로 |
+| `RenderScene.cpp:2043`, `:2058` 추가 검사 | 종류별 규칙 | `ViewMesh` 갈래를 더한다(60.3절) |
+| `RenderScene.cpp:2472` | 메시 없음 | `HasMesh` |
+| `RenderScene.cpp:2568`, `:2673`, `RenderSceneMeshPrepares.cpp:62` | 메시 없음(거부) | `HasMesh` |
+| `InstanceBatches.cpp:258` 움직임 | 입자는 늘 움직임 | 그대로. `ViewMesh`는 행의 이전 변환으로 판정 |
+| `InstanceBatches.cpp:325`, `:392`, `:600` | 입자 묶음 | 그대로. `ViewMesh`는 첫 정점 번호가 든 묶음 갈래를 더한다 |
+| `InstanceBatches.cpp:545` | 섹션 상태 없음 | 그대로. `ViewMesh`는 섹션 상태를 가진다 |
+| `InstanceBatches.cpp:725` | GPU Scene의 행으로 그리지 않음 | 그대로. `ViewMesh`는 넣는다 |
+| `PolyteFallbackRows.cpp:112` | Polyte 가능하지 않음 | `IsPolyteKind` |
+| `RendererShadows.cpp:105`, `:686`, `VirtualShadowMeshDraws.cpp:30` | 그림자 | 바꾸지 않는다. 그림자를 던지는 행이 아니다(60.3절의 검사) |
+| `RendererSurfaceTrace.cpp:366` | 메시 표면 없음 | `HasMesh` |
+
+`StaticMesh`, `SkinnedMesh`, `InstancedStaticMesh`, `SplineMesh`를 하나씩 대는 허용 목록(`DistanceFieldScene`, `RadiaScene`, `RaySceneInstances`, `RendererVoxelConeTracing`, `VirtualTexturePrimitives`, `VirtualShadowSceneState`)에는 새 종류가 들지 않는다. 고칠 것이 없다.
+
+**WorldIntegration**(`Private/Rendering`)
+
+| 자리 | 지금의 뜻 | 바꿀 것 |
+|---|---|---|
+| `RenderSceneMeshLods.cpp:177` | 메시 없음(LOD 없음) | `HasMesh` |
+| `RenderScenePrimitiveReadiness.cpp:51` | 메시 없음 | 메시 확인만 `HasMesh`로 건너뛴다. 머티리얼 확인은 한다 |
+| `RenderSceneSubsystem.cpp:711` 빼기 | 입자(바로 뺌) | 그대로. `ViewMesh`는 메시처럼 새 행이 그려질 때까지 옛 행을 둔다 |
+| `RenderSceneSubsystem.cpp:1339` `IsSendable` | 입자(아무것도 안 기다림) | `ViewMesh`는 메시만 건너뛰고 머티리얼은 기다린다 |
+| `RenderSceneSubsystem.cpp:1500` | 입자(ID만 기다림) | 그대로. `ViewMesh`는 머티리얼을 준비한다 |
+| `RenderSceneSubsystem.cpp:2245` 편집기 섹션 | 섹션 없음 | 그대로. `ViewMesh`는 요소가 섹션이다 |
+| `RenderSceneSubsystem.cpp:2301` | 입자의 경계 갱신 | 그대로. `ViewMesh`는 같은 자리에서 묘사 갱신을 보낸다 |
+| `RenderSceneSubsystem.cpp:2322` | 입자의 추가 값 | 그대로. `ViewMesh`는 묘사를 arena에 복사한다 |
 
 ### 60.9 오류와 한도
 
@@ -108,12 +152,21 @@ WPO의 최대 변위와 켜짐은 머티리얼에서 정적 메시와 같이 얻
 | VMD1 | RenderData 타입, 행의 종류와 묘사 사본, 경계, 이전 변환, `HasMesh`로 바꾸기 | 머티리얼 그리기 준비의 묶음이 트렁크에 오른 뒤 |
 | VMD2 | `ViewMeshTable`, 정점 출처 함수, 깊이, base, 반투명 | VMD1 |
 | VMD3 | velocity, custom depth, 굴절, hit proxy, 외곽선, Wireframe, 캡처 view | VMD2 |
+| VMD3b | 파이프라인 미리 준비(60.10.1절) | VMD3과 [파이프라인 미리 준비](../PipelinePrewarm/README.ko.md)의 PPW4 |
 | VMD4 | 컴포넌트 연결과 화면 확인([엔진 런타임 48.6절](../EngineRuntime/48-MaterialBillboard.ko.md)) | VMD3 |
+
+#### 60.10.1 파이프라인 미리 준비
+
+이 정점 배치는 한 스트림에 모두 담으므로 정적 메시의 파이프라인을 함께 쓰지 못할 수 있다. 준비하지 않으면 첫 그리기에서 파이프라인을 만드느라 끊긴다.
+
+- 항목이 `BuildSectionItems`에서 나오므로 [미리 준비 6.1절](../PipelinePrewarm/06-Collection.ko.md)의 "그리기와 같은 함수로 요청을 만든다"를 그대로 따른다. 요청의 정점 배치는 60.4절의 고정 틀이다. 메시에서 배치를 읽는 자리는 정점 출처 함수를 거친다.
+- 요청은 행을 더하거나 머티리얼이 바뀔 때 낸다. cull은 언제나 None이라 변형이 하나다.
+- PPW4가 아직 없으면 이 단계만 뒤로 미루고, 컴포넌트를 더하기 목록에서 숨긴 채로 둔다.
 
 **시험.**
 
-- CPU: 계약 위반마다 버림과 개수, 추가·묘사 갱신·변환 갱신·제거, scale이 경계를 바꾸지 않음, 컬링된 행의 정점을 만들지 않음, 같은 view에서 한 번만 만듦, view 둘의 구간이 다름, 항목 순서(불투명과 반투명), GPU 컬링 목록에 요소마다 항목이 있음, 회전만 한 행이 움직인 행이 아님, 버퍼 한도, 할당 실패.
-- GPU(WARP): view 둘에서 각자 카메라를 봄, 깊이 pre-pass를 켜고 끈 그림이 같음, 겹친 반투명의 순서, 그림자가 없음, 움직인 물체의 velocity, 반사 캡처의 면에서 카메라를 봄, 음수 scale에서 양면 머티리얼의 법선, 이런 물체가 없는 프레임의 pass와 버퍼 수가 그대로임.
+- CPU: 계약 위반마다 버림과 개수, 추가·묘사 갱신·변환 갱신·제거, scale 0.1과 축마다 다른 scale과 기운 행렬에서 로컬 경계 × 행렬이 월드의 공을 담음, scale만 바꾼 갱신이 경계를 다시 올림, 컬링된 행의 정점을 만들지 않음, 같은 view에서 한 번만 만듦, view 둘의 구간이 다름, 항목 순서(불투명과 반투명), GPU 컬링 목록에 요소마다 항목이 있음, 회전만 한 행이 움직인 행이 아님(돌기를 멈춘 다음 프레임도), 이동하며 도는 행과 teleport의 이전 변환, 버퍼 한도, 할당 실패.
+- GPU(WARP): scale 0.1과 축마다 다른 scale에서 화면 가장자리의 사각형이 GPU 컬링으로 사라지지 않음, `unbounded`인 물체가 원점이 화면 밖일 때도 그려짐, 처음 보이는 프레임에 파이프라인을 새로 만들지 않음(VMD3b), view 둘에서 각자 카메라를 봄, 깊이 pre-pass를 켜고 끈 그림이 같음, 겹친 반투명의 순서, 그림자가 없음, 움직인 물체의 velocity, 반사 캡처의 면에서 카메라를 봄, 음수 scale에서 양면 머티리얼의 법선, 이런 물체가 없는 프레임의 pass와 버퍼 수가 그대로임.
 - 화면: 움직이는 카메라로 연속 프레임을 본다.
 
 ### 60.11 정한 것
