@@ -31,8 +31,8 @@ struct Packet {
 };
 
 template <class Write>
-bool Build(Packet& packet, Write&& write, usize capacity = 64) noexcept {
-    NetPacketWriter writer(Span<uint8>(packet.bytes, capacity), 4);
+bool Build(Packet& packet, Write&& write, usize capacity = 64, usize itemLimit = 4) noexcept {
+    NetPacketWriter writer(Span<uint8>(packet.bytes, capacity), itemLimit);
     const bool more = write(writer);
     packet.size = writer.Body().Size();
     packet.frames = writer.FrameCount();
@@ -197,6 +197,95 @@ TEST(NetClientTicks_SendsEveryTickOnceAndRepeatsWhatMayBeLost) {
     CHECK(packet.frames == 0);
     write(42);
     CHECK(Carries(packet, 142, 4));
+    const Packet old = packet;
+
+    // 장부가 가득 찼으면 다음 frame을 기다린다. 같은 패킷의 다른 것을 막지 않는다.
+    client.Advance(43, 0.0);
+    CHECK(!Build(
+        packet,
+        [&](NetPacketWriter& writer) noexcept { return client.WriteInput(writer, Second, 3); }, 64,
+        0));
+    CHECK(packet.frames == 0);
+    write(43);
+    CHECK(Carries(packet, 143, 4));
+
+    // 기억하는 것보다 오래된 결말은 아무것도 알려 주지 않는다.
+    write(106);
+    Settle(client, old, true);
+    write(107, 1);
+    CHECK(Carries(packet, 207, 2));
+}
+
+// 서버가 잰 여유를 손으로 알린다. 보낸 입력은 그 자리에서 재어진다.
+struct Told {
+    Told() noexcept {
+        client.OnServerTick(NetTick(100), Second);
+        client.Start(0, 0, 0, Second);
+    }
+
+    NetClientTickState Frame(int32 margin, bool paused = false) noexcept {
+        now += TickNs;
+        client.Advance(++steps, 0.0);
+        packet = {};
+        CHECK(!Build(packet, [&](NetPacketWriter& writer) noexcept {
+            return client.WriteInput(writer, now, 0);
+        }));
+        Tell(margin, paused);
+        return client.Update(0, 0, now);
+    }
+
+    void Tell(int32 margin, bool paused = false) noexcept {
+        const uint64 sent = client.TickAt(steps).value;
+        CHECK(GiveClock(
+                  client,
+                  [&](NetBitWriter& bits) noexcept {
+                      bits.WriteBits(3, 4);
+                      bits.WriteBits(serverTick, 32);
+                      bits.WriteBool(paused);
+                      bits.WriteBool(false);
+                      bits.WriteBool(true);
+                      bits.WriteBits(static_cast<uint64>(2'048 + margin * 16), 12);
+                      bits.WriteBits(sent, 32);
+                  },
+                  now) == NetFrameOutcome::Accepted);
+    }
+
+    NetClientTicks client = Client();
+    Packet packet;
+    uint64 now = Second;
+    uint64 steps = 0;
+    uint64 serverTick = 100;
+};
+
+TEST(NetClientTicks_JumpsOverTheTicksItLacks) {
+    Told told;
+    for (uint32 index = 0; index < 60 && told.client.Counts().jumps == 0; ++index) {
+        const uint64 before = told.client.TickAt(told.steps).value;
+        (void)told.Frame(-5);
+        CHECK(told.client.TickAt(told.steps).value ==
+              before + 1 + told.client.Counts().jumpedTicks);
+    }
+
+    CHECK((told.client.Counts().jumps == 1 && told.client.Counts().jumpedTicks == 6));
+    // 건너뛴 것과 새 스텝의 것을 함께 싣는다.
+    (void)told.Frame(1);
+    CHECK(Carries(told.packet, told.client.TickAt(told.steps).value, 7));
+}
+
+TEST(NetClientTicks_HoldsOnceAndForgetsWhatCameBeforeAPause) {
+    Told told;
+    CHECK(told.Frame(20).held);
+    CHECK(told.client.Update(0, 0, told.now).held);
+    CHECK(told.client.Counts().holds == 1);
+
+    // 멈춘 서버를 따르는 동안에는 기다리지 않는다. 멈춤이 풀리면 처음부터 다시 잰다.
+    NetClientTickState state = told.Frame(20, true);
+    CHECK((state.paused && !state.held));
+    state = told.Frame(20, true);
+    CHECK((state.paused && !state.held && told.client.Counts().holds == 1));
+    told.Tell(20);
+    state = told.client.Update(0, 0, told.now);
+    CHECK((!state.paused && !state.held));
 }
 
 TEST(NetServerTicks_CountsWhatArrives) {
@@ -572,6 +661,7 @@ TEST(NetClientTicks_StartsAnewWhenFarBehind) {
 
     // 서버의 지금 tick에 왕복 3과 여유 1을 더한 것이 다음 스텝이다.
     CHECK((client.Counts().restarts == 1 && client.Counts().jumps == 0));
+    CHECK(client.ExpectedMargin() == 0.0); // 앞서 잰 것은 잊는다
     CHECK(client.TickAt(steps + 1) == NetTick(serverTick + 4));
     CHECK(client.TickAt(steps) == NetTick(serverTick + 3));
     // 그사이의 입력은 싣지 않는다.
@@ -579,6 +669,18 @@ TEST(NetClientTicks_StartsAnewWhenFarBehind) {
     frame(now, ++serverTick, 1);
     CHECK(Carries(packet, serverTick + 3, 1));
     CHECK(client.Counts().restarts == 1);
+}
+
+// 서버의 tick을 오래 듣지 못했어도 번호는 줄지 않는다.
+TEST(NetClientTicks_NeverStartsAnewInThePast) {
+    Told told;
+    told.steps = 1'000;
+    for (uint32 index = 0; index < 60 && told.client.Counts().restarts == 0; ++index) {
+        (void)told.Frame(-64);
+    }
+
+    CHECK(told.client.Counts().restarts == 1);
+    CHECK(told.client.TickAt(told.steps + 1) == NetTick(100 + told.steps + 1));
 }
 
 // 거의 멈춘 배율도 셀 수 있는 길이가 된다.
