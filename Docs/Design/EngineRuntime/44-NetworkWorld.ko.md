@@ -26,15 +26,15 @@
 
 클라이언트는 서버 tick을 따라가려고 고정 스텝이 쌓이는 속도를 조금 바꾼다. 스텝 길이는 그대로다.
 
-- `GameClock::SetFixedAccumulationScale(double) → Result<void>`, `FixedAccumulationScale()`. 기본 1, 범위 [0.9, 1.1]이고 범위 밖·NaN은 `InvalidArgument`다. `World`에 같은 이름의 전달 API를 둔다.
+- `GameClock::SetFixedAccumulationScale(double) → Result<void>`, `FixedAccumulationScale()`. 기본 1, 범위 [0.9, 1.1]이고 범위 밖·NaN은 `InvalidArgument`다. `World::Clock()`으로 부른다.
 - `Advance`는 고정 accumulator에 `게임 delta × 누적 배율`을 더한다. 가변 delta, 게임 시간, unscaled 시간은 바뀌지 않는다. 보간 비율과 `droppedSeconds`는 배율을 곱한 누적에서 구한다. 단일 스텝에는 적용하지 않는다.
-- **멈춤.** `SetFixedAccumulationHeld(bool)`, 기본 거짓. 켜면 가변 Tick은 돌고 고정 accumulator만 쌓이지 않는다. 클라이언트가 `PlayerStart`를 받아 tick을 놓기 전까지 쓴다(게임 네트워킹 9.1절). 서버가 세션을 멈춘 동안은 게임 시간도 멈춰야 하므로 이것이 아니라 `SetPaused`를 쓴다.
+- **멈춤.** `SetFixedAccumulationHeld(bool)`, 기본 거짓. 켜면 가변 Tick은 돌고 고정 accumulator만 쌓이지 않는다. 클라이언트가 `PlayerStart`를 받아 tick을 놓기 전까지 쓴다(게임 네트워킹 9.1절). 서버가 세션을 멈춘 동안은 게임 시간도 멈춰야 하므로 이것이 아니라 `SetNetPaused`를 쓴다. 게임 pause·디버그 pause와 나란한 셋째 상태다.
 - 요청은 `TimeStepPolicy`의 필드였다. 정책은 세션에 들어갈 때 한 번 정하는 설정이고 배율은 클라이언트 시계가 자주 바꾸는 상태라, 시간 배율(`SetTimeScale`)처럼 정책 밖에 둔다. `SetPolicy`는 배율을 건드리지 않는다.
 - 세션의 스텝 길이(`1 / net.tick.rate`)와 `maxSubsteps`는 지금 있는 `SetPolicy`로 정한다. `OpenWorld`는 새 World를 늘 `GameInstanceConfig::timeStep`으로 만들므로, 월드를 바꿀 때마다 44.4절의 붙이기 hook에서 다시 정한다.
 
 ### 44.2 네트워크 엔진 단계(15.4절)
 
-`EngineStage`에 네트워크 자리 일곱을 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다. 표의 `ScriptStarted`는 네트워크 자리가 아니다. 스크립트를 묶은 World에 `ScriptWorldSubsystem`이 등록한다(ERD276).
+`EngineStage`에 네트워크 자리 일곱과, 네트워크 없이도 도는 예측 스텝의 자리 둘(`StepSimulate`·`StepView`)을 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다. `StepSimulate`와 `StepView`는 `NetStepSubsystem`(Gameplay)이 모든 World에 등록한다(게임 네트워킹 9.21·9.24절). 표의 `ScriptStarted`는 네트워크 자리가 아니다. 스크립트를 묶은 World에 `ScriptWorldSubsystem`이 등록한다(ERD276).
 
 | 자리 | 언제 | 문맥 phase | pause 중 |
 |---|---|---|---|
@@ -44,11 +44,13 @@
 | `ScriptStarted` | 시작 처리 바로 뒤, `NetStarted` 앞 | PrePhysics | 돈다 |
 | `NetStarted` | `ScriptStarted` 바로 뒤, `CrowdUpdate`와 PrePhysics Tick 항목 앞 | PrePhysics | 돈다 |
 | `NetStepBegin` | 고정 스텝마다 맨 앞, `ScriptFixedResume` 앞 | Physics(그 스텝 문맥) | 고정 스텝이 없어 돌지 않는다 |
+| `StepSimulate` | 고정 스텝마다 `ScriptFixedResume` 뒤, 사용자 Fixed hook 앞 | Physics(그 스텝 문맥) | 돌지 않는다 |
 | `NetStepEnd` | 고정 스텝마다 맨 뒤 | Physics(그 스텝 문맥) | 돌지 않는다 |
+| `StepView` | Physics 단계 끝, `PhysicsResults` 뒤·`SkeletalPhysicsFinalize` 앞(프레임에 한 번) | Physics | 돈다(판단은 콜백) |
 | `NetSend` | `LevelStreaming` 뒤, GC 조각 앞 | PreRender | 돈다 |
 
 - 앞의 세 자리는 시작 처리보다 앞이다. 그래서 `NetReceive`가 복제로 만든 Actor는 같은 프레임 시작 처리에서 `OnStart`를 받고, 첫 가변 Tick은 보간된 관찰 객체를 본다.
-- 고정 스텝 하나의 순서: `NetStepBegin` → `ScriptFixedResume` → 사용자 Fixed hook → 미룬 kinematic 반영 → `PhysicsSimulate` → (44.3절을 켠 World만) `PhysicsResults` → `NetStepEnd`.
+- 고정 스텝 하나의 순서: `NetStepBegin` → `ScriptFixedResume` → `StepSimulate` → 사용자 Fixed hook → 미룬 kinematic 반영 → `PhysicsSimulate` → (44.3절을 켠 World만) `PhysicsResults` → `NetStepEnd`.
 - `NetSend`가 `LevelStreaming` 뒤라 그 프레임에 편입한 레벨의 복제 객체도 같은 프레임에 등록하고 보낼 수 있다. `NetSend` 콜백은 게임 객체를 만들거나 파괴하지 않는다. 이 구간에 worker가 게임 객체를 읽는다(게임 네트워킹 2.4절).
 - `NetStarted`는 받은 Actor의 RPC를 그 Actor의 `OnStart` 뒤, 첫 Tick 앞에 돌리는 자리다(게임 네트워킹 8.15절). 곧 시작할 것인지는 `World::WaitsToStart`가 답한다. 외부 언어의 시작 함수가 멈춰 있는 것(시작 보류)도 기다리는 것으로 답한다. 꺼진 채 첫 시작 처리를 지난 것은 언제 시작할지 모르므로 기다리지 않는다. 콜백이 Spawn한 Actor는 다음 프레임의 시작 처리에서 시작한다.
 - `ScriptStarted`는 스크립트가 시작 전 객체에 부른 RPC를 그 객체의 시작 함수 뒤, 첫 Tick 앞에 돌리는 자리다([ScriptRuntime 58장](../ScriptRuntime/58-Rpc.ko.md) rp-D5). 받은 RPC(`NetStarted`)보다 먼저 돈다.
@@ -164,7 +166,7 @@
 
 이동은 단독 실행에서도 고정 스텝 하나로 돈다(게임 네트워킹 NWD31). 지금은 PrePhysics 가변 Tick에서 프레임 delta로 돈다(35.4절).
 
-- **모듈 경계.** `CharacterMovementComponent`(Gameplay)는 네트워크 타입을 모른다. 이동 한 스텝을 `SimulateMovementStep(const CharacterMoveInput&, const MovementStepContext&)`로 내고, 단독 실행은 `OnFixedTick`이, 네트워크 세션은 `NetGame`의 `NetSteppable` 연결부가 부른다. 부르는 쪽만 다르고 이동 코드는 하나다. 연결부가 붙을 때 컴포넌트에 `SetMovementStepDriver(External)`를 불러 `OnFixedTick`의 스텝을 끄고, 떨어질 때 되돌린다. 둘 다 부르면 한 tick에 두 번 움직이므로 개발 빌드는 같은 스텝 번호의 두 번째 호출을 Error로 알리고 무시한다(재실행 표시가 있는 호출은 예외).
+- **모듈 경계.** `CharacterMovementComponent`(Gameplay)는 네트워크 타입을 모른다. 이동 한 스텝을 `SimulateMovementStep(const CharacterMoveInput&, const MovementStepContext&)`로 내고, 컴포넌트가 `NetSteppable`(Gameplay, 네트워크 타입 없음)로 그것을 부른다. 단독 실행과 네트워크 세션 모두 `StepSimulate` 단계의 `NetStepSubsystem`이 돌린다(ERD279).
 - **입력.** 가변 Tick은 입력을 모으기만 한다. 고정 스텝이 여럿인 프레임은 같은 이동 방향을 스텝마다 쓰고, 점프처럼 눌린 순간이 뜻인 입력은 첫 스텝이 한 번만 쓴다. 스텝이 0번인 프레임의 입력은 다음 스텝까지 남는다.
 - **화면.** 스텝 사이는 보간 비율로 화면용 하위 트리만 보간한다(게임 네트워킹 9.8절). 단독 실행도 같다. 그러지 않으면 화면이 60 Hz보다 빠를 때 이동이 끊겨 보인다.
 - 35장을 고칠 때(NW12) 정할 것:
@@ -199,6 +201,7 @@
 | ERD176 | 네트워크 클라이언트의 `BeginPlay`는 복제된 `hasBegunPlay`가 요청하고 다음 `OnEngineTick`이 부른다 | 서버보다 먼저 시작하지 않고, Tick 안에서는 시작할 수 없다 |
 | ERD177 | 월드 전환은 `TravelRecord`로 넘긴다 | 옛 World와 새 World가 함께 살아 있지 않다 |
 | ERD178 | 이동 스텝 함수는 네트워크 타입 없이 Gameplay에 두고 `NetGame`이 연결한다 | 이동 경로가 하나이고 의존 방향이 유지된다 |
+| ERD279 | (ERD178의 부르는 쪽을 바꿈) 단독 실행과 세션 모두 `StepSimulate` 단계의 `NetStepSubsystem`이 이동 스텝을 부른다 | 부르는 쪽이 둘이면 한 tick에 두 번 움직이는 것을 막는 장치가 따로 있어야 한다. 단독 실행과 예측의 순서도 같아진다 |
 | ERD179 | `NetHost`는 GameInstance Subsystem이 소유하고 World 열기·닫기 hook으로 붙는다 | 월드 전환과 World 없는 동안에도 접속이 살아야 한다 |
 | ERD180 | `HasAuthority`는 객체 단위이고 답은 루트 Actor의 표시. 프레임워크의 서버 쪽 판정은 World 단위로 남긴다 | 44.9절 |
 | ERD181 | 클라이언트 World의 PlayerController는 `SetPlayer` 전에도 로컬 | 소스가 없으면 첫 셀 보고와 `PlayerStart`가 서로 기다린다 |
