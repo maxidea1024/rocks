@@ -29,6 +29,9 @@ class TypeRegistry;
 // - MakeCoord(판 0): value float → Coord PlumeMeshTriCoordinate, ReadCoord(판 0): Coord
 //   PlumeMeshTriCoordinate → result float. 대상 CPU(포트 함수 struct 출력 → struct 입력 연결
 //   시험 — 실행 객체는 결합하지 않는다).
+// - Gather(판 0): scale float, 가변 입력(float·vec3) → sum float = scale × 가변 성분 합. Spread(판
+//   0): value float → count float(가변 성분 수), 가변 출력(float·vec3)의 성분마다 value(가변 핀
+//   시험 — 12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.3절).
 ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixturePortDesc() noexcept;
 
 // PlumeFixtureOtherPort 서술이다: 멤버 핀 "Other", 대상 CPU, 함수 Value(판 1, → result float),
@@ -38,6 +41,9 @@ ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureOtherPortDesc(
 // PlumeFixtureTickPort의 인스턴스 데이터 크기다(9.10.9절 — 정렬 16의 배수가 아닌 크기라 같은
 // 시스템의 두 번째 Tick 근원 offset이 48로 올림되는지 시험한다).
 inline constexpr uint32 PlumeFixtureTickDataSize = 40;
+
+// Gather·Spread 실행 객체가 받는 가변 성분 수 상한이다.
+inline constexpr uint32 PlumeFixtureMaxVariadicComponents = 16;
 
 // PlumeFixtureOtherPort 실행 객체의 Value 결과다.
 inline constexpr float PlumeFixtureOtherValue = 7.0f;
@@ -57,6 +63,8 @@ inline constexpr uint32 PlumeFixtureOtherValueVersion = 1;
 // - Scale(value × scale), Echo·CaseEcho(value), SystemOnly·EmitterOnly·EventOnly(scale), Emit(출력
 //   없음), Counter(그 행 카운터 값 — 부를 때마다 하나씩 는다).
 // - Tagged: Mode가 Linear면 (scale, 2·scale, 3·scale), 그 밖은 NotFound.
+// - Gather·Spread: 가변 성분 수가 PlumeFixtureMaxVariadicComponents 이하이고 bind 정보의 성분 수가
+//   가변 목록과 맞을 때만(그 밖은 NotFound).
 // - GpuOnly: NotFound.
 // Other 실행 객체는 Value(PlumeFixtureOtherValue)를 결합하고, Clash·Late·Lossy는 모든 함수가
 // NotFound다.

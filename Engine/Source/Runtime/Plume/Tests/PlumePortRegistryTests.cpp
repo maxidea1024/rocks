@@ -409,13 +409,43 @@ TEST(Plume_PortRegistryRejects) {
     }
 
     for (const PlumePortFunctionFlags flags :
-         {PlumePortFunctionFlags::Member | static_cast<PlumePortFunctionFlags>(1u << 10),
+         {PlumePortFunctionFlags::Member | static_cast<PlumePortFunctionFlags>(1u << 12),
           PlumePortFunctionFlags::RequiresSerial}) {
         DescCopy copy;
         copy.functions[0].flags = flags;
         CHECK(Rejected(scene, logs, copy.desc,
                        "Port=PlumeFixturePort;Function=Scale;Argument=;Problem=the function flags "
                        "have unknown bits or no Member bit;"));
+    }
+
+    // 가변 타입(Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.3절):
+    // 가변 flag 없는 함수의 목록, 모르는 타입, 포트 타입은 서술 오류다.
+    {
+        constexpr StringView floats[] = {"float"};
+        DescCopy copy;
+        copy.functions[0].variadicTypes = floats;
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=Scale;Argument=;Problem=a function without "
+                       "variadic pins lists variadic types;"));
+    }
+
+    const struct {
+        StringView type;
+        StringView expected;
+    } badTypes[] = {
+        {"NoSuchType", "Port=PlumeFixturePort;Function=Scale;Argument=NoSuchType;Problem=a "
+                       "variadic type is not a value type;"},
+        {"PlumeFixtureOtherPort", "Port=PlumeFixturePort;Function=Scale;Argument="
+                                  "PlumeFixtureOtherPort;Problem=a variadic type is not a value "
+                                  "type;"},
+    };
+    for (const auto& bad : badTypes) {
+        const StringView types[] = {bad.type};
+        DescCopy copy;
+        copy.functions[0].flags =
+            PlumePortFunctionFlags::Member | PlumePortFunctionFlags::VariadicInputs;
+        copy.functions[0].variadicTypes = types;
+        CHECK(Rejected(scene, logs, copy.desc, bad.expected));
     }
 
     // 다른 서술로 같은 class: AlreadyExists.
@@ -498,7 +528,8 @@ const PlumePortFunction ClashGpuFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member}};
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}}};
 
 // 다른 include인데 fixture의 HLSL 이름을 쓴다.
 constexpr PlumePortGpuFunction ClashGpuHlsl[] = {{"Read", "PlumeFixturePort_Scale"}};
@@ -678,7 +709,8 @@ const PlumePortFunction LateFunctions[] = {{.name = "Read",
                                             .version = 0,
                                             .targets = PlumePortTargets::Cpu,
                                             .roles = 0,
-                                            .flags = PlumePortFunctionFlags::Member}};
+                                            .flags = PlumePortFunctionFlags::Member,
+                                            .variadicTypes = {}}};
 
 } // namespace
 

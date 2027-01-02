@@ -146,7 +146,8 @@ constexpr PlumePortFunction CameraFunction(StringView name, Span<const PlumePort
                              .version = camera_desc::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
                              .roles = 0,
-                             .flags = flags};
+                             .flags = flags,
+                             .variadicTypes = {}};
 }
 
 // UE GetFunctionsInternal 차례에서 CPU 결합이 있는 것만 고른 차례다(9.18.2절).

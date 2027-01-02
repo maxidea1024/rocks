@@ -204,7 +204,8 @@ constexpr PlumePortFunction CollisionQueryPortFunctions[] = {
      .version = collision_names::FunctionVersion,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = CollisionQueryFlags},
+     .flags = CollisionQueryFlags,
+     .variadicTypes = {}},
     {.name = collision_names::AsyncTrace,
      .inputs = AsyncInputArgs,
      .outputs = AsyncOutputArgs,
@@ -218,7 +219,8 @@ constexpr PlumePortFunction CollisionQueryPortFunctions[] = {
      .version = collision_names::FunctionVersion,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = CollisionQueryFlags},
+     .flags = CollisionQueryFlags,
+     .variadicTypes = {}},
 };
 
 // UE UpgradeFunctionCall(441–458): 판이 6보다 낮은 두 이름은 참이다. 핀은 새 서술로 다시 맞추고

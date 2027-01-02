@@ -324,6 +324,23 @@ Result<void> CheckFunction(StringView port, const PlumePortClassDesc& desc, usiz
                       "a compile tag generator does not have exactly one specifier");
     }
 
+    // 가변 핀이 받는 타입은 등록된 static 아닌 타입이고, 가변 flag가 없으면 목록도 없다(12.15.3절).
+    const bool variadic =
+        HasPlumePortFunctionFlag(function.flags, PlumePortFunctionFlags::VariadicInputs) ||
+        HasPlumePortFunctionFlag(function.flags, PlumePortFunctionFlags::VariadicOutputs);
+    if (!variadic && !function.variadicTypes.IsEmpty()) {
+        return Reject(port, function.name, StringView(),
+                      "a function without variadic pins lists variadic types");
+    }
+
+    for (const StringView type : function.variadicTypes) {
+        auto found = PlumeTypeRegistry::Find(type);
+        const PlumeTypeLayout* layout = found ? PlumeTypeRegistry::Layout(found.Value()) : nullptr;
+        if (layout == nullptr || !layout->IsDataSetType()) {
+            return Reject(port, function.name, type, "a variadic type is not a value type");
+        }
+    }
+
     uint32 inputComponents = 0;
     if (auto checked = CheckArguments(port, desc, function, function.inputs, true, inputComponents);
         !checked) {

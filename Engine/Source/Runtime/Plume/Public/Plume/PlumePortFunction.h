@@ -18,6 +18,8 @@ namespace rocks {
 // - version: 함수 판이다(UE FunctionVersion). 호출 노드가 저장하고, 서술 판이 더 높으면 클래스
 //   서술의 upgrade가 옛 호출을 고친다.
 // - roles: PlumeScriptRole bit(1u << role)이고 0이면 모든 단계 자리다(UE ModuleUsageBitmask).
+// - variadicTypes: 가변 핀(flag VariadicInputs·VariadicOutputs)이 받는 타입 이름이다. 비면 static이
+//   아닌 등록 타입 모두다(12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.3절).
 //
 // 사용 예(입력 하나·출력 하나인 순수 함수):
 //   constexpr PlumePortArgument ScaleInputs[] = {{"value", "float", {}, {}, {}}};
@@ -37,6 +39,7 @@ struct PlumePortFunction {
     PlumePortTargets targets = PlumePortTargets::Cpu;
     uint32 roles = 0;
     PlumePortFunctionFlags flags = PlumePortFunctionFlags::Member;
+    Span<const StringView> variadicTypes;
 };
 
 } // namespace rocks

@@ -87,7 +87,8 @@ constexpr PlumePortFunction SampleFunction(const CurvePortNames& names,
                              .version = 0,
                              .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                              .roles = 0,
-                             .flags = PlumePortFunctionFlags::Member};
+                             .flags = PlumePortFunctionFlags::Member,
+                             .variadicTypes = {}};
 }
 
 constexpr PlumePortFunction CurveFunctions[] = {
@@ -124,7 +125,8 @@ constexpr PlumePortFunction CurlNoiseFunctions[] = {
                       .version = 0,
                       .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                       .roles = 0,
-                      .flags = PlumePortFunctionFlags::Member},
+                      .flags = PlumePortFunctionFlags::Member,
+                      .variadicTypes = {}},
 };
 
 // GPU 서술이다(Docs/Design/Plume/08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md 8.28.3절).
@@ -222,7 +224,8 @@ constexpr PlumePortFunction EmitterPropertiesRead(StringView name,
                              .version = 0,
                              .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                              .roles = 0,
-                             .flags = PlumePortFunctionFlags::Member};
+                             .flags = PlumePortFunctionFlags::Member,
+                             .variadicTypes = {}};
 }
 
 // 설명 글은 UE 원문이다(NiagaraDataInterfaceEmitterProperties.cpp).
@@ -256,7 +259,8 @@ constexpr PlumePortFunction EmitterPropertiesFunctions[] = {
                       .roles = EmitterAndSystemRoles,
                       .flags = PlumePortFunctionFlags::Member |
                                PlumePortFunctionFlags::RequiresExecPin |
-                               PlumePortFunctionFlags::RequiresSerial},
+                               PlumePortFunctionFlags::RequiresSerial,
+                      .variadicTypes = {}},
 };
 
 // 이미터 속성 GPU 서술이다(08.31.1절 — 읽기 셋, SetFixedBounds는 UE에서도 CPU만).
@@ -315,7 +319,8 @@ constexpr PlumePortFunction ExportFunctions[] = {
                       .roles = 0,
                       .flags = PlumePortFunctionFlags::Member |
                                PlumePortFunctionFlags::RequiresSerial |
-                               PlumePortFunctionFlags::SoftDeprecated},
+                               PlumePortFunctionFlags::SoftDeprecated,
+                      .variadicTypes = {}},
     PlumePortFunction{.name = export_port::ExportParticleData,
                       .inputs = ExportInputs,
                       .outputs = ExportOutputs,
@@ -327,7 +332,8 @@ constexpr PlumePortFunction ExportFunctions[] = {
                       .roles = 0,
                       .flags = PlumePortFunctionFlags::Member |
                                PlumePortFunctionFlags::RequiresSerial |
-                               PlumePortFunctionFlags::RequiresExecPin},
+                               PlumePortFunctionFlags::RequiresExecPin,
+                      .variadicTypes = {}},
 };
 
 namespace particle_read_names = plume_particle_read_port;
@@ -461,7 +467,8 @@ constexpr PlumePortFunction ParticleReadFunction(StringView name,
                              .version = particle_read_names::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
                              .roles = 0,
-                             .flags = PlumePortFunctionFlags::Member};
+                             .flags = PlumePortFunctionFlags::Member,
+                             .variadicTypes = {}};
 }
 
 constexpr PlumePortFunction ParticleReadById(StringView name, Span<const PlumePortArgument> outputs,
@@ -665,7 +672,8 @@ constexpr PlumePortFunction RendererInfoRead(StringView name, Span<const PlumePo
                              .version = version,
                              .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                              .roles = 0,
-                             .flags = PlumePortFunctionFlags::Member};
+                             .flags = PlumePortFunctionFlags::Member,
+                             .variadicTypes = {}};
 }
 
 // 설명 글은 UE에 없어 Rocks가 쓴 영어다(UE 서명에 Description이 없다).

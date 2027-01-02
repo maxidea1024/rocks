@@ -1911,7 +1911,24 @@ Result<bool> CompiledReadPort(CompiledReadCursor& cursor, const PlumeCompiledSys
     return Result<bool>::Success(true);
 }
 
-// 두 외부 함수 선언이 같은 (포트, 함수, specifier 값)이면 참이다.
+// 두 가변 핀 목록이 (이름, 타입) 차례까지 같으면 참이다.
+bool CompiledReadSameVariadic(const Array<PlumeCompiledVariadicPin>& left,
+                              const Array<PlumeCompiledVariadicPin>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].name.View() != right[index].name.View() ||
+            left[index].type.View() != right[index].type.View()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 두 외부 함수 선언이 같은 (포트, 함수, specifier 값, 가변 핀)이면 참이다.
 bool CompiledReadSameExternal(const PlumeCompiledExternalData& left,
                               const PlumeCompiledExternalData& right) noexcept {
     if (left.port != right.port || left.function.View() != right.function.View() ||
@@ -1925,7 +1942,55 @@ bool CompiledReadSameExternal(const PlumeCompiledExternalData& left,
         }
     }
 
-    return true;
+    return CompiledReadSameVariadic(left.variadicInputs, right.variadicInputs) &&
+           CompiledReadSameVariadic(left.variadicOutputs, right.variadicOutputs);
+}
+
+// 가변 핀 목록 하나를 읽는다(버전 17 — 12.15.3절). 가변 flag가 없는 방향은 비어야 하고, 이름은
+// 비지 않으며, 타입은 함수가 받는 값 타입이다. 같은 목록 안 이름은 대소문자를 무시하고 한 번이다.
+Result<bool> CompiledReadVariadic(CompiledReadCursor& cursor, const PlumePortFunction& described,
+                                  bool allowed, Array<PlumeCompiledVariadicPin>& out) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count != 0 && !allowed) {
+        return Result<bool>::Success(
+            cursor.Fail("an external has variadic pins its function does not take"));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        StringView name;
+        StringView type;
+        if (!cursor.Text(name) || !cursor.Text(type)) {
+            return Result<bool>::Success(false);
+        }
+
+        auto found = PlumeTypeRegistry::Find(type);
+        const PlumeTypeLayout* layout = found ? PlumeTypeRegistry::Layout(found.Value()) : nullptr;
+        bool accepted = described.variadicTypes.IsEmpty();
+        for (const StringView allowedType : described.variadicTypes) {
+            accepted = accepted || allowedType == type;
+        }
+
+        if (name.IsEmpty() || layout == nullptr || !layout->IsDataSetType() || !accepted) {
+            return Result<bool>::Success(cursor.Fail("a variadic pin has no name or a bad type"));
+        }
+
+        for (const PlumeCompiledVariadicPin& earlier : out) {
+            if (EqualsIgnoringAsciiCase(earlier.name.View(), name)) {
+                return Result<bool>::Success(cursor.Fail("a variadic pin name appears twice"));
+            }
+        }
+
+        PlumeCompiledVariadicPin pin(detail::PlumeAllocator());
+        if (!pin.name.TryAppend(name) || !pin.type.TryAppend(type) || !out.TryPushBack(Move(pin))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
 }
 
 // 외부 함수 선언 하나를 읽어 script.externals에 더한다(포트 서술과 대조).
@@ -1990,6 +2055,22 @@ Result<bool> CompiledReadExternal(CompiledReadCursor& cursor,
             !external.specifiers.TryPushBack(Move(pair))) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
         }
+    }
+
+    auto inputs = CompiledReadVariadic(
+        cursor, *described,
+        HasPlumePortFunctionFlag(described->flags, PlumePortFunctionFlags::VariadicInputs),
+        external.variadicInputs);
+    if (!inputs || !inputs.Value()) {
+        return inputs;
+    }
+
+    auto outputs = CompiledReadVariadic(
+        cursor, *described,
+        HasPlumePortFunctionFlag(described->flags, PlumePortFunctionFlags::VariadicOutputs),
+        external.variadicOutputs);
+    if (!outputs || !outputs.Value()) {
+        return outputs;
     }
 
     for (const PlumeCompiledExternalData& earlier : script.externals) {

@@ -39,6 +39,8 @@ PlumePortBindInfo MakeBindInfo(const PlumeCompiledExternalData& external,
     info.specifiers = external.specifiers.View();
     info.inputCount = decl.inputCount;
     info.outputCount = decl.outputCount;
+    info.variadicInputs = external.variadicInputs.View();
+    info.variadicOutputs = external.variadicOutputs.View();
     return info;
 }
 
