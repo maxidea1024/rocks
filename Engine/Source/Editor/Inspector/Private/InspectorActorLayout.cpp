@@ -16,6 +16,7 @@
 #include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/SkyLight.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/WorldSettings.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
@@ -99,7 +100,7 @@ constexpr InspectorSectionRow ActorTransformRows[] = {
     {.member = "scale", .name = Loc("Inspector.Transform.Scale", "Scale"), .keepsRatio = true},
 };
 
-// objects(SceneComponent들)의 Location·Rotation·Scale 행을 Transform 범주에 넣는다.
+// objects(SceneComponent들)의 Location·Rotation·Scale·Mobility 행을 Transform 범주에 넣는다.
 Result<void> AddTransformRows(InspectorLayoutBuilder& layout,
                               Span<const ObjectHandle> objects) noexcept {
     if (auto edited =
@@ -109,10 +110,22 @@ Result<void> AddTransformRows(InspectorLayoutBuilder& layout,
         return edited;
     }
 
-    return layout.AddObjectSection(InspectorObjectSection{.category = ActorTransformCategory,
-                                                          .objects = objects,
-                                                          .field = ActorRelativeTransformField,
-                                                          .rows = ActorTransformRows});
+    if (auto added =
+            layout.AddObjectSection(InspectorObjectSection{.category = ActorTransformCategory,
+                                                           .objects = objects,
+                                                           .field = ActorRelativeTransformField,
+                                                           .rows = ActorTransformRows});
+        !added) {
+        return added;
+    }
+
+    // UE FMobilityCustomization의 행에는 되돌리기와 복사가 없다.
+    InspectorCustomRow mobility;
+    mobility.tag = SceneComponent::MobilityFieldName;
+    mobility.field = SceneComponent::MobilityFieldName;
+    mobility.objects = objects;
+    mobility.hidesValueActions = true;
+    return layout.AddCustomRow(ActorTransformCategory, Move(mobility));
 }
 
 Result<void> LayoutActorTransform(InspectorLayoutBuilder& layout) noexcept {
@@ -243,6 +256,11 @@ Result<void> LayoutActor(InspectorLayoutBuilder& layout) noexcept {
 // Actor 속성 안이면 Transform을 보이지 않는다(루트의 것을 Actor 배치가 보인다).
 Result<void> LayoutSceneComponent(InspectorLayoutBuilder& layout) noexcept {
     if (auto hidden = layout.HideField(ActorRelativeTransformField); !hidden) {
+        return hidden;
+    }
+
+    // Mobility는 Transform 범주의 행으로 보인다.
+    if (auto hidden = layout.HideField(SceneComponent::MobilityFieldName); !hidden) {
         return hidden;
     }
 

@@ -242,6 +242,7 @@ public:
     // 규칙은 FieldHandle::Path·Targets·EditTargets 주석이다.
     PropertyPath PathOf(uint64 key) const noexcept;
     Span<const ObjectHandle> TargetsOfRow(uint64 key) const noexcept;
+    bool HasTargetOfType(uint64 key, TypeId type) const noexcept;
     Result<CommandResult> EditTargets(uint64 key, Span<const Guid> fields,
                                       const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
                                       StringView title) noexcept;
@@ -589,6 +590,8 @@ private:
     void FormatValueText(InspectorNode& node, const FieldValue& value) noexcept;
     // 되돌릴 수 있는 행을 정한다(29장 ST6c2 세부 4 — 짓기 뒤 한 번, 조상 struct의 Atomic을 본다).
     void MarkResettable() noexcept;
+    // 배치가 되돌리기와 복사를 뺀 필드 경로 행인지다(InspectorCustomRow::hidesValueActions).
+    bool HidesValueActions(const InspectorNode& node) const noexcept;
     // 대상마다 노드 기준과 견줘 되돌릴 수 있는 마디의 differs를 고친다(세부 4 — ReadValues 끝).
     void ReadDefaults() noexcept;
     // 기본값을 문서가 정하는 대상이면(EditDocument::FindDefaultDifferences) group의 행에 다름을

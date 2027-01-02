@@ -144,6 +144,9 @@ struct InspectorRowMenuItem {
 // hidesToggle은 이름 앞의 조건 체크를 보이지 않는다. 조건이 거짓이면 행이 꺼진다. 값을 보이기만
 // 하는 화면에 쓴다. 필드 경로 행만 받는다.
 //
+// hidesValueActions는 기본값 되돌리기, 복사, 붙여넣기를 행에서 뺀다(UE가 handle 없이 만드는 사용자
+// 정의 행 — Mobility). 필드 경로 행만 받는다.
+//
 // fieldGroup은 행이 들어갈 범주 안 하위 묶음의 경로다("Build", 더 깊으면 "Build|Tools"). 필드의
 // 하위 범주와 같은 묶음이고, 행은 그 묶음의 맨 앞에 온다. 그 묶음에 필드가 없으면 새로 만든다.
 // 필드 경로 행, 묶음의 자식, afterFields인 행에는 줄 수 없다. categoryName은 필드 없이 이런 행만
@@ -195,6 +198,7 @@ struct InspectorCustomRow {
     bool nameWarningIsError = false;
     Delegate<bool(AssetId)> acceptsAsset{};
     bool hidesToggle = false;
+    bool hidesValueActions = false;
     StringView fieldGroup{};
     Text categoryName{};
 };
@@ -497,7 +501,8 @@ public:
     // 순서)이다. 오류: 빈 category·tag·
     // name(필드 경로 행은 빈 name 허용), category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두
     // 없음, 필드 경로 행에 칸 공장·동작·메뉴 항목을 함께 줌, 경로 행이 아닌데 objects를 줌, 메뉴
-    // 항목의 빈 label·execute, 경로 행이 아닌데 slider·childNames·acceptsAsset·hidesToggle을 줌
+    // 항목의 빈 label·execute, 경로 행이 아닌데 slider·childNames·acceptsAsset·hidesToggle·
+    // hidesValueActions를 줌
     // InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목·객체 상한 CapacityExceeded,
     // 할당 실패(실패하면 row는 그대로다).
     Result<void> AddCustomRow(StringView category, InspectorCustomRow&& row) noexcept;

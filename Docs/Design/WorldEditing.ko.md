@@ -1,6 +1,6 @@
 # World 편집 기반 — 객체 영속 ID와 필드 편집 경로
 
-기준일: 2026-12-27 · 개정 13 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
+기준일: 2026-12-27 · 개정 14 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
 
 에디터(Rocks Strata)가 World를 편집하려면 세 가지가 먼저 있어야 한다. 편집 명령·Transaction·저장이 객체를 가리킬 **영속 ID**(Strata 선행 SP-WD1), Inspector·undo가 World 필드를 쓸 **편집 경로**(SP-WD2), World를 에디터 패키지로 저장하고 다시 여는 **레벨 패키지**(SP-AS2)다. 이 문서는 앞의 둘을 정하고, 레벨 패키지의 World 쪽 몫은 요구와 순서만 적는다(패키지 형식은 [에셋 시스템](AssetSystem/README.ko.md) 쪽과 함께 따로 쓴다). 담당: 에디터 세션(2026-12-02 사용자 결정 — 맡을 세션이 없던 항목).
 
@@ -115,7 +115,10 @@
    - **한계**: 편집 경로의 태그 쓰기(`AssignTags`)는 실행 중 API의 토큰 검사(None·중복·다른 pool)를 지나지 않는다(리플렉션 Name 값은 같은 Registry pool에서 온다). 필드 단위 검사 hook(4항)이 생기면 그것으로 막는다.
 4. **값 검사**(WE-D8): 생성 setter는 값을 거부하지 못하고(CN-D13), 값 형식의 `Validate` hook은 setter 쓰기뿐 아니라 decode·JSON에서도 돈다(CurveData 9.1절). 그 형식의 모든 필드에서 거부해도 되는 값만 `Validate`로 거부한다(선례 `CoreValueTypes.h` FrameRate). Transform은 무효 값을 경고와 함께 받아 저장하는 필드가 있으므로(convex 요소 transform — PhysicsModule 7.1.30절 PH6e3b, `StaticMeshCookTests.cpp` `StaticMeshCook_PhysicsSkipsAndTransformWarning`) `Validate`를 두지 않는다. `relativeTransform` 편집 경로는 무효 값(`Transform::IsValid` 아님)을 받고, 미룬 Transform 효과를 적용할 때(`SceneComponent::ApplyEditEffects` — 다음 Tick·`FlushDeferredEditEffects`) 그때 값이 무효면 경고 로그를 한 번 남긴다(개정 9 — 멤버 경로 여럿을 잇달아 쓰는 편집의 중간 값은 경고하지 않는다: Strata 29장 ST6d2b의 quaternion 네 멤버 쓰기는 중간 값이 비정규 회전이다). UE 5.8.4(`f45729c0`)도 같다: `SceneComponent.cpp:1735-1745` `SetRelativeLocationAndRotation`은 NaN·비정규 회전을 진단 로그로만 알리고 받는다. 실행 중 API `SetRelativeTransform`은 지금처럼 InvalidArgument로 거부한다. `BeforeEdit`(새 값이 실리지 않는다 — `EditChange.h:74-93`)에는 상태 검사만 둔다. 필드 단위 거부가 필요해지면 setter 쪽 필드 검사 hook을 따로 정한다(형식 hook으로 넓히지 않는다).
 5. **Mobility·World 종류·파괴 요청**: 파괴 요청된 Actor·Component의 편집은 `BeforeEdit`가 Destroyed로 거부한다(실행 중 API와 같다 — Component의 검사를 파생 `BeforeEdit`가 먼저 부른다). 편집 World(`WorldKind::Editor`)에서는 Static 객체도 옮길 수 있다(지금 `CheckMovable`과 같다). Tryout·게임 World에서 편집 경로(`EditObjects` — 편집 빌드)로 Static을 옮기면 `BeforeEdit`가 거부한다. 편집 빌드가 아닌 경로 쓰기는 실행 중 API 규칙(2항 — 검사 뒤 setter)을 따르므로 같은 결과다.
-6. **setter를 둘 수 없는 필드**: Registry 참조 필드(Level `actors`, Actor `components`·`rootComponent`)는 setter가 금지다(CN-D14). 이 필드와 부착 관계(`attachParent`·`attachSocket` — 순환 검사·transform 보존이 setter 계약에 맞지 않는다, WE-D9), 그리고 여러 객체를 함께 바꾸는 `mobility`(Movable 전환이 자식에도 쓴다 — 단일 setter로는 자식 변경이 기록되지 않는다)는 구조 명령으로 바꾼다. 구조 명령(Strata ST4c)은 영향받는 모든 객체를 같은 Transaction에 기록한다.
+6. **setter를 둘 수 없는 필드**: Registry 참조 필드(Level `actors`, Actor `components`·`rootComponent`)는 setter가 금지다(CN-D14). 이 필드와 부착 관계(`attachParent`·`attachSocket` — 순환 검사·transform 보존이 setter 계약에 맞지 않는다, WE-D9)는 구조 명령으로 바꾼다. `mobility`는 setter와 `Apply`를 달되(되돌리기가 값을 쓸 때도 시스템 상태를 다시 만든다), 값 명령 `SetProperty`가 부모와 자식의 값을 함께 맞춘다(개정 14, 아래). 구조 명령(Strata ST4c)은 영향받는 모든 객체를 같은 Transaction에 기록한다.
+   - **Mobility를 쓸 때**(UE `UpdateAttachedMobility`): 부모는 자식보다 더 움직일 수 없다. Movable이면 자손을 모두 Movable로 한다. Stationary면 Static인 자손을 Stationary로(스태틱 메시는 Movable로), Movable인 조상을 Stationary로(스태틱 메시는 Static으로) 한다. Static이면 조상을 모두 Static으로 하고 물리 시뮬레이션을 끈다. Static이 될 수 없는 조상(`SceneComponent::CanHaveStaticMobility` — 스켈레탈 메시)을 만나면 그 바로 아래에서 월드 자리를 지켜 뗀다. 모두 기록 하나다.
+   - UE와 다른 점: 스태틱 메시가 아닌 Movable 조상도 Stationary로 바꾼다(UE는 세기만 하고 바꾸지 않는다). 스태틱 메시 때문에 달라진 값은 그 위아래에 이어서 맞춘다. Static이 될 수 없는 조상은 바로 위가 아니어도 본다.
+   - 함께 바꾼 수와 뗀 컴포넌트는 `CommandResult::sideEffects`로 알린다. 기본값 되돌리기(`ResetToDefault`)는 그 필드만 쓴다. Inspector의 Mobility 행에는 UE처럼 되돌리기가 없다.
 7. **편집 표시**: 편집할 필드에 편집 메타데이터(UI 툴킷 CU1·7.3절의 `Edit`·`Category` 등)를 단다. CU1 어휘가 생기기 전에는 setter만 먼저 단다.
 
 ### 3.2 대상 필드
@@ -125,7 +128,7 @@
 | SceneComponent | `relativeTransform` | setter | `Apply` = 변환 전파(3.1절 3항). 멤버 경로(이동만 바꾸기)도 최상위 setter를 지난다, 무효 값은 받고 경고(3.1절 4항, WE3 시험) |
 | SceneComponent | `absoluteLocation`·`absoluteRotation`·`absoluteScale` | setter | `Apply` = 월드 변환 다시 계산 + 전파 |
 | SceneComponent | `visible`·`hiddenInGame` | setter | `Apply` = Render 상태 dirty |
-| SceneComponent | `mobility` | 구조 명령 | 3.1절 6항 |
+| SceneComponent | `mobility` | setter, `SetProperty`가 부모와 자식도 맞춤 | 3.1절 6항 |
 | SceneComponent | `attachParent`·`attachSocket` | 구조 명령 | 3.1절 6항 |
 | Actor | `enabled` | setter | `Apply` = 활성 전환을 사후 대기열에(3.1절 3항) |
 | Actor | `tags` | setter | |
@@ -161,7 +164,7 @@
 | WE-D6 | Component는 Guid 없이 (Actor Entity ID, 객체 경로), 복원은 이름 지정 생성 | Component마다 Guid — 이름이 불변이라 필요 없고, UE와도 같다 |
 | WE-D7 | setter `Apply`가 부수 효과를 갖고, 실행 중 API는 검사 뒤 생성 setter를 부른다 | 편집 경로 전용 부수 효과 — 두 길이 어긋나고 실행 중 변경이 통지되지 않는다 |
 | WE-D8 | 값 검사는 그 형식의 모든 필드에서 거부해도 되는 값만 값 형식 `Validate`로(Transform은 두지 않는다 — 편집 경로는 받고 경고, UE와 같다), 상태 검사는 `BeforeEdit`, 실행 중 검사는 실행 중 API | `BeforeEdit`로 값 검사 — 새 값이 hook에 오지 않는다. Transform `Validate` — decode에서도 돌아 무효 transform을 경고로 받는 저장 데이터가 로드되지 않는다 |
-| WE-D9 | 부착 관계·`mobility`는 setter가 아니라 구조 명령 | setter — 순환 검사·transform 보존·자식 변경 기록이 setter 계약에 맞지 않는다 |
+| WE-D9 | 부착 관계는 setter가 아니라 구조 명령. `mobility`는 값 명령이 부모와 자식도 함께 씀(개정 14) | setter — 순환 검사·transform 보존이 setter 계약에 맞지 않는다 |
 | WE-D10 | `EntityRef`(편집·기록용 값)와 `SoftEntityId`(리플렉션 값 형식)는 같은 값, 형식만 나눈다 | 하나로 — 편집 명령에 리플렉션 형식이 들어가 무거워진다 |
 | WE-D11 | 쿠커가 만드는 Actor는 원본 Entity ID와 생성기 키로 결정적 값 | 무작위·생성 순번 — 쿠킹 결과가 매번·순서마다 달라진다 |
 | WE-D12 | Level의 영속 식별은 레벨 패키지 AssetId | Level에도 Guid — 패키지 정체성과 둘이 된다 |
@@ -203,6 +206,7 @@ WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1
 |---|---|---|
 | 11 | 2026-12-26 | 실행 중 API가 쥔 표시를 대기 비트와 나눔(3.1절 3항). 같은 비트를 쓰던 때에는 실행 중 API의 통지 안에서 한 다른 필드 편집의 효과가 사라졌다(AnimationComposition 세션의 지적) |
 | 1 | 2026-12-02 | 첫 초안. 조사 둘(Rocks World 식별·저장·필드 편집 현황, UE 5.8 액터 식별·레벨 저장·변환 편집) 바탕 |
+| 14 | 2027-01-03 | `mobility`를 값 명령으로 고침: `SetProperty`가 부모와 자식을 UE 규칙으로 함께 맞춤(3.1절 6항) |
 | 13 | 2026-12-24 | 미룬 편집 효과에 `Navigation`을 더함(3.1절 3항) — `PrimitiveComponent`와 `NavModifierVolume`의 내비 필드를 편집하거나 undo해도 navmesh가 따라간다([내비게이션](Navigation/11-Heightfields.ko.md) 11.3절) |
 | 12 | 2026-12-26 | `customPrimitiveData`의 setter와 미룬 효과 `Render`(3.1절 3항, 3.2절). 비트 형식을 `uint16`으로 넓혔다 |
 | 10 | 2026-12-24 | 모양 크기 필드의 setter와 미룬 효과 `Geometry`(3.1절 3항, 3.2절). 그전에는 setter 없는 ReadOnly라 Inspector에서 상자, 구, 캡슐의 크기를 바꿀 수 없었다 |

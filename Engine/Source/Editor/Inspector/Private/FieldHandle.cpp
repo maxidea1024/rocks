@@ -310,6 +310,10 @@ Span<const ObjectHandle> FieldHandle::Targets() const noexcept {
     return source_ != nullptr ? source_->TargetsOfRow(key_) : Span<const ObjectHandle>{};
 }
 
+bool FieldHandle::HasTargetOfType(TypeId type) const noexcept {
+    return source_ != nullptr && source_->HasTargetOfType(key_, type);
+}
+
 bool FieldHandle::CanEditTargets() const noexcept {
     return !Targets().IsEmpty() && source_->CanEdit();
 }

@@ -474,6 +474,12 @@ public:
     PropertyPath Path() const noexcept;
     // 이 행의 대상이다. 원본이 다시 지을 때까지 유효하다. 없는 행이면 비어 있다.
     Span<const ObjectHandle> Targets() const noexcept;
+    // 이 행의 대상 가운데 하나라도 type이나 그 파생인지다. 값 칸이 대상의 종류에 따라 글을 고를 때
+    // 쓴다.
+    //
+    // 사용 예:
+    //   const bool light = args.handle.HasTargetOfType(GeneratedType<LightComponentBase>::Id());
+    bool HasTargetOfType(TypeId type) const noexcept;
     // EditTargets를 부를 수 있는지다(문서를 고칠 수 있는 행).
     bool CanEditTargets() const noexcept;
     // 대상마다 apply로 여러 필드를 함께 고친다(EditCommands::EditFields — undo 하나). 값 칸 하나가

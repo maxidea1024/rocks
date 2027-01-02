@@ -62,7 +62,7 @@ void InspectorSource::MarkResettable() noexcept {
             node.kind == InspectorNodeKind::Instanced;
         // 플랫폼 덮어쓰기 행은 되돌리기가 없다(머리 행이 덮어쓰기까지 되돌린다 — 29장 ST6d8).
         if (!kindOk || node.field == nullptr || node.element != InspectorNoElement ||
-            node.platformOverride) {
+            node.platformOverride || HidesValueActions(node)) {
             continue;
         }
 
@@ -96,6 +96,11 @@ void InspectorSource::MarkResettable() noexcept {
 
         node.resettable = unit;
     }
+}
+
+bool InspectorSource::HidesValueActions(const InspectorNode& node) const noexcept {
+    return node.pathCustom != InspectorNoCustom && node.pathCustom < Customs().Size() &&
+           Customs()[node.pathCustom].row.hidesValueActions;
 }
 
 void InspectorSource::ReadEditGate() noexcept {
@@ -384,7 +389,8 @@ void InspectorSource::RebuildIfChanged() noexcept {
 
 const InspectorNode* InspectorSource::CopyNode(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    if (node == nullptr || !IsValueNode(*node) || !IsCopyableKind(node->value.kind)) {
+    if (node == nullptr || !IsValueNode(*node) || !IsCopyableKind(node->value.kind) ||
+        HidesValueActions(*node)) {
         return nullptr;
     }
 

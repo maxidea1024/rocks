@@ -2,9 +2,11 @@
 
 #include "../InlineObjects/InlineObjectFields.h"
 #include "../InlineObjects/InlineObjectSweep.h"
+#include "../WorldEditing/MobilityEdit.h"
 #include "CommandValidation.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
@@ -386,11 +388,29 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
         return result;
     }
 
+    // 컴포넌트의 Mobility는 부모와 자식의 것도 함께 맞춘다.
+    detail::MobilityEdit mobility(allocator_, *document, ToEditOrigin(header.origin));
+    if (!mobility.Prepare(targets, path, *writeValue, result)) {
+        return result;
+    }
+
     const bool nested = history.IsOpen();
     const StringView scopeTitle = title.IsEmpty() ? SetPropertyTitle : title;
     auto begun = history.Begin(scopeTitle);
     if (!begun) {
         Fail(result, begun.Error());
+        result.revision = document->Revision();
+        return result;
+    }
+
+    if (mobility.IsActive()) {
+        mobility.Apply(path, *writeValue, result);
+        if (!result.IsSuccess() && !nested) {
+            (void)CancelFailedEdit(history, begun.Value(), scopeTitle);
+        } else {
+            CloseScope(history, begun.Value());
+        }
+
         result.revision = document->Revision();
         return result;
     }

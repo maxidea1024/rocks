@@ -21,6 +21,10 @@ Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noex
 // enum: 콤보(숨김 열거자 제외, 표시 이름 — UE SPropertyEditorCombo).
 Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcept;
 
+// 컴포넌트의 Mobility: Static·Stationary·Movable 분할 단추(다르면 고름 없음 — UE
+// FMobilityCustomization). 대상에 빛이 있으면 툴팁이 빛의 것이다.
+Result<InspectorValueCell> MakeMobilityValue(const InspectorValueArgs& args) noexcept;
+
 // 벡터(Vec2·Vec2d·Vec3·Vec3d·Vec4·Vec4d·IntVec2·IntVec3): 성분 칸(축 색 — 성분 확정은 그 멤버 Set,
 // 끌기는 그 멤버 끌기 — UE FMathStructCustomization, 29장 ST6b3a 세부 4).
 Result<InspectorValueCell> MakeVectorValue(const InspectorValueArgs& args) noexcept;

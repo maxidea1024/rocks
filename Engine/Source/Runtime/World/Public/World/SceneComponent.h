@@ -394,6 +394,14 @@ public:
         return mobility_;
     }
 
+    // 편집에서 쓰는 필드 이름이다(mobility 경로).
+    static constexpr StringView MobilityFieldName = "mobility";
+    // 편집기가 이 컴포넌트를 Static으로 바꿔도 되는지다(UE CanHaveStaticMobility). 거짓이면
+    // Static이 되는 자식을 이 컴포넌트에서 뗀다.
+    virtual bool CanHaveStaticMobility() const noexcept {
+        return true;
+    }
+
     // Mobility를 바꾼다(UE SetMobility). 값이 바뀌고 등록돼 있으면 시스템 상태를 종류마다 그
     // 자리에서 다시 만든다(UE는 재등록 — Docs/Design/PhysicsModule 7.1.5절, 물리 body의 Static ↔
     // Movable). Movable이 되면 자식도 Movable로 바꾼다(Static 자식을 Movable 부모 아래 둘 수 없다 —
@@ -939,6 +947,9 @@ private:
     void OnRelativeTransformAssigned() noexcept;
     void OnAbsoluteAssigned() noexcept;
     void OnVisibilityAssigned() noexcept;
+    void OnMobilityAssigned() noexcept;
+    // 이 컴포넌트의 시스템 상태를 지금 Mobility로 다시 만든다(등록돼 있을 때만).
+    void RecreateForMobility() noexcept;
     void OnReplicateTransformAssigned() noexcept {
         OnReplicationAssigned();
     }
@@ -1015,11 +1026,14 @@ private:
                    Help = "Treat the relative scale as a world scale.", ScriptReadOnly)
     bool absoluteScale_ = false;
     ROCKS_SETTER(AssignAbsoluteScale, absoluteScale_)
-    // Mobility는 구조 명령이다(자식에도 쓴다 — WorldEditing 3.1절 6항).
-    ROCKS_PROPERTY(ReadOnly, Name = "mobility", ScriptReadOnly, DisplayOnly, Category = "Mobility",
+    // 편집 명령(EditCommands::SetProperty)은 이 값을 쓸 때 부모와 자식의 값도 함께 맞춘다.
+    // 되돌리기가 값을 쓸 때도 setter의 Apply가 시스템 상태를 다시 만든다(WorldEditing 3.1절 6항).
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnMobilityAssigned", Name = "mobility",
+                   ScriptReadOnly, Edit, Category = "Mobility",
                    Help = "Whether the component can move after the world starts. Static and "
                           "Stationary components cannot move in a game world.")
     ComponentMobility mobility_ = ComponentMobility::Movable;
+    ROCKS_SETTER(AssignMobility, mobility_)
     // 가시성이다(편집·경로 쓰기는 setter — Apply가 Render 상태·OnVisibilityChanged를 미룬다, 실행
     // 중 API SetVisibility·SetHiddenInGame은 같은 setter를 부른다).
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnVisibilityAssigned", Name = "visible",

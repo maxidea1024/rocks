@@ -4,6 +4,7 @@
 #include "Editors/ValueEditorSupport.h"
 #include "InspectorBuilder.h"
 #include "InspectorLog.h"
+#include "InspectorSideEffectNotice.h"
 #include "InspectorStructShapes.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -1005,6 +1006,10 @@ Result<CommandResult> InspectorSource::WriteField(uint64 key, const FieldValue& 
         commands_->SetProperty(Header(readRevision_, 0), TargetsOf(*node.Value()),
                                table_.PathOf(*node.Value()), value, nullptr, title.View());
     AfterCommand(*node.Value(), result, "edit");
+    if (document_ != nullptr) {
+        NotifySideEffects(allocator_, notifications_, *document_, result);
+    }
+
     return Result<CommandResult>::Success(result);
 }
 
@@ -1087,6 +1092,17 @@ PropertyPath InspectorSource::PathOf(uint64 key) const noexcept {
 Span<const ObjectHandle> InspectorSource::TargetsOfRow(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
     return node != nullptr ? TargetsOf(*node) : Span<const ObjectHandle>{};
+}
+
+bool InspectorSource::HasTargetOfType(uint64 key, TypeId type) const noexcept {
+    for (const ObjectHandle target : TargetsOfRow(key)) {
+        auto lease = Registry().AcquireType(Access(), target);
+        if (lease && lease.Value().IsA(type)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<CommandResult>

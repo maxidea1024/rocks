@@ -107,6 +107,17 @@ struct CommandHeader {
 };
 
 // 명령 결과다(18.5절).
+// SetProperty가 대상 말고 함께 바꾼 것이다(컴포넌트의 Mobility —
+// Docs/Design/WorldEditing.ko.md 3.1절 6항). 부른 쪽이 사용자에게 알린다.
+struct CommandSideEffects {
+    // Mobility가 함께 바뀐 부모와 자식의 수다.
+    uint32 mobilityChanges = 0;
+    // 부모가 Static이 될 수 없어 뗀 컴포넌트의 수와, 그 가운데 처음 것과 그 옛 부모다.
+    uint32 detachedCount = 0;
+    ObjectHandle detached{};
+    ObjectHandle detachedFrom{};
+};
+
 struct CommandResult {
     uint64 requestId = 0;
     CommandStatus status = CommandStatus::Success;
@@ -126,6 +137,8 @@ struct CommandResult {
     SelectionOutcome selection{};
     // SpawnActor·AddComponent가 만든 객체다.
     ObjectHandle created{};
+    // SetProperty가 대상 말고 함께 바꾼 것이다.
+    CommandSideEffects sideEffects{};
     // User 출처 값을 편집 범위 안으로 잘랐다.
     bool clamped = false;
 

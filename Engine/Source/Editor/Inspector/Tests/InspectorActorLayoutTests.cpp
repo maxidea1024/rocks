@@ -1,3 +1,4 @@
+#include "InspectorNoticeWindow.h"
 #include "InspectorTestFixture.h"
 
 #include "../Private/InspectorActorLayout.h"
@@ -306,6 +307,72 @@ TEST(InspectorActorLayout_PseudoShowsEveryRowName) {
     CHECK(probeRows.properties > 6u);
     CHECK(probeRows.containerHeaders > 0u);
     CHECK(probeRows.toolTips > 0u);
+}
+
+// Mobility는 Scale 다음 행이고 루트에 쓴다. 되돌리기와 복사가 없고, 함께 바뀐 자식은 알림으로
+// 보인다.
+TEST(InspectorActorLayout_MobilityRow) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    ObjectHandle root;
+    const ObjectHandle actor = MakeRootedActor(fixture, Vec3d(1.0, 2.0, 3.0), root);
+    REQUIRE(!actor.IsNull());
+    auto child = fixture.world->AddComponent<SceneComponent>(actor);
+    REQUIRE(child);
+    const auto setMobility = [&](ObjectHandle object, ComponentMobility mobility) noexcept {
+        return fixture.world
+            ->With<SceneComponent>(
+                object, [&](SceneComponent& scene) noexcept { scene.SetMobility(mobility); })
+            .IsOk();
+    };
+    const auto mobilityOf = [&](ObjectHandle object) noexcept {
+        auto read = fixture.world->With<SceneComponent>(
+            object, [](SceneComponent& scene) noexcept { return scene.Mobility(); });
+        return read ? read.Value() : ComponentMobility::Movable;
+    };
+    REQUIRE(fixture.world->With<SceneComponent>(child.Value(), [&](SceneComponent& scene) noexcept {
+        return scene.AttachTo(root, AttachmentRules::KeepRelativeTransform());
+    }));
+    REQUIRE(setMobility(root, ComponentMobility::Static));
+    REQUIRE(setMobility(child.Value(), ComponentMobility::Static));
+
+    auto shaper = SharedPtr<inspector_test_fixture::InspectorTestShaper>::TryMake(
+        fixture.allocator, fixture.allocator);
+    REQUIRE(shaper);
+    inspector_test_fixture::NoticeWindow window(fixture.allocator, shaper.Value());
+    REQUIRE(window.ready);
+    InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultClassLayouts(layouts).IsOk());
+    InspectorSource source(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    source.SetNotifications(&window.notifications);
+    const ObjectHandle targets[] = {actor};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+
+    const uint64 transform = RootNamed(source, "Transform");
+    REQUIRE(source.ChildCount(transform) >= 4u);
+    const uint64 mobility = source.ChildKey(transform, 3);
+    CHECK(mobility == ChildNamed(source, transform, "Mobility"));
+    CHECK(RootNamed(source, "Mobility") == 0u);
+
+    FieldValue movable(fixture.allocator);
+    movable.kind = ValueKind::Enum;
+    movable.type = GeneratedType<ComponentMobility>::Id();
+    movable.signedInteger = static_cast<int64>(ComponentMobility::Movable);
+    const auto set = source.Handle(mobility).Set(movable);
+    REQUIRE(set.IsOk());
+    CHECK(set.Value().IsSuccess());
+    CHECK(mobilityOf(root) == ComponentMobility::Movable);
+    CHECK(mobilityOf(child.Value()) == ComponentMobility::Movable);
+    REQUIRE(window.list->Count() == 1u);
+    CHECK(window.list->Item(0)->TextElement()->GetText() ==
+          StringView("Caused 1 component to also change Mobility"));
+    CHECK(!Describe(source, mobility).differsFromDefault);
+    CHECK(!source.CanCopy(mobility));
+
+    REQUIRE(fixture.commands.Undo({.document = fixture.document->Id()}).IsSuccess());
+    CHECK(mobilityOf(root) == ComponentMobility::Static);
+    CHECK(mobilityOf(child.Value()) == ComponentMobility::Static);
 }
 
 TEST(InspectorActorLayout_MultipleActorsAndMissingRoot) {

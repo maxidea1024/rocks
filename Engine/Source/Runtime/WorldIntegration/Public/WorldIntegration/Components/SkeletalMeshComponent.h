@@ -158,6 +158,11 @@ public:
     // 천 인스턴스(비공개 타입)를 지운다.
     ~SkeletalMeshComponent() noexcept override;
 
+    // 편집기가 Static으로 바꾼 자식은 뗀다(UE와 같다).
+    bool CanHaveStaticMobility() const noexcept override {
+        return false;
+    }
+
     // --- 애니메이션(38.9절 — 적용 CM7e) ---
 
     rocks::AnimationMode AnimationMode() const noexcept {

@@ -1,6 +1,7 @@
 #include <Inspector/InspectorValueEditors.h>
 
 #include "Editors/DefaultValueEditors.h"
+#include "InspectorFieldLookup.h"
 #include "InspectorLog.h"
 #include "InspectorSource.h"
 
@@ -8,6 +9,8 @@
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>
 #include <UiCore/Element.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/SoftEntityId.generated.h>
 
 namespace rocks::editor {
@@ -301,7 +304,14 @@ Result<void> RegisterDefaultValueEditors(InspectorValueEditors& editors) noexcep
         }
     }
 
-    return Result<void>::Success();
+    const TypeSchema& scene = GeneratedType<SceneComponent>::Schema();
+    const usize mobility = FindFieldByToolName(scene, SceneComponent::MobilityFieldName);
+    if (mobility == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return editors.RegisterField(scene.fields[mobility].id, InspectorDefaultEditorsOwner,
+                                 &MakeMobilityValue);
 }
 
 } // namespace rocks::editor

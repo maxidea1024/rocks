@@ -470,7 +470,9 @@ enum class EditEffect : uint16 {
     // 고치고 부착된 자식에게 알린다).
     Geometry = 1u << 8,
     // 렌더에 보내는 값의 변경이다(Render 상태 dirty만).
-    Render = 1u << 9
+    Render = 1u << 9,
+    // Mobility 변경이다(등록돼 있으면 시스템 상태를 종류마다 다시 만든다).
+    Mobility = 1u << 10
 };
 
 constexpr uint16 EditEffectBit(EditEffect effect) noexcept {

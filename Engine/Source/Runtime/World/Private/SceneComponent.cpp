@@ -108,8 +108,17 @@ void SceneComponent::OnVisibilityAssigned() noexcept {
     NoteStateChanged();
 }
 
+void SceneComponent::OnMobilityAssigned() noexcept {
+    DeferEditEffect(EditEffect::Mobility);
+}
+
 void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
     Component::ApplyEditEffects(effects);
+    // 아래의 효과들이 새로 만든 상태에 닿도록 먼저 한다.
+    if ((effects & EditEffectBit(EditEffect::Mobility)) != 0) {
+        RecreateForMobility();
+    }
+
     constexpr uint16 TransformEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags);
     if ((effects & TransformEffects) != 0) {
@@ -935,13 +944,21 @@ void SceneComponent::SetMobility(ComponentMobility mobility) noexcept {
         return;
     }
 
-    mobility_ = mobility;
-    if (IsRegistered()) {
-        for (uint32 index = 0; index < SystemStateKindCount; ++index) {
-            // 실패는 RecreateSystemStateNow가 Warning으로 남긴다(값 변경은 유지 — ERD25).
-            (void)RecreateSystemStateNow(static_cast<SystemStateKind>(index));
-        }
+    // 생성 setter를 지나고 효과를 바로 한다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
+    HoldEditEffect(EditEffect::Mobility);
+    auto assigned = AssignMobility(mobility);
+    if (!assigned) {
+        Log::Warning(LogWorld, "Scene component #{Slot} could not change its mobility ({Error})",
+                     Handle().slot, ErrorCodeName(assigned.Error()));
     }
+
+    if (mobility_ != mobility) {
+        ReleaseEditEffect(EditEffect::Mobility);
+        return;
+    }
+
+    (void)TakeEditEffect(EditEffect::Mobility);
+    RecreateForMobility();
 
     // 자식의 다시 만들기 hook이 이 목록을 바꿀 수 있으므로 handle 사본을 색인으로 돈다(UE도
     // GetAttachChildren 사본을 돈다).
@@ -952,6 +969,17 @@ void SceneComponent::SetMobility(ComponentMobility mobility) noexcept {
                 scene.SetMobility(ComponentMobility::Movable);
             });
         }
+    }
+}
+
+void SceneComponent::RecreateForMobility() noexcept {
+    if (!IsRegistered()) {
+        return;
+    }
+
+    for (uint32 index = 0; index < SystemStateKindCount; ++index) {
+        // 실패는 RecreateSystemStateNow가 Warning으로 남긴다(값 변경은 유지 — ERD25).
+        (void)RecreateSystemStateNow(static_cast<SystemStateKind>(index));
     }
 }
 
