@@ -7,8 +7,10 @@
 #include <AssetDatabase/ScriptClassTags.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Localization/CultureTag.h>
 #include <Object/TypeRegistry.h>
 
@@ -192,7 +194,8 @@ public:
           primary_(allocator), primaryList_(allocator), visited_(allocator), excluded_(allocator),
           queue_(allocator), walk_(allocator), followed_(allocator), reversed_(allocator),
           reverseQueue_(allocator), cultures_(allocator), localizedNever_(allocator),
-          links_(allocator), added_(allocator), existingDerived_(allocator) {
+          links_(allocator), added_(allocator), existingDerived_(allocator), ownerEdges_(allocator),
+          ownerNumbers_(allocator) {
     }
 
     Result<void> Run() noexcept {
@@ -317,6 +320,14 @@ private:
         Keep(out_.diagnostics.TryPushBack(CookDiagnostic{code, warning, asset, related, setting}));
     }
 
+    // 원인을 Error 로그로도 남기는 오류 진단이다. 받은 쪽이 같은 실패를 다시 Error로 남기지 않는다
+    // (22.11절).
+    void DiagnoseReported(AssetDiagnosticCode code, AssetId asset, AssetId related = {},
+                          uint32 setting = 0) noexcept {
+        Keep(out_.diagnostics.TryPushBack(
+            CookDiagnostic{code, false, asset, related, setting, ErrorCode::None, true}));
+    }
+
     // 에디터 전용 엔진 콘텐츠(`/Engine/Editor/` 아래 — 10.5절 EE1)이거나 NeverCook 경로이거나 대표
     // 타입이 EditorOnly 클래스인지다(EditorOnly 에셋은 NeverCook과 같은 규칙 — 결정 4, A4e2b). 대표
     // 타입이 이 프로세스에 없으면(NotFound — 로드되지 않은 모듈) 판정하지 않는다(키 단계가
@@ -381,7 +392,7 @@ private:
             return true;
         }
 
-        Diagnose(AssetDiagnosticCode::CrossMountReference, false, from.id, to);
+        DiagnoseReported(AssetDiagnosticCode::CrossMountReference, from.id, to);
         return false;
     }
 
@@ -487,7 +498,7 @@ private:
                        "({Verdict})",
                        entry.path.View(), entry.id, parts.culture,
                        LocalizedCultureFolderName(verdict));
-            Diagnose(AssetDiagnosticCode::InvalidPath, false, entry.id, {});
+            DiagnoseReported(AssetDiagnosticCode::InvalidPath, entry.id, {});
             ExcludeVariant(entry);
             return Result<void>::Success();
         }
@@ -561,7 +572,7 @@ private:
     // 쓰지 않을 판이다: 오류 진단·영어 Log Error 한 줄을 남기고 제외 대상으로 둔다.
     void RejectVariant(const AssetIndexEntry& entry, AssetDiagnosticCode code, AssetId related,
                        StringView reason) noexcept {
-        Diagnose(code, false, entry.id, related);
+        DiagnoseReported(code, entry.id, related);
         Log::Error(LogCookTargets, "Localized asset {Path} ({Id}) {Reason}", entry.path.View(),
                    entry.id, reason);
         ExcludeVariant(entry);
@@ -651,8 +662,8 @@ private:
             auto found = request_.index->FindByPath(path.Value());
             if (!found) {
                 if (full) {
-                    Diagnose(AssetDiagnosticCode::MissingDependency, false, {}, {},
-                             static_cast<uint32>(index));
+                    DiagnoseReported(AssetDiagnosticCode::MissingDependency, {}, {},
+                                     static_cast<uint32>(index));
                     Log::Error(LogCookTargets, "Game feature mount {Mount} {Reason} {Path}", name,
                                found.Error() == ErrorCode::AlreadyExists
                                    ? StringView("has several package files for its data asset")
@@ -665,8 +676,8 @@ private:
 
             const AssetIndexEntry& entry = *found.Value();
             if (full && !entry.duplicateId && IsNever(entry)) {
-                Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, entry.id, {},
-                         static_cast<uint32>(index));
+                DiagnoseReported(AssetDiagnosticCode::NeverCookReferenced, entry.id, {},
+                                 static_cast<uint32>(index));
                 Log::Error(LogCookTargets,
                            "The data asset {Path} of game feature mount {Mount} is excluded by "
                            "neverCook or an editor-only class",
@@ -784,9 +795,9 @@ private:
         auto found = request_.index->FindByPath(path.Value());
         if (!found) {
             const bool duplicate = found.Error() == ErrorCode::AlreadyExists;
-            Diagnose(duplicate ? AssetDiagnosticCode::DuplicatePath
-                               : AssetDiagnosticCode::MissingDependency,
-                     false, expected.Value(), {}, setting);
+            DiagnoseReported(duplicate ? AssetDiagnosticCode::DuplicatePath
+                                       : AssetDiagnosticCode::MissingDependency,
+                             expected.Value(), {}, setting);
             Log::Error(LogCookTargets, "Engine required asset {Path} (expected id {Id}) {Reason}",
                        required.path.View(), expected.Value(),
                        duplicate ? StringView("has several package files")
@@ -796,8 +807,8 @@ private:
 
         const AssetIndexEntry& entry = *found.Value();
         if (!(entry.id == expected.Value())) {
-            Diagnose(AssetDiagnosticCode::MissingDependency, false, expected.Value(), entry.id,
-                     setting);
+            DiagnoseReported(AssetDiagnosticCode::MissingDependency, expected.Value(), entry.id,
+                             setting);
             Log::Error(LogCookTargets,
                        "Engine required asset {Path} has id {Actual}, expected {Expected}",
                        required.path.View(), entry.id, expected.Value());
@@ -805,7 +816,7 @@ private:
         }
 
         if (entry.duplicateId) {
-            Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry.id, {}, setting);
+            DiagnoseReported(AssetDiagnosticCode::DuplicateAssetId, entry.id, {}, setting);
             Log::Error(LogCookTargets, "Engine required asset {Path} shares its id {Id}",
                        required.path.View(), entry.id);
             return Result<void>::Success();
@@ -835,7 +846,7 @@ private:
         }
 
         if (!derived) {
-            Diagnose(AssetDiagnosticCode::TypeMismatch, false, entry.id, {}, setting);
+            DiagnoseReported(AssetDiagnosticCode::TypeMismatch, entry.id, {}, setting);
             Log::Error(LogCookTargets, "Engine required asset {Path} ({Id}) is not a {Type}",
                        required.path.View(), entry.id, name);
             return Result<void>::Success();
@@ -843,7 +854,7 @@ private:
 
         if (IsNever(entry)) {
             // 프로젝트가 엔진 필수 에셋을 뺄 수 없다(10.4절 결정 2).
-            Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, entry.id, {}, setting);
+            DiagnoseReported(AssetDiagnosticCode::NeverCookReferenced, entry.id, {}, setting);
             Log::Error(LogCookTargets,
                        "Engine required asset {Path} ({Id}) is excluded by neverCook, an "
                        "editor-only class, /Engine/Editor, or the localized version rules",
@@ -862,9 +873,9 @@ private:
         auto found = request_.index->FindById(asset);
         if (!found) {
             const bool missing = found.Error() == ErrorCode::NotFound;
-            Diagnose(missing ? AssetDiagnosticCode::MissingDependency
-                             : AssetDiagnosticCode::DuplicateAssetId,
-                     false, asset);
+            DiagnoseReported(missing ? AssetDiagnosticCode::MissingDependency
+                                     : AssetDiagnosticCode::DuplicateAssetId,
+                             asset);
             Log::Error(LogCookTargets, "The Sparks program uses asset {Id}, which {Reason}", asset,
                        missing ? StringView("is not in the asset index")
                                : StringView("has several package files"));
@@ -873,7 +884,7 @@ private:
 
         const AssetIndexEntry& entry = *found.Value();
         if (IsNever(entry)) {
-            Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, asset);
+            DiagnoseReported(AssetDiagnosticCode::NeverCookReferenced, asset);
             Log::Error(LogCookTargets,
                        "The Sparks program uses asset {Path} ({Id}), which is excluded by "
                        "neverCook, an editor-only class, /Engine/Editor, or the localized version "
@@ -926,9 +937,9 @@ private:
                 if (!fromSettings) {
                     ExpandReverse(*entry);
                 }
-            } else if (matcher.kind == CookPathKind::Directory && OwnerSkips(*entry)) {
-                // 디렉터리가 품은, 소유자가 이 프로파일에서 쓰지 않는 에셋이다(진단 없음 — 10.2절
-                // "IG1c1 개정"). 부분 쿠킹 인자면 제외 대상처럼 역방향 Build만 넓힌다.
+            } else if (matcher.kind == CookPathKind::Directory && IsRuleRootExcluded(*entry)) {
+                // 디렉터리가 품은, 규칙으로는 뿌리가 되지 않는 에셋이다(진단 없음). 부분 쿠킹
+                // 인자면 제외 대상처럼 역방향 Build만 넓힌다.
                 if (!fromSettings) {
                     ExpandReverse(*entry);
                 }
@@ -1031,27 +1042,36 @@ private:
         return Result<void>::Success();
     }
 
-    // PrimaryAsset 규칙으로만 닿은 뿌리다(NeverCook이면 진단 없이 뺀다 — 소유자가 Skip한 에셋도
-    // 진단 없이 뺀다).
+    // PrimaryAsset 규칙으로만 닿은 뿌리다(NeverCook이거나 IsRuleRootExcluded면 진단 없이 뺀다).
     void AddRoot(const AssetIndexEntry& entry) noexcept {
         if (entry.duplicateId) {
             Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry.id);
-        } else if (!IsNever(entry) && !OwnerSkips(entry)) {
+        } else if (!IsNever(entry) && !IsRuleRootExcluded(entry)) {
             Enqueue(entry);
         }
     }
 
-    // 디렉터리·PrimaryAsset 규칙으로 닿은 뿌리 entry를 ImportOwner 소유자가 이 프로파일에서 쓰지
-    // 않는지다(10.2절 "IG1c1 개정" — 자료 옆 디렉터리에 놓인 모바일의 HQ 라이트맵 텍스처). 소유자의
-    // 처리기에 소유자의 entry 간선(Hard·Soft)을 판정하게 하고 Skip이면 참이다. 판정하지 않으면
-    // (처리기 테이블 없음·소유자 없음·같은 id 둘·간선 없음) 거짓이다.
-    bool OwnerSkips(const AssetIndexEntry& entry) noexcept {
+    // 디렉터리·PrimaryAsset 규칙으로 닿은 entry를 뿌리로 넣지 않는지다(10.2절 "IG1c1 개정"과 "HL2
+    // 개정"). 하나라도 맞으면 참이다:
+    // - entry의 처리기가 규칙으로는 뿌리가 되지 않는다고 답한다(CookProcessor::CanBeRuleRoot).
+    // - ImportOwner 소유자의 처리기가 entry 간선을 Skip이나 Through로 답한다(예: 모바일의 HQ
+    //   라이트맵 텍스처).
+    // - 도구가 원본 없이 만든 소유자가 entry를 가리키지 않는다(다시 구우면서 버린 에셋).
+    // 처리기 테이블이 없으면 거짓이다. 소유자가 없거나, 색인에 없거나, 같은 id가 둘이면 소유자로는
+    // 판정하지 않는다.
+    bool IsRuleRootExcluded(const AssetIndexEntry& entry) noexcept {
         if (request_.processors == nullptr) {
             return false;
         }
 
+        const CookProcessor* own = Classifier(entry);
+        if (own != nullptr && !own->CanBeRuleRoot()) {
+            return true;
+        }
+
         for (const PackageDependencyEntry& ownerDependency : entry.dependencies) {
-            if (ownerDependency.kind != PackageDependencyKind::ImportOwner) {
+            if (ownerDependency.kind != PackageDependencyKind::ImportOwner ||
+                ownerDependency.asset == entry.id) {
                 continue;
             }
 
@@ -1061,24 +1081,69 @@ private:
                 continue;
             }
 
-            const AssetIndexEntry& ownerEntry = *owner.Value();
-            const CookProcessor* classifier = Classifier(ownerEntry);
-            if (classifier == nullptr) {
+            const OwnerEdges* edges = EdgesOf(*owner.Value());
+            if (edges == nullptr) {
                 continue;
             }
 
-            for (const PackageDependencyEntry& edge : ownerEntry.dependencies) {
-                const bool cookEdge = edge.kind == PackageDependencyKind::Hard ||
-                                      edge.kind == PackageDependencyKind::Soft;
-                if (cookEdge && edge.asset == entry.id &&
-                    classifier->ClassifyCookDependency(ownerEntry, *request_.profile, edge) ==
-                        CookDependencyRule::Skip) {
-                    return true;
-                }
+            const bool* dropped = edges->dropped.Find(entry.id);
+            if (dropped != nullptr ? *dropped : owner.Value()->importRecord.generated) {
+                return true;
             }
         }
 
         return false;
+    }
+
+    // 소유자 하나의 Hard·Soft 간선이다. 값은 처리기가 Skip이나 Through로 답한 간선이 있는지다.
+    struct OwnerEdges {
+        explicit OwnerEdges(Allocator& allocator) noexcept : dropped(allocator) {
+        }
+
+        HashMap<AssetId, bool, SeededHash<AssetId>> dropped;
+    };
+
+    // owner의 간선 표다. 출력이 수십만 개인 소유자도 있어 소유자마다 한 번만 만든다. 할당 실패는
+    // 남기고 null이다.
+    const OwnerEdges* EdgesOf(const AssetIndexEntry& owner) noexcept {
+        if (const uint32* known = ownerNumbers_.Find(owner.id)) {
+            return &ownerEdges_[*known];
+        }
+
+        OwnerEdges edges(allocator_);
+        const CookProcessor* classifier = Classifier(owner);
+        for (const PackageDependencyEntry& edge : owner.dependencies) {
+            if (edge.kind != PackageDependencyKind::Hard &&
+                edge.kind != PackageDependencyKind::Soft) {
+                continue;
+            }
+
+            const CookDependencyRule rule =
+                classifier != nullptr
+                    ? classifier->ClassifyCookDependency(owner, *request_.profile, edge)
+                    : CookDependencyRule::Default;
+            const bool dropped =
+                rule == CookDependencyRule::Skip || rule == CookDependencyRule::Through;
+            if (bool* known = edges.dropped.Find(edge.asset)) {
+                *known = *known || dropped;
+            } else if (auto inserted = edges.dropped.Insert(edge.asset, dropped); !inserted) {
+                Keep(Result<void>::Failure(inserted.Error()));
+                return nullptr;
+            }
+        }
+
+        const uint32 number = static_cast<uint32>(ownerEdges_.Size());
+        if (auto pushed = ownerEdges_.TryPushBack(Move(edges)); !pushed) {
+            Keep(pushed);
+            return nullptr;
+        }
+
+        if (auto inserted = ownerNumbers_.Insert(owner.id, number); !inserted) {
+            Keep(Result<void>::Failure(inserted.Error()));
+            return nullptr;
+        }
+
+        return &ownerEdges_[number];
     }
 
     // 고유 항목(같은 id 없음)만 들어온다 — 대상 처리가 항목을 다시 찾지 않는다.
@@ -1188,7 +1253,7 @@ private:
         }
 
         if (code != AssetDiagnosticCode::None) {
-            Diagnose(code, false, entry.id, edge.derived);
+            DiagnoseReported(code, entry.id, edge.derived);
             Log::Error(LogCookTargets,
                        "The derived asset declaration {Tag} of {Path} ({Id}) {Reason}",
                        edge.tag.View(), entry.path.View(), entry.id, reason);
@@ -1330,8 +1395,8 @@ private:
     // 처리기가 entry에 더하는 Hard 의존을 따라가고 기억한다(Finish가 대상에 나눠 준다).
     void FollowAdded(const CookProcessor& processor, const AssetIndexEntry& entry) noexcept {
         Array<AssetId> assets(allocator_);
-        if (auto collected =
-                CollectAddedCookDependencies(*request_.processors, processor, entry, assets);
+        if (auto collected = CollectAddedCookDependencies(*request_.processors, processor, entry,
+                                                          *request_.index, assets);
             !collected) {
             Keep(collected);
             return;
@@ -1421,7 +1486,7 @@ private:
                        "{Count} assets are gone since then (the first is {Id}). Give the Sparks "
                        "program again (--sparks-program)",
                        static_cast<uint64>(out_.removed.Size()), out_.removed[0]);
-            Diagnose(AssetDiagnosticCode::IncompatibleCook, false, out_.removed[0]);
+            DiagnoseReported(AssetDiagnosticCode::IncompatibleCook, out_.removed[0]);
         }
 
         // Sparks 클래스를 고른 에셋은 프로그램 없이 쿠킹할 수 없다(키에 클래스 코드가 들고, 모르는
@@ -1442,7 +1507,7 @@ private:
                            "choose Sparks classes (the first is {Path}). Give the Sparks program "
                            "again (--sparks-program)",
                            count, first->path.View());
-                Diagnose(AssetDiagnosticCode::IncompatibleCook, false, first->id);
+                DiagnoseReported(AssetDiagnosticCode::IncompatibleCook, first->id);
             }
         }
 
@@ -1556,6 +1621,9 @@ private:
     Array<AddedEdge> added_;
     // 기존 매니페스트에 있는 가상 항목이다.
     Array<AssetId> existingDerived_;
+    // 간선 표를 만든 소유자와 그 번호다.
+    Array<OwnerEdges> ownerEdges_;
+    HashMap<AssetId, uint32, SeededHash<AssetId>> ownerNumbers_;
     ErrorCode error_ = ErrorCode::None;
 };
 
@@ -1834,10 +1902,14 @@ Result<const CookProcessor*> FindCookDependencyClassifier(const CookProcessorTab
 
 Result<void> CollectAddedCookDependencies(const CookProcessorTable& processors,
                                           const CookProcessor& processor,
-                                          const AssetIndexEntry& entry,
+                                          const AssetIndexEntry& entry, const AssetIndex& index,
                                           Array<AssetId>& out) noexcept {
     out.Clear();
     if (auto appended = processor.AppendCookDependencies(entry, out); !appended) {
+        return appended;
+    }
+
+    if (auto appended = processor.AppendIndexedCookDependencies(entry, index, out); !appended) {
         return appended;
     }
 

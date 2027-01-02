@@ -198,6 +198,13 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!reflection &&
+        (inputs.virtualShadowDirectionalMask.IsNull() || inputs.virtualShadowLocalMask.IsNull())) {
+        Log::Error(LogRenderer, "Renderer deferred lighting pass needs both virtual shadow screen "
+                                "masks (empty ones when absent)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
     if (reflection && inputs.screenSpaceReflections.IsNull()) {
         Log::Error(
@@ -271,6 +278,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         parameters->translucentShadow.atlas.sampler =
             SamplerOverride::Of(TranslucentShadowAtlasSampler());
         parameters->rayShadowMask.texture = inputs.rayShadowMask;
+        parameters->virtualShadowDirectionalMask.texture = inputs.virtualShadowDirectionalMask;
+        parameters->virtualShadowLocalMask.texture = inputs.virtualShadowLocalMask;
         parameters->forwardLight.virtualShadowPages.view = inputs.virtualShadows.pages;
         parameters->forwardLight.virtualShadowPool.texture = inputs.virtualShadows.pool;
     }
@@ -319,7 +328,9 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             .Texture(inputs.heterogeneousVolumeShadowMaps, graphics::ResourceAccess::SrvGraphics)
             .BufferView(inputs.heterogeneousVolumeShadowAvsm, graphics::ResourceAccess::SrvGraphics)
             .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics)
-            .Texture(inputs.rayShadowMask, graphics::ResourceAccess::SrvGraphics);
+            .Texture(inputs.rayShadowMask, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.virtualShadowDirectionalMask, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.virtualShadowLocalMask, graphics::ResourceAccess::SrvGraphics);
         DeclareVirtualShadowReads(inputs.virtualShadows, graphics::ResourceAccess::SrvGraphics,
                                   accesses);
     }

@@ -242,6 +242,8 @@ private:
     // Event 바인딩 판정용 번호다(표 밖 대상도 실패 대신 ExternalBindingNumber — 바인딩이 있다).
     static Result<uint32> EventNumber(ObjectHandle target, bool weak, void* user) noexcept;
     static Result<Guid> NormalizeEntity(Guid value, void* user) noexcept;
+    // 지운 원형 Actor 노드를 가리키면 빈 Guid, 아니면 value 그대로다.
+    static Result<Guid> ClearRemovedEntity(Guid value, void* user) noexcept;
     static Result<void> VisitUnit(Span<const Guid> unit, void* user) noexcept;
 
     Allocator& allocator_;
@@ -1665,6 +1667,11 @@ Result<Guid> Collector::NormalizeEntity(Guid value, void* user) noexcept {
     return Result<Guid>::Success(found != nullptr ? *found : value);
 }
 
+Result<Guid> Collector::ClearRemovedEntity(Guid value, void* user) noexcept {
+    const auto& self = *static_cast<const Collector*>(user);
+    return Result<Guid>::Success(self.removedActors_.Contains(value) ? Guid{} : value);
+}
+
 Result<void> Collector::CollectNode(usize node, AssetDiagnosticCode& code) noexcept {
     const ObjectHandle handle = input_.nodes[node];
     const TypeLease& lease = expected_[node];
@@ -1903,7 +1910,30 @@ Result<bool> Collector::RemovedTargetCleared(Span<const Guid> unit, const FieldS
     }
 
     if (archetype.wireType != static_cast<uint32>(WireType::U32)) {
-        return Result<bool>::Success(false);
+        // 배열·Map·InstancedStruct 통째 값은 안의 SoftEntityId를 같은 규칙으로 비운 뒤 견준다.
+        if (removedActors_.IsEmpty()) {
+            return Result<bool>::Success(false);
+        }
+
+        Array<uint8> cleared(allocator_);
+        if (auto copied = cleared.TryAppend(archetype.payload); !copied) {
+            return Result<bool>::Failure(copied.Error());
+        }
+
+        auto changed = RewriteWireValueGuids(allocator_, archetype.wireType,
+                                             Span<uint8>(cleared.Data(), cleared.Size()),
+                                             GeneratedType<SoftEntityId>::Id(), softEntityField_,
+                                             &Collector::ClearRemovedEntity, this);
+        if (!changed) {
+            return Result<bool>::Failure(changed.Error());
+        }
+
+        if (changed.Value() == 0) {
+            return Result<bool>::Success(false);
+        }
+
+        return SameWireValue(allocator_, archetype.wireType, cleared.View(), instance.wireType,
+                             instance.payload);
     }
 
     // 단위 끝 필드(struct 멤버 단계는 그 struct 타입 표)가 단일 참조인지 본다.

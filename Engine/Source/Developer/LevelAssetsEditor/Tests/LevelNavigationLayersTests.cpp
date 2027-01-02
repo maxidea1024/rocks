@@ -6,9 +6,10 @@
 #include "RecordingNavigation.h"
 #include "TryoutCellsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <LevelAssets/LevelAsset.generated.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -261,7 +262,7 @@ TEST(LevelNavigationLayers_EmbeddedInstancesDoNotMixLayers) {
         CookedStreamingLevel level(scene, cooked, 1);
         REQUIRE(level.asset != nullptr);
         bool leftOut = false;
-        for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        for (const StreamingCellRecord& cell : level.cells) {
             const bool nightOnly = cell.layers.Size() == 1 && cell.layers[0] == NightIndex;
             CHECK(cell.baseNavigation == !nightOnly);
             leftOut = leftOut || nightOnly;
@@ -352,7 +353,7 @@ TEST(LevelNavigationLayers_CellsAndTryoutFollowTheList) {
     CookedStreamingLevel level(scene, cooked, 1);
     REQUIRE(level.asset != nullptr);
     REQUIRE(tryout.Prepare(nullptr));
-    const Array<StreamingCellRecord>& cells = level.asset->streamingCells;
+    const Array<StreamingCellRecord>& cells = level.cells;
     REQUIRE(tryout.cells.records.Size() == cells.Size());
     usize leftOut = 0;
     usize listed = 0;
@@ -373,5 +374,202 @@ TEST(LevelNavigationLayers_CellsAndTryoutFollowTheList) {
     CHECK(leftOut == 2u);
     CHECK(listed == 2u);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편집하려고 연 주 레벨은 저장한 데이터와, 저장이 뺀 Actor를 navigation에 넘긴다(Docs/Design/
+// Navigation 15.4절).
+TEST(LevelNavigationLayers_OpeningPassesTheStoredData) {
+    RecordingNavigation navigation;
+    DescriptorScene scene("level-navigation-layer-open");
+    REQUIRE(scene.ready);
+    const LayeredActors actors = MakeLayeredActors(scene);
+    REQUIRE(actors.made);
+    const ObjectHandle layered[] = {actors.night, actors.otherNight, actors.dungeon, actors.rain,
+                                    actors.both};
+    Guid entities[5] = {};
+    for (usize i = 0; i < 5; ++i) {
+        entities[i] = scene.world->GetEntityId(layered[i]);
+    }
+
+    REQUIRE(scene.world->SetNavigationSystem(&navigation));
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(FirstBytes)));
+    REQUIRE(SaveAgain(scene));
+    REQUIRE(StoredBytesAre(scene, FirstBytes));
+    CHECK(navigation.adoptions == 0u);
+    CHECK(navigation.refreshes == 0u);
+
+    scene.StopWorld();
+    REQUIRE(scene.StartWorld(2, &navigation));
+    CHECK(navigation.adoptions == 1u);
+    CHECK(navigation.adopted.Size() == sizeof(FirstBytes) &&
+          memcmp(navigation.adopted.Data(), FirstBytes, sizeof(FirstBytes)) == 0);
+    CHECK(navigation.refreshes == 1u);
+    ObjectHandle opened[5];
+    for (usize i = 0; i < 5; ++i) {
+        opened[i] = scene.world->FindActorByEntityId(entities[i]);
+        REQUIRE(!opened[i].IsNull());
+    }
+
+    CHECK(SameActors(navigation.refreshed, opened));
+    // 여는 일은 레벨을 바꾸지 않는다.
+    const EditorPackageInfo* info = scene.set.Find(FixedId(MainId));
+    CHECK(info != nullptr && !info->dirty);
+}
+
+// 저장은 남은 tile을 지은 뒤 내보내고, 데이터가 레벨보다 낡았는지를 데이터와 따로
+// 적는다(Docs/Design/ Navigation 15.6절의 표).
+TEST(LevelNavigationSave_MarksOutdatedData) {
+    RecordingNavigation navigation;
+    DescriptorLogs logs("is saved as outdated");
+    REQUIRE(logs.started);
+    DescriptorScene scene("level-navigation-save-mark");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.world->SetNavigationSystem(&navigation));
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(FirstBytes)));
+    NavigationBuildStatus fresh;
+    NavigationBuildStatus pending;
+    pending.pending = true;
+    pending.remainingTiles = 3;
+    NavigationBuildStatus waiting;
+    waiting.waitingForGeometry = true;
+    NavigationBuildStatus cancelled;
+    cancelled.cancelled = true;
+    NavigationBuildStatus neverBuilt;
+    neverBuilt.neverBuilt = true;
+    const struct {
+        NavigationBuildStatus status;
+        ErrorCode error;
+        uint32 pendingTiles;
+        // 앞 행이 남긴 표시가 옛 표시다.
+        bool outdated;
+        // 이번 저장이 한 일이다.
+        SavedLevelNavigation saved;
+    } rows[] = {{pending, ErrorCode::None, 0, true, SavedLevelNavigation::Outdated},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {fresh, ErrorCode::None, 2, true, SavedLevelNavigation::Outdated},
+                // 내보내지 못하고 낡았다고 볼 까닭도 없으면 옛 표시 그대로다.
+                {fresh, ErrorCode::NotReady, 0, true, SavedLevelNavigation::Kept},
+                {fresh, ErrorCode::OutOfMemory, 0, true, SavedLevelNavigation::Kept},
+                {waiting, ErrorCode::NotReady, 0, true, SavedLevelNavigation::Kept},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {fresh, ErrorCode::NotReady, 0, false, SavedLevelNavigation::Kept},
+                // 여는 중인 레벨이다. 형상을 기다리는 것만으로는 옛 데이터가 낡지 않는다.
+                {waiting, ErrorCode::NotReady, 0, false, SavedLevelNavigation::Kept},
+                {pending, ErrorCode::NotReady, 0, true, SavedLevelNavigation::Outdated},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {waiting, ErrorCode::None, 0, true, SavedLevelNavigation::Outdated},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {cancelled, ErrorCode::None, 0, true, SavedLevelNavigation::Outdated},
+                {fresh, ErrorCode::None, 0, false, SavedLevelNavigation::Current},
+                {neverBuilt, ErrorCode::NotReady, 0, true, SavedLevelNavigation::Outdated}};
+    uint32 saves = 0;
+    uint64 warnings = 0;
+    for (const auto& row : rows) {
+        navigation.status = row.status;
+        navigation.exportError = row.error;
+        navigation.exportPending = row.pendingTiles;
+        REQUIRE(scene.set.SetDirty(FixedId(MainId), true));
+        const Result<LevelSaveResult> saved = scene.Save();
+        REQUIRE(saved);
+        CHECK(saved.Value().navigation == row.saved);
+        ++saves;
+        // 내보내기 앞에서 한 번 기다린다.
+        CHECK(navigation.finishes == saves);
+        CHECK(navigation.finishesBeforeExport == saves);
+        CHECK(navigation.finishMilliseconds > 0u);
+        const LevelAsset* asset = scene.Asset();
+        REQUIRE(asset != nullptr);
+        CHECK(asset->navigationOutdated == row.outdated);
+        CHECK(StoredBytesAre(scene, FirstBytes));
+        warnings += row.outdated && row.error == ErrorCode::None ? 1u : 0u;
+    }
+
+    logs.Pump();
+    CHECK(logs.counter.warnings == warnings);
+
+    // navigation system이 없으면 옛 표시 그대로다.
+    REQUIRE(scene.world->SetNavigationSystem(nullptr));
+    REQUIRE(SaveAgain(scene));
+    REQUIRE(scene.Asset() != nullptr);
+    CHECK(scene.Asset()->navigationOutdated);
+
+    // 걷는 영역이 없으면 데이터도 표시도 비운다.
+    REQUIRE(scene.world->SetNavigationSystem(&navigation));
+    navigation.status = neverBuilt;
+    navigation.exportError = ErrorCode::None;
+    navigation.exportBytes.Clear();
+    REQUIRE(SaveAgain(scene));
+    REQUIRE(scene.Asset() != nullptr);
+    CHECK(!scene.Asset()->navigationOutdated);
+    CHECK(scene.Asset()->navigationData.IsEmpty());
+}
+
+// 자동 저장이 쓰는 사본 저장은 기다리지 않고, 메모리의 표시를 바꾸지 않는다.
+TEST(LevelNavigationSave_CopiesDoNotWait) {
+    RecordingNavigation navigation;
+    DescriptorScene scene("level-navigation-save-copy");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.world->SetNavigationSystem(&navigation));
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(FirstBytes)));
+    REQUIRE(SaveAgain(scene));
+    const uint32 finishes = navigation.finishes;
+    navigation.status.pending = true;
+    String copyPath(scene.env.allocator);
+    REQUIRE(copyPath.TryAssign(scene.project.layout.SavedDirectory()));
+    REQUIRE(copyPath.TryAppend("/Autosaves/Game/Maps/Main.rasset"));
+    REQUIRE(SaveLevelCopy(scene.env.allocator, scene.set, *scene.world, scene.level,
+                          FixedId(MainId), copyPath.View()));
+    CHECK(navigation.finishes == finishes);
+    CHECK(navigation.exports == 2u);
+    REQUIRE(scene.Asset() != nullptr);
+    CHECK(!scene.Asset()->navigationOutdated);
+}
+
+// 낡은 것으로 적힌 데이터는 다시 열 때 그렇게 넘긴다.
+TEST(LevelNavigationSave_OpeningPassesTheMark) {
+    for (const bool outdated : {false, true}) {
+        RecordingNavigation navigation;
+        DescriptorScene scene(outdated ? "level-navigation-open-old" : "level-navigation-open-new");
+        REQUIRE(scene.ready);
+        REQUIRE(scene.world->SetNavigationSystem(&navigation));
+        REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(FirstBytes)));
+        navigation.status.pending = outdated;
+        REQUIRE(SaveAgain(scene));
+        scene.StopWorld();
+        navigation.adoptedOutdated = !outdated;
+        REQUIRE(scene.StartWorld(2, &navigation));
+        CHECK(navigation.adoptions == 1u);
+        CHECK(navigation.adoptedOutdated == outdated);
+    }
+}
+
+// 층이 없거나 데이터가 없는 레벨은 알릴 것이 없다. 층을 읽지 못하면 Warning 뒤 데이터만 넘긴다.
+TEST(LevelNavigationLayers_OpeningWithoutLayersOrData) {
+    RecordingNavigation navigation;
+    DescriptorLogs logs("could not be listed");
+    REQUIRE(logs.started);
+    DescriptorScene scene("level-navigation-layer-open-plain");
+    REQUIRE(scene.ready);
+    scene.StopWorld();
+    REQUIRE(scene.StartWorld(2, &navigation));
+    CHECK(navigation.adoptions == 1u);
+    CHECK(navigation.adopted.IsEmpty());
+    CHECK(navigation.refreshes == 0u);
+
+    REQUIRE(MakeLayeredActors(scene).made);
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(SecondBytes)));
+    REQUIRE(SaveAgain(scene));
+    REQUIRE(BreakNight(scene));
+    logs.Pump();
+    REQUIRE(logs.counter.warnings == 0u);
+    scene.StopWorld();
+    REQUIRE(scene.StartWorld(3, &navigation));
+    logs.Pump();
+    CHECK(logs.counter.warnings == 1u);
+    CHECK(navigation.adoptions == 2u);
+    CHECK(navigation.adopted.Size() == sizeof(SecondBytes));
+    CHECK(navigation.refreshes == 0u);
+}
+#endif
 
 } // namespace rocks::level_navigation_layers_tests_file

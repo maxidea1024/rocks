@@ -1,0 +1,551 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::HlodActor::stage",
+      "id": "deceef785ba6445b8bea5c8ae3367f3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodInstancesSettings::allowPolyte",
+      "id": "ab2e7b5a734d4b4fb9d83eb29d774e70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodInstancesSettings::filter",
+      "id": "fbcde4f5444b4e7c972230348fd38bda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodInstancesSettings::filterValue",
+      "id": "169c7cbe98884db68375123e8ca9ad69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodInstancesSettings::lod",
+      "id": "ce9f225b583940f1963664ce237e174e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::castShadow",
+      "id": "2bd0d26bed08403689adde686d28529c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::customBuilder",
+      "id": "ca415349a1804478a6a12573c640ae95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::instances",
+      "id": "1a75be87fac64b0e963b31b402aa2312",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::kind",
+      "id": "60769c29ee284deebfa18dd6d611eb3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::material",
+      "id": "75ae5bb6707444efa01df53bade505ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::merge",
+      "id": "611d5ec5405544e99d6356d3325b25d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::parentLayer",
+      "id": "4f8247aa1768462dba65b58e1a038022",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::simplify",
+      "id": "3e0509a2fe0d4295be26af0f41212eb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodLayerAsset::wrap",
+      "id": "593282294f734ee8aac9a4eadada9735",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialReplacement::replacement",
+      "id": "d87da2e4f0514daa9eeee95c0aad12b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialReplacement::source",
+      "id": "ea113730d2a147bc84a1b9fbaf8a185d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::bakeEmissive",
+      "id": "dd34f63768964f47a0d32e7e8040818c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::bakeNormal",
+      "id": "d7c275a534174f5595399c15a9499a48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::bakeSurface",
+      "id": "5d20c42aced04c8f98e2408e62cd348b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::fixedSize",
+      "id": "c2146e18f21e4d1d8aa6d49acb11ee85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::gutter",
+      "id": "f7c4383690444306ad4d46c7db3fbc6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::maxSize",
+      "id": "7e51da454a384e9e8af83249fb758efd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::metallic",
+      "id": "c7b95a6993aa4e55a263edfd0dd4b7d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::minSize",
+      "id": "020809f9cfbb40e6839d3156a14a28dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::overrideMaterial",
+      "id": "dfe674938e494f52820fbd5f455088f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::replacements",
+      "id": "3cc8ada3089349a59f9ce9b4f8bed7a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::roughness",
+      "id": "090071c8ca404f71ae6646f10c68104d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::samples",
+      "id": "491afa84ff0c408d8242da8288a552ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::sizing",
+      "id": "b17adab88b6444bd95d29249a4fe02da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::specular",
+      "id": "edaafe870ebf4718bd8fcc84d523e9f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::texelsPerMeter",
+      "id": "9813c7a26ce24b87995f0f24572614ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMaterialSettings::texelsPerPixel",
+      "id": "0067277c52da488798bab35fe6a09ca8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMergeSettings::bakeMaterials",
+      "id": "44a85d53883f4fe7adb550e7c160f0cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMergeSettings::lodSelection",
+      "id": "f0b991f2c67d4ba280f81ea7ddd73a7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMergeSettings::mergeEquivalentMaterials",
+      "id": "c7911d16a4424cbbaf470a89c23ce6b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMergeSettings::pixelError",
+      "id": "99212a7c283e4495bd077732dd0501e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMergeSettings::polyte",
+      "id": "364808d929254f5e9a29747b095899ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodMergeSettings::specificLod",
+      "id": "1e48e0662f4f4c13920a903459a22854",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodSimplifySettings::lockBorders",
+      "id": "8f77baff9bcd4c6e8cfe6cd9fe065ab2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodSimplifySettings::lodSelection",
+      "id": "ec3386955f984e0b997831d56bd10100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodSimplifySettings::maxTriangles",
+      "id": "dde184b0924d474ab442af2c71a4182f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodSimplifySettings::occludeFromBelow",
+      "id": "36442e5add6e416fbf3833f7700c7a80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodSimplifySettings::pixelError",
+      "id": "ea8a721342f44f47b378f57ff8f18336",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodSimplifySettings::removeHidden",
+      "id": "babfa98ee25940c99c45a9ddf1054788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodSimplifySettings::specificLod",
+      "id": "8972b7fa977e4ba685f46110dae81e74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodSimplifySettings::weldDistance",
+      "id": "6aff4d4b94db4bc88e669c5ac4bf05a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::accuracy",
+      "id": "90689f5792144903b1039d37e506ef0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::autoThicken",
+      "id": "2eea1b523072402a9f8960e5dc871d75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::baseCapping",
+      "id": "2e58148e6ff04f77be03ece2d30a0d0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::fillGaps",
+      "id": "619bc78301b44a88912c58699af672cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::gapDistance",
+      "id": "7da29f5fd5db4124b31a26b60e7ba5a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::hardNormalAngle",
+      "id": "9cef880d5a4a46ee838f5a90a6c697b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::ignoreTinyParts",
+      "id": "a71b1db283014082be79d32d5f6ff534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::lodSelection",
+      "id": "85b7ebdbc25b4370a2ae00b860b8850c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::maxTriangles",
+      "id": "0054e5ba261b4e608914961d8d363292",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::maxVoxels",
+      "id": "7f32ba8af28e4540a15f7c99c4a6aa06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::occludeFromBelow",
+      "id": "fbec09e841c14f46a314c4b5b27045b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::pixelError",
+      "id": "ab81852ecb0242b6a41640fac752aabf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::specificLod",
+      "id": "524f2617f7b3468fa1ed1982593fa75f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::thickenRatio",
+      "id": "f82ad10b707e47d7b5d5c8bb9342c45a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::tinyPartRatio",
+      "id": "3b42bd91f0234b4d9cdcd1631f5cdb94",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodWrapSettings::windingThreshold",
+      "id": "8904d9c4c3cd4326b863655f50507329",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::HlodActor::sceneRoot",
+      "id": "521a397cb16e4e939ace35167fd49904",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodActor",
+      "id": "c5cac5d885d742dc934ba61698924c77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodBaseCapping",
+      "id": "6aaf191c6e0645c3ae58619a03368863",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodInstanceFilter",
+      "id": "4ab7c70d58fb43daa94c590546edf76e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodInstanceLod",
+      "id": "e1fd7c067ea54d00b09ab229ede5167f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodInstancesSettings",
+      "id": "eb2dc54cbfdb4a358b441b98cd816a85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodLayerAsset",
+      "id": "32d11a2633994bc09013d95765d4186e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodLayerKind",
+      "id": "248b164595004cef99c6a91b66beb453",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodLodSelection",
+      "id": "19e6d97f5ce94c63b2c937139ab6108a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodMaterialReplacement",
+      "id": "37749e9980b0468ea6e3c2042a9986cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodMaterialSettings",
+      "id": "ca331948c20e460f9d0dcb6551e84eaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodMergeSettings",
+      "id": "e5cb76fc08d14875b940c7f3fadf7505",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodPolyteMode",
+      "id": "a24c5233b808454bb2936bdbe15f1439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodSimplifySettings",
+      "id": "0139966e911b4a1d83fef20a7ab99c06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodTextureSizing",
+      "id": "e96bb3b54f4248a7b786f4ddcba7795c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodWrapSettings",
+      "id": "42556344944a489388447fafc7a57e8d",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

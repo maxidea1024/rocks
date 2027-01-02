@@ -98,11 +98,13 @@ Result<void> ReadLevelComponentCookRows(LevelComponentCookState& state,
                                         Span<const LevelComponentData> table) noexcept;
 
 // LevelRecodeComponentData::locate다(user = LevelComponentCookState*). Strip 전 level 아래에서
-// 행마다 노드를 찾아 state.nodes에 둔다. 오류: 고아 행(entity가 레벨에 없음·경로가 풀리지 않음)
+// 행마다 노드를 찾아 state.nodes에 둔다. 클래스가 더는 선언하지 않는 Component의 행은 뺀다(Warning
+// 하나 — 에디터 열기와 같다). 오류: 고아 행(entity가 레벨에 없음·경로가 풀리지 않음)
 // CorruptData(진단 CorruptPackage·detail 행 색인), Actor 표 만들기 오류(detail
 // LevelComponentDataNoRow) — 둘 다 Error 로그, 할당 실패.
 Result<void> LocateLevelComponentRows(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                      ObjectHandle level, void* user) noexcept;
+                                      ObjectHandle level, const WorldBodyStage& stage,
+                                      void* user) noexcept;
 
 // state의 rows·nodes·owners를 키 순으로 맞춘다(구운 안쪽 레벨의 행을 더한 뒤). 오류: 할당 실패.
 Result<void> SortLevelComponentRows(LevelComponentCookState& state) noexcept;

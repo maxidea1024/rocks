@@ -4,6 +4,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <NetReplication/NetSchema.h>
 #include <Object/ContainerValueOps.h>
+#include <Object/NetContainers.h>
 #include <Platform/Fatal.h>
 #include <SparksCompiler/Compilation.h>
 #include <SparksCompiler/Diagnostic.h>
@@ -106,8 +107,25 @@ struct Case {
     bool predicted = false;
 };
 
-const RuntimeContainerOps* OpsOf(ValueKind container) noexcept {
-    switch (container) {
+const RuntimeContainerOps* OpsOf(const Case& entry) noexcept {
+    // 원소마다 복제하는 컨테이너는 이름이 `Net`으로 시작한다.
+    if (entry.type.StartsWith("NetArray<")) {
+        return rocks::detail::ContainerOpsOf<NetArray<int32>>();
+    }
+
+    if (entry.type.StartsWith("NetList<")) {
+        return rocks::detail::ContainerOpsOf<NetList<int32>>();
+    }
+
+    if (entry.type.StartsWith("NetMap<")) {
+        return rocks::detail::ContainerOpsOf<NetMap<int32, int32>>();
+    }
+
+    if (entry.type.StartsWith("NetSet<")) {
+        return rocks::detail::ContainerOpsOf<NetSet<int32>>();
+    }
+
+    switch (entry.container) {
     case ValueKind::Set:
         return rocks::detail::ContainerOpsOf<OrderedSet<int32>>();
     case ValueKind::Map:
@@ -146,7 +164,12 @@ void CheckBoundary(const Case& entry, uint32 count) noexcept {
             program.AppendFormat(", MaxElementBytes: {}", entry.maxElementBytes);
         }
 
-        program.AppendFormat(") var X: {} = []; }}\n", entry.type);
+        if (entry.type.StartsWith("Net")) {
+            program.AppendFormat(") let X = {}(); }}\n", entry.type);
+        } else {
+            program.AppendFormat(") var X: {} = []; }}\n", entry.type);
+        }
+
         REQUIRE(!program.HasFailed());
         const Outcome outcome = Check(program.View(), DiagnosticCode::NetSchemaLimit, extra == 0);
         CHECK(outcome.all == extra);
@@ -229,12 +252,23 @@ TEST(SparksNetLimits_ContainersMatchTheEngine) {
                           {"Set<int32>", ValueKind::Set, one(int32Shape)},
                           {"Set<string>", ValueKind::Set, one(text), 40},
                           {"Map<string, int>", ValueKind::Map, textToInt, 24},
-                          {"Map<int32, string>", ValueKind::Map, intToText, 100}};
+                          {"Map<int32, string>", ValueKind::Map, intToText, 100},
+                          {"NetArray<bool>", ValueKind::Array, one(boolean)},
+                          {"NetArray<int32>", ValueKind::Array, one(int32Shape)},
+                          {"NetArray<string>", ValueKind::Array, one(text)},
+                          {"NetArray<string>", ValueKind::Array, one(text), 24},
+                          {"NetArray<Item>", ValueKind::Array, one(item)},
+                          {"NetList<vec3>", ValueKind::Array, one(vector)},
+                          {"NetList<Actor>", ValueKind::Array, one(object)},
+                          {"NetSet<int>", ValueKind::Set, one(int64Shape)},
+                          {"NetSet<string>", ValueKind::Set, one(text), 40},
+                          {"NetMap<string, int>", ValueKind::Map, textToInt, 24},
+                          {"NetMap<int32, string>", ValueKind::Map, intToText, 100}};
     for (const Case& entry : cases) {
         const net::NetValueShape shape{.id = {1, 1},
                                        .name = "X",
                                        .kind = entry.container,
-                                       .container = OpsOf(entry.container),
+                                       .container = OpsOf(entry),
                                        .children = entry.parts};
         const uint32 count = LargestAccepted(shape, entry.maxElementBytes, entry.predicted);
         if (count == 0 || count >= net::NetMaxElementCount) {
@@ -244,6 +278,57 @@ TEST(SparksNetLimits_ContainersMatchTheEngine) {
         REQUIRE(count > 0 && count < net::NetMaxElementCount);
         CheckBoundary(entry, count);
     }
+}
+
+// 표준 복제 컨테이너의 기록 하나에 담는 문자열의 상한이 엔진과 같다.
+TEST(SparksNetLimits_NetElementTextMatchesTheEngine) {
+    SystemAllocator allocator;
+    const net::NetValueShape text = Plain(ValueKind::Utf8String);
+    const net::NetValueShape textToText[] = {text, text};
+    const Case cases[] = {
+        {"NetArray<string>", ValueKind::Array, Span<const net::NetValueShape>(&text, 1)},
+        {"NetSet<string>", ValueKind::Set, Span<const net::NetValueShape>(&text, 1)},
+        {"NetMap<string, string>", ValueKind::Map, textToText}};
+    for (const Case& entry : cases) {
+        const net::NetValueShape shape{.id = {1, 1},
+                                       .name = "X",
+                                       .kind = entry.container,
+                                       .container = OpsOf(entry),
+                                       .children = entry.parts};
+        uint32 low = 0;
+        uint32 high = net::NetMaxElementCount + 1;
+        while (low + 1 < high) {
+            const uint32 middle = low + (high - low) / 2;
+            (EngineAccepts(shape, 1, middle, false) ? low : high) = middle;
+        }
+
+        REQUIRE(low > 0 && low < net::NetMaxElementCount);
+        for (uint32 extra = 0; extra < 2; ++extra) {
+            StringBuilder<256> program(allocator);
+            program.AppendFormat("class A : Actor {{ @net(MaxCount: 1, MaxElementBytes: {}) let X "
+                                 "= {}(); }}\n",
+                                 low + extra, entry.type);
+            const Outcome outcome =
+                Check(program.View(), DiagnosticCode::NetSchemaLimit, extra == 0);
+            CHECK(outcome.all == extra && outcome.matching == extra);
+        }
+    }
+}
+
+// MaxCount를 생략한 표준 복제 컨테이너의 기본값이 엔진과 같다.
+TEST(SparksNetLimits_NetDefaultCountMatchesTheEngine) {
+    const net::NetValueShape number = Plain(ValueKind::Int32);
+    const Case entry{"NetArray<int32>", ValueKind::Array,
+                     Span<const net::NetValueShape>(&number, 1)};
+    const net::NetValueShape shape{.id = {1, 1},
+                                   .name = "X",
+                                   .kind = entry.container,
+                                   .container = OpsOf(entry),
+                                   .children = entry.parts};
+    const auto made =
+        net::NetSchema::TryMake({.name = "A", .fields = Span<const net::NetValueShape>(&shape, 1)});
+    REQUIRE(made);
+    CHECK(made.Value()->FieldNode(0).maxCount == BytecodeNetContainerDefaultCount);
 }
 
 // 실수 범위의 칸 수와 받는 범위가 엔진과 같다. 나누어떨어지는 범위가 계산 오차로 한 칸 늘지 않는
@@ -335,6 +420,76 @@ TEST(SparksNetLimits_FieldsAndGroups) {
     CHECK(groupsIn(net::NetMaxSchemaGroups).all == 0);
     const Outcome groups = groupsIn(net::NetMaxSchemaGroups + 2);
     CHECK(groups.all == 1 && groups.matching == 1);
+}
+
+// RPC 인자에 든 컨테이너의 상한이 엔진과 같다. 컨테이너마다 재므로 struct 안의 둘은 합치지 않는다.
+TEST(SparksNetLimits_RpcArgumentsMatchTheEngine) {
+    SystemAllocator allocator;
+    const auto accepts = [](uint32 bytes) noexcept {
+        const FieldNetMeta text{.maxCount = bytes};
+        const net::NetValueShape line = Member(ValueKind::Utf8String, 1, &text);
+        const net::NetValueShape item{.kind = ValueKind::Struct,
+                                      .children = Span<const net::NetValueShape>(&line, 1)};
+        const net::NetValueShape lines{.id = {1, 1},
+                                       .name = "lines",
+                                       .kind = ValueKind::Array,
+                                       .container = rocks::detail::ContainerOpsOf<Array<int32>>(),
+                                       .children = Span<const net::NetValueShape>(&item, 1)};
+        return net::NetSchema::TryMake({.name = "Send",
+                                        .fields = Span<const net::NetValueShape>(&lines, 1),
+                                        .arguments = true})
+            .IsOk();
+    };
+    uint32 low = 0;
+    uint32 high = net::NetMaxElementCount + 1;
+    while (low + 1 < high) {
+        const uint32 middle = low + (high - low) / 2;
+        (accepts(middle) ? low : high) = middle;
+    }
+
+    REQUIRE(low > 0 && low < net::NetMaxElementCount);
+    constexpr StringView Parameters[] = {"lines: Array<Line>", "pages: Pages"};
+    for (const StringView parameter : Parameters) {
+        for (uint32 extra = 0; extra < 2; ++extra) {
+            StringBuilder<512> program(allocator);
+            program.AppendFormat("struct Line {{ @net(MaxCount: {}) var Label: string = \"\"; }}\n"
+                                 "struct Pages {{ var Left: Array<Line> = []; "
+                                 "var Right: Array<Line> = []; }}\n"
+                                 "class A : Actor {{ @rpc(Server) fn Send({}) {{ _ = {}; }} }}\n",
+                                 low + extra, parameter, parameter.SliceBytes(0, 5));
+            REQUIRE(!program.HasFailed());
+            const Outcome outcome =
+                Check(program.View(), DiagnosticCode::NetSchemaLimit, extra == 0);
+            CHECK(outcome.all == extra && outcome.matching == extra);
+        }
+    }
+}
+
+// RPC 수의 상한은 기반 클래스를 더해 센다. 재정의는 번호가 늘지 않는다.
+TEST(SparksNetLimits_RpcCount) {
+    constexpr usize MaxRpcs = 256;
+    SystemAllocator allocator;
+    const auto rpcsIn = [&](usize base, usize derived) noexcept {
+        StringBuilder<32768> program(allocator);
+        program.Append("open class B : Actor {\n    @rpc(Server) open fn First() {\n    }\n");
+        for (usize index = 1; index < base; ++index) {
+            program.AppendFormat("    @rpc(Server) fn B{}() {{\n    }}\n", index);
+        }
+
+        program.Append("}\n\nclass D : B {\n    override fn First() {\n    }\n");
+        for (usize index = 0; index < derived; ++index) {
+            program.AppendFormat("    @rpc(OwnerClient) fn D{}() {{\n    }}\n", index);
+        }
+
+        program.Append("}\n");
+        CHECK(!program.HasFailed());
+        return Check(program.View(), DiagnosticCode::NetSchemaLimit);
+    };
+    CHECK(rpcsIn(200, MaxRpcs - 200).all == 0);
+    const Outcome over = rpcsIn(200, MaxRpcs - 200 + 3);
+    CHECK(over.all == 1 && over.matching == 1);
+    const Outcome base = rpcsIn(MaxRpcs + 1, 2);
+    CHECK(base.all == 1 && base.matching == 1);
 }
 
 } // namespace sparks_net_limit_tests_file

@@ -284,6 +284,7 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
         const uint32 element = row.first + section;
         const RenderScene::SectionState& state = sectionStates[section];
         scratch_[section] |= state.IsDrawn() ? 0u : polyte_layout::PolyteSectionHidden;
+        scratch_[section] |= state.CastsShadow() ? 0u : polyte_layout::PolyteSectionNoShadow;
         scratch_[section] |= (state.flags & RenderSectionNotOutlined) != 0
                                  ? polyte_layout::PolyteSectionNotOutlined
                                  : 0u;

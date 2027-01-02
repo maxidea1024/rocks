@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeSchema/PlumeEmitterRefNodeProperties.generated.h>
+#include <PlumeTools/PlumeGraphChain.h>
 
 // PU4e1 시스템·이미터 단계 시험 도움 함수다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.12-Pu4eTests.ko.md). 이미터 그래프(이미터 생성·갱신 출력 노드), Plume.EmitterRef 노드,
@@ -55,24 +56,15 @@ struct StageEmitterDoc {
 
 // Plume.EmitterRef 노드다.
 inline Guid StageEmitterRef(ScriptDoc& doc, Guid emitter, PlumeScriptRole role) noexcept {
-    PlumeEmitterRefNodeProperties properties;
-    properties.emitterId = emitter;
-    properties.role = role;
-    return doc.Add(PlumeNodeKind::EmitterRef, properties);
+    return ScriptDoc::Made(doc.builder.EmitterRef(emitter, role), "emitter ref failed");
 }
 
 // front의 맵 출력(frontPin) → refs 차례 → output 사슬을 잇는다(refs 수가 실행 때 정해지는 판).
 inline void StageChainSpan(ScriptDoc& doc, Guid front, StringView frontPin, Span<const Guid> refs,
                            Guid output) noexcept {
-    Guid from = front;
-    StringView fromPin = frontPin;
-    for (const Guid ref : refs) {
-        doc.Connect(from, fromPin, ref, "InputMap");
-        from = ref;
-        fromPin = "OutputMap";
-    }
-
-    doc.Connect(from, fromPin, output, "Source");
+    PlumeGraphChain chain(doc.builder, front, frontPin);
+    Need(chain.ThroughEmitterRefs(refs).IsOk() && chain.End(output).IsOk(),
+         "emitter ref chain failed");
 }
 
 // front의 맵 출력(frontPin) → refs 차례 → output 사슬을 잇는다.

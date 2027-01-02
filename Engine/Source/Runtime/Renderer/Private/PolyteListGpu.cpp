@@ -81,17 +81,9 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
 
     PolyteListOutput out;
     out.culled = culled.Value();
-    out.columns = inputs.columns;
+    countsPost_ = false;
     if (out.culled.IsEmpty()) {
         return Out::Success(out);
-    }
-
-    // 색을 쓰는 pass는 칸을 더하지 않고 같은 셰이더가 삼각형과 voxel을 가른다(5.8.4절).
-    out.hasVoxelColumn = out.culled.hasVoxels && !inputs.everyBin;
-    out.columns += out.hasVoxelColumn ? 1u : 0u;
-    const auto arguments = arguments_.AddArguments(frame, out.culled);
-    if (!arguments) {
-        return Out::Failure(arguments.Error());
     }
 
     constexpr uint32 NoColumn = 0;
@@ -103,6 +95,67 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     }
 
     out.binRemap = remap.Value();
+    if (auto added = AddColumns(frame, settings, inputs, out); !added) {
+        return Out::Failure(added.Error());
+    }
+
+    const bool counted = !counted_ && (inputs.mustCount || calls_ == countedCall_);
+    ++calls_;
+    counted_ = counted_ || counted;
+    // Post가 더하는 것까지 센 뒤에 읽는다. 앞에서 읽으면 Post의 넘침이 용량을 늘리지 못한다.
+    countsPost_ = counted && out.culled.needsPost;
+    if (counted && !out.culled.needsPost) {
+        if (auto added = culling_.AddCounters(frame); !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    return Out::Success(out);
+}
+
+Result<PolyteListOutput> PolyteListGpu::AddPostLists(const SceneGpuFrame& frame,
+                                                     const PolyteSettings& settings,
+                                                     const PolyteListInputs& inputs,
+                                                     const PolyteListOutput& main,
+                                                     GraphTextureView currentHzb) noexcept {
+    using Out = Result<PolyteListOutput>;
+    PolyteListOutput out;
+    if (main.IsEmpty() || !main.culled.needsPost) {
+        return Out::Success(out);
+    }
+
+    if (auto added = culling_.AddPost(frame, currentHzb); !added) {
+        return Out::Failure(added.Error());
+    }
+
+    out.culled = main.culled;
+    out.binRemap = main.binRemap;
+    if (auto added = AddColumns(frame, settings, inputs, out); !added) {
+        return Out::Failure(added.Error());
+    }
+
+    if (countsPost_) {
+        countsPost_ = false;
+        if (auto added = culling_.AddCounters(frame); !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    return Out::Success(out);
+}
+
+Result<void> PolyteListGpu::AddColumns(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                                       const PolyteListInputs& inputs,
+                                       PolyteListOutput& out) noexcept {
+    // 색을 쓰는 pass는 칸을 더하지 않고 같은 셰이더가 삼각형과 voxel을 가른다(5.8.4절).
+    out.hasVoxelColumn = out.culled.hasVoxels && !inputs.everyBin;
+    out.columns = inputs.columns + (out.hasVoxelColumn ? 1u : 0u);
+    const auto arguments = arguments_.AddArguments(frame, out.culled);
+    if (!arguments) {
+        return Result<void>::Failure(arguments.Error());
+    }
+
+    out.rasterArguments = arguments.Value();
     PolyteMaterialClusterInputs list;
     list.culled = &out.culled;
     list.meshes = inputs.meshes;
@@ -116,7 +169,7 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     list.voxels = out.culled.hasVoxels;
     const auto clusters = clusters_.AddClusters(frame, list);
     if (!clusters) {
-        return Out::Failure(clusters.Error());
+        return Result<void>::Failure(clusters.Error());
     }
 
     out.clusters = clusters.Value();
@@ -125,22 +178,13 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
             frame, settings,
             PolyteTessellateInputs{list, inputs.views, inputs.displaced, inputs.isShadow});
         if (!displaced) {
-            return Out::Failure(displaced.Error());
+            return Result<void>::Failure(displaced.Error());
         }
 
         out.clusters.displaced = displaced.Value();
     }
 
-    const bool counted = !counted_ && (inputs.mustCount || calls_ == countedCall_);
-    ++calls_;
-    if (counted) {
-        counted_ = true;
-        if (auto added = culling_.AddCounters(frame); !added) {
-            return Out::Failure(added.Error());
-        }
-    }
-
-    return Out::Success(out);
+    return Result<void>::Success();
 }
 
 void PolyteListGpu::Release(graphics::Device& device, Array<RenderHandle>& retired) noexcept {

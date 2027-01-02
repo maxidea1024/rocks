@@ -45,7 +45,7 @@ public static partial class PolicyChecks
             JsonDocument document;
             try
             {
-                document = JsonDocument.Parse(File.ReadAllText(path, StrictUtf8));
+                document = JsonDocument.Parse(PolicySources.ReadText(path));
             }
             catch (JsonException error)
             {
@@ -92,7 +92,7 @@ public static partial class PolicyChecks
                         continue;
                     }
 
-                    string derivedText = File.ReadAllText(derivedPath, StrictUtf8);
+                    string derivedText = PolicySources.ReadText(derivedPath);
                     foreach (JsonElement source in upstream.EnumerateArray())
                     {
                         if (source.ValueKind != JsonValueKind.Object || !HasOnly(source, "path", "sha256") ||

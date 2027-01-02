@@ -1,6 +1,5 @@
 #include "OutlinerView.h"
 
-#include "OutlinerDragOperation.h"
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
 
@@ -8,6 +7,7 @@
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/DragDrop/OutlinerDragOperation.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
@@ -271,16 +271,26 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
 
     // 현재 폴더: 행이 "(Current)"를 보이고 새 Actor가 그 폴더에 들어간다.
     SelectOnlyRow(propsKey);
+    // 낮은 Outliner에서는 폴더 행이 보이는 범위 밖이라 행 요소가 없다. 보이는 데로 옮긴 뒤 본다.
+    RevealKey(propsKey);
     // 밀린 다시 채우기 없이도(가만히 있는 Outliner) 표시가 바뀌는지 본다.
     expect(context.drawFrames.Execute(), "the Outliner is idle before the current folder checks");
+    expect(RowFor(propsKey) != nullptr, "the folder row is shown before the current folder checks");
     const auto isMarked = [this, propsKey]() noexcept {
         const OutlinerRow* row = RowFor(propsKey);
         return row != nullptr && row->CurrentMark()->GetVisibility() == ui::Visibility::Visible;
     };
     SetCurrentFolder(props);
     expect(isMarked(), "the current folder row is marked");
+    expect(context.drawFrames.Execute(), "the Outliner draws the current folder row");
+    // 이름이 먼저 자리를 갖는다: 좁은 칸에서도 "(Current)"가 짧은 폴더 이름을 가리지 않는다.
+    const OutlinerRow* currentRow = RowFor(propsKey);
+    expect(currentRow != nullptr && currentRow->Label()->GetGeometry().size.x + 0.5f >=
+                                        currentRow->Label()->GetDesiredSize().x,
+           "the current folder mark leaves room for the folder name");
     SetCurrentFolder(Guid{});
-    expect(!isMarked() && !IsCurrentFolder(props), "clearing the current folder removes the mark");
+    expect(RowFor(propsKey) != nullptr && !isMarked() && !IsCurrentFolder(props),
+           "clearing the current folder removes the mark");
     Step(true);
     expect(isMarked() && IsCurrentFolder(props), "undo marks the current folder again");
     expect(context.capture.Execute(FolderSelfTestCurrentCapture), "the current folder is captured");

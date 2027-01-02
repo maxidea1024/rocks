@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Function.h>
 #include <Core/Lifetime/ModuleLease.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <Platform/Atomics.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -41,6 +42,29 @@ TEST(AssetThumbnailKey_FollowsContentAndDependencies) {
     CHECK(closure[1] == FixedId(CartId));
     CHECK(MakeAssetThumbnailKey(rig.Index(), FixedId(FirstExtraId), 1, closure).Error() ==
           ErrorCode::NotFound);
+}
+
+// 저장하지 않은 패키지는 지금 가리키는 에셋도 따른다. 색인은 저장된 의존만 안다.
+TEST(AssetThumbnailKey_FollowsUnsavedReferences) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    EditorPackageSet& packages = rig.scene.session.Packages();
+    Array<AssetId> closure(rig.env.allocator);
+    const auto saved =
+        MakeAssetThumbnailKey(rig.Index(), FixedId(CartId), 1, closure, {.packages = &packages});
+    REQUIRE(saved);
+    CHECK(saved.Value() == rig.KeyOf(CartId) && closure.Size() == 2);
+
+    REQUIRE(rig.Relink(WheelId));
+    const auto edited =
+        MakeAssetThumbnailKey(rig.Index(), FixedId(CartId), 1, closure, {.packages = &packages});
+    REQUIRE(edited && closure.Size() == 3);
+    bool hasWheel = false;
+    for (const AssetId& reached : closure) {
+        hasWheel = hasWheel || reached == FixedId(WheelId);
+    }
+
+    CHECK(hasWheel && !(edited.Value() == saved.Value()));
 }
 
 // 대신 놓는 에셋과 거기서 닿는 에셋도 키에 들어간다.
@@ -84,6 +108,28 @@ TEST(AssetThumbnailKey_FollowsSoftWhenAsked) {
         MakeAssetThumbnailKey(rig.Index(), FixedId(OuterId), 1, closure, {.followsSoft = true});
     REQUIRE(changed);
     CHECK(!(followed.Value() == changed.Value()));
+}
+
+// 이름을 그리는 종류만 이름을 바꾸면 키가 바뀐다. 폴더만 옮기면 그대로다.
+TEST(AssetThumbnailKey_FollowsNameWhenShown) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    Array<AssetId> closure(rig.env.allocator);
+    const auto keyOf = [&rig, &closure](bool showsName) noexcept {
+        auto key = MakeAssetThumbnailKey(rig.Index(), FixedId(WheelId), 1, closure,
+                                         {.showsName = showsName});
+        CHECK(key);
+        return key ? key.Value() : ContentHash{};
+    };
+    const ContentHash named = keyOf(true);
+    const ContentHash plain = keyOf(false);
+    CHECK(!(named == plain) && plain == rig.KeyOf(WheelId));
+
+    editor::AssetOperationReport report(rig.env.allocator);
+    REQUIRE(rig.scene.session.Move("/Game/Kit/Wheel", "/Game/Other/Wheel", report));
+    CHECK(named == keyOf(true) && plain == keyOf(false));
+    REQUIRE(rig.scene.session.Rename("/Game/Other/Wheel", "Tire", report));
+    CHECK(!(named == keyOf(true)) && plain == keyOf(false));
 }
 
 // 찍어 두는 그림의 키는 내용이 바뀌어도 같다.
@@ -663,6 +709,34 @@ TEST(AssetThumbnailService_DirtyPackageStaysInMemory) {
     rig.Settle();
     CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
     CHECK(!rig.store.Has(rig.KeyOf(AxleId)));
+}
+
+// 쓰는 에셋이 저장되지 않았어도 같다.
+TEST(AssetThumbnailService_DirtyDependencyStaysInMemory) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    REQUIRE(rig.scene.session.Packages().MarkDirty(FixedId(AxleId)));
+    AssetThumbnailToken cart = rig.Request(CartId);
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    rig.Settle();
+    CHECK(rig.StateOf(CartId) == AssetThumbnailState::Ready &&
+          rig.StateOf(WheelId) == AssetThumbnailState::Ready);
+    CHECK(!rig.store.Has(rig.KeyOf(CartId)) && rig.store.Has(rig.KeyOf(WheelId)));
+}
+
+// 저장하지 않은 채 새로 가리킨 에셋을 고치면 다시 만든다.
+TEST(AssetThumbnailService_FollowsUnsavedReferences) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    REQUIRE(rig.Relink(WheelId));
+    rig.Edit(CartId);
+    AssetThumbnailToken cart = rig.Request(CartId);
+    rig.Settle();
+    REQUIRE(rig.jobs.made.Size() == 1);
+    rig.Edit(WheelId);
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 2 && rig.StateOf(CartId) == AssetThumbnailState::Ready &&
+          rig.store.saved.IsEmpty());
 }
 
 // 대신 놓을 에셋을 찾는 종류는, 찾지 못하면 그림이 없고 생기거나 바뀌면 다시 만든다.

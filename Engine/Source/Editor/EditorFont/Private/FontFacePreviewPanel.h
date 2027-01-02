@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FontFacePreviewRows.h"
+#include "FrameUpdate.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -8,7 +9,6 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Localization/Text.h>
-#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <TextLayout/TextBackend.h>
 #include <UiCore/UiAssetKey.h>
@@ -30,7 +30,6 @@ class NumericEntryBox;
 class TextComboBox;
 class TextLabel;
 class TextShaper;
-class UiTimer;
 
 } // namespace rocks::ui
 
@@ -46,8 +45,7 @@ struct EditedFontFile;
 struct FontFacePreviewPanelArgs {
     EditDocument* document = nullptr;
     ObjectHandle face{};
-    AssetId asset{};
-    const EditorPackageSet* packages = nullptr;
+    EditorPackageSet* packages = nullptr;
     ui::FontText* text = nullptr;
     EditedFontSource* source = nullptr;
     EditedFontFiles* files = nullptr;
@@ -165,9 +163,6 @@ private:
     Result<void> BuildControls() noexcept;
     Result<void> BuildRowsButton() noexcept;
     Result<SharedPtr<ui::Element>> MakeRowsMenu() noexcept;
-    // 다음 프레임에 갱신한다. 화면에 붙지 않았으면 배치될 때 한다.
-    void RequestRefresh() noexcept;
-    void StartRefresh() noexcept;
 
     // face를 읽는다. 그릴 수 없으면 거짓이고 problem에 까닭을 둔다.
     bool ReadSubject(Subject& out, Text& problem) noexcept;
@@ -184,6 +179,7 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     FontFacePreviewPanelArgs args_;
+    FrameUpdate update_;
     // 고치는 글꼴로 글자를 만드는 셰이퍼다(셸 밖이면 null).
     SharedPtr<ui::TextShaper> sampleShaper_{};
     SharedPtr<ui::Grid> grid_{};
@@ -192,7 +188,6 @@ private:
     SharedPtr<ui::NumericEntryBox> sizeBox_{};
     SharedPtr<ui::TextComboBox> faceBox_{};
     SharedPtr<ui::MenuAnchor> rowsButton_{};
-    SharedPtr<ui::UiTimer> timer_{};
     // 글꼴 자료를 쥐어, 갱신마다 파일을 다시 읽지 않게 한다.
     SharedPtr<const EditedFontFile> file_{};
     Row rows_[FontFacePreviewRowCount];
@@ -205,7 +200,6 @@ private:
     ErrorCode reported_ = ErrorCode::None;
     bool comparesModes_ = false;
     bool showsNote_ = false;
-    bool dirty_ = true;
     bool listening_ = false;
     bool attached_ = false;
     bool initialized_ = false;

@@ -32,7 +32,7 @@ namespace sandbox {
 //   ok = reads.AddPass(frame, *pages);
 //   ... 그래프를 실행하고 페이지 표를 읽은 뒤:
 //   reads.Compare(stage, spheres, table);
-//   reads.CheckTotals();   // 시험 끝에 한 번
+//   reads.CheckTotals(true);   // 시험 끝에 한 번
 class VirtualShadowTestReads {
 public:
     static constexpr rocks::uint32 PointCount = 16384;
@@ -53,8 +53,9 @@ public:
     void Compare(const VirtualShadowTestStage& stage, rocks::Span<const PolyteShadowSphere> spheres,
                  rocks::Span<const rocks::uint32> table) noexcept;
 
-    // 지금까지 견준 점이 종류마다 충분했는지 본다.
-    void CheckTotals() noexcept;
+    // 지금까지 견준 점이 충분했는지 본다. checksEveryCase가 거짓이면 가려진 점과 밝은 점만 센다.
+    // 성긴 페이지나 페이지가 없는 점은 요청한 페이지에 달려 있어, 장면에 따라 거의 없을 수 있다.
+    void CheckTotals(bool checksEveryCase) noexcept;
 
     // 렌더러를 닫기 전에 부른다.
     void Close() noexcept;

@@ -9,6 +9,7 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Sync.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressSnapshot.h>
 
@@ -53,6 +54,51 @@ enum class Stage : uint8 {
 
 constexpr Stage Stages[] = {Stage::FirstRead, Stage::Reading, Stage::Blocked, Stage::Retiring};
 
+// 붙잡는 동안 굽기 스레드가 끝나지 않게 한다. 다 구운 시도도 물러나는 중에 머문다.
+class BakeThreadGate {
+public:
+    // LightBakeRequest::bakeThreadEnding이다.
+    static void Pass(void* context) noexcept {
+        auto& self = *static_cast<BakeThreadGate*>(context);
+        platform::LockGuard lock(self.mutex_);
+        while (self.isHeld_) {
+            (void)self.changed_.Wait(self.mutex_);
+        }
+    }
+
+    void SetHeld(bool isHeld) noexcept {
+        {
+            platform::LockGuard lock(mutex_);
+            isHeld_ = isHeld;
+        }
+
+        changed_.NotifyAll();
+    }
+
+private:
+    platform::Mutex mutex_;
+    platform::ConditionVariable changed_;
+    bool isHeld_ = false;
+};
+
+// 사는 동안 gate를 붙잡는다. 세션보다 늦게 만들어, 시험이 중간에 끝나도 세션보다 먼저 놓는다.
+class BakeThreadHold {
+public:
+    explicit BakeThreadHold(BakeThreadGate& gate) noexcept : gate_(gate) {
+        gate_.SetHeld(true);
+    }
+
+    ~BakeThreadHold() {
+        gate_.SetHeld(false);
+    }
+
+    BakeThreadHold(const BakeThreadHold&) = delete;
+    BakeThreadHold& operator=(const BakeThreadHold&) = delete;
+
+private:
+    BakeThreadGate& gate_;
+};
+
 // path에서 앞의 folder를 뺀 것이다.
 StringView SuffixOf(StringView path, StringView folder) noexcept {
     return path.SliceBytes(folder.ByteCount(), path.ByteCount() - folder.ByteCount());
@@ -68,6 +114,8 @@ struct FollowScene : PreviewScene {
         request.preview = true;
         request.followEdits = true;
         request.editDelayMilliseconds = 0;
+        request.bakeThreadEnding = &BakeThreadGate::Pass;
+        request.bakeThreadEndingContext = &gate;
         return request;
     }
 
@@ -116,9 +164,14 @@ struct FollowScene : PreviewScene {
 
     // 처음 구울 때까지 부른다. 그 바로 뒤에 고치면 worker가 이미 끝났어도 저장하기 전이다.
     bool StartBaking(LightBakeSession& session, const LightBakeRequest& request) noexcept {
-        return session.Start(GetWorld(), request).IsOk() &&
-               session.State() == LightBakeState::Extracting &&
-               PumpUntil(session, LightBakeState::Baking);
+        const bool isBaking = session.Start(GetWorld(), request).IsOk() &&
+                              session.State() == LightBakeState::Extracting &&
+                              PumpUntil(session, LightBakeState::Baking);
+        if (!isBaking) {
+            PrintProblems(session.Outcome());
+        }
+
+        return isBaking;
     }
 
     // 굽기를 시작해 stage에 이른다. 앞의 시험이 장면을 고쳤어도 된다.
@@ -145,6 +198,7 @@ struct FollowScene : PreviewScene {
         }
 
         if (stage == Stage::Retiring) {
+            const BakeThreadHold hold(gate);
             return Move(session, x) && session.State() == LightBakeState::Baking &&
                    session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Updating};
         }
@@ -257,6 +311,21 @@ struct FollowScene : PreviewScene {
 
         return true;
     }
+
+    // worker를 restarts번 다시 띄울 때까지 부른다.
+    bool PumpUntilRestarts(LightBakeSession& session, uint32 restarts) noexcept {
+        while (session.IsRunning() && session.EditStatus().restarts < restarts) {
+            if (!session.Update(&GetWorld())) {
+                return false;
+            }
+
+            platform::SleepFor(1);
+        }
+
+        return session.EditStatus().restarts == restarts;
+    }
+
+    BakeThreadGate gate;
 };
 
 // 진행 표시의 최상위 작업이다. 문구는 message에 적는다.
@@ -296,8 +365,12 @@ TEST(LightBakeSessionFollow_MovedObjectMatchesFreshBake) {
     LightBakeRequest following = scene.FollowRequest();
     following.outputDirectory = followed.View();
     REQUIRE(scene.StartBaking(session, following));
-    REQUIRE(scene.Move(session, FirstX));
-    CHECK(session.EditStatus().state == LightBakeEditState::Updating);
+    {
+        const BakeThreadHold hold(scene.gate);
+        REQUIRE(scene.Move(session, FirstX));
+        CHECK(session.EditStatus().state == LightBakeEditState::Updating);
+    }
+
     REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
     CHECK(session.Outcome().restarts == 1);
     CHECK((session.Outcome().longestJob.nanoseconds > 0 &&
@@ -428,8 +501,12 @@ TEST(LightBakeSessionFollow_WaitsForQuiet) {
     session.SetEditing(false);
     REQUIRE(session.Update(&scene.GetWorld()));
     CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Waiting});
-    REQUIRE(session.FlushEdits(scene.GetWorld()));
-    CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Updating});
+    {
+        const BakeThreadHold hold(scene.gate);
+        REQUIRE(session.FlushEdits(scene.GetWorld()));
+        CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Updating});
+    }
+
     CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
     CHECK(session.Outcome().restarts == 1);
     CHECK(session.FlushEdits(scene.GetWorld()).Error() == ErrorCode::InvalidArgument);
@@ -502,32 +579,46 @@ TEST(LightBakeSessionFollow_EditOutlivesWorkerFailure) {
     CHECK(session.Outcome().restarts == 1);
 }
 
-// 초벌까지 끝난 장면을 고쳤다가 되돌리면 그 폴더의 끝난 단위를 이어 쓴다.
+// 초벌까지 끝난 장면을 고쳤다가 되돌리면 그 폴더의 끝난 단위를 이어 쓴다. 앞의 worker가
+// 아직 물러나는 중이든, 물러나 고친 장면의 worker가 이미 떴든 같다.
 TEST(LightBakeSessionFollow_UndoResumesOldFolder) {
-    FollowScene scene("LightBakeFollowUndo");
-    REQUIRE(scene.ready);
-    REQUIRE(scene.MoveFirstMesh(scene.mainLevel, FirstX));
-    LightBakeSession session;
-    REQUIRE(scene.StartBaking(session, scene.FollowRequest()));
-    const Array<String> first = scene.Revisions();
-    REQUIRE(first.Size() == 1);
-    const String units = scene.RevisionPath(first[0].View(), "out/units");
-    REQUIRE(scene.BakeWithoutSaving(session, first[0].View()));
-    const usize done = scene.FilesIn(units.View()).Size();
-    CHECK(done > 0);
-    REQUIRE(scene.Move(session, SecondX));
-    CHECK((scene.Revisions().Size() == 2 && session.EditStatus().restarts == 0));
-    REQUIRE(scene.Move(session, FirstX));
-    const Array<String> last = scene.Revisions();
-    CHECK((last.Size() == 1 && last[0].View() == first[0].View()));
-    while (session.IsRunning() && session.EditStatus().restarts == 0) {
-        REQUIRE(session.Update(&scene.GetWorld()));
-        platform::SleepFor(1);
-    }
+    for (const bool isRetiring : {true, false}) {
+        // 앞의 반복이 다 구운 폴더를 이어 쓰지 않게 장면을 새로 만든다.
+        FollowScene scene("LightBakeFollowUndo");
+        REQUIRE(scene.ready);
+        REQUIRE(scene.MoveFirstMesh(scene.mainLevel, FirstX));
+        LightBakeSession session;
+        REQUIRE(scene.StartBaking(session, scene.FollowRequest()));
+        const Array<String> first = scene.Revisions();
+        REQUIRE(first.Size() == 1);
+        const String units = scene.RevisionPath(first[0].View(), "out/units");
+        REQUIRE(scene.BakeWithoutSaving(session, first[0].View()));
+        const usize done = scene.FilesIn(units.View()).Size();
+        CHECK(done > 0);
+        {
+            const BakeThreadHold hold(scene.gate);
+            REQUIRE(scene.Move(session, SecondX));
+            CHECK((session.EditStatus().restarts == 0 && scene.Revisions().Size() == 2));
+            if (isRetiring) {
+                REQUIRE(scene.Move(session, FirstX));
+                CHECK(session.EditStatus().restarts == 0);
+                // 뜬 적이 없는 장면의 폴더는 지운다.
+                const Array<String> last = scene.Revisions();
+                CHECK((last.Size() == 1 && last[0].View() == first[0].View()));
+            }
+        }
 
-    CHECK(scene.FilesIn(units.View()).Size() >= done);
-    CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
-    CHECK(session.Outcome().restarts == 1);
+        if (!isRetiring) {
+            REQUIRE(scene.PumpUntilRestarts(session, 1));
+            REQUIRE(scene.Move(session, FirstX));
+        }
+
+        const uint32 restarts = isRetiring ? 1u : 2u;
+        REQUIRE(scene.PumpUntilRestarts(session, restarts));
+        CHECK(scene.FilesIn(units.View()).Size() >= done);
+        CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
+        CHECK(session.Outcome().restarts == restarts);
+    }
 }
 
 // 미리보기가 켜졌던 장면의 폴더는, 그 뒤의 장면이 미리보기까지 가지 못하고 물러나도 남는다.
@@ -550,10 +641,14 @@ TEST(LightBakeSessionFollow_KeepsLastPreviewedFolder) {
         platform::SleepFor(1);
     }
 
-    REQUIRE((scene.SetSamples(1) && scene.Move(session, SecondX)));
-    CHECK(scene.Revisions().Size() == 3);
-    CHECK(scene.FilesIn(units.View()).Size() == done);
-    REQUIRE(scene.Move(session, FirstX));
+    {
+        const BakeThreadHold hold(scene.gate);
+        REQUIRE((scene.SetSamples(1) && scene.Move(session, SecondX)));
+        CHECK(scene.Revisions().Size() == 3);
+        CHECK(scene.FilesIn(units.View()).Size() == done);
+        REQUIRE(scene.Move(session, FirstX));
+    }
+
     CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
     CHECK(session.Outcome().restarts == 2);
 }
@@ -701,8 +796,12 @@ TEST(LightBakeSessionFollow_LateFollowKeepsLevels) {
     REQUIRE(session.Start(scene.GetWorld(), request));
     REQUIRE(scene.GetWorld().DestroyLevel(scene.subLevel));
     session.SetFollowingEdits(true);
-    REQUIRE(session.FlushEdits(scene.GetWorld()));
-    CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Updating});
+    {
+        const BakeThreadHold hold(scene.gate);
+        REQUIRE(session.FlushEdits(scene.GetWorld()));
+        CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Updating});
+    }
+
     REQUIRE(scene.AddSubLevel());
     REQUIRE(session.FlushEdits(scene.GetWorld()));
     CHECK(scene.Finish(session) == LightBakeResult::Succeeded);

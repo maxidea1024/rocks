@@ -24,7 +24,7 @@ public sealed class ProductCookProcessors : EngineModuleRules
         ["Core", "AbilitiesCook", "AssetCooker", "AssetDatabase", "AnimationGraphTools", "AnimationTools", "AudioTools", "ControlRigTools", "CurveAssetTools", "FontTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshComponentCook", "MeshTools", "PlumeCook",
             "PrefabEditor", "SoundGraphTools", "StaticLightingCook", "Tags", "TerrainMaterial", "TerrainTools", "TextureTools", "UiAssetTools"];
 
-    // ModuleLoader: the host service of the plugin processors. Projects: the plugin set of the project. SparksDictionaryExport: the order of the Config folders the tag
+    // Hlod: the layer asset, which only the HLOD bake reads (Docs/Design/Hlod section 5.5). ModuleLoader: the host service of the plugin processors. Projects: the plugin set of the project. SparksDictionaryExport: the order of the Config folders the tag
     // dictionary of a project is built from, shared with the editor shell.
-    protected override string[] PrivateDependencies => ["ModuleLoader", "Projects", "SparksDictionaryExport"];
+    protected override string[] PrivateDependencies => ["Hlod", "ModuleLoader", "Projects", "SparksDictionaryExport"];
 }

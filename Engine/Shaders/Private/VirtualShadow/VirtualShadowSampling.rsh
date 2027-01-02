@@ -94,6 +94,56 @@ float2 VirtualShadowDepthSlope(VirtualShadowClipRows projection, bool clipmap, u
     return slope * float2(2.0, -2.0) / float(VirtualShadowMapTexels >> mip);
 }
 
+// 읽는 점을 법선 쪽으로 미는 거리(cm)다. distance는 화면의 카메라에서 점까지의 거리다. 원근 화면은 멀수록 화소가 크므로
+// 거리에 비례한다.
+float VirtualShadowNormalPush(uint firstMap, VirtualShadowPageMap first, float distance) {
+    const bool orthographicView = (first.flags & VirtualShadowMapOrthographicView) != 0u;
+    const float bias =
+        LoadVirtualShadowMapFloat(firstMap, VirtualShadowMapNormalBias) * (orthographicView ? 1.0 : distance);
+    return max(bias, VirtualShadowMinNormalBias);
+}
+
+// 페이지 표에서 찾은 것이다.
+struct VirtualShadowTableEntry {
+    // 읽을 페이지가 있는가다. 거짓이면 다른 값은 뜻이 없다.
+    bool found;
+    // 페이지가 몇 단계(지역 광원은 몇 mip) 성긴 것인가다. 0이면 물은 페이지 자체다.
+    uint coarser;
+    // 풀에서 페이지의 자리다.
+    uint2 poolPage;
+};
+
+VirtualShadowTableEntry FindVirtualShadowTableEntry(VirtualShadowPageMap map, uint mip, uint2 page) {
+    const uint entry = VIRTUAL_SHADOW_MAPS.Load((map.table + VirtualShadowCellOf(map.firstMip, mip, page)) * 4u);
+    VirtualShadowTableEntry result;
+    result.found = (entry & VirtualShadowTableAny) != 0u;
+    result.coarser = (entry & VirtualShadowTableHere) != 0u
+                         ? 0u
+                         : (entry >> VirtualShadowTableStepShift) & VirtualShadowTableStepMask;
+    result.poolPage = uint2((entry >> VirtualShadowTablePageXShift) & VirtualShadowTablePageMask,
+                            (entry >> VirtualShadowTablePageYShift) & VirtualShadowTablePageMask);
+    return result;
+}
+
+// clipmap에서 steps단계 성긴 맵의 어느 페이지가 page를 덮는지다. fineTexel과 coarseTexel은 두 맵에 투영한 같은 점이다.
+uint2 VirtualShadowCoarserPage(uint2 page, uint steps, float2 fineTexel, float2 coarseTexel) {
+    const float2 center = (float2(page) + 0.5) * float(VirtualShadowPageTexels);
+    const float2 moved = coarseTexel + (center - fineTexel) / float(1u << steps);
+    return uint2(clamp(moved, 0.0, float(VirtualShadowMapTexels - 1u))) >> VirtualShadowPageShift;
+}
+
+// 맵의 texel이 page에서 몇 번째인가다. 성긴 맵으로 옮긴 점은 반올림으로 옆 페이지에 들 수 있어 페이지 안으로 자른다.
+// 자르지 않으면 풀에서 페이지의 반대쪽 끝을 읽는다.
+uint2 VirtualShadowTexelInPage(float2 texel, uint2 page) {
+    return uint2(clamp(texel - float2(page * VirtualShadowPageTexels), 0.0, float(VirtualShadowPageTexels - 1u)));
+}
+
+// 풀에 저장된 깊이다. 아무것도 그려지지 않은 texel은 0이다.
+float LoadVirtualShadowPoolDepth(uint2 poolPage, uint2 texelInPage) {
+    const uint2 texel = poolPage * VirtualShadowPageTexels + texelInPage;
+    return asfloat(VIRTUAL_SHADOW_POOL.Load(int4(int2(texel), int(VirtualShadowPoolDynamicLayer), 0)));
+}
+
 // 광원의 첫 맵 번호 firstMap에서 그림자를 한 번 읽는다. lightKind는 ForwardLightKind*다.
 VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualShadowQuery query) {
     VirtualShadowSample result;
@@ -108,15 +158,13 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
     const bool clipmap = (first.flags & VirtualShadowMapClipmap) != 0u;
     float3 position = query.position;
     if (query.pushes) {
-        // 원근 화면은 카메라에서 멀수록 화소가 커지므로 거리에 비례해 민다.
-        const bool orthographicView = (first.flags & VirtualShadowMapOrthographicView) != 0u;
-        const float bias = LoadVirtualShadowMapFloat(firstMap, VirtualShadowMapNormalBias) *
-                           (orthographicView ? 1.0 : length(query.position + query.levelOffset));
-        position += query.normal * max(bias, VirtualShadowMinNormalBias);
+        position +=
+            query.normal * VirtualShadowNormalPush(firstMap, first, length(query.position + query.levelOffset));
     }
 
     const float3 mapPosition = position + query.mapOffset;
-    uint map = SelectVirtualShadowMap(firstMap, first, lightKind, position + query.levelOffset, mapPosition,
+    // 단계는 밀기 전의 점으로 고른다. 화소가 페이지를 요청한 단계와 같다.
+    uint map = SelectVirtualShadowMap(firstMap, first, lightKind, query.position + query.levelOffset, mapPosition,
                                       query.coarse ? (int)VirtualShadowFirstCoarseStep : VirtualShadowAnyLevel);
     VirtualShadowClipRows projection = LoadVirtualShadowClipRows(map);
     VirtualShadowPoint place = ProjectToVirtualShadow(projection, clipmap, mapPosition);
@@ -131,33 +179,30 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
                                                    VirtualShadowPixelSizeAt(firstMap, first, query.viewDepth));
     }
 
-    const VirtualShadowPageMap data = LoadVirtualShadowMap(map);
-    const uint2 page = uint2(place.texel) >> (VirtualShadowPageShift + mip);
-    const uint entry = VIRTUAL_SHADOW_MAPS.Load((data.table + VirtualShadowCellOf(data.firstMip, mip, page)) * 4u);
-    if ((entry & VirtualShadowTableAny) == 0u) {
+    uint2 page = uint2(place.texel) >> (VirtualShadowPageShift + mip);
+    const VirtualShadowTableEntry entry = FindVirtualShadowTableEntry(LoadVirtualShadowMap(map), mip, page);
+    if (!entry.found) {
         return result;
     }
 
     // 이 단계에 페이지가 없으면 표가 성긴 단계의 페이지를 가리킨다.
-    const uint coarser = (entry >> VirtualShadowTableStepShift) & VirtualShadowTableStepMask;
-    if ((entry & VirtualShadowTableHere) == 0u) {
+    if (entry.coarser > 0u) {
         if (clipmap) {
             // 단계마다 깊이의 범위가 달라 그 단계의 맵으로 다시 옮긴다.
-            map += coarser;
+            const float2 fineTexel = place.texel;
+            map += entry.coarser;
             projection = LoadVirtualShadowClipRows(map);
             place = ProjectToVirtualShadow(projection, clipmap, mapPosition);
+            page = VirtualShadowCoarserPage(page, entry.coarser, fineTexel, place.texel);
         } else {
-            mip += coarser;
+            mip += entry.coarser;
+            page >>= entry.coarser;
         }
     }
 
     const float2 texel = place.texel / float(1u << mip);
-    const uint2 poolPage = uint2((entry >> VirtualShadowTablePageXShift) & VirtualShadowTablePageMask,
-                                 (entry >> VirtualShadowTablePageYShift) & VirtualShadowTablePageMask);
-    const uint2 poolTexel =
-        poolPage * VirtualShadowPageTexels + (uint2(texel) & (VirtualShadowPageTexels - 1u));
-    const float stored =
-        asfloat(VIRTUAL_SHADOW_POOL.Load(int4(int2(poolTexel), int(VirtualShadowPoolDynamicLayer), 0)));
+    const uint2 texelInPage = VirtualShadowTexelInPage(texel, page);
+    const float stored = LoadVirtualShadowPoolDepth(entry.poolPage, texelInPage);
     result.found = true;
     // 0은 아무것도 그려지지 않은 texel이다.
     if (!(stored > 0.0)) {
@@ -170,11 +215,13 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
         VirtualShadowDepthSlope(projection, clipmap, mip, mapPosition - projection.origin, query.normal);
     const float maxBias =
         VirtualShadowMaxSlopeBias * (clipmap ? depthScale : nearPlane / (place.w * place.w));
-    const float bias =
-        min(VirtualShadowSlopeBiasScale * max(dot(slope, floor(texel) + 0.5 - texel), 0.0), maxBias);
+    const float2 center = float2(page * VirtualShadowPageTexels + texelInPage) + 0.5;
+    const float bias = min(VirtualShadowSlopeBiasScale * max(dot(slope, center - texel), 0.0), maxBias);
     result.occluded = stored > place.depth + bias;
     if (result.occluded) {
-        const float behind = clipmap ? (stored - place.depth) / depthScale : place.w - nearPlane / stored;
+        // 원근의 깊이는 near / w라서, 두 깊이의 비가 광원에서 잰 거리의 비다.
+        const float behind = clipmap ? (stored - place.depth) / depthScale
+                                     : length(mapPosition - projection.origin) * (1.0 - place.depth / stored);
         result.distance = max(behind, 0.0);
     }
 

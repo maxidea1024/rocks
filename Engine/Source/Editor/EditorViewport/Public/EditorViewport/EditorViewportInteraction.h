@@ -84,6 +84,14 @@ public:
     virtual void OnOtherButtonDown(EditorViewportButton button) noexcept {
         (void)button;
     }
+    // 휠이다(51장 51.5절 — 카메라보다 먼저). notches는 칸 수이고 위로 굴리면 양수다. 받으면 참이고
+    // 카메라는 움직이지 않는다. 카메라나 사각형을 끄는 중에는 오지 않는다. 받은 누름 중에도 오며,
+    // 그때는 받지 않아도 카메라에 가지 않는다. 기본은 받지 않는다.
+    virtual bool OnWheel(const EditorViewportPointer& pointer, float notches) noexcept {
+        (void)pointer;
+        (void)notches;
+        return false;
+    }
     // 단추 없이 움직인 자리다. 빈 값이면 포인터가 viewport를 떠났다.
     virtual void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept = 0;
     // 클릭이다(42.9절 2). OnPress가 받은 누름은 클릭이 아니다. 기본은 아무 일도 없다.

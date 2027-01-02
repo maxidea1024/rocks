@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorWorldService.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
+#include <EditorBackend/WorldEditing/PackagesChangeCause.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -112,8 +113,19 @@ public:
     // 콜백 안에서 오면 모아 두었다가 가장 바깥 호출(StartWorld·Add — 실패해도·NotifySaving·Tick·이
     // 함수)이 콜백을 다 부른 뒤 한 번에 전달한다(모으기 할당이 실패하면 "모름"으로 바꾼다). 전달이
     // 다시 알림을 낳는 고리는 MaxNoticeRounds(16) 차례에서 끊고 남은 알림을 Error 로그와 함께
-    // 버린다(이 함수에서 온 첫 전달 뒤 16 차례).
-    void NotifyPackagesChanged(Span<const AssetId> packages) noexcept;
+    // 버린다(이 함수에서 온 첫 전달 뒤 16 차례). cause는 그동안 ChangeCause가 답한다.
+    void NotifyPackagesChanged(Span<const AssetId> packages,
+                               PackagesChangeCause cause = PackagesChangeCause::Unknown) noexcept;
+
+    // packagesChanged 안에서, 지금 알리는 변경의 까닭이다. 모아서 전달하는 알림의 까닭이 서로
+    // 다르면 Unknown이다. 밖에서는 늘 Unknown이다.
+    //
+    // 사용 예(packagesChanged 안):
+    //   if (services.ChangeCause() == PackagesChangeCause::Edited) { ... }   // tick에서 레벨을
+    //   고친다
+    PackagesChangeCause ChangeCause() const noexcept {
+        return cause_;
+    }
 
     // 패키지가 닫혔다(40.19절 2 — 닫기·다시 읽기·삭제, EditorWorldAssetNotices가 부른다). 바로
     // 전달하지 않고 늘 모아 두었다가 다음 바깥 호출(보통 Tick)에서 packagesChanged로 전달한다 —
@@ -193,10 +205,10 @@ private:
     ErrorCode OpenAssetBlock() const noexcept;
 
     // 콜백 안에서 온 변경 알림을 모은다(할당 실패면 "모름").
-    void QueuePackages(Span<const AssetId> packages) noexcept;
+    void QueuePackages(Span<const AssetId> packages, PackagesChangeCause cause) noexcept;
 
     // 시작한 서비스의 packagesChanged를 부른다.
-    void DispatchPackages(Span<const AssetId> packages) noexcept;
+    void DispatchPackages(Span<const AssetId> packages, PackagesChangeCause cause) noexcept;
 
     // 콜백 밖이면 모은 알림을 전달한다(전달 중 다시 모인 것도 — MaxNoticeRounds까지).
     void FlushPackages() noexcept;
@@ -217,6 +229,9 @@ private:
     Array<AssetId> pendingPackages_;
     bool pending_ = false;
     bool pendingUnknown_ = false;
+    PackagesChangeCause pendingCause_ = PackagesChangeCause::Unknown;
+    // 지금 전달하는 알림의 까닭이다.
+    PackagesChangeCause cause_ = PackagesChangeCause::Unknown;
 };
 
 } // namespace rocks::editor

@@ -124,12 +124,40 @@ TEST(UiRender_GlassShaderConstantsPackStyle) {
     CHECK(GlassNear(constants.light.x, 2) && GlassNear(constants.light.y, 1) &&
           GlassNear(constants.light.z, 0));
     CHECK(constants.light.w == DefaultGlassRimWidth);
-    CHECK(constants.shape == Vec4(0, 1, DefaultGlassMergeDistance, 0));
+    CHECK(constants.shape == Vec4(0, 1, DefaultGlassMergeDistance, DefaultGlassHighlightLimit));
     CHECK(constants.optics == Vec4(DefaultGlassBezelWidth, DefaultGlassThickness,
                                    DefaultGlassRefractiveIndex, DefaultGlassDispersion));
     CHECK(constants.tint == DefaultGlassTint);
     CHECK(constants.color == Vec4(DefaultGlassSaturation, DefaultGlassBrightness,
                                   DefaultGlassRimIntensity, DefaultGlassRimBackIntensity));
+}
+
+// 밝기 상한: 0이면 그대로, 어두운 색은 거의 그대로, 밝을수록 상한에 다가가되 넘지 않는다. 순서는
+// 뒤집히지 않고, premultiplied 색은 alpha만큼 상한도 줄어 같은 배율이다.
+TEST(UiRender_GlassHighlightLimitCompressesBrightBackgrounds) {
+    constexpr float Limit = 0.4f;
+    const auto level = [](float gray) noexcept {
+        return gray * GlassHighlightScale({gray, gray, gray, 1}, Limit);
+    };
+    CHECK(GlassHighlightScale({1, 1, 1, 1}, 0) == 1.0f);
+    CHECK(GlassHighlightScale({0, 0, 0, 0}, Limit) == 1.0f);
+    CHECK(level(0.1f) > 0.099f && level(0.1f) <= 0.1f);
+    // L = 상한이면 (1 + 1)^(-1/3)배다.
+    CHECK(GlassNear(level(Limit), Limit * 0.7937f));
+    float before = 0;
+    for (float gray = 0.05f; gray <= 1.0f; gray += 0.05f) {
+        CHECK(level(gray) > before && level(gray) < Limit);
+        before = level(gray);
+    }
+
+    // 초록은 파랑보다 밝은 색이라 더 눌린다.
+    CHECK(GlassHighlightScale({0, 1, 0, 1}, Limit) < GlassHighlightScale({0, 0, 1, 1}, Limit));
+    CHECK(GlassNear(GlassHighlightScale({0.25f, 0.4f, 0.1f, 0.5f}, Limit),
+                    GlassHighlightScale({0.5f, 0.8f, 0.2f, 1}, Limit)));
+
+    GlassDraw draw;
+    draw.style.highlightLimit = Limit;
+    CHECK(MakeGlassShaderConstants({}, {}, 1, draw).shape.w == Limit);
 }
 
 // 두 20 x 20 상자((0, 0)과 (30, 0), 반경 0) 사이 틈 10의 가운데 (25, 10)은 두 거리 5가 같아

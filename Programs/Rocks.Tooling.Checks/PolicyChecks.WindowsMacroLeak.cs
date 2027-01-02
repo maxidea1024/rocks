@@ -112,12 +112,10 @@ public static partial class PolicyChecks
             throw new FileNotFoundException($"rules assembly {rulesAssembly} is missing; build Programs/Rocks.Tools.csproj first", rulesAssembly);
         }
 
-        var context = new BuildContext(root, Path.Combine(root, "out", "policy-unity"), NativePlatform.Windows, NativeArchitecture.X64,
-            NativeConfiguration.Debug);
         // Windows에서 빌드하지 않는 플러그인 모듈(MetalFX 등)의 소스는 Windows 번역 단위에 들지 않으므로 뺀다.
-        LoadedRuleSet rules = RuleLoader.LoadAll(rulesAssembly, context);
+        LoadedRuleSet rules = PolicySources.Rules(root, rulesAssembly, NativePlatform.Windows, NativeArchitecture.X64, NativeConfiguration.Debug);
         HashSet<string> otherPlatforms = rules.Plugins.SelectMany(plugin => plugin.Modules
-                .Where(module => !module.SupportsPlatform(context.Platform) || plugin.Platforms?.Contains(context.Platform) == false))
+                .Where(module => !module.SupportsPlatform(NativePlatform.Windows) || plugin.Platforms?.Contains(NativePlatform.Windows) == false))
             .Select(module => module.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return WindowsMacroLeaks(root, rules.Modules.Where(module => !otherPlatforms.Contains(module.Name)).ToArray());
     }
@@ -210,7 +208,7 @@ public static partial class PolicyChecks
             var pending = new Queue<string>();
             foreach (string file in roots.Order(StringComparer.Ordinal))
             {
-                if (File.Exists(file) && visited.Add(file))
+                if (PolicySources.FileExists(file) && visited.Add(file))
                 {
                     pending.Enqueue(file);
                 }
@@ -377,7 +375,7 @@ public static partial class PolicyChecks
             {
                 string path = Path.GetFullPath(Path.Combine(directory, spelling));
                 string relative = Relative(root, path);
-                result = File.Exists(path) && !relative.StartsWith("../", StringComparison.Ordinal) && !Path.IsPathRooted(relative) ? path : null;
+                result = PolicySources.FileExists(path) && !relative.StartsWith("../", StringComparison.Ordinal) && !Path.IsPathRooted(relative) ? path : null;
                 files.Add((directory, spelling), result);
             }
 
@@ -388,7 +386,7 @@ public static partial class PolicyChecks
         {
             if (!includes.TryGetValue(file, out IncludeLine[]? result))
             {
-                result = IncludeLines(File.ReadAllText(file, StrictUtf8)).ToArray();
+                result = IncludeLines(PolicySources.ReadText(file)).ToArray();
                 includes.Add(file, result);
             }
 

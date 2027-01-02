@@ -27,6 +27,13 @@ bool ChangesPackages(TransactionEventKind kind) noexcept {
     return false;
 }
 
+PackagesChangeCause CauseOf(TransactionEventKind kind) noexcept {
+    const bool isRestored = kind == TransactionEventKind::UndoApplied ||
+                            kind == TransactionEventKind::RedoApplied ||
+                            kind == TransactionEventKind::Canceled;
+    return isRestored ? PackagesChangeCause::Restored : PackagesChangeCause::Edited;
+}
+
 } // namespace
 
 EditorWorldAssetNotices::EditorWorldAssetNotices(AssetEditing& editing,
@@ -65,13 +72,13 @@ void EditorWorldAssetNotices::OnTransactionEvent(const TransactionEvent& event) 
     }
 
     if (!event.packages.IsEmpty()) {
-        services_.NotifyPackagesChanged(event.packages);
+        services_.NotifyPackagesChanged(event.packages, CauseOf(event.kind));
         return;
     }
 
     // 목록을 복사하지 못한 내용 변경이다 — "모름"으로 넘긴다.
     if (event.contentChanged) {
-        services_.NotifyPackagesChanged({});
+        services_.NotifyPackagesChanged({}, CauseOf(event.kind));
     }
 }
 

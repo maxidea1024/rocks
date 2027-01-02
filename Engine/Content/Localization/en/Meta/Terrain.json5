@@ -1620,6 +1620,10 @@
       "source": "Weight at or below which instances use the minimum scale. Weights from here to 1 widen the range up to the maximum scale.",
       "context": "rocks::TerrainGrassVariety::maxScaleWeightAttenuation Help"
     },
+    "968b075c-5ac7-bed7-4605-ebce8166b67f": {
+      "source": "Shadow Cache Behavior",
+      "context": "rocks::TerrainProxy::shadowCacheBehavior DisplayName"
+    },
     "97b588d8-024c-1f3c-7ad7-898d3e47587b": {
       "source": "Cast Shadow",
       "context": "rocks::TerrainSplineMeshSettings::castShadow DisplayName"
@@ -2007,6 +2011,10 @@
     "bf297a62-4f76-1113-fca1-45629bac4c79": {
       "source": "Whether the terrain contributes to distance field lighting and shadows.",
       "context": "rocks::TerrainProxy::affectDistanceFieldLighting Help"
+    },
+    "bf6fa8c8-6842-5098-90f4-60b99506e743": {
+      "source": "What makes virtual shadows redraw the terrain. Rigid ignores world position offset.",
+      "context": "rocks::TerrainProxy::shadowCacheBehavior Help"
     },
     "bfd0a0ca-024d-80db-f065-18016c988869": {
       "source": "Size Y",

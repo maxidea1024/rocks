@@ -233,7 +233,7 @@ TEST(LevelDerivedCook_SplitsByBody) {
 
     CookedStreamingLevel level(scene, cooked, 60);
     REQUIRE(level.asset != nullptr);
-    REQUIRE(level.asset->streamingCells.Size() == 4);
+    REQUIRE(level.cells.Size() == 4);
     const AssetId first[] = {grass};
     const AssetId second[] = {grass, rock};
     CHECK(CellHolds(level.Cell(0, true, 0, 0, 0), first));

@@ -48,6 +48,9 @@ public:
     struct Changes {
         // 그리는 모양이 바뀌었다(변환, 생김, 비움).
         bool shape = false;
+        // 인스턴스가 생기거나 없어지거나 다른 것으로 바뀌었다. 옮기기만 했으면 거짓이다. 자리를
+        // 모두 새로 받았으면 참이다. 참이면 shape도 참이다.
+        bool members = false;
         // random이나 custom data가 바뀌었다. 머티리얼이 읽을 때만 그림이 바뀐다.
         bool materialInputs = false;
     };
@@ -57,6 +60,8 @@ public:
         uint32 slot = 0;
         // 바뀌기 전에 인스턴스가 있었는가다. 거짓이면 old는 뜻이 없다.
         bool wasOccupied = false;
+        // 앞에 있던 인스턴스와 다른 것이다(RenderInstanceSlotReset).
+        bool isReset = false;
         RenderInstanceMatrix old;
     };
 

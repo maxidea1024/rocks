@@ -63,7 +63,8 @@ FileStatus ValidateDetachedStartInfo(const ProcessStartInfo& info) noexcept {
     }
 
     if (info.input != ProcessStreamMode::Null || info.output != ProcessStreamMode::Null ||
-        info.error != ProcessStreamMode::Null || info.mergeErrorIntoOutput) {
+        info.error != ProcessStreamMode::Null || info.mergeErrorIntoOutput ||
+        info.processors != 0) {
         return {FileCode::InvalidArgument, 0};
     }
 

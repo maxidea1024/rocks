@@ -38,4 +38,9 @@ inline constexpr StringView AtomicAdd = "AtomicAdd";
 inline constexpr StringView AtomicMin = "AtomicMin";
 inline constexpr StringView AtomicMax = "AtomicMax";
 
+// GPU 서술이다(Docs/Design/Plume/08-Simulation/08.30-Pu9g3ArrayPortsGpuRead.ko.md 8.30.1절). 열두
+// class가 include 하나를 같이 쓴다. word: 0 원소 수, 1 첫 원소의 data 번호.
+inline constexpr StringView GpuInclude = "/Engine/Private/Plume/Ports/PlumeArrayPort.rsh";
+inline constexpr uint16 GpuWords = 2;
+
 } // namespace rocks::plume_array_port

@@ -10,6 +10,7 @@
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainPasteEffect.h"
 #include "../Tools/TerrainToolTransaction.h"
+#include "TerrainLayerBlock.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -414,8 +415,9 @@ TerrainEditBlock TerrainEditMode::PasteBlock() const noexcept {
         return block;
     }
 
-    if (!target_->HasOwner()) {
-        return TerrainEditBlock::NoOwner;
+    if (const TerrainEditBlock owner = TerrainOwnerBlock(*target_);
+        owner != TerrainEditBlock::None) {
+        return owner;
     }
 
     const TerrainEditBlock layer = LayerBlock();

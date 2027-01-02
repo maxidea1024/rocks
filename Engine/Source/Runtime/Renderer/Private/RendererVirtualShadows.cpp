@@ -14,6 +14,8 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/VirtualShadowCoarsePages.h>
 #include <Renderer/VirtualShadowDetail.h>
+#include <Renderer/VirtualShadowScreen.h>
+#include <Renderer/VirtualShadowSurfaceCells.h>
 
 namespace rocks::render {
 
@@ -225,10 +227,21 @@ void RendererVirtualShadows::ReportUndrawnBins(const PolyteRowSource& polyte,
     }
 }
 
+void RendererVirtualShadows::ReportPages(RenderSceneId scene,
+                                         const VirtualShadowPageStats& stats) noexcept {
+    for (UniquePtr<SceneMaps>& entry : scenes_) {
+        if (entry->scene == scene) {
+            entry->pressure.Report(stats, settings_.maxPages);
+            return;
+        }
+    }
+}
+
 void RendererVirtualShadows::ClearFrame() noexcept {
     readers_.Clear();
     maps_ = nullptr;
     state_ = nullptr;
+    poolBias_ = 0.0;
     viewCount_ = 0;
     lights_.Clear();
     invalidations_.Clear();
@@ -308,7 +321,8 @@ Result<void> RendererVirtualShadows::SelectLocalLights(const VirtualShadowBuildI
                 const double movement =
                     maps.Movement(renderer_virtual_shadows::KeyOf(table.IdOf(row).slot), 0, desc);
                 found->bias = VirtualShadowSettingBias(settings_.localBias, movement,
-                                                       desc.shadowResolutionScale);
+                                                       desc.shadowResolutionScale) +
+                              poolBias_;
             }
 
             const uint32 bit = 1u << number;
@@ -354,7 +368,7 @@ Result<void> RendererVirtualShadows::AddLocalLights(const VirtualShadowBuildInpu
 
         const auto added =
             maps.AddLocalLight(renderer_virtual_shadows::KeyOf(table.IdOf(local.row).slot), desc,
-                               local.finestMip, local.distance);
+                               local.finestMip, local.distance, poolBias_);
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
@@ -406,9 +420,16 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
         const double setting = VirtualShadowSettingBias(settings_.directionalBias, movement,
                                                         desc.shadowResolutionScale);
         const double screen = VirtualShadowScreenBias(view.view);
-        maps.SetDetailBias(added.Value(), view.view.projection == ViewProjection::Orthographic
-                                              ? setting + screen
-                                              : VirtualShadowClipmapBias(setting, screen, 0.0));
+        int32 worldOffsetShift = VirtualShadowOrthographicShift;
+        if (view.view.projection == ViewProjection::Orthographic) {
+            maps.SetDetailBias(added.Value(), setting + screen + poolBias_);
+        } else {
+            const double bias = VirtualShadowClipmapBias(setting, screen, poolBias_);
+            worldOffsetShift = VirtualShadowWorldOffsetShift(bias);
+            maps.SetDetailBias(added.Value(), bias);
+            maps.SetWorldOffsetShift(added.Value(), worldOffsetShift);
+        }
+
         if (TracesRays(view, table.IdOf(row))) {
             maps.SetCoarseOnly(added.Value());
         }
@@ -417,6 +438,7 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
         light.row = row;
         light.view = static_cast<uint32>(number);
         light.readers = 1u << number;
+        light.worldOffsetShift = worldOffsetShift;
         if (auto pushed = lights_.TryPushBack(light); !pushed) {
             return pushed;
         }
@@ -467,6 +489,12 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
         }
     }
 
+    for (const Light& light : lights_) {
+        if (light.view != NoVirtualShadow) {
+            views[light.view].worldOffsetShift = light.worldOffsetShift;
+        }
+    }
+
     const uint32 activeKeys = keys.count;
     for (uint32 light = 0; light < maps.LightCount(); ++light) {
         if (maps.ViewKey(light) != 0) {
@@ -482,6 +510,11 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
     current.idleViews =
         Span<const uint64>(keys.keys, keys.count).Slice(activeKeys, keys.count - activeKeys);
     current.screens = inputs.views.Slice(0, inputs.screenViews);
+    // 지역 광원의 맵에 지형을 그리는 화면이다(BuildDraws의 contextView와 같다).
+    if (!inputs.views.IsEmpty()) {
+        current.localTerrainLods = inputs.views[0].terrainLods.View();
+    }
+
     current.terrain = inputs.terrain;
     current.terrainPolyte = inputs.terrainPolyte;
     current.materials = inputs.materials;
@@ -489,10 +522,9 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
     return state.Update(current);
 }
 
-Result<void>
-RendererVirtualShadows::CollectInvalidations(WorkerScheduler& scheduler,
-                                             const VirtualShadowMapList& maps,
-                                             const VirtualShadowSceneState& state) noexcept {
+Result<void> RendererVirtualShadows::CollectInvalidations(WorkerScheduler& scheduler,
+                                                          const VirtualShadowSceneState& state,
+                                                          VirtualShadowMapList& maps) noexcept {
     Array<VirtualShadowInvalidationLight> lights(*allocator_);
     // 쉬는 광원도 받는다. 다시 보일 때 그동안 바뀐 것이 반영되어 있어야 한다.
     for (uint32 index = 0; index < maps.LightCount(); ++index) {
@@ -501,22 +533,35 @@ RendererVirtualShadows::CollectInvalidations(WorkerScheduler& scheduler,
             light.viewSlot = state.SlotOf(maps.ViewKey(index));
         }
 
+        light.frozen = maps.IsFrozen(index);
+        light.redraws = maps.Redraws(index);
         if (auto pushed = lights.TryPushBack(light); !pushed) {
             return pushed;
         }
     }
 
-    return AppendVirtualShadowInvalidations(maps.Maps(), lights.View(), state.Changes(), scheduler,
-                                            invalidations_);
+    Array<uint32> deferred(*allocator_);
+    if (auto added = AppendVirtualShadowInvalidations(maps.Maps(), lights.View(), state.Changes(),
+                                                      scheduler, invalidations_, deferred);
+        !added) {
+        return added;
+    }
+
+    for (const uint32 light : deferred) {
+        maps.Defer(light);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs& inputs,
-                                                  const VirtualShadowMapList& maps,
-                                                  const VirtualShadowSceneState& state) noexcept {
+                                                  const VirtualShadowSceneState& state,
+                                                  VirtualShadowMapList& maps) noexcept {
     const RenderScene& scene = *inputs.scene;
     const PolyteRowSource& polyte = *inputs.polyte;
     const Span<const RenderViewResult> screens = inputs.views.Slice(0, inputs.screenViews);
     VirtualShadowCasters casters(*allocator_, scene, polyte, state);
+    Array<VirtualShadowSurfaceBox> surfaces(*allocator_);
     // 화면마다의 bin 집합이다.
     Array<PolyteBinSet> bins(*allocator_);
     for (usize number = 0; polyte.IsActive() && number < readers_.Size(); ++number) {
@@ -551,6 +596,11 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
             return collected;
         }
 
+        // 늘 변하는 물체는 이번에 그려도 다음 프레임에 낡는다.
+        if (casters.HasDeforming()) {
+            maps.Defer(index);
+        }
+
         light.casters = {static_cast<uint32>(polyteCasters_.Size()),
                          static_cast<uint32>(casters.Polyte().Size())};
         if (auto appended = polyteCasters_.TryAppend(casters.Polyte()); !appended) {
@@ -560,6 +610,9 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
         const uint32 contextView = light.view != NoVirtualShadow ? readers_[light.view] : 0u;
         const Span<const RenderViewResult> cameras =
             ShadowInstanceDistanceViews(rules.distanceViews);
+        const InstanceLodSelection* const lods = light.view != NoVirtualShadow
+                                                     ? &inputs.views[contextView].instanceLods
+                                                     : inputs.localLods;
         // 지역 광원의 페이지는 화면마다 새로 받으므로 읽는 화면마다 그린다. 앞 화면이 그린 페이지는
         // GPU가 바로 거른다.
         for (usize number = 0; number < readers_.Size(); ++number) {
@@ -567,8 +620,8 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
                 continue;
             }
 
-            if (auto added =
-                    views_[number]->draws.AddLight(maps, index, contextView, cameras, casters);
+            if (auto added = views_[number]->draws.AddLight(maps, index, contextView, cameras,
+                                                            casters, lods);
                 !added) {
                 return added;
             }
@@ -615,6 +668,21 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
             !marked) {
             return marked;
         }
+
+        // 반투명은 화소가 켜지 못한 칸을 읽는다.
+        const RenderViewResult& result = inputs.views[view.viewIndex];
+        surfaces.Clear();
+        if (auto added = AppendTranslucentShadowBoxes(scene, *inputs.materials, result, surfaces);
+            !added) {
+            return added;
+        }
+
+        if (auto added = AppendVirtualShadowSurfaceCells(
+                maps, static_cast<uint32>(number), VirtualShadowScreenOf(result.view, settings_),
+                surfaces.View(), view.cells);
+            !added) {
+            return added;
+        }
     }
 
     return Result<void>::Success();
@@ -624,6 +692,8 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
                                                 SceneMaps& entry) noexcept {
     VirtualShadowMapList& maps = entry.maps;
     maps.Begin(settings_);
+    entry.pressure.Advance();
+    poolBias_ = entry.pressure.Bias();
     Result<void> status = AddLocalLights(inputs, maps);
     if (status) {
         status = AddDirectionalLights(inputs, maps);
@@ -662,17 +732,18 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
         view.polyteLights.Clear();
         view.polyteBins.Clear();
         view.marks.Clear();
+        view.cells.Clear();
     }
 
     if (auto updated = UpdateState(inputs, maps, entry.state); !updated) {
         return updated;
     }
 
-    if (auto collected = CollectInvalidations(*inputs.scheduler, maps, entry.state); !collected) {
+    if (auto collected = CollectInvalidations(*inputs.scheduler, entry.state, maps); !collected) {
         return collected;
     }
 
-    if (auto collected = CollectDraws(inputs, maps, entry.state); !collected) {
+    if (auto collected = CollectDraws(inputs, entry.state, maps); !collected) {
         return collected;
     }
 

@@ -247,7 +247,8 @@ enum class AssetDiagnosticCode : uint16 {
     // 레벨 복제(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 LP7, 경고): 사본
     // 본문의 SoftEntityId 값이 사본의 Actor도 아니고 entityLevels 행도 없다(지워진 같은 Level
     // Actor 또는 대상 레벨을 모르는 다른 Level 값 — detail = 값 수). 원본 레벨이 함께 상주하면 옛
-    // 값이 원본 Actor로 풀릴 수 있다.
+    // 값이 원본 Actor로 풀릴 수 있다. 스트리밍 레벨 쿠킹에서는 저장할 때 찾지 못한 prefab 노드를
+    // 가리키는 참조가 있다는 뜻이다(Docs/Design/WorldStreaming/03-Cook.ko.md 3.1절 — 수는 로그).
     UnresolvedEntityReference,
     // 레벨 저장 검증(Docs/Design/LevelPackage/06-World.ko.md 6.4절 — World LevelDiagnosticCode의
     // 같은 이름 값, 오류): 다른 Level·World 밖 객체를 Object 참조로 가리킨다(LD6), LevelScript 둘
@@ -558,7 +559,16 @@ enum class AssetDiagnosticCode : uint16 {
     // 설정대로 만들지 못했다(PolyteFallbackLimited, setting = 남긴 삼각형의 비율, %. 조립 메시가
     // 너무 커서 상한까지 줄였을 때다. 0이면 모두 없어져 원본을 그대로 쓴다).
     PolyteAssemblyPart,
-    PolyteFallbackLimited
+    PolyteFallbackLimited,
+    // 미리 구운 글꼴의 임포트가 On Demand인 Font를 거부했다(Docs/Design/Font 17.6절 — 오류). 구운
+    // 자료를 쓰지 않는 글꼴이라 종류를 Prebaked로 바꾼 뒤에 굽는다.
+    FontNotPrebaked,
+    // 쿠킹한 결과에 대상의 게임이 모르는 플러그인 타입이 들었다(오류 — Docs/Design/BuildTargets
+    // 3.15절 BD66, related = AssetId{TypeId}). 에셋과 플러그인의 이름은 영어 로그로 남는다.
+    TypeNotInGame,
+    // 레벨 쿠킹이 쓴 HLOD 굽기 결과가 지금 레벨과 다르다(경고, 쿠킹 설정 failOnStaleHlod면 오류 —
+    // Docs/Design/Hlod 5.4절, related = HLOD 자료). HLOD를 다시 구우면 없어진다.
+    HlodOutOfDate
 };
 
 // 공개 헤더의 {}가 "진단 없음"이라는 약속이다.

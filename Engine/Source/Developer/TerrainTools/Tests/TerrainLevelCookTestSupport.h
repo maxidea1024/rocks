@@ -590,7 +590,7 @@ struct LevelCookedGame {
         int32 found = NoStreamingCell;
         (void)WithLevelAsset([&](const LevelAsset& asset) noexcept {
             for (usize index = 0; index < asset.streamingCells.Size(); ++index) {
-                const StreamingCellRecord& cell = asset.streamingCells[index];
+                const StreamingCellRow& cell = asset.streamingCells.cells[index];
                 if (cell.x == x && cell.y == y) {
                     found = static_cast<int32>(index);
                 }

@@ -128,7 +128,7 @@ Result<void> PointLight::InitSubobjectDefaults(SubobjectDefaultsContext& context
 | 0 Object | `{Guid type, u32 outer, String name}`(지금과 같다) | 새 객체 |
 | 1 DeclaredSubobject | `{u32 owner, Guid subobjectId}` | 소유 노드가 만든 subobject를 이 번호에 묶는다 |
 
-- 종류 1의 owner는 **그보다 앞의** 종류 0 노드이고(바로 뒤일 필요 없음), (owner, subobjectId)는 그래프 안에서 유일하다(중복이면 `CorruptPackage`). owner 타입의 펼친 표에 subobjectId가 없으면(클래스에서 사라짐) 복원은 `InvalidArgument`와 진단 `DeclaredSubobjectMissing`으로 실패한다(하위호환 없음 — 다시 저장한다).
+- 종류 1의 owner는 **그보다 앞의** 종류 0 노드이고(바로 뒤일 필요 없음), (owner, subobjectId)는 그래프 안에서 유일하다(중복이면 `CorruptPackage`). owner 타입의 펼친 표에 subobjectId가 없으면(클래스에서 사라짐) 복원은 `InvalidArgument`로 실패한다. 편집 읽기는 그 노드를 건너뛰고 연다([16.46절](39-VanishedSubobjects.ko.md)).
 - `ResolveNodeTable`은 종류 1의 Outer 판정("집합 밖 Outer는 모두 같다")을 건너뛴다(Outer는 owner로 정해진다). `NodeEntryBytes` 예산에 종류 칸과 종류 1 항목 크기를 넣는다.
 - `writeNodeTable = false`인데 집합에 선언 subobject를 가진 객체가 있으면 `InvalidArgument`다(종류 1을 표현할 수 없다).
 - `ObjectGraphFormatVersion` = 3. 클래스 기본값 지문과 그래프 byte가 모두 바뀐다 — 모든 에셋 패키지(TestContent 포함)를 다시 쿠킹하고 golden(`PackageGoldenTests`·`ClassDefaultsTests`·너겟 시험)을 다시 고정한다.
@@ -142,7 +142,7 @@ Result<void> PointLight::InitSubobjectDefaults(SubobjectDefaultsContext& context
 
 **복원**:
 
-- 1단계(`ResolveDeclaredSubobjectNode` — GraphLoad.cpp, `DecodeNode` 앞): 종류 1 노드의 소유 노드는 앞의 객체 노드여야 하고(아니면 `CorruptData`), 표에 없는 SubobjectGuid는 `InvalidArgument`(클래스에서 사라짐 — 하위호환 없음, 다시 저장한다)다. 타입은 표 항목 타입, 이름은 소유 필드 도구 이름이고 이후 검사(정체성·형제 유일성 — 같은 (소유 노드, SubobjectGuid) 두 번도 이것이 `CorruptData`로 잡는다)는 객체 노드와 같다. 편의 복원의 도달 검사는 소유 노드에서 그 종류 1 노드로 닿는다고 본다(Record가 참조를 담지 않아도).
+- 1단계(`ResolveDeclaredSubobjectNode` — GraphLoad.cpp, `DecodeNode` 앞): 종류 1 노드의 소유 노드는 앞의 객체 노드여야 하고(아니면 `CorruptData`), 표에 없는 SubobjectGuid는 `InvalidArgument`(클래스에서 사라짐)다. `skipMissingSubobjects`면 건너뛴다([16.46.3절](39-VanishedSubobjects.ko.md)). 타입은 표 항목 타입, 이름은 소유 필드 도구 이름이고 이후 검사(정체성·형제 유일성 — 같은 (소유 노드, SubobjectGuid) 두 번도 이것이 `CorruptData`로 잡는다)는 객체 노드와 같다. 편의 복원의 도달 검사는 소유 노드에서 그 종류 1 노드로 닿는다고 본다(Record가 참조를 담지 않아도).
 - 2a(`CreateNodes` — GraphApply.cpp): 객체 노드는 만든 직후 `CreateDeclaredSubobjects`를 부른다(그래프에 항목이 없는 새 subobject도 생긴다). 종류 1 노드는 `ConstructionContext::DeclaredSubobject(owner, index)`(소유 필드 값)에 묶는다. 2a는 이제 기본값 덮기 hook 실패·표 이름과 같은 이름의 객체 노드(`AlreadyExists`)로도 실패한다.
 - 2b 뒤(`ObjectGraphStage::ApplyFields`): 선언 subobject를 가진 객체 노드마다 `ConstructionContext::RestoreDeclaredSubobjectList`가 소유 필드를 대조한다 — 2a가 만든 subobject(Outer = 소유 객체, 이름 = 필드 도구 이름)를 찾아, 필드가 null이면 그것으로 되돌리고(**선언 subobject의 파괴는 저장하지 않는다** — UE default subobject를 편집기에서 지울 수 없는 것과 같다, PF1c1 리뷰 결정 2026-11-28) 다른 객체면 `CorruptData`다. 그 뒤 소유 목록을 "선언 subobject(표 순서) + 저장된 나머지(한 번씩)"로 다시 짠다.
 - 2단계 예산은 객체 노드마다 만드는 선언 subobject 수(표 크기)도 미리 청구한다. 2a의 종류 1 묶기 실패도 트랜잭션을 고정한다.

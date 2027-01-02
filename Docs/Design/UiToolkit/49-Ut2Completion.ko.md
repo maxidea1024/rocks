@@ -23,7 +23,7 @@ UT2 범위와 완료 조건을 항목마다 근거와 맞췄다. "통과"는 근
 | UV5 줄바꿈 위치 | 통과(UO2a) — 아래 옛 판정 | 49.3절 UO2a 시험(UiWindowHost — 실제 FontText·ICU로 한국어·영문·아랍어·일본어 줄 시작 위치). 옛 판정: 줄 경계 시험은 `"hello world"` 하나(`TextShapingTests`)이고, `UiWidget_AutoWrapReflowsClustersAtTheAllottedWidth`는 가짜 cluster로 줄을 나눈다. 한국어·영문·아랍어 혼합을 고정 글꼴로 실제 shaping 경로에 흘린 장면이 없다. 또 `FontText`가 줄 경계를 빈 culture로 구한다(49.3절 UO2) |
 | UV5·한국어 IME 조합 중 줄바꿈 | 통과(UO2b) — 아래 옛 판정 | 49.3절 UO2b 시험(여러 줄 IME 후보 경계·조합 밑줄 조건). 옛 판정: 여러 줄 편집에서 조합 범위가 줄을 넘는 장면이 없고, `EditableText::GetTextBounds`가 여러 줄 범위를 두 caret의 x 범위로만 감싼다(UE와 다름 — 49.3절 UO2) |
 | UV6 픽셀 비교(GPU job) | 통과(UO3) — 아래 옛 판정 | `UiDemo --pixel-check` 13장면(49.4절 UO3a–UO3c)이 D3D11·D3D12(WARP)·Vulkan(lavapipe)·OpenGL(하드웨어 — 소프트웨어 GL 장치가 없다) × lane Thread·inline 모두 장치별 허용치 안이고(WARP는 허용치 0 — 기준과 비트까지 같음, 다른 장치는 채널 차이 4 이하) clip 누수가 0이다. D3D11·D3D12·Vulkan 하드웨어 장치로는 돌리지 않았다(오프스크린 실행이 소프트웨어 장치를 고른다). 옛 판정: UV6 CPU 부분은 9.1절에서 통과. 같은 장면을 offscreen으로 그려 픽셀을 비교하는 GPU 시험이 없다(스냅샷 비교는 손으로 하는 확인이다 — 49.4절 UO3) |
-| 글리프 텍스처 영역 갱신(FV15 갱신 사각형) | 렌더 대기 | `GlyphCacheTextures::Upload`는 바뀐 텍스처 전체를 올린다. `graphics::Device::UpdateTexture`가 mip 전체만 받으므로 영역 업로드는 Graphics API(렌더 세션 GX8 업로드 ring) 뒤다. 결과 픽셀은 같아 UT2 판정을 막지 않는다(49.6절) |
+| 글리프 텍스처 영역 갱신(FV15 갱신 사각형) | 구현(UO4 — 빌드·시험 전) — 아래 옛 판정 | 49.7절. 옛 판정: `GlyphCacheTextures::Upload`는 바뀐 텍스처 전체를 올린다. 장치와 RenderLane에 영역 업로드가 없어 미뤘다. 결과 픽셀은 같아 UT2 판정을 막지 않았다 |
 
 빈자리를 UO1–UO3으로 채워 9장 UT2를 완료로 적었다(2026-12-16).
 
@@ -215,5 +215,29 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
 - **게임 글꼴 파일 구성 대조.** 게임 실행의 조합 글꼴 파일·보조 글꼴은 Font 자산·기본 글꼴 콘텐츠(글꼴 FT3·FT7)가 생긴 뒤 UE `UMGCoreStyle.cpp` 글꼴 정의와 대조한다.
 - **도구 글꼴의 에디터 전용 보조(UO2c에서 정함).** UE 에디터 기본 조합 글꼴의 일본어(GenEiGothicPro `ja`), Devanagari·Gurmukhi(Noto), Math(NotoSansMath), Emoji(NotoColorEmoji 구간 보조) 보조 typeface는 엔진 기본 글꼴 에셋(글꼴 FT3)에서 정한다. 그때 `ToolFontSet` 시험 표(`ToolFontSetUeTableTests.cpp`)의 UE 행을 함께 늘린다.
 - **글리프 cache flush 연결.** `FontText`는 `GlyphCache::AdvanceFrame`을 부르지 않아 페이지 수 한도(UE `FSlateFlushableAtlasCache`)와 `RequestFlush`가 비우지 못한다(UO1b1 이전부터). 정책 변경으로 남는 옛 모드·ppem 항목과 spread를 넓혀 버린 칸도 그때 비워진다. 프레임 경계에서 `AdvanceFrame`을 부르고 비웠으면 `GlyphCacheTextures`를 다시 올리고 모든 레이블을 다시 셰이핑하는 연결은 글꼴 FT 단계(UE `FSlateFontCache::ConditionalFlushCache`)로 남긴다.
-- **글리프 영역 업로드.** Graphics에 텍스처 영역 업로드가 생기면(렌더 세션 GX8) `GlyphCacheTextures::Upload`가 바뀐 사각형만 올린다(FV15 갱신 사각형). 그때까지는 텍스처 전체 업로드로 결과가 같다.
+- **글리프 영역 업로드.** 장치와 RenderLane에 사각형 업로드(`UpdateTextureRegion`, RenderBase 6.2절 개정 85)가 생겨 49.7절(UO4)로 옮겼다.
 - **대화형 거리장 견본.** `FontStyle`이 조합 글꼴(UE `FSlateFontInfo::FontObject`)을 고를 수 있게 되면(글꼴 FT3 Font 자산) 갤러리 Text 탭에 거리장 face를 쓰는 견본을 둔다. 그 전에는 견본 글꼴로 따로 찍는 스냅샷(`Gallery-DistanceFieldText.ppm`)과 UO3 픽셀 비교 장면이 거리장 글자를 본다.
+
+### 49.7 글리프·벡터 그림의 영역 업로드(UO4 — FT6 마무리)
+
+**문제.**
+
+- 글자가 하나 늘어도 atlas 페이지 전체를 올린다. 1024×1024 회색조 페이지는 1 MiB, 컬러·거리장 페이지는 4 MiB다. 게임 lane이 그만큼 복사하고 렌더 lane이 업로드 공간을 그만큼 쓴다. 벡터 그림 atlas(17장)도 같다.
+- `Upload`는 바뀐 사각형 기록을 먼저 비우고 올린다. 올리기가 실패하면(할당 실패 등) 기록이 없어져, 다음 `Upload`가 그 글자를 올리지 않는다. 화면에는 빈 글자가 남는다.
+
+**UE 5.8 기준.** `FSlateFontAtlasRHI::ConditionalUpdateTexture`(`SlateRHIFontTexture.cpp`)와 `FSlateTextureAtlasRHI`는 atlas 전체를 다시 올린다. 결과 화소는 같으므로 Rocks는 바뀐 사각형만 올린다(글꼴 설계 FV15).
+
+**API.**
+
+- `UiRenderer::UpdateTextureRegion(texture, region, rowPitch, pixels)`를 더한다. `region`은 새 struct `UiTextureRegion { x, y, width, height }`(texel, 왼쪽 위 원점)다. `pixels`는 사각형 왼쪽 위 화소부터이고 행 간격은 `rowPitch` byte다. 그래서 atlas 화소를 다시 담지 않고 그대로 넘길 수 있다.
+- 실패: 모르는 id는 NotFound. 정적 텍스처·렌더 타깃, 빈 사각형, 텍스처를 넘는 사각형, 행 byte보다 작은 `rowPitch`, 마지막 행까지 담지 못한 `pixels`는 InvalidArgument다. 실패한 갱신은 내용 revision(41.18절)을 올리지 않는다.
+- 검사는 `CheckUiTextureRegion(desc, region, rowPitch, pixelBytes)` 하나다. `NullUiRenderer`와 `LaneUiRenderer`가 함께 쓴다.
+- `LaneUiRenderer`는 사각형의 행만 꽉 찬 `RenderBlob`으로 옮겨 `RenderLane::UpdateTextureRegion`에 넘긴다. 같은 텍스처의 전체 갱신과 영역 갱신은 lane FIFO 순서로 적용된다.
+
+**쓰는 쪽.**
+
+- `GlyphCacheTextures::Upload`는 `TakeDirtyRegion`이 준 사각형만 올린다. 처음 보는 텍스처는 지금처럼 현재 화소로 만든다. 사각형이 텍스처 전체면(atlas 밖 텍스처) `UpdateTexture`다.
+- `VectorImageAtlas::Upload`도 같다. 다만 페이지 텍스처는 화소 없이 만들므로(내용이 정해지지 않음) 첫 업로드는 전체다.
+- 올리기가 실패하면 사각형을 되돌린다(`FontAtlasPage::RestoreDirtyRegion`, `GlyphCache::RestoreDirtyRegion`). 되돌린 사각형은 그 뒤에 바뀐 것과 합쳐져 다음 `Upload`가 올린다.
+
+**시험.** 영역 갱신 검사(경계·간격·크기·종류), lane에 간 사각형·행 간격·화소, 글리프 하나를 더한 뒤 그 칸만 올리는지, 실패 뒤 같은 칸을 다시 올리는지(글리프·벡터 그림), 벡터 페이지의 첫 업로드가 전체인지, 되돌린 사각형이 새 사각형과 합쳐지는지를 본다. GPU 결과는 UO3의 `--pixel-check`가 전과 같은 기준으로 확인한다. 비트맵 글꼴과 아이콘은 장면들이 나눠 쓰므로 둘째 장면부터 영역 갱신을 지난다. 장치의 사각형 업로드 자체는 Sandbox의 `UploadSelfTest`가 본다. 업로드가 실패한 프레임의 창을 다음 `Step`이 다시 제출하는지는 `UiWindowHost_FailedUploadResubmitsTheWindow`가 본다(53.10.8절 6항).

@@ -91,12 +91,8 @@ ObjectHandle* SubobjectFieldAddress(const TypeLease& ownerType, const RuntimeSub
 
 // 필드 schema의 실효 도구 이름(Name= 또는 C++ 이름)이다 — 선언 subobject의 객체 이름이다.
 StringView SubobjectName(const TypeSchema& schema, Guid id) noexcept {
-    if (const FieldSchema* field = FindField(schema, id)) {
-        const Span<const char> name = EffectiveToolName(*field);
-        return StringView(name.Data(), name.Size());
-    }
-
-    return {};
+    const Span<const char> name = SubobjectObjectName(schema, id);
+    return StringView(name.Data(), name.Size());
 }
 
 } // namespace

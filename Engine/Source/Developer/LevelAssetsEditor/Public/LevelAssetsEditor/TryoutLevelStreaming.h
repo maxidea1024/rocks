@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
 #include <LevelAssets/WorldLayerType.h>
+#include <LevelAssetsEditor/TryoutLevelHlod.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
@@ -24,7 +25,7 @@ struct TryoutLevelStreaming {
 
     explicit TryoutLevelStreaming(Allocator& allocator) noexcept
         : descriptors(allocator), layers(allocator), navigation(allocator),
-          embeddedInstances(allocator) {
+          embeddedInstances(allocator), hlod(allocator) {
     }
 
     void Clear() noexcept {
@@ -33,6 +34,7 @@ struct TryoutLevelStreaming {
         layers.Clear();
         navigation.Clear();
         embeddedInstances.Clear();
+        hlod.Clear();
         hooks = nullptr;
     }
 
@@ -49,6 +51,8 @@ struct TryoutLevelStreaming {
     // 레벨의 조명 자료에 이 Guid로 있다(Docs/Design/Ignis 14.17.7절 —
     // LevelLightingRegistry::SetEmbeddedInstances).
     Array<Guid> embeddedInstances;
+    // 마지막으로 구운 HLOD다(Docs/Design/Hlod 7.8절).
+    TryoutLevelHlod hlod;
     // 배치 원소를 읽는 hook 표다. 빌린 것이고 Tryout이 끝날 때까지 산다.
     const AssetTypeHookTable* hooks = nullptr;
 };

@@ -316,6 +316,7 @@ RenderInstanceGroup::Changes RenderInstanceGroup::Apply(const RenderInstanceGrou
         ResizeSpheres();
         allChangedFrame_ = frame;
         changes.shape = true;
+        changes.members = true;
         changes.materialInputs = true;
         BuildMoving();
         return changes;
@@ -324,6 +325,11 @@ RenderInstanceGroup::Changes RenderInstanceGroup::Apply(const RenderInstanceGrou
     changes.shape = !update.transformSlots.IsEmpty() || !update.emptied.IsEmpty();
     changes.materialInputs = !update.randomSlots.IsEmpty() || !update.customSlots.IsEmpty();
     ApplySlots(update);
+    for (const ShapeChange& change : shapeChanges_) {
+        changes.members =
+            changes.members || !change.wasOccupied || change.isReset || !IsOccupied(change.slot);
+    }
+
     ResizeSpheres();
     BuildMoving();
     return changes;
@@ -407,7 +413,7 @@ void RenderInstanceGroup::ApplySlots(const RenderInstanceGroupUpdate& update) no
             continue;
         }
 
-        (void)shapeChanges_.TryPushBack(ShapeChange{slot, true, locals_[slot]});
+        (void)shapeChanges_.TryPushBack(ShapeChange{slot, true, false, locals_[slot]});
         SetBit(occupied_.View(), slot, false);
         --liveCount_;
         MarkChunk(slot);
@@ -433,7 +439,9 @@ void RenderInstanceGroup::ApplySlots(const RenderInstanceGroupUpdate& update) no
         }
 
         generations_[slot] = update.generations[index];
-        (void)shapeChanges_.TryPushBack(ShapeChange{slot, IsOccupied(slot), locals_[slot]});
+        const bool isReset = (update.transformFlags[index] & RenderInstanceSlotReset) != 0;
+        (void)shapeChanges_.TryPushBack(
+            ShapeChange{slot, IsOccupied(slot), isReset, locals_[slot]});
         SetLocal(slot, local);
         (void)changedSlots_.TryPushBack(slot);
     }

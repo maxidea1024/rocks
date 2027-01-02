@@ -23,6 +23,11 @@ int32 StaticMeshLodLightmapResolution(int32 resolution, uint32 lod) noexcept {
 }
 
 bool StaticMeshLodsShareStaticLighting(const StaticMesh& mesh) noexcept {
+    // 조립 메시는 라이트맵이 없고, 구운 그림자의 항목이 LOD 0에만 있다.
+    if (!mesh.assembly.IsEmpty()) {
+        return true;
+    }
+
     for (usize index = 1; index < mesh.sourceLods.Size(); ++index) {
         const StaticMeshSourceLod& lod = mesh.sourceLods[index];
         if (lod.hasSource || lod.hasBakedSource) {

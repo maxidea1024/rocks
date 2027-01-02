@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetWatchedTime.h>
 #include <NetReplication/NetObjectId.h>
 #include <NetSession/NetSessionMessages.h>
 
@@ -32,19 +33,21 @@ enum class NetStartResult : uint8 {
 //
 // 사용 예:
 //   start.Begin(nowNs);                 // WorldReady를 보냈다
-//   start.Allow(message, nowNs);        // PlayerStart가 왔다
-//   switch (start.Update(game, world, receiver, nowNs, timeoutMs)) { ... } // frame마다, World Tick
-//   밖
+//   start.Allow(message, nowNs, watched); // PlayerStart가 왔다
+//   switch (start.Update(game, world, receiver, nowNs, watched, timeoutMs)) { ... } // frame마다,
+//   World Tick 밖
+//
+// watched는 NetEndpoint::Watched다. 시한은 그것으로 재고, nowNs는 로그에 쓴다.
 class NetClientStart {
 public:
     void Begin(uint64 nowNs) noexcept;
 
     // 두 번째부터는 아무것도 하지 않는다.
-    void Allow(const NetPlayerStart& message, uint64 nowNs) noexcept;
+    void Allow(const NetPlayerStart& message, uint64 nowNs, NetWatchedTime watched) noexcept;
 
     // 게임 코드가 돈다. 그 안에서 접속을 끝낼 수 있다. timeoutMs가 0이면 끝없이 기다린다.
     NetStartResult Update(GameInstance& game, World& world, const NetWorldReceiver& receiver,
-                          uint64 nowNs, uint32 timeoutMs) noexcept;
+                          uint64 nowNs, NetWatchedTime watched, uint32 timeoutMs) noexcept;
 
     bool HasStarted() const noexcept {
         return startedNs_ != 0;
@@ -76,6 +79,7 @@ private:
     // 0이면 아직이다.
     uint64 begunNs_ = 0;
     uint64 allowedNs_ = 0;
+    NetWatchedTime allowedAt_; // allowedNs_가 0이 아닐 때만 뜻이 있다
     uint64 startedNs_ = 0;
     uint64 lostNs_ = 0;
     uint64 reportedNs_ = 0;

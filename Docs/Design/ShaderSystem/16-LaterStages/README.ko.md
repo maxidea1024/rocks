@@ -25,3 +25,4 @@
 - [16.7 셰이더 컴파일 작업 배분과 오래 걸리는 셰이더](16.07-WorkDistribution.ko.md)
 - [16.8 워커의 죽음과 멈춤](16.08-WorkerFailures.ko.md)
 - [16.9 엔진 플러그인의 셰이더 폴더](16.09-PluginShaders.ko.md)
+- [16.10 작업 키의 계산 시간과 주석에 흔들리지 않는 키](16.10-KeyTime.ko.md)

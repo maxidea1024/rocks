@@ -35,7 +35,7 @@ namespace {
 // NetReplication NW6c, 2026-12-26 ReplicatedPlace·ReplicatedLinksChild 추가 — NetReplication
 // NW6d5, 2026-12-28 EditorButtonTarget·EditorButtonChild 추가 — Sparks EI13b,
 // 2026-12-30 RpcModel·RpcModelChild·RpcCommands·RpcEvents·ReplicatedBulk 추가 — NetReplication
-// NW7).
+// NW7, 2027-01-01 SubobjectSoftOwner·SubobjectSoftPart 추가 — AssetSystem 5.8절).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -236,6 +236,9 @@ constexpr const char* GoldenLines[] = {
     "60485121-2e18-440b-807f-5c74e20ebd8b present "
     "80e52cedea1bacd5ec84d59a71fb1867e3d72eae811037c8af5a7ca645a6951f "
     "47a396fe8be368b3821a1918fc320c6842034c8f5a5055452c91c276f9c9f488",
+    "6083ab16-df53-4700-8549-3ebf443b15b7 present "
+    "5316f6d6da4357bfaf2cce0b96211f63f86559f470d597f8c1c6860beedfc4bd "
+    "4b6f0dc21beb3d5cd5521335c74dacff8196a4747fbbf9cff2208d5941c0a6da",
     "61e67d06-010b-43ec-a31e-06f00203a284 present "
     "d2e472e059e2029a770e02f07ce3877a5badd11f881c9b42b2cea956cb01067b "
     "89ac37d787fe917725e255e366a77fe1a4ffcd36b47a8f4a08b425e4e5a11a19",
@@ -311,6 +314,9 @@ constexpr const char* GoldenLines[] = {
     "88303327-6b0b-4dc6-a3a3-e60ccaf40672 present "
     "f46bbbc723532393f8d9535dfb0132431d1fd958579f6333c5f90b818f184dc7 "
     "e2d5ee574b0307e0ffe28638b15baf7e3fa0212a2c7cbab236b417611004858a",
+    "88ac2d31-f36e-4825-924f-52d0481cea6a present "
+    "7ed9478698d3f863c31a6d90a7d67cbc895cef0a159d56bb41ae258faa09a2b0 "
+    "871ca2afd5470e9381b193e21f56b2f58ca4f7a74640ff7ce7919db3d42aec7a",
     "8b12e84f-72fd-456a-b92a-ecdf51a66685 present "
     "09b290dbb88c3fbc8bbf3071d8e84337bd6699842d1a7be12de8dbe7040f250c "
     "3225c170ab8710990d8d5ced9d91ec3eb0d19cea23a83630138b03dce51d222a",
@@ -476,9 +482,15 @@ constexpr const char* GoldenLines[] = {
     "d80c1331-4cc1-4445-bdf3-5acf709f49d2 present "
     "bace8b2f9ff9a00e241d7c1f97df9a85ba39e1f7a27794d6396e6b8d5bf4b6ad "
     "dd9daca08e2a84eeb820c819ffd97438dfe2546f3facc6efc1d5a846185d9bf7",
+    "d8642116-5777-4ca5-b6e6-3994d3ff2e89 present "
+    "2d6dc99ade8ad1777d533698b1db2a2ce76ebc45a8d1e65768136c99e3e35bf0 "
+    "0fb97f281d99b264d10ac6dbde6e63d09f2ebb3658dfa17340c9fc656220e3af",
     "db8ee814-9e4d-4c81-85c0-276bb29f8e5f present "
     "96ac881b9d6aea32f7cfd05d4a1279d808d4f6e8e7732c921b40ba9c0534a053 "
     "7fc298b9dd76998fe5fc42addd71c940f87a7a847a68ce3e5ffe3c1744fbcd1b",
+    "db97ef81-fd87-4080-b0f4-b64ca261d7e2 present "
+    "6d19950458482af4604ed8ef4a04d7062410675a126bb1d70f0d146ed05debfd "
+    "5d34926771e3bf458122c311582fd1f3b304f8d4e3bfd8fecbbc8e220568bd0c",
     "dc6791d9-efa2-4bdb-b9a3-5f759d6e9377 present "
     "78f32784e06a8b75c654663d3626ee9042dec04f7f52c07d632baa0d9bd0de75 "
     "d7c8b394f938505ed44acbc17b3a35409ea494c940f777e6af9c94cc47ca0171",

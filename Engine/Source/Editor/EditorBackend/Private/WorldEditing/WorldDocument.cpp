@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <Meta/TypeSchema.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -225,6 +226,17 @@ bool WorldDocument::Contains(ObjectHandle object) const noexcept {
     return true;
 }
 
+void WorldDocument::SyncActorList() noexcept {
+    const uint64 revision = world_.OutlinerListRevision();
+    if (revision == seenListRevision_) {
+        return;
+    }
+
+    seenListRevision_ = revision;
+    (void)Selection().PruneUnselectable();
+    NotifyActorListChanged();
+}
+
 bool WorldDocument::IsSelectable(ObjectHandle object) const noexcept {
     // 판정 오류는 고르지 않는다(41장 41.5절 1 — "보임"으로 바꾸지 않는다).
     auto listed = IsListedInEditor(world_, object);
@@ -237,6 +249,21 @@ bool WorldDocument::IsSelectable(ObjectHandle object) const noexcept {
     }
 
     return listed.Value();
+}
+
+void WorldDocument::SetPlacedPrefabsLocked(bool locked) noexcept {
+    placedPrefabsLocked_ = locked;
+    editing_.Observers().SetGuard(locked ? this : nullptr);
+}
+
+CommandIssue WorldDocument::TargetIssue(ObjectHandle object) const noexcept {
+    return placedPrefabsLocked_ && IsPlacedPrefabObject(world_, object) ? CommandIssue::PlacedPrefab
+                                                                        : CommandIssue::None;
+}
+
+bool WorldDocument::AllowsEdit(ObjectHandle object, const EditQuery& query) const noexcept {
+    (void)query;
+    return TargetIssue(object) == CommandIssue::None;
 }
 
 Result<void> WorldDocument::CheckSelectionEntry() const noexcept {

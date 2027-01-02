@@ -40,6 +40,10 @@ inline constexpr uint64 UnknownId = 5799;
 inline constexpr StringView MainLevelPath = "/Game/Maps/Main";
 inline constexpr StringView OtherLevelPath = "/Game/Maps/Other";
 inline constexpr StringView PlainAssetPath = "/Game/Plain";
+// 다른 장면이 저장한 레벨이다(LevelScene::foreignLevel).
+inline constexpr uint64 ForeignLevelId = 5704;
+inline constexpr StringView ForeignLevelPath = "/Game/Maps/Foreign";
+inline constexpr StringView ForeignLevelFile = "Maps/Foreign.rasset";
 
 // 자동 저장 시험 주기(분)와 시작 시각(Unix 초 — 2026-12-11T00:00:00Z)이다.
 inline constexpr uint32 LevelAutosaveMinutes = 1;
@@ -77,10 +81,12 @@ struct LevelScene {
                EditorWorldEndHook worldEnded = {}, const tags::TagDictionary* tags = nullptr,
                EditorWorldServices* worldServices = nullptr) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
-            !RegisterLevelSceneFixtures(env.modules) ||
+            (hasFixtures && !RegisterLevelSceneFixtures(env.modules)) ||
             (extraTypes != nullptr && !extraTypes(env.modules)) || !base.Prepare(env, nullptr) ||
-            !RegisterLevelAssetHooks(base.hooks) || !base.Open(env) ||
-            !MakeLevel(env, MainLevelPath, MainLevelId) ||
+            !RegisterLevelAssetHooks(base.hooks) ||
+            (!foreignLevel.IsEmpty() &&
+             !WriteContentFile(env.allocator, base.project, ForeignLevelFile, foreignLevel)) ||
+            !base.Open(env) || !MakeLevel(env, MainLevelPath, MainLevelId) ||
             !MakeLevel(env, OtherLevelPath, OtherLevelId)) {
             return false;
         }
@@ -193,6 +199,11 @@ struct LevelScene {
     bool (*extraTypes)(ModuleRegistration& modules) noexcept = nullptr;
     // null이 아니면 편집 세션이 쓰는 할당기다(할당 실패 시험).
     Allocator* sessionAllocator = nullptr;
+    // 거짓이면 SaveActor 등 fixture 타입을 등록하지 않는다(그 타입이 든 foreignLevel은 객체를 빼고
+    // 열린다).
+    bool hasFixtures = true;
+    // 비지 않으면 Start가 세션을 열기 전에 ForeignLevelFile로 쓰는 레벨 파일이다.
+    Span<const uint8> foreignLevel{};
 };
 
 } // namespace rocks::editor_level_session_test

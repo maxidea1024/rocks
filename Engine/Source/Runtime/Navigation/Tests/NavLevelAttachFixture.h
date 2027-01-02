@@ -63,6 +63,7 @@
 #include <string.h>
 
 #include "NavHeightfieldTestComponent.h"
+#include "NavLateTestComponent.h"
 
 namespace rocks::test::nav_level_attach_fixture {
 
@@ -287,8 +288,8 @@ struct AttachFixture {
 
     ~AttachFixture() {
         world.Reset();
-        while (fieldTokenCount != 0) {
-            CHECK(types.Unregister(fieldTokens[--fieldTokenCount]).IsOk());
+        while (testTokenCount != 0) {
+            CHECK(types.Unregister(testTokens[--testTokenCount]).IsOk());
         }
 
         CHECK(modules.Unregister().IsOk());
@@ -296,18 +297,23 @@ struct AttachFixture {
 
     // heightfield 시험 컴포넌트를 쓸 수 있게 한다(AddField 앞에 한 번).
     bool RegisterFields() noexcept {
-        auto actor = RegisterNativeClass<nav_heightfield::NavFieldActor>(types);
-        if (!actor) {
+        return RegisterTestClass<nav_heightfield::NavFieldActor>() &&
+               RegisterTestClass<nav_heightfield::NavFieldComponent>();
+    }
+
+    // 형상이 늦게 오는 시험 컴포넌트를 쓸 수 있게 한다(그 컴포넌트를 놓기 앞에 한 번).
+    bool RegisterLateComponent() noexcept {
+        return RegisterTestClass<nav_late::NavLateComponent>();
+    }
+
+    template <class T>
+    bool RegisterTestClass() noexcept {
+        auto token = RegisterNativeClass<T>(types);
+        if (!token) {
             return false;
         }
 
-        fieldTokens[fieldTokenCount++] = actor.Value();
-        auto component = RegisterNativeClass<nav_heightfield::NavFieldComponent>(types);
-        if (!component) {
-            return false;
-        }
-
-        fieldTokens[fieldTokenCount++] = component.Value();
+        testTokens[testTokenCount++] = token.Value();
         return true;
     }
 
@@ -462,13 +468,18 @@ struct AttachFixture {
 
     // 셀을 스트리밍하는 맵(StreamedMap)의 주 Level을 data와 함께 편입한다.
     ObjectHandle AdoptMain(Span<const uint8> data) noexcept {
+        return AdoptMainData(LevelNavigationData::Borrow(data));
+    }
+
+    // AdoptMain과 같되 낡음 표시가 있는 데이터를 넘길 수 있다.
+    ObjectHandle AdoptMainData(LevelNavigationData&& data) noexcept {
         if (mainGraph.IsEmpty() && !MakeMainGraph()) {
             return {};
         }
 
         LevelAdoptOptions options;
         options.levelAsset = StreamedMap;
-        options.navigationData = LevelNavigationData::Borrow(data);
+        options.navigationData = Move(data);
         options.main = true;
         return AdoptGraph(mainGraph.View(), Move(options));
     }
@@ -540,11 +551,20 @@ struct AttachFixture {
             return false;
         }
 
-        SpawnParams params;
-        params.level = created.Value();
-        auto settingsActor = world->SpawnActor<WorldSettings>(params);
-        if (!settingsActor ||
-            !world->With<WorldSettings>(settingsActor.Value(), [](WorldSettings& value) noexcept {
+        // 편집 World는 Level을 만들 때 WorldSettings도 둔다. 게임 World는 두지 않는다.
+        ObjectHandle settingsActor = world->LevelWorldSettings(created.Value());
+        if (settingsActor.IsNull()) {
+            SpawnParams params;
+            params.level = created.Value();
+            auto spawned = world->SpawnActor<WorldSettings>(params);
+            if (!spawned) {
+                return false;
+            }
+
+            settingsActor = spawned.Value();
+        }
+
+        if (!world->With<WorldSettings>(settingsActor, [](WorldSettings& value) noexcept {
                 value.streaming.enabled = true;
             })) {
             return false;
@@ -562,8 +582,8 @@ struct AttachFixture {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
-    TypeRegistrationToken fieldTokens[2] = {};
-    usize fieldTokenCount = 0;
+    TypeRegistrationToken testTokens[3] = {};
+    usize testTokenCount = 0;
     bool registered = false;
     bool ready = false;
     uint64 levelCount = 0;

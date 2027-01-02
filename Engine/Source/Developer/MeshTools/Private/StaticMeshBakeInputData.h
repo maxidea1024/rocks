@@ -1,5 +1,6 @@
 #pragma once
 
+#include "StaticMeshBakeDisplacementData.h"
 #include "StaticMeshLodInputs.h"
 
 #include <Core/Containers/Array.h>
@@ -28,12 +29,14 @@ struct StaticMeshBakeLodInput {
 
 struct StaticMeshBakeInputData {
     explicit StaticMeshBakeInputData(Allocator& allocator) noexcept
-        : lods(allocator), slotNames(allocator) {
+        : lods(allocator), slotNames(allocator), displacement(allocator) {
     }
 
     Array<StaticMeshBakeLodInput> lods;
     // 머티리얼 슬롯마다의 importedSlotName이다.
     Array<String> slotNames;
+    // LOD 0을 미는 높이 그림이다. sources가 비었으면 밀지 않는다(Docs/Design/Ignis 14.8.10절).
+    StaticMeshBakeDisplacementData displacement;
 };
 
 } // namespace rocks::mesh_cook

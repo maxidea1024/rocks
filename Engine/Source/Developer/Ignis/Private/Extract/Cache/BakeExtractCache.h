@@ -34,7 +34,8 @@ namespace rocks {
 //   ExtractBakeScene(world, options, second);   // 메시를 다시 짓지 않는다
 class ROCKS_IGNIS_API BakeExtractCache {
 public:
-    // 간직하는 메시 정점의 상한이다. 넘으면 큰 메시부터 버린다.
+    // 간직하는 메시 정점의 상한이다. 넘으면 큰 메시부터 버린다. 다시 만들기가 훨씬 비싼 조립 메시는
+    // 다른 것이 남지 않았을 때 버린다.
     static constexpr uint64 MaxMeshBytes = 1ull << 30;
 
     BakeExtractCache() noexcept;
@@ -45,7 +46,8 @@ public:
     // 새 추출을 시작한다. 달라진 에셋에 기댄 것을 버린다. 게임 스레드에서 부른다. 오류: 할당 실패.
     Result<void> Begin(const EditorPackageSet& packages) noexcept;
 
-    // 메시가 maxBytes를 넘으면 큰 것부터 버리고, 쓰는 조합이 없는 번역을 버린다.
+    // 메시가 maxBytes를 넘으면 큰 것부터(조립 메시는 마지막에) 버리고, 쓰는 조합이 없는 번역을
+    // 버린다.
     void Trim(uint64 maxBytes) noexcept;
 
     // 메시 에셋마다다.

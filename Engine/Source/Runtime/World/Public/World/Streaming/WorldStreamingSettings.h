@@ -7,6 +7,7 @@
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
+#include <World/Streaming/HlodGridSettings.h>
 #include <World/Streaming/StreamingGrid.h>
 #include <World/Streaming/WorldLayerEntry.h>
 #include <World/Streaming/WorldLayerOperator.h>
@@ -36,7 +37,7 @@ struct WorldStreamingSettings {
         : additionalGrids(allocator), layers(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          baseNavigationLayers(allocator)
+          baseNavigationLayers(allocator), defaultHlodLayer(allocator), hlodGrids(allocator)
 #endif
     {
     }
@@ -76,6 +77,20 @@ struct WorldStreamingSettings {
     ROCKS_PROPERTY(Edit, Advanced, Category = "World Layers",
                    Help = "How the layers of a cell with several layers combine.")
     WorldLayerOperator layerOperator = WorldLayerOperator::Or;
+#if ROCKS_WITH_EDITOR_DATA
+    // 층을 고르지 않은 Actor의 HLOD 층(HlodLayerAsset — UE UWorldPartition::DefaultHLODLayer,
+    // Docs/Design/Hlod 2.2절)이다. 비면 그런 Actor는 HLOD가 없다. 굽기만 읽는다. 레벨 인스턴스로
+    // 넣은 안쪽 레벨의 값은 쓰지 않는다.
+    ROCKS_PROPERTY(EditorOnly, Edit, LazyLoad, Category = "HLOD",
+                   DisplayName = "Default HLOD Layer",
+                   Help = "HLOD layer of actors that do not pick one. Empty gives them no HLOD.")
+    SoftObjectRef<Object> defaultHlodLayer;
+    // HLOD 셀의 격자를 바꾼다. 없는 층은 자동 격자에 담긴다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Advanced, Category = "HLOD", DisplayName = "HLOD Grids",
+                   Help = "Cell sizes and ranges for chosen HLOD layers. Other layers use twice "
+                          "the values of the grid they stand in for.")
+    Array<HlodGridSettings> hlodGrids;
+#endif
 
     // 격자 수다(1 이상).
     uint32 GridCount() const noexcept {

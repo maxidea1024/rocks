@@ -48,15 +48,19 @@ CookDerivedEdges DeclaredEdges(const CookContext& context) noexcept {
     return CookDerivedEdges(*context.index, context.processors, context.profile);
 }
 
-// 레벨과 구운 안쪽 레벨이 저장 태그로 선언한 파생 에셋이다(id 순·중복 없음).
+// 레벨과 구운 안쪽 레벨이 저장 태그로 선언한 파생 에셋이다(id 순·중복 없음). skipped는 세지 않는다.
 Result<void> CollectDeclared(const CookContext& context,
                              Span<const UniquePtr<LevelEmbedSource>> embedded,
-                             Array<AssetId>& out) noexcept {
+                             const LevelEmbedSource* skipped, Array<AssetId>& out) noexcept {
     if (auto copied = out.TryAppend(context.derivedAssets); !copied) {
         return copied;
     }
 
     for (const UniquePtr<LevelEmbedSource>& source : embedded) {
+        if (source.Get() == skipped) {
+            continue;
+        }
+
         auto collected = DeclaredEdges(context).ForEach(
             source->context.entry->id,
             [&](AssetId derived) noexcept { return out.TryPushBack(derived); });
@@ -220,13 +224,21 @@ Result<void> CollectBodyDerivedAssets(ObjectRegistry& registry, const ObjectAcce
 
 Result<void> PlaceLevelDerivedAssets(const LevelBodyDerivedAssets& found,
                                      Span<const UniquePtr<LevelEmbedSource>> embedded,
-                                     Array<ObjectHandle>& references,
+                                     const LevelEmbedSource* hlod, Array<ObjectHandle>& references,
                                      Array<StreamingCellRecord>& cells) noexcept {
     using namespace level_derived_asset_cook;
     CookContext& context = *found.context;
     Array<AssetId> declared(*context.allocator);
-    if (auto collected = CollectDeclared(context, embedded, declared); !collected) {
+    if (auto collected = CollectDeclared(context, embedded, nullptr, declared); !collected) {
         return LevelCookFail(context, AssetDiagnosticCode::None, collected.Error());
+    }
+
+    // HLOD 레벨이 아닌 레벨이 선언한 것이다.
+    Array<AssetId> ordinary(*context.allocator);
+    if (hlod != nullptr) {
+        if (auto collected = CollectDeclared(context, embedded, hlod, ordinary); !collected) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, collected.Error());
+        }
     }
 
     if (auto noted = NoteUndeclared(found, embedded, declared.View()); !noted) {
@@ -252,7 +264,9 @@ Result<void> PlaceLevelDerivedAssets(const LevelBodyDerivedAssets& found,
         }
 
         const bool inMain = !found.bodies.IsEmpty() && Contains(found.bodies[0].View(), derived);
-        if (inCell && !inMain) {
+        const bool unused =
+            hlod != nullptr && !inMain && !inCell && !Contains(ordinary.View(), derived);
+        if ((inCell && !inMain) || unused) {
             continue;
         }
 

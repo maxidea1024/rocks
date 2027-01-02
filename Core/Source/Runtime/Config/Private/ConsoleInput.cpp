@@ -1211,8 +1211,8 @@ Result<ConsoleLineResult> ConfigContext::ExecuteConsoleLine(StringView line,
         return Result<ConsoleLineResult>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 출시 빌드에는 콘솔 입력이 없다(UE ALLOW_CONSOLE_IN_SHIPPING 기본 0).
-    if (state->releaseRules) {
+    // 출시 규칙은 타깃이 켠 때만 받는다(UE ALLOW_CONSOLE_IN_SHIPPING 기본 0).
+    if (!state->consoleInput) {
         return Result<ConsoleLineResult>::Failure(ErrorCode::Unsupported);
     }
 
@@ -1239,7 +1239,7 @@ Result<ConsoleLineResult> ConsoleInputPort::Execute(StringView line,
         return Result<ConsoleLineResult>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (channel_->releaseRules) {
+    if (!channel_->consoleInput) {
         return Result<ConsoleLineResult>::Failure(ErrorCode::Unsupported);
     }
 
@@ -1310,10 +1310,11 @@ Result<void> ConfigContext::FindConsoleNames(StringView text,
 Result<void> ConfigContext::BindCommandTarget(const cvar::detail::VarDefinition& command,
                                               void* target, const void* targetType,
                                               const void* expected) noexcept {
+    const bool cheat = cvar::HasFlag(command.flags, cvar::VarFlags::Cheat);
     // 출시 빌드의 치트 명령은 등록되지 않는다(성공하는 무동작 — 호출하는 쪽이 빌드마다 갈리지
     // 않게).
     if constexpr (IsReleaseBuild) {
-        if (cvar::HasFlag(command.flags, cvar::VarFlags::Cheat)) {
+        if (cheat) {
             return Result<void>::Success();
         }
     }
@@ -1331,6 +1332,11 @@ Result<void> ConfigContext::BindCommandTarget(const cvar::detail::VarDefinition&
             "context owner");
     }
 
+    // 개발 빌드의 출시 규칙도 출시 빌드와 같다(RegisterHandles가 등록하지 않는다).
+    if (cheat && state->releaseRules) {
+        return Result<void>::Success();
+    }
+
     for (const UniquePtr<detail::ConsoleCommandState>& registered : state->commands) {
         if (registered->definition != &command) {
             continue;
@@ -1346,6 +1352,30 @@ Result<void> ConfigContext::BindCommandTarget(const cvar::detail::VarDefinition&
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> ConfigContext::GetConsoleSettingSources(ConsoleSettingId id,
+                                                     Array<ConfigSourceRef>& out) const noexcept {
+    const ConfigState* state = state_.Get();
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (platform::CurrentThreadId() != state->owner) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (id.index >= state->settings.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const detail::ConsoleSettingState& setting = *state->settings[id.index];
+    if (detail::IsHidden(*state, setting.flags)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    out.Clear();
+    return detail::AppendSources(*state, detail::SourcesOf(*state, setting), out);
 }
 
 Result<void> ConfigContext::SetNetworkRole(NetworkRole role) noexcept {

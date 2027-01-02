@@ -469,6 +469,10 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             if (button && *button != interactionButton_) {
                 interaction_->OnOtherButtonDown(*button);
             }
+        } else if (event.type == ui::PointerEventType::Wheel) {
+            if (pointer) {
+                (void)interaction_->OnWheel(*pointer, event.wheel);
+            }
         } else if (event.type == ui::PointerEventType::Cancel) {
             LoseInteractionPress();
         }
@@ -682,6 +686,14 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         if (marquee_ == MarqueeState::Active) {
             reply.handled = true;
             return reply;
+        }
+
+        if (interaction_ != nullptr && !pressOpen_) {
+            const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+            if (pointer && interaction_->OnWheel(*pointer, event.wheel)) {
+                reply.handled = true;
+                return reply;
+            }
         }
 
         const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
@@ -952,6 +964,22 @@ void EditorViewportView::TrackPointer(const Optional<EditorViewportPointer>& poi
     if (Visualization().FollowsPointer()) {
         MarkChanged();
     }
+}
+
+SceneViewCamera EditorViewportView::ShownCamera() const noexcept {
+    const EditorViewportCamera& camera = navigation_.Camera();
+    SceneViewCamera shown;
+    shown.location = camera.ViewLocation();
+    shown.rotation = camera.ViewRotation();
+    shown.fovDegrees = camera.fovDegrees;
+    shown.size = pixelSize_;
+    if (!camera.IsPerspective()) {
+        // 배치 전이면 폭을 모르므로 한 픽셀의 길이만 남는다.
+        shown.orthoWidth =
+            camera.OrthoUnitsPerPixel() * static_cast<double>(pixelSize_.x > 0 ? pixelSize_.x : 1);
+    }
+
+    return shown;
 }
 
 Optional<IntVec2> EditorViewportView::PixelAt(Vec2 position) const noexcept {

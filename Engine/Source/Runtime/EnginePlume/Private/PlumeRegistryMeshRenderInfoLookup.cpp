@@ -36,13 +36,25 @@ usize RenderInfoSlotCount(const StaticMesh& mesh) noexcept {
     return count;
 }
 
+// LOD마다 화면 크기를 채운다. 오류: OutOfMemory.
+Result<void> RenderInfoLods(const StaticMesh& mesh, PlumeMeshRenderInfo& out) noexcept {
+    const Span<const StaticMeshRenderLod> lods = mesh.renderData.lods.View();
+    if (auto reserved = out.lodScreenSizes.TryReserve(lods.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const StaticMeshRenderLod& lod : lods) {
+        (void)out.lodScreenSizes.TryPushBack(lod.screenSize);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 FindResult PlumeRegistryMeshRenderInfoLookup::Find(ObjectHandle mesh,
                                                    PlumeMeshRenderInfo& out) const noexcept {
-    out.lodCount = 0;
-    out.minLod = 0;
-    out.slots.Clear();
+    out.Clear();
     if (mesh.IsNull()) {
         return FindResult::Success(PlumeMeshRenderInfoStatus::NotFound);
     }
@@ -84,6 +96,12 @@ FindResult PlumeRegistryMeshRenderInfoLookup::Find(ObjectHandle mesh,
         }
     }
 
+    // LOD마다 화면 크기다(10.21.5절 — 메시 행의 StaticMeshLoadInfo.lodScreenSizes와 같은 출처).
+    if (auto filled = RenderInfoLods(found, out); !filled) {
+        out.Clear();
+        return FindResult::Failure(filled.Error());
+    }
+
     out.lodCount = static_cast<int32>(found.renderData.lods.Size());
     out.minLod = found.minLod.defaultValue;
     return FindResult::Success(PlumeMeshRenderInfoStatus::Found);
@@ -95,6 +113,19 @@ bool PlumeRegistryMeshRenderInfoLookup::IsMaterial(ObjectHandle object) const no
     }
 
     auto borrowed = registry_.Resolve<MaterialBase>(registry_.OwnerAccess(), object);
+    if (!borrowed) {
+        return false;
+    }
+
+    return static_cast<bool>(borrowed.Value().Get());
+}
+
+bool PlumeRegistryMeshRenderInfoLookup::IsLiveMesh(ObjectHandle mesh) const noexcept {
+    if (mesh.IsNull()) {
+        return false;
+    }
+
+    auto borrowed = registry_.Resolve<StaticMesh>(registry_.OwnerAccess(), mesh);
     if (!borrowed) {
         return false;
     }

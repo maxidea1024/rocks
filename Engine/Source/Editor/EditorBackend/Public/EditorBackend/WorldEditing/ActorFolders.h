@@ -38,7 +38,10 @@ enum class ActorFolderMoveIssue : uint8 {
     IntoItself,
     // 그 부모에 같은 이름의 폴더가 있다("A folder called … already exists at this level"). 끌어
     // 놓기는 막고 MoveTo는 번호를 올려 옮긴다(UE와 같다).
-    NameExists
+    NameExists,
+    // 레벨에 놓은 prefab 인스턴스의 Actor다. 폴더 판정(CheckMove)은 내지 않고 Actor를 함께 보는
+    // 쪽이 낸다.
+    PlacedPrefab
 };
 
 // 폴더 명령의 대상이다. 모두 같은 World 문서의 것이다.

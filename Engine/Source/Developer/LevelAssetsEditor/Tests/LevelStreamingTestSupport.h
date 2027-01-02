@@ -205,7 +205,8 @@ struct DescriptorScene {
         return set.MarkDirty(FixedId(id)) && set.Save(FixedId(id), lock, EditorSaveOptions{});
     }
 
-    bool StartWorld(uint64 salt) noexcept {
+    // navigation이 있으면 레벨을 열기 전에 World에 꽂는다(World보다 오래 산다).
+    bool StartWorld(uint64 salt, NavigationSystem* navigation = nullptr) noexcept {
         WorldDesc desc;
         desc.name = "LevelStreamingDescriptors";
         desc.kind = WorldKind::Editor;
@@ -218,6 +219,10 @@ struct DescriptorScene {
         }
 
         world = Move(made.Value());
+        if (navigation != nullptr && !world->SetNavigationSystem(navigation)) {
+            return false;
+        }
+
         LevelPlacementHooks table;
         table.spawn = &SpawnNone;
         if (!world->BindLevelPlacementHooks(GeneratedType<SavePlacement>::Id(), table)) {

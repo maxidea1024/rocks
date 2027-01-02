@@ -1,0 +1,70 @@
+struct Part {
+    var Marks: Array<int> = [];
+    var Spot: vec3 = vec3(0.0, 0.0, 0.0);
+}
+
+struct Item {
+    var Id: int = 0;
+    var Count: int = 0;
+    var Inner: Part = Part();
+}
+
+fn SetAxis(index: int, value: float): Array<vec3> {
+    var points = [vec3(1.0, 2.0, 3.0), vec3(4.0, 5.0, 6.0)];
+    points[index].Y = value;
+    points[index].X += value;
+    return points;
+}
+
+fn SetCount(index: int): Array<int> {
+    var items = [Item(Id: 1, Count: 10), Item(Id: 2, Count: 20)];
+    items[index].Count = 5;
+    items[index].Count += 2;
+    items[index].Count *= 3;
+    return [items[0]?.Count ?? -1, items[1]?.Count ?? -1];
+}
+
+fn SetNested(row: int, column: int): Array<Array<int>> {
+    var grid = [[1, 2], [3, 4]];
+    grid[row][column] = 9;
+    grid[row].Add(8);
+    return grid;
+}
+
+fn SetDeep(): string {
+    var items = [Item(), Item()];
+    items[1].Inner.Marks.Add(4);
+    items[1].Inner.Marks.Add(5);
+    items[1].Inner.Marks[0] = 6;
+    items[1].Inner.Spot.Z = 2.0;
+    let first = items[0]?.Inner?.Marks ?? [];
+    let second = items[1]?.Inner?.Marks ?? [];
+    let spot = items[1]?.Inner?.Spot ?? vec3(0.0, 0.0, 0.0);
+    return "${first.Count} ${second.Count} ${second[0] ?? -1} ${spot.Z}";
+}
+
+fn SetNamed(name: string): Map<string, Array<int>> {
+    var lists: Map<string, Array<int>> = ["a": [1], "b": []];
+    lists[name].Add(7);
+    return lists;
+}
+
+fn KeepsCopy(): string {
+    var items = [Item(Id: 1, Count: 1)];
+    let copy = items;
+    items[0].Count = 2;
+    return "${copy[0]?.Count ?? -1} ${items[0]?.Count ?? -1}";
+}
+
+fn Next(calls: Array<int>): int {
+    return calls.Count;
+}
+
+fn KeyOnce(): Array<int> {
+    var calls: Array<int> = [0];
+    var items = [Item(), Item(), Item()];
+    items[Next(calls)].Count += Next(calls) + 1;
+    calls.Add(1);
+    items[Next(calls)].Count = 7;
+    return [items[0]?.Count ?? -1, items[1]?.Count ?? -1, items[2]?.Count ?? -1];
+}

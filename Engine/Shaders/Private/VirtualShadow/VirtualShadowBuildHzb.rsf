@@ -1,0 +1,74 @@
+// 페이지의 HZB를 만든다(엔진 셰이더 타입 VirtualShadowBuildHzbCompute — Docs/Design/VirtualShadows 11.1·11.4절). group의 x가
+// 페이지 안의 타일(원본 32 × 32 texel), y가 VirtualShadowSelectHzbCompute가 만든 목록의 자리다. group 하나가 mip 다섯을 한
+// 번에 쓴다: 16 × 16 texel부터 1 × 1까지다.
+//
+// 풀의 깊이는 가까울수록 크고 0이 비어 있는 것이다. 가장 먼 것은 최솟값이다. 음이 아닌 float의 bit는 크기의 차례와 같아서
+// uint로 견준다.
+//
+// root 상수는 VirtualShadowSelectHzb.rsf와 같다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Shared/VirtualShadowPageLayout.h"
+#include "/Engine/Generated/RendererShaders/VirtualShadowHzbConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowHzbParameters.rsh"
+
+static const uint HzbTileSide = VirtualShadowHzbTileTexels / 2u;
+
+groupshared uint FurthestDepths[HzbTileSide * HzbTileSide];
+
+void WriteVirtualShadowHzb(uint mip, uint2 texel, uint depth) {
+    const float value = asfloat(depth);
+    if (mip == 0u) {
+        virtualShadowHzbMip0[texel] = value;
+    } else if (mip == 1u) {
+        virtualShadowHzbMip1[texel] = value;
+    } else if (mip == 2u) {
+        virtualShadowHzbMip2[texel] = value;
+    } else if (mip == 3u) {
+        virtualShadowHzbMip3[texel] = value;
+    } else {
+        virtualShadowHzbMip4[texel] = value;
+    }
+}
+
+uint FurthestOf(uint4 depths) {
+    return min(min(depths.x, depths.y), min(depths.z, depths.w));
+}
+
+uint LoadVirtualShadowDepth(uint2 texel, uint layer) {
+    return virtualShadowPool.Load(int4(texel, layer, 0));
+}
+
+[numthreads(16, 16, 1)]
+void VirtualShadowBuildHzbCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID,
+                                  uint groupIndex : SV_GroupIndex) {
+    const uint item = virtualShadowHzbPages.Load(groupId.y * 4u);
+    const uint page = item & ((1u << VirtualShadowHzbLayerShift) - 1u);
+    const uint layer = item >> VirtualShadowHzbLayerShift;
+    const uint row = VirtualShadowHzb.virtualShadowHzbRun.y;
+    const uint2 thread = threadId.xy;
+    const uint2 target = uint2(page % row, page / row) * VirtualShadowHzbPageTexels +
+                         uint2(groupId.x % 4u, groupId.x / 4u) * HzbTileSide + thread;
+    const uint2 source = target * 2u;
+    uint depth = FurthestOf(uint4(LoadVirtualShadowDepth(source, layer), LoadVirtualShadowDepth(source + uint2(1u, 0u), layer),
+                                  LoadVirtualShadowDepth(source + uint2(0u, 1u), layer),
+                                  LoadVirtualShadowDepth(source + uint2(1u, 1u), layer)));
+    WriteVirtualShadowHzb(0u, target, depth);
+    FurthestDepths[groupIndex] = depth;
+    [unroll] for (uint mip = 1u; mip < VirtualShadowHzbMips; ++mip) {
+        GroupMemoryBarrierWithGroupSync();
+        // 이 mip의 texel을 맡는 thread만 자기 칸에 쓴다. 읽는 칸 셋은 이번에 아무도 쓰지 않는다.
+        const uint spacing = 1u << mip;
+        if (all((thread & (spacing - 1u)) == 0u)) {
+            const uint right = spacing / 2u;
+            const uint down = right * HzbTileSide;
+            depth = FurthestOf(uint4(depth, FurthestDepths[groupIndex + right], FurthestDepths[groupIndex + down],
+                                     FurthestDepths[groupIndex + down + right]));
+            WriteVirtualShadowHzb(mip, target >> mip, depth);
+            FurthestDepths[groupIndex] = depth;
+        }
+    }
+
+    if (groupId.x == 0u && groupIndex == 0u) {
+        virtualShadowRecords.Store((page * VirtualShadowRecordWords + VirtualShadowRecordHzb) * 4u, VirtualShadowHzbReady);
+    }
+}

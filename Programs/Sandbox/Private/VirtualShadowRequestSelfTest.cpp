@@ -28,6 +28,7 @@
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
 #include <Renderer/VirtualShadowRequestGpu.h>
+#include <Renderer/VirtualShadowSettings.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <Shared/VirtualShadowPageLayout.h>
@@ -40,6 +41,8 @@ using render::RenderLightKind;
 using ::sandbox::VirtualShadowRequestExpectation;
 using ::sandbox::VirtualShadowRequestLight;
 using ::sandbox::VirtualShadowRequestPixel;
+
+TraceScopeName FlagsCopyPass("SelfTest.VirtualShadowMarkedCells");
 
 // view 사각형은 텍스처의 구석이 아니고 크기가 홀수다.
 constexpr IntVec2 ViewMin(6, 3);
@@ -131,6 +134,9 @@ private:
     bool CommitView() noexcept;
     bool AddRequest(render::RenderGraph& graph,
                     const render::VirtualShadowPageBuffers& pages) noexcept;
+    // 플래그 버퍼의 지금 내용을 새 버퍼에 복사한다.
+    bool CopyFlags(render::RenderGraph& graph, render::GraphBuffer flags,
+                   render::GraphBuffer& out) noexcept;
     bool Record() noexcept;
     bool ReadWords(render::RenderHandle handle, usize count) noexcept;
     void CheckDifference(const VirtualShadowRequestExpectation::Difference& difference,
@@ -163,6 +169,8 @@ private:
     render::RenderHandle requests_;
     render::RenderHandle flags_;
     render::RenderHandle state_;
+    render::VirtualShadowScreen screen_;
+    bool copied_ = false;
     uint32 round_ = 0;
     uint32 failures_ = 0;
     // 모든 판의 합이다. 시험이 빈 채로 통과하지 않게 한다.
@@ -255,6 +263,7 @@ bool RequestTest::BuildView() noexcept {
     }
 
     view_ = view.Value();
+    screen_ = render::VirtualShadowScreenOf(view_, render::VirtualShadowSettings{});
     return true;
 }
 
@@ -345,6 +354,8 @@ VirtualShadowRequestPixel RequestTest::PixelAt(IntVec2 pixel, float depth) const
         render::VirtualShadowPixelSize(view_, Dot(wanted.position, render::ViewForwardOf(view_)));
     const IntVec2 thread(pixel.x / static_cast<int32>(RequestStride),
                          pixel.y / static_cast<int32>(RequestStride));
+    wanted.representative = pixel.x % static_cast<int32>(RequestStride) == 0 &&
+                            pixel.y % static_cast<int32>(RequestStride) == 0;
     wanted.side = Vec2d((thread.x & 1) * 2.0 - 1.0, (thread.y & 1) * 2.0 - 1.0);
     return wanted;
 }
@@ -416,17 +427,15 @@ void RequestTest::BuildScene() noexcept {
                 scene_.gbufferB[index * 4 + channel] = texels.b[channel];
             }
 
-            // 사각형 밖과 건너뛰는 화소도 채워, 셰이더가 다른 화소를 읽으면 드러나게 한다.
+            // 사각형 밖도 채워, 셰이더가 다른 화소를 읽으면 드러나게 한다.
             const bool inside =
                 pixel.x >= 0 && pixel.y >= 0 && pixel.x < ViewSize.x && pixel.y < ViewSize.y;
-            const bool visited = inside && pixel.x % static_cast<int32>(RequestStride) == 0 &&
-                                 pixel.y % static_cast<int32>(RequestStride) == 0;
-            if (visited && !sky) {
+            if (inside && !sky) {
                 ExpectPixel(pixel, texels, depth);
             }
 
             // 하늘과 빛을 받지 않는 화소 위의 물도 요청한다.
-            if (visited && HasWater() && water > 0.0f) {
+            if (inside && HasWater() && water > 0.0f) {
                 const bool hidden = water < depth;
                 waterPixels_ += hidden ? 0u : 1u;
                 hiddenWaterPixels_ += hidden ? 1u : 0u;
@@ -549,6 +558,34 @@ bool RequestTest::AddRequest(render::RenderGraph& graph,
     return render::AddVirtualShadowRequestPass(graph, cache_, shaders_, request_, inputs).IsOk();
 }
 
+bool RequestTest::CopyFlags(render::RenderGraph& graph, render::GraphBuffer flags,
+                            render::GraphBuffer& out) noexcept {
+    graphics::BufferDesc desc;
+    desc.size = usize{maps_.FlagWords()} * sizeof(uint32);
+    desc.usage = graphics::BufferUsage::ShaderRead;
+    auto copy = graph.CreateBuffer(desc, "SelfTest.MarkedCells");
+    if (!copy) {
+        return false;
+    }
+
+    out = copy.Value();
+    const render::GraphBuffer target = out;
+    const uint64 bytes = desc.size;
+    copied_ = false;
+    bool* const copied = &copied_;
+    render::GraphPassAccesses accesses(graph);
+    accesses.Buffer(flags, graphics::ResourceAccess::CopySource)
+        .Buffer(target, graphics::ResourceAccess::CopyDestination);
+    return graph
+        .AddPass(FlagsCopyPass, render::GraphPassKind::Copy, render::GraphPassFlags::None, accesses,
+                 [flags, target, bytes, copied](render::GraphPassContext& pass) noexcept {
+                     *copied = pass.Commands()
+                                   .CopyBuffer(pass.Buffer(target), 0, pass.Buffer(flags), 0, bytes)
+                                   .IsOk();
+                 })
+        .IsOk();
+}
+
 bool RequestTest::Record() noexcept {
     render::RenderGraphDesc graphDesc;
     graphDesc.device = &device_;
@@ -570,7 +607,7 @@ bool RequestTest::Record() noexcept {
         return false;
     }
 
-    auto buffers = pages_.BeginView(frame, 0, render::VirtualShadowScreenOf(view_, 0.5f));
+    auto buffers = pages_.BeginView(frame, 0, screen_);
     if (!Check(buffers.IsOk(), "the view begins") ||
         !Check(AddRequest(graph, buffers.Value()), "the request pass is added")) {
         return false;
@@ -582,10 +619,13 @@ bool RequestTest::Record() noexcept {
         out = exported ? exported.Value() : render::RenderHandle{};
         return exported.IsOk();
     };
-    const bool ended = pages_.FinishView(frame, {}).IsOk() &&
+    // FinishView는 없는 페이지의 칸을 성긴 맵으로 옮긴다. 화소가 켠 칸만 보도록 먼저 복사해 둔다.
+    render::GraphBuffer marked;
+    const bool ended = CopyFlags(graph, buffers.Value().flags, marked) &&
+                       pages_.FinishView(frame, {}, {}).IsOk() &&
                        exportBuffer(buffers.Value().requests, requests_) &&
-                       exportBuffer(buffers.Value().flags, flags_) &&
-                       exportBuffer(pages_.State(), state_) && pages_.EndFrame(frame).IsOk();
+                       exportBuffer(marked, flags_) && exportBuffer(pages_.State(), state_) &&
+                       pages_.EndFrame(frame).IsOk();
     if (!Check(ended, "the page passes are recorded")) {
         return false;
     }
@@ -596,7 +636,8 @@ bool RequestTest::Record() noexcept {
                graph.LastError().Data());
     }
 
-    return Check(executed.IsOk() && device_.WaitIdle().IsOk(), "the graph executes");
+    return Check(executed.IsOk() && device_.WaitIdle().IsOk(), "the graph executes") &&
+           Check(copied_, "the marked cells are copied");
 }
 
 bool RequestTest::ReadWords(render::RenderHandle handle, usize count) noexcept {
@@ -612,8 +653,7 @@ bool RequestTest::ReadWords(render::RenderHandle handle, usize count) noexcept {
 
 void RequestTest::CheckDifference(const VirtualShadowRequestExpectation::Difference& difference,
                                   const char* what) noexcept {
-    // 어느 쪽이어도 되는 것이 많으면 시험이 틀린 요청을 놓친다. 투과하는 화소가 페이지의 경계에
-    // 걸치면 mask 아홉 페이지가 함께 애매해지므로 여유를 둔다.
+    // 어느 쪽이어도 되는 것이 많으면 시험이 틀린 요청을 놓친다.
     constexpr uint32 UncertainShare = 10;
     const bool same = difference.missing == 0 && difference.unexpected == 0 &&
                       difference.uncertain * UncertainShare <= difference.marked;
@@ -666,12 +706,8 @@ void RequestTest::RunRound() noexcept {
         ok = BuildMaps() && BuildMaps();
     }
 
-    const bool orthographic = view_.projection == render::ViewProjection::Orthographic;
-    ok =
-        ok &&
-        Check(
-            expected_.Begin(maps_, view_.cameraLocation, orthographic, IncludesCoarseOnly()).IsOk(),
-            "the expected requests allocate");
+    ok = ok && Check(expected_.Begin(maps_, screen_, IncludesCoarseOnly()).IsOk(),
+                     "the expected requests allocate");
     if (ok) {
         BuildScene();
         if (CommitView() && Record()) {

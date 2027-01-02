@@ -80,6 +80,12 @@ FrontModifier PlumeScriptTranslator::ModifierOf(StringView text, Name& source, G
 }
 
 bool PlumeScriptTranslator::EventOverwritesModifier(FrontModifier modifier) const noexcept {
+    // 시뮬레이션 단계는 수식 열을 덮어쓰지 않는다(UE SimStage bCopyPreviousParams 거짓 —
+    // 08.32.6절).
+    if (stage_) {
+        return false;
+    }
+
     if (modifier == FrontModifier::Previous) {
         return request_.eventSpawn;
     }
@@ -195,8 +201,8 @@ uint32 PlumeScriptTranslator::ReadModified(Name name, StringView text, FrontModi
 
     // 이 단계가 커밋하는 수식 속성은 쓰는 속성처럼 layout에 모은다(생성은 둘, 갱신은 Previous,
     // 처리기는 끝에 덮어쓰는 열 — 08.21.3절).
-    const bool commits =
-        event_ ? EventOverwritesModifier(modifier) : spawn_ || modifier == FrontModifier::Previous;
+    const bool commits = event_ || stage_ ? EventOverwritesModifier(modifier)
+                                          : spawn_ || modifier == FrontModifier::Previous;
     if (commits && !NoteCommitted(name, type)) {
         return ErrorValue();
     }
@@ -216,8 +222,9 @@ uint32 PlumeScriptTranslator::ReadModified(Name name, StringView text, FrontModi
     }
 
     // 갱신 단계: Previous는 원본의 데이터셋 입력, Initial은 수식 속성 자체의 데이터셋 입력이다.
-    // 처리기는 둘 다 저장된 열 그대로다(갱신의 Previous 바꿈 없음 — 08.21.3절).
-    const bool previous = modifier == FrontModifier::Previous && !event_;
+    // 처리기·시뮬레이션 단계는 둘 다 저장된 열 그대로다(갱신의 Previous 바꿈 없음 — 08.21.3절·
+    // 08.32.6절).
+    const bool previous = modifier == FrontModifier::Previous && !event_ && !stage_;
     const FrontAttribute* attribute = previous ? FindAttribute(source) : own;
     if (attribute == nullptr) {
         if (collect_ || Discarded(previous ? source : name)) {
@@ -266,7 +273,7 @@ uint32 PlumeScriptTranslator::CommitModified(const FrontAttribute& attribute,
     // 처리기는 덮어쓰지 않는 열을 입력 그대로 넘기고(attributesWritten에 없다), 덮어쓰는 열은
     // 끝의 원본 값이다(쓴 값, 없으면 원본 입력 — UE HandlePreviousValuesForSpawn·
     // EventSpawnInitialAttribWrites, 08.21.3절).
-    if (event_ && !EventOverwritesModifier(modifier)) {
+    if ((event_ || stage_) && !EventOverwritesModifier(modifier)) {
         return AttributeInput(attribute);
     }
 

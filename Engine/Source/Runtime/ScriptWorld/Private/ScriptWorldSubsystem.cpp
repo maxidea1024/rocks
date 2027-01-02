@@ -31,8 +31,9 @@ bool WantsScripts(const void* owner) noexcept {
            world.FindOuterSubsystem(SubsystemKeyOf<ScriptSession>()) != nullptr;
 }
 
-constexpr EngineStage ScriptStages[] = {EngineStage::ScriptInput, EngineStage::ScriptFixedResume,
-                                        EngineStage::ScriptResume, EngineStage::ScriptFrameEnd};
+constexpr EngineStage ScriptStages[] = {EngineStage::ScriptInput, EngineStage::ScriptStarted,
+                                        EngineStage::ScriptFixedResume, EngineStage::ScriptResume,
+                                        EngineStage::ScriptFrameEnd};
 
 // 자리 콜백의 runtime이다(묶음이 풀렸으면 nullptr — 자리는 Shutdown이 먼저 비우므로 계약 밖).
 ScriptRuntime* RuntimeOf(void* user) noexcept {
@@ -245,8 +246,10 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
         return created;
     }
 
-    constexpr EngineStageFunction Functions[] = {&RunInput, &RunFixedResume, &RunResume,
-                                                 &RunFrameEnd};
+    constexpr EngineStageFunction Functions[] = {&RunInput, &RunStarted, &RunFixedResume,
+                                                 &RunResume, &RunFrameEnd};
+    static_assert(sizeof(Functions) / sizeof(Functions[0]) ==
+                  sizeof(ScriptStages) / sizeof(ScriptStages[0]));
     for (usize index = 0; index < sizeof(ScriptStages) / sizeof(ScriptStages[0]); ++index) {
         if (auto staged = world.SetEngineStage(ScriptStages[index], Functions[index], this);
             !staged) {
@@ -318,6 +321,7 @@ void ScriptWorldSubsystem::Unwind(World& world) noexcept {
         // 뒤의 GC 회수 중 관찰자가 이 subsystem·World를 부르지 않게 뗀다(runtime은 EndWorld가
         // 놓는다).
         runtime->SetStartObserver(nullptr, nullptr);
+        runtime->SetStartBeginObserver(nullptr, nullptr);
         runtime->SetTickStateObserver(nullptr, nullptr);
         runtime->SetRevisionObserver(nullptr, nullptr);
         // 스크립트 hook이 모두 끝났다: bridge가 쥔 객체 루트를 Registry 종료 전에 놓는다.
@@ -947,6 +951,20 @@ Result<void> ScriptWorldSubsystem::RunInput(World& world, const TickContext& con
     }
 
     return started;
+}
+
+Result<void> ScriptWorldSubsystem::RunStarted(World& world, const TickContext& context,
+                                              void* user) noexcept {
+    static_cast<void>(world);
+    static_cast<void>(context);
+    ScriptRuntime* runtime = RuntimeOf(user);
+    if (runtime == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto ran = runtime->RunWaitingRpcs();
+    runtime->SettleStarts();
+    return ran;
 }
 
 Result<void> ScriptWorldSubsystem::RunFixedResume(World& world, const TickContext& context,

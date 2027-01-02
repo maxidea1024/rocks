@@ -20,6 +20,7 @@
 #include <World/ActorReplication.h>
 #include <World/Component.h>
 #include <World/Physics/HitResult.h>
+#include <World/Physics/SpawnCollisionMethod.h>
 #include <World/Pointer/PointerHit.h>
 #include <World/WorldTypes.h>
 
@@ -33,6 +34,7 @@ namespace detail {
 struct LevelGraphTestAccess;
 struct LevelStripAccess;
 struct EntityRemapAccess;
+class VanishedComponentRelocation;
 } // namespace detail
 
 class ActorDuplicateContext;
@@ -142,7 +144,7 @@ public:
           tags_(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          label_(allocator), worldLayers_(allocator)
+          label_(allocator), worldLayers_(allocator), hlodLayer_(allocator)
 #endif
     {
     }
@@ -194,6 +196,23 @@ public:
 
     void SetSavesWithWorld(bool saves) noexcept {
         savesWithWorld_ = saves;
+    }
+
+    // 게임 중에 만드는 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절 — UE
+    // SpawnCollisionHandlingMethod). 기본은 AlwaysSpawn이고 Pawn은 AdjustOrFail이다.
+    // SpawnParams::spawnCollision이 Default가 아니면 그것이 이긴다. Spawn이 끝난 뒤에는 읽지
+    // 않는다. 레벨에 놓인 Actor, 복제로 받은 Actor, 저장에서 되살린 Actor에는 쓰지 않는다.
+    //
+    // 사용 예(클래스 기본값은 생성자에서, 하나만 바꿀 때는 FinishSpawning 앞에서):
+    //   Crate::Crate(Allocator& allocator) noexcept : Actor(allocator) {
+    //       SetSpawnCollision(SpawnCollisionMethod::AdjustOrSpawn);
+    //   }
+    SpawnCollisionMethod SpawnCollision() const noexcept {
+        return spawnCollision_;
+    }
+
+    void SetSpawnCollision(SpawnCollisionMethod method) noexcept {
+        spawnCollision_ = method;
     }
 
     // World에 기록된 현재 수명 단계다. World 연결 전이면 Constructed다.
@@ -403,6 +422,15 @@ public:
     //   actor.SetTemporarilyHiddenInEditor(true);   // 편집 viewport에서 사라진다
     void SetTemporarilyHiddenInEditor(bool hidden) noexcept;
 
+    // IsListedInOutliner의 기본 답을 바꾼다(UE bListedInSceneOutliner —
+    // Docs/Design/RocksStrata 24.5절 세부 14). 클래스는 아무것이나 될 수 있지만 다른 것의 일부로
+    // 다뤄야 하는 Actor(식생으로 놓은 Actor)를 가진 쪽이 쓴다. 저장, 복제, 되돌리기에 들지 않으므로
+    // 그 Actor가 새로 생길 때마다 다시 부른다. 가진 쪽이 없어지면 보통 Actor로 보인다.
+    //
+    // 사용 예:
+    //   actor.SetListedInOutliner(false);   // 목록에서 빠지고 고를 수 없다
+    void SetListedInOutliner(bool listed) noexcept;
+
     // 편집기가 잠시 보이는 Actor인지다(UE bIsEditorPreviewActor — SpawnParams::editorPreview로만
     // 정한다, Docs/Design/RocksStrata 42.10절 6). 저장과 World::ForEachActor에서 빠진다.
     bool IsEditorPreview() const noexcept {
@@ -473,6 +501,27 @@ public:
     //   (void)actor.SetWorldLayers(Span<const SoftObjectRef<Object>>(&nightLayer, 1));
     Result<void> SetWorldLayers(Span<const SoftObjectRef<Object>> layers) noexcept;
 
+    // --- HLOD 편집 값(Docs/Design/Hlod 2.3절 — UE AActor bEnableAutoLODGeneration·HLODLayer).
+    // HLOD 굽기만 읽는다. 쿠킹 본문·에디터 데이터 없는 빌드에는 없다 ---
+
+    // HLOD의 소스인지다. 거짓이면 이 Actor가 내려간 먼 셀에는 대신 그리는 것이 없다. Embedded 레벨
+    // 인스턴스 Actor가 거짓이면 안쪽 Actor도 모두 아니다.
+    bool IncludesInHlod() const noexcept {
+        return includeInHlod_;
+    }
+
+    // 오류: 파괴 요청된 Actor Destroyed.
+    Result<void> SetIncludeInHlod(bool include) noexcept;
+
+    // 고른 HLOD 층 에셋(HlodLayerAsset)이다. 비면 이 Actor가 든 레벨 인스턴스의 층, 그것도 비면
+    // 맵의 WorldStreamingSettings::defaultHlodLayer를 쓴다.
+    const SoftObjectRef<Object>& HlodLayer() const noexcept {
+        return hlodLayer_;
+    }
+
+    // 오류: 파괴 요청된 Actor Destroyed, 할당 실패(값은 그대로).
+    Result<void> SetHlodLayer(const SoftObjectRef<Object>& layer) noexcept;
+
     // 편집 가능 판정 hook이다(UE AActor::CanEditChange — CanChangeIsSpatiallyLoadedFlag). 공간
     // 로드를 막는 클래스의 spatiallyLoaded를 사용자·도구 편집에서 잠근다. 파생이 자기 CanEdit을
     // 선언하면 이것을 가리므로 Actor::CanEdit(query)도 함께 본다. 편집 진입점이 부른다.
@@ -488,9 +537,10 @@ public:
 
     // 에디터의 Outliner와 레벨 선택 명령이 이 Actor를 보이고 고르는지다(UE AActor::
     // IsListedInSceneOutliner — Docs/Design/RocksStrata 24.5절 세부 14). 거짓이면 어떤 길로도
-    // 선택되지 않는다. 사용자가 놓지 않은 Actor(맵 설정, 지형의 grass)가 재정의한다.
+    // 선택되지 않는다. 사용자가 놓지 않은 Actor(맵 설정, 지형의 grass)가 재정의한다. 기본은
+    // SetListedInOutliner의 값이다.
     virtual bool IsListedInOutliner() const noexcept {
-        return true;
+        return listedInOutliner_;
     }
 
     // 편집기가 이 Actor를 복제해도 되는지다(UE AActor::ShouldExport — Docs/Design/RocksStrata/
@@ -979,6 +1029,8 @@ private:
     friend struct detail::LevelStripAccess;
     // 복제 사본의 Entity ID를 다시 매긴다(WorldEntityRemap.cpp — LevelPackage 6.10절).
     friend struct detail::EntityRemapAccess;
+    // 선언이 사라진 root의 자리를 새 root에 준다(World/VanishedComponents.h).
+    friend class detail::VanishedComponentRelocation;
 
 protected:
     // --- 프레임워크 내부 hook(Docs/Design/EngineRuntime 17.8절 ERD19) ---
@@ -1128,6 +1180,13 @@ private:
                    Help = "Saves the actor with the world state when it was spawned during play. "
                           "Actors placed in a level are saved by their save fields instead.")
     bool savesWithWorld_ = false;
+    // 만드는 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절). Spawn이 한 번만 읽으므로
+    // 바꾸어도 할 일이 없다.
+    ROCKS_PROPERTY(Name = "spawnCollision", ScriptWritable, Edit, Advanced, Category = "Actor",
+                   DisplayName = "Spawn Collision Handling",
+                   Help = "What to do when the actor is spawned during play where something blocks "
+                          "it. Actors placed in a level always keep their place.")
+    SpawnCollisionMethod spawnCollision_ = SpawnCollisionMethod::AlwaysSpawn;
     // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "tags", Edit, Advanced, Category = "Actor",
                    Help = "Tags for grouping and finding actors.")
@@ -1158,6 +1217,17 @@ private:
     ROCKS_PROPERTY(EditorOnly, Edit, Name = "worldLayers", Category = "Actor Streaming",
                    Help = "World layers this actor belongs to.")
     Array<SoftObjectRef<Object>> worldLayers_;
+    // HLOD 칸 둘이다(Docs/Design/Hlod 2.3절 — label_처럼 편집 경로가 바로 쓴다).
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "includeInHlod", Category = "HLOD",
+                   DisplayName = "Include Actor in HLOD",
+                   Help = "Shows a simplified version of the actor while its streaming cell is "
+                          "not loaded.")
+    bool includeInHlod_ = true;
+    ROCKS_PROPERTY(EditorOnly, Edit, LazyLoad, Name = "hlodLayer", Category = "HLOD",
+                   DisplayName = "HLOD Layer", EnableIf = "includeInHlod",
+                   Help = "How the simplified version is made. Empty uses the default HLOD layer "
+                          "of the map.")
+    SoftObjectRef<Object> hlodLayer_;
 #endif
     // 편집기 임시 숨김이다(44.4.2절 1 — 리플렉션 필드가 아니라 저장·복제·Details에 없다). 자리는
     // 모든 빌드에 있고 쿠킹 빌드에서는 늘 거짓이다(리플렉션 선언은 조건 블록 안에 둘 수 없다 —
@@ -1166,6 +1236,8 @@ private:
     // 편집기가 잠시 보이는 Actor다(42.10절 6 — World가 Spawn 때 정한다). 위와 같은 까닭으로 자리는
     // 모든 빌드에 있다.
     ROCKS_NATIVE() bool editorPreview_ = false;
+    // Outliner에 보이는지다(SetListedInOutliner). 위와 같은 까닭으로 자리는 모든 빌드에 있다.
+    ROCKS_NATIVE() bool listedInOutliner_ = true;
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
     // 실행 중 API가 쥔 효과다(HoldEditEffect).

@@ -201,6 +201,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     levelEntry.Value()->streamingCell = options.streamingCell;
     levelEntry.Value()->baseNavigation =
         options.streamingCell == NoStreamingCell || options.baseNavigation;
+    levelEntry.Value()->hasNetKey = options.hasNetKey;
     levelEntry.Value()->lightingData = options.lightingData;
     // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
     levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};
@@ -224,6 +225,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
 
     report.actors = static_cast<uint32>(batch.actors.Size());
     report.droppedEntries = batch.droppedEntries + static_cast<uint32>(levelNulls);
+    report.brokenLinks = batch.brokenLinks;
 
     // --- 4. Level 배열 정리(29.2절 3 — 순서를 지킨다) ---
     // 관찰자 없는 World registry의 참조 API는 할당하지 않아 여기서는 실패하지 않는다. 실패하면
@@ -418,6 +420,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         entry.componentCount = batch.components.Size() - entry.firstComponent;
         if (entry.clearRoot) {
             ++batch.droppedEntries;
+            ++batch.brokenLinks;
         }
 
         if (auto pushed = batch.actors.TryPushBack(entry); !pushed) {
@@ -459,6 +462,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
             component.parent = ObjectHandle{};
             component.externalParent = false;
             ++batch.droppedEntries;
+            ++batch.brokenLinks;
         }
     }
 
@@ -873,7 +877,7 @@ uint32 World::FinishActorBatchLifetimes(detail::ActorBatch& batch,
         usize first = 0;
         for (usize group = 0; group < batch.groups.Size(); ++group) {
             const usize count = batch.groups[group].actorCount;
-            const bool finished = FinishActorGroup(batch, first, count);
+            const bool finished = FinishActorGroup(batch, group, first, count);
             if (!finished) {
                 ++failedGroups;
             }

@@ -890,6 +890,7 @@ struct LookupVisit {
     AssetId id{};
     AssetDiagnostic* failure = nullptr;
     bool composed = false;
+    NamePool* names = nullptr;
     SharedPtr<const PrefabArchetype> archetype;
 };
 
@@ -903,7 +904,7 @@ Result<void> VisitLookup(const Package& package, const PrefabAsset& asset, void*
 
     auto archetype =
         GetPrefabArchetype(*visit.cache, *visit.allocator, *visit.types, visit.configuration,
-                           package, asset, visit.id, visit.failure);
+                           package, asset, visit.id, visit.failure, visit.names);
     if (!archetype) {
         return Result<void>::Failure(archetype.Error());
     }
@@ -1159,6 +1160,7 @@ GetPrefabArchetypeById(PrefabArchetypeCache& cache, const PrefabResolveSources& 
     visit.configuration = configuration;
     visit.id = id;
     visit.failure = &local;
+    visit.names = sources.names;
     if (auto visited = sources.with(id, &prefab_resolve::VisitLookup, &visit, &local, sources.user);
         !visited) {
         return finish(Result<Out>::Failure(visited.Error()));

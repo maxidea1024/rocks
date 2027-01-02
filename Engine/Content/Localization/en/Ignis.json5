@@ -5,6 +5,9 @@
   "domain": "Ignis",
   "use": "tools",
   "texts": {
+    "Ignis.Diagnostic.AssemblyWithoutLightmap": {
+      "source": "A static mesh assembled from other meshes cannot have a lightmap, because its parts share the same lightmap UVs. It uses the volume lightmap instead. Set the component's lightmap type to Force Volumetric to hide this message."
+    },
     "Ignis.Diagnostic.BakeRefused": {
       "source": "Lighting cannot be built for the level."
     },

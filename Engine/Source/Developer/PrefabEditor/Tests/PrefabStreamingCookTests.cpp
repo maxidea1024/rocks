@@ -1,4 +1,5 @@
 #include "../../LevelAssetsEditor/Tests/CookedLevelTestSupport.h"
+#include "PrefabLayeredTestScene.h"
 #include "PrefabLevelCookTestRig.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
@@ -27,7 +28,9 @@ namespace {
 constexpr double DistantX = 1000000.0;
 
 // 배치 둘(FirstX·DistantX)과, 첫 배치의 part를 weak로 가리키는 SaveActor가 있는 레벨을 저장한다.
-bool SaveStreamedPlacements(PlacementScene& scene, bool streaming, Guid& keeperEntity) noexcept {
+// pointsToExtra면 part 대신 AuthorMarkedPrefab이 더한 SaveComponent를 가리킨다.
+bool SaveStreamedPlacements(PlacementScene& scene, bool streaming, Guid& keeperEntity,
+                            bool pointsToExtra = false) noexcept {
     EditorSide side(scene);
     if (!side.Start(2) || !side.Open()) {
         return false;
@@ -47,7 +50,9 @@ bool SaveStreamedPlacements(PlacementScene& scene, bool streaming, Guid& keeperE
         return false;
     }
 
-    const ObjectHandle part = PartOf(world, side.ActorOf(first.Value()));
+    const ObjectHandle placed = side.ActorOf(first.Value());
+    const ObjectHandle part =
+        pointsToExtra ? FindComponent<SaveComponent>(world, placed) : PartOf(world, placed);
     auto root = world.AddComponent<SaveComponent>(keeper.Value());
     auto probe = world.AddComponent<ExpandedReferenceProbe>(keeper.Value());
     if (part.IsNull() || !root || !probe) {
@@ -76,6 +81,18 @@ uint32 StaleWarnings(const CookOutput& out) noexcept {
             warning.warning && warning.code == AssetDiagnosticCode::StreamingPlacementStale;
         CHECK(!stale || warning.related == FixedId(PrefabId));
         count += stale ? 1 : 0;
+    }
+
+    return count;
+}
+
+// 저장할 때 찾지 못한 prefab 노드 참조의 경고 수다.
+uint32 MissingWarnings(const CookOutput& out) noexcept {
+    uint32 count = 0;
+    for (const CookDiagnostic& warning : out.warnings) {
+        count += warning.warning && warning.code == AssetDiagnosticCode::UnresolvedEntityReference
+                     ? 1
+                     : 0;
     }
 
     return count;
@@ -139,7 +156,9 @@ TEST(PrefabStreamingCook_PlacementsFollowTheirCells) {
 
     // 두 배치는 다른 셀이다. 첫 배치를 가리키는 Actor와 그 참조 행이 첫 배치의 셀에 있다.
     uint32 withKeeper = 0;
-    for (const StreamingCellRecord& cell : level->streamingCells) {
+    for (usize index = 0; index < level->streamingCells.Size(); ++index) {
+        StreamingCellRecord cell(scene.env.allocator);
+        REQUIRE(ReadStreamingCell(level->streamingCells, index, cell));
         PlacedBody body;
         REQUIRE(read(cell, body));
         CHECK(body.placements == 1);
@@ -164,7 +183,7 @@ TEST(PrefabStreamingCook_PlacementsFollowTheirCells) {
         CHECK(entry.asset != FixedId(PrefabId) || entry.kind == PackageDependencyKind::Soft);
     }
 
-    // 배치를 가리키는 Actor의 행에 배치 참조가 없으면 낡은 저장이다.
+    // 배치를 가리키는 Actor의 행에 배치 참조가 없으면 저장할 때 노드를 찾지 못한 참조로 본다.
     auto borrowed = scene.set->Registry().ResolveForWrite<LevelAsset>(
         scene.set->Access(), RepresentativeOf(*scene.set, LevelId));
     REQUIRE(borrowed);
@@ -179,9 +198,61 @@ TEST(PrefabStreamingCook_PlacementsFollowTheirCells) {
     }
 
     REQUIRE(edited);
-    CookOutput stale(scene.env.allocator);
-    CHECK(CookAsset(scene, cook.level, LevelId, stale).Error() == ErrorCode::CorruptData);
-    CHECK(stale.failure.code == AssetDiagnosticCode::StreamingDescriptorsStale);
+    CookOutput missing(scene.env.allocator);
+    REQUIRE(CookAsset(scene, cook.level, LevelId, missing));
+    CHECK(MissingWarnings(missing) == 1);
+}
+
+// 레벨이 가리키던 prefab 노드가 사라진 채 저장한 레벨도 쿠킹된다: 참조는 레벨 파일에 남고, 쿠킹은
+// 경고 하나다. 스트리밍을 켜지 않은 레벨은 배치를 나누지 않으므로 경고가 없다.
+TEST(PrefabStreamingCook_KeepsMissingReferences) {
+    for (const bool streaming : {true, false}) {
+        PlacementScene scene(streaming ? "prefab-streaming-missing"
+                                       : "prefab-streaming-missing-off");
+        REQUIRE(scene.ready);
+        Guid keeper;
+        REQUIRE(AuthorMarkedPrefab(scene, true));
+        REQUIRE(SaveStreamedPlacements(scene, streaming, keeper, true));
+        REQUIRE(RemoveExtraPart(scene));
+        for (int32 pass = 0; pass < 2; ++pass) {
+            EditorSide side(scene);
+            REQUIRE(side.Start(static_cast<uint64>(3 + pass)));
+            auto opened = side.Open();
+            REQUIRE(opened);
+            CHECK(opened.Value().keptReferences == 1 && !opened.Value().readOnly);
+            layered_test::LogCount saved("references to prefab nodes that are missing now");
+            REQUIRE(saved.started);
+            REQUIRE(side.Save());
+            CHECK(saved.Count() == 1);
+        }
+
+        CookRig cook(scene.env.allocator, scene.env.types);
+        REQUIRE(cook.ready);
+        CookOutput out(scene.env.allocator);
+        layered_test::LogCount logged("prefab nodes missing when the level was saved");
+        REQUIRE(logged.started);
+        REQUIRE(CookAsset(scene, cook.level, LevelId, out));
+        CHECK(MissingWarnings(out) == (streaming ? 1 : 0));
+        CHECK(logged.Count() == (streaming ? 1 : 0));
+
+        // 참조를 갈아 끼우고 저장하면 보관한 행은 없어지고 경고도 없다.
+        EditorSide side(scene);
+        REQUIRE(side.Start(5));
+        REQUIRE(side.Open());
+        const ObjectHandle probe = FindProbe(*side.world, side.level);
+        REQUIRE(!probe.IsNull());
+        REQUIRE(side.world->With<ExpandedReferenceProbe>(
+            probe, [&](ExpandedReferenceProbe& value) noexcept {
+                value.single = WeakObjectRef<Object>(side.world->GetOwningActor(probe));
+            }));
+        REQUIRE(side.Save());
+        auto kept = side.world->GetKeptReferenceCount(side.level);
+        REQUIRE(kept);
+        CHECK(kept.Value() == 0);
+        CookOutput replaced(scene.env.allocator);
+        REQUIRE(CookAsset(scene, cook.level, LevelId, replaced));
+        CHECK(MissingWarnings(replaced) == 0);
+    }
 }
 
 // 레벨을 저장한 뒤 prefab이 바뀌면 배치가 몇이든 경고 하나다. 스트리밍을 켜지 않은 레벨은 배치
@@ -200,8 +271,11 @@ TEST(PrefabStreamingCook_WarnsStalePlacements) {
             CookRig cook(scene.env.allocator, scene.env.types);
             REQUIRE(cook.ready);
             CookOutput out(scene.env.allocator);
+            layered_test::LogCount logged("recorded against an older revision of their asset");
+            REQUIRE(logged.started);
             REQUIRE(CookAsset(scene, cook.level, LevelId, out));
             CHECK(StaleWarnings(out) == (streaming ? 1 : 0));
+            CHECK(logged.Count() == (streaming ? 1 : 0));
         }
 
         {

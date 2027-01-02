@@ -109,7 +109,7 @@ Result<void> SpawnShowcaseSun(World& world, const Rotator<double>& rotation,
     return world.FinishSpawning(sun.Value());
 }
 
-Result<void> SpawnShowcaseExposure(World& world, float ev100) noexcept {
+Result<void> SpawnShowcaseExposure(World& world, float ev100, Optional<float> vignette) noexcept {
     auto actor = world.SpawnActor<Actor>();
     if (!actor) {
         return Result<void>::Failure(actor.Error());
@@ -125,6 +125,11 @@ Result<void> SpawnShowcaseExposure(World& world, float ev100) noexcept {
     settings.autoExposureMinBrightness = ev100;
     settings.overrideAutoExposureMaxBrightness = true;
     settings.autoExposureMaxBrightness = ev100;
+    if (vignette) {
+        settings.overrideVignetteIntensity = true;
+        settings.vignetteIntensity = *vignette;
+    }
+
     return world.With<PostProcessComponent>(volume.Value(),
                                             [&settings](PostProcessComponent& value) noexcept {
                                                 value.SetUnbound(true);

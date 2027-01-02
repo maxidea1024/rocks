@@ -2,8 +2,8 @@
 
 #include <UiCore/TextInputService.h>
 
-// 텍스트 입력 서비스 시험 대역이다(Docs/Design/UiToolkit 22.12절 — UiFramework와 GraphView 시험이
-// 함께 쓴다).
+// 텍스트 입력 서비스 시험 대역이다(Docs/Design/UiToolkit 22.12절 — UiFramework, GraphView,
+// ToolElements 시험이 함께 쓴다).
 
 namespace rocks::ui {
 

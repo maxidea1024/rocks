@@ -368,11 +368,14 @@ TEST(UiFramework_ToolTipWrapsToWindowWidthInSameFrame) {
     // 줄, 세 줄이다.
     REQUIRE(ShapeWords(*label.Value(), "aaaa bbbb cccc", 12));
     REQUIRE(tip.Value()->Construct({.text = label.Value()}));
-    const Vec2 measured = tip.Value()->MeasureForWidth(50 + 2 * ToolTipPadding);
+    constexpr float Width = 50 + 2 * ToolTipPadding;
+    const Vec2 measured = tip.Value()->MeasureForWidth(Width);
+    CHECK(measured.y == 3 * label.Value()->LineHeight() + 2 * ToolTipPadding);
+    // 재기만 하면 줄은 그대로이고, 잰 크기로 놓으면 바로 그 줄이다.
+    CHECK(label.Value()->Layout().Lines().Size() == 1);
+    REQUIRE(tip.Value()->ArrangeIfNeeded(Geometry::Root({Width, measured.y}, {})));
     CHECK(label.Value()->Layout().Lines().Size() == 3);
-    CHECK(measured.y == label.Value()->GetDesiredSize().y + 2 * ToolTipPadding ||
-          measured.y == label.Value()->ComputeDesiredSize(1).y + 2 * ToolTipPadding);
-    CHECK(measured.y > 2 * label.Value()->LineHeight() + 2 * ToolTipPadding);
+    CHECK(label.Value()->ComputeDesiredSize(1).y == label.Value()->GetGeometry().size.y);
 }
 
 TEST(UiFramework_ToolTipPartsApiAndForeground) {
@@ -559,11 +562,11 @@ TEST(UiFramework_ToolTipSkipsOpenMenuAnchor) {
     REQUIRE(anchor.Value()->Open());
     REQUIRE(frame());
     CHECK(!app.IsToolTipOpen(0));
-    // 메뉴가 열린 동안 anchor 위 이동은 anchor를 건너뛰고 부모 툴팁을 띄운다(UE 빈 툴팁 — 부모로).
+    // 메뉴가 열린 동안에는 anchor도, anchor를 품은 부모도 툴팁이 없다. 메뉴를 가리기 때문이다.
     REQUIRE(app.RoutePointer({PointerEventType::Move, {6, 5}}));
     REQUIRE(elapse());
-    CHECK(app.IsToolTipOpen(0));
-    CHECK(anchorMade == 1 && holderMade == 1);
+    CHECK(!app.IsToolTipOpen(0));
+    CHECK(anchorMade == 1 && holderMade == 0);
     // 메뉴가 닫히면 다음 이동부터 anchor가 다시 소유자다(지연은 처음부터).
     anchor.Value()->Close();
     REQUIRE(app.RoutePointer({PointerEventType::Move, {7, 5}}));
@@ -571,7 +574,7 @@ TEST(UiFramework_ToolTipSkipsOpenMenuAnchor) {
     CHECK(anchorMade == 1);
     REQUIRE(elapse());
     CHECK(app.IsToolTipOpen(0));
-    CHECK(anchorMade == 2 && holderMade == 1);
+    CHECK(anchorMade == 2 && holderMade == 0);
     app.SetClock({});
 }
 

@@ -24,6 +24,12 @@ public:
     // GetMousePosition(판 0, specifier 없음, 입력 1·출력 2)을 결합한다. 그 밖은 NotFound다.
     Result<PlumeVmBoundExternal> Bind(const PlumePortBindInfo& info,
                                       void* data) const noexcept override;
+    // GPU 포트 word 넷(Docs/Design/Plume/08-Simulation/08.29-Pu9g2InfoPortsGpu.ko.md 8.29.3절):
+    // 커서 x·y 픽셀, 정규화 x·y(VM 함수와 같은 계산 — 화면 크기가 0 이하면 0). instanceData는
+    // tick이 채운 MousePositionInstance다. 포트 데이터는 쓰지 않는다. 오류: InvalidArgument
+    // (instanceData가 null·words 길이가 4가 아님 — Error 로그).
+    Result<void> WriteGpuWords(const void* instanceData, Span<uint32> words,
+                               Array<uint32>& data) const noexcept override;
 };
 
 } // namespace rocks

@@ -369,7 +369,8 @@ VirtualShadowTestReads::FindPlace(const VirtualShadowTestStage& stage, const Poi
     const bool clipmap = maps[0].clipmap;
     uint32 index = 0;
     if (clipmap) {
-        const double distance = (place.position - screen.camera).Length();
+        // 단계는 밀기 전의 점으로 고른다.
+        const double distance = (point.position - screen.camera).Length();
         const double level = platform::PlatformMath::Log2(distance) + maps[0].detailBias;
         place.unsure = !point.coarse && IsNearInteger(level, LevelMargin);
         const int32 step =
@@ -426,6 +427,8 @@ VirtualShadowTestReads::FindPlace(const VirtualShadowTestStage& stage, const Poi
             place.map = &map;
             place.mip = mip;
             place.unsure = place.unsure || IsAtEdge(texel, static_cast<double>(size));
+            // 받는 곳 mask가 켜지 않은 칸은 그리지 않는다.
+            place.unsure = place.unsure || !stage.IsLit(map, texel);
             const Vec2d center(math::Floor(texel.x / size) + 0.5,
                                math::Floor(texel.y / size) + 0.5);
             place.ndc = NdcOf(center, mip);
@@ -548,7 +551,7 @@ void VirtualShadowTestReads::Compare(const VirtualShadowTestStage& stage,
     }
 }
 
-void VirtualShadowTestReads::CheckTotals() noexcept {
+void VirtualShadowTestReads::CheckTotals(bool checksEveryCase) noexcept {
     // 시험이 빈 채로 통과하지 않는다.
     constexpr uint32 Enough = 200;
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
@@ -556,8 +559,10 @@ void VirtualShadowTestReads::CheckTotals() noexcept {
         // 직교 깊이의 반올림(VirtualShadowTestDepthShare)은 texel 하나보다 길다. 방향광에서는
         // 치우침이 막은 자기 그림자를 이 오차와 가려낼 수 없다.
         const bool saves = light == VirtualShadowTestSun || total.saved > Enough;
-        (void)test_.Check(total.shaded > Enough && total.lit > Enough && saves &&
-                              total.coarser > Enough && total.missing > Enough,
+        (void)test_.Check(total.shaded > Enough && total.lit > Enough,
+                          "the shadow reads cover shaded and lit points");
+        (void)test_.Check(!checksEveryCase ||
+                              (saves && total.coarser > Enough && total.missing > Enough),
                           "the shadow reads cover each case");
     }
 }

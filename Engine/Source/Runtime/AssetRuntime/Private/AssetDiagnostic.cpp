@@ -299,6 +299,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PolyteAssemblyPart";
     case AssetDiagnosticCode::PolyteFallbackLimited:
         return "PolyteFallbackLimited";
+    case AssetDiagnosticCode::FontNotPrebaked:
+        return "FontNotPrebaked";
+    case AssetDiagnosticCode::TypeNotInGame:
+        return "TypeNotInGame";
+    case AssetDiagnosticCode::HlodOutOfDate:
+        return "HlodOutOfDate";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -543,6 +549,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::StreamingPlacementStale:
     case AssetDiagnosticCode::StreamingUnknownGrid:
     case AssetDiagnosticCode::StreamingUnknownLayer:
+    case AssetDiagnosticCode::HlodOutOfDate:
     case AssetDiagnosticCode::ImportedLodReplaced:
     case AssetDiagnosticCode::KeptLodDropped:
     case AssetDiagnosticCode::MissingSourceIgnored:

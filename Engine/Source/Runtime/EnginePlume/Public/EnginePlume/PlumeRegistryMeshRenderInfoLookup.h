@@ -12,7 +12,7 @@ class ObjectRegistry;
 // - LOD가 없으면 NoRenderData(편집 패키지 메시),
 // - null handle이거나 열기가 NotFound·StaleHandle·Destroyed·TypeMismatch를 알리면 NotFound,
 // - 그 밖의 열기 오류(OutOfMemory·Busy·WrongThread 등)는 그 오류다.
-// IsMaterial은 MaterialBase로 열리면 참이다.
+// IsMaterial은 MaterialBase로, IsLiveMesh는 StaticMesh로 열리면 참이다.
 //
 // 사용 예:
 //   PlumeRegistryMeshRenderInfoLookup lookup(registry);
@@ -30,6 +30,7 @@ public:
     Result<PlumeMeshRenderInfoStatus> Find(ObjectHandle mesh,
                                            PlumeMeshRenderInfo& out) const noexcept override;
     bool IsMaterial(ObjectHandle object) const noexcept override;
+    bool IsLiveMesh(ObjectHandle mesh) const noexcept override;
 
 private:
     ObjectRegistry& registry_;

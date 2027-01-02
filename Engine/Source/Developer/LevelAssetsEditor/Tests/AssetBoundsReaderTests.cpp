@@ -1,5 +1,6 @@
 #include "LevelStreamingTestSupport.h"
 
+#include <AssetRuntime/AssetBoundsDataExtension.h>
 #include <AssetRuntime/AssetBoundsExtension.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
@@ -45,6 +46,28 @@ Result<bool> ReadLayerBox(Allocator& allocator, ObjectRegistry& registry,
 }
 
 constexpr AssetBoundsHook LayerBoundsHook{&ReadLayerBox};
+
+// 층의 종류를 담은 사본이다.
+struct LayerBoundsData final : AssetBoundsData {
+    WorldLayerType layerType = WorldLayerType::Runtime;
+};
+
+Result<SharedPtr<const AssetBoundsData>> ReadLayerData(Allocator& allocator,
+                                                       ObjectRegistry& registry,
+                                                       const ObjectAccessContext&,
+                                                       ObjectHandle object) noexcept {
+    using DataResult = Result<SharedPtr<const AssetBoundsData>>;
+    const auto* layer = Pointer<WorldLayerAsset>(registry, object);
+    auto data = SharedPtr<LayerBoundsData>::TryMake(allocator);
+    if (layer == nullptr || !data) {
+        return DataResult::Failure(data ? ErrorCode::StaleHandle : data.Error());
+    }
+
+    data.Value()->layerType = layer->layerType;
+    return DataResult::Success(SharedPtr<const AssetBoundsData>(Move(data.Value())));
+}
+
+constexpr AssetBoundsDataHook LayerDataHook{&ReadLayerData};
 
 struct LayerBoundsScene {
     explicit LayerBoundsScene(const char* name) noexcept : scene(name) {
@@ -99,6 +122,35 @@ TEST(AssetBoundsReader_ReadsEachAssetOnce) {
     const AssetBoundsReader::Missing missing = bounds.FindMissing();
     CHECK(missing.count == 2 && missing.error == ErrorCode::NotFound);
     CHECK(missing.first == FixedId(RainId < MissingLayerId ? RainId : MissingLayerId));
+}
+
+// 크기를 셈할 사본은 패키지를 닫은 뒤에도 유효하고, 에셋의 타입으로 물어야 받는다. 상자가 없어도
+// 사본을 읽었으면 모르는 에셋이 아니다.
+TEST(AssetBoundsReader_CopiesTheDataOfItsType) {
+    const TypeId layerType = GeneratedType<WorldLayerAsset>::Id();
+    LayerBoundsScene layers("streaming-asset-bounds-data");
+    REQUIRE(layers.ready);
+    AssetTypeHooks hooks;
+    hooks.extension = &LayerDataHook;
+    hooks.extensionKind = AssetBoundsDataExtension;
+    const auto registered = layers.scene.hooks.Register(layerType, hooks);
+    REQUIRE(registered);
+
+    AssetBoundsReader bounds(layers.scene.env.allocator);
+    ComponentBounds found;
+    for (const uint64 id : {RainId, NightId, MissingLayerId}) {
+        CHECK(bounds.FindData(FixedId(id), layerType) == nullptr);
+    }
+
+    REQUIRE(bounds.GatherResult() && bounds.Read(layers.scene.set, &layers.scene.hooks));
+    CHECK(!layers.IsOpen(RainId) && !layers.IsOpen(NightId));
+    const auto* const rain =
+        static_cast<const LayerBoundsData*>(bounds.FindData(FixedId(RainId), layerType));
+    CHECK(rain != nullptr && rain->layerType == WorldLayerType::Editor);
+    CHECK(!bounds.Find(FixedId(RainId), found) && bounds.Find(FixedId(NightId), found));
+    CHECK(bounds.FindData(FixedId(NightId), layerType) != nullptr);
+    CHECK(bounds.FindData(FixedId(NightId), TypeId{1, 2}) == nullptr);
+    CHECK(bounds.FindMissing().count == 1 && bounds.FindMissing().first == FixedId(MissingLayerId));
 }
 
 // 에셋이 많아 여러 번 나눠 닫아도 모두 읽고, 연 패키지는 남지 않는다.

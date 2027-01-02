@@ -80,18 +80,37 @@ Vec2 Element::SlotDesiredSize() const noexcept {
     return slot ? slot->PaddedSize(GetDesiredSize()) : GetDesiredSize();
 }
 
-Vec2 Element::MeasureInSlot(float width) noexcept {
+Vec2 Element::MeasureInSlot(float width, bool fillsWidth) noexcept {
     if (GetVisibility() == Visibility::Collapsed) {
         return {};
     }
 
     const SlotPlacement* slot = GetSlotPlacement();
     if (!slot) {
-        return MeasureForWidth(width);
+        return MeasureToPlace(width, fillsWidth);
     }
 
     const float inner = math::Max(0.0f, width - slot->padding.x - slot->padding.z);
-    return slot->PaddedSize(MeasureForWidth(inner));
+    return slot->PaddedSize(
+        MeasureToPlace(inner, fillsWidth && slot->horizontal == StackAlignment::Fill));
+}
+
+Vec2 Element::MeasureToPlace(float width, bool fillsWidth) noexcept {
+    for (const WidthMeasurement& known : measurements_) {
+        if (known.width == width && known.filling == fillsWidth) {
+            return known.size;
+        }
+    }
+
+    const Vec2 size = fillsWidth ? MeasureFillingWidth(width) : MeasureForWidth(width);
+    measurements_[1] = measurements_[0];
+    measurements_[0] = {.size = size, .width = width, .filling = fillsWidth};
+    return size;
+}
+
+void Element::ForgetMeasurements() noexcept {
+    measurements_[0].width = -1;
+    measurements_[1].width = -1;
 }
 
 Result<void> Element::ArrangeInSlot(const Geometry& area) noexcept {
@@ -246,6 +265,11 @@ bool Element::QueryPopupWorkArea(Vec2 window, Box2<float>& area) const noexcept 
 SharedPtr<TextInputService> Element::FindTextInputService() const noexcept {
     const UiHostServices* host = FindUiHostServices();
     return host ? host->TextInput() : SharedPtr<TextInputService>{};
+}
+
+SharedPtr<TextInputService> Element::FindTextInputService(uint32 user) const noexcept {
+    const UiHostServices* host = FindUiHostServices();
+    return host && host->AllowsTextInput(user) ? host->TextInput() : SharedPtr<TextInputService>{};
 }
 
 FrameTime Element::FindFrameTime() const noexcept {

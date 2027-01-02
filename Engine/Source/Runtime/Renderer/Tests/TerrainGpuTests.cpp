@@ -423,4 +423,27 @@ TEST(Renderer_TerrainRecordFailureReportsOncePerRun) {
     CHECK(failure.Note(TerrainRecordStep::Material, 6));
 }
 
+// 간접 인자 template이다(27.7절). 메시는 항목마다 인스턴스 하나이고, 입자와 지형은 항목 하나가
+// 그리기 전부를 대신한다. 섹션마다 한 줄이다.
+TEST(RendererMeshDraw_IndirectArgsTemplates) {
+    const render::RenderMeshSection sections[2] = {{6, 30}, {36, 12}};
+    render::DrawBatch draws[2];
+    draws[0].sections = sections;
+    draws[0].sectionCount = 2;
+    draws[0].instanceOffset = 5;
+    draws[0].instanceCount = 7;
+    draws[1].sections = &sections[1];
+    draws[1].sectionCount = 1;
+    draws[1].instanceOffset = 1000;
+    draws[1].instanceCount = 400;
+    draws[1].listEntry = 12;
+    uint32 out[3 * render::IndirectArgsTemplateUints] = {};
+    render::FillIndirectArgsTemplates(draws, out);
+    const uint32 expected[] = {30, 6, 5, 7, 1, 12, 36, 5, 7, 1, 12, 36, 12, 1, 400};
+    static_assert(sizeof(expected) == sizeof(out));
+    for (usize index = 0; index < 3 * render::IndirectArgsTemplateUints; ++index) {
+        CHECK(out[index] == expected[index]);
+    }
+}
+
 } // namespace terrain_gpu_tests_file

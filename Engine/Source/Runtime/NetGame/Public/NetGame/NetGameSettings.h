@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -8,6 +9,14 @@
 namespace rocks::config {
 class ConfigContext;
 } // namespace rocks::config
+
+// 전용 서버가 자기 프로세스에서 봇을 돌릴 수 있는지다(net.bots.count). 배포 서버에는 정원을 가짜로
+// 채우는 길을 두지 않는다.
+#if ROCKS_BUILD_RELEASE
+#define ROCKS_WITH_NET_BOTS 0
+#else
+#define ROCKS_WITH_NET_BOTS 1
+#endif
 
 // 게임 네트워킹의 CVar다(Docs/Design/GameNetworking 5.11.5절). 쓰는 법과 스레드 규칙은
 // NetTransportSettings.h와 같다.
@@ -22,6 +31,12 @@ ROCKS_NETGAME_API uint16 NetServerPortSetting() noexcept;
 
 // NetAuthNone으로 서버를 열어도 되는지다(net.server.allow_unverified_players).
 ROCKS_NETGAME_API bool NetAllowUnverifiedPlayersSetting() noexcept;
+
+inline constexpr uint32 NetMaxServerBots = 10'000;
+
+// 전용 서버가 스스로 돌릴 봇의 수다(net.bots.count). ROCKS_WITH_NET_BOTS가 0이면 그 설정이 없고 늘
+// 0이다.
+ROCKS_NETGAME_API uint32 NetServerBotsSetting() noexcept;
 
 // 상태 질의에 답하는 이름이다(net.server.name). 글은 다음 설정 sync까지 유효하다.
 ROCKS_NETGAME_API StringView NetServerNameSetting() noexcept;

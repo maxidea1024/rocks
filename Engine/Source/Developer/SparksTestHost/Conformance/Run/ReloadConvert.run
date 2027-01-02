@@ -4,9 +4,9 @@
 # and a member whose type changed keeps the new default (both lost); an unwritten field takes the new
 # default; a null `S?` stays null and a non-null one whose new default is null is built on the new
 # `$default`; a kept execution that uses a converted field is cancelled.
-new #1 Probe -> ok (72 steps)
-new #2 Probe -> ok (72 steps)
-Probe.Fill(#1) -> void (65 steps)
+new #1 Probe -> ok (83 steps)
+new #2 Probe -> ok (83 steps)
+Probe.Fill(#1) -> void (78 steps)
 Probe.Hold(#1) -> suspended (7 steps)
 fields #1 -> Probe(Info: Stats(Level: 7, Label: "w", Core: Inner(X: 5, Y: 2), Mood: Busy, Spare: Calm, Items: [3]), Maybe: none, Kept: Stats(Level: 9, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []), State: Calm, Gone: Odd, Opt: Busy, Memo: Note(Words: "m"), Unwritten: Stats(Level: 1, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []))
 fields #2 -> Probe(Info: Stats(Level: 1, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []), Maybe: Stats(Level: 1, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []), Kept: none, State: Busy, Gone: Calm, Opt: none, Memo: Note(Words: "n"), Unwritten: Stats(Level: 1, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []))

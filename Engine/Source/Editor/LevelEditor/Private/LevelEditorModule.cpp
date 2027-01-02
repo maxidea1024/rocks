@@ -151,6 +151,7 @@ MakeLevelViewportPanel(const PanelContext& context,
         .tryoutViewports = context.tryoutViewports,
         .lighting = context.lighting,
         .lightingViews = context.lightingViews,
+        .navigation = context.navigation,
         .tracker = services.tracker,
         .preferences = services.preferences,
         .keys = context.levelKeys,
@@ -537,6 +538,13 @@ private:
                  [viewports = &viewportTracker_]() noexcept {
                      const LevelViewportPanel* const panel = viewports->Current();
                      return panel != nullptr ? panel->Viewport().ShownTarget() : ui::NoUiTexture;
+                 }),
+             .shownCamera = Delegate<Optional<SceneViewCamera>()>::CreateLambda(
+                 [viewports = &viewportTracker_]() noexcept {
+                     const LevelViewportPanel* const panel = viewports->Current();
+                     return panel != nullptr
+                                ? Optional<SceneViewCamera>(panel->Viewport().ShownCamera())
+                                : Optional<SceneViewCamera>();
                  }),
              .camera = Delegate<bool(render::ViewDesc&)>::CreateLambda(
                  [viewports = &viewportTracker_](render::ViewDesc& view) noexcept {

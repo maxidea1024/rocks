@@ -166,7 +166,6 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-TextureCollection` | 텍스처 컬렉션 에셋과 자원 바인딩 종류 | `TextureCollection`·`TextureCollectionParameter`·`TextureObjectFromCollection` | bindless 프로필([셰이더 시스템 7.2절 10항](../../ShaderSystem/07-BindingConventions.ko.md)) 뒤. UE는 컬렉션을 bindless 자원 묶음이나 가상 텍스처 간접 조회로 읽는다(`TextureCollection.cpp:35–48`, `HLSLMaterialTranslator.cpp:7802–7866`). 에셋만 먼저 만들면 읽을 셰이더가 없다 |
 | `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | RVT는 [가상 텍스처](../../VirtualTexture/07-MaterialSampling.ko.md) 7장(VT5), 나머지는 그 뒤 |
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
-| `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |
 
 충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.
@@ -175,6 +174,7 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 - `MPQ-ColoredTransmittance`(색 투과 반투명 — 블렌드 모드 `TranslucentColoredTransmittance`, `SurfaceUnlit` 핀 `TransmittanceColor`): [LayeredSurface 10장](../../LayeredSurface/10-Forward.ko.md) LS3이 그린다(개정 182).
 - `MPQ-LightBake`(정적 조명 굽기 도구 — 머티리얼 속성 `lightBakeSettings`·인스턴스 `lightBakeOverrides`, 19.11·19.12절): [Ignis](../../Ignis/README.ko.md) IG4a5가 읽는다.
 - `MPQ-VirtualizedGeometry`(Polyte로 그릴 때 머티리얼을 바꾸는 규칙 — 속성 `virtualizedGeometryOverride`, 19.9절): [Polyte 12장](../../Polyte/12-MaterialOverride.ko.md)이 맡는다(개정 214). 변위와 테셀레이션은 개정 199·200에서 구현했다.
+- `MPQ-Font`(미리 구운 Font 에셋과 페이지 텍스처 — `FontSample`·`FontSampleParameter`, 인스턴스의 글꼴 값): [6.15절](../06-IR/FontSamples.ko.md)이 구현했다(개정 228).
 
 #### 19.4.2 원본 공급 interface(`src:`)
 

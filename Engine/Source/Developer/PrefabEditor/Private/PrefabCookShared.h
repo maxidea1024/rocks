@@ -1,12 +1,19 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Prefab/PrefabOverrideIssue.h>
 #include <Prefab/PrefabResolve.h>
 
 // PrefabAsset 쿠킹 처리기와 레벨 배치 쿠커가 함께 쓰는 부품이다(Docs/Design/Prefab/29-Pf8Cook.ko.md
 // 16.37.2·16.37.3절).
+namespace rocks {
+
+struct PrefabCookedArchetype;
+
+} // namespace rocks
+
 namespace rocks::prefab_cook {
 
 inline constexpr LogCategory LogPrefabCook{"PrefabCook"};
@@ -34,5 +41,10 @@ Result<void> Forward(CookContext& context, const AssetDiagnostic& diagnostic,
 
 // override 진단 항목 종류의 로그 이름이다.
 const char* EntryKindName(PrefabOverrideEntryKind kind) noexcept;
+
+// cooked가 만드는 노드의 타입과 본문 값이 고른 클래스를 out 끝에 더한다(중복될 수 있다). 이 가운데
+// Sparks 클래스의 하드 에셋이 prefab과 함께 상주해야 한다. 오류: 할당 실패.
+Result<void> AppendCookedClassTypes(const PrefabCookedArchetype& cooked,
+                                    Array<TypeId>& out) noexcept;
 
 } // namespace rocks::prefab_cook

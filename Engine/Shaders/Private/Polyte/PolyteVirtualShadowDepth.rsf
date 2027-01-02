@@ -10,6 +10,7 @@
 #include "/Engine/Private/Polyte/PolyteListBrick.rsh"
 #include "/Engine/Private/Polyte/PolyteListCorner.rsh"
 #include "/Engine/Private/Polyte/PolyteVirtualShadow.rsh"
+#include "/Engine/Private/Polyte/PolyteVirtualShadowBrick.rsh"
 
 VirtualShadowTarget LoadPolyteListTarget(uint instanceId) {
     return LoadPolyteShadowTarget(PolyteListVisible(instanceId), PolyteListDraw.polyteListDrawControl.w);
@@ -47,35 +48,22 @@ struct PolyteVirtualShadowVoxelVaryings {
     float4 position : SV_Position;
     PolyteListBrickVaryings list;
     nointerpolation uint2 target : TEXCOORD7;
-    // 직교인가(1)와, 직교면 view 깊이 1 cm마다의 device Z, 원근이면 가까운 면의 거리다.
+    // PolyteShadowBrickMap::projection이다.
     nointerpolation float2 projection : TEXCOORD8;
 };
-
-PolyteBrickProjection PolyteVirtualShadowProjection(float2 packed) {
-    PolyteBrickProjection projection;
-    projection.isOrthographic = packed.x != 0.0;
-    projection.nearClip = !projection.isOrthographic;
-    projection.nearPlane = packed.y;
-    // 원근의 clip.z는 늘 가까운 면의 거리다.
-    projection.depthTerms = projection.isOrthographic ? float2(packed.y, 0.0) : float2(0.0, packed.y);
-    return projection;
-}
 
 PolyteVirtualShadowVoxelVaryings PolyteVirtualShadowVoxelVertex(uint vertexId : SV_VertexID,
                                                                 uint instanceId : SV_InstanceID) {
     const VirtualShadowTarget target = LoadPolyteListTarget(instanceId);
-    const uint base = target.window.map * VirtualShadowMapWords * 4u;
+    const PolyteShadowBrickMap map = LoadPolyteShadowBrickMap(target);
     PolyteListBrickView view;
-    view.toClip = float4x4(asfloat(virtualShadowMaps.Load4(base)), asfloat(virtualShadowMaps.Load4(base + 16u)),
-                           asfloat(virtualShadowMaps.Load4(base + 32u)), asfloat(virtualShadowMaps.Load4(base + 48u)));
+    view.toClip = map.toClip;
     view.cameraHigh = cameraPositionHigh;
-    view.cameraLow = cameraPositionLow + asfloat(virtualShadowMaps.Load3(base + VirtualShadowMapOrigin * 4u));
-    // 직교의 깊이는 가까울수록 크므로 view 깊이로는 줄어든다.
-    const float depthScale = length(float3(view.toClip[0].z, view.toClip[1].z, view.toClip[2].z));
-    PolyteVirtualShadowVoxelVaryings varyings = (PolyteVirtualShadowVoxelVaryings)0;
-    varyings.projection = target.isOrthographic ? float2(1.0, -depthScale) : float2(0.0, view.toClip[3].z);
-    view.projection = PolyteVirtualShadowProjection(varyings.projection);
+    view.cameraLow = cameraPositionLow + map.origin;
+    view.projection = PolyteShadowBrickProjection(map.projection);
     view.pixel = 2.0 / float(VirtualShadowMapTexels >> target.window.mip).xx;
+    PolyteVirtualShadowVoxelVaryings varyings = (PolyteVirtualShadowVoxelVaryings)0;
+    varyings.projection = map.projection;
     const PolyteListBrick brick = LoadPolyteListBrickAt(PolyteListVisible(instanceId), vertexId, view);
     varyings.position = PolyteListNoPosition();
     varyings.list = brick.varyings;
@@ -89,11 +77,14 @@ PolyteVirtualShadowVoxelVaryings PolyteVirtualShadowVoxelVertex(uint vertexId : 
 }
 
 void PolyteVirtualShadowVoxelPixel(PolyteVirtualShadowVoxelVaryings varyings) {
-    const PolyteBrickProjection projection = PolyteVirtualShadowProjection(varyings.projection);
+    const PolyteBrickProjection projection = PolyteShadowBrickProjection(varyings.projection);
     // 가림의 잡음은 맵의 texel을 따른다. 창을 나누는 자리가 달라져도 같은 칸이 남는다.
     const VirtualShadowWindow window = DecodePolyteWindow(varyings.target);
-    const float2 texel = floor(varyings.position.xy) + float2(window.page * VirtualShadowPageTexels);
-    const PolyteBrickHit hit = TracePolyteListBrick(varyings.list, projection, texel);
+    const uint2 texel = uint2(varyings.position.xy) + window.page * VirtualShadowPageTexels;
+    // 광선은 보간한 값이 아니라 texel의 가운데로 만든다. 소프트웨어 래스터(PolyteRasterVoxels.rsh)와 같은 칸을 맞힌다.
+    const float2 ndc = PolytePixelNdc(texel, float(VirtualShadowMapTexels >> window.mip).xx);
+    const PolyteBrickHit hit =
+        TracePackedPolyteBrick(varyings.list.brick, projection, ndc, texel, 0u, varyings.list.source.x);
     const float depth =
         PolyteBrickDeviceDepth(UnpackPolyteBrickFrame(varyings.list.brick), projection, hit.depth);
     if (hit.found && depth > 0.0) {

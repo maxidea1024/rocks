@@ -55,34 +55,66 @@ ErrorCode GetLocalSpaceRows(const PlumeVmExternalContext& context) noexcept {
     return ErrorCode::None;
 }
 
-// bounds를 행마다 쓴다(무효면 (거짓, 0, 0) — UE FBox 무효의 Min·Max 0).
-void WriteBoundsRows(const PlumeVmExternalContext& context, const PlumeBounds& bounds) noexcept {
+// 경계 출력 일곱(Valid, Min xyz, Max xyz)의 값이다. VM 행 쓰기와 GPU word 쓰기가 같이 쓴다
+// (08.31.2절 — 두 대상의 bit가 같다).
+struct EmitterPropertiesBoundsOutput {
+    int32 valid;
+    float minimum[BoundsAxes];
+    float maximum[BoundsAxes];
+};
+
+// 무효면 (거짓, 0, 0)이다(UE CPU — FBox 무효의 Min·Max를 0으로 냄, PUD499).
+EmitterPropertiesBoundsOutput EmitterPropertiesBoundsOf(const PlumeBounds& bounds) noexcept {
     const bool valid = bounds.valid;
     // UE FVector3f(FVector): double 성분을 float로 반올림한다.
-    const float minimum[BoundsAxes] = {valid ? static_cast<float>(bounds.min.x) : 0.0f,
-                                       valid ? static_cast<float>(bounds.min.y) : 0.0f,
-                                       valid ? static_cast<float>(bounds.min.z) : 0.0f};
-    const float maximum[BoundsAxes] = {valid ? static_cast<float>(bounds.max.x) : 0.0f,
-                                       valid ? static_cast<float>(bounds.max.y) : 0.0f,
-                                       valid ? static_cast<float>(bounds.max.z) : 0.0f};
+    return EmitterPropertiesBoundsOutput{valid ? VmTrue : VmFalse,
+                                         {valid ? static_cast<float>(bounds.min.x) : 0.0f,
+                                          valid ? static_cast<float>(bounds.min.y) : 0.0f,
+                                          valid ? static_cast<float>(bounds.min.z) : 0.0f},
+                                         {valid ? static_cast<float>(bounds.max.x) : 0.0f,
+                                          valid ? static_cast<float>(bounds.max.y) : 0.0f,
+                                          valid ? static_cast<float>(bounds.max.z) : 0.0f}};
+}
+
+// 인스턴스의 이미터 경계다(못 풀면 무효).
+PlumeBounds EmitterPropertiesBounds(const PlumeEmitterPropertiesInstance& state) noexcept {
+    return state.emitter != nullptr ? state.emitter->Bounds() : PlumeBounds();
+}
+
+// 인스턴스의 실행 고정 경계 칸이다(못 풀면 무효).
+PlumeBounds EmitterPropertiesFixedBounds(const PlumeEmitterPropertiesInstance& state) noexcept {
+    return state.fixedBounds != nullptr ? *state.fixedBounds : PlumeBounds();
+}
+
+// bounds를 행마다 쓴다.
+void WriteBoundsRows(const PlumeVmExternalContext& context, const PlumeBounds& bounds) noexcept {
+    const EmitterPropertiesBoundsOutput output = EmitterPropertiesBoundsOf(bounds);
     for (int32 row = 0; row < context.RowCount(); ++row) {
-        context.SetOutputInt(BoundsValidOutput, row, valid ? VmTrue : VmFalse);
+        context.SetOutputInt(BoundsValidOutput, row, output.valid);
         for (uint32 axis = 0; axis < BoundsAxes; ++axis) {
-            context.SetOutputFloat(BoundsMinOutput + axis, row, minimum[axis]);
-            context.SetOutputFloat(BoundsMaxOutput + axis, row, maximum[axis]);
+            context.SetOutputFloat(BoundsMinOutput + axis, row, output.minimum[axis]);
+            context.SetOutputFloat(BoundsMaxOutput + axis, row, output.maximum[axis]);
         }
     }
 }
 
+// bounds를 words[first]부터 일곱 word로 쓴다(VM 출력 차례).
+void WriteBoundsWords(const PlumeBounds& bounds, Span<uint32> words, uint32 first) noexcept {
+    const EmitterPropertiesBoundsOutput output = EmitterPropertiesBoundsOf(bounds);
+    words[first + BoundsValidOutput] = static_cast<uint32>(output.valid);
+    for (uint32 axis = 0; axis < BoundsAxes; ++axis) {
+        words[first + BoundsMinOutput + axis] = platform::BitCast<uint32>(output.minimum[axis]);
+        words[first + BoundsMaxOutput + axis] = platform::BitCast<uint32>(output.maximum[axis]);
+    }
+}
+
 ErrorCode GetBoundsRows(const PlumeVmExternalContext& context) noexcept {
-    const PlumeEmitterPropertiesInstance& state = StateOf(context);
-    WriteBoundsRows(context, state.emitter != nullptr ? state.emitter->Bounds() : PlumeBounds());
+    WriteBoundsRows(context, EmitterPropertiesBounds(StateOf(context)));
     return ErrorCode::None;
 }
 
 ErrorCode GetFixedBoundsRows(const PlumeVmExternalContext& context) noexcept {
-    const PlumeEmitterPropertiesInstance& state = StateOf(context);
-    WriteBoundsRows(context, state.fixedBounds != nullptr ? *state.fixedBounds : PlumeBounds());
+    WriteBoundsRows(context, EmitterPropertiesFixedBounds(StateOf(context)));
     return ErrorCode::None;
 }
 
@@ -198,6 +230,33 @@ Result<PlumeVmBoundExternal> PlumeEmitterPropertiesPortRuntime::Bind(const Plume
     }
 
     return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> PlumeEmitterPropertiesPortRuntime::WriteGpuWords(const void* instanceData,
+                                                              Span<uint32> words,
+                                                              Array<uint32>& data) const noexcept {
+    (void)data;
+    if (instanceData == nullptr) {
+        Log::Error(LogPlume, "Plume emitter properties port has no instance data for GPU words");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (words.Size() != emitter_properties_names::GpuWords) {
+        Log::Error(LogPlume,
+                   "Plume emitter properties port got {Count} GPU words instead of {Words}",
+                   words.Size(), emitter_properties_names::GpuWords);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const PlumeEmitterPropertiesInstance& state =
+        *static_cast<const PlumeEmitterPropertiesInstance*>(instanceData);
+    words[emitter_properties_names::GpuLocalSpaceWord] =
+        static_cast<uint32>(state.localSpace ? VmTrue : VmFalse);
+    WriteBoundsWords(EmitterPropertiesBounds(state), words,
+                     emitter_properties_names::GpuBoundsWord);
+    WriteBoundsWords(EmitterPropertiesFixedBounds(state), words,
+                     emitter_properties_names::GpuFixedBoundsWord);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

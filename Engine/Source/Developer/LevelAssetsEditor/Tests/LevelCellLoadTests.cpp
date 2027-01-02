@@ -81,6 +81,31 @@ TEST(LevelCellLoad_PreparesAdoptsAndReleases) {
     }
 }
 
+// 셀마다 표를 따로 저장하면 패키지 그래프의 필드 한도에 걸리던 크기의 맵을, 저장부터 쿠킹과 셀
+// 편입까지 거친다(Docs/Design/WorldStreaming 3.12절).
+TEST(LevelCellLoad_LargeMap) {
+    constexpr uint32 MapSide = 128;
+    CellSceneOptions options;
+    options.mapSide = MapSide;
+    CellLoadScene scene("level-cell-large-map", options);
+    REQUIRE(scene.ready);
+    constexpr int64 FarCellX = MapCellStart + MapSide - 1;
+    REQUIRE(scene.CellAt(FarCellX) >= static_cast<int32>(MapSide));
+    const usize levels = scene.LevelCount();
+    const uint32 leases = scene.Leases();
+    PrepareRecord record;
+    auto ticket = scene.Request(record, FarCellX);
+    REQUIRE(ticket);
+    REQUIRE(scene.loader->FinishRequest(ticket.Value()));
+    REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
+    auto adopted = AdoptPreparedLevel(*scene.world, Move(*record.prepared));
+    REQUIRE(adopted);
+    CHECK(adopted.Value().actors == 1 && adopted.Value().failedActors == 0);
+    REQUIRE(scene.world->DestroyLevel(adopted.Value().level));
+    REQUIRE(scene.world->Settle());
+    CHECK(scene.Clean(levels, leases));
+}
+
 // RequestLevel에 셀을 주면 그 자리에서 셀로 편입한다. 준비한 셀을 편입하지 않고 놓으면 아무것도
 // 남지 않는다.
 TEST(LevelCellLoad_RequestLevelAdoptsCell) {

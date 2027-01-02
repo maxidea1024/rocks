@@ -111,8 +111,9 @@ bool BufferCollides(const VmBuffer* buffer, const RemapTable& table) noexcept {
     switch (buffer->kind) {
     case VmBufferKind::Array:
     case VmBufferKind::Map:
-    case VmBufferKind::Set: {
-        const bool hashed = buffer->kind != VmBufferKind::Array && buffer->keyBank == RemapRefBank;
+    case VmBufferKind::Set:
+    case VmBufferKind::NetArray: {
+        const bool hashed = VmIsHashed(buffer->kind) && buffer->keyBank == RemapRefBank;
         for (uint32 index = 0; index < buffer->count; ++index) {
             const uint64* element = VmContainerElement(buffer, index);
             if (SlotsCollide(element, buffer->keySlots, buffer->keyBank, table) ||
@@ -214,7 +215,8 @@ uint32 RemapBuffer(VmBuffer* buffer, const RemapTable& table) noexcept {
     switch (buffer->kind) {
     case VmBufferKind::Array:
     case VmBufferKind::Map:
-    case VmBufferKind::Set: {
+    case VmBufferKind::Set:
+    case VmBufferKind::NetArray: {
         uint32 keys = 0;
         for (uint32 index = 0; index < buffer->count; ++index) {
             uint64* element = const_cast<uint64*>(VmContainerElement(buffer, index));
@@ -223,7 +225,7 @@ uint32 RemapBuffer(VmBuffer* buffer, const RemapTable& table) noexcept {
                                   table);
         }
 
-        if (keys != 0 && buffer->kind != VmBufferKind::Array) {
+        if (keys != 0 && VmIsHashed(buffer->kind)) {
             detail::VmContainerReindex(buffer);
         }
 
@@ -336,6 +338,14 @@ Result<void> VmSession::RemapObjects(Span<const VmObjectRemap> remaps,
                 Span<VmBuffer* const>(itemBuffers_.Data() + item.firstBuffer, item.bufferCount));
         }
 
+        for (const Item& item : waitingRpcs_) {
+            if (item.publisher != 0) {
+                refs(Span<uint64>(waitingValues_.Data() + item.firstRef, item.refCount));
+                buffers(Span<VmBuffer* const>(waitingBuffers_.Data() + item.firstBuffer,
+                                              item.bufferCount));
+            }
+        }
+
         for (const Launch& launch : launches_) {
             if (launch.live) {
                 refs(Span<uint64>(launchValues_.Data() + launch.firstValue + launch.scalarCount,
@@ -369,6 +379,10 @@ Result<void> VmSession::RemapObjects(Span<const VmObjectRemap> remaps,
         return reserved;
     }
 
+    if (auto reserved = ReserveWaitingRoots(); !reserved) {
+        return reserved;
+    }
+
     // 값(c2b-D2 — 실패하지 않는다).
     eachHeld([&](Span<uint64> values) noexcept { report.values += RemapValues(values, table); },
              [&](Span<VmBuffer* const> buffers) noexcept {
@@ -379,6 +393,13 @@ Result<void> VmSession::RemapObjects(Span<const VmObjectRemap> remaps,
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         report.items += RemapValue(queue_[at].publisher, table);
     }
+
+    for (Item& item : waitingRpcs_) {
+        report.items += RemapValue(item.publisher, table);
+        static_cast<void>(RemapValue(item.waitingRoot, table));
+    }
+
+    RecountWaitingRoots();
 
     for (Item& item : inbox_) {
         report.items += RemapValue(item.publisher, table);

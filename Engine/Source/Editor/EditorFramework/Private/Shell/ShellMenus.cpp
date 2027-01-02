@@ -123,6 +123,10 @@ Result<void> ShellMenus::Register() noexcept {
         registered = RegisterWindow();
     }
 
+    if (registered) {
+        registered = registry_.RegisterMenu(owner_, ShellOutputLogContextMenuName);
+    }
+
     // Tools의 Programming 묶음은 머리글만 미리 둔다(UE MainMenu.cpp 549행 — 항목은 기능이 단다,
     // ScriptRuntime 32.121절 c2-D5).
     if (registered) {

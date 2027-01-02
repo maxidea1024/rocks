@@ -1,6 +1,6 @@
 ## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
 
-상태: 개정 17(2026-12-24 — 44.4.1 1 선택지 콤보 `MenuEntryDesc::settingsCombo`). 개정 16(2026-12-24 — 44.4.5 11–13: 좁은 상태 표시줄, 정렬·잘림·여백 마감, 그래프 노드 띠). 개정 15(2026-12-24 — 44.4.5 화면 다듬기: 서랍 도킹·Settings는 아이콘만, 글자 단추 좌우 여백 8, 말줄임, 탭 아이콘, 빈 콤보 글). 개정 14(2026-12-23 — 지운 Actor를 되살리면 편집기 숨김도 돌아온다). 개정 13(2026-12-23 — 44.4.4 UD4 구현 결정과 리뷰 반영: 줄 요소를 따로 두지 않음, 배치 전 접기, 두 서랍 사이 초점). 개정 12(2026-12-23 — UD3 리뷰 반영: 긴 제안 목록 스크롤, 서랍 초점 되돌리기, 거부한 이력 보관. UD4 서랍 내용은 접을 때 옮김). 개정 11(2026-12-23 — 44.4.4 UD4 세부: 사이드바 탭, UD3c 정정). 개정 10(2026-12-23 — UD3a·UD3b 구현 결정: 이력 파일, 콘솔 키 글자, 구획 요소). 개정 9(2026-12-23 — 44.4.3 UD3 세부: 상태바 구획, 콘솔 입력, Dock in Layout). 개정 8(2026-12-23 — 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령). 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 18(2027-01-01 — 44.4.1 5 살아 있는 겹침 `MenuEntryDesc::liveOverlay`). 개정 17(2026-12-24 — 44.4.1 1 선택지 콤보 `MenuEntryDesc::settingsCombo`). 개정 16(2026-12-24 — 44.4.5 11–13: 좁은 상태 표시줄, 정렬·잘림·여백 마감, 그래프 노드 띠). 개정 15(2026-12-24 — 44.4.5 화면 다듬기: 서랍 도킹·Settings는 아이콘만, 글자 단추 좌우 여백 8, 말줄임, 탭 아이콘, 빈 콤보 글). 개정 14(2026-12-23 — 지운 Actor를 되살리면 편집기 숨김도 돌아온다). 개정 13(2026-12-23 — 44.4.4 UD4 구현 결정과 리뷰 반영: 줄 요소를 따로 두지 않음, 배치 전 접기, 두 서랍 사이 초점). 개정 12(2026-12-23 — UD3 리뷰 반영: 긴 제안 목록 스크롤, 서랍 초점 되돌리기, 거부한 이력 보관. UD4 서랍 내용은 접을 때 옮김). 개정 11(2026-12-23 — 44.4.4 UD4 세부: 사이드바 탭, UD3c 정정). 개정 10(2026-12-23 — UD3a·UD3b 구현 결정: 이력 파일, 콘솔 키 글자, 구획 요소). 개정 9(2026-12-23 — 44.4.3 UD3 세부: 상태바 구획, 콘솔 입력, Dock in Layout). 개정 8(2026-12-23 — 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령). 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
 
@@ -187,6 +187,8 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 **5. 겹침 아이콘(UI 툴킷 — STD270).** `MenuAction`에 `overlayIcon`(VectorImageKey)과 `overlayColor`(ColorRef, 기본 전경)를 더한다. 툴바 단추·콤보와 메뉴 항목(넘침 메뉴 포함)이 아이콘 위에 같은 크기·같은 자리로 겹쳐 그린다. Add 콤보는 바탕 `Toolbar/AddContent`(기존 파일을 바꾼다 — 20×20 정육면체, 왼쪽 면 흰색·윗면과 오른쪽 위 반투명, 오른쪽 아래 비움, UE `PlaceActorsBase` 치수 기준)와 겹침 `Toolbar/AddContentBadge`(새 파일 — 오른쪽 아래 둥근 끝 더하기, `AccentGreen`, UE `ToolBadgePlus` 치수 기준)를 쓴다. 두 SVG는 직접 그린다(UE 파일을 복사하지 않는다). 시험용 접근자 `MenuRow::OverlayIcon`·`OverlayColor`를 둔다.
 
+겹침이 상태를 알리는 배지면 `MenuEntryDesc::liveOverlay`(2027-01-01)를 준다. 단추가 프레임마다 물어 그림만 바꾸고, 빈 그림이면 겹침이 없다. 항목을 다시 등록해 배지를 바꾸면 안 된다: 등록부가 바뀌면 주 툴바, 상태 막대, 모든 에셋 에디터의 툴바가 다시 지어지고 그때 열려 있던 메뉴가 닫힌다. Assistant 단추가 그렇게 하고 있어서 에이전트가 일을 시작하고 끝낼 때마다 툴바가 깜박였다. 툴바를 다시 지을 때 첫 프레임에 기본 모양이 보이던 것은 UiToolkit 32장의 "첫 모양"에서 고쳤다.
+
 **6. 확인.** snapshot 주 툴바를 4배로 잘라 UE 5.8 스크린샷과 나란히 본다: 바탕판 모서리·높이, Play 초록·Stop 빨강, 칸 사이 틈(Left 앞 10), ⋮ 화살표, Add 겹침, 잠금·잠금 해제 16픽셀 구분.
 
 #### 44.4.2 UD2 세부(개정 6·8)
@@ -245,7 +247,7 @@ UE 확인(개정 9):
 - 주 창과 에셋 에디터 창은 같은 `BuildShellStatusBar`를 쓴다.
 - 주 툴바는 지금 높이 40이고 저장 · 추가 · 플레이 사이에 구분선이 있다. 모드 콤보 구분선은 모드 콤보(지형 세션)와 함께 들어온다. UD3a는 높이와 구분선을 self-test로 고정한다.
 
-**2. 콘솔 입력(UD3b).** 새 요소 `ConsoleInput`(EditorFramework `Console/`)이다. 실행·제안·이력은 셸에 하나인 `ShellConsole`이 맡는다.
+**2. 콘솔 입력(UD3b).** 새 요소 `ConsoleInput`(EditorFramework `Console/`)이다. 실행·제안·이력은 셸에 하나인 `ConsoleSession`이 맡는다. `ConsoleSession`·`ConsoleHistory`·`ConsoleLogSink`는 2027-01-01에 Runtime 모듈 `ConsoleUi`로 옮기고 `ShellConsole`을 `ConsoleSession`으로 바꿨다([게임 안 콘솔](../GameConsole.ko.md) 2장).
 - 모양: [아이콘 16 + "Cmd" 콤보][입력 상자]다. 입력 상자는 `SuggestionTextBox`를 그대로 쓰고 폭은 300–600이다. 제안 목록은 위로 연다(`SuggestionTextBox::Args`에 자리 칸을 더한다).
 - 실행기는 "Cmd" 하나다. 콤보 메뉴에는 체크된 "Cmd" 한 줄이 있다(UE와 같다). Sparks 실행기는 REPL이 생기면 더한다.
 - 실행: Tryout이 돌면 그 세션의 `ConfigContext`, 아니면 셸의 `ConfigContext`에 `ExecuteConsoleLine`을 부른다. 입력한 줄은 `Cmd: <줄>`로, 출력은 줄마다 `LogConsole` Info로 남긴다. 거부한 줄은 Warning이다. 셸의 `ConfigContext`가 없으면 구획을 두지 않는다.
@@ -336,7 +338,7 @@ UE 확인(개정 11):
 7. **SlimToolBar 넘침 단추는 옆 단추와 같은 모양이다.** UE의 밝은 상자와 구분선은 빈 묶음이 하나 더 있는 것처럼 보여 쓰지 않는다.
 8. **대화 상자**: 둘레 여백은 8이다(UE 4 — 글과 단추가 테두리에 붙는다). 제목을 주지 않은 `MessageDialog`의 제목은 "Message"다(UE FMessageDialog). 체크 상자의 글자는 상자에서 4 띄운다(`CheckBox::AddLabel`).
 9. **그 밖**: 아이콘이 없던 탭(Element Tree·Keyboard Shortcuts·Members·Parts·Reference Viewer)에 아이콘, 흐린 글자는 `SubduedForeground`, Rebuild 창 안쪽 여백, Projects 창 바탕 Panel, Keyboard Shortcuts 둘레 여백 4, SoundGraph 왼쪽 열 몫 0.25, 메시 슬롯 이름 칸 최소 폭 40(72는 좁은 Details에서 오른쪽이 잘렸다).
-10. **확인**: 단위 시험(`UiFramework_TextComboBoxShowsEmptyTextWithoutASelection`, `UiFramework_EnableEllipsisSetsUpTheLabel`, `ToolElements_SearchableComboBoxShowsEmptyTextWithoutASelection`, `ToolElements_OutputLogPutsTheBarEndInItsTopBar`)과 self-test 캡처 전부를 확대해 직접 본다.
+10. **확인**: 단위 시험(`UiFramework_TextComboBoxShowsEmptyTextWithoutASelection`, `UiFramework_EnableEllipsisSetsUpTheLabel`, `ToolElements_SearchableComboBoxShowsEmptyTextWithoutASelection`, `ConsoleUi_OutputLogPutsTheBarEndInItsTopBar`)과 self-test 캡처 전부를 확대해 직접 본다.
 
 11. **좁은 상태 표시줄(`ShellStatusRow`).** 남는 폭은 상태 글이 받는다. 폭이 모자라면 상태 글을 말줄임하고, 80보다 좁게 남으면 숨긴다(`BarSection::InitArgs::minVisibleContentWidth` — "Ready"가 한 글자 조각으로 남지 않게). 그래도 모자라면 도구 막대를 통째로 뺀다(일부만 남기면 넘침 단추가 왼쪽 콘솔 입력을 덮고 누름을 가로챈다). 마지막으로 진행 영역을 줄인다(이름은 말줄임, 막대는 비율대로). 콘솔 입력이 든 서랍 단추 줄은 줄지 않는다. 일반 에셋 창의 기본 폭은 760이다: 도는 작업이 없으면 다 들어가고, 작업이 돌면 진행 영역이 남은 폭에 맞춰 준다.
 12. **정렬·잘림·여백.** 개정 15 뒤의 캡처 107장을 확대해 보고 고쳤다.
@@ -405,3 +407,4 @@ UE 확인(개정 11):
 | 15 | 2026-12-24 | 44.4.5 화면 다듬기: 서랍 도킹·Settings 아이콘 단추, `SimpleLabelButton`, `EnableEllipsis`, 콤보 `emptyText`, 넘침 단추 모양, 탭 아이콘 |
 | 16 | 2026-12-24 | 44.4.5 11–13: `ShellStatusRow`(좁으면 상태 글·도구 막대 순으로 줄임), 고급 행·메뉴 위젯 이름·Restore Assets 정렬, 읽기 전용 값·탭 이름 말줄임, 여백, 목록 머리 남는 자리 바탕, "Actor Enabled", 머티리얼 미리보기 준비 글, 노드 제목 띠 그리는 순서, 축 색 막대 최소 1픽셀 |
 | 17 | 2026-12-24 | 44.4.1 1: `MenuEntryDesc::settingsCombo`(UE `bSimpleComboBox` — 앞 단추의 선택지 콤보), 메시 편집기 재임포트가 씀 |
+| 18 | 2027-01-01 | 44.4.1 5: 상태를 알리는 겹침 아이콘 `MenuEntryDesc::liveOverlay`(항목을 다시 등록하지 않음) |

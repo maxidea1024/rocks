@@ -25,7 +25,8 @@ public sealed class EditorFramework : EngineModuleRules
     // DesktopDialogs and Progress: the import file dialog and the import progress that the Asset Browser and the asset windows share name the
     // dialog filters and the progress task handles in public headers (Docs/Design/MeshEditor section 10.13).
     // Task: asset thumbnail jobs hand slow work to the thumbnail worker (section 52.4 item 7).
-    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework", "EditorBackend", "Renderer", "DesktopDialogs", "Progress", "Task"];
+    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework", "EditorBackend", "Renderer", "DesktopDialogs", "Progress", "Task",
+        "AssetRuntime"];
 
     // ProductAssetHooks and AssetRuntime (with the public EditorBackend): the shell opens the asset type session, product type hooks and the editor asset session
     // that panels read (section 22.4). ProductAssetImporters and TextureTools: the session's importer table and the single-source importer
@@ -59,12 +60,13 @@ public sealed class EditorFramework : EngineModuleRules
     // RasterCodec and ContentHashing: the asset thumbnail service keeps thumbnails as PNG files named by content hash (Docs/Design/RocksStrata
     // section 52.4).
     // UiWorld: the Tryout game view routes its input through the game UI (Docs/Design/RocksStrata section 53.5).
+    // ConsoleUi: the output log panel and the object that runs console lines (Docs/Design/GameConsole.ko.md section 2).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
-            "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets",
+            "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "LevelAssets",
             "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "GameFeatures", "ScriptDebug", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
             "SourceCodeAccess", "WorldIntegration", "UiWorld", "Ignis", "StaticLightingWorld", "RenderGraph",
-            "AssetNugget", "AssetCooker", "TargetProfiles", "MaterialCook", "ShaderCore", "RasterCodec", "ContentHashing",
+            "AssetNugget", "AssetCooker", "TargetProfiles", "MaterialCook", "ShaderCore", "RasterCodec", "ContentHashing", "ConsoleUi",
         ];
 }

@@ -2,10 +2,13 @@
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/PerPlatformResolver.h>
 #include <Compression/Compression.h>
+#include <ContentHashing/ContentHasher.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <ObjectSerialization/ClassDefaults.h>
+#include <Serialization/Record.h>
 #include <WorldBody/WorldBody.h>
 
 // World 값 본문의 표 만들기·인코딩·해석이다(Docs/Design/Prefab 11.2절, Docs/Design/LevelPackage
@@ -47,6 +50,31 @@ Result<ContentHash> TypeFingerprint(const TypeLease& lease,
     const ErrorCode error = status.Value().diagnostic.error;
     return Result<ContentHash>::Failure(error != ErrorCode::None ? error
                                                                  : ErrorCode::InvalidArgument);
+}
+
+// 소유 클래스의 선언 subobject 표에 id가 있는지다.
+bool DeclaresSubobject(const TypeLease& owner, const Guid& id) noexcept {
+    for (const auto& entry : owner.Schema().subobjects) {
+        if (entry.id == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 선언 subobject 하나의 등록 지문이다(WorldTypeFingerprint::subobjects의 원소).
+ContentHash DeclaredSubobjectFingerprint(const Guid& id, const ContentHash& defaults) noexcept {
+    ContentHasher hasher;
+    hasher.Update(GuidBytes(id).View());
+    hasher.Update(Span<const uint8>(defaults.bytes, sizeof(defaults.bytes)));
+    return hasher.Finish();
+}
+
+// 로그에 쓰는 타입 이름이다(등록되지 않았거나 이름이 없으면 빈 문자열).
+StringView RegisteredTypeName(const TypeLease& lease) noexcept {
+    const Span<const char> name = lease.Schema().name;
+    return StringView(name.Data(), name.Size());
 }
 
 // 소유 클래스 lease의 subobject(id) 기본값 지문이다. 소유 클래스가 그 subobject를 선언하지 않으면
@@ -263,7 +291,7 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     graph.writeNodeTable = true;
     graph.packStructArrays = options.packStructArrays;
     graph.baseline = cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
-    graph.policy.rejectMissingRequired = true;
+    graph.policy.rejectMissingRequired = options.rejectMissingRequired;
     graph.unsaveable = options.unsaveable;
     graph.unsaveableTypeFlags |= options.unsaveableTypeFlags;
     if (cooked) {
@@ -465,24 +493,30 @@ Result<void> WorldTypeFingerprints(Allocator& allocator, TypeRegistry& types, Ty
     out.schemaVersion = lease.Value().Schema().version;
     out.classDefaults = fingerprint.Value();
     out.editorOnly = HasFlag(lease.Value().Schema().flags, TypeFlags::EditorOnly);
-    if (lease.Value().Schema().subobjects.IsEmpty()) {
+    const auto& declared = lease.Value().Schema().subobjects;
+    if (declared.IsEmpty()) {
         return Result<void>::Success();
     }
 
     ClassDefaultsDiagnostic diagnostic;
     auto entries = AcquireSubobjectDefaults(lease.Value(), allocator, &diagnostic);
-    if (!entries) {
-        return entries.Error() == ErrorCode::Unsupported ? Result<void>::Success()
-                                                         : Result<void>::Failure(entries.Error());
+    if (!entries && entries.Error() != ErrorCode::Unsupported) {
+        return Result<void>::Failure(entries.Error());
     }
 
-    if (auto reserved = out.subobjects.TryReserve(entries.Value().Size()); !reserved) {
+    if (entries && entries.Value().Size() != declared.Size()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto reserved = out.subobjects.TryReserve(declared.Size()); !reserved) {
         return reserved;
     }
 
-    for (usize index = 0; index < entries.Value().Size(); ++index) {
-        if (auto pushed =
-                out.subobjects.TryPushBack(entries.Value()[index].Fingerprint(configuration));
+    for (usize index = 0; index < declared.Size(); ++index) {
+        const ContentHash defaults =
+            entries ? entries.Value()[index].Fingerprint(configuration) : ContentHash{};
+        if (auto pushed = out.subobjects.TryPushBack(
+                DeclaredSubobjectFingerprint(declared[index].id, defaults));
             !pushed) {
             return pushed;
         }
@@ -606,6 +640,24 @@ Result<void> DescribeWorldBody(Allocator& allocator, ObjectRegistry& registry, T
     return Result<void>::Success();
 }
 
+namespace {
+
+void LogSkippedType(StringView label, const TypeId& type) noexcept {
+    Log::Warning(LogWorldBody,
+                 "{Label} node type {Type} is not registered; its objects are skipped and the body "
+                 "opens without them",
+                 label, type);
+}
+
+void LogUnregisteredType(StringView label, const TypeId& type) noexcept {
+    Log::Error(LogWorldBody,
+               "{Label} node type {Type} is not registered; the body cannot be opened until its "
+               "module is loaded or its objects are removed",
+               label, type);
+}
+
+} // namespace
+
 Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
                                   const WorldBodyTables& tables,
                                   const WorldBodyTableOptions& options,
@@ -613,6 +665,8 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
     out.readOnly = false;
     out.changedDefaults.Clear();
     out.skippedTypes.Clear();
+    out.vanished.Clear();
+    out.unregisteredTypes.Clear();
     out.configuration = options.configuration;
     SetDiagnostic(options.diagnostic, AssetDiagnosticCode::None);
     auto corrupt = [&]() noexcept {
@@ -638,6 +692,29 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
         }
     }
 
+    // 소유 클래스가 더는 선언하지 않는 행을 먼저 모은다(Docs/Design/Prefab/
+    // 39-VanishedSubobjects.ko.md 16.46절). Component 클래스까지 지웠으면 타입 행도 등록되어 있지
+    // 않으므로, 그런 행이 있으면 미등록 타입 판정을 노드를 보는 ValidateWorldBody로 미룬다.
+    if (editor) {
+        for (const WorldBodySubobject& row : tables.subobjects) {
+            auto owner = types.Acquire(row.owner);
+            if (!owner && owner.Error() == ErrorCode::NotFound) {
+                continue;
+            }
+
+            if (!owner) {
+                return Result<void>::Failure(owner.Error());
+            }
+
+            if (!DeclaresSubobject(owner.Value(), row.subobject)) {
+                if (auto noted = out.vanished.TryPushBack(row); !noted) {
+                    return noted;
+                }
+            }
+        }
+    }
+
+    const bool deferTypes = !out.vanished.IsEmpty();
     Array<TypeId>& changed = out.changedDefaults;
     auto noteChanged = [&](const TypeId& type) noexcept -> Result<void> {
         usize at = 0;
@@ -656,11 +733,19 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
         auto lease = types.Acquire(row.type);
         if (!lease && lease.Error() == ErrorCode::NotFound && options.skipUnknownTypes) {
             // 건너뛸 타입이다(지문 판정 밖 — 노드 수는 Validate가 센다, LP9).
-            Log::Warning(LogWorldBody,
-                         "{Label} node type {Type} is not registered; its objects are skipped and "
-                         "the body opens without them",
-                         options.label, row.type);
+            if (!deferTypes) {
+                LogSkippedType(options.label, row.type);
+            }
+
             if (auto noted = out.skippedTypes.TryPushBack(row.type); !noted) {
+                return noted;
+            }
+
+            continue;
+        }
+
+        if (!lease && lease.Error() == ErrorCode::NotFound && deferTypes) {
+            if (auto noted = out.unregisteredTypes.TryPushBack(row.type); !noted) {
                 return noted;
             }
 
@@ -669,10 +754,7 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
 
         if (!lease) {
             if (lease.Error() == ErrorCode::NotFound) {
-                Log::Error(LogWorldBody,
-                           "{Label} node type {Type} is not registered; the body cannot be opened "
-                           "until its module is loaded or its objects are removed",
-                           options.label, row.type);
+                LogUnregisteredType(options.label, row.type);
             }
 
             return Result<void>::Failure(lease.Error());
@@ -740,12 +822,25 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
 
     for (const WorldBodySubobject& row : tables.subobjects) {
         auto owner = types.Acquire(row.owner);
-        if (!owner && owner.Error() == ErrorCode::NotFound && options.skipUnknownTypes) {
+        if (!owner && owner.Error() == ErrorCode::NotFound &&
+            (options.skipUnknownTypes || deferTypes)) {
             continue;
         }
 
         if (!owner) {
             return Result<void>::Failure(owner.Error());
+        }
+
+        if (!DeclaresSubobject(owner.Value(), row.subobject)) {
+            if (editor) {
+                continue;
+            }
+
+            Log::Error(LogWorldBody,
+                       "{Label} type {Type} no longer declares subobject {Subobject} that the body "
+                       "was cooked with; recook the body",
+                       options.label, row.owner, row.subobject);
+            return unsupported(AssetDiagnosticCode::UnsupportedVersion);
         }
 
         auto fingerprint =
@@ -805,12 +900,14 @@ WorldBodyStage::WorldBodyStage(Allocator& allocator, ObjectRegistry& registry, T
                                const ObjectAccessContext& access, Span<const uint8> bytes,
                                const ObjectGraphLoadOptions& options, bool skipUnknownTypes,
                                StringView label) noexcept
-    : allocator_(allocator), bytes_(bytes), label_(label),
+    : allocator_(allocator), typeRegistry_(types), bytes_(bytes), label_(label),
       graph_(allocator, registry, types, access,
              WithSkipHooks(options, skipHooks_, skipUnknownTypes, retypedNote_)),
       types_(allocator), subobjects_(allocator), changedDefaults_(allocator),
-      skippedTypes_(allocator) {
+      skippedTypes_(allocator), unregisteredTypes_(allocator), vanishedNodes_(allocator),
+      vanishedNotices_(allocator), emptiedFields_(allocator) {
     skipHooks_.user = options.hooks;
+    skipHooks_.stage = this;
 }
 
 // WorldBodyStage 내부 칸에 닿는 단계 함수들의 문이다.
@@ -851,6 +948,12 @@ struct WorldBodyAccess {
                 !copied) {
                 return Out::Failure(copied.Error());
             }
+
+            if (auto copied =
+                    judged.unregisteredTypes.TryAppend(options.judged->unregisteredTypes.View());
+                !copied) {
+                return Out::Failure(copied.Error());
+            }
         } else if (auto checked = CheckWorldBodyTables(allocator, types, tables, check, judged);
                    !checked) {
             return Out::Failure(checked.Error());
@@ -864,6 +967,9 @@ struct WorldBodyAccess {
         graph.policy.excludedFlags = excluded;
         graph.policy.retypedField = options.retypedField;
         graph.skipNodes = options.skipNodes;
+        // 편집 읽기는 늘 사라진 선언 subobject를 건너뛴다(고르게 하면 빠지는 자리가 생긴다 —
+        // Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.4절).
+        graph.skipMissingSubobjects = options.configuration == ClassDefaultsConfiguration::Editor;
         graph.droppedReference = options.droppedReference;
         graph.droppedReferenceUser = options.droppedReferenceUser;
 
@@ -888,7 +994,9 @@ struct WorldBodyAccess {
         }
 
         made.changedDefaults_ = Move(judged.changedDefaults);
+        made.deferredTypeNotice_ = !judged.vanished.IsEmpty();
         made.skippedTypes_ = Move(judged.skippedTypes);
+        made.unregisteredTypes_ = Move(judged.unregisteredTypes);
         made.readOnly_ = judged.readOnly;
         made.diagnostic_ = options.diagnostic;
         made.afterApply_ = options.afterApply;
@@ -947,6 +1055,10 @@ struct WorldBodyAccess {
                 return corrupt();
             }
 
+            if (error == ErrorCode::NotFound) {
+                LogLiveUnregisteredTypes(stage);
+            }
+
             return Result<void>::Failure(error);
         }
 
@@ -961,6 +1073,7 @@ struct WorldBodyAccess {
         }
 
         usize removed = 0;
+        bool untypedOwner = false;
         for (usize node = 0; node < count; ++node) {
             auto summary = stage.graph_.NodeSummary(node);
             if (!summary) {
@@ -971,12 +1084,21 @@ struct WorldBodyAccess {
             // 타입이 빈 채 남는 것은 삭제된 선언 subobject 노드뿐이다(소유 노드 schema로 풀지
             // 않는다).
             removed += value.removed && value.declaredSubobject ? 1 : 0;
+            if (value.vanished) {
+                if (auto noted = stage.vanishedNodes_.TryPushBack(static_cast<uint32>(node));
+                    !noted) {
+                    return noted;
+                }
+            }
+
+            // 표는 저장할 때 만들었으므로 저장한 타입(recordType)으로 찾는다. 그 뒤 소유 클래스의
+            // SubobjectClass 교체가 바뀐 선언 subobject는 지금 타입의 행이 없다.
             // 표는 TypeId 정렬이라 이진 탐색한다(노드는 1M까지).
             usize low = 0;
             usize high = stage.types_.Size();
             while (low < high) {
                 const usize middle = low + (high - low) / 2;
-                if (BodyGuidLess(stage.types_[middle].type, value.type)) {
+                if (BodyGuidLess(stage.types_[middle].type, value.recordType)) {
                     low = middle + 1;
                 } else {
                     high = middle;
@@ -987,10 +1109,10 @@ struct WorldBodyAccess {
             // 건너뛴 노드(LP9)는 Record를 읽지 않아 버전이 없다 — 행 쓰임만 센다(Outer를 따라
             // 건너뛴 선언 subobject 노드는 타입도 없다).
             if (value.skipped) {
-                if (row < stage.types_.Size() && stage.types_[row].type == value.type) {
+                if (row < stage.types_.Size() && stage.types_[row].type == value.recordType) {
                     typeUsed[row] = true;
                 }
-            } else if (row == stage.types_.Size() || stage.types_[row].type != value.type ||
+            } else if (row == stage.types_.Size() || stage.types_[row].type != value.recordType ||
                        stage.types_[row].schemaVersion != value.version) {
                 return corrupt();
             } else {
@@ -1008,6 +1130,13 @@ struct WorldBodyAccess {
             auto owner = stage.graph_.NodeSummary(value.outer - 1);
             if (!owner) {
                 return Result<void>::Failure(owner.Error());
+            }
+
+            // 타입 없이 건너뛴 소유 노드(건너뛴 선언 subobject) 아래의 선언 subobject는 소유 타입을
+            // 몰라 행과 맞출 수 없다.
+            if (value.skipped && owner.Value().skipped && owner.Value().type == TypeId{}) {
+                untypedOwner = true;
+                continue;
             }
 
             usize match = stage.subobjects_.Size();
@@ -1036,13 +1165,250 @@ struct WorldBodyAccess {
         }
 
         for (const bool used : subobjectUsed) {
-            if (!used) {
+            if (!used && !untypedOwner) {
                 return corrupt();
             }
         }
 
+        if (auto narrowed = NarrowSkippedTypes(stage); !narrowed) {
+            return narrowed;
+        }
+
+        if (auto noted = NoteVanished(stage); !noted) {
+            return noted;
+        }
+
         stage.validated_ = true;
         return Result<void>::Success();
+    }
+
+    // 표 판정이 미룬 미등록 타입 가운데 객체 노드가 쓰는 것을 실패 원인으로 남긴다.
+    static void LogLiveUnregisteredTypes(WorldBodyStage& stage) noexcept {
+        Array<GraphNodeTableEntry> entries(stage.allocator_);
+        if (stage.unregisteredTypes_.IsEmpty() ||
+            !ReadGraphNodeTable(stage.allocator_, stage.bytes_, stage.limits_, entries)) {
+            return;
+        }
+
+        for (const TypeId& type : stage.unregisteredTypes_) {
+            for (const GraphNodeTableEntry& entry : entries) {
+                if (entry.kind == GraphNodeKindObject && entry.type == type) {
+                    LogUnregisteredType(stage.label_, type);
+                    break;
+                }
+            }
+        }
+    }
+
+    // 사라진 선언 subobject(와 그 자손)만 쓰는 타입을 skippedTypes_에서 빼고, 표 판정이 미룬 알림을
+    // 남긴다. 건너뛴 객체의 선언 subobject는 타입을 모르므로 그런 노드가 있으면 아무것도 빼지
+    // 않는다.
+    static Result<void> NarrowSkippedTypes(WorldBodyStage& stage) noexcept {
+        if (!stage.deferredTypeNotice_ || stage.skippedTypes_.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        Array<bool> live(stage.allocator_);
+        if (!live.TryResize(stage.skippedTypes_.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        bool untyped = false;
+        const usize count = stage.graph_.NodeCount();
+        for (usize node = 0; node < count && !untyped; ++node) {
+            auto summary = stage.graph_.NodeSummary(node);
+            if (!summary) {
+                return Result<void>::Failure(summary.Error());
+            }
+
+            const GraphNodeSummary& value = summary.Value();
+            if (!value.skipped || value.removed) {
+                continue;
+            }
+
+            untyped = value.type == TypeId{};
+            for (usize index = 0; index < live.Size(); ++index) {
+                live[index] = live[index] || stage.skippedTypes_[index] == value.type;
+            }
+        }
+
+        usize kept = 0;
+        for (usize index = 0; index < live.Size(); ++index) {
+            if (untyped || live[index]) {
+                stage.skippedTypes_[kept] = stage.skippedTypes_[index];
+                LogSkippedType(stage.label_, stage.skippedTypes_[kept]);
+                ++kept;
+            }
+        }
+
+        return stage.skippedTypes_.TryResize(kept);
+    }
+
+    // 사라진 선언 subobject를 소유 클래스마다 하나의 알림으로 모은다(Finish가 남긴다).
+    static Result<void> CollectVanished(const WorldBodyStage& stage,
+                                        Array<WorldBodyVanishedNode>& out) noexcept {
+        out.Clear();
+        if (stage.vanishedNodes_.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        const Span<const ObjectHandle> nodes = stage.Nodes();
+        Array<GraphNodeTableEntry> entries(out.GetAllocator());
+        if (auto read =
+                ReadGraphNodeTable(out.GetAllocator(), stage.bytes_, stage.limits_, entries);
+            !read) {
+            return read;
+        }
+
+        if (nodes.Size() != entries.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 자기를 건너뛰게 한 사라진 노드의 소유 노드 번호다(0 = 사라진 가지 밖). Outer가 늘 앞에
+        // 있어 한 번에 정한다.
+        Array<uint32> owners(out.GetAllocator());
+        if (auto sized = owners.TryResize(entries.Size()); !sized) {
+            return sized;
+        }
+
+        for (const uint32 node : stage.vanishedNodes_) {
+            owners[node] = entries[node].outer;
+        }
+
+        for (usize index = 0; index < entries.Size(); ++index) {
+            const GraphNodeTableEntry& entry = entries[index];
+            if (entry.outer != 0 && owners[entry.outer - 1] != 0) {
+                owners[index] = owners[entry.outer - 1];
+            }
+
+            if (owners[index] == 0) {
+                continue;
+            }
+
+            WorldBodyVanishedNode found;
+            found.owner = nodes[owners[index] - 1];
+            auto header = ReadRecordHeader(entry.record);
+            if (!header || found.owner.IsNull()) {
+                continue;
+            }
+
+            found.type = header.Value().schema;
+            if (auto pushed = out.TryPushBack(found); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static Result<void> NoteVanished(WorldBodyStage& stage) noexcept {
+        if (stage.vanishedNodes_.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        Array<GraphNodeTableEntry> entries(stage.allocator_);
+        if (auto read = ReadGraphNodeTable(stage.allocator_, stage.bytes_, stage.limits_, entries);
+            !read) {
+            return read;
+        }
+
+        for (const uint32 node : stage.vanishedNodes_) {
+            const GraphNodeTableEntry& entry = entries[node];
+            auto owner = stage.graph_.NodeSummary(entry.outer - 1);
+            if (!owner) {
+                return Result<void>::Failure(owner.Error());
+            }
+
+            WorldBodyStage::VanishedNotice* known = nullptr;
+            for (WorldBodyStage::VanishedNotice& notice : stage.vanishedNotices_) {
+                if (notice.owner == owner.Value().type) {
+                    known = &notice;
+                    break;
+                }
+            }
+
+            if (known != nullptr) {
+                ++known->count;
+                continue;
+            }
+
+            WorldBodyStage::VanishedNotice notice;
+            notice.owner = owner.Value().type;
+            notice.count = 1;
+            notice.subobject = entry.subobject;
+            // 선언 subobject 노드에는 이름이 없으므로 이름 있는 가장 가까운 Outer를 적는다.
+            for (uint32 outer = entry.outer; outer != 0; outer = entries[outer - 1].outer) {
+                if (!entries[outer - 1].name.IsEmpty()) {
+                    notice.object = entries[outer - 1].name;
+                    break;
+                }
+            }
+
+            if (auto header = ReadRecordHeader(entry.record)) {
+                notice.component = header.Value().schema;
+            }
+
+            if (auto pushed = stage.vanishedNotices_.TryPushBack(notice); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static void LogVanished(const WorldBodyStage& stage) noexcept {
+        for (const WorldBodyStage::VanishedNotice& notice : stage.vanishedNotices_) {
+            auto owner = stage.typeRegistry_.Acquire(notice.owner);
+            auto component = stage.typeRegistry_.Acquire(notice.component);
+            const StringView ownerName = owner ? RegisteredTypeName(owner.Value()) : StringView();
+            const StringView componentName =
+                component ? RegisteredTypeName(component.Value()) : StringView("unregistered type");
+            Log::Warning(LogWorldBody,
+                         "{Label} has {Count} subobjects that class {Class} ({Type}) no longer "
+                         "declares; it opened without them and saving drops their values (first: "
+                         "object {Object}, {ComponentClass} {Component}, subobject {Subobject})",
+                         stage.label_, notice.count, ownerName, notice.owner, notice.object,
+                         componentName, notice.component, notice.subobject);
+        }
+    }
+
+    // 사라진 부분을 가리키던 필수 필드를 알린다(V9 — 채우기 전에는 저장과 쿠킹이 거부한다).
+    static void LogEmptiedFields(const WorldBodyStage& stage) noexcept {
+        if (stage.emptiedFields_.IsEmpty()) {
+            return;
+        }
+
+        // 이름을 읽지 못해도 번호로 알린다.
+        Array<GraphNodeTableEntry> entries(stage.allocator_);
+        (void)ReadGraphNodeTable(stage.allocator_, stage.bytes_, stage.limits_, entries);
+        for (const WorldBodyStage::EmptiedField& emptied : stage.emptiedFields_) {
+            StringView object;
+            for (uint32 node = emptied.node + 1; node != 0 && node <= entries.Size();
+                 node = entries[node - 1].outer) {
+                if (!entries[node - 1].name.IsEmpty()) {
+                    object = entries[node - 1].name;
+                    break;
+                }
+            }
+
+            auto type = stage.typeRegistry_.Acquire(emptied.type);
+            StringView field;
+            if (type) {
+                for (const FieldSchema& schema : type.Value().Schema().fields) {
+                    if (schema.id == emptied.field) {
+                        field = StringView(schema.name.Data(), schema.name.Size());
+                        break;
+                    }
+                }
+            }
+
+            Log::Warning(LogWorldBody,
+                         "{Label} leaves required field {Field} of object {Object} (node {Node}, "
+                         "{Class}) empty because it referred to a subobject that is no longer "
+                         "declared; set it before saving",
+                         stage.label_, field, object, emptied.node,
+                         type ? RegisteredTypeName(type.Value()) : StringView());
+        }
     }
 
     // root 번호 목록을 객체를 만들기 전에 본다(범위·중복·Outer·건너뛴 노드).
@@ -1230,6 +1596,8 @@ struct WorldBodyAccess {
                          stage.label_, stage.skipHooks_.skipped);
         }
 
+        LogVanished(stage);
+        LogEmptiedFields(stage);
         return Result<void>::Success();
     }
 };
@@ -1249,6 +1617,11 @@ Result<void> CommitWorldBody(WorldBodyStage& stage, ConstructionContext& transac
                              Span<const uint32> rootNodes, Span<RootRef<Object>> out,
                              const WorldBodyPrepare& prepare) noexcept {
     return WorldBodyAccess::Commit(stage, transaction, rootNodes, out, prepare);
+}
+
+Result<void> CollectVanishedWorldBodyNodes(const WorldBodyStage& stage,
+                                           Array<WorldBodyVanishedNode>& out) noexcept {
+    return WorldBodyAccess::CollectVanished(stage, out);
 }
 
 Result<Span<const ObjectHandle>> StageWorldBodyObjects(WorldBodyStage& stage,

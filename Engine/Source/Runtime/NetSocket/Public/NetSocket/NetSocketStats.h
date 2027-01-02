@@ -11,6 +11,10 @@ extern ROCKS_NETSOCKET_API constinit NetStat StatSocketRecvDatagrams;
 extern ROCKS_NETSOCKET_API constinit NetStat StatSocketRecvBytes;
 extern ROCKS_NETSOCKET_API constinit NetStat StatSocketSentDatagrams;
 extern ROCKS_NETSOCKET_API constinit NetStat StatSocketSentBytes;
+// 위의 byte에 datagram마다의 IP·UDP 머리(NetWireHeaderBytes)를 더한 것이다. 회선의 양을 이것으로
+// 어림한다.
+extern ROCKS_NETSOCKET_API constinit NetStat StatSocketRecvWireBytes;
+extern ROCKS_NETSOCKET_API constinit NetStat StatSocketSentWireBytes;
 // 송신 버퍼가 차서 멈춘 횟수다.
 extern ROCKS_NETSOCKET_API constinit NetStat StatSocketSendBlocked;
 // 그 datagram만 보내지 못한 수다(닿을 수 없는 주소, 너무 긴 datagram).

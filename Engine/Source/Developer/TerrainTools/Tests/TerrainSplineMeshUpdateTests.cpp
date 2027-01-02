@@ -476,6 +476,16 @@ TEST(TerrainTools_SplineMeshUpdateFollowsRegions) {
     REQUIRE(scene.Update());
     CHECK(scene.outcome.added == 0 && scene.outcome.changed == 0 && scene.outcome.removed == 0);
     CHECK(scene.outcome.modifiedActors.Size() == 2);
+    SoftObjectRef<Object> hlodLayer(TerrainAllocator());
+    REQUIRE(hlodLayer.TryAssign(AssetId{Guid{0x4c41, 1}}, ""));
+    REQUIRE(world.With<Actor>(
+        scene.scene.owner, [&](Actor& owner) noexcept { return owner.SetHlodLayer(hlodLayer); }));
+    REQUIRE(scene.Update());
+    CHECK(scene.outcome.added == 0 && scene.outcome.changed == 0 && scene.outcome.removed == 0);
+    CHECK(scene.outcome.modifiedActors.Size() == 2 && scene.IsCurrent());
+    CHECK(world.With<TerrainSplineMeshesActor>(left, [&](TerrainSplineMeshesActor& value) noexcept {
+        CHECK(value.IncludesInHlod() && value.HlodLayer() == hlodLayer);
+    }));
 
     // 격자를 키우면 한 칸에 모인다.
     REQUIRE(scene.SetGrid(2) && scene.Update());

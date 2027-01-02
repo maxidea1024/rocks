@@ -22,7 +22,9 @@
 #include <Plume/PlumeInterpolatedSpawnMode.h>
 #include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeScript.h>
+#include <Plume/PlumeSimStageLoop.h>
 #include <Plume/PlumeSimTarget.h>
+#include <Plume/PlumeSimulationStage.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <NodeGraph/GraphDocument.h>
@@ -44,11 +46,13 @@ class ROCKS_PLUME_API PlumeEmitterVersion final : public Object {
 
 public:
     explicit PlumeEmitterVersion(Allocator& allocator) noexcept
-        : renderers(allocator), emitterDependencies(allocator), eventHandlers(allocator)
+        : renderers(allocator), emitterDependencies(allocator), eventHandlers(allocator),
+          simStages(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          attributesToPreserve(allocator), parent(allocator), graph(allocator),
-          graphLayout(allocator), portDefaults(allocator), inlineScripts(allocator)
+          simStageLoops(allocator), attributesToPreserve(allocator), parent(allocator),
+          graph(allocator), graphLayout(allocator), portDefaults(allocator),
+          inlineScripts(allocator)
 #endif
     {
     }
@@ -78,8 +82,13 @@ public:
     ROCKS_PROPERTY() Array<Guid> emitterDependencies;
     // 이벤트 처리기다(8.21.2절). 차례가 처리기 스크립트 차례다.
     ROCKS_PROPERTY() Array<PlumeEventHandler> eventHandlers;
+    // 시뮬레이션 단계다(08.32절 — UE SimulationStages). 차례가 단계 실행 차례다(GPU 이미터만).
+    ROCKS_PROPERTY() Array<PlumeSimulationStage> simStages;
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 단계 묶음 반복이다(08.32.5절 — UE SimStageExecutionLoopEditorData). 컴파일이 단계 번호
+    // 구간으로 바꾼다.
+    ROCKS_PROPERTY(EditorOnly) Array<PlumeSimStageLoop> simStageLoops;
     // 이 버전에서 바뀐 것이다(UE VersionChangeDescription — 편집 전용).
     ROCKS_PROPERTY(EditorOnly) Text changeNote;
     // 버전 갱신 때 부르는 C++ 등록 변환 함수 이름이다(16.9절, PUD31 — UE update script).

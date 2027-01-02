@@ -134,6 +134,19 @@ const char* EntryKindName(PrefabOverrideEntryKind kind) noexcept {
     return "entry";
 }
 
+Result<void> AppendCookedClassTypes(const PrefabCookedArchetype& cooked,
+                                    Array<TypeId>& out) noexcept {
+    for (const PrefabArchetypeGraph& graph : cooked.archetype->Graphs()) {
+        for (const WorldBodyType& row : graph.types) {
+            if (auto pushed = out.TryPushBack(row.type); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return out.TryAppend(cooked.classUses.View());
+}
+
 template <class T>
 void SwapValue(T& left, T& right) noexcept {
     T held = Move(left);
@@ -374,16 +387,12 @@ Result<void> PrefabCookProcessor::AddClassAssets(const PrefabCookedArchetype& co
         return Result<void>::Success();
     }
 
-    for (const PrefabArchetypeGraph& graph : cooked.archetype->Graphs()) {
-        for (const WorldBodyType& row : graph.types) {
-            if (auto appended = scriptClasses_->AppendClassAssets(row.type, source.classAssets);
-                !appended) {
-                return appended;
-            }
-        }
+    Array<TypeId> classTypes(source.classAssets.GetAllocator());
+    if (auto listed = prefab_cook::AppendCookedClassTypes(cooked, classTypes); !listed) {
+        return listed;
     }
 
-    for (const TypeId& type : cooked.classUses) {
+    for (const TypeId& type : classTypes) {
         if (auto appended = scriptClasses_->AppendClassAssets(type, source.classAssets);
             !appended) {
             return appended;
@@ -512,6 +521,7 @@ PrefabCookProcessor::PrepareSource(CookContext& context, AssetId prefab) const n
         return Out::Failure(added.Error());
     }
 
+    source.classUses = Move(cooked.classUses);
     source.cooked = Move(cooked.archetype);
     if (!sources_.TryPushBack(Move(source))) {
         (void)Fail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
@@ -576,6 +586,20 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
 
     const PrefabArchetype& archetype = *prepared.Value()->cooked;
     const Span<const AssetId> classAssets = prepared.Value()->classAssets.View();
+
+    if (context.bodyTypes != nullptr) {
+        for (const PrefabArchetypeGraph& graph : archetype.Graphs()) {
+            for (const WorldBodyType& row : graph.types) {
+                if (auto pushed = context.bodyTypes->TryPushBack(row.type); !pushed) {
+                    return Fail(context, AssetDiagnosticCode::None, pushed.Error());
+                }
+            }
+        }
+
+        if (auto added = context.bodyTypes->TryAppend(prepared.Value()->classUses.View()); !added) {
+            return Fail(context, AssetDiagnosticCode::None, added.Error());
+        }
+    }
 
     // C6: Cooked 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다.
     Array<WorldBodyReferenceRow> rows(allocator);
@@ -892,8 +916,9 @@ Result<void> RegisterPrefabCookProcessor(void* state, CookProcessorTable& table)
         processor.archetypes_.Clear();
         processor.sources_.Clear();
         processor.types_ = &table.Types();
-        processor.rows_.Bind(processor.types_);
     }
+
+    processor.rows_.Bind(processor.types_, table.UnavailableTypes());
 
     return Result<void>::Success();
 }

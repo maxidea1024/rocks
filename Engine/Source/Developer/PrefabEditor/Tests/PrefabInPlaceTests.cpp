@@ -2,6 +2,7 @@
 #include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <TestSupport/Test.h>
 #include <WorldTestFixtures/CommandBagFixture.generated.h>
+#include <WorldTestFixtures/PrefabLinksFixture.generated.h>
 #include <WorldTestFixtures/PrefabRangeFixture.generated.h>
 #include "PrefabInPlaceTestScene.h"
 
@@ -100,6 +101,12 @@ void CheckBag(World& world, ObjectHandle component, int32 count, bool label) noe
             CHECK(!text || text.Value() == StringView("revised"));
         }));
 }
+
+// struct 배열 시험의 원소 수와 첫 weight다.
+struct Counts {
+    int32 count = 0;
+    int32 first = 0;
+};
 
 // 제자리 갱신을 단언한다(결과·계수).
 void CheckInPlace(const PrefabRebaseResult& result, PrefabInstanceId id) noexcept {
@@ -299,6 +306,97 @@ TEST(PrefabInPlace_SoftEntityId) {
     const Guid expected = EntityOf(scene.Edit(), main);
     CHECK(expected == DerivePrefabEntityId(FirstInstance, scene.mainNode));
     CHECK(SoftEntityOf(scene.Edit(), side) == expected);
+}
+
+// 묶어 저장하는 struct 배열(Packed)이 원형에서 바뀌면 고치지 않은 인스턴스는 제자리에서 새 원형
+// 값을 받고, 고친 인스턴스는 제 값을 지킨다. 원형 본문은 묶음, 인스턴스 기록은 태그형이라 두 형식의
+// 비교가 틀리면 고치지 않은 배열이 override로 굳는다(Docs/Design/PackedStructArray.ko.md 6.2절).
+TEST(PrefabInPlace_PackedArray) {
+    InPlaceScene scene("prefab-in-place-packed");
+    REQUIRE(scene.ready);
+    REQUIRE(SetPoints(scene.Edit(), scene.main, BaseValue));
+    REQUIRE(scene.Resave());
+    auto plain = scene.Place(FirstInstance);
+    auto edited = scene.Place(SecondInstance);
+    REQUIRE((plain && edited));
+    const ObjectHandle plainMain = scene.Node(plain.Value(), scene.mainNode);
+    REQUIRE(PointsAre(scene.Edit(), plainMain, BaseValue));
+    const ObjectHandle editedMain = scene.Node(edited.Value(), scene.mainNode);
+    REQUIRE(!editedMain.IsNull());
+    REQUIRE(SetPoints(scene.Edit(), editedMain, InstanceValue));
+    REQUIRE(SetPoints(scene.Edit(), scene.main, RevisedValue));
+    REQUIRE(scene.Resave());
+
+    PrefabRebaseResult plainResult(scene.Alloc());
+    REQUIRE(scene.Rebase(plain.Value(), plainResult));
+    CheckInPlace(plainResult, plain.Value());
+    CHECK(scene.Node(plain.Value(), scene.mainNode) == plainMain);
+    CHECK(PointsAre(scene.Edit(), plainMain, RevisedValue));
+
+    PrefabRebaseResult editedResult(scene.Alloc());
+    REQUIRE(scene.Rebase(edited.Value(), editedResult));
+    CheckInPlace(editedResult, edited.Value());
+    CHECK(PointsAre(scene.Edit(), editedMain, InstanceValue));
+}
+
+// 원형의 struct 배열이 바뀌면(원소 수 포함) 다시 spawn하지 않고 그 필드만 한 번 쓴다. 원소와 그
+// InstancedStruct 안의 SoftEntityId는 이 인스턴스의 Entity다(Docs/Design/WholeValueRevert.ko.md
+// 3.8절).
+TEST(PrefabInPlace_StructArray) {
+    using world_fixture::PrefabLinksActor;
+    InPlaceScene scene("prefab-in-place-struct-array");
+    REQUIRE(scene.ready);
+    World& world = scene.Edit();
+    const ObjectHandle linked = scene.save.Spawn<PrefabLinksActor>();
+    REQUIRE(!linked.IsNull());
+    const ObjectHandle roots[] = {scene.main, scene.side, scene.owner, linked};
+    const auto fill = [&](int32 count, int32 first, Guid node) noexcept {
+        REQUIRE(world.With<PrefabLinksActor>(linked, [&](PrefabLinksActor& value) noexcept {
+            Allocator& storage = world.Objects().ObjectAllocator();
+            value.links.Clear();
+            for (int32 index = 0; index < count; ++index) {
+                world_fixture::PrefabOverrideLink link(storage);
+                link.weight = first + index;
+                link.target.entity = node;
+                REQUIRE(link.payload.Emplace<SoftEntityId>(world.Objects().Types(), storage));
+                link.payload.Get<SoftEntityId>()->entity = node;
+                REQUIRE(value.links.TryPushBack(Move(link)));
+            }
+        }));
+        REQUIRE(scene.Resave(roots));
+    };
+    fill(1, BaseValue, scene.sideNode);
+    auto placed = scene.Place();
+    REQUIRE(placed);
+    const ObjectHandle instance = scene.Node(placed.Value(), EntityOf(world, linked));
+    REQUIRE(!instance.IsNull());
+    const auto expect = [&](int32 count, int32 first, Guid node) noexcept {
+        const Guid entity = EntityOf(world, scene.Node(placed.Value(), node));
+        REQUIRE(world.With<PrefabLinksActor>(instance, [&](PrefabLinksActor& value) noexcept {
+            REQUIRE(value.links.Size() == static_cast<usize>(count));
+            for (int32 index = 0; index < count; ++index) {
+                const auto& link = value.links[static_cast<usize>(index)];
+                CHECK(link.weight == first + index);
+                CHECK(link.target.entity == entity);
+                const SoftEntityId* held = link.payload.Get<SoftEntityId>();
+                REQUIRE(held != nullptr);
+                CHECK(held->entity == entity);
+            }
+        }));
+    };
+    expect(1, BaseValue, scene.sideNode);
+
+    const Counts revisions[] = {{3, RevisedValue}, {2, InstanceValue}};
+    for (const Counts& revision : revisions) {
+        fill(revision.count, revision.first, scene.mainNode);
+        NotifyCount notices(world, instance);
+        PrefabRebaseResult result(scene.Alloc());
+        REQUIRE(scene.Rebase(placed.Value(), result));
+        CheckInPlace(result, placed.Value());
+        CHECK(scene.Node(placed.Value(), EntityOf(world, linked)) == instance);
+        CHECK(notices.count == 1);
+        expect(revision.count, revision.first, scene.mainNode);
+    }
 }
 
 // 원형 Map의 key 더하기·지우기·값 바꾸기가 들어가고 인스턴스 key override는 남는다.

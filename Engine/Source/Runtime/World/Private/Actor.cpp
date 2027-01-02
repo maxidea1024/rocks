@@ -324,6 +324,17 @@ void Actor::SetTemporarilyHiddenInEditor(bool hidden) noexcept {
         world_->ApplyActorVisibility(Handle());
     }
 }
+
+void Actor::SetListedInOutliner(bool listed) noexcept {
+    if (listedInOutliner_ == listed) {
+        return;
+    }
+
+    listedInOutliner_ = listed;
+    if (world_ != nullptr) {
+        ++world_->outlinerListRevision_;
+    }
+}
 #endif
 
 Result<void> Actor::SetActorEnableCollision(bool enable) noexcept {
@@ -888,6 +899,23 @@ Result<void> Actor::SetWorldLayers(Span<const SoftObjectRef<Object>> layers) noe
 
     worldLayers_ = Move(copy);
     return Result<void>::Success();
+}
+
+Result<void> Actor::SetIncludeInHlod(bool include) noexcept {
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    includeInHlod_ = include;
+    return Result<void>::Success();
+}
+
+Result<void> Actor::SetHlodLayer(const SoftObjectRef<Object>& layer) noexcept {
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    return hlodLayer_.TryAssign(layer);
 }
 
 bool Actor::CanEdit(const EditQuery& query) const noexcept {

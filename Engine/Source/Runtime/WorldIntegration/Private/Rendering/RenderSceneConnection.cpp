@@ -14,6 +14,7 @@
 #include <RenderData/SceneBufferLimits.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <World/World.h>
+#include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "../RenderLodSettings.h"
@@ -1910,6 +1911,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                 host != nullptr ? host->GetSubsystem<LevelLightingRegistry>() : nullptr) {
             lighting->RequestChangedData();
         }
+
+        if (auto* collections =
+                host != nullptr ? host->GetSubsystem<ParameterCollectionSubsystem>() : nullptr) {
+            collections->RequestChangedCollections();
+        }
     }
 
     // 다시 저장한 에셋의 새 판으로 바꾼다. 이 뒤로 packet이 끝날 때까지 자원 값은 바뀌지 않는다.
@@ -2758,6 +2764,20 @@ RenderSceneConnection::MaterialIdOf(const SceneMaterialRef& material) const noex
 bool RenderSceneConnection::IsMeshSendable(const RenderMeshKey& mesh) const noexcept {
     const Shared* shared = meshes_.Find(mesh);
     return shared != nullptr && (shared->added || shared->addInFlight);
+}
+
+bool RenderSceneConnection::ReportEmptyMeshOnce(const RenderMeshKey& mesh) noexcept {
+    Shared* shared = meshes_.Find(mesh);
+    if (shared == nullptr) {
+        return true;
+    }
+
+    if (shared->emptyReported) {
+        return false;
+    }
+
+    shared->emptyReported = true;
+    return true;
 }
 
 bool RenderSceneConnection::IsMaterialSendable(const SceneMaterialRef& material) const noexcept {

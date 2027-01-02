@@ -8,6 +8,7 @@
 
 namespace rocks::ui {
 
+class ConsoleSession;
 class StyleRegistry;
 class StyleSet;
 class TextShaper;
@@ -21,7 +22,6 @@ namespace rocks::editor {
 struct EditorShellArgs;
 class CreatedProjectPaths;
 class RecentProjects;
-class ShellConsole;
 
 // 셸 시작의 공용 함수다(Docs/Design/RocksStrata 43.4.1절 1 — 주 창 경로 RunWindows와 홈 창 경로
 // RunHome이 함께 쓴다). UI 스레드 전용이다.
@@ -75,6 +75,6 @@ void LoadCreatedProjectPaths(Allocator& allocator, CreatedProjectPaths& created)
 
 // 사용자 콘솔 이력 파일을 붙인다(RocksStrata 44.4.3 2 — 최근 프로젝트와 같은 폴더). 폴더를 찾지
 // 못하면 Warning 뒤 이번 실행에서만 기억한다.
-void LoadConsoleHistory(Allocator& allocator, ShellConsole& console) noexcept;
+void LoadConsoleHistory(Allocator& allocator, ui::ConsoleSession& console) noexcept;
 
 } // namespace rocks::editor

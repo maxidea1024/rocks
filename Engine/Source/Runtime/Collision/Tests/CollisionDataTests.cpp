@@ -161,6 +161,18 @@ TEST(Collision_EnabledPredicatesAndIntersectionMatchUnreal) {
     }
 }
 
+// 표 없이 충돌이 꺼졌다고 알 수 있는 것은 "NoCollision"과, 값이 끈 "Custom"뿐이다. 이름은
+// 대소문자를 가리지 않는다.
+TEST(Collision_SurelyOffNeedsNoProfileTable) {
+    using enum CollisionEnabled;
+    CHECK(IsCollisionSurelyOff("NoCollision", QueryAndPhysics) &&
+          IsCollisionSurelyOff("nocollision", QueryAndPhysics));
+    CHECK(IsCollisionSurelyOff("Custom", NoCollision) &&
+          !IsCollisionSurelyOff("Custom", QueryOnly));
+    // 다른 이름은 컴포넌트의 값과 상관없이 표가 정한다.
+    CHECK(!IsCollisionSurelyOff("BlockAll", NoCollision) && !IsCollisionSurelyOff("", NoCollision));
+}
+
 // 응답 묶음 연산: 한 칸·전부·바꾸기의 변경 여부, 칸마다 최소(9쌍), 비교.
 TEST(Collision_ResponsesOperations) {
     CollisionResponses responses;

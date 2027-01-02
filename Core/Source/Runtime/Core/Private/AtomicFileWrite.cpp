@@ -16,4 +16,14 @@ Result<AtomicWriteOutcome> WriteFileAtomically(platform::FileSystem& files, Allo
     return replacement.Commit();
 }
 
+Result<AtomicWriteOutcome> WriteFileAtomically(platform::FileSystem& files, Allocator& allocator,
+                                               StringView path, Span<const uint8> bytes) noexcept {
+    AtomicFileReplacement replacement(files, allocator);
+    if (auto written = replacement.Write(path, bytes); !written) {
+        return Result<AtomicWriteOutcome>::Failure(written.Error());
+    }
+
+    return replacement.Commit();
+}
+
 } // namespace rocks

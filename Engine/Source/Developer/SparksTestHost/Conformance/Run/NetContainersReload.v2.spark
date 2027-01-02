@@ -1,0 +1,33 @@
+struct Item {
+    var Id: int = 0;
+    var Bonus: int = 7;
+    var Count: int = 0;
+}
+
+class Bag : ScriptableComponent {
+    @net let Items = NetArray<Item>();
+    @net(MaxCount: 2) let Order = NetList<int>();
+    @net let Turned = NetList<int>();
+    @net(MaxElementBytes: 64) let Score = NetMap<string, Item>();
+
+    fn Fill() {
+        Items.Add(Item(Id: 4, Count: 40));
+    }
+
+    fn Grow() {
+        Order.Add(4);
+    }
+
+    fn Shrink() {
+        Order.RemoveAt(0);
+        Order[0] = 9;
+    }
+
+    on Items.ItemAdded(item: Item) {
+        Log.Info("added ${item.Id} ${item.Bonus}");
+    }
+
+    on Items.Reset() {
+        Log.Info("reset");
+    }
+}

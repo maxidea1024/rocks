@@ -58,13 +58,15 @@ struct PassTarget {
 };
 
 // 밉 하나의 view다.
-Result<GraphTextureView> CreateMipView(RenderGraph& graph, GraphTexture texture, uint32 mip,
-                                       graphics::ViewAccess access) noexcept;
+ROCKS_RENDERER_API Result<GraphTextureView> CreateMipView(RenderGraph& graph, GraphTexture texture,
+                                                          uint32 mip,
+                                                          graphics::ViewAccess access) noexcept;
 
 // drawn이 참이면 뒤에서 그리기 대상으로도 쓴다.
-Result<GraphTexture> CreateTexture(RenderGraph& graph, IntVec2 size, uint32 mips,
-                                   graphics::PixelFormat format, const char* name,
-                                   bool drawn = false) noexcept;
+ROCKS_RENDERER_API Result<GraphTexture> CreateTexture(RenderGraph& graph, IntVec2 size, uint32 mips,
+                                                      graphics::PixelFormat format,
+                                                      const char* name,
+                                                      bool drawn = false) noexcept;
 
 // wanted가 거짓이면 빈 대상이다(그 퍼뮤테이션이 쓰지 않는 slot).
 Result<PassTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2 size,

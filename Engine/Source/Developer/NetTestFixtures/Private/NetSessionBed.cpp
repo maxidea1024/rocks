@@ -103,6 +103,23 @@ void NetSessionBed::Step() noexcept {
         }
     }
 
+    EndTick();
+}
+
+void NetSessionBed::StallServer(uint32 ticks) noexcept {
+    for (uint32 tick = 0; tick < ticks; ++tick) {
+        for (UniquePtr<Client>& client : clients_) {
+            if (!client->stalled) {
+                (void)client->session.Receive(tick_);
+                (void)client->session.Send(tick_);
+            }
+        }
+
+        EndTick();
+    }
+}
+
+void NetSessionBed::EndTick() noexcept {
     ++tick_;
     network_.SetTime(startNs_ + (tick_.value - 1) * SessionBedNanosecondsPerSecond / tickRate_);
 }

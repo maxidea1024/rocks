@@ -1,6 +1,9 @@
+#include "PlumeLog.h"
 #include "PlumeRendererInfoPortNames.h"
 #include "PlumeSpriteRendererInfoRuntime.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Platform/Memory.h>
 #include <PlumeVm/PlumeVmExternal.h>
 
 // sprite 렌더러 정보 포트 실행 객체와 VM 함수다(Docs/Design/Plume/09-DataPorts/
@@ -101,6 +104,33 @@ Result<PlumeVmBoundExternal> PlumeSpriteRendererInfoRuntime::Bind(const PlumePor
     }
 
     return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> PlumeSpriteRendererInfoRuntime::WriteGpuWords(const void* instanceData,
+                                                           Span<uint32> words,
+                                                           Array<uint32>& data) const noexcept {
+    (void)instanceData;
+    (void)data;
+    if (words.Size() != sprite_info_names::SpriteGpuWords) {
+        Log::Error(LogPlume,
+                   "Plume sprite renderer info port got {Count} GPU words instead of {Words}",
+                   words.Size(), sprite_info_names::SpriteGpuWords);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // VM 함수가 내는 값 그대로다(bool은 VM 표현, int는 2의 보수 bit, float은 bit).
+    words[sprite_info_names::GpuSubImageBlendWord] =
+        static_cast<uint32>(values_.subImageBlend ? SpriteInfoVmTrue : SpriteInfoVmFalse);
+    words[sprite_info_names::GpuSubImageSizeWord] =
+        platform::BitCast<uint32>(values_.subImageSize[0]);
+    words[sprite_info_names::GpuSubImageSizeWord + 1] =
+        platform::BitCast<uint32>(values_.subImageSize[1]);
+    words[sprite_info_names::GpuSpriteValidWord] =
+        static_cast<uint32>(values_.valid ? SpriteInfoVmTrue : SpriteInfoVmFalse);
+    words[sprite_info_names::GpuSpriteSourceModeWord] = static_cast<uint32>(values_.sourceMode);
+    words[sprite_info_names::GpuSpriteAlignmentWord] = static_cast<uint32>(values_.alignment);
+    words[sprite_info_names::GpuSpriteFacingWord] = static_cast<uint32>(values_.facing);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

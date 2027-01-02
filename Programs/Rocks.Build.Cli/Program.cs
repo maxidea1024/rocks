@@ -374,10 +374,11 @@ namespace Rocks.Build.Cli
             // 파일 해시를 빌드 사이에 기억한다(Docs/Design/ReflectionHeaderParser.ko.md HP7c — 툴체인·입력 파일 재해시). 작업 사본의 out 하나를 모든 대상이 함께 쓴다.
             FileHashCache.BuildInputs.Attach(Path.Combine(root, "out", ".rocks-file-hashes.json"));
             phases.Mark("prepare.file-hashes");
-            var evidence = await BuildEvidence.StartAsync(root, Path.GetRelativePath(Path.Combine(root, "out"), output), toolchain.Environment);
+            var evidence = await BuildEvidence.StartAsync(root, Path.GetRelativePath(Path.Combine(root, "out"), output), toolchain.Environment,
+                phases: phases);
             // 나란히 도는 다른 빌드가 방금 읽은 소스를 다시 읽지 않게 바로 저장한다(Docs/Design/UnityBuildPch.ko.md 4.8절).
             FileHashCache.SourceSnapshots.Share();
-            phases.Mark("prepare.source-snapshot");
+            phases.Mark("prepare.source-snapshot.share");
             phases.RecordTo(evidence);
             evidence.Phases = phases;
             evidence.SetConfiguration(configuration.ToString(), targetName, configuration == NativeConfiguration.Asan ? "address" : "none", toolchain.CompilerPath, toolchain.Identity);
@@ -433,6 +434,8 @@ namespace Rocks.Build.Cli
                     }
                 }
 
+                // 선행 타깃 빌드의 시간은 prerequisite 단계에 있다.
+                phases.Skip();
                 string[] buildRoots = layout.BuildRoots;
                 var plan = layout.Metadata;
                 FileHashCache.BuildInputs.Refresh();
@@ -441,7 +444,9 @@ namespace Rocks.Build.Cli
                 var metaStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var metadata = await MetadataRunner.GenerateAsync(context, toolchain, plan, rules.Target,
                     HostTool(root, "Rocks.MetaCompiler"), cancellationToken, buildRoots, jobs: Jobs(options), verifySources: VerifyMetadataSources(options),
-                    session: metaSession, verification: args[0] == "test");
+                    session: metaSession, verification: args[0] == "test", phases: phases);
+                phases.Mark("metadata.cleanup");
+                phases.RecordTo(evidence);
                 TimeSpan metaElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(metaStart);
                 evidence.RecordStep("metadata", ["Rocks.MetaCompiler", targetName], metadata, metaElapsed);
                 if (metadata != 0)
@@ -457,11 +462,15 @@ namespace Rocks.Build.Cli
                     cancellationToken, session: metaSession);
                 TimeSpan shaderElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(shaderStart);
                 evidence.RecordStep("shader-parameters", ["Rocks.MetaCompiler", "shader-parameters", targetName], shaderParameters, shaderElapsed);
+                phases.Skip();
                 metaSession.Finish(shaderParameters == 0, new Dictionary<string, long>
                 {
                     ["metadata"] = (long)metaElapsed.TotalMilliseconds,
                     ["shader-parameters"] = (long)shaderElapsed.TotalMilliseconds
                 });
+                // 입력이 그대로인지 다시 보고 증분 기록과 보고를 쓴다.
+                phases.Mark("metadata.records");
+                phases.RecordTo(evidence);
                 if (shaderParameters != 0)
                 {
                     await evidence.FinishAsync("Shader parameter generation failed.");
@@ -556,6 +565,7 @@ namespace Rocks.Build.Cli
                     Timing = Timing(options),
                     TimingLabel = targetName,
                     PlanOnly = planOnly,
+                    WorkingCopyStatus = evidence.GitStatusAtStart,
                     MeasureProcesses = profile?.Case is not null,
                     InputMemo = metaSession.Memo
                 }, cancellationToken);
@@ -580,8 +590,13 @@ namespace Rocks.Build.Cli
                     }
 
                     Console.WriteLine($"Plan only: wrote {result.CompilationDatabasePath} and {result.UnityBatches} unity batch file(s); no action was run.");
-                    await evidence.FinishAsync("Plan only: no action was run.");
-                    return 0;
+                    if (!result.Succeeded)
+                    {
+                        Console.Error.WriteLine("Plan only: FAIL; the build would stop before compiling.\n" + result.Failure);
+                    }
+
+                    await evidence.FinishAsync(result.Failure ?? "Plan only: no action was run.");
+                    return result.Succeeded ? 0 : 1;
                 }
 
                 Print(result);

@@ -2,6 +2,7 @@
 
 #include <ProductCookProcessors/ProductCookProcessors.h>
 
+#include <Hlod/HlodLayerAsset.generated.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <Meta/GeneratedType.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
@@ -194,6 +195,16 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     table.SetScriptClassCookSource(&processors.scriptClasses);
     if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterLevelHlodDataCookProcessor(&processors.levelHlodData, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = table.Register(GeneratedType<HlodLayerAsset>::Id(), processors.toolInput);
+        !registered) {
         return registered;
     }
 

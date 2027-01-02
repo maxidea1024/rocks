@@ -21,6 +21,8 @@
 | NV11 | heightfield 입력과 지형 아래 채우기(11장 — NV11a·b, 구현) | NV5, PH13 |
 | NV12 | 맵별 설정(12장 — NV12a·b 구현) | NV5, WT6 |
 | NV13 | 인스턴스 정적 메시 입력과 형상 내보내기 값(13장 — NV13a·b·c 구현·빌드 전, NV13d 측정 남음) | NV11, NV12, CM6 |
+| NV14 | `DynamicModifiersOnly`를 저장한 tile 표면에서 다시 짓기(14장 — 설계) | NV13 |
+| NV15 | Strata에서 navmesh 짓기(15장 — 설계): a 짓는 함수와 저장본 되살리기, b 편집을 따라 다시 짓기와 저장, c Build 메뉴의 Build Paths와 알림 | NV5 |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
 

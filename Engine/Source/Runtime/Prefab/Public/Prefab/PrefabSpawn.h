@@ -14,6 +14,7 @@
 #include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabOverrideIssue.h>
+#include <World/Physics/SpawnCollisionMethod.h>
 #include <World/WorldTypes.h>
 
 // 프리팹 실행 중 생성(spawn)이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 원형
@@ -245,6 +246,24 @@ public:
     Result<void> RebindInstanceArchetype(PrefabInstanceId id,
                                          SharedPtr<const PrefabArchetype> archetype) noexcept;
 
+    // 스크립트 재생성 뒤 추적 인스턴스의 원형에서 클래스가 더는 선언하지 않는 부분을 뺀다(Docs/
+    // Design/Prefab/39-VanishedSubobjects.ko.md 16.46.6절). 재생성이 없었으면 아무것도 하지 않는다.
+    // 같은 원형을 쓰는 인스턴스는 한 번만 정리한다. 바꾼 인스턴스 수를 돌려준다.
+    //
+    // 항목마다 archetype·nodes·lostNodes를 새 원형에 맞추고, 사라진 부분을 가리키던 override는
+    // unapplied에 남긴다. 사라진 root의 자리를 고친 override는 새 root가 이어받았으므로 남기지
+    // 않는다. overrides와 해석 키는 그대로다.
+    //
+    // 스크립트 프로그램을 적용하고 세대를 바꾼 뒤(ScriptProgramHost::Collect 뒤)에 부른다. 적용하는
+    // 도중에는 임시 Registry에 프로그램을 묶을 수 없다. 편집기는 EditorLevelSession::
+    // FinishScriptReload가 부른다. 정리에 실패한 원형은 Error를 남기고 그대로 둔다. 그 인스턴스의
+    // 수집과 저장은 오류로 거부된다.
+    //
+    // 사용 예:
+    //   host.Collect();
+    //   (void)prefabs.RefreshVanishedInstances();
+    uint32 RefreshVanishedInstances() noexcept;
+
     // World 안 열쇠 key(PrefabInstanceKey — 레벨 인스턴스가 아닌 Level이면 instanceGuid 그대로)의
     // 추적 인스턴스 id다(없으면 무효).
     PrefabInstanceId FindInstanceByGuid(const Guid& key) const noexcept;
@@ -368,6 +387,9 @@ private:
     // 추적 항목 하나의 handle을 옮기고 잃은 노드의 override를 고아로 남긴다(바꾼 handle 수).
     uint32 RemapInstance(PrefabInstanceRecord& record, ActorRegenerationRemap remap,
                          void* user) noexcept;
+    // record의 원형을 사라진 부분을 뺀 fresh로 바꾼다. 실패하면 record는 그대로다.
+    Result<void> AdoptRefreshedArchetype(PrefabInstanceRecord& record,
+                                         const SharedPtr<const PrefabArchetype>& fresh) noexcept;
     // asset 항목의 자리 번호(장부 칸 = 번호 + 1)를 찾거나 만든다(lease가 있으면 새 항목에 사본).
     Result<uint32> Acquire(AssetId asset, const AssetLease* lease) noexcept;
     // 자리의 계수를 count만큼 내리고 0이면 지운다.
@@ -393,6 +415,8 @@ private:
     // 진행 중인 spawn 깊이다(hook 안 spawn이 겹친다 — 0이 아니면 소멸이 계약 위반).
     uint32 spawning_ = 0;
     bool bound_ = false;
+    // 재생성이 있어 원형을 다시 볼 차례인지다(RefreshVanishedInstances).
+    bool regenerated_ = false;
     // 일부만 만들 때 뒤에도 채우지 못할 참조가 있다고 알린 prefab이다.
     HashSet<Guid> toldUnlinked_;
 };
@@ -442,6 +466,15 @@ struct SpawnPrefabParams {
     Transform transform;
     // 원형 최상위 root를 붙일 이 World의 SceneComponent다(없으면 붙이지 않는다).
     ObjectHandle attachParent;
+    // 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절). Default면 최상위 root를 가진
+    // Actor의 SpawnCollision을 따른다. 만들지 않기로 하면 인스턴스 전체를 만들지 않고 SpawnPrefab이
+    // NotFound로 실패한다. 최상위 root가 여럿이거나 attachParent가 있으면 자리를 그대로 지킨다.
+    // 그때 AlwaysSpawn이 아닌 것을 직접 주면 InvalidArgument다. fromLevel이나 partial과 함께 주어도
+    // 그렇다. 편집 World에서는 보지 않는다.
+    //
+    // 사용 예(던진 수류탄이 벽 안에 생기지 않게):
+    //   params.spawnCollision = SpawnCollisionMethod::AdjustOrFail;
+    SpawnCollisionMethod spawnCollision = SpawnCollisionMethod::Default;
     // 인스턴스의 모든 Actor에 줄 owner·instigator다(없으면 비운다).
     ObjectHandle owner;
     ObjectHandle instigator;
@@ -476,6 +509,10 @@ struct SpawnPrefabParams {
     // override 진단을 받는다(들어올 때 비우지 않고 끝에 붙인다 — 실패해도 그때까지 붙인 진단이
     // 남는다). null이면 종류·코드마다 Warning 로그 한 줄이다.
     Array<PrefabOverrideIssue>* issues = nullptr;
+    // 쿠킹 구성은 맞지 않는 override(IsPrefabCookedRejectedIssue)가 있으면 spawn을 거부한다. 참이면
+    // 편집기 구성처럼 그 항목만 빼고 진단을 남기며 만든다. 쿠킹을 지나지 않은 배치를 쿠킹
+    // 구성으로 펼치는 Tryout이 쓴다(Docs/Design/Prefab 16.45.16절). 편집기 구성에는 뜻이 없다.
+    bool acceptStaleOverrides = false;
     // 참이면 인스턴스 노드가 아닌 Entity를 가리키는 SoftEntityId 값(override 값이 가리키던 노드가
     // 원형에서 지워진 경우)을 빈 Guid로 쓰고 그 값을 담은 노드마다 PrefabReferenceToRemovedNode
     // 본문 진단(Removed 종류)을 남긴다 — 펼치기 끝 검사(Docs/Design/Prefab 15.16절)와 같다.
@@ -538,7 +575,7 @@ struct PrefabSpawnResult {
 // 포함 — Docs/Design/Prefab 15.27절 PF6d2)이 shear Unsupported·PrefabTransformShear(추적 spawn은
 // 앵커 frame이라 shear여도 실패하지 않는다), 편입의 오류(Level·owner· attachParent
 // StaleHandle·Destroyed·InvalidArgument), 인스턴스 hook 구간 실패 InvalidArgument(원인은 hook
-// 로그), 할당 실패.
+// 로그), 막힌 자리라 만들지 않음 NotFound(SpawnPrefabParams::spawnCollision), 할당 실패.
 ROCKS_PREFAB_API Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs,
                                                        const AssetLease& lease,
                                                        const SpawnPrefabParams& params,

@@ -6,6 +6,7 @@
 #include <World/Level.generated.h>
 #include <World/LevelTransformSaveSwap.h>
 #include <World/SoftEntityId.generated.h>
+#include <World/VanishedComponents.h>
 
 // 레벨 본문의 레벨 전용 부분이다(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.5절,
 // 03-SaveLoad.ko.md 3.1절 — 공용 부분은 WorldBody 모듈).
@@ -47,6 +48,27 @@ public:
 private:
     Array<Guid> entities_;
 };
+
+// 사라진 선언 Component의 자리를 옮긴 뒤 호출자의 prepare를 부른다.
+struct RelocatingPrepare {
+    WorldBodyStage& stage;
+    Allocator& allocator;
+    WorldBodyPrepare inner;
+};
+
+Result<void> RelocateAndPrepare(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
+                                void* user) noexcept {
+    const RelocatingPrepare& relocating = *static_cast<const RelocatingPrepare*>(user);
+    if (auto moved = RelocateVanishedComponents(relocating.allocator, transaction,
+                                                relocating.stage.Bytes(), nodes);
+        !moved) {
+        return moved;
+    }
+
+    return relocating.inner.prepare != nullptr
+               ? relocating.inner.prepare(transaction, nodes, relocating.inner.user)
+               : Result<void>::Success();
+}
 
 } // namespace
 
@@ -251,7 +273,13 @@ Result<RootRef<Object>> CommitLevelBody(WorldBodyStage& stage, ConstructionConte
                                         const WorldBodyPrepare& prepare) noexcept {
     const uint32 roots[] = {0};
     RootRef<Object> held[1];
-    if (auto committed = CommitWorldBody(stage, transaction, roots, held, prepare); !committed) {
+    RelocatingPrepare relocating{stage, stage.GetAllocator(), prepare};
+    WorldBodyPrepare used = prepare;
+    if (!stage.VanishedNodes().IsEmpty()) {
+        used = WorldBodyPrepare{&RelocateAndPrepare, &relocating};
+    }
+
+    if (auto committed = CommitWorldBody(stage, transaction, roots, held, used); !committed) {
         return Result<RootRef<Object>>::Failure(committed.Error());
     }
 

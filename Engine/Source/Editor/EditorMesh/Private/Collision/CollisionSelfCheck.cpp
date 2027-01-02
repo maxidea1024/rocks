@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringView.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ToolBarMenuCheck.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
@@ -89,18 +90,13 @@ bool CheckMeshCollision(ui::DockManager& docks, MeshCollisionTools& tools,
     }
 
     bool passed = true;
-    ui::ToolBarComboButton* combo = FindWindowCombo(docks);
-    if (Expect(combo != nullptr && combo->Open().IsOk() && context.drawFrames.Execute() &&
-                   combo->IsOpen(),
-               "the Collision menu opens", passed)) {
-        Expect(context.capture.Execute(CollisionMenuCaptureName),
-               "the Collision menu capture is written", passed);
-    }
-
-    // 그리는 동안 툴바가 다시 지어질 수 있어 콤보를 다시 찾는다.
-    combo = FindWindowCombo(docks);
-    if (combo != nullptr) {
-        combo->Close();
+    {
+        ToolBarMenuCheck menu(context, ToolBarMenuCheck::FindCombo::CreateLambda(
+                                           [&docks]() noexcept { return FindWindowCombo(docks); }));
+        if (Expect(menu.Open(), "the Collision menu opens", passed)) {
+            Expect(context.capture.Execute(CollisionMenuCaptureName),
+                   "the Collision menu capture is written", passed);
+        }
     }
 
     tools.OpenDecomposition();

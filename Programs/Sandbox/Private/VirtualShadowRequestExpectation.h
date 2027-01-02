@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowScreen.h>
 
 namespace sandbox {
 
@@ -23,6 +24,8 @@ struct VirtualShadowRequestPixel {
     double pixelSize = 0.0;
     // 이 화소가 맡는 이웃 페이지의 방향(−1 또는 1)이다.
     rocks::Vec2d side;
+    // 화소 넷 가운데 페이지를 요청하는 하나다. 나머지는 방향광의 받는 곳 mask만 켠다.
+    bool representative = true;
 };
 
 // 화면을 비추는 광원 하나다.
@@ -41,7 +44,7 @@ struct VirtualShadowRequestLight {
 //
 // 사용 예:
 //   VirtualShadowRequestExpectation expected(allocator);
-//   (void)expected.Begin(maps, cameraLocation, orthographic);
+//   (void)expected.Begin(maps, VirtualShadowScreenOf(view, settings), false);
 //   for (화소와 광원마다) { expected.Add(pixel, light); }
 //   const auto difference = expected.CompareRequests(gpuRequests);
 class VirtualShadowRequestExpectation {
@@ -60,7 +63,7 @@ public:
     // maps는 CompareMask까지 살아 있어야 한다. includeCoarseOnly는
     // VirtualShadowRequestInputs::includeCoarseOnly다. 오류: OutOfMemory.
     rocks::Result<void> Begin(const rocks::render::VirtualShadowMapList& maps,
-                              const rocks::Vec3d& camera, bool orthographic,
+                              const rocks::render::VirtualShadowScreen& screen,
                               bool includeCoarseOnly) noexcept;
 
     void Add(const VirtualShadowRequestPixel& pixel,
@@ -71,7 +74,8 @@ public:
         return static_cast<rocks::uint32>(requests_.Size());
     }
 
-    // requests는 요청 버퍼, flags는 플래그 버퍼의 내용이다.
+    // requests는 요청 버퍼, flags는 플래그 버퍼의 내용이다. flags는 FinishView가 없는 페이지의 칸을
+    // 옮기기 전의 것이다.
     Difference CompareRequests(rocks::Span<const rocks::uint32> requests) const noexcept;
     Difference CompareMask(rocks::Span<const rocks::uint32> flags) const noexcept;
 
@@ -109,15 +113,12 @@ private:
     Answer AddPlace(rocks::uint32 map, const VirtualShadowRequestPixel& pixel) noexcept;
     void PushPlace(rocks::uint32 map, rocks::uint32 mip, const rocks::Vec2d& texel) noexcept;
     void MarkPage(const Place& place, const rocks::Vec2d& texel, bool certain) noexcept;
-    void MarkMask(const Place& place, bool transmissive, bool certain) noexcept;
-    void MarkMaskPage(const rocks::render::VirtualShadowMap& map, rocks::int32 pageX,
-                      rocks::int32 pageY, bool certain) noexcept;
+    void MarkMask(const Place& place, bool thick, bool certain) noexcept;
     void MarkMaskCells(const rocks::render::VirtualShadowMap& map, const rocks::Vec2d& texel,
                        double radius, bool certain) noexcept;
 
     const rocks::render::VirtualShadowMapList* maps_ = nullptr;
-    rocks::Vec3d camera_;
-    bool orthographic_ = false;
+    rocks::render::VirtualShadowScreen screen_;
     bool includeCoarseOnly_ = false;
     Place places_[MaxPlaces];
     rocks::uint32 placeCount_ = 0;

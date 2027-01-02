@@ -7,6 +7,7 @@
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ToolBarMenuCheck.h>
 #include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -1384,18 +1385,15 @@ bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) no
         return passed;
     }
 
-    ui::ToolBarComboButton* combo = FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
-    MeshEditorSelfExpect(combo != nullptr && combo->Open().IsOk() && context.drawFrames.Execute() &&
-                             combo->IsOpen(),
-                         "the preview LOD menu opens", passed);
-    MeshEditorSelfExpect(context.capture.Execute(kind_ == MeshEditorKind::Skeletal
-                                                     ? SkeletalPreviewLodMenuCaptureName
-                                                     : StaticPreviewLodMenuCaptureName),
-                         "the preview LOD menu capture is written", passed);
-    // 그리는 동안 툴바가 다시 지어질 수 있어 콤보를 다시 찾는다.
-    combo = FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
-    if (combo != nullptr) {
-        combo->Close();
+    {
+        ToolBarMenuCheck menu(context, ToolBarMenuCheck::FindCombo::CreateLambda([this]() noexcept {
+                                  return FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
+                              }));
+        MeshEditorSelfExpect(menu.Open(), "the preview LOD menu opens", passed);
+        MeshEditorSelfExpect(context.capture.Execute(kind_ == MeshEditorKind::Skeletal
+                                                         ? SkeletalPreviewLodMenuCaptureName
+                                                         : StaticPreviewLodMenuCaptureName),
+                             "the preview LOD menu capture is written", passed);
     }
 
     previewState_.SetLod(0);

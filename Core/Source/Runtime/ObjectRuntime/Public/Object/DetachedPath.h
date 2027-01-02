@@ -23,6 +23,19 @@ struct PathRunner;
 // 멤버 형식으로 채운다).
 using DetachedPathFunction = Result<void> (*)(PathCursor& cursor, void* value) noexcept;
 
+// 상자 안 값(C++ 멤버 형식)을 필드 payload로 채우는 생성 함수다(DecodeDetachedValue<Member>).
+using DetachedDecodeFunction = Result<void> (*)(ConstructionContext& construction, void* value,
+                                                const FieldView& field,
+                                                FieldDecodeContext& context) noexcept;
+
+// 상자를 통째로 채우는 함수다(DecodeDetached가 부른다). 분리 끝 지점이 상자와 함께 채운다: 컨테이너
+// 멤버는 생성 함수, 객체 밖 필드와 형식 지움 멤버는 그 함수표(decodeValue — 함수표 자신을 인자로
+// 받으므로 표를 쥔다)다. 둘 다 비면 그 값은 통째로 채우지 못한다(단일 값·struct·bitfield).
+struct DetachedDecode {
+    DetachedDecodeFunction function = nullptr;
+    const RuntimeExternalFieldOps* external = nullptr;
+};
+
 } // namespace detail
 
 // 필드·멤버 값 하나를 담는 상자다(PathDetach가 채운다). 값은 생성자의 allocator로 만든 저장소에
@@ -139,6 +152,9 @@ private:
     friend class detail::PathCursor;
     friend struct detail::PathRunner;
     friend class PreparedAttach;
+    friend ROCKS_OBJECTRUNTIME_API Result<void> DecodeDetached(ConstructionContext&, DetachedValue&,
+                                                               const FieldView&,
+                                                               FieldDecodeContext&) noexcept;
 
     // 값 저장소를 얻는다: DetachedInlineBytes·DetachedInlineAlignment 이하는 인라인 저장소(할당
     // 없음 — 비어 있을 때만 부른다), 그 밖은 allocator다.
@@ -154,6 +170,7 @@ private:
     alignas(DetachedInlineAlignment) uint8 inline_[DetachedInlineBytes];
     const RuntimeValueOps* ops_ = nullptr;
     detail::DetachedPathFunction enter_ = nullptr;
+    detail::DetachedDecode decode_;
     TypeLease lease_;
     const FieldSchema* field_ = nullptr;
     uint32 effectiveFlags_ = 0;
@@ -317,6 +334,29 @@ private:
 ROCKS_OBJECTRUNTIME_API Result<void>
 PathDetach(ObjectRegistry& registry, const ObjectAccessContext& access, const PathTarget& target,
            PropertyPath path, DetachedValue& box, PropertyPathFailure* failure = nullptr) noexcept;
+
+// box에 담긴 컨테이너 값(배열·정적 배열·Map·Set·InstancedStruct·PropertyBag)을 field의 저장 값으로
+// 통째로 바꾼다(Docs/Design/WholeValueRevert.ko.md 3.5절). 읽기 2단계만 한다: 부르는 쪽이 같은
+// payload를 같은 기록으로 먼저 검증하고(함수표의 decode — 값 없이), 그 위치의 FieldScope 사슬을
+// context에 열어 둔다. construction은 상자의 Registry에서 연 트랜잭션이다(객체를 만들지 않는다 —
+// 값을 채운 뒤 게시 전에 닫는다). struct 검증 hook은 context가 정한다(끄고 ValidateTree로 한 번에
+// 보는 것이 보통이다).
+//
+// 정적 배열·InstancedStruct·PropertyBag은 지금 값 위에 덧쓰므로, payload에 없는 멤버를 기본값으로
+// 두려면 먼저 box.ResetToDefault()를 부른다. 배열·Map·Set은 비우고 채운다. 실패하면 상자 값은
+// 정해지지 않는다(원래 자리는 그대로다).
+//
+// 객체 밖 필드에서 분리한 상자는 어떤 종류든 그 함수표로 읽는다.
+//
+// 오류: 빈 상자 InvalidArgument, 컨테이너가 아닌 값(단일 값·struct·bitfield)과 상자에서 그 값
+// 자신을 다시 분리한 형식 지움 값 Unsupported, 그 밖은 codec의 오류와 할당 실패다.
+//
+// 사용 예:
+//   ConstructionContext construction(registry, access);
+//   auto decoded = DecodeDetached(construction, box, FieldView{id, wire, payload}, context);
+ROCKS_OBJECTRUNTIME_API Result<void> DecodeDetached(ConstructionContext& construction,
+                                                    DetachedValue& box, const FieldView& field,
+                                                    FieldDecodeContext& context) noexcept;
 
 // path의 끝(필드·멤버 하나)을 box와 맞바꿀 자리를 찾아 out에 둔다(값은 아직 바꾸지 않는다).
 // 게시된 객체는 읽기 Borrow로 찾으므로 변경 표지를 올리지 않는다 — 대입 묶음은 표지를 읽은 뒤

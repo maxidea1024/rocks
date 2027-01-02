@@ -21,6 +21,10 @@ constexpr MaterialPinDefinition FontSignedDistancePins[] = {
     MaterialOutput("Implicit Opacity", MaterialPinType::Float1, "Implicit Opacity"),
 };
 
+// 두 노드가 같은 이름의 속성을 쓴다.
+constexpr MaterialAssetReferenceField FontReference[] = {
+    {"font", MaterialAssetReferenceRole::Font, nullptr, nullptr, "fontTexturePage"}};
+
 constexpr MaterialPinDefinition FontSamplePins[] = {
     MaterialOutput("Result", MaterialPinType::Float3, ""),
     MaterialOutput("R", MaterialPinType::Float1, ""),
@@ -47,18 +51,20 @@ constexpr MaterialNodeDefinition FontDefinitions[] = {
     MaterialNode("Material.FontSample")
         .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<FontSampleProperties>::Schema)
+        .AssetReferences(FontReference)
         .Pins(FontSamplePins)
-        .Menu("Font Sample", "Font", "Font Texture", "Font Sample.")
-        .Missing(MaterialPrerequisite::Font),
+        .LoweringVersion(2)
+        .Menu("Font Sample", "Font", "Font Texture", "Font Sample."),
     MaterialNode("Material.FontSampleParameter")
         .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&FontParameterValue)
         .Properties(&GeneratedType<FontSampleParameterProperties>::Schema,
                     FontSampleParameterNonSemantic)
+        .AssetReferences(FontReference)
         .Pins(FontSampleParameterPins)
+        .LoweringVersion(2)
         .Menu("Font Param", "Font", "Font Texture Parameters", "Font Param.")
-        .Flags(MaterialNodeFlags::Parameter)
-        .Missing(MaterialPrerequisite::Font),
+        .Flags(MaterialNodeFlags::Parameter),
 };
 
 } // namespace

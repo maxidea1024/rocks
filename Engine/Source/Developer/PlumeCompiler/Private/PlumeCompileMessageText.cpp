@@ -12,6 +12,11 @@ namespace {
 
 // 문구 틀의 subject 자리다.
 constexpr StringView CompileMessageNameArgument = "{Name}";
+// {Detail}이 있는 틀은 {Name}도 함께 가진다(ScriptDeprecated 밖 — InvalidSimStageLoop).
+constexpr StringView CompileMessageDetailArgument = "{Detail}";
+// {Suggestion}이 있는 틀은 {Name}·{Detail}도 함께 가진다(ScriptDeprecated 밖 —
+// ParameterCollectionParameterMissing).
+constexpr StringView CompileMessageSuggestionArgument = "{Suggestion}";
 
 // code의 문구다(키 Plume.Compile.<code>, 원문은 영어 틀 — ICU 서식이라 '{Name}'은 ''{Name}''로
 // 쓴다). 모르는 code면 빈 값이다.
@@ -434,6 +439,59 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
         return Loc("Plume.Compile.ScriptDeprecated",
                    "Function call \"{Name}\" is deprecated. No recommendation was provided.",
                    {.note = "Plume compile message. Name is the function call name."});
+    case PlumeCompileMessageCode::GpuSimulationNotAvailable:
+        return Loc("Plume.Compile.GpuSimulationNotAvailable",
+                   "Emitter {Name} uses GPU simulation, which does not run yet; the emitter is "
+                   "disabled at run time",
+                   {.note = "Plume compile message. Name is the emitter name."});
+    case PlumeCompileMessageCode::SimulationStagesNotSupportedOnCpu:
+        return Loc("Plume.Compile.SimulationStagesNotSupportedOnCpu",
+                   "Simulation stages are not supported on CPU; disable simulation stage {Name} or "
+                   "use GPU simulation",
+                   {.note = "Plume compile message. Name is the simulation stage name."});
+    case PlumeCompileMessageCode::TooManySimulationStages:
+        return Loc("Plume.Compile.TooManySimulationStages",
+                   "Emitter {Name} has more than 100 enabled simulation stages",
+                   {.note = "Plume compile message. Name is the emitter name."});
+    case PlumeCompileMessageCode::IterationPortMissing:
+        return Loc("Plume.Compile.IterationPortMissing",
+                   "Simulation stage {Name} iterates over a data port, but no data port is bound",
+                   {.note = "Plume compile message. Name is the simulation stage name."});
+    case PlumeCompileMessageCode::IterationPortUnsupported:
+        return Loc("Plume.Compile.IterationPortUnsupported",
+                   "Data port {Name} can't be iterated by a simulation stage",
+                   {.note = "Plume compile message. Name is the data port parameter name."});
+    case PlumeCompileMessageCode::InvalidSimStageLoop:
+        return Loc("Plume.Compile.InvalidSimStageLoop",
+                   "Simulation stage loop starting at {Name} is invalid: {Detail}",
+                   {.note = "Plume compile message. Name is the first stage name of the loop; "
+                            "Detail is the reason in English."});
+    case PlumeCompileMessageCode::StageStaticBindingNotFound:
+        return Loc("Plume.Compile.StageStaticBindingNotFound",
+                   "Simulation stage thread count is bound to static variable {Name}, which no "
+                   "system or emitter script writes",
+                   {.note = "Plume compile message. Name is the static variable name."});
+    case PlumeCompileMessageCode::ParticleStateIterationInvalid:
+        return Loc("Plume.Compile.ParticleStateIterationInvalid",
+                   "Simulation stage {Name} can't use particle state iteration because it "
+                   "doesn't update its particles in place",
+                   {.note = "Plume compile message. Name is the simulation stage name."});
+    case PlumeCompileMessageCode::ParticleStateAttributeMissing:
+        return Loc("Plume.Compile.ParticleStateAttributeMissing",
+                   "Particle state attribute {Name} is not an int attribute of this emitter",
+                   {.note = "Plume compile message. Name is the particle attribute name."});
+    case PlumeCompileMessageCode::ParameterCollectionNotFound:
+        return Loc("Plume.Compile.ParameterCollectionNotFound",
+                   "Parameter {Name} can't be read from a parameter collection: {Detail}",
+                   {.note = "Plume compile message. Name is the NPC. parameter name; Detail is the "
+                            "reason in English."});
+    case PlumeCompileMessageCode::ParameterCollectionParameterMissing:
+        return Loc("Plume.Compile.ParameterCollectionParameterMissing",
+                   "Parameter named {Name} of type {Suggestion} was not found in parameter "
+                   "collection {Detail}",
+                   {.note =
+                        "Plume compile message. Name is the NPC. parameter name, Suggestion its "
+                        "type name and Detail the collection namespace."});
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
         return Loc("Plume.Compile.StaticVariableScriptsDiffer",
                    "Static variable {Name} has different values in system spawn and system update; "
@@ -614,6 +672,18 @@ Text FormatPlumeCompileMessage(const PlumeCompileMessage& message) noexcept {
         return FormatScriptDeprecated(*literal, message);
     }
 
+    if (literal->Source().Contains(CompileMessageSuggestionArgument,
+                                   StringComparison::CaseSensitive)) {
+        return literal->Format({{"Name", Text::FromValue(message.subject.View())},
+                                {"Detail", Text::FromValue(message.detail.View())},
+                                {"Suggestion", Text::FromValue(message.suggestion.View())}});
+    }
+
+    if (literal->Source().Contains(CompileMessageDetailArgument, StringComparison::CaseSensitive)) {
+        return literal->Format({{"Name", Text::FromValue(message.subject.View())},
+                                {"Detail", Text::FromValue(message.detail.View())}});
+    }
+
     if (literal->Source().Contains(CompileMessageNameArgument, StringComparison::CaseSensitive)) {
         return literal->Format({{"Name", Text::FromValue(message.subject.View())}});
     }
@@ -645,6 +715,7 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::EmitterOrderCycle:
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
     case PlumeCompileMessageCode::ScriptDeprecated:
+    case PlumeCompileMessageCode::GpuSimulationNotAvailable:
         return PlumeCompileSeverity::Warning;
     case PlumeCompileMessageCode::OutputTagNotConstant:
         return PlumeCompileSeverity::Display;

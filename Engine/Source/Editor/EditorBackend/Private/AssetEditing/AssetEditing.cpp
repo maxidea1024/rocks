@@ -504,16 +504,19 @@ Result<void> AssetEditing::AddListener(AssetEditingListener& listener) noexcept 
 }
 
 void AssetEditing::RemoveListener(AssetEditingListener& listener) noexcept {
-    if (notifying_ > 0) {
-        platform::Fatal("An asset editing listener is removed inside a document closing "
-                        "notification");
-    }
-
     for (usize index = 0; index < listeners_.Size(); ++index) {
-        if (listeners_[index] == &listener) {
-            (void)listeners_.TryRemoveAt(index, 1);
-            return;
+        if (listeners_[index] != &listener) {
+            continue;
         }
+
+        if (notifying_ > 0) {
+            // 도는 중인 통지가 끝난 뒤 칸을 뺀다.
+            listeners_[index] = nullptr;
+        } else {
+            (void)listeners_.TryRemoveAt(index, 1);
+        }
+
+        return;
     }
 }
 
@@ -538,8 +541,9 @@ bool AssetEditing::State(AssetId package, PackageDirtyState& state) const noexce
         return false;
     }
 
-    state.dirty = info->dirty;
-    state.unsaved = info->unsaved;
+    // 빠진 패키지는 쓰이고 있어 dirty여도 고친 것이 아니다(고쳤다가 되돌리면 다시 빠져야 한다).
+    state.dirty = info->withdrawn ? info->withdrawnEdited : info->dirty;
+    state.unsaved = info->unsaved && !info->withdrawn;
     state.saves = info->saves;
     state.readOnly = info->readOnly || info->writeProtected;
     return true;
@@ -632,6 +636,8 @@ void AssetEditing::OnContentReplaced(AssetId id) noexcept {
               "An import changed the open asset {Asset}; the asset undo history is cleared", id);
     // 기록 중이거나 적용 중이면 끝난 뒤에 비운다.
     History().RequestReset();
+    // 그 에셋의 창과 그것을 보이는 다른 창, 레벨이 새 값을 읽게 한다.
+    History().NoteReplaced(id);
 }
 
 void AssetEditing::OnClosed(Span<const AssetId> ids) noexcept {
@@ -659,12 +665,30 @@ void AssetEditing::OnClosed(Span<const AssetId> ids) noexcept {
         DestroyDocument(at);
     }
 
+    NotifyListeners(
+        [ids](AssetEditingListener& listener) noexcept { listener.OnPackagesClosed(ids); });
+}
+
+template <typename Notify>
+void AssetEditing::NotifyListeners(Notify&& notify) noexcept {
     ++notifying_;
-    for (AssetEditingListener* listener : listeners_) {
-        listener->OnPackagesClosed(ids);
+    // 콜백이 구독을 풀면 그 칸이 빈다. 더하기는 막혀 있어 수는 그대로다.
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        if (AssetEditingListener* const listener = listeners_[index]) {
+            notify(*listener);
+        }
     }
 
     --notifying_;
+    if (notifying_ > 0) {
+        return;
+    }
+
+    for (usize index = listeners_.Size(); index > 0; --index) {
+        if (listeners_[index - 1] == nullptr) {
+            (void)listeners_.TryRemoveAt(index - 1, 1);
+        }
+    }
 }
 
 void AssetEditing::OnBeforeEdit(const EditBatch& batch) noexcept {
@@ -716,12 +740,9 @@ usize AssetEditing::IndexOf(AssetId id) const noexcept {
 
 void AssetEditing::DestroyDocument(usize at) noexcept {
     AssetDocument& document = *documents_[at];
-    ++notifying_;
-    for (AssetEditingListener* listener : listeners_) {
-        listener->OnDocumentClosing(document);
-    }
-
-    --notifying_;
+    NotifyListeners([&document](AssetEditingListener& listener) noexcept {
+        listener.OnDocumentClosing(document);
+    });
 
     registered_.Unregister(document);
     (void)documents_.TryRemoveAt(at, 1);

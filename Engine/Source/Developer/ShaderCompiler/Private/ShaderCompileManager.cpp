@@ -15,6 +15,7 @@
 #include <Progress/ProgressCounter.h>
 #include <ShaderCompiler/ShaderPreprocessDefines.h>
 #include <ShaderCompiler/ShaderSourceCache.h>
+#include <ShaderCompiler/ShaderSourceLocations.h>
 #include <ShaderCore/ShaderType.h>
 #include <ShaderCompiler/ShaderWorkerChannel.h>
 #include <ShaderCompiler/ShaderWorkerCompletions.h>
@@ -34,6 +35,8 @@ constexpr LogCategory LogShaderCompileManager{"ShaderCompiler"};
 constexpr usize MaxManagerPathBytes = 4096;
 // 백분율 분모다.
 constexpr uint32 PercentDenominator = 100;
+// 죽은 워커의 job 진단 버퍼다(진입점·형식 이름과 종료 코드).
+constexpr usize WorkerFailureDetailBytes = 512;
 // u32 10진 자릿수 상한이다.
 constexpr usize MaxPidDigits = 10;
 
@@ -45,6 +48,8 @@ using platform::MemoryOrder;
 // token으로 취소된 job과 실행 실패로 돌지 못한 job의 진단이다.
 constexpr StringView CancelledJobMessage = "shader compile was cancelled";
 constexpr StringView StoppedJobMessage = "the shader compile stopped before this job ran";
+// 글을 버린 job을 다시 전처리했는데 키를 만든 글과 다를 때의 진단이다(16.10절 SSD123).
+constexpr StringView ChangedSourceMessage = "the shader source changed while compiling";
 
 bool AppendText(String& text, StringView part) noexcept {
     return static_cast<bool>(text.TryAppend(part));
@@ -114,6 +119,7 @@ bool HasSystemTool(const ShaderFormatDefinition& format) noexcept {
 }
 
 void ProvisionalJob(void* context, uint32) noexcept;
+void ProvisionalDropped(void* context, uint32 count) noexcept;
 
 } // namespace compile_manager_detail
 
@@ -171,6 +177,67 @@ struct Batch {
     BatchTicket ticket;
     Array<usize> jobs;
 };
+
+// job 하나의 전처리 입력이다(정의와 생성 include). 키를 만들 때, 버린 글을 다시 만들 때, 진단의
+// 위치를 되돌릴 때 같은 값을 쓴다.
+struct JobSource {
+    // 정점 입력 연결 하나, 머티리얼 생성 원문 하나(MaterialSystem 7.8절 MSR3)와 레이아웃 표의 생성
+    // 원문(16.2절 SSD52 — 표마다 하나, 중첩 구조체 정의는 바깥 원문 안에 있다)이다.
+    static constexpr usize FixedIncludes = 2;
+    static constexpr usize MaxIncludes = MaxShaderParameterLayouts + FixedIncludes;
+
+    explicit JobSource(Allocator& allocator) noexcept : defines(allocator) {
+    }
+
+    // job의 입력을 모은다. 정의를 조립하지 못하면 그 오류다. job이 살아 있는 동안 쓴다.
+    ShaderSourceStatus Make(const ShaderCompileJob& job) noexcept {
+        count = 0;
+        const ShaderSourceStatus built =
+            BuildShaderPreprocessDefines(job.format->definition, job.stage, job.options.hlsl2021,
+                                         job.defines, job.developmentOnly, defines);
+        if (!built) {
+            return built;
+        }
+
+        if (!job.vertexInputSource.IsEmpty()) {
+            includes[count++] = ShaderGeneratedInclude{StringView(VertexInputGeneratedIncludePath),
+                                                       job.vertexInputSource, StringView()};
+        }
+
+        if (!job.materialSource.IsEmpty()) {
+            includes[count++] = ShaderGeneratedInclude{StringView(MaterialGeneratedIncludePath),
+                                                       StringView(), job.materialSource};
+        }
+
+        for (const ShaderParameterLayout& layout : job.parameterLayouts) {
+            if (!layout.source.IsEmpty() && count < MaxIncludes) {
+                includes[count++] =
+                    ShaderGeneratedInclude{layout.sourcePath, StringView(), layout.source};
+            }
+        }
+
+        return built;
+    }
+
+    Span<const ShaderGeneratedInclude> Includes() const noexcept {
+        return Span<const ShaderGeneratedInclude>(includes, count);
+    }
+
+    ShaderDefineSet defines;
+    ShaderGeneratedInclude includes[MaxIncludes];
+    usize count = 0;
+};
+
+ContentHash HashText(const String& text) noexcept {
+    return ContentHasher::Hash(
+        Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+}
+
+// 글의 메모리를 돌려준다(Clear는 저장소를 남긴다).
+void ReleaseText(String& text) noexcept {
+    String empty(text.GetAllocator());
+    text.Swap(empty);
+}
 
 } // namespace compile_manager_detail
 
@@ -435,6 +502,7 @@ Result<void> ShaderCompileManager::Start() noexcept {
         launch.worker = index;
         launch.keepInput = config_.keepInput;
         launch.testHooks = config_.testHooks;
+        launch.hungJobMilliseconds = config_.hungJobMilliseconds;
         if (auto started = channel->Start(launch, config_.channelHooks, &state->queue); !started) {
             Shutdown();
             return started;
@@ -498,7 +566,9 @@ public:
             Span<const ShaderCompileJob> jobs, Array<ShaderCompileJobResult>& out,
             bool asynchronous, const ShaderCompileControl& control) noexcept
         : state_(state), config_(config), jobs_(jobs), out_(out), asynchronous_(asynchronous),
-          control_(control), pending_(state.allocator), batches_(state.allocator) {
+          control_(control),
+          sources_(*config.tree, state.allocator, ShaderPreprocessLimits{}.fileBytes),
+          pending_(state.allocator), batches_(state.allocator) {
         sinkCount_ = control.sinks.Size() < MaxShaderCompileProgressSinks
                          ? control.sinks.Size()
                          : MaxShaderCompileProgressSinks;
@@ -591,6 +661,12 @@ public:
         (void)AtomicFetchAdd(&state_.provisional, 1u);
         (void)provisional_.FetchAdd<MemoryOrder::AcquireRelease>(1u);
         Report();
+    }
+
+    // 죽은 워커의 잠정 값을 뺀다(그 job들은 다시 한다 — 16.8절 SSD114).
+    void DropProvisional(uint32 count) noexcept {
+        (void)AtomicFetchSub(&state_.provisional, static_cast<uint64>(count));
+        (void)provisional_.FetchSub<MemoryOrder::AcquireRelease>(static_cast<uint64>(count));
     }
 
 private:
@@ -699,16 +775,13 @@ private:
             }
         }
 
-        // Compile 한 번 동안 원문을 한 번만 읽는다(16.6절 SSD98).
-        ShaderSourceCache sources(*config_.tree, state_.allocator,
-                                  ShaderPreprocessLimits{}.fileBytes);
         auto body = [&](usize begin, usize end) noexcept {
             for (usize index = begin; index < end; ++index) {
                 if (control_.cancel.IsCancellationRequested()) {
                     return;
                 }
 
-                Prepare(index, sources);
+                Prepare(index);
                 prepared[index] = 1;
             }
         };
@@ -736,7 +809,7 @@ private:
 
     // 정의 조립·전처리·키다. 여러 스레드에서 서로 다른 index로 동시에 불린다(job 칸만 쓴다 —
     // 16.6절 SSD94). 실패는 MarkFailed로 기록만 하고 PrepareAll이 센다.
-    void Prepare(usize index, ShaderSourceCache& sources) noexcept {
+    void Prepare(usize index) noexcept {
         const ShaderCompileJob& job = jobs_[index];
         ShaderCompileJobResult& result = out_[index];
         if (job.format == nullptr || job.entryPoint.IsEmpty()) {
@@ -751,42 +824,13 @@ private:
             return;
         }
 
-        ShaderDefineSet defines(state_.allocator);
-        const ShaderSourceStatus built =
-            BuildShaderPreprocessDefines(job.format->definition, job.stage, job.options.hlsl2021,
-                                         job.defines, job.developmentOnly, defines);
-        if (!built) {
+        JobSource source(state_.allocator);
+        if (const ShaderSourceStatus built = source.Make(job); !built) {
             MarkFailed(index, ShaderCompileStatus::InvalidJob, StringView(built.message));
             return;
         }
 
-        // 정점 입력 연결 하나, 머티리얼 생성 원문 하나(MaterialSystem 7.8절 MSR3)와 레이아웃 표의
-        // 생성 원문(16.2절 SSD52 — 표마다 하나, 중첩 구조체 정의는 바깥 원문 안에 있다)이다.
-        constexpr usize FixedGeneratedIncludes = 2;
-        ShaderGeneratedInclude includes[MaxShaderParameterLayouts + FixedGeneratedIncludes];
-        usize includeCount = 0;
-        if (!job.vertexInputSource.IsEmpty()) {
-            includes[includeCount++] = ShaderGeneratedInclude{
-                StringView(VertexInputGeneratedIncludePath), job.vertexInputSource, StringView()};
-        }
-
-        if (!job.materialSource.IsEmpty()) {
-            includes[includeCount++] = ShaderGeneratedInclude{
-                StringView(MaterialGeneratedIncludePath), StringView(), job.materialSource};
-        }
-
-        for (const ShaderParameterLayout& layout : job.parameterLayouts) {
-            if (!layout.source.IsEmpty() &&
-                includeCount < MaxShaderParameterLayouts + FixedGeneratedIncludes) {
-                includes[includeCount++] =
-                    ShaderGeneratedInclude{layout.sourcePath, StringView(), layout.source};
-            }
-        }
-
-        const Span<const ShaderGeneratedInclude> generated(includes, includeCount);
-        const ShaderSourceStatus preprocessed =
-            PreprocessShader(*config_.tree, job.entryPath, defines.Defines(), result.preprocessed,
-                             ShaderPreprocessLimits{}, generated, &sources);
+        const ShaderSourceStatus preprocessed = Preprocess(job, source, result.preprocessed);
         if (!preprocessed) {
             char location[MaxShaderVirtualPathBytes + 64];
             snprintf(location, sizeof(location), "%s:%u: %s", preprocessed.path, preprocessed.line,
@@ -816,9 +860,9 @@ private:
         input.stage = job.stage;
         input.entry = job.entryPoint;
         input.requiredFeatures = job.requiredFeatures;
-        input.preprocessedHash = ContentHasher::Hash(
-            Span<const uint8>(reinterpret_cast<const uint8*>(result.preprocessed.text.Data()),
-                              result.preprocessed.text.ByteCount()));
+        result.sourceHash = HashText(result.preprocessed.text);
+        result.sourceBytes = result.preprocessed.text.ByteCount();
+        input.preprocessedHash = result.sourceHash;
         input.options = &job.options;
         input.statistics = job.statistics;
         input.reflection = config_.reflection;
@@ -840,6 +884,86 @@ private:
         result.key = key.Value();
         result.hasKey = true;
         result.status = ShaderCompileStatus::Success;
+        Retain(result);
+    }
+
+    // 이 job의 출력 꼴이다(16.10절 SSD124). 디버그 심볼은 원래 파일과 줄을 가리켜야 한다.
+    ShaderSourceLayout LayoutOf(const ShaderCompileJob& job) const noexcept {
+        return job.options.debugSymbols ? ShaderSourceLayout::SourceLines : config_.sourceLayout;
+    }
+
+    ShaderSourceStatus Preprocess(const ShaderCompileJob& job, const JobSource& source,
+                                  PreprocessedShader& out) noexcept {
+        return PreprocessShader(*config_.tree, job.entryPath, source.defines.Defines(), out,
+                                ShaderPreprocessLimits{}, source.Includes(), &sources_,
+                                LayoutOf(job));
+    }
+
+    // 전처리한 글을 들고 있을지 정한다(16.10절). 상한을 넘기면 글을 버리고, 컴파일해야 할 때
+    // RestoreText가 다시 만든다. 어느 job이 글을 버리는지는 실행 순서에 달렸지만 결과는 같다.
+    void Retain(ShaderCompileJobResult& result) noexcept {
+        const uint64 bytes = static_cast<uint64>(result.sourceBytes);
+        const uint64 before = retainedBytes_.FetchAdd<MemoryOrder::Relaxed>(bytes);
+        if (before + bytes > static_cast<uint64>(config_.maxRetainedSourceBytes)) {
+            (void)retainedBytes_.FetchSub<MemoryOrder::Relaxed>(bytes);
+            ReleaseText(result.preprocessed.text);
+        }
+    }
+
+    // 버린 글을 out에 다시 만든다. 실패하면 job을 실패로 끝내고 false다.
+    bool RestoreText(usize index, PreprocessedShader& out) noexcept {
+        const ShaderCompileJob& job = jobs_[index];
+        JobSource source(state_.allocator);
+        if (const ShaderSourceStatus built = source.Make(job); !built) {
+            Fail(index, ShaderCompileStatus::InvalidJob, StringView(built.message));
+            return false;
+        }
+
+        if (const ShaderSourceStatus again = Preprocess(job, source, out); !again) {
+            if (again.code == ShaderSourceError::OutOfMemory) {
+                Fail(index, ShaderCompileStatus::ToolError, "out of memory");
+                return false;
+            }
+
+            Fail(index, ShaderCompileStatus::PreprocessError, ChangedSourceMessage,
+                 StringView(again.message));
+            return false;
+        }
+
+        if (HashText(out.text) != out_[index].sourceHash) {
+            Fail(index, ShaderCompileStatus::PreprocessError, ChangedSourceMessage, job.entryPath);
+            return false;
+        }
+
+        return true;
+    }
+
+    // 워커의 진단을 out에 복사하고 위치를 원래 파일·줄·열로 되돌린다(16.10절 SSD125). 메모리가
+    // 모자라 되돌리지 못하면 워커가 준 글 그대로다. 복사도 못 하면 false다.
+    bool CopyDiagnostics(usize index, StringView diagnostics, String& out) noexcept {
+        if (!out.TryAssign(diagnostics)) {
+            return false;
+        }
+
+        if (!HasCompactShaderLocations(diagnostics)) {
+            return true;
+        }
+
+        const ShaderCompileJob& job = jobs_[index];
+        JobSource made(state_.allocator);
+        if (!made.Make(job)) {
+            return true;
+        }
+
+        ShaderLocationSource source;
+        source.tree = config_.tree;
+        source.entryPath = job.entryPath;
+        source.defines = made.defines.Defines();
+        source.generated = made.Includes();
+        source.textHash = out_[index].sourceHash;
+        source.cache = &sources_;
+        (void)RestoreShaderLocations(source, out);
+        return true;
     }
 
     // system 도구 지문을 워커 하나에 묻는다(세션에 한 번 — SC11).
@@ -1050,7 +1174,7 @@ private:
         Array<usize> orderedBytes(allocator);
         Array<uint32> sizes(allocator);
         for (const usize index : pending_) {
-            if (!sourceBytes.TryPushBack(out_[index].preprocessed.text.ByteCount())) {
+            if (!sourceBytes.TryPushBack(out_[index].sourceBytes)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -1092,34 +1216,67 @@ private:
             }
         }
 
-        // 요청을 모두 만든 뒤에 맡긴다(맡긴 묶음은 끝나기 전에 버리지 않는다).
-        for (Batch* batch : batches_) {
-            if (auto built = BuildRequest(*batch); !built) {
-                return built;
+        Result<void> ran = RunBatches();
+        return ran ? CountDuplicates() : Move(ran);
+    }
+
+    // 묶음을 앞에서부터 맡기고 끝나는 대로 정산한다. 요청은 전처리한 글의 사본이므로 맡긴 요청의
+    // 합을 maxRetainedSourceBytes로 막는다(적어도 하나는 맡긴다). 요청을 만들지 못하면 더 맡기지
+    // 않고, 이미 맡긴 묶음을 모두 받은 뒤 그 오류를 돌려준다.
+    Result<void> RunBatches() noexcept {
+        Result<void> outcome = Result<void>::Success();
+        Array<ShaderWorkerTicket*> tickets(state_.allocator);
+        usize next = 0;
+        usize posted = 0;
+        usize postedBytes = 0;
+        while (true) {
+            tickets.Clear();
+            while (outcome && next < batches_.Size() &&
+                   (posted == 0 || postedBytes < config_.maxRetainedSourceBytes)) {
+                Batch& batch = *batches_[next++];
+                if (control_.cancel.IsCancellationRequested()) {
+                    CancelBatch(batch);
+                    continue;
+                }
+
+                if (auto built = BuildRequest(batch); !built) {
+                    outcome = Move(built);
+                    break;
+                }
+
+                // 모든 job이 다시 전처리하다 실패했다.
+                if (batch.jobs.IsEmpty()) {
+                    continue;
+                }
+
+                batch.ticket.request = batch.request.View();
+                batch.ticket.out = &batch.result;
+                batch.ticket.progress.job = &ProvisionalJob;
+                batch.ticket.progress.dropped = &ProvisionalDropped;
+                batch.ticket.progress.context = this;
+                batch.ticket.cancel = control_.cancel;
+                batch.ticket.completions = &completions_;
+                if (auto added = tickets.TryPushBack(&batch.ticket); !added) {
+                    outcome = Move(added);
+                    break;
+                }
+
+                ++posted;
+                postedBytes += batch.request.Size();
             }
+
+            // 한꺼번에 맡긴다. 빈 채널이 앞에서부터 가져간다.
+            if (!tickets.IsEmpty()) {
+                (void)AtomicFetchAdd(&state_.batches, static_cast<uint64>(tickets.Size()));
+                state_.queue.Post(tickets.View());
+            }
+
+            if (posted == 0) {
+                return outcome;
+            }
+
+            CollectFinished(posted, postedBytes);
         }
-
-        // 한꺼번에 맡긴다. 빈 채널이 앞에서부터 가져간다.
-        Array<ShaderWorkerTicket*> tickets(allocator);
-        if (!tickets.TryReserve(batches_.Size())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        for (Batch* batch : batches_) {
-            batch->ticket.request = batch->request.View();
-            batch->ticket.out = &batch->result;
-            batch->ticket.progress.job = &ProvisionalJob;
-            batch->ticket.progress.context = this;
-            batch->ticket.cancel = control_.cancel;
-            batch->ticket.completions = &completions_;
-            (void)tickets.TryPushBack(&batch->ticket);
-        }
-
-        (void)AtomicFetchAdd(&state_.batches, static_cast<uint64>(tickets.Size()));
-        state_.queue.Post(tickets.View());
-
-        CollectFinished();
-        return CountDuplicates();
     }
 
     // 키가 같아 한 번만 컴파일해도 되었던 job의 수와 워커 시간을 센다(16.8절 SSD116의 측정). 시험
@@ -1145,27 +1302,38 @@ private:
         return Result<void>::Success();
     }
 
-    // 먼저 끝난 묶음부터 정산하고 그 결과를 바로 게시한다(16.7절 SSD110). 게시하는 동안 끝난 묶음은
-    // 다음 차례에 한꺼번에 받는다. 취소 뒤에도 이미 성공한 결과는 게시한다(내용 주소 너겟이라 맞는
-    // 값이다).
-    void CollectFinished() noexcept {
-        for (usize left = batches_.Size(); left > 0;) {
-            ShaderWorkerTicket* ticket = completions_.Take();
-            while (ticket != nullptr) {
-                ShaderWorkerTicket* const next = ticket->next;
-                // 채널 스레드가 묶음과 목록에서 손을 뗄 때까지 기다린다.
-                ShaderWorkerChannel::Wait(*ticket);
-                Batch& batch = *static_cast<BatchTicket*>(ticket)->batch;
-                // 잠정 값을 실제 결과로 바꾼다(진행 보고 10.3절).
-                const uint64 reported = static_cast<uint64>(batch.result.reportedJobs);
-                (void)AtomicFetchSub(&state_.provisional, reported);
-                (void)provisional_.FetchSub<MemoryOrder::AcquireRelease>(reported);
-                Collect(batch);
-                --left;
-                ticket = next;
-            }
+    // 지금까지 끝난 묶음을 기다려 정산하고 그 결과를 바로 게시한다(16.7절 SSD110). 게시하는 동안
+    // 끝난 묶음은 다음 차례에 한꺼번에 받는다. 취소 뒤에도 이미 성공한 결과는 게시한다(내용 주소
+    // 너겟이라 맞는 값이다).
+    void CollectFinished(usize& posted, usize& postedBytes) noexcept {
+        ShaderWorkerTicket* ticket = completions_.Take();
+        while (ticket != nullptr) {
+            ShaderWorkerTicket* const next = ticket->next;
+            // 채널 스레드가 묶음과 목록에서 손을 뗄 때까지 기다린다.
+            ShaderWorkerChannel::Wait(*ticket);
+            Batch& batch = *static_cast<BatchTicket*>(ticket)->batch;
+            // 잠정 값을 실제 결과로 바꾼다(진행 보고 10.3절).
+            const uint64 reported = static_cast<uint64>(batch.result.reportedJobs);
+            (void)AtomicFetchSub(&state_.provisional, reported);
+            (void)provisional_.FetchSub<MemoryOrder::AcquireRelease>(reported);
+            Collect(batch);
+            --posted;
+            postedBytes -= batch.request.Size();
+            // 요청과 워커의 답은 더 쓰지 않는다(값은 job 결과로 옮겼다). 채널 스레드가 ticket의
+            // 완료 event에서 아직 나오는 중일 수 있어 묶음 자체는 Session이 끝날 때 없앤다.
+            batch.request = Array<uint8>(state_.allocator);
+            batch.result = ShaderWorkerBatchResult(state_.allocator);
+            ticket = next;
+        }
 
-            Publish();
+        Publish();
+    }
+
+    // 맡기지 않은 묶음의 job을 취소로 끝낸다.
+    void CancelBatch(const Batch& batch) noexcept {
+        for (const usize index : batch.jobs) {
+            tokenCancelled_ = true;
+            Fail(index, ShaderCompileStatus::Cancelled, CancelledJobMessage);
         }
     }
 
@@ -1174,13 +1342,29 @@ private:
         (void)state_.allocator.Deallocate(batch);
     }
 
+    // 묶음의 워커 요청을 만든다. 버린 글을 다시 만들지 못한 job은 실패로 끝내고 묶음에서 뺀다.
     Result<void> BuildRequest(Batch& batch) noexcept {
         Allocator& allocator = state_.allocator;
         ShaderWorkerRequest request(allocator);
         request.kind = ShaderWorkerRequestKind::Compile;
         Array<const ShaderFormatDefinition*> formats(allocator);
+        Array<usize> kept(allocator);
         for (const usize index : batch.jobs) {
             const ShaderCompileJob& job = jobs_[index];
+            PreprocessedShader again(allocator);
+            const String* text = &out_[index].preprocessed.text;
+            if (text->IsEmpty() && out_[index].sourceBytes != 0) {
+                if (!RestoreText(index, again)) {
+                    continue;
+                }
+
+                text = &again.text;
+            }
+
+            if (!kept.TryPushBack(index)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
             bool known = false;
             for (const ShaderFormatDefinition* format : formats) {
                 known = known || format == &job.format->definition;
@@ -1212,8 +1396,7 @@ private:
             worker.options.warningsAsErrors = job.options.warningsAsErrors;
             worker.statistics = job.statistics;
             if (!worker.formatId.TryAssign(job.format->definition.Id()) ||
-                !worker.entry.TryAssign(job.entryPoint) ||
-                !worker.source.TryAssign(out_[index].preprocessed.text.View())) {
+                !worker.entry.TryAssign(job.entryPoint) || !worker.source.TryAssign(text->View())) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
@@ -1225,6 +1408,11 @@ private:
                     return encoded;
                 }
             }
+        }
+
+        batch.jobs = Move(kept);
+        if (batch.jobs.IsEmpty()) {
+            return Result<void>::Success();
         }
 
         if (auto header = MakeShaderWorkerHeader(formats.View(), request.header); !header) {
@@ -1259,12 +1447,34 @@ private:
             return;
         }
 
+        LogRecovered(batch);
         for (usize item = 0; item < batch.jobs.Size(); ++item) {
             const usize index = batch.jobs[item];
+            if (const ShaderWorkerJobFailure* failure = FailureOf(result, item)) {
+                char detail[WorkerFailureDetailBytes];
+                const ShaderCompileJob& failed = jobs_[index];
+                const StringView format = failed.format->definition.Id();
+                // 길면 snprintf가 끝을 잘라 준다(이름이 먼저 온다).
+                snprintf(detail, sizeof(detail),
+                         "while compiling %.*s for %.*s, exit kind %u code %u",
+                         static_cast<int>(failed.entryPoint.ByteCount()), failed.entryPoint.Data(),
+                         static_cast<int>(format.ByteCount()), format.Data(),
+                         static_cast<unsigned>(failure->exit.kind), failure->exit.code);
+                Fail(index, ShaderCompileStatus::WorkerFailed, failure->diagnostics.View(),
+                     StringView(detail));
+                continue;
+            }
+
             const ShaderWorkerJobResult& job = result.response.jobs[item];
             out_[index].compileNanoseconds = job.compileNanoseconds;
+            String diagnostics(state_.allocator);
+            if (!CopyDiagnostics(index, job.diagnostics.View(), diagnostics)) {
+                Fail(index, ShaderCompileStatus::ToolError, "out of memory");
+                continue;
+            }
+
             if (job.status != ShaderWorkerJobStatus::Success) {
-                Fail(index, StatusOf(job.status), job.diagnostics.View());
+                Fail(index, StatusOf(job.status), diagnostics.View());
                 continue;
             }
 
@@ -1288,7 +1498,7 @@ private:
             }
 
             // 성공 job의 경고(16.4절 SSD79)를 너겟 메모 뒤에 둔다.
-            if (!AppendText(out.diagnostics, job.diagnostics.View())) {
+            if (!AppendText(out.diagnostics, diagnostics.View())) {
                 Fail(index, ShaderCompileStatus::ToolError, "out of memory");
                 continue;
             }
@@ -1299,6 +1509,38 @@ private:
             }
 
             Count(index);
+        }
+    }
+
+    // 혼자 다시 해도 워커가 죽은 job이면 그 실패다.
+    static const ShaderWorkerJobFailure* FailureOf(const ShaderWorkerBatchResult& result,
+                                                   usize item) noexcept {
+        for (const ShaderWorkerJobFailure& failure : result.failures) {
+            if (failure.job == item) {
+                return &failure;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // 묶음에서는 워커가 죽고 혼자서는 성공한 job을 알린다(16.8절 SSD114). 앞 job이 망가뜨린 메모리
+    // 때문에 죽었을 수 있으므로 묶음에 든 이름을 순서대로 적는다.
+    void LogRecovered(const Batch& batch) const noexcept {
+        for (const uint32 item : batch.result.recovered) {
+            String names(state_.allocator);
+            for (const usize index : batch.jobs) {
+                if ((!names.IsEmpty() && !names.TryAppend(", ")) ||
+                    !names.TryAppend(jobs_[index].entryPoint)) {
+                    break;
+                }
+            }
+
+            const ShaderCompileJob& job = jobs_[batch.jobs[item]];
+            Log::Warning(LogShaderCompileManager,
+                         "ShaderCompileWorker ended while compiling {Shader} for {Format}; the "
+                         "retry succeeded. Shaders in the batch: {Names}",
+                         job.entryPoint, job.format->definition.Id(), names.View());
         }
     }
 
@@ -1478,6 +1720,11 @@ private:
     bool asynchronous_;
     const ShaderCompileControl& control_;
     usize sinkCount_ = 0;
+    // 이 Compile의 원문 캐시다(16.6절 SSD98, 16.10절 SSD123). 끝날 때까지 살아 있으므로, 버린 글을
+    // 다시 만들거나 진단의 위치를 되돌릴 때 그사이 고친 파일을 읽지 않는다.
+    ShaderSourceCache sources_;
+    // 지금 들고 있는 전처리한 글의 byte 합이다.
+    platform::Atomic<uint64> retainedBytes_{0};
     Array<usize> pending_;
     Array<Batch*> batches_;
     // 끝난 묶음의 목록이다(채널 스레드가 넣고 Compile을 부른 스레드가 받는다).
@@ -1502,6 +1749,10 @@ private:
 
 void ProvisionalJob(void* context, uint32) noexcept {
     static_cast<Session*>(context)->Provisional();
+}
+
+void ProvisionalDropped(void* context, uint32 count) noexcept {
+    static_cast<Session*>(context)->DropProvisional(count);
 }
 
 } // namespace compile_manager_detail

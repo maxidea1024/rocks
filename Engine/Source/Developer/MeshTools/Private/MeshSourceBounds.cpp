@@ -13,6 +13,7 @@
 #include <MeshSource/MeshSourceValidation.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
+#include <MeshTools/StaticMeshSourceBounds.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::mesh_source_bounds {
@@ -357,3 +358,13 @@ const AssetBoundsHook StaticMeshBoundsHook{&ReadMesh};
 const AssetBoundsHook SkeletalMeshBoundsHook{&ReadMesh};
 
 } // namespace rocks::mesh_source_bounds
+
+namespace rocks {
+
+Result<bool> ReadStaticMeshSourceBounds(Allocator& allocator, ObjectRegistry& registry,
+                                        const ObjectAccessContext& access, ObjectHandle mesh,
+                                        Box<double>& box) noexcept {
+    return mesh_source_bounds::StaticMeshBoundsHook.read(allocator, registry, access, mesh, box);
+}
+
+} // namespace rocks

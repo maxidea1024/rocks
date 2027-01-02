@@ -193,15 +193,16 @@ public:
         return OpenHandle(desc_.bindAddress.IsValid() ? desc_.bindAddress.Port() : desc_.port);
     }
 
-    Result<uint32> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
+    Result<NetReceived> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
         if (slots.IsEmpty()) {
-            return Result<uint32>::Success(0); // 읽지 않으면서 알림을 내리면 다시 올라오지 않는다.
+            return Result<NetReceived>::Success({}); // 읽지 않고 알림만 내리면 다시 오르지 않는다
         }
 
         // 읽기 전에 내린다. 수신 호출이 알림을 다시 켜므로, 남은 것이 있거나 뒤에 도착하면 다시
         // 올라간다.
         WSAResetEvent(handle_.ReadEvent());
         uint32 count = 0;
+        bool isDrained = false;
         uint32 skipped = 0;
         uint64 bytes = 0;
         while (count < slots.Size() && skipped < MaxSkippedErrors) {
@@ -224,6 +225,7 @@ public:
 
             const int error = WSAGetLastError();
             if (error == WSAEWOULDBLOCK) {
+                isDrained = true;
                 break;
             }
 
@@ -231,7 +233,7 @@ public:
                 stats.Add(StatSocketRecvTruncated);
             } else if (IsSocketDead(error)) {
                 Log::Error(LogNetSocket, "Receiving from a socket failed with {Error}", error);
-                return Result<uint32>::Failure(ErrorCode::IoError);
+                return Result<NetReceived>::Failure(ErrorCode::IoError);
             }
 
             // 그 밖(WSAECONNRESET·WSAENETRESET 등)은 이전 송신의 ICMP 오류다. datagram이 아니다.
@@ -240,16 +242,19 @@ public:
 
         if (count != 0) {
             const uint64 nowNs = NowNs();
+            uint64 headerBytes = 0;
             for (NetReceiveSlot& slot : slots.Left(count)) {
                 slot.receiveTimeNs = nowNs;
+                headerBytes += NetWireHeaderBytes(slot.address.Kind());
             }
 
             stats.Add(StatSocketRecvDatagrams, count);
             stats.Add(StatSocketRecvBytes, bytes);
+            stats.Add(StatSocketRecvWireBytes, bytes + headerBytes);
             stats.Record(StatSocketBatchSize, count);
         }
 
-        return Result<uint32>::Success(count);
+        return Result<NetReceived>::Success({.count = count, .isDrained = isDrained});
     }
 
     Result<uint32> Send(Span<const NetSendDatagram> datagrams,
@@ -257,6 +262,7 @@ public:
         uint32 processed = 0;
         uint64 sent = 0;
         uint64 bytes = 0;
+        uint64 headerBytes = 0;
         for (const NetSendDatagram& datagram : datagrams) {
             NetSockaddr target;
             if (!ToSockaddr(datagram.address, handle_.Family(), target)) {
@@ -273,6 +279,7 @@ public:
                           nullptr, nullptr) == 0) {
                 ++sent;
                 bytes += datagram.bytes.Size();
+                headerBytes += NetWireHeaderBytes(datagram.address.Kind());
                 ++processed;
                 continue;
             }
@@ -295,6 +302,7 @@ public:
         if (sent != 0) {
             stats.Add(StatSocketSentDatagrams, sent);
             stats.Add(StatSocketSentBytes, bytes);
+            stats.Add(StatSocketSentWireBytes, bytes + headerBytes);
             stats.Record(StatSocketBatchSize, static_cast<double>(sent));
         }
 

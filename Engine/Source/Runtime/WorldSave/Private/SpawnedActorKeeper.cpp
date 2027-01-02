@@ -475,6 +475,8 @@ Result<void> SpawnedActorKeeper::SpawnActorAgain(World& world, ObjectHandle leve
     params.level = level;
     params.entityGuid = spawn.id;
     params.spawnedDuringPlay = true;
+    // 저장할 때 있던 자리다.
+    params.spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
     const SavedActor* state = spawn.actors.Find(spawn.id);
     if (state != nullptr && state->hasRoot) {
         params.transform = state->rootWorld;
@@ -507,6 +509,8 @@ Result<void> SpawnedActorKeeper::SpawnPrefabAgain(World& world, ObjectHandle lev
     params.level = level;
     params.transform = spawn.transform;
     params.instanceGuid = spawn.id;
+    // 저장할 때 있던 자리다.
+    params.spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
     auto spawned = SpawnPrefab(*subsystem->Prefabs(), spawn.lease, params);
     return spawned ? Result<void>::Success() : Result<void>::Failure(spawned.Error());
 }
