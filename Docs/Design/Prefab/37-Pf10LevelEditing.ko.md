@@ -205,7 +205,7 @@ struct PlacedPrefabIssue {
 4. 놓기 전에 override 안의 `SoftEntityId`를 대응표로 고친다. 길은 공개 `PrefabPlacementRemapHook`이다.
 5. 노드 주소로 옛 handle → 새 handle 표를 만든다.
 6. 보통 Actor를 지금의 복제 순서로 만든다. 집합 밖 import가 5의 표에 있으면 새 handle을 준다.
-7. 명시 표지를 새 열쇠로 옮기고 모두 한 Transaction에 넣는다.
+7. 모두 한 Transaction에 넣는다. 세부와 바뀐 것은 [41장](41-Pf10dDuplicate.ko.md) 16.45.20절이 앞선다.
 
 - 사본끼리의 참조는 사본을 가리킨다(STD421). 본문 → 인스턴스는 객체 참조와 `SoftEntityId` 둘 다, 인스턴스 → 본문과 인스턴스 → 인스턴스는 `SoftEntityId`다. 객체 참조는 E8이 풀릴 때(PF10f) 함께 된다.
 - 11장 14.7절의 "편집 undo 짝"은 E1이 바꾼다. 14.7절의 복제(PF5g2)는 2가 그대로 쓴다.
