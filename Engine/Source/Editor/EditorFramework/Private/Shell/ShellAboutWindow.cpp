@@ -44,21 +44,11 @@ constexpr float AboutLineGap = 4.0f;
 constexpr float AboutTitleFontSize = 13.0f;
 
 constexpr StringView PlatformName() noexcept {
-#if ROCKS_PLATFORM_WINDOWS
-    return "Windows";
-#elif ROCKS_PLATFORM_MAC
-    return "macOS";
-#else
-    return "Linux";
-#endif
+    return IsWindows ? "Windows" : IsMac ? "macOS" : "Linux";
 }
 
 constexpr StringView ArchitectureName() noexcept {
-#if ROCKS_ARCH_X64
-    return "x86_64";
-#else
-    return "arm64";
-#endif
+    return IsX64 ? "x86_64" : "arm64";
 }
 
 Result<SharedPtr<ui::Element>> MakePicture(Allocator& allocator) noexcept {
