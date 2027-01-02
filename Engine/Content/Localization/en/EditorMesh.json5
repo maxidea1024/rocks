@@ -2080,6 +2080,9 @@
     "StaticMeshEditor.Commands.ShowTangentsToolTip": {
       "source": "Toggles display of vertex tangents in the Preview Pane."
     },
+    "StaticMeshEditor.Commands.ShowVertexColorsToolTip": {
+      "source": "Toggles vertex colors."
+    },
     "StaticMeshEditor.Commands.ShowVerticesToolTip": {
       "source": "Toggles display of vertices in the Preview Pane."
     },
@@ -2256,6 +2259,9 @@
     },
     "StaticMeshEditor.Views.Uv": {
       "source": "UV"
+    },
+    "StaticMeshEditor.Views.VertexColors": {
+      "source": "Vert Colors"
     },
     "StaticMeshEditor.Views.Vertices": {
       "source": "Vertices"

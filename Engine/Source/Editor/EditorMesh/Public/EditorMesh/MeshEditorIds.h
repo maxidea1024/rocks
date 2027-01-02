@@ -90,6 +90,7 @@ inline constexpr Guid StaticMeshShowPivotCommand{StaticMeshEditorCommandDomain, 
 inline constexpr Guid StaticMeshShowBoundsCommand{StaticMeshEditorCommandDomain, 28};
 inline constexpr Guid StaticMeshShowSimpleCollisionCommand{StaticMeshEditorCommandDomain, 29};
 inline constexpr Guid StaticMeshShowComplexCollisionCommand{StaticMeshEditorCommandDomain, 30};
+inline constexpr Guid StaticMeshShowVertexColorsCommand{StaticMeshEditorCommandDomain, 31};
 // 천 칠하기를 켜고 끈다(14.6절 1).
 inline constexpr Guid SkeletalMeshClothPaintCommand{SkeletalMeshEditorCommandDomain, 5};
 // 천 칠하기 단축키다(14.8절 5·6 — 미리보기 viewport가 초점을 가졌을 때).

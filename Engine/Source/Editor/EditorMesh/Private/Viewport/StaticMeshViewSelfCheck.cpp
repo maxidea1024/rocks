@@ -47,6 +47,7 @@ namespace {
 constexpr StringView GizmoCaptureName = "StaticMeshViewportGizmo.ppm";
 constexpr StringView ShapesCaptureName = "StaticMeshViewportShapes.ppm";
 constexpr StringView ShowMenuCaptureName = "StaticMeshViewportShowMenu.ppm";
+constexpr StringView VertexColorsCaptureName = "StaticMeshVertexColors.ppm";
 constexpr StringView UvCaptureName = "StaticMeshViewportUv.ppm";
 constexpr StringView LightmapUvCaptureName = "StaticMeshViewportLightmapUv.ppm";
 constexpr StringView CheckSocketName = "SelfTestSocket";
@@ -297,6 +298,13 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
     tool->ToggleCollision();
     tool->Views().Toggle(StaticMeshView::Normals);
     tool->Views().Toggle(StaticMeshView::Sockets);
+    tool->Views().Toggle(StaticMeshView::VertexColors);
+    ExpectView(WaitForShownMesh(window, context) && viewport.View().IsUnlitOverridden() &&
+                   context.capture.Execute(VertexColorsCaptureName),
+               "the capture of the vertex colors is written", passed);
+    tool->Views().Toggle(StaticMeshView::VertexColors);
+    ExpectView(WaitForShownMesh(window, context) && !viewport.View().IsUnlitOverridden(),
+               "the mesh returns to its materials", passed);
     passed = CheckUvAndEdge(viewport, reader, *tool, sockets.GetAllocator(), context) && passed;
     passed = CheckLightmapUv(reader, *tool, sockets.GetAllocator(), context) && passed;
     tool->Views().Toggle(StaticMeshView::Sockets);

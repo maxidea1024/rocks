@@ -34,6 +34,7 @@ struct CommandRow {
 const CommandRow Rows[] = {
     {editor::StaticMeshShowSocketsCommand, "Sockets", input::Key::S},
     {editor::StaticMeshShowVerticesCommand, "Vertices", input::Key::V},
+    {editor::StaticMeshShowVertexColorsCommand, "Vert Colors"},
     {editor::StaticMeshShowNormalsCommand, "Normals", input::Key::N},
     {editor::StaticMeshShowTangentsCommand, "Tangents", input::Key::T},
     {editor::StaticMeshShowBinormalsCommand, "Binormals", input::Key::B},
@@ -42,7 +43,7 @@ const CommandRow Rows[] = {
     {editor::StaticMeshShowSimpleCollisionCommand, "Simple Collision"},
     {editor::StaticMeshShowComplexCollisionCommand, "Complex Collision"},
 };
-constexpr usize RowCount = 9;
+constexpr usize RowCount = 10;
 
 } // namespace
 
@@ -113,8 +114,8 @@ TEST(StaticMeshViewCommands_ShowMenu) {
     }
 
     CHECK(menu.Row(RowCount) == nullptr);
-    menu.Row(2)->Invoke();
-    CHECK(bench.Own().Views().IsShown(StaticMeshView::Normals) && menu.Row(2)->IsChecked());
+    menu.Row(3)->Invoke();
+    CHECK(bench.Own().Views().IsShown(StaticMeshView::Normals) && menu.Row(3)->IsChecked());
 }
 
 // UV 콤보는 열 때 그리는 LOD의 채널마다 한 줄이고, 고른 채널에 표시가 있다.

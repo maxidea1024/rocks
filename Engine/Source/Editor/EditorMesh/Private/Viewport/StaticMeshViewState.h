@@ -17,7 +17,8 @@ enum class StaticMeshView : uint8 {
     Binormals,
     Pivot,
     Bounds,
-    ComplexCollision
+    ComplexCollision,
+    VertexColors
 };
 
 // 창 하나의 보기 값이다. 처음에는 소켓만 켜져 있다. 저장하지 않고 실행 취소 대상이 아니다. 소유

@@ -2,6 +2,7 @@
 
 #include "MeshSettingsServices.h"
 #include "Preview/MeshPreviewState.h"
+#include "Viewport/MeshMaterialViews.h"
 
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
@@ -271,6 +272,8 @@ public:
 private:
     // 미리보기가 새 쿠킹 결과를 그리기 시작했다. LOD의 크기를 Details에 준다.
     void OnStaticMeshShown(const PreviewStaticMesh& mesh) noexcept;
+    // 머티리얼을 바꾸는 보기와 그동안의 조명·배경을 보기 값에 맞춘다(21.3절).
+    void UpdateMaterialViews() noexcept;
     // 그리는 쿠킹 결과가 지금 문서의 것인지 답하는 함수다. 에셋 문서가 아니면 비어 있다.
     static Delegate<bool()> MakeBuiltLodsCurrent(const AssetEditorArgs& editor) noexcept;
     // Viewport 탭 내용인 미리보기를 만든다.
@@ -366,6 +369,7 @@ private:
     UniquePtr<SkeletalMeshViewTool> skeletalViewTool_;
     // 소켓·충돌 도구와 viewport, 미리보기를 빌린다(Release가 먼저 놓는다).
     UniquePtr<StaticMeshViewTool> viewTool_;
+    MeshMaterialViews materialViews_;
     // 보기 도구와 Details 상태를 빌린다(Release가 먼저 놓는다).
     SharedPtr<StaticMeshUvRemoval> uvRemoval_;
     bool released_ = false;
