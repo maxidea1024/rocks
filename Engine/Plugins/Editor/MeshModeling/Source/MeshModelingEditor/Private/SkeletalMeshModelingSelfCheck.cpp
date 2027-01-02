@@ -1,0 +1,181 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "SkeletalMeshModelingSelfCheck.h"
+
+#include "MeshModelingEditorLog.h"
+#include "SkeletalMeshModeling.h"
+#include "Toolbox/MeshToolOverlay.h"
+#include "Toolbox/MeshToolbox.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <DynamicMesh/DynamicMesh.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorMesh/MeshEditorHost.h>
+#include <MeshModelingTools/MeshToolSession.h>
+#include <Platform/Clock.h>
+#include <UiFramework/Layout/WrapStack.h>
+
+namespace rocks::editor {
+
+namespace skeletal_mesh_modeling_self_check_file {
+
+constexpr StringView ToolboxCaptureName = "SkeletalMeshToolbox.ppm";
+constexpr StringView ToolCaptureName = "SkeletalMeshToolActive.ppm";
+constexpr StringView AcceptedCaptureName = "SkeletalMeshToolAccepted.ppm";
+constexpr StringView UndoneCaptureName = "SkeletalMeshToolUndone.ppm";
+
+constexpr StringView CheckedGroup = "Deform";
+constexpr StringView CheckedTool = "Smooth";
+// 도구의 계산은 작업 스레드에서 돈다. 이 시간이 지나도 결과가 없으면 실패다.
+constexpr double ResultSeconds = 60.0;
+
+bool Expect(bool condition, StringView what, bool& passed) noexcept {
+    if (!condition) {
+        Log::Error(LogMeshModelingEditor, "Mesh tool self check failed: {Check}", what);
+        passed = false;
+    }
+
+    return condition;
+}
+
+// 바뀐 장면은 다음 프레임에 실리고, 그 그림은 한 번 더 그린 뒤에 보인다.
+bool DrawSettled(const PanelSelfCheckContext& context) noexcept {
+    return context.drawFrames.Execute() && context.drawFrames.Execute() &&
+           context.drawFrames.Execute();
+}
+
+// 켜진 도구의 결과가 나올 때까지 프레임을 그린다.
+bool WaitForResult(const MeshToolSession& session, const PanelSelfCheckContext& context) noexcept {
+    const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
+    const uint64 start = platform::MonotonicTicks();
+    while (session.IsActive() && !session.CanAccept()) {
+        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
+        if (elapsed > ResultSeconds || !context.drawFrames.Execute()) {
+            return false;
+        }
+    }
+
+    return session.IsActive();
+}
+
+// 두 메시의 정점이 모두 같은 자리인가다.
+bool HasSamePositions(const DynamicMesh& left, const DynamicMesh& right) noexcept {
+    if (left.VertexIdLimit() != right.VertexIdLimit()) {
+        return false;
+    }
+
+    for (uint32 vertex = 0; vertex < left.VertexIdLimit(); ++vertex) {
+        if (left.IsVertex(vertex) != right.IsVertex(vertex) ||
+            (left.IsVertex(vertex) && !(left.Position(vertex) == right.Position(vertex)))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 기록이 count개가 될 때까지 되돌린다.
+bool UndoTo(TransactionHistory& history, usize count) noexcept {
+    while (history.UndoCount() > count && history.Undo().IsOk()) {
+    }
+
+    return history.UndoCount() == count;
+}
+
+// 도구를 켜고, 수락하고, 에셋에 적용한다. 되돌리기는 부른 쪽이 한다.
+void CheckTool(SkeletalMeshModeling& modeling, const DynamicMesh& original,
+               const PanelSelfCheckContext& context, bool& passed) noexcept {
+    SkeletalMeshEditing& editing = modeling.Editing();
+    TransactionHistory& history = modeling.Host().Document().History();
+    const usize records = history.UndoCount();
+    modeling.StartTool(CheckedTool);
+    if (!Expect(WaitForResult(editing.Session(), context) && DrawSettled(context),
+                "the tool shows its result", passed)) {
+        return;
+    }
+
+    Expect(modeling.Overlay()->IsShown(), "the viewport shows the accept buttons", passed);
+    Expect(!HasSamePositions(editing.ShownMesh(), original), "the tool moves the vertices", passed);
+    Expect(context.capture.Execute(ToolCaptureName), "the capture of the tool is written", passed);
+
+    modeling.AcceptTool(false);
+    if (!Expect(!editing.Session().IsActive() && DrawSettled(context) &&
+                    editing.UnappliedCount() == 1 && history.UndoCount() == records + 1,
+                "accepting leaves one unapplied change and one undo step", passed)) {
+        return;
+    }
+
+    Expect(!modeling.Overlay()->IsShown() && modeling.CanApply(),
+           "the accepted change can be applied", passed);
+    Expect(context.capture.Execute(AcceptedCaptureName),
+           "the capture of the accepted change is written", passed);
+
+    modeling.ApplyChanges();
+    Expect(editing.UnappliedCount() == 0 && history.UndoCount() == records + 2 &&
+               DrawSettled(context),
+           "applying the change is one undo step", passed);
+}
+
+} // namespace skeletal_mesh_modeling_self_check_file
+
+using namespace skeletal_mesh_modeling_self_check_file;
+
+bool CheckSkeletalMeshModeling(SkeletalMeshModeling& modeling,
+                               const PanelSelfCheckContext& context) noexcept {
+    if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return true;
+    }
+
+    bool passed = true;
+    SkeletalMeshEditing& editing = modeling.Editing();
+    SystemAllocator allocator;
+    String group(allocator);
+    if (!Expect(group.TryAssign(modeling.Group()).IsOk(), "the selected group is kept", passed)) {
+        return false;
+    }
+
+    const bool wasOn = editing.IsEnabled();
+    const bool applies = editing.Session().AppliesOnAccept();
+    modeling.SetToolsOn(true);
+    modeling.SelectGroup(CheckedGroup);
+    DynamicMesh original(allocator);
+    if (Expect(DrawSettled(context) && editing.IsReady() && !editing.Session().IsActive() &&
+                   original.CopyFrom(editing.Mesh()).IsOk(),
+               "the editing tools have a copy of the mesh", passed)) {
+        Expect(modeling.CanStartTool(CheckedTool) && modeling.Toolbox()->Tools() != nullptr &&
+                   modeling.Toolbox()->Tools()->ChildCount() != 0,
+               "the toolbox shows the tools of the group", passed);
+        Expect(context.capture.Execute(ToolboxCaptureName), "the capture of the toolbox is written",
+               passed);
+
+        TransactionHistory& history = modeling.Host().Document().History();
+        const usize records = history.UndoCount();
+        CheckTool(modeling, original, context, passed);
+        // 도중에 실패했어도 도구와 메시를 되돌린다.
+        if (editing.Session().IsActive()) {
+            modeling.CancelTool();
+        }
+
+        Expect(UndoTo(history, records) && DrawSettled(context) && !editing.Session().IsActive() &&
+                   editing.UnappliedCount() == 0 && HasSamePositions(editing.Mesh(), original),
+               "undo returns the mesh", passed);
+        Expect(context.capture.Execute(UndoneCaptureName),
+               "the capture of the undone change is written", passed);
+    }
+
+    editing.Session().SetAppliesOnAccept(applies);
+    modeling.SelectGroup(group.View());
+    modeling.SetToolsOn(wasOn);
+    Expect(context.drawFrames.Execute() && editing.IsEnabled() == wasOn,
+           "the editing tools return to their state", passed);
+    return passed;
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA
