@@ -88,6 +88,40 @@ public:
     Result<void> SetPlayRate(AnimationCompositionHandle handle, float rate) noexcept;
     Result<void> SetPaused(AnimationCompositionHandle handle, bool paused) noexcept;
 
+    // --- 다른 재생을 따르기(6.12절) ---
+
+    // handle이 leader가 지나가는 구간을 그대로 지나가게 하고, leader의 지금 자리로 옮긴다.
+    // leaderPlayer는 leader가 있는 재생기이고 이 재생기여도 된다. 따르는 동안 자리, 연결, 배율,
+    // 일시정지를 바꾸는 함수는 Unsupported다. leader가 끝나면 저절로 풀린다.
+    //
+    // leader가 다른 재생기에 있으면 프레임마다 BeginFrame 앞에서 TakeLeaderPath를 부른다:
+    //   (void)player.TakeLeaderPath(handle, leaderPlayer);
+    //   if (auto begun = player.BeginFrame(delta, scope); !begun) { return begun; }
+    //
+    // 어느 쪽이 블렌드 아웃 중이어도 된다. 오류: 자기 자신이면 InvalidArgument, 이 재생기 안에서
+    // 관계가 고리가 되면 CycleDetected다. 여러 재생기에 걸친 고리는 부르는 쪽이 막는다.
+    Result<void> Follow(AnimationCompositionHandle handle,
+                        const AnimationCompositionPlayer& leaderPlayer,
+                        AnimationCompositionHandle leader) noexcept;
+    // 아직 시작하지 않은 leader를 기다린다. 그동안 제자리에 머물고 블렌드만 흐른다. leader가
+    // 시작하면 시작한 자리부터 함께 간다. leader는 null이 아니다.
+    Result<void> HoldForLeader(AnimationCompositionHandle handle,
+                               AnimationCompositionHandle leader) noexcept;
+    // leaderPlayer에 있는 leader가 확정한 구간을 가져온다. 다음 프레임에 지나간다. 오류: leader를
+    // 찾지 못하면 NotFound다. 할당에 실패하면 그 오류이고 leader의 자리로 바로 옮겨진다.
+    //
+    // 계약(ROCKS_ASSERT): handle은 따르는 중이고 leader는 이 재생기에 없다.
+    Result<void> TakeLeaderPath(AnimationCompositionHandle handle,
+                                const AnimationCompositionPlayer& leaderPlayer) noexcept;
+    // 따르기를 그만두고 지금 자리에서 스스로 간다. 따르지 않는 재생이면 아무 일도 하지 않는다.
+    Result<void> StopFollowing(AnimationCompositionHandle handle) noexcept;
+    // 시간을 진행하지 않은 프레임에 TakeLeaderPath 다음에 부른다. 가져온 구간을 지나가지 않고
+    // 다음에 leader의 자리로 옮긴다. leader가 움직이지 않았으면 아무 일도 하지 않는다.
+    void ForgetLeaderPaths() noexcept;
+    // 지금까지 지나간 구간을 다른 재생기가 가져가게 한다. EndFrame이 부르므로, 그 뒤에 옮긴 것을
+    // 같은 프레임에 보이게 할 때만 부른다.
+    void SealPaths() noexcept;
+
     // 재생의 지금 상태다. 끝난 재생이면 비어 있다.
     Optional<AnimationCompositionPlayStatus> Find(AnimationCompositionHandle handle) const noexcept;
     // 재생 중에 바꾼 연결을 섹션 순서로 out에 담는다. 에셋과 같아진 연결은 빠진다.
@@ -181,6 +215,12 @@ private:
 
     // 끝나지 않은 재생이다. 없으면 nullptr이다.
     Instance* FindLive(AnimationCompositionHandle handle) const noexcept;
+    // 이번 프레임에 끝난 재생도 찾는다.
+    Instance* FindAny(AnimationCompositionHandle handle) const noexcept;
+    // from에서 leader를 거슬러 올라가면 to가 나오는지다.
+    bool LeadsTo(AnimationCompositionHandle from, AnimationCompositionHandle to) const noexcept;
+    // 따르는 재생 하나를 진행한다. 남은 것이 없으면 진행을 마친다.
+    void StepFollower() noexcept;
     Result<void> ShareSources(AnimationSlotSnapshot& out) const noexcept;
     Result<void> StopMatching(const Optional<Name>& slotGroup,
                               const Optional<AnimationCompositionPlayBlend>& blendOut) noexcept;
@@ -191,6 +231,8 @@ private:
     enum class Stage : uint8 {
         Idle,
         Advancing,
+        // 따르지 않는 재생은 프레임의 끝에 있고, 따르는 재생이 구간을 지나가는 중이다.
+        Following,
         Advanced
     };
 

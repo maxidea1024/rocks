@@ -48,7 +48,7 @@ AnimationCompositionInstance::AnimationCompositionInstance(
       timeline_(allocator), stretch_(allocator), fires_(allocator), immediateStates_(allocator),
       ranges_(allocator), syncRanges_(allocator), motionRanges_(allocator), found_(allocator),
       hits_(allocator), queue_(allocator), tracker_(allocator), dispatch_(allocator),
-      endDispatch_(allocator) {
+      endDispatch_(allocator), script_(allocator) {
     hasImmediateEvents_ = HasImmediateEvent(Data().events);
     for (const SharedAnimationClip& clip : Data().clips) {
         hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data->events);
@@ -71,6 +71,9 @@ Result<void> AnimationCompositionInstance::Start(const AnimationCompositionPlayS
 
     ResetStartTime(now);
     UpdateBlendOutTime();
+    firstPlace_.section = start_.section;
+    firstPlace_.position = start_.position;
+    SealPath();
     return Result<void>::Success();
 }
 
@@ -212,6 +215,14 @@ Result<void> AnimationCompositionInstance::ShareBlendCurves(
 }
 
 AnimationCompositionPosition AnimationCompositionInstance::Position() const noexcept {
+    if (IsFollowing()) {
+        AnimationCompositionPosition position;
+        position.section = start_.section;
+        position.position = start_.position;
+        position.reachedEnd = followReachedEnd_;
+        return position;
+    }
+
     if (IsHandlingStart()) {
         // 섹션이 끝나는 순간이면 Locate는 이미 다음 섹션이다.
         AnimationCompositionPosition position;
@@ -235,6 +246,7 @@ AnimationCompositionPlayStatus AnimationCompositionInstance::Status(double now) 
     status.section = timeline_.Section(position.section).name;
     status.position = position.position;
     status.playRate = playRate_;
+    status.leader = leader_;
     status.paused = paused_;
     status.reachedEnd = position.reachedEnd;
     status.autoBlendOut = autoBlendOut_;
@@ -307,8 +319,9 @@ AnimationCompositionPlayBlend AnimationCompositionInstance::AssetBlendOut() cons
 }
 
 Result<void> AnimationCompositionInstance::CheckCanMove() const noexcept {
-    return IsInterrupted() ? Result<void>::Failure(ErrorCode::Unsupported)
-                           : Result<void>::Success();
+    // 따르는 재생의 자리와 연결은 leader가 정한다(6.12.1절).
+    return IsInterrupted() || IsFollowing() ? Result<void>::Failure(ErrorCode::Unsupported)
+                                            : Result<void>::Success();
 }
 
 Result<void> AnimationCompositionInstance::JumpToSection(Name section, double now) noexcept {
@@ -325,6 +338,7 @@ Result<void> AnimationCompositionInstance::JumpToSection(Name section, double no
     const bool forward = playRate_ * Data().rateScale >= 0.0f;
     const AnimationCompositionTimelineSection& target = timeline_.Section(found);
     MoveStart(found, forward ? target.start : target.end, now);
+    ++revivals_;
     Reactivate(now);
     Notify(AnimationCompositionNoticeKind::SectionChanged, section);
     return Result<void>::Success();
@@ -354,6 +368,8 @@ Result<void> AnimationCompositionInstance::SetNextSection(Name section, Name nex
 
     DropMoment();
     UpdateBlendOutTime();
+    ++linkChanges_;
+    ++revivals_;
     Reactivate(now);
     return Result<void>::Success();
 }
@@ -400,6 +416,10 @@ Result<void> AnimationCompositionInstance::SetPosition(float seconds, bool fireE
 }
 
 Result<void> AnimationCompositionInstance::SetPlayRate(float rate) noexcept {
+    if (IsFollowing()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     if (!math::IsFinite(rate) || !math::IsFinite(rate * Data().rateScale)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -414,12 +434,17 @@ Result<void> AnimationCompositionInstance::SetPlayRate(float rate) noexcept {
     return Result<void>::Success();
 }
 
-void AnimationCompositionInstance::SetPaused(bool paused) noexcept {
+Result<void> AnimationCompositionInstance::SetPaused(bool paused) noexcept {
+    if (IsFollowing()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     Rebase();
     paused_ = paused;
     start_.rate = Speed();
     DropMoment();
     UpdateBlendOutTime();
+    return Result<void>::Success();
 }
 
 float AnimationCompositionInstance::Speed() const noexcept {
@@ -456,7 +481,8 @@ void AnimationCompositionInstance::ResetStartTime(double time) noexcept {
 }
 
 void AnimationCompositionInstance::Rebase() noexcept {
-    if (IsHandlingStart()) {
+    // 따르는 재생의 자리는 늘 시작점이다.
+    if (IsHandlingStart() || IsFollowing()) {
         return;
     }
 
@@ -486,8 +512,10 @@ void AnimationCompositionInstance::Freeze() noexcept {
 void AnimationCompositionInstance::MoveStart(uint32 section, float position, double now) noexcept {
     Rebase();
     ReportEntry();
+    AddPathEntry();
     start_.section = section;
     start_.position = position;
+    AddPathMove();
     ResetStartTime(now);
     firedBeforeStart_ = false;
     firedAfterStart_ = false;
@@ -646,6 +674,7 @@ void AnimationCompositionInstance::End(double time) noexcept {
 
 void AnimationCompositionInstance::Notify(AnimationCompositionNoticeKind kind,
                                           Name section) noexcept {
+    pathEntered_ = pathEntered_ || kind == AnimationCompositionNoticeKind::SectionChanged;
     AnimationCompositionNotice notice;
     notice.kind = kind;
     notice.handle = handle_;

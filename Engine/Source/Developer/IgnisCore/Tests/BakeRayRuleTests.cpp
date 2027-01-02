@@ -99,6 +99,51 @@ TEST(BakeRayRule_ClassifyCoversEveryCombination) {
     }
 }
 
+// 채널마다 자기 공간에서 읽는다(14.9.11절). 정점 색으로 색조만 바꾸는 잎은 albedo만 정점에 있고,
+// 구멍은 재질 공간의 텍스처에 있다.
+TEST(BakeRayRule_ChannelsComeFromTheirOwnSpace) {
+    SystemAllocator allocator;
+    BakeTraceTestScene scene(allocator);
+    BakeTestMaterial leaf;
+    leaf.blendMode = BakeBlendMode::Masked;
+    leaf.twoSided = true;
+    const uint32 quad = AddLevel(scene, -10.0f, scene.AddMaterial(leaf));
+    REQUIRE(scene.IsReady());
+
+    // U의 왼쪽 절반이 뚫려 있다.
+    constexpr uint32 Side = 16;
+    BakeScene& data = scene.Scene();
+    BakeSurfaceImage& opacity = data.materialSurfaces[0].channels.opacity;
+    opacity.size = Side;
+    REQUIRE(opacity.values.TryResize(static_cast<usize>(Side) * Side).IsOk());
+    for (usize texel = 0; texel < opacity.values.Size(); ++texel) {
+        opacity.values[texel] = Float16::FromFloat(texel % Side < Side / 2 ? 0.0f : 1.0f).bits;
+    }
+
+    auto added = data.instanceSurfaces.TryEmplaceBack(allocator);
+    REQUIRE(added.IsOk());
+    BakeInstanceSurface& surface = *added.Value();
+    surface.instance = quad;
+    surface.sampling = BakeSurfaceSampling::Vertex;
+    BakeSurfaceImage& albedo = surface.channels.albedo;
+    albedo.size = 4;
+    albedo.components = 3;
+    REQUIRE(albedo.values.TryResize(12).IsOk());
+    data.materialCombos[0].instanceChannels.albedo = true;
+
+    auto trace = BakeTraceScene::TryMake(data, allocator);
+    REQUIRE(trace);
+    // 삼각형 0의 꼭짓점은 UV (0, 0), (1, 1), (1, 0)이다. U는 두 무게의 합이다.
+    const BakeRay ray = DownRay(100.0f);
+    const BakeRayCandidate hole{10.0f, quad, 0, 0.1f, 0.1f};
+    const BakeRayCandidate solid{10.0f, quad, 0, 0.4f, 0.4f};
+    constexpr BakeRayKind Kinds[] = {BakeRayKind::DirectShadow, BakeRayKind::Indirect};
+    for (const BakeRayKind kind : Kinds) {
+        CHECK(trace.Value().Classify(ray, hole, kind) == BakeRayAction::Pass);
+        CHECK(trace.Value().Classify(ray, solid, kind) == BakeRayAction::Block);
+    }
+}
+
 TEST(BakeRayRule_LodFilterSeparatesComponents) {
     SystemAllocator allocator;
     BakeTraceTestScene scene(allocator);

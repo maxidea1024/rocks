@@ -42,6 +42,10 @@ inline constexpr uint32 ScriptRenderingMaxHolds = 1u << 16;
 //   DrawMaterialToRenderTarget). 연 에셋을 아직 읽는 중이면 `Clear`와 `Draw`는 기다리고 `Resize`는
 //   하지 못한다. `IsReady`가 읽었는지를 답한다.
 // - `DynamicMaterial`: `SetScalar`, `SetVector`, `SetTexture`, `SetRenderTarget`.
+// - `SetCollectionScalar`, `SetCollectionVector`, `GetCollectionScalar`, `GetCollectionVector`,
+//   `ResetCollection`, `IsCollectionReady`: 이 World의 파라미터 컬렉션 값이다(UE
+//   SetScalarParameterValue 등, Docs/Design/MaterialSystem 9.8절). 컬렉션을 읽는 중이면 `Set`은
+//   적어 두고 `Get`은 Warning 없이 null이다.
 //
 // 하지 못한 부름은 원인 Warning 한 줄이다. 만드는 함수는 null을 주고 나머지는 아무 일도 하지
 // 않는다. 렌더 연결이 없는 World(전용 서버)에서도 만들고 값을 바꿀 수 있다. 그때 `Clear`, `Draw`,
@@ -65,6 +69,9 @@ inline constexpr uint32 ScriptRenderingMaxHolds = 1u << 16;
 //       fn Splash(strength: float) {
 //           Ripple?.SetScalar("Strength", strength);
 //           Target?.Draw(Ripple);
+//           let weather: ParameterCollection = Asset("/Game/Effects/Weather");
+//           let wind = World.Rendering.GetCollectionScalar(weather, "Wind") ?? 0.0;
+//           World.Rendering.SetCollectionScalar(weather, "Wind", wind + strength);
 //       }
 //   }
 //
@@ -125,6 +132,12 @@ private:
         CreateRenderTarget,
         OpenRenderTarget,
         CreateMaterial,
+        SetCollectionScalar,
+        SetCollectionVector,
+        GetCollectionScalar,
+        GetCollectionVector,
+        ResetCollection,
+        IsCollectionReady,
         Width,
         Height,
         IsReady,
@@ -138,9 +151,10 @@ private:
         Count
     };
 
-    // 함수를 가진 schema 타입이다.
+    // 함수를 가진 schema 타입이다. Collections는 System의 함수 가운데 컬렉션 값을 다루는 것이다.
     enum class Owner : uint8 {
         System,
+        Collections,
         RenderTarget,
         Material
     };
@@ -176,6 +190,7 @@ private:
     static void ReleaseMaterial(void* context, uint64 index) noexcept;
 
     sparks::VmFaultKind CallCreate(Function function, sparks::VmHostCall& call) noexcept;
+    sparks::VmFaultKind CallCollection(Function function, sparks::VmHostCall& call) noexcept;
     sparks::VmFaultKind CallTarget(Function function, sparks::VmHostCall& call) noexcept;
     sparks::VmFaultKind CallMaterial(Function function, sparks::VmHostCall& call) noexcept;
     // 만들어 쥔 값이다(실패는 원인을 남기고 0).

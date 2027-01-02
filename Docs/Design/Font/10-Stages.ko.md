@@ -8,7 +8,7 @@
 | FP2 | 기기 프로필별 CVar 값([Config](../ConfigSystem.ko.md) CF4) | Config 세션 | 없음 — 없으면 기본값으로 동작 |
 | FP3 | culture 공급(Localization) | Localization 설계 | 없음 — culture를 인자로 주입 |
 | FP4 | RHI 기본·UiRender(UiToolkit UT2) | 렌더 세션·UI 단계 | FT6 |
-| FP5 | Canvas 설계 | 미정 | FT7 Canvas 부분 |
+| FP5 | Canvas 설계([화면에 바로 그리기](../ScreenCanvas.ko.md)) | UI 세션 | FT7 Canvas 부분 |
 | FP6 | 쿠커의 타깃별 payload 제외와 빈 `BulkDataRef` 규칙(오디오 AD24 서버 쿠킹 제외와 공용) | 에셋 세션(AssetSystem 5·10장 개정) | FT4 서버 쿠킹 |
 | FP7 | `/Engine` 엔진 콘텐츠 마운트([에셋 시스템](../AssetSystem/04-IdentityPaths.ko.md) 4장 "후속") | 에셋 세션 | FT7 기본 글꼴 콘텐츠 |
 
