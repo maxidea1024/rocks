@@ -588,6 +588,11 @@ private:
     // 데이터로 붙인 navmesh를 쓰는 World인지다. 켠 agent의 데이터를 가진 레벨이 있으면 참이다.
     // 이때는 형상으로 전체를 짓지 않는다(5.2절 ND20). except 레벨은 세지 않는다.
     bool UsesLevelData(ObjectHandle except = {}) const noexcept;
+
+    // 이 맵의 navmesh가 tile 표면을 만들고 저장하는지다(14.4절). strictlyStatic 맵은 아니다.
+    bool StoresSurfaces() const noexcept {
+        return projectStoresSurfaces_ && !mapSettings_.strictlyStatic;
+    }
     // 붙일 수 없는 레벨 데이터를 데이터 없음으로 바꾼다.
     void ForgetLevelData(ObjectHandle level) noexcept;
     // main보다 먼저 들어온 앞 맵의 주 데이터와 셀 데이터를 장부에서 데이터 없음으로 바꾼다.
@@ -659,6 +664,9 @@ private:
     // 옆에 짓는 agent의 navmesh를 지금 것과 맞바꾼다. 대기열과 작업의 코드가 그대로 옆의 것에
     // 짓는다. 다시 부르면 되돌린다.
     void SwapSideNavMeshes() noexcept;
+
+    // 표면을 저장하는 맵인데 표면 없이 지은 navmesh가 있는지다. 전체 짓기가 푼다(14.4절).
+    bool LacksSurfaces() const noexcept;
     // 편집이 바꾼 좌표와 다 지은 좌표를 적는다. NoteBuiltTiles는 옆의 navmesh면 참이다.
     void NoteEditedTile(usize agent, uint64 key) noexcept;
     bool NoteBuiltTiles(usize agent, Span<const NavTileData> tiles) noexcept;
@@ -1058,6 +1066,9 @@ private:
     // 프로젝트 설정의 갱신 방식이다(Editor World는 Dynamic). 맵이 Static으로 바꿀 수 있다.
     NavRuntimeGeneration projectGeneration_ = NavRuntimeGeneration::Static;
     bool allowClientSideNavigation_ = false;
+    // 프로젝트의 게임이 저장한 tile 표면에서 다시 짓는지다(DynamicModifiersOnly이고 활성 tile
+    // 모드가 아님 — 14.4절).
+    bool projectStoresSurfaces_ = false;
     // 마지막으로 적용한 맵 설정과 그때의 권한이다. mapSettingsKnown_이 거짓이면 다음에 다시 읽는다.
     WorldNavigationSettings mapSettings_;
     bool mapSettingsKnown_ = false;

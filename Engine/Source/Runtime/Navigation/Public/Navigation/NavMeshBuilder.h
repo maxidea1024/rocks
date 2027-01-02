@@ -234,6 +234,21 @@ public:
     static Result<NavTileCoord> LevelTileCoord(const NavMesh& navMesh, const NavLevelAgent& data,
                                                NavTileCoord coord) noexcept;
 
+    // data.tiles[index]의 표면을 복사한다(14.4절). 높이 범위만 navMesh 원점으로 옮긴다. 표면이 없는
+    // tile이면 null이다. 내용은 보지 않는다(손상은 BuildTileFromSurface가 알린다). 실패(로그 없음):
+    // LevelTileCoord와 같다, InvalidArgument(범위 밖 index), OutOfMemory.
+    static Result<SharedPtr<const navigation::NavTileSurface>>
+    LevelSurface(const NavMesh& navMesh, const NavLevelAgent& data, usize index) noexcept;
+
+    // data의 표면을 모두 navMesh가 쥔 표면으로 넣는다. keepSurfaces로 지은 navmesh처럼 되어, 뒤에
+    // 형상에서 다시 지은 tile도 표면을 남긴다. 편집 World가 저장본으로 navmesh를 되살릴 때 쓴다.
+    // 실패: LevelSurface와 같다, InvalidArgument(표면을 담지 않은 data — 로그 없음). 실패하면
+    // navMesh의 표면은 일부만 들어 있을 수 있다.
+    static Result<void> AdoptLevelSurfaces(NavMesh& navMesh, const NavLevelAgent& data) noexcept;
+
+    // 지을 때 표면도 남기는 navmesh인지다(Build의 keepSurfaces, AdoptLevelSurfaces).
+    static bool KeepsSurfaces(const NavMesh& navMesh) noexcept;
+
     // data.tiles[index]를 navMesh 원점으로 옮긴 tile 사본으로 만든다(5.5절 — Recast 이동량
     // (on.x − od.x, od.z − on.z, on.y − od.y), tile 좌표 이동량 X·Y 차이 / tile 폭. header
     // 경계·정점· detail 정점·off-mesh 끝점을 옮기고 BV tree는 그대로). 결과는 navMesh의 빌드 번호를

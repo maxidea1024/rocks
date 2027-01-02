@@ -847,6 +847,10 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     projectGeneration_ = world.Kind() == WorldKind::Editor ? NavRuntimeGeneration::Dynamic
                          : settings != nullptr             ? settings->runtimeGeneration
                                                            : NavRuntimeGeneration::Static;
+    projectStoresSurfaces_ =
+        settings != nullptr &&
+        settings->runtimeGeneration == NavRuntimeGeneration::DynamicModifiersOnly &&
+        !settings->generateOnlyAroundInvokers;
     allowClientSideNavigation_ = settings != nullptr && settings->allowClientSideNavigation;
     // 큰 영역 Warning은 Game·Tryout World만이다(UE GameMode — 편집은 큰 영역이 흔하다).
     dirtyAreaWarningSize_ = settings != nullptr && BuildsOnBeginPlay(world.Kind())
@@ -2333,9 +2337,9 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 bool NavigationWorldSubsystem::BuildAgentNavMesh(usize agent, const NavGeometry& geometry,
                                                  Span<const Box<double>> bounds,
                                                  bool& retry) noexcept {
-    Result<NavMesh> built =
-        NavMeshBuilder::Build(geometry, bounds, agents_[agent].agent, agents_[agent].generation,
-                              areas_, world_->GcScheduler(), static_cast<uint32>(agent));
+    Result<NavMesh> built = NavMeshBuilder::Build(
+        geometry, bounds, agents_[agent].agent, agents_[agent].generation, areas_,
+        world_->GcScheduler(), static_cast<uint32>(agent), StoresSurfaces());
     if (!built) {
         // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
         // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도

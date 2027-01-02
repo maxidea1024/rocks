@@ -2352,6 +2352,77 @@ Result<NavTileCoord> NavMeshBuilder::LevelTileCoord(const NavMesh& navMesh,
         NavTileCoord{static_cast<int32>(x), static_cast<int32>(y)});
 }
 
+Result<SharedPtr<const navigation::NavTileSurface>>
+NavMeshBuilder::LevelSurface(const NavMesh& navMesh, const NavLevelAgent& data,
+                             usize index) noexcept {
+    using Surface = SharedPtr<const navigation::NavTileSurface>;
+    if (index >= data.tiles.Size()) {
+        return Result<Surface>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const NavLevelTile& source = data.tiles[index];
+    if (Result<NavTileCoord> moved = LevelTileCoord(navMesh, data, source.coord); !moved) {
+        return Result<Surface>::Failure(moved.Error());
+    }
+
+    if (source.surface.IsEmpty()) {
+        return Result<Surface>::Success(Surface());
+    }
+
+    auto made = SharedPtr<navigation::NavTileSurface>::TryMake(NavigationAllocator());
+    if (!made || !made.Value()->packed.TryAppend(source.surface)) {
+        return Result<Surface>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const double shift = data.origin.z - NavMeshInternal::StateOf(navMesh)->origin.z;
+    made.Value()->minHeight = static_cast<float>(static_cast<double>(data.minHeight) + shift);
+    made.Value()->maxHeight = static_cast<float>(static_cast<double>(data.maxHeight) + shift);
+    return Result<Surface>::Success(Surface(made.Value()));
+}
+
+Result<void> NavMeshBuilder::AdoptLevelSurfaces(NavMesh& navMesh,
+                                                const NavLevelAgent& data) noexcept {
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!data.hasSurfaces) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (Result<void> reserved =
+            state->surfaces.Reserve(state->surfaces.Count() + data.tiles.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (usize i = 0; i < data.tiles.Size(); ++i) {
+        Result<NavTileCoord> coord = LevelTileCoord(navMesh, data, data.tiles[i].coord);
+        if (!coord) {
+            return Result<void>::Failure(coord.Error());
+        }
+
+        auto surface = LevelSurface(navMesh, data, i);
+        if (!surface) {
+            return Result<void>::Failure(surface.Error());
+        }
+
+        if (surface.Value()) {
+            (void)state->surfaces.InsertOrAssign(navigation::TileKeyOf(coord.Value()),
+                                                 Move(surface.Value()));
+        }
+    }
+
+    state->plan.keepSurfaces = true;
+    return Result<void>::Success();
+}
+
+bool NavMeshBuilder::KeepsSurfaces(const NavMesh& navMesh) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    return state != nullptr && state->plan.keepSurfaces;
+}
+
 Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavLevelAgent& data,
                                               usize index) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
@@ -2374,6 +2445,14 @@ Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavL
     const Vec3d& od = data.origin;
     const double d[3] = {on.x - od.x, od.z - on.z, on.y - od.y};
     const usize size = source.bytes.Size();
+    if (size == 0) {
+        // 표면만 있는 좌표다.
+        NavTileData empty;
+        empty.coord_ = coord;
+        empty.buildSerial_ = state->buildSerial;
+        return Result<NavTileData>::Success(Move(empty));
+    }
+
     auto* bytes = static_cast<uint8*>(dtAlloc(static_cast<int>(size), DT_ALLOC_PERM));
     if (bytes == nullptr) {
         return Result<NavTileData>::Failure(ErrorCode::OutOfMemory);

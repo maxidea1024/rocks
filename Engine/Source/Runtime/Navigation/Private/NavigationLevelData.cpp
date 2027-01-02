@@ -269,13 +269,15 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
             without = Move(made.Value());
         }
 
+        // 표면 없이 지은 navmesh는 표면 없이 쓴다. BuildStatus가 낡았다고 알린다(14.4절).
+        const bool withSurfaces = StoresSurfaces() && NavMeshBuilder::KeepsSurfaces(navMesh);
         Result<void> added = Result<void>::Success();
         Result<void> named =
             WithAgentName(agentNames_, agents_[agent].name, [&](StringView text) noexcept {
                 added = rebuilt.IsEmpty()
-                            ? writer.AddAgent(navMesh, text, boxes.View(), names)
+                            ? writer.AddAgent(navMesh, text, boxes.View(), names, withSurfaces)
                             : writer.AddAgentReplacing(navMesh, without, rebuilt.View(), text,
-                                                       boxes.View(), names);
+                                                       boxes.View(), names, withSurfaces);
             });
         if (!named) {
             return Result<uint32>::Failure(named.Error());
@@ -927,7 +929,8 @@ bool NavigationWorldSubsystem::GrowForLevelTiles(ObjectHandle level, usize agent
     const AssetId asset = LevelAssetOf(*world_, level);
     uint64 added = 0;
     for (const NavTileData& tile : tiles) {
-        added += HasTileAt(navMesh, tile.Coord()) ? 0u : 1u;
+        // 표면만 있는 좌표는 자리를 쓰지 않는다.
+        added += tile.IsEmpty() || HasTileAt(navMesh, tile.Coord()) ? 0u : 1u;
     }
 
     const uint64 needed = uint64{navMesh.TileCount()} + added;
