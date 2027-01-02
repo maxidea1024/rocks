@@ -31,12 +31,14 @@ OverflowedCombo FindOverflowed(ui::ToolBarComboButton& combo) noexcept {
         bar = ui::ElementCast<ui::ToolBar>(parent);
     }
 
-    // 넘침 메뉴는 잘린 콤보마다 하위 메뉴 줄 하나를 차례로 넣는다(ToolBar::FillOverflowMenu).
+    // 넘침 메뉴는 잘린 콤보마다 하위 메뉴 줄 하나를 차례로 넣는다. 넘침 메뉴에 넣지 않는 콤보와
+    // 숨은 콤보는 뺀다(ToolBar::FillOverflowMenu).
     usize row = 0;
     const usize count = bar != nullptr ? bar->BlockCount() : 0;
     for (usize index = 0; index < count; ++index) {
         const ui::ToolBarBlock* const block = bar->BlockAt(index);
-        if (!bar->IsBlockClipped(index) || block->kind != ui::ToolBarBlockKind::ComboButton ||
+        if (!bar->IsBlockClipped(index) || !block->resize.appearsInOverflow ||
+            block->kind != ui::ToolBarBlockKind::ComboButton ||
             (block->isVisible.IsBound() && !block->isVisible.Execute())) {
             continue;
         }
