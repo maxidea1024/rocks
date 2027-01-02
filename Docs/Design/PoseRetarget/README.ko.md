@@ -1,6 +1,6 @@
 # 포즈 리타깃
 
-기준일: 2027-01-03, 개정 33. 상태: RTG1, RTG2a, RTG2b, RTG3a, RTG3b, RTG4a, RTG4b, RTG4c1, RTG4c2, RTG4d, RTG6a–RTG6d 구현과 리뷰 반영 끝, RTG5a 구현과 리뷰 반영 끝, RTG5b 구현과 리뷰 반영 끝, RTG5c 구현과 리뷰 반영 끝(RTG6c, RTG6d, RTG5a–RTG5c는 엔진 전체 빌드 전). RTG7 측정 끝(5.7절). RTG9 끝(UE의 자세와 비교 — [교환 26.7절](../UnrealExchange/26-PoseRetarget.ko.md)). 다음은 RTG8.
+기준일: 2027-01-03, 개정 34. 상태: RTG1, RTG2a, RTG2b, RTG3a, RTG3b, RTG4a, RTG4b, RTG4c1, RTG4c2, RTG4d, RTG6a–RTG6d 구현과 리뷰 반영 끝, RTG5a 구현과 리뷰 반영 끝, RTG5b 구현과 리뷰 반영 끝, RTG5c 구현과 리뷰 반영 끝(RTG6c, RTG6d, RTG5a–RTG5c는 엔진 전체 빌드 전). RTG7 측정 끝(5.7절). RTG9 끝(UE의 자세와 비교 — [교환 26.7절](../UnrealExchange/26-PoseRetarget.ko.md)). 다음은 RTG8.
 
 한 뼈대의 애니메이션을 비율과 본 이름이 다른 뼈대에 옮긴다. 키가 작은 캐릭터가 큰 캐릭터의 걷기를 자기 보폭으로 걷고, 본 수가 다른 척추도 같은 모양으로 굽는다. UE `IKRig` 플러그인의 IK Retargeter에 해당한다. [컴포넌트 카탈로그](../ComponentCatalog/09-Plugins.ko.md)의 CR41 가운데 리타깃 부분이다.
 
@@ -20,6 +20,7 @@ IK 풀이와 본 사슬은 [IK Rig](../IkRig/README.ko.md)의 것을 쓴다.
 
 ## 변경 이력
 
+- 개정 34(2027-01-03): 클립에서 만든 리타깃 pose가 골반의 이동도 담는다는 것과, 자동 맞추기의 입력을 적었다(7.3절, 7.4절).
 - 개정 33(2027-01-03): 편집기(RTG8)를 자세히 정하고 7장으로 옮겼다(RTD51–RTD54). 단계를 아홉으로 나눴다. UE의 local 축 맞추기가 회전을 거꾸로 적는 것을 고쳤다. 교차 검증을 반영했다: 고친 값을 잃는 길(사슬 이름 잇기, 먼저 맞추기, 덮어쓴 뒤의 실행 취소)을 막고, 클립에서 가져온 골반의 회전과 척추 찾기를 고쳤다.
 - 개정 32(2026-12-28): UE IK Retargeter를 가져온다([교환 26장](../UnrealExchange/26-PoseRetarget.ko.md)). 미리 볼 메시 둘을 더했다(5.1절, RTD50).
 - 개정 31(2026-12-28): 측정할 사슬과 재는 법을 정하고 첫 값을 적었다(5.7절, RTD49).

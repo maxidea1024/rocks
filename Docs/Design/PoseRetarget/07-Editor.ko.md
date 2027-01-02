@@ -69,14 +69,14 @@ auto made = DuplicateRetargetPose(*retarget, RetargetSide::Target, currentPose, 
 - **고치는 pose는 콤보의 것 하나다.** 화면에 세우는 pose, 맞추기가 읽는 pose, 적는 pose가 모두 같다. 프로필이 pose를 바꾸는 중이어도 pose를 고치는 모드에서는 콤보의 것을 세운다(7.7절).
 - **이름이 쓰이는 곳.** 에셋의 `sourcePose`와 `targetPose`, 프로필의 두 칸, 대상 pose의 이름을 적는 step의 칸(`AdditivePose`의 `settings.pose`), 그 칸을 바꾸는 프로필의 `value`다. step은 그 칸의 경로와 자리를 `RetargetStepDefinition::TargetPoseField()`로 알린다. 기본은 없음이다. 다른 모듈의 step도 같은 길로 따라온다.
 - 줄의 차례는 뼈대의 차례로 맞춘다. 메시에 없는 본의 줄은 지우지 않고 끝에 둔다.
-- **클립에서 pose 만들기.** 본의 회전은 `기준 회전⁻¹ · 가져온 부모 기준 회전`이다. 골반만은 부모가 기준 pose에 있다고 보고 `기준 회전⁻¹ · (부모의 기준 component 회전⁻¹ · 가져온 component 회전)`으로 구한다. 리타깃 pose는 골반 위의 본을 옮기지 않기 때문이다. 프레임은 0에서 마지막 키까지다.
+- **클립에서 pose 만들기.** 본의 회전은 `기준 회전⁻¹ · 가져온 부모 기준 회전`이다. 골반만은 부모가 기준 pose에 있다고 보고 `기준 회전⁻¹ · (부모의 기준 component 회전⁻¹ · 가져온 component 회전)`으로 구한다. 리타깃 pose는 골반 위의 본을 옮기지 않기 때문이다. 골반 위의 본은 적지 않는다. 골반의 이동은 `가져온 component 자리 − 기준 component 자리`다(UE도 적는다). 그래서 루트가 움직인 만큼도 골반이 담는다. 본의 길이는 옮기지 않고, 가상 본은 적지 않는다. 프레임은 0에서 마지막 키까지다.
 - 리타깃 pose의 값은 원본의 크기 설정(4.4절)을 곱하기 앞의 것이다. 이 절과 7.4절의 함수는 모두 크기를 곱하지 않은 메시 공간에서 잰다.
 
 ## 7.4 자동 맞추기
 
 ```cpp
-RetargetPoseAlignInput input{.align = target, .match = source, .pairs = pairs};
-auto pose = AlignRetargetPose(input, RetargetAlignMethod::Direction, bones, report, allocator);
+RetargetAlignInput input{.align = target, .match = source, .pairs = pairs, .side = RetargetSide::Target};
+auto pose = AlignRetargetPose(input, RetargetAlignMethod::Direction, bones, names, issues, allocator);
 ```
 
 두 메시의 연결(`RetargetBinding`)에서 사슬의 짝과 지금의 리타깃 pose를 읽는다. 짝지은 사슬의 본만 뿌리에서 끝의 차례로 맞춘다. 앞 본을 돌린 결과가 뒤 본에 쓰인다.

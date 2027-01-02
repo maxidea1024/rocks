@@ -17,7 +17,8 @@ public sealed class PoseRetargetTools : EngineModuleRules
     // AssetDatabase: the project whose clips are read and written. AssetRuntime: the diagnostics in the plan.
     protected override string[] PublicDependencies => ["PoseRetarget", "Animation", "AnimationRuntime", "AssetDatabase", "AssetRuntime", "Mesh"];
 
+    // MeshSource: the vertices and skin weights that the Mesh alignment of a retarget pose measures.
     // Task and Progress: the clips of a group are computed on worker threads and reported to the caller.
     // AnimationTools: reading a child composition merged with its parent.
-    protected override string[] PrivateDependencies => ["AnimationTools", "Progress", "Task"];
+    protected override string[] PrivateDependencies => ["AnimationTools", "MeshSource", "Progress", "Task"];
 }

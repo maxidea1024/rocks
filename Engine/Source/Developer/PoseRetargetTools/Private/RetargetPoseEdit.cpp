@@ -1,6 +1,6 @@
 #include "NamedItems.h"
+#include "PosedSkeleton.h"
 
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
 #include <PoseRetarget/RetargetBoneRotation.generated.h>
@@ -10,9 +10,6 @@
 // 리타깃 pose를 고치는 일이다(Docs/Design/PoseRetarget 7.3절).
 namespace rocks {
 namespace {
-
-// 이보다 적게 돌린 회전은 적지 않는다(라디안, 0.05도). 기즈모를 제자리로 돌려놓으면 줄이 사라진다.
-constexpr double LeastPoseAngle = 0.05 * math::Pi<double> / 180.0;
 
 usize FindRotation(const RetargetPose& pose, Name bone) noexcept {
     for (usize index = 0; index < pose.rotations.Size(); ++index) {
@@ -174,7 +171,8 @@ Result<bool> SetRetargetBoneRotation(PoseRetarget& retarget, RetargetSide side, 
 
     Array<RetargetBoneRotation>& rotations = edited->rotations;
     const usize found = FindRotation(*edited, bone);
-    if (AngularDistance(unit.Value(), Quatd::Identity()) < LeastPoseAngle) {
+    // 기즈모를 제자리로 돌려놓으면 줄이 사라진다.
+    if (retarget_edit_detail::IsLeastTurn(unit.Value())) {
         if (found == IndexNone) {
             return Result<bool>::Success(false);
         }
