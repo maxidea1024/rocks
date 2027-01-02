@@ -11,6 +11,7 @@ internal static class FileIdentityTests
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, "file-identity")).FullName;
         CheckPaths(folder, pass);
+        CheckFreshFile(Path.Combine(folder, "fresh.h"));
         CheckProbe(Directory.CreateDirectory(Path.Combine(folder, "probe")).FullName, pass);
         CheckTrees(Directory.CreateDirectory(Path.Combine(folder, "trees")).FullName, pass);
         CheckNativeRecords(Directory.CreateDirectory(Path.Combine(folder, "native")).FullName);
@@ -42,6 +43,18 @@ internal static class FileIdentityTests
         }
 
         pass("file identity: files, long paths, directories and missing files");
+    }
+
+    // 빌드 입력의 해시도 방금 쓴 파일이면 기억하지 않는다. 시각을 앞날로 정해 시험의 빠르기와 상관없이 방금 쓴 것으로 만든다.
+    private static void CheckFreshFile(string file)
+    {
+        DateTime written = DateTime.UtcNow.AddMinutes(1);
+        File.WriteAllText(file, "first");
+        File.SetLastWriteTimeUtc(file, written);
+        string first = Fingerprints.FileHash(file);
+        File.WriteAllText(file, "other");
+        File.SetLastWriteTimeUtc(file, written);
+        Check(Fingerprints.FileHash(file) != first, "a file rewritten with the same size and time right after it was hashed has a new hash");
     }
 
     // 열지 않고 묻는 답은 어떤 철자에서도 .NET의 답과 같아야 한다.
