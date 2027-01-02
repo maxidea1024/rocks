@@ -122,6 +122,7 @@ Result<void> TextureEditorRegistration::Register(const Shell& shell, ModuleLease
     }
 
     extensions_ = &shell.extensions;
+    openSettings_ = shell.openSettings;
     return Result<void>::Success();
 }
 
@@ -129,6 +130,7 @@ void TextureEditorRegistration::Release() noexcept {
     ReleaseTokens();
     preferences_.Detach();
     extensions_ = nullptr;
+    openSettings_ = nullptr;
 }
 
 void TextureEditorRegistration::ReleaseTokens() noexcept {
@@ -280,7 +282,8 @@ Result<AssetEditorContent> TextureEditorRegistration::Make(const AssetEditorArgs
     if (auto built = window.Value()->Build({.editor = &args,
                                             .extensions = extensions_,
                                             .commandSet = commandSet_,
-                                            .preferences = &preferences_});
+                                            .preferences = &preferences_,
+                                            .openSettings = openSettings_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }

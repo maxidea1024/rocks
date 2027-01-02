@@ -179,6 +179,12 @@
     "TextureEditor.Commands.RedToolTip": {
       "source": "Shows or hides the red channel"
     },
+    "TextureEditor.Commands.Reimport": {
+      "source": "Reimport"
+    },
+    "TextureEditor.Commands.ReimportToolTip": {
+      "source": "Reimports the texture from file"
+    },
     "TextureEditor.Commands.ScaleToFill": {
       "source": "Scale To Fill"
     },
@@ -190,6 +196,12 @@
     },
     "TextureEditor.Commands.ScaleToFitToolTip": {
       "source": "Shrinks the texture until all of it is visible"
+    },
+    "TextureEditor.Commands.Settings": {
+      "source": "Advanced Settings..."
+    },
+    "TextureEditor.Commands.SettingsToolTip": {
+      "source": "Opens the advanced settings for the texture editor"
     },
     "TextureEditor.Commands.SolidBackground": {
       "source": "Solid Color"
@@ -284,14 +296,14 @@
     "TextureEditor.Tab.Viewport": {
       "source": "Viewport"
     },
-    "TextureEditor.ToolBar.AllFaces": {
-      "source": "All Faces"
-    },
     "TextureEditor.ToolBar.AlphaToolTip": {
       "source": "Show the alpha channel. Hold Alt to show only this channel"
     },
-    "TextureEditor.ToolBar.BackgroundHeading": {
+    "TextureEditor.ToolBar.Background": {
       "source": "Background"
+    },
+    "TextureEditor.ToolBar.BackgroundToolTip": {
+      "source": "Set the viewport's background"
     },
     "TextureEditor.ToolBar.BlueToolTip": {
       "source": "Show the blue channel. Hold Alt to show only this channel"
@@ -299,41 +311,71 @@
     "TextureEditor.ToolBar.Cube": {
       "source": "Cube"
     },
-    "TextureEditor.ToolBar.DisplayHeading": {
-      "source": "Display"
+    "TextureEditor.ToolBar.ExposureBias": {
+      "source": "Exposure Bias"
     },
-    "TextureEditor.ToolBar.Exposure": {
-      "source": "Exposure"
+    "TextureEditor.ToolBar.Face": {
+      "source": "Face"
     },
     "TextureEditor.ToolBar.FaceToolTip": {
-      "source": "Choose which cube face to show"
+      "source": "Show one cube face: +X, -X, +Y, -Y, +Z or -Z"
     },
     "TextureEditor.ToolBar.GreenToolTip": {
       "source": "Show the green channel. Hold Alt to show only this channel"
     },
-    "TextureEditor.ToolBar.Mip": {
-      "source": "Mip"
+    "TextureEditor.ToolBar.MipLevel": {
+      "source": "Mip Level {Level}"
     },
-    "TextureEditor.ToolBar.MipHeading": {
-      "source": "Mip Level"
+    "TextureEditor.ToolBar.MipLevelToolTip": {
+      "source": "Display Mip Level {Level}"
     },
     "TextureEditor.ToolBar.RedToolTip": {
       "source": "Show the red channel. Hold Alt to show only this channel"
     },
-    "TextureEditor.ToolBar.SamplingHeading": {
-      "source": "Sampling"
+    "TextureEditor.ToolBar.Sampling": {
+      "source": "Sampling Mode"
+    },
+    "TextureEditor.ToolBar.SamplingToolTip": {
+      "source": "Set the texture sampling mode"
     },
     "TextureEditor.ToolBar.Slice": {
       "source": "Slice"
     },
-    "TextureEditor.ToolBar.View": {
-      "source": "View"
+    "TextureEditor.ToolBar.ViewSettings": {
+      "source": "View Settings"
     },
-    "TextureEditor.ToolBar.ViewToolTip": {
-      "source": "Zoom, background and sampling options"
+    "TextureEditor.ToolBar.ViewSettingsToolTip": {
+      "source": "Background and sampling options"
     },
-    "TextureEditor.ToolBar.ZoomHeading": {
+    "TextureEditor.ToolBar.ViewportHeading": {
+      "source": "Viewport Options"
+    },
+    "TextureEditor.ToolBar.Zoom": {
       "source": "Zoom"
+    },
+    "TextureEditor.ToolBar.Zoom100ToolTip": {
+      "source": "Show the texture in its original size."
+    },
+    "TextureEditor.ToolBar.Zoom200ToolTip": {
+      "source": "Show the texture at twice its size."
+    },
+    "TextureEditor.ToolBar.Zoom25ToolTip": {
+      "source": "Show the texture at a quarter of its size."
+    },
+    "TextureEditor.ToolBar.Zoom400ToolTip": {
+      "source": "Show the texture at four times its size."
+    },
+    "TextureEditor.ToolBar.Zoom50ToolTip": {
+      "source": "Show the texture at half its size."
+    },
+    "TextureEditor.ToolBar.ZoomFill": {
+      "source": "Fill ({Percent}%)"
+    },
+    "TextureEditor.ToolBar.ZoomFit": {
+      "source": "Fit ({Percent}%)"
+    },
+    "TextureEditor.ToolBar.ZoomPercent": {
+      "source": "{Percent}%"
     }
   }
 }

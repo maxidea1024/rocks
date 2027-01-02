@@ -1,6 +1,8 @@
 #include "TextureEditorToolBar.h"
 
+#include "TextureMipControl.h"
 #include "TexturePreviewPanel.h"
+#include "TextureZoomControl.h"
 
 #include <Core/Delegate.h>
 #include <Core/Move.h>
@@ -11,8 +13,9 @@
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/ColorRef.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
-#include <UiCore/Styles/StyleMetrics.h>
+#include <UiCore/Styles/StyleBrush.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Application/Application.h>
@@ -20,8 +23,10 @@
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Menus/MenuBuilder.h>
-#include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -30,105 +35,97 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr ui::VectorImageKey TextureViewIcon = ui::VectorImageKey::FromPath("Viewport/Show");
+constexpr ui::VectorImageKey TextureReimportIcon =
+    ui::VectorImageKey::FromPath("MeshEditor/Reimport");
 
-constexpr TextLiteral MipLabel = Loc("TextureEditor.ToolBar.Mip", "Mip");
-constexpr TextLiteral ExposureLabel = Loc("TextureEditor.ToolBar.Exposure", "Exposure");
+constexpr TextLiteral ExposureLabel = Loc("TextureEditor.ToolBar.ExposureBias", "Exposure Bias");
 constexpr TextLiteral SliceLabel = Loc("TextureEditor.ToolBar.Slice", "Slice");
 constexpr TextLiteral CubeLabel = Loc("TextureEditor.ToolBar.Cube", "Cube");
+constexpr TextLiteral FaceLabel = Loc("TextureEditor.ToolBar.Face", "Face");
 constexpr TextLiteral FaceToolTip =
-    Loc("TextureEditor.ToolBar.FaceToolTip", "Choose which cube face to show");
-constexpr TextLiteral ViewLabel = Loc("TextureEditor.ToolBar.View", "View");
+    Loc("TextureEditor.ToolBar.FaceToolTip", "Show one cube face: +X, -X, +Y, -Y, +Z or -Z");
+constexpr TextLiteral ViewLabel = Loc("TextureEditor.ToolBar.ViewSettings", "View Settings");
 constexpr TextLiteral ViewToolTip =
-    Loc("TextureEditor.ToolBar.ViewToolTip", "Zoom, background and sampling options");
-constexpr TextLiteral ZoomHeading = Loc("TextureEditor.ToolBar.ZoomHeading", "Zoom");
-constexpr TextLiteral MipHeading = Loc("TextureEditor.ToolBar.MipHeading", "Mip Level");
-constexpr TextLiteral BackgroundHeading =
-    Loc("TextureEditor.ToolBar.BackgroundHeading", "Background");
-constexpr TextLiteral SamplingHeading = Loc("TextureEditor.ToolBar.SamplingHeading", "Sampling");
-constexpr TextLiteral DisplayHeading = Loc("TextureEditor.ToolBar.DisplayHeading", "Display");
+    Loc("TextureEditor.ToolBar.ViewSettingsToolTip", "Background and sampling options");
+constexpr TextLiteral ViewportHeading =
+    Loc("TextureEditor.ToolBar.ViewportHeading", "Viewport Options");
+constexpr TextLiteral BackgroundLabel = Loc("TextureEditor.ToolBar.Background", "Background");
+constexpr TextLiteral BackgroundToolTip =
+    Loc("TextureEditor.ToolBar.BackgroundToolTip", "Set the viewport's background");
+constexpr TextLiteral SamplingLabel = Loc("TextureEditor.ToolBar.Sampling", "Sampling Mode");
+constexpr TextLiteral SamplingToolTip =
+    Loc("TextureEditor.ToolBar.SamplingToolTip", "Set the texture sampling mode");
 
-// 면 글이다(0 펼침, 1–6은 graphics::CubeFace 순서).
-constexpr TextLiteral CubeFaceTexts[] = {
-    Loc("TextureEditor.ToolBar.AllFaces", "All Faces"),
-    Invariant("+X"),
-    Invariant("-X"),
-    Invariant("+Y"),
-    Invariant("-Y"),
-    Invariant("+Z"),
-    Invariant("-Z"),
-};
-static_assert(sizeof(CubeFaceTexts) / sizeof(CubeFaceTexts[0]) == graphics::CubeFaceCount + 1);
-
-// 숫자 칸 폭이다(논리 픽셀 — 네 자리 층 번호가 든다).
-constexpr float ToolBarSpinWidth = 56.0f;
+// UE TextureEditorToolkit.cpp의 칸 치수다(논리 픽셀).
+constexpr float FaceCellWidth = 212.0f;
+constexpr float ValueCellWidth = 160.0f;
+constexpr float CellGap = 4.0f;
+constexpr float CellCheckGap = 2.0f;
+constexpr float ExposureLeadingGap = 8.0f;
+constexpr float ChannelButtonGap = 2.0f;
+// 채널 단추의 글꼴 크기·여백·바탕 불투명도다(UE "TextureEditor.ChannelButtonStyle").
+constexpr float ChannelFontSize = 12.0f;
+constexpr Vec4 ChannelButtonPadding{8.0f, 4.0f, 8.0f, 4.0f};
+constexpr float ChannelOnAlpha = 0.8f;
 
 // 채널 단추 하나다.
 struct ChannelButtonRow {
     render::TextureInspectorChannel channel;
     TextLiteral label;
     TextLiteral toolTip;
-    // 켰을 때의 글자 색이다.
-    ui::ThemeSlot color;
+    // 켰을 때의 바탕색이다.
+    LinearColor color;
 };
 
 constexpr ChannelButtonRow ChannelButtonRows[] = {
     {render::TextureInspectorChannel::Red, Invariant("R"),
      Loc("TextureEditor.ToolBar.RedToolTip",
          "Show the red channel. Hold Alt to show only this channel"),
-     ui::ThemeSlot::AccentRed},
+     LinearColor{1.0f, 0.0f, 0.0f, 1.0f}},
     {render::TextureInspectorChannel::Green, Invariant("G"),
      Loc("TextureEditor.ToolBar.GreenToolTip",
          "Show the green channel. Hold Alt to show only this channel"),
-     ui::ThemeSlot::AccentGreen},
+     LinearColor{0.0f, 1.0f, 0.0f, 1.0f}},
     {render::TextureInspectorChannel::Blue, Invariant("B"),
      Loc("TextureEditor.ToolBar.BlueToolTip",
          "Show the blue channel. Hold Alt to show only this channel"),
-     ui::ThemeSlot::AccentBlue},
+     LinearColor{0.0f, 0.0f, 1.0f, 1.0f}},
     {render::TextureInspectorChannel::Alpha, Invariant("A"),
      Loc("TextureEditor.ToolBar.AlphaToolTip",
          "Show the alpha channel. Hold Alt to show only this channel"),
-     ui::ThemeSlot::White},
+     LinearColor{1.0f, 1.0f, 1.0f, 1.0f}},
 };
 
 using PanelRef = WeakPtr<TexturePreviewPanel>;
 
-// 글 한 줄 툴팁을 단다(열 때 만든다).
-Result<void> SetToolBarToolTip(ui::Element& element, Allocator& allocator,
-                               const SharedPtr<ui::TextShaper>& shaper, TextLiteral text) noexcept {
-    Allocator* memory = &allocator;
-    return element.SetToolTipFactory(
-        ui::Element::ToolTipFactory::CreateLambda(
-            [memory, shaper, text]() noexcept -> Result<SharedPtr<ui::Element>> {
-                auto label = ui::MakePlainLabel(*memory, shaper, Text(text), ui::ToolTipFontSize);
-                auto tip = SharedPtr<ui::ToolTip>::TryMake(*memory, *memory);
-                if (!label || !tip) {
-                    return Result<SharedPtr<ui::Element>>::Failure(!label ? label.Error()
-                                                                          : tip.Error());
-                }
+// 채널 단추 모양이다: 켜면 그 채널 색 바탕에 검은 글, 끄면 콤보 색 바탕이다.
+ui::CheckBoxStyle ChannelButtonStyle(const LinearColor& color) noexcept {
+    const ui::StyleBrush off =
+        ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, ui::FocusOutlineRadius);
+    const ui::StyleBrush offHovered =
+        ui::StyleBrush::RoundedBox(ui::ThemeSlot::Hover, ui::FocusOutlineRadius);
+    const LinearColor none{0.0f, 0.0f, 0.0f, 0.0f};
+    const ui::StyleBrush on = ui::StyleBrush::RoundedBox(
+        LinearColor{color.r, color.g, color.b, ChannelOnAlpha}, ui::FocusOutlineRadius, none, 0.0f);
+    const ui::StyleBrush onHovered =
+        ui::StyleBrush::RoundedBox(color, ui::FocusOutlineRadius, none, 0.0f);
+    const ui::ColorRef black = ui::ColorRef::Specified(LinearColor{0.0f, 0.0f, 0.0f, 1.0f});
+    const ui::ColorRef foreground = ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground);
 
-                ui::ToolTip::Args args;
-                args.text = label.Value();
-                if (auto built = tip.Value()->Construct(Move(args)); !built) {
-                    return Result<SharedPtr<ui::Element>>::Failure(built.Error());
-                }
-
-                return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(tip.Value()));
-            }),
-        Text(text));
-}
-
-// 채널 단추 모양이다: 켜면 글자가 그 채널 색이고 끄면 흐리다. 바탕은 다른 토글과 같다.
-ui::CheckBoxStyle ChannelButtonStyle(ui::ThemeSlot color) noexcept {
-    ui::CheckBoxStyle style = ui::DefaultToggleButtonCheckBoxAltStyle();
-    const ui::ColorRef on = ui::ColorRef::FromTheme(color);
-    style.foreground = ui::ColorRef{ui::ColorSource::SubduedForeground};
-    style.checkedForeground = on;
-    style.checkedHoveredForeground = on;
-    style.checkedPressedForeground = on;
-    const ui::StyleMetrics& metrics = ui::DefaultStyleMetrics();
-    style.padding = Vec4(metrics.spacing.medium, metrics.spacing.xxSmall, metrics.spacing.medium,
-                         metrics.spacing.xxSmall);
+    ui::CheckBoxStyle style = ui::DefaultToggleButtonCheckBoxStyle();
+    style.uncheckedImage = off;
+    style.uncheckedHoveredImage = offHovered;
+    style.uncheckedPressedImage = offHovered;
+    style.checkedImage = on;
+    style.checkedHoveredImage = onHovered;
+    style.checkedPressedImage = onHovered;
+    style.foreground = foreground;
+    style.hoveredForeground = foreground;
+    style.pressedForeground = foreground;
+    style.checkedForeground = black;
+    style.checkedHoveredForeground = black;
+    style.checkedPressedForeground = black;
+    style.padding = ChannelButtonPadding;
     return style;
 }
 
@@ -136,9 +133,9 @@ Result<SharedPtr<ui::Element>> MakeChannelButton(Allocator& allocator, const Pan
                                                  const SharedPtr<ui::TextShaper>& shaper,
                                                  const ChannelButtonRow& row) noexcept {
     auto button = SharedPtr<ui::CheckBox>::TryMake(allocator, allocator);
-    auto label = ui::MakeStyledLabel(
-        allocator, shaper, Text(row.label),
-        ui::FontStyle{.typeface = ui::Typeface::Bold, .size = ui::NormalFontSize});
+    auto label =
+        ui::MakeStyledLabel(allocator, shaper, Text(row.label),
+                            ui::FontStyle{.typeface = ui::Typeface::Bold, .size = ChannelFontSize});
     if (!button || !label) {
         return Result<SharedPtr<ui::Element>>::Failure(!button ? button.Error() : label.Error());
     }
@@ -151,7 +148,7 @@ Result<SharedPtr<ui::Element>> MakeChannelButton(Allocator& allocator, const Pan
     }
 
     if (ready) {
-        ready = SetToolBarToolTip(box, allocator, shaper, row.toolTip);
+        ready = ui::SetTextToolTip(box, allocator, shaper, Text(row.toolTip));
     }
 
     if (!ready) {
@@ -180,6 +177,36 @@ Result<SharedPtr<ui::Element>> MakeChannelButton(Allocator& allocator, const Pan
             shown->PressChannel(channel, app != nullptr && app->IsAltDown(app->LastInputUser()));
         }));
     return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(button.Value()));
+}
+
+// 채널 단추 넷을 한 칸에 놓는다.
+Result<SharedPtr<ui::Element>>
+MakeChannelButtons(Allocator& allocator, const PanelRef& panel,
+                   const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    auto stack = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    if (!stack) {
+        return Made::Failure(stack.Error());
+    }
+
+    for (const ChannelButtonRow& row : ChannelButtonRows) {
+        auto button = MakeChannelButton(allocator, panel, shaper, row);
+        if (!button) {
+            return button;
+        }
+
+        if (auto added = stack.Value()->TryAddSlot(button.Value(),
+                                                   {.before = ChannelButtonGap,
+                                                    .after = ChannelButtonGap,
+                                                    .crossBefore = ChannelButtonGap,
+                                                    .crossAfter = ChannelButtonGap,
+                                                    .alignment = ui::StackAlignment::Center});
+            !added) {
+            return Made::Failure(added.Error());
+        }
+    }
+
+    return Made::Success(SharedPtr<ui::Element>(stack.Value()));
 }
 
 // 숫자 칸의 값과 범위다.
@@ -212,10 +239,6 @@ Result<SharedPtr<ui::Element>> MakeToolBarSpin(Allocator& allocator,
     }
 
     if (ready) {
-        ready = spin.SetMinDesiredWidth(ToolBarSpinWidth);
-    }
-
-    if (ready) {
         ready = spin.SetValue(range.value);
     }
 
@@ -227,115 +250,182 @@ Result<SharedPtr<ui::Element>> MakeToolBarSpin(Allocator& allocator,
     return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(made.Value()));
 }
 
-// 화면의 값 하나를 움직이는 숫자 칸을 더한다.
+// 이름과 숫자 칸을 정한 폭에 놓는다. check를 주면 둘 사이에 선다.
+struct ToolBarCellParts {
+    TextLiteral label;
+    float width = ValueCellWidth;
+    float leadingGap = CellGap;
+    SharedPtr<ui::Element> check{};
+    SharedPtr<ui::Element> value{};
+};
+
+Result<SharedPtr<ui::Element>> MakeToolBarCell(Allocator& allocator,
+                                               const SharedPtr<ui::TextShaper>& shaper,
+                                               const ToolBarCellParts& parts) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    auto label = ui::MakePlainLabel(allocator, shaper, Text(parts.label), ui::NormalFontSize);
+    auto stack = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    auto box = SharedPtr<ui::SizeBox>::TryMake(allocator, allocator);
+    if (!label || !stack || !box) {
+        return Made::Failure(!label ? label.Error() : !stack ? stack.Error() : box.Error());
+    }
+
+    Result<void> built = stack.Value()->TryAddSlot(
+        label.Value(),
+        {.before = parts.leadingGap, .after = CellGap, .alignment = ui::StackAlignment::Center});
+    if (built && parts.check) {
+        built = stack.Value()->TryAddSlot(
+            parts.check,
+            {.before = CellGap, .after = CellCheckGap, .alignment = ui::StackAlignment::Center});
+    }
+
+    if (built) {
+        built = stack.Value()->TryAddSlot(parts.value, {.rule = ui::StackSizeRule::Fill,
+                                                        .after = CellGap,
+                                                        .alignment = ui::StackAlignment::Center});
+    }
+
+    if (built) {
+        built = box.Value()->SetWidthOverride(parts.width);
+    }
+
+    if (built) {
+        built = box.Value()->TryAddChild(stack.Value());
+    }
+
+    return built ? Made::Success(SharedPtr<ui::Element>(box.Value()))
+                 : Made::Failure(built.Error());
+}
+
+// 칸 하나를 짓는 함수를 툴바에 더한다.
+template <class Make>
+Result<void> AddToolBarCell(ui::ToolBarBuilder& bar, Allocator& allocator, const Text& name,
+                            Make make) noexcept {
+    auto factory = ui::ToolBarWidgetFactory::TryCreateLambda(allocator, Move(make));
+    if (!factory) {
+        return Result<void>::Failure(factory.Error());
+    }
+
+    bar.AddWidget(name, Move(factory.Value()));
+    return Result<void>::Success();
+}
+
+// 화면의 값 하나를 움직이는 칸이다.
+struct ValueCell {
+    TextLiteral label;
+    float leadingGap = CellGap;
+    SpinRange range{};
+};
+
 template <class Set>
-Result<void> AddToolBarSpin(ui::ToolBarBuilder& bar, Allocator& allocator, const Text& label,
-                            const TextureEditorToolBarTarget& target, const SpinRange& range,
-                            Set set) noexcept {
-    const PanelRef panel(target.panel);
-    auto factory = ui::ToolBarWidgetFactory::TryCreateLambda(
-        allocator, [panel, shaper = target.shaper, range, set](Allocator& memory) noexcept {
-            return MakeToolBarSpin(
-                memory, shaper, range,
+Result<void> AddValueCell(ui::ToolBarBuilder& bar, Allocator& allocator,
+                          const TextureEditorToolBarTarget& target, const ValueCell& cell,
+                          Set set) noexcept {
+    return AddToolBarCell(
+        bar, allocator, Text(),
+        [panel = PanelRef(target.panel), shaper = target.shaper, cell,
+         set](Allocator& memory) noexcept -> Result<SharedPtr<ui::Element>> {
+            auto spin = MakeToolBarSpin(
+                memory, shaper, cell.range,
                 Delegate<void(double)>::CreateLambda([panel, set](double value) noexcept {
                     const SharedPtr<TexturePreviewPanel> shown = panel.Lock();
                     if (shown && !shown->IsReleased()) {
                         set(*shown, value);
                     }
                 }));
+            return spin ? MakeToolBarCell(memory, shaper,
+                                          {.label = cell.label,
+                                           .leadingGap = cell.leadingGap,
+                                           .value = spin.Value()})
+                        : Move(spin);
         });
-    if (!factory) {
-        return Result<void>::Failure(factory.Error());
-    }
-
-    bar.AddWidget(label, Move(factory.Value()));
-    return Result<void>::Success();
 }
 
-Result<void> AddChannelButtons(ui::ToolBarBuilder& bar, Allocator& allocator,
-                               const TextureEditorToolBarTarget& target) noexcept {
-    const PanelRef panel(target.panel);
-    for (const ChannelButtonRow& row : ChannelButtonRows) {
-        const ChannelButtonRow* shown = &row;
-        auto factory = ui::ToolBarWidgetFactory::TryCreateLambda(
-            allocator, [panel, shaper = target.shaper, shown](Allocator& memory) noexcept {
-                return MakeChannelButton(memory, panel, shaper, *shown);
-            });
-        if (!factory) {
-            return Result<void>::Failure(factory.Error());
-        }
-
-        bar.AddWidget(Text(), Move(factory.Value()), true);
+// 면 칸이다: 체크하면 고른 면 하나를, 끄면 펼친 cube를 보인다.
+Result<SharedPtr<ui::Element>> MakeFaceCell(Allocator& allocator, const PanelRef& panel,
+                                            const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    const auto isFixed = [panel]() noexcept {
+        const SharedPtr<TexturePreviewPanel> shown = panel.Lock();
+        return shown && !shown->IsReleased() && shown->State().face != 0;
+    };
+    const SharedPtr<TexturePreviewPanel> shown = panel.Lock();
+    auto check = SharedPtr<ui::CheckBox>::TryMake(allocator, allocator);
+    // 숫자는 graphics::CubeFace 순서의 0–5다(UE와 같다).
+    auto spin =
+        MakeToolBarSpin(allocator, shaper,
+                        {.value = static_cast<double>(shown ? shown->ChosenFace() - 1 : 0),
+                         .maximum = static_cast<double>(graphics::CubeFaceCount - 1)},
+                        Delegate<void(double)>::CreateLambda([panel](double value) noexcept {
+                            const SharedPtr<TexturePreviewPanel> live = panel.Lock();
+                            if (live && !live->IsReleased()) {
+                                live->SetFace(static_cast<uint32>(value) + 1);
+                            }
+                        }));
+    if (!check || !spin) {
+        return Made::Failure(!check ? check.Error() : spin.Error());
     }
 
-    return Result<void>::Success();
-}
-
-Result<void> AddMipControls(ui::ToolBarBuilder& bar, Allocator& allocator,
-                            const TextureEditorToolBarTarget& target,
-                            const TextureRenderInfo& info) noexcept {
-    bar.AddCommand(TextureFixedMipCommand, *target.commands, ui::MenuCheckKind::Check, {},
-                   Text(MipLabel));
-    if (!target.panel->State().fixedMip) {
-        // 배율을 따르는 동안 고를 숫자가 없다(지금 mip은 화면 아래 글에 있다).
-        return Result<void>::Success();
-    }
-
-    return AddToolBarSpin(bar, allocator, Text(), target,
-                          {.value = static_cast<double>(target.panel->ShownMip()),
-                           .minimum = static_cast<double>(info.baseMip),
-                           .maximum = static_cast<double>(info.mips - 1)},
-                          [](TexturePreviewPanel& shown, double value) noexcept {
-                              shown.SetMip(static_cast<uint32>(value));
-                          });
-}
-
-Result<void> FillFaces(ui::MenuBuilder& menu, const PanelRef& panel) noexcept {
-    for (uint32 face = 0; face <= graphics::CubeFaceCount; ++face) {
-        ui::MenuAction action;
-        action.execute = Delegate<void()>::CreateLambda([panel, face]() noexcept {
-            const SharedPtr<TexturePreviewPanel> shown = panel.Lock();
-            if (shown && !shown->IsReleased()) {
-                shown->SetFace(face);
+    check.Value()->BindState(Delegate<ui::CheckState()>::CreateLambda([isFixed]() noexcept {
+        return isFixed() ? ui::CheckState::Checked : ui::CheckState::Unchecked;
+    }));
+    check.Value()->SetOnChanged(
+        Delegate<void(ui::CheckState)>::CreateLambda([panel](ui::CheckState state) noexcept {
+            const SharedPtr<TexturePreviewPanel> live = panel.Lock();
+            if (live && !live->IsReleased()) {
+                live->SetFaceFixed(state == ui::CheckState::Checked);
             }
-        });
-        action.check = ui::MenuCheckKind::Radio;
-        action.isChecked = Delegate<bool()>::CreateLambda([panel, face]() noexcept {
-            const SharedPtr<TexturePreviewPanel> shown = panel.Lock();
-            return shown && shown->State().face == face;
-        });
-        menu.AddEntry(Text(CubeFaceTexts[face]), Move(action));
+        }));
+    Result<void> ready = spin.Value()->BindEnabled(
+        Delegate<bool()>::CreateLambda([isFixed]() noexcept { return isFixed(); }));
+    auto cell = ready ? MakeToolBarCell(allocator, shaper,
+                                        {.label = FaceLabel,
+                                         .width = FaceCellWidth,
+                                         .check = SharedPtr<ui::Element>(check.Value()),
+                                         .value = spin.Value()})
+                      : Made::Failure(ready.Error());
+    if (cell) {
+        ready = ui::SetTextToolTip(*cell.Value(), allocator, shaper, Text(FaceToolTip));
     }
 
-    return Result<void>::Success();
+    return ready ? Move(cell) : Made::Failure(ready.Error());
 }
 
-Result<void> FillView(ui::MenuBuilder& menu, const ui::CommandList& commands) noexcept {
-    menu.BeginSection(Text(ZoomHeading));
-    menu.AddCommand(TextureScaleToFitCommand, commands, ui::MenuCheckKind::Radio);
-    menu.AddCommand(TextureScaleToFillCommand, commands, ui::MenuCheckKind::Radio);
-    menu.AddCommand(TextureActualSizeCommand, commands, ui::MenuCheckKind::Radio);
-    menu.AddSeparator();
-    menu.AddCommand(TextureZoomInCommand, commands);
-    menu.AddCommand(TextureZoomOutCommand, commands);
-
-    menu.BeginSection(Text(MipHeading));
-    menu.AddCommand(TextureFixedMipCommand, commands, ui::MenuCheckKind::Check);
-    menu.AddCommand(TexturePreviousMipCommand, commands);
-    menu.AddCommand(TextureNextMipCommand, commands);
-
-    menu.BeginSection(Text(BackgroundHeading));
+Result<void> FillBackground(ui::MenuBuilder& menu, const ui::CommandList& commands) noexcept {
     menu.AddCommand(TextureCheckeredBackgroundCommand, commands, ui::MenuCheckKind::Radio);
     menu.AddCommand(TextureCheckeredFillBackgroundCommand, commands, ui::MenuCheckKind::Radio);
     menu.AddCommand(TextureSolidBackgroundCommand, commands, ui::MenuCheckKind::Radio);
+    return Result<void>::Success();
+}
 
-    menu.BeginSection(Text(SamplingHeading));
+Result<void> FillSampling(ui::MenuBuilder& menu, const ui::CommandList& commands) noexcept {
     menu.AddCommand(TextureDefaultSamplingCommand, commands, ui::MenuCheckKind::Radio);
     menu.AddCommand(TextureNearestSamplingCommand, commands, ui::MenuCheckKind::Radio);
+    return Result<void>::Success();
+}
 
-    menu.BeginSection(Text(DisplayHeading));
-    menu.AddCommand(TextureDesaturateCommand, commands, ui::MenuCheckKind::Check);
-    menu.AddCommand(TextureDrawBorderCommand, commands, ui::MenuCheckKind::Check);
+// 항목과 차례는 UE FTextureEditorViewOptionsMenu::MakeMenu다.
+Result<void> FillViewSettings(ui::MenuBuilder& menu,
+                              const SharedPtr<ui::CommandList>& commands) noexcept {
+    menu.BeginSection(Text(ViewportHeading));
+    menu.AddCommand(TextureDesaturateCommand, *commands, ui::MenuCheckKind::Check);
+    ui::MenuAction background;
+    background.toolTip = Text(BackgroundToolTip);
+    menu.AddSubMenu(Text(BackgroundLabel),
+                    ui::MenuFill::CreateLambda([commands](ui::MenuBuilder& sub) noexcept {
+                        return FillBackground(sub, *commands);
+                    }),
+                    Move(background));
+    menu.AddCommand(TextureDrawBorderCommand, *commands, ui::MenuCheckKind::Check);
+    ui::MenuAction sampling;
+    sampling.toolTip = Text(SamplingToolTip);
+    menu.AddSubMenu(Text(SamplingLabel),
+                    ui::MenuFill::CreateLambda([commands](ui::MenuBuilder& sub) noexcept {
+                        return FillSampling(sub, *commands);
+                    }),
+                    Move(sampling));
+    menu.AddSeparator();
+    menu.AddCommand(TextureSettingsCommand, *commands);
     return Result<void>::Success();
 }
 
@@ -344,88 +434,132 @@ bool IsCubeTexture(const TextureRenderInfo& info) noexcept {
            info.dimension == graphics::TextureDimension::TextureCubeArray;
 }
 
-// 텍스처가 준비되어야 아는 칸이다(mip·노출·층·면).
-Result<void> AddTextureControls(ui::ToolBarBuilder& bar, Allocator& allocator,
-                                const TextureEditorToolBarTarget& target,
-                                const TextureRenderInfo& info) noexcept {
-    const TextureViewState& state = target.panel->State();
-    if (info.mips > 1) {
-        bar.AddSeparator();
-        if (auto added = AddMipControls(bar, allocator, target, info); !added) {
-            return added;
-        }
-    }
+Result<void> AddMipCell(ui::ToolBarBuilder& bar, Allocator& allocator,
+                        const TextureEditorToolBarTarget& target) noexcept {
+    return AddToolBarCell(
+        bar, allocator, Text(),
+        [panel = PanelRef(target.panel),
+         shaper = target.shaper](Allocator& memory) noexcept -> Result<SharedPtr<ui::Element>> {
+            using Made = Result<SharedPtr<ui::Element>>;
+            auto made = SharedPtr<TextureMipControl>::TryMake(memory, memory, shaper, panel.Lock());
+            if (!made) {
+                return Made::Failure(made.Error());
+            }
 
+            const Result<void> ready = made.Value()->Initialize();
+            return ready ? Made::Success(SharedPtr<ui::Element>(made.Value()))
+                         : Made::Failure(ready.Error());
+        });
+}
+
+Result<void> AddZoomCell(ui::ToolBarBuilder& bar, Allocator& allocator,
+                         const TextureEditorToolBarTarget& target) noexcept {
+    return AddToolBarCell(bar, allocator, Text(),
+                          [panel = PanelRef(target.panel), shaper = target.shaper,
+                           commands = target.commands, preferences = target.preferences](
+                              Allocator& memory) noexcept -> Result<SharedPtr<ui::Element>> {
+                              using Made = Result<SharedPtr<ui::Element>>;
+                              auto made = SharedPtr<TextureZoomControl>::TryMake(
+                                  memory, memory, shaper, panel.Lock(), commands, preferences);
+                              if (!made) {
+                                  return Made::Failure(made.Error());
+                              }
+
+                              const Result<void> ready = made.Value()->Initialize();
+                              return ready ? Made::Success(SharedPtr<ui::Element>(made.Value()))
+                                           : Made::Failure(ready.Error());
+                          });
+}
+
+// 텍스처가 준비되어야 아는 칸이다(노출·층·면).
+Result<void> AddTextureCells(ui::ToolBarBuilder& bar, Allocator& allocator,
+                             const TextureEditorToolBarTarget& target,
+                             const TextureRenderInfo& info) noexcept {
+    const TextureViewState& state = target.panel->State();
+    Result<void> added = Result<void>::Success();
     if (TexturePreviewUsesExposure(info)) {
-        bar.AddSeparator();
-        if (auto added = AddToolBarSpin(bar, allocator, Text(ExposureLabel), target,
-                                        {.kind = ui::NumericKind::Float,
-                                         .value = static_cast<double>(state.exposure),
-                                         .minimum = static_cast<double>(TextureViewMinExposure),
-                                         .maximum = static_cast<double>(TextureViewMaxExposure)},
-                                        [](TexturePreviewPanel& shown, double value) noexcept {
-                                            shown.SetExposure(static_cast<float>(value));
-                                        });
-            !added) {
-            return added;
-        }
+        added = AddValueCell(bar, allocator, target,
+                             {.label = ExposureLabel,
+                              .leadingGap = ExposureLeadingGap,
+                              .range = {.value = static_cast<double>(state.exposure),
+                                        .minimum = static_cast<double>(TextureViewMinExposure),
+                                        .maximum = static_cast<double>(TextureViewMaxExposure)}},
+                             [](TexturePreviewPanel& shown, double value) noexcept {
+                                 shown.SetExposure(static_cast<float>(value));
+                             });
     }
 
     const bool isCube = IsCubeTexture(info);
     const uint32 slices = TextureViewSliceCount(info);
-    if (slices > 1) {
+    if (added && slices > 1) {
         bar.AddSeparator();
-        if (auto added =
-                AddToolBarSpin(bar, allocator, Text(isCube ? CubeLabel : SliceLabel), target,
-                               {.value = static_cast<double>(state.slice),
-                                .maximum = static_cast<double>(slices - 1)},
-                               [](TexturePreviewPanel& shown, double value) noexcept {
-                                   shown.SetSlice(static_cast<uint32>(value));
-                               });
-            !added) {
-            return added;
-        }
+        added = AddValueCell(bar, allocator, target,
+                             {.label = isCube ? CubeLabel : SliceLabel,
+                              .range = {.value = static_cast<double>(state.slice),
+                                        .maximum = static_cast<double>(slices - 1)}},
+                             [](TexturePreviewPanel& shown, double value) noexcept {
+                                 shown.SetSlice(static_cast<uint32>(value));
+                             });
     }
 
-    if (isCube) {
+    if (added && isCube) {
         bar.AddSeparator();
-        const PanelRef panel(target.panel);
-        bar.AddComboButton(Text(CubeFaceTexts[state.face]), {},
-                           ui::MenuFill::CreateLambda([panel](ui::MenuBuilder& menu) noexcept {
-                               return FillFaces(menu, panel);
-                           }),
-                           Text(FaceToolTip));
+        added = AddToolBarCell(
+            bar, allocator, Text(),
+            [panel = PanelRef(target.panel), shaper = target.shaper](Allocator& memory) noexcept {
+                return MakeFaceCell(memory, panel, shaper);
+            });
     }
 
-    return Result<void>::Success();
+    return added;
 }
 
 } // namespace
 
 Result<void> AppendTextureEditorToolBar(ui::ToolBarBuilder& bar, Allocator& allocator,
                                         const TextureEditorToolBarTarget& target) noexcept {
-    if (!target.panel || !target.commands || !target.shaper) {
+    if (!target.panel || !target.commands || !target.shaper || target.preferences == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     bar.BeginSection(TextureEditorViewSection);
-    if (auto added = AddChannelButtons(bar, allocator, target); !added) {
+    if (target.showsReimport) {
+        bar.AddCommand(TextureReimportCommand, *target.commands, ui::MenuCheckKind::None,
+                       TextureReimportIcon);
+        bar.AddSeparator();
+    }
+
+    Result<void> added = AddToolBarCell(
+        bar, allocator, Text(),
+        [panel = PanelRef(target.panel), shaper = target.shaper](Allocator& memory) noexcept {
+            return MakeChannelButtons(memory, panel, shaper);
+        });
+    if (added) {
+        bar.AddSeparator();
+        added = AddMipCell(bar, allocator, target);
+    }
+
+    const TextureRenderInfo* info = target.panel->Info();
+    if (added && info != nullptr) {
+        added = AddTextureCells(bar, allocator, target, *info);
+    }
+
+    if (added) {
+        bar.AddSeparator();
+        added = AddZoomCell(bar, allocator, target);
+    }
+
+    if (!added) {
         return added;
     }
 
-    if (const TextureRenderInfo* info = target.panel->Info()) {
-        if (auto added = AddTextureControls(bar, allocator, target, *info); !added) {
-            return added;
-        }
-    }
-
-    bar.AddSeparator();
-    const SharedPtr<ui::CommandList> commands = target.commands;
-    bar.AddComboButton(Text(ViewLabel), TextureViewIcon,
-                       ui::MenuFill::CreateLambda([commands](ui::MenuBuilder& menu) noexcept {
-                           return FillView(menu, *commands);
-                       }),
-                       Text(ViewToolTip));
+    bar.AddStretch();
+    bar.AddComboButton(
+        Text(ViewLabel), ui::icons::Settings,
+        ui::MenuFill::CreateLambda([commands = target.commands](ui::MenuBuilder& menu) noexcept {
+            return FillViewSettings(menu, commands);
+        }),
+        Text(ViewToolTip));
     return Result<void>::Success();
 }
 

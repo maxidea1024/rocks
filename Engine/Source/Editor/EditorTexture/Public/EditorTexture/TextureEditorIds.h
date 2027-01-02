@@ -48,6 +48,9 @@ inline constexpr Guid TextureCheckeredFillBackgroundCommand{TextureEditorCommand
 inline constexpr Guid TextureDrawBorderCommand{TextureEditorCommandDomain, 17};
 inline constexpr Guid TextureDefaultSamplingCommand{TextureEditorCommandDomain, 18};
 inline constexpr Guid TextureNearestSamplingCommand{TextureEditorCommandDomain, 19};
-inline constexpr uint32 TextureEditorCommandCount = 19;
+// 원본 파일 다시 읽기와 설정 화면 열기다.
+inline constexpr Guid TextureReimportCommand{TextureEditorCommandDomain, 20};
+inline constexpr Guid TextureSettingsCommand{TextureEditorCommandDomain, 21};
+inline constexpr uint32 TextureEditorCommandCount = 21;
 
 } // namespace rocks::editor

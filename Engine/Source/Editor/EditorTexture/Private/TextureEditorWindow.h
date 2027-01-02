@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TextureDetailsLayout.h"
+#include "TextureEditorCommands.h"
 
 #include <Base/Types.h>
 #include <Core/Memory/SharedPtr.h>
@@ -31,14 +32,16 @@ class TextureEditorPreferences;
 class TexturePreviewPanel;
 struct PanelSelfCheckContext;
 
-// 텍스처 편집기 창 하나를 지을 재료다(모두 필수). editor는 host의 공장 인자, extensions는 세부
-// 공장(Inspector), commandSet은 모듈의 명령 셋, preferences는 모든 창이 나누는 설정이다. 창
-// 내용의 release까지 산다.
+// 텍스처 편집기 창 하나를 지을 재료다(openSettings 밖은 모두 필수). editor는 host의 공장 인자,
+// extensions는 세부 공장(Inspector), commandSet은 모듈의 명령 셋, preferences는 모든 창이 나누는
+// 설정이다. 창 내용의 release까지 산다.
 struct TextureEditorWindowArgs {
     const AssetEditorArgs* editor = nullptr;
     ShellExtensions* extensions = nullptr;
     SharedPtr<ui::CommandSet> commandSet{};
     TextureEditorPreferences* preferences = nullptr;
+    // 설정 화면을 연다(비우면 Advanced Settings가 꺼진다).
+    const TextureSettingsOpener* openSettings = nullptr;
 };
 
 // 창을 열 때 켜는 채널이다(Docs/Design/TextureEditor.ko.md 1장 — UE InitTextureEditor): R·G·B는
@@ -117,6 +120,8 @@ private:
     SharedPtr<TexturePreviewPanel> panel_;
     SharedPtr<ui::CommandList> commands_;
     SharedPtr<ui::DockManager> docks_;
+    TextureEditorPreferences* preferences_ = nullptr;
+    bool showsReimport_ = false;
     bool released_ = false;
 };
 

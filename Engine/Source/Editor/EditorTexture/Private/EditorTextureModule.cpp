@@ -16,6 +16,7 @@
 #include <EditorTexture/TextureEditorSettings.generated.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <SettingsEditor/SettingsEditorModuleApi.h>
 
 namespace rocks::editor {
 
@@ -43,10 +44,13 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        loader_ = &context.Loader();
+        openSettings_ = TextureSettingsOpener::CreateRaw(this, &EditorTextureModule::OpenSettings);
         auto registered = registration_.Register({.extensions = shell->Extensions(),
                                                   .kinds = shell->AssetKinds(),
                                                   .menus = shell->Menus(),
-                                                  .commands = shell->Commands()},
+                                                  .commands = shell->Commands(),
+                                                  .openSettings = &openSettings_},
                                                  context.Lease());
         if (!registered) {
             return registered;
@@ -74,7 +78,24 @@ public:
     }
 
 private:
+    // Editor Preferences의 Texture Editor 절을 연다. 설정 화면 모듈은 이 모듈 뒤에 실릴 수 있어
+    // 누를 때 찾는다.
+    void OpenSettings(config::ConfigContext& settings) noexcept {
+        auto* editor = loader_->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName);
+        const Result<void> shown =
+            editor != nullptr
+                ? editor->ShowSection(settings, GeneratedType<TextureEditorSettings>::Id())
+                : Result<void>::Failure(ErrorCode::NotFound);
+        if (!shown) {
+            Log::Error(LogEditorTexture,
+                       "The settings of the texture editor could not be opened ({Error})",
+                       ErrorCodeName(shown.Error()));
+        }
+    }
+
     SystemAllocator allocator_;
+    ModuleLoader* loader_ = nullptr;
+    TextureSettingsOpener openSettings_{};
     TextureEditorRegistration registration_;
     RenderTargetKinds renderTargets_;
     RenderTargetOutputs outputs_;

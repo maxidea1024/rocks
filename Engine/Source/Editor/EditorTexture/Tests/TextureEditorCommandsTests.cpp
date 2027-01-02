@@ -3,10 +3,15 @@
 #include "../Private/TextureEditorPreferences.h"
 #include "../Private/TexturePreviewPanel.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <EditorTexture/TextureEditorIds.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -23,6 +28,41 @@ using editor::TextureViewFit;
 using editor::TextureViewSampling;
 
 namespace {
+
+// 설정 문맥이 쓰는 Registry ID다(시험 전용 고정 값).
+constexpr ContextId TextureSettingsContext{0x545854534554ull, 1};
+
+// 받은 요청을 적는 재임포트 대역이다.
+class CountingTextureReimport final : public editor::AssetWindowReimport {
+public:
+    bool CanReimport() const noexcept override {
+        return enabled;
+    }
+
+    bool IsBusy() const noexcept override {
+        return false;
+    }
+
+    Result<void> Request(editor::AssetReimportMode mode, DoneCallback&&) noexcept override {
+        ++(mode == editor::AssetReimportMode::Recorded ? recorded : other);
+        return Result<void>::Success();
+    }
+
+    Result<void> Import(const editor::AssetWindowImport&, DoneCallback&&) noexcept override {
+        ++other;
+        return Result<void>::Success();
+    }
+
+    Result<void> SourceFile(String& out, bool& exists) const noexcept override {
+        out.Clear();
+        exists = false;
+        return Result<void>::Success();
+    }
+
+    bool enabled = true;
+    uint32 recorded = 0;
+    uint32 other = 0;
+};
 
 ui::CommandChords ChordsOf(const ui::CommandSet& set, Guid id) noexcept {
     const ui::CommandInfo* info = set.Find(id);
@@ -99,6 +139,53 @@ TEST(TextureEditor_CommandListNeedsPanelAndSet) {
     for (const ui::CommandInfo& info : bench.set->Commands()) {
         CHECK(bench.list->IsMapped(info.id));
     }
+}
+
+// Reimport는 적힌 파일을 다시 읽고, 재임포트할 수 없으면 꺼진다.
+TEST(TextureEditor_ReimportCommandAsksWindow) {
+    CommandsBench bench;
+    REQUIRE(bench.list);
+    CHECK(!bench.list->IsEnabled(editor::TextureReimportCommand));
+
+    CountingTextureReimport reimport;
+    auto list = editor::MakeTextureEditorCommandList(bench.allocator, bench.set, bench.bindings,
+                                                     bench.panel, bench.preferences,
+                                                     {.reimport = &reimport});
+    REQUIRE(list);
+    REQUIRE(list.Value()->Execute(editor::TextureReimportCommand));
+    CHECK(reimport.recorded == 1 && reimport.other == 0);
+    reimport.enabled = false;
+    CHECK(!list.Value()->IsEnabled(editor::TextureReimportCommand));
+}
+
+// Advanced Settings는 여는 곳과 설정 문맥이 모두 있을 때만 켜지고, 그 문맥을 넘긴다.
+TEST(TextureEditor_SettingsCommandOpensSettings) {
+    CommandsBench bench;
+    REQUIRE(bench.list);
+    CHECK(!bench.list->IsEnabled(editor::TextureSettingsCommand));
+
+    TypeRegistry types(bench.allocator);
+    NamePool names(bench.allocator);
+    REQUIRE(names.Initialize());
+    RegistryOptions options;
+    options.names = &names;
+    ObjectRegistry objects(bench.allocator, types, TextureSettingsContext, options);
+    {
+        config::ConfigContext context(bench.allocator, objects, config::ConfigContextOptions{});
+        const config::ConfigContext* opened = nullptr;
+        const auto open = editor::TextureSettingsOpener::CreateLambda(
+            [&opened](config::ConfigContext& settings) noexcept { opened = &settings; });
+        auto list = editor::MakeTextureEditorCommandList(
+            bench.allocator, bench.set, bench.bindings, bench.panel, bench.preferences,
+            {.openSettings = &open, .settings = &context});
+        REQUIRE(list);
+        CHECK(list.Value()->IsEnabled(editor::TextureSettingsCommand));
+        REQUIRE(list.Value()->Execute(editor::TextureSettingsCommand));
+        CHECK(opened == &context);
+    }
+
+    CHECK(objects.Shutdown(objects.OwnerAccess()));
+    CHECK(names.Shutdown());
 }
 
 TEST(TextureEditor_FitCommandsFollowView) {

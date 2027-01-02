@@ -12,16 +12,24 @@ namespace {
 constexpr double TextureZoomIdentity = 1.0;
 constexpr double HalfOf = 0.5;
 
-// 옥타브 안 단계의 배율(2^(n/8))이다.
+// 옥타브 안 단계의 배율(2^(n/16))이다.
 constexpr double TextureZoomFractions[TextureZoomStepsPerOctave] = {
     1.0,
+    1.0442737824274138403,
     1.0905077326652576592,
+    1.1387886347566916537,
     1.1892071150027210667,
+    1.2418578120734840486,
     1.2968395546510096659,
+    1.3542555469368927283,
     1.4142135623730950488,
+    1.4768261459394993114,
     1.5422108254079408236,
+    1.6104903319492543082,
     1.6817928305074290861,
+    1.7562521603732994831,
     1.8340080864093424635,
+    1.9152065613971472939,
 };
 
 double AxisLimit(double drawn, double viewport) noexcept {
@@ -50,6 +58,21 @@ int32 NearestTextureZoomStep(double zoom) noexcept {
         platform::PlatformMath::Log2(zoom) * static_cast<double>(TextureZoomStepsPerOctave),
         static_cast<double>(TextureZoomMinStep), static_cast<double>(TextureZoomMaxStep));
     return math::RoundToInt32(step);
+}
+
+float TextureZoomSliderOf(double zoom) noexcept {
+    const double shown = math::IsFinite(zoom) && zoom > 0.0 ? zoom : TextureZoomIdentity;
+    const double step =
+        platform::PlatformMath::Log2(shown) * static_cast<double>(TextureZoomStepsPerOctave);
+    constexpr double Range = static_cast<double>(TextureZoomMaxStep - TextureZoomMinStep);
+    return static_cast<float>(
+        math::Clamp((step - static_cast<double>(TextureZoomMinStep)) / Range, 0.0, 1.0));
+}
+
+int32 TextureZoomStepOfSlider(float value) noexcept {
+    const float ratio = math::IsFinite(value) ? math::Clamp(value, 0.0f, 1.0f) : 0.0f;
+    constexpr float Range = static_cast<float>(TextureZoomMaxStep - TextureZoomMinStep);
+    return TextureZoomMinStep + math::RoundToInt32(ratio * Range);
 }
 
 void TextureViewLayout::SetViewportSize(IntVec2 size) noexcept {

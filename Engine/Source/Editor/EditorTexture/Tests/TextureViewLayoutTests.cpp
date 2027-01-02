@@ -54,7 +54,7 @@ TEST(TextureViewLayout_ZoomStepsLandOnPowersOfTwo) {
 }
 
 TEST(TextureViewLayout_ZoomStepsGrowEvenlyAndRoundTrip) {
-    const double ratio = platform::PlatformMath::Pow(2.0, 1.0 / 8.0);
+    const double ratio = platform::PlatformMath::Pow(2.0, 1.0 / 16.0);
     for (int32 step = TextureZoomMinStep; step <= TextureZoomMaxStep; ++step) {
         CHECK(NearestTextureZoomStep(TextureZoomOfStep(step)) == step);
         if (step < TextureZoomMaxStep) {
@@ -67,6 +67,21 @@ TEST(TextureViewLayout_ZoomStepsGrowEvenlyAndRoundTrip) {
     CHECK(NearestTextureZoomStep(platform::PlatformMath::Infinity<double>()) == 0);
     CHECK(NearestTextureZoomStep(1.0e9) == TextureZoomMaxStep);
     CHECK(NearestTextureZoomStep(1.0e-9) == TextureZoomMinStep);
+}
+
+// 툴바 막대는 로그 눈금이고, 단계마다 제자리로 돌아온다.
+TEST(TextureViewLayout_SliderIsLogarithmic) {
+    CHECK(editor::TextureZoomSliderOf(TextureZoomOfStep(TextureZoomMinStep)) == 0.0f);
+    CHECK(editor::TextureZoomSliderOf(TextureZoomOfStep(TextureZoomMaxStep)) == 1.0f);
+    CHECK(Near(editor::TextureZoomSliderOf(1.0), 0.6f));
+    CHECK(editor::TextureZoomSliderOf(0.0) == editor::TextureZoomSliderOf(1.0));
+    for (int32 step = TextureZoomMinStep; step <= TextureZoomMaxStep; ++step) {
+        CHECK(editor::TextureZoomStepOfSlider(
+                  editor::TextureZoomSliderOf(TextureZoomOfStep(step))) == step);
+    }
+
+    CHECK(editor::TextureZoomStepOfSlider(-1.0f) == TextureZoomMinStep);
+    CHECK(editor::TextureZoomStepOfSlider(2.0f) == TextureZoomMaxStep);
 }
 
 TEST(TextureViewLayout_FitShrinksButNeverMagnifies) {

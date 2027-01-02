@@ -7,9 +7,11 @@
 
 namespace rocks::editor {
 
-// 배율 단계다. 단계 n의 배율은 2^(n/8)이다(UE 텍스처 편집기의 휠 한 칸 — TextureEditor 7.3절).
-// 8의 배수 단계는 2의 거듭제곱에 정확히 떨어진다.
-inline constexpr int32 TextureZoomStepsPerOctave = 8;
+// 배율 단계다. 단계 n의 배율은 2^(n/16)이다(UE SetCustomZoomLevel이 슬라이더까지 맞추는 눈금 —
+// TextureEditor 7.3절). 16의 배수 단계는 2의 거듭제곱에 정확히 떨어진다.
+inline constexpr int32 TextureZoomStepsPerOctave = 16;
+// 휠 한 칸의 단계 수다(2^(1/8)배).
+inline constexpr int32 TextureZoomWheelSteps = 2;
 // 1/64배와 16배의 단계다.
 inline constexpr int32 TextureZoomMinStep = -6 * TextureZoomStepsPerOctave;
 inline constexpr int32 TextureZoomMaxStep = 4 * TextureZoomStepsPerOctave;
@@ -18,6 +20,11 @@ inline constexpr int32 TextureZoomMaxStep = 4 * TextureZoomStepsPerOctave;
 double TextureZoomOfStep(int32 step) noexcept;
 // 배율에 가장 가까운 단계다(양수가 아니거나 유한하지 않으면 0 — 100%).
 int32 NearestTextureZoomStep(double zoom) noexcept;
+// 툴바 슬라이더의 자리다(가장 작은 배율이 0, 가장 큰 배율이 1인 로그 눈금). 단계 사이의 맞춤
+// 배율도 그 자리에 둔다. 배율이 양수가 아니거나 유한하지 않으면 100%의 자리다.
+float TextureZoomSliderOf(double zoom) noexcept;
+// 슬라이더 자리에 가장 가까운 단계다([0, 1] 밖은 자른다).
+int32 TextureZoomStepOfSlider(float value) noexcept;
 
 // 텍스처를 viewport의 어디에 얼마나 크게 놓는가를 셈하는 값이다(TextureEditor 3장 3·7.3절 —
 // UE CalculateTextureDimensions·SetCustomZoomLevel). 요소·GPU를 모른다. 단위는 물리 픽셀이고

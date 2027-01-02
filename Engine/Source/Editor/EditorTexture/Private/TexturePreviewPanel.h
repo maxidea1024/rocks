@@ -107,9 +107,6 @@ public:
 
     // 텍스처 정보(형식·크기·mip)나 상태가 바뀌면 부른다.
     void SetOnInfoChanged(InfoChangedHandler&& handler) noexcept;
-    // 툴바에 서는 칸이나 그 글이 바뀌면 부른다(mip 고정·고른 mip·면 — 툴바 칸이 부르는 SetMip은
-    // 빼서, 끌고 있는 숫자 칸이 다시 지어지지 않는다).
-    void SetOnToolsChanged(InfoChangedHandler&& handler) noexcept;
     // 단축키를 받을 명령 목록이다(화면이 키 초점일 때 처리한다).
     void SetCommands(SharedPtr<ui::CommandList> commands) noexcept;
 
@@ -161,6 +158,14 @@ public:
     void SetSlice(uint32 slice) noexcept;
     // cube 면이다(0 펼침, 1–6). 그림 크기가 바뀌므로 맞춤을 다시 한다.
     void SetFace(uint32 face) noexcept;
+    // 마지막으로 고른 면을 보이거나(처음은 +X) 펼친다.
+    void SetFaceFixed(bool isFixed) noexcept;
+
+    // 마지막으로 고른 면이다(1–6 — 펼친 동안에도 남는다).
+    uint32 ChosenFace() const noexcept {
+        return chosenFace_;
+    }
+
     void SetDesaturated(bool isDesaturated) noexcept;
 
     // 맞춤 방식·배율이다(저장은 부르는 쪽 몫 — TextureEditorPreferences).
@@ -228,7 +233,6 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     TexturePreviewPanelArgs args_;
     InfoChangedHandler onInfoChanged_{};
-    InfoChangedHandler onToolsChanged_{};
     SharedPtr<ui::CommandList> commands_{};
     Caption infoCaption_{};
     Caption noticeCaption_{};
@@ -238,6 +242,7 @@ private:
 
     TextureViewLayout layout_{};
     TextureViewState state_{};
+    uint32 chosenFace_ = 1;
     // 마지막으로 그린 설정이다(바뀌면 다시 그린다).
     TextureEditorSettings settings_{};
     // 마지막 Ready의 정보다(ready_가 참일 때).

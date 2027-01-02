@@ -5,6 +5,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Move.h>
+#include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <EditorTexture/TextureEditorIds.h>
 #include <Localization/Loc.h>
 #include <UiCore/KeyChord.h>
@@ -91,6 +92,11 @@ constexpr TextureCommandRow TextureCommandRows[] = {
      Loc("TextureEditor.Commands.NearestSampling", "Nearest-Point Sampling"),
      Loc("TextureEditor.Commands.NearestSamplingToolTip",
          "Shows each texel as a square when the texture is magnified")},
+    {TextureReimportCommand, Loc("TextureEditor.Commands.Reimport", "Reimport"),
+     Loc("TextureEditor.Commands.ReimportToolTip", "Reimports the texture from file")},
+    {TextureSettingsCommand, Loc("TextureEditor.Commands.Settings", "Advanced Settings..."),
+     Loc("TextureEditor.Commands.SettingsToolTip",
+         "Opens the advanced settings for the texture editor")},
 };
 
 static_assert(sizeof(TextureCommandRows) / sizeof(TextureCommandRows[0]) ==
@@ -208,6 +214,34 @@ ui::CommandAction TextureSamplingAction(const PanelRef& panel,
         });
 }
 
+ui::CommandAction TextureReimportAction(const PanelRef& panel,
+                                        AssetWindowReimport* reimport) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([panel, reimport]() noexcept {
+                if (reimport != nullptr && LiveTexturePanel(panel)) {
+                    // 시작한 뒤의 실패는 창이 알린다. 시작하지 못하는 까닭은 canExecute가 막는다.
+                    (void)reimport->Request(AssetReimportMode::Recorded);
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda([panel, reimport]() noexcept {
+                return reimport != nullptr && LiveTexturePanel(panel) && reimport->CanReimport();
+            })};
+}
+
+ui::CommandAction TextureSettingsAction(const PanelRef& panel,
+                                        const TextureEditorCommandServices& services) noexcept {
+    const TextureSettingsOpener* open = services.openSettings;
+    config::ConfigContext* settings = services.settings;
+    return {.execute = Delegate<void()>::CreateLambda([panel, open, settings]() noexcept {
+                if (open != nullptr && settings != nullptr && LiveTexturePanel(panel)) {
+                    open->ExecuteIfBound(*settings);
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda([panel, open, settings]() noexcept {
+                return open != nullptr && open->IsBound() && settings != nullptr &&
+                       LiveTexturePanel(panel);
+            })};
+}
+
 } // namespace
 
 Result<void> DefineTextureEditorCommands(ui::CommandSet& set) noexcept {
@@ -228,7 +262,8 @@ Result<void> DefineTextureEditorCommands(ui::CommandSet& set) noexcept {
 
 Result<SharedPtr<ui::CommandList>> MakeTextureEditorCommandList(
     Allocator& allocator, const SharedPtr<ui::CommandSet>& set, const ui::BindingManager& bindings,
-    const SharedPtr<TexturePreviewPanel>& panel, TextureEditorPreferences& preferences) noexcept {
+    const SharedPtr<TexturePreviewPanel>& panel, TextureEditorPreferences& preferences,
+    const TextureEditorCommandServices& services) noexcept {
     if (!set || !panel) {
         return Result<SharedPtr<ui::CommandList>>::Failure(ErrorCode::InvalidArgument);
     }
@@ -318,6 +353,8 @@ Result<SharedPtr<ui::CommandList>> MakeTextureEditorCommandList(
         TextureSamplingAction(weak, stored, TextureViewSampling::Default));
     map(TextureNearestSamplingCommand,
         TextureSamplingAction(weak, stored, TextureViewSampling::NearestPoint));
+    map(TextureReimportCommand, TextureReimportAction(weak, services.reimport));
+    map(TextureSettingsCommand, TextureSettingsAction(weak, services));
 
     return mapped ? Result<SharedPtr<ui::CommandList>>::Success(Move(made.Value()))
                   : Result<SharedPtr<ui::CommandList>>::Failure(mapped.Error());

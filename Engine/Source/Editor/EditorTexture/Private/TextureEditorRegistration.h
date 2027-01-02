@@ -41,6 +41,8 @@ public:
         AssetKindRegistry& kinds;
         MenuRegistry& menus;
         EditorCommands& commands;
+        // 설정 화면을 연다(없어도 된다 — 시험).
+        const TextureSettingsOpener* openSettings = nullptr;
     };
 
     explicit TextureEditorRegistration(Allocator& allocator) noexcept;
@@ -81,6 +83,7 @@ private:
     Allocator& allocator_;
     // Register가 받은 셸 재료다(Release까지).
     ShellExtensions* extensions_ = nullptr;
+    const TextureSettingsOpener* openSettings_ = nullptr;
     // 모든 창이 나누는 설정이다(첫 창이 설정 문맥을 붙인다).
     TextureEditorPreferences preferences_{};
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다).

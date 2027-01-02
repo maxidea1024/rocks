@@ -3,7 +3,9 @@
 #include "../Private/TextureEditorCommands.h"
 #include "../Private/TextureEditorPreferences.h"
 #include "../Private/TextureEditorToolBar.h"
+#include "../Private/TextureMipControl.h"
 #include "../Private/TexturePreviewPanel.h"
+#include "../Private/TextureZoomControl.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SharedPtr.h>
@@ -14,6 +16,8 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/ComboButton.h>
+#include <UiFramework/Controls/Slider.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Layout/Overlay.h>
 
@@ -272,8 +276,7 @@ TEST(TextureEditor_PanelWheelAndDrag) {
     CHECK(panel.Layout().Origin() == moved);
 }
 
-// 툴바 칸: 텍스처를 모르면 채널 넷과 View만, mip이 여럿이면 Mip이 서고 고정하면 숫자 칸이 하나
-// 선다. HDR·배열·cube가 아니면 노출·층·면은 없다.
+// 툴바 칸: 채널·mip·배율은 늘 서고, HDR·배열·cube가 아니면 노출·층·면은 없다.
 TEST(TextureEditor_ToolBarFollowsTexture) {
     PanelBench bench;
     REQUIRE(bench.Open());
@@ -291,7 +294,10 @@ TEST(TextureEditor_ToolBarFollowsTexture) {
     const auto build = [&](Counts& out) noexcept {
         ui::ToolBarBuilder bar(allocator, bench.shaper, commands.Value(), ui::ToolBarKind::Slim);
         if (!editor::AppendTextureEditorToolBar(bar, allocator,
-                                                {bench.panel, commands.Value(), bench.shaper})) {
+                                                {.panel = bench.panel,
+                                                 .commands = commands.Value(),
+                                                 .shaper = bench.shaper,
+                                                 .preferences = &bench.preferences})) {
             return false;
         }
 
@@ -313,16 +319,42 @@ TEST(TextureEditor_ToolBarFollowsTexture) {
     bench.panel->Refresh();
     Counts ready;
     REQUIRE(build(ready));
-    CHECK(ready.blocks > waiting.blocks && ready.numbers == 0);
+    // 2D LDR 텍스처에는 숫자 칸이 없고, 칸의 수는 준비 전과 같다(mip 칸은 꺼진 채 선다).
+    CHECK(ready.blocks == waiting.blocks && ready.numbers == 0);
+}
 
-    uint32 toolChanges = 0;
-    bench.panel->SetOnToolsChanged(TexturePreviewPanel::InfoChangedHandler::CreateLambda(
-        [&toolChanges]() noexcept { ++toolChanges; }));
+// mip 칸은 고정했을 때만 콤보가 켜지고, 배율 칸은 화면의 배율을 따르고 바꾼다.
+TEST(TextureEditor_ToolBarControlsFollowPanel) {
+    PanelBench bench;
+    REQUIRE(bench.Show());
+    Allocator& allocator = bench.rendering.assets.allocator;
+    auto set = SharedPtr<ui::CommandSet>::TryMake(allocator, allocator);
+    REQUIRE(set && editor::DefineTextureEditorCommands(*set.Value()));
+    auto commands = editor::MakeTextureEditorCommandList(allocator, set.Value(), bench.bindings,
+                                                         bench.panel, bench.preferences);
+    REQUIRE(commands);
+    auto mip = SharedPtr<editor::TextureMipControl>::TryMake(allocator, allocator, bench.shaper,
+                                                             bench.panel);
+    auto zoom = SharedPtr<editor::TextureZoomControl>::TryMake(
+        allocator, allocator, bench.shaper, bench.panel, commands.Value(), &bench.preferences);
+    REQUIRE(mip && zoom);
+    REQUIRE(mip.Value()->Initialize());
+    REQUIRE(zoom.Value()->Initialize());
+    CHECK(mip.Value()->Initialize().Error() == ErrorCode::AlreadyExists);
+    CHECK(zoom.Value()->Initialize().Error() == ErrorCode::AlreadyExists);
+    REQUIRE(bench.host->TryAddChild(mip.Value()));
+    REQUIRE(bench.host->TryAddChild(zoom.Value()));
+    REQUIRE(bench.Frame());
+    CHECK(!mip.Value()->LevelCombo()->IsEnabled());
+
     bench.panel->SetMipFixed(true);
-    CHECK(toolChanges == 1);
-    Counts fixed;
-    REQUIRE(build(fixed));
-    CHECK(fixed.numbers == 1);
+    REQUIRE(bench.Frame());
+    CHECK(bench.panel->Info()->mips > 1);
+    CHECK(mip.Value()->LevelCombo()->IsEnabled());
+
+    bench.panel->SetZoomStep(editor::TextureZoomStepsPerOctave);
+    REQUIRE(bench.Frame());
+    CHECK(zoom.Value()->ZoomSlider()->GetValue() == editor::TextureZoomSliderOf(2.0));
 }
 
 // 화면을 놓으면 텍스처와 타깃을 놓고, 그 뒤에는 아무것도 그리지 않는다.

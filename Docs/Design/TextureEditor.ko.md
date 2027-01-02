@@ -2,7 +2,7 @@
 
 텍스처 에셋을 더블클릭하면 열리는 편집기 창의 기준이다. 텍스처를 실제 쿠킹 결과로 보이고, 채널·mip·층·면을 골라 살펴보며, 설정을 고친다. 셸 계약은 [Rocks Strata](RocksStrata/README.ko.md) 33장(에셋 종류)·48장(미리보기 바탕)이, 텍스처 설정과 빌드는 [AssetSystem](AssetSystem/README.ko.md) 12장이 정한다.
 
-상태: 개정 8(2026-12-26 — 정수 cube). 개정 7(2026-12-26 — render target). 개정 6(2026-12-25 — 텍스처를 UI에 잇기). 개정 5(2026-12-23 — 두 번째 리뷰 반영). 개정 4(2026-12-23 — 구현 리뷰 반영). 개정 3(2026-12-23 — TE1·TE2 구현 결정). 개정 2(2026-12-22 — TE1·TE2 세부 7장). 개정 1(2026-12-22 — 첫 판, 사용자 지시 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음").
+상태: 개정 9(2027-01-03 — 툴바와 배치를 UE 5.8.4에 맞춤). 개정 8(2026-12-26 — 정수 cube). 개정 7(2026-12-26 — render target). 개정 6(2026-12-25 — 텍스처를 UI에 잇기). 개정 5(2026-12-23 — 두 번째 리뷰 반영). 개정 4(2026-12-23 — 구현 리뷰 반영). 개정 3(2026-12-23 — TE1·TE2 구현 결정). 개정 2(2026-12-22 — TE1·TE2 세부 7장). 개정 1(2026-12-22 — 첫 판, 사용자 지시 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음").
 
 ## 1. 확인한 UE 5.8 사실
 
@@ -37,13 +37,15 @@
 
 ## 3. 창
 
-1. **배치.** 왼쪽 Viewport(몫 0.75, 탭 줄 숨김), 오른쪽 Details(0.25)다.
-2. **툴바.** 저장·찾기(셸 공통) | R G B A | Mip | Exposure | Slice | Face | View. 없는 칸은 만들지 않는다(2D 텍스처에 Slice·Face가 없다). 묶음 사이에 세로 구분선을 둔다.
-   - Mip: 체크하면 고른 mip을, 끄면 화면 배율에 맞는 mip을 보인다. 숫자 칸은 체크했을 때만 선다. 앞뒤 mip은 View 메뉴와 PageUp·PageDown이다. 범위는 쿠킹된 mip 수다.
-   - Exposure: HDR 형식에만 보인다. −10–10, 기본 0이다.
-   - Slice: 배열 층과 볼륨 깊이다. 볼륨은 mip 0의 깊이로 세고, 작은 mip에서는 같은 자리의 단면을 보인다. mip이 바뀌어도 고른 수가 바뀌지 않는다. cube 배열은 같은 칸이 cube 번호다. Face: cube 면 여섯과 "All"(펼침)이다.
-   - View 메뉴: 맞춤 셋(Scale To Fit·Scale To Fill·Scale To 100%)과 확대·축소, mip 고정·앞뒤, Desaturation, Background, Draw Border, Sampling Mode.
-   - Reimport 단추는 두지 않는다. 재임포트는 지금 Asset Browser 메뉴에만 있고 에셋 편집기 창이 부를 길이 없다. 그 길이 생기면 셸 공통 묶음에 더한다.
+1. **배치.** 왼쪽 Viewport(탭 줄 숨김)와 오른쪽 Details의 몫은 UE와 같은 0.9 : 0.33이다.
+2. **툴바.** 저장·찾기(셸 공통) | Reimport | R G B A | Mip, Exposure Bias | Slice | Face | Zoom | 오른쪽 끝의 View Settings. 텍스처에 없는 칸은 만들지 않는다(2D 텍스처에 Slice·Face가 없다). 묶음 사이에 세로 구분선을 둔다. 칸의 글과 켜짐은 프레임마다 화면을 따르고, 툴바는 텍스처가 바뀔 때만 다시 짓는다.
+   - 채널: 네 단추가 한 칸이다. 켜면 그 채널의 순색 바탕(불투명도 0.8)에 검은 글, 끄면 콤보 색 바탕이다.
+   - Mip(폭 212): 체크 칸, "Mip Level N" 콤보, +, −. 체크하면 고른 mip을, 끄면 화면 배율에 맞는 mip을 보인다. 콤보와 단추는 체크했을 때만 켜진다. 콤보에는 GPU에 올린 mip만 넣는다. +는 mip 번호를 올린다. mip이 하나면 칸 전체가 꺼진다. PageUp·PageDown도 앞뒤 mip이다.
+   - Exposure Bias(폭 160): HDR 형식에만 보인다. −10–10, 기본 0이다.
+   - Zoom(폭 250): 로그 눈금 슬라이더와 지금 배율을 보이는 콤보("N%", "Fit (N%)", "Fill (N%)")다. 콤보에는 25·50·100·200·400%와 Scale To Fit·Scale To Fill을 둔다.
+   - Slice: 배열 층과 볼륨 깊이다. 볼륨은 mip 0의 깊이로 세고, 작은 mip에서는 같은 자리의 단면을 보인다. mip이 바뀌어도 고른 수가 바뀌지 않는다. cube 배열은 같은 칸이 cube 번호다. Face(폭 212): 체크하면 숫자(0–5, `CubeFace` 순서)로 고른 면 하나를, 끄면 펼친 cube를 보인다. 마지막에 고른 면을 기억한다.
+   - View Settings 메뉴(UE `FTextureEditorViewOptionsMenu`): Desaturation, Background ▸, Draw Border, Sampling Mode ▸, 구분선, Advanced Settings...(Editor Preferences의 Texture Editor 절을 연다).
+   - Reimport: 창의 재임포트([MeshEditor](MeshEditor/README.ko.md) 10.13절)로 적힌 원본 파일을 다시 읽는다. 원본이 없는 render target에는 두지 않는다. UE의 Compress 단추는 저장과 쿠킹 방식이 달라 사용자가 정할 때까지 두지 않는다.
    - 단축키: F와 Ctrl+0 맞춤, Ctrl+1 100%, Ctrl+`+`·Ctrl+`-` 확대·축소, PageUp·PageDown 앞뒤 mip. 화면이 키 초점일 때만 듣는다. 수정키 없는 F가 Details의 글 칸에서 화면을 움직이지 않게 하기 위해서다. 창이 열리면 화면이 초점을 한 번 가져온다.
 3. **viewport.**
    - 처음에는 지난번 맞춤 방식을 쓴다. 기본은 Scale To Fit이다.
@@ -52,7 +54,7 @@
    - 아래쪽 왼편에 "1024 × 1024 · BC7 · Mip 0 · 100%"를 작은 글로 보인다. 배경이 바둑판이어도 읽히게 반투명 바탕을 깐다.
    - 준비 중이면 가운데에 "Compiling texture"와 진행 표시를 보인다. 실패하면 실패 까닭을 보인다. 이미 보이는 그림이 있으면 지우지 않고 그 위에 작은 표시만 한다.
 4. **Details.** 위쪽 "Texture Info" 범주에 읽기 전용 정보를 둔다: Imported Size, Displayed Size, Format, Mips, Resource Size, Source Format. 아래는 텍스처 설정 필드다(기존 Inspector 배치). 값을 아직 모르면 "Compiling"이라고 적는다.
-5. **설정.** `TextureEditorSettings`(사용자 설정, Editor Preferences > Texture Editor): 배경, 배경색(기본 어두운 회색), 바둑판 색 둘과 크기, 테두리, 테두리 색, 맞춤 방식, 표본 방식. 채널·mip·노출·층은 창마다이고 저장하지 않는다. 맞춤 방식은 맞춤 명령(Fit·Fill·100%)을 고를 때만 저장한다. 휠과 확대·축소는 그 창만 바꾼다. 잠깐 확대해 본 것이 다음 편집기의 맞춤을 바꾸지 않게 하기 위해서다.
+5. **설정.** `TextureEditorSettings`(사용자 설정, Editor Preferences > Texture Editor): 배경, 배경색(기본 어두운 회색), 바둑판 색 둘과 크기, 테두리, 테두리 색, 맞춤 방식, 표본 방식. 채널·mip·노출·층은 창마다이고 저장하지 않는다. 맞춤 방식은 맞춤 명령(Fit·Fill·100%)이나 Zoom 콤보의 배율을 고를 때만 저장한다. 휠, 슬라이더, 확대·축소는 그 창만 바꾼다. 잠깐 확대해 본 것이 다음 편집기의 맞춤을 바꾸지 않게 하기 위해서다.
 
 ## 4. 그리는 값
 
@@ -75,6 +77,7 @@ TE1·TE2가 먼저다. TE3·TE4는 메시·머티리얼 미리보기(48장 AP4·
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2027-01-03 | 툴바와 배치를 UE 5.8.4에 맞춤(3장 1·2, 7.3절): Reimport 단추, Zoom 칸, Mip Level 콤보와 +·−, 채널 단추 모양, Face 체크 칸, 오른쪽 끝의 View Settings와 Advanced Settings, 배율 단계 2^(1/16), 세부 탭 몫 0.268 |
 | 6 | 2026-12-25 | 셸 서비스에 `ShareTexture`·`UnshareTexture`(7.2절): 올라간 텍스처를 UI 브러시와 UI 머티리얼이 읽는다 |
 | 7 | 2026-12-26 | render target 네 타입도 이 편집기와 썸네일을 쓴다([Render target](RenderTargetTexture/README.ko.md) 8장): 원본 행 없음, 2048을 넘는 크기의 메모리 경고 줄, 알파 채널은 끈 채 연다 |
 | 5 | 2026-12-23 | 두 번째 리뷰 반영: 건 그리기는 텍스처가 다시 올라올 때까지 남김, 표시 셰이더가 없는 판은 버림, 만들지 못한 타깃을 주기마다 다시 만들고 이유를 보임, self-test가 채널을 꺼서 그림을 확인(7.4절) |
@@ -117,7 +120,7 @@ TE1·TE2가 먼저다. TE3·TE4는 메시·머티리얼 미리보기(48장 AP4·
 - `EditorTexture`(Editor 그룹, `PostEngineInit`). `StrataFeatureModules`와 호스트 `DynamicModules`에서 `EditorMesh` 다음이다. 셸 테이블의 텍스처 종류 다섯을 옮겨 온다. Loc 키·아이콘·색·분류는 그대로다.
 - 편집기는 하나다. `ShellExtensions::RegisterAssetEditor(Span<const TypeId>, …)`(개정 3에서 더함)로 종류 다섯을 등록 하나에 건다. render target 종류 넷도 같은 등록을 쓴다(개정 6 — 종류와 만들기는 `RenderTargetKinds`). 이름·메뉴·툴바·배치 파일이 하나라, 2D 텍스처에서 바꾼 배치를 cube 텍스처도 쓴다(UE도 `TextureEditor` 하나다). 등록이 빠질 때 알림도 하나다.
 - `TextureEditorRegistration`(종류·편집기·명령 셋 `Strata.TextureEditor`), `TextureEditorWindow`(독 영역), `TexturePreviewPanel`(viewport), `TextureEditorSettings`, `TextureViewLayout`(배율·자리 계산 — 요소를 모르는 값 타입)으로 나눈다.
-- 배율은 물리 픽셀 기준이다. 100%면 texel 하나가 화면 픽셀 하나다. 범위는 1/64–16, 휠 한 칸은 2^(1/8)배다. 휠 값은 정수 단계로 쌓아 2의 거듭제곱에 정확히 떨어진다. Scale To Fit·Fill에서 휠을 굴리면 지금 배율에서 가장 가까운 단계로 옮겨 간다.
+- 배율은 물리 픽셀 기준이다. 100%면 texel 하나가 화면 픽셀 하나다. 범위는 1/64–16, 한 단계는 2^(1/16)배(슬라이더의 눈금), 휠 한 칸은 두 단계인 2^(1/8)배다. 휠 값은 정수 단계로 쌓아 2의 거듭제곱에 정확히 떨어진다. Scale To Fit·Fill에서 휠을 굴리면 지금 배율에서 가장 가까운 단계로 옮겨 간다.
 - 휠은 포인터 아래 texel을 붙잡는다. 배율이 1 이상이면 텍스처 왼쪽 위를 물리 픽셀에 맞춘다.
 - mip: 고르지 않았으면 `max(0, −log2(배율))`을 GPU 텍스처의 mip 범위로 자른 값이다. 고르면 그 mip을 mip 0 크기로 늘려 보인다. GPU에 올리지 않은 위쪽 mip이 있으면(`baseMip`) 그 수를 정보 글에 적는다.
 - 배경 바둑판은 화면에 고정이다. 칸 크기와 색은 사용자 설정이다. `Checkered`는 텍스처 자리에만, `Checkered (Fill)`은 전체에 그린다.

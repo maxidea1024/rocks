@@ -193,7 +193,6 @@ void TexturePreviewPanel::Release() noexcept {
     released_ = true;
     timer_.Reset();
     onInfoChanged_ = {};
-    onToolsChanged_ = {};
     commands_.Reset();
     if (args_.scenes != nullptr && !target_.IsNull()) {
         if (args_.textures != nullptr) {
@@ -214,10 +213,6 @@ void TexturePreviewPanel::Release() noexcept {
 
 void TexturePreviewPanel::SetOnInfoChanged(InfoChangedHandler&& handler) noexcept {
     onInfoChanged_ = Move(handler);
-}
-
-void TexturePreviewPanel::SetOnToolsChanged(InfoChangedHandler&& handler) noexcept {
-    onToolsChanged_ = Move(handler);
 }
 
 void TexturePreviewPanel::SetCommands(SharedPtr<ui::CommandList> commands) noexcept {
@@ -251,7 +246,6 @@ void TexturePreviewPanel::SetMipFixed(bool isFixed) noexcept {
 
     state_.fixedMip = isFixed;
     ViewChanged();
-    onToolsChanged_.ExecuteIfBound();
 }
 
 void TexturePreviewPanel::SetMip(uint32 mip) noexcept {
@@ -269,7 +263,6 @@ void TexturePreviewPanel::StepMip(int32 delta) noexcept {
     // 0 아래로는 가지 않는다(위쪽은 SetMip이 자른다).
     const int64 next = static_cast<int64>(ShownMip()) + delta;
     SetMip(static_cast<uint32>(math::Max(next, int64{0})));
-    onToolsChanged_.ExecuteIfBound();
 }
 
 void TexturePreviewPanel::SetExposure(float stops) noexcept {
@@ -292,9 +285,16 @@ void TexturePreviewPanel::SetFace(uint32 face) noexcept {
     }
 
     state_.face = face;
+    if (face != 0) {
+        chosenFace_ = face;
+    }
+
     UpdateContentSize();
     ViewChanged();
-    onToolsChanged_.ExecuteIfBound();
+}
+
+void TexturePreviewPanel::SetFaceFixed(bool isFixed) noexcept {
+    SetFace(isFixed ? chosenFace_ : 0);
 }
 
 void TexturePreviewPanel::SetDesaturated(bool isDesaturated) noexcept {
@@ -874,7 +874,7 @@ ui::PointerReply TexturePreviewPanel::OnPointerEvent(const ui::PointerEvent& eve
         const int32 steps = static_cast<int32>(wheelRemainder_);
         if (steps != 0) {
             wheelRemainder_ -= static_cast<float>(steps);
-            layout_.ZoomBy(steps, pixel);
+            layout_.ZoomBy(steps * TextureZoomWheelSteps, pixel);
             ViewChanged();
         }
 

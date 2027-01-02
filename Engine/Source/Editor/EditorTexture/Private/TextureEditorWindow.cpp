@@ -41,8 +41,8 @@ namespace rocks::editor {
 
 namespace {
 
-// 세부 탭의 몫이다(3장 1).
-constexpr float TextureEditorDetailsShare = 0.25f;
+// 세부 탭의 몫이다(3장 1 — UE 배치의 0.9 : 0.33).
+constexpr float TextureEditorDetailsShare = 0.33f / (0.9f + 0.33f);
 constexpr TextLiteral TextureEditorViewportText = Loc("TextureEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral TextureEditorDetailsText = Loc("TextureEditor.Tab.Details", "Details");
 constexpr StringView TextureWindowCaptureName = "TextureWindow.ppm";
@@ -127,11 +127,6 @@ Result<void> TextureEditorWindow::Build(const TextureEditorWindowArgs& args) noe
             self->window_->RequestToolBarRebuild();
         }
     }));
-    panel_->SetOnToolsChanged(Delegate<void()>::CreateLambda([self]() noexcept {
-        if (self->window_ != nullptr) {
-            self->window_->RequestToolBarRebuild();
-        }
-    }));
     return Result<void>::Success();
 }
 
@@ -167,8 +162,10 @@ Result<void> TextureEditorWindow::BuildPanel(const TextureEditorWindowArgs& args
         }
 
         TextureDimension dimension = TextureDimension::Texture2D;
-        panelArgs.channels = InitialTextureChannels(
-            *pointer.Value(), RenderTargetDimensionOf(type.Value(), dimension));
+        const bool isRenderTarget = RenderTargetDimensionOf(type.Value(), dimension);
+        panelArgs.channels = InitialTextureChannels(*pointer.Value(), isRenderTarget);
+        // render target에는 읽을 원본 파일이 없다.
+        showsReimport_ = !isRenderTarget && editor.reimport != nullptr;
     }
 
     auto panel =
@@ -183,14 +180,18 @@ Result<void> TextureEditorWindow::BuildPanel(const TextureEditorWindowArgs& args
     }
 
     panel_ = Move(panel.Value());
-    auto commands = MakeTextureEditorCommandList(allocator_, args.commandSet, *editor.bindings,
-                                                 panel_, *args.preferences);
+    auto commands = MakeTextureEditorCommandList(
+        allocator_, args.commandSet, *editor.bindings, panel_, *args.preferences,
+        {.reimport = showsReimport_ ? editor.reimport : nullptr,
+         .openSettings = args.openSettings,
+         .settings = editor.preview.settings});
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
 
     commands_ = Move(commands.Value());
     panel_->SetCommands(commands_);
+    preferences_ = args.preferences;
     return Result<void>::Success();
 }
 
@@ -269,7 +270,11 @@ Result<void> TextureEditorWindow::FillToolBar(ui::ToolBarBuilder& bar) noexcept 
     }
 
     return AppendTextureEditorToolBar(bar, allocator_,
-                                      {.panel = panel_, .commands = commands_, .shaper = shaper_});
+                                      {.panel = panel_,
+                                       .commands = commands_,
+                                       .shaper = shaper_,
+                                       .preferences = preferences_,
+                                       .showsReimport = showsReimport_});
 }
 
 bool TextureEditorWindow::SelfCheck(const PanelSelfCheckContext& context) const noexcept {
