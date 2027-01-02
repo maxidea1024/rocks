@@ -51,13 +51,14 @@ struct TryoutGameUiArgs {
 
 // Tryout의 게임 UI 그림이다(Docs/Design/RocksStrata 53.5a절). 게임 화면 UI(GameViewportUi)를 자기
 // 텍스처에 그리고, 게임 화면 요소가 그 텍스처를 장면 위에 합성한다. 화면 위젯, 화면에 놓이는 월드
-// 위젯, 디버그 글자가 함께 담긴다.
+// 위젯, 디버그 글자가 함께 담긴다. 월드 공간 위젯은 위젯마다 자기 텍스처에 그려 장면의 면에 입힌다.
 //
 // 사용 예(TryoutGameScreen):
 //   (void)ui.Attach(engine, *input.Viewport());     // 게임을 시작하기 전
 //   ... 창의 배치가 끝나고 그리기 목록을 만들기 전 ...
 //   (void)ui.Record(client, camera, view->PixelSize(), buffer);
 //   view->SetGameUi(ui.Texture());
+//   ui.ReleaseWorld(world);                         // World가 끝나기 직전마다
 //   ui.Detach();                                    // viewport를 놓기 전
 //
 // 스레드: 셸 UI 스레드 전용이다.
@@ -74,6 +75,10 @@ public:
     Result<void> Attach(Engine& engine, GameViewportUi& viewport) noexcept;
     // 단 것을 떼고 텍스처를 놓는다. viewport보다 먼저 부른다. 여러 번 불러도 된다.
     void Detach() noexcept;
+
+    // 끝나는 World의 월드 위젯에서 렌더러를 뗀다. 면이 장면에서 빠지고 텍스처를 놓는다. World가
+    // 부서지기 전에 부른다(EngineLoopHooks::OnWorldEnding). Detach한 뒤에 불러도 된다.
+    void ReleaseWorld(World& world) noexcept;
 
     // size(물리 픽셀) 크기의 게임 UI를 buffer에 쌓는다. 같은 버퍼에 뒤이어 쌓는 창이 Texture()를
     // 샘플할 수 있다. camera가 null이면 월드에 묶인 글자와 위젯을 보이지 않는다. 크기가 0이거나
@@ -102,6 +107,8 @@ private:
     // 글꼴 설정이 바뀌었거나 글리프 cache를 비웠으면 화면과 월드 위젯의 글자를 다시 셰이핑한다.
     void SyncFont(World* world) noexcept;
     Result<void> FitTexture(uint32 width, uint32 height) noexcept;
+    // 월드 공간 위젯 가운데 다시 그릴 것을 buffer에 쌓는다. 시점을 정한 뒤에 부른다.
+    Result<void> DrawWorldWidgets(World* world, ui::UiDrawBuffer& buffer) noexcept;
     // 월드에 묶인 위젯과 디버그 글자를 이 프레임의 시점에 놓는다.
     Result<void> PlaceWorldContent(World* world, const PlayerCamera* camera, IntVec2 size) noexcept;
 
@@ -119,7 +126,11 @@ private:
     uint64 fontGeneration_ = 0;
     // 글자를 다시 셰이핑하라고 월드 위젯에 아직 전하지 못했다.
     bool worldTextStale_ = false;
-    // 월드 위젯을 단 World다. 앞 World는 이미 부서졌을 수 있어 주소와 문맥만 견준다.
+    // 글리프 그림이 바뀐 것을 월드 위젯에 아직 전하지 못했다.
+    bool worldGlyphsStale_ = false;
+    // 월드 위젯을 그린 횟수다. 보관 표면이 프레임을 가른다.
+    uint64 worldFrame_ = 0;
+    // 월드 위젯을 단 World다. World가 끝나면 비운다(ReleaseWorld).
     World* world_ = nullptr;
     ContextId worldContext_{};
     bool drawn_ = false;
