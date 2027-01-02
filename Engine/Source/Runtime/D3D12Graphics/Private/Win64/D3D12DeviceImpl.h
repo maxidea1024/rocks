@@ -43,6 +43,7 @@
 #include "D3D12PixelFormats.h"
 #include "D3D12OnlineHeapPool.h"
 #include "D3D12ReadbackPool.h"
+#include "D3D12ResourceHeaps.h"
 #include <Platform/Memory.h>
 
 // D3D12 장치 구현의 선언이다. 정의는 기능별 파일에 나눈다.
@@ -212,6 +213,8 @@ struct BufferRecord {
     // placed 버퍼(CreatePlacedBuffer)면 그 transient heap이다. 메모리는 heap 소유이고, 회수 뒤
     // heap의 placed 수를 줄인다(GX12).
     SlotHandle heap;
+    // 나누어 쓰는 heap에 놓은 버퍼면 그 구간이다(RenderBase 6.7절).
+    HeapBlock block;
     // 차지하는 장치 메모리다. placed 버퍼는 heap이 세므로 비어 있다.
     CountedDeviceMemory counted;
 };
@@ -231,6 +234,8 @@ struct BufferViewRecord {
     uint32 stride = 0;
     // placed 버퍼의 view면 그 heap이다. view가 버퍼 자원을 붙드는 동안 heap도 놓지 않는다(GX12).
     SlotHandle heap;
+    // 나누어 쓰는 heap에 놓은 버퍼의 view면 그 구간이다. 버퍼를 먼저 놓아도 구간은 남는다.
+    HeapBlock block;
     // 가속 구조 view(Docs/Design/RayScene 2.5절)의 층과, 저장소 버퍼·구간·주소다.
     AccelerationStructureLevel level = AccelerationStructureLevel::Bottom;
     BufferHandle storage;
@@ -300,6 +305,8 @@ struct TextureRecord {
     // placed 텍스처(CreatePlacedTexture)면 그 transient heap이다(BufferRecord::heap, view는 비어
     // 있다).
     SlotHandle heap;
+    // 나누어 쓰는 heap에 놓은 텍스처면 그 구간이다(view는 비어 있다).
+    HeapBlock block;
     // 차지하는 장치 메모리다. placed 텍스처와 view는 비어 있다.
     CountedDeviceMemory counted;
 };
@@ -477,6 +484,8 @@ struct Retired {
     // placed 자원·placed 버퍼 view의 heap이다. 자원을 놓은 뒤 heap의 placed 수를 줄인다
     // (ReleasePlacement, GX12).
     SlotHandle heap;
+    // 나누어 쓰는 heap의 구간이다. 이 기록이 사라질 때 돌아간다.
+    HeapBlock block;
     // 이 기록이 사라질 때 장치 메모리의 합에서 빠진다.
     CountedDeviceMemory counted;
 };
@@ -954,8 +963,14 @@ private:
     // CreateTexture와 placement 질의가 함께 쓰는 desc 검사다(잠금 밖, 스레드 안전).
     TextureDescCheck CheckTextureDesc(const TextureDesc& desc, usize pixelBytes) const noexcept;
 
-    // 자원이 committed로 차지하는 바이트를 센다(잠금과 상관없다).
-    CountedDeviceMemory CountMemory(const D3D12_RESOURCE_DESC& resource, bool isStreamed) noexcept;
+    // 자원이 차지하는 바이트다(잠금과 상관없다). 장치가 모르면 0이다.
+    uint64 AllocationBytes(const D3D12_RESOURCE_DESC& resource) const noexcept;
+
+    // 오래 사는 자원을 만든다(잠금 안, RenderBase 6.7절). kind가 있고 받는 크기면 나누어 쓰는
+    // heap에 놓고 block에 구간을 둔다. 아니면 committed 자원이고 내용은 0이다.
+    HRESULT CreateOwnedResource(const D3D12_RESOURCE_DESC& resource, uint64 bytes,
+                                const ResourceHeapKind* kind, D3D12_RESOURCE_STATES state,
+                                ComRef<ID3D12Resource>& out, HeapBlock& block) noexcept;
 
     // 텍스처 desc의 D3D12 자원 설정이다(committed·placed·placement 질의가 같은 값을 쓴다).
     static D3D12_RESOURCE_DESC TextureResourceFor(const TextureDesc& desc) noexcept;
@@ -1405,14 +1420,15 @@ private:
     // heap은 placed 자원·view의 transient heap이다(회수 뒤 ReleasePlacement).
     template <class T>
     void Defer(ComRef<T>&& object, int64 srv, int64 rtv, int64 dsv = -1, SlotHandle heap = {},
-               CountedDeviceMemory&& counted = {}) noexcept {
+               CountedDeviceMemory&& counted = {}, HeapBlock&& block = {}) noexcept {
         ComRef<IUnknown> unknown;
         unknown.Attach(object.Detach());
-        RetireObject(Move(unknown), srv, rtv, dsv, heap, Move(counted));
+        RetireObject(Move(unknown), srv, rtv, dsv, heap, Move(counted), Move(block));
     }
 
     void RetireObject(ComRef<IUnknown>&& object, int64 srv, int64 rtv, int64 dsv = -1,
-                      SlotHandle heap = {}, CountedDeviceMemory&& counted = {}) noexcept;
+                      SlotHandle heap = {}, CountedDeviceMemory&& counted = {},
+                      HeapBlock&& block = {}) noexcept;
 
     // 살아 있는 자원이 모두 retire되어도 목록이 자라지 않도록 용량을 확보한다. Retire가 할당 실패로
     // GPU 사용 중인 자원을 놓는 경로를 없앤다.
@@ -1572,6 +1588,8 @@ private:
     // 만든 자원이 차지하는 장치 메모리다(QueryMemoryUsage). 자원 기록들이 가리키므로 표보다 먼저
     // 선언한다.
     DeviceMemoryCounter memoryCounter_;
+    // 읽기 전용 텍스처와 버퍼를 놓는 heap이다. 자원 기록들이 구간을 가지므로 표보다 먼저 선언한다.
+    ResourceHeaps resourceHeaps_;
     String adapterName_;
     String lastError_;
     SlotArray<BufferRecord> buffers_;

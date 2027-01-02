@@ -31,10 +31,21 @@ Result<void> GpuPageAllocator::Reset(uint64 capacity) noexcept {
 }
 
 Result<GpuPageAllocation> GpuPageAllocator::Allocate(uint64 size, uint64 alignment) noexcept {
+    return AllocateIn(size, alignment, false);
+}
+
+Result<GpuPageAllocation> GpuPageAllocator::AllocateBestFit(uint64 size,
+                                                            uint64 alignment) noexcept {
+    return AllocateIn(size, alignment, true);
+}
+
+Result<GpuPageAllocation> GpuPageAllocator::AllocateIn(uint64 size, uint64 alignment,
+                                                       bool bestFit) noexcept {
     if (size == 0 || !IsPowerOfTwo(alignment)) {
         return Result<GpuPageAllocation>::Failure(ErrorCode::InvalidArgument);
     }
 
+    usize chosen = free_.Size();
     for (usize index = 0; index < free_.Size(); ++index) {
         const Range range = free_[index];
         const uint64 aligned = (range.offset + alignment - 1) & ~(alignment - 1);
@@ -43,24 +54,35 @@ Result<GpuPageAllocation> GpuPageAllocator::Allocate(uint64 size, uint64 alignme
             continue;
         }
 
-        GpuPageAllocation allocation;
-        allocation.offset = aligned;
-        allocation.size = size;
-        allocation.reservedOffset = range.offset;
-        allocation.reservedSize = aligned - range.offset + size;
-        const uint64 rest = range.size - allocation.reservedSize;
-        if (rest == 0) {
-            auto removed = free_.TryRemoveAt(index);
-            (void)removed;
-        } else {
-            free_[index] = Range{range.offset + allocation.reservedSize, rest};
+        if (chosen == free_.Size() || range.size < free_[chosen].size) {
+            chosen = index;
         }
 
-        used_ += allocation.reservedSize;
-        return Result<GpuPageAllocation>::Success(allocation);
+        if (!bestFit) {
+            break;
+        }
     }
 
-    return Result<GpuPageAllocation>::Failure(ErrorCode::CapacityExceeded);
+    if (chosen == free_.Size()) {
+        return Result<GpuPageAllocation>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const Range range = free_[chosen];
+    GpuPageAllocation allocation;
+    allocation.offset = (range.offset + alignment - 1) & ~(alignment - 1);
+    allocation.size = size;
+    allocation.reservedOffset = range.offset;
+    allocation.reservedSize = allocation.offset - range.offset + size;
+    const uint64 rest = range.size - allocation.reservedSize;
+    if (rest == 0) {
+        auto removed = free_.TryRemoveAt(chosen);
+        (void)removed;
+    } else {
+        free_[chosen] = Range{range.offset + allocation.reservedSize, rest};
+    }
+
+    used_ += allocation.reservedSize;
+    return Result<GpuPageAllocation>::Success(allocation);
 }
 
 void GpuPageAllocator::Free(const GpuPageAllocation& allocation) noexcept {

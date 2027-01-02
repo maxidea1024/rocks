@@ -642,15 +642,17 @@ Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<co
         const D3D12_RESOURCE_STATES state =
             acceleration ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
                          : D3D12_RESOURCE_STATE_COMMON;
-        const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_DEFAULT);
-        // CREATE_NOT_ZEROED를 주지 않는다. CreateZeroedBuffer의 내용이 0인 것은 이 때문이다.
-        if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &resource, state,
-                                                    nullptr,
-                                                    IID_PPV_ARGS(record.resource.Out())))) {
-            return FailWith<BufferHandle>("buffer creation failed");
+        // 내용이 0이어야 하는 버퍼는 heap에 놓지 않는다. 나머지는 초기 데이터나 빌드가 모두 채운다.
+        const ResourceHeapKind kind =
+            acceleration ? ResourceHeapKind::AccelerationStructures : ResourceHeapKind::Buffers;
+        const uint64 bytes = AllocationBytes(resource);
+        const HRESULT created = CreateOwnedResource(resource, bytes, zeroed ? nullptr : &kind,
+                                                    state, record.resource, record.block);
+        if (FAILED(created)) {
+            return FailWith<BufferHandle>("buffer creation", created);
         }
 
-        record.counted = CountMemory(resource, false);
+        record.counted = CountedDeviceMemory(memoryCounter_, bytes, false);
     }
 
     record.address = record.resource->GetGPUVirtualAddress();
@@ -791,6 +793,7 @@ Result<BufferViewHandle> D3D12Device::CreateBufferView(BufferHandle handle,
                             ? GetPixelFormatInfo(desc.format).shaderType
                             : PixelShaderType::None;
     record.heap = buffer->heap;
+    record.block = buffer->block.Share();
     if (acceleration) {
         record.level = desc.level;
         record.storage = handle;
@@ -955,7 +958,7 @@ Result<TextureHandle> D3D12Device::CreateTextureLocked(const TextureDesc& desc,
     record.sampler = sampler.Value();
     record.requestedSampler = desc.sampler;
     record.comparison = desc.sampler.comparison;
-    const D3D12_RESOURCE_DESC resource = TextureResourceFor(desc);
+    D3D12_RESOURCE_DESC resource = TextureResourceFor(desc);
     // 최적화 clear 값은 두지 않는다. 패스마다 clear 색이 다르므로 값을 두면 매번 불일치 경고가
     // 쌓인다.
     // 렌더 타깃·깊이 타깃은 셰이더 읽기 상태(ResourceAccess::SrvGraphics와 같은 PSR|NPSR)로
@@ -984,14 +987,16 @@ Result<TextureHandle> D3D12Device::CreateTextureLocked(const TextureDesc& desc,
 
         record.heap = placement->heap;
     } else {
-        const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_DEFAULT);
-        if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &resource,
-                                                    initialState, nullptr,
-                                                    IID_PPV_ARGS(record.resource.Out())))) {
-            return FailWith<TextureHandle>("texture creation failed");
+        ResourceHeapKind kind = ResourceHeapKind::Textures;
+        const bool shared = ChooseTextureHeap(resource, GetPixelFormatInfo(desc.format), kind);
+        const uint64 bytes = AllocationBytes(resource);
+        const HRESULT created = CreateOwnedResource(resource, bytes, shared ? &kind : nullptr,
+                                                    initialState, record.resource, record.block);
+        if (FAILED(created)) {
+            return FailWith<TextureHandle>("texture creation", created);
         }
 
-        record.counted = CountMemory(resource, desc.isStreamed);
+        record.counted = CountedDeviceMemory(memoryCounter_, bytes, desc.isStreamed);
     }
 
     auto committed =
@@ -1420,7 +1425,8 @@ void D3D12Device::Retire(BufferHandle handle) noexcept {
     }
     // placed 버퍼는 heap 구간 목록에서 빼고, 자원을 놓은 뒤 heap의 placed 수를 줄인다(GX12).
     ForgetPlaced(record->heap, handle.slot);
-    Defer(Move(record->resource), -1, -1, -1, record->heap, Move(record->counted));
+    Defer(Move(record->resource), -1, -1, -1, record->heap, Move(record->counted),
+          Move(record->block));
     auto removed = buffers_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1440,7 +1446,8 @@ void D3D12Device::Retire(BufferViewHandle handle) noexcept {
     if (record->cpuDescriptor >= 0) {
         cpuUavs_.Free(static_cast<uint32>(record->cpuDescriptor));
     }
-    Defer(Move(record->resource), record->descriptor, -1, -1, record->heap);
+    Defer(Move(record->resource), record->descriptor, -1, -1, record->heap, {},
+          Move(record->block));
     auto removed = bufferViews_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1481,7 +1488,7 @@ void D3D12Device::RetireTextureRecord(SlotHandle slot, TextureRecord& record) no
     Defer(Move(record.resource), record.hasSrv ? static_cast<int64>(record.srv) : int64{-1},
           record.renderTarget ? static_cast<int64>(record.rtv) : int64{-1},
           record.depthTarget ? static_cast<int64>(record.dsv) : int64{-1}, record.heap,
-          Move(record.counted));
+          Move(record.counted), Move(record.block));
     auto removed = textures_.TryRemove(slot);
     (void)removed;
 }

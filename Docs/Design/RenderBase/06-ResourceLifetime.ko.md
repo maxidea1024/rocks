@@ -136,3 +136,41 @@ Core `ErrorCode::CorruptData`가 생기며 에셋 계열이 읽기 손상을 `In
 | `MakePlatformTextureSource`(WorldIntegration, 18.5절 8항) | 모르는 차원·PixelFormat 번호·샘플러 enum·swizzle, mip 배열 수 ≠ numMips, 빈 bulk ref | `InvalidArgument` → `CorruptData`. `TextureRenderCache`의 `TextureRenderInfo::error`도 그대로 이 값이다 |
 
 바꾸지 않은 것: 장치 `CreateShader`의 바인딩 layout·GLES 헤더 decode 실패는 장치 계약상 desc 입력 오류라 `InvalidArgument` 그대로다(장치는 파일을 읽지 않는다 — 쿠킹 byte의 손상은 그 전에 `ShaderSet`이 `CorruptEntry`로 거른다). ShaderCore decode 함수는 `ShaderReadStatus`(`CorruptPackage`·`UnsupportedVersion`)를 돌려주며 `ErrorCode`가 없다.
+
+### 6.7 자원을 나누어 놓는 heap(개정 139)
+
+D3D12에서 자원마다 `CreateCommittedResource`를 부르면 드라이버가 그때마다 메모리를 잡는다. 자원을 많이 만드는 프레임은 그만큼 멈춘다. 데모에서 골짜기를 켜기 시작하면 렌더 스레드가 1–2초 섰고, 스택 표본은 거의 모두 이 호출 안이었다.
+
+3070 Ti에서 자원 하나를 만드는 시간이다(ms, 세 번 잰 범위, 다른 빌드가 도는 중).
+
+| 자원 | committed | committed, `CREATE_NOT_ZEROED` | heap에 놓기(heap 만들기 포함) |
+|---|---|---|---|
+| 256 BC7 텍스처 | 0.26–0.35 | 0.29–0.33 | 0.02–0.03 |
+| 1024 BC7 텍스처 | 0.43–0.75 | 0.40–0.66 | 0.09–0.17 |
+| 2048 BC7 텍스처 | 0.64–1.77 | 0.63–1.78 | 0.29–0.65 |
+| 64 KiB 버퍼 | 0.25–0.40 | 0.26–0.29 | 0.014 |
+
+0으로 채우는 것은 CPU 시간에 거의 영향이 없다. 비용은 자원마다 하는 할당이다. heap에 놓는 시간은 대부분 heap을 만드는 시간이다(64 MiB 하나에 3–7 ms).
+
+**규칙(UE `D3D12RHI/Private/D3D12Allocation.cpp`, `D3D12PoolAllocator.cpp`).** 오래 사는 자원을 큰 heap 안에 `CreatePlacedResource`로 놓는다.
+
+| heap | 크기 | 정렬 | 받는 자원 |
+|---|---|---|---|
+| 작은 텍스처 | 4 MiB | 4 KiB | 읽기 전용이고 가장 큰 mip이 4 KiB 타일 16개 안인 텍스처 |
+| 텍스처 | 64 MiB | 64 KiB | 그 밖의 읽기 전용 텍스처, 64 MiB까지 |
+| 버퍼 | 32 MiB | 64 KiB | 버퍼, 16 MiB까지 |
+| 가속 구조 | 32 MiB | 64 KiB | 가속 구조 저장소, 16 MiB까지. 상주 우선순위를 높인다 |
+
+- 장부는 Graphics의 `GpuPagePool`이다. 많이 찬 페이지부터 보고, 페이지 안에서는 들어가는 가장 작은 빈 구간을 쓴다. D3D12의 `ResourceHeaps`가 페이지마다 heap을 갖는다.
+- heap은 `CREATE_NOT_ZEROED`로 만든다. 그래서 내용을 모두 채우는 자원만 놓는다: 초기 데이터가 있는 텍스처와 버퍼, 그리기 전에 모든 mip을 채우는 `deferredContents` 텍스처, 빌드가 채우는 가속 구조.
+- `CreateZeroedBuffer`는 committed로 만들고 0으로 채운다. 렌더 타깃, 깊이, 셰이더가 쓰는 텍스처도 committed다(UE의 RT·UAV 풀도 기본 크기가 0이다). 크기를 넘는 자원도 그렇다.
+- 구간은 자원을 회수할 때 함께 회수 목록에 들어가 두 queue의 fence가 끝난 뒤 돌아온다(`HeapBlock`). 버퍼 view는 버퍼 자원을 붙들므로 구간도 함께 붙든다.
+- 비고 나서 제출 1024번 동안 쓰지 않은 heap은 놓는다(UE는 20프레임). 메모리가 모자라 만들지 못하면 빈 heap을 모두 놓고 한 번 더 해 본다.
+- `DeviceMemoryUsage`의 값은 지금처럼 자원의 할당 크기다. heap이 잡고 있지만 쓰지 않는 몫은 `unusedHeapBytes`로 따로 준다. `TextureAllocationBytes`는 작은 텍스처에서 4 KiB 단위로 답한다.
+
+**UE와 다른 것.**
+- 읽기 전용 버퍼: UE는 큰 버퍼 하나를 16 byte 단위로 나누어 쓴다. Rocks는 버퍼마다 상태를 추적하므로 모두 placed 자원이다. 64 KiB보다 작은 버퍼도 64 KiB를 쓴다(committed와 같다).
+- 셰이더가 쓰는 텍스처: UE는 committed에도 `CREATE_NOT_ZEROED`를 준다. 위 표대로 얻는 것이 없고, 0에 기대는 곳이 드러나지 않은 채 깨질 수 있어 주지 않는다.
+- 조각 모음과, 버퍼 heap을 작업 스레드에서 미리 만드는 것은 없다. `unusedHeapBytes`와 heap을 만드는 시간을 잰 뒤에 정한다.
+
+**시험.** EngineTests `GpuPagePool_*`(페이지를 더하는 때, 고르는 순서, 오래 빈 페이지), `GpuPageAllocator_BestFitTakesTheSmallestHole`. Sandbox `--self-test`의 `RunResourceHeapChecks`(걸러 놓고 다시 만든 자원들의 내용, view가 구간을 붙드는 것, 0으로 채운 버퍼, 검증 오류 0).

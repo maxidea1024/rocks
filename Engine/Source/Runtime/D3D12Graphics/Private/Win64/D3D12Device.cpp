@@ -15,11 +15,11 @@ constexpr uint64 AllocatorWaitEvery = 600;
 } // namespace
 
 D3D12Device::D3D12Device(Allocator& allocator) noexcept
-    : adapterName_(allocator), lastError_(allocator), buffers_(allocator), textures_(allocator),
-      pipelines_(allocator), swapChains_(allocator), heaps_(allocator), retired_(allocator),
-      rtvs_(allocator), dsvs_(allocator), srvs_(allocator), samplers_(allocator),
-      geometryDescs_(allocator), preparedBuilds_(allocator), buildRanges_(allocator),
-      allocators_(allocator), messageScratch_(allocator),
+    : resourceHeaps_(allocator), adapterName_(allocator), lastError_(allocator),
+      buffers_(allocator), textures_(allocator), pipelines_(allocator), swapChains_(allocator),
+      heaps_(allocator), retired_(allocator), rtvs_(allocator), dsvs_(allocator), srvs_(allocator),
+      samplers_(allocator), geometryDescs_(allocator), preparedBuilds_(allocator),
+      buildRanges_(allocator), allocators_(allocator), messageScratch_(allocator),
       timeline_(allocator, NewDeviceEpoch(), QueueKind::Graphics),
       computeTimeline_(allocator, timeline_.DeviceEpoch(), QueueKind::AsyncCompute),
       computeAllocators_(allocator), computeTimestamps_(allocator), allocator_(allocator),
@@ -86,6 +86,14 @@ D3D12Device::~D3D12Device() {
     buffers_.Clear();
     // placed 자원을 모두 놓은 뒤 heap을 놓는다(GX12).
     heaps_.Clear();
+    if (resourceHeaps_.HeapsCreated() != 0) {
+        Log::Info(LogGraphicsD3D12,
+                  "D3D12 placed {Resources} textures and buffers in shared heaps ({Heaps} heaps "
+                  "created)",
+                  resourceHeaps_.Placements(), resourceHeaps_.HeapsCreated());
+    }
+
+    resourceHeaps_.Clear();
     // 자원을 놓는 동안 나온 메시지(GPU가 쓰는 자원 파괴 등)는 뒤에 세어 줄 호출이 없다 — 지금
     // 로그로 남긴다.
     DrainValidationMessages();
@@ -177,6 +185,7 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
     // 쓴다(UE D3D12Adapter.cpp:1101–1107).
     ComRef<ID3D12Device8> device8;
     heapNotZeroed_ = SUCCEEDED(device_.TryQueryAs(device8));
+    resourceHeaps_.Initialize(device_.Get(), heapNotZeroed_);
 
     // 이름은 진단용이라 읽지 못해도(빈 이름) 장치 생성은 계속한다.
     adapter_ = Move(adapter);
@@ -923,11 +932,13 @@ void* D3D12Device::Scratch(SIZE_T length) const noexcept {
 }
 
 void D3D12Device::RetireObject(ComRef<IUnknown>&& object, int64 srv, int64 rtv, int64 dsv,
-                               SlotHandle heap, CountedDeviceMemory&& counted) noexcept {
+                               SlotHandle heap, CountedDeviceMemory&& counted,
+                               HeapBlock&& block) noexcept {
     Retired entry;
     entry.object = Move(object);
     entry.counted = Move(counted);
     entry.counted.BeginRetiring();
+    entry.block = Move(block);
     // 제출된 작업은 모두 signal 뒤에 있으므로 마지막 signal 값이 끝나면 더 쓰지 않는다. 기록
     // 중이면 아직 제출하지 않은 프레임이 쓸 수 있으므로 그 프레임의 signal 값을 EndFrame에서
     // 정한다.
@@ -1004,6 +1015,8 @@ void D3D12Device::ProcessRetired() noexcept {
             ReleasePlacement(heap);
         }
     }
+
+    resourceHeaps_.Trim(fenceValue_);
 }
 
 } // namespace rocks::graphics::d3d12

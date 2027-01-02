@@ -20,6 +20,7 @@
 #include "RenderGraphSelfTest.h"
 #include "RenderLaneSelfTest.h"
 #include "RenderUtilitySelfTest.h"
+#include "ResourceHeapSelfTest.h"
 #include "InstanceCullingSelfTest.h"
 #include "LensDistortionSelfTest.h"
 #include "LightGridSelfTest.h"
@@ -1120,6 +1121,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunRenderUtilityChecks(name, device, result.triangle.GetAllocator());
     // transient heap·placed 자원·aliasing 획득(GX12): 같은 heap 구간의 렌더 타깃·버퍼 이어 쓰기.
     failures += RunTransientHeapChecks(name, device, result.triangle.GetAllocator());
+    // 나누어 쓰는 heap(RenderBase 6.7절): 텍스처·버퍼를 섞어 놓고 다시 만들어도 내용이 겹치지 않음.
+    failures += RunResourceHeapChecks(name, device, result.triangle.GetAllocator());
     // GPU 계측(GX9): timestamp 쌍·slot 재사용·calibration·debug marker.
     failures += RunTimingChecks(name, device, renderer, result.triangle.GetAllocator());
     // 감시 재컴파일(ShaderSystem 16.3절 SSD78): 시험 루트 원문을 고쳐 쓰고 교체·픽셀·실패 유지.

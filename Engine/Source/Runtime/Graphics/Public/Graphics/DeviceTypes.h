@@ -1532,6 +1532,9 @@ struct DeviceMemoryUsage {
     uint64 retiringStreamedBytes = 0;
     // 그 밖의 텍스처, 버퍼, transient heap, 가속 구조다.
     uint64 otherBytes = 0;
+    // 자원을 나누어 놓는 heap이 잡고 있지만 지금 자원이 쓰지 않는 몫이다. 위의 값에 들지 않는다.
+    // 다음 자원이 이 자리를 쓰고, 오래 비면 장치가 놓는다. D3D12만 센다(다른 장치는 0이다).
+    uint64 unusedHeapBytes = 0;
 };
 
 // 업로드 경로 진단이다(RenderBase GX8).

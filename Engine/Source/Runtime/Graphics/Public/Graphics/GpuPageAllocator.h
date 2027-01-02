@@ -43,7 +43,10 @@ public:
     // 들어갈 빈 구간이 없으면 CapacityExceeded, 빈 구간 목록을 늘리지 못하면 그 오류다.
     Result<GpuPageAllocation> Allocate(uint64 size, uint64 alignment) noexcept;
 
-    // Allocate가 준 구간을 돌려준다.
+    // Allocate와 같지만 들어가는 가장 작은 빈 구간을 쓴다. 큰 빈자리를 남겨 두려는 것이다.
+    Result<GpuPageAllocation> AllocateBestFit(uint64 size, uint64 alignment) noexcept;
+
+    // Allocate나 AllocateBestFit이 준 구간을 돌려준다.
     void Free(const GpuPageAllocation& allocation) noexcept;
 
     uint64 Capacity() const noexcept {
@@ -68,6 +71,8 @@ private:
         uint64 offset = 0;
         uint64 size = 0;
     };
+
+    Result<GpuPageAllocation> AllocateIn(uint64 size, uint64 alignment, bool bestFit) noexcept;
 
     // offset 순 빈 구간이다.
     Array<Range> free_;

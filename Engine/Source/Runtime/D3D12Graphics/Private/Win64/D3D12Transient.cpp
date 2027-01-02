@@ -56,23 +56,6 @@ bool PlacedRangesOverlap(const PlacedRange& first, const PlacedRange& second) no
 // GetResourceAllocationInfo가 잘못된 설정에 돌려주는 크기다.
 constexpr uint64 InvalidAllocationBytes = NumericLimits<uint64>::Max();
 
-// heap이 그래픽 메모리에서 늦게 밀려나게 한다. 하위 16비트는 같은 등급 안의 순서이고 큰 heap이
-// 앞선다(크기 / 10 MiB — Windows의 기본 순서와 같다). 실패하면 기본 우선순위로 둔다.
-void PreferResidency(ID3D12Device* device, ID3D12Pageable* heap, uint64 bytes) noexcept {
-    ComRef<ID3D12Device1> device1;
-    if (FAILED(device->QueryInterface(IID_PPV_ARGS(device1.Out())))) {
-        return;
-    }
-
-    constexpr uint64 SizeStep = 10ull << 20;
-    constexpr uint64 MaxSizeRank = 0xffffu;
-    const uint64 steps = bytes / SizeStep;
-    const uint32 rank = static_cast<uint32>(steps < MaxSizeRank ? steps : MaxSizeRank);
-    const auto priority = static_cast<D3D12_RESIDENCY_PRIORITY>(
-        static_cast<uint32>(D3D12_RESIDENCY_PRIORITY_HIGH) | rank);
-    (void)device1->SetResidencyPriority(1, &heap, &priority);
-}
-
 } // namespace
 
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation).
@@ -156,13 +139,44 @@ void D3D12Device::ReleasePlacement(SlotHandle slot) noexcept {
     }
 }
 
-CountedDeviceMemory D3D12Device::CountMemory(const D3D12_RESOURCE_DESC& resource,
-                                             bool isStreamed) noexcept {
-    // 이미 만든 자원과 같은 설정이라 크기를 모른다는 답은 오지 않는다. 오면 세지 않는다.
+uint64 D3D12Device::AllocationBytes(const D3D12_RESOURCE_DESC& resource) const noexcept {
     const D3D12_RESOURCE_ALLOCATION_INFO info = device_->GetResourceAllocationInfo(0, 1, &resource);
-    return CountedDeviceMemory(memoryCounter_,
-                               info.SizeInBytes != InvalidAllocationBytes ? info.SizeInBytes : 0,
-                               isStreamed);
+    return info.SizeInBytes != InvalidAllocationBytes ? info.SizeInBytes : 0;
+}
+
+HRESULT D3D12Device::CreateOwnedResource(const D3D12_RESOURCE_DESC& resource, uint64 bytes,
+                                         const ResourceHeapKind* kind, D3D12_RESOURCE_STATES state,
+                                         ComRef<ID3D12Resource>& out, HeapBlock& block) noexcept {
+    const auto create = [&]() noexcept -> HRESULT {
+        if (kind == nullptr || !resourceHeaps_.Accepts(*kind, bytes)) {
+            // 내용이 0이어야 하는 버퍼(CreateZeroedBuffer)가 이 길로 온다. 그래서
+            // CREATE_NOT_ZEROED를 주지 않는다.
+            D3D12_RESOURCE_DESC committed = resource;
+            committed.Alignment = 0;
+            const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_DEFAULT);
+            return device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &committed, state,
+                                                    nullptr, IID_PPV_ARGS(out.Out()));
+        }
+
+        HRESULT failure = S_OK;
+        auto placed = resourceHeaps_.Place(*kind, bytes, failure);
+        if (!placed) {
+            return FAILED(failure) ? failure : E_OUTOFMEMORY;
+        }
+
+        const HRESULT created =
+            device_->CreatePlacedResource(placed.Value().heap, placed.Value().offset, &resource,
+                                          state, nullptr, IID_PPV_ARGS(out.Out()));
+        if (SUCCEEDED(created)) {
+            block = Move(placed.Value().block);
+        }
+
+        return created;
+    };
+
+    const HRESULT created = create();
+    // 메모리가 모자라면 비어 있는 heap을 놓고 한 번 더 해 본다.
+    return created == E_OUTOFMEMORY && resourceHeaps_.TrimAll() ? create() : created;
 }
 
 // 스레드 안전하다(아래 GetTexturePlacement와 같다). 이쪽은 Sampled 텍스처도 답한다.
@@ -175,15 +189,19 @@ Result<uint64> D3D12Device::TextureAllocationBytes(const TextureDesc& desc) cons
         return Result<uint64>::Failure(check.code);
     }
 
-    const D3D12_RESOURCE_DESC resource = TextureResourceFor(empty);
-    const D3D12_RESOURCE_ALLOCATION_INFO info = device_->GetResourceAllocationInfo(0, 1, &resource);
-    return info.SizeInBytes != InvalidAllocationBytes
-               ? Result<uint64>::Success(info.SizeInBytes)
-               : Result<uint64>::Failure(ErrorCode::Unsupported);
+    // 만들 때와 같은 정렬로 묻는다(작은 텍스처는 4 KiB 단위다).
+    D3D12_RESOURCE_DESC resource = TextureResourceFor(empty);
+    ResourceHeapKind kind = ResourceHeapKind::Textures;
+    (void)ChooseTextureHeap(resource, GetPixelFormatInfo(empty.format), kind);
+    const uint64 bytes = AllocationBytes(resource);
+    return bytes != 0 ? Result<uint64>::Success(bytes)
+                      : Result<uint64>::Failure(ErrorCode::Unsupported);
 }
 
 DeviceMemoryUsage D3D12Device::QueryMemoryUsage() const noexcept {
-    return memoryCounter_.Usage();
+    DeviceMemoryUsage usage = memoryCounter_.Usage();
+    usage.unusedHeapBytes = resourceHeaps_.UnusedBytes();
+    return usage;
 }
 
 uint64 D3D12Device::QueryMemoryBudget() const noexcept {
