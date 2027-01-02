@@ -20,12 +20,28 @@ public sealed record CompileStoreSettings(string Directory, CompileStoreMode Mod
 
     public const string MaximumVariable = "ROCKS_COMPILE_STORE_MAX_GB";
 
+    public const string MinimumFreeVariable = "ROCKS_COMPILE_STORE_MIN_FREE_GB";
+
     private const long Gibibyte = 1L << 30;
 
-    private const int DefaultMaximumGibibytes = 32;
+    private const int DefaultMaximumGibibytes = 100;
+
+    private const int DefaultMinimumFreeGibibytes = 200;
+
+    // 작은 드라이브에서는 200 GiB를 남기면 저장소를 쓸 수 없다. 드라이브 크기의 이만큼만 남긴다.
+    private const int DefaultMinimumFreeDivisor = 5;
 
     /// <summary>저장소가 차지할 수 있는 크기(byte)다. 넘으면 오래 쓰지 않은 것부터 지운다.</summary>
     public long MaximumBytes { get; init; } = DefaultMaximumGibibytes * Gibibyte;
+
+    /// <summary>
+    /// 저장소가 있는 드라이브에 남길 빈 공간(byte)이다. 이보다 적으면 새 결과를 넣지 않는다. 있는 것은 계속 받는다. null이면 200 GiB와 드라이브 크기의 5분의 1
+    /// 가운데 작은 쪽이다.
+    /// </summary>
+    public long? MinimumFreeBytes { get; init; }
+
+    /// <summary>드라이브의 빈 공간을 재는 함수다(시험이 주입한다).</summary>
+    internal Func<string, StoreSpace?> Space { get; init; } = StoreSpace.Of;
 
     /// <summary>이보다 오래 쓰지 않은 것은 크기와 무관하게 지운다.</summary>
     public TimeSpan Retention { get; init; } = TimeSpan.FromDays(14);
@@ -53,20 +69,31 @@ public sealed record CompileStoreSettings(string Directory, CompileStoreMode Mod
             return null;
         }
 
-        long maximum = DefaultMaximumGibibytes;
-        if (Environment.GetEnvironmentVariable(MaximumVariable) is { Length: > 0 } text &&
-            (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out maximum) || maximum is < 1 or > 4096))
-        {
-            throw new ArgumentException($"{MaximumVariable} must be a whole number of GiB from 1 to 4096 (got '{text}').");
-        }
-
+        long maximum = Gibibytes(MaximumVariable, 1) ?? DefaultMaximumGibibytes * Gibibyte;
+        long? minimumFree = Gibibytes(MinimumFreeVariable, 0);
         string directory = Environment.GetEnvironmentVariable(DirectoryVariable) is { Length: > 0 } chosen ? chosen : DefaultDirectory(root);
         if (!Path.IsPathFullyQualified(directory))
         {
             throw new ArgumentException($"{DirectoryVariable} must be an absolute path (got '{directory}').");
         }
 
-        return new(DirectoryPath.Full(directory), mode) { MaximumBytes = maximum * Gibibyte };
+        return new(DirectoryPath.Full(directory), mode) { MaximumBytes = maximum, MinimumFreeBytes = minimumFree };
+    }
+
+    /// <summary>새 결과를 넣을 만큼 드라이브에 빈 공간이 있는가다. 잴 수 없으면 넣는다(쓰기가 실패하면 그때 그만둔다).</summary>
+    internal bool HasRoom() => Space(Directory) is not StoreSpace space ||
+        space.Free >= (MinimumFreeBytes ?? Math.Min(DefaultMinimumFreeGibibytes * Gibibyte, space.Total / DefaultMinimumFreeDivisor));
+
+    private static long? Gibibytes(string variable, int minimum)
+    {
+        const int Maximum = 4096;
+        if (Environment.GetEnvironmentVariable(variable) is not { Length: > 0 } text)
+        {
+            return null;
+        }
+
+        return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long value) && value >= minimum && value <= Maximum ? value * Gibibyte
+            : throw new ArgumentException($"{variable} must be a whole number of GiB from {minimum} to {Maximum} (got '{text}').");
     }
 
     /// <summary>

@@ -66,6 +66,14 @@ internal static class CompileStoreTests
         Check(CompileStoreSettings.FromEnvironment(main, "off") is null && CompileStoreSettings.FromEnvironment(main, "on")!.Mode == CompileStoreMode.On &&
             CompileStoreSettings.FromEnvironment(main, "read")!.Mode == CompileStoreMode.Read &&
             CompileStoreSettings.FromEnvironment(main, "verify")!.Mode == CompileStoreMode.Verify, "modes");
+        const long Gibibyte = 1L << 30;
+        StoreSpace space = new(200 * Gibibyte, 2000 * Gibibyte);
+        CompileStoreSettings room = new(expected, CompileStoreMode.On) { Space = _ => space };
+        Check(room.MaximumBytes == 100 * Gibibyte && room.HasRoom() && !(room with { Space = _ => space with { Free = space.Free - 1 } }).HasRoom(), "a large drive keeps 200 GiB free");
+        Check((room with { Space = _ => new(60 * Gibibyte, 300 * Gibibyte) }).HasRoom() && !(room with { Space = _ => new(59 * Gibibyte, 300 * Gibibyte) }).HasRoom(),
+            "a small drive keeps a fifth free");
+        Check((room with { MinimumFreeBytes = 0, Space = _ => default(StoreSpace) }).HasRoom() && (room with { Space = _ => null }).HasRoom(), "no minimum, and an unknown drive");
+        Check(StoreSpace.Of(Path.Combine(folder, "not", "there")) is StoreSpace drive && drive.Free > 0 && drive.Total >= drive.Free, "the drive of a folder that does not exist yet");
         try
         {
             CompileStoreSettings.FromEnvironment(main, "ON");
@@ -158,7 +166,7 @@ internal static class CompileStoreTests
 
     private static void MetadataResults(string folder)
     {
-        var settings = new CompileStoreSettings(Path.Combine(folder, "store"), CompileStoreMode.On);
+        var settings = new CompileStoreSettings(Path.Combine(folder, "store"), CompileStoreMode.On) { MinimumFreeBytes = 0 };
         string near = Path.Combine(folder, "near");
         string far = Path.Combine(folder, "far 사본");
         string nearOut = Path.Combine(near, "out", "one-debug");
@@ -479,6 +487,12 @@ internal static class CompileStoreTests
         Check(failing.RestoredActions == 0 && failing.CompileStore!.Errors >= compiles && failing.CompileStore.Published == 0, "file errors must not fail the build");
         NativeBuildResult denied = await first.Another("denied").BuildAsync(new() { EntryReady = _ => throw new UnauthorizedAccessException("fixture") });
         Check(denied.RestoredActions == compiles && denied.CompileStore!.Errors == 0, "a build that restores everything writes nothing");
+        // 드라이브가 차 가면 새 것은 넣지 않고, 이미 있는 것은 계속 받는다.
+        Workspace full = first.Another("low space");
+        full.Limit(_ => new(1, 1000));
+        File.AppendAllText(Path.Combine(full.Root, "lib", "single.cpp"), "int LowSpace() noexcept { return 7; }\n");
+        NativeBuildResult low = await full.BuildAsync();
+        Check(low.RestoredActions == compiles - 1 && low.CompileStore!.Published == 0 && low.CompileStore.Errors == 0, "a drive with little space: " + low.CompileStore!.Summary(CompileStoreMode.On));
         // 저장소 자리에 파일이 있어도 빌드는 된다.
         string blocked = Path.Combine(folder, "blocked store");
         File.WriteAllText(blocked, "");
@@ -543,7 +557,7 @@ internal static class CompileStoreTests
             string header = Path.Combine(Root, "lib", "Lib.h");
             File.AppendAllText(header, "#if __has_include(<Optional.h>)\nstruct OnlyWithOptional { int value; };\n#endif\n");
             File.AppendAllText(Path.Combine(Root, "lib", "defined.cpp"), "#pragma message(\"store fixture\")\n");
-            Request = Request with { CompileStore = new(store, CompileStoreMode.On) };
+            Request = Request with { CompileStore = new(store, CompileStoreMode.On) { MinimumFreeBytes = 0 } };
         }
 
         public string Root { get; }
@@ -559,6 +573,8 @@ internal static class CompileStoreTests
         public Workspace Another(string name) => new(source, Path.Combine(Path.GetDirectoryName(Root)!, name), store);
 
         public void Change(Func<NativeModuleInput, NativeModuleInput> change) => Request = Request with { Modules = [.. Request.Modules.Select(change)] };
+
+        public void Limit(Func<string, StoreSpace?> space) => Request = Request with { CompileStore = Request.CompileStore! with { MinimumFreeBytes = null, Space = space } };
 
         public void Use(NativeToolchain toolchain) => Request = Request with { Toolchain = toolchain };
 

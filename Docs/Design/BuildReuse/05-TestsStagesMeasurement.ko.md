@@ -77,5 +77,5 @@ i9-12900K, Debug, 작업 4개, `--header-checks off`. 다른 작업이 CPU를 45
 
 - 컴파일 382개를 모두 받았다. 실행한 51개는 archive, PCH, link, BuildInfo다. 두 작업 사본의 object 383개는 byte까지 같다(하나는 저장소를 쓰지 않는 BuildInfo다).
 - 저장소에 든 blob 408개에 두 작업 사본의 경로가 글자로 든 것은 없다.
-- **크기**: 이 타깃의 전체 빌드 하나가 340 MiB이고, 중간 헤더 하나를 고친 빌드가 17 MiB를 더했다. 이 컴퓨터에 남은 EngineTests Debug의 object는 4,100개 남짓에 5.5 GiB다. 기본 한도 32 GiB는 널리 쓰는 헤더가 다른 EngineTests Debug 대여섯 벌이면 찬다. 기본값을 켤 때 한도를 함께 정한다(SCS6).
+- **크기**: 이 타깃의 전체 빌드 하나가 340 MiB이고, 중간 헤더 하나를 고친 빌드가 17 MiB를 더했다. 이 컴퓨터에 남은 EngineTests Debug의 object는 4,100개 남짓에 5.5 GiB다. 그때의 한도 32 GiB는 널리 쓰는 헤더가 다른 EngineTests Debug 대여섯 벌이면 차서 100 GiB로 올렸다(BR50).
 - EngineTests의 적중률은 아직 재지 않았다.

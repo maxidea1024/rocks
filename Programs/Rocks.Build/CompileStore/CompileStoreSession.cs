@@ -248,6 +248,11 @@ internal sealed class CompileStoreSession
             Console.Error.WriteLine($"Compile store: not used for the rest of this build after {MaximumErrorsInRow} file errors in a row ({settings.Directory})");
         }
 
+        if (store.Full)
+        {
+            Console.WriteLine($"Compile store: some new results were not stored because the drive is low on free space ({settings.Directory}; {CompileStoreSettings.MinimumFreeVariable})");
+        }
+
         foreach ((string id, string reason) in Report.Differences.OrderBy(pair => pair.Key, StringComparer.Ordinal).Take(MaximumAnnounced))
         {
             Console.Error.WriteLine($"Compile store: a stored result differs from this build's (Docs/Design/BuildReuse section 3.5); {id}: {reason}");

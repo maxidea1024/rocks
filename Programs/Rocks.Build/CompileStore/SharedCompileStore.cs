@@ -32,6 +32,9 @@ internal sealed class SharedCompileStore
     /// <summary>이 창구로 shard마다 새로 넣은 byte 수다. 정리가 전체 크기를 어림하는 데 쓴다.</summary>
     public long[] Added { get; } = new long[StoreLayout.Shards];
 
+    /// <summary>드라이브의 빈 공간이 모자라 넣지 않은 것이 있는가다(<see cref="CompileStoreSettings.MinimumFreeBytes"/>).</summary>
+    public bool Full { get; private set; }
+
     /// <summary>이 key의 후보를 이름 순으로 읽는다. 깨진 항목은 지우고 <paramref name="damaged"/>로 알린다.</summary>
     public IEnumerable<(string Path, StoreEntry Entry)> Candidates(string key, Action damaged)
     {
@@ -103,6 +106,12 @@ internal sealed class SharedCompileStore
         {
             Touch(path);
             return new(index, expected, size);
+        }
+
+        if (!settings.HasRoom())
+        {
+            Full = true;
+            return null;
         }
 
         string temporary = NewTemporary();
