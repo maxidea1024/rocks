@@ -40,11 +40,14 @@ constexpr int32 RoundMaxSegments = 16;
 // 사각형 칸 범위(UE VM 앞 clamp — AddRectangle이 다시 clamp한다)다.
 constexpr int32 RectangleVmMinSegments = 1;
 constexpr int32 RectangleVmMaxSegments = 16;
+#if ROCKS_DEBUG_DRAWING
+// 묶음 색을 batcher 색으로 바꿀 때 쓴다(BatcherColor — 디버그 그리기가 있는 빌드만).
 constexpr float ColorByteScale = 255.0f;
 constexpr uint32 ColorByteMask = 0xFFu;
 constexpr uint32 RedShift = 24;
 constexpr uint32 GreenShift = 16;
 constexpr uint32 BlueShift = 8;
+#endif
 
 #if ROCKS_DEBUG_DRAWING
 DebugDrawPortInstanceData& DebugDrawStateOf(const PlumeVmExternalContext& context) noexcept {
