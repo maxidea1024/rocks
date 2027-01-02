@@ -4,7 +4,7 @@
 
 #### 16.45.20 PF10d 세부 설계(2027-01-02)
 
-상태: 교차 검증을 반영했다(2027-01-02). 바뀐 것은 이 절의 끝에 있다.
+상태: PF10d1–PF10d4의 코드와 시험을 썼다. 아직 빌드하지 않았다(2027-01-02). 교차 검증에서 바뀐 것은 이 절의 끝에 있다.
 
 **이미 있는 것.**
 - `DuplicatePrefabPlacement`(PF5g2)는 인스턴스 하나를 떠서 바로 놓는다. 뜨기와 놓기 사이에 끼어들 자리가 없어, 함께 복제하는 다른 것을 가리키는 `SoftEntityId`를 고칠 수 없다.
@@ -18,8 +18,8 @@
 
 1. 보통 Actor와 인스턴스를 나눈다. 보통 Actor에는 지금처럼 일부(`AppendDuplicateParts`)를 더한다. 인스턴스의 Actor에는 부르지 않는다.
 2. 거부할 것을 모두 본다(아래 표). 필요한 수만큼 기록 자리를 잡는다.
-3. `ActorDuplicator::Plan`. 보통 Actor의 새 `entityGuid`가 여기서 나온다. 이름은 짓지 않는다.
-4. 인스턴스마다 `CapturePrefabPlacement`로 지금 상태를 뜬다. 새 `instanceGuid`를 주고 `entityFrame`을 비운다. 놓기가 추적 표를 키우면 기록 포인터가 낡으므로 원형과 Level도 여기서 복사한다.
+3. 인스턴스마다 `CapturePrefabPlacementCopy`로 지금 상태를 뜬다. 새 `instanceGuid`를 주고 `entityFrame`을 비운다. 놓기가 추적 표를 키우면 기록 포인터가 낡으므로 원형과 Level도 여기서 복사한다.
+4. `ActorDuplicator::Plan`. 보통 Actor의 새 `entityGuid`가 여기서 나온다. 이름은 짓지 않는다. 붙은 보통 Actor를 옮길지는 부모의 사본이 생기는지에 달렸으므로 3이 앞이다.
 5. Entity 대응표를 만들고 뜬 기록의 override를 고친다. 받은 차례로 이름을 모두 짓는다.
 6. 인스턴스를 놓는다. 노드의 옛 handle과 새 handle의 표를 만든다.
 7. 보통 Actor를 만든다(`Create`, `Place`, `Finish`). import와 밖의 부모는 6의 표로 바꾼다.
@@ -67,7 +67,7 @@
 | 뜨면 값을 잃는 인스턴스(더한 노드의 이벤트 연결, 바꾼 루트, 뗀 루트) | `Unsupported`, `NotSaveable`(새 값) |
 | 새 Guid를 받는 Actor를 함께 복제하며 가리키는 인스턴스 | `Unsupported`, `OutsideReference` |
 | 추적하지 않는 인스턴스, 서비스가 없는 World | `Unsupported` |
-| 인스턴스가 읽기 전용 레벨에 있음 | `Unsupported`, `ReadOnlyLevel` |
+| 인스턴스가 읽기 전용 레벨에 있음 | `Unsupported`. `DuplicateActorsRecorded`만 본다. `PlanActorDuplicate`는 기록을 받지 않아 패키지 상태를 모른다 |
 | Level의 배치 수 한도 | `CapacityExceeded` |
 | 보통 Actor의 일부가 인스턴스의 Actor | `Unsupported`. 지금과 같다 |
 | 펼치지 못한 배치 | Actor가 없어 목록에 들 수 없다 |
@@ -111,6 +111,8 @@
 | 표지 | 원형과 같은 값의 명시 override가 사본에도 남고 redo 뒤에도 남는다 |
 | 되돌리기 | 섞인 목록의 undo와 redo가 같은 handle을 주고, 참조와 부착이 이어진다 |
 | 실패 | 거부마다 World가 그대로다. 할당 실패를 자리마다 일으켜도 반쯤 만든 사본이 없다 |
+
+`PlacedPrefabDuplicateTests.cpp`와 `PrefabPlacementCopyTests.cpp`에 있다. 아직 없는 것은 빠지는 객체, 표지, 레벨 인스턴스, 기즈모와 지형 brush의 거르기다.
 
 **수치.** 인스턴스 1,000개의 복제, undo, redo 시간과 기록 메모리를 Development에서 잰다.
 
