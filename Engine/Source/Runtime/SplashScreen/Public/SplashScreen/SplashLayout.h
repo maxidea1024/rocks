@@ -161,4 +161,10 @@ ROCKS_SPLASHSCREEN_API SplashLayout ComputeSplashLayout(
     SplashSize logical, double scale, Span<const SplashTextPlacement> placements = {},
     const SplashBarPlacement* bar = nullptr) noexcept;
 
+// 양 끝이 반원인 막대가 픽셀 하나를 덮는 비율(0–1)이다. 막대는 가로 start–end, 세로 0–height(창
+// px)이고 (x, y)는 픽셀의 왼쪽 위다. 길이가 높이보다 짧은 막대는 0이다(원보다 짧으면 반원 둘이
+// 들어가지 않는다).
+ROCKS_SPLASHSCREEN_API double SplashBarCoverage(int32 x, int32 y, int32 start, int32 end,
+                                                int32 height) noexcept;
+
 } // namespace rocks::splash
