@@ -124,6 +124,17 @@ double LevelViewportTracker::CurrentLocationGrid() const noexcept {
     return panel != nullptr ? panel->LocationGrid() : 0.0;
 }
 
+void LevelViewportTracker::SetSocketSnapping(bool on) noexcept {
+    if (socketSnapping_ == on) {
+        return;
+    }
+
+    socketSnapping_ = on;
+    for (LevelViewportPanel* panel : panels_) {
+        panel->Viewport().RequestRedraw();
+    }
+}
+
 bool LevelViewportTracker::ProcessForwardedKey(const ui::KeyChord& chord,
                                                bool repeat) const noexcept {
     LevelViewportPanel* panel = Current();

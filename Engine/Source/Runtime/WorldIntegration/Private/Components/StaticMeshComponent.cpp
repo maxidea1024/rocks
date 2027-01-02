@@ -567,6 +567,14 @@ ReadSharedMeshLoadInfo(const ComponentAssetReady& ready) noexcept {
             return;
         }
 
+        if (NamePool* const names = registry.Names(); names != nullptr) {
+            // 소켓을 읽지 못해도 메시는 쓴다.
+            if (auto read = ReadStaticMeshSockets(*value.Value(), *names, info); !read) {
+                Log::Warning(LogStaticMeshLoad, "Static mesh {Asset} sockets are not used: {Error}",
+                             ready.asset, ErrorCodeName(read.Error()));
+            }
+        }
+
         const MeshSlotMaskContext masks{registry, *ready.loader, *ready.allocator,
                                         LogStaticMeshLoad, ready.asset};
         if (auto read = ReadSlotMasks(masks, *value.Value(), info); !read) {
@@ -951,6 +959,14 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         return copied;
     }
 
+    if (auto copied = ShareOrCopySockets(info.sockets, loadedMesh_.collisionElements.GetAllocator(),
+                                         loadedMesh_.sockets);
+        !copied) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
     loadedMesh_.bounds = info.bounds;
     loadedMesh_.sourceBounds = info.sourceBounds;
     loadedMesh_.materialSlotCount = info.materialSlotCount;
@@ -1145,6 +1161,7 @@ void StaticMeshComponent::OnLoadedMeshChanged(LoadedMeshRenderChange change) noe
     // 메시 물리 재질이 바뀌었을 수 있으므로 실효 재질 값을 먼저 다시 정한다(PhysicsModule 7.1.31절
     // PH7a2 — 곧 지울 옛 body에는 보내지 않고, 다시 만드는 body가 새 재질을 쓴다).
     InvalidateBounds();
+    NotifySocketsMoved();
     UpdateBodyMaterialValue();
     if (change == LoadedMeshRenderChange::Recreate) {
         if (HasSystemState(SystemStateKind::Render) || !WantsSystemState(SystemStateKind::Render)) {
@@ -1214,6 +1231,9 @@ Result<void> StaticMeshComponent::OnRegister() noexcept {
 
 void StaticMeshComponent::OnUnregister() noexcept {
     ReleaseMeshLoad();
+    // 없어지는 컴포넌트다. 남은 자식은 함께 없어지거나 이미 다른 부모로 옮겨졌다.
+    hadSockets_ = false;
+    loadedMesh_.sockets.Reset();
     ClearLoadedMeshInfo();
     MeshComponent::OnUnregister();
 }

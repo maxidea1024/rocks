@@ -19,6 +19,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -119,7 +120,7 @@ bool CanMoveComponent(World& world, ObjectHandle component) noexcept {
 LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorWorldSource& source,
                                        EditorViewportView& viewport) noexcept
     : allocator_(allocator), worldSource_(source), viewport_(viewport), sceneSnap_(allocator),
-      targets_(allocator), selected_(allocator), roots_(allocator) {
+      vertexSnap_(allocator), targets_(allocator), selected_(allocator), roots_(allocator) {
 }
 
 LevelViewportGizmo::~LevelViewportGizmo() noexcept {
@@ -162,6 +163,8 @@ void LevelViewportGizmo::Release() noexcept {
 
     dragTarget_ = nullptr;
     drag_.End();
+    vertexSnap_.Clear();
+    snappedTranslation_ = Vec3d();
     targets_.Clear();
     rootsRead_ = false;
     transaction_ = 0;
@@ -285,6 +288,12 @@ void LevelViewportGizmo::CycleSpace() noexcept {
 
 Result<void> LevelViewportGizmo::Append(SceneViewElements& out) noexcept {
     const Optional<EditorViewportProjection> projection = Projection();
+    if (World* const world = worldSource_.GetWorld(); world != nullptr && projection) {
+        if (auto points = vertexSnap_.Append(*world, *projection, out); !points) {
+            return points;
+        }
+    }
+
     const Optional<EditorViewportGizmoFrame> frame = Frame();
     if (!projection || !frame) {
         UpdateGuide();
@@ -500,25 +509,42 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         DropLostTargets(*world);
     }
 
-    const EditorViewportSnap snap =
-        snapping_ != nullptr ? snapping_->Current() : EditorViewportSnap{};
+    EditorViewportSnap snap = snapping_ != nullptr ? snapping_->Current() : EditorViewportSnap{};
+    // 모드의 대상은 레벨의 것을 고른 것이 아니라 장면에 맞추지 않는다.
+    const bool toVertices =
+        world != nullptr && dragTarget_ == nullptr && snapping_ != nullptr &&
+        snapping_->IsOn(EditorViewportSnapKind::Vertex) &&
+        EditorViewportGizmoModeOf(drag_.Part()) == EditorViewportGizmoMode::Translate;
+    if (toVertices) {
+        // 정점은 격자에 있지 않다(UE IsSnapToGridEnabled).
+        snap.location = 0.0;
+    }
+
     // 축 사이의 비를 지키지 않으면 결과 크기를 축마다 맞춘다.
     const double scaleGrid = snap.preserveNonUniformScale ? 0.0 : snap.scale;
     EditorViewportGizmoDelta delta = drag_.Update(pixel, snap);
     const Optional<EditorViewportProjection> projection = Projection();
     Optional<SurfaceSearch> surface;
-    // 모드의 대상은 레벨의 것을 고른 것이 아니라 장면에 맞추지 않는다. 누르기만 한 것은 옮기지
-    // 않는다.
-    if (world != nullptr && projection && dragTarget_ == nullptr && snapping_ != nullptr &&
-        EditorViewportGizmoModeOf(drag_.Part()) == EditorViewportGizmoMode::Translate &&
-        (!IsIdentityDelta(delta) || written_)) {
+    if (!toVertices) {
+        vertexSnap_.End();
+    }
+
+    if (toVertices && projection) {
+        delta.translation = SnapToVertices(*world, delta.translation, *projection);
+    } else if (world != nullptr && projection && dragTarget_ == nullptr && snapping_ != nullptr &&
+               EditorViewportGizmoModeOf(drag_.Part()) == EditorViewportGizmoMode::Translate &&
+               (!IsIdentityDelta(delta) || written_)) {
+        // 누르기만 한 것은 옮기지 않는다.
         delta.translation = SnapToScene(*world, delta.translation, *projection, surface);
     }
+
+    snappedTranslation_ = delta.translation;
 
     if (!ApplyDelta(delta, scaleGrid, surface ? &*surface : nullptr)) {
         failed_ = true;
     }
 
+    ReportFading();
     UpdateGuide();
     viewport_.RequestRedraw();
 }
@@ -764,22 +790,7 @@ void LevelViewportGizmo::DropLostTargets(World& world) noexcept {
     (void)targets_.TryResize(kept);
 }
 
-Vec3d LevelViewportGizmo::SnapToScene(World& world, const Vec3d& translation,
-                                      const EditorViewportProjection& projection,
-                                      Optional<SurfaceSearch>& surface) noexcept {
-    const EditorViewportSettings& values = snapping_->Values();
-    // 이동 격자가 켜져 있으면 Actor에는 맞추지 않는다(UE).
-    const bool toActors = snapping_->IsOn(EditorViewportSnapKind::Actor) &&
-                          !snapping_->IsOn(EditorViewportSnapKind::Location);
-    const EditorViewportGizmoPart part = drag_.Part();
-    const bool singleAxis = part == EditorViewportGizmoPart::TranslateX ||
-                            part == EditorViewportGizmoPart::TranslateY ||
-                            part == EditorViewportGizmoPart::TranslateZ;
-    const bool toSurface = snapping_->IsOn(EditorViewportSnapKind::Surface) && !singleAxis;
-    if (!toActors && !toSurface) {
-        return translation;
-    }
-
+bool LevelViewportGizmo::IgnoreTargets(World& world) noexcept {
     Array<ObjectHandle> moved(allocator_);
     Result<void> ignored = moved.TryReserve(targets_.Size());
     for (const LevelViewportGizmoTarget& target : targets_) {
@@ -796,6 +807,68 @@ Vec3d LevelViewportGizmo::SnapToScene(World& world, const Vec3d& translation,
         // 자기 자신에 맞추지 않게 이 걸음은 맞추지 않는다.
         Log::Warning(LogLevelEditor, "The dragged objects could not be snapped ({Error})",
                      ErrorCodeName(ignored.Error()));
+    }
+
+    return ignored.IsOk();
+}
+
+Vec3d LevelViewportGizmo::SnapToVertices(World& world, const Vec3d& translation,
+                                         const EditorViewportProjection& projection) noexcept {
+    if (!IgnoreTargets(world)) {
+        return translation;
+    }
+
+    const EditorViewportGizmoDragInfo drag = drag_.Info();
+    LevelVertexDrag step;
+    step.part = drag.part;
+    step.pixel = drag.pixel;
+    step.current = drag.origin + snappedTranslation_;
+    step.desired = drag.origin + translation;
+    for (const LevelViewportGizmoTarget& target : targets_) {
+        const auto actor = world.With<Component>(
+            target.component, [](const Component& value) noexcept { return value.GetOwner(); });
+        if (actor) {
+            step.moved.Include(LevelSnapBoxOf(world, actor.Value()));
+        }
+    }
+
+    const Vec3d snapped = vertexSnap_.Snap(world, projection, step, sceneSnap_) - drag.origin;
+    drag_.ShowTranslation(snapped);
+    return snapped;
+}
+
+void LevelViewportGizmo::SetSnapPointsFading(Delegate<void()>&& fading) noexcept {
+    snapPointsFading_ = Move(fading);
+}
+
+void LevelViewportGizmo::ReportFading() noexcept {
+    if (vertexSnap_.IsFading() && snapPointsFading_.IsBound()) {
+        snapPointsFading_.Execute();
+    }
+}
+
+void LevelViewportGizmo::AdvanceSnapPoints(double seconds) noexcept {
+    vertexSnap_.Advance(seconds);
+    viewport_.RequestRedraw();
+}
+
+Vec3d LevelViewportGizmo::SnapToScene(World& world, const Vec3d& translation,
+                                      const EditorViewportProjection& projection,
+                                      Optional<SurfaceSearch>& surface) noexcept {
+    const EditorViewportSettings& values = snapping_->Values();
+    // 이동 격자가 켜져 있으면 Actor에는 맞추지 않는다(UE).
+    const bool toActors = snapping_->IsOn(EditorViewportSnapKind::Actor) &&
+                          !snapping_->IsOn(EditorViewportSnapKind::Location);
+    const EditorViewportGizmoPart part = drag_.Part();
+    const bool singleAxis = part == EditorViewportGizmoPart::TranslateX ||
+                            part == EditorViewportGizmoPart::TranslateY ||
+                            part == EditorViewportGizmoPart::TranslateZ;
+    const bool toSurface = snapping_->IsOn(EditorViewportSnapKind::Surface) && !singleAxis;
+    if (!toActors && !toSurface) {
+        return translation;
+    }
+
+    if (!IgnoreTargets(world)) {
         return translation;
     }
 
@@ -1033,6 +1106,9 @@ void LevelViewportGizmo::FinishDrag() noexcept {
     }
 
     drag_.End();
+    vertexSnap_.End();
+    ReportFading();
+    snappedTranslation_ = Vec3d();
     targets_.Clear();
     if (EditorViewportGizmoTarget* target = dragTarget_; target != nullptr) {
         dragTarget_ = nullptr;

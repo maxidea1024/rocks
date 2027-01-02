@@ -1,12 +1,14 @@
 #pragma once
 
+#include "../../AssetRuntime/Tests/AssetTestSupport.h"
+#include "../../Mesh/Tests/SkinnedLodTestSupport.h"
+
 #include <Animation/BoneHierarchy.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
-#include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -23,7 +25,6 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshRegionSampling.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSamplingRegion.h>
 #include <Mesh/SkeletalMesh/SkinnedRenderLod.h>
-#include <Mesh/Tests/SkinnedLodTestSupport.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 
