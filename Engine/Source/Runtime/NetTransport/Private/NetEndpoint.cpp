@@ -789,6 +789,17 @@ void NetEndpoint::ProcessQueue(NetConnection& connection, uint64 nowNs, NetTick 
     connection.queue_.Clear();
 }
 
+void NetEndpoint::SetCaptureNotes(bool isOn) noexcept {
+    if (settings_.captureNotes == isOn) {
+        return;
+    }
+
+    settings_.captureNotes = isOn;
+    for (usize index = 0; index < connections_.Size(); ++index) {
+        connections_[index]->settings_.captureNotes = isOn;
+    }
+}
+
 Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
     NetJobRunner::RequireOutsideJob("NetEndpoint::Send was called while packets are written");
     if (!IsReady()) {
@@ -807,7 +818,9 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
 
     (void)stages_.Enter(NetStage::SendApply);
     for (usize index = 0; index < connections_.Size(); ++index) {
-        UpdateConnection(*connections_[index], nowNs, tick);
+        NetConnection& connection = *connections_[index];
+        UpdateConnection(connection, nowNs, tick);
+        connection.writesNotes_ = settings_.captureNotes && connection.capture_.IsEnabled();
     }
 
     (void)stages_.Enter(NetStage::SendWrite);

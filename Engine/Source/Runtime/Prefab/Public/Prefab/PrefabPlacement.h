@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Math/Transform.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <Prefab/PrefabOverride.h>
@@ -48,6 +50,10 @@ inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 // - levelInstanceGuid: 바깥 레벨 셀에 구운 레벨 인스턴스의 Guid다(Docs/Design/WorldStreaming 3.8절
 //   9). 레벨 쿠커만 채운다(편집기 저장·prefab 안 중첩 배치는 비운다). 비지 않으면 펼친 Actor의
 //   Entity ID와 추적 열쇠를 그 레벨 인스턴스를 별도 Level로 읽었을 때와 같게 유도한다.
+// - label·folderId: 편집기에 보이는 인스턴스의 이름과 레벨 폴더다(Docs/Design/Prefab/
+//   37-Pf10LevelEditing.ko.md E10 — Actor::label_·folderId_와 같은 뜻, 쿠킹 데이터에 없다). 루트
+//   Actor의 값이 아니라 배치의 값이라 override가 생기지 않는다. 이름이 비면 편집기는 에셋 이름을
+//   쓴다.
 //
 // 크기: 배치 기록 전체가 Level 레코드 하나라 레벨 값 한도(LevelBody MaxLevelValueBytes 256MB)를
 // 함께 쓴다 — override 없는 배치는 약 100byte라 한도는 override payload가 큰 레벨에서 먼저 닿는다.
@@ -56,8 +62,12 @@ struct PrefabPlacement {
     ROCKS_GENERATED_BODY()
 
     explicit PrefabPlacement(Allocator& allocator) noexcept
-        : prefab(allocator), layerRevisions(allocator), overrides(allocator),
-          entityFrame(allocator) {
+        : prefab(allocator), layerRevisions(allocator), overrides(allocator), entityFrame(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          label(allocator)
+#endif
+    {
     }
 
     ROCKS_PROPERTY() Guid instanceGuid;
@@ -68,6 +78,10 @@ struct PrefabPlacement {
     ROCKS_PROPERTY() PrefabOverrideSet overrides;
     ROCKS_PROPERTY(MaxElements = 64) Array<Guid> entityFrame;
     ROCKS_PROPERTY() Guid levelInstanceGuid;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) String label;
+    ROCKS_PROPERTY(EditorOnly) Guid folderId;
+#endif
 };
 
 // frame이 instanceGuid 배치의 정규 파생 틀인지다(빈 배열 또는 원소 0 없음·길이

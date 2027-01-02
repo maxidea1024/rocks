@@ -2,6 +2,7 @@
 #include "NetRpcArguments.h"
 #include "NetRpcHold.h"
 #include "NetRpcNameCounts.h"
+#include "NetRpcNotes.h"
 #include "NetRpcOutboxStream.h"
 #include "NetRpcOutboxTarget.h"
 #include "NetRpcReferences.h"
@@ -17,6 +18,7 @@
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetServerReplication.h>
+#include <NetReplication/NetStateNotes.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <Platform/Fatal.h>
 
@@ -940,8 +942,9 @@ bool NetRpcOutbox::IsSealed(uint32 connection, uint32 index) const noexcept {
     return stream != nullptr && stream->sealed;
 }
 
-void NetRpcOutbox::WriteSealed(uint32 connection, uint32 index, uint8 number,
-                               NetBitWriter& writer) const noexcept {
+template <class Visit>
+void NetRpcOutbox::VisitSealed(uint32 connection, uint32 index, uint8 number, NetBitWriter& writer,
+                               Visit&& visit) const noexcept {
     // 앞의 레코드가 나른 것이 모두 도착했으면 비었다.
     const Stream* stream = FindStream(connection, index);
     const bool any = stream != nullptr && stream->sealed && !stream->reliable.IsEmpty();
@@ -952,14 +955,75 @@ void NetRpcOutbox::WriteSealed(uint32 connection, uint32 index, uint8 number,
 
     writer.WriteBits(number, NetRpcStreamBits);
     for (const Entry& entry : stream->reliable) {
+        const usize start = writer.BitPosition();
         const NetRpcItem item = ItemFor(entry, true);
         WriteRecordRpc(writer, item);
         if (entry.IsLive()) {
             WriteRpcBits(writer, entry.call->bits.View(), item.length);
         }
+
+        visit(entry, start);
     }
 
     writer.WriteBool(false);
+}
+
+void NetRpcOutbox::WriteSealed(uint32 connection, uint32 index, uint8 number,
+                               NetBitWriter& writer) const noexcept {
+    VisitSealed(connection, index, number, writer, [](const Entry&, usize) noexcept {});
+}
+
+NetStateNote NetRpcOutbox::NoteOf(const Entry& entry, bool reliable) const noexcept {
+    NetStateNote note;
+    note.isReliable = reliable;
+    note.isEmpty = !entry.IsLive();
+    if (entry.IsLive()) {
+        static_assert(NetSchemaTable::NotFound == NetStateNote::Unknown);
+        note.number = entry.call->number;
+        note.part = entry.call->part;
+        note.schema = replication_->Table().Find(entry.call->type->Type().Id());
+    }
+
+    return note;
+}
+
+void NetRpcOutbox::NoteWritten(Span<const Written> written, usize contentStart,
+                               NetStateNoteWriter& notes) const noexcept {
+    for (const Written& each : written) {
+        const Stream& stream = *each.stream;
+        NetStateNote note =
+            NoteOf(each.reliable ? stream.reliable[each.entry] : stream.unreliable[each.entry],
+                   each.reliable);
+        note.start = static_cast<uint32>(each.start - contentStart);
+        note.bits = each.bits;
+        notes.AddRpc(note);
+    }
+}
+
+void NetRpcOutbox::NoteSealed(uint32 connection, uint32 index, uint8 number, usize end,
+                              usize contentStart, NetStateNoteWriter& notes) const noexcept {
+    // 자리는 여기서 다시 써서 얻는다. 묶음은 레코드의 맨 뒤이고 패킷 하나에 들어간다.
+    struct Place {
+        const Entry* entry = nullptr;
+        usize start = 0;
+        usize end = 0;
+    };
+    uint8 scratch[NetMaxBodyBytes];
+    NetBitWriter writer{Span<uint8>(scratch)};
+    Place places[NetRpcWindow];
+    usize count = 0;
+    VisitSealed(connection, index, number, writer, [&](const Entry& entry, usize start) noexcept {
+        ROCKS_ASSERT(count < NetRpcWindow);
+        places[count++] = {.entry = &entry, .start = start, .end = writer.BitPosition()};
+    });
+    ROCKS_ASSERT(!writer.HasOverflowed());
+    const usize base = end - writer.BitPosition() - contentStart;
+    for (const Place& place : Span<const Place>(places, count)) {
+        NetStateNote note = NoteOf(*place.entry, true);
+        note.start = static_cast<uint32>(base + place.start);
+        note.bits = static_cast<uint32>(place.end - place.start);
+        notes.AddRpc(note);
+    }
 }
 
 bool NetRpcOutbox::CommitSealed(uint32 connection, uint32 index,
@@ -1242,7 +1306,15 @@ bool NetRpcOutbox::SendHead(Peer& peer, Stream& stream, NetMessageSender& sender
         return false;
     }
 
-    const auto sequence = sender.TrySendMessage(message);
+    Array<uint8> notes(NetAllocator());
+    NetMessageOptions options;
+    if (sender.WantsNotes()) {
+        NetStateNote note = NoteOf(head, true);
+        note.object = item.object;
+        options = NoteRpcMessage(note, message.Size(), notes);
+    }
+
+    const auto sequence = sender.TrySendMessage(message, options);
     if (!sequence) {
         return false; // 메모리가 없거나 닫는 중이다
     }
@@ -1309,7 +1381,12 @@ NetRpcOutbox::Batch NetRpcOutbox::Write(uint32 connection, uint32 index, NetBitW
             return false;
         }
 
-        (void)written.TryPushBack(Written{.stream = stream, .entry = at, .reliable = reliable});
+        (void)written.TryPushBack(
+            Written{.stream = stream,
+                    .entry = at,
+                    .reliable = reliable,
+                    .start = static_cast<uint32>(mark.bitPosition),
+                    .bits = static_cast<uint32>(writer.BitPosition() - mark.bitPosition)});
         ++batch.count;
         return true;
     };

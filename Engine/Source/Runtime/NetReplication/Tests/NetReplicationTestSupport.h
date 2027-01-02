@@ -9,6 +9,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetSchemaNames.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetTransport/NetFrameReader.h>
 #include <Object/ModuleRegistration.h>
@@ -316,6 +317,10 @@ struct ServerSide {
     double tickMs = 100.0;
     double nowMs = 0.0;
     NetWatchedClock watched; // 한 tick이 250 ms보다 길면 멈춘 것이다
+    // 쓴 패킷마다 캡처의 쪽지가 본문과 맞는지 본다. 거짓이면 쪽지 없이 쓴다.
+    bool takesNotes = true;
+    SharedPtr<const NetCaptureNames> captureNames;
+    NetSchemaNames schemaNames;
 };
 
 struct ClientSide {
@@ -355,6 +360,14 @@ struct TestPacket {
     usize itemCount = 0;
     uint64 number = 0;
     bool more = false;
+    // State나 Rpc frame의 쪽지다(NetStateNotes.h). 없으면 비어 있다.
+    uint8 notes[4096]{};
+    usize noteBytes = 0;
+    bool isNoteCut = false; // 쪽지를 만들 메모리가 없었다
+
+    Span<const uint8> Notes() const noexcept {
+        return Span<const uint8>(notes, noteBytes);
+    }
 
     Span<const uint8> Body() const noexcept {
         return Span<const uint8>(body, bytes);
@@ -368,7 +381,8 @@ public:
         : queue_(allocator), allocator_(allocator) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override;
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions&) noexcept override;
 
     NetMessageRoom MessageRoom() const noexcept override {
         ++asked;
@@ -382,6 +396,18 @@ public:
     // 가장 앞의 메시지다. 없으면 비어 있다.
     Span<const uint8> Front() const noexcept {
         return queue_.IsEmpty() ? Span<const uint8>() : queue_[0].bytes.View();
+    }
+
+    Span<const uint8> FrontNotes() const noexcept {
+        return queue_[0].notes.View();
+    }
+
+    bool IsFrontNoteCut() const noexcept {
+        return queue_[0].isNoteCut;
+    }
+
+    bool WantsNotes() const noexcept override {
+        return schemas != nullptr;
     }
 
     usize Count() const noexcept {
@@ -404,14 +430,18 @@ public:
     // 보내려 한 횟수와 자리를 물은 횟수다.
     uint32 attempts = 0;
     mutable uint32 asked = 0;
+    // 있으면 캡처의 쪽지를 받고, 보낼 때마다 메시지와 맞는지 본다.
+    const ServerSide* schemas = nullptr;
 
 private:
     struct Message {
-        explicit Message(Allocator& allocator) noexcept : bytes(allocator) {
+        explicit Message(Allocator& allocator) noexcept : bytes(allocator), notes(allocator) {
         }
 
         uint32 sequence = 0;
         Array<uint8> bytes;
+        Array<uint8> notes; // 첫 조각에 붙을 쪽지다
+        bool isNoteCut = false;
     };
 
     Array<Message> queue_;

@@ -1,5 +1,6 @@
 #include "../Private/NetRpcWire.h"
 #include "NetRpcTestSupport.h"
+#include "NetStateNoteChecks.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
@@ -720,6 +721,59 @@ TEST(NetClientRpcs_SubmitFailsWhole) {
     }
 
     CHECK(failures >= 5);
+}
+
+// 쪽지를 만들 메모리가 없으면 잘렸다고 적는다. 앞의 것만 적으면 나머지가 설명 없는 것이 된다.
+TEST(NetClientRpcs_WithoutMemoryTheNotesAreCut) {
+    ReplicationTypes types;
+    NFailAllocator failing(types.allocator);
+    uint32 cuts = 0;
+    bool isFinished = false;
+    for (uint64 attempt = 1; !isFinished; ++attempt) {
+        REQUIRE(attempt < 60);
+        RpcBed bed(types);
+        const auto object = bed.Add<RpcCommands>();
+        for (int32 step = 0; step < 12; ++step) {
+            bed.On<RpcCommands>(object.id)->SendStep(step);
+        }
+
+        bed.sender.BeginPass(bed.now, &bed.client.stats);
+        RpcPacket packet;
+        NetPacketWriter writer(Span<uint8>(packet.body), TestLedgerItems);
+        {
+            ScopedNetAllocatorOverride scope(failing);
+            NetPacketNotes notes;
+            writer.SetNotes(&notes);
+            failing.FailOnAttempt(attempt);
+            (void)bed.sender.WriteFrames(writer, &bed.client.stats);
+            isFinished = failing.Attempts() < attempt;
+            failing.DisableFailure();
+            writer.SetNotes(nullptr);
+            packet.bytes = writer.FrameCount() == 0 ? 0 : writer.Body().Size();
+            if (notes.IsCut()) {
+                CHECK((packet.bytes != 0 && !isFinished));
+                ++cuts;
+            } else {
+                CheckPacketNotes(bed.client.replication.Table(), bed.server.schemaNames,
+                                 writer.Body(), notes);
+            }
+        }
+
+        for (const NetPacketItem& item : writer.Items()) {
+            packet.items[packet.itemCount++] = item;
+        }
+
+        // 실패한 것이 쪽지면 RPC는 이미 갔고, 아니면 다음에 간다.
+        if (packet.bytes != 0) {
+            CHECK(bed.Read(packet) == NetFrameOutcome::Accepted);
+            bed.Resolve(packet, true);
+        }
+
+        bed.Exchange();
+        CHECK(RanInOrder(bed.server.Get(object.root), 12));
+    }
+
+    CHECK(cuts >= 2); // 쪽지와 패킷의 주석이 저마다 메모리를 쓴다
 }
 
 } // namespace net_client_rpcs_tests_file

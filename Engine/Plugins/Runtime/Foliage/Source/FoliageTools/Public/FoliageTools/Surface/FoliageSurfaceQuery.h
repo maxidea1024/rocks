@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <FoliageTools/Placement/FoliageTraceSegment.h>
 #include <FoliageTools/Search/FoliageInstanceKey.h>
+#include <FoliageTools/Search/FoliageRowKey.h>
 #include <FoliageTools/Surface/FoliageSurfaceFilter.h>
 #include <Object/ObjectHandle.h>
 
@@ -20,6 +21,9 @@ struct FoliageSurfaceQuery {
     FoliageInstanceKey self;
     // 보지 않을 식생이 여럿이면 여기에 담는다. null이면 없는 것이다.
     const HashSet<FoliageInstanceKey>* ignoredPlants = nullptr;
+    // 이 볼륨들이 심은 식생은 모두 지나간다. 칸의 볼륨 표의 줄이다(CollectFoliageVolumeRows).
+    // null이면 없는 것이다.
+    const HashSet<FoliageRowKey>* ignoredVolumes = nullptr;
     // 보지 않을 Actor다. 이미 놓은 액터 식생을 다시 볼 때 그 Actor를 준다.
     Span<const ObjectHandle> ignoredActors;
 };

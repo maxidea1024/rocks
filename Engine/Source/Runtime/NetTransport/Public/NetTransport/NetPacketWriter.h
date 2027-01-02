@@ -2,6 +2,7 @@
 
 #include <Core/Containers/InlineArray.h>
 #include <NetBase/NetBitWriter.h>
+#include <NetTransport/NetCaptureNotes.h>
 #include <NetTransport/NetProtocol.h>
 #include <NetTransport/NetSendLedger.h>
 
@@ -49,6 +50,24 @@ public:
     // 닫는다. 자리가 모자랐으면 되돌리고 거짓이다.
     bool EndFrame() noexcept;
 
+    // 캡처에 남길 쪽지를 받는지다. 거짓이면 쪽지를 만들지 않아도 된다.
+    bool WantsNote() const noexcept {
+        return notes_ != nullptr;
+    }
+
+    // 방금 닫은 frame의 쪽지다. EndFrame이 참을 낸 바로 뒤에 한 번만 부른다. 받지 않으면 아무 일도
+    // 없다.
+    void AddNote(Span<const uint8> first, Span<const uint8> second = {},
+                 Span<const uint8> third = {}) noexcept;
+
+    // 쪽지를 만들지 못했다. 이 패킷의 주석을 모두 버린다.
+    void CutNotes() noexcept;
+
+    // 쪽지를 받을 곳이다. 연결이 첫 frame 앞에 정한다. null이면 받지 않는다.
+    void SetNotes(NetPacketNotes* notes) noexcept {
+        notes_ = notes;
+    }
+
     // 열린 frame을 버린다.
     void CancelFrame() noexcept;
 
@@ -93,6 +112,8 @@ public:
 private:
     NetBitWriter bits_;
     InlineArray<NetPacketItem, NetMaxPacketItems> items_;
+    NetPacketNotes* notes_ = nullptr;
+    usize closedFrame_ = 0; // 마지막으로 닫은 frame의 자리
     usize ledgerItems_;
     usize itemLimit_;
     NetBitMark frameStart_;

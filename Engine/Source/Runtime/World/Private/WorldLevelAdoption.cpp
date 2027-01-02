@@ -169,6 +169,11 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         return Result<LevelAdoption>::Failure(collected.Error());
     }
 
+    // 건너뛴 component의 빈 원소는 본문을 읽을 때 이미 지워지므로 세어도 나오지 않는다.
+    if (batch.skippedObjects < options.skippedObjects) {
+        batch.skippedObjects = options.skippedObjects;
+    }
+
     // 레벨 스크립트(Docs/Design/LevelScript 11.5절 — 바꾸지 않는다): 많아야 하나, Level의
     // levelScript와 같고 충돌체가 없어야 한다.
     auto levelScript = CheckAdoptedLevelScript(batch);

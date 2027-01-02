@@ -65,6 +65,7 @@ public:
     usize TypeCount() const noexcept {
         return typeCount_;
     }
+    // 볼륨이 심은 것은 빠진다.
     usize PlacedCount() const noexcept {
         return placedCount_;
     }

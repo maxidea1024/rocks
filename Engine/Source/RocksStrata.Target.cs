@@ -17,9 +17,10 @@ public sealed class RocksStrataTarget : TargetRules
     // not enable stays out of the module table (Docs/Design/BuildTargets section 3.13). UnrealExchange and the two UI samples are off by default
     // (enabledByDefault false). They are listed so that projects can enable them, and so that text-sync, which starts every carried plugin, finds
     // their reflection types and writes their source texts (Docs/Design/RocksStrata section 40.14 item 7). RenderTrace adds its material node to the
-    // material editor for projects that enable it (Docs/Design/MaterialSystem section 21.4).
+    // material editor for projects that enable it (Docs/Design/MaterialSystem section 21.4). PlantGraph is off by default as well: it is listed for
+    // projects that grow their own plants (Docs/Design/Foliage chapter 15).
     public override IReadOnlyList<PluginReference> Plugins =>
-        [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true)];
+        [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true)];
 
     // The Editor variant of the installed SDK is this target, so it builds every engine plugin. A project can then enable a plugin that is off here
     // (Docs/Design/BuildTargets section 3.14).

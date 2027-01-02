@@ -873,7 +873,7 @@ internal static class BuildInfoGenerator
             return paths.Key(argument);
         }
 
-        foreach (string prefix in new[] { "/I", "-I", "/FI", "/WHOLEARCHIVE:" })
+        foreach (string prefix in new[] { "/I", "-I", "/FI", "/WHOLEARCHIVE:", "/pdbsourcepath:" })
         {
             if (argument.Length > prefix.Length && argument.StartsWith(prefix, StringComparison.Ordinal) &&
                 Path.IsPathFullyQualified(argument[prefix.Length..]))
@@ -882,13 +882,14 @@ internal static class BuildInfoGenerator
             }
         }
 
-        // ActionGraph.TargetCompileArguments의 소스 경로 접두 매핑(<접두>-fmacro-prefix-map=<루트><구분자>=)은 루트를 경로 키로 바꾼다.
-        foreach (string prefix in new[] { "/clang:-fmacro-prefix-map=", "-fmacro-prefix-map=" })
+        // ActionGraph.TargetCompileArguments의 경로 접두 매핑(<접두><폴더><구분자>=<바꿀 철자>)은 폴더를 경로 키로 바꾼다. 바꿀 철자에는 '='가
+        // 없으므로 마지막 '='에서 나눈다(clang은 첫 '='에서 나누므로 폴더에 '='가 있으면 매핑이 맞지 않을 뿐이다).
+        foreach (string prefix in new[] { "/clang:-fmacro-prefix-map=", "-fmacro-prefix-map=", "/clang:-fdebug-prefix-map=" })
         {
-            if (argument.Length > prefix.Length + 1 && argument.StartsWith(prefix, StringComparison.Ordinal) && argument.EndsWith('=') &&
-                Path.IsPathFullyQualified(argument[prefix.Length..^1]))
+            int split = argument.LastIndexOf('=');
+            if (split > prefix.Length && argument.StartsWith(prefix, StringComparison.Ordinal) && Path.IsPathFullyQualified(argument[prefix.Length..split]))
             {
-                return prefix + paths.Key(Path.TrimEndingDirectorySeparator(argument[prefix.Length..^1])) + "=";
+                return prefix + paths.Key(Path.TrimEndingDirectorySeparator(argument[prefix.Length..split])) + "=" + PortablePaths.Encode(argument[(split + 1)..]);
             }
         }
 

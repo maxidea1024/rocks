@@ -152,7 +152,7 @@ public:
         : server_(server), connection_(connection), removes_(removes) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8>) noexcept override {
+    Result<uint32> TrySendMessage(Span<const uint8>, const NetMessageOptions&) noexcept override {
         looked = server_.replication.ObjectCount() != 0;
         if (removes_) {
             server_.replication.RemoveConnection(connection_);

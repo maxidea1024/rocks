@@ -35,9 +35,12 @@ struct NetConnectionSettings {
     uint32 violationWindowMs = 10'000;
     // 송신 한 번에 만드는 패킷 수의 상한이다(net.send.max_packets).
     uint32 maxPacketsPerSend = 4;
-    // 연결 이벤트 이력의 칸 수와 캡처 ring의 본문 byte다. 0이면 끈다.
+    // 연결 이벤트 이력의 칸 수와 캡처 ring의 byte다(본문, 주석, 항목 표의 합). 0이면 끈다.
     uint32 eventCapacity = 256;
     usize captureBytes = 0;
+    // 보낸 패킷의 캡처에 주석을 붙인다(net.capture.notes). ring이 꺼져 있으면 아무것도 적지 않는다.
+    // NetEndpoint::SetCaptureNotes로 바꾼다.
+    bool captureNotes = false;
     NetSendLedgerDesc ledger;
     NetReliableDesc reliable;
     // 서버가 받은 연결의 송신 속도 한도다. 클라이언트가 연 연결은 상한만 다르다.

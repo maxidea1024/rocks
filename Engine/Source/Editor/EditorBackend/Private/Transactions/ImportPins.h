@@ -68,7 +68,7 @@ public:
     void Clear() noexcept;
 
 private:
-    // targets_ 가운데 history(null이면 거르지 않는다)가 덮지 않는 것을 고정한다.
+    // targets_ 가운데 history(null이면 거르지 않는다)가 덮지 않는 것을 고정한다(null은 건너뛴다).
     void PinTargets(ObjectRegistry& registry, const ObjectAccessContext& access,
                     const TransactionHistory* history, ObjectHandle root) noexcept;
 

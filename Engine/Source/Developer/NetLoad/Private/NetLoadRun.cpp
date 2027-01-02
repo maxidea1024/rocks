@@ -39,6 +39,11 @@ constexpr double LoadBurstCloseSeconds = 4.5;
 constexpr uint32 LoadBurstDestroySeconds = 5;
 // Busy와 Upstream의 접속자마다의 RPC다.
 constexpr uint32 LoadRpcsPerSecond = 20;
+// Busy의 망이다. 다른 장면은 정하지 않으면 잃지도 늦지도 않는다.
+constexpr uint32 LoadBusyRoundTripMs = 80;
+constexpr uint32 LoadBusyLossPercent = 2;
+constexpr uint32 LoadMaxRoundTripMs = 2000;
+constexpr uint32 LoadMaxLossPercent = 90;
 
 // 장면 하나를 처음부터 끝까지 돌린다. 봇의 할당은 서버의 것과 섞이지 않게 따로 둔다.
 class LoadRun {
@@ -197,10 +202,12 @@ Result<void> LoadRun::TryJoin() noexcept {
 
     NetBotDesc desc;
     desc.seed = desc_.seed + number;
-    if (desc_.scene == NetLoadScene::Busy) {
-        desc.conditions.lossPercent = 2.0F;
-        desc.conditions.delayMs = 40.0F;
-    }
+    const bool isGiven = desc_.roundTripMs != 0 || desc_.lossPercent != 0;
+    const bool usesBusy = desc_.scene == NetLoadScene::Busy && !isGiven;
+    const uint32 loss = usesBusy ? LoadBusyLossPercent : desc_.lossPercent;
+    const uint32 roundTrip = usesBusy ? LoadBusyRoundTripMs : desc_.roundTripMs;
+    desc.conditions.lossPercent = static_cast<float>(loss);
+    desc.conditions.delayMs = static_cast<float>(roundTrip) * 0.5F;
 
     if (desc_.scene == NetLoadScene::Upstream) {
         auto calls = UniquePtr<NetLoadCalls>::TryMake(botMemory_);
@@ -485,6 +492,10 @@ void LoadRun::AddCounts(bool isEnd) noexcept {
         {&totals.rpcsExecuted, host.Total(StatRpcExecuted)},
         {&totals.fieldsQuantized, host.Total(StatReplQuantized)},
         {&totals.fieldsShared, host.Total(StatReplQuantizedShared)},
+        {&totals.recordsSent, host.Total(StatReplRecordsSent)},
+        {&totals.deltaPartial, host.Total(StatDeltaPartial)},
+        {&totals.deltaWhole, host.Total(StatDeltaWhole)},
+        {&totals.deltaUnitsSkipped, host.Total(StatDeltaUnitsSkipped)},
     };
     for (const auto& count : counts) {
         *count.total = isEnd ? count.now - *count.total : count.now;
@@ -543,7 +554,9 @@ void LoadRun::Finish() noexcept {
 bool IsValidLoad(const NetLoadDesc& desc) noexcept {
     const bool hasBurst =
         desc.scene != NetLoadScene::Burst || desc.ticks > LoadBurstDestroySeconds * desc.tickRate;
-    return NetLoadField::IsValid(desc) && desc.ticks != 0 && hasBurst;
+    const bool hasNetwork =
+        desc.roundTripMs <= LoadMaxRoundTripMs && desc.lossPercent <= LoadMaxLossPercent;
+    return NetLoadField::IsValid(desc) && desc.ticks != 0 && hasBurst && hasNetwork;
 }
 
 } // namespace

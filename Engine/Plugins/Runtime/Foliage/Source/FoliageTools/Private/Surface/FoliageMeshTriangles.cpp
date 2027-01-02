@@ -3,13 +3,13 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "FoliageMeshTriangles.h"
-#include "FoliageMeshVertices.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Mesh/StaticMesh/StaticMeshLodVertices.h>
+#include <Mesh/StaticMesh/WithStaticMeshLodVertices.h>
 #include <Object/ObjectRegistry.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
@@ -104,8 +104,8 @@ Result<void> ReadFoliageMeshTriangles(World& world, ObjectHandle component, Foli
     auto copy = [&](const SplineMeshCurve* curve) noexcept {
         auto read = Out::Success();
         auto opened = manager->With(*lease, [&](ObjectHandle object) noexcept {
-            read = WithFoliageMeshVertices(
-                manager->Registry(), object, [&](const StaticMeshLodVertices& lod) noexcept {
+            read = WithStaticMeshLodVertices(
+                manager->Registry(), object, 0, [&](const StaticMeshLodVertices& lod) noexcept {
                     return wanted == FoliageMeshRead::OnlyColored && !lod.HasColors()
                                ? Out::Success()
                                : CopyFoliageMeshTriangles(lod, curve, out);

@@ -360,7 +360,8 @@ bool FoliageEditorMode::SelfCheck(editor::EditorViewportView& view,
         return false;
     }
 
-    FoliageModeSelfCheck check(*this, view, context, *services_, *world_, *document_, *panel);
+    FoliageModeSelfCheck check(*this, view, context, *services_, *world_, *document_, *panel,
+                               service_.Volumes());
     return check.Run();
 }
 

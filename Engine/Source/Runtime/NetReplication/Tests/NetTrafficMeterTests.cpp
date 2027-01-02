@@ -54,14 +54,18 @@ struct MeterRig {
         meter.Advance(nowNs, totals.View());
     }
 
+    void AddField(uint32 field, usize bits) noexcept {
+        log.AddField({.schema = writer, .field = field, .bits = static_cast<uint32>(bits)});
+    }
+
     // 객체 하나의 레코드다. speed가 0이 아니면 필드 speed와 rank가 들었다.
     void Send(uint32 connection, NetObjectId object, usize bits, bool create = false,
               usize speed = 0, usize rank = 0) noexcept {
         const NetSchema& schema = table.At(writer)->Schema();
         log.SetOn(meter.IsDetailed());
         if (speed != 0) {
-            log.AddField(writer, FieldOf(schema, "speed"), speed);
-            log.AddField(writer, FieldOf(schema, "rank"), rank);
+            AddField(FieldOf(schema, "speed"), speed);
+            AddField(FieldOf(schema, "rank"), rank);
         }
 
         log.Commit({.connection = connection,
@@ -192,14 +196,14 @@ TEST(NetTraffic_DroppedFieldsAreNotCounted) {
     const NetTrafficLog::Record record{
         .connection = 1, .object = NetObjectId(1, 1), .schema = rig.writer, .bits = 100};
     rig.log.SetOn(true);
-    rig.log.AddField(rig.writer, gold, 40);
+    rig.AddField(gold, 40);
     const usize kept = rig.log.FieldCount();
-    rig.log.AddField(rig.writer, gold, 4000);
+    rig.AddField(gold, 4000);
     rig.log.DropFields(kept);
     CHECK(rig.log.FieldCount() == 1);
     rig.log.Commit(record, kept);
     // 보낸 레코드의 것은 되돌리지 않는다.
-    rig.log.AddField(rig.writer, gold, 4000);
+    rig.AddField(gold, 4000);
     rig.log.DropFields(0);
     CHECK(rig.log.FieldCount() == 1);
     CHECK(!rig.log.IsEmpty());
@@ -225,17 +229,17 @@ TEST(NetTraffic_LogKeepsRecordsApart) {
         return NetTrafficLog::Record{
             .connection = 1, .object = NetObjectId(index, 1), .schema = rig.writer, .bits = bits};
     };
-    rig.log.AddField(rig.writer, gold, 40);
+    rig.AddField(gold, 40);
     rig.log.Commit(recordOf(1, 100), rig.log.FieldCount());
     CHECK((rig.log.IsEmpty() && rig.log.FieldCount() == 0));
 
     rig.log.SetOn(true);
-    rig.log.AddField(rig.writer, gold, 700);
+    rig.AddField(gold, 700);
     failing.FailFromAttempt(1);
     rig.log.Commit(recordOf(1, 1000), rig.log.FieldCount());
     failing.DisableFailure();
     CHECK(!rig.log.IsEmpty());
-    rig.log.AddField(rig.writer, gold, 300);
+    rig.AddField(gold, 300);
     rig.log.Commit(recordOf(2, 1000), rig.log.FieldCount());
     rig.meter.Take(rig.log);
     rig.Advance(Window);

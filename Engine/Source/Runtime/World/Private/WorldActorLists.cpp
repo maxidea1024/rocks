@@ -2,13 +2,15 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashSet.h>
+#include <Object/ObjectSlotHold.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
 
 // Actor의 Level 목록 옮기기다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.3절 — prefab Unpack은
-// 실행 중 생성 목록에서 영속 목록으로, 그 undo는 거꾸로 옮긴다).
+// 실행 중 생성 목록에서 영속 목록으로, 그 undo는 거꾸로 옮긴다). prefab 인스턴스의 Actor를 한꺼번에
+// 없애는 길(16.45.17절)도 여기 있다.
 namespace rocks {
 
 Result<void> World::MoveActorsToList(Span<const ObjectHandle> actors, ActorAdoptList list,
@@ -223,6 +225,90 @@ Result<void> World::RetagActorLedgers(Span<const ActorLedgerRetag> retags) noexc
         record.retagMark = false;
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> World::DestroyActors(Span<const ObjectHandle> actors, ObjectSlotHold& hold) noexcept {
+    if (Kind() != WorldKind::Editor) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!CanMutate()) {
+        return Result<void>::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
+                                                                   : ErrorCode::ShuttingDown);
+    }
+
+    if (hookDepth_ != 0 || inTick_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto allowed = CheckEditorButtonChange("Destroying actors"); !allowed) {
+        return allowed;
+    }
+
+    if (scriptEntryDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (actors.IsEmpty() || !hold.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // --- 검사·준비(바꾸지 않는다) ---
+    ObjectAccessScope scope(Access());
+    HashSet<ObjectHandle> seen(allocator_);
+    if (auto reserved = seen.Reserve(actors.Size()); !reserved) {
+        return reserved;
+    }
+
+    Array<ObjectHandle> nodes(allocator_);
+    for (const ObjectHandle actor : actors) {
+        const ActorRecord* record = FindActorRecord(actor);
+        if (record == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (record->state == ActorState::PendingDestroy || IsProtectedWorldSettings(actor)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (IsProtectedLevelScript(actor)) {
+            return RejectLevelScriptDestroy(actor);
+        }
+
+        auto inserted = seen.Add(actor);
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        if (inserted.Value() != InsertOutcome::Inserted) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto collected = CollectSubtree(actor, nodes); !collected) {
+            return collected;
+        }
+    }
+
+    // 실패하면 held가 소멸하며 등록을 지운다.
+    auto held = objects_.HoldSlots(Access(), nodes.View());
+    if (!held) {
+        return Result<void>::Failure(held.Error());
+    }
+
+    // --- 없애기(실패하지 않는다 — 대기 목록의 자리는 Actor를 만들 때 잡았다) ---
+    for (const ObjectHandle actor : actors) {
+        if (auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed); !destroyed) {
+            platform::Fatal("World could not destroy an actor of a checked group");
+        }
+
+        ActorRecord& record = *FindActorRecord(actor);
+        record.discardOnDestroy = true;
+        record.ledgerEntry = 0;
+        record.ledgerInstance = 0;
+    }
+
+    hold = Move(held.Value());
     return Result<void>::Success();
 }
 

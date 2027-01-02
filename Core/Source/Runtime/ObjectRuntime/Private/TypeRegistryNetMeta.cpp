@@ -29,7 +29,7 @@ StringView MetaProblem(const FieldNetMeta& net, bool valueOnly) noexcept {
     }
 
     if (valueOnly && (net.condition != NetFieldCondition::None || net.predicted || net.split ||
-                      net.order != 0 || net.group.Size() != 0)) {
+                      net.delta || net.order != 0 || net.group.Size() != 0)) {
         return "a struct member or RPC parameter takes only value specifiers";
     }
 
@@ -59,6 +59,10 @@ StringView NetMetaProblem(const FieldSchema& field, bool structMember) noexcept 
 
     if (field.net->split && field.value.kind != ValueKind::Struct) {
         return "only a struct field can be split";
+    }
+
+    if (field.net->delta && (field.value.kind != ValueKind::Struct || field.net->split)) {
+        return "only a struct field that is not split can leave members out";
     }
 
     return MetaProblem(*field.net, structMember);
@@ -180,7 +184,8 @@ bool SameFieldNetMeta(const FieldNetMeta* left, const FieldNetMeta* right) noexc
 
     return left->condition == right->condition && left->quantize == right->quantize &&
            left->predicted == right->predicted && left->split == right->split &&
-           left->hasRange == right->hasRange && left->order == right->order &&
+           left->delta == right->delta && left->hasRange == right->hasRange &&
+           left->order == right->order &&
            StringView(left->group.Data(), left->group.Size()) ==
                StringView(right->group.Data(), right->group.Size()) &&
            left->integerMinimum == right->integerMinimum &&

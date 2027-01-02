@@ -29,9 +29,13 @@ struct NetStateWriter {
     // 이 frame에 실은 것이다.
     Array<NetServerReplication::Written> records;
     Array<NetRpcOutbox::Written> calls;
+    // 이 frame의 쪽지다(NetStateNotes.h).
+    Array<uint8> notes;
     // 지금 쓰는 레코드의 부분이다. 언제나 NetMaxObjectParts개이고, 객체가 없는 부분의 것은 뜻이
     // 없다.
     Array<NetServerReplication::WrittenPart> parts;
+    // 지금 쓰는 레코드의 것이다. 되돌린 레코드는 세지 않는다.
+    NetServerReplication::DeltaCounts delta{};
     // 필드의 합을 구하는 자리다.
     Array<uint8> sums;
     NetSumReferences sumReferences;

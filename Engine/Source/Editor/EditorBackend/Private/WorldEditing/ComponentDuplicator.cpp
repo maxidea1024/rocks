@@ -481,6 +481,10 @@ void ComponentDuplicator::WriteCopies(Span<ObjectHandle> out) const noexcept {
     }
 }
 
+Result<void> ComponentDuplicator::NoteCopies(TransactionHistory& history) const noexcept {
+    return history.NoteCopies(nodes_.View(), stage_->Nodes());
+}
+
 Result<void> ComponentDuplicator::CollectAttached(Array<ObjectHandle>& out) noexcept {
     return AppendAttached(world_, copies_.View(), out);
 }

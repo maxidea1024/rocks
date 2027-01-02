@@ -323,6 +323,23 @@ public:
         return events_;
     }
 
+    // 이제부터 보내는 패킷의 쪽지가 쓰는 이름 표다(7.66절). World를 바꾸면 새 표를 준다. 이미 뜬
+    // 패킷은 그때의 표를 계속 가리킨다. null이면 표가 없다.
+    // 앞의 표로 적어 넣은 메시지는 이제부터 순번과 크기만 남긴다. 같은 표를 다시 주면 아무 일도
+    // 없다.
+    void SetCaptureNames(const SharedPtr<const NetCaptureNames>& names) noexcept {
+        if (names.Get() != captureNames_.Get()) {
+            captureNames_ = names;
+            reliable_.RetireNotes();
+        }
+    }
+
+    // TrySendMessage에 쪽지를 함께 줄지다(net.capture.notes). ring이 꺼져 있어도 참일 수 있다.
+    // 메시지는 넣은 뒤 오래 기다리므로 그사이 캡처를 시작할 수 있다.
+    bool WantsMessageNotes() const noexcept {
+        return settings_.captureNotes;
+    }
+
     NetCaptureRing& Capture() noexcept {
         return capture_;
     }
@@ -421,6 +438,7 @@ private:
         // 거짓이면 장부에 적지 않는다.
         bool shouldRecord = true;
         bool isDetailed = false;
+        bool hasNotes = false; // notes_가 이 패킷의 것이다
     };
     // 다음에 봉인할 datagram의 자리다.
     Span<uint8> NextDatagram() noexcept;
@@ -484,6 +502,9 @@ private:
     NetStatBlock stats_;
     NetConnectionEventLog events_;
     NetCaptureRing capture_;
+    SharedPtr<const NetCaptureNames> captureNames_;
+    NetPacketNotes notes_;               // 만드는 중인 패킷의 것
+    bool writesNotes_ = false;           // 송신을 시작할 때 정한다
     bool keepsCapturedMessages_ = false; // KeepCapturedMessages
     Array<NetReceivedPacket*> queue_;    // 끝점의 pool에서 빌린 것
 

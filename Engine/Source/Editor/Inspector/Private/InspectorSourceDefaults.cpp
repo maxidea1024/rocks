@@ -101,6 +101,7 @@ void InspectorSource::MarkResettable() noexcept {
 void InspectorSource::ReadEditGate() noexcept {
     for (InspectorNode& node : table_.nodes) {
         node.gateReadOnly = false;
+        node.gateAllowsReset = true;
         node.gateNote.Reset();
     }
 
@@ -118,6 +119,8 @@ void InspectorSource::ReadEditGate() noexcept {
 
                 InspectorEditState state = editGate_->EditState(target, table_.FieldPathOf(node));
                 node.gateReadOnly = node.gateReadOnly || state.readOnly;
+                node.gateAllowsReset =
+                    node.gateAllowsReset && (!state.readOnly || state.allowsReset);
                 if (node.gateNote.IsEmpty() && !state.note.IsEmpty()) {
                     node.gateNote = Move(state.note);
                 }
@@ -201,6 +204,18 @@ void InspectorSource::ReadDefaults() noexcept {
     // 요소 archetype이다, 29장 ST6d 세부 3).
     for (uint32 group = 0; group <= groups_.Size(); ++group) {
         for (const ObjectHandle target : TargetsOf(group)) {
+            // 기본값을 문서가 정하는 대상이다(놓은 prefab 인스턴스의 기본값은 원형의 값).
+            auto answered = ReadDocumentDefaults(target, group);
+            if (!answered) {
+                firstError = firstError == ErrorCode::None ? answered.Error() : firstError;
+                ++failed;
+                continue;
+            }
+
+            if (answered.Value()) {
+                continue;
+            }
+
             auto baseline = AcquireObjectBaseline(registry, access, target,
                                                   ClassDefaultsConfiguration::Editor, allocator_);
             if (!baseline) {
@@ -239,6 +254,42 @@ void InspectorSource::ReadDefaults() noexcept {
     }
 }
 
+Result<bool> InspectorSource::ReadDocumentDefaults(ObjectHandle target, uint32 group) noexcept {
+    if (document_ == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    Array<PropertyPath> paths(allocator_);
+    Array<uint32> rows(allocator_);
+    for (uint32 index = 0; index < table_.nodes.Size(); ++index) {
+        const InspectorNode& node = table_.nodes[index];
+        if (node.group != group || !node.resettable || node.differs) {
+            continue;
+        }
+
+        if (!paths.TryPushBack(table_.FieldPathOf(node)) || !rows.TryPushBack(index)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    Array<bool> differs(allocator_);
+    if (auto sized = differs.TryResize(paths.Size()); !sized) {
+        return Result<bool>::Failure(sized.Error());
+    }
+
+    auto answered = document_->FindDefaultDifferences(target, paths.View(),
+                                                      Span<bool>(differs.Data(), differs.Size()));
+    if (!answered || !answered.Value()) {
+        return answered;
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        table_.nodes[rows[index]].differs = differs[index];
+    }
+
+    return answered;
+}
+
 void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     // 사용자 정의 행은 배치의 되돌리기다(29장 ST6d5).
     if (ResetCustom(key)) {
@@ -256,7 +307,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     }
 
     if (InspectorDefaultsProvider* defaults = Defaults();
-        defaults != nullptr && !RefusesWrite(*node) && !node->unreadable && dragKey_ == 0) {
+        defaults != nullptr && !RefusesReset(*node) && !node->unreadable && dragKey_ == 0) {
         if (!node->differs) {
             return;
         }
@@ -275,7 +326,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (!CanEdit() || RefusesWrite(*node) || node->unreadable || dragKey_ != 0) {
+    if (!CanEdit() || RefusesReset(*node) || node->unreadable || dragKey_ != 0) {
         CommandResult refused{.status = CommandStatus::Rejected,
                               .issue = CommandIssue::NotEditable,
                               .error = ErrorCode::PermissionDenied};

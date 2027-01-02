@@ -442,7 +442,8 @@ TEST(NetWorldRpc_BodiesMayUnloadTheLevel) {
 TEST(NetWorldRpc_LargeStateLeavesRoomForCalls) {
     // 보낸 것의 종류만 적는다.
     struct Kinds final : NetMessageSender {
-        Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+        Result<uint32> TrySendMessage(Span<const uint8> message,
+                                      const NetMessageOptions&) noexcept override {
             CHECK(count < 4);
             kinds[count++ % 4] = message[0];
             return Result<uint32>::Success(count);

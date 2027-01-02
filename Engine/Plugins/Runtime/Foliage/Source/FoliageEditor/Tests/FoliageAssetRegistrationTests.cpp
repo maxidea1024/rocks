@@ -31,10 +31,14 @@
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Foliage/FoliageAllocator.h>
+#include <Foliage/FoliageSpawner.generated.h>
+#include <Foliage/FoliageSpawner.h>
 #include <Foliage/FoliageTypeActor.generated.h>
 #include <Foliage/FoliageTypeActor.h>
 #include <Foliage/FoliageTypeStaticMesh.generated.h>
 #include <Foliage/FoliageTypeStaticMesh.h>
+#include <Foliage/Volumes/FoliageVolume.generated.h>
+#include <Foliage/Volumes/FoliageVolume.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/NativeClass.h>
@@ -290,7 +294,7 @@ bool ReadMeshFile(AssetEnv& env, Array<uint8>& bytes) noexcept {
 
 } // namespace
 
-// 종류 둘이 이름과 아이콘과 범주와 처음 이름과 썸네일을 갖고, 정적 메시의 메뉴에 묶음이 있다.
+// 종류 셋이 이름과 아이콘과 범주와 처음 이름과 썸네일을 갖고, 정적 메시의 메뉴에 묶음이 있다.
 // 놓으면 남지 않고 다시 등록할 수 있다.
 TEST(FoliageEditor_AssetKindsRegisterAndRelease) {
     AssetEnv env;
@@ -306,10 +310,12 @@ TEST(FoliageEditor_AssetKindsRegisterAndRelease) {
     };
     const Expected expected[] = {
         {ObjectTypeIdOf<FoliageTypeStaticMesh>(), "Static Mesh Foliage", "NewFoliageType"},
-        {ObjectTypeIdOf<FoliageTypeActor>(), "Actor Foliage", "NewActorFoliageType"}};
+        {ObjectTypeIdOf<FoliageTypeActor>(), "Actor Foliage", "NewActorFoliageType"},
+        {ObjectTypeIdOf<FoliageSpawner>(), "Foliage Spawner", "NewFoliageSpawner"}};
     const uint32 category = editor::AssetCategoryBit(editor::AssetCategory::Foliage);
-    REQUIRE(scene.kinds.Creations().Size() == 2);
-    for (usize index = 0; index < 2; ++index) {
+    constexpr usize KindCount = 3;
+    REQUIRE(scene.kinds.Creations().Size() == KindCount);
+    for (usize index = 0; index < KindCount; ++index) {
         const Expected& each = expected[index];
         const editor::AssetKindDesc* const kind = scene.kinds.FindExact(each.type);
         REQUIRE(kind != nullptr);
@@ -319,15 +325,23 @@ TEST(FoliageEditor_AssetKindsRegisterAndRelease) {
         const editor::AssetCreationDesc& creation = scene.kinds.Creations()[index].desc;
         CHECK(creation.type == each.type && creation.displayName.SourcePattern() == each.name);
         CHECK(creation.defaultName == each.defaultName && creation.categories == category);
-        CHECK(scene.extensions.FindAssetThumbnail(each.type) != nullptr);
+        // 숲은 그림이 없어 아이콘으로 보인다.
+        CHECK((scene.extensions.FindAssetThumbnail(each.type) != nullptr) ==
+              (each.type != ObjectTypeIdOf<FoliageSpawner>()));
     }
+
+    // 숲을 화면에 놓으면 그것을 쓰는 볼륨이 생긴다.
+    const editor::AssetPlacement& placement =
+        scene.kinds.FindExact(ObjectTypeIdOf<FoliageSpawner>())->placement;
+    CHECK(placement.actor == ObjectTypeIdOf<FoliageVolume>() && placement.isActorField &&
+          placement.rootField == "spawner");
 
     CHECK(scene.HasMeshSection());
     scene.registration.Release();
     scene.registration.Release();
     CHECK(scene.kinds.Count() == 1 && scene.kinds.Creations().IsEmpty() && !scene.HasMeshSection());
     CHECK(scene.extensions.FindAssetThumbnail(expected[0].type) == nullptr);
-    CHECK(scene.Register() && scene.kinds.Count() == 3 && scene.HasMeshSection());
+    CHECK(scene.Register() && scene.kinds.Count() == 4 && scene.HasMeshSection());
 }
 
 // 뒤의 종류가 이미 있으면 앞서 등록한 것도 남지 않는다.
@@ -349,7 +363,8 @@ TEST(FoliageEditor_AssetCreationMakesEmptyTypes) {
     AssetEnv env;
     REQUIRE(env.Ready() && foliage_mode_support::RegisterFoliageModeTypes(env.modules));
     RegistrationScene scene(env);
-    REQUIRE(scene.Register() && scene.kinds.Creations().Size() == 2);
+    // 타입 둘과 숲이다.
+    REQUIRE(scene.Register() && scene.kinds.Creations().Size() == 3);
     const editor::AssetCreator& mesh = scene.kinds.Creations()[0].desc.create;
     const editor::AssetCreator& actor = scene.kinds.Creations()[1].desc.create;
     const auto grass =

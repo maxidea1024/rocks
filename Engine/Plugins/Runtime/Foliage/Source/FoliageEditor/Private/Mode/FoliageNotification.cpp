@@ -16,6 +16,7 @@ namespace {
 bool HasLoggedReason(FoliageEditNoticeKind kind) noexcept {
     return kind == FoliageEditNoticeKind::EditFailed ||
            kind == FoliageEditNoticeKind::TypeNotCreated ||
+           kind == FoliageEditNoticeKind::SpawnerNotCreated ||
            kind == FoliageEditNoticeKind::TypesBroken;
 }
 

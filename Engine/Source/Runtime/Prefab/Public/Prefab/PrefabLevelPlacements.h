@@ -167,6 +167,29 @@ public:
     // RetryFailedPrefabPlacements 안에서 부르면 계약 위반이다(Error 로그 뒤 platform::Fatal).
     Result<void> KeepPlacement(ObjectHandle level, const PrefabPlacement& placement) noexcept;
 
+    // level이 보관한 배치 가운데 instanceGuid의 첫 원소를 보관에서 꺼내 out에 옮긴다(Docs/Design/
+    // Prefab/38-Pf10Stages.ko.md 16.45.17절 — 펼치지 못한 배치를 편집기에서 지운다). 꺼낸 배치는
+    // 저장 sync가 내지 않고 다시 펼치지도 않는다. 원소는 복사하지 않으므로 그대로 돌려주면 다시
+    // 저장한 byte가 같다. 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   InstancedStruct<> element;
+    //   if (auto taken = placements.TakeKept(level, guid, element); !taken) { return taken; }
+    //   ... undo ...
+    //   return placements.ReturnKept(level, element);
+    //
+    // 오류: level이 이 World의 Level이 아님 StaleHandle, 그런 원소가 없음 NotFound(out은 그대로).
+    // RetryFailedPrefabPlacements 안에서 부르면 계약 위반이다(KeepPlacement와 같다).
+    Result<void> TakeKept(ObjectHandle level, const Guid& instanceGuid,
+                          InstancedStruct<>& out) noexcept;
+
+    // TakeKept로 꺼낸 element를 level 보관에 돌려준다. 같은 instanceGuid의 원소보다 앞에 두므로,
+    // 꺼낸 순서의 거꾸로 돌려주면 처음 순서가 된다. 성공하면 element는 빈다.
+    //
+    // 오류: level이 이 World의 Level이 아님 StaleHandle, element가 PrefabPlacement가 아님(빈 값
+    // 포함) TypeMismatch, 할당 실패 OutOfMemory. 실패하면 element와 보관은 그대로다.
+    Result<void> ReturnKept(ObjectHandle level, InstancedStruct<>& element) noexcept;
+
 private:
     friend struct PrefabLevelPlacementsAccess;
 

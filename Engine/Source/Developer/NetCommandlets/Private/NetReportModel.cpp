@@ -18,7 +18,8 @@ constexpr uint64 AckNumberSpan = uint64{1} << 16;
 
 NetReportModel::NetReportModel(uint32 connectionFilter) noexcept
     : connections(NetAllocator()), packets(NetAllocator()), events(NetAllocator()),
-      seconds(NetAllocator()), sent_(NetAllocator()), filter_(connectionFilter) {
+      seconds(NetAllocator()), sent_(NetAllocator()), nameTables_(NetAllocator()),
+      names_(NetAllocator()), filter_(connectionFilter) {
 }
 
 Result<void> NetReportModel::TryRead(Span<const uint8> file) noexcept {
@@ -57,6 +58,47 @@ Result<void> NetReportModel::TryRead(Span<const uint8> file) noexcept {
     return outOfMemory_ ? Result<void>::Failure(ErrorCode::OutOfMemory) : Result<void>::Success();
 }
 
+Result<void> NetReportModel::TryReadNames() noexcept {
+    HashMap<StringView, uint32> slots(NetAllocator());
+    usize total = 0;
+    for (const NetCapturedPacket& packet : packets) {
+        if (packet.namesNumber == 0 || packet.namesNumber > nameTables_.Size() ||
+            nameTables_[packet.namesNumber - 1].isSeen) {
+            continue;
+        }
+
+        NameTable& table = nameTables_[packet.namesNumber - 1];
+        table.isSeen = true;
+        const StringView content(reinterpret_cast<const char*>(table.content.Data()),
+                                 table.content.Size());
+        auto known = slots.FindOrAdd(content, 0u);
+        if (!known) {
+            return Result<void>::Failure(known.Error());
+        }
+
+        uint32& slot = *known.Value().value;
+        if (known.Value().outcome == InsertOutcome::Inserted &&
+            table.content.Size() <= MaxNamesBytes - total) {
+            total += table.content.Size();
+            NetSchemaNames names;
+            if (auto read = names.TryRead(table.content); read) {
+                if (auto added = names_.TryPushBack(Move(names)); !added) {
+                    return added;
+                }
+
+                slot = static_cast<uint32>(names_.Size());
+            } else if (read.Error() == ErrorCode::OutOfMemory) {
+                return read;
+            }
+        }
+
+        table.slot = slot;
+        unreadableNames += slot == 0 ? 1 : 0;
+    }
+
+    return Result<void>::Success();
+}
+
 double NetReportModel::Seconds() const noexcept {
     return static_cast<double>(endNs_ - startNs_) / static_cast<double>(ReportNanosecondsPerSecond);
 }
@@ -93,6 +135,10 @@ void NetReportModel::OnConnection(const NetCaptureConnection& connection) noexce
     NetReportConnection added;
     added.info = connection;
     Check(static_cast<bool>(connections.TryPushBack(added)));
+}
+
+void NetReportModel::OnNames(uint32, Span<const uint8> content) noexcept {
+    Check(static_cast<bool>(nameTables_.TryPushBack(NameTable{.content = content})));
 }
 
 void NetReportModel::OnPacket(const NetCapturedPacket& packet) noexcept {
@@ -198,6 +244,7 @@ void NetReportModel::ApplyAck(uint32 connection, const NetAckFrame& ack, uint64 
             break;
         }
 
+        packet.isCovered = true;
         const uint64 bit = distance - 1;
         const bool received =
             distance == 0 ||
@@ -226,7 +273,8 @@ void NetReportModel::ApplyAck(uint32 connection, const NetAckFrame& ack, uint64 
 }
 
 void NetReportModel::FinishLosses() noexcept {
-    // 연결마다 마지막으로 확인된 번호보다 앞의 것만 손실로 센다. 그 뒤는 결말을 모른다.
+    // 연결마다 마지막으로 확인된 번호보다 앞의 것 가운데 ACK가 말한 것만 센다. 그 뒤의 것과, 그것을
+    // 덮은 ACK가 캡처에서 빠진 것은 결말을 모른다.
     for (NetReportConnection& connection : connections) {
         uint64 largest = 0;
         bool found = false;
@@ -241,7 +289,7 @@ void NetReportModel::FinishLosses() noexcept {
                 largest = packet.number;
             }
 
-            if (!found || packet.number > largest || !packet.eliciting) {
+            if (!found || packet.number > largest || !packet.eliciting || !packet.isCovered) {
                 continue;
             }
 
