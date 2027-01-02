@@ -120,6 +120,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `SetSecondaryRenderMaterial(material)`, `SetSecondaryVisible(visible)` | 보조 구간의 머티리얼과 보이기. 머티리얼이 없으면 원래 머티리얼로 그린다 |
 | `SetTriangleColors(color)` | 삼각형마다 색을 정하는 함수. 정점 색보다 앞선다 |
 | `SetVertexColorRemap(remap)` | 정점 색을 그리기 전에 바꾸는 함수. 예: 가중치 채널 하나만 회색으로 보인다 |
+| `SetStoresMesh(false)` | 편집이 저장 값(6.2절)을 만들지 않는다. 저장, 복제, 되돌리기, prefab에는 빈 메시가 들어간다. 프레임마다 바뀌고 원본이 다른 곳에 있는 미리보기가 쓴다(메시 모델링 도구). UE에는 이 설정이 없다 |
 | `RefreshDrawing()` | 위 함수의 결과가 달라졌을 때 다시 부르게 한다. 배치를 견주므로 색만 달라졌으면 정점 값만 보낸다 |
 
 두지 않는 것: 렌더 버퍼 나누기(`FMeshRenderDecomposition`), 그리기 직전의 메시 처리(`IRenderMeshPostProcessor`), Wireframe 겹쳐 보이기와 그 머티리얼, 그리기 경로 고르기, 뷰 모드 재정의, 면 고르기 허용. 앞의 둘은 조각 도구를 만들 때 비용을 재고 정한다. 그리기 경로는 고를 것이 없다. 나머지는 이 엔진의 렌더러와 편집기에 받을 자리가 생길 때 더한다. 거리장은 UE에서도 없어졌다.
