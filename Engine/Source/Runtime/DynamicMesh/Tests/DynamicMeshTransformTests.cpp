@@ -78,6 +78,26 @@ bool IsNear(const DynamicMesh& left, const DynamicMesh& right) noexcept {
     return true;
 }
 
+// morph의 차이는 위치와 함께 돌고 늘어난다. 옮기기는 더하지 않는다.
+TEST(DynamicMeshTransform_MorphsFollowTheShape) {
+    for (const Vec3d& scale : {Vec3d(1, 1, 1), Vec3d(2, 0.5, 3), Vec3d(-2, 0.5, 3)}) {
+        const Transform transform = MakeTransform(scale);
+        SystemAllocator allocator;
+        DynamicMesh mesh(allocator);
+        BuildOctahedron(mesh);
+        REQUIRE(mesh.Attributes().AddMorphLayer("Smile"));
+        MeshMorphLayer& morph = *mesh.Attributes().MorphLayer(0);
+        const Vec3 delta(1, 2, -3);
+        REQUIRE(morph.Set(2, delta) == MeshEditStatus::Ok);
+        const Vec3d end = mesh.Position(2) + Vec3d(delta);
+        REQUIRE(TransformMesh(mesh, transform));
+        const Vec3d moved = mesh.Position(2) + Vec3d(morph.Get(2));
+        CHECK(moved.Equals(transform.TransformPoint(end), 1.0e-5) && morph.Get(3) == Vec3());
+        REQUIRE(InverseTransformMesh(mesh, transform));
+        CHECK(morph.Get(2).Equals(delta, Tolerance));
+    }
+}
+
 // 옮긴 메시의 값이 옮긴 모양에서 새로 계산한 값과 같은지다. 부호의 여덟 가지를 모두 본다.
 TEST(DynamicMeshTransform_ValuesMatchTheMovedShape) {
     for (uint32 signs = 0; signs < 8; ++signs) {

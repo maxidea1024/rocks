@@ -94,6 +94,7 @@ bool FillValues(Allocator& allocator, FoliageTypeStaticMesh& type) noexcept {
     type.startCullDistance = 5000;
     type.endCullDistance = 9000;
     type.castShadow = false;
+    type.castStaticShadow = false;
     type.castShadowAsTwoSided = true;
     type.receivesDecals = true;
     type.evaluateWorldPositionOffset = false;
@@ -142,6 +143,7 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     CHECK(loaded->mobility == ComponentMobility::Movable);
     CHECK(loaded->startCullDistance == 5000 && loaded->endCullDistance == 9000);
     CHECK(!loaded->castShadow && loaded->castShadowAsTwoSided && loaded->receivesDecals);
+    CHECK(!loaded->castStaticShadow);
     CHECK(!loaded->evaluateWorldPositionOffset);
     CHECK(loaded->worldPositionOffsetDisableDistance == 300);
     CHECK(loaded->lightingChannels == rig.type->lightingChannels);
@@ -183,6 +185,7 @@ TEST(Foliage_TypeDefaultsMatchUe) {
     CHECK(type.mobility == ComponentMobility::Static);
     CHECK(type.startCullDistance == 0 && type.endCullDistance == 0);
     CHECK(type.castShadow && type.castDynamicShadow && type.castContactShadow);
+    CHECK(type.castStaticShadow);
     CHECK(!type.castShadowAsTwoSided && !type.receivesDecals && !type.affectDistanceFieldLighting);
     CHECK(type.affectDynamicIndirectLighting && type.visibleInRayTracing);
     CHECK(type.visibleInReflectionCaptures && type.evaluateWorldPositionOffset);

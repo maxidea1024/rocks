@@ -34,9 +34,9 @@ struct ROCKS_INPUTACTIONS_API HapticEffect {
     // 없으면 0).
     float Duration() const noexcept;
 
-    // 시각 time(초)의 채널 값을 values에 최댓값으로 합친다(UE GetValues — 모터마다
-    // Clamp(값, 지금 값, 1)).
-    void AccumulateValues(float time, MotorValues& values) const noexcept;
+    // 시각 time(초)의 채널 값에 scale을 곱해 values에 최댓값으로 합친다(UE GetValues — 모터마다
+    // Clamp(값 × ValueMultiplier, 지금 값, 1)).
+    void AccumulateValues(float time, MotorValues& values, float scale = 1.0f) const noexcept;
 
     // 깊은 사본이다(실패면 이것은 그대로다). 할당 실패는 OutOfMemory다.
     Result<void> TryCopyFrom(const HapticEffect& other) noexcept;

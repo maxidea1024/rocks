@@ -13,6 +13,7 @@
 namespace rocks::ui {
 
 class Button;
+class DockSidebarButton;
 class Frame;
 class TextShaper;
 class UiTimer;
@@ -22,6 +23,7 @@ class DockTabHeader final : public Element {
 
 public:
     DockTabHeader(Allocator& allocator, DockTabLook look, const DockTabStyle& style) noexcept;
+    ~DockTabHeader() noexcept override;
 
     // 다른 영역으로 옮겨질 때 그 영역의 모양과 스타일을 받는다.
     void SetLook(DockTabLook look, const DockTabStyle& style) noexcept;
@@ -30,6 +32,14 @@ public:
     void SetForeground(bool foreground) noexcept;
     bool IsForeground() const noexcept;
     bool IsHovered() const noexcept;
+    // 이 탭을 앱 전체에서 지금 쓰는 탭으로 삼는다(UE FGlobalTabmanager::SetActiveTab). 앞의 것은
+    // 그만둔다. 메이저 탭이면 아무것도 하지 않는다(UE CanSetAsActiveTab).
+    void MakeCurrent() noexcept;
+    // 지금 쓰는 탭을 비운다(탭 끌기 시작, 서랍 닫힘).
+    static void ClearCurrent() noexcept;
+    bool IsCurrent() const noexcept;
+    // 사이드바에 접은 동안 표시를 대신 그리는 단추다(없으면 null). 단추를 없애기 전에 푼다.
+    void SetSidebarButton(DockSidebarButton* button) noexcept;
     // 닫기 버튼을 단다(앞 탭이거나 포인터가 올라온 탭에만 보인다 — 6.1절). onClose는 버튼 누름
     // 콜백이라 그 안에서 이 머리를 지우면 안 된다(DockManager는 다음 프레임에 닫는다).
     // shaper가 있으면 닫기 버튼에 툴팁 "Close Tab"을 단다(UE SDockTab 743–757행 — 6.1절).
@@ -68,18 +78,19 @@ private:
     // 선택되었거나 포인터가 올라온 탭에만 닫기 버튼을 표시한다.
     void UpdateCloseButtonVisibility() noexcept;
 
-    // 세로 배율을 곱한 탭 여백이다(UE SDockTab::GetTabPadding). 위에는 탭 위 틈을 더한다.
+    // 지금 쓰는 탭인지가 바뀌었다. 다시 그리고 사이드바 단추에 옮긴다.
+    void RefreshCurrent() noexcept;
+    // 세로 배율을 곱한 탭 여백이다(UE SDockTab::GetTabPadding).
     Vec4 Padding() const noexcept;
     // 탭 이름이다(숨겼으면 null).
     Element* ShownName() const noexcept;
-    // 탭 모양이 그려지는 자리다(위 틈을 뺀 나머지).
-    Geometry ShapeGeometry() const noexcept;
 
     Allocator& allocator_;
     DockTabLook look_;
     DockTabStyle style_;
     SharedPtr<Button> closeButton_;
     SharedPtr<Frame> icon_;
+    DockSidebarButton* sidebarButton_ = nullptr;
     // 깜빡이는 동안의 프레임 타이머와 지난 시간(초)이다.
     SharedPtr<UiTimer> flashTimer_;
     double flashSeconds_ = 0.0;

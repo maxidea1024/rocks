@@ -56,10 +56,11 @@ enum class IgnisDiagnosticCode : uint16 {
     TexelMarksNotWritten = 44,
     PreviewStopped = 45,
     AssemblyWithoutLightmap = 46,
+    SharedInstanceSurface = 47,
 };
 
 // 가장 큰 진단 번호다(4.6절 테이블의 끝).
-inline constexpr uint16 IgnisDiagnosticCodeMax = 46;
+inline constexpr uint16 IgnisDiagnosticCodeMax = 47;
 
 // 비워 둔 번호다(하늘 capture가 구름을 넣기 전에 쓰던 진단). 다시 쓰지 않는다.
 inline constexpr uint16 IgnisRetiredDiagnosticCode = 8;

@@ -139,7 +139,8 @@ EditorViewportGizmoState StaticMeshGizmo::StateOf(const EditorViewportGizmoFrame
             .hovered = drag_.IsActive() ? EditorViewportGizmoPart::None : hovered_,
             .active = drag_.Part(),
             .scaleDrag = drag_.Info().scalePixels,
-            .dpiScale = dpiScale};
+            .dpiScale = dpiScale,
+            .axisScale = args_.viewport->GizmoScale()};
 }
 
 // ---- 그리기 ----
@@ -400,7 +401,7 @@ void StaticMeshGizmo::Step(const Vec2d& pixel) noexcept {
         return;
     }
 
-    const EditorViewportGizmoDelta delta = drag_.Update(pixel);
+    const EditorViewportGizmoDelta delta = drag_.Update(pixel, args_.viewport->CurrentSnap());
     if (!moved_ && IsStill(delta)) {
         return;
     }

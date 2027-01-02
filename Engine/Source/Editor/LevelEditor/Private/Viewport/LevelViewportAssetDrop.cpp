@@ -31,7 +31,7 @@ constexpr TextLiteral AssetDropUnknownReject =
 
 LevelViewportAssetDrop::LevelViewportAssetDrop(Allocator& allocator,
                                                LevelViewportAssetDropArgs&& args) noexcept
-    : allocator_(allocator), args_(Move(args)), entries_(allocator) {
+    : allocator_(allocator), args_(Move(args)), sceneSnap_(allocator), entries_(allocator) {
 }
 
 bool LevelViewportAssetDrop::IsTryoutRunning() const noexcept {
@@ -243,6 +243,10 @@ void LevelViewportAssetDrop::Finish(usize index, const Optional<float>& depth) n
 
 void LevelViewportAssetDrop::Place(const Entry& entry, const Vec3d& location) noexcept {
     const OutlinerEditTarget target = args_.target.Execute();
+    const LevelDropPlace place =
+        target.world != nullptr ? SnapLevelDrop(*target.world, sceneSnap_, args_.snapping,
+                                                entry.camera, entry.viewSize, entry.pixel, location)
+                                : LevelDropPlace{location, {}};
     Array<OutlinerAssetPlacement> placements(allocator_);
     Array<AssetId> assets(allocator_);
     for (const Item& item : entry.items) {
@@ -254,11 +258,13 @@ void LevelViewportAssetDrop::Place(const Entry& entry, const Vec3d& location) no
             return;
         }
 
-        auto pushed = placements.TryPushBack({.actor = placement->actor,
-                                              .rootField = placement->rootField,
-                                              .isActorField = placement->isActorField,
-                                              .labelBase = item.name.View(),
-                                              .asset = item.asset});
+        auto pushed =
+            placements.TryPushBack({.actor = placement->actor,
+                                    .rootField = placement->rootField,
+                                    .isActorField = placement->isActorField,
+                                    .labelBase = item.name.View(),
+                                    .asset = item.asset,
+                                    .rotation = LevelDropRotation(place, placement->actor)});
         if (pushed) {
             pushed = assets.TryPushBack(item.asset);
         }
@@ -272,7 +278,7 @@ void LevelViewportAssetDrop::Place(const Entry& entry, const Vec3d& location) no
 
     const uint64 revision = target.document != nullptr ? target.document->Revision() : 0;
     const CommandResult placed =
-        OutlinerActions::PlaceAssetActors(target, revision, placements.View(), location,
+        OutlinerActions::PlaceAssetActors(target, revision, placements.View(), place.location,
                                           IsTryoutRunning(), OutlinerActions::DropTitle);
     if (!placed.IsSuccess()) {
         Log::Warning(LogLevelEditor,

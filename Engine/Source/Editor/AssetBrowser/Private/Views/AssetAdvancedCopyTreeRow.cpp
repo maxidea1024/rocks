@@ -8,7 +8,6 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
-#include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -23,9 +22,6 @@ namespace {
 
 // 칸 사이 간격이다(Outliner 행과 같다).
 constexpr float AdvancedCopyCellGap = 4.0f;
-// 올린 행·번갈이 행 바탕의 불투명도다(Outliner 행과 같다).
-constexpr float AdvancedCopyHoveredRowOpacity = 0.45f;
-constexpr float AdvancedCopyAlternateRowOpacity = 0.65f;
 
 Result<void> PlaceAdvancedCopyCell(ui::Element& child, const ui::Geometry& row, float x,
                                    Vec2 size) noexcept {
@@ -150,13 +146,6 @@ Result<void> AssetAdvancedCopyTreeRow::RefreshDestination() noexcept {
     return bound;
 }
 
-void AssetAdvancedCopyTreeRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
-}
-
 ui::CheckBox* AssetAdvancedCopyTreeRow::Check() const noexcept {
     return check_.Get();
 }
@@ -217,36 +206,6 @@ Result<void> AssetAdvancedCopyTreeRow::Arrange(const ui::Geometry& geometry) noe
     }
 
     return arranged;
-}
-
-Result<void> AssetAdvancedCopyTreeRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = AdvancedCopyHoveredRowOpacity;
-    } else if (item_.listIndex % 2 != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Header);
-        background.opacity = AdvancedCopyAlternateRowOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void AssetAdvancedCopyTreeRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void AssetAdvancedCopyTreeRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

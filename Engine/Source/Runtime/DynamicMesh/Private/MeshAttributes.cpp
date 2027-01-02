@@ -7,6 +7,26 @@
 
 namespace rocks {
 
+namespace {
+
+template <typename Layer>
+inline constexpr bool IsVertexLayerV =
+    IsSameV<Layer, MeshVertexLayer> || IsSameV<Layer, MeshSkinLayer> ||
+    IsSameV<Layer, MeshMorphLayer>;
+
+// other의 층 가운데 mine에 이름이 없는 것의 수다.
+template <typename Layer, typename Find>
+uint32 CountUnnamed(const Array<UniquePtr<Layer>>& other, const Find& find) noexcept {
+    uint32 count = 0;
+    for (const UniquePtr<Layer>& layer : other) {
+        count += find(layer->Name()) == InvalidMeshId ? 1 : 0;
+    }
+
+    return count;
+}
+
+} // namespace
+
 MeshEditStatus MeshTriangleLayer::Set(uint32 triangle, uint32 value) noexcept {
     if (!mesh_->IsTriangle(triangle)) {
         return MeshEditStatus::NotATriangle;
@@ -34,6 +54,62 @@ MeshEditStatus MeshVertexLayer::Set(uint32 vertex, float value) noexcept {
 void MeshVertexLayer::Mix(uint32 target, uint32 from, uint32 to, double t) noexcept {
     values_.Set(target, static_cast<float>(double{values_.Get(from)} * (1.0 - t) +
                                            double{values_.Get(to)} * t));
+}
+
+void MeshVertexLayer::Mix(uint32 target, const MeshIndexTriple& from,
+                          const Vec3d& weights) noexcept {
+    const double value = double{values_.Get(from[0])} * weights.x +
+                         double{values_.Get(from[1])} * weights.y +
+                         double{values_.Get(from[2])} * weights.z;
+    values_.Set(target, static_cast<float>(value));
+}
+
+MeshEditStatus MeshSkinLayer::Set(uint32 vertex, const MeshBoneWeights& value) noexcept {
+    if (!mesh_->IsVertex(vertex)) {
+        return MeshEditStatus::NotAVertex;
+    }
+
+    values_.Set(vertex, value);
+    ++version_;
+    return MeshEditStatus::Ok;
+}
+
+void MeshSkinLayer::Mix(uint32 target, uint32 from, uint32 to, double t) noexcept {
+    const MeshBoneWeights sets[] = {values_.Get(from), values_.Get(to)};
+    const double factors[] = {1.0 - t, t};
+    values_.Set(target, MeshBoneWeights::Blend(sets, factors));
+}
+
+void MeshSkinLayer::Mix(uint32 target, const MeshIndexTriple& from, const Vec3d& weights) noexcept {
+    const MeshBoneWeights sets[] = {values_.Get(from[0]), values_.Get(from[1]),
+                                    values_.Get(from[2])};
+    const double factors[] = {weights.x, weights.y, weights.z};
+    values_.Set(target, MeshBoneWeights::Blend(sets, factors));
+}
+
+MeshEditStatus MeshMorphLayer::Set(uint32 vertex, const Vec3& value) noexcept {
+    if (!mesh_->IsVertex(vertex)) {
+        return MeshEditStatus::NotAVertex;
+    }
+
+    if (!value.IsFinite()) {
+        return MeshEditStatus::InvalidValue;
+    }
+
+    values_.Set(vertex, value);
+    ++version_;
+    return MeshEditStatus::Ok;
+}
+
+void MeshMorphLayer::Mix(uint32 target, uint32 from, uint32 to, double t) noexcept {
+    values_.Set(target, Vec3(Vec3d(values_.Get(from)) * (1.0 - t) + Vec3d(values_.Get(to)) * t));
+}
+
+void MeshMorphLayer::Mix(uint32 target, const MeshIndexTriple& from,
+                         const Vec3d& weights) noexcept {
+    values_.Set(target, Vec3(Vec3d(values_.Get(from[0])) * weights.x +
+                             Vec3d(values_.Get(from[1])) * weights.y +
+                             Vec3d(values_.Get(from[2])) * weights.z));
 }
 
 template <typename Visit>
@@ -66,6 +142,14 @@ void MeshAttributes::ForEachVertexLayer(Visit&& visit) const noexcept {
     for (const UniquePtr<MeshVertexLayer>& weight : weights_) {
         visit(*weight);
     }
+
+    for (const UniquePtr<MeshSkinLayer>& skin : skins_) {
+        visit(*skin);
+    }
+
+    for (const UniquePtr<MeshMorphLayer>& morph : morphs_) {
+        visit(*morph);
+    }
 }
 
 template <typename Layer, typename... Args>
@@ -78,7 +162,7 @@ Result<UniquePtr<Layer>> MeshAttributes::MakeLayer(Args&&... args) noexcept {
 
     made.Value()->mesh_ = mesh_;
     Result<void> reserved = Result<void>::Success();
-    if constexpr (IsSameV<Layer, MeshVertexLayer>) {
+    if constexpr (IsVertexLayerV<Layer>) {
         reserved = made.Value()->values_.Reserve(vertexCapacity_);
     } else if constexpr (IsSameV<Layer, MeshTriangleLayer>) {
         reserved = made.Value()->values_.Reserve(triangleCapacity_);
@@ -153,6 +237,103 @@ Result<void> MeshAttributes::SetWeightLayerCount(uint32 count) noexcept {
     return SetLayerCount(weights_, count);
 }
 
+template <typename Layer>
+uint32 MeshAttributes::FindNamed(const Array<UniquePtr<Layer>>& layers, StringView name) noexcept {
+    for (uint32 layer = 0; layer < layers.Size(); ++layer) {
+        if (EqualsIgnoringAsciiCase(layers[layer]->Name(), name)) {
+            return layer;
+        }
+    }
+
+    return InvalidMeshId;
+}
+
+template <typename Layer>
+Result<uint32> MeshAttributes::AddNamed(Array<UniquePtr<Layer>>& layers, StringView name) noexcept {
+    using Added = Result<uint32>;
+    if (const uint32 found = FindNamed(layers, name); found != InvalidMeshId) {
+        return Added::Success(found);
+    }
+
+    auto made = name.ByteCount() <= MaxLayerNameBytes
+                    ? MakeLayer<Layer>()
+                    : Result<UniquePtr<Layer>>::Failure(ErrorCode::InvalidArgument);
+    if (!made) {
+        return Added::Failure(made.Error());
+    }
+
+    if (auto named = made.Value()->name_.TryAssign(name); !named) {
+        return Added::Failure(named.Error());
+    }
+
+    if (auto pushed = layers.TryPushBack(Move(made.Value())); !pushed) {
+        return Added::Failure(pushed.Error());
+    }
+
+    ++version_;
+    return Added::Success(static_cast<uint32>(layers.Size()) - 1);
+}
+
+template <typename Layer>
+bool MeshAttributes::RemoveNamed(Array<UniquePtr<Layer>>& layers, uint32 layer) noexcept {
+    if (layer >= layers.Size()) {
+        return false;
+    }
+
+    Disable(layers[layer]);
+    const bool removed = layers.TryRemoveAt(layer).IsOk();
+    ROCKS_ASSERT(removed);
+    return true;
+}
+
+template <typename Layer>
+Result<void> MeshAttributes::RenameNamed(Array<UniquePtr<Layer>>& layers, uint32 layer,
+                                         StringView name) noexcept {
+    const uint32 found = FindNamed(layers, name);
+    if (layer >= layers.Size() || (found != InvalidMeshId && found != layer) ||
+        name.ByteCount() > MaxLayerNameBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto named = layers[layer]->name_.TryAssign(name);
+    version_ += named ? 1 : 0;
+    return named;
+}
+
+Result<uint32> MeshAttributes::AddSkinLayer(StringView name) noexcept {
+    return AddNamed(skins_, name);
+}
+
+Result<uint32> MeshAttributes::AddMorphLayer(StringView name) noexcept {
+    return name.IsEmpty() ? Result<uint32>::Failure(ErrorCode::InvalidArgument)
+                          : AddNamed(morphs_, name);
+}
+
+bool MeshAttributes::RemoveSkinLayer(uint32 layer) noexcept {
+    return RemoveNamed(skins_, layer);
+}
+
+bool MeshAttributes::RemoveMorphLayer(uint32 layer) noexcept {
+    return RemoveNamed(morphs_, layer);
+}
+
+Result<void> MeshAttributes::RenameSkinLayer(uint32 layer, StringView name) noexcept {
+    return RenameNamed(skins_, layer, name);
+}
+
+Result<void> MeshAttributes::RenameMorphLayer(uint32 layer, StringView name) noexcept {
+    return name.IsEmpty() ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                          : RenameNamed(morphs_, layer, name);
+}
+
+uint32 MeshAttributes::FindSkinLayer(StringView name) const noexcept {
+    return FindNamed(skins_, name);
+}
+
+uint32 MeshAttributes::FindMorphLayer(StringView name) const noexcept {
+    return FindNamed(morphs_, name);
+}
+
 Result<void> MeshAttributes::EnableNormals() noexcept {
     return Enable(normals_, MeshOverlayBlend::Direction);
 }
@@ -219,7 +400,7 @@ MeshEditStatus MeshAttributes::Reserve(usize vertexCapacity, usize triangleCapac
     }
 
     if (status == MeshEditStatus::Ok && vertexCapacity > vertexCapacity_) {
-        ForEachVertexLayer([&](MeshVertexLayer& layer) noexcept {
+        ForEachVertexLayer([&](auto& layer) noexcept {
             if (status == MeshEditStatus::Ok) {
                 status = detail::ReserveStatus(layer.values_.Reserve(vertexCapacity));
             }
@@ -258,7 +439,7 @@ bool MeshAttributes::CanCollapse(uint32 edge) const noexcept {
 
 void MeshAttributes::OnAddVertex(uint32 vertex) noexcept {
     // 다시 쓰는 번호에 지운 정점의 값이 남아 있을 수 있다.
-    ForEachVertexLayer([&](MeshVertexLayer& layer) noexcept { layer.values_.Set(vertex, 0.0f); });
+    ForEachVertexLayer([&](auto& layer) noexcept { layer.values_.Set(vertex, {}); });
 }
 
 void MeshAttributes::OnAddTriangle(uint32 triangle) noexcept {
@@ -288,7 +469,7 @@ void MeshAttributes::OnSplitEdge(const MeshEdgeSplit& split) noexcept {
             }
         }
     });
-    ForEachVertexLayer([&](MeshVertexLayer& layer) noexcept {
+    ForEachVertexLayer([&](auto& layer) noexcept {
         layer.Mix(split.newVertex, split.vertices[0], split.vertices[1], split.t);
     });
 }
@@ -304,51 +485,46 @@ void MeshAttributes::OnPokeTriangle(const MeshTrianglePoke& poke) noexcept {
         layer.values_.Set(poke.newTriangles[0], value);
         layer.values_.Set(poke.newTriangles[1], value);
     });
-    ForEachVertexLayer([&](MeshVertexLayer& layer) noexcept {
-        const double value = double{layer.values_.Get(poke.vertices[0])} * poke.weights.x +
-                             double{layer.values_.Get(poke.vertices[1])} * poke.weights.y +
-                             double{layer.values_.Get(poke.vertices[2])} * poke.weights.z;
-        layer.values_.Set(poke.newVertex, static_cast<float>(value));
-    });
+    ForEachVertexLayer(
+        [&](auto& layer) noexcept { layer.Mix(poke.newVertex, poke.vertices, poke.weights); });
 }
 
 void MeshAttributes::OnCollapseEdge(const MeshEdgeCollapse& collapse) noexcept {
     ForEachOverlay([&](MeshOverlayBase& overlay) noexcept { overlay.OnCollapseEdge(collapse); });
-    ForEachVertexLayer([&](MeshVertexLayer& layer) noexcept {
+    ForEachVertexLayer([&](auto& layer) noexcept {
         layer.Mix(collapse.keptVertex, collapse.keptVertex, collapse.removedVertex, collapse.t);
     });
 }
 
 void MeshAttributes::OnMergeVertex(uint32 keep, uint32 remove, double t) noexcept {
     ForEachOverlay([&](MeshOverlayBase& overlay) noexcept { overlay.OnMergeVertex(keep, remove); });
-    ForEachVertexLayer([&](MeshVertexLayer& layer) noexcept { layer.Mix(keep, keep, remove, t); });
+    ForEachVertexLayer([&](auto& layer) noexcept { layer.Mix(keep, keep, remove, t); });
 }
 
 void MeshAttributes::OnSplitVertex(uint32 vertex, uint32 newVertex) noexcept {
     ForEachOverlay(
         [&](MeshOverlayBase& overlay) noexcept { overlay.OnSplitVertex(vertex, newVertex); });
-    ForEachVertexLayer([&](MeshVertexLayer& layer) noexcept {
-        layer.values_.Set(newVertex, layer.values_.Get(vertex));
-    });
+    ForEachVertexLayer(
+        [&](auto& layer) noexcept { layer.values_.Set(newVertex, layer.values_.Get(vertex)); });
 }
 
 void MeshAttributes::OnClear() noexcept {
     ForEachOverlay([](MeshOverlayBase& overlay) noexcept { overlay.Clear(); });
     ForEachTriangleLayer([](MeshTriangleLayer& layer) noexcept { layer.values_.Clear(); });
-    ForEachVertexLayer([](MeshVertexLayer& layer) noexcept { layer.values_.Clear(); });
+    ForEachVertexLayer([](auto& layer) noexcept { layer.values_.Clear(); });
 }
 
 void MeshAttributes::OnCompact(const MeshCompactMap& map) noexcept {
     ForEachOverlay([&](MeshOverlayBase& overlay) noexcept { overlay.OnCompact(map); });
     ForEachTriangleLayer(
         [&](MeshTriangleLayer& layer) noexcept { layer.values_.Compact(map.triangles); });
-    ForEachVertexLayer(
-        [&](MeshVertexLayer& layer) noexcept { layer.values_.Compact(map.vertices); });
+    ForEachVertexLayer([&](auto& layer) noexcept { layer.values_.Compact(map.vertices); });
 }
 
 MeshAttributes::LayerSet MeshAttributes::Layers() const noexcept {
-    return {UvLayerCount(),       GroupLayerCount(),  WeightLayerCount(),   normals_ != nullptr,
-            tangents_ != nullptr, colors_ != nullptr, materials_ != nullptr};
+    return {UvLayerCount(),        GroupLayerCount(),    WeightLayerCount(),
+            normals_ != nullptr,   tangents_ != nullptr, colors_ != nullptr,
+            materials_ != nullptr, SkinLayerCount(),     MorphLayerCount()};
 }
 
 MeshOverlayBase* MeshAttributes::OverlayAt(uint32 slot) const noexcept {
@@ -386,6 +562,11 @@ MeshEditStatus MeshAttributes::PrepareLayers(const LayerSet& wanted,
     keep(uvs_.TryReserve(wanted.uvs));
     keep(groups_.TryReserve(wanted.groups));
     keep(weights_.TryReserve(wanted.weights));
+    keep(skins_.TryReserve(wanted.skins));
+    keep(morphs_.TryReserve(wanted.morphs));
+    // 이름은 부르는 쪽이 정한다.
+    keep(added.SetLayerCount(added.skins_, missing(mine.skins, wanted.skins)));
+    keep(added.SetLayerCount(added.morphs_, missing(mine.morphs, wanted.morphs)));
     keep(added.SetUvLayerCount(missing(mine.uvs, wanted.uvs)));
     keep(added.SetGroupLayerCount(missing(mine.groups, wanted.groups)));
     keep(added.SetWeightLayerCount(missing(mine.weights, wanted.weights)));
@@ -422,7 +603,8 @@ MeshOverlayBase* MeshAttributes::PreparedOverlayAt(uint32 slot,
 void MeshAttributes::DropLayers(const LayerSet& kept) noexcept {
     // 줄이기만 하므로 실패하지 않는다.
     const bool dropped = SetUvLayerCount(kept.uvs) && SetGroupLayerCount(kept.groups) &&
-                         SetWeightLayerCount(kept.weights);
+                         SetWeightLayerCount(kept.weights) && SetLayerCount(skins_, kept.skins) &&
+                         SetLayerCount(morphs_, kept.morphs);
     ROCKS_ASSERT(dropped);
     if (!kept.normals) {
         DisableNormals();
@@ -443,7 +625,23 @@ void MeshAttributes::DropLayers(const LayerSet& kept) noexcept {
 
 MeshEditStatus MeshAttributes::PrepareAppend(const MeshAttributes& other,
                                              MeshAttributes& added) noexcept {
-    MeshEditStatus status = PrepareLayers(other.Layers(), added);
+    const auto findSkin = [&](StringView name) noexcept { return FindSkinLayer(name); };
+    const auto findMorph = [&](StringView name) noexcept { return FindMorphLayer(name); };
+    LayerSet wanted = other.Layers();
+    // 이름이 있는 층은 차례가 아니라 이름으로 잇는다.
+    wanted.skins = SkinLayerCount() + CountUnnamed(other.skins_, findSkin);
+    wanted.morphs = MorphLayerCount() + CountUnnamed(other.morphs_, findMorph);
+    MeshEditStatus status = PrepareLayers(wanted, added);
+    const auto name = [&](auto& layers, const auto& theirs, const auto& find) noexcept {
+        usize next = 0;
+        for (const auto& layer : theirs) {
+            if (status == MeshEditStatus::Ok && find(layer->Name()) == InvalidMeshId) {
+                status = detail::ReserveStatus(layers[next++]->name_.TryAssign(layer->Name()));
+            }
+        }
+    };
+    name(added.skins_, other.skins_, findSkin);
+    name(added.morphs_, other.morphs_, findMorph);
     for (uint32 slot = 0; slot < OverlaySlots && status == MeshEditStatus::Ok; ++slot) {
         if (const MeshOverlayBase* const theirs = other.OverlayAt(slot); theirs != nullptr) {
             status = PreparedOverlayAt(slot, added)->ReserveAppend(*theirs);
@@ -470,6 +668,8 @@ void MeshAttributes::AdoptLayers(MeshAttributes& added) noexcept {
     appendAll(uvs_, added.uvs_);
     appendAll(groups_, added.groups_);
     appendAll(weights_, added.weights_);
+    appendAll(skins_, added.skins_);
+    appendAll(morphs_, added.morphs_);
     adopt(normals_, added.normals_);
     adopt(tangents_, added.tangents_);
     adopt(colors_, added.colors_);
@@ -504,6 +704,16 @@ void MeshAttributes::OnAppend(const MeshAttributes& other, const MeshAppendOffse
 
     for (uint32 layer = 0; layer < other.WeightLayerCount(); ++layer) {
         appendValues(WeightLayer(layer), other.WeightLayer(layer), offsets.vertex, vertexLimit);
+    }
+
+    for (const UniquePtr<MeshSkinLayer>& layer : other.skins_) {
+        appendValues(SkinLayer(FindSkinLayer(layer->Name())), layer.Get(), offsets.vertex,
+                     vertexLimit);
+    }
+
+    for (const UniquePtr<MeshMorphLayer>& layer : other.morphs_) {
+        appendValues(MorphLayer(FindMorphLayer(layer->Name())), layer.Get(), offsets.vertex,
+                     vertexLimit);
     }
 }
 

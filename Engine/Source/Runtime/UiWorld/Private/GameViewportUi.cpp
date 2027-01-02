@@ -1,3 +1,4 @@
+#include <UiRender/LaneUiRenderer.h>
 #include <UiWorld/GameViewportUi.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -33,6 +34,8 @@ constexpr int32 WorldWidgetLayersZOrder = -100;
 constexpr int32 TouchControlsZOrder = -50;
 // 디버그 글자는 월드 위젯 아래, 장면 바로 위다(Docs/Design/EngineRuntime 45.3절).
 constexpr int32 DebugTextLayersZOrder = -200;
+// 화면에 바로 그린 것은 디버그 글자 바로 위다(Docs/Design/ScreenCanvas 3.2절).
+constexpr int32 ScreenDrawingZOrder = -150;
 
 // viewport 가운데의 비율이다(포인터 위치를 모를 때의 상대 이동 기준점).
 constexpr float GameViewportCenterFraction = 0.5f;
@@ -40,6 +43,11 @@ constexpr float GameViewportCenterFraction = 0.5f;
 // 플레이어 층의 표시 상태다. 층 자신은 보일 때도 포인터를 받지 않는다.
 ui::Visibility LayerVisibility(bool isHidden) noexcept {
     return isHidden ? ui::Visibility::Hidden : ui::Visibility::SelfHitTestInvisible;
+}
+
+// 화면에 바로 그린 것의 표시 상태다. 안의 것도 포인터를 받지 않는다.
+ui::Visibility DrawingVisibility(bool isHidden) noexcept {
+    return isHidden ? ui::Visibility::Hidden : ui::Visibility::HitTestInvisible;
 }
 
 // 창 사건이다(UI에 알리고 게임에도 준다).
@@ -248,8 +256,11 @@ Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::AddPlayerLayer(ObjectHandle 
         return Result<SharedPtr<ui::AnchorCanvas>>::Failure(added.Error());
     }
 
-    const uint32 user = FreeUser();
-    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), {}, {}, {}, user});
+    PlayerEntry entry;
+    entry.player = player;
+    entry.layer = layer.Value();
+    entry.user = FreeUser();
+    (void)entries_.TryPushBack(Move(entry));
     return Result<SharedPtr<ui::AnchorCanvas>>::Success(layer.Value());
 }
 
@@ -285,6 +296,14 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
 
         if (removed.debugTexts) {
             (void)players_->RemoveChild(*removed.debugTexts);
+        }
+
+        if (removed.screenDrawing) {
+            (void)players_->RemoveChild(*removed.screenDrawing);
+            // 그린 쪽이 Element를 다른 자리에 다시 걸 수 있게 놓아준다.
+            if (removed.drawing) {
+                (void)removed.screenDrawing->RemoveChild(*removed.drawing);
+            }
         }
 
         if (removed.touchControls) {
@@ -363,6 +382,57 @@ Result<SharedPtr<ui::DebugTextLayer>> GameViewportUi::EnsureDebugTextLayer(uint3
 
 SharedPtr<ui::DebugTextLayer> GameViewportUi::DebugTextLayerAt(uint32 index) const noexcept {
     return index < entries_.Size() ? entries_[index].debugTexts : SharedPtr<ui::DebugTextLayer>{};
+}
+
+ObjectHandle GameViewportUi::PlayerAt(uint32 index) const noexcept {
+    return index < entries_.Size() ? entries_[index].player : ObjectHandle{};
+}
+
+Result<void> GameViewportUi::SetScreenDrawing(ObjectHandle player,
+                                              SharedPtr<ui::Element> drawing) noexcept {
+    PlayerEntry* const entry = FindPlayerForWrite(player);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (entry->drawing.Get() == drawing.Get()) {
+        return Result<void>::Success();
+    }
+
+    if (!entry->screenDrawing) {
+        auto made = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        made.Value()->SetVisibility(DrawingVisibility(entry->isUiHidden));
+        if (auto added = players_->TryAddSlot(made.Value(), ScreenDrawingZOrder); !added) {
+            return added;
+        }
+
+        entry->screenDrawing = Move(made.Value());
+    }
+
+    if (entry->drawing) {
+        const SharedPtr<ui::Element> previous = Move(entry->drawing);
+        entry->drawing = {};
+        (void)entry->screenDrawing->RemoveChild(*previous);
+    }
+
+    if (drawing) {
+        if (auto added = entry->screenDrawing->TryAddChild(drawing); !added) {
+            return added;
+        }
+
+        entry->drawing = Move(drawing);
+    }
+
+    return Result<void>::Success();
+}
+
+SharedPtr<ui::Element> GameViewportUi::ScreenDrawing(ObjectHandle player) const noexcept {
+    const PlayerEntry* const entry = FindPlayer(player);
+    return entry != nullptr ? entry->drawing : SharedPtr<ui::Element>{};
 }
 
 Result<SharedPtr<ui::VirtualJoystickElement>>
@@ -661,6 +731,16 @@ ui::Application& GameViewportUi::App() noexcept {
     return app_;
 }
 
+Result<void> GameViewportUi::AttachRenderer(ui::LaneUiRenderer& renderer,
+                                            ui::VectorImageResolver* vectorImages) noexcept {
+    auto attached = AttachRenderer(static_cast<ui::UiRenderer&>(renderer), vectorImages);
+    if (attached) {
+        laneRenderer_ = &renderer;
+    }
+
+    return attached;
+}
+
 Result<void> GameViewportUi::AttachRenderer(ui::UiRenderer& renderer,
                                             ui::VectorImageResolver* vectorImages) noexcept {
     if (surfaces_) {
@@ -689,6 +769,7 @@ void GameViewportUi::DetachRenderer() noexcept {
     app_.SetVectorImageResolver(nullptr);
     surfaces_.Reset();
     renderer_ = nullptr;
+    laneRenderer_ = nullptr;
     // 숨긴 화면은 더 기록하지 않을 수 있다. 다시 기록하면 그 프레임 값을 낸다.
     statistics_.Withdraw();
 }
@@ -1290,6 +1371,10 @@ Result<void> GameViewportUi::SetPlayerUiHidden(ObjectHandle player, bool isHidde
         entry->layer->SetVisibility(LayerVisibility(isHidden));
         if (entry->worldWidgets) {
             entry->worldWidgets->SetVisibility(LayerVisibility(isHidden));
+        }
+
+        if (entry->screenDrawing) {
+            entry->screenDrawing->SetVisibility(DrawingVisibility(isHidden));
         }
 
         SyncFullScreenVisibility();

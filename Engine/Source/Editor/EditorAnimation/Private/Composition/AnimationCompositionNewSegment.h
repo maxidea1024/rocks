@@ -3,6 +3,7 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationCompositionSegment.h>
 #include <AnimationTools/AnimationCompositionDraftClip.h>
+#include <AnimationTools/AnimationCompositionSegmentIndex.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Optional.h>
@@ -17,8 +18,8 @@ class AnimationCompositionDraft;
 
 } // namespace rocks
 
-// 붙이기와 끌어 놓기가 함께 쓰는, 세그먼트를 넣는 방법이다(Docs/Design/AnimationComposition
-// 13.14.6, 13.14.7절).
+// 붙이기와 끌어 놓기가 함께 쓰는, 세그먼트를 넣고 클립을 바꾸는 방법이다(Docs/Design/
+// AnimationComposition 13.14.6, 13.14.7절).
 namespace rocks::editor {
 
 class AnimationCompositionEdits;
@@ -41,6 +42,19 @@ Text ReadAnimationCompositionNewSegment(AnimationCompositionEdits& edits, AssetI
 Optional<uint32>
 FindOtherAdditiveType(const AnimationCompositionEdits& edits, const Optional<uint32>& track,
                       Span<const AnimationCompositionNewSegment> segments) noexcept;
+
+// at의 클립을 replacement로 바꿀 수 없는 까닭이다. 바꿀 수 있으면 빈 Text다. 자식이면 부모의 같은
+// 클립을 쓰는 세그먼트가 함께 바뀌므로 그 줄까지 본다.
+Text FindAnimationCompositionReplaceProblem(
+    const AnimationCompositionEdits& edits, AnimationCompositionSegmentIndex at,
+    const AnimationCompositionNewSegment& replacement) noexcept;
+
+// at의 클립을 replacement로 바꾼다. 실행 취소 한 단계다. 자식이면 바꾸기로 적고, 부모의 클립을 주면
+// 바꾸기를 지운다. 오류: AnimationCompositionEdits::Edit과 Substitute의 오류(이미 알렸다).
+Result<void>
+ReplaceAnimationCompositionClip(AnimationCompositionEdits& edits,
+                                AnimationCompositionSegmentIndex at,
+                                const AnimationCompositionNewSegment& replacement) noexcept;
 
 // 넣은 결과다.
 struct AnimationCompositionInserted {

@@ -150,7 +150,7 @@ public sealed class SourceTreeSnapshot
 
     private static SourceDirectory? List(string directory)
     {
-        if (!System.IO.Directory.Exists(directory))
+        if (!PathProbe.IsDirectory(directory))
         {
             return null;
         }

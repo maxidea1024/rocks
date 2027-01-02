@@ -106,7 +106,7 @@ public:
     }
 
     // 문서를 닫는다(패키지는 열린 채 — 19.5절): 기록부의 그 문서 선택 단계를 떼고
-    // (TransactionHistory::DetachSelection — 효과 없는 기록은 빠진다) 구독자에게 알리고 등록을
+    // (TransactionHistory::DetachSteps — 효과 없는 기록은 빠진다) 구독자에게 알리고 등록을
     // 풀고 부순다. document는 그 뒤 쓰지 않는다. 오류: 이 기반의 문서가 아님 InvalidArgument,
     // 끝나지 않은 명령 끌기 Busy(셸이 EditCommands로 먼저 끝낸다), 기록부 적용·통지 중
     // Busy(아무것도 바꾸지 않는다).

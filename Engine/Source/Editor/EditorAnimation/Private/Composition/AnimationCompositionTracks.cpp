@@ -31,6 +31,16 @@ constexpr TextLiteral HeaderGroupText =
 constexpr TextLiteral HeaderToolTip =
     Loc("AnimationCompositionEditor.Track.HeaderToolTip",
         "This composition uses the group ''{Group}''. The group is set by the first slot.");
+constexpr TextLiteral ChildHeaderText =
+    Loc("AnimationCompositionEditor.Track.ChildHeader", "Child Composition");
+constexpr TextLiteral ChildHeaderGroupText =
+    Loc("AnimationCompositionEditor.Track.ChildHeaderWithGroup", "Child Composition ({Group})",
+        {.note = "Name of the timeline row with the sections, for a composition that takes its "
+                 "layout from a parent. {Group} is a slot group."});
+constexpr TextLiteral ChildHeaderToolTip =
+    Loc("AnimationCompositionEditor.Track.ChildHeaderToolTip",
+        "This composition takes its layout from its parent. Only the animations can be replaced "
+        "here. Edit the parent to change the layout.");
 constexpr TextLiteral SlotText = Invariant("{Group}.{Slot}");
 constexpr TextLiteral SlotMenuText =
     Loc("AnimationCompositionEditor.Track.SlotMenu", "Slot",
@@ -45,6 +55,9 @@ constexpr TextLiteral SegmentToolTipText =
         "{Name}\nStart: {Start}, length: {Length}\nAnimation range: {From} \xE2\x80\x93 {To}",
         {.note = "Tooltip of a segment: where it is on the timeline, and the part of the "
                  "animation it plays."});
+constexpr TextLiteral SubstitutedText =
+    Loc("AnimationCompositionEditor.Segment.Substituted", "Replaces {Name} of the parent.",
+        {.note = "Tooltip of a segment of a child composition. {Name} is an animation."});
 constexpr TextLiteral SectionToolTipText =
     Loc("AnimationCompositionEditor.Section.ToolTip", "{Name}\nTime: {Time}");
 constexpr TextLiteral NextSectionText =
@@ -64,6 +77,14 @@ ui::ColorRef ColorOf(AnimationCompositionSegmentState state) noexcept {
     }
 
     return ui::ColorRef::FromTheme(ui::ThemeSlot::AccentGray);
+}
+
+Text HeaderName(bool isChild, const Text& group) noexcept {
+    if (group.IsEmpty()) {
+        return Text(isChild ? ChildHeaderText : HeaderText);
+    }
+
+    return (isChild ? ChildHeaderGroupText : HeaderGroupText).Format({{"Group", group}});
 }
 
 } // namespace animation_composition_tracks
@@ -142,7 +163,7 @@ bool AnimationCompositionTracks::HeaderPassesFilter() const noexcept {
     const Text group = GroupName();
     // 보이는 이름과 같게 잇는다.
     StringBuilder<> shown(GetAllocator());
-    shown.Append(Text(HeaderText).SourcePattern());
+    shown.Append(HeaderName(edits_.IsChild(), {}).SourcePattern());
     if (!group.IsEmpty()) {
         shown.Append(" (");
         shown.Append(group.SourcePattern());
@@ -172,11 +193,11 @@ AnimationTimelineRow AnimationCompositionTracks::RowAt(usize lane) const noexcep
     }
 
     if (group_.IsHeader(lane)) {
-        Text group = GroupName();
-        if (group.IsEmpty()) {
-            row.name = Text(HeaderText);
-        } else {
-            row.name = HeaderGroupText.Format({{"Group", group}});
+        const Text group = GroupName();
+        row.name = HeaderName(edits_.IsChild(), group);
+        if (edits_.IsChild()) {
+            row.toolTip = Text(ChildHeaderToolTip);
+        } else if (!group.IsEmpty()) {
             row.toolTip = HeaderToolTip.Format({{"Group", group}});
         }
 
@@ -324,7 +345,12 @@ ui::TrackItem AnimationCompositionTracks::SegmentItem(uint32 track, uint32 segme
     item.kind = ui::TrackItemKind::Bar;
     item.start = place.start;
     item.end = place.end;
-    item.color = ColorOf(edits_.SegmentState(track, segment));
+    const AnimationCompositionSegmentState state = edits_.SegmentState(track, segment);
+    const bool isSubstituted = edits_.IsSubstituted(track, segment);
+    // 부모와 다른 클립을 한눈에 가린다. 문제의 색이 먼저다.
+    item.color = isSubstituted && state == AnimationCompositionSegmentState::Ready
+                     ? ui::ColorRef::FromTheme(ui::ThemeSlot::AccentPurple)
+                     : ColorOf(state);
     item.tier = static_cast<uint8>(segment % SlotTiers);
     item.name = edits_.SegmentName(track, segment);
     if (item.name.IsEmpty()) {
@@ -346,6 +372,9 @@ ui::TrackItem AnimationCompositionTracks::SegmentItem(uint32 track, uint32 segme
         item.icon = ui::icons::Error;
         item.iconColor = ui::ColorRef::FromTheme(ui::ThemeSlot::Error);
         item.iconToolTip = note.Clone();
+    } else if (isSubstituted) {
+        note =
+            SubstitutedText.Format({{"Name", edits_.ClipName(edits_.ParentClip(track, segment))}});
     }
 
     item.toolTip = SegmentToolTip(track, segment, item.name, note);

@@ -46,7 +46,7 @@ public:
         return hash_;
     }
 
-    // 타입 ID 순이다.
+    // 표의 클래스와 입력 struct다. 타입 ID 순이다.
     Span<const NetTypeHash> Types() const noexcept {
         return types_.View();
     }

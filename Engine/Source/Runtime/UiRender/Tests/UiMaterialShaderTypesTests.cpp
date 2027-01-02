@@ -124,19 +124,23 @@ TEST(UiRender_MaterialPassTypeDescs) {
     }
 }
 
-// 이미지·보관·둥근 이미지 픽셀 셰이더는 대상과 원본의 공간을, 나머지 그림 셰이더는 대상 공간만
-// 순열로 갖는다. UiPixelPermutation이 두 도메인 부호화와 같다(53.8절 4항).
+// 이미지·보관·둥근 이미지 픽셀 셰이더는 대상의 공간과 읽는 텍스처를(보관 표면은 렌더 타깃
+// 둘만), 나머지 그림 셰이더는 대상 공간만 순열로 갖는다. UiPixelPermutation이 두 도메인 부호화와
+// 같다(53.8절 4항).
 TEST(UiRender_PixelPermutationsFollowTheBlendSpace) {
     for (const shader::ShaderTypeName& name :
          {ui::UiImagePixelType, ui::UiRetainedPixelType, ui::UiRoundedImagePixelType}) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
         REQUIRE(type->permutation.dimensions.Size() == 2);
+        const bool retained = name.hash == ui::UiRetainedPixelType.hash;
+        const uint32 sources = retained ? 2u : ui::UiPictureSourceCount;
+        CHECK(shader::ShaderPermutationValueCount(type->permutation.dimensions[1]) == sources);
         for (const bool output : {false, true}) {
-            for (const bool source : {false, true}) {
-                const uint32 values[] = {output ? 1u : 0u, source ? 1u : 0u};
+            for (uint32 source = 0; source < sources; ++source) {
+                const uint32 values[] = {output ? 1u : 0u, source};
                 CHECK(shader::EncodeShaderPermutation(type->permutation, values).Value() ==
-                      ui::UiPixelPermutation(output, source));
+                      ui::UiPixelPermutation(output, static_cast<ui::UiPictureSource>(source)));
             }
         }
     }
@@ -152,6 +156,26 @@ TEST(UiRender_PixelPermutationsFollowTheBlendSpace) {
         CHECK(shader::EncodeShaderPermutation(type->permutation, gamma).Value() ==
               ui::UiPixelPermutation(true));
     }
+}
+
+// 섞는 방법을 고르는 이미지 셰이더의 순열 번호가 도메인 부호화와 같다(Docs/Design/ScreenCanvas
+// 5.3절).
+TEST(UiRender_ImageBlendPermutationsMatchTheDomain) {
+    const shader::ShaderTypeDesc* type = FindType(ui::UiImageBlendPixelType);
+    REQUIRE(type != nullptr);
+    REQUIRE(type->permutation.dimensions.Size() == 3);
+    for (uint32 output = 0; output < ui::UiBlendOutputCount; ++output) {
+        for (const bool gamma : {false, true}) {
+            for (uint32 source = 0; source < ui::UiPictureSourceCount; ++source) {
+                const uint32 values[] = {gamma ? 1u : 0u, source, output};
+                CHECK(shader::EncodeShaderPermutation(type->permutation, values).Value() ==
+                      ui::UiImageBlendPermutation(gamma, static_cast<ui::UiPictureSource>(source),
+                                                  static_cast<ui::UiBlendOutput>(output)));
+            }
+        }
+    }
+
+    CHECK(FindType(ui::UiSolidPremultipliedPixelType) != nullptr);
 }
 
 TEST(UiRender_MaterialPassEnumeration) {

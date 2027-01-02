@@ -8,6 +8,7 @@
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <EngineAudio/Tests/AudioEngineTestSupport.h>
+#include <EngineAudio/VoiceChatSubsystem.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -95,11 +96,17 @@ inline bool SamePlace(const Vec3d& left, const Vec3d& right) noexcept {
 
 struct ListenerGame {
     // withAudio가 거짓이면 엔진 오디오가 없는 실행이다(전용 서버). withScripts면 Sparks를 돌린다.
-    explicit ListenerGame(bool withAudio = true, bool withScripts = false) noexcept
-        : options(engine_audio_test::DeterministicOptions(true)) {
+    // capture가 있으면 그 마이크로 음성 채팅을 켠다(game보다 오래 산다).
+    explicit ListenerGame(bool withAudio = true, bool withScripts = false,
+                          const audio::AudioCaptureBackendRegistry* capture = nullptr) noexcept
+        : options(OptionsWith(capture)) {
         uint32 engineTypeCount = 0;
         if (withAudio) {
             engineTypes[engineTypeCount++] = AudioEngineSubsystemType();
+        }
+
+        if (capture != nullptr) {
+            engineTypes[engineTypeCount++] = VoiceChatSubsystemType();
         }
 
         if (withScripts) {
@@ -124,6 +131,13 @@ struct ListenerGame {
         engine = Move(madeEngine.Value());
         config.client = client.Get();
         started = options.Registered() && engine->Initialize(config).IsOk();
+    }
+
+    static AudioEngineHostOptions
+    OptionsWith(const audio::AudioCaptureBackendRegistry* capture) noexcept {
+        AudioEngineHostOptions made = engine_audio_test::DeterministicOptions(true);
+        made.captureRegistry = capture;
+        return made;
     }
 
     ~ListenerGame() {
@@ -235,7 +249,7 @@ struct ListenerGame {
 
     SystemAllocator allocator;
     engine_audio_test::HostOptionsScope options;
-    EngineSubsystemType engineTypes[2];
+    EngineSubsystemType engineTypes[3];
     const WorldSubsystemType worldTypes[3] = {
         AudioWorldSubsystem::Type(), PlayerListenerSubsystem::Type(), ScriptWorldSubsystem::Type()};
     GameInstanceConfig game;

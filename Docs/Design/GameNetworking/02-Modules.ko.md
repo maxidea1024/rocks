@@ -105,8 +105,8 @@ GameInstance
 - **복제 순번**(`NetRevision`)은 tick과 따로 센다. 서버 `NetSend`의 송신 패스가 돌 때마다 1씩 오르고(1부터, 0은 "없음") 필드의 변경 도장과 연결별 송신·확정 위치가 이 번호를 쓴다(6.5·7.10절). tick은 시뮬레이션의 시간축이고 순번은 "무엇을 보냈나"의 축이다. 둘을 나눈 이유: 일시정지 중이거나 고정 스텝이 0번인 frame에 바뀐 값은 tick이 그대로라 tick 도장으로는 "이미 보낸 것"과 구분되지 않는다. 32 bit이고 tick과 같은 규칙으로 넘치기 전에 세션을 닫는다.
 - **전용 서버의 frame은 tick 하나다.** 전용 서버 루프는 tick 간격으로 frame을 돌리고 frame마다 고정 스텝을 한 번 실행한다. 늦으면 쉬지 않고 다음 frame을 돌려 따라잡되 한 번에 `maxCatchUpTicks`(기본 4)까지만 따라잡고 나머지 시간은 버린다(`net.tick.dropped`). 루프는 `DedicatedServer` 모듈의 `ServerLoop`이고, 시작할 때 `net.tick.rate`를 한 번 읽는다. 세션의 tick rate는 CVar가 아니라 이 루프의 값이다. 그래서 프레임당 한 번 반영되는 물리 결과(물리 3.5절)도 전용 서버에서는 tick마다 반영된다.
 - 개발용 프로세스 안 서버 World(2.7절)는 그 프로세스의 frame 안에서 자기 누적으로 0–N 스텝을 돈다(클라이언트와 같은 규칙). 스텝이 0번인 frame에도 `NetReceive`·`NetSend`는 돈다. 이 World에서는 물리 결과를 고정 스텝마다 반영해야 되감기 이력(9.10절)이 스텝마다 맞는다. 물리 단계에 요청한다(11.5절).
-- 클라이언트는 화면 frame과 tick이 다르다. 한 frame에 0–N 스텝이 돌고 상한은 `maxSubsteps`(클라이언트 기본 4)다. 넘친 누적은 버리고 tick 시계가 다시 맞춘다(9.1절).
-- 클라이언트의 tick 길이 조절은 스텝 길이(dt)를 바꾸지 않고 **누적 속도**를 바꾼다. `GameClock`의 누적 배율(`SetFixedAccumulationScale`, 기본 1, 범위 0.9–1.1)을 쓴다(엔진 런타임 44장). `PlayerStart` 전에 tick을 돌리지 않는 것은 `SetFixedAccumulationHeld`, 서버 pause는 `SetPaused`다. 시뮬레이션 dt는 늘 `1 / rate`다.
+- 클라이언트는 화면 frame과 tick이 다르다. 한 frame에 0–N 스텝이 돌고 상한은 `maxSubsteps`(엔진 기본값 8. 4로는 100 ms 걸린 frame 하나가 tick을 버린다)다. 넘친 누적은 버리고 tick 시계가 다시 맞춘다(9.1절).
+- 클라이언트의 tick 길이 조절은 스텝 길이(dt)를 바꾸지 않고 **누적 속도**를 바꾼다. `GameClock`의 누적 배율(`SetFixedAccumulationScale`, 기본 1, 범위 0.9–1.1)을 쓴다(엔진 런타임 44장). `PlayerStart` 전에 tick을 돌리지 않는 것은 `SetFixedAccumulationHeld`, 서버 pause는 `SetNetPaused`다(9.18절). 시뮬레이션 dt는 늘 `1 / rate`다.
 - 송신 주기는 tick과 따로 둔다. 서버 `net.send.rate`(기본 = tick rate)는 tick rate의 약수여야 하고, 클라이언트 입력 송신은 `net.input.send_interval`(기본 1 tick)이다.
 
 ## 2.6 tick 순서
@@ -119,7 +119,7 @@ GameInstance
 | 그 직후 | **`NetReconcile`** | 없음 | 예측 상태와 권한 상태 비교 → 다르면 되돌리고 재실행(9.5절) |
 | 그 직후(가변 Tick 앞) | **`NetInterpolate`** | 없음 | 관찰 객체를 보간 시각의 값으로 놓음(9.9절) |
 | Physics 단계의 고정 스텝마다 맨 앞 | **`NetStepBegin`** | tick 번호 올림 → 이 tick의 입력 꺼냄 → 대기 중인 RPC 실행 | tick 번호 올림 → 이 tick의 입력 표본을 떠서 입력 이력에 저장 |
-| 고정 스텝 | `ScriptFixedResume` → 사용자 Fixed hook(`NetStep` hook 포함) → `PhysicsSimulate` | 시뮬레이션 | 예측 시뮬레이션 |
+| 고정 스텝 | `ScriptFixedResume` → **`StepSimulate`**(`NetStep` hook — 9.21절) → 사용자 Fixed hook → `PhysicsSimulate` | 시뮬레이션 | 예측 시뮬레이션 |
 | 고정 스텝마다 맨 뒤 | **`NetStepEnd`** | 예측 필드를 예측 정밀도 값으로 맞춤(6.3절) → 되감기 이력 기록 | 예측 필드를 예측 정밀도 값으로 맞춤 → 예측 상태 이력 저장 |
 | frame 끝(`LevelStreaming` 뒤) | **`NetSend`** | 송신 주기가 됐으면 복제 순번 올림 → 복제 파이프라인(7.9절) → 연결 작업 → 일괄 송신 | 입력 frame·ACK·RPC를 담아 송신 |
 

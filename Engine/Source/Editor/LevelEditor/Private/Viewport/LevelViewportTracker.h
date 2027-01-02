@@ -52,6 +52,8 @@ public:
     LevelViewportPanel* Current() const noexcept;
     // 지금 viewport의 카메라다(패널이 없으면 빈 Optional — 배치는 원점에 놓는다).
     Optional<EditorViewportCamera> CurrentCamera() const noexcept;
+    // 지금 viewport의 이동 격자(cm)다. 맞추지 않으면 0이다(메뉴로 놓는 자리 — 42.11절 10).
+    double CurrentLocationGrid() const noexcept;
     // 어느 viewport든 gizmo를 끄는 중인지다. 그동안은 다른 편집을 막는다(51장 51.5절).
     bool IsDraggingGizmo() const noexcept;
     // 다른 패널(Outliner)이 받지 않은 키를 지금 viewport에 보낸다(37.17절 STD276 —

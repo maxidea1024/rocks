@@ -55,6 +55,8 @@ struct ScriptRegenerationItem {
     ScriptRegenerationRestoreReport fields;
     // 처리기가 다른 객체 뒤에 끝내라 한 새 객체인지다(42장 ls3-D4 — 끝내기 전에 모두 판정한다).
     bool finishLast = false;
+    // 같은 묶음의 다른 객체가 새로 만든다(ScriptRegenerationHandler::MakerOf). 끝내기만 한다.
+    bool madeByOther = false;
 };
 
 struct ScriptRegeneration {

@@ -263,6 +263,10 @@ public:
     // 생성 대기·생성 중·반영 대기 거리장 작업 수다(Initialize 전이면 0).
     uint32 PendingDistanceFieldCount() const noexcept;
 
+    // boxes가 그리는 글리프에 아직 만들지 않은 거리장이나 Upload하지 않은 화소가 있는지다
+    // (Initialize 전이면 거짓). 이 글꼴의 텍스처를 쓰지 않는 상자는 보지 않는다.
+    bool HasPendingGlyphs(Span<const PaintBox> boxes) const noexcept;
+
     // GlyphResolver: source 글리프를 scale 배율로 cache에 넣은 자리다. Initialize 전이면
     // NotReady다.
     Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale,

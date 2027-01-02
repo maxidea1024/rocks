@@ -6,11 +6,12 @@
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
-#include <IgnisCore/Scene/BakeMaterialSpace.h>
 #include <MaterialCompiler/MaterialIrOp.h>
+#include <MaterialCompiler/MaterialIrValue.h>
 
 namespace rocks::material {
 
@@ -63,14 +64,18 @@ struct BakeMaterialScan {
         : unsupported(allocator), textures(allocator), sizedTextures(allocator) {
     }
 
-    // 표면 데이터 공간이다(인스턴스 값이 하나라도 닿으면 Instance).
-    BakeMaterialSpace space = BakeMaterialSpace::Material;
+    // 정점 색이나 world 위치처럼 인스턴스마다 다른 값이 하나라도 닿는다. 채널마다의 공간은
+    // ResolveBakeSurfaceSpaces가 정한다(14.9.11절).
+    bool readsInstance = false;
+    // 처음 닿은, 인스턴스의 변환에 기대는 값이다(BakeContextRule::dependsOnTransform). 표면을 나눠
+    // 쓰면 대표의 값으로 굳는다(Info IGN047).
+    Optional<BakeScanSite> transform;
     // 미지원 값이다(값 번호 순, (노드, 연산, 문맥 값)마다 하나 — Error IGN005).
     Array<BakeScanSite> unsupported;
     // 처음 닿은 근사 값이다(값 번호 순 — Info IGN021 조합마다 한 번).
     Optional<BakeScanSite> approximate;
-    // 처음 닿은 미분 값(Ddx·Ddy, gather가 아닌 Implicit·Bias mip 텍스처 표본)이다. 정점 평가를 쓰는
-    // 조합이면 근사다(14.9.2절 — 부르는 쪽이 평가 방식을 보고 IGN021로 낸다).
+    // 처음 닿은 미분 값(Ddx·Ddy, gather가 아닌 Implicit·Bias mip 텍스처 표본)이다. 정점에서
+    // 평가하면 근사다(14.9.2절 — 부르는 쪽이 평가 방식을 보고 IGN021로 낸다).
     Optional<BakeScanSite> derivative;
     // 그 가운데 처음 닿은 Ddx·Ddy다. 텍스처의 mip은 sky 재질에서 근사가 아니라 정한 규칙이다(결정
     // IGD94).
@@ -105,9 +110,10 @@ struct BakeMaterialScan {
     }
 
     // 조합의 근사 진단 위치다(IGN021은 조합마다 하나): 처음 닿은 근사 값, 없으면 런타임 행과 다를
-    // 수 있는 profile, 없으면 정점 평가 조합(vertexEvaluated)의 미분이다. 근사가 없으면 null이다.
+    // 수 있는 profile, 없으면 정점에서 평가하는 채널이 처음 닿는 미분(vertexDerivative, 없으면
+    // null)이다. 근사가 없으면 null이다.
     const BakeScanSite* ApproximateSite(bool overridesProfile,
-                                        bool vertexEvaluated) const noexcept {
+                                        const BakeScanSite* vertexDerivative) const noexcept {
         if (approximate.HasValue()) {
             return &approximate.Value();
         }
@@ -116,7 +122,7 @@ struct BakeMaterialScan {
             return &profile.Value();
         }
 
-        return vertexEvaluated && derivative.HasValue() ? &derivative.Value() : nullptr;
+        return vertexDerivative;
     }
 
     // 하늘 용도(점마다 평가)의 근사 진단 위치다(14.14.3절). 근사가 없으면 null이다.
@@ -144,5 +150,17 @@ ROCKS_IGNIS_API Result<void> ScanBakeMaterial(const material::IrModule& module,
                                               const material::MaterialTraitsDesc& traits,
                                               const BakeContextTable& table, BakeMaterialScan& out,
                                               BakeScanRoots roots = BakeScanRoots::All) noexcept;
+
+// values(모듈의 값 번호, NoIrValue는 건너뜀)에서 닿는 값만 훑는다. 표면의 채널마다 공간을 정할 때
+// 쓴다(ResolveBakeSurfaceSpaces).
+//
+// 사용 예:
+//   const material::IrValueId mask[] = {roots.opacityMask};
+//   auto scanned = ScanBakeMaterialValues(module, table, mask, scan);
+//   if (scanned && scan.readsInstance) { /* opacity는 인스턴스 공간이다 */ }
+// 오류: table이 비었거나 번호가 범위 밖(InvalidArgument), 할당 실패.
+Result<void> ScanBakeMaterialValues(const material::IrModule& module, const BakeContextTable& table,
+                                    Span<const material::IrValueId> values,
+                                    BakeMaterialScan& out) noexcept;
 
 } // namespace rocks::bake_material

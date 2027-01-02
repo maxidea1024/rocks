@@ -29,8 +29,8 @@
 | ACM11a3 | UE의 Blend Profile과 `BlendModeIn`·`BlendModeOut`·`BlendProfileIn`·`BlendProfileOut` 임포트(UnrealExchange 21.8절) | ACM11a1, ACM11a2, ACM9d |
 | ACM11b | 시간 늘이기(5.5절, UE Time Stretch Curve): `timeStretchCurve`, 굽기, `AnimationCompositionStretch`, 재생기 연결, 임포트 | ACM5, ACM9d |
 | ACM11c1 | 동기 그룹과 마커: `syncGroup`, `syncSlot`, 블렌드 아웃하는 컴포지션이 그래프의 동기 그룹을 이끈다 | [애니메이션 그래프](../AnimationGraph/11-StagesTests.ko.md)의 동기 그룹(AG6). AG6의 4단계로 함께 한다 |
-| ACM11c2 | 컴포지션끼리 맞추기(UE `MontageSync_Follow`) | ACM11c1 |
-| ACM11d | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage) | ACM10 |
+| ACM11c2 | 컴포지션끼리 맞추기(6.12절, UE `MontageSync_Follow`): 재생기의 따르기 계산, 컴포넌트의 관계와 Tick 간선, Sparks 함수 | ACM11c1 |
+| ACM11d1–ACM11d4 | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage). 나눈 단계와 시험은 [14장](14-ChildComposition.ko.md)에 있다 | ACM10 |
 | ACM12a | 움직임이 나온 재생 읽기(8.6절): `AnimationCompositionRootMotionSource`, `RootMotionSources` | ACM7 |
 | ACM12b | 한 순간의 본 변환(8.7절): `ExtractAnimationCompositionBoneTransform` | ACM3 |
 | ACM12c | 이벤트의 설정(8.8절): `ClipEventSettings`, `ClipEvent::settings`, 복사하는 곳, 쿠킹 | ACM10a |
@@ -64,3 +64,11 @@ ACM6b가 끝나면 게임 코드에서 컴포지션을 재생할 수 있다. 네
 - **움직임이 나온 재생:** 항목을 이어 붙인 값이 돌려준 움직임과 같은지, `ranges`에서 다시 뽑은 값이 `motion`과 같은지를 정방향, 역방향, 반복, 즉시 이벤트로 나뉜 진행, 도중에 시작한 블렌드 아웃에서 본다. 갖고 있던 움직임과 함께 돌려줄 때 같은 재생의 두 항목과 순서, 끝난 재생의 소유 참조, 처리기가 정지한 뒤의 목록, 등록 해제, 이동이 0인 진행, 네 `rootMotionMode`, 할당 실패를 본다.
 - **한 순간의 본 변환:** 재생을 그 위치에 놓고 `EvaluateAnimationBones`로 구한 값과 같은지 본다(재생 하나, 가중 1, root motion을 끈 컴포넌트). 세그먼트 경계의 두 쪽, 트랙이 끝난 뒤, 빈 트랙, 리타깃, 가상 본, 가산 클립, `forceRootLock`, 틀린 인자, 다시 부를 때의 할당을 본다.
 - **이벤트의 설정:** 저장과 로드, 쿠킹, 재생 자료의 사본이 원본과 떨어져 있는지, 처리기가 읽는 값, 모르는 타입의 로드 실패, 편집 초안의 복사·되돌리기·붙여넣기, 다시 임포트, 할당 실패, 자료가 남아 있을 때의 타입 등록 해제를 본다.
+- **컴포지션끼리 맞추기(6.12절):**
+  - 프레임 길이를 불규칙하게 바꾸고 정방향, 역재생, 반복, 시간 늘이기를 섞어도 프레임마다 위치가 값까지 같고, 이벤트 목록과 root motion의 합이 혼자 재생한 것과 같은지 본다.
+  - leader를 일시정지하거나 끝에 머물게 한 동안 이벤트와 움직임이 없는지, leader의 즉시 이벤트 처리기가 프레임 도중에 일시정지하거나 섹션, 배율, 연결을 바꿔도 앞뒤의 이벤트가 모두 나오는지 본다.
+  - follower의 즉시 이벤트가 구간의 가운데, 섹션의 경계, 나뉜 구간의 경계에서 한 번씩 나오는지 본다.
+  - 두 에셋의 `rateScale`, 섹션 이름, 길이가 다를 때, 블렌드 아웃의 시작과 취소, leader의 끝과 정지, 64개를 넘게 밀린 구간을 본다.
+  - follower를 먼저 진행해도 합이 같은지, 같은 재생기에서 시작한 순서가 반대일 때와 셋을 이은 관계를 본다.
+  - 컴포넌트에서 오류마다 상태가 그대로인지, 로드를 기다리는 leader와 follower, leader 교체, `pauseAnims` 뒤의 재개, 컴포넌트의 파괴를 본다.
+  - 걸리고 떼는 Tick 간선, leader pose와 그래프의 간선이 남는 것, 캐릭터 이동이 가져가는 root motion이 leader와 같은 프레임인지, 간선이 순환할 때를 본다.

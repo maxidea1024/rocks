@@ -58,6 +58,10 @@ public:
     void ReplaceClip(uint32 number, AssetId clip) noexcept;
     // 그 세그먼트의 클립을 clip으로 바꿀 수 있어 보이는지다. 목록을 거를 때 쓴다.
     bool CouldReplace(uint32 number, AssetId clip) const noexcept;
+    // 자식의 그 세그먼트에 지울 바꾸기가 있는지다.
+    bool CanRevert(uint32 number) const noexcept;
+    // 그 세그먼트와, 부모에서 같은 클립을 쓰는 세그먼트를 부모의 클립으로 되돌린다.
+    void RevertToParent(uint32 number) noexcept;
 
 private:
     // 고른 것을 읽는다. 읽지 못하면 비어 있고 Warning이다.

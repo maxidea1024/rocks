@@ -122,7 +122,9 @@
 // 되돌리기 구현은 A5, 되돌리기는 RuntimeClassMetadata 'struct 통째 되돌리기' 후속과 함께).
 // 로드·경로 접근은 멤버 단위 그대로이고 조회는 StructView::IsAtomic이다. Binds="…"(Core 값 타입
 // 결합 — 미러 선언)는 CoreTypeBindings 모듈에서만 받는다(다른 모듈은 RMC2004). CLASS 지정자
-// Abstract·WorldOnly는 받지 않는다.
+// Abstract·WorldOnly는 받지 않는다. NetInput(값 없음 — TypeFlags::NetInput): 조종하는 클라이언트가
+// tick마다 보내는 입력이다(Docs/Design/GameNetworking 9.19절). 크기가 늘 같은 값만 담고(문자열·
+// 컨테이너는 RMC3508), 누른 순간을 뜻하는 멤버에는 ROCKS_PROPERTY(NetEdge)를 단다.
 //
 // struct가 `static Result<Array<uint8>> Migrate(Allocator&, TypeId, uint32 from, uint32 to,
 // Span<const uint8> record) noexcept`를 선언하면 옛 버전 Record를 올리는 타입 마이그레이션으로

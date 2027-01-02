@@ -4,7 +4,8 @@
 namespace rocks::net {
 
 Result<void> NetServerReplication::SetInitialOnlyFields(ObjectHandle object,
-                                                        Span<const Guid> fields) noexcept {
+                                                        Span<const Guid> fields,
+                                                        NetInitialOnlyFor who) noexcept {
     RequireNotSending();
     const NetObjectId id = Find(object);
     Slot* slot = SlotOf(id);
@@ -37,7 +38,8 @@ Result<void> NetServerReplication::SetInitialOnlyFields(ObjectHandle object,
     }
 
     entry.Value()->wanted = wanted;
-    if (!(entry.Value()->fields == wanted)) {
+    entry.Value()->wantedWho = who;
+    if (!entry.Value()->IsSettled()) {
         QueueSwitch(id.Index(), NetTouch::Group);
     }
 
@@ -118,7 +120,8 @@ bool NetServerReplication::TrySwitch(InitialOnlyFields& entry, const NetFieldMas
     bool waiting = false;
     for (usize field = 0; field < NetMaxSchemaFields; ++field) {
         const bool resent = entry.resend && (always.Test(field) || entry.wanted.Test(field));
-        const bool changes = entry.fields.Test(field) != entry.wanted.Test(field);
+        const bool changes = entry.fields.Test(field) != entry.wanted.Test(field) ||
+                             (entry.fields.Test(field) && entry.who != entry.wantedWho);
         waiting = waiting || ((changes || resent) && unread.Test(field));
     }
 
@@ -127,6 +130,7 @@ bool NetServerReplication::TrySwitch(InitialOnlyFields& entry, const NetFieldMas
     }
 
     entry.fields = entry.wanted;
+    entry.who = entry.wantedWho;
     entry.resend = false;
     return true;
 }
@@ -155,14 +159,18 @@ void NetServerReplication::SwitchInitialOnly() noexcept {
         }
 
         bool switched = false;
+        bool isForController = true;
         Array<InitialOnlyFields>& entries = slot.options->initialOnly;
         for (usize at = entries.Size(); at-- != 0;) {
             InitialOnlyFields& entry = entries[at];
             const NetStateRef ref = capture_.Find(entry.object);
             if (ref.IsValid()) {
-                switched = TrySwitch(entry, store_.DirtyFields(ref),
-                                     store_.Type(ref)->Schema().InitialFields()) ||
-                           switched;
+                const bool isNarrow = entry.IsForController();
+                if (TrySwitch(entry, store_.DirtyFields(ref),
+                              store_.Type(ref)->Schema().InitialFields())) {
+                    switched = true;
+                    isForController = isForController && isNarrow;
+                }
             }
 
             if (!entry.IsSettled()) {
@@ -182,7 +190,7 @@ void NetServerReplication::SwitchInitialOnly() noexcept {
 
         // 범위 밖(paused)인 것도 넘긴다. 돌아올 때 회차를 넘기지 않는다.
         for (const UniquePtr<Connection>& connection : connections_) {
-            if (!connection) {
+            if (!connection || (isForController && connection->number != slot.controller)) {
                 continue;
             }
 

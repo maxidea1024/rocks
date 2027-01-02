@@ -531,7 +531,8 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
 
     detail::EditorMetaBlockLayout typeEditorBlock = typeEditorChecked.Value();
     // 복제 지정자 블록(Docs/Design/GameNetworking 6.16절)이다.
-    auto netChecked = detail::ValidateFieldNetMetas(schema.fields, false);
+    auto netChecked =
+        detail::ValidateFieldNetMetas(schema.fields, detail::NetMetaPlace::ClassField);
     if (!netChecked) {
         return Result<TypeRegistrationToken>::Failure(netChecked.Error());
     }

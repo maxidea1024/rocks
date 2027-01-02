@@ -63,6 +63,7 @@ struct PreviewWorlds final : editor::PreviewWorldHost {
         const WorldSubsystemType subsystems[] = {RenderSceneSubsystem::Type(),
                                                  PhysicsWorldSubsystem::Type()};
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, physics ? 2 : 1);
+        desc.objects.names = names;
         auto world = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (world) {
             if (auto initialized = world.Value()->Initialize(); !initialized) {
@@ -105,6 +106,8 @@ struct PreviewWorlds final : editor::PreviewWorldHost {
     usize clientLimit = 8;
     bool registered = false;
     bool ready = true;
+    // World의 이름 pool이다(없으면 이름을 쓰지 못한다).
+    NamePool* names = nullptr;
     // World에 물리 장면을 둔다(천을 돌리는 시험).
     bool physics = false;
 };
@@ -196,7 +199,8 @@ struct PreviewWindow {
     PreviewWindow(Scene& scene, MeshEditorKind kind, editor::PreviewWorldHost* worlds,
                   editor::EditorCommands* commands = nullptr, InspectorDetails* inspector = nullptr,
                   editor::AssetEditorWindow* notices = nullptr,
-                  editor::MenuRegistry* menus = nullptr) noexcept
+                  editor::MenuRegistry* menus = nullptr,
+                  const editor::MeshEditorExtensionRegistry* meshExtensions = nullptr) noexcept
         : extensions(scene.allocator) {
         auto details = extensions.RegisterAssetDetails(
             inspector != nullptr ? inspector->Extension() : EmptyDetails(scene.allocator));
@@ -218,7 +222,10 @@ struct PreviewWindow {
         args.preview.commands = commands;
         args.preview.menus = menus;
         args.window = notices;
-        if (made.Value()->Build({.kind = kind, .editor = &args, .extensions = &extensions})) {
+        if (made.Value()->Build({.kind = kind,
+                                 .editor = &args,
+                                 .extensions = &extensions,
+                                 .meshExtensions = meshExtensions})) {
             window = Move(made.Value());
         }
     }

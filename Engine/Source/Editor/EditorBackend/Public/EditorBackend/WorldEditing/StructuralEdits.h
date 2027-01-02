@@ -333,6 +333,9 @@ DestroySubobjectsRecorded(TransactionHistory& history, World& world,
 // InvalidArgument·TypeMismatch), SceneComponent::AttachTo의 오류(바뀌지 않는다), 기록
 // 실패(되돌린다).
 //
+// parent가 자식 Actor(ChildActorComponent가 만든 Actor)의 것이면 그 자식을 만든 컴포넌트에 socket
+// 없이 붙인다. child가 자식 Actor의 것이면 Unsupported다(떼기도 같다).
+//
 // 사용 예:
 //   TransactionScope scope(editing.History(), "Attach");
 //   (void)AttachRecorded(editing.History(), world, lampRoot, tableRoot);

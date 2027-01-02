@@ -41,6 +41,8 @@ struct FieldNetMeta {
     // struct 필드의 갱신에서 상대가 이미 가진 멤버를 뺀다(NetDelta, 7.72절). 받는 쪽에서는 언제나
     // struct 하나로 바뀐다.
     bool delta = false;
+    // 입력 struct의 멤버다(NetEdge). 기본값이 아니면 그 tick에 눌린 것이고, 되풀이하지 않는다.
+    bool edge = false;
     // NetRange가 있다. 정수는 integer…, 실수는 real… 칸을 쓴다.
     bool hasRange = false;
     // 선언한 클래스의 복제 필드 가운데 선언 순서다. 필드 번호를 정한다(기반 클래스의 필드가 앞).

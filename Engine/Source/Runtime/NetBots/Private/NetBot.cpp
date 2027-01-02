@@ -268,6 +268,13 @@ void NetBot::OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept {
 
 NetFrameOutcome NetBot::OnFrame(NetConnection&, NetFrameKind kind, NetBitReader& reader) noexcept {
     const usize bits = reader.RemainingBits();
+    if (kind == NetFrameKind::Clock) {
+        // 보내는 때가 실제 시각을 따른다. 섞으면 같은 것을 받고도 해시가 달라진다.
+        received_.bytes += bits / 8;
+        reader.SkipBits(bits);
+        return NetFrameOutcome::Accepted;
+    }
+
     Mix(static_cast<uint64>(kind));
     Mix(bits);
     received_.bytes += bits / 8;

@@ -90,6 +90,8 @@ struct FoliageWorldSubsystem::State {
     // parts의 index 번에 plants의 식생을 조각 piece로 놓는다. 없으면 컴포넌트를 만든다.
     Result<void> PlacePart(const Placement& at, usize index, uint32 piece,
                            Span<const uint32> plants) noexcept;
+    // 묶음의 모든 부분에 구운 자료에서 찾을 자리를 쓴다. 인스턴스를 놓을 때마다 부른다.
+    void WriteOrigins(const Placement& at) noexcept;
     Result<ObjectHandle> AddPart(const Placement& at, InstancedStaticMeshInstances&& instances,
                                  uint32 part, uint32 piece) noexcept;
     Result<ObjectHandle> EnsureActor(FoliageDisplayCell& cell) noexcept;

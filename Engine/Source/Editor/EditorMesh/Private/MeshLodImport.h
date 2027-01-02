@@ -29,6 +29,7 @@ namespace rocks::editor {
 
 class AssetEditorWindow;
 class EditorAssetSession;
+class MeshEditorExtensions;
 struct MeshFile;
 
 // LOD 원본 파일을 어디서 얻는지다.
@@ -67,6 +68,8 @@ public:
         const MeshFileReaderRegistry* readers = nullptr;
         // 실패 창과 알림을 띄울 창이다. null이면 로그만 남는다.
         AssetEditorWindow* window = nullptr;
+        // 메시를 고치기 전에 알릴 확장들이다(Docs/Design/MeshModeling 3.4절 — 없어도 된다).
+        MeshEditorExtensions* extensions = nullptr;
     };
 
     explicit MeshLodImport(Allocator& allocator) noexcept;
@@ -197,6 +200,7 @@ private:
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
     MeshEditTarget target_;
+    MeshEditorExtensions* extensions_ = nullptr;
     EditDocument* document_ = nullptr;
     EditorAssetSession* assets_ = nullptr;
     const MeshFileReaderRegistry* readers_ = nullptr;

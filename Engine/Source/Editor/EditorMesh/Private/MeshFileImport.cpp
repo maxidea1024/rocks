@@ -409,6 +409,11 @@ void WarnDroppedMorphs(Allocator& allocator, NamePool& names, uint32 lod,
     }
 }
 
+Text ImportMeshEditsReasonText() noexcept {
+    return Text(Loc("MeshEditor.Import.MeshEditsNotApplied",
+                    "the edits of the mesh tools could not be applied first"));
+}
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA

@@ -364,6 +364,49 @@ private:
             });
     }
 
+    // component가 만든 자식 Actor의 bounds를 box에 더한다(UE ForEachStreamingRelevantComponent의
+    // bIncludeFromChildActors). 자식은 저장하지 않아 자기 행이 없고, 부모의 셀과 함께 생기고
+    // 없어진다. 자식의 자식까지 본다(깊이는 ChildActorComponent::MaxChildActorDepth로 묶여 있다).
+    Result<void> AddChildActorBounds(ObjectHandle component, LevelBox& box) noexcept {
+        const ObjectHandle child = world_.ChildActorOf(component);
+        if (child.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        // 쿠킹이 빼는 컴포넌트는 실행 중에 자식을 만들지 않는다.
+        auto stripped = IsUnderEditorOnlyClass(registry_, access_, component);
+        if (!stripped) {
+            return Result<void>::Failure(stripped.Error());
+        }
+
+        if (stripped.Value()) {
+            return Result<void>::Success();
+        }
+
+        Array<ObjectHandle> components(allocator_);
+        auto read = world_.With<Actor>(
+            child, [&](Actor& actor) noexcept { return components.TryAppend(actor.Components()); });
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        for (const ObjectHandle part : components) {
+            if (part.IsNull()) {
+                continue;
+            }
+
+            if (auto added = AddComponentBounds(part, box); !added) {
+                return added;
+            }
+
+            if (auto added = AddChildActorBounds(part, box); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // facts Actor의 bounds를 box에 더한다. 크기 있는 Component가 없으면 root 위치의 점이다. 위치를
     // 알 수 없으면 거짓이다.
     Result<bool> AddActorBounds(const ActorFacts& facts, LevelBox& box) noexcept {
@@ -374,6 +417,10 @@ private:
             }
 
             if (auto added = AddComponentBounds(component, own); !added) {
+                return Result<bool>::Failure(added.Error());
+            }
+
+            if (auto added = AddChildActorBounds(component, own); !added) {
                 return Result<bool>::Failure(added.Error());
             }
         }

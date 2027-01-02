@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <StaticLightingWorld/LightBakeInstanceQuery.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 #include <StaticLightingWorld/LightingValidityTable.h>
 #include "LevelLightingRegistryFixture.h"
@@ -61,6 +62,11 @@ public:
             return value.RelativeTransform().translation.x;
         });
         return x && PrintOf(x.Value()) == entry.inputFingerprint;
+    }
+
+    bool AreInstancesValid(World&, const LightBakeInstanceQuery& query,
+                           const LightmapInstanceEntry& entry) noexcept override {
+        return PrintOf(static_cast<double>(query.placedHash.bytes[0])) == entry.inputFingerprint;
     }
 
     bool IsLightValid(World& world, ObjectHandle light,
@@ -453,6 +459,94 @@ TEST(StaticLightingWorld_ValidityFollowsValues) {
     CHECK(counter.Take() == 1u);
     CHECK(instanceValid() && volumeValid());
     REQUIRE(registry.RemoveChangeListener(&ValidityCounter::Record, &counter));
+}
+
+// 인스턴스 여럿을 대신하는 항목은 묶음의 키로 찾고, 컴포넌트가 아니라 물음의 값으로 판정한다.
+// 묶음이 다르면 찾지 못하고, 묶음 없는 키와도 섞이지 않는다.
+TEST(StaticLightingWorld_ValidityOfInstances) {
+    for (const bool hasGroup : {false, true}) {
+        AssetEnv env;
+        REQUIRE(RegisterRegistryTypes(env));
+        RegistryScene scene(env);
+        REQUIRE(scene.MakeAuthor());
+        LitLevel main;
+        REQUIRE(AuthorLit(scene, true, main));
+        LightBakeInstanceGroup group;
+        group.asset = Guid{0x47, 0x52};
+        group.part = 2;
+        if (hasGroup) {
+            auto ref = scene.author->MakeEntityRef(env.allocator, main.level.component);
+            REQUIRE(static_cast<bool>(ref));
+            main.instanceKey =
+                MakeLightBakeKey(ref.Value().entity, ref.Value().subPath.View(), group);
+        }
+
+        const LitSpec specs[] = {SpecFor(LitAId, main)};
+        REQUIRE((scene.Cook(Span<const LitSpec>(specs)) && scene.MakeWorld(true)));
+        LevelLightingRegistry& registry = *scene.registry;
+        const ObjectHandle level = scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId));
+        REQUIRE(scene.rig.Settle());
+        REQUIRE(registry.IsRegistered(level));
+        // 키가 묶음의 것이면 컴포넌트를 키로 찾을 수 없으므로 같은 Actor의 것으로 얻는다.
+        ObjectHandle component;
+        scene.world->ForEachActor([&](ObjectHandle actor) noexcept {
+            (void)scene.world->With<Actor>(actor, [&](Actor& value) noexcept {
+                for (const ObjectHandle candidate : value.Components()) {
+                    auto ref = scene.world->MakeEntityRef(env.allocator, candidate);
+                    const bool isFound =
+                        ref && (hasGroup ? MakeLightBakeKey(ref.Value().entity,
+                                                            ref.Value().subPath.View(), group)
+                                         : MakeLightBakeKey(ref.Value().entity,
+                                                            ref.Value().subPath.View())) ==
+                                   main.instanceKey;
+                    component = isFound ? candidate : component;
+                }
+            });
+        });
+        REQUIRE(!component.IsNull());
+
+        LightBakeInstanceQuery query;
+        query.component = component;
+        query.group = hasGroup ? Optional<LightBakeInstanceGroup>(group) : NullOpt;
+        const auto isFound = [&]() noexcept {
+            return registry.FindValidInstances(query).IsFound();
+        };
+        HookScope none(nullptr);
+        CHECK(isFound());
+        CHECK(registry.FindValidInstance(component, 0).IsFound() == !hasGroup);
+
+        LightBakeInstanceGroup other = group;
+        other.part = group.part + 1;
+        const Optional<LightBakeInstanceGroup> own = query.group;
+        query.group = other;
+        CHECK(!isFound());
+        query.group = own;
+
+        const LightBakeKey used[] = {main.lightKey};
+        const Guid baked[] = {FixedId(MainLevelId).value};
+        TableSpec spec;
+        spec.instance = main.instanceKey;
+        spec.usedLights = used;
+        spec.light = main.lightKey;
+        spec.bakedLevels = baked;
+        LightingValidityTable table(env.allocator);
+        REQUIRE(FillTable(env, TablePackageId, spec, table));
+        FakeValidity validity;
+        HookScope installed(&validity);
+        validity.Use(LitAId, table);
+        REQUIRE(registry.UpdateValidity());
+        query.placedHash.bytes[0] = static_cast<uint8>(PlaceX);
+        CHECK(isFound());
+        query.placedHash.bytes[0] = static_cast<uint8>(PlaceX) + 1;
+        CHECK(!isFound());
+        query.placedHash.bytes[0] = static_cast<uint8>(PlaceX);
+
+        // 관련 광원이 바뀌어도 무효다.
+        const ObjectHandle light = scene.FindComponent(main.lightKey);
+        REQUIRE(Dim(*scene.world, light, OtherIntensity));
+        REQUIRE(registry.UpdateValidity());
+        CHECK(!isFound());
+    }
 }
 
 // 다른 Level의 관련 광원 판정이다(14.9.10절 표의 줄마다): 굽던 Level이 빠져 있으면 유효, 모두

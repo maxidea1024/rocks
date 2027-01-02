@@ -1,0 +1,565 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::button",
+      "id": "e7c41afc26d748efb1f7f33bde158150",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::cancelled",
+      "id": "4e0005f641a64987a0801db16bcca198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::controller",
+      "id": "39cd9dbc183245d6917c86b27e20de5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::finger",
+      "id": "4ca6d539e51a4b0ebca3ee4e5f6a8ec8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::inside",
+      "id": "4896ac7f5d7041bea048179cb4c0a73f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::kind",
+      "id": "9856098e079d40c3b718f7c8a2cdeabc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::name",
+      "id": "26baedeef3c147fe97d6d14146e71730",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::position",
+      "id": "8b919dd6c3884f61bf5aabfe24e65dec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenAreaHit::source",
+      "id": "f84eded495f54dd78e97e57cfa73bf10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenCanvasComponent::priority",
+      "id": "92233d1a53e44b1aa4cb149c58cf91af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenDrawInfo::controller",
+      "id": "a32f40b194a54804953acf6508e40d05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenDrawInfo::dpiScale",
+      "id": "936986cac6f04f4c926c010d71536818",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenDrawInfo::playerIndex",
+      "id": "9f1c8a8715fc42489c387ab796da1e36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenDrawInfo::playerPawn",
+      "id": "20caf02fa35d4a6990d637ff6a8fd1e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenDrawInfo::size",
+      "id": "c01a73ff5d2547338114f74ed164652a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenDrawInfo::viewLocation",
+      "id": "cb5b1847d4f9421f8a7def53306c9be0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenHitOptions::consumesInput",
+      "id": "dc2e32f80cae4a899046865759b4cd3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenHitOptions::priority",
+      "id": "7198e1a7c2b84f94a272a32f8a6209e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenImageStyle::blend",
+      "id": "6a2dddb736664b5d953684e7ecad2733",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenImageStyle::color",
+      "id": "db86c8f0adba44de959ef83e68a4574e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenImageStyle::pivot",
+      "id": "31cb78a2d4e04c69b3ef2b94c1579ccb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenImageStyle::rotation",
+      "id": "4020ff748d0d40f5bdfe78e95846efdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenImageStyle::uvEnd",
+      "id": "f930235933ea449db0dd38022a30e8e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenImageStyle::uvStart",
+      "id": "12c3a5c22b07421f815968ae5bf993b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenPoint::inFront",
+      "id": "c363f23c64004ee4b17717029b1166b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenPoint::position",
+      "id": "7611082aa8b643b3939c6c3adaba8451",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenRay::direction",
+      "id": "5edd0ed24cc04496bdd57f00bcd8a8fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenRay::start",
+      "id": "1a9737d5651643088ec8fa5862a3efbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::centerX",
+      "id": "dc4f1b14217e4cefa68a98ecc8012e0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::centerY",
+      "id": "16b7cde6056f4d44bbd2b0132c3db276",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::color",
+      "id": "788cb60ec3a040ff9397a711848371c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::font",
+      "id": "8f2fa5815562445c991c191b1d89f207",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::letterSpacing",
+      "id": "4a13f00f2c0441e798fe50d1af130ee3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::outlineColor",
+      "id": "cc3c535654334b7790ef17648f48c271",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::outlineSize",
+      "id": "7747414930634130a5f54467fd7af1c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::scale",
+      "id": "6ffad66e0ec4473b9ada3bc861b5b22e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::shadow",
+      "id": "0a41b136ef6c4cf3accfdacc2dd219e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::shadowColor",
+      "id": "8f578d1c1f3342d4a694ede073a0dfc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::shadowOffset",
+      "id": "bd5150818fe144fe831897191333159b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::size",
+      "id": "f7e55981843c40b5aab504b91befc63f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::typeface",
+      "id": "019402383fcf4ec498f2cdd4d14bbe90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTextStyle::wrapWidth",
+      "id": "9412d9cf84f5498e98ad10ef64523217",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTrianglePoint::color",
+      "id": "61581e5e82ee4da7853ad4833e8d7f7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTrianglePoint::position",
+      "id": "e671bbf84d2c458293cd5b17516dc19f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScreenTrianglePoint::uv",
+      "id": "e7c7e8e336234c82a2a394f68eca00d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::AddHitArea",
+      "id": "9244239caea74eff87ea801fc3e0c05d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::Deproject",
+      "id": "c8283e4403524cbeb1df8430b967c615",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawBox",
+      "id": "4e40a1f4a71a4b499d6baab0b434f2a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawDashedLine",
+      "id": "6df8c134de324bc38176fbcdab1294b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawLine",
+      "id": "ef945273ffc94816883a7336712ad120",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawMaterial",
+      "id": "57026008ca0f47b68e9734b34f47f289",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawMaterialTriangles",
+      "id": "c3b3d22e224242ee81212072927c83d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawPolyline",
+      "id": "55ca4d3868ae4aa2baf1edf0dadbc3ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawText",
+      "id": "e4fef2d827194bb69feaa0de336ebf5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawTexture",
+      "id": "688d23a9ea1d40cd803543a6aa68c20a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::DrawTriangles",
+      "id": "b0fc535ad5934cc1a3b7f2ba63d497b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::FillPolygon",
+      "id": "c3635b735e47402d9f893d551936129a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::FillRect",
+      "id": "0660b10edec04eba9243df7db7359638",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::FillTriangles",
+      "id": "901b32d0392549da93c2484d25bef76b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::MeasureText",
+      "id": "8664c66bc2ef4a92affa4009cdbf6f8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::Pop",
+      "id": "7eb345a89c6c4effb2307aed08e5b188",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::Preload",
+      "id": "ba1a1f815db64597a328d4c825eff54d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::PreloadMaterial",
+      "id": "0dc230ff9d934c44b2d8693b006beecc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::Project",
+      "id": "48e1ab554bc649bb8733856858ec13a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::PushClip",
+      "id": "00bdb89724e244e18fb94d0120c611aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::PushTransform",
+      "id": "dbc059c30b6c4023a494ddd2ff2f39d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::ReceiveDrawScreen",
+      "id": "39ae235c1516480f924911137189e073",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::ReceiveHitArea",
+      "id": "7312fcd498c246719bd5a043f91fe420",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScreenCanvasComponent::SelectActors",
+      "id": "e67adbdf146a4951915bebd39b7594b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenAreaHit",
+      "id": "b9c0730dea4d436c845f0d22cb714216",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenBlend",
+      "id": "180cc88ce5f94e789fc063759222f369",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenCanvasComponent",
+      "id": "aee85905074949259668dc06cb81066f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenDrawInfo",
+      "id": "d056debf69b641a487b0a033c89964c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenHitEventKind",
+      "id": "5d2e6a326dbf42e4a6585783e8517c6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenHitOptions",
+      "id": "cbed189bf3b9479dbff6ba1ba3881eb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenImageStyle",
+      "id": "a7d70d4e8e5f4ec2849e2751b765b7fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenPoint",
+      "id": "665119dd22f249afbc5ed67f07bf95fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenRay",
+      "id": "a8c1b3a92cb54276a9c5518a2b4291fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenTextStyle",
+      "id": "e6fa4afe58a146e7b5d71d3bfd9dc39b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScreenTrianglePoint",
+      "id": "c09abd2555534d4e8e59762a45f00348",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

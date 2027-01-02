@@ -53,6 +53,9 @@ constexpr TextLiteral SlotHeading = Loc("AnimationCompositionEditor.Menu.Slot", 
 constexpr TextLiteral ElementsHeading =
     Loc("AnimationCompositionEditor.Menu.Elements", "Elements",
         {.note = "Menu section for all sections and notifies of a composition."});
+constexpr TextLiteral ParentHeading =
+    Loc("AnimationCompositionEditor.Menu.Parent", "Parent",
+        {.note = "Menu section with the commands for the parent of a child composition."});
 constexpr TextLiteral TimelineHeading =
     Loc("AnimationCompositionEditor.Menu.Timeline", "Timeline Options");
 
@@ -83,6 +86,29 @@ constexpr TextLiteral ReplaceText =
 constexpr TextLiteral ReplaceToolTip =
     Loc("AnimationCompositionEditor.Segment.ReplaceToolTip",
         "Changes the animation of the segment. The part it plays is kept where possible.");
+constexpr TextLiteral ReplaceChildToolTip =
+    Loc("AnimationCompositionEditor.Segment.ReplaceChildToolTip",
+        "Changes the animation here only. All segments that use the same animation of the parent "
+        "change together.");
+constexpr TextLiteral RevertText =
+    Loc("AnimationCompositionEditor.Segment.Revert", "Revert To Parent");
+constexpr TextLiteral RevertToolTip =
+    Loc("AnimationCompositionEditor.Segment.RevertToolTip",
+        "Uses the animation of the parent again, in all segments that use it.");
+constexpr TextLiteral FindParentText = Loc("AnimationCompositionEditor.Parent.Find", "Find Parent");
+constexpr TextLiteral FindParentToolTip =
+    Loc("AnimationCompositionEditor.Parent.FindToolTip", "Shows the parent in the Asset Browser.");
+constexpr TextLiteral EditParentText = Loc("AnimationCompositionEditor.Parent.Edit", "Edit Parent");
+constexpr TextLiteral EditParentToolTip =
+    Loc("AnimationCompositionEditor.Parent.EditToolTip",
+        "Opens the parent to change the layout of this composition.");
+constexpr TextLiteral DetachText =
+    Loc("AnimationCompositionEditor.Parent.Detach", "Detach From Parent");
+constexpr TextLiteral DetachToolTip =
+    Loc("AnimationCompositionEditor.Parent.DetachToolTip",
+        "Keeps the current content and removes the parent. Later changes to the parent no longer "
+        "affect this composition.");
+constexpr StringView DetachTitle = "Detach From Parent";
 constexpr TextLiteral ResetLengthText =
     Loc("AnimationCompositionEditor.Segment.ResetLength", "Reset Segment Length");
 constexpr TextLiteral ResetLengthToolTip =
@@ -194,6 +220,10 @@ Result<SharedPtr<ui::Element>> AnimationCompositionCommands::MakeMenu() noexcept
         curves_->FillMenu(menu, spot_.curve);
     } else {
         AddTrackItems(menu);
+    }
+
+    if (workspace_.edits->IsChild()) {
+        AddParentItems(menu);
     }
 
     menu.BeginSection(Text(TimelineHeading));
@@ -310,9 +340,12 @@ void AnimationCompositionCommands::AddSegmentItems(ui::MenuBuilder& menu, uint32
     const auto at = workspace_.edits->FindSegment(number);
     if (at && workspace_.timeline->Lanes().SelectedCount() == 1) {
         const AssetId clip = workspace_.edits->SegmentClip(at->track, at->segment);
-        AddAssetEntry(menu, OpenAssetText, openAsset_, clip);
-        AddAssetEntry(menu, BrowseAssetText, browseAsset_, clip);
+        AddAssetEntry(menu, OpenAssetText, {}, &AnimationCompositionCommands::openAsset_, clip);
+        AddAssetEntry(menu, BrowseAssetText, {}, &AnimationCompositionCommands::browseAsset_, clip);
         AddReplace(menu, number);
+        if (workspace_.edits->IsChild()) {
+            AddRevert(menu, number);
+        }
     }
 
     menu.AddEntry(Text(ResetLengthText),
@@ -326,32 +359,70 @@ void AnimationCompositionCommands::AddSegmentItems(ui::MenuBuilder& menu, uint32
                    .toolTip = Text(ResetLengthToolTip)});
 }
 
-void AnimationCompositionCommands::AddAssetEntry(ui::MenuBuilder& menu, TextLiteral label,
-                                                 const AssetHandler& handler,
-                                                 AssetId clip) noexcept {
-    const bool opens = &handler == &openAsset_;
+void AnimationCompositionCommands::AddAssetEntry(
+    ui::MenuBuilder& menu, TextLiteral label, Text&& toolTip,
+    AssetHandler AnimationCompositionCommands::* handler, AssetId asset) noexcept {
+    menu.AddEntry(Text(label),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [weak = WeakFromThis(), asset, handler]() noexcept {
+                           if (const SharedPtr<AnimationCompositionCommands> self = weak.Lock()) {
+                               ((*self).*handler).ExecuteIfBound(asset);
+                           }
+                       }),
+                   .canExecute = animation_composition_commands_menu::Allows(
+                       (this->*handler).IsBound() && !asset.IsNull()),
+                   .toolTip = Move(toolTip)});
+}
+
+// ---- 파생 컴포지션 ----
+
+void AnimationCompositionCommands::AddParentItems(ui::MenuBuilder& menu) noexcept {
+    using namespace animation_composition_commands_menu;
+    menu.BeginSection(Text(ParentHeading));
+    const AssetId parent = workspace_.edits->ParentAsset();
+    AddAssetEntry(menu, FindParentText, Text(FindParentToolTip),
+                  &AnimationCompositionCommands::browseParent_, parent);
+    AddAssetEntry(menu, EditParentText, Text(EditParentToolTip),
+                  &AnimationCompositionCommands::openParent_, parent);
+    menu.AddEntry(Text(DetachText),
+                  {.execute = Delegate<void()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+                       const SharedPtr<AnimationCompositionCommands> self = weak.Lock();
+                       if (self && self->workspace_.IsReady()) {
+                           (void)self->workspace_.edits->Detach(DetachTitle);
+                       }
+                   }),
+                   .canExecute = Allows(workspace_.edits->CanSubstitute()),
+                   .toolTip = Text(DetachToolTip)});
+}
+
+void AnimationCompositionCommands::AddRevert(ui::MenuBuilder& menu, uint32 number) noexcept {
+    using namespace animation_composition_commands_menu;
     menu.AddEntry(
-        Text(label),
-        {.execute = Delegate<void()>::CreateLambda([weak = WeakFromThis(), clip, opens]() noexcept {
-             if (const SharedPtr<AnimationCompositionCommands> self = weak.Lock()) {
-                 (opens ? self->openAsset_ : self->browseAsset_).ExecuteIfBound(clip);
+        Text(RevertText),
+        {.execute = Delegate<void()>::CreateLambda([weak = WeakFromThis(), number]() noexcept {
+             const SharedPtr<AnimationCompositionCommands> self = weak.Lock();
+             if (self && self->workspace_.IsReady()) {
+                 self->segments_.RevertToParent(number);
              }
          }),
-         .canExecute =
-             animation_composition_commands_menu::Allows(handler.IsBound() && !clip.IsNull())});
+         .canExecute = Allows(segments_.CanRevert(number)),
+         .toolTip = Text(RevertToolTip)});
 }
 
 void AnimationCompositionCommands::AddReplace(ui::MenuBuilder& menu, uint32 number) noexcept {
     using namespace animation_composition_commands_menu;
-    const bool canReplace =
-        workspace_.edits->CanEdit() && browsing_ != nullptr && browsing_->CanMakeAssetPicker();
+    const AnimationCompositionEdits& edits = *workspace_.edits;
+    const auto at = edits.FindSegment(number);
+    const bool canReplace = at && edits.CanReplaceClip(at->track, at->segment) &&
+                            browsing_ != nullptr && browsing_->CanMakeAssetPicker();
     menu.AddSubMenu(
         Text(ReplaceText),
         ui::MenuFill::CreateLambda([weak = WeakFromThis(), number](ui::MenuBuilder& sub) noexcept {
             const SharedPtr<AnimationCompositionCommands> self = weak.Lock();
             return self ? self->FillReplace(sub, number) : Result<void>::Success();
         }),
-        {.canExecute = Allows(canReplace), .toolTip = Text(ReplaceToolTip)});
+        {.canExecute = Allows(canReplace),
+         .toolTip = Text(edits.IsChild() ? ReplaceChildToolTip : ReplaceToolTip)});
 }
 
 Result<void> AnimationCompositionCommands::FillReplace(ui::MenuBuilder& menu,

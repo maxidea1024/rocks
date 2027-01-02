@@ -8,7 +8,10 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/TriggerBox.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -153,6 +156,27 @@ TEST(LevelSelectionFocusBox_MergesPrimitivesAndRoots) {
     auto empty = LevelSelectionFocusBox(world, {}, fixture.allocator);
     REQUIRE(empty);
     CHECK(!empty.Value().HasValue());
+}
+
+// 자식 Actor는 부모의 일부로 보이므로 부모를 고르면 자식까지 화면에 담는다.
+TEST(LevelSelectionFocusBox_IncludesChildActors) {
+    FocusFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle owner = fixture.SpawnWithRoot<ChildActorComponent>(Vec3d(100.0, 0.0, 0.0));
+    REQUIRE(!owner.IsNull());
+    auto mount =
+        world.With<Actor>(owner, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(mount);
+    REQUIRE(world.With<ChildActorComponent>(mount.Value(), [](ChildActorComponent& value) noexcept {
+        return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<TriggerBox>()));
+    }));
+
+    const ObjectHandle selection[] = {owner};
+    auto box = LevelSelectionFocusBox(world, selection, fixture.allocator);
+    REQUIRE(box && box.Value().HasValue());
+    CHECK(NearlyEqual(box.Value().Value().Center(), Vec3d(100.0, 0.0, 0.0)));
+    CHECK(box.Value().Value().HalfExtents().x > 1.0);
 }
 
 } // namespace level_selection_focus_box_tests_file

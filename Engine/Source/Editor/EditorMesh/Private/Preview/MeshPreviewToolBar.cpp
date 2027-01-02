@@ -76,6 +76,10 @@ Result<void> FillLodMenu(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>&
                                now->PreviewState().SetLod(lod);
                            }
                        }),
+                       .canExecute = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                           const SharedPtr<MeshEditorWindow> now = weak.Lock();
+                           return now && now->PreviewState().CanChangeLod();
+                       }),
                        .isChecked = Delegate<bool()>::CreateLambda([weak, lod]() noexcept {
                            const SharedPtr<MeshEditorWindow> now = weak.Lock();
                            return now && now->PreviewState().Lod() == lod;
@@ -123,8 +127,9 @@ Result<void> FillTransformSection(ui::ToolBarBuilder& bar, const MenuFillContext
         return Result<void>::Success();
     }
 
-    bar.BeginSection(MeshPreviewTransformSection);
-    AppendEditorViewportGizmoModes(bar, *viewport->Commands());
+    bar.BeginSection(MeshPreviewTransformSection, false);
+    AppendEditorViewportTransform(bar, window->GetAllocator(), viewport->ToolbarTarget());
+    AppendEditorViewportSnapping(bar, window->GetAllocator(), viewport->ToolbarTarget());
     return Result<void>::Success();
 }
 

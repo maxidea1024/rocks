@@ -28,6 +28,8 @@
 #include <Platform/Clock.h>
 #include <RenderData/EditorPicking.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
@@ -109,7 +111,8 @@ Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind ki
                                   .commands = editor.preview.commands,
                                   .menus = editor.preview.menus,
                                   .nearPlane = MeshPreviewNearPlane,
-                                  .profiles = viewports});
+                                  .profiles = viewports,
+                                  .settings = editor.preview.settings});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());
     }
@@ -239,7 +242,7 @@ void MeshPreview::OnStateChanged() noexcept {
     viewport_->View().RequestRedraw();
 }
 
-void MeshPreview::UpdateFrame(double) noexcept {
+void MeshPreview::UpdateFrame(double seconds) noexcept {
     if (!scene_ || state_ == nullptr) {
         return;
     }
@@ -252,6 +255,7 @@ void MeshPreview::UpdateFrame(double) noexcept {
         kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model) : mesh_.Update(model);
     if (kind_ == MeshEditorKind::Static) {
         NotifyStaticMesh();
+        staticMeshFrame_.ExecuteIfBound();
     }
 
     // 천이 실패해도 섹션 표시는 따라간다.
@@ -280,6 +284,10 @@ void MeshPreview::UpdateFrame(double) noexcept {
     }
 
     updateFailureReported_ = !updated;
+    if (kind_ == MeshEditorKind::Skeletal) {
+        skeletalFrame_.ExecuteIfBound(seconds);
+    }
+
     if (framedEmpty_) {
         const EditorPreviewMeshState mesh = mesh_.Read();
         if (mesh.isLoaded && mesh.bounds.sphereRadius > 0.0) {
@@ -287,6 +295,24 @@ void MeshPreview::UpdateFrame(double) noexcept {
             viewport_->RequestFrame();
         }
     }
+}
+
+void MeshPreview::SetSkeletalFrame(SkeletalFrame&& frame) noexcept {
+    skeletalFrame_ = Move(frame);
+}
+
+Result<void> MeshPreview::SetMeshShown(bool shown) noexcept {
+    if (!scene_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto done = scene_->GetWorld().With<MeshComponent>(
+        mesh_.Component(), [shown](MeshComponent& value) noexcept { value.SetVisibility(shown); });
+    if (done) {
+        viewport_->View().RequestRedraw();
+    }
+
+    return done;
 }
 
 void MeshPreview::SetHiddenSections(HiddenSections&& hidden) noexcept {
@@ -340,6 +366,10 @@ void MeshPreview::SetElementFocus(ElementFocus&& focus) noexcept {
 void MeshPreview::SetStaticMeshShown(StaticMeshShown&& shown) noexcept {
     staticMeshShown_ = Move(shown);
     shownStaticMesh_ = {};
+}
+
+void MeshPreview::SetStaticMeshFrame(StaticMeshFrame&& frame) noexcept {
+    staticMeshFrame_ = Move(frame);
 }
 
 void MeshPreview::NotifyStaticMesh() noexcept {

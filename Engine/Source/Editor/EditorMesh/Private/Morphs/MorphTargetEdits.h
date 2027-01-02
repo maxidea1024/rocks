@@ -31,6 +31,7 @@ namespace rocks::editor {
 
 class AssetEditorWindow;
 class EditDocument;
+class MeshEditorExtensions;
 class MorphTargetRenameDialog;
 class MorphTargetState;
 
@@ -56,6 +57,8 @@ public:
         AssetEditorWindow* window = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
+        // 메시를 고치기 전에 알릴 확장들이다(Docs/Design/MeshModeling 3.4절 — 없어도 된다).
+        MeshEditorExtensions* extensions = nullptr;
     };
 
     explicit MorphTargetEdits(Allocator& allocator) noexcept;

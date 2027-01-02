@@ -38,6 +38,12 @@ public:
         PutInteger(platform::BitCast<uint64>(value));
     }
 
+    void Put(StringView text) noexcept {
+        for (usize index = 0; index < text.ByteCount(); ++index) {
+            Put(static_cast<uint8>(text.Data()[index]));
+        }
+    }
+
     bool IsFull() const noexcept {
         return at_ == end_;
     }
@@ -115,6 +121,8 @@ detail::MeshLayerCounts CountLayers(const MeshAttributes& attributes) noexcept {
     counts.triangleLayers =
         uint64{attributes.GroupLayerCount()} + (attributes.MaterialIds() != nullptr ? 1 : 0);
     counts.vertexLayers = attributes.WeightLayerCount();
+    counts.skinLayers = attributes.SkinLayerCount();
+    counts.morphLayers = attributes.MorphLayerCount();
     return counts;
 }
 
@@ -145,6 +153,33 @@ void PutOverlay(MeshByteCursor& out, const DynamicMesh& mesh,
     }
 }
 
+bool HasNamedLayers(const MeshAttributes& attributes) noexcept {
+    return attributes.SkinLayerCount() != 0 || attributes.MorphLayerCount() != 0;
+}
+
+// 판 2가 더 쓰는 크기다.
+usize NamedLayerBytes(const DynamicMesh& mesh) noexcept {
+    const MeshAttributes& attributes = mesh.Attributes();
+    if (!HasNamedLayers(attributes)) {
+        return 0;
+    }
+
+    const usize vertices = mesh.VertexCount();
+    usize size = detail::MeshBytesNamedCountsSize;
+    for (uint32 index = 0; index < attributes.SkinLayerCount(); ++index) {
+        size += detail::MeshNamedLayerHeaderSize + attributes.SkinLayer(index)->Name().ByteCount() +
+                vertices * detail::MeshSkinValueBytes;
+    }
+
+    for (uint32 index = 0; index < attributes.MorphLayerCount(); ++index) {
+        size += detail::MeshNamedLayerHeaderSize +
+                attributes.MorphLayer(index)->Name().ByteCount() +
+                vertices * detail::MeshMorphValueBytes;
+    }
+
+    return size;
+}
+
 usize MeshBytesSize(const DynamicMesh& mesh) noexcept {
     const MeshAttributes& attributes = mesh.Attributes();
     const usize vertices = mesh.VertexCount();
@@ -164,7 +199,7 @@ usize MeshBytesSize(const DynamicMesh& mesh) noexcept {
             (detail::MeshLayerHeaderSize + triangles * detail::MeshLayerValueBytes);
     size += layers.vertexLayers *
             (detail::MeshLayerHeaderSize + vertices * detail::MeshLayerValueBytes);
-    return size;
+    return size + NamedLayerBytes(mesh);
 }
 
 void PutHeader(MeshByteCursor& out, const MeshAttributes& attributes) noexcept {
@@ -174,12 +209,15 @@ void PutHeader(MeshByteCursor& out, const MeshAttributes& attributes) noexcept {
     layers |= attributes.Colors() != nullptr ? detail::MeshBytesColors : 0;
     layers |= attributes.MaterialIds() != nullptr ? detail::MeshBytesMaterials : 0;
     out.Put(detail::MeshBytesSignature);
-    out.Put(detail::MeshBytesVersion);
+    out.Put(HasNamedLayers(attributes) ? detail::MeshBytesNamedVersion : detail::MeshBytesVersion);
     out.Put(static_cast<uint8>(attributes.UvLayerCount()));
     out.Put(layers);
     out.Put(uint16{0});
     out.Put(attributes.GroupLayerCount());
     out.Put(attributes.WeightLayerCount());
+    if (HasNamedLayers(attributes)) {
+        PutPair(out, attributes.SkinLayerCount(), attributes.MorphLayerCount());
+    }
 }
 
 void PutElements(MeshByteCursor& out, const DynamicMesh& mesh) noexcept {
@@ -241,6 +279,33 @@ void PutLayers(MeshByteCursor& out, const DynamicMesh& mesh) noexcept {
         for (const uint32 vertex : mesh.Vertices()) {
             out.Put(layer.Get(vertex));
         }
+    }
+
+    const auto putNamed = [&](const auto& layer, const auto& putValue) noexcept {
+        out.Put(static_cast<uint32>(layer.Name().ByteCount()));
+        out.Put(layer.Name());
+        out.Put(mesh.VertexCount());
+        for (const uint32 vertex : mesh.Vertices()) {
+            putValue(layer.Get(vertex));
+        }
+    };
+    for (uint32 index = 0; index < attributes.SkinLayerCount(); ++index) {
+        putNamed(*attributes.SkinLayer(index), [&](const MeshBoneWeights& weights) noexcept {
+            const Span<const MeshBoneWeight> items = weights.Items();
+            for (usize slot = 0; slot < MeshBoneWeights::MaxCount; ++slot) {
+                const MeshBoneWeight item = slot < items.Size() ? items[slot] : MeshBoneWeight();
+                out.Put(item.bone);
+                out.Put(item.weight);
+            }
+        });
+    }
+
+    for (uint32 index = 0; index < attributes.MorphLayerCount(); ++index) {
+        putNamed(*attributes.MorphLayer(index), [&](const Vec3& delta) noexcept {
+            out.Put(delta.x);
+            out.Put(delta.y);
+            out.Put(delta.z);
+        });
     }
 }
 

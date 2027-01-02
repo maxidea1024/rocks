@@ -716,6 +716,95 @@ bool NetServerReplication::WriteStateAs(uint32 worker, uint32 connection, NetPac
     return hasMore && packet.HasLedgerSpace() && HasUnsent(writer, *target);
 }
 
+void NetServerReplication::SetControlled(uint32 connection,
+                                         Span<const NetObjectId> objects) noexcept {
+    RequireNotSending();
+    ROCKS_ASSERT(objects.Size() <= NetMaxControlledObjects);
+    if (Connection* target = ConnectionOf(connection); target != nullptr) {
+        target->controlledCount = static_cast<uint32>(objects.Size());
+        for (usize at = 0; at < objects.Size(); ++at) {
+            target->controlled[at] = objects[at];
+        }
+    }
+}
+
+bool NetServerReplication::WriteControlledAs(uint32 worker, uint32 connection,
+                                             NetPacketWriter& packet, const NetValueContext& given,
+                                             usize reservedBytes) const noexcept {
+    NetJobRunner::RequireWorker(
+        worker, "NetServerReplication::WriteControlledAs was given the number of another worker");
+    Connection* target = ConnectionOf(connection);
+    if (target == nullptr || revision_ == 0 || HasFailed(connection)) {
+        return false;
+    }
+
+    target->claim.Take("Two jobs of one send wrote the state of the same connection");
+    if (worker >= writers_.Size()) {
+        platform::Fatal("NetServerReplication::WriteControlledAs needs TryReserveWriters first");
+    }
+
+    NetStateWriter& writer = *writers_[worker];
+    NetValueContext context = WithReferences(given, writer);
+    context.stats = &writer.stats;
+    writer.tokens.BeginFrame(target->knownTokens);
+    const usize space = packet.RemainingContentBytes();
+    const usize mostBits = (space - math::Min(space, reservedBytes)) * NetBitsPerByte;
+    const bool isRoomy = packet.RemainingContentBytes() >= NetGuaranteedContentBytes;
+    NetBitWriter& bits = packet.BeginFrame(NetFrameKind::State);
+    const usize contentStart = bits.BitPosition();
+    target->traffic.BeginNotes(packet.WantsNote());
+    WriteStateHeader(bits, NetStateHeader{.worldEpoch = worldEpoch_,
+                                          .revision = revision_,
+                                          .serverTick = serverTick_,
+                                          .indexBits = indexBits_});
+    writer.records.Clear();
+    Packing packing{.writer = writer,
+                    .connection = *target,
+                    .packet = packet,
+                    .context = context,
+                    .isRoomy = isRoomy};
+    bool isComplete = true;
+    for (uint32 at = 0; at < target->controlledCount; ++at) {
+        const NetObjectId id = target->controlled[at];
+        const uint32 index = id.Index();
+        if (!IsRegistered(id) || slots_[index].controller != connection) {
+            isComplete = false;
+            continue;
+        }
+
+        const Record& record = *FindRecord(*target, index);
+        const bool isKnown = record.state == NetRecordState::Present;
+        const bool isOpen = isKnown && HasUnconfirmed(*target, record, index);
+        const NoSend why = WhyNotSend(record, index);
+        // 이 패스에 이미 쓴 것은 다른 패킷에 있다.
+        const bool mustWrite =
+            why == NoSend::None || (why == NoSend::Nothing && isOpen && record.sent != revision_);
+        const bool isWritten =
+            mustWrite && !IsInPacket(writer, index) &&
+            TryRecord(packing, index,
+                      mostBits - math::Min(mostBits, bits.BitPosition() - contentStart), NoLimit)
+                    .fit == Fit::Written;
+        isComplete = isComplete && (isWritten || (isKnown && !isOpen));
+    }
+
+    const bool isEmpty = writer.records.IsEmpty();
+    const bool isKept = !isEmpty && packet.EndFrame();
+    if (isEmpty) {
+        packet.CancelFrame();
+    } else if (!isKept) {
+        writer.records.Clear();
+        writer.calls.Clear();
+    } else {
+        context.stats->Add(StatReplTokenBytes, writer.tokens.DefinitionBits() / NetBitsPerByte);
+        if (packet.WantsNote()) {
+            NoteFrame(writer, *target, contentStart, packet);
+        }
+    }
+
+    CommitWritten(writer, *target, context);
+    return isComplete && (isKept || isEmpty);
+}
+
 bool NetServerReplication::HasUnsent(const NetStateWriter& writer,
                                      const Connection& connection) const noexcept {
     const auto count = static_cast<uint32>(slots_.Size());

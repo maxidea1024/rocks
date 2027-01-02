@@ -14,6 +14,9 @@
 #include <EnginePlume/PlumeCollectionValues.generated.h>
 #include <EnginePlume/PlumeRegistryMeshBoundsLookup.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
+#include <Material/ParameterCollection.generated.h>
+#include <Material/ParameterCollection.h>
+#include <Material/ParameterCollectionFlatten.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
@@ -23,7 +26,9 @@
 #include <Plume/PlumeParameterCollectionInstance.h>
 #include <Plume/PlumeTypeClass.h>
 #include <Plume/PlumeTypeLayout.h>
+#include <Plume/PlumeLinkMaterialCollection.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeCollectionSubsystem)
 
@@ -88,7 +93,8 @@ Result<void> BorrowAsset(AssetManager& manager, const ObjectAccessContext& acces
 
 PlumeCollectionSubsystem::PlumeCollectionSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), worldValues_(allocator), instanceValues_(allocator),
-      created_(allocator), layouts_(allocator), assets_(allocator), retired_(allocator) {
+      created_(allocator), layouts_(allocator), assets_(allocator), retired_(allocator),
+      materials_(allocator) {
 }
 
 PlumeCollectionSubsystem::~PlumeCollectionSubsystem() {
@@ -113,6 +119,10 @@ WorldSubsystemType PlumeCollectionSubsystem::Type() noexcept {
     };
     // 전용 서버 World에도 둔다(PUD542 — Set·Get은 되고 읽는 효과만 없다).
     type.shouldCreate = &WorldSubsystemWithPreview;
+    // 머티리얼 컬렉션 값은 선택 의존이다(관찰자를 Deinitialize에서 떼므로 그쪽이 나중에 정리된다 —
+    // 12.13.6절).
+    static const SubsystemKey optional[] = {SubsystemKeyOf<ParameterCollectionSubsystem>()};
+    type.optionalDependencies = Span<const SubsystemKey>(optional);
     return type;
 }
 
@@ -135,6 +145,15 @@ void PlumeCollectionSubsystem::Deinitialize(World&) noexcept {
         inbox_ = SharedPtr<Inbox>();
     }
 
+    if (ParameterCollectionSubsystem* materials = Materials()) {
+        for (const UniquePtr<MaterialFollow>& follow : materials_) {
+            if (follow->observed) {
+                materials->RemoveObserver(follow->observer);
+            }
+        }
+    }
+
+    materials_.Clear();
     worldValues_.Clear();
     instanceValues_.Clear();
     created_.Clear();
@@ -155,8 +174,8 @@ AssetManager* PlumeCollectionSubsystem::Manager() const noexcept {
 
 Result<SharedPtr<const PlumeCollectionLayout>>
 PlumeCollectionSubsystem::LayoutOf(AssetId collection, ObjectHandle object,
-                                   const PlumeParameterCollection& asset,
-                                   NamePool& names) noexcept {
+                                   const PlumeParameterCollection& asset, ObjectRegistry& registry,
+                                   const ObjectAccessContext& access, NamePool& names) noexcept {
     for (const CachedLayout& cached : layouts_) {
         if (cached.asset == collection && cached.object == object) {
             return Result<SharedPtr<const PlumeCollectionLayout>>::Success(cached.layout);
@@ -164,7 +183,12 @@ PlumeCollectionSubsystem::LayoutOf(AssetId collection, ObjectHandle object,
     }
 
     // PlumeCollectionLayout::Make는 잘못된 컬렉션마다 Error 로그를 낸다.
-    auto made = PlumeCollectionLayout::Make(allocator_, asset, collection, names);
+    auto plain = PlumeCollectionLayout::Make(allocator_, asset, collection, names);
+    if (!plain) {
+        return plain;
+    }
+
+    auto made = LinkMaterial(Move(plain.Value()), asset, registry, access, names);
     if (!made) {
         return made;
     }
@@ -322,7 +346,7 @@ PlumeCollectionSubsystem::BuildStoreBody(AssetId collection, AssetId seed,
             return Made::Failure(opened.Error());
         }
 
-        auto layout = LayoutOf(collection, asset.handle, *asset.value, *names);
+        auto layout = LayoutOf(collection, asset.handle, *asset.value, registry, access, *names);
         if (!layout) {
             return Made::Failure(layout.Error());
         }
@@ -444,8 +468,8 @@ PlumeCollectionSubsystem::BuildStoreBody(AssetId collection, AssetId seed,
     return Made::Success(Move(store));
 }
 
-Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(AssetId collection,
-                                                                            AssetId seed) noexcept {
+Result<RootRef<PlumeCollectionValues>>
+PlumeCollectionSubsystem::MakeValues(AssetId collection, AssetId seed, uint8 material) noexcept {
     using Made = Result<RootRef<PlumeCollectionValues>>;
     auto built = BuildStore(collection, seed, SharedPtr<PlumeCollectionStore>());
     if (!built) {
@@ -453,6 +477,9 @@ Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(Asse
     }
 
     SharedPtr<PlumeCollectionStore> store = Move(built.Value());
+    if (material != 0) {
+        StartMaterial(*store, material == 2);
+    }
 
     auto object = world_->Objects().NewObject<PlumeCollectionValues>(
         world_->Access(), TypeIdOf<PlumeCollectionValues>());
@@ -485,7 +512,7 @@ PlumeCollectionSubsystem::WorldValues(AssetId collection) noexcept {
         }
     }
 
-    auto made = MakeValues(collection, AssetId{});
+    auto made = MakeValues(collection, AssetId{}, 2);
     if (!made) {
         return Found::Failure(made.Error());
     }
@@ -515,7 +542,7 @@ PlumeCollectionSubsystem::InstanceValues(AssetId instance) noexcept {
         return Found::Failure(collection.Error());
     }
 
-    auto made = MakeValues(collection.Value(), instance);
+    auto made = MakeValues(collection.Value(), instance, 0);
     if (!made) {
         return Found::Failure(made.Error());
     }
@@ -540,7 +567,7 @@ PlumeCollectionSubsystem::CreateValues(AssetId collection, AssetId seed) noexcep
         }
     }
 
-    auto made = MakeValues(collection, seed);
+    auto made = MakeValues(collection, seed, 1);
     if (!made) {
         return made;
     }
@@ -736,6 +763,16 @@ void PlumeCollectionSubsystem::ApplyAssetChanges() noexcept {
         if (SharedPtr<PlumeCollectionStore> old = RefreshValues(handle)) {
             (void)retired.stores.TryPushBack(Move(old));
         }
+
+        // 다시 채우기가 연결 값을 컬렉션 기본값으로 덮었다. World 값과 만든 값은 지금 머티리얼
+        // 값을 다시 받는다(12.13.6절 반영 1 — 만든 값도 연결 이름은 Set할 수 없으므로 기본값으로
+        // 두지 않는다). 사본은 자산 값 그대로다(PUD561).
+        const bool world = IsWorldValue(handle);
+        if (world || IsCreatedValue(handle)) {
+            if (SharedPtr<PlumeCollectionStore> store = StoreOf(handle)) {
+                StartMaterial(*store, world);
+            }
+        }
     }
 
     // 모양이 바뀌어 옛 저장소를 읽는 인스턴스가 있으면, 옛 판 lease를 그 저장소들이 모두 놓일
@@ -794,9 +831,364 @@ PlumeCollectionSubsystem::RefreshValues(ObjectHandle handle) noexcept {
     return store;
 }
 
+Result<SharedPtr<const PlumeCollectionLayout>> PlumeCollectionSubsystem::LinkMaterial(
+    SharedPtr<const PlumeCollectionLayout> layout, const PlumeParameterCollection& asset,
+    ObjectRegistry& registry, const ObjectAccessContext& access, NamePool& names) noexcept {
+    using Out = Result<SharedPtr<const PlumeCollectionLayout>>;
+    const ObjectHandle material = asset.sourceMaterialCollection.Handle();
+    if (material.IsNull()) {
+        return Out::Success(Move(layout));
+    }
+
+    auto id = OutermostPackageId(registry, access, material);
+    if (!id || id.Value().IsNull()) {
+        const ErrorCode error = id ? ErrorCode::InvalidArgument : id.Error();
+        Log::Error(
+            LogEnginePlume,
+            "Plume collection {Collection}: its material collection has no asset id ({Error})",
+            layout->Asset(), ErrorCodeName(error));
+        return Out::Failure(error);
+    }
+
+    // 상주한 머티리얼 컬렉션(Hard 참조라 Plume 컬렉션과 함께 상주한다)을 펼친다(12.13.4절).
+    FlattenedParameterCollection flat(allocator_);
+    if (auto flattened = FlattenParameterCollection(registry, access, material, flat); !flattened) {
+        Log::Error(LogEnginePlume,
+                   "Plume collection {Collection}: material collection {Material} could not be "
+                   "flattened ({Error})",
+                   layout->Asset(), id.Value(), ErrorCodeName(flattened.Error()));
+        return Out::Failure(flattened.Error());
+    }
+
+    Array<PlumeCollectionMaterialLink> links(allocator_);
+    if (auto linked = PlumeLinkMaterialCollection(*layout, flat, names, links, nullptr); !linked) {
+        return Out::Failure(linked.Error());
+    }
+
+    return PlumeCollectionLayout::WithMaterialLinks(allocator_, *layout, id.Value(), links.View());
+}
+
+ParameterCollectionSubsystem* PlumeCollectionSubsystem::Materials() const noexcept {
+    return world_ != nullptr ? world_->GetSubsystem<ParameterCollectionSubsystem>() : nullptr;
+}
+
+PlumeCollectionSubsystem::MaterialFollow*
+PlumeCollectionSubsystem::FindFollow(AssetId material) noexcept {
+    for (const UniquePtr<MaterialFollow>& follow : materials_) {
+        if (follow->material == material) {
+            return follow.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+bool PlumeCollectionSubsystem::IsWorldValue(ObjectHandle handle) const noexcept {
+    for (const Held& held : worldValues_) {
+        if (held.values.Handle() == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool PlumeCollectionSubsystem::IsCreatedValue(ObjectHandle handle) const noexcept {
+    for (const WeakObjectRef<PlumeCollectionValues>& values : created_) {
+        if (values.Handle() == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void PlumeCollectionSubsystem::StartMaterial(PlumeCollectionStore& store, bool follow) noexcept {
+    const PlumeCollectionLayout& layout = store.Layout();
+    const AssetId material = layout.MaterialCollection();
+    if (material.IsNull() || layout.MaterialLinks().IsEmpty()) {
+        return;
+    }
+
+    // 상태를 먼저 만든다(걸기 뒤 Use 안에서 Ready가 곧바로 온다 — 12.13.6절).
+    MaterialFollow* state = FindFollow(material);
+    if (state == nullptr) {
+        auto made = UniquePtr<MaterialFollow>::TryMake(allocator_, allocator_);
+        if (!made || !materials_.TryPushBack(Move(made.Value()))) {
+            Log::Warning(LogEnginePlume,
+                         "Plume collection {Collection}: out of memory while following material "
+                         "collection {Material}; its values stay at the collection defaults",
+                         layout.Asset(), material);
+            return;
+        }
+
+        state = materials_[materials_.Size() - 1].Get();
+        state->material = material;
+    }
+
+    ParameterCollectionSubsystem* materials = Materials();
+    if (materials == nullptr) {
+        bool warned = false;
+        for (const AssetId collection : state->warnedMissing) {
+            warned = warned || collection == layout.Asset();
+        }
+
+        if (!warned) {
+            (void)state->warnedMissing.TryPushBack(layout.Asset());
+            Log::Warning(LogEnginePlume,
+                         "Plume collection {Collection} follows material collection {Material} but "
+                         "world {World} has no material parameter collections; its values stay at "
+                         "the collection defaults",
+                         layout.Asset(), material,
+                         world_ != nullptr ? world_->Name() : StringView());
+        }
+
+        return;
+    }
+
+    if (follow && !state->observed) {
+        auto observer = materials->AddObserver(
+            material, ParameterCollectionObserver::CreateRaw(
+                          this, &PlumeCollectionSubsystem::OnMaterialChanged));
+        if (observer) {
+            state->observer = observer.Value();
+            state->observed = true;
+        } else if (!state->warnedObserve) {
+            state->warnedObserve = true;
+            Log::Warning(LogEnginePlume,
+                         "Plume collection {Collection} cannot follow material collection "
+                         "{Material} ({Error}); its values stay at the collection defaults",
+                         layout.Asset(), material, ErrorCodeName(observer.Error()));
+        }
+    }
+
+    auto used = materials->Use(material);
+    if (!used) {
+        if (!state->warnedUse) {
+            state->warnedUse = true;
+            Log::Warning(LogEnginePlume,
+                         "Plume collection {Collection} cannot read material collection "
+                         "{Material} ({Error}); its values stay at the collection defaults",
+                         layout.Asset(), material, ErrorCodeName(used.Error()));
+        }
+
+        return;
+    }
+
+    // 처음 값(만들 때 — 아직 나눠 쓰지 않으므로 반영까지 한다). Ready가 아니면 World 값은 Ready
+    // 알림으로 따라잡는다.
+    if (used.Value() == ParameterCollectionState::Ready) {
+        FillFromMaterial(store, nullptr);
+        (void)store.Publish();
+    }
+}
+
+void PlumeCollectionSubsystem::FillFromMaterial(PlumeCollectionStore& store,
+                                                const ParameterCollectionChange* change) noexcept {
+    ParameterCollectionSubsystem* materials = Materials();
+    if (materials == nullptr) {
+        return;
+    }
+
+    const PlumeCollectionLayout& layout = store.Layout();
+    const AssetId material = layout.MaterialCollection();
+    for (const PlumeCollectionMaterialLink& link : layout.MaterialLinks()) {
+        if (change != nullptr) {
+            bool named = false;
+            for (const Name changed : link.vector ? change->vectors : change->scalars) {
+                named = named || changed == link.material;
+            }
+
+            if (!named) {
+                continue;
+            }
+        }
+
+        float bytes[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        usize size = sizeof(float);
+        if (link.vector) {
+            auto value = materials->GetVector(material, link.material);
+            if (!value) {
+                continue;
+            }
+
+            bytes[0] = value.Value().r;
+            bytes[1] = value.Value().g;
+            bytes[2] = value.Value().b;
+            bytes[3] = value.Value().a;
+            size = sizeof(bytes);
+        } else {
+            auto value = materials->GetScalar(material, link.material);
+            if (!value) {
+                continue;
+            }
+
+            bytes[0] = value.Value();
+        }
+
+        (void)store.WriteDriven(link.entry,
+                                Span<const uint8>(reinterpret_cast<const uint8*>(bytes), size));
+    }
+}
+
+void PlumeCollectionSubsystem::FillFollowers(AssetId material,
+                                             const ParameterCollectionChange* change) noexcept {
+    for (const Held& held : worldValues_) {
+        SharedPtr<PlumeCollectionStore> store = StoreOf(held.values.Handle());
+        if (store && store->Layout().MaterialCollection() == material) {
+            FillFromMaterial(*store, change);
+        }
+    }
+}
+
+void PlumeCollectionSubsystem::OnMaterialChanged(const ParameterCollectionChange& change) noexcept {
+    // 알림 안에서는 저장소 byte만 쓴다(표의 모양은 바꾸지 않는다 — 12.13.6절).
+    MaterialFollow* state = FindFollow(change.collection);
+    if (state == nullptr) {
+        return;
+    }
+
+    switch (change.kind) {
+    case ParameterCollectionChangeKind::Ready:
+        state->warnedFailed = false;
+        FillFollowers(change.collection, nullptr);
+        break;
+    case ParameterCollectionChangeKind::Values:
+        FillFollowers(change.collection, &change);
+        break;
+    case ParameterCollectionChangeKind::Reloaded:
+        state->relink = true;
+        break;
+    case ParameterCollectionChangeKind::Failed:
+        if (!state->warnedFailed) {
+            state->warnedFailed = true;
+            Log::Warning(LogEnginePlume,
+                         "Plume collections following material collection {Material} keep their "
+                         "current values: the material collection failed to load",
+                         change.collection);
+        }
+
+        break;
+    }
+}
+
+void PlumeCollectionSubsystem::RelinkMaterials() noexcept {
+    bool any = false;
+    for (const UniquePtr<MaterialFollow>& follow : materials_) {
+        any = any || follow->relink;
+    }
+
+    if (!any) {
+        return;
+    }
+
+    // 기다리는 Plume 새 판이 있으면 모두 올 때까지 미룬다(12.13.6절 반영 2).
+    for (const HeldAsset& held : assets_) {
+        if (held.nextSerial != 0 || held.nextLease.IsValid()) {
+            return;
+        }
+    }
+
+    AssetManager* manager = Manager();
+    if (manager == nullptr) {
+        return;
+    }
+
+    ObjectRegistry& registry = manager->Registry();
+    NamePool* names = registry.Names();
+    if (names == nullptr) {
+        return;
+    }
+
+    // 1) 자산 문맥에서 새 연결 표를 만든다(World 객체는 건드리지 않는다 — InstanceCollection과 같은
+    //    까닭).
+    struct Swap {
+        SharedPtr<const PlumeCollectionLayout> old;
+        SharedPtr<const PlumeCollectionLayout> layout;
+    };
+    Array<Swap> swaps(allocator_);
+    Array<AssetId> relinked(allocator_);
+    {
+        const ObjectAccessContext access = registry.OwnerAccess();
+        const ObjectAccessScope scope(access);
+        for (const UniquePtr<MaterialFollow>& follow : materials_) {
+            if (!follow->relink) {
+                continue;
+            }
+
+            bool done = true;
+            for (CachedLayout& cached : layouts_) {
+                if (cached.layout->MaterialCollection() != follow->material) {
+                    continue;
+                }
+
+                auto borrowed = registry.Resolve<PlumeParameterCollection>(access, cached.object);
+                auto value = borrowed
+                                 ? borrowed.Value().Get()
+                                 : Result<PlumeParameterCollection*>::Failure(borrowed.Error());
+                if (!value) {
+                    done = done && value.Error() != ErrorCode::OutOfMemory;
+                    continue;
+                }
+
+                // 연결 표만 바뀐 같은 모양 레이아웃이다(LinkMaterial이 Error 로그 — 옛 표를 둔다).
+                auto made = LinkMaterial(cached.layout, *value.Value(), registry, access, *names);
+                if (!made) {
+                    done = done && made.Error() != ErrorCode::OutOfMemory;
+                    continue;
+                }
+
+                if (!swaps.TryPushBack(Swap{cached.layout, made.Value()})) {
+                    done = false;
+                    continue;
+                }
+
+                cached.layout = Move(made.Value());
+            }
+
+            // 할당 실패로 못 바꾼 것이 있으면 표시를 두어 다음 반영에서 다시 해 본다(펼치기 실패
+            // 같은 자산 오류는 다음 Reloaded까지 옛 표를 둔다 — Error 로그는 한 번).
+            follow->relink = !done;
+            (void)relinked.TryPushBack(follow->material);
+        }
+    }
+
+    // 2) 그 레이아웃을 읽는 저장소의 레이아웃 포인터만 바꾼다(byte 그대로).
+    auto relinkStore = [&](ObjectHandle handle) noexcept {
+        SharedPtr<PlumeCollectionStore> store = StoreOf(handle);
+        if (!store) {
+            return;
+        }
+
+        for (const Swap& swap : swaps) {
+            if (store->LayoutRef() == swap.old) {
+                (void)store->Relink(swap.layout);
+                return;
+            }
+        }
+    };
+    for (const Held& held : worldValues_) {
+        relinkStore(held.values.Handle());
+    }
+
+    for (const Held& held : instanceValues_) {
+        relinkStore(held.values.Handle());
+    }
+
+    for (const WeakObjectRef<PlumeCollectionValues>& values : created_) {
+        relinkStore(values.Handle());
+    }
+
+    // 3) 따르는 World 값에 연결 이름을 모두 다시 쓴다.
+    for (const AssetId material : relinked) {
+        FillFollowers(material, nullptr);
+    }
+}
+
 void PlumeCollectionSubsystem::PublishAll() noexcept {
     // 받은 새 판을 먼저 바꾸고(그 뒤 또 바뀐 것을 같은 프레임에 요청한다) 놓일 옛 판을 놓는다.
     ApplyAssetChanges();
+    RelinkMaterials();
     ReleaseRetired();
     if (AssetManager* manager = Manager()) {
         RequestChangedAssets(*manager);

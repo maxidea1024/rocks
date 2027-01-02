@@ -33,6 +33,12 @@ struct AtlasRect {
     friend constexpr bool operator==(const AtlasRect&, const AtlasRect&) noexcept = default;
 };
 
+// 두 사각형이 한 화소라도 겹치는지다.
+constexpr bool Overlaps(const AtlasRect& a, const AtlasRect& b) noexcept {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height &&
+           b.y < a.y + a.height;
+}
+
 class ROCKS_TEXTLAYOUT_API FontAtlasPage {
 public:
     // width × height 페이지를 만든다(화소는 0). 크기가 0이면 InvalidArgument, 할당 실패는
@@ -57,6 +63,16 @@ public:
 
     // 마지막으로 가져간 뒤 바뀐 사각형을 out에 쓰고 비운다. 바뀐 것이 없으면 false다.
     bool TakeDirtyRegion(AtlasRect& out) noexcept;
+
+    // TakeDirtyRegion이 줄 사각형이 있는지다.
+    bool HasDirtyRegion() const noexcept {
+        return hasDirty_;
+    }
+
+    // 그 사각형이 region과 겹치는지다.
+    bool IsDirty(const AtlasRect& region) const noexcept {
+        return hasDirty_ && Overlaps(dirty_, region);
+    }
 
     // TakeDirtyRegion이 준 사각형을 올리지 못했을 때 되돌린다. 그 뒤에 바뀐 것과 합쳐져 다음
     // TakeDirtyRegion이 준다. 빈 사각형과 페이지를 넘는 사각형은 무시한다.

@@ -1,5 +1,7 @@
 #include "LevelComponentCook.h"
 
+#include "NearestBaseType.h"
+
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
@@ -49,9 +51,6 @@ namespace {
 
 constexpr LogCategory LogLevelComponentCook{"LevelAssets"};
 
-// 형 base 사슬을 따라 올라가는 최대 단계다(등록이 순환을 막는다 — 넘으면 깨진 레코드다).
-constexpr usize MaxCookerTypeDepth = 256;
-
 AssetId CookedLevelId(const CookContext& context) noexcept {
     return context.entry != nullptr ? context.entry->id : AssetId{};
 }
@@ -82,34 +81,31 @@ StringView LeaseTypeName(const TypeLease& lease) noexcept {
     return StringView(name.Data(), name.Size());
 }
 
-// type부터 base 사슬로 올라가며 처음 걸린 쿠커를 찾는다(없으면 null). cookerType에 쿠커가 걸린 형을
-// 둔다. 오류: 형 조회 오류(사슬 중간 형이 등록되지 않음 등), 사슬이 MaxCookerTypeDepth를 넘음
-// CorruptData(깨진 레코드).
+// type이나 가장 가까운 base에 걸린 쿠커를 찾는다(없으면 null). cookerType에 쿠커가 걸린 형을 둔다.
+// 오류는 NearestBaseType과 같다.
 Result<const LevelComponentDataCooker*>
 FindComponentCooker(TypeRegistry& types, Span<const LevelComponentDataCookerRow> cookers,
                     TypeId type, TypeId& cookerType) noexcept {
-    TypeId current = type;
-    for (usize depth = 0; depth < MaxCookerTypeDepth; ++depth) {
-        if (current == TypeId{}) {
-            return Result<const LevelComponentDataCooker*>::Success(nullptr);
-        }
-
+    const LevelComponentDataCooker* found = nullptr;
+    auto nearest = NearestBaseType(types, type, [&](TypeId candidate) noexcept {
         for (const LevelComponentDataCookerRow& row : cookers) {
-            if (row.type == current) {
-                cookerType = current;
-                return Result<const LevelComponentDataCooker*>::Success(row.cooker);
+            if (row.type == candidate) {
+                found = row.cooker;
+                return true;
             }
         }
 
-        auto lease = types.Acquire(current);
-        if (!lease) {
-            return Result<const LevelComponentDataCooker*>::Failure(lease.Error());
-        }
-
-        current = lease.Value().Schema().baseType;
+        return false;
+    });
+    if (!nearest) {
+        return Result<const LevelComponentDataCooker*>::Failure(nearest.Error());
     }
 
-    return Result<const LevelComponentDataCooker*>::Failure(ErrorCode::CorruptData);
+    if (found != nullptr) {
+        cookerType = nearest.Value();
+    }
+
+    return Result<const LevelComponentDataCooker*>::Success(found);
 }
 
 bool ContainsType(Span<const TypeId> types, TypeId type) noexcept {

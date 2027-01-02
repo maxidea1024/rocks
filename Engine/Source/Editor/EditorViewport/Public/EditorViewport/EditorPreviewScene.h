@@ -118,6 +118,18 @@ public:
     void SetEnvironmentVisible(bool visible) noexcept;
     void SetFloorVisible(bool visible) noexcept;
 
+    // 배경과 바닥을 잠시 숨긴다(머티리얼의 색만 보는 보기). 사용자가 정한 보임 값은 그대로 두고,
+    // 숨긴 동안 그 값을 바꾸거나 묶음을 다시 적용해도 나타나지 않는다. 풀면 정한 값대로 보인다.
+    //
+    // 사용 예:
+    //   scene.SetBackdropHidden(true);    // IsFloorVisible()은 그대로다
+    //   scene.SetBackdropHidden(false);
+    void SetBackdropHidden(bool hidden) noexcept;
+
+    bool IsBackdropHidden() const noexcept {
+        return backdropHidden_;
+    }
+
     // 후처리(bloom, SSAO, 화면 공간 반사, 색 보정, 렌즈 효과)를 켜고 끈다. 노출과 톤매핑은
     // 그대로다. 앞의 셋은 장면이, 나머지는 view가 맡는다(EditorPreviewViewport::FillSceneView).
     // 오류: 컴포넌트 setter의 오류.
@@ -222,6 +234,8 @@ private:
     // 메시·머티리얼을 넣고 그림자·충돌을 끈다(하늘 구·바닥 공통).
     Result<void> SetUpMesh(ObjectHandle component, AssetId mesh, AssetId material) noexcept;
     Result<void> PlaceFloor(double top, double diameter) noexcept;
+    // 정한 보임 값과 숨김을 하늘과 바닥 컴포넌트에 넣는다.
+    void ApplyBackdrop() noexcept;
     Result<void> ScaleSky(double diameter) noexcept;
 
     Allocator& allocator_;
@@ -246,6 +260,7 @@ private:
     double lightYaw_ = 0.0;
     bool environmentVisible_ = true;
     bool floorVisible_ = true;
+    bool backdropHidden_ = false;
     bool postProcessing_ = true;
     float exposureCompensation_ = 0.0f;
     bool rotatesLighting_ = false;

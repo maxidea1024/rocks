@@ -22,11 +22,15 @@ struct CompositionClips {
     ObjectHandle skeleton;
     // AnimationComposition::clips의 차례다. 같은 클립은 한 번만 있다.
     Array<AssetId> ids;
-    // 비어 있는 칸이 있다. 없어진 클립을 가리키던 칸도 비어 있다.
+    // 비어 있는 칸이 있다. 없어진 클립을 가리키던 칸도 비어 있다. 파생 컴포지션이면 쓸 수 없는
+    // 바꾸기가 있을 때도 참이다.
     bool isMissing = false;
+    // 부모가 있는 파생 컴포지션이다.
+    bool isChild = false;
 };
 
-// 열린 composition을 읽는다. out은 비어 있어야 한다. 오류: 빌리는 오류, OutOfMemory.
+// 열린 composition을 읽는다. 파생 컴포지션이면 부모와 합친 것을 읽는다. out은 비어 있어야 한다.
+// 오류: ReadMergedAnimationComposition의 것(쓸 수 없는 부모 InvalidArgument), OutOfMemory.
 Result<void> ReadCompositionClips(EditorPackageSet& set, ObjectHandle composition,
                                   CompositionClips& out) noexcept;
 

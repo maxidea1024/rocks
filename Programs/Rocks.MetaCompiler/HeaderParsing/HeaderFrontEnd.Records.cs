@@ -102,6 +102,7 @@ internal sealed partial class HeaderFrontEnd
             Private = input.Private,
             IsStruct = isStruct,
             Atomic = structSpec?.Atomic ?? false,
+            NetInput = structSpec?.NetInput ?? false,
             SettingsBranch = structSpec?.SettingsBranch ?? "",
             SettingsSection = structSpec?.SettingsSection ?? "",
             ToolName = (classSpec?.ToolName ?? structSpec!.ToolName) is string toolName && toolName != TypeToolName.Default(qualified) ? toolName : "",

@@ -56,6 +56,17 @@ TEST(EditorViewport_CommandsDefine) {
            ui::KeyChord{.key = input::Key::Digit5, .alt = true}));
     CHECK((ChordOf(set, editor::EditorViewportLightingOnlyModeCommand) ==
            ui::KeyChord{.key = input::Key::Digit6, .alt = true}));
+    // 스냅(UE X·Z, 격자 크기 [·], 각도 Shift+[·], Actor Ctrl+Shift+K)이다.
+    CHECK((ChordOf(set, editor::EditorViewportCurrentSnapToggleCommand) ==
+           ui::KeyChord{.key = input::Key::X}));
+    CHECK((ChordOf(set, editor::EditorViewportSurfaceSnappingCommand) ==
+           ui::KeyChord{.key = input::Key::Z}));
+    CHECK((ChordOf(set, editor::EditorViewportDecrementLocationGridCommand) ==
+           ui::KeyChord{.key = input::Key::LeftBracket}));
+    CHECK((ChordOf(set, editor::EditorViewportIncrementRotationGridCommand) ==
+           ui::KeyChord{.key = input::Key::RightBracket, .shift = true}));
+    CHECK((ChordOf(set, editor::EditorViewportActorSnappingCommand) ==
+           ui::KeyChord{.key = input::Key::K, .shift = true, .control = true}));
     // 미리보기 토글(UE O·I)이다.
     CHECK((ChordOf(set, editor::EditorViewportToggleFloorCommand) ==
            ui::KeyChord{.key = input::Key::O}));

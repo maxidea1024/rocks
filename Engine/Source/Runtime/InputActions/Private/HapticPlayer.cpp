@@ -67,9 +67,9 @@ float HapticEffect::Duration() const noexcept {
     return duration;
 }
 
-void HapticEffect::AccumulateValues(float time, MotorValues& values) const noexcept {
+void HapticEffect::AccumulateValues(float time, MotorValues& values, float scale) const noexcept {
     for (const HapticChannel& channel : channels) {
-        AccumulateMotors(channel.curve.Evaluate(time, 0.0f), channel.affectsLeftLarge,
+        AccumulateMotors(channel.curve.Evaluate(time, 0.0f) * scale, channel.affectsLeftLarge,
                          channel.affectsLeftSmall, channel.affectsRightLarge,
                          channel.affectsRightSmall, values);
     }
@@ -243,6 +243,12 @@ MotorValues HapticPlayer::Update(const HapticUpdateContext& context) noexcept {
             AccumulateMotors(details.intensity, details.affectsLeftLarge, details.affectsLeftSmall,
                              details.affectsRightLarge, details.affectsRightSmall, values);
         }
+
+        // 월드의 진동이다(10.5절).
+        values.leftLarge = HapticMax(context.worldMotors.leftLarge, values.leftLarge);
+        values.leftSmall = HapticMax(context.worldMotors.leftSmall, values.leftSmall);
+        values.rightLarge = HapticMax(context.worldMotors.rightLarge, values.rightLarge);
+        values.rightSmall = HapticMax(context.worldMotors.rightSmall, values.rightSmall);
     }
 
     // 끔·배율(UE bForceFeedbackEnabled·ForceFeedbackScale :4776-4780).

@@ -94,7 +94,8 @@ ObjectHandle SkeletonEditing::ObjectOf(SkeletonItemKind kind) const noexcept {
 
 bool SkeletonEditing::CanEdit(SkeletonItemKind kind) const noexcept {
     if (args_.document == nullptr || args_.packages == nullptr ||
-        (kind == SkeletonItemKind::MeshSocket && args_.document->IsReadOnly())) {
+        (kind == SkeletonItemKind::MeshSocket && args_.document->IsReadOnly()) ||
+        (args_.blocked.IsBound() && args_.blocked.Execute())) {
         return false;
     }
 

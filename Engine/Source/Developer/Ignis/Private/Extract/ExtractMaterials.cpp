@@ -2,6 +2,7 @@
 #include "../Material/BakeMaterialScan.h"
 #include "../Material/BakeMaterialUse.h"
 #include "../Material/BakeSkyProgram.h"
+#include "../Surface/BakeSurfaceSpaces.h"
 #include "ExtractState.h"
 #include "TranslateMaterials.h"
 
@@ -116,10 +117,27 @@ Result<void> FinishTranslated(ExtractState& state, BakeMaterialUse use,
                               MaterialRecord& record) noexcept {
     const MaterialTranslationRecord& made = *state.translations[record.translation];
     const material::IrModule& module = made.translation.module;
-    record.space = made.scan.space;
+    Optional<bake_material::BakeScanSite> vertexDerivative;
+    if (use == BakeMaterialUse::Surface && made.scan.readsInstance) {
+        auto spaces = bake_surface::ResolveBakeSurfaceSpaces(state.allocator, module, record.traits,
+                                                             record.lightBake, table);
+        if (spaces) {
+            record.instanceChannels = spaces.Value().instanceChannels;
+            vertexDerivative = spaces.Value().derivative;
+        } else if (spaces.Error() != ErrorCode::InvalidArgument) {
+            // 결과의 형이 틀린 모듈은 표면 단계가 계획을 만들 때 진단을 낸다.
+            return Result<void>::Failure(spaces.Error());
+        }
+    }
+
     record.isSky = bake_material::IsBakeSkyMaterial(record.traits, module);
     const bool overridesProfile = record.values && !record.values->overriddenProfile.IsNull();
-    const bool vertexEvaluated = record.space == BakeMaterialSpace::Instance && record.vertexUser;
+    const auto siteOf = [&](const Optional<bake_material::BakeScanSite>& derivative,
+                            bool isEvaluatedAtVertices) noexcept {
+        return record.vertexUser && isEvaluatedAtVertices && derivative.HasValue()
+                   ? &derivative.Value()
+                   : nullptr;
+    };
     bake_material::BakeMaterialScan clip(state.allocator);
     const bake_material::BakeScanSite* site = nullptr;
     if (use == BakeMaterialUse::Sky) {
@@ -132,9 +150,10 @@ Result<void> FinishTranslated(ExtractState& state, BakeMaterialUse use,
             return scanned;
         }
 
-        site = clip.ApproximateSite(overridesProfile, vertexEvaluated);
+        site = clip.ApproximateSite(overridesProfile,
+                                    siteOf(clip.derivative, record.instanceChannels.opacity));
     } else {
-        site = made.scan.ApproximateSite(overridesProfile, vertexEvaluated);
+        site = made.scan.ApproximateSite(overridesProfile, siteOf(vertexDerivative, true));
     }
 
     if (site == nullptr) {

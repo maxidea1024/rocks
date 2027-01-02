@@ -77,6 +77,46 @@ public static class SourceWorkingSet
     }
 
     /// <summary>
+    /// directory가 속한 작업 사본에서 revision과 갈라진 커밋 뒤로 바뀐 파일이다(정규 절대 경로): 그 뒤의 커밋이 더하거나 고치거나 지운 것과 아직 커밋하지 않은 것.
+    /// revision 쪽에만 있는 변경은 들지 않는다. Since는 갈라진 커밋의 해시다.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">git이 없거나, 작업 사본이 아니거나, revision을 모른다.</exception>
+    public static async Task<(string Since, IReadOnlySet<string> Files)> ChangedSinceAsync(string directory, string revision,
+        IReadOnlyDictionary<string, string?>? environment, CancellationToken cancellationToken)
+    {
+        async Task<string> Git(params string[] arguments)
+        {
+            ProcessResult result;
+            try
+            {
+                result = await ProcessRunner.RunAsync(new("git", ["--no-optional-locks", "-C", directory, .. arguments], directory, environment, Timeout: NoTimeout),
+                    cancellationToken);
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or FileNotFoundException)
+            {
+                throw new InvalidOperationException($"Cannot run git to find the files changed since '{revision}': {error.Message}", error);
+            }
+
+            return result.ExitCode == 0 ? result.StdOut
+                : throw new InvalidOperationException($"Cannot find the files changed since '{revision}' in {directory}: git {arguments[0]} failed (exit code {result.ExitCode}).\n" + result.StdErr);
+        }
+
+        // 이름이 '-'로 시작하는 값은 git 옵션이 된다.
+        if (revision.Length == 0 || revision[0] == '-')
+        {
+            throw new InvalidOperationException($"'{revision}' is not a git revision.");
+        }
+
+        string since = (await Git("merge-base", revision, "HEAD")).Trim();
+        // --relative 없이 부른 diff의 경로는 작업 사본 루트 기준이다. --no-renames라 옮긴 파일은 옛 경로와 새 경로가 모두 나온다.
+        string changed = await Git("diff", "--name-only", "-z", "--no-renames", since, "HEAD", "--");
+        string root = Path.GetFullPath((await Git("rev-parse", "--show-cdup")).Trim() is { Length: > 0 } up ? up : ".", Path.GetFullPath(directory));
+        var files = new HashSet<string>(await QueryAsync(directory, environment, cancellationToken), NativeToolchains.PathComparer);
+        files.UnionWith(changed.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(path => Path.GetFullPath(path, root)));
+        return (since, files);
+    }
+
+    /// <summary>
     /// 작업 파일에서 빌드 출력(output 자신과 그 아래)을 뺀 집합이다. 출력은 편집하는 소스가 아니다. git이 무시하지 않는 폴더에 출력을 두면 메타 단계가
     /// 만든 헤더가 작업 파일로 잡히는데, 그러면 status를 부른 때가 생성 앞인지 뒤인지에 따라 묶음 구성이 달라진다.
     /// </summary>

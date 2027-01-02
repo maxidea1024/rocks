@@ -6,6 +6,7 @@
 
 #include "ActorLabelSet.h"
 #include "ActorLabelText.h"
+#include "ChildActorEdits.h"
 #include "DuplicateInstances.h"
 #include "StructuralEntry.h"
 
@@ -199,10 +200,20 @@ Result<void> ActorDuplicator::GatherScenes(const Vec3d& offset) noexcept {
                 return read;
             }
 
-            // 복제하지 않는 부모는 건너뛰고 그 위의 부모에 붙인다.
-            while (!scene.parent.IsNull() &&
-                   (skipped_.Contains(scene.parent) ||
-                    (instances_.Contains(scene.parent) && !instances_.HasCopy(scene.parent)))) {
+            // 복제하지 않는 부모는 건너뛰고 그 위의 부모에 붙인다. 자식 Actor 안이면 그것을 만든
+            // 컴포넌트다(편집이 붙이는 자리와 같다, EngineRuntime 47.8절).
+            while (!scene.parent.IsNull()) {
+                if (const ObjectHandle mount = AttachTargetOf(world_, scene.parent);
+                    !(mount == scene.parent)) {
+                    scene.parent = mount;
+                    scene.reparented = true;
+                }
+
+                if (!skipped_.Contains(scene.parent) &&
+                    (!instances_.Contains(scene.parent) || instances_.HasCopy(scene.parent))) {
+                    break;
+                }
+
                 auto above = world_.With<SceneComponent>(
                     scene.parent, [](SceneComponent& value) noexcept { return value.Parent(); });
                 if (!above) {
@@ -314,6 +325,15 @@ void ActorDuplicator::RedirectImports() noexcept {
     for (ObjectHandle& target : graph_.imports) {
         if (instances_.Contains(target)) {
             target = instances_.FindCopy(target);
+            continue;
+        }
+
+        // 자식 Actor는 저장하지 않아 짝이 없다. 함께 복제한 컴포넌트가 만든 것을 사본이 가리키면
+        // 소스의 자식에 매이므로 비운다.
+        const ObjectHandle mount = AttachTargetOf(world_, target);
+        if (!(mount == target) && (nodeIndex_.Contains(mount) || skipped_.Contains(mount) ||
+                                   instances_.Contains(mount))) {
+            target = ObjectHandle{};
         }
     }
 }

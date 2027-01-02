@@ -14,7 +14,7 @@
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
-#include <UiWorld/ShowDebugTexts.h>
+#include <UiWorld/ShowPlayerScreens.h>
 #include <UiWorld/UiAssetFonts.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
 #include <World/World.h>
@@ -38,7 +38,10 @@ Result<void> TryoutGameUi::Attach(Engine& engine, GameViewportUi& viewport) noex
         return Result<void>::Success();
     }
 
-    if (auto attached = viewport.AttachRenderer(*args_.renderer, args_.vectorImages); !attached) {
+    auto attached = args_.laneRenderer != nullptr
+                        ? viewport.AttachRenderer(*args_.laneRenderer, args_.vectorImages)
+                        : viewport.AttachRenderer(*args_.renderer, args_.vectorImages);
+    if (!attached) {
         return attached;
     }
 
@@ -214,8 +217,8 @@ Result<void> TryoutGameUi::PlaceWorldContent(World* world, const PlayerCamera* c
         note(shown ? Result<void>::Success() : Result<void>::Failure(shown.Error()));
     }
 
-    // 시점을 정하지 못했으면 앞 프레임의 글자를 지운다.
-    note(ui::ShowDebugTexts(placed ? world : nullptr, *viewport_, shaper_, debugFont_));
+    // 시점을 정하지 못했으면 앞 프레임에 그린 것을 지운다.
+    note(ui::ShowPlayerScreens(placed ? world : nullptr, *viewport_, shaper_, debugFont_));
     return first;
 }
 

@@ -133,6 +133,55 @@ TEST(ReadMeshSource_SplitsNonmanifoldEdges) {
     }
 }
 
+// 스킨 가중치와 morph다. 복제한 정점은 원본의 값을 갖고, 고친 값은 한 번만 센다.
+TEST(ReadMeshSource_ReadsSkinWeightsAndMorphs) {
+    SystemAllocator allocator;
+    MeshSource source(allocator);
+    BuildSource(source, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, -1, 0}},
+                {{{0, 1, 2}}, {{1, 0, 3}}, {{0, 1, 4}}});
+    const auto add = [&](StringView name, MeshValueType type) noexcept -> uint32 {
+        const auto added = source.AddAttribute(MeshElement::Vertex, name, type, 1);
+        CHECK(added);
+        return added ? added.Value() : 0;
+    };
+    const uint32 weights = add("SkinWeights", MeshValueType::BoneInfluences);
+    const uint32 profile = add("SkinWeights-Low", MeshValueType::BoneInfluences);
+    const uint32 smile = add("Morph-Smile", MeshValueType::SparseVec3);
+    // 이름만 같은 다른 형태의 속성이나 접두가 없는 속성은 층이 아니다.
+    (void)add("Cloth", MeshValueType::BoneInfluences);
+    (void)add("Wrinkle", MeshValueType::SparseVec3);
+    const BoneInfluence even[] = {{7, 32767}, {3, 32768}};
+    const BoneInfluence half[] = {{5, 1000}, {2, 3000}};
+    REQUIRE(source.SetInfluences(weights, 0, even) && source.SetInfluences(profile, 1, half));
+    REQUIRE(source.SetSparseValue(smile, 1, Vec3(0, 0, 2)));
+    REQUIRE(source.SetSparseValue(smile, 2, Vec3(platform::PlatformMath::QuietNaN<float>(), 0, 0)));
+
+    DynamicMesh mesh(allocator);
+    MeshReadReport report;
+    REQUIRE(ReadMeshSource(source, {}, mesh, report));
+    const MeshAttributes& attributes = mesh.Attributes();
+    REQUIRE(attributes.SkinLayerCount() == 2 && attributes.MorphLayerCount() == 1);
+    CHECK(attributes.SkinLayer(0)->Name().IsEmpty() && attributes.SkinLayer(1)->Name() == "Low");
+    CHECK(attributes.MorphLayer(0)->Name() == "Smile");
+    // 정점 0과 1의 사본이 5와 6이다.
+    REQUIRE(report.duplicatedVertices == 2 && mesh.VertexCount() == 7);
+    for (const uint32 vertex : {0u, 5u}) {
+        const MeshBoneWeights value = attributes.SkinLayer(0)->Get(vertex);
+        CHECK((value.Count() == 2 && value.Items()[0] == MeshBoneWeight{3, 32768}));
+        CHECK(value.WeightOf(7) == 32767);
+    }
+
+    for (const uint32 vertex : {1u, 6u}) {
+        const MeshBoneWeights value = attributes.SkinLayer(1)->Get(vertex);
+        CHECK(value.Count() == 2 && value.Items()[0].bone == 2);
+        CHECK(value.WeightOf(2) + value.WeightOf(5) == MeshBoneWeights::Total);
+        CHECK(attributes.SkinLayer(0)->Get(vertex).IsEmpty());
+        CHECK(attributes.MorphLayer(0)->Get(vertex) == Vec3(0, 0, 2));
+    }
+
+    CHECK(attributes.MorphLayer(0)->Get(2) == Vec3() && report.fixedValues == 2);
+}
+
 TEST(ReadMeshSource_FixesNonFiniteValues) {
     SystemAllocator allocator;
     MeshSource source(allocator);
@@ -350,6 +399,9 @@ TEST(ReadMeshSource_OutOfMemoryChangesNothing) {
     source.BoolValues(hard.Value(), 0)[0] = 1;
     REQUIRE(source.AddAttribute(MeshElement::Vertex, DynamicMeshAttributeName::WeightLayers,
                                 MeshValueType::Float, 1));
+    REQUIRE(source.AddAttribute(MeshElement::Vertex, MeshAttributeName::SkinWeights,
+                                MeshValueType::BoneInfluences, 1));
+    REQUIRE(source.AddAttribute(MeshElement::Vertex, "Morph-Smile", MeshValueType::SparseVec3, 1));
     bool finished = false;
     uint32 failures = 0;
     for (uint32 attempt = 1; attempt <= 200 && !finished; ++attempt) {

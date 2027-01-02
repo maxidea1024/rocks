@@ -350,7 +350,7 @@ internal sealed class CompileStoreSession
         foreach (string declared in action.DeclaredInputs.Distinct(NativeToolchains.PathComparer))
         {
             tokens.Add(workspace.Normalize(declared));
-            tokens.Add(File.Exists(declared) ? inputs.Content(declared) : inputs.Declared(declared));
+            tokens.Add(PathProbe.IsFile(declared) ? inputs.Content(declared) : inputs.Declared(declared));
         }
 
         // include 디렉터리는 순서까지 인자에 있다. 소스 옆처럼 인자에 없는 것도 있어 따로 적는다.

@@ -14,7 +14,8 @@
 namespace rocks::ui {
 
 ToolBarComboButton::ToolBarComboButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
-    : MenuAnchor(allocator), allocator_(allocator), shaper_(Move(shaper)) {
+    : MenuAnchor(allocator), allocator_(allocator), shaper_(Move(shaper)), label_(*this),
+      icon_(*this) {
     OpenOnMousePress();
 }
 
@@ -30,14 +31,20 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
 
     const ToolBarStyle& style = *args.style;
     const ComboButtonStyle& combo = args.comboStyle ? *args.comboStyle : style.comboButton;
+    const bool split = args.block->split;
+    SharedPtr<TextLabel> label;
+    SharedPtr<Frame> icon;
     auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
-                                       .icon = args.block->icon,
+                                       .icon = split ? VectorImageKey{} : args.block->icon,
                                        .overlayIcon = args.block->overlayIcon,
                                        .overlayColor = args.block->overlayColor,
                                        .label = args.block->label.Clone(),
                                        .showLabel = args.showLabel,
-                                       .iconSize = args.iconSize});
+                                       .bareLabel = split,
+                                       .iconSize = args.iconSize,
+                                       .madeLabel = &label,
+                                       .madeIcon = &icon});
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     if (!content || !row) {
         return Result<void>::Failure(!content ? content.Error() : ErrorCode::OutOfMemory);
@@ -101,6 +108,28 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
         }
     }
 
+    if (block->isVisible.IsBound() && !split) {
+        auto bound = BindVisibility(Delegate<Visibility()>::CreateLambda([block]() noexcept {
+            return block->isVisible.Execute() ? Visibility::Visible : Visibility::Collapsed;
+        }));
+        if (!bound) {
+            return bound;
+        }
+    }
+
+    if (args.showLabel && block->liveLabel.IsBound()) {
+        label_.Bind(Move(label), shaper_, style.label.font.size,
+                    Delegate<Text()>::CreateLambda(
+                        [block]() noexcept { return block->liveLabel.Execute(); }));
+    }
+
+    if (icon && block->liveIcon.IsBound()) {
+        const float side = args.iconSize ? *args.iconSize : style.iconSize;
+        icon_.Bind(Move(icon), Vec2{side, side}, block->icon,
+                   Delegate<VectorImageKey()>::CreateLambda(
+                       [block]() noexcept { return block->ShownIcon(); }));
+    }
+
     // 설명이 없으면 툴팁이 없다(UE와 같다 — 라벨로 대체하지 않는다).
     if (block_->toolTip.IsEmpty()) {
         return Result<void>::Success();
@@ -141,7 +170,10 @@ Result<SharedPtr<Element>> ToolBarComboButton::MakeToolTipElement() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
     }
 
-    auto label = MakePlainLabel(allocator_, shaper_, block_->toolTip, ToolTipTextSize(*this));
+    const Text described = block_->describe.IsBound() ? block_->describe.Execute() : Text();
+    auto label =
+        MakePlainLabel(allocator_, shaper_, described.IsEmpty() ? block_->toolTip : described,
+                       ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
@@ -174,7 +206,17 @@ Text ToolBarComboButton::DefaultAccessibleText() const noexcept {
         return Text();
     }
 
+    // 값을 보이는 콤보(살아 있는 글)는 메뉴 이름으로 읽는다.
+    if (!block_->menuLabel.IsEmpty() && (block_->label.IsEmpty() || block_->liveLabel.IsBound())) {
+        return block_->menuLabel.Clone();
+    }
+
     return (block_->label.IsEmpty() ? block_->toolTip : block_->label).Clone();
+}
+
+ColorRef ToolBarComboButton::GetForegroundColor() const noexcept {
+    return IsEnabled() && IsOpen() ? GetStyle().hoveredForeground
+                                   : MenuAnchor::GetForegroundColor();
 }
 
 } // namespace rocks::ui

@@ -48,7 +48,10 @@ enum class AnimationCompositionIssue : uint8 {
     BlendOutTriggerTime, // blendOutTriggerTime이 비유한
     RateScale,           // rateScale이 비유한
     TimeStretchCurve,    // timeStretchCurve가 자체 커브에 없음
-    SyncSlot             // syncGroup이 있는데 syncSlot의 트랙이 없음
+    SyncSlot,            // syncGroup이 있는데 syncSlot의 트랙이 없음
+    // 파생 컴포지션을 부모와 합칠 때의 문제다(14.4절 — MergeChildAnimationComposition).
+    Parent,      // 부모에 부모가 있음·스켈레톤이 다름·자기 자신·풀리지 않음
+    Substitution // 바꿀 클립을 쓸 수 없음·source가 겹침(바꾸기, 앞 바꾸기)
 };
 
 // 규칙 이름이다(예: SectionTime → "SectionTime"). 모르는 값은 "Unknown"이다. 정적 수명이다.

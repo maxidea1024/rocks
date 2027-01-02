@@ -10,18 +10,22 @@
 #include "NetWorldReceiver.h"
 
 #include <Base/Compiler.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <NetGame/NetGameStats.h>
+#include <NetReplication/NetInputReferences.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetRpc.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportSettings.h>
 #include <Platform/Clock.h>
 #include <World/World.h>
+#include <World/WorldSettingsValues.h>
 
 namespace rocks::net {
 
@@ -262,6 +266,11 @@ void NetClientHost::StartSession(SharedPtr<const NetSharedSecret> secret) noexce
 }
 
 Result<void> NetClientHost::TryStartSession(SharedPtr<const NetSharedSecret> secret) noexcept {
+    // 통계의 자리는 끝점을 만들 때 정해진다.
+    if (auto registered = TryRegisterNetGameStats(); !registered) {
+        return registered;
+    }
+
     NetSessionClientDesc desc;
     if (shared_.settings != nullptr) {
         ApplyNetTransportSettings(desc.endpoint);
@@ -424,21 +433,178 @@ void NetClientHost::Receive() noexcept {
     }
 
     if (session_ && !sessionClosed_) {
-        ++tick_;
         auto received = session_->Receive(tick_);
         handshakeDone_ = handshakeDone_ || session_->State() == NetSessionClientState::Joining;
         if (!received) {
             HandleSocketFailure(received.Error());
         }
     }
+
+    StartTicks();
+}
+
+void NetClientHost::StartTicks() noexcept {
+    if (!ticks_ || ticks_->HasStarted()) {
+        return;
+    }
+
+    // 이 frame의 스텝은 이미 정해졌다(없다). 다음 frame부터 쌓인다.
+    const NetConnection* connection = session_->Connection();
+    if (mayPlay_ && connection != nullptr && ticks_->CanStart()) {
+        ticks_->Start(connection->Rtt().SmoothedNs(), connection->Rtt().VariationNs(),
+                      world_->Clock().FixedStepCount(), session_->Endpoint().NowNs());
+        world_->Clock().SetFixedAccumulationHeld(false);
+    }
+
+    tick_ = ticks_->CanStart() ? ticks_->NewestServerTick() : tick_;
+}
+
+void NetClientHost::UpdateTicks() noexcept {
+    // 보내는 동안 닫혔으면 이미 놓았다.
+    if (!ticks_) {
+        return;
+    }
+
+    GameClock& clock = world_->Clock();
+    NetConnection* const connection = session_->Connection();
+    const NetClientTickState state = ticks_->Update(
+        connection != nullptr ? connection->Rtt().SmoothedNs() : 0,
+        connection != nullptr ? connection->Rtt().VariationNs() : 0, session_->Endpoint().NowNs());
+    clock.SetFixedAccumulationHeld(state.held);
+    clock.SetNetPaused(state.paused);
+    // 둘 다 범위를 확인한 값이다.
+    (void)clock.SetFixedAccumulationScale(state.scale);
+    (void)clock.SetTimeScale(state.timeScale);
+    if (connection != nullptr) {
+        NetStatBlock& stats = connection->Stats();
+        const NetClientTickCounts& counts = ticks_->Counts();
+        stats.Set(StatClockMargin, ticks_->ExpectedMargin());
+        stats.Set(StatClockScale, state.held ? 0.0 : state.scale);
+        stats.Add(StatClockJumps, counts.jumps - countedTicks_.jumps);
+        stats.Add(StatClockJumpedTicks, counts.jumpedTicks - countedTicks_.jumpedTicks);
+        stats.Add(StatClockRestarts, counts.restarts - countedTicks_.restarts);
+        stats.Add(StatClockHolds, counts.holds - countedTicks_.holds);
+        countedTicks_ = counts;
+        const NetPredictionCounts& predicted = prediction_->Counts();
+        stats.Add(StatPredictMatched, predicted.matched - countedPrediction_.matched);
+        stats.Add(StatPredictCorrections, predicted.corrections - countedPrediction_.corrections);
+        stats.Add(StatPredictResimTicks, predicted.resimTicks - countedPrediction_.resimTicks);
+        stats.Add(StatPredictSnaps, predicted.snaps - countedPrediction_.snaps);
+        stats.Add(StatPredictSkipped, predicted.skipped - countedPrediction_.skipped);
+        stats.Add(StatPredictIncomplete, predicted.incomplete - countedPrediction_.incomplete);
+        countedPrediction_ = predicted;
+    }
+}
+
+void NetClientHost::ReleaseTicks() noexcept {
+    if (!ticks_) {
+        return;
+    }
+
+    DriveSteps(false);
+    ticks_.Reset();
+    if (prediction_ && receiver_ != nullptr) {
+        prediction_->Stop(receiver_->PredictedReplication());
+    }
+
+    if (world_ != nullptr) {
+        world_->Clock().SetFixedAccumulationHeld(false);
+        world_->Clock().SetNetPaused(false);
+        (void)world_->Clock().SetFixedAccumulationScale(1.0);
+        (void)world_->Clock().SetTimeScale(1.0);
+    }
+}
+
+void NetClientHost::DriveSteps(bool enabled) noexcept {
+    if (world_ == nullptr || world_->State() == WorldState::Destroyed) {
+        return;
+    }
+
+    if (auto* steps = world_->GetSubsystem<NetStepSubsystem>()) {
+        steps->SetDriver(enabled ? this : nullptr);
+    }
+}
+
+template <class Function>
+void NetClientHost::WithPrediction(NetStepSubsystem& steps, Function&& function) noexcept {
+    NetInputClientReferences references(receiver_->Replication(), world_->Objects(),
+                                        world_->Access());
+    NetClientPrediction::Scene scene{.steps = steps,
+                                     .replication = receiver_->PredictedReplication(),
+                                     .references = references,
+                                     .stepSeconds = stepSeconds_,
+                                     .stats = Stats(),
+                                     .receiver = receiver_};
+    function(scene);
+}
+
+void NetClientHost::RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept {
+    const NetTick tick = ticks_->TickAt(context.fixedStepIndex + 1);
+    stepSeconds_ = context.deltaSeconds;
+    if (ticks_->HasStarted()) {
+        // 스텝이 접속을 끊으면 ticks_가 사라진다.
+        const NetControlLayout layout = ticks_->Layout();
+        WithPrediction(steps, [&](NetClientPrediction::Scene& scene) noexcept {
+            prediction_->SetSettings(shared_.Replication().prediction);
+            prediction_->RunStep(scene, layout, receiver_->Types().Table(), tick, *inputs_);
+        });
+    }
+
+    NetStepContext step{.tick = tick.value,
+                        .deltaSeconds = static_cast<float>(context.deltaSeconds),
+                        .stepTimeSeconds = static_cast<double>(tick.value) * context.deltaSeconds};
+    // 이쪽에만 있는 것이다.
+    step.flags = NetStepFlags::Authority | NetStepFlags::FirstRun | NetStepFlags::InputReal;
+    steps.StepRest(step);
+}
+
+void NetClientHost::EndStep(NetStepSubsystem& steps, const TickContext&) noexcept {
+    if (ticks_ && ticks_->HasStarted()) {
+        WithPrediction(steps, [&](NetClientPrediction::Scene& scene) noexcept {
+            prediction_->EndStep(scene);
+        });
+    }
+}
+
+void NetClientHost::Reconcile() noexcept {
+    if (!ticks_ || !ticks_->HasStarted() || receiver_ == nullptr) {
+        return;
+    }
+
+    auto* const steps = world_->GetSubsystem<NetStepSubsystem>();
+    if (steps == nullptr) {
+        return;
+    }
+
+    const NetControlReport report = ticks_->Control();
+    WithPrediction(*steps, [&](NetClientPrediction::Scene& scene) noexcept {
+        const uint64 begun = platform::MonotonicNanoseconds();
+        if (prediction_->Reconcile(scene, report, *inputs_)) {
+            prediction_->NoteCost(platform::MonotonicNanoseconds() - begun);
+        }
+    });
 }
 
 void NetClientHost::Send() noexcept {
     if (session_ && !sessionClosed_) {
         PrepareCalls();
+        if (ticks_ && ticks_->HasStarted()) {
+            const NetTickSettings settings = shared_.Replication().ticks;
+            const NetConnection* connection = session_->Connection();
+            ticks_->SetSettings(settings.ClockAt(0));
+            ticks_->Advance(world_->Clock().FixedStepCount(),
+                            world_->LastStep().interpolationAlpha);
+            tick_ = ticks_->TickAt(world_->Clock().FixedStepCount());
+            redundancy_ = settings.RedundancyAt(
+                connection != nullptr ? connection->LossPercent(session_->Endpoint().NowNs())
+                                      : 0.0);
+        }
+
         if (auto sent = session_->Send(tick_); !sent) {
             HandleSocketFailure(sent.Error());
         }
+
+        UpdateTicks();
     }
 }
 
@@ -492,16 +658,27 @@ void NetClientHost::OnJoinAccepted(const NetJoinAccepted&) noexcept {
 void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
     // World는 받은 GameState가 시작한다. 여기서는 플레이어를 시작해도 된다는 것만 적는다.
     start_.Allow(start, session_->Endpoint().NowNs(), session_->Endpoint().Watched());
+    mayPlay_ = true;
     if (calls_) {
         calls_->SetStarted();
     }
 }
 
 bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept {
+    // 입력이 먼저다. 서버가 그 tick을 돌리기 전에 닿아야 한다.
+    if (ticks_ &&
+        ticks_->WriteInput(packet, session_->Endpoint().NowNs(), redundancy_, inputs_.Get())) {
+        return true;
+    }
+
     return calls_ && calls_->WriteFrames(packet);
 }
 
 void NetClientHost::OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept {
+    if (ticks_) {
+        ticks_->OnPacketFate(fate);
+    }
+
     if (calls_) {
         calls_->OnPacketFate(fate);
     }
@@ -513,15 +690,30 @@ void NetClientHost::OnMessageDelivered(NetConnection&, uint32 sequence) noexcept
     }
 }
 
-NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
+NetFrameOutcome NetClientHost::OnFrame(NetConnection& connection, NetFrameKind kind,
                                        NetBitReader& reader) noexcept {
+    if (kind == NetFrameKind::Clock) {
+        return ticks_ ? ticks_->ReadClock(reader, connection.LastReceiveNs(),
+                                          session_->Endpoint().NowNs())
+                      : NetFrameOutcome::Accepted;
+    }
+
     if (kind != NetFrameKind::State) {
         return NetFrameOutcome::Rejected;
     }
 
     // World가 없으면 앞 World의 것이다. 새 World의 것은 WorldReady를 보낸 뒤에 온다.
-    return receiver_ != nullptr ? Judge(receiver_->ReadState(reader, Stats()))
-                                : NetFrameOutcome::Accepted;
+    if (receiver_ == nullptr) {
+        return NetFrameOutcome::Accepted;
+    }
+
+    const NetFrameOutcome outcome = Judge(receiver_->ReadState(reader, Stats()));
+    if (outcome == NetFrameOutcome::Accepted && ticks_) {
+        ticks_->OnServerTick(NetTick::FromWire(receiver_->Replication().LastServerTick()),
+                             connection.LastReceiveNs());
+    }
+
+    return outcome;
 }
 
 NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
@@ -594,6 +786,7 @@ void NetClientHost::RunStarted() noexcept {
 }
 
 void NetClientHost::ReleaseReceiver() noexcept {
+    ReleaseTicks();
     if (receiver_ != nullptr) {
         receiver_->EndRpcs(Stats(), NetRpcDrop::WorldEnded);
     }
@@ -654,6 +847,7 @@ void NetClientHost::ReportUnconfirmed() const noexcept {
 }
 
 void NetClientHost::EndCalls(NetCloseReason reason) noexcept {
+    ReleaseTicks();
     ForwardCheats(false);
     if (calls_) {
         if (IsAbnormalClose(reason)) {
@@ -838,6 +1032,9 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     const NetJoinAccepted& accepted = *session_->Accepted();
     TimeStepPolicy policy = world.Clock().Policy();
     policy.fixedStepSeconds = 1.0 / accepted.tickRate;
+    // 서버가 배율을 끝까지 올려도 따라간다(ServerLoop와 같은 하한이다).
+    policy.maxSubsteps =
+        math::Max(policy.maxSubsteps, static_cast<uint32>(DefaultMaxGlobalTimeDilation));
     if (auto set = world.Clock().SetPolicy(policy); !set) {
         return Attached::Failure(set.Error());
     }
@@ -889,11 +1086,35 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
         return Attached::Failure(listening.Error());
     }
 
+    auto ticks = UniquePtr<NetClientTicks>::TryMake(
+        NetAllocator(),
+        NetClientTicksDesc{.clock = settings.ticks.ClockAt(1'000'000'000 / accepted.tickRate),
+                           .worldEpoch = desc.worldEpoch,
+                           .firstPacket = session_->Connection()->NextPacketNumber()});
+    if (!ticks) {
+        return Attached::Failure(ticks.Error());
+    }
+
+    auto inputs = UniquePtr<NetInputHistory>::TryMake(NetAllocator());
+    auto prediction = UniquePtr<NetClientPrediction>::TryMake(NetAllocator());
+    if (!inputs || !prediction) {
+        return Attached::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 서버가 시작해도 된다고 할 때까지 스텝이 없다(9.16절).
+    world.Clock().SetFixedAccumulationHeld(true);
+    ticks_ = Move(ticks.Value());
+    inputs_ = Move(inputs.Value());
+    prediction_ = Move(prediction.Value());
+    countedTicks_ = {};
+    countedPrediction_ = {};
+    mayPlay_ = false;
     shared_.diagnostics.SetTickRate(accepted.tickRate);
     world_ = &world;
     receiver_ = receiver.Value().Get();
     calls_ = Move(calls.Value());
     ForwardCheats(true);
+    DriveSteps(true);
     return receiver;
 }
 

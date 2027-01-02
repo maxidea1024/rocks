@@ -13,7 +13,7 @@ internal sealed partial class ClangAstParser
     private bool DeclaresClassExport(JsonElement node, string qualified)
     {
         string id = Text(node, "id");
-        if (!locations.TryGetValue(id, out var location) || location.File is null || !File.Exists(location.File) || location.Offset < 0 ||
+        if (!locations.TryGetValue(id, out var location) || location.File is null || !PathProbe.IsFile(location.File) || location.Offset < 0 ||
             !node.TryGetProperty("range", out JsonElement range) || !range.TryGetProperty("begin", out JsonElement begin) ||
             begin.TryGetProperty("expansionLoc", out _) || !begin.TryGetProperty("offset", out JsonElement beginOffset) ||
             !beginOffset.TryGetInt32(out int first))
@@ -176,7 +176,7 @@ internal sealed partial class ClangAstParser
         }
 
         SourceLines? lines = null;
-        if (File.Exists(file))
+        if (PathProbe.IsFile(file))
         {
             if (!sourceBytes.TryGetValue(file, out byte[]? bytes))
             {

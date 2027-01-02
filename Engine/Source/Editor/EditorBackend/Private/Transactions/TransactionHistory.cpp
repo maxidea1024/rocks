@@ -100,6 +100,18 @@ void RemoveEmptyTargets(TransactionStep& step) noexcept {
     }
 }
 
+// objects의 기록을 step에서 뺀다. 상자와 고정도 함께 놓인다.
+void RemoveTargets(TransactionStep& step, Span<const ObjectHandle> objects) noexcept {
+    for (usize index = step.targets.Size(); index > 0; --index) {
+        for (const ObjectHandle object : objects) {
+            if (step.targets[index - 1]->object == object) {
+                (void)step.targets.TryRemoveAt(index - 1, 1);
+                break;
+            }
+        }
+    }
+}
+
 // 구조 진입 확보가 단계 수 위에 더 잡는 단계 자리다(진입 사이 hook 편집이 열 수 있는 값 단계 하나).
 constexpr usize ReservedHookSlots = 1;
 
@@ -2566,18 +2578,22 @@ void TransactionHistory::ResetIfRequested() noexcept {
     }
 }
 
-Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) noexcept {
+Result<void> TransactionHistory::DetachSteps(const void* owner,
+                                             Span<const ObjectHandle> objects) noexcept {
+    // 열린 편집은 아직 확정하지 않은 값 기록을 찾아 쓴다.
     if (Reentered() || applying_ || emitting_ > 0 || recordNotifying_ > 0 || replacing_ ||
-        preparing_) {
+        preparing_ || (!objects.IsEmpty() && openEditCount_ > 0)) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
     // 람다는 이 멤버의 접근 권한으로 Transaction 내부를 본다.
-    const auto detachIn = [&selection](Array<UniquePtr<Transaction>>& transactions) noexcept {
+    const auto detachIn = [owner, objects](Array<UniquePtr<Transaction>>& transactions) noexcept {
         for (UniquePtr<Transaction>& transaction : transactions) {
             for (TransactionStepLink& step : transaction->steps_) {
-                if (step->IsStructural()) {
-                    (void)step->structural->DetachSelection(selection);
+                if (!step->IsStructural()) {
+                    RemoveTargets(*step, objects);
+                } else if (owner != nullptr) {
+                    (void)step->structural->DetachFrom(owner);
                 }
             }
         }

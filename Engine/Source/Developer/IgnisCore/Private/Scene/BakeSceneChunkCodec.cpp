@@ -1,6 +1,7 @@
 #include "BakeSceneChunkCodec.h"
 
 #include <Core/Error.h>
+#include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
 
 // BakeScene chunk 표기(Docs/Design/Ignis 14.8.3절): 정수 LE, float bit 그대로, bool u8 0·1, enum
 // u8(범위 검사), Optional은 u8 있음 표시 + 값, 배열은 u64 개수 + 원소, 구조체는 필드 순서.
@@ -345,7 +346,7 @@ private:
 
 // 원소마다 적어도 이만큼 byte가 있다(개수 검사용 — 실제보다 작거나 같다).
 constexpr usize MeshMinBytes = 16 + 4 + 4 + 8 * 8;
-constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 6 * 4;
+constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 7 * 4;
 constexpr usize AllocationMinBytes = 12;
 constexpr usize MaterialComboMinBytes = 16 + ContentHash::Bytes + 1;
 constexpr usize LightMinBytes = 16 + 2;
@@ -480,6 +481,7 @@ void EncodeInstances(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         encoder.U32(instance.allocation);
         encoder.U32(instance.level);
         encoder.U32(instance.lightmapResolution);
+        encoder.U32(instance.surfaceInstance);
     }
 
     encoder.Count(scene.instanceMaterials.Size());
@@ -508,6 +510,7 @@ void DecodeInstances(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         instance.allocation = decoder.U32();
         instance.level = decoder.U32();
         instance.lightmapResolution = decoder.U32();
+        instance.surfaceInstance = decoder.U32();
         return instance;
     });
     decoder.Elements(scene.instanceMaterials, 4, [&]() noexcept { return decoder.U32(); });
@@ -538,7 +541,7 @@ void EncodeMaterialCombos(const BakeScene& scene, ChunkEncoder& encoder) noexcep
     for (const BakeMaterialCombo& combo : scene.materialCombos) {
         encoder.Asset(combo.material);
         encoder.Hash(combo.variantHash);
-        encoder.U8(static_cast<uint8>(combo.space));
+        encoder.U8(BakeSurfaceChannelBits(combo.instanceChannels));
     }
 }
 
@@ -547,7 +550,12 @@ void DecodeMaterialCombos(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         BakeMaterialCombo combo;
         combo.material = decoder.Asset();
         combo.variantHash = decoder.Hash();
-        combo.space = decoder.Enum(BakeMaterialSpace::Instance);
+        const uint8 channels = decoder.U8();
+        if ((channels >> BakeSurfaceChannelCount) != 0) {
+            decoder.Fail(ErrorCode::CorruptData);
+        }
+
+        combo.instanceChannels = BakeSurfaceChannelsFromBits(channels);
         return combo;
     });
 }
@@ -595,7 +603,7 @@ void DecodeMaterialSurfaces(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         surface.opacityClip = decoder.F32();
         surface.diffuseBoost = decoder.F32();
         surface.emissiveBoost = decoder.F32();
-        // 재질 공간은 늘 격자다(인스턴스 공간 조합은 채널이 없어 방식과 관계없다).
+        // 재질 공간은 늘 격자다.
         decoder.Channels(BakeSurfaceSampling::Grid, surface.channels);
     }
 

@@ -24,7 +24,7 @@ inline void MakeTight(DynamicMesh& mesh) noexcept {
 // 다른 자리에서 할당한다는 뜻이다.
 template <typename Build, typename Edit>
 void CheckFailures(uint32 minimumFailures, Build&& build, Edit&& edit) noexcept {
-    constexpr uint32 MaxAttempts = 64;
+    constexpr uint32 MaxAttempts = 128;
     SystemAllocator system;
     bool finished = false;
     uint32 failures = 0;

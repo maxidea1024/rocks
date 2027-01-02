@@ -79,12 +79,13 @@ constexpr ExchangeSettingRow AnimMontageRows[] = {
     Row("ThumbnailInfo", Kind::Ignore),
     // 26: 명세로 옮김.
     Row("SyncGroup"),
-    // 27–31: Rocks 필드가 없다(UE 기본값 — UAnimMontage 생성자).
+    // 27–29: Rocks 필드가 없다(UE 기본값 — UAnimMontage 생성자).
     UnsupportedRow("bEnableRootMotionTranslation", "false"),
     UnsupportedRow("bEnableRootMotionRotation", "false"),
     UnsupportedRow("MetaData", "[]"),
-    UnsupportedRow("ParentAsset", "null"),
-    UnsupportedRow("AssetMappingTable", "null"),
+    // 30–31: 코드가 덤프 원문에서 부모와 바꿀 클립을 읽는다(21.9절).
+    Row("ParentAsset", Kind::Ignore),
+    Row("AssetMappingTable", Kind::Ignore),
 };
 
 static_assert(sizeof(AnimMontageRows) / sizeof(AnimMontageRows[0]) ==

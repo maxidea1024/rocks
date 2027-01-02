@@ -1,4 +1,5 @@
 #include "MorphTargetEdits.h"
+#include "../Extensions/MeshEditorExtensions.h"
 
 #include "../EditorMeshLog.h"
 #include "../MeshNotice.h"
@@ -100,6 +101,12 @@ Result<void> MorphTargetEdits::NotifyFailed(StringView action, ErrorCode error) 
 Result<void> MorphTargetEdits::Edit(StringView title, const MeshWrite& write) noexcept {
     if (!CanEdit()) {
         return NotifyFailed(title, ErrorCode::PermissionDenied);
+    }
+
+    if (args_.extensions != nullptr) {
+        if (auto ready = args_.extensions->BeforeMeshEdit(title); !ready) {
+            return NotifyFailed(title, ready.Error());
+        }
     }
 
     TransactionHistory& history = args_.document->History();

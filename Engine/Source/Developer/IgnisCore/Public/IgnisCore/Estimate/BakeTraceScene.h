@@ -85,7 +85,8 @@ public:
                                             const BakeRayCandidate& b) const noexcept;
 
 private:
-    // (인스턴스, section) 하나의 표면이다. instance가 있으면 값이 인스턴스 공간에 있다.
+    // (인스턴스, section) 하나의 표면이다. instance에 있는 채널은 거기서, 나머지는
+    // material에서 읽는다.
     struct Surface {
         const BakeMaterialSurface* material = nullptr;
         const BakeInstanceSurface* instance = nullptr;
@@ -99,7 +100,8 @@ private:
 
     Result<void> BuildComponents() noexcept;
     Result<void> BuildSurfaces() noexcept;
-    float MeasureDiagonal() const noexcept;
+    // maxDistance_를 정한다. 실패: OutOfMemory.
+    Result<void> MeasureMaxDistance(Allocator& allocator) noexcept;
 
     // 삼각형의 BakeScene::instanceMaterials 번호다. 어느 section에도 없으면 NoSlot이다.
     uint32 SlotOf(uint32 instance, uint32 triangle) const noexcept;

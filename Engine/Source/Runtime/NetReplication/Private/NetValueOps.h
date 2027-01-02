@@ -87,6 +87,13 @@ public:
     // 이제 없는 대상을 가리키는 객체 참조를 null로 바꾼다. 결과는 바꾼 것이 있는지다.
     bool DropObjects(const NetValueNode& node, uint8* cell) noexcept;
     bool IsSame(const NetValueNode& node, const uint8* left, const uint8* right) const noexcept;
+    // 게임 값을, 보냈다가 되돌리면 나올 값으로 그 자리에서 바꾼다. 결과는 바뀌었는지다. Map과 Set의
+    // 키는 그대로 둔다. 할당하지 않는다.
+    bool Settle(const NetValueNode& node, void* value) noexcept;
+    // from을 0으로 지운 칸 cell에 복사한다. 원소 단위 컨테이너의 이력은 옮기지 않는다.
+    Result<void> Copy(const NetValueNode& node, const uint8* from, uint8* cell) noexcept;
+    // 객체 참조를, 그 객체를 지금 양자화하면 나올 값으로 바꾼다. 이쪽에 없는 대상은 null이다.
+    Result<void> Renumber(const NetValueNode& node, uint8* cell) noexcept;
     void Release(const NetValueNode& node, uint8* cell) noexcept;
 
     // Quantize가 함께 쓰는 표를 읽기만 하게 한다. known이 모르는 참조·이름·에셋·클래스를 만나면
@@ -113,6 +120,10 @@ private:
     const NetValueNode& Child(const NetValueNode& node, uint32 index) const noexcept {
         return nodes_[node.firstChild + index];
     }
+
+    static constexpr usize MaxLeafBytes = 32;
+    // 자식이 없는 노드의 Settle이다.
+    bool SettleLeaf(const NetValueNode& node, void* value) noexcept;
 
     // 표를 읽기만 해서는 담을 수 없는 값이다.
     Result<void> LeaveForTables() noexcept {

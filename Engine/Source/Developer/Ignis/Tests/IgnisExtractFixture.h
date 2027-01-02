@@ -258,6 +258,7 @@ struct Fixture {
         options.packages = &set;
         options.profile = &profile;
         options.formats = Formats();
+        options.savedInstances = savedInstances;
         return options;
     }
 
@@ -432,6 +433,8 @@ struct Fixture {
     shader::ShaderFormatFacts facts;
     // 이 환경의 추출들이 나눠 쓰는 보관이다(ExtractBothWays).
     BakeExtractCache cache;
+    // 저장한 인스턴스의 소스 표다. 쓰는 시험이 넣는다.
+    const SavedInstanceSourceRegistry* savedInstances = nullptr;
     AssetId mesh;
     CornellBoxScene box;
     bool ready = false;

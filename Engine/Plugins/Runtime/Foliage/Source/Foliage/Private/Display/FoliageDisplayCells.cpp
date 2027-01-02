@@ -241,6 +241,12 @@ void FoliageWorldSubsystem::State::SyncBlocks(FoliageDisplayCell& cell) noexcept
         if (isNew || !(cell.blocks[index].type == scratchTypes[index])) {
             ResetBlock(cell, at);
             cell.blocks[index].type = scratchTypes[index];
+#if ROCKS_WITH_EDITOR_DATA
+            // 뒤에 있는 같은 타입의 겹침 번호가 달라졌을 수 있다.
+            for (FoliageDisplayBlock& other : cell.blocks) {
+                other.needsOrigins = other.needsOrigins || !other.parts.IsEmpty();
+            }
+#endif
         }
 
         FoliageDisplayBlock& block = cell.blocks[index];

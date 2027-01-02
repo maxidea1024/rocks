@@ -1,6 +1,7 @@
 // DynamicMesh를 MeshSource로 옮기기다(Docs/Design/DynamicMesh 5.6.2절).
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
 #include <DynamicMesh/DynamicMesh.h>
 #include <DynamicMeshFramework/MeshSourceConversion.h>
 #include <MeshSource/MeshSource.h>
@@ -50,7 +51,15 @@ public:
             return written;
         }
 
-        return WriteWeightLayers();
+        if (auto written = WriteWeightLayers(); !written) {
+            return written;
+        }
+
+        if (auto written = WriteSkinLayers(); !written) {
+            return written;
+        }
+
+        return WriteMorphLayers();
     }
 
 private:
@@ -321,6 +330,72 @@ private:
             const Span<float> values = source_.FloatValues(attribute.Value(), layer);
             for (const uint32 vertex : mesh_.Vertices()) {
                 values[vertices_[vertex]] = attributes_.WeightLayer(layer)->Get(vertex);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 엔진 접두 이름의 정점 속성을 더한다. name이 비면 alone이 속성의 이름이다.
+    Result<uint32> AddNamedAttribute(StringView prefix, StringView name, StringView alone,
+                                     MeshValueType type) noexcept {
+        String full(source_.GetAllocator());
+        auto built = full.TryAssign(name.IsEmpty() ? alone : prefix);
+        if (built) {
+            built = full.TryAppend(name);
+        }
+
+        return built ? source_.AddAttribute(MeshElement::Vertex, full.View(), type, 1)
+                     : Result<uint32>::Failure(built.Error());
+    }
+
+    Result<void> WriteSkinLayers() noexcept {
+        for (uint32 index = 0; index < attributes_.SkinLayerCount(); ++index) {
+            const MeshSkinLayer& layer = *attributes_.SkinLayer(index);
+            auto attribute =
+                AddNamedAttribute(MeshAttributeName::SkinWeightsPrefix, layer.Name(),
+                                  MeshAttributeName::SkinWeights, MeshValueType::BoneInfluences);
+            if (!attribute) {
+                return Result<void>::Failure(attribute.Error());
+            }
+
+            for (const uint32 vertex : mesh_.Vertices()) {
+                const MeshBoneWeights weights = layer.Get(vertex);
+                BoneInfluence influences[MeshBoneWeights::MaxCount];
+                uint32 count = 0;
+                for (const MeshBoneWeight& item : weights.Items()) {
+                    influences[count++] = {item.bone, item.weight};
+                }
+
+                auto set = source_.SetInfluences(attribute.Value(), vertices_[vertex],
+                                                 Span<const BoneInfluence>(influences, count));
+                if (!set) {
+                    return set;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> WriteMorphLayers() noexcept {
+        for (uint32 index = 0; index < attributes_.MorphLayerCount(); ++index) {
+            const MeshMorphLayer& layer = *attributes_.MorphLayer(index);
+            auto attribute = AddNamedAttribute(MeshAttributeName::MorphPrefix, layer.Name(),
+                                               StringView(), MeshValueType::SparseVec3);
+            if (!attribute) {
+                return Result<void>::Failure(attribute.Error());
+            }
+
+            // 번호가 느는 차례로 더하므로 언제나 끝에 붙는다.
+            for (const uint32 vertex : mesh_.Vertices()) {
+                const Vec3 delta = layer.Get(vertex);
+                auto set = delta == Vec3() ? Result<void>::Success()
+                                           : source_.SetSparseValue(attribute.Value(),
+                                                                    vertices_[vertex], delta);
+                if (!set) {
+                    return set;
+                }
             }
         }
 
