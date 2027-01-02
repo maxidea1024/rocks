@@ -1,6 +1,7 @@
 #include "BitCrusherEffect.h"
 
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 
 // bit crusher 효과다(Docs/Design/AudioSystem 3.72.4절 — UE BitCrusher.cpp).
 namespace rocks::audio {
@@ -29,7 +30,9 @@ void BitCrusherEffect::Process(const PlanarConstView& input, const PlanarConstVi
         const float* source = input.channels[channel];
         float* target = output.channels[channel];
         for (uint32 frame = 0; frame < output.frameCount; ++frame) {
-            target[frame] = StepBitCrush(settings_, states_[channel], source[frame]);
+            // 비유한 표본을 쥐면 다음에 잡을 때까지(최대 1초) 내보내므로 0으로 바꿔 넣는다.
+            const float value = math::IsFinite(source[frame]) ? source[frame] : 0.0f;
+            target[frame] = StepBitCrush(settings_, states_[channel], value);
         }
     }
 }

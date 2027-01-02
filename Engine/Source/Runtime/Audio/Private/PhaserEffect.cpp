@@ -2,6 +2,7 @@
 
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 
 // phaser 효과다(Docs/Design/AudioSystem 3.72.4절 — UE Phaser.cpp·LFO.cpp).
 namespace rocks::audio {
@@ -45,6 +46,19 @@ void PhaserEffect::SetParameters(const AudioEffectParams& params) noexcept {
     params_ = params.phaser;
 }
 
+PhaserEffect::Rotation PhaserEffect::MakeRotation(double reflection) noexcept {
+    return {platform::PlatformMath::Sqrt(math::Max(1.0 - reflection * reflection, 0.0)),
+            reflection};
+}
+
+double PhaserEffect::Step(const AllPass& filter, Stage& stage, double input) noexcept {
+    const double output = filter.outer.sine * input + filter.outer.cosine * stage.outer;
+    const double middle = filter.outer.cosine * input - filter.outer.sine * stage.outer;
+    stage.outer = filter.inner.sine * middle + filter.inner.cosine * stage.inner;
+    stage.inner = filter.inner.cosine * middle - filter.inner.sine * stage.inner;
+    return output;
+}
+
 void PhaserEffect::Sweep() noexcept {
     static_assert(sizeof(PhaserRanges) / sizeof(PhaserRanges[0]) == StageCount);
     const double seconds = static_cast<double>(PhaserControlFrames) / sampleRate_;
@@ -59,8 +73,11 @@ void PhaserEffect::Sweep() noexcept {
         for (uint32 stage = 0; stage < StageCount; ++stage) {
             const FrequencyRange& range = PhaserRanges[stage];
             const float cutoff = scale * (range.low + (range.high - range.low) * position);
-            coefficients_[sweep][stage] =
+            const BiquadCoefficients biquad =
                 ComputeBiquad(BiquadType::AllPass, sampleRate_, cutoff, PhaserBandwidth, 0.0f);
+            // 전달 함수가 같은 lattice의 반사 계수다.
+            const double outer = biquad.a2;
+            filters_[sweep][stage] = {MakeRotation(biquad.a1 / (1.0 + outer)), MakeRotation(outer)};
         }
     }
 }
@@ -78,25 +95,16 @@ void PhaserEffect::Process(const PlanarConstView& input, const PlanarConstView* 
         controlFrame_ = controlFrame_ + 1 == PhaserControlFrames ? 0 : controlFrame_ + 1;
         for (uint32 index = 0; index < channels_; ++index) {
             Channel& channel = states_[index];
-            const BiquadCoefficients* coefficients =
-                coefficients_[params_.quadraturePhase ? index % SweepCount : 0];
+            const AllPass* filters = filters_[params_.quadraturePhase ? index % SweepCount : 0];
             const float dry = input.channels[index][frame];
-            float value = dry + channel.feedback * params_.feedback;
+            double value = dry + channel.feedback * params_.feedback;
             for (uint32 stageIndex = 0; stageIndex < StageCount; ++stageIndex) {
-                const BiquadCoefficients& c = coefficients[stageIndex];
-                Stage& stage = channel.stages[stageIndex];
-                const float result = c.b0 * value + c.b1 * stage.x1 + c.b2 * stage.x2 -
-                                     c.a1 * stage.y1 - c.a2 * stage.y2;
-                stage.x2 = stage.x1;
-                stage.x1 = value;
-                stage.y2 = stage.y1;
-                stage.y1 = result;
-                value = result;
+                value = Step(filters[stageIndex], channel.stages[stageIndex], value);
             }
 
             channel.feedback = value;
             output.channels[index][frame] =
-                params_.wetLevel * value + (1.0f - params_.wetLevel) * dry;
+                static_cast<float>(params_.wetLevel * value + (1.0 - params_.wetLevel) * dry);
         }
     }
 

@@ -10,9 +10,22 @@ namespace {
 
 constexpr double PulseWidth = 0.5;
 
-// UE FOsc와 같은 파형이다(sine은 Bhaskara 근사, saw와 square는 PolyBLEP).
-OscGenerator GeneratorFor(OscShape shape) noexcept {
-    return shape == OscShape::Sine ? OscGenerator::Bhaskara : OscGenerator::PolySmooth;
+// UE FOsc의 파형이다(sine은 Bhaskara 근사, saw와 square는 PolyBLEP). triangle은 크기가 ±1이다(UE는
+// ±2 — 07장).
+double Wave(OscShape shape, double phase, double increment) noexcept {
+    switch (shape) {
+    case OscShape::Sine:
+        return OscValue(shape, OscGenerator::Bhaskara, phase, increment, PulseWidth);
+    case OscShape::Saw:
+        // FOsc는 같은 tanh 근사로 나눠 최댓값이 1이다. SoundGraph 노드의 saw는 2.6% 크다(UE).
+        return OscFastTanh(OscSawTanhSlope * (2.0 * phase - 1.0)) / OscFastTanh(OscSawTanhSlope) +
+               OscPolySmoothSaw(phase, increment);
+    case OscShape::Square:
+    case OscShape::Triangle:
+        break;
+    }
+
+    return OscValue(shape, OscGenerator::PolySmooth, phase, increment, PulseWidth);
 }
 
 } // namespace
@@ -42,12 +55,10 @@ void RingModulationEffect::Process(const PlanarConstView& input, const PlanarCon
     (void)key;
     ROCKS_ASSERT(input.channelCount == channels_ && output.channelCount == channels_ &&
                  input.frameCount == output.frameCount);
-    const OscGenerator generator = GeneratorFor(params_.shape);
     const double wet = static_cast<double>(params_.wetLevel) * params_.depth;
     for (uint32 frame = 0; frame < output.frameCount; ++frame) {
         // frame마다 한 번 진행한다(UE는 stereo에서 채널마다 진행해 주파수가 두 배다 — 07장).
-        const double gain = params_.dryLevel + wet * OscValue(params_.shape, generator, phase_,
-                                                              increment_, PulseWidth);
+        const double gain = params_.dryLevel + wet * Wave(params_.shape, phase_, increment_);
         phase_ = OscWrap(phase_ + increment_);
         for (uint32 channel = 0; channel < channels_; ++channel) {
             output.channels[channel][frame] =

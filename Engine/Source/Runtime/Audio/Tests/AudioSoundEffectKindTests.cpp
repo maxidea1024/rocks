@@ -338,7 +338,7 @@ TEST(Audio_PhaserEffect_AllPassAndNotch) {
 }
 
 // 정의대로 계산한 값과 표본마다 같다: 256 frame마다 LFO로 차단 주파수를 옮기고, 마지막 출력을
-// 되먹인다.
+// 되먹인다. all-pass는 회전 둘로 쓴 것이라 계수가 움직여도 에너지가 그대로다.
 TEST(Audio_PhaserEffect_SweepAndFeedback) {
     SystemAllocator allocator;
     AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::Phaser);
@@ -349,15 +349,15 @@ TEST(Audio_PhaserEffect_SweepAndFeedback) {
     struct Stage {
         double low;
         double high;
-        BiquadCoefficients c;
-        double x1 = 0.0;
-        double x2 = 0.0;
-        double y1 = 0.0;
-        double y2 = 0.0;
+        double outer = 0.0;
+        double inner = 0.0;
+        double z1 = 0.0;
+        double z2 = 0.0;
     };
 
-    Stage stages[] = {{16.0, 1600.0, {}}, {33.0, 3300.0, {}},   {48.0, 4800.0, {}},
-                      {98.0, 9800.0, {}}, {160.0, 16000.0, {}}, {220.0, 22000.0, {}}};
+    Stage stages[] = {{16.0, 1600.0}, {33.0, 3300.0},   {48.0, 4800.0},
+                      {98.0, 9800.0}, {160.0, 16000.0}, {220.0, 22000.0}};
+    const auto other = [](double k) noexcept { return PlatformMath::Sqrt(1.0 - k * k); };
     double last = 0.0;
     double error = 0.0;
     const auto source = [](uint32 frame, uint32) noexcept {
@@ -369,23 +369,22 @@ TEST(Audio_PhaserEffect_SweepAndFeedback) {
                 const double phase = 0.25 + 5.0 * frame / Rate;
                 const double position = 0.5 + 0.5 * PlatformMath::Sin(math::TwoPi<double> * phase);
                 for (Stage& stage : stages) {
-                    stage.c = ComputeBiquad(
+                    const BiquadCoefficients c = ComputeBiquad(
                         BiquadType::AllPass, Rate,
                         static_cast<float>(stage.low + (stage.high - stage.low) * position), 2.0f,
                         0.0f);
+                    stage.outer = c.a2;
+                    stage.inner = c.a1 / (1.0 + c.a2);
                 }
             }
 
             const double dry = source(frame, 0);
             double value = dry + 0.6 * last;
             for (Stage& stage : stages) {
-                const double result = stage.c.b0 * value + stage.c.b1 * stage.x1 +
-                                      stage.c.b2 * stage.x2 - stage.c.a1 * stage.y1 -
-                                      stage.c.a2 * stage.y2;
-                stage.x2 = stage.x1;
-                stage.x1 = value;
-                stage.y2 = stage.y1;
-                stage.y1 = result;
+                const double result = stage.outer * value + other(stage.outer) * stage.z1;
+                const double middle = other(stage.outer) * value - stage.outer * stage.z1;
+                stage.z1 = stage.inner * middle + other(stage.inner) * stage.z2;
+                stage.z2 = other(stage.inner) * middle - stage.inner * stage.z2;
                 value = result;
             }
 
@@ -393,7 +392,53 @@ TEST(Audio_PhaserEffect_SweepAndFeedback) {
             error = math::Max(error,
                               math::Abs(output.channels[0][index] - (0.75 * value + 0.25 * dry)));
         });
-    CHECK(error < 2.0e-3);
+    CHECK(error < 1.0e-4);
+}
+
+// 입력이 끝나면 되먹임이 1이어도 소리가 커지지 않고, 1보다 작으면 사라진다(UE는 LFO가 계수를 옮길
+// 때마다 에너지가 늘어 한없이 커진다).
+TEST(Audio_PhaserEffect_FeedbackDoesNotGrow) {
+    SystemAllocator allocator;
+    for (const ControlLfoShape shape : {ControlLfoShape::Sine, ControlLfoShape::Square}) {
+        for (const float frequency : {2.0f, 50.0f}) {
+            for (const float feedback : {0.9f, 1.0f}) {
+                AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::Phaser);
+                params.phaser.shape = shape;
+                params.phaser.frequency = frequency;
+                params.phaser.feedback = feedback;
+                params.phaser.wetLevel = 1.0f;
+                UniquePtr<AudioEffect> effect = Make(params, 1, allocator);
+                uint32 seed = 1;
+                double inputEnergy = 0.0;
+                double early = 0.0;
+                double late = 0.0;
+                Run(
+                    *effect, 5 * Rate, 480, allocator,
+                    [&](uint32 frame, uint32) noexcept {
+                        seed = seed * 1664525u + 1013904223u;
+                        const float value = frame < Rate / 10
+                                                ? static_cast<float>(seed >> 16) / 65536.0f - 0.5f
+                                                : 0.0f;
+                        inputEnergy += static_cast<double>(value) * value;
+                        return value;
+                    },
+                    [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
+                        const double value = output.channels[0][index];
+                        double& energy = frame < 2 * Rate ? early : late;
+                        if (frame >= Rate && (frame < 2 * Rate || frame >= 4 * Rate)) {
+                            energy += value * value;
+                        }
+                    });
+                CHECK(inputEnergy > 100.0);
+                if (feedback < 1.0f) {
+                    CHECK(late < 1.0e-12);
+                } else {
+                    // 1초에 나오는 에너지가 3초 뒤에도 같은 크기다.
+                    CHECK(early > 0.0 && late < 2.0 * early);
+                }
+            }
+        }
+    }
 }
 
 // 직교 위상을 켜면 두 채널이 달라진다.
@@ -483,8 +528,8 @@ TEST(Audio_ShapingEffects_KnownValues) {
     CHECK(Within(shape(fold, 0.375f), 0.5, 1.0e-5));
 }
 
-// stereo에서도 오실레이터는 정한 주파수로 돈다(UE는 채널마다 진행해 두 배다. triangle은 mono도
-// 두 배다).
+// stereo에서도 오실레이터는 정한 주파수로 돌고 크기는 ±1이다(UE는 채널마다 진행해 두 배로 돌고,
+// triangle은 크기가 두 배다).
 TEST(Audio_RingModulationEffect_Frequency) {
     SystemAllocator allocator;
     for (const uint32 channels : {1u, 2u}) {
@@ -514,6 +559,115 @@ TEST(Audio_RingModulationEffect_Frequency) {
             CHECK(error < 1.0e-3);
         }
     }
+}
+
+// saw는 UE FOsc처럼 ±1까지 오르고, square는 반 주기마다 부호가 바뀐다.
+TEST(Audio_RingModulationEffect_SawAndSquare) {
+    SystemAllocator allocator;
+    for (const OscShape shape : {OscShape::Saw, OscShape::Square}) {
+        AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::RingModulation);
+        params.ringModulation.shape = shape;
+        params.ringModulation.depth = 1.0f;
+        UniquePtr<AudioEffect> effect = Make(params, 1, allocator);
+        const auto tanh = [](double x) noexcept {
+            return x * (27.0 + x * x) / (27.0 + 9.0 * x * x);
+        };
+        double error = 0.0;
+        Run(
+            *effect, Rate / 10, Block, allocator, [](uint32, uint32) noexcept { return 1.0f; },
+            [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
+                const uint32 step = frame % 480;
+                // 꺾이는 자리 둘레는 PolyBLEP가 다듬으므로 뺀다.
+                if (step < 3 || step > 477 || (step > 237 && step < 243)) {
+                    return;
+                }
+
+                const double expected = shape == OscShape::Saw
+                                            ? tanh(1.5 * (2.0 * step / 480.0 - 1.0)) / tanh(1.5)
+                                            : (step < 240 ? -1.0 : 1.0);
+                error = math::Max(error, math::Abs(output.channels[0][index] - expected));
+            });
+        CHECK(error < 1.0e-5);
+    }
+}
+
+// 1 Hz로 낮춘 bit crusher도 비유한 표본을 쥐지 않고, 쥐는 길이를 꼬리 길이로 알린다.
+TEST(Audio_BitCrusherEffect_SlowHold) {
+    SystemAllocator allocator;
+    AudioEffectParams params = MakeAudioEffectParams(AudioEffectKind::BitCrusher);
+    params.bitCrusher.sampleRate = 1.0f;
+    UniquePtr<AudioEffect> effect = Make(params, 1, allocator);
+    CHECK(effect->TailHoldFrames() >= Rate);
+    bool finite = true;
+    Run(
+        *effect, 1000, 480, allocator,
+        [](uint32, uint32) noexcept { return PlatformMath::QuietNaN<float>(); },
+        [&](uint32, const PlanarView& output, uint32 index) noexcept {
+            finite = finite && math::IsFinite(output.channels[0][index]);
+        });
+    CHECK(finite);
+}
+
+// 다른 rate에서도 만들어지고, 8채널까지 유한한 소리를 낸다. chorus는 지연이 rate에 맞고, 짝수
+// 채널은 왼쪽, 홀수 채널은 오른쪽 LFO를 쓴다.
+TEST(Audio_SoundEffectKinds_RatesAndChannels) {
+    SystemAllocator allocator;
+    for (const uint32 rate : {8000u, 44100u, 192000u}) {
+        for (const AudioEffectKind kind : NewKinds) {
+            AudioEffectParams params = MakeAudioEffectParams(kind);
+            params.chorus.depth = 0.0f;
+            params.chorus.feedback = 0.0f;
+            params.chorus.dryLevel = 0.0f;
+            params.chorus.wetLevel = 1.0f;
+            params.filter.cutoffHz = 1.0e6f;
+            auto created = CreateAudioEffect(params, rate, 8, Block, allocator);
+            REQUIRE(created);
+            bool finite = true;
+            uint32 first = ~0u;
+            double peak[2] = {};
+            Run(
+                *created.Value(), 4096, 480, allocator,
+                [](uint32 frame, uint32 channel) noexcept {
+                    return frame == 0 && channel == 3 ? 0.5f : 0.0f;
+                },
+                [&](uint32 frame, const PlanarView& output, uint32 index) noexcept {
+                    for (uint32 channel = 0; channel < 8; ++channel) {
+                        finite = finite && math::IsFinite(output.channels[channel][index]);
+                    }
+
+                    const double own = math::Abs(output.channels[3][index]);
+                    peak[0] = math::Max<double>(peak[0], math::Abs(output.channels[2][index]));
+                    peak[1] = math::Max(peak[1], own);
+                    if (own > 1.0e-6 && first == ~0u) {
+                        first = frame;
+                    }
+                });
+            CHECK(finite);
+            if (kind == AudioEffectKind::Chorus) {
+                // 깊이 0의 지연은 5 ms다. 다른 채널에는 가운데(8채널 평균의 절반)만 간다.
+                CHECK(first == rate / 200);
+                CHECK(rate % 200 != 0 || (Within(peak[0], 0.5 * 0.5 / 8.0, 1.0e-6) &&
+                                          Within(peak[1], 0.5 + 0.5 * 0.5 / 8.0, 1.0e-6)));
+            }
+        }
+    }
+
+    AudioEffectParams spread = MakeAudioEffectParams(AudioEffectKind::Chorus);
+    spread.chorus.spread = 1.0f;
+    UniquePtr<AudioEffect> effect = Make(spread, 6, allocator);
+    bool left = true;
+    bool right = true;
+    bool differs = false;
+    Run(
+        *effect, Rate / 2, 480, allocator,
+        [](uint32 frame, uint32) noexcept { return frame % 48 < 24 ? 0.5f : -0.5f; },
+        [&](uint32, const PlanarView& output, uint32 index) noexcept {
+            left = left && output.channels[0][index] == output.channels[2][index] &&
+                   output.channels[0][index] == output.channels[4][index];
+            right = right && output.channels[1][index] == output.channels[3][index];
+            differs = differs || output.channels[0][index] != output.channels[1][index];
+        });
+    CHECK(left && right && differs);
 }
 
 // 블록을 어떻게 나눠도 같고, Reset은 처음으로 되돌린다.

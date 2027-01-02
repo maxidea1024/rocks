@@ -30,6 +30,11 @@ public:
         return MaxBlockFrames;
     }
 
+    // 표본 하나를 쥐는 길이다.
+    uint32 TailHoldFrames() const noexcept override {
+        return static_cast<uint32>(1.0f / settings_.delta) + 1;
+    }
+
 private:
     void Apply(const BitCrusherEffectParams& params) noexcept;
 

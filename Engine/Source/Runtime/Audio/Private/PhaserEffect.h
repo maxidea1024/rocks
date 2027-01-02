@@ -35,23 +35,35 @@ private:
     // LFO 두 개(직교 위상이면 홀수 채널이 둘째를 쓴다)다.
     static constexpr uint32 SweepCount = 2;
 
+    // 2차 all-pass를 정규화 lattice로 쓴 회전 둘(안쪽, 바깥쪽)의 cos와 sin이다. 회전은 에너지를
+    // 바꾸지 않으므로 계수가 움직여도 소리가 커지지 않는다(UE의 direct form은 커진다 — 07장).
+    struct Rotation {
+        double cosine = 1.0;
+        double sine = 0.0;
+    };
+
+    struct AllPass {
+        Rotation inner;
+        Rotation outer;
+    };
+
     struct Stage {
-        float x1 = 0.0f;
-        float x2 = 0.0f;
-        float y1 = 0.0f;
-        float y2 = 0.0f;
+        double inner = 0.0;
+        double outer = 0.0;
     };
 
     struct Channel {
         Stage stages[StageCount];
-        float feedback = 0.0f;
+        double feedback = 0.0;
     };
 
+    static Rotation MakeRotation(double reflection) noexcept;
+    static double Step(const AllPass& filter, Stage& stage, double input) noexcept;
     void Sweep() noexcept;
 
     PhaserEffectParams params_;
     ControlLfoState lfos_[SweepCount];
-    BiquadCoefficients coefficients_[SweepCount][StageCount];
+    AllPass filters_[SweepCount][StageCount];
     Channel states_[MaxOutputChannels];
     // 다음 LFO 값까지 지난 frame 수다.
     uint32 controlFrame_ = 0;
