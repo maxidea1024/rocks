@@ -1016,18 +1016,148 @@ Result<void> AssetIndex::CollectNamed(AssetMount mount, StringView name,
     return out.TryAppend(asset_index_detail::EntriesWithKey(byPath, file.Value().Key()));
 }
 
-bool AssetIndex::HasFolder(const AssetIndexFolder& folder) const noexcept {
-    const usize at = algo::LowerBound(
-        folders_.View(), folder,
-        [](const AssetIndexFolder& left, const AssetIndexFolder& right) noexcept {
-            if (left.mount != right.mount) {
-                return static_cast<uint8>(left.mount) < static_cast<uint8>(right.mount);
+usize AssetIndex::FolderLowerBound(AssetMount mount, StringView key) const noexcept {
+    return algo::LowerBound(
+        folders_.View(), key, [mount](const AssetIndexFolder& folder, StringView probe) noexcept {
+            if (folder.mount != mount) {
+                return static_cast<uint8>(folder.mount) < static_cast<uint8>(mount);
             }
 
-            return StringView::CompareBytes(left.key.View(), right.key.View()) < 0;
+            return StringView::CompareBytes(folder.key.View(), probe) < 0;
         });
+}
+
+bool AssetIndex::HasFolder(const AssetIndexFolder& folder) const noexcept {
+    const usize at = FolderLowerBound(folder.mount, folder.key.View());
     return at != folders_.Size() && folders_[at].mount == folder.mount &&
            folders_[at].key.View() == folder.key.View();
+}
+
+Result<void> AssetIndex::CollectNamedFolders(AssetMount mount, StringView name,
+                                             Array<const AssetIndexFolder*>& out) const noexcept {
+    StringBuilder<IndexPathBytes> text(*allocator_);
+    if (auto built = text.TryAppend(layout_->MountKey(mount)); !built) {
+        return built;
+    }
+
+    if (!name.IsEmpty()) {
+        text.Clear();
+        const StringView pieces[] = {layout_->MountName(mount), "/", name};
+        if (auto built = AppendAll(text, pieces); !built) {
+            return built;
+        }
+
+        // 규칙을 어긴 이름의 폴더는 기록하지 않는다(CollectNamed와 같다).
+        auto path = ParseLogicalPath(*allocator_, text.View());
+        if (!path) {
+            return path.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(path.Error())
+                                                          : Result<void>::Success();
+        }
+
+        const usize own = FolderLowerBound(mount, path.Value().Key());
+        if (own != folders_.Size() && folders_[own].mount == mount &&
+            folders_[own].key.View() == path.Value().Key()) {
+            if (auto pushed = out.TryPushBack(&folders_[own]); !pushed) {
+                return pushed;
+            }
+        }
+
+        text.Clear();
+        if (auto built = text.TryAppend(path.Value().Key()); !built) {
+            return built;
+        }
+    }
+
+    // 아래의 것은 "<키>/"부터 이어져 있다.
+    if (auto built = text.TryAppend("/"); !built) {
+        return built;
+    }
+
+    for (usize at = FolderLowerBound(mount, text.View());
+         at < folders_.Size() && folders_[at].mount == mount &&
+         folders_[at].key.View().StartsWith(text.View(), StringComparison::CaseSensitive);
+         ++at) {
+        if (auto pushed = out.TryPushBack(&folders_[at]); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetIndex::PlanFolderChanges(Array<const AssetIndexFolder*>& dropped,
+                                           AssetIndexRefresh& plan) const noexcept {
+    const Span<const AssetIndexFolder> found = plan.foundFolders_.View();
+    bool isChanged = false;
+    for (const AssetIndexFolder& folder : found) {
+        isChanged = isChanged || !HasFolder(folder);
+    }
+
+    // folders_ 안의 주소 순이 마운트, 키 순이다. 같은 폴더가 두 번 들 수 있다.
+    algo::Sort(dropped.View(), [](const AssetIndexFolder* left,
+                                  const AssetIndexFolder* right) noexcept { return left < right; });
+    if (!isChanged && !dropped.IsEmpty()) {
+        // 뺀 것을 검색이 같은 이름으로 다시 찾았으면 바뀐 것이 아니다.
+        Array<const AssetIndexFolder*> order(*allocator_);
+        if (auto reserved = order.TryReserve(found.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const AssetIndexFolder& folder : found) {
+            (void)order.TryPushBack(&folder);
+        }
+
+        const auto compare = [](const AssetIndexFolder& left,
+                                const AssetIndexFolder& right) noexcept {
+            if (left.mount != right.mount) {
+                return static_cast<uint8>(left.mount) < static_cast<uint8>(right.mount) ? -1 : 1;
+            }
+
+            return StringView::CompareBytes(left.key.View(), right.key.View());
+        };
+        // 같은 키는 먼저 찾은 것이 이긴다(PlanFolders와 같다).
+        algo::Sort(order.View(),
+                   [&](const AssetIndexFolder* left, const AssetIndexFolder* right) noexcept {
+                       const int compared = compare(*left, *right);
+                       return compared != 0 ? compared < 0 : left < right;
+                   });
+        for (const AssetIndexFolder* folder : dropped) {
+            const usize at = algo::LowerBound(
+                order.View(), folder,
+                [&](const AssetIndexFolder* value, const AssetIndexFolder* probe) noexcept {
+                    return compare(*value, *probe) < 0;
+                });
+            if (at == order.Size() || compare(*order[at], *folder) != 0 ||
+                order[at]->relative.View() != folder->relative.View()) {
+                isChanged = true;
+                break;
+            }
+        }
+    }
+
+    if (!isChanged) {
+        return Result<void>::Success();
+    }
+
+    Array<const AssetIndexFolder*> kept(*allocator_);
+    if (auto reserved = kept.TryReserve(folders_.Size()); !reserved) {
+        return reserved;
+    }
+
+    usize next = 0;
+    for (const AssetIndexFolder& folder : folders_) {
+        if (next < dropped.Size() && dropped[next] == &folder) {
+            while (next < dropped.Size() && dropped[next] == &folder) {
+                ++next;
+            }
+
+            continue;
+        }
+
+        (void)kept.TryPushBack(&folder);
+    }
+
+    return PlanFolders(kept.View(), found, plan);
 }
 
 Result<void> AssetIndex::Refresh(platform::FileSystem& files, AssetMount mount, StringView fileName,
@@ -1152,25 +1282,9 @@ Result<void> AssetIndex::PrepareRefresh(platform::FileSystem& files, AssetMount 
             return recorded;
         }
 
-        bool isNew = false;
-        for (const AssetIndexFolder& folder : plan.foundFolders_) {
-            isNew = isNew || !HasFolder(folder);
-        }
-
-        if (isNew) {
-            Array<const AssetIndexFolder*> kept(*allocator_);
-            if (auto reserved = kept.TryReserve(folders_.Size()); !reserved) {
-                return reserved;
-            }
-
-            for (const AssetIndexFolder& folder : folders_) {
-                (void)kept.TryPushBack(&folder);
-            }
-
-            if (auto planned = PlanFolders(kept.View(), plan.foundFolders_.View(), plan);
-                !planned) {
-                return planned;
-            }
+        Array<const AssetIndexFolder*> none(*allocator_);
+        if (auto planned = PlanFolderChanges(none, plan); !planned) {
+            return planned;
         }
     }
 
@@ -1542,24 +1656,32 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     // 지금 색인에서 다시 읽은 이름과 하위 트리, 옮긴 이름, 지운 이름의 항목을 뺀다. 비교 키로 찾은
     // 뒤 파일 이름으로 다시 거른다(대소문자만 다른 파일이 한 키를 나눠 가질 수 있다).
     Array<AssetIndexEntry*> candidates(*allocator_);
+    Array<const AssetIndexFolder*> folderCandidates(*allocator_);
+    const auto collect = [&](AssetMount mount, StringView name) noexcept -> Result<void> {
+        if (auto entries = CollectNamed(mount, name, candidates); !entries) {
+            return entries;
+        }
+
+        return CollectNamedFolders(mount, name, folderCandidates);
+    };
     Result<void> collected = Result<void>::Success();
     for (usize at = 0; collected && at < paths.files.Size(); ++at) {
         collected = CollectNamed(paths.mount, paths.files[at], candidates);
     }
 
     for (usize at = 0; collected && at < roots.Size(); ++at) {
-        collected = CollectNamed(paths.mount, roots[at], candidates);
+        collected = collect(paths.mount, roots[at]);
     }
 
     for (usize at = 0; collected && at < paths.moves.Size(); ++at) {
-        collected = CollectNamed(paths.mount, paths.moves[at].from, candidates);
+        collected = collect(paths.mount, paths.moves[at].from);
         if (collected) {
-            collected = CollectNamed(arrivalMount, paths.moves[at].to, candidates);
+            collected = collect(arrivalMount, paths.moves[at].to);
         }
     }
 
     for (usize at = 0; collected && at < paths.removed.Size(); ++at) {
-        collected = CollectNamed(paths.mount, paths.removed[at], candidates);
+        collected = collect(paths.mount, paths.removed[at]);
     }
 
     if (!collected) {
@@ -1610,37 +1732,25 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
 
     // 폴더도 항목과 같은 규칙이다: 다시 검색한 하위 트리·이름 바꾸기·지운 이름 자신과 그 아래를
     // 빼고 검색이 찾은 것을 더한다(7.1절 25 3). 늘거나 준 것이 없으면 테이블을 그대로 둔다.
-    Array<const AssetIndexFolder*> keptFolders(*allocator_);
-    for (const AssetIndexFolder& folder : folders_) {
-        const bool arriving = crossing && folder.mount == arrivalMount;
-        if (folder.mount == paths.mount || arriving) {
-            auto key = CompareKey(folder.relative.View(), normalizes, scratch);
-            if (!key) {
-                return Result<void>::Failure(key.Error());
-            }
-
-            if (arriving ? arrived.Covers(key.Value())
-                         : trees.Covers(key.Value()) || moved.Covers(key.Value())) {
-                continue;
-            }
+    Array<const AssetIndexFolder*> droppedFolders(*allocator_);
+    for (const AssetIndexFolder* folder : folderCandidates) {
+        auto key = CompareKey(folder->relative.View(), normalizes, scratch);
+        if (!key) {
+            return Result<void>::Failure(key.Error());
         }
 
-        if (auto pushed = keptFolders.TryPushBack(&folder); !pushed) {
-            return pushed;
+        const bool arriving = crossing && folder->mount == arrivalMount;
+        if (arriving ? arrived.Covers(key.Value())
+                     : trees.Covers(key.Value()) || moved.Covers(key.Value())) {
+            if (auto pushed = droppedFolders.TryPushBack(folder); !pushed) {
+                return pushed;
+            }
         }
-    }
-
-    bool hasFolderChange = keptFolders.Size() != folders_.Size();
-    for (const AssetIndexFolder& folder : plan.foundFolders_) {
-        hasFolderChange = hasFolderChange || !HasFolder(folder);
     }
 
     // 폴더 표를 먼저 준비한다(게시 준비가 마지막이어야 실패한 준비가 확정 가능으로 남지 않는다).
-    if (hasFolderChange) {
-        if (auto planned = PlanFolders(keptFolders.View(), plan.foundFolders_.View(), plan);
-            !planned) {
-            return planned;
-        }
+    if (auto planned = PlanFolderChanges(droppedFolders, plan); !planned) {
+        return planned;
     }
 
     return PlanPublish(removed, plan.added_, dropped, plan.fileDiagnostics_, plan);

@@ -3,7 +3,10 @@
 #include "AssetIndexCompare.h"
 #include "EditorPackageSetTestSupport.h"
 
+#include <AssetDatabase/ImportRecord.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
+#include <TestSupport/NFailAllocator.h>
 
 // 색인의 부분 갱신 시험이다(Docs/Design/AssetSystem 7.1절 34): 무작위로 더하고 고치고 빼고 옮겨도
 // 처음부터 다시 만든 색인과 같고, 바뀌지 않은 항목은 움직이지 않는다.
@@ -43,6 +46,23 @@ bool AddUnique(Array<AssetId>& ids, AssetId id) noexcept {
     }
 
     return ids.TryPushBack(id).IsOk();
+}
+
+// 소유자가 owner인 출력으로 적은 Leaf 패키지다(빈 배열은 실패).
+Array<uint8> WriteOwnedLeaf(AssetEnv& env, Sources& sources, uint64 owner) noexcept {
+    ImportRecordInput record;
+    record.owner = FixedId(owner);
+    auto bytes = WriteImportRecord(env.allocator, FixedId(LeafId), record);
+    if (!bytes) {
+        return Array<uint8>(env.allocator);
+    }
+
+    const PackageDependencyEntry dependency[] = {
+        {FixedId(owner), PackageDependencyKind::ImportOwner, TypeId{}, false}};
+    PackageWriteOptions options = EditorOptions();
+    options.importRecord = bytes.Value().View();
+    options.extraDependencies = dependency;
+    return Write(env.allocator, *env.source, sources.packages[4].Handle(), options);
 }
 
 // 빠른 조회(참조자, 소유자, id, 폴더 아래)가 모든 항목을 훑은 것과 같은지다.
@@ -130,6 +150,11 @@ TEST(AssetIndexUpdate_MatchesRebuild) {
     REQUIRE(env.Ready());
     Sources sources(env.allocator);
     REQUIRE(MakeSources(env, sources));
+    // 같은 에셋을 다른 소유자로 적은 둘이다. 한 이름의 소유자가 바뀌고 한 소유자의 출력이 여럿이
+    // 된다.
+    const Array<uint8> ownedByHero = WriteOwnedLeaf(env, sources, HeroId);
+    const Array<uint8> ownedByHub = WriteOwnedLeaf(env, sources, HubId);
+    REQUIRE(!ownedByHero.IsEmpty() && !ownedByHub.IsEmpty());
     ProjectLayout layout(env.allocator);
     REQUIRE(layout.Initialize(MemoryRoot, StringView()));
     MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
@@ -141,8 +166,10 @@ TEST(AssetIndexUpdate_MatchesRebuild) {
                                 "A/b.rasset",      "A/C.rasset",   "Ab/B.rasset", "Ab.rasset",
                                 "A/Deep/D.rasset", "Bad#1.rasset", "Z.rasset",    "z.rasset"};
     const Span<const uint8> contents[] = {
-        sources.base.View(),    sources.hero.View(),    sources.leaf.View(),
-        sources.villain.View(), sources.derived.View(), Span<const uint8>(sources.leaf.Data(), 40)};
+        sources.base.View(),    sources.hero.View(),
+        sources.leaf.View(),    sources.villain.View(),
+        sources.derived.View(), ownedByHero.View(),
+        ownedByHub.View(),      Span<const uint8>(sources.leaf.Data(), 40)};
     AssetIndex index(env.allocator, layout);
     REQUIRE(index.Rebuild(files, ReadOptions()));
 
@@ -150,6 +177,7 @@ TEST(AssetIndexUpdate_MatchesRebuild) {
     Array<AssetId> ids(env.allocator);
     const StringView trees[] = {"A", "Ab", "A/Deep"};
     usize largest = 0;
+    usize mostOwned = 0;
     for (uint32 round = 0; round < 600; ++round) {
         AssetIndexRefreshPaths paths;
         AssetIndexRefresh plan(env.allocator);
@@ -184,7 +212,7 @@ TEST(AssetIndexUpdate_MatchesRebuild) {
                 changed[at] = names[random.Next(12)];
                 files.Remove(changed[at]);
                 if (random.Next(3) != 0) {
-                    REQUIRE(files.AddFile(changed[at], contents[random.Next(6)]));
+                    REQUIRE(files.AddFile(changed[at], contents[random.Next(8)]));
                 }
             }
 
@@ -212,6 +240,12 @@ TEST(AssetIndexUpdate_MatchesRebuild) {
         }
 
         largest = index.Count() > largest ? index.Count() : largest;
+        for (const uint64 owner : {HeroId, HubId}) {
+            Array<const AssetIndexEntry*> owned(env.allocator);
+            REQUIRE(index.FindByOwner(FixedId(owner), owned));
+            mostOwned = owned.Size() > mostOwned ? owned.Size() : mostOwned;
+        }
+
         if (!SameIndex(fresh, index) || !SameFolders(fresh, index) ||
             !QueriesMatchScan(env.allocator, index, ids.View())) {
             printf("  round %u kind %zu from %.*s\n", round, kind,
@@ -221,8 +255,8 @@ TEST(AssetIndexUpdate_MatchesRebuild) {
         }
     }
 
-    // 여러 항목이 함께 있었고, 색인에 없는 에셋을 가리키는 의존도 지났다.
-    CHECK(largest >= 8 && ids.Size() > 5);
+    // 여러 항목과 한 소유자의 여러 출력이 함께 있었고, 색인에 없는 에셋을 가리키는 의존도 지났다.
+    CHECK(largest >= 8 && mostOwned >= 2 && ids.Size() > 5);
 }
 
 // 파일 하나를 고쳐도 다른 항목은 그 자리에 있고, 바뀐 것이 없는 갱신은 세대를 올리지 않는다.
@@ -262,6 +296,78 @@ TEST(AssetIndexUpdate_KeepsOtherEntries) {
     REQUIRE(index.RefreshPaths(files, paths, ReadOptions()));
     CHECK(index.Revision() == revision && index.Count() == 3);
     CHECK(&index.At(0) == base && &index.At(2) == villain);
+}
+
+// 이미 아는 폴더를 다시 검색하면 바뀐 것이 없다. 빈 폴더가 생기거나 사라지면 바뀐 것이다.
+TEST(AssetIndexUpdate_RescanKeepsFolders) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ProjectLayout layout(env.allocator);
+    REQUIRE(layout.Initialize(MemoryRoot, StringView()));
+    MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
+    REQUIRE(files.Ready());
+    REQUIRE(files.AddDirectory("Empty"));
+    REQUIRE(files.AddDirectory("Empty/Inner"));
+    REQUIRE(files.AddDirectory("Empty-2"));
+    AssetIndex index(env.allocator, layout);
+    REQUIRE(index.Rebuild(files, ReadOptions()));
+    const StringView trees[] = {"Empty", "Empty/Inner"};
+    AssetIndexRefreshPaths paths;
+    paths.subtrees = trees;
+    const uint64 revision = index.Revision();
+    REQUIRE(index.RefreshPaths(files, paths, ReadOptions()));
+    CHECK(index.Revision() == revision);
+
+    const auto matches = [&]() noexcept {
+        AssetIndex fresh(env.allocator, layout);
+        return fresh.Rebuild(files, ReadOptions()) && SameFolders(fresh, index);
+    };
+    REQUIRE(files.AddDirectory("Empty/New"));
+    REQUIRE(index.RefreshPaths(files, paths, ReadOptions()));
+    CHECK(index.Revision() == revision + 1 && matches());
+    files.Remove("Empty/Inner");
+    REQUIRE(index.RefreshPaths(files, paths, ReadOptions()));
+    CHECK(index.Revision() == revision + 2 && matches());
+}
+
+// 확정은 할당하지 않는다: 준비한 뒤로는 어떤 할당도 일어나지 않는다.
+TEST(AssetIndexUpdate_CommitDoesNotAllocate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    ProjectLayout layout(env.allocator);
+    REQUIRE(layout.Initialize(MemoryRoot, StringView()));
+    MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
+    REQUIRE(files.Ready());
+    REQUIRE(files.AddDirectory("A"));
+    REQUIRE(files.AddFile("A/Hero.rasset", sources.hero.View()));
+    REQUIRE(files.AddFile("Base.rasset", sources.base.View()));
+    test::NFailAllocator counting(env.allocator);
+    AssetIndex index(counting, layout);
+    REQUIRE(index.Rebuild(files, ReadOptions()));
+
+    // 항목, 같은 id 진단, 새 참조 대상, 새 폴더가 함께 바뀐다.
+    REQUIRE(files.AddDirectory("B"));
+    REQUIRE(files.AddFile("B/Hero.rasset", sources.hero.View()));
+    REQUIRE(files.AddFile("B/Hub.rasset", sources.hub.View()));
+    REQUIRE(files.AddFile("B/Villain.rasset", sources.villain.View()));
+    files.Remove("Base.rasset");
+    const StringView changed[] = {"Base.rasset"};
+    const StringView trees[] = {"B"};
+    AssetIndexRefreshPaths paths;
+    paths.files = changed;
+    paths.subtrees = trees;
+    AssetIndexRefresh plan(counting);
+    REQUIRE(index.PrepareRefreshPaths(files, paths, ReadOptions(), plan));
+    counting.FailOnAttempt(1);
+    index.CommitRefresh(plan);
+    const uint64 attempts = counting.Attempts();
+    counting.DisableFailure();
+    CHECK(attempts == 0);
+    AssetIndex fresh(env.allocator, layout);
+    REQUIRE(fresh.Rebuild(files, ReadOptions()));
+    CHECK(SameIndex(fresh, index) && SameFolders(fresh, index));
 }
 
 } // namespace asset_index_update_tests_file

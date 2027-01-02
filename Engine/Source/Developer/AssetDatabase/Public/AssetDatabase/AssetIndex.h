@@ -713,6 +713,15 @@ private:
                               Array<AssetIndexEntry*>& out) const noexcept;
     // 이 마운트와 비교 키의 폴더 기록이 있는지다.
     bool HasFolder(const AssetIndexFolder& folder) const noexcept;
+    // 마운트 → 비교 키 순인 folders_에서 (mount, key)보다 앞이 아닌 첫 자리다.
+    usize FolderLowerBound(AssetMount mount, StringView key) const noexcept;
+    // CollectNamed의 폴더 쪽이다: name 자신과 그 아래의 폴더 기록을 out에 붙인다.
+    Result<void> CollectNamedFolders(AssetMount mount, StringView name,
+                                     Array<const AssetIndexFolder*>& out) const noexcept;
+    // dropped(folders_의 것 — 정렬된다)를 빼고 plan.foundFolders_를 더한 것이 지금과 다를 때만
+    // 폴더 테이블을 준비한다.
+    Result<void> PlanFolderChanges(Array<const AssetIndexFolder*>& dropped,
+                                   AssetIndexRefresh& plan) const noexcept;
     // 게시를 준비한다(할당은 모두 여기서). removed는 뺄 항목, added는 더할 항목, dropped는 뺄
     // 진단의 표시(diagnostics_와 같은 첨자), found는 더할 진단이다. 같은 id·경로 진단은 바뀐
     // 항목의 무리에서 다시 정하므로 부르는 쪽이 넣지 않는다. added와 found는 확정할 때까지 산다.
