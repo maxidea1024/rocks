@@ -19,7 +19,6 @@ using render::RenderInstanceAdd;
 using render::testing::CapturedLogs;
 using renderer_test::CustomDataBench;
 using renderer_test::GroupId;
-using renderer_test::GroupUpdate;
 using renderer_test::GroupValues;
 using renderer_test::InstanceId;
 
@@ -160,18 +159,16 @@ TEST(CustomPrimitiveDataGpu_GroupSlotsShareTheValues) {
     const float one[] = {1.0f};
     const float two[] = {2.0f};
     const float five[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
-    GroupUpdate update(bench.allocator, GroupId(0), GroupValues(3, 2));
-    for (uint32 slot = 0; slot < 3; ++slot) {
-        const float custom[] = {static_cast<float>(slot), 50.0f};
-        update.Spawn(slot, renderer_test::GroupLocalAt(100.0 * slot, 0.0, 0.0));
-        update.Custom(slot, custom);
-    }
+    // 새 묶음의 첫 갱신은 모든 자리를 담는다. 자리 s의 값은 (10 × s, 10 × s + 1)이다.
+    const render::RenderInstanceGroupUpdate update =
+        renderer_test::AllSlots(GroupId(0), GroupValues(3, 2),
+                                renderer_test::MakeLinePayload(bench.allocator, 3, 100.0, 2));
 
     RenderInstanceAdd add{GroupId(0), bench.Desc(Mat4d::Identity())};
     add.desc.customPrimitiveData = one;
     render::SceneChangeList adding;
     adding.adds = Span<const RenderInstanceAdd>(&add, 1);
-    adding.instanceGroupUpdates = Span<const render::RenderInstanceGroupUpdate>(&update.View(), 1);
+    adding.instanceGroupUpdates = Span<const render::RenderInstanceGroupUpdate>(&update, 1);
     REQUIRE(bench.Apply(adding));
     const uint32 first = LinkOf(bench.SlotRow(0, 0)).first;
     for (uint32 slot = 0; slot < 3; ++slot) {
@@ -194,7 +191,7 @@ TEST(CustomPrimitiveDataGpu_GroupSlotsShareTheValues) {
     // 묶음의 자리마다의 값은 그대로다.
     const render::GpuInstanceGroupRows* rows = bench.gpu.Groups().Find(0);
     REQUIRE(rows != nullptr && rows->elementsPerSlot == 1);
-    CHECK(bench.custom.Float4s()[rows->custom.first + 2].x == 2.0f);
+    CHECK(bench.custom.Float4s()[rows->custom.first + 2].x == 20.0f);
 }
 
 // 묶음이 너무 커져 그리지 못하면 바뀌지 않은 값의 자리도 놓는다. 그 자리까지 미리 잡으므로 할당이
