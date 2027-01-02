@@ -383,14 +383,11 @@ TEST(AnimationCompositionCook_Child) {
         *asset_test::Pointer<AnimationComposition>(registry, child.object);
     AnimationComposition& empty =
         *asset_test::Pointer<AnimationComposition>(registry, blank.object);
-    REQUIRE(scene.SetSkeleton(blank.object, &empty, scene.skeleton.object) &&
-            scene.SetSkeleton(child.object, &value, scene.skeleton.object) &&
-            registry.SetReference(access, child.object, value.parent, scene.composition.object) &&
-            registry.AddElement(access, child.object, value.substitutions) &&
-            value.substitutions[0].source.TryAssign(asset_test::FixedId(SwingPackageId),
-                                                    StringView()) &&
-            registry.SetElementReference(access, child.object, value.substitutions, 0,
-                                         value.substitutions[0].target, heavy.object));
+    REQUIRE(
+        scene.SetSkeleton(blank.object, &empty, scene.skeleton.object) &&
+        scene.SetSkeleton(child.object, &value, scene.skeleton.object) &&
+        registry.SetReference(access, child.object, value.parent, scene.composition.object) &&
+        AddSubstitution(registry, child.object, asset_test::FixedId(SwingPackageId), heavy.object));
 
     DefaultCookProcessor fallback;
     AnimationClipCookProcessor clipCook;
@@ -476,14 +473,11 @@ TEST(AnimationCompositionCook_ChildDependencies) {
             scene.CreateClip(QuickPackageId, 3, 1.0f, quick));
     AnimationComposition& value =
         *asset_test::Pointer<AnimationComposition>(registry, child.object);
-    REQUIRE(scene.SetSkeleton(child.object, &value, scene.skeleton.object) &&
-            registry.SetReference(access, child.object, value.parent, scene.composition.object) &&
-            registry.AddElement(access, child.object, value.substitutions) &&
-            registry.AddElement(access, child.object, value.substitutions) &&
-            value.substitutions[1].source.TryAssign(asset_test::FixedId(SwingPackageId),
-                                                    StringView()) &&
-            registry.SetElementReference(access, child.object, value.substitutions, 1,
-                                         value.substitutions[1].target, heavy.object));
+    REQUIRE(
+        scene.SetSkeleton(child.object, &value, scene.skeleton.object) &&
+        registry.SetReference(access, child.object, value.parent, scene.composition.object) &&
+        AddSubstitution(registry, child.object, AssetId{}, ObjectHandle{}) &&
+        AddSubstitution(registry, child.object, asset_test::FixedId(SwingPackageId), heavy.object));
     AssetDependencySink build(allocator);
     REQUIRE(table.CollectBuildDependencies(registry, access, child.object, type,
                                            asset_test::FixedId(ChildPackageId), build));
