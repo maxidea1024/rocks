@@ -432,8 +432,8 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
     const Span<const render::VirtualShadowMap> maps = maps_.Maps();
     uint32 used = 0;
     uint32 broken = 0;
-    // 요청했는데 그려지지 않은 층의 수다.
-    uint32 undrawn = 0;
+    // 요청했는데 그릴 준비가 되지 않은 층의 수다. 그렸는지는 깊이로 견준다.
+    uint32 unprepared = 0;
     // 요청한 페이지가 모두 풀에 있는가를 표시마다 센다.
     usize wanted = 0;
     for (const render::VirtualShadowPageMark& mark : marks_) {
@@ -482,7 +482,7 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
                     continue;
                 }
 
-                undrawn += render::CullsByVirtualShadowMask(maps[number]) ? 0u : 1u;
+                unprepared += render::CullsByVirtualShadowMask(maps[number]) ? 0u : 1u;
             }
 
             const uint32* const texels =
@@ -493,12 +493,12 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
                                      ? NumericLimits<uint64>::Max()
                                      : LitCells(maps[number], x, y);
             check.Check({maps[number], mip, IntVec2(static_cast<int32>(x), static_cast<int32>(y)),
-                         layer, texels, width, state, cells});
+                         layer, texels, width, state, cells, requested});
         }
     }
 
     (void)test_.Check(broken == 0 && wanted == 0, "each requested page is in the pool");
-    (void)test_.Check(undrawn == 0, "each layer of a requested page is drawn");
+    (void)test_.Check(unprepared == 0, "each layer of a requested page is prepared");
     return used;
 }
 

@@ -85,6 +85,7 @@ PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap&
                   Dot(sphere.openSide, projection.axisZ));
         ball.twoSided = sphere.twoSided;
         ball.loading = sphere.loading && !ball.still;
+        ball.settled = sphere.settled;
         ball.texel = texel;
     }
 }
@@ -217,6 +218,7 @@ PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc
 
         if (ball.loading && Cross(ball, ball.outer * LoadingScale, ndc).enter != Empty) {
             range.loading = true;
+            range.settled = range.settled && ball.settled;
         }
 
         Range one = RangeOf(ball, ndc);
@@ -271,10 +273,12 @@ void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page, PolyteS
                 page.page.y * static_cast<double>(VirtualShadowPageTexels) + y + 0.5;
             const Vec2d ndc(placeX / side * 2.0 - 1.0, 1.0 - placeY / side * 2.0);
             const Range range = RangeAt(ndc, onlyStill);
-            if (range.loading) {
+            if (range.loading && !(range.settled && page.requested)) {
                 ++tally.loading;
                 continue;
             }
+
+            tally.settled += range.loading ? 1u : 0u;
 
             const double front = range.front;
             const double back = range.back;
