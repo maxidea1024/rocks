@@ -136,7 +136,7 @@ internal static class Executor
             {
                 result = Result(action, true, false, -1, process.StdOut, process.StdErr + "\n" + dependencyFailure);
             }
-            else if (stagedOutputs.Any(path => !File.Exists(path)))
+            else if (stagedOutputs.Any(path => !PathProbe.IsFile(path)))
             {
                 result = Result(action, true, false, -1, process.StdOut, process.StdErr + "\nNative tool did not produce every declared output.");
             }
@@ -297,7 +297,7 @@ internal static class Executor
     {
         try
         {
-            if (!File.Exists(depfile))
+            if (!PathProbe.IsFile(depfile))
             {
                 return "The compiler did not write the dependency file; outputs were not published.";
             }
@@ -314,7 +314,7 @@ internal static class Executor
                     continue;
                 }
 
-                if (!File.Exists(path))
+                if (!PathProbe.IsFile(path))
                 {
                     return $"A dependency reported by the compiler no longer exists: {path}; outputs were not published.";
                 }
@@ -349,7 +349,7 @@ internal static class Executor
                 continue;
             }
 
-            if (!File.Exists(input) || Fingerprints.FileHash(input) != inputs.Content(input))
+            if (!PathProbe.IsFile(input) || Fingerprints.FileHash(input) != inputs.Content(input))
             {
                 return true;
             }
@@ -369,7 +369,7 @@ internal static class Executor
             {
                 string output = outputs[index];
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-                if (File.Exists(output))
+                if (PathProbe.IsFile(output))
                 {
                     string backup = Path.Combine(temporaryRoot, "backup-" + index);
                     File.Copy(output, backup);

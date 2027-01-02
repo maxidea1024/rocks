@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -126,7 +127,7 @@ internal sealed class IncludeInventory
             return true;
         }
 
-        return File.Exists(path) && (moment is not DateTime start || (KnownBefore(Parent(path)!, start) && !Fingerprints.WrittenSince(path, start)));
+        return PathProbe.IsFile(path) && (moment is not DateTime start || (KnownBefore(Parent(path)!, start) && !Fingerprints.WrittenSince(path, start)));
     }
 
     /// <summary>

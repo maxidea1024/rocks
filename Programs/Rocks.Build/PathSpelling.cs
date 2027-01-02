@@ -1,3 +1,5 @@
+using Rocks.Tooling.Common;
+
 namespace Rocks.Build;
 
 /// <summary>
@@ -155,7 +157,7 @@ public sealed class PathSpelling
         }
 
         string given = Path.Combine(parent, name);
-        return File.Exists(given) || Directory.Exists(given) ? match : name;
+        return PathProbe.IsFile(given) || PathProbe.IsDirectory(given) ? match : name;
     }
 
     private HashSet<string>? Listing(string directory)
@@ -168,7 +170,7 @@ public sealed class PathSpelling
         HashSet<string>? names = null;
         try
         {
-            if (Directory.Exists(directory))
+            if (PathProbe.IsDirectory(directory))
             {
                 names = Directory.EnumerateFileSystemEntries(directory, "*", ListingOptions).Select(entry => Path.GetFileName(entry))
                     .ToHashSet(StringComparer.Ordinal);

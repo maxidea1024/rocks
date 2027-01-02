@@ -1,6 +1,6 @@
 # 리플렉션 헤더 파서 전환(UHT식)
 
-기준일: 2026-12-02, 개정 4. 개정 4는 HP3 구현(리플렉션 상수 `ROCKS_CONSTANT`, 추상 지정 생성 검사 RMC3313 — 6.2절·4절)을 넣었다. 개정 3은 HP1 결과(선언 파서 — 저장소 inventory와 차이 0)와 interface 리플렉션 계약(2.7절)을 넣었다. 개정 2는 교차 검증을 반영했다.
+기준일: 2027-01-02, 개정 5. 개정 5는 바뀐 모듈만 대조하는 값(HP5c)을 넣었다. 개정 4는 HP3 구현(리플렉션 상수 `ROCKS_CONSTANT`, 추상 지정 생성 검사 RMC3313 — 6.2절·4절)을 넣었다. 개정 3은 HP1 결과(선언 파서 — 저장소 inventory와 차이 0)와 interface 리플렉션 계약(2.7절)을 넣었다. 개정 2는 교차 검증을 반영했다.
 - NATIVE pointer 검사를 선언 기반으로 바꿨다.
 - NATIVE 값 형질을 빌드마다 유도·대조한다.
 - 이름 찾기에 base 범위와 생성 `IsSameV`를 필수로 넣었다.
@@ -319,6 +319,7 @@ NATIVE 멤버의 직접 형식과 템플릿 인자에서 값으로 만나는 레
 | | **HP5 준비 결과(2026-12-02)**: 새 clang 덤프(EngineModular 37개 모듈)에 새 앞단 replay — 실패 0, 차이는 생성물에 들지 않는 범주뿐(NATIVE 철자 108·원소 5, WorldOnly 경로 문구 2). 그 전에 고친 것: 리플렉션 상수(HP3), interface(2.6절), struct 빈 base 해석(2.3절), `ROCKS_NATIVE(WorldOnly)`(6.3절) | |
 | HP5b | **로컬 기본 전환(HPD15)**: HP5 차이 0이면 빌드 기본을 새 앞단으로 바꾸고, 검증 체인·CI는 shadow로 돈다(clang 검사 유지 + 두 앞단 일치). HP4·HP6은 그 뒤. **구현(2026-12-02)**: 빌드(build) 기본 header, 검증(test 명령 — 로컬 검증 체인) 기본 shadow, CI `ROCKS_META_FRONTEND=shadow`. EngineModular shadow 차이 0(37개 모듈), header 메타 단계 578.6 → 86.4초. 새 앞단은 NATIVE 탐침을 늘 하지 않고(--verify-sources와 무관), 생성 헤더 검증 컴파일은 --verify-sources일 때만 한다. meta 시험의 앞단은 시험 옵션 `--meta-frontend=clang\|header`다(시험 환경은 허용 목록으로 걸러져 환경 변수가 닿지 않는다 — HP2d의 "header 424 통과"는 실제로는 clang 실행이었다) | 기본 header, 검증·CI shadow |
 | | 설치 SDK·게임 프로젝트의 메타 생성(`InstalledSdk`)은 빌드 경로라 기본 header다. 게임 모듈의 clang 판정은 게임 프로젝트가 `ROCKS_META_FRONTEND=shadow`로 검증할 때만 돈다(HP4가 생성 검사로 옮기면 필요 없어진다). 새 앞단이 읽는 파일은 모듈 리플렉션 헤더와 import descriptor뿐이고 둘 다 메타 key에 들어 있다(include 목록 key를 뺀 근거). 입력 밖 파일을 읽게 되면 key에 넣어야 한다 | |
+| HP5c | **바뀐 모듈만 대조(2027-01-02)**: shadow는 모듈마다 clang 앞단을 하나씩 돌려 모듈 113개에 70분이 걸렸다. `ROCKS_META_FRONTEND=shadow:<git 리비전>`은 그 리비전과 갈라진 커밋(merge-base) 뒤로 리플렉션 헤더나 ID 명세가 바뀐 모듈만 shadow로 돌린다. 커밋하지 않은 변경도 센다. 나머지는 새 앞단으로 함께 돌고 공유 저장소를 쓴다. 대조하는 모듈은 clang 출력을 게시하고 하나씩 돈다. 빌드는 대조한 모듈의 수와 이름을 적는다. 놓치는 것: 바뀌지 않은 모듈이 import한 타입의 변경이나 MetaCompiler의 변경으로만 생기는 차이. 둘 다 빌드가 알린다(직접 기대는 모듈의 수, MetaCompiler의 변경). 리비전을 찾지 못하면 오류로 멈춘다. 전체 대조는 값 `shadow`이고 CI가 그렇게 돈다 | 묶음을 짓는 세션이 바뀐 모듈만 대조, 시험 `metadata-front-end` |
 | HP4a | **로컬 빈틈 우선 메움(리뷰 2026-12-02)**: NATIVE raw pointer·참조 대상이 리플렉션 클래스(또는 `rocks::Object`)면 새 앞단이 메타 때 RMC2205(6.4절 첫 항목 — clang NativeMemberProbe와 같은 문구). Binds enum 미러 완전성은 생성 `switch`(HPD14, 두 앞단 공통 생성물). 리플렉션이 아닌 Object 파생 대상과 NATIVE 값 레코드 닫힘은 HP4 나머지 | |
 | HP6 | 전환: 기본을 새 앞단으로 바꾸고 clang 리플렉션 경로를 지운다. 지우는 것은 해석부·탐침·게임 조합·검증 컴파일·`ArrayElementFailure`다. 메타 key·의존 기록 단순화(8절) | 모든 meta 시험 통과(옮긴 검사는 본 컴파일 실패 시험으로), 생성물 동일. 검증 체인이 게임 타깃 하나를 빌드한다 |
 | HP7 | 모듈 병렬 또는 타깃당 한 세션(8절) | 측정으로 정한다 |
@@ -401,6 +402,7 @@ HP2d의 "header 모드 424건 통과"는 시험 환경 허용 목록이 `ROCKS_M
 | HPD14 | Binds enum 미러 완전성은 생성 `switch`(값마다 case 하나, default 없음)와 경고를 오류로 보는 빌드로 확인한다 | C++23으로 실제 enum의 열거자를 셀 수 없다. `-Wswitch`가 그 일을 한다 |
 | HPD16 | 생성 코드에 clang-format을 돌리지 않는다(MetaCompilerSpeed MCD6·MCS1 대체) | 메타 단계의 가장 큰 구간이다(47초 순차, 병렬에선 110초 CPU). UE UHT도 출력을 서식하지 않는다. 생성물은 사람이 고치지 않고 본 컴파일만 읽는다. 생성기가 줄 단위 출력을 내므로 디버깅 때 읽을 수 있다 |
 | HPD15 | HP5 차이 0 뒤 **로컬 빌드 기본을 먼저 새 앞단으로** 바꾸고(HP5b), clang 검사(정규 형식 탐침·NATIVE 닫힘·raw pointer 탐침·Binds·게임 조합)는 HP4가 생성 검사로 옮길 때까지 검증 체인·CI의 shadow 빌드가 한다. 그동안 로컬 header 빌드는 그 검사를 하지 않고, 위반은 체인에서 드러난다(게임 조합 지연과 같은 구조 — HPD9) | 사용자 지시(2026-12-02 — 빌드 시간 단축 최우선, 빌드마다 메타가 수십 분을 써 다른 작업을 막는다)에 따른 권장안. 검사는 빠지지 않고 자리만 체인으로 옮긴다 |
+| HPD17 | 로컬에서는 바뀐 모듈만 대조할 수 있다(HP5c). 기준은 부르는 쪽이 리비전으로 준다 | 브랜치 이름을 빌드에 적지 않는다. 버린 대안: 대조한 결과를 입력 해시로 기억해 건너뛰기(첫 실행과 MetaCompiler가 바뀔 때마다 모두 돈다), 바뀐 모듈에 직접 기대는 모듈까지 대조(World·ObjectRuntime처럼 많이 쓰는 모듈의 헤더 하나로 수십 모듈이 돌아 전체 대조와 다를 것이 없다. 그 모듈의 헤더는 그대로라 두 앞단이 갈릴 곳은 import한 타입의 종류·이름·모듈이 바뀐 때뿐이고, 그것은 CI의 전체 대조가 본다) |
 
 ## 12. 버린 대안
 

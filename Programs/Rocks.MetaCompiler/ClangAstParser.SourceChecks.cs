@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.MetaCompiler;
 
@@ -126,7 +127,7 @@ internal sealed partial class ClangAstParser
         if (!locations.TryGetValue(Text(marker, "id"), out var markLocation) ||
             !locations.TryGetValue(Text(target, "id"), out var targetLocation) ||
             markLocation.File is null || targetLocation.File is null ||
-            !File.Exists(markLocation.File) || !File.Exists(targetLocation.File) ||
+            !PathProbe.IsFile(markLocation.File) || !PathProbe.IsFile(targetLocation.File) ||
             !CanonicalPath.Equals(markLocation.File, targetLocation.File))
         {
             throw new MetadataException($"{macro} and {noun} must have the same known physical source file",
@@ -279,7 +280,7 @@ internal sealed partial class ClangAstParser
     private void VerifyPropertySource(JsonElement field)
     {
         if (!locations.TryGetValue(Text(field, "id"), out var declaration) ||
-            declaration.File is null || !File.Exists(declaration.File) || declaration.Offset < 0 ||
+            declaration.File is null || !PathProbe.IsFile(declaration.File) || declaration.Offset < 0 ||
             !field.TryGetProperty("loc", out JsonElement location) || location.TryGetProperty("expansionLoc", out _))
         {
             throw InvalidPropertySource();
@@ -311,7 +312,7 @@ internal sealed partial class ClangAstParser
             }
 
             // 타입을 매크로로 쓴 필드는 Apple Clang 방식에서 그 매크로의 확장 위치로 기록된다. 직접 타입처럼 마커 바로 뒤여야 한다.
-            if ((fieldFile.Length != 0 && (!File.Exists(fieldFile) || !CanonicalPath.Equals(fieldFile, declaration.File))) ||
+            if ((fieldFile.Length != 0 && (!PathProbe.IsFile(fieldFile) || !CanonicalPath.Equals(fieldFile, declaration.File))) ||
                 !expansion.TryGetProperty("offset", out JsonElement expansionOffset) ||
                 !expansionOffset.TryGetInt32(out int fieldExpansion) || fieldExpansion < begin || fieldExpansion > declaration.Offset)
             {
@@ -332,7 +333,7 @@ internal sealed partial class ClangAstParser
             }
 
             string directFile = Text(direct, "file");
-            if (directFile.Length != 0 && (!File.Exists(directFile) || !CanonicalPath.Equals(directFile, declaration.File)))
+            if (directFile.Length != 0 && (!PathProbe.IsFile(directFile) || !CanonicalPath.Equals(directFile, declaration.File)))
             {
                 throw InvalidPropertySource();
             }
@@ -557,7 +558,7 @@ internal sealed partial class ClangAstParser
         }
 
         string path = Text(expansion, "file");
-        if (path.Length == 0 || !File.Exists(path))
+        if (path.Length == 0 || !PathProbe.IsFile(path))
         {
             return false;
         }
@@ -582,7 +583,7 @@ internal sealed partial class ClangAstParser
     // 아니므로(이동·소멸 noexcept 위반 등) 호출자가 Clang 원문을 유지한다.
     internal FailedArrayField? FindFieldAt(ReadOnlyMemory<byte> json, string file, int line, int column)
     {
-        if (!File.Exists(file) || line < 1 || column < 1)
+        if (!PathProbe.IsFile(file) || line < 1 || column < 1)
         {
             return null;
         }
@@ -609,7 +610,7 @@ internal sealed partial class ClangAstParser
         {
             if (!sameFile.TryGetValue(candidate, out bool same))
             {
-                same = File.Exists(candidate) && CanonicalPath.Equals(candidate, file);
+                same = PathProbe.IsFile(candidate) && CanonicalPath.Equals(candidate, file);
                 sameFile.Add(candidate, same);
             }
 
@@ -666,11 +667,11 @@ internal sealed partial class ClangAstParser
     {
         // Clang의 expansion location과 실제 원문을 모두 확인하여 사용자가 수동으로 붙인
         // annotation이나 다른 매크로의 우회 확장을 GENERATED_BODY로 오인하지 않는다.
-        if (ownerFile is null || !File.Exists(ownerFile) ||
+        if (ownerFile is null || !PathProbe.IsFile(ownerFile) ||
             !node.TryGetProperty("loc", out JsonElement location) ||
             !location.TryGetProperty("expansionLoc", out _) ||
             !locations.TryGetValue(Text(node, "id"), out var marker) || marker.File is null ||
-            !File.Exists(marker.File) || !CanonicalPath.Equals(ownerFile, marker.File))
+            !PathProbe.IsFile(marker.File) || !CanonicalPath.Equals(ownerFile, marker.File))
         {
             throw InvalidGeneratedBodySource();
         }

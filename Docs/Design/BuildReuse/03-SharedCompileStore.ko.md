@@ -154,6 +154,7 @@ action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 - 받은 결과는 stage에 풀고 생성한 것과 같은 길로 게시한다. 지역 기록도 남아 다음 빌드부터는 지역 hit다. 넣는 것은 메타 단계의 안정 검사(2.6절)를 통과한 실행이 게시본을 다시 해시하며 한다.
 - **도구가 작업 사본과 commit에 기대지 않아야 한다.** 도구 ID는 도구 디렉터리의 내용이다(2.3절). .NET SDK는 기본으로 commit 번호를 어셈블리의 `InformationalVersion`에, 소스의 절대 경로를 PDB에 넣는다. 그래서 commit한 뒤 도구를 다시 지으면 소스가 그대로여도 메타데이터를 모두 다시 만들었다 — 공유와 상관없이 모든 작업 사본이 내던 비용이다(EngineTests 2–21분). `Programs/Directory.Build.props`가 둘을 끈다(`IncludeSourceRevisionInInformationalVersion`, `PathMap`). Visual Studio 안의 빌드는 중단점 때문에 실제 경로를 둔다. 도구가 최신인지 보는 검사(`SourceFreshness`)는 `/_/`를 저장소 루트로 읽는다.
 - 셰이더 파라미터(모듈 셋)는 clang으로 읽어 key 밖의 헤더에 기댄다. 먼저 찾아지는 새 헤더를 지역 판정이 보지 않으므로 아직 나눠 쓰지 않는다.
+- `verify`는 모듈마다 새로 만든 결과를 같은 key의 저장된 결과와 견주고, 견준 수와 다른 수를 `Rocks metadata: compile store:` 줄에 적는다. key가 같은 결과가 없던 모듈은 견준 수에 넣지 않는다.
 - `meta-ids-set`은 출력이 없어 저장소에 넣지 않는다(검사 자체가 수 초다).
 
 ### 3.8 시험 환경

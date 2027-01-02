@@ -287,7 +287,8 @@ public sealed class MetadataSession
             Console.Error.WriteLine($"Compile store: a stored metadata result differs (Docs/Design/BuildReuse section 3.7); {id}: {reason}");
         }
 
-        Console.WriteLine($"  Rocks metadata: compile store: {Shared.Restored} restored; {Shared.Published} published" + (Shared.Errors == 0 ? "" : $"; {Shared.Errors} file errors"));
+        Console.WriteLine($"  Rocks metadata: compile store: {Shared.Restored} restored; {Shared.Published} published" +
+            (Shared.Restores ? "" : $"; {Shared.Compared} compared, {Shared.Differences.Count} different") + (Shared.Errors == 0 ? "" : $"; {Shared.Errors} file errors"));
     }
 
     // dotnet 공유 런타임 목록이다(도구의 runtimeconfig와 함께 실제로 묶일 런타임을 정한다). 실패는 숨기지 않는다.
