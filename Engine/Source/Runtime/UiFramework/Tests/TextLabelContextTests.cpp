@@ -1216,7 +1216,7 @@ TEST(UiFramework_MenuColumnsAndCommandSubMenu) {
                     {{.key = input::Key::K, .shift = true}, {}}));
     BindingManager bindings(allocator);
     CommandList commands(allocator, set, bindings);
-    REQUIRE(commands.Map(SnapId, {}));
+    REQUIRE(commands.Map(SnapId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}));
 
     const MenuFill columns[] = {MenuFill::CreateLambda([](MenuBuilder& column) noexcept {
                                     column.AddEntry(Text::FromValue("A rather long entry"), {});
