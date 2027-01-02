@@ -361,7 +361,7 @@ if (attack && hit) {
 - leader는 같은 World의 아무 `SkeletalMeshComponent`의 재생이다. 자기 컴포넌트의 다른 재생도 된다.
 - follower의 leader는 하나다. 이미 따르고 있으면 새 leader로 바뀐다. leader 하나를 여럿이 따를 수 있고, follower가 다른 재생의 leader여도 된다.
 - 따르기 시작하면 follower는 그 자리에서 leader의 위치로 간다. 건너뛴 구간의 이벤트와 움직임은 없다.
-- 로드를 기다리는 재생도 leader나 follower로 쓸 수 있다. leader가 시작할 때까지 follower는 제자리에 머문다.
+- 로드를 기다리는 재생도 leader나 follower로 쓸 수 있다. leader가 시작할 때까지 follower는 제자리에 머문다. leader가 시작하지 못하면 관계가 풀린다. 관계는 맺을 때만 검사하므로, follower가 로드를 마쳤을 때 leader가 블렌드 아웃 중이어도 따른다.
 - 따르지 않는 재생에 `StopFollowingAnimationComposition`을 부르면 아무 일도 하지 않고 성공이다.
 
 | 오류(실패하면 앞의 관계가 그대로다) | 언제 |
@@ -402,7 +402,7 @@ follower의 한 프레임은 다음 순서다.
 - 구간이 없으면 위치는 그대로다. 블렌드는 흐른다.
 - **구간의 확정.** 재생은 `EndFrame`에서, 그리고 메시가 pose를 계산하기 바로 전에 구간을 확정한다. 다른 메시의 follower는 확정된 구간만 가져간다. 그래서 leader가 pose를 계산한 뒤에 섹션을 옮겨도, 화면의 두 자세는 같은 위치다. 옮긴 것은 다음 프레임에 함께 보인다.
 - **기억하는 양.** 재생마다 최근 구간 64개다. follower의 Tick 간격이 길어 밀린 구간이 이보다 많거나, 한 프레임에 이보다 많이 지나갔으면 follower는 leader의 위치로 바로 옮기고 Warning을 낸다.
-- **진행하지 않은 follower.** follower의 컴포넌트가 Tick했지만 시간을 진행하지 않았으면(`pauseAnims`, 보이지 않음) 그동안의 구간을 버린다. 다시 진행할 때 leader의 위치로 옮긴다. 밀린 이벤트와 움직임이 한꺼번에 나오지 않는다.
+- **진행하지 않은 follower.** follower의 컴포넌트가 Tick했지만 시간을 진행하지 않았으면(`pauseAnims`, 보이지 않음) 그동안 다른 메시의 leader가 지나간 구간을 버린다. 버린 것이 있으면 다시 진행할 때 leader의 위치로 옮긴다. 밀린 이벤트와 움직임이 한꺼번에 나오지 않는다. 둘이 함께 멈췄으면 버릴 것이 없어 이벤트가 빠지지 않는다.
 - **같은 컴포넌트.** 한 프레임을 둘로 나눈다. 따르지 않는 재생을 프레임 끝까지 진행한 뒤, follower를 관계의 순서대로 진행한다. 그래서 follower의 즉시 이벤트 처리기가 보는 다른 재생은 이미 프레임의 끝에 있다. 6.6절의 "모든 재생이 같은 시각에 있다"의 예외다.
 - leader가 프레임 도중에 끝나면 follower는 leader의 마지막 구간까지 지나가고, 다음 프레임부터 스스로 간다.
 
@@ -411,7 +411,7 @@ follower의 한 프레임은 다음 순서다.
 follower가 leader보다 먼저 진행하면 앞 프레임의 구간을 지나간다. 빠지거나 되풀이되는 것은 없지만 늘 한 프레임 늦다. 그래서 컴포넌트가 순서를 저절로 정한다.
 
 - 따르는 동안 follower의 메시는 leader의 메시보다 나중에 Tick한다.
-- follower에 root motion이 있고 이동 컴포넌트가 그 Actor를 옮기면, 이동 컴포넌트도 leader의 메시보다 나중에 Tick한다. 이때 애니메이션의 시간은 이동 컴포넌트의 Tick에서 진행하기 때문이다(8.3.2절). 이동 컴포넌트가 leader의 메시보다 이른 단계에서 Tick하면 걸지 않는다.
+- follower의 Actor가 움직임을 스스로 가져가고(`ConsumesRootMotion`) 메시가 root motion을 재생 중이면, 그 Actor를 옮기는 이동 컴포넌트도 leader의 메시보다 나중에 Tick한다. 이때 애니메이션의 시간은 이동 컴포넌트의 Tick에서 진행하기 때문이다(8.3.2절). 이동 컴포넌트가 leader의 메시보다 이른 단계에서 Tick하면 걸지 않는다.
 - 간선의 출처는 `TickEdgeSource::Timing`이다(EngineRuntime 15장). leader pose와 그래프의 입력은 `Framework`, Motion Warping의 목표는 `Target`을 쓴다. 출처가 다르므로 한쪽을 풀어도 다른 쪽의 간선이 남는다.
 - 관계가 풀리면 간선을 뗀다.
 - 간선이 순환하면 World가 Warning을 내고 걸지 않는다. 그동안 follower는 한 프레임 늦는다. 막던 간선이 없어지면 World가 건다. 흔한 경우는 둘이다.
@@ -432,6 +432,7 @@ follower가 leader보다 먼저 진행하면 앞 프레임의 구간을 지나�
 ```cpp
 // AnimationCompositionPlayer
 // handle이 leader를 따르게 하고 leader의 지금 위치로 옮긴다. leaderPlayer는 이 재생기여도 된다.
+// 블렌드 아웃 중인 재생도 된다. 막는 것은 컴포넌트다.
 Result<void> Follow(AnimationCompositionHandle handle,
                     const AnimationCompositionPlayer& leaderPlayer,
                     AnimationCompositionHandle leader);
@@ -443,6 +444,8 @@ Result<void> TakeLeaderPath(AnimationCompositionHandle handle,
 Result<void> HoldForLeader(AnimationCompositionHandle handle, AnimationCompositionHandle leader);
 // 따르기를 그만두고 스스로 진행한다.
 Result<void> StopFollowing(AnimationCompositionHandle handle);
+// 시간을 진행하지 않은 프레임에 TakeLeaderPath 다음에 부른다. 가져온 구간을 버린다.
+void ForgetLeaderPaths();
 // 지금까지 지나간 구간을 확정한다. EndFrame도 부른다.
-void SealPath();
+void SealPaths();
 ```
