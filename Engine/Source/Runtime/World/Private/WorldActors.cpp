@@ -1666,7 +1666,9 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
         return RejectLevelScriptDestroy(actor);
     }
 
-    // 자식 Actor를 먼저 넣는다(47.4절). 부모보다 먼저 정리되어 부모에서 떼어 옮길 것이 없다.
+    // 자식 Actor를 먼저 넣는다(47.4절). Actor는 넣은 순서로 정리되므로 부모를 정리할 때는 떼어
+    // 옮길 자식이 없다. 컴포넌트만 없앨 때는 컴포넌트가 Actor보다 먼저 정리되어, 파괴 대기인 자식의
+    // 루트가 같은 round 안에서 잠깐 위 부모로 옮겨 붙는다(FlushDestroyRound).
     DestroyChildActorsOf(actor, reason);
     // 용량은 Spawn에서 확보했다.
     auto queued = destroyActors_.TryPushBack(actor);
