@@ -432,9 +432,9 @@ SceneClExpectedAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d
 
 // 추적 텍셀의 층 경계 jitter 폭이다(SceneClEdgeJitter).
 double SceneClEdgeAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d& direction,
-                        double jitter) noexcept {
+                        double jitter, const SceneClTransmittance& transmittance) noexcept {
     return SceneClEdgeJitter(SceneClReferenceInput(run.mode, run.view.cameraLocation, false,
-                                                   direction, jitter, SceneClTransmittance{}));
+                                                   direction, jitter, transmittance));
 }
 
 bool SceneClNear(double actual, double expected, double relative, double absolute) noexcept {
@@ -547,7 +547,7 @@ SceneClCompareAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d&
                     rocks::render::VolumetricCloudLayerReferenceResult& expected,
                     const rocks::Vec4d& moved = rocks::Vec4d(0.0, 0.0, 0.0, 0.0),
                     const rocks::Vec4d& slack = rocks::Vec4d(0.0, 0.0, 0.0, 0.0)) noexcept {
-    const double edge = SceneClEdgeAlong(run, direction, jitter);
+    const double edge = SceneClEdgeAlong(run, direction, jitter, transmittance);
     const double offsets[] = {0.0, -edge, edge};
     expected = SceneClExpectedAlong(run, direction, jitter, transmittance);
     bool boundary = false;
@@ -683,7 +683,7 @@ SceneClTraceTexel SceneClTraceReference(const VolumetricCloudSceneReadback& run,
     texel.steady = SceneClFrameLight(run, frame) == 1.0
                        ? expected.color
                        : SceneClExpectedAlong(run, direction, jitter, SceneClTransmittance{}).color;
-    const double edge = SceneClEdgeAlong(run, direction, jitter);
+    const double edge = SceneClEdgeAlong(run, direction, jitter, transmittance);
     const double offsets[] = {-edge, edge};
     for (const double offset : offsets) {
         const rocks::Vec4d other =
@@ -957,6 +957,7 @@ bool SceneClReconstructed(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudTemporal ||
            mode == VolumetricCloudSceneMode::CloudTemporalNoDisable ||
            mode == VolumetricCloudSceneMode::CloudTemporalGone ||
+           mode == VolumetricCloudSceneMode::CloudTemporalNearSamples ||
            mode == VolumetricCloudSceneMode::CloudFogLate ||
            mode == VolumetricCloudSceneMode::CloudFogLateNoDisable ||
            mode == VolumetricCloudSceneMode::CloudFogLateWater ||
@@ -966,6 +967,101 @@ bool SceneClReconstructed(VolumetricCloudSceneMode mode) noexcept {
            mode == VolumetricCloudSceneMode::CloudVolumetricFogLate ||
            mode == VolumetricCloudSceneMode::CloudLocalFogInto ||
            mode == VolumetricCloudSceneMode::CloudLocalFogNotInto;
+}
+
+// 시간 run의 마지막 재구성 텍셀을 CPU 참조와 견준 결과다.
+struct SceneClTemporalResult {
+    bool matches = true;
+    rocks::uint32 compared = 0;
+    rocks::uint32 boundary = 0;
+    // 이웃의 밝기 변화만큼 옮기지 않았다면 틀렸을 텍셀 수와, 가장 크게 옮긴 양이다.
+    rocks::uint32 moved = 0;
+    double largestMove = 0.0;
+};
+
+// 끄는 거리 0인 시간 run의 마지막 재구성 결과를, 그 자리를 마지막으로 추적한 프레임의 CPU 참조와
+// 격자마다 견준다. history는 SceneClSimulateHistory가 채운 값이다(min/max 갈래가 아니면 읽지
+// 않는다). 2 × 2 자리 넷이 하나라도 빠지면 틀린 것으로 본다. label은 첫 틀림 출력의 머리말이다.
+SceneClTemporalResult SceneClCompareTemporal(const VolumetricCloudSceneReadback& run,
+                                             const rocks::Array<SceneClHistoryTexel>& history,
+                                             const char* label) noexcept {
+    SceneClTemporalResult result;
+    bool parities[4] = {};
+    for (rocks::int32 gridY = 0; gridY + 1 < run.reconstructSize.y;
+         gridY += SceneClTemporalGridStep) {
+        for (rocks::int32 gridX = 0; gridX + 1 < run.reconstructSize.x;
+             gridX += SceneClTemporalGridStep) {
+            if (run.minMax && SceneClHistoryNearBox(run, gridX / 2, gridY / 2)) {
+                continue;
+            }
+
+            for (rocks::int32 sub = 0; sub < 4; ++sub) {
+                const rocks::int32 x = gridX + (sub % 2);
+                const rocks::int32 y = gridY + (sub / 2);
+                bool box = false;
+                for (rocks::int32 corner = 0; corner < 4; ++corner) {
+                    box = box || SceneClHitsBox(SceneClBasisRay(run, x * 2.0 + (corner % 2) + 0.5,
+                                                                y * 2.0 + (corner / 2) + 0.5));
+                }
+
+                if (box) {
+                    continue;
+                }
+
+                const rocks::uint32 parity = static_cast<rocks::uint32>((x % 2) + 2 * (y % 2));
+                const rocks::uint32 frameIndex = SceneClTemporalLastFrame[parity];
+                const double jitter = SceneClJitter(run, x / 2, y / 2, frameIndex);
+                const rocks::Vec4d actual =
+                    SceneClRgba(run.reconstructColor, run.reconstructSize.x, x, y);
+                const rocks::Vec2d actualDepth =
+                    SceneClRg(run.reconstructDepth, run.reconstructSize.x, x, y);
+                rocks::Vec4d moved(0.0, 0.0, 0.0, 0.0);
+                rocks::Vec4d slack(0.0, 0.0, 0.0, 0.0);
+                if (run.minMax) {
+                    const SceneClHistoryTexel& texel =
+                        history[static_cast<rocks::usize>(y) * run.reconstructSize.x + x];
+                    moved = texel.color - texel.traced;
+                    slack = texel.movedSlack;
+                }
+
+                rocks::render::VolumetricCloudLayerReferenceResult expected;
+                const SceneClOutcome outcome = SceneClCompareAlong(
+                    run, SceneClBasisRay(run, x * 2.0 + 1.0, y * 2.0 + 1.0), jitter, actual,
+                    actualDepth, SceneClRelativeTolerance,
+                    SceneClFrameTransmittance(run, frameIndex), expected, moved, slack);
+                expected.color = expected.color + moved;
+                // 층 경계 때문에 달라질 수 있는 폭을 빼고도, 옮기지 않았다면 틀렸을 텍셀이다.
+                const double certain = rocks::math::Abs(moved.y) - slack.y;
+                result.moved +=
+                    certain > SceneClAbsoluteTolerance + SceneClRelativeTolerance * expected.color.y
+                        ? 1u
+                        : 0u;
+                result.largestMove =
+                    rocks::math::Max(result.largestMove, rocks::math::Abs(moved.y));
+                result.boundary += outcome == SceneClOutcome::Boundary ? 1u : 0u;
+                const bool matches = outcome != SceneClOutcome::Mismatch;
+                if (!matches && result.matches) {
+                    printf("    %s texel (%d, %d) frame %u: (%.5f, %.5f, %.5f, "
+                           "%.5f) front %.4f km expected (%.5f, %.5f, %.5f, %.5f) front %.4f km\n",
+                           label, x, y, frameIndex, actual.x, actual.y, actual.z, actual.w,
+                           actualDepth.x, expected.color.x, expected.color.y, expected.color.z,
+                           expected.color.w, expected.depthKm.x);
+                }
+
+                result.matches = result.matches && matches;
+                parities[parity] = true;
+                ++result.compared;
+            }
+        }
+    }
+
+    result.matches =
+        result.matches && result.compared >= SceneClTemporalMinCompared && parities[0] &&
+        parities[1] && parities[2] && parities[3] &&
+        result.boundary <= rocks::math::Max(1.0, result.compared * SceneClMaxBoundaryRatio);
+    printf("    %s history: %u texels, %u on a layer edge, %u moved, up to %.5f\n", label,
+           result.compared, result.boundary, result.moved, result.largestMove);
+    return result;
 }
 
 } // namespace
@@ -1076,7 +1172,8 @@ bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept {
     return SceneClFogTilted(mode) ||
            (SceneClReconstructed(mode) && mode != VolumetricCloudSceneMode::CloudTemporal &&
             mode != VolumetricCloudSceneMode::CloudTemporalNoDisable &&
-            mode != VolumetricCloudSceneMode::CloudTemporalGone) ||
+            mode != VolumetricCloudSceneMode::CloudTemporalGone &&
+            mode != VolumetricCloudSceneMode::CloudTemporalNearSamples) ||
            (VolumetricCloudSceneWithoutCloud(mode) && mode != VolumetricCloudSceneMode::NoCloud &&
             mode != VolumetricCloudSceneMode::NoCloudSkyLightCapture &&
             mode != VolumetricCloudSceneMode::NoCloudSkyRealTime &&
@@ -1467,8 +1564,9 @@ double VolumetricCloudSceneOrthoEdgeJitter(VolumetricCloudSceneMode mode,
 }
 
 float VolumetricCloudSceneNearSampleSpacing(VolumetricCloudSceneMode mode) noexcept {
-    return SceneClReconstructed(mode) ? 0.0f
-                                      : rocks::render::VolumetricCloudDefaultNearSampleSpacing;
+    const bool perStep =
+        SceneClReconstructed(mode) && mode != VolumetricCloudSceneMode::CloudTemporalNearSamples;
+    return perStep ? 0.0f : rocks::render::VolumetricCloudDefaultNearSampleSpacing;
 }
 
 double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& run, rocks::int32 x,
@@ -1718,7 +1816,7 @@ CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, b
             const double jitter = SceneClJitter(run, x, y, 0);
             const rocks::render::VolumetricCloudLayerReferenceResult none =
                 SceneClExpectedAlong(run, direction, jitter, plain);
-            const double edge = SceneClEdgeAlong(run, direction, jitter);
+            const double edge = SceneClEdgeAlong(run, direction, jitter, plain);
             const double offsets[] = {0.0, -edge, edge};
             bool matched = false;
             bool boundary = false;
@@ -1783,6 +1881,7 @@ void CheckVolumetricCloudScene(
     const VolumetricCloudSceneReadback& temporal = runs[3];
     const VolumetricCloudSceneReadback& exact = runs[4];
     const VolumetricCloudSceneReadback& gone = runs[5];
+    const VolumetricCloudSceneReadback& nearSamples = runs[6];
     const rocks::usize traceTexels =
         static_cast<rocks::usize>(cloud.traceSize.x) * static_cast<rocks::usize>(cloud.traceSize.y);
     const auto traced = [traceTexels](const VolumetricCloudSceneReadback& run) noexcept {
@@ -1997,89 +2096,35 @@ void CheckVolumetricCloudScene(
         return;
     }
 
-    bool temporalMatches = true;
-    rocks::uint32 temporalBoundary = 0;
-    rocks::uint32 temporalCompared = 0;
-    rocks::uint32 movedTexels = 0;
-    double largestMove = 0.0;
-    bool parities[4] = {};
-    for (rocks::int32 gridY = 0; gridY + 1 < exact.reconstructSize.y;
-         gridY += SceneClTemporalGridStep) {
-        for (rocks::int32 gridX = 0; gridX + 1 < exact.reconstructSize.x;
-             gridX += SceneClTemporalGridStep) {
-            if (exact.minMax && SceneClHistoryNearBox(exact, gridX / 2, gridY / 2)) {
-                continue;
-            }
-
-            for (rocks::int32 sub = 0; sub < 4; ++sub) {
-                const rocks::int32 x = gridX + (sub % 2);
-                const rocks::int32 y = gridY + (sub / 2);
-                bool box = false;
-                for (rocks::int32 corner = 0; corner < 4; ++corner) {
-                    box = box || SceneClHitsBox(SceneClBasisRay(exact, x * 2.0 + (corner % 2) + 0.5,
-                                                                y * 2.0 + (corner / 2) + 0.5));
-                }
-
-                if (box) {
-                    continue;
-                }
-
-                const rocks::uint32 parity = static_cast<rocks::uint32>((x % 2) + 2 * (y % 2));
-                const rocks::uint32 frameIndex = SceneClTemporalLastFrame[parity];
-                const double jitter = SceneClJitter(exact, x / 2, y / 2, frameIndex);
-                const rocks::Vec4d actual =
-                    SceneClRgba(exact.reconstructColor, exact.reconstructSize.x, x, y);
-                const rocks::Vec2d actualDepth =
-                    SceneClRg(exact.reconstructDepth, exact.reconstructSize.x, x, y);
-                rocks::Vec4d moved(0.0, 0.0, 0.0, 0.0);
-                rocks::Vec4d slack(0.0, 0.0, 0.0, 0.0);
-                if (exact.minMax) {
-                    const SceneClHistoryTexel& texel =
-                        history[static_cast<rocks::usize>(y) * exact.reconstructSize.x + x];
-                    moved = texel.color - texel.traced;
-                    slack = texel.movedSlack;
-                }
-
-                rocks::render::VolumetricCloudLayerReferenceResult expected;
-                const SceneClOutcome outcome = SceneClCompareAlong(
-                    exact, SceneClBasisRay(exact, x * 2.0 + 1.0, y * 2.0 + 1.0), jitter, actual,
-                    actualDepth, SceneClRelativeTolerance,
-                    SceneClFrameTransmittance(exact, frameIndex), expected, moved, slack);
-                expected.color = expected.color + moved;
-                // 층 경계 때문에 달라질 수 있는 폭을 빼고도, 옮기지 않았다면 틀렸을 텍셀이다.
-                const double certain = rocks::math::Abs(moved.y) - slack.y;
-                movedTexels +=
-                    certain > SceneClAbsoluteTolerance + SceneClRelativeTolerance * expected.color.y
-                        ? 1u
-                        : 0u;
-                largestMove = rocks::math::Max(largestMove, rocks::math::Abs(moved.y));
-                temporalBoundary += outcome == SceneClOutcome::Boundary ? 1u : 0u;
-                const bool matches = outcome != SceneClOutcome::Mismatch;
-                if (!matches && temporalMatches) {
-                    printf("    scene CL temporal texel (%d, %d) frame %u: (%.5f, %.5f, %.5f, "
-                           "%.5f) front %.4f km expected (%.5f, %.5f, %.5f, %.5f) front %.4f km\n",
-                           x, y, frameIndex, actual.x, actual.y, actual.z, actual.w, actualDepth.x,
-                           expected.color.x, expected.color.y, expected.color.z, expected.color.w,
-                           expected.depthKm.x);
-                }
-
-                temporalMatches = temporalMatches && matches;
-                parities[parity] = true;
-                ++temporalCompared;
-            }
-        }
-    }
-
-    check(temporalCompared >= SceneClTemporalMinCompared && parities[0] && parities[1] &&
-              parities[2] && parities[3] && temporalMatches &&
-              temporalBoundary <= rocks::math::Max(1.0, temporalCompared * SceneClMaxBoundaryRatio),
+    const SceneClTemporalResult result =
+        SceneClCompareTemporal(exact, history, "scene CL temporal");
+    check(result.matches,
           "scene CL temporal reconstruction matches the CPU reference of the frame that last "
           "traced each texel, moved by the change of its neighbors");
-    printf("    scene CL temporal history: %u texels, %u on a layer edge, %u moved, up to %.5f\n",
-           temporalCompared, temporalBoundary, movedTexels, largestMove);
     // 마지막 프레임에 추적하지 않은 자리(넷 가운데 셋)는 모두 옮긴다. 절반이면 넉넉하다.
-    check(!exact.minMax || movedTexels * 2 >= temporalCompared,
+    check(!exact.minMax || result.moved * 2 >= result.compared,
           "scene CL temporal reconstruction moves the history of a far cloud");
+    // (7b) 같은 run을 가까운 칸을 나눠 읽는 기본 간격으로 그린 것이다. 위의 run은 표본마다 한
+    // 자리만 읽으므로, 기본 설정의 시간 재구성은 여기서만 CPU 참조와 견준다.
+    const bool nearSamplesReadable = reconstructed(nearSamples) &&
+                                     nearSamples.minMax == exact.minMax &&
+                                     nearSamples.reconstructFrameId == exact.reconstructFrameId &&
+                                     nearSamples.traceSize == exact.traceSize &&
+                                     !SceneClSameBytes(nearSamples.cloudColor, exact.cloudColor);
+    check(nearSamplesReadable,
+          "scene CL temporal run with split near samples reads back a different trace");
+    rocks::Array<SceneClHistoryTexel> nearSamplesHistory(allocator);
+    if (nearSamplesReadable &&
+        (!nearSamples.minMax ||
+         SceneClSimulateHistory(nearSamples, allocator, nearSamplesHistory))) {
+        check(SceneClCompareTemporal(nearSamples, nearSamplesHistory,
+                                     "scene CL temporal split near samples")
+                  .matches,
+              "scene CL temporal reconstruction with split near samples matches the CPU reference");
+    } else {
+        check(false, "scene CL rebuilds the temporal history of the split near samples on the CPU");
+    }
+
     // (8) 기본 시간 run(끄는 거리 5 km — 구름이 그 안): min/max 갈래는 history를 이웃 폭으로
     // 자르고, 그 밖의 갈래는 끄는 거리를 보지 않아 두 run이 같다.
     rocks::uint32 nearCompared = 0;
@@ -2162,8 +2207,8 @@ void CheckVolumetricCloudScene(
            "texels (%.4f..%.4f), temporal %u texels, near history %u·%u clamped, layer boundary "
            "%u·%u·%u, box texels %u·%u\n",
            centerLuminance, centerTransmittance, skyPixels, bandBoxPixels, bandSkyPixels,
-           tiltedGrid.compared, tiltedGrid.lowest, tiltedGrid.highest, temporalCompared,
-           nearCompared, nearClamped, traceBoundary, tiltedGrid.boundary, temporalBoundary,
+           tiltedGrid.compared, tiltedGrid.lowest, tiltedGrid.highest, result.compared,
+           nearCompared, nearClamped, traceBoundary, tiltedGrid.boundary, result.boundary,
            traceBoxTexels, temporalBoxTexels);
 }
 
