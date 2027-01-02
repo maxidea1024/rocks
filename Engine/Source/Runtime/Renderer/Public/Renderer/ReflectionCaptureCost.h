@@ -24,7 +24,8 @@ ROCKS_RENDERER_API RenderPath ReflectionCaptureRenderPath(Span<const RenderViewR
                                                           bool drawsPolyte) noexcept;
 
 // 묶음들이 보통 메시로 그리는 삼각형 수다. 화면 밖이어서 GPU가 나중에 버릴 인스턴스도 센다. 지형과
-// 입자 묶음은 세지 않는다.
+// 입자 묶음은 세지 않는다. 렌더러는 base pass의 묶음만 넘기므로 그림자와 prepass가 같은 메시를 다시
+// 그리는 몫은 경고의 수에 들지 않는다.
 ROCKS_RENDERER_API uint64 CountBatchTriangles(Span<const InstanceBatch> batches,
                                               const RenderMeshTable& meshes) noexcept;
 

@@ -67,9 +67,10 @@ TestMaterialOptions SkyOptions() noexcept {
 // 물체는 모두 캡처 자리를 감싸므로 여섯 면에 모두 보인다.
 struct CaptureBench {
     explicit CaptureBench(bool polyteSupported = true) noexcept
-        : scheduler(allocator), polyte(allocator), source(allocator, polyte), withPolyte(50.0),
-          plain(50.0), huge(50.0), opaque(allocator, {}), sky(allocator, SkyOptions()),
-          renderer(allocator, MakeDesc(scheduler)) {
+        : scheduler(allocator), polyte(allocator), source(allocator, polyte),
+          laterSources{PageSource(allocator, polyte), PageSource(allocator, polyte)},
+          withPolyte(50.0), plain(50.0), huge(50.0), opaque(allocator, {}),
+          sky(allocator, SkyOptions()), renderer(allocator, MakeDesc(scheduler)) {
         BuildPolyteSphere(polyte);
         renderer.SetMaterialContext(&context.context);
         PolyteCaps caps;
@@ -85,6 +86,9 @@ struct CaptureBench {
     // 렌더러의 소멸자는 진행 읽기의 complete를 기다린다.
     ~CaptureBench() {
         source.CompleteAll();
+        for (PageSource& later : laterSources) {
+            later.CompleteAll();
+        }
     }
 
     static RendererDesc MakeDesc(WorkerScheduler& workers) noexcept {
@@ -157,6 +161,8 @@ struct CaptureBench {
     renderer_test::TestMaterialContext context;
     StreamedMesh polyte;
     PageSource source;
+    // 나중에 넣는 Polyte 메시의 것이다. 렌더러보다 오래 산다.
+    PageSource laterSources[2];
     BoxMesh withPolyte;
     BoxMesh plain;
     BoxMesh huge;
@@ -260,6 +266,66 @@ TEST(ReflectionCapture_SkyLightCaptureDrawsPolyte) {
     }
 
     CHECK(faces == ReflectionCaptureFaceCount);
+}
+
+// 루트 page가 올라오지 않은 Polyte 메시가 있으면 찍지 않는다. 그 전에 찍으면 줄이지 않은 대체
+// 메시를 그린다. 갱신마다 메시 하나만 올리게 해서 둘째 메시가 한 프레임을 기다리게 한다.
+TEST(ReflectionCapture_WaitsForPolyteRoots) {
+    constexpr uint32 FirstMesh = 3;
+    constexpr uint32 SecondMesh = 4;
+    const ViewDesc view = ViewOf(0, RenderPath::Deferred);
+    const Span<const ViewDesc> views(&view, 1);
+    constexpr bool SkyLights[] = {false, true};
+    for (const bool skyLight : SkyLights) {
+        CaptureBench bench;
+        PolytePageStreaming& streaming = bench.renderer.Polyte().Streaming();
+        streaming.SetUploadLimit(0);
+        REQUIRE(bench.ready && bench.Start(PolyteMesh, views));
+        REQUIRE(streaming.WaitingRootMeshes() == 0);
+        streaming.MarkUploaded();
+
+        const RenderMeshPolyteDesc polytes[] = {bench.polyte.Desc(&bench.laterSources[0]),
+                                                bench.polyte.Desc(&bench.laterSources[1])};
+        BoxMesh first(50.0);
+        BoxMesh second(50.0);
+        first.desc.polyte = &polytes[0];
+        second.desc.polyte = &polytes[1];
+        const RenderMeshAdd meshes[] = {{BoxMeshId(FirstMesh), first.desc},
+                                        {BoxMeshId(SecondMesh), second.desc}};
+        const RenderInstanceId removed[] = {InstanceId(0)};
+        const RenderInstanceAdd instances[] = {
+            InstanceAddOf(1, TranslationOf(0.0), PlainInstanceFlags, BoxMeshId(SecondMesh))};
+        RenderReflectionCaptureDesc capture;
+        capture.shape = RenderReflectionCaptureShape::Sphere;
+        capture.influenceRadius = 100.0;
+        const RenderReflectionCaptureAdd captures[] = {
+            {RenderReflectionCaptureId{SlotHandle{0, 1}}, capture}};
+        SceneChangeList changes;
+        changes.meshAdds = meshes;
+        changes.removes = removed;
+        changes.adds = instances;
+        if (skyLight) {
+            changes.skyLightChanged = true;
+            changes.skyLight.present = true;
+            changes.skyLight.source = RenderSkyLightSource::CapturedScene;
+            changes.skyLight.realTimeCapture = false;
+            changes.skyLight.cubemapResolution = SkyResolution;
+            changes.skyLight.skyDistanceThreshold = 1.0;
+        } else {
+            changes.reflectionCaptureAdds = captures;
+        }
+
+        REQUIRE(bench.Frame(views, changes));
+        CHECK(streaming.WaitingRootMeshes() == 1);
+        for (const RenderViewResult& drawn : bench.renderer.Views()) {
+            CHECK(!drawn.reflectionCapture);
+        }
+
+        streaming.MarkUploaded();
+        REQUIRE(bench.Frame(views));
+        CHECK(streaming.WaitingRootMeshes() == 0);
+        CHECK(bench.FacesDraw(RenderPath::Deferred, true));
+    }
 }
 
 // 보통 메시의 삼각형이 한도를 넘으면 한 번 알리고, 한도 안의 캡처를 찍은 뒤에는 다시 알린다.

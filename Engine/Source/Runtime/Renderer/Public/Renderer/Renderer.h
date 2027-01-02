@@ -1413,6 +1413,9 @@ private:
     // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를
     // 계획한다(30.3절 RS7b5c2 — RenderScene::SkySceneCapture를 고친다).
     void BuildSkyLightFrame(RenderScene& scene) noexcept;
+    // 루트 page를 기다리느라 아직 대체 메시로 그리는 Polyte 메시의 수다. Polyte가 꺼져 있으면
+    // 0이다.
+    uint32 WaitingPolyteMeshes() const noexcept;
     // 실시간 capture 구름 face 값을 채운다(44.5f절 VC6d1 — BuildSkyLightFrame 끝, 실시간 capture일
     // 때).
     void BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept;

@@ -1372,6 +1372,10 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
                             left.captureRevision == right.captureRevision));
 }
 
+uint32 Renderer::WaitingPolyteMeshes() const noexcept {
+    return polyte_.IsActive() ? polyte_.Streaming().WaitingRootMeshes() : 0u;
+}
+
 void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
     SkySceneCaptureState& planned = scene.SkySceneCapture();
@@ -1453,15 +1457,16 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
                              !SameSkyLightCapture(planned.desc, skyLight_.desc);
         // 보이던 그림이 없을 때만 텍스처의 큰 mip까지 기다린다.
         const bool texturesReady = planned.shown || !scene.TexturesSettling();
-        const bool sceneReady =
-            scene.WaitingSections() == 0 && scene.PendingLoads() == 0 && texturesReady;
+        const uint32 polyteWaiting = WaitingPolyteMeshes();
+        const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingLoads() == 0 &&
+                                polyteWaiting == 0 && texturesReady;
         if (changed && !sceneReady && !planned.deferredReported) {
             planned.deferredReported = true;
             Log::Info(LogRenderer,
                       "The sky light scene capture waits for the scene to load: {Sections} "
-                      "sections wait for materials, {Loads} instances or cubemaps are still "
-                      "loading, textures are {Textures}",
-                      scene.WaitingSections(), scene.PendingLoads(),
+                      "sections wait for materials, {Loads} instances or cubemaps and {Polyte} "
+                      "Polyte meshes are still loading, textures are {Textures}",
+                      scene.WaitingSections(), scene.PendingLoads(), polyteWaiting,
                       texturesReady ? "ready" : "still sharpening");
         }
 
@@ -2083,11 +2088,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.constants.viewFlags |= ViewFlagBakedLighting;
     }
 
-    // 겉층의 거친 굴절(LayeredSurface 11.2절)은 조명을 그리는 Deferred view만 한다.
+    // 겉층의 거친 굴절(LayeredSurface 11.2절)은 조명을 그리는 Deferred view만 한다. 화면의 이웃
+    // 픽셀을 흐리는 일이라 캡처의 면에서는 하지 않는다.
     result.layeredRoughRefraction = layeredRoughRefraction_;
     result.layeredRoughRefraction.enabled = layeredRoughRefraction_.Active() &&
                                             result.view.renderPath == RenderPath::Deferred &&
-                                            result.view.lighting;
+                                            result.view.lighting && !reflectionCapture;
     if (result.layeredRoughRefraction.enabled) {
         result.constants.viewFlags |= ViewFlagLayeredRoughRefraction;
     }
@@ -3610,13 +3616,18 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
     // 머티리얼을 기다리는 section이 있으면 찍기를 미룬다(UE는 적재가 끝난 장면을 찍는다 — 30.3절
     // RS7b4).
     // 게임 lane이 아직 보내지 않은 인스턴스·지정 cube가 있어도(장면 적재 중) 미룬다.
-    const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingLoads() == 0;
+    // 루트 page가 올라오지 않은 Polyte 메시도 기다린다. 그 전에 찍으면 줄이지 않은 대체 메시를
+    // 그린다.
+    const uint32 polyteWaiting = WaitingPolyteMeshes();
+    const bool sceneReady =
+        scene.WaitingSections() == 0 && scene.PendingLoads() == 0 && polyteWaiting == 0;
     if (!sceneReady && !capturesDeferredReported_ && table.LiveCount() > 0) {
         capturesDeferredReported_ = true;
         Log::Info(LogRenderer,
                   "Reflection captures wait for the scene to load: {Sections} sections wait for "
-                  "materials and {Loads} instances or cubemaps are still loading",
-                  scene.WaitingSections(), scene.PendingLoads());
+                  "materials, {Loads} instances or cubemaps and {Polyte} Polyte meshes are still "
+                  "loading",
+                  scene.WaitingSections(), scene.PendingLoads(), polyteWaiting);
     }
 
     capturesDeferredReported_ = capturesDeferredReported_ && !sceneReady;

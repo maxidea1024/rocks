@@ -1641,7 +1641,7 @@
 - **조건:** 반사 캡처 액터가 있고, 장면에 Polyte 메시가 많다. 대체 메시를 줄이지 않았다(`fallbackPercentTriangles` 1, 기본값).
 - **원인:** 반사 캡처를 Forward+로 찍었다. Polyte는 Deferred에서만 그리므로 캡처는 대체 메시를 그렸다. 나무 약 52만 그루의 여섯 면이 삼각형 약 1.26조 개다. 드라이버는 몇 초 넘게 끝나지 않는 GPU를 다시 시작한다.
 - **확인한 방법:** 캡처 액터만 숨기고 같은 자리를 520프레임 그렸더니 오류가 없었다. 멈춘 실행 때는 다른 시험이 GPU를 함께 썼고 이 실행 때는 아니었다. 삼각형 수는 로그의 인스턴스 수와 메시의 삼각형 수로 셈했다.
-- **고침:** 장면에 Polyte가 있으면 캡처를 Deferred로 찍는다(`ReflectionCaptureRenderPath`). Polyte를 쓰지 못하는 메시가 너무 많으면 `Captures draw up to … million triangles` 경고가 나온다. 그때는 Polyte를 켜거나, 대체 메시를 줄이거나, 그리는 거리를 줄인다.
+- **고침:** 장면에 Polyte가 있으면 캡처를 Deferred로 찍는다(`ReflectionCaptureRenderPath`). Polyte의 루트 page가 다 올라올 때까지 캡처를 미룬다. 그동안은 `Reflection captures wait for the scene to load` 줄에 기다리는 Polyte 메시의 수가 나온다. Polyte를 쓰지 못하는 메시가 너무 많으면 `Captures draw up to … million triangles` 경고가 나온다. 그때는 Polyte를 켜거나, 대체 메시를 줄이거나, 그리는 거리를 줄인다.
 - **아니었던 것:** Polyte의 변위(tessellation)와 가상 그림자. 둘 다 켠 채 캡처만 숨겼을 때 멈추지 않았다.
 - **스펙:** [Renderer 30.3절](../Design/Renderer/30-RS7Design/30.03-ReflectionCapture.ko.md)
 

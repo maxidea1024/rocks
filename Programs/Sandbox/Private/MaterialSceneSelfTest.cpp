@@ -14124,6 +14124,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.layeredSurfaceStorage = layered;
     gpuDesc.depthPrepass = run.depthPrepass;
+    gpuDesc.exportCaptureFaces = run.scene == PolyteSceneCase::Captured;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
