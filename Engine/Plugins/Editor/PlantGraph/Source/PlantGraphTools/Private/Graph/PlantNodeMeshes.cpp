@@ -21,7 +21,7 @@ PlantGraphProblemKind ProblemOfMesh(ErrorCode error) noexcept {
 
 Result<void> PlantNodeMeshes::Fail(ErrorCode error) noexcept {
     if (source_.problem != nullptr) {
-        *source_.problem = ProblemOfMesh(error);
+        source_.problem->kind = ProblemOfMesh(error);
     }
 
     return Result<void>::Failure(error);

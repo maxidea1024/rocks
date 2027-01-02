@@ -69,7 +69,9 @@ TEST(PlantGraphRunner_RunsEveryNode) {
     REQUIRE(env.isReady);
     for (const PlantNodeType& type : PlantNodeTypes()) {
         Bench bench(env);
-        if (type.inputs.IsEmpty() || type.inputs[0].type != PlantPinType::Skeleton) {
+        // 팔레트까지 이어야 하는 노드는 그 노드의 시험이 본다.
+        if (type.inputs.IsEmpty() || type.inputs[0].key != StringView("Skeleton") ||
+            (type.inputs.Size() > 1 && !type.inputs[1].isOptional)) {
             continue;
         }
 

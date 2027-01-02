@@ -46,10 +46,71 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
     case PlantGraphProblemKind::FewerSeeds:
         return "Some seeds did not fit with this spacing";
     case PlantGraphProblemKind::EmptyPalette:
-        return "The palette has no mesh to place";
+        return "The palette has nothing to place";
+    case PlantGraphProblemKind::BadSurface:
+        return "A plant profile or height map of the node could not be read";
+    case PlantGraphProblemKind::SrgbHeights:
+        return "The height map has sRGB turned on, but heights are read as they are stored";
+    case PlantGraphProblemKind::BarkNoStrips:
+        return "The bark sheet has no strips";
+    case PlantGraphProblemKind::BarkEmptyStrip:
+        return "A strip of the bark sheet has no textures";
+    case PlantGraphProblemKind::BarkRepeatedChannel:
+        return "A strip of the bark sheet has two textures for the same channel";
+    case PlantGraphProblemKind::BarkUnnamedChannel:
+        return "A custom channel of the bark sheet has no name";
+    case PlantGraphProblemKind::BarkTooNarrow:
+        return "A strip of the bark sheet is too narrow for its texture";
+    case PlantGraphProblemKind::BarkTooWide:
+        return "The strips do not fit in the bark sheet; lower their Width";
+    case PlantGraphProblemKind::BarkMixedShapes:
+        return "The textures of a strip have different shapes, so some of them are stretched";
+    case PlantGraphProblemKind::MissingBarkSheet:
+        return "The node uses a bark sheet, but none is connected";
+    case PlantGraphProblemKind::MissingBarkStrip:
+        return "A material uses the bark sheet, but the sheet has no strip for it";
     }
 
     return StringView();
+}
+
+StringView PlantGraphProblemCounts(PlantGraphProblemKind kind) noexcept {
+    switch (kind) {
+    case PlantGraphProblemKind::BadSurface:
+    case PlantGraphProblemKind::SrgbHeights:
+    case PlantGraphProblemKind::BarkEmptyStrip:
+    case PlantGraphProblemKind::BarkRepeatedChannel:
+    case PlantGraphProblemKind::BarkUnnamedChannel:
+    case PlantGraphProblemKind::BarkTooNarrow:
+    case PlantGraphProblemKind::BarkTooWide:
+    case PlantGraphProblemKind::BarkMixedShapes:
+        return "strip";
+    case PlantGraphProblemKind::MissingBarkStrip:
+        return "material";
+    default:
+        return StringView();
+    }
+}
+
+PlantGraphProblemKind ProblemOfPlantBark(PlantBarkFault fault) noexcept {
+    switch (fault) {
+    case PlantBarkFault::EmptyStrip:
+        return PlantGraphProblemKind::BarkEmptyStrip;
+    case PlantBarkFault::RepeatedChannel:
+        return PlantGraphProblemKind::BarkRepeatedChannel;
+    case PlantBarkFault::UnnamedChannel:
+        return PlantGraphProblemKind::BarkUnnamedChannel;
+    case PlantBarkFault::TooNarrow:
+        return PlantGraphProblemKind::BarkTooNarrow;
+    case PlantBarkFault::TooWide:
+        return PlantGraphProblemKind::BarkTooWide;
+    case PlantBarkFault::NoStrips:
+        return PlantGraphProblemKind::BarkNoStrips;
+    case PlantBarkFault::None:
+        break;
+    }
+
+    return PlantGraphProblemKind::None;
 }
 
 } // namespace rocks::plant

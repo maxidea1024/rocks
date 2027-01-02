@@ -22,12 +22,12 @@
 | FL6 | Foliage | 닿으면 휘는 식생. FL6a 계산과 액터, FL6b 머티리얼과 화면([14장](14-Fl6Details.ko.md)) | FL1. FL6b는 머티리얼의 ME7d3b |
 | FL7 | PlantGraph | 식물 그래프 에셋, 도메인, 노드 틀, `PlantSkeleton`, 씨앗과 뼈대 고치기 노드. FL7a–FL7c로 나눈다([15장](15-Fl7Details.ko.md)) | FL0b |
 | FL8 | PlantGraph | 성장: 빛, 싹, 쇠퇴, 무게, 성장 설정 노드, Object Interaction | FL7 |
-| FL9 | PlantGraph | 줄기 메시, 잎 배치, 접붙이기, 본과 가중치, 펼친 정적·스킨 메시 내보내기, 다시 내보내기 | FL8 |
+| FL9 | PlantGraph | 줄기 메시, 잎 배치, 접붙이기, 본과 가중치, 조립한 것과 펼친 정적·스킨 메시 내보내기, 다시 내보내기 | FL8 |
 | FL10 | PlantGraph, Foliage | FL10a: 식물 그래프 편집기, Subgraph, `PlantGraphInstance`와 밖으로 낸 값. FL10b: 프리셋, 고르는 창, 간단한 화면, 바로 쓰는 식생 라이브러리([10장](10-Presets.ko.md)) | FL0a, FL9, FL3 |
 | FL11 | PlantGraph | 메시와 그림에서 뼈대 뽑기, 손으로 고치기(Manual Edit) | FL10 |
 | FL12 | 엔진 | `InstancedSkinnedMeshComponent`, `SkinnedInstancePoseSource`, 제공자 등록부, 머티리얼 usage, velocity, 그림자, 광선 장면과 Radia, `WindSourceComponent`(카탈로그 CM11) | 렌더 세션과 나눔. 그림자와 광선의 방침(5.5절)을 먼저 합의 |
 | FL13 | FoliageWind, Foliage, PlantGraph | 본 바람, 스킨 메시 식생 타입, 바람 자료 내보내기 | FL0c, FL12, FL3 |
-| FL14 | PlantGraph | 조립 메시로 내보내기, 숲 장면(가까운 나무가 자기에게 드리우는 그림자의 얼룩도 확인), 측정 | FL9, FL13, Polyte PY15f, 인스턴스 LOD |
+| FL14 | PlantGraph | 내보낸 조립 메시의 숲 장면(가까운 나무가 자기에게 드리우는 그림자의 얼룩도 확인), 측정 | FL9, FL13, Polyte PY15f, 인스턴스 LOD |
 | FL15 | 엔진(Ignis와 나눔), Foliage | 굽기: 식생이 가리고 볼륨 라이트맵을 받음, 그다음 인스턴스마다의 표면 라이트맵(8.9절) | FL1 |
 
 권하는 차례는 FL0a·FL0b·FL0e → FL1–FL3 → FL3b → FL7–FL10 → FL12 → FL13 → FL14이고, FL4, FL5, FL6, FL11, FL15는 사이에 넣는다. FL0d는 FL1과 함께 설계를 시작한다. 칠하기는 이미 있는 메시로 바로 쓸 수 있어 먼저 한다. FL12가 가장 큰 단계라 시작할 때 다시 나눈다.
@@ -70,7 +70,7 @@ GTX 1060에서 재고, 넘으면 원인을 구간별로 잰 뒤 이 표를 고�
 | 빌드 타깃 | FL0d(Game과 Server 변형). BD41을 고쳐야 한다. FL0a와 FL0b는 3.13절에 적었다 |
 | 레벨 패키지 | FL0e. 2장이 후속으로 미룬 정리 명령이다 |
 | 셰이더 시스템 | FL0c(PS3) |
-| Polyte | PY15e(정적), PY15f(스킨) 조립 메시. FL14의 전제다 |
+| Polyte | PY15e(정적), PY15f(스킨) 조립 메시. FL9e의 전제이고 구현이 끝났다 |
 | 렌더러 | 스킨 메시 인스턴스의 GPU Scene 자리와 자세 버퍼, velocity 표시, 멈춘 나무의 정적 그림자, 광선 장면과 Radia에서 종류마다 나눠 쓰는 BLAS와 카드(5.5절), 인스턴스 LOD |
 | 지형 | 바닥이 바뀐 알림은 지형 개정 313의 `TerrainWorldSubsystem::OnHeightsChanged()`가 준다. 더 요청할 것은 없다. layer 가중치는 `TerrainWorldSubsystem::GetLayerWeightAt`으로 읽으므로 새 함수가 필요 없다 |
 | 머티리얼 | `Wind` 노드, 스킨 인스턴스 usage(`bUsedWithInstancedSkinnedMesh` 대응) |
@@ -91,7 +91,7 @@ GTX 1060에서 재고, 넘으면 원인을 구간별로 잰 뒤 이 표를 고�
 | FLD8 | 성장의 빛은 CPU로 계산한다 | 명령줄 내보내기와 시험이 창과 GPU 없이 같은 나무를 만든다. 속도는 FL8에서 잰다 |
 | FLD9 | 바람은 `WindSourceComponent`가 준다 | 레벨에 놓는 것만으로 동작해야 한다 |
 | FLD10 | 바람의 이전 자세는 다시 계산한다 | 첫 프레임과 종류가 바뀔 때의 velocity가 맞는다 |
-| FLD11 | 조립 메시가 없으면 내보내기가 실패한다. 말없이 펴지 않는다 | 삼각형 수천만 개짜리 메시가 모르게 생기지 않는다. UE는 말없이 편다 |
+| FLD11 | 조립 메시로 만들 수 없으면 내보내기가 실패한다. 말없이 펴지 않는다 | 삼각형 수천만 개짜리 메시가 모르게 생기지 않는다. UE는 말없이 편다 |
 | FLD12 | UE의 예제 에셋은 저장소에 넣지 않는다. 코드는 동작을 읽고 새로 쓴다 | UE 라이선스는 UE 콘텐츠와 코드를 다른 엔진에 담아 배포하는 것을 허용하지 않는 것으로 안다. 배포 전에 사용자가 확인해야 한다 |
 | FLD13 | 식생은 플러그인 셋(`Foliage`, `FoliageWind`, `PlantGraph`)이다 | 사용자 결정. 배치, 바람, 생성기를 따로 켜고 끈다. UE는 배치를 엔진에 두지만 Rocks에서는 처음 만드는 기능이라 엔진에 기대는 코드가 없다 |
 | FLD14 | 엔진에는 다른 기능도 쓰는 것만 넣는다. 목록은 1.4절이다 | 사용자 결정. 엔진은 식생이라는 이름을 모르고 등록하는 자리만 준다 |
