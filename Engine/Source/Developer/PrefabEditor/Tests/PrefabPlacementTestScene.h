@@ -418,7 +418,8 @@ struct EditorSide {
         desc.world = world.Get();
         desc.cache = &cache;
         desc.configuration = ClassDefaultsConfiguration::Editor;
-        auto made = PrefabWorld::Create(scene.env.allocator, desc);
+        auto made = PrefabWorld::Create(
+            prefabAllocator != nullptr ? *prefabAllocator : scene.env.allocator, desc);
         if (!made) {
             return false;
         }
@@ -500,6 +501,8 @@ struct EditorSide {
     PlacementScene& scene;
     PrefabArchetypeCache cache;
     UniquePtr<World> world;
+    // Start 전에 두면 PrefabWorld가 이것을 쓴다(할당 실패 시험). EditorSide보다 오래 산다.
+    Allocator* prefabAllocator = nullptr;
     UniquePtr<PrefabWorld> prefabs;
     PrefabEditorArchetypes source;
     UniquePtr<PrefabLevelPlacements> placements;
