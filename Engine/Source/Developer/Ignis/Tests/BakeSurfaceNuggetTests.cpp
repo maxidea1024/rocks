@@ -282,8 +282,10 @@ TEST(BakeSurfaceNugget_MatchesRecordedKeys) {
 
 #if ROCKS_ARCH_X64
     // 빈 값이면 지금 값을 찍고 실패한다.
-    constexpr StringView RecordedRevision = "";
-    constexpr StringView RecordedKeys = "";
+    constexpr StringView RecordedRevision =
+        "fca1907df09724452575531aea38c28b24bc66bc848883e6a332058616151712";
+    constexpr StringView RecordedKeys =
+        "cf0aaf674b0115fde5e326aad32f30ff70dfdb6a2ea07fa5e9975ab08c146894";
     const auto matches = [](const char* what, const ContentHash& value,
                             StringView recorded) noexcept {
         char hash[ContentHash::HexBytes + 1];
