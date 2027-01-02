@@ -419,7 +419,7 @@ internal static partial class ModuleMetaTests
             }
 
             arguments.AddRange(MetaCompilerArguments.FrontEndArguments());
-            return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: MetaTests.ProbeTimeout));
+            return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, TimeLimit: MetaTests.ProbeTimeLimit));
         }
 
         public void Dispose() => temporary.Dispose();

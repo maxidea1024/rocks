@@ -11,6 +11,9 @@ namespace Rocks.Build.Cli;
 /// </summary>
 public static class ShaderParameterRunner
 {
+    // 모듈 하나를 생성하는 실행의 제한이다. 일하는 중이면 기준 시간을 넘겨도 끊지 않는다(Docs/Design/UnityBuildPch.ko.md 13.1절).
+    private static readonly ProcessTimeLimit GeneratorTimeLimit = new(TimeSpan.FromMinutes(5), Idle: TimeSpan.FromMinutes(5), Maximum: TimeSpan.FromMinutes(30));
+
     /// <summary>
     /// plan의 셰이더 파라미터 모듈마다 생성한다. 반환값은 0(성공 또는 모듈 없음) 또는 MetaCompiler 종료 코드(진단을 출력함)다. gameProject가 참이면
     /// 플러그인이 아닌 모듈의 가상 루트가 /Project다(아니면 /Engine). 플러그인 모듈은 /Plugin/&lt;이름&gt;이다. session이 있으면 모듈마다 시간·자원을
@@ -121,7 +124,7 @@ public static class ShaderParameterRunner
             string response = MetadataActions.WriteResponseFile(Path.Combine(metadata, run.Name + ".shader-parameters.rsp"), arguments.Skip(1));
             long moduleStart = System.Diagnostics.Stopwatch.GetTimestamp();
             ProcessResult generated = await ProcessRunner.RunAsync(new("dotnet", [compilerTool, response], context.RootDirectory, toolchain.Environment,
-                Timeout: TimeSpan.FromMinutes(3), MeasureUsage: session is not null), cancellationToken);
+                TimeLimit: GeneratorTimeLimit, MeasureUsage: session is not null), cancellationToken);
             TimeSpan elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(moduleStart);
             Console.Write(generated.StdOut);
             Console.Error.Write(generated.StdErr);
