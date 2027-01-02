@@ -83,6 +83,7 @@ internal static class FileIdentityTests
         foreach (string? path in spellings)
         {
             Check(PathProbe.IsFile(path) == File.Exists(path) && PathProbe.IsDirectory(path) == Directory.Exists(path), $"path probe of '{path}'");
+            Check(path is null || !PathProbe.IsPlainEntry(path) || IsPlain(path), $"a plain entry is there and is no link: '{path}'");
         }
 
         if (OperatingSystem.IsWindows())
@@ -103,7 +104,23 @@ internal static class FileIdentityTests
         Check(!PathProbe.IsFile(file), "a deleted file is gone");
         Directory.CreateDirectory(file);
         Check(PathProbe.IsDirectory(file) && !PathProbe.IsFile(file), "a folder in the place of the file is seen");
+        if (OperatingSystem.IsWindows() && PathProbe.TryStat(child, out _))
+        {
+            Check(PathProbe.IsPlainEntry(child), "an existing folder is known without opening it");
+        }
+
+        string made = Path.Combine(folder, "made", "inner");
+        PathProbe.EnsureDirectory(made);
+        PathProbe.EnsureDirectory(made);
+        Check(Directory.Exists(made), "a missing folder is made with its parents and an existing one is kept");
         pass("path probe: the answers match File.Exists and Directory.Exists for every spelling");
+    }
+
+    // 있고 링크가 아닌가를 .NET에 묻는다.
+    private static bool IsPlain(string path)
+    {
+        FileSystemInfo entry = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        return entry.Exists && entry.ResolveLinkTarget(returnFinalTarget: false) is null;
     }
 
     // 폴더 연결은 권한 없이 만들 수 있다. 가리키는 폴더가 없어져도 .NET과 같은 답이어야 한다.
@@ -124,6 +141,7 @@ internal static class FileIdentityTests
         foreach (string path in new[] { "to child", "to child/inside.txt", "to child/missing.txt", "to gone", "to gone/inside.txt" }.Select(name => Path.Combine(folder, name.Replace('/', '\\'))))
         {
             Check(PathProbe.IsFile(path) == File.Exists(path) && PathProbe.IsDirectory(path) == Directory.Exists(path), $"path probe through a junction: '{path}'");
+            Check(!PathProbe.IsPlainEntry(path) || IsPlain(path), $"a plain entry through a junction: '{path}'");
         }
 
         Check(PathProbe.IsFile(Path.Combine(folder, "to child", "inside.txt")) && !PathProbe.IsFile(Path.Combine(folder, "to gone", "inside.txt")), "files through junctions");
