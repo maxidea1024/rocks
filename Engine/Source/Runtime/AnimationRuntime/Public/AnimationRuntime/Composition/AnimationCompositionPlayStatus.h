@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/Composition/BlendEasing.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBlendPhase.h>
 #include <Core/Text/Name.h>
@@ -20,6 +21,8 @@ struct AnimationCompositionPlayStatus {
     bool reachedEnd = false;
     // 끝에서 스스로 블렌드 아웃하는지다(재생할 때 덮어쓴 값, 없으면 에셋 값).
     bool autoBlendOut = true;
+    // 시간을 따르는 재생이다(6.12절). 없으면 null이다.
+    AnimationCompositionHandle leader;
     float weight = 0.0f;
 
     // 아래는 마지막으로 시작한 블렌드다. AnimationCompositionPlayResume으로 옮기면 같은 가중이

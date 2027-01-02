@@ -27,7 +27,7 @@ namespace rocks {
 // - instances: (key, subIndex, lod), allocations: instance 번호
 // - lights·importanceVolumes·densityVolumes·portals: key(LightBakeKeyLess)
 // - materialSurfaces: materialCombos와 같은 번호(길이도 같다)
-// - instanceSurfaces: (instance, section). 인스턴스 공간 조합을 쓰는 section마다 정확히 하나다
+// - instanceSurfaces: (instance, section). 인스턴스 공간 채널이 있는 조합을 쓰는 section마다 하나다
 // 같은 정렬 키는 둘 있을 수 없다. 검사는 ValidateBakeScene이다.
 //
 // - shadowChannels: lights와 같은 번호(길이도 같다). AssignShadowChannels가 만든다

@@ -48,6 +48,8 @@ struct SandboxGame {
     bool showcaseRecolor = false;
     // 기본 맵의 정육면체에 디버그 글자를 띄운다(`--debug-text` — EngineRuntime 45.10절).
     bool debugText = false;
+    // 기본 맵의 화면에 글자와 도형을 바로 그린다(`--screen-canvas` — ScreenCanvasSample.h).
+    bool screenCanvas = false;
     // null이 아니면 기본 맵에 월드 패널 견본을 놓고 그 컴포넌트를 여기에 적는다(`--world-panel` —
     // SandboxWorldPanel.h). 호스트가 소유하고 게임보다 오래 산다.
     rocks::ObjectHandle* worldPanel = nullptr;

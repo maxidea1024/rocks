@@ -215,6 +215,26 @@ Plume의 쓰임(PU11a3)은 이렇다: 연결된 컬렉션마다 `AddObserver` �
 
 **렌더 상수(PCV2).** 9.9절이다.
 
+**Sparks(PCV3).** UE는 Blueprint에 `UKismetMaterialLibrary`의 `Set`·`GetScalarParameterValue`, `Set`·`GetVectorParameterValue`를 준다(`Engine/Classes/Kismet/KismetMaterialLibrary.h:30–42`). Rocks는 모듈 `ScriptRendering`이 `World.Rendering`에 host 정의 함수로 준다([RenderTargetTexture 13장](../RenderTargetTexture/07-Sparks.ko.md)과 같은 bridge).
+
+| 함수 | C++ |
+|---|---|
+| `SetCollectionScalar(collection: ParameterCollection, name: string, value: float)` | `SetScalar` |
+| `SetCollectionVector(collection: ParameterCollection, name: string, value: Color)` | `SetVector` |
+| `GetCollectionScalar(collection: ParameterCollection, name: string): float?` | `Use`, `GetScalar` |
+| `GetCollectionVector(collection: ParameterCollection, name: string): Color?` | `Use`, `GetVector` |
+| `ResetCollection(collection: ParameterCollection)` | `ResetValues` |
+| `IsCollectionReady(collection: ParameterCollection): bool` | `Use`, `State` |
+
+- **대상은 스크립트의 World다.** 다른 World의 값은 바꾸지 않는다. 렌더 연결이 없는 전용 서버에서도 값을 읽고 바꾼다.
+- **읽는 중.** `Set`은 적어 두고 성공이다. `Get`은 null이고 `IsCollectionReady`는 거짓이며 Warning이 없다. 정상인 상태이기 때문이다. 셋 다 쓰지 않은 컬렉션이면 읽기를 시작한다. 스크립트는 `?? 기본값`으로 쓰거나 `IsCollectionReady`를 기다린다. UE는 에셋이 늘 메모리에 있어 이 상태가 없다.
+- **실패.** 하지 못한 부름은 원인 Warning 한 줄이고 `Get`은 null이다(RTD14와 같다). 없는 이름, 다른 종류, 빈 이름, 읽지 못한 컬렉션이 여기에 든다. UE의 `Get`은 없는 이름에 0을 준다. 0은 쓸 수 있는 값이라 null로 가른다.
+- **`IsCollectionReady`와 실패.** 읽기를 시작하지 못한 그 부름만 Warning이다. 이미 실패한 컬렉션은 거짓만 준다. 프레임마다 묻는 함수라서 되풀이해 알리거나 다시 읽지 않는다. 읽지 못한 원인은 subsystem이 Error로 한 번 남긴다. 에셋 관리자가 없는 World는 컬렉션의 상태가 남지 않아 부를 때마다 알린다.
+- **`ParameterCollection`에 `ScriptType`을 붙인다.** 스크립트 필드와 `Asset(...)`에 쓸 수 있는 타입이 된다.
+- **알림은 주지 않는다.** UE도 값이 바뀐 알림(`OnScalarParameterUpdated`)은 C++에만 있다. host 정의 이벤트의 인자는 객체와 엔진 struct뿐이라 컬렉션과 이름을 넘길 수도 없다. 스크립트는 필요한 때 `Get`으로 읽는다.
+
+시험: 읽기 전의 `Set`과 `Get`(Warning 없음, 읽은 뒤 적용), 지금 값과 되돌리기, 렌더 연결이 있을 때와 없을 때, 없는 이름·다른 종류·빈 이름의 `Set`과 `Get`, 읽을 수 없는 World, `EveryHostMember.spark`의 모든 함수 링크.
+
 **시험(PCV1).** 기본값(base 둘, 가까운 override), `Get`이 덮은 기본값을 돌려줌, 이름이 겹치는 base와 자식(값과 판 번호), 한 컬렉션 안의 겹친 이름, 오류(인자, 없는 이름, 다른 종류, 다른 pool, manager 없음, World가 끝난 뒤), 같은 값·NaN·기본값과 같은 첫 값의 알림 없음, 읽기 전에 적은 값(순서, 없는 이름, 다른 종류, 지우기), 상주한 에셋의 첫 `Use`와 첫 `Set`(알림 하나), 읽기 실패와 다시 읽기(적어 둔 값이 남음, `Failed` 한 번), World 둘의 값이 따로임, 알림 안의 Set·Add·자기 Remove·다른 컬렉션 Use, 다시 저장(값 유지, 없어진 이름, 기본값만 바뀜, base만 바뀜, 그대로면 알림 없음, 새 판 실패), World가 먼저 끝난 뒤 온 통지, 미리보기 World에 있음.
 
 ### 9.9 컬렉션의 렌더 상수(PCV2)
@@ -269,7 +289,25 @@ World 값(9.8절)을 머티리얼이 읽게 한다.
 - 보내기: 쓰지 않은 컬렉션은 없음, 첫 `Ready`, 여러 번 바꾼 값은 마지막 하나, 같으면 없음, 거절된 packet 뒤 다시 보냄, 다시 저장 뒤 새 서명.
 - 불투명도: 컬렉션을 읽는 머티리얼의 테이블만 장면의 것.
 - 다시 저장: 배치가 낡은 새 판은 버리고 지금 판이 남음, 다시 쿠킹한 판은 바꿈.
-- 그리기(Sandbox 장면 94, PCV4): 기본값 색, World 값 색, 값을 바꾼 다음 프레임, 컬렉션 둘, 정점 셰이더가 읽는 컬렉션, 후처리, 광원 함수, 부피 안개, 이종 부피, 구름, 광선이 맞은 재질(`OpenMaterialComputePass`, `RayMaterialDispatch`). 머티리얼 셰이더는 쿠킹해야 생기므로 단위 시험이 아니라 쿠킹 장면으로 본다. WARP가 광선 pass를 돌리지 못하면 실제 GPU에서 본다.
+- 그리기: 아래의 Sandbox 장면 `PC`. 머티리얼 셰이더는 쿠킹해야 생기므로 단위 시험이 아니라 쿠킹 장면으로 본다. WARP가 광선 pass를 돌리지 못하면 실제 GPU에서 본다.
+
+**Sandbox 장면 `PC`(PCV4, 장면 번호 94).** 컬렉션으로 칠하고 민 그림을, 같은 값을 상수로 적은 머티리얼의 그림과 프레임마다 견준다. 물체와 기준 그림은 장면 `CP`(Renderer 58.9절)의 것을 쓴다.
+
+- 에셋은 `/Game/Collections`에 둔다. 컬렉션 둘(`PC_Tint`의 벡터 `Tint`, `PC_Motion`의 스칼라 `Lift`)과 머티리얼 넷(표면, Volume, 광원 함수, 후처리)이다. 두 컬렉션은 크기가 다르고, 읽지 않는 파라미터의 값은 -300이다. 칸이나 컬렉션이 어긋나면 그림이 크게 달라진다. 소스와 임포트 명령은 `Sources/Collections/make_collections.py`가 만든다.
+- 렌더러에 주는 기본값은 쿠킹한 컬렉션을 `FlattenParameterCollection`으로 펼친 것이다. World 값은 `parameterCollectionUpdates`로 바로 보낸다. 컴포넌트에서 packet까지는 9.8절과 9.9절의 시험이 본다.
+
+| 부분 | 읽는 곳 | 경로 |
+|---|---|---|
+| 메시(보통, 묶음, 스플라인, 스킨), Polyte, 지형 | 픽셀과 정점 셰이더, 그림자 깊이 | 둘 다(Polyte는 Deferred) |
+| 이종 볼륨, 안개, 구름 | 볼륨 compute와 픽셀 셰이더 | 둘 다(이종 볼륨은 Deferred). 구름은 원근 view만 |
+| 광선 | 광선이 맞은 재질의 확산색과 정점 변위 | Deferred, 광선을 쏘는 장치 |
+| 광원 함수, 후처리 | 광원 함수 atlas, 후처리 pass | 둘 다 |
+
+- 표면과 광선의 프레임: (1)(2) 기본값, (3) World가 높이를 바꿈, (4) World가 색을 바꿈, (5) 색을 기준의 값으로 되돌림. (4)만 기준과 다르다. 기본값과 World 값이 모두 상수와 같은지 이렇게 본다.
+- 나머지 부분의 기본값은 기준과 다르다. World가 (1)부터 기준의 값을 보내고 (4)에 바꾼다. 광원 함수와 후처리는 (5)에 되돌린다. 안개와 볼륨과 구름은 앞 프레임의 이력을 섞으므로 되돌리지 않고 (5)에서 다른지만 본다.
+- 컬렉션이 민 정점은 velocity를 쓰지 않는다(이전 위치도 지금 값으로 구한다). 변환을 옮긴 기준과 다르므로 견주지 않고, 메시와 Polyte에서 움직인 화소가 없는지 본다.
+- 그림자 atlas는 모든 프레임에서 기준과 같다. 그림자 캐시가 낡은 모양을 남기지 않는지 이것으로 본다. 다시 그린 그림자 view의 수를 적어 프레임마다 값을 바꾸는 비용을 본다.
+- UI 머티리얼의 칸은 World 값이 UI에 닿는 PCV2b3과 함께 더한다. 그 앞의 UI는 기본값만 읽고, 그것은 `UiMaterialTable` 시험과 미리보기가 본다.
 
 ### 9.10 UI 머티리얼이 읽는 컬렉션(PCV2b)
 
@@ -320,6 +358,6 @@ World 값(9.8절)을 머티리얼이 읽게 한다.
 - 범위: 값 교체, 같은 값은 다시 만들지 않음, 해제한 범위는 기본값, 두 World의 값이 섞이지 않음, 할당 실패 뒤 옛 값 유지.
 - 다시 그리기: 읽는 컬렉션이 바뀐 창만 다시 제출(텍스처가 바뀌지 않은 프레임), 읽지 않는 컬렉션은 제출하지 않음, 범위를 해제한 뒤 다시 제출.
 - 보내기: 첫 `Ready`, 바뀐 것만, World가 사라지면 해제.
-- 그리기: Sandbox 장면 94에 UI 머티리얼 칸을 더한다(PCV4와 함께).
+- 그리기: Sandbox 장면 `PC`(9.9절)에 UI 머티리얼 칸을 더한다(b3과 함께).
 
 **나누는 순서.** PCV2b1 desc와 표의 기본값, 미리보기 → PCV2b2 범위와 명령 묶기 → PCV2b3 World 값 보내기와 다시 그리기. b1만으로 컬렉션을 읽는 UI 머티리얼이 기본값으로 보인다.
