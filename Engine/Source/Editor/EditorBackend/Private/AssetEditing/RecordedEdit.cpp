@@ -1,11 +1,13 @@
 #include "ContentNoticeStep.h"
 #include "PackageWritable.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/Transactions/ObjectCapture.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/ObjectRegistry.h>
 
@@ -122,6 +124,75 @@ Result<void> EditRecorded(TransactionHistory& history, EditorPackageSet& package
     if (auto ended = history.End(begun.Value()); !ended) {
         Log::Error(LogEditorBackend, "The transaction '{Title}' could not be closed ({Error})",
                    title, ErrorCodeName(ended.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditInsideTransaction(TransactionHistory& history, EditorPackageSet& packages,
+                                   StringView title, Span<const ObjectHandle> objects,
+                                   const RecordedWrite& write, bool* reverted) noexcept {
+    if (reverted != nullptr) {
+        *reverted = true;
+    }
+
+    if (objects.IsEmpty() || !write.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto entered = history.CheckStructuralEntry(); !entered) {
+        return entered;
+    }
+
+    if (auto writable = detail::CheckPackagesWritable(packages, objects); !writable) {
+        return writable;
+    }
+
+    auto notice = UniquePtr<ContentNoticeStep>::TryMake(history.Registry().ObjectAllocator());
+    if (!notice) {
+        return Result<void>::Failure(notice.Error());
+    }
+
+    // 실패하면 이 객체들만 되쓰도록 고치기 전의 값을 떠 둔다.
+    Array<ObjectCapture> captures(history.GetAllocator());
+    for (const ObjectHandle object : objects) {
+        ObjectCapture capture;
+        if (auto captured = history.CaptureObject(object, capture); !captured) {
+            return captured;
+        }
+
+        if (auto added = captures.TryPushBack(Move(capture)); !added) {
+            return added;
+        }
+    }
+
+    auto done = write.Execute();
+    if (done) {
+        done = history.RecordCaptured(history.OpenId(), captures.View());
+    }
+
+    if (!done) {
+        auto restored = history.RevertCaptured(captures.View(), title);
+        const bool isRestored = restored && restored.Value().objects.failed == 0;
+        if (!isRestored) {
+            Log::Error(
+                LogEditorBackend, "The failed edit '{Title}' could not be reverted ({Error})",
+                title,
+                ErrorCodeName(restored ? restored.Value().objects.firstError : restored.Error()));
+        }
+
+        if (reverted != nullptr) {
+            *reverted = isRestored;
+        }
+
+        return done;
+    }
+
+    // 값은 이미 기록됐다. 알리지 못하면 화면이 늦게 따라올 뿐이다.
+    UniquePtr<StructuralStep> step = Move(notice.Value());
+    if (auto told = history.RecordStructural(step); !told) {
+        Log::Warning(LogEditorBackend, "The edit '{Title}' could not be announced ({Error})", title,
+                     ErrorCodeName(told.Error()));
     }
 
     return Result<void>::Success();

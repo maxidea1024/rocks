@@ -141,7 +141,7 @@ public:
 
 } // namespace
 
-// 열린 동안: 진입 검사·Begin·Undo·Reset·장벽·DetachSelection이 Busy, 겹쳐 열기 Busy, 통지 없음,
+// 열린 동안: 진입 검사·Begin·Undo·Reset·장벽·DetachSteps가 Busy, 겹쳐 열기 Busy, 통지 없음,
 // RequestReset은 예약만. 닫으면 예약된 비우기가 돌고 HistoryChanged가 한 번 나간다.
 TEST(ObjectReplaceScope_BlocksHistoryWhileOpen) {
     SystemAllocator allocator;
@@ -172,7 +172,7 @@ TEST(ObjectReplaceScope_BlocksHistoryWhileOpen) {
             CHECK(ErrorOf(history.Reset()) == ErrorCode::Busy);
             CHECK(ErrorOf(history.PushUndoBarrier()) == ErrorCode::Busy);
             CHECK(ErrorOf(history.PopUndoBarrier()) == ErrorCode::Busy);
-            CHECK(ErrorOf(history.DetachSelection(document.Selection())) == ErrorCode::Busy);
+            CHECK(ErrorOf(history.DetachSteps(&document.Selection())) == ErrorCode::Busy);
             CHECK(ErrorOf(history.BeginObjectReplace()) == ErrorCode::Busy);
             ObjectReplaceScope nested(history);
             CHECK(!nested.IsOpen());

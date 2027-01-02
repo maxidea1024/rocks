@@ -76,6 +76,7 @@ namespace rocks::editor {
 class AssetEditorWindow;
 class EditCommands;
 class EditDocument;
+class MeshEditorExtensions;
 class MeshLodImport;
 enum class MeshLodImportMode : uint8;
 class InspectorAssetEntryBox;
@@ -151,6 +152,8 @@ public:
         AssetEditorWindow* window = nullptr;
         // 창의 미리보기 값이다(고른 LOD를 여기에 둔다 — Release까지 산다).
         MeshPreviewState* preview = nullptr;
+        // 메시를 고치기 전에 알릴 확장들이다(Docs/Design/MeshModeling 3.4절 — 없어도 된다).
+        MeshEditorExtensions* extensions = nullptr;
     };
 
     explicit MeshDetailsLayout(Allocator& allocator) noexcept;
@@ -1256,6 +1259,7 @@ private:
     EditDocument* document_ = nullptr;
     ObjectHandle mesh_{};
     MeshEditTarget target_;
+    MeshEditorExtensions* extensions_ = nullptr;
     bool started_ = false;
     bool reductionAvailable_ = false;
     MeshLodImport* lodImport_ = nullptr;

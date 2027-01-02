@@ -5,6 +5,7 @@
 #include "MeshPreviewState.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Move.h>
 
 // 메시 편집기 창의 미리보기 값이다(Docs/Design/MeshEditor 13.2절 MXD32).
 namespace rocks::editor {
@@ -12,7 +13,19 @@ namespace rocks::editor {
 MeshPreviewState::MeshPreviewState(Allocator& allocator) noexcept : changed_(allocator) {
 }
 
+void MeshPreviewState::SetLodHeld(Delegate<bool()>&& held) noexcept {
+    held_ = Move(held);
+}
+
+bool MeshPreviewState::IsHeldFrom(MeshSectionRef section) const noexcept {
+    return section.lod != DrawnLod() && !CanChangeLod();
+}
+
 void MeshPreviewState::SetLod(int32 lod) noexcept {
+    if (!CanChangeLod()) {
+        return;
+    }
+
     const int32 next = lod < AutoLod ? AutoLod : lod;
     Change(next, MarksOnLod(DrawnLodOf(next, minimumLod_)));
 }
@@ -29,12 +42,12 @@ void MeshPreviewState::SetMinimumLod(uint32 lod) noexcept {
 
 void MeshPreviewState::KeepLodBelow(uint32 count) noexcept {
     if (lod_ != AutoLod && static_cast<uint32>(lod_) >= count) {
-        SetLod(AutoLod);
+        Change(AutoLod, MarksOnLod(DrawnLodOf(AutoLod, minimumLod_)));
     }
 }
 
 void MeshPreviewState::HighlightSection(MeshSectionRef section) noexcept {
-    if (section.lod < minimumLod_) {
+    if (section.lod < minimumLod_ || IsHeldFrom(section)) {
         return;
     }
 
@@ -48,7 +61,7 @@ void MeshPreviewState::HighlightSection(MeshSectionRef section) noexcept {
 }
 
 void MeshPreviewState::PickSection(MeshSectionRef section) noexcept {
-    if (section.lod < minimumLod_) {
+    if (section.lod < minimumLod_ || IsHeldFrom(section)) {
         return;
     }
 
@@ -63,7 +76,7 @@ void MeshPreviewState::PickSection(MeshSectionRef section) noexcept {
 }
 
 void MeshPreviewState::IsolateSection(MeshSectionRef section) noexcept {
-    if (section.lod < minimumLod_) {
+    if (section.lod < minimumLod_ || IsHeldFrom(section)) {
         return;
     }
 

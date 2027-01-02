@@ -57,7 +57,8 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
          .state = state.Value(),
          .window = args.window,
          .shaper = args.shaper,
-         .platform = args.platform});
+         .platform = args.platform,
+         .extensions = args.extensions});
     if (started && args.editCommands != nullptr) {
         started = import.Value()->Start({.document = args.document,
                                          .commands = args.editCommands,
@@ -65,7 +66,8 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
                                          .state = state.Value(),
                                          .assets = args.assets,
                                          .readers = args.readers,
-                                         .window = args.window});
+                                         .window = args.window,
+                                         .extensions = args.extensions});
     }
 
     if (started) {

@@ -6,6 +6,7 @@
 #include "MeshDetailsLayout.h"
 #include "MeshDetailsStoredGroupNames.h"
 #include "MeshFileImport.h"
+#include "Extensions/MeshEditorExtensions.h"
 
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -187,6 +188,10 @@ bool MeshDetailsLayout::EditSkeletalLods(StringView title, const SkeletalLodWrit
 }
 
 bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
+    if (extensions_ != nullptr && !extensions_->BeforeMeshEdit("Apply Changes")) {
+        return false;
+    }
+
     Array<SkeletalMeshLodChange> changes(allocator_);
     for (const StagedSettings& staged : stagedSettings_) {
         SkeletalMeshLodChange change;

@@ -36,6 +36,7 @@ class EditCommands;
 class EditDocument;
 class EditorAssetSession;
 class EditorCommands;
+class MeshEditorExtensions;
 
 // 스킨 메시 창의 morph target 도구 묶음이다(Docs/Design/MeshEditor 17.10절): 상태, 편집, 파일에서
 // 넣기, Morph Target Previewer 탭. 창이 하나를 갖는다. UI 스레드 전용이다.
@@ -65,6 +66,8 @@ public:
         AssetEditorWindow* window = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         // 가중치가 바뀌어 미리보기를 다시 그려야 할 때 부른다.
+        // 메시를 고치기 전에 알릴 확장들이다(Docs/Design/MeshModeling 3.4절 — 없어도 된다).
+        MeshEditorExtensions* extensions = nullptr;
         Delegate<void()> requestRedraw{};
         // 클립보드다. 시험이 바꾼다.
         ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,

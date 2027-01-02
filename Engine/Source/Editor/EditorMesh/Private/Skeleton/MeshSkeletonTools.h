@@ -86,6 +86,8 @@ public:
         SharedPtr<SkeletonPoseSource> poseSource{};
         // 참을 돌려주는 동안 미리보기에 본 자세를 넣지 않는다(천을 칠하는 동안).
         Delegate<bool()> posePaused{};
+        // 참을 돌려주는 동안 소켓을 고칠 수 없다(메시 도구가 켜진 동안).
+        Delegate<bool()> editsBlocked{};
         // Details 탭이 소켓과 함께 보일 커브다. 없어도 된다.
         SharedPtr<CurveInfoState> curves{};
         SharedPtr<CurveInfoEdits> curveEdits{};

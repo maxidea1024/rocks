@@ -37,7 +37,7 @@ public:
     // 오류: allocator 오류나, 아래의 경우에 InvalidArgument다. 실패하면 메시는 그대로다(잡아 둔
     // 용량만 늘 수 있다).
     // - 기록한 자리의 지금 값이 before와 다르다.
-    // - 켜 둔 층이 before와 다르다. 위치만 바꾼 기록도 마찬가지다.
+    // - 켜 둔 층이나 층의 이름이 before와 다르다. 위치만 바꾼 기록도 마찬가지다.
     // - 기록하지 않은 자리와 어긋난다. 이미 이어진 두 정점을 또 잇거나, 코너의 원소가 삼각형과 다른
     //   정점에 있거나, 없앨 층에 기록하지 않은 값이 있거나, 켤 층의 값을 둘 요소가 없는 경우다.
     Result<void> Apply(DynamicMesh& mesh) const noexcept;
@@ -52,6 +52,9 @@ public:
 
     // 정점의 위치와 속성 말고도 바뀌는지다. 거짓이면 적용해도 TopologyVersion이 그대로다.
     bool ChangesTopology() const noexcept;
+
+    // 이 기록이 쥔 byte다. 비었으면 0이다. 되돌리기 목록이 메모리의 상한을 셀 때 쓴다.
+    usize ByteSize() const noexcept;
 
 private:
     // 아래는 모두 MeshChange.cpp에 있다.

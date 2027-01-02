@@ -257,10 +257,19 @@ Result<void> RemapMaterials(const Array<int32>& map, Span<const uint32> previous
     return Result<void>::Success();
 }
 
-// 원본 LOD lod를 input으로 만들거나(lod == LOD 수) 바꾼다. 따로 넣은 LOD(1 이상)와 LOD 0의 형상만
-// 바꾸기가 함께 쓴다. 둘의 차이는 축소 설정과 파일 기록뿐이다(LOD 0은 둘 다 그대로다).
+// 새 원본이 어디서 왔는지다.
+enum class LodSourceOrigin : uint8 {
+    File,
+    // 편집기가 있는 원본을 고쳤다. 축소 설정과 파일 기록이 그대로다.
+    Edit,
+};
+
+// 원본 LOD lod를 input으로 만들거나(lod == LOD 수) 바꾼다. 따로 넣은 LOD(1 이상), LOD 0의 형상만
+// 바꾸기, 편집기에서 고치기가 함께 쓴다. 차이는 축소 설정과 파일 기록뿐이다(LOD 0의 형상 바꾸기는
+// 둘 다 그대로다).
 Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& context, uint32 lod,
-                              MeshLodImportInput&& input, Array<LostClothBinding>& lost) noexcept {
+                              LodSourceOrigin origin, MeshLodImportInput&& input,
+                              Array<LostClothBinding>& lost) noexcept {
     Allocator& allocator = context.registry.ObjectAllocator();
     Array<int32> slots(allocator);
     if (auto matched = mesh_import::EnsureGroupSlots(context, mesh.materialSlots, input.groups,
@@ -364,17 +373,19 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
         return mapped;
     }
 
-    const bool base = lod == 0;
-    if (!base) {
-        mesh_import::DisableSkeletalReduction(target.reduction, lod);
-        target.importFile = Move(input.file);
+    if (origin == LodSourceOrigin::File) {
+        if (lod != 0) {
+            mesh_import::DisableSkeletalReduction(target.reduction, lod);
+            target.importFile = Move(input.file);
+        }
+
+        target.importedWithBase = lod == 0;
     }
 
     target.hasSource = true;
     target.source = Move(input.source);
     target.hasBakedSource = false;
     target.bakedSource = MeshSourceData(allocator);
-    target.importedWithBase = base;
     KeepMorphFiles(target.morphFiles, input.keptMorphs);
     target.lodMaterialMap = Move(materialMap);
     mesh_sections::RenumberSections(target.sectionsToPrioritize, previousOf.View());
@@ -409,7 +420,17 @@ Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh, const MeshLodImportContex
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    return ReplaceLodSource(mesh, context, lod, Move(input), lost);
+    return ReplaceLodSource(mesh, context, lod, LodSourceOrigin::File, Move(input), lost);
+}
+
+Result<void> EditSkeletalMeshLodSource(SkeletalMesh& mesh, const MeshLodImportContext& context,
+                                       uint32 lod, MeshLodImportInput&& input,
+                                       Array<LostClothBinding>& lost) noexcept {
+    if (lod >= mesh.sourceLods.Size() || !mesh.sourceLods[lod].hasSource) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return ReplaceLodSource(mesh, context, lod, LodSourceOrigin::Edit, Move(input), lost);
 }
 
 Result<uint32> PrepareSkeletalGeometry(const MeshSource& previous, MeshSource& source) noexcept {
@@ -424,7 +445,9 @@ Result<void> ImportSkeletalGeometry(SkeletalMesh& mesh, const MeshLodImportConte
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto replaced = ReplaceLodSource(mesh, context, 0, Move(input), lost); !replaced) {
+    if (auto replaced =
+            ReplaceLodSource(mesh, context, 0, LodSourceOrigin::File, Move(input), lost);
+        !replaced) {
         return replaced;
     }
 

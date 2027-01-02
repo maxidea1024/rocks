@@ -33,6 +33,7 @@ namespace rocks::editor {
 
 class AssetEditorWindow;
 class EditorAssetSession;
+class MeshEditorExtensions;
 struct MeshFile;
 
 // 스킨 메시 편집기 창 하나의 Reimport Content다(Docs/Design/MeshEditor 11.4절 — UE "Reimport
@@ -68,6 +69,8 @@ public:
         AssetEditorWindow* window = nullptr;
         // 기본 원본의 파일을 아는 재임포트다. null이면 기본 원본이 없는 것으로 본다.
         const AssetWindowReimport* reimport = nullptr;
+        // 메시를 고치기 전에 알릴 확장들이다(Docs/Design/MeshModeling 3.4절 — 없어도 된다).
+        MeshEditorExtensions* extensions = nullptr;
     };
 
     // 메시가 적은 내용 원본의 상태다.
@@ -164,6 +167,7 @@ private:
 
     Allocator& allocator_;
     MeshEditTarget target_;
+    MeshEditorExtensions* extensions_ = nullptr;
     EditDocument* document_ = nullptr;
     EditorAssetSession* assets_ = nullptr;
     const MeshFileReaderRegistry* readers_ = nullptr;

@@ -199,7 +199,8 @@ struct PreviewWindow {
     PreviewWindow(Scene& scene, MeshEditorKind kind, editor::PreviewWorldHost* worlds,
                   editor::EditorCommands* commands = nullptr, InspectorDetails* inspector = nullptr,
                   editor::AssetEditorWindow* notices = nullptr,
-                  editor::MenuRegistry* menus = nullptr) noexcept
+                  editor::MenuRegistry* menus = nullptr,
+                  const editor::MeshEditorExtensionRegistry* meshExtensions = nullptr) noexcept
         : extensions(scene.allocator) {
         auto details = extensions.RegisterAssetDetails(
             inspector != nullptr ? inspector->Extension() : EmptyDetails(scene.allocator));
@@ -221,7 +222,10 @@ struct PreviewWindow {
         args.preview.commands = commands;
         args.preview.menus = menus;
         args.window = notices;
-        if (made.Value()->Build({.kind = kind, .editor = &args, .extensions = &extensions})) {
+        if (made.Value()->Build({.kind = kind,
+                                 .editor = &args,
+                                 .extensions = &extensions,
+                                 .meshExtensions = meshExtensions})) {
             window = Move(made.Value());
         }
     }
