@@ -174,23 +174,6 @@ PlumeSpawnRequest ReadSpawnRequest(const PlumeDataSetLayout& layout, const Parti
     return request;
 }
 
-PlumeScriptInputSources InstanceSources(PlumeSystemInstance& instance,
-                                        const PlumeEngineFrame& frame,
-                                        Span<const int32> userIndices,
-                                        Span<uint8> userWarnings) noexcept {
-    PlumeScriptInputSources sources;
-    sources.frame = &frame;
-    sources.previousFrame = &instance.PreviousFrame();
-    sources.users = &instance.Users();
-    sources.userIndices = userIndices;
-    sources.userWarnings = userWarnings;
-    instance.RefreshCollectionSources();
-    sources.collections = instance.collectionSources_.View();
-    sources.collectionReads = instance.collectionReads_.View();
-    sources.tileOrigin = instance.users_.LwcTileOrigin();
-    return sources;
-}
-
 } // namespace
 
 PlumeSystemBatch::PlumeSystemBatch() noexcept
@@ -541,6 +524,23 @@ Result<void> PlumeSystemBatch::InitializeUsers(PlumeSystemInstance& instance) no
 
     PlumeResolveUserIndices(*compiled_, users, instance.userIndices_.View());
     return Result<void>::Success();
+}
+
+PlumeScriptInputSources PlumeSystemBatch::InstanceSources(PlumeSystemInstance& instance,
+                                                          const PlumeEngineFrame& frame,
+                                                          Span<const int32> userIndices,
+                                                          Span<uint8> userWarnings) noexcept {
+    PlumeScriptInputSources sources;
+    sources.frame = &frame;
+    sources.previousFrame = &instance.PreviousFrame();
+    sources.users = &instance.Users();
+    sources.userIndices = userIndices;
+    sources.userWarnings = userWarnings;
+    instance.RefreshCollectionSources();
+    sources.collections = instance.collectionSources_.View();
+    sources.collectionReads = instance.collectionReads_.View();
+    sources.tileOrigin = instance.users_.LwcTileOrigin();
+    return sources;
 }
 
 Result<void> PlumeSystemBatch::BindInstanceCollections(

@@ -189,6 +189,12 @@ private:
     Result<void>
     BindInstanceCollections(PlumeSystemInstance& instance,
                             Span<const SharedPtr<PlumeCollectionStore>> stores) noexcept;
+    // 인스턴스 하나의 채우기 근원이다(엔진 값·User·인스턴스 행·컬렉션 — 컬렉션 근원 byte를 먼저
+    // 정한다).
+    static PlumeScriptInputSources InstanceSources(PlumeSystemInstance& instance,
+                                                   const PlumeEngineFrame& frame,
+                                                   Span<const int32> userIndices,
+                                                   Span<uint8> userWarnings) noexcept;
     Result<void> BuildEmitters(PlumeSystemInstance& instance) noexcept;
     Result<void> ActivateInstance(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
     // ActivateInstance의 상태 부분이다(이 묶음 알림은 돌리지 않는다 — warmup은 solo 묶음 알림을
