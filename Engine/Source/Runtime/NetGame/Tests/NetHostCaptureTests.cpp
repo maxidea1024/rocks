@@ -34,9 +34,7 @@ struct Notes final : public NetCaptureVisitor {
             return;
         }
 
-        REQUIRE((packet.direction == NetCaptureDirection::Sent && packet.namesNumber != 0));
-        REQUIRE(packet.namesNumber <= tables);
-        const uint32 table = packet.namesNumber - 1;
+        REQUIRE((packet.direction == NetCaptureDirection::Sent && packet.namesNumber <= tables));
         NetPacketNoteReader frames(packet.notes);
         uint32 offset = 0;
         Span<const uint8> note;
@@ -47,7 +45,12 @@ struct Notes final : public NetCaptureVisitor {
                 CHECK(head.Read(note));
             }
 
-            CountScores(table, note);
+            if (packet.namesNumber != 0) {
+                CountScores(packet.namesNumber - 1, note);
+            } else {
+                // 접속의 답처럼 표를 받기 전에 나간 메시지다. 순번과 크기만 있다.
+                CHECK(note.IsEmpty());
+            }
         }
 
         CHECK(!frames.HasFailed());
