@@ -1,13 +1,20 @@
 #include <Audio/AudioEffect.h>
 
+#include "BitCrusherEffect.h"
+#include "ChorusEffect.h"
 #include "DelayEffect.h"
 #include "DynamicsEffect.h"
 #include "EqEffect.h"
+#include "FilterEffect.h"
+#include "FoldbackEffect.h"
+#include "PhaserEffect.h"
 #include "ReverbEffect.h"
+#include "RingModulationEffect.h"
+#include "WaveShaperEffect.h"
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 
-// 버스 효과 생성·기본값·검사다(Docs/Design/AudioSystem 3.47.3–3.47.4절).
+// 효과 생성·기본값·검사다(Docs/Design/AudioSystem 3.47.3–3.47.4·3.72.4절).
 namespace rocks::audio {
 
 namespace {
@@ -96,6 +103,63 @@ bool IsValidConvolution(const ConvolutionEffectParams& convolution) noexcept {
            IsWithin(convolution.rearBleed, -MaxConvolutionLinearGain, MaxConvolutionLinearGain);
 }
 
+bool IsUnit(float value) noexcept {
+    return IsWithin(value, 0.0f, 1.0f);
+}
+
+bool IsAtLeast(float value, float minimum) noexcept {
+    return math::IsFinite(value) && value >= minimum;
+}
+
+bool IsValidFilter(const FilterEffectParams& filter) noexcept {
+    if (!IsAtLeast(filter.cutoffHz, MinFilterEffectCutoffHz) ||
+        !IsWithin(filter.q, MinFilterEffectQ, MaxFilterEffectQ)) {
+        return false;
+    }
+
+    switch (filter.circuit) {
+    case FilterEffectCircuit::OnePole:
+        return filter.type == FilterEffectType::LowPass ||
+               filter.type == FilterEffectType::HighPass;
+    case FilterEffectCircuit::StateVariable:
+        return static_cast<uint32>(filter.type) <= static_cast<uint32>(FilterEffectType::BandStop);
+    case FilterEffectCircuit::Ladder:
+        return static_cast<uint32>(filter.type) <= static_cast<uint32>(FilterEffectType::BandPass);
+    }
+
+    return false;
+}
+
+bool IsValidChorus(const ChorusEffectParams& chorus) noexcept {
+    return IsUnit(chorus.depth) && IsAtLeast(chorus.frequency, 0.0f) && IsUnit(chorus.feedback) &&
+           IsUnit(chorus.wetLevel) && IsUnit(chorus.dryLevel) && IsUnit(chorus.spread);
+}
+
+bool IsValidPhaser(const PhaserEffectParams& phaser) noexcept {
+    return IsUnit(phaser.wetLevel) && IsAtLeast(phaser.frequency, 0.0f) &&
+           IsUnit(phaser.feedback) &&
+           static_cast<uint32>(phaser.shape) <=
+               static_cast<uint32>(ControlLfoShape::RandomSampleHold);
+}
+
+bool IsValidRingModulation(const RingModulationEffectParams& ring) noexcept {
+    return static_cast<uint32>(ring.shape) <= static_cast<uint32>(OscShape::Triangle) &&
+           IsAtLeast(ring.frequency, MinRingModulationHz) && IsUnit(ring.depth) &&
+           IsUnit(ring.dryLevel) && IsUnit(ring.wetLevel);
+}
+
+// 할당을 더 하지 않는 효과를 만든다.
+template <class Effect, class... Args>
+Result<UniquePtr<AudioEffect>> MakeSimpleEffect(Allocator& allocator,
+                                                const Args&... args) noexcept {
+    auto made = UniquePtr<Effect>::TryMake(allocator, args...);
+    if (!made) {
+        return Result<UniquePtr<AudioEffect>>::Failure(made.Error());
+    }
+
+    return Result<UniquePtr<AudioEffect>>::Success(UniquePtr<AudioEffect>(Move(made.Value())));
+}
+
 } // namespace
 
 AudioEffectParams MakeAudioEffectParams(AudioEffectKind kind) noexcept {
@@ -129,6 +193,34 @@ Result<void> ValidateAudioEffectParams(const AudioEffectParams& params) noexcept
         break;
     case AudioEffectKind::Convolution:
         valid = IsValidConvolution(params.convolution);
+        break;
+    case AudioEffectKind::Filter:
+        valid = IsValidFilter(params.filter);
+        break;
+    case AudioEffectKind::Chorus:
+        valid = IsValidChorus(params.chorus);
+        break;
+    case AudioEffectKind::Phaser:
+        valid = IsValidPhaser(params.phaser);
+        break;
+    case AudioEffectKind::BitCrusher:
+        valid = IsWithin(params.bitCrusher.sampleRate, MinBitCrusherSampleRate,
+                         MaxBitCrusherSampleRate) &&
+                IsWithin(params.bitCrusher.bitDepth, MinBitCrusherBits, MaxBitCrusherBits);
+        break;
+    case AudioEffectKind::WaveShaper:
+        valid = IsAtLeast(params.waveShaper.amount, 0.0f) &&
+                IsWithin(params.waveShaper.outputGainDb, MinWaveShaperGainDb, MaxWaveShaperGainDb);
+        break;
+    case AudioEffectKind::Foldback:
+        valid =
+            IsWithin(params.foldback.inputGainDb, 0.0f, MaxFoldbackInputGainDb) &&
+            IsWithin(params.foldback.thresholdDb, MinFoldbackThresholdDb, MaxFoldbackThresholdDb) &&
+            IsWithin(params.foldback.outputGainDb, MinFoldbackOutputGainDb,
+                     MaxFoldbackOutputGainDb);
+        break;
+    case AudioEffectKind::RingModulation:
+        valid = IsValidRingModulation(params.ringModulation);
         break;
     }
 
@@ -209,6 +301,38 @@ Result<UniquePtr<AudioEffect>> CreateAudioEffect(const AudioEffectParams& params
 
         return Created::Success(UniquePtr<AudioEffect>(Move(made.Value())));
     }
+    case AudioEffectKind::Chorus: {
+        const uint32 capacity = ChorusEffect::CapacityFor(sampleRate);
+        const usize floats = static_cast<usize>(capacity) * ChorusEffect::LineCount(channels);
+        auto memory = allocator.Allocate(floats * sizeof(float), AudioBufferAlignment);
+        if (!memory) {
+            return Created::Failure(memory.Error());
+        }
+
+        float* lines = static_cast<float*>(memory.Value());
+        auto made = UniquePtr<ChorusEffect>::TryMake(allocator, allocator, lines, capacity,
+                                                     sampleRate, channels, params.chorus);
+        if (!made) {
+            (void)allocator.Deallocate(lines);
+            return Created::Failure(made.Error());
+        }
+
+        return Created::Success(UniquePtr<AudioEffect>(Move(made.Value())));
+    }
+    case AudioEffectKind::Filter:
+        return MakeSimpleEffect<FilterEffect>(allocator, sampleRate, channels, params.filter);
+    case AudioEffectKind::Phaser:
+        return MakeSimpleEffect<PhaserEffect>(allocator, sampleRate, channels, params.phaser);
+    case AudioEffectKind::BitCrusher:
+        return MakeSimpleEffect<BitCrusherEffect>(allocator, sampleRate, channels,
+                                                  params.bitCrusher);
+    case AudioEffectKind::WaveShaper:
+        return MakeSimpleEffect<WaveShaperEffect>(allocator, channels, params.waveShaper);
+    case AudioEffectKind::Foldback:
+        return MakeSimpleEffect<FoldbackEffect>(allocator, channels, params.foldback);
+    case AudioEffectKind::RingModulation:
+        return MakeSimpleEffect<RingModulationEffect>(allocator, sampleRate, channels,
+                                                      params.ringModulation);
     case AudioEffectKind::Convolution:
         break;
     }

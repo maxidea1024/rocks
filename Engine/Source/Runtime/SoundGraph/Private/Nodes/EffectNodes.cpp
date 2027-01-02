@@ -2,6 +2,7 @@
 #include "OscillatorShapes.h"
 #include "SoundNodeList.h"
 
+#include <Audio/SampleShaping.h>
 #include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 
@@ -234,14 +235,6 @@ void ExecuteFlanger(void* state, const SoundNodeContext& context) noexcept {
 constexpr float DefaultCrushRate = 8000.0f;
 constexpr float DefaultCrushBits = 8.0f;
 constexpr float MaxCrushBits = 32.0f;
-constexpr float CrushBase = 2.0f;
-constexpr float CrushRound = 0.5f;
-
-struct BitcrusherState {
-    // 처음 1이라 첫 표본에서 바로 잡는다(UE).
-    float phase = 1.0f;
-    float held = 0.0f;
-};
 
 Result<void> DescribeBitcrusher(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
     layout.AddInput("Audio", SoundPinType::Audio);
@@ -253,31 +246,22 @@ Result<void> DescribeBitcrusher(const SoundNodeSettings&, SoundNodeLayout& layou
 }
 
 usize BitcrusherStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(BitcrusherState);
+    return sizeof(audio::BitCrushState);
 }
 
 void InitBitcrusher(void* state, const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    (void)ConstructAt<BitcrusherState>(state);
+    (void)ConstructAt<audio::BitCrushState>(state);
 }
 
 void ExecuteBitcrusher(void* state, const SoundNodeContext& context) noexcept {
-    BitcrusherState& crusher = *static_cast<BitcrusherState*>(state);
+    audio::BitCrushState& crusher = *static_cast<audio::BitCrushState*>(state);
     const auto rate = static_cast<float>(context.environment->mixRate);
-    const float delta = ClampEffect(context.FloatIn(1), 1.0f, rate) / rate;
-    const float bits = ClampEffect(context.FloatIn(2), 1.0f, MaxCrushBits);
-    const float step = 1.0f / static_cast<float>(platform::PlatformMath::Pow(CrushBase, bits));
-    const float reciprocal = 1.0f / step;
+    const audio::BitCrushSettings settings = audio::MakeBitCrush(
+        context.FloatIn(1), ClampEffect(context.FloatIn(2), 1.0f, MaxCrushBits), rate);
     const float* in = context.AudioIn(0);
     float* out = context.AudioOut(0);
     for (uint32 frame = 0; frame < context.frames; ++frame) {
-        crusher.phase += delta;
-        if (crusher.phase >= 1.0f) {
-            crusher.phase -= 1.0f;
-            crusher.held = step * static_cast<float>(platform::PlatformMath::Floor(
-                                      in[frame] * reciprocal + CrushRound));
-        }
-
-        out[frame] = crusher.held;
+        out[frame] = audio::StepBitCrush(settings, crusher, in[frame]);
     }
 }
 
@@ -301,18 +285,9 @@ void ExecuteRingMod(void*, const SoundNodeContext& context) noexcept {
 
 // --- WaveShaper ---
 
-enum class WaveShaperType : int32 {
-    Sine = 0,
-    InverseTangent = 1,
-    HyperbolicTangent = 2,
-    Cubic = 3,
-    HardClip = 4
-};
+using audio::WaveShaperType;
 
 constexpr int32 LastWaveShaperType = static_cast<int32>(WaveShaperType::HardClip);
-constexpr double ShaperHalfPi = OscPi * 0.5;
-constexpr double ShaperCubicDivisor = 3.0;
-constexpr double ShaperCubicLimit = 2.0 / 3.0;
 
 Result<void> DescribeWaveShaper(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
     layout.AddInput("In", SoundPinType::Audio);
@@ -325,43 +300,18 @@ Result<void> DescribeWaveShaper(const SoundNodeSettings&, SoundNodeLayout& layou
     return Result<void>::Success();
 }
 
-double ShapeSample(WaveShaperType type, double shaped, double inverseAtan,
-                   double inverseTanh) noexcept {
-    const double sign = shaped < 0.0 ? -1.0 : 1.0;
-    const double magnitude = shaped < 0.0 ? -shaped : shaped;
-    switch (type) {
-    case WaveShaperType::Sine:
-        return magnitude > ShaperHalfPi ? sign : OscFastSin3(shaped);
-    case WaveShaperType::InverseTangent:
-        return platform::PlatformMath::Atan(shaped) * inverseAtan;
-    case WaveShaperType::HyperbolicTangent:
-        return OscFastTanh(shaped) * inverseTanh;
-    case WaveShaperType::Cubic:
-        return magnitude > 1.0 ? sign * ShaperCubicLimit
-                               : shaped - shaped * shaped * shaped / ShaperCubicDivisor;
-    case WaveShaperType::HardClip:
-        return magnitude > 1.0 ? sign : shaped;
-    }
-
-    return shaped;
-}
-
 void ExecuteWaveShaper(void*, const SoundNodeContext& context) noexcept {
-    // Amount는 1보다 작게 못 줄인다(UE max(A, 1)).
-    const float amountPin = context.FloatIn(1);
-    const double amount = amountPin > 1.0f ? amountPin : 1.0;
+    const audio::WaveShaperSettings settings = audio::MakeWaveShaper(context.FloatIn(1));
     const double bias = ClampEffect(context.FloatIn(2), -1.0f, 1.0f);
     const double gain = context.FloatIn(3);
     int32 type = context.IntIn(4);
     type = type < 0 ? 0 : (type > LastWaveShaperType ? LastWaveShaperType : type);
-    const double inverseAtan = 1.0 / platform::PlatformMath::Atan(amount);
-    const double inverseTanh = 1.0 / OscFastTanh(amount);
     const float* in = context.AudioIn(0);
     float* out = context.AudioOut(0);
     for (uint32 frame = 0; frame < context.frames; ++frame) {
-        const double shaped = (static_cast<double>(in[frame]) + bias) * amount;
-        out[frame] = static_cast<float>(gain * ShapeSample(static_cast<WaveShaperType>(type),
-                                                           shaped, inverseAtan, inverseTanh));
+        const double shaped = (static_cast<double>(in[frame]) + bias) * settings.amount;
+        out[frame] = static_cast<float>(
+            gain * audio::ShapeSample(static_cast<WaveShaperType>(type), settings, shaped));
     }
 }
 

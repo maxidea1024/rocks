@@ -1893,6 +1893,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundBitCrusherPreset::bitDepth",
+      "id": "40ab09ba8d3040c891f1d6af0751929a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundBitCrusherPreset::sampleRate",
+      "id": "ca32e03b606f4937a60862888f0d2358",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundCategory::alwaysPlay",
       "id": "cd653a2ea3b0471aa22a8ff2ff6d3633",
       "aliases": [],
@@ -2028,6 +2042,48 @@
       "kind": "field",
       "name": "rocks::SoundCategoryPassiveMix::mix",
       "id": "73112714591d4cd6989910aa0b8cfe4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundChorusPreset::depth",
+      "id": "72d1def745ee4304838780ded86d787a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundChorusPreset::dryLevel",
+      "id": "186422a64f4942c1aac76e508e4e4a91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundChorusPreset::feedback",
+      "id": "de059549a54b44d3a8be4f3c58bd8cc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundChorusPreset::frequency",
+      "id": "129df35a01fc437f975c09d3d6784dec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundChorusPreset::spread",
+      "id": "58df8900b4c24666a1eeecf0f4f39208",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundChorusPreset::wetLevel",
+      "id": "5339d2cadca04ff8ba7bdb3592e5f7d5",
       "aliases": [],
       "retired": false
     },
@@ -2432,6 +2488,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundFilterPreset::circuit",
+      "id": "494ed95780a1479d83001906f1278aab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundFilterPreset::cutoffHz",
+      "id": "5ee01bb60e444a34b1c82a268dc34b3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundFilterPreset::q",
+      "id": "16090b972d0e4d7db9681d2b00a479ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundFilterPreset::type",
+      "id": "815b442652fb4c6a99765779c71fb353",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundFoldbackPreset::inputGainDb",
+      "id": "613fb7b63cbc4f3eb17283f34b579e37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundFoldbackPreset::outputGainDb",
+      "id": "05fe55baff364e2a94498ec23263cafc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundFoldbackPreset::thresholdDb",
+      "id": "8f9fa1c8254b44c4a7e1a6c3bfc19ad1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundLoopOverride::begin",
       "id": "8c5221fd273c4a619607a8340375b4cc",
       "aliases": [],
@@ -2546,6 +2651,76 @@
       "kind": "field",
       "name": "rocks::SoundModulationSettings::volumeRouting",
       "id": "194ea3fb32724114be660743b61dc7b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundPhaserPreset::feedback",
+      "id": "d3c7bc43e4194c558845beb957b778ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundPhaserPreset::frequency",
+      "id": "e87c92e6c2f541388cc4697d7caf2739",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundPhaserPreset::lfoShape",
+      "id": "aa4f2b7da5704b258c0e7dca55b1a963",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundPhaserPreset::useQuadraturePhase",
+      "id": "51248798442841f999eaab0be9c83564",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundPhaserPreset::wetLevel",
+      "id": "54a33ad34a8648b49dd65f44191a9fe8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundRingModulationPreset::depth",
+      "id": "63d54ae81e4f45f895b5913da7abe4bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundRingModulationPreset::dryLevel",
+      "id": "f2370a1132174fbf8097d36c2c2b5ac5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundRingModulationPreset::frequency",
+      "id": "a56b630ff82e48f581b23bcc8b251dbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundRingModulationPreset::shape",
+      "id": "b99a0cc6fb5349d4ba648691aef5f1f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundRingModulationPreset::wetLevel",
+      "id": "48c43cc35a5349c8889c9fdfe6f51529",
       "aliases": [],
       "retired": false
     },
@@ -2700,6 +2875,20 @@
       "kind": "field",
       "name": "rocks::SoundSource::volume",
       "id": "321945e501ff456ab8b015dba9e849c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundWaveShaperPreset::amount",
+      "id": "5394bf7875a344349ac0505d8bdc2008",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundWaveShaperPreset::outputGainDb",
+      "id": "bd6317cc714749398e4727cf696f7c0d",
       "aliases": [],
       "retired": false
     },
@@ -3356,6 +3545,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SoundBitCrusherPreset",
+      "id": "6312618dc1bf4dcbaf29c7f4290f2858",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SoundCategory",
       "id": "db7bb2e639a74b6b8e792ee5617312f4",
       "aliases": [],
@@ -3365,6 +3561,13 @@
       "kind": "type",
       "name": "rocks::SoundCategoryPassiveMix",
       "id": "9549bbafb77541cda4e9c847ace00588",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundChorusPreset",
+      "id": "225ed3b700334481bd569fe64872b692",
       "aliases": [],
       "retired": false
     },
@@ -3468,6 +3671,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SoundFilterCircuit",
+      "id": "f29ab582d97e457194523c0da5e28ef9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundFilterPreset",
+      "id": "aa723c3347a94b598d9812735400cbbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundFilterType",
+      "id": "3ef6fb3044de4f289a24774e0f9cfeb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundFoldbackPreset",
+      "id": "e259dec023fb4f3793829be28583d926",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SoundImportChannelHandling",
       "id": "36a8238a804944f59f2c445e1fcb404c",
       "aliases": [],
@@ -3524,8 +3755,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SoundPhaserPreset",
+      "id": "572508852b6d475e858bbafe0cee769c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SoundPriorityAttenuationMethod",
       "id": "7b7fa82760da45058f12de08ec426ba7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundRingModulationPreset",
+      "id": "aaf2db2a11744bbaac5f4d1ad0a2290a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundRingModulatorShape",
+      "id": "ff313264e1de45279f27f8c124decab8",
       "aliases": [],
       "retired": false
     },
@@ -3582,6 +3834,13 @@
       "kind": "type",
       "name": "rocks::SoundVirtualizationMode",
       "id": "c95e4ae97c2b47c2b3733be5bbfa70a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundWaveShaperPreset",
+      "id": "efa273a737f341429455b083e5910b08",
       "aliases": [],
       "retired": false
     },
