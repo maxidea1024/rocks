@@ -62,8 +62,8 @@ public:
         browsing_ = browsing;
     }
 
-    // 편집기가 없는 에셋을 열 때의 알림과 Edit 항목의 툴팁에 쓴다(둘 다 이 패널보다 오래 산다).
-    // 주지 않으면 로그만 남는다.
+    // 편집기가 없는 에셋을 열 때의 알림에 쓴다(둘 다 이 패널보다 오래 산다). 주지 않으면 로그만
+    // 남는다.
     void SetMissingEditorReport(EditorAssetSession* session,
                                 EditorNotifications* notifications) noexcept {
         session_ = session;
@@ -127,8 +127,6 @@ private:
     void MakeRoot(AssetId asset) noexcept;
     void OpenAsset(AssetId asset) noexcept;
     bool CanOpenAsset(AssetId asset) const noexcept;
-    // Edit 항목의 툴팁이다. 열 수 있으면 비었고, 편집기가 없으면 그 까닭이다.
-    Text EditToolTip(AssetId asset) noexcept;
     void ToggleKind(uint32 bit) noexcept;
     Result<SharedPtr<ui::Element>> MakeFiltersMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeRowMenu() noexcept;

@@ -12,7 +12,7 @@ class EditorAssetSession;
 class EditorNotifications;
 
 // 에셋을 열 편집기가 없는 까닭이다(Docs/Design/TextureGraph 10.6절). Asset Browser와 Reference
-// Viewer가 알림과 꺼진 Edit 항목의 툴팁에 같이 쓴다. path는 에셋의 논리 경로다.
+// Viewer의 알림이 같이 쓴다. path는 에셋의 논리 경로다.
 //
 // - 꺼지거나 없는 플러그인의 타입: 플러그인과 할 일(MissingPluginText).
 // - 편집을 받지 않는 종류: UE CanOpenEditorForAsset의 문구.

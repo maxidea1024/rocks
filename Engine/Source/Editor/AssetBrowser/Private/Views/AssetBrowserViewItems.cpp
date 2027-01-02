@@ -2,7 +2,6 @@
 #include "../AssetBrowserCommands.h"
 #include "../AssetBrowserLog.h"
 #include "../AssetBrowserWritablePath.h"
-#include "../AssetEditorMissing.h"
 #include "../Model/AssetBrowserIcons.h"
 #include "AssetBrowserMenus.h"
 #include "AssetBrowserTexts.h"
@@ -114,33 +113,13 @@ bool AssetBrowserView::CanOpenSelection() const noexcept {
 
     for (const uint64 key : view->SelectedKeys()) {
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-        if (!entry.IsValid() || IsPendingCreate(key) || IsPendingFolder(key)) {
-            continue;
-        }
-
-        if (entry.folder || (kinds_ != nullptr &&
-                             kinds_->CanOpen(model_.Type(model_.ItemAt(entry.index).type).id))) {
+        // 편집기가 없어도 켜 둔다. 열면 까닭을 알림으로 보인다(UE AddCommonMenuOptions).
+        if (entry.IsValid() && !IsPendingCreate(key) && !IsPendingFolder(key)) {
             return true;
         }
     }
 
     return false;
-}
-
-Text AssetBrowserView::SelectionEditToolTip() noexcept {
-    const ui::ListView* view = AssetView();
-    if (view == nullptr || view->SelectedKeys().Size() != 1 || CanOpenSelection()) {
-        return EditToolTipText;
-    }
-
-    const uint64 key = view->SelectedKeys()[0];
-    const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-    if (!entry.IsValid() || entry.folder || IsPendingCreate(key) || IsPendingFolder(key)) {
-        return EditToolTipText;
-    }
-
-    const AssetBrowserItem& item = model_.ItemAt(entry.index);
-    return AssetEditorMissingText(session_, kinds_, model_.Type(item.type).id, item.path.View());
 }
 
 void AssetBrowserView::OpenSelection() noexcept {
@@ -397,7 +376,7 @@ void AssetBrowserView::FillItemMenuSection(AssetBrowserMenuSection section,
                            [self]() noexcept { self->OpenSelection(); }),
                        .canExecute = Enabled(CanOpenSelection()),
                        .icon = ui::icons::Edit,
-                       .toolTip = SelectionEditToolTip()},
+                       .toolTip = EditToolTipText},
                       ShortcutOf(AssetBrowserOpenCommand));
         menu.AddEntry(ui::CommonText::Rename,
                       {.execute = Delegate<void()>::CreateLambda(

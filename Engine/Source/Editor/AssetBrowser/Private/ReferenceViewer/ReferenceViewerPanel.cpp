@@ -493,22 +493,8 @@ void ReferenceViewerPanel::MakeRoot(AssetId asset) noexcept {
 }
 
 bool ReferenceViewerPanel::CanOpenAsset(AssetId asset) const noexcept {
-    if (kinds_ == nullptr) {
-        return false;
-    }
-
-    auto found = index_.FindById(asset);
-    return found && kinds_->CanOpen(found.Value()->type);
-}
-
-Text ReferenceViewerPanel::EditToolTip(AssetId asset) noexcept {
-    const auto found = index_.FindById(asset);
-    if (!found || session_ == nullptr || CanOpenAsset(asset)) {
-        return {};
-    }
-
-    const AssetIndexEntry& entry = *found.Value();
-    return AssetEditorMissingText(*session_, kinds_, entry.type, entry.path.View());
+    // 편집기가 없어도 켜 둔다. 열면 까닭을 알림으로 보인다(UE OpenEditorForAsset).
+    return kinds_ != nullptr && index_.FindById(asset).IsOk();
 }
 
 void ReferenceViewerPanel::OpenAsset(AssetId asset) noexcept {
@@ -595,8 +581,7 @@ Result<SharedPtr<ui::Element>> ReferenceViewerPanel::MakeRowMenu() noexcept {
                        [self, target]() noexcept { self->OpenAsset(target); }),
                    .canExecute = Delegate<bool()>::CreateLambda(
                        [self, target]() noexcept { return self->CanOpenAsset(target); }),
-                   .icon = ReferenceViewerEditIcon,
-                   .toolTip = EditToolTip(target)});
+                   .icon = ReferenceViewerEditIcon});
     menu.AddEntry(Text(ReferenceViewerBrowseText),
                   {.execute = Delegate<void()>::CreateLambda([self, target]() noexcept {
                        if (auto shown = self->browsing_->ShowAsset(target); !shown) {
