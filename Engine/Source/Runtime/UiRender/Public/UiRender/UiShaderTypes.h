@@ -27,6 +27,9 @@ ROCKS_SHADER_TYPE_NAME(UiMaskPixelType, "UiMaskPixel");
 ROCKS_SHADER_TYPE_NAME(UiRetainedPixelType, "UiRetainedPixel");
 // 알파 마스크(모양 그림자 — Docs/Design/UiToolkit 45.6절 6항).
 ROCKS_SHADER_TYPE_NAME(UiAlphaMaskPixelType, "UiAlphaMaskPixel");
+// 섞는 방법이 Translucent가 아닌 단색과 텍스처다(Docs/Design/ScreenCanvas 5.3절).
+ROCKS_SHADER_TYPE_NAME(UiSolidPremultipliedPixelType, "UiSolidPremultipliedPixel");
+ROCKS_SHADER_TYPE_NAME(UiImageBlendPixelType, "UiImageBlendPixel");
 
 // UiBackdropBlur.rsf: 배경 흐림 합성(Docs/Design/UiToolkit 18.9절 BQ1).
 ROCKS_SHADER_TYPE_NAME(UiBlurVertexType, "UiBlurVertex");
@@ -73,6 +76,26 @@ using render::UiMaterialVertexType;
 // 부호화된 값을 담은 감마 렌더 타깃인 것이다. 나머지 셰이더에는 sourceGamma를 주지 않는다.
 inline constexpr uint32 UiPixelPermutation(bool outputGamma, bool sourceGamma = false) noexcept {
     return (outputGamma ? 1u : 0u) + (sourceGamma ? 2u : 0u);
+}
+
+// UiImageBlendPixel이 블렌드 상태에 넘기는 값이다(UI_BLEND_OUTPUT —
+// Docs/Design/ScreenCanvas 5.3절).
+enum class UiBlendOutput : uint8 {
+    // 색에 알파를 곱한다(Additive, Modulate).
+    Premultiplied,
+    // 텍스처의 알파를 읽지 않고 정점 알파로 덮는다(Opaque).
+    Coverage,
+    // 알파가 이미 곱해진 텍스처다(AlphaComposite).
+    PremultipliedTexture
+};
+
+inline constexpr uint32 UiBlendOutputCount =
+    static_cast<uint32>(UiBlendOutput::PremultipliedTexture) + 1;
+
+// UiImageBlendPixel의 순열 id다. 앞의 두 값은 UiPixelPermutation과 같다.
+inline constexpr uint32 UiImageBlendPermutation(bool outputGamma, bool sourceGamma,
+                                                UiBlendOutput output) noexcept {
+    return UiPixelPermutation(outputGamma, sourceGamma) + 4u * static_cast<uint32>(output);
 }
 
 // UI 머티리얼 pass 거르기다(41.4절 결정 2): UserInterface 영역 머티리얼 또는 엔진 기본 머티리얼이고

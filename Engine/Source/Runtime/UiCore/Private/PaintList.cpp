@@ -419,6 +419,12 @@ Result<void> PaintList::TryAddTriangles(const Geometry& geometry, Span<const Vec
     return RecordTriangles(Spaced(geometry, spaced), vertices, color, layer);
 }
 
+Result<void> PaintList::TryAddMesh(const Geometry& geometry, Span<const PaintPoint> points,
+                                   const PaintMesh& mesh, int32 layer) noexcept {
+    Geometry spaced;
+    return RecordMesh(Spaced(geometry, spaced), points, mesh, layer);
+}
+
 Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
                                     int32 layer) noexcept {
     Geometry spaced;
@@ -448,6 +454,14 @@ Result<void> PaintList::RecordBox(const PaintBox& box, const ClipZone* directZon
     if (box.distanceField.mode != PaintDistanceFieldMode::None &&
         (!IsDrawableDistanceField(box.distanceField) || box.resource.IsNull() ||
          box.kind != PaintBoxKind::Box || box.roundedBox || !box.material.IsNull() ||
+         box.operation != PaintOperation::Draw)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (box.blend != PaintBlend::Translucent &&
+        (static_cast<uint32>(box.blend) >= PaintBlendCount || !box.material.IsNull() ||
+         box.kind == PaintBoxKind::Lines || box.roundedBox ||
+         box.distanceField.mode != PaintDistanceFieldMode::None ||
          box.operation != PaintOperation::Draw)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1604,13 +1618,19 @@ Result<void> PaintList::AddPointRecord(const Geometry& geometry, Span<const Vec2
 
     const usize offset = points_.Size();
     for (usize i = 0; i < points.Size(); ++i) {
-        (void)points_.TryPushBack(
-            {points[i], colors.IsEmpty() ? LinearColor{1, 1, 1, 1} : colors[i]});
+        (void)points_.TryPushBack({.position = points[i],
+                                   .color = colors.IsEmpty() ? LinearColor{1, 1, 1, 1} : colors[i],
+                                   .uv = {}});
     }
 
+    return AddPooledRecord(geometry, offset, Move(record));
+}
+
+Result<void> PaintList::AddPooledRecord(const Geometry& geometry, usize offset,
+                                        PaintBox&& record) noexcept {
     record.geometry = geometry;
     record.pointOffset = static_cast<uint32>(offset);
-    record.pointCount = static_cast<uint32>(points.Size());
+    record.pointCount = static_cast<uint32>(points_.Size() - offset);
     auto added = RecordBox(record);
     if (!added) {
         (void)points_.TryResize(offset);
@@ -1694,6 +1714,47 @@ Result<void> PaintList::RecordTriangles(const Geometry& geometry, Span<const Vec
     record.layer = layer;
     record.kind = PaintBoxKind::Mesh;
     return AddPointRecord(geometry, vertices, {}, Move(record));
+}
+
+Result<void> PaintList::RecordMesh(const Geometry& geometry, Span<const PaintPoint> points,
+                                   const PaintMesh& mesh, int32 layer) noexcept {
+    if (points.Size() % 3 != 0 || points.Size() > MaxPaintLinePoints || !mesh.color.IsFinite() ||
+        (!mesh.resource.IsNull() && !mesh.material.IsNull())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const PaintPoint& point : points) {
+        if (!point.position.IsFinite() || !point.color.IsFinite() || !point.uv.IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (points.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (points_.Size() > NumericLimits<uint32>::Max() - points.Size()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    auto reserved = points_.TryEnsureCapacity(points_.Size() + points.Size());
+    if (!reserved) {
+        return reserved;
+    }
+
+    const usize offset = points_.Size();
+    for (const PaintPoint& point : points) {
+        (void)points_.TryPushBack(point);
+    }
+
+    PaintBox record;
+    record.color = mesh.color;
+    record.layer = layer;
+    record.kind = PaintBoxKind::Mesh;
+    record.resource = mesh.resource;
+    record.material = mesh.material;
+    record.blend = mesh.blend;
+    return AddPooledRecord(geometry, offset, Move(record));
 }
 
 Result<void> PaintList::AppendBoxesWithPools(Span<const PaintBox> boxes,

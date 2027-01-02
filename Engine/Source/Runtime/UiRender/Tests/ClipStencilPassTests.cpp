@@ -669,6 +669,72 @@ TEST(UiRender_ClipStencilVariantsFollowShaderReloads) {
     CHECK(device.LivePipelines() == 0);
 }
 
+// 섞는 방법을 고른 명령은 그 블렌드로 그린다. 파이프라인은 처음 그릴 때 한 번 만들고, 회전 clip이
+// 있는 pass에서는 pass와 같은 깊이 형식의 변형을 따로 만들며, 셰이더를 바꾸면 다시 만든다
+// (Docs/Design/ScreenCanvas 5.3절).
+TEST(UiRender_BlendPipelinesAreMadeOnFirstUse) {
+    using graphics::BlendFactor;
+    StencilBench stencil;
+    REQUIRE(stencil.ready);
+    StencilDevice& device = stencil.bench.device;
+    Allocator& allocator = stencil.bench.allocator;
+    const Vec2 size{static_cast<float>(StencilBench::Width),
+                    static_cast<float>(StencilBench::Height)};
+    ZoneQuadBatch plain(allocator);
+    plain.AddQuad({{0, 0}, {8, 8}}, 0, 0);
+    plain.AddQuad({{8, 0}, {16, 8}}, 0, 0);
+    plain.AddQuad({{16, 0}, {24, 8}}, 0, 0);
+    REQUIRE(plain.ok);
+    plain.commands[1].blend = PaintBlend::Additive;
+    plain.commands[2].blend = PaintBlend::Modulate;
+    usize from = device.DrawDepthStates().Size();
+    REQUIRE(stencil.Draw(plain.Frame()) == ErrorCode::None);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount + 2);
+    REQUIRE(device.DrawDepthStates().Size() == from + 3);
+    const graphics::ColorTargetBlend normal = device.DrawDepthStates()[from].blend;
+    const graphics::ColorTargetBlend additive = device.DrawDepthStates()[from + 1].blend;
+    const graphics::ColorTargetBlend modulate = device.DrawDepthStates()[from + 2].blend;
+    CHECK((normal.sourceColor == BlendFactor::SourceAlpha &&
+           normal.destinationColor == BlendFactor::InverseSourceAlpha));
+    // 셰이더가 알파를 곱한 색을 내므로 색은 더하기만 한다. 둘 다 대상의 알파를 바꾸지 않는다.
+    CHECK((additive.sourceColor == BlendFactor::One &&
+           additive.destinationColor == BlendFactor::One));
+    CHECK((modulate.sourceColor == BlendFactor::DestinationColor &&
+           modulate.destinationColor == BlendFactor::InverseSourceAlpha));
+    for (const graphics::ColorTargetBlend& blend : {additive, modulate}) {
+        CHECK((blend.enable && blend.sourceAlpha == BlendFactor::Zero &&
+               blend.destinationAlpha == BlendFactor::One));
+    }
+
+    const uint64 created = device.PipelineCreateCalls();
+    REQUIRE(stencil.Draw(plain.Frame()) == ErrorCode::None);
+    CHECK(device.PipelineCreateCalls() == created);
+
+    ZoneQuadBatch zoned(allocator);
+    const uint32 zone = zoned.AddZones(1, size);
+    zoned.AddQuad({{0, 0}, {8, 8}}, zone, 1);
+    zoned.AddQuad({{8, 0}, {16, 8}}, zone, 1);
+    zoned.AddQuad({{16, 0}, {24, 8}}, 0, 0);
+    REQUIRE(zoned.ok);
+    zoned.commands[1].blend = PaintBlend::Additive;
+    zoned.commands[2].blend = PaintBlend::Additive;
+    from = device.DrawDepthStates().Size();
+    REQUIRE(stencil.Draw(zoned.Frame()) == ErrorCode::None);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount + 2 + StencilVariantPipelines + 2);
+    CHECK(DepthMismatches(device, from) == 0);
+
+    render::testing::RegistryShaderSet swapped(allocator, device, stencil.types.registry,
+                                               &testing::FillUiLayout);
+    REQUIRE(swapped.ready);
+    REQUIRE(stencil.bench.laneRenderer.ReloadShaders(device, swapped.set));
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
+    REQUIRE(stencil.Draw(plain.Frame()) == ErrorCode::None);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount + 2);
+    CHECK(device.ValidationErrorCount() == 0);
+    stencil.bench.laneRenderer.Close(device);
+    CHECK(device.LivePipelines() == 0);
+}
+
 // 깊이·stencil 형식이 없는 장치: 회전 clip 명령은 그리지 않고(경계 상자로 그리지 않는다) 수를
 // 센다. 나머지 명령은 깊이 없이 그린다.
 TEST(UiRender_ClipStencilSkipsZonesWithoutADepthFormat) {

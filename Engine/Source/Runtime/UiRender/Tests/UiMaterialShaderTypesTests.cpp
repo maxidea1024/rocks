@@ -154,6 +154,26 @@ TEST(UiRender_PixelPermutationsFollowTheBlendSpace) {
     }
 }
 
+// 섞는 방법을 고르는 이미지 셰이더의 순열 번호가 도메인 부호화와 같다(Docs/Design/ScreenCanvas
+// 5.3절).
+TEST(UiRender_ImageBlendPermutationsMatchTheDomain) {
+    const shader::ShaderTypeDesc* type = FindType(ui::UiImageBlendPixelType);
+    REQUIRE(type != nullptr);
+    REQUIRE(type->permutation.dimensions.Size() == 3);
+    for (uint32 output = 0; output < ui::UiBlendOutputCount; ++output) {
+        for (const bool gamma : {false, true}) {
+            for (const bool source : {false, true}) {
+                const uint32 values[] = {gamma ? 1u : 0u, source ? 1u : 0u, output};
+                CHECK(shader::EncodeShaderPermutation(type->permutation, values).Value() ==
+                      ui::UiImageBlendPermutation(gamma, source,
+                                                  static_cast<ui::UiBlendOutput>(output)));
+            }
+        }
+    }
+
+    CHECK(FindType(ui::UiSolidPremultipliedPixelType) != nullptr);
+}
+
 TEST(UiRender_MaterialPassEnumeration) {
     const shader::ShaderFormatFacts facts = Facts(shader::ShaderCapabilityTier::Sm6);
     ContentHash setId{};

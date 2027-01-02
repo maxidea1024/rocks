@@ -39,6 +39,14 @@ constexpr shader::ShaderPermutationDimension UiOutputDimensions[] = {
 constexpr shader::ShaderPermutationDimension UiSourceDimensions[] = {
     shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA"),
     shader::ShaderPermutationDimension::Bool("UI_SOURCE_GAMMA")};
+// UiImageBlendPixel의 순열이다. 순서는 UiImageBlendPermutation과 같다.
+constexpr StringView UiBlendOutputNames[] = {"Premultiplied", "Coverage", "PremultipliedTexture"};
+static_assert(sizeof(UiBlendOutputNames) / sizeof(UiBlendOutputNames[0]) == UiBlendOutputCount,
+              "UiBlendOutputNames must list every UiBlendOutput");
+constexpr shader::ShaderPermutationDimension UiBlendDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA"),
+    shader::ShaderPermutationDimension::Bool("UI_SOURCE_GAMMA"),
+    shader::ShaderPermutationDimension::Enum("UI_BLEND_OUTPUT", UiBlendOutputNames)};
 
 constexpr shader::ShaderTypeDesc Vertex(shader::ShaderTypeName name, StringView path) noexcept {
     return shader::MakeShaderTypeDesc(name, path, name.name, shader::ShaderStageVertex,
@@ -66,6 +74,13 @@ constexpr shader::ShaderTypeDesc SourcePixel(shader::ShaderTypeName name,
     return desc;
 }
 
+// 섞는 방법에 맞춘 값을 내는 픽셀 셰이더다.
+constexpr shader::ShaderTypeDesc BlendPixel(shader::ShaderTypeName name, StringView path) noexcept {
+    shader::ShaderTypeDesc desc = Pixel(name, path);
+    desc.permutation.dimensions = UiBlendDimensions;
+    return desc;
+}
+
 // UI 머티리얼 pass 타입이다(정점 입력 축 없음 — UE FMaterialShader).
 constexpr shader::ShaderTypeDesc MaterialPass(shader::ShaderTypeName name, uint32 stage) noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(name, MaterialPath, name.name, stage,
@@ -89,6 +104,10 @@ constexpr shader::ShaderTypeDesc MaskPixelDesc = OutputPixel(UiMaskPixelType, El
 constexpr shader::ShaderTypeDesc RetainedPixelDesc = SourcePixel(UiRetainedPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc AlphaMaskPixelDesc =
     OutputPixel(UiAlphaMaskPixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc SolidPremultipliedPixelDesc =
+    OutputPixel(UiSolidPremultipliedPixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc ImageBlendPixelDesc =
+    BlendPixel(UiImageBlendPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc BlurVertexDesc = Vertex(UiBlurVertexType, BlurPath);
 constexpr shader::ShaderTypeDesc BlurPixelDesc = Pixel(UiBlurPixelType, BlurPath);
 constexpr shader::ShaderTypeDesc BlurResamplePixelDesc =
@@ -121,20 +140,34 @@ constexpr shader::ShaderTypeDesc MaterialVertexDesc =
     MaterialPass(UiMaterialVertexType, shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc MaterialPixelDesc = MaterialPixelPass();
 
-constexpr const shader::ShaderTypeDesc* Types[] = {
-    &SolidVertexDesc,        &SolidPixelDesc,
-    &ImageVertexDesc,        &ImagePixelDesc,
-    &MaskPixelDesc,          &RetainedPixelDesc,
-    &BlurVertexDesc,         &BlurPixelDesc,
-    &RoundedBoxVertexDesc,   &RoundedBoxPixelDesc,
-    &LineVertexDesc,         &LinePixelDesc,
-    &MaterialVertexDesc,     &MaterialPixelDesc,
-    &BlurResamplePixelDesc,  &BlurUpsamplePixelDesc,
-    &GlassVertexDesc,        &GlassPixelDesc,
-    &AlphaMaskPixelDesc,     &DistanceFieldTextVertexDesc,
-    &SdfTextPixelDesc,       &MsdfTextPixelDesc,
-    &ColorVisionPixelDesc,   &HdrCompositePixelDesc,
-    &RoundedImageVertexDesc, &RoundedImagePixelDesc};
+constexpr const shader::ShaderTypeDesc* Types[] = {&SolidVertexDesc,
+                                                   &SolidPixelDesc,
+                                                   &ImageVertexDesc,
+                                                   &ImagePixelDesc,
+                                                   &MaskPixelDesc,
+                                                   &RetainedPixelDesc,
+                                                   &BlurVertexDesc,
+                                                   &BlurPixelDesc,
+                                                   &RoundedBoxVertexDesc,
+                                                   &RoundedBoxPixelDesc,
+                                                   &LineVertexDesc,
+                                                   &LinePixelDesc,
+                                                   &MaterialVertexDesc,
+                                                   &MaterialPixelDesc,
+                                                   &BlurResamplePixelDesc,
+                                                   &BlurUpsamplePixelDesc,
+                                                   &GlassVertexDesc,
+                                                   &GlassPixelDesc,
+                                                   &AlphaMaskPixelDesc,
+                                                   &DistanceFieldTextVertexDesc,
+                                                   &SdfTextPixelDesc,
+                                                   &MsdfTextPixelDesc,
+                                                   &ColorVisionPixelDesc,
+                                                   &HdrCompositePixelDesc,
+                                                   &RoundedImageVertexDesc,
+                                                   &RoundedImagePixelDesc,
+                                                   &SolidPremultipliedPixelDesc,
+                                                   &ImageBlendPixelDesc};
 
 } // namespace
 

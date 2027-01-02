@@ -18,6 +18,7 @@
 #include <UiRender/UiRoundedBoxConstants.h>
 #include <UiRender/UiShaderTypes.h>
 
+#include "UiBlendPipelines.h"
 #include "UiMaterialGpu.h"
 #include "UiTargetSpace.h"
 
@@ -379,6 +380,19 @@ DrawKind KindForTexture(const UiFrameTexture& texture) noexcept {
     return DrawKind::Count;
 }
 
+// 섞는 방법을 고른 명령이 읽는 것이다. 알파를 미리 곱한 표면과 마스크는 기본 방법으로만 그리므로
+// 거짓이다.
+bool BlendSourceOf(const UiFrameBatch& batch, usize index, UiBlendSource& source) noexcept {
+    if (batch.commands[index].resource.IsNull()) {
+        source = UiBlendSource::Color;
+        return true;
+    }
+
+    const UiFrameTexture& texture = batch.textures[index];
+    source = texture.gammaSource ? UiBlendSource::GammaImage : UiBlendSource::Image;
+    return texture.sampling == UiTextureSampling::Image;
+}
+
 // 텍스처를 곱하는 둥근 상자의 그리기 종류다. 채움색에 곱하는 것은 직선 알파 그림뿐이다. 마스크나
 // premultiplied 표면(계약 위반)은 Count다(흰 상자로 조용히 그리지 않는다).
 DrawKind RoundedKindForTexture(const UiFrameTexture& texture) noexcept {
@@ -470,6 +484,8 @@ struct UiLaneRenderer::Pipelines {
     // zone 쓰기(첫 zone Replace, 나머지 IncrementSaturate — 색 쓰기 끔)다.
     graphics::PipelineHandle zoneFirst{};
     graphics::PipelineHandle zoneNext{};
+    // 섞는 방법을 고른 그리기다(처음 쓸 때 만든다).
+    detail::UiBlendPipelines blends;
     // 창 zone 프레임의 복사다(창 묶음만): 중간 텍스처를 스왑 체인에(깊이 없음), 백버퍼 사본을 중간
     // 텍스처 첫 구간에(Ignore 변형).
     graphics::PipelineHandle presentCopy{};
@@ -575,6 +591,7 @@ struct UiLaneRenderer::Pipelines {
         }
 
         RetireStencil(device);
+        blends.Retire(device);
 
         if (!glassFieldDummy.IsNull()) {
             device.Retire(glassFieldDummy);
@@ -620,6 +637,8 @@ struct UiLaneRenderer::Pipelines {
         // 변형을 만들지 않았다).
         RetireStencil(device);
         next.RetireStencil(device);
+        blends.Retire(device);
+        next.blends.Retire(device);
         format = next.format;
         textureSlot = next.textureSlot;
         backdropSlot = next.backdropSlot;
@@ -1488,6 +1507,24 @@ Result<void> UiLaneRenderer::AddBatchPass(
         stats_.clipZoneCommandsSkipped += zonedCommands;
     }
 
+    // 섞는 방법을 고른 명령의 파이프라인을 기록 전에 만든다(Docs/Design/ScreenCanvas 5.3절).
+    for (usize index = 0; draws && index < batch.commands.Size(); ++index) {
+        const DrawCommand& command = batch.commands[index];
+        UiBlendSource source = UiBlendSource::Color;
+        const bool zoned = command.clipZoneCount != 0;
+        if (command.blend == PaintBlend::Translucent || !BlendSourceOf(batch, index, source) ||
+            (zoned && skipZones)) {
+            continue;
+        }
+
+        UiPipelineStencil variant;
+        if (stencil) {
+            variant = {zoned ? UiStencilMode::Equal : UiStencilMode::Ignore, depthFormat_};
+        }
+
+        pipelines.blends.Prepare(device, *shaders_, format, command.blend, source, variant);
+    }
+
     // 머티리얼 명령의 묶기 값(파이프라인·상수·장치 텍스처)을 기록 전에 푼다(41.11절 8항).
     auto resolvedMaterials =
         ResolveMaterials(graph, device, batch, targetKind, format,
@@ -2089,8 +2126,22 @@ Result<void> UiLaneRenderer::AddBatchPass(
                         : distanceField ? DistanceFieldDrawKind(command.distanceField.mode)
                         : textured      ? KindForTexture(batch.textures[index])
                                         : DrawKind::Solid;
-                    const graphics::PipelineHandle next = pipelines.Draw(kind, stencilMode);
-                    // 모르는 읽기 방식·거리장 모드(계약 위반)는 pipeline이 없어 그리지 않고 끝에
+                    graphics::PipelineHandle next = pipelines.Draw(kind, stencilMode);
+                    if (command.blend != PaintBlend::Translucent) {
+                        UiBlendSource source = UiBlendSource::Color;
+                        if (BlendSourceOf(batch, index, source)) {
+                            next = pipelines.blends.Find(command.blend, source, stencilMode);
+                            if (next.IsNull()) {
+                                // 만들지 못한 까닭은 기록 전에 Error로 남겼다.
+                                continue;
+                            }
+                        } else {
+                            next = {};
+                        }
+                    }
+
+                    // 모르는 읽기 방식·거리장 모드(계약 위반)나 섞는 방법을 고를 수 없는 표면은
+                    // pipeline이 없어 그리지 않고 끝에
                     // Error로 센다.
                     if (next.IsNull()) {
                         ++unknownSamplings;
@@ -2187,9 +2238,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                 if (unknownSamplings != 0) {
                     Log::Error(LogUiLane,
-                               "{Count} UI draws were skipped: their texture sampling or distance "
-                               "field mode has no "
-                               "pipeline",
+                               "{Count} UI draws were skipped: their texture sampling, blend mode "
+                               "or distance field mode has no pipeline",
                                unknownSamplings);
                 }
 

@@ -13,7 +13,9 @@
 #include <UiCore/GradientStop.h>
 #include <UiCore/CubicSpline.h>
 #include <UiCore/LineStyle.h>
+#include <UiCore/PaintBlend.h>
 #include <UiCore/PaintBoxKind.h>
+#include <UiCore/PaintMesh.h>
 #include <UiCore/PaintPoint.h>
 #include <UiCore/PaintRecordPools.h>
 #include <UiCore/PixelSnapping.h>
@@ -105,6 +107,9 @@ struct PaintBox {
     // 53.8절 4항). 머티리얼이 보관 표면처럼 이미 대상 공간의 값을 읽어 내놓을 때 켠다. 끄면 감마
     // 대상에서 결과를 sRGB로 부호화한다. 머티리얼 상자 전용이다.
     bool noEncode = false;
+    // 섞는 방법이다(Docs/Design/ScreenCanvas 5.3절). Translucent가 아닌 값은 텍스처나 단색의 상자와
+    // 삼각형에만 쓴다. 둥근 상자, 선, 거리장 글자, 머티리얼, 흐림·유리면 기록이 InvalidArgument다.
+    PaintBlend blend = PaintBlend::Translucent;
     // 유리 기록(operation Glass)이 가리키는 PaintList 유리 풀 칸이다(43.5절 1).
     uint32 glassIndex = 0;
     // 거리장 글자 상자다(49.2절 UO1a — mode가 None이 아니면 resource는 거리장 페이지다).
@@ -262,6 +267,13 @@ public:
     // 배수가 아니거나 유한하지 않거나 MaxPaintLinePoints를 넘으면 InvalidArgument다.
     Result<void> TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,
                                  LinearColor color, int32 layer) noexcept;
+    // 점마다 색과 uv를 가진 삼각형 목록이다(세 점마다 하나 — geometry 로컬 좌표). 점은 픽셀에
+    // 맞추지 않는다. 점이 없으면 기록하지 않는다(성공). 점 수가 3의 배수가 아니거나
+    // MaxPaintLinePoints를 넘거나, 유한하지 않은 값이 있거나, mesh가 텍스처와 머티리얼을 함께
+    // 주거나, 머티리얼에 다른 섞는 방법을 주면 InvalidArgument다. 메모리가 모자라면 OutOfMemory이고
+    // 목록은 그대로다.
+    Result<void> TryAddMesh(const Geometry& geometry, Span<const PaintPoint> points,
+                            const PaintMesh& mesh, int32 layer) noexcept;
     // Liquid glass 하나를 기록한다(Docs/Design/UiToolkit 43장). 뒤에 그려진 화면을 흐리고
     // 가장자리에서 굴절해 합성한다. 혼자인 유리(paint.group 0)는 geometry 사각형이 모양이고
     // shape.rect· space를 여기서 채운다. 그룹 멤버는 그룹 공간의 shape.rect와 space를 주고, batch가
@@ -545,6 +557,8 @@ private:
                              const LineStyle& style, int32 layer) noexcept;
     Result<void> RecordTriangles(const Geometry& geometry, Span<const Vec2> vertices,
                                  LinearColor color, int32 layer) noexcept;
+    Result<void> RecordMesh(const Geometry& geometry, Span<const PaintPoint> points,
+                            const PaintMesh& mesh, int32 layer) noexcept;
     // paint.space는 그룹 멤버면 이미 기록 공간 좌표다.
     Result<void> RecordGlass(const Geometry& geometry, const GlassPaint& paint,
                              int32 layer) noexcept;
@@ -553,6 +567,9 @@ private:
     // 선·삼각형 기록 하나를 점 풀과 함께 넣는다.
     Result<void> AddPointRecord(const Geometry& geometry, Span<const Vec2> points,
                                 Span<const LinearColor> colors, PaintBox&& record) noexcept;
+    // 점 풀의 offset부터 끝까지를 기록 하나로 넣는다. 실패하면 그 점들을 뺀다.
+    Result<void> AddPooledRecord(const Geometry& geometry, usize offset,
+                                 PaintBox&& record) noexcept;
 
     Array<PaintBox> boxes_;
     Array<ClipState> clips_;

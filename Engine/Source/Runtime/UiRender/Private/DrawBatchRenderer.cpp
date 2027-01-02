@@ -54,6 +54,46 @@ constexpr uint32 SolidAttributeCount = 2;
 constexpr uint32 TexturedAttributeCount = 3;
 constexpr uint32 RoundedImageAttributeCount = 4;
 
+constexpr graphics::VertexAttribute ElementAttributes[] = {
+    {0, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, position)},
+    {1, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, color)},
+    {2, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, uv)},
+    {3, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, material)}};
+constexpr graphics::VertexStream ElementStreams[] = {
+    {sizeof(DrawVertex), graphics::VertexStepRate::Vertex}};
+
+// 섞는 방법의 블렌드 상태다(Docs/Design/ScreenCanvas 5.3절). 픽셀 셰이더가 내는 값은
+// CreateBlendPipeline이 함께 고른다.
+graphics::ColorTargetBlend BlendStateOf(PaintBlend blend) noexcept {
+    using graphics::BlendFactor;
+    graphics::ColorTargetBlend state = render::AlphaBlend();
+    switch (blend) {
+    case PaintBlend::Translucent:
+    case PaintBlend::Opaque:
+        break;
+    case PaintBlend::Additive:
+        // 대상 알파를 올리면 보관 표면을 합칠 때 뒤를 가린다.
+        state = render::AdditiveBlend();
+        state.sourceAlpha = BlendFactor::Zero;
+        break;
+    case PaintBlend::Modulate:
+        state.sourceColor = BlendFactor::DestinationColor;
+        state.destinationColor = BlendFactor::InverseSourceAlpha;
+        state.sourceAlpha = BlendFactor::Zero;
+        state.destinationAlpha = BlendFactor::One;
+        break;
+    case PaintBlend::AlphaComposite:
+        state = render::PremultipliedAlphaBlend();
+        break;
+    case PaintBlend::AlphaHoldout:
+        state.sourceColor = BlendFactor::Zero;
+        state.sourceAlpha = BlendFactor::Zero;
+        break;
+    }
+
+    return state;
+}
+
 // stencil 설정을 desc에 넣는다(45.7절 SH-F4). zone 쓰기는 색을 쓰지 않는다.
 void ApplyPipelineStencil(const UiPipelineStencil& stencil, graphics::PipelineDesc& desc) noexcept {
     if (stencil.mode == UiStencilMode::None) {
@@ -103,16 +143,10 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     const uint32 attributeCount = roundedImage ? RoundedImageAttributeCount
                                   : textured   ? TexturedAttributeCount
                                                : SolidAttributeCount;
-    const graphics::VertexAttribute attributes[] = {
-        {0, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, position)},
-        {1, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, color)},
-        {2, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, uv)},
-        {3, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, material)}};
-    const graphics::VertexStream streams[] = {
-        {sizeof(DrawVertex), graphics::VertexStepRate::Vertex}};
     graphics::PipelineDesc desc;
     if (!chain) {
-        desc.layout = {Span<const graphics::VertexAttribute>(attributes, attributeCount), streams};
+        desc.layout = {Span<const graphics::VertexAttribute>(ElementAttributes, attributeCount),
+                       ElementStreams};
     }
 
     // 복사 셰이더는 그리기별 상수를 읽지 않는다.
@@ -210,6 +244,49 @@ DrawBatchRenderer::CreateSolidPipeline(graphics::Device& device, render::ShaderS
                                        graphics::PixelFormat format,
                                        const UiPipelineStencil& stencil) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::Solid, stencil);
+}
+
+Result<graphics::PipelineHandle> DrawBatchRenderer::CreateBlendPipeline(
+    graphics::Device& device, render::ShaderSet& shaders, graphics::PixelFormat format,
+    PaintBlend blend, UiBlendSource source, const UiPipelineStencil& stencil) noexcept {
+    if (static_cast<uint32>(blend) >= PaintBlendCount ||
+        static_cast<uint32>(source) >= UiBlendSourceCount) {
+        return Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool textured = source != UiBlendSource::Color;
+    const uint32 attributeCount = textured ? TexturedAttributeCount : SolidAttributeCount;
+    graphics::PipelineDesc desc;
+    desc.layout = {Span<const graphics::VertexAttribute>(ElementAttributes, attributeCount),
+                   ElementStreams};
+    desc.drawConstantBytes = UiDrawConstantBytes;
+    desc.colorFormats[0] = format;
+    desc.blend[0] = BlendStateOf(blend);
+    ApplyPipelineStencil(stencil, desc);
+
+    const bool gamma = detail::IsGammaTargetFormat(format);
+    const bool multiplied = blend == PaintBlend::Additive || blend == PaintBlend::Modulate;
+    if (!textured) {
+        // 단색에는 텍스처의 알파가 없어 Opaque는 straight 출력이다. AlphaComposite는 색에 알파를
+        // 곱해야 덮은 결과가 그것과 같다.
+        const bool premultiplied = multiplied || blend == PaintBlend::AlphaComposite;
+        return CreateUiPipeline(device, shaders, UiSolidVertexType,
+                                premultiplied ? UiSolidPremultipliedPixelType : UiSolidPixelType,
+                                desc, UiPixelPermutation(gamma));
+    }
+
+    const bool sourceGamma = source == UiBlendSource::GammaImage;
+    if (blend == PaintBlend::Translucent || blend == PaintBlend::AlphaHoldout) {
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
+                                UiPixelPermutation(gamma, sourceGamma));
+    }
+
+    const UiBlendOutput output = multiplied ? UiBlendOutput::Premultiplied
+                                 : blend == PaintBlend::Opaque
+                                     ? UiBlendOutput::Coverage
+                                     : UiBlendOutput::PremultipliedTexture;
+    return CreateUiPipeline(device, shaders, UiImageVertexType, UiImageBlendPixelType, desc,
+                            UiImageBlendPermutation(gamma, sourceGamma, output));
 }
 
 Result<graphics::PipelineHandle>
