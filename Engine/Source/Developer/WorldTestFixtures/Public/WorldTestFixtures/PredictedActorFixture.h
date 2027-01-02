@@ -21,7 +21,7 @@ public:
 
     // 0.01 cm로 줄여 보낸다.
     ROCKS_PROPERTY(Replicated, Predicted, NetPrecision = 0.01) Vec3d place;
-    ROCKS_PROPERTY(Replicated, Predicted, OnReplicated = "OnCharge") int32 charge = 0;
+    ROCKS_PROPERTY(Replicated, Predicted, Notify, OnReplicated = "OnCharge") int32 charge = 0;
 
     ROCKS_NATIVE() int32 chargeCalls = 0;
 
