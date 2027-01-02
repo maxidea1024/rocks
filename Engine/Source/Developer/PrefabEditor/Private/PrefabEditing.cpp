@@ -25,6 +25,7 @@
 #include <PrefabEditor/PrefabEditorArchetypes.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <World/Actor.generated.h>
+#include <World/RootTransformSaveSwap.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -1371,8 +1372,57 @@ Result<void> BuildSavePathAliases(Span<const PrefabPathAlias> aliases,
     return Result<void>::Success();
 }
 
+// 중첩 배치의 자리를 pivot 기준으로 바꾼다. 수집이 적은 자리는 레벨 좌표라, 본문과 같은 World
+// 좌표의 기록에서 다시 구한다. entries는 placements와 같은 순서다.
+void PlaceNestedInSpace(const PrefabWorld& prefabs, Span<const NestedEntry> entries,
+                        const Vec3d& pivot, Array<PrefabPlacement>& placements) noexcept {
+    for (usize index = 0; index < placements.Size(); ++index) {
+        const PrefabInstanceRecord* record = prefabs.FindInstance(entries[index].id);
+        if (record == nullptr) {
+            platform::Fatal("Prefab save: nested instance record went away while saving");
+        }
+
+        placements[index].transform = record->transform;
+        placements[index].transform.translation = record->transform.translation - pivot;
+    }
+}
+
+// 부착 부모가 중첩 인스턴스의 객체인지다. 그런 부착은 저장할 수 없으므로 떼지 않고 인코딩이
+// 거부하게 한다.
+bool IsNestedObject(ObjectHandle parent, void* user) noexcept {
+    return static_cast<const PrefabNestedTargets*>(user)->Find(parent) != nullptr;
+}
+
+// 저장한 객체와 주소를 out에 담는다.
+Result<void> ListSavedNodes(const PrefabBodyEncodeResult& encoded,
+                            const PrefabNestedTargets& targets,
+                            Array<PrefabSavedNode>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    if (auto reserved = out.TryReserve(encoded.nodes.Size() + targets.Count()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < encoded.nodes.Size(); ++index) {
+        PrefabSavedNode saved(allocator);
+        saved.object = encoded.nodes[index];
+        saved.address.node = encoded.nodeInfo[index].node;
+        (void)out.TryPushBack(Move(saved));
+    }
+
+    bool copied = true;
+    targets.ForEach([&](ObjectHandle object, const PrefabNodeAddress& address) noexcept {
+        PrefabSavedNode saved(allocator);
+        saved.object = object;
+        saved.address.node = address.node;
+        copied = copied && saved.address.instancePath.TryAppend(address.instancePath.View()).IsOk();
+        (void)out.TryPushBack(Move(saved));
+    });
+    return copied ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
+// lock이 null이면 디스크에 저장하지 않는다.
 Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& set,
-                                        const AssetDatabaseLock& lock, World& world,
+                                        const AssetDatabaseLock* lock, World& world,
                                         const PrefabSaveInput& input, AssetId asset,
                                         AssetDiagnostic* failure) noexcept {
     using Out = PrefabSaveResult;
@@ -1390,6 +1440,15 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
                    asset.value, input.retypedFields);
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::NewerVersion,
                                    ErrorCode::Unsupported, asset);
+    }
+
+    if (input.space && input.variant.IsValid()) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} is a variant; a variant stores no origin, so it cannot be "
+                   "saved around a pivot",
+                   asset.value);
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                   asset);
     }
 
     auto package = OpenPrefabPackage(set, asset, failure);
@@ -1490,6 +1549,10 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return Result<Out>::Failure(captured.Error());
     }
 
+    if (input.space && !entries.IsEmpty()) {
+        PlaceNestedInSpace(*input.prefabs, entries.View(), input.space.Value().pivot, placements);
+    }
+
     // Entity 경로 한도(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O3 — 만드는 쪽이
     // 거부한다): 중첩 배치 틀(없으면 [N]) ++ 그 원형의 가장 긴 Entity 경로.
     if (auto checked = CheckNestedEntityDepth(*input.prefabs, entries.View(), placements.View(),
@@ -1545,6 +1608,21 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     TypeRegistry& types = world.Objects().Types();
     const bool hasBody = !input.roots.IsEmpty();
     PrefabBodyEncodeResult encoded(allocator);
+    // 본문을 읽는 동안만 root의 자리를 새 원점 기준으로 둔다. revision을 세는 두 번째 인코딩까지
+    // 이어지고, 중간에 실패하면 소멸이 되돌린다.
+    RootTransformSaveSwap space(allocator);
+    if (hasBody && input.space) {
+        if (auto begun = space.Begin(world, input.roots, input.space.Value().pivot,
+                                     RootAttachmentFilter{&IsNestedObject, &targets});
+            !begun) {
+            return PrefabEditFail<Out>(failure,
+                                       begun.Error() == ErrorCode::Unsupported
+                                           ? AssetDiagnosticCode::PrefabTransformShear
+                                           : AssetDiagnosticCode::None,
+                                       begun.Error(), asset);
+        }
+    }
+
     if (hasBody) {
         if (auto made =
                 EncodePrefabBody(allocator, world.Objects(), types, world.Access(), input.roots,
@@ -1705,6 +1783,15 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         revision = counted.Value();
     }
 
+    space.End();
+
+    Array<PrefabSavedNode> savedNodes(allocator);
+    if (input.savedNodes != nullptr) {
+        if (auto listed = ListSavedNodes(encoded, targets, savedNodes); !listed) {
+            return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, listed.Error(), asset);
+        }
+    }
+
     // 세션 밖 추적 인스턴스 경고(15.29.16 R4 — 저장은 계속). 검사가 모두 끝난 뒤라 실패한 저장은
     // 경고를 남기지 않는다(15.29.19절).
     if (auto warned = WarnOutsideInstances(input, level, asset); !warned) {
@@ -1752,8 +1839,14 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, written.Error(), asset);
     }
 
-    if (auto saved = set.Save(asset, lock, EditorSaveOptions{}, nullptr, failure); !saved) {
-        return PrefabEditForward<Out>(failure, saved.Error(), asset);
+    if (lock != nullptr) {
+        if (auto saved = set.Save(asset, *lock, EditorSaveOptions{}, nullptr, failure); !saved) {
+            return PrefabEditForward<Out>(failure, saved.Error(), asset);
+        }
+    }
+
+    if (input.savedNodes != nullptr) {
+        *input.savedNodes = Move(savedNodes);
     }
 
     return Result<Out>::Success(result);
@@ -1783,7 +1876,25 @@ Result<PrefabSaveResult> SavePrefab(Allocator& allocator, EditorPackageSet& set,
         *failure = AssetDiagnostic{};
     }
 
-    return SavePrefabImpl(allocator, set, lock, world, input, asset, failure);
+    if (input.savedNodes != nullptr) {
+        input.savedNodes->Clear();
+    }
+
+    return SavePrefabImpl(allocator, set, &lock, world, input, asset, failure);
+}
+
+Result<PrefabSaveResult> WritePrefabPackage(Allocator& allocator, EditorPackageSet& set,
+                                            World& world, const PrefabSaveInput& input,
+                                            AssetId asset, AssetDiagnostic* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    if (input.savedNodes != nullptr) {
+        input.savedNodes->Clear();
+    }
+
+    return SavePrefabImpl(allocator, set, nullptr, world, input, asset, failure);
 }
 
 } // namespace rocks

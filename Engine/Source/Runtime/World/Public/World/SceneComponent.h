@@ -647,6 +647,9 @@ private:
     // 옮긴 Level 저장이 상대 Transform을 잠시 레벨 좌표로 바꾼다(World/LevelTransformSaveSwap.h —
     // Prefab 16.42절 T5).
     friend class LevelTransformSaveSwap;
+    // Actor를 따로 저장할 때 root의 자리와 부착을 잠시 바꾼다(World/RootTransformSaveSwap.h —
+    // Prefab 16.45.21절 M1).
+    friend class RootTransformSaveSwap;
     // 레벨 쿠커가 편입하지 않은 사본의 자리와 부착을 고친다(World/LevelEmbed.h).
     friend struct detail::LevelStripAccess;
     // 선언이 사라진 부착 부모의 자식을 편입 전에 다시 붙인다(World/VanishedComponents.h).

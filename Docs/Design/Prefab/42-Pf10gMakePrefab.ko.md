@@ -49,13 +49,13 @@ Optional<PrefabSaveSpace> space;
 
 - 부모가 없거나 밖에 있는 루트 Component의 상대 Transform은 World Transform에서 `pivot`을 뺀 것이 된다. 부모, socket, 절대 표지는 비운다. 절대 표지가 남으면 배치의 자리를 따르지 않는다. 부모가 함께 저장하는 본문 Actor면 상대 값을 그대로 둔다.
 - 밖의 부모가 기울임(shear)을 만들면 TRS로 적을 수 없다(`TryWorldTransform`이 `Unsupported`). 조용히 모양을 바꾸지 않고 검사에서 거부한다.
-- 중첩 배치의 자리는 World 자리에서 `pivot`을 뺀 것이다. 밖의 부모에 붙은 인스턴스는 `attachParent`를 비우고 World 자리로 저장한다. 지금 `CheckNestedInput`은 부착된 중첩을 모두 거부하므로, `space`가 있고 부모가 밖일 때만 푼다. 옮겨 놓은 Level의 자리는 이미 World 자리에 들어 있다.
-- 구현은 지금 있는 부품을 쓴다. 본문을 한 번 인코딩하고, 임시 Registry에 올려 루트의 값을 고치고, 다시 인코딩한다(`PrefabBodyRecode.h`, 본문 복제와 같은 길). 편집 World는 바꾸지 않는다. 밖의 부모는 첫 인코딩에서 거부되지 않아야 하므로, 첫 인코딩이 그런 루트의 `attachParent` 한 자리만 null로 쓰게 한다. 이 자리는 weak이고 Required가 아니다.
-- 두 번째 인코딩에는 본문에서 중첩을 가리키던 참조가 이미 null이라 `crossReferences`가 나오지 않는다. 첫 인코딩의 행을 쓴다. 두 번째는 `TrustSoftEntities()`를 켜고, 두 `nodeInfo`가 같은지 본다.
-- World를 잠깐 옮겼다가 되돌리는 길은 쓰지 않는다. 등록 hook, 렌더, dirty 표지가 모두 움직인다.
-- 저장용 World를 따로 띄우는 길도 쓰지 않는다. UE처럼 Actor를 옮기는 셈이지만, 타입마다 등록 hook이 돌고 원래 Entity ID를 다시 맞춰야 한다.
+- 중첩 배치의 자리는 World 자리에서 `pivot`을 뺀 것이다. 수집이 적는 자리는 레벨 좌표라 쓰지 않는다.
+- 구현은 저장하는 동안만 root의 값을 바꿔 두었다가 되돌린다(`RootTransformSaveSwap`). 옮긴 Level을 저장할 때 쓰는 `LevelTransformSaveSwap`과 같은 방식이고, 통지, dirty, 기록, 월드 행렬 갱신이 없다. revision을 세는 두 번째 인코딩까지 이어진다. 새 값을 모두 구한 뒤에 바꾼다.
+- 본문을 임시 Registry에 올려 다시 인코딩하는 길은 쓰지 않는다. 코드가 훨씬 길고, 두 번째 인코딩이 중첩을 가리키는 행을 잃는다. 저장용 World를 따로 띄우는 길도 쓰지 않는다. 타입마다 등록 hook이 돌고 원래 Entity ID를 다시 맞춰야 한다.
+- 저장이 끝나면 `savedNodes`에 `객체 → 주소`의 표를 준다.
+- 디스크 저장만 뺀 `WritePrefabPackage`를 둔다. 에셋 만들기의 init이 쓴다.
 
-**NodeGuid.** Actor의 노드는 `entityGuid`, 선언 subobject는 유도한 값이라 정해져 있다. 더한 Component는 부를 때마다 새로 만들어 이 호출 동안 기억한다(`PrefabEditSession`의 발급과 같다). 저장이 두 번 인코딩하므로 같은 노드에 같은 값을 주어야 한다. 저장이 끝나면 `옛 handle → 주소`의 표가 이 값으로 나온다.
+**NodeGuid.** Actor의 노드는 `entityGuid`, 선언 subobject는 유도한 값이라 정해져 있다. 더한 Component는 부를 때마다 새로 만들어 이 호출 동안 기억한다(`PrefabEditSession`의 발급과 같다). 저장이 두 번 인코딩하므로 같은 노드에 같은 값을 주어야 한다.
 
 **M2 — 참조를 옮긴다.**
 
@@ -74,7 +74,7 @@ Optional<PrefabSaveSpace> space;
 - 기록할 수 없는 모양(정적 배열, struct 안의 강한 참조)이 고른 것을 가리키면 거부한다. 읽기 전용 Level의 객체가 가리켜도 거부한다. 모두 에셋을 저장하기 전에 본다.
 - 식생은 기반 Component를 `SoftEntityId`로 기억하고, Transaction이 닫힐 때 찾지 못하면 그 식생을 없앤다. 그래서 `SoftEntityId`를 빠짐없이 옮겨야 한다. 더한 Component의 이름이 새 인스턴스에서도 같은지 구현할 때 확인한다(`subPath`가 이름에 기댄다).
 
-**중첩으로 넣는 인스턴스.** 고른 인스턴스의 배치를 그대로 떠서 중첩으로 저장한다(`PrefabSaveInput::nested`). NodeGuid는 원래 `instanceGuid`다. 명시 표지와 더한 노드의 NodeGuid는 `PrefabSaveInput::inputs`에 `PrefabPlacementSync::FillCaptureInput`을 넘겨야 담긴다. 인스턴스 하나만 골랐어도 새 prefab을 만든다. variant 만들기와 다르다. 중첩과 본문은 서로 붙을 수 없다. 인스턴스가 고른 보통 Actor에 붙었거나 보통 Actor가 고른 인스턴스에 붙었으면 에셋을 만들기 전에 거부한다. 등불 prefab을 붙인 탁자를 고르는 흔한 경우가 여기 걸린다. 푸는 것은 중첩의 부착을 저장하는 일(E8, PF10f)이다. 인스턴스가 함께 고른 보통 Actor를 객체로 가리키는 경우도 거부한다(E8).
+**중첩으로 넣는 인스턴스.** 고른 인스턴스의 배치를 그대로 떠서 중첩으로 저장한다(`PrefabSaveInput::nested`). NodeGuid는 원래 `instanceGuid`다. 명시 표지와 더한 노드의 NodeGuid는 `PrefabSaveInput::inputs`에 `PrefabPlacementSync::FillCaptureInput`을 넘겨야 담긴다. 인스턴스 하나만 골랐어도 새 prefab을 만든다. variant 만들기와 다르다. 부착된 인스턴스는 부모가 어디든 수집이 거부한다. 편집기도 그런 부착을 막는다(E8). 보통 Actor가 고른 인스턴스에 붙은 것도 저장할 수 없다. 둘 다 에셋을 만들기 전에 거부한다. 푸는 것은 중첩의 부착을 저장하는 일(E8, PF10f)이다. 인스턴스가 함께 고른 보통 Actor를 객체로 가리키는 경우도 거부한다(E8).
 
 **기준점.** UE와 같다. 충돌하지 않는 Component와 자식 Actor 컴포넌트까지 넣은 경계 상자를 모두 합친다. 상자가 비었으면 그 Actor의 자리를 쓴다. 모두 비었으면 World 원점이다. 기본은 바닥 가운데다.
 
@@ -105,7 +105,7 @@ Result<Guid> MakePrefabFromActorsRecorded(EditorAssetSession& assets, Transactio
 | 밖을 가리키는 객체 참조나 `SoftEntityId` | `OutsideReference` |
 | 밖에서 가리키는데 옮기거나 기록할 수 없는 모양, 이벤트 연결 | `FixedReference` |
 | 밖의 부모가 만든 기울임 | `Shear` |
-| 본문과 중첩이 서로 붙음 | `NestedAttachment` |
+| 부착된 인스턴스, 인스턴스에 붙은 본문 Actor | `NestedAttachment` |
 | 중첩으로 넣을 수 없는 인스턴스 | `PlacedPrefabRefusal`을 함께 준다 |
 | 고른 것의 일부만 지울 수 있음(지형 구역처럼 주인이 있는 Actor) | `PartOfAnother` |
 
@@ -142,6 +142,7 @@ Result<Guid> MakePrefabFromActorsRecorded(EditorAssetSession& assets, Transactio
 | 실패하면 한 것을 거꾸로 되돌린다 | 기록한 단계는 뺄 수 없어, 놓은 것을 기록하며 지운다 |
 | 이벤트 연결도 옮긴다 | 값 기록에 들지 않아 첫 판은 거부한다 |
 | 중첩의 노드에 붙은 루트는 상대 값을 둔다 | 본문과 중첩의 부착은 저장할 수 없다. 미리 거부한다 |
-| 정하지 않음 | World 장부 거르기, 기울임, Level마다의 ID 표, 명시 표지, 두 번째 인코딩이 잃는 행, 식생의 기반 |
+| 정하지 않음 | World 장부 거르기, 기울임, Level마다의 ID 표, 명시 표지, 식생의 기반 |
+| 본문을 두 번 인코딩한다 | 구현하며 저장하는 동안만 값을 바꿔 두는 길로 바꿨다(`LevelTransformSaveSwap`의 선례) |
 
-두 번 인코딩하는 길은 그대로 둔다. 값을 바꿔 쓰는 hook(`SubstituteStruct`)은 어느 객체인지 알려 주지 않고, 절대 표지와 socket에는 불리지 않는다. 새 prefab을 저장해도 그것을 쓰는 인스턴스가 없어 전파는 할 일이 없다.
+새 prefab을 저장해도 그것을 쓰는 인스턴스가 없어 전파는 할 일이 없다.

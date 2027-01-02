@@ -77,6 +77,23 @@ public:
         return addresses_.IsEmpty();
     }
 
+    // 둔 객체 수다.
+    usize Count() const noexcept {
+        return addresses_.Size();
+    }
+
+    // 둔 객체마다 visit(object, address)를 부른다. 순서는 정해져 있지 않다.
+    //
+    // 사용 예:
+    //   targets.ForEach([&](ObjectHandle object, const PrefabNodeAddress& address) noexcept { ...
+    //   });
+    template <class Visitor>
+    void ForEach(Visitor&& visit) const noexcept {
+        objects_.ForEach([&](const ObjectHandle& object, uint32 index) noexcept {
+            visit(object, addresses_[index]);
+        });
+    }
+
 private:
     Allocator& allocator_;
     HashMap<ObjectHandle, uint32> objects_;
@@ -89,7 +106,7 @@ private:
 struct PrefabBodyEncodeResult {
     explicit PrefabBodyEncodeResult(Allocator& allocator) noexcept
         : bytes(allocator), nodeInfo(allocator), description(allocator), softUses(allocator),
-          classUses(allocator), crossReferences(allocator) {
+          classUses(allocator), crossReferences(allocator), nodes(allocator) {
     }
 
     // graph v2 Editor 본문(NodeTable 있음, BaseOuter 없음, 외부 참조 0)이다. 여러 그래프 원형의
@@ -106,6 +123,8 @@ struct PrefabBodyEncodeResult {
     Array<TypeId> classUses;
     // 본문 → 중첩 참조 행이다((referrer, path) 순 — 중첩 대상 표가 있을 때만 생긴다).
     Array<PrefabCrossReference> crossReferences;
+    // nodeInfo와 같은 순서의 인코딩한 객체다(EncodePrefabBody만 채운다).
+    Array<ObjectHandle> nodes;
 };
 
 // 선언 subobject 노드의 NodeGuid다: DeriveGuid(PrefabSubobjectNodeDomain, 소유 노드 NodeGuid,
