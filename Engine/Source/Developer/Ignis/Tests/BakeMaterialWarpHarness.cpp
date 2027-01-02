@@ -1,7 +1,6 @@
 #include "BakeMaterialWarpHarness.h"
 #include "../../MaterialCompiler/Tests/MaterialSupplyStubs.h"
 #include "../../ShaderCompiler/Tests/ShaderManagerTestSupport.h"
-#include "../Private/Material/BakeCloudSupply.h"
 #include "../Private/Material/BakeContextTable.h"
 #include "../Private/Material/BakeMaterialEvaluator.h"
 #include "BakeMaterialTestConstants.h"
@@ -25,13 +24,9 @@
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <RenderBase/NoiseTextures.h>
-#include <Renderer/RenderView.h>
-#include <RendererShaders/RendererShaderParameters.h>
-#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
 #include <ShaderCore/ShaderBindingLayout.h>
-#include <ShaderCore/ShaderParameterLayout.h>
 #include <stdio.h>
 
 namespace rocks::bake_material_warp {
@@ -44,7 +39,6 @@ namespace manager_test = rocks::shader_manager_test;
 constexpr char PassFolder[] = "Engine/Source/Developer/Ignis/Tests/Shaders";
 constexpr char PassRoot[] = "/Plugin/IgnisTests";
 constexpr char PassEntry[] = "/Plugin/IgnisTests/IgnisMaterialEvalPass.rsf";
-constexpr char CloudPassEntry[] = "/Plugin/IgnisTests/IgnisCloudEvalPass.rsf";
 constexpr char VertexEntry[] = "IgnisEvalVertex";
 constexpr char PixelEntry[] = "IgnisEvalPixel";
 // 호스트 D3D12 형식이다(SM6 — 14.9.7절 "실행").
@@ -71,11 +65,6 @@ constexpr shader::ShaderDefine ForcedMipModeDefines[] = {{"MATERIAL_SUPPLY_VERTE
                                                          {"MATERIAL_SUPPLY_VIEW", "1"},
                                                          {"IGNIS_EVAL_TEXCOORD_SOURCE", "0"},
                                                          {"MATERIAL_FORCE_TEXTURE_MIP", "1"}};
-// 구름 pass가 include하는 생성 파라미터 원문이다(GpuSceneRead.rsh).
-constexpr shader::ShaderParameterLayout CloudPassLayouts[] = {
-    shader::ShaderParameterLayoutOf<render::ViewConstants>(),
-    shader::ShaderParameterLayoutOf<render::MeshPassParameters>(),
-    shader::ShaderParameterLayoutOf<render::MeshDrawConstants>()};
 // pass 함수를 pass가 직접 정의하는 문맥 값이다(stub에서 뺀다).
 constexpr StringView PassDefinedContexts[] = {"TexCoord"};
 // 캔버스 정점 수(삼각형 둘)다.
@@ -376,22 +365,28 @@ bool MakeMaterialBlocks(Allocator& allocator, graphics::Device& device,
     return true;
 }
 
-// 구름 경우의 View 상수다: 관측 위치의 90° 정사각 view(cube 면)다.
-Result<void> MakeCloudViewConstants(render::ViewConstants& out) noexcept {
-    render::ViewDesc desc;
-    desc.id = render::ViewId{SlotHandle{0, 1}};
-    desc.cameraLocation = WarpCloudCamera;
-    desc.horizontalFov = math::HalfPi<double>;
-    desc.renderSize = IntVec2(WarpSide, WarpSide);
-    desc.bufferSize = desc.renderSize;
-    desc.outputSize = desc.renderSize;
-    auto view = render::MakeRenderView(desc);
-    if (!view) {
-        return Result<void>::Failure(view.Error());
+// 셰이더 폴더 하나를 root에 붙인다. 같은 root는 한 번만 붙인다.
+bool MountPassFolder(shader::ShaderSourceTree& tree, StringView root, StringView folder,
+                     Array<StringView>& mounted) noexcept {
+    for (const StringView& existing : mounted) {
+        if (existing == root) {
+            return true;
+        }
     }
 
-    render::FillViewConstants(view.Value(), view.Value(), 0, out);
-    return Result<void>::Success();
+    char working[manager_test::ManagerPathBytes];
+    char path[manager_test::ManagerPathBytes];
+    usize workingBytes = 0;
+    if (!platform::GetStandardDirectory(platform::StandardDirectory::Working, working,
+                                        sizeof(working), workingBytes)) {
+        return false;
+    }
+
+    const int written = snprintf(path, sizeof(path), "%.*s/%.*s", static_cast<int>(workingBytes),
+                                 working, static_cast<int>(folder.ByteCount()), folder.Data());
+    return written > 0 && static_cast<usize>(written) < sizeof(path) &&
+           static_cast<bool>(tree.Mount(root, StringView(path))) &&
+           static_cast<bool>(mounted.TryPushBack(root));
 }
 
 } // namespace warp_harness_file
@@ -545,75 +540,6 @@ bool BakeMaterialWarpHarness::EvaluateCpu(Entry& entry, uint32 mode) noexcept {
     return true;
 }
 
-bool BakeMaterialWarpHarness::EvaluateCloudCpu(Entry& entry) noexcept {
-    using namespace warp_harness_file;
-    const auto fail = [&entry](const char* what, ErrorCode error) noexcept {
-        fprintf(stderr, "%.*s: cloud CPU %s failed (%s)\n",
-                static_cast<int>(entry.item->name.ByteCount()), entry.item->name.Data(), what,
-                ErrorCodeName(error));
-        return false;
-    };
-    bake_material::BakeContextTable table(allocator_);
-    if (auto built = table.Build(bake_material::BakeMaterialUse::Cloud); !built) {
-        return fail("table", built.Error());
-    }
-
-    bake_material::BakeMaterialEvaluator evaluator(allocator_);
-    bake_material::BakeMaterialEvaluatorOptions options;
-    options.pixelTexCoordSource = bake_material::BakeMaterialTexCoordSource::Supply;
-    const material::IrValueId roots[] = {entry.preview};
-    if (auto prepared = evaluator.Prepare(entry.module, roots, table, options); !prepared) {
-        return fail("Prepare", prepared.Error());
-    }
-
-    render::VolumetricCloudMediumPoint points[WarpPixelCount];
-    Vec4 densities[WarpPixelCount];
-    for (uint32 pixel = 0; pixel < WarpPixelCount; ++pixel) {
-        const float* values = entry.inputs.pixels[pixel];
-        const float* place = values + WarpCloudPlaceFloat;
-        const float* altitude = values + WarpCloudAltitudeFloat;
-        const float* density = values + WarpCloudDensityFloat;
-        render::VolumetricCloudMediumPoint& point = points[pixel];
-        point.worldCm = WarpCloudCamera + Vec3d(place[0], place[1], place[2]);
-        point.shadowDistanceCm = values[WarpCloudShadowFloat];
-        point.altitudeCm = altitude[0];
-        point.altitudeInLayerCm = altitude[1];
-        point.normAltitude = altitude[2];
-        point.skippingRadiusCm = values[WarpCloudSkippingFloat];
-        densities[pixel] = Vec4(density[0], density[1], density[2], density[3]);
-    }
-
-    bake_material::BakeMaterialValues values(allocator_);
-    if (auto filled = values.constants.TryAppend(entry.constants.View()); !filled) {
-        return fail("constants", filled.Error());
-    }
-
-    const bake_material::BakeSupplyView view;
-    bake_material::BakeCloudSupply supply(table, values, view, WarpCloudCamera);
-    supply.SetPoints(points, densities);
-    bake_material::BakeMaterialBatch batch;
-    batch.kind = bake_material::BakeMaterialBatchKind::Vertex;
-    batch.laneCount = WarpPixelCount;
-    if (auto done = evaluator.Evaluate(batch, supply); !done) {
-        return fail("Evaluate", done.Error());
-    }
-
-    const bake_material::BakeMaterialSlot slot = evaluator.Slot(entry.preview);
-    if (slot.words == nullptr || slot.width != WarpPreviewComponents) {
-        return fail("Preview", ErrorCode::NotFound);
-    }
-
-    for (uint32 pixel = 0; pixel < WarpPixelCount; ++pixel) {
-        for (uint32 component = 0; component < WarpPreviewComponents; ++component) {
-            entry.cpu[WarpBufferMode][pixel][component] =
-                bake_material_test::FloatOf(slot.Lane(pixel)[component]);
-        }
-    }
-
-    entry.modes[WarpBufferMode] = true;
-    return true;
-}
-
 uint32 BakeMaterialWarpHarness::Prepare(Span<const WarpCase> cases) noexcept {
     using namespace warp_harness_file;
     uint32 failures = 0;
@@ -726,8 +652,9 @@ uint32 BakeMaterialWarpHarness::Prepare(Span<const WarpCase> cases) noexcept {
             continue;
         }
 
-        // 구름 pass는 실제 공급을 include하므로 stub이 없다.
-        if (!stubsReady_ || !entry.source.TryAssign(item.cloud ? StringView() : stubs_.View()) ||
+        // 표면이 아닌 pass는 실제 공급을 include하므로 stub이 없다.
+        if (!stubsReady_ ||
+            !entry.source.TryAssign(item.pass != nullptr ? StringView() : stubs_.View()) ||
             !entry.source.TryAppend(generated.text.View())) {
             report("out of memory", ErrorCode::OutOfMemory);
             ++failures;
@@ -735,7 +662,16 @@ uint32 BakeMaterialWarpHarness::Prepare(Span<const WarpCase> cases) noexcept {
         }
 
         // CPU 값이다(모드마다).
-        bool evaluated = item.cloud ? EvaluateCloudCpu(entry) : EvaluateCpu(entry, WarpBufferMode);
+        bool evaluated = false;
+        if (item.pass != nullptr) {
+            const WarpPassCase passCase{item.name, entry.module, entry.preview, entry.inputs,
+                                        entry.constants.View()};
+            evaluated = item.pass->evaluate(allocator_, passCase, entry.cpu[WarpBufferMode]);
+            entry.modes[WarpBufferMode] = evaluated;
+        } else {
+            evaluated = EvaluateCpu(entry, WarpBufferMode);
+        }
+
         if (item.interpolated) {
             evaluated = EvaluateCpu(entry, WarpInterpolatedMode) && evaluated;
         }
@@ -817,22 +753,14 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
     }
 
     char engine[manager_test::ManagerPathBytes];
-    char working[manager_test::ManagerPathBytes];
-    char passes[manager_test::ManagerPathBytes];
     char workRoot[manager_test::ManagerPathBytes];
-    usize workingBytes = 0;
-    if (!shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)) ||
-        !platform::GetStandardDirectory(platform::StandardDirectory::Working, working,
-                                        sizeof(working), workingBytes)) {
+    if (!shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine))) {
         fprintf(stderr, "cannot resolve the shader directories\n");
         return 1;
     }
 
-    const int passBytes = snprintf(passes, sizeof(passes), "%.*s/%s",
-                                   static_cast<int>(workingBytes), working, PassFolder);
     const int workBytes = snprintf(workRoot, sizeof(workRoot), "%s/Work", work.Path());
-    if (passBytes <= 0 || static_cast<usize>(passBytes) >= sizeof(passes) || workBytes <= 0 ||
-        static_cast<usize>(workBytes) >= sizeof(workRoot)) {
+    if (workBytes <= 0 || static_cast<usize>(workBytes) >= sizeof(workRoot)) {
         fprintf(stderr, "shader directory paths are too long\n");
         return 1;
     }
@@ -841,12 +769,22 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
     shader::ShaderSourceTree tree(testAllocator);
     manager_test::KeyEnv keys;
     auto snapshot = UniquePtr<shader::ShaderFormatSnapshot>::TryMake(testAllocator, testAllocator);
-    if (!tree.Mount("/Engine", StringView(engine)) || !tree.Mount(PassRoot, StringView(passes)) ||
-        !keys.registered || !snapshot ||
+    Array<StringView> mounted(allocator_);
+    if (!tree.Mount("/Engine", StringView(engine)) ||
+        !MountPassFolder(tree, PassRoot, PassFolder, mounted) || !keys.registered || !snapshot ||
         !shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, D3D12FormatId,
                                           *snapshot.Value())) {
         fprintf(stderr, "cannot prepare the shader tree, keys or the D3D12 format\n");
         return 1;
+    }
+
+    for (const UniquePtr<Entry>& owned : entries_) {
+        const WarpPass* pass = owned->item->pass;
+        if (pass != nullptr && !MountPassFolder(tree, pass->root, pass->folder, mounted)) {
+            fprintf(stderr, "cannot mount %.*s\n", static_cast<int>(pass->root.ByteCount()),
+                    pass->root.Data());
+            return 1;
+        }
     }
 
     // job이다: 경우마다 정점 하나, 모드마다 픽셀 하나다.
@@ -863,7 +801,8 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         Entry& entry = *owned;
         shader::ShaderCompileJob job;
         job.format = snapshot.Value().Get();
-        job.entryPath = StringView(entry.item->cloud ? CloudPassEntry : PassEntry);
+        const WarpPass* pass = entry.item->pass;
+        job.entryPath = pass != nullptr ? pass->entry : StringView(PassEntry);
         job.options = shader::DefaultShaderCompileOptions(snapshot.Value()->definition);
         // 머티리얼 셰이더 경고는 오류가 아니다(머티리얼 job 정책 — 경고는 진단으로 남는다).
         job.options.warningsAsErrors = false;
@@ -873,9 +812,9 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         job.defines = entry.item->forcesTextureMip
                           ? Span<const shader::ShaderDefine>(ForcedMipModeDefines)
                           : Span<const shader::ShaderDefine>(BufferModeDefines);
-        if (entry.item->cloud) {
+        if (pass != nullptr) {
             job.defines = {};
-            job.parameterLayouts = CloudPassLayouts;
+            job.parameterLayouts = pass->layouts;
         }
 
         const usize vertexJob = jobs.Size();
@@ -954,12 +893,6 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         device.CreateTexture(render::PerlinGradient3DDesc(), render::PerlinGradient3DTexels());
     if (!noiseGradient || !noise3D) {
         fprintf(stderr, "cannot create the noise system textures\n");
-        return 1;
-    }
-
-    render::ViewConstants cloudView;
-    if (!MakeCloudViewConstants(cloudView)) {
-        fprintf(stderr, "cannot make the cloud view constants\n");
         return 1;
     }
 
@@ -1064,9 +997,21 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
             graphics::ConstantBufferLifetime::SingleFrame,
             Span<const uint8>(reinterpret_cast<const uint8*>(constants), ConstantBytes));
 
-        auto viewBuffer = device.CreateConstantBuffer(
-            graphics::ConstantBufferLifetime::SingleFrame,
-            Span<const uint8>(reinterpret_cast<const uint8*>(&cloudView), sizeof(cloudView)));
+        // 표면 pass는 View 상수를 읽지 않는다.
+        graphics::ConstantBufferHandle viewBuffer;
+        bool viewMade = true;
+        if (item.pass != nullptr) {
+            Array<uint8> viewBytes(allocator_);
+            viewMade = item.pass->makeView(viewBytes).IsOk();
+            if (viewMade) {
+                auto created = device.CreateConstantBuffer(
+                    graphics::ConstantBufferLifetime::SingleFrame, viewBytes.View());
+                viewMade = created.IsOk();
+                if (created) {
+                    viewBuffer = created.Value();
+                }
+            }
+        }
 
         // 생성 원문의 상수 블록이다(materialFloats·컬렉션).
         Array<MaterialBlock> blocks(allocator_);
@@ -1109,8 +1054,8 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
                 device.Retire(constantBuffer.Value());
             }
 
-            if (viewBuffer) {
-                device.Retire(viewBuffer.Value());
+            if (item.pass != nullptr && viewMade) {
+                device.Retire(viewBuffer);
             }
 
             for (const MaterialBlock& block : blocks) {
@@ -1118,7 +1063,7 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
             }
         };
 
-        if (!pipeline || !view || !constantBuffer || !viewBuffer || !blocksMade || !textureMade) {
+        if (!pipeline || !view || !constantBuffer || !viewMade || !blocksMade || !textureMade) {
             fail(!made ? "shader creation failed" : "pipeline or input creation failed");
             DumpFailure(name, entry.source.View());
             retire();
@@ -1153,7 +1098,7 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
             }
 
             if (auto slot = graphics::FindConstantBufferSlot(layout, ViewConstantsName)) {
-                commands.SetConstantBuffer(deviceStages[stage], slot.Value(), viewBuffer.Value());
+                commands.SetConstantBuffer(deviceStages[stage], slot.Value(), viewBuffer);
             }
 
             for (const MaterialBlock& block : blocks) {

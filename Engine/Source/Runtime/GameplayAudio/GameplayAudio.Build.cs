@@ -14,6 +14,7 @@ public sealed class GameplayAudio : EngineModuleRules
     // ScriptWorld: the base of the World object that Sparks calls.
     protected override string[] PublicDependencies => ["ObjectRuntime", "World", "ScriptWorld"];
 
-    // Gameplay: the player and its camera. EngineAudio: the listener. ModuleLoader: the world subsystem catalog service.
-    protected override string[] PrivateDependencies => ["Gameplay", "EngineAudio", "ModuleLoader"];
+    // Gameplay: the player and its camera. EngineAudio: the listener and the voice chat (section 3.70.5). Engine: engine subsystem lookup.
+    // ModuleLoader: the world subsystem catalog service.
+    protected override string[] PrivateDependencies => ["Engine", "Gameplay", "EngineAudio", "ModuleLoader"];
 }
