@@ -468,10 +468,6 @@
       "source": "Enabled",
       "context": "rocks::SkinCacheUsage::Enabled DisplayName"
     },
-    "416e8668-c92e-392d-8b36-869ef04ed35a": {
-      "source": "Instances",
-      "context": "Category Instances"
-    },
     "41ba27cf-6739-768d-ae48-cb5a017db13c": {
       "source": "Reached End",
       "context": "rocks::SkeletalMeshClipEvent::reachedEnd DisplayName"

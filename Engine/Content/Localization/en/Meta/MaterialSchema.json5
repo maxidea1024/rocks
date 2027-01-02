@@ -1216,10 +1216,6 @@
       "source": "Actor Position Properties",
       "context": "rocks::material::ActorPositionProperties DisplayName"
     },
-    "35897eb1-59c8-761f-bc8a-d9a1b1d9609f": {
-      "source": "Font",
-      "context": "rocks::material::FontParameterOverride::font DisplayName"
-    },
     "368cb62c-2cbf-e4d2-47fa-9e5295e3e056": {
       "source": "First Person Space (Camera Relative World Space)",
       "context": "rocks::material::PositionTransformSpace::FirstPersonTranslatedWorld DisplayName"
@@ -4240,6 +4236,10 @@
       "source": "World Position Origin Type",
       "context": "rocks::material::RuntimeVirtualTextureSampleProperties::worldPositionOriginType DisplayName"
     },
+    "a7efa8b0-0fe5-20d0-7b73-aaf7eb5a91d1": {
+      "source": "Is Font",
+      "context": "rocks::material::MaterialParameterInfo::isFont DisplayName"
+    },
     "a811b929-213c-4a3c-b7ac-5c4e7cff4009": {
       "source": "Default B",
       "context": "rocks::material::StaticComponentMaskParameterProperties::defaultB DisplayName"
@@ -5016,10 +5016,6 @@
       "source": "VTiling",
       "context": "rocks::material::TextureCoordinateProperties::vTiling DisplayName"
     },
-    "c8d8a2a6-d7a7-57e1-2e2e-b48f58312fa4": {
-      "source": "Font Parameter Override",
-      "context": "rocks::material::FontParameterOverride DisplayName"
-    },
     "c8da027c-4d71-7c27-9a19-602ce4d14c98": {
       "source": "Group",
       "context": "rocks::material::CurveAtlasRowParameterProperties::group DisplayName"
@@ -5319,10 +5315,6 @@
     "d493b44b-8ac1-9b53-758d-70aab2eba1d3": {
       "source": "Surface",
       "context": "rocks::material::FunctionInputType::Surface DisplayName"
-    },
-    "d4b5a53d-8da9-951e-0844-cef2efa7c920": {
-      "source": "Key",
-      "context": "rocks::material::FontParameterOverride::key DisplayName"
     },
     "d4e11db9-444a-1898-9014-d454b71a2409": {
       "source": "View Position",
@@ -5927,10 +5919,6 @@
     "e8bc3859-0b22-b212-3168-c0426521d645": {
       "source": "Description",
       "context": "rocks::material::FunctionInputProperties::description DisplayName"
-    },
-    "e8e070e8-4754-7c11-54e9-2fa772731c09": {
-      "source": "Page",
-      "context": "rocks::material::FontParameterOverride::page DisplayName"
     },
     "e908e390-3281-b678-cbe3-a6a7c0e325a8": {
       "source": "Inputs",
