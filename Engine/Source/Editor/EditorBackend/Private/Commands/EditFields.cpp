@@ -83,7 +83,7 @@ CommandResult EditCommands::EditFields(const CommandHeader& header,
     TransactionHistory& history = document->History();
     ObjectRegistry& registry = history.Registry();
     const ObjectAccessContext& access = history.Access();
-    if (!CheckTargets(*document, registry, access, targets, result)) {
+    if (!CheckTargets(*document, registry, access, targets, result, PlacedTargets::Allow)) {
         return result;
     }
 
@@ -111,7 +111,8 @@ CommandResult EditCommands::EditFields(const CommandHeader& header,
 
         steps[index] = PathStep{.fieldId = fields[index]};
         const PropertyPath path{.steps = Span<const PathStep>(&steps[index], 1)};
-        if (!CheckField(*document, registry, access, allocator_, targets, path,
+        if (!CheckFieldIssue(*document, targets, path, ToEditOrigin(header.origin), result) ||
+            !CheckField(*document, registry, access, allocator_, targets, path,
                         ToEditOrigin(header.origin), result, fields)) {
             return result;
         }

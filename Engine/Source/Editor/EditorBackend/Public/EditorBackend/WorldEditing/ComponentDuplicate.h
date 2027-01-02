@@ -27,7 +27,7 @@ enum class ComponentDuplicateRefusal : uint8 {
     OnlyOne,
     // 저장하지 않는 컴포넌트다(저장하지 않는 클래스, 게임이 만든 것, 저장하지 않는 Actor의 것).
     Transient,
-    // 레벨에 놓은 prefab 인스턴스의 것이다(IsPlacedPrefabObject).
+    // 레벨에 놓은 prefab 인스턴스의 것인데 이벤트 바인딩이 있거나 저장할 수 없는 인스턴스다.
     PrefabInstance
 };
 

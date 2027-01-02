@@ -391,4 +391,53 @@ TEST(PrefabPlacement_FailedSpawnDuplicateGuidsKept) {
     }
 }
 
+// 보관한 배치를 꺼내면 저장에서 빠지고, 꺼낸 순서의 거꾸로 돌려주면 원소 순서와 본문 byte가 꺼내기
+// 전과 같다(같은 instanceGuid의 원소 둘 포함). 거부하면 보관도 넘긴 원소도 그대로다.
+TEST(PrefabPlacement_TakeAndReturnKept) {
+    PlacementScene scene("prefab-placement-take-kept");
+    REQUIRE(scene.ready);
+    const Guid instances[] = {SecondInstance, Guid{}, SecondInstance};
+    const uint64 assets[] = {NeverPrefabId, MissingPrefabId, MissingPrefabId};
+    const Transform at[] = {At(FirstX, 0.0, 0.0), At(0.0, SecondY, 0.0), At(0.0, 0.0, ThirdZ)};
+    REQUIRE(WritePlacements(scene, 54, instances, assets, at));
+    EditorSide side(scene);
+    REQUIRE(side.Start(55));
+    REQUIRE(side.Open());
+    REQUIRE(side.Save());
+    Array<uint8> before(scene.env.allocator);
+    REQUIRE(scene.Body(before));
+    PrefabLevelPlacements& kept = *side.placements;
+    REQUIRE(kept.FailedCount(side.level) == 3);
+
+    InstancedStruct<> first;
+    InstancedStruct<> second;
+    REQUIRE(kept.TakeKept(side.level, SecondInstance, first));
+    REQUIRE(kept.TakeKept(side.level, SecondInstance, second));
+    CHECK(first.Get<PrefabPlacement>()->prefab.asset == FixedId(NeverPrefabId));
+    CHECK(second.Get<PrefabPlacement>()->prefab.asset == FixedId(MissingPrefabId));
+    CHECK(kept.FailedCount(side.level) == 1);
+    CHECK(kept.TakeKept(side.level, SecondInstance, first).Error() == ErrorCode::NotFound);
+    CHECK(kept.TakeKept(ObjectHandle{}, Guid{}, first).Error() == ErrorCode::StaleHandle);
+    CHECK(first.Get<PrefabPlacement>()->prefab.asset == FixedId(NeverPrefabId));
+
+    REQUIRE(side.Save());
+    Array<PlacementRow> rows(scene.env.allocator);
+    REQUIRE(ReadRows(*side.world, side.level, rows));
+    REQUIRE(rows.Size() == 1);
+    CHECK(rows[0].instance == Guid{});
+
+    InstancedStruct<> empty;
+    CHECK(kept.ReturnKept(side.level, empty).Error() == ErrorCode::TypeMismatch);
+    CHECK(kept.ReturnKept(ObjectHandle{}, second).Error() == ErrorCode::StaleHandle);
+    CHECK(!second.IsEmpty() && kept.FailedCount(side.level) == 1);
+    REQUIRE(kept.ReturnKept(side.level, second));
+    REQUIRE(kept.ReturnKept(side.level, first));
+    CHECK(first.IsEmpty() && second.IsEmpty());
+    CHECK(kept.FailedCount(side.level) == 3);
+    REQUIRE(side.Save());
+    Array<uint8> after(scene.env.allocator);
+    REQUIRE(scene.Body(after));
+    CHECK(SameBytes(before, after));
+}
+
 } // namespace rocks::prefab_placement_failed_tests_file

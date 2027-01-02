@@ -7,9 +7,12 @@
 namespace rocks::editor {
 
 // 행 하나의 편집 상태다(InspectorEditGate::EditState). readOnly면 행 값 칸·붙여넣기·되돌리기가
-// 꺼진다. note는 행 툴팁 끝에 붙는 한 줄이다(빈 Text면 없음 — 예: "Not a user setting").
+// 꺼진다. allowsReset이면 그래도 기본값으로 되돌릴 수는 있다(새로 고치지는 못하지만 전에 저장된
+// 값은 지울 수 있는 자리). note는 행 툴팁 끝에 붙는 한 줄이다(빈 Text면 없음 — 예: "Not a user
+// setting").
 struct InspectorEditState {
     bool readOnly = false;
+    bool allowsReset = false;
     Text note{};
 };
 

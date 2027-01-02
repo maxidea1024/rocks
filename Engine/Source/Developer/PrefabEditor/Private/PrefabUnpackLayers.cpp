@@ -4,6 +4,7 @@
 #include "PrefabOverrideEntityRemap.h"
 #include "PrefabOverrideRenumber.h"
 
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <ContentHashing/DeriveGuid.h>
@@ -1779,6 +1780,10 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
     record.level = record_.level;
     record.transform = layer.transform;
     record.attachParent = record_.attachParent;
+#if ROCKS_WITH_EDITOR_DATA
+    // 풀어낸 안쪽 인스턴스는 바깥 인스턴스의 폴더에 남는다(이름은 비어 에셋 이름을 쓴다).
+    record.folderId = record_.folderId;
+#endif
     // 잃은 노드 목록이 모자랄 수 있으면 J의 수집도 거부한다(c6c2-D4).
     record.unappliedIncomplete = record_.unappliedIncomplete;
     record.liveActors = static_cast<uint32>(record.actors.Size());

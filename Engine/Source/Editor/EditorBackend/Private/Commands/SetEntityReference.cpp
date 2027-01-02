@@ -145,7 +145,8 @@ CommandResult EditCommands::SetEntityReference(const CommandHeader& header,
     TransactionHistory& history = document->History();
     ObjectRegistry& registry = history.Registry();
     const ObjectAccessContext& access = history.Access();
-    if (!CheckTargets(*document, registry, access, targets, result)) {
+    if (!CheckValueTargets(*document, registry, access, targets, path, ToEditOrigin(header.origin),
+                           result)) {
         return result;
     }
 
@@ -227,7 +228,7 @@ CommandResult EditCommands::ClearEntityReference(const CommandHeader& header, Ob
     ObjectRegistry& registry = document->History().Registry();
     const ObjectAccessContext& access = document->History().Access();
     const ObjectHandle targets[] = {target};
-    if (!CheckTargets(*document, registry, access, targets, result)) {
+    if (!CheckTargets(*document, registry, access, targets, result, PlacedTargets::Allow)) {
         return result;
     }
 

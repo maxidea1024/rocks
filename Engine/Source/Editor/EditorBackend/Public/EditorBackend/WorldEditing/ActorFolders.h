@@ -39,8 +39,8 @@ enum class ActorFolderMoveIssue : uint8 {
     // 그 부모에 같은 이름의 폴더가 있다("A folder called … already exists at this level"). 끌어
     // 놓기는 막고 MoveTo는 번호를 올려 옮긴다(UE와 같다).
     NameExists,
-    // 레벨에 놓은 prefab 인스턴스의 Actor다. 폴더 판정(CheckMove)은 내지 않고 Actor를 함께 보는
-    // 쪽이 낸다.
+    // 레벨에 놓았는데 고쳐 저장할 수 없는 prefab 인스턴스의 Actor다. 폴더 판정(CheckMove)은 내지
+    // 않고 Actor를 함께 보는 쪽이 낸다.
     PlacedPrefab
 };
 
@@ -101,10 +101,15 @@ public:
 
     // actors와 folders를 parent(영이면 맨 위) 안으로 옮긴다. 붙어 있던 Actor는 월드 변환을 지키며
     // 뗀다(부모도 actors에 있으면 붙은 채 함께 간다). 이름이 겹치는 폴더는 번호를 올린다. 둘 다
-    // 비면 Rejected·NoTargets다.
+    // 비면 Rejected·NoTargets다. 놓은 prefab 인스턴스의 Actor는 하나만 있어도 인스턴스 전체를
+    // 뜻하고, 안쪽의 부착은 풀지 않는다(Create도 같다).
     static CommandResult MoveTo(const ActorFolderTarget& target, uint64 revision,
                                 const Guid& parent, Span<const ObjectHandle> actors,
                                 Span<const Guid> folders) noexcept;
+
+    // actor가 들어 있는 폴더다. 놓은 prefab 인스턴스의 Actor면 그 배치의 폴더다(폴더는 인스턴스
+    // 단위다). 읽지 못하면 영이다.
+    static Guid FolderOf(World& world, ObjectHandle actor) noexcept;
 
     // folders를 같은 자리에 복제하고 copies를 새 폴더로 옮긴다(Docs/Design/RocksStrata/
     // 61-DuplicateCommand.ko.md 61.6절). copies는 방금 복제한 Actor이고 아직 소스와 같은 폴더에
