@@ -192,6 +192,7 @@
 | 처음 보이거나 폭이 바뀐 프레임에만 줄바꿈 글이나 칩 줄 아래의 내용이 밀리거나 잘린다 | 7.96 |
 | 낮아졌던 창이나 카드가 다시 커졌는데 높이가 처음보다 크거나, 다 들어가는데 스크롤 막대가 남는다 | 7.99 |
 | 클래스의 기본 에셋(Soft 기본값)을 바꾼 뒤 그 클래스를 쓰는 에셋이 `CorruptPackage`로 열리지 않는다 | 7.97 |
+| 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다 | 7.111 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1482,6 +1483,15 @@
 - **확인한 방법:** 코드를 읽어 찾았다.
 - **고침:** `ScrollView::MeasureForWidth`와 `Arrange`가 막대 칸이 없는 폭에서 먼저 재고, 넘칠 때만 막대 칸을 뺀다. 시험은 `UiFramework_ScrollViewForgetsTheBarWhenItsContentFitsAgain`이다.
 - **스펙:** [UiToolkit 23.6절](../Design/UiToolkit/23-InputControls2.ko.md)
+
+### 7.111 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다
+
+- **증상:** 리플렉션 헤더를 고치지 않았는데 `Rocks metadata:` 줄에 `0 up to date (skipped)`가 나온다. 큰 타깃에서는 이 단계만 몇 분이 걸린다.
+- **조건:** 커밋하거나 브랜치를 바꾼 뒤 도구를 다시 지었을 때.
+- **원인:** 메타데이터 기록의 key에는 MetaCompiler 폴더의 내용이 든다. .NET SDK는 기본으로 커밋 번호를 어셈블리에 넣으므로, 도구의 소스가 그대로여도 DLL이 달라진다.
+- **확인한 방법:** 네 작업 사본의 `Rocks.MetaCompiler.dll`에서 `1.0.0+<커밋>`을 찾았다. EngineTests Debug의 남은 기록에서 모두 다시 만든 메타 단계는 144–1,281초였다(다른 빌드와 겹친 값 포함). 고친 뒤에는 커밋 앞뒤로 지은 도구가 byte까지 같다.
+- **고침:** `Programs/Directory.Build.props`에서 `IncludeSourceRevisionInInformationalVersion`을 끄고 `PathMap`으로 작업 사본의 경로를 `/_/`로 바꾼다. 도구의 예외가 보여 주는 소스 경로도 `/_/Programs/…`가 된다. `SourceFreshness`는 `/_/`를 저장소 루트로 읽는다. Visual Studio 안의 빌드는 실제 경로를 쓴다.
+- **남은 것:** 이 수정을 받은 뒤 첫 빌드는 메타데이터를 한 번 모두 다시 만든다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
