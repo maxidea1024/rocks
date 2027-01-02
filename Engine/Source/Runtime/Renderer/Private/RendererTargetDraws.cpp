@@ -17,6 +17,7 @@
 #include <RenderData/RenderTargetDraw.h>
 #include <RenderGraph/GenerateMipsPass.h>
 #include <RenderGraph/RenderGraph.h>
+#include <RenderGraph/RenderTargetPasses.h>
 #include <Renderer/RadiaCardView.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTargetDrawBlend.h>
@@ -639,6 +640,54 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
     return added ? Added::Success() : Added::Failure(added.Error());
 }
 
+Result<void> RendererGpu::AddTargetForeignPasses(TargetDrawFrame& frame,
+                                                 const RenderTargetDrawRequest& request) noexcept {
+    using Added = Result<void>;
+    if (frame.lane == nullptr) {
+        if (!targetDrawLaneMissingReported_) {
+            targetDrawLaneMissingReported_ = true;
+            Log::Error(LogRenderer,
+                       "Draw {Number} into a render target needs the render lane context, and the "
+                       "host did not give it to RendererLaneScenes::Record",
+                       request.number);
+        }
+
+        return Added::Failure(ErrorCode::WrongContext);
+    }
+
+    const RenderTargetDrawTarget& target = request.target;
+    if (request.passes == nullptr || target.dimension != graphics::TextureDimension::Texture2D) {
+        return Added::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto imported = ImportTargetDrawTarget(frame, target);
+    if (!imported) {
+        return Added::Failure(imported.Error());
+    }
+
+    RenderTargetPassReport report;
+    report.owner = this;
+    report.number = request.number;
+    report.recorded = [](void* owner, uint64 number) noexcept {
+        static_cast<RendererGpu*>(owner)->NoteTargetDrawRecorded(number);
+    };
+    report.failed = [](void* owner, uint64 number, ErrorCode error) noexcept {
+        static_cast<RendererGpu*>(owner)->SetTargetDrawError(number, error);
+    };
+    return request.passes->AddPasses({.graph = *frame.graph,
+                                      .device = *frame.device,
+                                      .lane = *frame.lane,
+                                      .target = imported.Value(),
+                                      .format = target.format,
+                                      .width = target.width,
+                                      .height = target.height,
+                                      .time = request.time,
+                                      .realTime = request.realTime,
+                                      .deltaTime = request.deltaTime,
+                                      .realDeltaTime = request.realDeltaTime,
+                                      .report = report});
+}
+
 Result<void> RendererGpu::AddTargetDrawMips(TargetDrawFrame& frame,
                                             const RenderTargetDrawRequest& request) noexcept {
     auto target = ImportTargetDrawTarget(frame, request.target);
@@ -692,6 +741,9 @@ Result<void> RendererGpu::AddTargetDrawPasses(TargetDrawFrame& frame,
                 break;
             case RenderTargetDrawKind::Copy:
                 added = AddTargetCopyPass(frame, request);
+                break;
+            case RenderTargetDrawKind::Passes:
+                added = AddTargetForeignPasses(frame, request);
                 break;
             }
         }

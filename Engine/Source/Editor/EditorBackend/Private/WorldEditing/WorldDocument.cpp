@@ -1,5 +1,6 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 
+#include "ChildActorEdits.h"
 #include "PlacedPrefabValues.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -271,6 +272,12 @@ bool WorldDocument::AsksPlacedValues(ObjectHandle object) const noexcept {
 }
 
 CommandIssue WorldDocument::FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept {
+    // 자식 Actor는 저장하지 않아 고친 값이 다시 열 때 말없이 사라진다. 붙이기처럼 부모 컴포넌트로
+    // 돌리는 구조 편집이 있어 TargetIssue는 거부하지 않는다.
+    if (placedPrefabsLocked_ && !detail::ChildMountOf(world_, object).IsNull()) {
+        return CommandIssue::ChildActor;
+    }
+
     return AsksPlacedValues(object) ? placedValues_->FieldIssue(object, query)
                                     : TargetIssue(object);
 }

@@ -864,6 +864,27 @@ bool JudgeEditorOnlyReference(const OwnershipFields& fields, const OutsideRefere
     return true;
 }
 
+// target이 ChildActorComponent가 만든 자식 Actor나 그 아래 객체인지다.
+Result<bool> IsInChildActor(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            ObjectHandle target) noexcept {
+    auto outermost = registry.GetOutermost(access, target);
+    if (!outermost) {
+        return Result<bool>::Failure(outermost.Error());
+    }
+
+    auto borrowed = registry.Resolve<Actor>(access, outermost.Value());
+    if (!borrowed) {
+        return Result<bool>::Failure(borrowed.Error());
+    }
+
+    auto actor = borrowed.Value().Get();
+    if (!actor) {
+        return Result<bool>::Failure(actor.Error());
+    }
+
+    return Result<bool>::Success(actor.Value()->IsChildActor());
+}
+
 // 모은 참조를 소속으로 판정해 위반을 더한다. crossLevel이면 LD6을, editorOnlyRules면 EditorOnly
 // 규칙을 본다. rows가 있으면 담을 수 있는 자리의 펼친 노드 weak를 행으로 더한다(14.8절).
 Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -902,6 +923,18 @@ Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext
             }
 
             if (!reference.weak) {
+                violated = true;
+                break;
+            }
+
+            // 자식 Actor의 ID는 만들 때마다 바뀐다. 행으로 저장하면 다시 열 때 말없이 끊긴다
+            // (Docs/Design/EngineRuntime 47.8절).
+            auto child = IsInChildActor(registry, access, reference.target);
+            if (!child) {
+                return Result<void>::Failure(child.Error());
+            }
+
+            if (child.Value()) {
                 violated = true;
                 break;
             }

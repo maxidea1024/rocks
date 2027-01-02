@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Extensions/MeshEditCloseQuestion.h"
+#include "Extensions/MeshEditorExtensions.h"
 #include "MeshSettingsServices.h"
 #include "Preview/MeshPreviewState.h"
 #include "Viewport/MeshMaterialViews.h"
@@ -46,6 +48,7 @@ class MeshSectionBounds;
 class MeshSectionMenu;
 class MeshSkeletonTools;
 class MaterialParameterEditor;
+class MeshEditorExtensionRegistry;
 class MeshCurveTools;
 class NameFindTab;
 class PreviewSceneTab;
@@ -88,6 +91,8 @@ struct MeshEditorWindowArgs {
     CollisionWorker* collisionWorker = nullptr;
     // 연 에셋의 기록이다. null이면 관련 에셋 줄이 없다.
     RelatedAssetHistory* relatedAssets = nullptr;
+    // 스킨 메시 창에 붙일 확장이다(Docs/Design/MeshModeling 4.1절). null이면 붙이지 않는다.
+    const MeshEditorExtensionRegistry* meshExtensions = nullptr;
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
@@ -123,9 +128,26 @@ public:
 
     // 닫기 전에 물을 적용하지 않은 값이 있는지다(Release 뒤에는 거짓 — RocksStrata 33.15절).
     bool HasUnapplied() const noexcept;
-    // 적용하지 않은 값을 이 창 위에 묻는다(MeshDetailsLayout::AskBeforeClose — Release 뒤에는
-    // NotReady).
+    // 적용하지 않은 값을 이 창 위에 묻는다. LOD 설정이 먼저이고(MeshDetailsLayout::AskBeforeClose),
+    // 그만두지 않았으면 확장의 것을 묻는다(MeshEditCloseQuestion). Release 뒤에는 NotReady다.
     Result<void> AskBeforeClose(AssetEditorCloseReply&& reply) noexcept;
+
+    // 창의 Save 앞과 뒤를 확장에 알린다. Prepare가 오류면 저장하지 않는다.
+    Result<void> PrepareSave() noexcept;
+    void FinishSave() noexcept;
+
+    // 창에 붙은 확장이다(정적 메시이거나 Release 뒤에는 비어 있다).
+    MeshEditorExtensions& Extensions() noexcept {
+        return extensions_;
+    }
+
+    // 등록을 놓은 확장을 창에서 뺀다.
+    void RemoveExtension(uint64 handle) noexcept;
+
+    // 확장의 닫기 물음이다(확장이 없거나 Release 뒤에는 null — 시험).
+    MeshEditCloseQuestion* CloseQuestion() const noexcept {
+        return closeQuestion_.Get();
+    }
 
     // 이 에셋의 재임포트다(host가 주지 않았거나 Release 뒤에는 null).
     AssetWindowReimport* Reimport() const noexcept {
@@ -314,6 +336,8 @@ private:
     Result<void> StartClothPaint(const MeshEditorWindowArgs& args) noexcept;
     // 스킨 메시의 보기 도구를 미리보기 viewport에 얹는다(칠하기 도구 뒤).
     Result<void> StartSkeletalView(const MeshEditorWindowArgs& args) noexcept;
+    // 등록된 확장을 만들어 붙인다(보기 도구 뒤). 만들지 못한 확장은 Warning을 남기고 건너뛴다.
+    Result<void> StartExtensions(const MeshEditorWindowArgs& args) noexcept;
     // 정적 메시의 보기 도구를 미리보기 viewport에 얹는다(소켓·충돌 도구 뒤).
     Result<void> StartStaticView(const MeshEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(열지는 않는다).
@@ -333,6 +357,9 @@ private:
     ObjectHandle mesh_{};
     // Details 상태와 미리보기가 빌리므로 그보다 오래 산다.
     MeshPreviewState previewState_;
+    // 창의 부품이 모두 빌린다. Release가 맨 먼저 비운다.
+    MeshEditorExtensions extensions_;
+    SharedPtr<MeshEditCloseQuestion> closeQuestion_;
     SharedPtr<MeshLodImport> lodImport_;
     SharedPtr<SkeletalContentImport> contentImport_;
     // 탭 생성기도 쥔다. 내용은 탭을 처음 열 때 만든다.

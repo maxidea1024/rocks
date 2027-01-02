@@ -1,0 +1,14 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "Mesh Modeling",
+  "description": "Interactive tools that edit the vertices, skin weights and morph targets of a mesh in the mesh editors.",
+  "category": "Editor",
+  "enabledByDefault": true,
+  "modules": [
+    { "name": "MeshOperations", "type": "Developer", "requiresEditorData": true },
+    { "name": "MeshModelingTools", "type": "Editor", "loadingPhase": "PostEngineInit" },
+    { "name": "MeshModelingEditor", "type": "Editor", "loadingPhase": "PostEngineInit" }
+  ]
+}

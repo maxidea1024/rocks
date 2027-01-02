@@ -148,7 +148,7 @@ void ApplyPipelineStencil(const UiPipelineStencil& stencil, graphics::PipelineDe
 
 Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                                                 render::ShaderSet& shaders,
-                                                graphics::PixelFormat format, UiShader shader,
+                                                const UiPipelineTarget& target, UiShader shader,
                                                 const UiPipelineStencil& stencil = {}) noexcept {
     // 흐림 합성은 위치·위젯 안 위치(색 칸)만 읽고, 사슬 pass는 정점 버퍼가 없다(전체화면 삼각형).
     // 복사·색각·층 합성도 전체화면 삼각형이다.
@@ -181,7 +181,7 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
         : shader == UiShader::Line                                    ? UiLineConstantBytes
         : shader == UiShader::SdfText || shader == UiShader::MsdfText ? UiDistanceFieldConstantBytes
                                                                       : UiDrawConstantBytes;
-    desc.colorFormats[0] = format;
+    desc.colorFormats[0] = target.format;
     // 흐림 합성·사슬·유리·복사는 블렌드 없이 쓴다(합성은 원본과 직접 lerp — 18.9절 4·43.4절).
     if (shader != UiShader::Blur && shader != UiShader::Glass && !chain) {
         // 보관 표면은 premultiplied다(RGB에 알파가 이미 곱해져 있다).
@@ -194,7 +194,7 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
 
     // 감마 대상이면 셰이더가 부호화한다(53.8절 4항). 흐림·유리·복사 셰이더는 값을 옮기거나 대상
     // 값으로 계산하므로 순열이 없다.
-    const bool gamma = detail::IsGammaTargetFormat(format);
+    const bool gamma = target.encodes;
     const uint32 output = UiPixelPermutation(gamma);
     switch (shader) {
     case UiShader::Solid:
@@ -267,13 +267,13 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateSolidPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                       graphics::PixelFormat format,
+                                       const UiPipelineTarget& target,
                                        const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::Solid, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::Solid, stencil);
 }
 
 Result<graphics::PipelineHandle> DrawBatchRenderer::CreateBlendPipeline(
-    graphics::Device& device, render::ShaderSet& shaders, graphics::PixelFormat format,
+    graphics::Device& device, render::ShaderSet& shaders, const UiPipelineTarget& target,
     PaintBlend blend, UiBlendSource source, const UiPipelineStencil& stencil) noexcept {
     if (static_cast<uint32>(blend) >= PaintBlendCount ||
         static_cast<uint32>(source) >= UiBlendSourceCount) {
@@ -286,11 +286,11 @@ Result<graphics::PipelineHandle> DrawBatchRenderer::CreateBlendPipeline(
     desc.layout = {Span<const graphics::VertexAttribute>(ElementAttributes, attributeCount),
                    ElementStreams};
     desc.drawConstantBytes = UiDrawConstantBytes;
-    desc.colorFormats[0] = format;
+    desc.colorFormats[0] = target.format;
     desc.blend[0] = BlendStateOf(blend);
     ApplyPipelineStencil(stencil, desc);
 
-    const bool gamma = detail::IsGammaTargetFormat(format);
+    const bool gamma = target.encodes;
     const bool multiplied = blend == PaintBlend::Additive || blend == PaintBlend::Modulate;
     if (!textured) {
         // 단색에는 텍스처의 알파가 없어 Opaque는 straight 출력이다. AlphaComposite는 색에 알파를
@@ -316,7 +316,7 @@ Result<graphics::PipelineHandle> DrawBatchRenderer::CreateBlendPipeline(
 }
 
 Result<graphics::PipelineHandle> DrawBatchRenderer::CreateRoundedPicturePipeline(
-    graphics::Device& device, render::ShaderSet& shaders, graphics::PixelFormat format,
+    graphics::Device& device, render::ShaderSet& shaders, const UiPipelineTarget& target,
     UiBlendSource source, const UiPipelineStencil& stencil) noexcept {
     UiShader shader = UiShader::RoundedBox;
     switch (source) {
@@ -338,139 +338,139 @@ Result<graphics::PipelineHandle> DrawBatchRenderer::CreateRoundedPicturePipeline
         return Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return CreatePipeline(device, shaders, format, shader, stencil);
+    return CreatePipeline(device, shaders, target, shader, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                       graphics::PixelFormat format,
+                                       const UiPipelineTarget& target,
                                        const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::Image, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::Image, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateGammaImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                            graphics::PixelFormat format,
+                                            const UiPipelineTarget& target,
                                             const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::GammaImage, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::GammaImage, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                      graphics::PixelFormat format,
+                                      const UiPipelineTarget& target,
                                       const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::Mask, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::Mask, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateAlphaMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                           graphics::PixelFormat format,
+                                           const UiPipelineTarget& target,
                                            const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::AlphaMask, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::AlphaMask, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateRetainedPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                          graphics::PixelFormat format,
+                                          const UiPipelineTarget& target,
                                           const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::Retained, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::Retained, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateGammaRetainedPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                               graphics::PixelFormat format,
+                                               const UiPipelineTarget& target,
                                                const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::GammaRetained, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::GammaRetained, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateRoundedBoxPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                            graphics::PixelFormat format,
+                                            const UiPipelineTarget& target,
                                             const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::RoundedBox, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::RoundedBox, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateRoundedImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                              graphics::PixelFormat format,
+                                              const UiPipelineTarget& target,
                                               const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::RoundedImage, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::RoundedImage, stencil);
 }
 
 Result<graphics::PipelineHandle> DrawBatchRenderer::CreateGammaRoundedImagePipeline(
-    graphics::Device& device, render::ShaderSet& shaders, graphics::PixelFormat format,
+    graphics::Device& device, render::ShaderSet& shaders, const UiPipelineTarget& target,
     const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::GammaRoundedImage, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::GammaRoundedImage, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateLinePipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                      graphics::PixelFormat format,
+                                      const UiPipelineTarget& target,
                                       const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::Line, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::Line, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateSdfTextPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                         graphics::PixelFormat format,
+                                         const UiPipelineTarget& target,
                                          const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::SdfText, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::SdfText, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateMsdfTextPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                          graphics::PixelFormat format,
+                                          const UiPipelineTarget& target,
                                           const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::MsdfText, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::MsdfText, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateBlurPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                      graphics::PixelFormat format,
+                                      const UiPipelineTarget& target,
                                       const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::Blur, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::Blur, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateGlassPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                       graphics::PixelFormat format,
+                                       const UiPipelineTarget& target,
                                        const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::Glass, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::Glass, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateBlurResamplePipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                              graphics::PixelFormat format,
+                                              const UiPipelineTarget& target,
                                               const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::BlurResample, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::BlurResample, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateBlurUpsamplePipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                              graphics::PixelFormat format,
+                                              const UiPipelineTarget& target,
                                               const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::BlurUpsample, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::BlurUpsample, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreatePresentCopyPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                             graphics::PixelFormat format,
+                                             const UiPipelineTarget& target,
                                              const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::PresentCopy, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::PresentCopy, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateColorVisionPipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                             graphics::PixelFormat format,
+                                             const UiPipelineTarget& target,
                                              const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::ColorVision, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::ColorVision, stencil);
 }
 
 Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateHdrCompositePipeline(graphics::Device& device, render::ShaderSet& shaders,
-                                              graphics::PixelFormat format,
+                                              const UiPipelineTarget& target,
                                               const UiPipelineStencil& stencil) noexcept {
-    return CreatePipeline(device, shaders, format, UiShader::HdrComposite, stencil);
+    return CreatePipeline(device, shaders, target, UiShader::HdrComposite, stencil);
 }
 
 void DrawBatchRenderer::ApplyStencil(const UiPipelineStencil& stencil,

@@ -68,7 +68,7 @@ public sealed class EditorTestsTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["EditorTests", "EditorShellApi", "EditorFramework"];
 
     // Editor plugins whose module tests EditorTests runs (FoundationTests.Build.cs EditorPluginTestModules).
-    public override IReadOnlyList<PluginReference> Plugins => [new("EditorAgent", true), new("Foliage", true), new("HlodBuilder", true)];
+    public override IReadOnlyList<PluginReference> Plugins => [new("EditorAgent", true), new("Foliage", true), new("HlodBuilder", true), new("MeshModeling", true)];
 
     public override bool CheckPublicHeaders => true;
 

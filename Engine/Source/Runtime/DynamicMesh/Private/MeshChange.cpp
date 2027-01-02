@@ -33,9 +33,13 @@ struct MeshChange::Side {
         Slots<MeshIndexTriple> corners;
     };
 
+    // 이름이 있는 층의 이름이다. 스킨 층 뒤에 morph 층이 온다.
+    using Names = Array<String>;
+
     explicit Side(Allocator& allocator) noexcept
         : vertices(allocator), edges(allocator), triangles(allocator), overlays(allocator),
-          triangleLayers(allocator), weightLayers(allocator) {
+          triangleLayers(allocator), weightLayers(allocator), skinLayers(allocator),
+          morphLayers(allocator), names(allocator) {
     }
 
     Slots<DynamicMesh::Vertex> vertices;
@@ -46,6 +50,9 @@ struct MeshChange::Side {
     Array<Overlay> overlays;
     Array<Slots<uint32>> triangleLayers;
     Array<Slots<float>> weightLayers;
+    Array<Slots<MeshBoneWeights>> skinLayers;
+    Array<Slots<Vec3>> morphLayers;
+    Names names;
 };
 
 struct MeshChange::State {
@@ -145,6 +152,60 @@ struct MeshChange::Views {
         return {layer != nullptr ? &layer->values_ : nullptr, mesh.vertices_};
     }
 
+    static Values<MeshBoneWeights, DynamicMesh::Vertex> SkinLayer(const DynamicMesh& mesh,
+                                                                  uint32 slot) noexcept {
+        const MeshSkinLayer* const layer = mesh.attributes_.SkinLayer(slot);
+        return {layer != nullptr ? &layer->values_ : nullptr, mesh.vertices_};
+    }
+
+    static Values<Vec3, DynamicMesh::Vertex> MorphLayer(const DynamicMesh& mesh,
+                                                        uint32 slot) noexcept {
+        const MeshMorphLayer* const layer = mesh.attributes_.MorphLayer(slot);
+        return {layer != nullptr ? &layer->values_ : nullptr, mesh.vertices_};
+    }
+
+    // 이름이 있는 층마다 visit(차례, 층)을 부른다.
+    template <typename Attributes, typename Visit>
+    static void ForEachNamed(Attributes& attributes, Visit&& visit) noexcept {
+        usize index = 0;
+        for (auto& layer : attributes.skins_) {
+            visit(index++, *layer);
+        }
+
+        for (auto& layer : attributes.morphs_) {
+            visit(index++, *layer);
+        }
+    }
+
+    static Result<void> ReadNames(const MeshAttributes& attributes, Side::Names& names) noexcept {
+        auto result = names.TryReserve(attributes.skins_.Size() + attributes.morphs_.Size());
+        ForEachNamed(attributes, [&](usize, const auto& layer) noexcept {
+            auto name = result ? layer.name_.TryClone(names.GetAllocator())
+                               : Result<String>::Failure(result.Error());
+            result =
+                name ? names.TryPushBack(Move(name.Value())) : Result<void>::Failure(name.Error());
+        });
+        return result;
+    }
+
+    // 층의 수가 같을 때만 부른다. 이름은 대소문자까지 견준다.
+    static bool HasNames(const MeshAttributes& attributes, const Side::Names& names) noexcept {
+        bool same = true;
+        ForEachNamed(attributes, [&](usize index, const auto& layer) noexcept {
+            same = same && layer.Name() == names[index].View();
+        });
+        return same;
+    }
+
+    static bool IsSame(const Side::Names& left, const Side::Names& right) noexcept {
+        bool same = left.Size() == right.Size();
+        for (usize index = 0; same && index < left.Size(); ++index) {
+            same = left[index].View() == right[index].View();
+        }
+
+        return same;
+    }
+
     // ---- 비교. 되돌린 값이 비트까지 같게 -0과 0을 가린다 ----
 
     static bool IsSame(float left, float right) noexcept {
@@ -156,6 +217,14 @@ struct MeshChange::Views {
     }
 
     static bool IsSame(uint32 left, uint32 right) noexcept {
+        return left == right;
+    }
+
+    static bool IsSame(const Vec3& left, const Vec3& right) noexcept {
+        return IsSame(left.x, right.x) && IsSame(left.y, right.y) && IsSame(left.z, right.z);
+    }
+
+    static bool IsSame(const MeshBoneWeights& left, const MeshBoneWeights& right) noexcept {
         return left == right;
     }
 
@@ -282,15 +351,47 @@ struct MeshChange::Views {
             empty = empty && overlay.elements.IsEmpty() && overlay.corners.IsEmpty();
         }
 
-        for (const auto& layer : side.triangleLayers) {
-            empty = empty && layer.IsEmpty();
-        }
-
-        for (const auto& layer : side.weightLayers) {
-            empty = empty && layer.IsEmpty();
-        }
-
+        const auto check = [&](const auto& layers) noexcept {
+            for (const auto& layer : layers) {
+                empty = empty && layer.IsEmpty();
+            }
+        };
+        check(side.triangleLayers);
+        check(side.weightLayers);
+        check(side.skinLayers);
+        check(side.morphLayers);
         return empty;
+    }
+
+    // ---- 크기 ----
+
+    template <typename Item>
+    static usize SizeOf(const Array<Item>& items) noexcept {
+        return items.Capacity() * sizeof(Item);
+    }
+
+    static usize SizeOf(const Side& side) noexcept {
+        usize size = SizeOf(side.vertices) + SizeOf(side.edges) + SizeOf(side.triangles) +
+                     SizeOf(side.overlays) + SizeOf(side.names);
+        for (const Side::Overlay& overlay : side.overlays) {
+            size += SizeOf(overlay.elements) + SizeOf(overlay.corners);
+        }
+
+        const auto add = [&](const auto& layers) noexcept {
+            size += SizeOf(layers);
+            for (const auto& layer : layers) {
+                size += SizeOf(layer);
+            }
+        };
+        add(side.triangleLayers);
+        add(side.weightLayers);
+        add(side.skinLayers);
+        add(side.morphLayers);
+        for (const String& name : side.names) {
+            size += name.ByteCapacity();
+        }
+
+        return size;
     }
 
     // ---- 적용 ----
@@ -428,7 +529,7 @@ struct MeshChange::Views {
 
     static bool Matches(const DynamicMesh& mesh, const Side& from, const Side& to) noexcept {
         const MeshAttributes& attributes = mesh.attributes_;
-        if (attributes.Layers() != from.layers ||
+        if (attributes.Layers() != from.layers || !HasNames(attributes, from.names) ||
             !Matches(Items(mesh.vertices_), from.vertices, to.vertices) ||
             !Matches(Items(mesh.edges_), from.edges, to.edges) ||
             !Matches(Items(mesh.triangles_), from.triangles, to.triangles) ||
@@ -464,17 +565,25 @@ struct MeshChange::Views {
             }
         }
 
-        for (uint32 slot = 0; slot < from.weightLayers.Size(); ++slot) {
-            const auto layer = WeightLayer(mesh, slot);
-            const auto& mine = from.weightLayers[slot];
-            const auto& theirs = to.weightLayers[slot];
-            if (!Matches(layer, mine, theirs) ||
-                !FitsLayer(layer, slot < to.layers.weights, mine, theirs, to.vertices)) {
-                return false;
+        // 정점 값 층들이다. view(slot)이 층을, kept가 남길 층의 수를 준다.
+        const auto fits = [&](const auto& mine, const auto& theirs, uint32 kept,
+                              const auto& view) noexcept {
+            for (uint32 slot = 0; slot < mine.Size(); ++slot) {
+                const auto layer = view(slot);
+                if (!Matches(layer, mine[slot], theirs[slot]) ||
+                    !FitsLayer(layer, slot < kept, mine[slot], theirs[slot], to.vertices)) {
+                    return false;
+                }
             }
-        }
 
-        return true;
+            return true;
+        };
+        return fits(from.weightLayers, to.weightLayers, to.layers.weights,
+                    [&](uint32 slot) noexcept { return WeightLayer(mesh, slot); }) &&
+               fits(from.skinLayers, to.skinLayers, to.layers.skins,
+                    [&](uint32 slot) noexcept { return SkinLayer(mesh, slot); }) &&
+               fits(from.morphLayers, to.morphLayers, to.layers.morphs,
+                    [&](uint32 slot) noexcept { return MorphLayer(mesh, slot); });
     }
 
     static bool HasOverlay(const MeshAttributes::LayerSet& layers, uint32 slot) noexcept {
@@ -495,12 +604,26 @@ struct MeshChange::Views {
         return slots.IsEmpty() ? 0 : usize{slots.Last().id} + 1;
     }
 
-    static MeshEditStatus Reserve(DynamicMesh& mesh, const Side& to,
-                                  MeshAttributes& added) noexcept {
+    static MeshEditStatus Reserve(DynamicMesh& mesh, const Side& to, MeshAttributes& added,
+                                  Side::Names& names) noexcept {
         MeshEditStatus status =
             mesh.ReserveLimits(LimitOf(to.vertices), LimitOf(to.edges), LimitOf(to.triangles));
         if (status == MeshEditStatus::Ok) {
             status = mesh.attributes_.PrepareLayers(to.layers, added);
+        }
+
+        if (status == MeshEditStatus::Ok) {
+            status = detail::ReserveStatus(names.TryReserve(to.names.Size()));
+        }
+
+        for (const String& name : to.names) {
+            if (status != MeshEditStatus::Ok) {
+                break;
+            }
+
+            auto copied = name.TryClone(mesh.GetAllocator());
+            status = detail::ReserveStatus(copied ? names.TryPushBack(Move(copied.Value()))
+                                                  : Result<void>::Failure(copied.Error()));
         }
 
         for (uint32 slot = 0; slot < to.overlays.Size() && status == MeshEditStatus::Ok; ++slot) {
@@ -572,6 +695,14 @@ struct MeshChange::Views {
             ++layer->version_;
         }
     }
+
+    // names를 층의 이름과 맞바꾼다. 층의 수는 이미 같다.
+    static void WriteNames(MeshAttributes& attributes, Side::Names& names) noexcept {
+        ForEachNamed(attributes, [&](usize index, auto& layer) noexcept {
+            layer.version_ += layer.Name() != names[index].View() ? 1 : 0;
+            layer.name_.Swap(names[index]);
+        });
+    }
 };
 
 MeshChange::MeshChange(Allocator& allocator) noexcept : allocator_(&allocator) {
@@ -583,6 +714,12 @@ MeshChange::~MeshChange() noexcept = default;
 
 bool MeshChange::ChangesTopology() const noexcept {
     return state_ != nullptr && state_->changesTopology;
+}
+
+usize MeshChange::ByteSize() const noexcept {
+    return state_ == nullptr
+               ? 0
+               : sizeof(State) + Views::SizeOf(state_->before) + Views::SizeOf(state_->after);
 }
 
 Result<void> MeshChange::Capture(const DynamicMesh& before, const DynamicMesh& after) noexcept {
@@ -637,23 +774,32 @@ Result<void> MeshChange::Capture(const DynamicMesh& before, const DynamicMesh& a
                                   to.triangleLayers[slot]));
     }
 
-    const uint32 weights =
-        from.layers.weights > to.layers.weights ? from.layers.weights : to.layers.weights;
-    for (uint32 slot = 0; slot < weights; ++slot) {
-        if (!addLayer(from.weightLayers, to.weightLayers)) {
-            return result;
+    const auto compareVertexLayers = [&](uint32 mine, uint32 theirs, auto& fromLayers,
+                                         auto& toLayers, const auto& view) noexcept {
+        for (uint32 slot = 0; slot < mine || slot < theirs; ++slot) {
+            if (!addLayer(fromLayers, toLayers)) {
+                return;
+            }
+
+            keep(Views::CompareValues(view(before, slot), view(after, slot), fromLayers[slot],
+                                      toLayers[slot]));
         }
-
-        keep(Views::CompareValues(Views::WeightLayer(before, slot), Views::WeightLayer(after, slot),
-                                  from.weightLayers[slot], to.weightLayers[slot]));
-    }
-
+    };
+    compareVertexLayers(from.layers.weights, to.layers.weights, from.weightLayers, to.weightLayers,
+                        Views::WeightLayer);
+    compareVertexLayers(from.layers.skins, to.layers.skins, from.skinLayers, to.skinLayers,
+                        Views::SkinLayer);
+    compareVertexLayers(from.layers.morphs, to.layers.morphs, from.morphLayers, to.morphLayers,
+                        Views::MorphLayer);
+    keep(Views::ReadNames(before.attributes_, from.names));
+    keep(Views::ReadNames(after.attributes_, to.names));
     if (!result) {
         return result;
     }
 
     made.Value()->changesTopology = !Views::KeepsLinks(from, to);
-    const bool empty = from.layers == to.layers && Views::IsEmpty(from) && Views::IsEmpty(to);
+    const bool empty = from.layers == to.layers && Views::IsSame(from.names, to.names) &&
+                       Views::IsEmpty(from) && Views::IsEmpty(to);
     state_ = empty ? UniquePtr<State>() : Move(made.Value());
     return Result<void>::Success();
 }
@@ -678,7 +824,8 @@ Result<void> MeshChange::Replace(DynamicMesh& mesh, const Side& from, const Side
 
     MeshAttributes& attributes = mesh.attributes_;
     MeshAttributes added(mesh.GetAllocator());
-    if (const MeshEditStatus reserved = Views::Reserve(mesh, to, added);
+    Side::Names names(mesh.GetAllocator());
+    if (const MeshEditStatus reserved = Views::Reserve(mesh, to, added, names);
         reserved != MeshEditStatus::Ok) {
         return Result<void>::Failure(ToErrorCode(reserved));
     }
@@ -686,6 +833,7 @@ Result<void> MeshChange::Replace(DynamicMesh& mesh, const Side& from, const Side
     // 여기부터는 실패하지 않는다.
     attributes.AdoptLayers(added);
     attributes.DropLayers(to.layers);
+    Views::WriteNames(attributes, names);
     Views::Write(mesh.vertices_, from.vertices, to.vertices);
     Views::Write(mesh.edges_, from.edges, to.edges);
     Views::Write(mesh.triangles_, from.triangles, to.triangles);
@@ -703,6 +851,15 @@ Result<void> MeshChange::Replace(DynamicMesh& mesh, const Side& from, const Side
     for (uint32 slot = 0; slot < to.weightLayers.Size(); ++slot) {
         Views::WriteLayer(attributes.WeightLayer(slot), from.weightLayers[slot],
                           to.weightLayers[slot]);
+    }
+
+    for (uint32 slot = 0; slot < to.skinLayers.Size(); ++slot) {
+        Views::WriteLayer(attributes.SkinLayer(slot), from.skinLayers[slot], to.skinLayers[slot]);
+    }
+
+    for (uint32 slot = 0; slot < to.morphLayers.Size(); ++slot) {
+        Views::WriteLayer(attributes.MorphLayer(slot), from.morphLayers[slot],
+                          to.morphLayers[slot]);
     }
 
     if (changesTopology) {

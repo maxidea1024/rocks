@@ -1,0 +1,84 @@
+#include "OffsetTool.h"
+#include "SmoothTool.h"
+
+#include <Core/Delegate.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Localization/Loc.h>
+#include <MeshModelingTools/MeshToolDesc.h>
+#include <MeshModelingTools/MeshToolRegistry.h>
+#include <MeshModelingTools/Tools/OffsetToolSettings.generated.h>
+#include <MeshModelingTools/Tools/OffsetToolSettings.h>
+#include <MeshModelingTools/Tools/SmoothToolSettings.generated.h>
+#include <MeshModelingTools/Tools/SmoothToolSettings.h>
+#include <MeshModelingTools/Tools/StandardMeshTools.h>
+
+namespace rocks::editor {
+
+namespace standard_mesh_tools_file {
+
+using MakeTool = Delegate<Result<UniquePtr<MeshTool>>(Allocator&)>;
+
+constexpr StringView DeformGroup = "Deform";
+
+// 묶음 안의 차례다(UE SkeletalMeshModelingToolsEditorModeToolkit.cpp).
+constexpr int32 SmoothOrder = 100;
+constexpr int32 OffsetOrder = 200;
+
+template <class Tool>
+Result<UniquePtr<MeshTool>> Make(Allocator& allocator) noexcept {
+    auto made = UniquePtr<Tool>::TryMake(allocator, allocator);
+    return made ? Result<UniquePtr<MeshTool>>::Success(UniquePtr<MeshTool>(Move(made.Value())))
+                : Result<UniquePtr<MeshTool>>::Failure(made.Error());
+}
+
+} // namespace standard_mesh_tools_file
+
+using namespace standard_mesh_tools_file;
+
+Result<void> StandardMeshTools::Register(MeshToolRegistry& registry,
+                                         const ModuleLease& lease) noexcept {
+    if (smooth_.IsActive()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto smooth = registry.Register(
+        {.id = "Smooth",
+         .displayName = Text(Loc("MeshTool.Smooth.Name", "Smooth")),
+         .toolTip = Text(Loc("MeshTool.Smooth.ToolTip", "Smooth the surface of the mesh.")),
+         .icon = ui::VectorImageKey::FromPath("MeshModeling/Smooth"),
+         .group = DeformGroup,
+         .order = SmoothOrder,
+         .settings = TypeIdOf<SmoothToolSettings>(),
+         .make = MakeTool::CreateStatic(&Make<SmoothTool>),
+         .lease = lease});
+    if (!smooth) {
+        return Result<void>::Failure(smooth.Error());
+    }
+
+    auto offset =
+        registry.Register({.id = "Offset",
+                           .displayName = Text(Loc("MeshTool.Offset.Name", "Offset")),
+                           .toolTip = Text(Loc("MeshTool.Offset.ToolTip",
+                                               "Move the surface of the mesh along its normals.")),
+                           .icon = ui::VectorImageKey::FromPath("MeshModeling/Offset"),
+                           .group = DeformGroup,
+                           .order = OffsetOrder,
+                           .settings = TypeIdOf<OffsetToolSettings>(),
+                           .make = MakeTool::CreateStatic(&Make<OffsetTool>),
+                           .lease = lease});
+    if (!offset) {
+        return Result<void>::Failure(offset.Error());
+    }
+
+    smooth_ = Move(smooth.Value());
+    offset_ = Move(offset.Value());
+    return Result<void>::Success();
+}
+
+void StandardMeshTools::Release() noexcept {
+    offset_.Reset();
+    smooth_.Reset();
+}
+
+} // namespace rocks::editor

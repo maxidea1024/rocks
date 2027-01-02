@@ -124,6 +124,22 @@ public:
         return contentRevision_;
     }
 
+    bool StoresMesh() const noexcept {
+        return storesMesh_;
+    }
+
+    // 메시를 저장 값으로 갖는지 정한다(기본 참). 끄면 편집이 저장 값을 만들지 않아 가볍다. 대신
+    // 저장, 복제, 되돌리기, prefab에는 빈 메시가 들어간다. 프레임마다 바뀌고 다른 곳에 원본이 있는
+    // 미리보기가 쓴다. 켜면 지금 메시로 저장 값을 만든다. 이 설정은 저장하지 않는다.
+    //
+    // 사용 예(편집기가 자세를 따라 움직이는 사본을 보인다):
+    //   preview.SetStoresMesh(false);
+    //   ...프레임마다 preview.EditMesh(...)...
+    //
+    // 오류: EditMesh와 그리는 함수 안이면 Busy, 저장한 메시를 읽을 메모리가 없으면 OutOfMemory,
+    // 필드 통지를 낼 수 없는 문맥이면 그 오류다. 실패하면 그대로다.
+    Result<void> SetStoresMesh(bool stores) noexcept;
+
     // --- 머티리얼 ---
 
     // 재정의한 슬롯과 메시가 쓰는 가장 큰 번호까지 센다.
@@ -547,6 +563,8 @@ private:
     ROCKS_NATIVE() mutable bool meshStale_ = true;
     // mesh_가 blocks_보다 새것이다. 저장 값을 만들지 못했다.
     ROCKS_NATIVE() bool storageStale_ = false;
+    // 편집이 저장 값을 만드는지다. 거짓이면 blocks_는 비어 있다.
+    ROCKS_NATIVE() bool storesMesh_ = true;
     // 저장 값을 읽지 못한 까닭이다. 이미 알렸고, 읽거나 메시를 고치면 None이다.
     ROCKS_NATIVE() mutable ErrorCode readError_ = ErrorCode::None;
     // 메모리가 모자라 비어 보이던 메시를 읽었다. 다음 편집이 그림, 경계, 충돌을 맞춘다.

@@ -38,7 +38,10 @@ Result<void> TryoutGameUi::Attach(Engine& engine, GameViewportUi& viewport) noex
         return Result<void>::Success();
     }
 
-    if (auto attached = viewport.AttachRenderer(*args_.renderer, args_.vectorImages); !attached) {
+    auto attached = args_.laneRenderer != nullptr
+                        ? viewport.AttachRenderer(*args_.laneRenderer, args_.vectorImages)
+                        : viewport.AttachRenderer(*args_.renderer, args_.vectorImages);
+    if (!attached) {
         return attached;
     }
 
@@ -109,7 +112,19 @@ void TryoutGameUi::Detach() noexcept {
     world_ = nullptr;
     worldContext_ = {};
     worldTextStale_ = false;
+    worldGlyphsStale_ = false;
     drawn_ = false;
+}
+
+void TryoutGameUi::ReleaseWorld(World& world) noexcept {
+    if (auto* widgets = world.GetSubsystem<ui::WorldWidgetSubsystem>(); widgets != nullptr) {
+        widgets->DetachRenderer();
+    }
+
+    if (world_ == &world) {
+        world_ = nullptr;
+        worldContext_ = {};
+    }
 }
 
 void TryoutGameUi::SyncFont(World* world) noexcept {
@@ -132,6 +147,7 @@ void TryoutGameUi::SyncFont(World* world) noexcept {
 void TryoutGameUi::InvalidateGlyphs() noexcept {
     if (viewport_ != nullptr) {
         viewport_->InvalidateSurfaces();
+        worldGlyphsStale_ = true;
     }
 }
 
@@ -142,6 +158,11 @@ bool TryoutGameUi::IsLoadingFonts() const noexcept {
 void TryoutGameUi::NoteTexturesUploaded(uint64 beforeUpload) noexcept {
     if (viewport_ != nullptr) {
         viewport_->AdvanceTextureContentSeen(beforeUpload);
+    }
+
+    auto* widgets = world_ != nullptr ? world_->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+    if (widgets != nullptr) {
+        widgets->AdvanceTextureContentSeen(beforeUpload);
     }
 }
 
@@ -181,7 +202,7 @@ Result<void> TryoutGameUi::PlaceWorldContent(World* world, const PlayerCamera* c
         }
     };
     if (world != world_ || !(context == worldContext_)) {
-        // 앞 World가 부서지며 스스로 떨어졌다. 달지 못했으면 다음 그리기에서 다시 단다.
+        // 앞 World는 끝나며 스스로 떨어졌다. 달지 못했으면 다음 그리기에서 다시 단다.
         const Result<void> attached =
             widgets != nullptr ? widgets->AttachViewport(*viewport_) : Result<void>::Success();
         note(attached);
@@ -219,6 +240,31 @@ Result<void> TryoutGameUi::PlaceWorldContent(World* world, const PlayerCamera* c
     return first;
 }
 
+Result<void> TryoutGameUi::DrawWorldWidgets(World* world, ui::UiDrawBuffer& buffer) noexcept {
+    auto* widgets = world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+    if (widgets == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (widgets->Renderer() == nullptr) {
+        // 장면과 같은 렌더 lane의 렌더러라야 면이 장면에 들어간다.
+        auto attached = args_.laneRenderer != nullptr ? widgets->AttachRenderer(*args_.laneRenderer)
+                                                      : widgets->AttachRenderer(*args_.renderer);
+        if (!attached) {
+            return attached;
+        }
+    }
+
+    if (worldGlyphsStale_) {
+        widgets->InvalidateSurfaces();
+        worldGlyphsStale_ = false;
+    }
+
+    // 위젯 하나의 실패는 Draw가 그 위젯만 빼고 알린다.
+    const Result<uint32> drawn = widgets->Draw(++worldFrame_, buffer);
+    return drawn ? Result<void>::Success() : Result<void>::Failure(drawn.Error());
+}
+
 Result<void> TryoutGameUi::Record(GameInstanceClient& client, const PlayerCamera* camera,
                                   IntVec2 size, ui::UiDrawBuffer& buffer) noexcept {
     if (viewport_ == nullptr || size.x <= 0 || size.y <= 0) {
@@ -243,12 +289,14 @@ Result<void> TryoutGameUi::Record(GameInstanceClient& client, const PlayerCamera
     SyncFont(world);
     // 글자 하나를 놓지 못해도 나머지 UI는 그린다.
     const Result<void> content = PlaceWorldContent(world, camera, size);
+    const Result<void> surfaces = DrawWorldWidgets(world, buffer);
     if (auto recorded = viewport_->RecordToTexture(texture_, buffer); !recorded) {
         return recorded;
     }
 
     drawn_ = true;
-    return content ? Result<void>::Success() : Result<void>::Failure(content.Error());
+    const ErrorCode error = content ? surfaces.Error() : content.Error();
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
 } // namespace rocks::editor

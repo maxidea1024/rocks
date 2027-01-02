@@ -134,6 +134,11 @@ public:
     // 로그).
     Result<void> SetSync(const PrefabPlacementSyncHook& hook) noexcept;
 
+    // 지금 걸린 sync 몫이다. 없으면 sync가 null이다.
+    const PrefabPlacementSyncHook& SyncHook() const noexcept {
+        return sync_;
+    }
+
     // user가 둔 sync 몫을 지운다(sync는 원소를 그대로 옮겨 적는다). 지금 몫의 user가 user가
     // 아니거나 몫이 없으면(남의 몫을 지우면 새 배치가 조용히 저장에서 빠진다), sync 몫 실행
     // 중이면(실행 중인 몫의 user가 사라진다) 계약 위반이다(Error 로그 뒤 platform::Fatal).
@@ -264,6 +269,23 @@ ROCKS_PREFAB_API Result<PrefabInstanceId>
 SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
                      const PrefabPlacement& placement, Array<PrefabOverrideIssue>* issues = nullptr,
                      AssetDiagnostic* failure = nullptr) noexcept;
+
+// 배치 하나를 공급에 묻지 않고 archetype으로 추적 spawn한다. 이미 놓인 인스턴스의 사본을 만들 때
+// 쓴다(Docs/Design/Prefab/41-Pf10dDuplicate.ko.md 16.45.20절). 공급은 열어 둔 prefab의 지금 값으로
+// 원형을 만들므로, 저장하지 않은 편집이 사본에만 나타나는 것을 막는다. archetype은 그 인스턴스의
+// PrefabInstanceRecord::archetype이다(층까지 쌓은 것이라 층을 다시 쌓지 않는다). 공급의 adapt는
+// 부르지 않는다. issues와 failure, Stats는 SpawnPrefabPlacement와 같다.
+//
+// 사용 예:
+//   const SharedPtr<const PrefabArchetype> archetype = record->archetype;   // spawn 전에 복사한다
+//   auto copy = SpawnPrefabPlacementAs(placements, level, captured, archetype);
+//
+// 오류: 빈 instanceGuid·null 원형·다른 에셋의 원형 InvalidArgument, 편집기 구성이 아닌 원형
+// Unsupported(게임 형태는 lease로 펼친다), 그 밖은 SpawnPrefabPlacement의 펼치기 오류와 같다.
+ROCKS_PREFAB_API Result<PrefabInstanceId> SpawnPrefabPlacementAs(
+    PrefabLevelPlacements& placements, ObjectHandle level, const PrefabPlacement& placement,
+    const SharedPtr<const PrefabArchetype>& archetype, Array<PrefabOverrideIssue>* issues = nullptr,
+    AssetDiagnostic* failure = nullptr) noexcept;
 
 // 배치 하나의 spawn 원형 해석 결과다(ResolvePrefabPlacement).
 struct PrefabPlacementResolved {

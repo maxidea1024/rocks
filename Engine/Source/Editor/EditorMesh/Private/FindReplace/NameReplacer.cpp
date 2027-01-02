@@ -1,4 +1,5 @@
 #include "NameReplacer.h"
+#include "../Extensions/MeshEditorExtensions.h"
 
 #include "../EditorMeshLog.h"
 #include "NameTextTable.h"
@@ -466,6 +467,11 @@ Result<NameReplaceOutcome> NameReplacer::Run(const NameReplaceRequest& request) 
     auto idle = args_.history->CheckIdle();
     if (idle) {
         idle = args_.history->CheckCommandEntry();
+    }
+
+    // 이 창의 메시에서 morph target 이름도 바뀔 수 있다.
+    if (idle && args_.extensions != nullptr) {
+        idle = args_.extensions->BeforeMeshEdit("Replace");
     }
 
     return idle ? Replacement(allocator_, args_, request).Run()

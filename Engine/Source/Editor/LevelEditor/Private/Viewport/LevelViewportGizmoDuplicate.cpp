@@ -66,6 +66,11 @@ bool LevelViewportGizmo::ReadDuplicateSources(DuplicateSources& sources) const n
         return false;
     }
 
+    // 끌기는 사본의 루트를 옮긴다. 인스턴스를 그렇게 옮기면 자리가 override가 된다.
+    if (plan.hasInstances) {
+        return false;
+    }
+
     if (!sources.components) {
         sources.objects = Move(plan.actors);
     }

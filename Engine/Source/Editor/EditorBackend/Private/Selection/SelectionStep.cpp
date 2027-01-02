@@ -48,8 +48,8 @@ SelectionStep::~SelectionStep() {
     }
 }
 
-bool SelectionStep::DetachSelection(const SelectionSet& selection) noexcept {
-    if (selection_ != &selection) {
+bool SelectionStep::DetachFrom(const void* owner) noexcept {
+    if (selection_ == nullptr || static_cast<const SelectionSet*>(selection_) != owner) {
         return false;
     }
 
@@ -61,6 +61,8 @@ bool SelectionStep::DetachSelection(const SelectionSet& selection) noexcept {
     --selection_->liveSteps_;
     selection_ = nullptr;
     changed_ = false;
+    before_.Reset();
+    after_.Reset();
     return true;
 }
 

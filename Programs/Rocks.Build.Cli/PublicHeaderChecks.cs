@@ -38,30 +38,17 @@ internal static class PublicHeaderChecks
         NativeModuleInput[] checkedModules = [.. modules.Where(module => reached.Contains(module.Name) &&
                 module.Kind == NativeModuleKind.StaticLibrary && !module.ThirdParty)
             .OrderBy(module => module.Name, StringComparer.Ordinal)];
+        // 헤더가 만 개를 넘는다. 폴더를 모듈마다 나란히 훑고, 검사 TU도 나란히 견주어 쓴다(Docs/Design/BuildReuse 9.16절).
+        var checks = new List<(string Path, string Content)>[checkedModules.Length];
+        ParallelReads.For(checkedModules.Length, index => checks[index] = ChecksOf(checkedModules[index], output));
+        // 한 모듈의 두 공개 include 폴더에 같은 철자의 헤더가 있으면 계획이 거부한다. 그 전에 한 파일을 둘이 함께 쓰지 않게 한다.
+        (string Path, string Content)[] files = [.. checks.SelectMany(check => check).DistinctBy(file => file.Path)];
+        ParallelReads.For(files.Length, index => AtomicFile.WriteIfChanged(files[index].Path, files[index].Content));
         var added = new List<string>();
-        foreach (NativeModuleInput checkedModule in checkedModules)
+        foreach ((NativeModuleInput checkedModule, List<(string Path, string Content)> check) in checkedModules.Zip(checks))
         {
-            var sources = new List<string>();
-            foreach (string includeDirectory in checkedModule.PublicIncludeDirectories.Distinct())
-            {
-                // 공개 헤더가 없는 모듈은 Public 폴더가 없을 수 있다(git은 빈 폴더를 두지 않는다 — 예: 호스트 서비스로만 등록하는
-                // 플러그인 모듈). 헤더가 없으므로 검사할 것도 없다.
-                if (!Directory.Exists(includeDirectory))
-                {
-                    continue;
-                }
-
-                foreach (string header in Directory.GetFiles(includeDirectory, "*.h", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
-                {
-                    string include = Path.GetRelativePath(includeDirectory, header).Replace('\\', '/');
-                    string key = Hashing.Sha256Text(checkedModule.Name + "|" + include);
-                    string path = Path.Combine(output, "HeaderChecks", checkedModule.Name, key + ".cpp");
-                    AtomicFile.WriteIfChanged(path, $"#include <{include}>\nint RocksHeaderCheck_{key}() noexcept {{ return 0; }}\n");
-                    sources.Add(path);
-                }
-            }
-
-            if (sources.Count == 0)
+            string[] sources = [.. check.Select(file => file.Path)];
+            if (sources.Length == 0)
             {
                 continue;
             }
@@ -90,5 +77,30 @@ internal static class PublicHeaderChecks
         }
 
         return added;
+    }
+
+    // 모듈 하나의 검사 TU(경로와 내용)다. 헤더 철자 순서다.
+    private static List<(string Path, string Content)> ChecksOf(NativeModuleInput checkedModule, string output)
+    {
+        var checks = new List<(string Path, string Content)>();
+        foreach (string includeDirectory in checkedModule.PublicIncludeDirectories.Distinct())
+        {
+            // 공개 헤더가 없는 모듈은 Public 폴더가 없을 수 있다(git은 빈 폴더를 두지 않는다 — 예: 호스트 서비스로만 등록하는
+            // 플러그인 모듈). 헤더가 없으므로 검사할 것도 없다.
+            if (!PathProbe.IsDirectory(includeDirectory))
+            {
+                continue;
+            }
+
+            foreach (string header in Directory.GetFiles(includeDirectory, "*.h", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            {
+                string include = Path.GetRelativePath(includeDirectory, header).Replace('\\', '/');
+                string key = Hashing.Sha256Text(checkedModule.Name + "|" + include);
+                checks.Add((Path.Combine(output, "HeaderChecks", checkedModule.Name, key + ".cpp"),
+                    $"#include <{include}>\nint RocksHeaderCheck_{key}() noexcept {{ return 0; }}\n"));
+            }
+        }
+
+        return checks;
     }
 }

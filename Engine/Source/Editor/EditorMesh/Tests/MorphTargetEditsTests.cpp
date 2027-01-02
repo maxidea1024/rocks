@@ -4,6 +4,7 @@
 
 #include "../Private/Morphs/MorphTargetEdits.h"
 #include "../Private/Morphs/MorphTargetRenameDialog.h"
+#include "MeshEditorExtensionTestSupport.h"
 #include "MeshImportFlowTestSupport.h"
 #include "MorphTargetTestSupport.h"
 
@@ -29,7 +30,7 @@ constexpr usize CancelButton = 1;
 
 // 문서에 이은 상태와 편집, 대화상자를 받을 창이다.
 struct EditsBench {
-    EditsBench() noexcept
+    explicit EditsBench(editor::MeshEditorExtensions* extensions = nullptr) noexcept
         : state(SharedPtr<MorphTargetState>::TryMake(Memory(), Memory())),
           window(Memory(), "Morph Targets"), edits(Memory()), app(Memory()), dialogApp(Memory()) {
         Scene& scene = morphs.assets.scene;
@@ -51,7 +52,8 @@ struct EditsBench {
                             .mesh = scene.body,
                             .state = state.Value(),
                             .window = &window,
-                            .shaper = scene.shaper})
+                            .shaper = scene.shaper,
+                            .extensions = extensions})
                     .IsOk();
         edits.SetOnRenamed(
             MorphTargetEdits::Renamed::CreateLambda([this](Name from, Name to) noexcept {
@@ -268,6 +270,20 @@ TEST(MorphTargetEdits_ReleasesWhileAsking) {
     CHECK(!bench.edits.CanEdit());
     bench.edits.BeginRename(targets, bench.root);
     CHECK(bench.modals->opens == 2u);
+}
+
+// 메시 도구의 변경을 먼저 적용하지 못하면 지우지 않는다.
+TEST(MorphTargetEdits_MeshEditsComeFirst) {
+    SystemAllocator allocator;
+    mesh_editor_extension_test::MeshEditGate gate(allocator);
+    EditsBench bench(&gate.extensions);
+    REQUIRE(bench.ready);
+    const Name targets[] = {bench.Of("Blink")};
+    const usize records = bench.Records();
+    CHECK(bench.edits.Delete(targets).Error() == ErrorCode::NotReady);
+    CHECK(gate.calls == 1u && bench.Records() == records);
+    gate.error = ErrorCode::None;
+    CHECK(bench.edits.Delete(targets) && gate.calls == 2u && bench.Records() == records + 1u);
 }
 
 } // namespace morph_target_edits_tests_file

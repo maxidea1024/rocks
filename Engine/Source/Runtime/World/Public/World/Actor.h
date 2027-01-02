@@ -552,6 +552,14 @@ public:
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    // OnDuplicated가, 다른 Actor가 이 Actor와 함께 저장해 두는 안쪽 Guid(지형의 edit layer 등)를
+    // 새로 짓는지다. 그런 값은 따라 고칠 사본만 알 수 있다. 놓은 prefab 인스턴스의 사본은
+    // OnDuplicated를 받지 않으므로, 참이면 이 Actor를 가리키는 인스턴스와는 함께 복제하지
+    // 못한다(Docs/Design/Prefab/41-Pf10dDuplicate.ko.md 16.45.20절).
+    virtual bool RenewsDuplicateIds() const noexcept {
+        return false;
+    }
+
     // 이 Actor를 복제할 때 반드시 함께 복제할, 이 Actor의 일부인 Actor를 out 끝에 더한다(지형의
     // region — Docs/Design/Terrain 19.3절). 부착한 자식은 일부가 아니다. World를 바꾸지 않는다.
     // 둘이 같은 Actor를 일부라고 하거나 같은 것을 두 번 더하면 복제가 실패한다. 오류를 돌려주면
@@ -577,12 +585,11 @@ public:
 #endif
 
     // viewport에서 이 Actor의 그림을 눌렀을 때 고를 Actor다(Docs/Design/RocksStrata 42.9절 4).
-    // 기본은 자신이다. 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를
+    // 기본은 자신이고, ChildActorComponent가 만든 자식이면 가장 바깥 부모다(UE
+    // GetRootSelectionParent). 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를
     // 돌려준다. 자신이 아니면 눌린 component는 전하지 않는다. 없어진 Actor를 돌려주면 아무것도
     // 고르지 않는다.
-    virtual ObjectHandle PickTarget() const noexcept {
-        return Handle();
-    }
+    virtual ObjectHandle PickTarget() const noexcept;
 #endif
 
     // 이 클래스가 공간 로드(가까울 때만 읽기)를 받는지다(UE CanChangeIsSpatiallyLoadedFlag —

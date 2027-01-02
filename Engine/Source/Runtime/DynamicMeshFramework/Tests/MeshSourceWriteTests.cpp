@@ -62,6 +62,19 @@ TEST(WriteMeshSource_RoundTripsEveryLayer) {
         fill(*attributes.Colors(),
              [](uint32 element) noexcept { return Vec4(static_cast<float>(element), 0, 1, 0.5f); });
         REQUIRE(ComputeNormalsByAngle(mesh, 20.0) && ComputeTangents(mesh));
+        // 본마다의 가중치, 프로필 하나, 일부 정점만 옮기는 morph다.
+        REQUIRE(attributes.AddSkinLayer("") && attributes.AddSkinLayer("Simple"));
+        REQUIRE(attributes.AddMorphLayer("Smile"));
+        for (const uint32 vertex : mesh.Vertices()) {
+            const auto weight = static_cast<uint16>(random.NextUInt32Below(1000) + 1);
+            const MeshBoneWeight items[] = {{static_cast<uint16>(vertex), weight}, {40, 500}};
+            (void)attributes.SkinLayer(0)->Set(vertex, MeshBoneWeights::From(items));
+            (void)attributes.SkinLayer(1)->Set(
+                vertex, MeshBoneWeights::From(Span<const MeshBoneWeight>(items, vertex % 2)));
+            (void)attributes.MorphLayer(0)->Set(
+                vertex, vertex % 3 == 0 ? Vec3(0, 0, static_cast<float>(vertex)) : Vec3());
+        }
+
         // 번호에 빈자리를 낸다.
         REQUIRE(mesh.RemoveTriangle(static_cast<uint32>(seed)) == MeshEditStatus::Ok);
         REQUIRE(mesh.RemoveVertex(0) == MeshEditStatus::Ok);
@@ -81,6 +94,9 @@ TEST(WriteMeshSource_RoundTripsEveryLayer) {
         CHECK(report.removedTriangles == 0 && report.splitTriangles == 0);
         const MeshAttributes& copied = back.Attributes();
         REQUIRE(copied.UvLayerCount() == 2 && copied.GroupLayerCount() == 2);
+        CHECK(report.fixedValues == 0 && copied.SkinLayerCount() == 2);
+        REQUIRE(copied.FindSkinLayer("") == 0 && copied.FindSkinLayer("simple") == 1);
+        REQUIRE(copied.MorphLayerCount() == 1 && copied.FindMorphLayer("Smile") == 0);
         REQUIRE(copied.Normals() && copied.Tangents() && copied.Colors());
         CHECK(copied.UvLayer(0)->ElementCount() == attributes.UvLayer(0)->ElementCount());
         CHECK(copied.UvLayer(1)->ElementCount() == attributes.UvLayer(1)->ElementCount());
@@ -96,7 +112,10 @@ TEST(WriteMeshSource_RoundTripsEveryLayer) {
                 const uint32 moved = back.TriangleVertices(now)[corner];
                 CHECK(back.Position(moved) == mesh.Position(vertex));
                 CHECK(copied.WeightLayer(0)->Get(moved) == attributes.WeightLayer(0)->Get(vertex));
+                CHECK(copied.MorphLayer(0)->Get(moved) == attributes.MorphLayer(0)->Get(vertex));
                 for (uint32 layer = 0; layer < 2; ++layer) {
+                    CHECK(copied.SkinLayer(layer)->Get(moved) ==
+                          attributes.SkinLayer(layer)->Get(vertex));
                     CHECK(SameCorner(*attributes.UvLayer(layer), *copied.UvLayer(layer), triangle,
                                      now, corner));
                 }
@@ -244,6 +263,10 @@ TEST(WriteMeshSource_OutOfMemoryChangesNothing) {
     REQUIRE(mesh.Attributes().UvLayer(0)->CreatePerVertex() && ComputeTangents(mesh));
     REQUIRE(mesh.Attributes().EnableColors() && mesh.Attributes().SetGroupLayerCount(1));
     REQUIRE(mesh.Attributes().SetWeightLayerCount(1));
+    REQUIRE(mesh.Attributes().AddSkinLayer("Simple") && mesh.Attributes().AddMorphLayer("Smile"));
+    const MeshBoneWeight bone[] = {{1, 1}};
+    (void)mesh.Attributes().SkinLayer(0)->Set(2, MeshBoneWeights::From(bone));
+    (void)mesh.Attributes().MorphLayer(0)->Set(1, Vec3(0, 1, 0));
     const StringView names[1] = {"Rock"};
     bool finished = false;
     uint32 failures = 0;

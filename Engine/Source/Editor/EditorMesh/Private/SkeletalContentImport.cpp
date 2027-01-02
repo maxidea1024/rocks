@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "SkeletalContentImport.h"
+#include "Extensions/MeshEditorExtensions.h"
 
 #include "EditorMeshLog.h"
 #include "MeshFileImport.h"
@@ -158,6 +159,7 @@ Result<void> SkeletalContentImport::Start(const StartArgs& args) noexcept {
     assets_ = args.assets;
     readers_ = args.readers;
     window_ = args.window;
+    extensions_ = args.extensions;
     reimport_ = args.reimport;
     target_.Set(MeshEditorKind::Skeletal, *args.document, *args.commands, args.mesh);
     return Result<void>::Success();
@@ -180,6 +182,7 @@ void SkeletalContentImport::SetPresenter(ImportFileDialog::Presenter&& presenter
 void SkeletalContentImport::Release() noexcept {
     // 떠 있는 물음은 그 task가 대화상자를 쥔 채 끝낸다. 결과는 문서가 없으므로 버린다.
     target_.Reset();
+    extensions_ = nullptr;
     document_ = nullptr;
     assets_ = nullptr;
     readers_ = nullptr;
@@ -400,6 +403,11 @@ bool SkeletalContentImport::Run(SkeletalMeshContent content, StringView path,
         Log::Warning(LogEditorMesh, "{Subject} was not imported because another edit is open",
                      SubjectOf(content));
         ShowFailure(content, ImportEditOpenReasonText());
+        return false;
+    }
+
+    if (extensions_ != nullptr && !extensions_->BeforeMeshEdit(SubjectOf(content))) {
+        ShowFailure(content, ImportMeshEditsReasonText());
         return false;
     }
 

@@ -1,5 +1,6 @@
 #include "DeleteRecorded.h"
 
+#include "ChildActorEdits.h"
 #include "PlacedPrefabRecord.h"
 #include "ReservedRecord.h"
 #include "RootNodes.h"
@@ -70,11 +71,17 @@ bool CutsEdge(void* user, ObjectHandle owner, ObjectHandle target) noexcept {
 }
 
 // Actor 삭제의 떼기다(UE UWorld::DestroyActor — KeepWorld, 17.11절 c3): 삭제 노드가 같은 루트 밖
-// 부모(바깥 또는 다른 삭제 루트)에 붙어 있으면 떼고, 삭제 집합 밖 자식을 뗀다.
+// 부모(바깥 또는 다른 삭제 루트)에 붙어 있으면 떼고, 삭제 집합 밖 자식을 뗀다. 지우는
+// ChildActorComponent가 만든 자식 Actor는 떼지 않는다. 컴포넌트와 함께 없어지고 undo가 컴포넌트를
+// 되살리면 새로 만들어진다.
 Result<void> DetachForActorDelete(World& world, const DeleteContext& context,
                                   AttachRecord& attachments, Allocator& allocator) noexcept {
     Array<ObjectHandle> children(allocator);
     for (const RootNode& node : context.nodes) {
+        if (auto moved = MoveGuestsToMount(world, node.handle, allocator); !moved) {
+            return moved;
+        }
+
         auto parent = ReadHierarchy(world, node.handle, children);
         if (!parent) {
             if (parent.Error() == ErrorCode::TypeMismatch) {
@@ -92,7 +99,8 @@ Result<void> DetachForActorDelete(World& world, const DeleteContext& context,
         }
 
         for (const ObjectHandle child : children) {
-            if (RootOf(context.nodes, child) != OutsideRoots) {
+            if (RootOf(context.nodes, child) != OutsideRoots ||
+                RootOf(context.nodes, ChildMountOf(world, child)) != OutsideRoots) {
                 continue;
             }
 
@@ -132,6 +140,10 @@ Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> co
                                        AttachRecord& attachments, Allocator& allocator) noexcept {
     Array<ObjectHandle> children(allocator);
     for (const ObjectHandle component : components) {
+        if (auto moved = MoveGuestsToMount(world, component, allocator); !moved) {
+            return moved;
+        }
+
         auto parent = ReadHierarchy(world, component, children);
         if (!parent) {
             if (parent.Error() == ErrorCode::TypeMismatch) {
@@ -141,6 +153,16 @@ Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> co
             return Result<void>::Failure(parent.Error());
         }
 
+        // 이 컴포넌트가 만든 자식 Actor는 함께 없어진다. 승격하면 나머지가 거기에 붙는다.
+        usize kept = 0;
+        for (const ObjectHandle child : children) {
+            if (ChildMountOf(world, child) != component) {
+                children[kept++] = child;
+            }
+        }
+
+        // 줄이기라 실패하지 않는다.
+        (void)children.TryResize(kept);
         if (parent.Value().IsNull()) {
             for (const ObjectHandle child : children) {
                 if (auto detached = attachments.Detach(child, AttachmentRule::KeepWorld);

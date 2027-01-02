@@ -12,6 +12,7 @@
 #include "../Private/Timeline/AnimationTimelineRowList.h"
 #include "../Private/Timeline/AnimationTimelineTrackArea.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
+#include "AnimationCompositionChildTestBench.h"
 #include "AnimationCompositionEditorTestBench.h"
 
 #include <Base/InitializerList.h>
@@ -555,6 +556,76 @@ TEST(EditorAnimation_CompositionStatusSummary) {
            editor::AnimationCompositionStatus{.state = State::HasIssues, .issues = 1}));
     CHECK((summary(both, 0, false) ==
            editor::AnimationCompositionStatus{.state = State::HasIssues, .issues = 2}));
+}
+
+// 파생 컴포지션이면 두 속성 화면이 부모를 고칠 수 없게 보인다. 떼면 다시 자신을 보인다.
+TEST(EditorAnimation_CompositionWindowShowsTheParent) {
+    WindowBench bench;
+    REQUIRE(bench.ready && MakeChild(bench.assets));
+    bench.editor->Update();
+    CHECK(bench.retargets == 3 && bench.shownObjects == 1 && bench.showsReadOnly);
+    REQUIRE(bench.Lanes().Select(bench.Segment(0, 0), ui::SelectMode::Replace));
+    bench.editor->Update();
+    CHECK(bench.retargets == 4 && bench.shownObjects == 1 && bench.showsReadOnly);
+    bench.editor->Update();
+    CHECK(bench.retargets == 4);
+
+    REQUIRE(bench.editor->Edits().Detach("Detach"));
+    bench.editor->Update();
+    CHECK(bench.retargets == 8 && bench.shownObjects == 1 && !bench.showsReadOnly);
+    REQUIRE(bench.assets.History().Undo());
+    bench.editor->Update();
+    CHECK(bench.retargets == 12 && bench.showsReadOnly && bench.screen.Paint());
+
+    // 처음부터 자식인 것을 연다.
+    bench.editor->Release();
+    CHECK(bench.detailsReleased == 2);
+    bench.retargets = 0;
+    REQUIRE(bench.Open());
+    CHECK(bench.retargets == 3 && bench.shownObjects == 1 && bench.showsReadOnly);
+}
+
+// 부모를 쓸 수 없어도 창은 열려 있고 문제를 보인다.
+TEST(EditorAnimation_CompositionWindowWithoutAUsableParent) {
+    WindowBench bench;
+    REQUIRE(bench.ready && MakeChild(bench.assets));
+    EditorPackageSet& packages = bench.assets.Packages();
+    const ObjectHandle base = bench.assets.Asset(BaseId);
+    REQUIRE(
+        bench.assets.Change<AnimationComposition>(base, [&](AnimationComposition& parent) noexcept {
+            return packages.Registry()
+                .SetReference(packages.Access(), base, parent.skeleton,
+                              bench.assets.Asset(OtherSkeletonId))
+                .IsOk();
+        }));
+    bench.editor->Update();
+    CHECK(bench.shownObjects == 0 && bench.editor->Timeline().Length() == 0.0);
+    REQUIRE(bench.screen.Paint() && bench.FillBar());
+    CHECK(ShowsAs(bench.Status().label, "1 Issue"));
+    REQUIRE(
+        bench.assets.Change<AnimationComposition>(base, [&](AnimationComposition& parent) noexcept {
+            return packages.Registry()
+                .SetReference(packages.Access(), base, parent.skeleton,
+                              bench.assets.Asset(SkeletonId))
+                .IsOk();
+        }));
+    bench.editor->Update();
+    CHECK(bench.shownObjects == 1 && bench.showsReadOnly);
+    CHECK(Near(bench.editor->Timeline().Length(), 2.5));
+}
+
+// 부모가 쓰지 않는 바꾸기는 상태의 알림이고, 누르면 지운다.
+TEST(EditorAnimation_CompositionWindowRemovesUnusedReplacements) {
+    WindowBench bench;
+    REQUIRE(bench.ready && MakeChild(bench.assets) &&
+            AddSubstitution(bench.assets, GallopId, SprintId) && bench.screen.Paint() &&
+            bench.FillBar());
+    CHECK(ShowsAs(bench.Status().label, "Notice"));
+    ui::MenuRow* const row =
+        bench.StatusRow("The parent no longer uses Gallop. Click to remove its replacement.");
+    REQUIRE(row != nullptr && row->IsEnabled());
+    row->Invoke();
+    CHECK(SubstitutionCount(bench.assets) == 0 && bench.assets.History().UndoCount() == 1);
 }
 
 } // namespace animation_composition_window_tests_file

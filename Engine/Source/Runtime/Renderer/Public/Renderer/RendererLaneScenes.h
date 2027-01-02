@@ -28,7 +28,7 @@ class SharedConstantSlotTable;
 //   프레임 함수:
 //     render::RendererDisplayTarget display{swapChain};
 //     scenes.Record(device, handles, graph, cache, context.FrameNumber(), packet.scenes,
-//                   packet.removedScenes, outputs, retired, &display);
+//                   packet.removedScenes, outputs, retired, &display, &context);
 //     // display.written이면 UI(Load) → 그래프 실행 → FinishFrame → retired를 lane Retire
 //     scenes.FinishFrame(context.Lane(), executed.IsOk(), packet.scenes, retired);
 //   OnLaneStop: scenes.Close(device, retired);
@@ -57,13 +57,16 @@ public:
     // outputs에 packet 순·view 순 결과를 붙이고, 그래프 실행 뒤 회수할 handle을 retired에 붙인다.
     // display가 있으면 장면 색 view마다 후처리 사슬이 그 스왑체인에
     // 쓴다(RendererGpu::AddScenePasses). 한 packet이 실패해도 나머지는 계속하고 첫 오류를
-    // 돌려준다(그 장면은 Log Error). 오류: Open 전 NotReady, 적용·업로드·pass 오류.
+    // 돌려준다(그 장면은 Log Error). lane은 이 프레임의 문맥이다. 다른 모듈이 render target에
+    // 그리는 요청(RenderTargetPasses)이 쓰고, null이면 그 요청만 실패한다. 오류: Open 전 NotReady,
+    // 적용·업로드·pass 오류.
     Result<void> Record(graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
                         PipelineCache& cache, uint64 frameNumber,
                         Span<const RendererFramePacket> packets,
                         Span<const RenderSceneId> removedScenes,
                         Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired,
-                        RendererDisplayTarget* display = nullptr) noexcept;
+                        RendererDisplayTarget* display = nullptr,
+                        RenderLaneContext* lane = nullptr) noexcept;
 
     // 자원 주인이 지금 쓰는 셰이더 집합을 따라간다(Docs/Design/Renderer 23.10절 RS0b6,
     // MaterialSystem 11.6절 MDS-3 세부). 프레임 첫머리, EngineRenderResources::ApplyShaderUpdates

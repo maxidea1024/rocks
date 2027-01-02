@@ -103,6 +103,8 @@ Result<void> AnimationCompositionCommands::Start(StartArgs&& args) noexcept {
     browsing_ = args.browsing;
     openAsset_ = Move(args.openAsset);
     browseAsset_ = Move(args.browseAsset);
+    openParent_ = Move(args.openParent);
+    browseParent_ = Move(args.browseParent);
     auto made = StartEvents();
     made = made ? StartCurves(Move(args.editCurve)) : Move(made);
     made = made ? MakeLists(args.shell) : Move(made);
@@ -185,6 +187,8 @@ void AnimationCompositionCommands::Release() noexcept {
     // 이 처리기들 안에서 창을 닫을 수 있다. 실행 중인 것은 비울 수만 있다.
     openAsset_.Unbind();
     browseAsset_.Unbind();
+    openParent_.Unbind();
+    browseParent_.Unbind();
     workspace_.onNotice.Unbind();
     workspace_.openSlotManager.Unbind();
     workspace_.timeline.Reset();

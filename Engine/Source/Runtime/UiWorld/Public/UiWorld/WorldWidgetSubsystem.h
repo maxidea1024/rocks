@@ -125,6 +125,11 @@ public:
         return renderer_;
     }
 
+    // 붙은 LaneUiRenderer다. 없거나 다른 UiRenderer면 null이다.
+    LaneUiRenderer* LaneRenderer() const noexcept {
+        return laneRenderer_;
+    }
+
     GameViewportUi* Viewport() const noexcept {
         return viewport_;
     }

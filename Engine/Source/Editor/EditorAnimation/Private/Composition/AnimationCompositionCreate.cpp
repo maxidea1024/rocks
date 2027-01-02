@@ -13,6 +13,10 @@
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Skeleton.generated.h>
+#include <AnimationTools/ChildAnimationComposition.h>
+#include <AnimationTools/ChildAnimationCompositionTag.h>
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -38,6 +42,7 @@ constexpr TextLiteral CreateFailedText = Loc("AnimationCompositionEditor.Create.
 constexpr TextLiteral ClipSkeletonText =
     Loc("AnimationCompositionEditor.Create.ClipSkeleton", "The animation clip has no skeleton.");
 constexpr StringView NameSuffix = "_Composition";
+constexpr StringView ChildSuffix = "_Child";
 
 // 새 컴포지션에 넣을 클립이다. clip이 null이면 빈 컴포지션이다.
 struct FirstClip {
@@ -129,29 +134,90 @@ Result<AssetId> ReadFirstClip(EditorPackageSet& packages, AssetId clip, FirstCli
     return Read::Success(skeleton.Value());
 }
 
-// 이름을 짓는 동안 기억하는 것이다.
-struct ClipNaming {
-    SkeletonAssetCreateServices services;
-    AssetId clip;
+// 부모의 스켈레톤과 열린 객체를 읽는다. 부모로 쓸 수 없으면 reason이 까닭이다.
+Result<AssetId> ReadParent(EditorPackageSet& packages, AssetId parent, ObjectHandle& out,
+                           Text& reason) noexcept {
+    using Read = Result<AssetId>;
+    const auto opened = OpenAssetObject(packages, parent);
+    if (!opened) {
+        return Read::Failure(opened.Error());
+    }
+
+    ObjectHandle skeleton;
+    bool isChild = false;
+    if (auto read =
+            ReadObject<AnimationComposition>(packages.Registry(), packages.Access(), opened.Value(),
+                                             [&](const AnimationComposition& composition) noexcept {
+                                                 skeleton = composition.skeleton.Handle();
+                                                 isChild = IsChildAnimationComposition(composition);
+                                                 return Result<void>::Success();
+                                             });
+        !read) {
+        return Read::Failure(read.Error());
+    }
+
+    const auto asset = AssetOfObject(packages, skeleton);
+    if (isChild || !asset) {
+        reason = AnimationCompositionIssueText({.issue = AnimationCompositionIssue::Parent});
+        return Read::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out = opened.Value();
+    return Read::Success(asset.Value());
+}
+
+SkeletonAssetKind ChildKind(ObjectHandle parent) noexcept {
+    return {.type = ObjectTypeIdOf<AnimationComposition>(),
+            .defaultName = NewAnimationCompositionName,
+            .failed = CreateFailedText,
+            .fill = SkeletonAssetKind::Fill::CreateLambda([parent](const AssetCreateInitArgs& args,
+                                                                   ObjectHandle skeleton) noexcept {
+                ObjectRegistry& registry = args.packages.Registry();
+                const ObjectAccessContext access = args.packages.Access();
+                // 구성은 부모의 것이다. 줄과 섹션을 넣지 않는다.
+                return WriteObject<AnimationComposition>(
+                    registry, access, args.object, [&](AnimationComposition& child) noexcept {
+                        auto done =
+                            registry.SetReference(access, args.object, child.skeleton, skeleton);
+                        return done ? registry.SetReference(access, args.object, child.parent,
+                                                            parent)
+                                    : Move(done);
+                    });
+            })};
+}
+
+// 에셋 하나에서 컴포지션을 만드는 방법이다.
+struct SourceKind {
+    Result<AssetId> (*create)(const SkeletonAssetCreateServices& services,
+                              const AssetCreateArgs& args, AssetId source) noexcept = nullptr;
+    StringView suffix{};
 };
 
-// Asset Browser에서 clip의 컴포지션 이름을 짓게 한다.
-Result<void> BeginClipNaming(const SkeletonAssetCreateServices& services,
-                             ShellAssetBrowsing& browsing, AssetId clip, StringView folder,
-                             StringView name, AssetBrowsingToken& pending) noexcept {
-    auto asked = SharedPtr<ClipNaming>::TryMake(services.allocator, ClipNaming{services, clip});
+// 이름을 짓는 동안 기억하는 것이다.
+struct SourceNaming {
+    SkeletonAssetCreateServices services;
+    SourceKind kind;
+    AssetId source;
+};
+
+// Asset Browser에서 source로 만들 컴포지션의 이름을 짓게 한다.
+Result<void> BeginNaming(const SkeletonAssetCreateServices& services, ShellAssetBrowsing& browsing,
+                         const SourceKind& kind, AssetId source, StringView folder, StringView name,
+                         AssetBrowsingToken& pending) noexcept {
+    auto asked =
+        SharedPtr<SourceNaming>::TryMake(services.allocator, SourceNaming{services, kind, source});
     if (!asked) {
         return Result<void>::Failure(asked.Error());
     }
 
-    auto begun = browsing.BeginCreate(
-        {.folder = folder,
-         .name = name,
-         .type = ObjectTypeIdOf<AnimationComposition>(),
-         .create = AssetCreator::CreateLambda(
-             [kept = asked.Value()](const AssetCreateArgs& args) noexcept {
-                 return CreateAnimationCompositionFromClip(kept->services, args, kept->clip);
-             })});
+    auto begun =
+        browsing.BeginCreate({.folder = folder,
+                              .name = name,
+                              .type = ObjectTypeIdOf<AnimationComposition>(),
+                              .create = AssetCreator::CreateLambda(
+                                  [kept = asked.Value()](const AssetCreateArgs& args) noexcept {
+                                      return kept->kind.create(kept->services, args, kept->source);
+                                  })});
     if (!begun) {
         return Result<void>::Failure(begun.Error());
     }
@@ -163,6 +229,62 @@ Result<void> BeginClipNaming(const SkeletonAssetCreateServices& services,
 EditorAssetSession* FindSession(const SkeletonAssetCreateServices& services) noexcept {
     EditorAssetSession* const session = services.extensions.AssetSession();
     return session != nullptr && session->IsOpen() ? session : nullptr;
+}
+
+// sources마다 하나씩 만든다.
+void CreateFromSources(const SkeletonAssetCreateServices& services, const SourceKind& kind,
+                       Span<const AssetId> sources, ShellAssetBrowsing* browsing) noexcept {
+    const SharedPtr<AssetBrowsingToken> pending = services.pending.Lock();
+    if (!pending) {
+        // 등록이 끝난 뒤에 남은 메뉴가 불렀다.
+        Log::Warning(LogEditorAnimation,
+                     "Animation compositions are not created because their editor has ended");
+        return;
+    }
+
+    EditorAssetSession* const session = FindSession(services);
+    if (session == nullptr) {
+        Log::Error(LogEditorAnimation,
+                   "Animation compositions could not be created without an open editor asset "
+                   "session");
+        NotifySkeletonAssetCreateFailed(services, CreateFailedText, ErrorCode::NotReady, {});
+        return;
+    }
+
+    Array<AssetId> made(services.allocator);
+    String folder(services.allocator);
+    String name(services.allocator);
+    for (const AssetId source : sources) {
+        auto done =
+            SuggestSiblingAssetPath(*session, source, {.suffix = kind.suffix}, folder, name);
+        if (done && sources.Size() == 1 && browsing != nullptr) {
+            done = BeginNaming(services, *browsing, kind, source, folder.View(), name.View(),
+                               *pending);
+        } else if (done) {
+            done = folder.TryAppend("/");
+            if (done) {
+                done = folder.TryAppend(name.View());
+            }
+
+            // 만들기의 실패는 만드는 쪽이 알린다.
+            const auto created = done ? kind.create(services, {.path = folder.View()}, source)
+                                      : Result<AssetId>::Failure(done.Error());
+            if (created) {
+                (void)made.TryPushBack(created.Value());
+            }
+        }
+
+        if (!done) {
+            Log::Error(LogEditorAnimation,
+                       "An animation composition of the asset {Asset} could not be named ({Error})",
+                       source, ErrorCodeName(done.Error()));
+            NotifySkeletonAssetCreateFailed(services, CreateFailedText, done.Error(), {});
+        }
+    }
+
+    if (!made.IsEmpty() && browsing != nullptr) {
+        (void)browsing->ShowAssets(made.View());
+    }
 }
 
 } // namespace animation_composition_create
@@ -206,56 +328,55 @@ void CreateAnimationCompositionsFromClips(const SkeletonAssetCreateServices& ser
                                           Span<const AssetId> clips,
                                           ShellAssetBrowsing* browsing) noexcept {
     using namespace animation_composition_create;
-    const SharedPtr<AssetBrowsingToken> pending = services.pending.Lock();
-    if (!pending) {
-        // 등록이 끝난 뒤에 남은 메뉴가 불렀다.
-        Log::Warning(LogEditorAnimation,
-                     "Animation compositions are not created because their editor has ended");
-        return;
-    }
+    CreateFromSources(services,
+                      {.create = &CreateAnimationCompositionFromClip, .suffix = NameSuffix}, clips,
+                      browsing);
+}
 
+Result<AssetId> CreateChildAnimationComposition(const SkeletonAssetCreateServices& services,
+                                                const AssetCreateArgs& args,
+                                                AssetId parent) noexcept {
+    using namespace animation_composition_create;
     EditorAssetSession* const session = FindSession(services);
-    if (session == nullptr) {
+    ObjectHandle opened;
+    Text reason;
+    const auto skeleton = session != nullptr
+                              ? ReadParent(session->Packages(), parent, opened, reason)
+                              : Result<AssetId>::Failure(ErrorCode::NotReady);
+    if (!skeleton) {
         Log::Error(LogEditorAnimation,
-                   "Animation compositions could not be created without an open editor asset "
-                   "session");
-        NotifySkeletonAssetCreateFailed(services, CreateFailedText, ErrorCode::NotReady, {});
-        return;
+                   "'{Path}' could not be created from the parent {Parent} ({Error})", args.path,
+                   parent, ErrorCodeName(skeleton.Error()));
+        NotifySkeletonAssetCreateFailed(services, CreateFailedText, skeleton.Error(), Move(reason));
+        return Result<AssetId>::Failure(skeleton.Error());
     }
 
-    Array<AssetId> made(services.allocator);
-    String folder(services.allocator);
-    String name(services.allocator);
-    for (const AssetId clip : clips) {
-        auto done = SuggestSiblingAssetPath(*session, clip, {.suffix = NameSuffix}, folder, name);
-        if (done && clips.Size() == 1 && browsing != nullptr) {
-            done = BeginClipNaming(services, *browsing, clip, folder.View(), name.View(), *pending);
-        } else if (done) {
-            done = folder.TryAppend("/");
-            if (done) {
-                done = folder.TryAppend(name.View());
-            }
+    return CreateSkeletonAsset(services, args, skeleton.Value(), ChildKind(opened));
+}
 
-            // 만들기의 실패는 만드는 쪽이 알린다.
-            const auto created =
-                done ? CreateAnimationCompositionFromClip(services, {.path = folder.View()}, clip)
-                     : Result<AssetId>::Failure(done.Error());
-            if (created) {
-                (void)made.TryPushBack(created.Value());
-            }
-        }
+void CreateChildAnimationCompositions(const SkeletonAssetCreateServices& services,
+                                      Span<const AssetId> parents,
+                                      ShellAssetBrowsing* browsing) noexcept {
+    using namespace animation_composition_create;
+    CreateFromSources(services, {.create = &CreateChildAnimationComposition, .suffix = ChildSuffix},
+                      parents, browsing);
+}
 
-        if (!done) {
-            Log::Error(LogEditorAnimation,
-                       "An animation composition of the clip {Clip} could not be named ({Error})",
-                       clip, ErrorCodeName(done.Error()));
-            NotifySkeletonAssetCreateFailed(services, CreateFailedText, done.Error(), {});
+bool IsIndexedChildComposition(const SkeletonAssetCreateServices& services,
+                               AssetId asset) noexcept {
+    EditorAssetSession* const session = animation_composition_create::FindSession(services);
+    const AssetIndex* const index = session != nullptr ? session->Packages().Index() : nullptr;
+    const auto entry = index != nullptr
+                           ? index->FindById(asset)
+                           : Result<const AssetIndexEntry*>::Failure(ErrorCode::NotFound);
+    bool isChild = false;
+    if (entry) {
+        for (const PackageTag& tag : entry.Value()->tags) {
+            isChild = isChild || tag.key.View() == ChildCompositionParentTagKey;
         }
     }
 
-    if (!made.IsEmpty() && browsing != nullptr) {
-        (void)browsing->ShowAssets(made.View());
-    }
+    return isChild;
 }
 
 } // namespace rocks::editor

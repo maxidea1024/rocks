@@ -30,7 +30,7 @@
 | ACM11b | 시간 늘이기(5.5절, UE Time Stretch Curve): `timeStretchCurve`, 굽기, `AnimationCompositionStretch`, 재생기 연결, 임포트 | ACM5, ACM9d |
 | ACM11c1 | 동기 그룹과 마커: `syncGroup`, `syncSlot`, 블렌드 아웃하는 컴포지션이 그래프의 동기 그룹을 이끈다 | [애니메이션 그래프](../AnimationGraph/11-StagesTests.ko.md)의 동기 그룹(AG6). AG6의 4단계로 함께 한다 |
 | ACM11c2 | 컴포지션끼리 맞추기(6.12절, UE `MontageSync_Follow`): 재생기의 따르기 계산, 컴포넌트의 관계와 Tick 간선, Sparks 함수 | ACM11c1 |
-| ACM11d | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage) | ACM10 |
+| ACM11d1–ACM11d4 | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage). 나눈 단계와 시험은 [14장](14-ChildComposition.ko.md)에 있다 | ACM10 |
 | ACM12a | 움직임이 나온 재생 읽기(8.6절): `AnimationCompositionRootMotionSource`, `RootMotionSources` | ACM7 |
 | ACM12b | 한 순간의 본 변환(8.7절): `ExtractAnimationCompositionBoneTransform` | ACM3 |
 | ACM12c | 이벤트의 설정(8.8절): `ClipEventSettings`, `ClipEvent::settings`, 복사하는 곳, 쿠킹 | ACM10a |

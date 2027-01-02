@@ -99,6 +99,8 @@ bool IsSameAttributes(const DynamicMesh& left, const DynamicMesh& right) noexcep
     bool same = mine.UvLayerCount() == theirs.UvLayerCount() &&
                 mine.GroupLayerCount() == theirs.GroupLayerCount() &&
                 mine.WeightLayerCount() == theirs.WeightLayerCount() &&
+                mine.SkinLayerCount() == theirs.SkinLayerCount() &&
+                mine.MorphLayerCount() == theirs.MorphLayerCount() &&
                 IsSameOverlay(left, mine.Normals(), theirs.Normals()) &&
                 IsSameOverlay(left, mine.Tangents(), theirs.Tangents()) &&
                 IsSameOverlay(left, mine.Colors(), theirs.Colors()) &&
@@ -113,6 +115,16 @@ bool IsSameAttributes(const DynamicMesh& left, const DynamicMesh& right) noexcep
 
     for (uint32 layer = 0; same && layer < mine.WeightLayerCount(); ++layer) {
         same = IsSameLayer(left.Vertices(), mine.WeightLayer(layer), theirs.WeightLayer(layer));
+    }
+
+    for (uint32 layer = 0; same && layer < mine.SkinLayerCount(); ++layer) {
+        same = mine.SkinLayer(layer)->Name() == theirs.SkinLayer(layer)->Name() &&
+               IsSameLayer(left.Vertices(), mine.SkinLayer(layer), theirs.SkinLayer(layer));
+    }
+
+    for (uint32 layer = 0; same && layer < mine.MorphLayerCount(); ++layer) {
+        same = mine.MorphLayer(layer)->Name() == theirs.MorphLayer(layer)->Name() &&
+               IsSameLayer(left.Vertices(), mine.MorphLayer(layer), theirs.MorphLayer(layer));
     }
 
     return same;

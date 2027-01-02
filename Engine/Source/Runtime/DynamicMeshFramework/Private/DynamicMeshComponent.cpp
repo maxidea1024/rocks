@@ -57,6 +57,33 @@ Result<void> DynamicMeshComponent::SetMesh(DynamicMesh&& mesh) noexcept {
     });
 }
 
+Result<void> DynamicMeshComponent::SetStoresMesh(bool stores) noexcept {
+    if (stores == storesMesh_) {
+        return Result<void>::Success();
+    }
+
+    // 저장 값이 mesh_보다 새것이면 먼저 읽는다.
+    if (auto begun = BeginEdit(); !begun) {
+        return begun;
+    }
+
+    editing_ = false;
+    storesMesh_ = stores;
+    if (stores) {
+        StoreEditedMesh();
+    } else {
+        blocks_.Reset();
+        storageStale_ = false;
+        writeFailed_ = false;
+    }
+
+    if (auto notified = NotifyChanged<&DynamicMeshComponent::blocks_>(); !notified) {
+        WarnFieldNotify(notified.Error());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> DynamicMeshComponent::ApplyChange(const MeshChange& change) noexcept {
     return EditMesh([&](DynamicMesh& mesh) noexcept { return change.Apply(mesh); });
 }
@@ -117,7 +144,9 @@ void DynamicMeshComponent::FinishEdit() noexcept {
     meshStale_ = false;
     readError_ = ErrorCode::None;
     NoteMeshChanged();
-    StoreEditedMesh();
+    if (storesMesh_) {
+        StoreEditedMesh();
+    }
 
     if (moved) {
         InvalidateBounds();
@@ -127,6 +156,10 @@ void DynamicMeshComponent::FinishEdit() noexcept {
     NoteCollisionChange(relinked ? CollisionDue::Topology
                         : moved  ? CollisionDue::Positions
                                  : CollisionDue::Attributes);
+    if (!storesMesh_) {
+        return;
+    }
+
     if (auto notified = NotifyChanged<&DynamicMeshComponent::blocks_>(); !notified) {
         WarnFieldNotify(notified.Error());
     }

@@ -34,6 +34,8 @@ class NamePool;
 
 namespace rocks::ui {
 
+class Element;
+class Overlay;
 class TextShaper;
 
 } // namespace rocks::ui
@@ -45,6 +47,7 @@ class EditDocument;
 class EditorPreviewViewport;
 class EditorViewportGizmoGuideView;
 class EditorViewportProjection;
+class MeshEditorExtensions;
 class MeshPreviewState;
 class SkeletonState;
 class SkeletonViewOptions;
@@ -54,8 +57,9 @@ struct SkeletonViewSettings;
 // 스킨 메시 viewport의 도구다(Docs/Design/MeshEditor 17.5절 — UE FAnimationViewportClient,
 // FSkeletonSelectionEditMode): 본과 소켓을 그리고, 클릭과 사각형으로 고르고, 고른 것에 카메라를
 // 맞추고, 이름을 쓰고, 고른 소켓과 본을 gizmo로 옮긴다(17.8절 4, 17.13절 5). 천 칠하기 도구를 안에
-// 품는다. 칠하는 동안에는 그리기와 입력이 모두 칠하기 도구의 것이다. 스킨 메시 창이 하나를 갖는다.
-// UI 스레드 전용이다.
+// 품는다. 칠하는 동안에는 그리기와 입력이 모두 칠하기 도구의 것이다. 칠하지 않을 때는 창에 붙은
+// 확장의 도구가 입력을 본보다 먼저 받는다(Docs/Design/MeshModeling 4.1절). 스킨 메시 창이 하나를
+// 갖는다. UI 스레드 전용이다.
 //
 // 사용 예(스킨 메시 창):
 //   viewTool_->Start({.document = document, .commands = commands, .mesh = mesh,
@@ -89,6 +93,8 @@ public:
         ClothValueTool* paint = nullptr;
         // 선택 — 칠하지 않는 동안 키를 받는 소켓 명령이다.
         SharedPtr<SkeletonCommands> socketCommands{};
+        // 선택 — 창에 붙은 확장들이다.
+        const MeshEditorExtensions* extensions = nullptr;
     };
 
     explicit SkeletalMeshViewTool(Allocator& allocator) noexcept;
@@ -99,6 +105,10 @@ public:
     Result<void> Start(StartArgs&& args) noexcept;
     // viewport에서 빠지고 빌린 것을 모두 놓는다(여러 번 불러도 된다).
     void Release() noexcept;
+
+    // viewport 위에 놓을 확장의 화면이다. 본 이름과 gizmo 안내 위에 있고 입력을 받는다. null이면
+    // 뺀다. 하나만 놓고, 앞의 것은 빠진다. 오류: Start 전 NotReady, 할당 실패(앞의 것도 빠진다).
+    Result<void> SetExtensionOverlay(const SharedPtr<ui::Element>& overlay) noexcept;
 
     // --- SkeletonViewControl --- (Start 전과 Release 뒤에는 Options가 처음 값이다)
 
@@ -162,6 +172,10 @@ public:
     bool OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     // 칠하는 동안에는 없다.
     EditorViewportGizmoModes* GizmoModes() noexcept override;
+    bool OnKey(const EditorViewportKey& key) noexcept override;
+    bool OnWheel(const EditorViewportPointer& pointer, float notches) noexcept override;
+    Optional<input::MouseCursor>
+    Cursor(const EditorViewportPointer& pointer) const noexcept override;
 
     // --- EditorViewportInteraction --- (왼쪽 누름은 칠하기 도구나 gizmo가 받는다)
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;
@@ -178,6 +192,11 @@ private:
     bool IsPainting() const noexcept {
         return args_.paint != nullptr && args_.paint->BlocksPicking();
     }
+
+    // 지금 입력을 받을 확장의 도구다(없거나 칠하는 중이면 null).
+    EditorPreviewViewportTool* Extension() const noexcept;
+    // 확장의 도구가 켜져 있어 본을 고르거나 옮기지 않는지다.
+    bool ExtensionBlocks() const noexcept;
 
     // 이름과 gizmo의 안내를 viewport에 겹쳐 놓는다.
     Result<void> MountOverlay() noexcept;
@@ -209,8 +228,13 @@ private:
     SharedPtr<SkeletalMeshOverlay> overlay_;
     SkeletonGizmo gizmo_;
     SharedPtr<EditorViewportGizmoGuideView> guide_;
+    // 화면 글과 확장의 화면을 겹친 것이다.
+    SharedPtr<ui::Overlay> layers_;
+    SharedPtr<ui::Element> extensionOverlay_;
     // 지금 누름을 gizmo가 받았다. 끌기가 먼저 끝나도 뗄 때까지 gizmo의 것이다.
     bool gizmoHoldsLeft_ = false;
+    // 지금 누름을 받은 확장의 도구다. 그동안 확장이 빠졌을 수 있어 Extension()과 같을 때만 부른다.
+    const EditorPreviewViewportTool* pressed_ = nullptr;
     bool socketsShown_ = false;
     bool boneNamesShown_ = false;
 

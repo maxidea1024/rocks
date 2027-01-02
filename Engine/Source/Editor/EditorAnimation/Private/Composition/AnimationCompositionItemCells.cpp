@@ -660,8 +660,12 @@ AnimationCompositionItemDetails::MakeAnimationCell(Allocator& allocator) noexcep
          .allowClear = false,
          .enabled = Delegate<bool()>::CreateLambda([weak, only]() noexcept {
              const SharedPtr<AnimationCompositionItemDetails> self = weak.Lock();
-             return self && only && self->CanEdit() &&
-                    self->args_.edits->FindSegment(*only).HasValue();
+             if (!self || !only || self->args_.edits == nullptr) {
+                 return false;
+             }
+
+             const auto at = self->args_.edits->FindSegment(*only);
+             return at && self->args_.edits->CanReplaceClip(at->track, at->segment);
          }),
          .accepts = Delegate<bool(AssetId)>::CreateLambda([weak, only](AssetId clip) noexcept {
              const SharedPtr<AnimationCompositionItemDetails> self = weak.Lock();

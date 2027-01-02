@@ -64,6 +64,9 @@ public:
         // 세그먼트의 클립을 연다, Asset Browser에서 보인다. 없으면 그 항목이 꺼진다.
         AssetHandler openAsset{};
         AssetHandler browseAsset{};
+        // 자식의 부모를 연다, Asset Browser에서 보인다. 없으면 그 항목이 꺼진다.
+        AssetHandler openParent{};
+        AssetHandler browseParent{};
         // 번호의 커브를 Curve Editor에서 연다. 없으면 Edit Curve가 없다.
         Delegate<void(uint32)> editCurve{};
     };
@@ -181,8 +184,13 @@ private:
     void AddTrackItems(ui::MenuBuilder& menu) noexcept;
     void AddNewSection(ui::MenuBuilder& menu) noexcept;
     void AddCommand(ui::MenuBuilder& menu, Guid command, const Text& label = {}) noexcept;
-    void AddAssetEntry(ui::MenuBuilder& menu, TextLiteral label, const AssetHandler& handler,
-                       AssetId clip) noexcept;
+    // handler가 묶이지 않았거나 asset이 null이면 꺼진다.
+    void AddAssetEntry(ui::MenuBuilder& menu, TextLiteral label, Text&& toolTip,
+                       AssetHandler AnimationCompositionCommands::* handler,
+                       AssetId asset) noexcept;
+    // 자식의 Parent 묶음이다.
+    void AddParentItems(ui::MenuBuilder& menu) noexcept;
+    void AddRevert(ui::MenuBuilder& menu, uint32 number) noexcept;
     void AddSectionTime(ui::MenuBuilder& menu, uint32 number, bool isFrame) noexcept;
     void AddReplace(ui::MenuBuilder& menu, uint32 number) noexcept;
     Result<void> FillReplace(ui::MenuBuilder& menu, uint32 number) noexcept;
@@ -193,6 +201,8 @@ private:
     ShellAssetBrowsing* browsing_ = nullptr;
     AssetHandler openAsset_{};
     AssetHandler browseAsset_{};
+    AssetHandler openParent_{};
+    AssetHandler browseParent_{};
     AnimationCompositionSegmentCommands segments_;
     AnimationCompositionSectionCommands sections_;
     AnimationCompositionSlotCommands slots_;

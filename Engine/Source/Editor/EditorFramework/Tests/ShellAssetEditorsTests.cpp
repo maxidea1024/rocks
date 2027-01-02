@@ -413,6 +413,10 @@ struct HostEditorLog {
     // 참이면 저장 물음 연결점을 준다. 답은 reply로 한다.
     bool withSaveHook = false;
     int saveAsks = 0;
+    // 저장이 끝났다는 알림의 수와 마지막 값이다. onlySaveEnd면 저장 물음 없이 이 연결점만 준다.
+    int saveEnds = 0;
+    bool lastSaved = false;
+    bool onlySaveEnd = false;
     // None이 아니면 물음을 열지 못한다. answerNow면 묻지 않고 바로 참을 답한다.
     ErrorCode askFail = ErrorCode::None;
     bool answerNow = false;
@@ -616,6 +620,13 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
                     self->reimport = nullptr;
                 }
             })};
+        if (self->withSaveHook || self->onlySaveEnd) {
+            content.saveEnded = Delegate<void(bool)>::CreateLambda([self](bool saved) noexcept {
+                ++self->saveEnds;
+                self->lastSaved = saved;
+            });
+        }
+
         if (self->withSaveHook) {
             content.confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
                 [self](AssetEditorCloseReply&& reply) noexcept -> Result<void> {
@@ -3002,19 +3013,20 @@ TEST(AssetEditorHost_SaveQuestion) {
     REQUIRE(HostSave(host, graph));
     CHECK(log.saveAsks == 1);
     REQUIRE(HostAnswer(log, false));
-    CHECK(set.Find(graph)->dirty);
+    CHECK(set.Find(graph)->dirty && log.saveEnds == 0);
     REQUIRE(HostSave(host, graph));
     REQUIRE(HostAnswer(log, true));
     CHECK(log.saveAsks == 2 && !set.Find(graph)->dirty);
+    CHECK(log.saveEnds == 1 && log.lastSaved);
 
     REQUIRE(set.MarkDirty(graph));
     log.askFail = ErrorCode::NotReady;
     REQUIRE(HostSave(host, graph));
-    CHECK(log.saveAsks == 3 && set.Find(graph)->dirty);
+    CHECK(log.saveAsks == 3 && set.Find(graph)->dirty && log.saveEnds == 1);
     log.askFail = ErrorCode::None;
     log.answerNow = true;
     REQUIRE(HostSave(host, graph));
-    CHECK(log.saveAsks == 4 && !set.Find(graph)->dirty);
+    CHECK(log.saveAsks == 4 && !set.Find(graph)->dirty && log.saveEnds == 2);
 
     log.answerNow = false;
     REQUIRE(set.MarkDirty(graph));
@@ -3023,7 +3035,7 @@ TEST(AssetEditorHost_SaveQuestion) {
     REQUIRE(bench.windows.Step());
     CHECK(host.Count() == 0);
     REQUIRE(HostAnswer(log, true));
-    CHECK(set.Find(graph) != nullptr && set.Find(graph)->dirty);
+    CHECK(set.Find(graph) != nullptr && set.Find(graph)->dirty && log.saveEnds == 2);
 }
 
 // 창은 다른 에셋도 저장할 수 있다. 저장 물음은 부르지 않는다. 열려 있지 않은 에셋이면 그 창에
@@ -3185,6 +3197,10 @@ TEST(AssetEditorHost_CloseWithoutQuestion) {
     CHECK(HostErrorOf(host.Open(graph)) == ErrorCode::InvalidArgument);
     CHECK(host.Count() == 0);
     log.onlyQuestion = false;
+    log.onlySaveEnd = true;
+    CHECK(HostErrorOf(host.Open(graph)) == ErrorCode::InvalidArgument);
+    CHECK(host.Count() == 0);
+    log.onlySaveEnd = false;
 
     REQUIRE(host.Open(graph));
     bench.editorToken.Reset();
@@ -3749,6 +3765,49 @@ TEST(AssetEditorHost_SaveCompanionsAsksAboutMissing) {
     REQUIRE(HostSave(*scene.bench.host, graph));
     REQUIRE(press(Button::Remove));
     CHECK(!missing.IsPrompting() && !set.Find(hero)->dirty && !set.Find(graph)->dirty);
+    missing.CloseQuestion();
+    scene.bench.host->SetMissingReferences(nullptr);
+}
+
+// 끊긴 참조를 묻는 동안에는 저장이 끝나지 않았다. 답이 오면 한 번 알린다.
+TEST(AssetEditorHost_SaveEndWaitsForMissingReferences) {
+    HostExitBench scene;
+    scene.bench.withBrokenAsset = true;
+    scene.log.withSaveHook = true;
+    scene.log.answerNow = true;
+    const AssetId hero = FixedId(HeroId);
+    const AssetId graph = FixedId(GraphHostId);
+    Array<AssetId> companions(scene.bench.env.allocator);
+    REQUIRE(companions.TryPushBack(hero));
+    scene.log.companions = &companions;
+    REQUIRE(scene.Start());
+    editor::ShellMissingReferences missing(scene.bench.env.allocator, *scene.bench.editing,
+                                           scene.bench.shaper);
+    scene.bench.host->SetMissingReferences(&missing);
+    EditorPackageSet& set = scene.bench.scene.session.Packages();
+    REQUIRE(set.Open(hero));
+    REQUIRE(set.MarkDirty(hero));
+    REQUIRE(scene.MarkDirty());
+
+    using Button = editor::MissingReferencesButton;
+    const auto press = [&](Button button) noexcept {
+        ui::CustomDialog* dialog = missing.Dialog();
+        return dialog != nullptr && dialog->PressButton(static_cast<usize>(button)) &&
+               scene.bench.windows.Step();
+    };
+    REQUIRE(HostSave(*scene.bench.host, graph));
+    CHECK(missing.IsPrompting() && scene.log.saveEnds == 0);
+    // 같은 것을 묻는 동안 한 번 더 저장하면 그 저장은 바로 끝난다. 처음 것은 아직 기다린다.
+    REQUIRE(HostSave(*scene.bench.host, graph));
+    CHECK(scene.log.saveAsks == 2 && scene.log.saveEnds == 1 && !scene.log.lastSaved);
+    REQUIRE(press(Button::Cancel));
+    CHECK(scene.log.saveEnds == 2 && !scene.log.lastSaved);
+
+    REQUIRE(HostSave(*scene.bench.host, graph));
+    REQUIRE(press(Button::Remove));
+    CHECK(!set.Find(graph)->dirty);
+    CHECK(scene.log.saveEnds == 3 && scene.log.lastSaved);
+
     missing.CloseQuestion();
     scene.bench.host->SetMissingReferences(nullptr);
 }

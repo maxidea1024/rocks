@@ -126,7 +126,8 @@ public:
     // 16.45.16절). 잠그면 명령은 CommandIssue::PlacedPrefab으로 거부하고, 명령을 지나지 않는
     // EditObjects·InteractiveEdit도 Unsupported다. SetPlacedPrefabValues가 걸려 있으면 저장하지
     // 못하는 것만 거부한다. 되돌리기와 전파는 막지 않는다. 기본은 잠그지
-    // 않는다. EditorLevelSession이 연 레벨에서만 켠다.
+    // 않는다. EditorLevelSession이 연 레벨에서만 켠다. 잠근 문서는 ChildActorComponent가 만든
+    // 자식 Actor의 값도 CommandIssue::ChildActor로 거부한다(Docs/Design/EngineRuntime 47.13절).
     void SetPlacedPrefabsLocked(bool locked) noexcept;
 
     bool ArePlacedPrefabsLocked() const noexcept {
@@ -182,7 +183,7 @@ private:
         NotifyVisibilityChanged();
     }
 
-    // EditGuard(FieldIssue로 답한다): 잠근 인스턴스의 객체만 거부한다.
+    // EditGuard(FieldIssue로 답한다): 잠근 인스턴스와 자식 Actor의 객체만 거부한다.
     bool AllowsEdit(ObjectHandle object, const EditQuery& query) const noexcept override;
     bool ChecksResult(ObjectHandle object, Span<const EditItem> items) const noexcept override;
     bool AcceptsResult(ObjectHandle object, Span<const EditItem> items) const noexcept override;

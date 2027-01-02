@@ -1,6 +1,7 @@
 #include "CompositionRetargetScene.h"
 
 #include <Animation/Composition/AnimationComposition.generated.h>
+#include <Animation/Composition/AnimationCompositionSubstitution.generated.h>
 #include <Core/Move.h>
 #include <IkRig/IkRig.generated.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
@@ -29,6 +30,35 @@ void AddTrack(ClipRetargetBatchScene& scene, AnimationComposition& composition,
     scene.ready = scene.ready &&
                   track.segments.TryAppend(composition.slotTracks[0].segments.View()).IsOk() &&
                   composition.slotTracks.TryPushBack(Move(track)).IsOk();
+}
+
+AnimationComposition* AddChild(ClipRetargetBatchScene& scene, StringView name, StringView parent,
+                               StringView from, StringView to) noexcept {
+    AnimationComposition* const child = scene.AddComposition(name, {});
+    if (child == nullptr) {
+        return nullptr;
+    }
+
+    // 자식은 연결만 저장한다.
+    child->slotTracks.Clear();
+    child->sections.Clear();
+    const ObjectHandle owner = scene.Find(name).asset;
+    const AssetId source = scene.Id(from);
+    const ObjectHandle base = scene.Find(parent).asset;
+    const ObjectHandle target = scene.Find(to).asset;
+    ObjectRegistry& registry = scene.assets.registry;
+    const ObjectAccessContext& access = scene.assets.access;
+    scene.ready =
+        scene.ready && asset_test::WithBorrow<AnimationComposition>(
+                           registry, owner, [&](AnimationComposition& value) noexcept {
+                               auto& items = value.substitutions;
+                               return registry.SetReference(access, owner, value.parent, base) &&
+                                      registry.AddElement(access, owner, items) &&
+                                      items[0].source.TryAssign(source, StringView()) &&
+                                      registry.SetElementReference(access, owner, items, 0,
+                                                                   items[0].target, target);
+                           });
+    return child;
 }
 
 void AddSlot(ClipRetargetBatchScene& scene, Skeleton& skeleton, StringView group,
