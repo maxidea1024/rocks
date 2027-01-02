@@ -634,4 +634,64 @@ TEST(Plume_ChannelDataOutOfMemory) {
     CHECK(data.Cpu(false).Count() == 5000);
 }
 
+// 포트 붙이기(Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.4절):
+// 묶음 앞 count 원소를 한 요청으로 붙이고(쓴 차례·표지), count 0은 아무것도 하지 않고, layout이
+// 다르거나 count가 원소 수보다 크거나 가시성이 잘못이면 InvalidArgument이고 바꾸지 않는다.
+TEST(Plume_ChannelDataAppendStore) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    auto layout = HitLayout(scene);
+    REQUIRE(layout);
+    PlumeChannelData data(scene.env.allocator, layout);
+    PlumeChannelStore store(scene.env.allocator, layout);
+    REQUIRE(store.TryGrow(3));
+    for (usize index = 0; index < 3; ++index) {
+        WriteDouble(store.Element(PlumeChannelSlot{0}, index), 0,
+                    10.0 + static_cast<double>(index));
+        WriteDouble(store.Element(PlumeChannelSlot{0}, index), 2, -1.5);
+        WriteInt(store.Element(PlumeChannelSlot{1}, index), 20 + static_cast<int32>(index));
+    }
+
+    // 0개는 요청을 만들지 않는다.
+    REQUIRE(data.TryAppendStore(store, 0, PlumeChannelVisibility::Game, 1));
+    CHECK(!data.HasPending());
+
+    // 게임 쓰기 하나 뒤에 묶음 앞 둘을 같은 표지로 붙인다(쓴 차례가 남는다).
+    REQUIRE(WriteOne(data, PlumeChannelVisibility::Game, 1.0, 1));
+    REQUIRE(data.TryAppendStore(store, 2,
+                                PlumeChannelVisibility::Game | PlumeChannelVisibility::Cpu, 1));
+    CHECK(data.PendingElementCount() == 3);
+
+    // 잘못된 인자는 바꾸지 않는다.
+    // 같은 모양이라도 다른 layout 객체는 받지 않는다(새 판의 자료는 새 layout으로 생긴다).
+    auto other = scene.Layout();
+    REQUIRE(other);
+    PlumeChannelStore foreign(scene.env.allocator, other.Value());
+    REQUIRE(foreign.TryGrow(1));
+    auto wrongLayout = data.TryAppendStore(foreign, 1, PlumeChannelVisibility::Game, 1);
+    CHECK(!wrongLayout && wrongLayout.Error() == ErrorCode::InvalidArgument);
+    auto tooMany = data.TryAppendStore(store, 4, PlumeChannelVisibility::Game, 1);
+    CHECK(!tooMany && tooMany.Error() == ErrorCode::InvalidArgument);
+    auto invisible = data.TryAppendStore(store, 1, PlumeChannelVisibility::None, 1);
+    CHECK(!invisible && invisible.Error() == ErrorCode::InvalidArgument);
+    CHECK(data.PendingElementCount() == 3);
+
+    const PlumeChannelConsumed consumed = data.Consume();
+    CHECK(!consumed.outOfMemory);
+    CHECK(consumed.requests == 2);
+    CHECK(consumed.gameCount == 3);
+    CHECK(consumed.sourceElements[0] == 1);
+    CHECK(consumed.sourceElements[1] == 2);
+    const PlumeChannelStore& game = data.Game(false);
+    REQUIRE(game.Count() == 3);
+    CHECK(ReadInt(game.Element(PlumeChannelSlot{1}, 0)) == 1);
+    CHECK(ReadInt(game.Element(PlumeChannelSlot{1}, 1)) == 20);
+    CHECK(ReadInt(game.Element(PlumeChannelSlot{1}, 2)) == 21);
+    CHECK(ReadDouble(game.Element(PlumeChannelSlot{0}, 2), 0) == 11.0);
+    CHECK(ReadDouble(game.Element(PlumeChannelSlot{0}, 2), 2) == -1.5);
+    const PlumeChannelStore& cpu = data.Cpu(false);
+    REQUIRE(cpu.Count() == 2);
+    CHECK(ReadInt(cpu.Element(PlumeChannelSlot{1}, 1)) == 21);
+}
+
 } // namespace plume_channel_data_tests_file
