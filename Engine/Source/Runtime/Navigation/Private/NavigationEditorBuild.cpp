@@ -33,13 +33,15 @@ namespace {
 // FinishBuild가 나아가지 못하고 되풀이하는 횟수의 상한이다(메모리 부족 등).
 constexpr int FinishStallLimit = 4;
 
-// fresh와 같은 자리에 같은 tile을 두는 navmesh인지다. 그러면 새 tile을 current에 넣을 수 있다.
+// fresh와 같은 자리에 같은 tile을 두고 표면도 똑같이 남기는 navmesh인지다. 그러면 새 tile을
+// current에 넣을 수 있다.
 bool HasSameLayout(const NavMesh& current, const NavMesh& fresh) noexcept {
     const NavMesh::State* a = NavMeshInternal::StateOf(current);
     const NavMesh::State* b = NavMeshInternal::StateOf(fresh);
     return a != nullptr && b != nullptr && a->origin == b->origin &&
            a->plan.tileWidth == b->plan.tileWidth && a->plan.minHeight == b->plan.minHeight &&
-           a->plan.maxHeight == b->plan.maxHeight && a->tilePoolSize == b->tilePoolSize;
+           a->plan.maxHeight == b->plan.maxHeight && a->plan.keepSurfaces == b->plan.keepSurfaces &&
+           a->tilePoolSize == b->tilePoolSize;
 }
 
 // 전체 짓기의 좌표 가운데 편집이 바꾸지 않은 것을 대기에서 뺀다.
@@ -301,7 +303,7 @@ void NavigationWorldSubsystem::UpdateEditorNavMeshes(double seconds) noexcept {
         return;
     }
 
-    if (!ProcessPendingInstances(false) || fullRebuildRequested_) {
+    if (!ProcessPendingInstances() || fullRebuildRequested_) {
         return;
     }
 
@@ -327,7 +329,7 @@ void NavigationWorldSubsystem::QueueEditedTiles() noexcept {
 
     ProjectPendingLinks();
     ProcessPendingRelevant();
-    if (!ProcessPendingInstances(false) || fullRebuildRequested_) {
+    if (!ProcessPendingInstances() || fullRebuildRequested_) {
         return;
     }
 
@@ -445,7 +447,7 @@ Result<void> NavigationWorldSubsystem::QueueFullBuild(bool& ready) noexcept {
 
         Result<NavMesh> made = NavMeshBuilder::Build(
             nothing, bounds.View(), agents_[agent].agent, agents_[agent].generation, areas_,
-            world_->GcScheduler(), static_cast<uint32>(agent));
+            world_->GcScheduler(), static_cast<uint32>(agent), StoresSurfaces());
         if (made) {
             fresh[agent] = Move(made.Value());
             continue;
@@ -678,6 +680,21 @@ bool NavigationWorldSubsystem::HasUnbuiltChanges() const noexcept {
     return false;
 }
 
+bool NavigationWorldSubsystem::LacksSurfaces() const noexcept {
+    if (!StoresSurfaces()) {
+        return false;
+    }
+
+    for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
+        if (IsAgentEnabled(agent) && navMeshes_[agent].IsValid() &&
+            !NavMeshBuilder::KeepsSurfaces(navMeshes_[agent])) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 NavigationBuildStatus NavigationWorldSubsystem::BuildStatus() const noexcept {
     NavigationBuildStatus status;
     if (!editor_ || !HasNavigation()) {
@@ -686,7 +703,7 @@ NavigationBuildStatus NavigationWorldSubsystem::BuildStatus() const noexcept {
 
     status.neverBuilt = editor_->neverBuilt;
     status.unusable = editor_->unusable;
-    status.storedOutdated = editor_->storedOutdated || editor_->staleSettings;
+    status.storedOutdated = editor_->storedOutdated || editor_->staleSettings || LacksSurfaces();
     status.cancelled = editor_->cancelled;
     status.building = editor_->buildRequested;
     status.incomplete = editor_->failed;

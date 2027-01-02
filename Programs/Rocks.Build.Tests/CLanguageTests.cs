@@ -74,7 +74,10 @@ internal static class CLanguageTests
         string[] logicalTail = windows
             ? ["/I" + headerInclude, .. forced, "/c", "/TP", engineSource, "/Fo{OUTPUT0}"]
             : ["-I" + headerInclude, .. forced, "-c", engineSource, "-o", "{OUTPUT0}"];
-        string[] tail = [logicalTail[0], .. forced, .. depfile, .. logicalTail[(1 + forced.Length)..]];
+        // 물리 action은 소스를 루트 기준 상대 경로로 받는다(Windows — Docs/Design/BuildReuse 3.4.1절).
+        string[] physicalUnit = windows
+            ? ["/c", "/TP", Path.GetRelativePath(Path.GetFullPath(request.RootDirectory), engineSource), "/Fo{OUTPUT0}"]
+            : logicalTail[(1 + forced.Length)..];
         foreach ((NativeConfiguration configuration, string[] profile) in new[] { (NativeConfiguration.Debug, cppGolden), (NativeConfiguration.Release, releaseProfile) })
         {
             NativePlan plan = ActionGraph.Create(request with { Configuration = configuration });
@@ -82,6 +85,12 @@ internal static class CLanguageTests
             // 타깃 단위 인자(로그 컴파일 하한·소스 경로 접두 매핑)는 프로필 뒤, 모듈 정의 앞이다.
             string prefixMap = (windows ? "/clang:" : "") + "-fmacro-prefix-map=" +
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.RootDirectory)) + Path.DirectorySeparatorChar + "=";
+            string workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.RootDirectory));
+            string[] prefixMaps = !windows ? [prefixMap] : [prefixMap,
+                "/clang:-fmacro-prefix-map=" + Path.GetFullPath(request.OutputDirectory, workspace) + @"\=out\", "/clang:-fdebug-prefix-map=" + workspace + @"\=.\",
+                "/clang:-fdebug-compilation-dir=.", "/clang:-fdiagnostics-absolute-paths", "-Xclang", "-gno-codeview-command-line", "/Brepro"];
+            string[] objectName = windows ? ["-Xclang", "-object-file-name=" + Path.GetFileName(action.Outputs[0])] : [];
+            string[] tail = [logicalTail[0], .. forced, .. depfile, .. objectName, .. physicalUnit];
             string logMinimum = (windows ? "/D" : "-D") + "ROCKS_LOG_COMPILED_MINIMUM=" + (configuration == NativeConfiguration.Release ? "2" : "0");
             // 타깃 매크로 넷(Docs/Design/BuildTargets 3.2절 BS2a — 요청 기본은 Program 조합)은 로그 하한 바로 뒤다.
             string[] targetMacros = [.. request.Target.Defines.Select(define => (windows ? "/D" : "-D") + define)];
@@ -89,10 +98,10 @@ internal static class CLanguageTests
             string[] module = configuration == NativeConfiguration.Release
                 ? [.. profile[..^1], "-Wthread-safety", profile[^1]]
                 : [.. profile, "-Wthread-safety"];
-            string[] expected = [.. toolchain.CompileArguments, .. module, logMinimum, .. targetMacros, prefixMap, .. tail];
+            string[] expected = [.. toolchain.CompileArguments, .. module, logMinimum, .. targetMacros, .. prefixMaps, .. tail];
             Check(action.Arguments.SequenceEqual(expected),
                 $"{configuration} C++ compile action changed:\n{string.Join(' ', action.Arguments)}\nexpected:\n{string.Join(' ', expected)}");
-            string[] logical = [.. toolchain.CompileArguments, .. module, logMinimum, .. targetMacros, prefixMap, .. logicalTail];
+            string[] logical = [.. toolchain.CompileArguments, .. module, logMinimum, .. targetMacros, .. prefixMaps, .. logicalTail];
             LogicalCompile logicalCompile = plan.LogicalCompiles.Single(candidate => candidate.Module == "Engine");
             Check(logicalCompile.Arguments.SequenceEqual(logical) && logicalCompile.Source == engineSource && logicalCompile.Action == action.Id &&
                 logicalCompile.Object == action.Outputs[0],
@@ -241,7 +250,7 @@ internal static class CLanguageTests
         string c17 = windows ? "/clang:-std=c17" : "-std=c17";
         string c23 = windows ? "/clang:-std=c23" : "-std=c23";
         List<string> Compile(NativeBuildRequest from, string module, string file) =>
-            ActionGraph.Create(from).Actions.Single(action => action.Kind == "Compile" && action.Module == module && action.Arguments.Contains(file)).Arguments.ToList();
+            ActionGraph.Create(from).Actions.Single(action => action.Kind == "Compile" && action.Module == module && action.Source == file).Arguments.ToList();
         List<string> chosen = Compile(request, "C23Lib", source);
         Check(chosen.IndexOf(c17) >= 0 && chosen.IndexOf(c23) > chosen.IndexOf(c17), "C23 must follow the C17 of the profile: " + string.Join(' ', chosen));
         Check(!Compile(request, "C23Lib", cpp).Contains(c23), "C++ translation units of the same module must not receive the C standard");

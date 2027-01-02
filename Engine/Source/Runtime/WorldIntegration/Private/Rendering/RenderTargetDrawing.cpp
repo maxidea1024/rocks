@@ -60,8 +60,8 @@ StringView FailureHint(ErrorCode error) noexcept {
         return "the material must be a Surface or User Interface material and must not read the "
                "render target it draws to";
     case ErrorCode::UnsupportedCapability:
-        return "turn on the material's Render Target Quad usage and cook it again; parameter "
-               "collections are not supported yet";
+        return "turn on the material's Render Target Quad usage and cook it again; also cook it "
+               "again when a parameter collection it reads was changed or deleted";
     case ErrorCode::StaleHandle:
         return "the render target was reshaped before the draw finished";
     case ErrorCode::Destroyed:

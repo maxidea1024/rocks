@@ -437,12 +437,12 @@ Result<void> NewExternalFixture(ObjectRegistry& registry, Allocator& allocator,
 
 } // namespace
 
-// 기본 한도(5.6절): 객체 4096, 외부 참조 65536, 필드·원소 누계 그대로, 바이트·값·마이그레이션 64
+// 기본 한도(5.6절): 객체 4096, 외부 참조 131072, 필드·원소 누계 그대로, 바이트·값·마이그레이션 64
 // MiB, 작업량 8 × (필드 + 원소 + 바이트).
 TEST(GraphLimit_DefaultsFollowDecisionFive) {
     const ObjectGraphLimits limits;
     CHECK(limits.maxObjects == 4096);
-    CHECK(limits.maxExternalReferences == 65536);
+    CHECK(limits.maxExternalReferences == 131072);
     CHECK(limits.maxTotalFields == 1024 * 1024);
     CHECK(limits.maxTotalElements == 4 * 1024 * 1024);
     CHECK(limits.maxBytes == 64 * MiB);

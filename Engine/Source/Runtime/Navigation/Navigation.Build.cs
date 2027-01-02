@@ -19,10 +19,10 @@ public sealed class Navigation : EngineModuleRules
 
     // Recast: navigation mesh generation (Recast) and queries (Detour). Task: tiles built on worker threads (ParallelFor). Physics: convex and
     // triangle mesh surfaces for the geometry collection (ExtractBodyElementSurface). SpatialIndex: the nav element index (LooseOctree)
-    // that finds the elements of a dirty tile. ContentHashing: the build fingerprint of level navigation data (NavBuildFingerprint).
+    // that finds the elements of a dirty tile. Compression: the stored tile surfaces (Docs/Design/Navigation section 14.3). ContentHashing: the build fingerprint of level navigation data (NavBuildFingerprint).
     // ModuleLoader: the module object offers its World subsystem in the World subsystem catalog (Docs/Design/EngineRuntime
     // chapter 40 ERD135). GameplayDebugger: the navmesh category (Docs/Design/GameplayDebugger section 4.5).
     // WorldIntegration: the level editor selection, which shows the link definitions of the selected actors (Docs/Design/Navigation
     // section 10.5).
-    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics", "SpatialIndex", "ContentHashing", "ModuleLoader", "GameplayDebugger", "WorldIntegration"];
+    protected override string[] PrivateDependencies => ["Recast", "Compression", "Task", "Physics", "SpatialIndex", "ContentHashing", "ModuleLoader", "GameplayDebugger", "WorldIntegration"];
 }

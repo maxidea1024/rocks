@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NvidiaColorBlock.h"
+
 #include <Core/Containers/Span.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <Texture/TextureBlockDecode.h>
@@ -41,9 +43,11 @@ bool TextureBlockFormatOf(graphics::PixelFormat format, TextureBlockFormat& out)
 // y) texel을 셰이더가 읽는 값으로 해석한다. 비압축은 DecodeTexel과 같고, 블록 형식은 그 블록을
 // 공용 디코더로 풀어 texel을 고른다(BC1·BC3·BC7 RGBA, BC4 (r, 0, 0, 1), BC5 (r, g, 0, 1), BC6H
 // half RGB와 알파 1, sRGB 짝은 색 성분을 선형으로).
+// rule은 BC1·BC3의 끝점 사이 색을 푸는 식이다.
 // 범위 밖·byte 부족·다루지 않는 형식이면 false다.
 bool DecodeImageTexel(graphics::PixelFormat format, Span<const uint8> bytes, uint32 width,
-                      uint32 height, uint32 plane, uint32 x, uint32 y, float (&out)[4]) noexcept;
+                      uint32 height, uint32 plane, uint32 x, uint32 y, float (&out)[4],
+                      ColorBlockRule rule = ColorBlockRule::Direct3D) noexcept;
 
 // 선형 값 [0, 1]의 sRGB 부호화·해석이다(IEC 61966-2-1).
 double LinearToSrgb(double linear) noexcept;

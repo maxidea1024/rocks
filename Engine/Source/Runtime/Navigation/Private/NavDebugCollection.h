@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Math/Vector3.h>
 #include <Navigation/NavGeometry.h>
 
@@ -13,7 +14,10 @@ struct NavDebugCollection {
     Vec3d center;
     double fillDistance = 0.0;
     uint64 indexRevision = 0;
-    uint64 frozenRevision = 0;
+    // 저장한 표면의 바닥을 모았으면 그 agent와 navmesh다(14.6절).
+    usize surfaceAgent = 0;
+    uint64 surfaceSerial = 0;
+    uint64 surfaceVersion = 0;
     bool valid = false;
 };
 

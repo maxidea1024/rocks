@@ -175,6 +175,32 @@ public:
     // Vector 파라미터다(UE SetVectorParameterValueOnMaterials). 규칙은 위와 같다.
     Result<void> SetVectorOnMaterials(Name parameter, const LinearColor& value) noexcept;
 
+    // --- 이름으로 넣는 custom primitive data (Docs/Design/Renderer 58.7절) ---
+    //
+    // 머티리얼이 "Use Custom Primitive Data"로 읽는 파라미터의 번호를 이름으로 찾는다. 슬롯을
+    // 0번부터 보고, 그 이름과 종류의 파라미터가 custom primitive data를 읽는 첫 슬롯의 번호를 쓴다
+    // (UE SetScalarParameterForCustomPrimitiveData). 메시를 다시 보내지도 머티리얼을 바꾸지도
+    // 않는다. 값을 자주 바꾸는 코드는 번호를 한 번 찾아 두고 SetCustomPrimitiveData를 쓴다.
+    //
+    // 사용 예:
+    //   if (auto set = mesh.SetScalarForCustomPrimitiveData(damage, 0.7f); !set) {
+    //       return set;   // NotReady면 머티리얼을 읽은 뒤 다시 부른다
+    //   }
+    //
+    // 오류: 빈 이름 InvalidArgument, 그런 파라미터가 없음 NotFound, 등록되지 않았거나 메시나 앞
+    // 슬롯의 머티리얼을 아직 읽지 못함 NotReady. 실패하면 값은 그대로다.
+    Result<uint32> CustomPrimitiveDataIndexForScalar(Name parameter) const noexcept;
+    Result<uint32> CustomPrimitiveDataIndexForVector(Name parameter) const noexcept;
+    // 실행 중 값을 넣는다(저장하지 않는다). Vector는 번호부터 넷이고, 마지막 번호를 넘는 성분은
+    // 버린다(머티리얼이 0으로 읽는다). 오류: 위와 같고, 비유한 값 InvalidArgument, 할당 실패.
+    Result<void> SetScalarForCustomPrimitiveData(Name parameter, float value) noexcept;
+    Result<void> SetVectorForCustomPrimitiveData(Name parameter, const LinearColor& value) noexcept;
+    // 저장하는 기본값을 넣는다(UE SetScalarParameterForDefaultCustomPrimitiveData). 실행 중 값은
+    // 버린다. 오류는 위와 같다.
+    Result<void> SetScalarForDefaultCustomPrimitiveData(Name parameter, float value) noexcept;
+    Result<void> SetVectorForDefaultCustomPrimitiveData(Name parameter,
+                                                        const LinearColor& value) noexcept;
+
     // 슬롯 slot을 그리는 머티리얼이다(UE GetMaterial): 런타임 머티리얼, 비어 있지 않은 override,
     // 메시 슬롯 머티리얼 순이고 모두 없으면 null(엔진 기본 머티리얼)이다. 렌더 장면이 이 값을
     // 그린다. 머티리얼을 스스로 만들어 갖는 컴포넌트(지형의 Polyte 메시, 월드 위젯)가 재정의한다.
@@ -325,6 +351,8 @@ protected:
     void MarkRenderPrimitiveTransformDirty() noexcept;
     // 프리미티브가 있으면 곡선을 다시 보내게 한다(RenderSceneSubsystem::MarkSplineMeshDirty).
     void MarkRenderPrimitiveSplineMeshDirty() noexcept;
+    // 프리미티브가 있으면 값만 다시 보낸다(RenderSceneSubsystem::MarkCustomPrimitiveDataDirty).
+    void OnCustomPrimitiveDataChanged() noexcept override;
     // 프리미티브의 변환을 다음 packet에 보낸다. 재정의하면 이것을 먼저 부른다.
     void OnTransformUpdated() noexcept override;
     // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty). LOD를
@@ -354,6 +382,9 @@ private:
     bool ReleaseRuntimeMaterialSlot(usize index) noexcept;
     // 등록된 동안 머티리얼을 둘 수 있는 슬롯인가다(아니면 오류 로그와 CapacityExceeded).
     Result<void> CheckLoadableMaterialSlot(usize slot) const noexcept;
+    // kind 종류의 parameter가 읽는 custom primitive data의 첫 번호다.
+    Result<uint32> FindCustomPrimitiveDataIndex(Name parameter,
+                                                RuntimeMaterialValueKind kind) const noexcept;
     // parameter가 있는 슬롯마다 런타임 머티리얼을 갖추고 set(접점, 번호)을 부른다.
     template <class Set>
     Result<void> SetOnMaterials(Name parameter, RuntimeMaterialValueKind kind,

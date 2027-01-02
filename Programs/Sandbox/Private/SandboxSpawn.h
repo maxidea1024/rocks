@@ -32,6 +32,11 @@ rocks::Result<void> SpawnMesh(rocks::World& world, rocks::AssetId mesh, const ro
 // 바꾸지 않는다).
 rocks::Result<void> SpawnSkyEnvironment(rocks::World& world, SandboxSky sky) noexcept;
 
+// 노출을 exposure(EV100)로 고정하고 bloom과 vignette를 끈 화면 설정을 둔다. 색을 견주는 시험 장면이
+// 쓴다. 자동 노출이면 한 물체가 바뀔 때 다른 물체의 밝기도 바뀌고, vignette가 있으면 자리가 다른
+// 물체의 색을 견줄 수 없다. 오류: 스폰·설정의 오류.
+rocks::Result<void> SpawnFixedView(rocks::World& world, float exposure) noexcept;
+
 // 하늘 구성이 해 directional을 스스로 두는지다(Hdri — HDRI의 해 방향).
 inline bool SkySpawnsSun(SandboxSky sky) noexcept {
     return sky == SandboxSky::Hdri;

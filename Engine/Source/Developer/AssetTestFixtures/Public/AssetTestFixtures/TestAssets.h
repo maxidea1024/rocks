@@ -32,7 +32,8 @@ struct TestAsset final : Asset {
     ROCKS_PROPERTY() String label;
     ROCKS_PROPERTY() BulkDataRef pixels;
     ROCKS_PROPERTY() ObjectRef<Asset> hard;
-    ROCKS_PROPERTY() ObjectRefArray<Object> hardList;
+    // object import 상한(PackageMaxObjectImports)까지 담는 시험이 쓴다.
+    ROCKS_PROPERTY(MaxElements = 131072) ObjectRefArray<Object> hardList;
     ROCKS_PROPERTY() SoftObjectRef<Asset> soft;
 #if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(EditorOnly) String note;

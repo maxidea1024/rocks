@@ -1,0 +1,121 @@
+// Renderer CPD7 self-test material (Docs/Design/Renderer 58.9, scene CP): M_PrimitiveData with the constant base color (0.7, 0.4, 0.2) and no world position offset.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,SkinnedMesh,SplineMesh,Terrain,Polyte"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-58c0-0002-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-58c0-0002-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-58c0-0002-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-58c0-0002-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0002-000000000003",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0002-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-58c0-0002-000000000005",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.7,
+                  "g": 0.4,
+                  "b": 0.2,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-58c0-0002-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0002-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0002-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0002-000000000002",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0002-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0002-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-58c0-0002-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-58c0-0002-000000000002",
+              "BaseColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

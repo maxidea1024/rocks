@@ -71,6 +71,44 @@ TEST(BakeSkyDomeExtract_CameraIsExact) {
     CHECK(CountCode(result, IgnisDiagnosticCode::MaterialApproximated) == 1);
 }
 
+// sky 재질도 물체의 custom primitive data를 읽고, 그 값이 레벨 지문에 든다.
+TEST(BakeSkyDomeExtract_CustomPrimitiveData) {
+    constexpr uint8 DataIndex = 5;
+    DomeFixture fixture;
+    REQUIRE((fixture.ready && MakeDomeMaterial(fixture, DomeId, "/Game/Ignis/M_DomeData",
+                                               [](DomeGraph& dome, Material&) noexcept {
+                                                   dome.Emit(
+                                                       dome.Node("Material.ScalarParameter",
+                                                                 PrimitiveDataScalar(DataIndex)));
+                                               })));
+    const ObjectHandle dome = fixture.AddDome();
+    REQUIRE(!dome.IsNull());
+    const struct {
+        usize index;
+        float value;
+        double expected;
+        bool changes;
+    } cases[] = {{DataIndex, 0.5f, 0.5, true},
+                 {DataIndex + 1, 0.5f, 0.5, false},
+                 {DataIndex, 0.25f, 0.25, true}};
+    BakeExtractResult last;
+    REQUIRE(fixture.Extract(last).IsOk());
+    for (const auto& item : cases) {
+        REQUIRE(fixture.Edit<StaticMeshComponent>(dome, [&](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetCustomPrimitiveDataFloat(item.index, item.value);
+        }));
+        BakeExtractResult next;
+        REQUIRE(fixture.Extract(next).IsOk());
+        const BakeSky* sky = CapturedSky(next);
+        REQUIRE(sky != nullptr);
+        CHECK(NearAbsolute(SkyValue(*sky, Vec3d::UnitX()),
+                           Vec3d(item.expected, item.expected, item.expected), 1.0e-6));
+        REQUIRE((next.levelFingerprints.Size() == 1 && last.levelFingerprints.Size() == 1));
+        CHECK((next.levelFingerprints[0] == last.levelFingerprints[0]) == !item.changes);
+        last = Move(next);
+    }
+}
+
 // sky 재질의 실패는 굽기를 막는 Error다: 번역 오류(Lit이거나 반투명인 sky 재질도 —
 // MaterialSystem 6.8절), 굽기에 없는 장면 값, 원본 없는 텍스처.
 TEST(BakeSkyDomeExtract_MaterialErrors) {

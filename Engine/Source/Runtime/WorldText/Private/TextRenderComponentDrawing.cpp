@@ -5,6 +5,7 @@
 
 #include <Core/Move.h>
 #include <Font/Font.generated.h>
+#include <Material/EngineMaterialIds.h>
 #include <World/World.h>
 #include <WorldText/TextRenderComponent.generated.h>
 #include <WorldText/TextRenderComponent.h>
@@ -25,8 +26,12 @@ SceneMaterialRef TextRenderComponent::SectionMaterial(uint32 section) const noex
         }
     }
 
-    // 머티리얼이 없거나 TextRenderSubsystem이 없는 World다.
+    // TextRenderSubsystem이 없는 World이거나 그린 것이 없다.
     return RenderMaterial(0);
+}
+
+AssetId TextRenderComponent::MeshSlotMaterial(uint32 slot) const noexcept {
+    return slot == 0 ? EngineTextMaterialId : AssetId{};
 }
 
 bool TextRenderComponent::WantsSystemState(SystemStateKind kind) const noexcept {

@@ -527,7 +527,7 @@ internal static class Fingerprints
             }
             else
             {
-                throw new FileNotFoundException("Declared build input does not exist.", path);
+                throw new FileNotFoundException($"Declared build input does not exist: {path}", path);
             }
         }
 

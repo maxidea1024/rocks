@@ -528,8 +528,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabPlacement::folderId",
+      "id": "8d847419ba424242910c4ce0f30b9e68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabPlacement::instanceGuid",
       "id": "c85235b4192d4d5096cb8bbd7aeba2aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabPlacement::label",
+      "id": "a83f3b1115114a9486473bef5eeefecf",
       "aliases": [],
       "retired": false
     },

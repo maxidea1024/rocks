@@ -276,6 +276,7 @@ TEST(MaterialCook_GatherAndSyncReferences) {
             for (usize index = 0; index < ChildScalars; ++index) {
                 material::ScalarCollectionParameter scalar;
                 scalar.id = Guid{0x73, index};
+                scalar.defaultValue = static_cast<float>(index + 1);
                 if (!value.scalars.TryPushBack(scalar)) {
                     return false;
                 }
@@ -366,6 +367,11 @@ TEST(MaterialCook_GatherAndSyncReferences) {
     CHECK(layout.entries[1].component == 0);
     CHECK(layout.entries[ChildScalars].vector == 2);
     CHECK(layout.entries[ChildScalars].component == 0);
+    // 미리보기가 쓰는 기본값은 같은 자리에 있다.
+    const Span<const Vec4> values = sources.CollectionValues(layout.asset);
+    REQUIRE(values.Size() == layout.vectors);
+    CHECK(values[1] == Vec4(1.0f, 2.0f, 3.0f, 4.0f) && values[2].x == 5.0f);
+    CHECK(sources.CollectionValues(Guid{0x72, 9}).IsEmpty());
 
     // 참조는 (역할, AssetId) 순이고 없는 텍스처는 object null이다.
     const Span<const MaterialCookReference> references = sources.References();

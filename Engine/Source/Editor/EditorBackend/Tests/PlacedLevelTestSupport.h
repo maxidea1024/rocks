@@ -39,6 +39,8 @@ inline constexpr StringView GroupPrefabPath = "/Game/Props/Lamp";
 inline constexpr StringView GroupLevelPath = "/Game/Maps/Placed";
 // 레벨에 놓는 prefab 인스턴스 Guid다.
 inline constexpr Guid GroupInstance{0x47525053ull, 1};
+// prefab 루트의 NodeGuid다. 환경이 달라도 펼친 Actor의 Entity ID가 같게 고정한다.
+inline constexpr Guid GroupRootNode{0x47525053ull, 2};
 // World 문맥 Guid의 상위 값이다(World마다 salt가 하위 값).
 inline constexpr uint64 GroupWorldContext = 0x47525057ull;
 inline constexpr uint64 AuthorSalt = 1;
@@ -195,6 +197,7 @@ struct GroupScene {
         if (level && path) {
             SpawnParams params;
             params.level = level.Value();
+            params.entityGuid = GroupRootNode;
             auto actor = author->SpawnActor<SubobjectActor>(params);
             auto scope = base.session.BeginWrite();
             if (actor && scope &&

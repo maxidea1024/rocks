@@ -254,7 +254,8 @@ bool TextureBlockFormatOf(graphics::PixelFormat format, TextureBlockFormat& out)
 }
 
 bool DecodeImageTexel(graphics::PixelFormat format, Span<const uint8> bytes, uint32 width,
-                      uint32 height, uint32 plane, uint32 x, uint32 y, float (&out)[4]) noexcept {
+                      uint32 height, uint32 plane, uint32 x, uint32 y, float (&out)[4],
+                      ColorBlockRule rule) noexcept {
     if (x >= width || y >= height) {
         return false;
     }
@@ -298,7 +299,12 @@ bool DecodeImageTexel(graphics::PixelFormat format, Span<const uint8> bytes, uin
     }
 
     uint8 texels[TextureBlockRgbaBytes];
-    DecodeTextureBlock(block, source, texels);
+    if (rule == ColorBlockRule::Nvidia) {
+        DecodeTextureBlockNvidia(block, source, texels);
+    } else {
+        DecodeTextureBlock(block, source, texels);
+    }
+
     const bool srgb = graphics::GetPixelFormatInfo(format).srgb;
     for (uint32 channel = 0; channel < 4; ++channel) {
         double value = texels[texel * TextureBlockTexelBytes + channel] / Unorm8Max;

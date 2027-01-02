@@ -1,8 +1,11 @@
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Base/Compiler.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabResolve.h>
+#include <Serialization/Archive.h>
 #include <Serialization/Record.h>
+#include "../../LevelAssetsEditor/Tests/CookedLevelTestSupport.h"
 #include "PrefabLayeredTestScene.h"
 #include "PrefabLevelCookTestRig.h"
 
@@ -172,6 +175,74 @@ TEST(LevelCook_PlacementBaseRevisionIsCookedKey) {
     REQUIRE(contents);
     CHECK(LevelCookDependsOn(contents.Value(), PrefabId, PackageDependencyKind::Hard));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 배치의 편집기 이름과 폴더는 쿠킹 레벨에 없다(E10). 편집 레벨에는 있다.
+TEST(LevelCook_PlacementEditorNameIsStripped) {
+    constexpr uint64 CookedNameRegistry = 224;
+    PlacementScene scene("level-cook-placement-name");
+    REQUIRE(scene.ready);
+    const StringView label("QuietHarborGate");
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(2));
+        REQUIRE(side.Open());
+        PrefabPlacement placement(scene.env.allocator);
+        REQUIRE(side.Placement(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0), placement));
+        REQUIRE(placement.label.TryAssign(label));
+        REQUIRE(SpawnPrefabPlacement(*side.placements, side.level, placement));
+        REQUIRE(side.Save());
+    }
+
+    const auto holds = [](Span<const uint8> bytes, Span<const uint8> pattern) noexcept {
+        for (usize at = 0; at + pattern.Size() <= bytes.Size(); ++at) {
+            usize same = 0;
+            while (same < pattern.Size() && bytes[at + same] == pattern[same]) {
+                ++same;
+            }
+
+            if (same == pattern.Size()) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const Span<const uint8> text(reinterpret_cast<const uint8*>(label.Data()), label.ByteCount());
+    // 배치가 들어 있다는 증거로 인스턴스 Guid를 함께 찾는다. 쿠킹 본문은 압축을 푼 뒤 본다.
+    ArchiveWriter guid(scene.env.allocator);
+    REQUIRE(guid.WriteGuid(FirstInstance));
+    Array<uint8> body(scene.env.allocator);
+    REQUIRE(scene.Body(body));
+    CHECK(holds(body.View(), guid.View()));
+    CHECK(holds(body.View(), text));
+
+    CookRig cook(scene.env.allocator, scene.env.types);
+    REQUIRE(cook.ready);
+    CookOutput out(scene.env.allocator);
+    REQUIRE(CookAsset(scene, cook.level, LevelId, out));
+    CHECK(out.failure.code == AssetDiagnosticCode::None);
+    auto registry = cooked_level_test::MakeLoadRegistry(scene.env, CookedNameRegistry);
+    REQUIRE(registry);
+    {
+        cooked_level_test::LoadedCookedLevel loaded;
+        REQUIRE(cooked_level_test::LoadCooked(scene.env, *registry, out.sink.Bytes(), loaded));
+        const LevelAsset* level = Pointer<LevelAsset>(*registry, loaded.asset);
+        REQUIRE(level != nullptr);
+        bool inPackage = false;
+        REQUIRE(cooked_level_test::CookedBulkBytes(
+            scene.env, *registry, loaded, out.sink.Bytes(), out.sidecar.Bytes(), level->body,
+            level->bodyCodec, level->bodyRawBytes, body, inPackage));
+    }
+
+    CHECK(holds(body.View(), guid.View()));
+    CHECK(!holds(body.View(), text));
+    CHECK(!holds(out.sink.Bytes(), text));
+    REQUIRE(registry->Shutdown(registry->OwnerAccess()));
+}
+
+#endif
 
 // payload Soft 값(B3 — 레벨 쿠킹이 쿠킹 집합의 Soft 값을 의존으로 더한다): 배치가 part 아래 더한
 // AssetValueScene의 Soft 값(Base)이 쿠킹 레벨의 Hard 의존이고 경고가 없다.

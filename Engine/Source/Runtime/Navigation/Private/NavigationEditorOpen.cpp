@@ -128,6 +128,13 @@ Result<NavMesh> RestoreNavMesh(const NavLevelAgent& data, const NavAgentConfig& 
         return Result<NavMesh>::Failure(committed.Error());
     }
 
+    // 저장본에 있으면 늘 쥔다. 지금 맵이 담지 않아도 설정을 되돌리면 다시 짓지 않고 저장할 수 있다.
+    if (data.hasSurfaces) {
+        if (Result<void> adopted = NavMeshBuilder::AdoptLevelSurfaces(navMesh, data); !adopted) {
+            return Result<NavMesh>::Failure(adopted.Error());
+        }
+    }
+
     return made;
 }
 
@@ -357,7 +364,8 @@ Result<void> NavigationWorldSubsystem::FillEditorIndex() noexcept {
                 }
 
                 const NavKind kind = navigation::ClassifyElement(primitive);
-                primitive.SetNavigationTrackTag(navigation::TrackTagOf(runtimeGeneration_, kind));
+                primitive.SetNavigationTrackTag(
+                    navigation::TrackTagOf(runtimeGeneration_, kind, activeTiles_));
                 // link는 바닥이 다 온 뒤에 투영한다(CloseOpening).
                 if (kind == NavKind::None || kind == NavKind::Link) {
                     return;
@@ -417,7 +425,7 @@ bool NavigationWorldSubsystem::UpdateOpening() noexcept {
     // 못했으면 전체 짓기를 기다린다.
     if (dynamic_->index.IsActive() && !fullRebuildRequested_) {
         ProcessPendingRelevant();
-        (void)ProcessPendingInstances(false);
+        (void)ProcessPendingInstances();
     }
 
     if (editor.adoptedWaiting != 0) {

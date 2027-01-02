@@ -246,8 +246,10 @@ TEST(MaterialNodePreviewBuild_ExplainsUiLimits) {
     CHECK(!preview.IsReady() && preview.artifacts.IsEmpty());
     CHECK(preview.problem.View() == "Only 2D textures can be previewed on a node");
     REQUIRE(scene.Build(CollectionNode, preview));
-    CHECK(!preview.IsReady());
-    CHECK(preview.problem.View() == "A node that uses a parameter collection cannot be previewed");
+    // 컬렉션은 기본값으로 그리므로 막지 않는다.
+    REQUIRE(preview.IsReady() && preview.artifacts.Size() == 1);
+    CHECK(preview.artifacts[0].collections.Size() == 1);
+    CHECK(preview.artifacts[0].collectionLayouts.Size() == 1);
     REQUIRE(scene.Build(SampleNodeId, preview));
     CHECK(preview.IsReady());
 }

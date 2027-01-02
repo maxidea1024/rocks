@@ -25,6 +25,9 @@ jobs:
     name: ${{ matrix.target }}
     runs-on: macos-15
     timeout-minutes: 180
+    env:
+      # CI always compiles: results are never restored from a shared store (Docs/Design/BuildReuse section 3.5).
+      ROCKS_COMPILE_STORE: 'off'
     defaults:
       run:
         shell: pwsh

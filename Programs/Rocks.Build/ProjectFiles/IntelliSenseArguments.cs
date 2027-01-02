@@ -57,11 +57,12 @@ public static class IntelliSenseArguments
     private static readonly HashSet<string> DroppedExact = new(StringComparer.Ordinal)
     {
         "--no-default-config", "/nologo", "/c", "/W4", "/WX", "-Wunique-object-duplication", "-Wthread-safety", "/Z7", "/Od", "/O2",
-        "/clang:-ffp-contract=off", "-fno-strict-aliasing", "-fno-strict-overflow", "-flto=thin", "-fprofile-instr-generate", "-fcoverage-mapping"
+        "/clang:-ffp-contract=off", "-fno-strict-aliasing", "-fno-strict-overflow", "-flto=thin", "-fprofile-instr-generate", "-fcoverage-mapping",
+        "/clang:-fdebug-compilation-dir=.", "/clang:-fdiagnostics-absolute-paths", "-Xclang", "-gno-codeview-command-line", "/Brepro"
     };
 
-    // 버리는 접두 철자다: __FILE__ 철자만 바꾸는 경로 매핑, object 출력.
-    private static readonly string[] DroppedPrefixes = ["/clang:-fmacro-prefix-map=", "/Fo"];
+    // 버리는 접두 철자다: __FILE__과 디버그 정보의 철자만 바꾸는 경로 매핑, object 출력.
+    private static readonly string[] DroppedPrefixes = ["/clang:-fmacro-prefix-map=", "/clang:-fdebug-prefix-map=", "/Fo"];
 
     /// <summary>
     /// <paramref name="argument"/>를 분류한다. <paramref name="source"/>는 그 명령이 컴파일하는 소스(같은 철자면 <see cref="IntelliSenseArgumentKind.Source"/>)다.

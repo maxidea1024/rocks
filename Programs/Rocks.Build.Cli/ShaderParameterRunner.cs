@@ -26,6 +26,7 @@ public static class ShaderParameterRunner
 
         var byName = plan.Modules.ToDictionary(module => module.Name, StringComparer.OrdinalIgnoreCase);
         HashSet<string> entryModules = ModuleDefinitions.EntryModules(plan.Modules);
+        HostTools.Require(compilerTool);
         string? toolId = session?.Records == true ? session.ToolId(compilerTool) : null;
         // 모듈마다 출력 루트가 따로이고 서로 기대지 않으므로 함께 돌린다(Docs/Design/ReflectionHeaderParser.ko.md HP7c). 실패는 모듈 순서에서 가장 앞선 것이다.
         async Task<int?> RunOneAsync(ShaderParameterModule run)

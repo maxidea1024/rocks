@@ -110,6 +110,8 @@ struct InspectorNode {
     // 행 hook 상태다(InspectorEditGate — ReadValues가 채운다, 31장 세부 14 c1): hook이 읽기
     // 전용이라 함, 툴팁 끝 안내(첫 대상의 것).
     bool gateReadOnly = false;
+    // gateReadOnly여도 기본값으로 되돌릴 수 있는지다(막은 대상이 모두 허락할 때).
+    bool gateAllowsReset = true;
     Text gateNote{};
     // 대상 하나라도 타입의 CanEdit가 사용자 편집을 거부했는지다(29장 ST6d14 — ReadValues가
     // 채운다).
@@ -199,6 +201,12 @@ inline bool IsReadOnlyNode(const InspectorNode& node) noexcept {
 inline bool RefusesWrite(const InspectorNode& node) noexcept {
     return IsReadOnlyNode(node) || node.rowOff || node.pathStale || node.platformPartial ||
            node.toggledOff;
+}
+
+// 행이 기본값으로 되돌리기를 거절하는지다. 행 hook이 되돌리기만 허락한 행은 받는다.
+inline bool RefusesReset(const InspectorNode& node) noexcept {
+    return node.readOnly || (node.gateReadOnly && !node.gateAllowsReset) || node.typeLocked ||
+           node.rowOff || node.pathStale || node.platformPartial || node.toggledOff;
 }
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장

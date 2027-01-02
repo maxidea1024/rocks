@@ -95,6 +95,9 @@ public sealed class SandboxProgram : ModuleRules
         // 39-EditorAssetSourceHost.ko.md section 39.3 item 3 — ES3).
         bool editorSource = sourceTarget && shaderProvider &&
             (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
+        // The self-test closes the native D3D12 queue (D3D12QueueGate) in Private/Win64 on Windows; Private/Generic replaces it elsewhere.
+        string platformFolder = context.Platform == NativePlatform.Windows ? "Win64" : "Generic";
+        string[] platformFolders = ["Win64", "Generic"];
         // Name under the app icon (Docs/Design/Localization section 6.6).
         PackageText appName = Loc("Sandbox.AppName", "Rocks Sandbox", note: "Application name under the home screen icon.");
         return new()
@@ -122,7 +125,10 @@ public sealed class SandboxProgram : ModuleRules
             // folders.
             Sources = context.Sources(["Programs/Sandbox/Private",
                 .. (editorSource ? ["Programs/Sandbox/EditorSource"] : Array.Empty<string>()),
-                .. (windowTestFixtures ? ["Programs/Sandbox/WindowTests"] : Array.Empty<string>())]),
+                .. (windowTestFixtures ? ["Programs/Sandbox/WindowTests"] : Array.Empty<string>())])
+                .Where(source => platformFolders.All(folder => folder == platformFolder ||
+                    !source.Replace('\\', '/').Contains($"/Programs/Sandbox/Private/{folder}/", StringComparison.Ordinal)))
+                .ToArray(),
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6). Layouts shared
             // by C++ and HLSL are included as <Shared/LayeredSurfaceLayout.h> (Docs/Design/LayeredSurface section 8.2).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared"), context.PathInRoot("Engine/Shaders")],

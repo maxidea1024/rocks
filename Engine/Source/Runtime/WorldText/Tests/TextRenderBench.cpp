@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Font/Font.generated.h>
 #include <Localization/CultureTag.h>
+#include <Material/EngineMaterialIds.h>
 
 namespace rocks::text_render_test {
 
@@ -162,6 +163,7 @@ TextBench::~TextBench() {
 bool TextBench::Begin(const TextBenchOptions& options) noexcept {
     drawn_ = options.drawn;
     rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(EngineTextMaterialId).state = MaterialRenderState::Ready;
     if (cooked.IsEmpty() || !assets.Start(cooked.View(), {.refreshable = options.refreshable}) ||
         !RegisterWorldTextTypes(rig.modules)) {
         return false;

@@ -2,9 +2,28 @@
 
 #include "ExtractState.h"
 
+#include <AssetNugget/NuggetKey.h>
 #include <IgnisCore/Scene/BakeSurfaceSize.h>
 
 namespace rocks::bake_extract {
+
+uint64 CustomPrimitiveDataReadsOf(const ExtractState& state,
+                                  const MaterialRecord& record) noexcept {
+    return record.translation == NoMaterialTranslation
+               ? 0
+               : state.translations[record.translation]->scan.customPrimitiveData;
+}
+
+void WriteCustomPrimitiveData(
+    NuggetKeyWriter& writer, uint64 reads,
+    const float (&values)[material::MaxCustomPrimitiveDataFloats]) noexcept {
+    for (usize index = 0; index < static_cast<usize>(material::MaxCustomPrimitiveDataFloats);
+         ++index) {
+        if (((reads >> index) & 1u) != 0) {
+            writer.WriteF32(values[index]);
+        }
+    }
+}
 
 bake_material::BakeSupplyInstance SupplyInstanceOf(const ExtractState& state,
                                                    const InstanceRecord& record) noexcept {
@@ -26,6 +45,11 @@ bake_material::BakeSupplyInstance SupplyInstanceOf(const ExtractState& state,
     values.boundsCenter = (bounds.boxMin + bounds.boxMax) * 0.5;
     values.boundsExtent = (bounds.boxMax - bounds.boxMin) * 0.5;
     values.sphereRadius = bounds.sphereRadius;
+    for (usize index = 0; index < static_cast<usize>(material::MaxCustomPrimitiveDataFloats);
+         ++index) {
+        values.customPrimitiveData[index] = component.customPrimitiveData[index];
+    }
+
     return values;
 }
 
