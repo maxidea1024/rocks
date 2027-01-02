@@ -1273,6 +1273,50 @@ void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
 	}
 	Expect(Errors, Body.References.ContainsByPredicate([](const FRocksPropertyDumper::FReference& Reference) { return Reference.Path == ClipPath && Reference.bHard; }),
 		TEXT("montage references miss the clip"));
+
+	// 파생 montage(21.9절): 부모는 참조, 바꾼 클립은 하위 객체 덤프로 나온다. 세그먼트는 UE가 합쳐 둔 것이다.
+	UAnimMontage* Base = NewObject<UAnimMontage>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillMontage(*Base, *Clip, *Curve);
+	UAnimSequence* Other = DuplicateObject<UAnimSequence>(Clip, GetTransientPackage());
+	UAnimMontage* Child = NewObject<UAnimMontage>(GetTransientPackage());
+	Child->SetSkeleton(Base->GetSkeleton());
+	Child->SetParentAsset(Base);
+	Expect(Errors, Child->RemapAsset(Clip, Other), TEXT("cannot remap a clip of the child montage"));
+	FRocksAssetBody ChildBody;
+	FRocksAnimMontageExtractor::Extract(*Child, ChildBody);
+	const TSharedPtr<FJsonObject> ChildSettings = ParseJson(ChildBody.Settings);
+	const TSharedPtr<FJsonObject> ChildData = ParseJson(ChildBody.Data);
+	Expect(Errors, ChildSettings.IsValid() && ChildData.IsValid(), TEXT("child montage JSON"));
+	if (ChildSettings.IsValid() && ChildData.IsValid())
+	{
+		const auto PathOf = [](const TSharedPtr<FJsonObject>& Owner, const TCHAR* Key)
+		{
+			const TSharedPtr<FJsonObject>* Reference = nullptr;
+			return Owner->TryGetObjectField(Key, Reference) ? (*Reference)->GetStringField(TEXT("objectPath")) : FString();
+		};
+		Expect(Errors, PathOf(ChildSettings, TEXT("ParentAsset")) == Base->GetPathName(), TEXT("child montage parent"));
+		const TSharedPtr<FJsonObject>* Table = nullptr;
+		const TSharedPtr<FJsonObject>* Properties = nullptr;
+		const TArray<TSharedPtr<FJsonValue>>* Mapped = nullptr;
+		const bool bMapped = ChildSettings->TryGetObjectField(TEXT("AssetMappingTable"), Table) && (*Table)->HasField(TEXT("subobject"))
+			&& (*Table)->TryGetObjectField(TEXT("properties"), Properties) && (*Properties)->TryGetArrayField(TEXT("MappedAssets"), Mapped)
+			&& Mapped->Num() == 1;
+		Expect(Errors, bMapped, TEXT("child montage mapping table"));
+		if (bMapped)
+		{
+			const TSharedPtr<FJsonObject> Item = (*Mapped)[0]->AsObject();
+			Expect(Errors, PathOf(Item, TEXT("SourceAsset")) == ClipPath && PathOf(Item, TEXT("TargetAsset")) == Other->GetPathName(),
+				TEXT("child montage mapped clips"));
+		}
+
+		const TArray<TSharedPtr<FJsonValue>>& ChildTracks = ChildData->GetArrayField(TEXT("slotTracks"));
+		Expect(Errors, ChildTracks.Num() == 2
+			&& PathOf(ChildTracks[0]->AsObject()->GetArrayField(TEXT("segments"))[0]->AsObject(), TEXT("clip")) == Other->GetPathName(),
+			TEXT("child montage segments"));
+	}
+
+	Expect(Errors, Settings->HasTypedField<EJson::Null>(TEXT("ParentAsset")) && Settings->HasTypedField<EJson::Null>(TEXT("AssetMappingTable")),
+		TEXT("montage without a parent"));
 }
 
 void RocksExportSelfTest::RunBlendSpaceExtraction(TArray<FString>& Errors)

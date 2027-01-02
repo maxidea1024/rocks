@@ -10,48 +10,70 @@
 #include <AnimationTools/AnimationAdditiveTag.h>
 #include <AnimationTools/AnimationNameEditing.h>
 #include <AnimationTools/AnimationSlotTag.h>
+#include <AnimationTools/ChildAnimationCompositionTag.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRegistry.h>
 
 // 애니메이션 에셋 타입 hook이다(Docs/Design/MeshAnimationAssets 7.6.1절 2).
 namespace rocks {
 namespace {
 
-// target이 속한 패키지의 AssetId를 Build 의존으로 더한다.
-Result<void> AddPackageDependency(const AssetTypeHookContext& context, ObjectHandle target,
-                                  AssetDependencySink& sink) noexcept {
-    // 참조 대상의 바깥 끝 패키지 id다(writer의 import 판정과 같다 — 대표 에셋이 아니어도 된다).
-    // 패키지 밖 객체(Transient 등)·자기 패키지면 Build 의존이 아니다.
+// target이 속한 패키지의 AssetId다(writer의 import 판정과 같다 — 대표 에셋이 아니어도 된다). 패키지
+// 밖 객체(Transient 등)면 null이다.
+Result<AssetId> FindPackageId(const AssetTypeHookContext& context, ObjectHandle target) noexcept {
+    using Found = Result<AssetId>;
     auto outermost = context.registry.GetOutermost(context.access, target);
     if (!outermost) {
-        return Result<void>::Failure(outermost.Error());
+        return Found::Failure(outermost.Error());
     }
 
     auto type = context.registry.AcquireType(context.access, outermost.Value());
     if (!type) {
-        return Result<void>::Failure(type.Error());
+        return Found::Failure(type.Error());
     }
 
     if (!type.Value().IsA(TypeIdOf<Package>())) {
-        return Result<void>::Success();
+        return Found::Success(AssetId{});
     }
 
     auto package = context.registry.Resolve<Package>(context.access, outermost.Value());
     if (!package) {
-        return Result<void>::Failure(package.Error());
+        return Found::Failure(package.Error());
     }
 
     auto packageValue = package.Value().Get();
-    if (!packageValue) {
-        return Result<void>::Failure(packageValue.Error());
+    return packageValue ? Found::Success(packageValue.Value()->Id())
+                        : Found::Failure(packageValue.Error());
+}
+
+// target이 속한 패키지를 Build 의존으로 더한다. 자기 패키지는 Build 의존이 아니다.
+Result<void> AddPackageDependency(const AssetTypeHookContext& context, ObjectHandle target,
+                                  AssetDependencySink& sink) noexcept {
+    const auto id = FindPackageId(context, target);
+    if (!id) {
+        return Result<void>::Failure(id.Error());
     }
 
-    const AssetId id = packageValue.Value()->Id();
-    return id == context.asset || id.IsNull() ? Result<void>::Success() : sink.Add(id);
+    return id.Value() == context.asset || id.Value().IsNull() ? Result<void>::Success()
+                                                              : sink.Add(id.Value());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// target이 속한 패키지의 id를 key의 태그로 쓴다. 패키지 밖 객체는 쓰지 않는다.
+Result<void> AddAssetTag(const AssetTypeHookContext& context, StringView key, ObjectHandle target,
+                         AssetTagSink& sink) noexcept {
+    const auto id = FindPackageId(context, target);
+    if (!id) {
+        return Result<void>::Failure(id.Error());
+    }
+
+    return id.Value().IsNull() ? Result<void>::Success() : sink.AddAsset(key, id.Value());
+}
+#endif
 
 // skeleton이 비어 있지 않으면 그 AssetId를 Build 의존으로 더한다(부모 hook도 부른다).
 Result<void> AnimationBuildDependencies(const AssetTypeHookContext& context,
@@ -119,6 +141,58 @@ Result<void> AddClipDependencies(const AssetTypeHookContext& context,
     return Result<void>::Success();
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 파생 컴포지션의 부모와 대신 쓰는 클립이다(14.3절). 부모의 클립은 부모의 Build 의존이라 따로
+// 더하지 않는다. 부모가 없으면 남은 바꾸기는 쓰지 않는다.
+Result<void> AddChildDependencies(const AssetTypeHookContext& context,
+                                  const AnimationComposition& composition,
+                                  AssetDependencySink& sink) noexcept {
+    const ObjectHandle parent = composition.parent.Handle();
+    if (parent.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto added = AddPackageDependency(context, parent, sink);
+    for (usize at = 0; added && at < composition.substitutions.Size(); ++at) {
+        const ObjectHandle target = composition.substitutions[at].target.Handle();
+        added =
+            target.IsNull() ? Result<void>::Success() : AddPackageDependency(context, target, sink);
+    }
+
+    return added;
+}
+
+// 파생 컴포지션의 부모와 바꾸기를 태그로 쓴다(ChildAnimationCompositionTag.h).
+Result<void> AddChildTags(const AssetTypeHookContext& context,
+                          const AnimationComposition& composition, AssetTagSink& sink) noexcept {
+    const ObjectHandle parent = composition.parent.Handle();
+    if (parent.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = context.registry.ObjectAllocator();
+    auto added = AddAssetTag(context, ChildCompositionParentTagKey, parent, sink);
+    for (usize at = 0; added && at < composition.substitutions.Size(); ++at) {
+        const AnimationCompositionSubstitution& item = composition.substitutions[at];
+        if (item.source.asset.IsNull() || item.target.Handle().IsNull()) {
+            continue;
+        }
+
+        const auto source = TryFormat(allocator, "{}{}", ChildCompositionSourceTagPrefix, at);
+        const auto target = TryFormat(allocator, "{}{}", ChildCompositionTargetTagPrefix, at);
+        if (!source || !target) {
+            return Result<void>::Failure(source ? target.Error() : source.Error());
+        }
+
+        added = sink.AddAsset(source.Value().View(), item.source.asset);
+        added = added ? AddAssetTag(context, target.Value().View(), item.target.Handle(), sink)
+                      : Move(added);
+    }
+
+    return added;
+}
+#endif
+
 // 검증이 읽는 에셋을 Build 의존으로 더한다(스켈레톤은 부모 hook이 더한다): 클립(길이·배율·가산
 // 종류), Custom 블렌드 커브(키 수). 이것들이 바뀌면 다시 쿠킹해야 한다. 비어 있으면 건너뛴다.
 // 스펙: Docs/Design/AnimationComposition 4.3절.
@@ -155,7 +229,11 @@ Result<void> AnimationCompositionBuildDependencies(const AssetTypeHookContext& c
         }
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    return AddChildDependencies(context, *value.Value(), sink);
+#else
     return Result<void>::Success();
+#endif
 }
 
 // 검증이 읽는 클립(길이·배율·가산 종류)을 Build 의존으로 더한다(스켈레톤은 부모 hook이 더한다).
@@ -296,6 +374,12 @@ Result<void> CompositionTags(const AssetTypeHookContext& context, AssetTagSink& 
     }
 
     const AnimationComposition& composition = *value.Value();
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto added = AddChildTags(context, composition, sink); !added) {
+        return added;
+    }
+#endif
+
     Array<Name> slots(context.registry.ObjectAllocator());
     for (const AnimationCompositionSlotTrack& track : composition.slotTracks) {
         if (auto added = slots.TryPushBack(track.slot); !added) {

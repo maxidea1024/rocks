@@ -43,6 +43,39 @@ FindOtherAdditiveType(const AnimationCompositionEdits& edits, const Optional<uin
     return {};
 }
 
+Text FindAnimationCompositionReplaceProblem(
+    const AnimationCompositionEdits& edits, AnimationCompositionSegmentIndex at,
+    const AnimationCompositionNewSegment& replacement) noexcept {
+    bool fits = false;
+    if (edits.IsChild()) {
+        fits = edits.FitsSubstitution(edits.ParentClip(at.track, at.segment),
+                                      replacement.additiveType);
+    } else {
+        const Optional<AdditiveType> wanted =
+            edits.TrackAdditiveType(at.track, Optional<uint32>(at.segment));
+        fits = !wanted || *wanted == replacement.additiveType;
+    }
+
+    return fits ? Text() : AnimationCompositionEditErrorText(ErrorCode::TypeMismatch);
+}
+
+Result<void>
+ReplaceAnimationCompositionClip(AnimationCompositionEdits& edits,
+                                AnimationCompositionSegmentIndex at,
+                                const AnimationCompositionNewSegment& replacement) noexcept {
+    constexpr StringView Title = "Replace Animation";
+    if (edits.IsChild()) {
+        return edits.Substitute(Title, edits.ParentClip(at.track, at.segment),
+                                replacement.clip.asset);
+    }
+
+    return edits.Edit(
+        Title,
+        AnimationCompositionDraftEdit::CreateLambda([&](AnimationCompositionDraft& draft) noexcept {
+            return draft.ReplaceSegmentClip(at.track, at.segment, replacement.clip);
+        }));
+}
+
 Result<void> InsertAnimationCompositionSegments(AnimationCompositionDraft& draft, uint32 track,
                                                 double time, Name newSlot,
                                                 Span<const AnimationCompositionNewSegment> segments,
