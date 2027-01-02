@@ -450,7 +450,7 @@ TEST(VirtualShadowCasters_WorldOffsetsStopPerLevel) {
         const float squared = static_cast<float>(scene.scene.WorldOffsetDisableDistanceSquared(0));
         for (const double bias : biases) {
             bench.lights.maps.SetWorldOffsetShift(bench.lights.sun,
-                                                  VirtualShadowWorldOffsetShift(bias));
+                                                  VirtualShadowWorldOffsetShift(bias, 3));
             for (const VirtualShadowMap& map : bench.lights.MapsOf(bench.lights.sun)) {
                 const int32 power = math::CeilToInt32(map.level - 3.0 - bias);
                 const bool stops =

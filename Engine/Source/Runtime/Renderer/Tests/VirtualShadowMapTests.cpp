@@ -368,10 +368,13 @@ TEST(VirtualShadowDetail_BiasRules) {
 
 // WPO를 끄는 문턱은 단계에서 셋을 뺀 것(과 치우침)이고, 단계마다 거리가 두 배(제곱은 네 배)다.
 TEST(VirtualShadowDetail_WorldOffsetRanges) {
-    CHECK(VirtualShadowWorldOffsetShift(0.0) == -3);
-    CHECK(VirtualShadowWorldOffsetShift(0.25) == -3);
-    CHECK(VirtualShadowWorldOffsetShift(1.0) == -4);
-    CHECK(VirtualShadowWorldOffsetShift(1.75) == -4);
+    CHECK(VirtualShadowWorldOffsetShift(0.0, 3) == -3);
+    CHECK(VirtualShadowWorldOffsetShift(0.25, 3) == -3);
+    CHECK(VirtualShadowWorldOffsetShift(1.0, 3) == -4);
+    CHECK(VirtualShadowWorldOffsetShift(1.75, 3) == -4);
+    // 설정이 하나 줄면 움직이는 마지막 단계도 하나 준다.
+    CHECK(VirtualShadowWorldOffsetShift(0.25, 1) == -1);
+    CHECK(VirtualShadowWorldOffsetShift(0.0, 0) == 0);
     // 단계 10이면 2^7 = 128 cm다.
     CHECK(VirtualShadowWorldOffsetRange(10, -3) == 16384.0);
     CHECK(VirtualShadowWorldOffsetRange(11, -3) == 65536.0);
@@ -634,6 +637,7 @@ TEST(VirtualShadowSettings_Clamp) {
     low.maxPageAge = 0;
     low.firstClipmapLevel = -3;
     low.lastClipmapLevel = -5;
+    low.worldOffsetLodBias = -1;
     low.directionalBias = {-9.0f, 9.0f};
     low.localBias = {platform::PlatformMath::QuietNaN<float>(), 1.0f};
     low.normalBias = -1.0f;
@@ -646,6 +650,7 @@ TEST(VirtualShadowSettings_Clamp) {
     low = ClampVirtualShadowSettings(low);
     CHECK(low.maxPages == VirtualShadowMinPages && low.maxPageAge == 1);
     CHECK(low.firstClipmapLevel == 0 && low.lastClipmapLevel == 0);
+    CHECK(low.worldOffsetLodBias == 0);
     CHECK((low.directionalBias == VirtualShadowResolutionBias{-4.0f, 4.0f}));
     CHECK((low.localBias == VirtualShadowResolutionBias{0.0f, 1.0f}));
     CHECK(low.normalBias == 0.0f);
@@ -659,6 +664,7 @@ TEST(VirtualShadowSettings_Clamp) {
     high.maxPageAge = 1u << 30;
     high.firstClipmapLevel = 40;
     high.lastClipmapLevel = 50;
+    high.worldOffsetLodBias = 1000;
     high.normalBias = 1.0e6f;
     high.directionalRays = {1000, 1000};
     high.localRays = {1u << 31, 1u << 31};
@@ -669,6 +675,7 @@ TEST(VirtualShadowSettings_Clamp) {
     CHECK(high.maxPageAge == VirtualShadowMaxPageAge);
     CHECK(high.firstClipmapLevel == VirtualShadowMaxClipmapLevel);
     CHECK(high.lastClipmapLevel == VirtualShadowMaxClipmapLevel);
+    CHECK(high.worldOffsetLodBias == VirtualShadowMaxWorldOffsetLodBias);
     CHECK(high.normalBias == VirtualShadowMaxNormalBias);
     const VirtualShadowRayCounts most{VirtualShadowMaxRays, VirtualShadowMaxRaySamples};
     CHECK(high.directionalRays == most && high.localRays == most);
@@ -699,6 +706,7 @@ TEST(VirtualShadowSettings_FromCVars) {
         {"render.virtual_shadows.max_page_age", "30"},
         {"render.virtual_shadows.clipmap.first_level", "7"},
         {"render.virtual_shadows.clipmap.last_level", "18"},
+        {"render.virtual_shadows.clipmap.world_offset_lod_bias", "1"},
         {"render.virtual_shadows.resolution_bias.directional", "-1.5"},
         {"render.virtual_shadows.resolution_bias.directional_moving", "0.5"},
         {"render.virtual_shadows.resolution_bias.local", "1"},
@@ -726,6 +734,7 @@ TEST(VirtualShadowSettings_FromCVars) {
     expected.maxPageAge = 30;
     expected.firstClipmapLevel = 7;
     expected.lastClipmapLevel = 18;
+    expected.worldOffsetLodBias = 1;
     expected.directionalBias = {-1.5f, 0.5f};
     expected.directionalRays = {0, 4};
     expected.localRays = {5, 16};

@@ -35,6 +35,7 @@ inline constexpr uint32 VirtualShadowMaxRays = 64;
 inline constexpr uint32 VirtualShadowMaxRaySamples = 64;
 inline constexpr float VirtualShadowMaxScreenRayLength = 0.1f;
 inline constexpr uint32 VirtualShadowMaxSmallLightUpdates = 1024;
+inline constexpr int32 VirtualShadowMaxWorldOffsetLodBias = 16;
 
 // 가상 그림자의 설정이다(Docs/Design/VirtualShadows 7.3절 — CVar render.virtual_shadows.*).
 // 기본값은 품질 묶음 quality.shadow의 기본 등급이다.
@@ -61,6 +62,11 @@ struct VirtualShadowSettings {
     // 방향광의 clipmap 단계 범위다. 단계 L은 카메라 둘레 2^(L+1) cm를 맡는다.
     int32 firstClipmapLevel = 6;
     int32 lastClipmapLevel = 22;
+    // 거리로 WPO를 끄는 물체(worldPositionOffsetDisableDistance)를 방향광의 그림자에서 그 거리보다
+    // 몇 단계 더 멀리까지 움직이게 하는가다. 1이 줄 때마다 움직이는 범위의 반지름이 절반이 된다.
+    // 그 밖의 그림자는 캐시에 남아 다시 그리지 않는다. 작으면 빠르지만, 흔들리는 나무의 그림자가
+    // 가까이서 멈춰 보일 수 있다. 해가 낮을수록 그렇다.
+    int32 worldOffsetLodBias = 3;
     VirtualShadowResolutionBias directionalBias{-1.5f, -1.5f};
     VirtualShadowResolutionBias localBias{0.0f, 1.0f};
     // 읽는 점을 면의 법선 쪽으로 미는 정도다. 1이면 그 거리에서 보이는 화면 반폭의 1/1000이다. 크면

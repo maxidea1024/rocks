@@ -582,7 +582,7 @@ TEST(VirtualShadowMeshReference_WorldOffsetsStopPerMap) {
     REQUIRE(bench.ready && bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws());
     // 단계 8–10의 문턱은 32, 64, 128 cm다. 마지막 단계에서만 꺼진다.
     constexpr float DisableDistance = 100.0f;
-    bench.lights.maps.SetWorldOffsetShift(bench.lights.sun, VirtualShadowWorldOffsetShift(0.0));
+    bench.lights.maps.SetWorldOffsetShift(bench.lights.sun, VirtualShadowWorldOffsetShift(0.0, 3));
     for (uint32 row = 0; row < InstanceCount; ++row) {
         bench.EntryOf(row)[GpuSceneWorldOffsetFloat4].y = DisableDistance * DisableDistance;
     }
