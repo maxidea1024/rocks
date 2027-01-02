@@ -33,6 +33,7 @@
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <PlumeCook/PlumeChannelCook.h>
 #include <PlumeCook/PlumeEmitterCook.h>
 #include <PlumeCook/PlumeStaticSwitchMaterial.h>
 #include <PlumeCook/PlumeSystemCook.h>
@@ -131,6 +132,9 @@ struct ProductCookProcessors {
     // PlumeEmitter(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md PU6b — Sprite 렌더러
     // cutout을 구워 싣는다).
     PlumeEmitterCookProcessor plumeEmitter;
+    // PlumeChannel(Docs/Design/Plume/12-GameplayIntegration/12.14-Pu11b1ChannelCore.ko.md PU11b1 —
+    // 런타임과 같은 변수 검사 뒤 기본 쓰기).
+    PlumeChannelCookProcessor plumeChannel;
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;
