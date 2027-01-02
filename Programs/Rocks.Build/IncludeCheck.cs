@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -57,7 +58,7 @@ internal sealed class IncludeCheck
             string[] generated = [.. plan.Actions.Where(action => action.Kind == "Ispc").SelectMany(action => action.Outputs)];
             IEnumerable<string> beside = plan.GeneratedFiles.Select(file => file.Path).Concat(plan.UnityBatches.Select(batch => batch.File)).Concat(generated)
                 .Concat(plan.Actions.Select(action => action.Source).OfType<string>()).Select(path => Path.GetDirectoryName(path)!);
-            return new(plan.Actions.SelectMany(action => action.HeaderDirectories).Concat(beside.Where(Directory.Exists)).Distinct(IncludeInventory.Names), generated, output);
+            return new(plan.Actions.SelectMany(action => action.HeaderDirectories).Concat(beside.Where(PathProbe.IsDirectory)).Distinct(IncludeInventory.Names), generated, output);
         });
         toolchainHeaders = new(() => ToolchainHeaders.Of(toolchain));
     }

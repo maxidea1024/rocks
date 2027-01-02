@@ -23,7 +23,7 @@ internal static class CompilerDriver
         recorder?.Exclude(options.OutputRoot);
         foreach (ModuleInput input in options.Inputs)
         {
-            if (!File.Exists(input.Path))
+            if (!PathProbe.IsFile(input.Path))
             {
                 throw new MetadataException($"input header not found: {input.Path}", "RMC1000", "Pass an existing input header.");
             }
@@ -61,7 +61,7 @@ internal static class CompilerDriver
             // 단독 실행의 자동 탐색이다. 빌드는 늘 --include-dir를 넘기므로 이 열거는 의존 기록에 담지 않고 기록할 수 없다고 알린다.
             recorder?.NoteUnrecordable("standalone include discovery (no --include-dir)");
             IEnumerable<string> engineModules = repository is null ? [] : Directory.EnumerateDirectories(Path.Combine(repository, "Core", "Source", "Runtime"));
-            includes = engineModules.Select(path => Path.Combine(path, "Public")).Where(Directory.Exists)
+            includes = engineModules.Select(path => Path.Combine(path, "Public")).Where(PathProbe.IsDirectory)
                 .Order(StringComparer.Ordinal).Append(root).Concat(options.Inputs.Select(input => Path.GetDirectoryName(input.Path)!)).Distinct().ToList();
         }
 
@@ -134,7 +134,7 @@ internal static class CompilerDriver
             foreach (string directory in includes)
             {
                 string candidate = Path.GetFullPath(Path.Combine(directory, spelling));
-                bool exists = File.Exists(candidate);
+                bool exists = PathProbe.IsFile(candidate);
                 recorder?.NoteExists(candidate, exists);
                 if (exists)
                 {
@@ -430,7 +430,7 @@ internal static class CompilerDriver
         }
         finally
         {
-            if (Directory.Exists(validationRoot))
+            if (PathProbe.IsDirectory(validationRoot))
             {
                 Directory.Delete(validationRoot, true);
             }
@@ -447,18 +447,18 @@ internal static class CompilerDriver
         {
             foreach ((string path, byte[] bytes, GeneratedRoot _) in formattedOutputs)
             {
-                if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                if (!PathProbe.IsFile(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
                 {
                     throw new MetadataException($"generated output is stale: {path}", "RMC4000", "Regenerate with the same command without --check, then rebuild.");
                 }
             }
 
-            if (!File.Exists(options.Descriptor) || !File.ReadAllBytes(options.Descriptor).AsSpan().SequenceEqual(descriptor))
+            if (!PathProbe.IsFile(options.Descriptor) || !File.ReadAllBytes(options.Descriptor).AsSpan().SequenceEqual(descriptor))
             {
                 throw new MetadataException($"generated descriptor is stale: {options.Descriptor}", "RMC4000", "Regenerate with the same command without --check, then rebuild.");
             }
 
-            if (options.BindingSchema is not null && (!File.Exists(options.BindingSchema) || !File.ReadAllBytes(options.BindingSchema).AsSpan().SequenceEqual(bindingSchema)))
+            if (options.BindingSchema is not null && (!PathProbe.IsFile(options.BindingSchema) || !File.ReadAllBytes(options.BindingSchema).AsSpan().SequenceEqual(bindingSchema)))
             {
                 throw new MetadataException($"generated binding schema is stale: {options.BindingSchema}", "RMC4000", "Regenerate with the same command without --check, then rebuild.");
             }
@@ -466,7 +466,7 @@ internal static class CompilerDriver
             HashSet<string> expected = formattedOutputs.Select(output => Path.GetFullPath(output.Path)).ToHashSet(
                 OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             // 잉여 파일은 경로 순으로 본다(파일 시스템 열거 순서에 따라 알리는 파일이 달라지지 않게 — 생성 헤더가 그 생성 소스보다 먼저다).
-            if (Directory.Exists(options.OutputRoot))
+            if (PathProbe.IsDirectory(options.OutputRoot))
             {
                 foreach (string existing in Directory.EnumerateFiles(options.OutputRoot, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                 {
@@ -483,7 +483,7 @@ internal static class CompilerDriver
         {
             static object Declaration(string kind, string name, string id, SourceSite site)
             {
-                if (site.Line < 1 || !File.Exists(site.File))
+                if (site.Line < 1 || !PathProbe.IsFile(site.File))
                 {
                     throw new MetadataException($"{name}: identity inventory source location is unknown", "RMC2100",
                         "Declare the type and property directly in a known source file.").At(site);
@@ -554,7 +554,7 @@ internal static class CompilerDriver
         {
             if (!inputCache.TryGetValue(path, out bool found))
             {
-                found = File.Exists(path) && inputs.Any(input => CanonicalPath.Equals(input.Path, path));
+                found = PathProbe.IsFile(path) && inputs.Any(input => CanonicalPath.Equals(input.Path, path));
                 inputCache.Add(path, found);
             }
 
@@ -1283,7 +1283,7 @@ internal static class CompilerDriver
                 }
 
                 string path = arguments[index];
-                if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path) || path.IndexOfAny(['\0', '\r', '\n']) >= 0)
+                if (!Path.IsPathFullyQualified(path) || !PathProbe.IsDirectory(path) || path.IndexOfAny(['\0', '\r', '\n']) >= 0)
                 {
                     throw new MetadataException("invalid macOS SDK sysroot: " + path, "RMC1000",
                         "Pass the existing absolute SDK directory selected by xcrun --show-sdk-path.");
@@ -1354,7 +1354,7 @@ internal static class CompilerDriver
             string xcrun = NativeEnvironment.FindExecutable("xcrun", environment);
             ProcessResult selected = await ProcessRunner.RunAsync(new(xcrun, sdkQuery, root, environment,
                 Timeout: TimeSpan.FromSeconds(30)));
-            if (selected.ExitCode != 0 || !Directory.Exists(selected.StdOut.Trim()) ||
+            if (selected.ExitCode != 0 || !PathProbe.IsDirectory(selected.StdOut.Trim()) ||
                 !CanonicalPath.Equals(sdk, selected.StdOut.Trim()))
             {
                 throw new MetadataException("SDK sysroot does not match the selected Apple SDK: " + sdk,
@@ -1384,7 +1384,7 @@ internal static class CompilerDriver
     {
         string? target = directories.Select(directory => Path.GetFullPath(Path.Combine(directory, include))).FirstOrDefault(candidate =>
         {
-            bool exists = File.Exists(candidate);
+            bool exists = PathProbe.IsFile(candidate);
             MetaRunRecorder.Current?.NoteExists(candidate, exists);
             return exists;
         });
@@ -1435,8 +1435,8 @@ internal static class CompilerDriver
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            if (Directory.Exists(Path.Combine(directory.FullName, "Core", "Source", "Runtime")) &&
-                Directory.Exists(Path.Combine(directory.FullName, "Programs")))
+            if (PathProbe.IsDirectory(Path.Combine(directory.FullName, "Core", "Source", "Runtime")) &&
+                PathProbe.IsDirectory(Path.Combine(directory.FullName, "Programs")))
             {
                 return directory.FullName;
             }

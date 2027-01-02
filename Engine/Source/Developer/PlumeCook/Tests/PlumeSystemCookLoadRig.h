@@ -38,6 +38,7 @@
 #include <EnginePlume/Tests/EnginePlumeSkeletalMeshPackages.h>
 #include <EnginePlume/Tests/EnginePlumeStaticMeshPackages.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
+#include <Material/MaterialModule.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
@@ -67,6 +68,7 @@
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Debug/LineBatchSubsystem.h>
+#include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/ShapeComponent.generated.h>
@@ -561,6 +563,7 @@ struct CookLoadRig {
           files(allocator), paths(allocator), io(allocator), worker(allocator),
           extraLows(allocator), extraFiles(allocator), preparer(allocator), heldAssets(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
+                RegisterMaterialTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
         auto box = RegisterNativeClass<engine_plume_collision_test::CollisionQueryBox>(types);
@@ -841,6 +844,10 @@ struct CookLoadRig {
             subsystemTypes[count++] = extraSubsystem.Value();
         }
 
+        if (materialCollections) {
+            subsystemTypes[count++] = ParameterCollectionSubsystem::Type();
+        }
+
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, count);
         // override 이름은 World name pool 이름이다(객체 override 시험).
         desc.objects.names = &names;
@@ -850,8 +857,12 @@ struct CookLoadRig {
         }
 
         world = Move(created.Value());
+        // 머티리얼 컬렉션 값은 같은 관리자를 묶는다(같은 이름 pool — 12.13.4절).
         return world->Initialize().IsOk() &&
                world->GetSubsystem<ComponentAssetLoader>()->BindManager(*manager).IsOk() &&
+               (!materialCollections || world->GetSubsystem<ParameterCollectionSubsystem>()
+                                            ->BindManager(*manager)
+                                            .IsOk()) &&
                (kind == WorldKind::Editor || world->BeginPlay().IsOk());
     }
 
@@ -1031,7 +1042,7 @@ struct CookLoadRig {
     TestPackageIo io;
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
-    WorldSubsystemType subsystemTypes[5];
+    WorldSubsystemType subsystemTypes[6];
     UniquePtr<World> world;
     bool ready = false;
     // StartWorld 전에 고른다: World에 LineBatchSubsystem을 넣는가다.
@@ -1046,6 +1057,9 @@ struct CookLoadRig {
     // StartWorld 전에 고른다: World에 PhysicsWorldSubsystem을 넣는가와 더할 시험 Subsystem이다.
     bool physics = false;
     Optional<WorldSubsystemType> extraSubsystem;
+    // StartWorld 전에 고른다: World에 머티리얼 컬렉션 값(ParameterCollectionSubsystem)을 넣고 같은
+    // 관리자를 묶는가다(PU11a3 — 12.13.9절).
+    bool materialCollections = false;
     // StartAssets 전에 고른다: 더 쓸 쿠킹 패키지(id 아래 값과 byte — 컬렉션 로드 시험, 12.12.12절).
     Array<uint64> extraLows;
     Array<Array<uint8>> extraFiles;

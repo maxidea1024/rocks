@@ -374,8 +374,8 @@ public static class MetadataLayout
                 continue;
             }
 
-            FileSystemInfo? entry = Directory.Exists(candidate) ? new DirectoryInfo(candidate)
-                : File.Exists(candidate) ? new FileInfo(candidate) : null;
+            FileSystemInfo? entry = PathProbe.IsDirectory(candidate) ? new DirectoryInfo(candidate)
+                : PathProbe.IsFile(candidate) ? new FileInfo(candidate) : null;
             FileSystemInfo? target = entry?.ResolveLinkTarget(returnFinalTarget: true);
             string next = target is null ? candidate : Canonical(target.FullName, resolved, depth + 1);
             if (resolved is not null)
@@ -491,7 +491,7 @@ public static class MetadataLayout
     // 명세 경로 규칙: 루트 안, 제외 디렉터리 밖, symlink 아님, 출력 디렉터리 밖. history 검사는 접미사로 찾는다.
     private static void ValidateManifest(BuildContext context, string manifest, string module, ConcurrentDictionary<string, string> resolved)
     {
-        if (!File.Exists(manifest))
+        if (!PathProbe.IsFile(manifest))
         {
             throw new ArgumentException($"RMC2100: Module '{module}' has Metadata but no identity manifest at '{manifest}'. Create it with the identity authoring tool (Rocks.MetaCompiler ids add).");
         }
@@ -528,7 +528,7 @@ public static class MetadataLayout
         }
 
         string manifest = Path.Combine(context.PathInRoot(module.ModuleDirectory), module.Name + ".rocksids.json");
-        if (!File.Exists(manifest))
+        if (!PathProbe.IsFile(manifest))
         {
             return null;
         }

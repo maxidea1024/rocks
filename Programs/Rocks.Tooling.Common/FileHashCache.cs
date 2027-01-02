@@ -42,6 +42,9 @@ public sealed class FileHashCache
     // 수정한 지 이보다 짧은 파일은 기억하지 않는다. 파일 시각의 눈금(Windows 15.6 ms, ext4 10 ms)보다 넉넉하다.
     private static readonly TimeSpan FreshFile = TimeSpan.FromMilliseconds(100);
 
+    // Windows의 빌드 입력은 수정 시각을 1601년부터 센다(FILETIME). 다른 정체는 DateTime의 tick이라 이 값보다 작을 수 없다.
+    private static readonly long FileTimeEpoch = DateTime.FromFileTimeUtc(0).Ticks;
+
     private static readonly TimeSpan ShareWait = TimeSpan.FromSeconds(5);
 
     private static readonly TimeSpan SaveWait = TimeSpan.FromSeconds(30);
@@ -151,7 +154,8 @@ public sealed class FileHashCache
     }
 
     // 지금부터 누가 고치면 수정 시각이 반드시 달라지는지다. 내용을 읽기 전에 묻는다.
-    private static bool IsSettled(FileStamp stamp) => DateTime.UtcNow.Ticks - stamp.ModifiedTicks >= FreshFile.Ticks;
+    private static bool IsSettled(FileStamp stamp) =>
+        DateTime.UtcNow.Ticks - (stamp.ModifiedTicks < FileTimeEpoch ? stamp.ModifiedTicks + FileTimeEpoch : stamp.ModifiedTicks) >= FreshFile.Ticks;
 
     private void Remember(string path, Entry entry)
     {
