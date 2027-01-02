@@ -15,7 +15,8 @@ namespace rocks {
 
 // 스크립트가 효과 채널 원소를 읽는 포트다(UE UNiagaraDataInterfaceDataChannelRead
 // "DataChannelRead" — Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md
-// 12.15.6절). 멤버 핀은 "DataChannelRead"이고 함수는 Num·Read·Consume(판 0, CPU)이다.
+// 12.15.6절). 멤버 핀은 "DataChannel interface"(UE 철자)이고 함수는 Num·Read·Consume(판 0,
+// CPU)이다.
 // Read·Consume은 채널 변수 이름의 가변 출력 핀을 낸다. 원소로 입자를 만드는
 // 함수(SpawnConditional·SpawnDirect· ScaleSpawnCount·GetNDCSpawnData)는 12.15.7절이 더한다.
 //

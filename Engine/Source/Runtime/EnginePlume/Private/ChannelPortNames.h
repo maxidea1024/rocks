@@ -9,9 +9,9 @@
 namespace rocks::channel_port {
 
 inline constexpr StringView WriteType = "ChannelWritePort";
-inline constexpr StringView WriteMemberPin = "DataChannelWrite";
+inline constexpr StringView WriteMemberPin = "DataChannel interface";
 inline constexpr StringView ReadType = "ChannelReadPort";
-inline constexpr StringView ReadMemberPin = "DataChannelRead";
+inline constexpr StringView ReadMemberPin = "DataChannel interface";
 
 // 함수 판이다(UE 쓰기 DI는 판이 없다, 읽기 DI는 SpawnConditional만 판 1 — UE
 // FunctionVersion_SpawnConditional::EmitterIDParameter).

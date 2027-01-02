@@ -16,8 +16,8 @@ namespace rocks {
 
 // 스크립트가 효과 채널에 원소를 쓰는 포트다(UE UNiagaraDataInterfaceDataChannelWrite
 // "DataChannelWrite" — Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md
-// 12.15.5절). 멤버 핀은 "DataChannelWrite"이고 함수는 Num·Write·Append(판 0, CPU)다. Write·Append는
-// 채널 변수 이름의 가변 입력 핀을 받는다.
+// 12.15.5절). 멤버 핀은 "DataChannel interface"(UE 철자)이고 함수는 Num·Write·Append(판 0,
+// CPU)다. Write·Append는 채널 변수 이름의 가변 입력 핀을 받는다.
 //
 // tick마다 allocationCount개 자리를 잡고, 스크립트가 쓴 원소를 시뮬레이션 뒤에 채널로 낸다(다음
 // World 단계 경계에서 소비 — 12.14.8절). 가시성 셋(publishToGame·Cpu·Gpu)이 모두 거짓이거나 채널이

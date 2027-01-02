@@ -350,10 +350,10 @@ inline constexpr StringView SystemCookSpawnQueryIdName = "Particles.SpawnQueryId
 // PU11c1a 채널 포트 모양의 이름·상수다(12.15.5·12.15.6절 — 멤버 핀은 UE 첫 입력 이름).
 inline constexpr StringView SystemCookChannelWriteUserName = "User.CW";
 inline constexpr StringView SystemCookChannelWriteTypeName = "ChannelWritePort";
-inline constexpr StringView SystemCookChannelWriteMemberPin = "DataChannelWrite";
+inline constexpr StringView SystemCookChannelWriteMemberPin = "DataChannel interface";
 inline constexpr StringView SystemCookChannelReadUserName = "User.CR";
 inline constexpr StringView SystemCookChannelReadTypeName = "ChannelReadPort";
-inline constexpr StringView SystemCookChannelReadMemberPin = "DataChannelRead";
+inline constexpr StringView SystemCookChannelReadMemberPin = "DataChannel interface";
 inline constexpr float SystemCookChannelValue = 2.5f;
 inline constexpr int32 SystemCookChannelCount = 7;
 inline constexpr StringView SystemCookWriteOkName = "Particles.WriteOk";
@@ -1195,10 +1195,10 @@ struct SystemCookScene {
         case SystemCookChannelSpawn::None:
             return;
         case SystemCookChannelSpawn::Conditional: {
-            const Guid call = shape.channelSpawnCondition
-                                  ? PortCallVariadic(doc, type, "SpawnConditional",
-                                                     {{"Value", "float"}}, {})
-                                  : PortCall(doc, type, "SpawnConditional");
+            const Guid call =
+                shape.channelSpawnCondition
+                    ? PortCallVariadic(doc, type, "SpawnConditional", {{"Value", "float"}}, {})
+                    : PortCall(doc, type, "SpawnConditional");
             doc.SetValue(call, "Mode", IntBytes({shape.channelSpawnMode}));
             doc.SetValue(call, "Operator", IntBytes({shape.channelSpawnOperator}));
             doc.SetValue(call, "Min Spawn Count", IntBytes({shape.channelSpawnMin}));
@@ -1214,8 +1214,8 @@ struct SystemCookScene {
             direct("Count", "int");
             return;
         case SystemCookChannelSpawn::ScaleThenDirect: {
-            const Guid scale =
-                PortCall(doc, type, "ScaleSpawnCount", {{"VarName", "Value"}, {"VarType", "float"}});
+            const Guid scale = PortCall(doc, type, "ScaleSpawnCount",
+                                        {{"VarName", "Value"}, {"VarType", "float"}});
             doc.SetValue(scale, "Mode", IntBytes({shape.channelScaleMode}));
             doc.SetValue(scale, "ClampMax", FloatBytes({-1.0f}));
             chain(scale);
