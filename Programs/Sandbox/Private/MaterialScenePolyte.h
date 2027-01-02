@@ -517,7 +517,8 @@ double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, rocks::uint32 objec
 bool PolyteSceneEvaluatesOffset(PolyteSceneOffsets offsets, rocks::uint32 object) noexcept;
 // WPO가 꺼진 구만 고정 기능으로 그렸는지와, WPO가 그림을 바꿨는지를 본다(Polyte 5.7.4절).
 void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
-                             const PolyteSceneImages& stopped, PolyteSceneCheck check) noexcept;
+                             const PolyteSceneImages& stopped, const PolyteSceneRun& run,
+                             PolyteSceneCheck check) noexcept;
 // 머티리얼의 변위 값을 run에 맞춘다(fadesDisplacement). 밀기만 하는 머티리얼이면 displacesOnly가
 // 참이다.
 void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,
