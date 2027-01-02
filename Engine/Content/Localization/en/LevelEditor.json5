@@ -206,6 +206,12 @@
         "Count": "number"
       }
     },
+    "LevelEditor.KeepSimulationChanges.UnevenPrefabs": {
+      "source": "{Count, plural, one {# prefab instance was} other {# prefab instances were}} not moved because the actors inside moved apart",
+      "args": {
+        "Count": "number"
+      }
+    },
     "LevelEditor.LevelScript.AddEvent.NoEvents": {
       "source": "The actor has no events."
     },

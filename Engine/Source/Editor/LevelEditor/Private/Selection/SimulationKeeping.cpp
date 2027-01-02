@@ -36,6 +36,11 @@ constexpr TextLiteral SimulationPlacedText =
         "{Count, plural, one {# actor belongs} other {# actors belong}} to a prefab instance and "
         "cannot be edited in the level yet");
 
+constexpr TextLiteral SimulationUnevenText =
+    Loc("LevelEditor.KeepSimulationChanges.UnevenPrefabs",
+        "{Count, plural, one {# prefab instance was} other {# prefab instances were}} not moved "
+        "because the actors inside moved apart");
+
 // 알림 시간이다(초 — UE OnKeepSimulationChanges).
 constexpr float SimulationKeptFadeIn = 0.25f;
 constexpr float SimulationKeptFadeOut = 1.0f;
@@ -77,13 +82,15 @@ void NotifySimulationChanges(EditorNotifications* notifications, Allocator& allo
     if (changes.placedPrefabs != 0) {
         info.subText = Text::Format(SimulationPlacedText,
                                     {{"Count", static_cast<int64>(changes.placedPrefabs)}});
+    } else if (changes.unevenPrefabs != 0) {
+        info.subText = Text::Format(SimulationUnevenText,
+                                    {{"Count", static_cast<int64>(changes.unevenPrefabs)}});
     }
 
     info.fadeInDuration = SimulationKeptFadeIn;
     info.fadeOutDuration = SimulationKeptFadeOut;
     // 까닭이 있으면 읽을 시간을 더 준다.
-    info.expireDuration =
-        changes.placedPrefabs != 0 ? SimulationPlacedExpire : SimulationKeptExpire;
+    info.expireDuration = info.subText.IsEmpty() ? SimulationKeptExpire : SimulationPlacedExpire;
     // 알림을 띄우지 못하면 알림 서비스가 Warning을 남긴다.
     if (auto added = notifications->Add(Move(info))) {
         added.Value()->SetCompletionState(changes.properties != 0

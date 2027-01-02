@@ -576,6 +576,9 @@ private:
     void MarkResettable() noexcept;
     // 대상마다 노드 기준과 견줘 되돌릴 수 있는 마디의 differs를 고친다(세부 4 — ReadValues 끝).
     void ReadDefaults() noexcept;
+    // 기본값을 문서가 정하는 대상이면(EditDocument::FindDefaultDifferences) group의 행에 다름을
+    // 쓰고 참이다.
+    Result<bool> ReadDocumentDefaults(ObjectHandle target, uint32 group) noexcept;
     // 행 hook 상태를 읽는다(31장 세부 14 c1 — ReadValues 끝, hook이 없으면 모두 지운다).
     void ReadEditGate() noexcept;
     // 필드 마디마다 대상 타입의 CanEdit에 묻는다(29장 ST6d14 — ReadValues 끝). 빌리지 못한 대상은

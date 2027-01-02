@@ -1,5 +1,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 
+#include "PlacedPrefabValues.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>
@@ -257,13 +259,92 @@ void WorldDocument::SetPlacedPrefabsLocked(bool locked) noexcept {
 }
 
 CommandIssue WorldDocument::TargetIssue(ObjectHandle object) const noexcept {
-    return placedPrefabsLocked_ && IsPlacedPrefabObject(world_, object) ? CommandIssue::PlacedPrefab
-                                                                        : CommandIssue::None;
+    // 구조 편집의 나머지 거부는 명령과 기록 함수가 한다(PlacedPrefabStructure.h).
+    return placedPrefabsLocked_ && IsPlacedPrefabObject(world_, object) && !AsksPlacedValues(object)
+               ? CommandIssue::PlacedPrefab
+               : CommandIssue::None;
+}
+
+bool WorldDocument::AsksPlacedValues(ObjectHandle object) const noexcept {
+    return placedPrefabsLocked_ && placedValues_ != nullptr &&
+           IsPlacedPrefabObject(world_, object) && placedValues_->CanEdit(object);
+}
+
+CommandIssue WorldDocument::FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept {
+    return AsksPlacedValues(object) ? placedValues_->FieldIssue(object, query)
+                                    : TargetIssue(object);
+}
+
+CommandIssue WorldDocument::ValueIssue(ObjectHandle object,
+                                       const FieldValue& value) const noexcept {
+    return AsksPlacedValues(object) ? placedValues_->ValueIssue(object, value) : CommandIssue::None;
+}
+
+Result<bool> WorldDocument::FindDefaultDifferences(ObjectHandle object,
+                                                   Span<const PropertyPath> paths,
+                                                   Span<bool> differs) noexcept {
+    return placedValues_ != nullptr ? placedValues_->FindDifferences(object, paths, differs)
+                                    : Result<bool>::Success(false);
+}
+
+Result<EditOutcome> WorldDocument::RevertToDefault(Span<const ObjectHandle> targets,
+                                                   PropertyPath path, Allocator& scratch,
+                                                   EditOrigin origin) noexcept {
+    using Out = Result<EditOutcome>;
+    Array<ObjectHandle> placed(scratch);
+    Array<ObjectHandle> plain(scratch);
+    for (const ObjectHandle target : targets) {
+        const bool prefab = placedValues_ != nullptr && placedValues_->HasPrefabDefaults(target);
+        if (auto pushed = (prefab ? placed : plain).TryPushBack(target); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+    }
+
+    if (placed.IsEmpty()) {
+        return EditDocument::RevertToDefault(targets, path, scratch, origin);
+    }
+
+    auto reverted = placedValues_->Revert(placed.View(), path, origin);
+    if (!reverted || plain.IsEmpty()) {
+        return reverted;
+    }
+
+    auto rest = EditDocument::RevertToDefault(plain.View(), path, scratch, origin);
+    if (!rest) {
+        return rest;
+    }
+
+    EditOutcome total = reverted.Value();
+    total.written += rest.Value().written;
+    total.unchanged += rest.Value().unchanged;
+    total.failed += rest.Value().failed;
+    total.partial += rest.Value().partial;
+    total.firstError =
+        total.firstError != ErrorCode::None ? total.firstError : rest.Value().firstError;
+    return Out::Success(total);
 }
 
 bool WorldDocument::AllowsEdit(ObjectHandle object, const EditQuery& query) const noexcept {
-    (void)query;
-    return TargetIssue(object) == CommandIssue::None;
+    return FieldIssue(object, query) == CommandIssue::None;
+}
+
+bool WorldDocument::ChecksResult(ObjectHandle object, Span<const EditItem> items) const noexcept {
+    return AsksPlacedValues(object) && placedValues_->ChecksResult(object, items);
+}
+
+bool WorldDocument::AcceptsResult(ObjectHandle object, Span<const EditItem> items) const noexcept {
+    if (!AsksPlacedValues(object) || placedValues_->AcceptsResult(object, items)) {
+        return true;
+    }
+
+    resultIssue_ = CommandIssue::PlacedPrefabReference;
+    return false;
+}
+
+CommandIssue WorldDocument::TakeResultIssue() noexcept {
+    const CommandIssue issue = resultIssue_;
+    resultIssue_ = CommandIssue::None;
+    return issue;
 }
 
 Result<void> WorldDocument::CheckSelectionEntry() const noexcept {

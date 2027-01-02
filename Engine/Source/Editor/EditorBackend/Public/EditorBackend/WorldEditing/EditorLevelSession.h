@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/WorldEditing/PlacedPrefabIssue.h>
 #include <EditorBackend/AssetEditing/AssetPackageCloser.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
@@ -44,6 +45,7 @@ namespace rocks::editor {
 class AutosaveService;
 class EditorAssetSession;
 class EditorWorldServices;
+class PrefabEditService;
 
 // 편집 World의 문맥 id("EDLEVEL" 마커)와 진단 이름이다.
 inline constexpr ContextId EditorLevelWorldContext{0x45444C4556454C00ull, 1};
@@ -141,6 +143,16 @@ public:
     // 문서 테이블 해제 → 문서 → World → 집합에서 레벨 패키지 닫기(저장하지 않은 편집은 버린다 —
     // 닫기 실패는 Warning이고 패키지는 열린 채 남는다) → 세대 오름 → 관찰자 순이다.
     Result<void> Close(bool discard = false) noexcept;
+
+    // 놓은 prefab 인스턴스를 마지막으로 기록할 때(저장이나 Tryout의 복제) 만난 것이다. 비어 있으면
+    // 문제가 없었다. 다음 기록이나 닫기까지 산다. 인스턴스가 밖의 객체를 가리켜 저장이 실패했으면
+    // 그 참조를 가진 객체마다 하나다.
+    //
+    // 사용 예:
+    //   if (!levels.Save()) {
+    //       for (const PlacedPrefabIssue& issue : levels.PlacedPrefabIssues()) { ... }
+    //   }
+    Span<const PlacedPrefabIssue> PlacedPrefabIssues() const noexcept;
 
     // 열린 레벨을 저장한다(에셋 세션 쓰기 구간 → WorldDocument::SaveLevel). 오류(진단은 failure):
     // 열린 레벨 없음 NotReady, 쓰기 구간의 오류(다른 프로세스 잠금 Busy), SaveLevel의 오류.
@@ -315,6 +327,9 @@ private:
     // 편집 World가 레벨의 prefab 배치를 packages의 prefab으로 펼치게 한다(Docs/Design/Prefab
     // 16.45.16절). 레벨을 넣기 전에 부른다.
     Result<void> SupplyPrefabs(EditorPackageSet& packages) noexcept;
+    // 펼친 인스턴스를 저장과 잇는다. 문서가 시작한 뒤에 부른다. PrefabSubsystem이 없는 세션이면
+    // 아무것도 하지 않는다.
+    Result<void> StartPrefabEditing() noexcept;
     // 열린 레벨을 정리한다(World 서비스 끝·문서 끌기 취소·문서 테이블 해제·문서·World, 그다음
     // 집합에서 레벨 패키지 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만
     // 열린 채 남는다).
@@ -341,6 +356,8 @@ private:
     // 동안만 읽는다. 멤버로 두는 것은 Open마다 할당을 재사용하려는 것이다).
     Array<WorldSubsystemType> subsystemTypes_;
     UniquePtr<World> world_;
+    // 기록부의 단계가 가리키므로 문서보다 나중에, World보다 먼저 부순다.
+    UniquePtr<PrefabEditService> prefabEdits_;
     UniquePtr<WorldDocument> document_;
     AssetId levelId_{};
     LevelOpenResult openResult_{};

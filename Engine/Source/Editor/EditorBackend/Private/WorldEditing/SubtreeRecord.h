@@ -1,10 +1,13 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include "../Transactions/ImportPins.h"
 #include "AttachRecord.h"
+#include "LateEventBindings.h"
 #include "RootLinks.h"
+#include "SnapshotParts.h"
 
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/ObjectRefs.h>
@@ -14,7 +17,6 @@
 namespace rocks {
 class TypeRegistry;
 class World;
-struct GraphExternal;
 } // namespace rocks
 
 namespace rocks::editor::detail {
@@ -38,21 +40,13 @@ void CollectNow(World& world, const char* what) noexcept;
 // Actor·Component·Actor에 닿지 않는 사슬은 InvalidArgument다.
 Result<void> CheckSubobjectPlace(World& world, ObjectHandle start) noexcept;
 
-// 부분 트리 안 SceneComponent 하나의 자식 순서다(스냅샷 때 — 17.11절 c3 리뷰). 자식은
-// SubtreeEntry::orderedChildren[start, start + count)다.
-struct ChildOrder {
-    ObjectHandle parent{};
-    uint32 start = 0;
-    uint32 count = 0;
-};
-
 // 구조 기록의 루트 하나다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 c2). 없앨 때
 // 노드 목록·Level·위치·스냅샷을 채우고 강한 import를 고정한다. 되살리면 스냅샷·외부 handle·고정을
 // 버리고 hold를 놓는다.
 struct SubtreeEntry {
     explicit SubtreeEntry(Allocator& allocator) noexcept
         : nodes(allocator), snapshot(allocator), nativeData(allocator), imports(allocator),
-          pins(allocator), orders(allocator), orderedChildren(allocator) {
+          pins(allocator), orders(allocator) {
     }
 
     ObjectHandle root{};
@@ -73,8 +67,7 @@ struct SubtreeEntry {
     ImportPins pins;
     // 자식이 둘 이상인 노드의 자식 순서다(되살리기는 노드 순서로 다시 링크한다 — 되살린 뒤
     // 맞춘다).
-    Array<ChildOrder> orders;
-    Array<ObjectHandle> orderedChildren;
+    ChildOrders orders;
     // 일반 하위 객체 루트의 있음 고정이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.13절 3 —
     // World 장부가 살리지 않으므로 "있음" 동안 기록이 쥔다. UE 트랜잭션 버퍼가 기록한 객체를 쥐는
     // 몫). Actor·Component 루트는 비었다.
@@ -123,6 +116,12 @@ public:
     // 삭제의 부착 변경을 쥐는 기록이다(진입점이 떼기·승격을 여기에 기록하며 한다).
     AttachRecord& Attachments() noexcept {
         return attach_;
+    }
+
+    // 삭제 한 번의 다른 기록과 나눠 쥘 이벤트 연결이다(LateEventBindings.h). 이 기록이 나중에
+    // 되살리며 잇는다.
+    void ShareLateEvents(const SharedPtr<LateEventBindings>& events) noexcept {
+        lateEvents_ = events;
     }
 
     // 지금 있는 루트(Actor 또는 Component)를 항목으로 더한다(노드 목록은
@@ -219,10 +218,6 @@ private:
     // 스냅샷이 다른 항목의 노드를 강하게 가리키면(만든 루트들) 그 참조를 끊고 다시 찍는다. 끊을 수
     // 없으면 Warning을 남기고 그대로 둔다(redo가 그 항목을 되살리지 못할 수 있다).
     void CutRootLinks() noexcept;
-    // entry 노드의 자식 순서를 남긴다(스냅샷과 같은 때). 오류: 할당 실패.
-    Result<void> CaptureOrders(SubtreeEntry& entry) noexcept;
-    // 되살린 entry 노드의 자식 순서를 남긴 대로 맞춘다(실패는 Warning — 순서만 다르다).
-    void RestoreOrders(const SubtreeEntry& entry) noexcept;
     // 스냅샷·import·고정·자식 순서를 버린다.
     static void DropSnapshot(SubtreeEntry& entry) noexcept;
     // 모든 항목 노드로 통지 목록과 정렬한 덮개 목록을 새로 만들어 맞바꾼다(할당 실패면 옛 목록을
@@ -264,6 +259,8 @@ private:
     Array<ObjectHandle> covered_;
     // 마지막 RestoreAll의 native 편집 데이터 결과다(40.6절 3 — Apply·RestoreAll이 처음에 비운다).
     StructuralNativeData lastNative_;
+    // 혼자 하는 기록이면 비었다.
+    SharedPtr<LateEventBindings> lateEvents_;
     // Detach가 없앤 뒤 아직 회수(Finish)하지 않았다.
     bool reclaimDue_ = false;
 };

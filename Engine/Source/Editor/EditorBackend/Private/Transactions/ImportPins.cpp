@@ -101,7 +101,7 @@ void ImportPins::PinTargets(ObjectRegistry& registry, const ObjectAccessContext&
     usize failed = 0;
     ErrorCode firstError = ErrorCode::None;
     for (const ObjectHandle target : targets_) {
-        if (history != nullptr && history->IsCovered(target)) {
+        if (target.IsNull() || (history != nullptr && history->IsCovered(target))) {
             continue;
         }
 

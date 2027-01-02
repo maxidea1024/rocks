@@ -21,11 +21,15 @@ jobs:
       # Every configuration runs the whole meta check, which takes about 100 minutes on the 3 or 4 core runners. Debug, ASan and Release in one
       # job would pass the 6 hour job limit, so the asan and release suites are their own jobs. The editor suite (Windows only) is its own job
       # too: the Rocks Strata build takes about 50 minutes and its self-test draws thousands of frames on the software device (WARP), about an
-      # hour on 20 hardware threads and several hours on a runner. The main suite holds everything else.
+      # hour on 20 hardware threads and several hours on a runner. The modular suite (Windows only) holds the commandlet and the Modular targets: with
+      # the editor module tests the main suite already takes about 4 hours there. macOS has few runners and no editor tests, so it keeps them in
+      # main. The main suite holds everything else.
       matrix:
         leg: [windows, macos]
-        suite: [main, asan, release, editor]
+        suite: [main, modular, asan, release, editor]
         exclude:
+          - leg: macos
+            suite: modular
           - leg: macos
             suite: editor
         include:
@@ -66,12 +70,48 @@ jobs:
       - name: Install pinned LLVM (Windows)
         if: runner.os == 'Windows'
         run: ./Build/InstallLlvm.ps1
+      # Everything the verification steps share: the tools (build tool, meta compiler, tool tests, rules) and the downloads.
+      - name: Build the build tool
+        if: matrix.suite == 'main' || matrix.suite == 'modular' || matrix.suite == 'editor'
+        run: dotnet msbuild Rocks.proj /t:BootstrapTools /v:minimal
+      # Chromium files of the web page engine (Docs/Design/UiToolkit/54-WebBrowser.ko.md): EngineTests opens a real page.
+      - name: Download CEF
+        if: matrix.suite == 'main' || matrix.suite == 'modular' || matrix.suite == 'editor'
+        run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
+      # SDK files of the Windows upscaler plugins: every target that reaches IntelXeSS or NvidiaDlss needs them to be planned at all. The
+      # editor suite also downloads the shader tools below; the other prebuilt binaries stay out of CI.
+      - name: Download the upscaler SDKs (Windows)
+        if: matrix.leg == 'windows' && (matrix.suite == 'main' || matrix.suite == 'modular' || matrix.suite == 'editor')
+        run: |
+          foreach ($library in 'IntelXeSS', 'NvidiaDlss') {
+            dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      # Software Direct3D device for tests (Docs/Design/PinnedWarp.ko.md): EngineTests loads the pinned d3d10warp.dll, not the one of the runner.
+      - name: Download the pinned WARP (Windows)
+        if: matrix.leg == 'windows' && (matrix.suite == 'main' || matrix.suite == 'modular')
+        run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Direct3DWarp
+      # Shader tools: Rocks Strata compiles its shaders when it starts. On Windows the compile worker opens all four together, also when the only
+      # format is D3D12.
+      - name: Download the shader tools (Windows)
+        if: matrix.suite == 'editor'
+        run: |
+          foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools', 'D3DCompiler') {
+            dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      # The steps below verify separate things, so a failure in one must not hide the results of the others: each runs when the preparation above
+      # succeeded (`ready`), also after an earlier verification failed. A failed step still fails the job. A step that reads the output of an
+      # earlier step names that step in its condition.
+      - name: Preparation finished
+        id: ready
+        run: Write-Host 'Every tool and download of this job is ready.'
       # Setup wizard (Docs/Design/SetupWizard.ko.md): unit checks under both Windows shells (Setup.bat falls back to Windows PowerShell 5.1),
       # then the real check. The check reads the environment a new terminal gets, so Windows first writes the pinned LLVM (first on this job's
       # PATH) to the front of the system PATH and ROCKS_CLANG_FORMAT and ROCKS_ISPC to the user environment; the runner is discarded after the job.
-      # This job downloads no third-party binaries, so that step is left out.
+      # This job downloads only the third-party binaries its tests need, so that step is left out.
       - name: Setup wizard self test and check
-        if: matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'main' }}
         run: |
           if ($IsWindows) {
             ./Build/Setup.ps1 -SelfTest
@@ -91,77 +131,49 @@ jobs:
           sh ./Setup.sh --check
           exit $LASTEXITCODE
       - name: Build and test Foundation through MSBuild
-        if: matrix.suite == 'main'
+        id: foundation
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'main' }}
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Foundation /v:minimal
-      # The downloads below call Rocks.Build.Cli; the main suite built it in the step above.
-      - name: Build the build tool
-        if: matrix.suite == 'editor'
-        run: dotnet msbuild Rocks.proj /t:BootstrapTools /v:minimal
-      # Chromium files of the web page engine (Docs/Design/UiToolkit/54-WebBrowser.ko.md): EngineTests opens a real page.
-      - name: Download CEF
-        if: matrix.suite == 'main' || matrix.suite == 'editor'
-        run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
-      # SDK files of the Windows upscaler plugins: every target that reaches IntelXeSS or NvidiaDlss needs them to be planned at all. The
-      # editor suite also downloads the shader tools below; the other prebuilt binaries stay out of CI.
-      - name: Download the upscaler SDKs (Windows)
-        if: matrix.leg == 'windows' && (matrix.suite == 'main' || matrix.suite == 'editor')
-        run: |
-          foreach ($library in 'IntelXeSS', 'NvidiaDlss') {
-            dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-      # Software Direct3D device for tests (Docs/Design/PinnedWarp.ko.md): EngineTests loads the pinned d3d10warp.dll, not the one of the runner.
-      - name: Download the pinned WARP (Windows)
-        if: matrix.leg == 'windows' && matrix.suite == 'main'
-        run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Direct3DWarp
-      # Shader tools: Rocks Strata compiles its shaders when it starts. On Windows the compile worker opens all four together, also when the only
-      # format is D3D12.
-      - name: Download the shader tools (Windows)
-        if: matrix.suite == 'editor'
-        run: |
-          foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools', 'D3DCompiler') {
-            dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
       # IDE project files model (Docs/Design/ProjectFiles.ko.md section 16 V1): every engine target and configuration is planned in IDE mode,
       # every folded IntelliSense value round-trips to its command, and the Foundation Debug commands equal the compile database the step
       # above wrote. Runs before the verification variant below, which rewrites that compile database without PCH.
       - name: Check the Visual Studio project files model
-        if: matrix.leg == 'windows' && matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.foundation.outcome == 'success' && matrix.leg == 'windows' && matrix.suite == 'main' }}
         run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll projectfiles --root . --model-only on --compare-compile-db out/dotnet-windows-foundation-debug/compile_commands.json --target Foundation --configuration Debug
       # Writes Rocks.slnx and out/ProjectFiles (render, write-if-changed, state file) on the runner's toolchain.
       - name: Write the Visual Studio project files
-        if: matrix.leg == 'windows' && matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.leg == 'windows' && matrix.suite == 'main' }}
         run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll projectfiles --root .
       # Verification variant (Docs/Design/UnityBuildPch.ko.md section 11): every source is its own translation unit and no PCH is used, so a
       # missing include that unity batches or the PCH would hide fails here. Compiles and links only; the tests ran in the step above.
       - name: Build Foundation without unity batches and PCH
-        if: matrix.leg == 'windows' && matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.leg == 'windows' && matrix.suite == 'main' }}
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Unity=off /p:Pch=off /p:Configuration=Debug /p:RocksTarget=Foundation /v:minimal
       - name: Verify stable identity merge history
-        if: github.event_name == 'pull_request' && matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && github.event_name == 'pull_request' && matrix.suite == 'main' }}
         run: ./Build/CheckIdentityMerges.ps1 -MetaCompiler out/dotnet/bin/Rocks.MetaCompiler/Debug/net10.0/Rocks.MetaCompiler.dll
       - name: Build EngineTests (Windows)
-        if: runner.os == 'Windows' && matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.leg == 'windows' && matrix.suite == 'main' }}
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineTests /p:NativeOutput=out/ci-engine /v:minimal
       # Rocks Strata (Docs/Design/RocksStrata section 16.7, ST3e): the first Editor target. Development build, then the shell self-test (hidden
       # window on the WARP device, structure and pixel sample checks). Editor module tests run through the EditorTests runner.
       # The self-test has its own time limit, below the 6 hour job limit, so a slow runner still reports which step ran out of time and keeps
       # the reports.
       - name: Build Rocks Strata (Windows)
-        if: matrix.suite == 'editor'
+        id: strata
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'editor' }}
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=RocksStrata /p:NativeOutput=out/ci-strata /v:minimal
       - name: Self-test Rocks Strata (Windows)
-        if: matrix.suite == 'editor'
+        if: ${{ !cancelled() && steps.strata.outcome == 'success' }}
         timeout-minutes: 280
         run: |
           ./out/ci-strata/bin/RocksStrata.exe --self-test
           exit $LASTEXITCODE
       - name: Test Editor modules (Windows)
-        if: runner.os == 'Windows' && matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.leg == 'windows' && matrix.suite == 'main' }}
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EditorTests /p:NativeOutput=out/ci-editor /v:minimal
       - name: Build and test headless commandlet
-        if: matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (matrix.suite == 'modular' || matrix.leg == 'macos' && matrix.suite == 'main') }}
         run: |
           dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Commandlet /p:NativeOutput=out/ci-commandlet /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -172,21 +184,21 @@ jobs:
       # libraries without missing exports, and the tests and the native crash and Launch harness run through the Modular entry
       # (Docs/Design/ModuleLoader section 3.14). The Launch companion targets build next to the output (out/ci-modular-<target>).
       - name: Test FoundationTests as Modular
-        if: matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (matrix.suite == 'modular' || matrix.leg == 'macos' && matrix.suite == 'main') }}
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=FoundationModular /p:NativeOutput=out/ci-modular /v:minimal
       # Engine layer Modular linking (BS8e): the engine modules link as shared libraries (engine plugin tests excluded until ModuleLoader ML5).
       - name: Test EngineTests as Modular
-        if: matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (matrix.suite == 'modular' || matrix.leg == 'macos' && matrix.suite == 'main') }}
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineModular /p:NativeOutput=out/ci-engine-modular /v:minimal
       # C++ uses clang-format 21.1.6 installed above; C# uses dotnet format of the SDK pinned by global.json (Build/Format/Rocks.Format.slnx).
       - name: Verify C++ and C# formatting
-        if: matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'main' }}
         run: dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format --root .
       - name: Verify native action graph and incremental failures
-        if: matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'main' }}
         run: dotnet run --project Programs/Rocks.Build.Tests -- --root .
       - name: Verify installed SDK and external game
-        if: matrix.suite == 'main'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'main' }}
         run: dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root .
       - name: AddressSanitizer
         if: matrix.suite == 'asan'
@@ -197,7 +209,7 @@ jobs:
       # Compiled-out log templates must be absent from the Release link result (Docs/Design/LoggingSystem.ko.md section 7). The check fails
       # when the executable is missing, so it always inspects the LogBench built from this commit.
       - name: Release LogBench excludes compiled-out log templates
-        if: matrix.suite == 'release'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'release' }}
         run: |
           dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Release /p:RocksTarget=LogBench /p:NativeOutput=out/ci-logbench-release /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
