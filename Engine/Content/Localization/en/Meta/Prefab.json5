@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "Prefab",
   "texts": {
+    "003cf99c-149d-f9cd-dc34-7e138fadbb0a": {
+      "source": "Folder Id",
+      "context": "rocks::PrefabPlacement::folderId DisplayName"
+    },
     "048eec71-6c79-5846-84de-6871a7ae9517": {
       "source": "Prefab Added Node",
       "context": "rocks::PrefabAddedNode DisplayName"
@@ -251,6 +255,10 @@
     "952b6994-3d9d-c5e9-7df4-b38bb1c9314a": {
       "source": "Transform",
       "context": "rocks::PrefabAddedNode::transform DisplayName"
+    },
+    "95d72518-3163-b55d-ca06-72866244b339": {
+      "source": "Label",
+      "context": "rocks::PrefabPlacement::label DisplayName"
     },
     "9af6cb1a-8a1c-6d4e-64d6-607e528257c1": {
       "source": "Class Types",

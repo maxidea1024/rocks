@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::coneOffset",
+      "id": "406c1bb50679453a8c82b12c45225082",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::coneSphereFalloffDistance",
+      "id": "6e19f61d1d3b4644b21448e4a26a8c54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::coneSphereRadius",
+      "id": "55a0aaa8e63b4abaaa5c420c7818f69c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::customCurve",
+      "id": "baa09f2fc4ba4eb9bb3013bf35063825",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::falloffDistance",
+      "id": "ffb094dd8ece452aa9a8cd1130320b08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::model",
+      "id": "8d862826afb7468eb076deb93f9f54b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::naturalSoundAttenuationDb",
+      "id": "70934be8b0c64b719816064007442390",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::naturalSoundFalloffMode",
+      "id": "8705f0e024a141d6bcd069e7935d5fcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::shape",
+      "id": "19ed638ca5e74802a9940d23896e0002",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeAttenuationSettings::shapeExtents",
+      "id": "2f5f03bac040474191ddd24b00cfffe8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttenuationModel",
+      "id": "de17d9a0abe044f48b870e235e498044",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttenuationShape",
+      "id": "6a79b8c58fd9495aa5aea94a5adaab9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NaturalFalloffMode",
+      "id": "a68e9e0a78ca426b9a45f9f386f2e708",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ShapeAttenuationSettings",
+      "id": "87a1b807a53a46a3889212246231e88d",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

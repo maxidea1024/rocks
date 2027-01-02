@@ -252,6 +252,7 @@ void MeshPreview::UpdateFrame(double) noexcept {
         kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model) : mesh_.Update(model);
     if (kind_ == MeshEditorKind::Static) {
         NotifyStaticMesh();
+        staticMeshFrame_.ExecuteIfBound();
     }
 
     // 천이 실패해도 섹션 표시는 따라간다.
@@ -340,6 +341,10 @@ void MeshPreview::SetElementFocus(ElementFocus&& focus) noexcept {
 void MeshPreview::SetStaticMeshShown(StaticMeshShown&& shown) noexcept {
     staticMeshShown_ = Move(shown);
     shownStaticMesh_ = {};
+}
+
+void MeshPreview::SetStaticMeshFrame(StaticMeshFrame&& frame) noexcept {
+    staticMeshFrame_ = Move(frame);
 }
 
 void MeshPreview::NotifyStaticMesh() noexcept {

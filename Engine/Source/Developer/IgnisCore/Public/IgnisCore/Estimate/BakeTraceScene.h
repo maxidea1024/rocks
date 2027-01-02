@@ -100,7 +100,8 @@ private:
 
     Result<void> BuildComponents() noexcept;
     Result<void> BuildSurfaces() noexcept;
-    float MeasureDiagonal() const noexcept;
+    // maxDistance_를 정한다. 실패: OutOfMemory.
+    Result<void> MeasureMaxDistance(Allocator& allocator) noexcept;
 
     // 삼각형의 BakeScene::instanceMaterials 번호다. 어느 section에도 없으면 NoSlot이다.
     uint32 SlotOf(uint32 instance, uint32 triangle) const noexcept;

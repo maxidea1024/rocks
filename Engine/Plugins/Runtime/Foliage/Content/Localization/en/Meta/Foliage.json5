@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "Foliage",
   "texts": {
+    "001878ae-189d-f759-73a7-c2d155fab32d": {
+      "source": "Whether plants grow on other foliage.",
+      "context": "rocks::FoliageVolume::allowFoliage Help"
+    },
     "00344ede-df0c-8e20-bf97-3238caa90e15": {
       "source": "Largest random angle instances are pitched away from vertical.",
       "context": "rocks::FoliageType::randomPitchAngle Help"
@@ -44,9 +48,17 @@
       "source": "Draw In Main Pass",
       "context": "rocks::FoliageType::virtualTextureMainPass DisplayName"
     },
+    "08d8d398-6930-1ac7-c088-acc23b0c2295": {
+      "source": "Stiffness",
+      "context": "rocks::FoliageSpringSettings::stiffness DisplayName"
+    },
     "09f32181-3296-93ca-a034-662bf5c3ebf9": {
       "source": "Sort order among translucent primitives. Higher values draw later.",
       "context": "rocks::FoliageType::translucencySortPriority Help"
+    },
+    "09ff1785-55dd-2d94-4e60-3487c09302d8": {
+      "source": "Max Initial Seed Offset",
+      "context": "rocks::FoliageType::maxInitialSeedOffset DisplayName"
     },
     "0baac256-a491-cdb6-c60a-feb993e3ac89": {
       "source": "Range of the X scale. Uniform scaling uses it for every axis.",
@@ -63,6 +75,10 @@
     "100f95fc-5ac4-7191-5eb4-43cfd42509ca": {
       "source": "Actor",
       "context": "rocks::FoliageActorRef::actor DisplayName"
+    },
+    "1090b0fd-2aeb-cc24-bf4f-c808e43b1d8f": {
+      "source": "Foliage Physics",
+      "context": "Category Foliage Physics"
     },
     "10eb17d5-3a1d-6c04-ded7-10733927e713": {
       "source": "Place foliage where the value is at most the threshold instead of at least the threshold.",
@@ -92,6 +108,10 @@
       "source": "Mesh placed by this foliage.",
       "context": "rocks::FoliageTypeStaticMesh::mesh Help"
     },
+    "1709520e-a78a-ff35-2800-fd97c0e0027f": {
+      "source": "Procedural foliage volume to block. Empty blocks every volume.",
+      "context": "rocks::FoliageBlockingVolume::targetVolume Help"
+    },
     "18c86428-92b3-e638-0267-9a878791a45a": {
       "source": "Range of world heights in centimeters that accept instances.",
       "context": "rocks::FoliageType::height Help"
@@ -103,6 +123,10 @@
     "19cd8b2b-b0c1-74b4-70b7-edba0bea59f6": {
       "source": "Tilt instances again to match the surface.",
       "context": "rocks::FoliageType::reapplyAlignToNormal Help"
+    },
+    "1a049171-dc6b-2141-c79c-11e025b45236": {
+      "source": "Whether plants grow on static meshes.",
+      "context": "rocks::FoliageVolume::allowStaticMesh Help"
     },
     "1a3802f2-0061-9c2d-9d3f-e87a4d48cae3": {
       "source": "Bases",
@@ -119,6 +143,10 @@
     "1c83e476-7918-0e39-ab1a-c874f93c8ef0": {
       "source": "Affect Distance Field Lighting",
       "context": "rocks::FoliageType::affectDistanceFieldLighting DisplayName"
+    },
+    "1e94ab96-a255-ee37-14e8-07863206271a": {
+      "source": "Spring Settings",
+      "context": "rocks::InteractiveFoliageActor::springSettings DisplayName"
     },
     "1f034f74-e71d-64a5-39c3-81796bbe3f91": {
       "source": "Z Offset",
@@ -140,6 +168,10 @@
       "source": "Whether games that turn on foliage.discard_on_load leave out this foliage, including its collision.",
       "context": "rocks::FoliageType::enableDiscardOnLoad Help"
     },
+    "24f3937e-8cc1-5b96-edb8-94e7f20b61f1": {
+      "source": "Allow Translucent",
+      "context": "rocks::FoliageVolume::allowTranslucent DisplayName"
+    },
     "25aa3ff5-a5ec-6f47-5f54-fb554481663b": {
       "source": "Foliage Cell",
       "context": "rocks::FoliageCellComponent DisplayName"
@@ -148,6 +180,10 @@
       "source": "Types",
       "context": "rocks::FoliagePaletteActor::types DisplayName"
     },
+    "26b73bcd-c5b8-e387-9888-e4924c5c1e6e": {
+      "source": "Overlap Priority",
+      "context": "rocks::FoliageType::overlapPriority DisplayName"
+    },
     "2a21d539-9d1c-ad7d-ad3c-640e6864c47b": {
       "source": "Collision profile of the instances. Foliage has no collision unless a profile that blocks or overlaps is chosen.",
       "context": "rocks::FoliageType::collisionProfileName Help"
@@ -155,6 +191,10 @@
     "2a338234-3661-0cde-30b6-5910d64fcee7": {
       "source": "Reapply Random Yaw",
       "context": "rocks::FoliageType::reapplyRandomYaw DisplayName"
+    },
+    "2a6cb52d-8572-9fd9-59e1-427e98d6bbda": {
+      "source": "Average Spread Distance",
+      "context": "rocks::FoliageType::averageSpreadDistance DisplayName"
     },
     "2af1eef5-62b4-1b0f-a75a-4a760e6aa4d3": {
       "source": "Size of the cell when it was made. Changing the project setting does not change existing cells.",
@@ -176,9 +216,17 @@
       "source": "Foliage Vertex Color Masks",
       "context": "rocks::FoliageVertexColorMasks DisplayName"
     },
+    "2e5e0713-5da8-023a-e3d2-1775bbc83a03": {
+      "source": "Seed of the forest. The same seed always grows the same forest.",
+      "context": "rocks::FoliageSpawner::randomSeed Help"
+    },
     "2e93a56c-2f03-9852-740a-4d21d3f0f74e": {
       "source": "Render CustomDepth Pass",
       "context": "rocks::FoliageType::renderCustomDepth DisplayName"
+    },
+    "2f46a339-93f0-de2c-08e7-c8561ffd93c9": {
+      "source": "Whether some plants may grow near the border of this volume.",
+      "context": "rocks::FoliageBlockingVolume::useFalloffCurve Help"
     },
     "2f58c131-406b-1471-c2ae-d326a4081eec": {
       "source": "Mesh",
@@ -192,6 +240,10 @@
       "source": "Reapply Align to Normal",
       "context": "rocks::FoliageType::reapplyAlignToNormal DisplayName"
     },
+    "31bf1cad-037d-cabf-b42d-cac4a7468fae": {
+      "source": "Distribution Seed",
+      "context": "rocks::FoliageType::distributionSeed DisplayName"
+    },
     "328029ad-31f9-b917-1bf9-9f138e790109": {
       "source": "Override Materials",
       "context": "rocks::FoliageTypeStaticMesh::overrideMaterials DisplayName"
@@ -199,6 +251,10 @@
     "32bd88af-8076-a9ba-3434-b619a9aa52f9": {
       "source": "Number of rays used to average the normal.",
       "context": "rocks::FoliageType::averageNormalSampleCount Help"
+    },
+    "337a3c4a-0ee9-9bb8-dce2-f0c73b7dcd42": {
+      "source": "Growth",
+      "context": "Category Procedural|Growth"
     },
     "34e3773b-35e1-815b-b4cd-bff62c697551": {
       "source": "Uniform",
@@ -224,9 +280,17 @@
       "source": "Instance Settings",
       "context": "Category Instance Settings"
     },
+    "394db344-c919-f84b-4a94-f79fe3f2b0c7": {
+      "source": "Interactive Foliage Actor",
+      "context": "rocks::InteractiveFoliageActor DisplayName"
+    },
     "3a010f56-5e04-d8b0-c86a-a92121dde3a8": {
       "source": "Choose the scale of instances again.",
       "context": "rocks::FoliageType::reapplyScaling Help"
+    },
+    "3a1d0513-2b62-41a8-9ecf-88271c9d37d4": {
+      "source": "Number of different tiles. More tiles repeat less but take longer to simulate.",
+      "context": "rocks::FoliageSpawner::numUniqueTiles Help"
     },
     "3a88c8a7-bc49-0187-9b5b-de0453b270ff": {
       "source": "Size of the grid cells that store foliage. Keep it equal to the cell size of world streaming, or foliage loads from farther away than it needs to. The streaming grid origin must be a multiple of it. Foliage that is already placed keeps the size it was made with.",
@@ -240,6 +304,10 @@
       "source": "Grid",
       "context": "Category Grid"
     },
+    "3b4e0fcc-1b7e-7620-7a30-fd04c7cfa7c3": {
+      "source": "Custom Primitive Data Index",
+      "context": "rocks::InteractiveFoliageActor::customPrimitiveDataIndex DisplayName"
+    },
     "3f722bea-bd6a-9902-41c5-a14459da5653": {
       "source": "Collision Scale",
       "context": "rocks::FoliageType::collisionScale DisplayName"
@@ -247,6 +315,10 @@
     "4086489f-2e4d-5bc2-686f-371da7d625d9": {
       "source": "Scale X",
       "context": "rocks::FoliageType::scaleX DisplayName"
+    },
+    "42917a46-a9ef-ce1c-78ba-9bdd6d0b5ca5": {
+      "source": "Scale of a new plant and of a fully grown plant.",
+      "context": "rocks::FoliageType::proceduralScale Help"
     },
     "43326838-8ded-8f60-2661-625c296941fe": {
       "source": "Whether the instances receive decals.",
@@ -264,13 +336,25 @@
       "source": "Collision Presets",
       "context": "rocks::FoliageType::collisionProfileName DisplayName"
     },
+    "45515d9f-50d6-4bae-3cce-6139dc4554cb": {
+      "source": "Chance to keep an instance over its distance from the center of this volume. 0 to 1 on both axes.",
+      "context": "rocks::FoliageBlockingVolume::falloffCurve Help"
+    },
     "4765840f-769a-3796-c335-28c106c24b33": {
       "source": "Material overrides of the mesh. An empty entry keeps the material of the mesh.",
       "context": "rocks::FoliageTypeStaticMesh::overrideMaterials Help"
     },
+    "48e65aea-3be2-da9c-926e-5cab26613df0": {
+      "source": "Seeds Per Step",
+      "context": "rocks::FoliageType::seedsPerStep DisplayName"
+    },
     "4b577676-7f56-3d70-f5f0-250aa580c871": {
       "source": "Largest angle instances are tilted. 0 does not limit the angle.",
       "context": "rocks::FoliageType::alignMaxAngle Help"
+    },
+    "4bd51258-28de-7827-7f82-93c2ce63302a": {
+      "source": "Foliage Spring Settings",
+      "context": "rocks::FoliageSpringSettings DisplayName"
     },
     "4d6183d7-32dc-a1dd-25cd-95556a22a677": {
       "source": "Vertex color value needed to place foliage.",
@@ -280,13 +364,37 @@
       "source": "Average the surface normal over the base of the instance. This traces more rays.",
       "context": "rocks::FoliageType::averageNormal Help"
     },
+    "4e0dfa85-f4db-5855-6824-252371daeb73": {
+      "source": "Max Touch Impulse",
+      "context": "rocks::FoliageSpringSettings::maxTouchImpulse DisplayName"
+    },
+    "4e19f763-a7b4-2470-16f3-3325ed6a075b": {
+      "source": "Procedural Foliage Volume",
+      "context": "rocks::FoliageVolume DisplayName"
+    },
+    "4e3d6d07-c760-2735-3a6d-0c40036fe00a": {
+      "source": "Spawns in Shade",
+      "context": "rocks::FoliageType::spawnsInShade DisplayName"
+    },
     "4e9e3561-5512-b0cd-02a1-e70b284c4ab6": {
       "source": "Minimum Inclusion Layer Weight",
       "context": "rocks::FoliageType::minimumLayerWeight DisplayName"
     },
+    "4ee37c96-cdad-42ec-17ff-ad2e01dc7dfe": {
+      "source": "Chooses where the first seeds fall. Types with the same value start close to each other.",
+      "context": "rocks::FoliageType::distributionSeed Help"
+    },
     "4ee3ab36-7636-100f-c62c-efa4bf80fbd8": {
       "source": "Align Max Angle",
       "context": "rocks::FoliageType::alignMaxAngle DisplayName"
+    },
+    "4fbc6cb7-d39a-c904-9d3c-e43cc1df4b8f": {
+      "source": "Follow Terrain",
+      "context": "rocks::FoliageSettings::followTerrain DisplayName"
+    },
+    "5060f151-b354-e75f-82cf-6c46bb4df039": {
+      "source": "Collision Radius",
+      "context": "rocks::FoliageType::collisionRadius DisplayName"
     },
     "50d51b07-50eb-8fa2-a899-790883027d64": {
       "source": "Enable Discard on Load",
@@ -295,6 +403,10 @@
     "513eb42e-ae01-3790-ded3-caedef1a4e2b": {
       "source": "Visible in reflection captures.",
       "context": "rocks::FoliageType::visibleInReflectionCaptures Help"
+    },
+    "52bb66fe-8cda-070f-e4ed-6c5cbb11496f": {
+      "source": "How strongly actors that walk through bend the foliage.",
+      "context": "rocks::FoliageSpringSettings::touchImpulseScale Help"
     },
     "53361014-6a8e-6274-fd57-3bf6e3eb56a7": {
       "source": "Add or remove the random yaw of instances.",
@@ -312,6 +424,14 @@
       "source": "Number of the lowest detail mips the instances are not drawn into.",
       "context": "rocks::FoliageType::virtualTextureCullMips Help"
     },
+    "56eafe26-09f3-666b-c2f8-7e55510ff479": {
+      "source": "Num Steps",
+      "context": "rocks::FoliageType::numSteps DisplayName"
+    },
+    "57a3ca28-72cb-9178-0cf7-2aa209e8e7c9": {
+      "source": "Touch Impulse Scale",
+      "context": "rocks::FoliageSpringSettings::touchImpulseScale DisplayName"
+    },
     "59866e88-5d81-b62a-e9af-9c57b829f7ca": {
       "source": "Piece Materials",
       "context": "rocks::FoliageTypeActor::pieceMaterials DisplayName"
@@ -320,9 +440,21 @@
       "source": "Align to Normal",
       "context": "rocks::FoliageType::alignToNormal DisplayName"
     },
+    "5a31c0ec-ff87-d68a-5902-98cdb8302490": {
+      "source": "Whether plants grow on terrain.",
+      "context": "rocks::FoliageVolume::allowTerrain Help"
+    },
+    "5a7b4f55-20b9-f4e8-277d-95dbfdf849d8": {
+      "source": "Procedural Foliage",
+      "context": "Category Procedural Foliage"
+    },
     "5a882e8e-0a82-980d-dfb6-43e61ee3cc70": {
       "source": "Static Mesh Only",
       "context": "rocks::FoliageTypeActor::staticMeshOnly DisplayName"
+    },
+    "5ac0d645-4c7f-22b2-80a1-f7dd726190e6": {
+      "source": "Procedural Scale",
+      "context": "rocks::FoliageType::proceduralScale DisplayName"
     },
     "5bcbb1c5-f707-756e-db2a-3021cbb2fe71": {
       "source": "Virtual Texture Skip Mips",
@@ -339,6 +471,10 @@
     "5f95eb65-6ee8-d77e-22d1-8ea591d13bed": {
       "source": "Draw the instances into the custom depth buffer.",
       "context": "rocks::FoliageType::renderCustomDepth Help"
+    },
+    "5fa91fc2-3e5c-da6d-bbec-e6ee518d105f": {
+      "source": "Use Falloff Curve",
+      "context": "rocks::FoliageType::useFalloffCurve DisplayName"
     },
     "60c6dfd0-8908-4008-5730-16ce541ac0da": {
       "source": "Reapply Height",
@@ -360,6 +496,30 @@
       "source": "Foliage",
       "context": "Category Foliage"
     },
+    "63bb006f-04c3-0735-7cd8-7b4f773c77ae": {
+      "source": "Side of the square tiles that are simulated and laid out side by side.",
+      "context": "rocks::FoliageSpawner::tileSize Help"
+    },
+    "65726a68-46cb-3b79-298c-5f6d3cc283b4": {
+      "source": "Allow Foliage",
+      "context": "rocks::FoliageVolume::allowFoliage DisplayName"
+    },
+    "67b1c9ba-0506-2dfc-fcdc-b204df2849b7": {
+      "source": "Age where a plant stops growing.",
+      "context": "rocks::FoliageType::maxAge Help"
+    },
+    "68301d05-c255-7c0e-e921-41c511119c50": {
+      "source": "Foliage types that grow in this forest.",
+      "context": "rocks::FoliageSpawner::foliageTypes Help"
+    },
+    "68e58c7b-0f5e-78fa-859e-1e10c92acdf1": {
+      "source": "Max Damage Impulse",
+      "context": "rocks::FoliageSpringSettings::maxDamageImpulse DisplayName"
+    },
+    "69098307-afe4-1afd-c87d-b5ab7ec5b73e": {
+      "source": "Collision",
+      "context": "Category Procedural|Collision"
+    },
     "692f0dc8-4e87-190b-999d-112fdaf4cfc1": {
       "source": "Range of the Z scale.",
       "context": "rocks::FoliageType::scaleZ Help"
@@ -371,6 +531,10 @@
     "6a71aff5-8a4b-95c1-e67a-dfa1bd844668": {
       "source": "Density / 1Kuu",
       "context": "rocks::FoliageType::density DisplayName"
+    },
+    "6aa9be2b-194b-f929-ce76-089cacc1c474": {
+      "source": "Random Seed",
+      "context": "rocks::FoliageSpawner::randomSeed DisplayName"
     },
     "6abc5125-6e24-24bc-34da-f3933ae70553": {
       "source": "Stencil bits written with custom depth.",
@@ -395,6 +559,10 @@
     "6f66cb57-37d3-6fa3-c451-b2d71d39ae0c": {
       "source": "Override Single Instance Radius",
       "context": "rocks::FoliageType::overrideSingleInstanceRadius DisplayName"
+    },
+    "7033c9e3-0131-5fac-7df2-2259aa07c6ce": {
+      "source": "Capsule",
+      "context": "rocks::InteractiveFoliageActor::capsule DisplayName"
     },
     "71068874-8a75-4995-70ef-7a04910e6f8b": {
       "source": "Custom Depth Stencil Write Mask",
@@ -436,6 +604,10 @@
       "source": "Tilt instances to match the surface. Without Random Yaw the X axis points down the slope.",
       "context": "rocks::FoliageType::alignToNormal Help"
     },
+    "7afda3aa-7fd0-63d8-9073-3a7c9d268dbb": {
+      "source": "Target Volume",
+      "context": "rocks::FoliageBlockingVolume::targetVolume DisplayName"
+    },
     "7b631d1f-8135-a7e7-0b88-5d8b80994ecb": {
       "source": "Start Cull Distance",
       "context": "rocks::FoliageType::startCullDistance DisplayName"
@@ -472,9 +644,21 @@
       "source": "Enable Cull Distance Scaling",
       "context": "rocks::FoliageType::enableCullDistanceScaling DisplayName"
     },
+    "8197a40a-547d-ecb0-cb23-644018f1fba5": {
+      "source": "Can Grow in Shade",
+      "context": "rocks::FoliageType::canGrowInShade DisplayName"
+    },
+    "82b25266-d0d0-5c24-1d2d-b607ca4c7e04": {
+      "source": "Seeds start with an age between 0 and this value.",
+      "context": "rocks::FoliageType::maxInitialAge Help"
+    },
     "84ea9c13-bb08-37ab-a887-6e3c06e5f64d": {
       "source": "Values above 1 add instances and values below 1 remove instances.",
       "context": "rocks::FoliageType::densityAdjustmentFactor Help"
+    },
+    "86f840a0-f402-8e15-ff6c-7dd36c964a36": {
+      "source": "Clustering",
+      "context": "Category Procedural|Clustering"
     },
     "873e0bc9-ad93-7f8e-7c33-21ecb7c8a87f": {
       "source": "Reapply Collision with World",
@@ -483,6 +667,10 @@
     "8826652e-90f6-d45f-7e39-2f1420ae2f8a": {
       "source": "Whether foliage.density_scale removes some of the instances. Use it for small foliage that does not matter to the game. Foliage with collision or with Navigable Geometry set to Always is never removed.",
       "context": "rocks::FoliageType::enableDensityScaling Help"
+    },
+    "889dc50c-f03e-9d31-ade0-0972016307f3": {
+      "source": "Whether to draw the borders of the simulated tiles.",
+      "context": "rocks::FoliageVolume::showDebugTiles Help"
     },
     "89acaf40-53d1-4b30-528c-1857417d604b": {
       "source": "Remember the component each actor was placed on, so the actors move with it in the editor.",
@@ -500,6 +688,14 @@
       "source": "Foliage",
       "context": "rocks::FoliageCellActor::foliage DisplayName"
     },
+    "8bd46088-61b8-9a95-550c-b72184e6e9c6": {
+      "source": "Number of times the plants age and spread seeds.",
+      "context": "rocks::FoliageType::numSteps Help"
+    },
+    "8c5216f4-a621-be04-8a62-ebc1f5a6b340": {
+      "source": "When two plants overlap, the one with the higher priority stays. With equal priorities the older one stays.",
+      "context": "rocks::FoliageType::overlapPriority Help"
+    },
     "8d53d5b4-be6b-e788-af43-fd42b1e9cae9": {
       "source": "Scaling",
       "context": "rocks::FoliageType::scaling DisplayName"
@@ -515,6 +711,18 @@
     "910f73fa-93db-0660-bce8-86bf04cc0b62": {
       "source": "Reapply Scale Z",
       "context": "rocks::FoliageType::reapplyScaleZ DisplayName"
+    },
+    "91b13c63-7bcb-975e-56fc-5f7f25ebb970": {
+      "source": "Max Initial Age",
+      "context": "rocks::FoliageType::maxInitialAge DisplayName"
+    },
+    "91e100b5-1b0a-ba29-8b9e-562284f82fbd": {
+      "source": "Procedural Foliage Blocking Volume",
+      "context": "rocks::FoliageBlockingVolume DisplayName"
+    },
+    "91edd75a-af0c-5822-15be-91134cd740af": {
+      "source": "Whether this type grows in the shade of other foliage.",
+      "context": "rocks::FoliageType::canGrowInShade Help"
     },
     "920badf6-a553-0abc-4384-591c4e070b27": {
       "source": "How the scale of the three axes is chosen.",
@@ -540,13 +748,41 @@
       "source": "Cell",
       "context": "rocks::FoliageCellActor::cell DisplayName"
     },
+    "98aad1e6-4230-a160-e654-8711ce3dbad1": {
+      "source": "Radius other foliage may not grow in. It grows with the plant.",
+      "context": "rocks::FoliageType::collisionRadius Help"
+    },
+    "98c696cb-ac92-8bb2-c1ec-e7af00b500cf": {
+      "source": "Use Falloff Curve",
+      "context": "rocks::FoliageBlockingVolume::useFalloffCurve DisplayName"
+    },
     "99b9bd4d-6f68-50f7-24c7-4e4eae5e6967": {
       "source": "Reapply Radius",
       "context": "rocks::FoliageType::reapplyRadius DisplayName"
     },
+    "9a06ab01-73b6-846c-069a-5a0054eaba39": {
+      "source": "Damping",
+      "context": "rocks::FoliageSpringSettings::damping DisplayName"
+    },
+    "9a46099b-4d9f-ea69-fcb2-945c58ef80d6": {
+      "source": "Foliage Volume Box",
+      "context": "rocks::FoliageVolumeBox DisplayName"
+    },
+    "9abb31cf-0f8e-ca4f-0567-abf5e28acbd8": {
+      "source": "Falloff",
+      "context": "Category Procedural|Falloff"
+    },
     "9bd6af81-aa60-3120-e255-34089aa6bea0": {
       "source": "Whether the instances may move. Static instances are the cheapest.",
       "context": "rocks::FoliageType::mobility Help"
+    },
+    "9d6f0bc6-50f4-d266-b601-8ed0474d5d29": {
+      "source": "Interactive Foliage",
+      "context": "rocks::InteractiveFoliageComponent DisplayName"
+    },
+    "9da9c54d-5032-b573-31a1-99c6a3704c67": {
+      "source": "Spawner",
+      "context": "rocks::FoliageVolume::spawner DisplayName"
     },
     "9e032d4c-6e03-f829-fc7e-5e8915bc9b53": {
       "source": "Piece",
@@ -604,9 +840,21 @@
       "source": "Foliage Actor Ref",
       "context": "rocks::FoliageActorRef DisplayName"
     },
+    "a8e80a71-4f09-bdad-84b3-524cd55fedde": {
+      "source": "Average distance between a plant and its seeds, added to the distance where the two would touch when grown.",
+      "context": "rocks::FoliageType::averageSpreadDistance Help"
+    },
+    "a9922247-f7d5-7f61-bb15-2db5a51c1d32": {
+      "source": "How quickly the foliage stops swinging.",
+      "context": "rocks::FoliageSpringSettings::damping Help"
+    },
     "aa8cd82c-e17a-10cd-86cf-510e7237e8b9": {
       "source": "Reapply Scaling",
       "context": "rocks::FoliageType::reapplyScaling DisplayName"
+    },
+    "acaecaa8-2cfb-c49a-158b-1fcc1936954e": {
+      "source": "Keep foliage on the terrain when the terrain is sculpted: the plants move with the ground and are removed where a hole is painted. The changes are part of the same undo step.",
+      "context": "rocks::FoliageSettings::followTerrain Help"
     },
     "ae32147b-5360-ddd2-79b5-4a95334d5036": {
       "source": "Collision",
@@ -620,6 +868,14 @@
       "source": "Actor Class",
       "context": "rocks::FoliageTypeActor::actorClass DisplayName"
     },
+    "af67a890-a2df-92fd-4d19-8c9b1c80288d": {
+      "source": "Num Unique Tiles",
+      "context": "rocks::FoliageSpawner::numUniqueTiles DisplayName"
+    },
+    "afab0d51-714f-030b-01b0-b231bdfdbd16": {
+      "source": "Whether plants grow on translucent surfaces.",
+      "context": "rocks::FoliageVolume::allowTranslucent Help"
+    },
     "afb84f24-66fa-77f6-1356-5b0ed9960592": {
       "source": "Lock XY",
       "context": "rocks::FoliageScaling::LockXY DisplayName"
@@ -632,9 +888,21 @@
       "source": "Contact Shadow",
       "context": "rocks::FoliageType::castContactShadow DisplayName"
     },
+    "b0d52473-e84b-78b9-5f8d-08c9a6bfa661": {
+      "source": "Whether fewer instances are placed away from the center of the volume.",
+      "context": "rocks::FoliageType::useFalloffCurve Help"
+    },
     "b1b7cad6-59ae-ff23-dd63-bd20023c70e6": {
       "source": "Smallest distance between two instances.",
       "context": "rocks::FoliageType::radius Help"
+    },
+    "b2262a91-26a6-8cbc-909c-ae7e5cfcb42f": {
+      "source": "Procedural",
+      "context": "Category Procedural"
+    },
+    "b384d26a-4f98-e602-caf4-2410fde94fd4": {
+      "source": "How strongly the foliage is pulled back to its rest position.",
+      "context": "rocks::FoliageSpringSettings::stiffness Help"
     },
     "b38c9e56-84cd-3eb5-8216-a96cdf5c2f2a": {
       "source": "World Position Offset Disable Distance",
@@ -648,6 +916,10 @@
       "source": "Cast Dynamic Shadow",
       "context": "rocks::FoliageType::castDynamicShadow DisplayName"
     },
+    "b58a1a62-90d2-e3f6-68f0-fd101d586f97": {
+      "source": "Allow Static Mesh",
+      "context": "rocks::FoliageVolume::allowStaticMesh DisplayName"
+    },
     "b5e1ad3b-bcea-ae81-e5b4-b57aab20be05": {
       "source": "Foliage Actor Piece",
       "context": "rocks::FoliageActorPiece DisplayName"
@@ -655,6 +927,10 @@
     "b6ce0d28-0d9e-c7e3-4936-9dbc76c6a696": {
       "source": "Density Adjustment Factor",
       "context": "rocks::FoliageType::densityAdjustmentFactor DisplayName"
+    },
+    "b868544d-4cd2-933d-972d-f05030d9587b": {
+      "source": "Show Debug Tiles",
+      "context": "rocks::FoliageVolume::showDebugTiles DisplayName"
     },
     "b9eedf8d-4042-d674-b09d-e9b950b66387": {
       "source": "Height",
@@ -675,6 +951,10 @@
     "bf44ad73-df86-1388-282c-dde878a7e0fb": {
       "source": "Reapply",
       "context": "Category Reapply"
+    },
+    "bfa074e0-a55d-f3e2-be9c-7a09a518c324": {
+      "source": "Foliage Spawner",
+      "context": "rocks::FoliageSpawner DisplayName"
     },
     "bfb9d9a4-d45b-8045-0ac8-e9d9ec2636db": {
       "source": "Average Normal Sample Count",
@@ -700,17 +980,37 @@
       "source": "Scale Z",
       "context": "rocks::FoliageType::scaleZ DisplayName"
     },
+    "c2b4f8b6-5dda-b98e-3d66-2d16745e3e1b": {
+      "source": "Largest distance the first seeds are moved from the place the distribution seed gives.",
+      "context": "rocks::FoliageType::maxInitialSeedOffset Help"
+    },
     "c5849228-cf52-36c8-e964-141149c84506": {
       "source": "Foliage Type Static Mesh",
       "context": "rocks::FoliageTypeStaticMesh DisplayName"
+    },
+    "c5e8f9da-3369-042c-69f7-7cc4ddc47b70": {
+      "source": "Shade Radius",
+      "context": "rocks::FoliageType::shadeRadius DisplayName"
     },
     "c61c992c-3377-9ccf-d438-02673cdbb354": {
       "source": "Whether foliage.cull_distance_scale changes the cull distances.",
       "context": "rocks::FoliageType::enableCullDistanceScaling Help"
     },
+    "c6387ae3-6bda-2d59-213c-82ecd9cec498": {
+      "source": "Chance to keep an instance over its distance from the center of the volume. 0 to 1 on both axes.",
+      "context": "rocks::FoliageType::falloffCurve Help"
+    },
+    "c6e057c9-f4b0-ea5b-6427-dd7736295df1": {
+      "source": "Tile Size",
+      "context": "rocks::FoliageSpawner::tileSize DisplayName"
+    },
     "c73ddd08-be76-c1c6-a16d-a8f19af05d54": {
       "source": "Foliage Vertex Color Mask",
       "context": "rocks::FoliageVertexColorMask DisplayName"
+    },
+    "c882f87c-80ec-4ec9-29e6-e3cbb01c63f6": {
+      "source": "Box",
+      "context": "rocks::FoliageVolume::box_ DisplayName"
     },
     "c8ebb99c-631f-5330-3dc8-dfe6b893f48d": {
       "source": "Whether this channel limits where foliage is placed.",
@@ -720,6 +1020,10 @@
       "source": "Choose the random pitch of instances again.",
       "context": "rocks::FoliageType::reapplyRandomPitchAngle Help"
     },
+    "c9c78ebe-b34d-0197-7e8e-6616d22bd1a3": {
+      "source": "Radius of the shade. Foliage that cannot grow in shade may not grow in it. It grows with the plant.",
+      "context": "rocks::FoliageType::shadeRadius Help"
+    },
     "cb08e765-a769-1b86-30b3-4e7d75350935": {
       "source": "Choose the Z scale again.",
       "context": "rocks::FoliageType::reapplyScaleZ Help"
@@ -727,6 +1031,10 @@
     "cc0559e4-7e80-b5f3-af79-d391b440bb21": {
       "source": "Limits placement on static meshes to areas with certain vertex colors.",
       "context": "rocks::FoliageType::vertexColorMasks Help"
+    },
+    "cc5e9dbc-fbbb-62d6-fe3c-2d3da67e9655": {
+      "source": "Editing",
+      "context": "Category Editing"
     },
     "cd44ed67-877c-42ef-9421-429b841454dc": {
       "source": "Exclusion Terrain Layers",
@@ -740,9 +1048,17 @@
       "source": "Scale of the bounds of the instance in the overlap check.",
       "context": "rocks::FoliageType::collisionScale Help"
     },
+    "cf30583e-82d8-1a0a-e770-9e7e538d9868": {
+      "source": "Procedural foliage spawner that decides what grows in this volume.",
+      "context": "rocks::FoliageVolume::spawner Help"
+    },
     "cf6d6150-1ab3-92ce-6fc4-3616093091f0": {
       "source": "Reapply Ground Slope",
       "context": "rocks::FoliageType::reapplyGroundSlope DisplayName"
+    },
+    "cfbfc499-eff0-f143-3f52-c3d5beb6dbab": {
+      "source": "Spread Variance",
+      "context": "rocks::FoliageType::spreadVariance DisplayName"
     },
     "cff1e3ea-ef2b-d739-7037-edc38a5bb0d2": {
       "source": "Foliage Instanced Static Mesh",
@@ -752,6 +1068,10 @@
       "source": "Types",
       "context": "rocks::FoliageCellComponent::types_ DisplayName"
     },
+    "d19a4b4a-948b-24e7-8287-556982416600": {
+      "source": "Largest force one hit applies.",
+      "context": "rocks::FoliageSpringSettings::maxDamageImpulse Help"
+    },
     "d4f5ebf8-0f96-2038-4c0b-d4f256c883ed": {
       "source": "Foliage Type Actor",
       "context": "rocks::FoliageTypeActor DisplayName"
@@ -760,9 +1080,17 @@
       "source": "Reapply Scale Y",
       "context": "rocks::FoliageType::reapplyScaleY DisplayName"
     },
+    "d5a31a10-58df-7749-4d73-1a3d63d5a338": {
+      "source": "Damage Impulse Scale",
+      "context": "rocks::FoliageSpringSettings::damageImpulseScale DisplayName"
+    },
     "d5f75a32-7bbc-f59c-5888-e3ca66d7842f": {
       "source": "Collision with World",
       "context": "rocks::FoliageType::collisionWithWorld DisplayName"
+    },
+    "d89871d2-02c4-3b6d-1343-44bbb2ab1762": {
+      "source": "How strongly damage bends the foliage.",
+      "context": "rocks::FoliageSpringSettings::damageImpulseScale Help"
     },
     "d9978479-bb0b-8190-8fd1-a2adc5d1b576": {
       "source": "When the instances are part of the navigation mesh. Always also adds foliage without collision, so that paths go around it.",
@@ -772,6 +1100,22 @@
       "source": "Cast shadows from both faces of each triangle. Use it for leaves made of single planes.",
       "context": "rocks::FoliageType::castShadowAsTwoSided Help"
     },
+    "dd1eba70-8716-6153-550a-4ac0c18c08a7": {
+      "source": "Number of seeds each plant spreads in a step.",
+      "context": "rocks::FoliageType::seedsPerStep Help"
+    },
+    "dd855a4c-9081-e162-718d-bb4d23d6531f": {
+      "source": "Falloff Curve",
+      "context": "rocks::FoliageBlockingVolume::falloffCurve DisplayName"
+    },
+    "ddc221d3-11fc-194b-0417-0335bc35f85e": {
+      "source": "Foliage Types",
+      "context": "rocks::FoliageSpawner::foliageTypes DisplayName"
+    },
+    "debf1195-6a1a-f99e-0b9d-7e4f8b210b39": {
+      "source": "Density of the first seeds. The squared value is the number of seeds per 10 m x 10 m.",
+      "context": "rocks::FoliageType::initialSeedDensity Help"
+    },
     "dfae3a14-ace6-ac45-c48f-ca39b7413851": {
       "source": "Foliage",
       "context": "rocks::FoliageSettings DisplayName"
@@ -780,6 +1124,26 @@
       "source": "Choose the X scale again.",
       "context": "rocks::FoliageType::reapplyScaleX Help"
     },
+    "e323b66c-d507-4a82-d7aa-c931d20b65c5": {
+      "source": "Stiffness Quadratic",
+      "context": "rocks::FoliageSpringSettings::stiffnessQuadratic DisplayName"
+    },
+    "e5086fac-ade9-0880-913d-9931496fdbae": {
+      "source": "Largest sum of all forces.",
+      "context": "rocks::FoliageSpringSettings::maxForce Help"
+    },
+    "e658ee45-4ed2-c825-c8e2-5c0cbc3d48c9": {
+      "source": "Falloff",
+      "context": "Category Procedural Foliage|Falloff"
+    },
+    "e7752c35-e8a8-c103-7dfa-76e70c27cce9": {
+      "source": "Falloff Curve",
+      "context": "rocks::FoliageType::falloffCurve DisplayName"
+    },
+    "e7a9a45f-b960-a92b-ca20-260f71e6d1b7": {
+      "source": "Initial Seed Density",
+      "context": "rocks::FoliageType::initialSeedDensity DisplayName"
+    },
     "ea757a61-9bc8-5ed6-b44e-985b790c7b6e": {
       "source": "Average Normal Single Component",
       "context": "rocks::FoliageType::averageNormalSingleComponent DisplayName"
@@ -787,6 +1151,22 @@
     "ebe364c9-3dfd-02f7-37e9-8ea6eab17230": {
       "source": "CustomDepth Stencil Value",
       "context": "rocks::FoliageType::customDepthStencilValue DisplayName"
+    },
+    "ec7253ee-8b4f-e32e-115a-5aa283ba949c": {
+      "source": "Scale over the age of the plant. 0 to 1 on both axes.",
+      "context": "rocks::FoliageType::scaleCurve Help"
+    },
+    "ec955c07-7fc7-cdf8-0f6c-9267d8ae9fb2": {
+      "source": "Allow Terrain",
+      "context": "rocks::FoliageVolume::allowTerrain DisplayName"
+    },
+    "ec957a0d-668f-e282-43e0-d4ab4608105f": {
+      "source": "Procedural Foliage Spawner",
+      "context": "Category Procedural Foliage Spawner"
+    },
+    "ecdfeb72-0ef2-3064-dab4-32a1f5d7cbee": {
+      "source": "How much the distance between a plant and its seeds varies.",
+      "context": "rocks::FoliageType::spreadVariance Help"
     },
     "ecfbb221-1ba1-6823-7186-f93c6f26736a": {
       "source": "Remove instances the terrain layers do not accept.",
@@ -804,6 +1184,14 @@
       "source": "Body Settings",
       "context": "rocks::FoliageType::bodySettings DisplayName"
     },
+    "ef847b2e-b7d0-9f47-4d45-eb1ec142146a": {
+      "source": "Whether the first seeds fall in the shade of the types that need light. Those types are simulated first.",
+      "context": "rocks::FoliageType::spawnsInShade Help"
+    },
+    "f051db5c-54c9-e718-a8e3-ef4eed2648af": {
+      "source": "Largest force one touching actor applies.",
+      "context": "rocks::FoliageSpringSettings::maxTouchImpulse Help"
+    },
     "f094e8b7-2528-725e-372e-5817efe7109b": {
       "source": "Contribute to distance field lighting and shadows.",
       "context": "rocks::FoliageType::affectDistanceFieldLighting Help"
@@ -812,9 +1200,21 @@
       "source": "Red",
       "context": "rocks::FoliageVertexColorMasks::red DisplayName"
     },
+    "f112ca41-80eb-880d-4436-80f47dbe644b": {
+      "source": "Additional pull that grows with the square of the distance. It limits how far strong forces bend the foliage.",
+      "context": "rocks::FoliageSpringSettings::stiffnessQuadratic Help"
+    },
+    "f1d2764e-e6aa-682f-61d9-d16f9187d48e": {
+      "source": "Box",
+      "context": "rocks::FoliageBlockingVolume::box_ DisplayName"
+    },
     "f33a4466-00f1-b9a9-1ad2-26d473be899f": {
       "source": "Alpha",
       "context": "rocks::FoliageVertexColorMasks::alpha DisplayName"
+    },
+    "f428fbc8-e71c-86b3-f67c-ae418bc88a93": {
+      "source": "First of the four custom primitive data values that tell the material how the foliage bends: the rotation axis and the angle in turns.",
+      "context": "rocks::InteractiveFoliageActor::customPrimitiveDataIndex Help"
     },
     "f4fc63d6-9115-3cc6-46a0-255f5a95cb4f": {
       "source": "Distance beyond which instances are not drawn. 0 draws them at any distance.",
@@ -828,9 +1228,25 @@
       "source": "Affect Dynamic Indirect Lighting",
       "context": "rocks::FoliageType::affectDynamicIndirectLighting DisplayName"
     },
+    "f8d7c501-3d3a-42fa-8059-ec29b6076f7a": {
+      "source": "Scale Curve",
+      "context": "rocks::FoliageType::scaleCurve DisplayName"
+    },
     "fb900fe5-cee3-0e95-726b-122fe541b132": {
       "source": "Minimum Exclusion Layer Weight",
       "context": "rocks::FoliageType::minimumExclusionLayerWeight DisplayName"
+    },
+    "fbd146cd-0216-111b-84a9-bd548aa11169": {
+      "source": "Volumes",
+      "context": "rocks::FoliageCellComponent::volumes_ DisplayName"
+    },
+    "fc31ae5d-cb72-c874-1629-2442b3f81a27": {
+      "source": "Max Force",
+      "context": "rocks::FoliageSpringSettings::maxForce DisplayName"
+    },
+    "fdb8d1d4-14ac-32a6-c961-f41e73d08331": {
+      "source": "Max Age",
+      "context": "rocks::FoliageType::maxAge DisplayName"
     },
     "ff275202-b889-2dc4-47be-4971d32f84c7": {
       "source": "End Cull Distance",

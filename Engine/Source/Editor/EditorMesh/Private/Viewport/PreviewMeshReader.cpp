@@ -5,10 +5,10 @@
 #include "PreviewMeshReader.h"
 
 #include "../Preview/MeshPreview.h"
+#include "MeshUvChannels.h"
 
 #include <AssetRuntime/Package.h>
 #include <Core/Math/Shapes.h>
-#include <GraphicsTypes/VertexFormat.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
@@ -29,18 +29,6 @@ namespace rocks::editor {
 namespace preview_mesh_reader_file {
 
 namespace {
-
-uint32 CountUvChannels(const StaticMeshRenderLod& lod) noexcept {
-    uint32 channels = 0;
-    for (const MeshRenderStream& stream : lod.texCoords) {
-        const auto format = graphics::VertexFormatFromNumber(stream.vertexFormat);
-        const bool pair = format && (format.Value() == graphics::VertexFormat::Half4 ||
-                                     format.Value() == graphics::VertexFormat::Float4);
-        channels += pair ? 2 : 1;
-    }
-
-    return channels;
-}
 
 uint32 CountTriangles(const StaticMeshRenderLod& lod) noexcept {
     uint32 triangles = 0;
@@ -143,7 +131,7 @@ Optional<MeshDrawInfo> PreviewMeshReader::Info() const noexcept {
                                 .lodCount = static_cast<uint32>(lods.Size()),
                                 .vertexCount = lod.vertexCount,
                                 .triangleCount = CountTriangles(lod),
-                                .uvChannels = CountUvChannels(lod),
+                                .uvChannels = CountRenderUvChannels(lod),
                                 .bounds = bounds.box,
                                 .boundsRadius = bounds.sphereRadius,
                                 .polyte = ReadPolyte(mesh.value.polyte),

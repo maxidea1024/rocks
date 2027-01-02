@@ -8,6 +8,7 @@
 
 #include "../Scene/BakeImportanceBox.h"
 #include "../Scene/BakeLightBounds.h"
+#include "../Scene/BakeMeshBoxes.h"
 #include "../Shadow/BakeDepthProjection.h"
 
 namespace rocks::ignis {
@@ -68,20 +69,14 @@ ErrorCode AppendShadowUnits(const BakeScene& scene, Array<BakeWorkUnit>& units) 
         return ErrorCode::None;
     }
 
-    // 메시 하나를 여러 인스턴스가 쓰므로 지역 상자는 한 번만 잰다.
-    Array<BakeBox> boxes(units.GetAllocator());
-    if (!boxes.TryResize(scene.meshes.Size())) {
-        return ErrorCode::OutOfMemory;
+    BakeMeshBoxes boxes(scene, units.GetAllocator());
+    if (const ErrorCode error = boxes.Prepare(); error != ErrorCode::None) {
+        return error;
     }
 
     for (usize index = 0; index < scene.allocations.Size(); ++index) {
         const BakeInstance& instance = scene.instances[scene.allocations[index].instance];
-        BakeBox& local = boxes[instance.mesh];
-        if (local.isEmpty) {
-            local = BakeMeshBox(scene.meshes[instance.mesh]);
-        }
-
-        if (!IsReachedByChannel(scene, TransformBakeBox(instance.localToWorld, local))) {
+        if (!IsReachedByChannel(scene, boxes.InstanceBox(instance))) {
             continue;
         }
 
@@ -108,7 +103,13 @@ ErrorCode AppendDepthMapUnits(const BakeScene& scene, Array<BakeWorkUnit>& units
         }
 
         if (light.type == BakeLightType::Directional && !importance.HasValue()) {
-            importance.Emplace(BakeImportanceBox(scene));
+            BakeBox box;
+            if (const ErrorCode error = MeasureBakeImportanceBox(scene, units.GetAllocator(), box);
+                error != ErrorCode::None) {
+                return error;
+            }
+
+            importance.Emplace(box);
         }
 
         const BakeDepthProjection projection(light, importance.HasValue() ? importance.Value()

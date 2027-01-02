@@ -325,6 +325,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HapticCueElement::attenuation",
+      "id": "688d3df4e00c4b188a6c09981e94c3d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HapticCueElement::effect",
       "id": "0169a3b21045418fbb68ad6e5d914fba",
       "aliases": [],
@@ -339,8 +346,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HapticCueElement::playInWorld",
+      "id": "b2c8c5743b054e579500f16ddf3849f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HapticCueElement::playbackTag",
       "id": "45bc600ce1d945a99b057facd27b2e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticCueElement::worldIntensity",
+      "id": "6d627c7da5de49f9aa039dac4864fd33",
       "aliases": [],
       "retired": false
     },
