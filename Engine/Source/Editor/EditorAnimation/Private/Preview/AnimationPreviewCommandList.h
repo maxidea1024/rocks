@@ -47,4 +47,10 @@ MakeAnimationPreviewCommandList(Allocator& allocator, const SharedPtr<ui::Comman
                                 const ui::BindingManager& bindings,
                                 const AnimationPreviewCommandListDesc& desc) noexcept;
 
+// set을 함께 쥐는 빈 명령 목록이다. CommandList는 셋을 참조로만 쥐므로, 창보다 오래 살 수 있는
+// 목록은 이렇게 만든다. 오류: set이 null InvalidArgument, 할당 실패.
+Result<SharedPtr<ui::CommandList>>
+MakeOwnedCommandList(Allocator& allocator, const SharedPtr<ui::CommandSet>& set,
+                     const ui::BindingManager& bindings) noexcept;
+
 } // namespace rocks::editor

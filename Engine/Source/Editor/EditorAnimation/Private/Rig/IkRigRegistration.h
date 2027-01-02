@@ -1,0 +1,94 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks {
+
+class ModuleLease;
+
+} // namespace rocks
+
+namespace rocks::ui {
+
+class CommandSet;
+class Element;
+class ToolBarBuilder;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditorNotifications;
+class IkRigWindow;
+class MenuFillContext;
+struct PanelSelfCheckContext;
+
+// IK Rig 편집기의 셸 등록이다(Docs/Design/IkRig 6.6·6.12절): 에셋 종류와 만들기, SkeletalMesh의
+// 문맥 메뉴, 명령 셋, 툴바, 편집기. 소유 스레드 전용이다.
+//
+// 사용 예(모듈 Startup과 Shutdown):
+//   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
+//                                .commands = shell->Commands(), .menus = shell->Menus(),
+//                                .notifications = shell->Notifications(), .platform = clipboard},
+//                               context.Lease());
+//   registration.Release();
+class IkRigRegistration final {
+public:
+    // Release까지 산다.
+    struct Shell {
+        ShellExtensions& extensions;
+        AssetKindRegistry& kinds;
+        EditorCommands& commands;
+        MenuRegistry& menus;
+        EditorNotifications& notifications;
+        ui::Platform platform{};
+    };
+
+    explicit IkRigRegistration(Allocator& allocator) noexcept;
+    ~IkRigRegistration() noexcept;
+
+    IkRigRegistration(const IkRigRegistration&) = delete;
+    IkRigRegistration& operator=(const IkRigRegistration&) = delete;
+
+    // 오류: 두 번 AlreadyExists, 각 등록의 오류(올린 것은 모두 놓는다).
+    Result<void> Register(const Shell& shell, const ModuleLease& lease) noexcept;
+    // 편집기를 놓으면 host가 열린 창의 내용을 놓는다.
+    void Release() noexcept;
+
+    // 독 영역이 docks인 살아 있는 창이다. 없으면 null이다.
+    SharedPtr<IkRigWindow> FindWindow(const ui::Element* docks) const noexcept;
+
+private:
+    Result<void> RegisterKind(const Shell& shell, const ModuleLease& lease) noexcept;
+    Result<void> RegisterCommands(EditorCommands& commands, const ModuleLease& lease) noexcept;
+    Result<void> RegisterMenus(const Shell& shell, const ModuleLease& lease) noexcept;
+    Result<void> RegisterEditor(const ModuleLease& lease) noexcept;
+    Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
+    Result<void> KeepWindow(const SharedPtr<IkRigWindow>& window) noexcept;
+    Result<void> FillToolBar(ui::ToolBarBuilder& bar, const MenuFillContext& context) noexcept;
+    bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
+
+    Allocator& allocator_;
+    ShellExtensions* extensions_ = nullptr;
+    ui::Platform platform_{};
+    // 첫 Register가 만들고 다시 올릴 때도 같은 것을 쓴다. 열린 창의 명령 목록이 함께 쥔다.
+    SharedPtr<ui::CommandSet> commandSet_;
+    // 툴바와 self-test가 독 영역으로 찾는다.
+    Array<WeakPtr<IkRigWindow>> windows_;
+    AssetKindToken kind_;
+    AssetKindToken creation_;
+    CommandSetToken commandsToken_;
+    MenuOwnerToken menuOwner_;
+    ShellExtensionToken editor_;
+};
+
+} // namespace rocks::editor

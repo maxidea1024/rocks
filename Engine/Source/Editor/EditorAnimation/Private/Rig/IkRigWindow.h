@@ -1,0 +1,133 @@
+#pragma once
+
+#include "../Details/AnimationCells.h"
+#include "IkRigState.h"
+
+#include <Base/Types.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::ui {
+
+class CommandList;
+class CommandSet;
+class DockManager;
+class TextShaper;
+class ToolBarBuilder;
+class UiTimer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class AssetEditorWindow;
+class IkRigActions;
+class IkRigDetails;
+class IkRigEdits;
+class MessageLogListView;
+class ShellExtensions;
+struct IkRigNotice;
+
+// 창을 만들 재료다. editor의 값들은 release까지, 나머지는 Build 동안 산다.
+struct IkRigWindowArgs {
+    const AssetEditorArgs* editor = nullptr;
+    ShellExtensions* extensions = nullptr;
+    ui::Platform platform{};
+    SharedPtr<ui::CommandSet> commandSet{};
+};
+
+// IK Rig 편집기 창의 내용이다(Docs/Design/IkRig 6.6절 — UE FIKRigEditorToolkit). 탭들이 IkRigState
+// 하나를 함께 보고, IkRigEdits로만 고친다. 프레임마다 문서가 바뀌었는지 보고 탭을 맞춘다. UI
+// 스레드 전용이다.
+//
+// 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
+//
+// 사용 예(등록의 창 공장):
+//   auto window = SharedPtr<IkRigWindow>::TryMake(allocator, allocator);
+//   if (auto built = window.Value()->Build(args); !built) { return ...; }
+//   content.docks = window.Value()->Docks();
+//   content.release = ...([window] { window->Release(); });
+class IkRigWindow final : public EnableSharedFromThis<IkRigWindow> {
+public:
+    explicit IkRigWindow(Allocator& allocator) noexcept;
+    ~IkRigWindow() noexcept;
+
+    IkRigWindow(const IkRigWindow&) = delete;
+    IkRigWindow& operator=(const IkRigWindow&) = delete;
+
+    // 오류: 재료가 모자람 InvalidArgument, 각 부분을 만들지 못함. 실패하면 Release한 것과 같다.
+    Result<void> Build(const IkRigWindowArgs& args) noexcept;
+    // 문서, 명령, 객체를 더 쓰지 않는다. 여러 번 불러도 된다.
+    void Release() noexcept;
+
+    bool IsReleased() const noexcept {
+        return isReleased_;
+    }
+
+    const SharedPtr<ui::DockManager>& Docks() const noexcept {
+        return docks_;
+    }
+
+    const SharedPtr<ui::CommandList>& Commands() const noexcept {
+        return commands_;
+    }
+
+    // 툴바 오른쪽 끝의 Asset Settings다.
+    const SharedPtr<ui::Element>& ToolBarEnd() const noexcept {
+        return toolBarEnd_;
+    }
+
+    IkRigState& State() noexcept {
+        return state_;
+    }
+
+    const IkRigDetails* Details() const noexcept {
+        return details_.Get();
+    }
+
+    // 툴바의 Reset과 자동 만들기 둘이다. 창을 프레임마다 맞추기 시작한다.
+    Result<void> FillToolBar(ui::ToolBarBuilder& bar) noexcept;
+    // 프레임 하나의 일이다. 타이머가 부른다.
+    void Update() noexcept;
+    // 셸 self-test가 부른다. 까닭은 Error 로그에 남는다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+private:
+    Result<void> BuildDetails(const IkRigWindowArgs& args) noexcept;
+    Result<void> BuildMessages(const IkRigWindowArgs& args) noexcept;
+    Result<void> BuildCommands(const IkRigWindowArgs& args) noexcept;
+    Result<void> BuildDocks() noexcept;
+    Result<void> RegisterTabs(ui::DockManager& area) noexcept;
+    void StartWatching() noexcept;
+    void Notify(const IkRigNotice& notice) noexcept;
+    void NotifyEditFailed(StringView title, ErrorCode error) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    AssetEditorWindow* window_ = nullptr;
+
+    // 탭과 명령이 빌린다. 먼저 선언해 나중에 부순다.
+    IkRigState state_;
+    UniquePtr<IkRigEdits> edits_;
+    AnimationCells cells_;
+    SharedPtr<IkRigDetails> details_;
+    SharedPtr<IkRigActions> actions_;
+    SharedPtr<MessageLogListView> messagesView_;
+    AssetDetailsContent content_{};
+    SharedPtr<ui::CommandList> commands_;
+    SharedPtr<ui::Element> toolBarEnd_;
+    SharedPtr<ui::DockManager> docks_;
+
+    SharedPtr<ui::UiTimer> watch_;
+    // 글 목록을 푼 언어의 번호다.
+    uint64 textRevision_ = 0;
+    bool isReleased_ = false;
+};
+
+} // namespace rocks::editor

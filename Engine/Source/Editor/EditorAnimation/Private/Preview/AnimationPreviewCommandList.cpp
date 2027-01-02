@@ -10,6 +10,7 @@
 #include "AnimationPreviewPanel.h"
 #include "AnimationSkeletonCommands.h"
 
+#include <Core/Move.h>
 #include <UiFramework/Application/Commands.h>
 
 namespace rocks::editor {
@@ -30,21 +31,29 @@ struct OwnedList {
 } // namespace animation_preview_command_list
 
 Result<SharedPtr<ui::CommandList>>
-MakeAnimationPreviewCommandList(Allocator& allocator, const SharedPtr<ui::CommandSet>& set,
-                                const ui::BindingManager& bindings,
-                                const AnimationPreviewCommandListDesc& desc) noexcept {
-    using namespace animation_preview_command_list;
+MakeOwnedCommandList(Allocator& allocator, const SharedPtr<ui::CommandSet>& set,
+                     const ui::BindingManager& bindings) noexcept {
     using Made = Result<SharedPtr<ui::CommandList>>;
     if (!set) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto owned = SharedPtr<OwnedList>::TryMake(allocator, allocator, set, bindings);
-    if (!owned) {
-        return Made::Failure(owned.Error());
+    auto owned = SharedPtr<animation_preview_command_list::OwnedList>::TryMake(allocator, allocator,
+                                                                               set, bindings);
+    return owned ? Made::Success(SharedPtr<ui::CommandList>(owned.Value(), &owned.Value()->list))
+                 : Made::Failure(owned.Error());
+}
+
+Result<SharedPtr<ui::CommandList>>
+MakeAnimationPreviewCommandList(Allocator& allocator, const SharedPtr<ui::CommandSet>& set,
+                                const ui::BindingManager& bindings,
+                                const AnimationPreviewCommandListDesc& desc) noexcept {
+    auto made = MakeOwnedCommandList(allocator, set, bindings);
+    if (!made) {
+        return made;
     }
 
-    ui::CommandList& list = owned.Value()->list;
+    ui::CommandList& list = *made.Value();
     Result<void> mapped = MapAnimationPreviewMeshCommand(list, desc.applyMesh, desc.panel);
     if (mapped) {
         mapped = MapAnimationPreviewCommands(list, desc.domain, desc.kind, desc.control);
@@ -54,8 +63,7 @@ MakeAnimationPreviewCommandList(Allocator& allocator, const SharedPtr<ui::Comman
         mapped = MapAnimationSkeletonCommands(list, desc.domain, desc.panel, allocator);
     }
 
-    return mapped ? Made::Success(SharedPtr<ui::CommandList>(owned.Value(), &list))
-                  : Made::Failure(mapped.Error());
+    return mapped ? Move(made) : Result<SharedPtr<ui::CommandList>>::Failure(mapped.Error());
 }
 
 } // namespace rocks::editor

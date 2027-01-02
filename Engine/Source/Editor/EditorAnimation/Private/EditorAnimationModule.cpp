@@ -9,6 +9,7 @@
 #include "Graph/AnimationGraphEditorRegistration.h"
 #include "Graph/AnimationGraphPreferences.h"
 #include "Preview/AnimationSkeletonPreferences.h"
+#include "Rig/IkRigRegistration.h"
 #include "Timeline/AnimationTimelinePreferences.h"
 
 #include <Config/ConfigContext.h>
@@ -39,7 +40,7 @@ public:
     }
 
     EditorAnimationModule() noexcept
-        : blends_(allocator_), graphs_(allocator_), compositions_(allocator_) {
+        : blends_(allocator_), graphs_(allocator_), compositions_(allocator_), rigs_(allocator_) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -114,12 +115,29 @@ public:
         if (!compositions) {
             graphs_.Release();
             blends_.Release();
+            return compositions;
         }
 
-        return compositions;
+        auto rigs =
+            rigs_.Register({.extensions = shell->Extensions(),
+                            .kinds = shell->AssetKinds(),
+                            .commands = shell->Commands(),
+                            .menus = shell->Menus(),
+                            .notifications = shell->Notifications(),
+                            .platform = {.readClipboardText = &platform::ReadClipboardText,
+                                         .writeClipboardText = &platform::WriteClipboardText}},
+                           context.Lease());
+        if (!rigs) {
+            compositions_.Release();
+            graphs_.Release();
+            blends_.Release();
+        }
+
+        return rigs;
     }
 
     void Shutdown() noexcept override {
+        rigs_.Release();
         compositions_.Release();
         timelinePreferences_.Detach();
         graphs_.Release();
@@ -139,6 +157,7 @@ private:
     // 열린 컴포지션 창이 나눠 쓴다. 등록보다 오래 산다.
     AnimationTimelinePreferences timelinePreferences_;
     AnimationCompositionRegistration compositions_;
+    IkRigRegistration rigs_;
 };
 
 } // namespace
