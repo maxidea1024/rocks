@@ -241,18 +241,19 @@ Result<RuntimeMaterialId> MeshComponent::CreateRuntimeMaterial(int32 index,
         return Created::Failure(ErrorCode::InvalidArgument);
     }
 
-    RenderMaterialScene* scene =
-        HasWorld() && IsRegistered() ? GetWorld().GetRenderMaterialScene() : nullptr;
-    if (scene == nullptr) {
-        return Created::Failure(ErrorCode::NotReady);
-    }
-
+    // 장면이 없어도 먼저 대입한다. 창 없는 도구가 연 World에서도 고른 머티리얼이 override로 남는다.
     if (!source.IsNull()) {
         SoftObjectRef<MaterialBase> material(overrideMaterials_.GetAllocator());
         material.asset = source;
         if (auto assigned = SetMaterial(index, material); !assigned) {
             return Created::Failure(assigned.Error());
         }
+    }
+
+    RenderMaterialScene* scene =
+        HasWorld() && IsRegistered() ? GetWorld().GetRenderMaterialScene() : nullptr;
+    if (scene == nullptr) {
+        return Created::Failure(ErrorCode::NotReady);
     }
 
     const SceneMaterialRef current = RenderMaterial(static_cast<uint32>(index));

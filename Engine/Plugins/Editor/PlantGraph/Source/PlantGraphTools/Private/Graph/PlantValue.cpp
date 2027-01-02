@@ -1,4 +1,5 @@
 #include <Core/Move.h>
+#include <PlantGraphTools/Distribution/PlantGraftPalette.h>
 #include <PlantGraphTools/Graph/PlantValue.h>
 
 // 노드가 낸 값이다(Docs/Design/Foliage 15.5절).
@@ -60,6 +61,18 @@ Result<PlantValue> PlantValue::FromPalette(Allocator& allocator, PlantPalette&& 
     return Result<PlantValue>::Success(Move(value));
 }
 
+Result<PlantValue> PlantValue::FromGraftPalette(Allocator& allocator,
+                                                PlantGraftPalette&& palette) noexcept {
+    auto shared = SharedPtr<PlantGraftPalette>::TryMake(allocator, Move(palette));
+    if (!shared) {
+        return Result<PlantValue>::Failure(shared.Error());
+    }
+
+    PlantValue value;
+    value.grafts_ = Move(shared.Value());
+    return Result<PlantValue>::Success(Move(value));
+}
+
 Result<PlantValue> PlantValue::WithFoliage(Allocator& allocator,
                                            PlantFoliage&& foliage) const noexcept {
     auto shared = SharedPtr<PlantFoliage>::TryMake(allocator, Move(foliage));
@@ -69,6 +82,17 @@ Result<PlantValue> PlantValue::WithFoliage(Allocator& allocator,
 
     PlantValue value = *this;
     value.foliage_ = Move(shared.Value());
+    return Result<PlantValue>::Success(Move(value));
+}
+
+Result<PlantValue> PlantValue::WithBones(Allocator& allocator, PlantBones&& bones) const noexcept {
+    auto shared = SharedPtr<PlantBones>::TryMake(allocator, Move(bones));
+    if (!shared) {
+        return Result<PlantValue>::Failure(shared.Error());
+    }
+
+    PlantValue value = *this;
+    value.bones_ = Move(shared.Value());
     return Result<PlantValue>::Success(Move(value));
 }
 
@@ -96,9 +120,18 @@ usize PlantValue::ByteSize() const noexcept {
     bytes += bodyLayer_ ? sizeof(PlantMeshBuilderSettings) : 0;
     bytes += distributionLayer_ ? sizeof(PlantDistributionSettings) : 0;
     bytes += foliage_ ? foliage_->ByteSize() : 0;
+    bytes += bones_ ? bones_->ByteSize() : 0;
     bytes += palette_
                  ? sizeof(PlantPalette) + palette_->entries.Capacity() * sizeof(PlantPaletteEntry)
                  : 0;
+    if (grafts_) {
+        bytes +=
+            sizeof(PlantGraftPalette) + grafts_->items.Capacity() * sizeof(PlantGraftPaletteItem);
+        for (const PlantGraftPaletteItem& item : grafts_->items) {
+            bytes += item.plant.ByteSize();
+        }
+    }
+
     if (seeds_) {
         bytes += seeds_->points.Capacity() * sizeof(PlantSeedPoint);
     }

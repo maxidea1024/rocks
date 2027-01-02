@@ -166,9 +166,10 @@ internal static class Executor
                 IncludeState? includes = keys.Precise is null ? null : restored ? found!.Includes
                     : inputs.Includes!.Capture(action, DependencyRecord.Read(action.DependencyRecord!) ?? [], begun);
                 store.Publish(action, restored ? keys with { Listing = IncrementalStore.RestoredKey } : keys, inputs, includes);
-                if (verdict.Avoidable is AvoidableRun before && includes is not null)
+                if (verdict.Avoidable is AvoidableRun before && includes is not null && !(restored && before.ObjectHash is not null))
                 {
-                    inputs.Includes!.Compare(action, before, includes, (long)time.GetElapsedTime(started).TotalMilliseconds);
+                    inputs.Includes!.Compare(action, before, includes, (long)time.GetElapsedTime(started).TotalMilliseconds,
+                        before.ObjectHash is null ? null : inputs.Content(action.Outputs[0]));
                 }
 
                 if (!restored && includes is not null)
@@ -266,7 +267,11 @@ internal static class Executor
         // 새 include 판정은 다시 쓰라고 했는데 다시 돌리니 실패했다. 앞에 끼어든 헤더는 대개 컴파일을 깨뜨린다(Docs/Design/BuildReuse 10.6절).
         void NoteFailedRerun(string reason)
         {
-            if (verdict.Avoidable is not null)
+            if (verdict.Avoidable?.ObjectHash is not null)
+            {
+                inputs.Includes!.Modules!.Report.Differ(action.Id, reason);
+            }
+            else if (verdict.Avoidable is not null)
             {
                 inputs.Includes!.Report.Differ(action.Id, reason);
             }

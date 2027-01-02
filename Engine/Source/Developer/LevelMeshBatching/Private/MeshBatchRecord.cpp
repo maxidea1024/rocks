@@ -1,5 +1,8 @@
-#include "MeshBatchRecord.h"
+#include <LevelMeshBatching/MeshBatchRecord.h>
 
+#include "MeshBatchLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Base/NumericLimits.h>
 #include <ObjectSerialization/ObjectRecord.h>
@@ -47,6 +50,21 @@ Result<uint32> RejectRecordReference(ObjectHandle, bool, void* user) noexcept {
     return Result<uint32>::Failure(ErrorCode::Unsupported);
 }
 
+// 값에 있는 객체 참조를 비운다.
+Result<uint32> DropRecordReference(ObjectHandle, bool, void*) noexcept {
+    return Result<uint32>::Success(0);
+}
+
+bool ContainsField(Span<const Guid> fields, const Guid& id) noexcept {
+    for (const Guid& field : fields) {
+        if (field == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 // 결과 record에서 이름의 필드에 넣을 값이다(없으면 원본이나 기본값 그대로).
@@ -67,18 +85,28 @@ Span<const StringView> SkippedFieldNames() noexcept {
 }
 
 ComponentRecorder::ComponentRecorder(Allocator& allocator) noexcept
-    : allocator_(allocator), skipFields_(allocator) {
+    : allocator_(allocator), skipFields_(allocator), resetFields_(allocator) {
 }
 
-Result<void> ComponentRecorder::Open(World& world) noexcept {
+Result<void> ComponentRecorder::Open(World& world, const ComponentRecordOptions& options) noexcept {
     world_ = &world;
-    auto lease = world.Objects().Types().Acquire(GeneratedType<InstancedStaticMeshComponent>::Id());
+    dropsReferences_ = options.dropsReferences;
+    acceptsDerived_ = options.acceptsDerived;
+    const TypeId target = options.target == TypeId{}
+                              ? GeneratedType<InstancedStaticMeshComponent>::Id()
+                              : options.target;
+    auto lease = world.Objects().Types().Acquire(target);
     if (!lease) {
         return Result<void>::Failure(lease.Error());
     }
 
-    instanced_ = Move(lease.Value());
-    auto baseline = AcquireNodeBaseline(instanced_, nullptr, Guid{},
+    target_ = Move(lease.Value());
+    if (!target_.IsNativeA(NativeTypeKey<StaticMeshComponent>())) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    writesInstances_ = target_.IsNativeA(NativeTypeKey<InstancedStaticMeshComponent>());
+    auto baseline = AcquireNodeBaseline(target_, nullptr, Guid{},
                                         ClassDefaultsConfiguration::Editor, allocator_);
     if (!baseline) {
         return Result<void>::Failure(baseline.Error());
@@ -90,7 +118,7 @@ Result<void> ComponentRecorder::Open(World& world) noexcept {
 
     defaults_ = baseline.Value().record;
     skipFields_.Clear();
-    const auto& fields = GeneratedType<InstancedStaticMeshComponent>::Schema().fields;
+    const auto& fields = target_.Schema().fields;
     for (const StringView name : RecordSkippedNames) {
         const Guid id = RecordFieldId(fields, name);
         if (id == Guid{}) {
@@ -103,7 +131,35 @@ Result<void> ComponentRecorder::Open(World& world) noexcept {
         }
     }
 
+    resetFields_.Clear();
+    for (const StringView name : options.resetFields) {
+        const Guid id = RecordFieldId(fields, name);
+        if (id == Guid{}) {
+            Log::Error(LogMeshBatch, "Components of type {Type} have no field {Field} to reset",
+                       target, name);
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto added = resetFields_.TryPushBack(id); !added) {
+            return added;
+        }
+    }
+
     return Result<void>::Success();
+}
+
+bool ComponentRecorder::Accepts(const TypeLease& source) const noexcept {
+    if (!writesInstances_) {
+        return acceptsDerived_ ? source.IsA(target_.Schema().id)
+                               : source.Schema().id == target_.Schema().id;
+    }
+
+    if (acceptsDerived_) {
+        return source.IsNativeA(NativeTypeKey<StaticMeshComponent>());
+    }
+
+    return source.Schema().id == target_.Schema().id ||
+           source.Schema().id == GeneratedType<StaticMeshComponent>::Id();
 }
 
 Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues& owner,
@@ -117,8 +173,8 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         return Result<void>::Failure(type.Error());
     }
 
-    const bool isInstanced = type.Value().Schema().id == instanced_.Schema().id;
-    if (!isInstanced && type.Value().Schema().id != GeneratedType<StaticMeshComponent>::Id()) {
+    const bool isInstanced = type.Value().IsNativeA(NativeTypeKey<InstancedStaticMeshComponent>());
+    if (!Accepts(type.Value())) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -137,11 +193,11 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
     // 이벤트 바인딩까지 켜서 참조가 있는지 먼저 본다. 결과 record에는 이벤트를 담지 않는다.
     bool holdsReference = false;
     ObjectRecordReferences references;
-    references.number = &RejectRecordReference;
+    references.number = dropsReferences_ ? &DropRecordReference : &RejectRecordReference;
     references.user = &holdsReference;
     ObjectRecordOptions options;
     options.skipFields = skipFields_.View();
-    options.events = true;
+    options.events = !dropsReferences_;
     auto checked = EncodeObjectRecord(allocator_, world.Objects(), world.Access(), component,
                                       references, options);
     if (holdsReference) {
@@ -161,7 +217,7 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         return Result<void>::Failure(encoded.Error());
     }
 
-    const TypeSchema& schema = instanced_.Schema();
+    const TypeSchema& schema = target_.Schema();
     const TypeSchema& sourceSchema = type.Value().Schema();
     auto source = RecordReader::Open(allocator_, encoded.Value().View(), sourceSchema.id,
                                      sourceSchema.version, sourceSchema.version);
@@ -180,13 +236,13 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         corrections[count++] = {"hiddenInGame", Kind::Bool, 1.0};
     }
 
-    if (owner.disablesCollision) {
+    if (owner.disablesCollision && writesInstances_) {
         corrections[count++] = {"disableCollision", Kind::Bool, 1.0};
     }
 
     if (isInstanced) {
         out.standsAlone = minDraw > 0.0f || maxDraw > 0.0f;
-    } else {
+    } else if (writesInstances_) {
         corrections[count++] = {"multiBodyOverlap", Kind::Bool, 1.0};
         corrections[count++] = {"minDrawDistance", Kind::Float, 0.0};
         corrections[count++] = {"desiredMaxDrawDistance", Kind::Float, 0.0};
@@ -205,12 +261,7 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         }
 
         const Guid id = field.Value().id;
-        bool isSkipped = false;
-        for (const Guid& skip : skipFields_) {
-            isSkipped = isSkipped || skip == id;
-        }
-
-        if (isSkipped) {
+        if (ContainsField(skipFields_.View(), id)) {
             continue;
         }
 
@@ -223,7 +274,9 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         }
 
         Result<void> added = Result<void>::Success();
-        if (correction != nullptr) {
+        if (ContainsField(resetFields_.View(), id)) {
+            added = builder.AddField(id, field.Value().wireType, field.Value().payload);
+        } else if (correction != nullptr) {
             ArchiveWriter value(allocator_);
             WireType wire = WireType::Bool;
             switch (correction->kind) {

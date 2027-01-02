@@ -3,6 +3,8 @@
 #include <Core/Move.h>
 #include <PlantGraph/Nodes/PlantFoliageDistributorSettings.h>
 #include <PlantGraph/Nodes/PlantFoliagePaletteSettings.h>
+#include <PlantGraph/Nodes/PlantGraftDistributorSettings.h>
+#include <PlantGraph/Nodes/PlantGraftPaletteSettings.h>
 
 namespace rocks::plant {
 
@@ -350,6 +352,50 @@ Result<void> PlantFoliageDistributorSettings::Validate(
                          IsPlacingValueWithin(settings.trunkOffset, 0.0f, 10.0f);
     return isValid ? PlantDistributionSettings::Validate(settings.distribution)
                    : PlacingSettingsResult(false);
+}
+
+Result<void> PlantGraftEntry::Validate(const PlantGraftEntry& settings) noexcept {
+    return PlantConditionValues::Validate(settings.conditions);
+}
+
+PlantGraftPaletteSettings::PlantGraftPaletteSettings(Allocator& allocator) noexcept
+    : entries(allocator) {
+    (void)entries.TryPushBack(PlantGraftEntry());
+}
+
+Result<void>
+PlantGraftPaletteSettings::TryCopyFrom(const PlantGraftPaletteSettings& other) noexcept {
+    Array<PlantGraftEntry> copies(entries.GetAllocator());
+    if (auto added = copies.TryAppend(other.entries.View()); !added) {
+        return added;
+    }
+
+    entries = Move(copies);
+    return Result<void>::Success();
+}
+
+Result<void>
+PlantGraftPaletteSettings::Validate(const PlantGraftPaletteSettings& settings) noexcept {
+    return settings.entries.Size() <= MaxEntries ? ValidatePlacingItems(settings.entries)
+                                                 : PlacingSettingsResult(false);
+}
+
+Result<void>
+PlantGraftDistributorSettings::TryCopyFrom(const PlantGraftDistributorSettings& other) noexcept {
+    if (auto copied = distribution.TryCopyFrom(other.distribution); !copied) {
+        return copied;
+    }
+
+    radiusMatch = other.radiusMatch;
+    isLightEstimated = other.isLightEstimated;
+    return Result<void>::Success();
+}
+
+Result<void>
+PlantGraftDistributorSettings::Validate(const PlantGraftDistributorSettings& settings) noexcept {
+    return IsPlacingValueWithin(settings.radiusMatch, 0.0f, 1.0f)
+               ? PlantDistributionSettings::Validate(settings.distribution)
+               : PlacingSettingsResult(false);
 }
 
 } // namespace rocks::plant

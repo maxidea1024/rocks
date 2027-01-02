@@ -12,6 +12,7 @@
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
+#include <WorldStreamingEditor/StreamingCellId.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 
 // 굽기가 atlas를 셀마다 나눌 때 쓰는 셀 목록의 시험이다(Docs/Design/Ignis 14.17.8절): 저장하지 않은
@@ -76,6 +77,56 @@ Result<void> List(DescriptorScene& scene, LevelStreamingOwners& owners,
                   LevelStreamingRowSource source = LevelStreamingRowSource::World) noexcept {
     return ListLevelStreamingOwners(scene.env.allocator, *scene.world, scene.level, scene.set,
                                     source, owners);
+}
+
+// 쿠킹한 셀 record의 id다. 굽기가 낸 id와 따로, 쿠킹한 값만으로 구한다.
+Guid CookedCellId(DescriptorScene& scene, const StreamingCellRecord& record) noexcept {
+    Guid id;
+    auto read =
+        scene.world->WithWorldSettings<WorldSettings>([&](WorldSettings& settings) noexcept {
+            StreamingCellPlan plan(scene.env.allocator);
+            plan.grid = record.grid;
+            plan.spatial = record.spatial;
+            plan.placement.hierarchyLevel = record.hierarchyLevel;
+            plan.placement.x = record.x;
+            plan.placement.y = record.y;
+            plan.placement.z = record.z;
+            CHECK(plan.layers.TryAppend(record.layers.View()));
+            auto made = StreamingCellPlanId(scene.env.allocator, *scene.world->Objects().Names(),
+                                            settings.streaming, plan, SourceCellHlodStage);
+            CHECK(made);
+            if (made) {
+                id = made.Value();
+            }
+        });
+    CHECK((read && !(id == Guid{})));
+    return id;
+}
+
+// 셀 표가 쿠킹한 셀과 칸마다 같은지다.
+void CheckSameCells(DescriptorScene& scene, CookedStreamingLevel& level,
+                    const LevelStreamingOwners& owners) noexcept {
+    REQUIRE(owners.cells.Size() == level.cells.Size());
+    usize rows = 0;
+    for (usize index = 0; index < owners.cells.Size(); ++index) {
+        const LevelStreamingCell& cell = owners.cells[index];
+        const StreamingCellRecord& record = level.cells[index];
+        CHECK(cell.id == CookedCellId(scene, record));
+        CHECK(cell.name.View() == record.name.View());
+        CHECK((cell.grid == record.grid && cell.spatial == record.spatial));
+        CHECK((cell.cellBounds.min == record.cellMin && cell.cellBounds.max == record.cellMax));
+        CHECK((cell.contentBounds.min == record.contentMin &&
+               cell.contentBounds.max == record.contentMax));
+        REQUIRE(cell.layers.Size() == record.layers.Size());
+        for (usize layer = 0; layer < cell.layers.Size(); ++layer) {
+            CHECK(cell.layers[layer] == record.layers[layer]);
+        }
+
+        rows += cell.rowCount;
+    }
+
+    // 셀에 든 행은 모두 Actor 하나나 배치 하나다.
+    CHECK(rows == owners.actors.Count() + owners.placements.Count());
 }
 
 // owners가 쿠킹한 셀 본문과 정확히 같은지다.
@@ -149,6 +200,8 @@ TEST(LevelStreamingOwners_MatchTheCook) {
     CookedStreamingLevel level(scene, cooked, 1);
     REQUIRE(level.asset != nullptr);
     CheckSameAsCook(level, owners);
+    CheckSameCells(scene, level, owners);
+    CHECK((owners.layerTypes.Size() == 1 && owners.layerTypes[0] == WorldLayerType::Runtime));
 
     // near·night·embedded·distant의 Actor 넷과 배치 하나다.
     CHECK((owners.actors.Count() == 4 && owners.placements.Count() == 1));
@@ -212,6 +265,7 @@ TEST(LevelStreamingOwners_SavedRowsMatchTheCookAfterEdits) {
     LevelStreamingOwners saved(scene.env.allocator);
     REQUIRE(List(scene, saved, LevelStreamingRowSource::SavedLevel));
     CheckSameAsCook(level, saved);
+    CheckSameCells(scene, level, saved);
     CHECK(saved.actors.Count() == 3);
     const auto cellOf = [&world](const LevelStreamingOwners& owners, ObjectHandle actor) noexcept {
         const uint32* cell = owners.actors.Find(world.GetEntityId(actor));
@@ -228,6 +282,47 @@ TEST(LevelStreamingOwners_SavedRowsMatchTheCookAfterEdits) {
     CHECK((List(scene, edited) && edited.actors.Count() == 4));
 }
 
+// 셀 id는 든 것이 바뀌거나 다른 셀이 생겨 번호가 밀려도 그대로이고, 행의 해시는 든 것을 따른다.
+TEST(LevelStreamingOwners_CellIdsOutliveTheirContents) {
+    DescriptorScene scene("level-streaming-owners-ids");
+    REQUIRE(scene.ready);
+    REQUIRE(EnableStreaming(scene));
+    World& world = *scene.world;
+    const ObjectHandle middle = PointActor<Actor>(scene, Vec3d(5100.0, 200.0, 0.0));
+    REQUIRE(!middle.IsNull());
+    const auto cellOf = [&](const LevelStreamingOwners& owners) noexcept {
+        const uint32* cell = owners.actors.Find(world.GetEntityId(middle));
+        CHECK((cell != nullptr && *cell < owners.cells.Size()));
+        return cell != nullptr ? *cell : 0u;
+    };
+    LevelStreamingOwners before(scene.env.allocator);
+    REQUIRE(List(scene, before));
+    LevelStreamingOwners again(scene.env.allocator);
+    REQUIRE(List(scene, again));
+    REQUIRE((before.cells.Size() == 1 && again.cells.Size() == 1));
+    CHECK((again.cells[0].id == before.cells[0].id && again.cells[0].rows == before.cells[0].rows));
+
+    // 앞 칸에 Actor가 생겨 번호가 밀린다.
+    REQUIRE(!PointActor<Actor>(scene, NearPoint).IsNull());
+    LevelStreamingOwners shifted(scene.env.allocator);
+    REQUIRE(List(scene, shifted));
+    REQUIRE(shifted.cells.Size() == 2);
+    CHECK(cellOf(shifted) != cellOf(before));
+    CHECK(shifted.cells[cellOf(shifted)].id == before.cells[0].id);
+    CHECK(shifted.cells[cellOf(shifted)].rows == before.cells[0].rows);
+    CHECK(!(shifted.cells[0].id == shifted.cells[1].id));
+
+    // 같은 칸 안에서 옮긴다.
+    REQUIRE(world.With<Actor>(middle, [](Actor& actor) noexcept {
+        return actor.SetActorLocation(Vec3d(5200.0, 200.0, 0.0));
+    }));
+    LevelStreamingOwners moved(scene.env.allocator);
+    REQUIRE(List(scene, moved));
+    REQUIRE(moved.cells.Size() == 2);
+    CHECK(moved.cells[cellOf(moved)].id == before.cells[0].id);
+    CHECK(!(moved.cells[cellOf(moved)].rows == before.cells[0].rows));
+}
+
 TEST(LevelStreamingOwners_RefusalsAndPlainLevels) {
     DescriptorScene scene("level-streaming-owners-refusals");
     REQUIRE(scene.ready);
@@ -240,10 +335,19 @@ TEST(LevelStreamingOwners_RefusalsAndPlainLevels) {
     const auto list = [&](ObjectHandle level) noexcept {
         const Guid old{1, 1};
         CHECK((owners.actors.InsertOrAssign(old, 7) && owners.placements.InsertOrAssign(old, 7)));
+        LevelStreamingCell oldCell(scene.env.allocator);
+        oldCell.id = old;
+        CHECK((owners.cells.TryPushBack(Move(oldCell)) &&
+               owners.layerTypes.TryPushBack(WorldLayerType::Editor)));
         auto listed = ListLevelStreamingOwners(scene.env.allocator, world, level, scene.set,
                                                LevelStreamingRowSource::World, owners);
         // 앞 결과는 성공해도 실패해도 남지 않는다.
         CHECK((owners.actors.Find(old) == nullptr && owners.placements.Count() == 0));
+        CHECK(owners.layerTypes.IsEmpty());
+        for (const LevelStreamingCell& cell : owners.cells) {
+            CHECK(!(cell.id == old));
+        }
+
         return listed ? ErrorCode::None : listed.Error();
     };
 

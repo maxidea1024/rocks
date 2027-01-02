@@ -80,15 +80,25 @@ private:
     Interval<float> range_ = Interval<float>(NumericLimits<float>::Max(), 0.0f);
 };
 
+// at번째 항목이 쓰는 띠다. 시트를 쓰지 않거나 그런 띠가 없으면 null이다.
+const PlantBarkSlice* SliceOf(const PlantMaterialLayer& layer, usize at,
+                              const PlantBarkSheet* sheet) noexcept {
+    return layer.usesBarkSheet && sheet != nullptr && at < sheet->slices.Size() ? &sheet->slices[at]
+                                                                                : nullptr;
+}
+
 // 항목의 차례대로 슬롯을 만든다. 같은 머티리얼이면 앞의 슬롯을 쓴다. slotOf는 항목마다의 슬롯이다.
-Result<void> BuildSlots(const Array<PlantMaterialLayer>& layers, Array<uint32>& slotOf,
-                        Array<SoftObjectRef<MaterialBase>>& slots) noexcept {
-    for (const PlantMaterialLayer& layer : layers) {
-        usize slot = slots.Find(layer.material);
+Result<void> BuildSlots(const Array<PlantMaterialLayer>& layers, const PlantBarkSheet* sheet,
+                        Array<uint32>& slotOf, Array<SoftObjectRef<MaterialBase>>& slots) noexcept {
+    for (usize at = 0; at < layers.Size(); ++at) {
+        const PlantMaterialLayer& layer = layers[at];
+        const bool isFromSheet = SliceOf(layer, at, sheet) != nullptr && !sheet->material.IsNull();
+        const SoftObjectRef<MaterialBase>& used = isFromSheet ? sheet->material : layer.material;
+        usize slot = slots.Find(used);
         if (slot >= slots.Size()) {
             slot = slots.Size();
             SoftObjectRef<MaterialBase> material(slots.GetAllocator());
-            auto added = material.TryAssign(layer.material);
+            auto added = material.TryAssign(used);
             if (added) {
                 added = slots.TryPushBack(Move(material));
             }
@@ -111,8 +121,8 @@ Result<void> BuildSlots(const Array<PlantMaterialLayer>& layers, Array<uint32>& 
 } // namespace
 
 Result<void> ChooseTrunkMaterials(const PlantTrunkMaterialSettings& settings,
-                                  const PlantSkeleton& skeleton, Span<const float> baseRadii,
-                                  Array<PlantBranchMaterial>& branches,
+                                  const PlantBarkSheet* sheet, const PlantSkeleton& skeleton,
+                                  Span<const float> baseRadii, Array<PlantBranchMaterial>& branches,
                                   Array<SoftObjectRef<MaterialBase>>& slots) noexcept {
     if (settings.mode == PlantMaterialMode::Age && !skeleton.HasGrowth()) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -121,7 +131,7 @@ Result<void> ChooseTrunkMaterials(const PlantTrunkMaterialSettings& settings,
     branches.Clear();
     slots.Clear();
     Array<uint32> slotOf(branches.GetAllocator());
-    auto built = BuildSlots(settings.layers, slotOf, slots);
+    auto built = BuildSlots(settings.layers, sheet, slotOf, slots);
     if (built) {
         built = branches.TryResize(skeleton.branches.Size());
     }
@@ -146,7 +156,12 @@ Result<void> ChooseTrunkMaterials(const PlantTrunkMaterialSettings& settings,
             layer.vOffset + random.Value(key, PlantRandomUse::MaterialV) * layer.vOffsetRandom;
         material.uOffset =
             layer.uOffset + random.Value(key, PlantRandomUse::MaterialU) * layer.uOffsetRandom;
-        material.uRange = layer.uRange;
+        material.slice = SliceOf(layer, picked, sheet);
+        if (material.slice != nullptr) {
+            material.uRange = material.slice->uRange;
+        } else if (!layer.usesBarkSheet) {
+            material.uRange = layer.uRange;
+        }
     }
 
     return Result<void>::Success();

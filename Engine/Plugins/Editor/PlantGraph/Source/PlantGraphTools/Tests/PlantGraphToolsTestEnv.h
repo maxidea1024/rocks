@@ -157,7 +157,7 @@ struct PlantTestDocument {
     Result<void> Build(Span<const Guid> targets) noexcept {
         problems.Clear();
         return plan.Build(env.nodes, env.objects, env.objects.OwnerAccess(), document, targets,
-                          problems, meshes);
+                          problems, meshes, surfaces);
     }
 
     Result<void> Build(Guid target) noexcept {
@@ -177,6 +177,7 @@ struct PlantTestDocument {
     plant::PlantGraphPlan plan;
     // 노드의 메시를 주는 곳이다. 없어도 된다.
     plant::PlantMeshSource* meshes = nullptr;
+    plant::PlantSurfaceSource* surfaces = nullptr;
     uint64 nodeCount = 0;
     bool isReady = false;
 };

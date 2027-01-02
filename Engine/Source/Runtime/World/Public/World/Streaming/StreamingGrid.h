@@ -54,6 +54,8 @@ struct StreamingGrid {
     ROCKS_PROPERTY(Edit, Advanced, Category = "World Streaming",
                    Help = "Dedicated servers do not load cells of this grid.")
     bool clientOnlyVisible = false;
+
+    friend bool operator==(const StreamingGrid&, const StreamingGrid&) noexcept = default;
 };
 
 } // namespace rocks

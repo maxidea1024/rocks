@@ -558,6 +558,7 @@
     {symbol: "ShellExtensions::ClosePanel", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "ShellExtensions::CommandletNameAt", name: "return", reason: "identifier (commandlet name), not shown as text"},
     {symbol: "ShellExtensions::CommandletNeedsScene", name: "name", reason: "identifier (commandlet name), not shown as text"},
+    {symbol: "ShellExtensions::CommandletStopsOnRequest", name: "name", reason: "identifier (commandlet name), not shown as text"},
     {symbol: "ShellExtensions::GalleryPageIdAt", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ShellExtensions::HasCommandlet", name: "name", reason: "identifier (commandlet name), not shown as text"},
     {symbol: "ShellExtensions::IsPanelShown", name: "id", reason: "identifier (id or lookup key), not shown as text"},
