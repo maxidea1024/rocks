@@ -1431,6 +1431,10 @@ private:
     // 텍스처가 선명해진 물체의 자리를 다시 그리게 한다.
     void RedrawPages(const Primitive& primitive) noexcept;
 
+    // primitive가 준비될 때까지 화면에 둘 앞 모습이다. 없으면 null이고, 덜 준비됐어도 바로 바꾼다.
+    // 대기 중이던 앞 모습은 화면에 없고, 대기를 켠 물체의 앞 모습은 더 보이면 안 된다(Docs/Design/
+    // Hlod 6.3절). 행을 물려받거나 빼는 코드는 predecessor를 바로 본다.
+    const Primitive* ShownPredecessorOf(const Primitive& primitive) const noexcept;
     // 옛 모습을 새 모습으로 바꾸기 전에 새 텍스처를 기다려야 하는가다. 먼저 바꾸면 가장 작은 mip이
     // 보였다가 선명해진다.
     bool AwaitsTextures(Primitive& primitive) noexcept;

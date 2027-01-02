@@ -1,5 +1,7 @@
+#include "ShaderReadinessTestSupport.h"
 #include "TextureUseTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <TestSupport/Test.h>
 #include <World/Terrain/RenderTerrainScene.h>
@@ -11,6 +13,7 @@ namespace rocks::test {
 
 namespace render_scene_standby_tests_file {
 
+using namespace rocks::test::shader_readiness_test_support;
 using namespace rocks::test::texture_use_test_support;
 
 using State = RenderComponentReadinessState;
@@ -108,6 +111,12 @@ TEST(WorldIntegration_RenderStandbyIsNotAnEarlierLook) {
     }));
     REQUIRE((rig.Show(true, false) && rig.Step()));
     CHECK(rig.Ask().state == State::Waiting);
+    // 이동은 플래그를 싣지 않는다. 렌더러의 행은 여전히 대기 중이다.
+    REQUIRE(rig.Edit([](StaticMeshComponent& mesh) noexcept {
+        return mesh.SetRelativeLocation(Vec3d(100.0, 0.0, 0.0)).IsOk();
+    }));
+    REQUIRE((rig.Step() && rig.Step()));
+    CHECK(rig.Ask().state == State::Waiting);
 
     rig.resources.Ensure(LateMaterial).state = MaterialRenderState::Ready;
     rig.resources.Ensure(LateMaterial).textures = rig.textures;
@@ -116,6 +125,53 @@ TEST(WorldIntegration_RenderStandbyIsNotAnEarlierLook) {
     CHECK((Changes(frame).adds[0].desc.flags & render::RenderInstanceVisible) != 0);
     REQUIRE(Accept(rig));
     CHECK(rig.Ask().state == State::Drawn);
+}
+
+// 셰이더를 기다리는 머티리얼로 바꿀 때 화면에 있던 물체는 앞 모습을 두고 기다린다. 대기하던 물체는
+// 화면에 없었으므로 기본 머티리얼로라도 바로 나온다. 대기를 켠 물체의 앞 모습은 바로 사라진다.
+TEST(WorldIntegration_RenderStandbyDoesNotHoldForShaders) {
+    for (const bool before : {false, true}) {
+        for (const bool after : {false, true}) {
+            StandbyRig rig;
+            ReadinessRig shaders;
+            REQUIRE(shaders.ok);
+            rig.resources.materialDesc.artifacts = shaders.desc.artifacts;
+            rig.resources.materialDesc.formatArtifacts = shaders.desc.formatArtifacts;
+            REQUIRE(shaders.host.AttachProvider(shaders.provider));
+            REQUIRE(shaders.Publish(render::ProjectBundleSource::Provider, true));
+            material::MaterialArtifact artifact(rig.allocator);
+            for (uint8& value : artifact.shaderSetId.bytes) {
+                value = ShaderWaitSetByte;
+            }
+
+            render::RenderMaterialDesc desc = rig.resources.materialDesc;
+            desc.artifacts = Span<const material::MaterialArtifact>(&artifact, 1);
+            rig.resources.Ensure(ShaderWaitMaterial).state = MaterialRenderState::Ready;
+            rig.resources.Ensure(ShaderWaitMaterial).desc = &desc;
+            REQUIRE(rig.Open());
+            rig.connection->AttachShaderHost(&shaders.host);
+            REQUIRE((rig.Show(true, before) && rig.Step() && rig.Step()));
+            REQUIRE(rig.Ask().state == State::Drawn);
+
+            REQUIRE(rig.Edit([&](StaticMeshComponent& mesh) noexcept {
+                SoftObjectRef<MaterialBase> material(rig.allocator);
+                return material.TryAssign(ShaderWaitMaterial, {}).IsOk() &&
+                       mesh.SetMaterial(0, material).IsOk();
+            }));
+            REQUIRE(rig.Show(true, after));
+            RenderSceneFrame frame;
+            REQUIRE(rig.Frame(frame));
+            const bool holds = !before && !after;
+            CHECK(Changes(frame).adds.Size() == (holds ? 0u : 1u));
+            CHECK(Changes(frame).removes.Size() == (holds ? 0u : 1u));
+            REQUIRE(Accept(rig));
+            CHECK(rig.Ask().state == (holds ? State::Drawn : State::Waiting));
+            // 시험의 desc가 사라지기 전에 월드와 연결을 놓는다.
+            rig.world.Reset();
+            rig.connection->AttachShaderHost(nullptr);
+            rig.connection.Reset();
+        }
+    }
 }
 
 // 숨김이 대기보다 앞선다. 숨은 그림자를 드리우는 것도 대기 중이면 장면에서 빠진다. 메시가 없거나

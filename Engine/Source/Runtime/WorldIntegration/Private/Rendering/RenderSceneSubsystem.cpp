@@ -1355,7 +1355,7 @@ bool RenderSceneSubsystem::IsSendable(const Primitive& primitive) const noexcept
 
     // 대체 머티리얼은 옛 모습을 대신할 때만 기다린다. 아니면 추가한 뒤에 따로 보낸다.
     const PolyteOverrideSections* const overrides = primitive.polyteOverrides.Get();
-    if (overrides != nullptr && primitive.predecessor != NoPrimitive) {
+    if (overrides != nullptr && ShownPredecessorOf(primitive) != nullptr) {
         for (usize section = 0; sendable && section < overrides->ids.Size(); ++section) {
             sendable = overrides->ids[section].IsNull() ||
                        connection_->IsMaterialSendable(overrides->shown[section]);
@@ -1828,7 +1828,7 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
         // 옛 그림이 있으면 새 머티리얼의 셰이더까지 기다린다. 먼저 바꾸면 컴파일하는 동안 기본
         // 머티리얼이 보인다(Docs/Design/RocksStrata 49.5절 3항). 만들지 못한 셰이더는 기다리지
         // 않는다.
-        if (primitive.predecessor != NoPrimitive &&
+        if (ShownPredecessorOf(primitive) != nullptr &&
             connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting) {
             return false;
         }
@@ -1928,9 +1928,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
 
         // 다른 메시를 그리는 옛 인스턴스를 대신하면 장치 버퍼까지 기다린다(먼저 바꾸면 그동안
         // 빈다). 버퍼를 만들지 못했으면 고쳐 저장할 때까지 옛 그림을 둔다.
-        if (primitive.predecessor != NoPrimitive &&
-            primitives_[primitive.predecessor].mesh != mesh &&
-            info.state != MeshRenderState::Ready) {
+        const Primitive* const shown = ShownPredecessorOf(primitive);
+        if (shown != nullptr && shown->mesh != mesh && info.state != MeshRenderState::Ready) {
             primitive.stalled = failed;
             return;
         }
@@ -2329,7 +2328,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         // 모든 행이 같은 PrimitiveComponent 값을 읽는다(Plume 10.18.3절 — 메시와 입자 공용).
         (void)world_->With<PrimitiveComponent>(
             primitive.component, [&](PrimitiveComponent& component) noexcept {
-                primitive.isStandby = component.IsRenderStandby();
+                // 이동만 싣는 행은 렌더러에 있는 플래그 그대로다.
+                if (needsAdd || needsSwap || needsFlags) {
+                    primitive.isStandby = component.IsRenderStandby();
+                }
+
                 ReadPrimitiveRowValues(component, matrix, location, wireframeColor, customDepth,
                                        distances, flags);
                 if (needsAdd) {

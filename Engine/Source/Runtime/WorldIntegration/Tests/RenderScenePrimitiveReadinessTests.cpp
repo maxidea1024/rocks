@@ -122,6 +122,45 @@ TEST(WorldIntegration_PrimitiveReadinessWaitsForPolyteOverrides) {
     }
 }
 
+// 대기하던 것을 그리기 시작할 때는 대체 머티리얼이나 다른 메시의 버퍼를 기다리며 미루지 않는다.
+// 화면에 있던 것은 앞 모습을 두고 기다린다.
+TEST(WorldIntegration_PrimitiveReadinessDoesNotHoldForStandby) {
+    for (const bool standby : {false, true}) {
+        for (const bool changesMesh : {false, true}) {
+            render::RenderMeshPolyteDesc polyte;
+            ReadyRig rig;
+            rig.resources.meshDesc.polyte = &polyte;
+            REQUIRE(rig.Add());
+            REQUIRE(rig.Static([standby](StaticMeshComponent& mesh) noexcept {
+                mesh.SetRenderStandby(standby);
+                return true;
+            }));
+            REQUIRE(rig.Step() && rig.Step());
+            REQUIRE(rig.Ask().state == State::Drawn);
+
+            if (changesMesh) {
+                rig.resources.meshUploading = true;
+                REQUIRE(rig.ForceLod(1));
+            } else {
+                rig.resources.Ensure(ReadySecondMaterial).state = MaterialRenderState::Ready;
+                rig.resources.Ensure(ReadySecondMaterial).polyteOverride = ReadyOverride;
+                rig.resources.Ensure(ReadyOverride).state = MaterialRenderState::Loading;
+            }
+
+            REQUIRE(rig.Static([](StaticMeshComponent& mesh) noexcept {
+                mesh.SetRenderStandby(false);
+                return true;
+            }));
+            // 행을 물려받지 않고 빼고 넣게 다시 만든다.
+            REQUIRE(rig.Reload(changesMesh ? MaterialAsset : ReadySecondMaterial));
+            RenderSceneFrame frame;
+            REQUIRE(rig.ViewFrame(frame));
+            CHECK(Changes(frame).adds.Size() == (standby ? 1u : 0u));
+            rig.connection->Commit(true);
+        }
+    }
+}
+
 // 렌더러에 보냈어도 메시 버퍼가 올라갈 때까지는 그리지 못한다. 렌더러가 받아들이지 않은 것도
 // 기다린다.
 TEST(WorldIntegration_PrimitiveReadinessWaitsForMeshBuffer) {

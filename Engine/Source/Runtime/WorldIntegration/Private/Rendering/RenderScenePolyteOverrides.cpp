@@ -113,7 +113,7 @@ bool RenderSceneSubsystem::PreparePolyteOverrides(Primitive& primitive) noexcept
         overrides.retired.Clear();
     }
 
-    return primitive.predecessor == NoPrimitive || !overrides.isWaiting;
+    return ShownPredecessorOf(primitive) == nullptr || !overrides.isWaiting;
 }
 
 Result<void> RenderSceneSubsystem::ChoosePolyteOverrides(Primitive& primitive) noexcept {

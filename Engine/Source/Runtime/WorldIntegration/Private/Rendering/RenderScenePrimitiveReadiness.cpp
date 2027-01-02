@@ -1,6 +1,7 @@
 #include <WorldIntegration/Rendering/RenderPrimitiveReadiness.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -10,6 +11,18 @@
 // 주석을 따른다.
 namespace rocks {
 
+const RenderSceneSubsystem::Primitive*
+RenderSceneSubsystem::ShownPredecessorOf(const Primitive& primitive) const noexcept {
+    if (primitive.predecessor == NoPrimitive || primitives_[primitive.predecessor].isStandby) {
+        return nullptr;
+    }
+
+    const Result<bool> standby = world_->With<PrimitiveComponent>(
+        primitive.component,
+        [](PrimitiveComponent& component) noexcept { return component.IsRenderStandby(); });
+    return standby && standby.Value() ? nullptr : &primitives_[primitive.predecessor];
+}
+
 RenderPrimitiveReadiness
 RenderSceneSubsystem::PrimitiveReadiness(RenderPrimitiveId primitive) const noexcept {
     const Primitive* const found = Find(primitive);
@@ -18,17 +31,17 @@ RenderSceneSubsystem::PrimitiveReadiness(RenderPrimitiveId primitive) const noex
     }
 
     RenderPrimitiveReadiness own = JudgePrimitive(*found);
-    if (own.state == RenderPrimitiveReadinessState::Drawn || found->predecessor == NoPrimitive) {
+    if (own.state == RenderPrimitiveReadinessState::Drawn) {
         return own;
     }
 
-    // 대기 중이던 앞 모습은 화면에 없다.
-    if (primitives_[found->predecessor].isStandby) {
+    const Primitive* const earlier = ShownPredecessorOf(*found);
+    if (earlier == nullptr) {
         return own;
     }
 
     // 앞 모습도 아직 올라가는 중일 수 있으므로 같은 규칙으로 본다.
-    RenderPrimitiveReadiness shown = JudgePrimitive(primitives_[found->predecessor]);
+    RenderPrimitiveReadiness shown = JudgePrimitive(*earlier);
     if (shown.state != RenderPrimitiveReadinessState::Drawn) {
         return own;
     }
