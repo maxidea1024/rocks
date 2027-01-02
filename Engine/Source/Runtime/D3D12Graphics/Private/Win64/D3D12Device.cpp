@@ -848,6 +848,18 @@ void D3D12Device::ConfigureValidationQueues() noexcept {
     }
 }
 
+namespace {
+
+// 메모리가 모자라 자원이나 heap을 만들지 못했다는 메시지인지 묻는다. debug layer는 이것도 오류로
+// 적지만 API를 잘못 쓴 것이 아니다. 부른 쪽은 OutOfMemory를 받아 처리한다(스트리밍은 풀을 줄인다).
+bool IsOutOfMemoryMessage(D3D12_MESSAGE_ID id) noexcept {
+    return id == D3D12_MESSAGE_ID_CREATERESOURCE_OUTOFMEMORY_RETURN ||
+           id == D3D12_MESSAGE_ID_CREATEHEAP_OUTOFMEMORY_RETURN ||
+           id == D3D12_MESSAGE_ID_CREATERESOURCEANDHEAP_OUTOFMEMORY_RETURN;
+}
+
+} // namespace
+
 // 저장된 검증 메시지 중 오류를 세어 누적하고 비운다. 메시지 길이에 상한을 두지 않는다.
 void D3D12Device::DrainValidationMessages() const noexcept {
     if (infoQueue_) {
@@ -860,7 +872,8 @@ void D3D12Device::DrainValidationMessages() const noexcept {
             }
             auto* message = static_cast<D3D12_MESSAGE*>(Scratch(length));
             if (message == nullptr || FAILED(infoQueue_->GetMessage(index, message, &length)) ||
-                message->Severity == D3D12_MESSAGE_SEVERITY_ERROR ||
+                (message->Severity == D3D12_MESSAGE_SEVERITY_ERROR &&
+                 !IsOutOfMemoryMessage(message->ID)) ||
                 message->Severity == D3D12_MESSAGE_SEVERITY_CORRUPTION) {
                 // 읽지 못한 메시지도 오류로 센다(필터가 오류만 저장한다. 경고도 저장하는 GPU 기반
                 // 검증 실행에서는 읽지 못한 경고도 오류로 센다).
