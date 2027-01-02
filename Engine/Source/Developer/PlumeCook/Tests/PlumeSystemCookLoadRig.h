@@ -559,7 +559,7 @@ struct CookLoadRig {
     CookLoadRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
           files(allocator), paths(allocator), io(allocator), worker(allocator),
-          extraLows(allocator), extraFiles(allocator), preparer(allocator) {
+          extraLows(allocator), extraFiles(allocator), preparer(allocator), heldAssets(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
