@@ -4,6 +4,7 @@
 #include "InspectorLog.h"
 #include "InspectorTypeFilters.h"
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/ObjectGone.h>
@@ -662,14 +663,53 @@ ObjectHandle InspectorSource::NamedObject() const noexcept {
     return owner;
 }
 
+Result<void> InspectorSource::NamedActors(Array<ObjectHandle>& out) const noexcept {
+    WorldDocument* document = document_ != nullptr ? document_->AsWorldDocument() : nullptr;
+    if (document == nullptr) {
+        return Result<void>::Success();
+    }
+
+    HashSet<ObjectHandle> known(allocator_);
+    World& world = document->GetWorld();
+    for (const ObjectHandle target : targets_) {
+        if (world.GetOwningActor(target).IsNull()) {
+            return Result<void>::Success();
+        }
+    }
+
+    for (const ObjectHandle target : targets_) {
+        const ObjectHandle owner = world.GetOwningActor(target);
+        if (known.Contains(owner)) {
+            continue;
+        }
+
+        if (auto marked = known.Add(owner); !marked) {
+            return Result<void>::Failure(marked.Error());
+        }
+
+        if (auto added = out.TryPushBack(owner); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 TypeRegistry* InspectorSource::NamedType(TypeId& type) const noexcept {
     const ObjectHandle named = NamedObject();
     WorldDocument* document = document_ != nullptr ? document_->AsWorldDocument() : nullptr;
-    if (named.IsNull() || document == nullptr) {
+    if (document == nullptr || targets_.IsEmpty()) {
         return nullptr;
     }
 
     World& world = document->GetWorld();
+    if (named.IsNull()) {
+        // 대상이 여러 Actor의 컴포넌트면 공통 클래스는 Actor다.
+        type = HasBaseType() && world.HasActor(targets_[0]) ? base_.Schema().id
+                                                            : ObjectTypeIdOf<Actor>();
+        return &world.Objects().Types();
+    }
+
     auto lease = world.Objects().AcquireType(world.Access(), named);
     if (!lease) {
         return nullptr;

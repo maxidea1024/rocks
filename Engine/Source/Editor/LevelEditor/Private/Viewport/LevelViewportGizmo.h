@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LevelViewportSceneSnap.h"
+#include "LevelViewportVertexSnap.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
@@ -173,6 +174,15 @@ public:
     // 모드 대상을 끄는 중이면 처음으로 되돌려 끝내고 참이다. 선택을 끄거나 끌기가 없으면 거짓이다.
     bool CancelTargetDrag() noexcept;
 
+    // 정점 스냅의 점이 사라지는 중인지다. 그동안 프레임마다 AdvanceSnapPoints를 부른다.
+    bool HasFadingSnapPoints() const noexcept {
+        return vertexSnap_.IsFading();
+    }
+
+    void AdvanceSnapPoints(double seconds) noexcept;
+    // 점이 사라지기 시작할 때 부른다(프레임 타이머를 거는 자리).
+    void SetSnapPointsFading(Delegate<void()>&& fading) noexcept;
+
     // Alt를 새로 눌렀다. 선택을 끄는 중이면 마우스가 멈춰 있어도 지금 자리에 사본을 남기고
     // 참이다. control이면 사본은 남기지 않는다. 선택을 끄는 중이 아니면 거짓이다.
     bool OnAltPressed(bool control) noexcept;
@@ -227,6 +237,12 @@ private:
     Vec3d SnapToScene(World& world, const Vec3d& translation,
                       const EditorViewportProjection& projection,
                       Optional<SurfaceSearch>& surface) noexcept;
+    // 이동을 정점에 맞춘다(42.11절 6).
+    Vec3d SnapToVertices(World& world, const Vec3d& translation,
+                         const EditorViewportProjection& projection) noexcept;
+    // 끌리는 것과 그 자식을 맞출 대상에서 뺀다(실패는 Warning 뒤 거짓).
+    bool IgnoreTargets(World& world) noexcept;
+    void ReportFading() noexcept;
     // target이 location으로 갈 때 그 자리의 면이다. 화면 밖이거나 면이 없으면 빈 값이다.
     Optional<LevelSurfacePlace> FindSurface(World& world, const LevelViewportGizmoTarget& target,
                                             const Vec3d& location,
@@ -292,6 +308,10 @@ private:
     EditorViewportGizmoPart hovered_ = EditorViewportGizmoPart::None;
     EditorViewportGizmoDrag drag_;
     LevelViewportSceneSnap sceneSnap_;
+    LevelViewportVertexSnap vertexSnap_;
+    Delegate<void()> snapPointsFading_;
+    // 이번 끌기에서 마지막으로 쓴 이동(cm)이다.
+    Vec3d snappedTranslation_{};
     // 끌기의 pivot(시작 틀 원점)이다.
     Vec3d pivot_{};
     Array<LevelViewportGizmoTarget> targets_;

@@ -45,9 +45,18 @@ ST5b(09장)의 기준이다. 셸의 Output Log 자리 패널(16.3절 4)을 실�
 |---|---|---|
 | ST5b1 | `EditorShellArgs` 로그 칸, 호스트 고리, 셸 Output Log 패널 `OutputLog`, 안내 패널, 기본 배치(Output Log 아래 — 판 2), `PanelRegistry::Dock`, self-test 로그 검사 | `RocksStrata --self-test`, EditorTests 빌드 |
 
+### 21.8 UE Output Log와 맞춤(개정 3)
+
+- 줄 글자는 UE `FOutputDeviceHelper::AppendFormatLogLine`(68–95행)과 같은 `분류: 수준: 글`이다. 수준은 Info(UE Log)가 아닐 때만 붙는다.
+- 위 줄의 차례와 폭은 UE `SOutputLog` 1336–1427행과 같다: 검색 상자(남는 폭의 몫 0.65), Filters, 빈칸(1), Dock in Layout(1, 오른쪽 정렬), Settings. Filters와 Settings는 아래 화살표가 있는 단순 콤보다. 위 줄의 위 여백 4, 목록 안 여백 (8, 3, 8, 4), 입력 줄은 목록에 붙는다.
+- Settings 메뉴: `Timestamp Mode: {Mode}` 하위 메뉴(None, UTC, Time since application start, Local time)와 `Clear on Tryout`. 시각은 UE와 같은 모양이고 둘째 대괄호는 프레임 번호의 끝 세 자리다. UE와 달리 이미 있는 줄에도 바로 붙는다.
+- 수준과 분류 거르기, 시각, Clear on Tryout은 사용자 설정 `OutputLogSettings`(`Editor.OutputLog`)에 남는다. 꺼 둔 분류는 로그가 아직 오지 않았어도 기억한다. 검색 글자는 남기지 않는다(다시 켰을 때 로그가 비어 보이는 까닭을 알기 어렵다).
+- 아직 없는 UE 항목: Enable Word Wrapping(목록의 행 높이가 고정이다), Open Source Location·Open In External Editor·Show Log File in Explorer(에디터가 로그 파일을 쓰지 않는다 — `ToolLogging::Stderr`), Timecode(엔진에 타임코드가 없다), 분류 강조.
+
 ### 21.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 3 | 2027-01-03 | 21.8절: 줄 글자, 위 줄 배치, Settings 메뉴, 거르기 기억. 21.5절의 "거르기는 저장하지 않는다"를 바꾼다 |
 | 2 | 2026-12-08 | ST5b 리뷰 반영(권장 1·참고 1): Output Log 재료를 등록부보다 먼저 만듦(내용 함수가 날 포인터로 쥠), `RemoveSink` 실패 시 Error·고리 유지 |
 | 1 | 2026-12-08 | 설계(STD38–STD40)와 ST5b1 |

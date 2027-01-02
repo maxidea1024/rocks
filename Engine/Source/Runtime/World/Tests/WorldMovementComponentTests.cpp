@@ -891,6 +891,9 @@ TEST(Movement_SpringArm) {
         CHECK(Near(value.CameraLagSpeed(), 10.0) && Near(value.CameraLagMaxTimeStep(), 1.0 / 60.0));
         CHECK(value.GetTickSettings().phase == TickPhase::PostPhysics);
         CHECK(value.HasSocket(StringView("SpringEndpoint")) && !value.HasSocket(StringView("X")));
+        Array<ComponentSocket> sockets(fixture.allocator);
+        CHECK(value.HasAnySockets() && value.CollectSockets(sockets) && sockets.Size() == 1 &&
+              sockets[0].name.View() == StringView("SpringEndpoint"));
         return value.AttachTo(root);
     }));
     CHECK(world.With<SceneComponent>(camera.Value(), [&](SceneComponent& value) noexcept {

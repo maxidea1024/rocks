@@ -36,6 +36,7 @@
 - UE보다 낫게: UE `ClampChild`(858–864행)는 최소 칸 길이(`MinimumSlotHeight` 20)를 둘째 줄이 덮어써 무시한다 — Rocks는 max(최소 칸 길이, 칸 최소)로 자른다.
 - 손잡이: 두께 5(`SplitterHandleSize`), 판정 두께 5, 최소 칸 길이 20, 커서 ResizeLeftRight·ResizeUpDown(조절 가능한 손잡이 위·끄는 중). 그리기는 자식 위에 손잡이 brush — 보통 Background, 올림·끄는 중 Secondary(UE "Splitter" 651–654행 — UE 그리기 코드가 두 brush의 색을 엇갈려 곱하는 것은 따라 하지 않는다, 스타일 값 그대로 보통·올림). 스타일 `SplitterStyle`(보통·올림 brush, 두께) 키 "Splitter"와 "SplitterPanel"(Panel·(96,96,96)).
 - 가로 막대는 폭에 맞춘 높이를 잰다(`MeasureForWidth`). 배치와 같은 규칙으로 나눈 칸 폭에서 자식을 다시 재므로, 칸 안에서 줄을 바꾸는 글만큼 높아진다. 세로 막대는 원하는 크기 그대로다.
+- 칸을 만든 뒤 크기 규칙과 최소 크기를 바꾼다: `SetSlotSizing(index, rule, minSize)`(UE `SizeRule`·`MinSize`를 묶은 값 — 펼침 영역이 접히면 내용 크기로, 펼치면 나눈 몫으로). 몫 값은 그대로 남는다. 없는 칸이나 음수·비유한 최소는 InvalidArgument다.
 - 두 번 누르기 최대 크기(UE `OnGetMaxSlotSize`)는 묶였을 때만 — 손잡이 앞 칸을 그 크기로 맞춘다.
 - 끌기 끝은 놓기·취소(Cancel)·capture 잃음 모두 같은 길이다(`EndResize` — 끝 콜백 한 번, 취소도 capture를 놓는다). 놓으면 그 자리의 손잡이로 올림 표시를 다시 정하고, 취소는 지운다. capture 잃음은 올림 표시를 그대로 둔다(포인터가 아직 그 자리일 수 있다 — 다음 이동이 정한다, R17).
 - **독립 모드 `SplitterResizeMode::Independent`**(Rocks 확장 — UE `ESplitterResizeMode`는 FixedPosition·FixedSize·Fill뿐, 사용자 브랜치 2026-12-03·병합 검증 2026-12-04): 크기 콜백이 있는 내용 크기 칸만 자기 끝 손잡이를 갖고(마지막 칸 포함), 끌면 그 칸 길이만 콜백으로 바뀌고 뒤 칸들은 너비 그대로 옮겨 간다(전체 길이가 바뀐다). 비율 칸·콜백 없는 칸·접힌 칸은 손잡이가 없다. 쓰는 곳은 열 머리의 수동 너비 열(26.5절 — 표 열 끝을 끌어 그 열만 넓히는 일반 표 편집기 동작, UE `SHeaderRow`가 Fill로 앞뒤 열을 함께 바꾸는 한계를 고침). 손잡이 위치와 다음 칸 시작은 같은 픽셀 맞춤 길이(`SnappedSlotSpan`)를 쓴다. 시험 `UiFramework_SplitterIndependentResizesOnlyItsOwnSlot`.

@@ -56,6 +56,14 @@ public:
     double CurrentLocationGrid() const noexcept;
     // 어느 viewport든 gizmo를 끄는 중인지다. 그동안은 다른 편집을 막는다(51장 51.5절).
     bool IsDraggingGizmo() const noexcept;
+    // 소켓 스냅이 켜져 있는지다. 편집기를 켜 둔 동안만 남고 모든 레벨 viewport가 함께 쓴다(UE
+    // bEnableSocketSnapping — 42.11절 9).
+    bool IsSocketSnapping() const noexcept {
+        return socketSnapping_;
+    }
+
+    // 바꾸면 모든 레벨 viewport를 다시 그린다.
+    void SetSocketSnapping(bool on) noexcept;
     // 다른 패널(Outliner)이 받지 않은 키를 지금 viewport에 보낸다(37.17절 STD276 —
     // `LevelViewportPanel::ProcessForwardedKey`). 패널이 없거나 받지 않았으면 거짓이다.
     bool ProcessForwardedKey(const ui::KeyChord& chord, bool repeat) const noexcept;
@@ -70,6 +78,7 @@ private:
 
     Array<LevelViewportPanel*> panels_;
     LevelViewportPanel* current_ = nullptr;
+    bool socketSnapping_ = false;
     // 키를 받고 있는 셸 길이다(없으면 null).
     LevelViewportKeys* keys_ = nullptr;
 };

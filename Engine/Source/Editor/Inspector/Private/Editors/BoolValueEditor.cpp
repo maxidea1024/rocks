@@ -44,7 +44,7 @@ Result<InspectorValueCell> MakeBoolValue(const InspectorValueArgs& args) noexcep
         return Result<InspectorValueCell>::Failure(set.Error());
     }
 
-    // 미정에서 누르면 켬이다(UE SPropertyEditorBool — 체크 상자 미정 → Checked).
+    // 미정에서 누르면 끔이다(CheckBox가 미정을 Unchecked로 바꾼다 — UE SCheckBox).
     const FieldHandle handle = args.handle;
     Allocator* allocator = &args.allocator;
     check.Value()->SetOnChanged(Delegate<void(ui::CheckState)>::CreateLambda(

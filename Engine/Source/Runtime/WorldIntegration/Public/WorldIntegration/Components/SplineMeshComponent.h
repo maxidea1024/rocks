@@ -179,6 +179,9 @@ public:
     const ClothEnvironmentGeometry* ClothEnvironment() const noexcept override;
 
 protected:
+    // 소켓은 진행 축 값의 단면에 실려 메시와 함께 휜다(UE GetSocketTransform).
+    Transform PlaceSocket(const Transform& socket) const noexcept override;
+
     // 휜 메시의 상자 × boundsScale이다(46.5절). 아직 읽지 않은 메시는 mesh를 맞춤 상자로도
     // 쓴다(에셋을 묻는 길은 bounds 확장을 따로 알려 주지 않는다).
     bool TryLocalMeshBounds(const ComponentBounds& mesh,

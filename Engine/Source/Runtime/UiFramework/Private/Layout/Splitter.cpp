@@ -205,6 +205,17 @@ Result<void> Splitter::SetSlotValue(usize index, float value) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> Splitter::SetSlotSizing(usize index, SplitterSizeRule rule, float minSize) noexcept {
+    if (index >= slots_.Size() || !IsValidLength(minSize)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    slots_[index].sizeRule = rule;
+    slots_[index].minSize = minSize;
+    InvalidateLayout();
+    return Result<void>::Success();
+}
+
 float Splitter::SlotOffset(usize index) const noexcept {
     return index < offsets_.Size() ? offsets_[index] : 0.0f;
 }

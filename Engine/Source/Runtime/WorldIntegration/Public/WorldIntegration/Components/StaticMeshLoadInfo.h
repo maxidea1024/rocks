@@ -10,10 +10,12 @@
 #include <World/Physics/TriangleMaterialMask.h>
 #include <World/Physics/TriangleUvData.h>
 #include <World/SceneComponent.h>
+#include <WorldIntegration/Components/StaticMeshSocketInfo.h>
 #include <WorldIntegration/Components/TriangleMeshDeferral.h>
 
 namespace rocks {
 
+class NamePool;
 class Package;
 
 // StaticMeshComponent의 로드 사본이다(Docs/Design/EngineRuntime 30.3·33.5절). 메시 에셋에서 값만
@@ -63,6 +65,7 @@ struct StaticMeshLoadInfo {
         minLod = 0;
         hasPolyte = false;
         clothEnvironment.Reset();
+        sockets.Reset();
     }
 
     // 메시 지역 공간의 확장 bounds다(UE GetBounds = ExtendedBounds — 원점·extent·반지름, cm).
@@ -132,6 +135,10 @@ struct StaticMeshLoadInfo {
     // 천 환경 충돌 입력이다(단순 충돌 사본·convex 캐시). 컴포넌트는 포인터를 나눈다(할당기가
     // 다르면 깊게 복사한다 — 삼각형 원천과 같은 규칙).
     SharedPtr<const ClothEnvironmentGeometry> clothEnvironment;
+
+    // 메시 소켓이다(30.3.1절). 소켓이 없으면 null이다. 컴포넌트는 포인터를 나눈다(할당기가 다르면
+    // 깊게 복사한다).
+    SharedPtr<const StaticMeshSocketSet> sockets;
 };
 
 // 메시 상자를 컴포넌트가 쓰는 bounds로 바꾼다. 로드 사본과 쿠커가 같은 값을 얻는다(휘는 메시의
@@ -150,5 +157,17 @@ ROCKS_WORLDINTEGRATION_API ComponentBounds StaticMeshComponentBounds(const Box<d
 ROCKS_WORLDINTEGRATION_API Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh,
                                                                const Package* package,
                                                                StaticMeshLoadInfo& out) noexcept;
+
+// mesh의 소켓을 out.sockets에 읽는다(30.3.1절). names는 mesh를 읽은 Registry의 이름 pool이다.
+// ReadStaticMeshLoadInfo가 out을 비우므로 그 뒤에 부른다. 오류: 유한하지 않은
+// 소켓 변환(CorruptData), pool에 없는 이름, 할당 실패. 실패하면 소켓이 없는 것으로 남는다.
+ROCKS_WORLDINTEGRATION_API Result<void>
+ReadStaticMeshSockets(const StaticMesh& mesh, NamePool& names, StaticMeshLoadInfo& out) noexcept;
+
+// 소켓 사본을 target에 넣는다. source가 allocator 것이면 나누고, 아니면 깊게 복사한다. 오류: 할당
+// 실패.
+Result<void> ShareOrCopySockets(const SharedPtr<const StaticMeshSocketSet>& source,
+                                Allocator& allocator,
+                                SharedPtr<const StaticMeshSocketSet>& target) noexcept;
 
 } // namespace rocks

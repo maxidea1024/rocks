@@ -25,6 +25,8 @@ constexpr float MouseHintEasing = 3.0f;
 constexpr float MouseHintMargin = 15.0f;
 constexpr float MouseHintBoxOpacity = 0.75f;
 constexpr float MouseHintLinePadding = 2.0f;
+constexpr float MouseHintCornerRadius = 4.0f;
+constexpr Vec4 MouseHintBoxPadding{12.0f, 1.5f, 12.0f, 1.5f};
 constexpr LinearColor MouseHintBoxColor{0.0f, 0.0f, 0.0f, MouseHintBoxOpacity};
 constexpr LinearColor MouseHintTextColor{1.0f, 1.0f, 1.0f, 1.0f};
 
@@ -68,13 +70,12 @@ Result<void> TryoutMouseHint::Initialize(const TryoutMouseHintArgs& args) noexce
     // 장면 위에 뜨는 글이라 테마를 바꿔도 검은 바탕이다(UE ButtonColorAndOpacity Black).
     if (built) {
         built = box.Value()->SetStyleBrush(ui::StyleBrush::RoundedBox(
-            MouseHintBoxColor, ui::ButtonCornerRadius, LinearColor{0, 0, 0, 0}, 0.0f));
+            MouseHintBoxColor, MouseHintCornerRadius, LinearColor{0, 0, 0, 0}, 0.0f));
     }
 
     if (built) {
-        const Vec4 button = ui::ButtonPadding;
         built = box.Value()->SetPadding(
-            {button.x, button.y + MouseHintLinePadding, button.z, button.w + MouseHintLinePadding});
+            MouseHintBoxPadding + Vec4{0.0f, MouseHintLinePadding, 0.0f, MouseHintLinePadding});
     }
 
     if (built) {

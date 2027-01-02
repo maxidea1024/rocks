@@ -20,26 +20,23 @@ using namespace rocks::ui;
 
 namespace {
 
-void CheckRoundedBox(const StyleBrush& brush, ThemeSlot fill, ThemeSlot outline) noexcept {
-    CHECK(brush.mode == BrushMode::RoundedBox);
-    CHECK(brush.fill == ColorRef::FromTheme(fill));
-    CHECK(brush.outlineColor == ColorRef::FromTheme(outline));
-    CHECK(brush.outlineWidth == 1.0f);
-    CHECK(brush.cornerRadii == Vec4(4, 4, 4, 4));
-    CHECK(brush.rounding == BrushRounding::Fixed);
+// 외곽선 없는 반경 6의 둥근 상자다(기본 버튼 모양 — Docs/Design/UiToolkit 42.8절).
+void CheckButtonBox(const StyleBrush& brush, ThemeSlot fill) noexcept {
+    CHECK(brush == StyleBrush::RoundedBox(fill, 6.0f));
+    CHECK(brush.outlineWidth == 0.0f);
 }
 
 } // namespace
 
-TEST(UiCore_DefaultButtonStyleMatchesUe) {
-    // StarshipCoreStyle.cpp 1460–1470행, CoreStyle.cpp 54–56행.
+// 색은 UE "Button"(StarshipCoreStyle.cpp 1460–1470행)이고 모양은 Rocks 값이다.
+TEST(UiCore_DefaultButtonStyleIsBorderlessWithUeColors) {
     const ButtonStyle& style = DefaultButtonStyle();
-    CheckRoundedBox(style.normal, ThemeSlot::Secondary, ThemeSlot::Input);
-    CheckRoundedBox(style.hovered, ThemeSlot::Hover, ThemeSlot::Input);
-    CheckRoundedBox(style.pressed, ThemeSlot::Header, ThemeSlot::Input);
-    CheckRoundedBox(style.disabled, ThemeSlot::Dropdown, ThemeSlot::Recessed);
-    CHECK(style.normalPadding == Vec4(12, 1.5f, 12, 1.5f));
-    CHECK(style.pressedPadding == Vec4(12, 2.5f, 12, 0.5f));
+    CheckButtonBox(style.normal, ThemeSlot::Secondary);
+    CheckButtonBox(style.hovered, ThemeSlot::Hover);
+    CheckButtonBox(style.pressed, ThemeSlot::Header);
+    CheckButtonBox(style.disabled, ThemeSlot::Dropdown);
+    CHECK(style.normalPadding == Vec4(12, 5, 12, 5));
+    CHECK(style.pressedPadding == Vec4(12, 6, 12, 4));
     CHECK(style.normalForeground == ColorRef::FromTheme(ThemeSlot::ForegroundHover));
     CHECK(style.hoveredForeground == ColorRef::FromTheme(ThemeSlot::ForegroundHover));
     CHECK(style.pressedForeground == ColorRef::FromTheme(ThemeSlot::ForegroundHover));
@@ -49,9 +46,9 @@ TEST(UiCore_DefaultButtonStyleMatchesUe) {
 TEST(UiCore_PrimaryAndSimpleButtonStylesMatchUe) {
     // 1445–1455행: 주 동작 버튼은 채움만 Primary 계열이고 비활성·여백·전경은 Button과 같다.
     const ButtonStyle& primary = PrimaryButtonStyle();
-    CheckRoundedBox(primary.normal, ThemeSlot::Primary, ThemeSlot::Input);
-    CheckRoundedBox(primary.hovered, ThemeSlot::PrimaryHover, ThemeSlot::Input);
-    CheckRoundedBox(primary.pressed, ThemeSlot::PrimaryPress, ThemeSlot::Input);
+    CheckButtonBox(primary.normal, ThemeSlot::Primary);
+    CheckButtonBox(primary.hovered, ThemeSlot::PrimaryHover);
+    CheckButtonBox(primary.pressed, ThemeSlot::PrimaryPress);
     CHECK(primary.disabled == DefaultButtonStyle().disabled);
     CHECK(primary.normalPadding == DefaultButtonStyle().normalPadding);
     // 1475–1495행: 단순 버튼은 보통·비활성을 그리지 않고 올림·눌림만 외곽선 없는 Dropdown이다.
@@ -69,7 +66,8 @@ TEST(UiCore_PrimaryAndSimpleButtonStylesMatchUe) {
 
 TEST(UiCore_StyleBrushResolvesThemeColors) {
     const ThemeColors& theme = DefaultThemeColors();
-    const Brush brush = DefaultButtonStyle().normal.Resolve(theme, {});
+    const Brush brush = StyleBrush::RoundedBox(ThemeSlot::Secondary, 4.0f, ThemeSlot::Input, 1.0f)
+                            .Resolve(theme, {});
     CHECK(brush.mode == BrushMode::RoundedBox);
     CHECK(brush.tint == theme.Get(ThemeSlot::Secondary));
     CHECK(brush.outline.color == theme.Get(ThemeSlot::Input));
@@ -446,6 +444,37 @@ TEST(UiCore_EditorStyleSetDefersEveryPortableKeyToCoreStyle) {
     CHECK(!editor.Find<ButtonStyle>("Button"));
     CHECK(!editor.Find<TextStyle>("NormalText"));
     CHECK(!editor.Find<DockTabStyle>("Docking.Tab"));
+}
+
+// 편집기의 진행 막대는 양 끝이 둥글고, 게임이 쓰는 기본은 네모다(Docs/Design/UiToolkit 9.1절).
+TEST(UiCore_EditorProgressBarHasRoundEnds) {
+    SystemAllocator allocator;
+    StyleSet editor(allocator);
+    REQUIRE(AddEditorStyles(editor));
+    const ProgressBarStyle* bar = editor.Find<ProgressBarStyle>("ProgressBar");
+    REQUIRE(bar);
+    CHECK(*bar == RoundedProgressBarStyle());
+    CHECK(bar->background == StyleBrush::Pill(ThemeSlot::Foldout));
+    CHECK(bar->fill == StyleBrush::Pill(ThemeSlot::PrimaryHover));
+    CHECK(bar->marquee == StyleBrush::Pill(ThemeSlot::PrimaryHover));
+    CHECK(DefaultProgressBarStyle().fill == StyleBrush::Color(ThemeSlot::PrimaryHover));
+}
+
+// StarshipStyle.cpp의 FilterBar.BasicFilterButton이다(구획 단추 — Docs/Design/UiToolkit 35.24절).
+TEST(UiCore_BasicFilterButtonStyleMatchesUe) {
+    SystemAllocator allocator;
+    StyleSet styles(allocator);
+    REQUIRE(AddCoreStyles(styles));
+    const CheckBoxStyle* button = styles.Find<CheckBoxStyle>(BasicFilterButtonStyleName);
+    REQUIRE(button);
+    CHECK(*button == DefaultBasicFilterButtonStyle());
+    CHECK(button->type == CheckBoxType::ToggleButton);
+    CHECK(button->padding == Vec4(16, 4, 16, 4));
+    CHECK(button->uncheckedImage.fill == ColorRef::FromTheme(ThemeSlot::Header));
+    CHECK(button->uncheckedImage.cornerRadii == Vec4(4, 4, 4, 4));
+    CHECK(button->uncheckedHoveredImage.fill == ColorRef::FromTheme(ThemeSlot::Hover));
+    CHECK(button->checkedImage.fill == ColorRef::FromTheme(ThemeSlot::Primary));
+    CHECK(button->checkedHoveredImage.fill == ColorRef::FromTheme(ThemeSlot::PrimaryHover));
 }
 
 TEST(UiCore_SegmentedComboStylesMatchUe) {

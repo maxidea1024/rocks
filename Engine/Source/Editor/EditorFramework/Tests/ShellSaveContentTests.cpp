@@ -280,6 +280,13 @@ TEST(ShellFolderSaving_SavesUnderFolders) {
     const StringView game[] = {"/Game"};
     CHECK(both.SaveUnder(game) && assetsSavedFirst);
 
+    // Save All은 마운트와 관계없이 모두 저장한다.
+    REQUIRE(set.MarkDirty(FixedId(FirstSaveContentId)) &&
+            set.MarkDirty(FixedId(PrefixSaveContentId)));
+    assetsSavedFirst = false;
+    CHECK(both.SaveAll() && assetsSavedFirst);
+    CHECK(!set.Find(FixedId(PrefixSaveContentId))->dirty);
+
     // 읽기 전용 레벨은 대상이 아니다(켜지지 않고, 저장하면 콜백 없이 참 — Warning).
     REQUIRE(set.MarkReadOnly(report.id));
     REQUIRE(levels.IsDirty() && levels.IsReadOnly());

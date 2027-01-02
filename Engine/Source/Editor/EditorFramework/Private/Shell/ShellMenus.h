@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Panels/PanelMenuPlace.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 
 #include <Core/Text/StringView.h>
@@ -8,6 +9,10 @@
 namespace rocks::platform {
 class Window;
 } // namespace rocks::platform
+
+namespace rocks::ui {
+class CommandList;
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -17,6 +22,7 @@ class RecentProjects;
 class ShellFileNotices;
 class ShellLayout;
 class ShellLevels;
+class ShellAboutWindow;
 class ShellProjectSwitch;
 
 // 셸 항목 이름이다(막대 메뉴 항목은 하위 메뉴 이름의 끝 이름).
@@ -24,6 +30,8 @@ inline constexpr StringView ShellExitEntry = "Exit";
 inline constexpr StringView ShellNewLevelEntry = "NewLevel";
 inline constexpr StringView ShellOpenLevelEntry = "OpenLevel";
 inline constexpr StringView ShellSaveLevelEntry = "SaveCurrentLevel";
+inline constexpr StringView ShellSaveAllEntry = "SaveAll";
+inline constexpr StringView ShellChooseFilesToSaveEntry = "ChooseFilesToSave";
 inline constexpr StringView ShellNewProjectEntry = "NewProject";
 inline constexpr StringView ShellOpenProjectEntry = "OpenProject";
 inline constexpr StringView ShellRecentProjectsEntry = "RecentProjects";
@@ -39,7 +47,8 @@ class ShellMenus {
 public:
     ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
                ShellLevels& levels, ShellFileNotices& fileNotices, RecentProjects& recent,
-               ShellProjectSwitch& projects, ProjectsWindow& projectsWindow) noexcept;
+               ShellProjectSwitch& projects, ProjectsWindow& projectsWindow,
+               ShellAboutWindow& about) noexcept;
 
     ShellMenus(const ShellMenus&) = delete;
     ShellMenus& operator=(const ShellMenus&) = delete;
@@ -48,6 +57,8 @@ public:
     Result<void> Register() noexcept;
     // Exit가 닫기를 요청할 주 창이다(창 조립 뒤). 없으면 Exit는 Warning만 남긴다.
     void AttachWindow(platform::Window& window) noexcept;
+    // Enable Fullscreen을 commands에 잇는다. 이 객체보다 commands가 오래 살면 부른 쪽이 먼저 푼다.
+    Result<void> MapFullscreenCommand(ui::CommandList& commands) noexcept;
     // 소유자를 놓는다(셸 메뉴가 모두 빠진다).
     void Reset() noexcept;
 
@@ -65,7 +76,13 @@ private:
     Result<void> RegisterConfiguration(StringView menu) noexcept;
     Result<void> RegisterEdit() noexcept;
     Result<void> RegisterWindow() noexcept;
+    Result<void> RegisterTools() noexcept;
     Result<void> RegisterHelp() noexcept;
+    // place에 놓인 패널의 항목으로 채우는 묶음을 menu에 더한다.
+    Result<void> AddPanelSection(StringView menu, StringView section, Text heading,
+                                 PanelMenuPlace place) noexcept;
+    // 주 창을 테두리 없는 전체 화면과 창 모드 사이에서 바꾼다(UE ToggleFullscreen_Execute).
+    void ToggleFullscreen() const noexcept;
     void RequestExit() const noexcept;
 
     MenuRegistry& registry_;
@@ -76,6 +93,7 @@ private:
     RecentProjects& recent_;
     ShellProjectSwitch& projects_;
     ProjectsWindow& projectsWindow_;
+    ShellAboutWindow& about_;
     MenuOwnerToken owner_;
     platform::Window* window_ = nullptr;
 };

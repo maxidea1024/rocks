@@ -27,38 +27,31 @@ Vec4 Uniform(float value) noexcept {
 namespace detail {
 
 ButtonStyle MakeButtonStyle(const StyleMetrics& metrics) noexcept {
-    // StarshipCoreStyle.cpp 1460–1470행: RB(Secondary·Hover·Header, 4, Input, 1), 비활성
-    // RB(Dropdown, 4, Recessed, 1), 전경 ForegroundHover(비활성 Foreground), ButtonPadding
-    // (12, 1.5) — 가로 12는 large 단계, 세로 1.5는 UE 값.
-    const float radius = metrics.radius.control;
+    // 색은 UE "Button"(StarshipCoreStyle.cpp 1460–1470행 — Secondary·Hover·Header, 비활성
+    // Dropdown)이고, 모양은 외곽선 없는 둥근 상자다(Docs/Design/UiToolkit 42.8절). 가로 여백은
+    // large 단계다.
+    const float radius = metrics.radius.control * ButtonCornerScale;
     const Vec4 padding{metrics.spacing.large, ButtonPadding.y, metrics.spacing.large,
                        ButtonPadding.w};
-    return ButtonStyle{
-        StyleBrush::RoundedBox(ThemeSlot::Secondary, radius, ThemeSlot::Input,
-                               ControlOutlineThickness),
-        StyleBrush::RoundedBox(ThemeSlot::Hover, radius, ThemeSlot::Input, ControlOutlineThickness),
-        StyleBrush::RoundedBox(ThemeSlot::Header, radius, ThemeSlot::Input,
-                               ControlOutlineThickness),
-        StyleBrush::RoundedBox(ThemeSlot::Dropdown, radius, ThemeSlot::Recessed,
-                               ControlOutlineThickness),
-        padding,
-        PressedPadding(padding),
-        ColorRef::FromTheme(ThemeSlot::ForegroundHover),
-        ColorRef::FromTheme(ThemeSlot::ForegroundHover),
-        ColorRef::FromTheme(ThemeSlot::ForegroundHover),
-        ColorRef::FromTheme(ThemeSlot::Foreground)};
+    return ButtonStyle{StyleBrush::RoundedBox(ThemeSlot::Secondary, radius),
+                       StyleBrush::RoundedBox(ThemeSlot::Hover, radius),
+                       StyleBrush::RoundedBox(ThemeSlot::Header, radius),
+                       StyleBrush::RoundedBox(ThemeSlot::Dropdown, radius),
+                       padding,
+                       PressedPadding(padding),
+                       ColorRef::FromTheme(ThemeSlot::ForegroundHover),
+                       ColorRef::FromTheme(ThemeSlot::ForegroundHover),
+                       ColorRef::FromTheme(ThemeSlot::ForegroundHover),
+                       ColorRef::FromTheme(ThemeSlot::Foreground)};
 }
 
 ButtonStyle MakePrimaryButtonStyle(const StyleMetrics& metrics) noexcept {
-    // 1445–1455행: RB(Primary·PrimaryHover·PrimaryPress, 4, Input, 1), 나머지는 Button과 같다.
-    const float radius = metrics.radius.control;
+    // 1445–1455행: Primary·PrimaryHover·PrimaryPress로 채우고 나머지는 Button과 같다.
+    const float radius = metrics.radius.control * ButtonCornerScale;
     ButtonStyle primary = MakeButtonStyle(metrics);
-    primary.normal = StyleBrush::RoundedBox(ThemeSlot::Primary, radius, ThemeSlot::Input,
-                                            ControlOutlineThickness);
-    primary.hovered = StyleBrush::RoundedBox(ThemeSlot::PrimaryHover, radius, ThemeSlot::Input,
-                                             ControlOutlineThickness);
-    primary.pressed = StyleBrush::RoundedBox(ThemeSlot::PrimaryPress, radius, ThemeSlot::Input,
-                                             ControlOutlineThickness);
+    primary.normal = StyleBrush::RoundedBox(ThemeSlot::Primary, radius);
+    primary.hovered = StyleBrush::RoundedBox(ThemeSlot::PrimaryHover, radius);
+    primary.pressed = StyleBrush::RoundedBox(ThemeSlot::PrimaryPress, radius);
     return primary;
 }
 
@@ -90,8 +83,8 @@ ButtonStyle MakeSimpleLabelButtonStyle(const StyleMetrics& metrics) noexcept {
 
 ButtonStyle MakePrimaryIconButtonStyle(const StyleMetrics& metrics) noexcept {
     ButtonStyle primary = MakePrimaryButtonStyle(metrics);
-    primary.normalPadding = {metrics.spacing.small, PrimaryIconButtonPadding.y,
-                             metrics.spacing.small, PrimaryIconButtonPadding.w};
+    primary.normalPadding = {metrics.spacing.large, IconButtonPadding.y, metrics.spacing.large,
+                             IconButtonPadding.w};
     primary.pressedPadding = PressedPadding(primary.normalPadding);
     return primary;
 }
@@ -251,6 +244,13 @@ const ProgressBarStyle& DefaultProgressBarStyle() noexcept {
     return style;
 }
 
+const ProgressBarStyle& RoundedProgressBarStyle() noexcept {
+    static const ProgressBarStyle style{StyleBrush::Pill(ThemeSlot::Foldout),
+                                        StyleBrush::Pill(ThemeSlot::PrimaryHover),
+                                        StyleBrush::Pill(ThemeSlot::PrimaryHover)};
+    return style;
+}
+
 const EditableTextStyle& DefaultEditableTextStyle() noexcept {
     static const EditableTextStyle style{
         NormalTextStyle(), ColorRef::FromTheme(ThemeSlot::Highlight),
@@ -297,6 +297,25 @@ CheckBoxStyle MakeToggleButtonCheckBoxStyle(const StyleMetrics& metrics) noexcep
     toggle.undeterminedForeground = ColorRef{ColorSource::Foreground};
     toggle.padding = ToggleButtonPadding(metrics);
     return toggle;
+}
+
+CheckBoxStyle MakeBasicFilterButtonStyle(const StyleMetrics& metrics) noexcept {
+    const float radius = metrics.radius.control;
+    const float outline = metrics.spacing.hairline;
+    CheckBoxStyle button = MakeToggleButtonCheckBoxStyle(metrics);
+    button.uncheckedImage =
+        StyleBrush::RoundedBox(ThemeSlot::Header, radius, ThemeSlot::Input, outline);
+    button.uncheckedHoveredImage =
+        StyleBrush::RoundedBox(ThemeSlot::Hover, radius, ThemeSlot::Input, outline);
+    button.uncheckedPressedImage = button.uncheckedHoveredImage;
+    button.checkedImage =
+        StyleBrush::RoundedBox(ThemeSlot::Primary, radius, ThemeSlot::Input, outline);
+    button.checkedHoveredImage =
+        StyleBrush::RoundedBox(ThemeSlot::PrimaryHover, radius, ThemeSlot::Input, outline);
+    button.checkedPressedImage = button.checkedHoveredImage;
+    button.padding = {metrics.spacing.xLarge, metrics.spacing.small, metrics.spacing.xLarge,
+                      metrics.spacing.small};
+    return button;
 }
 
 CheckBoxStyle MakeToggleButtonCheckBoxAltStyle(const StyleMetrics& metrics) noexcept {
@@ -404,6 +423,11 @@ ComboBoxStyle MakeSimpleComboBoxStyle(const StyleMetrics& metrics) noexcept {
 
 const CheckBoxStyle& DefaultToggleButtonCheckBoxStyle() noexcept {
     static const CheckBoxStyle style = detail::MakeToggleButtonCheckBoxStyle(DefaultStyleMetrics());
+    return style;
+}
+
+const CheckBoxStyle& DefaultBasicFilterButtonStyle() noexcept {
+    static const CheckBoxStyle style = detail::MakeBasicFilterButtonStyle(DefaultStyleMetrics());
     return style;
 }
 
@@ -611,6 +635,7 @@ TableRowStyle MakeTableRowStyle() noexcept {
     row.activeHovered = row.active;
     row.inactive = StyleBrush::Color(ThemeSlot::SelectInactive);
     row.inactiveHovered = row.inactive;
+    row.highlighted = StyleBrush::Color(ThemeSlot::SelectParent);
     row.selectorFocused = StyleBrush::None();
     row.text = ColorRef::FromTheme(ThemeSlot::Foreground);
     row.selectedText = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
@@ -643,6 +668,7 @@ TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept {
     row.activeHovered = primary;
     row.inactive = StyleBrush::None();
     row.inactiveHovered = primary;
+    row.highlighted = primary;
     // 투명 채움에 Select 외곽선이다(UE FSlateRoundedBoxBrush(Transparent, 4, Select, 1)).
     row.selectorFocused =
         StyleBrush::RoundedBox(ThemeSlot::Select, radius, ThemeSlot::Select, ComboOutlineThickness);
@@ -675,11 +701,22 @@ EditableTextBoxStyle MakeEditableTextBoxStyle(const StyleMetrics& metrics) noexc
     return box;
 }
 
+// 외곽선이 있는 알약 모양이다.
+static StyleBrush PillOutline(ThemeSlot fill, ThemeSlot outline) noexcept {
+    StyleBrush brush = StyleBrush::RoundedBox(fill, 0.0f, outline, ControlOutlineThickness);
+    brush.rounding = BrushRounding::HalfHeight;
+    return brush;
+}
+
 SearchBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept {
     SearchBoxStyle search;
     search.textBox = MakeEditableTextBoxStyle(metrics);
-    search.textBox.normal = StyleBrush::RoundedBox(ThemeSlot::Input, metrics.radius.control,
-                                                   ThemeSlot::Secondary, ControlOutlineThickness);
+    // 네 상태 모두 높이의 절반이 반경인 알약 모양이다(UE는 반경을 주지 않은
+    // FSlateRoundedBoxBrush다 — StarshipCoreStyle 1383–1389행).
+    search.textBox.normal = PillOutline(ThemeSlot::Input, ThemeSlot::Secondary);
+    search.textBox.hovered = PillOutline(ThemeSlot::Input, ThemeSlot::Hover);
+    search.textBox.focused = PillOutline(ThemeSlot::Input, ThemeSlot::Primary);
+    search.textBox.readOnly = PillOutline(ThemeSlot::Header, ThemeSlot::InputOutline);
     // UE StarshipCoreStyle 1397행 SetImagePadding(4, 0, 0, 0).
     search.imagePadding = {metrics.spacing.small, 0.0f, 0.0f, 0.0f};
     return search;
@@ -870,7 +907,6 @@ OutputLogStyle MakeOutputLogStyle(const StyleMetrics& metrics) noexcept {
     log.background = StyleBrush::RoundedBox(ThemeSlot::Recessed, metrics.radius.control);
     log.outerPadding = metrics.spacing.xSmall;
     log.barGap = metrics.spacing.small;
-    log.textInset = metrics.spacing.small;
     log.filterLabelGap = metrics.spacing.xxSmall;
     return log;
 }
@@ -903,24 +939,26 @@ ToolTipStyle MakeToolTipStyle(const StyleMetrics& metrics) noexcept {
 }
 
 MenuStyle MakeMenuStyle(const StyleMetrics& metrics) noexcept {
-    // 단계 밖 UE 값: 항목 칸 오른쪽 5, 아이콘·라벨 오른쪽 6, 구분선·묶음 제목 세로 6, 단축키 앞 25,
-    // 하위 메뉴 앞 7. 스크롤 막대 반경 2는 폭 4의 반(모양 값)이다.
+    // 단계 밖 UE 값: 패널 위아래 8, 항목 칸 오른쪽 5, 아이콘·라벨 오른쪽 6, 체크 칸 오른쪽 10,
+    // 구분선· 묶음 제목 세로 6, 단축키 앞 25, 하위 메뉴 앞 7. 스크롤 막대 반경 2는 폭 4의 반(모양
+    // 값)이다.
     const StyleSpacing& space = metrics.spacing;
     MenuStyle menu;
-    menu.background = StyleBrush::RoundedBox(ThemeSlot::Dropdown, metrics.radius.control);
-    menu.outline = StyleBrush::RoundedBox(ThemeSlot::Dropdown, metrics.radius.control,
-                                          ThemeSlot::DropdownOutline, ControlOutlineThickness);
+    menu.background = StyleBrush::Color(ThemeSlot::Dropdown);
+    menu.outline = StyleBrush::RoundedBox(ThemeSlot::Dropdown, 0.0f, ThemeSlot::DropdownOutline,
+                                          ControlOutlineThickness);
     menu.outline.fill = ColorRef::Specified({0, 0, 0, 0});
-    menu.panelPadding = Uniform(space.small);
-    // 항목 버튼은 바탕 없이 올림·눌림만 Primary 둥근 상자다(UE "Menu.Button" — 각진 것을 개선).
+    menu.panelPadding = MenuPanelPadding;
+    // 항목 버튼은 바탕 없이 올림·눌림만 각진 Primary 단색이다(UE "Menu.Button").
     menu.row = NoBorderButtonStyle();
-    menu.row.hovered = StyleBrush::RoundedBox(ThemeSlot::Primary, metrics.radius.medium);
+    menu.row.hovered = StyleBrush::Color(ThemeSlot::Primary);
     menu.row.pressed = menu.row.hovered;
     menu.row.normalPadding = {0.0f, space.xxSmall, 0.0f, space.xxSmall};
     menu.row.pressedPadding = PressedPadding(menu.row.normalPadding);
     menu.rowPadding = {space.large, space.hairline, MenuRowPadding.z, space.hairline};
     menu.iconSize = MenuIconSize;
     menu.iconPadding = {space.xxSmall, 0.0f, MenuIconPadding.z, 0.0f};
+    menu.checkPadding = MenuCheckPadding;
     menu.labelPadding = {space.xxSmall, 0.0f, MenuLabelPadding.z, 0.0f};
     menu.keybindingGap = MenuKeybindingGap;
     menu.keybindingPadding = {space.xLarge, 0.0f, space.small, 0.0f};
@@ -933,13 +971,20 @@ MenuStyle MakeMenuStyle(const StyleMetrics& metrics) noexcept {
     menu.label = NormalTextStyle();
     menu.description = {{Typeface::Regular, SmallFontSize}, {ColorSource::SubduedForeground}};
     menu.descriptionPadding = MenuDescriptionPadding;
-    menu.keybinding = {{Typeface::Regular, SmallFontSize}, {ColorSource::Foreground}};
+    menu.keybinding = {{Typeface::Regular, SmallFontSize}, {ColorSource::SubduedForeground}};
     menu.heading = {{Typeface::Bold, MenuHeadingFontSize, MenuHeadingLetterSpacing},
                     ColorRef::FromTheme(ThemeSlot::White25)};
     menu.headingPadding = {space.large, MenuHeadingPadding.y, space.large, MenuHeadingPadding.w};
     menu.checkIcon = icons::MenuCheck;
+    menu.checkSize = MenuCheckSize;
+    menu.checkBox = StyleBrush::RoundedBox(ThemeSlot::Panel, MenuCheckBoxCornerRadius,
+                                           ThemeSlot::Hover, CheckBoxOutlineThickness);
+    menu.checkBoxSize = MenuCheckBoxSize;
+    menu.checkBoxIcon = icons::Check;
+    menu.checkGap = MenuCheckGap;
     menu.subMenuIcon = icons::ChevronRight;
     menu.radioOff = StyleBrush::Pill(ThemeSlot::Input);
+    menu.radioPressed = StyleBrush::Pill(ThemeSlot::Hover2);
     menu.radioOn = StyleBrush::Pill(ThemeSlot::White);
     menu.radioSize = MenuRadioSize;
     menu.scrollThumb = StyleBrush::RoundedBox(ThemeSlot::Hover2, MenuScrollThumbRadius);
@@ -949,19 +994,18 @@ MenuStyle MakeMenuStyle(const StyleMetrics& metrics) noexcept {
 
 MenuBarStyle MakeMenuBarStyle(const StyleMetrics& metrics) noexcept {
     // 버튼 여백 (12, 4)는 large·small이다.
-    const float radius = metrics.radius.control;
     MenuBarStyle bar;
     // UE "WindowMenuBar.Button" = Menu.Button에 올림 Hover, 전경 Foreground·올림
     // ForegroundHover.
     bar.button = NoBorderButtonStyle();
-    bar.button.hovered = StyleBrush::RoundedBox(ThemeSlot::Hover, radius);
+    bar.button.hovered = StyleBrush::Color(ThemeSlot::Hover);
     bar.button.normalForeground = ColorRef::FromTheme(ThemeSlot::Foreground);
     bar.button.hoveredForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     bar.button.pressedForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     bar.button.normalPadding = {metrics.spacing.large, metrics.spacing.small, metrics.spacing.large,
                                 metrics.spacing.small};
     bar.button.pressedPadding = bar.button.normalPadding;
-    bar.openBrush = StyleBrush::RoundedBox(ThemeSlot::Primary, radius);
+    bar.openBrush = StyleBrush::Color(ThemeSlot::Primary);
     bar.label = NormalTextStyle();
     return bar;
 }

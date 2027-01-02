@@ -8,7 +8,10 @@
 #include <Core/Math/MathUtility.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/WorldEditing/ActorRename.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Localization/Loc.h>
+#include <Object/TypeRegistry.h>
 #include <Platform/Clock.h>
 #include <ToolElements/Controls/CenteredHint.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
@@ -18,6 +21,8 @@
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
 
 namespace rocks::editor {
 
@@ -28,6 +33,18 @@ constexpr TextLiteral NoSelectionText =
     Loc("Inspector.NoSelection", "Select an object to view details.");
 // 대상이 여럿일 때의 이름 줄 글이다(29장 ST6d3a — UE MultipleObjectsSelectedFmt "{0} objects").
 constexpr TextLiteral MultipleObjectsText = Loc("Inspector.MultipleObjects", "{Count} objects");
+// 이름 칸의 툴팁이다(UE FActorNameEditSink·SObjectNameEditableTextBox).
+constexpr TextLiteral RenameOneToolTip =
+    Loc("Inspector.Rename.OneToolTip", "Rename the selected {Type}");
+constexpr TextLiteral RenameManyToolTip =
+    Loc("Inspector.Rename.ManyToolTip", "Rename multiple selected actors at once");
+constexpr TextLiteral RenameLockedToolTip =
+    Loc("Inspector.Rename.LockedToolTip", "Can't rename selected actor (its label isn't editable)");
+constexpr TextLiteral RenameManyLockedToolTip =
+    Loc("Inspector.Rename.ManyLockedToolTip",
+        "Can't rename selected objects (one or more aren't actors with editable labels)");
+// 이름 줄과 격자 사이다(UE SDetailsView — 0·0·0·4. customNameArea면 쓰지 않는다).
+constexpr float NameAreaAfter = 4.0f;
 
 // 키보드 초점을 보는 사용자다(편집기는 사용자 하나).
 constexpr uint32 InspectorFocusUser = 0;
@@ -87,8 +104,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     auto source = UniquePtr<InspectorSource>::TryMake(allocator_, allocator_);
     auto grid = SharedPtr<ui::PropertyGrid>::TryMake(allocator_, allocator_, shaper_, platform_);
     emptyText_ = args.emptyText ? args.emptyText.Value() : NoSelectionText;
-    auto message = ui::MakeCenteredHint(allocator_, shaper_, Text(emptyText_.Value()),
-                                        ui::ColorRef{ui::ColorSource::SubduedForeground});
+    auto message = ui::MakeTopHint(allocator_, shaper_, Text(emptyText_.Value()));
     if (!source || !grid || !message) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -118,6 +134,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     source_->SetNotifications(args.notifications);
     ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
     gridArgs.valueRatio = args.valueColumnRatio;
+    gridArgs.rightColumnWidth = args.rightColumnWidth;
     gridArgs.customFilter = args.customFilter;
     if (state != nullptr) {
         gridArgs.viewOptions = state->ViewOptions();
@@ -241,30 +258,81 @@ void InspectorView::ApplyLock(bool locked) noexcept {
     lockChanged_.ExecuteIfBound(locked);
 }
 
+Text InspectorView::CommonActorName(World& world, Span<const ObjectHandle> actors) const noexcept {
+    String common(allocator_);
+    String name(allocator_);
+    for (usize index = 0; index < actors.Size(); ++index) {
+        String& into = index == 0 ? common : name;
+        auto read = world.With<Actor>(actors[index], [&into](Actor& value) noexcept {
+            return into.TryAssign(value.Label());
+        });
+        if (!read || (index != 0 && name.View() != common.View())) {
+            return {};
+        }
+    }
+
+    return common.View().IsEmpty() ? Text() : Text::FromValue(common.View());
+}
+
+Result<void> InspectorView::NamedActors(Array<ObjectHandle>& out) const noexcept {
+    return initialized_ ? source_->NamedActors(out) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
 void InspectorView::UpdateName() noexcept {
     if (!nameArea_ || source_->Targets().IsEmpty()) {
         return;
     }
 
-    Text name;
-    if (source_->NamedObject().IsNull()) {
-        name = Text::Format(MultipleObjectsText,
-                            {{"Count", static_cast<int64>(source_->Targets().Size())}});
-    } else {
-        auto named = source_->TargetName();
-        if (named) {
-            name = Move(named.Value());
-        } else {
-            Log::Warning(LogInspector, "The Inspector could not name its object ({Error})",
-                         ErrorCodeName(named.Error()));
-            name = Text::FromValue(StringView());
-        }
+    Array<ObjectHandle> actors(allocator_);
+    if (auto listed = source_->NamedActors(actors); !listed) {
+        Log::Warning(LogInspector, "The Inspector could not list its actors ({Error})",
+                     ErrorCodeName(listed.Error()));
+        actors.Clear();
+    }
+
+    InspectorNameShown content;
+    EditDocument* document = source_->Document();
+    WorldDocument* worldDocument = document != nullptr ? document->AsWorldDocument() : nullptr;
+    content.editable = worldDocument != nullptr && !actors.IsEmpty();
+    for (const ObjectHandle actor : actors) {
+        content.editable =
+            content.editable && ActorRename::CanRename(worldDocument->GetWorld(), actor);
     }
 
     TypeId type{};
     TypeRegistry* types = source_->NamedType(type);
+    if (source_->NamedObject().IsNull()) {
+        // Actor를 골랐으면 Actor 수다(한 Actor의 컴포넌트 둘은 하나다).
+        const usize count = actors.IsEmpty() ? source_->Targets().Size() : actors.Size();
+        content.count = Text::Format(MultipleObjectsText, {{"Count", static_cast<int64>(count)}});
+        content.toolTip = Text(content.editable ? RenameManyToolTip : RenameManyLockedToolTip);
+        if (worldDocument != nullptr) {
+            content.name = CommonActorName(worldDocument->GetWorld(), actors.View());
+        }
+    } else {
+        auto named = source_->TargetName();
+        if (named) {
+            content.name = Move(named.Value());
+        } else {
+            Log::Warning(LogInspector, "The Inspector could not name its object ({Error})",
+                         ErrorCodeName(named.Error()));
+        }
+
+        if (content.editable && types != nullptr) {
+            auto lease = types->Acquire(type);
+            auto typeName = lease ? TypeDisplayName(lease.Value().Schema())
+                                  : Result<Text>::Failure(lease.Error());
+            if (typeName) {
+                content.toolTip =
+                    Text::Format(RenameOneToolTip, {{"Type", typeName.Value().Clone()}});
+            }
+        } else if (!actors.IsEmpty()) {
+            content.toolTip = Text(RenameLockedToolTip);
+        }
+    }
+
     nameArea_->SetClassIcon(types, type);
-    if (auto shown = nameArea_->SetSelectionName(name); !shown) {
+    if (auto shown = nameArea_->SetSelection(Move(content)); !shown) {
         Log::Warning(LogInspector, "The Inspector could not show the selection name ({Error})",
                      ErrorCodeName(shown.Error()));
     }
@@ -577,7 +645,7 @@ Vec2 InspectorView::ComputeDesiredSize(float) const noexcept {
     if (PlacesNameArea()) {
         const Vec2 name = nameArea_->GetDesiredSize();
         size.x = size.x > name.x ? size.x : name.x;
-        size.y += name.y;
+        size.y += name.y + NameAreaAfter;
     }
 
     return size;
@@ -600,14 +668,16 @@ Result<void> InspectorView::Arrange(const ui::Geometry& geometry) noexcept {
                 !placed) {
                 return placed;
             }
+
+            top = top + NameAreaAfter < geometry.size.y ? top + NameAreaAfter : geometry.size.y;
         }
 
         return grid_->ArrangeIfNeeded(geometry.MakeChild({geometry.size.x, geometry.size.y - top},
                                                          {1, 0, 0, 1, 0, top}, {}, {}));
     }
 
-    // 안내 글은 가운데에 둔다(UE SDetailsView 빈 글). 좁은 패널에서는 줄을 바꾼다.
-    return ui::ArrangeCenteredHint(*message_, geometry);
+    // 안내 글은 맨 위 가운데에 둔다(UE SDetailNameArea). 좁은 패널에서는 줄을 바꾼다.
+    return ui::ArrangeTopHint(*message_, geometry);
 }
 
 } // namespace rocks::editor

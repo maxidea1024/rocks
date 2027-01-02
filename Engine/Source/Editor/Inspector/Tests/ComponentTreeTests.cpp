@@ -112,8 +112,9 @@ struct TreeScene {
     void ClickRow(ui::Application& app, ObjectHandle object, bool control) noexcept {
         auto index = view->Tree()->FindIndex(KeyOf(object));
         REQUIRE(index);
-        const Vec2 at{TreeTestViewSize.x * 0.5f,
-                      (static_cast<float>(index.Value()) + 0.5f) * editor::ComponentTreeRowHeight};
+        const editor::ComponentTreeRow* row = view->RowFor(KeyOf(object));
+        REQUIRE(row != nullptr);
+        const Vec2 at = row->GetGeometry().render.Apply(row->GetGeometry().size * 0.5f);
         if (control) {
             CHECK(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)).IsOk());
         }
@@ -183,7 +184,10 @@ TEST(ComponentTreeModel_NamesActorByLabel) {
     REQUIRE(model.Rebuild(*fixture.world, tree.actor));
     const String shown = ShownText(model.Item(ComponentTreeActorItem).name,
                                    TextContextSnapshot::Source(), fixture.allocator);
-    CHECK(shown.View() == StringView("Main Door (Instance)"));
+    CHECK(shown.View() == StringView("Main Door"));
+    const String note = ShownText(model.Item(ComponentTreeActorItem).note,
+                                  TextContextSnapshot::Source(), fixture.allocator);
+    CHECK(note.View() == StringView("(Instance)"));
 
     // 더한 컴포넌트는 기본 이름이다(선언 필드가 없다). 이름이 있으면 그 이름이다.
     const String component = ShownText(model.Item(model.FindByObject(tree.loose)).name,

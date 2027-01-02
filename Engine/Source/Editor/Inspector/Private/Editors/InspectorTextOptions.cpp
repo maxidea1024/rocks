@@ -137,8 +137,8 @@ Result<SharedPtr<ui::Element>> InspectorTextOptions::MakeMenu() noexcept {
     ui::MenuBuilder menu(context.Value(), this);
     menu.AddEntry(TextLocalizeLabel,
                   {.execute = Delegate<void()>::CreateLambda([state]() noexcept {
-                       // 미정(섞임)에서 누르면 켠다(UE SCheckBox Undetermined → Checked).
-                       const bool on = state->LocalizeState() != InspectorLocalizeState::On;
+                       // 미정(섞임)에서 누르면 끈다(UE SCheckBox).
+                       const bool on = state->LocalizeState() == InspectorLocalizeState::Off;
                        if (auto set = state->SetLocalizable(on); !set) {
                            WarnHandleError(state->Handle(), "localize", set.Error());
                        }

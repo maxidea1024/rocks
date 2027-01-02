@@ -42,6 +42,8 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView AssetOptionsSelfTestHeading = "Asset Options";
+// 배치 하위 메뉴다(묶음의 끝).
+constexpr StringView AssetOptionsSelfTestPlace = "Place Actor";
 constexpr StringView AssetOptionsSelfTestBrowse = "Browse to Asset(s)";
 constexpr StringView AssetOptionsSelfTestEditOne = "Edit M_DefaultSurface";
 constexpr StringView AssetOptionsSelfTestEditMany = "Edit Multiple Assets";
@@ -112,20 +114,8 @@ StringView AssetOptionsSelfTestFirstText(ui::Element* root) noexcept {
     return {};
 }
 
-bool AssetOptionsSelfTestHasHeading(Span<const AssetOptionsSelfTestItem> items) noexcept {
-    for (const AssetOptionsSelfTestItem& item : items) {
-        if (item.heading != nullptr &&
-            EqualsIgnoringAsciiCase(AssetOptionsSelfTestFirstText(item.heading),
-                                    AssetOptionsSelfTestHeading)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 폴더 묶음(Hierarchy) 바로 뒤가 "Asset Options" 머리이고 그 뒤가 rows 차례 행, 그 뒤가 구분선(다음
-// 묶음)인지다.
+// "Outliner" 묶음 바로 뒤가 "Asset Options" 머리이고 그 뒤가 rows 차례 행과 Place Actor, 그 뒤가
+// 구분선(다음 묶음)인지다.
 bool AssetOptionsSelfTestSectionIs(Span<const AssetOptionsSelfTestItem> items,
                                    Span<const StringView> rows) noexcept {
     // 둘째 묶음이라 첫 구분선 다음이 머리다.
@@ -135,7 +125,7 @@ bool AssetOptionsSelfTestSectionIs(Span<const AssetOptionsSelfTestItem> items,
     }
 
     ++at;
-    if (items.Size() < at + rows.Size() + 2 || items[at].heading == nullptr ||
+    if (items.Size() < at + rows.Size() + 3 || items[at].heading == nullptr ||
         !EqualsIgnoringAsciiCase(AssetOptionsSelfTestFirstText(items[at].heading),
                                  AssetOptionsSelfTestHeading)) {
         return false;
@@ -148,7 +138,9 @@ bool AssetOptionsSelfTestSectionIs(Span<const AssetOptionsSelfTestItem> items,
         }
     }
 
-    return items[at + 1 + rows.Size()].separator;
+    const AssetOptionsSelfTestItem& place = items[at + 1 + rows.Size()];
+    return place.row != nullptr && place.row->LabelText() == AssetOptionsSelfTestPlace &&
+           items[at + 2 + rows.Size()].separator;
 }
 
 ui::MenuRow* FindAssetOptionsSelfTestRow(Span<const AssetOptionsSelfTestItem> items,
@@ -242,10 +234,10 @@ bool OutlinerView::CheckAssetOptions(ObjectHandle child,
                row->KeybindingText().IsIdentical(expected.Value());
     };
 
-    // 참조가 없는 Actor에는 묶음이 없다.
+    // 참조가 없는 Actor의 묶음에는 배치만 있다.
     select(child);
-    expect(openMenu() && !items.IsEmpty() && !AssetOptionsSelfTestHasHeading(items.View()),
-           "the menu of an actor without asset references has no Asset Options section");
+    expect(openMenu() && !items.IsEmpty() && AssetOptionsSelfTestSectionIs(items.View(), {}),
+           "the menu of an actor without asset references has only Place Actor in Asset Options");
     closeMenu();
 
     // PointLight를 놓고 루트의 Soft 참조 둘을 엔진 머티리얼·색인에 없는 id로 쓴다.

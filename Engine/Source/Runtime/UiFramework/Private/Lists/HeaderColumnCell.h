@@ -28,6 +28,11 @@ public:
     Result<void> Initialize(const SharedPtr<Element>& content, StackAlignment align) noexcept;
     void ApplyHeaderStyle(const HeaderRowStyle& style) noexcept;
     void SetSortMode(ColumnSortMode mode) noexcept;
+    // 머리를 눌러 정렬할 수 있는 열인지다(기본 참 — 아니면 올려도 바탕이 그대로다).
+    void SetSortable(bool sortable) noexcept;
+    // 사용자가 이 머리를 눌러 정렬했다. 그전에는 정렬 화살표를 보이지 않는다(UE
+    // bHasBeenManuallySorted).
+    void MarkSortedByUser() noexcept;
     void SetFixedWidth(Optional<float> width) noexcept;
     // 머리의 메뉴를 정한다. 묶이지 않은 함수면 단추를 없앤다. 오류: 할당 실패(그대로다).
     Result<void> SetMenu(MenuAnchor::MenuFactory&& makeMenu) noexcept;
@@ -53,6 +58,8 @@ private:
     StackAlignment align_ = StackAlignment::Start;
     HeaderRowStyle headerStyle_;
     ColumnSortMode sortMode_ = ColumnSortMode::None;
+    bool sortable_ = true;
+    bool sortedByUser_ = false;
     Optional<float> width_{};
 };
 

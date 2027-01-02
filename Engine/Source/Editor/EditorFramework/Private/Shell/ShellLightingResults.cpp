@@ -89,6 +89,12 @@ void ShellLightingResults::Start() noexcept {
     ++version_;
 }
 
+void ShellLightingResults::Clear() noexcept {
+    messages_.Clear();
+    problems_ = 0;
+    ++version_;
+}
+
 void ShellLightingResults::ShowBlocked(Span<const BakeDiagnostic> diagnostics,
                                        ErrorCode error) noexcept {
     Array<Message> shown(Move(messages_));

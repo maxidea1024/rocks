@@ -123,6 +123,12 @@ public:
         preferences_.Attach(settings, files);
     }
 
+    // 게임을 시작하기 바로 앞에 부를 함수다(UE FEditorDelegates::BeginPIE — Output Log 비우기).
+    // 가리키는 것이 먼저 없어지면 빈 함수를 넣는다.
+    void SetOnStarting(Delegate<void()> onStarting) noexcept {
+        onStarting_ = Move(onStarting);
+    }
+
     // 새 게임 창의 제목에 넣을 프로젝트 이름과 그래픽 backend 이름이다. 오류: 할당 실패.
     Result<void> SetWindowNames(StringView project, StringView backend) noexcept;
 
@@ -388,6 +394,7 @@ private:
     // Play가 저장 compile을 기다리는 알림이다(32.101절 S1).
     WeakPtr<ui::NotificationItem> waitNotice_;
     ShellTryoutPreferences preferences_;
+    Delegate<void()> onStarting_;
     String projectName_;
     String backendName_;
     // 게임 화면의 셸 재료다.

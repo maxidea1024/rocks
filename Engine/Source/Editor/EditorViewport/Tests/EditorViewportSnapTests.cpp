@@ -359,6 +359,25 @@ TEST(EditorViewportSnap_HeldKeyCancel) {
     CHECK(bench.snapping.IsOn(EditorViewportSnapKind::Location));
 }
 
+// 정점 스냅의 키는 짧게 눌러도 누르는 동안만 켠다. 정점 스냅이 없는 viewport는 받지 않는다.
+TEST(EditorViewportSnap_VertexKeyOnlyWhileHeld) {
+    SnapCommandBench bench;
+    const auto isOn = [&bench]() noexcept {
+        return bench.snapping.IsOn(EditorViewportSnapKind::Vertex);
+    };
+    CHECK(bench.Press(input::Key::V, 1000) && isOn());
+    CHECK(bench.Release(input::Key::V, 1001) && !isOn());
+    CHECK(bench.Press(input::Key::V, 1000) && isOn());
+    bench.keys.Cancel();
+    CHECK(!isOn());
+    // 메뉴로 켠 것은 키를 눌렀다 떼도 그대로다.
+    CHECK(bench.list.Execute(editor::EditorViewportVertexSnappingCommand) && isOn());
+    CHECK(bench.Press(input::Key::V, 1000) && bench.Release(input::Key::V, 1001) && isOn());
+
+    REQUIRE(bench.list.Unmap(editor::EditorViewportVertexSnappingCommand));
+    CHECK(!bench.Press(input::Key::V, 2000));
+}
+
 TEST(EditorViewportSnap_Commands) {
     SnapCommandBench bench;
     EditorViewportSnapping& snapping = bench.snapping;

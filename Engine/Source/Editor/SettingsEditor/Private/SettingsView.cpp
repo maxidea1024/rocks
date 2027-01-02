@@ -60,8 +60,10 @@ constexpr TextLiteral SettingsViewResetConfirmText =
         {.note = "Section is the settings section name, such as Physics."});
 
 // 왼쪽 트리 몫과 최소 폭이다(UE 설정 사이드바처럼 좁은 열).
-constexpr float SettingsViewTreeShare = 0.25f;
+constexpr float SettingsViewTreeShare = 0.2f;
 constexpr float SettingsViewTreeMinWidth = 160.0f;
+// 되돌리기 열의 최소 폭이다(UE SSettingsEditor RightColumnMinWidth).
+constexpr float SettingsRightColumnWidth = 50.0f;
 // 오른쪽 머리 여백이다(제목·설명·안내 줄 위아래와 양옆).
 constexpr float SettingsViewHeaderMargin = 8.0f;
 constexpr float SettingsViewHeaderGap = 4.0f;
@@ -197,6 +199,7 @@ Result<void> SettingsView::BuildParts() noexcept {
 
     startupLayout_.Initialize(allocator_, args_.startupProject, args_.notifications);
     instanceLayouts_[0] = startupLayout_.MakeLayout();
+    tree.Value()->SetClearsSelectionOnEmptyPress(false);
     auto ready = tree.Value()->SetRowHeight(SettingsTreeRowHeight);
     if (ready) {
         ready = inspector.Value()->Initialize({.editors = args_.editors,
@@ -205,6 +208,7 @@ Result<void> SettingsView::BuildParts() noexcept {
                                                .defaults = args_.session,
                                                .editGate = args_.session,
                                                .notifications = args_.notifications,
+                                               .rightColumnWidth = SettingsRightColumnWidth,
                                                .instanceLayouts = instanceLayouts_});
     }
 

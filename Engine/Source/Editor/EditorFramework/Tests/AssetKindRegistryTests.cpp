@@ -659,14 +659,39 @@ TEST(AssetKindRegistry_Placement) {
 // 기본값으로 만들 수 있는 셸 종류는 정한 것뿐이다(33장 33.12절 13).
 // 글꼴 에셋은 셸이 아니라 EditorFont가 만드는 규칙과 함께 등록한다.
 TEST(ShellAssetKinds_CreatableRows) {
+    const StringView expected[] = {
+        "MaterialAggregate",    "ParameterCollection",   "SubsurfaceProfile",  "SpecularProfile",
+        "ToonProfile",          "RuntimeVirtualTexture", "TouchControlsAsset", "PhysicalMaterial",
+        "PhysicalMaterialMask", "TerrainGrassType",      "WorldLayerAsset",    "HlodLayerAsset",
+        "InputIconSet",         "RichTextStyleSheet",    "AbilityInputMap",    "AbilityKit"};
     usize creatable = 0;
     for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
+        bool listed = false;
+        for (const StringView name : expected) {
+            listed = listed || row.toolName == name;
+        }
+
         creatable += row.create ? 1 : 0;
-        CHECK(row.create ==
-              (row.toolName == "PhysicalMaterial" || row.toolName == "PhysicalMaterialMask"));
+        CHECK(row.create == listed);
     }
 
-    CHECK(creatable == 2);
+    CHECK(creatable == sizeof(expected) / sizeof(expected[0]));
+}
+
+// 범주 메뉴는 Basic 다음에 이름 차례이고, 모든 범주가 한 번씩 나온다.
+TEST(AssetCategory_MenuOrderIsAlphabetical) {
+    uint32 seen = 0;
+    for (uint32 at = 0; at < editor::AssetCategoryCount; ++at) {
+        const editor::AssetCategory category = editor::AssetCategoryAt(at);
+        CHECK((seen & AssetCategoryBit(category)) == 0);
+        seen |= AssetCategoryBit(category);
+    }
+
+    CHECK(seen == (1u << editor::AssetCategoryCount) - 1);
+    CHECK(editor::AssetCategoryAt(0) == editor::AssetCategory::Basic);
+    CHECK(editor::AssetCategoryAt(2) == editor::AssetCategory::AI);
+    CHECK(editor::AssetCategoryAt(6) == editor::AssetCategory::FX);
+    CHECK(editor::AssetCategoryAt(editor::AssetCategoryCount) == editor::AssetCategory::Misc);
 }
 
 TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
@@ -691,7 +716,7 @@ TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
     const AssetKindDesc* curve = registry.Find(GeneratedType<FloatCurveAsset>::Id());
     REQUIRE(curve != nullptr);
     CHECK(curve->displayName.SourcePattern() == "Float Curve");
-    CHECK((curve->categories & AssetCategoryBit(AssetCategory::Misc)) != 0);
+    CHECK((curve->categories & AssetCategoryBit(AssetCategory::Data)) != 0);
     CHECK(!curve->open.IsBound());
 
     auto twice = kinds.Register(registry, curves.types, nullptr);

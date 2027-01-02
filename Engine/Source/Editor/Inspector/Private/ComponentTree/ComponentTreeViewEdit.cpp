@@ -11,7 +11,6 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
-#include <EditorFramework/Commands/HistoryMenuText.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/KeyEvent.h>
@@ -30,6 +29,8 @@ namespace rocks::editor {
 
 namespace {
 
+// 문맥 메뉴 묶음의 제목이다.
+constexpr TextLiteral ComponentEditHeading = Loc("Inspector.ComponentTree.Menu.Edit", "Edit");
 // 이름 검사 글이다(UE SSubobject_RowWidget::OnVerifyNameTextChanged).
 constexpr TextLiteral ComponentNameTooLongText =
     Loc("Inspector.ComponentTree.Rename.TooLong", "The name is too long.");
@@ -342,27 +343,6 @@ void ComponentTreeView::RunPendingRename() noexcept {
     }
 }
 
-bool ComponentTreeView::CanStep(bool undo) const noexcept {
-    const ComponentEditTarget target = host_->EditTarget();
-    if (!target.IsValid() || !host_->CanEdit()) {
-        return false;
-    }
-
-    const TransactionHistory& history = target.document->History();
-    return undo ? history.CanUndo().allowed : history.CanRedo().allowed;
-}
-
-void ComponentTreeView::Step(bool undo) noexcept {
-    const ComponentEditTarget target = host_->EditTarget();
-    if (!target.IsValid()) {
-        return;
-    }
-
-    const CommandHeader header{.document = target.document->Id()};
-    WarnComponentCommand(undo ? target.commands->Undo(header) : target.commands->Redo(header),
-                         undo ? StringView("undo") : StringView("redo"));
-}
-
 ui::MenuAnchor* ComponentTreeView::ContextMenu() const noexcept {
     return contextMenu_.Get();
 }
@@ -374,29 +354,14 @@ Result<SharedPtr<ui::Element>> ComponentTreeView::MakeContextMenu() noexcept {
     }
 
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
-    ui::KeyChord undoKey;
-    ui::KeyChord redoKey;
     if (commands_) {
         // UE의 차례다(FComponentEditorUtils::FillComponentContextMenuOptions).
+        menu.BeginSection(ComponentEditHeading);
         menu.AddCommand(GenericDuplicateCommand, *commands_);
         menu.AddCommand(GenericDeleteCommand, *commands_);
         menu.AddCommand(GenericRenameCommand, *commands_);
-        menu.AddSeparator();
-        undoKey = CommandShortcut(*commands_, GenericUndoCommand);
-        redoKey = CommandShortcut(*commands_, GenericRedoCommand);
     }
 
-    const EditDocument* document = host_->EditTarget().document;
-    menu.AddEntry(
-        UndoMenuText(document),
-        {.execute = Delegate<void()>::CreateLambda([this]() noexcept { Step(true); }),
-         .canExecute = Delegate<bool()>::CreateLambda([this]() noexcept { return CanStep(true); })},
-        undoKey);
-    menu.AddEntry(RedoMenuText(document),
-                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept { Step(false); }),
-                   .canExecute = Delegate<bool()>::CreateLambda(
-                       [this]() noexcept { return CanStep(false); })},
-                  redoKey);
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());

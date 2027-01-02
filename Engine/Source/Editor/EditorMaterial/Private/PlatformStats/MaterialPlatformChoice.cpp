@@ -4,7 +4,6 @@
 
 #include "MaterialPlatformChoice.h"
 
-#include "../MaterialNameList.h"
 #include "MaterialPlatforms.h"
 
 #include <Core/Containers/Array.h>
@@ -12,6 +11,7 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorFramework/Settings/UserNameList.h>
 #include <EditorMaterial/MaterialPlatformStatsSettings.generated.h>
 
 namespace rocks::editor {
@@ -72,8 +72,8 @@ bool MaterialPlatformChoice::IsShown(const MaterialPlatform& platform) const noe
     }
 
     const StringView id = platform.facts.FormatId();
-    return platform.isShownByDefault ? !ContainsMaterialName(Values().hiddenFormats.View(), id)
-                                     : ContainsMaterialName(Values().shownFormats.View(), id);
+    return platform.isShownByDefault ? !ContainsUserName(Values().hiddenFormats.View(), id)
+                                     : ContainsUserName(Values().shownFormats.View(), id);
 }
 
 Result<void> MaterialPlatformChoice::Show(const MaterialPlatform& platform, bool isShown) noexcept {
@@ -93,9 +93,9 @@ Result<void> MaterialPlatformChoice::Show(const MaterialPlatform& platform, bool
     const bool isHiddenList = platform.isShownByDefault;
     Array<String> next(allocator_);
     StringBuilder<> text(allocator_);
-    if (auto made = ToggleMaterialName(isHiddenList ? Values().hiddenFormats.View()
-                                                    : Values().shownFormats.View(),
-                                       id, isShown != isHiddenList, next, text);
+    if (auto made = ToggleUserName(isHiddenList ? Values().hiddenFormats.View()
+                                                : Values().shownFormats.View(),
+                                   id, isShown != isHiddenList, next, text);
         !made) {
         Log::Error(LogEditorMaterial, "The shown shader formats could not be changed ({Error})",
                    ErrorCodeName(made.Error()));
@@ -217,9 +217,9 @@ void MaterialPlatformChoice::Detach() noexcept {
 
         own_.derivedInstances = attached_->derivedInstances;
 
-        Result<void> kept = CopyMaterialNames(attached_->shownFormats.View(), own_.shownFormats);
+        Result<void> kept = CopyUserNames(attached_->shownFormats.View(), own_.shownFormats);
         if (kept) {
-            kept = CopyMaterialNames(attached_->hiddenFormats.View(), own_.hiddenFormats);
+            kept = CopyUserNames(attached_->hiddenFormats.View(), own_.hiddenFormats);
         }
 
         if (!kept) {

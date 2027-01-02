@@ -21,7 +21,6 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
-#include <EditorFramework/Commands/HistoryMenuText.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Application/Application.h>
@@ -205,6 +204,10 @@ bool OutlinerView::DocumentActors(Array<ObjectHandle>& out) const noexcept {
 
 void OutlinerView::RememberSyncedActors() noexcept {
     (void)DocumentActors(syncedActors_);
+    // 접힌 줄 안의 Actor를 골랐으면 트리 선택은 그대로라 강조만 다시 맞춘다.
+    if (tree_) {
+        tree_->RefreshSelectionAncestors();
+    }
 }
 
 bool OutlinerView::IsDocumentSelectionSynced() const noexcept {
@@ -389,12 +392,12 @@ bool OutlinerView::ValidateName(uint64 key, StringView text, Text& error) noexce
     }
 
     switch (OutlinerActions::ValidateLabel(text)) {
-    case OutlinerLabelIssue::None:
+    case ActorLabelIssue::None:
         return true;
-    case OutlinerLabelIssue::Empty:
+    case ActorLabelIssue::Empty:
         error = EmptyNameText;
         return false;
-    case OutlinerLabelIssue::TooLong:
+    case ActorLabelIssue::TooLong:
         error = LongNameText;
         return false;
     }
@@ -711,8 +714,6 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
 }
 
 void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept {
-    // 동적 묶음은 Asset Options·Actor Options와 History다(Rename·Delete는 정적 명령 항목 — 26장
-    // STD89).
     if (section == OutlinerMenuSection::ActorAsset) {
         FillAssetOptions(menu);
         return;
@@ -737,29 +738,12 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
         return;
     }
 
-    if (section == OutlinerMenuSection::CurrentFolder) {
-        FillCurrentFolder(menu);
+    if (section == OutlinerMenuSection::Items) {
+        FillItemsSection(menu);
         return;
     }
 
-    OutlinerView* self = this;
-    const ui::KeyChord undoChord =
-        commands_ ? CommandShortcut(*commands_, GenericUndoCommand) : ui::KeyChord{};
-    const ui::KeyChord redoChord =
-        commands_ ? CommandShortcut(*commands_, GenericRedoCommand) : ui::KeyChord{};
-    const WorldDocument* document = worldSource_.Document();
-    menu.AddEntry(
-        UndoMenuText(document),
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(true); }),
-         .canExecute =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(true); })},
-        undoChord);
-    menu.AddEntry(
-        RedoMenuText(document),
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(false); }),
-         .canExecute =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(false); })},
-        redoChord);
+    FillCurrentFolder(menu);
 }
 
 ui::KeyReply OutlinerView::OnKeyEvent(const ui::KeyEvent& key) noexcept {

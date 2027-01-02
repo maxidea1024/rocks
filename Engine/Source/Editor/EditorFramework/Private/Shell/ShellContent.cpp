@@ -1,6 +1,7 @@
 #include "ShellContent.h"
 
 #include "ShellContentMargins.h"
+#include "ShellOutputLogPreferences.h"
 #include "ShellStatusBar.h"
 #include "ToolPartsGallery.h"
 
@@ -134,6 +135,17 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
                             return filled ? menus->Fill(ShellOutputLogContextMenuName, menu, fill)
                                           : Move(filled);
                         });
+            }
+
+            if (ShellOutputLogPreferences* preferences = source->preferences) {
+                args.fillSettingsMenu =
+                    Delegate<Result<void>(ui::MenuBuilder&, ui::OutputLog&)>::CreateRaw(
+                        preferences, &ShellOutputLogPreferences::FillMenu);
+                args.onFiltersChanged = Delegate<void(ui::OutputLog&)>::CreateRaw(
+                    preferences, &ShellOutputLogPreferences::SaveFilters);
+                if (auto shown = preferences->Show(view.Value()); !shown) {
+                    return Result<SharedPtr<ui::Element>>::Failure(shown.Error());
+                }
             }
 
             if (auto ready = view.Value()->Initialize(Move(args)); !ready) {
@@ -348,12 +360,14 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
                           .makeContent = log.sink ? OutputLogPanel(log)
                                                   : HintPanel(makeLabel, OutputLogUnavailableText,
                                                               hintPadding.Value()),
-                          .icon = ui::icons::OutputLog},
+                          .icon = ui::icons::OutputLog,
+                          .menu = PanelMenuPlace::Log},
                          {.id = PartsPanelId,
                           .displayName = ToolPartsNameText,
                           .owner = ShellModuleName,
                           .makeContent = ToolPartsPanel(extensions, makeLabel, hintPadding.Value()),
-                          .icon = panel_icons::Parts}};
+                          .icon = panel_icons::Parts,
+                          .menu = PanelMenuPlace::Debug}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {

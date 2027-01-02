@@ -57,8 +57,9 @@ void HeaderColumnCell::ApplyHeaderStyle(const HeaderRowStyle& style) noexcept {
     headerStyle_ = style;
     ButtonStyle button;
     button.normal = style.column;
-    button.hovered = style.columnHovered;
-    button.pressed = style.columnHovered;
+    // 정렬하지 않는 열은 올려도 그대로다(UE STableColumnHeader::GetHeaderBackgroundBrush).
+    button.hovered = sortable_ ? style.columnHovered : style.column;
+    button.pressed = button.hovered;
     button.disabled = style.column;
     button.normalPadding = {style.contentPadding, 0, style.contentPadding, 0};
     button.pressedPadding = button.normalPadding;
@@ -76,6 +77,20 @@ void HeaderColumnCell::ApplyHeaderStyle(const HeaderRowStyle& style) noexcept {
     InvalidateLayout();
 }
 
+void HeaderColumnCell::SetSortable(bool sortable) noexcept {
+    if (sortable_ != sortable) {
+        sortable_ = sortable;
+        ApplyHeaderStyle(headerStyle_);
+    }
+}
+
+void HeaderColumnCell::MarkSortedByUser() noexcept {
+    if (!sortedByUser_) {
+        sortedByUser_ = true;
+        RefreshSortIcon();
+    }
+}
+
 void HeaderColumnCell::SetSortMode(ColumnSortMode mode) noexcept {
     if (sortMode_ != mode) {
         sortMode_ = mode;
@@ -88,7 +103,7 @@ void HeaderColumnCell::RefreshSortIcon() noexcept {
         return;
     }
 
-    if (sortMode_ == ColumnSortMode::None) {
+    if (sortMode_ == ColumnSortMode::None || !sortedByUser_) {
         sortIcon_->SetVisibility(Visibility::Collapsed);
         return;
     }

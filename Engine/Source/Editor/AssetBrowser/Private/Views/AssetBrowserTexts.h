@@ -24,9 +24,9 @@ inline constexpr TextLiteral AssetBrowserFooterSelectedText =
         "{Count, plural, one {# item} other {# items}} ({Selected} selected)");
 // 설정 메뉴의 콘텐츠 보이기 항목이다(UE SContentBrowser — 찾아가기가 켠 설정 알림도 쓴다).
 inline constexpr TextLiteral AssetBrowserShowEngineText =
-    Loc("AssetBrowser.Settings.ShowEngineContent", "Show Engine Content");
+    Loc("AssetBrowser.Settings.ShowEngineContent", "Engine Content");
 inline constexpr TextLiteral AssetBrowserShowPluginText =
-    Loc("AssetBrowser.Settings.ShowPluginContent", "Show Plugin Content");
+    Loc("AssetBrowser.Settings.ShowPluginContent", "Plugin Content");
 // Add 메뉴와 폴더 메뉴가 같이 쓰는 항목 문구다(33.12절 4, 36장 STD182 — UE SContentBrowser·
 // NewAssetOrClassContextMenu·PathContextMenu).
 inline constexpr TextLiteral AssetBrowserImportToText =

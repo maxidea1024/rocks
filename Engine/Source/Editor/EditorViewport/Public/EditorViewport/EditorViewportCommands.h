@@ -362,6 +362,11 @@ inline constexpr EditorViewportSnapCommand EditorViewportSnapCommands[] = {
      Loc("EditorViewport.Commands.RotateToSurfaceNormalToolTip",
          "If enabled, actors rotation will match that of their snapping surface"),
      ui::KeyChord{}},
+    {EditorViewportVertexSnapHoldCommand,
+     Loc("EditorViewport.Commands.HoldToEnableVertexSnapping", "Hold to Enable Vertex Snapping"),
+     Loc("EditorViewport.Commands.HoldToEnableVertexSnappingToolTip",
+         "When the key binding is pressed and held vertex snapping will be enabled"),
+     ui::KeyChord{.key = input::Key::V}},
     {EditorViewportDecrementLocationGridCommand,
      Loc("EditorViewport.Commands.DecrementPositionGridSize", "Grid Size (Position): Decrement"),
      Loc("EditorViewport.Commands.DecrementPositionGridSizeToolTip",
@@ -388,12 +393,23 @@ inline constexpr EditorViewportSnapCommand EditorViewportSnapCommands[] = {
          "If enabled, actors will snap to the location of other actors when they are within "
          "distance"),
      ui::KeyChord{.key = input::Key::K, .shift = true, .control = true}},
+    {EditorViewportSocketSnappingCommand,
+     Loc("EditorViewport.Commands.ToggleSocketSnapping", "Socket"),
+     Loc("EditorViewport.Commands.ToggleSocketSnappingToolTip",
+         "Enables or disables snapping to sockets"),
+     ui::KeyChord{}},
+    {EditorViewportVertexSnappingCommand,
+     Loc("EditorViewport.Commands.EnableVertexSnap", "Vertex Snapping"),
+     Loc("EditorViewport.Commands.EnableVertexSnapToolTip",
+         "If enabled, actors will snap to the location of the nearest vertex on another actor in "
+         "the direction of movement"),
+     ui::KeyChord{}},
 };
 
 // 명령 수다(보기 종류 일곱 + 보기 모드 아홉 + Realtime + Frame Selected + Grid + 표시 항목 되돌리기
 // + 볼륨 표본 + 노출 + gizmo 모드 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기
-// 바닥·배경·후처리와 앞뒤 프로필 + 스냅 열하나).
-inline constexpr uint32 EditorViewportCommandCount = 50;
+// 바닥·배경·후처리와 앞뒤 프로필 + 스냅 열넷).
+inline constexpr uint32 EditorViewportCommandCount = 53;
 
 // set에 위의 명령을 모두 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.

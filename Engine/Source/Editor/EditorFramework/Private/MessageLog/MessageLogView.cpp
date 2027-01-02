@@ -14,6 +14,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/ListView.h>
@@ -28,11 +29,14 @@ namespace {
 constexpr float MessageLogCategoryShare = 0.28f;
 // 갱신 간격이다(초 — Output Log와 같은 꼴의 타이머).
 constexpr double MessageLogRefreshSeconds = 0.2;
-// 머리 글과 안내 글의 여백이다.
+// 창 안 여백과 두 칸 사이 손잡이다(UE SMessageLog.cpp 32–39행).
+constexpr Vec4 MessageLogPanelPadding{20, 13.97f, 16, 16};
+constexpr float MessageLogHandleSize = 10.0f;
+// 범주 목록 둘레 여백이다(UE SMessageLog.cpp 46행).
+constexpr Vec4 MessageLogCategoryPadding{16, 8, 0, 0};
+// 안내 글의 여백이다.
 constexpr Vec4 MessageLogTextPadding{8, 4, 8, 4};
 
-constexpr TextLiteral MessageLogCategoryText =
-    Loc("Shell.MessageLog.Category", "Category", {.note = "Heading of the message log list."});
 constexpr TextLiteral MessageLogEmptyText =
     Loc("Shell.MessageLog.Empty", "No message logs are registered.");
 
@@ -49,7 +53,8 @@ MessageLogView::MessageLogView(Allocator& allocator, SharedPtr<ui::TextShaper> s
                                MessageLogRegistry& registry, SourceCodeAccess* sourceCode,
                                ui::Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), registry_(registry),
-      sourceCode_(sourceCode), platform_(platform), categoryNames_(allocator) {
+      sourceCode_(sourceCode), platform_(platform), categoryNames_(allocator),
+      categoryCounts_(allocator) {
 }
 
 MessageLogView::~MessageLogView() noexcept {
@@ -70,20 +75,41 @@ Result<void> MessageLogView::Initialize() noexcept {
 
     auto categorySource = SharedPtr<MessageLogCategorySource>::TryMake(allocator_, *this);
     auto splitter = SharedPtr<ui::Splitter>::TryMake(allocator_, allocator_);
-    if (!categorySource || !splitter) {
+    auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!categorySource || !splitter || !frame) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     categorySource_ = categorySource.Value();
     splitter_ = splitter.Value();
     splitter_->SetOrientation(ui::StackDirection::Horizontal);
-    Result<void> built = BuildLeft(*splitter_);
+    frame_ = frame.Value();
+    ui::SplitterStyle style = ui::DefaultSplitterPanelStyle();
+    style.handleSize = MessageLogHandleSize;
+    style.hitSize = MessageLogHandleSize;
+    Result<void> built = splitter_->SetStyle(style);
+    if (built) {
+        built = frame_->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Panel));
+    }
+
+    if (built) {
+        built = frame_->SetPadding(MessageLogPanelPadding);
+    }
+
+    if (built) {
+        built = BuildLeft(*splitter_);
+    }
+
     if (built) {
         built = BuildRight(*splitter_);
     }
 
     if (built) {
-        built = TryAddChild(splitter_);
+        built = frame_->TryAddChild(splitter_);
+    }
+
+    if (built) {
+        built = TryAddChild(frame_);
     }
 
     if (!built) {
@@ -123,28 +149,29 @@ Result<void> MessageLogView::Initialize() noexcept {
 }
 
 Result<void> MessageLogView::BuildLeft(ui::Splitter& splitter) noexcept {
-    auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    auto heading =
-        ui::MakePlainLabel(allocator_, shaper_, MessageLogCategoryText, ui::NormalFontSize);
+    auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto list =
         SharedPtr<ui::ListView>::TryMake(allocator_, allocator_, categorySource_.ToSharedRef());
-    if (!stack || !heading || !list) {
+    if (!frame || !list) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    heading.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::ForegroundHeader));
     categories_ = list.Value();
     Result<void> built = categories_->SetRowHeight(MessageLogCategoryRowHeight);
     if (built) {
-        built = stack.Value()->TryAddSlot(heading.Value(), MessageLogPaddedSlot());
+        built = frame.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Recessed));
     }
 
     if (built) {
-        built = stack.Value()->TryAddSlot(categories_, ui::Fill(1));
+        built = frame.Value()->SetPadding(MessageLogCategoryPadding);
     }
 
     if (built) {
-        built = splitter.AddSlot(stack.Value(), {.value = MessageLogCategoryShare});
+        built = frame.Value()->TryAddChild(categories_);
+    }
+
+    if (built) {
+        built = splitter.AddSlot(frame.Value(), {.value = MessageLogCategoryShare});
     }
 
     return built;
@@ -194,8 +221,24 @@ void MessageLogView::Refresh() noexcept {
         return;
     }
 
+    UpdateCategoryCounts();
     list_->Refresh();
     ShowHint();
+}
+
+void MessageLogView::UpdateCategoryCounts() noexcept {
+    bool changed = false;
+    for (usize index = 0; index < categoryCounts_.Size(); ++index) {
+        const usize count = registry_.ListingAt(index).Count();
+        if (categoryCounts_[index] != count) {
+            categoryCounts_[index] = count;
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        categories_->Refresh();
+    }
 }
 
 MessageLogListing* MessageLogView::Listing() const noexcept {
@@ -256,17 +299,28 @@ const Text& MessageLogView::CategoryName(usize index) const noexcept {
     return categoryNames_[index];
 }
 
+usize MessageLogView::CategoryMessageCount(usize index) const noexcept {
+    return categoryCounts_[index];
+}
+
 void MessageLogView::RebuildCategories() noexcept {
     // 고른 listing은 등록 번호로만 잇는다(앞 항목이 빠지면 index와 Count가 함께 준다 — d3 리뷰
     // S1).
     const uint32 selectedSerial = selectedSerial_;
     categoryNames_.Clear();
+    categoryCounts_.Clear();
     for (usize index = 0; index < registry_.Count(); ++index) {
-        if (auto added = categoryNames_.TryPushBack(registry_.NameAt(index).Clone()); !added) {
+        auto added = categoryNames_.TryPushBack(registry_.NameAt(index).Clone());
+        if (added) {
+            added = categoryCounts_.TryPushBack(registry_.ListingAt(index).Count());
+        }
+
+        if (!added) {
             Log::Warning(LogEditorFramework,
                          "The Message Log categories could not be listed ({Error})",
                          ErrorCodeName(added.Error()));
             categoryNames_.Clear();
+            categoryCounts_.Clear();
             break;
         }
     }
@@ -295,12 +349,12 @@ void MessageLogView::ShowHint() noexcept {
 }
 
 Vec2 MessageLogView::ComputeDesiredSize(float) const noexcept {
-    return splitter_ ? splitter_->GetDesiredSize() : Vec2{};
+    return frame_ ? frame_->GetDesiredSize() : Vec2{};
 }
 
 Result<void> MessageLogView::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    return initialized_ ? splitter_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}))
+    return initialized_ ? frame_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}))
                         : Result<void>::Success();
 }
 

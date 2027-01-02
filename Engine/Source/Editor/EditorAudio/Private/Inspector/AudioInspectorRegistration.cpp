@@ -170,8 +170,9 @@ Result<void> AudioInspectorRegistration::Register(const AudioInspectorSession::E
                    .displayName = Text(AudioInspectorNameText),
                    .toolTip = Text(AudioInspectorToolTipText),
                    .owner = "EditorAudio",
-                   .makeContent = PanelContentFactory::CreateRaw(
-                       this, &AudioInspectorRegistration::MakePanel)},
+                   .makeContent =
+                       PanelContentFactory::CreateRaw(this, &AudioInspectorRegistration::MakePanel),
+                   .menu = PanelMenuPlace::Tools},
          // 열면 Output Log와 같은 탭 묶음이다.
          .placement = {.relativeTo = ShellOutputLogPanelId},
          .lease = lease,

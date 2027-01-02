@@ -11,8 +11,9 @@
 #include <Localization/Loc.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Style.h>
-#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -28,25 +29,33 @@ namespace rocks::editor {
 
 namespace {
 
-// 위 줄 여백과 칸 간격이다. 글자가 패널 끝에 붙지 않게 목록 줄과 같은 자리에서 시작한다.
-constexpr Vec4 MessageListBarPadding{8, 4, 8, 4};
+// 목록 둘레 여백과 목록 아래 줄의 왼쪽·위 여백이다(UE SMessageLogListing.cpp 59·95행).
+constexpr float MessageListPadding = 6.0f;
+constexpr float MessageListBarPadding = 6.0f;
+// 아래 줄 부품 사이 간격이다.
 constexpr float MessageListBarGap = 8.0f;
-constexpr float MessageListShowIconGap = 4.0f;
+// 안내 글의 여백이다.
+constexpr Vec4 MessageListEmptyPadding{2, 4, 2, 4};
+// CLEAR 글 둘레 여백이다(UE SMessageLogListing.cpp 152행).
+constexpr Vec4 MessageListClearPadding{6.5f, 2, 6.5f, 2};
 
 constexpr TextLiteral MessageLogShowText =
-    Loc("Shell.MessageLog.Show", "Show", {.note = "Menu button that filters messages by type."});
+    Loc("Shell.MessageLog.Show", "SHOW", {.note = "Menu button that filters messages by type."});
 constexpr TextLiteral MessageLogShowToolTipText =
     Loc("Shell.MessageLog.ShowToolTip", "Only show messages of the selected types");
+constexpr TextLiteral MessageLogClearText = Loc("Shell.MessageLog.Clear", "CLEAR");
+constexpr TextLiteral MessageLogClearToolTipText =
+    Loc("Shell.MessageLog.ClearToolTip", "Clear the messages in this log");
 constexpr TextLiteral MessageLogErrorsText = Loc("Shell.MessageLog.Errors", "Errors");
 constexpr TextLiteral MessageLogWarningsText = Loc("Shell.MessageLog.Warnings", "Warnings");
 constexpr TextLiteral MessageLogInfoText = Loc("Shell.MessageLog.Info", "Info");
 constexpr TextLiteral MessageLogOpenSourceText = Loc("Shell.MessageLog.OpenSource", "Open Source");
 
-ui::StackSlot MessageListPaddedSlot() noexcept {
-    return {.before = MessageListBarPadding.y,
-            .after = MessageListBarPadding.w,
-            .crossBefore = MessageListBarPadding.x,
-            .crossAfter = MessageListBarPadding.z};
+ui::StackSlot MessageListEmptySlot() noexcept {
+    return {.before = MessageListEmptyPadding.y,
+            .after = MessageListEmptyPadding.w,
+            .crossBefore = MessageListEmptyPadding.x,
+            .crossAfter = MessageListEmptyPadding.z};
 }
 
 // 메시지의 위치를 열 수 있는지다(listing이 여는 물체·에셋이거나 파일).
@@ -79,7 +88,8 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
     auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     auto rowMenu = ui::MenuAnchor::MakeContextAnchor(allocator_);
     auto status = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    if (!rows || !content || !bar || !rowMenu || !status) {
+    auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!frame || !rows || !content || !bar || !rowMenu || !status) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -90,6 +100,7 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
     }
 
     rows_ = rows.Value();
+    frame_ = frame.Value();
     content_ = content.Value();
     bar_ = bar.Value();
     rowMenu_ = rowMenu.Value();
@@ -99,6 +110,10 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
         if (auto built = BuildShowMenu(); !built) {
             return built;
         }
+    }
+
+    if (auto built = BuildClearButton(); !built) {
+        return built;
     }
 
     if (args.emptyText.IsValid()) {
@@ -119,12 +134,8 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
         built = messages_->SetRowHeight(MessageLogMessageRowHeight);
     }
 
-    if (built) {
-        built = content_->TryAddSlot(bar_, MessageListPaddedSlot());
-    }
-
     if (built && empty_) {
-        built = content_->TryAddSlot(empty_, MessageListPaddedSlot());
+        built = content_->TryAddSlot(empty_, MessageListEmptySlot());
     }
 
     if (built) {
@@ -132,7 +143,22 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
     }
 
     if (built) {
-        built = TryAddChild(content_);
+        built = content_->TryAddSlot(
+            bar_, {.before = MessageListBarPadding, .crossBefore = MessageListBarPadding});
+    }
+
+    if (built) {
+        built = frame_->Construct({.content = content_,
+                                   .padding = Vec4{MessageListPadding, MessageListPadding,
+                                                   MessageListPadding, MessageListPadding}});
+    }
+
+    if (built) {
+        built = frame_->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Recessed));
+    }
+
+    if (built) {
+        built = TryAddChild(frame_);
     }
 
     if (built) {
@@ -145,7 +171,6 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
 
     rowMenu_->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &MessageLogListView::MakeRowMenu));
-    messages_->SetRowStyle(ui::DefaultAlternatingTableRowStyle());
     messages_->SetSelectionMode(ui::ListSelectionMode::Multi);
     // 두 번 누르기는 고른 뒤 알린다(ListView). 그 메시지의 위치를 연다.
     messages_->SetOnItemDoubleClicked(
@@ -161,43 +186,59 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
 }
 
 Result<void> MessageLogListView::BuildShowMenu() noexcept {
-    auto show = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
-    auto content = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    auto show = SharedPtr<ui::ComboButton>::TryMake(allocator_, allocator_);
     auto label = ui::MakePlainLabel(allocator_, shaper_, MessageLogShowText, ui::NormalFontSize);
-    if (!show || !content || !icon || !label) {
+    if (!show || !label) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     show_ = show.Value();
-    icon.Value()->SetDesiredSize(ui::icons::Icon16);
-    icon.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
     label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    Result<void> built = icon.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(ui::icons::Filter, ui::icons::Icon16, ui::ThemeSlot::Foreground));
+    // 기본 버튼 모양의 콤보 단추다(UE ButtonStyle "Button").
+    ui::ComboBoxStyle style = ui::DefaultComboBoxStyle();
+    style.comboButton = ui::DefaultComboButtonStyle();
+    style.comboButton.button = ui::DefaultButtonStyle();
+    style.contentPadding = {};
+    Result<void> built =
+        show.Value()->Construct({.content = label.Value(),
+                                 .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
+                                     this, &MessageLogListView::MakeShowMenu)});
     if (built) {
-        built =
-            content.Value()->TryAddSlot(icon.Value(), {.alignment = ui::StackAlignment::Center});
-    }
-
-    if (built) {
-        built =
-            content.Value()->TryAddSlot(label.Value(), {.before = MessageListShowIconGap,
-                                                        .alignment = ui::StackAlignment::Center});
-    }
-
-    if (built) {
-        built = show_->Construct({.content = content.Value(),
-                                  .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
-                                      this, &MessageLogListView::MakeShowMenu)});
-    }
-
-    if (built) {
-        built = show_->SetThemeStyle(ui::SimpleLabelButtonStyleName, ui::SimpleLabelButtonStyle);
+        built = show.Value()->SetComboStyle(style);
     }
 
     if (built) {
         built = ui::SetTextToolTip(*show_, allocator_, shaper_, Text(MessageLogShowToolTipText));
+    }
+
+    return built;
+}
+
+Result<void> MessageLogListView::BuildClearButton() noexcept {
+    auto clear = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
+    auto label = ui::MakePlainLabel(allocator_, shaper_, MessageLogClearText, ui::NormalFontSize);
+    if (!clear || !label) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    clear_ = clear.Value();
+    clear_->SetVisibility(ui::Visibility::Collapsed);
+    label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    MessageLogListView* self = this;
+    auto built = clear_->Construct({.content = label.Value(),
+                                    .contentPadding = MessageListClearPadding,
+                                    .verticalAlignment = ui::StackAlignment::Center,
+                                    .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                                        // 낡은 목록이면 다시 짓기만 한다.
+                                        if (MessageLogListing* listing = self->Listing();
+                                            self->EnsureCurrent() && listing != nullptr &&
+                                            listing->AllowsClear()) {
+                                            listing->Clear();
+                                            self->Refresh();
+                                        }
+                                    })});
+    if (built) {
+        built = ui::SetTextToolTip(*clear_, allocator_, shaper_, Text(MessageLogClearToolTipText));
     }
 
     return built;
@@ -214,9 +255,15 @@ Result<void> MessageLogListView::BuildBar(ui::HorizontalStack& bar) noexcept {
         return cut;
     }
 
-    return bar.TryAddSlot(status_, {.rule = ui::StackSizeRule::Fill,
-                                    .before = show_ ? MessageListBarGap : 0.0f,
-                                    .alignment = ui::StackAlignment::Center});
+    if (auto added = bar.TryAddSlot(status_, {.rule = ui::StackSizeRule::Fill,
+                                              .before = show_ ? MessageListBarGap : 0.0f,
+                                              .alignment = ui::StackAlignment::Center});
+        !added) {
+        return added;
+    }
+
+    return bar.TryAddSlot(clear_,
+                          {.before = MessageListBarGap, .alignment = ui::StackAlignment::Center});
 }
 
 void MessageLogListView::SetSource(MessageLogListSource* source) noexcept {
@@ -534,11 +581,16 @@ void MessageLogListView::ShowStatus(const Text& status, const Text& toolTip) noe
 
         status_->SetVisibility(ui::Visibility::Visible);
     } else {
-        status_->SetVisibility(ui::Visibility::Collapsed);
+        // 자리는 둔다(CLEAR가 오른쪽 끝에 있게).
+        status_->SetVisibility(ui::Visibility::Hidden);
     }
 
-    // 거르기도 상태 글도 없으면 줄이 없다.
-    const bool used = show_ || status_->GetVisibility() != ui::Visibility::Collapsed;
+    const MessageLogListing* listing = Listing();
+    const bool clears = listing != nullptr && listing->AllowsClear();
+    clear_->SetVisibility(clears ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    clear_->SetEnabled(clears && listing->Count() != 0);
+    // 거르기도 상태 글도 비우기도 없으면 줄이 없다.
+    const bool used = show_ || clears || status_->GetVisibility() != ui::Visibility::Hidden;
     bar_->SetVisibility(used ? ui::Visibility::SelfHitTestInvisible : ui::Visibility::Collapsed);
 }
 
@@ -590,7 +642,7 @@ uint64 MessageLogListView::MessageKeyAt(Vec2 window) const noexcept {
 }
 
 Vec2 MessageLogListView::ComputeDesiredSize(float) const noexcept {
-    return content_ ? content_->GetDesiredSize() : Vec2{};
+    return frame_ ? frame_->GetDesiredSize() : Vec2{};
 }
 
 Result<void> MessageLogListView::Arrange(const ui::Geometry& geometry) noexcept {
@@ -599,7 +651,7 @@ Result<void> MessageLogListView::Arrange(const ui::Geometry& geometry) noexcept 
         return Result<void>::Success();
     }
 
-    auto arranged = content_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
+    auto arranged = frame_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
     if (arranged) {
         arranged = rowMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {}, {}, {}));
     }

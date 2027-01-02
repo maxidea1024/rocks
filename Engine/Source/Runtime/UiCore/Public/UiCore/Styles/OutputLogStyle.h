@@ -19,14 +19,13 @@ inline constexpr float OutputLogBackgroundRadius = 4.0f;
 //
 // 여백(42.7절 UWS3b1 — 기본 단계 값): 길이는 논리 단위(배율 1의 px)다.
 // - outerPadding: 부품 네 변 바깥 여백 3(xSmall — UE SOutputLog ChildSlot Padding(3) 1329행).
-// - barGap: 검색 상자와 Filters 단추 사이 4(small — UE 1341행 Padding(0, 0, 4, 0)), 위 줄과 목록
-//   사이 4(UE 1336행 위 줄 칸 (0, 4, 0, 4)의 아래 — 위쪽 4는 두지 않는다(Rocks), UE는 바깥 3에
-//   더해 위 줄 위가 7), 목록과 입력 줄
-//   사이 4(Rocks 값 — UE 입력 줄 칸은 여백 없음).
-// - textInset: 목록 글자 왼쪽 안 여백 4(small — Rocks 값. UE "Log.TextBox"는
-//   NormalEditableTextBox 안 여백 (8, 3, 8, 4)이고 4는 9분할 이미지 여백이다 — 목록 바탕 반경 안에
-//   글자를 붙여 한 줄을 더 넓게 쓴다).
-// - filterLabelGap: Filters 단추 아이콘과 글자 사이 2(xxSmall — UE 1369행 Padding(2, 0, 0, 0)).
+// - barGap: 위 줄의 위와 아래 4, 검색 상자와 Filters 단추 사이 4(small — UE 1336행 (0, 4, 0, 4),
+//   1341행 (0, 0, 4, 0)). 목록과 입력 줄은 붙는다(UE 1438행).
+// - listPadding: 목록 바탕과 글자 사이다(왼쪽, 위, 오른쪽, 아래 — UE "Log.TextBox"가 물려받는
+//   NormalEditableTextBox 안 여백 (8, 3, 8, 4)). 오른쪽 8은 스크롤 막대가 바탕 끝에 붙게 0이다
+//   (UE도 막대는 안 여백 밖이다).
+// - filterLabelGap: Filters와 Settings 단추의 아이콘과 글자 사이 2(xxSmall — UE 1369행
+//   Padding(2, 0, 0, 0)).
 struct OutputLogStyle {
     TextStyle text{{Typeface::Mono, OutputLogFontSize}, {ColorSource::Foreground}};
     ThemeSlot warning = ThemeSlot::Warning;
@@ -34,7 +33,7 @@ struct OutputLogStyle {
     StyleBrush background = StyleBrush::RoundedBox(ThemeSlot::Recessed, OutputLogBackgroundRadius);
     float outerPadding = 3.0f;
     float barGap = 4.0f;
-    float textInset = 4.0f;
+    Vec4 listPadding{8, 3, 0, 4};
     float filterLabelGap = 2.0f;
     bool operator==(const OutputLogStyle&) const noexcept = default;
 };

@@ -86,11 +86,11 @@ struct ScrollBench {
 };
 
 TEST(UiFramework_ScrollThumbLeavesRoomToDragOnAShortTrack) {
-    CHECK(ScrollThumbLength(200, 0.5f) == 100);
-    CHECK(ScrollThumbLength(200, 0.01f) == MinScrollThumbLength);
-    CHECK(ScrollThumbLength(70, 0.01f) == MinScrollThumbLength);
-    CHECK(ScrollThumbLength(20, 0.1f) == 10);
-    CHECK(ScrollThumbLength(20, 0.75f) == 15);
+    CHECK(ScrollThumbLength(200, 0.5f) == 117.5f);
+    CHECK(ScrollThumbLength(200, 0) == MinScrollThumbLength);
+    CHECK(ScrollThumbLength(70, 0) == MinScrollThumbLength);
+    CHECK(ScrollThumbLength(20, 0) == 10);
+    CHECK(ScrollThumbLength(20, 0.75f) == 17.5f);
     CHECK(ScrollThumbLength(20, 1) == 20);
     CHECK(ScrollThumbLength(0, 0.5f) == 0);
 

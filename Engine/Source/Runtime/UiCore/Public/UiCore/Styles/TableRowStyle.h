@@ -17,6 +17,9 @@ struct TableRowStyle {
     StyleBrush activeHovered{};
     StyleBrush inactive{};
     StyleBrush inactiveHovered{};
+    // 고른 항목의 조상 행이다(UE ActiveHighlightedBrush —
+    // TreeView::SetHighlightsSelectionAncestors).
+    StyleBrush highlighted{};
     StyleBrush selectorFocused{};
     ColorRef text{ColorSource::Foreground};
     ColorRef selectedText{ColorSource::Foreground};

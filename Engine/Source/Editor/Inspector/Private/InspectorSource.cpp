@@ -223,11 +223,12 @@ MakeNodeOptions(const InspectorValueArgs& args,
 } // namespace
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
-    : allocator_(allocator), rotationStarts_(allocator), ratioStarts_(allocator),
-      warnedLayout_(allocator), customShown_(allocator), customOff_(allocator),
-      warnedKinds_(allocator), targets_(allocator), groups_(allocator), table_(allocator),
-      warnedReads_(allocator), cells_(allocator), companions_(allocator), showChecks_(allocator),
-      showSteps_(allocator), showKeys_(allocator), platformList_(allocator) {
+    : allocator_(allocator), sectionLinks_(allocator), rotationStarts_(allocator),
+      ratioStarts_(allocator), warnedLayout_(allocator), customShown_(allocator),
+      customOff_(allocator), warnedKinds_(allocator), targets_(allocator), groups_(allocator),
+      table_(allocator), warnedReads_(allocator), cells_(allocator), companions_(allocator),
+      showChecks_(allocator), showSteps_(allocator), showKeys_(allocator),
+      platformList_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -1607,6 +1608,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     // 정적 배열은 원소 수를 바꾸지 않는다(머리 단추·원소 메뉴 없음 — UiToolkit 35.14).
     out.fixedCount = node->field != nullptr && node->field->value.kind == ValueKind::StaticArray;
 
+    out.hidesChildren = node->sectionRow;
     out.advanced = node->advanced;
     out.displayName = node->nameText.Clone();
     out.internalName = node->internalName;

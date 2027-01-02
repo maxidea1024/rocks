@@ -36,6 +36,8 @@ constexpr float NotificationOutlineWidth = 1.0f;
 constexpr Vec2 NotificationIconSize{32.0f, 32.0f};
 // throbber는 아이콘을 둘러싼 40×40 고리다(UE NotificationList.Throbber 40×40).
 constexpr Vec2 NotificationThrobberSize{40.0f, 40.0f};
+// throbber가 있을 때 아이콘 칸이 왼쪽으로 나가는 길이다(UE GetIconPadding −6).
+constexpr float NotificationThrobberOverhang = 6.0f;
 constexpr Vec2 NotificationCopyIconSize{16.0f, 16.0f};
 // 줄바꿈 폭은 폭 지정에서 이만큼 뺀다(UE WrapTextAt — 알고리즘 값이라 남긴다).
 constexpr float NotificationWrapMargin = 50.0f;
@@ -187,20 +189,15 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
     }
 
     // 아이콘 칸: throbber 고리(40) 가운데에 상태·기본 아이콘(32)을 겹친다(UE SOverlay — 가운데
-    // 정렬, 위 정렬 칸).
+    // 정렬, 위 정렬 칸). throbber가 없으면 칸도 32다(ApplyState가 여백을 맞춘다).
     throbber.Value()->SetDesiredSize(NotificationThrobberSize);
     icon.Value()->SetDesiredSize(NotificationIconSize);
     throbber.Value()->SetVisibility(Visibility::Collapsed);
-    const Vec2 inset = (NotificationThrobberSize - NotificationIconSize) * 0.5f;
     auto built = throbber.Value()->SetStyleBrush(
         StyleBrush::SvgForeground(icons::Throbber, NotificationThrobberSize));
     // 여백 틀은 투명 바탕이다(Frame 기본 바탕은 흰색).
     if (built) {
         built = iconHolder.Value()->SetStyleBrush(StyleBrush::None());
-    }
-
-    if (built) {
-        built = iconHolder.Value()->SetPadding({inset.x, inset.y, inset.x, inset.y});
     }
 
     if (built) {
@@ -362,8 +359,8 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
     }
 
     if (built) {
-        built = row.Value()->TryAddSlot(
-            column.Value(), {.rule = StackSizeRule::Fill, .before = spacing_.columnGap});
+        built = row.Value()->TryAddSlot(column.Value(),
+                                        {.rule = StackSizeRule::Fill, .before = ColumnGap()});
     }
 
     if (built && widthOverride_ > 0) {
@@ -379,6 +376,8 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
     }
 
     throbber_ = throbber.Value();
+    iconArea_ = icons.Value();
+    iconHolder_ = iconHolder.Value();
     icon_ = icon.Value();
     row_ = row.Value().Get();
     column_ = column.Value().Get();
@@ -539,6 +538,15 @@ void NotificationItem::RefreshButtons() noexcept {
     }
 }
 
+bool NotificationItem::IsSpinning() const noexcept {
+    return useThrobber_ && state_ == NotificationCompletionState::Pending;
+}
+
+float NotificationItem::ColumnGap() const noexcept {
+    const float overhang = IsSpinning() ? NotificationThrobberOverhang : 0.0f;
+    return math::Max(0.0f, spacing_.columnGap - overhang);
+}
+
 void NotificationItem::ApplyState() noexcept {
     if (icon_) {
         StyleBrush brush = StyleBrush::SvgForeground(baseImage_, NotificationIconSize);
@@ -555,8 +563,24 @@ void NotificationItem::ApplyState() noexcept {
     }
 
     if (throbber_) {
-        const bool spinning = useThrobber_ && state_ == NotificationCompletionState::Pending;
+        const bool spinning = IsSpinning();
         throbber_->SetVisibility(spinning ? Visibility::HitTestInvisible : Visibility::Collapsed);
+        const Vec2 inset =
+            spinning ? (NotificationThrobberSize - NotificationIconSize) * 0.5f : Vec2{};
+        const float shift = spinning ? -NotificationThrobberOverhang : 0.0f;
+        auto placed = iconHolder_->SetPadding({inset.x, inset.y, inset.x, inset.y});
+        if (placed) {
+            placed = iconArea_->SetRenderTransform({1, 0, 0, 1, shift, 0}, {0.5f, 0.5f});
+        }
+
+        if (placed) {
+            placed = row_->SetSlotBefore(*column_, ColumnGap());
+        }
+
+        if (!placed) {
+            Log::Warning(LogNotification, "The notification icon area could not change: {Error}",
+                         ErrorCodeName(placed.Error()));
+        }
     }
 
     RefreshButtons();
@@ -895,7 +919,7 @@ void NotificationItem::ApplySpacing() noexcept {
     respace(column_, hyperlink_.Get(), spacing_.rowGap, spacing_.rowBottom);
     respace(column_, checkBox_.Get(), spacing_.rowGap, spacing_.rowBottom);
     respace(column_, buttonRow_, spacing_.buttonRowGap, 0.0f);
-    respace(row_, column_, spacing_.columnGap, 0.0f);
+    respace(row_, column_, ColumnGap(), 0.0f);
     for (const ButtonEntry& entry : buttons_) {
         respace(buttonRow_, entry.button.Get(), 0.0f, spacing_.buttonGap);
     }

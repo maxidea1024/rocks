@@ -50,6 +50,13 @@ inline constexpr Guid MainFrameConsoleCommand{MainFrameCommandDomain, 7};
 inline constexpr Guid MainFrameSidePanelCommand{MainFrameCommandDomain, 8};
 // 커서 밑의 것이 무엇인지 묻는다(RocksStrata 20.13절 9).
 inline constexpr Guid MainFrameExplainCommand{MainFrameCommandDomain, 9};
+// File › Save All과 Choose Files to Save...다(UE FMainFrameCommands::SaveAll·ChooseFilesToSave).
+inline constexpr Guid MainFrameSaveAllCommand{MainFrameCommandDomain, 10};
+inline constexpr Guid MainFrameChooseFilesToSaveCommand{MainFrameCommandDomain, 11};
+// Edit › Configuration의 Keyboard Shortcuts...다.
+inline constexpr Guid MainFrameKeyboardShortcutsCommand{MainFrameCommandDomain, 12};
+// Window › Enable Fullscreen이다(UE FMainFrameCommands::ToggleFullscreen).
+inline constexpr Guid MainFrameToggleFullscreenCommand{MainFrameCommandDomain, 13};
 
 // Strata.AssetEditor 명령이다(UE FAssetEditorCommonCommands::SaveAsset — 창의 에셋을 저장한다).
 inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};

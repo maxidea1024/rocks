@@ -133,6 +133,8 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
     borderOverride_ = args.border;
     border_ = args.border ? *args.border : style_.border;
     bodyDiffers_ = args.bodyBrush.HasValue();
+    fillBody_ = args.fillBody;
+    rollout_->SetFillAllotted(fillBody_);
     animate_ = args.animate;
     maxHeight_ = args.maxHeight;
     minWidth_ = args.minWidth;
@@ -292,7 +294,8 @@ Result<void> ExpandableArea::Arrange(const Geometry& geometry) noexcept {
     auto arranged =
         header_->ArrangeInSlot(GetGeometry().MakeChild({geometry.size.x, head}, {}, {}, {}));
     if (arranged && rollout_->GetVisibility() != Visibility::Collapsed) {
-        const float body = rollout_->MeasureInSlot(geometry.size.x).y;
+        const float body = fillBody_ ? math::Max(0.0f, geometry.size.y - head)
+                                     : rollout_->MeasureInSlot(geometry.size.x).y;
         arranged = rollout_->ArrangeInSlot(
             GetGeometry().MakeChild({geometry.size.x, body}, {1, 0, 0, 1, 0, head}, {}, {}));
     }

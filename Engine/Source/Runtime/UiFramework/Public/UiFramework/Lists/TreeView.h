@@ -32,6 +32,14 @@ public:
     // key와 그 모든 자손을 펼치거나 접는다(UE 펼침 화살표 Shift 누름 — Shift+오른쪽·왼쪽). 할당
     // 실패는 그 오류이고 그때까지 바꾼 것은 남는다. 순환 키는 한 번만 본다.
     Result<void> SetExpandedRecursive(uint64 key, bool expanded) noexcept;
+    // 고른 항목의 조상 행을 TableRowStyle::highlighted로 칠한다(UE
+    // HighlightParentNodesForSelection, 기본 거짓). 접혀 보이지 않는 항목의 조상은 원본이
+    // TableRowSource::AppendSelectionAncestors로 알려 준다.
+    //
+    // 사용 예: tree.SetHighlightsSelectionAncestors(true);
+    void SetHighlightsSelectionAncestors(bool highlights) noexcept;
+    // 원본이 아는 선택이 바뀌었는데 이 트리의 선택은 그대로일 때 조상 강조를 다시 맞춘다.
+    void RefreshSelectionAncestors() noexcept;
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
     void Refresh() noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
@@ -49,6 +57,10 @@ protected:
     uint32 ItemCount() const noexcept override;
     TableItem ItemAt(uint32 index) const noexcept override;
     Optional<uint32> LocateItem(uint64 key) const noexcept override;
+    // 자식이 있는 행은 펼침을 뒤집는다(UE STableRow::OnMouseButtonDoubleClick).
+    void OnItemDoubleClicked(const TableItem& item) noexcept override;
+    void OnSelectionUpdated() noexcept override;
+    bool IsItemHighlighted(uint64 key) const noexcept override;
 
 private:
     Result<void> RebuildHierarchy(bool expandAll) noexcept;
@@ -58,7 +70,12 @@ private:
     bool ApplyExpansionKey(uint32 user, bool right) noexcept;
     // 바뀐 키들을 알린다(알림 중 펼침이 바뀌어도 이 목록은 그대로다).
     void NotifyExpansion(Span<const uint64> keys, bool expanded) noexcept;
+    // ancestors_를 보이는 행과 원본에서 다시 모은다.
+    Result<void> CollectSelectionAncestors() noexcept;
     HashSet<uint64> expanded_;
+    // 강조할 조상 행의 키다(SetHighlightsSelectionAncestors가 참일 때만 채운다).
+    HashSet<uint64> ancestors_;
+    bool highlightsAncestors_ = false;
     Delegate<void(uint64, bool)> expansionChanged_;
     Array<TableItem> visible_;
     // visible_과 나란한 형제 중 순서(1부터)와 형제 수다.

@@ -47,6 +47,12 @@ public:
     // makeMenu가 둘 다 없으면 InvalidArgument(원인 경고 로그)다.
     Result<void> Initialize(Args&& args) noexcept;
     Result<void> SetText(const Text& text) noexcept;
+    // 아이콘을 바꾼다(잠금 단추처럼 상태를 그림으로 보일 때). 크기와 색은 그대로다. 아이콘 없이
+    // 만든 버튼이면 InvalidArgument, Initialize 전이면 NotReady다.
+    //
+    // 사용 예:
+    //   (void)lock->SetIcon(locked ? ui::icons::Lock : ui::icons::Unlock);
+    Result<void> SetIcon(VectorImageKey icon) noexcept;
     // 누름 콜백을 바꾼다. 비우면 메뉴를 여는 콤보 버튼이 된다(Args::onClicked와 같다).
     void SetOnClicked(Delegate<void()>&& callback) noexcept;
     StringView GetText() const noexcept;

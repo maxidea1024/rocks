@@ -1,5 +1,6 @@
 #include "OutlinerView.h"
 
+#include "ActorAttachReason.h"
 #include "OutlinerViewWarnings.h"
 
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
@@ -29,14 +30,6 @@ constexpr TextLiteral DragMixedText = Loc(
                            "one {# actor} other {# actors}}");
 constexpr TextLiteral DropInGameText =
     Loc("Outliner.Drop.InGame", "Actors cannot be moved while the game is running");
-constexpr TextLiteral DropSelfText = Loc("Outliner.Drop.Self", "Cannot attach to itself");
-constexpr TextLiteral DropChildText = Loc("Outliner.Drop.Child", "Cannot attach to a child");
-constexpr TextLiteral DropNoRootText =
-    Loc("Outliner.Drop.NoRoot", "The actor has no root component");
-constexpr TextLiteral DropAttachedText = Loc("Outliner.Drop.Attached", "Already attached");
-constexpr TextLiteral DropMobilityText =
-    Loc("Outliner.Drop.Mobility",
-        "Cannot attach an actor with Static mobility to an actor that is not Static");
 constexpr TextLiteral DropOntoText = Loc("Outliner.Drop.Onto", "{Target}. {Reason}");
 constexpr TextLiteral DropRootText = Loc("Outliner.Drop.Root", "Move to root");
 constexpr TextLiteral DropAtRootText =
@@ -53,31 +46,8 @@ constexpr TextLiteral DropIntoItselfText =
 constexpr TextLiteral DropFolderOnActorText =
     Loc("Outliner.Drop.FolderOnActor", "Cannot attach folders to actors");
 
-constexpr TextLiteral DropPlacedPrefabText =
-    Loc("Outliner.Drop.PlacedPrefab",
-        "Actors of a prefab instance cannot be moved or attached in the level yet");
 constexpr TextLiteral DropOnLevelScriptText =
     Loc("Outliner.Drop.OnLevelScript", "Cannot attach to the level script");
-
-// 부착 거부의 이유 글이다(없으면 빈 Optional — 지워진 Actor 등).
-Optional<Text> OutlinerAttachReason(ActorAttachCheck check) noexcept {
-    switch (check) {
-    case ActorAttachCheck::Self:
-        return Text(DropSelfText);
-    case ActorAttachCheck::Descendant:
-        return Text(DropChildText);
-    case ActorAttachCheck::NoRootComponent:
-        return Text(DropNoRootText);
-    case ActorAttachCheck::AlreadyAttached:
-        return Text(DropAttachedText);
-    case ActorAttachCheck::MobilityMismatch:
-        return Text(DropMobilityText);
-    case ActorAttachCheck::PlacedPrefab:
-        return Text(DropPlacedPrefabText);
-    default:
-        return {};
-    }
-}
 
 } // namespace
 
@@ -181,7 +151,7 @@ ui::DragOverReply OutlinerView::DragOverRow(uint64 key, const ui::DragEvent& eve
         return ui::DragOverReply::Accept;
     }
 
-    Optional<Text> reason = OutlinerAttachReason(check);
+    Optional<Text> reason = ActorAttachReason(check);
     if (reason && operation->Actors().Size() > 1) {
         // 여럿이면 대상 이름을 앞에 붙인다(UE "DropOntoText").
         reason = Text::Format(DropOntoText, {{"Target", Text::FromValue(target.label.View())},
@@ -365,7 +335,7 @@ ui::DragOverReply OutlinerView::MoveVerdict(OutlinerDragOperation& operation,
             reason = Text::Format(DropIntoItselfText, {{"Name", Move(name)}});
             break;
         case ActorFolderMoveIssue::PlacedPrefab:
-            reason = Text(DropPlacedPrefabText);
+            reason = ActorAttachReason(ActorAttachCheck::PlacedPrefab);
             break;
         default:
             // 끄는 사이 지워진 것이다 — 글이 없다.

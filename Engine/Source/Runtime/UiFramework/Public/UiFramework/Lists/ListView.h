@@ -130,8 +130,8 @@ public:
     void SetSelectOnSpace(bool enabled) noexcept;
     bool IsSelectOnSpace() const noexcept;
     Result<void> SetWheelMultiplier(float multiplier) noexcept;
-    // 휠 한 칸이 옮기는 거리(논리 픽셀)다. 비우면 행 높이의 세 배다. 행마다 높이가 크게 다르면
-    // 정한다. 0 이하이거나 유한하지 않으면 InvalidArgument다.
+    // 휠 한 칸이 옮기는 거리(논리 픽셀)다. 비우면 WheelScrollStep이다. 0 이하이거나 유한하지 않으면
+    // InvalidArgument다.
     Result<void> SetWheelStep(Optional<float> step) noexcept;
     // 목록 위에 떠서 위와 아래를 가리는 높이다(논리 픽셀, 기본 0). ScrollIndexIntoView와 키보드로
     // 옮긴 초점이 이 띠를 피한 자리에 보인다. 스크롤 범위는 바뀌지 않으므로 맨 처음과 끝 행의
@@ -184,6 +184,12 @@ public:
     // 이상). 고정 높이 줄의 스크롤 위치를 항목 번호로 바꾸는 쓰는 쪽용이다(Asset Browser 스크롤
     // 되찾기).
     uint32 ItemsPerLine() const noexcept;
+    // 행이 없는 빈자리를 왼쪽 단추로 누르면 고른 것을 모두 푼다(UE SListView ClearSelectionOnClick
+    // — 기본 참). Shift나 Ctrl을 누른 채면 그대로다. 까닭은 Pointer다. 늘 하나가 골라져 있어야 하는
+    // 목록(폴더 트리, 설정 절)에서 끈다.
+    //
+    // 사용 예: folders.SetClearsSelectionOnEmptyPress(false);
+    void SetClearsSelectionOnEmptyPress(bool clears) noexcept;
     // 모든 항목을 고른다(Multi 모드만 — Ctrl+A와 같다, 선택 바뀜 알림은 한 번). 다른 모드면
     // InvalidArgument, 할당 실패는 그 오류다. 항목이 없으면 아무것도 하지 않는다.
     Result<void> SelectAll() noexcept;
@@ -219,7 +225,8 @@ public:
     }
     void SetOnItemClicked(Delegate<void(uint64)>&& callback) noexcept;
     // 행에서 두 번 누르면(올라온 왼쪽 누름의 clickCount 2 이상) 고른 뒤 부른다(UE STableViewBase
-    // OnMouseButtonDoubleClick — Docs/Design/UiToolkit 26.11절, Outliner 폴더 펼치기·접기).
+    // OnMouseButtonDoubleClick — Docs/Design/UiToolkit 26.11절, Outliner 폴더 펼치기·접기). 묶지
+    // 않았고 OnItemClicked도 없으면 TreeView는 자식이 있는 행의 펼침을 뒤집는다.
     void SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcept;
     // 행 끌기 처리기다(누른 항목 키와 문턱을 넘은 이동 — reply의 beginDrag로 끌기를 시작한다).
     using RowDragHandler = Delegate<PointerReply(uint64, const PointerEvent&)>;
@@ -236,8 +243,8 @@ public:
     void SetOnRowDragDetected(RowDragHandler&& handler) noexcept;
     // 선택이 바뀌면 까닭과 함께 부른다(UE SListView OnSelectionChanged(item, ESelectInfo) —
     // Docs/Design/UiToolkit 26.10절). 바뀐 선택은 SelectedKeys로 읽는다. 까닭:
-    // - Pointer: 행 누름(Shift 범위·Ctrl 토글 포함).
-    // - Navigation: 방향키·Home·End·NavigateToIndex가 옮기며 고름.
+    // - Pointer: 행 누름(Shift 범위·Ctrl 토글 포함)과 빈자리를 눌러 풂.
+    // - Navigation: 방향키·Home·End·PageUp·PageDown·NavigateToIndex가 옮기며 고름.
     // - Key: Ctrl+A 모두 고르기와 Space 고르기·토글(SetSelectOnSpace).
     // - Direct: 공개 선택 API(ClearSelection·SetItemSelection·SelectAll·SelectIndex·
     //   SetSelectionMode)와 다시 채움 정리(항목 목록에서 빠진 키를 선택에서 뺌).
@@ -327,6 +334,14 @@ protected:
     Optional<usize> FindRow(const Element& child) const noexcept;
     // Arrange 안(행 묶기·배치 콜백 포함)이면 참이다. 파생 뷰는 이때 항목 목록을 바꾸지 않는다.
     bool IsArranging() const noexcept;
+    // OnItemDoubleClicked와 OnItemClicked 콜백이 모두 없을 때 두 번 누른 행이다. 기본은 아무것도
+    // 하지 않는다.
+    virtual void OnItemDoubleClicked(const TableItem& item) noexcept;
+    // 고른 것이 바뀌었다(행 표시를 맞추기 전에 부른다). 기본은 아무것도 하지 않는다.
+    virtual void OnSelectionUpdated() noexcept;
+    // 고르지 않은 key 행을 TableRowStyle::highlighted로 칠할지다. 그릴 때마다 묻는다. 기본은
+    // 거짓이다.
+    virtual bool IsItemHighlighted(uint64 key) const noexcept;
     virtual uint32 Columns(float width) const noexcept;
     virtual float ColumnWidth(float availableWidth, uint32 columns) const noexcept;
     virtual Result<void> PrepareItems() noexcept;
@@ -346,14 +361,16 @@ private:
     void RowLookChanged() noexcept;
     // 붙은 행 row의 바탕이다(UE STableRow::GetBorder). focused는 목록에 초점이 있는지다.
     const StyleBrush& RowBrush(usize row, bool hovered, bool focused) const noexcept;
-    // 키 하나로 선택·초점을 옮긴다(Up·Down·Left·Right·Home·End·Ctrl+A). 이 목록에 해당 없으면 비어
-    // 있고(한 열의 Left·Right 등), 해당하면 옮겼는지다.
+    // 키 하나로 선택·초점을 옮긴다(방향키·Home·End·PageUp·PageDown·Ctrl+A). 이 목록에 해당 없으면
+    // 비어 있고(한 열의 Left·Right 등), 해당하면 옮겼는지다.
     Optional<bool> ApplyNavigationKey(uint32 user, input::Key pressed) noexcept;
     // Space 고르기·토글이다(26.10절). 처리했으면 참, 부모로 넘길 때는 거짓이다.
     bool ApplySpaceSelection(uint32 user, bool control) noexcept;
     // 올라온 왼쪽 누름이 놓인 행을 키보드 자리·누름 기록으로 두고 고른다(터치는 놓을 때). 행에
     // 놓였으면 참이다.
     bool PressRow(const PointerEvent& event) noexcept;
+    // 빈자리 왼쪽 누름이면 고른 것을 풀고 참이다(SetClearsSelectionOnEmptyPress).
+    bool ClearSelectionFromEmptyPress(const PointerEvent& event) noexcept;
     Result<void> RequestIndex(uint32 index, Optional<uint32> focusUser,
                               bool updateSelection = true) noexcept;
     Result<void> ReplaceSelection(uint64 key, SelectionCause cause) noexcept;
@@ -518,6 +535,7 @@ private:
     bool refreshItems_ = false;
     ListViewStats stats_;
     bool arranging_ = false;
+    bool clearsSelectionOnEmptyPress_ = true;
     // ReleaseAllRows 중이다(행 해제 처리기가 다시 부르면 막는다).
     bool releasingAll_ = false;
     bool refreshDeferred_ = false;

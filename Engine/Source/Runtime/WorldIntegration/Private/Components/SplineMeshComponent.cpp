@@ -297,6 +297,30 @@ render::RenderSplineMeshDesc SplineMeshComponent::RenderDesc() const noexcept {
     return desc;
 }
 
+Transform SplineMeshComponent::PlaceSocket(const Transform& socket) const noexcept {
+    const SplineMeshCurve curve = Curve();
+    Transform section = socket;
+    double distance = 0.0;
+    switch (curve.ForwardAxis()) {
+    case SplineMeshAxis::X:
+        distance = section.translation.x;
+        section.translation.x = 0.0;
+        break;
+    case SplineMeshAxis::Y:
+        distance = section.translation.y;
+        section.translation.y = 0.0;
+        break;
+    case SplineMeshAxis::Z:
+        distance = section.translation.z;
+        section.translation.z = 0.0;
+        break;
+    }
+
+    return Transform3d::MultiplyDiscardShear(section.ToTransform3d(),
+                                             curve.SliceAt(distance).ToTransform().ToTransform3d())
+        .ToTransform();
+}
+
 SplineMeshCurve SplineMeshComponent::CurveFor(const ComponentBounds& meshBounds,
                                               const ComponentBounds& sourceBounds) const noexcept {
     const SplineMeshFields fields = RepairedSplineFields(

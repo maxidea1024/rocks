@@ -203,6 +203,19 @@ Result<void> ActionButton::SetText(const Text& text) noexcept {
     return ApplyLook();
 }
 
+Result<void> ActionButton::SetIcon(VectorImageKey icon) noexcept {
+    if (!label_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!icon_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    argIcon_ = icon;
+    return ApplyLook();
+}
+
 StringView ActionButton::GetText() const noexcept {
     return label_ ? label_->GetText() : StringView{};
 }

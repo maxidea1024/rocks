@@ -45,17 +45,19 @@ void MenuBuilder::FlushPending() noexcept {
 
     if (pendingSeparator_) {
         pendingSeparator_ = false;
-        Allocator& allocator = context_->GetAllocator();
-        auto separator = SharedPtr<MenuSeparator>::TryMake(allocator, allocator, context_->Style());
-        status_ = separator ? panel_->AddItem(separator.Value())
-                            : Result<void>::Failure(separator.Error());
+        AddSeparatorItem();
     }
 
     if (status_ && !pendingHeading_.IsEmpty()) {
         const Text heading = Move(pendingHeading_);
         pendingHeading_ = Text();
         AddHeading(heading);
+        if (status_ && separatorAfterHeading_) {
+            AddSeparatorItem();
+        }
     }
+
+    separatorAfterHeading_ = false;
 }
 
 Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChord shortcut,
@@ -80,6 +82,13 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
         }
 
         keys = Move(made.Value());
+        // 키 조합은 대문자로 보인다(UE SMenuEntryBlock — GetInputText().ToUpper()). 레이블의
+        // 변환이라 묶인 글은 그대로다.
+        if (!hasText) {
+            if (auto upper = keys->SetTransformPolicy(TextTransformPolicy::ToUpper); !upper) {
+                return upper;
+            }
+        }
     }
 
     SharedPtr<TextLabel> description;
@@ -190,10 +199,7 @@ void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget,
         // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
         status_ = padded.Value()->SetStyleBrush(StyleBrush::None());
         if (status_) {
-            // 이름은 묶음 제목·이름 없는 위젯과 왼쪽을 맞춘다(항목 이름의 왼쪽 2는 아이콘 칸과의
-            // 틈이라 여기에는 없다).
-            status_ = padded.Value()->SetPadding(
-                {0.0f, style.labelPadding.y, style.labelPadding.z, style.labelPadding.w});
+            status_ = padded.Value()->SetPadding(style.labelPadding);
         }
 
         if (status_) {
@@ -215,8 +221,13 @@ void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget,
         {.slots = Span<const StackPanel::SlotArgs>(slots + first, 2 - first)});
     if (status_) {
         Vec4 padding = style.rowPadding;
+        if (caption) {
+            padding.x += MenuWidgetIndent;
+            padding.z += MenuWidgetTrailing;
+        }
+
         if (icon != VectorImageKey{}) {
-            // 아이콘 칸은 명령 항목과 같다(아이콘 폭에 2를 더한 칸의 가운데).
+            // 아이콘은 그 폭에 2를 더한 칸의 가운데다.
             const float left = padding.x + style.iconPadding.x;
             holder.Value()->SetIcon(icon, left + IconColumnExtra * 0.5f, style.iconSize);
             padding.x = left + style.iconSize + IconColumnExtra + style.iconPadding.z;
@@ -288,12 +299,26 @@ void MenuBuilder::AddColumns(Span<const MenuFill> columns) noexcept {
 }
 
 void MenuBuilder::AddSeparator() noexcept {
-    pendingSeparator_ = hasItems_;
+    // 묶음 제목 바로 뒤의 선은 제목 아래에 긋는다(UE File 메뉴의 Exit).
+    if (pendingHeading_.IsEmpty()) {
+        pendingSeparator_ = hasItems_;
+    } else {
+        separatorAfterHeading_ = true;
+    }
+}
+
+void MenuBuilder::AddSeparatorItem() noexcept {
+    Allocator& allocator = context_->GetAllocator();
+    auto separator = SharedPtr<MenuSeparator>::TryMake(allocator, allocator, context_->Style());
+    status_ =
+        separator ? panel_->AddItem(separator.Value()) : Result<void>::Failure(separator.Error());
 }
 
 void MenuBuilder::BeginSection(const Text& heading) noexcept {
-    AddSeparator();
+    // 묶음은 제목으로만 나눈다. 선이 필요한 자리는 AddSeparator로 따로 둔다(UE
+    // FMenuBuilder::ApplySectionBeginning).
     pendingHeading_ = heading.Clone();
+    separatorAfterHeading_ = false;
 }
 
 void MenuBuilder::AddHeading(const Text& heading) noexcept {

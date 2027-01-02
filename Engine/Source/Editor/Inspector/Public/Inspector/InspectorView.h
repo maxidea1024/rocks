@@ -29,6 +29,12 @@ struct PropertyGridCustomFilter;
 
 } // namespace rocks::ui
 
+namespace rocks {
+
+class World;
+
+} // namespace rocks
+
 namespace rocks::editor {
 
 class EditorNotifications;
@@ -69,6 +75,8 @@ struct InspectorViewArgs {
     InspectorEditGate* editGate = nullptr;
     EditorNotifications* notifications = nullptr;
     float valueColumnRatio = ui::PropertyGridValueColumnRatio;
+    // 오른쪽(되돌리기) 열의 최소 폭이다.
+    float rightColumnWidth = ui::PropertyGridRightColumnMinWidth;
     // 이 보기에만 거는 배치다(29장 ST6d4 — 같은 타입의 등록부 배치 대신). 보기가 빌리므로 배열과
     // customize가 잡은 상태는 보기를 놓을 때까지 산다. 같은 타입이 둘이면 Initialize가
     // InvalidArgument, InspectorMaxInstanceLayouts를 넘으면 CapacityExceeded다.
@@ -164,6 +172,9 @@ public:
     ui::TextLabel* Message() const noexcept;
     // 이름 줄이다(lockable이 아니면 null — 시험).
     InspectorNameArea* NameArea() const noexcept;
+    // 대상이 속한 Actor들을 겹치지 않게 out에 더한다(이름 줄이 이름을 바꾸는 것 — World 객체가
+    // 아니면 더하지 않는다). 오류: Initialize 전 NotReady, 할당 실패.
+    Result<void> NamedActors(Array<ObjectHandle>& out) const noexcept;
     // customNameArea 보기의 이름 줄을 호출자가 자식으로 놓을 때 쓴다(없으면 null).
     SharedPtr<ui::Element> SharedNameArea() const noexcept;
 
@@ -189,6 +200,8 @@ private:
     const ui::Element* FocusedElement() const noexcept;
     // 잠금을 바꾸고 아이콘·알림을 맞춘다(같으면 아무것도 안 한다).
     void ApplyLock(bool locked) noexcept;
+    // actors의 label이 모두 같으면 그 이름, 아니면 빈 Text다.
+    Text CommonActorName(World& world, Span<const ObjectHandle> actors) const noexcept;
     // 이름 줄 선택 이름을 고친다(29장 ST6d3a — 실패는 Warning).
     void UpdateName() noexcept;
     // 이름 줄을 이 보기가 놓는지다(보이는 때만).

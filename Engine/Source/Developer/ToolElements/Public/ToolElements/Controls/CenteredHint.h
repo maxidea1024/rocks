@@ -34,4 +34,15 @@ MakeCenteredHint(Allocator& allocator, const SharedPtr<TextShaper>& shaper, cons
 ROCKS_TOOLELEMENTS_API Result<void> ArrangeCenteredHint(TextLabel& hint,
                                                         const Geometry& geometry) noexcept;
 
+// 고른 것이 없을 때 디테일 패널의 맨 위에 놓는 안내 글이다(UE SDetailNameArea의 HintText — 기울임
+// 8, 흐린 전경색). 줄바꿈과 오류는 MakeCenteredHint와 같다. ArrangeTopHint로 놓는다.
+//
+// 사용 예:
+//   auto hint = MakeTopHint(allocator, shaper, Loc("MyPanel.Empty", "Select an item."));
+ROCKS_TOOLELEMENTS_API Result<SharedPtr<TextLabel>>
+MakeTopHint(Allocator& allocator, const SharedPtr<TextShaper>& shaper, const Text& text) noexcept;
+// 안내 글을 geometry의 위에서 24 아래, 가로 가운데에 놓는다(ArrangeCenteredHint와 같은 계약).
+ROCKS_TOOLELEMENTS_API Result<void> ArrangeTopHint(TextLabel& hint,
+                                                   const Geometry& geometry) noexcept;
+
 } // namespace rocks::ui

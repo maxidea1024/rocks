@@ -15,6 +15,7 @@
 #include <Meta/Annotations.h>
 #include <World/ActorPlacement.h>
 #include <World/Component.h>
+#include <World/ComponentSocket.h>
 #include <World/Physics/TeleportMode.h>
 #include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/ScopedMovementRecord.h>
@@ -338,6 +339,21 @@ public:
     // 부착한 socket 이름이다(없으면 빈 값).
     StringView AttachSocketName() const noexcept {
         return attachSocket_.View();
+    }
+
+    // 붙일 수 있는 소켓이나 본이 하나라도 있는지다(UE HasAnySockets).
+    virtual bool HasAnySockets() const noexcept {
+        return false;
+    }
+
+    // 붙일 수 있는 소켓과 본을 out 끝에 더한다(UE QuerySupportedSockets). 기본은 더하지 않는다.
+    // 오류: 할당 실패(앞의 몇은 이미 더했을 수 있다).
+    //
+    // 사용 예:
+    //   Array<ComponentSocket> sockets(allocator);
+    //   if (component.HasAnySockets() && component.CollectSockets(sockets)) { ... }
+    virtual Result<void> CollectSockets(Array<ComponentSocket>&) const noexcept {
+        return Result<void>::Success();
     }
 
     // name socket이 있는지다(기본은 없음 — 메시 계열이 재정의한다).

@@ -11,6 +11,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/ActorRename.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -45,7 +46,52 @@ constexpr TextLiteral AddComponentToolTip =
 constexpr TextLiteral DuplicateFailedText =
     Loc("Inspector.Duplicate.Failed", "The selection could not be duplicated.");
 
+// 이름 검사 문구다(Outliner의 이름 바꾸기와 같은 글).
+constexpr TextLiteral EmptyNameText = Loc("Inspector.Rename.Empty", "The name cannot be empty");
+constexpr TextLiteral LongNameText = Loc("Inspector.Rename.TooLong", "The name is too long");
+
 } // namespace
+
+bool InspectorPanel::VerifyActorName(StringView text, Text& error) noexcept {
+    switch (ActorRename::Validate(text)) {
+    case ActorLabelIssue::None:
+        return true;
+    case ActorLabelIssue::Empty:
+        error = EmptyNameText;
+        return false;
+    case ActorLabelIssue::TooLong:
+        error = LongNameText;
+        return false;
+    }
+
+    return false;
+}
+
+void InspectorPanel::RenameActors(StringView text) noexcept {
+    const ComponentEditTarget target = EditTarget();
+    Array<ObjectHandle> actors(allocator_);
+    if (!target.IsValid() || !CanEdit()) {
+        return;
+    }
+
+    if (auto listed = view_->NamedActors(actors); !listed) {
+        Log::Warning(LogInspector, "The actors to rename could not be listed ({Error})",
+                     ErrorCodeName(listed.Error()));
+        return;
+    }
+
+    const CommandResult renamed =
+        ActorRename::Rename({.allocator = target.allocator,
+                             .world = target.world,
+                             .document = target.document,
+                             .commands = target.commands},
+                            target.document->Revision(), actors.View(), text);
+    if (!renamed.IsSuccess()) {
+        Log::Warning(LogInspector, "The actors could not be renamed ({Status}, {Issue}, {Error})",
+                     CommandStatusName(renamed.status), CommandIssueName(renamed.issue),
+                     ErrorCodeName(renamed.error));
+    }
+}
 
 ComponentEditTarget InspectorPanel::EditTarget() noexcept {
     WorldDocument* document = worldSource_.Document();

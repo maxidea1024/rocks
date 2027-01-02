@@ -42,7 +42,7 @@ constexpr StringView FolderSelfTestName = "Props";
 constexpr StringView FolderSelfTestBadName = "Props/Small";
 // 문맥 메뉴 항목 글이다(원문).
 constexpr StringView FolderSelfTestCreateRow = "Create Folder";
-constexpr StringView FolderSelfTestSubfolderRow = "Create Subfolder";
+constexpr StringView FolderSelfTestSubfolderRow = "Create Sub Folder";
 constexpr StringView FolderSelfTestDuplicateHierarchyRow = "Duplicate Hierarchy";
 constexpr StringView FolderSelfTestSelectRow = "Select";
 constexpr StringView FolderSelfTestMoveToRow = "Move To";
@@ -187,14 +187,14 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
     ui::MenuRow* subfolderRow = FindFolderSelfTestRow(content, FolderSelfTestSubfolderRow);
     ui::MenuRow* moveRow = FindFolderSelfTestRow(content, FolderSelfTestMoveToRow);
     const ui::MenuRow* selectRow = FindFolderSelfTestRow(content, FolderSelfTestSelectRow);
-    expect(FindFolderSelfTestRow(content, FolderSelfTestCreateRow) != nullptr &&
+    expect(FindFolderSelfTestRow(content, FolderSelfTestCreateRow) == nullptr &&
                subfolderRow != nullptr &&
                FindFolderSelfTestRow(content, FolderSelfTestDuplicateHierarchyRow) != nullptr &&
                selectRow != nullptr && selectRow->HasSubMenu() && moveRow != nullptr &&
                moveRow->HasSubMenu() &&
                FindFolderSelfTestRow(content, FolderSelfTestMakeCurrentRow) != nullptr &&
                FindFolderSelfTestRow(content, FolderSelfTestClearCurrentRow) != nullptr,
-           "the folder menu has Create Folder, Create Subfolder, Duplicate Hierarchy, Select, Move "
+           "the folder menu has Create Sub Folder, Duplicate Hierarchy, Select, Move "
            "To and the current folder entries");
     if (menuOpened) {
         expect(context.capture.Execute(FolderSelfTestMenuCapture), "the folder menu is captured");
@@ -217,7 +217,7 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
     const uint32 inner = selected();
     if (!expect(inner != OutlinerNoItem && model_.Item(inner).folder != props &&
                     parentOf(inner) == model_.FindByFolder(props),
-                "Create Subfolder makes a selected folder inside the folder")) {
+                "Create Sub Folder makes a selected folder inside the folder")) {
         return false;
     }
 

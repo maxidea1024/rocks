@@ -261,10 +261,13 @@ TEST(EditorAnimation_EventDetailsEditMany) {
           bench.Named("Step")->triggerChance == 0.5f);
     CHECK(bench.Named("Hit")->triggerChance == 1.0f);
 
-    // 섞인 칸을 누르면 모두 켜진다.
+    // 섞인 칸을 누르면 모두 꺼지고, 다시 누르면 모두 켜진다.
     const SharedPtr<ui::Element> immediate = bench.Cell(LinkRows, "Immediate");
     ui::CheckBox* const check = Part<ui::CheckBox>(immediate);
     REQUIRE(check != nullptr && check->GetState() == ui::CheckState::Indeterminate && Press(check));
+    CHECK(check->GetState() == ui::CheckState::Unchecked);
+    CHECK(!bench.Named("Swing")->immediate && !bench.Named("Step")->immediate);
+    REQUIRE(Press(check));
     CHECK(check->GetState() == ui::CheckState::Checked);
     CHECK(bench.Named("Swing")->immediate && bench.Named("Step")->immediate);
 
@@ -278,7 +281,7 @@ TEST(EditorAnimation_EventDetailsEditMany) {
     REQUIRE(bench.ShowsText("Name", "") && bench.SetText("Name", "Foot"));
     CHECK(bench.List()[1].name == bench.assets.N("Foot") &&
           bench.List()[2].name == bench.assets.N("Foot"));
-    CHECK(bench.Steps() == bench.steps + 4 && bench.ShowsText("Name", "Foot"));
+    CHECK(bench.Steps() == bench.steps + 5 && bench.ShowsText("Name", "Foot"));
 }
 
 // 되돌리기 화살표는 기본값과 다르거나 섞였을 때만 있다. 시간에는 없다.

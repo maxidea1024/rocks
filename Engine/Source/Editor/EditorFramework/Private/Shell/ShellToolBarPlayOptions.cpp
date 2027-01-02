@@ -76,7 +76,7 @@ Result<void> ShellToolBar::RegisterPlayOptionsEntries() noexcept {
                 owner_, ShellPlayOptionsMenuName, ShellPlayOptionsModesSection,
                 {.kind = MenuEntryKind::Command,
                  .name = entry.name,
-                 .action = {.check = ui::MenuCheckKind::Check, .icon = entry.icon},
+                 .action = {.check = ui::MenuCheckKind::Mark, .icon = entry.icon},
                  .command = entry.command});
         }
     }
@@ -97,6 +97,24 @@ Result<void> ShellToolBar::RegisterPlayOptionsEntries() noexcept {
              .command = PlayWorldSimulateCommand});
     }
 
+    // Tip: 방식 바로 아래의 구분선 + 흐린 안내 글이다(UE "LevelEditorPlayTip" — 위젯이라 동적
+    // 묶음이 짓는다).
+    if (added) {
+        added = registry_.AddDynamicSection(
+            owner_, ShellPlayOptionsMenuName, {.name = ShellPlayOptionsTipSection},
+            {.menu = MenuDynamicFill::CreateLambda(
+                 [this](ui::MenuBuilder& menu, const MenuFillContext&) noexcept -> Result<void> {
+                     auto tip = MakePlayTip();
+                     if (!tip) {
+                         return Result<void>::Failure(tip.Error());
+                     }
+
+                     menu.AddSeparator();
+                     menu.AddWidget(Text(), tip.Value());
+                     return Result<void>::Success();
+                 })});
+    }
+
     // 플레이어 수다(57.4절 12). 칸은 메뉴를 열 때마다 새로 만들어 지금 값에서 시작한다.
     if (added) {
         added = registry_.AddDynamicSection(
@@ -110,23 +128,6 @@ Result<void> ShellToolBar::RegisterPlayOptionsEntries() noexcept {
                      }
 
                      menu.AddWidget(Text(PlayPlayersText), count.Value());
-                     return Result<void>::Success();
-                 })});
-    }
-
-    // Tip: 구분선 + 흐린 안내 글이다(UE "LevelEditorPlayTip" — 위젯이라 동적 묶음이 짓는다).
-    if (added) {
-        added = registry_.AddDynamicSection(
-            owner_, ShellPlayOptionsMenuName, {.name = ShellPlayOptionsTipSection},
-            {.menu = MenuDynamicFill::CreateLambda(
-                 [this](ui::MenuBuilder& menu, const MenuFillContext&) noexcept -> Result<void> {
-                     auto tip = MakePlayTip();
-                     if (!tip) {
-                         return Result<void>::Failure(tip.Error());
-                     }
-
-                     menu.AddSeparator();
-                     menu.AddWidget(Text(), tip.Value());
                      return Result<void>::Success();
                  })});
     }

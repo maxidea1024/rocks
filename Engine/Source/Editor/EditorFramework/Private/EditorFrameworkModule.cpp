@@ -33,6 +33,7 @@
 #include "Shell/ShellElementTree.h"
 #include "Shell/ShellMessageLog.h"
 #include "Shell/ShellExitPrompts.h"
+#include "Shell/ShellAboutWindow.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
@@ -41,6 +42,7 @@
 #include "Shell/ShellLightBake.h"
 #include "Shell/ShellLightingMenu.h"
 #include "Shell/ShellLightingPreferences.h"
+#include "Shell/ShellOutputLogPreferences.h"
 #include "Shell/ShellLightingResults.h"
 #include "Shell/ShellLightingSettingsNotice.h"
 #include "Shell/ShellLightingValidity.h"
@@ -92,6 +94,7 @@
 #include "Shell/ShellUnsavedWork.h"
 #include "Thumbnails/ShellThumbnails.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
@@ -117,6 +120,7 @@
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
 #include <EditorBackend/Documents/SideDrawerSettings.generated.h>
+#include <EditorBackend/Diagnostics/OutputLogSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.h>
 #include <EditorBackend/Navigation/NavigationBuildUserSettings.generated.h>
@@ -627,6 +631,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        [&levels]() noexcept { return levels.SaveLevel(); }));
     // Advanced Copy Here 앞 저장 물음은 나가기와 같은 사슬이다(36장 36.3절 23).
     folderSaving.SetPrompts(&exits);
+    if (auto bound = folderSaving.BindCommands(*levels.MainFrameCommands()); !bound) {
+        Log::Error(LogEditorFramework, "The Save All commands could not be bound ({Error})",
+                   ErrorCodeName(bound.Error()));
+    }
+
     ShellProjectSwitch projectSwitch(allocator, &exits, notifications, args.executablePath,
                                      restartArguments.View(), currentDescriptor.View());
     projectSwitch.SetTextContextProvider(args.textService);
@@ -652,12 +661,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         LoadConsoleHistory(allocator, console);
     }
 
+    ShellOutputLogPreferences outputLogPreferences(allocator);
+    if (!headless && args.settings != nullptr) {
+        outputLogPreferences.Attach(*args.settings, platform::PhysicalFileSystem());
+    }
+
+    tryout.SetOnStarting(Delegate<void()>::CreateRaw(&outputLogPreferences,
+                                                     &ShellOutputLogPreferences::OnTryoutStarting));
+    ROCKS_ON_SCOPE_EXIT {
+        tryout.SetOnStarting({});
+    };
     ShellOutputLog outputLog{.sink = args.logSink,
                              .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
                                                     : SharedPtr<ui::TextShaper>(),
                              .view = {},
                              .console = &console,
-                             .menus = &menus};
+                             .menus = &menus,
+                             .preferences = &outputLogPreferences};
     // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(50장). 소스와 장면 연결이 선 뒤 켠다.
     ShellUnsavedEditsView unsavedEditsView(assetEditing.Editing(), assetSource, sceneConnection);
     ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),
@@ -693,6 +713,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 나중에 부순다.
     ShellAssetBrowsing assetBrowsing(allocator);
     // 에셋 선택기는 기능 모듈 공장이 만든다(33.13절 4 — 공장이 없으면 Open Level이 꺼진다).
+    assetBrowsing.SetNotifications(&notifications);
     assetBrowsing.SetPickerSource(&extensions, {.allocator = &allocator,
                                                 .assets = &assets.Session(),
                                                 .types = &assets.Types(),
@@ -1058,8 +1079,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         levels.SetTitleHandler({});
         projectSwitch.SetCurrentProjectAction({});
     };
+    ShellAboutWindow about(allocator, shaper.Value());
     ShellMenus shellMenus(menus, panels, layout, levels, fileNotices, recent, projectSwitch,
-                          projectsWindow);
+                          projectsWindow, about);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
@@ -1674,6 +1696,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
     };
+    about.AttachWindow(content.Value().root);
+    ROCKS_ON_SCOPE_EXIT {
+        about.DetachWindow();
+    };
     missingObjects.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         missingObjects.DetachWindow();
@@ -1947,6 +1973,26 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    if (auto mapped = MapKeyboardShortcutsCommand(*levels.MainFrameCommands(), panels); !mapped) {
+        Log::Error(LogEditorFramework, "Keyboard Shortcuts could not be mapped ({Error})",
+                   ErrorCodeName(mapped.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)levels.MainFrameCommands()->Unmap(MainFrameKeyboardShortcutsCommand);
+    };
+
+    if (auto mapped = shellMenus.MapFullscreenCommand(*levels.MainFrameCommands()); !mapped) {
+        Log::Error(LogEditorFramework, "Enable Fullscreen could not be mapped ({Error})",
+                   ErrorCodeName(mapped.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)levels.MainFrameCommands()->Unmap(MainFrameToggleFullscreenCommand);
+    };
 
     // Element Tree 패널이다(28장 STD105 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
     if (auto registered = RegisterShellElementTree(panels, windows, elementTree); !registered) {
@@ -2438,6 +2484,11 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
 
     // 창 오른쪽 옆 칸의 상태(RocksStrata 20.13절 7)다.
     if (auto registered = context.RegisterSettings<SideDrawerSettings>(); !registered) {
+        return registered;
+    }
+
+    // Output Log 창의 시각 표시와 거르기(RocksStrata 21.8절)다.
+    if (auto registered = context.RegisterSettings<OutputLogSettings>(); !registered) {
         return registered;
     }
 

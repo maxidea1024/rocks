@@ -782,7 +782,9 @@ TEST(ToolElements_DockTabIconShowsInHeaderAndSidebar) {
     REQUIRE(header);
     const usize plain = header->ChildCount();
     const float width = header->GetDesiredSize().x;
+    CHECK(area.SetTabIconColor("Missing", LinearColor{1, 0, 0, 1}).Error() == ErrorCode::NotFound);
     REQUIRE(area.SetTabIcon("Outliner", icons::OutputLog));
+    REQUIRE(area.SetTabIconColor("Outliner", LinearColor{1, 0, 0, 1}));
     REQUIRE(bench.Frames());
     CHECK(header->ChildCount() == plain + 1);
     CHECK(header->GetDesiredSize().x > width);

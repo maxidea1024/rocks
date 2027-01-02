@@ -96,8 +96,23 @@ Result<void> LevelEditMenu::Fill(ui::MenuBuilder& menu, const MenuFillContext& f
              DuplicateLevelSelection(self->allocator_, *self->context_.levels, self->args_.tracker,
                                      self->context_.notifications);
          })});
-    auto added = AddItem(menu, GenericDuplicateCommand, EditorModeEdit::Duplicate);
-    return added ? AddItem(menu, GenericDeleteCommand, EditorModeEdit::Delete) : Move(added);
+    // UE Edit 메뉴와 같은 차례다. 모드가 받지 않는 것은 꺼진다.
+    const struct {
+        Guid command;
+        EditorModeEdit edit;
+    } items[] = {{GenericCutCommand, EditorModeEdit::Cut},
+                 {GenericCopyCommand, EditorModeEdit::Copy},
+                 {GenericPasteCommand, EditorModeEdit::Paste},
+                 {GenericDuplicateCommand, EditorModeEdit::Duplicate},
+                 {GenericDeleteCommand, EditorModeEdit::Delete}};
+    Result<void> added = Result<void>::Success();
+    for (const auto& item : items) {
+        if (added) {
+            added = AddItem(menu, item.command, item.edit);
+        }
+    }
+
+    return added;
 }
 
 Result<void> LevelEditMenu::AddItem(ui::MenuBuilder& menu, Guid id, EditorModeEdit edit) noexcept {

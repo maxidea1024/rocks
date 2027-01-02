@@ -72,7 +72,12 @@ public:
         return result == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(result);
     }
 
+    bool IsLocked() const noexcept override {
+        return locked;
+    }
+
     Array<AssetId> selected;
+    bool locked = false;
     // 마지막으로 임포트하거나 만들라고 한 폴더다.
     String imported;
     editor::AssetCreator create;
@@ -280,6 +285,50 @@ TEST(ShellAssetBrowsing_FallbackRevealsWhenNoneRegistered) {
     browsing.SetFallbackRevealer({});
     CHECK(browsing.ShowAsset(FirstAsset).Error() == ErrorCode::NotReady);
     CHECK(fallbacks == 3);
+}
+
+// 잠근 브라우저는 찾아가기가 건너뛴다. 모두 잠겼으면 대체 보이기를 부르고, 그래도 없으면 Busy다.
+// 고른 것 읽기와 임포트는 잠금과 상관없이 주 브라우저가 한다.
+TEST(ShellAssetBrowsing_LockedBrowserIsSkipped) {
+    SystemAllocator allocator;
+    ShellAssetBrowsing browsing(allocator);
+    RecordingProvider first(allocator);
+    RecordingProvider second(allocator);
+    RecordingProvider drawer(allocator);
+    REQUIRE(browsing.AddProvider(first, nullptr, StringView()));
+    REQUIRE(browsing.AddProvider(second, nullptr, StringView()));
+    second.locked = true;
+    REQUIRE(browsing.ShowAsset(FirstAsset));
+    CHECK(first.shows == 1 && second.shows == 0);
+    CHECK(browsing.Primary() == &second);
+    REQUIRE(browsing.ImportInto("/Game"));
+    CHECK(second.imports == 1 && first.imports == 0);
+    REQUIRE(browsing.BeginCreate({.folder = "/Game", .name = "A"}));
+    CHECK(first.creates == 1 && second.creates == 0);
+
+    first.locked = true;
+    CHECK(browsing.ShowAsset(FirstAsset).Error() == ErrorCode::Busy);
+    CHECK(first.shows == 1 && second.shows == 0);
+    REQUIRE(browsing.BeginCreate({.folder = "/Game", .name = "B"}));
+    CHECK(second.creates == 1);
+
+    uint32 fallbacks = 0;
+    browsing.SetFallbackRevealer(ShellAssetBrowsing::FallbackRevealer::CreateLambda(
+        [&browsing, &drawer, &fallbacks]() noexcept {
+            ++fallbacks;
+            return browsing.AddProvider(drawer, nullptr, StringView());
+        }));
+    REQUIRE(browsing.ShowAsset(SecondAsset));
+    CHECK(fallbacks == 1 && drawer.shows == 1 && drawer.shown == SecondAsset);
+
+    // 잠금을 풀면 다시 가장 최근 것이다.
+    second.locked = false;
+    browsing.NoteActive(second);
+    REQUIRE(browsing.ShowAsset(FirstAsset));
+    CHECK(fallbacks == 1 && second.shows == 1);
+    browsing.RemoveProvider(first);
+    browsing.RemoveProvider(second);
+    browsing.RemoveProvider(drawer);
 }
 
 // Import Content(36장 36.3절 16): 걸린 것이 없으면 대체 보이기 뒤 NotReady, 주 provider를 앞에 내고
