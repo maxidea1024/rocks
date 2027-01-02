@@ -37,6 +37,13 @@ public:
     // ReplaceSet이나 RetireSet으로 놓을 집합이어야 한다.
     void Follow(PipelineCache& cache, ShaderSet* shaders) noexcept;
 
+    // 청한 집합을 잊는다. 캐시를 비우거나 다른 캐시로 바꾸면 부른다. 다음 Follow가 같은 집합이어도
+    // 다시 청한다.
+    void Reset() noexcept {
+        epoch_ = 0;
+        requested_ = 0;
+    }
+
     // 마지막으로 청한 집합에서 청한 파이프라인의 수다.
     uint32 RequestedCount() const noexcept {
         return requested_;

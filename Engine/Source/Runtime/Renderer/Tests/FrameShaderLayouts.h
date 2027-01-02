@@ -229,12 +229,92 @@ inline constexpr ShaderResourceNames CompiledResources[] = {
 inline constexpr StringView UnreadByMeshes[] = {"cloudLocalFogVolume", "heterogeneousVolumeLights",
                                                 "rayDeform", "rayHit", "pathTracing"};
 
-// 파라미터 묶음 없이 원문에 바로 선언한 텍스처다.
-inline constexpr ShaderResourceNames DeclaredTextures[] = {
+// 파라미터 묶음 없이 원문에 바로 선언한 자원이다. 묶는 쪽이 이름으로 slot을 찾는다.
+struct DeclaredResources {
+    StringView type;
+    shader::ShaderResourceKind kind = shader::ShaderResourceKind::SampledTexture;
+    shader::ShaderResourceShape shape = shader::ShaderResourceShape::Texture2D;
+    shader::ShaderComponentType component = shader::ShaderComponentType::Float;
+    StringView names[4];
+};
+
+inline constexpr auto ReadView = shader::ShaderResourceKind::SampledTexture;
+inline constexpr auto WriteView = shader::ShaderResourceKind::StorageImage;
+inline constexpr auto FlatTexture = shader::ShaderResourceShape::Texture2D;
+inline constexpr auto TypedBuffer = shader::ShaderResourceShape::TypedBuffer;
+inline constexpr auto FloatValues = shader::ShaderComponentType::Float;
+inline constexpr auto UintValues = shader::ShaderComponentType::Uint;
+
+inline constexpr DeclaredResources Declared[] = {
     {"MotionVectorOffsetPixel",
+     ReadView,
+     FlatTexture,
+     FloatValues,
      {MotionOffsetDepthName, MotionOffsetVelocityName, MotionOffsetName}},
-    {"HzbBuildCompute", {HzbFurthestSourceName, HzbClosestSourceName}},
-    {"InstanceOcclusionCullCompute", {InstanceCullHzbName}},
+    {"HzbBuildCompute",
+     ReadView,
+     FlatTexture,
+     FloatValues,
+     {HzbFurthestSourceName, HzbClosestSourceName}},
+    {"HzbBuildCompute",
+     WriteView,
+     FlatTexture,
+     FloatValues,
+     {HzbFurthestTargetName, HzbClosestTargetName}},
+    {"InstanceOcclusionCullCompute", ReadView, FlatTexture, FloatValues, {InstanceCullHzbName}},
+    {"InstanceOcclusionCullCompute",
+     ReadView,
+     TypedBuffer,
+     FloatValues,
+     {InstanceCullSceneDataName, InstanceCullViewName, InstanceCullGroupsName}},
+    {"InstanceOcclusionCullCompute",
+     ReadView,
+     TypedBuffer,
+     UintValues,
+     {InstanceCullCandidatesName}},
+    {"InstanceOcclusionCullCompute", WriteView, TypedBuffer, UintValues, {InstanceCullFlagsName}},
+    {"InstanceListSelectCompute",
+     ReadView,
+     TypedBuffer,
+     UintValues,
+     {InstanceListCandidatesName, InstanceListFlagsName}},
+    {"InstanceListSelectCompute", WriteView, TypedBuffer, UintValues, {InstanceListSelectedName}},
+    {"InstanceListWriteCompute",
+     ReadView,
+     TypedBuffer,
+     UintValues,
+     {InstanceListIndicesName, InstanceListBatchStartsName, InstanceListSelectionName,
+      InstanceListPrefixName}},
+    {"InstanceListWriteCompute", WriteView, TypedBuffer, UintValues, {InstanceListOutputName}},
+    {"IndirectArgsBuildCompute",
+     ReadView,
+     TypedBuffer,
+     UintValues,
+     {IndirectArgsTemplatesName, IndirectArgsSelectionName, IndirectArgsPrefixName}},
+    {"IndirectArgsBuildCompute", WriteView, TypedBuffer, UintValues, {IndirectArgsOutputName}},
+    {"LightGridCountCompute", ReadView, TypedBuffer, FloatValues, {LightGridCullingName}},
+    {"LightGridCountCompute", WriteView, TypedBuffer, UintValues, {LightGridCountsOutName}},
+    {"LightGridScanGroupCompute", ReadView, TypedBuffer, UintValues, {LightGridScanInputName}},
+    {"LightGridScanGroupCompute",
+     WriteView,
+     TypedBuffer,
+     UintValues,
+     {LightGridScanOutputName, LightGridScanGroupSumsName}},
+    {"LightGridScanAddCompute", ReadView, TypedBuffer, UintValues, {LightGridScanGroupOffsetsName}},
+    {"LightGridScanAddCompute", WriteView, TypedBuffer, UintValues, {LightGridScanOutputName}},
+    {"LightGridWriteCompute", ReadView, TypedBuffer, FloatValues, {LightGridCullingName}},
+    {"LightGridWriteCompute",
+     ReadView,
+     TypedBuffer,
+     UintValues,
+     {LightGridCountsName, LightGridOffsetsName}},
+    {"LightGridWriteCompute", WriteView, TypedBuffer, UintValues, {LightGridOutName}},
+    {"LightGridFeedbackCompute", ReadView, TypedBuffer, UintValues, {LightGridFeedbackSourceName}},
+    {"LightGridFeedbackCompute",
+     WriteView,
+     FlatTexture,
+     FloatValues,
+     {LightGridFeedbackTargetName}},
 };
 
 inline bool IsCompiledOut(const shader::ShaderTypeDesc& type,
@@ -259,24 +339,25 @@ inline bool IsCompiledOut(const shader::ShaderTypeDesc& type,
     return unread;
 }
 
-// 자원 표는 (종류, 자리) 차례여야 하므로 마지막 텍스처 뒤에 끼운다.
-inline bool AddDeclaredTexture(shader::ShaderBindingLayout& layout, StringView name) noexcept {
+// 자원 표는 (종류, 자리) 차례여야 하므로 같은 종류의 마지막 자원 뒤에 끼운다.
+inline bool AddDeclared(shader::ShaderBindingLayout& layout, const DeclaredResources& row,
+                        StringView name) noexcept {
     usize place = 0;
-    shader::ShaderBindingResource texture;
-    texture.kind = shader::ShaderResourceKind::SampledTexture;
-    texture.name = name;
-    texture.shape = shader::ShaderResourceShape::Texture2D;
-    texture.component = shader::ShaderComponentType::Float;
+    shader::ShaderBindingResource added;
+    added.kind = row.kind;
+    added.name = name;
+    added.shape = row.shape;
+    added.component = row.component;
     for (const shader::ShaderBindingResource& resource : layout.resources) {
-        if (resource.kind > texture.kind) {
+        if (resource.kind > added.kind) {
             break;
         }
 
-        texture.slot = resource.kind == texture.kind ? resource.slot + 1 : 0;
+        added.slot = resource.kind == added.kind ? static_cast<uint16>(resource.slot + 1) : 0;
         ++place;
     }
 
-    return static_cast<bool>(layout.resources.TryInsert(texture, place));
+    return static_cast<bool>(layout.resources.TryInsert(added, place));
 }
 
 // RegistryShaderSet의 LayoutFill이다.
@@ -286,9 +367,9 @@ inline bool FillFrameLayout(const shader::ShaderTypeDesc& type,
         return false;
     }
 
-    for (const ShaderResourceNames& row : DeclaredTextures) {
+    for (const DeclaredResources& row : Declared) {
         for (const StringView name : row.names) {
-            if (row.type == type.name && !name.IsEmpty() && !AddDeclaredTexture(layout, name)) {
+            if (row.type == type.name && !name.IsEmpty() && !AddDeclared(layout, row, name)) {
                 return false;
             }
         }

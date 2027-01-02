@@ -1,5 +1,7 @@
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
 
+#include "EngineComputeDispatch.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
@@ -68,6 +70,12 @@ Result<void> AddTranslucencyLightingVolumeDispatch(
                    "{Error}",
                    what, ErrorCodeName(pipeline.Error()));
         return Result<void>::Failure(pipeline.Error());
+    }
+
+    const uint32 sentBytes = constants != nullptr ? sizeof(Constants) : 0;
+    if (auto checked = engine_compute::CheckRootConstants(shaders, entry, resourceMap, sentBytes);
+        !checked) {
+        return checked;
     }
 
     auto failures = graph.Arena().TryNew<uint32>(0u);

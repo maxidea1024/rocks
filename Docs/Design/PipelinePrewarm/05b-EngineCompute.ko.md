@@ -29,7 +29,7 @@ compute 파이프라인의 상태는 셰이더 말고 둘뿐이다. slot 이름 
 **캐시가 상태를 셰이더의 바인딩 layout에서 만든다.** `ComputePipelineRequest`에는 집합과 항목 번호만 남는다. 코드의 해시가 바인딩 layout까지 덮으므로 compute의 키는 코드의 해시 하나다. 쓰는 쪽과 미리 만드는 쪽이 어긋날 값이 없고, 적중할 때 이름 표를 만들지도 견주지도 않는다.
 
 - **이름 표.** layout의 자원을 적힌 차례(종류, 위치)대로 훑어 slot 0부터 채운다. 읽기 버퍼(typed, 구조화, raw, 가속 구조)는 `bufferViews`에, 쓰기 버퍼와 쓰기 텍스처는 번호를 함께 쓰며 `writableBuffers`와 `writableTextures`에 넣는다. slot이 모자라면(`MaxPipelineNamedSlots`) `CapacityExceeded`다.
-- **상수 크기.** layout의 `rootConstantBytes`다. 셰이더가 루트 상수를 읽지 않으면 0이고, 그때 상수를 보내면 장치가 거절하므로 보내지 않는다. 0이 아닌데 C++ 구조체의 크기와 다르면 pass를 기록할 때 오류다.
+- **상수 크기.** layout의 `rootConstantBytes`다. 셰이더가 루트 상수를 읽지 않으면 0이고, 그때 상수를 보내면 장치가 거절하므로 보내지 않는다. 0이 아닌데 C++ 구조체의 크기와 다르거나 아예 보내지 않으면, pass를 넣을 때 오류다(`engine_compute::CheckRootConstants`). 전에는 장치가 파이프라인을 만들 때 막던 것이다.
 - **자원을 묶는 쪽.** 파라미터 구조체로 묶는 pass는 같은 표로 만든 `ShaderResourceMap`을 쓴다. 번호로 묶던 pass는 고칠 자리마다 이름으로 slot을 찾는다.
 
 **번호로 묶던 pass는 번호를 그대로 둘 수 없다.** slot은 항목마다 다르다. 셰이더가 쓰지 않는 자원이 빠지면 뒤의 것이 앞으로 당겨진다. 예를 들어 `PathTracingCloud.rsf`의 그림자 항목은 다섯 쓰기 버퍼 가운데 둘만 쓴다. 번호로 묶으면 둘 다 raw 버퍼라 장치도 알아채지 못하고 다른 버퍼에 쓴다. 그래서 다음을 지킨다.

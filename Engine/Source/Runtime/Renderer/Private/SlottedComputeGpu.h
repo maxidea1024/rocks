@@ -25,9 +25,10 @@ struct SlottedComputeDesc {
 // 엔진 셰이더 하나의 파이프라인을 만들고 자원의 slot을 찾는다. owner는 로그에 쓰는 기능
 // 이름이며(예: "light grid") null이면 로그를 남기지 않는다. 오류: 셰이더가 없거나 셰이더가 쓰지
 // 않는 이름을 줌(NotFound), 상수 크기가 셰이더와 다름(InvalidArgument), 파이프라인 생성 실패.
-Result<SlottedComputePipeline> OpenSlottedCompute(ShaderSet& shaders, PipelineCache& cache,
-                                                  const SlottedComputeDesc& desc,
-                                                  const char* owner) noexcept;
+ROCKS_RENDERER_API Result<SlottedComputePipeline> OpenSlottedCompute(ShaderSet& shaders,
+                                                                     PipelineCache& cache,
+                                                                     const SlottedComputeDesc& desc,
+                                                                     const char* owner) noexcept;
 
 // 셰이더가 읽을 때만 그리기별 상수를 보낸다.
 template <typename Constants>

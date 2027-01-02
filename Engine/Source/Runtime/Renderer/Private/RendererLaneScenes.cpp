@@ -333,6 +333,10 @@ void RendererLaneScenes::Close(graphics::Device& device, Array<RenderHandle>& re
     // 다시 열면 가상 텍스처도 처음부터 채운다. 닫기 전에 센 바퀴를 잇지 않는다.
     unsettledViews_.Clear();
     viewsToRedraw_.Clear();
+    // 다시 열면 캐시도 새것이라 같은 집합이어도 다시 청해야 한다.
+    enginePrewarm_.Reset();
+    projectPrewarm_.Reset();
+    utilityPrewarm_.Reset();
     open_ = false;
 }
 

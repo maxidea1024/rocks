@@ -49,6 +49,14 @@ Result<GraphBufferView> UploadFloat4Table(RenderGraph& graph,
 Result<void> AddRawClear(RenderGraph& graph, Span<const GraphBufferView> targets, uint32 value,
                          TraceScopeName& name, const char* what) noexcept;
 
+// 셰이더가 읽는 root 상수를 pass가 보내는가다. 파이프라인은 셰이더만 보고 만들므로 장치는 이것을
+// 알아채지 못한다. 보내지 않으면 앞 pass가 남긴 값을 읽는다. sentBytes는 보내는 크기이고, 보내지
+// 않으면 0이다. 셰이더가 상수를 읽지 않으면 얼마를 보내도
+// 된다(ShaderResourceMap::SetDrawConstants가 건너뛴다). 오류는 로그에 적는다: InvalidArgument.
+ROCKS_RENDERER_API Result<void> CheckRootConstants(const ShaderSet& shaders, uint32 entry,
+                                                   const ShaderResourceMap& resourceMap,
+                                                   uint32 sentBytes) noexcept;
+
 template <typename T>
 Span<const uint8> BytesOf(Span<const T> values) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
@@ -105,12 +113,8 @@ PrepareDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, ui
         constantBytes = sizeof(Constants);
     }
 
-    if (const uint32 read = resourceMap.DrawConstantBytes(); read != 0 && read != constantBytes) {
-        Log::Error(LogRenderer,
-                   "Renderer compute shader {Entry} reads {Read} bytes of root constants but the "
-                   "pass sends {Sent}",
-                   entry, read, constantBytes);
-        return Out::Failure(ErrorCode::InvalidArgument);
+    if (auto checked = CheckRootConstants(shaders, entry, resourceMap, constantBytes); !checked) {
+        return Out::Failure(checked.Error());
     }
 
     auto failures = graph.Arena().TryNew<uint32>(0u);

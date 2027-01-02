@@ -1,5 +1,7 @@
 #include <Renderer/VolumetricCloudGpu.h>
 
+#include "EngineComputeDispatch.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
@@ -647,15 +649,18 @@ AddCloudMapComputePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shad
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
-    if (skyAo != nullptr) {
-    }
-
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
                    "Renderer volumetric cloud {Output} pipeline could not be created: {Error}",
                    outputName, ErrorCodeName(pipeline.Error()));
         return ResultType::Failure(pipeline.Error());
+    }
+
+    const uint32 sentBytes = skyAo != nullptr ? sizeof(*skyAo) : 0;
+    if (auto checked = engine_compute::CheckRootConstants(shaders, entry, *resourceMap, sentBytes);
+        !checked) {
+        return ResultType::Failure(checked.Error());
     }
 
     graphics::TextureDesc desc;

@@ -1,3 +1,4 @@
+#include "CapturedLogs.h"
 #include "PipelineCacheBench.h"
 
 #include <Platform/Sync.h>
@@ -261,6 +262,73 @@ TEST(EngineComputePrewarm_ReplacesWhileMaking) {
         CHECK(cache.Misses() == 0 && cache.Size() == 2);
         CHECK(first.LeaseCount() == 0 && second.LeaseCount() == 0);
     }
+}
+
+// 정한 스레드의 정한 순번 할당 하나를 실패시킨다. 작업 스레드의 할당은 세지 않는다.
+class FailingAllocator final : public Allocator {
+public:
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        if (platform::CurrentThreadId() == thread_ && remaining_ != 0 && --remaining_ == 0) {
+            failed_ = true;
+            return Result<void*>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return inner_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    // 지금부터 이 스레드의 number번째(1부터) 할당이 실패한다. 0이면 실패하지 않는다.
+    void FailAt(uint32 number) noexcept {
+        remaining_ = number;
+    }
+
+    bool Failed() const noexcept {
+        return failed_;
+    }
+
+private:
+    SystemAllocator inner_;
+    const uint64 thread_ = platform::CurrentThreadId();
+    uint32 remaining_ = 0;
+    bool failed_ = false;
+};
+
+// 청하는 동안 어느 할당이 실패해도 나머지는 청하고, 못 청한 것은 처음 쓸 때 만든다. 못 청한 것이
+// 있으면 경고 한 줄을 남긴다. 집합을 붙잡고 남는 것은 없다.
+TEST(EngineComputePrewarm_SurvivesFailedAllocations) {
+    PrewarmBench bench;
+    REQUIRE(bench.ready);
+    ShaderSet set(bench.Desc());
+    REQUIRE(bench.Open(set));
+    bool failed = true;
+    uint32 skipped = 0;
+    for (uint32 number = 1; failed; ++number) {
+        REQUIRE(number < 200);
+        render::testing::CapturedLogs captured;
+        FailingAllocator allocator;
+        {
+            LogInstallScope installed(captured.logs);
+            PipelineCache cache(allocator, bench.device, &bench.compiler);
+            EngineComputePrewarm prewarm;
+            allocator.FailAt(number);
+            prewarm.Follow(cache, &set);
+            allocator.FailAt(0);
+            bench.Finish();
+            CHECK(prewarm.RequestedCount() + 1 >= 2);
+            CHECK(captured.CountAll(LogLevel::Warning) == (prewarm.RequestedCount() < 2 ? 1u : 0u));
+            skipped += prewarm.RequestedCount() < 2 ? 1u : 0u;
+            CHECK(PrewarmBench::Use(cache, set, PrewarmFirstName.hash));
+            CHECK(PrewarmBench::Use(cache, set, PrewarmSecondName.hash));
+        }
+
+        CHECK(set.LeaseCount() == 0);
+        failed = allocator.Failed();
+    }
+
+    CHECK(skipped != 0);
 }
 
 } // namespace engine_compute_prewarm_tests_file
