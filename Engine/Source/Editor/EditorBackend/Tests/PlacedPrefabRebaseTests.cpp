@@ -22,7 +22,10 @@ using namespace rocks::placed_prefab_edit_test;
 using editor::DestroyActorsRecorded;
 using editor::EditorLevelSession;
 using editor::FindPlacedPrefab;
+using editor::SelectionEvent;
+using editor::SelectionListener;
 using editor::SelectionMode;
+using editor::SelectionSet;
 using editor::TransactionScope;
 using world_fixture::SubobjectSceneComponent;
 
@@ -145,6 +148,23 @@ struct RebaseScene : EditScene {
     Guid key;
 };
 
+// 선택이 새 객체로 이어질 때 맞추기를 한 번 더 부탁한다.
+class RequestOnSelectionChange final : public SelectionListener {
+public:
+    explicit RequestOnSelectionChange(EditorLevelSession& levels) noexcept : levels_(levels) {
+    }
+
+    void OnSelectionChanged(const SelectionSet&, const SelectionEvent&) noexcept override {
+        ++calls;
+        levels_.QueuePrefabRebase();
+    }
+
+    uint32 calls = 0;
+
+private:
+    EditorLevelSession& levels_;
+};
+
 } // namespace
 
 // 모양이 바뀐 prefab은 다시 펼친다. 인스턴스에서 고친 값, undo 기록, 선택이 새 객체로 이어진다.
@@ -229,6 +249,51 @@ TEST(PlacedPrefabRebase_WaitsUntilTheWorldIsFree) {
     scene.Levels().UpdateWorldFrame(0.0);
     CHECK(!scene.IsAlive(old));
     CHECK(scene.Setting() == RevisedSetting);
+}
+
+// 읽기 전용 레벨의 인스턴스는 맞추지 않고 부탁을 버린다. 셸은 다시 쉴 수 있다.
+TEST(PlacedPrefabRebase_ReadOnlyLevelIsLeftAlone) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RebaseScene scene(env);
+    REQUIRE(scene.Begin());
+    const ObjectHandle old = scene.Main();
+    REQUIRE(scene.SaveRevision(RevisedSetting, true));
+    REQUIRE(scene.Packages().MarkWriteProtected(FixedId(GroupLevelId)));
+    REQUIRE(scene.Levels().IsReadOnly());
+    scene.Propagate();
+    CHECK(scene.IsAlive(old) && scene.Main() == old);
+    CHECK(scene.Setting() == OldSetting);
+    CHECK(!scene.Levels().IsDirty());
+    CHECK(!scene.Levels().HasPendingWorldFrame());
+    CHECK(scene.Levels().PrefabRebaseIssues().IsEmpty());
+}
+
+// 맞추는 동안 온 부탁은 잃지 않고 다음 프레임에 한다. 바뀐 것이 없으면 객체를 그대로 둔다.
+TEST(PlacedPrefabRebase_RequestWhileRunningWaitsForNextFrame) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RebaseScene scene(env);
+    REQUIRE(scene.Begin());
+    const ObjectHandle old = scene.Main();
+    auto& selection = scene.Levels().Document()->Selection();
+    const ObjectHandle picked[] = {old};
+    REQUIRE(selection.Apply({SelectionMode::Replace, picked}));
+    REQUIRE(scene.SaveRevision(RevisedSetting, true));
+
+    RequestOnSelectionChange request(scene.Levels());
+    REQUIRE(selection.AddListener(request));
+    scene.Propagate();
+    selection.RemoveListener(request);
+    CHECK(request.calls == 1);
+    const ObjectHandle fresh = scene.Main();
+    REQUIRE(!fresh.IsNull() && fresh != old);
+    CHECK(scene.Levels().HasPendingWorldFrame());
+
+    scene.Levels().UpdateWorldFrame(0.0);
+    CHECK(scene.Main() == fresh);
+    CHECK(scene.Setting() == RevisedSetting);
+    CHECK(!scene.Levels().HasPendingWorldFrame());
 }
 
 // 저장하지 않은 편집이 있는 prefab은 레벨로 퍼지지 않는다. 풀리면 따로 알리지 않아도 맞춘다.

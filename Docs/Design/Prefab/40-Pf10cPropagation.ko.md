@@ -62,7 +62,7 @@
 - **빈 단계.** 항목이 모두 빠진 단계는 그대로 두고 `HasEffect()`가 거짓을 낸다. 지금의 `DropNoEffect`가 그런 Transaction을 dirty 인계까지 맞춰 지운다. 단계를 빼면 `HasNoEffect`가 빈 Transaction을 알아보지 못한다.
 - 항목을 빼면 그 편집은 되돌릴 수 없다. 기록부가 통째로 비는 것보다 낫다. 뺀 수를 `ObjectRemapOutcome`에 더하고 Warning 한 번에 적는다.
 - **Sparks reload에도 걸린다.** 형이 사라진 객체의 기록이 그 항목만 빠진다. [Strata 15장](../RocksStrata/15-Transactions.ko.md) 15.13절의 "비움" 규칙과 로그 문구, 그 규칙을 보던 시험(`EndedRootResets`, `DestroyedComponentOwnerReplacedResets`)을 함께 고친다.
-- 지형과 선언 하위 객체의 단계(`TerrainRectChangeStep`, `AssetSubobjectStep`)는 그대로 비운다. 대상이 prefab 노드가 될 수 있는지는 PF10c1에서 확인하고, 될 수 있으면 같은 규칙으로 옮긴다.
+- 지형과 선언 하위 객체의 단계(`TerrainRectChangeStep`, `AssetSubobjectStep`)는 그대로 비운다. 둘 다 prefab 노드를 대상으로 삼지 않는다. 지형 도구는 인스턴스의 지형을 고치지 않고([16.45.16절](38-Pf10Stages.ko.md)), `AssetSubobjectStep`은 에셋 패키지의 객체만 다룬다.
 
 **저장 안 한 편집.** 전파 앞의 값 편집은 기록(Capture)에 override로 담겨 새 객체에 적용된다. 그 편집의 undo는 표로 이어진 새 객체에 옛 값을 쓴다. 옛 값이 새 원형과 다르면 저장이 override로 잡는다(16.45.7절 "제자리 갱신"과 같다).
 
