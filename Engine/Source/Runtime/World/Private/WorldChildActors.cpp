@@ -1,0 +1,496 @@
+#include "ChildActorTemplateApply.h"
+
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogContext.h>
+#include <Core/Text/String.h>
+#include <World/Actor.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
+#include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <World/WorldLog.h>
+
+// ChildActorComponent가 가진 자식 Actor의 수명이다(Docs/Design/EngineRuntime 47장). 부모와 자식의
+// 연결은 장부에만 있다: 자식 레코드의 parentComponent와 컴포넌트 레코드의 childActor다.
+namespace rocks {
+
+namespace world_child_actors_cpp {
+namespace {
+
+// 옛 자식에 붙어 있던 다른 Actor의 컴포넌트다.
+struct ChildActorGuest {
+    explicit ChildActorGuest(Allocator& allocator) noexcept : socket(allocator) {
+    }
+
+    ObjectHandle component;
+    String socket;
+    Transform relative;
+};
+
+// 붙은 뒤에도 월드 scale이 world가 되는 상대 scale이다. 부모 scale에 0이 있으면 되돌릴 수 없어
+// fallback을 쓴다.
+Vec3d RelativeScaleFor(const Vec3d& world, const Vec3d& parent, const Vec3d& fallback) noexcept {
+    if (parent.x == 0.0 || parent.y == 0.0 || parent.z == 0.0) {
+        return fallback;
+    }
+
+    return Vec3d(world.x / parent.x, world.y / parent.y, world.z / parent.z);
+}
+
+} // namespace
+} // namespace world_child_actors_cpp
+
+ObjectHandle World::ParentComponentOf(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr || record->parentComponent.IsNull() ||
+        FindComponentRecord(record->parentComponent) == nullptr) {
+        return {};
+    }
+
+    return record->parentComponent;
+}
+
+ObjectHandle World::ParentActorOf(ObjectHandle actor) const noexcept {
+    const ComponentRecord* entry = FindComponentRecord(ParentComponentOf(actor));
+    return entry != nullptr ? entry->actor : ObjectHandle{};
+}
+
+ObjectHandle World::ChildActorOf(ObjectHandle component) const noexcept {
+    const ComponentRecord* entry = FindComponentRecord(component);
+    return entry != nullptr ? entry->childActor : ObjectHandle{};
+}
+
+Result<void> World::AppendChildActors(ObjectHandle actor, Array<ObjectHandle>& out) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (!record->hasChildActors) {
+        return Result<void>::Success();
+    }
+
+    for (const ObjectHandle component : record->components) {
+        const ObjectHandle child = ChildActorOf(component);
+        if (child.IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(child); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::CollectChildActors(ObjectHandle actor, bool includeDescendants,
+                                       Array<ObjectHandle>& out) const noexcept {
+    const usize first = out.Size();
+    if (auto added = AppendChildActors(actor, out); !added) {
+        return added;
+    }
+
+    for (usize index = first; includeDescendants && index < out.Size(); ++index) {
+        if (auto added = AppendChildActors(out[index], out); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::CheckChildActorChain(ObjectHandle owner, TypeId type) noexcept {
+    uint32 depth = 0;
+    for (ObjectHandle ancestor = owner; !ancestor.IsNull(); ancestor = ParentActorOf(ancestor)) {
+        auto lease = objects_.AcquireType(Access(), ancestor);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        // UE와 같이 정확히 같은 클래스만 본다. 서로 다른 파생이 도는 고리는 깊이가 끝낸다.
+        if (lease.Value().Id() == type) {
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld,
+                       "Actor #{Actor} cannot have a child actor of a class that is already one of "
+                       "its parents, because that would create actors without end",
+                       owner.slot);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (++depth > ChildActorComponent::MaxChildActorDepth) {
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld,
+                       "Actor #{Actor} cannot have a child actor, because child actors are nested "
+                       "more than {Limit} levels deep",
+                       owner.slot, ChildActorComponent::MaxChildActorDepth);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<ObjectHandle> World::MakeChildActor(ObjectHandle component,
+                                           const ChildActorConfigure& configure) noexcept {
+    using namespace world_child_actors_cpp;
+    struct Request {
+        ObjectHandle owner;
+        TypeId type;
+        Transform at;
+        bool setsOwner = false;
+    };
+
+    auto read = With<ChildActorComponent>(component, [](ChildActorComponent& value) noexcept {
+        return Request{value.GetOwner(), value.ChildActorClass().Id(),
+                       value.WorldTransformOrComponents(), value.setsChildOwner};
+    });
+    if (!read) {
+        return Result<ObjectHandle>::Failure(read.Error());
+    }
+
+    const Request request = read.Value();
+    if (IsPendingDestroyRecord(component) || IsPendingDestroyRecord(request.owner)) {
+        return Result<ObjectHandle>::Failure(ErrorCode::Destroyed);
+    }
+
+    // 옛 자식은 프레임 끝까지 남으므로 거기 붙은 다른 Actor를 지금 적어 둔다.
+    Array<ChildActorGuest> guests(allocator_);
+    const ObjectHandle previous = ChildActorOf(component);
+    if (!previous.IsNull() && request.type != TypeId{}) {
+        Array<ObjectHandle> attached(allocator_);
+        if (auto listed = ListActorsAttachedTo(previous, attached); !listed) {
+            return Result<ObjectHandle>::Failure(listed.Error());
+        }
+
+        for (const ObjectHandle guest : attached) {
+            auto slot = guests.TryEmplaceBack(allocator_);
+            if (!slot) {
+                return Result<ObjectHandle>::Failure(slot.Error());
+            }
+
+            ChildActorGuest& entry = *slot.Value();
+            entry.component = guest;
+            auto copied = With<SceneComponent>(guest, [&entry](SceneComponent& scene) noexcept {
+                entry.relative = scene.RelativeTransform();
+                return entry.socket.TryAssign(scene.AttachSocketName());
+            });
+            if (!copied) {
+                return Result<ObjectHandle>::Failure(copied.Error());
+            }
+        }
+    }
+
+    if (auto released = ReleaseChildActor(component); !released) {
+        return Result<ObjectHandle>::Failure(released.Error());
+    }
+
+    if (request.type == TypeId{}) {
+        return Result<ObjectHandle>::Success(ObjectHandle{});
+    }
+
+    if (auto checked = CheckChildActorChain(request.owner, request.type); !checked) {
+        return Result<ObjectHandle>::Failure(checked.Error());
+    }
+
+    SpawnParams params;
+    params.level = FindActorRecord(request.owner)->level;
+    params.transform = request.at;
+    params.hasTransform = request.at.IsValid();
+    params.transient = true;
+    params.spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
+    params.owner = request.setsOwner ? request.owner : ObjectHandle{};
+#if ROCKS_WITH_EDITOR_DATA
+    params.editorPreview = IsEditorPreviewActor(request.owner);
+#endif
+    ChildActorTemplateApply apply(allocator_);
+    {
+        auto type = objects_.Types().Acquire(request.type);
+        if (!type) {
+            return Result<ObjectHandle>::Failure(type.Error());
+        }
+
+        auto built = With<ChildActorComponent>(
+            component, [this, &apply, &type](ChildActorComponent& value) noexcept {
+                return apply.Build(*this, type.Value(), value.ChildActorTemplate());
+            });
+        if (!built) {
+            return Result<ObjectHandle>::Failure(built.Error());
+        }
+    }
+
+    apply.AddTo(params);
+    auto spawned = SpawnActorDeferred(request.type, params);
+    if (!spawned) {
+        return spawned;
+    }
+
+    const ObjectHandle child = spawned.Value();
+    const auto fail = [this, child](ErrorCode error) noexcept {
+        (void)DestroyActorFor(child, EndPlayReason::Destroyed);
+        return Result<ObjectHandle>::Failure(error);
+    };
+
+    auto prepared = With<Actor>(child, [this](Actor& value) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        value.SetListedInOutliner(false);
+#endif
+        // 복제하는 자식은 서버가 만들어 보낸다(47.7절).
+        return hasAuthority_ || !value.replication_.enabled;
+    });
+    if (!prepared || !prepared.Value()) {
+        return fail(prepared ? ErrorCode::Unsupported : prepared.Error());
+    }
+
+    FindActorRecord(child)->parentComponent = component;
+    FindActorRecord(request.owner)->hasChildActors = true;
+    FindComponentRecord(component)->childActor = child;
+    Vec3d classScale = Vec3d::One();
+    (void)With<SceneComponent>(RootOf(child), [&classScale](SceneComponent& scene) noexcept {
+        classScale = scene.RelativeTransform().scale;
+    });
+    if (configure.function != nullptr) {
+        configure.function(configure.user, *this, child);
+    }
+
+    if (auto finished = FinishSpawning(child); !finished) {
+        return fail(finished.Error());
+    }
+
+    // 자식의 hook이 자식, 이 컴포넌트, 부모 Actor를 없애거나 자식을 바꿨을 수 있다. 그래도
+    // FinishSpawning은 성공이다.
+    const auto isCurrent = [this, child, component, owner = request.owner]() noexcept {
+        return ChildActorOf(component) == child && !IsPendingDestroyRecord(child) &&
+               !IsPendingDestroyRecord(component) && !IsPendingDestroyRecord(owner);
+    };
+    if (!isCurrent()) {
+        return fail(ErrorCode::Destroyed);
+    }
+
+    if (auto attached = AttachChildActor(child, component, classScale); !attached) {
+        return fail(attached.Error());
+    }
+
+    if (!isCurrent()) {
+        return fail(ErrorCode::Destroyed);
+    }
+
+    for (const ChildActorGuest& guest : guests) {
+        const ObjectHandle root = RootOf(child);
+        auto moved = With<SceneComponent>(guest.component, [&](SceneComponent& scene) noexcept {
+            return scene.RestoreAttachment(root, guest.socket.View(), guest.relative, MaxSize);
+        });
+        if (!moved) {
+            LogContextScope context("World", Name());
+            Log::Warning(LogWorld,
+                         "Component #{Component} could not move from the previous child actor to "
+                         "the new one ({Error})",
+                         guest.component.slot, ErrorCodeName(moved.Error()));
+        }
+    }
+
+    (void)With<ChildActorComponent>(component, [this, child](ChildActorComponent& value) noexcept {
+        value.childActorCreated.Broadcast({Objects(), Access(), value.Handle()},
+                                          WeakObjectRef<Actor>(child));
+    });
+    if (!isCurrent()) {
+        return fail(ErrorCode::Destroyed);
+    }
+
+    return Result<ObjectHandle>::Success(child);
+}
+
+Result<void> World::AttachChildActor(ObjectHandle child, ObjectHandle component,
+                                     const Vec3d& classScale) noexcept {
+    using namespace world_child_actors_cpp;
+    if (RootOf(child).IsNull()) {
+        auto added = AddComponent<SceneComponent>(child);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        auto rooted = With<Actor>(child, [root = added.Value()](Actor& value) noexcept {
+            return value.SetRootComponent(root);
+        });
+        if (!rooted) {
+            return rooted;
+        }
+
+        // 루트가 없어 쓰지 못한 생성 Transform을 쓴다. 부모의 scale이 여기 들어 있다.
+        if (auto placed = ApplySpawnTransform(child); !placed) {
+            return placed;
+        }
+    }
+
+    auto parent = With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
+        Transform at = scene.WorldTransformOrComponents();
+        at.scale = scene.WorldScale3D();
+        return at;
+    });
+    if (!parent) {
+        return Result<void>::Failure(parent.Error());
+    }
+
+    // 위치와 회전은 컴포넌트에 맞추고 월드 scale은 지킨다(UE SnapToTargetNotIncludingScale).
+    // AttachTo는 깨어난 Static 컴포넌트를 거부하므로 Mobility를 보지 않는 RestoreAttachment로
+    // 잇는다(47.4절).
+    const Transform& frame = parent.Value();
+    return With<SceneComponent>(RootOf(child), [&](SceneComponent& root) noexcept {
+        const Vec3d scale = root.WorldScale3D();
+        Transform relative;
+        relative.translation = root.IsAbsoluteLocation() ? frame.translation : Vec3d::Zero();
+        relative.rotation = root.IsAbsoluteRotation() ? frame.rotation : Quatd::Identity();
+        relative.scale =
+            root.IsAbsoluteScale() ? scale : RelativeScaleFor(scale, frame.scale, classScale);
+        return root.RestoreAttachment(component, StringView(), relative, MaxSize);
+    });
+}
+
+Result<void> World::ListActorsAttachedTo(ObjectHandle actor, Array<ObjectHandle>& out) noexcept {
+    Array<ObjectHandle> children(allocator_);
+    for (usize index = 0;; ++index) {
+        const ActorRecord* record = FindActorRecord(actor);
+        if (record == nullptr || index >= record->components.Size()) {
+            return Result<void>::Success();
+        }
+
+        children.Clear();
+        auto listed = With<SceneComponent>(record->components[index],
+                                           [&children](SceneComponent& scene) noexcept {
+                                               return children.TryAppend(scene.Children());
+                                           });
+        if (!listed && listed.Error() == ErrorCode::OutOfMemory) {
+            return listed;
+        }
+
+        for (const ObjectHandle child : children) {
+            const ComponentRecord* entry = FindComponentRecord(child);
+            // 이 Actor가 만든 자식은 이 Actor와 함께 없어진다.
+            if (entry == nullptr || entry->actor == actor || ParentActorOf(entry->actor) == actor ||
+                IsPendingDestroyRecord(entry->actor)) {
+                continue;
+            }
+
+            if (auto pushed = out.TryPushBack(child); !pushed) {
+                return pushed;
+            }
+        }
+    }
+}
+
+void World::MakeRegisteredChildActor(ObjectHandle component) noexcept {
+    auto made = MakeChildActor(component, ChildActorConfigure{});
+    // 자식의 hook이 없앤 것은 게임의 뜻이고, 복제하는 자식은 서버에서 온다. 만들지 못해도 부모는
+    // 산다(47.4절).
+    if (made || made.Error() == ErrorCode::Destroyed || made.Error() == ErrorCode::Unsupported) {
+        return;
+    }
+
+    LogContextScope context("World", Name());
+    Log::Warning(LogWorld,
+                 "Child actor component #{Component} could not create its child actor ({Error}); "
+                 "its actor lives without it",
+                 component.slot, ErrorCodeName(made.Error()));
+}
+
+Result<void> World::ReleaseChildActor(ObjectHandle component) noexcept {
+    const ObjectHandle child = ChildActorOf(component);
+    if (child.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    // 거부되면 연결을 그대로 둔다. 끊으면 아무도 없애지 않는 Actor가 남는다.
+    auto destroyed = DestroyActor(child);
+    if (!destroyed && destroyed.Error() != ErrorCode::Destroyed &&
+        destroyed.Error() != ErrorCode::StaleHandle) {
+        return destroyed;
+    }
+
+    // 스크립트 안이면 그 단계 끝에 없어지므로 연결은 여기서 끊는다.
+    if (ComponentRecord* entry = FindComponentRecord(component);
+        entry != nullptr && entry->childActor == child) {
+        entry->childActor = ObjectHandle{};
+    }
+
+    return Result<void>::Success();
+}
+
+void World::DestroyChildActorOf(ObjectHandle component, EndPlayReason reason) noexcept {
+    ComponentRecord* entry = FindComponentRecord(component);
+    if (entry == nullptr || entry->childActor.IsNull()) {
+        return;
+    }
+
+    const ObjectHandle child = entry->childActor;
+    entry->childActor = ObjectHandle{};
+    (void)DestroyActorFor(child, reason);
+}
+
+void World::DestroyChildActorsOf(ObjectHandle actor, EndPlayReason reason) noexcept {
+    for (usize index = 0;; ++index) {
+        const ActorRecord* record = FindActorRecord(actor);
+        if (record == nullptr || !record->hasChildActors || index >= record->components.Size()) {
+            return;
+        }
+
+        DestroyChildActorOf(record->components[index], reason);
+    }
+}
+
+void World::ForgetChildActor(const ActorRecord& child) noexcept {
+    if (child.parentComponent.IsNull()) {
+        return;
+    }
+
+    ComponentRecord* entry = FindComponentRecord(child.parentComponent);
+    if (entry != nullptr && entry->childActor == child.handle) {
+        entry->childActor = ObjectHandle{};
+    }
+}
+
+bool World::CanLinkChildActor(ObjectHandle component) const noexcept {
+    const ComponentRecord* entry = FindComponentRecord(component);
+    return entry != nullptr && entry->childActor.IsNull() && !IsPendingDestroyRecord(component) &&
+           !IsPendingDestroyRecord(entry->actor);
+}
+
+void World::RelinkChildActor(ObjectHandle child, ObjectHandle component) noexcept {
+    if (!CanLinkChildActor(component)) {
+        return;
+    }
+
+    ComponentRecord* entry = FindComponentRecord(component);
+    entry->childActor = child;
+    FindActorRecord(child)->parentComponent = component;
+    FindActorRecord(entry->actor)->hasChildActors = true;
+#if ROCKS_WITH_EDITOR_DATA
+    (void)With<Actor>(child, [](Actor& value) noexcept { value.SetListedInOutliner(false); });
+#endif
+}
+
+bool World::WaitsForParentStart(const ActorRecord& record) const noexcept {
+    if (record.parentComponent.IsNull()) {
+        return false;
+    }
+
+    const ActorRecord* parent = FindActorRecord(ParentActorOf(record.handle));
+    return parent != nullptr && parent->state != ActorState::Playing &&
+           parent->state != ActorState::PendingDestroy;
+}
+
+void World::StartChildActorOf(ObjectHandle component) noexcept {
+    const ObjectHandle child = ChildActorOf(component);
+    if (child.IsNull()) {
+        return;
+    }
+
+    // 꺼졌거나 준비되지 않은 자식은 시작 목록이 부모 뒤에 시작한다.
+    const ActorRecord* record = FindActorRecord(child);
+    if (record != nullptr && record->state == ActorState::Initialized && record->enabledApplied) {
+        (void)StartActor(child);
+    }
+}
+
+} // namespace rocks
