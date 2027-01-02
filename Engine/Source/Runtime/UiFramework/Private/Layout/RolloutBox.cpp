@@ -137,6 +137,13 @@ void RolloutBox::Apply(float scale) noexcept {
     InvalidateLayout();
 }
 
+void RolloutBox::SetFillAllotted(bool fill) noexcept {
+    if (fillAllotted_ != fill) {
+        fillAllotted_ = fill;
+        InvalidateLayout();
+    }
+}
+
 Vec2 RolloutBox::ComputeDesiredSize(float) const noexcept {
     const Element* child = ChildAt(0);
     if (!child || child->GetVisibility() == Visibility::Collapsed) {
@@ -161,7 +168,9 @@ Result<void> RolloutBox::Arrange(const Geometry& geometry) noexcept {
     }
 
     // 자식은 이 폭에서 잰 높이(배율 전)로 두고 넘치는 부분은 clip이 자른다.
-    const float height = math::Max(geometry.size.y, child->MeasureInSlot(geometry.size.x).y);
+    const float height = fillAllotted_
+                             ? geometry.size.y
+                             : math::Max(geometry.size.y, child->MeasureInSlot(geometry.size.x).y);
     return child->ArrangeInSlot(
         GetGeometry().MakeChild({geometry.size.x, height}, {1, 0, 0, 1, 0, 0}, {}, {}));
 }

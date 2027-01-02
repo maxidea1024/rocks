@@ -105,13 +105,15 @@ void PropertyGridAdvancedRow::Unbind() noexcept {
 
 Vec2 PropertyGridAdvancedRow::ComputeDesiredSize(float) const noexcept {
     const Vec2 content = stack_ ? stack_->GetDesiredSize() : Vec2{};
-    return {content.x, math::Max(PropertyGridRowMinHeight, content.y)};
+    return {content.x, math::Max(PropertyGridRowMinHeight, content.y) + PropertyGridRowSeparator};
 }
 
 Result<void> PropertyGridAdvancedRow::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    return stack_ ? stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}))
-                  : Result<void>::Success();
+    const float height = math::Max(0.0f, geometry.size.y - PropertyGridRowSeparator);
+    return stack_
+               ? stack_->ArrangeIfNeeded(geometry.MakeChild({geometry.size.x, height}, {}, {}, {}))
+               : Result<void>::Success();
 }
 
 PointerReply PropertyGridAdvancedRow::OnPointerEvent(const PointerEvent& event) noexcept {

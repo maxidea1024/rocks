@@ -25,6 +25,7 @@ class CustomDialog;
 namespace rocks::editor {
 
 class AssetBrowsingProvider;
+class EditorNotifications;
 class PanelHost;
 class ShellExtensions;
 
@@ -48,8 +49,8 @@ inline constexpr Vec2 PathDialogSize{450.0f, 450.0f};
 //   if (auto shown = browsing.ShowAsset(asset); !shown) { ... }
 class ROCKS_EDITORFRAMEWORK_API ShellAssetBrowsing {
 public:
-    // 걸린 provider가 없을 때 셸이 브라우저를 보이게 하는 함수다(L2c: Content Drawer 열기 — 열면
-    // 그 보기가 provider로 걸린다).
+    // 쓸 수 있는 provider가 없을 때 셸이 브라우저를 보이게 하는 함수다(L2c: Content Drawer 열기 —
+    // 열면 그 보기가 provider로 걸린다).
     using FallbackRevealer = Delegate<Result<void>()>;
 
     explicit ShellAssetBrowsing(Allocator& allocator) noexcept;
@@ -86,15 +87,22 @@ public:
     // 그 전에 비운다.
     void SetFallbackRevealer(FallbackRevealer&& revealer) noexcept;
 
+    // 모든 브라우저가 잠겨 찾아가지 못했을 때 알릴 서비스다(이 객체보다 오래 산다, null이면 로그만
+    // 남긴다).
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
     // 주 provider의 선택을 out 끝에 붙인다(보기 순서 — 가려진 보기여도 읽는다, 걸린 것이 없으면
     // 아무것도 붙이지 않는다, UE도 브라우저가 없으면 선택이 없다). 오류: provider 오류.
     Result<void> SelectedAssets(Array<AssetId>& out) noexcept;
 
-    // assets를 주 브라우저에 보인다(36장 36.3절 20 — Outliner Browse to Asset(s)). 걸린 것이
-    // 없으면 먼저 대체 보이기를 부르고, 주 provider의 자리를 host로 앞에 낸 뒤(UE
+    // assets를 주 브라우저에 보인다(36장 36.3절 20 — Outliner Browse to Asset(s)). 잠근 보기는
+    // 건너뛰고 잠기지 않은 것 가운데 가장 최근 것을 쓴다(UE FindContentBrowserToSync). 그런 것이
+    // 없으면 먼저 대체 보이기를 부르고, 그 provider의 자리를 host로 앞에 낸 뒤(UE
     // SyncBrowserToObjects도 브라우저를 앞으로 낸다) provider의 ShowAssets에 넘긴다. 대체
-    // 보이기·앞에 내기 실패는 Warning이고 계속한다. 오류: 빈 목록 InvalidArgument, 그래도 걸린 것이
-    // 없으면 NotReady, provider 오류.
+    // 보이기·앞에 내기 실패는 Warning이고 계속한다. 오류: 빈 목록 InvalidArgument, 모두 잠겨 있으면
+    // Busy, 그래도 걸린 것이 없으면 NotReady, provider 오류.
     Result<void> ShowAssets(Span<const AssetId> assets) noexcept;
 
     // asset 하나를 보인다(ShowAssets와 같다 — Inspector 찾아가기·툴바 Browse Level).
@@ -172,14 +180,19 @@ private:
 
     // provider 자리다(없으면 entries_.Size()).
     usize IndexOf(const AssetBrowsingProvider& provider) const noexcept;
+    // 가장 최근에 쓴 자리다. allowLocked가 거짓이면 잠근 보기를 건너뛴다(없으면 null).
+    Entry* FindTarget(bool allowLocked) const noexcept;
     // index 자리를 끝(주 provider)으로 옮긴다.
     void MoveToFront(usize index) noexcept;
     // 선택기 대화상자를 띄우고 답을 request에 넘긴다(OpenAssetPicker의 몸체).
     Result<void> ShowPickerDialog(const ui::Element& owner, AssetPickerDialogArgs&& args,
                                   const SharedPtr<AssetBrowsingRequest>& request) noexcept;
-    // 걸린 것이 없으면 대체 보이기를 부르고 주 provider 자리를 앞에 낸 뒤 주 provider다(없으면
-    // null — ShowAsset·ImportInto 공용).
-    AssetBrowsingProvider* RevealPrimary() noexcept;
+    // 쓸 provider를 고르고 그 자리를 앞에 낸 뒤 돌려준다(없으면 null — ShowAssets·ImportInto·
+    // BeginCreate 공용). 고를 것이 없으면 대체 보이기를 부르고 다시 고른다. allowLocked가 거짓이면
+    // 잠근 보기를 건너뛴다.
+    AssetBrowsingProvider* RevealTarget(bool allowLocked) noexcept;
+    // 모두 잠겨 찾아가지 못했다고 알린다(알림 서비스가 없으면 로그만).
+    void NotifyAllLocked() noexcept;
     // 경로 선택기 바뀜을 받는다(고른 경로·OK 단추 켜짐). generation이 지금 대화상자 세대가
     // 아니면(닫힌 대화상자의 선택기) 무시한다.
     void KeepPathChoice(uint64 generation, StringView path, bool ready) noexcept;
@@ -190,6 +203,7 @@ private:
     // 걸린 순서다 — 끝이 주 provider다.
     Array<UniquePtr<Entry>> entries_;
     FallbackRevealer fallback_;
+    EditorNotifications* notifications_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
     AssetPickerArgs pickerArgs_{};
     // 열린 경로 대화상자와 그 결과 받는 쪽·지금 고른 경로다.

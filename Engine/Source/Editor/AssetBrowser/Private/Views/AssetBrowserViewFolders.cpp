@@ -142,6 +142,7 @@ void AssetBrowserView::CreateFolderAt(uint64 key, bool inTree, uint32 user) noex
     folderCreateUser_ = user;
     folderCreateInTree_ = tree;
     if (tree) {
+        RevealFolderTree();
         // 자산 보기는 카드를 빼고 다시 모은다(RefreshAssets — 편집기는 트리 행 하나).
         RefreshAssets(true);
         KeepFolderEditing();
@@ -386,14 +387,17 @@ AssetBrowserFolderRow* AssetBrowserView::FolderRowFor(uint64 key) const noexcept
 }
 
 uint64 AssetBrowserView::FolderKeyAt(Vec2 window) const noexcept {
-    if (!folders_) {
-        return 0;
-    }
+    const ui::TreeView* const trees[] = {favoriteTree_.Get(), folders_.Get()};
+    for (const ui::TreeView* tree : trees) {
+        if (tree == nullptr || !tree->GetGeometry().Contains(window)) {
+            continue;
+        }
 
-    for (usize at = 0; at < folders_->ChildCount(); ++at) {
-        auto* row = ui::ElementCast<AssetBrowserFolderRow>(folders_->ChildAt(at));
-        if (row && row->GetGeometry().Contains(window)) {
-            return row->Key();
+        for (usize at = 0; at < tree->ChildCount(); ++at) {
+            auto* row = ui::ElementCast<AssetBrowserFolderRow>(tree->ChildAt(at));
+            if (row && row->GetGeometry().Contains(window)) {
+                return row->Key();
+            }
         }
     }
 
@@ -413,6 +417,7 @@ void AssetBrowserView::BeginFolderRename(uint32 folder, uint32 user) noexcept {
         return;
     }
 
+    RevealFolderTree();
     // 조상을 펼쳐 행이 보이게 한다(지금 폴더면 이미 펼쳐 있다).
     Array<uint32> path(allocator_);
     if (model_.PathTo(folder, path)) {
@@ -631,6 +636,8 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
                            .toolTip = FolderRenameToolTipText},
                           ShortcutOf(GenericRenameCommand));
         }
+
+        AddFavoriteMenu(menu, folders.View());
         break;
     }
     case AssetBrowserMenuSection::FolderBulk: {

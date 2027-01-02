@@ -33,7 +33,8 @@ Result<void> MessageLogCategorySource::BindRow(ui::Element& row, ui::TableItem i
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return ui::StaticElementCast<MessageLogCategoryRow>(row).Bind(item, view_.CategoryName(index));
+    return ui::StaticElementCast<MessageLogCategoryRow>(row).Bind(
+        item, view_.CategoryName(index), view_.CategoryMessageCount(index));
 }
 
 } // namespace rocks::editor

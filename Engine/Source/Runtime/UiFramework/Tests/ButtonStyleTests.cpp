@@ -64,23 +64,22 @@ TEST(UiFramework_ButtonPaintsStyleStates) {
         list.Clear();
         return button.OnPaint(list, 0);
     };
-    // 보통: RB(Secondary, 4, Input, 1).
+    // 보통: 외곽선 없는 Secondary 상자(반경 6).
     REQUIRE(paint());
     REQUIRE(list.Boxes().Size() == 1);
     CHECK(list.Boxes()[0].roundedBox && list.Boxes()[0].color == Theme(ThemeSlot::Secondary));
-    CHECK(list.Boxes()[0].outlineColor == Theme(ThemeSlot::Input));
-    CHECK(list.Boxes()[0].outlineWidth == 1.0f);
-    CHECK(list.Boxes()[0].cornerRadius == Vec4(4, 4, 4, 4));
+    CHECK(list.Boxes()[0].outlineWidth == 0.0f);
+    CHECK(list.Boxes()[0].cornerRadius == Vec4(6, 6, 6, 6));
     // 눌림: RB(Header) — 키보드로 눌러도 같다.
     REQUIRE(button.SendKey(0, input::InputEvent::KeyDown(input::Key::Enter)).IsHandled());
     REQUIRE(paint());
     CHECK(list.Boxes()[0].color == Theme(ThemeSlot::Header));
     REQUIRE(button.SendKey(0, input::InputEvent::KeyUp(input::Key::Enter)).IsHandled());
-    // 비활성: RB(Dropdown, 4, Recessed, 1).
+    // 비활성: 외곽선 없는 Dropdown 상자.
     button.SetEnabled(false);
     REQUIRE(paint());
     CHECK(list.Boxes()[0].color == Theme(ThemeSlot::Dropdown));
-    CHECK(list.Boxes()[0].outlineColor == Theme(ThemeSlot::Recessed));
+    CHECK(list.Boxes()[0].outlineWidth == 0.0f);
     button.SetEnabled(true);
     // ButtonColorAndOpacity는 brush 색에 곱한다.
     button.SetColor({0.5f, 1, 1, 1});
@@ -101,14 +100,14 @@ TEST(UiFramework_ButtonPaddingFollowsPressedState) {
     REQUIRE(button.Value()->SetContentPadding({1, 1, 1, 1}));
     const Geometry root = Geometry::Root({80, 24}, {});
     REQUIRE(button.Value()->Arrange(root));
-    // 보통: ButtonPadding (12, 1.5, 12, 1.5) + 내용 여백 1.
-    CHECK(content.Value()->GetGeometry().size == Vec2(80 - 26, 24 - 5));
-    CHECK(content.Value()->GetGeometry().WindowBounds().Value().min == Vec2(13, 2.5f));
-    // 눌림: PressedButtonPadding (12, 2.5, 12, 0.5) — 내용이 1만큼 내려간다.
+    // 보통: ButtonPadding (12, 5, 12, 5) + 내용 여백 1.
+    CHECK(content.Value()->GetGeometry().size == Vec2(80 - 26, 24 - 12));
+    CHECK(content.Value()->GetGeometry().WindowBounds().Value().min == Vec2(13, 6));
+    // 눌림: PressedButtonPadding (12, 6, 12, 4) — 내용이 1만큼 내려간다.
     REQUIRE(button.Value()->SendKey(0, input::InputEvent::KeyDown(input::Key::Space)).IsHandled());
     REQUIRE(button.Value()->Arrange(root));
-    CHECK(content.Value()->GetGeometry().size == Vec2(80 - 26, 24 - 5));
-    CHECK(content.Value()->GetGeometry().WindowBounds().Value().min == Vec2(13, 3.5f));
+    CHECK(content.Value()->GetGeometry().size == Vec2(80 - 26, 24 - 12));
+    CHECK(content.Value()->GetGeometry().WindowBounds().Value().min == Vec2(13, 7));
     // 잘못된 여백·스타일은 거부하고 값을 바꾸지 않는다.
     CHECK(!button.Value()->SetContentPadding({-1, 0, 0, 0}));
     ButtonStyle bad = DefaultButtonStyle();
@@ -127,8 +126,8 @@ TEST(UiFramework_ButtonConstructKeepsDefaultStylePadding) {
     REQUIRE(button && content);
     REQUIRE(button.Value()->Construct({.content = content.Value(), .style = DefaultButtonStyle()}));
     REQUIRE(button.Value()->Arrange(Geometry::Root({80, 24}, {})));
-    CHECK(content.Value()->GetGeometry().WindowBounds().Value().min == Vec2(12, 1.5f));
-    CHECK(content.Value()->GetGeometry().size == Vec2(80 - 24, 24 - 3));
+    CHECK(content.Value()->GetGeometry().WindowBounds().Value().min == Vec2(12, 5));
+    CHECK(content.Value()->GetGeometry().size == Vec2(80 - 24, 24 - 10));
 }
 
 TEST(UiFramework_ButtonForegroundFollowsStateAndOverride) {

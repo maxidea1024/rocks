@@ -41,11 +41,11 @@ public:
                     VectorImageKey icon = {}, const Text& labelOverride = {},
                     bool keepsMenuOpen = false) noexcept;
     void AddSeparator() noexcept;
-    // 묶음을 시작한다. heading이 비어 있지 않으면(Text::IsEmpty) 묶음 제목을 둔다(앞 묶음과는
-    // 구분선으로 나눈다). 제목은 화면 언어의 규칙으로 대문자가 된다(UE SHeadingBlock ToUpper —
-    // 레이블의 TextTransformPolicy::ToUpper라 언어가 바뀌어도 유지된다). 제목과 구분선은 묶음의 첫
-    // 항목이 올 때 넣는다 — 항목 없이 끝난 묶음(예: 채울 것이 없는 동적 묶음)은 아무것도 남기지
-    // 않는다.
+    // 묶음을 시작한다. heading이 비어 있지 않으면(Text::IsEmpty) 묶음 제목을 둔다. 제목이 없으면 앞
+    // 묶음과 나뉘어 보이지 않으므로, 선이 필요하면 AddSeparator를 함께 부른다. 제목은 화면 언어의
+    // 규칙으로 대문자가 된다(UE SHeadingBlock ToUpper — 레이블의 TextTransformPolicy::ToUpper라
+    // 언어가 바뀌어도 유지된다). 제목은 묶음의 첫 항목이 올 때 넣는다 — 항목 없이 끝난 묶음(예:
+    // 채울 것이 없는 동적 묶음)은 아무것도 남기지 않는다.
     void BeginSection(const Text& heading = Text()) noexcept;
     // 하위 메뉴 항목이다(UE FMenuBuilder::AddSubMenu). action은 행 모양만 정한다 — check·isChecked
     // (라디오·체크 표시)·canExecute(꺼짐)·icon·toolTip을 쓴다. execute가 비면 누를 때 하위 메뉴가
@@ -86,6 +86,7 @@ private:
     Result<void> AddRow(const Text& label, MenuAction&& action, KeyChord shortcut,
                         MenuAnchor::MenuFactory&& subMenu) noexcept;
     void FlushPending() noexcept;
+    void AddSeparatorItem() noexcept;
     void AddHeading(const Text& heading) noexcept;
 
     SharedPtr<MenuContext> context_;
@@ -93,6 +94,7 @@ private:
     Result<void> status_ = Result<void>::Success();
     Text pendingHeading_{};
     bool pendingSeparator_ = false;
+    bool separatorAfterHeading_ = false;
     bool hasItems_ = false;
 };
 

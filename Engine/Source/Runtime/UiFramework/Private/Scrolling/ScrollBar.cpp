@@ -1,4 +1,5 @@
 #include <UiFramework/Scrolling/ScrollBar.h>
+#include <UiFramework/Scrolling/ScrollThumbOpacity.h>
 
 namespace rocks::ui {
 
@@ -76,7 +77,8 @@ void ScrollBar::SetOnScrolled(Delegate<void(float)>&& callback) noexcept {
 
 float ScrollThumbLength(float track, float fraction) noexcept {
     const float minimum = math::Min(MinScrollThumbLength, track * MaxMinimumThumbFraction);
-    return math::Min(track, math::Max(minimum, track * fraction));
+    // 가장 짧은 길이를 뺀 나머지를 비율로 나눈다(UE SScrollBarTrack::FTrackSizeInfo).
+    return math::Min(track, minimum + math::Max(0.0f, fraction) * (track - minimum));
 }
 
 float ScrollBar::ThumbLength(float track) const noexcept {
@@ -240,8 +242,11 @@ Result<void> ScrollBar::OnPaint(PaintList& list, int32 layer) const noexcept {
         return Result<void>::Success();
     }
 
+    // 올리거나 끌지 않는 손잡이는 옅다(UE SScrollBar::GetThumbOpacity — ScrollView의 막대와 같다).
+    LinearColor color = GetColor();
+    color.a *= dragging_ || hoverCount_ != 0 ? 1.0f : ScrollThumbNormalOpacity;
     return list.TryAddBrush(g.MakeChild(size, {1, 0, 0, 1, origin.x, origin.y}, {}, {}),
-                            thumbBrush.Resolve(list.Theme(), context), GetColor(), layer);
+                            thumbBrush.Resolve(list.Theme(), context), color, layer);
 }
 
 AccessibleRole ScrollBar::GetAccessibleRole() const noexcept {

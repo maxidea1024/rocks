@@ -19,9 +19,6 @@ namespace rocks::ui {
 // SetThemeCheckBoxStyle 대체 스타일을 내주는 함수다(ButtonStyleSource와 같은 규칙).
 using CheckBoxStyleSource = const CheckBoxStyle& (*)() noexcept;
 
-// 체크 상자와 그 글자 레이블의 사이다(CheckBox::AddLabel).
-inline constexpr float CheckBoxLabelGap = 4.0f;
-
 class ROCKS_UIFRAMEWORK_API CheckBox : public Button {
     ROCKS_UI_ELEMENT(CheckBox, Button)
 
@@ -44,9 +41,9 @@ public:
     const CheckBoxStyle& GetCheckBoxStyle() const noexcept;
     ColorRef GetForegroundColor() const noexcept override;
 
-    // 글자 레이블을 상자 오른쪽에 CheckBoxLabelGap만큼 띄워 넣는다(그냥 TryAddChild하면 글자가
-    // 상자에 붙는다). 레이블은 누름을 받지 않는다 — 글자를 눌러도 체크가 바뀐다. 오류: null
-    // InvalidArgument, TryAddChild 오류.
+    // 글자 레이블을 상자 오른쪽에 넣는다. 사이는 스타일의 padding.x뿐이다(UE SCheckBox). 레이블은
+    // 누름을 받지 않는다 — 글자를 눌러도 체크가 바뀐다. 오류: null InvalidArgument, TryAddChild
+    // 오류.
     //
     // 사용 예:
     //   auto label = MakePlainLabel(allocator, shaper, Text(ApplyToAllText), NormalFontSize);

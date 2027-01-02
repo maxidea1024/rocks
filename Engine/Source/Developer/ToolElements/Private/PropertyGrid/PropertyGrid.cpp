@@ -45,7 +45,6 @@ constexpr Vec2 BadgeSize{6, 6};
 constexpr TextLiteral ViewOptionsToolTip =
     Loc("ToolElements.PropertyGrid.ViewOptions", "View Options");
 // 보기 메뉴·행 메뉴 글자다(UE SDetailsView·PropertyEditorModule 원문).
-constexpr TextLiteral GridShowHeading = Loc("ToolElements.PropertyGrid.ShowSection", "Show");
 constexpr TextLiteral GridShowOnlyModified =
     Loc("ToolElements.PropertyGrid.ShowOnlyModified", "Show Only Modified Properties");
 constexpr TextLiteral GridShowAllAdvanced =
@@ -138,6 +137,7 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
     }
 
     columns_.SetValueRatio(args.valueRatio);
+    columns_.SetMinRightWidth(args.rightColumnWidth);
     committedRatio_ = columns_.ValueRatio();
     spacing_ =
         ResolvePropertyGridSpacing([this](const auto& key) noexcept { return FindMetric(key); });
@@ -241,8 +241,7 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     badge_ = badge.Value();
     PropertyGrid* self = this;
     auto built =
-        search_->Initialize({.fontSize = PropertyGridFontSize,
-                             .onTextChanged = Delegate<void(StringView)>::CreateLambda(
+        search_->Initialize({.onTextChanged = Delegate<void(StringView)>::CreateLambda(
                                  [self](StringView text) noexcept { self->SearchChanged(text); })});
     icon.Value()->SetDesiredSize(ViewOptionsIconSize);
     icon.Value()->SetVisibility(Visibility::HitTestInvisible);
@@ -321,8 +320,12 @@ Result<void> PropertyGrid::BuildBody() noexcept {
     }
 
     // 표 여백(UE DetailsViewStyle TablePadding)이다. 막대 칸은 목록이 스스로 비운다(38장).
-    auto built = treeFrame.Value()->Construct(
-        {.content = tree_, .brush = TransparentBrush(), .padding = spacing_.tablePadding});
+    auto built = treeFrame.Value()->Construct({.content = tree_, .padding = spacing_.tablePadding});
+    // 스크롤 막대 칸과 마지막 행 아래는 구분선과 같은 바탕이다(UE SDetailsView GridLine).
+    if (built) {
+        built = treeFrame.Value()->SetStyleBrush(StyleBrush::Color(ThemeSlot::Recessed));
+    }
+
     if (built) {
         built = emptyFrame.Value()->Construct({.content = empty_,
                                                .brush = TransparentBrush(),
@@ -399,7 +402,7 @@ Result<void> PropertyGrid::AddNode(HashMap<uint64, Node>& nodes, Array<uint64>& 
     Array<uint64> children(allocator_);
     bool simple = false;
     bool advanced = false;
-    const uint32 count = source_->ChildCount(key);
+    const uint32 count = nodes.Find(key)->item.hidesChildren ? 0 : source_->ChildCount(key);
     for (uint32 i = 0; i < count; ++i) {
         const uint64 child = source_->ChildKey(key, i);
         if (auto added = AddNode(nodes, fresh, child, key); !added) {
@@ -1100,10 +1103,10 @@ Result<SharedPtr<Element>> PropertyGrid::MakeViewMenu() noexcept {
                               }),
                               .isChecked = Delegate<bool()>::CreateLambda(
                                   [self, field]() noexcept { return self->options_.*field; }),
-                              .check = MenuCheckKind::Check});
+                              .check = MenuCheckKind::Mark});
     };
     MenuBuilder menu(context.Value(), viewButton_.Get());
-    menu.BeginSection(GridShowHeading);
+    menu.BeginSection();
     toggle(&PropertyGridViewOptions::showOnlyModified, GridShowOnlyModified, menu);
     if (customFilter_) {
         menu.AddEntry(customFilter_->label,
@@ -1111,7 +1114,7 @@ Result<SharedPtr<Element>> PropertyGrid::MakeViewMenu() noexcept {
                            [self]() noexcept { self->ToggleCustomFilter(); }),
                        .isChecked = Delegate<bool()>::CreateLambda(
                            [self]() noexcept { return self->IsCustomFilterActive(); }),
-                       .check = MenuCheckKind::Check});
+                       .check = MenuCheckKind::Mark});
     }
 
     toggle(&PropertyGridViewOptions::showAllAdvanced, GridShowAllAdvanced, menu);

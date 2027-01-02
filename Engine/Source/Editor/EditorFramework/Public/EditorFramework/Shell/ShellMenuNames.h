@@ -60,11 +60,18 @@ inline constexpr StringView ShellEditHistorySection = "EditHistory";
 // Edit의 설정 화면 묶음이다(UE Edit "Configuration" — 31장 세부 13). 셸이 기록 묶음 뒤에 올리고
 // 설정 화면 모듈이 항목을 더한다.
 inline constexpr StringView ShellEditConfigurationSection = "EditConfiguration";
+// Window의 패널 묶음이다(UE "Level Editor"·"Log"). 항목은 PanelDesc::menu가 정한다.
 inline constexpr StringView ShellWindowPanelsSection = "WindowPanels";
+inline constexpr StringView ShellWindowLogSection = "WindowLog";
 inline constexpr StringView ShellWindowLayoutSection = "WindowLayout";
 inline constexpr StringView ShellHelpAboutSection = "HelpAbout";
 // Tools의 Programming 묶음이다(UE "Programming" — 셸이 머리글과 함께 미리 둔다).
 inline constexpr StringView ShellToolsProgrammingSection = "Programming";
+// Tools의 패널 묶음과 Instrumentation 묶음, 그 안의 Debug 하위 메뉴다. Debug에 명령을 더하려면 이
+// 이름에 묶음을 더한다. 패널은 PanelDesc::menu로 놓는다.
+inline constexpr StringView ShellToolsPanelsSection = "ToolsPanels";
+inline constexpr StringView ShellToolsInstrumentationSection = "Instrumentation";
+inline constexpr StringView ShellToolsDebugMenuName = "Shell.MainMenu.Tools.Debug";
 
 // 상태 표시줄 도구 막대 메뉴 이름이다(ScriptRuntime 32.121절 c2-D6 — UE
 // LevelEditor.StatusBar.ToolBar). 셸이 상태 글과 진행 영역 사이에 아이콘 툴바로 짓고, 등록부가

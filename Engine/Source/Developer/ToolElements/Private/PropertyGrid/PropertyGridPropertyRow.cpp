@@ -34,8 +34,14 @@ namespace {
 // 분할 막대 칸 번호다(이름 | 값 | 오른쪽).
 constexpr usize NameSlot = 0;
 constexpr usize ValueSlot = 1;
-// 배열 머리 버튼 아이콘·원소 메뉴 화살표 크기다(UE PropertyWindow 버튼 12).
-constexpr Vec2 RowIconSize{12, 12};
+// 배열 머리 버튼 아이콘·원소 메뉴 화살표 크기다(UE Icons.PlusCircle·Delete 16).
+constexpr Vec2 RowIconSize{16, 16};
+// 배열 머리 단추의 간격이다. UE는 단추(20×18)를 22 폭 상자 가운데에 두고 상자마다 앞에 4를
+// 둔다(DetailPropertyRow.cpp).
+constexpr float ArrayFirstButtonGap = 5.0f;
+constexpr float ArrayButtonGap = 6.0f;
+// 원소 메뉴 단추의 안쪽 여백이다(UE SimpleComboButton ContentPadding 2).
+constexpr Vec4 ElementMenuPadding{2, 2, 2, 2};
 // 비활성 이름·값의 흐림이다(UE 비활성 전경 — 편집 조건 끔·enabled 거짓).
 constexpr float DisabledOpacity = 0.45f;
 
@@ -45,7 +51,7 @@ bool HasGridText(const PropertyGridText& text) noexcept {
 
 // 열 부분의 높이가 content이고 경고 줄의 높이가 warning인 행의 높이다(구분선 포함).
 float RowHeight(float content, float warning) noexcept {
-    return math::Max(PropertyGridRowMinHeight, content + PropertyGridRowSeparator) + warning;
+    return math::Max(PropertyGridRowMinHeight, content) + PropertyGridRowSeparator + warning;
 }
 
 // stack 안에서 target이 시작하는 x다. 앞의 칸은 모두 Auto라 원하는 폭 그대로 놓인다. 칸 사이
@@ -360,9 +366,11 @@ Result<void> PropertyGridPropertyRow::AddArrayButtons(PropertyGrid& grid,
         owner->Source().OnArrayClear(key);
         RefreshStructure(*owner);
     }));
-    auto built = stack.TryAddSlot(arrayAdd_, {.alignment = StackAlignment::Center});
+    auto built = stack.TryAddSlot(
+        arrayAdd_, {.before = ArrayFirstButtonGap, .alignment = StackAlignment::Center});
     if (built) {
-        built = stack.TryAddSlot(arrayClear_, {.alignment = StackAlignment::Center});
+        built = stack.TryAddSlot(arrayClear_,
+                                 {.before = ArrayButtonGap, .alignment = StackAlignment::Center});
     }
 
     return built;
@@ -381,7 +389,7 @@ PropertyGridPropertyRow::MakeElementMenu(PropertyGrid& grid,
     image.Value()->SetDesiredSize(RowIconSize);
     image.Value()->SetVisibility(Visibility::HitTestInvisible);
     auto built = image.Value()->SetStyleBrush(
-        StyleBrush::Svg(icons::ChevronDown, RowIconSize, ThemeSlot::Foreground));
+        StyleBrush::Svg(icons::WideChevronDown, RowIconSize, ThemeSlot::Foreground));
     if (!built) {
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }
@@ -439,6 +447,10 @@ PropertyGridPropertyRow::MakeElementMenu(PropertyGrid& grid,
              })});
     if (built) {
         built = elementMenu_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
+    }
+
+    if (built) {
+        built = elementMenu_->SetContentPadding(ElementMenuPadding);
     }
 
     return built ? Result<SharedPtr<Element>>::Success(elementMenu_)
@@ -578,7 +590,7 @@ PropertyGridPropertyRow::MakeColumns(PropertyGrid& grid, const SharedPtr<Element
     if (built) {
         built = splitter.AddSlot(
             right, {.sizeRule = SplitterSizeRule::SizeToContent,
-                    .minSize = PropertyGridRightColumnMinWidth,
+                    .minSize = columns->MinRightWidth(),
                     .onResized = Delegate<void(float)>::CreateLambda(
                         [columns](float width) noexcept { columns->SetRightWidth(width); })});
     }
@@ -647,9 +659,10 @@ Result<void> PropertyGridPropertyRow::AddLead(PropertyGrid& grid, const Property
     PropertyGridSource* source = &grid.Source();
     const uint64 key = data.key;
     editCondition_->SetOnChanged(
-        Delegate<void(CheckState)>::CreateLambda([source, key](CheckState state) noexcept {
-            // 섞임에서 누르면 켜짐이다(CheckBox가 미정 → Checked로 바꾼다 — 35.12절).
-            source->OnEditConditionChanged(key, state == CheckState::Checked);
+        Delegate<void(CheckState)>::CreateLambda([this, source, key](CheckState state) noexcept {
+            // 섞임에서 누르면 모두 켠다. CheckBox는 섞임을 끄므로 그 값을 쓰지 않는다(35.12절).
+            source->OnEditConditionChanged(key,
+                                           editConditionMixed_ || state == CheckState::Checked);
         }));
     if (data.editConditionToolTip != nullptr && !data.editConditionToolTip->IsEmpty()) {
         built = SetTextToolTip(*editCondition_, allocator, grid.SharedShaper(),
@@ -905,6 +918,7 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
     const bool active = data.enabled && conditionOn;
     const bool editable = active && !data.readOnly;
     const bool toggleable = !data.readOnly || data.editConditionWhenReadOnly;
+    editConditionMixed_ = condition == CheckState::Indeterminate;
     if (editCondition_) {
         // SetState는 OnChanged를 부르지 않는다(사용자 조작만 알린다).
         if (auto state = editCondition_->SetState(condition); !state) {

@@ -1,3 +1,6 @@
+#include "../Private/Shell/ShellPanelMenus.h"
+
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -20,6 +23,10 @@
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -698,6 +705,106 @@ TEST(ShellExtensions_PanelToolTipReachesTheRegistry) {
     CHECK(panels.ToolTipAt(2).IsEmpty());
     token.Value().Reset();
     extensions.Detach();
+}
+
+// 메뉴 자리와 아이콘도 확장 등록부가 등록부로 올린다(RocksStrata 20장 STD463). 자리를 주지 않으면
+// Window의 Level Editor 묶음이고, 넘는 번호는 Hidden과 빈 키다.
+TEST(ShellExtensions_PanelMenuPlaceReachesTheRegistry) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    Counters counters;
+    ShellExtensions extensions(allocator);
+    PanelExtension placed = MakeExtension(BrowserId, LogId, counters);
+    placed.panel.menu = editor::PanelMenuPlace::Debug;
+    placed.panel.icon = editor::panel_icons::Debug;
+    auto token = extensions.RegisterPanel(Move(placed));
+    REQUIRE(token);
+    extensions.Attach(panels);
+    REQUIRE(panels.Count() == 2 && panels.IdAt(1) == BrowserId);
+    CHECK(panels.MenuPlaceAt(0) == editor::PanelMenuPlace::LevelEditor);
+    CHECK(panels.MenuPlaceAt(1) == editor::PanelMenuPlace::Debug);
+    CHECK(panels.MenuPlaceAt(2) == editor::PanelMenuPlace::Hidden);
+    CHECK(panels.IconAt(1) == editor::panel_icons::Debug);
+    CHECK(panels.IconAt(2) == ui::VectorImageKey());
+    token.Value().Reset();
+    extensions.Detach();
+}
+
+// 메뉴의 패널 항목은 자리별로 나뉘고 이름순이다. Inspector 하위 메뉴가 Level Editor 묶음의 맨
+// 앞이며(UE FWorkspaceItemSort), Hidden 패널은 어디에도 없다.
+TEST(ShellExtensions_PanelMenuEntriesAreGroupedAndSorted) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    Counters counters;
+    struct Row {
+        StringView id;
+        const char* name;
+        editor::PanelMenuPlace place;
+    };
+    const Row rows[] = {{"Viewport", "Viewport 1", editor::PanelMenuPlace::LevelEditor},
+                        {"Assets", "Asset Browser", editor::PanelMenuPlace::LevelEditor},
+                        {"Inspector2", "Inspector 2", editor::PanelMenuPlace::Inspector},
+                        {"Inspector", "Inspector 1", editor::PanelMenuPlace::Inspector},
+                        {"Settings", "Editor Preferences", editor::PanelMenuPlace::Hidden},
+                        {"Output", "Output Log", editor::PanelMenuPlace::Log}};
+    for (const Row& row : rows) {
+        REQUIRE(panels.Register({.id = row.id,
+                                 .displayName = Text::FromValue(row.name),
+                                 .owner = "Shell",
+                                 .makeContent = MakeContent(counters),
+                                 .menu = row.place}));
+    }
+
+    ui::Application app(allocator);
+    Allocator* labels = &allocator;
+    const SharedPtr<ui::TextShaper> shaper = MakePanelShaper(allocator);
+    REQUIRE(shaper);
+    auto context = SharedPtr<ui::MenuContext>::TryMake(
+        allocator, allocator, app,
+        ui::MenuLabelFactory::CreateLambda(
+            [labels, shaper](const Text& text, const ui::FontStyle& style) noexcept {
+                return ui::MakeStyledLabel(*labels, shaper, text, style);
+            }));
+    REQUIRE(context);
+    const auto shows = [&](editor::PanelMenuPlace place, Span<const StringView> names) noexcept {
+        ui::MenuBuilder builder(context.Value(), nullptr);
+        if (!editor::AddPanelMenuEntries(builder, panels, place)) {
+            return false;
+        }
+
+        auto panel = builder.MakePanel();
+        if (!panel) {
+            return false;
+        }
+
+        usize count = 0;
+        for (usize index = 0; index < panel.Value()->ChildCount(); ++index) {
+            const auto* row = ui::ElementCast<ui::MenuRow>(panel.Value()->ChildAt(index));
+            if (row == nullptr) {
+                continue;
+            }
+
+            const ui::TextLabel* label = FindLabel(*row);
+            if (label == nullptr || count >= names.Size() || label->GetText() != names[count]) {
+                return false;
+            }
+
+            ++count;
+        }
+
+        return count == names.Size();
+    };
+    const StringView level[] = {"Inspector", "Asset Browser", PanelNameSource, "Viewport 1"};
+    const StringView inspectors[] = {"Inspector 1", "Inspector 2"};
+    const StringView logs[] = {"Output Log"};
+    CHECK(shows(editor::PanelMenuPlace::LevelEditor, Span<const StringView>(level)));
+    CHECK(shows(editor::PanelMenuPlace::Inspector, Span<const StringView>(inspectors)));
+    CHECK(shows(editor::PanelMenuPlace::Log, Span<const StringView>(logs)));
+    CHECK(shows(editor::PanelMenuPlace::Tools, Span<const StringView>()));
 }
 
 namespace {

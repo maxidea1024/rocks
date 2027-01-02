@@ -11,16 +11,18 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <Localization/Loc.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <World/World.h>
 
 // Outliner 문맥 메뉴의 Actor Options 묶음이다(Docs/Design/RocksStrata
 // 36.3절 19 — UE LevelEditorContextMenu.cpp ActorOptions·FillActorMenu·AddSelectChildrenEntry).
-// Select Immediate Children(붙은 자식이 있을 때만), Visibility 하위 메뉴(44.4.2절 5), Attach To
-// 하위 메뉴("None" 행·Actor 선택기), Detach다.
+// Select Immediate Children(붙은 자식이 있을 때만), Edit 하위 메뉴, Visibility 하위 메뉴(44.4.2절
+// 5), Attach To 하위 메뉴("None" 행·Actor 선택기), Detach다.
 namespace rocks::editor {
 
 namespace {
@@ -35,6 +37,12 @@ constexpr TextLiteral OutlinerVisibilitySelectionHeading =
 constexpr TextLiteral OutlinerVisibilityWorldHeading =
     Loc("LevelEditor.Outliner.VisibilityMenu.World", "World");
 constexpr TextLiteral OutlinerAttachToText = Loc("LevelEditor.Outliner.AttachTo", "Attach To");
+constexpr TextLiteral OutlinerAttachToToolTipText =
+    Loc("LevelEditor.Outliner.AttachTo.ToolTip", "Attach Actor as child");
+constexpr ui::VectorImageKey OutlinerAttachIcon = ui::VectorImageKey::FromPath("Actors/Attach");
+// 고른 것을 고치는 명령의 하위 메뉴다(UE FillEditMenu). Cut·Copy·Paste는 Actor 클립보드가 생길 때
+// 더한다.
+constexpr TextLiteral OutlinerEditMenuText = Loc("LevelEditor.Outliner.EditMenu", "Edit");
 // Attach To의 떼기 행이다(UE FillActorMenu — DetachFromParent 명령을 "None" 글로).
 constexpr TextLiteral OutlinerAttachNoneText = Loc("LevelEditor.Outliner.AttachToNone", "None");
 // Detach 행 아이콘이다(Engine/Content/Editor/Icons/Actors/Detach.svg — UE Actors.Detach).
@@ -100,6 +108,7 @@ void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
         menu.AddCommand(LevelEditorSelectImmediateChildrenCommand, *levelCommands_);
     }
 
+    AddEditMenu(menu);
     OutlinerView* self = this;
     if (levelCommands_) {
         menu.AddSubMenu(Text(OutlinerVisibilityMenuText),
@@ -114,7 +123,9 @@ void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
                     ui::MenuFill::CreateLambda(
                         [self](ui::MenuBuilder& sub) noexcept { return self->FillAttachTo(sub); }),
                     {.canExecute = Delegate<bool()>::CreateLambda(
-                         [self]() noexcept { return self->AllowsStructure(); })});
+                         [self]() noexcept { return self->AllowsStructure(); }),
+                     .icon = OutlinerAttachIcon,
+                     .toolTip = Text(OutlinerAttachToToolTipText)});
     if (levelCommands_) {
         menu.AddCommand(LevelEditorDetachCommand, *levelCommands_, ui::MenuCheckKind::None,
                         OutlinerDetachIcon);
@@ -123,6 +134,25 @@ void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
     if (selected.Size() == 1) {
         FillLevelScriptActor(menu, selected[0]);
     }
+}
+
+void OutlinerView::AddEditMenu(ui::MenuBuilder& menu) noexcept {
+    if (!commands_) {
+        return;
+    }
+
+    const ui::CommandList* commands = commands_.Get();
+    menu.AddSubMenu(Text(OutlinerEditMenuText),
+                    ui::MenuFill::CreateLambda([commands](ui::MenuBuilder& sub) noexcept {
+                        const Guid edits[] = {GenericDuplicateCommand, GenericDeleteCommand,
+                                              GenericRenameCommand};
+                        for (const Guid id : edits) {
+                            sub.AddCommand(id, *commands);
+                        }
+
+                        return Result<void>::Success();
+                    }),
+                    {.icon = ui::icons::Edit});
 }
 
 Result<void> OutlinerView::FillVisibility(ui::MenuBuilder& menu) noexcept {

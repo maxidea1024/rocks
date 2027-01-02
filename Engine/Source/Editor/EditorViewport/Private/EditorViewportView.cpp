@@ -153,6 +153,11 @@ Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexce
     return Result<void>::Success();
 }
 
+Result<void> EditorViewportView::SetInitialOrthoViewMode(render::RenderViewMode mode) noexcept {
+    const auto changed = orthoMode_.SetViewMode(mode);
+    return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
+}
+
 const EditorViewportVisualization& EditorViewportView::Visualization() const noexcept {
     return DisplayMode().visualization;
 }

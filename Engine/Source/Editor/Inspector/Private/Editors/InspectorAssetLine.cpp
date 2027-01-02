@@ -126,7 +126,11 @@ Result<void> InspectorAssetLine::PlaceInOneLine() noexcept {
     }
 
     if (built) {
-        built = SetSlotBefore(*use_, InspectorValueButtonGap);
+        built = SetSlotBefore(*use_, InspectorAssetButtonAfterCombo);
+    }
+
+    if (built) {
+        built = SetSlotBefore(*browse_, InspectorAssetButtonGap);
     }
 
     return built;
@@ -145,7 +149,11 @@ Result<void> InspectorAssetLine::PlaceBesideThumbnail(Allocator& allocator) noex
     }
 
     if (built) {
-        built = buttons.Value()->SetSlotBefore(*browse_, InspectorValueButtonGap);
+        built = buttons.Value()->SetSlotBefore(*use_, InspectorAssetButtonLead);
+    }
+
+    if (built) {
+        built = buttons.Value()->SetSlotBefore(*browse_, InspectorAssetButtonGap);
     }
 
     if (built) {

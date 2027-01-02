@@ -703,6 +703,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
     // 나중에 부순다.
     ShellAssetBrowsing assetBrowsing(allocator);
     // 에셋 선택기는 기능 모듈 공장이 만든다(33.13절 4 — 공장이 없으면 Open Level이 꺼진다).
+    assetBrowsing.SetNotifications(&notifications);
     assetBrowsing.SetPickerSource(&extensions, {.allocator = &allocator,
                                                 .assets = &assets.Session(),
                                                 .types = &assets.Types(),
@@ -1971,6 +1972,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
 
     ROCKS_ON_SCOPE_EXIT {
         (void)levels.MainFrameCommands()->Unmap(MainFrameKeyboardShortcutsCommand);
+    };
+
+    if (auto mapped = shellMenus.MapFullscreenCommand(*levels.MainFrameCommands()); !mapped) {
+        Log::Error(LogEditorFramework, "Enable Fullscreen could not be mapped ({Error})",
+                   ErrorCodeName(mapped.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)levels.MainFrameCommands()->Unmap(MainFrameToggleFullscreenCommand);
     };
 
     // Element Tree 패널이다(28장 STD105 — 기본 배치에 열지 않는다, Window 메뉴에 든다).

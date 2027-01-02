@@ -30,7 +30,7 @@ inline constexpr float DrawerShadowMargin = 16.0f;
 inline constexpr float DrawerShadowBlur = 8.0f;
 inline constexpr float DrawerShadowOffsetY = -2.0f;
 inline constexpr float DrawerShadowAlpha = 0.5f;
-// 길이를 바꾸는 안쪽 가장자리 띠 두께다(UE SDrawerOverlay ExpanderSize 5).
+// 몸체 바로 바깥의 길이를 바꾸는 띠 두께다(UE SDrawerOverlay ExpanderSize 5).
 inline constexpr float DrawerResizeHandle = 5.0f;
 // 열고 닫는 애니메이션 시간이다(초 — UE SDrawerOverlay FCurveSequence(0, 0.15, QuadOut)).
 inline constexpr double DrawerAnimationSeconds = 0.15;
@@ -38,6 +38,8 @@ inline constexpr double DrawerAnimationSeconds = 0.15;
 inline constexpr float SidebarDrawerMaxFraction = 0.5f;
 // 몸체 둥근 모서리 반경이다(UE StatusBar.DrawerBackground FSlateRoundedBoxBrush(Panel, 5)).
 inline constexpr float DrawerCornerRadius = 5.0f;
+// 몸체 외곽선 두께다.
+inline constexpr float DrawerOutlineWidth = 1.0f;
 // 단추 줄 단추 사이 간격과 아이콘·글자 간격이다(UE MakeStatusBarDrawerButton 여백 2).
 inline constexpr float DrawerButtonSpacing = 2.0f;
 inline constexpr float DrawerButtonIconGap = 4.0f;
@@ -49,6 +51,8 @@ inline constexpr float DrawerButtonIconSize = 16.0f;
 struct DrawerStyle {
     // 몸체 바탕이다(둥근 Panel 상자와 그림자 — 그림자 범위는 shadowMargin 안이어야 잘리지 않는다).
     StyleBrush background{};
+    // 내용 위에 그리는 몸체 외곽선이다(UE Docking.Sidebar.Border).
+    StyleBrush outline{};
     // 몸체 안 여백이다(내용 둘레).
     Vec4 padding{};
     // 몸체가 나오는 가장자리다.

@@ -1,7 +1,9 @@
+#include "../Private/AssetBrowserFavorites.h"
 #include "../Private/AssetBrowserPreferences.h"
 #include "../Private/Views/AssetBrowserViewMetrics.h"
 
 #include <AssetBrowser/AssetBrowser.module.generated.h>
+#include <AssetBrowser/AssetBrowserFavoriteSettings.generated.h>
 #include <AssetBrowser/AssetBrowserUserSettings.generated.h>
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
@@ -24,6 +26,8 @@
 namespace asset_browser_preferences_tests_file {
 
 using namespace rocks;
+using editor::AssetBrowserFavorites;
+using editor::AssetBrowserFavoriteSettings;
 using editor::AssetBrowserPreferences;
 using editor::AssetBrowserUserSettings;
 using editor::AssetBrowserViewMode;
@@ -78,6 +82,7 @@ struct PreferencesFixture {
         config = Move(context.Value());
         REQUIRE(config->Initialize());
         REQUIRE(config->RegisterSettings<AssetBrowserUserSettings>());
+        REQUIRE(config->RegisterSettings<AssetBrowserFavoriteSettings>());
         REQUIRE(config->Sync());
     }
 
@@ -134,6 +139,8 @@ TEST(AssetBrowserPreferences_Detached) {
     AssetBrowserPreferences preferences;
     CHECK(preferences.Values().viewMode == AssetBrowserViewMode::Tiles);
     CHECK(preferences.Values().thumbnailSize == AssetThumbnailSize::Medium);
+    CHECK(preferences.Values().showSources && preferences.Values().expandProject);
+    CHECK(preferences.Values().sourcesWidth == 230.0f);
     REQUIRE(preferences.SetViewMode(AssetBrowserViewMode::List));
     REQUIRE(preferences.SetThumbnailSize(AssetThumbnailSize::Tiny));
     CHECK(preferences.Values().viewMode == AssetBrowserViewMode::List);
@@ -168,8 +175,45 @@ TEST(AssetBrowserPreferences_SavesToTheUserLayer) {
     CHECK(saved.View().Contains("\"Huge\""));
     CHECK(saved.View().Contains("\"List\""));
 
+    // 소스 패널의 보이기, 폭, 펼침이다. 쓸 수 없는 폭은 저장하지 않는다.
+    REQUIRE(preferences.SetShowSources(false));
+    REQUIRE(preferences.SetSourcesWidth(312.5f));
+    REQUIRE(preferences.SetExpandProject(false));
+    REQUIRE(preferences.SetShowFavorites(false));
+    REQUIRE(preferences.SetExpandFavorites(true));
+    CHECK(preferences.SetSourcesWidth(0.0f).Error() == ErrorCode::InvalidArgument);
+    const auto& stored = fixture.config->Get<AssetBrowserUserSettings>();
+    CHECK(!stored.showSources && stored.sourcesWidth == 312.5f && !stored.expandProject);
+    CHECK(!stored.showFavorites && stored.expandFavorites);
+
     preferences.Detach();
     CHECK(preferences.Values().thumbnailSize == AssetThumbnailSize::Huge);
+    CHECK(preferences.Values().sourcesWidth == 312.5f);
+}
+
+// 즐겨 찾는 폴더는 더한 차례로 사용자 층에 남고, 문맥을 떼도 목록이 그대로다.
+TEST(AssetBrowserFavorites_KeepsFoldersInOrder) {
+    PreferencesFixture fixture("favorites");
+    AssetBrowserFavorites favorites(fixture.allocator);
+    REQUIRE(favorites.Attach(*fixture.config, platform::PhysicalFileSystem()));
+    CHECK(favorites.Folders().IsEmpty() && !favorites.Contains("/Game/Maps"));
+    REQUIRE(favorites.Set("/Game/Maps", true));
+    REQUIRE(favorites.Set("/Game/Characters", true));
+    REQUIRE(favorites.Set("/Game/Maps", true));
+    REQUIRE(favorites.Folders().Size() == 2);
+    CHECK(favorites.Folders()[0].View() == "/Game/Maps");
+    CHECK(favorites.Folders()[1].View() == "/Game/Characters");
+    CHECK(fixture.config->Get<AssetBrowserFavoriteSettings>().folders.Size() == 2);
+    bool existed = false;
+    const String saved = fixture.UserEditorFile(existed);
+    CHECK(existed && saved.View().Contains("\"/Game/Characters\""));
+
+    REQUIRE(favorites.Set("/Game/Maps", false));
+    favorites.Detach();
+    REQUIRE(favorites.Folders().Size() == 1);
+    CHECK(favorites.Folders()[0].View() == "/Game/Characters");
+    REQUIRE(favorites.Set("/Game/Characters", false));
+    CHECK(favorites.Folders().IsEmpty());
 }
 
 // 단계마다 커지고 양 끝에서 멈춘다. 가장 작은 단계만 이름 자리가 없다.

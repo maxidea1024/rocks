@@ -273,13 +273,13 @@ Result<void> OutlinerView::BuildHeader() noexcept {
     auto ready = row.Initialize(ui::NormalFontSize);
     auto eye = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     if (ready) {
-        ready = eye ? eye.Value()->SetStyleBrush(ui::StyleBrush::Svg(
-                          OutlinerVisibleIcon, OutlinerVisibilityIconSize, ui::ThemeSlot::White))
+        ready = eye ? eye.Value()->SetStyleBrush(ui::StyleBrush::SvgForeground(
+                          OutlinerVisibleIcon, OutlinerVisibilityIconSize))
                     : Result<void>::Failure(eye.Error());
     }
 
     if (ready) {
-        // 머리는 눈 그림이고 이름은 열 메뉴·툴팁이 쓴다(UE Gutter — 숨길 수 없다).
+        // 머리는 눈 그림이고 이름은 열 메뉴·툴팁이 쓴다(UE Gutter).
         eye.Value()->SetDesiredSize(OutlinerVisibilityIconSize);
         eye.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
         auto added = row.AddColumn({.id = "Visibility",
@@ -287,7 +287,6 @@ Result<void> OutlinerView::BuildHeader() noexcept {
                                     .toolTip = VisibilityColumnText,
                                     .sizing = ui::HeaderColumnSizing::Fixed,
                                     .width = OutlinerVisibilityColumnWidth,
-                                    .hideable = false,
                                     .content = eye.Value()});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
@@ -334,14 +333,24 @@ Result<void> OutlinerView::BuildHeader() noexcept {
 
 Result<void> OutlinerView::BuildTree() noexcept {
     auto tree = SharedPtr<ui::TreeView>::TryMake(allocator_, allocator_, *source_);
-    if (!tree) {
-        return Result<void>::Failure(tree.Error());
+    auto back = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!tree || !back) {
+        return Result<void>::Failure(tree ? back.Error() : tree.Error());
     }
 
     ui::TreeView& view = *tree.Value();
     auto ready = view.SetRowHeight(OutlinerRowHeight);
     if (ready) {
-        ready = stack_->TryAddSlot(tree.Value(), ui::Fill(1));
+        // 행이 없는 빈자리와 막대 칸도 행과 같은 바탕이다(UE SSceneOutliner 270행 Recessed).
+        ready = back.Value()->Construct({.content = tree.Value()});
+    }
+
+    if (ready) {
+        ready = back.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Recessed));
+    }
+
+    if (ready) {
+        ready = stack_->TryAddSlot(back.Value(), ui::Fill(1));
     }
 
     if (!ready) {
@@ -350,6 +359,7 @@ Result<void> OutlinerView::BuildTree() noexcept {
 
     OutlinerView* self = this;
     view.SetRowStyle(ui::DefaultAlternatingTableRowStyle());
+    view.SetHighlightsSelectionAncestors(true);
     view.SetSelectionMode(ui::ListSelectionMode::Multi);
     view.SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
         [self](ui::SelectionCause cause) noexcept { self->OnTreeSelectionChanged(cause); }));

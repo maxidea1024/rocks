@@ -23,6 +23,7 @@ inline constexpr ui::KeyChord SaveAssetChord{.key = input::Key::S, .control = tr
 // Ctrl+B — 26장 26.5절 7).
 inline constexpr ui::KeyChord FindInAssetBrowserChord{.key = input::Key::B, .control = true};
 // Open Element Tree 기본 단축키다(UE FMainFrameCommands::OpenWidgetReflector와 같은 Ctrl+Shift+W).
+inline constexpr ui::KeyChord ToggleFullscreenChord{.key = input::Key::F11, .shift = true};
 inline constexpr ui::KeyChord KeyboardShortcutsChord{
     .key = input::Key::K, .control = true, .alt = true};
 inline constexpr ui::KeyChord OpenElementTreeChord{

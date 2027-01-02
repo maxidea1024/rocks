@@ -44,6 +44,12 @@ public:
     // 수 없는 폴더(/Engine·임시 폴더)나 빈 이름·모르는 타입 InvalidArgument, 다른 이름을 짓는 중
     // Busy, 그 밖은 보기 오류. 실패하면 create를 부르지 않는다.
     virtual Result<void> BeginCreate(AssetInlineCreateArgs&& args) noexcept = 0;
+
+    // 잠근 보기인지다(UE SContentBrowser::IsLocked). 잠그면 찾아가기(ShowAssets)가 이 보기를
+    // 건너뛰고 잠기지 않은 다른 보기를 쓴다 — 사람이 보던 폴더가 그대로 남는다.
+    virtual bool IsLocked() const noexcept {
+        return false;
+    }
 };
 
 } // namespace rocks::editor

@@ -177,10 +177,14 @@ TEST(UiFramework_ComboBoxMenuUsesBorderAndRowStyles) {
     };
     CHECK(scroll->GetScrollOffset() > 0);
     CHECK(inside(*stack->ChildAt(Selected)));
-    // 강조 행(키보드)은 올림 모양 — Primary로 그린다.
+    // 강조 행은 채우지 않고 외곽선만 두른다(Primary 채움은 올린 행뿐이다).
     CHECK(combo.Value()->HighlightedIndex() == Selected);
     auto* highlighted = ElementCast<Button>(stack->ChildAt(Selected));
-    REQUIRE(highlighted != nullptr && highlighted->IsHighlighted());
+    REQUIRE(highlighted != nullptr && !highlighted->IsHighlighted());
+    PaintList painted(allocator);
+    REQUIRE(highlighted->OnPaint(painted, 0));
+    REQUIRE(painted.Boxes().Size() == 1);
+    CHECK(painted.Boxes()[0].color.a == 0.0f);
     combo.Value()->Close();
     CHECK(combo.Value()->HighlightedIndex() == -1);
     app.Shutdown();

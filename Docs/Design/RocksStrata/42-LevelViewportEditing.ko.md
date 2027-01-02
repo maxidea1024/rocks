@@ -526,3 +526,4 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 | 25 | 2027-01-02 | ST9c5b 구현: 42.11절 7·10에 광선, 맞추는 축, 띄움, 배치 순서를 적고 STD459를 더함 |
 | 26 | 2027-01-02 | ST9c5c 구현: 42.11절 6을 대상, 고르는 규칙, 기다림, 표시, 정점 읽기로 나눠 적고 4의 V와 7의 조건을 바로잡음. STD460·STD461을 더함 |
 | 27 | 2027-01-02 | ST9c5d 구현: 42.11절 9에 상태, 판정, 붙이는 규칙, 거부를 적고 STD462를 더함 |
+| 28 | 2027-01-03 | 레벨 viewport 메뉴를 UE와 다시 대조: 직교 보기는 Unlit으로 시작, 카메라 속도와 Frame Selected를 "Camera Movement" 하위 메뉴로(에셋 미리 보기는 그대로 Movement 묶음), 시각화는 View Mode 묶음에 이어지고 차례는 Ray Scene·Polyte·Distance Field·Radia·Layered Surface·Virtual Shadow, Settings 메뉴 머리 "Controls", Performance 메뉴 머리 없음, 툴팁 글, 좁아질 때 남는 차례(Transform·Settings 1000, Snapping 900, 나머지 800, 미리 보기 장면 1100). 빌드와 화면 확인 전 |

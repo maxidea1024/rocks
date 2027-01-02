@@ -48,6 +48,9 @@ public:
     // 이름 앞에 그리는 아이콘(16×16, 전경색)을 정한다(UE SDockTab::SetTabIcon). 빈 키면 아이콘과
     // 그 자리를 없앤다. 오류는 요소 만들기의 것이다.
     Result<void> SetIcon(VectorImageKey icon) noexcept;
+    // 아이콘 색이다(UE SDockTab::IconColor). 비면 전경색이다. 앞에 있거나 올린 탭이 아니면 70%로
+    // 흐려진다.
+    Result<void> SetIconColor(Optional<LinearColor> color) noexcept;
     // 이름을 숨기고 아이콘만 가운데에 보인다(DockManager::SetTabNameHidden). name은 접근 이름과
     // 툴팁(shaper가 있을 때)이 된다. 실패하면 이름이 보이는 채로 남는다.
     Result<void> SetNameHidden(bool hidden, const Text& name,
@@ -77,6 +80,9 @@ protected:
 private:
     // 선택되었거나 포인터가 올라온 탭에만 닫기 버튼을 표시한다.
     void UpdateCloseButtonVisibility() noexcept;
+    // 지금 아이콘과 색의 brush다.
+    StyleBrush IconBrush() const noexcept;
+    void UpdateIconOpacity() noexcept;
 
     // 지금 쓰는 탭인지가 바뀌었다. 다시 그리고 사이드바 단추에 옮긴다.
     void RefreshCurrent() noexcept;
@@ -90,6 +96,8 @@ private:
     DockTabStyle style_;
     SharedPtr<Button> closeButton_;
     SharedPtr<Frame> icon_;
+    VectorImageKey iconKey_{};
+    Optional<LinearColor> iconColor_{};
     DockSidebarButton* sidebarButton_ = nullptr;
     // 깜빡이는 동안의 프레임 타이머와 지난 시간(초)이다.
     SharedPtr<UiTimer> flashTimer_;

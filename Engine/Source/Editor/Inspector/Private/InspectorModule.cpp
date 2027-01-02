@@ -237,7 +237,8 @@ public:
                                [this, index](const PanelContext& panelContext) noexcept {
                                    return MakePanel(panelContext, index);
                                }),
-                           .icon = panel_icons::Details},
+                           .icon = panel_icons::Details,
+                           .menu = PanelMenuPlace::Inspector},
                  .placement = placement,
                  .lease = context.Lease(),
                  .selfCheck = index == 0 ? PanelSelfCheck::CreateStatic(&CheckInspectorPanel)

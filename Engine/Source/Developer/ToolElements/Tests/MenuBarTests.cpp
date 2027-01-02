@@ -319,25 +319,34 @@ TEST(ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections) {
     REQUIRE(bench.Frame());
     MenuPanel* panel = bench.FilePanel();
     REQUIRE(panel);
-    // Save · Disabled · 구분선 · Recent · Other · 구분선 · 제목 · Toggle (이어진 구분선은 하나).
-    REQUIRE(panel->ChildCount() == 8);
+    // Save · Disabled · 구분선 · Recent · Other · 제목 · Toggle (묶음 앞에는 구분선이 없다).
+    REQUIRE(panel->ChildCount() == 7);
     CHECK(panel->ChildAt(2)->GetVisibility() == Visibility::HitTestInvisible);
     CHECK(panel->ChildAt(5)->GetVisibility() == Visibility::HitTestInvisible);
-    CHECK(panel->ChildAt(6)->GetVisibility() == Visibility::HitTestInvisible);
     // 단축키 칸은 KeyChordText를 묶은 레이블이다(Docs/Design/Localization 8.5절 LZ3k3b).
     MenuRow* save = RowAt(*panel, 0);
     REQUIRE(save->ChildCount() == 2);
-    CHECK(StaticElementCast<TextLabel>(save->ChildAt(1))->GetText() == "Ctrl+S");
+    CHECK(StaticElementCast<TextLabel>(save->ChildAt(1))->GetText() == "CTRL+S");
     auto saveChord = KeyChordText({.key = input::Key::S, .control = true});
     REQUIRE(saveChord);
     CHECK(save->KeybindingText().IsIdentical(saveChord.Value()));
     // 실행할 수 없는 항목은 꺼진다. 하위 메뉴·체크 표시.
     CHECK(!RowAt(*panel, 1)->IsEnabled());
     CHECK(RowAt(*panel, 3)->HasSubMenu());
-    CHECK(RowAt(*panel, 7)->CheckKind() == MenuCheckKind::Check && RowAt(*panel, 7)->IsChecked());
+    CHECK(RowAt(*panel, 6)->CheckKind() == MenuCheckKind::Check && RowAt(*panel, 6)->IsChecked());
     // 묶음 제목은 대문자로 보인다(UE SHeadingBlock).
-    REQUIRE(panel->ChildAt(6)->ChildCount() == 1);
-    CHECK(StaticElementCast<TextLabel>(panel->ChildAt(6)->ChildAt(0))->GetText() == "SECTION");
+    REQUIRE(panel->ChildAt(5)->ChildCount() == 1);
+    CHECK(StaticElementCast<TextLabel>(panel->ChildAt(5)->ChildAt(0))->GetText() == "SECTION");
+    // 체크 칸의 폭은 모든 항목이 함께 쓰므로 아이콘 없는 항목의 이름은 나란하고, 아이콘이 있는
+    // 항목만 그 칸만큼 더 들어간다.
+    const auto labelLeft = [](MenuRow& row) noexcept {
+        return row.ChildAt(0)->GetGeometry().render.Apply(Vec2{}).x -
+               row.GetGeometry().render.Apply(Vec2{}).x;
+    };
+    const MenuStyle& style = DefaultMenuStyle();
+    const float plain = labelLeft(*RowAt(*panel, 3));
+    CHECK(plain == 26 + style.checkBoxSize + style.checkGap);
+    CHECK(labelLeft(*RowAt(*panel, 6)) == plain && labelLeft(*save) == plain + 24);
     // 아이콘과 설명 툴팁이 항목에 붙는다.
     CHECK(RowAt(*panel, 0)->Icon() == SaveIcon && RowAt(*panel, 0)->HasToolTip());
     CHECK(!RowAt(*panel, 3)->HasToolTip());
@@ -397,7 +406,7 @@ TEST(ToolElements_MenuCommandLabelOverride) {
     CHECK(StaticElementCast<TextLabel>(overridden->ChildAt(0))->GetText() ==
           "Find in Asset Browser...");
     CHECK(StaticElementCast<TextLabel>(plain->ChildAt(0))->GetText() == "Browse to Asset");
-    CHECK(StaticElementCast<TextLabel>(overridden->ChildAt(1))->GetText() == "Ctrl+B");
+    CHECK(StaticElementCast<TextLabel>(overridden->ChildAt(1))->GetText() == "CTRL+B");
     // 툴팁은 명령 설명 그대로다.
     auto tip = overridden->MakeToolTip();
     REQUIRE(tip);
@@ -825,10 +834,10 @@ TEST(ToolElements_MenuKeyboardAfterMouseOpen) {
     REQUIRE(bench.Key(input::Key::Home));
     CHECK(bench.app.GetFocus(0).Get() == RowAt(*panel, 0));
     REQUIRE(bench.Key(input::Key::Up));
-    CHECK(bench.app.GetFocus(0).Get() == RowAt(*panel, 7));
+    CHECK(bench.app.GetFocus(0).Get() == RowAt(*panel, 6));
     REQUIRE(bench.Key(input::Key::Home));
     REQUIRE(bench.Key(input::Key::End));
-    CHECK(bench.app.GetFocus(0).Get() == RowAt(*panel, 7));
+    CHECK(bench.app.GetFocus(0).Get() == RowAt(*panel, 6));
     // Tab은 아래와 같다(메뉴 밖으로 빠지지 않는다).
     REQUIRE(bench.Key(input::Key::Tab));
     CHECK(bench.app.GetFocus(0).Get() == RowAt(*panel, 0));

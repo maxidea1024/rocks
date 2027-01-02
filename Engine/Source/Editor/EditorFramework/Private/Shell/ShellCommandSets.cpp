@@ -154,6 +154,16 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
 
         if (added) {
             added = mainFrame_.Add(
+                MainFrameToggleFullscreenCommand,
+                Loc("Shell.Commands.ToggleFullscreen", "Enable Fullscreen"),
+                Loc("Shell.Commands.ToggleFullscreenToolTip",
+                    "Enables fullscreen mode for the application, expanding across the entire "
+                    "monitor"),
+                {.primary = ToggleFullscreenChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
+        if (added) {
+            added = mainFrame_.Add(
                 MainFrameOpenElementTreeCommand,
                 Loc("Shell.Commands.OpenElementTree", "Open Element Tree"),
                 Loc("Shell.Commands.OpenElementTreeToolTip", "Opens the Element Tree"),

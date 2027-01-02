@@ -47,6 +47,7 @@ protected:
 
     PropertyGrid* grid_ = nullptr;
     uint64 key_ = 0;
+    // 바탕을 밝히는 깊이다(범주와 그 바로 아래가 0).
     uint32 depth_ = 0;
     // 행 위 마우스 수다(여러 사용자).
     uint32 hoverCount_ = 0;

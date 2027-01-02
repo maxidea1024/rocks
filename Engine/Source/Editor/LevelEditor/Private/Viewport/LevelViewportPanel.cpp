@@ -322,6 +322,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     legend_ = Move(legend.Value());
     viewport_ = Move(viewport.Value());
+    if (auto set = viewport_->SetInitialOrthoViewMode(render::RenderViewMode::Unlit); !set) {
+        return set;
+    }
+
     auto guide = SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator_, allocator_, shaper_);
     if (!guide) {
         return Result<void>::Failure(guide.Error());
@@ -490,7 +494,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
                       .shaper = shaper_,
                       .menus = args_.menus,
                       .viewModesMenu = LevelViewportViewModesMenuName,
-                      .snapping = args_.settings != nullptr ? &snapping_ : nullptr};
+                      .snapping = args_.settings != nullptr ? &snapping_ : nullptr,
+                      .cameraMovementMenu = true};
     if (built) {
         built = BuildGenericCommands();
     }

@@ -84,6 +84,10 @@ const StyleBrush& ListView::RowBrush(usize row, bool hovered, bool focused) cons
     // 같다(UE는 그런 행에 올림 없는 스타일을 준다).
     const bool lifted =
         hovered && selectionMode_ != ListSelectionMode::None && source_.IsItemSelectable(item);
+    if (!lifted && IsItemHighlighted(item.key)) {
+        return rowStyle_.highlighted;
+    }
+
     if (item.listIndex % 2 == 0) {
         return lifted ? rowStyle_.evenRowHovered : rowStyle_.evenRow;
     }

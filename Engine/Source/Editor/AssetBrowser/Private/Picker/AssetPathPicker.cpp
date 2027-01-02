@@ -140,6 +140,8 @@ Result<void> AssetPathPicker::BuildParts() noexcept {
         return Result<void>::Failure(tree.Error());
     }
 
+    tree.Value()->SetClearsSelectionOnEmptyPress(false);
+    tree.Value()->SetHighlightsSelectionAncestors(true);
     auto ready = tree.Value()->SetRowHeight(AssetBrowserFolderRowHeight);
     if (ready) {
         ready = stack.Value()->TryAddSlot(tree.Value(), ui::Fill(1));

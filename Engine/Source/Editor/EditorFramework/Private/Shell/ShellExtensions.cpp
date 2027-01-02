@@ -271,7 +271,8 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
                        }),
                    .windowSize = panel.windowSize,
                    .icon = panel.icon,
-                   .side = panel.side};
+                   .side = panel.side,
+                   .menu = panel.menu};
     if (auto registered = panels_->Register(Move(desc)); !registered) {
         Log::Error(LogEditorFramework,
                    "Panel extension '{Panel}' could not be registered ({Error})", panel.id,

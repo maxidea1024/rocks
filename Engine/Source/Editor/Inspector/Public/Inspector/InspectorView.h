@@ -75,6 +75,8 @@ struct InspectorViewArgs {
     InspectorEditGate* editGate = nullptr;
     EditorNotifications* notifications = nullptr;
     float valueColumnRatio = ui::PropertyGridValueColumnRatio;
+    // 오른쪽(되돌리기) 열의 최소 폭이다.
+    float rightColumnWidth = ui::PropertyGridRightColumnMinWidth;
     // 이 보기에만 거는 배치다(29장 ST6d4 — 같은 타입의 등록부 배치 대신). 보기가 빌리므로 배열과
     // customize가 잡은 상태는 보기를 놓을 때까지 산다. 같은 타입이 둘이면 Initialize가
     // InvalidArgument, InspectorMaxInstanceLayouts를 넘으면 CapacityExceeded다.

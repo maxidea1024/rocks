@@ -3,6 +3,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiCore/Styles/HyperlinkStyle.h>
 #include <UiCore/Styles/LabelUnderline.h>
 
@@ -32,6 +33,8 @@ public:
         StringView url{};
         // 0이면 NormalFontSize다.
         float fontSize = 0;
+        // 글꼴 지정이다(UE SHyperlink TextStyle). 있으면 fontSize 대신 쓴다.
+        Optional<FontStyle> font{};
         Delegate<void()> onNavigate{};
     };
 
@@ -69,7 +72,7 @@ private:
     SharedPtr<TextShaper> shaper_;
     SharedPtr<TextLabel> label_;
     String url_;
-    float fontSize_ = 0;
+    FontStyle font_{};
     Delegate<void()> onNavigate_;
     // 멤버 기본값이 기본 스타일이다(DefaultHyperlinkStyle과 같다).
     HyperlinkStyle style_{};

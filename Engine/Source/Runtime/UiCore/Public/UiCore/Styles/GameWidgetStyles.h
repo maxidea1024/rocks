@@ -27,6 +27,8 @@ inline constexpr Vec4 GameNoBorderPressedPadding{0.0f, 1.0f, 0.0f, 0.0f};
 // 버튼 brush 크기(Icon32x32)·반경, 슬라이더 막대 두께·손잡이 크기다(407–409·722–730행).
 inline constexpr Vec2 GameButtonImageSize{32.0f, 32.0f};
 inline constexpr float GameButtonCornerRadius = 4.0f;
+// UE ButtonMargins다(CoreStyle.cpp 54행). 에디터 기본 버튼(ButtonPadding)과 다르다.
+inline constexpr Vec4 GameButtonPadding{12.0f, 1.5f, 12.0f, 1.5f};
 inline constexpr float GameSliderBarThickness = 2.0f;
 inline constexpr Vec2 GameSliderThumbSize{8.0f, 14.0f};
 // 글자 크기다(UMGCoreStyle.h 38–39행 RegularTextSize·SmallTextSize).

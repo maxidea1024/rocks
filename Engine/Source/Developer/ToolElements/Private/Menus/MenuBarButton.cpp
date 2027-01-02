@@ -81,9 +81,8 @@ void MenuBarButton::OnMouseEnter(uint32 user) noexcept {
 }
 
 Result<void> MenuBarButton::OnPaint(PaintList& list, int32 layer) const noexcept {
-    // 메뉴가 열린 버튼은 Primary 바탕이다(UE "WindowMenuBar.Button.SubMenuOpen"). 강조는 글자
-    // 높이(버튼 여백 포함)만큼 세로 가운데에 둥근 상자로 그린다 — 막대가 높아도 띠처럼 보이지
-    // 않는다.
+    // 메뉴가 열린 버튼은 Primary 바탕이다(UE "WindowMenuBar.Button.SubMenuOpen"). 강조는 단추
+    // 전체를 칠한다.
     const bool disabled = !IsEnabled() || list.IsDisabled();
     const StyleBrush& brush =
         IsOpen() && !disabled ? style_.openBrush : CurrentStyleBrush(disabled);
@@ -91,12 +90,8 @@ Result<void> MenuBarButton::OnPaint(PaintList& list, int32 layer) const noexcept
         return Result<void>::Success();
     }
 
-    const Geometry& whole = GetGeometry();
-    const float height = math::Min(whole.size.y, GetDesiredSize().y);
-    const Geometry band = whole.MakeChild({whole.size.x, height},
-                                          {1, 0, 0, 1, 0, (whole.size.y - height) * 0.5f}, {}, {});
-    return list.TryAddBrush(band, brush.Resolve(list.Theme(), list.ColorContext()), CurrentColor(),
-                            layer);
+    return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
+                            CurrentColor(), layer);
 }
 
 void MenuBarButton::OnActivated() noexcept {

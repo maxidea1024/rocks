@@ -26,13 +26,22 @@ void PropertyGridColumns::SetValueRatio(float ratio) noexcept {
     }
 }
 
+float PropertyGridColumns::MinRightWidth() const noexcept {
+    return minRightWidth_;
+}
+
+void PropertyGridColumns::SetMinRightWidth(float width) noexcept {
+    minRightWidth_ = math::IsFinite(width) ? math::Max(width, PropertyGridRightColumnMinWidth)
+                                           : PropertyGridRightColumnMinWidth;
+    SetRightWidth(rightWidth_);
+}
+
 float PropertyGridColumns::RightWidth() const noexcept {
     return rightWidth_;
 }
 
 void PropertyGridColumns::SetRightWidth(float width) noexcept {
-    const float next = math::IsFinite(width) ? math::Max(width, PropertyGridRightColumnMinWidth)
-                                             : PropertyGridRightColumnMinWidth;
+    const float next = math::IsFinite(width) ? math::Max(width, minRightWidth_) : minRightWidth_;
     if (next != rightWidth_) {
         rightWidth_ = next;
         Changed();

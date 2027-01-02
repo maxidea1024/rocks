@@ -52,7 +52,8 @@ Result<void> RegisterShellKeyboardShortcuts(PanelRegistry& panels, EditorCommand
                 holder->view = WeakPtr<KeyboardShortcutsView>(view.Value());
                 return Result<SharedPtr<ui::Element>>::Success(view.Value());
             }),
-        .icon = panel_icons::KeyboardShortcuts};
+        .icon = panel_icons::KeyboardShortcuts,
+        .menu = PanelMenuPlace::Hidden};
     if (auto registered = panels.Register(Move(desc)); !registered) {
         Log::Error(LogEditorFramework, "Shell panel '{Panel}' could not be registered ({Error})",
                    KeyboardShortcutsPanelId, ErrorCodeName(registered.Error()));

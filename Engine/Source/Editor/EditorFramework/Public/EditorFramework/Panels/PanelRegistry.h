@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Panels/PanelContext.h>
 #include <EditorFramework/Panels/PanelHost.h>
+#include <EditorFramework/Panels/PanelMenuPlace.h>
 #include <EditorFramework/Panels/PanelSideHost.h>
 #include <EditorFramework/Panels/PanelSidePlace.h>
 #include <EditorFramework/Panels/PanelWindowHost.h>
@@ -57,6 +58,8 @@ struct PanelDesc {
     ui::VectorImageKey icon{};
     // 창 오른쪽의 옆 칸에 열 패널이면 그 폭이다(20.13절 — 비우면 탭이나 새 창에 연다).
     PanelSidePlace side{};
+    // 이 패널을 여는 항목이 놓이는 메뉴다.
+    PanelMenuPlace menu = PanelMenuPlace::LevelEditor;
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
@@ -245,6 +248,10 @@ public:
     const Text& DisplayNameAt(usize index) const noexcept;
     // index번째 등록의 Window 메뉴 툴팁이다(없거나 넘으면 빈 Text — 유효 기간은 표시 이름과 같다).
     const Text& ToolTipAt(usize index) const noexcept;
+    // index번째 패널의 탭 아이콘이다(넘는 번호는 빈 키).
+    ui::VectorImageKey IconAt(usize index) const noexcept;
+    // index번째 패널의 메뉴 자리다(넘는 번호는 Hidden).
+    PanelMenuPlace MenuPlaceAt(usize index) const noexcept;
 
 private:
     struct Entry {
@@ -260,6 +267,7 @@ private:
         PanelContentFactory makeContent;
         Vec2 windowSize = PanelDefaultWindowSize;
         ui::VectorImageKey icon;
+        PanelMenuPlace menu = PanelMenuPlace::LevelEditor;
         PanelSidePlace side;
         // 마지막으로 만든 내용의 약한 참조다.
         WeakPtr<ui::Element> content;

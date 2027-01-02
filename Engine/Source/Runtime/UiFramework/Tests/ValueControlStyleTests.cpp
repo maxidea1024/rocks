@@ -118,7 +118,9 @@ TEST(UiFramework_ScrollBarPaintsStyleStatesAndThickness) {
     // 트랙은 None이라 손잡이 하나만 그린다: RB(Hover, 4).
     REQUIRE(paint());
     REQUIRE(list.Boxes().Size() == 1);
-    CHECK(list.Boxes()[0].roundedBox && list.Boxes()[0].color == ValueStyleColor(ThemeSlot::Hover));
+    LinearColor resting = ValueStyleColor(ThemeSlot::Hover);
+    resting.a *= ScrollThumbNormalOpacity;
+    CHECK(list.Boxes()[0].roundedBox && list.Boxes()[0].color == resting);
     CHECK(list.Boxes()[0].cornerRadius == Vec4(4, 4, 4, 4));
     // 올림·끌기: RB(Hover2, 4). 끌기를 놓으면 다시 보통이다.
     bar.OnMouseEnter(0);
@@ -130,9 +132,9 @@ TEST(UiFramework_ScrollBarPaintsStyleStatesAndThickness) {
     CHECK(list.Boxes()[0].color == ValueStyleColor(ThemeSlot::Hover2));
     CHECK(bar.OnPointerEvent({PointerEventType::Up, {4, 10}}).releaseCapture);
     REQUIRE(paint());
-    CHECK(list.Boxes()[0].color == ValueStyleColor(ThemeSlot::Hover));
+    CHECK(list.Boxes()[0].color == resting);
     // 손잡이 최소 길이는 UE MinThumbSize 35다.
-    REQUIRE(bar.SetState(0, 0.01f));
+    REQUIRE(bar.SetState(0, 0));
     REQUIRE(paint());
     CHECK(list.Boxes()[0].geometry.size.y == MinScrollThumbLength);
 }

@@ -348,12 +348,14 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
                           .makeContent = log.sink ? OutputLogPanel(log)
                                                   : HintPanel(makeLabel, OutputLogUnavailableText,
                                                               hintPadding.Value()),
-                          .icon = ui::icons::OutputLog},
+                          .icon = ui::icons::OutputLog,
+                          .menu = PanelMenuPlace::Log},
                          {.id = PartsPanelId,
                           .displayName = ToolPartsNameText,
                           .owner = ShellModuleName,
                           .makeContent = ToolPartsPanel(extensions, makeLabel, hintPadding.Value()),
-                          .icon = panel_icons::Parts}};
+                          .icon = panel_icons::Parts,
+                          .menu = PanelMenuPlace::Debug}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {

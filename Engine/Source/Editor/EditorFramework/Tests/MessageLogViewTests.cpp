@@ -1,3 +1,4 @@
+#include "../Private/MessageLog/MessageLogCategoryRow.h"
 #include "../Private/MessageLog/MessageLogMessageRow.h"
 #include "../Private/MessageLog/MessageLogView.h"
 
@@ -16,6 +17,8 @@
 #include <UiCore/KeyEvent.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -150,6 +153,10 @@ public:
         return showsEmptyText;
     }
 
+    bool AllowsClear() const noexcept override {
+        return allowsClear;
+    }
+
     bool CanOpen(usize index) const noexcept override {
         (void)index;
         return opensItself;
@@ -172,7 +179,7 @@ public:
     }
 
     // 메시지를 모두 빼고 Version을 올린다(새 compile이 목록을 줄인 것과 같다).
-    void Clear() noexcept {
+    void Clear() noexcept override {
         messages.Clear();
         ++version;
     }
@@ -182,6 +189,7 @@ public:
     bool status = false;
     bool statusToolTip = false;
     bool showsEmptyText = true;
+    bool allowsClear = false;
     // 위치를 listing이 여는가와 그 요청이다.
     bool opensItself = false;
     usize opened = 0;
@@ -348,7 +356,7 @@ TEST(MessageLogView_EmptyRegistryShowsHint) {
     CHECK(view.EmptyHint()->GetVisibility() == ui::Visibility::Visible);
     CHECK(view.EmptyHint()->GetText() == "No message logs are registered.");
     CHECK(view.List().GetVisibility() == ui::Visibility::Collapsed);
-    CHECK(view.List().StatusLabel()->GetVisibility() == ui::Visibility::Collapsed);
+    CHECK(view.List().StatusLabel()->GetVisibility() == ui::Visibility::Hidden);
 
     TestListing listing(allocator);
     AddThreeMessages(listing);
@@ -389,7 +397,7 @@ TEST(MessageLogView_SelectsCategory) {
     CHECK(view.SelectedListing() == 0);
     CHECK(view.SelectedListingObject() == &first);
     CHECK(view.List().VisibleCount() == 3);
-    CHECK(view.List().StatusLabel()->GetVisibility() == ui::Visibility::Collapsed);
+    CHECK(view.List().StatusLabel()->GetVisibility() == ui::Visibility::Hidden);
 
     // 범주 목록을 고르면(사용자 고름과 같은 선택 바뀜) 그 listing이고 상태 글이 보인다.
     REQUIRE(view.Categories()->SelectIndex(1));
@@ -473,15 +481,16 @@ TEST(MessageLogView_RowText) {
     CHECK(first->CodeLabel()->GetText() == "SPK100");
     CHECK(first->TextLabelCell()->GetText() == "first");
     CHECK(first->HasLocation());
-    CHECK(first->LocationLabel()->GetText() == "Main.spark:12:5");
+    CHECK(first->LocationLink()->GetText() == "Main.spark:12:5");
     CHECK(second->Severity() == MessageLogSeverity::Warning);
-    CHECK(second->LocationLabel()->GetText() == "Other.spark");
+    CHECK(second->LocationLink()->GetText() == "Other.spark");
     CHECK(third->Severity() == MessageLogSeverity::Info);
     CHECK(!third->HasLocation());
-    CHECK(third->LocationLabel()->GetText().IsEmpty());
-    // 위치 글은 메시지 글 오른쪽에 있다.
-    CHECK(first->LocationLabel()->GetGeometry().render.Apply({}).x >
-          first->TextLabelCell()->GetGeometry().render.Apply({}).x);
+    CHECK(third->LocationLink() == nullptr);
+    // 위치 링크는 메시지 바로 뒤에 이어진다.
+    const ui::Geometry& message = first->TextLabelCell()->GetGeometry();
+    CHECK(first->LocationLink()->GetGeometry().render.Apply({}).x ==
+          message.render.Apply({message.size.x, 0}).x + 8);
 }
 
 // 거르기 없이 listing 하나만 보이는 목록이다(머티리얼 편집기의 Stats). 비면 안내 글이 보이고, 상태
@@ -537,8 +546,7 @@ TEST(MessageLogView_SingleListingWithoutFilter) {
     app.SetRoot({});
 }
 
-// 메시지 글은 색을 정하지 않는다(고른 행의 글자색은 목록이 준다 — UiToolkit 53.16절). 위치 글은
-// 강조색이고, 고른 행에서는 흰색이다.
+// 메시지와 위치 링크는 색을 정하지 않는다(고른 행의 글자색은 목록이 준다 — UiToolkit 53.16절).
 TEST(MessageLogView_SelectedRowText) {
     SystemAllocator allocator;
     ViewBench bench(allocator);
@@ -548,22 +556,53 @@ TEST(MessageLogView_SelectedRowText) {
     REQUIRE(bench.Make());
     const MessageLogMessageRow* row = bench.Row(0);
     REQUIRE(row != nullptr);
-    const ui::ColorRef white = ui::ColorRef::FromTheme(ui::ThemeSlot::White);
     const ui::ColorRef inherited{ui::ColorSource::Foreground};
     CHECK(row->TextLabelCell()->GetColor() == inherited);
-    CHECK(row->LocationLabel()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Primary));
+    CHECK(row->LocationLink()->Label()->GetColor() == inherited);
 
     REQUIRE(bench.view->List().Messages()->SelectIndex(0));
     row = bench.Row(0);
     REQUIRE(row != nullptr);
     CHECK(row->TextLabelCell()->GetColor() == inherited);
-    CHECK(row->LocationLabel()->GetColor() == white);
+    CHECK(row->LocationLink()->Label()->GetColor() == inherited);
+}
 
-    REQUIRE(bench.view->List().Messages()->SelectIndex(1));
-    row = bench.Row(0);
-    REQUIRE(row != nullptr);
-    CHECK(row->TextLabelCell()->GetColor() == inherited);
-    CHECK(row->LocationLabel()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Primary));
+// 범주 행은 메시지 수를 보이고, CLEAR는 비울 수 있는 listing에만 있다. 메시지가 없으면 꺼진다.
+TEST(MessageLogView_ClearAndCounts) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+    CHECK(view.CategoryMessageCount(0) == 3);
+    auto* category = ui::ElementCast<MessageLogCategoryRow>(view.Categories()->ChildAt(0));
+    REQUIRE(category != nullptr);
+    CHECK(category->NameLabel()->GetText() == "Sparks (3)");
+    ui::Button* clear = view.List().ClearButton();
+    REQUIRE(clear != nullptr);
+    CHECK(clear->GetVisibility() == ui::Visibility::Collapsed);
+
+    listing.allowsClear = true;
+    ++listing.version;
+    view.Refresh();
+    REQUIRE(bench.Frame());
+    CHECK(clear->GetVisibility() == ui::Visibility::Visible);
+    CHECK(clear->IsEnabled());
+    const ui::Geometry& button = clear->GetGeometry();
+    const Vec2 center = button.render.Apply(button.size * 0.5f);
+    REQUIRE(bench.app.RoutePointer({ui::PointerEventType::Down, center}));
+    REQUIRE(bench.app.RoutePointer({ui::PointerEventType::Up, center}));
+    CHECK(listing.Count() == 0);
+    CHECK(view.List().VisibleCount() == 0);
+    CHECK(!clear->IsEnabled());
+    view.Refresh();
+    REQUIRE(bench.Frame());
+    CHECK(view.CategoryMessageCount(0) == 0);
+    category = ui::ElementCast<MessageLogCategoryRow>(view.Categories()->ChildAt(0));
+    REQUIRE(category != nullptr);
+    CHECK(category->NameLabel()->GetText() == "Sparks");
 }
 
 // Copy는 고른 메시지를 보이는 순서로 줄마다 쓴다(Ctrl+C와 같다). 고른 것이 없으면 쓰지 않는다.
@@ -628,7 +667,7 @@ TEST(MessageLogView_OpensSource) {
     // 위치 글을 누르면(놓을 때) 그 행의 원천을 연다. 줄이 없는 위치는 줄 1이다.
     const MessageLogMessageRow* second = bench.Row(1);
     REQUIRE(second != nullptr);
-    const ui::Geometry& location = second->LocationLabel()->GetGeometry();
+    const ui::Geometry& location = second->LocationLink()->GetGeometry();
     const Vec2 center = location.render.Apply(location.size * 0.5f);
     REQUIRE(bench.app.RoutePointer({ui::PointerEventType::Down, center}));
     REQUIRE(bench.app.RoutePointer({ui::PointerEventType::Up, center}));
@@ -661,7 +700,7 @@ TEST(MessageLogView_ListingOpensItself) {
     };
 
     const MessageLogMessageRow* row = bench.Row(1);
-    REQUIRE(row != nullptr && press(row->LocationLabel()->GetGeometry(), {0.5f, 0.5f}, 1));
+    REQUIRE(row != nullptr && press(row->LocationLink()->GetGeometry(), {0.5f, 0.5f}, 1));
     CHECK(listing.opens == 1 && listing.doubleClicks == 0 && listing.opened == 1);
 
     // 위치 글이 아닌 왼쪽 끝이다.
