@@ -143,7 +143,9 @@ TEST(NavSurfaceRebuild_DataWithoutSurfacesKeepsTiles) {
     AttachFixture fixture{StringView(ModifiersOnlyLayer)};
     REQUIRE(fixture.ready);
     CapturedWarnings warnings("has no tile surfaces");
-    REQUIRE(warnings.ready && !AdoptBare(fixture, data).IsNull());
+    REQUIRE(warnings.ready);
+    LogInstallScope installed(warnings.logs);
+    REQUIRE(!AdoptBare(fixture, data).IsNull());
     REQUIRE(fixture.world->BeginPlay());
     NavigationWorldSubsystem& navigation = fixture.Navigation();
     const Array<uint8> saved = TileBytes(navigation.AgentNavMesh(0));
@@ -184,6 +186,7 @@ TEST(NavSurfaceRebuild_DamagedSurfaceKeepsTile) {
     const Array<uint8> saved = TileBytes(navigation.AgentNavMesh(0));
     CapturedWarnings warnings("has a damaged surface");
     REQUIRE(warnings.ready);
+    LogInstallScope installed(warnings.logs);
     REQUIRE(!fixture.AddHole(Vec3d::Zero(), {}, FlatHole).IsNull() && SettleTiles(fixture));
     CHECK(warnings.Count() == 1u);
     CHECK(SameBytes(TileBytes(navigation.AgentNavMesh(0)), saved));
