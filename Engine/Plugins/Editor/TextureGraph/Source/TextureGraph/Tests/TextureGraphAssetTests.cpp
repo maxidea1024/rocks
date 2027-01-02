@@ -21,6 +21,8 @@ TEST(TextureGraph_RegistersAnEmptyAsset) {
     TypeRegistry types(allocator);
     ModuleRegistration registration(types, allocator);
     REQUIRE(RegisterTextureGraphTypes(registration));
+    // 저장된 그래프가 찾는 타입 id다. 모듈을 플러그인으로 옮겨도 그대로여야 열린다(10.1절 TGD8).
+    CHECK((ObjectTypeIdOf<TextureGraph>() == Guid{0x7601c49bb0e24095ull, 0x8621352bb538e0e1ull}));
     auto isAsset = types.IsA(ObjectTypeIdOf<TextureGraph>(), ObjectTypeIdOf<Asset>());
     CHECK(isAsset && isAsset.Value());
     {

@@ -34,7 +34,7 @@ UE의 Texture Graph(`Engine/Plugins/TextureGraph`)는 노드를 이어 그림을
 
 ## 3. 에셋
 
-`Runtime/TextureGraph`의 `TextureGraph`가 문서(`GraphDocument`)와 배치(`GraphDocumentLayout`)를 쥔다. 둘 다 EditorOnly라 쿠킹한 패키지에는 내용이 없다. 모듈은 에셋 타입 모듈 목록(`AssetTypeModules`)에 있다.
+모든 모듈은 엔진 플러그인 `Engine/Plugins/Editor/TextureGraph`에 있다(10장). 모듈 `TextureGraph`의 같은 이름 에셋이 문서(`GraphDocument`)와 배치(`GraphDocumentLayout`)를 쥔다. 둘 다 EditorOnly라 쿠킹한 패키지에는 내용이 없다. 켜진 플러그인의 Runtime 모듈이라 에셋 세션이 시작한다.
 
 제한: `Texture` 노드가 고른 텍스처는 문서 안의 id다. 에셋 참조가 아니므로 의존 색인이 모른다. 부르는 그래프와 머티리얼도 같다. 그 에셋을 지울 때 이 그래프는 경고에 나오지 않고, 그래프를 열면 그 노드에 "읽을 수 없다"는 표시가 뜬다.
 
@@ -154,9 +154,9 @@ Material은 머티리얼이나 머티리얼 인스턴스의 속성 하나(Base C
 
 ### 6.4 GPU 계산
 
-`TextureGraphEvaluator::Record`가 노드 하나의 그림을 만드는 계산의 목록(`TextureGraphProgram`)을 적는다. 목록은 문서를 가리키지 않아 렌더 스레드로 넘길 수 있다. `Developer/TextureGraphGpu`가 그것을 실행한다.
+`TextureGraphEvaluator::Record`가 노드 하나의 그림을 만드는 계산의 목록(`TextureGraphProgram`)을 적는다. 목록은 문서를 가리키지 않아 렌더 스레드로 넘길 수 있다. `TextureGraphGpu`가 그것을 실행한다.
 
-- 셰이더는 `Engine/Shaders/Private/TextureGraph`에 있다. `TextureGraphNode.rsf` 하나가 커널 번호(`TextureShaderKernel`)마다 다른 셰이더가 되고, 노드의 셈은 분류마다 나눈 `.rsh`에 있다.
+- 셰이더는 플러그인의 `Shaders` 폴더에 있다(가상 경로 `/Plugin/TextureGraph`). `TextureGraphNode.rsf` 하나가 커널 번호(`TextureShaderKernel`)마다 다른 셰이더가 되고, 노드의 셈은 분류마다 나눈 `.rsh`에 있다.
 - 계산은 RGBA32F로 하고, 앞 계산의 그림을 읽어 차례로 그린다. Auto Levels처럼 그림 전체를 보는 노드와 Distance처럼 여러 번 도는 노드는 계산 여럿이 된다.
 - 편집기는 `TextureGraphGpuQueue`에 맡기고 다음 프레임에 결과를 받는다. 그동안 화면은 멈추지 않고 앞 그림을 보인다. 내보내기는 끝날 때까지 기다린다.
 - 색 하나로 정해지는 결과는 맡기지 않고 바로 계산한다.
@@ -168,7 +168,7 @@ Material은 머티리얼이나 머티리얼 인스턴스의 속성 하나(Base C
 
 ## 7. 편집기
 
-`Editor/EditorTextureGraph` 모듈이다. 에셋 브라우저의 Texture 분류에서 Texture Graph를 만들고, 두 번 누르면 창이 열린다. 새 그래프에는 Output 노드 하나가 있다.
+`EditorTextureGraph` 모듈이다. 에셋 브라우저의 Texture 분류에서 Texture Graph를 만들고, 두 번 누르면 창이 열린다. 새 그래프에는 Output 노드 하나가 있다.
 
 ### 7.1 창
 
@@ -223,11 +223,12 @@ Export Textures를 누르면 출력마다 이름, 크기, 쓰임을 적은 창�
 
 | 자리 | 보는 것 |
 |---|---|
-| `Runtime/TextureGraph/Tests` | 타입 등록과 새 에셋의 빈 문서 |
-| `Developer/TextureGraphTools/Tests` | 등록과 연결 규칙, 핀 값, 노드마다의 결과, 이음매, 순서와 재경유, 문제 보고, 출력 형식, worker를 써도 같은 결과, 지문, 부르는 그래프 펴기, 머티리얼을 묻는 내용과 문제 |
+| `TextureGraph/Tests` | 타입 등록과 새 에셋의 빈 문서, 저장된 에셋이 찾는 타입 id |
+| `TextureGraphTools/Tests` | 등록과 연결 규칙, 핀 값, 노드마다의 결과, 이음매, 순서와 재경유, 문제 보고, 출력 형식, worker를 써도 같은 결과, 지문, 부르는 그래프 펴기, 머티리얼을 묻는 내용과 문제 |
 | `Developer/MaterialCompiler/Tests`, `Developer/MaterialCook/Tests` | 결과 노드의 핀 하나만 번역하기, 속성을 정하는 자리 |
 | `Editor/EditorMaterial/Tests` | 머티리얼 굽기: 속성, 함수 출력, 다시 굽기, 까닭 |
-| `Editor/EditorTextureGraph/Tests` | 만들기, 등록 되감기, 창의 탭과 명령, 바뀐 미리보기만 계산, 고정, 텍스처 노드, 내보내기의 만들기와 갱신과 거부와 되돌리기, 출력 고르기, 텍스처 읽기, 채널, 분포, 자동 갱신, 확대, 3D 미리보기 |
+| `TextureGraphGpu/Tests` | 셰이더를 모든 형식으로 컴파일하기 |
+| `EditorTextureGraph/Tests` | 만들기, 등록 되감기, 창의 탭과 명령, 바뀐 미리보기만 계산, 고정, 텍스처 노드, 내보내기의 만들기와 갱신과 거부와 되돌리기, 출력 고르기, 텍스처 읽기, 채널, 분포, 자동 갱신, 확대, 3D 미리보기 |
 
 셸 self-test(`RocksStrata`)는 새 그래프를 만들어 창을 열고 명령과 미리보기를 돌리고, 모든 노드를 GPU와 CPU로 계산해 견준 뒤 `TextureGraphWindow.ppm`을 남긴다.
 
@@ -241,7 +242,7 @@ Export Textures를 누르면 출력마다 이름, 크기, 쓰임을 적은 창�
 - **TGD9 셰이더가 있는 모듈은 `Editor` 종류다.** `TextureGraphGpu`가 `Developer`면 플러그인을 켠 Commandlet에도 들어가고, 쿠커에만 있는 셰이더 타입 때문에 게임이 쿠킹본을 열지 못한다([ShaderSystem](ShaderSystem/README.ko.md) 16.7절 SSD111).
 - **TGD10 프로젝트가 끈 플러그인은 모듈 표에서 빠진다.** 그러면 그 모듈은 시작하지 않고 타입, 셰이더, 메뉴도 없다. 모듈을 올리는 곳, 에셋 타입, 셰이더, 아이콘이 저마다 "프로젝트가 껐는가"를 묻지 않아도 된다. 빼는 일은 플러그인 공통 기반인 FL0a가 한다(10.4절). Modular 빌드는 표를 만들 때 DLL을 이미 적재하므로, 끈 플러그인의 DLL이 없거나 깨지면 에디터가 뜨지 않는 것은 그대로다.
 - **TGD11 에셋이 어느 플러그인 것인지는 공통 조회에 묻는다.** 꺼진 플러그인은 타입도 등록하지 않으므로, 타입 등록부에 물어서는 까닭을 알 수 없다. 조회와 문구는 FL0e가 만들고 에셋, 액터, 컴포넌트가 함께 쓴다(10.6절).
-- **TGD12 엔진 모듈은 이 플러그인을 모른다.** `Core`와 `Engine/Source`의 빌드 규칙과 코드에 `TextureGraph` 이름을 남기지 않는다. 예외는 self-test의 창 목록 한 줄(10.6절)과, 다른 기능이 우연히 같은 이름을 쓰는 시험(`MaterialTextureSampleGraphTests`, `BakeMaterialTextureExtractTests`)이다. 주석이 이 문서의 절을 가리키는 것은 된다.
+- **TGD12 엔진 모듈은 이 플러그인을 모른다.** `Core`와 `Engine/Source`의 빌드 규칙과 코드에 `TextureGraph` 이름을 남기지 않는다. 예외는 self-test의 창 목록 한 줄(10.6절), 플러그인 조회의 사용 예와 시험이 견본으로 적은 이름(`BuiltPlugins.h`, `PluginTypeOwnersTests`, `ShellMissingPluginsTests`), 다른 기능이 우연히 같은 이름을 쓰는 시험(`MaterialTextureSampleGraphTests`, `BakeMaterialTextureExtractTests`)이다. 주석이 이 문서의 절을 가리키는 것은 된다.
 
 ### 10.2 플러그인
 
@@ -303,6 +304,7 @@ PR 8이 `GraphView`, `MaterialCompiler`, `MaterialCook`, `EditorMaterial`, `UiCo
 | `Engine/Shaders/Private/TextureGraph` | `Shaders/`. 셰이더 안의 include와 셰이더 타입의 원문 경로를 `/Plugin/TextureGraph/…`로 바꾸고 소속을 `ShaderTypeOwner::EnginePlugin`으로 한다. `/Engine/Private/Common/ShaderPrelude.rsh`는 그대로다 |
 | `Engine/Content/Localization/en`의 세 테이블 | `Content/Localization/en`. 플러그인의 문구 key는 플러그인 이름으로 시작해야 하므로([Localization](Localization/README.ko.md) 4.3절), `TextureGraphEditor.*` 58개는 `TextureGraph.Editor.*`로, `AssetKind.TextureGraph`는 `TextureGraph.AssetKind`로 코드와 함께 바꾼다. `TextureGraphTools`의 key는 이미 `TextureGraph.`로 시작한다. 그 뒤 `text-sync`와 `text-check`를 돌린다 |
 | `Engine/Content/Editor/Icons`의 다섯 그림 | `Content/Editor/Icons`의 같은 하위 폴더. key가 그대로라 코드는 바뀌지 않는다(10.5절) |
+| `EditorFont`가 빌려 쓰는 `TextureGraphEditor/ExportTextures` 그림 | 엔진의 `FontEditor/ExportFont`로 같은 그림을 따로 둔다. 플러그인을 꺼도 글꼴 편집기의 내보내기 그림이 남는다 |
 
 `TextureGraphTools.json5`는 Localization이 PR 8 위로 다시 맞춘 커밋에서 생긴다. 그 커밋을 이동보다 먼저 합친다. `Sandbox`에는 이 플러그인의 모듈이 없다(10.2절). `TextureGraphGpu.Build.cs`의 "the Sandbox self test link it"은 사실이 아니므로 고친다. GPU와 CPU의 비교는 `RocksStrata`의 self-test가 한다.
 

@@ -72,6 +72,9 @@ public sealed class EditorTestsTarget : TargetRules
 
     public override bool CheckPublicHeaders => true;
 
+    // The texture graph shader test compiles with the worker (Docs/Design/TextureGraph.ko.md section 10.7).
+    public override IReadOnlyList<string> CompanionTargets => ["ShaderCompileWorker"];
+
     public override string TestExecutable => "EditorTests";
 }
 

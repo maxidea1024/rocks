@@ -1,5 +1,6 @@
 using Rocks.Build;
 using Rocks.Build.Cli;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 /// <summary>
@@ -17,8 +18,9 @@ internal static class RepositoryProjectFilesTests
         }
 
         string rules = Path.Combine(AppContext.BaseDirectory, "Rocks.Engine.Rules.dll");
-        IReadOnlyList<TargetRules> targets = RuleLoader.LoadAll(rules, new BuildContext(repository, Path.Combine(root, "project-files"), request.Toolchain.Platform,
-            request.Toolchain.Architecture, NativeConfiguration.Debug)).Targets;
+        LoadedRuleSet loaded = RuleLoader.LoadAll(rules, new BuildContext(repository, Path.Combine(root, "project-files"), request.Toolchain.Platform,
+            request.Toolchain.Architecture, NativeConfiguration.Debug));
+        IReadOnlyList<TargetRules> targets = loaded.Targets;
         IReadOnlyDictionary<string, (string Directory, string Name)> definitions = TargetDefinitions.Find(repository, targets);
         Check(targets.Count != 0 && targets.All(target => File.Exists(Path.Combine(definitions[target.Name].Directory, definitions[target.Name].Name + ".Target.cs"))),
             "every repository target has a definition file");
@@ -27,6 +29,9 @@ internal static class RepositoryProjectFilesTests
 
         CheckLaunchPrograms(targets);
         pass("repository test targets: the Launch test programs");
+
+        CheckEditorPluginModules(loaded, repository, request.Toolchain.Platform);
+        pass("repository targets: the texture graph plugin is in the editor and in no game");
 
         if (!OperatingSystem.IsWindows())
         {
@@ -52,6 +57,22 @@ internal static class RepositoryProjectFilesTests
             int built = modular ? target.TestPrograms.Intersect(modularPrograms).Count() : target.Modules.Intersect(programs).Count();
             int expected = target.Name == "EditorTests" ? 0 : modular ? modularPrograms.Length : programs.Length;
             Check(built == expected, $"test target {target.Name} builds {built} Launch test programs, expected {expected}");
+        }
+    }
+
+    // 텍스처 그래프 플러그인의 모듈은 에디터에는 모두 있고 게임과 서버에는 하나도 없다(Docs/Design/TextureGraph.ko.md 10.7절). 기본으로 켜진
+    // 플러그인이라 게임 타깃도 켜지만, 에디터 데이터를 요구하거나 Editor 타입이라 빠진다.
+    private static void CheckEditorPluginModules(LoadedRuleSet rules, string repository, NativePlatform platform)
+    {
+        string[] modules = ["EditorTextureGraph", "TextureGraph", "TextureGraphGpu", "TextureGraphTools"];
+        IReadOnlyList<PluginDescriptor> plugins = PluginCatalog.Discover([Path.Combine(repository, "Engine", "Plugins")]);
+        foreach ((string name, string[] expected) in new[] { ("RocksStrata", modules), ("Sandbox", []), ("SandboxServer", []) })
+        {
+            TargetRules target = rules.Targets.Single(candidate => candidate.Name == name);
+            DescriptorModuleSet set = EngineTargetPlugins.Resolve(target, rules.Modules, plugins, repository, platform, NativeConfiguration.Debug);
+            Check(set.EnabledPlugins.Any(plugin => plugin.Name == "TextureGraph"), $"target {name} enables the texture graph plugin by default");
+            string[] built = [.. set.Apply(rules.Modules, target.Modules).Select(module => module.Name).Intersect(modules).Order(StringComparer.Ordinal)];
+            Check(built.SequenceEqual(expected), $"target {name} builds the texture graph modules [{string.Join(", ", built)}]");
         }
     }
 
