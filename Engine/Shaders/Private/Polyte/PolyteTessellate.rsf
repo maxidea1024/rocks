@@ -21,6 +21,7 @@
 #include "/Engine/Private/Polyte/PolyteTessellation.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
 #include "/Engine/Private/Polyte/PolyteWindow.rsh"
+#include "/Engine/Private/Scene/HzbOcclusion.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
 
 // 어느 줄에도 들지 않는다.
@@ -442,5 +443,123 @@ void PolyteTessellateListCompute(uint3 groupId : SV_GroupID, uint groupIndex : S
     const uint place = PolyteListPlace + groupIndex;
     if (groupIndex < PolyteListCount && place < PolyteTessellate.polyteTessellationPlaces.w + limits.y) {
         polyteTessellation.Store(place * 4u, (index << PolyteMicroPatchShift) | groupIndex);
+    }
+}
+
+// ---- 통계(9.4.3절) ----
+// 완성 patch를 이번 프레임의 HZB에 견주어 보이지 않는 몫을 센다. 목록은 바꾸지 않는다.
+
+groupshared bool PolyteStatisticsHidden;
+
+// 세 점을 행의 여유만큼 늘린 상자가 HZB보다 뒤에 있는가다.
+bool IsPolytePatchHidden(PolyteDrawCluster draw, PolyteBaseTriangle base, float3 positions[3]) {
+    const uint view = draw.view * PolyteViewFloat4Count;
+    const uint viewFlags = (uint)polyteViews[view + PolyteViewForward].w;
+    const float4 sizes = polyteViews[view + PolyteViewSizes];
+    // 위치가 이미 카메라에 상대적이므로 물체와 카메라의 원점은 0이다.
+    HzbObject object;
+    object.positionHigh = float3(0.0, 0.0, 0.0);
+    object.column0 = float4(1.0, 0.0, 0.0, 0.0);
+    object.column1 = float4(0.0, 1.0, 0.0, 0.0);
+    object.column2 = float4(0.0, 0.0, 1.0, 0.0);
+    HzbCamera camera;
+    camera.translatedToClip = base.toClip;
+    camera.positionHigh = float3(0.0, 0.0, 0.0);
+    camera.positionLow = float3(0.0, 0.0, 0.0);
+    camera.projection = polyteViews[view + PolyteViewProjection].xy;
+    camera.ortho = (viewFlags & PolyteViewOrtho) != 0u;
+    camera.nearClip = (viewFlags & PolyteViewNoNearClip) == 0u;
+    camera.viewSize = int2(sizes.xy);
+    camera.hzbSize = int2(sizes.zw);
+    camera.hzbMips = (uint)polyteViews[view + PolyteViewMips].x;
+    const float pad = polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
+    const float3 lowest = min(positions[0], min(positions[1], positions[2])) - pad;
+    const float3 highest = max(positions[0], max(positions[1], positions[2])) + pad;
+    const HzbBox box = HzbProjectBox(object, camera, (lowest + highest) * 0.5, (highest - lowest) * 0.5);
+    return !base.always && !box.crossesNear &&
+           !HzbRectVisible(polyteHzb, HzbRectOf(box, camera.viewSize), camera.hzbSize, camera.hzbMips);
+}
+
+// 삼각형이 픽셀의 중심을 하나라도 덮는가다. 변에 걸친 것과 4픽셀보다 넓은 것은 덮는 것으로 본다.
+bool DoesPolyteCoverPixel(float4 clip[3], float2 viewSize) {
+    if (min(clip[0].w, min(clip[1].w, clip[2].w)) <= 0.0) {
+        return true;
+    }
+
+    float2 points[3];
+    [unroll]
+    for (uint corner = 0u; corner < 3u; ++corner) {
+        points[corner] = (clip[corner].xy / clip[corner].w * float2(0.5, -0.5) + 0.5) * viewSize - 0.5;
+    }
+
+    const int2 first = int2(ceil(min(points[0], min(points[1], points[2]))));
+    const int2 last = int2(floor(max(points[0], max(points[1], points[2]))));
+    const float2 edge01 = points[1] - points[0];
+    const float2 edge12 = points[2] - points[1];
+    const float2 edge20 = points[0] - points[2];
+    const float facing = edge01.x * edge12.y - edge01.y * edge12.x < 0.0 ? -1.0 : 1.0;
+    bool covers = any(last - first >= 4);
+    [unroll]
+    for (int pixel = 0; pixel < 16; ++pixel) {
+        const int2 place = first + int2(pixel % 4, pixel / 4);
+        const float2 from0 = float2(place) - points[0];
+        const float2 from1 = float2(place) - points[1];
+        const float2 from2 = float2(place) - points[2];
+        const float3 sides = float3(edge01.x * from0.y - edge01.y * from0.x, edge12.x * from1.y - edge12.y * from1.x,
+                                    edge20.x * from2.y - edge20.y * from2.x);
+        covers = covers || (all(place <= last) && all(sides * facing >= 0.0));
+    }
+
+    return covers;
+}
+
+[numthreads(PolyteTessellationGroupSize, 1, 1)]
+void PolyteTessellateStatisticsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    if (groupIndex == 0u) {
+        PolyteSplitCounts = uint3(0u, 0u, 0u);
+        PolyteStatisticsHidden = true;
+        const uint index = UnwrapLinearGroupId(groupId);
+        const uint patches = polyteTessellation.Load(PolyteTessellationPatches * 4u);
+        if (index < min(patches, PolyteTessellate.polyteTessellationLimits.x)) {
+            const uint offset = (PolyteTessellate.polyteTessellationPlaces.z + index * PolytePatchWords) * 4u;
+            const uint4 words = polyteTessellation.Load4(offset);
+            const uint code = polyteTessellation.Load(offset + 16u);
+            const PolyteDrawCluster draw = LoadPolyteDrawCluster((words.x >> PolyteVisibilityTriangleBits) - 1u);
+            const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+            const PolyteBaseTriangle base =
+                LoadPolyteBaseTriangle(draw, cluster, words.x, code & (PolytePatchMaxRows - 1u));
+            const PolytePatchPlaces places = PolytePlacesOf(base, words.yzw);
+            const bool hidden = IsPolytePatchHidden(draw, base, places.positions);
+            const uint3 factors = UnpackPolytePatchFactors(code);
+            const uint triangles = PolytePatchCount(factors) * PolytePatchCount(factors);
+            polyteState.InterlockedAdd(PolyteStateDicedTriangles * 4u, triangles);
+            if (hidden) {
+                polyteState.InterlockedAdd(PolyteStateHiddenPatches * 4u, 1u);
+                polyteState.InterlockedAdd(PolyteStateHiddenMicroTriangles * 4u, triangles);
+            }
+
+            PolyteSplitBase = base;
+            PolyteSplitCorners = words.yzw;
+            PolyteSplitCounts = factors;
+            PolyteStatisticsHidden = hidden;
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    const uint count = PolytePatchCount(PolyteSplitCounts);
+    if (!PolyteStatisticsHidden && groupIndex < count * count) {
+        uint3 corners;
+        [unroll]
+        for (uint corner = 0u; corner < 3u; ++corner) {
+            corners[corner] = PolyteMicroCorner(PolyteSplitCorners, PolyteSplitCounts, count, groupIndex, corner);
+        }
+
+        // 밀기 전의 자리로 센다. 밀린 높이는 머티리얼만 안다.
+        const PolytePatchPlaces places = PolytePlacesOf(PolyteSplitBase, corners);
+        const uint view = LoadPolyteDrawCluster((PolyteSplitBase.surface >> PolyteVisibilityTriangleBits) - 1u).view;
+        const float2 viewSize = polyteViews[view * PolyteViewFloat4Count + PolyteViewSizes].xy;
+        if (PolytePatchArea(corners) == 0 || !DoesPolyteCoverPixel(places.clip, viewSize)) {
+            polyteState.InterlockedAdd(PolyteStateEmptyMicroTriangles * 4u, 1u);
+        }
     }
 }

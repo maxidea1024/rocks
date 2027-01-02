@@ -14485,6 +14485,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 images.voxelClusters = statistics.culling.voxelClusters;
                 images.patches = statistics.culling.patches;
                 images.microTriangles = statistics.culling.microTriangles;
+                images.dicedTriangles = statistics.culling.dicedTriangles;
+                images.hiddenMicroTriangles = statistics.culling.hiddenMicroTriangles;
+                images.emptyMicroTriangles = statistics.culling.emptyMicroTriangles;
                 images.materialClusters = statistics.culling.materialClusters;
                 images.softwareClusters = statistics.culling.softwareClusters;
                 const render::RenderViewResult& drawn = renderer.Views()[0];
@@ -14685,6 +14688,15 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
             if (DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
                                 content, meshes, flatRun, true, true, removals, flat, skipped)) {
                 CheckPolyteSceneDisplacement(flat, ordinary, &Check);
+            }
+
+            PolyteSceneRun countedRun = run;
+            countedRun.countsHiddenTriangles = true;
+            PolyteSceneImages counted(allocator);
+            if (DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, meshes, countedRun, true, true, removals, counted,
+                                skipped)) {
+                CheckPolyteSceneDicingStatistics(counted, polyte, &Check);
             }
 
             PolyteSceneRun cutRun = run;

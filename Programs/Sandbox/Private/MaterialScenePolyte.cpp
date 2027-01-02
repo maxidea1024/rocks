@@ -11,6 +11,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/RendererGpu.h>
 #include <stdio.h>
+#include <string.h>
 
 using namespace rocks;
 
@@ -628,6 +629,7 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
         PolyteSceneHasLeaves(run.meshes) ? LeavesPixelsPerEdge : FinestPixelsPerEdge;
     settings.polyte.loadAllPages = !run.streamed;
     settings.polyte.tessellation = run.tessellation;
+    settings.polyte.dicingStatistics = run.countsHiddenTriangles;
     if (run.cutMicroTriangles != 0) {
         settings.polyte.maxMicroTriangles = run.cutMicroTriangles;
     }
@@ -1300,6 +1302,29 @@ void CheckPolyteSceneRefit(const PolyteSceneImages& cut, const PolyteSceneImages
     check(cut.patches == 0, "scene PY nothing was split before the camera moved at once");
     check(covered != 0 && lost <= covered * MaxRefitLostRatio,
           "scene PY a full displacement list is split again without losing surfaces");
+}
+
+void CheckPolyteSceneDicingStatistics(const PolyteSceneImages& counted,
+                                      const PolyteSceneImages& reference,
+                                      PolyteSceneCheck check) noexcept {
+    const auto same = [](const Array<uint8>& left, const Array<uint8>& right) noexcept {
+        return !left.IsEmpty() && left.Size() == right.Size() &&
+               memcmp(left.Data(), right.Data(), left.Size()) == 0;
+    };
+    check(same(counted.gbufferA, reference.gbufferA) &&
+              same(counted.gbufferB, reference.gbufferB) &&
+              same(counted.sceneColor, reference.sceneColor),
+          "scene PY counting hidden triangles does not change the image");
+    printf("    scene PY displaced triangles: %u seen, %u hidden, %u without a pixel\n",
+           counted.dicedTriangles, counted.hiddenMicroTriangles, counted.emptyMicroTriangles);
+    check(reference.dicedTriangles == 0 && counted.dicedTriangles != 0 &&
+              counted.dicedTriangles <= counted.microTriangles,
+          "scene PY counts the displaced triangles of the first pass only when asked");
+    // 구의 뒤쪽은 앞쪽에 가려지고, 위쪽은 보인다.
+    check(counted.hiddenMicroTriangles != 0 &&
+              uint64{counted.hiddenMicroTriangles} + counted.emptyMicroTriangles <
+                  counted.dicedTriangles,
+          "scene PY finds both hidden and visible displaced triangles");
 }
 
 void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,

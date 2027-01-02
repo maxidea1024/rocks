@@ -26,6 +26,13 @@
 
 namespace rocks::render {
 
+struct PolyteTessellationReplay {
+    PolyteTessellateParameters parameters;
+    PolyteTessellateConstants constants;
+    // 완성 patch마다 group 하나인 인자다.
+    GraphBuffer dispatch;
+};
+
 namespace polyte_tessellate {
 
 namespace layout = polyte_layout;
@@ -38,6 +45,7 @@ TraceScopeName SplitPassName("Renderer.PolyteTessellateSplit");
 TraceScopeName RefitRowsPassName("Renderer.PolyteTessellateRefitRows");
 TraceScopeName RowsPassName("Renderer.PolyteTessellateRows");
 TraceScopeName ListPassName("Renderer.PolyteTessellateList");
+TraceScopeName StatisticsPassName("Renderer.PolyteTessellateStatistics");
 
 // 0으로 나누지 않게 하는 두 픽셀 한계의 아래 한계다.
 constexpr float SmallestDicedPixels = 0.01f;
@@ -164,7 +172,8 @@ Result<void> PolyteTessellateGpu::Open(ShaderSet& shaders) noexcept {
                                 {&PolyteTessellateSplitComputeType, &opened.split},
                                 {&PolyteTessellateRefitRowsComputeType, &opened.refitRows},
                                 {&PolyteTessellateRowsComputeType, &opened.rows},
-                                {&PolyteTessellateListComputeType, &opened.list}};
+                                {&PolyteTessellateListComputeType, &opened.list},
+                                {&PolyteTessellateStatisticsComputeType, &opened.statistics}};
     for (const Request& request : requests) {
         auto pass =
             post_pass::OpenPass(*allocator_, shaders, *request.type, 0,
@@ -361,8 +370,45 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
         return Out::Failure(status.Error());
     }
 
-    return Out::Success(
-        PolyteTessellationOutput{tessellation.Value(), draws.Value(), displacement.Value()});
+    PolyteTessellationOutput out{tessellation.Value(), draws.Value(), displacement.Value()};
+    if (settings.dicingStatistics) {
+        auto replay = graph.Arena().TryNew<PolyteTessellationReplay>();
+        if (!replay) {
+            return Out::Failure(replay.Error());
+        }
+
+        PolyteTessellationReplay& kept = *replay.Value();
+        kept.parameters = *read;
+        kept.parameters.polyteStateRead = {};
+        kept.parameters.polyteState = counted->polyteState;
+        // 목록을 만든 마지막 dispatch의 인자와 한도가 그대로다.
+        kept.constants = constants;
+        kept.dispatch = dispatch.Value();
+        out.replay = &kept;
+    }
+
+    return Out::Success(out);
+}
+
+Result<void> PolyteTessellateGpu::AddStatistics(const SceneGpuFrame& frame,
+                                                const PolyteTessellationOutput& pieces,
+                                                GraphTextureView hzb) const noexcept {
+    if (pieces.replay == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto* parameters = frame.graph.AllocateParameters<PolyteTessellateParameters>();
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    *parameters = pieces.replay->parameters;
+    parameters->polyteHzb.view = hzb;
+    return engine_compute::AddDispatch(frame.graph, frame.cache, frame.shaders,
+                                       shaders_.statistics.entry, *shaders_.statistics.map,
+                                       parameters, pieces.replay->constants, ComputeGroupCount{},
+                                       polyte_tessellate::StatisticsPassName,
+                                       engine_compute::IndirectGroups{pieces.replay->dispatch, 0});
 }
 
 } // namespace rocks::render

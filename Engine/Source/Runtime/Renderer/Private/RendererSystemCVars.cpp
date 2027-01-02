@@ -254,6 +254,14 @@ constinit CVar<int32> PolyteMaxMicroTrianglesVar =
               "this size; surfaces that need more are split coarser.")
         .Range(1024, 1 << 28);
 
+constinit CVar<int32> PolyteDicingStatisticsVar =
+    cvar::Var("render.polyte.dicing_statistics", 0)
+        .Help(
+            "Count how many of the triangles that displacement makes are hidden by other surfaces "
+            "or cover no pixel, and report it in the Polyte view modes and the trace counters "
+            "polyte.dicing.*. It costs GPU time and does not change the image.")
+        .Range(0, 1);
+
 constinit CVar<int32> PipelineHitchThresholdVar =
     cvar::Var("render.pipeline.hitch_threshold_ms", 20)
         .Help("Warn when creating a pipeline blocks the render lane for at least this many "
@@ -929,6 +937,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.polyte.maxPatches = static_cast<uint32>(cvars::PolyteMaxPatchesVar.Get());
     settings.polyte.maxMicroTriangles =
         static_cast<uint32>(cvars::PolyteMaxMicroTrianglesVar.Get());
+    settings.polyte.dicingStatistics = cvars::PolyteDicingStatisticsVar.Get() != 0;
     settings.distanceFields.enabled = cvars::DistanceFieldsEnabledVar.Get() != 0;
     settings.distanceFields.keepScene = cvars::DistanceFieldsKeepSceneVar.Get() != 0;
     settings.distanceFields.atlasMaxDepth =

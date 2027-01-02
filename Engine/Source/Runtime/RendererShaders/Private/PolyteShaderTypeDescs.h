@@ -234,6 +234,9 @@ inline constexpr shader::ShaderTypeDesc TessellateRowsComputeDesc =
 inline constexpr shader::ShaderTypeDesc TessellateListComputeDesc =
     MakeComputeType(PolyteTessellateListComputeType, "/Engine/Private/Polyte/PolyteTessellate.rsf",
                     TessellateLayouts);
+inline constexpr shader::ShaderTypeDesc TessellateStatisticsComputeDesc =
+    MakeComputeType(PolyteTessellateStatisticsComputeType,
+                    "/Engine/Private/Polyte/PolyteTessellate.rsf", TessellateLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
     MakeShadowDepthType(PolyteShadowDepthVertexType, shader::ShaderStageVertex);
 inline constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =

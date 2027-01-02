@@ -89,6 +89,8 @@ struct PolyteViewInputs {
 struct PolyteViewOutput {
     PolyteCullOutput culled;
     PolyteVisibilityTarget visibility;
+    // Main이 나눈 변위 표면이다.
+    PolyteTessellationOutput displaced;
 
     bool IsEmpty() const noexcept {
         return culled.IsEmpty();
@@ -176,7 +178,7 @@ public:
 private:
     Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
                            const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
-                           bool clearDepth) noexcept;
+                           bool clearDepth, PolyteTessellationOutput& displacedOut) noexcept;
     Result<void> AddCounters(const SceneGpuFrame& frame) noexcept;
 
     PolyteCullGpu culling_;

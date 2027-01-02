@@ -115,6 +115,7 @@ view나 목록 묶음에 변위 bin이 하나라도 있을 때만 `PolyteTessell
 |---|---|---|
 | `render.polyte.tessellation` | true | 끄면 변위 머티리얼도 변위 없이 그린다. 밀기만 하는 머티리얼은 보통 래스터로 간다(9.4.2절) |
 | `render.polyte.dicing_rate` | 2 | 작은 삼각형 변의 목표 길이. `render.polyte.max_pixels_per_edge`의 배수다(UE `r.Nanite.DicingRate`) |
+| `render.polyte.dicing_statistics` | 0 | 보이지 않는 작은 삼각형을 센다(9.4.3절) |
 | `render.polyte.max_patches` | 1048576 | 완성 patch와 나눌 patch 목록 각각의 상한 |
 | `render.polyte.max_micro_triangles` | 8388608 | 작은 삼각형 목록의 상한 |
 
@@ -162,6 +163,21 @@ fade가 끝난 거리의 표면은 밀리지 않고 나눌 것도 없다. 그런
 - voxel cluster는 밀지 않으므로 이 판정을 하지 않는다(10.6.4절).
 - Radia 카드는 변위를 그리지 않으므로 표를 주지 않는다.
 - 변위의 길이가 0인 섹션(`magnitude`가 0)은 거리와 상관없이 밀지 않으므로, 표에 처음부터 보통 섹션으로 적는다. WPO나 마스크를 함께 쓰면 적지 않는다.
+
+### 9.4.3 보이지 않는 몫 세기
+
+`render.polyte.dicing_statistics`(기본 0)를 켜면 나눈 작은 삼각형 가운데 그려도 화면에 남지 않는 몫을 센다. 그림은 바뀌지 않고, 목록도 바꾸지 않는다. UE는 나누는 단계마다 patch를 HZB에 견주어 버리는데(`NaniteSplit.usf`) Rocks는 cluster까지만 견준다. patch까지 견줄 값이 있는지, compute 래스터(13장)가 줄일 것이 무엇인지를 이 수로 정한다.
+
+CS `PolyteTessellateStatistics`가 Post의 래스터 뒤에 Main의 완성 patch를 하나씩 본다. 견주는 깊이는 Main이 그린 뒤에 만든 이번 프레임의 HZB다. 그래서 가려진 몫은 지난 프레임의 HZB로 실제로 버릴 수 있는 몫보다 조금 클 수 있다. Post가 없는 view(가림을 보지 않는 view)에서는 세지 않는다.
+
+| 카운터(기록 이름) | 세는 것 |
+|---|---|
+| `polyte.dicing.patches` | 나눈 patch. 통계를 꺼도 남는 수이고 Main과 Post 가운데 큰 값이다 |
+| `polyte.dicing.triangles` | Main이 나눈 작은 삼각형 |
+| `polyte.dicing.hidden_patches`, `.hidden_triangles` | 세 꼭짓점을 행의 여유(WPO와 변위가 옮기는 길이)만큼 늘린 상자가 HZB보다 뒤에 있는 patch와, 그 작은 삼각형 |
+| `polyte.dicing.empty_triangles` | 가려지지 않은 patch의 작은 삼각형 가운데 픽셀의 중심을 하나도 덮지 않는 것. 밀기 전의 자리로 세므로 어림값이다 |
+
+같은 수가 Polyte 시각화의 글자에도 나온다.
 
 ## 9.5 경계 상자
 
@@ -273,6 +289,7 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 - Newton 역변환(CPU와 셰이더): 임의의 삼각형과 법선에서 `b`와 `t`가 되돌아온다.
 - 컴파일러: 핀이 비었거나 기능이 꺼지면 함수와 매크로가 없다. 켜지면 `Polyte` 판의 래스터, velocity, 그림자, 목록 셰이더가 있다. 다른 정점 입력의 셰이더는 원문이 그대로다.
 - 다시 나누기(9.4.1절): CPU 시험 `Renderer_PolyteTessellationRefitFits`는 배율 0.5에서 한 토막보다 긴 변의 작은 삼각형이 늘 절반 아래로 주는지 본다. probe는 셰이더의 배율이 CPU와 같은지 본다. 장면 PY는 page가 모두 올라올 때까지 물체를 카메라 뒤에 두었다가 대조하는 프레임에 처음 나타나게 하고(먼저 보이면 CPU가 배율을 낮춘다), 작은 삼각형의 상한을 필요한 수의 절반으로 둔다. 그 프레임에 잃은 픽셀이 2%를 넘지 않아야 한다.
+- 보이지 않는 몫 세기(9.4.3절): 장면 PY의 변위 그림을 통계를 켜고 한 번 더 그린다. 그림이 byte로 같고, 가려진 것과 보이는 것이 모두 있으며, 끄면 0인지 본다.
 - 장면 PY의 변위 그림: 성긴 구(위도 16칸, 경도 32칸)의 위 반구를 변위 머티리얼로 그린다. 비교할 보통 메시는 같은 구의 삼각형마다 변을 여덟 토막 내고 9.2절의 식대로 CPU에서 민 것이다(`PolyteTestShape::MakeDisplaced`). 셰이더와 나누는 방법이 다르므로 변위 식, 나누기, 역변환을 모두 따로 확인한다.
   - 왼쪽 구는 마스크와 식으로 만든 높이(`M_PolyteDisplaced`), 오른쪽 구는 뒤집힌 변환, WPO, 텍스처 높이(`M_PolyteDisplacedTexture`)다. 높이는 극과 적도에서 중립이라 밀지 않는 아래 반구와 붙는다.
   - 서 있는 그림, 움직이는 그림(GBuffer와 다층 저장), 그림자, 편집(custom depth, 집기, 선택)을 대조한다. 가장자리 픽셀의 한도가 구멍도 잡는다.
