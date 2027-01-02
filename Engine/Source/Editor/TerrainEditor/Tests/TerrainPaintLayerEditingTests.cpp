@@ -24,6 +24,7 @@
 #include <TestSupport/Test.h>
 
 #include "../Private/Layers/TerrainLayerInfoAssets.h"
+#include "../Private/Layers/TerrainLayerInfoKind.h"
 #include "../Private/Layers/TerrainLayerInfoNames.h"
 #include "../Private/Layers/TerrainPaintLayerEditing.h"
 #include "../Private/Tools/TerrainLayerInfoFolder.h"
@@ -137,6 +138,28 @@ TEST(TerrainPaintLayers_CreateAndFindInfo) {
     CHECK(assets.IsNamed(FixedId(MainLevelId), "Moss").Error() == ErrorCode::InvalidArgument);
     CHECK(assets.IsNamed(LayersOtherMaterialId, "Moss").Error() == ErrorCode::NotFound);
     CHECK(!assets.Create("Moss", "/Engine/Layers"));
+}
+
+// 만들기 메뉴에서 만든 것은 지은 에셋 이름이 layer 이름이다. 차 있는 경로는 다음 이름이다.
+TEST(TerrainPaintLayers_KindNamesLayerAfterAsset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LayersScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    const editor::AssetCreateArgs args{.path = "/Game/Layers/Moss"};
+    auto first = TerrainLayerInfoKind::Create(scene.Session(), nullptr, args);
+    auto second = TerrainLayerInfoKind::Create(scene.Session(), nullptr, args);
+    REQUIRE(first && second);
+    CHECK(scene.PathOf(first.Value()) == "/Game/Layers/Moss");
+    CHECK(!(first.Value() == second.Value()));
+    REQUIRE(scene.WithInfo(first.Value(), [&](TerrainLayerInfo& info) noexcept {
+        CHECK(info.layerName == scene.Layer("Moss"));
+        CHECK(info.blendMethod == TerrainSettings(env.allocator).targetLayerDefaultBlendMethod);
+    }));
+    const auto taken = TerrainLayerInfoKind::Create(
+        scene.Session(), nullptr,
+        {.path = "/Game/Layers/Moss", .choice = editor::AssetNameChoice::Exact});
+    CHECK(taken.Error() == ErrorCode::AlreadyExists);
 }
 
 // 프로젝트의 기본 layer info가 있으면 그 사본이고, 쓸 수 없으면 Warning을 남기고 새 에셋이다.

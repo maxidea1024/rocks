@@ -1,5 +1,6 @@
 #include "ShellLevels.h"
 
+#include <EditorFramework/Shell/AssetCreateSections.h>
 #include "ShellLevelConfig.h"
 #include "ShellMissingPlugins.h"
 #include "ShellTryout.h"
@@ -243,11 +244,13 @@ Result<void> ShellLevels::RegisterKind(AssetKindRegistry& kinds) noexcept {
          .displayName = Text(LevelKindText),
          .icon = ui::VectorImageKey::FromPath("AssetBrowser/Level"),
          .tint = ui::ThemeSlot::AccentOrange,
-         .categories = AssetCategoryBit(AssetCategory::Basic),
+         .categories =
+             AssetCategoryBit(AssetCategory::Basic) | AssetCategoryBit(AssetCategory::World),
          .open =
              AssetOpener::CreateLambda([self](AssetId id) noexcept { return self->OpenLevel(id); }),
          .create = AssetCreator::CreateLambda(
              [self](const AssetCreateArgs& args) noexcept { return self->CreateLevel(args); }),
+         .createSection = Text(asset_create_sections::World),
          .lease = {}});
     if (!token) {
         return Result<void>::Failure(token.Error());

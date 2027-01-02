@@ -883,20 +883,34 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
         }
 
         const AssetId id = owner.Value();
-        if (init.IsBound()) {
-            ObjectRegistry& registry = set.Registry();
-            auto representative =
-                registry.FindChild(registry.OwnerAccess(), made.Value(), StringView());
-            if (!representative) {
-                return Result<void>::Failure(representative.Error());
-            }
+        ObjectRegistry& registry = set.Registry();
+        auto representative =
+            registry.FindChild(registry.OwnerAccess(), made.Value(), StringView());
+        if (!representative) {
+            return Result<void>::Failure(representative.Error());
+        }
 
+        if (init.IsBound()) {
             if (auto filled = init.Execute({id, representative.Value(), set, &report.diagnostic});
                 !filled) {
                 Log::Error(LogEditorBackend, "The new asset '{Path}' could not be filled ({Error})",
                            candidate.Value().Text(), ErrorCodeName(filled.Error()));
                 return filled;
             }
+        }
+
+        // 타입이 처음 내용을 정한다(asset-new와 같은 차례).
+        Result<void> finished =
+            set.RebuildSource(representative.Value(), id, {}, AssetSourceRebuildCause::New,
+                              ObjectHandle{}, &report.warnings, &report.diagnostic);
+        if (finished) {
+            finished = set.NormalizeSettings(representative.Value(), id, {});
+        }
+
+        if (!finished) {
+            Log::Error(LogEditorBackend, "The new asset '{Path}' could not be prepared ({Error})",
+                       candidate.Value().Text(), ErrorCodeName(finished.Error()));
+            return finished;
         }
 
         if (auto saved = set.Save(id, scope.Value().Lock(), EditorSaveOptions{}, &report.warnings,

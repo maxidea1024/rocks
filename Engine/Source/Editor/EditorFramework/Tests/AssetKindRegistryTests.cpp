@@ -663,7 +663,8 @@ TEST(ShellAssetKinds_CreatableRows) {
         "MaterialAggregate",    "ParameterCollection",   "SubsurfaceProfile",  "SpecularProfile",
         "ToonProfile",          "RuntimeVirtualTexture", "TouchControlsAsset", "PhysicalMaterial",
         "PhysicalMaterialMask", "TerrainGrassType",      "WorldLayerAsset",    "HlodLayerAsset",
-        "InputIconSet",         "RichTextStyleSheet",    "AbilityInputMap",    "AbilityKit"};
+        "InputIconSet",         "RichTextStyleSheet",    "AbilityInputMap",    "AbilityKit",
+        "ColorCurveAtlas",      "BlackboardData",        "PoseRetarget"};
     usize creatable = 0;
     for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
         bool listed = false;
@@ -673,6 +674,8 @@ TEST(ShellAssetKinds_CreatableRows) {
 
         creatable += row.create ? 1 : 0;
         CHECK(row.create == listed);
+        // 클래스를 먼저 고르는 것은 능력 정의뿐이다.
+        CHECK((row.classPick != nullptr) == (row.toolName == "AbilityDefinition"));
     }
 
     CHECK(creatable == sizeof(expected) / sizeof(expected[0]));

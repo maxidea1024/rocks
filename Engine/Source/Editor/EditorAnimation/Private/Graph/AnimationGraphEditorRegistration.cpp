@@ -177,7 +177,8 @@ Result<void> AnimationGraphEditorRegistration::RegisterKind(const Shell& shell,
          .displayName = Text(KindText),
          .defaultName = NewAnimationGraphName,
          .icon = KindIcon,
-         .categories = AssetCategoryBit(AssetCategory::Animation),
+         .categories =
+             AssetCategoryBit(AssetCategory::Basic) | AssetCategoryBit(AssetCategory::Animation),
          .begin = AssetCreationStarter::CreateLambda(
              [this, services](const AssetCreationStart& start) noexcept {
                  BeginSkeletonAssetCreate(services, start,

@@ -322,14 +322,15 @@ public:
     // 쓰기 구간 안·저장 전에 한 번 불린다(비어 있으면 대표 객체는 타입 기본값 그대로). 이 첫 저장은
     // 저장 전 hook을 지나지 않는다(AssetEditing 밖 — 5.4절). 성공하면 report.path·id가 만든
     // 에셋이고 Create 단계 하나를 남긴다(되돌리기 = 휴지통 삭제, 다시 하기 = 되살리기 — 복제와
-    // 같다). init이나 저장이 실패하면 새 패키지를 집합에서 닫는다(저장 전이라 파일·색인에 남지
-    // 않는다).
+    // 같다). init 다음에 타입 hook의 원본 재구성(까닭 New)과 설정 정규화를 부른다(asset-new와
+    // 같다 — Docs/Design/RocksStrata 33.12절 16). init이나 hook이나 저장이 실패하면 새 패키지를
+    // 집합에서 닫는다(저장 전이라 파일·색인에 남지 않는다).
     //
     // choice가 Exact면 path 그대로 만든다. 차 있으면 AlreadyExists(진단 DuplicatePath)다.
     //
     // 오류: 열리지 않음·type 0·대상 마운트가 `/Game`이 아님 InvalidArgument(진단 None), 경로 규칙
     // InvalidPath, MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·EditorPackageSet::
-    // Create·init·저장의 오류(진단은 report.diagnostic — init은 args.failure에 남긴다).
+    // Create·init·hook·저장의 오류(진단은 report.diagnostic — init은 args.failure에 남긴다).
     //
     // 사용 예:
     //   const auto init = AssetCreateInitializer::CreateLambda(
