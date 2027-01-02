@@ -4,6 +4,7 @@
 #include <AnimationTools/ClipImportEvent.h>
 #include <AnimationTools/CompositionImportBlend.h>
 #include <AnimationTools/CompositionImportSection.h>
+#include <AnimationTools/CompositionImportSubstitution.h>
 #include <AnimationTools/CompositionImportTrack.h>
 #include <Core/Containers/Span.h>
 #include <Object/AssetId.h>
@@ -26,7 +27,12 @@ namespace rocks {
 struct AnimationCompositionImportSpec {
     // 참조할 스켈레톤이다(필수).
     AssetId skeleton{};
-    // 슬롯 트랙과 섹션이다(하나 이상). 섹션은 서비스가 시작 시간 순으로 정렬한다.
+    // 구성을 가져올 컴포지션이다(21.9절). 비어 있지 않으면 출력은 파생 컴포지션이 되고, 아래에서는
+    // substitutions만 쓴다. 나머지는 모두 부모의 것이라 출력에 적지 않는다.
+    AssetId parent{};
+    // 부모의 클립 대신 쓸 클립이다. parent가 비어 있으면 쓰지 않는다.
+    Span<const CompositionImportSubstitution> substitutions{};
+    // 슬롯 트랙과 섹션이다(독립 컴포지션이면 하나 이상). 섹션은 서비스가 시작 시간 순으로 정렬한다.
     Span<const CompositionImportTrack> tracks{};
     Span<const CompositionImportSection> sections{};
     Span<const ClipImportCurve> curves{};

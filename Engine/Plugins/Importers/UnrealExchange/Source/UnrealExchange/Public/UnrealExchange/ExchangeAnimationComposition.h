@@ -43,10 +43,17 @@ public:
     // 섹션 → 커브 → 이벤트 → 재생 설정. replaceSettingsOnReimport는 참이다. 한 객체에 한 번만
     // 부른다.
     //
+    // ParentAsset이 references에 있으면 파생 컴포지션의 명세를 만든다(21.9절): 스켈레톤, 부모, 바꿀
+    // 클립. 트랙, 섹션, 이벤트, 커브는 UE가 부모에서 복사한 사본이라 넣지 않는다. UE가 복사하지
+    // 않는 설정(블렌드의 mode와 boneProfile, autoBlendOut, timeStretchCurve)은 명세에 남긴다.
+    // 서비스는 쓰지 않고, 부르는 쪽이 부모와 견준다. 부모가 references에 없으면 독립 컴포지션의
+    // 명세다.
+    //
     // 경고(UnsupportedSetting, detail = 표 행 번호): 번역의 경고, 메타데이터가 있거나 없는 섹션을
     // 가리켜 연결을 끊은 섹션마다 CompositeSections(key = 섹션 이름), 커브 없는 Custom 블렌드를
     // Linear로 바꿈 BlendIn·BlendOut, 다른 스켈레톤의 블렌드 프로필을 비움
-    // BlendProfileIn·BlendProfileOut.
+    // BlendProfileIn·BlendProfileOut, 옮겨지지 않은 클립을 가리켜 뺀 바꾸기마다
+    // AssetMappingTable(key = 그 클립의 경로).
     //
     // 오류(failure.code·detail — 세그먼트 번호는 모든 트랙을 이어 센다): 호출 계약(asset·registry
     // 없음, AnimMontage가 아님, 두 번 부름) InvalidSource / InvalidArgument, 덤프 형식
@@ -82,6 +89,7 @@ private:
     Array<ClipImportCurve> curves_;
     Array<ClipImportEvent> events_;
     Array<StringView> eventTracks_;
+    Array<CompositionImportSubstitution> substitutions_;
     Array<ExchangeSettingWarning> warnings_;
     AnimationCompositionImportSpec spec_;
 };

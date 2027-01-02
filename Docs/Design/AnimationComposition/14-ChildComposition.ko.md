@@ -158,7 +158,7 @@ UE의 배치와 흐름을 따른다.
 | ACM11d1 | 필드, 합치는 계산, 검증 규칙, Build 의존과 태그, 쿠킹 |
 | ACM11d2 | 합친 내용을 읽는 도구: 리타깃, 저장할 때의 물음 |
 | ACM11d3 | 편집기: 만들기, 창, 바꾸기와 되돌리기, 떼기 |
-| ACM11d4 | UnrealExchange: 플러그인이 `ParentAsset`과 `AssetMappingTable`을 내보내고 임포터가 파생 컴포지션을 만든다. UE가 복사하지 않는 설정이 부모와 다르면 경고한다 |
+| ACM11d4 | UnrealExchange: 임포터가 UE의 `ParentAsset`과 `AssetMappingTable`로 파생 컴포지션을 만든다. UE가 복사하지 않는 설정이 부모와 다르면 경고한다([UnrealExchange 21.9절](../UnrealExchange/21-AnimationComposition.ko.md)) |
 
 ## 14.8 시험
 
