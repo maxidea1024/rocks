@@ -15,16 +15,8 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName VoxelizeTerrainPassName("Renderer.VoxelizeTerrain");
-// 쓰기 자원 이름(VoxelizeTerrainParameters 멤버 — HLSL 이름)이다.
-constexpr char VoxelizeTerrainAtlasName[] = "voxelBrickAtlas";
 // group 한 변의 스레드 수(셰이더 numthreads — 스레드마다 LOD 칸 하나)다.
 constexpr uint32 VoxelizeTerrainGroupSide = 8;
-
-graphics::PipelineBindingNames VoxelizeTerrainBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = VoxelizeTerrainAtlasName;
-    return names;
-}
 
 // 조각 하나의 dispatch다.
 struct VoxelizeTerrainCommand {
@@ -48,7 +40,9 @@ void ExecuteVoxelizeTerrain(GraphPassContext& pass, const VoxelizeTerrainRecord&
     for (usize index = 0; index < record.commandCount; ++index) {
         const VoxelizeTerrainCommand& command = record.commands[index];
         const bool bound =
-            commands.SetDrawConstants(graphics::DrawConstantBytes(command.constants)).IsOk() &&
+            record.resourceMap
+                ->SetDrawConstants(commands, graphics::DrawConstantBytes(command.constants))
+                .IsOk() &&
             pass.SetParameters(*record.resourceMap, command.parameters).IsOk();
         if (!bound) {
             if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
@@ -107,10 +101,9 @@ Result<void> OpenVoxelizeTerrain(Allocator& allocator, ShaderSet& shaders,
     }
 
     const char* reason = nullptr;
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
-    auto resourceMap = ShaderResourceMap::Build(
-        allocator, shader::ShaderParameterLayoutOf<VoxelizeTerrainParameters>(), stages,
-        VoxelizeTerrainBindingNames(), &reason);
+    auto resourceMap = ShaderResourceMap::BuildCompute(
+        allocator, shader::ShaderParameterLayoutOf<VoxelizeTerrainParameters>(),
+        shaders.BindingLayout(entry.Value()), &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer voxel {Type} resource map failed: {Reason}", type.name,
                    reason != nullptr ? reason : "no reason");
@@ -144,8 +137,6 @@ Result<void> AddVoxelizeTerrainPass(RenderGraph& graph, PipelineCache& cache, Sh
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entry;
-    request.state.bindings = VoxelizeTerrainBindingNames();
-    request.state.drawConstantBytes = sizeof(VoxelizeTerrainConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,

@@ -1,5 +1,6 @@
 #include <Renderer/VirtualShadowCoarsePages.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
@@ -39,12 +40,22 @@ bool AllOutside(const HalfSpace& side, Span<const Vec4d> points) noexcept {
 } // namespace virtual_shadow_coarse_pages
 
 bool HasVirtualShadowCoarsePages(const VirtualShadowMap& map) noexcept {
-    return !map.clipmap || map.level >= VirtualShadowFirstCoarseLevel || map.stepsLeft == 0;
+    return !map.clipmap || map.stepsLeft == 0 ||
+           (map.level >= VirtualShadowFirstCoarseLevel &&
+            map.level <= VirtualShadowLastCoarseLevel);
+}
+
+IntVec2 VirtualShadowPagesAround(const VirtualShadowProjection& projection,
+                                 const Vec3d& camera) noexcept {
+    // 페이지의 가운데끼리 견주므로 반 칸을 뺀다.
+    const Vec2d texel = VirtualShadowTexelOf(VirtualShadowClipOf(projection, camera));
+    return IntVec2(
+        math::FloorToInt32(texel.x / virtual_shadow_layout::VirtualShadowPageTexels - 0.5),
+        math::FloorToInt32(texel.y / virtual_shadow_layout::VirtualShadowPageTexels - 0.5));
 }
 
 bool CullsByVirtualShadowMask(const VirtualShadowMap& map) noexcept {
-    return map.mask != virtual_shadow_layout::VirtualShadowNone &&
-           !HasVirtualShadowCoarsePages(map);
+    return map.mask != virtual_shadow_layout::VirtualShadowNone && map.stepsLeft != 0;
 }
 
 bool ViewSeesVirtualShadowMap(const RenderView& view, const VirtualShadowMap& map) noexcept {
@@ -97,10 +108,10 @@ bool ViewSeesVirtualShadowMap(const RenderView& view, const VirtualShadowMap& ma
 }
 
 Result<void> AppendVirtualShadowCoarseMarks(const VirtualShadowMapList& maps, uint32 number,
-                                            const RenderView& view, uint32 poolPages,
+                                            const RenderView& view,
                                             Array<VirtualShadowPageMark>& marks) noexcept {
+    constexpr int32 LastPage = static_cast<int32>(virtual_shadow_layout::VirtualShadowMapPages) - 1;
     const Span<const VirtualShadowMap> list = maps.Maps();
-    const uint32 half = poolPages < VirtualShadowWideCoarsePoolPages ? 1 : 2;
     for (uint32 index = 0; index < list.Size(); ++index) {
         const VirtualShadowMap& map = list[index];
         if (map.idle) {
@@ -114,10 +125,12 @@ Result<void> AppendVirtualShadowCoarseMarks(const VirtualShadowMapList& maps, ui
                 continue;
             }
 
-            mark.firstX = virtual_shadow_layout::VirtualShadowMapPages / 2 - half;
-            mark.lastX = virtual_shadow_layout::VirtualShadowMapPages / 2 + half - 1;
-            mark.firstY = mark.firstX;
-            mark.lastY = mark.lastX;
+            // 맵의 중심은 페이지 32개씩 움직이므로 카메라는 맵의 가운데에 있지 않다.
+            const IntVec2 first = VirtualShadowPagesAround(map.projection, view.cameraLocation);
+            mark.firstX = static_cast<uint32>(math::Clamp(first.x, 0, LastPage));
+            mark.firstY = static_cast<uint32>(math::Clamp(first.y, 0, LastPage));
+            mark.lastX = static_cast<uint32>(math::Clamp(first.x + 1, 0, LastPage));
+            mark.lastY = static_cast<uint32>(math::Clamp(first.y + 1, 0, LastPage));
         } else {
             if (!ViewSeesVirtualShadowMap(view, map)) {
                 continue;

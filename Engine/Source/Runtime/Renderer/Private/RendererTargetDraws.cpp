@@ -502,7 +502,7 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
         renderer_->Materials().Find(request.material)->traits;
     const bool isUi = traits.domain == MaterialDomain::UserInterface;
     GraphPassAccesses accesses(graph);
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     const char* step = "frame arena";
     auto draw = BuildMaterialDraw(device, *frame.handles, graph, *frame.importedTextures, declared,
                                   accesses, material, shaders, step);

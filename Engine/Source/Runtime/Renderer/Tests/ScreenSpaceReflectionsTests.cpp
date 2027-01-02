@@ -172,6 +172,30 @@ TEST(ScreenSpaceReflections_SetupValues) {
     CHECK(Near(render::ToShader(high).parameters.w, 1.0f));
 }
 
+// 상수의 비트는 velocity 없음(1)과 물 픽셀만(2 — 수면 pass)이다. 불투명 pass의 값은 0과 1 그대로고
+// 나머지 상수는 수면 pass도 같다.
+TEST(ScreenSpaceReflections_WaterFlag) {
+    const render::PostSettings post;
+    const bool velocityStates[] = {false, true};
+    for (const bool velocityMissing : velocityStates) {
+        render::ScreenSpaceReflectionSetup setup = render::ComputeScreenSpaceReflectionSetup(
+            render::ScreenSpaceReflectionQuality::Medium, post, Mat4d::Identity(), IntVec2(0, 0),
+            IntVec2(64, 64), IntVec2(32, 32), IntVec2(64, 64), IntVec2(0, 0), IntVec2(64, 64), 0.5f,
+            velocityMissing);
+        CHECK(!setup.waterOnly);
+        const render::ScreenSpaceReflectionConstants opaque = render::ToShader(setup);
+        CHECK(opaque.parameters.w == (velocityMissing ? 1.0f : 0.0f));
+        setup.waterOnly = true;
+        const render::ScreenSpaceReflectionConstants water = render::ToShader(setup);
+        CHECK(water.parameters.w == (velocityMissing ? 3.0f : 2.0f));
+        CHECK(water.parameters.x == opaque.parameters.x &&
+              water.parameters.y == opaque.parameters.y &&
+              water.parameters.z == opaque.parameters.z);
+        CHECK(water.prevScaleBias.x == opaque.prevScaleBias.x &&
+              water.hzbUvFactor.x == opaque.hzbUvFactor.x && water.rect.z == opaque.rect.z);
+    }
+}
+
 // 크기가 맞지 않는 입력(깊이·표면·history·velocity·HZB mip)과 빈 HZB·history는 거부다.
 TEST(ScreenSpaceReflections_ReferenceRejectsBadInputs) {
     SystemAllocator allocator;

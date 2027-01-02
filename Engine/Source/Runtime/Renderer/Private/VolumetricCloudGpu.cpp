@@ -1,5 +1,7 @@
 #include <Renderer/VolumetricCloudGpu.h>
 
+#include "EngineComputeDispatch.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
@@ -286,12 +288,6 @@ TraceScopeName VolumetricCloudShadowExpandPassName("Renderer.VolumetricCloudShad
 TraceScopeName VolumetricCloudSkyAoFilterPassName("Renderer.VolumetricCloudSkyAoFilter");
 // 그림자 맵 CS 묶음 크기(8 × 8 — UE와 같다)다.
 constexpr uint32 VolumetricCloudShadowGroupSize = 8;
-
-graphics::PipelineBindingNames VolumetricCloudShadowBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "cloudShadowTarget";
-    return names;
-}
 
 struct VolumetricCloudShadowRecord {
     const ShaderResourceMap* resourceMap = nullptr;
@@ -590,11 +586,10 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(entry.Error());
         }
 
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
         const char* reason = nullptr;
-        auto resourceMap = ShaderResourceMap::Build(
+        auto resourceMap = ShaderResourceMap::BuildCompute(
             allocator, shader::ShaderParameterLayoutOf<VolumetricCloudShadowFilterParameters>(),
-            stages, VolumetricCloudShadowBindingNames(), &reason);
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer,
                        "Renderer volumetric cloud shadow {Type} resource map failed: {Reason}",
@@ -618,11 +613,10 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(skyAoEntry.Error());
     }
 
-    const shader::ShaderBindingLayout* skyAoStages[] = {shaders.BindingLayout(skyAoEntry.Value())};
     const char* skyAoReason = nullptr;
-    auto skyAoResourceMap = ShaderResourceMap::Build(
+    auto skyAoResourceMap = ShaderResourceMap::BuildCompute(
         allocator, shader::ShaderParameterLayoutOf<VolumetricCloudShadowFilterParameters>(),
-        skyAoStages, VolumetricCloudShadowBindingNames(), &skyAoReason);
+        shaders.BindingLayout(skyAoEntry.Value()), &skyAoReason);
     if (!skyAoResourceMap) {
         Log::Error(LogRenderer, "Renderer volumetric cloud {Type} resource map failed: {Reason}",
                    VolumetricCloudSkyAoFilterComputeType.name,
@@ -655,17 +649,18 @@ AddCloudMapComputePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shad
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
-    request.state.bindings = VolumetricCloudShadowBindingNames();
-    if (skyAo != nullptr) {
-        request.state.drawConstantBytes = sizeof(VolumetricCloudSkyAoFilterConstants);
-    }
-
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
                    "Renderer volumetric cloud {Output} pipeline could not be created: {Error}",
                    outputName, ErrorCodeName(pipeline.Error()));
         return ResultType::Failure(pipeline.Error());
+    }
+
+    const uint32 sentBytes = skyAo != nullptr ? sizeof(*skyAo) : 0;
+    if (auto checked = engine_compute::CheckRootConstants(shaders, entry, *resourceMap, sentBytes);
+        !checked) {
+        return ResultType::Failure(checked.Error());
     }
 
     graphics::TextureDesc desc;
@@ -724,10 +719,10 @@ AddCloudMapComputePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shad
         [record](GraphPassContext& context) noexcept {
             graphics::CommandContext& commands = context.Commands();
             commands.SetPipeline(record.pipeline);
-            const bool bound =
-                context.SetParameters(*record.resourceMap, record.parameters) &&
-                (!record.skyAoFilter ||
-                 commands.SetDrawConstants(graphics::DrawConstantBytes(record.skyAoConstants)));
+            const bool bound = context.SetParameters(*record.resourceMap, record.parameters) &&
+                               (!record.skyAoFilter ||
+                                record.resourceMap->SetDrawConstants(
+                                    commands, graphics::DrawConstantBytes(record.skyAoConstants)));
             if (!bound) {
                 // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 결과는 지우지 않은 값이다).
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {

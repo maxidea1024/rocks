@@ -1,6 +1,7 @@
 #include <Renderer/VirtualShadowDetail.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
@@ -16,10 +17,6 @@ namespace {
 // 이보다 작은 값의 로그는 이 값의 로그로 한다. 0에서 무한대가 나오지 않게 한다(단계와 mip의
 // 범위에서는 어차피 잘린다).
 constexpr double MinLogInput = 1.0e-9;
-
-// 끄는 거리보다 이만큼 성긴 단계부터 WPO 없이 그린다(UE
-// r.Shadow.Virtual.Clipmap.WPODisableDistance.LodBias의 3).
-constexpr double WorldOffsetLevels = -3.0;
 
 double ClampedLog2(double value) noexcept {
     return platform::PlatformMath::Log2(math::Max(value, MinLogInput));
@@ -48,12 +45,18 @@ double VirtualShadowClipmapBias(double settingBias, double screenBias, double po
     return math::Max(settingBias + screenBias, 0.0) + math::Max(poolBias, 0.0);
 }
 
-int32 VirtualShadowWorldOffsetShift(double bias) noexcept {
-    return math::CeilToInt32(WorldOffsetLevels - bias);
+int32 VirtualShadowWorldOffsetShift(double bias, int32 lodBias) noexcept {
+    return math::CeilToInt32(-static_cast<double>(lodBias) - bias);
 }
 
 double VirtualShadowWorldOffsetRange(int32 level, int32 shift) noexcept {
     return platform::PlatformMath::Pow(4.0, static_cast<double>(level + shift));
+}
+
+double VirtualShadowDynamicDepthEnd(const VirtualShadowProjection& projection, const Vec3d& camera,
+                                    int32 level, double bias) noexcept {
+    const double reach = platform::PlatformMath::Pow(2.0, static_cast<double>(level) + 1.0 - bias);
+    return VirtualShadowClipOf(projection, camera + projection.axisZ * reach).z;
 }
 
 int32 VirtualShadowClipmapLevelAt(double distance, double bias) noexcept {

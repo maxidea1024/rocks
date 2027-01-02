@@ -46,7 +46,7 @@ struct ComputeTestCompute {
 
 constexpr uint8 VertexBytes[] = {1, 2, 3, 4};
 constexpr uint8 ComputeBytes[] = {9, 8, 7, 6};
-// CS의 그리기별 상수 byte 수다(파이프라인 선언이 이보다 작으면 실제 장치는 거부한다).
+// CS의 그리기별 상수 byte 수다. 캐시가 이 크기로 파이프라인을 만든다.
 constexpr uint32 ComputeRootBytes = 16;
 
 struct ComputeRegistry {
@@ -59,10 +59,21 @@ struct ComputeRegistry {
     bool registered = false;
 };
 
+// CS의 layout에는 쓰기 버퍼 Output을 적는다.
 bool EncodeStage(uint32 stage, uint32 rootBytes, Array<uint8>& out) noexcept {
     ShaderBindingLayout layout(TestAllocator());
     layout.stage = stage;
     layout.rootConstantBytes = rootBytes;
+    if (stage == ShaderStageCompute) {
+        ShaderBindingResource output;
+        output.kind = ShaderResourceKind::StorageBufferReadWrite;
+        output.shape = ShaderResourceShape::RawBuffer;
+        output.name = "Output";
+        if (!layout.resources.TryPushBack(output)) {
+            return false;
+        }
+    }
+
     return static_cast<bool>(EncodeShaderBindingLayout(layout, out));
 }
 
@@ -134,10 +145,20 @@ usize CountOps(const RecordingDevice& device, RecordingDevice::Op op) noexcept {
     return count;
 }
 
+// 값까지 같은 호출의 수다.
+usize CountOps(const RecordingDevice& device, RecordingDevice::Op op, uint64 value) noexcept {
+    usize count = 0;
+    for (const RecordingDevice::Call& call : device.Calls()) {
+        count += call.op == op && call.value == value ? 1u : 0u;
+    }
+
+    return count;
+}
+
 } // namespace
 
-// compute 파이프라인도 작업 스레드가 미리 만든다. 요청한 뒤에 셰이더 집합의 항목과 이름을 그대로
-// 쓰므로, 만들어진 것은 그릴 때 그대로 적중한다.
+// compute 파이프라인도 작업 스레드가 미리 만든다. 셰이더의 항목만으로 정해지므로, 만들어진 것은
+// dispatch할 때 그대로 적중한다.
 TEST(PipelineCompiler_MakesCompute) {
     ComputeRegistry types;
     REQUIRE(types.registered);
@@ -152,8 +173,6 @@ TEST(PipelineCompiler_MakesCompute) {
     ComputePipelineRequest request;
     request.set = &set;
     request.computeEntry = compute.Value().Entry();
-    request.state.drawConstantBytes = ComputeRootBytes;
-    request.state.bindings.writableBuffers[0] = "Output";
     const auto ticket = cache.Request(request, PipelinePriority::Normal);
     REQUIRE(ticket);
     while (cache.Readiness(ticket.Value()) == PipelineReadiness::Pending) {
@@ -170,8 +189,8 @@ TEST(PipelineCompiler_MakesCompute) {
     CHECK(set.LeaseCount() == 0);
 }
 
-// compute 요청은 같은 캐시의 다른 키 종류다: 적중·미적중, 상수 크기·이름 표가 키를 가르고, 단계가
-// 맞지 않으면 거부하며, RetireSet이 compute 항목도 Retire한다.
+// compute 요청은 같은 캐시의 다른 키 종류다: 적중·미적중, 단계가 맞지 않으면 거부하며, RetireSet이
+// compute 항목도 Retire한다.
 TEST(PipelineCache_ComputeHitsMissesAndRetire) {
     ComputeRegistry types;
     REQUIRE(types.registered);
@@ -186,8 +205,6 @@ TEST(PipelineCache_ComputeHitsMissesAndRetire) {
         ComputePipelineRequest request;
         request.set = &set;
         request.computeEntry = compute.Value().Entry();
-        request.state.drawConstantBytes = ComputeRootBytes;
-        request.state.bindings.writableBuffers[0] = "Output";
         auto first = cache.FindOrCreate(request);
         auto second = cache.FindOrCreate(request);
         REQUIRE(first && second);
@@ -196,18 +213,9 @@ TEST(PipelineCache_ComputeHitsMissesAndRetire) {
         CHECK(device.LastPipelineComputeShader() == compute.Value().DeviceShader().Value());
         CHECK(CountOps(device, RecordingDevice::Op::CreateComputePipeline) == 1);
 
-        // 상수 크기·이름 표가 다르면 다른 항목이다.
-        ComputePipelineRequest larger = request;
-        larger.state.drawConstantBytes = 2 * ComputeRootBytes;
-        auto largerPipeline = cache.FindOrCreate(larger);
-        REQUIRE(largerPipeline);
-        CHECK(!(largerPipeline.Value() == first.Value()));
-        ComputePipelineRequest renamed = request;
-        renamed.state.bindings.writableBuffers[0] = "Other";
-        REQUIRE(cache.FindOrCreate(renamed));
-        renamed.state.bindings.bufferViews[1] = "Input";
-        REQUIRE(cache.FindOrCreate(renamed));
-        CHECK(cache.Misses() == 4 && cache.Size() == 4 && set.LeaseCount() == 0);
+        // 이름과 상수 크기는 셰이더의 layout에서 온다.
+        CHECK(CountOps(device, RecordingDevice::Op::CreateComputePipeline, ComputeRootBytes) == 1);
+        CHECK(set.LeaseCount() == 0);
 
         // 단계가 CS가 아니거나 번호가 밖이거나 집합이 없으면 거부한다(담지 않는다).
         ComputePipelineRequest wrongStage = request;
@@ -225,15 +233,24 @@ TEST(PipelineCache_ComputeHitsMissesAndRetire) {
         graphics.vertexEntry = vertex.Value().Entry();
         graphics.pixelEntry = compute.Value().Entry();
         CHECK(cache.FindOrCreate(graphics).Error() == ErrorCode::InvalidArgument);
-        // 장치가 거부한 선언(상수 크기 규칙 밖)은 파이프라인으로 세지 않고 lease도 놓는다.
-        ComputePipelineRequest invalid = request;
-        invalid.state.drawConstantBytes = 20;
-        CHECK(cache.FindOrCreate(invalid).Error() == ErrorCode::InvalidArgument);
-        CHECK(cache.Size() == 4 && cache.FailedCount() == 1 && set.LeaseCount() == 0);
+        CHECK(cache.Size() == 1 && set.LeaseCount() == 0);
 
+        // 장치가 거부한 것은 파이프라인으로 세지 않고 lease도 놓는다.
+        constexpr uint8 RefusedBytes[] = {5, 5, 5, 5};
+        ShaderSet refused(ComputeSetDesc(device, types));
+        REQUIRE(OpenComputeSet(refused, types, RefusedBytes));
+        ComputePipelineRequest invalid;
+        invalid.set = &refused;
+        invalid.computeEntry = refused.FindEntry(ComputeTestComputeName.hash).Value();
+        device.SetPipelineFailure(true);
+        CHECK(cache.FindOrCreate(invalid).Error() == ErrorCode::DependencyFailed);
+        device.SetPipelineFailure(false);
+        CHECK(cache.Size() == 1 && cache.FailedCount() == 1 && refused.LeaseCount() == 0);
+
+        cache.RetireSet(refused);
         cache.RetireSet(set);
         CHECK(cache.Size() == 0 && cache.FailedCount() == 0);
-        CHECK(CountOps(device, RecordingDevice::Op::RetirePipeline) == 4);
+        CHECK(CountOps(device, RecordingDevice::Op::RetirePipeline) == 1);
     }
 
     {
@@ -272,7 +289,6 @@ TEST(PipelineCache_ComputeKeyIsTheCode) {
         ComputePipelineRequest request;
         request.set = sets[index];
         request.computeEntry = entry.Value();
-        request.state.drawConstantBytes = ComputeRootBytes;
         const auto pipeline = cache.FindOrCreate(request);
         REQUIRE(pipeline);
         made[index] = pipeline.Value();
@@ -304,7 +320,6 @@ TEST(PipelineCache_ComputeWritesTheCreationLog) {
     CHECK(!cache.FindOrCreate(request));
     CHECK(log.Stats() == PipelineCreationStats{});
     request.computeEntry = compute.Value().Entry();
-    request.state.drawConstantBytes = ComputeRootBytes;
     REQUIRE(cache.FindOrCreate(request));
     REQUIRE(cache.FindOrCreate(request));
     CHECK(log.Stats().created[static_cast<usize>(PipelineCreationCause::Missed)] == 1);
@@ -315,8 +330,13 @@ TEST(PipelineCache_ComputeWritesTheCreationLog) {
     CHECK(records[0].shaders[1][0] == '\0' && records[0].created && records[0].frame == 0);
     CHECK(records[0].blockedNanoseconds == records[0].driverNanoseconds);
 
-    // 장치가 거절한 선언이다(상수 크기 규칙 밖).
-    request.state.drawConstantBytes = 20;
+    // 장치가 거절한 것도 적는다.
+    constexpr uint8 RefusedBytes[] = {5, 5, 5, 5};
+    ShaderSet refused(desc);
+    REQUIRE(OpenComputeSet(refused, types, RefusedBytes));
+    request.set = &refused;
+    request.computeEntry = refused.FindEntry(ComputeTestComputeName.hash).Value();
+    device.SetPipelineFailure(true);
     CHECK(!cache.FindOrCreate(request));
     CHECK(log.Stats().Created() == 1 && log.Stats().failed == 1);
     cache.Clear();

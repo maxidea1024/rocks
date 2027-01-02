@@ -169,6 +169,7 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     pages.frame = static_cast<uint32>(frame.number);
     pages.scans = inputs.scans;
     pages.invalidations = inputs.shadows->Invalidations();
+    pages.invalidateOnLodDelta = settings.invalidateOnLodDelta;
     pages.polyteRevision = inputs.polyteRevision;
     // 지난 그래프는 이미 실행됐다. 빠진 것이 무엇인지 알 수 없으므로 모두 다시 그린다.
     const bool failed = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;

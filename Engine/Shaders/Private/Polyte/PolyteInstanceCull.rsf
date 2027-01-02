@@ -1,12 +1,13 @@
 // Polyte 인스턴스 culling이다(엔진 셰이더 타입 PolyteInstanceCullCompute — Docs/Design/Polyte 5.4절, UE
 // NaniteInstanceCulling.usf). CPU 가시성이 고른 후보마다 thread 하나로 상자를 보고 뿌리 노드를 넣는다. Main에서 가려진
-// 것은 보류 목록에 두고 Post가 그 목록을 다시 본다. 가상 그림자에서는 후보 하나가 광원 하나의 여러 맵과 mip을 보고, 보류는 맵과
+// 것은 보류 목록에 두고 Post가 그 목록을 다시 본다. 가상 그림자에서는 인스턴스의 구간을 펴고(14.9절), 인스턴스 하나가 광원 하나의 여러 맵과 mip을 보고, 보류는 맵과
 // mip마다 한다(Docs/Design/VirtualShadows 5.2절과 11.4절).
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
 #include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 #include "/Engine/Shared/InstanceGroupLayout.h"
 #if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/Scene/InstanceRuns.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowPageNotes.rsh"
 #endif
 
@@ -129,7 +130,7 @@ void CullPolyteDeferredInstance(uint index) {
     const PolyteBoxTest box =
         TestPolyteBox(item, view, LoadPolyteObject(row, false), LoadPolyteCamera(item.view, view.flags, false),
                       NoPolyteCullBend(), polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
-                      polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
+                      polyteScene[base + GpuSceneBoundsExtentFloat4].xyz, false);
     if (box.visible && !box.occluded) {
         PushPolyteRoot(item, true);
     } else if (box.occluded) {
@@ -137,32 +138,28 @@ void CullPolyteDeferredInstance(uint index) {
     }
 }
 
-void CullPolyteCandidate(uint index) {
-    if (PolyteIsPost()) {
-        CullPolyteDeferredInstance(index);
-        return;
-    }
-
-    const uint3 candidate = polyteCandidates.Load3(index * (PolyteMapCandidateWords * 4u));
-    const uint2 mesh = LoadPolyteInstanceMesh(candidate.x & PolyteRowMask);
+// 구간을 펴서 얻은 인스턴스 하나다. payload는 광원의 첫 view와 행의 플래그이고 mask는 그릴 맵이다.
+void CullPolyteRunInstance(InstanceRunThread instance) {
+    const uint2 mesh = LoadPolyteInstanceMesh(instance.row);
     if (mesh.y == 0u) {
         return;
     }
 
+    const uint lightView = instance.payload & (PolyteMaxCullViews - 1u);
     PolyteItem item;
-    item.row = candidate.x;
+    item.row = instance.row | ((instance.payload >> PolyteMapRunViewBits) << PolyteRowBits);
     item.target = mesh.x | (PolyteItemAllChildren << PolyteItemChildShift);
     item.view = 0u;
     item.attachment = 0u;
     // 한 광원의 맵들은 가장 또렷한 mip이 같다. 방향광의 맵은 mip이 하나다.
-    const PolyteShadowView first = LoadPolyteShadowView(candidate.y);
+    const PolyteShadowView first = LoadPolyteShadowView(lightView);
     const bool clipmap = (first.data.flags & VirtualShadowMapClipmap) != 0u;
     const uint mips = clipmap ? 1u : VirtualShadowMipCount - first.mip;
-    uint maps = candidate.z;
+    uint maps = instance.mask;
     [loop] while (maps != 0u) {
         const uint map = firstbitlow(maps);
         maps &= maps - 1u;
-        CullPolyteMapInstance(item, candidate.y + map * mips, mips);
+        CullPolyteMapInstance(item, lightView + map * mips, mips);
     }
 }
 #else
@@ -184,7 +181,7 @@ void CullPolyteCandidate(uint index) {
         // 행의 상자는 이미 휜 메시를 감싼다.
         const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, NoPolyteCullBend(),
                                                 polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
-                                                polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
+                                                polyteScene[base + GpuSceneBoundsExtentFloat4].xyz, false);
         const bool inRange = PolyteInstanceInRange(item.row & PolyteRowMask, item.view, object, camera);
         if (!inRange) {
             // 다른 단계에서도 답이 같으므로 보류하지 않는다.
@@ -202,6 +199,22 @@ void CullPolyteCandidate(uint index) {
 
 [numthreads(64, 1, 1)]
 void PolyteInstanceCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+#if POLYTE_VIRTUAL_SHADOWS
+    if (PolyteIsPost()) {
+        const uint index = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
+        if (index < min(polyteState.Load(PolyteStatePostInstances * 4u), PolyteCull.polyteShadowPool.z)) {
+            CullPolyteDeferredInstance(index);
+        }
+    } else {
+        // polyteControl.y는 묶음의 수이고, 구간은 묶음의 바로 뒤에 있다.
+        const InstanceRunThread instance =
+            ExpandInstanceRuns(polyteCandidates, PolyteCull.polyteControl.y, 0u, PolyteCull.polyteControl.y,
+                               UnwrapLinearGroupId(groupId), groupIndex);
+        if (instance.valid) {
+            CullPolyteRunInstance(instance);
+        }
+    }
+#else
     const uint index = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
     const uint count =
         PolyteIsPost() ? min(polyteState.Load(PolyteStatePostInstances * 4u), PolyteCull.polyteShadowPool.z)
@@ -209,4 +222,5 @@ void PolyteInstanceCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_
     if (index < count) {
         CullPolyteCandidate(index);
     }
+#endif
 }

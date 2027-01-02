@@ -35,6 +35,7 @@ inline constexpr uint32 VirtualShadowMaxRays = 64;
 inline constexpr uint32 VirtualShadowMaxRaySamples = 64;
 inline constexpr float VirtualShadowMaxScreenRayLength = 0.1f;
 inline constexpr uint32 VirtualShadowMaxSmallLightUpdates = 1024;
+inline constexpr int32 VirtualShadowMaxWorldOffsetLodBias = 16;
 
 // 가상 그림자의 설정이다(Docs/Design/VirtualShadows 7.3절 — CVar render.virtual_shadows.*).
 // 기본값은 품질 묶음 quality.shadow의 기본 등급이다.
@@ -46,6 +47,10 @@ struct VirtualShadowSettings {
     // 막는 Polyte 물체에 온전히 가려진 것을 그림자에 그리지 않는다. 그림은 같다. 풀 2048페이지에
     // 43 MiB를 더 쓴다. 다시 켜면 남아 있는 페이지는 새로 그릴 때부터 거른다.
     bool occlusion = true;
+    // 필요한 Polyte page가 덜 올라와 성기게 그린 페이지를, page가 올라오면 다시 그린다. 끄면 다른
+    // 까닭으로 다시 그릴 때까지 성긴 채로 쓴다. 켜면 카메라가 움직이는 동안 많은 페이지를 거듭
+    // 그린다.
+    bool invalidateOnLodDelta = false;
     // 풀의 페이지 수다. 페이지 하나가 두 층에 128 KiB를 쓴다.
     uint32 maxPages = 4096;
     // 화소가 읽지 않는 페이지를 풀에 남기는 프레임 수다(1 이상). 길면 다시 본 곳을 새로 그리지
@@ -57,6 +62,11 @@ struct VirtualShadowSettings {
     // 방향광의 clipmap 단계 범위다. 단계 L은 카메라 둘레 2^(L+1) cm를 맡는다.
     int32 firstClipmapLevel = 6;
     int32 lastClipmapLevel = 22;
+    // 거리로 WPO를 끄는 물체(worldPositionOffsetDisableDistance)를 방향광의 그림자에서 그 거리보다
+    // 몇 단계 더 멀리까지 움직이게 하는가다. 1이 줄 때마다 움직이는 범위의 반지름이 절반이 된다.
+    // 그 밖의 그림자는 캐시에 남아 다시 그리지 않는다. 작으면 빠르지만, 흔들리는 나무의 그림자가
+    // 가까이서 멈춰 보일 수 있다. 해가 낮을수록 그렇다.
+    int32 worldOffsetLodBias = 3;
     VirtualShadowResolutionBias directionalBias{-1.5f, -1.5f};
     VirtualShadowResolutionBias localBias{0.0f, 1.0f};
     // 읽는 점을 면의 법선 쪽으로 미는 정도다. 1이면 그 거리에서 보이는 화면 반폭의 1/1000이다. 크면

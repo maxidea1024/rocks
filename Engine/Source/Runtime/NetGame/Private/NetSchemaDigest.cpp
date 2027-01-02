@@ -5,6 +5,7 @@
 
 #include <Base/Compiler.h>
 #include <ContentHashing/Blake3Hasher.h>
+#include <Core/Algorithms.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <NetReplication/NetSchemaTable.h>
@@ -22,7 +23,7 @@ namespace rocks::net {
 namespace {
 
 // 넣는 것이나 차례를 바꾸면 올린다.
-constexpr uint32 SchemaDigestVersion = 1;
+constexpr uint32 SchemaDigestVersion = 2;
 
 static_assert(NetSessionHashBytes == ContentHash::Bytes);
 
@@ -321,12 +322,31 @@ Result<void> NetSchemaDigest::TryBuild(ObjectRegistry& objects,
         }
 
         bundle.Update(Span<const uint8>(hash.Value().bytes));
-        if (ROCKS_BUILD_RELEASE == 0 && number > 0 &&
-            types_[number - 1].type.high == types_[number].type.high) {
+    }
+
+    // 입력은 기본값까지 제 해시에 들어 있다.
+    AddInteger(bundle, static_cast<uint32>(table.Inputs().Size()));
+    for (const SharedPtr<const NetInputSchema>& input : table.Inputs()) {
+        bundle.Update(Span<const uint8>(input->Hash().bytes));
+        if (auto added = types_.TryPushBack(NetTypeHash{input->Type().Id(), input->Hash()});
+            !added) {
+            types_.Clear();
+            return added;
+        }
+    }
+
+    algo::Sort(types_.View(), [](const NetTypeHash& left, const NetTypeHash& right) noexcept {
+        return GuidLess(left.type, right.type);
+    });
+    for (usize index = 1; ROCKS_BUILD_RELEASE == 0 && index < types_.Size(); ++index) {
+        if (types_[index - 1].type.high == types_[index].type.high) {
+            const auto first = AcquireNetType(objects.Types(), types_[index - 1].type);
+            const auto second = AcquireNetType(objects.Types(), types_[index].type);
             Log::Warning(LogNetGame,
                          "{First} and {Second} have stable IDs that start with the same 8 bytes. A "
                          "refused client may be told the wrong one of them",
-                         NetTypeName(table.At(number - 1)->Type()), NetTypeName(type.Type()));
+                         first ? NetTypeName(first.Value()) : StringView("?"),
+                         second ? NetTypeName(second.Value()) : StringView("?"));
         }
     }
 
@@ -348,7 +368,7 @@ Result<void> NetSchemaDigest::DescribeChanges(const NetSchemaDigest& now, TypeRe
         }
 
         out.Append(count == 1 ? StringView() : StringView(", ")).Append(change);
-        if (auto known = names.Acquire(type); known) {
+        if (auto known = AcquireNetType(names, type); known) {
             out.Append(NetTypeName(known.Value()));
         } else {
             out.AppendFormat("{}", type);

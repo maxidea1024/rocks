@@ -16,6 +16,7 @@
 #include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowSurfaceCells.h>
+#include <TraceCapture/TraceCounter.h>
 
 namespace rocks::render {
 
@@ -26,6 +27,23 @@ constexpr usize MaxViews = 32;
 
 // 풀에 그리지 않는 물체다. 자기에게만 드리우는 그림자는 받는 화소마다 답이 다르다(6.5절).
 constexpr uint32 ExcludedFlags = RenderInstanceSelfShadowOnly;
+
+// 광원마다 그리는 인스턴스를 층을 정하는 까닭별로 더한 것이다(Docs/Design/VirtualShadows 14.9절).
+TraceCounter StillCounter{"virtual_shadow.casters.still", TraceCounterKind::Integer,
+                          TraceCounterUnit::Count, TraceCounterMode::Always};
+TraceCounter OffsetCounter{"virtual_shadow.casters.offset_by_distance", TraceCounterKind::Integer,
+                           TraceCounterUnit::Count, TraceCounterMode::Always};
+TraceCounter DeformingCounter{"virtual_shadow.casters.deforming", TraceCounterKind::Integer,
+                              TraceCounterUnit::Count, TraceCounterMode::Always};
+TraceCounter MovingCounter{"virtual_shadow.casters.moving", TraceCounterKind::Integer,
+                           TraceCounterUnit::Count, TraceCounterMode::Always};
+
+void Report(const VirtualShadowCasterTally& tally) noexcept {
+    StillCounter.Set(static_cast<int64>(tally.still));
+    OffsetCounter.Set(static_cast<int64>(tally.offsetByDistance));
+    DeformingCounter.Set(static_cast<int64>(tally.deforming));
+    MovingCounter.Set(static_cast<int64>(tally.moving));
+}
 
 uint64 KeyOf(SlotHandle slot) noexcept {
     return (uint64{slot.generation} << 32) | slot.index;
@@ -77,7 +95,7 @@ struct RendererVirtualShadows::LocalLight {
 
 RendererVirtualShadows::RendererVirtualShadows(Allocator& allocator) noexcept
     : allocator_(&allocator), scenes_(allocator), readers_(allocator), views_(allocator),
-      lights_(allocator), invalidations_(allocator), polyteCasters_(allocator) {
+      lights_(allocator), invalidations_(allocator), polyteChunks_(allocator) {
 }
 
 void RendererVirtualShadows::SetSettings(const VirtualShadowSettings& settings) noexcept {
@@ -257,7 +275,7 @@ void RendererVirtualShadows::ClearFrame() noexcept {
     viewCount_ = 0;
     lights_.Clear();
     invalidations_.Clear();
-    polyteCasters_.Clear();
+    polyteChunks_.Clear();
 }
 
 void RendererVirtualShadows::RemoveScene(RenderSceneId scene) noexcept {
@@ -435,11 +453,13 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
         int32 worldOffsetShift = VirtualShadowOrthographicShift;
         if (view.view.projection == ViewProjection::Orthographic) {
             maps.SetDetailBias(added.Value(), setting + screen + poolBias_);
+            maps.SetDynamicDepthEnd(added.Value(), 0.0);
         } else {
             const double bias = VirtualShadowClipmapBias(setting, screen, poolBias_);
-            worldOffsetShift = VirtualShadowWorldOffsetShift(bias);
+            worldOffsetShift = VirtualShadowWorldOffsetShift(bias, settings_.worldOffsetLodBias);
             maps.SetDetailBias(added.Value(), bias);
             maps.SetWorldOffsetShift(added.Value(), worldOffsetShift);
+            maps.SetDynamicDepthEnd(added.Value(), bias);
         }
 
         if (TracesRays(view, table.IdOf(row))) {
@@ -591,6 +611,7 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
         return light.view != NoVirtualShadow ? inputs.views.Slice(readers_[light.view], 1)
                                              : screens;
     };
+    VirtualShadowCasterTally total;
     for (uint32 index = 0; index < lights_.Size(); ++index) {
         Light& light = lights_[index];
         VirtualShadowCasterRules rules;
@@ -608,14 +629,19 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
             return collected;
         }
 
+        const VirtualShadowCasterTally tally = casters.Tally();
+        total.still += tally.still;
+        total.offsetByDistance += tally.offsetByDistance;
+        total.deforming += tally.deforming;
+        total.moving += tally.moving;
         // 늘 변하는 물체는 이번에 그려도 다음 프레임에 낡는다.
         if (casters.HasDeforming()) {
             maps.Defer(index);
         }
 
-        light.casters = {static_cast<uint32>(polyteCasters_.Size()),
-                         static_cast<uint32>(casters.Polyte().Size())};
-        if (auto appended = polyteCasters_.TryAppend(casters.Polyte()); !appended) {
+        light.chunks = {static_cast<uint32>(polyteChunks_.Size()),
+                        static_cast<uint32>(casters.PolyteChunks().Size())};
+        if (auto appended = polyteChunks_.TryAppend(casters.PolyteChunks()); !appended) {
             return appended;
         }
 
@@ -644,19 +670,20 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
         }
     }
 
+    renderer_virtual_shadows::Report(total);
     // 물체의 배열은 다 자란 뒤에야 자리가 정해진다.
     for (usize number = 0; number < readers_.Size(); ++number) {
         VirtualShadowViewFrame& view = *views_[number];
         for (uint32 index = 0; index < lights_.Size(); ++index) {
             const Light& light = lights_[index];
-            if (((light.readers >> number) & 1u) == 0 || light.casters.count == 0) {
+            if (((light.readers >> number) & 1u) == 0 || light.chunks.count == 0) {
                 continue;
             }
 
             PolyteVirtualShadowLight drawn;
             drawn.light = index;
             drawn.cameras = ShadowInstanceDistanceViews(distanceViewsOf(light));
-            drawn.casters = polyteCasters_.View().Slice(light.casters.first, light.casters.count);
+            drawn.chunks = polyteChunks_.View().Slice(light.chunks.first, light.chunks.count);
             if (auto pushed = view.polyteLights.TryPushBack(drawn); !pushed) {
                 return pushed;
             }
@@ -674,9 +701,8 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
             return finished;
         }
 
-        if (auto marked = AppendVirtualShadowCoarseMarks(maps, static_cast<uint32>(number),
-                                                         inputs.views[view.viewIndex].view,
-                                                         settings_.maxPages, view.marks);
+        if (auto marked = AppendVirtualShadowCoarseMarks(
+                maps, static_cast<uint32>(number), inputs.views[view.viewIndex].view, view.marks);
             !marked) {
             return marked;
         }

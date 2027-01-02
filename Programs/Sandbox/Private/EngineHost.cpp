@@ -65,9 +65,12 @@
 #include <UiWorld/UiAssetBrushes.h>
 #include <UiWorld/PlayerScreenUi.h>
 #include <UiWorld/PlayerTouchControls.h>
+#include <Audio/AudioCapture.h>
+#include <VoiceChat/VoiceCodec.h>
 #include <WebBrowser/BrowserEngineRegistry.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
+#include <EngineAudio/VoiceChatSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
@@ -1841,9 +1844,18 @@ bool HasEngineCook(Allocator& allocator, StringView engineDirectory,
     }
 
     bool exists = false;
-    return platform::PhysicalFileSystem().FileExists(root.CStr(), root.View().ByteCount(),
-                                                     exists) &&
-           exists;
+    const bool found =
+        platform::PhysicalFileSystem().FileExists(root.CStr(), root.View().ByteCount(), exists) &&
+        exists;
+    // 직접 정한 루트라면 쿠킹이 실패했거나 경로가 틀린 것이다. 기본 루트에 없는 것은 보통이다.
+    if (!found && configured) {
+        Log::Warning(LogSandboxHost,
+                     "asset.cooked_root has no cooked manifest at {Path}; the engine runs without "
+                     "cooked content. Check the path and that the cook was published",
+                     root.View());
+    }
+
+    return found;
 }
 
 // 엔진 셰이더 호스트에 붙인 쿠킹 라이브러리 소스다(SSD48). 파괴하면 떼고 놓는다 — 렌더 장치·
@@ -1887,7 +1899,7 @@ private:
     UniquePtr<render::CookedManifestShaderLibraries> source_;
 };
 
-// 출력 backend 등록부와 디코더 등록부를 엔진 수명 동안 호스트 서비스에 올린다
+// 출력·마이크 backend, 디코더, 음성 codec 등록부를 엔진 수명 동안 호스트 서비스에 올린다
 // (Docs/Design/AudioSystem 3.35.11·3.37.1절). AudioMiniaudio·AudioOpus 모듈 Startup이 엔진 묶음
 // 시작(엔진 Initialize) 때 여기에 factory를 넣으므로 그보다 먼저 올려야 한다(늦으면 조용히 빠진다).
 // RunEngine의 중간 반환에서도 떼도록 소멸자가 Unregister한다(엔진보다 먼저 선언해 엔진 뒤에
@@ -1897,9 +1909,19 @@ public:
     explicit AudioHostRegistries(HostServices& services) noexcept : services_(services) {
         backendsRegistered_ = services_.Register(backends_).IsOk();
         decodersRegistered_ = services_.Register(decoders_).IsOk();
+        captureRegistered_ = services_.Register(capture_).IsOk();
+        voiceCodecsRegistered_ = services_.Register(voiceCodecs_).IsOk();
     }
 
     ~AudioHostRegistries() noexcept {
+        if (voiceCodecsRegistered_) {
+            (void)services_.Unregister(voiceCodecs_);
+        }
+
+        if (captureRegistered_) {
+            (void)services_.Unregister(capture_);
+        }
+
         if (decodersRegistered_) {
             (void)services_.Unregister(decoders_);
         }
@@ -1916,8 +1938,12 @@ private:
     HostServices& services_;
     audio::AudioOutputBackendRegistry backends_;
     audio::AudioDecoderRegistry decoders_;
+    audio::AudioCaptureBackendRegistry capture_;
+    voicechat::VoiceCodecRegistry voiceCodecs_;
     bool backendsRegistered_ = false;
     bool decodersRegistered_ = false;
+    bool captureRegistered_ = false;
+    bool voiceCodecsRegistered_ = false;
 };
 
 // 웹 페이지 엔진 자리를 엔진 수명 동안 호스트 서비스에 올린다. WebBrowserChromium 모듈 Startup이
@@ -2157,11 +2183,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // catalog가 없어 호스트가 넣고, LocalPlayer의 PlayerScreenUi와 짝이다(아래).
     // 입력 아이콘 자료(51.7절 UG3c4c — HUD 동작 표시줄 아이콘)는 쿠킹이 있을 때만 넣는다.
     const EngineSubsystemType withAssets[] = {
-        EngineAssetsSubsystemType(), AudioEngineSubsystemType(), RenderSceneEngineSubsystemType(),
+        EngineAssetsSubsystemType(),
+        AudioEngineSubsystemType(),
+        VoiceChatSubsystemType(),
+        RenderSceneEngineSubsystemType(),
         MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi"),
         InputIconSubsystemType()};
     const EngineSubsystemType audioOnly[] = {
-        AudioEngineSubsystemType(), RenderSceneEngineSubsystemType(),
+        AudioEngineSubsystemType(), VoiceChatSubsystemType(), RenderSceneEngineSubsystemType(),
         MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
     const LocalPlayerSubsystemType playerSubsystems[] = {
         MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi"),

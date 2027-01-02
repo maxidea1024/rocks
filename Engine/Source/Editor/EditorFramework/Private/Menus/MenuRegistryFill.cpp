@@ -234,7 +234,13 @@ Result<void> MenuRegistry::Fill(StringView menu, ui::MenuBuilder& builder,
                     return Result<void>::Failure(fill.Error());
                 }
 
-                builder.AddSubMenu(entry->label, Move(fill.Value()), ForwardAction(entry));
+                // 동작을 준 항목만 누를 때 동작을 한다. 나머지는 하위 메뉴를 연다.
+                ui::MenuAction action = ForwardAction(entry);
+                if (!entry->action.execute.IsBound()) {
+                    action.execute = {};
+                }
+
+                builder.AddSubMenu(entry->label, Move(fill.Value()), Move(action));
                 break;
             }
             case MenuEntryKind::Separator:

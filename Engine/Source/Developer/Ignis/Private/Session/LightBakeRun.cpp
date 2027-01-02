@@ -166,7 +166,7 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
     stageStart = platform::MonotonicNanoseconds();
     if (desc.assets == nullptr || desc.assets->Packages().Index() == nullptr ||
         desc.intermediateDirectory.IsEmpty() || desc.profile == nullptr ||
-        desc.assetChecksPerUpdate == 0) {
+        desc.savedInstances == nullptr || desc.assetChecksPerUpdate == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -445,6 +445,7 @@ BakeExtractOptions LightBakeSession::Run::ExtractOptions() const noexcept {
     out.formats = request.formats;
     out.scheduler = request.scheduler;
     out.nuggets = request.nuggets;
+    out.savedInstances = request.savedInstances;
     out.supportLowQualityLightmaps = request.supportLowQualityLightmaps;
     out.overrides = request.overrides;
     out.cancel = cancel;

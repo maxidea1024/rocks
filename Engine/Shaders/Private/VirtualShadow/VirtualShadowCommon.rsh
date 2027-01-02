@@ -81,16 +81,10 @@ VirtualShadowPageMap LoadVirtualShadowMap(uint map) {
     return result;
 }
 
-// 거친 페이지를 두는 맵인가다(3.4절). 지역 광원은 늘 마지막 mip에 둔다. CPU 쪽은 HasVirtualShadowCoarsePages다.
-bool VirtualShadowHasCoarsePages(VirtualShadowPageMap map) {
-    return (map.flags & VirtualShadowMapClipmap) == 0u || map.level >= int(VirtualShadowFirstCoarseStep) ||
-           map.stepsLeft == 0u;
-}
-
-// 받는 곳 mask로 물체를 거르는 맵인가다. 거친 페이지가 있는 단계는 거르지 않는다. 화면의 표면이 아닌 곳(안개, 구름)이 어디든
-// 읽기 때문이다(10.10절).
+// 받는 곳 mask로 물체를 거르는 맵인가다. 마지막 단계는 아무리 먼 점도 읽으므로 켜는 폭에 한도가 없어 거르지
+// 않는다(10.10절). CPU 쪽은 CullsByVirtualShadowMask다.
 bool VirtualShadowCullsByMask(VirtualShadowPageMap map) {
-    return map.mask != VirtualShadowNone && !VirtualShadowHasCoarsePages(map);
+    return map.mask != VirtualShadowNone && map.stepsLeft != 0u;
 }
 
 float LoadVirtualShadowMapFloat(uint map, uint word) {

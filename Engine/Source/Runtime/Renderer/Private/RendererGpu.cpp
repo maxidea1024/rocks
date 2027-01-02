@@ -15,6 +15,7 @@
 #include "RendererPostMaterials.h"
 #include "RendererSimpleElements.h"
 #include "RendererVirtualShadowDraws.h"
+#include "SlottedComputeGpu.h"
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -92,6 +93,7 @@
 #include <Shared/SubsurfaceSeparableLayout.h>
 #include <Shared/VelocityLayout.h>
 #include <Shared/LayeredSurfaceLayout.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 namespace rocks::render {
 
@@ -314,7 +316,7 @@ bool IsPixelAnimationVelocity(const InstanceBatch& batch) noexcept {
 
 // morph gather dispatch 하나다(38.5c절 RS12c — pass 람다가 값으로 잡는다).
 struct MorphGatherDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     GraphBufferView offsets;
     GraphBufferView entries;
     GraphBufferView weights;
@@ -323,20 +325,18 @@ struct MorphGatherDispatch {
     ComputeGroupCount groups;
 };
 
-// gather 파이프라인 이름 자리다(읽기 offsets·entries·weights, 쓰기 deltas).
-constexpr uint32 MorphGatherOffsetsSlot = 0;
-constexpr uint32 MorphGatherEntriesSlot = 1;
-constexpr uint32 MorphGatherWeightsSlot = 2;
-constexpr uint32 MorphGatherDeltasSlot = 0;
+// gather가 여는 버퍼의 차례다.
+constexpr const char* MorphGatherReads[] = {MorphOffsetsName, MorphEntriesName, MorphWeightsName};
+constexpr const char* MorphGatherWrites[] = {MorphDeltasOutName};
 
 void ExecuteMorphGather(GraphPassContext& pass, const MorphGatherDispatch& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
-    commands.SetBufferView(MorphGatherOffsetsSlot, pass.View(dispatch.offsets));
-    commands.SetBufferView(MorphGatherEntriesSlot, pass.View(dispatch.entries));
-    commands.SetBufferView(MorphGatherWeightsSlot, pass.View(dispatch.weights));
-    commands.SetWritableBufferView(MorphGatherDeltasSlot, pass.View(dispatch.deltas));
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+    commands.SetPipeline(dispatch.pipeline.pipeline);
+    commands.SetBufferView(dispatch.pipeline.reads[0], pass.View(dispatch.offsets));
+    commands.SetBufferView(dispatch.pipeline.reads[1], pass.View(dispatch.entries));
+    commands.SetBufferView(dispatch.pipeline.reads[2], pass.View(dispatch.weights));
+    commands.SetWritableBufferView(dispatch.pipeline.writes[0], pass.View(dispatch.deltas));
+    if (!SetSlottedConstants(commands, dispatch.pipeline, dispatch.constants)) {
         Log::Error(LogRenderer, "Renderer morph gather constants could not be set; the dispatch "
                                 "is skipped");
         return;
@@ -347,7 +347,7 @@ void ExecuteMorphGather(GraphPassContext& pass, const MorphGatherDispatch& dispa
 
 // 천 변형 dispatch 하나다(38.5e절 RS12e — pass 람다가 값으로 잡는다).
 struct ClothDeformDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     GraphBufferView mappings;
     GraphBufferView simData;
     GraphBufferView vertices;
@@ -355,18 +355,17 @@ struct ClothDeformDispatch {
     ComputeGroupCount groups;
 };
 
-// 천 변형 파이프라인 이름 자리다(읽기 mappings·simData, 쓰기 vertices).
-constexpr uint32 ClothDeformMappingsSlot = 0;
-constexpr uint32 ClothDeformSimDataSlot = 1;
-constexpr uint32 ClothDeformVerticesSlot = 0;
+// 천 변형이 여는 버퍼의 차례다.
+constexpr const char* ClothDeformReads[] = {ClothMappingsName, ClothSimDataName};
+constexpr const char* ClothDeformWrites[] = {ClothVerticesOutName};
 
 void ExecuteClothDeform(GraphPassContext& pass, const ClothDeformDispatch& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
-    commands.SetBufferView(ClothDeformMappingsSlot, pass.View(dispatch.mappings));
-    commands.SetBufferView(ClothDeformSimDataSlot, pass.View(dispatch.simData));
-    commands.SetWritableBufferView(ClothDeformVerticesSlot, pass.View(dispatch.vertices));
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+    commands.SetPipeline(dispatch.pipeline.pipeline);
+    commands.SetBufferView(dispatch.pipeline.reads[0], pass.View(dispatch.mappings));
+    commands.SetBufferView(dispatch.pipeline.reads[1], pass.View(dispatch.simData));
+    commands.SetWritableBufferView(dispatch.pipeline.writes[0], pass.View(dispatch.vertices));
+    if (!SetSlottedConstants(commands, dispatch.pipeline, dispatch.constants)) {
         Log::Error(LogRenderer, "Renderer cloth deform constants could not be set; the dispatch "
                                 "is skipped");
         return;
@@ -543,9 +542,30 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
     }
 }
 
+// screen-space 반사가 추적하는 색과 그 텍스처 크기, view 사각형이다. 색이 비었으면 지난 프레임의
+// 것이 없다.
+struct TracedReflectionSource {
+    GraphTexture color{};
+    IntVec2 size;
+    IntVec2 rectMin;
+    IntVec2 rectSize;
+    float preExposureCorrection = 1.0f;
+
+    // 지난 프레임의 색이 없으면 이번 프레임의 장면 색 current(view와 같은 크기)를 추적한다.
+    TracedReflectionSource OrCurrent(GraphTexture current,
+                                     const RenderViewResult& view) const noexcept {
+        if (!color.IsNull()) {
+            return *this;
+        }
+
+        return TracedReflectionSource{current, view.view.bufferSize, view.view.viewRectMin,
+                                      view.view.renderSize, 1.0f};
+    }
+};
+
 // HZB mip 하나의 dispatch다(pass 람다가 값으로 잡는다).
 struct HzbDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     uint32 furthestSourceSlot = 0;
     uint32 closestSourceSlot = 0;
     GraphTextureView furthestSource;
@@ -558,14 +578,14 @@ struct HzbDispatch {
 
 void ExecuteHzb(GraphPassContext& pass, const HzbDispatch& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
+    commands.SetPipeline(dispatch.pipeline.pipeline);
     commands.SetTexture(graphics::ShaderStage::Compute, dispatch.furthestSourceSlot,
                         pass.View(dispatch.furthestSource));
     commands.SetTexture(graphics::ShaderStage::Compute, dispatch.closestSourceSlot,
                         pass.View(dispatch.closestSource));
-    commands.SetWritableTexture(0, pass.View(dispatch.furthestTarget));
-    commands.SetWritableTexture(1, pass.View(dispatch.closestTarget));
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+    commands.SetWritableTexture(dispatch.pipeline.writes[0], pass.View(dispatch.furthestTarget));
+    commands.SetWritableTexture(dispatch.pipeline.writes[1], pass.View(dispatch.closestTarget));
+    if (!SetSlottedConstants(commands, dispatch.pipeline, dispatch.constants)) {
         Log::Error(LogRenderer, "Renderer HZB constants could not be set; the mip is skipped");
         return;
     }
@@ -714,6 +734,7 @@ usize SelectLightGridFeedbackView(Span<const RenderViewResult> views, uint32 tur
 PolyteStatistics RendererGpu::PolyteStatisticsNow() const noexcept {
     PolyteStatistics statistics;
     statistics.culling = polyteViews_.Culling().Counters();
+    statistics.shadows = polyteShadowLists_.Culling().Counters();
     statistics.overflows = polyteViews_.Culling().Overflows();
     statistics.streaming = renderer_->Polyte().Streaming().Stats();
     statistics.quality = renderer_->Polyte().Streaming().Quality();
@@ -3828,16 +3849,12 @@ Result<void> RendererGpu::PrepareHzb(graphics::Device& device, PipelineCache& ca
         return Result<void>::Failure(error);
     }
 
-    ComputePipelineRequest request;
-    request.set = shaders_;
-    request.computeEntry = entry.Value();
-    request.state.drawConstantBytes = sizeof(HzbBuildConstants);
-    request.state.bindings.writableTextures[0] = HzbFurthestTargetName;
-    request.state.bindings.writableTextures[1] = HzbClosestTargetName;
-    auto pipeline = cache.FindOrCreate(request);
+    const char* const writes[] = {HzbFurthestTargetName, HzbClosestTargetName};
+    auto pipeline = OpenSlottedCompute(
+        *shaders_, cache,
+        {HzbBuildComputeType, static_cast<uint32>(format), sizeof(HzbBuildConstants), {}, writes},
+        "HZB");
     if (!pipeline) {
-        Log::Error(LogRenderer, "Renderer HZB pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
         return Result<void>::Failure(pipeline.Error());
     }
 
@@ -4701,25 +4718,18 @@ Result<uint32> RendererGpu::AddMorphGatherPasses(graphics::Device& device,
             skinRecords[row] = NoSkinRecord;
         }
     };
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     if (shaders_ != nullptr) {
-        if (auto entry =
-                shaders_->FindEntry(MorphGatherComputeType.hash, shader::NoVertexInputType, 0)) {
-            ComputePipelineRequest request;
-            request.set = shaders_;
-            request.computeEntry = entry.Value();
-            request.state.drawConstantBytes = sizeof(MorphGatherConstants);
-            request.state.bindings.bufferViews[MorphGatherOffsetsSlot] = MorphOffsetsName;
-            request.state.bindings.bufferViews[MorphGatherEntriesSlot] = MorphEntriesName;
-            request.state.bindings.bufferViews[MorphGatherWeightsSlot] = MorphWeightsName;
-            request.state.bindings.writableBuffers[MorphGatherDeltasSlot] = MorphDeltasOutName;
-            if (auto created = cache.FindOrCreate(request)) {
-                pipeline = created.Value();
-            }
+        auto opened = OpenSlottedCompute(*shaders_, cache,
+                                         {MorphGatherComputeType, 0, sizeof(MorphGatherConstants),
+                                          MorphGatherReads, MorphGatherWrites},
+                                         morphGatherFailureReported_ ? nullptr : "morph gather");
+        if (opened) {
+            pipeline = opened.Value();
         }
     }
 
-    if (pipeline.IsNull()) {
+    if (pipeline.pipeline.IsNull()) {
         if (!morphGatherFailureReported_) {
             morphGatherFailureReported_ = true;
             Log::Error(LogRenderer, "The morph gather shader is missing from the engine shader set "
@@ -4885,24 +4895,18 @@ Result<uint32> RendererGpu::AddClothDeformPasses(RenderHandleTable& handles, Ren
             }
         }
     };
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     if (shaders_ != nullptr) {
-        if (auto entry =
-                shaders_->FindEntry(ClothDeformComputeType.hash, shader::NoVertexInputType, 0)) {
-            ComputePipelineRequest request;
-            request.set = shaders_;
-            request.computeEntry = entry.Value();
-            request.state.drawConstantBytes = sizeof(ClothDeformConstants);
-            request.state.bindings.bufferViews[ClothDeformMappingsSlot] = ClothMappingsName;
-            request.state.bindings.bufferViews[ClothDeformSimDataSlot] = ClothSimDataName;
-            request.state.bindings.writableBuffers[ClothDeformVerticesSlot] = ClothVerticesOutName;
-            if (auto created = cache.FindOrCreate(request)) {
-                pipeline = created.Value();
-            }
+        auto opened = OpenSlottedCompute(*shaders_, cache,
+                                         {ClothDeformComputeType, 0, sizeof(ClothDeformConstants),
+                                          ClothDeformReads, ClothDeformWrites},
+                                         clothDeformFailureReported_ ? nullptr : "cloth deform");
+        if (opened) {
+            pipeline = opened.Value();
         }
     }
 
-    if (pipeline.IsNull()) {
+    if (pipeline.pipeline.IsNull()) {
         if (!clothDeformFailureReported_) {
             clothDeformFailureReported_ = true;
             Log::Error(LogRenderer, "The cloth deform shader is missing from the engine shader set "
@@ -5133,9 +5137,10 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
 }
 
 Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
-                                                  const graphics::PipelineBindingNames& names,
+                                                  Span<const char* const> outputs,
                                                   uint32 textureCount,
                                                   MaterialPassShaders& out) noexcept {
+    ROCKS_ASSERT(outputs.Size() <= MaterialPassShaders::MaxOutputs);
     const shader::ShaderBindingLayout* stages[] = {set.BindingLayout(entry)};
     if (stages[0] == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -5149,11 +5154,15 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
         return Result<void>::Failure(slotMap.Error());
     }
 
-    // 장면 자원은 메시 pass와 같은 MeshPassParameters다(23.5절). 쓰기 텍스처는 멤버가 아니라
-    // 지도 밖이고 names의 자리다.
-    auto resourceMap =
-        ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
-                                 stages, names, &reason, &IsMeshPassExternalResource);
+    if (auto found = FindMaterialOutputSlots(*stages[0], outputs, out.outputSlots); !found) {
+        return found;
+    }
+
+    // 장면 자원은 메시 pass와 같은 MeshPassParameters다(23.5절). 쓰는 자원은 멤버가 아니라 지도
+    // 밖이고 outputSlots의 자리다.
+    auto resourceMap = ShaderResourceMap::BuildCompute(
+        *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages[0], &reason,
+        &IsMeshPassExternalResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer material compute resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
@@ -6137,6 +6146,7 @@ void RendererGpu::BindMaterialShaders(const MaterialPassShaders& shaders,
                                       const MaterialGpu& material,
                                       MaterialDraw& bound) const noexcept {
     bound.compute = shaders.compute;
+    bound.outputSlots = shaders.outputSlots;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
     bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
@@ -6360,6 +6370,7 @@ Result<RenderHandle> RendererGpu::DefaultStream(graphics::Device& device,
 
 Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.UploadScene");
     if (!(renderer_->LastScene() == scene)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -6974,10 +6985,11 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     return buffers.skyLightConstants->Commit(device);
 }
 
-Result<void> RendererGpu::ResolveAmbientCubemapDraws(
-    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    Array<ImportedTexture>& importedTextures, const RenderViewResult& view, AmbientCubemapDraw* out,
-    uint32& count) noexcept {
+Result<void>
+RendererGpu::ResolveAmbientCubemapDraws(graphics::Device& device, const RenderHandleTable& handles,
+                                        RenderGraph& graph, ImportedTextures& importedTextures,
+                                        const RenderViewResult& view, AmbientCubemapDraw* out,
+                                        uint32& count) noexcept {
     count = 0;
     const PostSettings& post = view.view.post;
     const uint32 entries = post.ambientCubemapCount < PostSettings::MaxAmbientCubemaps
@@ -7032,6 +7044,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                          RenderSceneId scene, Array<RendererSceneOutput>& outputs,
                                          Array<RenderHandle>& retired,
                                          RendererDisplayTarget* display) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.AddScenePasses");
     if (shaders_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -7930,7 +7943,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
-    Array<ImportedTexture> importedTextures(*allocator_);
+    ImportedTextures importedTextures(*allocator_);
     // 지형 그리기 기록 문맥과 진단 목록이다(45.2.10절 TNR1b3b2).
     TerrainDrawFrame terrainDraw;
     terrainDraw.device = &device;
@@ -8277,7 +8290,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 순서를 지킨다. request는 pass의 상태만 채워 온다. 그렸으면 참이다.
     const auto recordTerrainBatch = [&](MeshPass pass, const InstanceBatch& batch,
                                         TerrainDrawRequest& request, GraphPassAccesses& accesses,
-                                        Array<GraphTexture>& declared, DrawBatch& draw,
+                                        DeclaredTextures& declared, DrawBatch& draw,
                                         TerrainDrawOutcome& outcome) noexcept -> Result<bool> {
         auto section = graph.Arena().TryNew<RenderMeshSection>();
         if (!section) {
@@ -8322,7 +8335,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        : viewSamples;
 
         const RenderMeshTable& meshes = renderer_->Meshes();
-        Array<GraphTexture> terrainHeightmaps(*allocator_);
+        DeclaredTextures terrainHeightmaps(*allocator_);
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
             if (deferredView && rejectedInDeferredView(batch.material)) {
@@ -8692,7 +8705,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // 하늘 메시(53.2절 FU2)는 base pass 셰이더·대상을 쓰고 깊이 상태만 다르다.
         const bool basePass = pass == MeshPass::BasePass || pass == MeshPass::Sky;
-        Array<GraphTexture> declared(*allocator_);
+        DeclaredTextures declared(*allocator_);
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
@@ -15386,6 +15399,71 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // screen-space 반사가 추적할 지난 프레임의 색이다. 불투명 표면과 수면(32.13.5절 RS9d3d)이
+        // 함께 쓰므로 view마다 한 번만 찾는다.
+        TracedReflectionSource ssrSource;
+        bool ssrSourceSearched = false;
+        const auto findSsrSource = [&]() noexcept -> Result<void> {
+            if (ssrSourceSearched || view.historyReset) {
+                return Result<void>::Success();
+            }
+
+            ssrSourceSearched = true;
+            const auto take = [&](const TemporalHistoryEntry& entry,
+                                  const TracedHistory& history) noexcept {
+                if (history.color.IsNull()) {
+                    return;
+                }
+
+                ssrSource.color = history.color;
+                ssrSource.size = history.extent;
+                ssrSource.rectMin = history.rectMin;
+                ssrSource.rectSize = history.rectSize;
+                ssrSource.preExposureCorrection =
+                    entry.preExposure > 0.0f ? view.view.preExposure / entry.preExposure : 1.0f;
+            };
+            // SSR 입력 자리의 머티리얼이 만든 색(51.9.6절 PP6c)이 있으면 TAA history 대신 그것을
+            // 추적한다(UE CustomSSRInput).
+            for (const TemporalHistoryEntry& entry : buffers.previousSsrInput) {
+                if (!(entry.view == view.view.id)) {
+                    continue;
+                }
+
+                auto custom = graph.ImportTexture(entry.handle, "ScreenSpaceReflectionInput");
+                if (!custom) {
+                    return Result<void>::Failure(custom.Error());
+                }
+
+                auto straight = StraightenHistory(graph, cache, entry, custom.Value());
+                if (!straight) {
+                    return Result<void>::Failure(straight.Error());
+                }
+
+                take(entry, straight.Value());
+            }
+
+            if (!ssrSource.color.IsNull()) {
+                return Result<void>::Success();
+            }
+
+            for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
+                // 장면 색 추출(RS10d3 — Forward+ SSR 전용)은 읽지 않는다(UE 데스크톱 SSR은 TAA
+                // history만, 없으면 현재 장면 색).
+                if (!(entry.view == view.view.id) || !entry.temporalAA) {
+                    continue;
+                }
+
+                auto straight = TraceTemporalHistory(graph, cache, entry, importedTemporalHistory);
+                if (!straight) {
+                    return Result<void>::Failure(straight.Error());
+                }
+
+                take(entry, straight.Value());
+            }
+
+            return Result<void>::Success();
+        };
+
         // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다. Unlit·
         // Wireframe 보기 모드는 조명·반사·subsurface를 그리지 않는다(42.5a절 RN6a — GBuffer pass가
         // 장면 색에 unlit 색을 썼다).
@@ -15815,76 +15893,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                          desc_.screenSpaceReflectionQuality)
                     : ScreenSpaceReflectionQuality::Off;
             if (ssrQuality != ScreenSpaceReflectionQuality::Off) {
-                IntVec2 historySize = view.view.bufferSize;
-                IntVec2 historyRectMin = view.view.viewRectMin;
-                IntVec2 historyRectSize = view.view.renderSize;
-                float correction = 1.0f;
-                GraphTexture traced = output.sceneColor;
-                // SSR 입력 자리의 머티리얼이 만든 색(51.9.6절 PP6c)이 있으면 TAA history 대신
-                // 그것을 추적한다(UE CustomSSRInput).
-                bool customInput = false;
-                for (const TemporalHistoryEntry& entry : buffers.previousSsrInput) {
-                    if (!(entry.view == view.view.id) || view.historyReset) {
-                        continue;
-                    }
-
-                    auto custom = graph.ImportTexture(entry.handle, "ScreenSpaceReflectionInput");
-                    if (!custom) {
-                        return Result<void>::Failure(custom.Error());
-                    }
-
-                    auto straight = StraightenHistory(graph, cache, entry, custom.Value());
-                    if (!straight) {
-                        return Result<void>::Failure(straight.Error());
-                    }
-
-                    if (straight.Value().color.IsNull()) {
-                        continue;
-                    }
-
-                    customInput = true;
-                    traced = straight.Value().color;
-                    historySize = straight.Value().extent;
-                    historyRectMin = straight.Value().rectMin;
-                    historyRectSize = straight.Value().rectSize;
-                    correction =
-                        entry.preExposure > 0.0f ? view.view.preExposure / entry.preExposure : 1.0f;
+                if (auto found = findSsrSource(); !found) {
+                    return found;
                 }
 
-                if (!view.historyReset && !customInput) {
-                    for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
-                        // 장면 색 추출(RS10d3 — Forward+ SSR 전용)은 읽지 않는다(UE 데스크톱 SSR은
-                        // TAA history만, 없으면 현재 장면 색).
-                        if (!(entry.view == view.view.id) || !entry.temporalAA) {
-                            continue;
-                        }
-
-                        auto straight =
-                            TraceTemporalHistory(graph, cache, entry, importedTemporalHistory);
-                        if (!straight) {
-                            return Result<void>::Failure(straight.Error());
-                        }
-
-                        if (straight.Value().color.IsNull()) {
-                            continue;
-                        }
-
-                        traced = straight.Value().color;
-                        historySize = straight.Value().extent;
-                        historyRectMin = straight.Value().rectMin;
-                        historyRectSize = straight.Value().rectSize;
-                        correction = entry.preExposure > 0.0f
-                                         ? view.view.preExposure / entry.preExposure
-                                         : 1.0f;
-                    }
-                }
-
+                // history가 없는 프레임은 현재 장면 색을 추적한다(UE와 같다).
+                const TracedReflectionSource source = ssrSource.OrCurrent(output.sceneColor, view);
                 ScreenSpaceReflectionInputs ssrInputs;
                 const bool velocityMissing = output.velocity.IsNull();
                 ssrInputs.setup = ComputeScreenSpaceReflectionSetup(
                     ssrQuality, view.view.post, view.clipToPrevClip, view.view.viewRectMin,
-                    view.view.renderSize, HzbSizeFor(view.view.renderSize), historySize,
-                    historyRectMin, historyRectSize, correction, velocityMissing);
+                    view.view.renderSize, HzbSizeFor(view.view.renderSize), source.size,
+                    source.rectMin, source.rectSize, source.preExposureCorrection, velocityMissing);
                 ssrInputs.depth = lighting.depth;
                 ssrInputs.gbufferA = lighting.gbufferA;
                 ssrInputs.gbufferB = lighting.gbufferB;
@@ -15893,7 +15913,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 ssrInputs.hzb = finalHzb.furthest;
                 // velocity가 없으면 셰이더가 읽지 않는다(마커) — 같은 크기 자원 자리를 채운다.
                 ssrInputs.velocity = velocityMissing ? lighting.gbufferA : output.velocity;
-                ssrInputs.sceneColor = traced;
+                ssrInputs.sceneColor = source.color;
                 ssrInputs.bufferSize = view.view.bufferSize;
                 ssrInputs.bindings = &bindings;
                 auto traced2 = AddScreenSpaceReflectionsPass(graph, cache, *shaders_,
@@ -15904,7 +15924,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 lighting.screenSpaceReflections = traced2.Value();
                 output.screenSpaceReflections = traced2.Value();
-                output.screenSpaceReflectionTraced = traced;
+                output.screenSpaceReflectionTraced = source.color;
                 if (ssrTemporal) {
                     // SSR 시간 필터(34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections): 직전
                     // 출력이 history, 노출은 직전 노출(cut에도 남는다)이다.
@@ -16908,6 +16928,73 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 물이 깊이를 썼다.
             depthReadCopy = GraphTexture{};
 
+            // 수면의 screen-space 반사(32.13.5절 RS9d3d — UE RenderScreenSpaceReflections의
+            // SINGLE_LAYER_WATER)다. 물 GBuffer와 물 깊이에서 쏘고 물 없는 장면의 HZB에 맞힌다.
+            // 불투명 표면이 추적한 Radia 반사를 쓰는 view도 수면은 이것을 쓴다.
+            const auto addWaterReflections =
+                [&](DeferredLightingInputs& water,
+                    GraphTexture colorWithoutWater) noexcept -> Result<void> {
+                const ScreenSpaceReflectionQuality quality =
+                    view.view.lighting && screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull()
+                        ? SelectScreenSpaceReflectionQuality(view.view.post,
+                                                             desc_.screenSpaceReflectionQuality)
+                        : ScreenSpaceReflectionQuality::Off;
+                if (quality == ScreenSpaceReflectionQuality::Off) {
+                    if (ssrEmpty.IsNull()) {
+                        auto empty = CreateScreenSpaceReflectionsEmptyTexture(graph);
+                        if (!empty) {
+                            return Result<void>::Failure(empty.Error());
+                        }
+
+                        ssrEmpty = empty.Value();
+                    }
+
+                    water.screenSpaceReflections = ssrEmpty;
+                    return Result<void>::Success();
+                }
+
+                if (auto found = findSsrSource(); !found) {
+                    return found;
+                }
+
+                if (output.gbufferD.IsNull() && gbufferDEmpty.IsNull()) {
+                    auto empty = CreateGBufferDEmptyTexture(graph);
+                    if (!empty) {
+                        return Result<void>::Failure(empty.Error());
+                    }
+
+                    gbufferDEmpty = empty.Value();
+                }
+
+                const TracedReflectionSource source = ssrSource.OrCurrent(colorWithoutWater, view);
+                const bool velocityMissing = output.velocity.IsNull();
+                ScreenSpaceReflectionInputs inputs;
+                inputs.setup = ComputeScreenSpaceReflectionSetup(
+                    quality, view.view.post, view.clipToPrevClip, view.view.viewRectMin,
+                    view.view.renderSize, HzbSizeFor(view.view.renderSize), source.size,
+                    source.rectMin, source.rectSize, source.preExposureCorrection, velocityMissing);
+                inputs.setup.waterOnly = true;
+                inputs.depth = water.depth;
+                inputs.gbufferA = water.gbufferA;
+                inputs.gbufferB = water.gbufferB;
+                inputs.gbufferC = water.gbufferC;
+                inputs.gbufferD = output.gbufferD.IsNull() ? gbufferDEmpty : output.gbufferD;
+                inputs.hzb = finalHzb.furthest;
+                inputs.velocity = velocityMissing ? water.gbufferA : output.velocity;
+                inputs.sceneColor = source.color;
+                inputs.bufferSize = view.view.bufferSize;
+                inputs.bindings = &bindings;
+                auto traced = AddScreenSpaceReflectionsPass(graph, cache, *shaders_,
+                                                            screenSpaceReflections_, inputs);
+                if (!traced) {
+                    return Result<void>::Failure(traced.Error());
+                }
+
+                water.screenSpaceReflections = traced.Value();
+                output.waterScreenSpaceReflections = traced.Value();
+                return Result<void>::Success();
+            };
+
             // Deferred 반사 합성(32.13절 RS9d3c — UE RenderSingleLayerWaterReflections, Forward+는
             // 물 pass가 반사를 더했다)이다.
             if (deferred && !waterCompositeOpen_) {
@@ -16945,6 +17032,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.viewRectMin = view.view.viewRectMin;
                 lighting.renderSize = view.view.renderSize;
                 lighting.bindings = &bindings;
+                if (auto traced = addWaterReflections(lighting, colorTarget); !traced) {
+                    return traced;
+                }
+
                 if (auto added = AddSingleLayerWaterCompositePass(
                         graph, cache, *shaders_, waterComposite_, lighting, depthTarget);
                     !added) {

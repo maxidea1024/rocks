@@ -30,18 +30,6 @@ constexpr int32 AcesVersion2 = 2;
 // ACES 장면 배율이 맞춰진 paper white(nit)다.
 constexpr float ReferencePaperWhite = 203.0f;
 
-graphics::PipelineBindingNames CombineBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "combineLutTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames AcesBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "acesLutTarget";
-    return names;
-}
-
 ComputeGroupCount LutGroups(uint32 size) noexcept {
     return GroupCountFor(size, size, size, LutGroupSide, LutGroupSide, LutGroupSide);
 }
@@ -203,9 +191,9 @@ Result<GraphTexture> AddAcesOutputLut(RenderGraph& graph, PipelineCache& cache,
     AcesOutputLutConstants constants{};
     constants.acesLutOptions = {static_cast<int32>(size), hdr ? 1 : 0, aces ? 0 : 1, 0};
     const PostShaderPass& pass = version2 ? opened.acesOutput2 : opened.acesOutput1;
-    if (auto added = AddComputeParametersPass(
-            graph, cache, *opened.shaderSet, pass.entry, *pass.map, AcesBindingNames(), parameters,
-            &constants, LutGroups(size), AcesOutputLutPassName, "ACES output lookup table");
+    if (auto added = AddComputeParametersPass(graph, cache, *opened.shaderSet, pass.entry,
+                                              *pass.map, parameters, &constants, LutGroups(size),
+                                              AcesOutputLutPassName, "ACES output lookup table");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -245,23 +233,20 @@ const char* ValidateInputs(const PostColorShaders& opened, const PostSettings& s
 
 Result<void> OpenPostColor(Allocator& allocator, ShaderSet& shaders,
                            PostColorShaders& out) noexcept {
-    auto combine =
-        OpenPass(allocator, shaders, CombineLutComputeType, 0,
-                 shader::ShaderParameterLayoutOf<CombineLutParameters>(), CombineBindingNames());
+    auto combine = OpenPass(allocator, shaders, CombineLutComputeType, 0,
+                            shader::ShaderParameterLayoutOf<CombineLutParameters>());
     if (!combine) {
         return Result<void>::Failure(combine.Error());
     }
 
     const shader::ShaderParameterLayout& acesLayout =
         shader::ShaderParameterLayoutOf<AcesOutputLutParameters>();
-    auto aces1 =
-        OpenPass(allocator, shaders, AcesOutputLut1ComputeType, 0, acesLayout, AcesBindingNames());
+    auto aces1 = OpenPass(allocator, shaders, AcesOutputLut1ComputeType, 0, acesLayout);
     if (!aces1) {
         return Result<void>::Failure(aces1.Error());
     }
 
-    auto aces2 =
-        OpenPass(allocator, shaders, AcesOutputLut2ComputeType, 0, acesLayout, AcesBindingNames());
+    auto aces2 = OpenPass(allocator, shaders, AcesOutputLut2ComputeType, 0, acesLayout);
     if (!aces2) {
         return Result<void>::Failure(aces2.Error());
     }
@@ -348,10 +333,10 @@ Result<PostColorOutputs> AddColorLutPasses(RenderGraph& graph, PipelineCache& ca
     CombineLutConstants constants{};
     constants.combineLutOptions = {static_cast<int32>(outputs.size), inputs.settings.lutShaper,
                                    aces ? 1 : 0, static_cast<int32>(inputs.lutCount)};
-    if (auto added = AddComputeParametersPass(
-            graph, cache, *opened.shaderSet, opened.combineLut.entry, *opened.combineLut.map,
-            CombineBindingNames(), parameters, &constants, LutGroups(outputs.size),
-            CombineLutPassName, "color lookup table");
+    if (auto added = AddComputeParametersPass(graph, cache, *opened.shaderSet,
+                                              opened.combineLut.entry, *opened.combineLut.map,
+                                              parameters, &constants, LutGroups(outputs.size),
+                                              CombineLutPassName, "color lookup table");
         !added) {
         return ResultType::Failure(added.Error());
     }

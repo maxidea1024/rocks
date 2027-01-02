@@ -3,6 +3,9 @@
 // 자리와 그래프 텍스처 import, 장면 자원 버퍼 view 이름이다.
 #pragma once
 
+#include "DeclaredTextures.h"
+#include "ImportedTextures.h"
+
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
@@ -116,15 +119,6 @@ constexpr graphics::ShaderStage MaterialBindStage(bool compute, uint32 stage) no
     return compute ? graphics::ShaderStage::Compute : MaterialStages[stage];
 }
 
-// 한 그래프 안 머티리얼 텍스처 import도 handle마다 한 번이다.
-struct ImportedTexture {
-    RenderHandle handle;
-    GraphTexture texture;
-    // 장치 텍스처의 차원·표본 수·형식이다(머티리얼 자리가 처음 볼 때 한 번 읽는다).
-    graphics::TextureViewInfo view;
-    bool viewKnown = false;
-};
-
 // 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass·voxel화가 같은 메시를 다시
 // 쓴다).
 struct ImportedBuffer {
@@ -206,6 +200,8 @@ inline constexpr uint32 VirtualShadowDepthsSlot = 2;
 struct MaterialDraw {
     // compute pass면 참이다(묶기 단계는 MaterialBindStage).
     bool compute = false;
+    // compute pass가 쓰는 자원의 slot(MaterialPassShaders::outputSlots)이다.
+    const uint32* outputSlots = nullptr;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
     // pass만의 자원(MaterialPassShaders::passMap)의 지도다. null이면 없다.
@@ -237,6 +233,19 @@ struct MaterialDraw {
     GraphTextureView feedbackBoard;
     GraphConstantBuffer feedbackConstants;
 };
+
+// compute 머티리얼 셰이더가 쓰는 자원의 slot을 outputs의 차례로 slots에 적는다. 셰이더가 쓰지 않는
+// 이름은 NoMaterialBindingSlot이다. 셰이더가 쓰는 자원이 outputs에 없으면 묶을 길이 없으므로 로그를
+// 남기고 NotFound다.
+Result<void> FindMaterialOutputSlots(const shader::ShaderBindingLayout& layout,
+                                     Span<const char* const> outputs, Span<uint32> slots) noexcept;
+
+// compute 머티리얼 pass가 쓰는 자원 하나를 묶는다. output은 여는 쪽이 준 이름의 차례다. view가
+// null이거나 셰이더가 그 자원을 쓰지 않으면 아무것도 하지 않는다.
+void BindMaterialOutput(GraphPassContext& pass, const MaterialDraw& material, uint32 output,
+                        GraphBufferView view) noexcept;
+void BindMaterialOutput(GraphPassContext& pass, const MaterialDraw& material, uint32 output,
+                        GraphTextureView view) noexcept;
 
 ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 
@@ -304,12 +313,12 @@ struct SettingTexture {
 // 오류만이다.
 Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
                                             const RenderHandleTable& handles, RenderGraph& graph,
-                                            Array<ImportedTexture>& imported,
+                                            ImportedTextures& imported,
                                             RenderTextureRef texture) noexcept;
 
-Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
-                                       RenderGraph& graph, Array<ImportedTexture>& imported,
-                                       RenderHandle handle) noexcept;
+ROCKS_RENDERER_API Result<GraphTexture>
+ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+                  ImportedTextures& imported, RenderHandle handle) noexcept;
 
 // 머티리얼 텍스처 자리에 묶으려고 들인 텍스처다. rejected가 null이 아니면 그 자리에 묶을 수 없는
 // 텍스처이고(까닭의 영어 문구) texture는 null이다.
@@ -323,7 +332,7 @@ struct MaterialTextureImport {
 // 한다. 오류는 import·조회 오류만이다(준비되지 않은 handle 등).
 ROCKS_RENDERER_API Result<MaterialTextureImport>
 ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& handles,
-                         RenderGraph& graph, Array<ImportedTexture>& imported, RenderHandle handle,
+                         RenderGraph& graph, ImportedTextures& imported, RenderHandle handle,
                          material::MaterialTextureKind kind) noexcept;
 
 Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,

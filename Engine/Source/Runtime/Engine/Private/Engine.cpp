@@ -17,6 +17,7 @@
 #include <Tags/NativeTag.h>
 #include <Tags/TagDictionaryBuilder.h>
 #include <Object/ClassRef.h>
+#include <TraceCapture/TraceCpuScope.h>
 #include <World/DiagnosticText.h>
 #include <World/WorldClassesSettings.generated.h>
 #include <World/WorldClassesSettings.h>
@@ -1287,6 +1288,7 @@ void Engine::EndTickFailureStreak(WorldContext& context) noexcept {
 }
 
 Result<void> Engine::RunFrame() noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Engine.Frame");
     if (state_ != EngineState::Running) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1305,6 +1307,7 @@ Result<void> Engine::RunFrame() noexcept {
 
     // 1) 이벤트 펌프.
     if (config_.hooks != nullptr) {
+        ROCKS_TRACE_CPU_SCOPE("Engine.PumpEvents");
         config_.hooks->PumpEvents(*this);
     }
 
@@ -1339,6 +1342,7 @@ Result<void> Engine::RunFrame() noexcept {
 
     // 3) 프레임 시작.
     if (config_.hooks != nullptr) {
+        ROCKS_TRACE_CPU_SCOPE("Engine.BeginFrame");
         config_.hooks->BeginFrame(*this);
     }
 
@@ -1351,6 +1355,7 @@ Result<void> Engine::RunFrame() noexcept {
         // 등록소 소유 스레드는 엔진 묶음을 시작한 로더 스레드다. 이 Engine이 다른 스레드에서
         // 돌면 WrongThread이므로 첫 실패를 한 번 알린다.
         if (pendingWork_ != nullptr) {
+            ROCKS_TRACE_CPU_SCOPE("Engine.PendingWork");
             auto applied = pendingWork_->ApplyCompleted(pump);
             if (!applied && !pendingWorkFailing_) {
                 Log::Warning(LogEngine,
@@ -1363,10 +1368,12 @@ Result<void> Engine::RunFrame() noexcept {
         }
 
         for (usize index = 0; index < subsystems_.Count(); ++index) {
+            ROCKS_TRACE_CPU_SCOPE("Engine.SubsystemFrameBegin");
             subsystems_.At(index)->OnFrameBegin(*this);
         }
 
         if (config_.client != nullptr) {
+            ROCKS_TRACE_CPU_SCOPE("Engine.ClientTick");
             config_.client->OnEngineTick(*this);
         }
     }
@@ -1400,6 +1407,7 @@ Result<void> Engine::RunFrame() noexcept {
         Result<void> ticked = Result<void>::Success();
         {
             LogContextScope scope("World", world->Name());
+            ROCKS_TRACE_CPU_SCOPE("Engine.WorldTick");
             ticked = world->Tick(time_.deltaSeconds);
             // Tick 안에서 World가 추가돼 배열이 옮겨졌을 수 있어 index로 다시 읽는다.
             NoteWorldTick(worlds_[index], ticked);
@@ -1418,18 +1426,24 @@ Result<void> Engine::RunFrame() noexcept {
 
     // 5) 지연 작업.
     inFrame_ = false;
-    ProcessDeferred();
+    {
+        ROCKS_TRACE_CPU_SCOPE("Engine.DeferredWork");
+        ProcessDeferred();
+    }
+
     inFrame_ = true;
 
     // 6) 프레임 끝.
     {
         ObjectAccessScope scope(objects_->OwnerAccess());
         for (usize index = 0; index < subsystems_.Count(); ++index) {
+            ROCKS_TRACE_CPU_SCOPE("Engine.SubsystemFrameEnd");
             subsystems_.At(index)->OnFrameEnd(*this);
         }
     }
 
     if (config_.hooks != nullptr) {
+        ROCKS_TRACE_CPU_SCOPE("Engine.EndFrame");
         config_.hooks->EndFrame(*this);
     }
 

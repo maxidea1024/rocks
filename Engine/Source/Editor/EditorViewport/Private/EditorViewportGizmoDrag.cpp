@@ -15,10 +15,6 @@ using Part = EditorViewportGizmoPart;
 constexpr double DragParallelCos = 0.0001;
 // 고리 면이 옆으로 섰다고 보는 |cos|다(UE EditorTRSGizmo DotThreshold 0.2 — 화면 접선 끌기).
 constexpr double DragEdgeOnCos = 0.2;
-// 크기 끌기 나눗수(픽셀)다: UE InteractionDeltaDivisor = AxisOffsetFromCenter + AxisLength ×
-// SizeCoefficient(EditorTRSGizmo.cpp OnClickPressScale — 앞 항은 배율 없음, DPI도 곱하지 않는다).
-constexpr double DragScaleDivisor =
-    detail::GizmoAxisOffset + detail::GizmoScaleAxisLength * EditorViewportGizmoSizeCoefficient;
 // 균일 크기 화면 방향이다(UE ScaleInteraction.Direction (1, 1) × (1, −1) — 오른쪽 위).
 constexpr double DragUniformScaleX = 1.0;
 constexpr double DragUniformScaleY = -1.0;
@@ -38,6 +34,11 @@ void SetComponent(Vec3d& v, int32 axis, double value) noexcept {
     } else {
         v.z = value;
     }
+}
+
+// v를 단위 축 셋 frame의 성분으로 본 값이다.
+Vec3d FrameComponents(const Vec3d& v, const Vec3d (&frame)[3]) noexcept {
+    return Vec3d(Dot(v, frame[0]), Dot(v, frame[1]), Dot(v, frame[2]));
 }
 
 double WrapAngle(double radians) noexcept {
@@ -85,6 +86,11 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
     startPixel_ = pixel;
     pixel_ = pixel;
     unitPixels_ = space.unitPixels;
+    ringRadius_ = space.ringRadius;
+    // UE InteractionDeltaDivisor = AxisOffsetFromCenter + AxisLength × SizeCoefficient다
+    // (EditorTRSGizmo.cpp OnClickPressScale — 앞 항은 배율 없음, DPI도 곱하지 않는다).
+    scaleDivisor_ =
+        detail::GizmoAxisOffset + space.scaleLength * EditorViewportGizmoSizeCoefficient;
     part_ = part;
 
     const int32 axis = detail::GizmoAxisIndexOf(part);
@@ -159,7 +165,7 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
         if (tangentPull_) {
             // 시작 픽셀에 가장 가까운 고리 점의 화면 접선이다.
             const detail::GizmoRingBasis basis = detail::MakeGizmoRingBasis(space, axis);
-            const double radius = detail::GizmoRingRadius * space.unitWorld;
+            const double radius = space.ringRadius * space.unitWorld;
             double nearest = -1.0;
             for (uint32 index = 0; index < DragRingSamples; ++index) {
                 const double t = math::TwoPi<double> * index / DragRingSamples;
@@ -198,21 +204,23 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
     return true;
 }
 
-EditorViewportGizmoDelta EditorViewportGizmoDrag::Update(const Vec2d& pixel) noexcept {
+EditorViewportGizmoDelta EditorViewportGizmoDrag::Update(const Vec2d& pixel,
+                                                         const EditorViewportSnap& snap) noexcept {
     if (part_ == Part::None || !pixel.IsFinite()) {
         return last_;
     }
 
     pixel_ = pixel;
+    shownTranslation_.Reset();
     switch (EditorViewportGizmoModeOf(part_)) {
     case EditorViewportGizmoMode::Rotate:
-        last_ = Rotate(pixel);
+        last_ = Rotate(pixel, snap.rotation);
         break;
     case EditorViewportGizmoMode::Scale:
-        last_ = Scale(pixel);
+        last_ = Scale(pixel, snap.scale);
         break;
     case EditorViewportGizmoMode::Translate:
-        last_ = Translate(pixel);
+        last_ = Translate(pixel, snap.location);
         break;
     case EditorViewportGizmoMode::Select:
         // 부위의 모드는 Select가 아니다(EditorViewportGizmoModeOf — Select에는 부위가 없다).
@@ -235,16 +243,18 @@ EditorViewportGizmoDragInfo EditorViewportGizmoDrag::Info() const noexcept {
     }
 
     info.pixel = pixel_;
-    info.translation = last_.translation;
+    info.translation = shownTranslation_ ? *shownTranslation_ : last_.translation;
     info.scale = last_.scale;
-    info.scalePixels = (last_.scale - Vec3d(1.0, 1.0, 1.0)) * DragScaleDivisor;
+    info.scalePixels = (last_.scale - Vec3d(1.0, 1.0, 1.0)) * scaleDivisor_;
     if (EditorViewportGizmoModeOf(part_) == EditorViewportGizmoMode::Rotate &&
         part_ != Part::RotateArcball) {
         // 화면 고리는 화면 평면에서 돈다(그린 고리와 같은 평면).
         info.arcAxis = part_ == Part::RotateScreen ? projection_->Axes().forward : planeNormal_;
         info.arcStart = arcStart_;
-        info.angle = angle_;
+        info.angle = appliedAngle_;
         info.followsCursor = !tangentPull_;
+    } else if (part_ == Part::RotateArcball) {
+        info.angle = appliedAngle_;
     }
 
     return info;
@@ -257,6 +267,9 @@ void EditorViewportGizmoDrag::End() noexcept {
     arcStart_ = Vec3d();
     angle_ = 0.0;
     lastRawAngle_ = 0.0;
+    applied_ = Vec3d();
+    appliedAngle_ = 0.0;
+    wasSnapped_ = false;
     last_ = EditorViewportGizmoDelta{};
 }
 
@@ -281,7 +294,8 @@ Vec3d EditorViewportGizmoDrag::ScreenVector(const Vec2d& offset) const noexcept 
     return projection_->Axes().right * offset.x - projection_->Axes().up * offset.y;
 }
 
-EditorViewportGizmoDelta EditorViewportGizmoDrag::Translate(const Vec2d& pixel) noexcept {
+EditorViewportGizmoDelta EditorViewportGizmoDrag::Translate(const Vec2d& pixel,
+                                                            double grid) noexcept {
     const Optional<Vec3d> hit = HitPlane(pixel, planeNormal_);
     if (!hit) {
         return last_;
@@ -290,11 +304,43 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Translate(const Vec2d& pixel) 
     EditorViewportGizmoDelta delta;
     const Vec3d moved = *hit - startHit_;
     const int32 axis = detail::GizmoAxisIndexOf(part_);
-    delta.translation = axis >= 0 ? axes_[axis] * Dot(moved, axes_[axis]) : moved;
+    if (!(grid > 0.0)) {
+        delta.translation = axis >= 0 ? axes_[axis] * Dot(moved, axes_[axis]) : moved;
+        wasSnapped_ = false;
+        return delta;
+    }
+
+    // 잡은 좌표계 틀의 축마다 이미 옮긴 자리에서 남은 거리를 맞춘다(42.11절 5). 화면 이동은 화면
+    // 틀이다.
+    Vec3d frame[3] = {axes_[0], axes_[1], axes_[2]};
+    if (part_ == Part::TranslateScreen) {
+        frame[0] = projection_->Axes().forward;
+        frame[1] = projection_->Axes().right;
+        frame[2] = projection_->Axes().up;
+    }
+
+    if (!wasSnapped_) {
+        // 끄는 중에 켜면 그때까지 옮긴 양을 먼저 맞춘다.
+        applied_ = SnapToIncrement(FrameComponents(last_.translation, frame), grid);
+        wasSnapped_ = true;
+    }
+
+    const int32 normal = detail::GizmoPlaneNormalIndexOf(part_);
+    const Vec3d wanted = FrameComponents(moved, frame);
+    for (int32 index = 0; index < 3; ++index) {
+        // 끄는 축만 옮긴다(평면의 법선과 화면의 앞 성분은 광선 계산의 잡음뿐이다).
+        const bool used = axis >= 0 ? index == axis : normal >= 0 ? index != normal : index != 0;
+        const double done = detail::GizmoComponent(applied_, index);
+        const double left = used ? detail::GizmoComponent(wanted, index) - done : 0.0;
+        const double now = used ? done + SnapToIncrement(left, grid) : 0.0;
+        SetComponent(applied_, index, now);
+        delta.translation += frame[index] * now;
+    }
+
     return delta;
 }
 
-EditorViewportGizmoDelta EditorViewportGizmoDrag::Rotate(const Vec2d& pixel) noexcept {
+EditorViewportGizmoDelta EditorViewportGizmoDrag::Rotate(const Vec2d& pixel, double grid) noexcept {
     EditorViewportGizmoDelta delta;
     Vec3d axis = planeNormal_;
     if (part_ == Part::RotateScreen) {
@@ -313,15 +359,18 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Rotate(const Vec2d& pixel) noe
         // 화면 끌기 방향으로 눈 쪽 면이 따라가게 돈다(축 = 눈 쪽 × 끌기).
         const Vec3d drag = ScreenVector(pixel - startPixel_);
         const double length = drag.Length();
-        const double radius = detail::GizmoRingRadius * unitPixels_;
+        const double radius = ringRadius_ * unitPixels_;
         if (!(length > 0.0) || !(radius > 0.0)) {
+            // 제자리로 돌아왔다.
+            angle_ = 0.0;
+            appliedAngle_ = 0.0;
             return delta;
         }
 
         axis = Cross(-viewDirection_, drag).NormalizedOr(projection_->Axes().up);
         angle_ = length / radius;
     } else if (tangentPull_) {
-        const double radius = detail::GizmoRingRadius * unitPixels_;
+        const double radius = ringRadius_ * unitPixels_;
         if (!(radius > 0.0)) {
             return last_;
         }
@@ -338,17 +387,30 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Rotate(const Vec2d& pixel) noe
         lastRawAngle_ = raw;
     }
 
-    delta.rotation = Quatd::FromUnitAxisAngle(axis, angle_);
+    if (grid > 0.0) {
+        if (!wasSnapped_) {
+            appliedAngle_ = SnapToIncrement(appliedAngle_, grid);
+        }
+
+        appliedAngle_ += SnapToIncrement(angle_ - appliedAngle_, grid);
+    } else {
+        appliedAngle_ = angle_;
+    }
+
+    wasSnapped_ = grid > 0.0;
+    delta.rotation = Quatd::FromUnitAxisAngle(axis, appliedAngle_);
     return delta;
 }
 
-EditorViewportGizmoDelta EditorViewportGizmoDrag::Scale(const Vec2d& pixel) const noexcept {
+EditorViewportGizmoDelta EditorViewportGizmoDrag::Scale(const Vec2d& pixel,
+                                                        double grid) const noexcept {
     // UE FromStart·Directional·PercentageBased: 변화 = 화면 방향 끈 거리 / 나눗수, 목표 = 시작 ×
     // (1 + 변화). 비는 0을 지나 음수가 될 수 있다(UE처럼 거울 — 쓰는 쪽이 0 근처만 자른다, 42.8절
     // 4).
     EditorViewportGizmoDelta delta;
     const int32 axis = detail::GizmoAxisIndexOf(part_);
-    const double ratio = 1.0 + Dot(scaleDirection_, pixel - startPixel_) / DragScaleDivisor;
+    const double ratio =
+        1.0 + SnapScaleChange(Dot(scaleDirection_, pixel - startPixel_) / scaleDivisor_, grid);
     const int32 normal = detail::GizmoPlaneNormalIndexOf(part_);
     if (axis >= 0) {
         SetComponent(delta.scale, axis, ratio);

@@ -34,12 +34,6 @@ constexpr float ScreenHalf = 0.5f;
 constexpr uint32 GrainHaltonBaseX = 2;
 constexpr uint32 GrainHaltonBaseY = 3;
 
-graphics::PipelineBindingNames FilmGrainReduceBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "filmGrainReduceTarget";
-    return names;
-}
-
 float SafeInverse(float value) noexcept {
     return 1.0f / math::Max(value, MinLensScale);
 }
@@ -49,8 +43,7 @@ float SafeInverse(float value) noexcept {
 Result<void> OpenPostLens(Allocator& allocator, ShaderSet& shaders, PostLensShaders& out) noexcept {
     PostLensShaders opened;
     auto reduce = OpenPass(allocator, shaders, FilmGrainReduceComputeType, 0,
-                           shader::ShaderParameterLayoutOf<FilmGrainReduceParameters>(),
-                           FilmGrainReduceBindingNames());
+                           shader::ShaderParameterLayoutOf<FilmGrainReduceParameters>());
     if (!reduce) {
         return Result<void>::Failure(reduce.Error());
     }
@@ -118,8 +111,7 @@ Result<GraphTexture> AddFilmGrainSumPasses(RenderGraph& graph, PipelineCache& ca
         constants.grainReduceSizes = {size.x, size.y, reduced.x, reduced.y};
         const PostShaderPass& pass = opened.filmGrainReduce;
         if (auto added = AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map,
-                                                  FilmGrainReduceBindingNames(), parameters,
-                                                  &constants, GroupsOf(reduced),
+                                                  parameters, &constants, GroupsOf(reduced),
                                                   FilmGrainReducePassName, "film grain reduce");
             !added) {
             return ResultType::Failure(added.Error());

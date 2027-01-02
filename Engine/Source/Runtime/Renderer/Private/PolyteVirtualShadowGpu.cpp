@@ -36,6 +36,11 @@ namespace rocks::render {
 namespace polyte_virtual_shadow_gpu {
 
 TraceScopeName DrawPassName("Renderer.PolyteVirtualShadows");
+// 머티리얼 기능마다의 몫이다. 지형의 변위와 식생의 바람 가운데 어느 쪽이 비싼지 가른다.
+polyte_bins::DrawKindScopes KindScopes{{TraceScopeName("Renderer.PolyteVirtualShadows.Displaced"),
+                                        TraceScopeName("Renderer.PolyteVirtualShadows.WorldOffset"),
+                                        TraceScopeName("Renderer.PolyteVirtualShadows.Masked"),
+                                        TraceScopeName("Renderer.PolyteVirtualShadows.Other")}};
 TraceScopeName SoftwarePassName("Renderer.PolyteVirtualShadowSoftware");
 
 // 창 하나의 화소 수다.
@@ -49,23 +54,6 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[2] = PolyteSectionsName;
     names.bufferViews[3] = PolyteVisibleReadName;
     names.bufferViews[4] = PolyteBinStateReadName;
-    names.bufferViews[5] = PolyteBinRemapName;
-    names.bufferViews[6] = PolyteSkinName;
-    names.bufferViews[7] = PolyteInstanceCustomDataName;
-    names.bufferViews[8] = PolyteAttachmentsName;
-    names.bufferViews[9] = VirtualShadowMapsName;
-    names.bufferViews[10] = VirtualShadowTableName;
-    names.writableTextures[0] = VirtualShadowDepthsName;
-    return names;
-}
-
-graphics::PipelineBindingNames SoftwareBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteSceneName;
-    names.bufferViews[1] = PolytePagesName;
-    names.bufferViews[2] = PolyteSectionsName;
-    names.bufferViews[3] = PolyteVisibleReadName;
-    names.bufferViews[4] = PolyteStateReadName;
     names.bufferViews[5] = PolyteBinRemapName;
     names.bufferViews[6] = PolyteSkinName;
     names.bufferViews[7] = PolyteInstanceCustomDataName;
@@ -244,13 +232,14 @@ RecordMaterials(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs&
     out.scissor.width = WindowTexels;
     out.scissor.height = WindowTexels;
     out.passName = "virtual shadows";
+    out.scopes = &KindScopes;
     return Out::Success(materials.Value());
 }
 
 } // namespace polyte_virtual_shadow_gpu
 
 PolyteVirtualShadowGpu::PolyteVirtualShadowGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), lists_(allocator),
+    : allocator_(&allocator), lists_(allocator), batch_(allocator),
       poolConstants_(allocator, shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
                      ConstantBlockLifetime::PerFrame) {
 }
@@ -295,8 +284,7 @@ Result<void> PolyteVirtualShadowGpu::Open(ShaderSet& shaders,
 
     auto software =
         post_pass::OpenPass(*allocator_, shaders, PolyteVirtualShadowRasterComputeType, 0,
-                            shader::ShaderParameterLayoutOf<PolyteVirtualShadowRasterParameters>(),
-                            polyte_virtual_shadow_gpu::SoftwareBindingNames());
+                            shader::ShaderParameterLayoutOf<PolyteVirtualShadowRasterParameters>());
     if (!software) {
         return Result<void>::Failure(software.Error());
     }
@@ -369,20 +357,20 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
         return Result<void>::Success();
     }
 
-    PolyteVirtualShadowBatch batch(*allocator_);
     for (usize next = 0; next < inputs.lights.Size();) {
-        if (auto built = batch.Build(*inputs.maps, inputs.lights, next); !built) {
+        if (auto built = batch_.Build(*inputs.maps, inputs.lights, next); !built) {
             return built;
         }
 
-        if (batch.Candidates().IsEmpty()) {
+        if (batch_.IsEmpty()) {
             continue;
         }
 
         PolyteVirtualShadowInputs shadows;
         shadows.pages = inputs.pages;
         shadows.rowPages = VirtualShadowPoolRowPages(inputs.poolPages);
-        shadows.candidates = batch.Candidates();
+        shadows.runs = batch_.Runs();
+        shadows.runBatches = batch_.RunBatches();
         PolyteListInputs list;
         list.meshes = inputs.meshes;
         list.scene = inputs.scene;
@@ -390,7 +378,7 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
         list.instanceGroups = inputs.instanceGroups;
         list.instanceCustomData = inputs.instanceCustomData;
         list.sections = inputs.sections;
-        list.views = batch.Views();
+        list.views = batch_.Views();
         list.isShadow = true;
         list.binColumns = inputs.binColumns;
         list.columns = inputs.columns;
@@ -478,9 +466,8 @@ Result<void> PolyteVirtualShadowGpu::AddSoftware(const SceneGpuFrame& frame,
     constants.polyteListDrawControl =
         shader::ShaderUint4{0u, WindowTexels, WindowTexels, lists.culled.windowStart};
     return engine_compute::AddSharedDispatch(
-        graph, frame.cache, frame.shaders, software_.entry, *software_.map, SoftwareBindingNames(),
-        parameters, constants, *inputs.bindings, softwareSlots_, ComputeGroupCount{},
-        SoftwarePassName,
+        graph, frame.cache, frame.shaders, software_.entry, *software_.map, parameters, constants,
+        *inputs.bindings, softwareSlots_, ComputeGroupCount{}, SoftwarePassName,
         engine_compute::IndirectGroups{lists.rasterArguments,
                                        polyte_layout::PolyteRasterDispatchOffset},
         inputs.failures);

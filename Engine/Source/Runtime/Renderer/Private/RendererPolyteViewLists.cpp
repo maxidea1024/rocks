@@ -79,7 +79,7 @@ Result<void> RendererGpu::AddPolyteViewList(const SceneGpuFrame& frame, const Po
                                             const PolyteListPlan& plan,
                                             const PolyteViewListInputs& inputs,
                                             GraphPassAccesses& accesses,
-                                            Array<ImportedTexture>& importedTextures) noexcept {
+                                            ImportedTextures& importedTextures) noexcept {
     // bindings는 그래프가 실행할 때까지 살아야 한다.
     auto bindings = frame.graph.Arena().TryNew<SharedConstantBindings>(*inputs.bindings);
     if (!bindings) {

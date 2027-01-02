@@ -7,7 +7,7 @@
 | 강체 StaticMesh, Opaque·Masked, Surface 도메인, Deferred 경로 | PY1–PY7 |
 | 섹션별 머티리얼, 섹션 숨김·끔, 양면, WPO, pixel depth offset | PY6–PY8 |
 | 그림자(CSM·atlas), velocity, custom depth, 선택·외곽선, Radia 카드 캡처, 정적 조명 | PY8–PY9 |
-| 인스턴스 메시(ISM) | 그린다. 그릴 인스턴스마다 후보 하나다(Renderer 55.5절 RSI3c, PYD42) |
+| 인스턴스 메시(ISM) | 그린다. 그릴 인스턴스마다 후보 하나다(Renderer 55.5절 RSI3c, PYD42). 가상 그림자에서는 이어진 인스턴스의 구간이다(VirtualShadows 14.9절) |
 | Terrain | TN15가 정한다 |
 | 시각화, 통계, 에디터 표시 | PY10 |
 | 스킨 메시 | PY11([8장](08-Skinned.ko.md)) |

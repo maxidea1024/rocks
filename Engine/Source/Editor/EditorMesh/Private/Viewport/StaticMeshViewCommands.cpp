@@ -75,6 +75,9 @@ constexpr Row Rows[] = {
      Loc("StaticMeshEditor.Commands.ShowVerticesToolTip",
          "Toggles display of vertices in the Preview Pane."),
      input::Key::V, StaticMeshView::Vertices},
+    {StaticMeshShowVertexColorsCommand, Loc("StaticMeshEditor.Views.VertexColors", "Vert Colors"),
+     Loc("StaticMeshEditor.Commands.ShowVertexColorsToolTip", "Toggles vertex colors."),
+     input::Key::None, StaticMeshView::VertexColors},
     {StaticMeshShowNormalsCommand, StaticMeshNormalsText,
      Loc("StaticMeshEditor.Commands.ShowNormalsToolTip",
          "Toggles display of vertex normals in the Preview Pane."),
@@ -104,6 +107,10 @@ constexpr Row Rows[] = {
      Loc("StaticMeshEditor.Commands.ShowComplexCollisionToolTip",
          "Toggles display of the complex collision for this static mesh."),
      input::Key::None, StaticMeshView::ComplexCollision},
+    {StaticMeshShowMaterialMasksCommand,
+     Loc("StaticMeshEditor.Views.MaterialMasks", "Physical Material Masks"),
+     Loc("StaticMeshEditor.Commands.ShowMaterialMasksToolTip", "Toggles physical material masks."),
+     input::Key::None, StaticMeshView::MaterialMasks},
 };
 
 // 놓은 창이거나 도구가 없으면 null이다.

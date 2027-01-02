@@ -162,6 +162,20 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
     CHECK(counters.hiddenInstances == 0x01000000u + polyte_layout::PolyteStateHiddenInstances);
     CHECK(counters.hiddenNodes == 0x01000000u + polyte_layout::PolyteStateHiddenNodes);
     CHECK(counters.hiddenClusters == 0x01000000u + polyte_layout::PolyteStateHiddenClusters);
+    CHECK(counters.dicingLost == 0x01000000u + polyte_layout::PolyteStateDicingLost);
+    CHECK(counters.dicedTriangles == 0x01000000u + polyte_layout::PolyteStateDicedTriangles);
+    CHECK(counters.hiddenPatches == 0x01000000u + polyte_layout::PolyteStateHiddenPatches);
+    CHECK(counters.hiddenMicroTriangles ==
+          0x01000000u + polyte_layout::PolyteStateHiddenMicroTriangles);
+    CHECK(counters.emptyMicroTriangles ==
+          0x01000000u + polyte_layout::PolyteStateEmptyMicroTriangles);
+    CHECK(counters.flatMicroTriangles ==
+          0x01000000u + polyte_layout::PolyteStateFlatMicroTriangles);
+    for (uint32 size = 0; size < polyte_layout::PolytePatchSizeCount; ++size) {
+        CHECK(counters.patchSizes[size] ==
+              0x01000000u + polyte_layout::PolyteStatePatchSizes + size);
+    }
+
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
     CHECK(counters.postInstances == 0x01000000u + polyte_layout::PolyteStatePostInstances);
 }
@@ -186,7 +200,11 @@ TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
     CHECK(!grown.overflow);
     CHECK(grown.capacity.nodes == 100 && grown.capacity.clusters == 200 &&
           grown.capacity.visible == 3200 && grown.capacity.material == 400);
-    CHECK(grown.capacity.patches == 400 && grown.capacity.microTriangles == 2000);
+    // 변위의 목록은 센 수와 상관없이 상한이다. 아직 센 프레임이 없어도 같다.
+    CHECK(grown.capacity.patches == 4096 && grown.capacity.microTriangles == 1u << 20);
+    const PolyteCullGrowth first = GrowPolyteCullCapacity(capacity, PolyteCullCounters{}, settings);
+    CHECK(!first.overflow && !first.dicingOverflow && first.capacity.nodes == 100);
+    CHECK(first.capacity.patches == 4096 && first.capacity.microTriangles == 1u << 20);
 
     // 상한에서 멈추고 넘침을 알린다.
     counters.nodes = 1001;
@@ -197,17 +215,23 @@ TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
     grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
     CHECK(!grown.overflow && grown.capacity.nodes == NumericLimits<uint32>::Max());
 
-    // 변위 표면을 나눈 목록이 넘친 것은 따로 알린다. 그것은 성기게 나눠 맞춘다(9.4.1절).
+    // 변위의 목록은 넘쳐도 다시 나눠 들었으면 빠진 표면이 없다(9.4.1절).
     counters.patches = 4097;
+    counters.microTriangles = (1u << 20) + 1;
     grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
-    CHECK(!grown.overflow && grown.dicingOverflow && grown.capacity.patches == 4096);
-    counters.patches = 201;
+    CHECK(!grown.overflow && !grown.dicingOverflow);
+    CHECK(grown.capacity.patches == 4096 && grown.capacity.microTriangles == 1u << 20);
+    counters.dicingLost = 1;
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(!grown.overflow && grown.dicingOverflow);
 
     // 낮춘 상한은 줄인 용량으로 돌아온다.
     counters.nodes = 10;
     settings.maxNodes = 64;
     grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
-    CHECK(!grown.overflow && grown.capacity.nodes == 64);
+    settings.maxPatches = 0;
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(!grown.overflow && grown.capacity.nodes == 64 && grown.capacity.patches == 1);
 }
 
 TEST(PolyteCullReference_CoversTheMeshAtEveryDistance) {

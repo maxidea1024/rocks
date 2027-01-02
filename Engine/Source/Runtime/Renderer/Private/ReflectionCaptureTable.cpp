@@ -420,6 +420,10 @@ void ReflectionCaptureTable::SelectCaptures(const ReflectionCapturePlanInputs& i
 
     // 찍기를 미루면 고르지 않는다. 요청은 남는다.
     if (!inputs.allowCapture) {
+        for (const uint32 row : out.shadingRows) {
+            out.waitingForScene += capturedVersions_[row] != versions_[row] ? 1u : 0u;
+        }
+
         return;
     }
 
@@ -534,6 +538,7 @@ Result<void> ReflectionCaptureTable::PlanCaptures(const ReflectionCapturePlanInp
     out.shadingRows.Clear();
     out.slotCount = 0;
     out.recaptureAll = false;
+    out.waitingForScene = 0;
     out.waitingForTextures = 0;
     out.textureWaitStarted = false;
     capturesLeft_ = 0;

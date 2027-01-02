@@ -923,6 +923,14 @@ private:
         render::RenderInstanceId instance;
         // 인스턴스에 실은(실을) 구운 조명이다(Renderer 30.6.11절 RS7e1).
         RenderSceneInstanceLighting lighting;
+        // 렌더러가 받아들인 lighting.CasterFlags()와 이번 packet에 실은 것이다.
+        uint32 casterFlagsSent = 0;
+        uint32 casterFlagsInFlight = 0;
+        // 구운 조명을 물을 때 본 인스턴스의 판(BakedPlacementRevision)이다. 0이면 아직 묻지
+        // 않았다. 편집 World에서 판이 방금 바뀌었으면 placementSettling이고, 다음 Prepare까지
+        // 그대로여야 인스턴스를 훑어 답을 구한다.
+        uint64 placementSeen = 0;
+        bool placementSettling = false;
         bool addSent = false;
         bool addInFlight = false;
         // 렌더러에 있던 인스턴스가 구운 조명이 바뀌어 새 id를 받았고 그 추가가 아직 받아들여지지
@@ -1029,6 +1037,13 @@ private:
         // 렌더러가 모르는 구간 보이기가 있는가다.
         bool HasNewVisibility() const noexcept {
             return VisibilityRevision() != visibilityRevisionSent;
+        }
+
+        // 인스턴스 정적 메시의 구운 가림이 바뀌어 플래그만 다시 보낼 것인가다. 다른 종류는
+        // 인스턴스를 다시 만든다.
+        bool HasNewCasterFlags() const noexcept {
+            return kind == render::RenderInstanceKind::InstancedStaticMesh &&
+                   lighting.CasterFlags() != casterFlagsSent;
         }
 
         // 자리나 배율이 바뀌었다. 텍스처를 쓰는 크기를 다시 본다.
@@ -1736,10 +1751,14 @@ private:
     bool AssignInstance(Primitive& primitive) noexcept;
     // component가 파괴 대기 Level에 있는가다.
     bool IsInLeavingLevel(ObjectHandle component) const noexcept;
-    // 이번 프레임에 조명을 쓰기 시작한 스트리밍 셀의 정적 메시인가다.
+    // 이번 프레임에 조명을 쓰기 시작한 스트리밍 셀의 메시인가다.
     bool IsInReadyCell(const Primitive& primitive) const noexcept;
     // 컴포넌트가 지금 쓸 구운 조명이다(Movable·skinned면 없음).
     RenderSceneInstanceLighting FindLighting(const Primitive& primitive) const noexcept;
+    // 인스턴스 정적 메시의 구운 가림이다(Ignis 14.8.12절).
+    RenderSceneInstanceLighting FindInstancesLighting(const Primitive& primitive) const noexcept;
+    // 인스턴스의 판을 primitive에 적는다. 구운 조명을 다시 물어야 하면 참이다.
+    bool NotePlacement(Primitive& primitive) const noexcept;
     // Live 프리미티브의 구운 조명이 달라졌으면 메시·머티리얼은 둔 채 인스턴스만 바꾼다. 대신할 것을
     // 기다리는 옛 인스턴스도 화면에 있으므로 같다.
     void UpdateLighting(uint32 index) noexcept;

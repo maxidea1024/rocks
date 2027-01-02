@@ -1,3 +1,5 @@
+#include "InstanceRunExpansion.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -13,52 +15,9 @@ using namespace rocks::render;
 
 namespace instance_run_batcher_tests_file {
 
+using instance_run_test::Drawn;
+using instance_run_test::Expand;
 using test::NFailAllocator;
-
-// 인스턴스 하나다.
-struct Drawn {
-    uint32 row = 0;
-    uint32 payload = 0;
-    uint32 mask = 0;
-
-    bool operator==(const Drawn&) const noexcept = default;
-};
-
-// 묶음의 모양을 확인하며 인스턴스를 넣은 차례로 편다. 모양이 틀리면 거짓이다.
-bool Expand(const InstanceRunBatcher& batcher, Array<Drawn>& out) noexcept {
-    usize next = 0;
-    const Span<const uint32> batches = batcher.Batches();
-    for (usize number = 0; number < batches.Size(); ++number) {
-        const uint32 count = batches[number] & InstanceRun::CountMask;
-        if (batches[number] >> InstanceRun::CountBits != next || count == 0 ||
-            count > batcher.Runs().Size() - next) {
-            return false;
-        }
-
-        uint32 filled = 0;
-        for (const InstanceRun& run : batcher.Runs().Slice(next, count)) {
-            if (run.Count() == 0 || run.Prefix() != filled) {
-                return false;
-            }
-
-            for (uint32 index = 0; index < run.Count(); ++index) {
-                if (!out.TryPushBack(Drawn{run.FirstRow() + index, run.Payload(), run.mask})) {
-                    return false;
-                }
-            }
-
-            filled += run.Count();
-        }
-
-        next += count;
-        const bool last = number + 1 == batches.Size();
-        if (filled > InstanceRun::BatchSize || (!last && filled != InstanceRun::BatchSize)) {
-            return false;
-        }
-    }
-
-    return next == batcher.Runs().Size();
-}
 
 // 편 것이 넣은 인스턴스와 차례까지 같고, 구간을 자르는 것은 묶음의 경계뿐이다.
 TEST(InstanceRunBatcher_KeepsEveryInstance) {
@@ -85,7 +44,7 @@ TEST(InstanceRunBatcher_KeepsEveryInstance) {
             }
         }
 
-        REQUIRE(batcher.Finish() && Expand(batcher, found));
+        REQUIRE(batcher.Finish() && Expand(batcher.Batches(), batcher.Runs(), found));
         REQUIRE(found.Size() == expected.Size());
         bool same = true;
         for (usize index = 0; index < found.Size(); ++index) {
@@ -122,7 +81,7 @@ TEST(InstanceRunBatcher_SplitsSlotsAtHoles) {
         found.Clear();
         REQUIRE(batcher.Add(5000, before, 1, 2));
         REQUIRE(batcher.AddSlots(640, slots, 3, 4));
-        REQUIRE(batcher.Finish() && Expand(batcher, found));
+        REQUIRE(batcher.Finish() && Expand(batcher.Batches(), batcher.Runs(), found));
         const uint32 count = static_cast<uint32>(platform::PlatformMath::PopCount64(slots));
         REQUIRE(found.Size() == before + count);
         usize at = before;

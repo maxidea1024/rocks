@@ -1,6 +1,7 @@
 #include <Renderer/VirtualShadowCasters.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/InstanceVisibility.h>
@@ -44,6 +45,19 @@ bool Touches(const VirtualShadowMap& map, const Vec3d& center, double radius) no
     return (projection.scale * x - z) / norm <= reach && (projection.scale * y - z) / norm <= reach;
 }
 
+void Count(VirtualShadowCasterTally& tally, uint32 flags, uint64 slots) noexcept {
+    const uint64 count = static_cast<uint64>(platform::PlatformMath::PopCount64(slots));
+    if ((flags & polyte_layout::PolyteOffsetByDistance) != 0) {
+        tally.offsetByDistance += count;
+    } else if ((flags & polyte_layout::PolyteDeforms) != 0) {
+        tally.deforming += count;
+    } else if ((flags & polyte_layout::PolyteDrawsStatic) != 0) {
+        tally.still += count;
+    } else {
+        tally.moving += count;
+    }
+}
+
 } // namespace virtual_shadow_casters
 
 uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap> maps, const Vec3d& center,
@@ -75,7 +89,7 @@ VirtualShadowCasters::VirtualShadowCasters(Allocator& allocator, const RenderSce
                                            const VirtualShadowSceneState& state) noexcept
     : allocator_(&allocator), scene_(&scene), source_(&polyte), state_(&state), rows_(allocator),
       groupRows_(allocator), chunks_(allocator), chunkMaps_(allocator), polyteRows_(allocator),
-      polyteCasters_(allocator), meshRows_(allocator), meshChunks_(allocator),
+      polyteChunks_(allocator), meshRows_(allocator), meshChunks_(allocator),
       terrainRows_(allocator) {
 }
 
@@ -128,44 +142,12 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     return entry.polyte ? AppendPolyte(entry, drawn, flags) : AppendMesh(entry, drawn, flags);
 }
 
-Result<void> VirtualShadowCasters::AppendPolyte(const Row& entry, const RowInstances& drawn,
-                                                uint32 flags) noexcept {
-    const usize first = polyteCasters_.Size();
-    if (auto reserved = polyteCasters_.TryEnsureCapacity(first + drawn.Count(InstanceFacing::Any));
-        !reserved) {
-        return reserved;
-    }
-
-    // 인스턴스는 chunk 번호의 차례로 온다.
+template <typename Body>
+void VirtualShadowCasters::ForEachChunk(const Row& entry, const RowInstances& drawn,
+                                        Body&& body) const noexcept {
+    // 낱개 행은 행의 답을 그대로 쓴다. 묶음은 두 목록 모두 chunk 번호의 차례다.
     const VisibleInstanceGroup* const group = chunks_.Find(entry.row);
     usize at = group != nullptr ? group->firstChunk : 0;
-    drawn.ForEach([&](uint32 gpuRow, bool) noexcept {
-        uint32 maps = entry.maps;
-        if (group != nullptr) {
-            const uint32 chunk = (gpuRow - drawn.FirstRow()) / InstanceChunkSlots;
-            while (chunks_.chunks[at].chunk != chunk) {
-                ++at;
-            }
-
-            maps = chunkMaps_[at];
-        }
-
-        (void)polyteCasters_.TryPushBack(VirtualShadowCaster{gpuRow | flags, maps});
-    });
-    if (polyteCasters_.Size() == first) {
-        return Result<void>::Success();
-    }
-
-    hasDeforming_ = hasDeforming_ || (flags & polyte_layout::PolyteDeforms) != 0;
-    return polyteRows_.TryPushBack(entry.row);
-}
-
-Result<void> VirtualShadowCasters::AppendMesh(const Row& entry, const RowInstances& drawn,
-                                              uint32 flags) noexcept {
-    const VisibleInstanceGroup* const group = chunks_.Find(entry.row);
-    const usize first = meshChunks_.Size();
-    usize at = group != nullptr ? group->firstChunk : 0;
-    Result<void> status = Result<void>::Success();
     drawn.ForEachChunk(
         [&](uint32 chunk, uint32 firstGpuRow, uint64 upright, uint64 mirrored) noexcept {
             uint32 maps = entry.maps;
@@ -177,11 +159,42 @@ Result<void> VirtualShadowCasters::AppendMesh(const Row& entry, const RowInstanc
                 maps = chunkMaps_[at];
             }
 
+            body(chunk, firstGpuRow, maps, upright, mirrored);
+        });
+}
+
+Result<void> VirtualShadowCasters::AppendPolyte(const Row& entry, const RowInstances& drawn,
+                                                uint32 flags) noexcept {
+    const usize first = polyteChunks_.Size();
+    Result<void> status = Result<void>::Success();
+    ForEachChunk(
+        entry, drawn,
+        [&](uint32, uint32 firstGpuRow, uint32 maps, uint64 upright, uint64 mirrored) noexcept {
             if (status) {
-                status = meshChunks_.TryPushBack(
-                    VirtualShadowMeshChunk{firstGpuRow, chunk, maps, upright, mirrored});
+                status = polyteChunks_.TryPushBack(
+                    VirtualShadowPolyteChunk{firstGpuRow, flags, maps, upright | mirrored});
             }
         });
+    if (!status || polyteChunks_.Size() == first) {
+        return status;
+    }
+
+    hasDeforming_ = hasDeforming_ || (flags & polyte_layout::PolyteDeforms) != 0;
+    return polyteRows_.TryPushBack(entry.row);
+}
+
+Result<void> VirtualShadowCasters::AppendMesh(const Row& entry, const RowInstances& drawn,
+                                              uint32 flags) noexcept {
+    const usize first = meshChunks_.Size();
+    Result<void> status = Result<void>::Success();
+    ForEachChunk(entry, drawn,
+                 [&](uint32 chunk, uint32 firstGpuRow, uint32 maps, uint64 upright,
+                     uint64 mirrored) noexcept {
+                     if (status) {
+                         status = meshChunks_.TryPushBack(
+                             VirtualShadowMeshChunk{firstGpuRow, chunk, maps, upright, mirrored});
+                     }
+                 });
     const usize count = meshChunks_.Size() - first;
     if (!status || count == 0) {
         return status;
@@ -230,6 +243,22 @@ Result<void> VirtualShadowCasters::SelectTerrain(Span<const VirtualShadowMap> ma
     return Result<void>::Success();
 }
 
+VirtualShadowCasterTally VirtualShadowCasters::Tally() const noexcept {
+    VirtualShadowCasterTally tally;
+    for (const VirtualShadowPolyteChunk& chunk : polyteChunks_) {
+        virtual_shadow_casters::Count(tally, chunk.flags, chunk.slots);
+    }
+
+    for (const VirtualShadowMeshRow& row : meshRows_) {
+        for (const VirtualShadowMeshChunk& chunk :
+             meshChunks_.View().Slice(row.firstChunk, row.chunkCount)) {
+            virtual_shadow_casters::Count(tally, row.flags, chunk.upright | chunk.mirrored);
+        }
+    }
+
+    return tally;
+}
+
 Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
                                            const VirtualShadowCasterRules& rules,
                                            Span<const uint32> rows,
@@ -237,7 +266,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
     rows_.Clear();
     groupRows_.Clear();
     polyteRows_.Clear();
-    polyteCasters_.Clear();
+    polyteChunks_.Clear();
     meshRows_.Clear();
     meshChunks_.Clear();
     terrainRows_.Clear();
@@ -258,7 +287,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
 
     if (!status) {
         polyteRows_.Clear();
-        polyteCasters_.Clear();
+        polyteChunks_.Clear();
         meshRows_.Clear();
         meshChunks_.Clear();
         terrainRows_.Clear();

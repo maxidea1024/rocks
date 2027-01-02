@@ -18,23 +18,6 @@ namespace virtual_shadow_mask_gpu {
 TraceScopeName DirectionalPassName("Renderer.VirtualShadowDirectionalMask");
 TraceScopeName LocalPassName("Renderer.VirtualShadowLocalMask");
 
-graphics::PipelineBindingNames DirectionalNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VirtualShadowMapsName;
-    names.bufferViews[1] = VirtualShadowLightDataName;
-    names.writableTextures[0] = VirtualShadowDirectionalMaskName;
-    return names;
-}
-
-graphics::PipelineBindingNames LocalNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VirtualShadowMapsName;
-    names.bufferViews[1] = VirtualShadowLightDataName;
-    names.bufferViews[2] = VirtualShadowLightGridName;
-    names.writableTextures[0] = VirtualShadowLocalMaskName;
-    return names;
-}
-
 bool IsInRange(const VirtualShadowRayCounts& counts) noexcept {
     return counts.rays > 0 && counts.rays <= VirtualShadowMaxRays && counts.samples > 0 &&
            counts.samples <= VirtualShadowMaxRaySamples;
@@ -133,9 +116,8 @@ Result<GraphTexture> AddDirectional(RenderGraph& graph, PipelineCache& cache, Sh
             MakeConstants(inputs, inputs.directional, inputs.directionalLights[layer], layer);
         if (auto added = engine_compute::AddSharedDispatch(
                 graph, cache, shaders, opened.directional.entry, *opened.directional.map,
-                DirectionalNames(), parameters, constants, *inputs.bindings,
-                opened.directionalSlots, post_pass::GroupsOf(inputs.renderSize),
-                DirectionalPassName);
+                parameters, constants, *inputs.bindings, opened.directionalSlots,
+                post_pass::GroupsOf(inputs.renderSize), DirectionalPassName);
             !added) {
             return Out::Failure(added.Error());
         }
@@ -166,8 +148,8 @@ Result<GraphTexture> AddLocal(RenderGraph& graph, PipelineCache& cache, ShaderSe
     // 광원 번호와 층은 읽지 않는다.
     const VirtualShadowMaskConstants constants = MakeConstants(inputs, inputs.local, {}, 0);
     if (auto added = engine_compute::AddSharedDispatch(
-            graph, cache, shaders, opened.local.entry, *opened.local.map, LocalNames(), parameters,
-            constants, *inputs.bindings, opened.localSlots, post_pass::GroupsOf(inputs.renderSize),
+            graph, cache, shaders, opened.local.entry, *opened.local.map, parameters, constants,
+            *inputs.bindings, opened.localSlots, post_pass::GroupsOf(inputs.renderSize),
             LocalPassName);
         !added) {
         return Out::Failure(added.Error());
@@ -215,16 +197,15 @@ Result<void> OpenVirtualShadowMask(Allocator& allocator, ShaderSet& shaders,
     if (auto directional = OpenVirtualShadowSharedPass(
             allocator, shaders, slots, VirtualShadowDirectionalMaskComputeType,
             shader::ShaderParameterLayoutOf<VirtualShadowDirectionalMaskParameters>(),
-            virtual_shadow_mask_gpu::DirectionalNames(), opened.directional,
-            opened.directionalSlots);
+            opened.directional, opened.directionalSlots);
         !directional) {
         return directional;
     }
 
     if (auto local = OpenVirtualShadowSharedPass(
             allocator, shaders, slots, VirtualShadowLocalMaskComputeType,
-            shader::ShaderParameterLayoutOf<VirtualShadowLocalMaskParameters>(),
-            virtual_shadow_mask_gpu::LocalNames(), opened.local, opened.localSlots);
+            shader::ShaderParameterLayoutOf<VirtualShadowLocalMaskParameters>(), opened.local,
+            opened.localSlots);
         !local) {
         return local;
     }

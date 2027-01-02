@@ -1,3 +1,4 @@
+#include <TraceCapture/TraceCpuScope.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
 #include <Core/Assert.h>
@@ -1878,6 +1879,7 @@ bool RenderSceneConnection::HasPendingAtlasReplaces() const noexcept {
 
 Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneViewSource views,
                                                void* user, RenderSceneFrame& out) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("RenderScene.BuildFrame");
     out = RenderSceneFrame{};
     if (buildOpen_) {
         Log::Fatal(LogRenderSceneConnection, "RenderSceneConnection::BuildFrame called twice "

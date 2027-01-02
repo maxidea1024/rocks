@@ -17,7 +17,7 @@ namespace rocks::input {
 //   (void)controller.Haptics().PlayHapticEffect(assets, hitLease, params);
 //
 // 스레드: 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_INPUTACTIONS_API HapticEffectAsset final : public Asset {
     ROCKS_GENERATED_BODY()
 

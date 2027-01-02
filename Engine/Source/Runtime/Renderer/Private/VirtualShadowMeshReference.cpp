@@ -164,6 +164,8 @@ struct Projected {
     Vec2d high;
     // 반지름(mip 0의 texel)이다.
     double radius = 0.0;
+    // 맵을 읽는 표면들보다 광원에 가까운 데가 있는가다. 동적 층만 본다(10.10절).
+    Answer beforeEnd;
 };
 
 Projected Project(const VirtualShadowMap& map, const Object& object, double tolerance) noexcept {
@@ -200,6 +202,8 @@ Projected Project(const VirtualShadowMap& map, const Object& object, double tole
     if (map.clipmap) {
         // 가까운 면의 앞은 빼지 않는다.
         out.visible.Require(depth > -tolerance, depth > tolerance);
+        out.beforeEnd.Require(depth > map.dynamicDepthEnd - tolerance,
+                              depth > map.dynamicDepthEnd + tolerance);
     } else {
         const double nearZ = map.projection.nearZ;
         out.visible.Require(farthest > nearZ - slack, farthest > nearZ + slack);
@@ -303,6 +307,7 @@ Result<void> Builder::Add(const VirtualShadowMeshCandidate& listed) noexcept {
             // 늘 보이는 물체는 맵 전체를 덮는 것으로 본다.
             const double texels = layout::VirtualShadowMapTexels;
             box.visible = Answer{};
+            box.beforeEnd = Answer{};
             box.low = Vec2d(-texels, -texels);
             box.high = Vec2d(2.0 * texels, 2.0 * texels);
             // 작아서 빠지지도 않는다.
@@ -483,7 +488,11 @@ Result<void> Builder::AddMip(const VirtualShadowMeshCandidate& candidate, uint32
     const bool still =
         map.usesStaticLayer && (candidate.row & polyte_layout::PolyteDrawsStatic) != 0;
     FuzzyRect fuzzy;
-    const Answer covered = CoverTexels(box, mip, inputs_.texelTolerance, fuzzy);
+    Answer covered = CoverTexels(box, mip, inputs_.texelTolerance, fuzzy);
+    if (!still && CullsByVirtualShadowMask(map)) {
+        covered.Require(box.beforeEnd.possible, box.beforeEnd.certain);
+    }
+
     if (!covered.possible) {
         return Result<void>::Success();
     }

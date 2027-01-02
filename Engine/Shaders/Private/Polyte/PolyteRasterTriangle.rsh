@@ -97,48 +97,43 @@ void FillPolytePixel(PolyteScreenTriangle tri, int2 offset, uint word) {
     WritePolyteRasterPixel(tri.first + offset, tri.depth + dot(tri.depthStep, float2(offset)), word);
 }
 
-// 모서리값이 0 이상인 첫 칸이다. 오른쪽으로 갈수록 커지는 모서리다.
-int PolyteSpanBegin(int value, int step_) {
-    return value >= 0 ? 0 : (-value + step_ - 1) / step_;
-}
+// 줄의 안쪽 구간을 이만큼(픽셀) 넓게 잡는다. float로 구한 끝이 반올림으로 한 픽셀 안쪽에 놓여도 빠지지 않는다.
+static const float PolyteSpanRounding = 1.0 / 64.0;
 
 // word는 그대로 WritePolyteRasterPixel에 넘긴다.
 void FillPolyteTriangle(PolyteScreenTriangle tri, uint word) {
     const int2 extent = tri.last - tri.first;
     int3 row = tri.edges;
+    // 한 픽셀마다의 변화의 역수다. 줄마다 나누지 않는다(UE NaniteRasterizer.ush RasterizeTri_Scanline).
+    const float3 inverse = 1.0 / float3(tri.stepX.x == 0 ? 1 : tri.stepX.x, tri.stepX.y == 0 ? 1 : tri.stepX.y,
+                                        tri.stepX.z == 0 ? 1 : tri.stepX.z);
     [loop]
     for (int y = 0; y <= extent.y; ++y) {
         int begin = 0;
         int end = extent.x;
         if (extent.x > 4) {
-            // 줄마다 안쪽 구간을 나눗셈으로 구한다.
+            // 모서리값이 0이 되는 자리로 줄의 안쪽 구간을 어림하고, 픽셀마다 정수로 다시 본다.
+            const float3 crossing = float3(row) * -inverse;
             [unroll]
             for (uint edge = 0u; edge < 3u; ++edge) {
-                const int value = row[edge];
-                const int stepX = tri.stepX[edge];
-                if (stepX > 0) {
-                    begin = max(begin, PolyteSpanBegin(value, stepX));
-                } else if (value < 0) {
+                if (tri.stepX[edge] > 0) {
+                    begin = max(begin, int(ceil(crossing[edge] - PolyteSpanRounding)));
+                } else if (tri.stepX[edge] < 0) {
+                    end = min(end, int(floor(crossing[edge] + PolyteSpanRounding)));
+                } else if (row[edge] < 0) {
                     end = -1;
-                } else if (stepX < 0) {
-                    end = min(end, value / -stepX);
                 }
             }
+        }
 
-            [loop]
-            for (int x = begin; x <= end; ++x) {
+        int3 values = row + tri.stepX * begin;
+        [loop]
+        for (int x = begin; x <= end; ++x) {
+            if (all(values >= 0)) {
                 FillPolytePixel(tri, int2(x, y), word);
             }
-        } else {
-            int3 values = row;
-            [loop]
-            for (int x = 0; x <= end; ++x) {
-                if (all(values >= 0)) {
-                    FillPolytePixel(tri, int2(x, y), word);
-                }
 
-                values += tri.stepX;
-            }
+            values += tri.stepX;
         }
 
         row += tri.stepY;

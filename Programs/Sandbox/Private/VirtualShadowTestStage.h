@@ -102,6 +102,13 @@ public:
         occlusion_ = enabled;
     }
 
+    // 방향광의 동적 층에서 카메라보다 이만큼 먼 물체를 거르게 한다(VirtualShadowDynamicDepthEnd의
+    // bias). 부르지 않으면 거르지 않는다. 다음 BeginFrame부터 따른다.
+    void SetDynamicDepthBias(double bias) noexcept {
+        dynamicDepthBias_ = bias;
+        endsDynamicDepth_ = true;
+    }
+
     // 프레임마다 모든 페이지를 다시 그리게 한다. 처음에는 아니다.
     void SetRedrawsAll(bool enabled) noexcept {
         redrawsAll_ = enabled;
@@ -207,6 +214,8 @@ private:
     bool holdsMarks_ = false;
     bool occlusion_ = false;
     bool redrawsAll_ = false;
+    bool endsDynamicDepth_ = false;
+    double dynamicDepthBias_ = 0.0;
     bool dense_ = false;
     bool coversEachSphere_ = false;
     rocks::Vec3d cameraOffset_;

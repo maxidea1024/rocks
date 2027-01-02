@@ -792,8 +792,9 @@ TEST(PipelineCompiler_AllocationFailures) {
         CHECK(bench.device.LivePipelines() == 0 && set.LeaseCount() == 0);
     }
 
-    // 키, 사본(객체·배치 둘·이름), 항목, 항목 목록, 쓰는 집합, 찾기 표 둘이 저마다 할당한다.
-    CHECK(finished && failures >= 9);
+    // 상태의 키, 표, 상태(객체·배치 둘·이름), 목록, 찾기 표와 요청, 항목, 항목 목록, 쓰는 집합,
+    // 찾기 표 둘이 저마다 할당한다.
+    CHECK(finished && failures >= 14);
 }
 
 } // namespace pipeline_compiler_tests_file

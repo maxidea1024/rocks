@@ -54,62 +54,11 @@ TraceScopeName
     HeterogeneousVolumeGridMajorantCopyPassName("Renderer.HeterogeneousVolumeGridMajorantCopy");
 TraceScopeName HeterogeneousVolumeGridDebugPassName("Renderer.HeterogeneousVolumeGridDebug");
 
-// 래스터 CS의 쓰기 버퍼 수다(HeterogeneousVolumeVoxelGridBindingNames 순서).
-constexpr uint32 HeterogeneousVolumeGridWriteCount = 8;
+// 래스터 CS의 쓰기 버퍼 수다(HeterogeneousVolumeVoxelGridOutputs의 차례).
+constexpr uint32 HeterogeneousVolumeGridWriteCount =
+    sizeof(HeterogeneousVolumeVoxelGridOutputs) / sizeof(HeterogeneousVolumeVoxelGridOutputs[0]);
 // 간접 인자 원소 수다(묶음 x·y·z).
 constexpr uint64 HeterogeneousVolumeGridIndirectArgumentCount = 3;
-
-// 만들기 엔진 CS의 이름 표다(버퍼 view slot 0 테이블, 쓰기 버퍼 slot 0–5 top·indirection·
-// indirection 할당자·raster tile·tile 할당자·간접 인자).
-graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridBuildBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = HeterogeneousVolumeGridTableName;
-    names.writableBuffers[0] = HeterogeneousVolumeGridTopName;
-    names.writableBuffers[1] = HeterogeneousVolumeGridIndirectionName;
-    names.writableBuffers[2] = HeterogeneousVolumeGridIndirectionAllocatorName;
-    names.writableBuffers[3] = HeterogeneousVolumeGridRasterTilesName;
-    names.writableBuffers[4] = HeterogeneousVolumeGridRasterTileAllocatorName;
-    names.writableBuffers[5] = HeterogeneousVolumeGridIndirectArgsName;
-    return names;
-}
-
-// 격자 그림자 CS의 이름 표다(버퍼 view slot 0 광원 데이터, 1–3 top·indirection·소멸, 쓰기 버퍼
-// slot 0 list).
-graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridShadowBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = HeterogeneousVolumeGridShadowDataName;
-    names.bufferViews[1] = HeterogeneousVolumeGridTopInputName;
-    names.bufferViews[2] = HeterogeneousVolumeGridIndirectionInputName;
-    names.bufferViews[3] = HeterogeneousVolumeGridExtinctionInputName;
-    names.writableBuffers[0] = HeterogeneousVolumeGridShadowListName;
-    return names;
-}
-
-// majorant CS의 이름 표다(47.5f절 HV7b2 — 버퍼 view slot 0–3 top·indirection·소멸·입력, 쓰기 버퍼
-// slot 0 출력).
-graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridMajorantBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = HeterogeneousVolumeMajorantTopName;
-    names.bufferViews[1] = HeterogeneousVolumeMajorantIndirectionName;
-    names.bufferViews[2] = HeterogeneousVolumeMajorantExtinctionName;
-    names.bufferViews[3] = HeterogeneousVolumeMajorantInputName;
-    names.writableBuffers[0] = HeterogeneousVolumeMajorantOutputName;
-    return names;
-}
-
-// 디버그 보기 CS의 이름 표다(47.5f절 HV7b2 — 버퍼 view slot 0–5 top·indirection·소멸·발광·산란·
-// majorant, 쓰기 텍스처 slot 0 휘도 타깃).
-graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridDebugBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = HeterogeneousVolumeGridDebugTopName;
-    names.bufferViews[1] = HeterogeneousVolumeGridDebugIndirectionName;
-    names.bufferViews[2] = HeterogeneousVolumeGridDebugExtinctionName;
-    names.bufferViews[3] = HeterogeneousVolumeGridDebugEmissionName;
-    names.bufferViews[4] = HeterogeneousVolumeGridDebugScatteringName;
-    names.bufferViews[5] = HeterogeneousVolumeGridDebugMajorantName;
-    names.writableTextures[0] = HeterogeneousVolumeGridDebugOutputName;
-    return names;
-}
 
 // 디버그 보기 CS 한 번의 기록이다(View 상수 — 그래프 arena).
 struct HeterogeneousVolumeGridDebugRecord {
@@ -133,7 +82,9 @@ void ExecuteHeterogeneousVolumeGridDebug(
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
     const bool constants =
-        commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+        record.resourceMap
+            ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+            .IsOk();
     const bool bound = record.bindings.Apply(commands, record.slotMap) &&
                        pass.SetParameters(*record.resourceMap, record.parameters).IsOk() &&
                        constants;
@@ -168,16 +119,15 @@ struct HeterogeneousVolumeGridDispatchRecord {
 // 엔진 CS 하나를 (x, y, z) 묶음으로 넣는다(label은 알림 이름). 파이프라인을 만들지 못하면 Log
 // Error와 그 오류다.
 template <typename Parameters, typename Constants>
-Result<void> AddHeterogeneousVolumeGridDispatch(
-    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, uint32 entry,
-    const ShaderResourceMap& resourceMap, const graphics::PipelineBindingNames& names,
-    const Parameters* parameters, const Constants& constants, uint32 groupsX, uint32 groupsY,
-    uint32 groupsZ, TraceScopeName& name, const char* label) noexcept {
+Result<void>
+AddHeterogeneousVolumeGridDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                   uint32 entry, const ShaderResourceMap& resourceMap,
+                                   const Parameters* parameters, const Constants& constants,
+                                   uint32 groupsX, uint32 groupsY, uint32 groupsZ,
+                                   TraceScopeName& name, const char* label) noexcept {
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
-    request.state.drawConstantBytes = sizeof(Constants);
-    request.state.bindings = names;
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -216,7 +166,8 @@ Result<void> AddHeterogeneousVolumeGridDispatch(
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);
             if (!pass.SetParameters(*record.resourceMap, record.parameters) ||
-                !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants))) {
+                !record.resourceMap->SetDrawConstants(
+                    commands, graphics::DrawConstantBytes(record.constants))) {
                 // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 결과는 정의되지 않는다).
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     Log::Error(LogRenderer,
@@ -292,7 +243,8 @@ void ExecuteHeterogeneousVolumeGridRasterize(
         failed = "scene resources";
     } else if (!BindMaterial(pass, material)) {
         failed = "material constants or textures";
-    } else if (!commands.SetDrawConstants(graphics::DrawConstantBytes(draw))) {
+    } else if (!material.resourceMap->SetDrawConstants(commands,
+                                                       graphics::DrawConstantBytes(draw))) {
         failed = "draw constants";
     } else {
         for (const ShaderConstantPlacement& placement : record.constantMap->Placements()) {
@@ -317,7 +269,7 @@ void ExecuteHeterogeneousVolumeGridRasterize(
     }
 
     for (uint32 slot = 0; slot < HeterogeneousVolumeGridWriteCount; ++slot) {
-        commands.SetWritableBufferView(slot, pass.View(record.writes[slot]));
+        BindMaterialOutput(pass, material, slot, record.writes[slot]);
     }
 
     commands.DispatchIndirect(pass.Buffer(record.arguments), 0);
@@ -336,23 +288,6 @@ shader::ShaderFloat4 HeterogeneousVolumeGridFloat4(const Vec3d& value, float w) 
 
 } // namespace
 
-graphics::PipelineBindingNames HeterogeneousVolumeVoxelGridBindingNames() noexcept {
-    graphics::PipelineBindingNames names = HeterogeneousVolumeBindingNames();
-    for (StringView& name : names.writableTextures) {
-        name = {};
-    }
-
-    names.writableBuffers[0] = HeterogeneousVolumeGridTopOutputName;
-    names.writableBuffers[1] = HeterogeneousVolumeGridIndirectionOutputName;
-    names.writableBuffers[2] = HeterogeneousVolumeGridBottomAllocatorOutputName;
-    names.writableBuffers[3] = HeterogeneousVolumeGridExtinctionOutputName;
-    names.writableBuffers[4] = HeterogeneousVolumeGridEmissionOutputName;
-    names.writableBuffers[5] = HeterogeneousVolumeGridScatteringOutputName;
-    names.writableBuffers[6] = HeterogeneousVolumeGridRasterTilesOutputName;
-    names.writableBuffers[7] = HeterogeneousVolumeGridRasterTileAllocatorOutputName;
-    return names;
-}
-
 Result<void> OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& shaders,
                                               const SharedConstantSlotTable& slots,
                                               HeterogeneousVolumeVoxelGridShaders& out) noexcept {
@@ -364,17 +299,16 @@ Result<void> OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& s
             &HeterogeneousVolumeVoxelGridIndirectArgsComputeType};
     HeterogeneousVolumeVoxelGridShaders opened;
     const auto build = [&](const shader::ShaderTypeName& type,
-                           const shader::ShaderParameterLayout& layout,
-                           const graphics::PipelineBindingNames& names, uint32& entry,
+                           const shader::ShaderParameterLayout& layout, uint32& entry,
                            UniquePtr<ShaderResourceMap>& map) noexcept -> Result<void> {
         auto found = shaders.FindEntry(type.hash, shader::NoVertexInputType);
         if (!found) {
             return Result<void>::Failure(found.Error());
         }
 
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(found.Value())};
         const char* reason = nullptr;
-        auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
+        auto built = ShaderResourceMap::BuildCompute(allocator, layout,
+                                                     shaders.BindingLayout(found.Value()), &reason);
         if (!built) {
             Log::Error(LogRenderer,
                        "Renderer heterogeneous volume {Type} resource map failed: {Reason}",
@@ -395,17 +329,16 @@ Result<void> OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& s
         if (auto built =
                 build(*buildTypes[index],
                       shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridParameters>(),
-                      HeterogeneousVolumeVoxelGridBuildBindingNames(), opened.buildEntries[index],
-                      opened.buildMaps[index]);
+                      opened.buildEntries[index], opened.buildMaps[index]);
             !built) {
             return built;
         }
     }
 
-    if (auto built = build(
-            HeterogeneousVolumeVoxelGridShadowMapComputeType,
-            shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridShadowParameters>(),
-            HeterogeneousVolumeVoxelGridShadowBindingNames(), opened.shadowEntry, opened.shadowMap);
+    if (auto built =
+            build(HeterogeneousVolumeVoxelGridShadowMapComputeType,
+                  shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridShadowParameters>(),
+                  opened.shadowEntry, opened.shadowMap);
         !built) {
         return built;
     }
@@ -420,17 +353,16 @@ Result<void> OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& s
         if (auto built = build(
                 *majorantTypes[index],
                 shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridMajorantParameters>(),
-                HeterogeneousVolumeVoxelGridMajorantBindingNames(), opened.majorantEntries[index],
-                opened.majorantMaps[index]);
+                opened.majorantEntries[index], opened.majorantMaps[index]);
             !built) {
             return built;
         }
     }
 
-    if (auto built = build(
-            HeterogeneousVolumeVoxelGridDebugComputeType,
-            shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridDebugParameters>(),
-            HeterogeneousVolumeVoxelGridDebugBindingNames(), opened.debugEntry, opened.debugMap);
+    if (auto built =
+            build(HeterogeneousVolumeVoxelGridDebugComputeType,
+                  shader::ShaderParameterLayoutOf<HeterogeneousVolumeVoxelGridDebugParameters>(),
+                  opened.debugEntry, opened.debugMap);
         !built) {
         return built;
     }
@@ -453,7 +385,7 @@ Result<void> OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& s
 
 Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
+    PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     GraphTexture blueNoise, const HeterogeneousVolumeVoxelGrid& grid, uint32 jitterFrame,
     HeterogeneousVolumeVoxelGridResources& out) noexcept {
@@ -666,8 +598,7 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         const bool single = index + 1 == HeterogeneousVolumeVoxelGridShaders::BuildCount;
         if (auto added = AddHeterogeneousVolumeGridDispatch(
                 graph, cache, *shaders_, heterogeneousVolumeVoxelGrid_.buildEntries[index],
-                *heterogeneousVolumeVoxelGrid_.buildMaps[index],
-                HeterogeneousVolumeVoxelGridBuildBindingNames(), buildParameters, constants,
+                *heterogeneousVolumeVoxelGrid_.buildMaps[index], buildParameters, constants,
                 single ? 1u : groupsX, single ? 1u : groupsY, single ? 1u : groupsZ,
                 *buildNames[index], buildLabels[index]);
             !added) {
@@ -710,8 +641,6 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         ComputePipelineRequest request;
         request.set = rasterize.computeSet;
         request.computeEntry = rasterize.computeEntry;
-        request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-        request.state.bindings = HeterogeneousVolumeVoxelGridBindingNames();
         auto pipeline = cache.FindOrCreate(request);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
@@ -887,7 +816,6 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         return AddHeterogeneousVolumeGridDispatch(
             graph, cache, *shaders_, heterogeneousVolumeVoxelGrid_.majorantEntries[index],
             *heterogeneousVolumeVoxelGrid_.majorantMaps[index],
-            HeterogeneousVolumeVoxelGridMajorantBindingNames(),
             static_cast<const HeterogeneousVolumeVoxelGridMajorantParameters*>(parameters),
             majorantConstants, groupsX, groupsY, groupsZ, name, label);
     };
@@ -1009,7 +937,6 @@ Result<GraphBufferView> RendererGpu::AddHeterogeneousVolumeVoxelGridShadowMap(
     if (auto added = AddHeterogeneousVolumeGridDispatch(
             graph, cache, *shaders_, heterogeneousVolumeVoxelGrid_.shadowEntry,
             *heterogeneousVolumeVoxelGrid_.shadowMap,
-            HeterogeneousVolumeVoxelGridShadowBindingNames(),
             static_cast<const HeterogeneousVolumeVoxelGridShadowParameters*>(parameters), constants,
             HeterogeneousVolumeGroups(static_cast<int32>(width)),
             HeterogeneousVolumeGroups(static_cast<int32>(height)), faces,
@@ -1023,7 +950,7 @@ Result<GraphBufferView> RendererGpu::AddHeterogeneousVolumeVoxelGridShadowMap(
 
 Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridDebug(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
+    PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     GraphTexture blueNoise, GraphTexture sceneDepth, GraphTextureView output, int32 mode,
     int32 downsampleFactor, HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept {
@@ -1062,8 +989,6 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridDebug(
     ComputePipelineRequest request;
     request.set = shaders_;
     request.computeEntry = heterogeneousVolumeVoxelGrid_.debugEntry;
-    request.state.drawConstantBytes = sizeof(HeterogeneousVolumeVoxelGridDebugConstants);
-    request.state.bindings = HeterogeneousVolumeVoxelGridDebugBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,

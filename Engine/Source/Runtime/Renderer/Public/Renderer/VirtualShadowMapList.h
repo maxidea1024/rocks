@@ -50,6 +50,8 @@ struct VirtualShadowMap {
     // 끄는 거리의 제곱이 이보다 작은 물체는 WPO 없이 그린다(SetWorldOffsetShift). 0이면
     // 카메라까지의 거리로 끈다.
     double worldOffsetRange = 0.0;
+    // 동적 층에 그리는 물체의 먼 끝의 깊이다(SetDynamicDepthEnd). 0이면 맵의 깊이 범위가 끝이다.
+    double dynamicDepthEnd = 0.0;
     // 화면 화소로 페이지를 요청하지 않는다(SetCoarseOnly).
     bool coarseOnly = false;
     // 거짓이면 모든 물체를 읽는 층(동적 층)에 바로 그린다. 쉬지 않고 움직이는 광원이다.
@@ -174,6 +176,11 @@ public:
     // AddClipmap이 준 번호, shift는 VirtualShadowWorldOffsetShift다. 부르지 않으면 이런 물체는 늘
     // 동적 층에 그린다.
     ROCKS_RENDERER_API void SetWorldOffsetShift(uint32 light, int32 shift) noexcept;
+
+    // 방향광의 단계마다, 그 단계를 읽는 표면들보다 광원에서 먼 물체를 동적 층에 그리지 않게
+    // 한다(VirtualShadowDynamicDepthEnd). light는 AddClipmap이 준 번호다. bias는 원근 화면이면
+    // SetDetailBias에 준 값, 직교 화면이면 0이다. 부르지 않으면 깊이로 거르지 않는다.
+    ROCKS_RENDERER_API void SetDynamicDepthEnd(uint32 light, double bias) noexcept;
 
     // 화면이 이 광원의 그림자를 맵에서 읽지 않는다(광선 추적 그림자). 안개와 반투명이 읽을 거친
     // 페이지만 둔다.
@@ -301,8 +308,9 @@ private:
         bool frozen = false;
         bool redraws = false;
         VirtualShadowProjection projection;
-        // 방향광: clipmaps_에서 단계들이 시작하는 자리다.
+        // 방향광: clipmaps_에서 단계들이 시작하는 자리와, 그 화면의 카메라다.
         uint32 firstLevel = 0;
+        Vec3d camera;
         // 방향광이 받는 곳 mask를 쓰는가다.
         bool usesMask = false;
         // previousLights_에서 같은 광원의 번호다.

@@ -10,6 +10,7 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/ShadowCasterLists.h>
 #include <Renderer/TranslucentShadows.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 // 장면 그림자 프레임이다(Docs/Design/Renderer 26.2–26.5절 RS3a): 그림자 광원 선택(directional 하나
 // — priority → 휘도 → 행, local 상한 — 화면 반지름 큰 것부터), view별 CSM·공유 local 그림자 view,
@@ -442,6 +443,7 @@ const InstanceLodSelection* Renderer::ShadowLodsOf(const ShadowViewSetup& setup)
 }
 
 Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.BuildShadows");
     shadows_.views.Clear();
     shadows_.batches.Clear();
     shadows_.ranges.Clear();

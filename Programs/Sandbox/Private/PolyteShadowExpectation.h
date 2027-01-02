@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PolyteClusterRays.h"
 #include "VirtualShadowPageCheck.h"
 
 #include <Base/NumericLimits.h>
@@ -9,6 +10,10 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Renderer/VirtualShadowMapList.h>
+
+namespace rocks {
+struct PolyteDag;
+}
 
 namespace sandbox {
 
@@ -38,6 +43,12 @@ struct PolyteShadowSphere {
     bool loading = false;
     // loading인 구의 page가 다 올라왔다. 이번에 요청한 페이지는 온전한 단계로 다시 그렸다.
     bool settled = false;
+    // 그린 메시의 cluster다. voxel인 구에 주면, 비어 있는 텍셀이 메시에도 있는 구멍인지 본다.
+    const rocks::PolyteDag* clusters = nullptr;
+    // 메시의 세 축이 배율까지 담아 세계로 옮겨진 것이다. clusters를 줄 때만 쓴다.
+    rocks::Vec3d axes[3];
+    // 그리지 않는 섹션의 bit다. clusters를 줄 때만 쓴다.
+    rocks::uint32 hiddenSections = 0;
 };
 
 // 이 맵의 정적 층에도 그리는 구인가다.
@@ -54,10 +65,12 @@ struct PolyteShadowTally {
     rocks::uint32 voxels = 0;
     rocks::uint32 voxelsStatic = 0;
     rocks::uint32 holes = 0;
-    // 둘을 구의 가장자리에서 떨어진 거리(texel)로 나눈 것이다: 2, 8, 32보다 가까운 것과 나머지다.
-    static constexpr rocks::usize RimBands = 4;
-    rocks::uint32 voxelsAtRim[RimBands] = {};
-    rocks::uint32 holesAtRim[RimBands] = {};
+    // 빠진 것 가운데 꼭 그려지는 cluster가 막고 있는 것이다. 래스터가 놓친 것이라 없어야 한다.
+    rocks::uint32 missed = 0;
+    // voxels에서 고르게 고른 것과, 그 가운데 꼭 그려지는 cluster가 막는 것이다. 막는 것이 너무
+    // 적으면 missed가 0이어도 뜻이 없다.
+    rocks::uint32 probed = 0;
+    rocks::uint32 blocked = 0;
     // 성긴 단계일 수 있는 구(PolyteShadowSphere::loading)가 닿아 견주지 않은 texel이다.
     rocks::uint32 loading = 0;
     // 그런 구가 닿지만 page가 다 올라와 견준 texel이다.
@@ -101,9 +114,8 @@ public:
         bool inside = false;
         bool open = false;
         bool beyond = false;
-        // thick을 준 구의 가장자리에서 떨어진 거리와 그 구의 반지름(texel)이다.
-        double rim = 0.0;
-        double radius = 0.0;
+        // thick을 준 구의 번호다.
+        rocks::usize thickBall = 0;
         // 성긴 단계일 수 있는 구가 닿을 수 있다.
         bool loading = false;
         // 그런 구가 모두 PolyteShadowSphere::settled다.
@@ -139,8 +151,11 @@ private:
         bool twoSided = false;
         bool loading = false;
         bool settled = false;
-        // 가운데의 깊이에서 texel 하나의 폭(cm)이다.
-        double texel = 1.0;
+        // 메시의 cluster로 확인하는 구만 갖는다. view의 좌표는 맵의 축이다.
+        const rocks::PolyteDag* clusters = nullptr;
+        PolyteClusterView view;
+        // 텍셀 가운데에서 이만큼(cm) 벗어난 광선까지 막혀야 꼭 그려진다고 본다.
+        double margin = 0.0;
     };
 
     // 광선이 구에 들어가고 나오는 z(cm)다. 닿지 않으면 둘 다 Empty다.
@@ -150,8 +165,9 @@ private:
     };
 
     Crossing Cross(const Ball& ball, double radius, const rocks::Vec2d& ndc) const noexcept;
-    // 광선이 구의 가장자리에서 안쪽으로 떨어진 거리(texel)다. 광선은 안의 구에 닿아야 한다.
-    double RimOf(const Ball& ball, const rocks::Vec2d& ndc) const noexcept;
+    // 구의 메시에서 꼭 그려지는 cluster가 farthest보다 앞에서 막는가다. 모서리를 스치는 광선은
+    // 막히지 않는다고 본다.
+    bool IsBlocked(const Ball& ball, const rocks::Vec2d& ndc, double farthest) const noexcept;
     // 구 하나의 답이다. 가까운 면과 먼 면은 보지 않는다.
     Range RangeOf(const Ball& ball, const rocks::Vec2d& ndc) const noexcept;
     // 한쪽이 열린 구의 답이다. outer와 inner는 두 반지름에서 만난 자리다.

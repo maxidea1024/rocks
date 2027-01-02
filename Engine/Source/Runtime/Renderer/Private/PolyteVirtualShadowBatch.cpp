@@ -10,10 +10,10 @@ Result<void> PolyteVirtualShadowBatch::Build(const VirtualShadowMapList& maps,
                                              Span<const PolyteVirtualShadowLight> lights,
                                              usize& next) noexcept {
     views_.Clear();
-    candidates_.Clear();
+    runs_.Clear();
     for (; next < lights.Size(); ++next) {
         const PolyteVirtualShadowLight& light = lights[next];
-        if (light.casters.IsEmpty()) {
+        if (light.chunks.IsEmpty()) {
             continue;
         }
 
@@ -29,18 +29,16 @@ Result<void> PolyteVirtualShadowBatch::Build(const VirtualShadowMapList& maps,
             return appended;
         }
 
-        if (auto reserved =
-                candidates_.TryEnsureCapacity(candidates_.Size() + light.casters.Size());
-            !reserved) {
-            return reserved;
-        }
-
-        for (const VirtualShadowCaster& caster : light.casters) {
-            (void)candidates_.TryPushBack(PolyteMapCandidate{caster.row, first, caster.maps});
+        for (const VirtualShadowPolyteChunk& chunk : light.chunks) {
+            if (auto added = runs_.AddSlots(chunk.firstGpuRow, chunk.slots,
+                                            PolyteMapRun::Payload(first, chunk.flags), chunk.maps);
+                !added) {
+                return added;
+            }
         }
     }
 
-    return Result<void>::Success();
+    return runs_.Finish();
 }
 
 } // namespace rocks::render

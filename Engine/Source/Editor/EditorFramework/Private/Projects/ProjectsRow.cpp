@@ -4,7 +4,6 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/ColorRef.h>
-#include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -18,9 +17,6 @@ namespace {
 constexpr float ProjectsRowPadding = 8.0f;
 constexpr float ProjectsRowLineGap = 2.0f;
 constexpr float ProjectsRowCellGap = 8.0f;
-// 올린 행·번갈이 행 바탕의 불투명도다(Element Tree 행과 같다).
-constexpr float ProjectsHoveredRowOpacity = 0.45f;
-constexpr float ProjectsAlternateRowOpacity = 0.65f;
 
 Result<void> PlaceProjectsCell(ui::TextLabel& label, const ui::Geometry& row, float x, float y,
                                float width) noexcept {
@@ -103,13 +99,6 @@ Result<void> ProjectsRow::Bind(ui::TableItem item, const Content& content) noexc
     return bound;
 }
 
-void ProjectsRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
-}
-
 Vec2 ProjectsRow::ComputeDesiredSize(float) const noexcept {
     return {0, ProjectsRowHeight};
 }
@@ -139,36 +128,6 @@ Result<void> ProjectsRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     return arranged;
-}
-
-Result<void> ProjectsRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = ProjectsHoveredRowOpacity;
-    } else if (item_.listIndex % 2 != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Header);
-        background.opacity = ProjectsAlternateRowOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void ProjectsRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void ProjectsRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

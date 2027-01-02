@@ -83,6 +83,20 @@ enum class PolyteSceneRaster : rocks::uint8 {
     Hardware
 };
 
+// 두 구의 위 반구가 쓰는 WPO 머티리얼(M_PolyteOffsetOnly)과, 그 WPO가 거리로 꺼지는 구다.
+enum class PolyteSceneOffsets : rocks::uint8 {
+    // 그림마다의 머티리얼이다.
+    None,
+    Moving,
+    // 왼쪽 구만 꺼진다.
+    Mixed,
+    // 왼쪽 구는 거리로, 오른쪽 구는 인스턴스의 설정으로 꺼진다.
+    Stopped,
+    // Stopped와 같이 끄지만 머티리얼(M_PolyteOffsetAlways)이 늘 민다. 왼쪽 구는 제자리에서는 거의
+    // 화면 밖이고 밀려서 들어온다.
+    Always
+};
+
 // 두 구의 메시다.
 enum class PolyteSceneMeshKind : rocks::uint8 {
     Static,
@@ -160,6 +174,21 @@ struct PolyteSceneRun {
     bool tessellation = true;
     // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
     bool cameraMoves = false;
+    // PolyteSceneRuns는 여기까지를 차례로 적는다. 새 필드는 이 아래에 더한다.
+    // 참이면 변위 그림의 왼쪽 구에 밀기만 하는 머티리얼을 쓴다. CheckPolyteSceneFadedDisplacement가
+    // 쓴다.
+    bool displacesOnly = false;
+    // 참이면 변위가 아주 가까이에서도 사라지고, 가장 안쪽이 바탕 표면이다.
+    bool fadesDisplacement = false;
+    // fadesDisplacement일 때 0이 아니면, 밀기만 하는 머티리얼의 변위가 이 view 깊이(cm)에서
+    // 사라진다.
+    float fadeDepth = 0.0f;
+    PolyteSceneOffsets offsets = PolyteSceneOffsets::None;
+    // 0이 아니면 대조하는 프레임에만 물체가 보이고, 작은 삼각형 목록의 상한이 이 값이다. 그 앞의
+    // 프레임은 셀 것이 없어 CPU가 배율을 미리 낮추지 못한다.
+    rocks::uint32 cutMicroTriangles = 0;
+    // 참이면 나눈 작은 삼각형 가운데 보이지 않는 것을 센다(Polyte 9.4.3절).
+    bool countsHiddenTriangles = false;
 };
 
 inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
@@ -328,6 +357,11 @@ constexpr rocks::uint32 PolyteSceneBinCount(const PolyteSceneRun& run) noexcept 
         return run.scene == PolyteSceneCase::Still ? 2 : 1;
     }
 
+    // WPO 그림은 두 구의 위 반구가 머티리얼 하나를 쓴다.
+    if (run.offsets != PolyteSceneOffsets::None) {
+        return run.scene == PolyteSceneCase::Still ? 2 : 3;
+    }
+
     // 두 구가 머티리얼을 나눠 쓰는 그림이다. 변위 머티리얼만 구마다 다르다.
     const bool shares = run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Baked;
     const rocks::uint32 count = !shares ? 4 : PolyteSceneIsDisplaced(run.meshes) ? 3 : 2;
@@ -396,8 +430,9 @@ struct PolyteSceneGroups {
     rocks::render::RenderInstanceGroupUpdate updates[PolyteSceneMaxInstances];
 };
 
-rocks::render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run,
-                                            rocks::uint32 phase) noexcept;
+// showsObjects가 거짓이면 물체가 모두 카메라 뒤에 있다.
+rocks::render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, rocks::uint32 phase,
+                                            bool showsObjects = true) noexcept;
 // polyte가 거짓이면 보통 메시로 그린다. 참이면 원래 삼각형을 그대로 고르고, 잎 다발은 voxel을
 // 고른다.
 rocks::render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
@@ -434,6 +469,25 @@ struct PolyteSceneImages {
     rocks::Array<rocks::uint8> captureFaces;
     // 보이는 voxel cluster의 수다.
     rocks::uint32 voxelClusters = 0;
+    // 변위 표면을 나눈 patch의 수다(Polyte 9.4절).
+    rocks::uint32 patches = 0;
+    // 그 patch들의 작은 삼각형 수다.
+    rocks::uint32 microTriangles = 0;
+    // countsHiddenTriangles일 때 본 작은 삼각형, 그 가운데 가려진 것과 픽셀을 덮지 않는 것이다.
+    rocks::uint32 dicedTriangles = 0;
+    rocks::uint32 hiddenMicroTriangles = 0;
+    rocks::uint32 emptyMicroTriangles = 0;
+    // countsHiddenTriangles일 때 나눈 크기마다의 patch 수를 모두 더한 것과, 그 patch들의 작은
+    // 삼각형이 될 수 있는 가장 작은 수와 가장 큰 수다.
+    rocks::uint32 sizedPatches = 0;
+    rocks::uint64 fewestTriangles = 0;
+    rocks::uint64 mostTriangles = 0;
+    // 머티리얼이 깊이를 그리는 (cluster, bin) 쌍의 수다.
+    rocks::uint32 materialClusters = 0;
+    // 소프트웨어 래스터가 그린 cluster의 수다.
+    rocks::uint32 softwareClusters = 0;
+    // 그림자 atlas의 목록 하나가 나눈 patch의 수 가운데 가장 큰 것이다.
+    rocks::uint32 shadowPatches = 0;
 };
 
 using PolyteSceneCheck = void (*)(bool, const char*) noexcept;
@@ -463,6 +517,41 @@ void CheckPolyteSceneCapture(const PolyteSceneImages& polyte, const PolyteSceneI
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
                              PolyteSceneCheck check) noexcept;
 // 변위를 끈 그림이 보통 메시와 뚜렷이 다른지 본다. 그렇지 않으면 위의 대조가 변위를 보지 않는다.
+// 변위가 모두 사라진 그림(faded)이 변위를 끈 그림(flat)과 같고, 둘 다 밀기만 하는 왼쪽 구를
+// 나누지 않았는지 본다(Docs/Design/Polyte 9.4.2절). displaced는 변위를 켠 같은 장면이다.
+void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
+                                       const PolyteSceneImages& flat,
+                                       const PolyteSceneImages& displaced,
+                                       const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
+// run.offsets에 맞는 구 object의 WPO를 끄는 거리(cm)다. 0이면 끄지 않는다.
+double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, rocks::uint32 object) noexcept;
+// 구 object의 WPO를 인스턴스의 설정으로 켜는가다(evaluateWorldPositionOffset).
+bool PolyteSceneEvaluatesOffset(PolyteSceneOffsets offsets, rocks::uint32 object) noexcept;
+// WPO가 꺼진 구만 고정 기능으로 그렸는지와, WPO가 그림을 바꿨는지를 본다(Polyte 5.7.4절).
+void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
+                             const PolyteSceneImages& stopped, const PolyteSceneRun& run,
+                             PolyteSceneCheck check) noexcept;
+// 머티리얼의 변위 값을 run에 맞춘다(fadesDisplacement). 밀기만 하는 머티리얼이면 displacesOnly가
+// 참이다.
+void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,
+                                 rocks::render::RenderMaterialDisplacement& displacement) noexcept;
+// 변위가 구의 가운데에서 사라지는 그림(partial)에서 나눈 cluster와 나누지 않은 cluster 사이가
+// 벌어지지 않는지 본다. reference는 사라지지 않는 같은 그림이다.
+void CheckPolyteSceneFadeBoundary(const PolyteSceneImages& partial,
+                                  const PolyteSceneImages& reference, const PolyteSceneRun& run,
+                                  PolyteSceneCheck check) noexcept;
+// 카메라가 한 번에 옮겨 와 목록이 넘친 프레임(cut)에 빠진 표면이 없는지 본다(Polyte 9.4.1절).
+// reference는 목록이 넉넉한 같은 그림이다.
+void CheckPolyteSceneRefit(const PolyteSceneImages& cut, const PolyteSceneImages& reference,
+                           const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
+// 가장 큰 factor가 1, 2, 3–4, 5–8인 patch의 수를 images에 모은다.
+void CountPolyteScenePatchSizes(const rocks::uint32 (&sizes)[4],
+                                PolyteSceneImages& images) noexcept;
+// 보이지 않는 삼각형을 센 그림(counted)이 세지 않은 그림(reference)과 같고 센 수가 맞는지
+// 본다(Polyte 9.4.3절).
+void CheckPolyteSceneDicingStatistics(const PolyteSceneImages& counted,
+                                      const PolyteSceneImages& reference,
+                                      PolyteSceneCheck check) noexcept;
 void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSceneImages& meshes,
                                   PolyteSceneCheck check) noexcept;
 

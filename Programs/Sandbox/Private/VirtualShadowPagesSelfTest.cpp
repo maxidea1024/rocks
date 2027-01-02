@@ -235,6 +235,8 @@ private:
     uint32 redrawFrames_ = 0;
     // 지금까지 올라온 Polyte page의 번호로 넘기는 값과, 성기다고 적혀 다시 그린 층의 수다.
     uint32 polyteRevision_ = 1;
+    // 이 프레임이 성긴 층을 다시 그리는가다(VirtualShadowPagesInputs::invalidateOnLodDelta).
+    bool refinesPages_ = true;
     uint32 refinedLayers_ = 0;
     bool overflowed_ = false;
     bool copied_ = false;
@@ -621,6 +623,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     inputs.invalidations = invalidations_.View();
     inputs.redrawAll = redrawAll_;
     inputs.polyteRevision = polyteRevision_;
+    inputs.invalidateOnLodDelta = refinesPages_;
     inputs.occlusion = occlusion_;
     if (!Check(pages_.BeginFrame(frame, inputs).IsOk(), "the frame begins")) {
         return false;
@@ -1122,12 +1125,16 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
     bool ok = true;
     for (uint32 view = 0; ok && view < viewCount_; ++view) {
         ViewMarks& target = views_[view];
-        ok = Check(reference
-                       .Run({&maps_, view, target.marks.View(), target.numbers, frame_,
-                             invalidations_.View(), camera_, redrawAll_, polyteRevision_,
-                             target.cells.View(), Screen(), newHzb_})
-                       .IsOk(),
-                   "the reference runs");
+        render::VirtualShadowPageRun run{&maps_, view, target.marks.View(), target.numbers, frame_};
+        run.invalidations = invalidations_.View();
+        run.camera = camera_;
+        run.redrawAll = redrawAll_;
+        run.invalidateOnLodDelta = refinesPages_;
+        run.polyteRevision = polyteRevision_;
+        run.cells = target.cells.View();
+        run.screen = Screen();
+        run.resetHzb = newHzb_;
+        ok = Check(reference.Run(run).IsOk(), "the reference runs");
         if (ok) {
             (void)CompareInit(reference, target, modes);
             ok = FollowView(reference, target, view == 0, fill);
@@ -1182,6 +1189,8 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
     constexpr uint32 RedrawEvery = 11;
     // HZB를 끄는 프레임이다. 다음 프레임에 새 텍스처로 다시 켠다.
     constexpr uint32 NoOcclusionEvery = 7;
+    // 성긴 층을 그대로 두는 프레임이다. 표시는 남아서 다음 프레임부터 다시 본다.
+    constexpr uint32 NoRefineEvery = 5;
     Reference reference(allocator_, desc.poolPages);
     contents_.Clear();
     bool ok = Check(contents_.TryResize(desc.poolPages).IsOk(), "the page contents allocate") &&
@@ -1192,6 +1201,7 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
         const bool late = index == desc.frames / 2;
         frame_ += late ? VirtualShadowLodRetryFrames : 0u;
         polyteRevision_ += !late && random_.NextUInt32Below(3) == 0 ? 1u : 0u;
+        refinesPages_ = late || index % NoRefineEvery != 2;
         const bool fill = index % FillEvery == 0;
         listOverflowed_ = false;
         redrawAll_ = index % RedrawEvery == RedrawEvery - 1;
@@ -1286,7 +1296,7 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
         test.RunCase({"a larger pool, short lived pages", 640, 3, 10});
         test.SkipList();
         test.RunCase({"after a list the GPU did not see", 640, 1000, 6});
-        test.RunCase({"coarse levels take turns", 512, 1000, 10, 15, 19});
+        test.RunCase({"levels with coarse pages", 512, 1000, 10, 15, 19});
     }
 
     test.Close();

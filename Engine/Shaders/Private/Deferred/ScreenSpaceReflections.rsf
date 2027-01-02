@@ -25,6 +25,14 @@ static const uint SsrMaxMirrorSteps = 24u;
 // UE는 8이다. 8이면 카메라가 멈춰도 픽셀마다 맞는 횟수가 굳어, 시간축 AA가 지우지 못하는 그물무늬가 남는다.
 static const uint SsrNoiseCycle = 32u;
 
+// parameters.w의 비트다(Renderer/ScreenSpaceReflections.h ScreenSpaceReflectionFlag*와 같은 값).
+static const uint SsrFlagNoVelocity = 1u;
+static const uint SsrFlagWaterOnly = 2u;
+
+bool SsrHasFlag(uint flag) {
+    return (uint(ScreenSpaceReflections.parameters.w) & flag) != 0u;
+}
+
 #define SSR_HZB_TEXTURE hzb
 #include "/Engine/Private/Lighting/ScreenSpaceRayCast.rsh"
 
@@ -40,7 +48,7 @@ float4 SsrHitColor(float3 hitUvz) {
     const float2 screen = float2(hitUvz.x * 2.0 - 1.0, 1.0 - hitUvz.y * 2.0);
     const float4 prevClip = mul(float4(screen, hitUvz.z, 1.0), ScreenSpaceReflections.clipToPrevClip);
     float2 prevScreen = prevClip.xy / prevClip.w;
-    if (ScreenSpaceReflections.parameters.w == 0.0) {
+    if (!SsrHasFlag(SsrFlagNoVelocity)) {
         uint width = 0u;
         uint height = 0u;
         sceneVelocity.GetDimensions(width, height);
@@ -95,6 +103,11 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
     const float deviceZ = sceneDepth.Load(int3(pixel, 0));
     const float4 encodedB = gbufferB.Load(int3(pixel, 0));
     const uint shadingModel = DecodeGBufferShadingModel(encodedB.w);
+    // 수면 pass는 물 픽셀만 추적한다(32.13.5절 — UE SSRTReflections.usf ShouldReflectOnlyWater).
+    if (SsrHasFlag(SsrFlagWaterOnly) && shadingModel != ShadingModelSingleLayerWater) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
     float4 customData = float4(0.0, 0.0, 0.0, 0.0);
     if (ShadingModelUsesCustomData(shadingModel)) {
         uint width = 0u;

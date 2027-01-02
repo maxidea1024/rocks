@@ -14,6 +14,7 @@ namespace rocks::render {
 class RenderMaterialTable;
 class RenderMeshTable;
 class RenderScene;
+struct RenderMaterial;
 
 // 줄의 자리는 GPU Scene 항목에 float로 들어간다. 자리 + 1이 정확히 표현되는 수까지만 쓴다.
 inline constexpr uint32 PolyteSectionCapacity = (1u << 24) - 1u;
@@ -21,10 +22,11 @@ inline constexpr uint32 PolyteSectionCapacity = (1u << 24) - 1u;
 // 장면 하나의 Polyte 섹션 상태 표다(Docs/Design/Polyte 6.3절, 배치는
 // Shared/PolyteVisibilityLayout.h). 메시에 Polyte 데이터가 있는 정적 메시 행마다 섹션 수만큼의 줄을
 // 갖는다. 줄의 값은 보통 메시의 그리기 항목에서 얻으므로 두 경로가 같은 상태로 그린다. 위 16 bit는
-// 셰이딩 bin이다(6.2.1절). 줄의 앞에는 섹션마다의 UV 밀도가 있다(9.2절).
+// 셰이딩 bin이다(6.2.1절). 줄의 앞에는 섹션마다의 UV 밀도(9.2절)와
+// 변위가 사라지는 깊이(9.4.2절)가 있다.
 //
 // 사용 예(Renderer::ApplyFrame, GPU Scene 갱신 앞):
-//   if (sections.Update(scene, meshes, materials)) {
+//   if (sections.Update(scene, meshes, materials, settings.tessellation)) {
 //       scene.ClearChangedSectionRows();
 //   }
 //   if (sections.IsDrawable(row)) { ... Polyte로 그린다 ... }
@@ -37,8 +39,10 @@ public:
 
     // scene.ChangedSectionRows()의 줄을 다시 만든다. 용량을 넘은 행은 줄이 없고 IsDrawable이
     // 거짓이다(Warning 한 번). 오류: 할당 실패. 그때는 목록을 비우지 말고 다음에 다시 부른다.
+    // tessellates는 render.polyte.tessellation이다. 거짓이면 밀기만 하는 머티리얼을 보통 섹션으로
+    // 적는다(9.4.2절). 값이 바뀌면 모든 줄의 상태를 다시 적는다.
     Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes,
-                        const RenderMaterialTable& materials) noexcept;
+                        const RenderMaterialTable& materials, bool tessellates) noexcept;
 
     // Polyte 셰이더가 없어 대체 메시로 그리는 머티리얼을 하나에 한 번 Warning으로 알린다. Polyte를
     // 쓰는 동안에만 부른다. 쓰지 않는 동안 적어 둔 머티리얼은 다음 호출이 알린다.
@@ -82,13 +86,15 @@ public:
 
 private:
     struct Row {
-        // 첫 섹션 상태의 자리다. UV 밀도는 그 앞에 있다.
+        // 첫 섹션 상태의 자리다. 섹션마다의 값은 그 앞에 있다.
         uint32 first = 0;
         uint32 count = 0;
         bool drawable = false;
         bool overflowed = false;
     };
 
+    // 변위가 없는 것과 같아 보통 섹션으로 적는 머티리얼인가다.
+    bool DrawsFlatEverywhere(const RenderMaterial* material) const noexcept;
     Result<void> Resize(Row& row, uint32 count) noexcept;
     void ReleaseBins(const Row& row) noexcept;
     // 올린 값과 다르면 바꾸고 표시한다.
@@ -114,6 +120,9 @@ private:
     bool overflowReported_ = false;
     bool binOverflowReported_ = false;
     bool recovered_ = false;
+    bool tessellates_ = true;
+    // tessellates_가 바뀐 뒤 아직 모든 줄을 다시 적지 못했다.
+    bool rewritesAll_ = false;
 };
 
 } // namespace rocks::render

@@ -28,36 +28,19 @@ TraceScopeName PathTracingCloudMapPassName("Renderer.PathTracingCloudMap");
 TraceScopeName PathTracingCloudWalkPassName("Renderer.PathTracingCloudWalk");
 TraceScopeName PathTracingCloudShadowPassName("Renderer.PathTracingCloudShadow");
 
-// 쓰는 버퍼의 자리다. 앞의 넷은 광선마다의 것이고, 구름 맵은 만드는 pass만 쓴다.
-constexpr uint32 PathCloudHitsOutputSlot = 0;
-constexpr uint32 PathCloudPlacesOutputSlot = 1;
-constexpr uint32 PathCloudPathsOutputSlot = 2;
-constexpr uint32 PathCloudLightsOutputSlot = 3;
-constexpr uint32 PathCloudMapOutputSlot = 4;
-constexpr uint32 PathCloudOutputCount = 5;
-// 메시 pass의 이름 테이블이 쓰지 않는 자리다.
-constexpr uint32 PathCloudGridScatteringSlot = 13;
-constexpr uint32 PathCloudGridEmissionSlot = 14;
-
-// 메시 pass의 이름 테이블에서 Forward+ 광원, 이질 볼륨의 그림자, 간접광 볼륨의 자리를 경로 추적의
-// 자료가 쓴다.
-graphics::PipelineBindingNames PathTracingCloudBindingNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
-    names.bufferViews[ForwardLightDataSlot] = PathTracingVolumesName;
-    names.bufferViews[ForwardLightGridSlot] = PathTracingCloudMapName;
-    names.bufferViews[HeterogeneousVolumeShadowAvsmSlot] = PathTracingGridTopName;
-    names.bufferViews[RadiaTranslucencySlot] = PathTracingGridIndirectionName;
-    names.bufferViews[RadiaTranslucencyProbeTableSlot] = PathTracingGridDensestName;
-    names.bufferViews[RadiaTranslucencyProbeCellsSlot] = PathTracingGridExtinctionName;
-    names.bufferViews[PathCloudGridScatteringSlot] = PathTracingGridScatteringName;
-    names.bufferViews[PathCloudGridEmissionSlot] = PathTracingGridEmissionName;
-    names.writableBuffers[PathCloudHitsOutputSlot] = RayHitsOutputName;
-    names.writableBuffers[PathCloudPlacesOutputSlot] = RayHitPlacesOutputName;
-    names.writableBuffers[PathCloudPathsOutputSlot] = RayPathsOutputName;
-    names.writableBuffers[PathCloudLightsOutputSlot] = PathTracingLightsOutputName;
-    names.writableBuffers[PathCloudMapOutputSlot] = PathTracingCloudMapOutputName;
-    return names;
-}
+// 쓰는 버퍼의 차례(PathTracingCloudOutputs)다. 앞의 넷은 광선마다의 것이고, 구름 맵은 만드는 pass만
+// 쓴다.
+enum PathTracingCloudOutput : uint32 {
+    PathCloudHitsOutput,
+    PathCloudPlacesOutput,
+    PathCloudPathsOutput,
+    PathCloudLightsOutput,
+    PathCloudMapOutput,
+    PathCloudOutputCount
+};
+constexpr const char* PathTracingCloudOutputs[PathCloudOutputCount] = {
+    RayHitsOutputName, RayHitPlacesOutputName, RayPathsOutputName, PathTracingLightsOutputName,
+    PathTracingCloudMapOutputName};
 
 // dispatch 하나를 실행할 값이다(그래프 arena). 쓰지 않는 outputs는 null이다.
 struct PathTracingCloudRecord {
@@ -94,10 +77,8 @@ void ExecutePathTracingCloud(GraphPassContext& pass,
         return;
     }
 
-    for (uint32 slot = 0; slot < PathCloudOutputCount; ++slot) {
-        if (!record.outputs[slot].IsNull()) {
-            commands.SetWritableBufferView(slot, pass.View(record.outputs[slot]));
-        }
+    for (uint32 output = 0; output < PathCloudOutputCount; ++output) {
+        BindMaterialOutput(pass, *record.material.material, output, record.outputs[output]);
     }
 
     commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
@@ -136,8 +117,6 @@ Result<bool> RendererGpu::PathTracingClouds::Prepare(const SceneGpuFrame& frame)
         ComputePipelineRequest request;
         request.set = material->pathTracingClouds[pass].computeSet;
         request.computeEntry = material->pathTracingClouds[pass].computeEntry;
-        request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-        request.state.bindings = PathTracingCloudBindingNames();
         auto pipeline = frame.cache.FindOrCreate(request);
         if (!pipeline) {
             // 캐시가 까닭을 알린다.
@@ -217,7 +196,7 @@ RendererGpu::PathTracingClouds::AddPass(const SceneGpuFrame& frame,
     accesses.BufferView(paths.pathTracingVolumes.view, Read);
     GraphBufferView outputs[PathCloudOutputCount] = {};
     if (maps) {
-        outputs[PathCloudMapOutputSlot] = request.cloudMap;
+        outputs[PathCloudMapOutput] = request.cloudMap;
     } else {
         parameters->pathTracingCloudMap.view = request.cloudMap;
         parameters->pathTracingGridTop.view = paths.pathTracingGridTop.view;
@@ -235,10 +214,10 @@ RendererGpu::PathTracingClouds::AddPass(const SceneGpuFrame& frame,
             .BufferView(paths.pathTracingGridScattering.view, Read)
             .BufferView(paths.pathTracingGridEmission.view, Read)
             .Texture(paths.pathTracingHistoryStats.texture, Read);
-        outputs[PathCloudHitsOutputSlot] = paths.rayHitsOutput.view;
-        outputs[PathCloudPlacesOutputSlot] = paths.rayHitPlacesOutput.view;
-        outputs[PathCloudPathsOutputSlot] = paths.rayPathsOutput.view;
-        outputs[PathCloudLightsOutputSlot] = paths.pathTracingLightsOutput.view;
+        outputs[PathCloudHitsOutput] = paths.rayHitsOutput.view;
+        outputs[PathCloudPlacesOutput] = paths.rayHitPlacesOutput.view;
+        outputs[PathCloudPathsOutput] = paths.rayPathsOutput.view;
+        outputs[PathCloudLightsOutput] = paths.pathTracingLightsOutput.view;
     }
 
     for (const GraphBufferView& output : outputs) {
@@ -247,7 +226,7 @@ RendererGpu::PathTracingClouds::AddPass(const SceneGpuFrame& frame,
         }
     }
 
-    Array<GraphTexture> declared(*gpu_.allocator_);
+    DeclaredTextures declared(*gpu_.allocator_);
     auto draw = gpu_.RecordMaterialDraw(frame.device, frame.handles, graph, *material_,
                                         material_->pathTracingClouds[number], accesses,
                                         context_.importedTextures, declared);
@@ -295,7 +274,7 @@ const char* RendererGpu::PreparePathTracingCloudPasses(const RenderMaterial& mat
         MaterialPassShaders& shaders = entry.pathTracingClouds[pass];
         bool ready = false;
         const char* const failed = PrepareRayMaterialPass(
-            material, types[pass]->hash, shader::NoVertexInputType, PathTracingCloudBindingNames(),
+            material, types[pass]->hash, shader::NoVertexInputType, PathTracingCloudOutputs,
             textureCount, shaders, ready, "VolumetricCloud");
         if (failed != nullptr || !ready) {
             return failed;

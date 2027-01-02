@@ -4,6 +4,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/SlottedCompute.h>
 
 namespace rocks::render {
 
@@ -13,12 +14,12 @@ class ShaderSet;
 // light grid CS 파이프라인 넷이다(Docs/Design/Renderer 24.4절 RS1c2 — 첫 AddScenePasses가 만든다).
 struct LightGridPipelines {
     bool ready = false;
-    graphics::PipelineHandle count;
-    graphics::PipelineHandle scanGroup;
-    graphics::PipelineHandle scanAdd;
-    graphics::PipelineHandle write;
+    SlottedComputePipeline count;
+    SlottedComputePipeline scanGroup;
+    SlottedComputePipeline scanAdd;
+    SlottedComputePipeline write;
     // 넘침 진단(53.4절)이다.
-    graphics::PipelineHandle feedback;
+    SlottedComputePipeline feedback;
 };
 
 // 엔진 셰이더 집합에서 파이프라인 넷을 만든다. 오류: 셰이더 항목이 없음(NotFound — Log Error),

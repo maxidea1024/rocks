@@ -61,6 +61,8 @@ TraceScopeName DrawPassName("SelfTest.VirtualShadowMeshes");
 // 뒤에 온다.
 constexpr uint32 DrawFrames = VirtualShadowTestStage::MinFrames;
 constexpr uint32 GrowthFrames = 5;
+// 방향광의 단계 8, 9, 10이 카메라에서 64, 128, 256 cm까지의 움직이는 물체를 받게 하는 bias다.
+constexpr double DepthEndBias = 3.0;
 // 한 프레임에 꼭 나오는 항목보다 작은 용량이다.
 constexpr uint32 SmallCapacity = 16;
 // 묶음의 그리기 거리(cm)다.
@@ -218,6 +220,8 @@ public:
     // 용량을 그만큼으로 줄인다.
     bool RunFrame(bool comparesDepth, uint32 capacity = 0) noexcept;
     void CheckGrowth() noexcept;
+    // 같은 페이지의 목록을 깊이의 끝 없이 만들고, 끝을 두고 다시 만든다.
+    bool RunDepthEnd() noexcept;
     // 막는 구들을 옮기고 비우며 모든 페이지를 다시 그린다. 지난 HZB로 거르면 그림자가 빠진다.
     bool RunMovedBlockers() noexcept;
     void Close() noexcept;
@@ -849,6 +853,25 @@ bool MeshRun::RunMovedBlockers() noexcept {
     return true;
 }
 
+bool MeshRun::RunDepthEnd() noexcept {
+    stage_.HoldMarks();
+    // 첫 프레임이 정적 층을 채운다. 그 뒤로는 움직이는 물체만 그린다.
+    if (!RunFrame(false) || !RunFrame(false)) {
+        return false;
+    }
+
+    const usize every = expected_.Size();
+    stage_.SetDynamicDepthBias(DepthEndBias);
+    if (!RunFrame(false)) {
+        return false;
+    }
+
+    // 목록이 기준과 같은지는 RunFrame이 본다. 여기서는 끝이 정말 거른 것이 있는지를 본다.
+    printf("    %s %s: %zu list entries, %zu with an end to the depth\n", test_.backend, test_.area,
+           every, expected_.Size());
+    return test_.Check(expected_.Size() < every, "the end of the depth drops moving objects");
+}
+
 void MeshRun::CheckGrowth() noexcept {
     (void)test_.Check(overflowItems_ > SmallCapacity, "a frame overflows the small list");
     (void)test_.Check(meshes_.Capacity() >= overflowItems_ && capacity_ >= overflowItems_,
@@ -917,6 +940,7 @@ uint32 RunVirtualShadowMeshChecks(const char* name, graphics::Device& device,
 
         if (ok) {
             run.CheckGrowth();
+            (void)run.RunDepthEnd();
         }
 
         run.Close();

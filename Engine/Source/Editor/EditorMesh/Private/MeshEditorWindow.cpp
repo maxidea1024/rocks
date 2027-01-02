@@ -12,6 +12,7 @@
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/PreviewSceneSettings.h>
@@ -52,10 +53,13 @@
 #include "Sockets/MeshSocketTools.h"
 #include "Sockets/SocketManagerTab.h"
 #include "Sockets/SocketSelfCheck.h"
+#include "Viewport/MeshMaskReader.h"
+#include "Viewport/MeshMaterialMasks.h"
 #include "Viewport/PreviewMeshReader.h"
 #include "Viewport/StaticMeshViewCommands.h"
 #include "Viewport/StaticMeshViewSelfCheck.h"
 #include "Viewport/StaticMeshUvRemoval.h"
+#include "Viewport/StaticMeshViewState.h"
 #include "Viewport/StaticMeshViewTool.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
@@ -323,7 +327,7 @@ Result<void> RegisterLazyTab(Allocator& allocator, ui::DockManager& area,
 } // namespace
 
 MeshEditorWindow::MeshEditorWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), previewState_(allocator) {
+    : allocator_(allocator), previewState_(allocator), materialViews_(allocator) {
 }
 
 MeshEditorWindow::~MeshEditorWindow() noexcept {
@@ -548,6 +552,47 @@ void MeshEditorWindow::OnStaticMeshShown(const PreviewStaticMesh& mesh) noexcept
     }
 
     layout_->SetBuiltLods(built.View());
+}
+
+void MeshEditorWindow::UpdateMaterialViews() noexcept {
+    EditorPreviewScene* const scene = preview_->Scene();
+    if (!viewTool_ || scene == nullptr) {
+        return;
+    }
+
+    EditorViewportView& view = preview_->Viewport()->View();
+    const bool vertexColors = viewTool_->Views().IsShown(StaticMeshView::VertexColors);
+    scene->SetBackdropHidden(vertexColors);
+    view.SetUnlitOverride(vertexColors);
+
+    MeshMaterialView shown = MeshMaterialView::None;
+    if (vertexColors) {
+        shown = MeshMaterialView::VertexColors;
+    } else if (viewTool_->Views().IsShown(StaticMeshView::MaterialMasks)) {
+        shown = MeshMaterialView::Masks;
+    }
+
+    MeshMaterialTarget target{.component = preview_->Component()};
+    if (shown != MeshMaterialView::None) {
+        // 로드 전이면 메시가 비어 있고, 다음 프레임에 다시 본다.
+        (void)preview_->VisitStaticMesh(MeshPreview::StaticMeshVisitor::CreateLambda(
+            [&target](const PreviewStaticMesh& mesh) noexcept {
+                target.mesh = mesh.handle;
+                target.slots = mesh.value.materialSlots.Size();
+                return Result<void>::Success();
+            }));
+    }
+
+    const auto readMasks =
+        MeshMaterialViews::ReadMasks::CreateLambda([this](MeshMaterialMasks& out) noexcept {
+            return preview_->VisitStaticMesh(MeshPreview::StaticMeshVisitor::CreateLambda(
+                [&out](const PreviewStaticMesh& mesh) noexcept {
+                    return ReadMeshMaterialMasks(mesh, out);
+                }));
+        });
+    if (materialViews_.Update(scene->GetWorld(), target, shown, readMasks)) {
+        view.RequestRedraw();
+    }
 }
 
 Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noexcept {
@@ -1049,6 +1094,8 @@ Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args)
     }
 
     viewTool_ = Move(made.Value());
+    preview_->SetStaticMeshFrame(
+        MeshPreview::StaticMeshFrame::CreateRaw(this, &MeshEditorWindow::UpdateMaterialViews));
     // 에셋 세션이 없는 창은 원본을 고치지 못한다(UV 콤보에 지우기 항목이 없다).
     if (editor.details.assets == nullptr) {
         return Result<void>::Success();
@@ -1707,6 +1754,7 @@ void MeshEditorWindow::Release() noexcept {
 
     // 보기 도구는 소켓과 충돌의 고른 것, 미리보기를 빌린다.
     if (const UniquePtr<StaticMeshViewTool> viewTool = Move(viewTool_)) {
+        preview_->SetStaticMeshFrame({});
         preview_->Viewport()->SetShowMenu({});
         viewTool->Release();
     }

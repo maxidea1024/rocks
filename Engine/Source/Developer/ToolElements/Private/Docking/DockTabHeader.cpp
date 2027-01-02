@@ -10,6 +10,8 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Popups/TextToolTip.h>
 
+#include "CurrentTabIndicator.h"
+#include "DockSidebarButton.h"
 #include "DockTabLooks.h"
 
 namespace rocks::ui {
@@ -21,19 +23,26 @@ constexpr LogCategory LogDockTab{"ToolElements.DockTab"};
 constexpr double DockTabFlashSeconds = 1.0;
 constexpr float DockTabFlashCount = 2.0f;
 // 닫기 버튼이다(Docs/Design/UiToolkit 6.1절 — UE SDockTab 743–757행 CloseButton, 아이콘
-// StarshipCoreStyle 1866–1869행 close-small Icon16x16). 칸은 아이콘 + 여백(UE ContentPadding
-// (0, 1.5, 0, 0)을 세로 가운데로 둔 크기)이다.
+// StarshipCoreStyle 1866–1869행 close-small Icon16x16). 칸은 아이콘에 UE ContentPadding
+// (0, 1.5, 0, 0)을 더한 크기다.
 constexpr Vec2 CloseIconSize{16.0f, 16.0f};
-constexpr float CloseSlotWidth = 20.0f;
-constexpr float CloseSlotHeight = 18.0f;
-// 탭 아이콘 크기와 이름까지의 간격이다(UE Icon16x16, IconBorderPadding 4).
+constexpr float CloseSlotWidth = 16.0f;
+constexpr float CloseSlotHeight = 17.5f;
+// 탭 아이콘 크기와, 아이콘 칸(둘레 여백 포함)에서 이름까지의 간격이다(UE Icon16x16, 칸 여백
+// (0, 0, 5, 0)).
 constexpr Vec2 TabIconSize{16.0f, 16.0f};
-constexpr float TabIconGap = 4.0f;
+constexpr float TabIconGap = 5.0f;
+// 이름 위아래 여백이다(UE 이름 칸 두 겹의 Padding (0, 1)).
+constexpr float TabNamePadding = 2.0f;
 // 이름을 숨긴 탭의 폭이다(UE FDockingConstants::MaxTabSizeNoNameCantCloseWidth·
 // MaxTabSizeNoNameWidth).
 constexpr float NamelessTabWidth = 32.0f;
 constexpr float NamelessClosableTabWidth = 53.0f;
 constexpr TextLiteral CloseTabText = Loc("ToolElements.DockTab.Close", "Close Tab");
+
+// 앱 전체에서 지금 쓰는 탭이다(UE FGlobalTabmanager::ActiveTabPtr). 머리가 사라지면 비운다. UI
+// 스레드만 읽고 쓴다.
+DockTabHeader* currentTab = nullptr;
 
 void SetCloseAccessibility(Button& button, bool foreground) noexcept {
     // 앞에 보이는 탭의 닫기만 접근 트리에 둔다(뒤 탭 버튼은 보이지 않아 초점·읽기에서 뺀다).
@@ -55,8 +64,56 @@ DockTabHeader::DockTabHeader(Allocator& allocator, DockTabLook look,
     SetClipToBounds(true);
 }
 
+DockTabHeader::~DockTabHeader() noexcept {
+    if (currentTab == this) {
+        currentTab = nullptr;
+    }
+}
+
+void DockTabHeader::MakeCurrent() noexcept {
+    if (look_ == DockTabLook::Major || currentTab == this) {
+        return;
+    }
+
+    DockTabHeader* previous = currentTab;
+    currentTab = this;
+    if (previous != nullptr) {
+        previous->RefreshCurrent();
+    }
+
+    RefreshCurrent();
+}
+
+void DockTabHeader::ClearCurrent() noexcept {
+    DockTabHeader* previous = currentTab;
+    currentTab = nullptr;
+    if (previous != nullptr) {
+        previous->RefreshCurrent();
+    }
+}
+
+bool DockTabHeader::IsCurrent() const noexcept {
+    return currentTab == this;
+}
+
+void DockTabHeader::SetSidebarButton(DockSidebarButton* button) noexcept {
+    sidebarButton_ = button;
+    RefreshCurrent();
+}
+
+void DockTabHeader::RefreshCurrent() noexcept {
+    InvalidatePaint();
+    if (sidebarButton_ != nullptr) {
+        sidebarButton_->SetCurrent(IsCurrent());
+    }
+}
+
 void DockTabHeader::SetLook(DockTabLook look, const DockTabStyle& style) noexcept {
     look_ = look;
+    if (look_ == DockTabLook::Major && IsCurrent()) {
+        ClearCurrent();
+    }
+
     if (style_ == style) {
         return;
     }
@@ -246,25 +303,19 @@ void DockTabHeader::OnMouseLeave(uint32) noexcept {
 
 Vec4 DockTabHeader::Padding() const noexcept {
     const Vec4 padding = style_.tabPadding;
-    return {padding.x, style_.topGap + padding.y * style_.verticalPaddingScale, padding.z,
+    return {padding.x, padding.y * style_.verticalPaddingScale, padding.z,
             padding.w * style_.verticalPaddingScale};
-}
-
-Geometry DockTabHeader::ShapeGeometry() const noexcept {
-    const Geometry& geometry = GetGeometry();
-    const float gap = math::Min(style_.topGap, geometry.size.y);
-    return geometry.MakeChild({geometry.size.x, geometry.size.y - gap}, {1, 0, 0, 1, 0, gap}, {},
-                              {});
 }
 
 Vec2 DockTabHeader::ComputeDesiredSize(float) const noexcept {
     const Element* name = ShownName();
-    const Vec2 content = name ? name->GetDesiredSize() : Vec2{};
+    const Vec2 content = name ? name->GetDesiredSize() + Vec2{0.0f, TabNamePadding * 2.0f} : Vec2{};
     const Vec4 padding = Padding();
     const float closeWidth = closeButton_ ? CloseSlotWidth : 0.0f;
-    const float iconWidth = icon_ ? TabIconSize.x + TabIconGap : 0.0f;
+    const Vec2 iconSlot = TabIconSize + Vec2{2.0f, 2.0f} * style_.iconBorderPadding;
+    const float iconWidth = icon_ ? iconSlot.x + TabIconGap : 0.0f;
     const float height = math::Max(
-        content.y, math::Max(closeButton_ ? CloseSlotHeight : 0.0f, icon_ ? TabIconSize.y : 0.0f));
+        content.y, math::Max(closeButton_ ? CloseSlotHeight : 0.0f, icon_ ? iconSlot.y : 0.0f));
     const float width = nameHidden_ ? (closeButton_ ? NamelessClosableTabWidth : NamelessTabWidth)
                                     : iconWidth + content.x + closeWidth + padding.x + padding.z;
     return {width, height + padding.y + padding.w};
@@ -274,25 +325,22 @@ Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     // 내용은 여백 안에서 세로 가운데다(UE SDockTab 내용 슬롯 VAlign_Center). 내용이 접혀도 닫기
     // 버튼은 놓는다(원하는 크기가 닫기 칸을 포함한다).
-    Vec4 padding = Padding();
-    if (nameHidden_) {
-        // 아이콘(과 닫기 단추)을 탭 가운데에 둔다.
-        const float used = TabIconSize.x + (closeButton_ ? CloseSlotWidth : 0.0f);
-        padding.x = math::Max(0.0f, (geometry.size.x - used) * 0.5f);
-        padding.z = padding.x;
-    }
-
+    const Vec4 padding = Padding();
     const Vec2 inner{math::Max(0.0f, geometry.size.x - padding.x - padding.z),
                      math::Max(0.0f, geometry.size.y - padding.y - padding.w)};
     const float closeWidth = closeButton_ ? math::Min(CloseSlotWidth, inner.x) : 0.0f;
     // 아이콘은 이름보다 먼저 자리를 받는다. 좁아지면 이름이 줄고, 더 좁아지면 아이콘이 잘린다.
-    const float iconWidth =
-        icon_ ? math::Min(TabIconSize.x + TabIconGap, math::Max(0.0f, inner.x - closeWidth)) : 0.0f;
+    // 이름을 숨기면 아이콘 뒤 간격이 없다.
+    const float border = style_.iconBorderPadding;
+    const float iconSlot =
+        icon_ ? TabIconSize.x + border * 2.0f + (nameHidden_ ? 0.0f : TabIconGap) : 0.0f;
+    const float iconWidth = math::Min(iconSlot, math::Max(0.0f, inner.x - closeWidth));
     Element* child = ShownName();
     auto result = Result<void>::Success();
     if (icon_) {
         result = icon_->ArrangeIfNeeded(GetGeometry().MakeChild(
-            TabIconSize, {1, 0, 0, 1, padding.x, padding.y + (inner.y - TabIconSize.y) * 0.5f}, {},
+            TabIconSize,
+            {1, 0, 0, 1, padding.x + border, padding.y + (inner.y - TabIconSize.y) * 0.5f}, {},
             {}));
     }
 
@@ -306,11 +354,13 @@ Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
 
     if (result && closeButton_) {
         const float closeHeight = math::Min(inner.y, CloseSlotHeight);
-        result = closeButton_->ArrangeIfNeeded(
-            GetGeometry().MakeChild({closeWidth, closeHeight},
-                                    {1, 0, 0, 1, padding.x + inner.x - closeWidth,
-                                     padding.y + (inner.y - closeHeight) * 0.5f},
-                                    {}, {}));
+        // 이름을 숨긴 메이저 탭은 아이콘 칸과 닫기 칸이 안쪽 폭을 넘는다. 닫기가 뒤로 밀린다.
+        const float closeLeft =
+            nameHidden_ ? math::Max(iconSlot, inner.x - closeWidth) : inner.x - closeWidth;
+        result = closeButton_->ArrangeIfNeeded(GetGeometry().MakeChild(
+            {closeWidth, closeHeight},
+            {1, 0, 0, 1, padding.x + closeLeft, padding.y + (inner.y - closeHeight) * 0.5f}, {},
+            {}));
     }
 
     return result;
@@ -364,20 +414,30 @@ Result<void> DockTabHeader::OnPaint(PaintList& list, int32 layer) const noexcept
                                             : style_.normal;
     if (brush.mode != BrushMode::None) {
         auto painted = list.TryAddBrush(
-            ShapeGeometry(), brush.Resolve(list.Theme(), list.ColorContext()), {1, 1, 1, 1}, layer);
+            GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()), {1, 1, 1, 1}, layer);
         if (!painted) {
             return painted;
         }
     }
 
-    // 깜빡임은 바탕 위, 글자 아래다(UE는 글자까지 덮는다 — 읽히게 아래에 둔다).
+    // 지금 쓰는 탭은 맨 위 1픽셀에 가운데가 밝은 줄이 있다(UE ActiveTabIndicator).
+    if (IsCurrent() && look_ != DockTabLook::Major) {
+        const LinearColor color =
+            style_.currentIndicator.Resolve(list.Theme(), list.ColorContext());
+        auto painted =
+            PaintCurrentTabIndicator(list, GetGeometry(), color, CurrentIndicatorEdge::Top, layer);
+        if (!painted) {
+            return painted;
+        }
+    }
+
+    // 깜빡임은 바탕과 표시 줄 위, 글자 아래다(UE SDockTab의 겹침 순서).
     const float flash = FlashOpacity();
     if (flash <= 0.0f || style_.flash.mode == BrushMode::None) {
         return Result<void>::Success();
     }
 
-    return list.TryAddBrush(ShapeGeometry(),
-                            style_.flash.Resolve(list.Theme(), list.ColorContext()),
+    return list.TryAddBrush(GetGeometry(), style_.flash.Resolve(list.Theme(), list.ColorContext()),
                             {1, 1, 1, flash}, layer);
 }
 
@@ -400,11 +460,10 @@ ColorRef DockTabHeader::PaintForegroundColor(bool) const noexcept {
         return assigned;
     }
 
-    // UE SDockTab::GetForegroundColor(비활성 창의 탭 기준): 앞 탭 ForegroundForeground, 올림
-    // HoveredForeground, 그 밖 NormalForeground. 키보드 초점이 있는 탭(activeForeground)은 초점
-    // 경로가 생기면 더한다.
-    return foreground_   ? style_.foregroundForeground
+    // UE SDockTab::GetForegroundColor의 순서다.
+    return IsCurrent()   ? style_.activeForeground
            : IsHovered() ? style_.hoveredForeground
+           : foreground_ ? style_.foregroundForeground
                          : style_.normalForeground;
 }
 

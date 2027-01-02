@@ -1,4 +1,5 @@
 #include <Core/Move.h>
+#include <RenderBase/ComputePipelineState.h>
 #include <RenderBase/ShaderParameters.h>
 #include <RenderBase/ShaderResourceMap.h>
 
@@ -114,6 +115,26 @@ const char* ResourceParameterKindName(ResourceParameterKind kind) noexcept {
     return "unknown";
 }
 
+void ShaderResourceMap::NoteDrawConstants(
+    Span<const shader::ShaderBindingLayout* const> stages) noexcept {
+    for (const shader::ShaderBindingLayout* stage : stages) {
+        if (stage != nullptr && stage->rootConstantBytes != 0) {
+            drawConstantBytes_ = stage->rootConstantBytes;
+        }
+    }
+}
+
+Result<void> ShaderResourceMap::SetDrawConstants(graphics::CommandContext& commands,
+                                                 Span<const uint8> constants) const noexcept {
+    if (drawConstantBytes_ == 0) {
+        return Result<void>::Success();
+    }
+
+    return constants.Size() == drawConstantBytes_
+               ? commands.SetDrawConstants(constants)
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
 const char* ShaderResourceMap::Place(usize entry, graphics::ShaderStage stage,
                                      const shader::ShaderBindingResource& resource,
                                      const graphics::PipelineBindingNames& names) noexcept {
@@ -177,6 +198,7 @@ ShaderResourceMap::Build(Allocator& allocator, Span<const ResourceParameter> tab
 
     ShaderResourceMap map(allocator);
     map.table_ = table;
+    map.NoteDrawConstants(stages);
     if (!map.placements_.TryResize(table.Size() * MaxResourcePlacements) ||
         !map.counts_.TryResize(table.Size())) {
         return Result<ShaderResourceMap>::Failure(ErrorCode::OutOfMemory);
@@ -239,6 +261,7 @@ ShaderResourceMap::Build(Allocator& allocator, const shader::ShaderParameterLayo
 
     ShaderResourceMap map(allocator);
     map.layout_ = layout;
+    map.NoteDrawConstants(stages);
     // 표 항목: 셰이더에 묶이는 자원 멤버와 그 짝 샘플러.
     for (const shader::ShaderParameterResource& resource : layout.resources) {
         if (!shader::IsShaderBoundResource(resource.kind)) {
@@ -350,6 +373,13 @@ ShaderResourceMap::Build(Allocator& allocator, const shader::ShaderParameterLayo
         }
     }
 
+    for (usize index = 0; index < count; ++index) {
+        if (map.entries_[index].HasMember() && map.counts_[index] != 0 &&
+            !map.boundMembers_.TryPushBack(static_cast<uint32>(index))) {
+            return Result<ShaderResourceMap>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     return Result<ShaderResourceMap>::Success(Move(map));
 }
 
@@ -370,6 +400,27 @@ Result<usize> ShaderResourceMap::Find(StringView name) const noexcept {
     }
 
     return Result<usize>::Failure(ErrorCode::NotFound);
+}
+
+Result<ShaderResourceMap>
+ShaderResourceMap::BuildCompute(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                                const shader::ShaderBindingLayout* stage, const char** reason,
+                                ShaderResourceExternal external) noexcept {
+    if (stage == nullptr || stage->stage != shader::ShaderStageCompute) {
+        return Reject(reason, "the shader is not a compute shader");
+    }
+
+    const auto names = ComputeBindingNames(*stage);
+    if (!names) {
+        if (reason != nullptr) {
+            *reason = "the shader uses more buffers or writable textures than a pipeline can name";
+        }
+
+        return Result<ShaderResourceMap>::Failure(names.Error());
+    }
+
+    const shader::ShaderBindingLayout* const stages[] = {stage};
+    return Build(allocator, layout, stages, names.Value(), reason, external);
 }
 
 } // namespace rocks::render

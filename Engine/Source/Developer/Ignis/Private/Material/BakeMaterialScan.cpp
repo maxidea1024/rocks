@@ -331,6 +331,10 @@ void Classify(Span<const IrValue> values, usize slots, IrValueId id, const BakeC
         if (instance) {
             out.readsInstance = true;
         }
+
+        if (rule.dependsOnTransform) {
+            Remember(out.transform, site);
+        }
     }
 
     if (value.op == IrOp::SubsurfaceProfile) {
@@ -391,6 +395,7 @@ Result<void> ScanFrom(const material::IrModule& module, const BakeContextTable& 
     }
 
     out.readsInstance = false;
+    out.transform.Reset();
     out.unsupported.Clear();
     out.textures.Clear();
     out.sizedTextures.Clear();

@@ -1079,7 +1079,7 @@ struct LangSys
 
   bool subset (hb_subset_context_t        *c,
 	       hb_subset_layout_context_t *l,
-	       const Tag                  *tag = nullptr) const
+	       const Tag                  *tag HB_UNUSED = nullptr) const
   {
     TRACE_SUBSET (this);
     auto *out = c->serializer->start_embed (*this);
@@ -1219,7 +1219,7 @@ struct Script
       + hb_enumerate (langSys)
       | hb_filter (active_langsys, hb_first)
       | hb_map (hb_second)
-      | hb_filter ([=] (const Record<LangSys>& record) {return l->visitLangSys (); })
+      | hb_filter ([=] (const Record<LangSys>& record HB_UNUSED) {return l->visitLangSys (); })
       | hb_apply (subset_record_array (l, &(out->langSys), this))
       ;
     }
@@ -4568,7 +4568,7 @@ struct ConditionValue
 
   private:
   template <typename Instancer>
-  bool evaluate (const int *coords, unsigned int coord_len,
+  bool evaluate (const int *coords HB_UNUSED, unsigned int coord_len HB_UNUSED,
 		 Instancer *instancer) const
   {
     double value = defaultValue;

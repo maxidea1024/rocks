@@ -431,6 +431,7 @@ void TextureRenderCache::Upload(const RenderTargetRef& texture, Entry& entry,
             info.dimension = source.source.dimension;
             info.format = source.source.format;
             info.group = asset.lodGroup;
+            info.compression = asset.compressionSettings;
             info.swizzle = source.swizzle;
             info.width = data.sizeX;
             info.height = data.sizeY;

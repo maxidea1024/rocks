@@ -1353,8 +1353,12 @@ Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc)
 
     // 형식 기록이 실패하면 시험 장치의 계약 위반이라 생성도 실패로 돌린다(조용히 빠뜨리지 않게).
     const PipelineHandle handle{added.Value()};
-    const PipelineFormat format{handle, desc.colorFormats[0], desc.depthFormat, desc.depthStencil,
-                                desc.blend[0].writeMask != graphics::ColorWriteMask::None};
+    const PipelineFormat format{handle,
+                                desc.colorFormats[0],
+                                desc.depthFormat,
+                                desc.depthStencil,
+                                desc.blend[0].writeMask != graphics::ColorWriteMask::None,
+                                desc.blend[0]};
     if (auto noted = pipelineFormats_.TryPushBack(format); !noted) {
         (void)pipelines_.TryRemove(added.Value());
         return Result<PipelineHandle>::Failure(noted.Error());
@@ -1966,8 +1970,15 @@ void RecordingDevice::Dispatch(uint32 groupCountX, uint32 groupCountY,
         return;
     }
 
-    if (keepsDrawInputs_ && !dispatchInputs_.TryPushBack(drawInput_)) {
-        ++validationErrors_;
+    if (keepsDrawInputs_) {
+        DrawInput input = drawInput_;
+        for (uint32 axis = 0; axis < 3; ++axis) {
+            input.groups[axis] = counts[axis];
+        }
+
+        if (!dispatchInputs_.TryPushBack(input)) {
+            ++validationErrors_;
+        }
     }
 
     Record(Op::Dispatch, DispatchValue(groupCountX, groupCountY, groupCountZ));
@@ -2020,6 +2031,7 @@ void RecordingDevice::NoteDrawDepthState() noexcept {
             state.compare = entry.depthStencil.front.compare;
             state.passOperation = entry.depthStencil.front.pass;
             state.colorWrite = entry.colorWrite;
+            state.blend = entry.blend;
             break;
         }
     }

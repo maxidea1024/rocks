@@ -123,6 +123,8 @@ TEST(RenderBase_ShaderResourceMapMatchesLayouts) {
     auto map = ShaderResourceMap::Build(Allocator_(), Table, layouts, stages.names, &reason);
     REQUIRE(map);
     REQUIRE(map.Value().Table().Size() == 9);
+    // 손으로 쓴 표의 항목은 구조체 멤버가 아니다.
+    CHECK(map.Value().BoundMembers().IsEmpty());
     // VS 텍스처는 값 1 slot(유닛 16), 두 단계가 읽는 버퍼 view는 자리 둘(이름 표 slot 1).
     Span<const ResourcePlacement> heights = map.Value().PlacementsOf(0);
     REQUIRE(heights.Size() == 1);

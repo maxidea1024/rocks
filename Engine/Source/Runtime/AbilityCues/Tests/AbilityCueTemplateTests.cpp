@@ -398,6 +398,14 @@ TEST(AbilityCueTemplate_ChecksTheHapticElement) {
     CHECK(Make(scene, cue).cue);
     element.looping = true;
     CHECK(isRejected("a looping haptic effect must be in the loop list"));
+    element.looping = false;
+    element.worldIntensity = -1.0f;
+    CHECK(Make(scene, cue).cue);
+    element.playInWorld = true;
+    CHECK(isRejected("the haptic intensity must be 0 or greater"));
+    element.worldIntensity = 1.0f;
+    REQUIRE(element.attenuation.TryAssign(asset_test::FixedId(9), "Inner"));
+    CHECK(isRejected("the haptic attenuation must be an asset, not an object in it"));
 }
 
 TEST(AbilityCueTemplate_ChecksTheSoundElement) {

@@ -122,13 +122,13 @@ TEST(VirtualShadowPreviousMaps_FollowTheViewAndTheLight) {
     CHECK(!maps.Previous(0).IsNone());
 }
 
-// 지난 거친 페이지의 가운데 점이 이번 맵에서도 같은 깊이의 같은 자리이고 맵 안인가다. 구현이 쓰는
-// 옮기기 표를 보지 않고 투영으로 구한다.
-bool CoarsePagesRemain(Span<const VirtualShadowMap> before,
+// 지난 거친 페이지의 가운데 점이 이번 맵에서도 같은 깊이의 같은 자리이고 맵 안인가다. camera는 지난
+// 카메라다. 구현이 쓰는 옮기기 표를 보지 않고 투영으로 구한다.
+bool CoarsePagesRemain(Span<const VirtualShadowMap> before, const Vec3d& camera,
                        Span<const VirtualShadowMap> now) noexcept {
     constexpr double PageNdc = 2.0 / VirtualShadowMapPages;
     for (const VirtualShadowMap& old : before) {
-        if (old.level < VirtualShadowFirstCoarseLevel && old.stepsLeft != 0) {
+        if ((old.level < 15 || old.level > 18) && old.stepsLeft != 0) {
             continue;
         }
 
@@ -141,11 +141,15 @@ bool CoarsePagesRemain(Span<const VirtualShadowMap> before,
             return false;
         }
 
-        for (int32 page = 0; page < 16; ++page) {
-            // 맵의 가운데 네 칸씩이다(−2, −1, 0, 1).
-            const double x = (page % 4 - 1.5) * PageNdc;
-            const double y = (page / 4 - 1.5) * PageNdc;
-            const VirtualShadowProjection& from = old.projection;
+        // 카메라의 양쪽에서 가장 가까운 페이지의 가운데다.
+        const VirtualShadowProjection& from = old.projection;
+        const Vec4d center = VirtualShadowClipOf(from, camera);
+        const auto pageOf = [](double ndc, int32 step) noexcept {
+            return (math::Floor(ndc / PageNdc - 0.5) + 0.5 + step) * PageNdc;
+        };
+        for (int32 page = 0; page < 4; ++page) {
+            const double x = pageOf(center.x, page % 2);
+            const double y = pageOf(center.y, page / 2);
             const Vec3d point =
                 from.origin + from.axisX * (x / from.scale) + from.axisY * (y / from.scale);
             const Vec4d clip = VirtualShadowClipOf(same->projection, point);
@@ -173,6 +177,7 @@ TEST(VirtualShadowPreviousMaps_SurviveWhileCoarsePagesStay) {
         before.Clear();
         REQUIRE(before.TryAppend(maps.Maps()));
         // 단계 15의 맵은 폭이 약 2.6 km다. 그 언저리를 오간다.
+        const Vec3d last = screen[0].camera;
         const double reach = math::Max(0.0f, random.NextFloatInRange(-0.3f, 2.0f)) * 131072.0;
         screen[0].camera +=
             Vec3d(random.NextFloatInRange(-1.0f, 1.0f), random.NextFloatInRange(-1.0f, 1.0f),
@@ -181,7 +186,7 @@ TEST(VirtualShadowPreviousMaps_SurviveWhileCoarsePagesStay) {
         REQUIRE(Frame(maps, screen));
         const VirtualShadowPreviousMaps previous = maps.Previous(0);
         CHECK(!previous.IsNone());
-        const bool expected = CoarsePagesRemain(before.View(), maps.Maps());
+        const bool expected = CoarsePagesRemain(before.View(), last, maps.Maps());
         CHECK(previous.survivesFirstRun == expected);
         kept += expected ? 1u : 0u;
         lost += expected ? 0u : 1u;
@@ -219,7 +224,7 @@ TEST(VirtualShadowPreviousMaps_ChangedMapsDoNotSurvive) {
     REQUIRE(Frame(maps, screen, settings));
     CHECK(!maps.Previous(0).IsNone() && !maps.Previous(0).survivesFirstRun);
 
-    // 모든 단계가 15보다 또렷하면 마지막 단계만 거친 페이지를 갖는다.
+    // 19–21에는 거친 페이지가 없고, 모든 단계가 15보다 또렷하면 마지막 단계만 갖는다.
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     REQUIRE(Frame(maps, screen, settings));

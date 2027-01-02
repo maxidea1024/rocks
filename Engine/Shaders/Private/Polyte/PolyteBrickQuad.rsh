@@ -102,11 +102,8 @@ PolyteBrickFrame UnpackPolyteBrickFrame(PolytePackedBrick packed) {
     return frame;
 }
 
-// 이 픽셀의 광선이 처음 맞는 칸이다. ndc는 픽셀 중심의 clip x, y ÷ w, place는 cluster의 자리다. pixel과 frameIndex는 가림의
-// 잡음에 쓴다.
-PolyteBrickHit TracePackedPolyteBrick(PolytePackedBrick packed, PolyteBrickProjection projection, float2 ndc,
-                                      uint2 pixel, uint frameIndex, uint place) {
-    const PolyteBrickFrame frame = UnpackPolyteBrickFrame(packed);
+// 채운 칸과 크기다. first는 싣지 않으므로 0이다.
+PolyteBrick UnpackPolyteBrick(PolytePackedBrick packed) {
     PolyteBrick brick;
     brick.mask = packed.brick.yz;
     brick.first = int3(0, 0, 0);
@@ -115,6 +112,15 @@ PolyteBrickHit TracePackedPolyteBrick(PolytePackedBrick packed, PolyteBrickProje
                   ((1u << PolytePackedSizeBits) - 1u)) +
                  1u;
     brick.firstVoxel = packed.brick.w >> PolytePackedVoxelShift;
+    return brick;
+}
+
+// 이 픽셀의 광선이 처음 맞는 칸이다. ndc는 픽셀 중심의 clip x, y ÷ w, place는 cluster의 자리다. pixel과 frameIndex는 가림의
+// 잡음에 쓴다.
+PolyteBrickHit TracePackedPolyteBrick(PolytePackedBrick packed, PolyteBrickProjection projection, float2 ndc,
+                                      uint2 pixel, uint frameIndex, uint place) {
+    const PolyteBrickFrame frame = UnpackPolyteBrickFrame(packed);
+    const PolyteBrick brick = UnpackPolyteBrick(packed);
     PolyteVoxelCluster voxels = (PolyteVoxelCluster)0;
     [branch]
     if (packed.reach.y != 0.0) {

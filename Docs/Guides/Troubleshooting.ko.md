@@ -213,6 +213,8 @@
 | BC1·BC3 텍스처의 초록이 CPU로 셈한 값과 몇 단계 다르다 | 7.116 |
 | 나무가 많은 곳으로 가면 몇 초 멈췄다가 `DXGI_ERROR_DEVICE_HUNG`으로 끝난다 | 7.117 |
 | 카메라를 낮추면 먼 지형이 통째로 사라진다(`Polyte culling lists are full`) | 7.118 |
+| 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다 | 7.119 |
+| 카메라가 한 번에 바뀐 직후 몇 프레임 동안 지형이 군데군데 빠진다 | 7.120 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1412,8 +1414,8 @@
 - **증상:** 제품 빌드는 경고 없이 끝나는데 시험 타깃의 마지막 단계 `Rocks.ToolTests native`에서 `<라이브러리>: upstream diagnostic directives hide warnings`가 나온다.
 - **원인:** 원본에 있는 `#pragma warning(disable: …)`이 실제 경고를 가리고 있다. clang-cl은 MSVC 번호 일부를 따른다(4996은 `-Wdeprecated-declarations`, 4100은 `-Wunused-parameter`). 검사는 지시문을 지운 사본을 같은 인자로 컴파일해 이것을 찾는다.
 - **조건:** 그 라이브러리를 컴파일하는 타깃의 시험에서만 나온다. EditorTests의 도구 시험이 처음 돌기 전까지 NanoSvg의 `sscanf`·`strncpy`·`fopen`은 드러나지 않았다. 이 검사는 전에 첫 실패 라이브러리에서 멈춰 뒤의 라이브러리도 가렸다.
-- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다.
-- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
+- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다. HarfBuzz는 쓰지 않는 인자 289곳(`-Wunused-parameter`)과 적지 않은 초기값 48곳(`-Wmissing-field-initializers`)이 `hb.hh`의 지시문에 가려져 있었고, 고친 뒤 0개다. Windows 글꼴 277개로 만든 글리프 49,057개의 배치·외곽선·색 그리기가 고치기 전과 같다.
+- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. HarfBuzz처럼 자리가 많아도 같다(사용자 결정 2027-01-02). 쓰지 않는 인자에는 원본의 `HB_UNUSED`를 붙이고, 적지 않은 필드는 같은 값(0)을 적거나 필드의 기본값으로 둔다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
 - **스펙:** [CompilerDiagnostics](../Design/CompilerDiagnostics.ko.md) "외부 원본 내부 진단 지시문"
 
 ### 7.87 바쁜 PC에서 빌드가 도구 모음을 찾다가 몇 분씩 걸리거나 실패한다
@@ -1581,11 +1583,11 @@
 - **고침:** 먼저 밀고 mask를 씌운다: `(x >> m) & ((1u << (n - m)) - 1u)`. `m`이 `n`보다 클 수 있으면 따로 다룬다. mask를 `~(~0u << n)`으로 쓰거나, 밀고 난 값에 다시 mask를 씌워도 맞다. FXC로 가는 엔진 셰이더에서 틀리는 꼴은 `VirtualTextureAdaptive.rsh` 한 곳이었다.
 - **찾는 법:** 한 장치에서만 틀리면 그 함수만 작은 셰이더로 떼어 WARP와 하드웨어에서 CPU 값과 견준다. 둘이 같게 틀리면 드라이버가 아니라 컴파일러다. 그다음 `D3DDisassemble`의 결과를 읽는다.
 
-### 7.110 DLSS를 켜면 매끈한 구름이나 하늘에 8픽셀 간격의 옅은 격자가 보인다
+### 7.110 DLSS를 켜면 매끈한 구름이나 하늘에 8픽셀 간격의 옅은 격자가, 먼 비탈에 3픽셀 간격의 가로줄이 보인다
 
-- **증상:** 밝기가 완만하게 바뀌는 구름에 세로줄과 옅은 가로줄이 생긴다. 프레임이 지나도 같은 자리에 남는다. DLSS를 끄거나 TSR, FSR로 그리면 없다.
-- **원인:** DLSS 모델 K가 남기는 무늬다. 모델을 Auto로 두어도 Quality와 Native AA에서 같은 무늬가 나온다. render 너비가 1280이든 1920이든 출력에서 8픽셀 간격이라 구름 입력에서 온 것이 아니다. 같은 장면을 모델 M과 L로 그리면 없다.
-- **고침:** 엔진에서 고칠 곳을 찾지 못했다. 무늬가 거슬리면 DLSS 모델을 M이나 L로 고른다. 비용이 크다: 3070 Ti, 3440×1440 Quality에서 DLSS의 GPU 시간이 Auto 1.81 ms, M 5.61 ms, L 7.02 ms다(한 번씩 잰 중앙값). 노출 입력(DLSS 자동 노출)이 무늬의 세기를 바꾸는지는 아직 보지 않았다.
+- **증상:** 밝기가 완만하게 바뀌는 구름에 세로줄과 옅은 가로줄이 생긴다. 프레임이 지나도 같은 자리에 남는다. DLSS를 끄거나 TSR, FSR로 그리면 없다. 카메라가 움직일 때 볕이 비스듬한 먼 비탈에는 약 3픽셀 간격의 옅은 가로줄이 생긴다(1920×1080, Quality).
+- **원인:** DLSS 모델 K가 남기는 무늬다. 모델을 Auto로 두어도 Quality와 Native AA에서 같은 무늬가 나온다. render 너비가 1280이든 1920이든 출력에서 8픽셀 간격이라 구름 입력에서 온 것이 아니다. 같은 장면을 모델 M과 L로 그리면 없다. 비탈의 가로줄도 모델 K에서만 나온다. Native AA, 모델 M, TSR, FSR, XeSS에는 없고, AO를 끄거나 그림자를 CSM으로 바꿔도 남는다.
+- **고침:** 엔진에서 고칠 곳을 찾지 못했다. 무늬가 거슬리면 DLSS 모델을 M이나 L로 고른다. 비용이 크다: 3070 Ti, 3440×1440 Quality에서 DLSS의 GPU 시간이 Auto 1.81 ms, M 5.61 ms, L 7.02 ms다(한 번씩 잰 중앙값). DLSS 자동 노출을 켜도 구름 격자는 그대로이고(8픽셀 성분의 진폭 0.64 → 0.71), 비탈의 가로줄은 반으로 약해질 뿐 남는다(진폭 42 → 20). 그래서 자동 노출은 켜지 않았다. 켰을 때의 GPU 시간과 움직이는 화면의 잔상은 재지 않았다.
 - **찾는 법:** 화면에 고정된 무늬는 render 크기를 바꿔 간격을 잰다. 출력 픽셀 기준으로 그대로면 업스케일러가 만든 것이고, render 크기를 따라 바뀌면 입력에 있던 것이다.
 
 ### 7.111 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다
@@ -1606,7 +1608,8 @@
   3. 여러 번 바뀐 광원의 맵에는 정적 층이 없다.
   4. 막는 물체의 HZB는 Polyte만 채운다. 보통 메시만 그리는 시험은 직접 채운다.
   5. page가 올라오는 동안, WPO처럼 제자리에서 변하는 물체는 성기게 그려도 페이지에 적지 않는다.
-- **알려진 실패:** "the clusters take the rasters that the settings choose" 다섯 줄은 엔진의 결함이다. 작은 cluster도 모두 하드웨어로 간다. 그림은 맞다. 고침은 커밋 9dd913dcc9이고 다음 렌더 묶음에서 들어간다([12.5절](../Design/VirtualShadows/12-SoftwareRaster.ko.md)).
+- **엔진의 결함이었던 것:** "the clusters take the rasters that the settings choose" 다섯 줄. `PolyteClusterCullCompute`가 그림자 창을 낼 때 늘 하드웨어를 골라, 작은 cluster도 모두 하드웨어로 갔다. 메인 화면과 같은 한계로 고르게 고쳤다([12.5절](../Design/VirtualShadows/12-SoftwareRaster.ko.md)).
+- **결함이 아니었던 것:** voxel cluster 안쪽의 드문 구멍. 성긴 단계에서 칸을 솎아 생긴다. 시험은 이제 그 광선을 꼭 막는 cluster가 있을 때만 실패로 본다.
 - **찾는 법:** `--self-test-scenes=VIRTUALSHADOW,POLYTE`로 이 검사만 돌린다. 장면만 고르면 이 검사는 돌지 않는다.
 
 ### 7.113 D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다
@@ -1652,9 +1655,41 @@
 
 - **증상:** 변위를 쓰는 지형에서 카메라를 길가까지 낮추면 호수 건너편 산이 통째로 보이지 않는다. 로그에 `Polyte culling lists are full`이 나오고 patch와 작은 삼각형의 수가 상한(1,048,576과 8,388,608)을 넘는다.
 - **원인:** 변위 표면을 나눈 목록이 넘쳤다. 넘치면 뒤에 오는 표면을 넣지 못해 그 표면이 통째로 빠진다.
-- **고침:** 목록이 차기 전에 작은 삼각형을 키운다(`PolyteDicingQuality`). 그때 `Displaced Polyte surfaces need … patches` 경고가 한 번 나온다. 표면이 빠지지는 않지만 변위의 결이 성겨진다. 제 모양으로 보려면 머티리얼에서 변위를 거리로 없애거나(fade), `render.polyte.dicing_rate`나 두 상한을 올린다.
+- **고침:** 목록이 차기 전에 작은 삼각형을 키운다(`PolyteDicingQuality`). 그때 `Displaced Polyte surfaces need … patches` 경고가 한 번 나온다. 변위가 사라진 거리의 표면은 나누지 않고 보통 래스터로 그린다(WPO나 opacity mask를 쓰는 머티리얼은 그대로 나눈다). 표면이 빠지지는 않지만 변위의 결이 성겨진다. 제 모양으로 보려면 머티리얼에서 변위를 거리로 없애거나(fade), `render.polyte.dicing_rate`나 두 상한을 올린다.
 - **아직 확인하지 않은 것:** 고친 판으로 같은 자리를 찍은 화면.
+- **스펙:** [Polyte 9.4.1절과 9.4.2절](../Design/Polyte/09-Displacement.ko.md)
+
+### 7.120 카메라가 한 번에 바뀐 직후 몇 프레임 동안 지형이 군데군데 빠진다
+
+- **증상:** 컷 다음의 세 프레임쯤 변위를 쓰는 지형만 빠지고 나무와 바위는 온전하다. 경고가 나오지 않을 수 있다.
+- **원인:** 둘이다. 변위 표면을 나눈 목록이 작게(patch 131,072개, 작은 삼각형 2,097,152개) 시작해, 모자란 것을 몇 프레임 뒤에 알고서야 커졌다. 상한 안에서 커질 때는 아무것도 적지 않았다. 다 커진 목록도 새 자리에서 필요한 수를 모르는 첫 프레임에는 넘칠 수 있다.
+- **확인 방법:** `render.polyte.max_patches=131072`와 `render.polyte.max_micro_triangles=2097152`로 낮춰 같은 컷을 돌린다. 시작 크기가 모자라면 `Displaced Polyte surfaces need … patches` 줄에 필요한 수가 나온다.
+- **고침:** 목록을 처음부터 상한의 크기로 만든다. 그래도 넘친 프레임은 GPU가 그 프레임 안에서 더 성기게 다시 나눈다(`PolyteTessellate.rsf`의 `BeginPolyteRefit`). 다른 Polyte 목록이 작아서 빠졌으면 `Polyte culling lists were too small for a few frames` 줄이 나온다.
+- **확인한 것:** 고친 판으로 컷을 지나는 61프레임을 이어 찍어 빠진 곳이 없었다(2027-01-02). 다 커진 목록이 넘쳤다는 것은 짐작이다.
 - **스펙:** [Polyte 9.4.1절](../Design/Polyte/09-Displacement.ko.md)
+
+### 7.119 쿠킹한 레벨을 Sandbox로 열면 `the engine has no asset manager`로 바로 끝난다
+
+- **증상:** `--level=`과 `--set=asset.cooked_root=`로 연 Sandbox가 1초 만에 종료 코드 1로 끝난다.
+- **원인:** 그 폴더에 `CookedManifest.rman`이 없다. 쿠킹 요약이 `not published`이면 패키지는 있어도 매니페스트는 쓰이지 않는다. Sandbox는 매니페스트가 없으면 에셋 기능을 넣지 않고 시작한다. 전에는 이것을 말없이 했다.
+- **고침:** 쿠킹의 종료 코드를 보고, 로그에서 첫 `[Error]`를 고친 뒤 다시 쿠킹한다. 본 경우는 일부만 복사한 엔진 폴더에 셰이더가 읽는 `Source/ThirdParty/FidelityFX`와 `FidelityFXFrameGeneration`이 없는 것이었다. 지정한 폴더에 매니페스트가 없으면 이제 Sandbox가 Warning `asset.cooked_root has no cooked manifest`를 남긴다(`HasEngineCook`).
+
+### 7.121 `render.polyte.tessellation=0`이어도 `Displaced Polyte surfaces do not fit` 경고가 나온다
+
+- **증상:** 변위를 껐는데도 patch 목록이 찼다는 경고가 나오고, patch 수와 작은 삼각형 수가 거의 같다.
+- **원인:** 이 설정은 변위의 길이와 나누는 배율만 0으로 했다. 변위 머티리얼은 그대로 나누는 길로 그려, 삼각형마다 patch 하나를 썼다.
+- **고침:** 밀기만 하는 머티리얼은 섹션 상태 표에 보통 섹션으로 적어 보통 래스터로 그린다(`PolyteSectionTable::DrawsFlatEverywhere`). WPO나 마스크를 함께 쓰는 머티리얼은 여전히 patch를 쓴다.
+- **아직 확인하지 않은 것:** 고친 판의 화면과 활공에서의 수.
+- **스펙:** [Polyte 9.4.2절](../Design/Polyte/09-Displacement.ko.md)
+
+### 7.122 바람이 멈춘 먼 나무가 그림자에서는 계속 흔들리고, 숲에서 그림자가 비싸다
+
+- **증상:** 나무의 WPO를 30 m 밖에서 껐는데 그 나무의 그림자는 흔들린다. GPU 시간은 `VirtualShadows`와 `MaterialRaster`에 몰린다. 그림자 `Cache` 화면에서는 160 m쯤 안의 숲이 모두 파랑이다.
+- **원인:** 둘이다. 가상 그림자의 정점 셰이더와 culling이 카메라까지의 거리를 보지 않고 clipmap 단계의 크기만 보았다. 그리고 WPO가 꺼진 Polyte 인스턴스도 머티리얼 래스터로 그렸다.
+- **고침:** 카메라까지의 거리와 단계 가운데 하나라도 끄라고 하면 WPO를 끄고(UE `bEnableWPO && bAllowWPO`), 꺼진 cluster는 고정 기능이나 소프트웨어 래스터로 그린다. 엔진 셰이더와 머티리얼 셰이더를 모두 다시 쿠킹해야 한다.
+- **결함이 아닌 것:** 고친 뒤에도 파랑의 넓이는 비슷하다. 또렷한 단계는 이 나무를 움직이는 층에 두며 UE도 그렇다.
+- **잰 것:** 나무가 많은 길가에서는 이 둘이 큰 원인이 아니었다. 고친 판에서도 그림자의 소프트웨어 래스터가 19.8 ms다(3070 Ti, 3440×1440). `render.virtual_shadows.resolution_bias.directional`을 −1.5에서 0으로 올려 성기게 하면 다시 그리는 페이지가 1,403에서 391로, 시간이 5.0 ms로 준다.
+- **스펙:** [VirtualShadows 9.7절](../Design/VirtualShadows/09-CacheBuild.ko.md), [Polyte 5.7.4절](../Design/Polyte/05-CullRaster.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

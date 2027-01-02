@@ -543,6 +543,7 @@ TEST(VirtualShadowSmallLights_FrozenPagesKeepBothLayers) {
         runs.BeginFrame(1, 1000);
         VirtualShadowPageRun run{&maps, 0, Span<const VirtualShadowPageMark>(&mark, 1), runs.Next(),
                                  number};
+        run.invalidateOnLodDelta = true;
         run.polyteRevision = revision;
         run.invalidations =
             Span<const VirtualShadowInvalidation>(invalid, invalid != nullptr ? 1u : 0u);

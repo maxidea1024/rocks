@@ -19,16 +19,6 @@ TraceScopeName WaterRequestPassName("Renderer.VirtualShadowWaterRequest");
 // 셰이더가 가로세로로 건너뛰는 화소 수다(VirtualShadowRequest.rsf).
 constexpr int32 RequestStride = 2;
 
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VirtualShadowMapsName;
-    names.bufferViews[1] = VirtualShadowLightDataName;
-    names.bufferViews[2] = VirtualShadowLightGridName;
-    names.writableBuffers[0] = VirtualShadowRequestsName;
-    names.writableBuffers[1] = VirtualShadowFlagsName;
-    return names;
-}
-
 bool HasInputs(const VirtualShadowRequestInputs& inputs) noexcept {
     return inputs.bindings != nullptr && !inputs.pages.table.IsNull() &&
            !inputs.pages.requests.IsNull() && !inputs.pages.flags.IsNull() &&
@@ -67,8 +57,8 @@ Result<void> AddPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shader
     const IntVec2 threads{(inputs.renderSize.x + RequestStride - 1) / RequestStride,
                           (inputs.renderSize.y + RequestStride - 1) / RequestStride};
     return engine_compute::AddSharedDispatch(
-        graph, cache, shaders, opened.pass.entry, *opened.pass.map, BindingNames(), parameters,
-        constants, *inputs.bindings, opened.slots, post_pass::GroupsOf(threads),
+        graph, cache, shaders, opened.pass.entry, *opened.pass.map, parameters, constants,
+        *inputs.bindings, opened.slots, post_pass::GroupsOf(threads),
         water ? WaterRequestPassName : RequestPassName);
 }
 
@@ -79,8 +69,7 @@ Result<void> OpenVirtualShadowRequest(Allocator& allocator, ShaderSet& shaders,
                                       VirtualShadowRequestShaders& out) noexcept {
     return OpenVirtualShadowSharedPass(
         allocator, shaders, slots, VirtualShadowRequestComputeType,
-        shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>(),
-        virtual_shadow_request_gpu::BindingNames(), out.pass, out.slots);
+        shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>(), out.pass, out.slots);
 }
 
 Result<void> AddVirtualShadowRequestPass(RenderGraph& graph, PipelineCache& cache,

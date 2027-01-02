@@ -62,8 +62,16 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionNotOutlined = 16u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDisplaced = 32u;
 // 그림자에서만 숨긴다(메시 섹션의 castShadow 끔 — Docs/Design/Renderer 26.5절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionNoShadow = 64u;
-// 섹션의 UV 밀도(cm ÷ UV 1, 채널 0–3의 half 넷)는 상태 앞에 word 둘씩 거꾸로 있다: 줄의 시작 − 1 −
-// 2 × (섹션 + 1).
+// 머티리얼이 깊이를 정하는 까닭이 거리로 꺼지는 WPO뿐이다. PolyteSectionMaterialRaster도 함께 선다.
+// WPO가 꺼진 인스턴스는 고정 기능으로 그린다(Docs/Design/Polyte 5.7.4절).
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionOffsets = 128u;
+// 섹션마다의 값 세 word는 상태 앞에 거꾸로 있다: 줄의 시작 − 1 − PolyteSectionValueWords × (섹션 +
+// 1)부터다. 처음 둘은 UV 밀도(cm ÷ UV 1, 채널 0–3의 half 넷)다. 셋째는 변위가 사라지는 깊이(float,
+// 9.4.2절)다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionValueWords = 3u;
+// 인스턴스 배율이 1이고 거리 1 cm에 있는 1 cm가 픽셀 하나인 view의 cm다. 0이면 어디서도 평평하게
+// 그리지 않고, 음수면 그림자에서만 그리지 않는다(크기가 깊이다).
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionFlatDepthWord = 2u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDensityWords = 2u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDensityChannels = 4u;
 

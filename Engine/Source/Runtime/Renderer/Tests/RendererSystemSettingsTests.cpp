@@ -225,6 +225,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.pipeline_prewarm", "false"));
     REQUIRE(Assign(context, "render.pipeline_prewarm.threads", "3"));
     REQUIRE(Assign(context, "render.pipeline_prewarm.retry_failed", "true"));
+    REQUIRE(Assign(context, "render.pipeline_prewarm.engine_compute", "false"));
     REQUIRE(Assign(context, "render.volume_lightmap.max_upload_kib_per_frame", "64"));
     REQUIRE(Assign(context, "render.volume_lightmap.sample_radius_scale", "0.02"));
     REQUIRE(Assign(context, "render.volume_lightmap.sample_min_screen_fraction", "0.004"));
@@ -249,6 +250,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.polyte.max_material_clusters", "1024"));
     REQUIRE(Assign(context, "render.polyte.tessellation", "0"));
     REQUIRE(Assign(context, "render.polyte.dicing_rate", "4"));
+    REQUIRE(Assign(context, "render.polyte.dicing_statistics", "1"));
     REQUIRE(Assign(context, "render.polyte.max_patches", "2048"));
     REQUIRE(Assign(context, "render.polyte.max_micro_triangles", "8192"));
     REQUIRE(Assign(context, "render.distance_fields.enabled", "0"));
@@ -503,7 +505,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.polyte.maxNodes == 4096 && system.polyte.maxCandidateClusters == 8192 &&
           system.polyte.maxVisibleClusters == 2048 && system.polyte.maxMaterialClusters == 1024);
     CHECK(!system.polyte.tessellation && system.polyte.dicingRate == 4.0f &&
-          system.polyte.maxPatches == 2048 && system.polyte.maxMicroTriangles == 8192);
+          system.polyte.dicingStatistics && system.polyte.maxPatches == 2048 &&
+          system.polyte.maxMicroTriangles == 8192);
     CHECK(!system.distanceFields.enabled && system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
     CHECK(system.distanceFields.uploadLimitBytes == 65536);
@@ -603,7 +606,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.radia == radia);
     CHECK(!system.transientAliasing);
     CHECK(system.pipelineCreation.hitchThresholdMs == 7 && system.pipelineCreation.report);
-    CHECK((system.pipelinePrewarm == render::PipelinePrewarmSettings{false, 3, true}));
+    CHECK((system.pipelinePrewarm == render::PipelinePrewarmSettings{false, 3, true, false}));
     CHECK(system.volumeLightmapMaxUploadKib == 64);
     CHECK(system.volumeLightmapSamples.radiusScale == 0.02f);
     CHECK(system.volumeLightmapSamples.minScreenFraction == 0.004f);

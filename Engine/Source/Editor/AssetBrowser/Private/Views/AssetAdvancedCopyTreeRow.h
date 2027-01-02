@@ -38,7 +38,6 @@ public:
     Result<void> Bind(ui::TableItem item) noexcept;
     // Relative Destination 글을 다시 푼다(Find/Replace가 바뀌면). 오류는 Bind와 같다.
     Result<void> RefreshDestination() noexcept;
-    void SetSelected(bool selected) noexcept;
 
     uint64 Key() const noexcept {
         return item_.key;
@@ -52,9 +51,6 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     Allocator& allocator_;
@@ -65,8 +61,6 @@ private:
     SharedPtr<ui::TextLabel> source_;
     SharedPtr<ui::TextLabel> destination_;
     ui::TableItem item_{};
-    uint32 hoverCount_ = 0;
-    bool selected_ = false;
     bool initialized_ = false;
 };
 

@@ -28,13 +28,13 @@ PolyteVirtualShadowViewOf(const VirtualShadowMap& map, uint32 number, uint32 mip
                           Span<const RenderViewResult> cameras) noexcept;
 
 // 광원 하나의 view를 out 뒤에 붙인다. 차례는 맵마다, 그 안에서 또렷한 mip부터다. 그래서 짝의 번호는
-// 첫 view + 맵의 순번 × mip의 수 + (mip − firstMip)이고, PolyteMapCandidate가 이 차례에 기댄다.
+// 첫 view + 맵의 순번 × mip의 수 + (mip − firstMip)이고, PolyteMapRun이 이 차례에 기댄다.
 // 오류: 할당 실패.
 //
 // 사용 예:
 //   const uint32 first = static_cast<uint32>(views.Size());
 //   (void)AppendPolyteVirtualShadowViews(maps, light, cameras, views);
-//   candidates.TryPushBack(PolyteMapCandidate{row, first, mapMask});
+//   (void)runs.Add(firstRow, count, PolyteMapRun::Payload(first, flags), mapMask);
 ROCKS_RENDERER_API Result<void> AppendPolyteVirtualShadowViews(const VirtualShadowMapList& maps,
                                                                uint32 light,
                                                                Span<const RenderViewResult> cameras,

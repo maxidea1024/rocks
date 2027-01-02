@@ -107,10 +107,10 @@ inline constexpr shader::ShaderTypeDesc TriangleBuildComputeDesc =
     MakeType(RayTriangleBuildComputeType, TriangleBuildSource, TriangleBuildLayouts);
 inline constexpr shader::ShaderTypeDesc InstanceFillComputeDesc =
     MakeType(RayInstanceFillComputeType, InstanceFillSource, InstanceFillLayouts);
-inline constexpr shader::ShaderTypeDesc TraceSampleComputeDesc =
-    MakeType(RaySceneTraceSampleComputeType, TraceSampleSource, TraceSampleLayouts);
+inline constexpr shader::ShaderTypeDesc TraceSampleComputeDesc = shader::CreatedOnUse(
+    MakeType(RaySceneTraceSampleComputeType, TraceSampleSource, TraceSampleLayouts));
 inline constexpr shader::ShaderTypeDesc VisualizeComputeDesc =
-    MakeType(RaySceneVisualizeComputeType, VisualizeSource, VisualizeLayouts);
+    shader::CreatedOnUse(MakeType(RaySceneVisualizeComputeType, VisualizeSource, VisualizeLayouts));
 inline constexpr shader::ShaderTypeDesc HitCountComputeDesc =
     MakeType(RayHitCountComputeType, HitGatherSource, HitGatherLayouts);
 inline constexpr shader::ShaderTypeDesc HitPlaceComputeDesc =
@@ -121,12 +121,13 @@ inline constexpr shader::ShaderTypeDesc DecalPrepareComputeDesc =
     MakeType(RayDecalPrepareComputeType, DecalPrepareSource, DecalPrepareLayouts);
 inline constexpr shader::ShaderTypeDesc HitTraceViewComputeDesc =
     MakeType(RayHitTraceViewComputeType, SurfaceVisualizeSource, SurfaceVisualizeLayouts);
-inline constexpr shader::ShaderTypeDesc SurfaceVisualizeComputeDesc =
-    MakeType(RaySurfaceVisualizeComputeType, SurfaceVisualizeSource, SurfaceVisualizeLayouts);
+inline constexpr shader::ShaderTypeDesc SurfaceVisualizeComputeDesc = shader::CreatedOnUse(
+    MakeType(RaySurfaceVisualizeComputeType, SurfaceVisualizeSource, SurfaceVisualizeLayouts));
 inline constexpr shader::ShaderTypeDesc ShadowTraceComputeDesc =
     MakeType(RayShadowTraceComputeType, ShadowTraceSource, ShadowTraceLayouts);
-inline constexpr shader::ShaderTypeDesc ShadowSurfaceErrorComputeDesc = MakePolyteType(
-    RayShadowSurfaceErrorComputeType, ShadowSurfaceErrorSource, ShadowSurfaceErrorLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowSurfaceErrorComputeDesc =
+    shader::CreatedOnUse(MakePolyteType(RayShadowSurfaceErrorComputeType, ShadowSurfaceErrorSource,
+                                        ShadowSurfaceErrorLayouts));
 inline constexpr shader::ShaderTypeDesc ShadowSurfaceComputeDesc =
     MakeType(RayShadowSurfaceComputeType, ShadowSurfaceSource, ShadowSurfaceLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowPrepareComputeDesc =

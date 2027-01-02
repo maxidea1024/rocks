@@ -1218,7 +1218,7 @@ struct hb_bit_set_t
 	return &pages.arrayZ[cached_page.index];
     }
 
-    page_map_t key = {major};
+    page_map_t key = {major, 0};
     if (!page_map.bfind (key, &i))
       return nullptr;
 

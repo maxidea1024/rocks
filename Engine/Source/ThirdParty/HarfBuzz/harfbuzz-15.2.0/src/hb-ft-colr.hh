@@ -207,7 +207,7 @@ _hb_ft_get_solid_color (hb_ft_paint_context_t *c,
 }
 
 static unsigned
-_hb_ft_color_line_get_color_stops (hb_color_line_t *color_line,
+_hb_ft_color_line_get_color_stops (hb_color_line_t *color_line HB_UNUSED,
 				   void *color_line_data,
 				   unsigned int start,
 				   unsigned int *count,
@@ -274,9 +274,9 @@ _hb_ft_color_line_get_color_stops (hb_color_line_t *color_line,
 }
 
 static hb_paint_extend_t
-_hb_ft_color_line_get_extend (hb_color_line_t *color_line,
+_hb_ft_color_line_get_extend (hb_color_line_t *color_line HB_UNUSED,
 			      void *color_line_data,
-			      void *user_data)
+			      void *user_data HB_UNUSED)
 {
   FT_ColorLine *c = (FT_ColorLine *) color_line_data;
   switch (c->extend)
@@ -301,7 +301,7 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
   {
     case FT_COLR_PAINTFORMAT_COLR_LAYERS:
     {
-      FT_OpaquePaint other_paint = {0};
+      FT_OpaquePaint other_paint = {};
       hb_decycler_node_t node (c->layers_decycler);
       while (FT_Get_Paint_Layers (ft_face,
 				  &paint.u.colr_layers.layer_iterator,
@@ -331,7 +331,9 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
       hb_color_line_t cl = {
 	&paint.u.linear_gradient.colorline,
 	_hb_ft_color_line_get_color_stops, c,
-	_hb_ft_color_line_get_extend, nullptr
+	_hb_ft_color_line_get_extend, nullptr,
+	nullptr, nullptr, nullptr, nullptr, /* reserved */
+	nullptr, nullptr, nullptr, nullptr
       };
 
       c->ft_font->lock.unlock ();
@@ -350,7 +352,9 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
       hb_color_line_t cl = {
 	&paint.u.linear_gradient.colorline,
 	_hb_ft_color_line_get_color_stops, c,
-	_hb_ft_color_line_get_extend, nullptr
+	_hb_ft_color_line_get_extend, nullptr,
+	nullptr, nullptr, nullptr, nullptr, /* reserved */
+	nullptr, nullptr, nullptr, nullptr
       };
 
       c->ft_font->lock.unlock ();
@@ -369,7 +373,9 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
       hb_color_line_t cl = {
 	&paint.u.linear_gradient.colorline,
 	_hb_ft_color_line_get_color_stops, c,
-	_hb_ft_color_line_get_extend, nullptr
+	_hb_ft_color_line_get_extend, nullptr,
+	nullptr, nullptr, nullptr, nullptr, /* reserved */
+	nullptr, nullptr, nullptr, nullptr
       };
 
       c->ft_font->lock.unlock ();
@@ -433,7 +439,7 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
       c->ft_font->lock.lock ();
       c->funcs->pop_transform (c->data);
 
-      FT_OpaquePaint other_paint = {0};
+      FT_OpaquePaint other_paint = {};
       if (FT_Get_Color_Glyph_Paint (ft_face, gid,
 				    FT_COLOR_NO_ROOT_TRANSFORM,
 				    &other_paint))
@@ -540,7 +546,7 @@ hb_ft_paint_glyph_colr (hb_font_t *font,
 			hb_paint_funcs_t *paint_funcs, void *paint_data,
 			unsigned int palette_index,
 			hb_color_t foreground,
-			void *user_data)
+			void *user_data HB_UNUSED)
 {
   const hb_ft_font_t *ft_font = (const hb_ft_font_t *) font_data;
   FT_Face ft_face = ft_font->ft_face;
@@ -568,7 +574,7 @@ hb_ft_paint_glyph_colr (hb_font_t *font,
 				 palette ? palette_data.num_palette_entries : 0);
 
   /* COLRv1 */
-  FT_OpaquePaint paint = {0};
+  FT_OpaquePaint paint = {};
   if (FT_Get_Color_Glyph_Paint (ft_face, gid,
 			        FT_COLOR_NO_ROOT_TRANSFORM,
 			        &paint))

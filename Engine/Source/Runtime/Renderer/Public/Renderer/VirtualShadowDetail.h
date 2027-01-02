@@ -42,13 +42,21 @@ ROCKS_RENDERER_API int32 VirtualShadowOrthoClipmapLevelAt(double distance, doubl
                                                           double poolBias) noexcept;
 
 // 방향광의 맵에서 WPO를 거리로 끄는 물체를 언제 WPO 없이 그리는지 정하는 값이다(9.7절). 단계
-// L에서는 끄는 거리가 2^(L + shift) cm보다 작으면 끈다. bias는 VirtualShadowClipmapBias다. 원근
-// 화면에만 쓴다.
-ROCKS_RENDERER_API int32 VirtualShadowWorldOffsetShift(double bias) noexcept;
+// L에서는 끄는 거리가 2^(L + shift) cm보다 작으면 끈다. bias는 VirtualShadowClipmapBias, lodBias는
+// VirtualShadowSettings::worldOffsetLodBias다. 원근 화면에만 쓴다.
+ROCKS_RENDERER_API int32 VirtualShadowWorldOffsetShift(double bias, int32 lodBias) noexcept;
 
 // 단계 level에서 끄는 거리의 제곱과 견줄 값(cm²), 곧 4^(level + shift)다. 맵 자료의
 // VirtualShadowMapWorldOffsetRange에 넣는다.
 ROCKS_RENDERER_API double VirtualShadowWorldOffsetRange(int32 level, int32 shift) noexcept;
+
+// 방향광의 단계 level을 읽는 표면들보다 광원에서 먼 쪽의 경계를, 그 맵의 깊이(가까울수록 크다)로 준
+// 것이다(10.10절). 그 단계를 읽는 점은 camera에서 2^(level + 1 − bias) cm 안에 있다. 물체가 모두 이
+// 경계의 너머면 그림자를 드리울 표면이 없다. 직교 화면은 단계를 치우침으로 좁히지 않으므로 bias에
+// 0을 준다.
+ROCKS_RENDERER_API double VirtualShadowDynamicDepthEnd(const VirtualShadowProjection& projection,
+                                                       const Vec3d& camera, int32 level,
+                                                       double bias) noexcept;
 
 // 화면 화소 하나가 view 깊이 depth(cm)에서 덮는 폭(cm)이다. 직교 화면은 depth와 상관없다.
 ROCKS_RENDERER_API double VirtualShadowPixelSize(const RenderView& view, double depth) noexcept;
@@ -87,8 +95,8 @@ inline constexpr double VirtualShadowDirectionalRayLength = 1.5;
 
 // 각반지름의 sin이 sourceSine인 방향광의 맵에서, screen의 화소가 읽는 범위다. texelSize는 그 맵의
 // texel 폭(cm)이다. 광원의 폭만큼 벌어지는 광선, 화면의 깊이를 따라 건너뛰는 거리, 점을 법선 쪽으로
-// 미는 거리, texel 흩뜨리기를 모두 더한다. 맵은 거친 페이지가 없는 것이어야 한다(그 단계에서는 점이
-// 카메라에서 4096 texel 안에 있다).
+// 미는 거리, texel 흩뜨리기를 모두 더한다. clipmap의 마지막 단계에는 맞지 않는다(그 앞의 단계에서는
+// 점이 카메라에서 4096 texel 안에 있다).
 //
 // 사용 예:
 //   const VirtualShadowMaskReach reach =

@@ -62,6 +62,10 @@ public:
     // 차례를 기다리는 요청의 수다(만드는 중인 것은 세지 않는다).
     usize QueuedCount() const noexcept;
 
+    // 아직 끝나지 않은 요청의 수다(기다리는 것과 스레드가 만드는 중인 것). 로딩 화면이 미리
+    // 만들기를 모두 기다리려면 이것이 0이 될 때까지 기다린다. 아무 스레드에서나 부른다.
+    usize UnfinishedCount() const noexcept;
+
     // 띄운 스레드의 수다. 첫 요청 전에는 0이다.
     uint32 ThreadCount() const noexcept;
 
@@ -118,6 +122,8 @@ private:
     PipelineCache* caches_ = nullptr;
     PipelinePrewarmSettings settings_;
     usize queued_ = 0;
+    // 스레드가 드라이버를 부르는 중인 요청의 수다.
+    usize compiling_ = 0;
     bool closed_ = false;
     platform::Atomic<uint32> pendingRequired_;
     platform::Atomic<uint32> threadCount_;

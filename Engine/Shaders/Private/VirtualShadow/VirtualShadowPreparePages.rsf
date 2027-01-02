@@ -102,8 +102,8 @@ void VirtualShadowPreparePagesCompute(uint3 groupId : SV_GroupID, uint groupInde
             record.hzb = ClearedVirtualShadowHzb(record.hzb, (record.state & pending) != 0u);
         }
 
-        // 받는 곳 mask로 거르면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다.
-        const bool partial = VirtualShadowCullsByMask(map);
+        // 받는 곳 mask로 거르면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다. 거친 페이지는 칸이 모두 켜져 있다.
+        const bool partial = detail && VirtualShadowCullsByMask(map);
         record.state = partial ? record.state & ~VirtualShadowDynamicValid : record.state | VirtualShadowDynamicValid;
         // 지금의 모양으로 그린다. 제자리에서 변하는 물체와 성긴 Polyte는 이 뒤의 culling이 다시 적는다.
         record.state &= ~(VirtualShadowDynamicStale | VirtualShadowDynamicLodPending |

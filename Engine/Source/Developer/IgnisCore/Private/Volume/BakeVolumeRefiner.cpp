@@ -26,8 +26,11 @@ constexpr double MinimumArea = 1.0e-5;
 constexpr double Unlimited = NumericLimits<double>::Max();
 // 칸의 범위를 구할 때의 여유다. 겹침은 분리축 판정이 정하므로 반올림만 덮으면 된다.
 constexpr double RangeSlack = 1.0e-3;
-// 삼각형을 이만큼씩 나눠 센다.
-constexpr uint32 TrianglesPerChunk = 32768;
+// 묶음을 나눠 담는 일의 크기와 수의 한도다. 일마다 가장 거친 벽돌 수만큼의 표가 들어 수를 묶는다.
+constexpr uint64 MinimumChunkClusters = 1024;
+constexpr uint64 MaximumChunks = 64;
+// 상자의 꼭짓점과 삼각형을 float로 따로 옮겨 생기는 차이의 비율이다.
+constexpr double TransformSlack = 2.0e-6;
 constexpr uint32 TestPointCount = 4;
 constexpr double TestPoints[TestPointCount][3] = {
     {0.25, 0.25, 0.25}, {0.75, 0.75, 0.25}, {0.75, 0.25, 0.75}, {0.25, 0.75, 0.75}};
@@ -100,6 +103,31 @@ bool TouchesShape(const VolumeShape& shape, const BakeBox& box) noexcept {
     return false;
 }
 
+double LargestOf(const Vec3& value) noexcept {
+    return math::Max(math::Abs(double{value.x}),
+                     math::Max(math::Abs(double{value.y}), math::Abs(double{value.z})));
+}
+
+// 라이트맵이 있는 표면이다. 나머지는 볼륨에서 빛을 받는다.
+bool HasLightmap(const BakeInstance& instance, const BakeMesh& mesh) noexcept {
+    return instance.lightmapResolution != 0 && !mesh.lightmapUvs.IsEmpty();
+}
+
+// 벽돌 안에서 거리를 재는 자리와 자리마다 가장 가까운 삼각형까지의 거리의 제곱이다.
+struct NearestPoints {
+    BakeBox points;
+    double squared[BakeBox::CornerCount];
+};
+
+double MeanOf(const NearestPoints& nearest) noexcept {
+    double sum = 0.0;
+    for (const double squared : nearest.squared) {
+        sum += math::Sqrt(squared);
+    }
+
+    return sum / BakeBox::CornerCount;
+}
+
 constexpr uint32 ChildIndex(int32 x, int32 y, int32 z) noexcept {
     return static_cast<uint32>(x + BakeVolumeBrickSize * (y + BakeVolumeBrickSize * z));
 }
@@ -108,12 +136,16 @@ constexpr uint32 ChildIndex(int32 x, int32 y, int32 z) noexcept {
 
 BakeVolumeRefiner::BakeVolumeRefiner(const BakeScene& scene, Allocator& allocator) noexcept
     : scene_(&scene), allocator_(&allocator), importance_(allocator), lights_(allocator),
-      densities_(allocator), chunks_(allocator), refs_(allocator), firstRef_(allocator),
-      parts_(allocator), middles_(allocator) {
+      densities_(allocator), clusters_(allocator), chunks_(allocator), refs_(allocator),
+      firstRef_(allocator), parts_(allocator), middles_(allocator) {
 }
 
-ErrorCode BakeVolumeRefiner::Prepare() noexcept {
-    range_ = BakeImportanceBox(*scene_);
+ErrorCode BakeVolumeRefiner::Prepare(BakeWorkSplitter& splitter) noexcept {
+    if (const ErrorCode error = MeasureBakeImportanceBox(*scene_, *allocator_, range_);
+        error != ErrorCode::None) {
+        return error;
+    }
+
     BakeBox shapes;
     for (const BakeImportanceVolume& volume : scene_->importanceVolumes) {
         const BakeBox box = BakeShapeBox(volume.shape);
@@ -124,7 +156,7 @@ ErrorCode BakeVolumeRefiner::Prepare() noexcept {
         }
     }
 
-    // 볼륨이 없거나 크기가 0이면 BakeImportanceBox처럼 자동으로 만든 범위를 쓴다.
+    // 볼륨이 없거나 크기가 0이면 MeasureBakeImportanceBox처럼 자동으로 만든 범위를 쓴다.
     if (shapes.isEmpty || !((shapes.high - shapes.low).LengthSquared() > 0.0)) {
         importance_.Clear();
         if (!importance_.TryPushBack(range_)) {
@@ -150,10 +182,33 @@ ErrorCode BakeVolumeRefiner::Prepare() noexcept {
         }
     }
 
-    return ListChunks();
+    const ErrorCode error = BuildClusters(splitter);
+    return error == ErrorCode::None ? ListChunks() : error;
 }
 
-uint32 BakeVolumeRefiner::OccludingTriangles(uint32 instance, uint32 section) const noexcept {
+ErrorCode BakeVolumeRefiner::BuildClusters(BakeWorkSplitter& splitter) noexcept {
+    const usize count = scene_->meshes.Size();
+    Array<uint8> isUsed(*allocator_);
+    if (!isUsed.TryResize(count) || !clusters_.TryReserve(count)) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    for (usize mesh = 0; mesh < count; ++mesh) {
+        (void)clusters_.TryEmplaceBack(*allocator_);
+    }
+
+    for (const BakeInstance& instance : scene_->instances) {
+        if (instance.lod == 0 && HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow)) {
+            isUsed[instance.mesh] = 1;
+        }
+    }
+
+    return splitter.ForEach(count, [&](usize mesh) noexcept {
+        return isUsed[mesh] != 0 ? clusters_[mesh].Build(scene_->meshes[mesh]) : ErrorCode::None;
+    });
+}
+
+uint32 BakeVolumeRefiner::OccludingClusters(uint32 instance, uint32 section) const noexcept {
     const BakeInstance& owner = scene_->instances[instance];
     if (owner.lod != 0 || !HasBakeInstanceFlag(owner, BakeInstanceFlags::CastShadow)) {
         return 0;
@@ -162,54 +217,55 @@ uint32 BakeVolumeRefiner::OccludingTriangles(uint32 instance, uint32 section) co
     const uint32 combo = scene_->instanceMaterials[owner.firstMaterial + section];
     return IsTranslucentBakeBlend(scene_->materialSurfaces[combo].blendMode)
                ? 0
-               : scene_->meshes[owner.mesh].sections[section].triangleCount;
+               : clusters_[owner.mesh].CountOf(section);
 }
 
 ErrorCode BakeVolumeRefiner::ListChunks() noexcept {
     using namespace BakeVolumeRefiner_cpp;
-    // 작은 인스턴스가 많아도 묶음이 늘지 않게 앞 묶음을 채운 뒤 새로 시작한다.
-    uint32 room = 0;
-    for (uint32 instance = 0; instance < scene_->instances.Size(); ++instance) {
-        const BakeMesh& mesh = scene_->meshes[scene_->instances[instance].mesh];
-        for (uint32 section = 0; section < mesh.sections.Size(); ++section) {
-            const uint32 count = OccludingTriangles(instance, section);
-            for (uint32 first = 0; first < count;) {
-                if (room == 0) {
-                    if (!chunks_.TryPushBack(Chunk{instance, section, first, 0})) {
-                        return ErrorCode::OutOfMemory;
-                    }
-
-                    room = TrianglesPerChunk;
-                }
-
-                const uint32 taken = math::Min(room, count - first);
-                chunks_[chunks_.Size() - 1].count += taken;
-                room -= taken;
-                first += taken;
+    const auto forEachSection = [&](const auto& visit) noexcept {
+        for (uint32 instance = 0; instance < scene_->instances.Size(); ++instance) {
+            const BakeMesh& mesh = scene_->meshes[scene_->instances[instance].mesh];
+            for (uint32 section = 0; section < mesh.sections.Size(); ++section) {
+                visit(instance, section, OccludingClusters(instance, section));
             }
         }
-    }
+    };
 
-    return ErrorCode::None;
+    uint64 total = 0;
+    forEachSection([&](uint32, uint32, uint32 count) noexcept { total += count; });
+    const uint64 size = math::Max(MinimumChunkClusters, total / MaximumChunks + 1);
+    // 작은 인스턴스가 많아도 일이 늘지 않게 앞의 일을 채운 뒤 새로 시작한다.
+    uint64 room = 0;
+    bool isListed = true;
+    forEachSection([&](uint32 instance, uint32 section, uint32 count) noexcept {
+        for (uint32 first = 0; first < count && isListed;) {
+            if (room == 0) {
+                isListed =
+                    static_cast<bool>(chunks_.TryPushBack(Chunk{instance, section, first, 0}));
+                room = size;
+                continue;
+            }
+
+            const uint32 taken = static_cast<uint32>(math::Min<uint64>(room, count - first));
+            chunks_[chunks_.Size() - 1].count += taken;
+            room -= taken;
+            first += taken;
+        }
+    });
+    return isListed ? ErrorCode::None : ErrorCode::OutOfMemory;
 }
 
 template <class Visit>
-void BakeVolumeRefiner::ForEachTriangle(const Chunk& chunk, const Visit& visit) const noexcept {
-    using namespace BakeVolumeRefiner_cpp;
+void BakeVolumeRefiner::ForEachCluster(const Chunk& chunk, const Visit& visit) const noexcept {
     uint32 remaining = chunk.count;
     uint32 section = chunk.section;
-    uint32 first = chunk.triangle;
+    uint32 first = chunk.cluster;
     for (uint32 instance = chunk.instance; remaining > 0; ++instance) {
-        const BakeMesh& mesh = scene_->meshes[scene_->instances[instance].mesh];
-        for (; section < mesh.sections.Size() && remaining > 0; ++section) {
-            const uint32 count = OccludingTriangles(instance, section);
+        const uint32 mesh = scene_->instances[instance].mesh;
+        for (; section < scene_->meshes[mesh].sections.Size() && remaining > 0; ++section) {
+            const uint32 count = OccludingClusters(instance, section);
             for (uint32 index = first; index < count && remaining > 0; ++index) {
-                const Ref ref{instance, mesh.sections[section].firstIndex + index * 3};
-                const Triangle triangle = ReadTriangle(ref);
-                if (triangle.area > MinimumArea) {
-                    visit(ref, triangle);
-                }
-
+                visit(Ref{instance, clusters_[mesh].FirstOf(section) + index});
                 --remaining;
             }
 
@@ -220,19 +276,48 @@ void BakeVolumeRefiner::ForEachTriangle(const Chunk& chunk, const Visit& visit) 
     }
 }
 
-BakeVolumeRefiner::Triangle BakeVolumeRefiner::ReadTriangle(const Ref& ref) const noexcept {
+template <class Visit>
+void BakeVolumeRefiner::ForEachTriangle(const Ref& ref, const Visit& visit) const noexcept {
     using namespace BakeVolumeRefiner_cpp;
     const BakeInstance& instance = scene_->instances[ref.instance];
+    for (const uint32 firstIndex : clusters_[instance.mesh].TrianglesOf(ref.cluster)) {
+        const Triangle triangle = ReadTriangle(instance, firstIndex);
+        if (triangle.area > MinimumArea) {
+            visit(triangle);
+        }
+    }
+}
+
+BakeBox BakeVolumeRefiner::ClusterBox(const Ref& ref) const noexcept {
+    using namespace BakeVolumeRefiner_cpp;
+    const BakeInstance& instance = scene_->instances[ref.instance];
+    const BakeBox& local = clusters_[instance.mesh].At(ref.cluster).box;
+    const BakeTransform& transform = instance.localToWorld;
+    const Vec3d far(math::Max(math::Abs(local.low.x), math::Abs(local.high.x)),
+                    math::Max(math::Abs(local.low.y), math::Abs(local.high.y)),
+                    math::Max(math::Abs(local.low.z), math::Abs(local.high.z)));
+    const double slack = (LargestOf(transform.axisX) * far.x + LargestOf(transform.axisY) * far.y +
+                          LargestOf(transform.axisZ) * far.z + LargestOf(transform.translation)) *
+                         TransformSlack;
+    BakeBox box = TransformBakeBox(transform, local);
+    box.low = box.low - Vec3d(slack, slack, slack);
+    box.high = box.high + Vec3d(slack, slack, slack);
+    return box;
+}
+
+BakeVolumeRefiner::Triangle BakeVolumeRefiner::ReadTriangle(const BakeInstance& instance,
+                                                            uint32 firstIndex) const noexcept {
+    using namespace BakeVolumeRefiner_cpp;
     const BakeMesh& mesh = scene_->meshes[instance.mesh];
-    const uint32 corners[] = {mesh.indices[ref.firstIndex], mesh.indices[ref.firstIndex + 1],
-                              mesh.indices[ref.firstIndex + 2]};
+    const uint32 corners[] = {mesh.indices[firstIndex], mesh.indices[firstIndex + 1],
+                              mesh.indices[firstIndex + 2]};
     Triangle out;
     out.a = Vec3d(TransformBakePoint(instance.localToWorld, mesh.positions[corners[0]]));
     out.b = Vec3d(TransformBakePoint(instance.localToWorld, mesh.positions[corners[1]]));
     out.c = Vec3d(TransformBakePoint(instance.localToWorld, mesh.positions[corners[2]]));
     out.area = Cross(out.b - out.a, out.c - out.a).Length() * 0.5;
     out.level = instance.level;
-    if (instance.lightmapResolution == 0 || mesh.lightmapUvs.IsEmpty() || !(out.area > 0.0)) {
+    if (!HasLightmap(instance, mesh) || !(out.area > 0.0)) {
         out.expansion = UnmappedExpansion;
         out.texelDensity = Unlimited;
         return out;
@@ -254,7 +339,7 @@ ErrorCode BakeVolumeRefiner::Bin(const BakeVolumeGrid& grid, BakeWorkSplitter& s
     using namespace BakeVolumeRefiner_cpp;
     grid_ = grid;
     const usize count = TopCount();
-    // 묶음마다 가장 거친 벽돌에 담을 수다. 나중에는 담을 자리다.
+    // 일마다 가장 거친 벽돌에 담을 수다. 나중에는 담을 자리다.
     Array<uint64> places(*allocator_);
     firstRef_.Clear();
     if (!firstRef_.TryResize(count + 1) || !places.TryResize(count * chunks_.Size())) {
@@ -264,11 +349,14 @@ ErrorCode BakeVolumeRefiner::Bin(const BakeVolumeGrid& grid, BakeWorkSplitter& s
     const double cellEdge =
         grid.cellSize * BakeVolumeBrickSize * BakeVolumeBrickCells(BakeVolumeCoarsestStep - 1);
     const double topEdge = cellEdge * BakeVolumeBrickSize;
-    // 삼각형이 넓힌 칸에 닿을 수 있는 가장 거친 벽돌마다 부른다.
-    const auto forEachTop = [&](const Triangle& triangle, const auto& visit) noexcept {
-        const CellBounds bounds =
-            CellBoundsOf(BoxOf(triangle.a, triangle.b, triangle.c), triangle.expansion * cellEdge,
-                         grid.minimum, topEdge, grid.topBricks);
+    // 묶음이 넓힌 칸에 닿을 수 있는 가장 거친 벽돌마다 부른다.
+    const auto forEachTop = [&](const Ref& ref, const auto& visit) noexcept {
+        const BakeInstance& instance = scene_->instances[ref.instance];
+        const double expansion = HasLightmap(instance, scene_->meshes[instance.mesh])
+                                     ? LightmappedExpansion
+                                     : UnmappedExpansion;
+        const CellBounds bounds = CellBoundsOf(ClusterBox(ref), expansion * cellEdge, grid.minimum,
+                                               topEdge, grid.topBricks);
         for (int32 z = bounds.z.first; z <= bounds.z.last; ++z) {
             for (int32 y = bounds.y.first; y <= bounds.y.last; ++y) {
                 for (int32 x = bounds.x.first; x <= bounds.x.last; ++x) {
@@ -283,8 +371,8 @@ ErrorCode BakeVolumeRefiner::Bin(const BakeVolumeGrid& grid, BakeWorkSplitter& s
 
     const ErrorCode counted = splitter.ForEach(chunks_.Size(), [&](usize chunk) noexcept {
         uint64* const row = places.Data() + chunk * count;
-        ForEachTriangle(chunks_[chunk], [&](const Ref&, const Triangle& triangle) noexcept {
-            forEachTop(triangle, [&](usize top) noexcept { ++row[top]; });
+        ForEachCluster(chunks_[chunk], [&](const Ref& ref) noexcept {
+            forEachTop(ref, [&](usize top) noexcept { ++row[top]; });
         });
         return ErrorCode::None;
     });
@@ -292,7 +380,7 @@ ErrorCode BakeVolumeRefiner::Bin(const BakeVolumeGrid& grid, BakeWorkSplitter& s
         return counted;
     }
 
-    // 벽돌마다 묶음 순서로 이으면 삼각형 순서가 스레드 수와 관계없이 같다.
+    // 벽돌마다 일의 순서로 이으면 목록의 순서가 스레드 수와 관계없이 같다.
     uint64 total = 0;
     for (usize top = 0; top < count; ++top) {
         firstRef_[top] = total;
@@ -312,8 +400,8 @@ ErrorCode BakeVolumeRefiner::Bin(const BakeVolumeGrid& grid, BakeWorkSplitter& s
 
     return splitter.ForEach(chunks_.Size(), [&](usize chunk) noexcept {
         uint64* const row = places.Data() + chunk * count;
-        ForEachTriangle(chunks_[chunk], [&](const Ref& ref, const Triangle& triangle) noexcept {
-            forEachTop(triangle, [&](usize top) noexcept {
+        ForEachCluster(chunks_[chunk], [&](const Ref& ref) noexcept {
+            forEachTop(ref, [&](usize top) noexcept {
                 refs_[static_cast<usize>(row[top])] = ref;
                 ++row[top];
             });
@@ -379,64 +467,96 @@ ErrorCode BakeVolumeRefiner::RefineTops(BakeWorkSplitter& splitter) noexcept {
 ErrorCode BakeVolumeRefiner::RefineTop(usize top) noexcept {
     const Span<const Ref> refs = RefsOf(top);
     Part& part = parts_[top];
-    if (!part.firstRef.TryPushBack(usize{0})) {
+    // 묶음마다 닿은 칸의 bit다.
+    Array<uint64> reached(*allocator_);
+    if (!part.firstRef.TryPushBack(usize{0}) || !reached.TryResize(refs.Size())) {
         return ErrorCode::OutOfMemory;
     }
 
-    return ForEachChild(TopCell(top), BakeVolumeCoarsestStep, refs,
-                        [&](const BakeVolumeBrick& child, Decision, uint32 childIndex,
-                            Span<const uint64> reached) noexcept {
-                            for (usize index = 0; index < refs.Size(); ++index) {
-                                if ((reached[index] >> childIndex & 1u) != 0 &&
-                                    !part.refs.TryPushBack(refs[index])) {
-                                    return ErrorCode::OutOfMemory;
-                                }
-                            }
+    return ForEachChild(
+        TopCell(top), BakeVolumeCoarsestStep, refs,
+        [&](usize index, const Triangle&, uint64 cells) noexcept { reached[index] |= cells; },
+        [&](const BakeVolumeBrick& child, Decision, uint32 childIndex) noexcept {
+            for (usize index = 0; index < refs.Size(); ++index) {
+                if ((reached[index] >> childIndex & 1u) != 0 &&
+                    !part.refs.TryPushBack(refs[index])) {
+                    return ErrorCode::OutOfMemory;
+                }
+            }
 
-                            return part.bricks.TryPushBack(child) &&
-                                           part.firstRef.TryPushBack(part.refs.Size())
-                                       ? ErrorCode::None
-                                       : ErrorCode::OutOfMemory;
-                        });
+            return part.bricks.TryPushBack(child) && part.firstRef.TryPushBack(part.refs.Size())
+                       ? ErrorCode::None
+                       : ErrorCode::OutOfMemory;
+        });
 }
 
 ErrorCode BakeVolumeRefiner::Refine(usize middle, Array<BakeVolumeBrick>& out) const noexcept {
     return ForEachChild(
         MiddleAt(middle).cell, 1, MiddleRefs(middle),
-        [&](const BakeVolumeBrick& child, Decision, uint32, Span<const uint64>) noexcept {
+        [](usize, const Triangle&, uint64) noexcept {},
+        [&](const BakeVolumeBrick& child, Decision, uint32) noexcept {
             return out.TryPushBack(child) ? ErrorCode::None : ErrorCode::OutOfMemory;
         });
 }
 
 ErrorCode BakeVolumeRefiner::Measure(usize middle, Array<BakeVolumeDistance>& out) const noexcept {
-    const Span<const Ref> refs = MiddleRefs(middle);
-    return ForEachChild(MiddleAt(middle).cell, 1, refs,
-                        [&](const BakeVolumeBrick& child, Decision decision, uint32 childIndex,
-                            Span<const uint64> reached) noexcept {
-                            const double distance =
-                                decision == Decision::Forced
-                                    ? 0.0
-                                    : MeanDistance(child.cell, refs, reached, childIndex);
-                            return out.TryPushBack(BakeVolumeDistance{child.cell, distance})
-                                       ? ErrorCode::None
-                                       : ErrorCode::OutOfMemory;
-                        });
+    using namespace BakeVolumeRefiner_cpp;
+    // 벽돌 안의 자리 (¼, ¾)³에서 잰다.
+    const double edge = grid_.cellSize * BakeVolumeBrickSize;
+    const Vec3d inset(edge * 0.25, edge * 0.25, edge * 0.25);
+    const IntVec3 cell = MiddleAt(middle).cell;
+    NearestPoints nearest[BakeVolumeBrickPoints];
+    for (int32 z = 0; z < BakeVolumeBrickSize; ++z) {
+        for (int32 y = 0; y < BakeVolumeBrickSize; ++y) {
+            for (int32 x = 0; x < BakeVolumeBrickSize; ++x) {
+                const Vec3d low = grid_.PointAt((cell + IntVec3(x, y, z)) * BakeVolumeBrickSize);
+                NearestPoints& at = nearest[ChildIndex(x, y, z)];
+                at.points = BakeBox{low + inset, low + inset * 3.0, false};
+                for (double& squared : at.squared) {
+                    squared = Unlimited;
+                }
+            }
+        }
+    }
+
+    uint64 found = 0;
+    return ForEachChild(
+        cell, 1, MiddleRefs(middle),
+        [&](usize, const Triangle& triangle, uint64 cells) noexcept {
+            found |= cells;
+            for (uint32 child = 0; child < BakeVolumeBrickPoints && cells >> child != 0; ++child) {
+                if ((cells >> child & 1u) == 0) {
+                    continue;
+                }
+
+                NearestPoints& at = nearest[child];
+                for (uint32 corner = 0; corner < BakeBox::CornerCount; ++corner) {
+                    const Vec3d point = at.points.CornerAt(corner);
+                    const Vec3d closest =
+                        detail::ClosestOnTriangle(point, triangle.a, triangle.b, triangle.c);
+                    at.squared[corner] =
+                        math::Min(at.squared[corner], (closest - point).LengthSquared());
+                }
+            }
+        },
+        [&](const BakeVolumeBrick& child, Decision decision, uint32 childIndex) noexcept {
+            const double distance = decision == Decision::Forced      ? 0.0
+                                    : (found >> childIndex & 1u) != 0 ? MeanOf(nearest[childIndex])
+                                                                      : Unlimited;
+            return out.TryPushBack(BakeVolumeDistance{child.cell, distance})
+                       ? ErrorCode::None
+                       : ErrorCode::OutOfMemory;
+        });
 }
 
-template <class Visit>
+template <class Touch, class Visit>
 ErrorCode BakeVolumeRefiner::ForEachChild(const IntVec3& cell, uint32 step, Span<const Ref> refs,
-                                          const Visit& visit) const noexcept {
+                                          const Touch& touch, const Visit& visit) const noexcept {
     using namespace BakeVolumeRefiner_cpp;
     const uint32 childStep = step - 1;
     const int32 childCells = BakeVolumeBrickCells(childStep);
     const double edge = grid_.cellSize * BakeVolumeBrickSize * childCells;
     const Vec3d low = grid_.PointAt(cell * BakeVolumeBrickSize);
-    // 삼각형마다 닿은 칸의 bit다.
-    Array<uint64> reached(*allocator_);
-    if (!reached.TryResize(refs.Size())) {
-        return ErrorCode::OutOfMemory;
-    }
-
     uint64 touched = 0;
     uint32 owners[BakeVolumeBrickPoints];
     for (uint32& owner : owners) {
@@ -444,15 +564,20 @@ ErrorCode BakeVolumeRefiner::ForEachChild(const IntVec3& cell, uint32 step, Span
     }
 
     for (usize index = 0; index < refs.Size(); ++index) {
-        const Triangle triangle = ReadTriangle(refs[index]);
-        const uint64 cells = CellsReached(triangle, low, edge);
-        reached[index] = cells;
-        touched |= cells;
-        for (uint32 child = 0; child < BakeVolumeBrickPoints && cells >> child != 0; ++child) {
-            if ((cells >> child & 1u) != 0) {
-                owners[child] = math::Min(owners[child], triangle.level);
+        ForEachTriangle(refs[index], [&](const Triangle& triangle) noexcept {
+            const uint64 cells = CellsReached(triangle, low, edge);
+            if (cells == 0) {
+                return;
             }
-        }
+
+            touched |= cells;
+            touch(index, triangle, cells);
+            for (uint32 child = 0; child < BakeVolumeBrickPoints && cells >> child != 0; ++child) {
+                if ((cells >> child & 1u) != 0) {
+                    owners[child] = math::Min(owners[child], triangle.level);
+                }
+            }
+        });
     }
 
     for (int32 z = 0; z < BakeVolumeBrickSize; ++z) {
@@ -470,7 +595,7 @@ ErrorCode BakeVolumeRefiner::ForEachChild(const IntVec3& cell, uint32 step, Span
                 const bool hasOwner = childStep == 0 && decision == Decision::Geometry;
                 const BakeVolumeBrick child{cell + IntVec3(x, y, z) * childCells, childStep,
                                             hasOwner ? owners[childIndex] : 0u};
-                if (const ErrorCode error = visit(child, decision, childIndex, reached.View());
+                if (const ErrorCode error = visit(child, decision, childIndex);
                     error != ErrorCode::None) {
                     return error;
                 }
@@ -579,47 +704,6 @@ bool BakeVolumeRefiner::IsLit(const BakeBox& box) const noexcept {
     }
 
     return false;
-}
-
-double BakeVolumeRefiner::MeanDistance(const IntVec3& cell, Span<const Ref> refs,
-                                       Span<const uint64> reached, uint32 child) const noexcept {
-    using namespace BakeVolumeRefiner_cpp;
-    // 벽돌 안의 자리 (¼, ¾)³에서 잰다.
-    constexpr uint32 PointCount = BakeBox::CornerCount;
-    const double edge = grid_.cellSize * BakeVolumeBrickSize;
-    const Vec3d low = grid_.PointAt(cell * BakeVolumeBrickSize);
-    const Vec3d inset(edge * 0.25, edge * 0.25, edge * 0.25);
-    const BakeBox points{low + inset, low + inset * 3.0, false};
-    double nearest[PointCount];
-    for (double& distance : nearest) {
-        distance = Unlimited;
-    }
-
-    bool isFound = false;
-    for (usize index = 0; index < refs.Size(); ++index) {
-        if ((reached[index] >> child & 1u) == 0) {
-            continue;
-        }
-
-        isFound = true;
-        const Triangle triangle = ReadTriangle(refs[index]);
-        for (uint32 point = 0; point < PointCount; ++point) {
-            const Vec3d at = points.CornerAt(point);
-            const Vec3d closest = detail::ClosestOnTriangle(at, triangle.a, triangle.b, triangle.c);
-            nearest[point] = math::Min(nearest[point], (closest - at).LengthSquared());
-        }
-    }
-
-    if (!isFound) {
-        return Unlimited;
-    }
-
-    double sum = 0.0;
-    for (const double squared : nearest) {
-        sum += math::Sqrt(squared);
-    }
-
-    return sum / PointCount;
 }
 
 } // namespace rocks::ignis

@@ -9,7 +9,11 @@
 
 namespace rocks {
 
+class AssetManager;
+class ScreenCanvasHits;
 class ScreenCanvasSource;
+class ScreenHitList;
+struct ScreenCanvasTarget;
 
 // World의 게임 화면에 바로 그리는 소스의 목록이다(Docs/Design/ScreenCanvas 3장). 게임과 Tryout
 // World에 있다. 호스트가 프레임마다 장면의 시점을 정한 뒤 그리므로, 투영한 표시가 물체에서 밀리지
@@ -55,12 +59,19 @@ private:
 
     Result<SharedPtr<ui::Element>>
     DrawPlayerScreen(const ui::ScreenDrawContext& context) noexcept override;
+    void HidePlayerScreen(ObjectHandle player) noexcept override;
     Result<PlayerScreen*> EnsureScreen(const ui::ScreenDrawContext& context) noexcept;
+
+    // screen_canvas.show_hit_areas가 영역의 테두리와 이름을 그린다.
+    void DrawHitAreas(const ScreenCanvasTarget& target, ScreenHitList& areas) const noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;
+    AssetManager* assets_ = nullptr;
     Array<SourceEntry> sources_;
     Array<UniquePtr<PlayerScreen>> screens_;
+    // Initialize부터 Deinitialize까지 있다.
+    UniquePtr<ScreenCanvasHits> hits_;
     bool drawing_ = false;
 };
 

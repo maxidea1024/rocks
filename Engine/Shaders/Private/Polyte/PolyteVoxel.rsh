@@ -206,18 +206,25 @@ PolyteBrickPlacement PlacePolyteBrick(PolyteBrick brick, float voxelSize, Polyte
     return placement;
 }
 
-// 목록의 cluster에 든 brick을 인스턴스 local에 놓는다. row는 GPU Scene 행, previous는 이전 프레임의 곡선을 쓰는가다. pose도 그
-// 프레임의 것이어야 한다.
-PolyteBrickPlacement LoadPolyteBrickPlacement(ByteAddressBuffer pages, Buffer<float4> skin, PolyteCluster cluster,
-                                              PolyteBrick brick, uint index, float voxelSize, uint row,
-                                              PolytePose pose, bool previous) {
+// 목록의 cluster에 든 brick을 인스턴스 local에 놓는다. deform과 pose는 cluster가 함께 쓰므로 brick마다 다시 읽지 않는다.
+PolyteBrickPlacement PosePolyteBrick(ByteAddressBuffer pages, Buffer<float4> skin, PolyteCluster cluster,
+                                     PolyteBrick brick, uint index, float voxelSize, PolyteDeform deform,
+                                     PolytePose pose) {
     const bool moves = PolytePoseMoves(pose);
     PolyteSkinMatrix bone = (PolyteSkinMatrix)0;
     if (moves) {
         bone = LoadPolytePoseMatrix(pages, skin, cluster, index, pose);
     }
 
-    return PlacePolyteBrick(brick, voxelSize, LoadPolyteDeform(row, previous), moves, bone);
+    return PlacePolyteBrick(brick, voxelSize, deform, moves, bone);
+}
+
+// PosePolyteBrick과 같고 곡선을 직접 읽는다. row는 GPU Scene 행, previous는 이전 프레임의 곡선을 쓰는가다. pose도 그 프레임의
+// 것이어야 한다.
+PolyteBrickPlacement LoadPolyteBrickPlacement(ByteAddressBuffer pages, Buffer<float4> skin, PolyteCluster cluster,
+                                              PolyteBrick brick, uint index, float voxelSize, uint row,
+                                              PolytePose pose, bool previous) {
+    return PosePolyteBrick(pages, skin, cluster, brick, index, voxelSize, LoadPolyteDeform(row, previous), pose);
 }
 
 PolyteBrickFrame ProjectPolyteBrick(PolyteBrickPlacement placement, PolyteTransform transform,

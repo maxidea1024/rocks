@@ -40,7 +40,7 @@ cluster마다 메인 화면과 같은 규칙으로 가른다(Polyte 5.5절). 상
 | 4 | voxel cluster면 brick마다 덮는 화소에서 광선을 쏜다. 삼각형은 창의 texel로, brick은 맵의 texel로 돌고 쓸 때 창의 원점을 뺀다. 가림의 잡음이 창을 나누는 자리를 따르지 않는다 |
 
 - **채우는 코드는 하나다.** `PolyteRasterSoftware.rsf`의 정점 뒤의 계산(준비, 모서리식, 줄의 구간, 채우기)을 `PolyteRasterTriangle.rsh`로 옮긴다. 화소를 쓰는 함수 `WritePolyteRasterPixel(int2 pixel, float depth, uint word)`는 include하는 쪽이 먼저 정의한다. 자르는 사각형은 인자다. 메인 화면의 결과는 바뀌지 않는다.
-- **brick도 하나다.** `FillPolyteBrick`을 `PolyteRasterVoxels.rsh`로 옮긴다. 다른 것은 투영, 자를 사각형, 잡음의 프레임, 화소의 ndc다. 가상 그림자의 brick view는 `PolyteVirtualShadowVoxelVertex`가 만드는 것과 같아야 하므로, 만드는 코드를 `PolyteVirtualShadowBrick.rsh`로 옮겨 함께 쓴다. 하드웨어 쪽의 PS도 보간한 ndc 대신 texel의 가운데에서 광선을 만든다. 두 방식이 같은 광선으로 같은 texel을 덮는다. 가림의 잡음은 하드웨어처럼 맵의 texel을 따르고 프레임을 따르지 않는다.
+- **brick도 하나다.** `FillPolyteBricks`를 `PolyteRasterVoxels.rsh`로 옮긴다. 다른 것은 투영, 자를 사각형, 잡음의 프레임, 화소의 ndc다. 가상 그림자의 brick view는 `PolyteVirtualShadowVoxelVertex`가 만드는 것과 같아야 하므로, 만드는 코드를 `PolyteVirtualShadowBrick.rsh`로 옮겨 함께 쓴다. 하드웨어 쪽의 PS도 보간한 ndc 대신 texel의 가운데에서 광선을 만든다. 두 방식이 같은 광선으로 같은 texel을 덮는다. 가림의 잡음은 하드웨어처럼 맵의 texel을 따르고 프레임을 따르지 않는다. 광선을 쏘기 전에 그 화소의 페이지가 그릴 페이지인지와 풀의 깊이를 먼저 본다(`MayWritePolyteRasterPixel`, UE `OcclusionTestPixel`, Polyte 10.6.3절).
 - **깊이의 범위.** 하드웨어는 z가 0보다 작은 화소(맵의 먼 면 뒤)를 잘라 낸다. compute에는 그런 단계가 없다. 음수 float의 bit를 그대로 쓰면 가장 큰 수가 되어 풀을 망가뜨린다. 그래서 화소마다 깊이가 0보다 큰지 먼저 보고(NaN도 여기서 걸린다) 1을 넘지 않게 눌러 쓴다. 1을 넘는 것은 누른 정점 사이를 보간하며 생기는 반올림뿐이다.
 - 직교 맵에서 가까운 면보다 앞인 brick은 `PolyteBrickDeviceDepth`가 이미 1로 누른다. 원근 맵에서 가까운 면에 걸친 brick은 하드웨어로 가고 잘린다.
 - 풀에 쓰는 것은 하드웨어처럼 32 bit `InterlockedMax`다. 층은 창에 있다.
@@ -64,6 +64,7 @@ cluster마다 메인 화면과 같은 규칙으로 가른다(Polyte 5.5절). 상
 | 같은 그림(GPU) | Sandbox의 `Polyte virtual shadow rasters` 장면을 세 번 그린다: 모두 하드웨어, 거의 모두 소프트웨어(한계 64 texel. 셰이더가 채우는 가장 넓은 삼각형이고 설정의 최댓값이다. 가까운 면에 걸친 cluster만 하드웨어로 간다), 섞음(한계 24 texel). 소프트웨어로 간 cluster의 몫도 본다. 저마다 구의 식으로 구한 깊이와 모든 texel을 견준다. 첫 방식의 풀과 나머지의 풀도 texel마다 견준다(`VirtualShadowPoolMatch`). 덮임이나 깊이(texel 폭의 4분의 1)가 다른 texel은 5000에 하나보다 드물어야 한다. 0이 아닌 까닭은 격자의 딱 가운데에 놓인 정점이다. 먼 면에 붙은 texel은 두 방식의 비교에서 뺀다 |
 | 겪어야 하는 경우 | 거울 배율, 양면 섹션, 숨긴 섹션과 `castShadow`를 끈 섹션, voxel cluster, Masked가 섞인 cluster, 머티리얼 셰이더가 없는 섹션, 가까운 면에 눌린 구와 voxel, 셰이더가 없는 변위 섹션(혼자인 cluster와 섞인 cluster), 그림자만 양면인 물체(`castShadowTwoSided`), 먼 면 뒤로 나간 구, 창의 경계에 걸친 cluster, 창보다 작은 마지막 두 mip, 그리지 않을 페이지가 섞인 창. 양면과 숨긴 섹션은 반쪽만 있는 구로 본다: 열린 쪽으로 들어간 광선이 양면이면 안쪽 면에 닿고, 아니면 빈다. Masked는 셰이더가 필요해 장면 VS가 본다 |
 | 빈틈 | 한 cluster는 하드웨어, 이웃은 소프트웨어로 그리는 한계값에서 구의 안쪽에 빈 texel이 없다 |
+| voxel의 구멍 | 빈 texel의 광선을 꼭 막는 cluster가 없다(아래 "voxel의 구멍을 가르는 법") |
 | 먼 광원 | 광원이 카메라에서 1.5 km 이상 떨어진 자리에서 섞어 그려도 빈틈이 없다. 정점의 식이 다르면 여기서 드러난다 |
 | 메인 화면 | 지금의 Polyte 자기 시험이 그대로 통과한다(코드를 옮긴 것뿐이다) |
 | 목록 | 기록 장치에서 단계마다 dispatch 하나와 그 간접 인자, 하드웨어 그리기와의 차례, `compute_raster`를 끄면 dispatch가 없음, 파이프라인 생성 실패와 할당 실패, 묶지 못한 dispatch가 `failures`에 세어짐. GPU에서는 `Polyte material clusters` 시험의 "shared rows"가 고정 기능과 voxel의 줄에 하드웨어 항목만 드는지와, 셰이더가 없는 변위 섹션이 고정 기능 줄에 드는지를 CPU의 답과 견준다 |
@@ -71,7 +72,7 @@ cluster마다 메인 화면과 같은 규칙으로 가른다(Polyte 5.5절). 상
 
 변이로 볼 것: 소프트웨어 항목을 고정 기능 칸에도 넣음(그림은 같으므로 목록의 수로 잡는다), 칸의 판정을 메인 화면의 것으로 바꿈, 먼 면 뒤의 화소를 씀, 창의 페이지 범위로 자르지 않음, 표의 층을 바꿔 봄, 카메라를 view 행에서 읽음, `PolyteDrawsTwoSided`를 보지 않음, brick에 칸의 판정을 씀. 셰이더의 변이는 GPU가 있어야 볼 수 있다.
 
-**알려진 실패(2027-01-02).** `Polyte virtual shadow rasters` 세 장면의 "the clusters take the rasters that the settings choose" 다섯 줄이 실패한다. `PolyteClusterCullCompute`가 창을 낼 때 늘 하드웨어를 넘겨, 12.1절의 고르기가 듣지 않는다. 그림은 맞고 빨라지지 않을 뿐이다. 고침은 커밋 9dd913dcc9이고, 엔진 셰이더가 바뀌어 다시 쿠킹해야 하므로 다음 렌더 묶음에서 넣는다. 그때 이 문단을 지운다.
+**voxel의 구멍을 가르는 법.** voxel cluster는 성긴 단계로 갈수록 칸을 솎는다(Polyte 10.3.4절, UE와 같다). 그래서 원래 메시가 막는 광선이 voxel 사이로 빠져나가는 일이 있고, 그것은 래스터의 잘못이 아니다. 시험은 구멍이 난 texel마다, GPU와 같은 식으로 고른 cluster가 그 광선을 꼭 막는지를 CPU에서 셈한다(Sandbox의 `PolyteClusterRays`). 막는 cluster가 있는데 texel이 비었으면 실패다. brick의 모서리에서 셰이더의 여유(0.04 voxel) 안을 스치는 광선은 반올림에 따라 갈리므로 막는다고 보지 않는다. 판정이 아무것도 막지 않는다고 답하며 통과하지 않도록, 구멍이 아닌 texel도 일정한 간격으로 물어 거의 모두 막힌다고 답하는지 함께 본다.
 
 ## 12.6 단계
 

@@ -320,7 +320,7 @@ Vec3d GizmoAnchorOf(const detail::GizmoSpace& space, Part part) noexcept {
     if (axis >= 0) {
         // 회전 고리는 카메라 쪽 반원의 가운데 점이다(셋이 모두 원점이면 순서가 정해지지 않는다).
         const detail::GizmoRingBasis basis = detail::MakeGizmoRingBasis(space, axis);
-        return space.origin + basis.u * (detail::GizmoRingRadius * space.unitWorld);
+        return space.origin + basis.u * (space.ringRadius * space.unitWorld);
     }
 
     const int32 normal = detail::GizmoPlaneNormalIndexOf(part);
@@ -354,7 +354,7 @@ Result<void> DrawGizmoPart(GizmoPainter& painter, const detail::GizmoSpace& spac
     case Part::TranslateY:
     case Part::TranslateZ: {
         const LinearColor color = GizmoPartColor(state, part, GizmoAxisColors[axis]);
-        const double bodyEnd = detail::GizmoAxisOffset + detail::GizmoTranslateAxisLength;
+        const double bodyEnd = detail::GizmoAxisOffset + space.translateLength;
         if (auto body = painter.Cylinder(axis, detail::GizmoAxisOffset, bodyEnd,
                                          detail::GizmoAxisRadius, color);
             !body) {
@@ -371,8 +371,8 @@ Result<void> DrawGizmoPart(GizmoPainter& painter, const detail::GizmoSpace& spac
         // 끄는 동안 머리는 끈 거리만큼 옮겨 가고, 줄이면 몸통이 그만큼 짧아진다(42.8절 8 — UE
         // UGizmoElementScaleAxis::Render).
         const double shift = detail::GizmoComponent(state.scaleDrag, axis) / space.unitPixels;
-        const double bodyEnd = detail::GizmoAxisOffset + detail::GizmoScaleAxisLength;
-        const double bodyLength = detail::GizmoScaleAxisLength + math::Min(shift, 0.0);
+        const double bodyEnd = detail::GizmoAxisOffset + space.scaleLength;
+        const double bodyLength = space.scaleLength + math::Min(shift, 0.0);
         if (bodyLength > 0.0) {
             if (auto body = painter.Cylinder(axis, detail::GizmoAxisOffset,
                                              detail::GizmoAxisOffset + bodyLength,
@@ -425,7 +425,7 @@ Result<void> DrawGizmoPart(GizmoPainter& painter, const detail::GizmoSpace& spac
         const LinearColor color = GizmoPartColor(state, part, GizmoAxisColors[axis]);
         const double tube =
             detail::GizmoRingTubeRadius * (hovered ? detail::GizmoHoverThickness : 1.0);
-        return painter.Torus(detail::MakeGizmoRingBasis(space, axis), detail::GizmoRingRadius, tube,
+        return painter.Torus(detail::MakeGizmoRingBasis(space, axis), space.ringRadius, tube,
                              color);
     }
     case Part::RotateScreen: {
@@ -436,7 +436,7 @@ Result<void> DrawGizmoPart(GizmoPainter& painter, const detail::GizmoSpace& spac
             (hovered ? detail::GizmoHoverThickness : 1.0);
         const float thickness =
             static_cast<float>(logical * space.unitPixels / EditorViewportGizmoSizeCoefficient);
-        return painter.ScreenCircle(detail::GizmoScreenRingRadius, thickness, color);
+        return painter.ScreenCircle(space.screenRingRadius, thickness, color);
     }
     default:
         return Result<void>::Success();
@@ -527,8 +527,7 @@ Result<void> AppendEditorViewportGizmo(const EditorViewportProjection& projectio
         (state.hiddenParts & EditorViewportGizmoPartBit(Part::RotateArcball)) == 0 &&
         (state.active == Part::None || state.active == Part::RotateArcball)) {
         const float thickness = static_cast<float>(detail::GizmoArcballLinePixels) * state.dpiScale;
-        if (auto circle =
-                painter.ScreenCircle(detail::GizmoRingRadius, thickness, GizmoArcballLineColor);
+        if (auto circle = painter.ScreenCircle(space.ringRadius, thickness, GizmoArcballLineColor);
             !circle) {
             return circle;
         }

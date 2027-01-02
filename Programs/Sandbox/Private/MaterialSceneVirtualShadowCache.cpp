@@ -62,8 +62,10 @@ render::RendererSystemSettings VirtualShadowCacheSettings(bool cache, bool occlu
     settings.virtualShadows.enabled = true;
     settings.virtualShadows.cache = cache;
     settings.virtualShadows.occlusion = occlusion;
-    // 성기게 그린 페이지를 고치는 창이 풀을 한 바퀴 도는 데 8프레임이 걸린다(9.6절). 기본 풀이면
-    // 32프레임이다.
+    // page가 올라오기 전에 그린 정적 페이지는 캐시를 켠 쪽에만 성기게 남는다. 기본으로 꺼 둔 이
+    // 설정을 켜야 두 그림이 같아진다(4.5절). 고치는 창이 풀을 한 바퀴 도는 데 8프레임이
+    // 걸린다(9.6절). 기본 풀이면 32프레임이다.
+    settings.virtualShadows.invalidateOnLodDelta = true;
     settings.virtualShadows.maxPages = render::VirtualShadowMinPages;
     return settings;
 }

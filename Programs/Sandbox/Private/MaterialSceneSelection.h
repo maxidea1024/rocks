@@ -38,6 +38,9 @@ bool MaterialSceneSelected(rocks::StringView name) noexcept;
 //   if (meshes && BeginMaterialScene("RS")) { RunRayShadowScene(...); }
 bool BeginMaterialScene(rocks::StringView name) noexcept;
 
+// BeginMaterialScene이 마지막으로 시작한 장면의 이름이다. 아직 없으면 비었다.
+rocks::StringView CurrentMaterialScene() noexcept;
+
 // 장면 안의 항목(예: 장면 PA의 "a thin lens")을 시작한다고 로그에 남긴다. 항목 하나가 몇 분씩
 // 걸리는 장면에서 항목을 그리기 직전에 부른다.
 void BeginMaterialSceneItem(rocks::StringView scene, rocks::StringView item) noexcept;

@@ -88,7 +88,7 @@ Result<void> RendererGpu::AppendMaterialPagedTextureBindings(
     const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
     MaterialTextureBinding* textures, uint32& textureCount,
     MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
-    Array<GraphTexture>* declared) noexcept {
+    DeclaredTextures* declared) noexcept {
     if (auto appended = AppendMaterialSparseVolumeBindings(
             graph, accesses, access, material, shaders, frame, textures, textureCount,
             pagedTextures, pagedTextureCount, declared);
@@ -104,7 +104,7 @@ Result<void> RendererGpu::AppendMaterialPagedTextureBindings(
 Result<GraphTexture> RendererGpu::ImportMaterialTexture(graphics::Device& device,
                                                         const RenderHandleTable& handles,
                                                         RenderGraph& graph,
-                                                        Array<ImportedTexture>& importedTextures,
+                                                        ImportedTextures& importedTextures,
                                                         const MaterialGpu& material, usize slot,
                                                         RenderHandle handle) const noexcept {
     const material::MaterialTextureKind kind = material.textureKinds[slot];
@@ -137,11 +137,12 @@ Result<GraphTexture> RendererGpu::ImportMaterialTexture(graphics::Device& device
     return ImportTextureOnce(device, handles, graph, importedTextures, fallback);
 }
 
-Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
-    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    const MaterialGpu& material, const MaterialPassShaders& shaders, GraphPassAccesses& accesses,
-    Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
-    const StaticLightingTextures& staticLighting) noexcept {
+Result<const MaterialDraw*>
+RendererGpu::RecordMaterialDraw(graphics::Device& device, const RenderHandleTable& handles,
+                                RenderGraph& graph, const MaterialGpu& material,
+                                const MaterialPassShaders& shaders, GraphPassAccesses& accesses,
+                                ImportedTextures& importedTextures, DeclaredTextures& declared,
+                                const StaticLightingTextures& staticLighting) noexcept {
     MaterialDrawOverrides overrides;
     overrides.staticLighting = staticLighting;
     const char* failedStep = nullptr;
@@ -153,9 +154,9 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
 
 Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
-    GraphPassAccesses& accesses, const MaterialGpu& material, const MaterialPassShaders& shaders,
-    const char*& failedStep, const MaterialDrawOverrides& overrides) noexcept {
+    ImportedTextures& importedTextures, DeclaredTextures& declared, GraphPassAccesses& accesses,
+    const MaterialGpu& material, const MaterialPassShaders& shaders, const char*& failedStep,
+    const MaterialDrawOverrides& overrides) noexcept {
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
         MaterialTextureBindingCapacity(material.textures.Size()) + StaticLightingTextureCount);
@@ -176,16 +177,14 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
             return texture;
         }
 
-        for (const GraphTexture& entry : declared) {
-            if (entry == texture.Value()) {
-                return texture;
-            }
+        auto isNew = declared.Add(texture.Value());
+        if (!isNew) {
+            failedStep = "frame arena";
+            return Result<GraphTexture>::Failure(isNew.Error());
         }
 
-        accesses.Texture(texture.Value(), access);
-        if (auto pushed = declared.TryPushBack(texture.Value()); !pushed) {
-            failedStep = "frame arena";
-            return Result<GraphTexture>::Failure(pushed.Error());
+        if (isNew.Value()) {
+            accesses.Texture(texture.Value(), access);
         }
 
         return texture;

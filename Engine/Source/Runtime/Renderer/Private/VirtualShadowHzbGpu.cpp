@@ -32,19 +32,6 @@ constexpr char HzbLabel[] = "VirtualShadowHzb";
 // 셰이더의 thread group 크기다(VirtualShadowSelectHzb.rsf).
 constexpr uint32 SelectGroupThreads = 64;
 
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VirtualShadowMapsName;
-    names.writableBuffers[0] = VirtualShadowRecordsName;
-    names.writableBuffers[1] = VirtualShadowHzbPagesName;
-    names.writableBuffers[2] = VirtualShadowHzbStateName;
-    for (uint32 mip = 0; mip < layout::VirtualShadowHzbMips; ++mip) {
-        names.writableTextures[3 + mip] = VirtualShadowHzbMipNames[mip];
-    }
-
-    return names;
-}
-
 } // namespace virtual_shadow_hzb_gpu
 
 VirtualShadowHzbGpu::VirtualShadowHzbGpu(Allocator& allocator) noexcept : allocator_(&allocator) {
@@ -53,8 +40,7 @@ VirtualShadowHzbGpu::VirtualShadowHzbGpu(Allocator& allocator) noexcept : alloca
 Result<void> VirtualShadowHzbGpu::Open(ShaderSet& shaders) noexcept {
     const auto open = [&](const shader::ShaderTypeName& type) noexcept {
         return post_pass::OpenPass(*allocator_, shaders, type, 0,
-                                   shader::ShaderParameterLayoutOf<VirtualShadowHzbParameters>(),
-                                   virtual_shadow_hzb_gpu::BindingNames());
+                                   shader::ShaderParameterLayoutOf<VirtualShadowHzbParameters>());
     };
     auto select = open(VirtualShadowSelectHzbComputeType);
     if (!select) {
@@ -218,8 +204,7 @@ Result<void> VirtualShadowHzbGpu::Build(const SceneGpuFrame& frame,
                               ComputeGroupCount groups,
                               const engine_compute::IndirectGroups& indirect) noexcept {
         return engine_compute::AddDispatch(graph, frame.cache, frame.shaders, pass.entry, *pass.map,
-                                           BindingNames(), parameters, constants,
-                                           GraphTextureView{}, groups, name, indirect);
+                                           parameters, constants, groups, name, indirect);
     };
     if (auto selected =
             dispatch(select_, SelectPassName,

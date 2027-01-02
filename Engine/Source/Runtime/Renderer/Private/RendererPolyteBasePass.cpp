@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Result.h>
 #include <Graphics/Device.h>
+#include <RenderBase/PipelineFailureText.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderData/RenderMeshDesc.h>
@@ -167,29 +168,34 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
 
 bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
                                       MaterialGpu& material, const MaterialPassShaders& shaders,
-                                      const graphics::PipelineDesc& state,
+                                      const Result<PipelineStateId>& state,
                                       GraphPassAccesses& accesses,
-                                      Array<ImportedTexture>& importedTextures,
-                                      Array<GraphTexture>& declared, polyte_bins::Draw& out,
+                                      ImportedTextures& importedTextures,
+                                      DeclaredTextures& declared, polyte_bins::Draw& out,
                                       const StaticLightingTextures& staticLighting) noexcept {
-    GraphicsPipelineRequest request;
-    request.set = shaders.vertexSet;
-    request.vertexEntry = shaders.vertexEntry;
-    request.pixelSet = shaders.pixelSet;
-    request.pixelEntry = shaders.pixelEntry;
-    request.state = state;
-    auto pipeline = frame.cache.FindOrCreate(request);
+    const PipelineShaders stages{shaders.vertexSet, shaders.vertexEntry, shaders.pixelEntry,
+                                 shaders.pixelSet};
+    auto pipeline = state ? frame.cache.FindOrCreate(stages, state.Value())
+                          : Result<graphics::PipelineHandle>::Failure(state.Error());
     auto bound =
         pipeline ? RecordMaterialDraw(frame.device, frame.handles, frame.graph, material, shaders,
                                       accesses, importedTextures, declared, staticLighting)
                  : Result<const MaterialDraw*>::Failure(pipeline.Error());
     if (!bound) {
         if (!material.recordFailureReported) {
+            // 상태를 등록하지 못했으면 캐시의 문구는 그사이 성공한 다른 묶음이 지웠을 수 있다.
+            PipelineFailureText reason;
+            if (state) {
+                reason = frame.cache.LastFailure();
+            } else {
+                reason.Assign(ErrorCodeName(state.Error()));
+            }
+
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} Polyte draw could not be recorded "
                        "({Error}; pipeline: {Reason}); its surfaces are missing",
                        bin.key.material.slot.index, bin.key.material.slot.generation,
-                       ErrorCodeName(bound.Error()), frame.cache.LastFailure().View());
+                       ErrorCodeName(bound.Error()), reason.View());
             material.recordFailureReported = true;
         }
 
@@ -207,6 +213,14 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
     out.constants.vertexInputRecord = bin.number;
     out.pipeline = pipeline.Value();
     out.material = bound.Value();
+    if (const RenderMaterial* const source = renderer_->Materials().Find(bin.key.material);
+        source != nullptr) {
+        out.kind = source->traits.usesDisplacement  ? polyte_bins::DrawKind::Displaced
+                   : source->traits.usesWpo         ? polyte_bins::DrawKind::WorldOffset
+                   : source->traits.usesOpacityMask ? polyte_bins::DrawKind::Masked
+                                                    : polyte_bins::DrawKind::Other;
+    }
+
     polyte_bins::UseListRow(out, bin.number);
     return true;
 }
@@ -250,7 +264,7 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
                                             const polyte_bins::TilePassInputs& tiles,
                                             const PolyteBasePassInputs& inputs,
                                             GraphPassAccesses& accesses,
-                                            Array<ImportedTexture>& importedTextures) noexcept {
+                                            ImportedTextures& importedTextures) noexcept {
     auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(tiles.bins.Size());
     if (!draws) {
         return Result<void>::Failure(draws.Error());
@@ -258,8 +272,15 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
 
     const bool layered = !inputs.layeredStorage.IsNull();
     const graphics::DeviceFeatures& features = frame.device.Caps().features;
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     usize drawCount = 0;
+    // 셰이더가 GBuffer D와 E를 쓰는가에 따라 갈리는 상태 넷이다. 처음 쓰는 묶음이 등록한다
+    // (NotReady는 아직 등록하지 않았다는 뜻이다).
+    const auto unregistered = []() noexcept {
+        return Result<PipelineStateId>::Failure(ErrorCode::NotReady);
+    };
+    Result<PipelineStateId> states[2][2] = {{unregistered(), unregistered()},
+                                            {unregistered(), unregistered()}};
     for (const PolyteShadingBin& bin : tiles.bins) {
         // 준비 실패는 PrepareMaterial이 revision마다 한 번 알린다. Polyte 셰이더가 없는 머티리얼의
         // 섹션은 PolyteSectionTable이 Polyte로 그리지 않는다.
@@ -294,15 +315,23 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
         }
 
         const bool writesStaticShadow = (lightmapDraw || volumeDraw) && WritesGBufferE(shaders);
-        graphics::PipelineDesc state = polyte_bins::TilePassState();
-        if (layered) {
-            SetLayeredBasePassColorTargets(state, inputs.attached.staticShadow, writesStaticShadow);
-            state.bindings.writableTextures[0] = LayeredStorageName;
-        } else {
-            GBufferOptionalTargets written;
-            written.customData = WritesGBufferD(shaders);
-            written.staticShadow = writesStaticShadow;
-            SetBasePassColorTargets(state, true, inputs.attached, written);
+        const bool writesCustomData = !layered && WritesGBufferD(shaders);
+        Result<PipelineStateId>& state =
+            states[writesCustomData ? 1 : 0][writesStaticShadow ? 1 : 0];
+        if (!state && state.Error() == ErrorCode::NotReady) {
+            graphics::PipelineDesc desc = polyte_bins::TilePassState();
+            if (layered) {
+                SetLayeredBasePassColorTargets(desc, inputs.attached.staticShadow,
+                                               writesStaticShadow);
+                desc.bindings.writableTextures[0] = LayeredStorageName;
+            } else {
+                GBufferOptionalTargets written;
+                written.customData = writesCustomData;
+                written.staticShadow = writesStaticShadow;
+                SetBasePassColorTargets(desc, true, inputs.attached, written);
+            }
+
+            state = frame.cache.AddState(desc);
         }
 
         if (RecordPolyteBinDraw(frame, bin, *material, shaders, state, accesses, importedTextures,

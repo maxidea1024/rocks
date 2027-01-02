@@ -69,48 +69,21 @@ struct VolumetricCloudTraceRecord {
     GraphTextureView depthOutput;
     GraphTextureView secondaryOutput;
     GraphTextureView holdoutOutput;
-    // 빈 공간 건너뛰기 CS(44.5h절 VC7a)면 참이고 쓰기 slot 0(colorOutput — 앞 깊이)만 쓴다.
-    bool emptySpaceSkipping = false;
     uint32 groupsX = 0;
     uint32 groupsY = 0;
 };
 
-// 추적 CS 둘의 버퍼 view 이름이다: 메시 pass 이름에서 skin·morph slot 4·5를 지역 안개 볼륨 값·tile
-// 목록으로 바꾼다(44.5g절 VC8d — 이름 slot은 여덟뿐이고 추적 CS는 정점 입력이 없어 skin·morph·천을
-// 읽지 않는다).
-graphics::PipelineBindingNames VolumetricCloudTraceComputeBufferNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
-    names.bufferViews[SkinDataSlot] = VolumetricCloudTraceLocalFogVolumeDataName;
-    names.bufferViews[MorphDeltasSlot] = VolumetricCloudTraceLocalFogVolumeTilesName;
-    return names;
-}
-
-// 추적 CS의 파이프라인 이름 표다: 버퍼 view(VC8d)와 쓰기 slot 0·1(44.5g절 VC8a)·2 holdout 덮개
-// (VC8e2).
-graphics::PipelineBindingNames VolumetricCloudTraceComputeBindingNames() noexcept {
-    graphics::PipelineBindingNames names = VolumetricCloudTraceComputeBufferNames();
-    names.writableTextures[0] = VolumetricCloudTraceColorOutputName;
-    names.writableTextures[1] = VolumetricCloudTraceDepthOutputName;
-    names.writableTextures[2] = VolumetricCloudTraceHoldoutOutputName;
-    return names;
-}
-
-// min/max 추적 CS의 파이프라인 이름 표다: 쓰기 slot 0 색·1 깊이 넷·2 closest 색(44.5g절 VC8c).
-graphics::PipelineBindingNames VolumetricCloudTraceMinMaxComputeBindingNames() noexcept {
-    graphics::PipelineBindingNames names = VolumetricCloudTraceComputeBufferNames();
-    names.writableTextures[0] = VolumetricCloudTraceColorOutputName;
-    names.writableTextures[1] = VolumetricCloudTraceMinMaxDepthOutputName;
-    names.writableTextures[2] = VolumetricCloudTraceSecondaryOutputName;
-    return names;
-}
-
-// 빈 공간 건너뛰기 CS의 파이프라인 이름 표다: 추적 CS 버퍼 view(읽지 않는 지역 안개 자리 포함 —
-// 같은 파라미터 구조체)와 쓰기 slot 0 앞 깊이(44.5h절 VC7a).
-graphics::PipelineBindingNames VolumetricCloudEmptySpaceSkippingBindingNames() noexcept {
-    graphics::PipelineBindingNames names = VolumetricCloudTraceComputeBufferNames();
-    names.writableTextures[0] = VolumetricCloudEmptySpaceSkippingOutputName;
-    return names;
-}
+// 추적 CS가 쓰는 텍스처다: 색, 깊이, holdout 덮개(44.5g절 VC8a·VC8e2).
+constexpr const char* VolumetricCloudTraceOutputs[] = {VolumetricCloudTraceColorOutputName,
+                                                       VolumetricCloudTraceDepthOutputName,
+                                                       VolumetricCloudTraceHoldoutOutputName};
+// min/max 추적 CS가 쓰는 텍스처다: 색, 깊이 넷, closest 색(44.5g절 VC8c).
+constexpr const char* VolumetricCloudTraceMinMaxOutputs[] = {
+    VolumetricCloudTraceColorOutputName, VolumetricCloudTraceMinMaxDepthOutputName,
+    VolumetricCloudTraceSecondaryOutputName};
+// 빈 공간 건너뛰기 CS가 쓰는 앞 깊이다(44.5h절 VC7a).
+constexpr const char* VolumetricCloudEmptySpaceSkippingOutputs[] = {
+    VolumetricCloudEmptySpaceSkippingOutputName};
 
 // 형식이 storage 읽기·쓰기(UE typed UAV load)를 모두 갖는가다.
 bool StorageReadWrite(graphics::Device& device, graphics::PixelFormat format) noexcept {
@@ -155,7 +128,8 @@ void ExecuteVolumetricCloudTrace(GraphPassContext& pass,
         failed = "scene resources";
     } else if (!BindMaterial(pass, material)) {
         failed = "material constants or textures";
-    } else if (!commands.SetDrawConstants(graphics::DrawConstantBytes(record.draw))) {
+    } else if (!material.resourceMap->SetDrawConstants(commands,
+                                                       graphics::DrawConstantBytes(record.draw))) {
         failed = "draw constants";
     }
 
@@ -173,13 +147,10 @@ void ExecuteVolumetricCloudTrace(GraphPassContext& pass,
     }
 
     if (record.compute) {
-        commands.SetWritableTexture(0, pass.View(record.colorOutput));
-        if (!record.emptySpaceSkipping) {
-            commands.SetWritableTexture(1, pass.View(record.depthOutput));
-            commands.SetWritableTexture(
-                2, pass.View(record.minMax ? record.secondaryOutput : record.holdoutOutput));
-        }
-
+        BindMaterialOutput(pass, material, 0, record.colorOutput);
+        BindMaterialOutput(pass, material, 1, record.depthOutput);
+        BindMaterialOutput(pass, material, 2,
+                           record.minMax ? record.secondaryOutput : record.holdoutOutput);
         commands.Dispatch(record.groupsX, record.groupsY);
         return;
     }
@@ -228,9 +199,8 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
     // 그때는 PS 갈래이고 고른 갈래는 추적 pass가 알린다).
     if (auto compute = project_->FindMaterialEntry(
             material.bundleId, VolumetricCloudTraceComputeType.hash, shader::NoVertexInputType)) {
-        if (!OpenMaterialComputePass(*project_, compute.Value(),
-                                     VolumetricCloudTraceComputeBindingNames(), textureCount,
-                                     entry.volumetricCloudCompute)) {
+        if (!OpenMaterialComputePass(*project_, compute.Value(), VolumetricCloudTraceOutputs,
+                                     textureCount, entry.volumetricCloudCompute)) {
             return "volumetric cloud compute tracing binding maps could not be built";
         }
 
@@ -243,9 +213,8 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
             return "the volumetric cloud compute tracing local lights permutation is missing";
         }
 
-        if (!OpenMaterialComputePass(*project_, localLights.Value(),
-                                     VolumetricCloudTraceComputeBindingNames(), textureCount,
-                                     entry.volumetricCloudComputeLocalLights)) {
+        if (!OpenMaterialComputePass(*project_, localLights.Value(), VolumetricCloudTraceOutputs,
+                                     textureCount, entry.volumetricCloudComputeLocalLights)) {
             return "volumetric cloud compute tracing local lights binding maps could not be built";
         }
     }
@@ -254,9 +223,8 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
     if (auto minMax = project_->FindMaterialEntry(material.bundleId,
                                                   VolumetricCloudTraceMinMaxComputeType.hash,
                                                   shader::NoVertexInputType)) {
-        if (!OpenMaterialComputePass(*project_, minMax.Value(),
-                                     VolumetricCloudTraceMinMaxComputeBindingNames(), textureCount,
-                                     entry.volumetricCloudMinMaxCompute)) {
+        if (!OpenMaterialComputePass(*project_, minMax.Value(), VolumetricCloudTraceMinMaxOutputs,
+                                     textureCount, entry.volumetricCloudMinMaxCompute)) {
             return "volumetric cloud min max tracing binding maps could not be built";
         }
 
@@ -269,7 +237,7 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
         }
 
         if (!OpenMaterialComputePass(*project_, localLights.Value(),
-                                     VolumetricCloudTraceMinMaxComputeBindingNames(), textureCount,
+                                     VolumetricCloudTraceMinMaxOutputs, textureCount,
                                      entry.volumetricCloudMinMaxComputeLocalLights)) {
             return "volumetric cloud min max tracing local lights binding maps could not be built";
         }
@@ -281,7 +249,7 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
             material.bundleId, VolumetricCloudEmptySpaceSkippingComputeType.hash,
             shader::NoVertexInputType)) {
         if (!OpenMaterialComputePass(*project_, skipping.Value(),
-                                     VolumetricCloudEmptySpaceSkippingBindingNames(), textureCount,
+                                     VolumetricCloudEmptySpaceSkippingOutputs, textureCount,
                                      entry.volumetricCloudEmptySpaceSkipping)) {
             return "volumetric cloud empty space skipping binding maps could not be built";
         }
@@ -312,7 +280,7 @@ bool RendererGpu::VolumetricCloudTraceMinMax(graphics::Device& device,
 
 Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    PipelineCache& cache, ImportedTextures& importedTextures,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept {
     using ResultType = Result<VolumetricCloudTraceTargets>;
@@ -405,9 +373,6 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
             ComputePipelineRequest request;
             request.set = shaders.computeSet;
             request.computeEntry = shaders.computeEntry;
-            request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-            request.state.bindings = minMax ? VolumetricCloudTraceMinMaxComputeBindingNames()
-                                            : VolumetricCloudTraceComputeBindingNames();
             return cache.FindOrCreate(request);
         }
 
@@ -786,7 +751,7 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
 
 Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    PipelineCache& cache, ImportedTextures& importedTextures,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     RenderMaterialId cloudMaterial, MaterialGpu& material) noexcept {
     using ResultType = Result<GraphTexture>;
@@ -796,8 +761,6 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     ComputePipelineRequest request;
     request.set = shaders.computeSet;
     request.computeEntry = shaders.computeEntry;
-    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    request.state.bindings = VolumetricCloudEmptySpaceSkippingBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
@@ -911,7 +874,6 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     record.parameters = parameters;
     record.failures = failures.Value();
     record.compute = true;
-    record.emptySpaceSkipping = true;
     record.colorOutput = view.Value();
     // 묶음 하나가 칸 하나다(1 × 1 × 64 스레드 — UE GetGroupCount(32 × 32, (1, 1))).
     record.groupsX = VolumetricCloudEmptySpaceSkippingResolution;
@@ -930,7 +892,7 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
 
 Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricCloudShadowPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    PipelineCache& cache, ImportedTextures& importedTextures,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     SceneBuffers& buffers, Array<RenderHandle>& retired, const RenderViewResult& view,
     usize viewIndex, const VolumetricCloudShadowMap (&spaces)[VolumetricCloudShadowMaxLights],

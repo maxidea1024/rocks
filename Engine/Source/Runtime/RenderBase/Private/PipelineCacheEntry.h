@@ -13,6 +13,7 @@
 
 namespace rocks::render {
 
+class PipelineCache;
 class PipelineCreationLog;
 
 enum class PipelineCacheState : uint8 {
@@ -44,8 +45,8 @@ struct PipelineLateRecord {
 // 파이프라인 캐시의 항목 하나다(Docs/Design/PipelinePrewarm 5.2절). 하나씩 할당해, 잠금을 놓고
 // 만드는 동안 목록이 커져도 주소가 바뀌지 않는다. boosted 말고는 캐시의 잠금이 지킨다.
 struct PipelineCacheEntry {
-    PipelineCacheEntry(Allocator& allocator, PipelineCacheKey&& source) noexcept
-        : key(Move(source)), users(allocator) {
+    PipelineCacheEntry(Allocator& allocator, const PipelineCacheKey& source) noexcept
+        : key(source), users(allocator) {
     }
 
     PipelineCacheKey key;

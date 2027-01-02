@@ -17,6 +17,7 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName ScreenSpaceReflectionsPassName("Renderer.ScreenSpaceReflections");
+TraceScopeName WaterScreenSpaceReflectionsPassName("Renderer.WaterScreenSpaceReflections");
 
 struct ScreenSpaceReflectionRecord {
     SharedConstantBindings bindings;
@@ -140,7 +141,8 @@ AddScreenSpaceReflectionsPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     desc.height = static_cast<uint32>(inputs.bufferSize.y);
     desc.format = ScreenSpaceReflectionFormat;
     desc.usage = graphics::TextureUsage::RenderTarget;
-    auto target = graph.CreateTexture(desc, "ScreenSpaceReflections");
+    auto target = graph.CreateTexture(desc, inputs.setup.waterOnly ? "WaterScreenSpaceReflections"
+                                                                   : "ScreenSpaceReflections");
     ScreenSpaceReflectionParameters* parameters =
         graph.AllocateParameters<ScreenSpaceReflectionParameters>();
     auto failures = graph.Arena().TryNew<uint32>(0u);
@@ -188,7 +190,8 @@ AddScreenSpaceReflectionsPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         handle.Value(),
         failures.Value()};
     auto added = graph.AddPass(
-        ScreenSpaceReflectionsPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        setup.waterOnly ? WaterScreenSpaceReflectionsPassName : ScreenSpaceReflectionsPassName,
+        GraphPassKind::Raster, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);

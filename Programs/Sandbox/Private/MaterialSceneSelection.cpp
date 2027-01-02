@@ -11,6 +11,7 @@ namespace {
 inline constexpr LogCategory LogSandboxSelfTest{"Sandbox.SelfTest"};
 
 StringView selectedScenes;
+StringView currentScene;
 
 } // namespace
 
@@ -62,10 +63,15 @@ bool MaterialSceneSelected(StringView name) noexcept {
 bool BeginMaterialScene(StringView name) noexcept {
     const bool isSelected = MaterialSceneSelected(name);
     if (isSelected) {
+        currentScene = name;
         Log::Info(LogSandboxSelfTest, "Self-test scene {Scene} begins", name);
     }
 
     return isSelected;
+}
+
+StringView CurrentMaterialScene() noexcept {
+    return currentScene;
 }
 
 void BeginMaterialSceneItem(StringView scene, StringView item) noexcept {

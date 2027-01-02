@@ -24,55 +24,8 @@ TraceScopeName SelectionOutlinePassName("Renderer.SelectionOutline");
 // 모음 CS 스레드 수(EditorPick.rsf numthreads — 1차원)다.
 constexpr uint32 EditorPickThreads = EditorPickCompactGroupSize;
 
-// 자원 이름(EditorPickParameters 멤버 — HLSL 이름)이다.
-constexpr char InstanceIdsName[] = "editorPickInstanceIds";
-constexpr char SeenName[] = "editorPickSeen";
-constexpr char GroupCountsName[] = "editorPickGroupCounts";
-constexpr char ResultName[] = "editorPickResult";
-
 constexpr const char* EditorPickStepLabels[EditorPickStepCount] = {
     "point", "rect clear", "rect mark", "rect count", "rect scan", "rect write", "reject"};
-
-// 쓰기 자원 자리다. 쓰기 버퍼와 쓰기 텍스처는 같은 UAV 자리 공간이라(PipelineBindingNames — 겹치면
-// pipeline 생성이 InvalidArgument) 단계마다 같은 고정 자리를 쓴다.
-constexpr uint32 SeenSlot = 0;
-constexpr uint32 GroupCountsSlot = 1;
-constexpr uint32 ResultSlot = 2;
-
-// 단계가 쓰는 이름 있는 자원이다(셰이더가 참조하는 것만).
-graphics::PipelineBindingNames EditorPickBindingNames(EditorPickStep step) noexcept {
-    graphics::PipelineBindingNames names;
-    switch (step) {
-    case EditorPickStep::Point:
-        names.bufferViews[0] = InstanceIdsName;
-        names.writableTextures[ResultSlot] = ResultName;
-        break;
-    case EditorPickStep::RectClear:
-    case EditorPickStep::RectMark:
-        names.writableBuffers[SeenSlot] = SeenName;
-        break;
-    case EditorPickStep::RectCount:
-        names.bufferViews[0] = InstanceIdsName;
-        names.writableBuffers[SeenSlot] = SeenName;
-        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
-        break;
-    case EditorPickStep::RectScan:
-        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
-        names.writableTextures[ResultSlot] = ResultName;
-        break;
-    case EditorPickStep::RectWrite:
-        names.bufferViews[0] = InstanceIdsName;
-        names.writableBuffers[SeenSlot] = SeenName;
-        names.writableBuffers[GroupCountsSlot] = GroupCountsName;
-        names.writableTextures[ResultSlot] = ResultName;
-        break;
-    case EditorPickStep::Reject:
-        names.writableTextures[ResultSlot] = ResultName;
-        break;
-    }
-
-    return names;
-}
 
 // pass 람다가 값으로 잡는 기록이다.
 struct EditorPickRecord {
@@ -88,7 +41,9 @@ void ExecuteEditorPick(GraphPassContext& pass, const EditorPickRecord& record) n
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
     if (!pass.SetParameters(*record.resourceMap, record.parameters).IsOk() ||
-        !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk()) {
+        !record.resourceMap
+             ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+             .IsOk()) {
         // 요청마다 한 번이다(결과 머리가 없어 호스트 해석이 CorruptData로 실패한다).
         Log::Error(LogRenderer,
                    "Renderer editor pick {Step} could not bind its resources; the pick result is "
@@ -155,10 +110,9 @@ Result<void> OpenEditorPick(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(entry.Error());
         }
 
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
-        auto map = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<EditorPickParameters>(), stages,
-            EditorPickBindingNames(static_cast<EditorPickStep>(step)), &reason);
+        auto map = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<EditorPickParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!map) {
             Log::Error(LogRenderer, "Renderer editor pick {Step} resource map failed: {Reason}",
                        StringView(EditorPickStepLabels[step]),
@@ -290,8 +244,6 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
         ComputePipelineRequest request;
         request.set = &shaders;
         request.computeEntry = opened.entries[stepIndex];
-        request.state.bindings = EditorPickBindingNames(step);
-        request.state.drawConstantBytes = sizeof(EditorPickConstants);
         auto pipeline = cache.FindOrCreate(request);
         if (!pipeline) {
             Log::Error(LogRenderer,

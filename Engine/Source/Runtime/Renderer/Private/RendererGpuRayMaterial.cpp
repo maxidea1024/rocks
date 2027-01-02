@@ -76,7 +76,7 @@ RendererGpu::MaterialGpu* RendererGpu::RayMeshPassesOf(MaterialGpu* owner,
 
 Result<GraphTexture> RendererGpu::RayTerrainHeightmap(const SceneGpuFrame& frame,
                                                       const RenderTerrainTable& table, uint32 row,
-                                                      Array<ImportedTexture>& importedTextures,
+                                                      ImportedTextures& importedTextures,
                                                       TerrainDrawFrame& fallback) noexcept {
     const RenderHandle handle{table.Desc(row).heightmap.slot};
     auto state = frame.handles.State(handle);
@@ -129,8 +129,7 @@ Result<bool> RendererGpu::PlanRayTerrain(const SceneGpuFrame& frame, const RayTe
 }
 
 const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
-                                                uint64 meshInput,
-                                                const graphics::PipelineBindingNames& names,
+                                                uint64 meshInput, Span<const char* const> outputs,
                                                 uint32 textureCount, MaterialPassShaders& shaders,
                                                 bool& ready, const char* ownConstant) noexcept {
     auto entry = project_->FindMaterialEntry(material.bundleId, shaderType, meshInput);
@@ -138,7 +137,7 @@ const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, 
         return nullptr;
     }
 
-    if (!OpenMaterialComputePass(*project_, entry.Value(), names, textureCount, shaders)) {
+    if (!OpenMaterialComputePass(*project_, entry.Value(), outputs, textureCount, shaders)) {
         return "ray tracing material binding maps could not be built";
     }
 

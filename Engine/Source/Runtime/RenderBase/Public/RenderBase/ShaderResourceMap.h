@@ -117,6 +117,24 @@ public:
                                            const char** reason = nullptr,
                                            ShaderResourceExternal external = nullptr) noexcept;
 
+    // compute 셰이더 하나의 지도다. 이름 표를 셰이더의 layout에서 만드는 것만 다르다
+    // (ComputeBindingNames). PipelineCache가 같은 표로 파이프라인을 만든다. stage가 null이면
+    // InvalidArgument, slot이 모자라면 CapacityExceeded다.
+    static Result<ShaderResourceMap>
+    BuildCompute(Allocator& allocator, const shader::ShaderParameterLayout& layout,
+                 const shader::ShaderBindingLayout* stage, const char** reason = nullptr,
+                 ShaderResourceExternal external = nullptr) noexcept;
+
+    // 단계들이 읽는 그리기별 상수의 byte 수다. 읽지 않으면 0이다.
+    uint32 DrawConstantBytes() const noexcept {
+        return drawConstantBytes_;
+    }
+
+    // 지금 파이프라인에 그리기별 상수를 보낸다. 셰이더가 읽지 않으면(컴파일러가 지웠으면) 보내지
+    // 않고 성공이다. 읽는데 크기가 다르면 C++ 구조체와 셰이더가 어긋난 것이라 InvalidArgument다.
+    Result<void> SetDrawConstants(graphics::CommandContext& commands,
+                                  Span<const uint8> constants) const noexcept;
+
     ShaderResourceMap(ShaderResourceMap&&) noexcept = default;
     ShaderResourceMap& operator=(ShaderResourceMap&&) noexcept = default;
 
@@ -132,13 +150,29 @@ public:
     // 표 항목 parameter(0 – Table().Size()-1)의 자리들이다(단계 순서).
     Span<const ResourcePlacement> PlacementsOf(usize parameter) const noexcept;
 
+    // 구조체 멤버이면서 자리가 있는 항목의 번호들이다(표 순서). 생성 표의 구조체는 pass 하나의
+    // 멤버를 모두 담고 셰이더는 그 일부만 읽으므로, 그리기마다 값을 묶는 쪽은 표 대신 이것을
+    // 돈다(Docs/Design/Renderer 59.5절). 손으로 쓴 표의 항목은 멤버가 아니라서 늘 비어 있다.
+    //
+    // 사용 예:
+    //   for (const uint32 index : map.BoundMembers()) {
+    //       Bind(map.Table()[index], map.PlacementsOf(index));
+    //   }
+    Span<const uint32> BoundMembers() const noexcept {
+        return boundMembers_.View();
+    }
+
     // 이름의 표 항목 번호다. 없으면 NotFound다.
     Result<usize> Find(StringView name) const noexcept;
 
 private:
     explicit ShaderResourceMap(Allocator& allocator) noexcept
-        : entries_(allocator), placements_(allocator), counts_(allocator) {
+        : entries_(allocator), placements_(allocator), counts_(allocator),
+          boundMembers_(allocator) {
     }
+
+    // 단계들이 읽는 그리기별 상수의 크기를 적는다.
+    void NoteDrawConstants(Span<const shader::ShaderBindingLayout* const> stages) noexcept;
 
     // 단계 자원 하나의 자리를 항목 entry에 더한다(버퍼 view·쓰기 자원은 이름 표 slot).
     const char* Place(usize entry, graphics::ShaderStage stage,
@@ -153,6 +187,9 @@ private:
     // 항목 i의 자리는 placements_[i * MaxResourcePlacements, + counts_[i])다.
     Array<ResourcePlacement> placements_;
     Array<uint8> counts_;
+    // BoundMembers의 번호다. Build가 끝에 채우고 그 뒤로는 바뀌지 않는다.
+    Array<uint32> boundMembers_;
+    uint32 drawConstantBytes_ = 0;
 };
 
 } // namespace rocks::render

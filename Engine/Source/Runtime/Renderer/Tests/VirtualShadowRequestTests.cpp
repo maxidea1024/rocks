@@ -35,8 +35,6 @@ using namespace rocks::render::virtual_shadow_layout;
 namespace {
 
 constexpr uint64 SunKey = 100;
-constexpr uint32 SmallPool = 512;
-constexpr uint32 LargePool = 2048;
 
 RenderLightDesc Sun() noexcept {
     RenderLightDesc light;
@@ -109,35 +107,47 @@ bool ViewHolds(const RenderView& view, const Vec3d& world) noexcept {
 
 } // namespace
 
-// 방향광은 단계 15–22의 가운데 4 × 4 페이지다. 풀이 작으면 2 × 2다.
+// 방향광은 단계 15–18과 마지막 단계에서 카메라에 가장 가까운 2 × 2 페이지다.
 TEST(VirtualShadowCoarsePages_CoversTheSunLevels) {
     SystemAllocator allocator;
     RandomStream random(1);
-    const RenderView view = RandomView(random);
+    constexpr int32 Levels[] = {15, 16, 17, 18, 22};
+    const VirtualShadowSettings settings = PlainVirtualShadowSettings();
+    REQUIRE(settings.lastClipmapLevel == 22);
+    RenderView view = RandomView(random);
     VirtualShadowMapList maps(allocator);
-    maps.Begin(PlainVirtualShadowSettings());
-    REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
-    REQUIRE(maps.AddClipmap(SunKey, 1, 2, Sun(), Vec3d()));
-    REQUIRE(maps.Finish());
     Array<VirtualShadowPageMark> marks(allocator);
-    REQUIRE(AppendVirtualShadowCoarseMarks(maps, 1, view, LargePool, marks));
-    REQUIRE(marks.Size() == 8);
-    uint32 pages = 0;
-    for (usize index = 0; index < marks.Size(); ++index) {
-        const VirtualShadowPageMark& mark = marks[index];
-        CHECK(maps.Maps()[mark.map].view == 1);
-        CHECK(maps.Maps()[mark.map].level == VirtualShadowFirstCoarseLevel + int32(index));
-        CHECK(mark.mip == 0 && !mark.detail);
-        CHECK(mark.firstX == 62 && mark.firstY == 62 && mark.lastX == 65 && mark.lastY == 65);
-        pages += (mark.lastX - mark.firstX + 1) * (mark.lastY - mark.firstY + 1);
+    uint32 offCenter = 0;
+    for (uint32 round = 0; round < 50; ++round) {
+        view.cameraLocation = Vec3d(random.NextFloatInRange(-3.0e6f, 3.0e6f),
+                                    random.NextFloatInRange(-3.0e6f, 3.0e6f),
+                                    random.NextFloatInRange(-1.0e5f, 1.0e5f));
+        maps.Begin(settings);
+        REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), view.cameraLocation));
+        REQUIRE(maps.AddClipmap(SunKey, 1, 2, Sun(), view.cameraLocation));
+        REQUIRE(maps.Finish());
+        // 앞에 있던 항목은 그대로 둔다.
+        marks.Clear();
+        REQUIRE(AppendVirtualShadowCoarseMarks(maps, 1, view, marks));
+        REQUIRE(AppendVirtualShadowCoarseMarks(maps, 0, view, marks));
+        REQUIRE(marks.Size() == 10);
+        for (usize index = 0; index < marks.Size(); ++index) {
+            const VirtualShadowPageMark& mark = marks[index];
+            const VirtualShadowMap& map = maps.Maps()[mark.map];
+            CHECK(map.view == (index < 5 ? 1u : 0u) && map.level == Levels[index % 5]);
+            CHECK(mark.mip == 0 && !mark.detail);
+            CHECK(mark.lastX == mark.firstX + 1 && mark.lastY == mark.firstY + 1);
+            // 카메라에서 네 페이지의 바깥까지는 어느 쪽으로든 반 페이지가 넘는다.
+            const Vec2d camera =
+                VirtualShadowTexelOf(VirtualShadowClipOf(map.projection, view.cameraLocation)) *
+                (1.0 / VirtualShadowPageTexels);
+            CHECK(camera.x - mark.firstX >= 0.5 - 1.0e-6 && camera.x - mark.firstX <= 1.5 + 1.0e-6);
+            CHECK(camera.y - mark.firstY >= 0.5 - 1.0e-6 && camera.y - mark.firstY <= 1.5 + 1.0e-6);
+            offCenter += mark.firstX < 62 || mark.firstX > 64 ? 1u : 0u;
+        }
     }
 
-    CHECK(pages == 128);
-    // 앞에 있던 항목은 그대로 둔다.
-    REQUIRE(AppendVirtualShadowCoarseMarks(maps, 0, view, SmallPool, marks));
-    REQUIRE(marks.Size() == 16);
-    CHECK(maps.Maps()[marks[8].map].view == 0);
-    CHECK(marks[8].firstX == 63 && marks[8].lastY == 64);
+    CHECK(offCenter > 100);
 }
 
 // clipmap이 거친 단계까지 가지 않으면 마지막 단계에만 둔다.
@@ -153,7 +163,7 @@ TEST(VirtualShadowCoarsePages_ShortClipmapKeepsItsLastLevel) {
     REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
     REQUIRE(maps.Finish());
     Array<VirtualShadowPageMark> marks(allocator);
-    REQUIRE(AppendVirtualShadowCoarseMarks(maps, 0, view, LargePool, marks));
+    REQUIRE(AppendVirtualShadowCoarseMarks(maps, 0, view, marks));
     REQUIRE(marks.Size() == 1);
     CHECK(maps.Maps()[marks[0].map].level == 10);
 }
@@ -172,7 +182,7 @@ TEST(VirtualShadowCoarsePages_KeepsVisibleLocalMaps) {
         REQUIRE(maps.AddLocalLight(1, light, 3.0, 10.0));
         REQUIRE(maps.Finish());
         Array<VirtualShadowPageMark> marks(allocator);
-        REQUIRE(AppendVirtualShadowCoarseMarks(maps, 0, view, LargePool, marks));
+        REQUIRE(AppendVirtualShadowCoarseMarks(maps, 0, view, marks));
         const Span<const VirtualShadowMap> list = maps.Maps();
         bool marked[6] = {};
         for (const VirtualShadowPageMark& mark : marks) {
@@ -225,7 +235,7 @@ TEST(VirtualShadowCoarsePages_SkipsLightsBehindTheCamera) {
     REQUIRE(maps.AddLocalLight(1, light, 3.0, 10.0));
     REQUIRE(maps.Finish());
     Array<VirtualShadowPageMark> marks(allocator);
-    REQUIRE(AppendVirtualShadowCoarseMarks(maps, 0, view, LargePool, marks));
+    REQUIRE(AppendVirtualShadowCoarseMarks(maps, 0, view, marks));
     CHECK(marks.IsEmpty());
 }
 
@@ -240,7 +250,7 @@ TEST(VirtualShadowCoarsePages_ReportsFailedAllocation) {
     test::NFailAllocator failing(allocator);
     Array<VirtualShadowPageMark> marks(failing);
     failing.FailOnAttempt(1);
-    const auto added = AppendVirtualShadowCoarseMarks(maps, 0, view, LargePool, marks);
+    const auto added = AppendVirtualShadowCoarseMarks(maps, 0, view, marks);
     REQUIRE(!added);
     CHECK(added.Error() == ErrorCode::OutOfMemory);
 }

@@ -1,5 +1,7 @@
 #include <Renderer/InstanceCullingGpu.h>
 
+#include "SlottedComputeGpu.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
 #include <Graphics/PipelineState.h>
@@ -20,11 +22,11 @@ TraceScopeName InstanceListSelectPassName("Renderer.InstanceListSelect");
 TraceScopeName InstanceListWritePassName("Renderer.InstanceListWrite");
 TraceScopeName IndirectArgsBuildPassName("Renderer.IndirectArgsBuild");
 // 한 dispatch가 묶는 읽기 버퍼 view 수 상한(파이프라인 이름 slot)이다.
-constexpr uint32 MaxCullingReads = 4;
+constexpr uint32 MaxCullingReads = SlottedComputePipeline::MaxReads;
 
 // CS 하나의 dispatch다(pass 람다가 값으로 잡는다).
 struct CullingDispatch {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     GraphBufferView reads[MaxCullingReads];
     uint32 readCount = 0;
     GraphBufferView write;
@@ -39,21 +41,20 @@ struct CullingDispatch {
 
 void ExecuteCulling(GraphPassContext& pass, const CullingDispatch& dispatch) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(dispatch.pipeline);
+    commands.SetPipeline(dispatch.pipeline.pipeline);
     for (uint32 index = 0; index < dispatch.readCount; ++index) {
-        commands.SetBufferView(index, pass.View(dispatch.reads[index]));
+        commands.SetBufferView(dispatch.pipeline.reads[index], pass.View(dispatch.reads[index]));
     }
 
-    commands.SetWritableBufferView(0, pass.View(dispatch.write));
+    commands.SetWritableBufferView(dispatch.pipeline.writes[0], pass.View(dispatch.write));
     if (dispatch.hasTexture) {
         commands.SetTexture(graphics::ShaderStage::Compute, dispatch.textureSlot,
                             pass.View(dispatch.texture));
     }
 
     const Result<void> set =
-        dispatch.cull
-            ? commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.cullConstants))
-            : commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.listConstants));
+        dispatch.cull ? SetSlottedConstants(commands, dispatch.pipeline, dispatch.cullConstants)
+                      : SetSlottedConstants(commands, dispatch.pipeline, dispatch.listConstants);
     if (!set) {
         Log::Error(LogRenderer, "Renderer instance culling constants could not be set; the "
                                 "dispatch is skipped");
@@ -81,37 +82,13 @@ Result<void> AddCullingDispatch(RenderGraph& graph, TraceScopeName& name,
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-Result<graphics::PipelineHandle> CreateCullingPipeline(ShaderSet& shaders, PipelineCache& cache,
-                                                       const shader::ShaderTypeName& type,
-                                                       uint32 constantBytes,
-                                                       Span<const char* const> reads,
-                                                       const char* write) noexcept {
-    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, 0);
-    if (!entry) {
-        Log::Error(LogRenderer,
-                   "Renderer instance culling shader {Type} is missing from the engine shader "
-                   "set: {Error}",
-                   type.name, ErrorCodeName(entry.Error()));
-        return Result<graphics::PipelineHandle>::Failure(entry.Error());
-    }
-
-    ComputePipelineRequest request;
-    request.set = &shaders;
-    request.computeEntry = entry.Value();
-    request.state.drawConstantBytes = constantBytes;
-    for (usize index = 0; index < reads.Size(); ++index) {
-        request.state.bindings.bufferViews[index] = reads[index];
-    }
-
-    request.state.bindings.writableBuffers[0] = write;
-    auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline) {
-        Log::Error(LogRenderer,
-                   "Renderer instance culling pipeline {Type} could not be created: {Error}",
-                   type.name, ErrorCodeName(pipeline.Error()));
-    }
-
-    return pipeline;
+Result<SlottedComputePipeline> OpenCulling(ShaderSet& shaders, PipelineCache& cache,
+                                           const shader::ShaderTypeName& type, usize constantBytes,
+                                           Span<const char* const> reads,
+                                           const char* write) noexcept {
+    return OpenSlottedCompute(shaders, cache,
+                              {type, 0, constantBytes, reads, Span<const char* const>(&write, 1)},
+                              "instance culling");
 }
 
 } // namespace
@@ -212,18 +189,14 @@ Result<void> PrepareInstanceCullingPipelines(ShaderSet& shaders, PipelineCache& 
                                       InstanceListSelectionName, InstanceListPrefixName};
     const char* const argsReads[] = {IndirectArgsTemplatesName, IndirectArgsSelectionName,
                                      IndirectArgsPrefixName};
-    auto cull =
-        CreateCullingPipeline(shaders, cache, InstanceOcclusionCullComputeType,
-                              sizeof(InstanceCullConstants), cullReads, InstanceCullFlagsName);
-    auto select =
-        CreateCullingPipeline(shaders, cache, InstanceListSelectComputeType,
+    auto cull = OpenCulling(shaders, cache, InstanceOcclusionCullComputeType,
+                            sizeof(InstanceCullConstants), cullReads, InstanceCullFlagsName);
+    auto select = OpenCulling(shaders, cache, InstanceListSelectComputeType,
                               sizeof(InstanceListConstants), selectReads, InstanceListSelectedName);
-    auto write =
-        CreateCullingPipeline(shaders, cache, InstanceListWriteComputeType,
-                              sizeof(InstanceListConstants), writeReads, InstanceListOutputName);
-    auto args =
-        CreateCullingPipeline(shaders, cache, IndirectArgsBuildComputeType,
-                              sizeof(InstanceListConstants), argsReads, IndirectArgsOutputName);
+    auto write = OpenCulling(shaders, cache, InstanceListWriteComputeType,
+                             sizeof(InstanceListConstants), writeReads, InstanceListOutputName);
+    auto args = OpenCulling(shaders, cache, IndirectArgsBuildComputeType,
+                            sizeof(InstanceListConstants), argsReads, IndirectArgsOutputName);
     if (!cull || !select || !write || !args) {
         return Result<void>::Failure(!cull     ? cull.Error()
                                      : !select ? select.Error()

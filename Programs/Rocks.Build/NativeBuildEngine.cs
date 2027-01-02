@@ -93,16 +93,9 @@ public sealed class NativeBuildEngine
         Phase("action-graph");
         // 묶음 파일을 쓴다(Docs/Design/UnityBuildPch.ko.md 6.3절 — 출력 잠금 아래, 구성이 같으면 다시 쓰지 않는다). compile action의
         // 입력이므로 첫 InputSnapshot 전에 있어야 한다.
-        foreach (UnityBatch batch in plan.UnityBatches)
-        {
-            AtomicFile.WriteIfChanged(batch.File, new System.Text.UTF8Encoding(false).GetBytes(batch.Content));
-        }
-
+        PlannedFile.Write([.. plan.UnityBatches.Select(batch => new PlannedFile(batch.File, batch.Content))]);
         // 정의 헤더와 PCH stub 소스도 action의 입력이다(8.2·8.5절).
-        foreach (PlannedFile file in plan.GeneratedFiles)
-        {
-            AtomicFile.WriteIfChanged(file.Path, new System.Text.UTF8Encoding(false).GetBytes(file.Content));
-        }
+        PlannedFile.Write(plan.GeneratedFiles);
 
         string compilationDatabase = CompilationDatabase.Write(request.OutputDirectory, request.RootDirectory, plan);
         Phase("plan-files");

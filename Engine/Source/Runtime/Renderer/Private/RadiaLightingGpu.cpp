@@ -59,27 +59,6 @@ graphics::TextureDesc RadiaLightingTextureDesc(uint32 width, uint32 height) noex
     return desc;
 }
 
-graphics::PipelineBindingNames RadiaMoveNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaMovePagesName;
-    names.bufferViews[1] = RadiaMoveTilesName;
-    names.bufferViews[2] = RadiaPreviousPagesName;
-    names.writableTextures[0] = RadiaMovedLightingName;
-    names.writableTextures[1] = RadiaMovedIndirectName;
-    return names;
-}
-
-graphics::PipelineBindingNames RadiaPlaceNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaMovePagesName;
-    names.bufferViews[1] = RadiaMoveTilesName;
-    names.writableTextures[0] = RadiaDirectTargetName;
-    names.writableTextures[1] = RadiaIndirectTargetName;
-    names.writableTextures[2] = RadiaFinalTargetName;
-    names.writableBuffers[3] = RadiaPageUpdatesName;
-    return names;
-}
-
 constexpr uint32 PackRadiaPair(uint32 x, uint32 y) noexcept {
     return x | (y << 16u);
 }
@@ -259,14 +238,13 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
     RadiaLightingShaders opened;
     Result<void> result = Result<void>::Success();
     const auto open = [&](const shader::ShaderTypeName& type,
-                          const shader::ShaderParameterLayout& layout,
-                          const graphics::PipelineBindingNames& names, PostShaderPass& pass,
+                          const shader::ShaderParameterLayout& layout, PostShaderPass& pass,
                           uint32 permutation = 0) noexcept {
         if (!result) {
             return;
         }
 
-        auto made = post_pass::OpenPass(allocator, shaders, type, permutation, layout, names);
+        auto made = post_pass::OpenPass(allocator, shaders, type, permutation, layout);
         if (!made) {
             result = Result<void>::Failure(made.Error());
             return;
@@ -275,75 +253,59 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
         pass = Move(made.Value());
     };
     // 광선을 추적하는 CS는 없어도 된다.
-    const auto openRays =
-        [&](const shader::ShaderTypeName& type, const shader::ShaderParameterLayout& layout,
-            const graphics::PipelineBindingNames& names, PostShaderPass& pass) noexcept {
-            // 앞에서 난 오류는 그대로 둔다.
-            if (!result) {
-                return;
-            }
+    const auto openRays = [&](const shader::ShaderTypeName& type,
+                              const shader::ShaderParameterLayout& layout,
+                              PostShaderPass& pass) noexcept {
+        // 앞에서 난 오류는 그대로 둔다.
+        if (!result) {
+            return;
+        }
 
-            PostShaderPass rays;
-            open(type, layout, names, rays);
-            if (result && shaders.EntryFeaturesSupported(rays.entry)) {
-                pass = Move(rays);
-            }
+        PostShaderPass rays;
+        open(type, layout, rays);
+        if (result && shaders.EntryFeaturesSupported(rays.entry)) {
+            pass = Move(rays);
+        }
 
-            result = radia_trace::IgnoreMissingRayPass(result);
-        };
+        result = radia_trace::IgnoreMissingRayPass(result);
+    };
     open(RadiaLightingMoveComputeType,
-         shader::ShaderParameterLayoutOf<RadiaLightingMoveParameters>(), RadiaMoveNames(),
-         opened.move);
+         shader::ShaderParameterLayoutOf<RadiaLightingMoveParameters>(), opened.move);
     open(RadiaLightingPlaceComputeType,
-         shader::ShaderParameterLayoutOf<RadiaLightingPlaceParameters>(), RadiaPlaceNames(),
-         opened.place);
+         shader::ShaderParameterLayoutOf<RadiaLightingPlaceParameters>(), opened.place);
     const auto& select = shader::ShaderParameterLayoutOf<RadiaLightingSelectParameters>();
-    open(RadiaLightingHistogramComputeType, select, radia_lighting::SelectNames(),
-         opened.histogram);
-    open(RadiaLightingBucketComputeType, select, radia_lighting::SelectNames(), opened.bucket);
-    open(RadiaLightingTilesComputeType, select, radia_lighting::SelectNames(), opened.tiles);
+    open(RadiaLightingHistogramComputeType, select, opened.histogram);
+    open(RadiaLightingBucketComputeType, select, opened.bucket);
+    open(RadiaLightingTilesComputeType, select, opened.tiles);
     open(RadiaLightingArgumentsComputeType,
-         shader::ShaderParameterLayoutOf<RadiaLightingArgumentsParameters>(),
-         radia_lighting::ArgumentsNames(), opened.arguments);
+         shader::ShaderParameterLayoutOf<RadiaLightingArgumentsParameters>(), opened.arguments);
     const auto& lighting = shader::ShaderParameterLayoutOf<RadiaLightingParameters>();
-    open(RadiaTileLightsComputeType, lighting, radia_lighting::LightingNames(), opened.tileLights);
-    open(RadiaLightShadowComputeType, lighting, radia_lighting::LightingNames(), opened.shadow);
+    open(RadiaTileLightsComputeType, lighting, opened.tileLights);
+    open(RadiaLightShadowComputeType, lighting, opened.shadow);
     // 메시 거리장 퍼뮤테이션(RadiaMeshShadowsDimension)은 1번이다.
-    open(RadiaLightShadowComputeType, lighting, radia_lighting::MeshShadowNames(),
-         opened.meshShadow, 1);
-    openRays(RadiaLightRayShadowComputeType, lighting, radia_lighting::LightingNames(),
-             opened.rayShadow);
+    open(RadiaLightShadowComputeType, lighting, opened.meshShadow, 1);
+    openRays(RadiaLightRayShadowComputeType, lighting, opened.rayShadow);
     const auto& shadowGrid = shader::ShaderParameterLayoutOf<RadiaShadowGridParameters>();
-    open(RadiaShadowObjectsComputeType, shadowGrid, radia_lighting::ShadowGridNames(),
-         opened.shadowObjects);
-    open(RadiaShadowTilesComputeType, shadowGrid, radia_lighting::ShadowGridNames(),
-         opened.shadowTiles);
-    open(RadiaShadowOffsetsComputeType, shadowGrid, radia_lighting::ShadowGridNames(),
-         opened.shadowOffsets);
-    open(RadiaDirectLightingComputeType, lighting, radia_lighting::LightingNames(), opened.direct);
+    open(RadiaShadowObjectsComputeType, shadowGrid, opened.shadowObjects);
+    open(RadiaShadowTilesComputeType, shadowGrid, opened.shadowTiles);
+    open(RadiaShadowOffsetsComputeType, shadowGrid, opened.shadowOffsets);
+    open(RadiaDirectLightingComputeType, lighting, opened.direct);
     const auto& radiosity = shader::ShaderParameterLayoutOf<RadiaRadiosityParameters>();
-    open(RadiaRadiosityTilesComputeType, radiosity, radia_lighting::RadiosityNames(),
-         opened.radiosityTiles);
-    open(RadiaRadiosityTraceComputeType, radiosity, radia_lighting::RadiosityNames(),
-         opened.radiosityTrace);
-    openRays(RadiaRadiosityRayTraceComputeType, radiosity, radia_lighting::RadiosityNames(),
-             opened.radiosityRayTrace);
-    open(RadiaRadiosityFilterComputeType, radiosity, radia_lighting::RadiosityNames(),
-         opened.radiosityFilter);
-    open(RadiaRadiosityProbesComputeType, radiosity, radia_lighting::RadiosityNames(),
-         opened.radiosityProbes);
-    open(RadiaRadiosityIntegrateComputeType, radiosity, radia_lighting::RadiosityNames(),
-         opened.radiosityIntegrate);
+    open(RadiaRadiosityTilesComputeType, radiosity, opened.radiosityTiles);
+    open(RadiaRadiosityTraceComputeType, radiosity, opened.radiosityTrace);
+    openRays(RadiaRadiosityRayTraceComputeType, radiosity, opened.radiosityRayTrace);
+    open(RadiaRadiosityFilterComputeType, radiosity, opened.radiosityFilter);
+    open(RadiaRadiosityProbesComputeType, radiosity, opened.radiosityProbes);
+    open(RadiaRadiosityIntegrateComputeType, radiosity, opened.radiosityIntegrate);
     const auto& combine = shader::ShaderParameterLayoutOf<RadiaLightingCombineParameters>();
     // 새 간접광을 옮기는 퍼뮤테이션(RadiaStoreIndirectDimension)은 1번이다.
-    open(RadiaLightingCombineComputeType, combine, radia_lighting::CombineNames(),
-         opened.storeIndirect, 1);
+    open(RadiaLightingCombineComputeType, combine, opened.storeIndirect, 1);
     if (result) {
         result = radia_lighting::BuildSlotMaps(shaders, slots, opened);
     }
 
     // 마지막이다. IsOpen이 이것을 본다.
-    open(RadiaLightingCombineComputeType, combine, radia_lighting::CombineNames(), opened.combine);
+    open(RadiaLightingCombineComputeType, combine, opened.combine);
     if (result) {
         out = Move(opened);
     }
@@ -591,10 +553,9 @@ Result<void> RadiaLightingGpu::RecordMove(const SceneGpuFrame& frame,
 
     if (auto added = engine_compute::AddDispatch(
             frame.graph, frame.cache, frame.shaders, shaders_.move.entry, *shaders_.move.map,
-            RadiaMoveNames(), parameters,
+            parameters,
             MoveConstants(tables.Value().tileCount, entry->size, entry->diffuseColorBoost),
-            GraphTextureView{}, WrapGroupCount(tables.Value().tileCount),
-            RadiaLightingMovePassName);
+            WrapGroupCount(tables.Value().tileCount), RadiaLightingMovePassName);
         !added) {
         return added;
     }
@@ -637,9 +598,8 @@ Result<void> RadiaLightingGpu::RecordPlace(const SceneGpuFrame& frame,
 
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.place.entry, *shaders_.place.map,
-        RadiaPlaceNames(), parameters,
-        MoveConstants(entry->moveTileCount, entry->size, entry->diffuseColorBoost),
-        GraphTextureView{}, WrapGroupCount(entry->moveTileCount), RadiaLightingPlacePassName);
+        parameters, MoveConstants(entry->moveTileCount, entry->size, entry->diffuseColorBoost),
+        WrapGroupCount(entry->moveTileCount), RadiaLightingPlacePassName);
 }
 
 Result<void> RadiaLightingGpu::RecordLighting(const SceneGpuFrame& frame,

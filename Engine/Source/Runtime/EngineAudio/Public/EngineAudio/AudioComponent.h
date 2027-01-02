@@ -398,6 +398,15 @@ public:
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "AdjustVolume")
     Result<void> ScriptAdjustVolume(float seconds, float level, AudioFadeCurve curve) noexcept;
 
+    // 이 컴포넌트의 설정(감쇠·분류·동시 발음·필터·모듈레이션 등)으로 만든 재생 선택이다. 볼륨과
+    // 피치, 일시정지, 이번 Play에만 쓰는 send는 들어 있지 않다.
+    PlayOptions MakePlayOptions() const noexcept;
+    // 이 컴포넌트의 자리에서 다른 소리를 하나 낸다. 컴포넌트의 재생과 따로여서 Stop이나 알림에 들지
+    // 않고, 컴포넌트가 해제되면 끝난다. 오류: 등록 전이거나 World 오디오가 없으면 NotReady, 그 밖은
+    // AudioWorldSubsystem::PlayAttached와 같다.
+    // 예: audio.PlayHere(voice, audio.MakePlayOptions()).
+    Result<PlaybackHandle> PlayHere(const SoundSourceRef& sound, PlayOptions options) noexcept;
+
     PlaybackHandle Playback() const noexcept {
         return playback_;
     }

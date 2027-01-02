@@ -18,16 +18,6 @@ TraceScopeName RayHitCountPassName("Renderer.RayHitCount");
 TraceScopeName RayHitPlacePassName("Renderer.RayHitPlace");
 TraceScopeName RayHitListPassName("Renderer.RayHitList");
 
-graphics::PipelineBindingNames RayHitGatherNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RayGeometriesName;
-    names.bufferViews[1] = RayHitsName;
-    names.writableBuffers[0] = RayHitListsOutputName;
-    names.writableBuffers[1] = RaySurfacesOutputName;
-    names.writableBuffers[2] = RayHitArgumentsOutputName;
-    return names;
-}
-
 // raw 버퍼와 그 쓰기·읽기 view다.
 struct RawBuffer {
     GraphBuffer buffer;
@@ -89,8 +79,7 @@ Result<void> OpenRayHitGather(Allocator& allocator, ShaderSet& shaders,
                              {RayHitListComputeType, opened.list}};
     for (const Entry& entry : entries) {
         auto pass = post_pass::OpenPass(allocator, shaders, entry.type, 0,
-                                        shader::ShaderParameterLayoutOf<RayHitGatherParameters>(),
-                                        RayHitGatherNames());
+                                        shader::ShaderParameterLayoutOf<RayHitGatherParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -166,9 +155,8 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
     const auto add = [&](const PostShaderPass& pass, uint32 threads, TraceScopeName& name,
                          const engine_compute::IndirectGroups& indirect) noexcept {
         return engine_compute::AddDispatch(
-            graph, cache, shaders, pass.entry, *pass.map, RayHitGatherNames(), parameters,
-            constants, GraphTextureView{}, WrapGroupCount(GroupsFor(threads, RayHitGroupSize)),
-            name, indirect);
+            graph, cache, shaders, pass.entry, *pass.map, parameters, constants,
+            WrapGroupCount(GroupsFor(threads, RayHitGroupSize)), name, indirect);
     };
     auto added = add(opened.count, inputs.rayCount, RayHitCountPassName, rays);
     if (added && inputs.binCount != 0) {

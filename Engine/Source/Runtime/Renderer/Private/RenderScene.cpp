@@ -15,6 +15,7 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/SplineMeshValues.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 #include "RenderSceneItems.h"
 #include "SectionMaterialSummary.h"
@@ -620,6 +621,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
                                                RenderMeshTable& meshes,
                                                RenderMaterialTable& materials,
                                                uint64 frame) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.InstanceChanges");
     if (frame <= lastFrame_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

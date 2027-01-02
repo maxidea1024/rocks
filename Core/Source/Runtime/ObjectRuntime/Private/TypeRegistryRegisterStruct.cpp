@@ -30,9 +30,9 @@ using detail::ValidateFieldList;
 
 // 클래스·struct가 받는 TypeFlags 비트다. 그 밖의 비트(클래스의 Atomic, struct의 Abstract·
 // WorldOnly 포함)는 InvalidArgument다.
-constexpr uint32 KnownStructFlags = static_cast<uint32>(TypeFlags::Atomic) |
-                                    static_cast<uint32>(TypeFlags::PropertyBag) |
-                                    static_cast<uint32>(TypeFlags::Script);
+constexpr uint32 KnownStructFlags =
+    static_cast<uint32>(TypeFlags::Atomic) | static_cast<uint32>(TypeFlags::NetInput) |
+    static_cast<uint32>(TypeFlags::PropertyBag) | static_cast<uint32>(TypeFlags::Script);
 
 // struct 함수표에서 필드 ID의 valueNativeType(key면 keyNativeType)을 찾는다.
 const void* StructThunkType(const void* context, Guid fieldId, bool key) noexcept {
@@ -395,7 +395,10 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
 
     detail::EditorMetaBlockLayout typeEditorBlock = typeEditorChecked.Value();
     // 복제 값 지정자 블록(Docs/Design/GameNetworking 6.16절 — 멤버)이다.
-    auto netChecked = detail::ValidateFieldNetMetas(schema.fields, true);
+    auto netChecked =
+        detail::ValidateFieldNetMetas(schema.fields, HasFlag(schema.flags, TypeFlags::NetInput)
+                                                         ? detail::NetMetaPlace::InputMember
+                                                         : detail::NetMetaPlace::StructMember);
     if (!netChecked) {
         return Result<TypeRegistrationToken>::Failure(netChecked.Error());
     }
@@ -455,8 +458,9 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
 
         // 리플렉션 base struct(리플렉션 B9k — Docs/Design/ReflectionExtensions.ko.md 12절)는 등록된
         // struct이고, 파생 스키마가 base 필드를 같은 안정 ID·표현으로 펼쳐 담아야 한다(클래스와
-        // 같다 — 형질·깊이는 펼친 필드로 계산되므로 상속 필드까지 들어간다). Atomic은 base에서
-        // 상속되고 끌 수 없다. base 레코드는 의존으로 붙잡는다(base Unregister는 Busy).
+        // 같다 — 형질·깊이는 펼친 필드로 계산되므로 상속 필드까지 들어간다). Atomic과
+        // NetInput은 base에서 상속되고 끌 수 없다. base 레코드는 의존으로 붙잡는다(base
+        // Unregister는 Busy).
         if (schema.baseType != TypeId{}) {
             base = FindVisibleLocked(schema.baseType);
             if (!base) {
@@ -469,8 +473,9 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
                     base->kind != TypeKind::Struct ? ErrorCode::TypeMismatch : ErrorCode::Overflow);
             }
 
-            if (HasFlag(base->schema.flags, TypeFlags::Atomic) &&
-                !HasFlag(schema.flags, TypeFlags::Atomic)) {
+            constexpr uint32 Inherited =
+                static_cast<uint32>(TypeFlags::Atomic) | static_cast<uint32>(TypeFlags::NetInput);
+            if ((base->schema.flags & Inherited & ~schema.flags) != 0) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
             }
 

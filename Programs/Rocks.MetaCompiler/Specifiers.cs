@@ -74,6 +74,9 @@ internal sealed record StructSpec(uint Version, string Binds, bool Atomic, strin
     // 타입 편집 메타데이터(표시 문자열만 — EditorMetadata 2.9절)다.
     public TypeEditorSpec Editor { get; init; } = TypeEditorSpec.None;
 
+    // 클라이언트가 tick마다 보내는 입력이다(Docs/Design/GameNetworking 9.19절).
+    public bool NetInput { get; init; }
+
     // 설정 struct 지정자 Settings(Branch="…", Section="…")다(Docs/Design/ConfigSystem.ko.md 7절). 둘 다 비어 있으면 설정 struct가 아니다.
     // 생성 GeneratedType이 SettingsSchema(Meta/SettingsSchema.h)를 더 낸다.
     public string SettingsBranch { get; init; } = "";
@@ -370,7 +373,7 @@ internal static class Specifiers
 
     public static StructSpec Struct(string text, string symbol)
     {
-        const string hint = "ROCKS_STRUCT takes Version=N (an unsigned decimal integer), Atomic (no value), Name=\"<type tool name>\" and, in CoreTypeBindings only, Binds=\"<C++ type>\"; CLASS specifiers such as Abstract or WorldOnly do not apply to structs.";
+        const string hint = "ROCKS_STRUCT takes Version=N (an unsigned decimal integer), Atomic (no value), NetInput (no value), Name=\"<type tool name>\" and, in CoreTypeBindings only, Binds=\"<C++ type>\"; CLASS specifiers such as Abstract or WorldOnly do not apply to structs.";
         Dictionary<string, Value?> values;
         try
         {
@@ -383,7 +386,7 @@ internal static class Specifiers
 
         foreach ((string key, Value? value) in values)
         {
-            bool flag = key is "Atomic" or "ScriptType" or "NotScriptType";
+            bool flag = key is "Atomic" or "NetInput" or "ScriptType" or "NotScriptType";
             bool number = key is "Version";
             bool label = key is "Binds" or "Name" or "DisplayName" or "Category" or "Help";
             bool group = key is "Settings";
@@ -404,6 +407,7 @@ internal static class Specifiers
         (string branch, string section) = values.GetValueOrDefault("Settings")?.Group is { } settings ? SettingsGroup(settings, symbol) : ("", "");
         return new(values.GetValueOrDefault("Version")?.Number ?? 1, binds, values.ContainsKey("Atomic"), TypeName(values, symbol))
         {
+            NetInput = values.ContainsKey("NetInput"),
             SettingsBranch = branch,
             SettingsSection = section,
             Script = ScriptType(values, symbol, classes: false),

@@ -49,7 +49,7 @@ public:
     PolyteTessellateGpu(const PolyteTessellateGpu&) = delete;
     PolyteTessellateGpu& operator=(const PolyteTessellateGpu&) = delete;
 
-    // 엔진 셰이더에서 CS 여섯을 연다. 오류: 집합에 없으면 NotFound, 할당 실패.
+    // 엔진 셰이더에서 CS 여덟을 연다. 오류: 집합에 없으면 NotFound, 할당 실패.
     Result<void> Open(ShaderSet& shaders) noexcept;
 
     bool IsOpen() const noexcept {
@@ -67,14 +67,22 @@ public:
                                                      const PolyteSettings& settings,
                                                      const PolyteTessellateInputs& inputs) noexcept;
 
+    // pieces가 나눈 patch를 hzb에 견주어 가려진 몫과 픽셀을 덮지 않는 몫을 culling의 카운터에
+    // 더한다. hzb는 pieces를 나눈 view의 이번 프레임 피라미드다. PolyteSettings::dicingStatistics로
+    // 나눈 것이 아니면 아무것도 하지 않는다. 그리는 목록은 바꾸지 않는다.
+    Result<void> AddStatistics(const SceneGpuFrame& frame, const PolyteTessellationOutput& pieces,
+                               GraphTextureView hzb) const noexcept;
+
 private:
     struct Shaders {
         PostShaderPass clusters;
         PostShaderPass arguments;
         PostShaderPass triangles;
         PostShaderPass split;
+        PostShaderPass refitRows;
         PostShaderPass rows;
         PostShaderPass list;
+        PostShaderPass statistics;
     };
 
     Allocator* allocator_;

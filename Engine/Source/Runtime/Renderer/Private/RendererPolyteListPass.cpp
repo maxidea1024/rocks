@@ -306,15 +306,17 @@ Result<void> RendererGpu::AssignPolyteListColumns(graphics::Device& device, Poly
     return Result<void>::Success();
 }
 
-Result<void> RendererGpu::RecordPolyteListBins(
-    const SceneGpuFrame& frame, const PolyteListBins& list, const graphics::PipelineDesc& state,
-    GraphPassAccesses& accesses, Array<ImportedTexture>& importedTextures,
-    Array<GraphTexture>& declared, Span<const polyte_bins::Draw>& out) noexcept {
+Result<void>
+RendererGpu::RecordPolyteListBins(const SceneGpuFrame& frame, const PolyteListBins& list,
+                                  const graphics::PipelineDesc& state, GraphPassAccesses& accesses,
+                                  ImportedTextures& importedTextures, DeclaredTextures& declared,
+                                  Span<const polyte_bins::Draw>& out) noexcept {
     auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(list.bins.Size());
     if (!draws) {
         return Result<void>::Failure(draws.Error());
     }
 
+    const auto registered = frame.cache.AddState(state);
     usize count = 0;
     for (const PolyteShadingBin& bin : list.bins) {
         const uint32 column = list.binColumns[bin.number];
@@ -323,8 +325,8 @@ Result<void> RendererGpu::RecordPolyteListBins(
         polyte_bins::Draw& draw = draws.Value()[count];
         if (material != nullptr &&
             RecordPolyteBinDraw(frame, bin, *material,
-                                PolyteListShadersOf(list.pass, *material->polyte), state, accesses,
-                                importedTextures, declared, draw)) {
+                                PolyteListShadersOf(list.pass, *material->polyte), registered,
+                                accesses, importedTextures, declared, draw)) {
             polyte_bins::UseListRow(draw, list.lists->RowOf(list.listView, column));
             draw.displaced =
                 list.pass != PolyteListPass::RadiaCard && IsPolyteDisplaced(bin.key.material);
@@ -343,7 +345,7 @@ Result<void> RendererGpu::RecordPolyteListBins(
 Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
                                             const PolyteListPassInputs& inputs,
                                             GraphPassAccesses& accesses,
-                                            Array<ImportedTexture>& importedTextures) noexcept {
+                                            ImportedTextures& importedTextures) noexcept {
     const PolyteListOutput& lists = inputs.plan->lists;
     if (lists.IsEmpty() || inputs.tiles.IsEmpty()) {
         return Result<void>::Success();
@@ -375,7 +377,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
 
     GraphicsPipelineRequest request;
     request.set = &frame.shaders;
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     bool drawsMaterials = false;
     for (usize index = 0; index < inputs.tiles.Size(); ++index) {
         const PolyteListTile& tile = inputs.tiles[index];

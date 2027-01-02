@@ -177,7 +177,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | VCT 복셀화 | chunk마다 page와 겹치는지 보고 겹친 구간만 넣는다. 다시 그릴 영역도 바뀐 chunk의 상자만 표시한다(`VoxelGroupTracker`) |
 | path tracing | 인스턴스마다 TLAS 항목 하나. BLAS는 공유 |
 | 거리장(`DistanceFieldScene`), Radia(`RadiaScene`) | 인스턴스마다 물체 하나(UE와 같다). 번호를 (행, 자리)로 찾는다(`SceneInstanceMap`). `affectDistanceFieldLighting`이 꺼진 묶음(grass 기본)은 넣지 않는다 |
-| Polyte 인스턴스 cull(`PolyteInstanceCull`) | 그릴 인스턴스마다 후보 하나다. 정점 셰이더로 버리는 길이 없으므로 이 셰이더가 `InstanceInDrawDistance`를 부른다. candidate 행 번호는 24 bit다(16 Mi). 그래서 묶음 전체의 GPU 행도 그 안이어야 한다(`render.gpu_scene.max_instances` 2 Mi라 지금은 남는다) |
+| Polyte 인스턴스 cull(`PolyteInstanceCull`) | 그릴 인스턴스마다 후보 하나다(가상 그림자는 이어진 인스턴스의 구간, VirtualShadows 14.9절). 정점 셰이더로 버리는 길이 없으므로 이 셰이더가 `InstanceInDrawDistance`를 부른다. candidate 행 번호는 24 bit다(16 Mi). 그래서 묶음 전체의 GPU 행도 그 안이어야 한다(`render.gpu_scene.max_instances` 2 Mi라 지금은 남는다) |
 | Polyte 행 나누기(`SplitPolyteRows`, `PolyteViewRows`) | 장면 행을 Polyte로 그릴 수 있는지만 `PolyteRowSource::Draws`가 정한다. GPU 행은 `DrawRows`가 고른 인스턴스마다 넣는다. velocity 표시는 행이 아니라 자리마다다(`MovingMask`) |
 | Polyte section 테이블(`PolyteSectionTable`) | 장면 행마다 section 구간 하나를 만들고 GPU 행의 `WorldOffset.w`가 가리킨다. 묶음의 모든 자리가 같은 구간을 나눈다. 자리마다 `WorldOffset.w`에 같은 값을 쓰고, 늘린 자리와 다시 준 자리에도 쓴다 |
 | `WorldOffset.x`·`.y`·`.z` | 자리마다 자기 값이다. 묶음 원점 하나를 나누지 않는다 |

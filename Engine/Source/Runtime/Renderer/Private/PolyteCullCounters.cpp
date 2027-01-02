@@ -38,6 +38,17 @@ PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept {
     counters.hiddenInstances = read(layout::PolyteStateHiddenInstances);
     counters.hiddenNodes = read(layout::PolyteStateHiddenNodes);
     counters.hiddenClusters = read(layout::PolyteStateHiddenClusters);
+    counters.dicingLost = read(layout::PolyteStateDicingLost);
+    counters.dicedTriangles = read(layout::PolyteStateDicedTriangles);
+    counters.hiddenPatches = read(layout::PolyteStateHiddenPatches);
+    counters.hiddenMicroTriangles = read(layout::PolyteStateHiddenMicroTriangles);
+    counters.emptyMicroTriangles = read(layout::PolyteStateEmptyMicroTriangles);
+    counters.flatMicroTriangles = read(layout::PolyteStateFlatMicroTriangles);
+    static_assert(sizeof(counters.patchSizes) == layout::PolytePatchSizeCount * sizeof(uint32));
+    for (uint32 size = 0; size < layout::PolytePatchSizeCount; ++size) {
+        counters.patchSizes[size] = read(layout::PolyteStatePatchSizes + size);
+    }
+
     return counters;
 }
 
@@ -53,11 +64,11 @@ PolyteCullGrowth GrowPolyteCullCapacity(const PolyteCullCapacity& capacity,
                                              settings.maxVisibleClusters, out.overflow);
     out.capacity.material = GrownListCapacity(capacity.material, counters.materialClusters,
                                               settings.maxMaterialClusters, out.overflow);
-    out.capacity.patches = GrownListCapacity(capacity.patches, counters.patches,
-                                             settings.maxPatches, out.dicingOverflow);
-    out.capacity.microTriangles =
-        GrownListCapacity(capacity.microTriangles, counters.microTriangles,
-                          settings.maxMicroTriangles, out.dicingOverflow);
+    // 센 수는 몇 프레임 늦게 온다. 지형이 처음 보이는 프레임에 이 목록이 작으면 그동안 땅이
+    // 빠지므로, 자라기를 기다리지 않는다(UE도 상한의 크기로 만든다).
+    out.capacity.patches = math::Max(settings.maxPatches, 1u);
+    out.capacity.microTriangles = math::Max(settings.maxMicroTriangles, 1u);
+    out.dicingOverflow = counters.dicingLost != 0;
     return out;
 }
 

@@ -58,6 +58,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteViewPrimary = 8u;
 // 인스턴스 후보와 보류한 인스턴스: GPU Scene 행 | 플래그, view 번호다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteCandidateWords = 2u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteRowMask = 0xFFFFFFu;
+// 행이 차지하는 아래 bit다. 위는 플래그다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteRowBits = 24u;
 // 화면 밖과 가림을 보지 않는다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteAlwaysVisible = 1u << 31u;
 // velocity를 쓴다. culling은 보지 않고 보이는 목록까지 그대로 넘긴다.
@@ -75,9 +77,13 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteOffsetByDistance = 1u << 26u;
 // 그림자를 그린다. 섹션 상태의 PolyteSectionNoShadow가 선 섹션을 뺀다(PolyteDrawCluster.rsh).
 // 보이는 목록까지 그대로 넘긴다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsShadow = 1u << 25u;
-// 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은
-// 단계)다. 맵마다 view가 mip의 수만큼 이어져 있다.
-ROCKS_POLYTE_CULL_CONSTANT PolyteMapCandidateWords = 3u;
+// 보이는 목록에만 있다: 변위가 모두 사라지고 WPO도 꺼진 cluster라 제자리의 삼각형을 고정 기능으로
+// 그린다(5.7.4절, 9.4.2절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsFlat = 1u << 24u;
+// 가상 그림자의 후보는 인스턴스의 구간이다(InstanceRunLayout.h, Docs/Design/VirtualShadows 14.9절).
+// 구간의 payload는 광원의 첫 view(0–11)와 위의 플래그(12–19)이고, mask는 그릴 맵(지역 광원은 면,
+// 방향광은 단계)이다. 맵마다 view가 mip의 수만큼 이어져 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteMapRunViewBits = 12u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewMapScale = 8u;
 // 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호(0) | 붙임 번호
 // + 1(12) | 플래그다. 붙임은 조립 메시의 부품 하나를 놓은 자리이고(11장), 바탕 메시나 위 단계의
@@ -154,7 +160,20 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateBricks = 23u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenInstances = 24u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenNodes = 25u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenClusters = 26u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 27u;
+// 더 성기게 다시 나눠도 목록에 들지 않아 빠진 변위 patch가 있으면 1이다(9.4.1절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateDicingLost = 27u;
+// render.polyte.dicing_statistics를 켰을 때만 센다(9.4.3절): 본 작은 삼각형, 이번 프레임의 HZB에
+// 가려진 patch와 그 작은 삼각형, 가려지지 않았고 넓이가 있지만 픽셀의 중심을 덮지 않는 작은
+// 삼각형, 가려졌든 아니든 patch 안에서 넓이가 0인 작은 삼각형의 수다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateDicedTriangles = 28u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenPatches = 29u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenMicroTriangles = 30u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateEmptyMicroTriangles = 31u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateFlatMicroTriangles = 32u;
+// 가장 큰 factor가 1, 2, 3–4, 5–8인 patch의 수가 차례로 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStatePatchSizes = 33u;
+ROCKS_POLYTE_CULL_CONSTANT PolytePatchSizeCount = 4u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 37u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -172,7 +191,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift
 ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
                             PolyteItemHardware) == 0u,
                            "the attachment must not reach the item flags");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateHiddenClusters < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStatePatchSizes + PolytePatchSizeCount == PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

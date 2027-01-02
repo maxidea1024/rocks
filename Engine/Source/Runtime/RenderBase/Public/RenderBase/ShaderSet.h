@@ -280,9 +280,14 @@ public:
     const shader::ShaderLibraryEntry* Entry(uint32 entry) const noexcept;
     const shader::ShaderBindingLayout* BindingLayout(uint32 entry) const noexcept;
 
-    // 항목의 런타임 확인 기능(셰이더 타입 요구 기능 — 예: 표본 빈도 shading)이 장치에 모두
-    // 있는가다. 없으면 DeviceShader가 Unsupported이므로 쓰는 쪽이 열 때 먼저 고른다(Renderer 31.9절
-    // — 표본별 PS). 번호가 범위 밖이면 false다.
+    // 이 집합을 연 셰이더 타입 등록부다. 준비된 집합에서만 부른다.
+    const shader::ShaderTypeRegistry& Registry() const noexcept {
+        return *desc_.registry;
+    }
+
+    // 항목의 런타임 확인 기능(셰이더 타입 요구 기능 — 예: 표본 빈도 shading)과 64비트 텍스처가
+    // 장치에 모두 있는가다. 없으면 DeviceShader가 Unsupported이므로 쓰는 쪽이 열 때 먼저
+    // 고른다(Renderer 31.9절 — 표본별 PS). 번호가 범위 밖이면 false다.
     bool EntryFeaturesSupported(uint32 entry) const noexcept;
 
     // 항목의 장치 셰이더다. 처음 부를 때 만든다(스레드 안전 — 장치의 생성 스레드 규칙은 호출자가
@@ -323,7 +328,7 @@ private:
     Result<void> FailWith(ShaderSetProblem problem, const char* detail) noexcept;
     void Settle() noexcept;
     void SetState(ShaderSetState state) noexcept;
-    bool RuntimeFeaturesSupported(uint32 features) const noexcept;
+    bool FeaturesSupported(const EntryState& state) const noexcept;
 
     Allocator& allocator_;
     ShaderSetDesc desc_;

@@ -2848,7 +2848,7 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeVoxelGridDebugCompute() 
 }
 
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeVoxelGridDebugComputeDesc =
-    MakeHeterogeneousVolumeVoxelGridDebugCompute();
+    shader::CreatedOnUse(MakeHeterogeneousVolumeVoxelGridDebugCompute());
 
 // sparse volume texture tile 올리기 형식 퍼뮤테이션 이름이다(SparseVolumeTextureUploadFormat 순서).
 constexpr StringView SparseVolumeTextureUploadFormatNames[] = {
@@ -2930,7 +2930,7 @@ constexpr shader::ShaderTypeDesc MakeSparseVolumeTextureSampleCompute() noexcept
 }
 
 constexpr shader::ShaderTypeDesc SparseVolumeTextureSampleComputeDesc =
-    MakeSparseVolumeTextureSampleCompute();
+    shader::CreatedOnUse(MakeSparseVolumeTextureSampleCompute());
 
 // 장면 거리장 CS 셋(37.5b절 3.4)이다. OpenGL은 r8 image가 없고 거리장을 쓰지 않는다(RDD16).
 bool DistanceFieldShouldCompile(shader::VertexInputTypeId, uint32,
@@ -2964,9 +2964,9 @@ constexpr shader::ShaderTypeDesc DistanceFieldAtlasUploadComputeDesc =
 constexpr shader::ShaderTypeDesc DistanceFieldAtlasCopyComputeDesc =
     MakeDistanceFieldCompute(DistanceFieldAtlasCopyComputeType, DistanceFieldAtlasCopySource,
                              "DistanceFieldAtlasCopyCompute", DistanceFieldAtlasCopyLayouts);
-constexpr shader::ShaderTypeDesc DistanceFieldSampleComputeDesc =
+constexpr shader::ShaderTypeDesc DistanceFieldSampleComputeDesc = shader::CreatedOnUse(
     MakeDistanceFieldCompute(DistanceFieldSampleComputeType, DistanceFieldSampleSource,
-                             "DistanceFieldSampleCompute", DistanceFieldSampleLayouts);
+                             "DistanceFieldSampleCompute", DistanceFieldSampleLayouts));
 
 // 전역 거리장 CS들(37.5c절 3.3)이다. 형식 조건은 장면 거리장과 같다.
 constexpr shader::ShaderParameterLayout GlobalDistanceFieldObjectsLayouts[] = {
@@ -3042,9 +3042,9 @@ constexpr shader::ShaderTypeDesc GlobalDistanceFieldMipPropagateComputeDesc =
     MakeDistanceFieldCompute(
         GlobalDistanceFieldMipPropagateComputeType, GlobalDistanceFieldMipPropagateSource,
         "GlobalDistanceFieldMipPropagateCompute", GlobalDistanceFieldMipPropagateLayouts);
-constexpr shader::ShaderTypeDesc GlobalDistanceFieldSampleComputeDesc =
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldSampleComputeDesc = shader::CreatedOnUse(
     MakeDistanceFieldCompute(GlobalDistanceFieldSampleComputeType, GlobalDistanceFieldSampleSource,
-                             "GlobalDistanceFieldSampleCompute", GlobalDistanceFieldSampleLayouts);
+                             "GlobalDistanceFieldSampleCompute", GlobalDistanceFieldSampleLayouts));
 
 // 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1 — Deferred만, 볼륨은 Deferred view만 만든다)다.
 constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeClearLayouts[] = {
@@ -3078,9 +3078,9 @@ constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeClearComputeDesc =
                                           TranslucencyLightingVolumeClearSource,
                                           TranslucencyLightingVolumeClearLayouts);
 constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeProbeComputeDesc =
-    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeProbeComputeType,
-                                          TranslucencyLightingVolumeProbeSource,
-                                          TranslucencyLightingVolumeProbeLayouts);
+    shader::CreatedOnUse(MakeTranslucencyLightingVolumeCompute(
+        TranslucencyLightingVolumeProbeComputeType, TranslucencyLightingVolumeProbeSource,
+        TranslucencyLightingVolumeProbeLayouts));
 // 광원 주입 CS(52.6절 TLV2)는 View·TranslucencyLightingVolume slot을, 구름 그림자(52.8절 TLV3b)는
 // CloudShadowSampling slot을 읽는다.
 constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeInjectLayouts[] = {
@@ -3178,9 +3178,9 @@ constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeDebugLayouts[]
     shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeDebugParameters>(),
     shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeDebugConstants>()};
 constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeDebugComputeDesc =
-    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeDebugComputeType,
-                                          TranslucencyLightingVolumeDebugSource,
-                                          TranslucencyLightingVolumeDebugLayouts);
+    shader::CreatedOnUse(MakeTranslucencyLightingVolumeCompute(
+        TranslucencyLightingVolumeDebugComputeType, TranslucencyLightingVolumeDebugSource,
+        TranslucencyLightingVolumeDebugLayouts));
 
 // 셰이더 print(52.12절 TLV7b1 — 두 렌더 경로, 퍼뮤테이션 없음)다. 머티리얼 view와 무관한 표시
 // 단계라 경로를 나누지 않는다.
@@ -3208,14 +3208,14 @@ constexpr shader::ShaderParameterLayout DebugPrintPrimitiveLayouts[] = {
 constexpr shader::ShaderParameterLayout DebugPrintTextLayouts[] = {
     shader::ShaderParameterLayoutOf<DebugPrintTextParameters>()};
 constexpr shader::ShaderTypeDesc DebugPrintClearComputeDesc =
-    MakeDebugPrint(DebugPrintClearComputeType, DebugPrintClearSource, shader::ShaderStageCompute,
-                   DebugPrintClearLayouts);
+    shader::CreatedOnUse(MakeDebugPrint(DebugPrintClearComputeType, DebugPrintClearSource,
+                                        shader::ShaderStageCompute, DebugPrintClearLayouts));
 constexpr shader::ShaderTypeDesc DebugPrintExpandComputeDesc =
-    MakeDebugPrint(DebugPrintExpandComputeType, DebugPrintExpandSource, shader::ShaderStageCompute,
-                   DebugPrintExpandLayouts);
+    shader::CreatedOnUse(MakeDebugPrint(DebugPrintExpandComputeType, DebugPrintExpandSource,
+                                        shader::ShaderStageCompute, DebugPrintExpandLayouts));
 constexpr shader::ShaderTypeDesc DebugPrintArgsComputeDesc =
-    MakeDebugPrint(DebugPrintArgsComputeType, DebugPrintArgsSource, shader::ShaderStageCompute,
-                   DebugPrintArgsLayouts);
+    shader::CreatedOnUse(MakeDebugPrint(DebugPrintArgsComputeType, DebugPrintArgsSource,
+                                        shader::ShaderStageCompute, DebugPrintArgsLayouts));
 constexpr shader::ShaderTypeDesc DebugPrintPrimitiveVertexDesc =
     MakeDebugPrint(DebugPrintPrimitiveVertexType, DebugPrintPrimitiveSource,
                    shader::ShaderStageVertex, DebugPrintPrimitiveLayouts);
@@ -4382,8 +4382,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::TessellateArgsComputeDesc,
     &polyte::TessellateTrianglesComputeDesc,
     &polyte::TessellateSplitComputeDesc,
+    &polyte::TessellateRefitRowsComputeDesc,
     &polyte::TessellateRowsComputeDesc,
     &polyte::TessellateListComputeDesc,
+    &polyte::TessellateStatisticsComputeDesc,
     &polyte::DepthExportPixelDesc,
     &polyte::VelocityExportPixelDesc,
     &polyte::MaterialDepthPixelDesc,

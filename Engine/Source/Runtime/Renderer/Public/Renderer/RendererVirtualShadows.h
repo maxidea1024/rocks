@@ -233,8 +233,8 @@ private:
         float fade = 1.0f;
         // 방향광의 VirtualShadowStateView::worldOffsetShift다.
         int32 worldOffsetShift = VirtualShadowNoDirectionalShift;
-        // 이 광원의 물체(polyteCasters_의 범위)다.
-        ElementRange casters;
+        // 이 광원의 물체(polyteChunks_의 범위)다.
+        ElementRange chunks;
     };
 
     struct LocalLight;
@@ -284,7 +284,7 @@ private:
     Array<Light> lights_;
     Array<VirtualShadowInvalidation> invalidations_;
     // polyteLights가 가리키는 물체다.
-    Array<VirtualShadowCaster> polyteCasters_;
+    Array<VirtualShadowPolyteChunk> polyteChunks_;
 };
 
 } // namespace rocks::render

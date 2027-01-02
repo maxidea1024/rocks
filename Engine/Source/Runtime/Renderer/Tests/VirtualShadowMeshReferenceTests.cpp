@@ -325,7 +325,7 @@ TEST(VirtualShadowMeshReference_SkipsCachedPages) {
         return count;
     };
     REQUIRE(bench.Build());
-    // 거친 페이지가 있는 마지막 단계는 동적 층도 남긴다.
+    // 마지막 단계는 mask로 거르지 않으므로 동적 층도 남긴다.
     uint32 moving = 0;
     uint32 kept = 0;
     for (const VirtualShadowMeshReferenceItem& item : bench.items) {
@@ -344,8 +344,57 @@ TEST(VirtualShadowMeshReference_SkipsCachedPages) {
     CHECK(bench.items.Size() == moving && countIn(VirtualShadowPoolDynamicLayer, true) == moving);
 }
 
-// 받는 곳 mask로 거르는 맵의 동적 층에는 켜진 칸에 닿는 물체만 그린다. 정적 층, 거친 페이지가 있는
-// 단계, 지역 광원은 mask를 보지 않는다(10.10절).
+// 받는 곳 mask로 거르는 맵의 동적 층에는, 읽는 표면들보다 광원에 가까운 데가 있는 물체만 그린다.
+// 정적 층, 마지막 단계, 지역 광원은 깊이로 거르지 않는다(10.10절).
+TEST(VirtualShadowMeshReference_SkipsCastersBehindTheReadSurfaces) {
+    ReferenceBench bench;
+    REQUIRE(bench.ready && bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws() &&
+            bench.Build());
+    Array<VirtualShadowMap> maps(bench.scene.allocator);
+    REQUIRE(maps.TryAppend(bench.lights.maps.Maps()));
+    const auto masked = [&]() noexcept {
+        uint32 count = 0;
+        for (const VirtualShadowMeshReferenceItem& item : bench.items) {
+            count += CullsByVirtualShadowMask(maps[item.map]) &&
+                             PagesOf(item.window).layer == VirtualShadowPoolDynamicLayer
+                         ? 1u
+                         : 0u;
+        }
+
+        return count;
+    };
+    const usize all = bench.items.Size();
+    const uint32 dynamic = masked();
+    REQUIRE(dynamic != 0 && dynamic < all);
+    // 물체는 모두 빛에 수직으로 늘어서 있어 가장 가까운 깊이가 같다.
+    const BoxSphereBounds<double>& bounds = bench.scene.scene.WorldBounds(2);
+    const auto buildWith = [&](double shift) noexcept {
+        for (VirtualShadowMap& map : maps) {
+            double nearest = 0.0;
+            for (uint32 corner = 0; corner < 8; ++corner) {
+                const Vec3d& extent = bounds.boxExtent;
+                const Vec3d point = bounds.origin + Vec3d((corner & 1) != 0 ? extent.x : -extent.x,
+                                                          (corner & 2) != 0 ? extent.y : -extent.y,
+                                                          (corner & 4) != 0 ? extent.z : -extent.z);
+                nearest = math::Max(nearest, VirtualShadowClipOf(map.projection, point).z);
+            }
+
+            map.dynamicDepthEnd = map.clipmap ? nearest + shift : 0.0;
+        }
+
+        VirtualShadowMeshReferenceInputs inputs = bench.Inputs();
+        inputs.maps = maps.View();
+        bench.items.Clear();
+        return BuildVirtualShadowMeshReference(inputs, bench.items).IsOk();
+    };
+    REQUIRE(buildWith(-1.0e-3));
+    CHECK(bench.items.Size() == all && masked() == dynamic);
+    REQUIRE(buildWith(1.0e-3));
+    CHECK(bench.items.Size() == all - dynamic && masked() == 0);
+}
+
+// 받는 곳 mask로 거르는 맵의 동적 층에는 켜진 칸에 닿는 물체만 그린다. 정적 층, 마지막 단계, 지역
+// 광원은 mask를 보지 않는다(10.10절).
 TEST(VirtualShadowMeshReference_CullsByTheReceiverMask) {
     ReferenceBench bench;
     REQUIRE(bench.ready && bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws() &&
@@ -533,7 +582,7 @@ TEST(VirtualShadowMeshReference_WorldOffsetsStopPerMap) {
     REQUIRE(bench.ready && bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws());
     // 단계 8–10의 문턱은 32, 64, 128 cm다. 마지막 단계에서만 꺼진다.
     constexpr float DisableDistance = 100.0f;
-    bench.lights.maps.SetWorldOffsetShift(bench.lights.sun, VirtualShadowWorldOffsetShift(0.0));
+    bench.lights.maps.SetWorldOffsetShift(bench.lights.sun, VirtualShadowWorldOffsetShift(0.0, 3));
     for (uint32 row = 0; row < InstanceCount; ++row) {
         bench.EntryOf(row)[GpuSceneWorldOffsetFloat4].y = DisableDistance * DisableDistance;
     }

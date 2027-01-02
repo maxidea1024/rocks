@@ -34,6 +34,8 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteHierarchy;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteMeshes;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteLeaves;
+    // 섹션 상태 표다(Shared/PolyteVisibilityLayout.h). 변위가 사라진 cluster를 가려낼 때만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     // 인스턴스 묶음의 값이다(Shared/InstanceGroupLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceGroups;
     // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).
@@ -143,6 +145,8 @@ struct alignas(16) PolyteTessellateParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
     // 줄마다의 변위 값이다(Shared/PolyteTessellationLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    // 통계를 셀 때만 읽는 이번 프레임의 furthest 피라미드다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
     // 카운터와 목록, 간접 dispatch의 인자, 줄마다의 간접 그리기 인자, culling의 카운터다.
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteTessellation;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteArguments;

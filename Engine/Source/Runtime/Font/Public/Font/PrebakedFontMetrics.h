@@ -52,6 +52,15 @@ public:
     int32 Kerning() const noexcept {
         return kerning_;
     }
+    // 거리장 페이지가 문자 칸 둘레로 적어 두는 가장 좁은 폭(화소)이다. 칸을 이만큼 넓혀 그려도
+    // 이웃 글자가 보이지 않는다.
+    static constexpr float DistanceFieldMargin = 2.0f;
+
+    // 페이지의 거리장이 담은 거리다(PrebakedFontData::distanceFieldRadius). 0이면 페이지는 글자의
+    // 마스크다. 잘못된 값도 0이다.
+    float DistanceFieldRadius() const noexcept {
+        return distanceFieldRadius_;
+    }
     usize PageCount() const noexcept {
         return pages_.Size();
     }
@@ -66,6 +75,7 @@ private:
     float emSize_ = 0.0f;
     float height_ = 0.0f;
     float leading_ = 0.0f;
+    float distanceFieldRadius_ = 0.0f;
     int32 kerning_ = 0;
 };
 

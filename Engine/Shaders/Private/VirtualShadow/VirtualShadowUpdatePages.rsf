@@ -53,20 +53,11 @@ uint GatherVirtualShadowInvalidation(VirtualShadowPageMap map, uint mip, uint2 p
     return found;
 }
 
-// 낡았다고 적힌 동적 층을 이번 실행이 다시 그릴 것인가다(9.4절). 지역 광원의 페이지는 화면들이 함께 쓰므로 프레임의 첫
-// 실행만, 방향광의 페이지는 그 화면의 실행만 본다. 그래서 같은 프레임에 두 번 그리지 않는다. 성긴 단계의 거친 페이지는 자기
-// 차례를 기다린다.
-bool VirtualShadowRedrawsStale(VirtualShadowPageMap map, uint state, uint request) {
-    const uint4 frame = VirtualShadowPages.virtualShadowFrame;
-    if ((map.flags & VirtualShadowMapClipmap) == 0u) {
-        return (frame.w & VirtualShadowRunFirst) != 0u;
-    }
-
-    const bool waits = map.level >= int(VirtualShadowFirstTurnLevel) && (state & VirtualShadowCoarseRequest) != 0u &&
-                       (request & VirtualShadowRequestDetail) == 0u;
-    const uint turn = uint(map.level - int(VirtualShadowFirstTurnLevel)) / VirtualShadowTurnLevels %
-                      VirtualShadowTurnCount;
-    return map.view == frame.x && (!waits || turn == VirtualShadowPages.virtualShadowCache.y);
+// 낡았다고 적힌 동적 층을 이번 실행이 다시 그릴 것인가다(9.4절). 화소가 읽는 페이지만 다시 그린다. 거친 페이지는 낡은 채로
+// 쓰고, 정적 층을 다시 그릴 때 함께 그린다. 지역 광원의 페이지는 화면들이 함께 쓰므로 이 프레임에 이미 그렸으면 그대로 둔다.
+bool VirtualShadowRedrawsStale(VirtualShadowRecord record, uint request) {
+    const bool reads = (request & VirtualShadowRequestDetail) != 0u || (record.state & VirtualShadowStaticValid) == 0u;
+    return reads && record.drawn != VirtualShadowPages.virtualShadowFrame.y;
 }
 
 // 목록이 넘친 프레임에 그린 층 가운데 이번에 다시 그릴 것의 bit다(VirtualShadowRedraw.rsf).
@@ -159,7 +150,7 @@ uint UpdateVirtualShadowPage(uint page) {
             const uint bothValid = VirtualShadowStaticValid | VirtualShadowDynamicValid;
             record.state &= (record.state & bothValid) != bothValid ? ~bothValid : ~0u;
         } else if ((record.state & VirtualShadowDynamicStale) != 0u &&
-                   VirtualShadowRedrawsStale(map, record.state, request)) {
+                   VirtualShadowRedrawsStale(record, request)) {
             record.state &= ~(VirtualShadowDynamicStale | VirtualShadowDynamicValid);
         }
 

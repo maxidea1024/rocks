@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
 #include <EditorViewport/EditorViewportAxisIndicator.h>
+#include <EditorViewport/EditorViewportDisplay.h>
 #include <EditorViewport/EditorViewportViewFill.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
@@ -282,15 +283,20 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
         ApplyEditorViewportShowFlags(showFlags_, view);
     }
 
+    EditorViewportDisplayMode drawn{.viewMode = ViewMode(), .visualization = Visualization()};
+    if (unlitOverride_) {
+        drawn = drawn.WithoutLighting();
+    }
+
     const EditorViewportViewInput input{.id = id,
                                         .size = pixelSize_,
                                         .target = handle,
                                         .frameIndex = frameIndex_,
-                                        .viewMode = ViewMode(),
+                                        .viewMode = drawn.viewMode,
                                         .cut = navigation_.TakeCut(),
                                         .editorView = editorView,
                                         .exposure = exposure_,
-                                        .visualization = Visualization(),
+                                        .visualization = drawn.visualization,
                                         .pointerPixel = pointerPixel_};
     if (!FillEditorViewportView(navigation_.Camera(), input, view)) {
         return false;
@@ -1021,6 +1027,13 @@ void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {
     if (keepsDrawing_ != keeps) {
         keepsDrawing_ = keeps;
         UpdateTimer();
+    }
+}
+
+void EditorViewportView::SetUnlitOverride(bool overridden) noexcept {
+    if (unlitOverride_ != overridden) {
+        unlitOverride_ = overridden;
+        MarkChanged();
     }
 }
 

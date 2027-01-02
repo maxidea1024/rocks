@@ -72,7 +72,7 @@ void NoteVirtualShadowPages(VirtualShadowPageMap map, uint mip, uint4 pages, Vir
 // 이 물체를 빼는 문턱이다(VirtualShadowDrawsSize와 같다).
 void MarkVirtualShadowStale(uint row, uint mapNumber, VirtualShadowPageMap map, uint mip, HzbBox box, float radius,
                             float coarse, uint rowPages) {
-    // 받는 곳 mask를 쓰는 화소의 페이지는 어차피 매 프레임 다시 그린다.
+    // 받는 곳 mask를 쓰는 맵에서 화소가 읽는 페이지는 어차피 매 프레임 다시 그리고, 거친 페이지는 낡음을 보지 않는다.
     if ((row & PolyteDeforms) == 0u || VirtualShadowCullsByMask(map)) {
         return;
     }

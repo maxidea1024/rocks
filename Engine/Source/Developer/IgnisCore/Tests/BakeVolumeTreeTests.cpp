@@ -8,6 +8,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Memory/BudgetAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <IgnisCore/Estimate/BakeGeometry.h>
 #include <IgnisCore/Volume/BakeVolumeTree.h>
@@ -232,6 +233,49 @@ int64 OwnerOfCell(const BakeScene& scene, const Vec3d& low, double edge) noexcep
     }
 
     return owner;
+}
+
+// 메시를 나눠도 값이 같아야 하는 시험의 인스턴스다.
+struct SharedInstance {
+    BakeTransform localToWorld;
+    uint32 level = 0;
+    uint32 lightmapResolution = 0;
+};
+
+// corners의 삼각형을 모두 담은 메시에 section을 둘 만들고 인스턴스 하나를 놓는다.
+void AddTriangles(TreeScene& test, Span<const Vec3> corners,
+                  const SharedInstance& placed) noexcept {
+    BakeScene& scene = test.scene.Scene();
+    auto added = scene.meshes.TryEmplaceBack(test.allocator);
+    REQUIRE(added);
+    BakeMesh& mesh = *added.Value();
+    constexpr Vec2 uvs[] = {Vec2(0.0f, 0.0f), Vec2(1.0f, 0.0f), Vec2(1.0f, 1.0f)};
+    const uint32 triangles = static_cast<uint32>(corners.Size() / 3);
+    for (uint32 corner = 0; corner < triangles * 3; ++corner) {
+        REQUIRE(mesh.positions.TryPushBack(corners[corner]));
+        REQUIRE(mesh.normals.TryPushBack(Vec3::UnitZ()));
+        REQUIRE(mesh.tangents.TryPushBack(Vec4(1.0f, 0.0f, 0.0f, 1.0f)));
+        REQUIRE(mesh.uv0.TryPushBack(uvs[corner % 3]));
+        REQUIRE(mesh.lightmapUvs.TryPushBack(uvs[corner % 3]));
+        REQUIRE(mesh.indices.TryPushBack(corner));
+    }
+
+    const uint32 first = triangles / 3;
+    REQUIRE(mesh.sections.TryPushBack(BakeMeshSection{0, first}));
+    REQUIRE(mesh.sections.TryPushBack(BakeMeshSection{first * 3, triangles - first}));
+    mesh.asset.value.low = scene.meshes.Size();
+
+    BakeInstance instance;
+    instance.key.low = scene.instances.Size() + 1;
+    instance.mesh = static_cast<uint32>(scene.meshes.Size() - 1);
+    instance.firstMaterial = static_cast<uint32>(scene.instanceMaterials.Size());
+    instance.flags = BakeTraceTestScene::DefaultFlags;
+    instance.localToWorld = placed.localToWorld;
+    instance.level = placed.level;
+    instance.lightmapResolution = placed.lightmapResolution;
+    REQUIRE(scene.instances.TryPushBack(instance));
+    REQUIRE(scene.instanceMaterials.TryPushBack(test.material));
+    REQUIRE(scene.instanceMaterials.TryPushBack(test.material));
 }
 
 } // namespace
@@ -609,6 +653,102 @@ TEST(BakeVolumeTree_TrimRemovesBuriedBricksBeforeTheLimit) {
     BakeVolumeTree fewer = test.Build();
     test.Trim(fewer);
     CHECK((fewer.droppedBricks == 5 && fewer.buriedBricks == open.buriedBricks));
+}
+
+TEST(BakeVolumeTree_DoesNotDependOnTheMeshSplit) {
+    // 삼각형이 여러 묶음으로 나뉘는 메시와, 삼각형마다 메시가 하나인 장면이 같은 나무를 낸다.
+    constexpr uint32 TriangleCount = 900;
+    constexpr double HalfRange = 500.0;
+    RandomStream random(41);
+    const auto randomPoint = [&](float half) noexcept {
+        Vec3 point;
+        point.x = random.NextFloatInRange(-half, half);
+        point.y = random.NextFloatInRange(-half, half);
+        point.z = random.NextFloatInRange(-half, half);
+        return point;
+    };
+
+    SystemAllocator allocator;
+    Array<Vec3> corners(allocator);
+    for (uint32 triangle = 0; triangle < TriangleCount; ++triangle) {
+        // 벽돌이 범위를 다 채우지 않게 얇은 층에 모은다.
+        Vec3 center = randomPoint(400.0f);
+        center.z *= 0.05f;
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            REQUIRE(corners.TryPushBack(center + randomPoint(triangle % 50 == 0 ? 120.0f : 8.0f)));
+        }
+    }
+
+    // 회전과 축마다 다른 크기, 거울이 섞인 변환이다.
+    SharedInstance placed[3];
+    placed[0].level = 2;
+    placed[1].localToWorld.axisX = Vec3(0.0f, 0.6f, 0.8f);
+    placed[1].localToWorld.axisY = Vec3(-0.5f, 0.0f, 0.0f);
+    placed[1].localToWorld.axisZ = Vec3(0.0f, -1.6f, 1.2f);
+    placed[1].localToWorld.translation = Vec3(150.0f, -40.0f, 60.0f);
+    placed[1].level = 1;
+    placed[2].localToWorld.axisZ = Vec3(0.0f, 0.0f, -1.0f);
+    placed[2].localToWorld.translation = Vec3(0.0f, 0.0f, 260.0f);
+    placed[2].level = 3;
+    placed[2].lightmapResolution = 4;
+
+    TreeScene whole(HalfRange);
+    TreeScene split(HalfRange);
+    for (const SharedInstance& instance : placed) {
+        AddTriangles(whole, corners.View(), instance);
+        for (uint32 triangle = 0; triangle < TriangleCount; ++triangle) {
+            AddTriangles(split, corners.View().Slice(triangle * 3, 3), instance);
+        }
+    }
+
+    BakeVolumeTree expected = split.Build();
+    BakeVolumeTree actual = whole.Build();
+    const uint32 fine = CountOf(expected, 0);
+    REQUIRE(fine > 20);
+    CHECK((actual.grid == expected.grid && actual.bricks == expected.bricks));
+
+    // 거두는 순서는 벽돌에서 잰 거리가 정한다.
+    const uint32 limit = static_cast<uint32>(expected.bricks.Size()) - fine / 2;
+    LimitTo(whole.scene.Scene(), limit);
+    LimitTo(split.scene.Scene(), limit);
+    whole.Trim(actual);
+    split.Trim(expected);
+    CHECK(expected.droppedBricks > 0);
+    CHECK((actual.bricks == expected.bricks && actual.buriedBricks == expected.buriedBricks));
+}
+
+TEST(BakeVolumeTree_MemoryDoesNotFollowTheTriangles) {
+    // 삼각형 4,096개짜리 메시 하나를 32번 놓는다. 삼각형마다 적으면 목록 하나가 1 MiB다.
+    constexpr uint32 Side = 64;
+    constexpr uint32 Triangles = Side * Side;
+    constexpr uint32 InstanceCount = 32;
+    TreeScene test;
+    SystemAllocator system;
+    Array<Vec3> corners(system);
+    for (uint32 index = 0; index < Triangles; ++index) {
+        const Vec3 low(static_cast<float>(index % Side) * 3.0f,
+                       static_cast<float>(index / Side) * 3.0f, 0.0f);
+        REQUIRE(corners.TryPushBack(low));
+        REQUIRE(corners.TryPushBack(low + Vec3(3.0f, 0.0f, 0.0f)));
+        REQUIRE(corners.TryPushBack(low + Vec3(0.0f, 3.0f, 0.0f)));
+    }
+
+    BakeScene& scene = test.scene.Scene();
+    AddTriangles(test, corners.View(), SharedInstance{});
+    for (uint32 index = 1; index < InstanceCount; ++index) {
+        BakeInstance instance = scene.instances[0];
+        instance.key.low = index + 1;
+        instance.localToWorld.translation = Vec3(static_cast<float>(index % 6) * 210.0f,
+                                                 static_cast<float>(index / 6) * 210.0f, 0.0f);
+        REQUIRE(scene.instances.TryPushBack(instance));
+    }
+
+    BudgetAllocator budget(system, uint64{1} << 30);
+    BakeSerialSplitter splitter;
+    auto tree = BuildBakeVolumeTree(scene, splitter, budget);
+    REQUIRE(tree);
+    CHECK(CountOf(tree.Value(), 0) > 0);
+    CHECK(budget.PeakBytes() < uint64{Triangles} * InstanceCount * sizeof(uint32) * 2);
 }
 
 TEST(BakeVolumeTree_ThreadsDoNotChangeTheTree) {

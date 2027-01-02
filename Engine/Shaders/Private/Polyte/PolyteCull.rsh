@@ -1,14 +1,15 @@
 // Polyte culling CS들이 함께 쓰는 자원과 함수다(Docs/Design/Polyte 5.2–5.4절, UE NaniteCullingCommon.ush). 파라미터
 // 묶음은 PolyteCullParameters이고 버퍼의 배치는 Shared/PolyteCullLayout.h다.
 //
-// root 상수 PolyteCull: polyteControl = (단계 PolyteCullAll·Main·Post, 인스턴스 후보 수, 만들 인자의 종류, 0이면 첫 구간),
+// root 상수 PolyteCull: polyteControl = (단계 PolyteCullAll·Main·Post, 인스턴스 후보 수(가상 그림자는 구간을 묶은
+// 것의 수), 만들 인자의 종류, 0이면 첫 구간),
 // polyteCapacity = (노드 목록, cluster 후보 목록, 보이는 cluster 목록의 항목 수, 적을 수 있는 page 요청 번호의
 // 수)이다.
 //
 // POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view(맵과 mip의 짝 — Docs/Design/VirtualShadows 5.2절)를 고른다. 후보는
-// PolyteMapCandidateWords이고, 상자는 그릴 페이지와의 겹침까지 본다. 단계가 PolyteCullAll이 아니면 polyteHzb는 페이지마다의
+// 인스턴스의 구간이고(PolyteMapRunViewBits), 상자는 그릴 페이지와의 겹침까지 본다. 단계가 PolyteCullAll이 아니면 polyteHzb는 페이지마다의
 // HZB(11장)다. polyteShadowPool = (풀의 가로 페이지 수, 지금까지 올라온 Polyte page의 번호, 보류할 수 있는 인스턴스의
-// 수, 0)이다. 셋째는 다른 view에서도 쓴다.
+// 수, 1이면 변위가 사라진 cluster를 가려낸다)이다. 뒤의 둘은 다른 view에서도 쓴다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -199,11 +200,13 @@ void CountPolyteHidden(uint counter) {
 #endif
 
 // 메시 local 상자를 bend로 휘어 현재 화면과 HZB로 본다(UE FBoxCull FrustumHZB). 이미 휜 상자는 NoPolyteCullBend를 준다.
-// item.row에 늘 보임 플래그가 있으면 늘 보인다.
+// item.row에 늘 보임 플래그가 있으면 늘 보인다. standsStill은 표면이 제자리에 있어 상자를 믿어도 된다는 뜻이다(5.7.4절).
+// 그러면 플래그가 있어도 화면과 페이지를 벗어난 것을 버리고, 가까운 면도 상자로 본다.
 PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera,
-                            PolyteCullBend bend, float3 boxCenter, float3 boxExtent) {
+                            PolyteCullBend bend, float3 boxCenter, float3 boxExtent, bool standsStill) {
     const uint row = item.row & PolyteRowMask;
-    const bool always = (item.row & PolyteAlwaysVisible) != 0u;
+    const bool exempt = (item.row & PolyteAlwaysVisible) != 0u;
+    const bool always = exempt && !standsStill;
     float3 center = boxCenter;
     float3 extent = boxExtent;
     PadPolyteBox(row, object, bend, center, extent);
@@ -214,13 +217,15 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
     result.crossesNear = always || box.crossesNear;
 #if POLYTE_VIRTUAL_SHADOWS
     const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
+    // 그림자에서 늘 보이는 까닭은 한도가 없는 WPO뿐이다(VirtualShadows 9.7절).
+    const uint shadowRow = standsStill ? item.row & ~PolyteAlwaysVisible : item.row;
     const VirtualShadowOverlap overlap =
-        FindVirtualShadowBoxOverlap(item.row, shadow.map, shadow.data, shadow.mip, box);
+        FindVirtualShadowBoxOverlap(shadowRow, shadow.map, shadow.data, shadow.mip, box);
     result.visible = overlap.visible;
     result.pages = overlap.pages;
     if (overlap.visible && PolyteCull.polyteControl.x != PolyteCullAll) {
         const uint answer =
-            FindVirtualShadowOcclusion(polyteHzb, item.row, shadow.map, shadow.data, shadow.mip, box, overlap.pages,
+            FindVirtualShadowOcclusion(polyteHzb, shadowRow, shadow.map, shadow.data, shadow.mip, box, overlap.pages,
                                        PolyteIsPost(), PolyteCull.polyteShadowPool.x);
         result.occluded = answer != VirtualShadowSeen;
         result.deferred = answer == VirtualShadowDeferred;
@@ -229,7 +234,8 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
     const HzbRect rect = HzbRectOf(box, camera.viewSize);
     result.visible = always || (box.between && !box.outside && rect.coversPixel);
     const uint phase = PolyteCull.polyteControl.x;
-    if (result.visible && !always) {
+    // 가림 시험을 빼는 까닭은 WPO 말고도 있다(Renderer 53.5절).
+    if (result.visible && !exempt) {
         if (phase == PolyteCullPost) {
             result.occluded =
                 !box.crossesNear && !HzbRectVisible(polyteHzb, rect, camera.hzbSize, camera.hzbMips);

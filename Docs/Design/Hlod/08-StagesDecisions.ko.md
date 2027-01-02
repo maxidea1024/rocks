@@ -85,7 +85,7 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 
 | 문서 | 고칠 곳 | 때 |
 |---|---|---|
-| ComponentCatalog | 8장 CR36·CM19 행, `TextureStreamingBuildDataComponent` 제외, 개정 30 | 이 문서와 함께 |
+| ComponentCatalog | 8장 CR36·CM19 행, `TextureStreamingBuildDataComponent` 제외, 개정 31 | 이 문서와 함께 |
 | WorldStreaming | 1장과 3.4절의 HLOD 줄, 3.6절(`hlodSources`, `hlod`), 3.8절, 4.1.1절(`StreamingCellInfo`), 4.4.3절(내리기 미루기), 완료 질의, 5.2절의 HLOD 행 | HL1–HL3 |
 | LevelPackage, AssetSystem | `LevelAsset::hlodData`, 태그, 쿠킹 판정, 디렉터리 규칙, 소유 기록의 상한 | HL1–HL4 |
 | GameNetworking | 5장과 6.69절의 콘텐츠 해시, 6.50–6.51절의 레벨 key와 Level 보고 | HL2–HL3 |

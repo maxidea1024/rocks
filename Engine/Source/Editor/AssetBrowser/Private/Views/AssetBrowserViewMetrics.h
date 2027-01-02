@@ -8,16 +8,18 @@ namespace rocks::editor {
 
 inline constexpr float AssetBrowserListRowHeight = 22.0f;
 
-// 타일 칸에서 카드까지의 바깥 여백과 카드에서 썸네일까지의 안쪽 여백이다.
-inline constexpr float AssetTileOuterMargin = 4.0f;
-inline constexpr float AssetTileInnerPadding = 7.0f;
-// 썸네일 아래에 이름과 형식을 놓는 자리다(UE SAssetTileItem MaxHeightNameArea·ClassNameMaxHeight).
-// 이름은 위에서부터 여러 줄이고 형식은 아래에 붙는다.
-inline constexpr float AssetTileCaptionGap = 3.0f;
-inline constexpr float AssetTileNameHeight = 42.0f;
+// 타일 칸에서 카드까지의 여백이다(UE SAssetTileItem — 칸 여백 (1, 1, 0, 1)과 그림자 자리 (3, 3, 4,
+// 4)). 카드의 너비는 썸네일의 한 변이다.
+inline constexpr float AssetTileCardInset = 4.0f;
+inline constexpr float AssetTileCardInsetBottom = 5.0f;
+// 카드 아래의 이름 칸이다(UE GetTileViewTypeNameHeight 67, 안쪽 여백 (4, 6, 4, 4)). 이름은
+// 위에서부터 여러 줄이고 형식(높이 14)은 아래에 붙는다.
+inline constexpr float AssetTileCaptionHeight = 67.0f;
+inline constexpr float AssetTileCaptionPadding = 4.0f;
+inline constexpr float AssetTileCaptionTop = 6.0f;
 inline constexpr float AssetTileTypeHeight = 14.0f;
-inline constexpr float AssetTileCaptionHeight =
-    AssetTileCaptionGap + AssetTileNameHeight + AssetTileTypeHeight;
+inline constexpr float AssetTileNameHeight =
+    AssetTileCaptionHeight - AssetTileCaptionTop - AssetTileTypeHeight - AssetTileCaptionPadding;
 
 // 크기 단계 하나의 타일 수치다.
 struct AssetTileMetrics {
@@ -29,11 +31,12 @@ struct AssetTileMetrics {
     bool hasCaption = true;
 
     constexpr float Width() const noexcept {
-        return thumbnail + 2 * (AssetTileOuterMargin + AssetTileInnerPadding);
+        return thumbnail + 2 * AssetTileCardInset;
     }
 
     constexpr float Height() const noexcept {
-        return Width() + (hasCaption ? AssetTileCaptionHeight : 0.0f);
+        return AssetTileCardInset + thumbnail + (hasCaption ? AssetTileCaptionHeight : 0.0f) +
+               AssetTileCardInsetBottom;
     }
 };
 
@@ -53,7 +56,7 @@ constexpr AssetTileMetrics AssetTileMetricsOf(AssetThumbnailSize size) noexcept 
         break;
     }
 
-    return {.thumbnail = 160.0f, .icon = 107.0f};
+    return {.thumbnail = 136.0f, .icon = 91.0f};
 }
 
 // size에서 steps 단계 옮긴 크기다(양수면 크게, 양 끝에서 멈춘다).

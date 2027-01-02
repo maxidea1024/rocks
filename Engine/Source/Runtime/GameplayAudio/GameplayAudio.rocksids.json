@@ -30,9 +30,65 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::VoiceChatSystem::IsMuted",
+      "id": "09e0495b69204057b99ea7584eb1e094",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceChatSystem::IsTalking",
+      "id": "c157ebf9577d4a259e0f4635a37a55dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceChatSystem::LocalLevel",
+      "id": "3084ec33b0cc4f059b5cfef6dd43e628",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceChatSystem::SetMuted",
+      "id": "e05fc8edfb3f4aa79805e11220f1cee4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceChatSystem::SetTalking",
+      "id": "d4e2e0b78f3942d3a1cd5c8765e22009",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceChatSystem::StartVoice",
+      "id": "22096419b3284863a3c6e919aaaad2fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VoiceChatSystem::StopVoice",
+      "id": "5cce44bdc90f4616bc1dd3bf91f064ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::PlayerListenerSystem",
       "id": "53afb0fcabb84d90865a9f8910b87b5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VoiceChatSystem",
+      "id": "521986da992747dab02f1284e60433d6",
       "aliases": [],
       "retired": false
     }

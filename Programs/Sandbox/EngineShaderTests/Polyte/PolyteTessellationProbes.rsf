@@ -5,7 +5,7 @@
 //   xy 작은 삼각형의 꼭짓점을 차례로 섞은 해시(아래 16 bit, 위 16 bit)
 //   z  뒤집힌 삼각형의 수
 //   w  넓이가 0인 삼각형의 수
-// 다음 둘은 변의 factor 넷과, 나누는 수의 합(1–4096, 1–64)과 끝값 둘이다. 그다음 둘은 약해지는 정도와 변위의 길이다. 마지막 넷은
+// 다음 셋은 변의 factor 넷과, 나누는 수의 합(1–4096, 1–64)과 끝값 둘, 목록이 넘쳤을 때의 배율 넷이다. 그다음 둘은 약해지는 정도와 변위의 길이다. 마지막 넷은
 // 밀린 자리에서 되찾은 무게와 길이의 가장 큰 오차다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
@@ -16,7 +16,7 @@
 RWStructuredBuffer<uint4> ProbeRecords;
 
 static const uint GridRecords = 8u;
-static const uint RecordCount = 16u;
+static const uint RecordCount = 17u;
 static const uint InverseCases = 256u;
 
 uint3 ProbePatch(uint index) {
@@ -73,6 +73,12 @@ float4 SplitCountRecord() {
     }
 
     return float4(float(all), float(small), float(PolyteSplitCount(1u)), float(PolyteSplitCount(9u)));
+}
+
+float4 RefitRecord() {
+    const float one = Probe.parameters.x;
+    return float4(PolyteRefitScale(one), PolyteRefitScale(1.25 * one), PolyteRefitScale(3.0 * one),
+                  PolyteRefitScale(64.0 * one));
 }
 
 PolyteDisplacementRow ProbeDisplacement() {
@@ -142,11 +148,13 @@ void PolyteTessellationProbe(uint3 thread : SV_GroupThreadID) {
     } else if (row == GridRecords + 1u) {
         record = SplitCountRecord();
     } else if (row == GridRecords + 2u) {
-        record = FadeRecord();
+        record = RefitRecord();
     } else if (row == GridRecords + 3u) {
+        record = FadeRecord();
+    } else if (row == GridRecords + 4u) {
         record = LengthRecord();
     } else {
-        record = InverseRecord(row - GridRecords - 4u);
+        record = InverseRecord(row - GridRecords - 5u);
     }
 
     ProbeRecords[row] = asuint(record);

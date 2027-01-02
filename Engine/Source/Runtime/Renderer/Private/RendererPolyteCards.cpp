@@ -17,7 +17,7 @@ Result<void> RendererGpu::AddPolyteCards(const SceneGpuFrame& frame,
                                          PolyteListPassInputs targets,
                                          const PolyteSceneBuffers& scene,
                                          GraphPassAccesses& accesses,
-                                         Array<ImportedTexture>& importedTextures) noexcept {
+                                         ImportedTextures& importedTextures) noexcept {
     if (pages.IsEmpty()) {
         return Result<void>::Success();
     }

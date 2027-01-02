@@ -8,12 +8,20 @@
 #include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
 #include <NetReplication/NetSchemaNames.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
 
 namespace rocks::net {
+
+Result<TypeLease> AcquireNetType(TypeRegistry& types, TypeId type) noexcept {
+    auto acquired = types.Acquire(type);
+    return !acquired && acquired.Error() == ErrorCode::TypeMismatch
+               ? types.AcquireValueType(type, TypeKind::Struct)
+               : Move(acquired);
+}
 
 Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
     // 붙은 곳은 복제하는 객체여야 한다. 레벨에 저장된 자리가 두 쪽에서 같다는 보장이 없다.
@@ -39,19 +47,43 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
     const uint32 sharedFields = component.Value().NetFieldCount();
     const uint32 sharedRpcs = component.Value().NetRpcCount();
     Array<SharedPtr<const NetTypeSchema>> found(NetAllocator());
+    Array<SharedPtr<const NetInputSchema>> inputs(NetAllocator());
     ErrorCode rejected = ErrorCode::None;
     for (const TypeVersionEntry& entry : listed) {
-        if (entry.kind != TypeKind::Class) {
+        if (entry.kind != TypeKind::Class && entry.kind != TypeKind::Struct) {
             continue;
         }
 
-        auto type = types.Acquire(entry.type);
+        auto type = AcquireNetType(types, entry.type);
         if (!type) {
             return Result<void>::Failure(type.Error());
         }
 
         // 게임 World에 붙지 않고 배포 빌드에는 모듈째 없을 수 있다. 넣으면 번호가 어긋난다.
         if (HasFlag(type.Value().Schema().flags, TypeFlags::EditorOnly)) {
+            continue;
+        }
+
+        if (entry.kind == TypeKind::Struct) {
+            if (!HasFlag(type.Value().Schema().flags, TypeFlags::NetInput)) {
+                continue;
+            }
+
+            NetSchemaFailure failure;
+            auto input = NetInputSchema::TryMake(type.Value(), &failure);
+            if (input) {
+                if (auto added = inputs.TryPushBack(input.Value()); !added) {
+                    return added;
+                }
+            } else if (input.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(input.Error());
+            } else {
+                Log::Error(LogNetGame, "{Type} cannot be an input: {Member}{Separator}{Reason}",
+                           NetTypeName(type.Value()), failure.member,
+                           failure.member.IsEmpty() ? "" : ": ", failure.reason);
+                rejected = input.Error();
+            }
+
             continue;
         }
 
@@ -84,7 +116,7 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
         return Result<void>::Failure(rejected);
     }
 
-    auto table = NetSchemaTable::TryMake(found.View());
+    auto table = NetSchemaTable::TryMake(found.View(), inputs.View());
     if (!table) {
         return Result<void>::Failure(table.Error());
     }

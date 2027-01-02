@@ -16,7 +16,7 @@ struct RendererGpu::PostMaterialContext {
     const RenderHandleTable* handles = nullptr;
     RenderGraph* graph = nullptr;
     PipelineCache* cache = nullptr;
-    Array<ImportedTexture>* importedTextures = nullptr;
+    ImportedTextures* importedTextures = nullptr;
     SceneBuffers* buffers = nullptr;
     // View·Scene·SkyLight를 묶은 것이다(PostMaterial은 pass마다 여기에 더한다).
     const SharedConstantBindings* bindings = nullptr;

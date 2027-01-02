@@ -62,14 +62,12 @@ Result<void> UpscalerInputPasses::Open(ShaderSet& set) noexcept {
     motion.rootBytes = sizeof(FsrPrepareMotionConstants);
     motion.name = &UpscalerPrepareMotionPassName;
     motion.what = "upscaler prepare motion";
-    motion.bindings.writableTextures[0] = "fsrMotionTarget";
     UpscalerComputePassInfo reactive;
     reactive.type = &FsrGenerateReactiveComputeType;
     reactive.layout = &shader::ShaderParameterLayoutOf<FsrGenerateReactiveParameters>();
     reactive.rootBytes = sizeof(FsrGenerateReactiveConstants);
     reactive.name = &UpscalerGenerateReactivePassName;
     reactive.what = "upscaler generate reactive";
-    reactive.bindings.writableTextures[0] = "fsrAutoReactiveTarget";
     const shader::ShaderParameterLayout* constants =
         &shader::ShaderParameterLayoutOf<FsrUpscalerConstants>();
     Result<void> opened = motion_.Open(*allocator_, set, motion, constants, missingShadersLogged_);

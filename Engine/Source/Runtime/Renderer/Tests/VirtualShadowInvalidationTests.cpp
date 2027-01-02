@@ -138,9 +138,10 @@ TEST(VirtualShadowInvalidation_MatchesAFullSearch) {
                         Vec3d(change.extent.x, change.extent.y, change.extent.z).Length();
                     const bool touches = change.unbounded ||
                                          VirtualShadowMapsTouching(map, change.center, radius) != 0;
-                    // mask를 쓰고 거친 페이지가 없는 맵의 동적 층은 늘 다시 그린다.
-                    const bool isKept = map[0].mask == VirtualShadowNone || touchesStatic ||
-                                        HasVirtualShadowCoarsePages(map[0]);
+                    // mask로 거르는 맵에서 화소가 읽는 동적 층은 늘 다시 그린다. 마지막 단계는
+                    // 거르지 않는다.
+                    const bool isKept =
+                        map[0].mask == VirtualShadowNone || touchesStatic || map[0].stepsLeft == 0;
                     wanted |= touches && isKept ? 1u << number : 0u;
                 }
 
@@ -169,7 +170,8 @@ TEST(VirtualShadowInvalidation_MatchesAFullSearch) {
     CHECK(found.Size() == expected.Size() && deferred.IsEmpty());
 }
 
-// 동적 층만 닿는 상자는 mask를 쓰는 해에서 거친 페이지가 있는 단계에만 간다. mask가 없으면 모두다.
+// 동적 층만 닿는 상자는 mask를 쓰는 해에서 mask로 거르지 않는 마지막 단계에만 간다. mask가 없으면
+// 모두다.
 TEST(VirtualShadowInvalidation_MovingBoxesSkipMaskedLevels) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -189,8 +191,8 @@ TEST(VirtualShadowInvalidation_MovingBoxesSkipMaskedLevels) {
                                                      Span<const VirtualShadowChange>(&change, 1),
                                                      scheduler, found, deferred));
             REQUIRE(found.Size() == 1);
-            // 단계 8–16의 아홉 맵 가운데 거친 페이지는 15와 16에 있다.
-            CHECK(found[0].maps == (hasMask && !touchesStatic ? 0x180u : 0x1ffu));
+            // 단계 8–16의 아홉 맵이다.
+            CHECK(found[0].maps == (hasMask && !touchesStatic ? 0x100u : 0x1ffu));
             CHECK(found[0].wholeMaps && found[0].touchesStatic == touchesStatic);
         }
     }
@@ -233,7 +235,7 @@ TEST(VirtualShadowInvalidation_OverflowInvalidatesWholeMaps) {
               found[index].wholeMaps == (index >= 10));
     }
 
-    CHECK(found[10].maps == 0x3fu && found[11].maps == 0x3fu && found[12].maps == 0x180u);
+    CHECK(found[10].maps == 0x3fu && found[11].maps == 0x3fu && found[12].maps == 0x100u);
 
     // 정적 층에 닿는 것이 넘치면 두 층을 모두 버린다. 앞에 있던 것은 남는다.
     for (VirtualShadowChange& each : changes) {
@@ -352,8 +354,9 @@ TEST(VirtualShadowPages_InvalidationRedrawsTheTouchedPages) {
     VirtualShadowPageReference pages(allocator, VirtualShadowMinPages);
     VirtualShadowRunCounter runs;
     VirtualShadowMapList maps(allocator);
-    // 점광원의 첫 면(−X)이다. 물체는 가운데 네 페이지에 있다.
+    // 점광원의 첫 면(−X)이다. 물체는 가운데 네 페이지에 있다. 마지막 mip은 거친 페이지다.
     const uint32 last = VirtualShadowMipCount - 1;
+    uint32 frame = 0;
     const auto run = [&](Span<const VirtualShadowInvalidation> boxes, bool requests) noexcept {
         maps.Begin({});
         if (!maps.AddLocalLight(1, Lamp(Vec3d()), 0.0, 10.0) || !maps.Finish()) {
@@ -367,7 +370,7 @@ TEST(VirtualShadowPages_InvalidationRedrawsTheTouchedPages) {
             .Run({&maps, 0,
                   requests ? Span<const VirtualShadowPageMark>(marks)
                            : Span<const VirtualShadowPageMark>{},
-                  runs.Next(), 1, boxes})
+                  runs.Next(), ++frame, boxes})
             .IsOk();
     };
     const auto draws = [&](uint32 mip, uint32 x, uint32 y) noexcept {
@@ -388,8 +391,9 @@ TEST(VirtualShadowPages_InvalidationRedrawsTheTouchedPages) {
     box.maps = 1;
     const Span<const VirtualShadowInvalidation> boxes(&box, 1);
     REQUIRE(run(boxes, true));
+    // 거친 페이지는 동적 층만 바뀌면 그대로 쓴다.
     CHECK(draws(0, 64, 64) == VirtualShadowTableDrawDynamic && draws(0, 5, 5) == 0 &&
-          draws(last, 0, 0) == VirtualShadowTableDrawDynamic);
+          draws(last, 0, 0) == 0);
     box.touchesStatic = true;
     REQUIRE(run(boxes, true));
     CHECK(draws(0, 64, 64) == Both && draws(0, 5, 5) == 0 && draws(last, 0, 0) == Both);
@@ -402,9 +406,9 @@ TEST(VirtualShadowPages_InvalidationRedrawsTheTouchedPages) {
     CHECK(draws(0, 64, 64) == Both && draws(0, 5, 5) == 0);
 }
 
-// 변하는 물체가 덮은 성긴 거친 페이지는 세 프레임에 한 번, 화소가 읽는 페이지와 그 아래 단계는 바로
-// 다시 그린다.
-TEST(VirtualShadowPages_StaleCoarsePagesTakeTurns) {
+// 변하는 물체가 덮어도 거친 페이지는 낡은 채로 쓰고, 화소가 읽는 페이지는 바로 다시 그린다. 낡은
+// 거친 페이지를 화소가 읽게 되면 그때 다시 그린다.
+TEST(VirtualShadowPages_StaleCoarsePagesStay) {
     SystemAllocator allocator;
     VirtualShadowPageReference pages(allocator, VirtualShadowMinPages);
     VirtualShadowRunCounter runs;
@@ -418,11 +422,13 @@ TEST(VirtualShadowPages_StaleCoarsePagesTakeTurns) {
         settings.firstClipmapLevel = 15;
         settings.lastClipmapLevel = 22;
         maps.Begin(settings);
-        REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(true), Vec3d()) && maps.Finish());
+        // mask를 쓰지 않아야 화소가 읽는 페이지의 동적 층도 남는다.
+        REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(false), Vec3d()) && maps.Finish());
         REQUIRE(maps.Maps().Size() == LevelCount);
+        const bool readsCoarse = frame == FrameCount - 1;
         VirtualShadowPageMark marks[LevelCount + 1];
         for (uint32 level = 0; level < LevelCount; ++level) {
-            marks[level] = One(level, 0, 64, 64, false);
+            marks[level] = One(level, 0, 64, 64, readsCoarse);
         }
 
         marks[LevelCount] = One(6, 0, 30, 30, true);
@@ -431,7 +437,7 @@ TEST(VirtualShadowPages_StaleCoarsePagesTakeTurns) {
         for (uint32 level = 0; frame != 0 && level < LevelCount; ++level) {
             const auto* page = FindPage(pages, level, 0, 64, 64);
             REQUIRE(page != nullptr);
-            CHECK(page->dynamicValid);
+            CHECK(page->dynamicValid && page->dynamicStale == !readsCoarse);
             redrawn[level] += page->dynamicStale ? 0u : 1u;
         }
 
@@ -446,9 +452,8 @@ TEST(VirtualShadowPages_StaleCoarsePagesTakeTurns) {
         }
     }
 
-    CHECK(redrawn[0] == FrameCount - 1 && redrawn[1] == FrameCount - 1);
-    for (uint32 level = 2; level < LevelCount; ++level) {
-        CHECK(redrawn[level] == (FrameCount - 1) / VirtualShadowTurnCount);
+    for (const uint32 count : redrawn) {
+        CHECK(count == 1);
     }
 
     CHECK(detailed == FrameCount);
@@ -483,6 +488,39 @@ TEST(VirtualShadowPages_SharedStalePagesAreRedrawnOnce) {
             }
         }
     }
+}
+
+// 먼저 도는 화면이 지역 광원의 낡은 페이지를 거친 페이지로만 쓰면, 그것을 화소로 읽는 뒤의 화면이
+// 같은 프레임에 다시 그린다.
+TEST(VirtualShadowPages_TheReadingViewRedrawsSharedStalePages) {
+    SystemAllocator allocator;
+    VirtualShadowPageReference pages(allocator, VirtualShadowMinPages);
+    VirtualShadowRunCounter runs;
+    VirtualShadowMapList maps(allocator);
+    const uint32 last = VirtualShadowMipCount - 1;
+    uint32 redrawn = 0;
+    for (uint32 frame = 1; frame < 6; ++frame) {
+        maps.Begin({});
+        REQUIRE(maps.AddLocalLight(1, Lamp(Vec3d()), 0.0, 10.0) && maps.Finish());
+        runs.BeginFrame(2, 1000);
+        for (uint32 view = 0; view < 2; ++view) {
+            const VirtualShadowPageMark mark = One(0, last, 0, 0, view != 0);
+            REQUIRE(pages.Run(
+                {&maps, view, Span<const VirtualShadowPageMark>(&mark, 1), runs.Next(), frame}));
+            const auto* page = FindPage(pages, 0, last, 0, 0);
+            REQUIRE(page != nullptr);
+            redrawn += frame > 1 && !page->dynamicStale ? 1u : 0u;
+            CHECK(frame == 1 || page->dynamicStale == (view == 0));
+        }
+
+        for (uint32 number = 0; number < pages.Pages().Size(); ++number) {
+            if (pages.Pages()[number].used) {
+                pages.MarkStale(number);
+            }
+        }
+    }
+
+    CHECK(redrawn == 4);
 }
 
 // 렌더러는 움직인 물체의 상자를 닿는 광원마다 넘기고, 가만있는 프레임에는 넘기지 않는다.

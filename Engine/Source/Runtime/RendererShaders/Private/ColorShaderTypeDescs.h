@@ -52,10 +52,10 @@ inline constexpr shader::ShaderTypeDesc AcesOutputLut1ComputeDesc =
 inline constexpr shader::ShaderTypeDesc AcesOutputLut2ComputeDesc =
     MakeType(AcesOutputLut2ComputeType, AcesOutputLut2Source, AcesOutputLutLayouts);
 inline constexpr shader::ShaderTypeDesc VisualizeColorGradingBinComputeDesc =
-    MakeType(VisualizeColorGradingBinComputeType, VisualizeColorGradingBinSource,
-             VisualizeColorGradingBinLayouts);
-inline constexpr shader::ShaderTypeDesc VisualizeColorGradingDrawComputeDesc =
+    shader::CreatedOnUse(MakeType(VisualizeColorGradingBinComputeType,
+                                  VisualizeColorGradingBinSource, VisualizeColorGradingBinLayouts));
+inline constexpr shader::ShaderTypeDesc VisualizeColorGradingDrawComputeDesc = shader::CreatedOnUse(
     MakeType(VisualizeColorGradingDrawComputeType, VisualizeColorGradingDrawSource,
-             VisualizeColorGradingDrawLayouts);
+             VisualizeColorGradingDrawLayouts));
 
 } // namespace rocks::render::color

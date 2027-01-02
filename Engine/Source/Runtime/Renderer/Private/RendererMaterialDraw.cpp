@@ -1,10 +1,13 @@
 #include "RendererMaterialDraw.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialTextureFit.h>
+#include <RenderBase/ComputePipelineState.h>
 #include <RenderBase/ShaderSet.h>
+#include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
@@ -155,6 +158,58 @@ TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& v
     }
 
     return slots;
+}
+
+Result<void> FindMaterialOutputSlots(const shader::ShaderBindingLayout& layout,
+                                     Span<const char* const> outputs, Span<uint32> slots) noexcept {
+    for (uint32& slot : slots) {
+        slot = NoMaterialBindingSlot;
+    }
+
+    auto names = ComputeBindingNames(layout);
+    if (!names) {
+        return Result<void>::Failure(names.Error());
+    }
+
+    for (uint32 slot = 0; slot < graphics::MaxPipelineNamedSlots; ++slot) {
+        const StringView buffer = names.Value().writableBuffers[slot];
+        const StringView name = !buffer.IsEmpty() ? buffer : names.Value().writableTextures[slot];
+        if (name.IsEmpty()) {
+            continue;
+        }
+
+        bool known = false;
+        for (usize output = 0; output < outputs.Size() && !known; ++output) {
+            known = name == outputs[output];
+            if (known) {
+                slots[output] = slot;
+            }
+        }
+
+        if (!known) {
+            Log::Error(LogRenderer,
+                       "Renderer material compute shader writes {Resource}, which its pass does "
+                       "not bind",
+                       name);
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void BindMaterialOutput(GraphPassContext& pass, const MaterialDraw& material, uint32 output,
+                        GraphBufferView view) noexcept {
+    if (!view.IsNull() && material.outputSlots[output] != NoMaterialBindingSlot) {
+        pass.Commands().SetWritableBufferView(material.outputSlots[output], pass.View(view));
+    }
+}
+
+void BindMaterialOutput(GraphPassContext& pass, const MaterialDraw& material, uint32 output,
+                        GraphTextureView view) noexcept {
+    if (!view.IsNull() && material.outputSlots[output] != NoMaterialBindingSlot) {
+        pass.Commands().SetWritableTexture(material.outputSlots[output], pass.View(view));
+    }
 }
 
 // 머티리얼 상수·파라미터 컬렉션·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하거나
@@ -324,7 +379,7 @@ Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& 
 
 Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
                                             const RenderHandleTable& handles, RenderGraph& graph,
-                                            Array<ImportedTexture>& imported,
+                                            ImportedTextures& imported,
                                             RenderTextureRef texture) noexcept {
     using ResultType = Result<SettingTexture>;
     SettingTexture result;
@@ -359,18 +414,17 @@ Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
 namespace {
 
 // handle을 import한 줄을 찾거나 새로 더해 그 번호를 낸다.
-Result<usize> FindOrImportTexture(graphics::Device& device, const RenderHandleTable& handles,
-                                  RenderGraph& graph, Array<ImportedTexture>& imported,
-                                  RenderHandle handle) noexcept {
-    for (usize index = 0; index < imported.Size(); ++index) {
-        if (imported[index].handle == handle) {
-            return Result<usize>::Success(index);
-        }
+Result<ImportedTexture*> FindOrImportTexture(graphics::Device& device,
+                                             const RenderHandleTable& handles, RenderGraph& graph,
+                                             ImportedTextures& imported,
+                                             RenderHandle handle) noexcept {
+    if (ImportedTexture* const found = imported.Find(handle); found != nullptr) {
+        return Result<ImportedTexture*>::Success(found);
     }
 
     auto resource = handles.Texture(handle);
     if (!resource) {
-        return Result<usize>::Failure(resource.Error());
+        return Result<ImportedTexture*>::Failure(resource.Error());
     }
 
     GraphImportOptions options;
@@ -379,22 +433,18 @@ Result<usize> FindOrImportTexture(graphics::Device& device, const RenderHandleTa
         options.mipLevels = shape.Value().mipLevels;
         options.slices = shape.Value().slices;
     } else if (shape.Error() != ErrorCode::Unsupported) {
-        return Result<usize>::Failure(shape.Error());
+        return Result<ImportedTexture*>::Failure(shape.Error());
     }
 
     auto texture = graph.ImportTexture(handle, "MaterialTexture", options);
     if (!texture) {
-        return Result<usize>::Failure(texture.Error());
+        return Result<ImportedTexture*>::Failure(texture.Error());
     }
 
     ImportedTexture row;
     row.handle = handle;
     row.texture = texture.Value();
-    if (auto pushed = imported.TryPushBack(row); !pushed) {
-        return Result<usize>::Failure(pushed.Error());
-    }
-
-    return Result<usize>::Success(imported.Size() - 1);
+    return imported.Add(row);
 }
 
 // 머티리얼 자리 kind에 묶을 수 없는 까닭이다(묶을 수 있으면 null).
@@ -426,16 +476,16 @@ const char* MaterialTextureRejection(const graphics::TextureViewInfo& view,
 } // namespace
 
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
-                                       RenderGraph& graph, Array<ImportedTexture>& imported,
+                                       RenderGraph& graph, ImportedTextures& imported,
                                        RenderHandle handle) noexcept {
     auto row = FindOrImportTexture(device, handles, graph, imported, handle);
-    return row ? Result<GraphTexture>::Success(imported[row.Value()].texture)
+    return row ? Result<GraphTexture>::Success(row.Value()->texture)
                : Result<GraphTexture>::Failure(row.Error());
 }
 
 Result<MaterialTextureImport>
 ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& handles,
-                         RenderGraph& graph, Array<ImportedTexture>& imported, RenderHandle handle,
+                         RenderGraph& graph, ImportedTextures& imported, RenderHandle handle,
                          material::MaterialTextureKind kind) noexcept {
     using ResultType = Result<MaterialTextureImport>;
     auto row = FindOrImportTexture(device, handles, graph, imported, handle);
@@ -443,7 +493,7 @@ ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& hand
         return ResultType::Failure(row.Error());
     }
 
-    ImportedTexture& found = imported[row.Value()];
+    ImportedTexture& found = *row.Value();
     if (!found.viewKnown) {
         auto resource = handles.Texture(handle);
         if (!resource) {

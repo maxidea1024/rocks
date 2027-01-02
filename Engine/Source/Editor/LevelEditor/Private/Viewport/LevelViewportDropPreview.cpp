@@ -35,7 +35,8 @@ ObjectHandle DropPreviewRootOf(World& world, ObjectHandle actor) noexcept {
 
 LevelViewportDropPreview::LevelViewportDropPreview(Allocator& allocator,
                                                    LevelViewportAssetDropArgs&& args) noexcept
-    : allocator_(allocator), args_(Move(args)), items_(allocator), entities_(allocator) {
+    : allocator_(allocator), args_(Move(args)), sceneSnap_(allocator), items_(allocator),
+      entities_(allocator) {
 }
 
 bool LevelViewportDropPreview::IsSameDrag(const AssetDragOperation& drag) const noexcept {
@@ -177,8 +178,11 @@ void LevelViewportDropPreview::Place(const Vec3d& location) noexcept {
         return;
     }
 
+    const LevelDropPlace place =
+        SnapLevelDrop(*target.world, sceneSnap_, args_.snapping, asked_.camera, asked_.viewSize,
+                      asked_.pixel, location);
     const Result<void> placed =
-        entities_.IsEmpty() ? Create(target, location) : MoveActors(*target.world, location);
+        entities_.IsEmpty() ? Create(target, place) : MoveActors(*target.world, place);
     if (!placed) {
         Log::Warning(LogLevelEditor,
                      "The dragged assets could not be previewed ({Error}); they can still be "
@@ -190,9 +194,9 @@ void LevelViewportDropPreview::Place(const Vec3d& location) noexcept {
 }
 
 Result<void> LevelViewportDropPreview::Create(const OutlinerEditTarget& target,
-                                              const Vec3d& location) noexcept {
+                                              const LevelDropPlace& place) noexcept {
     for (const Item& item : items_) {
-        if (auto created = CreateOne(target, item, location); !created) {
+        if (auto created = CreateOne(target, item, place); !created) {
             return created;
         }
     }
@@ -201,7 +205,7 @@ Result<void> LevelViewportDropPreview::Create(const OutlinerEditTarget& target,
 }
 
 Result<void> LevelViewportDropPreview::CreateOne(const OutlinerEditTarget& target, const Item& item,
-                                                 const Vec3d& location) noexcept {
+                                                 const LevelDropPlace& place) noexcept {
     const AssetPlacement* placement =
         args_.kinds != nullptr ? args_.kinds->Placement(item.type) : nullptr;
     if (placement == nullptr) {
@@ -216,7 +220,8 @@ Result<void> LevelViewportDropPreview::CreateOne(const OutlinerEditTarget& targe
 
     World& world = *target.world;
     Transform at;
-    at.translation = location;
+    at.rotation = LevelDropRotation(place, placement->actor);
+    at.translation = place.location;
     SpawnParams params = SpawnParams::At(at, target.level);
     params.editorPreview = true;
     auto spawned = world.SpawnActorDeferred(placement->actor, params);
@@ -266,11 +271,18 @@ Result<void> LevelViewportDropPreview::CreateOne(const OutlinerEditTarget& targe
     return Result<void>::Success();
 }
 
-Result<void> LevelViewportDropPreview::MoveActors(World& world, const Vec3d& location) noexcept {
-    for (const Guid& entity : entities_) {
-        const ObjectHandle root = DropPreviewRootOf(world, world.FindActorByEntityId(entity));
-        auto moved = world.With<SceneComponent>(root, [&location](SceneComponent& value) noexcept {
-            return value.SetWorldLocationAndRotation(location, value.WorldQuaternion());
+Result<void> LevelViewportDropPreview::MoveActors(World& world,
+                                                  const LevelDropPlace& place) noexcept {
+    // entities_는 items_와 같은 차례다(CreateOne이 차례로 더한다).
+    for (usize index = 0; index < entities_.Size(); ++index) {
+        const ObjectHandle actor = world.FindActorByEntityId(entities_[index]);
+        const ObjectHandle root = DropPreviewRootOf(world, actor);
+        const AssetPlacement* placement =
+            args_.kinds != nullptr ? args_.kinds->Placement(items_[index].type) : nullptr;
+        const Quatd rotation =
+            placement != nullptr ? LevelDropRotation(place, placement->actor) : Quatd::Identity();
+        auto moved = world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
+            return value.SetWorldLocationAndRotation(place.location, rotation);
         });
         if (!moved) {
             return Result<void>::Failure(moved.Error());

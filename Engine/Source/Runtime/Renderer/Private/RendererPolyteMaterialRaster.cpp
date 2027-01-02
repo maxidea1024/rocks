@@ -21,6 +21,11 @@ namespace rocks::render {
 namespace polyte_material_raster {
 
 TraceScopeName PassName("Renderer.PolyteMaterialRaster");
+// 머티리얼 기능마다의 몫이다. 지형의 변위와 식생의 바람 가운데 어느 쪽이 비싼지 가른다.
+polyte_bins::DrawKindScopes KindScopes{{TraceScopeName("Renderer.PolyteMaterialRaster.Displaced"),
+                                        TraceScopeName("Renderer.PolyteMaterialRaster.WorldOffset"),
+                                        TraceScopeName("Renderer.PolyteMaterialRaster.Masked"),
+                                        TraceScopeName("Renderer.PolyteMaterialRaster.Other")}};
 
 // 장면 깊이로 시험만 하고 visibility buffer에 남긴다. 버리는 쪽은 섹션마다 PS가 정한다.
 graphics::PipelineDesc StateOf(graphics::PixelFormat depthFormat) noexcept {
@@ -70,10 +75,12 @@ RendererGpu::AppendPolyteDisplacedColumn(RenderMaterialId id, uint32 column,
         PolyteDisplacedColumn{column, renderer_->Materials().Find(id)->displacement});
 }
 
-Result<void> RendererGpu::AddPolyteMaterialRaster(
-    const SceneGpuFrame& frame, const PolyteMaterialRasterInputs& inputs,
-    const PolyteViewOutput& drawn, const PolyteMaterialClusterOutput& clusters,
-    GraphPassAccesses& accesses, Array<ImportedTexture>& importedTextures) noexcept {
+Result<void> RendererGpu::AddPolyteMaterialRaster(const SceneGpuFrame& frame,
+                                                  const PolyteMaterialRasterInputs& inputs,
+                                                  const PolyteViewOutput& drawn,
+                                                  const PolyteMaterialClusterOutput& clusters,
+                                                  GraphPassAccesses& accesses,
+                                                  ImportedTextures& importedTextures) noexcept {
     RenderGraph& graph = frame.graph;
     auto draws = graph.Arena().TryNewArray<polyte_bins::Draw>(inputs.bins.Size());
     auto* polyte = graph.AllocateParameters<PolyteMaterialRasterParameters>();
@@ -81,8 +88,9 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const graphics::PipelineDesc state = polyte_material_raster::StateOf(inputs.view->depth.format);
-    Array<GraphTexture> declared(*allocator_);
+    const auto state =
+        frame.cache.AddState(polyte_material_raster::StateOf(inputs.view->depth.format));
+    DeclaredTextures declared(*allocator_);
     usize drawCount = 0;
     for (const PolyteShadingBin& bin : inputs.bins) {
         // 준비 실패는 PrepareMaterial이 revision마다 한 번 알린다.
@@ -141,6 +149,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
     record.viewport = inputs.viewport;
     record.scissor = inputs.scissor;
     record.passName = "material raster";
+    record.scopes = &polyte_material_raster::KindScopes;
     auto added =
         graph.AddPass(polyte_material_raster::PassName, GraphPassKind::Raster, GraphPassFlags::None,
                       accesses, [record](GraphPassContext& context) noexcept {
