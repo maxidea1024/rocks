@@ -283,7 +283,8 @@ inline void BuildScript(bool update, ScriptFault fault, bool external, uint16 sp
 
 inline void AddParameter(PlumeCompiledScriptData& script, StringView name, PlumeTypeId type,
                          PlumeUniformSourceKind kind, int32 index) noexcept {
-    Need(static_cast<bool>(script.parameterLayout.AddVariable(name, type)),
+    // half 성분은 float 열이다(컴파일러의 매개변수 layout과 같다 — PUD548).
+    Need(static_cast<bool>(script.parameterLayout.AddVariable(name, type, PlumeHalfColumns::Float)),
          "Plume hand test parameter layout failed");
     PlumeCompiledParameterData parameter(TestAllocator());
     Need(static_cast<bool>(parameter.name.TryAssign(name)), "parameter name failed");

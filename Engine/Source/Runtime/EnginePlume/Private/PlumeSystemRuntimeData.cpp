@@ -15,6 +15,8 @@
 #include <EnginePlume/PlumeUserPortObject.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/StructRefArray.h>
+#include <AssetRuntime/OutermostPackage.h>
+#include <Plume/PlumeCollectionOverrides.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeEmitter.generated.h>
 #include <Plume/PlumeEmitter.h>
@@ -23,7 +25,6 @@
 #include <Plume/PlumeEmitterVersion.h>
 #include <Plume/PlumeLightGather.h>
 #include <Plume/PlumeLightRendererProperties.h>
-#include <Plume/PlumeMakePortRuntime.h>
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeMeshRendererSetup.h>
 #include <Plume/PlumeParameterArchive.h>
@@ -44,6 +45,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 
 #include "EnginePlumeLog.h"
+#include "PlumeMakeRuntimePort.h"
 #include "PlumeRendererMaterialCopy.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeSystemRuntimeData)
@@ -55,7 +57,8 @@ PlumeSystemRuntimeData::PlumeSystemRuntimeData(Allocator& allocator) noexcept
       userBytes(allocator), boundsCalculators(allocator), boundsNames(allocator),
       spriteRenderers(allocator), ribbonRenderers(allocator), meshRenderers(allocator),
       lightRenderers(allocator), rendererDrawOrder(allocator), portRuntimes(allocator),
-      portTable(allocator), userPortRuntimes(allocator), userPorts(allocator) {
+      portTable(allocator), userPortRuntimes(allocator), userPorts(allocator),
+      collectionOverrides(allocator) {
 }
 
 PlumeSystemRuntimeData::~PlumeSystemRuntimeData() = default;
@@ -583,44 +586,79 @@ Result<void> RuntimeMeshReaders(const PlumeCompiledSystemData& compiled, StringV
     return Result<void>::Success();
 }
 
-// 포트 근원 하나의 실행 객체를 만든다(9.10.7절). 객체 없음·class 다름은 CorruptData다. 렌더러 정보
-// 포트가 메시 경계를 읽도록 렌더러 경계와 같은 찾기를, 경고 이름으로 "{시스템} port {번호}"를
-// 넘긴다 (09.14절 9.14.3 — warnedMeshes는 실행 설정 읽기 하나의 포트 경고 묶음).
+// 포트 근원 하나의 실행 객체다(PlumeMakeRuntimePort — 이름 "{시스템} port {번호}").
 Result<UniquePtr<PlumePortRuntime>> RuntimePort(const PlumeSystemRuntimeInput& input,
                                                 const PlumeCompiledPortSourceData& source,
                                                 usize index, ObjectHandle object,
                                                 Array<ObjectHandle>& warnedMeshes) noexcept {
-    using PortResult = Result<UniquePtr<PlumePortRuntime>>;
-    ErrorCode error = ErrorCode::CorruptData;
-    if (!object.IsNull()) {
-        StringBuilder<> label(warnedMeshes.GetAllocator());
-        if (!label.TryAppendFormat("{} port {}", input.name, index)) {
-            return PortResult::Failure(ErrorCode::OutOfMemory);
-        }
+    PlumeRuntimePortInput portInput;
+    portInput.kind = "system";
+    portInput.owner = input.name;
+    portInput.registry = input.registry;
+    portInput.access = input.access;
+    portInput.meshBounds = input.meshBounds;
+    portInput.warnedMeshes = &warnedMeshes;
+    return PlumeMakeRuntimePort(portInput, source.type, source.name.View(), index, object);
+}
 
-        PlumePortRuntimeSource portSource;
-        portSource.registry = input.registry;
-        portSource.access = input.access;
-        portSource.meshBounds = input.meshBounds;
-        portSource.warnedMeshes = &warnedMeshes;
-        portSource.label = label.View();
-        auto made = PlumeMakePortRuntime(portSource, object, source.type);
-        if (made) {
-            return made;
-        }
-
-        error = made.Error() == ErrorCode::TypeMismatch ? ErrorCode::CorruptData : made.Error();
+// 쿠킹한 컬렉션 표와 시스템 override를 본다(12.12.5절). parameterCollections는 쿠킹이 채우므로
+// 에디터 객체에서는 비어 있고 그때는 보지 않는다. 있으면 수·id(패키지 id)가 형식 표와 같아야
+// 한다(a1 쿠킹 검사의 런타임 짝).
+Result<void> RuntimeCollections(const PlumeSystem& system, const PlumeCompiledSystemData& compiled,
+                                const PlumeSystemRuntimeInput& input,
+                                PlumeSystemRuntimeData& data) noexcept {
+    const bool cooked = !system.parameterCollections.IsEmpty();
+    const bool overrides = !system.parameterCollectionOverrides.IsEmpty();
+    if ((cooked || overrides) && (input.registry == nullptr || input.access == nullptr)) {
+        Log::Error(LogEnginePlume,
+                   "Plume system {System} has parameter collections but no registry to read them",
+                   input.name);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Log::Error(LogEnginePlume,
-               "Plume system {System} port {Index} ({Name}) has no usable runtime object ({Error})",
-               input.name, index, source.name.View(), ErrorCodeName(error));
-    return PortResult::Failure(error);
+    if (cooked) {
+        bool same = system.parameterCollections.Size() == compiled.collections.Size();
+        for (usize index = 0; same && index < compiled.collections.Size(); ++index) {
+            auto id = OutermostPackageId(*input.registry, *input.access,
+                                         system.parameterCollections[index]);
+            if (!id) {
+                return Result<void>::Failure(id.Error());
+            }
+
+            same = id.Value() == compiled.collections[index].asset;
+        }
+
+        if (!same) {
+            Log::Error(LogEnginePlume,
+                       "Plume system {System} parameter collections differ from its compiled "
+                       "collection table; recook the system",
+                       input.name);
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    if (!overrides) {
+        if (auto resized = data.collectionOverrides.TryResize(compiled.collections.Size());
+            !resized) {
+            return resized;
+        }
+
+        for (AssetId& chosen : data.collectionOverrides) {
+            chosen = AssetId{};
+        }
+
+        return Result<void>::Success();
+    }
+
+    return PlumeCheckCollectionOverrides(
+        *input.registry, *input.access, *input.names, system.parameterCollectionOverrides.View(),
+        compiled.collections.View(), input.name, data.collectionOverrides, nullptr);
 }
 
 // 포트 근원마다 실행 객체를 만들어 portRuntimes·portTable(근원 차례 — User 자리 null)과
 // userPortRuntimes·userPorts(User 근원 차례)에 둔다(9.10.7절). Object 근원은 쿠킹 portObjects의
-// 같은 차례 객체, User 근원은 같은 이름 DataPort User 매개변수의 기본 객체로 만든다.
+// 같은 차례 객체, User 근원은 같은 이름 DataPort User 매개변수의 기본 객체로 만든다. Collection
+// 근원 자리는 비어 있다(인스턴스가 묶은 저장소가 준다 — 12.12.6절).
 Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemData& compiled,
                           const PlumeSystemRuntimeInput& input,
                           PlumeSystemRuntimeData& out) noexcept {
@@ -666,15 +704,21 @@ Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemDa
             continue;
         }
 
-        // 컬렉션 포트는 PU11a2가 컬렉션 인스턴스에서 준다(Docs/Design/Plume/
-        // 12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.10절 PUD530 — User로
-        // 보면 빈 handle로 성공하는 조용한 대체가 된다).
+        // 컬렉션 포트의 실행 객체는 인스턴스가 묶은 컬렉션 저장소가 준다(Docs/Design/Plume/
+        // 12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.6절): 공유 표 자리는
+        // 비어 있고 쿠킹한 객체도 없다.
         if (source.kind == PlumePortSourceKind::Collection) {
-            Log::Error(LogEnginePlume,
-                       "Plume system {System} port {Index} ({Name}) reads a parameter collection; "
-                       "parameter collection values are bound in PU11a2",
-                       input.name, index, source.name.View());
-            return Result<void>::Failure(ErrorCode::Unsupported);
+            if (!objects[index].IsNull()) {
+                Log::Error(LogEnginePlume,
+                           "Plume system {System} port {Index} ({Name}) reads a parameter "
+                           "collection but has a port object",
+                           input.name, index, source.name.View());
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            (void)out.portTable.TryPushBack(nullptr);
+            (void)out.portRuntimes.TryPushBack(UniquePtr<PlumePortRuntime>());
+            continue;
         }
 
         if (source.kind != PlumePortSourceKind::User) {
@@ -1032,6 +1076,10 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
 
     if (auto ports = RuntimePorts(system, consumed, input, data); !ports) {
         return MakeResult::Failure(ports.Error());
+    }
+
+    if (auto collections = RuntimeCollections(system, consumed, input, data); !collections) {
+        return MakeResult::Failure(collections.Error());
     }
 
     if (auto readers = RuntimeLightReaders(consumed.instanceLayout, data.userParameters.View(),

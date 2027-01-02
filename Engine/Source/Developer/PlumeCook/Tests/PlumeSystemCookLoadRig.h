@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../../../Runtime/AssetRuntime/Tests/SavedEntriesPreparer.h"
 #include "PlumeSystemCookTestScene.h"
 
 #include <Base/Compiler.h>
@@ -557,7 +558,8 @@ private:
 struct CookLoadRig {
     CookLoadRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), io(allocator), worker(allocator) {
+          files(allocator), paths(allocator), io(allocator), worker(allocator),
+          extraLows(allocator), extraFiles(allocator), preparer(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
@@ -584,6 +586,7 @@ struct CookLoadRig {
             world.Reset();
         }
 
+        heldAssets.Clear();
         if (manager) {
             CHECK(manager->Shutdown());
         }
@@ -704,6 +707,13 @@ struct CookLoadRig {
             return false;
         }
 
+        // 시험이 더 넣은 패키지다(id 오름차순 — 위 패키지보다 큰 id).
+        for (usize index = 0; index < extraLows.Size(); ++index) {
+            if (!AddFile(extraLows[index], Move(extraFiles[index]))) {
+                return false;
+            }
+        }
+
         FillManifestHeader(manifest);
         if (!ValidateCookedManifest(manifest, allocator)) {
             return false;
@@ -716,6 +726,17 @@ struct CookLoadRig {
         }
 
         AssetManagerConfig config;
+        // 다시 저장하는 시험(자산 새 판)은 준비자가 있는 관리자다(에디터와 같다).
+        if (refreshable) {
+            for (const CookedManifestEntry& entry : manifest.entries) {
+                if (!preparer.Save(entry)) {
+                    return false;
+                }
+            }
+
+            config.preparer = &preparer;
+        }
+
         config.loader.allocator = &allocator;
         config.loader.types = &types;
         config.loader.manifest = &manifest;
@@ -834,7 +855,36 @@ struct CookLoadRig {
                (kind == WorldKind::Editor || world->BeginPlay().IsOk());
     }
 
+    // 패키지 low를 file 내용으로 다시 저장하고 관리자에게 바꾼 것을 알린다(refreshable — 에디터
+    // 저장과 같다). 새 판은 그 뒤 요청하는 쪽이 받는다.
+    bool Resave(uint64 low, Array<uint8> file) noexcept {
+        CookedManifestEntry entry(allocator);
+        StringBuilder<128> path(allocator);
+        String copy(allocator);
+        if (!refreshable || file.IsEmpty() || !FillLoaderEntry(allocator, entry, file, low) ||
+            !path.TryAppend(LoadCookedRoot).IsOk() || !path.TryAppendAscii('/').IsOk() ||
+            !AppendCookedPackagePath(path, entry.asset, entry.packageHash).IsOk() ||
+            !copy.TryAssign(path.View()).IsOk() || !paths.TryPushBack(Move(copy)).IsOk() ||
+            !files.TryPushBack(Move(file)).IsOk() ||
+            !io.Add(paths[paths.Size() - 1].View(), files[files.Size() - 1].View()) ||
+            !preparer.Save(entry)) {
+            return false;
+        }
+
+        const AssetId asset = entry.asset;
+        return manager->RefreshAssets(Span<const AssetId>(&asset, 1)).IsOk();
+    }
+
     // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
+    // 자산 하나를 실어 시험이 끝날 때까지 쥔다(게임 코드가 자산 참조를 쥐는 것과 같다 — 컬렉션
+    // subsystem은 실린 자산만 쓴다, 12.12.4절).
+    bool Hold(AssetId asset) noexcept {
+        AssetRequest request;
+        request.id = asset;
+        auto lease = manager->LoadBlocking(request, "PlumeCook.Hold");
+        return lease && heldAssets.TryPushBack(Move(lease.Value())).IsOk();
+    }
+
     bool Settle() noexcept {
         constexpr uint32 SettleRounds = 1000;
         for (uint32 round = 0; round < SettleRounds; ++round) {
@@ -996,6 +1046,14 @@ struct CookLoadRig {
     // StartWorld 전에 고른다: World에 PhysicsWorldSubsystem을 넣는가와 더할 시험 Subsystem이다.
     bool physics = false;
     Optional<WorldSubsystemType> extraSubsystem;
+    // StartAssets 전에 고른다: 더 쓸 쿠킹 패키지(id 아래 값과 byte — 컬렉션 로드 시험, 12.12.12절).
+    Array<uint64> extraLows;
+    Array<Array<uint8>> extraFiles;
+    // StartAssets 전에 고른다: Resave로 패키지를 다시 저장하는가다(준비자가 있는 관리자).
+    bool refreshable = false;
+    asset_test::SavedEntriesPreparer preparer;
+    // Hold가 쥔 자산이다(World를 끝낸 뒤·관리자 Shutdown 전에 놓는다).
+    Array<AssetLease> heldAssets;
 };
 
 // 슬롯 0 이미터 입자 중 float 속성 name이 value인 수다.

@@ -6,6 +6,7 @@
 #include <Platform/Memory.h>
 #include <Plume/PlumeObjectSpace.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumeStoredParameterCheck.h>
 #include <Plume/PlumeTypeRegistry.h>
 
 namespace rocks {
@@ -285,6 +286,19 @@ Result<void> LoadArchiveParameter(const PlumeStoredParameter& stored,
 }
 
 } // namespace
+
+Result<PlumeTypeId> PlumeCheckStoredParameter(const PlumeStoredParameter& stored,
+                                              NamePool& names) noexcept {
+    return CheckArchiveParameter(stored, names);
+}
+
+usize PlumeStoredValueBytes(PlumeTypeId type) noexcept {
+    return ArchiveValueBytes(type, *PlumeTypeRegistry::Layout(type));
+}
+
+bool PlumeStoredHoldsObject(PlumeTypeId type) noexcept {
+    return IsArchiveObjectClass(PlumeTypeRegistry::Layout(type)->typeClass);
+}
 
 Result<void> SavePlumeParameters(const PlumeParameterStore& store, NamePool& names,
                                  Array<PlumeStoredParameter>& parameters,

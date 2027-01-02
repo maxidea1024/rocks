@@ -1,4 +1,5 @@
 #include "PlumeScriptTranslator.h"
+#include "PlumeSystemCollections.h"
 #include "PlumeTranslatorNames.h"
 
 #include <Base/NumericLimits.h>
@@ -366,7 +367,7 @@ uint32 PlumeScriptTranslator::ReadExternal(StringView text, PlumeTypeId type, Gu
         return ParameterValue(text, type, node, pin);
     }
 
-    // 같은 이름이 이미 매개변수면 이 읽기는 열이 될 수 없는 다른 타입(half 등)이다.
+    // 같은 이름이 이미 매개변수면 이 읽기는 열이 될 수 없는 다른 타입(포트·객체)이다.
     for (const PlumeCompiledParameter& parameter : parameters_) {
         if (NameTextEquals(parameter.name.View(), text)) {
             Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
@@ -383,14 +384,21 @@ bool PlumeScriptTranslator::IsInstanceParameter(StringView text, PlumeTypeId typ
         return false;
     }
 
-    // 데이터셋 열이 될 수 없는 타입(포트·객체 — PU8)과 half 성분 타입은 uniform 그대로다.
+    // 데이터셋 열이 될 수 없는 타입(포트·객체 — PU8)은 uniform 그대로다. half 성분 타입은 float
+    // 열로 넓힌다(Docs/Design/Plume/12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md
+    // 12.12.10절 PUD548 — uniform이면 묶음 첫 인스턴스 값을 모두가 읽는다).
     const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
-    if (layout == nullptr || !layout->IsDataSetType() || !layout->halfOffsets.IsEmpty()) {
+    if (layout == nullptr || !layout->IsDataSetType()) {
         return false;
     }
 
     StringView rest;
     if (TranslatorFirstSegmentIs(text, TranslatorUserNamespace, rest)) {
+        return true;
+    }
+
+    // 컬렉션 읽기도 인스턴스마다 다른 저장소(컴포넌트 override)와 tile을 읽는다(PUD539·PUD541).
+    if (detail::IsPlumeCollectionName(text)) {
         return true;
     }
 
@@ -458,15 +466,19 @@ uint32 PlumeScriptTranslator::ParameterValue(StringView text, PlumeTypeId type, 
         parameterSetDeclared_ = true;
     }
 
+    // half 성분은 float 열로 넓혀 그 변수 float 열 끝에 둔다(PlumeHalfColumns::Float — 성분 차례는
+    // float → int32 → half 그대로).
     const uint16 floats = static_cast<uint16>(layout->floatOffsets.Size());
     const uint16 ints = static_cast<uint16>(layout->int32Offsets.Size());
-    if (static_cast<uint32>(parameterFloats_) + floats > NumericLimits<uint16>::Max() ||
+    const uint16 halves = static_cast<uint16>(layout->halfOffsets.Size());
+    if (static_cast<uint32>(parameterFloats_) + floats + halves > NumericLimits<uint16>::Max() ||
         static_cast<uint32>(parameterInts_) + ints > NumericLimits<uint16>::Max()) {
         Report(PlumeCompileMessageCode::ScriptTooLarge, node, pin, MapParameterLimitSubject);
         return ErrorValue();
     }
 
-    builder_.ExtendInputs(MapParameterDataSet, PlumeVmComponentKind::Float, floats);
+    builder_.ExtendInputs(MapParameterDataSet, PlumeVmComponentKind::Float,
+                          static_cast<uint16>(floats + halves));
     builder_.ExtendInputs(MapParameterDataSet, PlumeVmComponentKind::Int32, ints);
     Array<PlumeIrValue> components(allocator_);
     bool ok = true;
@@ -485,7 +497,13 @@ uint32 PlumeScriptTranslator::ParameterValue(StringView text, PlumeTypeId type, 
                                                               PlumeVmComponentKind::Int32, column));
     }
 
-    parameterFloats_ = static_cast<uint16>(parameterFloats_ + floats);
+    for (uint16 index = 0; index < halves; ++index) {
+        ok = ok && components.TryPushBack(
+                       builder_.Input(MapParameterDataSet, PlumeVmComponentKind::Float,
+                                      static_cast<uint16>(parameterFloats_ + floats + index)));
+    }
+
+    parameterFloats_ = static_cast<uint16>(parameterFloats_ + floats + halves);
     parameterInts_ = static_cast<uint16>(parameterInts_ + ints);
     PlumeCompiledParameter parameter(allocator_);
     parameter.type = type;
