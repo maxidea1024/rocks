@@ -19,7 +19,7 @@ namespace rocks::render {
 class DistanceFieldGpu;
 class RendererDistanceFields;
 struct DistanceFieldBinding;
-struct ImportedTexture;
+class ImportedTextures;
 struct TerrainFieldEntry;
 struct SceneGpuFrame;
 struct GlobalDistanceFieldViewState;

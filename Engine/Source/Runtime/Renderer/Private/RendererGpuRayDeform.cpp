@@ -92,7 +92,7 @@ class RendererGpu::RayDeformPasses final : public RayVertexDeformer {
 public:
     RayDeformPasses(RendererGpu& gpu, const RenderScene& scene, SceneBuffers& buffers,
                     const MeshPassParameters& parameters,
-                    Array<ImportedTexture>& importedTextures) noexcept
+                    ImportedTextures& importedTextures) noexcept
         : gpu_(gpu), scene_(scene), buffers_(buffers), parameters_(parameters),
           importedTextures_(importedTextures), evaluators_(*gpu.allocator_),
           dispatches_(*gpu.allocator_), jobs_(*gpu.allocator_), sources_(*gpu.allocator_) {
@@ -160,7 +160,7 @@ private:
     const RenderScene& scene_;
     SceneBuffers& buffers_;
     const MeshPassParameters& parameters_;
-    Array<ImportedTexture>& importedTextures_;
+    ImportedTextures& importedTextures_;
     Array<Evaluator> evaluators_;
     Array<Dispatch> dispatches_;
     Array<Job> jobs_;
@@ -625,7 +625,7 @@ Result<void> RendererGpu::RayDeformPasses::AddDeformPass(const SceneGpuFrame& fr
         accesses.BufferView(output.Value(), graphics::ResourceAccess::UavCompute);
     }
 
-    Array<GraphTexture> declared(*gpu_.allocator_);
+    DeclaredTextures declared(*gpu_.allocator_);
     for (Evaluator& evaluator : evaluators_) {
         auto draw = gpu_.RecordMaterialDraw(frame.device, frame.handles, graph, *evaluator.owner,
                                             evaluator.passes->rayDeform, accesses,
@@ -689,7 +689,7 @@ Result<void> RendererGpu::PrepareRayScene(const SceneGpuFrame& frame, RenderScen
                                           const RenderScene& renderScene, SceneBuffers& buffers,
                                           const MeshPassParameters& parameters,
                                           Array<ImportedBuffer>& imported,
-                                          Array<ImportedTexture>& importedTextures) noexcept {
+                                          ImportedTextures& importedTextures) noexcept {
     RayDeformPasses deformer(*this, renderScene, buffers, parameters, importedTextures);
     RayOpacityPasses evaluator(*this, renderScene, buffers, parameters, importedTextures);
     return rayScenes_.Prepare(frame, renderer_->RayScenes(), scene, renderer_->Meshes(),

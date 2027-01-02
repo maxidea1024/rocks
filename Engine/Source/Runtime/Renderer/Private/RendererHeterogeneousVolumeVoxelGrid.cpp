@@ -385,7 +385,7 @@ Result<void> OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& s
 
 Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
+    PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     GraphTexture blueNoise, const HeterogeneousVolumeVoxelGrid& grid, uint32 jitterFrame,
     HeterogeneousVolumeVoxelGridResources& out) noexcept {
@@ -950,7 +950,7 @@ Result<GraphBufferView> RendererGpu::AddHeterogeneousVolumeVoxelGridShadowMap(
 
 Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridDebug(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
+    PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     GraphTexture blueNoise, GraphTexture sceneDepth, GraphTextureView output, int32 mode,
     int32 downsampleFactor, HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept {

@@ -248,11 +248,12 @@ void RendererGpu::ReportTerrainRecordFailure(SceneBuffers& buffers, uint32 row,
                row, detail, ErrorCodeName(error), device);
 }
 
-Result<bool>
-RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest& request,
-                               const TerrainDrawItem& item, GraphPassAccesses& accesses,
-                               Array<GraphTexture>& declared, DrawBatch& draw,
-                               RenderMeshSection& section, TerrainDrawOutcome& outcome) noexcept {
+Result<bool> RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame,
+                                            const TerrainDrawRequest& request,
+                                            const TerrainDrawItem& item,
+                                            GraphPassAccesses& accesses, DeclaredTextures& declared,
+                                            DrawBatch& draw, RenderMeshSection& section,
+                                            TerrainDrawOutcome& outcome) noexcept {
     graphics::Device& device = *frame.device;
     const RenderTerrainTable& table = *frame.table;
     const TerrainFrame& terrain = renderer_->Terrain();
@@ -401,16 +402,13 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         heightmap = black.Value();
     }
 
-    bool seen = false;
-    for (const GraphTexture& entry : declared) {
-        seen = seen || entry == heightmap;
+    auto isNew = declared.Add(heightmap);
+    if (!isNew) {
+        return Result<bool>::Failure(isNew.Error());
     }
 
-    if (!seen) {
+    if (isNew.Value()) {
         accesses.Texture(heightmap, graphics::ResourceAccess::SrvGraphics);
-        if (auto pushed = declared.TryPushBack(heightmap); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
-        }
     }
 
     // 공유 기하(실패한 키는 캐시가 Error 한 번을 냈다).
@@ -649,7 +647,7 @@ RendererGpu::RecordTerrainDraws(TerrainDrawFrame& frame, const TerrainDrawReques
         }
     }
 
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     usize drawCount = 0;
     for (const TerrainDrawItem& item : request.items) {
         if (!inGroup(item.pass)) {

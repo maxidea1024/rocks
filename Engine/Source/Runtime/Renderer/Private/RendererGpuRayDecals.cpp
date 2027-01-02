@@ -201,7 +201,7 @@ Result<void> RendererGpu::RayDecalPasses::AddPasses(const SceneGpuFrame& frame,
         DeclareRayMaterialResources(*parameters, accesses);
         accesses.BufferView(gathered.surfacesOutput, graphics::ResourceAccess::UavCompute)
             .Buffer(arguments.Value(), graphics::ResourceAccess::IndirectArgs);
-        Array<GraphTexture> declared(*gpu_.allocator_);
+        DeclaredTextures declared(*gpu_.allocator_);
         auto draw = gpu_.RecordMaterialDraw(frame.device, frame.handles, graph, *decal.material,
                                             decal.material->rayDecalSurface, accesses,
                                             context.importedTextures, declared);

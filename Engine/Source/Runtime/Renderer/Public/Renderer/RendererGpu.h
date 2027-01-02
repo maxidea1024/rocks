@@ -185,7 +185,8 @@ struct ShadowFrame;
 class RenderGraph;
 class RenderHandleTable;
 class RenderLane;
-struct ImportedTexture;
+class DeclaredTextures;
+class ImportedTextures;
 struct ImportedBuffer;
 struct DrawBatch;
 struct MaterialDraw;
@@ -2165,16 +2166,14 @@ private:
                                            PipelineCache& cache, SceneBuffers& buffers,
                                            const RenderScene& scene, const GpuScene& gpuScene,
                                            Array<ImportedBuffer>& imported,
-                                           Array<ImportedTexture>& importedTextures,
+                                           ImportedTextures& importedTextures,
                                            Array<RenderHandle>& retired) noexcept;
-    Result<void> AddVoxelViewPasses(graphics::Device& device, const RenderHandleTable& handles,
-                                    RenderGraph& graph, PipelineCache& cache,
-                                    const RenderScene& scene, const GpuScene& gpuScene,
-                                    const Vec3d& camera, uint32 materialUpdateLimit,
-                                    VoxelConeTracingViewState& state,
-                                    Array<ImportedBuffer>& imported,
-                                    Array<ImportedTexture>& importedTextures,
-                                    Array<RenderHandle>& retired) noexcept;
+    Result<void>
+    AddVoxelViewPasses(graphics::Device& device, const RenderHandleTable& handles,
+                       RenderGraph& graph, PipelineCache& cache, const RenderScene& scene,
+                       const GpuScene& gpuScene, const Vec3d& camera, uint32 materialUpdateLimit,
+                       VoxelConeTracingViewState& state, Array<ImportedBuffer>& imported,
+                       ImportedTextures& importedTextures, Array<RenderHandle>& retired) noexcept;
     // 결정 GI가 VoxelConeTracing이고 이번 그래프에 voxel 자원이 있는 view의 상태다(없으면
     // nullptr).
     VoxelConeTracingViewState* FindVoxelView(SceneBuffers& buffers,
@@ -2320,7 +2319,7 @@ private:
         // 실시간 capture 구름(44.5f절 VC6d1)이 추적에 쓰는 장면 파라미터·import 목록과 표본할
         // 그림자 atlas(capture 구름 상수가 불투명 그림자를 끄면 읽지 않는 자리)다. 하나라도 없으면
         // 구름 없이 아래 반구만 합성한다(Warning 한 번).
-        Array<ImportedTexture>* importedTextures = nullptr;
+        ImportedTextures* importedTextures = nullptr;
         const MeshPassParameters* sceneParameters = nullptr;
         GraphTexture shadowAtlas;
         // 그 그림자가 가상 그림자일 때 읽는 표와 풀이다(Docs/Design/VirtualShadows 8.4절).
@@ -2362,7 +2361,7 @@ private:
     // 2D인 것만 import하고, 아니면 그 텍스처 없이 그리며 자리마다 Warning을 한 번 남긴다. inputs는
     // 사슬을 넣을 때까지 살아 있어야 한다.
     Result<void> PrepareLens(graphics::Device& device, const RenderHandleTable& handles,
-                             RenderGraph& graph, Array<ImportedTexture>& imported,
+                             RenderGraph& graph, ImportedTextures& imported,
                              const RenderViewResult& view, PostLensInputs& inputs,
                              PostChainInputs& post) noexcept;
 
@@ -2370,10 +2369,9 @@ private:
     // 내장 커널로 그리고 Warning을, 셰이더가 없으면 Standard로 그리고 Error를 한 번 남긴다.
     // inputs는 사슬을 넣을 때까지 살아 있어야 한다. key는 KeepBloomKernel에 그대로 준다.
     Result<void> PrepareBloom(graphics::Device& device, const RenderHandleTable& handles,
-                              RenderGraph& graph, Array<ImportedTexture>& imported,
-                              SceneBuffers& buffers, const RenderViewResult& view,
-                              PostConvolutionBloomInputs& inputs, BloomKernelKey& key,
-                              PostChainInputs& post) noexcept;
+                              RenderGraph& graph, ImportedTextures& imported, SceneBuffers& buffers,
+                              const RenderViewResult& view, PostConvolutionBloomInputs& inputs,
+                              BloomKernelKey& key, PostChainInputs& post) noexcept;
     // 사슬이 새로 준비한 커널을 export해 다음 프레임에 남긴다(ViewBloomSettings::cacheKernel).
     Result<void> KeepBloomKernel(RenderGraph& graph, SceneBuffers& buffers,
                                  Array<RenderHandle>& retired, const RenderViewResult& view,
@@ -2396,7 +2394,7 @@ private:
     // 높이²인 2D만 import한다. 아니면 그 가중을 원래 색에 더하고 자리마다 Warning을 한 번 남긴다.
     // inputs는 사슬을 넣을 때까지 살아 있어야 한다.
     Result<void> PrepareColor(graphics::Device& device, const RenderHandleTable& handles,
-                              RenderGraph& graph, Array<ImportedTexture>& imported,
+                              RenderGraph& graph, ImportedTextures& imported,
                               const RenderViewResult& view, PostColorInputs& inputs,
                               PostChainInputs& post) noexcept;
 
@@ -3040,7 +3038,7 @@ private:
     RecordMaterialDraw(graphics::Device& device, const RenderHandleTable& handles,
                        RenderGraph& graph, const MaterialGpu& material,
                        const MaterialPassShaders& shaders, GraphPassAccesses& accesses,
-                       Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
+                       ImportedTextures& importedTextures, DeclaredTextures& declared,
                        const StaticLightingTextures& staticLighting = {}) noexcept;
 
     // 셰이더가 읽는 종류의 기본 텍스처다(21.13.1절 — UE처럼 2D·cube는 흰색, 배열·볼륨은 0). 문맥
@@ -3053,7 +3051,7 @@ private:
     // handle, import 실패, 장치가 지원하지 않는 종류 Unsupported.
     Result<GraphTexture> ImportMaterialTexture(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
-                                               Array<ImportedTexture>& importedTextures,
+                                               ImportedTextures& importedTextures,
                                                const MaterialGpu& material, usize slot,
                                                RenderHandle handle) const noexcept;
 
@@ -3068,7 +3066,7 @@ private:
         const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
         MaterialTextureBinding* textures, uint32& textureCount,
         MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
-        Array<GraphTexture>* declared) noexcept;
+        DeclaredTextures* declared) noexcept;
 
     // SVT slot의 몫이다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id, frame)의 page
     // table과 tile A·B를, 없으면 없음 binding(SparseVolumeTextureFallback)을 더한다.
@@ -3077,7 +3075,7 @@ private:
         const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
         MaterialTextureBinding* textures, uint32& textureCount,
         MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
-        Array<GraphTexture>* declared) noexcept;
+        DeclaredTextures* declared) noexcept;
 
     // 런타임 가상 텍스처 slot의 몫이다(VirtualTexture 7.8절). 지금 연 장면의 것을, 없거나 종류가
     // 다르면 비어 있는 것을 더한다. 종류가 다르면 Warning을 한 번 남긴다.
@@ -3086,14 +3084,14 @@ private:
         const MaterialGpu& material, const MaterialPassShaders& shaders,
         MaterialTextureBinding* textures, uint32& textureCount,
         MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
-        Array<GraphTexture>* declared) noexcept;
+        DeclaredTextures* declared) noexcept;
 
     // 셰이더가 피드백을 적으면 지금 고른 view의 판과 상수를 draw에 넣고 판의 쓰기를 pass에
     // 선언한다(VirtualTexture 7.8절). declared는 AppendMaterialVirtualTextureBindings의 것이다.
     // 오류: 그래프 오류, 할당 실패.
     Result<void> AttachVirtualTextureFeedback(RenderGraph& graph, GraphPassAccesses& accesses,
                                               const MaterialPassShaders& shaders,
-                                              Array<GraphTexture>& declared,
+                                              DeclaredTextures& declared,
                                               MaterialDraw& draw) noexcept;
 
     // 이 머티리얼을 피드백을 적는 셰이더로 그리는가다(WritesVirtualTextureFeedback). 장치가 픽셀
@@ -3277,13 +3275,11 @@ private:
     // "lightmap atlas import"·"sparse volume texture bindings"·"frame arena")을 둔다. SVT 묶기는
     // 프레임 0이다(48.10절 4). overrides는 입자 묶음이 덮어쓴 값이다(53.13절). 오류: import 실패는
     // 그 오류, 할당 실패 OutOfMemory.
-    Result<MaterialDraw*>
-    BuildMaterialDraw(graphics::Device& device, const RenderHandleTable& handles,
-                      RenderGraph& graph, Array<ImportedTexture>& importedTextures,
-                      Array<GraphTexture>& declared, GraphPassAccesses& accesses,
-                      const MaterialGpu& material, const MaterialPassShaders& shaders,
-                      const char*& failedStep,
-                      const MaterialDrawOverrides& overrides = {}) noexcept;
+    Result<MaterialDraw*> BuildMaterialDraw(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        ImportedTextures& importedTextures, DeclaredTextures& declared, GraphPassAccesses& accesses,
+        const MaterialGpu& material, const MaterialPassShaders& shaders, const char*& failedStep,
+        const MaterialDrawOverrides& overrides = {}) noexcept;
 
     // 지형 그리기 기록(45.2.10절 TNR1b3b2 — RendererTerrainGpu.cpp)이다.
     //
@@ -3297,7 +3293,7 @@ private:
         SceneBuffers* buffers = nullptr;
         const RenderTerrainTable* table = nullptr;
         Array<ImportedBuffer>* imported = nullptr;
-        Array<ImportedTexture>* importedTextures = nullptr;
+        ImportedTextures* importedTextures = nullptr;
         Array<RenderHandle>* retired = nullptr;
         GraphTexture fallbackHeightmap;
         // 장면의 볼륨 라이트맵이 켜져 있는가(buffers의 volumeLightmap을 읽을 수 있는가)다.
@@ -3478,7 +3474,7 @@ private:
         const RenderScene* scene = nullptr;
         const GpuScene* gpuScene = nullptr;
         Array<ImportedBuffer>* imported = nullptr;
-        Array<ImportedTexture>* importedTextures = nullptr;
+        ImportedTextures* importedTextures = nullptr;
         Array<RenderHandle>* retired = nullptr;
     };
 
@@ -3507,7 +3503,7 @@ private:
     // 섹션 하나를 기록한다(인스턴스와 그리기 번호는 부르는 쪽이 채운다).
     Result<void> RecordSurfaceTraceDraw(SurfaceTraceFrame& frame,
                                         const RenderSurfaceTraceDraw& draw,
-                                        GraphPassAccesses& accesses, Array<GraphTexture>& declared,
+                                        GraphPassAccesses& accesses, DeclaredTextures& declared,
                                         DrawBatch& out) noexcept;
     // 정점과 index 버퍼를 import해 pass 접근에 선언하고 out에 둔다. 오류: NotReady(업로드를
     // 기다림)·DependencyFailed(올리지 못함)·import 실패.
@@ -3539,7 +3535,7 @@ private:
         RenderGraph* graph = nullptr;
         PipelineCache* cache = nullptr;
         SceneBuffers* buffers = nullptr;
-        Array<ImportedTexture>* importedTextures = nullptr;
+        ImportedTextures* importedTextures = nullptr;
     };
 
     // 이번 장면의 요청을 번호 순서로 그린다. parameters는 장면 자원을 채운 메시 pass 파라미터이고
@@ -3591,7 +3587,7 @@ private:
     // 항목 하나를 draw·section에 만든다(그렸으면 참).
     Result<bool> RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest& request,
                                    const TerrainDrawItem& item, GraphPassAccesses& accesses,
-                                   Array<GraphTexture>& declared, DrawBatch& draw,
+                                   DeclaredTextures& declared, DrawBatch& draw,
                                    RenderMeshSection& section,
                                    TerrainDrawOutcome& outcome) noexcept;
     TerrainMaterialPasses TerrainPassesOf(graphics::Device& device, RenderMaterialId id) noexcept;
@@ -3616,7 +3612,7 @@ private:
     // 없으면 래스터와 같은 검정이다(fallback이 갖는다). 오류: 그래프 실패.
     Result<GraphTexture> RayTerrainHeightmap(const SceneGpuFrame& frame,
                                              const RenderTerrainTable& table, uint32 row,
-                                             Array<ImportedTexture>& importedTextures,
+                                             ImportedTextures& importedTextures,
                                              TerrainDrawFrame& fallback) noexcept;
     struct RayTerrainInputs;
     struct RayTerrainDraw;
@@ -3696,9 +3692,9 @@ private:
     // 건너뛴다(머티리얼마다 Warning 한 번).
     Result<HeterogeneousVolumeOutputs> AddHeterogeneousVolumePasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
-        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
-        const SharedConstantBindings& bindings, const HeterogeneousVolumeInputs& inputs) noexcept;
+        PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
+        const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+        const HeterogeneousVolumeInputs& inputs) noexcept;
     // 격자 디버그 보기(47.5f절 HV7b2 — UE RenderTransmittanceWithVoxelGridCS)를 휘도 타깃 쓰기
     // view output(지운 타깃)에 쓴다: 방식 mode(0–8), 축소 배율 downsampleFactor, sceneDepth는 장면
     // 깊이(1표본)다. 격자를 아직 만들지 않았으면 만든다(blueNoise·sceneParameters — 만들기 몫).
@@ -3710,16 +3706,15 @@ private:
     // 수다. 오류: import 실패.
     Result<void> ResolveAmbientCubemapDraws(graphics::Device& device,
                                             const RenderHandleTable& handles, RenderGraph& graph,
-                                            Array<ImportedTexture>& importedTextures,
+                                            ImportedTextures& importedTextures,
                                             const RenderViewResult& view, AmbientCubemapDraw* out,
                                             uint32& count) noexcept;
     Result<void> AddHeterogeneousVolumeVoxelGridDebug(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
-        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
-        const SharedConstantBindings& bindings, GraphTexture blueNoise, GraphTexture sceneDepth,
-        GraphTextureView output, int32 mode, int32 downsampleFactor,
-        HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
+        PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
+        const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+        GraphTexture blueNoise, GraphTexture sceneDepth, GraphTextureView output, int32 mode,
+        int32 downsampleFactor, HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
     // 휘도를 장면 색에 섞고(색 One·SrcAlpha, 알파 Zero·SrcAlpha — 47.5b절 합성, view 픽셀 ÷ 남은
     // 배율에서 읽는다) holdout 타깃이 있으면 alpha에 더한다(47.5d절 HV5 — mask A, One·One).
     Result<void> AddHeterogeneousVolumeComposePass(RenderGraph& graph, PipelineCache& cache,
@@ -3746,9 +3741,9 @@ private:
     // 실패.
     Result<HeterogeneousVolumeShadowResources> AddHeterogeneousVolumeShadowPasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
-        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
-        const SharedConstantBindings& bindings, GraphBufferView lightData, GraphTexture sceneDepth,
+        PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
+        const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+        GraphBufferView lightData, GraphTexture sceneDepth,
         HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
     // voxel 격자 grid(장면 렌더의 그림자 격자나 경로 추적 view의 격자)를 GPU에 만든다(47.5f절
     // HV7b1 — RendererHeterogeneousVolumeVoxelGrid.cpp): 만들기 테이블을 올리고 top·indirection을
@@ -3762,10 +3757,9 @@ private:
     // 번호다. 오류: 할당 실패.
     Result<void> AddHeterogeneousVolumeVoxelGridPasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
-        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
-        const SharedConstantBindings& bindings, GraphTexture blueNoise,
-        const HeterogeneousVolumeVoxelGrid& grid, uint32 jitterFrame,
+        PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
+        const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+        GraphTexture blueNoise, const HeterogeneousVolumeVoxelGrid& grid, uint32 jitterFrame,
         HeterogeneousVolumeVoxelGridResources& out) noexcept;
     // 격자 광원·카메라 맵 하나의 list를 만든다(47.5f절 HV7b1 — 격자 그림자 CS를 (⌈w/8⌉, ⌈h/8⌉,
     // 면 수)로 dispatch한다, 기록 recordOffset, list 원소 listElements, cameraTraceDistance는
@@ -3788,7 +3782,7 @@ private:
     // VolumetricCloud). 머티리얼에 PS가 없거나 기록하지 못하면 빈 결과(Warning·Error 한 번)다.
     Result<VolumetricCloudTraceTargets> AddVolumetricCloudTracePass(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        PipelineCache& cache, ImportedTextures& importedTextures,
         const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
         RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept;
     // 빈 공간 건너뛰기 pass를 넣고 앞 깊이(32 × 32 VolumetricCloudEmptySpaceSkippingFormat)를
@@ -3796,7 +3790,7 @@ private:
     // 추적은 검정을 읽어 건너뛰지 않는다)이다.
     Result<GraphTexture> AddVolumetricCloudEmptySpaceSkippingPass(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        PipelineCache& cache, ImportedTextures& importedTextures,
         const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
         RenderMaterialId cloudMaterial, MaterialGpu& material) noexcept;
     // view 하나의 구름 그림자 맵을 대기 광원마다 만든다(44.5d절 VC4 — 추적 PS → 1/2 추적이면
@@ -3809,7 +3803,7 @@ private:
     };
     Result<VolumetricCloudShadowOutputs> AddVolumetricCloudShadowPasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        PipelineCache& cache, ImportedTextures& importedTextures,
         const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
         SceneBuffers& buffers, Array<RenderHandle>& retired, const RenderViewResult& view,
         usize viewIndex, const VolumetricCloudShadowMap (&spaces)[VolumetricCloudShadowMaxLights],
@@ -3833,7 +3827,7 @@ private:
     // View·Scene·Fog). 그린 묶음이 없으면 null atlas다.
     Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(
         graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
-        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        PipelineCache& cache, ImportedTextures& importedTextures,
         Array<ImportedBuffer>& importedBuffers, const SceneBuffers& buffers,
         const RenderScene& scene, const GpuScene& gpuScene,
         const MeshPassParameters* sceneParameters, const SharedConstantBindings& bindings,
@@ -3844,7 +3838,7 @@ private:
     Result<void> AddLightFunctionAtlasPasses(graphics::Device& device,
                                              const RenderHandleTable& handles, RenderGraph& graph,
                                              PipelineCache& cache,
-                                             Array<ImportedTexture>& importedTextures,
+                                             ImportedTextures& importedTextures,
                                              const MeshPassParameters* sceneParameters,
                                              const SharedConstantBindings& bindings,
                                              bool renderTarget, GraphTexture atlas) noexcept;
@@ -3888,14 +3882,14 @@ private:
     // GBuffer 거부 규칙이 없다.
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
                                 Span<const TerrainDrawItem> terrain, bool layered) noexcept;
-    // bin 하나의 그리기를 out에 적는다. state는 pass의 상태이고 셰이더와 그리기 상수는 이 함수가
-    // 채운다. staticLighting은 정적 조명 정책 셰이더일 때 준다. 거짓이면 그리지 않는다(이유는
-    // 머티리얼마다 한 번 로그에).
+    // bin 하나의 그리기를 out에 적는다. state는 pass의 상태를 등록한 결과이고(실패면 그리지 않는다)
+    // 셰이더와 그리기 상수는 이 함수가 채운다. staticLighting은 정적 조명 정책 셰이더일 때 준다.
+    // 거짓이면 그리지 않는다(이유는 머티리얼마다 한 번 로그에).
     bool RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
                              MaterialGpu& material, const MaterialPassShaders& shaders,
-                             const graphics::PipelineDesc& state, GraphPassAccesses& accesses,
-                             Array<ImportedTexture>& importedTextures,
-                             Array<GraphTexture>& declared, polyte_bins::Draw& out,
+                             const Result<PipelineStateId>& state, GraphPassAccesses& accesses,
+                             ImportedTextures& importedTextures, DeclaredTextures& declared,
+                             polyte_bins::Draw& out,
                              const StaticLightingTextures& staticLighting = {}) noexcept;
     // 머티리얼이 깊이를 정하는 섹션을 visibility buffer에 그리는 pass의 입력이다(Docs/Design/Polyte
     // 5.7절). view 하나의 Main과 Post가 같은 값을 쓴다.
@@ -3924,7 +3918,7 @@ private:
                                          const PolyteViewOutput& drawn,
                                          const PolyteMaterialClusterOutput& clusters,
                                          GraphPassAccesses& accesses,
-                                         Array<ImportedTexture>& importedTextures) noexcept;
+                                         ImportedTextures& importedTextures) noexcept;
     // 고른 cluster를 대상에 바로 그리는 pass다(Docs/Design/Polyte 5.8절). 보통 메시의 같은 pass와
     // 깊이 상태, 색 형식이 같다.
     enum class PolyteListPass : uint8 {
@@ -4071,14 +4065,14 @@ private:
     Result<void> RecordPolyteListBins(const SceneGpuFrame& frame, const PolyteListBins& list,
                                       const graphics::PipelineDesc& state,
                                       GraphPassAccesses& accesses,
-                                      Array<ImportedTexture>& importedTextures,
-                                      Array<GraphTexture>& declared,
+                                      ImportedTextures& importedTextures,
+                                      DeclaredTextures& declared,
                                       Span<const polyte_bins::Draw>& out) noexcept;
     // tiles를 pass 하나로 그린다. plan이나 tiles가 비었으면 아무것도 하지 않는다. accesses의 규칙은
     // AddPolyteBasePass와 같다. 오류: 할당·그래프·파이프라인 오류.
     Result<void> AddPolyteListPass(const SceneGpuFrame& frame, const PolyteListPassInputs& inputs,
                                    GraphPassAccesses& accesses,
-                                   Array<ImportedTexture>& importedTextures) noexcept;
+                                   ImportedTextures& importedTextures) noexcept;
     // 그림자 묶음의 Polyte cluster를 고른다. modes는 그림자 view마다의 캐시 방식이다(캐시를 쓰지
     // 않는 묶음은 비었다). 실패하면 plan이 비어 있다. 오류: 할당·그래프·파이프라인 오류.
     Result<void> PreparePolyteShadows(const SceneGpuFrame& frame, const ShadowFrame& shadows,
@@ -4094,13 +4088,13 @@ private:
     Result<void> AddPolyteViewList(const SceneGpuFrame& frame, const PolyteListRows& rows,
                                    const PolyteListPlan& plan, const PolyteViewListInputs& inputs,
                                    GraphPassAccesses& accesses,
-                                   Array<ImportedTexture>& importedTextures) noexcept;
+                                   ImportedTextures& importedTextures) noexcept;
     // 카드 페이지들을 한 번에 골라 캡처 atlas에 그린다. targets의 pass, plan, tiles, sections는 이
     // 함수가 채운다. accesses의 규칙과 오류는 AddPolyteListPass와 같다.
     Result<void> AddPolyteCards(const SceneGpuFrame& frame, Span<const PolyteCardPage> pages,
                                 PolyteListPassInputs targets, const PolyteSceneBuffers& scene,
                                 GraphPassAccesses& accesses,
-                                Array<ImportedTexture>& importedTextures) noexcept;
+                                ImportedTextures& importedTextures) noexcept;
     // Polyte 픽셀을 머티리얼로 칠하는 pass가 쓰는 대상이다(Docs/Design/Polyte 6.2.3절).
     struct PolyteBasePassInputs {
         // 보통 메시의 base pass가 쓴 색 대상이다(Load).
@@ -4125,7 +4119,7 @@ private:
     Result<void> AddPolyteBasePass(const SceneGpuFrame& frame,
                                    const polyte_bins::TilePassInputs& tiles,
                                    const PolyteBasePassInputs& inputs, GraphPassAccesses& accesses,
-                                   Array<ImportedTexture>& importedTextures) noexcept;
+                                   ImportedTextures& importedTextures) noexcept;
     // 가상 그림자의 열린 화면에 Polyte 물체를 그린다(Docs/Design/VirtualShadows 5.4절). materials가
     // 거짓이면 머티리얼이 깊이를 정하는 섹션도 고정 기능 셰이더로 그린다. parameters는 장면
     // 자원이고 그래프 arena의 것이다. 이번에 제대로 그리지 못했지만 다시 하면 그려질 수 있는 셰이딩
@@ -4134,7 +4128,7 @@ private:
                                         const VirtualShadowViewFrame& view,
                                         const PolyteSceneBuffers& scene, bool materials,
                                         const MeshPassParameters& parameters,
-                                        Array<ImportedTexture>& importedTextures,
+                                        ImportedTextures& importedTextures,
                                         Array<uint32>& undrawnBins) noexcept;
     // bin의 velocity를 머티리얼 셰이더로 쓰면 그 머티리얼이다(Docs/Design/Polyte 6.1.2절).
     // motionVectorOffset은 offset도 쓰는 머티리얼을 찾는가, 쓰지 않는 머티리얼을 찾는가다. 아니면
@@ -4151,7 +4145,7 @@ private:
                                            const polyte_bins::TilePassInputs& tiles,
                                            Span<const GraphColorTarget> targets,
                                            bool motionVectorOffset, GraphPassAccesses& accesses,
-                                           Array<ImportedTexture>& importedTextures) noexcept;
+                                           ImportedTextures& importedTextures) noexcept;
     // 다층 저장 view가 그리는 머티리얼(지형 포함)의 저장을 합친 값이다(단어 수는 최댓값).
     LayeredMaterialUse ViewLayeredUse(graphics::Device& device, Span<const InstanceBatch> batches,
                                       Span<const TerrainDrawItem> terrain) noexcept;
@@ -4188,7 +4182,7 @@ private:
     };
     Result<void> AddDecalStage(graphics::Device& device, RenderHandleTable& handles,
                                RenderGraph& graph, PipelineCache& cache,
-                               Array<ImportedTexture>& importedTextures,
+                               ImportedTextures& importedTextures,
                                const DecalStageInputs& inputs) noexcept;
     void ReleaseMaterial(graphics::Device& device, MaterialGpu& material) noexcept;
     // 지금 테이블에 없는 머티리얼의 GPU 자원을 놓을 목록으로 옮긴다.
@@ -4286,7 +4280,7 @@ private:
                                  const RenderScene& renderScene, SceneBuffers& buffers,
                                  const MeshPassParameters& parameters,
                                  Array<ImportedBuffer>& imported,
-                                 Array<ImportedTexture>& importedTextures) noexcept;
+                                 ImportedTextures& importedTextures) noexcept;
     // 광선이 맞은 자리에 데칼을 쌓는다(10.15절).
     class RayDecalPasses;
     // 히트의 표면을 구할 때 읽는 장면의 것이다(Docs/Design/RayScene 8.3절). parameters는 장면
@@ -4297,7 +4291,7 @@ private:
         SceneBuffers& buffers;
         const MeshPassParameters& parameters;
         Array<ImportedBuffer>& imported;
-        Array<ImportedTexture>& importedTextures;
+        ImportedTextures& importedTextures;
         usize viewIndex = 0;
         RayDecalPasses* decals = nullptr;
     };

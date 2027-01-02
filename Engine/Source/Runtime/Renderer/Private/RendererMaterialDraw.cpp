@@ -379,7 +379,7 @@ Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& 
 
 Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
                                             const RenderHandleTable& handles, RenderGraph& graph,
-                                            Array<ImportedTexture>& imported,
+                                            ImportedTextures& imported,
                                             RenderTextureRef texture) noexcept {
     using ResultType = Result<SettingTexture>;
     SettingTexture result;
@@ -414,18 +414,17 @@ Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
 namespace {
 
 // handle을 import한 줄을 찾거나 새로 더해 그 번호를 낸다.
-Result<usize> FindOrImportTexture(graphics::Device& device, const RenderHandleTable& handles,
-                                  RenderGraph& graph, Array<ImportedTexture>& imported,
-                                  RenderHandle handle) noexcept {
-    for (usize index = 0; index < imported.Size(); ++index) {
-        if (imported[index].handle == handle) {
-            return Result<usize>::Success(index);
-        }
+Result<ImportedTexture*> FindOrImportTexture(graphics::Device& device,
+                                             const RenderHandleTable& handles, RenderGraph& graph,
+                                             ImportedTextures& imported,
+                                             RenderHandle handle) noexcept {
+    if (ImportedTexture* const found = imported.Find(handle); found != nullptr) {
+        return Result<ImportedTexture*>::Success(found);
     }
 
     auto resource = handles.Texture(handle);
     if (!resource) {
-        return Result<usize>::Failure(resource.Error());
+        return Result<ImportedTexture*>::Failure(resource.Error());
     }
 
     GraphImportOptions options;
@@ -434,22 +433,18 @@ Result<usize> FindOrImportTexture(graphics::Device& device, const RenderHandleTa
         options.mipLevels = shape.Value().mipLevels;
         options.slices = shape.Value().slices;
     } else if (shape.Error() != ErrorCode::Unsupported) {
-        return Result<usize>::Failure(shape.Error());
+        return Result<ImportedTexture*>::Failure(shape.Error());
     }
 
     auto texture = graph.ImportTexture(handle, "MaterialTexture", options);
     if (!texture) {
-        return Result<usize>::Failure(texture.Error());
+        return Result<ImportedTexture*>::Failure(texture.Error());
     }
 
     ImportedTexture row;
     row.handle = handle;
     row.texture = texture.Value();
-    if (auto pushed = imported.TryPushBack(row); !pushed) {
-        return Result<usize>::Failure(pushed.Error());
-    }
-
-    return Result<usize>::Success(imported.Size() - 1);
+    return imported.Add(row);
 }
 
 // 머티리얼 자리 kind에 묶을 수 없는 까닭이다(묶을 수 있으면 null).
@@ -481,16 +476,16 @@ const char* MaterialTextureRejection(const graphics::TextureViewInfo& view,
 } // namespace
 
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
-                                       RenderGraph& graph, Array<ImportedTexture>& imported,
+                                       RenderGraph& graph, ImportedTextures& imported,
                                        RenderHandle handle) noexcept {
     auto row = FindOrImportTexture(device, handles, graph, imported, handle);
-    return row ? Result<GraphTexture>::Success(imported[row.Value()].texture)
+    return row ? Result<GraphTexture>::Success(row.Value()->texture)
                : Result<GraphTexture>::Failure(row.Error());
 }
 
 Result<MaterialTextureImport>
 ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& handles,
-                         RenderGraph& graph, Array<ImportedTexture>& imported, RenderHandle handle,
+                         RenderGraph& graph, ImportedTextures& imported, RenderHandle handle,
                          material::MaterialTextureKind kind) noexcept {
     using ResultType = Result<MaterialTextureImport>;
     auto row = FindOrImportTexture(device, handles, graph, imported, handle);
@@ -498,7 +493,7 @@ ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& hand
         return ResultType::Failure(row.Error());
     }
 
-    ImportedTexture& found = imported[row.Value()];
+    ImportedTexture& found = *row.Value();
     if (!found.viewKnown) {
         auto resource = handles.Texture(handle);
         if (!resource) {

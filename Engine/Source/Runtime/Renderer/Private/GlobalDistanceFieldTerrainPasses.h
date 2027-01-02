@@ -41,8 +41,7 @@ public:
 
     GlobalDistanceFieldTerrainPasses(const SceneGpuFrame& frame,
                                      const GlobalDistanceFieldShaders& shaders,
-                                     Array<ImportedTexture>& imported,
-                                     Allocator& allocator) noexcept;
+                                     ImportedTextures& imported, Allocator& allocator) noexcept;
     GlobalDistanceFieldTerrainPasses(const GlobalDistanceFieldTerrainPasses&) = delete;
     GlobalDistanceFieldTerrainPasses& operator=(const GlobalDistanceFieldTerrainPasses&) = delete;
 
@@ -84,7 +83,7 @@ private:
 
     const SceneGpuFrame& frame_;
     const GlobalDistanceFieldShaders& shaders_;
-    Array<ImportedTexture>& imported_;
+    ImportedTextures& imported_;
     Array<Batch> batches_;
     Array<shader::ShaderFloat4> rows_;
     GraphBufferView rowView_;

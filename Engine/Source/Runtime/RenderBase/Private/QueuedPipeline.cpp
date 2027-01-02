@@ -21,65 +21,12 @@ uint32 SameShader(const ShaderSet& previous, uint32 entry, const ShaderSet& next
 
 } // namespace queued_pipeline_detail
 
-QueuedPipeline::QueuedPipeline(Allocator& allocator) noexcept
-    : attributes_(allocator), streams_(allocator), names_(allocator) {
-}
-
 QueuedPipeline::~QueuedPipeline() noexcept {
     ReleaseSets();
 }
 
-Result<void> QueuedPipeline::CopyNames(graphics::PipelineBindingNames& names) noexcept {
-    StringView* const groups[] = {names.bufferViews, names.writableBuffers, names.writableTextures};
-    usize bytes = 0;
-    for (const StringView* group : groups) {
-        for (uint32 slot = 0; slot < graphics::MaxPipelineNamedSlots; ++slot) {
-            bytes += group[slot].ByteCount();
-        }
-    }
-
-    // 미리 자리를 잡아, 베끼는 동안 앞서 가리킨 주소가 바뀌지 않게 한다.
-    if (!names_.TryReserve(bytes)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (StringView* group : groups) {
-        for (uint32 slot = 0; slot < graphics::MaxPipelineNamedSlots; ++slot) {
-            StringView& name = group[slot];
-            if (name.IsEmpty()) {
-                name = StringView();
-                continue;
-            }
-
-            const usize start = names_.Size();
-            (void)names_.TryAppend(Span<const char>(name.Data(), name.ByteCount()));
-            name = StringView(names_.Data() + start, name.ByteCount());
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> QueuedPipeline::Assign(const PipelineWork& work) noexcept {
-    isCompute_ = work.compute != nullptr;
-    if (isCompute_) {
-        compute_ = *work.compute;
-    } else {
-        graphics_ = *work.graphics;
-        graphics_.pixelSet = &work.PixelSet();
-        graphics_.state.compile = nullptr;
-        if (!attributes_.TryAppend(graphics_.state.layout.attributes) ||
-            !streams_.TryAppend(graphics_.state.layout.streams)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        graphics_.state.layout.attributes = attributes_.View();
-        graphics_.state.layout.streams = streams_.View();
-        if (auto copied = CopyNames(graphics_.state.bindings); !copied) {
-            return copied;
-        }
-    }
-
+    work_ = work;
     if (!work.Set().TryAcquireLease()) {
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
@@ -91,13 +38,6 @@ Result<void> QueuedPipeline::Assign(const PipelineWork& work) noexcept {
 
     pixelSet_ = &work.PixelSet();
     return Result<void>::Success();
-}
-
-PipelineWork QueuedPipeline::Work() const noexcept {
-    PipelineWork work;
-    work.graphics = isCompute_ ? nullptr : &graphics_;
-    work.compute = isCompute_ ? &compute_ : nullptr;
-    return work;
 }
 
 bool QueuedPipeline::Uses(uint64 epoch) const noexcept {
@@ -114,22 +54,20 @@ bool QueuedPipeline::ReplaceSet(const ShaderSet& previous, ShaderSet& next, cons
                                 const ContentHash& pixelCode) noexcept {
     namespace detail = queued_pipeline_detail;
     if (set_ == &previous) {
-        uint32& entry = isCompute_ ? compute_.computeEntry : graphics_.vertexEntry;
-        entry = detail::SameShader(previous, entry, next, code);
-        if (entry == NoShaderSetEntry || !next.TryAcquireLease()) {
+        work_.entry = detail::SameShader(previous, work_.entry, next, code);
+        if (work_.entry == NoShaderSetEntry || !next.TryAcquireLease()) {
             return false;
         }
 
         set_->ReleaseLease();
         set_ = &next;
-        (isCompute_ ? compute_.set : graphics_.set) = &next;
+        work_.set = &next;
     }
 
     if (pixelSet_ == &previous) {
-        if (!isCompute_) {
-            graphics_.pixelEntry =
-                detail::SameShader(previous, graphics_.pixelEntry, next, pixelCode);
-            if (graphics_.pixelEntry == NoShaderSetEntry) {
+        if (!work_.IsCompute()) {
+            work_.pixelEntry = detail::SameShader(previous, work_.pixelEntry, next, pixelCode);
+            if (work_.pixelEntry == NoShaderSetEntry) {
                 return false;
             }
         }
@@ -140,7 +78,7 @@ bool QueuedPipeline::ReplaceSet(const ShaderSet& previous, ShaderSet& next, cons
 
         pixelSet_->ReleaseLease();
         pixelSet_ = &next;
-        graphics_.pixelSet = isCompute_ ? nullptr : &next;
+        work_.pixelSet = &next;
     }
 
     return true;

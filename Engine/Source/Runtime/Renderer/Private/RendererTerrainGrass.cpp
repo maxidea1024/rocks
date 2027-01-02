@@ -225,10 +225,10 @@ Result<RenderHandle> RendererGpu::AddTerrainGrassPass(
     }
 
     GraphPassAccesses accesses(graph);
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     accesses.Texture(heightmap.Value(), graphics::ResourceAccess::SrvGraphics);
-    if (auto pushed = declared.TryPushBack(heightmap.Value()); !pushed) {
-        return Exported::Failure(pushed.Error());
+    if (auto added = declared.Add(heightmap.Value()); !added) {
+        return Exported::Failure(added.Error());
     }
 
     const MaterialPassShaders& shaders = passes.Value().passes->terrainGrass;

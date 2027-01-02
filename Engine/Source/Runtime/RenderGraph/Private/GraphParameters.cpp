@@ -281,14 +281,10 @@ Result<void> GraphPassContext::SetParameters(const ShaderResourceMap& map,
     }
 
     const Span<const ResourceParameter> table = map.Table();
-    for (usize index = 0; index < table.Size(); ++index) {
+    // 공유 샘플러(멤버 없음)는 호출자가 SetSampler로 준다.
+    for (const uint32 index : map.BoundMembers()) {
         const ResourceParameter& entry = table[index];
         const Span<const ResourcePlacement> placements = map.PlacementsOf(index);
-        // 공유 샘플러(멤버 없음)는 호출자가 SetSampler로 준다.
-        if (!entry.HasMember() || placements.IsEmpty()) {
-            continue;
-        }
-
         graphics::TextureHandle texture;
         graphics::BufferViewHandle view;
         const SamplerOverride* sampler = nullptr;

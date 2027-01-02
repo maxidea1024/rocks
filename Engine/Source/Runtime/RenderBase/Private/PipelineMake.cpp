@@ -18,16 +18,15 @@ Result<graphics::PipelineHandle> Create(graphics::Device& device, const Pipeline
                                         bool& shaderFailed) noexcept {
     using Outcome = Result<graphics::PipelineHandle>;
     shaderFailed = true;
-    auto first = work.Set().DeviceShader(work.Entry(), &context);
+    auto first = work.Set().DeviceShader(work.entry, &context);
     if (!first) {
         return Outcome::Failure(first.Error());
     }
 
-    if (work.compute != nullptr) {
+    if (work.IsCompute()) {
         shaderFailed = false;
         graphics::ComputePipelineDesc desc;
-        if (auto filled = FillComputeState(*work.Set().BindingLayout(work.Entry()), desc);
-            !filled) {
+        if (auto filled = FillComputeState(*work.Set().BindingLayout(work.entry), desc); !filled) {
             return Outcome::Failure(filled.Error());
         }
 
@@ -36,13 +35,13 @@ Result<graphics::PipelineHandle> Create(graphics::Device& device, const Pipeline
         return device.CreateComputePipeline(desc);
     }
 
-    auto pixel = work.PixelSet().DeviceShader(work.PixelEntry(), &context);
+    auto pixel = work.PixelSet().DeviceShader(work.pixelEntry, &context);
     if (!pixel) {
         return Outcome::Failure(pixel.Error());
     }
 
     shaderFailed = false;
-    graphics::PipelineDesc desc = work.graphics->state;
+    graphics::PipelineDesc desc = work.state->State();
     desc.vertexShader = first.Value();
     desc.pixelShader = pixel.Value();
     desc.compile = &context;
@@ -93,9 +92,8 @@ void MakePipeline(graphics::Device& device, const PipelineWork& work,
     ShaderSet& set = work.Set();
     ShaderSet& pixelSet = work.PixelSet();
     made.log = set.PipelineLog();
-    PipelineCreationTimer::Describe(set, work.Entry(),
-                                    work.graphics != nullptr ? &pixelSet : nullptr,
-                                    work.PixelEntry(), made.record);
+    PipelineCreationTimer::Describe(set, work.entry, work.IsCompute() ? nullptr : &pixelSet,
+                                    work.pixelEntry, made.record);
     const uint64 started = made.log != nullptr ? platform::MonotonicNanoseconds() : 0;
     bool shaderFailed = false;
     made.pipeline = detail::Create(device, work, context, shaderFailed);

@@ -299,19 +299,17 @@ Result<void> RendererGpu::AppendMaterialSparseVolumeBindings(
     const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
     MaterialTextureBinding* textures, uint32& textureCount,
     MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
-    Array<GraphTexture>* declared) noexcept {
+    DeclaredTextures* declared) noexcept {
     const uint32 firstTexture = textureCount;
     // 접근은 그래프 텍스처마다 한 번 선언한다(page table·tile이 slot 사이·없음 binding에서 겹친다).
     const auto declare = [&](GraphTexture texture) noexcept -> Result<void> {
         if (declared != nullptr) {
-            for (const GraphTexture& entry : *declared) {
-                if (entry == texture) {
-                    return Result<void>::Success();
-                }
+            auto isNew = declared->Add(texture);
+            if (isNew && isNew.Value()) {
+                accesses.Texture(texture, access);
             }
 
-            accesses.Texture(texture, access);
-            return declared->TryPushBack(texture);
+            return isNew ? Result<void>::Success() : Result<void>::Failure(isNew.Error());
         }
 
         for (uint32 index = firstTexture; index < textureCount; ++index) {

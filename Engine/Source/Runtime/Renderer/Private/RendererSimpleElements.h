@@ -25,7 +25,7 @@ namespace rocks::render {
 struct SimpleElementTextureSource {
     graphics::Device* device = nullptr;
     const RenderHandleTable* handles = nullptr;
-    Array<ImportedTexture>* imported = nullptr;
+    ImportedTextures* imported = nullptr;
     Array<RenderTextureRef>* failedReported = nullptr;
 };
 

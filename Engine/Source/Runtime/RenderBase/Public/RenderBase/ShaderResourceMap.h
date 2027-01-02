@@ -150,12 +150,25 @@ public:
     // 표 항목 parameter(0 – Table().Size()-1)의 자리들이다(단계 순서).
     Span<const ResourcePlacement> PlacementsOf(usize parameter) const noexcept;
 
+    // 구조체 멤버이면서 자리가 있는 항목의 번호들이다(표 순서). 생성 표의 구조체는 pass 하나의
+    // 멤버를 모두 담고 셰이더는 그 일부만 읽으므로, 그리기마다 값을 묶는 쪽은 표 대신 이것을
+    // 돈다(Docs/Design/Renderer 59.5절). 손으로 쓴 표의 항목은 멤버가 아니라서 늘 비어 있다.
+    //
+    // 사용 예:
+    //   for (const uint32 index : map.BoundMembers()) {
+    //       Bind(map.Table()[index], map.PlacementsOf(index));
+    //   }
+    Span<const uint32> BoundMembers() const noexcept {
+        return boundMembers_.View();
+    }
+
     // 이름의 표 항목 번호다. 없으면 NotFound다.
     Result<usize> Find(StringView name) const noexcept;
 
 private:
     explicit ShaderResourceMap(Allocator& allocator) noexcept
-        : entries_(allocator), placements_(allocator), counts_(allocator) {
+        : entries_(allocator), placements_(allocator), counts_(allocator),
+          boundMembers_(allocator) {
     }
 
     // 단계들이 읽는 그리기별 상수의 크기를 적는다.
@@ -174,6 +187,8 @@ private:
     // 항목 i의 자리는 placements_[i * MaxResourcePlacements, + counts_[i])다.
     Array<ResourcePlacement> placements_;
     Array<uint8> counts_;
+    // BoundMembers의 번호다. Build가 끝에 채우고 그 뒤로는 바뀌지 않는다.
+    Array<uint32> boundMembers_;
     uint32 drawConstantBytes_ = 0;
 };
 

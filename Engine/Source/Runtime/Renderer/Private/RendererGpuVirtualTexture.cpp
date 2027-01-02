@@ -81,7 +81,7 @@ const char* RendererGpu::PrepareVirtualTexturePasses(const RenderMaterial& mater
 Result<void> RendererGpu::AttachVirtualTextureFeedback(RenderGraph& graph,
                                                        GraphPassAccesses& accesses,
                                                        const MaterialPassShaders& shaders,
-                                                       Array<GraphTexture>& declared,
+                                                       DeclaredTextures& declared,
                                                        MaterialDraw& draw) noexcept {
     if (shaders.feedbackConstantsSlot == NoMaterialBindingSlot) {
         return Result<void>::Success();
@@ -95,14 +95,12 @@ Result<void> RendererGpu::AttachVirtualTextureFeedback(RenderGraph& graph,
     draw.feedbackConstantsSlot = shaders.feedbackConstantsSlot;
     draw.feedbackBoard = target.Value().board;
     draw.feedbackConstants = target.Value().constants;
-    for (const GraphTexture& entry : declared) {
-        if (entry == target.Value().texture) {
-            return Result<void>::Success();
-        }
+    auto isNew = declared.Add(target.Value().texture);
+    if (isNew && isNew.Value()) {
+        accesses.TextureView(target.Value().board, graphics::ResourceAccess::UavGraphics);
     }
 
-    accesses.TextureView(target.Value().board, graphics::ResourceAccess::UavGraphics);
-    return declared.TryPushBack(target.Value().texture);
+    return isNew ? Result<void>::Success() : Result<void>::Failure(isNew.Error());
 }
 
 bool RendererGpu::UsesVirtualTextureFeedback(const graphics::Device& device,
@@ -159,25 +157,21 @@ Result<void> RendererGpu::AppendMaterialVirtualTextureBindings(
     const MaterialGpu& material, const MaterialPassShaders& shaders,
     MaterialTextureBinding* textures, uint32& textureCount,
     MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
-    Array<GraphTexture>* declared) noexcept {
+    DeclaredTextures* declared) noexcept {
     constexpr uint32 TextureCount = VirtualTextureMaxLayers + 1;
     static_assert(TextureCount <= MaterialTextureBindingsPerSlot,
                   "a virtual texture slot fits the binding arrays");
     // 셰이더가 읽는 것만 선언하고 묶는다. 같은 접근을 두 번 선언하는 것은 그래프가 받는다.
     const auto declare = [&](GraphTexture texture) noexcept -> Result<void> {
-        if (declared == nullptr) {
-            accesses.Texture(texture, access);
-            return Result<void>::Success();
-        }
-
-        for (const GraphTexture& entry : *declared) {
-            if (entry == texture) {
-                return Result<void>::Success();
+        if (declared != nullptr) {
+            auto isNew = declared->Add(texture);
+            if (!isNew || !isNew.Value()) {
+                return isNew ? Result<void>::Success() : Result<void>::Failure(isNew.Error());
             }
         }
 
         accesses.Texture(texture, access);
-        return declared->TryPushBack(texture);
+        return Result<void>::Success();
     };
     for (const MaterialVirtualTextureSlot& entry : material.virtualTextureSlots) {
         auto found = virtualTextureBindings_.Find(graph, entry.id, entry.content, entry.isAdaptive);

@@ -248,7 +248,7 @@ Result<void> RendererGpu::BindSurfaceTraceMesh(SurfaceTraceFrame& frame, const R
 Result<void> RendererGpu::RecordSurfaceTraceDraw(SurfaceTraceFrame& frame,
                                                  const RenderSurfaceTraceDraw& draw,
                                                  GraphPassAccesses& accesses,
-                                                 Array<GraphTexture>& declared,
+                                                 DeclaredTextures& declared,
                                                  DrawBatch& out) noexcept {
     using Recorded = Result<void>;
     const RenderScene& scene = *frame.scene;
@@ -393,7 +393,7 @@ RendererGpu::RecordSurfaceTraceDraws(SurfaceTraceFrame& frame,
     }
 
     const RenderScene& scene = *frame.scene;
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     usize count = 0;
     // 같은 행의 섹션이 이어지면 인스턴스 목록을 함께 쓴다.
     Optional<uint32> listedRow;

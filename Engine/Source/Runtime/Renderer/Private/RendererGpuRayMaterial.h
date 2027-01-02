@@ -17,7 +17,7 @@ struct RendererGpu::RayTerrainInputs {
     const RenderTerrainTable& table;
     RayMeshSources& sources;
     Array<ImportedBuffer>& imported;
-    Array<ImportedTexture>& importedTextures;
+    ImportedTextures& importedTextures;
     TerrainDrawFrame& fallback;
 };
 

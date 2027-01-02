@@ -3,6 +3,9 @@
 // 자리와 그래프 텍스처 import, 장면 자원 버퍼 view 이름이다.
 #pragma once
 
+#include "DeclaredTextures.h"
+#include "ImportedTextures.h"
+
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
@@ -115,15 +118,6 @@ inline constexpr graphics::ShaderStage MaterialStages[MaterialStageCount] = {
 constexpr graphics::ShaderStage MaterialBindStage(bool compute, uint32 stage) noexcept {
     return compute ? graphics::ShaderStage::Compute : MaterialStages[stage];
 }
-
-// 한 그래프 안 머티리얼 텍스처 import도 handle마다 한 번이다.
-struct ImportedTexture {
-    RenderHandle handle;
-    GraphTexture texture;
-    // 장치 텍스처의 차원·표본 수·형식이다(머티리얼 자리가 처음 볼 때 한 번 읽는다).
-    graphics::TextureViewInfo view;
-    bool viewKnown = false;
-};
 
 // 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass·voxel화가 같은 메시를 다시
 // 쓴다).
@@ -319,11 +313,11 @@ struct SettingTexture {
 // 오류만이다.
 Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
                                             const RenderHandleTable& handles, RenderGraph& graph,
-                                            Array<ImportedTexture>& imported,
+                                            ImportedTextures& imported,
                                             RenderTextureRef texture) noexcept;
 
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
-                                       RenderGraph& graph, Array<ImportedTexture>& imported,
+                                       RenderGraph& graph, ImportedTextures& imported,
                                        RenderHandle handle) noexcept;
 
 // 머티리얼 텍스처 자리에 묶으려고 들인 텍스처다. rejected가 null이 아니면 그 자리에 묶을 수 없는
@@ -338,7 +332,7 @@ struct MaterialTextureImport {
 // 한다. 오류는 import·조회 오류만이다(준비되지 않은 handle 등).
 ROCKS_RENDERER_API Result<MaterialTextureImport>
 ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& handles,
-                         RenderGraph& graph, Array<ImportedTexture>& imported, RenderHandle handle,
+                         RenderGraph& graph, ImportedTextures& imported, RenderHandle handle,
                          material::MaterialTextureKind kind) noexcept;
 
 Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,

@@ -480,7 +480,7 @@ void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& 
 Result<void> RendererGpu::AddVoxelConeTracingPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
     PipelineCache& cache, SceneBuffers& buffers, const RenderScene& scene, const GpuScene& gpuScene,
-    Array<ImportedBuffer>& imported, Array<ImportedTexture>& importedTextures,
+    Array<ImportedBuffer>& imported, ImportedTextures& importedTextures,
     Array<RenderHandle>& retired) noexcept {
     const Span<const RenderViewResult> views = renderer_->Views();
     const IndirectLightingCaps& caps = renderer_->GetIndirectLightingCaps();
@@ -626,7 +626,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
     PipelineCache& cache, const RenderScene& scene, const GpuScene& gpuScene, const Vec3d& camera,
     uint32 materialUpdateLimit, VoxelConeTracingViewState& state, Array<ImportedBuffer>& imported,
-    Array<ImportedTexture>& importedTextures, Array<RenderHandle>& retired) noexcept {
+    ImportedTextures& importedTextures, Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = desc_.voxelConeTracing;
     const bool materialVoxels = materialUpdateLimit > 0;
     state.camera = camera;

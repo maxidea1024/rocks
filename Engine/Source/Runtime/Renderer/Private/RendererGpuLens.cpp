@@ -12,7 +12,7 @@
 namespace rocks::render {
 
 Result<void> RendererGpu::PrepareLens(graphics::Device& device, const RenderHandleTable& handles,
-                                      RenderGraph& graph, Array<ImportedTexture>& imported,
+                                      RenderGraph& graph, ImportedTextures& imported,
                                       const RenderViewResult& view, PostLensInputs& inputs,
                                       PostChainInputs& post) noexcept {
     const PostSettings& settings = view.view.post;

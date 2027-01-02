@@ -20,7 +20,7 @@ bool IsUnwrappedLut(IntVec2 size) noexcept {
 } // namespace
 
 Result<void> RendererGpu::PrepareColor(graphics::Device& device, const RenderHandleTable& handles,
-                                       RenderGraph& graph, Array<ImportedTexture>& imported,
+                                       RenderGraph& graph, ImportedTextures& imported,
                                        const RenderViewResult& view, PostColorInputs& inputs,
                                        PostChainInputs& post) noexcept {
     inputs.settings = view.view.colorSettings;

@@ -280,7 +280,7 @@ bool RendererGpu::VolumetricCloudTraceMinMax(graphics::Device& device,
 
 Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    PipelineCache& cache, ImportedTextures& importedTextures,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept {
     using ResultType = Result<VolumetricCloudTraceTargets>;
@@ -751,7 +751,7 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
 
 Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    PipelineCache& cache, ImportedTextures& importedTextures,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     RenderMaterialId cloudMaterial, MaterialGpu& material) noexcept {
     using ResultType = Result<GraphTexture>;
@@ -892,7 +892,7 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
 
 Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricCloudShadowPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    PipelineCache& cache, ImportedTextures& importedTextures,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     SceneBuffers& buffers, Array<RenderHandle>& retired, const RenderViewResult& view,
     usize viewIndex, const VolumetricCloudShadowMap (&spaces)[VolumetricCloudShadowMaxLights],
