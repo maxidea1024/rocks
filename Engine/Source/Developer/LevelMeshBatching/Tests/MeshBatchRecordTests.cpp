@@ -360,7 +360,9 @@ TEST(MeshBatchRecord_ResetFieldsTakeTheClassDefault) {
     Allocator& allocator = scene.scene.env.allocator;
     LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
     REQUIRE(author.ready);
-    constexpr StringView Reset[] = {"collisionProfileName", "bodySettings", "disableCollision"};
+    // 프로필을 정하면 메시의 충돌을 쓰는 설정도 꺼진다.
+    constexpr StringView Reset[] = {"collisionProfileName", "bodySettings", "disableCollision",
+                                    "useDefaultCollision"};
     ComponentRecorder recorder(allocator);
     REQUIRE(recorder.Open(author.GetWorld(), {.resetFields = Reset}));
     const ObjectHandle plain = author.Mesh(ChairMesh, Transform{});

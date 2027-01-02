@@ -81,8 +81,9 @@ TEST(HlodStandInSources_ReadHiddenStandIns) {
     StandInScene scene("hlod-stand-in-sources");
     REQUIRE(scene.ready);
     Allocator& allocator = scene.scene.env.allocator;
-    const ObjectHandle actors[] = {scene.Make(FirstEntity, ChairMesh),
-                                   scene.Make(SecondEntity, ChairMesh), scene.Make(EmptyEntity, 0)};
+    // 소스는 actors의 차례와 상관없이 Actor의 ID 차례다.
+    const ObjectHandle actors[] = {scene.Make(SecondEntity, ChairMesh), scene.Make(EmptyEntity, 0),
+                                   scene.Make(FirstEntity, ChairMesh)};
     REQUIRE(scene.author.GetWorld().Settle());
     const HlodSourceContext context{allocator, scene.author.GetWorld(), *scene.scene.set};
     Array<HlodSource> sources(allocator);
