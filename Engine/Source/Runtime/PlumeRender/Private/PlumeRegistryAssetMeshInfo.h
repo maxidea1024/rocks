@@ -16,7 +16,7 @@ class World;
 //   input.lookup = &info;
 //
 // 수명: World보다 짧게 산다. 스레드: World 게임 스레드 전용이다.
-class PlumeRegistryAssetMeshInfo final : public PlumeMeshRenderInfoLookup {
+class ROCKS_PLUMERENDER_API PlumeRegistryAssetMeshInfo final : public PlumeMeshRenderInfoLookup {
 public:
     explicit PlumeRegistryAssetMeshInfo(World& world) noexcept : world_(world) {
     }
