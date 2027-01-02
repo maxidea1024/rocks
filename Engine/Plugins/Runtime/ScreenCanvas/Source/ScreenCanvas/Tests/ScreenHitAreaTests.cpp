@@ -1,5 +1,6 @@
 #include "ScreenCanvasTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
@@ -8,6 +9,7 @@
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/ScreenHitTarget.h>
 #include <Platform/PlatformMath.h>
+#include <ScreenCanvas/Private/ScreenCanvasLayer.h>
 #include <ScreenCanvas/Private/ScreenHitList.h>
 #include <ScreenCanvas/ScreenCanvasSource.h>
 #include <ScreenCanvas/ScreenCanvasSubsystem.h>
@@ -215,6 +217,14 @@ struct HitBench {
         });
     }
 
+    // 화면에 걸린 기록의 수다.
+    usize ShownBoxes() const noexcept {
+        const auto drawing = viewport.ScreenDrawing(player);
+        return drawing ? ui::ElementCast<ScreenCanvasLayer>(drawing.Get())->Shown().Boxes().Size()
+                       : 0;
+    }
+
+    CanvasSettings settings;
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
@@ -228,6 +238,27 @@ struct HitBench {
 };
 
 } // namespace
+
+// 영역은 보이지 않는다. 콘솔에서 켜면 바로 다음 그리기부터 테두리를 그린다.
+TEST(ScreenHitArea_ShowsTheAreasOnRequest) {
+    HitBench bench;
+    REQUIRE(bench.ready);
+    AreaSource source(bench.log);
+    source.areas[0] = {"Play", {Vec2(10, 10), Vec2(50, 50)}, {}};
+    source.count = 1;
+    REQUIRE(bench.Canvases().AddSource(source));
+    REQUIRE(bench.Draw());
+    CHECK(bench.ShownBoxes() == 0);
+
+    for (const bool shown : {true, false}) {
+        REQUIRE(bench.settings.config->AddAssignment(config::ConfigLayer::Console, "test",
+                                                     "screen_canvas.show_hit_areas",
+                                                     shown ? "true" : "false"));
+        REQUIRE(bench.settings.config->Sync());
+        REQUIRE(bench.Draw());
+        CHECK((bench.ShownBoxes() > 0) == shown);
+    }
+}
 
 // 겹친 영역은 priority 순으로 받고 consumesInput에서 멈춘다. 놓음은 누른 영역에 온다.
 TEST(ScreenHitArea_PressesInOrder) {
