@@ -750,6 +750,29 @@ TEST(WorldChildActor_HidesWithItsParent) {
     CHECK(!fixture.IsShown(root));
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 편집기에서 부모를 잠시 숨기면 자식과 자식의 자식도 보이지 않는다. 자식의 값은 그대로다.
+TEST(WorldChildActor_HidesWithItsParentInTheEditor) {
+    Fixture fixture(WorldKind::Editor, false);
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    const auto tank = fixture.Make(PartActor::StaticTypeId);
+    const ObjectHandle child = world.ChildActorOf(tank.mount);
+    const ObjectHandle root = fixture.RootOf(child);
+    REQUIRE(!root.IsNull());
+    CHECK(fixture.IsShown(root));
+    for (const bool hidden : {true, false}) {
+        REQUIRE(world.With<Actor>(tank.actor, [hidden](Actor& value) noexcept {
+            value.SetTemporarilyHiddenInEditor(hidden);
+        }));
+        CHECK(fixture.IsShown(root) == !hidden);
+        auto own = world.With<Actor>(
+            child, [](Actor& value) noexcept { return value.IsTemporarilyHiddenInEditor(); });
+        CHECK(own && !own.Value());
+    }
+}
+#endif
+
 // 저장 게임은 자식을 따로 담지 않는다. 되살린 부모가 다시 만든다.
 TEST(WorldChildActor_IsNotSavedOnItsOwn) {
     Fixture fixture;

@@ -70,7 +70,7 @@ UE 5.8(로컬 클론 `C:\github\UnrealEngine`, 경로는 `Engine/Source/` 아래
       - 그 밖에는 전경이다.
     - 누르기(`HandleClick` 155–188행)는 기록 "Set Item Visibility"를 연다. 누른 행이 선택에 들어 있으면 선택된 항목 모두에 적용하고, 아니면 그 항목에만 적용한다. 두 번 누르기도 같다.
     - 누른 채 끌면 지나가는 행에 같은 값을 칠한다(`FVisibilityDragDropOp`). 놓거나 캡처를 잃으면 기록을 닫는다.
-    - 자식에게도 같은 값을 준다(`OnSetItemVisibility` 285–300행). 자식은 **Outliner 트리 자식**, 곧 부착 Actor다. Actor 쪽 `IsTemporarilyHiddenInEditor(true)`는 ChildActorComponent 부모만 본다.
+    - 자식에게도 같은 값을 준다(`OnSetItemVisibility` 285–300행). 자식은 **Outliner 트리 자식**, 곧 부착 Actor다. Actor 쪽 `IsTemporarilyHiddenInEditor(true)`는 ChildActorComponent 부모만 본다. Rocks의 자식은 Outliner에 줄이 없고, 부모가 숨으면 그리지 않는다([EngineRuntime 47.5절](../EngineRuntime/47-ChildActor.ko.md)).
     - 폴더·레벨 행은 자식 중 하나라도 보이면 보임으로 친다(28행).
     - 열 정렬은 종류 우선, 다음 보임이다.
   - Actor 항목(`ActorTreeItem.cpp` 370–385행):

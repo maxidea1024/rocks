@@ -104,12 +104,12 @@ UE처럼 템플릿 Actor를 컴포넌트의 안쪽 객체로 저장하지 않는
 
 Sparks에서는 `IsChildActor`, `ParentComponent`, `ParentActor`로 부른다. 부모 컴포넌트가 죽으면 자식이 아닌 Actor가 된다.
 
-이 함수가 생기면 함께 고칠 자리:
+이 함수로 함께 고친 자리(CHA5, 2027-01-02):
 
-- Plume의 Actor 찾기 재귀(PUO38): `SkeletalMeshPortResolve.cpp`, `StaticMeshPortResolve.cpp`.
-- 물리 constraint의 대상 찾기([36장](36-PhysicsHelpers.ko.md) 11항).
-- WorldSettings의 자식 Actor 단계([03-Fields](../WorldSettings/03-Fields.ko.md)).
-- 툴바와 Outliner의 잠시 숨기기([RocksStrata 44장](../RocksStrata/44-ToolBarOutlinerFinish.ko.md)): 자식은 부모의 잠시 숨김을 따른다.
+- Plume의 Actor 찾기 재귀(PUO38): `SkeletalMeshPortResolve.cpp`, `StaticMeshPortResolve.cpp`. 붙은 사슬의 뿌리 Actor에 메시가 없으면 부모 Actor에서 찾는다. 정적 메시는 User 값의 Actor도 그렇다. 원천 Actor에서는 올라가지 않는다. 모두 UE와 같다.
+- 물리 constraint의 대상 찾기([36장](36-PhysicsHelpers.ko.md) 11항): 이름이 자식 Actor 컴포넌트를 가리키면 그 자식의 루트다.
+
+숨기기([03-Fields](../WorldSettings/03-Fields.ko.md))와 편집기의 잠시 숨기기([RocksStrata 44장](../RocksStrata/44-ToolBarOutlinerFinish.ko.md))는 고칠 것이 없었다. `SceneComponent::IsVisible`이 부모 컴포넌트의 답을 보고, 바뀐 것도 자식에 알린다(47.5절).
 
 ### 47.7 저장 게임과 복제
 

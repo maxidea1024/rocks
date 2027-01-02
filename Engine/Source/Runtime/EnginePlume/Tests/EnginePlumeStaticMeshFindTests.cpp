@@ -16,6 +16,8 @@
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.h>
+#include <World/ChildActorComponent.generated.h>
+#include <World/ChildActorComponent.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
@@ -78,6 +80,20 @@ void PointAt(StaticMeshWorldRig& rig, StaticMeshPortSettings& settings, ObjectHa
     auto ref = rig.world->MakeEntityRef(rig.allocator, actor, LevelOf(rig, OwnerOf(rig, referrer)));
     plume_hand_test::Need(ref && settings.sourceActor.Assign(ref.Value()).IsOk(),
                           "source actor was not set");
+}
+
+// owner에 자식 Actor 컴포넌트를 더해 빈 Actor를 자식으로 만든다. 자식은 만들 때 루트가 없어 부모에
+// 붙지 않는다.
+ObjectHandle AddChildActor(StaticMeshWorldRig& rig, ObjectHandle owner) noexcept {
+    auto mount = rig.world->AddComponent<ChildActorComponent>(owner);
+    if (!mount || !rig.world->With<ChildActorComponent>(
+                      mount.Value(), [](ChildActorComponent& value) noexcept {
+                          return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<Actor>()));
+                      })) {
+        return {};
+    }
+
+    return rig.world->ChildActorOf(mount.Value());
 }
 
 // 원천 컴포넌트(차례 1): 모드 Default·Source는 그 컴포넌트와 메시(LOD 0 — 정점 12), 다른 모드는
@@ -276,6 +292,34 @@ TEST(EnginePlumeStaticMeshFind_AttachParent) {
     MeshPortInstance port(rig.allocator, MeshSettings(rig, Mode::DefaultMeshOnly, MeshOneQuad),
                           chained);
     CHECK(Found(port, ObjectHandle{}, MeshOneQuad));
+}
+
+// 자식 Actor에 메시가 없으면 부모 Actor에서 찾는다. User 값과 붙은 부모가 그렇다(UE
+// ResolveStaticMesh의 bRecurseParents).
+TEST(EnginePlumeStaticMeshFind_ChildActorAsksItsParent) {
+    StaticMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle top = rig.SpawnActor();
+    const ObjectHandle mesh = rig.AddMeshComponent(top, MeshOneQuad);
+    const ObjectHandle middle = AddChildActor(rig, top);
+    const ObjectHandle child = AddChildActor(rig, middle);
+    REQUIRE((!mesh.IsNull() && !child.IsNull()));
+    const ObjectHandle anchor = rig.AddSceneComponent(child);
+    REQUIRE(!anchor.IsNull());
+    REQUIRE(rig.SettleAndTick());
+    PlumeSystemInstance* instance = rig.AddEffect(anchor);
+    REQUIRE(instance != nullptr);
+    {
+        MeshPortInstance port(rig.allocator, MeshSettings(rig, Mode::AttachParent), instance);
+        CHECK(Found(port, mesh, MeshOneQuad));
+    }
+
+    REQUIRE(instance->Users().AddParameter(UserSourceName, PlumeTypes::Object));
+    REQUIRE(instance->Users().SetObject(UserSourceName, child, PlumeObjectSpace::World));
+    StaticMeshPortSettings settings = MeshSettings(rig, Mode::MeshParameterBinding);
+    REQUIRE(settings.meshParameter.TryAssign(UserSourceName));
+    MeshPortInstance port(rig.allocator, Move(settings), instance);
+    CHECK(Found(port, mesh, MeshOneQuad));
 }
 
 // 미리보기 메시(차례 5)는 편집 World에서만 쓴다(게임 World는 아님).
