@@ -2,7 +2,7 @@
 
 [내비게이션 상세 설계](README.ko.md)의 14장이다. `DynamicModifiersOnly`에서 tile을 다시 지을 때 World의 형상을 모으지 않고, tile마다 저장해 둔 중간 결과(tile 표면)에서 이어 짓는다. 5.5절의 형상 고정과 8.7.2절의 규칙 6을 대신한다. 경로 약어는 README와 같다.
 
-상태: 설계, 교차 검증 1회 반영(14.11절). 크기와 시간은 저장소 밖 프로브로 쟀고(14.3절) 엔진 코드로는 아직 재지 않았다. 구현은 NV13이 트렁크에 든 뒤다.
+상태: 설계, 교차 검증 1회 반영(14.11절). 크기와 시간은 저장소 밖 프로브로 쟀고(14.3절) 엔진 코드로는 아직 재지 않았다. NV14-0은 트렁크에 있고 NV14a는 코드와 시험을 썼다(빌드 전). 다음은 NV14b다.
 
 ## 14.1 고칠 것
 
@@ -39,7 +39,7 @@ UE의 layer는 DetourTileCache 형식이고 다각형화도 tile cache builder�
 
 | 값 | 담는 법 |
 | --- | --- |
-| cell마다 span 수 | byte 하나. Recast의 `count`가 8 bit다. 한 cell에 256개 이상이면 담지 않는다 |
+| cell마다 span 수 | byte 하나. Recast의 `count`가 8 bit다. 한 cell에 256개 이상이면 담지 않는다(cell의 합이 전체 span 수와 다르면 어느 cell이 넘친 것이다) |
 | span의 바닥 `y` | 앞 cell의 같은 차례 span과의 차이. 아래 byte와 위 byte를 따로 모은다 |
 | span 위 빈 높이 `h` | byte 하나. Recast가 8 bit로 자른 값이다 |
 | 걸을 수 있는지 | bit 하나. 침식 뒤의 area는 `RC_NULL_AREA`나 `RC_WALKABLE_AREA`뿐이다 |
@@ -103,6 +103,8 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 ## 14.5 실행
 
 **짓기 나누기.** `BuildTile`을 둘로 나눈다. 앞은 형상에서 tile 표면까지, 뒤는 tile 표면에서 Detour tile까지다. 처음 짓기는 둘을 이어 부른다. 앞 절반이 만든 compact heightfield를 그대로 뒤에 넘기므로 `Static`과 `Dynamic`에 드는 비용은 그대로다.
+
+코드에서는 `NavMeshBuilder::Build`의 `keepSurfaces`가 표면을 만들어 쥘지를 정하고, 그 값은 빌드 계획에 남아 tile 다시 짓기, 문맥 사본, 일부 좌표 빌드(`BuildSubset`)가 따른다. 표면에서 짓는 것은 `BuildTileFromSurface`, 쥔 표면을 묻는 것은 `TileSurface`다. commit은 형상에서 지은 tile만 쥔 표면을 바꾼다. 표면이나 레벨 데이터에서 온 tile은 아래에 있는 형상 표면을 건드리지 않는다.
 
 **다시 짓기.** `DynamicModifiersOnly`의 좌표는 이렇게 다시 짓는다.
 
@@ -214,7 +216,7 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 | 단계 | 내용 | 선행 |
 | --- | --- | --- |
 | NV14-0 | 빈 아래 항목을 떼는 결함(14.5절 "쌓기와 빈 tile"). 지금 코드의 고침이라 따로 push할 수 있다. 코드와 시험(`NavLevelRestoreTests.cpp`)을 썼고 빌드 전이다 | 없음 |
-| NV14a | 재현 시험, `BuildTile` 나누기, 표면 담기와 풀기, byte 비교 시험 | NV13이 트렁크에 듦 |
+| NV14a | 재현 시험, `BuildTile` 나누기, 표면 담기와 풀기, byte 비교 시험. 코드와 시험을 썼다(빌드 전) | NV13이 트렁크에 듦 |
 | NV14b | 데이터 형식 판 3, 셀 나누기, `ExportLevelData`와 쿠킹 | NV14a |
 | NV14c | 실행 중 다시 짓기, 활성 tile 모드, 형상 고정 지우기, 5·8·13장 고치기 | NV14b |
 | NV14d | 재기 | NV14c |
