@@ -413,6 +413,7 @@ private:
     bool CanEjectTryoutView() const noexcept override;
     void EjectTryoutView(const Optional<TryoutViewPoint>& point) noexcept override;
     TryoutViewPoint EjectedViewPoint() const noexcept override;
+    Optional<TryoutEjectedView> EjectedView() const noexcept override;
     // 게임 화면과 그 툴바를 뗀다(없으면 툴바만 닫는다).
     void RemoveTryoutView() noexcept;
     // 조종을 놓은 화면이면 편집 World, 편집 카메라, 고른 Realtime으로 돌아간다.

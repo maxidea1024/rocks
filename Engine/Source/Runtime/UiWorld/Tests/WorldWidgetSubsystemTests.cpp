@@ -293,6 +293,37 @@ TEST(UiWorld_WorldWidgetsSkipOffscreenAndHiddenWidgets) {
     CHECK(NearTime(bench.TimeOf(away).current, 0));
 }
 
+// 플레이어가 못 보는 위젯도 다른 카메라가 보면 이어 그린다.
+TEST(UiWorld_ObserverViewKeepsWorldWidgetsDrawing) {
+    SubsystemBench bench;
+    REQUIRE(bench.ready);
+    const ObjectHandle panel = bench.AddWidget();
+    REQUIRE(!panel.IsNull());
+    REQUIRE(bench.widgets->AttachRenderer(bench.renderer));
+    REQUIRE(bench.MoveTo(panel, {10, 0, 0}));
+    REQUIRE(bench.Step(0.2));
+    REQUIRE(bench.Step(0.2));
+    CHECK(NearTime(bench.TimeOf(panel).current, 0));
+
+    WorldWidgetPlayerView view;
+    CHECK(bench.widgets->SetObserverView(view).Error() == ErrorCode::InvalidArgument);
+    view.viewProjection = Mat4d::Translation(Vec3d(-10, 0, 0));
+    view.rectSize = Vec2(100, 100);
+    REQUIRE(bench.widgets->SetObserverView(view));
+    REQUIRE(bench.Step(0.2));
+    REQUIRE(bench.Step(0.2));
+    const double seen = bench.TimeOf(panel).current;
+    CHECK(seen > 0.1);
+
+    // 마지막으로 보인 뒤 0.5초가 지나면 멈춘다.
+    bench.widgets->ClearObserverView();
+    REQUIRE(bench.Step(0.2));
+    REQUIRE(bench.Step(0.2));
+    CHECK(NearTime(bench.TimeOf(panel).current, seen + 0.4));
+    REQUIRE(bench.Step(0.2));
+    CHECK(NearTime(bench.TimeOf(panel).current, seen + 0.4));
+}
+
 TEST(UiWorld_WorldWidgetsFollowTheirClock) {
     SubsystemBench bench;
     REQUIRE(bench.ready);

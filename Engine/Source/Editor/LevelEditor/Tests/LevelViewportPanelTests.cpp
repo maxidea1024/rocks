@@ -1206,6 +1206,17 @@ TEST(LevelViewportPanel_EjectShowsTheGameWorld) {
     REQUIRE(viewports.EjectedViewPoint().HasValue());
     CHECK(viewports.EjectedViewPoint()->location == point.location);
     CHECK(viewports.EjectedViewPoint()->rotation.yaw == ejected.perspective.rotation.yaw);
+    // 아직 배치하지 않아 크기가 없으면 월드 위젯을 그릴 시점도 없다.
+    CHECK(!viewports.EjectedView().HasValue());
+    REQUIRE(viewport.Arrange(ui::Geometry::Root(Vec2(200.0f, 100.0f), {})));
+    const Optional<TryoutEjectedView> shown = viewports.EjectedView();
+    REQUIRE(shown.HasValue());
+    CHECK(shown->element == &viewport && shown->location == point.location);
+    CHECK(shown->size == viewport.PixelSize());
+    // 카메라 앞의 점은 화면 가운데에 온다.
+    const Vec3d ahead = point.location + ejected.perspective.rotation.Vector() * 100.0;
+    const Vec4d clip = shown->viewProjection.TransformVector4({ahead.x, ahead.y, ahead.z, 1.0});
+    CHECK(clip.w > 0.0 && math::Abs(clip.x) < 1.0e-3 && math::Abs(clip.y) < 1.0e-3);
     // 레벨 섬네일은 편집 카메라로 찍는다.
     CHECK(panel.EditCamera().perspective.location == before.perspective.location);
 

@@ -26,12 +26,14 @@ class UiAssetResolver;
 class UiDrawBuffer;
 class UiRenderer;
 class VectorImageResolver;
+class WorldWidgetSubsystem;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
 class ShellSceneConnection;
+struct TryoutEjectedView;
 
 // 게임 UI를 그릴 셸의 재료다. 모두 세션보다 오래 산다.
 struct TryoutGameUiArgs {
@@ -87,6 +89,12 @@ public:
     Result<void> Record(GameInstanceClient& client, const PlayerCamera* camera, IntVec2 size,
                         ui::UiDrawBuffer& buffer) noexcept;
 
+    // 조종을 놓은 편집 화면이 장면에 보일 월드 공간 위젯만 buffer에 쌓는다. 화면에 놓이는 UI는
+    // 그리지 않고 Texture()도 그대로다. camera와 size는 Record의 것이고 게임은 계속 이 시점을
+    // 쓴다(크기가 0이면 앞 시점을 둔다). 세션 안에서 부른다. 오류: 시점과 그리기의 오류.
+    Result<void> RecordEjected(GameInstanceClient& client, const PlayerCamera* camera, IntVec2 size,
+                               const TryoutEjectedView& ejected, ui::UiDrawBuffer& buffer) noexcept;
+
     // 같은 글꼴의 글리프 그림이 바뀌었다(UiWindowSet::FontContentRevision). 다음 Record가 보관
     // 표면까지 다시 그린다.
     void InvalidateGlyphs() noexcept;
@@ -109,6 +117,11 @@ private:
     Result<void> FitTexture(uint32 width, uint32 height) noexcept;
     // 월드 공간 위젯 가운데 다시 그릴 것을 buffer에 쌓는다. 시점을 정한 뒤에 부른다.
     Result<void> DrawWorldWidgets(World* world, ui::UiDrawBuffer& buffer) noexcept;
+    // 게임의 World가 바뀌었으면 그 월드 위젯을 게임 화면에 단다.
+    Result<void> FollowWorld(World* world) noexcept;
+    // 첫 플레이어의 시점을 camera로 정한다. camera가 null이면 지운다.
+    static Result<void> SetPlayerView(ui::WorldWidgetSubsystem& widgets, const PlayerCamera* camera,
+                                      IntVec2 size) noexcept;
     // 월드에 묶인 위젯과 디버그 글자를 이 프레임의 시점에 놓는다.
     Result<void> PlaceWorldContent(World* world, const PlayerCamera* camera, IntVec2 size) noexcept;
 
