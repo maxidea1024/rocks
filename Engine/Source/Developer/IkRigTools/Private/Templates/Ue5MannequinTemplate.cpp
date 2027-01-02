@@ -1,0 +1,135 @@
+#include "RigTemplateTables.h"
+
+// UE5 Mannequin 뼈대다(UE IKRigAutoCharacterizer와 같은 표 — Docs/Design/IkRig 6.5절).
+namespace rocks {
+namespace {
+namespace ue5_mannequin_template {
+
+constexpr RigTemplateBone Bones[] = {
+    {"root", -1},
+    {"pelvis", 0},
+    {"spine_01", 1},
+    {"spine_02", 2},
+    {"spine_03", 3},
+    {"spine_04", 4},
+    {"spine_05", 5},
+    {"neck_01", 6},
+    {"neck_02", 7},
+    {"head", 8},
+    {"clavicle_l", 6},
+    {"upperarm_l", 10},
+    {"lowerarm_l", 11},
+    {"hand_l", 12},
+    {"index_metacarpal_l", 13},
+    {"index_01_l", 14},
+    {"index_02_l", 15},
+    {"index_03_l", 16},
+    {"middle_metacarpal_l", 13},
+    {"middle_01_l", 18},
+    {"middle_02_l", 19},
+    {"middle_03_l", 20},
+    {"thumb_01_l", 13},
+    {"thumb_02_l", 22},
+    {"thumb_03_l", 23},
+    {"pinky_metacarpal_l", 13},
+    {"pinky_01_l", 25},
+    {"pinky_02_l", 26},
+    {"pinky_03_l", 27},
+    {"ring_metacarpal_l", 13},
+    {"ring_01_l", 29},
+    {"ring_02_l", 30},
+    {"ring_03_l", 31},
+    {"clavicle_r", 6},
+    {"upperarm_r", 33},
+    {"lowerarm_r", 34},
+    {"hand_r", 35},
+    {"pinky_metacarpal_r", 36},
+    {"pinky_01_r", 37},
+    {"pinky_02_r", 38},
+    {"pinky_03_r", 39},
+    {"ring_metacarpal_r", 36},
+    {"ring_01_r", 41},
+    {"ring_02_r", 42},
+    {"ring_03_r", 43},
+    {"middle_metacarpal_r", 36},
+    {"middle_01_r", 45},
+    {"middle_02_r", 46},
+    {"middle_03_r", 47},
+    {"index_metacarpal_r", 36},
+    {"index_01_r", 49},
+    {"index_02_r", 50},
+    {"index_03_r", 51},
+    {"thumb_01_r", 36},
+    {"thumb_02_r", 53},
+    {"thumb_03_r", 54},
+    {"thigh_r", 1},
+    {"calf_r", 56},
+    {"foot_r", 57},
+    {"ball_r", 58},
+    {"thigh_l", 1},
+    {"calf_l", 60},
+    {"foot_l", 61},
+    {"ball_l", 62},
+};
+
+constexpr RigTemplateChain Chains[] = {
+    {"Spine", "spine_01", "spine_02"},
+    {"Neck", "neck_01", "neck_02"},
+    {"Head", "head", "head"},
+    {"LeftLeg", "thigh_l", "foot_l", "LeftFootIK"},
+    {"LeftFoot", "ball_l", "ball_l"},
+    {"LeftClavicle", "clavicle_l", "clavicle_l"},
+    {"LeftArm", "upperarm_l", "hand_l", "LeftHandIK"},
+    {"LeftIndexMetacarpal", "index_metacarpal_l", "index_metacarpal_l"},
+    {"LeftMiddleMetacarpal", "middle_metacarpal_l", "middle_metacarpal_l"},
+    {"LeftRingMetacarpal", "ring_metacarpal_l", "ring_metacarpal_l"},
+    {"LeftPinkyMetacarpal", "pinky_metacarpal_l", "pinky_metacarpal_l"},
+    {"LeftThumb", "thumb_01_l", "thumb_03_l"},
+    {"LeftIndex", "index_01_l", "index_03_l"},
+    {"LeftMiddle", "middle_01_l", "middle_03_l"},
+    {"LeftRing", "ring_01_l", "ring_03_l"},
+    {"LeftPinky", "pinky_01_l", "pinky_03_l"},
+    {"RightLeg", "thigh_r", "foot_r", "RightFootIK"},
+    {"RightFoot", "ball_r", "ball_r"},
+    {"RightClavicle", "clavicle_r", "clavicle_r"},
+    {"RightArm", "upperarm_r", "hand_r", "RightHandIK"},
+    {"RightIndexMetacarpal", "index_metacarpal_r", "index_metacarpal_r"},
+    {"RightMiddleMetacarpal", "middle_metacarpal_r", "middle_metacarpal_r"},
+    {"RightRingMetacarpal", "ring_metacarpal_r", "ring_metacarpal_r"},
+    {"RightPinkyMetacarpal", "pinky_metacarpal_r", "pinky_metacarpal_r"},
+    {"RightThumb", "thumb_01_r", "thumb_03_r"},
+    {"RightIndex", "index_01_r", "index_03_r"},
+    {"RightMiddle", "middle_01_r", "middle_03_r"},
+    {"RightRing", "ring_01_r", "ring_03_r"},
+    {"RightPinky", "pinky_01_r", "pinky_03_r"},
+};
+
+constexpr RigTemplateBoneSetting Settings[] = {
+    {.bone = "pelvis", .rotationStiffness = 0.95f},
+    {.bone = "clavicle_l", .rotationStiffness = 0.95f},
+    {.bone = "clavicle_r", .rotationStiffness = 0.95f},
+    {.bone = "foot_l", .rotationStiffness = 0.85f},
+    {.bone = "foot_r", .rotationStiffness = 0.85f},
+    {.bone = "calf_l", .preferredAngles = {0.0f, 0.0f, 90.0f}},
+    {.bone = "calf_r", .preferredAngles = {0.0f, 0.0f, 90.0f}},
+    {.bone = "lowerarm_l", .preferredAngles = {0.0f, 0.0f, 90.0f}},
+    {.bone = "lowerarm_r", .preferredAngles = {0.0f, 0.0f, 90.0f}},
+    {.bone = "spine_05", .isExcluded = true},
+};
+
+} // namespace ue5_mannequin_template
+} // namespace
+
+const RigTemplate& Ue5MannequinTemplate() noexcept {
+    static constexpr RigTemplate table{
+        .name = "UE5 Mannequin",
+        .bones = ue5_mannequin_template::Bones,
+        .chains = ue5_mannequin_template::Chains,
+        .settings = ue5_mannequin_template::Settings,
+        .pelvisBone = "pelvis",
+        .rootBone = "root",
+    };
+    return table;
+}
+
+} // namespace rocks
