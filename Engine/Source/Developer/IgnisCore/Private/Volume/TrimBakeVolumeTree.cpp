@@ -226,7 +226,7 @@ private:
     // 벽돌마다의 거리다. 단계 0이 아닌 칸은 쓰지 않는다.
     ErrorCode Measure(Array<double>& distances) noexcept {
         BakeVolumeRefiner refiner(*scene_, *allocator_);
-        if (const ErrorCode error = refiner.Prepare(); error != ErrorCode::None) {
+        if (const ErrorCode error = refiner.Prepare(*splitter_); error != ErrorCode::None) {
             return error;
         }
 
