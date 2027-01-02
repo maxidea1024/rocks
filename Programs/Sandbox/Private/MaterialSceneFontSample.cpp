@@ -1,5 +1,7 @@
 #include "MaterialSceneFontSample.h"
 
+#include "NvidiaColorBlock.h"
+
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Core/Math/MathUtility.h>
@@ -118,6 +120,8 @@ constexpr uint32 FontWaitMilliseconds = 5;
 constexpr uint32 FontTexelChannels = 4;
 constexpr uint32 FontTargetTexelBytes = 8;
 
+constexpr uint32 FontBlockRules = static_cast<uint32>(ColorBlockRule::Count);
+
 // 쿠킹한 페이지 하나다.
 struct FontScenePage {
     ObjectHandle object{};
@@ -125,8 +129,8 @@ struct FontScenePage {
     uint32 width = 0;
     uint32 height = 0;
     bool isBlockCompressed = false;
-    // 셰이더가 읽어야 하는 선형 RGBA다(위 왼쪽부터).
-    Vec4d* texels = nullptr;
+    // 셰이더가 읽어야 하는 선형 RGBA다(위 왼쪽부터). 색 블록을 푸는 식마다 하나다.
+    Vec4d* texels[FontBlockRules] = {};
 };
 
 double FontDecodeSrgb(double encoded) noexcept {
@@ -162,12 +166,19 @@ bool FontBlockFormatOf(PixelFormat format, bool& isBlock, TextureBlockFormat& bl
 
 // 저장된 texel 하나다(0..255). 형식에 없는 성분은 G·B가 0, A가 255다.
 void FontStoredTexel(PixelFormat format, bool isBlock, TextureBlockFormat block, const uint8* bytes,
-                     uint32 width, uint32 x, uint32 y, uint8 (&out)[FontTexelChannels]) noexcept {
+                     uint32 width, uint32 x, uint32 y, ColorBlockRule rule,
+                     uint8 (&out)[FontTexelChannels]) noexcept {
     if (isBlock) {
         const uint32 blocksPerRow = (width + TextureBlockSize - 1) / TextureBlockSize;
         const usize index = usize{y / TextureBlockSize} * blocksPerRow + x / TextureBlockSize;
         uint8 texels[TextureBlockRgbaBytes] = {};
-        DecodeTextureBlock(block, bytes + index * TextureBlockBytes(block), texels);
+        const uint8* const source = bytes + index * TextureBlockBytes(block);
+        if (rule == ColorBlockRule::Nvidia) {
+            DecodeTextureBlockNvidia(block, source, texels);
+        } else {
+            DecodeTextureBlock(block, source, texels);
+        }
+
         const usize texel = usize{y % TextureBlockSize} * TextureBlockSize + x % TextureBlockSize;
         platform::MemoryCopy(out, texels + texel * TextureBlockTexelBytes, sizeof(out));
         return;
@@ -259,7 +270,10 @@ public:
 
         // 다 담은 뒤에야 자리가 정해진다.
         for (uint32 index = 0; index < FontPageCount; ++index) {
-            pages_[index].texels = texels_.Data() + offsets[index];
+            const usize count = usize{pages_[index].width} * pages_[index].height;
+            for (uint32 rule = 0; rule < FontBlockRules; ++rule) {
+                pages_[index].texels[rule] = texels_.Data() + offsets[index] + rule * count;
+            }
         }
 
         return true;
@@ -279,7 +293,7 @@ public:
                 double sum = 0.0;
                 const usize count = usize{a.width} * a.height;
                 for (usize texel = 0; texel < count; ++texel) {
-                    sum += math::Abs(a.texels[texel].w - b.texels[texel].w);
+                    sum += math::Abs(a.texels[0][texel].w - b.texels[0][texel].w);
                 }
 
                 const double mean = sum / static_cast<double>(count);
@@ -389,6 +403,20 @@ public:
         // 마지막 채널은 G + 2B라 차이도 그만큼 커진다.
         const double lastTolerance =
             test.output == FontOutput::Pins ? tolerance * (1.0 + FontBlueWeight) : tolerance;
+        // 장치는 한 식만 쓰므로 그림 전체가 두 식 가운데 하나와 맞아야 한다.
+        bool isSame = false;
+        for (uint32 rule = 0; rule < FontBlockRules && !isSame; ++rule) {
+            isSame = CompareTarget(test, page, page.texels[rule], bytes.View(), tolerance,
+                                   lastTolerance, rule);
+        }
+
+        return isSame;
+    }
+
+    static bool CompareTarget(const FontCase& test, const FontScenePage& page, const Vec4d* texels,
+                              Span<const uint8> bytes, double tolerance, double lastTolerance,
+                              uint32 rule) noexcept {
+        const usize count = usize{page.width} * page.height;
         uint32 wrong = 0;
         double largest = 0.0;
         for (usize texel = 0; texel < count; ++texel) {
@@ -397,7 +425,7 @@ public:
             const Vec3d actual(static_cast<double>(platform::PlatformMath::HalfToFloat(halfs[0])),
                                static_cast<double>(platform::PlatformMath::HalfToFloat(halfs[1])),
                                static_cast<double>(platform::PlatformMath::HalfToFloat(halfs[2])));
-            const Vec3d wanted = FontExpected(test.output, page.texels[texel]);
+            const Vec3d wanted = FontExpected(test.output, texels[texel]);
             const Vec3d error(math::Abs(actual.x - wanted.x), math::Abs(actual.y - wanted.y),
                               math::Abs(actual.z - wanted.z));
             largest = math::Max(largest, math::Max(error.x, math::Max(error.y, error.z)));
@@ -413,8 +441,9 @@ public:
             }
         }
 
-        printf("    scene FT target \"%s\": %u x %u, %u wrong pixels, largest error %g\n",
-               test.name, page.width, page.height, wrong, largest);
+        printf("    scene FT target \"%s\" with block rule %u: %u x %u, %u wrong pixels, largest "
+               "error %g\n",
+               test.name, rule, page.width, page.height, wrong, largest);
         return wrong == 0;
     }
 
@@ -517,23 +546,26 @@ private:
         }
 
         const uint8* const bytes = source.tail.Data() + source.mips[0].tailOffset;
-        for (uint32 y = 0; y < source.height; ++y) {
-            for (uint32 x = 0; x < source.width; ++x) {
-                uint8 stored[FontTexelChannels] = {};
-                FontStoredTexel(source.format, visit.page->isBlockCompressed, block, bytes,
-                                source.width, x, y, stored);
-                double linear[FontTexelChannels] = {};
-                for (uint32 channel = 0; channel < FontTexelChannels; ++channel) {
-                    const double value = stored[channel] / 255.0;
-                    linear[channel] = source.srgb && channel < 3 ? FontDecodeSrgb(value) : value;
-                }
+        for (uint32 rule = 0; rule < FontBlockRules; ++rule) {
+            for (uint32 y = 0; y < source.height; ++y) {
+                for (uint32 x = 0; x < source.width; ++x) {
+                    uint8 stored[FontTexelChannels] = {};
+                    FontStoredTexel(source.format, visit.page->isBlockCompressed, block, bytes,
+                                    source.width, x, y, static_cast<ColorBlockRule>(rule), stored);
+                    double linear[FontTexelChannels] = {};
+                    for (uint32 channel = 0; channel < FontTexelChannels; ++channel) {
+                        const double value = stored[channel] / 255.0;
+                        linear[channel] =
+                            source.srgb && channel < 3 ? FontDecodeSrgb(value) : value;
+                    }
 
-                const Vec4d texel(FontSwizzled(linear, converted.swizzle.red),
-                                  FontSwizzled(linear, converted.swizzle.green),
-                                  FontSwizzled(linear, converted.swizzle.blue),
-                                  FontSwizzled(linear, converted.swizzle.alpha));
-                if (auto pushed = texels_.TryPushBack(texel); !pushed) {
-                    return pushed;
+                    const Vec4d texel(FontSwizzled(linear, converted.swizzle.red),
+                                      FontSwizzled(linear, converted.swizzle.green),
+                                      FontSwizzled(linear, converted.swizzle.blue),
+                                      FontSwizzled(linear, converted.swizzle.alpha));
+                    if (auto pushed = texels_.TryPushBack(texel); !pushed) {
+                        return pushed;
+                    }
                 }
             }
         }

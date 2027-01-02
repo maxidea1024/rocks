@@ -15,6 +15,7 @@
 #include <Core/Text/StringView.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Object/ObjectRegistry.h>
+#include <Plume/PlumeCollectionOverrides.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeDataPort.generated.h>
@@ -649,6 +650,60 @@ Result<void> SystemCookCollectionObjects(const CookContext& context,
         if (auto pushed = held.TryPushBack(found); !pushed) {
             return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
         }
+    }
+
+    return Result<void>::Success();
+}
+
+// 시스템 override 매개변수 컬렉션 인스턴스를 검사한다(Docs/Design/Plume/12-GameplayIntegration/
+// 12.12-Pu11a2CollectionRuntime.ko.md 12.12.10절 — 실행 데이터 만들기와 같은 함수). 건너뛴 원소는
+// PlumeCollectionOverrideUnused 경고(setting = 문제 종류), 규칙 오류는
+// PlumeCollectionOverrideInvalid(detail = 문제 종류)다. 인스턴스 자산은 필드가 ObjectRefArray라
+// Hard 의존으로 함께 쿠킹된다.
+Result<void> SystemCookCheckCollectionOverrides(const CookContext& context, ObjectHandle asset,
+                                                const PlumeCompiledSystemData& compiled) noexcept {
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    NamePool* names = registry.Names();
+    if (names == nullptr) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::Unsupported);
+    }
+
+    auto borrowed = registry.Resolve<PlumeSystem>(access, asset);
+    if (!borrowed) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, borrowed.Error());
+    }
+
+    auto system = borrowed.Value().Get();
+    if (!system) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, system.Error());
+    }
+
+    Array<AssetId> chosen(*context.allocator);
+    Array<PlumeCollectionOverrideIssue> issues(*context.allocator);
+    // 로그의 시스템 이름은 에셋 경로다(목록 밖 쿠킹이면 빈 이름).
+    const StringView name = context.entry != nullptr ? context.entry->path.View() : StringView();
+    const Result<void> checked = PlumeCheckCollectionOverrides(
+        registry, access, *names, system.Value()->parameterCollectionOverrides.View(),
+        compiled.collections.View(), name, chosen, &issues);
+    for (const PlumeCollectionOverrideIssue& issue : issues) {
+        const bool warning = issue.kind == PlumeCollectionOverrideIssueKind::Empty ||
+                             issue.kind == PlumeCollectionOverrideIssueKind::NotRead;
+        if (!warning) {
+            return SystemCookFail(context, AssetDiagnosticCode::PlumeCollectionOverrideInvalid,
+                                  ErrorCode::InvalidArgument, static_cast<uint64>(issue.kind));
+        }
+
+        if (auto warned =
+                SystemCookWarn(context, AssetDiagnosticCode::PlumeCollectionOverrideUnused,
+                               static_cast<uint32>(issue.kind));
+            !warned) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
+    if (!checked) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, checked.Error());
     }
 
     return Result<void>::Success();
@@ -1508,6 +1563,12 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         !made) {
         SystemCookDiscardPorts(registry, access, portObjects);
         return made;
+    }
+
+    if (auto checked = SystemCookCheckCollectionOverrides(context, system, compiledData);
+        !checked) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return checked;
     }
 
     Array<ObjectHandle> heldPorts(allocator);

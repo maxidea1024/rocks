@@ -4,7 +4,7 @@
 
 ## 18. `TextRenderComponent`(컴포넌트 목록 CM5)
 
-레벨에 놓는 3D 글자다. [7.3절](07-Consumers.ko.md)의 계약을 구현 설계로 옮긴다. **상태: TX1(글자 배치)과 TX2(컴포넌트)를 구현했다. 페이지를 나눠 주는 TX3a와 편집기 몫(TX4의 18.9절), 기본 글꼴도 썼다. 렌더 쪽이 페이지를 읽는 TX3b가 없어 아직 글자 모양이 아니라 머티리얼의 기본 페이지가 보인다. 빌드와 시험은 남았다.**
+레벨에 놓는 3D 글자다. [7.3절](07-Consumers.ko.md)의 계약을 구현 설계로 옮긴다. **상태: TX1(글자 배치)과 TX2(컴포넌트)를 구현했다. 페이지를 나눠 주는 TX3a와 편집기 몫(TX4의 18.9절), 기본 글꼴도 썼다. 렌더 쪽이 페이지를 읽는 TX3b와 글자 머티리얼도 썼다. 빌드와 시험, 화면 확인은 남았다.**
 
 UE 근거는 `Runtime/Engine`의 `Classes/Components/TextRenderComponent.h`와 `Private/Components/TextRenderComponent.cpp`(아래 `TRC`)다. `TextRenderActor`의 생성자도 `TRC` 37–67행에 있다.
 
@@ -44,7 +44,7 @@ WorldText → { WorldIntegration, Font, Localization } → { World, Material, Te
 | `horizontalSpacing`·`verticalSpacing` | `float`(글꼴 화소, Advanced) | 0 | `HorizSpacingAdjust`·`VertSpacingAdjust` |
 | `alwaysRenderAsText` | `bool`(Advanced, Rendering) | 거짓 | `bAlwaysRenderAsText` |
 
-`alwaysRenderAsText`는 선행 3(18.12절) 뒤에 더한다. 그 전에 넣으면 켜도 아무 일이 없는 필드가 된다. `font`의 기본값은 `EngineTextFontId`(`Font/EngineFontAssets.h`)다. 슬롯 0의 기본값은 글자 머티리얼이 생길 때 넣는다. 그때까지 비어 있다.
+`alwaysRenderAsText`는 선행 3(18.12절) 뒤에 더한다. 그 전에 넣으면 켜도 아무 일이 없는 필드가 된다. `font`의 기본값은 `EngineTextFontId`(`Font/EngineFontAssets.h`)다. 슬롯 0의 기본값은 `EngineTextMaterialId`다(18.8절).
 
 - **머티리얼은 `MeshComponent`의 슬롯 0 하나에만 저장한다.** `textMaterial` 필드는 두지 않는다. `SetTextMaterial(m)`은 `SetMaterial(0, m)`이고, 읽는 쪽은 다른 메시처럼 `OverrideMaterial(0)`을 쓴다. 비었으면 `MeshSlotMaterial(0)`이 엔진의 불투명 글자 머티리얼을 준다. `NumMaterials()`는 1로 재정의한다. 기반은 메시의 구간 수를 주므로 페이지가 둘이면 슬롯도 둘로 보인다.
   - UE도 저장하는 곳은 하나다(`SetMaterial(0)`이 `TextMaterial`을 바꾼다. `TRC` 1322). 필드를 따로 두면 `SetRuntimeMaterial`이나 `SetScalarOnMaterials`가 override를 저장한 뒤로 `textMaterial`을 바꿔도 화면이 그대로다.
@@ -129,7 +129,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 - 컴포넌트가 render state를 가진 동안 사용자 하나로 쥔다. 마지막 사용자가 놓은 머티리얼은 바로 지우지 않고 subsystem이 다음에 글자를 맞출 때 지운다. render state를 다시 만드는 일은 없애고 만드는 순서라, 바로 지우면 글이 바뀔 때마다 새 머티리얼이 준비되기를 기다린다. 숨은 컴포넌트는 render state를 다시 만들지 않으므로 다시 만들 때만 놓으면 남는다. UE는 정리 주기(10초)마다 두 번 이어서 쓰이지 않은 것을 지운다.
 - `SectionMaterial(구간)`이 그 구간의 페이지 머티리얼을 준다. 구간이 여럿이어도 페이지가 같으면 머티리얼도 같다.
 - **부모의 모든 글꼴 파라미터에 같은 페이지를 넣는다**(UE `TRC` 334–361). 파라미터의 이름은 정해져 있지 않다. 부모는 아직 읽는 중일 수 있으므로 컴포넌트가 목록을 묻지 않는다. `RuntimeMaterialStore`에 "모든 글꼴 파라미터"를 가리키는 값을 두고, 렌더 쪽 사본(`RuntimeMaterialRenderCache`)이 부모의 파라미터 테이블에서 글꼴 표시(`MaterialParameterInfo::isFont`, 머티리얼 6.15절)가 있는 칸에 넣는다. 목록을 따로 만들지 않는다. `RuntimeMaterialStore::SetFontPage(id, texture)`이고 규칙은 다음과 같다.
-  - 같은 파라미터에 이름으로 넣은 텍스처(`SetTexture`)가 있으면 그쪽이 이긴다. 한 파라미터를 짚어 넣은 값이 전체에 넣은 값보다 분명하다.
+  - 같은 파라미터에 이름으로 넣은 텍스처(`SetTexture`)가 있으면 그쪽이 이긴다. 한 파라미터를 짚어 넣은 값이 전체에 넣은 값보다 분명하다. 짚어 넣은 텍스처를 읽지 못해도 페이지로 바꾸지 않는다. 다른 텍스처 값과 같이 앞 텍스처나 부모 텍스처로 그린다.
   - `ClearFontPage`와 `ClearAll`은 페이지 값을 지운다. `Clear(이름)`은 그 이름의 값만 지우므로 페이지 값이 다시 보인다. `CopyValues`와 `CaptureValues`는 원본의 페이지 값으로 바꾼다(원본에 없으면 없어진다).
   - 텍스처의 사용 수(`AddTextureUse`·`DropTextureUse`)와 `UsesLaneTexture`, `DropLaneTextures`가 페이지 값도 센다.
   - 부모의 판마다 그 판의 테이블로 정한다. 새 판은 글꼴 파라미터가 늘거나 줄 수 있고, 그동안 옛 판의 배치(`Entry::kept`)로 만든 사본도 있다. 텍스처 칸을 채우는 `SyncCells`가 배치마다 불리므로 여기에 넣는다.
@@ -168,6 +168,10 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 | `/Engine/Materials/M_TextOpaque` | Masked, Unlit. `FontSampleParameter`의 A를 마스크로, 정점 색을 색으로 쓴다. 기본값 | `DefaultTextMaterialOpaque` |
 | `/Engine/Materials/M_TextTranslucent` | Translucent, Unlit. 거리장의 경계를 화면 미분 폭으로 부드럽게 한다 | `DefaultTextMaterialTranslucent` |
 
+- 슬롯 0에 머티리얼을 정하지 않으면 `M_TextOpaque`로 그린다. 컴포넌트에 저장하지 않고 `MeshSlotMaterial`이 고정 id(`EngineTextMaterialId`)를 준다. 그래서 비운 칸과 정하지 않은 칸이 같다.
+- `M_TextTranslucent`의 불투명도는 `saturate((A - 0.5) ÷ max(|ddx A| + |ddy A|, 0.0001) + 0.5)`에 정점 색의 알파를 곱한 값이다. 이 값은 표면 노드(`Material.SurfaceFromShadingModel`, Unlit)의 Opacity에 연결한다. Surface를 연결한 출력 노드의 Opacity는 AlphaComposite에서만 쓰여서, 거기에 연결하면 Translucent에서는 경고와 함께 버려지고 글자가 불투명하게 그려진다.
+- 소스는 `Engine/SourceArt/Materials/`에 있고 임포트 명령은 파일 첫머리에 적었다.
+- `M_TextTranslucent`는 사용자가 골라 쓰는 에셋이라 필수 목록에 없고, 가리키는 에셋이 없으면 쿠킹에도 들지 않는다. 그래서 두 머티리얼의 셰이더는 EngineTests의 `MaterialCook_EngineTextMaterialsCompile`이 PC의 네 형식으로 컴파일해 본다. 소스만 고치고 다시 임포트하지 않으면 `MaterialCook_EngineTextMaterialAssets`가 실패한다.
 - Unlit은 이 설계의 결정이다. UE 머티리얼의 설정은 에셋이 소스 저장소에 없어 확인하지 못했다.
 - 거리장 페이지와 마스크 페이지 모두 A가 0.5인 곳이 글자의 경계다(16.3절). 그래서 `M_TextOpaque`는 어느 글꼴에도 맞는다.
 - 한글처럼 기본 글꼴에 없는 문자는 U+007F의 칸으로 보인다. 프로젝트가 그 문자를 구운 글꼴을 골라야 한다.
@@ -200,13 +204,30 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 | TX3 | 페이지 머티리얼(TX3a: 저장소의 페이지 값과 나눠 쓰기, TX3b: 렌더 쪽 해석 — 선행 1 뒤)과 언어(TX2에서 구현) | `SetFontPage`(부모를 읽는 중에 넣기, 부모의 새 판에서 파라미터가 늘고 줄기, 이름 값과 겹치기, 텍스처 사용 수가 0으로 돌아오기), 나눠 쓰기와 놓기(숨김·등록 해제), 글꼴 파라미터 둘과 없음, 런타임 머티리얼의 값 따라가기(일시정지·편집 월드·원본이 먼저 지워짐·Warning 한 번), `SetRuntimeMaterial` 뒤 `SetTextMaterial`, Preview World, 언어 전환, 편집기 언어가 원문이 아닐 때의 편집 월드, 같은 글이면 다시 만들지 않음 |
 | TX4 | 엔진 콘텐츠와 편집기, Sandbox 장면 | 놓기·편집·알림, 화면 확인, 장면(색 페이지·거리장·한글 글꼴·겹치는 반투명 글자·`alwaysRenderAsText`), 쿠킹한 게임에서 코드로 만든 글자, 서버 프로파일로 쿠킹한 글꼴의 크기 |
 
-TX1은 구현했다(2027-01-01). 시험 13개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 컴포넌트와 Actor, subsystem, 글꼴 읽기까지 썼다. 글꼴을 읽기 전의 경계(TX2b, 선행 4)도 넣었다. TX3a는 저장소의 페이지 값과 나눠 쓰기까지 썼다. 렌더 쪽이 그 값을 읽는 TX3b 전에는 화면의 글자가 부모의 기본 페이지로 그려진다. TX4는 편집기 몫(18.9절)과 기본 글꼴을 썼다. 단계 리뷰 뒤에 Details 시험이 진짜 세부 보기의 행과 다시 저장한 글꼴도 보게 했다. 글자 머티리얼과 Sandbox 장면, 서버 프로파일 확인이 남았다.
+TX1은 구현했다(2027-01-01). 시험 13개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 컴포넌트와 Actor, subsystem, 글꼴 읽기까지 썼다. 글꼴을 읽기 전의 경계(TX2b, 선행 4)도 넣었다. TX3a는 저장소의 페이지 값과 나눠 쓰기까지 썼다. TX3b는 렌더 쪽 사본이 그 값을 글꼴 파라미터에 넣는 부분을 썼다. TX4는 편집기 몫(18.9절)과 기본 글꼴을 썼다. 단계 리뷰 뒤에 Details 시험이 진짜 세부 보기의 행과 다시 저장한 글꼴도 보게 했다. 글자 머티리얼 둘(소스와 임포트한 에셋)과 슬롯 0의 기본값(`EngineTextMaterialId`)을 넣었고, 셰이더 컴파일과 화면 확인, 서버 프로파일 확인이 남았다. Sandbox 장면은 코드와 에셋 소스까지 썼다(2027-01-02, 컴파일과 임포트 전).
+
+**Sandbox 장면 `--showcase world-text`**(`WorldTextShowcase.cpp`). 글자는 모두 코드로 만들고 에셋은 쿠킹한 것을 쓴다. 노출을 고정하고 하늘이 없다.
+
+| 글자 | 보는 것 |
+|---|---|
+| "World Text 123", 작은 영문 한 줄 | 기본 글꼴(거리장)과 기본 머티리얼(Masked)의 큰 글자와 작은 글자 |
+| "Color Page" | 색과 그림자가 든 페이지(`F_ColorPage`). 머티리얼 `M_TextColorPage`가 페이지의 RGB와 A를 쓴다 |
+| 한글 두 줄, 오른쪽 정렬 | 작은 페이지 여럿으로 나뉜 한글(`F_Korean`). 한 줄의 글자가 여러 페이지에서 온다 |
+| "Slanted edge" | 비스듬히 볼 때 `M_TextTranslucent`의 경계. 그 머티리얼의 인스턴스로 그린다. 필수 목록에 없어 참조하는 에셋이 있어야 쿠킹된다 |
+| "BLENDED" 둘과 뒤의 "OPAQUE OPAQUE" | 겹치는 반투명 글자의 순서와 섞임 |
+| "Count 90"부터 | 실행 중에 바뀌는 글. 99에서 100이 될 때 메시를 새로 만든다 |
+
+`alwaysRenderAsText`는 선행 3 뒤에 이 장면에 더한다. 에셋은 `TestContent/Sources/WorldText`의 `make_world_text.py`(소스)와 `import_world_text.sh`(임포트)가 만든다. 임포트와 쿠킹 뒤에 이렇게 본다.
+
+```text
+Sandbox --engine --window --showcase world-text --frames 600 --capture world-text.png --capture-after-scene-ready 30
+```
 
 ### 18.12 선행
 
 | 번호 | 필요한 것 | 맡은 쪽 |
 |---|---|---|
-| 선행 1 | 머티리얼 노드 `FontSampleParameter`와 `MaterialParameterInfo::isFont`(머티리얼 6.15절 — 코드가 `feature/font-samples`에 있고 아직 합치지 않았다) | Materials |
+| 선행 1 | 머티리얼 노드 `FontSampleParameter`와 `MaterialParameterInfo::isFont`(머티리얼 6.15절 — 트렁크에 있다, 2027-01-01) | Materials |
 | 선행 2 | `RuntimeMaterialStore::SetFontPage`와 렌더 쪽 해석(18.5절) | UI가 구현하고 Rendering이 리뷰 |
 | 선행 3 | 보기 모드가 바꾸지 않는 프리미티브 표시. 없어도 TX2–TX4를 할 수 있다 | `AllowsViewModeOverrides`와 등록은 UI, `RenderInstanceDesc`부터 셰이더까지는 Rendering |
 | 선행 4 | `ComponentAssetBoundsSource`가 타입의 사본을 돌려줌(18.5절 "경계") | UI가 구현하고 Components가 리뷰 |

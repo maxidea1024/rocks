@@ -2853,8 +2853,9 @@ constexpr ArgumentRule ArgumentRules[] = {
     {"DepthOfFieldFunction", "100.0, 0u"},
     {"PerInstanceCustomData", "0u, 0.5"},
     {"PerInstanceCustomData3Vector", "0u, float3(0.5, 0.5, 0.5)"},
-    {"CustomPrimitiveData1", "0u"},
-    {"CustomPrimitiveData4", "0u"},
+    // 마지막 값과, 두 원소에 걸치면서 끝을 넘는 번호다(Docs/Design/Renderer 58.5절).
+    {"CustomPrimitiveData1", "35u"},
+    {"CustomPrimitiveData4", "33u"},
     {"TransformWorldPositionToLocal",
      "MakeMaterialDouble3(float3(1.0, 0.0, 0.0), float3(4.0, 5.0, 6.0))"},
     {"TransformWorldPositionToInstance",

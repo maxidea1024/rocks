@@ -266,7 +266,8 @@ Result<void> EditorLevelSession::StartPrefabEditing() noexcept {
         return Result<void>::Success();
     }
 
-    auto made = PrefabEditService::Create(allocator_, *prefabs, *document_);
+    auto made =
+        PrefabEditService::Create(allocator_, *prefabs, *document_, config_.assets->Packages());
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -277,6 +278,27 @@ Result<void> EditorLevelSession::StartPrefabEditing() noexcept {
 
 Span<const PlacedPrefabIssue> EditorLevelSession::PlacedPrefabIssues() const noexcept {
     return prefabEdits_ ? prefabEdits_->Issues() : Span<const PlacedPrefabIssue>();
+}
+
+Span<const PlacedPrefabIssue> EditorLevelSession::PrefabRebaseIssues() const noexcept {
+    return prefabEdits_ ? prefabEdits_->Rebase().Issues() : Span<const PlacedPrefabIssue>();
+}
+
+void EditorLevelSession::QueuePrefabRebase() noexcept {
+    if (prefabEdits_) {
+        prefabEdits_->Rebase().Queue();
+    }
+}
+
+void EditorLevelSession::SetPrefabRebasePaused(bool paused) noexcept {
+    if (prefabEdits_) {
+        prefabEdits_->Rebase().SetPaused(paused);
+    }
+}
+
+bool EditorLevelSession::HasPendingWorldFrame() const noexcept {
+    return world_ &&
+           (world_->HasPendingFrameUpdates() || (prefabEdits_ && prefabEdits_->Rebase().IsReady()));
 }
 
 Result<void> EditorLevelSession::Close(bool discard) noexcept {
@@ -362,6 +384,11 @@ void EditorLevelSession::UpdateWorldFrame(double realDeltaSeconds) noexcept {
         return;
     }
 
+    // World의 갱신 앞이라 새 객체의 편집 효과와 시스템 상태가 이 프레임에 나간다.
+    if (prefabEdits_) {
+        prefabEdits_->Rebase().Tick(IsReadOnly());
+    }
+
     auto updated = world_->UpdateEditorFrame(realDeltaSeconds);
     const ErrorCode error = updated ? ErrorCode::None : updated.Error();
     if (error != ErrorCode::None && error != lastWorldFrameError_) {
@@ -415,6 +442,8 @@ Result<void> EditorLevelSession::RemoveSkippedObjects() noexcept {
 
     openResult_.readOnly = false;
     openResult_.canRemoveSkipped = false;
+    // 읽기 전용인 동안 버린 요청이 있을 수 있다.
+    QueuePrefabRebase();
     // 기록부를 거쳐 dirty로 둔다. 앞서 한 편집을 되돌려도 파일과 다른 채로 남는다.
     const ObjectHandle level = Level();
     history.MarkPackages(Span<const ObjectHandle>(&level, 1));

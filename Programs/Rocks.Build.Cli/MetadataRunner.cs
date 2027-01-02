@@ -139,10 +139,36 @@ public static class MetadataRunner
         var keptDescriptors = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(PathComparer);
         // 건너뛴 모듈의 게시본을 stage로 옮기는 일이다. MetaCompiler를 돌릴 모듈이 처음 쓸 때 한 번만 돈다.
         var stageCopies = new Dictionary<string, Lazy<bool>>(StringComparer.Ordinal);
+        HostTools.Require(compilerTool);
         string? toolId = session?.Records == true ? session.ToolId(compilerTool) : null;
         // 앞단 모드(Docs/Design/ReflectionHeaderParser.ko.md HP5 — ROCKS_META_FRONTEND). shadow는 clang 출력을 게시하고 새 앞단 출력과 대조한다.
         // 검증(test 명령)은 shadow가 기본이다(HPD15 — 로컬 검증 체인이 clang 검사를 유지한다).
         MetadataFrontEnd frontEnd = MetadataFrontEnds.FromEnvironment(verification ? MetadataFrontEnds.VerificationDefault : MetadataFrontEnds.Default);
+        // 바뀐 모듈만 대조한다(HP5c). 나머지 모듈과 이 메타 단계의 공통 동작(저장소·병렬)은 새 앞단이다.
+        HashSet<string>? compared = null;
+        if (frontEnd == MetadataFrontEnd.Shadow && MetadataFrontEnds.ShadowSince(Environment.GetEnvironmentVariable(MetadataFrontEnds.Variable)) is string revision)
+        {
+            (string since, IReadOnlySet<string> changed) = await SourceWorkingSet.ChangedSinceAsync(context.RootDirectory, revision, toolchain.Environment, cancellationToken);
+            IReadOnlyList<string> names = MetadataFrontEnds.ChangedModules(runs, changed);
+            compared = new(names, StringComparer.Ordinal);
+            frontEnd = MetadataFrontEnd.Header;
+            Console.WriteLine($"  Rocks metadata: both front ends run for {names.Count} of {runs.Count} modules, the ones whose reflected headers or identity manifest changed since " +
+                $"{since[..Math.Min(10, since.Length)]}{(names.Count == 0 ? "" : ": " + string.Join(", ", names))}");
+            if (MetadataFrontEnds.Dependents(runs, names, name => byName[name].AllDependencies) is { Count: > 0 } dependents)
+            {
+                Console.WriteLine($"  Rocks metadata: {dependents.Count} unchanged modules depend on them directly and are not compared; if a reflected type changed its kind, name or module, " +
+                    $"{MetadataFrontEnds.Variable}=shadow compares them all.");
+            }
+
+            string metaCompilerSources = Path.Combine(Path.GetFullPath(context.RootDirectory), "Programs", "Rocks.MetaCompiler");
+            if (changed.Any(file => DirectoryPath.IsAtOrUnder(file, metaCompilerSources)))
+            {
+                Console.WriteLine($"  Rocks metadata: Rocks.MetaCompiler itself changed since then, so modules that did not change can differ too; {MetadataFrontEnds.Variable}=shadow compares them all.");
+            }
+        }
+
+        bool Compares(MetadataModule run) => compared?.Contains(run.Name) ?? frontEnd == MetadataFrontEnd.Shadow;
+        bool UsesHeader(MetadataModule run) => frontEnd == MetadataFrontEnd.Header && !Compares(run);
         // 이번 메타 단계가 리플렉션 뒤에 쓰는 출력 루트다(셰이더 파라미터). 리플렉션 판정은 그 아래를 입력 메모로 보지 않는다.
         string[] producedLater = [.. plan.ShaderParameters.Select(module => Path.GetFullPath(module.OutputRoot))];
         // 작업 사본끼리 결과를 나눠 쓴다(Docs/Design/BuildReuse 3.7절). clang 앞단은 key 밖의 헤더를 읽으므로 쓰지 않는다.
@@ -263,7 +289,7 @@ public static class MetadataRunner
                 // inventory 대조는 생성 실행 안에서 한다(모듈마다 `ids verify` 프로세스를 띄우지 않는다 — ReflectionHeaderParser HP7c).
                 arguments.Add("--verify-inventory");
                 // 앞단(인자라 메타 key에 든다). shadow의 게시 출력은 clang 앞단 것이다.
-                arguments.Add(frontEnd == MetadataFrontEnd.Header ? "--frontend=header" : "--frontend=clang");
+                arguments.Add(UsesHeader(run) ? "--frontend=header" : "--frontend=clang");
                 // clang-format은 빌드가 한 번 푼 실행 파일을 넘긴다(Docs/Design/BuildReuse 2.3절). 계측·의존 기록은 stage 바로 아래에 받는다.
                 string phaseReport = Path.Combine(stage, run.Name + ".phase.json");
                 string dependencyRecord = Path.Combine(stage, run.Name + ".meta.deps.json");
@@ -342,13 +368,13 @@ public static class MetadataRunner
                 {
                     // shadow 기록은 clang 기록과 key가 다르다(clang 기록의 hit가 두 앞단 대조를 건너뛰지 않게).
                     List<string> keyArguments = [.. arguments.Skip(1)];
-                    if (frontEnd == MetadataFrontEnd.Shadow)
+                    if (Compares(run))
                     {
                         keyArguments.Add("frontend-mode=shadow");
                     }
 
-                    keyParts = ReflectionKey(session, run, keyArguments, stage, toolId!, definitionsPath, producedLater, frontEnd == MetadataFrontEnd.Header,
-                        keptDescriptors, shared, sharedToolId, out sharedKey);
+                    keyParts = ReflectionKey(session, run, keyArguments, stage, toolId!, definitionsPath, producedLater, UsesHeader(run),
+                        keptDescriptors, UsesHeader(run) ? shared : null, sharedToolId, out sharedKey);
                     judgement = store.Judge(actionId, keyParts, session.Memo, MetadataActions.Redirect(StagePairsSnapshot(), producedLater));
                 }
 
@@ -399,7 +425,7 @@ public static class MetadataRunner
                     if (received is null)
                     {
                         // 받다 만 파일이 있으면 생성물과 섞인다.
-                        foreach ((_, string staged) in places.Where(place => Directory.Exists(place.Staged)))
+                        foreach ((_, string staged) in places.Where(place => PathProbe.IsDirectory(place.Staged)))
                         {
                             Directory.Delete(staged, true);
                             Directory.CreateDirectory(staged);
@@ -441,21 +467,21 @@ public static class MetadataRunner
                 string stagedSources = Path.Combine(StageRoot(run.Name), MetadataModule.SourceDirectoryName);
                 foreach (string relative in run.Headers.Select(MetadataModule.TypeSourceRelative).Append(MetadataModule.ModuleSourceName(run.Name)))
                 {
-                    if (!File.Exists(Path.Combine(stagedSources, relative)))
+                    if (!PathProbe.IsFile(Path.Combine(stagedSources, relative)))
                     {
                         throw new InvalidOperationException($"Module '{run.Name}': Rocks.MetaCompiler did not produce the generated source " +
                             $"'{relative.Replace('\\', '/')}'. Rebuild the host tools so that Rocks.Build.Cli and Rocks.MetaCompiler match.");
                     }
                 }
 
-                if (!File.Exists(StageBindingSchema(run.Name)))
+                if (!PathProbe.IsFile(StageBindingSchema(run.Name)))
                 {
                     throw new InvalidOperationException($"Module '{run.Name}': Rocks.MetaCompiler did not produce the Sparks binding schema. " +
                         "Rebuild the host tools so that Rocks.Build.Cli and Rocks.MetaCompiler match.");
                 }
 
                 // shadow: 같은 모듈을 새 앞단으로 한 번 더 돌려(clang 실행 없음) 출력을 byte 단위로 대조한다. 다르면 실패한다(HP5 완료 조건 — 차이 0).
-                if (frontEnd == MetadataFrontEnd.Shadow)
+                if (Compares(run))
                 {
                     string shadowRoot = Path.Combine(stage, ".frontend-shadow", run.Name);
                     string shadowDescriptor = shadowRoot + MetadataModule.DescriptorSuffix;
@@ -528,8 +554,29 @@ public static class MetadataRunner
 
             // 새 앞단 모듈은 MetaCompiler 하나가 모듈당 100MB 남짓이라 함께 돌린다. clang·shadow는 모듈마다 거대한 AST JSON을 다루므로 지금처럼 하나씩 돈다.
             int moduleParallelism = frontEnd == MetadataFrontEnd.Header ? Math.Max(1, Math.Min(jobs ?? Environment.ProcessorCount, Environment.ProcessorCount)) : 1;
+            using var clangGate = new SemaphoreSlim(1);
             int? moduleFailure = await MetadataModuleScheduler.RunAsync(prepared, item => item.Run.Name, predecessors, moduleParallelism,
-                item => RunModuleAsync(item.Run, item.Arguments, item.PhaseReport, item.DependencyRecord, item.DefinitionsPath), cancellationToken);
+                async item =>
+                {
+                    // 새 앞단과 섞여 돌 때도 clang 앞단은 하나씩이다.
+                    bool clang = !UsesHeader(item.Run);
+                    if (clang)
+                    {
+                        await clangGate.WaitAsync(cancellationToken);
+                    }
+
+                    try
+                    {
+                        return await RunModuleAsync(item.Run, item.Arguments, item.PhaseReport, item.DependencyRecord, item.DefinitionsPath);
+                    }
+                    finally
+                    {
+                        if (clang)
+                        {
+                            clangGate.Release();
+                        }
+                    }
+                }, cancellationToken);
             if (moduleFailure is int moduleCode)
             {
                 commandFailed = true;
@@ -657,7 +704,7 @@ public static class MetadataRunner
                 MetadataTemporaryCleanup.Finish([stage], pendingError is not null || commandFailed,
                     delete: path =>
                     {
-                        if (Directory.Exists(path))
+                        if (PathProbe.IsDirectory(path))
                         {
                             Directory.Delete(path, true);
                         }
@@ -695,7 +742,7 @@ public static class MetadataRunner
         var listings = new List<string>();
         for (int index = 0; !headerFrontEnd && index + 1 < arguments.Count; ++index)
         {
-            if (arguments[index] == "--include-dir" && !DirectoryPath.IsAtOrUnder(arguments[index + 1], stage) && Directory.Exists(arguments[index + 1]) &&
+            if (arguments[index] == "--include-dir" && !DirectoryPath.IsAtOrUnder(arguments[index + 1], stage) && PathProbe.IsDirectory(arguments[index + 1]) &&
                 !produced.Any(root => DirectoryPath.IsAtOrUnder(arguments[index + 1], root)))
             {
                 listings.Add(arguments[index + 1]);
@@ -766,7 +813,7 @@ public static class MetadataRunner
         {
             string target = Path.Combine(stageRoot, folder);
             Directory.CreateDirectory(target);
-            if (!Directory.Exists(published))
+            if (!PathProbe.IsDirectory(published))
             {
                 continue;
             }
@@ -829,7 +876,7 @@ public static class MetadataRunner
                     items.Add((file, final));
                 }
 
-                if (Directory.Exists(published))
+                if (PathProbe.IsDirectory(published))
                 {
                     foreach (string existing in Directory.EnumerateFiles(published, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                     {
@@ -858,7 +905,7 @@ public static class MetadataRunner
     {
         string name = Path.GetFileName(existing);
         string swapped = new(name.Select(c => char.IsUpper(c) ? char.ToLowerInvariant(c) : char.ToUpperInvariant(c)).ToArray());
-        return !string.Equals(name, swapped, StringComparison.Ordinal) && File.Exists(Path.Combine(Path.GetDirectoryName(existing)!, swapped));
+        return !string.Equals(name, swapped, StringComparison.Ordinal) && PathProbe.IsFile(Path.Combine(Path.GetDirectoryName(existing)!, swapped));
     }
 
     // module의 컴파일 환경에 보이는 의존 모듈이다(전파 정의 — ModuleVisibility, Docs/Design/BuildTargets 3.5절 BD8).

@@ -571,7 +571,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
     private bool DeclarationPrefixHas(JsonElement node, string word)
     {
         if (!locations.TryGetValue(Text(node, "id"), out var location) || location.File is null || location.Offset < 0 ||
-            !File.Exists(location.File))
+            !PathProbe.IsFile(location.File))
         {
             return false;
         }

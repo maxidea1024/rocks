@@ -282,6 +282,14 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                 desc.castShadow = volume.CastsShadow();
                 desc.lightingChannels = ChannelBits(volume.LightingChannels());
                 desc.visible = volume.IsVisible();
+                const Span<const float> values = volume.CustomPrimitiveData();
+                static_assert(PrimitiveComponent::MaxCustomPrimitiveDataFloats ==
+                                  render::RenderMaxCustomPrimitiveData,
+                              "A component must not hold more values than the renderer takes");
+                for (usize index = 0; index < values.Size(); ++index) {
+                    desc.customPrimitiveData[index] = values[index];
+                }
+
                 // 머티리얼 handle은 장면 연결이 채운다.
                 read.material = volume.Material().asset;
             })) {

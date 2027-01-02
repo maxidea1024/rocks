@@ -4,6 +4,7 @@
 #include "IgnisAssemblyMeshFixture.h"
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisSkyCloudFixture.h"
+#include "IgnisSkyDomeFixture.h"
 #include "IgnisSplineMeshFixture.h"
 #include "SavedAssetFixture.h"
 
@@ -651,6 +652,37 @@ TEST(BakeExtractCache_SkyCaptureEdits) {
         settings.lightBakeSettings.cpuMemoryBudgetMiB = LargeBudgetMiB;
     }));
     CHECK(Remakes(fixture, {.skies = 1}));
+    CHECK(Remakes(fixture, {}));
+}
+
+// custom primitive data는 에셋에서 만든 것을 다시 만들지 않는다. 하늘에 찍는 물체가 읽는 값이면
+// 하늘만 다시 찍는다.
+TEST(BakeExtractCache_CustomPrimitiveDataEdits) {
+    constexpr uint64 MaterialNumber = 403;
+    constexpr uint8 DataIndex = 3;
+    DomeFixture fixture;
+    REQUIRE((fixture.ready && MakeDomeMaterial(fixture, DomeId, "/Game/Ignis/M_CacheDomeData",
+                                               [](DomeGraph& dome, Material&) noexcept {
+                                                   dome.Emit(
+                                                       dome.Node("Material.ScalarParameter",
+                                                                 PrimitiveDataScalar(DataIndex)));
+                                               })));
+    const AssetId wallMaterial = TestMaterialId(MaterialNumber);
+    REQUIRE(MakePrimitiveDataMaterial(fixture, wallMaterial, "/Game/Ignis/M_CacheData", DataIndex));
+    const ObjectHandle dome = fixture.AddDome();
+    const ObjectHandle wall = fixture.AddFarWall(wallMaterial);
+    REQUIRE((!dome.IsNull() && !wall.IsNull()));
+    REQUIRE(Fill(fixture));
+    const auto set = [&](ObjectHandle mesh, usize index) noexcept {
+        return fixture.Edit<StaticMeshComponent>(mesh, [&](StaticMeshComponent& value) noexcept {
+            return value.SetCustomPrimitiveDataFloat(index, 0.5f);
+        });
+    };
+    REQUIRE(set(dome, DataIndex));
+    CHECK(Remakes(fixture, {.skies = 1}));
+    REQUIRE(set(wall, DataIndex));
+    CHECK(Remakes(fixture, {.skies = 1}));
+    REQUIRE((set(dome, DataIndex + 1) && set(wall, DataIndex + 1)));
     CHECK(Remakes(fixture, {}));
 }
 

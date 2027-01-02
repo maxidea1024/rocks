@@ -186,8 +186,8 @@ public static class MetadataLayout
             // IDE 계획(Docs/Design/ProjectFiles.ko.md 8.1절)은 출력에 쓰지 않는다. 경로만 정한다.
             if (createDirectories)
             {
-                Directory.CreateDirectory(generatedPublic);
-                Directory.CreateDirectory(generatedPrivate);
+                PathProbe.EnsureDirectory(generatedPublic);
+                PathProbe.EnsureDirectory(generatedPrivate);
             }
 
             string descriptor = Path.Combine(context.OutputDirectory, "Metadata", module.Name + MetadataModule.DescriptorSuffix);
@@ -230,7 +230,8 @@ public static class MetadataLayout
         for (int index = 0; index < updated.Count; ++index)
         {
             NativeModuleInput module = updated[index];
-            if (!reachable.Contains(module.Name) || string.IsNullOrWhiteSpace(module.ModuleDirectory))
+            // 서드파티 모듈에는 표지가 없다(Discover와 같다). 그 헤더 수천 개는 미리 읽지도 않는다.
+            if (!reachable.Contains(module.Name) || module.ThirdParty || string.IsNullOrWhiteSpace(module.ModuleDirectory))
             {
                 continue;
             }
@@ -248,7 +249,7 @@ public static class MetadataLayout
                 Path.Combine(context.OutputDirectory, "Generated", module.Name, "ShaderParameters"));
             if (createDirectories)
             {
-                Directory.CreateDirectory(layout.Include);
+                PathProbe.EnsureDirectory(layout.Include);
             }
 
             found.Add(layout);
@@ -374,8 +375,10 @@ public static class MetadataLayout
                 continue;
             }
 
-            FileSystemInfo? entry = Directory.Exists(candidate) ? new DirectoryInfo(candidate)
-                : File.Exists(candidate) ? new FileInfo(candidate) : null;
+            // 링크를 푸는 것은 구성 요소마다 부모 폴더를 연다. 링크가 아님을 이름으로 알 수 있으면 묻지 않는다.
+            FileSystemInfo? entry = PathProbe.IsPlainEntry(candidate) ? null
+                : PathProbe.IsDirectory(candidate) ? new DirectoryInfo(candidate)
+                : PathProbe.IsFile(candidate) ? new FileInfo(candidate) : null;
             FileSystemInfo? target = entry?.ResolveLinkTarget(returnFinalTarget: true);
             string next = target is null ? candidate : Canonical(target.FullName, resolved, depth + 1);
             if (resolved is not null)
@@ -491,7 +494,7 @@ public static class MetadataLayout
     // 명세 경로 규칙: 루트 안, 제외 디렉터리 밖, symlink 아님, 출력 디렉터리 밖. history 검사는 접미사로 찾는다.
     private static void ValidateManifest(BuildContext context, string manifest, string module, ConcurrentDictionary<string, string> resolved)
     {
-        if (!File.Exists(manifest))
+        if (!PathProbe.IsFile(manifest))
         {
             throw new ArgumentException($"RMC2100: Module '{module}' has Metadata but no identity manifest at '{manifest}'. Create it with the identity authoring tool (Rocks.MetaCompiler ids add).");
         }
@@ -528,7 +531,7 @@ public static class MetadataLayout
         }
 
         string manifest = Path.Combine(context.PathInRoot(module.ModuleDirectory), module.Name + ".rocksids.json");
-        if (!File.Exists(manifest))
+        if (!PathProbe.IsFile(manifest))
         {
             return null;
         }
@@ -571,7 +574,12 @@ public static class MetadataLayout
         // 디렉터리의 이름 목록으로 본다.
         IncludeSearch[] consumers = [.. plan.Modules.Where(module => reachable.Contains(module.Name))
             .Select(module => new IncludeSearch(module, IncludeOrder(module, byName)))];
-        var holders = new IncludeHolders(consumers.SelectMany(consumer => consumer.Order).Distinct(PathComparer), tree);
+        string[] includes = [.. consumers.SelectMany(consumer => consumer.Order).Distinct(PathComparer)];
+        // include 디렉터리의 목록을 나란히 읽어 둔다. 생성 루트는 하위 폴더까지 물으므로 그 아래도 읽는다.
+        HashSet<string> generatedRoots = plan.Generated.SelectMany(owner => new[] { owner.GeneratedPublic, owner.GeneratedPrivate })
+            .Select(path => DirectoryPath.Full(path)).ToHashSet(PathComparer);
+        tree.ReadAhead(includes, (directory, _, _) => generatedRoots.Contains(directory));
+        var holders = new IncludeHolders(includes, tree);
         var canonical = new Dictionary<string, string>(PathComparer);
         string CanonicalOf(string path)
         {

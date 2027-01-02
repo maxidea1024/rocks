@@ -362,4 +362,32 @@ RuntimeMaterialScene::FindParameter(const SceneMaterialRef& material, Name param
                : RuntimeMaterialParameterState::Missing;
 }
 
+Result<uint32>
+RuntimeMaterialScene::FindPrimitiveDataIndex(const SceneMaterialRef& material, Name parameter,
+                                             RuntimeMaterialValueKind kind) const noexcept {
+    // 번호는 쿠킹한 표에 있고 런타임 머티리얼은 표를 바꾸지 않는다.
+    const AssetId asset =
+        material.IsRuntime() ? RuntimeMaterialParent(material.runtime) : material.asset;
+    const RenderSceneConnection* connection = scene_.Connection();
+    MaterialRenderInfo info;
+    if (connection == nullptr || asset.IsNull() || !connection->FindMaterial(asset, info)) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    if (info.desc == nullptr) {
+        // 실패한 머티리얼은 엔진 기본 머티리얼로 그린다. 기다려도 답이 달라지지 않는다.
+        return Result<uint32>::Failure(
+            info.state == MaterialRenderState::Failed ? ErrorCode::NotFound : ErrorCode::NotReady);
+    }
+
+    const material::MaterialParameterType type = RuntimeParameterTypeOf(kind);
+    for (const material::MaterialParameterInfo& entry : info.desc->parameters) {
+        if (entry.name == parameter && entry.type == type && entry.primitiveDataIndex >= 0) {
+            return Result<uint32>::Success(static_cast<uint32>(entry.primitiveDataIndex));
+        }
+    }
+
+    return Result<uint32>::Failure(ErrorCode::NotFound);
+}
+
 } // namespace rocks

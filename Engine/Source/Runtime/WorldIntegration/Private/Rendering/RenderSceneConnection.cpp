@@ -18,6 +18,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "../RenderLodSettings.h"
+#include "MaterialCollectionLayouts.h"
 #include "RenderVolumeLightmapHold.h"
 #include "SceneFrameTime.h"
 #include "SceneMeshRecord.h"
@@ -1711,6 +1712,17 @@ MaterialNextVerdict RenderSceneConnection::JudgeNext(void* context, AssetId mate
     if (readiness == RenderSceneShaderReadiness::Waiting) {
         connection->nextWaitsForShaders_ = true;
         return MaterialNextVerdict::Wait;
+    }
+
+    // 컬렉션의 배치만 바뀌고 머티리얼은 아직 다시 쿠킹하지 않은 판이다. 그리면 기본 머티리얼이
+    // 되므로 버리고 지금 판을 둔다. 캐시는 다음 에셋 바꾸기가 끝나면 다시 요청하므로, 다시 쿠킹한
+    // 판을 받는다(Docs/Design/MaterialSystem 9.9절).
+    if (next.desc != nullptr && !MaterialCollectionLayoutsMatch(*next.desc)) {
+        Log::Warning(LogRenderSceneConnection,
+                     "Material {Asset} was cooked for an older layout of a parameter collection; "
+                     "the current version stays until the material is cooked again",
+                     material);
+        return MaterialNextVerdict::Drop;
     }
 
     return MaterialNextVerdict::Publish;

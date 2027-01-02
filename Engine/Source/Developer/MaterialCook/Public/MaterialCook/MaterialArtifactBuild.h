@@ -18,6 +18,12 @@
 //   MakeMaterialArtifact(value, names, links, artifact);
 namespace rocks {
 
+// 패키지에 쓰는 artifact의 내용 버전이다(처리기의 설정 키에 들어간다). 번역이나 셰이더와 상관없이
+// MaterialArtifact를 채우는 법만 바뀌면 이것만 올린다. 그러면 번역과 셰이더는 다시 만들지 않고
+// 패키지만 다시 쓴다.
+// 1: 컬렉션의 layout 서명(Docs/Design/MaterialSystem 9.9절).
+inline constexpr uint32 MaterialArtifactFormatVersion = 1;
+
 // value를 out으로 옮긴다(out을 비우고 채운다 — 셰이더 집합 id·layout 서명·traits 정규 바이트
 // 포함). links의 각 목록 길이는 값의 표 길이와 같고 번호는 모두 있어야 하며(NoMaterialReference
 // 아님), textureParameters는 파라미터 텍스처 slot에만 번호가 있다. 오류: links 위반·프로그램에 상수

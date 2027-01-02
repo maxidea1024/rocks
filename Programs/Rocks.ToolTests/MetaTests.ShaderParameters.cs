@@ -68,7 +68,7 @@ internal static partial class MetaTests
                 arguments = [.. arguments.Take(command), "@" + temporary.FilePath("probe.rsp")];
             }
 
-            ProcessResult result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
+            ProcessResult result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, TimeLimit: ProbeTimeLimit));
             LastStdErr = result.StdErr;
             return result.ExitCode;
         }

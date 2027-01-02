@@ -15,6 +15,7 @@
 #include <EnginePlume/PlumeRuntimeRibbonRenderer.h>
 #include <EnginePlume/PlumeRuntimeSpriteRenderer.h>
 #include <EnginePlume/PlumeSystemRuntimeInput.h>
+#include <Object/AssetId.h>
 #include <Plume/PlumeBoundsCalculator.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEmitterSimSettings.h>
@@ -98,6 +99,10 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
     // User 근원 차례의 기본 실행 객체와 인스턴스 userPorts 기본값 테이블이다(9.10.7절).
     Array<UniquePtr<PlumePortRuntime>> userPortRuntimes;
     Array<const PlumePortRuntime*> userPorts;
+    // 형식 컬렉션 표 차례의 시스템 override 인스턴스 id다(Docs/Design/Plume/
+    // 12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.5절 — 없는 자리는 빈 id,
+    // PlumeCheckCollectionOverrides가 고른다). 레이아웃·값은 World subsystem이 갖는다.
+    Array<AssetId> collectionOverrides;
 };
 
 // 읽은 컴파일 결과와 자산 필드로 공유 실행 데이터를 만든다(8.22.4절 변환 테이블). 자산 관리자 없이
@@ -119,7 +124,9 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
 // InvalidArgument, 포트 근원이 있는데 registry·access 없음 InvalidArgument, portObjects 수가 근원
 // 수와 다름·Object 근원 자리 null·User 근원 자리에 객체·User 근원 이름의 DataPort 매개변수나 기본
 // 객체 없음·포트 객체 class가 근원 타입과 다름 CorruptData, 포트 객체
-// 읽기(AcquireType·Resolve)·MakeRuntime 오류, 할당 실패 OutOfMemory.
+// 읽기(AcquireType·Resolve)·MakeRuntime 오류, 쿠킹한 parameterCollections의 수·id가 형식 컬렉션
+// 표와 다름 CorruptData, override가 있는데 registry·access 없음·override 규칙 오류
+// InvalidArgument(PlumeCheckCollectionOverrides), 할당 실패 OutOfMemory.
 ROCKS_ENGINEPLUME_API Result<SharedPtr<PlumeSystemRuntimeData>>
 MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled, const PlumeSystemRuntimeInput& input,
                            Allocator& allocator) noexcept;

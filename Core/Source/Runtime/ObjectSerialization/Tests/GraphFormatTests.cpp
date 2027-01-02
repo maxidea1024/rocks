@@ -140,7 +140,8 @@ TEST(GraphFormat_HeaderVersionFlagsAndCounts) {
                 // 노드 수에 비해 짧은 입력은 할당 전에 InvalidArgument다.
                 {test::graph::NodeCountOffset, 2, ErrorCode::CorruptData},
                 {test::graph::NodeCountOffset, 4096, ErrorCode::CorruptData},
-                {test::graph::ExternalCountOffset, 65537, ErrorCode::CapacityExceeded},
+                {test::graph::ExternalCountOffset, ObjectGraphLimits{}.maxExternalReferences + 1,
+                 ErrorCode::CapacityExceeded},
                 {test::graph::ExternalCountOffset, 1, ErrorCode::InvalidArgument}};
             for (const Case& example : cases) {
                 Array<uint8> bytes(allocator);

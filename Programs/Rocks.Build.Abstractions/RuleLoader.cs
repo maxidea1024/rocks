@@ -28,6 +28,14 @@ public sealed record LoadedRuleSet(IReadOnlyList<NativeModuleInput> Modules, IRe
 /// </summary>
 public static class RuleLoader
 {
+    private const string ModuleRuleSuffix = ".Build.cs";
+
+    // 모듈 규칙이 있는 폴더(저장소 루트 기준)와, 규칙이 원본을 모으는 모듈 바로 아래 폴더다. 여기에 없는 폴더도 규칙이 물을 때 읽으므로 결과는 같다.
+    private static readonly string[] RuleRoots = ["Core/Source", "Engine/Source", "Engine/Plugins", "Programs"];
+    private static readonly string[] ModuleSourceFolders = ["Private", "Tests"];
+    // 규칙을 찾으려고 들어갈 까닭이 없는 큰 폴더다.
+    private static readonly string[] NoRuleFolders = ["Content", "ThirdParty", "Saved", "Intermediate", "bin", "obj"];
+
     /// <summary>
     /// 규칙 어셈블리의 모든 모듈 규칙을 평가하고 targetName 타깃을 고른다.
     /// </summary>
@@ -407,7 +415,12 @@ public static class RuleLoader
     /// <exception cref="Descriptors.DescriptorException">플러그인 기술자 오류·중복, 타깃 플러그인 참조의 이름 형식·중복.</exception>
     public static LoadedRuleSet LoadAll(string assemblyPath, BuildContext context)
     {
-        context = context with { Plugins = Descriptors.PluginCatalog.Discover([context.PluginRoot]) };
+        // 규칙마다 원본 폴더를 차례로 훑는다. 폴더 하나를 여는 데 몇 ms가 드는 때가 있어 먼저 나란히 읽어 둔다(Docs/Design/BuildReuse 9.13절). 받은
+        // 기억이 없으면 이 평가 동안만 쓴다.
+        SourceTreeSnapshot tree = context.Snapshot ?? new();
+        tree.ReadAhead(RuleRoots.Select(context.PathInRoot), (directory, listing, child) =>
+            EntersForRules(Path.GetRelativePath(context.RootDirectory, directory), listing, child));
+        context = context with { Snapshot = tree, Plugins = Descriptors.PluginCatalog.Discover([context.PluginRoot]) };
         var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(assemblyPath));
         var types = assembly.GetTypes().Where(type => !type.IsAbstract).OrderBy(type => type.FullName, StringComparer.Ordinal).ToArray();
         var modules = types.Where(type => typeof(ModuleRules).IsAssignableFrom(type))
@@ -469,6 +482,19 @@ public static class RuleLoader
 
         // 소스 묶음을 가진 모듈(시험 실행 파일)의 컴파일 환경은 묶음 대상 모듈 환경의 합집합이다(BS1b).
         return new(SourceGroups.WithTargetDependencies(modules), targets) { Plugins = context.Plugins };
+    }
+
+    // directory(저장소 루트 기준)의 하위 폴더 child를 미리 읽는가. 모듈 폴더에서는 원본 폴더에만 들어가고, 원본 폴더 안에서는 모두 들어간다.
+    private static bool EntersForRules(string directory, SourceDirectory listing, string child)
+    {
+        if (directory.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(part => ModuleSourceFolders.Contains(part, StringComparer.Ordinal)))
+        {
+            return true;
+        }
+
+        return listing.Files.Any(file => file.EndsWith(ModuleRuleSuffix, StringComparison.Ordinal))
+            ? ModuleSourceFolders.Contains(child, StringComparer.Ordinal)
+            : !NoRuleFolders.Contains(child, StringComparer.Ordinal);
     }
 
     private static T Create<T>(Type type)

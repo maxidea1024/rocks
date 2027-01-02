@@ -90,6 +90,7 @@ internal static class ProjectFilesCommand
         EngineVersion engineVersion = EngineVersion.Read(EngineVersion.PathIn(root));
         NativeToolchain toolchain = await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("compiler"), cancellationToken);
         string rulesPath = options.GetValueOrDefault("rules", BuildCommand.HostTool(root, "Rocks.Engine.Rules"));
+        HostTools.Require(rulesPath);
         (List<IdeTargetPlan> plans, Dictionary<string, ProjectFilesTarget> targets) = Plan(root, toolchain, rulesPath, engineVersion);
         double planning = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 

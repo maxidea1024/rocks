@@ -319,7 +319,22 @@ Result<RootRef<Object>> LoadObjectGraph(Allocator& allocator, ObjectRegistry& re
         return Output::Failure(reserved.Error());
     }
 
-    for (ObjectHandle target : options.imports) {
+    if (!options.importTypes.IsEmpty() && options.importTypes.Size() != options.imports.Size()) {
+        return Output::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < options.imports.Size(); ++index) {
+        const ObjectHandle target = options.imports[index];
+        // 부르는 쪽이 비운 import다. 빈 lease는 형 판정을 건너뛴다.
+        if (target.IsNull() && !options.importTypes.IsEmpty()) {
+            if (!importTypes.TryPushBack(options.importTypes[index]) ||
+                !importLeases.TryPushBack(TypeLease{})) {
+                platform::Fatal("Object graph import type reservation failed");
+            }
+
+            continue;
+        }
+
         // 다른 Registry의 handle은 단계형 2b(CheckImports)와 같이 WrongContext다(죽은 handle과
         // 구별한다).
         if (!target.IsNull() && !registry.OwnsHandle(target)) {

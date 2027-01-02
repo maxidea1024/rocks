@@ -9,6 +9,7 @@
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialTranslationLinker.h>
 #include <MaterialSchema/MaterialAssetReferenceRole.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 
@@ -166,6 +167,19 @@ Result<void> LinkNodeProfiles(const MaterialTranslationLinkInputs& inputs,
     return Result<void>::Success();
 }
 
+// collection을 번역할 때 쓴 layout이다. 없거나 float4 수가 다르면 null이다.
+const material::MaterialCollectionLayout*
+CollectionLayout(const MaterialTranslationLinkInputs& inputs,
+                 const material::IrCollection& collection) noexcept {
+    for (const material::MaterialCollectionLayout& layout : inputs.sources->Collections()) {
+        if (layout.asset == collection.asset) {
+            return layout.vectors == collection.vectors ? &layout : nullptr;
+        }
+    }
+
+    return nullptr;
+}
+
 detail::ParameterTableInputs TableInputs(const MaterialTranslationLinkInputs& inputs) noexcept {
     return detail::ParameterTableInputs{inputs.catalog, inputs.root, inputs.rootAsset,
                                         inputs.sources};
@@ -178,8 +192,8 @@ detail::ParameterTableInputs TableInputs(const MaterialTranslationLinkInputs& in
 MaterialTranslationLinker::MaterialTranslationLinker(
     Allocator& allocator, const MaterialTranslationLinkInputs& inputs) noexcept
     : allocator_(&allocator), inputs_(inputs), parameterLinks_(allocator), textureLinks_(allocator),
-      textureParameterLinks_(allocator), collectionLinks_(allocator), profileLinks_(allocator),
-      toonProfileLinks_(allocator), specularProfileLinks_(allocator),
+      textureParameterLinks_(allocator), collectionLinks_(allocator), collectionLayouts_(allocator),
+      profileLinks_(allocator), toonProfileLinks_(allocator), specularProfileLinks_(allocator),
       physicalMaterialLinks_(allocator) {
 }
 
@@ -344,6 +358,7 @@ Result<void>
 MaterialTranslationLinker::LinkCollections(const MaterialTranslationLinkSource& source) noexcept {
     using namespace material_translation_linker_file;
     collectionLinks_.Clear();
+    collectionLayouts_.Clear();
     for (const material::IrCollection& collection : source.collections) {
         const uint32 index = ReferenceIndex(inputs_, inputs_.references->collections.View(),
                                             collection.asset, LinkTable::Collections);
@@ -353,6 +368,23 @@ MaterialTranslationLinker::LinkCollections(const MaterialTranslationLinkSource& 
                        "material's parameter collections",
                        inputs_.asset, AssetId{collection.asset});
             return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 번역이 쓴 layout이다(모은 참조가 번역의 입력이다).
+        const material::MaterialCollectionLayout* const layout =
+            CollectionLayout(inputs_, collection);
+        if (layout == nullptr) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: the layout of parameter collection {Collection} is not "
+                       "the one the translation used",
+                       inputs_.asset, AssetId{collection.asset});
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = collectionLayouts_.TryPushBack(
+                material::MaterialCollectionSignature(layout->entries, layout->vectors));
+            !pushed) {
+            return pushed;
         }
 
         if (auto pushed = collectionLinks_.TryPushBack(index); !pushed) {
@@ -486,6 +518,7 @@ MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noe
     links.textures = textureLinks_.View();
     links.textureParameters = textureParameterLinks_.View();
     links.collections = collectionLinks_.View();
+    links.collectionLayouts = collectionLayouts_.View();
     links.subsurfaceProfiles = profileLinks_.View();
     links.toonProfiles = toonProfileLinks_.View();
     links.specularProfiles = specularProfileLinks_.View();

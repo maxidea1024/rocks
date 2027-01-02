@@ -290,6 +290,12 @@ public:
     //   (void)prefabs.RefreshVanishedInstances();
     uint32 RefreshVanishedInstances() noexcept;
 
+    // RestoreInstance가 성공한 수다. 되살린 인스턴스는 없앨 때의 원형을 쓴다. 편집기가 이 수의
+    // 변화로 되살린 것이 있는지 알고, 그사이 저장된 원형에 맞춘다.
+    uint64 RestoredInstances() const noexcept {
+        return restored_;
+    }
+
     // World 안 열쇠 key(PrefabInstanceKey — 레벨 인스턴스가 아닌 Level이면 instanceGuid 그대로)의
     // 추적 인스턴스 id다(없으면 무효).
     PrefabInstanceId FindInstanceByGuid(const Guid& key) const noexcept;
@@ -483,6 +489,7 @@ private:
     HashMap<Guid, uint32> instanceIndex_;
     // 진행 중인 spawn 깊이다(hook 안 spawn이 겹친다 — 0이 아니면 소멸이 계약 위반).
     uint32 spawning_ = 0;
+    uint64 restored_ = 0;
     bool bound_ = false;
     // 재생성이 있어 원형을 다시 볼 차례인지다(RefreshVanishedInstances).
     bool regenerated_ = false;

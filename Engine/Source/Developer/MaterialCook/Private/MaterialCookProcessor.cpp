@@ -1194,6 +1194,7 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     writer.WriteU32(MaterialTranslationValueVersion);
     writer.WriteU32(MaterialShaderSetFormatVersion);
     writer.WriteU32(MaterialShaderBundleRecordVersion);
+    writer.WriteU32(MaterialArtifactFormatVersion);
     if (auto nodes = Nodes(); !nodes) {
         writer.Fail(nodes.Error());
         return;

@@ -857,7 +857,7 @@ Result<void> D3D12Device::ClearWritableBufferView(BufferViewHandle view, uint32 
     D3D12_GPU_DESCRIPTOR_HANDLE gpu = {};
     if (!AllocateOnline(1, online, gpu)) {
         return FailCode<void>(ErrorCode::CapacityExceeded,
-                              "the shader-visible descriptor ring of this recording is full");
+                              "no shader-visible descriptor heap is left for this recording");
     }
 
     device_->CopyDescriptorsSimple(1, online, srvs_.Cpu(record->descriptor),

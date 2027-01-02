@@ -280,6 +280,8 @@ Result<ContentHash> SurfaceKeys::InstanceKey(uint32 combo,
     WriteVector(writer, input.instance.boundsCenter);
     WriteVector(writer, input.instance.boundsExtent);
     writer.WriteF64(input.instance.sphereRadius);
+    WriteCustomPrimitiveData(writer, CustomPrimitiveDataReadsOf(state_, state_.materials[combo]),
+                             input.instance.customPrimitiveData);
     return writer.Finish();
 }
 

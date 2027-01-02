@@ -4,11 +4,13 @@
 #include "../Material/BakeSupplyMesh.h"
 
 #include <IgnisCore/Scene/BakeSurfaceSampling.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 
 namespace rocks {
 
 struct BakeInstanceSurface;
 struct BakeScene;
+class NuggetKeyWriter;
 struct StaticMeshBuildResult;
 
 } // namespace rocks
@@ -17,6 +19,7 @@ namespace rocks::bake_extract {
 
 struct ExtractState;
 struct InstanceRecord;
+struct MaterialRecord;
 
 // 인스턴스 공간 표면 하나가 읽는 기하와 인스턴스 값이다(Docs/Design/Ignis 14.9.9절 "인스턴스 값").
 // 평가와 캐시 키가 같은 것을 쓴다.
@@ -42,6 +45,16 @@ struct InstanceSurfaceInput {
 //   const InstanceSurfaceInput input = InstanceSurfaceInputOf(state, scene, surface);
 InstanceSurfaceInput InstanceSurfaceInputOf(const ExtractState& state, const BakeScene& scene,
                                             const BakeInstanceSurface& surface) noexcept;
+
+// record의 번역이 읽는 custom primitive data의 번호다(BakeMaterialScan::customPrimitiveData).
+// 번역이 없으면(Volume) 0이다.
+uint64 CustomPrimitiveDataReadsOf(const ExtractState& state, const MaterialRecord& record) noexcept;
+
+// values에서 reads의 번호만 작은 번호부터 쓴다. 읽는 번호는 머티리얼의 요약이 정하므로 따로 쓰지
+// 않는다. reads가 0이면 아무것도 쓰지 않는다.
+void WriteCustomPrimitiveData(
+    NuggetKeyWriter& writer, uint64 reads,
+    const float (&values)[material::MaxCustomPrimitiveDataFloats]) noexcept;
 
 // 인스턴스 하나의 공급 값이다.
 bake_material::BakeSupplyInstance SupplyInstanceOf(const ExtractState& state,

@@ -70,6 +70,19 @@ void RendererGpu::MaterialPassShaders::FindTextureSlots(const shader::ShaderBind
     }
 }
 
+void RendererGpu::MaterialPassShaders::FindCollectionSlots(
+    const shader::ShaderBindingLayout* layout, uint32 stage) noexcept {
+    static_assert(sizeof(material::MaterialCollectionNames) / sizeof(StringView) ==
+                      material::MaxMaterialCollections,
+                  "every parameter collection of a material has a constant block name");
+    for (uint32 index = 0; index < material::MaxMaterialCollections; ++index) {
+        collectionSlots[index][stage] =
+            layout != nullptr ? SlotOrNone(graphics::FindConstantBufferSlot(
+                                    *layout, material::MaterialCollectionNames[index]))
+                              : NoMaterialBindingSlot;
+    }
+}
+
 Result<void> RendererGpu::AppendMaterialPagedTextureBindings(
     RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
     const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
@@ -247,16 +260,10 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     }
 
     MaterialDraw& bound = *drawMaterial.Value();
-    bound.compute = shaders.compute;
-    bound.slotMap = shaders.slotMap;
-    bound.resourceMap = shaders.resourceMap.Get();
+    BindMaterialShaders(shaders, material, bound);
     bound.passMap = shaders.passMap.Get();
-    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-    bound.constants = overrides.constants.IsNull() ? material.constants : overrides.constants;
-    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-        bound.constantSlots[stage] = shaders.constantSlots[stage];
-        bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-        bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
+    if (!overrides.constants.IsNull()) {
+        bound.constants = overrides.constants;
     }
 
     bound.textures = bindings.Value().Data();

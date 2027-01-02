@@ -122,6 +122,17 @@ void EffectComponent::OnTransformUpdated() noexcept {
     }
 }
 
+void EffectComponent::OnCustomPrimitiveDataChanged() noexcept {
+    // 행이 없으면 만들 때 지금 값을 싣는다.
+    if (!HasSystemState(SystemStateKind::Render)) {
+        return;
+    }
+
+    if (PlumeSceneBridge* bridge = SceneBridge()) {
+        bridge->MarkCustomPrimitiveDataDirty(Handle());
+    }
+}
+
 bool EffectComponent::UpdateSceneBounds(double worldDeltaSeconds, uint64 frameIndex) noexcept {
     const PlumeSystemInstance* instance = CurrentInstance();
     if (instance == nullptr) {

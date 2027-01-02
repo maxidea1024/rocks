@@ -44,6 +44,8 @@ enum class BakeContextField : uint8 {
     LocalVectorToWorld,
     WorldPositionToLocal,
     WorldVectorToLocal,
+    // Primitive — 인자 0번부터의 custom primitive data.
+    CustomPrimitiveData,
 
     // View — 격자 값.
     ViewSize,

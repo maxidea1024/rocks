@@ -1,7 +1,9 @@
+#include "../../WorldIntegration/Tests/EngineContentTestSupport.h"
 #include "../../WorldIntegration/Tests/RuntimeMaterialTestSupport.h"
 #include "../Private/TextRenderPageMaterials.h"
 #include "TextRenderBench.h"
 
+#include <Material/EngineMaterialIds.h>
 #include <TestSupport/NFailAllocator.h>
 #include <World/Materials/RenderMaterialScene.h>
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
@@ -223,15 +225,32 @@ TEST(TextRenderPageMaterial_EditorWorldsFollowValues) {
     CHECK(page.Wetness(page.Section(1)) == 0.75 && !world.SubsystemsWantEditorFrame());
 }
 
-// 머티리얼이 없거나 TextRenderSubsystem이 없으면 슬롯 0의 것을 그대로 쓴다.
-TEST(TextRenderPageMaterial_FallsBackToTheSlot) {
+// 머티리얼을 비우면 엔진의 글자 머티리얼을 부모로 페이지마다 만든다.
+TEST(TextRenderPageMaterial_UsesTheEngineMaterialByDefault) {
     PageBench page;
     REQUIRE(page.ready);
-    REQUIRE(page.bench.Do(
-        [&](TextRenderComponent& text) noexcept { CHECK(page.SetMaterial(text, AssetId{})); }));
+    REQUIRE(page.bench.Do([&](TextRenderComponent& text) noexcept {
+        CHECK(page.SetMaterial(text, AssetId{}));
+        CHECK(text.RenderMaterial(0) == SceneMaterialRef(EngineTextMaterialId));
+        CHECK(text.RenderMaterial(1).IsNull());
+    }));
     REQUIRE(page.bench.Frame());
-    CHECK(page.Section(0).IsNull() && page.Store().Count() == 0);
+    const SceneMaterialRef first = page.Section(0);
+    const SceneMaterialRef second = page.Section(1);
+    REQUIRE((first.IsRuntime() && second.IsRuntime()));
+    CHECK(first != second);
+    CHECK(page.Store().Find(first.runtime)->parent == EngineTextMaterialId);
+    CHECK(!page.PageOf(first).IsNull() && page.PageOf(first) != page.PageOf(second));
+}
 
+// 코드의 고정 id가 필수 콘텐츠 목록과 같다. 어긋나면 쿠킹한 게임에서 기본 글자가 보이지 않는다.
+TEST(TextRenderPageMaterial_EngineMaterialIsAlwaysCooked) {
+    CHECK(engine_content_test::IsRequiredEngineAsset("/Engine/Materials/M_TextOpaque",
+                                                     EngineTextMaterialId));
+}
+
+// TextRenderSubsystem이 없으면 슬롯 0의 것을 그대로 쓴다.
+TEST(TextRenderPageMaterial_FallsBackToTheSlot) {
     PageBench plain({.withSubsystem = false});
     REQUIRE(plain.ready);
     CHECK(plain.Section(1) == SceneMaterialRef(ParentAsset) && plain.Store().Count() == 0);

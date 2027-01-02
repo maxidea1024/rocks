@@ -17,7 +17,8 @@ namespace rocks::ui {
 //
 // - Material 객체(이미 읽은 머티리얼 — 갤러리 LoadBlocking)에서: textures는 referencedTextures 순
 //   UI 텍스처 id이고 수가 같아야 한다(없는 텍스처는 NoUiTexture). out은 Material 배열과 textures를
-//   빌리므로 Material lease와 textures보다 오래 쓰지 않는다.
+//   빌리므로 Material lease와 textures보다 오래 쓰지 않는다. 파라미터 컬렉션의 값은 채우지 않으므로
+//   컬렉션을 읽는 머티리얼은 대체 머티리얼로 그려진다(아래 입구를 쓴다).
 // - MaterialRenderCache 기술(Material·MaterialInstance)에서: textures는 desc.textures 칸 순 UI
 //   텍스처 id이고 수가 desc.referencedTextureCount와 같아야 한다. out은 캐시 항목과 textures를
 //   빌린다.

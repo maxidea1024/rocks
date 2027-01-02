@@ -26,6 +26,9 @@
 namespace rocks::material {
 
 inline constexpr StringView MaterialConstantsName("MaterialConstants");
+// 파라미터 컬렉션 상수 블록이다(artifact의 collections 번호 순 — MaxMaterialCollections개).
+inline constexpr StringView MaterialCollectionNames[] = {StringView("MaterialCollection0"),
+                                                         StringView("MaterialCollection1")};
 inline constexpr StringView MaterialTexturePrefix("MaterialTexture");
 inline constexpr StringView MaterialSamplerSuffix("Sampler");
 inline constexpr StringView SharedWrapSamplerName("SharedWrapSampler");

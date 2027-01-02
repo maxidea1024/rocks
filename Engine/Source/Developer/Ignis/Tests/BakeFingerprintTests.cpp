@@ -643,6 +643,37 @@ TEST(BakeFingerprint_RemovedAndInstanced) {
           floorBefore);
 }
 
+// custom primitive data는 머티리얼이 읽는 번호만 레벨 지문을 바꾼다. 라이트맵을 떼는 값은 아니다.
+TEST(BakeFingerprint_CustomPrimitiveData) {
+    constexpr uint64 MaterialNumber = 62;
+    constexpr uint8 DataIndex = 3;
+    Fixture fixture;
+    REQUIRE(fixture.ready && fixture.Build());
+    const AssetId id = TestMaterialId(MaterialNumber);
+    REQUIRE(MakePrimitiveDataMaterial(fixture, id, "/Game/Ignis/M_PrimitiveData", DataIndex));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, id));
+    ChangeChain chain(fixture);
+    REQUIRE(chain.ready);
+    const auto set = [&](CornellPart part, usize index, float value) noexcept {
+        return fixture.EditPart(part, [&](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetCustomPrimitiveDataFloat(index, value);
+        });
+    };
+    chain.Step("read value", Expect::Level,
+               [&]() noexcept { return set(CornellPart::Floor, DataIndex, NewReal); });
+    chain.Step("same value", Expect::Same,
+               [&]() noexcept { return set(CornellPart::Floor, DataIndex, NewReal); });
+    chain.Step("unread value", Expect::Same,
+               [&]() noexcept { return set(CornellPart::Floor, DataIndex + 1, NewReal); });
+    chain.Step("material without reads", Expect::Same,
+               [&]() noexcept { return set(CornellPart::Back, DataIndex, NewReal); });
+    chain.Step("read value removed", Expect::Level, [&]() noexcept {
+        return fixture.EditPart(CornellPart::Floor, [](StaticMeshComponent& mesh) noexcept {
+            mesh.ResetCustomPrimitiveData();
+        });
+    });
+}
+
 // 휘는 메시: 곡선을 정하는 값마다 항목 지문이 달라지고, 정점을 바꾸지 않는 값은 지문도 그대로다.
 TEST(BakeFingerprint_SplineMeshValues) {
     Fixture fixture;
