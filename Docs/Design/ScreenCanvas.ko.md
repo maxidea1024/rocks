@@ -1,6 +1,6 @@
 # 화면에 바로 그리기(ScreenCanvas)
 
-설계일 2027-01-02, 개정 10(SC5 리뷰 반영). SC1·SC2·SC3·SC4·SC5는 구현했다(11장). 담당은 UI 세션이다.
+설계일 2027-01-02, 개정 11(SC6 설계). SC1·SC2·SC3·SC4·SC5는 구현했다(11장). 담당은 UI 세션이다.
 
 게임 코드가 위젯을 만들지 않고 프레임마다 글자, 선, 상자, 그림을 플레이어의 화면에 바로 그리는 기능이다. 조준선, 표적 표시, 머리 위 이름, 드래그로 고르는 사각형, 시제품 HUD에 쓴다. UE의 `AHUD::DrawHUD`와 `UCanvas`에 대응한다. 글꼴 설계의 [FP5](Font/10-Stages.ko.md)가 이 문서다.
 
@@ -296,7 +296,7 @@ ScreenCanvas가 `RenderTargetPassSource`를(`ScreenCanvasTargetDraw`), UiRender�
 | SC3 | 그림을 입힌 삼각형, 섞는 방법, Prebaked 글꼴 | 네 backend의 픽셀 검사 |
 | SC4 | 눌림 영역, `ScreenHitTarget` | 입력 시험(마우스, 두 손가락, 겹침) |
 | SC5 | render target에 그리기 | 10장 시험, 견본의 두 팻말(바로 그린 것과 render target)이 같아 보임 |
-| SC6 | Sparks | 소스를 스크립트로 구현한 견본 |
+| SC6 | Sparks([12장](#12-sparks에서-쓰기sc6)) | 스크립트로 그린 견본, 서버용 schema로도 컴파일됨 |
 
 ## 10. 시험
 
@@ -315,6 +315,7 @@ ScreenCanvas가 `RenderTargetPassSource`를(`ScreenCanvasTargetDraw`), UiRender�
 
 ## 11. 개정 기록
 
+- 개정 11(2027-01-02): 12장에 SC6의 설계를 적었다. 스크립트의 기반은 컴포넌트이고, 서버에서도 컴파일되도록 UI에 의존하지 않는 Runtime 모듈에 둔다.
 - 개정 9(2027-01-02): SC5를 구현하며 맞췄다. 그린 결과가 아니라 canvas의 호출을 적어 보낼 때마다 되풀이한다. 잘못되거나 읽지 못한 그림이 있으면 요청 전체를 오류로 끝내고, 올리지 않은 글리프와 아직 없는 게임 화면을 기다린다. 지우기는 `RenderTargetScene::Clear`에 맡겨 `options`를 뺐다.
 - 개정 10(2027-01-02): SC5 리뷰를 반영했다. 묶음 안에서 바로 거절된 그리기를 묶음의 실패로 적고, 글리프는 이 그림의 것만 상한을 두어 기다린다. 글꼴 서비스나 에셋을 읽는 곳이 없는 화면도 끝낸다. 대상 에셋은 다 읽은 뒤에 부른다고 정하고, 5장의 시험 문단을 되돌렸다.
 - 개정 8(2027-01-02): 7장에 SC5의 세부를 적었다. render target의 줄에 pass를 더하는 요청을 새로 두고, 대상의 형식마다 선형 출력 파이프라인을 만든다.
@@ -325,3 +326,109 @@ ScreenCanvas가 `RenderTargetPassSource`를(`ScreenCanvasTargetDraw`), UiRender�
 - 개정 3(2027-01-02): SC2를 구현하며 맞췄다. 소스를 부르는 동안의 오류는 `WrongContext`다(`DebugTextSource`와 같다). 기본 글꼴, 에셋을 주는 값, 고르는 조건, 범위 함수의 이름, 글자 저장소의 공유 방식을 정했다.
 - 개정 2(2027-01-02): 사실 확인, 반례, 독립 설계의 세 검증을 반영했다. 눌림 영역을 `PlayerController`의 판정으로 바꿨다(SCD7). 플레이어 layer 안에 넣던 Element를 나란한 자리로 옮기고, 비우기를 그 자리에 맡겼다(SCD8). 시점은 사본으로 준다. 글자 저장소의 열쇠, 점선, 안전 영역, UE와 다른 점을 바로잡았다.
 - 개정 1(2027-01-02): 초안.
+
+## 12. Sparks에서 쓰기(SC6)
+
+스크립트는 `ScreenCanvasComponent`를 상속하고 `ReceiveDrawScreen`을 재정의한다. 그리기 함수는 물려받은 것을 부른다. UE에서 블루프린트 `HUD`가 `ReceiveDrawHUD` 안에서 `DrawText`와 `DrawRect`를 부르는 것과 같다.
+
+```text
+class TargetMarks : ScreenCanvasComponent {
+    @edit var Icon: Soft<Texture>?;
+    var Shots: int = 0;
+
+    override fn ReceiveDrawScreen(_: ScreenDrawInfo): Result<void> {
+        let at = Project(Owner.Location);
+        if (at.InFront) {
+            DrawTexture(Icon, at.Position, vec2(32.0, 32.0), ScreenImageStyle());
+            DrawText("Target", at.Position, ScreenTextStyle(CenterX: true, Shadow: true));
+        }
+
+        AddHitArea("Fire", vec2(20.0, 20.0), vec2(120.0, 40.0), ScreenHitOptions());
+    }
+
+    override fn ReceiveHitArea(hit: ScreenAreaHit): Result<void> {
+        if (hit.Kind == ScreenHitEventKind.Released && hit.Inside && !hit.Cancelled) { Shots += 1; }
+    }
+}
+```
+
+### 12.1 모듈
+
+플러그인에 모듈을 하나 더 둔다.
+
+| 모듈 | 종류 | 담는 것 |
+|---|---|---|
+| `ScreenCanvasBase` | Runtime | `ScreenCanvasComponent`, 스크립트에 보이는 값과 enum, 그리는 쪽의 인터페이스 `ScreenCanvasPainter`, World의 목록 `ScreenCanvasComponentList` |
+| `ScreenCanvas` | ClientOnly | 지금의 것. `ScreenCanvasPainter`를 `ScreenCanvas`로 구현하고 목록의 컴포넌트를 소스로 건다 |
+
+기반 클래스를 ClientOnly 모듈에 두면 Server 타깃의 스크립트 schema에 그 타입이 없어, 상속한 스크립트가 서버용으로 컴파일되지 않는다. 컴포넌트는 서버에도 있고 거기서는 `ReceiveDrawScreen`이 불리지 않는다. `ScreenCanvasBase`는 UI 모듈에 의존하지 않는다.
+
+- 이 컴포넌트를 쓰는 게임은 플러그인을 서버 타깃에도 켠다. 타입이 한쪽에만 있으면 레벨과 복제가 어긋난다.
+- 쿠킹하는 Commandlet과 에디터(RocksStrata)의 플러그인 목록에도 더한다. 그 타입을 모르면 컴포넌트를 둔 레벨과 prefab을 읽지 못한다.
+- 컴포넌트는 `Component`에서 바로 파생한다. 직접 놓는 것이 아니므로 `Abstract`다. C++ 코드는 지금처럼 `ScreenCanvasSource`를 쓴다. C++에서 이 컴포넌트를 상속해 그리는 것은 지원하지 않는다. 재정의했는지를 스크립트의 것만 알 수 있다.
+
+`ScreenPoint`, `ScreenRay`, `ScreenHitOptions`, `ScreenHitEventKind`는 `ScreenCanvasBase`로 옮겨 리플렉션하고 C++와 스크립트가 함께 쓴다. 나머지 C++ 옵션은 UiCore의 타입을 담으므로 스크립트용 값을 따로 둔다.
+
+### 12.2 부르는 차례
+
+- 컴포넌트는 활성이 되면(`OnEnable`) `ScreenCanvasComponentList`에 들고 비활성이 되면 빠진다. 목록은 핸들만 갖는다.
+- `ScreenCanvasSubsystem`은 플레이어의 화면을 그리기 전에 목록을 자기 소스와 맞춘다. 소스가 비었는지 보는 것보다 먼저 한다. 컴포넌트마다 자기가 소유한 어댑터를 소스로 건다. 어댑터는 컴포넌트의 핸들만 쥐고, 부를 때마다 살아 있고 활성이며 시작했는지(`Playing`)를 다시 본다. 그래서 `on Start`보다 먼저 그리지 않고, 다음 맞추기 전에 온 눌림 사건도 없어진 객체를 부르지 않는다.
+- 스크립트가 그리는 도중에 낸 `SetEnabled`와 `RequestDestroy`는 `ReceiveDrawScreen`이 끝난 직후에 적용된다. 아직 다른 소스를 그리는 중이지만 바뀌는 것은 컴포넌트 목록뿐이고, 소스는 다음 맞추기에서 바뀐다. 분할 화면이면 다음 플레이어의 화면부터 보인다.
+- 컴포넌트의 `priority`가 C++ 소스의 `priority`와 같은 차례에 든다. 바꾸면 다음 맞추기에서 자리만 옮긴다. 누르고 있던 영역은 그대로다.
+- 플레이어마다 한 번 부른다. `ScreenDrawInfo`는 화면 크기, UI 배율, 플레이어의 번호, 카메라 자리, 그 플레이어의 `PlayerController`(`Controller`)와 조종하는 Pawn(`PlayerPawn`)이다. 자기 플레이어에게만 그리려면 `info.PlayerPawn`을 `Owner`와 견준다. UE의 HUD는 플레이어마다 하나라 이 비교가 없다.
+- 일시 정지 중에도 부른다. 편집 World에서는 부르지 않는다.
+- 재정의하지 않은 컴포넌트는 부르지 않는다.
+- 재정의가 실패하면(`Result`의 실패나 스크립트의 중단) 그때까지 그린 것은 남기고 컴포넌트마다 Warning을 한 번 남긴다. C++ 기본 구현은 `DependencyFailed`를 돌려준다. 중단한 재정의는 기본 구현으로 떨어지므로, 성공을 돌려주면 중단을 알 수 없다.
+- 중단이 짧은 사이에 세 번 쌓이면 스크립트 런타임이 그 컴포넌트를 격리한다. `Tick`과 다른 이벤트도 멈춘다. 분할 화면은 한 프레임에 여러 번 센다. 계속할 수 있는 잘못은 `Error`를 돌려준다.
+- 눌림 영역의 사건은 `ReceiveHitArea`로 온다. 꺼졌거나 파괴를 기다리는 컴포넌트에는 보내지 않는다. 그래서 누른 채 꺼지면 놓음을 받지 못한다. 누름을 기억하는 스크립트는 `on Disable`에서 지운다.
+
+### 12.3 함수
+
+자리와 크기는 픽셀이고 사각형은 왼쪽 위와 크기로 준다. 스크립트에 `Box2`가 없다.
+
+| 함수 | C++ |
+|---|---|
+| `DrawText(text, position, style: ScreenTextStyle)` | `DrawText` |
+| `MeasureText(text, style): vec2` | `MeasureText` |
+| `DrawLine(from, to, color, thickness)` | `DrawLine` |
+| `DrawDashedLine(from, to, color, dashLength, thickness)` | `DrawDashedLine` |
+| `DrawPolyline(points: Array<vec2>, color, thickness)` | `DrawPolyline` |
+| `FillRect(position, size, color)` | `FillRect` |
+| `DrawBox(position, size, color, thickness, dashLength)` | `DrawBox` |
+| `FillPolygon(center, radius: vec2, sides, color)` | `FillPolygon` |
+| `FillTriangles(points: Array<ScreenTrianglePoint>, blend: ScreenBlend)` | `FillTriangles` |
+| `DrawTexture(texture: Soft<Texture>?, position, size, style: ScreenImageStyle)` | `DrawTexture` |
+| `DrawMaterial(material: Soft<MaterialBase>?, position, size, style)` | `DrawMaterial` |
+| `DrawTriangles(texture: Soft<Texture>?, points, blend)` | `DrawTriangles` |
+| `DrawMaterialTriangles(material: Soft<MaterialBase>?, points)` | `DrawMaterialTriangles` |
+| `Preload(texture: Soft<Texture>?): bool`, `PreloadMaterial(material): bool` | `Preload` |
+| `Project(location): ScreenPoint` | `Project` |
+| `Deproject(pixel): Result<ScreenRay>` | `Deproject` |
+| `SelectActors(from, to, type: Class<Actor>?, fullyEnclosed, collidingOnly): Array<Actor>` | `SelectActorsInRectangle` |
+| `AddHitArea(name, position, size, options: ScreenHitOptions)` | `AddHitArea` |
+| `PushClip(position, size)`, `PushTransform(offset, rotation, scale)`, `Pop()` | `Clip`, `Transform` |
+
+- 모든 인자를 적는다. 리플렉션한 함수에는 기본 인자와 오버로드가 없다.
+- 에셋은 `Soft<T>?`로 받는다. 스크립트 런타임은 리플렉션 함수가 에셋을 객체 참조로 받는 것을 거절한다. canvas도 에셋의 번호만 쓰고 스스로 읽는다. 그래서 처음 몇 프레임은 보이지 않을 수 있다(C++와 같다). `Soft`는 타입을 바꾸어 넘길 수 없으므로 render target 에셋을 그릴 필드도 `Soft<Texture>?`로 선언한다.
+- `Texture`에는 2D 텍스처와 render target 에셋을 줄 수 있다. 다른 종류(큐브 등)는 잘못된 값이다. 에셋이 null이면 아무것도 그리지 않는다(UE와 같다). 에셋 안의 객체를 가리키는 참조는 잘못된 값이다.
+- `PushClip`과 `PushTransform`은 마지막 것부터 `Pop`으로 끝낸다. `ReceiveDrawScreen`이 끝날 때 남은 것은 대신 끝내고 Warning을 한 번 남긴다. 빈 `Pop`도 Warning 한 번이다. 이렇게 해야 한 컴포넌트의 자르기가 다음 소스로 새지 않는다.
+- 모두 자기 `ReceiveDrawScreen` 안에서만 듣는다. 그리는 쪽은 컴포넌트마다 걸므로, 한 컴포넌트가 그리는 중에 다른 컴포넌트의 함수를 부르는 것도 밖이다. 밖에서 부르면 아무것도 하지 않고 컴포넌트마다 Warning을 한 번 남긴다. 값을 주는 함수는 0이나 빈 값, `Deproject`는 `WrongContext`다. 예외가 하나 있다. 그리는 도중에 자기를 끄거나 파괴하면 `on Disable`이 그리기가 끝나기 직전에 불리므로, 거기서 그린 것도 그 프레임에 나온다.
+- 잘못된 값의 처리는 C++와 같다(5장).
+
+`ScreenTextStyle`은 글꼴 에셋, typeface, 크기, 배율, 자간, 색, 가운데 맞춤 둘, 그림자, 외곽선, 줄바꿈 폭이다. `ScreenImageStyle`은 UV의 시작과 끝, 색, 회전, 축, 섞는 방법이다. 적지 않은 필드는 C++의 기본값이다. 색 필드의 스크립트 이름은 `Tint`다(`Color`는 Sparks의 타입 이름이다).
+
+### 12.4 뒤로 미룬 것(SC6b)
+
+`RenderTarget`과 `DynamicMaterial`은 Sparks의 유지 자원이라 리플렉션 함수의 인자가 될 수 없고, 플러그인이 그런 함수를 등록하는 자리가 아직 없다. 그 자리는 Sparks 세션이 만든다. 생기면 다음을 더한다.
+
+- 두 타입으로 그리기: `DrawRenderTarget`, `DrawDynamicMaterial`.
+- canvas로 render target에 그리기(7장). UE의 `UCanvasRenderTarget2D::ReceiveUpdate`에 대응한다.
+
+### 12.5 시험
+
+- 컴포넌트: 재정의를 부름, 재정의하지 않으면 부르지 않음, 시작하기 전, 꺼짐, 주인 Actor가 꺼짐, 파괴, 그리는 도중에 자기를 끄거나 파괴하거나 새 컴포넌트를 더함, `priority`로 C++ 소스와 섞인 차례, 플레이어 둘의 `info`.
+- 함수마다 C++로 그린 것과 같은 기록. null 에셋, 잘못된 종류의 텍스처, 남은 `PushClip`, 빈 `Pop`, 밖에서 부름.
+- 사건: 누름과 놓음, 꺼진 컴포넌트, 사건 안에서 자기를 파괴.
+- 프로그램을 다시 읽은(reload) 뒤에도 그림과 사건이 이어짐. 중단한 재정의의 남은 자르기가 다음 소스로 새지 않음.
+- 화면 없이(전용 서버처럼 `ScreenCanvas` 모듈 없이) 컴포넌트가 생기고 없어짐.
+- 스크립트: 모든 함수를 부르는 예제를 컴파일해 실제 Engine에 링크한다. 컴파일만으로는 런타임이 거절하는 인자가 드러나지 않는다. 같은 예제를 `ScreenCanvas` 모듈의 schema가 없는 구성(서버)으로도 컴파일한다.

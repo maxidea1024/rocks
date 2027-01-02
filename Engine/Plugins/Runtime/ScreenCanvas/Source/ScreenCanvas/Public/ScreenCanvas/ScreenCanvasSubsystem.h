@@ -15,6 +15,7 @@ namespace rocks {
 
 class AssetManager;
 class ScreenCanvas;
+class ScreenCanvasComponentSource;
 class ScreenCanvasHits;
 class ScreenCanvasSource;
 class ScreenHitList;
@@ -108,6 +109,12 @@ private:
     Result<SharedPtr<ui::Element>>
     DrawPlayerScreen(const ui::ScreenDrawContext& context) noexcept override;
     void HidePlayerScreen(ObjectHandle player) noexcept override;
+    // 켜진 ScreenCanvasComponent와 그것을 부르는 소스를 맞춘다(Docs/Design/ScreenCanvas 12.2절).
+    // 스크립트를 부르지 않는다. 오류: OutOfMemory.
+    Result<void> SyncComponents() noexcept;
+    Result<void> AddComponentSource(ObjectHandle component) noexcept;
+    // 누르고 있는 영역을 그대로 두고 차례만 옮긴다.
+    void MoveSource(const ScreenCanvasSource& source, int32 priority) noexcept;
     Result<PlayerScreen*> EnsureScreen(const ui::ScreenDrawContext& context) noexcept;
 
     Result<uint64> DrawRecorded(const RenderTargetRef& target, Painter painter, void* context,
@@ -120,6 +127,8 @@ private:
     World* world_ = nullptr;
     AssetManager* assets_ = nullptr;
     Array<SourceEntry> sources_;
+    // ScreenCanvasComponentList와 같은 차례다. sources_에도 든다.
+    Array<UniquePtr<ScreenCanvasComponentSource>> components_;
     Array<UniquePtr<PlayerScreen>> screens_;
     // Initialize부터 Deinitialize까지 있다.
     UniquePtr<ScreenCanvasHits> hits_;

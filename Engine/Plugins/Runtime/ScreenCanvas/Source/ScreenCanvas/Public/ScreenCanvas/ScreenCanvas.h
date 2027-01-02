@@ -10,13 +10,13 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <ScreenCanvas/ScreenCanvasScope.h>
-#include <ScreenCanvas/ScreenHitOptions.h>
 #include <ScreenCanvas/ScreenImageOptions.h>
-#include <ScreenCanvas/ScreenPoint.h>
-#include <ScreenCanvas/ScreenRay.h>
 #include <ScreenCanvas/ScreenSelectOptions.h>
 #include <ScreenCanvas/ScreenTextOptions.h>
 #include <ScreenCanvas/ScreenVertex.h>
+#include <ScreenCanvasBase/ScreenHitOptions.h>
+#include <ScreenCanvasBase/ScreenPoint.h>
+#include <ScreenCanvasBase/ScreenRay.h>
 #include <UiCore/Brush.h>
 #include <UiCore/GlyphResolver.h>
 #include <UiCore/PaintMesh.h>
@@ -194,8 +194,15 @@ public:
     ErrorCode FirstError() const noexcept;
 
 private:
+    friend class ScreenCanvasComponentPainter;
     friend class ScreenCanvasDrawing;
     friend class ScreenCanvasScope;
+
+    // Clip과 Transform의 범위를 시작하고, Restore로 되돌릴 상태를 준다. 나중에 시작한 것부터
+    // 되돌린다.
+    ScreenCanvasState BeginClip(const Box2<float>& rect) noexcept;
+    ScreenCanvasState BeginTransform(const ui::AffineTransform2D& transform) noexcept;
+    void Restore(const ScreenCanvasState& state) noexcept;
 
     // 더 그릴 수 있는지다(잘라내지 못한 범위나 상한을 넘은 뒤에는 거짓).
     bool CanDraw() noexcept;

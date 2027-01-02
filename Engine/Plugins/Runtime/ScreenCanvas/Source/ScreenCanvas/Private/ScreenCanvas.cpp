@@ -30,18 +30,7 @@ bool IsRect(const Box2<float>& rect) noexcept {
 } // namespace
 
 ScreenCanvasScope::~ScreenCanvasScope() noexcept {
-    canvas_.transform_ = previous_;
-    canvas_.clip_ = previousClip_;
-    if (clipped_) {
-        canvas_.target_.list.PopClip();
-        if (ScreenCanvasDrawing* const recording = canvas_.Recording()) {
-            canvas_.Note(recording->PopClip());
-        }
-    }
-
-    if (hides_) {
-        --canvas_.hidden_;
-    }
+    canvas_.Restore(previous_);
 }
 
 ScreenCanvas::ScreenCanvas(const ScreenCanvasTarget& target) noexcept : target_(target) {
@@ -634,8 +623,10 @@ void ScreenCanvas::AddHitArea(StringView name, const Box2<float>& rect,
     Note(target_.hits->Add(name, PlaceOf(rect), clip_, options));
 }
 
-ScreenCanvasScope ScreenCanvas::Clip(const Box2<float>& rect) noexcept {
-    const uint32 previous = clip_;
+ScreenCanvasState ScreenCanvas::BeginClip(const Box2<float>& rect) noexcept {
+    ScreenCanvasState previous;
+    previous.transform = transform_;
+    previous.clip = clip_;
     Result<void> pushed = IsRect(rect) ? target_.list.PushClip(PlaceOf(rect))
                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
     const bool clipped = pushed.IsOk();
@@ -654,13 +645,38 @@ ScreenCanvasScope ScreenCanvas::Clip(const Box2<float>& rect) noexcept {
     // 자르지 못하면 범위 밖으로 넘치게 그리지 않고 그 범위를 그리지 않는다.
     Note(pushed);
     hidden_ += pushed ? 0 : 1;
-    return ScreenCanvasScope(*this, transform_, previous, clipped, !pushed);
+    previous.clipped = clipped;
+    previous.hides = !pushed;
+    return previous;
+}
+
+ScreenCanvasState ScreenCanvas::BeginTransform(const ui::AffineTransform2D& transform) noexcept {
+    ScreenCanvasState previous;
+    previous.transform = transform_;
+    previous.clip = clip_;
+    transform_ = transform_.Compose(transform);
+    return previous;
+}
+
+void ScreenCanvas::Restore(const ScreenCanvasState& state) noexcept {
+    transform_ = state.transform;
+    clip_ = state.clip;
+    if (state.clipped) {
+        target_.list.PopClip();
+        if (ScreenCanvasDrawing* const recording = Recording()) {
+            Note(recording->PopClip());
+        }
+    }
+
+    hidden_ -= state.hides ? 1 : 0;
+}
+
+ScreenCanvasScope ScreenCanvas::Clip(const Box2<float>& rect) noexcept {
+    return ScreenCanvasScope(*this, BeginClip(rect));
 }
 
 ScreenCanvasScope ScreenCanvas::Transform(const ui::AffineTransform2D& transform) noexcept {
-    const ui::AffineTransform2D previous = transform_;
-    transform_ = transform_.Compose(transform);
-    return ScreenCanvasScope(*this, previous, clip_, false, false);
+    return ScreenCanvasScope(*this, BeginTransform(transform));
 }
 
 } // namespace rocks
