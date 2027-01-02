@@ -34,14 +34,14 @@ bool MayReach(const SkyRecord& sky, const SkySkippedPrimitive& primitive) noexce
 } // namespace extract_sky_targets
 
 bool IsSkyCaptureTarget(const ExtractState& state, const MeshComponent& component,
-                        uint32 subIndex) noexcept {
+                        uint32 element) noexcept {
     if (!state.CapturesSky() || !component.visibleInSkyCapture) {
         return false;
     }
 
     // 옮긴 꼭짓점이 모두 안이면 상자도 안이다.
     const MeshBuildBounds& bounds = state.meshes[component.mesh].lods[0].bounds;
-    const Mat4d& world = InstanceWorld(component, subIndex);
+    const Mat4d& world = InstanceWorld(component, element);
     for (uint32 corner = 0; corner < 8; ++corner) {
         const Vec3d local((corner & 1) != 0 ? bounds.boxMax.x : bounds.boxMin.x,
                           (corner & 2) != 0 ? bounds.boxMax.y : bounds.boxMin.y,

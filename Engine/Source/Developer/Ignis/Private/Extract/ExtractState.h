@@ -144,15 +144,18 @@ struct MeshComponent {
     Array<Mat4d> instanceWorlds;
 };
 
-// 인스턴스 subIndex의 world 행렬이다(ISM은 그 인스턴스의 행렬, 아니면 컴포넌트 행렬).
-inline const Mat4d& InstanceWorld(const MeshComponent& component, uint32 subIndex) noexcept {
-    return component.instanced ? component.instanceWorlds[subIndex] : component.world;
+// instanceWorlds의 element번째 world 행렬이다(ISM이 아니면 컴포넌트 행렬).
+inline const Mat4d& InstanceWorld(const MeshComponent& component, uint32 element) noexcept {
+    return component.instanced ? component.instanceWorlds[element] : component.world;
 }
 
 // 인스턴스 하나다(정렬 전 — 할당 판정이 끝난 값).
 struct InstanceRecord {
     LightBakeKey key;
+    // 저장되는 번호다(BakeInstance::subIndex). 정체와 순서, 난수에 쓴다.
     uint32 subIndex = 0;
+    // MeshComponent::instanceWorlds의 자리다. 추출이 끝나면 없어지는 번호라 결과에 쓰지 않는다.
+    uint32 element = 0;
     // ExtractState::meshComponents 번호와 LOD다.
     uint32 component = 0;
     uint32 lod = 0;

@@ -220,8 +220,8 @@ Result<void> AddAssemblyDiagnostics(ExtractState& state) noexcept {
 
 // 하늘 capture가 찍는 인스턴스의 플래그다(아니면 0). 하늘은 LOD 0만 찍는다.
 uint32 SkyCaptureFlag(const ExtractState& state, const MeshComponent& component,
-                      uint32 subIndex) noexcept {
-    return IsSkyCaptureTarget(state, component, subIndex)
+                      uint32 element) noexcept {
+    return IsSkyCaptureTarget(state, component, element)
                ? BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)
                : 0u;
 }
@@ -242,6 +242,7 @@ Result<void> DecideSkyOnly(ExtractState& state, uint32 componentNumber) noexcept
         InstanceRecord record;
         record.key = component.key;
         record.subIndex = instance;
+        record.element = instance;
         record.component = componentNumber;
         record.flags = base | sky;
         if (InstanceWorld(component, instance).Determinant() < 0.0) {
@@ -269,6 +270,7 @@ Result<void> DecideInstanced(ExtractState& state, uint32 componentNumber) noexce
         InstanceRecord record;
         record.key = component.key;
         record.subIndex = instance;
+        record.element = instance;
         record.component = componentNumber;
         record.lod = 0;
         record.flags =

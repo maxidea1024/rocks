@@ -613,6 +613,23 @@ TEST(BakeMaterialExtract_ContextRules) {
     CHECK(rule("SceneDepthAt").status == BakeMaterialStatus::Unsupported);
     CHECK(rule("HairUv").status == BakeMaterialStatus::Exact && !rule("HairUv").instance);
     CHECK(rule("PreSkinnedPosition").instance);
+    // 인스턴스끼리도 다른 값이다(14.8.11절). 메시와 컴포넌트에서 정해지는 값은 아니다.
+    const StringView different[] = {
+        "WorldPosition",     "VertexNormal",    "TangentToWorld", "UnMirrored",
+        "ObjectPosition",    "ActorPosition",   "ObjectBounds",   "ObjectRadius",
+        "ObjectOrientation", "InstanceToWorld", "WorldToLocal",   "TransformLocalVectorToWorld",
+        "PerInstanceRandom"};
+    for (const StringView name : different) {
+        CHECK(rule(name).dependsOnTransform);
+    }
+
+    const StringView same[] = {"TexCoord",      "LightmapUvs",          "VertexColor",
+                               "LocalPosition", "ObjectLocalBoundsMin", "CustomPrimitiveData1",
+                               "PixelPosition", "CameraVector",         "Time"};
+    for (const StringView name : same) {
+        CHECK(!rule(name).dependsOnTransform);
+    }
+
     CHECK(bake_material::ContextRule(static_cast<uint32>(values.Size())).status ==
           BakeMaterialStatus::Contract);
     CHECK(bake_material::TexCoordContextIndex() == ContextIndex("TexCoord"));
