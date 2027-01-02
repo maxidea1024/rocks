@@ -1601,7 +1601,8 @@
   3. 여러 번 바뀐 광원의 맵에는 정적 층이 없다.
   4. 막는 물체의 HZB는 Polyte만 채운다. 보통 메시만 그리는 시험은 직접 채운다.
   5. page가 올라오는 동안, WPO처럼 제자리에서 변하는 물체는 성기게 그려도 페이지에 적지 않는다.
-- **알려진 실패:** "the clusters take the rasters that the settings choose" 다섯 줄은 엔진의 결함이다. 작은 cluster도 모두 하드웨어로 간다. 그림은 맞다. 고침은 커밋 9dd913dcc9이고 다음 렌더 묶음에서 들어간다([12.5절](../Design/VirtualShadows/12-SoftwareRaster.ko.md)).
+- **엔진의 결함이었던 것:** "the clusters take the rasters that the settings choose" 다섯 줄. `PolyteClusterCullCompute`가 그림자 창을 낼 때 늘 하드웨어를 골라, 작은 cluster도 모두 하드웨어로 갔다. 메인 화면과 같은 한계로 고르게 고쳤다([12.5절](../Design/VirtualShadows/12-SoftwareRaster.ko.md)).
+- **결함이 아니었던 것:** voxel cluster 안쪽의 드문 구멍. 성긴 단계에서 칸을 솎아 생긴다. 시험은 이제 그 광선을 꼭 막는 cluster가 있을 때만 실패로 본다.
 - **찾는 법:** `--self-test-scenes=VIRTUALSHADOW,POLYTE`로 이 검사만 돌린다. 장면만 고르면 이 검사는 돌지 않는다.
 
 ### 7.113 D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다
