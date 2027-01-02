@@ -1,5 +1,7 @@
 #pragma once
 
+#include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/AssetVersionWatch.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
@@ -16,7 +18,6 @@
 
 namespace rocks {
 
-class AssetManager;
 class NamePool;
 class PlumeParameterCollection;
 struct PlumeSystemRuntimeData;
@@ -102,10 +103,18 @@ private:
                                                             const PlumeParameterCollection& asset,
                                                             NamePool& names) noexcept;
     AssetManager* Manager() const noexcept;
+    // asset의 상주 lease를 쥐고(처음 부를 때 얻는다) 대표 객체 handle을 준다. 오류: 상주하지 않음
+    // (AcquireResidentLease — Error 로그), 할당 실패.
+    Result<ObjectHandle> HoldAsset(AssetManager& manager, AssetId asset, const char* what) noexcept;
 
     struct Held {
         AssetId asset{};
         RootRef<PlumeCollectionValues> values;
+    };
+    struct HeldAsset {
+        AssetId asset{};
+        AssetLease lease;
+        AssetVersionWatch watch;
     };
     struct CachedLayout {
         AssetId asset{};
@@ -119,6 +128,7 @@ private:
     Array<Held> instanceValues_;
     Array<WeakObjectRef<PlumeCollectionValues>> created_;
     Array<CachedLayout> layouts_;
+    Array<HeldAsset> assets_;
 };
 
 } // namespace rocks

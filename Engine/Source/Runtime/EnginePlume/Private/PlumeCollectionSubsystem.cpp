@@ -42,18 +42,12 @@ struct BorrowedInstance {
     const PlumeParameterCollectionInstance* value = nullptr;
 };
 
-// asset의 대표 객체를 T로 빌린다. 실리지 않음·class 다름은 그 오류와 Error 로그다.
+// asset의 대표 객체(found)를 T로 빌린다. class 다름은 그 오류와 Error 로그다.
 template <class T, class Out>
 Result<void> BorrowAsset(AssetManager& manager, const ObjectAccessContext& access, AssetId asset,
-                         const char* what, ObjectHandle& handle, Out& out) noexcept {
-    auto found = manager.FindLoadedObject(asset, StringView());
-    if (!found) {
-        Log::Error(LogEnginePlume, "Plume {What} {Asset} is not loaded in the World ({Error})",
-                   what, asset, ErrorCodeName(found.Error()));
-        return Result<void>::Failure(found.Error());
-    }
-
-    auto borrowed = manager.Registry().Resolve<T>(access, found.Value());
+                         ObjectHandle found, const char* what, ObjectHandle& handle,
+                         Out& out) noexcept {
+    auto borrowed = manager.Registry().Resolve<T>(access, found);
     if (!borrowed) {
         Log::Error(LogEnginePlume, "Plume {What} {Asset} could not be opened ({Error})", what,
                    asset, ErrorCodeName(borrowed.Error()));
@@ -67,7 +61,7 @@ Result<void> BorrowAsset(AssetManager& manager, const ObjectAccessContext& acces
         return Result<void>::Failure(value.Error());
     }
 
-    handle = found.Value();
+    handle = found;
     out.value = value.Value();
     out.borrow = Move(borrowed.Value());
     return Result<void>::Success();
@@ -77,7 +71,7 @@ Result<void> BorrowAsset(AssetManager& manager, const ObjectAccessContext& acces
 
 PlumeCollectionSubsystem::PlumeCollectionSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), worldValues_(allocator), instanceValues_(allocator),
-      created_(allocator), layouts_(allocator) {
+      created_(allocator), layouts_(allocator), assets_(allocator) {
 }
 
 PlumeCollectionSubsystem::~PlumeCollectionSubsystem() = default;
@@ -110,6 +104,7 @@ void PlumeCollectionSubsystem::Deinitialize(World&) noexcept {
     instanceValues_.Clear();
     created_.Clear();
     layouts_.Clear();
+    assets_.Clear();
     world_ = nullptr;
 }
 
@@ -149,6 +144,36 @@ PlumeCollectionSubsystem::LayoutOf(AssetId collection, ObjectHandle object,
     return made;
 }
 
+Result<ObjectHandle> PlumeCollectionSubsystem::HoldAsset(AssetManager& manager, AssetId asset,
+                                                         const char* what) noexcept {
+    using Held = Result<ObjectHandle>;
+    for (const HeldAsset& held : assets_) {
+        if (held.asset == asset) {
+            return Held::Success(held.lease.Object());
+        }
+    }
+
+    // 값과 포트 실행 객체가 자산 객체에서 왔으므로 World가 끝날 때까지 상주를 쥔다(12.12.4절 —
+    // 시스템이 모두 내려가도 World 값은 산다). 새 판은 watch가 본다(12.12.8절).
+    auto lease = manager.AcquireResidentLease(asset);
+    if (!lease) {
+        Log::Error(LogEnginePlume, "Plume {What} {Asset} is not loaded in the World ({Error})",
+                   what, asset, ErrorCodeName(lease.Error()));
+        return Held::Failure(lease.Error());
+    }
+
+    HeldAsset held;
+    held.asset = asset;
+    held.watch.Note(manager, asset);
+    held.lease = Move(lease.Value());
+    const ObjectHandle object = held.lease.Object();
+    if (auto pushed = assets_.TryPushBack(Move(held)); !pushed) {
+        return Held::Failure(pushed.Error());
+    }
+
+    return Held::Success(object);
+}
+
 Result<AssetId> PlumeCollectionSubsystem::InstanceCollection(AssetId instance) noexcept {
     using Found = Result<AssetId>;
     AssetManager* manager = Manager();
@@ -161,10 +186,16 @@ Result<AssetId> PlumeCollectionSubsystem::InstanceCollection(AssetId instance) n
 
     ObjectRegistry& registry = manager->Registry();
     const ObjectAccessContext access = registry.OwnerAccess();
+    auto instanceObject = HoldAsset(*manager, instance, "parameter collection instance");
+    if (!instanceObject) {
+        return Found::Failure(instanceObject.Error());
+    }
+
     ObjectHandle handle;
     BorrowedInstance borrowed;
     if (auto opened = BorrowAsset<PlumeParameterCollectionInstance>(
-            *manager, access, instance, "parameter collection instance", handle, borrowed);
+            *manager, access, instance, instanceObject.Value(), "parameter collection instance",
+            handle, borrowed);
         !opened) {
         return Found::Failure(opened.Error());
     }
@@ -208,11 +239,27 @@ Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(Asse
     }
 
     const ObjectAccessContext access = registry.OwnerAccess();
+    auto collectionObject = HoldAsset(*manager, collection, "parameter collection");
+    if (!collectionObject) {
+        return Made::Failure(collectionObject.Error());
+    }
+
+    ObjectHandle seedObject;
+    if (!seed.IsNull()) {
+        auto held = HoldAsset(*manager, seed, "parameter collection instance");
+        if (!held) {
+            return Made::Failure(held.Error());
+        }
+
+        seedObject = held.Value();
+    }
+
     SharedPtr<PlumeCollectionStore> store;
     {
         BorrowedCollection asset;
         if (auto opened = BorrowAsset<PlumeParameterCollection>(
-                *manager, access, collection, "parameter collection", asset.handle, asset);
+                *manager, access, collection, collectionObject.Value(), "parameter collection",
+                asset.handle, asset);
             !opened) {
             return Made::Failure(opened.Error());
         }
@@ -234,7 +281,8 @@ Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(Asse
         if (!seed.IsNull()) {
             ObjectHandle seedHandle;
             if (auto opened = BorrowAsset<PlumeParameterCollectionInstance>(
-                    *manager, access, seed, "parameter collection instance", seedHandle, instance);
+                    *manager, access, seed, seedObject, "parameter collection instance", seedHandle,
+                    instance);
                 !opened) {
                 return Made::Failure(opened.Error());
             }
