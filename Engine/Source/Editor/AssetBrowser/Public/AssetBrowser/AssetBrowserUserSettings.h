@@ -36,6 +36,12 @@ struct AssetBrowserUserSettings {
 
     ROCKS_PROPERTY(UserConfig) AssetBrowserViewMode viewMode = AssetBrowserViewMode::Tiles;
     ROCKS_PROPERTY(UserConfig) AssetThumbnailSize thumbnailSize = AssetThumbnailSize::Medium;
+
+    // 왼쪽 소스 패널을 보이는지와 폭(px)이다(UE bSourcesExpanded·PathViewBoxWidth 230).
+    ROCKS_PROPERTY(UserConfig) bool showSources = true;
+    ROCKS_PROPERTY(UserConfig) float sourcesWidth = 230.0f;
+    // 소스 패널의 프로젝트 영역을 펼쳤는지다.
+    ROCKS_PROPERTY(UserConfig) bool expandProject = true;
 };
 
 } // namespace rocks::editor

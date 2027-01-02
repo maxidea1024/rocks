@@ -134,6 +134,8 @@ TEST(AssetBrowserPreferences_Detached) {
     AssetBrowserPreferences preferences;
     CHECK(preferences.Values().viewMode == AssetBrowserViewMode::Tiles);
     CHECK(preferences.Values().thumbnailSize == AssetThumbnailSize::Medium);
+    CHECK(preferences.Values().showSources && preferences.Values().expandProject);
+    CHECK(preferences.Values().sourcesWidth == 230.0f);
     REQUIRE(preferences.SetViewMode(AssetBrowserViewMode::List));
     REQUIRE(preferences.SetThumbnailSize(AssetThumbnailSize::Tiny));
     CHECK(preferences.Values().viewMode == AssetBrowserViewMode::List);
@@ -168,8 +170,17 @@ TEST(AssetBrowserPreferences_SavesToTheUserLayer) {
     CHECK(saved.View().Contains("\"Huge\""));
     CHECK(saved.View().Contains("\"List\""));
 
+    // 소스 패널의 보이기, 폭, 펼침이다. 쓸 수 없는 폭은 저장하지 않는다.
+    REQUIRE(preferences.SetShowSources(false));
+    REQUIRE(preferences.SetSourcesWidth(312.5f));
+    REQUIRE(preferences.SetExpandProject(false));
+    CHECK(preferences.SetSourcesWidth(0.0f).Error() == ErrorCode::InvalidArgument);
+    const auto& stored = fixture.config->Get<AssetBrowserUserSettings>();
+    CHECK(!stored.showSources && stored.sourcesWidth == 312.5f && !stored.expandProject);
+
     preferences.Detach();
     CHECK(preferences.Values().thumbnailSize == AssetThumbnailSize::Huge);
+    CHECK(preferences.Values().sourcesWidth == 312.5f);
 }
 
 // 단계마다 커지고 양 끝에서 멈춘다. 가장 작은 단계만 이름 자리가 없다.

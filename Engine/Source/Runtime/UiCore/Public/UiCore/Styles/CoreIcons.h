@@ -110,6 +110,12 @@ inline constexpr VectorImageKey Console = VectorImageKey::FromPath("Common/Conso
 // "AssetEditor.SaveAsset"·"PlayWorld.PlayInViewport"·"LevelEditor.GameSettings" — 주 툴바
 // Save·Play·Settings, Docs/Design/RocksStrata 20.11절 STD166).
 inline constexpr VectorImageKey Save = VectorImageKey::FromPath("Common/Save");
+// 모두 저장과 지나온 자리로 가기다(UE "MainFrame.SaveAll"·"Icons.CircleArrowLeft"·
+// "Icons.CircleArrowRight" — Asset Browser 도구 막대, Rocks가 그린 SVG).
+inline constexpr VectorImageKey SaveAll = VectorImageKey::FromPath("Common/SaveAll");
+inline constexpr VectorImageKey CircleArrowLeft = VectorImageKey::FromPath("Common/CircleArrowLeft");
+inline constexpr VectorImageKey CircleArrowRight =
+    VectorImageKey::FromPath("Common/CircleArrowRight");
 // 고치기와 다시 읽기다(UE "Icons.Edit"·"Icons.Refresh").
 inline constexpr VectorImageKey Edit = VectorImageKey::FromPath("Common/Edit");
 inline constexpr VectorImageKey Refresh = VectorImageKey::FromPath("Common/Refresh");

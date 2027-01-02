@@ -1,6 +1,6 @@
 ## 22. Asset Browser(ST8a 상세 설계)
 
-ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 32(2026-12-23 — 끌기 연산을 EditorFramework 공용 `AssetDragOperation`으로). 개정 31(2026-12-20 — STD43 프로젝트 없는 사람 실행은 홈 창, 43장). 개정 30(2026-12-17 — 22.4절 4 `Attach` 게시 순서는 배치 기준 순, 모듈 시작 순서와 무관 — 41장 41.6절 3 WSP1d3). 개정 29(2026-12-14 — 폴더 지우기 단계 `RemoveFolder`, ST8a5a 7). 개정 28(2026-12-13 — 폴더 트리 메뉴·임시 새 폴더·폴더 삭제는 36장 STD182·STD183·STD185로). 개정 27(2026-12-11 — 갤러리 쪽 확장, 29장 ST6e1). 개정 26(2026-12-11 — 열지 않는 확장의 셸 검사·검사 문맥 등록부, 29장 ST6d3b). 개정 25(2026-12-11 — 확장 `openOnRegister`, 29장 ST6d3b). 개정 24(2026-12-11 — Show in Folder 단일 고름, 셸 에셋 브라우저 연결 29장 ST6b3d3). 개정 22(2026-12-08 — ST8a6 리뷰 반영). 개정 21(ST8a6 견본 삭제), 개정 20(ST8a5c 리뷰 반영), 개정 19(ST8a5c 구현), 개정 18(ST8a5b 리뷰 반영), 개정 17(ST8a5c 설계 보강), 개정 16(ST8a5b 구현), 개정 15(ST8a5a 리뷰 반영), 개정 14(ST8a5 설계 교차검증 반영), 개정 13(ST8a4 리뷰 반영), 개정 12(ST8a5 설계), 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
+ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 34(2027-01-02 — 22.5.1절 도구 막대와 소스 패널). 개정 32(2026-12-23 — 끌기 연산을 EditorFramework 공용 `AssetDragOperation`으로). 개정 31(2026-12-20 — STD43 프로젝트 없는 사람 실행은 홈 창, 43장). 개정 30(2026-12-17 — 22.4절 4 `Attach` 게시 순서는 배치 기준 순, 모듈 시작 순서와 무관 — 41장 41.6절 3 WSP1d3). 개정 29(2026-12-14 — 폴더 지우기 단계 `RemoveFolder`, ST8a5a 7). 개정 28(2026-12-13 — 폴더 트리 메뉴·임시 새 폴더·폴더 삭제는 36장 STD182·STD183·STD185로). 개정 27(2026-12-11 — 갤러리 쪽 확장, 29장 ST6e1). 개정 26(2026-12-11 — 열지 않는 확장의 셸 검사·검사 문맥 등록부, 29장 ST6d3b). 개정 25(2026-12-11 — 확장 `openOnRegister`, 29장 ST6d3b). 개정 24(2026-12-11 — Show in Folder 단일 고름, 셸 에셋 브라우저 연결 29장 ST6b3d3). 개정 22(2026-12-08 — ST8a6 리뷰 반영). 개정 21(ST8a6 견본 삭제), 개정 20(ST8a5c 리뷰 반영), 개정 19(ST8a5c 구현), 개정 18(ST8a5b 리뷰 반영), 개정 17(ST8a5c 설계 보강), 개정 16(ST8a5b 구현), 개정 15(ST8a5a 리뷰 반영), 개정 14(ST8a5 설계 교차검증 반영), 개정 13(ST8a4 리뷰 반영), 개정 12(ST8a5 설계), 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
 
 ### 22.1 확인한 사실
 
@@ -161,6 +161,25 @@ ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
 3. 놓으면 묶음 하나 안에서 하나씩 `Move`(대상 폴더 + 이름)하고 실패하면 멈춘다(ST8a5b 1 흐름 — 되돌리기 기록은 하나). UE는 놓을 때 Copy·Move 메뉴를 묻지만 ST8a는 이동만이다(22.8절).
 4. 시험: EditorTests `AssetBrowserActions_MoveTo`(대상 검사 거부 조건, 여러 개 이동, 중간 실패 멈춤, undo), EngineTests(UiFramework) `UiFramework_ListRowDragKeepsMultiSelection`(감지·미룬 선택·끌기 뒤 선택 유지·끌기 없는 놓기의 선택 바꾸기). 끌기 화면은 사람 확인이다(self-test는 엔진 콘텐츠를 바꾸지 않는다 — 개정 19: self-test가 고른 에셋 끌기의 경로, 지금 폴더·All 거부, 조상 폴더 받음, 에셋 위 Unhandled, 나가면 판정 지움, 마운트 뿌리 카드 끌기 없음을 놓지 않고 본다).
 
+#### 22.5.1 도구 막대와 소스 패널(개정 34)
+
+UE 5.8 Content Browser의 배치와 수치를 그대로 쓴다(`SContentBrowser.cpp`·`SContentBrowserSourceTree.cpp`, `StarshipStyle.cpp`의 "ContentBrowser.ToolBar"). 길이는 배율 1의 픽셀이다.
+
+1. **전체**: 맨 위에 두께 2의 줄, 그 아래 가로 분할 막대(손잡이 2). 왼쪽은 소스 패널(내용 크기 칸, 처음 폭 230, 최소 20), 오른쪽은 도구 막대 · 에셋 보기 · 아래 막대다.
+2. **도구 막대**(`AssetBrowserViewToolbar.cpp`): 바탕 Panel, 여백 (3, 4). 서랍에서는 바탕을 칠하지 않는다. 안쪽 막대는 왼쪽 간격 5, 여백 (4, 2)이고 줄이 둘이다(줄 높이 24, 줄 사이 4, 부품 좌우 2).
+   - 첫 줄: Add, Save All(바뀐 레벨과 에셋을 묻고 저장), 뒤로, 앞으로, 경로. 뒤로·앞으로의 툴팁은 갈 폴더를 말하고("Back to {Folder}"), 갈 곳이 없으면 없다.
+   - 둘째 줄: 필터 단추(그림과 화살표만), 검색(최소 180, 남은 폭 전부), 잠금 단추.
+   - 오른쪽 위: 서랍 도킹 단추(서랍일 때)와 Settings 단추(높이 24, 위 2, 왼쪽 간격 5).
+   - Import 단추는 없앴다. 임포트는 Add 메뉴와 빈 자리·폴더 문맥 메뉴에 있다.
+3. **아래 막대**: 위 간격 2, 바탕 Panel, 여백 3. 글은 도구 막대 안쪽과 같은 여백에 좌우 4를 더한다.
+4. **소스 패널**(`AssetBrowserViewSources.cpp`, 영역은 `AssetBrowserSourceArea`): 바탕 Panel, 여백 2. 안은 세로 분할 막대(손잡이 2, 잡는 너비 8, 바탕 Recessed)이고 지금은 프로젝트 영역 하나다. 펼친 영역은 나눈 몫(최소 120)이고 접은 영역은 머리 높이만 쓴다. 머리는 높이 32, 제목(프로젝트 기술자의 이름, 엔진만 열었으면 "Engine")과 돋보기 단추이고, 돋보기를 누르면 제목 자리에 검색 상자가 나온다.
+5. **폴더 검색**: 이름에 글이 든 폴더와 그 조상만 보인다(대소문자 무시). 거르는 동안 맞는 폴더를 모두 펼치고, 비우면 거르기 전의 펼침으로 돌아간다. 지금 폴더가 걸러지면 트리의 고름만 비우고 지금 폴더는 그대로다. 트리에서 새 폴더를 만들거나 이름을 바꾸면 검색을 비우고 소스 패널을 보인다.
+6. **잠금**: 잠근 브라우저는 Browse to Asset의 대상에서 빠진다. 모두 잠겼으면 알림을 띄운다. 임포트는 잠금과 상관없다. 잠금은 저장하지 않는다. 도구 막대의 단추와 Settings 메뉴 Manage 묶음에서 바꾼다.
+7. **Settings 메뉴 순서**: View Type, Thumbnails, Show(Sources Panel), 구분선 뒤 Engine Content·Plugin Content, Search, Manage.
+8. **저장**: 소스 패널 보이기, 폭(끌기를 놓을 때 한 번), 프로젝트 영역 펼침은 사용자 설정 `AssetBrowserUserSettings`다. 쓸 수 없는 폭은 저장하지 않고, 읽은 값이 그러면 230이다.
+9. **UE와 다른 점**: 창이 아주 좁아도 도구 막대는 두 줄이다(UE는 부품을 더 잘게 다음 줄로 넘긴다). Favorites·Collections 영역, 정렬 단추, 필터 줄은 다음 단계다.
+10. **시험**: `UiFramework_SplitterChangesSlotSizing`, `UiFramework_ExpandableAreaFillsItsSlot`, `ToolElements_ActionButtonClicksOrOpensMenu`(아이콘 바꾸기), `AssetBrowserPreferences`의 새 설정, `ShellAssetBrowsing_LockedBrowserIsSkipped`, self-check `CheckSourcesPanel`(보이기, 폴더 검색, 잠금).
+
 ### 22.6 되돌리기 `AssetOperationHistory`와 휴지통
 
 - 기록: 단계 `{kind(Move·Duplicate·Delete), before 경로, after 경로, id, 휴지통 파일, force}`의 목록과 적용 수(22.5절 ST8a5a 1). `force`는 삭제 단계가 Force로 지워졌는지이고, redo는 받은 mode에 Force를 더해 사용자가 이미 한 결정을 다시 적용한다 — undo 뒤 새로 생긴 참조자도 묻지 않고 끊는다(개정 18 — ST8a5b 리뷰 필수 2: 참조된 에셋·`/Engine` 삭제의 undo 뒤 redo가 늘 실패하던 것. 편집 버리기 재시도도 Force가 유지된다). 세션이 조작 성공 뒤 단계를 남기고, 묶음이면 묶음 끝에 기록 하나로 넣는다. 새 기록은 redo 목록을 비운다(redo 목록의 되돌린 복제 단계가 쥔 휴지통 파일도 지운다 — 개정 14 정정: 삭제 단계가 아니다).
@@ -221,6 +240,7 @@ ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 34 | 2027-01-02 | 22.5.1절: 도구 막대·아래 막대·소스 패널을 UE 5.8 배치와 수치로, 폴더 검색, 잠금, Save All |
 | 33 | 2026-12-24 | 지형 TN8c2: `EditorAssetSession::CreateAssetFrom(source, path, init, report)`. `CreateAsset`과 같지만 새 에셋이 `source`의 사본에서 시작한다. 복제, 채우기, 저장이 한 쓰기 구간이고 기록은 `Create` 단계 하나다. 채우기나 저장이 실패하면 사본을 휴지통으로 보낸다. 복제의 안쪽(`CopyLocked`)을 `Duplicate`, `Copy`와 함께 쓴다 |
 | 32 | 2026-12-23 | ST8a5c 1: 비공개 `AssetBrowserDragOperation`을 EditorFramework `DragDrop/AssetDragOperation.h`의 공용 `AssetDragOperation`으로 옮기고 항목에 에셋 id·타입을 더했다(그래프 편집기가 에셋을 받는다 — AudioSystem 3.60a.8절) |
 | 31 | 2026-12-20 | STD43: 프로젝트 없는 사람 실행은 홈 창이다(43장) |

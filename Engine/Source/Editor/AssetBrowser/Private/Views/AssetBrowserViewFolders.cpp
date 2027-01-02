@@ -142,6 +142,7 @@ void AssetBrowserView::CreateFolderAt(uint64 key, bool inTree, uint32 user) noex
     folderCreateUser_ = user;
     folderCreateInTree_ = tree;
     if (tree) {
+        RevealFolderTree();
         // 자산 보기는 카드를 빼고 다시 모은다(RefreshAssets — 편집기는 트리 행 하나).
         RefreshAssets(true);
         KeepFolderEditing();
@@ -413,6 +414,7 @@ void AssetBrowserView::BeginFolderRename(uint32 folder, uint32 user) noexcept {
         return;
     }
 
+    RevealFolderTree();
     // 조상을 펼쳐 행이 보이게 한다(지금 폴더면 이미 펼쳐 있다).
     Array<uint32> path(allocator_);
     if (model_.PathTo(folder, path)) {

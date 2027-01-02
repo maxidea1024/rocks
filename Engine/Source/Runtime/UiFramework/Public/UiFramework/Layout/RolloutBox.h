@@ -39,6 +39,9 @@ public:
     // AnimateTo가 끝값에 닿으면 부른다(애니메이션 없이 바로 끝나도 — 접힘 뒤 자식 접기 등).
     // SetScale은 부르지 않는다.
     void SetOnFinished(Delegate<void()>&& callback) noexcept;
+    // 켜면 자식을 받은 영역에 꼭 맞춰 놓는다(기본은 끔 — 자식이 더 높으면 제 높이를 지키고 넘친
+    // 부분이 잘린다). 스스로 스크롤하는 목록처럼 받은 높이를 알아야 하는 자식에 쓴다.
+    void SetFillAllotted(bool fill) noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     // 자식을 그 폭에서 잰 높이에 배율을 곱한다(Docs/Design/UiToolkit 20.19절).
@@ -54,6 +57,7 @@ private:
     float target_ = 1.0f;
     double duration_ = 0;
     double elapsed_ = 0;
+    bool fillAllotted_ = false;
     RolloutEasing easing_ = RolloutEasing::Linear;
     Delegate<void()> onFinished_;
     SharedPtr<UiTimer> timer_;

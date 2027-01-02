@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
@@ -785,6 +786,32 @@ TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
     CHECK(bare.Value()->Initialize({.title = Text::FromValue("No shaper")}).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(capped.Value()->GetAccessibleState().expanded.HasValue());
+}
+
+// 본문 채움(fillBody): 본문은 원하는 높이와 상관없이 머리 아래 남은 높이를 모두 쓴다. 기본은 원하는
+// 높이 그대로다.
+TEST(UiFramework_ExpandableAreaFillsItsSlot) {
+    for (const bool fill : {false, true}) {
+        BasicsBench bench;
+        bench.shaper = MakeShaper(bench.allocator);
+        auto area =
+            SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+        auto body = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+        REQUIRE(bench.shaper && area && body);
+        REQUIRE(body.Value()->SetHeightOverride(RolloutBodyHeight));
+        REQUIRE(area.Value()->Initialize({.title = Text::FromValue("Project"),
+                                          .body = body.Value(),
+                                          .animate = false,
+                                          .fillBody = fill}));
+        REQUIRE(bench.Make(area.Value()));
+        const float head = area.Value()->HeaderButton()->GetGeometry().size.y;
+        const float rollout = area.Value()->Rollout()->GetGeometry().size.y;
+        if (fill) {
+            CHECK(rollout == area.Value()->GetGeometry().size.y - head);
+        } else {
+            CHECK(rollout < area.Value()->GetGeometry().size.y - head);
+        }
+    }
 }
 
 namespace {

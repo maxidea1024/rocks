@@ -31,6 +31,10 @@ public:
     // 값을 바꾸고 저장한다(같으면 무동작). 오류(로그에 남는다): UserSettingsWriter::Write의 오류.
     Result<void> SetViewMode(AssetBrowserViewMode mode) noexcept;
     Result<void> SetThumbnailSize(AssetThumbnailSize size) noexcept;
+    Result<void> SetShowSources(bool show) noexcept;
+    // 폭은 0보다 큰 유한수다(아니면 InvalidArgument).
+    Result<void> SetSourcesWidth(float width) noexcept;
+    Result<void> SetExpandProject(bool expand) noexcept;
 
     // 설정 문맥을 붙인다(같은 문맥이면 무동작). 오류: UserSettingsWriter::Attach와 같다.
     Result<void> Attach(config::ConfigContext& config, platform::FileSystem& files) noexcept;
@@ -38,6 +42,9 @@ public:
     void Detach() noexcept;
 
 private:
+    Result<void> SetFlag(bool AssetBrowserUserSettings::* field, StringView target,
+                         bool value) noexcept;
+
     AssetBrowserUserSettings own_{};
     UserSettingsWriter writer_{LogAssetBrowser, "Asset Browser"};
     const AssetBrowserUserSettings* attached_ = nullptr;

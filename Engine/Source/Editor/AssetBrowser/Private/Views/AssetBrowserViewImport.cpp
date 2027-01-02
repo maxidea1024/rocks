@@ -390,7 +390,7 @@ bool AssetBrowserView::CheckImport() noexcept {
         }
     };
 
-    // 켜짐: /Game에서만이다(Import 단추·빈 자리 메뉴는 CanImportHere를 묶는다).
+    // 켜짐: /Game에서만이다(빈 자리 메뉴는 CanImportHere를 묶는다).
     const uint32 game = model_.FindFolderByPath(GameMount);
     const uint32 engine = model_.FindFolderByPath(EngineMount);
     expect(game != AssetBrowserNoFolder && engine != AssetBrowserNoFolder,
@@ -399,7 +399,6 @@ bool AssetBrowserView::CheckImport() noexcept {
         return false;
     }
 
-    expect(import_ && import_->HasEnabledBinding(), "the Import button binds its enabled state");
     Navigate(engine, true);
     expect(!CanImportHere(), "Import is disabled in /Engine");
     Navigate(AssetBrowserNoFolder, true);

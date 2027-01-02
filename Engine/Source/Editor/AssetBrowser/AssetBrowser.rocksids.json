@@ -3,6 +3,27 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::AssetBrowserUserSettings::expandProject",
+      "id": "a5121cc06e84484592c8fc500ea2b9b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetBrowserUserSettings::showSources",
+      "id": "47750f41937443cba09fbc82381d94aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetBrowserUserSettings::sourcesWidth",
+      "id": "3c5fc2fa72b14173bd117b12b97f03be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AssetBrowserUserSettings::thumbnailSize",
       "id": "a78d7ebe2fd8496494f52b6d1da6d674",
       "aliases": [],

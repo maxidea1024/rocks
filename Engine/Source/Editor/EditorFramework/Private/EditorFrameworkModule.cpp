@@ -700,6 +700,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 나중에 부순다.
     ShellAssetBrowsing assetBrowsing(allocator);
     // 에셋 선택기는 기능 모듈 공장이 만든다(33.13절 4 — 공장이 없으면 Open Level이 꺼진다).
+    assetBrowsing.SetNotifications(&notifications);
     assetBrowsing.SetPickerSource(&extensions, {.allocator = &allocator,
                                                 .assets = &assets.Session(),
                                                 .types = &assets.Types(),

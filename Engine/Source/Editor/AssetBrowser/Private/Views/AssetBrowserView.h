@@ -17,6 +17,7 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <UiCore/Element.h>
 #include <UiCore/KeyChord.h>
+#include <UiCore/Styles/ActionButtonKind.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
 #include <UiFramework/Menus/MenuAction.h>
@@ -40,6 +41,7 @@ class MenuBuilder;
 class OsFileDragOperation;
 class ScrollView;
 class SearchBox;
+class SizeBox;
 class Splitter;
 class TextLabel;
 class TextShaper;
@@ -59,6 +61,7 @@ class AssetBrowserFolderRow;
 class AssetBrowserFolderSource;
 class ImportFileDialog;
 class AssetBrowserScrollPanel;
+class AssetBrowserSourceArea;
 class AssetKindRegistry;
 class AssetThumbnailService;
 struct AssetPreview;
@@ -314,6 +317,17 @@ public:
     void SetTypeFilter(StringView typeName, bool enabled) noexcept;
     bool IsTypeFilterEnabled(StringView typeName) const noexcept;
     void SetSearch(StringView text) noexcept;
+    // 폴더 트리를 이름으로 거른다(맞는 폴더와 조상만, 대소문자 무시). 비우면 거르기 전의 펼침으로
+    // 돌아간다.
+    void SetFolderSearch(StringView text) noexcept;
+    // 왼쪽 소스 패널을 보이는지와, 사용자가 고른 보이기(저장한다)다.
+    bool ShowsSources() const noexcept;
+    void ChooseShowSources(bool show) noexcept;
+    // 잠그면 Browse to Asset이 이 보기를 건너뛴다.
+    void SetLocked(bool locked) noexcept;
+    bool IsLocked() const noexcept override {
+        return locked_;
+    }
     // 엔진 소유 콘텐츠(`/Engine`·엔진 플러그인)·플러그인 콘텐츠를 보이고 숨긴다(설정 메뉴 — UE Show
     // Engine Content·Show Plugin Content, 엔진 플러그인은 둘 다 켜야 보인다). 지금 폴더가 숨으면
     // /Game으로 간다. 엔진 전용 세션이면 무시한다.
@@ -619,8 +633,22 @@ private:
     bool CheckThumbnailFolder(const PanelSelfCheckContext& context, StringView asset,
                               StringView capture) noexcept;
 
-    Result<void> BuildToolbar() noexcept;
-    Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
+    // 에셋 보기 위의 도구 막대다(22.5.1절): Add·Save All·뒤로·앞으로·경로 줄과 필터·검색·잠금 줄,
+    // 오른쪽 위의 배치 단추와 설정 단추다.
+    Result<SharedPtr<ui::Element>> MakeToolbar() noexcept;
+    Result<SharedPtr<ui::Element>> MakePathRow() noexcept;
+    Result<SharedPtr<ui::Element>> MakeSearchRow() noexcept;
+    Result<SharedPtr<ui::MenuAnchor>> MakeSettingsButton() noexcept;
+    Result<SharedPtr<ui::MenuAnchor>> MakeFilterButton() noexcept;
+    Result<SharedPtr<ui::ActionButton>> MakeToolButton(ui::ActionButtonKind kind,
+                                                       ui::VectorImageKey icon, const Text& label,
+                                                       Delegate<void()>&& clicked) noexcept;
+    // 막대 판이다(서랍이면 바탕을 칠하지 않는다).
+    Result<SharedPtr<ui::Element>> MakeBarPanel(const SharedPtr<ui::Element>& content,
+                                                Vec4 padding) noexcept;
+    // 항목 수를 보이는 아래 막대를 column 끝에 더한다.
+    Result<void> AddFooter(ui::VerticalStack& column,
+                           const SharedPtr<ui::TextLabel>& label) noexcept;
     Result<SharedPtr<ui::ActionButton>> MakeAddButton() noexcept;
     // 지금 폴더가 임포트 대상이면 그 논리 경로, 아니면 빈 값이다.
     StringView ImportFolderPath() const noexcept;
@@ -648,10 +676,25 @@ private:
     void ShowDialogFailure(AssetBrowserFileDialogPurpose purpose, ErrorCode error) noexcept;
     Result<void> BuildSources() noexcept;
     Result<void> BuildAssetPanel() noexcept;
-    Result<SharedPtr<ui::Button>> MakeIconButton(ui::VectorImageKey icon) noexcept;
-    // 도구 줄 메뉴 단추다. label이 비지 않으면 그림 뒤에 글자를 둔다.
-    Result<SharedPtr<ui::MenuAnchor>> MakeToolMenu(ui::VectorImageKey icon,
-                                                   const Text& label) noexcept;
+    // 프로젝트 영역의 제목이다(기술자 파일 이름, 엔진 전용이면 Engine).
+    Text ProjectAreaTitle() const noexcept;
+    // 프로젝트 영역의 펼침에 맞춰 그 칸의 크기 규칙을 바꾼다.
+    void ApplyAreaSizing(bool expanded) noexcept;
+    void ApplyProjectExpansion(bool expanded) noexcept;
+    void ResizeSources(float width) noexcept;
+    void ShowSourcesPanel(bool show) noexcept;
+    // 트리 행에서 이름을 짓기 전에 소스 패널과 프로젝트 영역을 보이고 폴더 검색을 비운다.
+    void RevealFolderTree() noexcept;
+    // 폴더 검색에 맞는 폴더와 그 조상을 다시 센다(글이 비면 모두 보인다).
+    void UpdateFolderMatches() noexcept;
+    // 트리에 보이는 폴더인지다(보이기 설정과 폴더 검색).
+    bool IsFolderListed(uint32 folder) const noexcept;
+    bool CheckSourcesPanel() noexcept;
+    // Settings 메뉴의 Show 묶음과 Manage 묶음이다.
+    void AddShowMenu(ui::MenuBuilder& menu) noexcept;
+    void AddLockMenu(ui::MenuBuilder& menu) noexcept;
+    // 바뀐 레벨과 에셋을 묻고 저장한다(Save All 단추).
+    void SaveModified() noexcept;
     Result<SharedPtr<ui::Element>> MakeFiltersMenu() noexcept;
     // 형식 칸이 Filters 메뉴에 보이는지다(종류가 있거나 색인에 있거나 켜 둔 형식 — 33장 STD149).
     bool IsFilterListed(const AssetBrowserType& type) const noexcept;
@@ -709,13 +752,18 @@ private:
     SharedPtr<AssetBrowserAssetSource> listSource_;
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::ActionButton> add_;
-    SharedPtr<ui::Button> import_;
-    SharedPtr<ui::Button> back_;
-    SharedPtr<ui::Button> forward_;
+    SharedPtr<ui::ActionButton> back_;
+    SharedPtr<ui::ActionButton> forward_;
+    SharedPtr<ui::ActionButton> lock_;
     SharedPtr<ui::Breadcrumb> path_;
     SharedPtr<ui::MenuAnchor> settings_;
     SharedPtr<ui::Element> barEnd_;
     SharedPtr<ui::Splitter> splitter_;
+    // 소스 패널이다: 폭을 정하는 상자, 영역을 세로로 쌓은 막대, 프로젝트 영역.
+    SharedPtr<ui::SizeBox> sourcesBox_;
+    SharedPtr<ui::Splitter> sourceAreas_;
+    SharedPtr<AssetBrowserSourceArea> projectArea_;
+    float sourcesWidth_ = 0.0f;
     SharedPtr<ui::TreeView> folders_;
     SharedPtr<ui::MenuAnchor> filters_;
     SharedPtr<ui::SearchBox> search_;
@@ -797,6 +845,13 @@ private:
     usize historyIndex_ = 0;
     Array<uint64> shown_;
     String query_;
+    // 폴더 검색 글과, 그 글에 맞아 보이는 폴더(폴더 번호 순 — 비면 거르지 않는다), 거르기 전에 펼쳐
+    // 있던 폴더다.
+    String folderQuery_;
+    Array<bool> folderMatches_;
+    Array<uint64> expandedBeforeSearch_;
+    // 잠갔는지다(UE처럼 저장하지 않는다 — 찾아가기가 이 보기를 건너뛴다).
+    bool locked_ = false;
     // 켜진 형식 이름이다(OR).
     Array<String> typeFilter_;
     config::ConfigContext* settingsContext_ = nullptr;

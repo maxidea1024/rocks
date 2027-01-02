@@ -1,6 +1,8 @@
 #include "AssetBrowserPreferences.h"
 
 #include <AssetBrowser/AssetBrowserUserSettings.generated.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 
 namespace rocks::editor {
 
@@ -9,6 +11,9 @@ namespace {
 // 설정 필드의 사용자 층 경로다(AssetBrowserUserSettings의 Settings 지정자·도구 이름과 같다).
 constexpr StringView ViewModeTarget = "Editor.AssetBrowser.viewMode";
 constexpr StringView ThumbnailSizeTarget = "Editor.AssetBrowser.thumbnailSize";
+constexpr StringView ShowSourcesTarget = "Editor.AssetBrowser.showSources";
+constexpr StringView SourcesWidthTarget = "Editor.AssetBrowser.sourcesWidth";
+constexpr StringView ExpandProjectTarget = "Editor.AssetBrowser.expandProject";
 
 StringView NameOf(AssetBrowserViewMode mode) noexcept {
     return mode == AssetBrowserViewMode::List ? StringView("List") : StringView("Tiles");
@@ -59,6 +64,51 @@ Result<void> AssetBrowserPreferences::SetThumbnailSize(AssetThumbnailSize size) 
     }
 
     return writer_.Write(ThumbnailSizeTarget, NameOf(size));
+}
+
+Result<void> AssetBrowserPreferences::SetFlag(bool AssetBrowserUserSettings::* field,
+                                              StringView target, bool value) noexcept {
+    if (Values().*field == value) {
+        return Result<void>::Success();
+    }
+
+    if (!writer_.IsAttached()) {
+        own_.*field = value;
+        return Result<void>::Success();
+    }
+
+    return writer_.Write(target, value ? StringView("true") : StringView("false"));
+}
+
+Result<void> AssetBrowserPreferences::SetShowSources(bool show) noexcept {
+    return SetFlag(&AssetBrowserUserSettings::showSources, ShowSourcesTarget, show);
+}
+
+Result<void> AssetBrowserPreferences::SetExpandProject(bool expand) noexcept {
+    return SetFlag(&AssetBrowserUserSettings::expandProject, ExpandProjectTarget, expand);
+}
+
+Result<void> AssetBrowserPreferences::SetSourcesWidth(float width) noexcept {
+    if (!math::IsFinite(width) || width <= 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (Values().sourcesWidth == width) {
+        return Result<void>::Success();
+    }
+
+    if (!writer_.IsAttached()) {
+        own_.sourcesWidth = width;
+        return Result<void>::Success();
+    }
+
+    char storage[32] = {};
+    FixedStringBuilder text{Span<char>(storage)};
+    if (auto written = text.TryAppendFormat("{}", width); !written) {
+        return written;
+    }
+
+    return writer_.Write(SourcesWidthTarget, text.View());
 }
 
 Result<void> AssetBrowserPreferences::Attach(config::ConfigContext& config,

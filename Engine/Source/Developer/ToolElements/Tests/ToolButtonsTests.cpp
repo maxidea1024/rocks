@@ -189,6 +189,18 @@ TEST(ToolElements_ActionButtonClicksOrOpensMenu) {
                                   .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
     CHECK(icon.Value()->GetStyle() == SimpleButtonStyle());
     CHECK(icon.Value()->Label()->GetVisibility() == Visibility::Collapsed);
+
+    // 아이콘만 바뀐다. 아이콘 없이 만든 버튼과 만들기 전에는 바꿀 것이 없다.
+    REQUIRE(icon.Value()->Icon() != nullptr && icon.Value()->Icon()->GetStyleBrush());
+    const StyleBrush before = *icon.Value()->Icon()->GetStyleBrush();
+    REQUIRE(icon.Value()->SetIcon(icons::Lock));
+    REQUIRE(icon.Value()->Icon()->GetStyleBrush());
+    CHECK(!(*icon.Value()->Icon()->GetStyleBrush() == before));
+    REQUIRE(icon.Value()->SetIcon(icons::Search));
+    REQUIRE(icon.Value()->Icon()->GetStyleBrush());
+    CHECK(*icon.Value()->Icon()->GetStyleBrush() == before);
+    CHECK(save.Value()->SetIcon(icons::Lock).Error() == ErrorCode::InvalidArgument);
+    CHECK(none.Value()->SetIcon(icons::Lock).Error() == ErrorCode::NotReady);
 }
 
 // 동작 버튼: Simple 아이콘 버튼에 글자를 주면 아이콘·글자 간격과 글자 버튼 여백으로 바뀐다. Simple

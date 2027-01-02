@@ -9,6 +9,7 @@
 #include "AssetBrowserFolderRow.h"
 #include "AssetBrowserFolderSource.h"
 #include "AssetBrowserScrollPanel.h"
+#include "AssetBrowserSourceArea.h"
 #include "AssetBrowserTexts.h"
 #include "AssetBrowserViewMetrics.h"
 
@@ -31,8 +32,7 @@
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
-#include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/HeaderRow.h>
@@ -51,32 +51,16 @@ namespace rocks::editor {
 namespace {
 
 // UE SContentBrowser 수치다(견본과 같다 — 22.5절 ST8a4 1).
-constexpr float SourcesFraction = 0.18f;
+constexpr float AssetPanelShare = 0.75f;
 constexpr float NameColumnWidth = 300.0f;
 constexpr float TypeColumnWidth = 110.0f;
 constexpr float PathColumnWidth = 360.0f;
 constexpr float ColumnMinimumWidth = 40.0f;
-constexpr Vec2 ToolIconSize{16, 16};
-constexpr Vec4 BarPadding{4, 4, 4, 4};
-constexpr float BarGap = 4.0f;
-constexpr ui::VectorImageKey BackIcon = ui::VectorImageKey::FromPath("Common/ChevronLeft");
-constexpr ui::VectorImageKey ForwardIcon = ui::VectorImageKey::FromPath("Common/ChevronRight");
-constexpr ui::VectorImageKey ImportIcon = ui::VectorImageKey::FromPath("Common/Import");
-// 도구 줄 단추의 그림과 글자 사이다(Import·Filters).
-constexpr float ToolIconGap = 4.0f;
-// 그림만 있는 도구 단추의 그림 둘레 여백이다(단순 버튼 여백에 더한다).
-constexpr Vec4 ToolIconPadding{2.0f, 1.0f, 2.0f, 1.0f};
-
 // 패널 문구다(현지화 — 원문 + 안정 키, 22.5절 ST8a4 7).
-constexpr TextLiteral SettingsText = Loc("AssetBrowser.Settings", "Settings");
-constexpr TextLiteral ImportText = Loc("AssetBrowser.Import", "Import");
-constexpr TextLiteral ImportToolTipText =
-    Loc("AssetBrowser.Import.ToolTip", "Import files into the current folder");
 constexpr TextLiteral FiltersText = Loc("AssetBrowser.Filters", "Filters");
 constexpr TextLiteral ViewTypeText = Loc("AssetBrowser.Settings.ViewType", "View Type");
 constexpr TextLiteral TilesText = Loc("AssetBrowser.Settings.Tiles", "Tiles");
 constexpr TextLiteral ListText = Loc("AssetBrowser.Settings.List", "List");
-constexpr TextLiteral ContentSectionText = Loc("AssetBrowser.Settings.Content", "Content");
 constexpr TextLiteral NameColumnText = Loc("AssetBrowser.Column.Name", "Name");
 constexpr TextLiteral TypeColumnText = Loc("AssetBrowser.Column.Type", "Type");
 constexpr TextLiteral PathColumnText = Loc("AssetBrowser.Column.Path", "Path");
@@ -92,13 +76,6 @@ void WarnFailure(const Result<T>& result, StringView action) noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not {Action} ({Error})", action,
                      ErrorCodeName(result.Error()));
     }
-}
-
-ui::StackSlot PaddedSlot() noexcept {
-    return {.before = BarPadding.y,
-            .after = BarPadding.w,
-            .crossBefore = BarPadding.x,
-            .crossAfter = BarPadding.z};
 }
 
 // 비교 키의 부모 키다("game/props/sub" → "game/props", 마운트 키는 빈 값 — All).
@@ -133,7 +110,8 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
       menuAssets_(allocator), dropPaths_(allocator), dropFolder_(allocator), commitName_(allocator),
       createFolderKey_(allocator), createName_(allocator), folderCreateParentKey_(allocator),
       folderCreateName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
-      query_(allocator), typeFilter_(allocator), dialogTarget_(allocator) {
+      query_(allocator), folderQuery_(allocator), folderMatches_(allocator),
+      expandedBeforeSearch_(allocator), typeFilter_(allocator), dialogTarget_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -189,10 +167,7 @@ Result<void> AssetBrowserView::Initialize() noexcept {
     }
 
     stack_ = stack.Value();
-    auto built = BuildToolbar();
-    if (built) {
-        built = BuildSources();
-    }
+    auto built = BuildSources();
 
     if (built) {
         built = BuildAssetPanel();
@@ -240,269 +215,9 @@ Result<void> AssetBrowserView::Initialize() noexcept {
     return Result<void>::Success();
 }
 
-Result<SharedPtr<ui::Button>> AssetBrowserView::MakeIconButton(ui::VectorImageKey icon) noexcept {
-    auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
-    if (!frame || !button) {
-        return Result<SharedPtr<ui::Button>>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    frame.Value()->SetDesiredSize(ToolIconSize);
-    auto ready = frame.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(icon, ToolIconSize, ui::ThemeSlot::Foreground));
-    if (ready) {
-        ready = button.Value()->Construct({.content = frame.Value(),
-                                           .style = ui::SimpleButtonStyle(),
-                                           .contentPadding = ToolIconPadding,
-                                           .horizontalAlignment = ui::StackAlignment::Center,
-                                           .verticalAlignment = ui::StackAlignment::Center});
-    }
-
-    return ready ? Move(button) : Result<SharedPtr<ui::Button>>::Failure(ready.Error());
-}
-
-Result<SharedPtr<ui::MenuAnchor>> AssetBrowserView::MakeToolMenu(ui::VectorImageKey icon,
-                                                                 const Text& label) noexcept {
-    const bool labelled = !label.IsEmpty();
-    auto image = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto anchor = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
-    if (!image || !row || !anchor) {
-        return Result<SharedPtr<ui::MenuAnchor>>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    image.Value()->SetDesiredSize(ToolIconSize);
-    auto ready = image.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(icon, ToolIconSize, ui::ThemeSlot::Foreground));
-    if (ready) {
-        ready = row.Value()->TryAddSlot(image.Value(), {.alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready && labelled) {
-        auto text = ui::MakePlainLabel(allocator_, shaper_, label, ui::NormalFontSize);
-        ready =
-            text ? row.Value()->TryAddSlot(text.Value(), {.before = ToolIconGap,
-                                                          .alignment = ui::StackAlignment::Center})
-                 : Result<void>::Failure(text.Error());
-    }
-
-    if (ready) {
-        ready = anchor.Value()->Construct({.content = row.Value()});
-    }
-
-    if (ready) {
-        ready = anchor.Value()->SetStyle(labelled ? ui::SimpleLabelButtonStyle()
-                                                  : ui::SimpleButtonStyle());
-    }
-
-    if (ready) {
-        ready = anchor.Value()->SetContentPadding(labelled ? Vec4{} : ToolIconPadding);
-        anchor.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
-    }
-
-    return ready ? Move(anchor) : Result<SharedPtr<ui::MenuAnchor>>::Failure(ready.Error());
-}
-
-Result<SharedPtr<ui::Button>> AssetBrowserView::MakeImportButton() noexcept {
-    // 아이콘 + 글자 단추다(UE Content Browser 도구 막대 Import — 23.5절 세부 2).
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    auto label = ui::MakePlainLabel(allocator_, shaper_, ImportText, ui::NormalFontSize);
-    auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
-    if (!row || !icon || !label || !button) {
-        return Result<SharedPtr<ui::Button>>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    icon.Value()->SetDesiredSize(ToolIconSize);
-    auto ready = icon.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(ImportIcon, ToolIconSize, ui::ThemeSlot::Foreground));
-    if (ready) {
-        ready = row.Value()->TryAddSlot(
-            icon.Value(), {.after = ToolIconGap, .alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready) {
-        ready = row.Value()->TryAddSlot(label.Value(), {.alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready) {
-        ready = button.Value()->Construct({.content = row.Value(),
-                                           .style = ui::SimpleLabelButtonStyle(),
-                                           .horizontalAlignment = ui::StackAlignment::Center,
-                                           .verticalAlignment = ui::StackAlignment::Center});
-    }
-
-    if (ready) {
-        ready = ui::SetTextToolTip(*button.Value(), allocator_, shaper_, ImportToolTipText);
-    }
-
-    AssetBrowserView* self = this;
-    if (ready) {
-        ready = button.Value()->BindEnabled(
-            Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanImportHere(); }));
-    }
-
-    if (!ready) {
-        return Result<SharedPtr<ui::Button>>::Failure(ready.Error());
-    }
-
-    button.Value()->SetOnClicked(
-        Delegate<void()>::CreateLambda([self]() noexcept { self->OpenImportDialog(); }));
-    return Move(button);
-}
-
-Result<void> AssetBrowserView::BuildToolbar() noexcept {
-    auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto add = MakeAddButton();
-    auto import = MakeImportButton();
-    auto back = MakeIconButton(BackIcon);
-    auto forward = MakeIconButton(ForwardIcon);
-    auto path = SharedPtr<ui::Breadcrumb>::TryMake(allocator_, allocator_, shaper_);
-    // Settings는 톱니만 보인다(44.4.5절). 이름은 툴팁과 접근 이름이다.
-    auto settings = MakeToolMenu(ui::icons::Settings, {});
-    if (!bar || !back || !forward || !path || !settings) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    if (!add || !import) {
-        return Result<void>::Failure(!add ? add.Error() : import.Error());
-    }
-
-    auto ready = path.Value()->Initialize(ui::NormalFontSize);
-    AssetBrowserView* self = this;
-    settings.Value()->SetMenuFactory(
-        ui::MenuAnchor::MenuFactory::CreateRaw(this, &AssetBrowserView::MakeSettingsMenu));
-    settings.Value()->SetPlacement(ui::MenuPlacement::BelowRight);
-    if (ready) {
-        ready = settings.Value()->SetAccessibility(SettingsText, {}, ui::AccessibleBehavior::Custom,
-                                                   ui::AccessibleBehavior::Auto, false);
-    }
-
-    if (ready) {
-        ready = ui::SetTextToolTip(*settings.Value(), allocator_, shaper_, SettingsText);
-    }
-
-    back.Value()->SetOnClicked(
-        Delegate<void()>::CreateLambda([self]() noexcept { (void)self->Back(); }));
-    forward.Value()->SetOnClicked(
-        Delegate<void()>::CreateLambda([self]() noexcept { (void)self->Forward(); }));
-    path.Value()->SetOnCrumbClicked(
-        Delegate<void(uint64)>::CreateLambda([self](uint64 key) noexcept {
-            self->Navigate(key == AssetBrowserAllViewKey ? AssetBrowserNoFolder
-                                                         : self->model_.FindFolderByViewKey(key),
-                           true);
-        }));
-    // Add·Import가 경로 줄 앞 맨 왼쪽이다(UE Content Browser 순서 — 23.5절 세부 2, 33.12절 4).
-    const SharedPtr<ui::Element> fixed[] = {add.Value(), import.Value(), back.Value(),
-                                            forward.Value()};
-    for (const SharedPtr<ui::Element>& part : fixed) {
-        if (ready) {
-            ready = bar.Value()->TryAddSlot(
-                part, {.after = BarGap, .alignment = ui::StackAlignment::Center});
-        }
-    }
-
-    if (ready) {
-        ready = bar.Value()->TryAddSlot(path.Value(), {.rule = ui::StackSizeRule::Fill,
-                                                       .alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready) {
-        ready = bar.Value()->TryAddSlot(
-            settings.Value(), {.before = BarGap, .alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready && barEnd_) {
-        ready = bar.Value()->TryAddSlot(
-            barEnd_, {.before = BarGap, .alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready) {
-        ready = stack_->TryAddSlot(bar.Value(), PaddedSlot());
-    }
-
-    if (!ready) {
-        return ready;
-    }
-
-    add_ = add.Value();
-    import_ = import.Value();
-    back_ = back.Value();
-    forward_ = forward.Value();
-    path_ = path.Value();
-    settings_ = settings.Value();
-    return Result<void>::Success();
-}
-
-Result<void> AssetBrowserView::BuildSources() noexcept {
-    auto source = SharedPtr<AssetBrowserFolderSource>::TryMake(allocator_, *this);
-    auto splitter = SharedPtr<ui::Splitter>::TryMake(allocator_, allocator_);
-    if (!source || !splitter) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    folderSource_ = source.Value();
-    auto tree = SharedPtr<ui::TreeView>::TryMake(allocator_, allocator_, *folderSource_);
-    if (!tree) {
-        return Result<void>::Failure(tree.Error());
-    }
-
-    auto ready = tree.Value()->SetRowHeight(AssetBrowserFolderRowHeight);
-    splitter.Value()->SetOrientation(ui::StackDirection::Horizontal);
-    if (ready) {
-        ready = splitter.Value()->AddSlot(tree.Value(), {.value = SourcesFraction});
-    }
-
-    if (ready) {
-        ready = stack_->TryAddSlot(splitter.Value(), ui::Fill(1));
-    }
-
-    if (!ready) {
-        return ready;
-    }
-
-    AssetBrowserView* self = this;
-    // 트리에서 고르면 그 폴더로 간다(본체가 고른 것은 다시 가지 않는다).
-    tree.Value()->SetOnSelectionChanged(
-        Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {
-            if (self->syncingFolders_) {
-                return;
-            }
-
-            const Optional<uint64> key = self->folders_->SelectedKey();
-            if (!key) {
-                return;
-            }
-
-            const uint32 folder = *key == AssetBrowserAllViewKey
-                                      ? AssetBrowserNoFolder
-                                      : self->model_.FindFolderByViewKey(*key);
-            if (*key != AssetBrowserAllViewKey && folder == AssetBrowserNoFolder) {
-                Log::Warning(LogAssetBrowser, "The selected folder row {Key} is not in the model",
-                             *key);
-                return;
-            }
-
-            // 이름 짓는 중인 임시 폴더 행은 고르기만 한다(그 안으로 가지 않는다 — 36.3절 3).
-            if (self->IsPendingFolder(*key)) {
-                return;
-            }
-
-            if (folder != self->CurrentFolder()) {
-                self->Navigate(folder, true);
-            }
-        }));
-    folders_ = tree.Value();
-    splitter_ = splitter.Value();
-    return Result<void>::Success();
-}
-
 Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     auto right = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    auto filterBar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto filters = MakeToolMenu(ui::icons::Filter, FiltersText);
-    auto search =
-        SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, AssetBrowserClipboard());
+    auto toolbar = MakeToolbar();
     auto tileSource =
         SharedPtr<AssetBrowserAssetSource>::TryMake(allocator_, *this, AssetBrowserViewMode::Tiles);
     auto listSource =
@@ -514,8 +229,12 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
         SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
     auto header = SharedPtr<ui::HeaderRow>::TryMake(allocator_, allocator_, shaper_);
     auto footer = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    if (!right || !filterBar || !filters || !search || !tileSource || !listSource || !listColumn ||
-        !listScroll || !tilePanel || !listPanel || !header || !footer) {
+    if (!toolbar) {
+        return Result<void>::Failure(toolbar.Error());
+    }
+
+    if (!right || !tileSource || !listSource || !listColumn || !listScroll || !tilePanel ||
+        !listPanel || !header || !footer) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -529,21 +248,7 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
 
     AssetBrowserView* self = this;
     footer.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    auto ready = search.Value()->Initialize(
-        {.fontSize = ui::NormalFontSize,
-         .onTextChanged = Delegate<void(StringView)>::CreateLambda(
-             [self](StringView text) noexcept { self->SetSearch(text); })});
-    filters.Value()->SetMenuFactory(
-        ui::MenuAnchor::MenuFactory::CreateRaw(this, &AssetBrowserView::MakeFiltersMenu));
-    if (ready) {
-        ready = filterBar.Value()->TryAddSlot(
-            filters.Value(), {.after = BarGap, .alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready) {
-        ready = filterBar.Value()->TryAddSlot(search.Value(), ui::Fill(1));
-    }
-
+    auto ready = right.Value()->TryAddSlot(toolbar.Value(), {});
     if (ready) {
         ready = header.Value()->Initialize(ui::NormalFontSize, ui::SplitterResizeMode::Independent);
     }
@@ -594,10 +299,6 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     }
 
     if (ready) {
-        ready = right.Value()->TryAddSlot(filterBar.Value(), PaddedSlot());
-    }
-
-    if (ready) {
         ready = tilePanel.Value()->Initialize(tiles.Value(), *tiles.Value());
     }
 
@@ -619,11 +320,11 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     }
 
     if (ready) {
-        ready = right.Value()->TryAddSlot(footer.Value(), PaddedSlot());
+        ready = AddFooter(*right.Value(), footer.Value());
     }
 
     if (ready) {
-        ready = splitter_->AddSlot(right.Value(), {.value = 1.0f - SourcesFraction});
+        ready = splitter_->AddSlot(right.Value(), {.value = AssetPanelShare});
     }
 
     if (!ready) {
@@ -671,8 +372,6 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
             }));
     }
 
-    filters_ = filters.Value();
-    search_ = search.Value();
     tiles_ = tiles.Value();
     tilePanel_ = tilePanel.Value();
     listPanel_ = listPanel.Value();
@@ -774,7 +473,7 @@ uint32 AssetBrowserView::FolderChildCount(uint64 key) const noexcept {
     uint32 visible = 0;
     for (usize at = 0; at < count; ++at) {
         visible +=
-            IsFolderVisible(parent != nullptr ? parent->children[at] : model_.RootAt(at)) ? 1 : 0;
+            IsFolderListed(parent != nullptr ? parent->children[at] : model_.RootAt(at)) ? 1 : 0;
     }
 
     return visible;
@@ -792,7 +491,7 @@ uint64 AssetBrowserView::FolderChildKey(uint64 key, uint32 index) const noexcept
     uint32 seen = 0;
     for (usize at = 0; at < count; ++at) {
         const uint32 child = parent != nullptr ? parent->children[at] : model_.RootAt(at);
-        if (!IsFolderVisible(child)) {
+        if (!IsFolderListed(child)) {
             continue;
         }
 
@@ -858,8 +557,18 @@ void AssetBrowserView::Navigate(uint32 folder, bool record) noexcept {
 }
 
 void AssetBrowserView::SyncFolderTree() noexcept {
-    // 트리: 조상을 펼치고 그 폴더를 고른 뒤 보이게 한다.
+    // 트리: 조상을 펼치고 그 폴더를 고른 뒤 보이게 한다. 폴더 검색이 지금 폴더를 걸렀으면 행이
+    // 없다.
+    UpdateFolderMatches();
     const uint32 folder = CurrentFolder();
+    if (folder != AssetBrowserNoFolder && !IsFolderListed(folder)) {
+        syncingFolders_ = true;
+        folders_->Refresh();
+        folders_->ClearSelection();
+        syncingFolders_ = false;
+        return;
+    }
+
     const uint64 selectKey =
         folder == AssetBrowserNoFolder ? AssetBrowserAllViewKey : model_.Folder(folder)->viewKey;
     folders_->Refresh();
@@ -948,11 +657,6 @@ void AssetBrowserView::PruneHistory() noexcept {
     historyIndex_ =
         history_.IsEmpty() ? 0 : (index < history_.Size() ? index : history_.Size() - 1);
     UpdateHistoryButtons();
-}
-
-void AssetBrowserView::UpdateHistoryButtons() noexcept {
-    back_->SetEnabled(historyIndex_ > 0);
-    forward_->SetEnabled(historyIndex_ + 1 < history_.Size());
 }
 
 Result<void> AssetBrowserView::ResolveLabels(bool& changed) noexcept {
@@ -1438,7 +1142,8 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
     menu.AddEntry(TilesText, mode(AssetBrowserViewMode::Tiles));
     menu.AddEntry(ListText, mode(AssetBrowserViewMode::List));
     AddThumbnailMenu(menu);
-    menu.BeginSection(ContentSectionText);
+    AddShowMenu(menu);
+    menu.AddSeparator();
     menu.AddEntry(AssetBrowserShowEngineText,
                   {.execute = Delegate<void()>::CreateLambda(
                        [self]() noexcept { self->SetShowEngineContent(!self->showEngine_); }),
@@ -1455,6 +1160,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
                    .isChecked = Delegate<bool()>::CreateLambda(
                        [self]() noexcept { return self->showPlugins_; }),
                    .check = ui::MenuCheckKind::Check});
+    AddLockMenu(menu);
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
@@ -1495,6 +1201,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     SetShownContent(true, true);
     bool passed = saved;
     passed = CheckTree() && passed;
+    passed = CheckSourcesPanel() && passed;
     passed = CheckViewFeatures() && passed;
     passed = CheckActions() && passed;
     passed = CheckDropMenu(context) && passed;
