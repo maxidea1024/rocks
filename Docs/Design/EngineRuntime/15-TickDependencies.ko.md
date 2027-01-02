@@ -61,7 +61,9 @@ Result<TickPhase> GetTickEffectivePhase(TickPoint point) const noexcept;
 
 | 자리 | 순서 | UE 대응 |
 |---|---|---|
+| 시계 진행 뒤, 네트워크 수신 앞(Plume PUD567) | `WorldSubsystem::OnFrameBegin(World&, const TickContext&)`를 subsystem마다 초기화 차례로 부른다(엔진 단계 콜백이 아니라 subsystem hook — 기본은 아무것도 안 함). 문맥 phase는 PrePhysics다. pause 중·Initialized 프레임에도 돌고, 편집 프레임에는 돌지 않는다. 이 안에서는 객체를 만들거나 파괴하지 않는다 | UE `FWorldDelegates::OnWorldTickStart`(`LevelTick.cpp:1522` — `BroadcastTickDispatch` `:1574` 앞) |
 | 시계 진행 뒤, 시작 처리 앞(ERD102) | `ScriptInput` 스크립트 입력 batch(문맥 phase PrePhysics) | UE에는 스크립트 단계 자리가 없다(Blueprint는 tick 함수 안에서 돈다). 입력 처리 `PlayerController::TickActor`는 TG_PrePhysics 안 |
+| 각 tick 단계 시작과 끝(Plume PUD568) | 시작: `WorldSubsystem::OnPhaseBegin(World&, const TickContext&)`를 그 단계의 엔진 단계(CrowdUpdate·ScriptResume·Timers 등)·tick보다 앞에서 부른다. Physics는 프레임에 한 번, 첫 고정 스텝 앞이다. 끝: `OnPhaseEnd`를 그 단계 tick 뒤(Physics는 PhysicsResults·SkeletalPhysicsFinalize 뒤)에서 부른다. 둘 다 subsystem마다 초기화 차례, 변경 창 안(객체 만들기·파괴 가능), pause 중에도 돌고 편집 프레임에는 돌지 않는다 | UE Niagara World 관리자 tick 함수는 tick 그룹마다 `bHighPriority`로 그룹 맨 앞에서 돈다(`NiagaraWorldManager.cpp:459`, `EngineBaseTypes.h:226`) |
 | PrePhysics 단계 시작(시작 처리 뒤, PrePhysics tick 앞, ERD121) | `CrowdUpdate` crowd 계산(문맥 phase PrePhysics — [내비게이션](../Navigation/07-Crowd.ko.md) 7.6절 NV7b2) | UE 내비 시스템 Tick(crowd `UCrowdManager::Tick` 포함)이 `TG_PrePhysics` 앞(`LevelTick.cpp:1646` 대 `:1750`) |
 | Physics 단계의 고정 스텝마다(그 스텝의 사용자 Fixed hook 뒤) | `PhysicsSimulate` 물리 진행 | 스텝마다: UE async 물리 `FAsyncPhysicsTickCallback`(step 직전 사용자 async tick — `PhysScene_Chaos.cpp:145–157`) 뒤 `AdvanceAndDispatch_External`(`PhysicsCore/Private/ChaosScene.cpp:363–386`). UE 동기 모드는 프레임에 한 번 `TG_StartPhysics` → `StartPhysicsSim`(`PhysLevel.cpp:239–245`)·`StartFrame`(`:215–223`) |
 | Physics 단계의 고정 스텝마다(그 스텝의 사용자 Fixed hook 앞, ERD102) | `ScriptFixedResume` 스크립트 고정 재개(그 스텝 문맥 — `PhysicsSimulate`와 같다) | 없음(위와 같다) |
