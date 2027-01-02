@@ -365,8 +365,8 @@ static hb_bool_t
 hb_font_get_glyph_v_origin_nil (hb_font_t      *font HB_UNUSED,
 				void           *font_data HB_UNUSED,
 				hb_codepoint_t  glyph HB_UNUSED,
-				hb_position_t  *x,
-				hb_position_t  *y,
+				hb_position_t  *x HB_UNUSED,
+				hb_position_t  *y HB_UNUSED,
 				void           *user_data HB_UNUSED)
 {
   return false;
@@ -621,9 +621,9 @@ hb_font_get_glyph_from_name_default (hb_font_t      *font,
 static hb_bool_t
 hb_font_draw_glyph_or_fail_nil (hb_font_t       *font HB_UNUSED,
 				void            *font_data HB_UNUSED,
-				hb_codepoint_t   glyph,
-				hb_draw_funcs_t *draw_funcs,
-				void            *draw_data,
+				hb_codepoint_t   glyph HB_UNUSED,
+				hb_draw_funcs_t *draw_funcs HB_UNUSED,
+				void            *draw_data HB_UNUSED,
 				void            *user_data HB_UNUSED)
 {
   return false;
@@ -763,7 +763,9 @@ static const hb_draw_funcs_t _hb_draw_funcs_default = {
 #define HB_DRAW_FUNC_IMPLEMENT(name) hb_draw_##name##_default,
     HB_DRAW_FUNCS_IMPLEMENT_CALLBACKS
 #undef HB_DRAW_FUNC_IMPLEMENT
-  }
+  },
+  nullptr, /* user_data */
+  nullptr  /* destroy */
 };
 
 static hb_bool_t
@@ -789,13 +791,13 @@ hb_font_draw_glyph_or_fail_default (hb_font_t       *font,
 
 static hb_bool_t
 hb_font_paint_glyph_or_fail_default (hb_font_t *font,
-				     void *font_data,
+				     void *font_data HB_UNUSED,
 				     hb_codepoint_t glyph,
 				     hb_paint_funcs_t *paint_funcs,
 				     void *paint_data,
 				     unsigned int palette,
 				     hb_color_t foreground,
-				     void *user_data)
+				     void *user_data HB_UNUSED)
 {
   paint_funcs->push_transform (paint_data,
     font->parent->x_scale ? (float) font->x_scale / (float) font->parent->x_scale : 0, 0,
@@ -2094,8 +2096,10 @@ DEFINE_NULL_INSTANCE (hb_font_t) =
   nullptr, /* design_coords */
 
   const_cast<hb_font_funcs_t *> (&_hb_Null_hb_font_funcs_t),
+  nullptr, /* user_data */
+  nullptr, /* destroy */
 
-  /* Zero for the rest is fine. */
+  {}, /* data */
 };
 
 

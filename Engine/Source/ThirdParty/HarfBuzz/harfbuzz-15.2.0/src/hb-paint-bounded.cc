@@ -40,8 +40,8 @@
 static void
 hb_paint_bounded_push_clip_glyph (hb_paint_funcs_t *funcs HB_UNUSED,
 				  void *paint_data,
-				  hb_codepoint_t glyph,
-				  hb_font_t *font,
+				  hb_codepoint_t glyph HB_UNUSED,
+				  hb_font_t *font HB_UNUSED,
 				  void *user_data HB_UNUSED)
 {
   hb_paint_bounded_context_t *c = (hb_paint_bounded_context_t *) paint_data;
@@ -52,8 +52,8 @@ hb_paint_bounded_push_clip_glyph (hb_paint_funcs_t *funcs HB_UNUSED,
 static void
 hb_paint_bounded_push_clip_rectangle (hb_paint_funcs_t *funcs HB_UNUSED,
 				      void *paint_data,
-				      float xmin, float ymin, float xmax, float ymax,
-				      void *user_data)
+				      float xmin HB_UNUSED, float ymin HB_UNUSED, float xmax HB_UNUSED, float ymax HB_UNUSED,
+				      void *user_data HB_UNUSED)
 {
   hb_paint_bounded_context_t *c = (hb_paint_bounded_context_t *) paint_data;
 
@@ -99,7 +99,7 @@ hb_paint_bounded_paint_image (hb_paint_funcs_t *funcs HB_UNUSED,
 			      unsigned int height HB_UNUSED,
 			      hb_tag_t format HB_UNUSED,
 			      float slant HB_UNUSED,
-			      hb_glyph_extents_t *glyph_extents,
+			      hb_glyph_extents_t *glyph_extents HB_UNUSED,
 			      void *user_data HB_UNUSED)
 {
   hb_paint_bounded_context_t *c = (hb_paint_bounded_context_t *) paint_data;

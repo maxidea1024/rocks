@@ -191,7 +191,7 @@ struct FDArray : CFFIndex<COUNT>
 
 /* FDSelect */
 struct FDSelect0 {
-  bool sanitize (hb_sanitize_context_t *c, unsigned int fdcount,
+  bool sanitize (hb_sanitize_context_t *c, unsigned int fdcount HB_UNUSED,
                  unsigned int glyph_count = HB_CODEPOINT_INVALID) const
   {
     TRACE_SANITIZE (this);

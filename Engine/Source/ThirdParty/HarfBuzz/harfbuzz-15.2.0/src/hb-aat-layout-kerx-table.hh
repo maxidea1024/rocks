@@ -283,7 +283,7 @@ struct KerxSubTableFormat1
 
     HB_ALWAYS_INLINE
     void transition (hb_buffer_t *buffer,
-		     StateTableDriver<Types, EntryData, Flags> *driver,
+		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
 		     const Entry<EntryData> &entry)
     {
       unsigned int flags = entry.flags;
@@ -625,7 +625,7 @@ struct KerxSubTableFormat4
 
     HB_ALWAYS_INLINE
     void transition (hb_buffer_t *buffer,
-		     StateTableDriver<Types, EntryData, Flags> *driver,
+		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
 		     const Entry<EntryData> &entry)
     {
       if (mark_set && entry.data.ankrActionIndex != 0xFFFF && buffer->idx < buffer->len)

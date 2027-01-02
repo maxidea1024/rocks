@@ -1051,7 +1051,7 @@ struct skipping_iterator_t
     end = c->buffer->len;
     matcher.syllable = c->buffer->cur().syllable();
   }
-  void reset_back (unsigned int start_index_, bool from_out_buffer = false)
+  void reset_back (unsigned int start_index_, bool from_out_buffer HB_UNUSED = false)
   {
     // For GSUB backward iterator
     idx = start_index_;
@@ -1528,7 +1528,7 @@ struct hb_accelerate_subtables_context_t :
   template <typename T>
   static inline auto apply_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache, hb_priority<1>) HB_RETURN (bool, obj->apply (c, external_cache) )
   template <typename T>
-  static inline auto apply_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache, hb_priority<0>) HB_RETURN (bool, obj->apply (c) )
+  static inline auto apply_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache HB_UNUSED, hb_priority<0>) HB_RETURN (bool, obj->apply (c) )
   template <typename T>
   static inline bool apply_to (const void *obj, hb_ot_apply_context_t *c, void *external_cache)
   {
@@ -1542,7 +1542,7 @@ struct hb_accelerate_subtables_context_t :
   template <typename T>
   static inline auto apply_cached_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache, hb_priority<1>) HB_RETURN (bool, obj->apply (c, external_cache) )
   template <typename T>
-  static inline auto apply_cached_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache, hb_priority<0>) HB_RETURN (bool, obj->apply (c) )
+  static inline auto apply_cached_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache HB_UNUSED, hb_priority<0>) HB_RETURN (bool, obj->apply (c) )
   template <typename T>
   static inline bool apply_cached_to (const void *obj, hb_ot_apply_context_t *c, void *external_cache)
   {
@@ -1555,7 +1555,7 @@ struct hb_accelerate_subtables_context_t :
 				  hb_ot_subtable_cache_op_t op,
 				  hb_priority<1>) HB_RETURN (bool, T::cache_func (c, op) )
   template <typename T=void>
-  static inline bool cache_func_ (hb_ot_apply_context_t *c,
+  static inline bool cache_func_ (hb_ot_apply_context_t *c HB_UNUSED,
 				  hb_ot_subtable_cache_op_t op HB_UNUSED,
 				  hb_priority<0>) { return false; }
   template <typename Type>
@@ -1650,12 +1650,12 @@ struct hb_accelerate_subtables_context_t :
   template <typename T>
   auto cache_cost (const T &obj, hb_priority<1>) HB_AUTO_RETURN ( obj.cache_cost () )
   template <typename T>
-  auto cache_cost (const T &obj, hb_priority<0>) HB_AUTO_RETURN ( 0u )
+  auto cache_cost (const T &obj HB_UNUSED, hb_priority<0>) HB_AUTO_RETURN ( 0u )
 
   template <typename T>
   auto external_cache_create (const T &obj, hb_priority<1>) HB_AUTO_RETURN ( obj.external_cache_create () )
   template <typename T>
-  auto external_cache_create (const T &obj, hb_priority<0>) HB_AUTO_RETURN ( nullptr )
+  auto external_cache_create (const T &obj HB_UNUSED, hb_priority<0>) HB_AUTO_RETURN ( nullptr )
 #endif
 
   /* Dispatch interface. */
@@ -3015,8 +3015,8 @@ struct ContextClosureLookupContext
   ContextClosureFuncs funcs;
   ContextFormat context_format;
   const void *intersects_data;
-  void *intersects_cache;
-  void *intersected_glyphs_cache;
+  void *intersects_cache = nullptr;
+  void *intersected_glyphs_cache = nullptr;
 };
 
 typedef ContextClosureLookupContext ContextDependLookupContext;
@@ -3031,7 +3031,7 @@ struct ContextApplyLookupContext
 {
   ContextApplyFuncs funcs;
   const void *match_data;
-  get_value_func_t get_value;
+  get_value_func_t get_value = nullptr;
 };
 
 static inline bool context_intersects (const hb_set_t *glyphs,
@@ -3780,7 +3780,7 @@ struct ContextFormat1_4
     ;
   }
 
-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
+  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
 
   void collect_glyphs (hb_collect_glyphs_context_t *c) const
   {
@@ -4021,7 +4021,7 @@ struct ContextFormat2_5
     { _.closure_lookups (c, lookup_context); });
   }
 
-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
+  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
 
   void collect_glyphs (hb_collect_glyphs_context_t *c) const
   {
@@ -4298,7 +4298,7 @@ struct ContextFormat3_6
     recurse_lookups (c, lookupCount, lookupRecord);
   }
 
-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
+  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
 
   void collect_glyphs (hb_collect_glyphs_context_t *c) const
   {
@@ -4455,8 +4455,8 @@ struct ChainContextClosureLookupContext
   ContextClosureFuncs funcs;
   ContextFormat context_format;
   const void *intersects_data[3];
-  void *intersects_cache[3];
-  void *intersected_glyphs_cache;
+  void *intersects_cache[3] = {nullptr, nullptr, nullptr};
+  void *intersected_glyphs_cache = nullptr;
 };
 
 typedef ChainContextClosureLookupContext ChainContextDependLookupContext;
@@ -4471,7 +4471,7 @@ struct ChainContextApplyLookupContext
 {
   ChainContextApplyFuncs funcs;
   const void *match_data[3];
-  get_value_func_t get_input_value;
+  get_value_func_t get_input_value = nullptr;
 };
 
 static inline bool chain_context_intersects (const hb_set_t *glyphs,
@@ -5458,7 +5458,7 @@ struct ChainContextFormat1_4
     ;
   }
 
-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
+  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
 
   void collect_glyphs (hb_collect_glyphs_context_t *c) const
   {
@@ -5723,7 +5723,7 @@ struct ChainContextFormat2_5
     ;
   }
 
-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
+  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
 
   void collect_glyphs (hb_collect_glyphs_context_t *c) const
   {
@@ -6116,7 +6116,7 @@ struct ChainContextFormat3
     recurse_lookups (c, lookup.len, lookup.arrayZ);
   }
 
-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
+  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
 
   void collect_glyphs (hb_collect_glyphs_context_t *c) const
   {
@@ -6409,7 +6409,7 @@ struct Extension
   // dispatches to the sub table this points too, but for subset
   // we need to run subset on this subtable too.
   template <typename ...Ts>
-  typename hb_subset_context_t::return_t dispatch (hb_subset_context_t *c, Ts&&... ds) const
+  typename hb_subset_context_t::return_t dispatch (hb_subset_context_t *c, Ts&&... ds HB_UNUSED) const
   {
     switch (u.format.v) {
     case 1: hb_barrier (); return u.format1.subset (c);
