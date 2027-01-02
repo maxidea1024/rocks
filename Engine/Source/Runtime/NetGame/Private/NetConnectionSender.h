@@ -11,12 +11,17 @@ public:
     explicit NetConnectionSender(NetConnection& connection) noexcept : connection_(connection) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
-        return connection_.TrySendMessage(message);
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions& options) noexcept override {
+        return connection_.TrySendMessage(message, options);
     }
 
     NetMessageRoom MessageRoom() const noexcept override {
         return connection_.MessageRoom();
+    }
+
+    bool WantsNotes() const noexcept override {
+        return connection_.WantsMessageNotes();
     }
 
 private:

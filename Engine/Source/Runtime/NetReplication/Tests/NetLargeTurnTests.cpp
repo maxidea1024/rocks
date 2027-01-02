@@ -22,8 +22,9 @@ public:
         : capacity(capacity), messages_(&messages) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
-        auto sent = messages_->TrySendMessage(message);
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions& options) noexcept override {
+        auto sent = messages_->TrySendMessage(message, options);
         CHECK((sent && used + message.Size() <= capacity));
         used += message.Size();
         largest = message.Size() > largest ? message.Size() : largest;

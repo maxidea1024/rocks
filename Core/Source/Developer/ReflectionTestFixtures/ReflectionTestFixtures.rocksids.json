@@ -5641,6 +5641,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedMover::pose",
+      "id": "f3a11a5228e24d7585774ff21c9300f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedMover::step",
+      "id": "469b33ecd961486c872cdf38af7c5bfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedMover::turns",
+      "id": "716e621507a84fbfa16f2d72c687fc6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedOwner::count",
       "id": "a31e0554e45e4752931362e9044ebb46",
       "aliases": [],
@@ -5664,6 +5685,41 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedPlace::target",
       "id": "5ce33a148a184de78dcf9aad20239207",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedPose::crouched",
+      "id": "88ef53ca7d8b49e5acad69cec70c1565",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedPose::facing",
+      "id": "425fa478ac7342e782efc87abcf96092",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedPose::label",
+      "id": "0bf993d5b9d849109c45eb9efece9198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedPose::location",
+      "id": "9bd66ba0ab5c48999ab78b536f990549",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedPose::mode",
+      "id": "9851807934024baf94be37933d2ebe1f",
       "aliases": [],
       "retired": false
     },
@@ -5762,6 +5818,20 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedSpot::parents",
       "id": "9aa5962bb9394cbea2a0e4fcb179c71b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedStep::count",
+      "id": "809bbd93c9c84731ba34642de1937270",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedStep::place",
+      "id": "f86a4e33f937412fb46018a8720d0f3f",
       "aliases": [],
       "retired": false
     },
@@ -10389,6 +10459,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedMover",
+      "id": "79679c95395247579e0795d15c14b736",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedOwner",
       "id": "1941a8a6313f4afcaa676750565fbfc7",
       "aliases": [],
@@ -10398,6 +10475,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedPlace",
       "id": "2bce07a9b8e14f43af990a76577f7bb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedPose",
+      "id": "559157043e9c42319687d61305a71388",
       "aliases": [],
       "retired": false
     },
@@ -10433,6 +10517,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedStance",
       "id": "554879a546b0463b8ac23a333d5569bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedStep",
+      "id": "6a2274addf044c4bb3d536569ffffa63",
       "aliases": [],
       "retired": false
     },

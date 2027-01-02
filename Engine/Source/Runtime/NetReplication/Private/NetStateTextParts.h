@@ -35,8 +35,16 @@ StringView RecordStateName(NetRecordState state) noexcept;
 void AppendScopeChange(StringBuilderBase& out, const NetScopeChange& change,
                        uint32 revision) noexcept;
 
+// 모든 필드의 값을 가장 많이 쓸 때의 bit 수다. NetDelta 필드의 단위 mask도 센다.
+ROCKS_NETREPLICATION_API uint64 MostBits(const NetSchema& schema) noexcept;
+
 // 문자 하나를 escape해 붙인다. quote는 글을 묶은 따옴표다.
 void AppendEscaped(StringBuilderBase& out, char32_t point, char32_t quote) noexcept;
+
+// 마디 하나의 값을 글로 쓴다. 앞의 상태가 없어도 되는 값 하나짜리만 준다. cell은 그 마디의 칸이다.
+// 부동소수점 환경은 부르는 쪽이 정한다(WithExactReals).
+void DescribeNodeValue(const NetValueNode& node, const uint8* cell,
+                       StringBuilderBase& out) noexcept;
 
 // 부분의 이름이다: "Door", 실행 중에 더했으면 "DoorHandle (added #1)", schema가 물려받은 타입의
 // 것이면 "DoorHandle (added #1) as Component". type은 실제 타입이고 schema의 것과 같으면 null이다.

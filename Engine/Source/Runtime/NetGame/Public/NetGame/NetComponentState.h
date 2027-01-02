@@ -90,7 +90,7 @@ private:
     ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Component> part;
     ROCKS_PROPERTY(Replicated, Transient, NetRange = "0..1023") uint16 declared = NotDeclared;
     // SceneComponent가 아니거나 Actor의 루트면 None이다. 루트의 자리는 NetTransform이 나른다.
-    ROCKS_PROPERTY(Replicated, Transient) NetPlacement placement;
+    ROCKS_PROPERTY(Replicated, Transient, NetDelta) NetPlacement placement;
     ROCKS_PROPERTY(Replicated, Transient) bool visible = true;
     ROCKS_PROPERTY(Replicated, Transient) bool hiddenInGame = false;
     // component가 부분이면 뜻이 없다. 자기 필드로 간다.

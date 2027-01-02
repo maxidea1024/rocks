@@ -49,13 +49,17 @@ usize WindowCost(uint32 fragmentCount, usize byteCount) noexcept {
 } // namespace
 
 struct NetReliableChannel::Outgoing {
-    explicit Outgoing(Allocator& allocator) noexcept : bytes(allocator) {
+    explicit Outgoing(Allocator& allocator) noexcept : bytes(allocator), notes(allocator) {
     }
 
     Array<uint8> bytes;
-    FragmentSet pending;   // 실어야 할 조각
-    FragmentSet delivered; // 도착한 조각
-    FragmentSet sent;      // 한 번이라도 실은 조각
+    Array<uint8> notes;      // 조각마다의 쪽지와 첫 조각의 쪽지다
+    usize noteBytes = 0;     // 그 가운데 조각마다의 것
+    uint32 noteSet = 0;      // 쪽지의 번호를 푸는 표의 차례
+    bool lacksNotes = false; // 만들거나 담을 메모리가 없었다
+    FragmentSet pending;     // 실어야 할 조각
+    FragmentSet delivered;   // 도착한 조각
+    FragmentSet sent;        // 한 번이라도 실은 조각
     uint32 fragmentCount = 0;
     uint32 pendingCount = 0;
     uint32 deliveredCount = 0;
@@ -139,6 +143,16 @@ Result<uint32> NetReliableChannel::TryQueue(Span<const uint8> message,
     }
 
     entry.isSecret = options.isSecret;
+    // 쪽지는 대기 상한에 세지 않는다. 캡처를 켜도 보내는 것이 달라지지 않는다.
+    entry.noteBytes = options.note.Size();
+    entry.noteSet = noteSet_;
+    entry.lacksNotes = options.isNoteCut;
+    if (!entry.notes.TryAppend(options.note) || !entry.notes.TryAppend(options.firstNote)) {
+        entry.notes.Reset();
+        entry.noteBytes = 0;
+        entry.lacksNotes = true;
+    }
+
     entry.fragmentCount = FragmentCountOf(message.Size());
     entry.pendingCount = entry.fragmentCount;
     for (uint32 index = 0; index < entry.fragmentCount; ++index) {
@@ -212,6 +226,21 @@ bool NetReliableChannel::WriteNext(NetPacketWriter& packet, NetStatBlock& stats)
         return false;
     }
 
+    if (packet.WantsNote()) {
+        uint8 noteHead[NetMessageNoteHead::ByteCount];
+        NetMessageNoteHead{.sequence = sequence,
+                           .byteCount = static_cast<uint32>(entry.bytes.Size())}
+            .Write(noteHead);
+        const Span<const uint8> notes = entry.notes.View();
+        const bool isRetired = entry.noteSet != noteSet_;
+        packet.AddNote(Span<const uint8>(noteHead),
+                       isRetired ? Span<const uint8>()
+                                 : notes.Slice(0, fragment == 0 ? notes.Size() : entry.noteBytes));
+        if (entry.lacksNotes && !isRetired) {
+            packet.CutNotes();
+        }
+    }
+
     stats.Add(entry.sent.Contains(fragment) ? StatReliableResent : StatReliableSent);
     entry.sent.Add(fragment);
     entry.pending.Remove(fragment);
@@ -244,6 +273,7 @@ uint32 NetReliableChannel::OnFragmentFate(const NetPacketItem& item, bool delive
     queuedBytes_ -= entry.bytes.Size() + NetReliableMessageCost;
     // 자리는 앞의 것이 모두 도착할 때까지 남는다. 받는 쪽도 그때까지 붙잡고 있다.
     entry.bytes = Array<uint8>(NetAllocator());
+    entry.notes = Array<uint8>(NetAllocator());
     const uint32 before = oldest_;
     DropDelivered();
     return oldest_ - before;

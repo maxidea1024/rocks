@@ -97,7 +97,8 @@ public:
         : client_(client), delivered(allocator) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions&) noexcept override {
         const auto read = client_.receiver->ReadMessage(message, nullptr);
         if (!read) {
             error = read.Error();
@@ -129,7 +130,8 @@ public:
         : server_(server), connection_(connection) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions&) noexcept override {
         NetFrameOutcome read = NetFrameOutcome::Retry;
         // 메모리가 모자라면 서버가 반영한 데부터 같은 메시지를 다시 읽는다.
         for (uint32 round = 0; round < 3 && read == NetFrameOutcome::Retry; ++round) {

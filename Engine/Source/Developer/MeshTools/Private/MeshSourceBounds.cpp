@@ -364,6 +364,11 @@ namespace rocks {
 Result<bool> ReadStaticMeshSourceBounds(Allocator& allocator, ObjectRegistry& registry,
                                         const ObjectAccessContext& access, ObjectHandle mesh,
                                         Box<double>& box) noexcept {
+    // hook은 조립 부품 때문에 스킨 메시도 읽으므로 맨 위의 타입은 여기서 본다.
+    if (auto borrowed = registry.Resolve<StaticMesh>(access, mesh); !borrowed) {
+        return Result<bool>::Failure(borrowed.Error());
+    }
+
     return mesh_source_bounds::StaticMeshBoundsHook.read(allocator, registry, access, mesh, box);
 }
 

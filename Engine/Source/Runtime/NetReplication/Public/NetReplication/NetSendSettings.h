@@ -16,6 +16,9 @@ struct NetSendSettings {
     double rpcBoost = 2.0;
     // 이보다 오래 기다린 객체의 점수는 제곱으로 오른다. 1 이상이다.
     uint32 starvePasses = 30;
+    // NetDelta 필드의 갱신에서 상대가 이미 가진 멤버를 뺀다. 끄면 언제나 통째로 싣는다. 형식은
+    // 같으므로 도는 중에 바꿔도 된다.
+    bool leavesOutKnownMembers = true;
 
     friend constexpr bool operator==(const NetSendSettings&,
                                      const NetSendSettings&) noexcept = default;

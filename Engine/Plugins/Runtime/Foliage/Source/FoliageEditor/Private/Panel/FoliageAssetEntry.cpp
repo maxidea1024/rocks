@@ -6,6 +6,7 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 
 namespace rocks {
@@ -27,6 +28,17 @@ const AssetIndexEntry* FindFoliageAsset(editor::EditorAssetSession* session,
 
     const auto found = session->Service().Index().FindById(asset);
     return found ? found.Value() : nullptr;
+}
+
+StringView FindFoliageAssetName(editor::EditorAssetSession* session,
+                                const AssetId& asset) noexcept {
+    if (const AssetIndexEntry* const entry = FindFoliageAsset(session, asset); entry != nullptr) {
+        return FoliageAssetName(entry->path.View());
+    }
+
+    const EditorPackageInfo* const package =
+        session != nullptr && session->IsOpen() ? session->Packages().Find(asset) : nullptr;
+    return package != nullptr ? FoliageAssetName(package->logicalPath.View()) : StringView();
 }
 
 StringView FoliageAssetName(StringView path) noexcept {

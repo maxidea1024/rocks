@@ -226,6 +226,11 @@ public:
     ROCKS_NETREPLICATION_API SharedPtr<const NetTypeSchema>
     TypeOf(const NetObjectReference& reference) const noexcept;
 
+    // 타입 번호의 표다.
+    const NetSchemaTable& Table() const noexcept {
+        return *table_;
+    }
+
     // 권한 쪽이 객체 번호를 싣는 bit 수다. 첫 State frame을 받기 전이면 0이다.
     uint32 IndexBits() const noexcept {
         return indexBits_;
@@ -970,7 +975,7 @@ private:
     NetObjectHost* host_;
     const NetSchemaTable* table_;
     NetPlacedDirectory* placed_;
-    NetStateStore store_;
+    NetStateStore store_{NetStoreSide::Receiving};
     NetReferenceIndex uses_;
     // 지금 쓰는 필드의 대상이다.
     Array<NetReferenceTarget> targets_;

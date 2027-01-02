@@ -71,6 +71,8 @@ ROCKS_NETREPLICATION_API NetStateHeader ReadStateHeader(NetBitReader& reader) no
 ROCKS_NETREPLICATION_API void WriteFieldMask(NetBitWriter& writer, const NetFieldMask& mask,
                                              uint32 count) noexcept;
 ROCKS_NETREPLICATION_API NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept;
+// count개의 mask가 가장 많이 쓸 때의 bit 수다.
+ROCKS_NETREPLICATION_API uint32 MostFieldMaskBits(uint32 count) noexcept;
 
 // 배치 참조는 쓰지 않는다. 그것은 자리 번호 0 뒤에 토큰으로 온다(6.58절).
 ROCKS_NETREPLICATION_API void WriteObjectReference(NetBitWriter& writer,

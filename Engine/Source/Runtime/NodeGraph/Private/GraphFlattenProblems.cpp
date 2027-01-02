@@ -1,7 +1,9 @@
 #include "GraphFlattenProblems.h"
+#include "GraphLoops.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
+#include <NodeGraph/NodeTypeDescriptor.h>
 
 namespace rocks::nodegraph {
 
@@ -10,7 +12,7 @@ StringView FlattenProblemMessage(FlattenProblemKind kind) noexcept {
     case FlattenProblemKind::Disabled:
         return "Collapsed graph nodes cannot be disabled";
     case FlattenProblemKind::MultipleEdges:
-        return "A collapsed graph input has more than one connection";
+        return "An input or output of a collapsed graph has too many connections";
     case FlattenProblemKind::TooDeep:
         return "Collapsed graphs nest deeper than the document has graphs";
     case FlattenProblemKind::Loop:
@@ -53,7 +55,7 @@ public:
     FlattenSurvey(const GraphDocument& document, const FlattenNodeTypes& types,
                   Allocator& allocator, Array<FlattenProblem>& problems) noexcept
         : document_(document), types_(types), problems_(problems), scopes_(allocator),
-          passNodes_(allocator), next_(allocator), walks_(allocator) {
+          passNodes_(allocator), firstNext_(allocator), next_(allocator), onLoop_(allocator) {
     }
 
     Result<void> Run(const Graph& main) noexcept {
@@ -133,12 +135,6 @@ private:
             }
         }
 
-        if (HasSharedInput(graph, node.id)) {
-            if (auto added = Add(FlattenProblemKind::MultipleEdges, node.id, graph); !added) {
-                return added;
-            }
-        }
-
         FlattenScope scope;
         scope.graph = &sub;
         scope.owner = node.id;
@@ -148,14 +144,39 @@ private:
             scope.output = inner.type == types_.output ? &inner : scope.output;
         }
 
+        if (HasTooManyEdges(graph, node.id, sub.inputs.View())) {
+            if (auto added = Add(FlattenProblemKind::MultipleEdges, node.id, graph); !added) {
+                return added;
+            }
+        }
+
+        if (scope.output != nullptr && HasTooManyEdges(sub, scope.output->id, sub.outputs.View())) {
+            if (auto added = Add(FlattenProblemKind::MultipleEdges, scope.output->id, sub);
+                !added) {
+                return added;
+            }
+        }
+
         return scopes_.TryPushBack(scope);
     }
 
-    // node의 입력 핀 하나에 간선이 둘 이상 들어오는가.
-    static bool HasSharedInput(const Graph& graph, Guid node) noexcept {
+    // node의 받는 핀 가운데 허용보다 많은 간선이 들어오는 것이 있는가. pins는 그 경계 핀들이다.
+    bool HasTooManyEdges(const Graph& graph, Guid node,
+                         Span<const GraphBoundaryPin> pins) const noexcept {
         for (usize index = 0; index < graph.edges.Size(); ++index) {
             const GraphEdge& edge = graph.edges[index];
-            if (edge.toNode == node && FindFlattenEdge(graph, node, &edge.toPin) != &edge) {
+            if (!(edge.toNode == node)) {
+                continue;
+            }
+
+            // 이 핀의 몇째 간선인지 센다.
+            usize count = 1;
+            for (usize before = 0; before < index; ++before) {
+                const GraphEdge& other = graph.edges[before];
+                count += other.toNode == node && other.toPin == edge.toPin ? 1 : 0;
+            }
+
+            if (count > EdgeLimit(pins, edge.toPin)) {
                 return true;
             }
         }
@@ -163,35 +184,57 @@ private:
         return false;
     }
 
-    uint32 EdgeIndex(uint32 scope, const GraphEdge* edge) const noexcept {
-        return edge == nullptr ? NoFlattenIndex
-                               : scopes_[scope].firstEdge +
-                                     static_cast<uint32>(edge - scopes_[scope].graph->edges.Data());
+    usize EdgeLimit(Span<const GraphBoundaryPin> pins, Name key) const noexcept {
+        if (types_.shared == FlattenSharedInputs::Link) {
+            for (const GraphBoundaryPin& pin : pins) {
+                if (pin.key == key) {
+                    return pin.maxEdges == UnlimitedEdges ? NumericLimits<usize>::Max()
+                                                          : pin.maxEdges;
+                }
+            }
+        }
+
+        return 1;
     }
 
-    // 간선의 값이 지나가는 노드에서 나오면 그 노드로 값을 넣는 간선이다. 값을 만드는 노드에서
-    // 나오거나 지나가는 핀에 연결이 없으면 없음이다.
-    uint32 NextOf(uint32 at, const GraphEdge& edge) const noexcept {
+    // scope at의 node로 들어오는 간선들을 next_에 더한다. pin이 있으면 그 핀의 것만이다.
+    Result<void> AddEdgesInto(uint32 at, Guid node, const Name* pin) noexcept {
+        const FlattenScope& scope = scopes_[at];
+        for (usize index = 0; index < scope.graph->edges.Size(); ++index) {
+            const GraphEdge& edge = scope.graph->edges[index];
+            if (!(edge.toNode == node) || (pin != nullptr && !(edge.toPin == *pin))) {
+                continue;
+            }
+
+            if (auto pushed = next_.TryPushBack(scope.firstEdge + static_cast<uint32>(index));
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 간선의 값이 지나가는 노드에서 나오면 그 노드로 값을 넣는 간선들을 더한다. 값을 만드는
+    // 노드에서 나오거나 지나가는 핀에 연결이 없으면 없다.
+    Result<void> AddNextOf(uint32 at, const GraphEdge& edge) noexcept {
         const FlattenScope& scope = scopes_[at];
         if (scope.input != nullptr && edge.fromNode == scope.input->id) {
-            return EdgeIndex(scope.parent, FindFlattenEdge(*scopes_[scope.parent].graph,
-                                                           scope.owner, &edge.fromPin));
+            return AddEdgesInto(scope.parent, scope.owner, &edge.fromPin);
         }
 
         const FlattenPassNode* pass = passNodes_.Find(edge.fromNode);
         if (pass == nullptr) {
-            return NoFlattenIndex;
+            return Result<void>::Success();
         }
 
         if (pass->scope == NoFlattenIndex) {
-            return EdgeIndex(at, FindFlattenEdge(*scope.graph, edge.fromNode, nullptr));
+            return AddEdgesInto(at, edge.fromNode, nullptr);
         }
 
         const FlattenScope& inner = scopes_[pass->scope];
-        return inner.output != nullptr
-                   ? EdgeIndex(pass->scope,
-                               FindFlattenEdge(*inner.graph, inner.output->id, &edge.fromPin))
-                   : NoFlattenIndex;
+        return inner.output != nullptr ? AddEdgesInto(pass->scope, inner.output->id, &edge.fromPin)
+                                       : Result<void>::Success();
     }
 
     Result<void> LinkEdges() noexcept {
@@ -201,63 +244,44 @@ private:
             count += static_cast<uint32>(scope.graph->edges.Size());
         }
 
-        if (auto reserved = next_.TryReserve(count); !reserved) {
+        if (auto reserved = firstNext_.TryReserve(static_cast<usize>(count) + 1); !reserved) {
             return reserved;
         }
 
-        for (uint32 at = 0; at < scopes_.Size(); ++at) {
+        auto added = firstNext_.TryPushBack(0);
+        for (uint32 at = 0; added && at < scopes_.Size(); ++at) {
             for (const GraphEdge& edge : scopes_[at].graph->edges) {
-                if (auto pushed = next_.TryPushBack(NextOf(at, edge)); !pushed) {
-                    return pushed;
+                added = AddNextOf(at, edge);
+                if (added) {
+                    added = firstNext_.TryPushBack(static_cast<uint32>(next_.Size()));
+                }
+
+                if (!added) {
+                    return added;
                 }
             }
         }
 
-        return Result<void>::Success();
+        return added;
     }
 
-    // 간선마다 다음이 하나뿐이므로 걸음마다 번호를 적어, 같은 걸음의 번호를 다시 만나면 고리다.
     Result<void> MarkLoops() noexcept {
-        if (auto sized = walks_.TryResize(next_.Size()); !sized) {
-            return sized;
+        if (auto found = FindGraphLoops(firstNext_.View(), next_.View(), onLoop_); !found) {
+            return found;
         }
 
-        for (uint32& walk : walks_) {
-            walk = 0;
-        }
-
-        for (uint32 start = 0; start < next_.Size(); ++start) {
-            const uint32 walk = start + 1;
-            uint32 at = start;
-            while (at != NoFlattenIndex && walks_[at] == 0) {
-                walks_[at] = walk;
-                at = next_[at];
-            }
-
-            if (at == NoFlattenIndex || walks_[at] != walk) {
-                continue;
-            }
-
-            const uint32 first = at;
-            do {
-                if (FlattenPassNode* pass = passNodes_.Find(EdgeAt(at).fromNode)) {
+        uint32 at = 0;
+        for (const FlattenScope& scope : scopes_) {
+            for (const GraphEdge& edge : scope.graph->edges) {
+                FlattenPassNode* const pass =
+                    onLoop_[at++] ? passNodes_.Find(edge.fromNode) : nullptr;
+                if (pass != nullptr) {
                     pass->onLoop = true;
                 }
-
-                at = next_[at];
-            } while (at != first);
+            }
         }
 
         return Result<void>::Success();
-    }
-
-    const GraphEdge& EdgeAt(uint32 index) const noexcept {
-        uint32 scope = 0;
-        while (index - scopes_[scope].firstEdge >= scopes_[scope].graph->edges.Size()) {
-            ++scope;
-        }
-
-        return scopes_[scope].graph->edges[index - scopes_[scope].firstEdge];
     }
 
     Result<void> ReportLoops() noexcept {
@@ -282,9 +306,10 @@ private:
     Array<FlattenProblem>& problems_;
     Array<FlattenScope> scopes_;
     HashMap<Guid, FlattenPassNode> passNodes_;
-    // 간선의 값이 온 간선이다(NextOf).
+    // 간선 i의 값이 온 간선들은 next_의 [firstNext_[i], firstNext_[i + 1])이다.
+    Array<uint32> firstNext_;
     Array<uint32> next_;
-    Array<uint32> walks_;
+    Array<bool> onLoop_;
 };
 
 } // namespace
@@ -294,17 +319,6 @@ const Graph* FindCollapsedGraph(const GraphDocument& document, Guid node) noexce
     for (const Graph& graph : document.graphs) {
         if (graph.role == GraphRole::Collapsed && graph.ownerNode == node) {
             found = &graph;
-        }
-    }
-
-    return found;
-}
-
-const GraphEdge* FindFlattenEdge(const Graph& graph, Guid node, const Name* pin) noexcept {
-    const GraphEdge* found = nullptr;
-    for (const GraphEdge& edge : graph.edges) {
-        if (edge.toNode == node && (pin == nullptr || edge.toPin == *pin)) {
-            found = &edge;
         }
     }
 

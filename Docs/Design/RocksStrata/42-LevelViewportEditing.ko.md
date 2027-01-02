@@ -340,7 +340,7 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - 머티리얼은 맞은 메시의 그 슬롯에 바른다(Shift면 모든 슬롯).
 
 **2. 무엇을 놓는가(EditorFramework `AssetKindDesc::placement`).**
-- `struct AssetPlacement { TypeId actor; StringView rootField; }`를 에셋 종류의 등록 내용에 더한다. `actor`는 만들 Actor 타입이고, `rootField`는 그 루트 컴포넌트에서 에셋 참조를 쓸 필드 이름이다(예: `AmbientSound`의 `sound`, `StaticMeshActor`의 `staticMesh`). 둘 다 비면 그 종류는 놓을 수 없다. 하나만 비면 등록이 InvalidArgument다. 파생 타입은 가장 가까운 종류의 것을 쓴다(`preview`와 같은 규칙 — `AssetKindRegistry::Placement`).
+- `struct AssetPlacement { TypeId actor; StringView rootField; bool isActorField = false; }`를 에셋 종류의 등록 내용에 더한다. `actor`는 만들 Actor 타입이고, `rootField`는 그 루트 컴포넌트에서 에셋 참조를 쓸 필드 이름이다(예: `AmbientSound`의 `sound`, `StaticMeshActor`의 `staticMesh`). `isActorField`가 참이면 그 필드는 Actor 자신의 것이다(예: `FoliageVolume`의 `spawner`). 둘 다 비면 그 종류는 놓을 수 없다. 하나만 비면 등록이 InvalidArgument다. 파생 타입은 가장 가까운 종류의 것을 쓴다(`preview`와 같은 규칙 — `AssetKindRegistry::Placement`).
 - 등록은 그 에셋을 아는 모듈이 한다. EditorAudio는 Sound Clip과 Sound Graph를, EditorMesh는 Static Mesh와 Skeletal Mesh를 등록한다. LevelEditor는 형식 이름을 모른다. 타입과 필드가 맞는지는 등록하는 모듈의 시험이 실제 World에 놓아 본다.
 
 **3. 판정(LevelEditor `LevelViewportAssetDrop`).**

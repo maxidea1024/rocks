@@ -74,10 +74,21 @@ struct FlattenScene {
         ok = ok && document.graphs[graph].edges.TryPushBack(edge).IsOk();
     }
 
+    // 하위 그래프 graph의 경계 핀 key가 받는 간선의 상한이다.
+    void Limit(usize graph, bool isInput, StringView key, uint16 maxEdges) noexcept {
+        GraphBoundaryPin pin;
+        pin.key = Pin(key);
+        pin.maxEdges = maxEdges;
+        Graph& sub = document.graphs[graph];
+        ok = ok && (isInput ? sub.inputs : sub.outputs).TryPushBack(pin).IsOk();
+    }
+
     // 펼친다. 할당 실패가 없어야 한다.
-    bool Flatten() noexcept {
-        auto flattened =
-            FlattenCollapsedGraphs(document, document.graphs[0], env.names, flat, owners, problems);
+    bool Flatten(FlattenSharedInputs shared = FlattenSharedInputs::Reject) noexcept {
+        flat = Graph(env.allocator);
+        owners.Clear();
+        auto flattened = FlattenCollapsedGraphs(document, document.graphs[0], env.names, flat,
+                                                owners, problems, shared);
         return ok && flattened && flattened.Value() == problems.IsEmpty();
     }
 
@@ -314,6 +325,109 @@ TEST(NodeGraph_FlattenReportsEveryProblem) {
 
     REQUIRE(scene.Flatten());
     CHECK(scene.ProblemsAre(FlattenProblemKind::MultipleEdges, {8}));
+}
+
+// 여럿을 받는 경계 입력은 간선마다 안쪽의 받는 핀에 이어진다. 상한을 넘으면 문제다.
+TEST(NodeGraph_FlattenLinksEveryEdgeOfASharedInput) {
+    TestEnv env;
+    FlattenScene scene(env);
+    const usize outer = scene.AddCollapsed(0, 5);
+    const usize inner = scene.AddCollapsed(outer, 6);
+    for (const uint64 work : {1u, 2u, 3u}) {
+        (void)scene.AddWork(0, work);
+    }
+
+    (void)scene.AddWork(inner, 7);
+    (void)scene.AddWork(0, 8);
+    scene.Limit(outer, true, "a", 2);
+    scene.Limit(inner, true, "b", UnlimitedEdges);
+    scene.Connect(0, 1, "Result", 5, "a");
+    scene.Connect(0, 2, "Result", 5, "a");
+    // 바깥 경계의 둘과 안의 하나를 함께 받는다.
+    (void)scene.AddWork(outer, 9);
+    scene.Connect(outer, 51, "a", 6, "b");
+    scene.Connect(outer, 9, "Result", 6, "b");
+    scene.Connect(inner, 61, "b", 7, "A");
+    // 그대로 지나는 값도 둘 다 나온다.
+    scene.Connect(outer, 51, "a", 52, "o");
+    scene.Connect(0, 5, "o", 8, "A");
+    REQUIRE(scene.Flatten(FlattenSharedInputs::Link));
+    CHECK(scene.problems.IsEmpty());
+    CHECK(scene.HasOnly({{1, "Result", 7, "A"},
+                         {2, "Result", 7, "A"},
+                         {9, "Result", 7, "A"},
+                         {1, "Result", 8, "A"},
+                         {2, "Result", 8, "A"}}));
+
+    REQUIRE(scene.Flatten());
+    CHECK(scene.ProblemsAre(FlattenProblemKind::MultipleEdges, {5, 6}));
+    scene.Connect(0, 3, "Result", 5, "a");
+    REQUIRE(scene.Flatten(FlattenSharedInputs::Link));
+    CHECK(scene.ProblemsAre(FlattenProblemKind::MultipleEdges, {5}));
+}
+
+// 경계 출력도 같다. 받지 않는 도메인에서는 하나만 조용히 쓰지 않고 안쪽의 출력 노드에 알린다.
+TEST(NodeGraph_FlattenLinksEveryEdgeOfASharedOutput) {
+    TestEnv env;
+    FlattenScene scene(env);
+    const usize sub = scene.AddCollapsed(0, 5);
+    (void)scene.AddWork(sub, 1);
+    (void)scene.AddWork(sub, 2);
+    (void)scene.AddWork(0, 8);
+    (void)scene.AddWork(0, 9);
+    scene.Limit(sub, false, "o", UnlimitedEdges);
+    scene.Connect(sub, 1, "Result", 52, "o");
+    scene.Connect(sub, 2, "Result", 52, "o");
+    scene.Connect(sub, 51, "a", 52, "o");
+    scene.Connect(0, 9, "Result", 5, "a");
+    scene.Connect(0, 5, "o", 8, "A");
+    REQUIRE(scene.Flatten(FlattenSharedInputs::Link));
+    CHECK(scene.HasOnly({{1, "Result", 8, "A"}, {2, "Result", 8, "A"}, {9, "Result", 8, "A"}}));
+    REQUIRE(scene.Flatten());
+    CHECK(scene.ProblemsAre(FlattenProblemKind::MultipleEdges, {52}));
+}
+
+// 같은 값이 두 길로 오면 간선 하나다.
+TEST(NodeGraph_FlattenKeepsOneOfEqualEdges) {
+    TestEnv env;
+    FlattenScene scene(env);
+    const usize sub = scene.AddCollapsed(0, 5);
+    (void)scene.AddWork(sub, 1);
+    (void)scene.AddWork(0, 8);
+    scene.Connect(sub, 1, "Result", 52, "o");
+    scene.Connect(sub, 1, "Result", 52, "p");
+    scene.Connect(0, 5, "o", 8, "A");
+    scene.Connect(0, 5, "p", 8, "A");
+    REQUIRE(scene.Flatten(FlattenSharedInputs::Link));
+    CHECK(scene.HasOnly({{1, "Result", 8, "A"}}));
+}
+
+// 여럿을 받는 입력에서는 값이 갈라져 온다. 어느 길이 고리여도 찾고, 고리 사이에 있을 뿐인 재경유는
+// 알리지 않는다.
+TEST(NodeGraph_FlattenFindsLoopsAmongSharedEdges) {
+    TestEnv env;
+    FlattenScene scene(env);
+    const uint64 loops[] = {5, 6};
+    for (const uint64 node : loops) {
+        const usize sub = scene.AddCollapsed(0, node);
+        scene.Limit(sub, true, "a", UnlimitedEdges);
+        scene.Connect(sub, node * 10 + 1, "a", node * 10 + 2, "o");
+    }
+
+    (void)scene.AddWork(0, 1);
+    (void)scene.AddReroute(0, 3);
+    scene.Connect(0, 5, "o", 5, "a");
+    scene.Connect(0, 1, "Result", 5, "a");
+    scene.Connect(0, 5, "o", 3, "In");
+    scene.Connect(0, 3, "Out", 6, "a");
+    scene.Connect(0, 6, "o", 6, "a");
+    REQUIRE(scene.Flatten(FlattenSharedInputs::Link));
+    CHECK(scene.ProblemsAre(FlattenProblemKind::Loop, {5, 6}));
+
+    // 두 접힌 노드가 서로 이은 긴 고리면 재경유도 그 위다.
+    scene.Connect(0, 6, "o", 5, "a");
+    REQUIRE(scene.Flatten(FlattenSharedInputs::Link));
+    CHECK(scene.ProblemsAre(FlattenProblemKind::Loop, {3, 5, 6}));
 }
 
 // 서로를 품은 손상 문서는 TooDeep으로 끝난다.

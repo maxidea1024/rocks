@@ -1,30 +1,56 @@
+#include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 
+#include <Base/InitializerList.h>
+#include <Core/Move.h>
 #include <Platform/Fatal.h>
 
 // 기록부의 닫기 직전 통지다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 1 — UE
 // PreTransactionFinalized). End가 깊이 1인 Transaction을 확정하기 전에 구독자를 부른다.
 namespace rocks::editor {
 
-Result<void> TransactionHistory::AddClosingListener(TransactionClosingListener& listener) noexcept {
-    for (TransactionClosingListener* existing : closingListeners_) {
-        if (existing == &listener) {
+namespace {
+
+// 구조 단계의 기준 객체를 배열에 모은다. 첫 실패에서 멈춘다.
+class AnchorCollector final : public PackageAnchorVisitor {
+public:
+    explicit AnchorCollector(Array<ObjectHandle>& out) noexcept : out_(out) {
+    }
+
+    void Visit(ObjectHandle anchor) noexcept override {
+        if (result) {
+            result = out_.TryPushBack(anchor);
+        }
+    }
+
+    Result<void> result = Result<void>::Success();
+
+private:
+    Array<ObjectHandle>& out_;
+};
+
+} // namespace
+
+Result<void> TransactionHistory::AddClosingListener(TransactionClosingListener& listener,
+                                                    TransactionClosingOrder order) noexcept {
+    for (const ClosingEntry& existing : closingListeners_) {
+        if (existing.listener == &listener) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return closingListeners_.TryPushBack(&listener);
+    return closingListeners_.TryPushBack(ClosingEntry{&listener, order});
 }
 
 void TransactionHistory::RemoveClosingListener(TransactionClosingListener& listener) noexcept {
     for (usize index = 0; index < closingListeners_.Size(); ++index) {
-        if (closingListeners_[index] != &listener) {
+        if (closingListeners_[index].listener != &listener) {
             continue;
         }
 
         // 통지 중이면 자리를 비워 두고 통지가 끝난 뒤 당긴다(그 뒤 콜백을 받지 않는다).
         if (closing_) {
-            closingListeners_[index] = nullptr;
+            closingListeners_[index].listener = nullptr;
             closingRemoved_ = true;
         } else {
             (void)closingListeners_.TryRemoveAt(index, 1);
@@ -32,6 +58,75 @@ void TransactionHistory::RemoveClosingListener(TransactionClosingListener& liste
 
         return;
     }
+}
+
+Result<void> TransactionHistory::CollectOpenObjects(Array<ObjectHandle>& out) const noexcept {
+    if (depth_ == 0) {
+        return Result<void>::Success();
+    }
+
+    for (const TransactionStepLink& step : transactions_[transactions_.Size() - 1]->steps_) {
+        for (const UniquePtr<TransactionTarget>& target : step->targets) {
+            bool isConfirmed = false;
+            for (const TransactionField& field : target->fields) {
+                isConfirmed = isConfirmed || field.confirmed;
+            }
+
+            if (!isConfirmed) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(target->object); !added) {
+                return added;
+            }
+        }
+
+        const StructuralStep* const structural = step->structural.Get();
+        if (structural == nullptr || !structural->ChangesContent()) {
+            continue;
+        }
+
+        for (const ObjectHandle object : structural->Objects()) {
+            if (auto added = out.TryPushBack(object); !added) {
+                return added;
+            }
+        }
+
+        AnchorCollector anchors(out);
+        structural->VisitPackageAnchors(anchors);
+        if (!anchors.result) {
+            return Move(anchors.result);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::NoteCopies(Span<const ObjectHandle> sources,
+                                            Span<const ObjectHandle> copies) noexcept {
+    if (sources.Size() != copies.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (depth_ == 0) {
+        return Result<void>::Success();
+    }
+
+    Array<CopiedObject>& pairs = transactions_[transactions_.Size() - 1]->copies_;
+    if (auto reserved = pairs.TryReserve(pairs.Size() + sources.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < sources.Size(); ++index) {
+        (void)pairs.TryPushBack(CopiedObject{sources[index], copies[index]}); // 예약했다
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::CollectOpenCopies(Array<CopiedObject>& out) const noexcept {
+    return depth_ == 0 ? Result<void>::Success()
+                       : out.TryAppend(transactions_[transactions_.Size() - 1]->copies_.View());
 }
 
 bool TransactionHistory::HasOpenEdit(ObjectHandle object) const noexcept {
@@ -46,9 +141,13 @@ void TransactionHistory::NotifyClosing(uint64 id) noexcept {
     const bool preparingBefore = preparing_;
     const bool exclusiveBefore = exclusive_;
     closing_ = true;
-    for (usize index = 0; index < count; ++index) {
-        if (TransactionClosingListener* listener = closingListeners_[index]) {
-            listener->OnTransactionClosing(*this, id);
+    for (const TransactionClosingOrder order :
+         {TransactionClosingOrder::Write, TransactionClosingOrder::Follow}) {
+        for (usize index = 0; index < count; ++index) {
+            const ClosingEntry entry = closingListeners_[index];
+            if (entry.listener != nullptr && entry.order == order) {
+                entry.listener->OnTransactionClosing(*this, id);
+            }
         }
     }
 
@@ -57,7 +156,7 @@ void TransactionHistory::NotifyClosing(uint64 id) noexcept {
         closingRemoved_ = false;
         usize kept = 0;
         for (usize index = 0; index < closingListeners_.Size(); ++index) {
-            if (closingListeners_[index] != nullptr) {
+            if (closingListeners_[index].listener != nullptr) {
                 closingListeners_[kept++] = closingListeners_[index];
             }
         }

@@ -65,3 +65,4 @@
 | BD60 | SDK는 빌드하지 않은 것까지 모든 엔진 플러그인의 `rocksids.json`을 싣는다(3.14절) | 권장안 |
 | BD61 | SDK에서는 에디터가 쿠킹한다: `RocksStrata <프로젝트> --run=asset-cook --profile=<id>`(3.14절, UE와 같음). 3.10절 2항과 3항이 먼저다. 버린 안: `RocksCommandlet`을 SDK에 싣기(라이브러리 이름과 매크로가 에디터와 다름) | 권장안 |
 | BD62 | 시험 전용 모듈은 규칙에 `TestOnly`로 선언(3.3절): Program 타깃에만 들어가고 보통 모듈은 의존하지 못함, 이름 규칙은 없앰 | 권장안 |
+| BD63 | CI `native` 작업의 검증 단계는 준비가 끝났으면 앞의 검증이 실패해도 돈다. Windows의 commandlet과 Modular 타깃은 묶음 `modular`로 나눈다(3.14절) | 권장안 |

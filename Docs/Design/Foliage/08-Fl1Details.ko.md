@@ -107,15 +107,15 @@ UE에 있으나 지금 넣지 않는 것:
 
 묶음(`FoliageEditBlock`)은 타입 하나의 인스턴스이고 `types_`와 순서와 수가 같다. 인스턴스는 식생 번호 순이다. 새 번호는 늘 가장 크므로 끝에 붙고, 지우면 순서를 지키며 당긴다. 그래서 번호로 찾기는 이분 탐색이고 해시가 필요 없다. 묶음마다 다음 번호를 저장한다.
 
-에디터에서 칸 액터를 복제하면 `bases_`의 바닥 가운데 함께 복제한 액터만 사본으로 바뀌고 나머지는 원래 바닥을 가리킨다(`ActorDuplicator`). 사본도 제자리이므로 새 식생은 entityGuid가 작은 쪽이 받는다. 에셋 고르기는 기반 타입을 따라 올라가며 견주므로 `FoliageType` 필드에 파생 에셋이 모두 보인다(`AssetPicker.cpp`).
+에디터에서 칸 액터는 복제하지 못한다(FL4d). 바닥을 복제하면 식생이 따라 복사된다([12.7절](12-Fl4Details.ko.md)). 에셋 고르기는 기반 타입을 따라 올라가며 견주므로 `FoliageType` 필드에 파생 에셋이 모두 보인다(`AssetPicker.cpp`).
 
-**저장 형식.** `FoliageEditDataFormat`: 마커, 판 1, 묶음 수, 묶음마다 다음 번호와 인스턴스 수와 필드별 열. 같은 자료는 같은 byte다.
+**저장 형식.** `FoliageEditDataFormat`: 마커, 판 1(볼륨의 열을 더한 13.6절에서 2), 묶음 수, 묶음마다 다음 번호와 인스턴스 수와 필드별 열. 같은 자료는 같은 byte다.
 
 - 읽을 때 보는 것: 묶음 수가 `types_`와 같음, 번호가 오름차순이고 다음 번호보다 작음, 값이 유한함, 회전이 단위 길이, 바닥 번호가 `bases_` 안, 남는 byte 없음. 어긋나면 `CorruptData`이고 자료는 빈다(레벨은 읽기 전용으로 열린다). 새 판은 `Unsupported`다.
 - 0 byte 행은 `types_`가 비었을 때만 쓴다. 인스턴스를 모두 지운 칸은 묶음과 다음 번호를 그대로 적는다. 0 byte로 쓰면 다음 번호를 잃어 지운 번호를 다시 쓰게 된다.
 - 행이 없으면(hook을 부르지 않는다) 등록할 때 `types_`의 수만큼 빈 묶음을 만든다.
 
-**바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `RestoreInstances`(지운 것을 옛 번호로 되살린다), `FindOrAddType`, `FindOrAddBase`, `SetBaseTransform`이다. `FindOrAddBase`는 컴포넌트와 저장된 변환이 모두 같은 바닥에만 같은 번호를 준다(9.5절). 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
+**바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `RestoreInstances`(지운 것을 옛 번호로 되살린다), `FindOrAddType`, `FindOrAddBase`, `SetBase`(바닥 한 줄을 통째로 바꾼다)이다. `FindOrAddBase`는 컴포넌트와 저장된 변환이 모두 같은 바닥에만 같은 번호를 준다(9.5절). 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
 
 빈 묶음은 저장할 때도 남는다. 쓰지 않는 타입과 바닥은 `FoliageCellEditData::RemoveUnused`가 한 번에 빼고 번호를 다시 매긴다. 칸의 자료를 통째로 복사하고(`CopyEditData`) 맞바꾸는(`SwapEditData`) 정리 명령만 쓴다(11.6절).
 
@@ -160,7 +160,7 @@ UE에 있으나 지금 넣지 않는 것:
 - 등록된 컴포넌트에 `SetInstances`로 새 묶음을 넣으면 같은 번호끼리 견줘 변환이 달라진 자리의 타일만 다시 만든다. 그래서 편집 자료가 바뀐 묶음을 다시 만들 때 인스턴스의 순서를 지킨다(식생 번호 순, 8.4절). 하나를 지우면 뒤가 모두 당겨지므로, 지우기에는 인스턴스 하나를 지우는 함수를 쓴다.
 - 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `navigationGeometryExport`(`WhenCollidable` 기본, `Always`, `Never`. UE `CustomNavigableGeometry`)로 바꾼다. 이 값을 `PrimitiveComponent::SetNavigationGeometryExport`에 그대로 옮긴다.
 - `Always`인 식생은 충돌이 없어도 게임의 결과(길)를 바꾼다. 그래서 충돌이 있는 식생과 같이 다룬다: 밀도 배율을 따르지 않고, 게임에서 한도 없이 바로 만들고, 전용 서버의 쿠킹에 남긴다. UE는 이런 식생도 줄이고, 편집기에서 지은 navmesh에는 그대로 둔다.
-- 알려진 한계: 갱신 방식이 `DynamicModifiersOnly`인 게임에서, navmesh가 형상을 고정한 뒤에 스트리밍으로 온 칸의 식생은 다시 짓는 tile에서 빠진다. 식생의 컴포넌트는 레벨을 편입한 다음 Tick에 생기는데, 고정에 더하는 것은 편입하는 동안 등록된 형상뿐이기 때문이다(내비게이션 5.5절). 저장한 tile에는 식생이 들어 있으므로 modifier가 바뀌지 않는 곳은 맞다. Navigation 세션에 알렸다.
+- 갱신 방식이 `DynamicModifiersOnly`인 게임에서는, 식생의 컴포넌트가 레벨을 편입한 다음 Tick에 생겨 고정된 형상에 들지 못한다. 이것은 엔진이 푼다([내비게이션 14장](../Navigation/README.ko.md), NV14): 저장할 때 편집 World에 있던 인스턴스 메시를 tile의 중간 결과에 함께 저장하므로, 다시 지은 tile에도 남는다. 식생이 지킬 것은 하나다. navmesh를 짓고 저장하는 동안 편집 World에 식생의 인스턴스 메시가 있어야 한다. NV14 전에는 다시 짓는 tile에서 식생이 빠진다. 우회하는 코드를 넣지 않는다.
 
 ## 8.7 배율
 
@@ -204,7 +204,7 @@ UE와 다른 점:
 
 키에 넣는 것: 형식의 판(`WriteLevelKey`), 칸의 번호와 타입 에셋마다의 지문(`WriteComponentKey`), 구워 넣는 레벨의 모든 의존의 지문(`WriteEmbeddedLevelKey`; 레벨은 본문의 소프트 참조를 Hard로 적으므로 종류를 가리지 않는다). 칸의 번호는 인스턴스의 난수를 정한다. 쿠킹은 본문을 World가 아닌 임시 Registry에 풀므로 번호는 노드의 outer에서 읽는다. 쿠커는 메시를 열지 않는다.
 
-에디터 소스(`EditorAssetSource`)로 실행하는 Tryout은 편집 자료를 복제한다. 본문은 쿠킹처럼 다시 쓰여 편집 전용인 바닥과 Actor의 표가 가지 않으므로, 인스턴스의 바닥 번호는 없음으로 쓴다(`FoliageEditTables::Left`). Tryout에는 바닥을 고치는 도구가 없어 쓸 곳도 없다.
+에디터 소스(`EditorAssetSource`)로 실행하는 Tryout은 편집 자료를 복제한다. 본문은 쿠킹처럼 다시 쓰여 편집 전용인 바닥, Actor, 볼륨의 표가 가지 않으므로, 인스턴스의 바닥과 볼륨 번호는 없음으로 쓴다(`FoliageEditTables::Left`). Tryout에는 그것을 고치는 도구가 없어 쓸 곳도 없다.
 
 **스트리밍 셀의 크기.** 표시 액터는 저장하지 않으므로 칸 액터의 크기는 `FoliageCellComponent`가 답한다. 인스턴스마다 메시의 상자를 옮겨 합친 상자다. 저장은 늘 `TryBoundsFromAssets`로 묻는다. 메시를 읽었는지에 따라 행이 달라지지 않게 한다. 크기를 모르는 타입의 식생은 자리만 넣고, 아는 타입이 하나도 없으면 답하지 않는다.
 
