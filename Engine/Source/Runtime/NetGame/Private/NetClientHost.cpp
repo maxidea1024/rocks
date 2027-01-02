@@ -458,7 +458,7 @@ void NetClientHost::PrepareCalls() noexcept {
     NetConnection* connection = session_->Connection();
     calls_->BeginPass(shared_.Replication(), connection == nullptr || connection->IsUnstable());
     const bool hasNotes =
-        NetCaptureNotesSetting() && receiver_ != nullptr && receiver_->CaptureNames();
+        shared_.WritesCaptureNotes() && receiver_ != nullptr && receiver_->CaptureNames();
     session_->Endpoint().SetCaptureNotes(hasNotes);
     if (connection != nullptr) {
         if (hasNotes) {

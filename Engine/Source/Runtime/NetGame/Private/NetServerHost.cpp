@@ -34,7 +34,6 @@
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetSession/NetSessionSettings.h>
-#include <NetTransport/NetTransportSettings.h>
 #include <NetTransport/NetTransportStats.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
@@ -860,7 +859,7 @@ void NetServerHost::Replicate() noexcept {
     replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
     replication_->Replication().ReportMissingTargets(session_.Endpoint().NowNs());
     const NetServerLevels& levels = replication_->Replication().Levels();
-    const bool hasNotes = NetCaptureNotesSetting() && replication_->CaptureNames();
+    const bool hasNotes = shared_.WritesCaptureNotes() && replication_->CaptureNames();
     session_.Endpoint().SetCaptureNotes(hasNotes);
     for (Entry& entry : players_) {
         NetSessionPlayer* player =

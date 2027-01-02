@@ -9,6 +9,7 @@
 #include <Core/Time/DateTime.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <NetGame/NetGameSettings.h>
+#include <NetTransport/NetTransportSettings.h>
 
 namespace rocks::net {
 
@@ -81,6 +82,10 @@ NetContentSummary NetHostShared::ContentSummary() const noexcept {
     }
 
     return summary;
+}
+
+bool NetHostShared::WritesCaptureNotes() const noexcept {
+    return settings != nullptr && NetCaptureNotesSetting();
 }
 
 NetReplicationSettings NetHostShared::Replication() const noexcept {
