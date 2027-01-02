@@ -627,6 +627,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        [&levels]() noexcept { return levels.SaveLevel(); }));
     // Advanced Copy Here 앞 저장 물음은 나가기와 같은 사슬이다(36장 36.3절 23).
     folderSaving.SetPrompts(&exits);
+    if (auto bound = folderSaving.BindCommands(*levels.MainFrameCommands()); !bound) {
+        Log::Error(LogEditorFramework, "The Save All commands could not be bound ({Error})",
+                   ErrorCodeName(bound.Error()));
+    }
+
     ShellProjectSwitch projectSwitch(allocator, &exits, notifications, args.executablePath,
                                      restartArguments.View(), currentDescriptor.View());
     projectSwitch.SetTextContextProvider(args.textService);

@@ -96,6 +96,7 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 13 | 2027-01-02 | File 메뉴를 UE와 같은 차례와 머리글로 바꿈: Open(New Level, Open Level), Save(Save Current Level, Save All, Choose Files to Save), Project, Exit. Save All(Ctrl+Shift+S)과 Choose Files to Save(Ctrl+Alt+Shift+S)는 `ShellFolderSaving::BindCommands`가 얹는다 |
 | 11 | 2026-12-23 | STD81·25.6절 STD83: 막대에 Build 메뉴(Ignis 14.16.7절 — IG7f)와 앞서 더한 Tools를 적음 |
 | 1 | 2026-12-09 | 설계: 확인한 사실(UE `UToolMenus`), STD71–STD83, 구조·세부·시험·한계, 단계 ST5c1–ST5c3 |
 | 2 | 2026-12-09 | ST5c1 구현: STD78 `Outline`, STD79 형식 표지 `T::MenuContextName`(DLL 경계), 25.4절 파일·약한 전달 동작·값으로 받는 `MenuEntryDesc`, 25.6절 시험 범위 |

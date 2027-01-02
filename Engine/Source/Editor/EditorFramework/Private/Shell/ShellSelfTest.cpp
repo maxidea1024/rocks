@@ -4179,25 +4179,43 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
     expect(info != nullptr && info->dirty, "the unsaved package stays dirty");
 }
 
-// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 New Project...·Open Project...·
-// Recent Projects 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로
-// 읽어 self-test 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도
-// 창이고 두 번째 Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고 캡처를 ProjectsWindow.ppm에
-// 쓴다. Remove from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가 보인다. Escape가 창을 닫는다.
-// 다른 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이 본다.
+// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File의 묶음과 항목이 Open·Save·
+// Project·Exit 차례인지, Recent Projects 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을
+// self-test 프로젝트 안 폴더로 읽어 self-test 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다.
+// 창은 주 창을 막지 않는 별도 창이고 두 번째 Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고
+// 캡처를 ProjectsWindow.ppm에 쓴다. Remove from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가
+// 보인다. Escape가 창을 닫는다. 다른 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이
+// 본다.
 void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                    MenuRegistry& menus, RecentProjects& recent, ShellProjectSwitch& projectSwitch,
                    ProjectsWindow& projectsWindow, const auto& expect) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     const bool outlined = static_cast<bool>(menus.Outline(ShellFileMenuName, outline));
-    expect(outlined && outline.Size() >= 4 && outline[0].kind == MenuOutlineKind::Section &&
-               outline[0].name == ShellFileProjectSection &&
-               outline[1].name == ShellNewProjectEntry &&
-               outline[2].name == ShellOpenProjectEntry &&
-               outline[3].name == ShellRecentProjectsEntry &&
-               outline[3].entry == MenuEntryKind::SubMenu &&
-               outline[3].subMenu == ShellRecentProjectsMenuName,
-           "File starts with New Project, Open Project and the Recent Projects submenu");
+    const StringView order[] = {ShellFileOpenSection,
+                                ShellNewLevelEntry,
+                                ShellOpenLevelEntry,
+                                ShellFileSaveSection,
+                                ShellSaveLevelEntry,
+                                ShellSaveAllEntry,
+                                ShellChooseFilesToSaveEntry,
+                                ShellFileProjectSection,
+                                ShellNewProjectEntry,
+                                ShellOpenProjectEntry,
+                                ShellRecentProjectsEntry,
+                                ShellExitSection,
+                                ShellExitEntry};
+    usize matched = 0;
+    bool isRecentSubMenu = false;
+    for (const MenuOutlineItem& item : outline) {
+        // 기능 모듈이 더한 항목은 사이에 낄 수 있다.
+        matched += matched < sizeof(order) / sizeof(order[0]) && item.name == order[matched];
+        isRecentSubMenu = isRecentSubMenu || (item.name == ShellRecentProjectsEntry &&
+                                              item.entry == MenuEntryKind::SubMenu &&
+                                              item.subMenu == ShellRecentProjectsMenuName);
+    }
+
+    expect(outlined && matched == sizeof(order) / sizeof(order[0]) && isRecentSubMenu,
+           "File lists Open, Save, Project and Exit in this order");
     outline.Clear();
     const bool recentOutlined =
         static_cast<bool>(menus.Outline(ShellRecentProjectsMenuName, outline));

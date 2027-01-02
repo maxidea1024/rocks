@@ -115,6 +115,22 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
 
         if (added) {
             added = mainFrame_.Add(
+                MainFrameSaveAllCommand, Loc("Shell.Commands.SaveAll", "Save All"),
+                Loc("Shell.Commands.SaveAllToolTip", "Saves all unsaved levels and assets to disk"),
+                {.primary = SaveAllChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
+        if (added) {
+            added = mainFrame_.Add(
+                MainFrameChooseFilesToSaveCommand,
+                Loc("Shell.Commands.ChooseFilesToSave", "Choose Files to Save..."),
+                Loc("Shell.Commands.ChooseFilesToSaveToolTip",
+                    "Opens a dialog with save options for content and levels"),
+                {.primary = ChooseFilesToSaveChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
+        if (added) {
+            added = mainFrame_.Add(
                 MainFrameNewLevelCommand, Loc("Shell.Commands.NewLevel", "New Level..."),
                 Loc("Shell.Commands.NewLevelToolTip", "Create a new level."),
                 {.primary = NewLevelChord, .secondary = {}}, MainFrameCommandCategory);
