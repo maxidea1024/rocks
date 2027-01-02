@@ -6,20 +6,16 @@
 //   void WritePolyteRasterPixel(int2 pixel, float depth, uint word);
 //
 // 사용 예:
-//   PolyteGroupPoints[vertex_] = int2(round(pixel * float(PolyteSubpixels)));   // 정점마다
-//   PolyteGroupDepths[vertex_] = depth;
-//   GroupMemoryBarrierWithGroupSync();
+//   const int2 points[3] = { ... };   // int2(round(pixel * float(PolyteSubpixels)))
 //   PolyteScreenTriangle tri;
-//   if (SetupPolyteTriangle(corners, flipped, twoSided, int4(0, 0, size - 1), tri)) {
+//   if (SetupPolytePoints(points, depths, flipped, twoSided, int4(0, 0, size - 1), tri)) {
 //       FillPolyteTriangle(tri, word);
 //   }
+//
+// 그룹이 정점을 나눠 옮기고 삼각형이 번호로 읽는 CS는 PolyteRasterGroupTriangle.rsh를 쓴다.
 #pragma once
 
 #include "/Engine/Shared/PolyteVisibilityLayout.h"
-
-// 1/PolyteSubpixels 픽셀 단위의 자리와 깊이다. 부르는 쪽이 그룹의 thread로 나눠 채우고 barrier를 넣는다.
-groupshared int2 PolyteGroupPoints[PolyteLayoutMaxVertices];
-groupshared float PolyteGroupDepths[PolyteLayoutMaxVertices];
 
 // 화면에 옮긴 삼각형이다. 세 모서리식은 모두 0 이상인 곳이 안쪽이다.
 struct PolyteScreenTriangle {
@@ -45,14 +41,16 @@ int PolyteEdgeValue(int2 edge, int2 from, int2 position) {
     return edge.x * (position.y - from.y) - edge.y * (position.x - from.x);
 }
 
-// clip은 채울 수 있는 픽셀의 사각형(첫 픽셀 xy, 마지막 픽셀 zw — 양 끝을 포함한다)이다. 그리지 않을 삼각형이면 거짓이다.
-bool SetupPolyteTriangle(uint3 corners, bool flipped, bool twoSided, int4 clip, out PolyteScreenTriangle result) {
-    const int2 a = PolyteGroupPoints[corners.x];
-    int2 b = PolyteGroupPoints[corners.y];
-    int2 c = PolyteGroupPoints[corners.z];
-    const float depthA = PolyteGroupDepths[corners.x];
-    float depthB = PolyteGroupDepths[corners.y];
-    float depthC = PolyteGroupDepths[corners.z];
+// points는 1/PolyteSubpixels 픽셀 단위의 자리다. clip은 채울 수 있는 픽셀의 사각형(첫 픽셀 xy, 마지막 픽셀 zw — 양 끝을
+// 포함한다)이다. 그리지 않을 삼각형이면 거짓이다.
+bool SetupPolytePoints(int2 points[3], float3 depths, bool flipped, bool twoSided, int4 clip,
+                       out PolyteScreenTriangle result) {
+    const int2 a = points[0];
+    int2 b = points[1];
+    int2 c = points[2];
+    const float depthA = depths.x;
+    float depthB = depths.y;
+    float depthC = depths.z;
     const int half_pixel = int(PolyteSubpixels) / 2;
     const int2 lowest = min(a, min(b, c));
     const int2 highest = max(a, max(b, c));

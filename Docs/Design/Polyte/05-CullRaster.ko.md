@@ -123,7 +123,7 @@ thread group 하나(64 thread)가 cluster 하나를 맡는다. 정점을 모두 
 4. 상자의 첫 픽셀 중심을 원점으로 옮긴 정수 모서리식 셋을 만든다. 왼쪽과 위 모서리가 아니면 1을 뺀다. 상자가 4픽셀보다 넓으면 줄마다 시작과 끝을 나눗셈으로 구하고, 아니면 모두 본다.
 5. 깊이는 화면에서 선형인 device Z를 무게중심 좌표로 보간한다.
 
-정점 뒤의 계산은 `PolyteRasterTriangle.rsh`, brick은 `PolyteRasterVoxels.rsh`에 있고 가상 그림자의 소프트웨어 래스터(VirtualShadows 12장)와 함께 쓴다. 화소를 쓰는 함수(`WritePolyteRasterPixel`)와 자르는 사각형만 쓰는 쪽이 정한다.
+정점 뒤의 계산은 `PolyteRasterTriangle.rsh`(정점을 그룹이 나눠 옮기는 부분은 `PolyteRasterGroupTriangle.rsh`), brick은 `PolyteRasterVoxels.rsh`에 있고 가상 그림자의 소프트웨어 래스터(VirtualShadows 12장)와 함께 쓴다. 화소를 쓰는 함수(`WritePolyteRasterPixel`)와 자르는 사각형만 쓰는 쪽이 정한다.
 
 모서리식이 정수라서 이웃한 두 삼각형이 같은 픽셀을 함께 채우거나 함께 놓치지 않는다. UE는 같은 식을 float로 계산한다.
 

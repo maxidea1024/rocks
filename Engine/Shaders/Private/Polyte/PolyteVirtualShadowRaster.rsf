@@ -53,7 +53,7 @@ bool MayWritePolyteRasterPixel(int2 pixel, float depth, uint layer) {
     return may;
 }
 
-#include "/Engine/Private/Polyte/PolyteRasterTriangle.rsh"
+#include "/Engine/Private/Polyte/PolyteRasterGroupTriangle.rsh"
 #include "/Engine/Private/Polyte/PolyteRasterVoxels.rsh"
 
 [numthreads(PolyteShadowRasterThreads, 1, 1)]

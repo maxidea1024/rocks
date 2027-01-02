@@ -18,7 +18,7 @@ bool MayWritePolyteRasterPixel(int2 pixel, float depth, uint word) {
     return (uint)(polyteVisibility[uint2(pixel)] >> 32) <= asuint(max(depth, 0.0));
 }
 
-#include "/Engine/Private/Polyte/PolyteRasterTriangle.rsh"
+#include "/Engine/Private/Polyte/PolyteRasterGroupTriangle.rsh"
 #include "/Engine/Private/Polyte/PolyteRasterVoxels.rsh"
 
 [numthreads(GROUP_OPERATION_THREADS, 1, 1)]
