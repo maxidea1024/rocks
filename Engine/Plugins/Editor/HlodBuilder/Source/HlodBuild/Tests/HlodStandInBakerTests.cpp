@@ -95,14 +95,15 @@ struct BakerScene : MeshBatchScene {
     // 의자 둘을 준비한다.
     Result<bool> Prepare(HlodStandInBaker& baker, HlodPreparedStandIn& out,
                          HlodStandInFailure& failure, uint64 layer = LayerAsset,
-                         uint64 second = ChairMesh) noexcept {
+                         uint64 second = ChairMesh,
+                         Span<const ContentHash> contents = {}) noexcept {
         Array<HlodSource> sources(GetAllocator());
         if (!AddSource(sources, 1, ChairMesh, 0.0) || !AddSource(sources, 2, second, 100.0)) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
         }
 
         const Box<double> box(MeshMin, MeshMax + Vec3d(100.0, 0.0, 0.0));
-        return baker.Prepare(FixedId(layer), sources, VisibleDistance, box, out, failure);
+        return baker.Prepare(FixedId(layer), sources, contents, VisibleDistance, box, out, failure);
     }
 
     // 새 굽기에서 얻는 key다.
@@ -168,6 +169,25 @@ TEST(HlodStandInBaker_KeyFollowsTheLayerAndTheProfile) {
     CHECK(!(second == first));
     scene.profile.polyte = true;
     CHECK(!(scene.Key() == second));
+}
+
+// 앞 단계 대신의 내용이 바뀌면 다시 굽는다.
+TEST(HlodStandInBaker_KeyFollowsTheContentOfTheStageBelow) {
+    BakerScene scene("hlod-baker-content");
+    REQUIRE(scene.ready);
+    HlodStandInBaker baker = scene.MakeBaker();
+    REQUIRE(baker.Begin());
+    HlodPreparedStandIn prepared(scene.GetAllocator());
+    HlodStandInFailure failure(scene.GetAllocator());
+    ContentHash content;
+    const Span<const ContentHash> contents(&content, 1);
+    auto ready = scene.Prepare(baker, prepared, failure, LayerAsset, ChairMesh, contents);
+    REQUIRE((ready && ready.Value()));
+    const ContentHash first = prepared.key;
+    content.bytes[0] = 1;
+    ready = scene.Prepare(baker, prepared, failure, LayerAsset, ChairMesh, contents);
+    REQUIRE((ready && ready.Value()));
+    CHECK(!(prepared.key == first));
 }
 
 // 한 대신의 실패는 오류가 아니고 까닭을 남긴다.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/Allocator.h>
@@ -35,7 +36,7 @@ class FileSystem;
 //   HlodStandInBaker baker(allocator, packages, files, index, builders, profile);
 //   if (auto begun = baker.Begin(); !begun) { return begun; }
 //   HlodPreparedStandIn prepared(allocator);
-//   auto ready = baker.Prepare(layer, sources, distance, bounds, prepared, failure);
+//   auto ready = baker.Prepare(layer, sources, {}, distance, bounds, prepared, failure);
 //   if (ready && ready.Value() && !(prepared.key == record.key)) {
 //       auto baked = baker.Bake(prepared, components, failure);
 //   }
@@ -57,10 +58,12 @@ public:
     // 프로필의 해시를 만든다. 먼저 한 번 부른다. 오류: HashHlodProfile과 같다.
     Result<void> Begin() noexcept;
 
-    // sources를 layer로 구울 준비를 한다. sources의 값은 out으로 옮겨 간다. visibleDistance는
+    // sources를 layer로 구울 준비를 한다. sources의 값은 out으로 옮겨 간다. contents는 소스가 된 앞
+    // 단계 대신마다의 HashHlodActor(entity 순)이고 0단계면 비어 있다. visibleDistance는
     // 대신이 보이기 시작하는 거리(cm), bounds는 소스 전체의 월드 상자(cm)다. World 객체를 빌리지
     // 않은 자리에서 부른다.
-    Result<bool> Prepare(AssetId layer, Array<HlodSource>& sources, double visibleDistance,
+    Result<bool> Prepare(AssetId layer, Array<HlodSource>& sources,
+                         Span<const ContentHash> contents, double visibleDistance,
                          const Box<double>& bounds, HlodPreparedStandIn& out,
                          HlodStandInFailure& failure) noexcept;
 
@@ -75,7 +78,7 @@ private:
                            HlodPreparedStandIn& out, HlodStandInFailure& failure) noexcept;
     Result<bool> ReadMeshes(HlodPreparedPart& part, HlodStandInFailure& failure) noexcept;
     Result<bool> ReadScreenSizes(HlodPreparedPart& part, HlodStandInFailure& failure) noexcept;
-    Result<void> MakeKey(HlodPreparedStandIn& out) noexcept;
+    Result<void> MakeKey(Span<const ContentHash> contents, HlodPreparedStandIn& out) noexcept;
 
     Allocator& allocator_;
     EditorPackageSet& packages_;

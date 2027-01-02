@@ -70,8 +70,8 @@ Result<void> HlodStandInBaker::Begin() noexcept {
 }
 
 Result<bool> HlodStandInBaker::Prepare(AssetId layer, Array<HlodSource>& sources,
-                                       double visibleDistance, const Box<double>& bounds,
-                                       HlodPreparedStandIn& out,
+                                       Span<const ContentHash> contents, double visibleDistance,
+                                       const Box<double>& bounds, HlodPreparedStandIn& out,
                                        HlodStandInFailure& failure) noexcept {
     out.parts.Clear();
     out.visibleDistance = visibleDistance;
@@ -88,7 +88,7 @@ Result<bool> HlodStandInBaker::Prepare(AssetId layer, Array<HlodSource>& sources
         }
     }
 
-    auto made = MakeKey(out);
+    auto made = MakeKey(contents, out);
     return made ? Result<bool>::Success(true) : Result<bool>::Failure(made.Error());
 }
 
@@ -211,9 +211,15 @@ Result<bool> HlodStandInBaker::ReadMeshes(HlodPreparedPart& part,
 }
 
 // 몫이 하나여도 같은 길로 만든다. 나누는 규칙이 바뀌어 몫의 수가 달라지면 key도 달라진다.
-Result<void> HlodStandInBaker::MakeKey(HlodPreparedStandIn& out) noexcept {
+Result<void> HlodStandInBaker::MakeKey(Span<const ContentHash> contents,
+                                       HlodPreparedStandIn& out) noexcept {
     NuggetKeyWriter writer;
     writer.WriteString(StandInKeyDomain);
+    writer.WriteList(contents.Size());
+    for (const ContentHash& content : contents) {
+        writer.WriteDigest(content);
+    }
+
     writer.WriteList(out.parts.Size());
     for (const HlodPreparedPart& part : out.parts) {
         auto key = MakeHlodBuildKey(allocator_, packages_.Registry(), *part.builder,

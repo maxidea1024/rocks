@@ -1,5 +1,6 @@
 #include <HlodBuild/CollectHlodSources.h>
 
+#include "ActiveHlodConverters.h"
 #include "HlodBuildLog.h"
 
 #include <ContentHashing/DeriveGuid.h>
@@ -49,46 +50,6 @@ bool CandidateLess(const Candidate& left, const Candidate& right) noexcept {
 
     return StringView::CompareBytes(left.name.View(), right.name.View()) < 0;
 }
-
-// 모으는 동안 쓰는 변환이다. 처음 쓸 때 Begin을 부르고 끝나면 모두 End를 부른다.
-class ActiveConverters final {
-public:
-    ActiveConverters(Allocator& allocator, const HlodSourceContext& context) noexcept
-        : context_(context), active_(allocator) {
-    }
-
-    ~ActiveConverters() noexcept {
-        for (HlodSourceConverter* converter : active_) {
-            converter->End();
-        }
-    }
-
-    ActiveConverters(const ActiveConverters&) = delete;
-    ActiveConverters& operator=(const ActiveConverters&) = delete;
-
-    Result<void> Use(HlodSourceConverter& converter) noexcept {
-        for (const HlodSourceConverter* active : active_) {
-            if (active == &converter) {
-                return Result<void>::Success();
-            }
-        }
-
-        // Begin이 성공한 뒤 자리가 없어 End를 놓치지 않게 먼저 잡는다.
-        if (auto reserved = active_.TryReserve(active_.Size() + 1); !reserved) {
-            return reserved;
-        }
-
-        if (auto begun = converter.Begin(context_); !begun) {
-            return begun;
-        }
-
-        return active_.TryPushBack(&converter);
-    }
-
-private:
-    const HlodSourceContext& context_;
-    Array<HlodSourceConverter*> active_;
-};
 
 class Collector final {
 public:
@@ -323,19 +284,15 @@ private:
     }
 
     Result<void> Convert() noexcept {
-        ActiveConverters active(context_.allocator, context_);
+        ActiveHlodConverters active(context_.allocator, context_);
         for (Candidate& candidate : candidates_) {
-            if (auto used = active.Use(*candidate.converter); !used) {
-                return used;
-            }
-
             HlodSource source(context_.allocator);
             source.actor = candidate.actor;
             source.component = Move(candidate.name);
             source.type = candidate.type;
             source.batching = candidate.batching;
-            if (auto named = source.builder.TryAssign(candidate.converter->Builder()); !named) {
-                return named;
+            if (auto used = active.Use(*candidate.converter, source); !used) {
+                return used;
             }
 
             auto converted = candidate.converter->Convert(context_, candidate.component, source);
