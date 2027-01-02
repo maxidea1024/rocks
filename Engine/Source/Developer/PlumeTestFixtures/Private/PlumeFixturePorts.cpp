@@ -94,6 +94,26 @@ constexpr PlumePortArgument CoordArguments[] = {
 };
 
 // Tick 포트 함수 입출력이다(9.10.9절 — 인스턴스 데이터 시험).
+// Gather·Spread(가변 핀 시험 — Docs/Design/Plume/12-GameplayIntegration/
+// 12.15-Pu11c1ChannelPorts.ko.md 12.15.3절)다.
+constexpr PlumePortArgument GatherInputs[] = {
+    {"scale", "float", {"Plume.Fixture.Gather.Scale", "Scale for the sum"}, {}, {}},
+};
+
+constexpr PlumePortArgument GatherOutputs[] = {
+    {"sum", "float", {"Plume.Fixture.Gather.Sum", "Scaled sum of the variadic inputs"}, {}, {}},
+};
+
+constexpr PlumePortArgument SpreadInputs[] = {
+    {"value", "float", {"Plume.Fixture.Spread.Value", "Value for every variadic output"}, {}, {}},
+};
+
+constexpr PlumePortArgument SpreadOutputs[] = {
+    {"count", "float", {"Plume.Fixture.Spread.Count", "Number of variadic outputs"}, {}, {}},
+};
+
+constexpr StringView VariadicFloatTypes[] = {"float", "vec3"};
+
 constexpr PlumePortArgument TickScaleInputs[] = {
     {"value", "float", {"Plume.FixtureTick.Scale.Value", "Value to scale"}, {}, {}},
 };
@@ -112,7 +132,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = PlumeFixtureScaleVersion,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "Emit",
      .inputs = EmitInputs,
      .outputs = {},
@@ -124,7 +145,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .roles = PlumePortRoleBit(PlumeScriptRole::ParticleSpawn) |
               PlumePortRoleBit(PlumeScriptRole::ParticleUpdate),
      .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
-              PlumePortFunctionFlags::RequiresSerial},
+              PlumePortFunctionFlags::RequiresSerial,
+     .variadicTypes = {}},
     {.name = "Tagged",
      .inputs = {},
      .outputs = TaggedOutputs,
@@ -134,7 +156,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "Echo",
      .inputs = EchoInputs,
      .outputs = EchoOutputs,
@@ -144,7 +167,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = PlumeFixtureEchoVersion,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "GpuOnly",
      .inputs = {},
      .outputs = StageOutputs,
@@ -154,7 +178,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Gpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "SystemOnly",
      .inputs = {},
      .outputs = StageOutputs,
@@ -165,7 +190,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = PlumePortRoleBit(PlumeScriptRole::SystemSpawn) |
               PlumePortRoleBit(PlumeScriptRole::SystemUpdate),
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "EmitterOnly",
      .inputs = {},
      .outputs = StageOutputs,
@@ -175,7 +201,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = PlumePortRoleBit(PlumeScriptRole::EmitterUpdate),
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "EventOnly",
      .inputs = {},
      .outputs = StageOutputs,
@@ -185,7 +212,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = PlumePortRoleBit(PlumeScriptRole::ParticleEvent),
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "CaseEcho",
      .inputs = CaseEchoInputs,
      .outputs = CaseEchoOutputs,
@@ -195,7 +223,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "Mark",
      .inputs = MarkInputs,
      .outputs = {},
@@ -206,7 +235,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
-              PlumePortFunctionFlags::CompileTagGenerator},
+              PlumePortFunctionFlags::CompileTagGenerator,
+     .variadicTypes = {}},
     {.name = "Counter",
      .inputs = {},
      .outputs = StageOutputs,
@@ -216,7 +246,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter},
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter,
+     .variadicTypes = {}},
     {.name = "MakeCoord",
      .inputs = MakeCoordInputs,
      .outputs = CoordArguments,
@@ -226,7 +257,8 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "ReadCoord",
      .inputs = CoordArguments,
      .outputs = StageOutputs,
@@ -236,7 +268,30 @@ const PlumePortFunction FixtureFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
+    {.name = "Gather",
+     .inputs = GatherInputs,
+     .outputs = GatherOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.Gather", "Sums the variadic inputs"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::VariadicInputs,
+     .variadicTypes = VariadicFloatTypes},
+    {.name = "Spread",
+     .inputs = SpreadInputs,
+     .outputs = SpreadOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.Spread", "Writes one value to every variadic output"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::VariadicOutputs,
+     .variadicTypes = VariadicFloatTypes},
 };
 
 // 시험용 GPU 서술이다(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.1절). include는 원문 글 시험만 쓰는
@@ -269,7 +324,8 @@ const PlumePortFunction OtherFunctions[] = {
      .version = PlumeFixtureOtherValueVersion,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
 };
 
 const PlumePortFunction TickFunctions[] = {
@@ -282,7 +338,8 @@ const PlumePortFunction TickFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "InitCount",
      .inputs = {},
      .outputs = TickResultOutputs,
@@ -292,7 +349,8 @@ const PlumePortFunction TickFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
     {.name = "PreTicks",
      .inputs = {},
      .outputs = TickResultOutputs,
@@ -302,7 +360,8 @@ const PlumePortFunction TickFunctions[] = {
      .version = 0,
      .targets = PlumePortTargets::Cpu,
      .roles = 0,
-     .flags = PlumePortFunctionFlags::Member},
+     .flags = PlumePortFunctionFlags::Member,
+     .variadicTypes = {}},
 };
 
 constexpr PlumePortPinRename ScaleRenames[] = {

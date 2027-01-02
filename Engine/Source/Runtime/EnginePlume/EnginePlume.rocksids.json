@@ -17,6 +17,118 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ChannelReadPort::accessContext",
+      "id": "85d06e94cb1549228eac536eefe1845f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelReadPort::autoLinkToSpawningChannel",
+      "id": "c5d3313725024290a7a4e97de49bc1d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelReadPort::channel",
+      "id": "52d607b8f6f7408398490cfbdcfda90e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelReadPort::onlySpawnOnceOnSubticks",
+      "id": "2b22cc5e6e734de9a822aaf5d63eda86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelReadPort::overrideSpawnGroupToChannelIndex",
+      "id": "0dd5f373531941ea9a97eed46f4ebea1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelReadPort::readCurrentFrame",
+      "id": "bed4172400aa4038acfb825c634196f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelReadPort::updateSourceDataEveryTick",
+      "id": "3c51be653258449190b42b3ced665dcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::accessContext",
+      "id": "8a5247913db146e78e77a7a6da2f0204",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::allocationCount",
+      "id": "514043489cb4461da32e600d30d859d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::allocationMode",
+      "id": "3d4df970021a412994d2d9a2be2b974c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::channel",
+      "id": "9e2327e7cf064434ae49191e0cc86e7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::onlyWriteOnceOnSubticks",
+      "id": "254294c5e01544218a5f422561caa801",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::publishToCpu",
+      "id": "92a7255d34e64ce88bc6b8133d6a32e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::publishToGame",
+      "id": "7066040dd3174e308511c2637417512a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::publishToGpu",
+      "id": "289d02aa970c46f281ae6b8bff9785fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ChannelWritePort::updateDestinationDataEveryTick",
+      "id": "e2487d76e1d34f5ebf0613a87dd07b2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DebugDrawPort::overrideMaxLineInstances",
       "id": "67296a95724c47c39d88221fa420b55f",
       "aliases": [],
@@ -855,6 +967,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ChannelReadPort",
+      "id": "2cce31315d8b435dbdc678fa88547f88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ChannelWritePort",
+      "id": "88bb6a3ee79c4b0dbe3874dda205aae9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CollisionQueryPort",
       "id": "552498d852464626b5b291c32dbb2ad7",
       "aliases": [],
@@ -920,6 +1046,13 @@
       "kind": "type",
       "name": "rocks::PlumeChannelAccessContext",
       "id": "dad7e0ab83e643d18edc6cc10ed2b1e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelAllocationMode",
+      "id": "42fa78e8f76d4c9c9548110f52430f6a",
       "aliases": [],
       "retired": false
     },

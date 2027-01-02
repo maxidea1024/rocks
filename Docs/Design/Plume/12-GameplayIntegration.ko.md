@@ -100,3 +100,4 @@ EIP 21절 그대로: 개별 입자를 복제하지 않는다. 복제 대상은 �
 - [12.12 PU11a2 컬렉션 런타임](12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md)
 - [12.13 PU11a3 머티리얼 컬렉션 연결](12-GameplayIntegration/12.13-Pu11a3MaterialCollectionLink.ko.md)
 - [12.14 PU11b1 효과 채널 핵심](12-GameplayIntegration/12.14-Pu11b1ChannelCore.ko.md)
+- [12.15 PU11c1 채널 포트 CPU](12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md)

@@ -83,6 +83,25 @@ Result<void> PortsCopyName(NamePool& names, Name name, String& out) noexcept {
                                                : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
+// 가변 핀 목록을 형식 값(이름 글, 타입 이름)으로 옮긴다(12-GameplayIntegration/
+// 12.15-Pu11c1ChannelPorts.ko.md 12.15.3절).
+Result<void> PortsCopyVariadic(NamePool& names, Span<const PlumeCompiledVariadicName> pins,
+                               Array<PlumeCompiledVariadicPin>& out) noexcept {
+    for (const PlumeCompiledVariadicName& pin : pins) {
+        PlumeCompiledVariadicPin copy(PlumeCompilerAllocator());
+        if (auto copied = PortsCopyName(names, pin.name, copy.name); !copied) {
+            return copied;
+        }
+
+        if (!copy.type.TryAppend(PlumeTypeRegistry::Name(pin.type)) ||
+            !out.TryPushBack(Move(copy))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // User 대조 메시지다(이름·code마다 한 번 — 원인이 선언 하나다. 이름은 Name 규칙대로 ASCII
 // 대소문자를 무시해 비교한다). first는 이 합성이 더한 첫 메시지
 // 번호다(다른 단계 메시지와는 겹침을 따지지 않는다).
@@ -914,6 +933,19 @@ Result<void> PlumeCopyPortBindings(const PlumeSystemCompileRequest& request, Nam
                 if (!data.specifiers.TryPushBack(Move(pair))) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
+            }
+
+            // 가변 핀(12.15.3절): 이름 글과 타입 이름.
+            if (auto copied =
+                    PortsCopyVariadic(names, external.variadicInputs.View(), data.variadicInputs);
+                !copied) {
+                return copied;
+            }
+
+            if (auto copied =
+                    PortsCopyVariadic(names, external.variadicOutputs.View(), data.variadicOutputs);
+                !copied) {
+                return copied;
             }
 
             if (!copy.externals.TryPushBack(Move(data))) {

@@ -5,6 +5,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Function.h>
 #include <Core/Move.h>
+#include <EnginePlume/PlumeChannelPortTarget.h>
+#include <Platform/Memory.h>
+#include <Plume/PlumeChannelStore.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <EnginePlume/PlumeChannelAccess.h>
 #include <EnginePlume/PlumeChannelAccessContext.h>
 #include <EnginePlume/PlumeChannelSubsystem.h>
@@ -557,6 +561,55 @@ TEST(PlumeChannelSubsystem_DedicatedServer) {
     REQUIRE(rig.Tick());
     CHECK(channels.GetStats().handlers == 0);
     CHECK(logs.CountContaining(LogLevel::Warning, "Plume channel") == 0);
+}
+
+// 포트 길(Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.4절):
+// FindForPort는 BeginRead와 같은 찾기이고 채널 칸을 돌려준다. AppendForPort는 묶음 원소를 지금
+// 단계 표지로 붙여 다음 단계에 보이게 하고, 낡은 자리는 StaleHandle, 0개는 아무것도 하지 않는다.
+TEST(PlumeChannelSubsystem_PortPath) {
+    CookLoadRig rig;
+    REQUIRE(StartChannels(rig));
+    PlumeChannelSubsystem& channels = Channels(rig);
+    const PlumeChannelAccessContext context;
+    auto unheld = channels.FindForPort(Id(UnheldLow), context);
+    CHECK(!unheld && unheld.Error() == ErrorCode::NotReady);
+    CHECK(channels.FindForPort(AssetId(), context).Error() == ErrorCode::InvalidArgument);
+
+    auto found = channels.FindForPort(Id(EnforceLow), context);
+    REQUIRE(found);
+    const PlumeChannelPortTarget target = found.Value();
+    REQUIRE(target.layout);
+    CHECK(target.enforce);
+    CHECK(target.keepPrevious);
+    CHECK(target.finalPhase == PlumeChannelWritePhase::Physics);
+    CHECK(target.layout->Variables().Size() == 3);
+    CHECK(channels.ResolveData(target.handler, target.data).IsOk());
+
+    PlumeChannelStore store(rig.allocator, target.layout);
+    REQUIRE(store.TryGrow(2));
+    const auto value = target.layout->Find("Value", PlumeTypes::Float);
+    REQUIRE(value);
+    for (usize index = 0; index < 2; ++index) {
+        const double stored = 8.0 + static_cast<double>(index);
+        platform::MemoryCopy(store.Element(value.Value(), index), &stored, sizeof(stored));
+    }
+
+    REQUIRE(channels.AppendForPort(target, store, 0, Game));
+    REQUIRE(channels.AppendForPort(target, store, 2, Game));
+    CHECK(Count(channels, EnforceLow) == 0);
+    REQUIRE(rig.Tick());
+    CHECK(Count(channels, EnforceLow) == 2);
+    CHECK(ValueAt(channels, EnforceLow, 1) == 9.0);
+
+    // 다른 채널의 자리는 layout이 달라 거절된다(묶음 layout은 그 채널 것이어야 한다).
+    auto main = channels.FindForPort(Id(MainLow), context);
+    REQUIRE(main);
+    CHECK(channels.AppendForPort(main.Value(), store, 1, Game).Error() ==
+          ErrorCode::InvalidArgument);
+    // 없는 처리기 차례는 낡은 자리다.
+    PlumeChannelPortTarget stale = target;
+    stale.handler += 1000;
+    CHECK(channels.AppendForPort(stale, store, 1, Game).Error() == ErrorCode::StaleHandle);
 }
 
 } // namespace rocks::plume_channel_subsystem_test

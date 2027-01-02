@@ -220,6 +220,18 @@ struct SystemCookShape {
     //   Particles.SpawnQueryId에 쓴다(생성·갱신 두 스크립트의 번호 시험).
     bool userCollisionQuery = false;
     bool collisionSecondCall = false;
+    // User.CW(ChannelWritePort) 선언을 더하고 입자 갱신이 Append(가변 입력 Value = 상수
+    // SystemCookChannelValue, Where = Particles.Position, Count = 상수 SystemCookChannelCount)의
+    // Success를 Particles.WriteOk에 쓰는가다(PU11c1a — 12-GameplayIntegration/
+    // 12.15-Pu11c1ChannelPorts.ko.md 12.15.11절). channelMissingPin이면 채널에 없는 가변 입력
+    // Missing(float)을 더한다. 기본 객체는 시험이 둔다. EnginePlume 포트를 먼저 등록한 장면에서만
+    // 고른다.
+    bool userChannelWrite = false;
+    bool channelMissingPin = false;
+    // User.CR(ChannelReadPort) 선언을 더하고 입자 갱신이 Num을 Particles.ChannelNum에, Read(Index
+    // 0)의 Success·Value·Where를 Particles.ReadOk·ReadValue·ReadWhere에, Consume의 Index·Count를
+    // Particles.ConsumeIndex·ConsumeCount에 쓰는가다.
+    bool userChannelRead = false;
     bool collisionSpawnCall = false;
     // ParticleRead 읽기 자리다(위 SystemCookParticleRead — None이 아니면 secondEmitter도 고른다).
     // 다듬기 끄기는 하지 않는다(다듬기 막기를 보는 모양이다).
@@ -310,6 +322,22 @@ inline constexpr StringView SystemCookAsyncPositionName = "Particles.AsyncPos";
 inline constexpr StringView SystemCookAsyncFrictionName = "Particles.AsyncFriction";
 inline constexpr StringView SystemCookSecondQueryIdName = "Particles.QueryId2";
 inline constexpr StringView SystemCookSpawnQueryIdName = "Particles.SpawnQueryId";
+// PU11c1a 채널 포트 모양의 이름·상수다(12.15.5·12.15.6절 — 멤버 핀은 UE 첫 입력 이름).
+inline constexpr StringView SystemCookChannelWriteUserName = "User.CW";
+inline constexpr StringView SystemCookChannelWriteTypeName = "ChannelWritePort";
+inline constexpr StringView SystemCookChannelWriteMemberPin = "DataChannelWrite";
+inline constexpr StringView SystemCookChannelReadUserName = "User.CR";
+inline constexpr StringView SystemCookChannelReadTypeName = "ChannelReadPort";
+inline constexpr StringView SystemCookChannelReadMemberPin = "DataChannelRead";
+inline constexpr float SystemCookChannelValue = 2.5f;
+inline constexpr int32 SystemCookChannelCount = 7;
+inline constexpr StringView SystemCookWriteOkName = "Particles.WriteOk";
+inline constexpr StringView SystemCookChannelNumName = "Particles.ChannelNum";
+inline constexpr StringView SystemCookReadOkName = "Particles.ReadOk";
+inline constexpr StringView SystemCookReadValueName = "Particles.ReadValue";
+inline constexpr StringView SystemCookReadWhereName = "Particles.ReadWhere";
+inline constexpr StringView SystemCookConsumeIndexName = "Particles.ConsumeIndex";
+inline constexpr StringView SystemCookConsumeCountName = "Particles.ConsumeCount";
 inline constexpr StringView SystemCookParticleReadTypeName = "ParticleReadPort";
 inline constexpr StringView SystemCookParticleReadMemberPin = "Particle Reader";
 inline constexpr StringView SystemCookReadEmitterName = "ReadB";
@@ -642,7 +670,8 @@ struct SystemCookScene {
         particleUpdateNode = emitterDoc.particleUpdate;
         if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort ||
             shape.userExportPort || shape.userStaticMesh || shape.userSkeletalMesh ||
-            shape.userCollisionQuery || shape.particleRead == SystemCookParticleRead::OtherInA ||
+            shape.userCollisionQuery || shape.userChannelWrite || shape.userChannelRead ||
+            shape.particleRead == SystemCookParticleRead::OtherInA ||
             !shape.collectionRead.IsEmpty()) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
@@ -743,6 +772,15 @@ struct SystemCookScene {
             if (shape.userCollisionQuery) {
                 CollisionQueryReads(emitterDoc.doc, emitterDoc.map, front, frontPin,
                                     shape.collisionSecondCall);
+            }
+
+            if (shape.userChannelWrite) {
+                ChannelWriteCall(emitterDoc.doc, emitterDoc.map, front, frontPin,
+                                 shape.channelMissingPin);
+            }
+
+            if (shape.userChannelRead) {
+                ChannelReadCalls(emitterDoc.doc, emitterDoc.map, front, frontPin);
             }
 
             if (shape.particleRead == SystemCookParticleRead::OtherInA) {
@@ -894,10 +932,23 @@ struct SystemCookScene {
                           SystemCookPortType(SystemCookCollisionTypeName));
         }
 
+        if (shape.userChannelWrite) {
+            Need(shape.spawnCount > 0, "channel write shape needs a spawning emitter");
+            AddObjectUser(SystemCookChannelWriteUserName,
+                          SystemCookPortType(SystemCookChannelWriteTypeName));
+        }
+
+        if (shape.userChannelRead) {
+            Need(shape.spawnCount > 0, "channel read shape needs a spawning emitter");
+            AddObjectUser(SystemCookChannelReadUserName,
+                          SystemCookPortType(SystemCookChannelReadTypeName));
+        }
+
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
             shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
             shape.userExportPort || shape.userDebugDraw || shape.userStaticMesh ||
-            shape.userSkeletalMesh || shape.userCollisionQuery || !shape.collectionRead.IsEmpty()) {
+            shape.userSkeletalMesh || shape.userCollisionQuery || shape.userChannelWrite ||
+            shape.userChannelRead || !shape.collectionRead.IsEmpty()) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook =
                 shape.particleRead != SystemCookParticleRead::None;
         }
@@ -1034,6 +1085,73 @@ struct SystemCookScene {
         doc.Connect(secondAsync, "NextFrameQueryID", secondSet, SystemCookSecondQueryIdName);
         doc.Connect(front, frontPin, secondSet, "Source");
         front = secondSet;
+        frontPin = "Dest";
+    }
+
+    // User.CW의 Append를 front 사슬 끝에 잇는다(SystemCookShape::userChannelWrite): 가변 입력
+    // Value·Where·Count(missing이면 Missing도) → Success를 Particles.WriteOk에.
+    void ChannelWriteCall(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin,
+                          bool missing) noexcept {
+        const PlumeTypeId type = SystemCookPortType(SystemCookChannelWriteTypeName);
+        const Guid get =
+            doc.MapGet({{SystemCookChannelWriteUserName, SystemCookChannelWriteTypeName},
+                        {"Particles.Position", "position"}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid call =
+            missing
+                ? PortCallVariadic(doc, type, "Append",
+                                   {{"Value", "float"},
+                                    {"Where", "position"},
+                                    {"Count", "int"},
+                                    {"Missing", "float"}},
+                                   {})
+                : PortCallVariadic(doc, type, "Append",
+                                   {{"Value", "float"}, {"Where", "position"}, {"Count", "int"}},
+                                   {});
+        doc.Connect(get, SystemCookChannelWriteUserName, call, SystemCookChannelWriteMemberPin);
+        doc.Connect(get, "Particles.Position", call, "Where");
+        doc.SetValue(call, "Value", FloatBytes({SystemCookChannelValue}));
+        doc.SetValue(call, "Count", IntBytes({SystemCookChannelCount}));
+        if (missing) {
+            doc.SetValue(call, "Missing", FloatBytes({1.0f}));
+        }
+
+        doc.Connect(front, frontPin, call, "Source");
+        const Guid set = doc.MapSet({{SystemCookWriteOkName, "bool"}});
+        doc.Connect(call, "Success", set, SystemCookWriteOkName);
+        doc.Connect(call, "Dest", set, "Source");
+        front = set;
+        frontPin = "Dest";
+    }
+
+    // User.CR의 Num·Read·Consume을 front 사슬 끝에 잇는다(SystemCookShape::userChannelRead).
+    void ChannelReadCalls(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin) noexcept {
+        const PlumeTypeId type = SystemCookPortType(SystemCookChannelReadTypeName);
+        const Guid get =
+            doc.MapGet({{SystemCookChannelReadUserName, SystemCookChannelReadTypeName}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid num = PortCall(doc, type, "Num");
+        const Guid read =
+            PortCallVariadic(doc, type, "Read", {}, {{"Value", "float"}, {"Where", "position"}});
+        const Guid consume = PortCallVariadic(doc, type, "Consume", {}, {{"Count", "int"}});
+        for (const Guid call : {num, read, consume}) {
+            doc.Connect(get, SystemCookChannelReadUserName, call, SystemCookChannelReadMemberPin);
+        }
+
+        const Guid set = doc.MapSet({{SystemCookChannelNumName, "int"},
+                                     {SystemCookReadOkName, "bool"},
+                                     {SystemCookReadValueName, "float"},
+                                     {SystemCookReadWhereName, "position"},
+                                     {SystemCookConsumeIndexName, "int"},
+                                     {SystemCookConsumeCountName, "int"}});
+        doc.Connect(num, "Num", set, SystemCookChannelNumName);
+        doc.Connect(read, "Success", set, SystemCookReadOkName);
+        doc.Connect(read, "Value", set, SystemCookReadValueName);
+        doc.Connect(read, "Where", set, SystemCookReadWhereName);
+        doc.Connect(consume, "Index", set, SystemCookConsumeIndexName);
+        doc.Connect(consume, "Count", set, SystemCookConsumeCountName);
+        doc.Connect(front, frontPin, set, "Source");
+        front = set;
         frontPin = "Dest";
     }
 

@@ -13,6 +13,10 @@ namespace rocks {
 // - Experimental: 노드에 실험 문구. CompileTagGenerator: 컴파일 태그를 만든다(PUO19).
 // - UsesRandomCounter: 행 난수 카운터를 쓴다(외부 함수 flag PlumeVmExternalUsesRandomCounter로
 //   옮긴다 — 09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절, UE Context.GetRandCounters).
+// - VariadicInputs·VariadicOutputs: 서술 인자 말고 그 방향의 이름 핀을 더 받는다(UE
+//   FNiagaraFunctionSignature VariadicInput·VariadicOutput — Docs/Design/Plume/
+//   12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md 12.15.3절). 핀은 고정 핀 뒤, 노드 핀
+//   차례이고 타입은 서술 variadicTypes 안이다.
 enum class PlumePortFunctionFlags : uint16 {
     None = 0,
     Member = 1u << 0,
@@ -25,10 +29,12 @@ enum class PlumePortFunctionFlags : uint16 {
     Experimental = 1u << 7,
     CompileTagGenerator = 1u << 8,
     UsesRandomCounter = 1u << 9,
+    VariadicInputs = 1u << 10,
+    VariadicOutputs = 1u << 11,
 };
 
 // 아는 bit 전부다.
-inline constexpr uint16 PlumePortKnownFunctionFlags = 0x03FF;
+inline constexpr uint16 PlumePortKnownFunctionFlags = 0x0FFF;
 
 constexpr PlumePortFunctionFlags operator|(PlumePortFunctionFlags left,
                                            PlumePortFunctionFlags right) noexcept {

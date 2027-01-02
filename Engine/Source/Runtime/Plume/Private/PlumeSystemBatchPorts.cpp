@@ -39,6 +39,8 @@ PlumePortBindInfo MakeBindInfo(const PlumeCompiledExternalData& external,
     info.specifiers = external.specifiers.View();
     info.inputCount = decl.inputCount;
     info.outputCount = decl.outputCount;
+    info.variadicInputs = external.variadicInputs.View();
+    info.variadicOutputs = external.variadicOutputs.View();
     return info;
 }
 
@@ -327,6 +329,9 @@ PlumePortInstanceContext PlumeSystemBatch::PortContext(PlumeSystemInstance& inst
     context.compiled = compiled_;
     context.source = source;
     context.emitterFixedBounds = instance.emitterRuntimeFixedBounds_.View();
+    context.stepNumber = step_.number;
+    context.stepCount = step_.count;
+    context.warmingUp = instance.warmingUp_ > 0;
     return context;
 }
 

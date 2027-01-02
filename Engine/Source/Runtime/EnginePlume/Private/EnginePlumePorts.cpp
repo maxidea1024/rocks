@@ -1,5 +1,8 @@
 #include "CameraPortInstanceData.h"
 #include "CameraPortNames.h"
+#include "ChannelPortNames.h"
+#include "ChannelReadPortDesc.h"
+#include "ChannelWritePortDesc.h"
 #include "CollisionQueryPortDesc.h"
 #include "CollisionQueryPortNames.h"
 #include "DebugDrawPortDesc.h"
@@ -12,6 +15,8 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/CameraPort.generated.h>
+#include <EnginePlume/ChannelReadPort.generated.h>
+#include <EnginePlume/ChannelWritePort.generated.h>
 #include <EnginePlume/CollisionQueryPort.generated.h>
 #include <EnginePlume/DebugDrawPort.generated.h>
 #include <EnginePlume/EnginePlumePorts.h>
@@ -146,7 +151,8 @@ constexpr PlumePortFunction CameraFunction(StringView name, Span<const PlumePort
                              .version = camera_desc::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
                              .roles = 0,
-                             .flags = flags};
+                             .flags = flags,
+                             .variadicTypes = {}};
 }
 
 // UE GetFunctionsInternal 차례에서 CPU 결합이 있는 것만 고른 차례다(9.18.2절).
@@ -259,6 +265,20 @@ Result<void> RegisterEnginePlumePorts() noexcept {
 
     if (auto registered = RegisterPlumeEngineModulePort<CollisionQueryPort>(
             CollisionQueryPortDesc(), collision_query_port::Type);
+        !registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    // 효과 채널 포트(Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md
+    // 12.15.5·12.15.6절)다. 가변 핀 타입은 내장 타입이다.
+    if (auto registered = RegisterPlumeEngineModulePort<ChannelWritePort>(ChannelWritePortDesc(),
+                                                                          channel_port::WriteType);
+        !registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    if (auto registered = RegisterPlumeEngineModulePort<ChannelReadPort>(ChannelReadPortDesc(),
+                                                                         channel_port::ReadType);
         !registered) {
         return Result<void>::Failure(registered.Error());
     }

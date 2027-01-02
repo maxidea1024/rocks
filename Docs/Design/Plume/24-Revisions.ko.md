@@ -324,3 +324,4 @@
 - [24.212 불 장면 불꽃 flipbook](24-Revisions/24.212-CampfireFlameFlipbook.ko.md)
 - [24.213 PU11a3 머티리얼 컬렉션 연결 설계](24-Revisions/24.213-Pu11a3Design.ko.md)
 - [24.214 PU11b1 효과 채널 핵심 설계](24-Revisions/24.214-Pu11b1Design.ko.md)
+- [24.215 PU11c1 채널 포트 CPU 설계](24-Revisions/24.215-Pu11c1Design.ko.md)

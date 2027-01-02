@@ -55,15 +55,10 @@ inline Array<uint8> CopyBytes(Allocator& allocator, Span<const uint8> bytes) noe
     return copy;
 }
 
-// 채널 패키지(id low)를 쿠킹 byte로 쓴다.
-inline Array<uint8> CookChannel(Allocator& allocator, uint64 low,
-                                const ChannelShape& shape) noexcept {
-    SystemCookScene scene;
-    Need(scene.ready, "cook scene did not start");
-    RootRef<Package> root;
-    const ObjectHandle made =
-        scene.NewRepresentative(SystemCookId(low), TypeIdOf<PlumeChannel>(), root);
-    PlumeChannel& channel = scene.At<PlumeChannel>(made);
+// 시험 장면의 채널 대표 객체 made를 shape대로 채운다.
+template <class Scene>
+void FillChannel(Scene& scene, ObjectHandle made, const ChannelShape& shape) noexcept {
+    PlumeChannel& channel = scene.template At<PlumeChannel>(made);
     for (const ChannelVar& variable : shape.variables) {
         auto added = channel.variables.TryEmplaceBack();
         Need(static_cast<bool>(added), "channel variable was not added");
@@ -75,6 +70,17 @@ inline Array<uint8> CookChannel(Allocator& allocator, uint64 low,
     channel.keepPreviousFrameData = shape.keepPrevious;
     channel.enforceTickGroupReadWriteOrder = shape.enforce;
     channel.finalWritePhase = shape.finalPhase;
+}
+
+// 채널 패키지(id low)를 쿠킹 byte로 쓴다.
+inline Array<uint8> CookChannel(Allocator& allocator, uint64 low,
+                                const ChannelShape& shape) noexcept {
+    SystemCookScene scene;
+    Need(scene.ready, "cook scene did not start");
+    RootRef<Package> root;
+    const ObjectHandle made =
+        scene.NewRepresentative(SystemCookId(low), TypeIdOf<PlumeChannel>(), root);
+    FillChannel(scene, made, shape);
     return CopyBytes(allocator, asset_test::Write(scene.env.allocator, scene.Objects(),
                                                   root.Handle(), CookedOptions())
                                     .View());
@@ -132,8 +138,10 @@ inline AssetId Id(uint64 low) noexcept {
 }
 
 // 채널 패키지 여섯과 채널 subsystem·탐침을 넣고 시작한다. UnheldLow 말고는 실어 쥔다(게임 코드가
-// 자산 참조를 쥐는 것과 같다 — PUD585).
-inline bool StartChannels(CookLoadRig& rig, const ChannelShape& main = ChannelShape{}) noexcept {
+// 자산 참조를 쥐는 것과 같다 — PUD585). system이 있으면 채널 뒤에 시스템 패키지(id systemLow —
+// 채널보다 커야 한다)도 넣는다(채널 포트 시험).
+inline bool StartChannels(CookLoadRig& rig, const ChannelShape& main = ChannelShape{},
+                          Array<uint8>* system = nullptr, uint64 systemLow = 0) noexcept {
     ChannelProbe::Reset();
     const uint64 lows[ChannelCount] = {MainLow,    NoKeepLow, IslandsLow,
                                        EnforceLow, BadLow,    UnheldLow};
@@ -150,6 +158,11 @@ inline bool StartChannels(CookLoadRig& rig, const ChannelShape& main = ChannelSh
             !rig.extraFiles.TryPushBack(CookChannel(rig.allocator, lows[index], *shapes[index]))) {
             return false;
         }
+    }
+
+    if (system != nullptr &&
+        (!rig.extraLows.TryPushBack(systemLow) || !rig.extraFiles.TryPushBack(Move(*system)))) {
+        return false;
     }
 
     rig.extraSubsystem = PlumeChannelSubsystem::Type();

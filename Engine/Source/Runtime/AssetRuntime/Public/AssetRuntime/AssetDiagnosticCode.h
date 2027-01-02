@@ -575,7 +575,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 자기 패키지의 에셋이 아님, related = 없음), 원소를 건너뛰었다(PlumeCollectionOverrideUnused —
     // 경고, setting = 1 빈 원소·2 읽지 않는 컬렉션). 번호·이름은 로그에 있다.
     PlumeCollectionOverrideInvalid,
-    PlumeCollectionOverrideUnused
+    PlumeCollectionOverrideUnused,
+    // Plume 포트 쿠킹 검사가 찾은 문제다(경고 — Docs/Design/Plume/12-GameplayIntegration/
+    // 12.15-Pu11c1ChannelPorts.ko.md 12.15.9절 PUD600, setting = 포트 class의 검사 종류 번호). 포트
+    // 이름과 까닭은 영어 로그에 있다.
+    PlumePortCookWarning
 };
 
 // 공개 헤더의 {}가 "진단 없음"이라는 약속이다.

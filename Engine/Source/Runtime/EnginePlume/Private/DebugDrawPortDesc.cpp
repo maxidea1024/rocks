@@ -319,8 +319,8 @@ constexpr PlumePortFunction ImmediateFunction(StringView name, Span<const PlumeP
                              .version = debug_names::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
                              .roles = 0,
-                             .flags =
-                                 DebugDrawCommonFlags | PlumePortFunctionFlags::RequiresSerial};
+                             .flags = DebugDrawCommonFlags | PlumePortFunctionFlags::RequiresSerial,
+                             .variadicTypes = {}};
 }
 
 // 지속 함수는 VM에서 아무것도 하지 않으므로 RequiresSerial이 없다. 컴파일 태그를 만든다(PUO19).
@@ -336,8 +336,9 @@ constexpr PlumePortFunction PersistentFunction(StringView name,
                              .version = debug_names::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
                              .roles = 0,
-                             .flags = DebugDrawCommonFlags |
-                                      PlumePortFunctionFlags::CompileTagGenerator};
+                             .flags =
+                                 DebugDrawCommonFlags | PlumePortFunctionFlags::CompileTagGenerator,
+                             .variadicTypes = {}};
 }
 
 constexpr PlumePortFunction DebugDrawPortFunctions[] = {

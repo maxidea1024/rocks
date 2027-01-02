@@ -74,6 +74,23 @@ bool PortSameSpecifiers(Span<const PlumePortSpecifierValue> left,
     return true;
 }
 
+// 두 가변 핀 목록이 (이름 글, 타입) 차례까지 같은가다(12.15.3절).
+bool PortSameVariadic(Span<const PlumeCompiledVariadicName> left,
+                      Span<const PlumeCompiledVariadicName> right, NamePool& names) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!PortSameText(left[index].name, right[index].name, names) ||
+            left[index].type != right[index].type) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool PlumeScriptTranslator::IsPortType(PlumeTypeId type) noexcept {
@@ -491,8 +508,15 @@ FrontDefaultUse PlumeScriptTranslator::ClassifyPortDefault(uint32 node, Name key
 }
 
 bool PlumeScriptTranslator::PortPinsMatch(uint32 node, const PlumePortClassDesc& desc,
-                                          const PlumePortFunction& function,
-                                          PlumeTypeId portType) noexcept {
+                                          const PlumePortFunction& function, PlumeTypeId portType,
+                                          Array<PlumeCompiledVariadicName>& variadicInputs,
+                                          Array<PlumeCompiledVariadicName>& variadicOutputs,
+                                          Array<Name>& inputKeys,
+                                          Array<Name>& outputKeys) noexcept {
+    variadicInputs.Clear();
+    variadicOutputs.Clear();
+    inputKeys.Clear();
+    outputKeys.Clear();
     const nodegraph::GraphNode& graphNode = GraphNodeOf(node);
     const bool exec =
         HasPlumePortFunctionFlag(function.flags, PlumePortFunctionFlags::RequiresExecPin);
@@ -569,16 +593,59 @@ bool PlumeScriptTranslator::PortPinsMatch(uint32 node, const PlumePortClassDesc&
         }
     }
 
-    // 서명에 없는 산 핀도 안 된다.
+    // 서명에 없는 산 핀은 그 방향이 가변일 때만 가변 핀이다(12.15.3절 — UE VariadicInput·Output).
+    const bool variadicIn =
+        HasPlumePortFunctionFlag(function.flags, PlumePortFunctionFlags::VariadicInputs);
+    const bool variadicOut =
+        HasPlumePortFunctionFlag(function.flags, PlumePortFunctionFlags::VariadicOutputs);
     for (const nodegraph::PinDescriptor& pin : Pins(node)) {
         bool known = false;
         for (const Name key : matched) {
             known = known || key == pin.key;
         }
 
-        if (!known) {
+        if (known) {
+            continue;
+        }
+
+        const bool output = pin.direction == nodegraph::PinDirection::Output;
+        const PlumePinTypeRef pinType = PlumePinTypeOf(pin.type);
+        const PlumeTypeLayout* layout =
+            pinType.type.IsValid() ? PlumeTypeRegistry::Layout(pinType.type) : nullptr;
+        bool accepted = (output ? variadicOut : variadicIn) && !pinType.isStatic &&
+                        layout != nullptr && layout->IsDataSetType() &&
+                        pin.kind == nodegraph::PinKind::Data;
+        const StringView typeName = accepted ? PlumeTypeRegistry::Name(pinType.type) : StringView();
+        bool listed = function.variadicTypes.IsEmpty();
+        for (const StringView allowed : function.variadicTypes) {
+            listed = listed || allowed == typeName;
+        }
+
+        // 가변 핀 이름은 노드 key다. 출력 key의 "#Out"(입력과 같은 이름 — PUD100)은 뗀다.
+        NameLease lease;
+        StringView text = NameText(pin.key, lease);
+        if (output && text.EndsWith(PlumeCallSharedOutputPinSuffix)) {
+            text =
+                text.SliceBytes(0, text.ByteCount() - PlumeCallSharedOutputPinSuffix.ByteCount());
+        }
+
+        if (!accepted || !listed || text.IsEmpty()) {
             Report(PlumeCompileMessageCode::CallInterfaceMismatch, graphNode.id, pin.key,
                    pin.displayName);
+            return false;
+        }
+
+        auto name = request_.registry.Names().TryIntern(text);
+        if (!name) {
+            outOfMemory_ = true;
+            return false;
+        }
+
+        Array<PlumeCompiledVariadicName>& pins = output ? variadicOutputs : variadicInputs;
+        Array<Name>& keys = output ? outputKeys : inputKeys;
+        if (!pins.TryPushBack(PlumeCompiledVariadicName{name.Value(), pinType.type}) ||
+            !keys.TryPushBack(pin.key)) {
+            outOfMemory_ = true;
             return false;
         }
     }
@@ -593,11 +660,11 @@ bool PlumeScriptTranslator::PortPinsMatch(uint32 node, const PlumePortClassDesc&
     return true;
 }
 
-uint32 PlumeScriptTranslator::FindOrAddExternal(uint32 port, const PlumePortFunction& function,
-                                                Span<const PlumePortSpecifierValue> specifiers,
-                                                Span<const PlumeIrType> inputs,
-                                                Span<const PlumeIrType> outputs,
-                                                Guid node) noexcept {
+uint32 PlumeScriptTranslator::FindOrAddExternal(
+    uint32 port, const PlumePortFunction& function, Span<const PlumePortSpecifierValue> specifiers,
+    Span<const PlumeCompiledVariadicName> variadicInputs,
+    Span<const PlumeCompiledVariadicName> variadicOutputs, Span<const PlumeIrType> inputs,
+    Span<const PlumeIrType> outputs, Guid node) noexcept {
     auto name = request_.registry.Names().TryIntern(function.name);
     if (!name) {
         outOfMemory_ = outOfMemory_ || name.Error() == ErrorCode::OutOfMemory;
@@ -605,11 +672,16 @@ uint32 PlumeScriptTranslator::FindOrAddExternal(uint32 port, const PlumePortFunc
         return FrontNone;
     }
 
-    // 선언 열쇠는 (원소, 함수, specifier 값)이다(UE Functions.FindOrAdd — 9.8.6절).
+    // 선언 열쇠는 (원소, 함수, specifier 값, 가변 핀)이다(UE Functions.FindOrAdd — 9.8.6절, 가변
+    // 목록은 UE FindFunctionInfoIndex — 12.15.3절).
     for (usize index = 0; index < externals_.Size(); ++index) {
         const PlumeCompiledExternal& earlier = externals_[index];
         if (earlier.port == port && earlier.function == name.Value() &&
-            PortSameSpecifiers(earlier.specifiers.View(), specifiers, request_.registry.Names())) {
+            PortSameSpecifiers(earlier.specifiers.View(), specifiers, request_.registry.Names()) &&
+            PortSameVariadic(earlier.variadicInputs.View(), variadicInputs,
+                             request_.registry.Names()) &&
+            PortSameVariadic(earlier.variadicOutputs.View(), variadicOutputs,
+                             request_.registry.Names())) {
             return static_cast<uint32>(index);
         }
     }
@@ -627,7 +699,10 @@ uint32 PlumeScriptTranslator::FindOrAddExternal(uint32 port, const PlumePortFunc
     external.port = static_cast<uint16>(port);
     external.function = name.Value();
     external.functionVersion = function.version;
-    if (!external.specifiers.TryAppend(specifiers) || !externals_.TryPushBack(Move(external))) {
+    if (!external.specifiers.TryAppend(specifiers) ||
+        !external.variadicInputs.TryAppend(variadicInputs) ||
+        !external.variadicOutputs.TryAppend(variadicOutputs) ||
+        !externals_.TryPushBack(Move(external))) {
         outOfMemory_ = true;
         return FrontNone;
     }
@@ -909,8 +984,13 @@ bool PlumeScriptTranslator::LowerPortCall(uint32 node) noexcept {
 
     // 8. specifier. 9. 핀 대조.
     Array<PlumePortSpecifierValue> specifierValues(allocator_);
+    Array<PlumeCompiledVariadicName> variadicInputs(allocator_);
+    Array<PlumeCompiledVariadicName> variadicOutputs(allocator_);
+    Array<Name> variadicInputKeys(allocator_);
+    Array<Name> variadicOutputKeys(allocator_);
     if (!ReadPortSpecifiers(node, *signature, specifiers.Value(), specifierValues) ||
-        !PortPinsMatch(node, *desc, *signature, portType)) {
+        !PortPinsMatch(node, *desc, *signature, portType, variadicInputs, variadicOutputs,
+                       variadicInputKeys, variadicOutputKeys)) {
         return FailOutputs(node);
     }
 
@@ -950,6 +1030,25 @@ bool PlumeScriptTranslator::LowerPortCall(uint32 node) noexcept {
         }
     }
 
+    // 가변 입력은 서명 입력 뒤에 노드 핀 차례로 편다(12.15.3절). 연결이 없으면 저장 값 → 0이다.
+    for (usize index = 0; index < variadicInputs.Size(); ++index) {
+        const PlumeTypeId type = variadicInputs[index].type;
+        NameLease lease;
+        const PlumePortArgument argument{
+            NameText(variadicInputs[index].name, lease), PlumeTypeRegistry::Name(type), {}, {}, {}};
+        const uint32 value = PortArgumentValue(node, argument, type, variadicInputKeys[index]);
+        if (values_[value].IsError()) {
+            failed = true;
+            continue;
+        }
+
+        if (!ComponentTypes(type, types) || !inputTypes.TryAppend(types.View()) ||
+            !arguments.TryAppend(Components(value))) {
+            outOfMemory_ = true;
+            return FailOutputs(node);
+        }
+    }
+
     if (failed) {
         return FailOutputs(node);
     }
@@ -969,10 +1068,17 @@ bool PlumeScriptTranslator::LowerPortCall(uint32 node) noexcept {
         }
     }
 
+    for (const PlumeCompiledVariadicName& pin : variadicOutputs) {
+        if (!ComponentTypes(pin.type, types) || !outputTypes.TryAppend(types.View())) {
+            outOfMemory_ = true;
+            return FailOutputs(node);
+        }
+    }
+
     // 13. 외부 함수 선언(9.8.6절).
-    const uint32 external =
-        FindOrAddExternal(values_[member].port, *signature, specifierValues.View(),
-                          inputTypes.View(), outputTypes.View(), id);
+    const uint32 external = FindOrAddExternal(
+        values_[member].port, *signature, specifierValues.View(), variadicInputs.View(),
+        variadicOutputs.View(), inputTypes.View(), outputTypes.View(), id);
     if (external == FrontNone) {
         return FailOutputs(node);
     }
@@ -1029,6 +1135,25 @@ bool PlumeScriptTranslator::LowerPortCall(uint32 node) noexcept {
         }
 
         AddOutput(node, key.Value(), MakeValue(type.Value(), parts.View()));
+    }
+
+    // 가변 출력은 서명 출력 성분 뒤에 노드 핀 차례로 온다(12.15.3절).
+    for (usize index = 0; index < variadicOutputs.Size(); ++index) {
+        const PlumeTypeId type = variadicOutputs[index].type;
+        Array<PlumeIrValue> parts(allocator_);
+        if (!ComponentTypes(type, types)) {
+            outOfMemory_ = true;
+            return FailOutputs(node);
+        }
+
+        for (usize part = 0; part < types.Size(); ++part) {
+            if (!parts.TryPushBack(builder_.Project(call, component++))) {
+                outOfMemory_ = true;
+                return FailOutputs(node);
+            }
+        }
+
+        AddOutput(node, variadicOutputKeys[index], MakeValue(type, parts.View()));
     }
 
     if (exec) {
