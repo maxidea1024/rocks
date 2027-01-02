@@ -213,15 +213,16 @@ TEST(PrefabInstance_RestoreKeepsLostNodes) {
     params.overrides = &set;
     auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, params);
     REQUIRE(spawned);
-    const ObjectHandle kept = spawned.Value().actors[1];
+    const ObjectHandle kept = spawned.Value().actors[0];
 
     RemovedScene removed(scene.allocator, *scene.target, *scene.prefabs, scene.types);
     REQUIRE(removed.Remove(spawned.Value().instance));
-    // 첫 루트와 추가 Actor를 만들지 않는다.
+    // 둘째 루트와 추가 Actor를 만들지 않는다. 이름 없는 Actor는 잡아 둔 슬롯을 차례대로 받으므로
+    // (ConstructionContext::ReviveFrom) 빠지는 것은 끝에서부터다.
     REQUIRE(removed.rootNodes.Size() == 3);
     Array<uint8> skip(scene.allocator);
     REQUIRE(skip.TryResize(removed.nodes.Size()));
-    skip[removed.rootNodes[0]] = 1;
+    skip[removed.rootNodes[1]] = 1;
     skip[removed.rootNodes[2]] = 1;
     Array<RootRef<Object>> held(scene.allocator);
     REQUIRE(removed.Revive(held, skip.View()));
@@ -234,9 +235,9 @@ TEST(PrefabInstance_RestoreKeepsLostNodes) {
     REQUIRE(record->actors.Size() == 1);
     CHECK(record->actors[0] == kept && record->liveActors == 1);
     REQUIRE(record->lostNodes.Size() == 1);
-    CHECK(record->lostNodes[0] == archetype->Roots()[0]);
-    CHECK(record->nodes[archetype->Roots()[0]].IsNull());
-    CHECK(record->nodes[archetype->Roots()[1]] == kept);
+    CHECK(record->lostNodes[0] == archetype->Roots()[1]);
+    CHECK(record->nodes[archetype->Roots()[1]].IsNull());
+    CHECK(record->nodes[archetype->Roots()[0]] == kept);
     CHECK(record->added[0].handle.IsNull());
     REQUIRE(record->unapplied.Size() == 1);
     CHECK(record->unapplied[0] == (PrefabOverrideEntryRef{PrefabOverrideEntryKind::Added, 0}));
