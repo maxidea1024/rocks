@@ -19209,6 +19209,11 @@ private:
             break;
         case VirtualShadowSceneObject::WorldOffset:
             AddBox(VirtualShadowSceneOffsetCubeMesh, box, MaterialIdOf(TestMaterial::Wpo), true);
+            if (part_ == VirtualShadowScenePart::Layered) {
+                // 카메라가 늘 더 멀리 있다. 두 그림자 방법이 모두 제자리의 상자를 그려야 한다.
+                instances_[instanceCount_ - 1].desc.worldPositionOffsetDisableDistance = 1.0;
+            }
+
             break;
         case VirtualShadowSceneObject::ViewOffset:
             AddBox(VirtualShadowSceneOffsetCubeMesh, box, MaterialIdOf(TestMaterial::ViewOffset),
@@ -19234,7 +19239,12 @@ private:
             constexpr double SphereScale = 0.5;
             static_assert(PolyteTestShape::SectionCount <= MaxSections);
             desc.localToWorld = Mat4d::Scale(Vec3d::Splat(SphereScale)) * desc.localToWorld;
-            Add(desc, VirtualShadowScenePolyteMesh, engineDefault, true,
+            // WPO가 거리로 꺼져 제자리에 있어야 하는 구다. 콘텐츠에 없으면 엔진 기본 머티리얼이다.
+            const bool stops =
+                content_->materials[static_cast<uint32>(TestMaterial::PolyteOffsetOnly)] != nullptr;
+            desc.worldPositionOffsetDisableDistance = stops ? 1.0 : 0.0;
+            Add(desc, VirtualShadowScenePolyteMesh,
+                stops ? MaterialIdOf(TestMaterial::PolyteOffsetOnly) : engineDefault, true,
                 PolyteTestShape::SectionCount);
 #else
             AddBox(VirtualShadowScenePolyteMesh, box, engineDefault, true);

@@ -138,11 +138,6 @@ bool PolyteOffsetStops(uint row, uint view, HzbObject object, HzbCamera camera) 
     const uint base = row * GpuSceneInstanceFloat4Count;
     const float disableDistanceSquared = polyteScene[base + GpuSceneWorldOffsetFloat4].y;
     const uint flags = (uint)polyteScene[base + GpuSceneCurrentPositionFloat4].w;
-#if POLYTE_VIRTUAL_SHADOWS
-    const float range =
-        LoadVirtualShadowMapFloat(LoadPolyteShadowView(view).map, VirtualShadowMapWorldOffsetRange);
-    const bool stops = WorldOffsetStopsInRange(disableDistanceSquared, range);
-#else
     // 그림자의 거리 카메라는 여럿일 수 있다. 어느 것으로 재도 꺼져야 한다.
     const uint viewBase = view * PolyteViewFloat4Count;
     const uint cameraCount = (uint)polyteViews[viewBase + PolyteViewMips].z;
@@ -159,6 +154,11 @@ bool PolyteOffsetStops(uint row, uint view, HzbObject object, HzbCamera camera) 
             stops = stops && dot(offset, offset) > limit;
         }
     }
+
+#if POLYTE_VIRTUAL_SHADOWS
+    const float range =
+        LoadVirtualShadowMapFloat(LoadPolyteShadowView(view).map, VirtualShadowMapWorldOffsetRange);
+    stops = stops || WorldOffsetStopsInRange(disableDistanceSquared, range);
 #endif
     return stops || (flags & GpuSceneInstanceFlagWorldOffsetOff) != 0u;
 }

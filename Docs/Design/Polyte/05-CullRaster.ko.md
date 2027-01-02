@@ -213,7 +213,7 @@ WPO가 켜진 인스턴스의 상자는 컴포넌트가 정한 최대 변위만�
 - culling(`PolyteClusterCull.rsf`의 `PolyteOffsetStops`)이 view마다 정하고, 보이는 목록의 행에 `PolyteDrawsFlat`을 켠다. 변위가 사라진 cluster(9.4.2절)와 같은 bit다. cluster의 섹션이 모두 제자리에 있어야 켠다.
 - 꺼졌는가의 판정은 머티리얼의 정점 셰이더(`GpuSceneEvaluatesWorldOffset`)보다 좁다. 카메라에서 상자 중심까지의 거리²가 끄는 거리²보다 1/512 이상 커야 한다. 경계에 있는 인스턴스는 머티리얼로 그리는데, 정점이 움직이지 않으므로 그림은 같다.
 - 그림자 view는 화면의 카메라로 잰다(`PolyteViewCullCameras`). 카메라가 여럿이면 어느 것으로 재도 꺼져야 한다. 거리를 재는 카메라가 없는 view는 거리로 끄지 않는다.
-- 가상 그림자는 맵마다의 범위(`VirtualShadowMapWorldOffsetRange`)로 정한다. 정점 셰이더와 같은 함수(`WorldOffsetStopsInRange`)를 쓴다.
+- 가상 그림자는 맵마다의 범위(`VirtualShadowMapWorldOffsetRange`)로도 꺼진다(VirtualShadows 9.7절). 정점 셰이더와 같은 함수(`WorldOffsetStopsInRange`)를 쓴다.
 - 인스턴스가 WPO를 끈 것(`evaluateWorldPositionOffset`이 거짓)도 같다.
 - voxel cluster는 처음부터 고정 기능으로 그리므로 이 판정을 하지 않는다(10.6.4절).
 - 셰이딩과 velocity는 그대로 머티리얼 셰이더가 한다. 꺼진 WPO는 거기서도 0이다.
