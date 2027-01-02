@@ -129,8 +129,7 @@ Result<bool> RendererGpu::PlanRayTerrain(const SceneGpuFrame& frame, const RayTe
 }
 
 const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
-                                                uint64 meshInput,
-                                                const graphics::PipelineBindingNames& names,
+                                                uint64 meshInput, Span<const char* const> outputs,
                                                 uint32 textureCount, MaterialPassShaders& shaders,
                                                 bool& ready, const char* ownConstant) noexcept {
     auto entry = project_->FindMaterialEntry(material.bundleId, shaderType, meshInput);
@@ -138,7 +137,7 @@ const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, 
         return nullptr;
     }
 
-    if (!OpenMaterialComputePass(*project_, entry.Value(), names, textureCount, shaders)) {
+    if (!OpenMaterialComputePass(*project_, entry.Value(), outputs, textureCount, shaders)) {
         return "ray tracing material binding maps could not be built";
     }
 

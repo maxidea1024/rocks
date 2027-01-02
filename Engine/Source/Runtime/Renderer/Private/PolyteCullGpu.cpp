@@ -47,34 +47,6 @@ constexpr uint64 PolyteItemBytes = uint64{layout::PolyteItemWords} * sizeof(uint
 static_assert(sizeof(PolyteCullCandidate) == layout::PolyteCandidateWords * sizeof(uint32));
 static_assert(sizeof(PolyteMapCandidate) == layout::PolyteMapCandidateWords * sizeof(uint32));
 
-graphics::PipelineBindingNames PolyteCullNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteSceneName;
-    names.bufferViews[1] = PolyteCandidatesName;
-    names.bufferViews[2] = PolyteViewsName;
-    names.bufferViews[3] = PolytePagesName;
-    names.bufferViews[4] = PolyteHierarchyName;
-    names.bufferViews[5] = PolyteMeshesName;
-    names.bufferViews[6] = PolyteLeavesName;
-    names.bufferViews[7] = PolyteInstanceGroupsName;
-    names.bufferViews[8] = PolyteInstanceCustomDataName;
-    names.bufferViews[9] = PolyteSkinName;
-    names.bufferViews[10] = PolyteAttachmentsName;
-    names.bufferViews[11] = VirtualShadowMapsName;
-    names.bufferViews[12] = VirtualShadowFlagsName;
-    names.bufferViews[13] = VirtualShadowTableName;
-    names.writableBuffers[0] = PolyteStateName;
-    names.writableBuffers[1] = PolyteNodesName;
-    names.writableBuffers[2] = PolyteClustersName;
-    names.writableBuffers[3] = PolyteVisibleName;
-    names.writableBuffers[4] = PolytePostInstancesName;
-    names.writableBuffers[5] = PolyteArgumentsName;
-    names.writableBuffers[8] = VirtualShadowRecordsName;
-    names.writableTextures[6] = PolyteCounterTargetName;
-    names.writableTextures[7] = PolytePageRequestsName;
-    return names;
-}
-
 // 가림을 보지 않는 단계에서 셰이더의 HZB 자리만 채우는 1×1 텍스처다.
 Result<GraphTextureView> MakePolyteNoHzb(RenderGraph& graph) noexcept {
     using Out = Result<GraphTextureView>;
@@ -110,9 +82,9 @@ public:
             return;
         }
 
-        status_ = engine_compute::AddDispatch(
-            frame_.graph, frame_.cache, frame_.shaders, pass.entry, *pass.map, PolyteCullNames(),
-            parameters_, constants_, GraphTextureView{}, groups, name, indirect);
+        status_ =
+            engine_compute::AddDispatch(frame_.graph, frame_.cache, frame_.shaders, pass.entry,
+                                        *pass.map, parameters_, constants_, groups, name, indirect);
     }
 
     // 인자를 만들고 그 수만큼 부른다. first는 노드의 첫 구간인가다.
@@ -206,8 +178,7 @@ Result<void> PolyteCullGpu::Open(ShaderSet& shaders) noexcept {
                                 {&PolyteCullCountersComputeType, &opened.counters}};
     for (const Request& request : requests) {
         auto pass = post_pass::OpenPass(*allocator_, shaders, *request.type, 0,
-                                        shader::ShaderParameterLayoutOf<PolyteCullParameters>(),
-                                        PolyteCullNames());
+                                        shader::ShaderParameterLayoutOf<PolyteCullParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -232,8 +203,7 @@ Result<void> PolyteCullGpu::OpenViewShaders(ShaderSet& shaders, uint32 permutati
                                 {&PolyteClusterCullComputeType, &opened.clusters}};
     for (const Request& request : requests) {
         auto pass = post_pass::OpenPass(*allocator_, shaders, *request.type, permutation,
-                                        shader::ShaderParameterLayoutOf<PolyteCullParameters>(),
-                                        PolyteCullNames());
+                                        shader::ShaderParameterLayoutOf<PolyteCullParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }

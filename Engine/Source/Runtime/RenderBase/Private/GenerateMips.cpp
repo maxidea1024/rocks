@@ -1,5 +1,6 @@
 #include <Graphics/ShaderBindings.h>
 #include <RenderBase/ComputeDispatch.h>
+#include <RenderBase/ComputePipelineState.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/GenerateMips.h>
 #include <RenderBase/MipGenerationRecord.h>
@@ -308,11 +309,15 @@ Result<MipGenerationPipeline> PrepareMipGeneration(const graphics::Device& devic
 
     out.sourceSlot = sourceSlot.Value();
     if (compute) {
+        const auto targetSlot = FindWritableSlot(*layout, MipTargetName);
+        if (!targetSlot) {
+            return Out::Failure(targetSlot.Error());
+        }
+
+        out.targetSlot = targetSlot.Value();
         ComputePipelineRequest request;
         request.set = &set;
         request.computeEntry = entry.Value();
-        request.state.drawConstantBytes = sizeof(GenerateMipsConstants);
-        request.state.bindings.writableTextures[0] = MipTargetName;
         auto pipeline = cache.FindOrCreate(request);
         if (!pipeline) {
             return Out::Failure(pipeline.Error());
@@ -356,7 +361,7 @@ Result<void> RecordMipGeneration(graphics::CommandContext& commands,
     commands.SetTexture(compute ? graphics::ShaderStage::Compute : graphics::ShaderStage::Pixel,
                         pipeline.sourceSlot, source);
     if (compute) {
-        commands.SetWritableTexture(0, target);
+        commands.SetWritableTexture(pipeline.targetSlot, target);
     } else if (pipeline.cube) {
         // texel 중심 방향을 점으로 읽어 그 texel 하나를 고른다.
         graphics::SamplerDesc point;

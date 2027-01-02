@@ -35,27 +35,6 @@ TraceScopeName RaySceneVisualizePassName("Renderer.RaySceneVisualize");
 TraceScopeName RayHitTraceViewPassName("Renderer.RayHitTraceView");
 TraceScopeName RaySurfaceVisualizePassName("Renderer.RaySurfaceVisualize");
 
-graphics::PipelineBindingNames RaySceneVisualizeNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RaySceneName;
-    names.bufferViews[1] = RayGeometriesName;
-    names.bufferViews[2] = RayTrianglesName;
-    names.writableTextures[0] = RaySceneVisualizeOutputName;
-    return names;
-}
-
-graphics::PipelineBindingNames RaySurfaceVisualizeNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RaySceneName;
-    names.bufferViews[1] = RayGeometriesName;
-    names.bufferViews[2] = RayTrianglesName;
-    names.bufferViews[3] = RayHitsName;
-    names.bufferViews[4] = RaySurfacesName;
-    names.writableTextures[0] = RaySceneVisualizeOutputName;
-    names.writableBuffers[1] = RayHitsOutputName;
-    return names;
-}
-
 bool HasRaySceneVisualizeInputs(const RaySceneVisualizeInputs& inputs, bool surface) noexcept {
     const uint32 mode = static_cast<uint32>(inputs.mode);
     return mode >= RaySceneVisualizeNormals && mode <= RaySceneVisualizeSurfaceEmissive &&
@@ -90,10 +69,9 @@ Result<PostShaderPass> OpenVisualizePass(Allocator& allocator, ShaderSet& shader
                                          const SharedConstantSlotTable& slots,
                                          const shader::ShaderTypeName& type,
                                          const shader::ShaderParameterLayout& layout,
-                                         const graphics::PipelineBindingNames& names,
                                          SharedConstantSlotMap& slotMap) noexcept {
     using Out = Result<PostShaderPass>;
-    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
+    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout);
     if (!pass) {
         return pass;
     }
@@ -126,17 +104,15 @@ Result<void> OpenRaySceneVisualize(Allocator& allocator, ShaderSet& shaders,
     RaySceneVisualizeShaders opened;
     auto trace = OpenVisualizePass(allocator, shaders, slots, RaySceneVisualizeComputeType,
                                    shader::ShaderParameterLayoutOf<RaySceneVisualizeParameters>(),
-                                   RaySceneVisualizeNames(), opened.traceSlots);
+                                   opened.traceSlots);
     if (!trace) {
         return Result<void>::Failure(trace.Error());
     }
 
-    auto hitTrace =
-        OpenVisualizePass(allocator, shaders, slots, RayHitTraceViewComputeType, surfaceLayout,
-                          RaySurfaceVisualizeNames(), opened.hitTraceSlots);
-    auto surface =
-        OpenVisualizePass(allocator, shaders, slots, RaySurfaceVisualizeComputeType, surfaceLayout,
-                          RaySurfaceVisualizeNames(), opened.surfaceSlots);
+    auto hitTrace = OpenVisualizePass(allocator, shaders, slots, RayHitTraceViewComputeType,
+                                      surfaceLayout, opened.hitTraceSlots);
+    auto surface = OpenVisualizePass(allocator, shaders, slots, RaySurfaceVisualizeComputeType,
+                                     surfaceLayout, opened.surfaceSlots);
     if (!hitTrace || !surface) {
         return Result<void>::Failure(!hitTrace ? hitTrace.Error() : surface.Error());
     }
@@ -168,8 +144,8 @@ Result<void> AddRaySceneVisualizePasses(RenderGraph& graph, PipelineCache& cache
     parameters->rayTriangles.view = inputs.scene.triangles;
     parameters->raySceneVisualizeOutput.view = image.Value().write;
     if (auto traced = engine_compute::AddSharedDispatch(
-            graph, cache, shaders, opened.trace.entry, *opened.trace.map, RaySceneVisualizeNames(),
-            parameters, VisualizeConstantsOf(inputs), *inputs.bindings, opened.traceSlots,
+            graph, cache, shaders, opened.trace.entry, *opened.trace.map, parameters,
+            VisualizeConstantsOf(inputs), *inputs.bindings, opened.traceSlots,
             post_pass::GroupsOf(inputs.renderSize), RaySceneVisualizePassName);
         !traced) {
         return traced;
@@ -212,9 +188,9 @@ Result<GraphBufferView> AddRayHitTraceViewPass(RenderGraph& graph, PipelineCache
     parameters->rayTriangles.view = inputs.scene.triangles;
     parameters->rayHitsOutput.view = write.Value();
     auto traced = engine_compute::AddSharedDispatch(
-        graph, cache, shaders, opened.hitTrace.entry, *opened.hitTrace.map,
-        RaySurfaceVisualizeNames(), parameters, VisualizeConstantsOf(inputs), *inputs.bindings,
-        opened.hitTraceSlots, post_pass::GroupsOf(inputs.renderSize), RayHitTraceViewPassName);
+        graph, cache, shaders, opened.hitTrace.entry, *opened.hitTrace.map, parameters,
+        VisualizeConstantsOf(inputs), *inputs.bindings, opened.hitTraceSlots,
+        post_pass::GroupsOf(inputs.renderSize), RayHitTraceViewPassName);
     return traced ? Out::Success(read.Value()) : Out::Failure(traced.Error());
 }
 
@@ -240,10 +216,9 @@ Result<void> AddRaySurfaceVisualizePasses(RenderGraph& graph, PipelineCache& cac
     parameters->raySurfaces.view = surfaces;
     parameters->raySceneVisualizeOutput.view = image.Value().write;
     if (auto drawn = engine_compute::AddSharedDispatch(
-            graph, cache, shaders, opened.surface.entry, *opened.surface.map,
-            RaySurfaceVisualizeNames(), parameters, VisualizeConstantsOf(inputs), *inputs.bindings,
-            opened.surfaceSlots, post_pass::GroupsOf(inputs.renderSize),
-            RaySurfaceVisualizePassName);
+            graph, cache, shaders, opened.surface.entry, *opened.surface.map, parameters,
+            VisualizeConstantsOf(inputs), *inputs.bindings, opened.surfaceSlots,
+            post_pass::GroupsOf(inputs.renderSize), RaySurfaceVisualizePassName);
         !drawn) {
         return drawn;
     }

@@ -49,12 +49,6 @@ constexpr float MinFlareScale = 1.0e-4f;
 // half의 최댓값이다.
 constexpr float MaxHalf = 65504.0f;
 
-graphics::PipelineBindingNames CompositeBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "lensFlareCompositeTarget";
-    return names;
-}
-
 uint32 ClampedHalfBits(float value) noexcept {
     return platform::PlatformMath::FloatToHalf(math::Clamp(value, -MaxHalf, MaxHalf));
 }
@@ -202,8 +196,7 @@ Result<void> OpenLensFlarePasses(Allocator& allocator, ShaderSet& shaders,
     }
 
     auto composite = OpenPass(allocator, shaders, LensFlareCompositeComputeType, 0,
-                              shader::ShaderParameterLayoutOf<LensFlareCompositeParameters>(),
-                              CompositeBindingNames());
+                              shader::ShaderParameterLayoutOf<LensFlareCompositeParameters>());
     if (!composite) {
         return Result<void>::Failure(composite.Error());
     }
@@ -339,8 +332,7 @@ Result<LensFlareOutputs> AddLensFlarePasses(RenderGraph& graph, PipelineCache& c
         settings.lens, settings.bloomIntensity, inputs.outputSize, hasBloom);
     const PostShaderPass& pass = lens.shaders->lensFlareComposite;
     if (auto added = AddComputeParametersPass(graph, cache, *lens.shaderSet, pass.entry, *pass.map,
-                                              CompositeBindingNames(), parameters, &constants,
-                                              GroupsOf(inputs.outputSize),
+                                              parameters, &constants, GroupsOf(inputs.outputSize),
                                               LensFlareCompositePassName, "lens flare composite");
         !added) {
         return ResultType::Failure(added.Error());

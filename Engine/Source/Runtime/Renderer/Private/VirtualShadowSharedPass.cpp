@@ -12,10 +12,9 @@ Result<void> OpenVirtualShadowSharedPass(Allocator& allocator, ShaderSet& shader
                                          const SharedConstantSlotTable& slots,
                                          const shader::ShaderTypeName& type,
                                          const shader::ShaderParameterLayout& layout,
-                                         const graphics::PipelineBindingNames& names,
                                          PostShaderPass& outPass,
                                          SharedConstantSlotMap& outSlots) noexcept {
-    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
+    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout);
     if (!pass) {
         return Result<void>::Failure(pass.Error());
     }

@@ -1,5 +1,8 @@
 #include "EngineComputeDispatch.h"
 
+#include <ShaderCore/ShaderLibrary.h>
+#include <ShaderCore/ShaderTypeRegistry.h>
+
 namespace rocks::render::engine_compute {
 
 namespace {
@@ -15,6 +18,22 @@ struct RawClearRecord {
 };
 
 } // namespace
+
+Result<void> CheckRootConstants(const ShaderSet& shaders, uint32 entry,
+                                const ShaderResourceMap& resourceMap, uint32 sentBytes) noexcept {
+    const uint32 read = resourceMap.DrawConstantBytes();
+    if (read == 0 || read == sentBytes) {
+        return Result<void>::Success();
+    }
+
+    const shader::ShaderTypeDesc* const type =
+        shaders.Registry().Find(shaders.Entry(entry)->key.nameHash);
+    Log::Error(LogRenderer,
+               "Renderer compute shader {Type} reads {Read} bytes of root constants but the pass "
+               "sends {Sent}; the pass is not added",
+               type != nullptr ? type->name : StringView("?"), read, sentBytes);
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
 
 Result<GraphBufferView> UploadFloat4Table(RenderGraph& graph,
                                           Span<const shader::ShaderFloat4> values,

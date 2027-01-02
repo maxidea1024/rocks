@@ -59,51 +59,6 @@ constexpr float RadiaOcclusionFineQuality = 2.0f;
 constexpr float RadiaOcclusionFinestQuality = 6.0f;
 using RadiaProbeRecorder = radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants>;
 
-// 읽는 버퍼의 이름은 CS마다 열여섯, 쓰는 자원의 이름은 여덟까지다. 그래서 거리장을 추적하는 쪽과
-// 나머지를 나누고, 나머지를 놓는 쪽, 추적하는 쪽, 모으는 쪽으로 나눈다.
-graphics::PipelineBindingNames RadiaProbeReadNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaProbeCountsName;
-    names.bufferViews[1] = RadiaProbePixelsName;
-    names.bufferViews[2] = RadiaWorldProbeTableName;
-    names.bufferViews[3] = RadiaWorldProbeCellsName;
-    return names;
-}
-
-graphics::PipelineBindingNames RadiaProbePlaceNames() noexcept {
-    graphics::PipelineBindingNames names = RadiaProbeReadNames();
-    names.writableTextures[0] = RadiaProbePositionTargetName;
-    names.writableTextures[1] = RadiaProbeNormalTargetName;
-    names.writableBuffers[2] = RadiaProbeCountsTargetName;
-    names.writableBuffers[3] = RadiaProbePixelsTargetName;
-    names.writableBuffers[4] = RadiaProbeHeadersTargetName;
-    names.writableBuffers[5] = RadiaProbeArgumentsTargetName;
-    names.writableTextures[6] = RadiaProbeRayInfoTargetName;
-    return names;
-}
-
-graphics::PipelineBindingNames RadiaProbeGatherNames() noexcept {
-    graphics::PipelineBindingNames names = RadiaProbeReadNames();
-    names.writableTextures[0] = RadiaProbeRadianceTargetName;
-    names.writableTextures[1] = RadiaProbeMovingTargetName;
-    names.writableTextures[2] = RadiaProbeIrradianceTargetName;
-    names.writableTextures[3] = RadiaProbeRoughTargetName;
-    return names;
-}
-
-graphics::PipelineBindingNames RadiaGatherNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaProbeHeadersName;
-    names.bufferViews[1] = RadiaProbePixelsName;
-    names.bufferViews[2] = RaySceneName;
-    names.bufferViews[3] = RayGeometriesName;
-    names.bufferViews[4] = RayTrianglesName;
-    names.writableTextures[0] = RadiaGatherTargetName;
-    names.writableTextures[1] = RadiaSceneDepthTargetName;
-    names.writableTextures[2] = RadiaOcclusionTargetName;
-    return names;
-}
-
 // 결과와, 그것을 만드는 동안만 쓰는 자원이다.
 struct RadiaProbeWork {
     RadiaProbeTargets targets;
@@ -414,7 +369,6 @@ Result<void> AddRadiaProbeGatherPasses(const SceneGpuFrame& frame, const RadiaPr
                                        const RadiaProbeInputs& inputs,
                                        const RadiaProbeWork& work) noexcept {
     const RadiaProbeSettings& settings = inputs.settings.probe;
-    const graphics::PipelineBindingNames names = RadiaProbeGatherNames();
     RadiaProbeConstants constants = MakeRadiaProbeConstants(inputs);
     constants.probeScreen = shader::ShaderFloat4{
         settings.maxRayIntensity, math::DegreesToRadians(settings.spatialFilterMaxHitAngle),
@@ -428,7 +382,7 @@ Result<void> AddRadiaProbeGatherPasses(const SceneGpuFrame& frame, const RadiaPr
         }
 
         RadiaProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
-        recorder.Add(pass, names, name, ComputeGroupCount{},
+        recorder.Add(pass, name, ComputeGroupCount{},
                      engine_compute::IndirectGroups{work.targets.arguments, offset});
         return recorder.Status();
     };
@@ -564,7 +518,6 @@ Result<void> AddRadiaGatherPasses(const SceneGpuFrame& frame, const RadiaProbeSh
              1.0f / math::Max(settings.temporalMovingFraction, 1.0e-3f),
              settings.temporalFastUpdate},
          inputs.renderSize}};
-    const graphics::PipelineBindingNames names = RadiaGatherNames();
     RadiaProbeConstants constants = MakeRadiaProbeConstants(inputs);
     // 이 pass들은 지난 장면 색을 읽지 않는다. 그 자리에 AO의 상수를 넘긴다
     // (Radia/RadiaOcclusionCommon.rsh).
@@ -586,7 +539,7 @@ Result<void> AddRadiaGatherPasses(const SceneGpuFrame& frame, const RadiaProbeSh
         constants.probeScreen = step.screen;
         RadiaProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
         recorder.Add(
-            step.pass, names, step.name,
+            step.pass, step.name,
             ComputeGroupCount{GroupsFor(static_cast<uint32>(step.size.x), RadiaProbeTileGroup),
                               GroupsFor(static_cast<uint32>(step.size.y), RadiaProbeTileGroup), 1});
         if (auto added = recorder.Status(); !added) {
@@ -616,9 +569,8 @@ Result<void> AddRadiaRemainingTrace(const SceneGpuFrame& frame, const RadiaProbe
         return radia_trace::AddRayTracePasses(frame, inputs, parameters, constants, request);
     }
 
-    const graphics::PipelineBindingNames names = radia_trace::TraceNames(radia_trace::FieldNames());
     RadiaProbeRecorder recorder(frame, &parameters, constants, *inputs.bindings);
-    recorder.Add(shaders.fieldTrace, names, RadiaProbeFieldTracePassName, ComputeGroupCount{},
+    recorder.Add(shaders.fieldTrace, RadiaProbeFieldTracePassName, ComputeGroupCount{},
                  engine_compute::IndirectGroups{work.remainingArguments, 0});
     return recorder.Status();
 }
@@ -639,25 +591,20 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
 
     const RadiaProbeLayout& layout = inputs.layout;
     const RadiaProbeConstants constants = MakeRadiaProbeConstants(inputs);
-    const graphics::PipelineBindingNames placeNames = RadiaProbePlaceNames();
-    const graphics::PipelineBindingNames traceNames =
-        radia_trace::TraceNames(RadiaProbeReadNames());
     const GraphBuffer arguments = work.targets.arguments;
     RadiaProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
-    recorder.Add(shaders.place, placeNames, RadiaProbePlacePassName,
+    recorder.Add(shaders.place, RadiaProbePlacePassName,
                  WrapGroupCount(GroupsFor(layout.TileCount(), RadiaProbeLinearGroup)));
     const bool extra = layout.maxProbes > layout.TileCount();
     if (extra) {
-        recorder.Add(shaders.adaptive, placeNames, RadiaProbeAdaptivePassName,
+        recorder.Add(shaders.adaptive, RadiaProbeAdaptivePassName,
                      ComputeGroupCount{GroupsFor(layout.width, RadiaProbeTileGroup),
                                        GroupsFor(layout.height, RadiaProbeTileGroup), 1});
     }
 
-    recorder.Add(shaders.arguments, placeNames, RadiaProbeArgumentsPassName,
-                 ComputeGroupCount{1, 1, 1});
+    recorder.Add(shaders.arguments, RadiaProbeArgumentsPassName, ComputeGroupCount{1, 1, 1});
     if (extra) {
-        recorder.Add(shaders.placeExtra, placeNames, RadiaProbePlaceExtraPassName,
-                     ComputeGroupCount{},
+        recorder.Add(shaders.placeExtra, RadiaProbePlaceExtraPassName, ComputeGroupCount{},
                      engine_compute::IndirectGroups{arguments, RadiaProbeExtraArguments});
     }
 
@@ -680,12 +627,11 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
         recorder.SetParameters(parameters.Value());
     }
 
-    recorder.Add(shaders.rays, placeNames, RadiaProbeRaysPassName, ComputeGroupCount{},
+    recorder.Add(shaders.rays, RadiaProbeRaysPassName, ComputeGroupCount{},
                  engine_compute::IndirectGroups{arguments, RadiaProbeGroupArguments});
-    recorder.Add(shaders.screenTrace, traceNames, RadiaProbeScreenTracePassName,
-                 ComputeGroupCount{},
+    recorder.Add(shaders.screenTrace, RadiaProbeScreenTracePassName, ComputeGroupCount{},
                  engine_compute::IndirectGroups{arguments, RadiaProbeRayArguments});
-    recorder.Add(shaders.compact, traceNames, RadiaProbeCompactPassName, ComputeGroupCount{},
+    recorder.Add(shaders.compact, RadiaProbeCompactPassName, ComputeGroupCount{},
                  engine_compute::IndirectGroups{arguments, RadiaProbeRayArguments});
     if (auto added = recorder.Status(); !added) {
         return added;
@@ -710,49 +656,41 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
     struct Request {
         const shader::ShaderTypeName& type;
         uint32 permutation;
-        graphics::PipelineBindingNames names;
         RadiaProbeShaderPass* target;
     };
 
     RadiaProbeShaders opened;
-    const graphics::PipelineBindingNames place = RadiaProbePlaceNames();
-    const graphics::PipelineBindingNames trace = radia_trace::TraceNames(RadiaProbeReadNames());
-    const graphics::PipelineBindingNames field = radia_trace::TraceNames(radia_trace::FieldNames());
-    const graphics::PipelineBindingNames gather = RadiaProbeGatherNames();
-    const graphics::PipelineBindingNames screen = RadiaGatherNames();
-    const Request requests[] = {{RadiaProbePlaceComputeType, 0, place, &opened.place},
-                                {RadiaProbePlaceComputeType, 1, place, &opened.placeExtra},
-                                {RadiaProbeAdaptiveComputeType, 0, place, &opened.adaptive},
-                                {RadiaProbeArgumentsComputeType, 0, place, &opened.arguments},
-                                {RadiaProbeRaysComputeType, 0, place, &opened.rays},
-                                {RadiaProbeScreenTraceComputeType, 0, trace, &opened.screenTrace},
-                                {RadiaProbeCompactComputeType, 0, trace, &opened.compact},
-                                {RadiaProbeFieldTraceComputeType, 0, field, &opened.fieldTrace},
-                                {RadiaProbeCompositeComputeType, 0, gather, &opened.composite},
-                                {RadiaProbeFilterComputeType, 0, gather, &opened.filter},
-                                {RadiaProbeIrradianceComputeType, 0, gather, &opened.irradiance},
-                                {RadiaProbeRoughComputeType, 0, gather, &opened.rough},
-                                {RadiaProbeIntegrateComputeType, 0, screen, &opened.integrate},
-                                {RadiaShortRangeOcclusionComputeType, 0, screen, &opened.occlusion},
-                                {RadiaGatherTemporalComputeType, 0, screen, &opened.temporal}};
+    const Request requests[] = {{RadiaProbePlaceComputeType, 0, &opened.place},
+                                {RadiaProbePlaceComputeType, 1, &opened.placeExtra},
+                                {RadiaProbeAdaptiveComputeType, 0, &opened.adaptive},
+                                {RadiaProbeArgumentsComputeType, 0, &opened.arguments},
+                                {RadiaProbeRaysComputeType, 0, &opened.rays},
+                                {RadiaProbeScreenTraceComputeType, 0, &opened.screenTrace},
+                                {RadiaProbeCompactComputeType, 0, &opened.compact},
+                                {RadiaProbeFieldTraceComputeType, 0, &opened.fieldTrace},
+                                {RadiaProbeCompositeComputeType, 0, &opened.composite},
+                                {RadiaProbeFilterComputeType, 0, &opened.filter},
+                                {RadiaProbeIrradianceComputeType, 0, &opened.irradiance},
+                                {RadiaProbeRoughComputeType, 0, &opened.rough},
+                                {RadiaProbeIntegrateComputeType, 0, &opened.integrate},
+                                {RadiaShortRangeOcclusionComputeType, 0, &opened.occlusion},
+                                {RadiaGatherTemporalComputeType, 0, &opened.temporal}};
     for (const Request& request : requests) {
-        auto made = radia_probe::OpenPass<RadiaProbeParameters>(allocator, shaders, slots,
-                                                                request.type, request.permutation,
-                                                                request.names, *request.target);
+        auto made = radia_probe::OpenPass<RadiaProbeParameters>(
+            allocator, shaders, slots, request.type, request.permutation, *request.target);
         if (!made) {
             return made;
         }
     }
 
     if (auto rays = radia_trace::OpenRayTracePasses<RadiaProbeParameters>(
-            allocator, shaders, slots, RadiaProbeRayTraceComputeType, radia_trace::RayNames(),
-            opened.rayTrace);
+            allocator, shaders, slots, RadiaProbeRayTraceComputeType, opened.rayTrace);
         !rays) {
         return rays;
     }
 
     if (auto rays = radia_trace::OpenRayPass<RadiaProbeParameters>(
-            allocator, shaders, slots, RadiaShortRangeRayOcclusionComputeType, 0, screen,
+            allocator, shaders, slots, RadiaShortRangeRayOcclusionComputeType, 0,
             opened.rayOcclusion);
         !rays) {
         return rays;

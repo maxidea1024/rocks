@@ -60,40 +60,6 @@ constexpr shader::ShaderTypeName SkyLightTypes[SkyLightShaders::Count] = {
     ReflectionCaptureBrightnessComputeType,
     SkyIrradianceRowsComputeType};
 
-// capture CS가 읽는 구름 그림자 표본 buffer의 binding 자리(44.5d절 VC4b5b)다.
-constexpr uint32 SkyCaptureCloudShadowSamplingSlot = 0;
-
-// CS마다 쓰기 텍스처의 이름이다. 평균 밝기 CS와 조도 행 CS는 버퍼에 쓰므로 비어 있다.
-constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {SkyCaptureTargetName,
-                                                                 SkyCubeTargetName,
-                                                                 SkyCubeTargetName,
-                                                                 SkyIrradianceTargetName,
-                                                                 SkyCaptureTargetName,
-                                                                 SkyCubeTargetName,
-                                                                 SkyCaptureTargetName,
-                                                                 "",
-                                                                 ""};
-
-graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
-    graphics::PipelineBindingNames names;
-    if (index == ReflectionBrightnessIndex) {
-        names.writableBuffers[0] = "reflectionBrightnessTarget";
-        return names;
-    }
-
-    if (index == SkyIrradianceRowsIndex) {
-        names.writableBuffers[0] = "irradianceRowsTarget";
-        return names;
-    }
-
-    names.writableTextures[0] = SkyLightTargets[index];
-    if (index == SkyCaptureIndex) {
-        names.bufferViews[SkyCaptureCloudShadowSamplingSlot] = "cloudShadowSamplingData";
-    }
-
-    return names;
-}
-
 // clamp 샘플러다(sky light는 UE SF_Point — 축소·필터·SH 원본, 반사 capture는 축소 bilinear·필터
 // trilinear).
 graphics::SamplerDesc SkyClampSampler(graphics::Filter filter) noexcept {
@@ -153,9 +119,10 @@ void ExecuteSkyLight(GraphPassContext& pass, const SkyLightRecord& record) noexc
             graphics::TextureViewBaseSlice(pass.Device().Caps().features, record.targetDesc);
     }
 
-    const bool bound = record.bindings.Apply(commands, record.slotMap) &&
-                       pass.SetParameters(*record.resourceMap, record.parameters) &&
-                       commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
+    const bool bound =
+        record.bindings.Apply(commands, record.slotMap) &&
+        pass.SetParameters(*record.resourceMap, record.parameters) &&
+        record.resourceMap->SetDrawConstants(commands, graphics::DrawConstantBytes(constants));
     if (!bound) {
         if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
             Log::Error(LogRenderer,
@@ -176,8 +143,6 @@ Result<graphics::PipelineHandle> SkyLightPipeline(PipelineCache& cache, ShaderSe
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entries[index];
-    request.state.bindings = SkyLightBindingNames(index);
-    request.state.drawConstantBytes = sizeof(SkyLightPassConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer sky light {Pass} pipeline could not be created: {Error}",
@@ -405,9 +370,9 @@ Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(slotMap.Error());
         }
 
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<SkyLightParameters>(), stages,
-            SkyLightBindingNames(index), &reason);
+        auto resourceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<SkyLightParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer, "Renderer sky light {Type} resource map failed: {Reason}",
                        SkyLightTypes[index].name, reason != nullptr ? reason : "no reason");

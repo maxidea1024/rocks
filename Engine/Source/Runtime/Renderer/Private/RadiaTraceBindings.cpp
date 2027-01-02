@@ -55,66 +55,6 @@ bool HasTracedScene(const RadiaProbeHistory& previous) noexcept {
 
 } // namespace
 
-RayStageNames RayNames() noexcept {
-    RayStageNames stages;
-    graphics::PipelineBindingNames& names = stages.trace;
-    names.bufferViews[0] = RadiaWorldProbeTableName;
-    names.bufferViews[1] = RadiaWorldProbeCellsName;
-    names.bufferViews[2] = RadiaRemainingCountsName;
-    names.bufferViews[3] = RadiaRemainingRaysName;
-    names.bufferViews[4] = RaySceneName;
-    names.bufferViews[5] = RayGeometriesName;
-    names.bufferViews[6] = RayTrianglesName;
-    names.bufferViews[7] = RayGpuSceneInstancesName;
-    names.bufferViews[8] = RadiaProbePixelsName;
-    names.bufferViews[9] = RadiaCardsName;
-    names.bufferViews[10] = RadiaMeshCardsName;
-    names.bufferViews[11] = RadiaPagesName;
-    names.bufferViews[12] = RadiaCardPagesName;
-    names.bufferViews[13] = RadiaInstancesName;
-    names.writableTextures[0] = RadiaProbeRadianceTargetName;
-    names.writableTextures[1] = RadiaProbeHitsTargetName;
-    names.writableTextures[2] = RadiaFeedbackTargetName;
-    stages.record = RecordNames(names);
-    stages.resolve = names;
-    // 추적이 끝난 단계는 장면 대신 적힌 히트를 읽는다.
-    stages.resolve.bufferViews[4] = RayHitsName;
-    stages.resolve.bufferViews[5] = RayHitPlacesName;
-    stages.resolve.bufferViews[6] = RayHitLightsName;
-    return stages;
-}
-
-graphics::PipelineBindingNames FieldNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaWorldProbeTableName;
-    names.bufferViews[1] = RadiaWorldProbeCellsName;
-    names.bufferViews[2] = RadiaRemainingCountsName;
-    names.bufferViews[3] = RadiaRemainingRaysName;
-    names.bufferViews[4] = DistanceFieldObjectsName;
-    names.bufferViews[5] = DistanceFieldAssetsName;
-    names.bufferViews[6] = DistanceFieldIndirectionName;
-    names.bufferViews[7] = DistanceFieldObjectRowsName;
-    names.bufferViews[8] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[9] = GlobalDistanceFieldPageTableName;
-    names.bufferViews[10] = GlobalDistanceFieldPageObjectsName;
-    names.bufferViews[11] = RadiaCardsName;
-    names.bufferViews[12] = RadiaMeshCardsName;
-    names.bufferViews[13] = RadiaPagesName;
-    names.bufferViews[14] = RadiaCardPagesName;
-    names.bufferViews[15] = RadiaInstancesName;
-    return names;
-}
-
-graphics::PipelineBindingNames TraceNames(const graphics::PipelineBindingNames& read) noexcept {
-    graphics::PipelineBindingNames names = read;
-    names.writableTextures[0] = RadiaProbeRadianceTargetName;
-    names.writableTextures[1] = RadiaProbeHitsTargetName;
-    names.writableBuffers[2] = RadiaRemainingCountsTargetName;
-    names.writableBuffers[3] = RadiaRemainingRaysTargetName;
-    names.writableTextures[4] = RadiaFeedbackTargetName;
-    return names;
-}
-
 Result<RadiaWorldProbeBinding> MakeEmptyWorldProbes(RenderGraph& graph) noexcept {
     using Out = Result<RadiaWorldProbeBinding>;
     const shader::ShaderFloat4 rows[RadiaWorldProbeTableHead]{};
@@ -244,13 +184,12 @@ Result<void> AddRayTracePasses(const SceneGpuFrame& frame, const RadiaProbeInput
                                const RadiaProbeParameters& parameters,
                                const RadiaProbeConstants& constants,
                                const RayTraceRequest& request) noexcept {
-    const RayStageNames names = RayNames();
     const RadiaProbeConstants values = RayTraceConstants(inputs, constants);
     const engine_compute::IndirectGroups groups{request.arguments, 0};
     radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants> recorder(
         frame, &parameters, values, *inputs.bindings);
     if (!ShadesHits(frame, inputs, request.passes, request.shadesHits, request.rays)) {
-        recorder.Add(request.passes.trace, names.trace, request.trace, ComputeGroupCount{}, groups);
+        recorder.Add(request.passes.trace, request.trace, ComputeGroupCount{}, groups);
         return recorder.Status();
     }
 
@@ -268,7 +207,7 @@ Result<void> AddRayTracePasses(const SceneGpuFrame& frame, const RadiaProbeInput
     }
 
     recorder.SetParameters(staged);
-    recorder.Add(request.passes.record, names.record, request.record, ComputeGroupCount{}, groups);
+    recorder.Add(request.passes.record, request.record, ComputeGroupCount{}, groups);
     if (auto added = recorder.Status(); !added) {
         return added;
     }
@@ -279,8 +218,7 @@ Result<void> AddRayTracePasses(const SceneGpuFrame& frame, const RadiaProbeInput
         return lit;
     }
 
-    recorder.Add(request.passes.resolve, names.resolve, request.resolve, ComputeGroupCount{},
-                 groups);
+    recorder.Add(request.passes.resolve, request.resolve, ComputeGroupCount{}, groups);
     return recorder.Status();
 }
 

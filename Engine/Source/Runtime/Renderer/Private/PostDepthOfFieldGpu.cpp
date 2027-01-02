@@ -25,42 +25,6 @@ TraceScopeName DepthOfFieldDilatePassName("Renderer.DepthOfFieldCocDilate");
 TraceScopeName DepthOfFieldDownsamplePassName("Renderer.DepthOfFieldDownsample");
 TraceScopeName DepthOfFieldReducePassName("Renderer.DepthOfFieldReduce");
 
-graphics::PipelineBindingNames CocSetupBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofFullTarget";
-    names.writableTextures[1] = "dofHalfTarget";
-    names.writableTextures[2] = "dofCocTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames TemporalBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofTemporalTarget";
-    names.writableTextures[1] = "dofTemporalCocTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames TileBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofTileForegroundTarget";
-    names.writableTextures[1] = "dofTileBackgroundTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames DownsampleBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofDownsampleColorTarget";
-    names.writableTextures[1] = "dofDownsampleCocTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames CocReduceBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofReduceColorTarget";
-    names.writableTextures[1] = "dofReduceCocTarget";
-    return names;
-}
-
 bool ValidPreprocess(const DepthOfFieldShaders& opened, const DepthOfFieldPlan& plan,
                      const DepthOfFieldTexture& preprocess) noexcept {
     return opened.IsOpen() && plan.enabled && !preprocess.color.IsNull() &&
@@ -107,10 +71,10 @@ Result<DepthOfFieldTiles> AddDilatePass(RenderGraph& graph, PipelineCache& cache
     constants.dilateTiles = {tiles.x, tiles.y, step.radius, step.multiplier};
     constants.dilateScale = {cocToDistance, 1.0f / cocToDistance, 0.0f, 0.0f};
     const DepthOfFieldShaders::Pass& pass = opened.dilate[static_cast<uint32>(step.mode)];
-    if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, TileBindingNames(), parameters,
-            &constants, depth_of_field::GroupsOf(tiles), DepthOfFieldDilatePassName,
-            "depth of field CoC dilate");
+    if (auto added =
+            AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map, parameters,
+                                     &constants, depth_of_field::GroupsOf(tiles),
+                                     DepthOfFieldDilatePassName, "depth of field CoC dilate");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -128,23 +92,21 @@ Result<void> OpenDepthOfField(Allocator& allocator, ShaderSet& shaders,
     DepthOfFieldShaders opened;
     if (auto setup = depth_of_field::OpenPasses(
             allocator, shaders, DepthOfFieldSetupComputeType,
-            shader::ShaderParameterLayoutOf<DepthOfFieldSetupParameters>(), CocSetupBindingNames(),
-            opened.setup);
+            shader::ShaderParameterLayoutOf<DepthOfFieldSetupParameters>(), opened.setup);
         !setup) {
         return setup;
     }
 
     if (auto temporal = depth_of_field::OpenPasses(
             allocator, shaders, DepthOfFieldTemporalComputeType,
-            shader::ShaderParameterLayoutOf<DepthOfFieldTemporalParameters>(),
-            TemporalBindingNames(), opened.temporal);
+            shader::ShaderParameterLayoutOf<DepthOfFieldTemporalParameters>(), opened.temporal);
         !temporal) {
         return temporal;
     }
 
     auto flatten = depth_of_field::OpenPass(
         allocator, shaders, DepthOfFieldCocFlattenComputeType, 0,
-        shader::ShaderParameterLayoutOf<DepthOfFieldCocFlattenParameters>(), TileBindingNames());
+        shader::ShaderParameterLayoutOf<DepthOfFieldCocFlattenParameters>());
     if (!flatten) {
         return Result<void>::Failure(flatten.Error());
     }
@@ -152,24 +114,21 @@ Result<void> OpenDepthOfField(Allocator& allocator, ShaderSet& shaders,
     opened.flatten = Move(flatten.Value());
     if (auto dilate = depth_of_field::OpenPasses(
             allocator, shaders, DepthOfFieldCocDilateComputeType,
-            shader::ShaderParameterLayoutOf<DepthOfFieldCocDilateParameters>(), TileBindingNames(),
-            opened.dilate);
+            shader::ShaderParameterLayoutOf<DepthOfFieldCocDilateParameters>(), opened.dilate);
         !dilate) {
         return dilate;
     }
 
     if (auto downsample = depth_of_field::OpenPasses(
             allocator, shaders, DepthOfFieldDownsampleComputeType,
-            shader::ShaderParameterLayoutOf<DepthOfFieldDownsampleParameters>(),
-            DownsampleBindingNames(), opened.downsample);
+            shader::ShaderParameterLayoutOf<DepthOfFieldDownsampleParameters>(), opened.downsample);
         !downsample) {
         return downsample;
     }
 
     if (auto reduce = depth_of_field::OpenPasses(
             allocator, shaders, DepthOfFieldReduceComputeType,
-            shader::ShaderParameterLayoutOf<DepthOfFieldReduceParameters>(),
-            CocReduceBindingNames(), opened.reduce);
+            shader::ShaderParameterLayoutOf<DepthOfFieldReduceParameters>(), opened.reduce);
         !reduce) {
         return reduce;
     }
@@ -238,8 +197,8 @@ AddDepthOfFieldSetupPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
     const DepthOfFieldShaders::Pass& pass =
         opened.setup[DepthOfFieldSetupPermutation(full, half, plan.alpha)];
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, CocSetupBindingNames(), parameters,
-            &constants, depth_of_field::GroupsOf(half ? plan.gatherSize : plan.fullSize),
+            graph, cache, shaders, pass.entry, *pass.map, parameters, &constants,
+            depth_of_field::GroupsOf(half ? plan.gatherSize : plan.fullSize),
             DepthOfFieldSetupPassName, "depth of field setup");
         !added) {
         return ResultType::Failure(added.Error());
@@ -311,10 +270,10 @@ AddDepthOfFieldTemporalPass(RenderGraph& graph, PipelineCache& cache, ShaderSet&
         static_cast<float>(plan.divisor)};
     const DepthOfFieldShaders::Pass& pass = opened.temporal[DepthOfFieldTemporalPermutation(
         plan.temporalUpsampling, inputs.quality > 0, plan.alpha)];
-    if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, TemporalBindingNames(), parameters,
-            &constants, depth_of_field::GroupsOf(plan.preprocessSize), DepthOfFieldTemporalPassName,
-            "depth of field temporal");
+    if (auto added =
+            AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map, parameters,
+                                     &constants, depth_of_field::GroupsOf(plan.preprocessSize),
+                                     DepthOfFieldTemporalPassName, "depth of field temporal");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -354,8 +313,8 @@ AddDepthOfFieldTilePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
                               plan.gatherSize.y};
     constants.flattenOptions = {plan.alpha ? 1 : 0, 0, 0, 0};
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.flatten.entry, *opened.flatten.map, TileBindingNames(),
-            parameters, &constants, depth_of_field::GroupsOf(tiles), DepthOfFieldFlattenPassName,
+            graph, cache, shaders, opened.flatten.entry, *opened.flatten.map, parameters,
+            &constants, depth_of_field::GroupsOf(tiles), DepthOfFieldFlattenPassName,
             "depth of field CoC flatten");
         !added) {
         return ResultType::Failure(added.Error());
@@ -437,10 +396,10 @@ AddDepthOfFieldDownsamplePass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     constants.downsampleSizes = {plan.preprocessSize.x, plan.preprocessSize.y, size.x, size.y};
     constants.downsampleScale = {plan.EncodedToGather(), 0.0f, 0.0f, 0.0f};
     const DepthOfFieldShaders::Pass& pass = opened.downsample[plan.alpha ? 1 : 0];
-    if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, pass.entry, *pass.map, DownsampleBindingNames(), parameters,
-            &constants, depth_of_field::GroupsOf(size), DepthOfFieldDownsamplePassName,
-            "depth of field downsample");
+    if (auto added =
+            AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map, parameters,
+                                     &constants, depth_of_field::GroupsOf(size),
+                                     DepthOfFieldDownsamplePassName, "depth of field downsample");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -551,10 +510,10 @@ Result<void> AddReduceMips(RenderGraph& graph, const graphics::Device& device, P
         constants.reduceScale = {multiplier, static_cast<float>(baseMip), 0.0f, 0.0f};
         const DepthOfFieldShaders::Pass& pass =
             opened.reduce[DepthOfFieldReducePermutation(first, plan.alpha)];
-        if (auto added = AddComputeParametersPass(
-                graph, cache, shaders, pass.entry, *pass.map, CocReduceBindingNames(), parameters,
-                &constants, depth_of_field::GroupsOf(outputSize), DepthOfFieldReducePassName,
-                "depth of field reduce");
+        if (auto added =
+                AddComputeParametersPass(graph, cache, shaders, pass.entry, *pass.map, parameters,
+                                         &constants, depth_of_field::GroupsOf(outputSize),
+                                         DepthOfFieldReducePassName, "depth of field reduce");
             !added) {
             return added;
         }

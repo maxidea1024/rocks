@@ -59,23 +59,6 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     return names;
 }
 
-graphics::PipelineBindingNames SoftwareBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteSceneName;
-    names.bufferViews[1] = PolytePagesName;
-    names.bufferViews[2] = PolyteSectionsName;
-    names.bufferViews[3] = PolyteVisibleReadName;
-    names.bufferViews[4] = PolyteStateReadName;
-    names.bufferViews[5] = PolyteBinRemapName;
-    names.bufferViews[6] = PolyteSkinName;
-    names.bufferViews[7] = PolyteInstanceCustomDataName;
-    names.bufferViews[8] = PolyteAttachmentsName;
-    names.bufferViews[9] = VirtualShadowMapsName;
-    names.bufferViews[10] = VirtualShadowTableName;
-    names.writableTextures[0] = VirtualShadowDepthsName;
-    return names;
-}
-
 // 풀 전체에 쓰는 view다.
 Result<GraphTextureView> PoolView(RenderGraph& graph,
                                   const PolyteVirtualShadowDrawInputs& inputs) noexcept {
@@ -295,8 +278,7 @@ Result<void> PolyteVirtualShadowGpu::Open(ShaderSet& shaders,
 
     auto software =
         post_pass::OpenPass(*allocator_, shaders, PolyteVirtualShadowRasterComputeType, 0,
-                            shader::ShaderParameterLayoutOf<PolyteVirtualShadowRasterParameters>(),
-                            polyte_virtual_shadow_gpu::SoftwareBindingNames());
+                            shader::ShaderParameterLayoutOf<PolyteVirtualShadowRasterParameters>());
     if (!software) {
         return Result<void>::Failure(software.Error());
     }
@@ -478,9 +460,8 @@ Result<void> PolyteVirtualShadowGpu::AddSoftware(const SceneGpuFrame& frame,
     constants.polyteListDrawControl =
         shader::ShaderUint4{0u, WindowTexels, WindowTexels, lists.culled.windowStart};
     return engine_compute::AddSharedDispatch(
-        graph, frame.cache, frame.shaders, software_.entry, *software_.map, SoftwareBindingNames(),
-        parameters, constants, *inputs.bindings, softwareSlots_, ComputeGroupCount{},
-        SoftwarePassName,
+        graph, frame.cache, frame.shaders, software_.entry, *software_.map, parameters, constants,
+        *inputs.bindings, softwareSlots_, ComputeGroupCount{}, SoftwarePassName,
         engine_compute::IndirectGroups{lists.rasterArguments,
                                        polyte_layout::PolyteRasterDispatchOffset},
         inputs.failures);

@@ -431,12 +431,19 @@ const shader::ShaderBindingLayout* ShaderSet::BindingLayout(uint32 entry) const 
 }
 
 bool ShaderSet::EntryFeaturesSupported(uint32 entry) const noexcept {
-    return entry < entries_.Size() &&
-           RuntimeFeaturesSupported(entries_[entry].record.runtimeFeatures);
+    return entry < entries_.Size() && FeaturesSupported(entries_[entry]);
 }
 
-bool ShaderSet::RuntimeFeaturesSupported(uint32 features) const noexcept {
+bool ShaderSet::FeaturesSupported(const EntryState& state) const noexcept {
+    const uint32 features = state.record.runtimeFeatures;
     const graphics::DeviceFeatures& device = desc_.device->Caps().features;
+    // 64비트 텍스처는 셰이더가 기능 비트로 알리지 않으므로 바인딩에서 본다.
+    for (usize index = 0; !device.atomic64 && index < state.layout.resources.Size(); ++index) {
+        if (state.layout.resources[index].component == shader::ShaderComponentType::Uint64) {
+            return false;
+        }
+    }
+
     if ((features & shader::ShaderFeatureVertexViewportLayerOutput) != 0 &&
         !device.vertexViewportLayerOutput) {
         return false;
@@ -488,7 +495,7 @@ ShaderSet::DeviceShader(uint32 entry, graphics::PipelineCompileContext* compile)
         return Result<graphics::ShaderHandle>::Success(UnpackHandle(existing));
     }
 
-    if (!RuntimeFeaturesSupported(state->record.runtimeFeatures)) {
+    if (!FeaturesSupported(*state)) {
         return Result<graphics::ShaderHandle>::Failure(ErrorCode::Unsupported);
     }
 

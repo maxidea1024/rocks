@@ -529,7 +529,12 @@ struct ComputeSetBench {
         Array<uint8> layout(graph.allocator);
         shader::ShaderBindingLayout binding(graph.allocator);
         binding.stage = shader::ShaderStageCompute;
-        if (!shader::EncodeShaderBindingLayout(binding, layout)) {
+        shader::ShaderBindingResource items;
+        items.kind = shader::ShaderResourceKind::StorageBufferReadWrite;
+        items.shape = shader::ShaderResourceShape::StructuredBuffer;
+        items.name = "Items";
+        if (!binding.resources.TryPushBack(items) ||
+            !shader::EncodeShaderBindingLayout(binding, layout)) {
             return;
         }
 
@@ -588,7 +593,6 @@ TEST(RenderGraph_ComputePassFromCacheOnAsyncCompute) {
     ComputePipelineRequest request;
     request.set = &shaders.set;
     request.computeEntry = entry.Value().Entry();
-    request.state.bindings.writableBuffers[0] = "Items";
     for (uint32 run = 0; run < 2; ++run) {
         RenderGraphDesc desc = bench.Next();
         desc.asyncCompute = GraphAsyncCompute::Always;

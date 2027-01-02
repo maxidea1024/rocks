@@ -20,16 +20,6 @@ namespace virtual_shadow_visualize_gpu {
 
 TraceScopeName PassName("Renderer.VirtualShadowVisualize");
 
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VirtualShadowMapsName;
-    names.bufferViews[1] = VirtualShadowLightDataName;
-    names.bufferViews[2] = VirtualShadowLightGridName;
-    names.bufferViews[3] = VirtualShadowRecordsName;
-    names.writableTextures[0] = VirtualShadowVisualizedName;
-    return names;
-}
-
 bool HasInputs(const VirtualShadowVisualizeInputs& inputs) noexcept {
     return inputs.mode != VirtualShadowVisualization::None && inputs.bindings != nullptr &&
            !inputs.reads.pages.IsNull() && !inputs.reads.pool.IsNull() &&
@@ -45,8 +35,7 @@ Result<void> OpenVirtualShadowVisualize(Allocator& allocator, ShaderSet& shaders
                                         VirtualShadowVisualizeShaders& out) noexcept {
     return OpenVirtualShadowSharedPass(
         allocator, shaders, slots, VirtualShadowVisualizeComputeType,
-        shader::ShaderParameterLayoutOf<VirtualShadowVisualizeParameters>(),
-        virtual_shadow_visualize_gpu::BindingNames(), out.pass, out.slots);
+        shader::ShaderParameterLayoutOf<VirtualShadowVisualizeParameters>(), out.pass, out.slots);
 }
 
 Result<GraphTexture>
@@ -83,9 +72,8 @@ AddVirtualShadowVisualizePass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         static_cast<uint32>(inputs.mode), 0u, static_cast<uint32>(inputs.targetSize.x),
         static_cast<uint32>(inputs.targetSize.y)};
     if (auto added = engine_compute::AddSharedDispatch(
-            graph, cache, shaders, opened.pass.entry, *opened.pass.map,
-            virtual_shadow_visualize_gpu::BindingNames(), parameters, constants, *inputs.bindings,
-            opened.slots, post_pass::GroupsOf(inputs.targetSize),
+            graph, cache, shaders, opened.pass.entry, *opened.pass.map, parameters, constants,
+            *inputs.bindings, opened.slots, post_pass::GroupsOf(inputs.targetSize),
             virtual_shadow_visualize_gpu::PassName);
         !added) {
         return Out::Failure(added.Error());

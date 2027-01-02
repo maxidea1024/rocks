@@ -36,13 +36,12 @@ struct RayShadowDenoiser {
     }
 
     template <typename Parameters>
-    Result<void> Dispatch(const RayShadowStage& stage, const char* output,
-                          const Parameters* parameters,
+    Result<void> Dispatch(const RayShadowStage& stage, const Parameters* parameters,
                           const RayShadowDenoiseConstants& constants) noexcept {
         return engine_compute::AddSharedDispatch(
-            graph, cache, shaders, stage.pass.entry, *stage.pass.map, RayShadowStageNames(output),
-            parameters, constants, *inputs.bindings, stage.slots,
-            post_pass::GroupsOf(inputs.renderSize), RayShadowDenoiseName);
+            graph, cache, shaders, stage.pass.entry, *stage.pass.map, parameters, constants,
+            *inputs.bindings, stage.slots, post_pass::GroupsOf(inputs.renderSize),
+            RayShadowDenoiseName);
     }
 
     Result<post_pass::PassTarget> CreateSignal(const char* name) noexcept {
@@ -74,10 +73,9 @@ Result<void> RayShadowDenoiser::GatherSurface() noexcept {
     parameters->rayShadowSurfaceOutput.view = target.Value().write;
     const RayShadowStage& stage = opened.surface;
     return engine_compute::AddSharedDispatch(
-        graph, cache, shaders, stage.pass.entry, *stage.pass.map,
-        RayShadowStageNames(RayShadowSurfaceOutputName), parameters, engine_compute::NoConstants{},
-        *inputs.bindings, stage.slots, post_pass::GroupsOf(inputs.renderSize),
-        RayShadowDenoiseName);
+        graph, cache, shaders, stage.pass.entry, *stage.pass.map, parameters,
+        engine_compute::NoConstants{}, *inputs.bindings, stage.slots,
+        post_pass::GroupsOf(inputs.renderSize), RayShadowDenoiseName);
 }
 
 Result<GraphTexture> RayShadowDenoiser::Prepare(GraphTexture traced,
@@ -97,8 +95,7 @@ Result<GraphTexture> RayShadowDenoiser::Prepare(GraphTexture traced,
     for (uint32 layer = 0; layer < layerCount; ++layer) {
         const RayShadowDenoiseConstants constants = MakeRayShadowDenoiseConstants(
             LightOf(layer), layers[layer].maskLayer, layer, RayShadowFilterStep{});
-        if (auto added = Dispatch(opened.prepare, RayShadowSignalOutputName, parameters, constants);
-            !added) {
+        if (auto added = Dispatch(opened.prepare, parameters, constants); !added) {
             return Out::Failure(added.Error());
         }
     }
@@ -122,8 +119,7 @@ Result<GraphTexture> RayShadowDenoiser::Filter(GraphTexture signal, const RaySha
     for (uint32 layer = 0; layer < layerCount; ++layer) {
         const RayShadowDenoiseConstants constants =
             MakeRayShadowDenoiseConstants(LightOf(layer), layer, layer, step);
-        if (auto added = Dispatch(opened.filter, RayShadowSignalOutputName, parameters, constants);
-            !added) {
+        if (auto added = Dispatch(opened.filter, parameters, constants); !added) {
             return Out::Failure(added.Error());
         }
     }
@@ -169,9 +165,7 @@ Result<GraphTexture> RayShadowDenoiser::Accumulate(GraphTexture signal) noexcept
         step.flags = RayShadowTemporalFlags(layers[layer].previousLayer, hasVelocity);
         const RayShadowDenoiseConstants constants =
             MakeRayShadowDenoiseConstants(LightOf(layer), layer, layer, step);
-        if (auto added =
-                Dispatch(opened.temporal, RayShadowSignalOutputName, parameters, constants);
-            !added) {
+        if (auto added = Dispatch(opened.temporal, parameters, constants); !added) {
             return Out::Failure(added.Error());
         }
     }
@@ -199,8 +193,7 @@ Result<GraphTexture> RayShadowDenoiser::Resolve(GraphTexture traced, GraphTextur
         step.flags = RayShadowResolveFlags(light, inputs.settings.denoiser);
         const RayShadowDenoiseConstants constants =
             MakeRayShadowDenoiseConstants(light, light.denoise ? signalLayer++ : 0u, layer, step);
-        if (auto added = Dispatch(opened.resolve, RayShadowMaskOutputName, parameters, constants);
-            !added) {
+        if (auto added = Dispatch(opened.resolve, parameters, constants); !added) {
             return Out::Failure(added.Error());
         }
     }

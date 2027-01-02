@@ -45,53 +45,6 @@ constexpr graphics::PixelFormat VolumetricFogConservativeDepthFormat =
     graphics::PixelFormat::R32Float;
 constexpr uint32 VolumetricFogGroupSize = 4;
 constexpr uint32 VolumetricFogIntegrationGroupSize = 8;
-// 광원 자원 버퍼 view 이름 자리다(조명 pass와 같은 HLSL 이름).
-constexpr uint32 VolumetricFogLightDataSlot = 0;
-constexpr uint32 VolumetricFogLightGridSlot = 1;
-// 구름 그림자 표본 값 buffer view 이름 자리다(44.5d절 VC4b4 — LightScattering).
-constexpr uint32 VolumetricFogCloudShadowSamplingSlot = 2;
-// 간접광 볼륨의 배치와 그 world probe의 이름 자리다(37.5p절 — LightScattering).
-constexpr uint32 VolumetricFogRadiaTranslucencySlot = 3;
-constexpr uint32 VolumetricFogRadiaProbeTableSlot = 4;
-constexpr uint32 VolumetricFogRadiaProbeCellsSlot = 5;
-// 가상 그림자의 표다(Docs/Design/VirtualShadows 8.8절 — LightScattering만).
-constexpr uint32 VolumetricFogVirtualShadowPagesSlot = 6;
-// 지역 안개 볼륨 buffer view 이름 자리다(MaterialSetup — 안개 pass와 같은 HLSL 이름).
-constexpr uint32 VolumetricFogLocalFogVolumeDataSlot = 0;
-constexpr uint32 VolumetricFogLocalFogVolumeTilesSlot = 1;
-// 볼륨 라이트맵 행 buffer view 이름 자리다(30.7.3절 RS7e5a — MaterialSetup).
-constexpr uint32 VolumetricFogVolumeLightmapSlot = 2;
-
-graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass) noexcept {
-    graphics::PipelineBindingNames names;
-    switch (pass) {
-    case VolumetricFogPass::ConservativeDepth:
-        names.writableTextures[0] = "conservativeDepthTarget";
-        break;
-    case VolumetricFogPass::MaterialSetup:
-        names.writableTextures[0] = "vBufferATarget";
-        names.writableTextures[1] = "vBufferBTarget";
-        names.bufferViews[VolumetricFogLocalFogVolumeDataSlot] = "localFogVolumeData";
-        names.bufferViews[VolumetricFogLocalFogVolumeTilesSlot] = "localFogVolumeTiles";
-        names.bufferViews[VolumetricFogVolumeLightmapSlot] = "volumeLightmapConstants";
-        break;
-    case VolumetricFogPass::LightScattering:
-        names.writableTextures[0] = "lightScatteringTarget";
-        names.bufferViews[VolumetricFogLightDataSlot] = "forwardLight_lightData";
-        names.bufferViews[VolumetricFogLightGridSlot] = "forwardLight_lightGrid";
-        names.bufferViews[VolumetricFogCloudShadowSamplingSlot] = "cloudShadowSamplingData";
-        names.bufferViews[VolumetricFogRadiaTranslucencySlot] = "forwardLight_radiaTranslucency";
-        names.bufferViews[VolumetricFogRadiaProbeTableSlot] = "forwardLight_radiaWorldProbeTable";
-        names.bufferViews[VolumetricFogRadiaProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
-        names.bufferViews[VolumetricFogVirtualShadowPagesSlot] = "forwardLight_virtualShadowPages";
-        break;
-    case VolumetricFogPass::FinalIntegration:
-        names.writableTextures[0] = "integratedTarget";
-        break;
-    }
-
-    return names;
-}
 
 // pass 람다가 값으로 잡는 기록이다.
 struct VolumetricFogRecord {
@@ -162,9 +115,9 @@ Result<void> OpenVolumetricFog(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(slotMap.Error());
         }
 
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<VolumetricFogParameters>(), stages,
-            VolumetricFogBindingNames(static_cast<VolumetricFogPass>(index)), &reason);
+        auto resourceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<VolumetricFogParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer, "Renderer volumetric fog {Type} resource map failed: {Reason}",
                        VolumetricFogTypes[index].name, reason != nullptr ? reason : "no reason");
@@ -197,7 +150,6 @@ Result<void> AddVolumetricFogPass(RenderGraph& graph, PipelineCache& cache, Shad
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entries[index];
-    request.state.bindings = VolumetricFogBindingNames(pass);
     auto pipeline = cache.FindOrCreate(request);
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (!pipeline) {

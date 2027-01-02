@@ -12,6 +12,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LensDistortion.h>
+#include <Renderer/SlottedCompute.h>
 #include <Renderer/UpscalerVersion.h>
 
 // 업스케일러 계약이다(Docs/Design/Renderer 29.8절 RS6c, 계획 12.1절 — UE ISpatialUpscaler·
@@ -224,7 +225,7 @@ private:
 
 // 내장 temporal 업스케일러의 열린 compute 파이프라인과 읽기 slot이다(OpenPostChain).
 struct TemporalUpscalerShaders {
-    graphics::PipelineHandle pipeline;
+    SlottedComputePipeline pipeline;
     uint32 sceneColorSlot = 0;
     uint32 depthSlot = 0;
     uint32 velocitySlot = 0;

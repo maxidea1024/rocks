@@ -29,20 +29,6 @@ TraceScopeName CountPassName("Renderer.PolyteMaterialClusterCount");
 TraceScopeName ArgumentsPassName("Renderer.PolyteMaterialClusterArgs");
 TraceScopeName ListPassName("Renderer.PolyteMaterialClusterList");
 
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteSceneName;
-    names.bufferViews[1] = PolytePagesName;
-    names.bufferViews[2] = PolyteSectionsName;
-    names.bufferViews[3] = PolyteStateReadName;
-    names.bufferViews[4] = PolyteVisibleReadName;
-    names.bufferViews[5] = PolyteBinRemapName;
-    names.writableBuffers[0] = PolyteBinStateName;
-    names.writableBuffers[1] = PolyteBinArgumentsName;
-    names.writableBuffers[2] = PolyteStateName;
-    return names;
-}
-
 // 셰이더가 받는 칸 수와 플래그다. 메인 view는 0이다.
 uint32 ColumnWordOf(const PolyteMaterialClusterInputs& inputs) noexcept {
     return inputs.columns == 0
@@ -85,8 +71,7 @@ Result<void> PolyteMaterialClusterGpu::Open(ShaderSet& shaders) noexcept {
     for (const Request& request : requests) {
         auto pass =
             post_pass::OpenPass(*allocator_, shaders, *request.type, 0,
-                                shader::ShaderParameterLayoutOf<PolyteMaterialClusterParameters>(),
-                                polyte_material_cluster::BindingNames());
+                                shader::ShaderParameterLayoutOf<PolyteMaterialClusterParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -177,8 +162,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
                               ComputeGroupCount groups, TraceScopeName& name,
                               const engine_compute::IndirectGroups& indirect) noexcept {
         return engine_compute::AddDispatch(graph, frame.cache, frame.shaders, pass.entry, *pass.map,
-                                           polyte_material_cluster::BindingNames(), parameters,
-                                           constants, GraphTextureView{}, groups, name, indirect);
+                                           parameters, constants, groups, name, indirect);
     };
 
     const engine_compute::IndirectGroups added{inputs.rasterArguments,

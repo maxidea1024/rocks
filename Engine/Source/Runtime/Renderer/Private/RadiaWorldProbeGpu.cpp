@@ -63,65 +63,19 @@ constexpr uint32 WorldProbeTableRows =
 using WorldProbeRecorder =
     radia_probe::Recorder<RadiaWorldProbeParameters, RadiaWorldProbeConstants>;
 
-graphics::PipelineBindingNames WorldProbeNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RadiaProbeCountsName;
-    names.bufferViews[1] = RadiaWorldProbeTableName;
-    names.bufferViews[2] = RadiaWorldProbeCellsName;
-    names.bufferViews[3] = RadiaWorldProbePreviousCellsName;
-    names.bufferViews[4] = RadiaWorldProbeWorkName;
-    names.bufferViews[5] = RadiaWorldProbeTracesName;
-    names.bufferViews[6] = RadiaWorldProbeTilesName;
-    names.bufferViews[7] = GlobalDistanceFieldClipmapsName;
-    names.bufferViews[8] = GlobalDistanceFieldPageTableName;
-    names.bufferViews[9] = GlobalDistanceFieldPageObjectsName;
-    names.bufferViews[10] = RadiaCardsName;
-    names.bufferViews[11] = RadiaMeshCardsName;
-    names.bufferViews[12] = RadiaPagesName;
-    names.bufferViews[13] = RadiaCardPagesName;
-    names.bufferViews[14] = RadiaInstancesName;
-    names.writableBuffers[0] = RadiaWorldProbeCellsTargetName;
-    names.writableBuffers[1] = RadiaWorldProbeStateTargetName;
-    names.writableBuffers[2] = RadiaWorldProbeWorkTargetName;
-    names.writableBuffers[3] = RadiaWorldProbeTracesTargetName;
-    names.writableBuffers[4] = RadiaWorldProbeTilesTargetName;
-    names.writableTextures[5] = RadiaWorldProbeTracedRadianceTargetName;
-    names.writableTextures[6] = RadiaWorldProbeHitDistanceTargetName;
-    names.writableTextures[7] = RadiaWorldProbeRadianceTargetName;
-    return names;
-}
-
-// 광선을 추적하는 CS는 전역 거리장 셋 대신 광선 추적 장면을 읽는다. 읽는 버퍼의 이름은
-// 열여섯까지다. 추적이 끝난 단계는 장면 대신 적힌 히트를 읽는다.
-radia_trace::RayStageNames WorldProbeRayNames() noexcept {
-    radia_trace::RayStageNames names;
-    names.trace = WorldProbeNames();
-    names.trace.bufferViews[7] = RaySceneName;
-    names.trace.bufferViews[8] = RayGeometriesName;
-    names.trace.bufferViews[9] = RayTrianglesName;
-    names.record = radia_trace::RecordNames(names.trace);
-    names.resolve = WorldProbeNames();
-    names.resolve.bufferViews[7] = RayHitsName;
-    names.resolve.bufferViews[8] = RayHitPlacesName;
-    names.resolve.bufferViews[9] = RayHitLightsName;
-    return names;
-}
-
 // 고른 타일의 광선을 광선 추적 장면에 쏜다. 타일 하나가 광선 RayHitGroupSize개다.
 Result<void> AddWorldProbeRays(const SceneGpuFrame& frame, const RadiaRayTracePasses& passes,
                                const RadiaProbeInputs& inputs,
                                const RadiaWorldProbeParameters& parameters,
                                const RadiaWorldProbeConstants& constants, GraphBuffer arguments,
                                uint32 tiles) noexcept {
-    const radia_trace::RayStageNames names = WorldProbeRayNames();
     const engine_compute::IndirectGroups groups{arguments, RadiaLightingArgumentsPerElement};
     const uint64 rays = uint64{tiles} * RayHitGroupSize;
     WorldProbeRecorder recorder(frame, &parameters, constants, *inputs.bindings);
     const RadiaRayLighting lighting =
         RadiaRayLightingOf(inputs.settings.rayTracing, inputs.quality);
     if (!radia_trace::ShadesHits(frame, inputs, passes, ProbesShadeHits(lighting), rays)) {
-        recorder.Add(passes.trace, names.trace, WorldProbeRayTracePassName, ComputeGroupCount{},
-                     groups);
+        recorder.Add(passes.trace, WorldProbeRayTracePassName, ComputeGroupCount{}, groups);
         return recorder.Status();
     }
 
@@ -139,8 +93,7 @@ Result<void> AddWorldProbeRays(const SceneGpuFrame& frame, const RadiaRayTracePa
     }
 
     recorder.SetParameters(staged);
-    recorder.Add(passes.record, names.record, WorldProbeRayRecordPassName, ComputeGroupCount{},
-                 groups);
+    recorder.Add(passes.record, WorldProbeRayRecordPassName, ComputeGroupCount{}, groups);
     if (auto added = recorder.Status(); !added) {
         return added;
     }
@@ -151,8 +104,7 @@ Result<void> AddWorldProbeRays(const SceneGpuFrame& frame, const RadiaRayTracePa
         return lit;
     }
 
-    recorder.Add(passes.resolve, names.resolve, WorldProbeRayResolvePassName, ComputeGroupCount{},
-                 groups);
+    recorder.Add(passes.resolve, WorldProbeRayResolvePassName, ComputeGroupCount{}, groups);
     return recorder.Status();
 }
 
@@ -366,18 +318,16 @@ Result<void> OpenRadiaWorldProbes(Allocator& allocator, ShaderSet& shaders,
                                 {RadiaWorldProbeSelectComputeType, &opened.select},
                                 {RadiaWorldProbeTraceComputeType, &opened.trace},
                                 {RadiaWorldProbeFilterComputeType, &opened.filter}};
-    const graphics::PipelineBindingNames names = WorldProbeNames();
     for (const Request& request : requests) {
         auto made = radia_probe::OpenPass<RadiaWorldProbeParameters>(
-            allocator, shaders, slots, request.type, 0, names, *request.target);
+            allocator, shaders, slots, request.type, 0, *request.target);
         if (!made) {
             return made;
         }
     }
 
     if (auto rays = radia_trace::OpenRayTracePasses<RadiaWorldProbeParameters>(
-            allocator, shaders, slots, RadiaWorldProbeRayTraceComputeType, WorldProbeRayNames(),
-            opened.rayTrace);
+            allocator, shaders, slots, RadiaWorldProbeRayTraceComputeType, opened.rayTrace);
         !rays) {
         return rays;
     }
@@ -644,7 +594,6 @@ RadiaWorldProbeGpu::UpdateView(const SceneGpuFrame& frame, const RadiaLightingSh
         return Out::Failure(parameters.Error());
     }
 
-    const graphics::PipelineBindingNames names = WorldProbeNames();
     const RadiaWorldProbeConstants constants =
         MakeWorldProbeConstants(inputs, entry.placement, budget);
     const ComputeGroupCount cells =
@@ -652,7 +601,7 @@ RadiaWorldProbeGpu::UpdateView(const SceneGpuFrame& frame, const RadiaLightingSh
     const ComputeGroupCount one{1, 1, 1};
     WorldProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
     if (marker == nullptr) {
-        recorder.Add(shaders_.mark, names, WorldProbeMarkPassName, ComputeGroupCount{},
+        recorder.Add(shaders_.mark, WorldProbeMarkPassName, ComputeGroupCount{},
                      engine_compute::IndirectGroups{targets.arguments, RadiaProbeGroupArguments});
     } else {
         auto written =
@@ -667,14 +616,14 @@ RadiaWorldProbeGpu::UpdateView(const SceneGpuFrame& frame, const RadiaLightingSh
     }
 
     if (!resets) {
-        recorder.Add(shaders_.reuse, names, WorldProbeReusePassName, cells);
+        recorder.Add(shaders_.reuse, WorldProbeReusePassName, cells);
     }
 
-    recorder.Add(shaders_.allocate, names, WorldProbeAllocatePassName, cells);
-    recorder.Add(shaders_.settle, names, WorldProbeSettlePassName, one);
-    recorder.Add(shaders_.rank, names, WorldProbeRankPassName, cells);
-    recorder.Add(shaders_.budget, names, WorldProbeBudgetPassName, one);
-    recorder.Add(shaders_.select, names, WorldProbeSelectPassName, cells);
+    recorder.Add(shaders_.allocate, WorldProbeAllocatePassName, cells);
+    recorder.Add(shaders_.settle, WorldProbeSettlePassName, one);
+    recorder.Add(shaders_.rank, WorldProbeRankPassName, cells);
+    recorder.Add(shaders_.budget, WorldProbeBudgetPassName, one);
+    recorder.Add(shaders_.select, WorldProbeSelectPassName, cells);
     if (auto added = recorder.Status(); !added) {
         return Out::Failure(added.Error());
     }
@@ -693,12 +642,12 @@ RadiaWorldProbeGpu::UpdateView(const SceneGpuFrame& frame, const RadiaLightingSh
         }
     } else {
         recorder.Add(
-            shaders_.trace, names, WorldProbeTracePassName, ComputeGroupCount{},
+            shaders_.trace, WorldProbeTracePassName, ComputeGroupCount{},
             engine_compute::IndirectGroups{work.tileArguments, RadiaLightingArgumentsPerElement});
     }
 
     recorder.Add(
-        shaders_.filter, names, WorldProbeFilterPassName, ComputeGroupCount{},
+        shaders_.filter, WorldProbeFilterPassName, ComputeGroupCount{},
         engine_compute::IndirectGroups{work.traceArguments, RadiaLightingArgumentsPerElement});
     if (auto added = recorder.Status(); !added) {
         return Out::Failure(added.Error());

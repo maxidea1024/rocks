@@ -88,7 +88,7 @@ UpscalerComputePassInfo MakeFsrPassInfo(const shader::ShaderTypeName* type, uint
     return info;
 }
 
-// pass 하나의 고정 정보다(쓰기 이름은 FsrBindingNames).
+// pass 하나의 고정 정보다.
 UpscalerComputePassInfo FsrPassInfoOf(FsrPass pass) noexcept {
     UpscalerComputePassInfo info;
     switch (pass) {
@@ -143,61 +143,6 @@ UpscalerComputePassInfo FsrPassInfoOf(FsrPass pass) noexcept {
     }
 
     return info;
-}
-
-// pass의 쓰기 텍스처 이름(slot 순서)이다. sharpen 판 accumulate는 출력을 쓰지 않는다(RCAS가 쓴다).
-graphics::PipelineBindingNames FsrBindingNames(FsrPass pass) noexcept {
-    graphics::PipelineBindingNames names;
-    switch (pass) {
-    case FsrPass::PrepareInputs:
-        names.writableTextures[0] = "fsrDilatedMotionVectorsTarget";
-        names.writableTextures[1] = "fsrDilatedDepthTarget";
-        names.writableTextures[2] = "fsrReconstructedPreviousNearestDepthTarget";
-        names.writableTextures[3] = "fsrFarthestDepthTarget";
-        names.writableTextures[4] = "fsrCurrentLumaTarget";
-        break;
-    case FsrPass::LumaPyramid:
-        names.writableTextures[0] = "fsrSpdGlobalAtomicTarget";
-        names.writableTextures[1] = "fsrFrameInfoTarget";
-        names.writableTextures[2] = "fsrSpdMip5Target";
-        names.writableTextures[3] = "fsrFarthestDepthMip1Target";
-        break;
-    case FsrPass::ShadingChangePyramid:
-        names.writableTextures[0] = "fsrSpdGlobalAtomicTarget";
-        names.writableTextures[1] = "fsrSpdMip0Target";
-        names.writableTextures[2] = "fsrSpdMip1Target";
-        names.writableTextures[3] = "fsrSpdMip2Target";
-        names.writableTextures[4] = "fsrSpdMip3Target";
-        names.writableTextures[5] = "fsrSpdMip4Target";
-        names.writableTextures[6] = "fsrSpdMip5Target";
-        break;
-    case FsrPass::ShadingChange:
-        names.writableTextures[0] = "fsrShadingChangeTarget";
-        break;
-    case FsrPass::PrepareReactivity:
-        names.writableTextures[0] = "fsrDilatedReactiveMasksTarget";
-        names.writableTextures[1] = "fsrNewLocksTarget";
-        names.writableTextures[2] = "fsrAccumulationTarget";
-        break;
-    case FsrPass::LumaInstability:
-        names.writableTextures[0] = "fsrLumaHistoryTarget";
-        names.writableTextures[1] = "fsrLumaInstabilityTarget";
-        break;
-    case FsrPass::Accumulate:
-        names.writableTextures[0] = "fsrInternalUpscaledTarget";
-        names.writableTextures[1] = "fsrNewLocksTarget";
-        names.writableTextures[2] = "fsrUpscaledOutputTarget";
-        break;
-    case FsrPass::AccumulateSharpen:
-        names.writableTextures[0] = "fsrInternalUpscaledTarget";
-        names.writableTextures[1] = "fsrNewLocksTarget";
-        break;
-    case FsrPass::Rcas:
-        names.writableTextures[0] = "fsrUpscaledOutputTarget";
-        break;
-    }
-
-    return names;
 }
 
 // 절반 크기(최소 1)다 — FFX SPD mip 1 자원 크기.
@@ -270,8 +215,7 @@ Result<void> FsrUpscaler::OpenShaders(ShaderSet& set) noexcept {
         &shader::ShaderParameterLayoutOf<FsrUpscalerConstants>();
     for (uint32 index = 0; index < FsrPassCount; ++index) {
         const FsrPass pass = static_cast<FsrPass>(index);
-        UpscalerComputePassInfo info = FsrPassInfoOf(pass);
-        info.bindings = FsrBindingNames(pass);
+        const UpscalerComputePassInfo info = FsrPassInfoOf(pass);
         if (auto added =
                 opened.passes[index].Open(*allocator_, set, info, constants, missingShadersLogged_);
             !added) {
