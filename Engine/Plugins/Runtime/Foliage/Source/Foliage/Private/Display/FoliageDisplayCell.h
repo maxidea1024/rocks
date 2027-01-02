@@ -77,8 +77,7 @@ struct FoliageDisplayBlock {
     // foliage.density_scale을 따르는지다. 게임의 결과를 바꾸는 식생은 서버와 클라이언트가
     // 달라지므로 따르지 않는다.
     bool ScalesDensity() const noexcept {
-        return state == FoliageDisplayState::Ready && values->enableDensityScaling &&
-               !AffectsPlay();
+        return state == FoliageDisplayState::Ready && values->ScalesDensity(hasCollision);
     }
 };
 

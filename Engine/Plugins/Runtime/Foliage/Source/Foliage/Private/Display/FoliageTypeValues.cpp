@@ -222,6 +222,7 @@ Result<void> FoliageTypeValues::CopyFrom(const FoliageType& type) noexcept {
     castShadow = type.castShadow;
     castDynamicShadow = type.castDynamicShadow;
     castContactShadow = type.castContactShadow;
+    castStaticShadow = type.castStaticShadow;
     castShadowAsTwoSided = type.castShadowAsTwoSided;
     affectDynamicIndirectLighting = type.affectDynamicIndirectLighting;
     affectDistanceFieldLighting = type.affectDistanceFieldLighting;
@@ -286,6 +287,7 @@ Result<void> FoliageTypeValues::CopyPieces(const FoliageTypeOrigin& origin,
 
         FoliageMeshPiece& piece = *added.Value();
         piece.hasOffsets = true;
+        piece.part = static_cast<uint32>(index);
         auto copied = CopyFoliageReference(origin, source.mesh.Handle(), piece.mesh);
         for (uint32 slot = 0; copied && slot < source.materialCount; ++slot) {
             copied =
@@ -429,7 +431,8 @@ FoliageTypeValues::ApplyRendering(FoliageInstancedStaticMeshComponent& component
     component.SetCastShadow(castShadow);
     component.SetCastDynamicShadow(castDynamicShadow);
     component.SetCastContactShadow(castContactShadow);
-    // 구운 그림자는 식생을 구울 수 있게 된 뒤에 켠다(Docs/Design/Foliage 8.9절).
+    // 구운 그림자를 받았다는 표시가 생기기 전에 켜면, 구운 것으로 보고 실시간 그림자를 빼는
+    // 설정에서 그림자를 잃는다(Docs/Design/Foliage 8.9절).
     component.SetCastStaticShadow(false);
     component.SetCastShadowAsTwoSided(castShadowAsTwoSided);
     component.SetAffectDynamicIndirectLighting(affectDynamicIndirectLighting);

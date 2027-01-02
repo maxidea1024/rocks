@@ -332,6 +332,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageType::castStaticShadow",
+      "id": "ae379e370d6d42119637b957a3d94cea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageType::collisionProfileName",
       "id": "31450209fb654961ac95cd9517c62644",
       "aliases": [],
