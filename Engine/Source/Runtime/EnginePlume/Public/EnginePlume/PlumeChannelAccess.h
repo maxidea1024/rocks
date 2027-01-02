@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector2.h>
@@ -14,6 +15,7 @@
 #include <Core/Text/StringView.h>
 #include <Plume/PlumeChannelData.h>
 #include <Plume/PlumeChannelLayout.h>
+#include <Plume/PlumeChannelStore.h>
 #include <Plume/PlumeChannelValue.h>
 #include <Plume/PlumeParticleId.h>
 
@@ -142,6 +144,11 @@ public:
 
     Result<PlumeChannelSlot> Find(StringView name, PlumeChannelValueKind kind) const noexcept;
 
+    // [first, first + count) 원소를 복사한 reader다(구독 알림의 사본 — 12.14.9절). 사본의 번호는
+    // 0부터 count − 1이고 처리기가 다시 만들어지거나 프레임이 지나도 그대로다. 오류: 이 reader가
+    // 못 읽음(그 오류), 범위 밖·count 음수 InvalidArgument, OutOfMemory.
+    Result<PlumeChannelReader> Snapshot(int32 first, int32 count) const noexcept;
+
     Result<double> GetFloat(PlumeChannelSlot slot, int32 index) const noexcept;
     Result<Vec2d> GetVec2(PlumeChannelSlot slot, int32 index) const noexcept;
     Result<Vec3d> GetVec3(PlumeChannelSlot slot, int32 index) const noexcept;
@@ -175,6 +182,8 @@ private:
     PlumeChannelAccessTarget target_;
     bool previousFrame_ = false;
     Array<String> warned_;
+    // 사본 reader의 원소다(있으면 target 대신 읽는다).
+    Optional<PlumeChannelStore> snapshot_;
 };
 
 // 구독 콜백 인자다(12.14.7절 — UE FNDCSubscriptionInfo·OnNewElements). 번호는 그 소비 직후의 지금
