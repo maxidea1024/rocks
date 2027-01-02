@@ -656,12 +656,13 @@ void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet, usiz
     });
 }
 
-bool WriteControlled(ServerSide& server, uint32 connection, TestPacket& packet,
-                     usize capacity) noexcept {
+bool WriteControlled(ServerSide& server, uint32 connection, TestPacket& packet, usize capacity,
+                     usize reservedBytes) noexcept {
     CHECK(server.replication.TryReserveWriters(1));
     bool isComplete = false;
     FillPacket(server, packet, capacity, TestLedgerItems, [&](NetPacketWriter& writer) noexcept {
-        isComplete = server.replication.WriteControlledAs(0, connection, writer, server.context);
+        isComplete = server.replication.WriteControlledAs(0, connection, writer, server.context,
+                                                          reservedBytes);
         return false;
     });
     server.replication.FinishWrites(&server.stats);

@@ -398,6 +398,64 @@ TEST(NetInputGroup_HoldsOnlyWhatFitsInAPacket) {
     CHECK((group.Count() == 0 && group.TryAdd(0, scene.fire)));
 }
 
+// Clock은 모든 구성원이 그 tick의 입력을 썼을 때만 그렇다고 알린다.
+TEST(NetInputLink_TellsWhetherTheTickHadItsInputs) {
+    constexpr uint64 TickNs = 10'000'000;
+    constexpr uint64 Second = 1'000'000'000;
+    Scene scene;
+    NetClientTicks client({.clock = {.tickNs = TickNs}});
+    client.OnServerTick(NetTick(100), Second);
+    client.Start(0, 0, 0, Second);
+    NetServerTicks server({.tickNs = TickNs});
+    server.Start(NetTick(100));
+    NetControlMember members[2];
+    NetInputGroup group;
+    for (NetControlMember& member : members) {
+        auto slot = server.Inputs().TryAdd(scene.move);
+        REQUIRE(slot);
+        member = {.slot = slot.Value(), .object = {.object = NetObjectId(slot.Value() + 1, 1)}};
+    }
+
+    server.SetLayout(Span<const NetControlMember>(members));
+    auto history = UniquePtr<NetInputHistory>::TryMake(NetAllocator());
+    REQUIRE(history);
+    // 첫 tick에는 하나만, 둘째에는 둘 다, 셋째에는 아무것도 보내지 않는다.
+    for (uint64 step = 1; step <= 3; ++step) {
+        const NetTick tick = client.TickAt(step);
+        const uint64 now = Second + step * TickNs;
+        if (step <= 2) {
+            REQUIRE(group.TryAdd(members[2 - step].slot, scene.move));
+            const InputMove input = Hold(0.5f);
+            for (usize at = 0; at < group.Count(); ++at) {
+                REQUIRE(group.Capture(at, tick, &input, scene.context));
+            }
+
+            REQUIRE(group.Record(history.Value()->Begin(tick), scene.context));
+            client.Advance(step, 0.0);
+            uint8 bytes[1'200]{};
+            NetPacketWriter packet(Span<uint8>(bytes), 4);
+            CHECK(!client.WriteInput(packet, now, 0, history.Value().Get()));
+            NetFrameReader frames(packet.Body());
+            NetFrameView frame;
+            REQUIRE(frames.Next(frame));
+            NetBitReader reader(frame.content);
+            CHECK(server.ReadInput(reader, now, scene.context) == NetFrameOutcome::Accepted);
+        }
+
+        server.Run(tick, now, scene.context);
+        server.SetState(tick, false, 1.0F);
+        uint8 bytes[1'200]{};
+        NetPacketWriter packet(Span<uint8>(bytes), 4);
+        CHECK(!server.WriteClock(packet, now, Second));
+        NetFrameReader frames(packet.Body());
+        NetFrameView frame;
+        REQUIRE(frames.Next(frame));
+        NetBitReader reader(frame.content);
+        CHECK(client.ReadClock(reader, now, now) == NetFrameOutcome::Accepted);
+        CHECK((client.Control().tick == tick && client.Control().usedInput == (step == 2)));
+    }
+}
+
 // 클라이언트가 쓴 것을 서버가 같은 tick에 같은 값으로 쓴다.
 TEST(NetInputLink_TheServerStepsWithWhatTheClientUsed) {
     constexpr uint64 TickNs = 10'000'000;

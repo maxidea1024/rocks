@@ -161,6 +161,27 @@ TEST(NetControlledState_TellsWhenThePacketIsNotEnough) {
     bed.server.replication.SetControlled(99, {});
 }
 
+// 뒤에 쓸 것의 몫은 남긴다. 모자라면 레코드를 싣지 않는다.
+TEST(NetControlledState_LeavesRoomForWhatFollows) {
+    ReplicationTypes types;
+    Bed bed(types);
+    bed.Settle();
+    usize needed = 0;
+    for (usize reserved = TestPacketBytes + 8; needed == 0 && reserved > 0; --reserved) {
+        bed.Move(static_cast<double>(reserved));
+        bed.server.Pass();
+        TestPacket packet;
+        const bool isComplete =
+            WriteControlled(bed.server, bed.connection, packet, TestPacketBytes, reserved);
+        CHECK(isComplete == (packet.itemCount == 1));
+        CHECK((packet.itemCount == 0 || packet.bytes + reserved <= TestPacketBytes));
+        needed = packet.itemCount == 1 ? packet.bytes : 0;
+        Resolve(bed.server, bed.connection, packet, true);
+    }
+
+    CHECK(needed != 0);
+}
+
 // 더한 부분이 확인되지 않았으면 그것도 되풀이한다.
 TEST(NetControlledState_IsNotCompleteWithoutTheNewParts) {
     ReplicationTypes types;

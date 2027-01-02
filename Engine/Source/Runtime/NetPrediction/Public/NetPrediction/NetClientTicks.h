@@ -73,6 +73,11 @@ public:
         return layoutRevision_;
     }
 
+    // Clock을 읽을 때마다 바뀐다. 차례가 뒤바뀐 낡은 Clock은 무시한다.
+    const NetControlReport& Control() const noexcept {
+        return control_;
+    }
+
     // 서버의 tick을 알아 시작할 수 있는지다.
     bool CanStart() const noexcept {
         return newestServerTick_.IsValid();
@@ -129,6 +134,7 @@ private:
     NetClientTickCounts counts_;
     NetControlLayout layout_;
     uint32 layoutRevision_ = 0;
+    NetControlReport control_{};
     NetTick layoutTick_{}; // layout_을 실은 Clock의 것이다
     uint64 firstPacket_;
     uint64 base_ = 0; // 스텝 수에 더하면 tick이다. 한 바퀴 돌 수 있다

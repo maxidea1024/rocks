@@ -72,6 +72,11 @@ NetFrameOutcome NetClientTicks::ReadClock(NetBitReader& reader, uint64 arrivalNs
     }
 
     newestClock_ = frame.serverTick;
+    control_ = frame.hasControl ? NetControlReport{.tick = frame.serverTick,
+                                                   .version = frame.layout.version,
+                                                   .isComplete = frame.isComplete,
+                                                   .usedInput = frame.usedInput}
+                                : NetControlReport{};
     OnServerTick(frame.serverTick, arrivalNs);
     if (frame.paused != paused_ || frame.timeScale != timeScale_) {
         paused_ = frame.paused;

@@ -91,6 +91,8 @@ void NetServerTicks::OnPacketFate(const NetPacketFate& fate) noexcept {
 
 void NetServerTicks::SetState(NetTick lastRun, bool paused, float timeScale) noexcept {
     tick_ = lastRun;
+    // 클라이언트는 tick마다 제 예측을 서버의 상태와 견준다.
+    mustSend_ = mustSend_ || layout_.count != 0;
     if (paused == paused_ && timeScale == timeScale_) {
         return;
     }
@@ -105,10 +107,19 @@ void NetServerTicks::SetState(NetTick lastRun, bool paused, float timeScale) noe
     }
 }
 
-bool NetServerTicks::WriteClock(NetPacketWriter& packet, uint64 nowNs, uint64 intervalNs) noexcept {
+bool NetServerTicks::IsClockDue(uint64 nowNs, uint64 intervalNs) const noexcept {
     // 보고 사이가 창보다 길면 클라이언트가 낡은 것으로 보고 움직이지 않는다.
     const uint64 interval = math::Min(intervalNs, NetMsToNs(desc_.windowMs) / 2);
-    if (!tick_.IsValid() || (!mustSend_ && nowNs - sentNs_ < interval)) {
+    return tick_.IsValid() && (mustSend_ || nowNs - sentNs_ >= interval);
+}
+
+usize NetServerTicks::MostClockBytes() const noexcept {
+    return MostClockFrameBytes(layoutSerial_ != deliveredLayout_ ? layout_.count : 0);
+}
+
+bool NetServerTicks::WriteClock(NetPacketWriter& packet, uint64 nowNs, uint64 intervalNs,
+                                bool isComplete) noexcept {
+    if (!IsClockDue(nowNs, intervalNs)) {
         return false;
     }
 
@@ -127,6 +138,13 @@ bool NetServerTicks::WriteClock(NetPacketWriter& packet, uint64 nowNs, uint64 in
     frame.layout = layout_;
     frame.hasControl = isPending || layout_.count != 0;
     frame.hasLayout = isPending && packet.HasLedgerSpace();
+    frame.isComplete = isComplete && layout_.count != 0;
+    frame.usedInput = inputs_.Group().Count() != 0;
+    for (usize at = 0; at < inputs_.Group().Count(); ++at) {
+        frame.usedInput =
+            frame.usedInput && inputs_.Group().At(at).source == NetInputSource::Received;
+    }
+
     WriteClockFrame(packet.BeginFrame(NetFrameKind::Clock), frame);
     if (frame.hasLayout) {
         packet.Track(NetPacketItem{.kind = NetLayoutItemKind, .first = layoutSerial_});

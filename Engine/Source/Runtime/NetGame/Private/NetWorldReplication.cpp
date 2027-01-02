@@ -153,8 +153,8 @@ void NetWorldReplication::RemoveConnection(uint32 connection) noexcept {
     replication_.RemoveConnection(connection);
 }
 
-void NetWorldReplication::SyncPlayer(uint32 connection, ObjectHandle controller,
-                                     ObjectHandle pawn) noexcept {
+void NetWorldReplication::SyncPlayer(uint32 connection, ObjectHandle controller, ObjectHandle pawn,
+                                     Span<const ObjectHandle> predicted) noexcept {
     PlayerLink& link = players_[connection - 1];
     if (!world_.HasActor(controller)) {
         controller = ObjectHandle{};
@@ -168,19 +168,48 @@ void NetWorldReplication::SyncPlayer(uint32 connection, ObjectHandle controller,
         }
     }
 
-    // 딸린 것은 두 쪽이 저마다 움직인다. 조종하는 연결이 없다.
-    const NetObjectId object = IsCompanion(pawn) ? NetObjectId{} : replication_.Find(pawn);
-    if (link.pawn != object) {
-        // 그사이 다른 연결이 조종하기 시작했으면 그대로 둔다.
-        if (replication_.ControllerOf(link.pawn) == connection) {
-            (void)replication_.SetController(link.pawn, 0);
+    NetObjectId objects[NetMaxControlledObjects + 1];
+    uint32 count = 0;
+    const auto contains = [](const NetObjectId* ids, uint32 size, NetObjectId id) noexcept {
+        for (uint32 at = 0; at < size; ++at) {
+            if (ids[at] == id) {
+                return true;
+            }
         }
 
-        link.pawn = object;
-        if (!object.IsNull()) {
-            (void)replication_.SetController(object, connection);
+        return false;
+    };
+    const auto add = [&](ObjectHandle actor) noexcept {
+        // 딸린 것은 두 쪽이 저마다 움직인다. 조종하는 연결이 없다.
+        const NetObjectId id = IsCompanion(actor) ? NetObjectId{} : replication_.Find(actor);
+        if (!id.IsNull() && count <= NetMaxControlledObjects && !contains(objects, count, id)) {
+            objects[count++] = id;
+        }
+    };
+    add(pawn);
+    for (const ObjectHandle actor : predicted) {
+        add(actor);
+    }
+
+    for (uint32 at = 0; at < link.controlledCount; ++at) {
+        // 그사이 다른 연결이 조종하기 시작했으면 그대로 둔다.
+        const NetObjectId id = link.controlled[at];
+        if (!contains(objects, count, id) && replication_.ControllerOf(id) == connection) {
+            (void)replication_.SetController(id, 0);
         }
     }
+
+    for (uint32 at = 0; at < count; ++at) {
+        if (!contains(link.controlled, link.controlledCount, objects[at])) {
+            (void)replication_.SetController(objects[at], connection);
+        }
+    }
+
+    for (uint32 at = 0; at < count; ++at) {
+        link.controlled[at] = objects[at];
+    }
+
+    link.controlledCount = count;
 }
 
 NetGroupId NetWorldReplication::GroupOf(ObjectHandle actor) const noexcept {
@@ -361,6 +390,12 @@ bool NetWorldReplication::WriteState(uint32 connection, NetPacketWriter& packet)
 bool NetWorldReplication::WriteStateAs(uint32 worker, uint32 connection,
                                        NetPacketWriter& packet) const noexcept {
     return replication_.WriteStateAs(worker, connection, packet, Context());
+}
+
+bool NetWorldReplication::WriteControlledAs(uint32 worker, uint32 connection,
+                                            NetPacketWriter& packet,
+                                            usize reservedBytes) const noexcept {
+    return replication_.WriteControlledAs(worker, connection, packet, Context(), reservedBytes);
 }
 
 void NetWorldReplication::FinishWrites() noexcept {

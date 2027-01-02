@@ -691,10 +691,12 @@ public:
     // 상대가 확인하지 않은 것을 모두 싣는다.
     //
     // 이 패킷 하나만 받아도 모든 객체의 Predicted 필드가 이 패스의 값이 되면 참이다. 실은 뒤에
-    // 패킷을 버렸거나 하나라도 들어가지 않았으면 거짓이다.
+    // 패킷을 버렸거나 하나라도 들어가지 않았으면 거짓이다. reservedBytes는 뒤에 쓸 frame들의 몫으로
+    // 남기는 byte 수다(그 머리도 센다).
     ROCKS_NETREPLICATION_API bool WriteControlledAs(uint32 worker, uint32 connection,
                                                     NetPacketWriter& packet,
-                                                    const NetValueContext& context) const noexcept;
+                                                    const NetValueContext& context,
+                                                    usize reservedBytes = 0) const noexcept;
     // 작업이 적어 둔 것을 연결 순으로 합치고 알린다. stats가 null이면 그 수는 버린다.
     ROCKS_NETREPLICATION_API void FinishWrites(NetStatBlock* stats) noexcept;
 

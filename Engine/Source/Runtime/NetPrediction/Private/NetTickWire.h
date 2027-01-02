@@ -11,7 +11,8 @@
 //   Input := worldEpoch(4) newestTick(32) count-1(4) pieces*     (새 것부터. NetInputPieces)
 //   Clock := worldEpoch(4) serverTick(32) paused(1) hasScale(1) [timeScale(32)]
 //            hasMargin(1) [margin(부호 있는 12, 1/16 tick) marginTick(32)]
-//            hasControl(1) [version(8) hasLayout(1) [count(5) (slot(8) object)*]]
+//            hasControl(1) [version(8) hasLayout(1) [count(5) (slot(8) input(16) object)*]
+//                           complete(1) usedInput(1)]
 namespace rocks::net {
 
 // Input 하나의 NetPacketItem::kind다. NetRecordKind·NetTokenItemKind·NetRpcItemKind와 겹치지
@@ -46,7 +47,13 @@ struct NetClockFrame {
     // 거짓이면 layout의 번호만 있다.
     bool hasLayout = false;
     NetControlLayout layout{};
+    // NetControlReport의 것이다.
+    bool isComplete = false;
+    bool usedInput = false;
 };
+
+// 구성원 count개의 구성을 실은 Clock frame 하나가 머리까지 가장 많이 쓰는 byte 수다.
+usize MostClockFrameBytes(uint32 count) noexcept;
 
 // 처음 보내는 입력 가운데 first부터 몇 tick이 remainingBits에 함께 드는지다. 낡은 것부터 센다.
 uint32 CountInputTicksThatFit(NetTick first, uint64 wanted, const NetInputHistory* history,

@@ -454,7 +454,7 @@ void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet,
                  usize capacity = TestPacketBytes, usize ledgerItems = TestLedgerItems) noexcept;
 // 예측하는 객체만 담은 패킷이다. WriteControlledAs의 답을 돌려준다.
 bool WriteControlled(ServerSide& server, uint32 connection, TestPacket& packet,
-                     usize capacity = TestPacketBytes) noexcept;
+                     usize capacity = TestPacketBytes, usize reservedBytes = 0) noexcept;
 // NetJobRunner의 작업 안에서 부르는 것이다. TryReserveWriters를 먼저, FinishWrites를 뒤에 부른다.
 void WritePacketAs(ServerSide& server, uint32 worker, uint32 connection, TestPacket& packet,
                    usize capacity = TestPacketBytes) noexcept;

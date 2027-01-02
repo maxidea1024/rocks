@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <NetBase/NetTick.h>
 #include <NetPrediction/NetInputPieces.h>
 #include <NetReplication/NetObjectReference.h>
 
@@ -32,6 +33,17 @@ struct NetControlLayout {
 
     friend constexpr bool operator==(const NetControlLayout&,
                                      const NetControlLayout&) noexcept = default;
+};
+
+// 마지막으로 받은 Clock이 묶음에 대해 알린 것이다(Docs/Design/GameNetworking 9.22절).
+struct NetControlReport {
+    // 서버가 마지막으로 돌린 tick이다. 0이면 받은 것이 없거나 조종하는 것이 없다.
+    NetTick tick{};
+    uint8 version = 0; // 그때의 구성의 번호다
+    // 그 Clock이 든 패킷까지 적용하면 묶음의 Predicted 필드가 모두 그 tick의 값이다.
+    bool isComplete = false;
+    // 그 tick에 모든 구성원이 그 tick의 입력을 썼다.
+    bool usedInput = false;
 };
 
 } // namespace rocks::net

@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Time/GameClock.h>
+#include <NetReplication/NetReferenceCodec.h>
 #include <NetReplication/NetReplicationMessages.h>
 
 namespace rocks::net {
@@ -96,6 +97,16 @@ bool ReadInputFrame(NetBitReader& reader, NetInputFrame& frame,
     return EndsHere(reader) && frame.newest.value >= frame.count;
 }
 
+usize MostClockFrameBytes(uint32 count) noexcept {
+    // 머리는 종류와 길이다. 나머지는 문법의 차례다.
+    constexpr usize HeadBytes = 4;
+    constexpr usize FixedBits = NetWorldEpochBits + NetSequenceWireBits + 2 + NetSequenceWireBits +
+                                1 + MarginBits + NetSequenceWireBits + 1 + ControlBits + 1 +
+                                LayoutCountBits + 2;
+    constexpr usize MemberBits = ControlBits + InputTypeBits + NetMaxReferenceBits;
+    return HeadBytes + (FixedBits + count * MemberBits + NetBitsPerByte - 1) / NetBitsPerByte;
+}
+
 void WriteClockFrame(NetBitWriter& writer, const NetClockFrame& frame) noexcept {
     writer.WriteBits(frame.worldEpoch & NetWorldEpochMask, NetWorldEpochBits);
     writer.WriteBits(frame.serverTick.ToWire(), NetSequenceWireBits);
@@ -129,6 +140,9 @@ void WriteClockFrame(NetBitWriter& writer, const NetClockFrame& frame) noexcept 
             WriteObjectReference(writer, member.object, NetObjectId::IndexBits);
         }
     }
+
+    writer.WriteBool(frame.isComplete);
+    writer.WriteBool(frame.usedInput);
 }
 
 namespace {
@@ -181,6 +195,9 @@ bool ReadClockFrame(NetBitReader& reader, NetClockFrame& frame) noexcept {
         if (frame.hasLayout && !ReadLayout(reader, frame.layout)) {
             return false;
         }
+
+        frame.isComplete = reader.ReadBool();
+        frame.usedInput = reader.ReadBool();
     }
 
     // NaN은 견주기에서 거짓이다.

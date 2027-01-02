@@ -38,7 +38,11 @@ struct NetServerTickCounts {
 //   ticks.ReadInput(reader, connection.LastReceiveNs(), context);   // Input frame마다
 //   ticks.Run(tick, receiveNs, context);                            // 고정 스텝마다
 //   ticks.SetState(lastRunTick, paused, scale);            // 송신 단계마다, 쓰기 앞에
-//   if (ticks.WriteClock(packet, nowNs, NetMsToNs(50))) { /* 다음 패킷에 다시 */ }
+//   if (ticks.IsClockDue(nowNs, NetMsToNs(50))) {          // 패킷마다
+//       const bool isComplete = replication.WriteControlledAs(worker, link, packet, context,
+//                                                             ticks.MostClockBytes());
+//       if (ticks.WriteClock(packet, nowNs, NetMsToNs(50), isComplete)) { /* 다음 패킷에 다시 */ }
+//   }
 //
 // 스레드: WriteClock은 이 연결의 패킷을 쓰는 작업에서, 나머지는 게임 스레드에서 부른다. 겹치지
 // 않는다.
@@ -71,8 +75,14 @@ public:
 
     // 알릴 값이다. 멈춤이나 배율이 바뀌었으면 다음 WriteClock이 간격을 기다리지 않는다.
     void SetState(NetTick lastRun, bool paused, float timeScale) noexcept;
-    // 보낼 때가 됐으면 Clock frame을 쓴다. 자리가 없어 못 썼으면 참이다.
-    bool WriteClock(NetPacketWriter& packet, uint64 nowNs, uint64 intervalNs) noexcept;
+    // Clock을 보낼 때인지다. 조종하는 묶음이 있으면 SetState마다 한 번이다.
+    bool IsClockDue(uint64 nowNs, uint64 intervalNs) const noexcept;
+    // 지금의 구성을 실은 Clock frame이 머리까지 가장 많이 쓰는 byte 수다.
+    usize MostClockBytes() const noexcept;
+    // 보낼 때가 됐으면 Clock frame을 쓴다. 자리가 없어 못 썼으면 참이다. isComplete는 이 패킷에
+    // NetServerReplication::WriteControlledAs가 쓴 것의 답이다.
+    bool WriteClock(NetPacketWriter& packet, uint64 nowNs, uint64 intervalNs,
+                    bool isComplete = false) noexcept;
 
     NetServerTickCounts Counts() const noexcept;
 

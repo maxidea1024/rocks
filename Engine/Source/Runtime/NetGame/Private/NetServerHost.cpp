@@ -42,6 +42,8 @@
 #include <math.h>
 
 namespace rocks::net {
+
+static_assert(NetMaxInputMembers <= NetMaxControlledObjects);
 namespace {
 
 // 명단 파일은 레벨이 달라도 이만큼까지만 쓴다. 상대가 디스크를 채우지 못한다.
@@ -548,6 +550,22 @@ void NetServerHost::BeginStep(uint64 fixedStepIndex) noexcept {
     PrepareInputs();
 }
 
+void NetServerHost::ListControlled(const Entry& entry) noexcept {
+    controlled_.Clear();
+    const auto pawn = world_->With<PlayerController>(
+        ControllerOf(entry), [](PlayerController& value) noexcept { return value.PawnHandle(); });
+    // 메모리가 모자라 빠진 것은 이번만 묶음을 떠난다.
+    if (pawn && !pawn.Value().IsNull()) {
+        (void)controlled_.TryPushBack(pawn.Value());
+    }
+
+    for (const ObjectHandle actor : predicted_) {
+        if (replication_->OwnerConnectionOf(actor) == entry.link && !controlled_.Contains(actor)) {
+            (void)controlled_.TryPushBack(actor);
+        }
+    }
+}
+
 void NetServerHost::PrepareInputs() noexcept {
     if (!replication_) {
         return;
@@ -566,22 +584,7 @@ void NetServerHost::PrepareInputs() noexcept {
             continue;
         }
 
-        controlled_.Clear();
-        const auto pawn = world_->With<PlayerController>(
-            ControllerOf(entry),
-            [](PlayerController& value) noexcept { return value.PawnHandle(); });
-        // 메모리가 모자라 빠진 것은 이번 스텝만 묶음을 떠난다.
-        if (pawn && !pawn.Value().IsNull()) {
-            (void)controlled_.TryPushBack(pawn.Value());
-        }
-
-        for (const ObjectHandle actor : predicted_) {
-            if (replication_->OwnerConnectionOf(actor) == entry.link &&
-                !controlled_.Contains(actor)) {
-                (void)controlled_.TryPushBack(actor);
-            }
-        }
-
+        ListControlled(entry);
         NetInputServerReferences references(replication_->Replication(), entry.link,
                                             world_->Objects(), world_->Access());
         NetInputQueue& inputs = entry.ticks->Inputs();
@@ -1012,6 +1015,22 @@ void NetServerHost::Replicate() noexcept {
                                                 world_->Objects(), world_->Access());
             NetControlMember members[NetMaxInputMembers];
             entry.ticks->SetLayout(entry.control.Describe(references, members));
+            // 구성원은 Actor와 그 Component이고 상태는 Actor마다 하나로 간다.
+            NetObjectId predicted[NetMaxControlledObjects];
+            usize predictedCount = 0;
+            for (const NetControlMember& member : entry.ticks->Layout().Members()) {
+                bool isKnown = false;
+                for (usize at = 0; at < predictedCount; ++at) {
+                    isKnown = isKnown || predicted[at] == member.object.object;
+                }
+
+                if (!isKnown) {
+                    predicted[predictedCount++] = member.object.object;
+                }
+            }
+
+            replication_->Replication().SetControlled(
+                entry.link, Span<const NetObjectId>(predicted, predictedCount));
             PublishTicks(entry, player->Connection().Stats());
             if (hasNotes) {
                 // 메시지를 넣기 앞이어야 그 쪽지가 이 표의 것이 된다.
@@ -1115,7 +1134,9 @@ void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
     const ObjectHandle owner = ControllerOf(entry);
     auto pawn = world_->With<PlayerController>(
         owner, [](PlayerController& value) noexcept { return value.PawnHandle(); });
-    replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{});
+    ListControlled(entry);
+    replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{},
+                             controlled_.View());
     views_->Sync(entry.link, owner, entry.connectionId);
 }
 
@@ -1170,8 +1191,16 @@ bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packe
     for (Entry& entry : players_) {
         if (entry.connectionId == player.Id() && entry.link != 0) {
             // 작고, 클라이언트의 시계가 이것을 기다린다. 상태를 쓸 자리가 없어도 보낸다.
-            if (entry.ticks->WriteClock(packet, session_.Endpoint().NowNs(), clockIntervalNs_)) {
-                return true;
+            // 예측하는 것의 상태를 그 앞에 둔다. 이 패킷만 받아도 견줄 수 있는지를 함께 알린다.
+            const uint64 nowNs = session_.Endpoint().NowNs();
+            if (entry.ticks->IsClockDue(nowNs, clockIntervalNs_)) {
+                const bool isComplete =
+                    canWriteState_ && entry.ticks->Layout().count != 0 &&
+                    replication_->WriteControlledAs(worker, entry.link, packet,
+                                                    entry.ticks->MostClockBytes());
+                if (entry.ticks->WriteClock(packet, nowNs, clockIntervalNs_, isComplete)) {
+                    return true;
+                }
             }
 
             if (!canWriteState_) {

@@ -729,8 +729,8 @@ void NetServerReplication::SetControlled(uint32 connection,
 }
 
 bool NetServerReplication::WriteControlledAs(uint32 worker, uint32 connection,
-                                             NetPacketWriter& packet,
-                                             const NetValueContext& given) const noexcept {
+                                             NetPacketWriter& packet, const NetValueContext& given,
+                                             usize reservedBytes) const noexcept {
     NetJobRunner::RequireWorker(
         worker, "NetServerReplication::WriteControlledAs was given the number of another worker");
     Connection* target = ConnectionOf(connection);
@@ -747,6 +747,8 @@ bool NetServerReplication::WriteControlledAs(uint32 worker, uint32 connection,
     NetValueContext context = WithReferences(given, writer);
     context.stats = &writer.stats;
     writer.tokens.BeginFrame(target->knownTokens);
+    const usize space = packet.RemainingContentBytes();
+    const usize mostBits = (space - math::Min(space, reservedBytes)) * NetBitsPerByte;
     const bool isRoomy = packet.RemainingContentBytes() >= NetGuaranteedContentBytes;
     NetBitWriter& bits = packet.BeginFrame(NetFrameKind::State);
     const usize contentStart = bits.BitPosition();
@@ -777,8 +779,11 @@ bool NetServerReplication::WriteControlledAs(uint32 worker, uint32 connection,
         // 이 패스에 이미 쓴 것은 다른 패킷에 있다.
         const bool mustWrite =
             why == NoSend::None || (why == NoSend::Nothing && isOpen && record.sent != revision_);
-        const bool isWritten = mustWrite && !IsInPacket(writer, index) &&
-                               TryRecord(packing, index, NoLimit, NoLimit).fit == Fit::Written;
+        const bool isWritten =
+            mustWrite && !IsInPacket(writer, index) &&
+            TryRecord(packing, index,
+                      mostBits - math::Min(mostBits, bits.BitPosition() - contentStart), NoLimit)
+                    .fit == Fit::Written;
         isComplete = isComplete && (isWritten || (isKnown && !isOpen));
     }
 

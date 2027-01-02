@@ -174,6 +174,8 @@ private:
     void DriveSteps(bool enabled) noexcept;
     // 접속자들이 조종하는 묶음을 지금의 Pawn과 등록에 맞추고 이 tick의 입력을 정한다.
     void PrepareInputs() noexcept;
+    // 이 접속자가 조종하는 Actor들을 controlled_에 담는다.
+    void ListControlled(const Entry& entry) noexcept;
     Result<void> TryListen(World& world, const MapDesc& map) noexcept;
     Result<void> TryOpenReplication(World& world) noexcept;
     // 복제의 연결 번호로 찾는다. 이미 닫힌 접속자면 null이다.

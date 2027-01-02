@@ -670,6 +670,63 @@ TEST(NetTickLink_KeepsALayoutThatIsOvertaken) {
     CHECK((client.LayoutRevision() == 2 && client.Layout().count == 1));
 }
 
+// 조종하는 것이 있으면 송신마다 알리고, 상태가 완전한지를 tick과 함께 전한다.
+TEST(NetTickLink_ReportsWhatThePacketHolds) {
+    NetServerTicks server = Server();
+    NetClientTicks client = Client();
+    Packet packet;
+    const auto write = [&](uint64 tick, bool isComplete) noexcept {
+        server.SetState(NetTick(tick), false, 1.0F);
+        packet = {};
+        CHECK(!Build(packet, [&](NetPacketWriter& writer) noexcept {
+            return server.WriteClock(writer, Second, 50 * Ms, isComplete);
+        }));
+        return packet.frames == 1;
+    };
+    CHECK(write(100, true));
+    CHECK(ToClient(client, packet, Second) == NetFrameOutcome::Accepted);
+    CHECK(client.NewestServerTick() == NetTick(100));
+    CHECK(!client.Control().tick.IsValid()); // 조종하는 것이 없다
+    CHECK(!write(101, true));                // 간격을 기다린다
+    const NetControlMember member{.slot = 1, .object = {.object = NetObjectId(4, 1)}};
+    server.SetLayout(Span<const NetControlMember>(&member, 1));
+    CHECK(server.IsClockDue(Second, 50 * Ms));
+    CHECK(write(102, true));
+    CHECK(!server.IsClockDue(Second, 50 * Ms)); // 송신마다 한 번이다
+    const Packet complete = packet;
+    CHECK(ToClient(client, complete, Second) == NetFrameOutcome::Accepted);
+    CHECK((client.Control().tick == NetTick(102) && client.Control().isComplete));
+    CHECK((client.Control().version == client.Layout().version && !client.Control().usedInput));
+    CHECK(write(103, false));
+    CHECK(ToClient(client, packet, Second) == NetFrameOutcome::Accepted);
+    CHECK((client.Control().tick == NetTick(103) && !client.Control().isComplete));
+    CHECK(ToClient(client, complete, Second) == NetFrameOutcome::Accepted);
+    CHECK((client.Control().tick == NetTick(103) && !client.Control().isComplete)); // 낡은 것이다
+    server.SetLayout({});
+    CHECK(write(104, true));
+    CHECK(ToClient(client, packet, Second) == NetFrameOutcome::Accepted);
+    CHECK(!client.Control().isComplete);
+}
+
+// 남겨 둔 자리에는 가장 큰 Clock도 들어간다.
+TEST(NetServerTicks_KnowsHowBigAClockGets) {
+    NetServerTicks server = Server();
+    NetControlMember members[NetMaxInputMembers];
+    for (uint32 index = 0; index < NetMaxInputMembers; ++index) {
+        members[index] = {.slot = static_cast<uint8>(index),
+                          .object = {.object = NetObjectId(NetObjectId::MaxIndex - index, 9),
+                                     .part = NetObjectReference::AddedPart + index}};
+    }
+
+    server.SetState(NetTick(100), false, 0.5F);
+    for (const uint32 count : {uint32{0}, uint32{1}, NetMaxInputMembers}) {
+        server.SetLayout(Span<const NetControlMember>(members, count));
+        uint8 bytes[512]{};
+        NetPacketWriter writer(Span<uint8>(bytes, server.MostClockBytes()), 4);
+        CHECK(!server.WriteClock(writer, Second + count * Second, 0));
+    }
+}
+
 TEST(NetClientTicks_RejectsABrokenLayout) {
     NetClientTicks client = Client();
     const auto give = [&](uint32 count, uint32 written, uint8 second, bool isNull) noexcept {
@@ -689,6 +746,8 @@ TEST(NetClientTicks_RejectsABrokenLayout) {
                                             : NetObjectReference{.object = NetObjectId(4, 1)},
                                      NetObjectId::IndexBits);
             }
+
+            bits.WriteBits(0, 2); // 완전한지, 입력을 썼는지
         });
     };
     CHECK(give(17, 17, 8, false) == NetFrameOutcome::Rejected);
