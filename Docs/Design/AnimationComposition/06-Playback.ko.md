@@ -334,3 +334,115 @@ class Fighter : Actor {
     }
 }
 ```
+
+## 6.12 컴포지션끼리 맞추기
+
+재생 하나가 다른 재생의 시간을 그대로 따르게 한다. 두 캐릭터가 함께 하는 동작(잡기, 처치, 악수)이나 몸과 무기가 따로 재생하는 컴포지션을 한 박자로 움직일 때 쓴다. UE의 `MontageSync_Follow`에 대응한다. 이끄는 재생을 leader, 따르는 재생을 follower라고 부른다.
+
+```cpp
+// SkeletalMeshComponent
+Result<void> FollowAnimationComposition(
+    AnimationCompositionHandle handle, ObjectHandle leaderMesh, AnimationCompositionHandle leader);
+Result<void> StopFollowingAnimationComposition(AnimationCompositionHandle handle);
+
+// AnimationCompositionPlayStatus에 더하는 필드
+AnimationCompositionHandle leader;   // 따르는 재생. 없으면 null
+```
+
+```cpp
+// 사용 예: 처치 동작. 섹션과 시간이 같은 컴포지션 둘을 함께 재생한다.
+auto attack = attackerMesh.PlayAnimationComposition(attackerComposition);
+auto hit = victimMesh.PlayAnimationComposition(victimComposition);
+if (attack && hit) {
+    (void)victimMesh.FollowAnimationComposition(hit.Value(), attackerMesh.Handle(), attack.Value());
+}
+```
+
+- leader는 같은 World의 아무 `SkeletalMeshComponent`의 재생이다. 자기 컴포넌트의 다른 재생도 된다.
+- follower의 leader는 하나다. 이미 따르고 있으면 새 leader로 바뀐다. leader 하나를 여럿이 따를 수 있고, follower가 다른 재생의 leader여도 된다.
+- 따르기 시작하면 follower는 그 자리에서 leader의 위치로 간다. 건너뛴 구간의 이벤트와 움직임은 없다.
+- 로드를 기다리는 재생도 leader나 follower로 쓸 수 있다. leader가 시작할 때까지 follower는 제자리에 머문다.
+- 따르지 않는 재생에 `StopFollowingAnimationComposition`을 부르면 아무 일도 하지 않고 성공이다.
+
+| 오류(실패하면 앞의 관계가 그대로다) | 언제 |
+|---|---|
+| `StaleHandle` | 어느 쪽이든 끝난 재생이거나, `leaderMesh`가 이 World의 `SkeletalMeshComponent`가 아니다 |
+| `Unsupported` | 어느 쪽이든 끊겼거나 블렌드 아웃 중이다 |
+| `InvalidArgument` | 자기 자신을 따르려 한다 |
+| `CycleDetected` | 따르는 관계가 고리가 된다 |
+
+### 6.12.1 맞추는 것
+
+| 값 | 따르는 동안 |
+|---|---|
+| 위치와 섹션 | leader와 같은 위치(초)다. 섹션은 이름으로 짝짓는다. 이름이 같은 섹션이 없거나 그 섹션에 이 위치가 없으면 이 위치가 놓인 섹션이다. 길이를 넘는 위치는 끝으로 자른다 |
+| 빠르기 | 자기 시간으로 가지 않고 leader가 지나간 만큼 간다. 에셋의 `rateScale`, `globalAnimRateScale`, 시간 늘이기(5.5절)가 서로 달라도 같다 |
+| 일시정지 | leader가 멈추면 follower의 위치도 멈춘다. leader가 시간을 진행하지 않는 동안(`pauseAnims`, 8.4절의 보이지 않는 메시)도 같다 |
+| `playRate` | leader의 값을 옮겨 적는다. 상태에서 읽히고, 풀린 뒤에도 남는다 |
+| 섹션의 연결 | 이름이 같은 섹션마다 leader의 다음 섹션으로 바꾼다. 그 이름이 follower에 없으면 연결을 끊는다. 지나갈 길은 leader가 정하므로, 이 연결은 블렌드 아웃을 언제 시작할지 구할 때와 풀린 뒤에 쓴다 |
+| 자동 블렌드 아웃의 취소 | leader에서 섹션을 옮기거나 연결을 바꾸면(6.5절) 스스로 블렌드 아웃하던 follower도 다시 블렌드 인한다 |
+
+- **블렌드와 정지는 맞추지 않는다.** 가중은 각자의 설정과 시간으로 흐른다. leader를 정지하거나 leader가 끝나도 follower는 정지하지 않는다.
+- **자동 블렌드 아웃.** 시작하는 때는 follower의 설정과 leader의 빠르기로 구한다. 따르는 재생은 프레임이 끝날 때 시작하므로 혼자 재생할 때보다 한 프레임까지 늦다. 그만큼 짧게 내려가므로 끝나는 시각은 같다.
+- **직접 조작.** 따르는 동안 follower의 섹션, 위치, 연결, 배율, 일시정지를 바꾸는 함수는 `Unsupported`다. 받아들여도 다음 프레임에 leader의 값으로 돌아가기 때문이다. 정지는 된다.
+- **이벤트.** follower는 자기 에셋의 이벤트를 낸다. leader에 `fireEvents`로 위치를 옮겨도 follower는 그 이벤트를 내지 않는다.
+- **풀리는 때.** leader나 follower가 끝나거나, 어느 쪽의 컴포넌트가 사라지거나, `StopFollowingAnimationComposition`을 부르면 풀린다. 어느 쪽이 블렌드 아웃하거나 끊겨도 끝날 때까지는 이어진다. 풀린 follower는 그 자리에서 마지막 `playRate`와 자기 에셋의 `rateScale`로 재생한다.
+- 두 컴포지션은 섹션의 이름과 시간이 같게 만든다. leader가 지나간 구간이 follower의 한 섹션에 들어맞지 않으면 그 구간의 끝으로 옮기기만 한다. 그 사이의 이벤트와 움직임은 나오지 않는다.
+
+### 6.12.2 지나간 구간
+
+재생은 지나간 구간을 순서대로 기억한다. 구간은 섹션, 시작 위치, 끝 위치다. 섹션이나 위치를 옮기면 길이가 0인 구간을 적는다. follower는 자기 시간으로 나아가지 않고 이 구간을 그대로 지나간다. 그래서 두 재생의 위치는 값까지 같고, follower의 이벤트와 root motion은 빠지거나 되풀이되지 않는다.
+
+follower의 한 프레임은 다음 순서다.
+
+1. 지난번 뒤에 쌓인 leader의 구간을 가져온다. 배율, 연결, 블렌드 아웃의 취소도 옮겨 적는다.
+2. 구간을 하나씩 지나가며 자기 이벤트와 root motion을 모은다. 즉시 이벤트를 만나면 거기서 멈춰 처리기를 부르고 나머지를 잇는다. leader가 섹션에 들어갔으면 follower도 `SectionChanged`를 낸다.
+3. 자기 시간만큼 블렌드를 진행하고, 끝날 때가 됐으면 끝난다.
+
+- 구간이 없으면 위치는 그대로다. 블렌드는 흐른다.
+- **구간의 확정.** 재생은 `EndFrame`에서, 그리고 메시가 pose를 계산하기 바로 전에 구간을 확정한다. 다른 메시의 follower는 확정된 구간만 가져간다. 그래서 leader가 pose를 계산한 뒤에 섹션을 옮겨도, 화면의 두 자세는 같은 위치다. 옮긴 것은 다음 프레임에 함께 보인다.
+- **기억하는 양.** 재생마다 최근 구간 64개다. follower의 Tick 간격이 길어 밀린 구간이 이보다 많거나, 한 프레임에 이보다 많이 지나갔으면 follower는 leader의 위치로 바로 옮기고 Warning을 낸다.
+- **진행하지 않은 follower.** follower의 컴포넌트가 Tick했지만 시간을 진행하지 않았으면(`pauseAnims`, 보이지 않음) 그동안의 구간을 버린다. 다시 진행할 때 leader의 위치로 옮긴다. 밀린 이벤트와 움직임이 한꺼번에 나오지 않는다.
+- **같은 컴포넌트.** 한 프레임을 둘로 나눈다. 따르지 않는 재생을 프레임 끝까지 진행한 뒤, follower를 관계의 순서대로 진행한다. 그래서 follower의 즉시 이벤트 처리기가 보는 다른 재생은 이미 프레임의 끝에 있다. 6.6절의 "모든 재생이 같은 시각에 있다"의 예외다.
+- leader가 프레임 도중에 끝나면 follower는 leader의 마지막 구간까지 지나가고, 다음 프레임부터 스스로 간다.
+
+### 6.12.3 Tick 순서
+
+follower가 leader보다 먼저 진행하면 앞 프레임의 구간을 지나간다. 빠지거나 되풀이되는 것은 없지만 늘 한 프레임 늦다. 그래서 컴포넌트가 순서를 저절로 정한다.
+
+- 따르는 동안 follower의 메시는 leader의 메시보다 나중에 Tick한다.
+- follower에 root motion이 있고 이동 컴포넌트가 그 Actor를 옮기면, 이동 컴포넌트도 leader의 메시보다 나중에 Tick한다. 이때 애니메이션의 시간은 이동 컴포넌트의 Tick에서 진행하기 때문이다(8.3.2절). 이동 컴포넌트가 leader의 메시보다 이른 단계에서 Tick하면 걸지 않는다.
+- 간선의 출처는 `TickEdgeSource::Timing`이다(EngineRuntime 15장). leader pose와 그래프의 입력은 `Framework`, Motion Warping의 목표는 `Target`을 쓴다. 출처가 다르므로 한쪽을 풀어도 다른 쪽의 간선이 남는다.
+- 관계가 풀리면 간선을 뗀다.
+- 간선이 순환하면 World가 Warning을 내고 걸지 않는다. 그동안 follower는 한 프레임 늦는다. 막던 간선이 없어지면 World가 건다. 흔한 경우는 둘이다.
+  - leader가 follower에 붙어 있다.
+  - Motion Warping이 leader를 follower 쪽으로 맞춘다(먼저 걸린 간선이 남는다). 따르기를 먼저 부르면 메시의 순서가 지켜지고, 목표의 자리가 한 프레임 늦는다.
+
+### 6.12.4 Sparks
+
+| Sparks 함수(`SkeletalMeshComponent`) | 돌려주는 값 |
+|---|---|
+| `FollowAnimationComposition(handle, leaderMesh: SkeletalMeshComponent?, leader)` | `Result<void>` |
+| `StopFollowingAnimationComposition(handle)` | `Result<void>` |
+
+### 6.12.5 재생기
+
+계산은 `AnimationRuntime`에 둔다. World 없이 시험할 수 있다. 컴포넌트는 관계와 간선을 들고, 다른 메시의 leader를 찾아 넘긴다.
+
+```cpp
+// AnimationCompositionPlayer
+// handle이 leader를 따르게 하고 leader의 지금 위치로 옮긴다. leaderPlayer는 이 재생기여도 된다.
+Result<void> Follow(AnimationCompositionHandle handle,
+                    const AnimationCompositionPlayer& leaderPlayer,
+                    AnimationCompositionHandle leader);
+// 다른 재생기의 leader가 지나간 구간을 가져온다. BeginFrame 바로 앞에 부른다. leader가 이 재생기에
+// 있으면 프레임 안에서 저절로 가져온다.
+Result<void> TakeLeaderPath(AnimationCompositionHandle handle,
+                            const AnimationCompositionPlayer& leaderPlayer);
+// leader를 기다리는 동안 제자리에 머물게 한다.
+Result<void> HoldForLeader(AnimationCompositionHandle handle, AnimationCompositionHandle leader);
+// 따르기를 그만두고 스스로 진행한다.
+Result<void> StopFollowing(AnimationCompositionHandle handle);
+// 지금까지 지나간 구간을 확정한다. EndFrame도 부른다.
+void SealPath();
+```
