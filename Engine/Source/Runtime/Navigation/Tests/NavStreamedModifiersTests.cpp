@@ -638,8 +638,8 @@ TEST(NavStreamedModifiers_NoticeOrderDoesNotMatter) {
     CHECK(SameBytes(results[0], results[1]));
 }
 
-// 규칙 6: 저장할 때 비어 있던 자리에 실행 중 지은 tile은, 그 바닥의 셀이 내려가면 지워지고 셀이
-// 다시 오르면 돌아온다. 떼어 줄 셀이 없는 tile이다.
+// 규칙 6: 저장할 때 비어 있던 자리에 실행 중 지은 tile은, 그 표면을 든 셀이 내려가면 지워지고 셀이
+// 다시 오르면 돌아온다.
 TEST(NavStreamedModifiers_BuiltTilesLeaveWithTheirFloor) {
     const SplitLevel split = HoledFloor();
     REQUIRE(split.ready);
@@ -650,8 +650,12 @@ TEST(NavStreamedModifiers_BuiltTilesLeaveWithTheirFloor) {
     // 저장한 구멍은 주 Level이 가진다. 시작 전에 올라왔으므로 저장한 그대로로 본다(규칙 9).
     const ObjectHandle hole = fixture.AddHole(Vec3d::Zero(), streamed.main, CenterHoleScale);
     REQUIRE(!hole.IsNull());
-    REQUIRE(!LoadEastCell(fixture, split).IsNull());
-    ObjectHandle west = LoadWestCell(fixture, split);
+    REQUIRE(split.CellAt(CenterWest) != split.CellAt(CenterEast));
+    const auto load = [&](const Vec3d& point) noexcept {
+        return LoadCell(fixture, split, point, [](ObjectHandle) noexcept { return true; });
+    };
+    REQUIRE(!load(CenterEast).IsNull());
+    ObjectHandle west = load(CenterWest);
     REQUIRE(!west.IsNull());
     REQUIRE(fixture.world->BeginPlay());
     REQUIRE(streamed.Settle());
@@ -667,7 +671,7 @@ TEST(NavStreamedModifiers_BuiltTilesLeaveWithTheirFloor) {
         REQUIRE(streamed.Unload(west));
         CHECK(!HasFloorAt(navigation, CenterWest));
         CHECK(HasFloorAt(navigation, CenterEast));
-        west = LoadWestCell(fixture, split);
+        west = load(CenterWest);
         REQUIRE(!west.IsNull());
         REQUIRE(streamed.Settle());
         CHECK(HasFloorAt(navigation, CenterWest));
@@ -786,7 +790,8 @@ TEST(NavStreamedModifiers_FullRebuildKeepsPendingChanges) {
         CHECK(UnloadedCount(navigation, split) == split.TileCount() - attached);
 
         if (change == StoredChange::LinksRemoved) {
-            // 링크는 바닥을 바꾸지 않는다. 바닥 없는 셀을 올려 다시 지은 것을 센다.
+            // 링크는 바닥을 바꾸지 않으므로 다시 지은 것을 센다. 표면으로 지으므로, 올린 셀에 바닥
+            // 객체가 없어도 바닥이 남는다.
             const uint64 before = navigation.TileRebuildCount();
             REQUIRE(!LoadCell(fixture, split, SouthWest, [](ObjectHandle) noexcept {
                          return true;
@@ -794,7 +799,7 @@ TEST(NavStreamedModifiers_FullRebuildKeepsPendingChanges) {
             CHECK(HasFloorAt(navigation, WestHole));
             REQUIRE(streamed.Settle());
             CHECK(navigation.TileRebuildCount() > before);
-            CHECK(!HasFloorAt(navigation, WestHole));
+            CHECK(HasFloorAt(navigation, WestHole));
             CHECK(HasFloorAt(navigation, SouthWest));
             continue;
         }
