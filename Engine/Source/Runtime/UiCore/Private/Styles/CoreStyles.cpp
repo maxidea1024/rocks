@@ -804,7 +804,8 @@ const SplitterStyle& DefaultSplitterStyle() noexcept {
 namespace detail {
 
 HeaderRowStyle MakeHeaderRowStyle(const StyleMetrics& metrics) noexcept {
-    // 정렬 화살표 앞 4는 small이다. 칸 가로 여백은 경계 띠 폭에서 나오고, 행 높이·구분선 두께·화살표 크기는 모양 값이다.
+    // 정렬 화살표 앞 4는 small이다. 칸 가로 여백은 경계 띠 폭에서 나오고, 행 높이·구분선
+    // 두께·화살표 크기는 모양 값이다.
     HeaderRowStyle header;
     header.background = StyleBrush::Color(ThemeSlot::Recessed);
     header.column = StyleBrush::Color(ThemeSlot::Header);

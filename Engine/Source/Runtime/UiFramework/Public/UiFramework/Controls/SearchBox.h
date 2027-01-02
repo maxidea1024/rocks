@@ -26,8 +26,8 @@ class UiTimer;
 // ("SearchBox.ResultTextPadding"·"SearchBox.ResultButtonPadding" — 42장)다.
 inline constexpr float SearchBoxIconSize = 14.0f;
 inline constexpr double SearchBoxChangeDelaySeconds = 0.25;
-// 글자 칸 오른쪽 끝의 빈칸이다 — 양 끝이 둥근 상자라 글자가 둥근 곳에 닿지 않게 한다(UE SSearchBox의
-// SSpacer 7).
+// 글자 칸 오른쪽 끝의 빈칸이다 — 양 끝이 둥근 상자라 글자가 둥근 곳에 닿지 않게 한다(UE
+// SSearchBox의 SSpacer 7).
 inline constexpr float SearchBoxTrailingSpace = 7.0f;
 // 찾는 중 표시의 반지름과 오른쪽 여백이다(UE SCircularThrobber Radius 9, Padding (0, 0, 2, 0)).
 inline constexpr float SearchBoxBusyRadius = 9.0f;

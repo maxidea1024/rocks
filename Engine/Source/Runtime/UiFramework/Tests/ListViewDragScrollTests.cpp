@@ -86,7 +86,8 @@ struct DragScrollBench {
 
     // 누르고 위로 distance만큼 두 프레임에 나눠 끈다.
     bool DragUp(float distance) noexcept {
-        return Send(PointerEventType::Down, DragPressY) && Send(PointerEventType::Move, DragPressY) &&
+        return Send(PointerEventType::Down, DragPressY) &&
+               Send(PointerEventType::Move, DragPressY) &&
                Send(PointerEventType::Move, DragPressY - distance * 0.5f) &&
                base.Frame(DragFrameSeconds) &&
                Send(PointerEventType::Move, DragPressY - distance) && base.Frame(DragFrameSeconds);

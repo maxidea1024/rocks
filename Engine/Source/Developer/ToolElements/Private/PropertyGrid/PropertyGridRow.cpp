@@ -124,9 +124,8 @@ Result<void> PropertyGridRow::OnPaintOverlay(PaintList& list, int32 layer) const
 
 PointerReply PropertyGridRow::OnPointerEvent(const PointerEvent& event) noexcept {
     // 오른쪽은 놓을 때다. 누른 채 끌면 목록이 스크롤하고 놓음을 가져간다(UE SDetailTableRowBase).
-    const PointerEventType wanted = event.button == input::MouseButton::Right
-                                        ? PointerEventType::Up
-                                        : PointerEventType::Down;
+    const PointerEventType wanted =
+        event.button == input::MouseButton::Right ? PointerEventType::Up : PointerEventType::Down;
     if (!grid_ || event.type != wanted) {
         return Element::OnPointerEvent(event);
     }

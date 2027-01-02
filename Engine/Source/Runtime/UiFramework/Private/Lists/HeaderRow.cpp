@@ -591,12 +591,10 @@ void HeaderRow::AddSelectColumnsMenu(MenuBuilder& menu) noexcept {
     }
 
     menu.AddSeparator();
-    menu.AddSubMenu(SelectColumnsLabel,
-                    MenuFill::CreateLambda(
-                        [this](MenuBuilder& sub) noexcept {
-                            FillSelectColumnsMenu(sub);
-                            return Result<void>::Success();
-                        }),
+    menu.AddSubMenu(SelectColumnsLabel, MenuFill::CreateLambda([this](MenuBuilder& sub) noexcept {
+                        FillSelectColumnsMenu(sub);
+                        return Result<void>::Success();
+                    }),
                     {.toolTip = SelectColumnsToolTip});
 }
 

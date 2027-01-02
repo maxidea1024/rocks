@@ -317,8 +317,8 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
 
     rows_.Clear();
     for (usize i = 0; i < suggestions_.Size(); ++i) {
-        auto label =
-            MakeStyledLabel(allocator_, shaper_, Text::FromValue(suggestions_[i].View()), listFont_);
+        auto label = MakeStyledLabel(allocator_, shaper_, Text::FromValue(suggestions_[i].View()),
+                                     listFont_);
         auto row = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
         if (!label || !row || !button) {
@@ -375,9 +375,9 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
         }));
     }
 
-    auto built =
-        cap.Value()->SetSizeRange({listMinWidth_, 0}, {NumericLimits<float>::Max(),
-                                                      math::Max(listHeight_, SuggestionListMaxHeight)});
+    auto built = cap.Value()->SetSizeRange(
+        {listMinWidth_, 0},
+        {NumericLimits<float>::Max(), math::Max(listHeight_, SuggestionListMaxHeight)});
     if (built && listHeight_ > 0) {
         built = cap.Value()->SetHeightOverride(listHeight_);
     }

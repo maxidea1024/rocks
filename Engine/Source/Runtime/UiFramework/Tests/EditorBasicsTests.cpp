@@ -1457,8 +1457,8 @@ TEST(UiFramework_SuggestionTextBoxShowsAConsoleStyleList) {
          .listFont = FontStyle{.typeface = Typeface::Mono, .size = TestFontSize},
          .listHeight = ListHeight,
          .listMinWidth = ListWidth,
-         .toolTipFor = SuggestionTextBox::SuggestionToolTip::CreateLambda(
-             [](StringView name) noexcept {
+         .toolTipFor =
+             SuggestionTextBox::SuggestionToolTip::CreateLambda([](StringView name) noexcept {
                  return name == "banana" ? Text::FromValue("A yellow fruit") : Text();
              }),
          .onShowingSuggestions = SuggestionTextBox::SuggestionFactory::CreateLambda(

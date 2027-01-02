@@ -166,8 +166,7 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     CHECK(previousX - boxLeft > 0.0f);
     CHECK(nextX - previousX == DefaultSearchBoxStyle().imagePadding.x +
                                    2 * SearchResultButtonPadding + SearchBoxIconSize);
-    CHECK(clearX - nextX ==
-          SearchBoxIconSize + SearchResultButtonPadding);
+    CHECK(clearX - nextX == SearchBoxIconSize + SearchResultButtonPadding);
     CHECK(search.Box()->GetStyle().padding.x ==
           clearX - boxLeft + DefaultSearchBoxStyle().imagePadding.x + SearchBoxIconSize +
               DefaultSearchBoxStyle().textBox.padding.x);

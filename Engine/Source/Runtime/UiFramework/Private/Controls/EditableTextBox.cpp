@@ -665,8 +665,8 @@ SharedPtr<Element> EditableTextBox::FocusDelegate() const noexcept {
 }
 
 KeyReply EditableTextBox::OnKeyEvent(const KeyEvent& key) noexcept {
-    if (key.input.type == input::InputEventType::KeyDown &&
-        key.input.key == input::Key::Escape && editor_ && editor_->IsFocused()) {
+    if (key.input.type == input::InputEventType::KeyDown && key.input.key == input::Key::Escape &&
+        editor_ && editor_->IsFocused()) {
         endingEdit_ = true;
         auto ended = editor_->EndEditing(*this);
         endingEdit_ = false;

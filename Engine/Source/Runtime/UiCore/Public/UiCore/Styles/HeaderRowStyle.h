@@ -7,8 +7,8 @@
 namespace rocks::ui {
 
 // 열 머리 모양이다(UE FHeaderRowStyle·FTableColumnHeaderStyle "TableView.Header" — 26.5절). 바탕,
-// 열 칸(보통·올림), 정렬 화살표(오름·내림 아이콘, 보조 정렬의 겹 화살표, 크기·글자와 간격), 열 경계 분할 막대, 아래
-// 구분선(두께), 칸 높이·가로 여백, 글자 전경색.
+// 열 칸(보통·올림), 정렬 화살표(오름·내림 아이콘, 보조 정렬의 겹 화살표, 크기·글자와 간격), 열 경계
+// 분할 막대, 아래 구분선(두께), 칸 높이·가로 여백, 글자 전경색.
 struct HeaderRowStyle {
     StyleBrush background{};
     StyleBrush column{};

@@ -32,8 +32,9 @@ struct SearchLeftPadding {
     float resultButton = 0.0f;
 };
 
-// 상자 왼쪽 칸 배치다(UE "SearchBox" — 찾는 중 표시 → 결과 글자 → 위 → 아래 → 돋보기·X → 글자 칸, 26.6절). x는
-// 상자 왼쪽 끝 기준이고, textStart는 글자 칸 앞까지의 폭이다(상자 글자 여백은 그 뒤에 더한다).
+// 상자 왼쪽 칸 배치다(UE "SearchBox" — 찾는 중 표시 → 결과 글자 → 위 → 아래 → 돋보기·X → 글자
+// 칸, 26.6절). x는 상자 왼쪽 끝 기준이고, textStart는 글자 칸 앞까지의 폭이다(상자 글자 여백은 그
+// 뒤에 더한다).
 struct SearchLeftCells {
     float resultLabel = 0.0f;
     float previous = 0.0f;
@@ -90,7 +91,7 @@ SearchBox::SearchBox(Allocator& allocator, SharedPtr<TextShaper> shaper, Platfor
 SearchBox::~SearchBox() noexcept = default;
 
 Result<SharedPtr<Button>> SearchBox::MakeIconButton(VectorImageKey icon, const ButtonStyle& style,
- bool focusable) noexcept {
+                                                    bool focusable) noexcept {
     auto image = SharedPtr<Image>::TryMake(allocator_, allocator_);
     auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
     if (!image || !button) {
@@ -528,8 +529,9 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
     // 돋보기·X는 같은 자리(결과 칸 뒤 + 4, 세로 가운데 — 글자 여백 앞 칸, 26.6절)다.
     const bool hasResult = result_ && resultLabel_;
     const Vec2 label = hasResult ? resultLabel_->GetDesiredSize() : Vec2{};
-    const SearchLeftCells cells = ComputeSearchLeftCells(
-        BusyWidth(), hasResult, label.x, {style_.imagePadding, resultTextPadding_, resultButtonPadding_});
+    const SearchLeftCells cells =
+        ComputeSearchLeftCells(BusyWidth(), hasResult, label.x,
+                               {style_.imagePadding, resultTextPadding_, resultButtonPadding_});
     const Vec2 icon{SearchBoxIconSize, SearchBoxIconSize};
     const float top = (geometry.size.y - SearchBoxIconSize) * 0.5f;
     const Vec2 left{cells.icon, top};

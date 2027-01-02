@@ -70,9 +70,9 @@ PointerReply ListView::DragScroll(const PointerEvent& event) noexcept {
     }
 
     const Application* app = Application::Find(*this);
-    const bool held = app != nullptr &&
-                      app->IsPointerButtonDown(event.source, event.userId, event.pointerId,
-                                               input::MouseButton::Right);
+    const bool held =
+        app != nullptr && app->IsPointerButtonDown(event.source, event.userId, event.pointerId,
+                                                   input::MouseButton::Right);
     if (!held || !rightDragScrolling_ || !pointerScrolling_) {
         if (grabbing_ && !grab_.IsScrolling()) {
             ResetGrab();
@@ -129,9 +129,9 @@ void ListView::StartGlideTimer() noexcept {
         return;
     }
 
-    auto timer = app->StartFrameTimer(
-        self, Delegate<void(double)>::CreateLambda(
-                  [this](double seconds) noexcept { AdvanceGlide(seconds); }));
+    auto timer =
+        app->StartFrameTimer(self, Delegate<void(double)>::CreateLambda(
+                                       [this](double seconds) noexcept { AdvanceGlide(seconds); }));
     if (!timer) {
         // 끌기는 그대로 되고 놓은 뒤 미끄러지지 않는다.
         Log::Warning(LogListDrag, "The list could not start its scroll timer: {Error}",

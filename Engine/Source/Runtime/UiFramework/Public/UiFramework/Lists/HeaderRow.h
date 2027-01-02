@@ -76,9 +76,9 @@ public:
     float GetScrollBarReserve() const noexcept;
 
     void SetOnSort(SortRequest&& callback) noexcept;
-    // 여러 열 정렬을 받는다(UE SHeaderRow::Column SortPriority). 묶으면 SetOnSort 대신 이것을 부른다.
-    // 정렬하지 않던 열을 Shift를 누른 채 누르면 Secondary로 요청하고, 이미 정렬한 열은 제 차례를
-    // 지킨다. Shift 없이 누르면 늘 Primary다. 앱은 요청대로 행을 정렬하고 열마다
+    // 여러 열 정렬을 받는다(UE SHeaderRow::Column SortPriority). 묶으면 SetOnSort 대신 이것을
+    // 부른다. 정렬하지 않던 열을 Shift를 누른 채 누르면 Secondary로 요청하고, 이미 정렬한 열은 제
+    // 차례를 지킨다. Shift 없이 누르면 늘 Primary다. 앱은 요청대로 행을 정렬하고 열마다
     // SetSortMode·SetSortPriority로 상태를 돌려 둔다 — 새 주 정렬이면 앞의 주·보조 정렬을 None으로,
     // 새 보조 정렬이면 앞의 보조 정렬만 None으로 바꾼다.
     //

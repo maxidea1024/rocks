@@ -115,9 +115,9 @@ public:
     void SetPlace(const ListPlace& place) noexcept;
     void SetPointerScrolling(bool enabled) noexcept;
     // 오른쪽 단추로 내용을 잡아 끄는 스크롤이다(Docs/Design/UiToolkit 38.8절 — UE
-    // bEnableRightClickScrolling, 기본 켬). 넘칠 때만 끌린다. 끌기 시작하면 목록이 포인터를 잡으므로
-    // 바깥 패널은 오른쪽 놓음을 받지 않는다. 그래서 놓을 때 문맥 메뉴를 여는 패널은 따로 물을 것이
-    // 없다. SetPointerScrolling(false)면 이것도 꺼진다.
+    // bEnableRightClickScrolling, 기본 켬). 넘칠 때만 끌린다. 끌기 시작하면 목록이 포인터를
+    // 잡으므로 바깥 패널은 오른쪽 놓음을 받지 않는다. 그래서 놓을 때 문맥 메뉴를 여는 패널은 따로
+    // 물을 것이 없다. SetPointerScrolling(false)면 이것도 꺼진다.
     void SetRightDragScrolling(bool enabled) noexcept;
     // 지금 오른쪽 단추로 끌고 있는지다(문턱을 넘은 뒤부터 놓을 때까지).
     bool IsRightDragScrolling() const noexcept;
