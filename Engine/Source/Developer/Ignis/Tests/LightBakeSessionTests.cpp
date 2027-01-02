@@ -278,6 +278,7 @@ TEST(LightBakeSession_InstancedMeshLeavesOneEntry) {
     REQUIRE(mesh.TryAssign(scene.mesh, ""));
     auto placed = world.With<InstancedStaticMeshComponent>(
         component.Value(), [&](InstancedStaticMeshComponent& value) noexcept -> Result<void> {
+            value.SetMobility(ComponentMobility::Static);
             if (auto set = value.SetStaticMesh(mesh); !set) {
                 return set;
             }

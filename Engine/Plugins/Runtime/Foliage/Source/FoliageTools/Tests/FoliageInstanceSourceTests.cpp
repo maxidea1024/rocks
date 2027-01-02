@@ -197,7 +197,9 @@ TEST(FoliageTools_InstanceSourceTellsWhatTheGameRemoves) {
                .followsDensityScale);
     CHECK(scene
               .TreeAfter([](FoliageTypeStaticMesh& type) noexcept {
-                  CHECK(type.collisionProfileName.TryAssign("NoCollision"));
+                  // 이 World에는 충돌 프로필이 없어 값이 정한다.
+                  CHECK(type.collisionProfileName.TryAssign("Custom"));
+                  type.bodySettings.collisionEnabled = CollisionEnabled::NoCollision;
               })
               .followsDensityScale);
     CHECK(!scene
@@ -287,11 +289,11 @@ TEST(FoliageTools_InstanceSourcePlacesActorPieces) {
     // 목록을 얻은 뒤 첫 조각의 메시를 지웠다.
     const SavedInstanceGroup leaf = Move(scene.groups.groups[2]);
     const SavedInstanceGroup trunk = Move(scene.groups.groups[0]);
-    REQUIRE(scene.Change<FoliageTypeActor>(
-        BushId, [&scene](FoliageTypeActor& type, ObjectHandle asset) noexcept {
-            CHECK(scene.set->Registry().SetReference(scene.set->Access(), asset,
-                                                     type.pieces[0].mesh, ObjectHandle{}));
-        }));
+    REQUIRE(scene.Change<FoliageTypeActor>(BushId, [&scene](FoliageTypeActor& type,
+                                                            ObjectHandle asset) noexcept {
+        CHECK(scene.set->Registry().SetElementReference(scene.set->Access(), asset, type.pieces, 0,
+                                                        type.pieces[0].mesh, ObjectHandle{}));
+    }));
     CHECK(scene.Read(trunk, 0, 2, read).Error() == ErrorCode::NotReady);
     CHECK(scene.Read(leaf, 0, 2, read));
     REQUIRE(scene.List() && scene.groups.groups.Size() == 1);
