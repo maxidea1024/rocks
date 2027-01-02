@@ -533,6 +533,32 @@ void PlumeScriptInputPlan::FillPreviousCopies(Span<uint32> uniforms,
     }
 }
 
+void PlumeScriptInputPlan::ShiftPreviousPositions(Span<uint32> previous,
+                                                  const Vec3& shift) const noexcept {
+    if (!previousCopies_) {
+        return;
+    }
+
+    if (previous.Size() < uniformCount_) {
+        platform::Fatal("Plume input plan previous uniform span is too small");
+    }
+
+    const float components[3] = {shift.x, shift.y, shift.z};
+    for (const PlumeScriptInputItem& item : uniforms_) {
+        const bool moves = item.kind == PlumeUniformSourceKind::User ||
+                           item.kind == PlumeUniformSourceKind::Collection;
+        if (!item.previous || !moves || item.type != PlumeTypes::Position) {
+            continue;
+        }
+
+        for (uint32 component = 0; component < item.count && component < 3; ++component) {
+            uint32& slot = previous[item.pairFirst + component];
+            slot =
+                platform::BitCast<uint32>(platform::BitCast<float>(slot) + components[component]);
+        }
+    }
+}
+
 bool PlumeScriptInputPlan::HasPreviousCopies() const noexcept {
     return previousCopies_;
 }

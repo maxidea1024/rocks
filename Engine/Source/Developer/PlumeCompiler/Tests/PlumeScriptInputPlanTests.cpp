@@ -889,4 +889,73 @@ TEST(PlumeCompiler_InputPlanSystemCollectionRows) {
     CHECK(floatColumns[at.floatStart + 1][1] == 20.0f);
 }
 
+TEST(PlumeCompiler_InputPlanShiftPreviousPositions) {
+    // LWC tile을 옮기면 보간 생성 이전 사본의 User position 짝 slot에만 shift가 더해진다(Docs/
+    // Design/Plume/12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.6절 PUD547).
+    // float User 읽기의 짝 slot과 그 밖 slot은 그대로다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterA(env);
+    emitterA.Pass(emitterA.emitterSpawn);
+    emitterA.Pass(emitterA.emitterUpdate);
+    SystemReads(emitterA, emitterA.particleSpawn,
+                {{"User.P", "position", "Particles.P"}, {"User.F", "float", "Particles.F"}});
+    emitterA.Pass(emitterA.particleUpdate);
+    SystemDoc system(env);
+    const PlumeUserParameterDecl users[] = {{env.Intern("User.P"), PlumeTypes::Position},
+                                            {env.Intern("User.F"), PlumeTypes::Float}};
+    system.userParameters = users;
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    emitters[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    if (!compiled.succeeded) {
+        PrintCompileMessages(compiled.messages);
+    }
+
+    REQUIRE(compiled.succeeded);
+    Array<uint8> bytes(TestAllocator());
+    REQUIRE(static_cast<bool>(WritePlumeCompiledSystemData(compiled, bytes)));
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    REQUIRE(data.emitters.Size() == 1);
+    auto plan = PlumeScriptInputPlan::Build(data.emitters[0].particleSpawn, data, PlanEmitter);
+    REQUIRE(static_cast<bool>(plan));
+    REQUIRE(plan.Value().HasPreviousCopies());
+
+    // 짝 slot(지금 값 slot)마다 이전 값 원소의 타입이다.
+    Array<uint32> previous(TestAllocator());
+    REQUIRE(static_cast<bool>(previous.TryResize(plan.Value().UniformCount())));
+    Array<uint8> kinds(TestAllocator());
+    REQUIRE(static_cast<bool>(kinds.TryResize(plan.Value().UniformCount())));
+    for (usize slot = 0; slot < previous.Size(); ++slot) {
+        previous[slot] = platform::BitCast<uint32>(static_cast<float>(slot) + 0.5f);
+        kinds[slot] = 0;
+    }
+
+    bool sawPosition = false;
+    bool sawFloat = false;
+    for (const PlumeScriptInputItem& item : plan.Value().Uniforms()) {
+        if (!item.previous || item.kind != PlumeUniformSourceKind::User) {
+            continue;
+        }
+
+        const bool position = item.type == PlumeTypes::Position;
+        sawPosition = sawPosition || position;
+        sawFloat = sawFloat || item.type == PlumeTypes::Float;
+        for (uint32 component = 0; component < item.count; ++component) {
+            kinds[item.pairFirst + component] = position ? static_cast<uint8>(1 + component) : 0;
+        }
+    }
+
+    REQUIRE(sawPosition);
+    CHECK(sawFloat);
+    const Vec3 shift(1024.0f, -2048.0f, 512.0f);
+    plan.Value().ShiftPreviousPositions(Span<uint32>(previous.Data(), previous.Size()), shift);
+    const float components[3] = {shift.x, shift.y, shift.z};
+    for (usize slot = 0; slot < previous.Size(); ++slot) {
+        const float base = static_cast<float>(slot) + 0.5f;
+        const float expected = kinds[slot] == 0 ? base : base + components[kinds[slot] - 1];
+        CHECK(platform::BitCast<float>(previous[slot]) == expected);
+    }
+}
+
 } // namespace rocks::plume_compiler_test
