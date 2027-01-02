@@ -13,6 +13,7 @@
 #include "Selection/LevelEditMenu.h"
 #include "Selection/LevelSelectMenu.h"
 #include "Viewport/LevelThumbnail.h"
+#include "Viewport/LevelViewportMenus.h"
 #include "Viewport/LevelViewportPanel.h"
 #include "Viewport/LevelViewportPreferences.h"
 #include "Viewport/LevelViewportToolbar.h"
@@ -164,7 +165,8 @@ MakeLevelViewportPanel(const PanelContext& context,
         .kinds = context.kinds,
         .placement = services.placement,
         .tryoutWorld = context.worldView != nullptr ? &context.worldView->TryoutSource() : nullptr,
-        .notifications = context.notifications};
+        .notifications = context.notifications,
+        .browsing = context.assetBrowsing};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {
@@ -408,7 +410,11 @@ private:
 
         // 배치 메뉴(Add 메뉴 Place Actors·Recent, Outliner Place Actor — 36장 36.3절 17)는 같은
         // 소유자로 더한다(모듈이 내려가면 함께 빠진다).
-        Result<void> added = placement_.Register(shell.Menus(), menus.Value());
+        Result<void> added = RegisterLevelViewportMenus(shell.Menus(), menus.Value());
+        if (added) {
+            added = placement_.Register(shell.Menus(), menus.Value());
+        }
+
         if (!added) {
             Log::Error(LogLevelEditor, "The placement menus could not be registered ({Error})",
                        ErrorCodeName(added.Error()));

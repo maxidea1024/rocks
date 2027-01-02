@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 27(2027-01-02 — 소켓 스냅의 세부, STD462). 개정 26(2027-01-02 — 정점 스냅의 세부, STD460·STD461). 개정 25(2027-01-02 — 표면·Actor 스냅과 배치의 세부, STD459). 개정 24(2027-01-02 — 값 글을 모든 끌기에, STD457·STD458). 개정 23(2027-01-02 — ST9c5 스냅 상세 42.11절, STD454–STD456). 개정 22(2027-01-01 — 모드에 묻는 것이 맞은 인스턴스의 번호도 줌, 42.9절 4). 개정 21(2026-12-25 — 클릭의 결과를 켜진 모드에 먼저 물음, 42.9절 4). 개정 20(2026-12-25 — `Actor::PickTarget`, 42.9절 4). 개정 19(2026-12-27 — 놓은 에셋을 최근 배치에 넣음, 42.10절 5). 개정 18(2026-12-26 — 42.9절 5 고른 actor의 모든 컴포넌트에 표시). 개정 17(2026-12-26 — ST9c4 self-test가 감쇠 선을 그린 장면 뒤에 캡처함, 42.10절 8). 개정 14–16(2026-12-25 — ST9c4 에셋 끌어 놓기 42.10절, STD349–STD353). 개정 13(2026-12-23 — 지형 picking과 Actor마다의 외곽선, 렌더 TNR1e). 개정 12(2026-12-22 — ST9c2c Parent 좌표계 42.8절 9, STD296·STD297). 개정 11(2026-12-22 — ST9c2b 끌기 가이드 42.8절 8, STD286·STD287). 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 29(2027-01-03 — 오른쪽 메뉴 42.13절, STD464·STD465 — 구현, 빌드 전). 개정 27(2027-01-02 — 소켓 스냅의 세부, STD462). 개정 26(2027-01-02 — 정점 스냅의 세부, STD460·STD461). 개정 25(2027-01-02 — 표면·Actor 스냅과 배치의 세부, STD459). 개정 24(2027-01-02 — 값 글을 모든 끌기에, STD457·STD458). 개정 23(2027-01-02 — ST9c5 스냅 상세 42.11절, STD454–STD456). 개정 22(2027-01-01 — 모드에 묻는 것이 맞은 인스턴스의 번호도 줌, 42.9절 4). 개정 21(2026-12-25 — 클릭의 결과를 켜진 모드에 먼저 물음, 42.9절 4). 개정 20(2026-12-25 — `Actor::PickTarget`, 42.9절 4). 개정 19(2026-12-27 — 놓은 에셋을 최근 배치에 넣음, 42.10절 5). 개정 18(2026-12-26 — 42.9절 5 고른 actor의 모든 컴포넌트에 표시). 개정 17(2026-12-26 — ST9c4 self-test가 감쇠 선을 그린 장면 뒤에 캡처함, 42.10절 8). 개정 14–16(2026-12-25 — ST9c4 에셋 끌어 놓기 42.10절, STD349–STD353). 개정 13(2026-12-23 — 지형 picking과 Actor마다의 외곽선, 렌더 TNR1e). 개정 12(2026-12-22 — ST9c2c Parent 좌표계 42.8절 9, STD296·STD297). 개정 11(2026-12-22 — ST9c2b 끌기 가이드 42.8절 8, STD286·STD287). 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -63,7 +63,7 @@
 | STD244 | **gizmo는 UE 5.8 TRS gizmo 모양을 편집 단순 요소(Foreground)로 그리고 CPU로 잡는다.** `SceneViewElements`에 삼각형을 더한다(렌더 경계 변경 없음 — RS13d1 삼각형). 잡기는 UE처럼 요소별 화면 거리 판정이다(UE TRS gizmo도 hit proxy를 쓰지 않는다). 우선순위는 gizmo가 actor보다 먼저다(클릭 자리가 gizmo에 닿으면 picking을 기다리지 않는다). 치수·색은 42.8절 | 옛 `FWidget` 모양(UE 5.8 기본이 아니다), gizmo도 hit proxy로 | 확정(권장안, 개정 2) |
 | STD245 | **gizmo 끌기는 Transaction 하나다**(`BeginTransaction` → 걸음마다 actor마다 `SetProperty` → 놓을 때 `EndTransaction` — undo 하나, 제목 UE "Move Actors"·"Rotate Actors"·"Scale Actors"). 값이 actor마다 달라 한 값 끌기(`BeginInteractive`)는 맞지 않는다 — Inspector 회전 끌기와 같은 길이다. 움직이지 않고 놓으면 기록 없이 취소한다. Alt+끌기 복제는 [61장](61-DuplicateCommand.ko.md) 61.6절이다 | 한 값 끌기(actor마다 값이 달라 못 쓴다), 걸음마다 따로 기록(undo가 프레임마다 쌓인다) | 확정(권장안, 개정 2) |
 | STD246 | **Copy·Paste 형식은 레벨 텍스트 조각이다**(UE T3D 대응 — 레벨 패키지 직렬화의 actor 단위 글, 클립보드 글). Duplicate는 메모리 그래프로 복제하며([59장](59-ActorDuplicate.ko.md), [61장](61-DuplicateCommand.ko.md)) 클립보드를 건드리지 않는다(UE는 클립보드를 쓴다 — 사용자 클립보드를 지우지 않는 쪽으로 다르게). Paste 자리는 UE처럼 원래 자리다 | 메모리 안 복사(다른 창·다른 레벨로 못 옮긴다), 이진 형식(클립보드 글이 아니다) | 확정(권장안) |
-| STD247 | **문맥 메뉴는 UE 레벨 viewport 메뉴 순서의 첫 판이다**: actor 위 — Edit(Cut·Copy·Paste·Duplicate·Delete·Rename)·Select(Select All·Unselect All·Invert)·Transform(Snap to Floor는 뒤)·Browse to Asset·Edit Asset. 빈 곳 — Paste·Select All, Add(36장 배치 메뉴 그대로 — 자리는 클릭 광선이 닿은 곳, picking 깊이로) | 자체 순서 | 확정(권장안) |
+| STD247 | **문맥 메뉴는 UE 레벨 viewport 메뉴 순서의 첫 판이다**: actor 위 — Edit(Cut·Copy·Paste·Duplicate·Delete·Rename)·Select(Select All·Unselect All·Invert)·Transform(Snap to Floor는 뒤)·Browse to Asset·Edit Asset. 빈 곳 — Paste·Select All, Add(36장 배치 메뉴 그대로 — 자리는 클릭 광선이 닿은 곳, picking 깊이로) | 자체 순서 | 바뀜(STD464 — 42.13절) |
 | STD248 | **Asset Browser 끌어 놓기**: 메시 에셋 → StaticMeshActor, 배치 목록 항목(36장) → 그 actor 타입. 자리는 커서 광선이 장면에 닿은 곳(SP-RN2a 깊이), 안 닿으면 37.7절 10 배치 거리 규칙. 끄는 동안 미리보기 actor는 뒤(UE는 미리보기를 띄운다 — 첫 판은 놓을 때 만든다) | 화면 가운데에 놓기 | 확정(권장안) |
 | STD254 | **사각형 선택은 UE 기본 그대로 hit proxy 사각형이다**(42.1절 6, 개정 6). 시작 조건·흰 점선 테두리(UE 기본 Crossing — viewport UI 칠하기, 개정 7 STD255)·Shift 더하기·직교 Ctrl 빼기·기록 "Marquee Select"는 UE 그대로다. 판정은 SP-RN2a 사각형 결과(그려진 인스턴스 id 집합 → actor)다. 직교도 같은 사각형 결과로 판정한다(42.7절 9). 결과는 클릭처럼 비동기 — 뗄 때 요청하고 결과 도착 때 적용한다 | 원근도 CPU 절두체·bounds(UE 기본이 아니고 겹친 물체를 잘못 고른다), 사각형 선택을 미룸(사용자 보고 — 기본 기능) | 확정(권장안, 개정 6) |
 | STD249 | **Snapping 툴바·격자 맞춤**은 UE 값이다: 이동 격자 1·5·10·50·100·500·1000·5000·10000 cm(기본 10, 켬), 회전 5·10·15·30·45·60·90·120°(기본 10, 켬), 크기 10·1·0.5·0.25·0.125·0.1·0.0625·0.03125(기본 0.25, 켬) — BaseEditorPerProjectUserSettings.ini 377–452행(`CurrentPosGridSize=2`·`CurrentRotGridSize=1`·`CurrentScalingGridSize=3`, 세 Enabled 모두 True). 2의 거듭제곱 격자·360 나눔 회전은 뒤. 값은 사용자 설정(Editor Preferences 저장 — 31장) | 자체 값 | 확정(권장안) |
@@ -527,3 +527,32 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 | 26 | 2027-01-02 | ST9c5c 구현: 42.11절 6을 대상, 고르는 규칙, 기다림, 표시, 정점 읽기로 나눠 적고 4의 V와 7의 조건을 바로잡음. STD460·STD461을 더함 |
 | 27 | 2027-01-02 | ST9c5d 구현: 42.11절 9에 상태, 판정, 붙이는 규칙, 거부를 적고 STD462를 더함 |
 | 28 | 2027-01-03 | 레벨 viewport 메뉴를 UE와 다시 대조: 직교 보기는 Unlit으로 시작, 카메라 속도와 Frame Selected를 "Camera Movement" 하위 메뉴로(에셋 미리 보기는 그대로 Movement 묶음), 시각화는 View Mode 묶음에 이어지고 차례는 Ray Scene·Polyte·Distance Field·Radia·Layered Surface·Virtual Shadow, Settings 메뉴 머리 "Controls", Performance 메뉴 머리 없음, 툴팁 글, 좁아질 때 남는 차례(Transform·Settings 1000, Snapping 900, 나머지 800, 미리 보기 장면 1100). 빌드와 화면 확인 전 |
+| 29 | 2027-01-03 | 사용자 보고("뷰포트에서 우클릭시 컨텍스트 메뉴가 언리얼에는 나오는데 우리는 없어"): 42.13절 오른쪽 메뉴. STD247을 UE 5.8의 실제 차례(STD464)로 바꾸고 STD465를 더함 |
+
+### 42.13 오른쪽 메뉴 상세(개정 29)
+
+UE 5.8(`LevelViewportClickHandlers`, `LevelEditorContextMenu.cpp` 285–626행·844행)에서 확인한 것과 같다.
+
+1. **여는 때.** 끌지 않은 오른쪽 클릭의 선택이 끝난 뒤다(`LevelViewportPicking::SetOnMenu`). 누른 것이 골라져 있지 않으면 그것만 고른 뒤 연다. 빈 곳이면 선택을 그대로 두고 연다. Ctrl을 누른 클릭, 편집 모드가 받은 클릭, 거부하거나 잃은 결과는 열지 않는다. 결과는 몇 프레임 뒤에 오므로 그사이에 다시 누르기 시작했으면(비행) 열지 않는다.
+2. **메뉴 둘.** 고른 것이 있으면 `LevelEditor.ActorContextMenu`, 없으면 `LevelEditor.EmptySelectionContextMenu`다(`RegisterLevelViewportMenus`). 문맥 객체는 `LevelViewportPanel`과 `LevelEditorMenuContext`다.
+
+   | 메뉴 | 묶음 | 항목 |
+   |---|---|---|
+   | Actor | Asset Options(`ActorAsset`) | Browse to Asset(s), Edit, Place Actor ▸ |
+   | Actor | View Options(`ActorView`) | Focus Selected, Go Here, Move Camera to Object, Move Object to Camera |
+   | Actor | Actor Options(`ActorOptions`) | Select Immediate Children, Edit ▸, Visibility ▸, Attach To ▸, Detach |
+   | Actor | Preview(`ActorPreview`) | Keep Simulation Changes(도는 게임의 Actor) |
+   | 빈 선택 | General(`General`) | Select All, Place Actor ▸ |
+
+3. **Outliner와 같은 묶음.** Asset Options와 Actor Options는 `LevelActorMenu`가 채우고 명령도 잇는다. Outliner와 viewport가 하나씩 갖는다. 레벨 스크립트 항목은 UE처럼 Outliner에만 있다. Rename은 행이 있는 Outliner의 Edit에만 있다.
+4. **누른 자리.** 결과의 깊이로 정한다(`LevelViewportDropLocation`). `LevelEditorMenuContext::location`에 담아 Place Actor가 그 자리를 격자에 맞춰 쓴다. 비어 있으면 전처럼 카메라 앞이다.
+5. **View Options.** Go Here는 누른 자리를 가운데로 한 반 크기 500cm의 상자에 카메라를 맞춘다. Move Camera to Object는 처음 고른 것의 자리와 회전을 카메라에 준다(원근에서만). Move Object to Camera는 고른 루트를 모두 카메라의 자리와 회전으로 옮긴다. 크기는 그대로이고 기록 하나다("Snap Object to View" — `MoveLevelSelectionTo`). 단축키는 셋 다 없다.
+
+| 번호 | 결정 | 대안 | 상태 |
+|---|---|---|---|
+| STD464 | 메뉴의 묶음과 차례는 UE 5.8 그대로다. 엔진에 없는 기능의 항목은 두지 않는다 | 눌러도 아무 일이 없는 항목을 꺼진 채 두기 | 확정(UE) |
+| STD465 | viewport와 Outliner가 `LevelActorMenu`로 같은 묶음을 채운다 | 패널마다 따로 짓기(글과 차례가 갈라진다) | 확정(권장안) |
+
+아직 없는 항목: Pilot, Play From Here, Transform·Snapping·Pivot·Group·Level 하위 메뉴, 컴포넌트만 골랐을 때의 Component 묶음(Select Owner). Outliner 메뉴의 View Options도 남았다.
+
+시험: `LevelViewportPicking_RightClickOpensMenuAfterSelecting`, `LevelViewportPanel_MovesObjectToCameraAndBack`, `LevelEditorCommands_DefinesSelectionCommands`.

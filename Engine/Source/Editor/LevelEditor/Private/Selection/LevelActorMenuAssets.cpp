@@ -1,6 +1,8 @@
-#include "OutlinerView.h"
+#include "LevelActorMenu.h"
 
 #include "../LevelEditorLog.h"
+#include "../Outliner/OutlinerActions.h"
+#include "../Outliner/OutlinerView.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -9,6 +11,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <LevelEditor/LevelEditorIds.h>
@@ -19,10 +22,12 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <World/World.h>
 
-// Outliner 문맥 메뉴의 Asset Options 묶음이다(Docs/Design/RocksStrata
+// 고른 Actor의 Asset Options 묶음이다(Docs/Design/RocksStrata
 // 36.3절 20 — UE LevelEditorContextMenu.cpp 284–333행, LevelEditorActions.cpp EditAsset_Clicked·
 // FindInContentBrowser_Clicked). Browse to Asset(s)와 Edit {Name}·Edit Multiple Assets다.
 namespace rocks::editor {
+
+namespace level_actor_menu_assets_file {
 
 namespace {
 
@@ -37,18 +42,22 @@ constexpr TextLiteral OutlinerOpenAllAssetEditorsText =
 
 } // namespace
 
-bool OutlinerView::IndexedReferences(Array<AssetId>& out) const noexcept {
+} // namespace level_actor_menu_assets_file
+
+using namespace level_actor_menu_assets_file;
+
+bool LevelActorMenu::IndexedReferences(Array<AssetId>& out) const noexcept {
     out.Clear();
-    World* world = worldSource_.GetWorld();
+    World* world = args_.source->GetWorld();
     if (world == nullptr) {
         return false;
     }
 
-    if (menuContext_.assets == nullptr || menuContext_.browsing == nullptr ||
-        menuContext_.kinds == nullptr) {
+    if (args_.context->assets == nullptr || args_.context->browsing == nullptr ||
+        args_.context->kinds == nullptr) {
         if (!assetServicesWarned_) {
             assetServicesWarned_ = true;
-            Log::Warning(LogLevelEditor, "The Outliner has no asset session, asset browsing or "
+            Log::Warning(LogLevelEditor, "The actor menu has no asset session, asset browsing or "
                                          "asset kinds; Asset Options are hidden");
         }
 
@@ -56,28 +65,28 @@ bool OutlinerView::IndexedReferences(Array<AssetId>& out) const noexcept {
     }
 
     // 프로젝트 에셋 세션이 열리지 않았거나 닫히는 중이면 색인이 없다 — 정상 상태라 묶음만 숨긴다.
-    if (!menuContext_.assets->IsOpen()) {
+    if (!args_.context->assets->IsOpen()) {
         return false;
     }
 
     Array<ObjectHandle> selected(allocator_);
-    if (!LevelActorSelection(selected)) {
+    if (!SelectedActors(selected)) {
         return false;
     }
 
     Array<AssetId> referenced(allocator_);
-    if (auto collected = OutlinerActions::ReferencedAssets(allocator_, *world, worldSource_.Level(),
-                                                           selected.View(), referenced);
+    if (auto collected = OutlinerActions::ReferencedAssets(
+            allocator_, *world, args_.source->Level(), selected.View(), referenced);
         !collected) {
         // 메뉴 하나를 여는 동안 채우기·canExecute가 여러 번 모은다 — 같은 문서 revision의 같은
         // 실패는 한 번만 알린다.
-        const WorldDocument* document = worldSource_.Document();
+        const WorldDocument* document = args_.source->Document();
         const uint64 revision = document != nullptr ? document->Revision() : 0;
         if (!referencesFailureWarned_ || referencesFailureRevision_ != revision) {
             referencesFailureWarned_ = true;
             referencesFailureRevision_ = revision;
             Log::Warning(LogLevelEditor,
-                         "The Outliner could not collect the referenced assets ({Error})",
+                         "The actor menu could not collect the referenced assets ({Error})",
                          ErrorCodeName(collected.Error()));
         }
 
@@ -87,10 +96,10 @@ bool OutlinerView::IndexedReferences(Array<AssetId>& out) const noexcept {
     referencesFailureWarned_ = false;
 
     // 색인에 없는 참조는 찾아가거나 열 수 없다(Reference Viewer의 Missing 몫).
-    const AssetIndex& index = menuContext_.assets->Service().Index();
+    const AssetIndex& index = args_.context->assets->Service().Index();
     for (const AssetId asset : referenced) {
         if (index.FindById(asset) && !out.TryPushBack(asset)) {
-            Log::Warning(LogLevelEditor, "The Outliner referenced assets could not be listed");
+            Log::Warning(LogLevelEditor, "The actor menu referenced assets could not be listed");
             out.Clear();
             return false;
         }
@@ -99,76 +108,76 @@ bool OutlinerView::IndexedReferences(Array<AssetId>& out) const noexcept {
     return true;
 }
 
-void OutlinerView::FillAssetOptions(ui::MenuBuilder& menu) noexcept {
+void LevelActorMenu::FillAssetOptions(ui::MenuBuilder& menu) noexcept {
     Array<AssetId> assets(allocator_);
     // 참조가 없으면 묶음이 없다(UE 오른쪽 누름 메뉴 조건).
-    if (!levelCommands_ || !IndexedReferences(assets) || assets.IsEmpty()) {
+    if (!commands_ || !IndexedReferences(assets) || assets.IsEmpty()) {
         return;
     }
 
-    menu.AddCommand(LevelEditorBrowseToAssetCommand, *levelCommands_, ui::MenuCheckKind::None,
+    menu.AddCommand(LevelEditorBrowseToAssetCommand, *commands_, ui::MenuCheckKind::None,
                     ui::icons::BrowseContent);
     if (assets.Size() > 1) {
-        menu.AddCommand(LevelEditorEditAssetsCommand, *levelCommands_);
+        menu.AddCommand(LevelEditorEditAssetsCommand, *commands_);
         return;
     }
 
     // 하나면 "Edit {Name}"과 그 종류 아이콘이다(명령은 Edit Asset — 툴팁은 명령 설명).
-    auto entry = menuContext_.assets->Service().Index().FindById(assets[0]);
+    auto entry = args_.context->assets->Service().Index().FindById(assets[0]);
     if (!entry) {
         return;
     }
 
     auto path = ParseLogicalPath(allocator_, entry.Value()->path.View());
     if (!path) {
-        Log::Warning(LogLevelEditor, "The Outliner could not read the path of {Asset} ({Error})",
+        Log::Warning(LogLevelEditor, "The actor menu could not read the path of {Asset} ({Error})",
                      assets[0], ErrorCodeName(path.Error()));
         return;
     }
 
-    const ui::CommandInfo* info = levelCommands_->Definitions().Find(LevelEditorEditAssetCommand);
+    const ui::CommandInfo* info = commands_->Definitions().Find(LevelEditorEditAssetCommand);
     ui::MenuAction action =
         info != nullptr
-            ? CommandMenuAction(*levelCommands_, LevelEditorEditAssetCommand, info->description)
-            : CommandMenuAction(*levelCommands_, LevelEditorEditAssetCommand);
-    const AssetKindDesc* kind = menuContext_.kinds->Find(entry.Value()->type);
+            ? CommandMenuAction(*commands_, LevelEditorEditAssetCommand, info->description)
+            : CommandMenuAction(*commands_, LevelEditorEditAssetCommand);
+    const AssetKindDesc* kind = args_.context->kinds->Find(entry.Value()->type);
     if (kind != nullptr) {
         action.icon = kind->icon;
     }
 
     menu.AddEntry(Text::Format(Text(OutlinerEditAssociatedAssetText),
                                {{"Name", Text::FromValue(path.Value().Name())}}),
-                  Move(action), CommandShortcut(*levelCommands_, LevelEditorEditAssetCommand));
+                  Move(action), CommandShortcut(*commands_, LevelEditorEditAssetCommand));
 }
 
-bool OutlinerView::CanBrowseToAssets() const noexcept {
+bool LevelActorMenu::CanBrowseToAssets() const noexcept {
     Array<AssetId> assets(allocator_);
     return IndexedReferences(assets) && !assets.IsEmpty();
 }
 
-void OutlinerView::BrowseToAssets() noexcept {
+void LevelActorMenu::BrowseToAssets() noexcept {
     Array<AssetId> assets(allocator_);
     if (!IndexedReferences(assets) || assets.IsEmpty()) {
         return;
     }
 
-    if (auto shown = menuContext_.browsing->ShowAssets(assets.View()); !shown) {
+    if (auto shown = args_.context->browsing->ShowAssets(assets.View()); !shown) {
         Log::Warning(LogLevelEditor,
-                     "The Outliner could not browse to the referenced assets ({Error})",
+                     "The actor menu could not browse to the referenced assets ({Error})",
                      ErrorCodeName(shown.Error()));
     }
 }
 
-bool OutlinerView::CanEditAssets() const noexcept {
+bool LevelActorMenu::CanEditAssets() const noexcept {
     Array<AssetId> assets(allocator_);
     if (!IndexedReferences(assets)) {
         return false;
     }
 
-    const AssetIndex& index = menuContext_.assets->Service().Index();
+    const AssetIndex& index = args_.context->assets->Service().Index();
     for (const AssetId asset : assets) {
         auto entry = index.FindById(asset);
-        if (entry && menuContext_.kinds->CanOpen(entry.Value()->type)) {
+        if (entry && args_.context->kinds->CanOpen(entry.Value()->type)) {
             return true;
         }
     }
@@ -176,7 +185,7 @@ bool OutlinerView::CanEditAssets() const noexcept {
     return false;
 }
 
-void OutlinerView::EditAssets(bool confirm) noexcept {
+void LevelActorMenu::EditAssets(bool confirm) noexcept {
     Array<AssetId> assets(allocator_);
     if (!IndexedReferences(assets) || assets.IsEmpty()) {
         return;
@@ -190,8 +199,8 @@ void OutlinerView::EditAssets(bool confirm) noexcept {
     OpenAssets(assets.View());
 }
 
-void OutlinerView::OpenAssets(Span<const AssetId> assets) noexcept {
-    const AssetIndex& index = menuContext_.assets->Service().Index();
+void LevelActorMenu::OpenAssets(Span<const AssetId> assets) noexcept {
+    const AssetIndex& index = args_.context->assets->Service().Index();
     for (const AssetId asset : assets) {
         auto entry = index.FindById(asset);
         if (!entry) {
@@ -199,26 +208,26 @@ void OutlinerView::OpenAssets(Span<const AssetId> assets) noexcept {
         }
 
         const TypeId type = entry.Value()->type;
-        if (!menuContext_.kinds->CanOpen(type)) {
-            Log::Info(LogLevelEditor, "The Outliner skips {Asset}: no editor opens its kind",
+        if (!args_.context->kinds->CanOpen(type)) {
+            Log::Info(LogLevelEditor, "The actor menu skips {Asset}: no editor opens its kind",
                       entry.Value()->path.View());
             continue;
         }
 
         // 여는 쪽이 실패를 대화상자로 이미 알린다(AssetOpener 계약) — 여기는 로그만 남긴다.
-        if (auto opened = menuContext_.kinds->Open(type, asset); !opened) {
-            Log::Warning(LogLevelEditor, "The Outliner could not open {Asset} ({Error})",
+        if (auto opened = args_.context->kinds->Open(type, asset); !opened) {
+            Log::Warning(LogLevelEditor, "The actor menu could not open {Asset} ({Error})",
                          entry.Value()->path.View(), ErrorCodeName(opened.Error()));
         }
     }
 }
 
-void OutlinerView::ConfirmEditAssets() noexcept {
+void LevelActorMenu::ConfirmEditAssets() noexcept {
     CloseEditConfirm();
     Result<void> shown = Result<void>::Success();
     auto token = SharedPtr<EditConfirmToken>::TryMake(allocator_);
-    auto dialog =
-        SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, shaper_, ClipboardPlatform());
+    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(
+        allocator_, allocator_, args_.context->shaper, OutlinerView::ClipboardPlatform());
     if (!token) {
         shown = Result<void>::Failure(token.Error());
     } else if (!dialog) {
@@ -234,10 +243,10 @@ void OutlinerView::ConfirmEditAssets() noexcept {
         editConfirmToken_ = Move(token.Value());
         editConfirm_ = dialog.Value();
         shown = dialog.Value()->Show(
-            *this, ui::MessageDialog::ResultCallback::CreateWeakLambda(
-                       editConfirmToken_, [this](ui::AppReturnType result) noexcept {
-                           HandleEditConfirmed(result == ui::AppReturnType::Yes);
-                       }));
+            *args_.owner, ui::MessageDialog::ResultCallback::CreateWeakLambda(
+                              editConfirmToken_, [this](ui::AppReturnType result) noexcept {
+                                  HandleEditConfirmed(result == ui::AppReturnType::Yes);
+                              }));
         if (!shown) {
             editConfirm_.Reset();
             editConfirmToken_.Reset();
@@ -245,12 +254,12 @@ void OutlinerView::ConfirmEditAssets() noexcept {
     }
 
     if (!shown) {
-        Log::Warning(LogLevelEditor, "The Outliner could not ask to open the assets ({Error})",
+        Log::Warning(LogLevelEditor, "The actor menu could not ask to open the assets ({Error})",
                      ErrorCodeName(shown.Error()));
     }
 }
 
-void OutlinerView::HandleEditConfirmed(bool yes) noexcept {
+void LevelActorMenu::HandleEditConfirmed(bool yes) noexcept {
     editConfirm_.Reset();
     if (!yes) {
         return;
@@ -263,7 +272,7 @@ void OutlinerView::HandleEditConfirmed(bool yes) noexcept {
     }
 }
 
-void OutlinerView::CloseEditConfirm() noexcept {
+void LevelActorMenu::CloseEditConfirm() noexcept {
     // 표지를 먼저 놓아 닫힘 처리가 대답으로 돌지 않게 한다.
     editConfirmToken_.Reset();
     if (!editConfirm_) {
@@ -273,7 +282,7 @@ void OutlinerView::CloseEditConfirm() noexcept {
     const SharedPtr<ui::MessageDialog> dialog = Move(editConfirm_);
     if (auto closed = dialog->Close(); !closed) {
         Log::Warning(LogLevelEditor,
-                     "The Outliner confirmation dialog could not be closed ({Error})",
+                     "The actor menu confirmation dialog could not be closed ({Error})",
                      ErrorCodeName(closed.Error()));
     }
 }

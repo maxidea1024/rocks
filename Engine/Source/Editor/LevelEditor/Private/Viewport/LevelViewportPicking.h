@@ -46,6 +46,11 @@ using LevelViewportTerrainResolver = Delegate<Optional<ObjectHandle>(render::Ren
 using LevelViewportPickedHandler =
     Delegate<bool(const EditorViewportClick&, const EditorPickedItem&)>;
 
+// 오른쪽 클릭의 선택이 끝나 메뉴를 열 때 부르는 함수 꼴이다(42.13절). 결과에서 누른 자리의 깊이를
+// 읽는다.
+using LevelViewportMenuHandler =
+    Delegate<void(const EditorViewportClick&, const render::EditorPickResult&)>;
+
 // picking 대기열 원소의 상태다(42.9절 3).
 enum class LevelViewportPickState : uint8 {
     // 아직 장면 프레임에 실리지 않았다.
@@ -139,6 +144,10 @@ public:
     // 클릭 결과를 먼저 물을 곳을 건다(비우면 묻지 않는다).
     void SetOnPicked(LevelViewportPickedHandler&& handler) noexcept;
 
+    // 오른쪽 클릭 뒤 메뉴를 열 곳을 건다(비우면 열지 않는다). Ctrl을 누른 클릭과 모드가 받은 클릭은
+    // 오지 않는다(UE OpenContextMenu).
+    void SetOnMenu(LevelViewportMenuHandler&& handler) noexcept;
+
     // 편집 모드가 바뀌었다. 기다리는 클릭은 모드에 묻지 않고 보통 선택을 한다(누를 때의 모드가 받을
     // 것이었으므로).
     void ForgetMode() noexcept;
@@ -228,6 +237,7 @@ private:
     LevelViewportComponentResolver resolver_;
     LevelViewportElementResolver elementResolver_;
     LevelViewportTerrainResolver terrainResolver_;
+    LevelViewportMenuHandler onMenu_;
     LevelViewportPickedHandler onPicked_;
     Array<LevelViewportPickEntry> entries_;
     // 지금 선택을 나눠 읽는 칸이다(클릭·사각형마다 다시 읽는다).

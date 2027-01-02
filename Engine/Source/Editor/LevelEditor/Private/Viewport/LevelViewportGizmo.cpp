@@ -1,6 +1,7 @@
 #include "LevelViewportGizmo.h"
 
 #include "../LevelEditorLog.h"
+#include "../Selection/LevelSelectionTransform.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -99,20 +100,6 @@ bool IsIdentityDelta(const EditorViewportGizmoDelta& delta) noexcept {
     return delta.translation == Vec3d::Zero() && delta.rotation.x == 0.0 &&
            delta.rotation.y == 0.0 && delta.rotation.z == 0.0 &&
            delta.scale == Vec3d(1.0, 1.0, 1.0);
-}
-
-// component를 끌 수 있는지다. 게임 World에서는 Movable인 것만, 편집 World에서는 모두 끌 수 있다.
-bool CanMoveComponent(World& world, ObjectHandle component) noexcept {
-    if (world.IsPendingDestroy(component)) {
-        return false;
-    }
-
-    const bool anyMobility = world.Kind() != WorldKind::Game && world.Kind() != WorldKind::Tryout;
-    const auto movable =
-        world.With<SceneComponent>(component, [anyMobility](SceneComponent& scene) noexcept {
-            return anyMobility || scene.Mobility() == ComponentMobility::Movable;
-        });
-    return movable && movable.Value();
 }
 
 } // namespace
@@ -654,7 +641,7 @@ Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
         read = selected_.ManipulationRoots(*world, roots_);
         usize kept = 0;
         for (const ObjectHandle root : roots_) {
-            if (CanMoveComponent(*world, root)) {
+            if (CanMoveLevelComponent(*world, root)) {
                 roots_[kept++] = root;
             }
         }
@@ -781,7 +768,7 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
 void LevelViewportGizmo::DropLostTargets(World& world) noexcept {
     usize kept = 0;
     for (const LevelViewportGizmoTarget& target : targets_) {
-        if (CanMoveComponent(world, target.component)) {
+        if (CanMoveLevelComponent(world, target.component)) {
             targets_[kept++] = target;
         }
     }

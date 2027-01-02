@@ -350,40 +350,43 @@ bool OutlinerView::CheckAssetOptions(ObjectHandle child,
         const ui::KeyEvent key{.input = input::InputEvent::KeyDown(chord.key), .chord = chord};
         return OnKeyEvent(key).IsHandled();
     };
-    const bool asked =
-        pressCommand(LevelEditorEditAssetCommand) && editConfirm_ && editConfirm_->IsOpen();
+    const bool asked = pressCommand(LevelEditorEditAssetCommand) && actorMenu_.EditConfirm() &&
+                       actorMenu_.EditConfirm()->IsOpen();
     expect(asked, "Ctrl+E with two references asks before opening them");
     if (asked) {
-        const SharedPtr<ui::MessageDialog> dialog = editConfirm_;
-        expect(dialog->PressButton(AssetOptionsSelfTestNoButton).IsOk() && !editConfirm_ &&
+        const SharedPtr<ui::MessageDialog> dialog = actorMenu_.EditConfirm();
+        expect(dialog->PressButton(AssetOptionsSelfTestNoButton).IsOk() &&
+                   !actorMenu_.EditConfirm() &&
                    (!context.assetEditorOpen.IsBound() ||
                     !context.assetEditorOpen.Execute(materialId)) &&
                    session_.LevelId() == levelId,
                "answering No opens nothing");
     }
 
-    CloseEditConfirm();
+    actorMenu_.CloseEditConfirm();
     // Yes는 대답 때 다시 모은 참조를 연다: 물은 동안 둘째 참조를 색인에 없는 id로 되돌리면 그
     // 머티리얼만 열린다(레벨 에셋을 열면 편집 중인 레벨이 바뀌므로 검사는 레벨을 열지 않는다).
     if (context.assetEditorOpen.IsBound() && context.closeAssetEditor.IsBound()) {
-        const bool askedAgain =
-            pressCommand(LevelEditorEditAssetCommand) && editConfirm_ && editConfirm_->IsOpen();
+        const bool askedAgain = pressCommand(LevelEditorEditAssetCommand) &&
+                                actorMenu_.EditConfirm() && actorMenu_.EditConfirm()->IsOpen();
         expect(askedAgain, "Ctrl+E asks again with two references");
         expect(setReference(false, AssetOptionsSelfTestMissing),
                "the self-test light drops the level reference while asking");
         if (askedAgain) {
-            const SharedPtr<ui::MessageDialog> dialog = editConfirm_;
+            const SharedPtr<ui::MessageDialog> dialog = actorMenu_.EditConfirm();
             const bool opened = dialog->PressButton(AssetOptionsSelfTestYesButton).IsOk() &&
-                                !editConfirm_ && context.assetEditorOpen.Execute(materialId) &&
+                                !actorMenu_.EditConfirm() &&
+                                context.assetEditorOpen.Execute(materialId) &&
                                 session_.LevelId() == levelId;
             expect(opened, "answering Yes opens the references collected at the answer");
             expect(!opened || context.closeAssetEditor.Execute(materialId),
                    "the material window opened by Yes closes again");
         }
 
-        CloseEditConfirm();
+        actorMenu_.CloseEditConfirm();
         // Ctrl+Shift+E는 묻지 않고 연다(참조 하나 — 레벨은 열지 않는다).
-        const bool opened = pressCommand(LevelEditorEditAssetsCommand) && !editConfirm_ &&
+        const bool opened = pressCommand(LevelEditorEditAssetsCommand) &&
+                            !actorMenu_.EditConfirm() &&
                             context.assetEditorOpen.Execute(materialId);
         expect(opened, "Ctrl+Shift+E opens the referenced material without asking");
         expect(!opened || context.closeAssetEditor.Execute(materialId),

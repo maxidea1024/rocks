@@ -2,6 +2,7 @@
 
 #include "../LevelScript/LevelScriptActorEvent.h"
 #include "../Modes/LevelEditCommands.h"
+#include "../Selection/LevelActorMenu.h"
 #include "../Selection/LevelDeletion.h"
 #include "../Selection/LevelSelection.h"
 #include "OutlinerActions.h"
@@ -523,40 +524,6 @@ private:
     bool CanStep(bool undo) const noexcept;
     void Step(bool undo) noexcept;
 
-    // Actor Options 묶음이다(36장 36.3절 19 — OutlinerViewActorOptions.cpp). 대상은 문서 선택
-    // 가운데 대상 레벨 Actor다(LevelActorSelection — 할당 실패면 거짓, Warning).
-    bool LevelActorSelection(Array<ObjectHandle>& out) const noexcept;
-    void FillActorOptions(ui::MenuBuilder& menu) noexcept;
-    // Visibility 하위 메뉴다(44.4.2절 5 — UE FillElementVisibilityMenu: Selection·World 두 묶음).
-    Result<void> FillVisibility(ui::MenuBuilder& menu) noexcept;
-    // Attach To 하위 메뉴다("None" 행·Actor 선택기). 고른 레벨 Actor가 없으면 NotFound다.
-    Result<void> FillAttachTo(ui::MenuBuilder& menu) noexcept;
-    // Detach 명령이다(고른 것 가운데 붙은 것이 있을 때 켜짐 — 실패는 Warning).
-    bool CanDetach() const noexcept;
-    void DetachSelection() noexcept;
-    // 선택기에서 고른 parent에 고른 Actor들을 붙인다(메뉴 전체를 닫은 뒤 — 실패는 Warning).
-    void AttachSelectionTo(ObjectHandle parent) noexcept;
-
-    // Asset Options 묶음이다(36장 36.3절 20 — OutlinerViewAssetOptions.cpp). 참조는 고른 레벨
-    // Actor가 참조하는 에셋 가운데 색인에 있는 것이다(IndexedReferences — 재료가 없으면 Warning
-    // 한 번, 모으기·할당 실패면 Warning, 둘 다 거짓·빈 out).
-    bool IndexedReferences(Array<AssetId>& out) const noexcept;
-    void FillAssetOptions(ui::MenuBuilder& menu) noexcept;
-    // Browse to Asset(s)다(참조와 셸 브라우징이 있을 때 켜짐 — 실패는 Warning).
-    bool CanBrowseToAssets() const noexcept;
-    void BrowseToAssets() noexcept;
-    // Edit다(열 수 있는 참조가 있을 때 켜짐). confirm이면 여럿일 때 먼저 묻는다(Ctrl+E — UE
-    // bConfirmMultiple).
-    bool CanEditAssets() const noexcept;
-    void EditAssets(bool confirm) noexcept;
-    // assets를 차례로 연다(열 수 없는 종류는 Info, 실패는 Warning).
-    void OpenAssets(Span<const AssetId> assets) noexcept;
-    // 여럿 열기 확인 대화상자를 연다(앞 것은 닫는다 — 실패는 Warning).
-    void ConfirmEditAssets() noexcept;
-    void HandleEditConfirmed(bool yes) noexcept;
-    // 열린 확인 대화상자를 닫는다(대답 없이 — 소멸자·새 물음).
-    void CloseEditConfirm() noexcept;
-
     // World 줄이다(41장 41.4절 — OutlinerViewWorld.cpp). 트리 선택이 World 줄 하나인지다(문맥
     // 메뉴 Hierarchy 묶음).
     bool IsOnlyWorldSelected() const noexcept;
@@ -565,8 +532,6 @@ private:
     void FillHierarchySection(ui::MenuBuilder& menu) noexcept;
     // 문맥 메뉴 "Outliner" 묶음이다: Move To, 폴더만 골랐으면 Edit.
     void FillItemsSection(ui::MenuBuilder& menu) noexcept;
-    // Duplicate·Delete·Rename의 Edit 하위 메뉴를 더한다. 명령 목록이 없으면 더하지 않는다.
-    void AddEditMenu(ui::MenuBuilder& menu) noexcept;
     Result<void> FillFolderSelect(ui::MenuBuilder& menu) noexcept;
     Result<void> FillMoveTo(ui::MenuBuilder& menu) noexcept;
     // 고른 폴더 안의 Actor를 고른다(폴더 고름은 풀린다 — 없으면 거짓).
@@ -703,11 +668,8 @@ private:
     LevelEditorMenuContext menuContext_{};
     Array<SharedPtr<ui::Button>> emptyButtons_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
-    // 여럿 열기 확인 대화상자다(열려 있을 때만 — self-check가 대답한다).
-    SharedPtr<ui::MessageDialog> editConfirm_;
-    // 확인 대화상자 콜백의 수명 마커다(소멸자가 먼저 놓아 닫힘 처리가 이 본체를 부르지 않게 한다).
-    struct EditConfirmToken {};
-    SharedPtr<EditConfirmToken> editConfirmToken_;
+    // 고른 Actor의 메뉴 묶음과 명령이다(레벨 viewport와 같다).
+    LevelActorMenu actorMenu_;
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
@@ -780,11 +742,6 @@ private:
     // 다음 프레임 일로 마지막 고른 항목을 보이게 굴린다(밖에서 바뀐 선택).
     bool revealSelectionPending_ = false;
     bool watchingSelection_ = false;
-    // Asset Options 재료(에셋 세션·브라우징·종류 등록부)가 없다는 Warning을 남겼다.
-    mutable bool assetServicesWarned_ = false;
-    // 참조 모으기 실패를 알린 문서 revision이다(같은 실패를 메뉴마다 되풀이하지 않는다).
-    mutable bool referencesFailureWarned_ = false;
-    mutable uint64 referencesFailureRevision_ = 0;
     bool listening_ = false;
     bool initialized_ = false;
 };

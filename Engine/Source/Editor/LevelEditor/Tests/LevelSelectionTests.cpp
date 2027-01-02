@@ -441,7 +441,11 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     REQUIRE(editor::DefineLevelEditorCommands(set));
     // 다시 정의해도 그대로다.
     REQUIRE(editor::DefineLevelEditorCommands(set));
-    CHECK(set.Commands().Size() == 19);
+    CHECK(set.Commands().Size() == 22);
+    const ui::CommandInfo* goHere = set.Find(editor::LevelEditorGoHereCommand);
+    REQUIRE(goHere != nullptr);
+    CHECK(goHere->label.SourcePattern() == "Go Here");
+    CHECK(goHere->defaults.primary.key == input::Key::None);
     const ui::CommandInfo* navigation = set.Find(editor::LevelEditorToggleNavigationCommand);
     REQUIRE(navigation != nullptr);
     CHECK(navigation->label.SourcePattern() == "Navigation");

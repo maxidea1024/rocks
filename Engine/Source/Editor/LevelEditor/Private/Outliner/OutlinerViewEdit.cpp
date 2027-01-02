@@ -581,51 +581,29 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
         return mapped;
     }
 
-    // Detach(36.3절 19 — 문맥 메뉴 Actor Options·Attach To "None" 행).
-    auto detach = list.Value()->Map(
-        LevelEditorDetachCommand,
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->DetachSelection(); }),
-         .canExecute =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanDetach(); })});
-    if (!detach) {
-        return detach;
-    }
-
-    // Asset Options(36.3절 20): Browse to Asset(s), Edit Asset(여럿이면 묻는다), Edit Multiple
-    // Assets(묻지 않는다).
-    const auto canEdit = [self]() noexcept {
-        return Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanEditAssets(); });
-    };
-    auto browse = list.Value()->Map(
-        LevelEditorBrowseToAssetCommand,
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->BrowseToAssets(); }),
-         .canExecute = Delegate<bool()>::CreateLambda(
-             [self]() noexcept { return self->CanBrowseToAssets(); })});
-    if (browse) {
-        browse = list.Value()->Map(LevelEditorEditAssetCommand,
-                                   {.execute = Delegate<void()>::CreateLambda(
-                                        [self]() noexcept { self->EditAssets(true); }),
-                                    .canExecute = canEdit()});
-    }
-
-    if (browse) {
-        browse = list.Value()->Map(LevelEditorEditAssetsCommand,
-                                   {.execute = Delegate<void()>::CreateLambda(
-                                        [self]() noexcept { self->EditAssets(false); }),
-                                    .canExecute = canEdit()});
-    }
+    // Detach·Browse to Asset(s)·Edit(36.3절 19·20)다.
+    actorMenu_.Initialize({.owner = this,
+                           .source = &worldSource_,
+                           .context = &menuContext_,
+                           .closeMenu = Delegate<void()>::CreateLambda([self]() noexcept {
+                               if (self->contextMenu_ && self->contextMenu_->IsOpen()) {
+                                   self->contextMenu_->Close();
+                               }
+                           })});
+    auto mapped = actorMenu_.Map(*list.Value());
 
     // 바뀐 값 가져오기다(54.7절).
-    if (browse) {
-        browse = MapKeepSimulationCommand(*list.Value(), allocator_, worldSource_, session_,
+    if (mapped) {
+        mapped = MapKeepSimulationCommand(*list.Value(), allocator_, worldSource_, session_,
                                           notifications_);
     }
 
-    if (!browse) {
-        return browse;
+    if (!mapped) {
+        return mapped;
     }
 
     levelCommands_ = Move(list.Value());
+    actorMenu_.SetCommands(commands_.Get(), levelCommands_.Get());
     return Result<void>::Success();
 }
 
@@ -715,12 +693,18 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
 
 void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept {
     if (section == OutlinerMenuSection::ActorAsset) {
-        FillAssetOptions(menu);
+        actorMenu_.FillAssetOptions(menu);
         return;
     }
 
     if (section == OutlinerMenuSection::ActorOptions) {
-        FillActorOptions(menu);
+        actorMenu_.FillActorOptions(menu);
+        // 고른 Actor 하나를 레벨 스크립트에 넣는 항목이 이어진다(LevelScript 11.10절).
+        if (Array<ObjectHandle> selected(allocator_);
+            actorMenu_.SelectedActors(selected) && selected.Size() == 1) {
+            FillLevelScriptActor(menu, selected[0]);
+        }
+
         return;
     }
 

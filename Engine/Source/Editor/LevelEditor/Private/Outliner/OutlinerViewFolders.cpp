@@ -118,7 +118,7 @@ bool OutlinerView::SelectedFolders(Array<Guid>& out) const noexcept {
 
 bool OutlinerView::FolderCommandItems(Array<ObjectHandle>& actors,
                                       Array<Guid>& folders) const noexcept {
-    return LevelActorSelection(actors) && SelectedFolders(folders);
+    return actorMenu_.SelectedActors(actors) && SelectedFolders(folders);
 }
 
 bool OutlinerView::HasSelectedFolder() const noexcept {
@@ -326,7 +326,7 @@ void OutlinerView::FillItemsSection(ui::MenuBuilder& menu) noexcept {
     // Actor를 골랐으면 Edit는 Actor Options에 있다. 폴더만 고른 메뉴에서도 이름을 바꾸고 지울 수
     // 있게 여기에 둔다(UE는 키로만 된다).
     if (actors.IsEmpty()) {
-        AddEditMenu(menu);
+        actorMenu_.AddEditMenu(menu);
     }
 }
 
