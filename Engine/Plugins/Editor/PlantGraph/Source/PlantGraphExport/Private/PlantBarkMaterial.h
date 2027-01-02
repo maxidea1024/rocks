@@ -14,8 +14,8 @@
 namespace rocks::plant {
 
 // 파라미터의 이름이 그 채널의 것인지다. Custom이면 customName과 꼭 같아야 한다.
-bool IsPlantBarkParameter(StringView parameter, PlantBarkChannel channel,
-                          StringView customName) noexcept;
+ROCKS_PLANTGRAPHEXPORT_API bool IsPlantBarkParameter(StringView parameter, PlantBarkChannel channel,
+                                                     StringView customName) noexcept;
 
 class PlantBarkMaterial {
 public:
