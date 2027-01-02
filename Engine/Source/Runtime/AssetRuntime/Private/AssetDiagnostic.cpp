@@ -305,6 +305,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "TypeNotInGame";
     case AssetDiagnosticCode::HlodOutOfDate:
         return "HlodOutOfDate";
+    case AssetDiagnosticCode::PlumeCollectionOverrideInvalid:
+        return "PlumeCollectionOverrideInvalid";
+    case AssetDiagnosticCode::PlumeCollectionOverrideUnused:
+        return "PlumeCollectionOverrideUnused";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -550,6 +554,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::StreamingUnknownGrid:
     case AssetDiagnosticCode::StreamingUnknownLayer:
     case AssetDiagnosticCode::HlodOutOfDate:
+    case AssetDiagnosticCode::PlumeCollectionOverrideUnused:
     case AssetDiagnosticCode::ImportedLodReplaced:
     case AssetDiagnosticCode::KeptLodDropped:
     case AssetDiagnosticCode::MissingSourceIgnored:

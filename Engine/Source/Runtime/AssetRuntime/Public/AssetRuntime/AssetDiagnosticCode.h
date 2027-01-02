@@ -568,7 +568,14 @@ enum class AssetDiagnosticCode : uint16 {
     TypeNotInGame,
     // 레벨 쿠킹이 쓴 HLOD 굽기 결과가 지금 레벨과 다르다(경고, 쿠킹 설정 failOnStaleHlod면 오류 —
     // Docs/Design/Hlod 5.4절, related = HLOD 자료). HLOD를 다시 구우면 없어진다.
-    HlodOutOfDate
+    HlodOutOfDate,
+    // Plume 시스템 override 매개변수 컬렉션 인스턴스(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.12-Pu11a2CollectionRuntime.ko.md 12.12.10절): 규칙을 어겼다(PlumeCollectionOverrideInvalid
+    // — 오류, detail = PlumeCollectionOverrideIssueKind 값 3 collection 없음·4 같은 컬렉션 둘·5
+    // 자기 패키지의 에셋이 아님, related = 없음), 원소를 건너뛰었다(PlumeCollectionOverrideUnused —
+    // 경고, setting = 1 빈 원소·2 읽지 않는 컬렉션). 번호·이름은 로그에 있다.
+    PlumeCollectionOverrideInvalid,
+    PlumeCollectionOverrideUnused
 };
 
 // 공개 헤더의 {}가 "진단 없음"이라는 약속이다.

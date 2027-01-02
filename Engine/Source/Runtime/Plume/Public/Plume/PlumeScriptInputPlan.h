@@ -61,6 +61,14 @@ public:
     // (그런 원소가 있을 때) Fatal이다.
     void FillPreviousCopies(Span<uint32> uniforms, Span<const uint32> previous) const noexcept;
 
+    // LWC tile을 옮길 때 이전 uniform 사본 previous(FillPreviousCopies와 같은 차례)의 Position
+    // 근원(User·Collection) 이전 값 짝 slot에 shift(지금 tile − 새 tile, float)를 더한다
+    // (Docs/Design/Plume/12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.6절
+    // PUD547 — 지금 값은 새 tile로 다시 채워지므로 이전 값도 같은 공간이어야 subframe 보간이 맞다).
+    // 엔진 이전 값은 엔진 프레임이 옮긴다. previous가 UniformCount()보다 작으면(그런 원소가 있을
+    // 때) Fatal이다.
+    void ShiftPreviousPositions(Span<uint32> previous, const Vec3& shift) const noexcept;
+
     // 엔진이 아닌 이전 값 uniform이 있는가(이미터가 이전 uniform 사본을 둘지 정한다).
     bool HasPreviousCopies() const noexcept;
 
