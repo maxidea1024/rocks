@@ -30,9 +30,9 @@ PlumeChannelVisibility VisibilityOf(bool game, bool cpu, bool gpu) noexcept {
 }
 
 // 참조 검사와 subsystem 찾기다. 안 되면 Warning 뒤 null이다(서버 World는 Warning 없이 null).
-PlumeChannelSubsystem* Usable(const PlumeChannelSystem& system,
-                              const SoftObjectRef<PlumeChannel>& channel,
-                              StringView function) noexcept {
+PlumeChannelSubsystem* ChannelsFor(const PlumeChannelSystem& system,
+                                   const SoftObjectRef<PlumeChannel>& channel,
+                                   StringView function) noexcept {
     World* const world = system.BoundWorld();
     if (world == nullptr || world->IsDedicatedServer()) {
         return nullptr;
@@ -80,7 +80,7 @@ PlumeChannelSystem::Write(const SoftObjectRef<PlumeChannel>& channel,
     }
 
     PlumeChannelWriter writer;
-    if (PlumeChannelSubsystem* channels = Usable(*this, channel, "PlumeChannelSystem.Write")) {
+    if (PlumeChannelSubsystem* channels = ChannelsFor(*this, channel, "PlumeChannelSystem.Write")) {
         // 실패는 subsystem이 Warning으로 알렸다. 빈 writer를 준다.
         auto begun =
             channels->BeginWrite(channel.asset, context, count, VisibilityOf(game, cpu, gpu));
@@ -113,7 +113,7 @@ PlumeChannelSystem::Read(const SoftObjectRef<PlumeChannel>& channel,
                          const PlumeChannelAccessContext& context,
                          bool previousFrame) const noexcept {
     PlumeChannelReader reader;
-    if (PlumeChannelSubsystem* channels = Usable(*this, channel, "PlumeChannelSystem.Read")) {
+    if (PlumeChannelSubsystem* channels = ChannelsFor(*this, channel, "PlumeChannelSystem.Read")) {
         auto begun = channels->BeginRead(channel.asset, context, previousFrame);
         if (begun) {
             reader = Move(begun.Value());
@@ -128,7 +128,7 @@ int32 PlumeChannelSystem::ElementCount(const SoftObjectRef<PlumeChannel>& channe
                                        const PlumeChannelAccessContext& context,
                                        bool previousFrame) const noexcept {
     PlumeChannelSubsystem* const channels =
-        Usable(*this, channel, "PlumeChannelSystem.ElementCount");
+        ChannelsFor(*this, channel, "PlumeChannelSystem.ElementCount");
     if (channels == nullptr) {
         return 0;
     }
@@ -142,7 +142,8 @@ PlumeChannelSystem::Subscribe(const SoftObjectRef<PlumeChannel>& channel,
                               const PlumeChannelAccessContext& context) const noexcept {
     using Out = WeakObjectRef<PlumeChannelListener>;
     World* const world = BoundWorld();
-    PlumeChannelSubsystem* const channels = Usable(*this, channel, "PlumeChannelSystem.Subscribe");
+    PlumeChannelSubsystem* const channels =
+        ChannelsFor(*this, channel, "PlumeChannelSystem.Subscribe");
     if (world == nullptr || channels == nullptr) {
         return Out();
     }
