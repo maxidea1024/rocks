@@ -39,7 +39,7 @@ public sealed class EngineTestsTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["EngineTests", .. LaunchTestPrograms.Names];
 
     // Engine plugins whose module tests EngineTests runs (FoundationTests.Build.cs PluginTestModules, Docs/Design/BuildTargets section 3.9 BD40).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true), new("HlodBuilder", true), new("PlumeMousePositionSample", true), new("ScreenCanvas", true)];
+    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true), new("HlodBuilder", true), new("PlumeMousePositionSample", true), new("ScreenCanvas", true), new("TextureGraph", true)];
 
     public override bool CheckPublicHeaders => true;
 
@@ -68,7 +68,7 @@ public sealed class EditorTestsTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["EditorTests", "EditorShellApi", "EditorFramework"];
 
     // Editor plugins whose module tests EditorTests runs (FoundationTests.Build.cs EditorPluginTestModules).
-    public override IReadOnlyList<PluginReference> Plugins => [new("EditorAgent", true), new("Foliage", true), new("HlodBuilder", true), new("MeshModeling", true)];
+    public override IReadOnlyList<PluginReference> Plugins => [new("EditorAgent", true), new("Foliage", true), new("HlodBuilder", true), new("MeshModeling", true), new("TextureGraph", true)];
 
     public override bool CheckPublicHeaders => true;
 
@@ -180,7 +180,7 @@ public sealed class EngineModularTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["EngineModularTests"];
 
     // Engine plugins whose module tests EngineModularTests runs (the same as EngineTests).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true), new("HlodBuilder", true), new("PlumeMousePositionSample", true), new("ScreenCanvas", true)];
+    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true), new("HlodBuilder", true), new("PlumeMousePositionSample", true), new("ScreenCanvas", true), new("TextureGraph", true)];
 
     public override string TestExecutable => "EngineModularTests";
 

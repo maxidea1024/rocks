@@ -1,0 +1,15 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "Texture Graph",
+  "description": "Makes textures from node graphs in the editor.",
+  "category": "Editor",
+  "enabledByDefault": true,
+  "modules": [
+    { "name": "TextureGraph", "type": "Runtime", "requiresEditorData": true },
+    { "name": "TextureGraphTools", "type": "Developer", "requiresEditorData": true },
+    { "name": "TextureGraphGpu", "type": "Editor" },
+    { "name": "EditorTextureGraph", "type": "Editor", "loadingPhase": "PostEngineInit" }
+  ]
+}

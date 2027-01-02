@@ -21,8 +21,9 @@ constexpr bool NodeShouldCompile(shader::VertexInputTypeId, uint32,
 
 constexpr shader::ShaderTypeDesc MakeNodeCompute() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        TextureGraphNodeComputeType, "/Engine/Private/TextureGraph/TextureGraphNode.rsf",
-        "TextureGraphNodeCompute", shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+        TextureGraphNodeComputeType, "/Plugin/TextureGraph/TextureGraphNode.rsf",
+        "TextureGraphNodeCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::EnginePlugin);
     desc.permutation.dimensions = NodeDimensions;
     desc.shouldCompile = &NodeShouldCompile;
     return desc;

@@ -4,7 +4,7 @@
 #include <ShaderCore/ShaderType.h>
 
 // 텍스처 그래프의 셰이더 타입이다(Docs/Design/TextureGraph.ko.md 6.4절). 원문은
-// Engine/Shaders/Private/TextureGraph에 있다. 모듈 수명 객체가 호스트 등록부에 넣는다.
+// 이 플러그인의 Shaders 폴더에 있다. 모듈 수명 객체가 호스트 등록부에 넣는다.
 namespace rocks::texturegraph {
 
 // 퍼뮤테이션은 TextureShaderFamily의 값이다.

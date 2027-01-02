@@ -1,19 +1,12 @@
 using Rocks.Build;
-using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Texture graph editor (Docs/Design/TextureGraph.ko.md section 7): registers the texture graph asset kind and its editor window (graph,
-// preview and node palette tabs), and exports the outputs of a graph as textures. Loaded at run time by the RocksStrata host
-// (StrataFeatureModules, DynamicModules) after EditorTexture.
-public sealed class EditorTextureGraph : EngineModuleRules
+// preview and node palette tabs), and exports the outputs of a graph as textures. The plugin descriptor loads it in PostEngineInit, after the
+// shell and the feature modules of the editor.
+public sealed class EditorTextureGraph : PluginModuleRules
 {
-    protected override string Group => "Editor";
-
     protected override string ModuleName => "EditorTextureGraph";
-
-    // Loaded after the shell module, like the other editor feature modules (Docs/Design/RocksStrata section 6.3 step 4): the startup
-    // registers with the shell extensions and fails without the shell.
-    protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
     protected override string[] PublicDependencies => ["Core"];
 

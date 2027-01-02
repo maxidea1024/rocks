@@ -1,7 +1,7 @@
 // 화소 하나씩 계산하는 노드다(Docs/Design/TextureGraph.ko.md 5.3절–5.5절).
 #pragma once
 
-#include "/Engine/Private/TextureGraph/TextureGraphInputs.rsh"
+#include "/Plugin/TextureGraph/TextureGraphInputs.rsh"
 
 // 계산 번호다. C++ TextureShaderKernel의 Color 묶음과 같은 순서다.
 #define COLOR_ADD 0u

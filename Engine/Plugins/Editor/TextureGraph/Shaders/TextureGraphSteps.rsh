@@ -6,7 +6,7 @@
 // - 밝기 범위: 8 × 8 화소의 최솟값과 최댓값을 하나가 될 때까지 모은다.
 #pragma once
 
-#include "/Engine/Private/TextureGraph/TextureGraphInputs.rsh"
+#include "/Plugin/TextureGraph/TextureGraphInputs.rsh"
 
 // 계산 번호다. C++ TextureShaderKernel의 Step 묶음과 같은 순서다.
 #define STEP_BOX_BLOCKS 0u

@@ -26,8 +26,7 @@ namespace font_face_editor_commands_file {
 
 constexpr TextLiteral CategoryText = Loc("FontFaceEditor.Commands.Category", "Font Face Editor");
 constexpr ui::VectorImageKey ReimportIcon = ui::VectorImageKey::FromPath("MeshEditor/Reimport");
-constexpr ui::VectorImageKey ExportIcon =
-    ui::VectorImageKey::FromPath("TextureGraphEditor/ExportTextures");
+constexpr ui::VectorImageKey ExportIcon = ui::VectorImageKey::FromPath("FontEditor/ExportFont");
 
 // 명령 하나의 정의와 메뉴의 자리다. 메뉴의 차례도 이 차례다.
 struct CommandRow {

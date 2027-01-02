@@ -5,181 +5,181 @@
   "domain": "EditorTextureGraph",
   "use": "tools",
   "texts": {
-    "AssetKind.TextureGraph": {
+    "TextureGraph.AssetKind": {
       "source": "Texture Graph"
     },
-    "TextureGraphEditor.Commands.AlphaChannel": {
+    "TextureGraph.Editor.Commands.AlphaChannel": {
       "source": "Alpha"
     },
-    "TextureGraphEditor.Commands.AlphaChannelToolTip": {
+    "TextureGraph.Editor.Commands.AlphaChannelToolTip": {
       "source": "Shows only the alpha channel of the preview."
     },
-    "TextureGraphEditor.Commands.AutoUpdate": {
+    "TextureGraph.Editor.Commands.AutoUpdate": {
       "source": "Auto Update"
     },
-    "TextureGraphEditor.Commands.AutoUpdateToolTip": {
+    "TextureGraph.Editor.Commands.AutoUpdateToolTip": {
       "source": "Computes the previews again after every change of the graph."
     },
-    "TextureGraphEditor.Commands.BlueChannel": {
+    "TextureGraph.Editor.Commands.BlueChannel": {
       "source": "Blue"
     },
-    "TextureGraphEditor.Commands.BlueChannelToolTip": {
+    "TextureGraph.Editor.Commands.BlueChannelToolTip": {
       "source": "Shows only the blue channel of the preview."
     },
-    "TextureGraphEditor.Commands.Category": {
+    "TextureGraph.Editor.Commands.Category": {
       "source": "Texture Graph Editor"
     },
-    "TextureGraphEditor.Commands.ColorChannel": {
+    "TextureGraph.Editor.Commands.ColorChannel": {
       "source": "Color"
     },
-    "TextureGraphEditor.Commands.ColorChannelToolTip": {
+    "TextureGraph.Editor.Commands.ColorChannelToolTip": {
       "source": "Shows the color of the preview."
     },
-    "TextureGraphEditor.Commands.CurveWires": {
+    "TextureGraph.Editor.Commands.CurveWires": {
       "source": "Curve"
     },
-    "TextureGraphEditor.Commands.CurveWiresToolTip": {
+    "TextureGraph.Editor.Commands.CurveWiresToolTip": {
       "source": "Draws wires as curves."
     },
-    "TextureGraphEditor.Commands.Export": {
+    "TextureGraph.Editor.Commands.Export": {
       "source": "Export Textures"
     },
-    "TextureGraphEditor.Commands.ExportToolTip": {
+    "TextureGraph.Editor.Commands.ExportToolTip": {
       "source": "Chooses the outputs to create or update as texture assets."
     },
-    "TextureGraphEditor.Commands.GreenChannel": {
+    "TextureGraph.Editor.Commands.GreenChannel": {
       "source": "Green"
     },
-    "TextureGraphEditor.Commands.GreenChannelToolTip": {
+    "TextureGraph.Editor.Commands.GreenChannelToolTip": {
       "source": "Shows only the green channel of the preview."
     },
-    "TextureGraphEditor.Commands.Home": {
+    "TextureGraph.Editor.Commands.Home": {
       "source": "Home"
     },
-    "TextureGraphEditor.Commands.HomeToolTip": {
+    "TextureGraph.Editor.Commands.HomeToolTip": {
       "source": "Goes to the output node on the canvas."
     },
-    "TextureGraphEditor.Commands.LineWires": {
+    "TextureGraph.Editor.Commands.LineWires": {
       "source": "Line"
     },
-    "TextureGraphEditor.Commands.LineWiresToolTip": {
+    "TextureGraph.Editor.Commands.LineWiresToolTip": {
       "source": "Draws wires as straight lines with rounded corners."
     },
-    "TextureGraphEditor.Commands.RedChannel": {
+    "TextureGraph.Editor.Commands.RedChannel": {
       "source": "Red"
     },
-    "TextureGraphEditor.Commands.RedChannelToolTip": {
+    "TextureGraph.Editor.Commands.RedChannelToolTip": {
       "source": "Shows only the red channel of the preview."
     },
-    "TextureGraphEditor.Commands.TilePreview": {
+    "TextureGraph.Editor.Commands.TilePreview": {
       "source": "Tile Preview"
     },
-    "TextureGraphEditor.Commands.TilePreviewToolTip": {
+    "TextureGraph.Editor.Commands.TilePreviewToolTip": {
       "source": "Repeats the preview two times in each direction to show its seams."
     },
-    "TextureGraphEditor.Commands.Update": {
+    "TextureGraph.Editor.Commands.Update": {
       "source": "Update"
     },
-    "TextureGraphEditor.Commands.UpdateToolTip": {
+    "TextureGraph.Editor.Commands.UpdateToolTip": {
       "source": "Computes the previews again now."
     },
-    "TextureGraphEditor.CreateFailed": {
+    "TextureGraph.Editor.CreateFailed": {
       "source": "{Name} could not be created"
     },
-    "TextureGraphEditor.ExportDialog.Export": {
+    "TextureGraph.Editor.ExportDialog.Export": {
       "source": "Export"
     },
-    "TextureGraphEditor.ExportDialog.Row": {
+    "TextureGraph.Editor.ExportDialog.Row": {
       "source": "{Name} ({Width} x {Height}, {Kind})"
     },
-    "TextureGraphEditor.ExportDialog.Text": {
+    "TextureGraph.Editor.ExportDialog.Text": {
       "source": "Choose the outputs to export. The textures are placed next to the graph."
     },
-    "TextureGraphEditor.ExportDialog.Title": {
+    "TextureGraph.Editor.ExportDialog.Title": {
       "source": "Export Textures"
     },
-    "TextureGraphEditor.ExportFailed": {
+    "TextureGraph.Editor.ExportFailed": {
       "source": "Textures could not be exported"
     },
-    "TextureGraphEditor.ExportWaits": {
+    "TextureGraph.Editor.ExportWaits": {
       "source": "Preparing the materials of the graph"
     },
-    "TextureGraphEditor.ExportWaitsDetail": {
+    "TextureGraph.Editor.ExportWaitsDetail": {
       "source": "The textures are exported when they are ready."
     },
-    "TextureGraphEditor.Exported": {
+    "TextureGraph.Editor.Exported": {
       "source": "Textures were exported"
     },
-    "TextureGraphEditor.ExportedCounts": {
+    "TextureGraph.Editor.ExportedCounts": {
       "source": "{Created} created, {Updated} updated"
     },
-    "TextureGraphEditor.HistogramRange": {
+    "TextureGraph.Editor.HistogramRange": {
       "source": "Min {Min}   Max {Max}   Average {Average}"
     },
-    "TextureGraphEditor.Kind.Color": {
+    "TextureGraph.Editor.Kind.Color": {
       "source": "Color"
     },
-    "TextureGraphEditor.Kind.Grayscale": {
+    "TextureGraph.Editor.Kind.Grayscale": {
       "source": "Grayscale"
     },
-    "TextureGraphEditor.Kind.Hdr": {
+    "TextureGraph.Editor.Kind.Hdr": {
       "source": "HDR"
     },
-    "TextureGraphEditor.Kind.Mask": {
+    "TextureGraph.Editor.Kind.Mask": {
       "source": "Mask"
     },
-    "TextureGraphEditor.Kind.NormalMap": {
+    "TextureGraph.Editor.Kind.NormalMap": {
       "source": "Normal Map"
     },
-    "TextureGraphEditor.Name": {
+    "TextureGraph.Editor.Name": {
       "source": "Texture Graph Editor"
     },
-    "TextureGraphEditor.NameTaken": {
+    "TextureGraph.Editor.NameTaken": {
       "source": "An asset that this graph cannot replace already uses the name of an output."
     },
-    "TextureGraphEditor.NoOutput": {
+    "TextureGraph.Editor.NoOutput": {
       "source": "The graph has no Output node."
     },
-    "TextureGraphEditor.RefreshCalls": {
+    "TextureGraph.Editor.RefreshCalls": {
       "source": "Refresh Texture Graph Nodes"
     },
-    "TextureGraphEditor.Surface.Cube": {
+    "TextureGraph.Editor.Surface.Cube": {
       "source": "Cube"
     },
-    "TextureGraphEditor.Surface.Cylinder": {
+    "TextureGraph.Editor.Surface.Cylinder": {
       "source": "Cylinder"
     },
-    "TextureGraphEditor.Surface.Plane": {
+    "TextureGraph.Editor.Surface.Plane": {
       "source": "Plane"
     },
-    "TextureGraphEditor.Surface.Sphere": {
+    "TextureGraph.Editor.Surface.Sphere": {
       "source": "Sphere"
     },
-    "TextureGraphEditor.Tab.Graph": {
+    "TextureGraph.Editor.Tab.Graph": {
       "source": "Graph"
     },
-    "TextureGraphEditor.Tab.Histogram": {
+    "TextureGraph.Editor.Tab.Histogram": {
       "source": "Histogram"
     },
-    "TextureGraphEditor.Tab.Palette": {
+    "TextureGraph.Editor.Tab.Palette": {
       "source": "Palette"
     },
-    "TextureGraphEditor.Tab.Preview": {
+    "TextureGraph.Editor.Tab.Preview": {
       "source": "Preview"
     },
-    "TextureGraphEditor.Tab.Surface": {
+    "TextureGraph.Editor.Tab.Surface": {
       "source": "3D Preview"
     },
-    "TextureGraphEditor.ToolBar.Channels": {
+    "TextureGraph.Editor.ToolBar.Channels": {
       "source": "Channels"
     },
-    "TextureGraphEditor.ToolBar.ChannelsToolTip": {
+    "TextureGraph.Editor.ToolBar.ChannelsToolTip": {
       "source": "Choose the channel that the preview shows"
     },
-    "TextureGraphEditor.ToolBar.Wires": {
+    "TextureGraph.Editor.ToolBar.Wires": {
       "source": "Wires"
     },
-    "TextureGraphEditor.ToolBar.WiresToolTip": {
+    "TextureGraph.Editor.ToolBar.WiresToolTip": {
       "source": "Choose how wires are drawn"
     }
   }

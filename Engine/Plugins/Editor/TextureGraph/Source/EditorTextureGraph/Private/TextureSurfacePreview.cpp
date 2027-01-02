@@ -29,10 +29,10 @@ constexpr uint32 SurfaceDragTexels = 320;
 constexpr uint32 SurfaceSamples = 2;
 constexpr float SurfaceRowGap = 6.0f;
 
-constexpr TextLiteral SphereText = Loc("TextureGraphEditor.Surface.Sphere", "Sphere");
-constexpr TextLiteral CubeText = Loc("TextureGraphEditor.Surface.Cube", "Cube");
-constexpr TextLiteral CylinderText = Loc("TextureGraphEditor.Surface.Cylinder", "Cylinder");
-constexpr TextLiteral PlaneText = Loc("TextureGraphEditor.Surface.Plane", "Plane");
+constexpr TextLiteral SphereText = Loc("TextureGraph.Editor.Surface.Sphere", "Sphere");
+constexpr TextLiteral CubeText = Loc("TextureGraph.Editor.Surface.Cube", "Cube");
+constexpr TextLiteral CylinderText = Loc("TextureGraph.Editor.Surface.Cylinder", "Cylinder");
+constexpr TextLiteral PlaneText = Loc("TextureGraph.Editor.Surface.Plane", "Plane");
 
 } // namespace
 

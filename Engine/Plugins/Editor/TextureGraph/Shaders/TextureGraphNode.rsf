@@ -7,22 +7,22 @@
 //
 // 모든 계산은 CPU 계산(TextureGraphTools/Private/Nodes)과 같은 식이다. 한쪽을 고치면 다른 쪽도 고친다.
 // Sandbox의 self test가 모든 노드를 두 쪽으로 계산해 비교한다.
-#include "/Engine/Private/TextureGraph/TextureGraphInputs.rsh"
+#include "/Plugin/TextureGraph/TextureGraphInputs.rsh"
 
 #if TEXTURE_GRAPH_FAMILY == 0
-#include "/Engine/Private/TextureGraph/TextureGraphColor.rsh"
+#include "/Plugin/TextureGraph/TextureGraphColor.rsh"
 #define SHADE_NODE ShadeColor
 #elif TEXTURE_GRAPH_FAMILY == 1
-#include "/Engine/Private/TextureGraph/TextureGraphGenerate.rsh"
+#include "/Plugin/TextureGraph/TextureGraphGenerate.rsh"
 #define SHADE_NODE ShadeGenerate
 #elif TEXTURE_GRAPH_FAMILY == 2
-#include "/Engine/Private/TextureGraph/TextureGraphPattern.rsh"
+#include "/Plugin/TextureGraph/TextureGraphPattern.rsh"
 #define SHADE_NODE ShadePattern
 #elif TEXTURE_GRAPH_FAMILY == 3
-#include "/Engine/Private/TextureGraph/TextureGraphFilter.rsh"
+#include "/Plugin/TextureGraph/TextureGraphFilter.rsh"
 #define SHADE_NODE ShadeFilter
 #else
-#include "/Engine/Private/TextureGraph/TextureGraphSteps.rsh"
+#include "/Plugin/TextureGraph/TextureGraphSteps.rsh"
 #define SHADE_NODE ShadeStep
 #endif
 

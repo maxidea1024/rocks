@@ -45,17 +45,17 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr TextLiteral KindText = Loc("AssetKind.TextureGraph", "Texture Graph");
-constexpr TextLiteral EditorText = Loc("TextureGraphEditor.Name", "Texture Graph Editor");
+constexpr TextLiteral KindText = Loc("TextureGraph.AssetKind", "Texture Graph");
+constexpr TextLiteral EditorText = Loc("TextureGraph.Editor.Name", "Texture Graph Editor");
 constexpr TextLiteral CreateFailedText =
-    Loc("TextureGraphEditor.CreateFailed", "{Name} could not be created");
-constexpr TextLiteral WiresText = Loc("TextureGraphEditor.ToolBar.Wires", "Wires");
+    Loc("TextureGraph.Editor.CreateFailed", "{Name} could not be created");
+constexpr TextLiteral WiresText = Loc("TextureGraph.Editor.ToolBar.Wires", "Wires");
 constexpr TextLiteral WiresToolTipText =
-    Loc("TextureGraphEditor.ToolBar.WiresToolTip", "Choose how wires are drawn");
+    Loc("TextureGraph.Editor.ToolBar.WiresToolTip", "Choose how wires are drawn");
 
-constexpr TextLiteral ChannelsText = Loc("TextureGraphEditor.ToolBar.Channels", "Channels");
+constexpr TextLiteral ChannelsText = Loc("TextureGraph.Editor.ToolBar.Channels", "Channels");
 constexpr TextLiteral ChannelsToolTipText =
-    Loc("TextureGraphEditor.ToolBar.ChannelsToolTip", "Choose the channel that the preview shows");
+    Loc("TextureGraph.Editor.ToolBar.ChannelsToolTip", "Choose the channel that the preview shows");
 
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/TextureGraph");
 constexpr ui::VectorImageKey ExportIcon =
@@ -74,7 +74,7 @@ constexpr uint32 LayoutVersion = 2;
 constexpr uint32 MaxPreviewWorkers = 7;
 
 constexpr TextLiteral CommandCategoryText =
-    Loc("TextureGraphEditor.Commands.Category", "Texture Graph Editor");
+    Loc("TextureGraph.Editor.Commands.Category", "Texture Graph Editor");
 
 struct CommandRow {
     Guid id;
@@ -83,42 +83,42 @@ struct CommandRow {
 };
 
 constexpr CommandRow CommandRows[] = {
-    {TextureGraphEditorExportCommand, Loc("TextureGraphEditor.Commands.Export", "Export Textures"),
-     Loc("TextureGraphEditor.Commands.ExportToolTip",
+    {TextureGraphEditorExportCommand, Loc("TextureGraph.Editor.Commands.Export", "Export Textures"),
+     Loc("TextureGraph.Editor.Commands.ExportToolTip",
          "Chooses the outputs to create or update as texture assets.")},
     {TextureGraphEditorTilePreviewCommand,
-     Loc("TextureGraphEditor.Commands.TilePreview", "Tile Preview"),
-     Loc("TextureGraphEditor.Commands.TilePreviewToolTip",
+     Loc("TextureGraph.Editor.Commands.TilePreview", "Tile Preview"),
+     Loc("TextureGraph.Editor.Commands.TilePreviewToolTip",
          "Repeats the preview two times in each direction to show its seams.")},
     {TextureGraphEditorAutoUpdateCommand,
-     Loc("TextureGraphEditor.Commands.AutoUpdate", "Auto Update"),
-     Loc("TextureGraphEditor.Commands.AutoUpdateToolTip",
+     Loc("TextureGraph.Editor.Commands.AutoUpdate", "Auto Update"),
+     Loc("TextureGraph.Editor.Commands.AutoUpdateToolTip",
          "Computes the previews again after every change of the graph.")},
-    {TextureGraphEditorUpdateCommand, Loc("TextureGraphEditor.Commands.Update", "Update"),
-     Loc("TextureGraphEditor.Commands.UpdateToolTip", "Computes the previews again now.")},
+    {TextureGraphEditorUpdateCommand, Loc("TextureGraph.Editor.Commands.Update", "Update"),
+     Loc("TextureGraph.Editor.Commands.UpdateToolTip", "Computes the previews again now.")},
     {TextureGraphEditorColorChannelCommand,
-     Loc("TextureGraphEditor.Commands.ColorChannel", "Color"),
-     Loc("TextureGraphEditor.Commands.ColorChannelToolTip", "Shows the color of the preview.")},
-    {TextureGraphEditorRedChannelCommand, Loc("TextureGraphEditor.Commands.RedChannel", "Red"),
-     Loc("TextureGraphEditor.Commands.RedChannelToolTip",
+     Loc("TextureGraph.Editor.Commands.ColorChannel", "Color"),
+     Loc("TextureGraph.Editor.Commands.ColorChannelToolTip", "Shows the color of the preview.")},
+    {TextureGraphEditorRedChannelCommand, Loc("TextureGraph.Editor.Commands.RedChannel", "Red"),
+     Loc("TextureGraph.Editor.Commands.RedChannelToolTip",
          "Shows only the red channel of the preview.")},
     {TextureGraphEditorGreenChannelCommand,
-     Loc("TextureGraphEditor.Commands.GreenChannel", "Green"),
-     Loc("TextureGraphEditor.Commands.GreenChannelToolTip",
+     Loc("TextureGraph.Editor.Commands.GreenChannel", "Green"),
+     Loc("TextureGraph.Editor.Commands.GreenChannelToolTip",
          "Shows only the green channel of the preview.")},
-    {TextureGraphEditorBlueChannelCommand, Loc("TextureGraphEditor.Commands.BlueChannel", "Blue"),
-     Loc("TextureGraphEditor.Commands.BlueChannelToolTip",
+    {TextureGraphEditorBlueChannelCommand, Loc("TextureGraph.Editor.Commands.BlueChannel", "Blue"),
+     Loc("TextureGraph.Editor.Commands.BlueChannelToolTip",
          "Shows only the blue channel of the preview.")},
     {TextureGraphEditorAlphaChannelCommand,
-     Loc("TextureGraphEditor.Commands.AlphaChannel", "Alpha"),
-     Loc("TextureGraphEditor.Commands.AlphaChannelToolTip",
+     Loc("TextureGraph.Editor.Commands.AlphaChannel", "Alpha"),
+     Loc("TextureGraph.Editor.Commands.AlphaChannelToolTip",
          "Shows only the alpha channel of the preview.")},
-    {TextureGraphEditorHomeCommand, Loc("TextureGraphEditor.Commands.Home", "Home"),
-     Loc("TextureGraphEditor.Commands.HomeToolTip", "Goes to the output node on the canvas.")},
-    {TextureGraphEditorCurveWiresCommand, Loc("TextureGraphEditor.Commands.CurveWires", "Curve"),
-     Loc("TextureGraphEditor.Commands.CurveWiresToolTip", "Draws wires as curves.")},
-    {TextureGraphEditorLineWiresCommand, Loc("TextureGraphEditor.Commands.LineWires", "Line"),
-     Loc("TextureGraphEditor.Commands.LineWiresToolTip",
+    {TextureGraphEditorHomeCommand, Loc("TextureGraph.Editor.Commands.Home", "Home"),
+     Loc("TextureGraph.Editor.Commands.HomeToolTip", "Goes to the output node on the canvas.")},
+    {TextureGraphEditorCurveWiresCommand, Loc("TextureGraph.Editor.Commands.CurveWires", "Curve"),
+     Loc("TextureGraph.Editor.Commands.CurveWiresToolTip", "Draws wires as curves.")},
+    {TextureGraphEditorLineWiresCommand, Loc("TextureGraph.Editor.Commands.LineWires", "Line"),
+     Loc("TextureGraph.Editor.Commands.LineWiresToolTip",
          "Draws wires as straight lines with rounded corners.")}};
 
 MenuEntryDesc CommandEntry(StringView name, Guid command, ui::VectorImageKey icon,

@@ -574,7 +574,6 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
         CHECK(rows[at].toolName != "VolumeTexture");
         CHECK(rows[at].toolName != "TextureCube");
         CHECK(rows[at].toolName != "TextureCubeArray");
-        CHECK(rows[at].toolName != "TextureGraph");
         CHECK(rows[at].toolName != "Font");
         CHECK(rows[at].toolName != "FontFace");
         CHECK(rows[at].toolName != "InputAction");

@@ -21,7 +21,7 @@ public sealed class CommandletTarget : TargetRules
     // cook processors — Docs/Design/Foliage section 1.4), PlantGraph (asset commands read the plant graphs of a project —
     // Docs/Design/Foliage chapter 15), and ScreenCanvas (levels with a Sparks component that draws on the screen — Docs/Design/ScreenCanvas.ko.md
     // chapter 12).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true), new("ScreenCanvas", true)];
+    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true), new("Foliage", true), new("PlantGraph", true), new("ScreenCanvas", true), new("TextureGraph", true)];
 
     public override bool CheckPublicHeaders => true;
 

@@ -40,8 +40,7 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // CurveAssetTools: the hook that sizes material billboards from curves that are not loaded (Docs/Design/EngineRuntime section 48.4).
     // Hlod: the HLOD layer asset (Docs/Design/Hlod section 2.1).
     // UiWebBrowser: the web browser widget of widget assets (Docs/Design/UiToolkit/54-WebBrowser.ko.md).
-    // TextureGraph: the texture graph asset (Docs/Design/TextureGraph.ko.md chapter 3).
     protected override string[] PrivateDependencies =>
         ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAssetTools", "CurveAtlasTools", "FontTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWebBrowser", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "Font", "Hlod", "ControlRigTools", "AnimationBudget", "ControlRigAnimation", "MotionWarping", "MotionWarpingWorld", "TextureGraph"];
+            "InputActions", "UiScreens", "UiWebBrowser", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "Font", "Hlod", "ControlRigTools", "AnimationBudget", "ControlRigAnimation", "MotionWarping", "MotionWarpingWorld"];
 }

@@ -4,10 +4,8 @@ using Rocks.Build.Rules;
 // Texture graph tools (Docs/Design/TextureGraph.ko.md chapters 4 to 6): the node graph domain "Texture" (schema, pin type table and node type
 // table), its NodeTypeRegistry registration, the evaluator that computes the image of a node on the CPU and the conversion of an output
 // image into the source of a Texture2D. Developer module: the texture graph editor and tool programs link it, runtime targets do not.
-public sealed class TextureGraphTools : EngineModuleRules
+public sealed class TextureGraphTools : PluginModuleRules
 {
-    protected override string Group => "Developer";
-
     protected override string ModuleName => "TextureGraphTools";
 
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).

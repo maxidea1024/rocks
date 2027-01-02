@@ -53,28 +53,28 @@ constexpr float LeftColumnShare = 0.25f;
 // 왼쪽 기둥에서 Preview가 차지하는 높이 비율이다.
 constexpr float PreviewShare = 0.5f;
 
-constexpr TextLiteral PreviewTabText = Loc("TextureGraphEditor.Tab.Preview", "Preview");
-constexpr TextLiteral SurfaceTabText = Loc("TextureGraphEditor.Tab.Surface", "3D Preview");
-constexpr TextLiteral HistogramTabText = Loc("TextureGraphEditor.Tab.Histogram", "Histogram");
-constexpr TextLiteral PaletteTabText = Loc("TextureGraphEditor.Tab.Palette", "Palette");
-constexpr TextLiteral GraphTabText = Loc("TextureGraphEditor.Tab.Graph", "Graph");
-constexpr TextLiteral ExportedText = Loc("TextureGraphEditor.Exported", "Textures were exported");
+constexpr TextLiteral PreviewTabText = Loc("TextureGraph.Editor.Tab.Preview", "Preview");
+constexpr TextLiteral SurfaceTabText = Loc("TextureGraph.Editor.Tab.Surface", "3D Preview");
+constexpr TextLiteral HistogramTabText = Loc("TextureGraph.Editor.Tab.Histogram", "Histogram");
+constexpr TextLiteral PaletteTabText = Loc("TextureGraph.Editor.Tab.Palette", "Palette");
+constexpr TextLiteral GraphTabText = Loc("TextureGraph.Editor.Tab.Graph", "Graph");
+constexpr TextLiteral ExportedText = Loc("TextureGraph.Editor.Exported", "Textures were exported");
 constexpr TextLiteral ExportedCountsText =
-    Loc("TextureGraphEditor.ExportedCounts", "{Created} created, {Updated} updated");
+    Loc("TextureGraph.Editor.ExportedCounts", "{Created} created, {Updated} updated");
 constexpr TextLiteral ExportFailedText =
-    Loc("TextureGraphEditor.ExportFailed", "Textures could not be exported");
+    Loc("TextureGraph.Editor.ExportFailed", "Textures could not be exported");
 constexpr TextLiteral ExportWaitsText =
-    Loc("TextureGraphEditor.ExportWaits", "Preparing the materials of the graph");
+    Loc("TextureGraph.Editor.ExportWaits", "Preparing the materials of the graph");
 constexpr TextLiteral ExportWaitsDetailText =
-    Loc("TextureGraphEditor.ExportWaitsDetail", "The textures are exported when they are ready.");
+    Loc("TextureGraph.Editor.ExportWaitsDetail", "The textures are exported when they are ready.");
 constexpr TextLiteral NoOutputText =
-    Loc("TextureGraphEditor.NoOutput", "The graph has no Output node.");
+    Loc("TextureGraph.Editor.NoOutput", "The graph has no Output node.");
 constexpr TextLiteral NameTakenText =
-    Loc("TextureGraphEditor.NameTaken",
+    Loc("TextureGraph.Editor.NameTaken",
         "An asset that this graph cannot replace already uses the name of an output.");
 
 constexpr TextLiteral RefreshCallsTitle =
-    Loc("TextureGraphEditor.RefreshCalls", "Refresh Texture Graph Nodes");
+    Loc("TextureGraph.Editor.RefreshCalls", "Refresh Texture Graph Nodes");
 
 ui::Platform TextureGraphClipboard() noexcept {
     return {.readClipboardText = &platform::ReadClipboardText,

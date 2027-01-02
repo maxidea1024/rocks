@@ -299,6 +299,9 @@ struct EditorWindowSelfTestRow {
     // 종류에 더한 만드는 방법의 기본 이름이다(비면 종류 자신의 방법 — 33.12절 11). 타입이 같은
     // 머티리얼 함수와 레이어를 가른다.
     StringView creation{};
+    // 편집기가 플러그인의 것이면 그 모듈이다(Docs/Design/TextureGraph.ko.md 10.6절). 프로젝트가
+    // 플러그인을 꺼 모듈 표에 없으면 건너뛴다. 표에 있으면 반드시 돈다.
+    StringView pluginModule{};
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
 // 방금 연 창의 콘텐츠를 기다리는 상한(초)이다(실패 판정만 — 로드가 끝난 신호로 끝난다).
@@ -330,7 +333,10 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      "TextureGraphWindow.ppm",
      {},
      {},
-     false},
+     false,
+     true,
+     {},
+     "EditorTextureGraph"},
     {"NewAsset.SoundGraphPatch",
      "SoundGraphPatch",
      "/Game/SelfTest/SGP_SelfTest",
@@ -3021,9 +3027,18 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
                         AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                         const ShellExtensions& extensions, ShellExitPrompts& exits,
                         ShellSaveContent* saveContent, const ShellSceneRendering& scenes,
-                        ShellSelfTestPlan& plan, const auto& expect) noexcept {
+                        const ModuleLoader& modules, ShellSelfTestPlan& plan,
+                        const auto& expect) noexcept {
     for (const EditorWindowSelfTestRow& row : EditorWindowSelfTestRows) {
         if (!plan.Begin(row.check)) {
+            continue;
+        }
+
+        if (!row.pluginModule.IsEmpty() && !modules.State(row.pluginModule)) {
+            Log::Info(LogEditorFramework,
+                      "Self test {Check} is skipped: this project does not have the plugin module "
+                      "{Module}",
+                      row.check, row.pluginModule);
             continue;
         }
 
@@ -5004,7 +5019,7 @@ int32 RunShellSelfTest(
         }
 
         CheckEditorWindows(allocator, windows, assets, kinds, assetEditors, extensions, exits,
-                           saveContent, scenes, plan, expect);
+                           saveContent, scenes, modules, plan, expect);
         if (plan.Begin("SampleAssets")) {
             CheckSampleAssetPanels(allocator, windows, primary, panels, extensions, expect);
         }

@@ -57,8 +57,7 @@ constexpr TextLiteral BitmapOnlyText =
         "This font has only bitmap glyphs, so it cannot be drawn from distance fields.");
 
 constexpr ui::VectorImageKey BrowseIcon = ui::VectorImageKey::FromPath("Common/FolderOpen");
-constexpr ui::VectorImageKey ExportIcon =
-    ui::VectorImageKey::FromPath("TextureGraphEditor/ExportTextures");
+constexpr ui::VectorImageKey ExportIcon = ui::VectorImageKey::FromPath("FontEditor/ExportFont");
 
 // 거리장을 만들 수 있는 face가 하나라도 있는지다.
 bool HasScalableFace(const EditedFontFile& file) noexcept {

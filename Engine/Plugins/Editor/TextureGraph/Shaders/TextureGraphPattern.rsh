@@ -1,7 +1,7 @@
 // 칸마다 다른 값을 쓰는 생성 노드다(Docs/Design/TextureGraph.ko.md 5.2절).
 #pragma once
 
-#include "/Engine/Private/TextureGraph/TextureGraphInputs.rsh"
+#include "/Plugin/TextureGraph/TextureGraphInputs.rsh"
 
 // 계산 번호다. C++ TextureShaderKernel의 Pattern 묶음과 같은 순서다.
 #define PATTERN_TILES 0u

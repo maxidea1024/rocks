@@ -1,7 +1,7 @@
 // 이웃 화소를 읽거나 읽는 자리를 옮기는 필터 노드다(Docs/Design/TextureGraph.ko.md 5.5절).
 #pragma once
 
-#include "/Engine/Private/TextureGraph/TextureGraphInputs.rsh"
+#include "/Plugin/TextureGraph/TextureGraphInputs.rsh"
 
 // 계산 번호다. C++ TextureShaderKernel의 Filter 묶음과 같은 순서다.
 #define FILTER_WARP 0u

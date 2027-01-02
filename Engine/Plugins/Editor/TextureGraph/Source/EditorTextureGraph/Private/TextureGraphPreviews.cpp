@@ -52,7 +52,7 @@ constexpr uint64 NodePreviewBudgetNanoseconds = 8'000'000;
 constexpr float PreviewCaptionGap = 6.0f;
 
 constexpr TextLiteral HistogramRangeText =
-    Loc("TextureGraphEditor.HistogramRange", "Min {Min}   Max {Max}   Average {Average}");
+    Loc("TextureGraph.Editor.HistogramRange", "Min {Min}   Max {Max}   Average {Average}");
 
 const nodegraph::GraphNode* FindDocumentNode(const nodegraph::GraphReadView& view, Guid node,
                                              Guid& graph) noexcept {

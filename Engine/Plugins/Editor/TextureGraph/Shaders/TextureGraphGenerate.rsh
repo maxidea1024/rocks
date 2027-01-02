@@ -1,7 +1,7 @@
 // 그림을 만드는 노드다(Docs/Design/TextureGraph.ko.md 5.2절).
 #pragma once
 
-#include "/Engine/Private/TextureGraph/TextureGraphInputs.rsh"
+#include "/Plugin/TextureGraph/TextureGraphInputs.rsh"
 
 // 계산 번호다. C++ TextureShaderKernel의 Generate 묶음과 같은 순서다.
 #define GENERATE_NOISE 0u

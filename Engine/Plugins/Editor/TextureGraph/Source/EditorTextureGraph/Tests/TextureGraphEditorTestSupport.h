@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
-#include "../../GraphView/Tests/GraphViewTestCommands.h"
-#include "../../GraphView/Tests/GraphViewTestShaper.h"
+#include "EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "GraphView/Tests/GraphViewTestCommands.h"
+#include "GraphView/Tests/GraphViewTestShaper.h"
 #include "../Private/TextureGraphEditorRegistration.h"
 #include "../Private/TextureGraphEditorWindow.h"
 #include "../Private/TextureGraphPreviews.h"

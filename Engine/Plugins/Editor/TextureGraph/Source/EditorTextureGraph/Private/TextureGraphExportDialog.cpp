@@ -30,18 +30,18 @@ constexpr int32 ExportButton = 0;
 constexpr float ExportRowGap = 6.0f;
 
 constexpr TextLiteral ExportDialogTitle =
-    Loc("TextureGraphEditor.ExportDialog.Title", "Export Textures");
+    Loc("TextureGraph.Editor.ExportDialog.Title", "Export Textures");
 constexpr TextLiteral ExportDialogText =
-    Loc("TextureGraphEditor.ExportDialog.Text",
+    Loc("TextureGraph.Editor.ExportDialog.Text",
         "Choose the outputs to export. The textures are placed next to the graph.");
-constexpr TextLiteral ExportDialogExport = Loc("TextureGraphEditor.ExportDialog.Export", "Export");
+constexpr TextLiteral ExportDialogExport = Loc("TextureGraph.Editor.ExportDialog.Export", "Export");
 constexpr TextLiteral ExportDialogRow =
-    Loc("TextureGraphEditor.ExportDialog.Row", "{Name} ({Width} x {Height}, {Kind})");
-constexpr TextLiteral ColorKindText = Loc("TextureGraphEditor.Kind.Color", "Color");
-constexpr TextLiteral MaskKindText = Loc("TextureGraphEditor.Kind.Mask", "Mask");
-constexpr TextLiteral NormalKindText = Loc("TextureGraphEditor.Kind.NormalMap", "Normal Map");
-constexpr TextLiteral GrayscaleKindText = Loc("TextureGraphEditor.Kind.Grayscale", "Grayscale");
-constexpr TextLiteral HdrKindText = Loc("TextureGraphEditor.Kind.Hdr", "HDR");
+    Loc("TextureGraph.Editor.ExportDialog.Row", "{Name} ({Width} x {Height}, {Kind})");
+constexpr TextLiteral ColorKindText = Loc("TextureGraph.Editor.Kind.Color", "Color");
+constexpr TextLiteral MaskKindText = Loc("TextureGraph.Editor.Kind.Mask", "Mask");
+constexpr TextLiteral NormalKindText = Loc("TextureGraph.Editor.Kind.NormalMap", "Normal Map");
+constexpr TextLiteral GrayscaleKindText = Loc("TextureGraph.Editor.Kind.Grayscale", "Grayscale");
+constexpr TextLiteral HdrKindText = Loc("TextureGraph.Editor.Kind.Hdr", "HDR");
 
 TextLiteral KindTextOf(TextureOutputKind kind) noexcept {
     switch (kind) {
