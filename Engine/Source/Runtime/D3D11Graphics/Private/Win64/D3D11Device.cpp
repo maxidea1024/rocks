@@ -195,9 +195,9 @@ Result<void> D3D11Device::Initialize(const DeviceDesc& desc) noexcept {
         ConfigureValidationQueues();
     }
 
-    const HRESULT deferred = device_->CreateDeferredContext(0, deferred_.Out());
+    const HRESULT deferred = device_->CreateDeferredContext1(0, deferred_.Out());
     if (FAILED(deferred)) {
-        return Fail("CreateDeferredContext", deferred);
+        return Fail("CreateDeferredContext1", deferred);
     }
 
     // marker는 기록 context(deferred)에서 얻는다. 없으면 debugMarkers를 거짓으로 공개한다.

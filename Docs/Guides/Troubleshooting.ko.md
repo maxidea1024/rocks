@@ -1590,6 +1590,14 @@
 - **알려진 실패:** "the clusters take the rasters that the settings choose" 다섯 줄은 엔진의 결함이다. 작은 cluster도 모두 하드웨어로 간다. 그림은 맞다. 고침은 커밋 9dd913dcc9이고 다음 렌더 묶음에서 들어간다([12.5절](../Design/VirtualShadows/12-SoftwareRaster.ko.md)).
 - **찾는 법:** `--self-test-scenes=VIRTUALSHADOW,POLYTE`로 이 검사만 돌린다. 장면만 고르면 이 검사는 돌지 않는다.
 
+### 7.113 D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다
+
+- **증상:** D3D11의 NVIDIA GPU에서만 compute의 결과가 틀린다. D3D12, Vulkan, WARP에서는 맞다. 처음 본 곳은 지형 전역 거리장의 시험이다. 필요 없는 page가 잡히고, 그 수가 몇 번을 돌려도 같았다.
+- **원인:** 드라이버의 결함이다. 한 버퍼를 작은 UAV로 지운 뒤, 같은 자리에서 시작하는 더 큰 UAV로 같은 값을 지우면 둘째 `ClearUnorderedAccessViewUint`가 사라진다. 사이에 셰이더의 쓰기나 다른 값의 지우기가 있으면 사라지지 않는다. `Flush`는 소용이 없다. 렌더 그래프의 풀이 크기가 다른 버퍼를 한 장치 버퍼에 이어 쓰면서 이 순서가 생겼다.
+- **고침:** `D3D11Device::ClearWritableBufferView`가 지우기 앞에 그 view의 `DiscardView`를 부른다. 어차피 모두 덮어쓰는 범위이고, view 밖의 값은 남는다.
+- **확인:** RTX 3070 Ti, 드라이버 32.0.15.6094(2027-01-02)에서 즉시와 지연 context, raw와 R32Uint view가 모두 같았다. 시험은 Sandbox `--self-test --self-test-device=d3d11`의 "a clear through a larger view after a smaller one fills the whole larger view"다. WARP에서는 결함이 없어 하드웨어에서 돌려야 잡힌다.
+- **찾는 법:** 버퍼를 이어 쓰지 않게 했을 때만 맞으면 지우기를 의심한다. 그 지우기를 `UpdateSubresource`로 바꿔 맞아지면 이 결함이다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
