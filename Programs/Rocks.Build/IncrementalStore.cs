@@ -11,8 +11,10 @@ namespace Rocks.Build;
 // 문자열이면 파일 ID를 얻지 못했거나 정체를 믿을 수 없는 것이고, 그 출력은 검사 때 다시 해시한다. RecordedAt은 해시를 잰 때다(UTC ticks — 옛 기록은 0).
 internal sealed record CachedOutput(string Hash, long Size, long ModifiedTicks, string FileId, long RecordedAt = 0);
 
-// PreciseKey와 Includes는 새 include 판정의 값이다(Docs/Design/BuildReuse 10.5절). 옛 기록과 판정을 끈 빌드의 기록에는 없다.
-internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput> Outputs, string? PreciseKey = null, IncludeState? Includes = null);
+// PreciseKey와 Includes는 새 include 판정의 값이다(Docs/Design/BuildReuse 10.5절). ModuleKey는 모듈이 늘어도 다시 쓰는 판정의 key다(11장). 옛 기록과 판정을 끈
+// 빌드의 기록에는 없다.
+internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput> Outputs, string? PreciseKey = null, IncludeState? Includes = null,
+    string? ModuleKey = null);
 
 /// <summary>
 /// 액션 하나의 증분 판정이다. Current면 실행하지 않는다. Avoidable은 헤더 이름 목록 때문에 다시 돌지만 새 include 판정으로는 다시 쓸 수 있을 때의 지난
@@ -20,8 +22,8 @@ internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput>
 /// </summary>
 internal readonly record struct ActionVerdict(bool Current, AvoidableRun? Avoidable = null);
 
-/// <summary>다시 쓸 수 있던 액션의 지난 의존 기록과 include 상태다.</summary>
-internal sealed record AvoidableRun(IReadOnlyList<DependencyEntry> Dependencies, IncludeState Includes);
+/// <summary>다시 쓸 수 있던 액션의 지난 의존 기록과 include 상태다. ObjectHash는 모듈이 늘어도 다시 쓰는 판정이 본 것일 때의 지난 object다.</summary>
+internal sealed record AvoidableRun(IReadOnlyList<DependencyEntry> Dependencies, IncludeState Includes, string? ObjectHash = null);
 
 // native-cache.json의 형식이다. Format이 다르거나 읽지 못하면 전부 miss다(검증하지 않은 출력은 재사용하지 않는다).
 // SavedAt은 저장한 때, BootedAt은 그때 PC를 켠 때다(UTC ticks — 옛 기록은 0). 전원이 끊긴 뒤 막 쓴 출력을 가리는 데 쓴다(4.7절).
@@ -48,6 +50,7 @@ internal sealed class IncrementalStore
     private readonly ConcurrentDictionary<string, CachedAction> actions;
 
     // 이 빌드가 include 상태를 채운 옛 기록의 id다.
+    // 값은 기록 전체를 옮겼는가다. 거짓이면 모듈의 상태만 더했다.
     private readonly ConcurrentDictionary<string, bool> migrations = new(StringComparer.Ordinal);
 
     // 파일에 있는 기록이다. 같으면 다시 쓰지 않는다(저장한 때만 다른 파일을 빌드마다 쓰지 않는다).
@@ -98,7 +101,8 @@ internal sealed class IncrementalStore
         IncludeCheck? check = keys.Precise is null ? null : inputs?.Includes;
         bool listed = cached.Key == keys.Listing;
         bool precise = check is not null && cached.Includes is not null && cached.PreciseKey == keys.Precise;
-        if (!listed && !precise)
+        bool modules = check?.Modules is not null && cached.Includes?.Modules is not null && keys.Modules is not null && cached.ModuleKey == keys.Modules;
+        if (!listed && !precise && !modules)
         {
             return default;
         }
@@ -140,7 +144,8 @@ internal sealed class IncrementalStore
 
             foreach (DependencyEntry dependency in dependencies)
             {
-                if (!DependencyCurrent(dependency, inputs))
+                // 정의 헤더가 달라졌으면 다른 두 key도 다르다. 모듈 판정은 그 내용을 key와 매크로의 값으로 본다.
+                if (!DependencyCurrent(dependency, inputs) && !(modules && !listed && !precise && ModuleCheck.IsDefinitions(action, dependency.Path)))
                 {
                     return default;
                 }
@@ -155,6 +160,9 @@ internal sealed class IncrementalStore
             check.Report.Compare(action.Id);
         }
 
+        bool reusable = modules && !precise && check!.Difference(action, dependencies!, cached.Includes!) is null &&
+            check.ModuleDifference(action, dependencies!, cached.Includes!) is null;
+
         if (check is { Mode: NativeIncludeCheck.Shadow } && listed && difference is not null)
         {
             check.Report.Strict(action.Id, difference);
@@ -162,6 +170,17 @@ internal sealed class IncrementalStore
 
         // 켠 빌드도 새 값이 없는 옛 기록은 이름 목록으로 본다.
         bool current = check is { Mode: NativeIncludeCheck.On } && cached.Includes is not null ? precise && difference is null : listed;
+        if (!current && reusable)
+        {
+            if (check!.Modules!.Mode == NativeModuleReuse.Shadow)
+            {
+                return new(false, new(dependencies!, cached.Includes!, cached.Outputs[action.Outputs[0]].Hash));
+            }
+
+            check.Modules.Report.Reuse(action.Id);
+            current = true;
+        }
+
         if (!current)
         {
             return new(false, precise && difference is null ? new(dependencies!, cached.Includes!) : null);
@@ -169,7 +188,8 @@ internal sealed class IncrementalStore
 
         // 옛 기록의 이전이다: 이름 목록까지 같으므로 지금 상태가 컴파일할 때의 상태다. 도는 중에 입력이 바뀐 빌드의 것은 버린다(ForgetMigrated).
         // 읽지 못해 알 수 없으면 옮기지 않는다. 다음 빌드가 다시 해 본다.
-        IncludeState? taken = check is not null && cached.Includes is null ? check.Capture(action, dependencies!) : null;
+        IncludeState? taken = check is null ? null : cached.Includes is null ? check.Capture(action, dependencies!)
+            : precise && cached.Includes.Modules is null ? check.WithModules(action, dependencies!, cached.Includes) : null;
         bool migrated = taken is not null && taken.Names != IncludeState.Unknown;
         if (refreshed || migrated)
         {
@@ -178,12 +198,16 @@ internal sealed class IncrementalStore
             {
                 Outputs = verified,
                 PreciseKey = migrated ? keys.Precise : cached.PreciseKey,
+                ModuleKey = migrated && taken!.Modules is not null ? keys.Modules : cached.ModuleKey,
                 Includes = migrated ? taken : cached.Includes
             };
             if (migrated)
             {
-                migrations[action.Id] = true;
-                check!.Report.Adopt(action.Id);
+                migrations[action.Id] = cached.Includes is null;
+                if (cached.Includes is null)
+                {
+                    check!.Report.Adopt(action.Id);
+                }
             }
         }
 
@@ -235,7 +259,7 @@ internal sealed class IncrementalStore
         }
 
         migrations.TryRemove(action.Id, out _);
-        actions[action.Id] = new CachedAction(keys.Listing, outputs, includes is null ? null : keys.Precise, includes);
+        actions[action.Id] = new CachedAction(keys.Listing, outputs, includes is null ? null : keys.Precise, includes, includes?.Modules is null ? null : keys.Modules);
     }
 
     public void Forget(string id) => actions.TryRemove(id, out _);
@@ -248,9 +272,10 @@ internal sealed class IncrementalStore
     {
         foreach (string id in migrations.Keys)
         {
-            if (migrations.TryRemove(id, out _) && actions.TryGetValue(id, out CachedAction? record))
+            if (migrations.TryRemove(id, out bool whole) && actions.TryGetValue(id, out CachedAction? record))
             {
-                actions[id] = record with { PreciseKey = null, Includes = null };
+                actions[id] = whole ? record with { PreciseKey = null, Includes = null, ModuleKey = null }
+                    : record with { Includes = record.Includes! with { Modules = null }, ModuleKey = null };
             }
         }
     }
@@ -344,7 +369,7 @@ internal static class AtomicFiles
 
 internal static class Fingerprints
 {
-    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정과 같은 기준). 파일 ID를 얻지 못하면 기억하지 않는다. 메타 stage의 파일은
+    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정의 셋에 바뀐 시각을 더한 것). 정체를 얻지 못하면 기억하지 않는다. 메타 stage의 파일은
     // 다음 빌드에 다시 나오지 않는 경로라 이 프로세스에서만 기억한다.
     public static string FileHash(string path)
     {
@@ -354,9 +379,8 @@ internal static class Fingerprints
         return Stamp(full) is FileStamp stamp ? cache.Get(full, stamp, ComputeFileHash, Stamp) : ComputeFileHash(full);
     }
 
-    // 빌드 입력의 파일 정체(크기·수정 시각·파일 ID)다. 파일 ID를 얻지 못하면 null이다.
-    internal static FileStamp? Stamp(string path) =>
-        FileIdentity.TryGet(path, out FileIdentity identity) && identity.FileId.Length != 0 ? new FileStamp(identity.Size, identity.ModifiedTicks, identity.FileId) : null;
+    // 빌드 입력의 파일 정체(크기·수정 시각·파일 ID·바뀐 시각)다. 하나라도 얻지 못하면 null이다.
+    internal static FileStamp? Stamp(string path) => FileIdentity.TryGetInput(path, out FileStamp stamp) ? stamp : null;
 
     // 파일 시각은 시스템 시계보다 성기게 간다(Windows 약 16ms).
     private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(50);

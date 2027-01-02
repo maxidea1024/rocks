@@ -1,11 +1,11 @@
 #include "../IgnisAllocator.h"
-#include "../LevelBakeDirectory.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
 #include <Ignis/ReadLightmapTexelMarks.h>
 #include <IgnisCore/Lightmap/LightmapTexelMarkSetFile.h>
+#include <LevelAssetsEditor/LevelBakeDirectory.h>
 #include <Platform/File.h>
 
 namespace rocks {
@@ -39,7 +39,7 @@ ReadLightmapTexelMarks(const LightmapTexelMarkSource& source) noexcept {
     using namespace ReadLightmapTexelMarks_cpp;
     using Outcome = Result<ignis::LightmapTexelMarkSet>;
     Allocator& allocator = detail::IgnisAllocator();
-    auto directory = detail::LevelBakeDirectory(source.intermediateDirectory, source.level);
+    auto directory = LevelBakeDirectory(source.intermediateDirectory, source.level);
     if (!directory) {
         return Outcome::Failure(directory.Error());
     }

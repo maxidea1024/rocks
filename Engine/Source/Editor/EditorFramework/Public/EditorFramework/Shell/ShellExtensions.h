@@ -453,6 +453,10 @@ public:
     // name 명령이 장면을 그리는가다(CommandletExtension::needsScene — 없는 이름은 거짓).
     bool CommandletNeedsScene(StringView name) const noexcept;
 
+    // name 명령이 멈추라는 요청을 스스로 묻는가다(CommandletExtension::stopsOnRequest — 없는 이름은
+    // 거짓).
+    bool CommandletStopsOnRequest(StringView name) const noexcept;
+
     usize CommandletCount() const noexcept {
         return commandlets_.Size();
     }

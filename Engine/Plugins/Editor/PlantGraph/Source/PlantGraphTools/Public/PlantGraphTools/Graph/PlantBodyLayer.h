@@ -2,6 +2,7 @@
 
 #include <Core/Result.h>
 #include <PlantGraph/Nodes/PlantMeshBuilderSettings.h>
+#include <PlantGraphTools/Graph/PlantBodyAssets.h>
 #include <PlantGraphTools/Graph/PlantPinType.h>
 
 namespace rocks::plant {
@@ -15,8 +16,9 @@ public:
     // 어느 묶음인지다. IsPlantBodySettingsPin이 참이다.
     virtual PlantPinType Type() const noexcept = 0;
 
-    // settings의 묶음을 덮는다. 오류: 할당 실패.
-    virtual Result<void> ApplyTo(PlantMeshBuilderSettings& settings) const noexcept = 0;
+    // settings의 묶음을 덮고, 묶음이 가리키는 에셋이 있으면 assets도 바꾼다. 오류: 할당 실패.
+    virtual Result<void> ApplyTo(PlantMeshBuilderSettings& settings,
+                                 PlantBodyAssets& assets) const noexcept = 0;
 };
 
 } // namespace rocks::plant

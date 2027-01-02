@@ -143,6 +143,8 @@ struct LevelAuthor {
         }
 
         CHECK(Edit<T>(added.Value(), [&](T& value) noexcept -> Result<void> {
+            // 기본이 Static인 종류(SplineMeshComponent)는 Movable인 root에 붙지 못한다.
+            value.SetMobility(ComponentMobility::Movable);
             if (!root.IsNull()) {
                 if (auto attached = value.AttachTo(root); !attached) {
                     return attached;

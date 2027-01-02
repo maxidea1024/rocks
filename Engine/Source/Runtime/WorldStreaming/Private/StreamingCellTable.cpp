@@ -145,6 +145,7 @@ void StreamingCellTable::RemoveLevel(World& world, uint32 cell) noexcept {
     cells_[cell].level = {};
     cells_[cell].leaving = level;
     cells_[cell].reload = false;
+    cells_[cell].held = false;
     cells_[cell].state = StreamingCellState::Unloaded;
     ++stats_.deactivatedCells;
     ROCKS_TRACE_MARK("Streaming cell {} is removed", infos_[cell].name.View());
@@ -154,11 +155,20 @@ void StreamingCellTable::RemoveLevel(World& world, uint32 cell) noexcept {
     }
 }
 
-void StreamingCellTable::Release(World& world, const StreamingCellSelection& wanted) noexcept {
+void StreamingCellTable::Release(World& world, const StreamingCellSelection& wanted,
+                                 IStreamingCellHold* hold) noexcept {
     for (usize index = 0; index < tracked_.Size();) {
         const uint32 cell = tracked_[index];
         const StreamingCellDemand& demand = wanted.Demands()[cell];
         const StreamingCellState state = cells_[cell].state;
+        cells_[cell].held = hold != nullptr && state == StreamingCellState::Activated &&
+                            demand.target != StreamingCellTarget::Activated &&
+                            !cells_[cell].reload && hold->ShouldHold(world, cell);
+        if (cells_[cell].held) {
+            ++index;
+            continue;
+        }
+
         if (demand.target == StreamingCellTarget::Unloaded) {
             if (state == StreamingCellState::Loading || state == StreamingCellState::Loaded) {
                 DropPrepared(cell);
@@ -481,6 +491,7 @@ void StreamingCellTable::OnLevelChanged(World& world, ObjectHandle level,
         cell.level = {};
         cell.leaving = level;
         cell.reload = false;
+        cell.held = false;
         cell.state = StreamingCellState::Unloaded;
         ++stats_.deactivatedCells;
     }
@@ -494,6 +505,7 @@ StreamingCellCounts StreamingCellTable::Counts() const noexcept {
         counts.loaded += state == StreamingCellState::Loaded ? 1u : 0u;
         counts.activated += state == StreamingCellState::Activated ? 1u : 0u;
         counts.failed += state == StreamingCellState::Failed ? 1u : 0u;
+        counts.held += cells_[cell].held ? 1u : 0u;
     }
 
     return counts;
@@ -521,6 +533,10 @@ ErrorCode StreamingCellTable::Error(uint32 cell) const noexcept {
 
 ObjectHandle StreamingCellTable::Level(uint32 cell) const noexcept {
     return cell < cells_.Size() ? cells_[cell].level : ObjectHandle{};
+}
+
+bool StreamingCellTable::IsHeld(uint32 cell) const noexcept {
+    return cell < cells_.Size() && cells_[cell].held;
 }
 
 } // namespace rocks::detail

@@ -93,16 +93,9 @@ public sealed class NativeBuildEngine
         Phase("action-graph");
         // 묶음 파일을 쓴다(Docs/Design/UnityBuildPch.ko.md 6.3절 — 출력 잠금 아래, 구성이 같으면 다시 쓰지 않는다). compile action의
         // 입력이므로 첫 InputSnapshot 전에 있어야 한다.
-        foreach (UnityBatch batch in plan.UnityBatches)
-        {
-            AtomicFile.WriteIfChanged(batch.File, new System.Text.UTF8Encoding(false).GetBytes(batch.Content));
-        }
-
+        PlannedFile.Write([.. plan.UnityBatches.Select(batch => new PlannedFile(batch.File, batch.Content))]);
         // 정의 헤더와 PCH stub 소스도 action의 입력이다(8.2·8.5절).
-        foreach (PlannedFile file in plan.GeneratedFiles)
-        {
-            AtomicFile.WriteIfChanged(file.Path, new System.Text.UTF8Encoding(false).GetBytes(file.Content));
-        }
+        PlannedFile.Write(plan.GeneratedFiles);
 
         string compilationDatabase = CompilationDatabase.Write(request.OutputDirectory, request.RootDirectory, plan);
         Phase("plan-files");
@@ -149,7 +142,9 @@ public sealed class NativeBuildEngine
         FileHashCache.BuildInputs.Share();
         Phase("input-snapshot");
         // 이름 목록은 컴파일을 시작하기 전의 것이어야 한다(Docs/Design/BuildReuse 10.4절).
-        IncludeCheck? includes = IncludeCheck.Start(request.IncludeCheck, plan, request.Toolchain, request.RootDirectory, request.OutputDirectory);
+        IncludeCheck? includes = IncludeCheck.Start(request.IncludeCheck, plan, request.Toolchain, request.RootDirectory, request.OutputDirectory,
+            // 커버리지 기록에는 정의 헤더의 줄 번호가 들고, 시간을 재는 빌드는 실제로 컴파일해야 한다(Docs/Design/BuildReuse 11.2절).
+            request.Configuration == NativeConfiguration.Coverage || request.Timing || request.MeasureProcesses ? NativeModuleReuse.Off : request.ModuleReuse);
         Phase("include-inventory");
         // 입력 메모는 첫 InputSnapshot이 읽은 값에서 시작한다(같은 파일을 action마다 다시 읽지 않는다 — BuildInputs).
         var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo) { Includes = includes };
@@ -326,6 +321,7 @@ public sealed class NativeBuildEngine
             ToolBuildIds = toolBuildIds,
             ModuleManifestPath = moduleManifest,
             IncludeCheck = includes?.Report,
+            ModuleReuse = includes?.Modules?.Report,
             Phases = phases
         };
 

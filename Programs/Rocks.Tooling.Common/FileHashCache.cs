@@ -6,15 +6,21 @@ using System.Text.Json;
 
 namespace Rocks.Tooling.Common;
 
-/// <summary>파일 정체(크기·수정 시각·파일 ID — 파일 ID를 모르면 빈 문자열)다. <see cref="FileHashCache"/>의 key다.</summary>
-public readonly record struct FileStamp(long Size, long ModifiedTicks, string FileId);
+/// <summary>파일 정체다. <see cref="FileHashCache"/>의 key다.</summary>
+/// <param name="Size">크기(byte)다.</param>
+/// <param name="ModifiedTicks">수정 시각이다.</param>
+/// <param name="FileId">파일 ID다. 모르면 빈 문자열이다.</param>
+/// <param name="ChangedTicks">
+/// 바뀐 시각(Windows의 ChangeTime, 그 밖의 ctime)이다. 수정 시각과 달리 프로그램이 되돌리지 않으므로, 수정 시각을 그대로 두고 내용만 바꾼 파일을 가린다. 모르면 0이다.
+/// </param>
+public readonly record struct FileStamp(long Size, long ModifiedTicks, string FileId, long ChangedTicks = 0);
 
 /// <summary>
 /// 파일 내용 해시를 파일 정체(<see cref="FileStamp"/>)로 기억한다(Docs/Design/ReflectionHeaderParser.ko.md HP7c — no-op 빌드에서 툴체인 실행 파일·입력 헤더·
-/// 소스 스냅샷을 빌드마다 몇 번씩 다시 해시하던 비용). 정체가 같으면 내용도 같다고 본다 — 빌드 출력 판정(IncrementalStore)과 같은 기준이다.
+/// 소스 스냅샷을 빌드마다 몇 번씩 다시 해시하던 비용). 정체가 같으면 내용도 같다고 본다.
 /// <list type="bullet">
-/// <item>인스턴스마다 따로 기억한다: <see cref="BuildInputs"/>(빌드 입력 — 크기·수정 시각·파일 ID), <see cref="SourceSnapshots"/>(빌드 증거의 소스 스냅샷 — 디렉터리
-/// 열거가 주는 크기·수정 시각). 정체 기준이 달라 섞지 않는다.</item>
+/// <item>인스턴스마다 따로 기억한다: <see cref="BuildInputs"/>(빌드 입력 — 크기·수정 시각·파일 ID·바뀐 시각), <see cref="SourceSnapshots"/>(빌드 증거의 소스 스냅샷 — 디렉터리
+/// 열거가 주는 크기·수정 시각), <see cref="HeaderMarks"/>(헤더의 표지). 정체 기준이 달라 섞지 않는다.</item>
 /// <item>해시한 뒤 정체가 바뀌었으면(쓰는 중인 파일) 기억하지 않는다.</item>
 /// <item>방금 쓴 파일도 기억하지 않는다. 파일 시각은 시계의 눈금마다 바뀌므로, 같은 눈금 안에 같은 크기로 다시 쓰면 정체가 그대로다.</item>
 /// <item><see cref="Attach"/>가 정한 파일에 빌드 사이로 남긴다(Docs/Design/UnityBuildPch.ko.md 4.8절). 도는 중의 <see cref="Share"/>와 끝의 <see cref="Save"/>가
@@ -66,6 +72,11 @@ public sealed class FileHashCache
 
     /// <summary>빌드 증거 소스 스냅샷의 해시다.</summary>
     public static FileHashCache SourceSnapshots { get; } = new();
+
+    /// <summary>
+    /// 헤더에 있는 리플렉션 표지의 종류다(<c>ReflectionHeaderScan</c> — Docs/Design/BuildReuse 9.15절). 해시 대신 판정 결과를 담고, 정체에는 판정한 도구도 넣는다.
+    /// </summary>
+    public static FileHashCache HeaderMarks { get; } = new();
 
     /// <summary>이 프로세스만 다시 읽는 파일(실행마다 새 폴더에 쓰는 메타 stage)의 해시다. 저장하지 않는다.</summary>
     public static FileHashCache Temporaries { get; } = new();
@@ -153,9 +164,21 @@ public sealed class FileHashCache
         }
     }
 
+    /// <summary>저장 파일을 붙인 모든 기억을 저장한다. 명령이 끝날 때 부른다.</summary>
+    public static void SaveAll()
+    {
+        BuildInputs.Save();
+        SourceSnapshots.Save();
+        HeaderMarks.Save();
+    }
+
     // 지금부터 누가 고치면 수정 시각이 반드시 달라지는지다. 내용을 읽기 전에 묻는다.
-    private static bool IsSettled(FileStamp stamp) =>
-        DateTime.UtcNow.Ticks - (stamp.ModifiedTicks < FileTimeEpoch ? stamp.ModifiedTicks + FileTimeEpoch : stamp.ModifiedTicks) >= FreshFile.Ticks;
+    // 수정 시각은 되돌릴 수 있으므로 바뀐 시각도 본다.
+    private static bool IsSettled(FileStamp stamp)
+    {
+        long written = Math.Max(stamp.ModifiedTicks, stamp.ChangedTicks);
+        return DateTime.UtcNow.Ticks - (written < FileTimeEpoch ? written + FileTimeEpoch : written) >= FreshFile.Ticks;
+    }
 
     private void Remember(string path, Entry entry)
     {

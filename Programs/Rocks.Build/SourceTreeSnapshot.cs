@@ -53,6 +53,7 @@ public sealed class SourceTreeSnapshot
     private readonly ConcurrentDictionary<string, Lazy<SourceDirectory?>> directories = new(PathComparer);
     private readonly ConcurrentDictionary<string, Lazy<HeaderMarks>> marks = new(PathComparer);
     private readonly ConcurrentDictionary<string, Lazy<bool>> definesFirst = new(PathComparer);
+    private readonly ConcurrentDictionary<string, Lazy<long>> lengths = new(PathComparer);
     private readonly ConcurrentDictionary<(string Directory, string Extension), Lazy<string[]>> filesUnder = new();
     private readonly ConcurrentDictionary<string, Lazy<object>> searches = new(StringComparer.Ordinal);
 
@@ -97,6 +98,25 @@ public sealed class SourceTreeSnapshot
     /// <summary>path(C++ 소스의 절대 경로)가 첫 #include 앞에서 매크로를 정의하는가(<see cref="UnityBuild.DefinesBeforeFirstInclude"/>).</summary>
     internal bool DefinesBeforeFirstInclude(string path) =>
         definesFirst.GetOrAdd(path, static key => new(() => UnityBuild.DefinesBeforeFirstInclude(File.ReadAllText(key)))).Value;
+
+    /// <summary>path(파일의 절대 경로)의 크기다.</summary>
+    /// <exception cref="FileNotFoundException">파일이 없다.</exception>
+    internal long Length(string path) => lengths.GetOrAdd(path, static key => new(() => new FileInfo(key).Length)).Value;
+
+    /// <summary>
+    /// 계획이 소스마다 차례로 묻는 것을 나란히 읽어 둔다: 모든 sources의 크기와, scanned의 첫 #include 앞의 정의. 답은 바뀌지 않는다 — 읽지 못한
+    /// 파일은 물을 때 같은 오류를 낸다.
+    /// </summary>
+    internal void ReadSources(IReadOnlyList<string> sources, IReadOnlyList<string> scanned) => ParallelReads.For(sources.Count + scanned.Count, index =>
+    {
+        try
+        {
+            _ = index < sources.Count ? Length(sources[index]) : DefinesBeforeFirstInclude(scanned[index - sources.Count]) ? 1 : 0;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+    });
 
     /// <summary>
     /// directory(절대 경로)와 그 아래 모든 디렉터리에서 이름이 extension으로 끝나는 파일의 절대 경로다. 범위와 철자는

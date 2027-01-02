@@ -76,6 +76,10 @@ public:
         return extensions_.CommandletNeedsScene(name);
     }
 
+    bool CommandletStopsOnRequest(StringView name) const noexcept override {
+        return extensions_.CommandletStopsOnRequest(name);
+    }
+
     Result<int32> RunCommandlet(const ShellCommandletArgs& args,
                                 CommandletOutput& output) noexcept override;
 

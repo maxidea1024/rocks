@@ -56,15 +56,16 @@ Result<void> ShapeBody(const PlantMeshBuilderSettings& settings, const CancelTok
 }
 
 Result<void> MeshBody(const PlantMeshBuilderSettings& settings, const PlantSkeletonTree& tree,
-                      const PlantBodyWork& work, PlantBody& body) noexcept {
+                      const PlantBodyWork& work, const PlantBodySurface& surface,
+                      PlantBody& body) noexcept {
     PlantDetailValues values(work.allocator);
     Array<bool> removed(work.allocator);
     Array<PlantBranchMaterial> materials(work.allocator);
     StageRunner stages(work.cancel);
     // 줄이면 빠진 점의 굵기가 바뀐다. 머티리얼은 그 전의 굵기로 고른다.
     stages.Run([&]() noexcept {
-        return ChooseTrunkMaterials(settings.materials, body.skeleton, body.baseRadii.View(),
-                                    materials, body.materials);
+        return ChooseTrunkMaterials(settings.materials, surface.sheet, body.skeleton,
+                                    body.baseRadii.View(), materials, body.materials);
     });
     stages.Run(
         [&]() noexcept { return values.Measure(settings.details, body.skeleton, tree, work); });
@@ -73,8 +74,17 @@ Result<void> MeshBody(const PlantMeshBuilderSettings& settings, const PlantSkele
                                  body.skeleton, removed);
     });
     stages.Run([&]() noexcept {
-        const PlantTrunkMeshInputs inputs{settings.details,      values,         body.skeleton,
-                                          body.baseRadii.View(), removed.View(), materials.View()};
+        const PlantTrunkMeshInputs inputs{.settings = settings.details,
+                                          .values = values,
+                                          .skeleton = body.skeleton,
+                                          .baseRadii = body.baseRadii.View(),
+                                          .removed = removed.View(),
+                                          .materials = materials.View(),
+                                          .surface = {.profile = settings.profile,
+                                                      .shape = surface.shape,
+                                                      .displacement = settings.displacement,
+                                                      .heights = surface.heights,
+                                                      .thickestRadius = values.ThickestRadius()}};
         return BuildTrunkMesh(inputs, work, body.mesh);
     });
     return Move(stages.done);
@@ -83,8 +93,8 @@ Result<void> MeshBody(const PlantMeshBuilderSettings& settings, const PlantSkele
 } // namespace
 
 Result<void> BuildPlantBody(const PlantMeshBuilderSettings& settings, const PlantSkeleton& skeleton,
-                            WorkerScheduler* scheduler, PlantBody& body,
-                            const CancelToken& cancel) noexcept {
+                            WorkerScheduler* scheduler, PlantBody& body, const CancelToken& cancel,
+                            const PlantBodySurface& surface) noexcept {
     Allocator& allocator = body.origins.GetAllocator();
     PlantBody built(allocator);
     PlantSkeletonTree tree(allocator);
@@ -99,7 +109,7 @@ Result<void> BuildPlantBody(const PlantMeshBuilderSettings& settings, const Plan
 
     if (done) {
         const PlantBodyWork work{allocator, scheduler, cancel};
-        done = MeshBody(settings, tree, work, built);
+        done = MeshBody(settings, tree, work, surface, built);
     }
 
     if (done) {

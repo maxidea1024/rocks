@@ -33,6 +33,8 @@ struct LevelOpening {
     Guid instance{};
     Vec3d offset{};
     int32 cell = NoStreamingCell;
+    // 거짓이면 서버에 없는 Level이다(HLOD 셀). key를 받지 않는다.
+    bool hasNetKey = true;
     // 권한이 없는 World에도 서버의 콘텐츠를 올린다.
     bool serverContent = false;
 };

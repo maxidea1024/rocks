@@ -172,3 +172,5 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 28(2027-01-01): 저장할 때 찾지 못한 prefab 노드를 가리키는 참조가 있는 레벨도 쿠킹한다. `StreamingDescriptorsStale` 오류였던 것이 `UnresolvedEntityReference` Warning이다(3.1절 2).
 - 개정 29(2027-01-01): 저장이 아직 읽지 않은 글꼴의 크기도 셈함(2.5.1절 `AssetBoundsData`·`FindData`). 옮겨 놓은 레벨을 저장할 때 지역 bounds만 답하는 Component가 점으로 셈해져 행의 상자에서 빠지던 결함을 고침(규칙 4, `SceneComponent::CalcBounds`의 기본 구현).
 - 개정 30(2027-01-01): 셀 표를 평평한 배열과 구간(`StreamingCellTable`)으로 저장함(3.12절, WS9 — HLOD의 요청 R11). `StreamingCellRecord`는 저장하지 않는 쿠킹 값이 된다.
+- 개정 31(2027-01-01): 셀 내리기를 미루는 자리 `IStreamingCellHold`를 더하고, 완료 질의에서 읽지 못한 HLOD 셀과 쥔 셀을 뺌(4.4.3·4.7.1·4.13절, HLOD 6.4절).
+- 개정 32(2027-01-02): `ListLevelStreamingOwners`의 결과에 셀 표와 맵 층 종류를 더함(2.5절, HLOD의 요청 R4).
