@@ -28,7 +28,7 @@ class AnimationPreviewSkeleton;
 class EditorPreviewViewport;
 class EditorViewportGizmoGuideView;
 class IkRigActions;
-class IkRigEdits;
+class IkRigGoalDrag;
 class IkRigPreviewSolver;
 class IkRigState;
 struct IkRigItem;
@@ -42,7 +42,7 @@ inline constexpr uint32 FirstIkRigGoalElement = 1u << 19;
 // IkRigPreview가 하나를 갖는다. UI 스레드 전용이다.
 //
 // 사용 예:
-//   (void)layer.Start({.state = &state, .edits = &edits, .actions = &actions, .solver = &solver,
+//   (void)layer.Start({.state = &state, .goals = &goalDrag, .actions = &actions, .solver = &solver,
 //                      .skeleton = panel->Skeleton(), .viewport = viewport, .shaper = shaper});
 //   layer.Update();    // 프레임마다, state.Update() 뒤
 //   layer.Release();   // skeleton을 놓기 전에
@@ -51,7 +51,7 @@ public:
     // 포인터는 Release까지 산다.
     struct StartArgs {
         IkRigState* state = nullptr;
-        IkRigEdits* edits = nullptr;
+        IkRigGoalDrag* goals = nullptr;
         IkRigActions* actions = nullptr;
         IkRigPreviewSolver* solver = nullptr;
         AnimationPreviewSkeleton* skeleton = nullptr;

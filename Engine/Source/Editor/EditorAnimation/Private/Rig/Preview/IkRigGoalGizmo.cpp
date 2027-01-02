@@ -5,22 +5,20 @@
 #include "IkRigGoalGizmo.h"
 
 #include "../../EditorAnimationLog.h"
-#include "../IkRigEdits.h"
 #include "../IkRigSelection.h"
 #include "../IkRigState.h"
+#include "IkRigGoalDrag.h"
+#include "IkRigGoalOffset.h"
 #include "IkRigPreviewSolver.h"
 
-#include <Core/Containers/Span.h>
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/Move.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportGizmoGuide.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
-#include <IkRig/IkRigGoal.h>
-#include <IkRig/IkRigTemplate.h>
 
 namespace rocks::editor {
 
@@ -57,20 +55,9 @@ Optional<IkRigGoalOffset> Moved(const IkRigGoalOffset& start, const Transform& c
     return moved;
 }
 
-const IkRigGoalOffset* FindOffset(Span<const IkRigGoalOffset> offsets, Name goal) noexcept {
-    for (const IkRigGoalOffset& offset : offsets) {
-        if (offset.goal == goal) {
-            return &offset;
-        }
-    }
-
-    return nullptr;
-}
-
 } // namespace ik_rig_goal_gizmo
 
-IkRigGoalGizmo::IkRigGoalGizmo(Allocator& allocator) noexcept
-    : allocator_(allocator), start_(allocator) {
+IkRigGoalGizmo::IkRigGoalGizmo(Allocator& allocator) noexcept : allocator_(allocator) {
 }
 
 IkRigGoalGizmo::~IkRigGoalGizmo() noexcept {
@@ -87,24 +74,12 @@ void IkRigGoalGizmo::Release() noexcept {
     }
 
     FinishDrag(true);
-    args_.solver->ReleaseGoals();
-    isSettling_ = false;
     Hide();
     args_ = {};
 }
 
 void IkRigGoalGizmo::Update() noexcept {
-    if (args_.viewport == nullptr) {
-        return;
-    }
-
-    if (isSettling_) {
-        // state가 에셋을 다시 읽은 뒤라 다음 풀기부터 적힌 값이 쓰인다.
-        isSettling_ = false;
-        args_.solver->ReleaseGoals();
-    }
-
-    if (IsInterrupted()) {
+    if (drag_.IsActive() && !args_.goals->IsActive()) {
         FinishDrag(false);
     }
 }
@@ -139,7 +114,7 @@ Optional<EditorViewportGizmoFrame> IkRigGoalGizmo::Frame() const noexcept {
 }
 
 bool IkRigGoalGizmo::CanGrab() const noexcept {
-    return isShown_ && !isSettling_ && args_.state->CanEdit() && Frame().HasValue();
+    return isShown_ && args_.goals->CanBegin() && Frame().HasValue();
 }
 
 Optional<EditorViewportProjection> IkRigGoalGizmo::Projection() const noexcept {
@@ -249,8 +224,12 @@ bool IkRigGoalGizmo::OnPress(const EditorViewportPointer& pointer) noexcept {
     const EditorViewportGizmoState state = StateOf(Frame().Value(), pointer.dpiScale);
     const EditorViewportGizmoPart part =
         HitTestEditorViewportGizmo(projection.Value(), state, pointer.pixel);
-    if (part == EditorViewportGizmoPart::None || !TakeStart() ||
-        !drag_.Begin(projection.Value(), state, part, pointer.pixel)) {
+    if (part == EditorViewportGizmoPart::None || !TakeStart()) {
+        return false;
+    }
+
+    if (!drag_.Begin(projection.Value(), state, part, pointer.pixel)) {
+        args_.goals->Cancel();
         return false;
     }
 
@@ -260,21 +239,13 @@ bool IkRigGoalGizmo::OnPress(const EditorViewportPointer& pointer) noexcept {
 }
 
 bool IkRigGoalGizmo::TakeStart() noexcept {
-    // 메시에 없는 본의 목표도 함께 옮긴다.
-    const SharedPtr<const IkRigTemplate>& rig = args_.state->Template();
-    start_.Clear();
+    Array<Name> goals(allocator_);
     for (const IkRigItem& item : args_.state->Selection().Items()) {
-        const int32 index = item.kind == IkRigItemKind::Goal ? rig->FindGoal(item.name) : -1;
-        if (index < 0) {
+        if (item.kind != IkRigItemKind::Goal) {
             continue;
         }
 
-        const IkRigGoalPreview& preview = rig->Goals()[static_cast<usize>(index)].preview;
-        IkRigGoalOffset offset;
-        offset.goal = item.name;
-        offset.position = preview.positionOffset;
-        offset.rotation = preview.rotationOffset;
-        if (auto added = start_.TryPushBack(offset); !added) {
+        if (auto added = goals.TryPushBack(item.name); !added) {
             Log::Warning(LogEditorAnimation, "The selected goals could not be grabbed ({Error})",
                          ErrorCodeName(added.Error()));
             return false;
@@ -282,20 +253,13 @@ bool IkRigGoalGizmo::TakeStart() noexcept {
     }
 
     startComponent_ = component_;
-    rigRevision_ = args_.state->Revision();
-    selectionRevision_ = args_.state->Selection().Revision();
     hasMoved_ = false;
-    return !start_.IsEmpty();
-}
-
-bool IkRigGoalGizmo::IsInterrupted() const noexcept {
-    return drag_.IsActive() && (args_.state->Revision() != rigRevision_ ||
-                                args_.state->Selection().Revision() != selectionRevision_);
+    return args_.goals->Begin(goals.View());
 }
 
 Result<void> IkRigGoalGizmo::Preview(const EditorViewportGizmoDelta& delta) noexcept {
     Array<IkRigGoalOffset> moved(allocator_);
-    for (const IkRigGoalOffset& start : start_) {
+    for (const IkRigGoalOffset& start : args_.goals->Starts()) {
         const Optional<IkRigGoalOffset> offset =
             ik_rig_goal_gizmo::Moved(start, startComponent_, delta);
         if (!offset.HasValue()) {
@@ -307,12 +271,11 @@ Result<void> IkRigGoalGizmo::Preview(const EditorViewportGizmoDelta& delta) noex
         }
     }
 
-    return args_.solver->HoldGoals(moved.View());
+    return args_.goals->Show(moved.View());
 }
 
 void IkRigGoalGizmo::Step(const Vec2d& pixel) noexcept {
-    if (IsInterrupted()) {
-        // 다른 쪽이 고친 것에 시작할 때의 값을 덮어쓰지 않는다.
+    if (!args_.goals->KeepsGoing()) {
         FinishDrag(false);
         return;
     }
@@ -369,43 +332,17 @@ void IkRigGoalGizmo::FinishDrag(bool keep) noexcept {
     }
 
     const EditorViewportGizmoMode mode = EditorViewportGizmoModeOf(drag_.Part());
-    // 쓰는 동안의 알림이 이 끌기를 다시 끝내지 않게 먼저 닫는다.
     drag_.End();
-    // 실패는 IkRigEdits가 알린다.
-    isSettling_ = hasMoved_ && keep && Commit(mode).IsOk();
     hasMoved_ = false;
-    if (!isSettling_) {
-        args_.solver->ReleaseGoals();
+    if (keep) {
+        args_.goals->End(mode == EditorViewportGizmoMode::Rotate ? ik_rig_goal_gizmo::RotateTitle
+                                                                 : ik_rig_goal_gizmo::MoveTitle);
+    } else {
+        args_.goals->Cancel();
     }
 
     UpdateGuide();
     Redraw();
-}
-
-Result<void> IkRigGoalGizmo::Commit(EditorViewportGizmoMode mode) noexcept {
-    using namespace ik_rig_goal_gizmo;
-    const Span<const IkRigGoalOffset> held = args_.solver->HeldGoals();
-    Array<Name> names(allocator_);
-    for (const IkRigGoalOffset& offset : held) {
-        if (auto added = names.TryPushBack(offset.goal); !added) {
-            return added;
-        }
-    }
-
-    const StringView title = mode == EditorViewportGizmoMode::Rotate ? RotateTitle : MoveTitle;
-    return args_.edits->EditGoals(names.View(), title, [held](IkRigGoal& goal) noexcept {
-        const IkRigGoalOffset* const offset = FindOffset(held, goal.name);
-        IkRigGoalPreview& preview = goal.preview;
-        // 제자리에 놓은 끌기는 기록을 남기지 않는다.
-        const bool isChanged = offset != nullptr && (preview.positionOffset != offset->position ||
-                                                     !(preview.rotationOffset == offset->rotation));
-        if (isChanged) {
-            preview.positionOffset = offset->position;
-            preview.rotationOffset = offset->rotation;
-        }
-
-        return Result<bool>::Success(isChanged);
-    });
 }
 
 // ---- 커서 ----

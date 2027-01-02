@@ -19,7 +19,9 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 
@@ -43,7 +45,7 @@ namespace rocks::editor {
 class AnimationSkeletonPreferences;
 class EditorViewportModuleApi;
 class IkRigActions;
-class IkRigEdits;
+class IkRigGoalDrag;
 class IkRigState;
 struct AssetEditorArgs;
 
@@ -57,7 +59,7 @@ struct IkRigPreviewArgs {
     // 창의 rig다. 시작한 것이어야 한다.
     IkRigState* state = nullptr;
     // viewport에서 고른 것을 고치고 지운다.
-    IkRigEdits* edits = nullptr;
+    IkRigGoalDrag* goals = nullptr;
     IkRigActions* actions = nullptr;
     AssetId asset{};
     // 하지 못한 일을 창 알림으로 보인다. 둘째 글은 비어 있을 수 있다.
@@ -70,7 +72,7 @@ struct IkRigPreviewArgs {
 //
 // 사용 예(창):
 //   auto preview = SharedPtr<IkRigPreview>::TryMake(allocator, allocator);
-//   (void)preview.Value()->Build({.editor = &editor, .state = &state, .edits = &edits,
+//   (void)preview.Value()->Build({.editor = &editor, .state = &state, .goals = &goalDrag,
 //                                  .actions = &actions, .asset = rig, ...});
 //   (void)preview.Value()->Connect(commands);      // 재생 명령을 넣은 목록
 //   ...preview.Value()->Content()를 Viewport 탭에...
@@ -127,6 +129,10 @@ public:
     AssetId Skeleton() const noexcept;
 
     // --- 푸는 것 ---
+
+    // 화면에 보이는 캐릭터에서 본의 자리(메시 공간)다. 메시가 로드되기 전이거나 그 본이 없으면 빈
+    // 값이다.
+    Optional<Transform> ReadBone(Name bone) const noexcept;
 
     // 목표의 자리와 끄는 동안의 값이다(Docs/Design/IkRig 6.9절).
     IkRigPreviewSolver& Solver() noexcept {

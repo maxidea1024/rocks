@@ -8,6 +8,7 @@
 #include "../EditorAnimationLog.h"
 #include "IkRigEdits.h"
 #include "IkRigState.h"
+#include "IkRigTransformRows.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -60,7 +61,8 @@ IkRigDetails::~IkRigDetails() noexcept = default;
 
 Result<void> IkRigDetails::Start(const StartArgs& args) noexcept {
     if (args.state == nullptr || args.edits == nullptr || args.cells == nullptr ||
-        args.documents == nullptr || args.state->Args().document == nullptr) {
+        args.drag == nullptr || args.documents == nullptr ||
+        args.state->Args().document == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -80,7 +82,18 @@ Result<void> IkRigDetails::Start(const StartArgs& args) noexcept {
         return started;
     }
 
+    auto transforms = SharedPtr<IkRigTransformRows>::TryMake(allocator_, allocator_);
+    if (!transforms) {
+        return Result<void>::Failure(transforms.Error());
+    }
+
+    if (auto started = transforms.Value()->Start({.state = args.state, .drag = args.drag});
+        !started) {
+        return started;
+    }
+
     args_ = args;
+    transforms_ = Move(transforms.Value());
     shown_ = Move(items.Value());
     settings_ = Move(settings.Value());
     using Customize = Delegate<Result<void>(InspectorLayoutBuilder&)>;
@@ -98,6 +111,10 @@ void IkRigDetails::Release() noexcept {
     if (content_ != nullptr && content_->retarget.IsBound() && shown_ &&
         shown_->view != View::Asset) {
         (void)content_->retarget.Execute({});
+    }
+
+    if (transforms_) {
+        transforms_->Release();
     }
 
     content_ = nullptr;
@@ -237,6 +254,11 @@ void IkRigDetails::Update() noexcept {
         settings_->Flush();
     }
 
+    FollowSelection();
+    transforms_->Update();
+}
+
+void IkRigDetails::FollowSelection() noexcept {
     const uint64 selection = args_.state->Selection().Revision();
     const uint64 rig = args_.state->Revision();
     if (selection == seenSelection_ && rig == seenRig_) {

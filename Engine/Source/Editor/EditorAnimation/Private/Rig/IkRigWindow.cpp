@@ -74,7 +74,7 @@ TextContextSnapshot CurrentTextContext() noexcept {
 
 IkRigWindow::IkRigWindow(Allocator& allocator) noexcept
     : allocator_(allocator), state_(allocator, ik_rig_window::CurrentTextContext()),
-      cells_(allocator) {
+      goalDrag_(allocator), cells_(allocator) {
 }
 
 IkRigWindow::~IkRigWindow() noexcept {
@@ -105,6 +105,7 @@ Result<void> IkRigWindow::Build(const IkRigWindowArgs& args) noexcept {
         edits_ = Move(edits.Value());
         edits_->SetOnFailed(
             IkRigEdits::FailedHandler::CreateRaw(this, &IkRigWindow::NotifyEditFailed));
+        goalDrag_.Start({.state = &state_, .edits = edits_.Get()});
         built = BuildDetails(args);
     }
 
@@ -133,6 +134,7 @@ Result<void> IkRigWindow::BuildDetails(const IkRigWindowArgs& args) noexcept {
     if (auto started = details_->Start({.state = &state_,
                                         .edits = edits_.Get(),
                                         .cells = &cells_,
+                                        .drag = &goalDrag_,
                                         .documents = &args.editor->graphs->Documents()});
         !started) {
         return started;
@@ -308,6 +310,7 @@ void IkRigWindow::Release() noexcept {
     }
 
     ReleasePreview();
+    goalDrag_.Release();
     cells_.Clear();
     if (content_.release.IsBound()) {
         Delegate<void()> release = Move(content_.release);

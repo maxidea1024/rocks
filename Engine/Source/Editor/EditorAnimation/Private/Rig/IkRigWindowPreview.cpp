@@ -10,6 +10,8 @@
 #include "../Preview/AnimationPreviewPanel.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
 #include "IkRigActions.h"
+#include "IkRigDetails.h"
+#include "IkRigTransformRows.h"
 #include "Preview/IkRigPreview.h"
 
 #include <Animation/AnimationClip.generated.h>
@@ -57,11 +59,16 @@ Result<void> IkRigWindow::BuildPreview(const IkRigWindowArgs& args) noexcept {
     }
 
     preview_ = Move(made.Value());
+    details_->Transforms()->SetReadBone(IkRigTransformRows::ReadBone::CreateLambda(
+        [weak = WeakPtr<IkRigPreview>(preview_)](Name bone) noexcept {
+            const SharedPtr<IkRigPreview> preview = weak.Lock();
+            return preview ? preview->ReadBone(bone) : Optional<Transform>();
+        }));
     return preview_->Build({.editor = args.editor,
                             .viewports = args.viewports,
                             .skeletons = args.skeletons,
                             .state = &state_,
-                            .edits = edits_.Get(),
+                            .goals = &goalDrag_,
                             .actions = actions_.Get(),
                             .asset = asset.Value(),
                             .notify = Delegate<void(Text&&, Text&&)>::CreateLambda(

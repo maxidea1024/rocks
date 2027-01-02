@@ -87,7 +87,7 @@ Result<void> IkRigViewLayer::Start(StartArgs&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (args.state == nullptr || args.edits == nullptr || args.actions == nullptr ||
+    if (args.state == nullptr || args.goals == nullptr || args.actions == nullptr ||
         args.solver == nullptr || args.skeleton == nullptr || args.viewport == nullptr ||
         !args.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -110,7 +110,7 @@ Result<void> IkRigViewLayer::Start(StartArgs&& args) noexcept {
 
     args_ = Move(args);
     gizmo_.Start({.state = args_.state,
-                  .edits = args_.edits,
+                  .goals = args_.goals,
                   .solver = args_.solver,
                   .viewport = args_.viewport,
                   .guide = guide_.Get()});

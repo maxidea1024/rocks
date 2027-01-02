@@ -286,7 +286,7 @@ preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::S
 
 | 고른 것 | 보이는 것 |
 |---|---|
-| 본 | Transforms: Current, Reference(읽기만. 상대·월드, 복사) |
+| 본 | Selection(Selected Bone, 읽기만) → Transforms(읽기만. 상대·월드, 복사) |
 | 목표 | Goal Settings(이름, 본, 비율, 미리 보기 방식) → Transforms(Current는 고칠 수 있다) → Viewport Goal Settings(크기, 굵기) |
 | 솔버 | `isEnabled`와 `settings`의 칸. 목표와 본의 목록은 접어 둔다 |
 | 목표 설정, 본 설정 | `settings.goals[i]`, `settings.bones[i]`. 이름 칸은 읽기만 한다 |
@@ -301,6 +301,22 @@ preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::S
 둘 다 번호가 아니라 이름(설정은 솔버와 이름)을 들고 있다가 읽고 쓸 때 번호를 찾는다. 초점을 잃으며 늦게 오는 값도 다른 줄에 적히지 않고, 줄이 없어졌으면 버린다. 이름은 하나를 골랐을 때만 고칠 수 있다.
 
 이름과 본의 칸을 고치면 6.4절의 함수를 부른다. 보통 쓰기로는 솔버와 사슬이 옛 이름을 가리키게 된다. 목표의 `bone`과 솔버의 본 칸은 본 고르개로 보인다.
+
+### Transforms
+
+UE `FIKRigGenericDetailCustomization`의 행이다(`IkRigTransformRows`).
+
+- 첫 행은 보일 자세를 고르는 여러 고름 단추 Current와 Reference다. 처음은 Current만이고, 창이 열려 있는 동안 남는다. 켜진 것마다 펼침 행 하나와 Location, Rotation, Scale 행이 있다.
+- 목표의 값은 메시 공간이다. Current는 기준 자세의 본에 차이를 더한 자리이고(6.3절, 끄는 동안에는 끄는 값), 자리와 회전을 고칠 수 있다. 칸에 친 값은 차이로 바꿔 적는다. 바꾸지 않은 성분은 시작할 때의 값을 그대로 쓴다. 이미 그 값이면 적지 않는다.
+- 목표의 배율은 에셋에 없으므로 본의 배율을 보이기만 한다. UE는 고칠 수 있는 것처럼 보이고 아무 데도 쓰지 않는다.
+- 본의 Current는 화면에 보이는 캐릭터의 푼 자세다. 메시가 로드되기 전에는 기준 자세다. 행마다 이름 뒤의 단추로 부모에서 본 값과 메시 공간의 값을 오간다. 처음은 부모에서 본 값이고 Current와 Reference가 따로 기억한다. Shift, Ctrl, Alt와 함께 누르면 세 행이 함께 바뀐다.
+- 여러 개를 고르면 같은 값만 보이고, 친 값은 모두에 적는다. 이때 끌기는 꺼진다. 모두 한 자리에 모이기 때문이다.
+- 되돌리기 화살표는 차이가 있을 때 나오고 차이를 지운다. 복사와 붙이기는 행과 펼침 행에 있고 글은 메시 편집기의 본과 같다. 붙일 때 배율은 무시한다.
+- 메시에 없는 본의 목표는 빈 칸이고 꺼진다.
+
+칸을 끄는 일과 기즈모를 끄는 일은 창의 `IkRigGoalDrag` 하나를 함께 쓴다. 한쪽이 끄는 동안 다른 쪽은 잡히지 않는다. 끄는 동안에는 미리 보기만 바뀌고 놓을 때 기록 하나를 남긴다. 끄는 동안 rig나 고른 것이 바뀌면 버린다.
+
+변환 행의 셈, 복사하는 글, 공간 단추는 메시 편집기(MeshEditor 17.13절)의 것을 SkeletonView로 옮겨 함께 쓴다: `TransformRowNumbers`, `SharedRowNumbers`, `BoneTransformText`, `TransformSpaceButton`. 이름 뒤의 단추와 펼침 행의 도움말은 Inspector의 `InspectorCustomRow::makeNameExtension`과 `InspectorCustomGroup::toolTip`으로 준다.
 
 ## 6.12 에셋 만들기
 
@@ -322,6 +338,7 @@ preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::S
 | 솔버를 위로 끌면 한 칸 덜 올라간다 | 놓은 자리로 간다 |
 | 본 여러 개에 한 일이 실행 취소 기록 여러 개가 된다 | 하나다 |
 | 본의 크기를 rig 에셋에 적는다 | 애니메이션 창들과 같이 메시 에셋에 적는다 |
+| 세부 창에서 목표의 배율을 고칠 수 있는 것처럼 보인다 | 꺼진 칸이다 |
 | 목표의 자리를 component 자리로 적는다 | 기준 pose와의 차이로 적는다 |
 | 목표의 본을 바꾸면 목표가 옛 본의 자리에 남아 몸을 끈다 | 새 본의 자리로 간다 |
 | 목표의 본을 바꾸거나 잇기를 풀면 사용자가 따로 고른 본도 덮는다 | 목표의 본과 같을 때만 따라간다 |
@@ -353,6 +370,6 @@ preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::S
 - 템플릿: 22가지의 표로 만든 뼈대마다 자기가 뽑히고 점수가 1이다. 앞부분이 붙은 이름, 본이 빠진 뼈대, 척추가 하나 더 있는 뼈대, 아무것도 아닌 뼈대. 만든 rig에 `ValidateIkRig`의 잘못이 없고 손의 목표를 옮기면 손이 닿는다.
 - 실행 취소: 동작마다 한 번 되돌리면 에셋 전체가 처음과 같고, 다시 실행하면 같다. 솔버 지우기는 같은 handle로 되살아난다. 가운데에서 실패시키면 그대로다.
 - 미리 보기: 푼 자세가 `IkRigRunner`를 바로 부른 것과 같고 같은 프레임에 보인다. 메시 바꾸기, 본이 없는 메시, 본이 하나 늘어난 메시를 다시 가져오기, 낮은 LOD, 재생하는 동안 끌기(놓아도 튀지 않는다), 끄는 동안 다른 곳에서 에셋을 고치기.
-- 세부 창: 늦게 온 값이 다른 목표에 적히지 않는다. 여러 개를 고른 목표의 비율을 함께 바꾼다.
+- 세부 창: 늦게 온 값이 다른 목표에 적히지 않는다. 여러 개를 고른 목표의 비율과 자리를 함께 바꾼다. Transforms의 값, 끌기 하나에 기록 하나, 끊긴 끌기, 되돌리기, 복사와 붙이기, 메시에 없는 본, 본의 상대와 월드.
 - 읽기만 하는 에셋: 고치는 명령이 모두 꺼지고 에셋이 그대로다.
 - 창: 탭의 자리, 메뉴가 켜지는 때, 물음 창을 닫을 때 바뀐 것이 없음, 키. 창은 별도 데스크톱에서 연다.

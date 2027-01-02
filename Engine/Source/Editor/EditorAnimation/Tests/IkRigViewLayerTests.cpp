@@ -6,6 +6,7 @@
 #include "../Private/Rig/IkRigActions.h"
 #include "../Private/Rig/IkRigSelection.h"
 #include "../Private/Rig/IkRigState.h"
+#include "../Private/Rig/Preview/IkRigGoalDrag.h"
 #include "../Private/Rig/Preview/IkRigViewLayer.h"
 #include "AnimationPreviewPickTestSupport.h"
 #include "IkRigPreviewTestBench.h"
@@ -359,6 +360,36 @@ TEST(EditorAnimation_IkRigViewLayer_MovesAGoal) {
 
     REQUIRE(bench.assets.Undo() && bench.Settle());
     CHECK(bench.Written().positionOffset == Vec3d::Zero() && IsNear(bench.SolvedArm(), start));
+}
+
+// 세부 창이 읽는 본의 자리는 솔버가 푼 것이다.
+TEST(EditorAnimation_IkRigViewLayer_ReadsTheSolvedBone) {
+    LayerBench bench;
+    REQUIRE(bench.ready && bench.Open());
+    CHECK(!bench.Preview().ReadBone(bench.assets.Intern("arm")).HasValue());
+    REQUIRE(bench.UseMesh(AntId) && bench.AddArmSolver());
+    REQUIRE(bench.HoldArm(Vec3d(12.0, 0.0, 0.0)));
+    const Optional<Transform> arm = bench.Preview().ReadBone(bench.assets.Intern("arm"));
+    REQUIRE(arm.HasValue());
+    CHECK(IsNear(arm.Value().translation.x, bench.SolvedArm()));
+    CHECK(!bench.Preview().ReadBone(bench.assets.Intern("tail")).HasValue());
+}
+
+// 세부 창이 끄는 동안에는 gizmo가 잡히지 않는다.
+TEST(EditorAnimation_IkRigViewLayer_SharesTheDragWithTheDetails) {
+    LayerBench bench;
+    REQUIRE(bench.OpenSolving() && bench.Select({bench.Goal()}) && bench.Draw());
+    CHECK(bench.Gizmo().Frame().HasValue());
+    IkRigGoalDrag& drag = bench.window->GoalDrag();
+    const Name goal = bench.assets.Intern("arm_goal");
+    REQUIRE(drag.Begin(Span<const Name>(&goal, 1)));
+    CHECK(!bench.Grab(EditorViewportGizmoMode::Translate, EditorViewportGizmoPart::TranslateX));
+    CHECK(drag.IsActive());
+    drag.Cancel();
+    REQUIRE(bench.Grab(EditorViewportGizmoMode::Translate, EditorViewportGizmoPart::TranslateX));
+    CHECK(drag.IsActive());
+    bench.Layer().OnPressLost();
+    CHECK(!drag.IsActive());
 }
 
 // 고른 목표를 모두 같은 만큼 옮긴다. 자리는 마지막, 축은 처음 고른 것이다.

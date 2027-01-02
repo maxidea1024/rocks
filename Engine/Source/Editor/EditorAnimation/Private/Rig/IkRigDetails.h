@@ -41,7 +41,9 @@ class AnimationCells;
 class AssetStructEditing;
 class EditDocuments;
 class IkRigEdits;
+class IkRigGoalDrag;
 class IkRigState;
+class IkRigTransformRows;
 
 // IK Rig 창의 세부 창이다(Docs/Design/IkRig 6.11절). 마지막으로 만진 목록에서 고른 것을 보인다.
 // 솔버는 객체를 그대로, 목표와 본의 솔버 설정은 대리 객체로 보인다. 목표와 사슬은 이름을 바꾸면
@@ -49,7 +51,8 @@ class IkRigState;
 // UI 스레드 전용이다.
 //
 // 사용 예(창이 details를 쥔다):
-//   (void)details->Start({.state = &state, .edits = &edits, .cells = &cells, .documents = ...});
+//   (void)details->Start({.state = &state, .edits = &edits, .cells = &cells, .drag = &drag,
+//                         .documents = ...});
 //   shown.instanceLayouts = details->Layouts();          // AssetDetailsArgs
 //   content = extensions.MakeAssetDetails(shown);
 //   details->Attach(content.Value());
@@ -62,6 +65,8 @@ public:
         IkRigState* state = nullptr;
         IkRigEdits* edits = nullptr;
         AnimationCells* cells = nullptr;
+        // viewport와 함께 쓰는 목표 끌기다.
+        IkRigGoalDrag* drag = nullptr;
         // rig의 문서를 담은 목록이다.
         EditDocuments* documents = nullptr;
     };
@@ -100,10 +105,16 @@ public:
 
     // 고른 것이나 rig가 바뀌었으면 대상과 행을 맞춘다. 값을 끄는 동안에는 대상을 바꾸지 않고 다음에
     // 다시 본다.
+    // 바뀐 변환은 프레임마다 보인다.
     void Update() noexcept;
 
     View Shown() const noexcept {
         return shown_->view;
+    }
+
+    // 본과 목표의 변환 행이다. Start 전에는 null이다. 미리 보기를 지은 뒤 SetReadBone을 부른다.
+    const SharedPtr<IkRigTransformRows>& Transforms() const noexcept {
+        return transforms_;
     }
 
 private:
@@ -139,6 +150,7 @@ private:
     using ElementResult = Result<SharedPtr<ui::Element>>;
     using ItemsPtr = SharedPtr<const Items>;
 
+    void FollowSelection() noexcept;
     Result<void> Collect(Items& out) const noexcept;
     Result<void> Show(ItemsPtr items) noexcept;
     Result<void> ShowSettings(const Items& items) noexcept;
@@ -150,7 +162,10 @@ private:
     Result<void> CustomizeSolver(InspectorLayoutBuilder& layout) noexcept;
     Result<void> CustomizeSetting(InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddAssetRows(InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddBoneRows(InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddGoalRows(InspectorLayoutBuilder& layout) noexcept;
+    // 보이는 본이나 목표의 변환 행이다.
+    Result<void> AddTransformRows(InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddChainRows(InspectorLayoutBuilder& layout) noexcept;
     // type의 field를 이름과 도움말로 쓰는 행이다.
     static Result<InspectorCustomRow> MakeRow(const TypeSchema& type, StringView field,
@@ -190,6 +205,7 @@ private:
     StartArgs args_{};
     const AssetDetailsContent* content_ = nullptr;
     UniquePtr<AssetStructEditing> settings_;
+    SharedPtr<IkRigTransformRows> transforms_;
     InspectorInstanceLayout layouts_[LayoutCount]{};
     // 마지막으로 지을 때의 것이다.
     InspectorRowUi rowUi_{};

@@ -11,6 +11,7 @@
 #include "../../Preview/AnimationPreviewPositionText.h"
 #include "../IkRigMesh.h"
 #include "../IkRigState.h"
+#include "IkRigGoalDrag.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -23,8 +24,10 @@
 #include <Core/Move.h>
 #include <EditorAnimation/IkRigEditorIds.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <IkRig/IkHierarchy.h>
 #include <IkRig/IkRig.generated.h>
 #include <IkRig/IkRig.h>
 #include <Localization/Loc.h>
@@ -92,7 +95,7 @@ IkRigPreview::~IkRigPreview() noexcept {
 
 Result<void> IkRigPreview::Build(IkRigPreviewArgs&& args) noexcept {
     using namespace ik_rig_preview;
-    if (args.editor == nullptr || args.state == nullptr || args.edits == nullptr ||
+    if (args.editor == nullptr || args.state == nullptr || args.goals == nullptr ||
         args.actions == nullptr || args.asset.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -132,8 +135,9 @@ Result<void> IkRigPreview::Build(IkRigPreviewArgs&& args) noexcept {
     Preview()->SetDrive(AnimationPreview::Drive::CreateRaw(this, &IkRigPreview::Advance));
     Result<void> ready =
         Preview()->SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::Solve));
+    args_.goals->SetPreview(&solver_, Preview()->Viewport().Get());
     return ready ? layer_.Start({.state = args_.state,
-                                 .edits = args_.edits,
+                                 .goals = args_.goals,
                                  .actions = args_.actions,
                                  .solver = &solver_,
                                  .skeleton = panel_->Skeleton(),
@@ -222,6 +226,10 @@ void IkRigPreview::Release() noexcept {
 
     // 끄는 중이면 지금 값으로 끝난다.
     layer_.Release();
+    if (args_.goals != nullptr) {
+        args_.goals->SetPreview(nullptr, nullptr);
+    }
+
     if (panel_) {
         panel_->Release();
     }
@@ -283,6 +291,26 @@ Result<void> IkRigPreview::Solve(const SkeletalMeshComponent& mesh,
     return followed ? solver_.Solve(local) : Move(followed);
 }
 
+Optional<Transform> IkRigPreview::ReadBone(Name bone) const noexcept {
+    const IkHierarchy* const bones = solver_.Hierarchy();
+    const int32 index = bones != nullptr ? bones->FindBone(bone) : -1;
+    if (index < 0 || Preview() == nullptr || !Preview()->HasScene()) {
+        return {};
+    }
+
+    Optional<Transform> place;
+    (void)Preview()->Scene()->GetWorld().With<SkeletalMeshComponent>(
+        Preview()->ShownCharacter(), [&](SkeletalMeshComponent& mesh) noexcept {
+            const Span<const Transform3f> pose = mesh.ComponentSpaceTransforms();
+            if (static_cast<usize>(index) < pose.Size()) {
+                place = pose[static_cast<usize>(index)].ToTransform();
+            }
+
+            return Result<void>::Success();
+        });
+    return place;
+}
+
 // --- 화면 ---
 
 void IkRigPreview::Update() noexcept {
@@ -294,6 +322,7 @@ void IkRigPreview::Update() noexcept {
         panel_->Update();
     }
 
+    args_.goals->Update();
     layer_.Update();
     // 메시를 읽지 못한 동안에는 맞는지 모른다.
     if (const AssetId skeleton = Skeleton();

@@ -2,6 +2,7 @@
 
 #include "../Details/AnimationCells.h"
 #include "IkRigState.h"
+#include "Preview/IkRigGoalDrag.h"
 
 #include <Base/Types.h>
 #include <Core/Delegate.h>
@@ -102,6 +103,11 @@ public:
         return state_;
     }
 
+    // 목표를 끄는 일이다. viewport와 세부 창이 함께 쓴다.
+    IkRigGoalDrag& GoalDrag() noexcept {
+        return goalDrag_;
+    }
+
     const IkRigDetails* Details() const noexcept {
         return details_.Get();
     }
@@ -145,6 +151,7 @@ private:
     // 탭과 명령이 빌린다. 먼저 선언해 나중에 부순다.
     IkRigState state_;
     UniquePtr<IkRigEdits> edits_;
+    IkRigGoalDrag goalDrag_;
     AnimationCells cells_;
     SharedPtr<IkRigPreview> preview_;
     SharedPtr<IkRigDetails> details_;

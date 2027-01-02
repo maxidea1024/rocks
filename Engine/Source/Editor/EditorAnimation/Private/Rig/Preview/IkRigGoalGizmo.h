@@ -1,15 +1,11 @@
 #pragma once
 
-#include "IkRigGoalOffset.h"
-
 #include <Base/Types.h>
-#include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
-#include <Core/Text/Name.h>
 #include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportGizmoDrag.h>
 #include <EditorViewport/EditorViewportGizmoModes.h>
@@ -20,7 +16,7 @@ namespace rocks::editor {
 class EditorPreviewViewport;
 class EditorViewportGizmoGuideView;
 class EditorViewportProjection;
-class IkRigEdits;
+class IkRigGoalDrag;
 class IkRigPreviewSolver;
 class IkRigState;
 class SceneViewElements;
@@ -31,9 +27,9 @@ class SceneViewElements;
 // 갖는다. UI 스레드 전용이다.
 //
 // 사용 예:
-//   gizmo.Start({.state = &state, .edits = &edits, .solver = &solver, .viewport = viewport,
+//   gizmo.Start({.state = &state, .goals = &goalDrag, .solver = &solver, .viewport = viewport,
 //                .guide = guide});
-//   gizmo.Update();                                   // 프레임마다, state.Update() 뒤
+//   gizmo.Update();                                   // 프레임마다, goalDrag.Update() 뒤
 //   (void)gizmo.Append(component, projection, out);   // 그릴 때마다
 //   gizmo.Release();                                  // state를 놓기 전에
 class IkRigGoalGizmo final : public EditorViewportGizmoModes {
@@ -41,7 +37,8 @@ public:
     // 포인터는 Release까지 산다.
     struct StartArgs {
         IkRigState* state = nullptr;
-        IkRigEdits* edits = nullptr;
+        // 창이 함께 쓰는 끌기다.
+        IkRigGoalDrag* goals = nullptr;
         IkRigPreviewSolver* solver = nullptr;
         EditorPreviewViewport* viewport = nullptr;
         EditorViewportGizmoGuideView* guide = nullptr;
@@ -57,8 +54,7 @@ public:
     // 끄는 중이면 지금 값으로 끝내고 빌린 것을 놓는다. 여러 번 불러도 된다.
     void Release() noexcept;
 
-    // 에셋에 쓴 값이 미리 보기에 닿았으면 끌던 값을 놓는다. 끄는 동안 rig나 고른 것이 다른
-    // 쪽(실행 취소 등)에서 바뀌었으면 쓰지 않고 끝낸다.
+    // 끄는 동안 rig나 고른 것이 다른 쪽(실행 취소 등)에서 바뀌었으면 쓰지 않고 끝낸다.
     void Update() noexcept;
 
     // gizmo를 out에 더한다. component는 캐릭터의 World 변환이다. 보이는 목표를 고르지 않았으면
@@ -105,10 +101,8 @@ private:
     bool CanGrab() const noexcept;
     // 고른 목표의 지금 값을 끌기의 시작으로 잡는다. 하나도 없거나 할당에 실패하면 거짓이다.
     bool TakeStart() noexcept;
-    bool IsInterrupted() const noexcept;
     // 시작에서 delta만큼 움직인 값을 미리 본다.
     Result<void> Preview(const EditorViewportGizmoDelta& delta) noexcept;
-    Result<void> Commit(EditorViewportGizmoMode mode) noexcept;
     void Step(const Vec2d& pixel) noexcept;
     // 끌기를 끝낸다. keep이 거짓이면 끌던 값을 버린다.
     void FinishDrag(bool keep) noexcept;
@@ -131,14 +125,9 @@ private:
     Transform component_{};
 
     EditorViewportGizmoDrag drag_;
-    // 끌기를 시작할 때의 값과 캐릭터의 자리다.
-    Array<IkRigGoalOffset> start_;
+    // 끌기를 시작할 때 캐릭터의 자리다.
     Transform startComponent_{};
-    uint64 rigRevision_ = 0;
-    uint64 selectionRevision_ = 0;
     bool hasMoved_ = false;
-    // 에셋에는 썼고 미리 보기는 아직 앞의 rig다. 그때까지 끌던 값을 둔다.
-    bool isSettling_ = false;
 };
 
 } // namespace rocks::editor

@@ -8,6 +8,7 @@
 #include "IkRigDetails.h"
 #include "IkRigEdits.h"
 #include "IkRigState.h"
+#include "IkRigTransformRows.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Base/InitializerList.h>
@@ -33,11 +34,14 @@ namespace ik_rig_details_cells {
 
 using ElementResult = Result<SharedPtr<ui::Element>>;
 
+constexpr StringView BoneCategory = "Selection";
 constexpr StringView GoalCategory = "Goal Settings";
 constexpr StringView ViewportCategory = "Viewport Goal Settings";
 constexpr StringView ChainCategory = "Bone Chain";
 constexpr StringView PreviewCategory = "Preview Mesh";
 
+constexpr TextLiteral BoneCategoryText = Loc("IkRigEditor.Details.Selection", "Selection");
+constexpr TextLiteral SelectedBoneText = Loc("IkRigEditor.Details.SelectedBone", "Selected Bone");
 constexpr TextLiteral GoalCategoryText = Loc("IkRigEditor.Details.GoalSettings", "Goal Settings");
 constexpr TextLiteral ViewportCategoryText =
     Loc("IkRigEditor.Details.ViewportGoalSettings", "Viewport Goal Settings");
@@ -194,7 +198,7 @@ void IkRigDetails::WriteName(const Items& items, StringView text) noexcept {
     if (args_.edits != nullptr && items.names.Size() == 1) {
         if (items.view == View::Goals) {
             (void)args_.edits->RenameGoal(items.names[0], text);
-        } else {
+        } else if (items.view == View::Chains) {
             (void)args_.edits->RenameChain(items.names[0], text);
         }
     }
@@ -211,6 +215,7 @@ Result<void> IkRigDetails::CustomizeRig(InspectorLayoutBuilder& layout) noexcept
 
     rowUi_ = layout.RowUi();
     refresh_ = layout.RefreshRequest();
+    transforms_->Clear();
     for (const FieldSchema& field : GeneratedType<IkRig>::Schema().fields) {
         if (auto hidden = layout.HideField(StringView(field.name.Data(), field.name.Size()));
             !hidden) {
@@ -221,11 +226,12 @@ Result<void> IkRigDetails::CustomizeRig(InspectorLayoutBuilder& layout) noexcept
     switch (shown_->view) {
     case View::Asset:
         return AddAssetRows(layout);
+    case View::Bones:
+        return AddBoneRows(layout);
     case View::Goals:
         return AddGoalRows(layout);
     case View::Chains:
         return AddChainRows(layout);
-    case View::Bones:
     case View::Solvers:
     case View::GoalSettings:
     case View::BoneSettings:
@@ -304,6 +310,33 @@ Result<InspectorCustomRow> IkRigDetails::MakeNumberRow(GoalNumber number) noexce
     return made;
 }
 
+Result<void> IkRigDetails::AddTransformRows(InspectorLayoutBuilder& layout) noexcept {
+    // 이름만 나누어 쥔다. 행의 칸이 늦게 쓰는 값도 이 이름의 것에 쓴다.
+    auto names = SharedPtr<Array<Name>>::TryMake(allocator_, allocator_);
+    Result<void> made =
+        names ? names.Value()->TryAppend(shown_->names) : Result<void>::Failure(names.Error());
+    return made
+               ? transforms_->AddRows(layout,
+                                      shown_->view == View::Goals ? IkRigTransformRows::Kind::Goals
+                                                                  : IkRigTransformRows::Kind::Bones,
+                                      IkRigTransformRows::Names(Move(names.Value())))
+               : Move(made);
+}
+
+Result<void> IkRigDetails::AddBoneRows(InspectorLayoutBuilder& layout) noexcept {
+    using namespace ik_rig_details_cells;
+    InspectorCustomRow name;
+    name.tag = "SelectedBone";
+    name.name = Text(SelectedBoneText);
+    name.filterText = Text(SelectedBoneText);
+    name.makeValue = MakeFactory(
+        [](IkRigDetails& self, Allocator& memory) noexcept { return self.MakeNameCell(memory); });
+    auto done = layout.EditCategory(BoneCategory, InspectorCategoryPriority::TypeSpecific,
+                                    Text(BoneCategoryText));
+    done = done ? layout.AddCustomRow(BoneCategory, Move(name)) : Move(done);
+    return done ? AddTransformRows(layout) : Move(done);
+}
+
 Result<void> IkRigDetails::AddGoalRows(InspectorLayoutBuilder& layout) noexcept {
     using namespace ik_rig_details_cells;
     auto done = layout.EditCategory(GoalCategory, InspectorCategoryPriority::TypeSpecific,
@@ -332,6 +365,7 @@ Result<void> IkRigDetails::AddGoalRows(InspectorLayoutBuilder& layout) noexcept 
                               MakeFactory([](IkRigDetails& self, Allocator& memory) noexcept {
                                   return self.MakeModeCell(memory);
                               })));
+    done = done ? AddTransformRows(layout) : Move(done);
     add(ViewportCategory, MakeNumberRow(GoalNumber::Size));
     add(ViewportCategory, MakeNumberRow(GoalNumber::Thickness));
     return done;
@@ -427,7 +461,9 @@ IkRigDetails::ElementResult IkRigDetails::MakeNameCell(Allocator& allocator) noe
              }),
          .enabled = Delegate<bool()>::CreateLambda([weak, items = shown_]() noexcept {
              const SharedPtr<IkRigDetails> self = weak.Lock();
-             return self && self->CanEdit() && items->names.Size() == 1;
+             // 본의 이름은 메시의 것이다.
+             return self && self->CanEdit() && items->names.Size() == 1 &&
+                    items->view != View::Bones;
          })});
 }
 
