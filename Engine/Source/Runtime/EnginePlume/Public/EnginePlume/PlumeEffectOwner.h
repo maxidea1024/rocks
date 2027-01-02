@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
 #include <EnginePlume/PlumeEffectHandle.h>
 #include <Object/ObjectHandle.h>
 
@@ -21,11 +23,19 @@ using PlumeEffectCompleteFn = void (*)(World& world, ObjectHandle component,
 // 부르지 않는다.
 using PlumeEffectPhaseFn = uint32 (*)(World& world, ObjectHandle component) noexcept;
 
+// 효과의 컴포넌트 override 값 객체(PlumeCollectionValues) handle을 out 뒤에 붙이는 함수다
+// (Docs/Design/Plume/12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.8절 —
+// PUD557). subsystem이 컬렉션 저장소를 고를 때(AddEffect·RebindEffectCollections, 무리 tick 밖)
+// 부른다. 읽기만 하고 효과 API를 부르지 않는다. 오류: 할당 실패.
+using PlumeEffectCollectionsFn = Result<void> (*)(World& world, ObjectHandle component,
+                                                  Array<ObjectHandle>& out) noexcept;
+
 // 효과의 소유자다(PlumeWorldSubsystem::AddEffect 인자).
 // - component: 소유 컴포넌트다. SceneComponent면 phase 항목마다 그 world 변환을 인스턴스에
 //   넣는다. 비면 변환을 넣지 않는다(시험·도구).
 // - onComplete: 완료 함수다. 비면 알리지 않는다.
 // - phaseOf: 프레임 처음의 phase 다시 계산 함수다. 비면 다시 계산하지 않는다(시험·도구).
+// - collectionsOf: 컴포넌트 컬렉션 override 함수다. 비면 override가 없다(시험·도구).
 //
 // 사용 예:
 //   PlumeEffectOwner owner;
@@ -36,6 +46,7 @@ struct PlumeEffectOwner {
     ObjectHandle component;
     PlumeEffectCompleteFn onComplete = nullptr;
     PlumeEffectPhaseFn phaseOf = nullptr;
+    PlumeEffectCollectionsFn collectionsOf = nullptr;
 };
 
 } // namespace rocks
