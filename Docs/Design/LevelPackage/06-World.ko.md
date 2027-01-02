@@ -83,7 +83,7 @@ Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry&, const Obje
 
 ```cpp
 // 저장 전에 미룬 일을 끝낸다: 미룬 편집 효과(FlushDeferredEditEffects) → World API 밖 파괴 복구
-// (RepairBypassedObjects — Tick GC 단계와 같다) → 대기 중인 파괴(FlushDestroys) → 빈 파괴 대기
+// (RepairBypassedObjects — Tick GC 단계와 같다) → 시스템 상태 다시 만들기(FlushSystemStateUpdates) → 대기 중인 파괴(FlushDestroys) → 빈 파괴 대기
 // Level 회수를, 대기열이 모두 빌 때까지 되풀이한다(파괴 hook이 편집 효과를 다시 쌓을 수 있다). MaxSettlePasses(8)번 안에 비지 않으면 Error 로그 뒤 Busy.
 // Tick·hook 안이면 Busy, 종료 이후 ShuttingDown.
 Result<void> World::Settle() noexcept;
@@ -92,7 +92,7 @@ Result<void> World::Settle() noexcept;
 bool World::IsSettled() const noexcept;
 ```
 
-- `Settle`는 Tick의 정리 단계와 같은 함수를 부른다(따로 만들지 않는다). 파괴 hook은 그 World 종류의 규칙대로 돈다(편집 World 모드 — 6.6절).
+- `Settle`는 Tick의 정리 단계와 같은 함수를 부른다(따로 만들지 않는다). 시스템 상태를 파괴보다 먼저 다시 만드는 것도 Tick과 같다. 게임 중 막고 기다리기가 `Settle`을 부를 때, 내려간 셀을 대신해 보이기로 한 것이 늦으면 둘 다 없는 장면이 나간다(Hlod 6.4.4절). 파괴 hook은 그 World 종류의 규칙대로 돈다(편집 World 모드 — 6.6절).
 - 저장(3.2절 1단계)은 `IsSettled`가 거짓이면 `Busy`이고, 편집기(Strata)가 `Settle` 뒤 다시 부른다. 저장이 World에서 바꾸는 것은 배치 기록(Prefab 14.7절)과 아래의 저장 알림이 채우는 값뿐이다.
 - **저장 알림**(개정 14 — UE `PreSave`): 다른 객체에서 계산해 저장하는 값을 Component가 채우는 자리다. 에디터 데이터가 있는 빌드에만 있다.
   - `World::NotifyLevelSaving(level)`이 그 Level의 Component마다 `Component::OnLevelSaving()`을 부른다. 펼친 prefab의 것도 부른다. 순서는 정하지 않는다.
@@ -356,6 +356,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 15 | 2027-01-02 | 6.3절 `Settle`이 파괴를 정리하기 전에 시스템 상태를 다시 만듦(Hlod) |
 | 13 | 2026-12-24 | 6.6절 `LevelAdoptOptions::lightingPayload`·`GetLevelLightingPayload`(Ignis 14.17.6절 IG13c — 셀이 자기 조명을 가지고 편입) |
 | 14 | 2026-12-23 | 6.3절 저장 알림 `World::NotifyLevelSaving`·`Component::OnLevelSaving`(SmartObject SMO8b) |
 | 12 | 2026-12-18 | 6.6절 `World::IsLevelPendingDestroy`(Ignis 14.6.8절 IG1b2 — 등록부 훑기), 레벨 listener 정정(IG1b1 리뷰): `Removing`은 `Adopted`를 받은 Level만, 알림 안 `DestroyLevel` Busy, 두 알림 안에서 주 Level이 `MainLevel()`(IG1b2 리뷰) |

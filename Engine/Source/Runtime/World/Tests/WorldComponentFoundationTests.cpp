@@ -394,6 +394,33 @@ TEST(ComponentFoundation_MarkSystemStateDirtyRecreatesOncePerFrame) {
     REQUIRE(world.Shutdown());
 }
 
+// 파괴를 정리하는 지점에서는 다시 만들 상태가 먼저다. Settle도 Tick과 같다: 지우는 것을 대신해
+// 보이기로 한 것이 늦으면 그 사이의 장면에 둘 다 없다.
+TEST(ComponentFoundation_SettleRecreatesStatesBeforeDestroys) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto actor = world.SpawnActor<EmptyActor>();
+    REQUIRE(actor);
+    auto leaving = world.AddComponent<StatefulComponent>(actor.Value());
+    auto staying = world.AddComponent<StatefulComponent>(actor.Value());
+    REQUIRE((leaving && staying));
+    REQUIRE(fixture.Frame());
+    REQUIRE(world.DestroyComponent(leaving.Value()));
+    REQUIRE(world.With<Component>(staying.Value(), [](Component& value) noexcept {
+        return value.MarkSystemStateDirty(SystemStateKind::Render);
+    }));
+    ResetEvents();
+    REQUIRE(world.Settle());
+    REQUIRE(eventCount > 2);
+    CHECK(StringView(events[0]) == "destroy:Render");
+    CHECK(StringView(events[1]) == "create:Render");
+    CHECK(!world.With<Component>(leaving.Value(), [](Component&) noexcept {}));
+    REQUIRE(world.Shutdown());
+}
+
 // 23.2절 즉시 다시 만들기: 그 자리에서 Destroy → (원하면) Create, 없던 상태도 만들고 원하지 않으면
 // 지우기만 한다. 대기 표시는 지워져 갱신 지점에서 두 번 하지 않는다. 실패는 그 종류 없이 오류,
 // 같은 종류 재진입은 Busy, 범위 밖은 InvalidArgument, 파괴 대기는 아무 일 없음.

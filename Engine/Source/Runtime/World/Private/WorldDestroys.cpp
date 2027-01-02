@@ -555,12 +555,14 @@ Result<void> World::Settle() noexcept {
 
     ObjectAccessScope scope(Access());
     for (uint32 pass = 0; pass < MaxSettlePasses; ++pass) {
-        // Tick과 같은 순서다: 편집 효과(Tick 시작) -> 우회 파괴 복구 -> 파괴 정리(빈 Level 회수
-        // 포함).
+        // Tick과 같은 순서다: 편집 효과(Tick 시작) -> 우회 파괴 복구 -> 시스템 상태 다시 만들기 ->
+        // 파괴 정리(빈 Level 회수 포함). 지우는 것을 대신해 보이기로 한 것이 늦으면 둘 다 없는
+        // 장면이 나간다.
         FlushDeferredEditEffects();
         // 진입 밖에서 남은(넘긴) 지연 변경도 적용한다(7.4절 ERD104).
         ApplyDeferredChangesAtBoundary();
         (void)RepairBypassedObjects();
+        FlushSystemStateUpdates();
         FlushDestroys();
         // 파괴 정리 hook이 World API 밖에서 또 파괴했을 수 있다(IsSettled는 Registry의 파괴
         // 요청 목록을 보지 않는다) — 복구할 것이 있었으면 다음 회차가 정리한다.

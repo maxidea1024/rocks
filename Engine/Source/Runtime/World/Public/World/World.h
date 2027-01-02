@@ -1657,11 +1657,11 @@ public:
     bool SubsystemsWantEditorFrame() const noexcept;
 
     // 저장 전에 미룬 일을 끝낸다(Docs/Design/LevelPackage/06-World.ko.md 6.3절): 미룬 편집 효과 →
-    // World API 밖 파괴 복구 → 대기 중인 파괴 → 빈 파괴 대기 Level 회수를, 모두 빌 때까지
-    // 되풀이한다 (파괴 hook이 편집 효과·파괴를 다시 쌓을 수 있다). Tick의 정리 단계와 같은 함수를
-    // 부르며 hook은 그 World 종류의 규칙대로 돈다(편집 World는 OnDestroy가 없다 — 6.6절). 오류:
-    // Tick·hook 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown, MaxSettlePasses번 안에
-    // 비지 않으면 Error 로그 뒤 Busy(hook이 끝없이 다시 쌓는다).
+    // World API 밖 파괴 복구 → 시스템 상태 다시 만들기 → 대기 중인 파괴 → 빈 파괴 대기 Level
+    // 회수를, 모두 빌 때까지 되풀이한다 (파괴 hook이 편집 효과·파괴를 다시 쌓을 수 있다). Tick의
+    // 정리 단계와 같은 함수를 부르며 hook은 그 World 종류의 규칙대로 돈다(편집 World는 OnDestroy가
+    // 없다 — 6.6절). 오류: Tick·hook 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown,
+    // MaxSettlePasses번 안에 비지 않으면 Error 로그 뒤 Busy(hook이 끝없이 다시 쌓는다).
     //
     // 사용 예(편집기 저장):
     //   if (!world.IsSettled()) { auto settled = world.Settle(); ... }
