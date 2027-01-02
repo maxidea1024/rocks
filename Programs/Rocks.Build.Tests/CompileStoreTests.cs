@@ -38,6 +38,10 @@ internal static class CompileStoreTests
         pass("compile store: changed headers, new earlier headers, PCH __has_include answers and arguments are compiled, not restored");
         await MatchesACleanBuildAsync(near, folder);
         pass("compile store: after a header, a generated header, the PCH header or the compiler changed, a new workspace gets the objects of a build without the store");
+        await KeepsOwnPathsAsync(near);
+        pass("compile store: an object that names its workspace is not shared");
+        await SeparatesEnvironmentsAsync(near, folder);
+        pass("compile store: another SDK version, include path or SDK header content is compiled, other environment variables do not matter");
         await UnstableAsync(request, folder);
         pass("compile store: a build whose inputs change while it runs publishes nothing");
         await DamageAsync(request, folder);
@@ -352,6 +356,62 @@ internal static class CompileStoreTests
         await Expect("toolchain same", workspace => workspace.Use(extended), 0, false, "the same toolchain files");
         File.WriteAllText(part, "other!");
         await Expect("toolchain after", workspace => workspace.Use(extended), compiles, false, "a toolchain file changed in place");
+    }
+
+    // 작업 사본의 경로가 글자로 든 object는 넣지 않는다. 정의와 인자에 든 절대 경로는 빌드가 처음에 거부하므로(BuildInfoTests) 소스에 적어 만든다.
+    private static async Task KeepsOwnPathsAsync(Workspace near)
+    {
+        foreach ((string name, string prefix, string separator) in new[] { ("slashes", "", "/"), ("escaped", "", @"\\"), ("wide", "u", @"\\") })
+        {
+            Workspace workspace = near.Another("names itself " + name);
+            string text = workspace.Root.Replace(@"\", separator, StringComparison.Ordinal);
+            File.AppendAllText(Path.Combine(workspace.Root, "lib", "defined.cpp"), $"extern const void* const StoreRoot;\nconst void* const StoreRoot = {prefix}\"{text}\";\n");
+            NativeBuildResult first = await workspace.BuildAsync();
+            Check(first.CompileStore!.Refused == 1 && first.CompileStore.Published == 0, name + ": an object that names its workspace is not published: " +
+                first.CompileStore.Summary(CompileStoreMode.On));
+            Directory.Delete(workspace.Request.OutputDirectory + Path.DirectorySeparatorChar + "obj", true);
+            Check(Compiled(await workspace.BuildAsync()).Length == 1, name + ": it is compiled again");
+        }
+    }
+
+    private static async Task SeparatesEnvironmentsAsync(Workspace near, string folder)
+    {
+        NativeToolchain toolchain = near.Request.Toolchain;
+        NativeToolchain With(string name, string value) => toolchain with
+        {
+            Environment = new Dictionary<string, string?>(toolchain.Environment.Where(pair => !string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase)
+            {
+                [name] = value
+            }
+        };
+        string include = toolchain.Environment.First(pair => string.Equals(pair.Key, "INCLUDE", StringComparison.OrdinalIgnoreCase)).Value!;
+        string sdk = Directory.CreateDirectory(Path.Combine(folder, "extra sdk")).FullName;
+        File.WriteAllText(Path.Combine(sdk, "StoreSdk.h"), "#pragma once\n#define STORE_SDK 1\n");
+
+        async Task<NativeBuildResult> Build(string name, NativeToolchain used, string text = "")
+        {
+            Workspace workspace = near.Another(name);
+            File.AppendAllText(Path.Combine(workspace.Root, "lib", "defined.cpp"), text);
+            workspace.Use(used);
+            return await workspace.BuildAsync();
+        }
+
+        NativeBuildResult same = await Build("environment same", toolchain);
+        int compiles = same.Actions.Count(action => action.Kind == "Compile");
+        Check(Compiled(same).Length == 0, "the same environment: " + same.CompileStore!.Summary(CompileStoreMode.On));
+        Check(Compiled(await Build("environment free", With("ROCKS_STORE_FIXTURE", "other"))).Length == 0, "a variable that compilers do not read");
+        Check(Compiled(await Build("environment sdk", With("WindowsSDKVersion", @"10.0.1.0\"))).Length == compiles, "another SDK version");
+        // 툴체인 탐지처럼 INCLUDE의 폴더를 지문에도 넣는다.
+        NativeToolchain extended = With("INCLUDE", include.TrimEnd(';') + ";" + sdk) with { FingerprintPaths = [.. toolchain.FingerprintPaths, sdk] };
+        Check(Compiled(await Build("environment include", extended)).Length == compiles, "another include path");
+
+        // SDK의 판과 자리는 같은데 헤더의 내용만 바뀐 경우다.
+        const string Uses = "#include <StoreSdk.h>\nextern const int StoreSdk;\nconst int StoreSdk = STORE_SDK;\n";
+        Check(Compiled(await Build("sdk header one", extended, Uses)).Length == 1, "a new source");
+        Check(Compiled(await Build("sdk header two", extended, Uses)).Length == 0, "the same SDK header");
+        File.WriteAllText(Path.Combine(sdk, "StoreSdk.h"), "#pragma once\n#define STORE_SDK 2\n");
+        NativeBuildResult changed = await Build("sdk header three", extended, Uses);
+        Check(Compiled(changed).Length == compiles, "a changed SDK header: " + changed.CompileStore!.Summary(CompileStoreMode.On));
     }
 
     private static async Task UnstableAsync(NativeBuildRequest request, string folder)

@@ -18,6 +18,8 @@ public sealed class CompileStoreReport
 
     private int published;
 
+    private int refused;
+
     private int errors;
 
     private int verified;
@@ -33,6 +35,9 @@ public sealed class CompileStoreReport
 
     /// <summary>넣은 액션 수다.</summary>
     public int Published => published;
+
+    /// <summary>object에 작업 사본의 경로가 들어 있어 넣지 않은 액션 수다.</summary>
+    public int Refused => refused;
 
     /// <summary>파일을 읽거나 쓰지 못한 횟수다. 빌드는 실패하지 않는다.</summary>
     public int Errors => errors;
@@ -64,6 +69,8 @@ public sealed class CompileStoreReport
 
     internal void Publish() => Interlocked.Increment(ref published);
 
+    internal void Refuse() => Interlocked.Increment(ref refused);
+
     internal void Error() => Interlocked.Increment(ref errors);
 
     internal void Same() => Interlocked.Increment(ref verified);
@@ -76,7 +83,7 @@ public sealed class CompileStoreReport
     public string Summary(CompileStoreMode mode) => string.Create(CultureInfo.InvariantCulture,
         $"Compile store ({mode.ToString().ToLowerInvariant()}): restored={restored} ({bytes / 1048576.0:0.0} MiB, {milliseconds / 1000.0:0.0} s over all slots); " +
         $"missed={absent + dependencies + includes} (no entry {absent}, changed file {dependencies}, changed include {includes}); published={published}") +
-        (damaged == 0 ? "" : $"; damaged entries removed={damaged}") + (errors == 0 ? "" : $"; file errors={errors}") +
+        (refused == 0 ? "" : $"; not shared because they name this worktree={refused}") + (damaged == 0 ? "" : $"; damaged entries removed={damaged}") + (errors == 0 ? "" : $"; file errors={errors}") +
         (mode == CompileStoreMode.Verify ? $"; verified={verified}; different={differences.Count}" : "");
 }
 

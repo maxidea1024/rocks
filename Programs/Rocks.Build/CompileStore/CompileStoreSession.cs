@@ -26,6 +26,8 @@ internal sealed class CompileStoreSession
 
     private readonly string toolchainKey;
 
+    private readonly byte[][] rootSpellings;
+
     private readonly BuildInputs inputs;
 
     private readonly IncludeCheck includes;
@@ -57,6 +59,7 @@ internal sealed class CompileStoreSession
         this.settings = settings;
         this.request = request;
         this.toolchainKey = toolchainKey;
+        rootSpellings = Spellings(DirectoryPath.Full(request.RootDirectory));
         this.inputs = inputs;
         this.includes = includes;
         store = new(settings, hooks);
@@ -288,6 +291,12 @@ internal sealed class CompileStoreSession
                 continue;
             }
 
+            if (NamesWorkspace(output))
+            {
+                Report.Refuse();
+                return false;
+            }
+
             if (store.AddBlob(index, output, inputs.Content(output)) is not StoredOutput added)
             {
                 return false;
@@ -345,8 +354,22 @@ internal sealed class CompileStoreSession
         tokens.Add("identity");
         tokens.AddRange(action.Identity.Select(workspace.Normalize));
         tokens.Add("arguments");
+        // 정의와 모듈이 준 인자에는 절대 경로가 없다(InputValidation이 거부한다). 남는 경로는 빌드가 넣은 include 폴더와 접두 매핑이다.
         tokens.AddRange(action.Arguments.Select(workspace.Normalize));
         return Fingerprints.Strings(tokens);
+    }
+
+    // object에 이 작업 사본의 경로가 글자로 들어 있는가. 경로에 기대지 않게 만든 object에는 없어야 하고, 있으면 다른 작업 사본이 받으면 안 된다.
+    private bool NamesWorkspace(string file)
+    {
+        byte[] bytes = File.ReadAllBytes(file);
+        return rootSpellings.Any(spelling => bytes.AsSpan().IndexOf(spelling) >= 0);
+    }
+
+    private static byte[][] Spellings(string root)
+    {
+        string[] texts = [.. new[] { root, root.Replace('\\', '/'), root.Replace(@"\", @"\\") }.Distinct(StringComparer.Ordinal)];
+        return [.. texts.SelectMany(text => new[] { System.Text.Encoding.UTF8.GetBytes(text), System.Text.Encoding.Unicode.GetBytes(text) })];
     }
 
     private NativeAction? PchOf(NativeAction action) =>
