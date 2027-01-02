@@ -543,7 +543,7 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
 
     // 값을 배치가 대는 행에는 대상도, 필드 칸의 모양도 뜻이 없다.
     if (!row.objects.IsEmpty() || row.slider || !row.childNames.IsEmpty() ||
-        row.acceptsAsset.IsBound() || row.hidesToggle) {
+        row.acceptsAsset.IsBound() || row.hidesToggle || row.makeAfterValue.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -916,7 +916,7 @@ Result<void> InspectorLayoutBuilder::EditField(StringView path,
     custom.row.slider = edit.slider;
     custom.row.enabled = Move(edit.enabled);
     custom.row.acceptsAsset = Move(edit.acceptsAsset);
-    custom.makeAfterValue = Move(edit.makeAfterValue);
+    custom.row.makeAfterValue = Move(edit.makeAfterValue);
     return customs_.TryPushBack(Move(custom));
 }
 

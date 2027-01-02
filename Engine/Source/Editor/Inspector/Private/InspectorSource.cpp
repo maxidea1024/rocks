@@ -1671,11 +1671,11 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
     const InspectorNode* const node = table_.Find(item.key);
     if (!made || !made.Value() || node == nullptr || node->pathCustom == InspectorNoCustom ||
         node->pathCustom >= Customs().Size() ||
-        !Customs()[node->pathCustom].makeAfterValue.IsBound()) {
+        !Customs()[node->pathCustom].row.makeAfterValue.IsBound()) {
         return made;
     }
 
-    return AddAfterValue(Customs()[node->pathCustom].makeAfterValue, made.Value(), allocator);
+    return AddAfterValue(Customs()[node->pathCustom].row.makeAfterValue, made.Value(), allocator);
 }
 
 Result<SharedPtr<ui::Element>> InspectorSource::MakeValueCell(const ui::PropertyGridItem& item,
