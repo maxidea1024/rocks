@@ -3,6 +3,7 @@
 #include "PlacedPrefabRecord.h"
 #include "ReservedRecord.h"
 #include "RootNodes.h"
+#include "WorldLedgerFields.h"
 
 #include <EditorBackend/EditorBackendLog.h>
 
@@ -23,30 +24,12 @@ namespace rocks::editor::detail {
 
 namespace {
 
-// World 장부 간선 필드 수다(Level actors·spawnedActors·levelScript, Actor
-// components·rootComponent).
-constexpr usize LedgerFieldCount = 5;
-
 // 삭제 거르기 문맥이다(CutStrongReferences의 user).
 struct DeleteContext {
     Span<const RootNode> nodes{};
     usize roots = 0;
-    Guid ledger[LedgerFieldCount] = {};
+    WorldLedgerFields ledger;
 };
-
-// T의 필드 ID다(실효 이름 — ROCKS_PROPERTY(Name="…") 또는 멤버 이름으로 찾는다). 장부 필드가
-// 없어지면 거르기가 조용히 빠지므로 계약 위반이다.
-template <class T>
-Guid FieldIdOf(const char* name) noexcept {
-    for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
-        const Span<const char> effective = field.toolName.IsEmpty() ? field.name : field.toolName;
-        if (StringView(effective.Data(), effective.Size()) == StringView(name)) {
-            return field.id;
-        }
-    }
-
-    platform::Fatal("A world ledger field of the structural edit filter is missing");
-}
 
 // 항목 거르기다(참이면 끊는다): World 장부 간선은 구조 기록의 위치가 맡으므로 빼고, 루트가 하나면
 // 부분 트리 안 owner의 참조는 모두 같은 루트 안이라 뺀다(스냅샷이 담는다). 루트가 여럿이면 안쪽
@@ -54,10 +37,8 @@ Guid FieldIdOf(const char* name) noexcept {
 // 어느 루트를 가리키는지 알 수 없어 남아 Unsupported가 된다.
 bool CutsField(void* user, const StrongReferenceField& entry) noexcept {
     const auto& context = *static_cast<const DeleteContext*>(user);
-    for (const Guid& ledger : context.ledger) {
-        if (entry.field == ledger) {
-            return false;
-        }
+    if (context.ledger.Contains(entry.field)) {
+        return false;
     }
 
     return !(context.roots == 1 && RootOf(context.nodes, entry.owner) != OutsideRoots);
@@ -323,11 +304,6 @@ Result<void> RecordedDelete::Collect(Span<const ObjectHandle> roots,
     });
     context_.nodes = doomed_.View();
     context_.roots = roots.Size() + instances.Size();
-    context_.ledger[0] = FieldIdOf<Level>("actors");
-    context_.ledger[1] = FieldIdOf<Actor>("components");
-    context_.ledger[2] = FieldIdOf<Actor>("rootComponent");
-    context_.ledger[3] = FieldIdOf<Level>("levelScript");
-    context_.ledger[4] = FieldIdOf<Level>("spawnedActors");
     return Result<void>::Success();
 }
 

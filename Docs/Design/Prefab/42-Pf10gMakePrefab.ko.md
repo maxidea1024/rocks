@@ -65,7 +65,7 @@ Optional<PrefabSaveSpace> space;
 | weak 참조 | `ReplaceReferences`의 weak 순회와 같이 찾되, 바꾸기 전 값을 값 기록으로 남긴다. 짝이 없으면 둔다 |
 | `SoftEntityId` | `MayHoldSoftEntityIds`가 참인 타입만 훑어 바꾸고 값 기록으로 남긴다. 표는 소유 Level마다 다르다(`DuplicateEntityIds`) |
 | 이벤트 연결 | 값 기록에 들어가지 않는다. 첫 판은 거부한다(`FixedReference`) |
-| 다른 인스턴스의 값 | 객체 참조는 이미 저장할 수 없으므로 `SoftEntityId`만 만난다. 되쓰기는 명시 표지를 남기지 않으므로(표지는 User와 Tool 편집만 받는다) 표지를 따로 더한다 |
+| 다른 인스턴스의 값 | 객체 참조는 이미 저장할 수 없으므로 `SoftEntityId`만 만난다. 명시 표지는 더하지 않는다. 밖의 Actor를 가리키는 값은 원형에 있을 수 없어 옮기기 전과 뒤 모두 원형과 다르고, 표지는 원형과 같은 값을 지킬 때만 쓰인다 |
 
 - World 장부의 간선(`Level.actors` 등)은 바꾸지 않는다. 지우기와 같은 거르기를 쓴다. 바꾸면 새 Actor가 목록에 두 번 들고 원래 것이 빠진다. 지울 것 안의 객체가 가진 참조도 모두 뺀다. 짝이 없는 노드도 마찬가지다.
 - `SoftEntityId`의 값은 같은 Level에서는 지역 Guid이고 다른 Level에서는 World의 ID다. 유도식을 손으로 계산하지 않는다. 원래 Actor와 새 Actor에서 두 값을 읽어 짝을 짓는다. 중첩은 `entityFrame`이 있을 수 있다.
@@ -73,6 +73,9 @@ Optional<PrefabSaveSpace> space;
 - 한 필드가 강한 참조와 `SoftEntityId`를 함께 담으면 기록 하나로 써야 한다. 할 수 없는 모양이면 거부한다.
 - 기록할 수 없는 모양(정적 배열, struct 안의 강한 참조)이 고른 것을 가리키면 거부한다. 읽기 전용 Level의 객체가 가리켜도 거부한다. 모두 에셋을 저장하기 전에 본다.
 - 식생은 기반 Component를 `SoftEntityId`로 기억하고, Transaction이 닫힐 때 찾지 못하면 그 식생을 없앤다. 그래서 `SoftEntityId`를 빠짐없이 옮겨야 한다. 더한 Component의 이름이 새 인스턴스에서도 같은지 구현할 때 확인한다(`subPath`가 이름에 기댄다).
+- 부착(`SceneComponent.attachParent`)은 weak 필드지만 옮기지 않는다. 부모의 자식 목록은 저장하지 않는 장부라 값만 바꾸면 둘이 어긋난다. 고른 Actor에 붙은 것은 함께 들어가므로 밖에 남는 자식은 없다. 지우기와 놓기의 기록이 부착을 맡는다.
+- Transient 필드와 Level 객체의 배치 기록은 보지 않는다. 배치 기록은 저장할 때 펼친 객체에서 다시 뜬다. 펼치지 못한 인스턴스의 기록이 가리키던 것은 옮겨지지 않는다. 한계로 둔다.
+- 구현은 `ReferenceMove`다(EditorBackend). `Check`가 쓰지 않고 거부할 것을 찾고, `Move`가 쓸 값을 모두 준비한 뒤 `CutStrongReferences`와 `SwapRecorded`로 쓴다. 뒤 단계가 실패하면 `Revert`가 되돌린다. `SwapRecorded`는 준비한 값 상자를 객체와 맞바꾸고 기록한다.
 
 **중첩으로 넣는 인스턴스.** 고른 인스턴스의 배치를 그대로 떠서 중첩으로 저장한다(`PrefabSaveInput::nested`). NodeGuid는 원래 `instanceGuid`다. 명시 표지와 더한 노드의 NodeGuid는 `PrefabSaveInput::inputs`에 `PrefabPlacementSync::FillCaptureInput`을 넘겨야 담긴다. 인스턴스 하나만 골랐어도 새 prefab을 만든다. variant 만들기와 다르다. 부착된 인스턴스는 부모가 어디든 수집이 거부한다. 편집기도 그런 부착을 막는다(E8). 보통 Actor가 고른 인스턴스에 붙은 것도 저장할 수 없다. 둘 다 에셋을 만들기 전에 거부한다. 푸는 것은 중첩의 부착을 저장하는 일(E8, PF10f)이다. 인스턴스가 함께 고른 보통 Actor를 객체로 가리키는 경우도 거부한다(E8).
 
