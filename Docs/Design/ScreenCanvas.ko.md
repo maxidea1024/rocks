@@ -1,6 +1,6 @@
 # 화면에 바로 그리기(ScreenCanvas)
 
-설계일 2027-01-02, 개정 7(눌림 영역의 세부). SC1·SC2·SC3·SC4는 구현했다(11장). 담당은 UI 세션이다.
+설계일 2027-01-02, 개정 8(SC5 세부 제안). SC1·SC2·SC3·SC4는 구현했다(11장). 담당은 UI 세션이다.
 
 게임 코드가 위젯을 만들지 않고 프레임마다 글자, 선, 상자, 그림을 플레이어의 화면에 바로 그리는 기능이다. 조준선, 표적 표시, 머리 위 이름, 드래그로 고르는 사각형, 시제품 HUD에 쓴다. UE의 `AHUD::DrawHUD`와 `UCanvas`에 대응한다. 글꼴 설계의 [FP5](Font/10-Stages.ko.md)가 이 문서다.
 
@@ -220,10 +220,24 @@ public:
 
 `DrawToRenderTarget(target, options, draw)`. `draw`는 같은 `ScreenCanvas`를 받고, 시점이 없어 `Project`는 쓸 수 없다. UE의 `BeginDrawCanvasToRenderTarget`과 `UCanvasRenderTarget2D`에 대응한다.
 
-- 순서는 [RenderTargetTexture 7.1절](RenderTargetTexture/04-DrawMaterial.ko.md)의 줄을 따른다. 같은 대상에 머티리얼로 그리기, 지우기, canvas로 그리기가 부른 순서대로 일어난다.
-- `draw`는 부른 자리에서 바로 불려 기록을 만들고, 그 기록이 줄에 들어간다. 텍스처와 머티리얼을 읽는 중이면 줄에서 기다린다.
-- 호스트가 packet을 채우는 동안에는 render target 창구를 부르면 치명 오류다. Sandbox에서 `DrawScreen`이 불리는 자리가 그 안인지 SC5 전에 확인하고, 그렇다면 부르는 자리를 앞으로 옮긴다.
-- UI 렌더러가 만드는 대상은 8 bit뿐이라, 그 대상에 그린 뒤 복사하면 RGBA16f 대상의 밝은 값이 잘린다. render target에 바로 그리는 pass가 필요하다. 이 부분은 render target 쪽과 세부를 정한 뒤 구현한다.
+아래 세부는 제안이다. 줄을 맡은 Terrain 세션, 렌더러를 맡은 Rendering 세션과 정한 뒤 구현한다.
+
+**부르는 쪽.** `ScreenCanvasSubsystem::DrawToRenderTarget(target, options, draw, done) → 번호`. `draw`는 그 자리에서 한 번 불리고, 기록은 사본으로 남는다. 부른 뒤에 게임의 값이 바뀌어도 그림은 부른 때의 것이다. 크기는 부른 때의 대상 크기이고, 좌표 1은 픽셀 하나다(UI 배율을 곱하지 않는다). 눌림 영역은 넣을 수 없다. 취소와 `done`, 바로 돌려주는 오류는 `RenderTargetScene::DrawMaterial`과 같다.
+
+**줄.** [RenderTargetTexture 7.1절](RenderTargetTexture/04-DrawMaterial.ko.md)의 줄에 요청의 종류 `Passes`를 더한다. 그래서 같은 대상에 머티리얼로 그리기, 지우기, 복사, canvas로 그리기가 부른 순서대로 일어나고, 묶음(7.7절)과 자동 mip도 그대로 쓴다. 줄은 UI를 모르고 인터페이스 둘만 안다.
+
+| 인터페이스 | lane | 하는 일 |
+|---|---|---|
+| `RenderTargetPassSource` | 게임 | 줄이 요청과 함께 갖는다. `Prepare()`는 읽는 중인 텍스처와 머티리얼이 있으면 `NotReady`, 읽지 못했으면 그 오류를 준다. `Record(arena)`는 packet에 실을 기록의 사본을 만든다. `NotReady`로 돌아온 요청을 다시 보낼 수 있어야 하므로 원본은 요청이 끝날 때까지 남는다 |
+| `RenderTargetPasses` | 렌더 | packet의 요청이 가리킨다. `AddPasses(graph, lane, target, width, height)`가 장면의 그래프에 pass를 더한다. 아직 그릴 수 없으면 `NotReady`를 주고 아무것도 더하지 않는다 |
+
+UiRender가 둘을 구현한다. Renderer는 UiRender에 의존하지 않는다. "적었다" 표시(7.4절)는 그 pass가 실행될 때 남긴다.
+
+**색.** 대상에는 선형 값을 쓴다. UI 셰이더의 선형 출력을 쓰고, sRGB 형식은 장치가 부호화한다. 화면용 파이프라인은 8 bit 형식 둘뿐이라, 대상의 형식마다 처음 쓸 때 파이프라인을 만든다. 알파는 덮은 정도다(7.2절의 표와 같다). `Additive`와 `Modulate`는 알파를 그대로 둔다.
+
+**글자.** 글리프 아틀라스는 프레임이 지나면 바뀔 수 있다. 줄에서 기다리는 기록은 글리프의 UV가 아니라 글 배치를 갖고, 보낼 때마다 UV를 다시 찾는다.
+
+**확인할 것.** 호스트가 packet을 채우는 동안에는 render target 창구를 부르면 치명 오류다. `DrawScreen`이 불리는 자리가 그 안인지 구현 전에 확인하고, 그렇다면 부르는 자리를 앞으로 옮긴다.
 
 ## 8. 결정
 
@@ -267,6 +281,7 @@ public:
 
 ## 11. 개정 기록
 
+- 개정 8(2027-01-02): 7장에 SC5의 세부 제안을 적었다. render target의 줄에 pass를 더하는 요청을 새로 두고, 대상의 형식마다 선형 출력 파이프라인을 만든다.
 - 개정 7(2027-01-02): SC4를 구현하며 맞췄다. 판정하는 쪽을 거는 곳은 PlayerController가 아니라 World의 `GameplayWorldSubsystem`이다(PlayerController가 재생성되어도 다시 걸 필요가 없다). 같은 priority면 위에 그린 소스가 먼저다. 포인터마다 사건을 따로 보내고, 영역에서 시작한 누름의 놓음은 Actor에 보내지 않는다.
 - 개정 6(2027-01-02): SC3 리뷰를 반영했다. 한 채널 텍스처를 압축 설정에 맞게 읽고, 거리장 글자의 칸을 외곽선만큼 넓히고, 유한하지 않은 글자 값을 거절한다.
 - 개정 5(2027-01-02): SC3을 구현하며 맞췄다. 글꼴을 쥐는 곳과 놓는 때, 외곽선 두께의 단위와 한도, 마스크 글자를 삼각형으로 기록하는 까닭, 화소 시험의 자리를 적었다.
