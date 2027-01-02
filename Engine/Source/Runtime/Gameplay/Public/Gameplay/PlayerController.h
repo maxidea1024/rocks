@@ -589,18 +589,22 @@ private:
 
     // 이번 프레임의 마우스와 손가락을 가리킨 것에 알린다(OnTick — 입력 스냅숏 뒤).
     void DispatchPointers() noexcept;
-    // screen이 null이면 화면에 그린 눌림 영역을 묻지 않는다.
-    void DispatchFinger(uint32 finger, bool canPoint, ScreenHitTarget* screen) noexcept;
-    void DispatchMouse(bool canPoint, ScreenHitTarget* screen) noexcept;
+    // asksScreen이면 화면에 그린 눌림 영역에 먼저 묻는다.
+    void DispatchFinger(uint32 finger, bool canPoint, bool asksScreen) noexcept;
+    void DispatchMouse(bool canPoint, bool asksScreen) noexcept;
     struct MouseDispatch;
     // clickKeys(비면 왼쪽 단추)의 누름과 놓음을 커서 자리에 알린다.
     void DispatchClicks(const MouseDispatch& mouse) noexcept;
     // key가 이번 프레임에 눌리거나 놓였으면 커서 자리에 알린다.
     void DispatchClickKey(input::InputKey key, const MouseDispatch& mouse) noexcept;
-    // 이 World의 눌림 영역을 판정하는 쪽이다. 없으면 null이다.
+    // 이 World의 눌림 영역을 판정하는 쪽이다. 없으면 null이다. 사건을 받은 게임 코드가 떼거나 바꿀
+    // 수 있으므로 부를 때마다 다시 찾는다.
     ScreenHitTarget* FindScreenHitTarget() const noexcept;
-    // 마우스와 모든 손가락이 누르거나 가리키던 눌림 영역을 끝낸다.
-    void CancelScreenHits(ScreenHitTarget& screen) noexcept;
+    // key를 눌림 영역에 누른다. 참이면 Actor에 누름을 보내지 않는다.
+    bool PressScreenKey(input::InputKey key, const ScreenPointer& pointer) noexcept;
+    // 마우스와 모든 손가락이 누르거나 가리키던 눌림 영역을 끝낸다. 영역이 가져간 누름의 놓음은 그
+    // 뒤에도 Actor에 가지 않는다.
+    void CancelScreenHits() noexcept;
     // 가리키고 있던 것에 나감을 보내고 비운다.
     void LeavePointer(PointerTarget& target, PointerHitSource source, uint32 finger) noexcept;
     void LeavePointers() noexcept;
@@ -690,6 +694,10 @@ private:
     ROCKS_NATIVE() bool interceptingInput_ = false;
     // 눌림 영역에 누름을 알린 마우스 키다. 놓음을 받지 못한 키를 찾아 끝낸다.
     ROCKS_NATIVE() Array<input::InputKey> screenKeys_;
+    // 눌림 영역이 누름을 가져간 마우스 키와 손가락(bit)이다. 놓을 때까지 남아 Actor에 놓음을
+    // 막는다.
+    ROCKS_NATIVE() Array<input::InputKey> takenKeys_;
+    ROCKS_NATIVE() uint32 takenFingers_ = 0;
     ROCKS_NATIVE() bool isGameUiHidden_ = false;
     ROCKS_NATIVE() input::TouchGestureRecognizer gestures_;
     ROCKS_NATIVE() bool gestureRecognizerEnabled_ = false;

@@ -112,9 +112,19 @@ const ScreenHitList::Area* ScreenCanvasHits::AreaOf(const Contact& contact) cons
                : nullptr;
 }
 
-ScreenHitEvent ScreenCanvasHits::EventOf(const Contact& contact, ScreenHitEventKind kind,
-                                         Vec2 position) const noexcept {
-    const PlayerAreas* const found = FindPlayer(contact.player);
+bool ScreenCanvasHits::IsInside(const Contact& contact,
+                                const ScreenPointer& pointer) const noexcept {
+    const ScreenHitList::Area* const area = AreaOf(contact);
+    if (area == nullptr || !pointer.isOver) {
+        return false;
+    }
+
+    PlayerAreas& owner = *FindPlayer(contact.player);
+    return owner.lists[owner.shown].Contains(*area, pointer.position);
+}
+
+ScreenHitEvent ScreenCanvasHits::EventOf(const Contact& contact,
+                                         ScreenHitEventKind kind) const noexcept {
     ScreenHitEvent event;
     event.kind = kind;
     event.name = contact.name.View();
@@ -123,11 +133,11 @@ ScreenHitEvent ScreenCanvasHits::EventOf(const Contact& contact, ScreenHitEventK
     event.source = contact.device;
     event.finger = contact.finger;
     event.key = contact.key;
-    event.position = found != nullptr ? position - found->lists[found->shown].Origin() : position;
+    event.position = contact.position - contact.origin;
     return event;
 }
 
-void ScreenCanvasHits::End(Array<Contact>& contacts, usize index, Vec2 position, bool inside,
+void ScreenCanvasHits::End(Array<Contact>& contacts, usize index, bool inside,
                            bool cancelled) noexcept {
     // 받은 쪽이 목록을 바꿔도 되게 먼저 꺼낸다.
     const Contact ended = Move(contacts[index]);
@@ -136,34 +146,50 @@ void ScreenCanvasHits::End(Array<Contact>& contacts, usize index, Vec2 position,
         return;
     }
 
-    ScreenHitEvent event = EventOf(
-        ended, &contacts == &presses_ ? ScreenHitEventKind::Released : ScreenHitEventKind::Left,
-        position);
+    ScreenHitEvent event = EventOf(ended, &contacts == &presses_ ? ScreenHitEventKind::Released
+                                                                 : ScreenHitEventKind::Left);
     event.inside = inside;
     event.cancelled = cancelled;
     ended.source->OnHitArea(event);
 }
 
 template <class Predicate>
-void ScreenCanvasHits::CancelIf(Vec2 position, Predicate&& predicate) noexcept {
+void ScreenCanvasHits::CancelIf(Predicate&& predicate) noexcept {
     // 받은 쪽이 목록을 줄일 수 있어 뒤에서부터 번호로 돈다. 놓음이 나감보다 먼저다.
     for (usize index = presses_.Size(); index > 0; --index) {
         if (index <= presses_.Size() && predicate(presses_[index - 1])) {
-            End(presses_, index - 1, position, false, true);
+            End(presses_, index - 1, false, true);
         }
     }
 
     for (usize index = overs_.Size(); index > 0; --index) {
         if (index <= overs_.Size() && predicate(overs_[index - 1])) {
-            End(overs_, index - 1, position, false, false);
+            End(overs_, index - 1, false, false);
         }
     }
 }
 
+void ScreenCanvasHits::Follow(const PlayerController& player,
+                              const ScreenPointer& pointer) noexcept {
+    const auto follow = [&](Array<Contact>& contacts) noexcept {
+        for (Contact& contact : contacts) {
+            if (!IsSame(contact, player, pointer)) {
+                continue;
+            }
+
+            contact.position = pointer.position;
+            if (const PlayerAreas* const found = FindPlayer(contact.player); found != nullptr) {
+                contact.origin = found->lists[found->shown].Origin();
+            }
+        }
+    };
+    follow(presses_);
+    follow(overs_);
+}
+
 void ScreenCanvasHits::EndOrphans() noexcept {
-    CancelIf({}, [this](const Contact& contact) noexcept {
-        return !world_.HasActor(contact.controller);
-    });
+    CancelIf(
+        [this](const Contact& contact) noexcept { return !world_.HasActor(contact.controller); });
 }
 
 bool ScreenCanvasHits::Begin(Array<Contact>& contacts, const PlayerController& player,
@@ -189,9 +215,10 @@ bool ScreenCanvasHits::Begin(Array<Contact>& contacts, const PlayerController& p
     contact.key = key;
     contact.source = area.source;
     contact.consumesInput = area.consumesInput;
-    ScreenHitEvent event = EventOf(
-        contact, &contacts == &presses_ ? ScreenHitEventKind::Pressed : ScreenHitEventKind::Entered,
-        pointer.position);
+    contact.position = pointer.position;
+    contact.origin = areas.Origin();
+    ScreenHitEvent event = EventOf(contact, &contacts == &presses_ ? ScreenHitEventKind::Pressed
+                                                                   : ScreenHitEventKind::Entered);
     // 받은 쪽이 이 기록을 지워도 남는 이름이다.
     event.name = areas.NameOf(area);
     event.inside = true;
@@ -203,6 +230,15 @@ bool ScreenCanvasHits::Begin(Array<Contact>& contacts, const PlayerController& p
 bool ScreenCanvasHits::PressScreen(PlayerController& player, const ScreenPointer& pointer,
                                    input::InputKey key) noexcept {
     EndOrphans();
+    Follow(player, pointer);
+    // 놓음을 받지 못한 채 다시 눌렀다. 앞의 누름은 취소로 끝낸다.
+    for (usize index = presses_.Size(); index > 0; --index) {
+        if (index <= presses_.Size() && IsSame(presses_[index - 1], player, pointer) &&
+            presses_[index - 1].key == key) {
+            End(presses_, index - 1, false, true);
+        }
+    }
+
     ScreenHitList* const areas = ShownAreas(player);
     if (areas == nullptr || !pointer.isOver) {
         return false;
@@ -225,6 +261,7 @@ bool ScreenCanvasHits::PressScreen(PlayerController& player, const ScreenPointer
 bool ScreenCanvasHits::ReleaseScreen(PlayerController& player, const ScreenPointer& pointer,
                                      input::InputKey key, bool cancelled) noexcept {
     EndOrphans();
+    Follow(player, pointer);
     bool consumed = false;
     ScreenHitList* const areas = ShownAreas(player);
     if (areas != nullptr && pointer.isOver) {
@@ -247,17 +284,15 @@ bool ScreenCanvasHits::ReleaseScreen(PlayerController& player, const ScreenPoint
         }
 
         const Contact& press = presses_[index];
-        const ScreenHitList::Area* const area = AreaOf(press);
         consumed = consumed || press.consumesInput;
-        End(presses_, index, pointer.position,
-            area != nullptr && pointer.isOver && areas->Contains(*area, pointer.position),
-            cancelled || area == nullptr);
+        End(presses_, index, IsInside(press, pointer), cancelled || AreaOf(press) == nullptr);
     }
 }
 
 bool ScreenCanvasHits::MoveOverScreen(PlayerController& player,
                                       const ScreenPointer& pointer) noexcept {
     EndOrphans();
+    Follow(player, pointer);
     // 이번에 넣지 않은 영역의 누름을 끝낸다. 기록은 놓을 때까지 남아 Actor를 막는다.
     for (usize index = 0; index < presses_.Size(); ++index) {
         Contact& press = presses_[index];
@@ -267,7 +302,7 @@ bool ScreenCanvasHits::MoveOverScreen(PlayerController& player,
         }
 
         ScreenCanvasSource& source = *press.source;
-        ScreenHitEvent event = EventOf(press, ScreenHitEventKind::Released, pointer.position);
+        ScreenHitEvent event = EventOf(press, ScreenHitEventKind::Released);
         event.cancelled = true;
         // 더 쓰지 않는 이름을 꺼내, 받은 쪽이 목록을 바꿔도 남게 한다.
         const String name = Move(press.name);
@@ -293,7 +328,7 @@ bool ScreenCanvasHits::MoveOverScreen(PlayerController& player,
 
         const ScreenHitList::Area* const area = AreaOf(overs_[index - 1]);
         if (area == nullptr || !area->hit) {
-            End(overs_, index - 1, pointer.position, false, false);
+            End(overs_, index - 1, false, false);
         }
     }
 
@@ -321,8 +356,8 @@ bool ScreenCanvasHits::IsOver(const PlayerController& player, const ScreenPointe
 
 void ScreenCanvasHits::CancelScreen(PlayerController& player,
                                     const ScreenPointer& pointer) noexcept {
-    CancelIf(pointer.position,
-             [&](const Contact& contact) noexcept { return IsSame(contact, player, pointer); });
+    Follow(player, pointer);
+    CancelIf([&](const Contact& contact) noexcept { return IsSame(contact, player, pointer); });
 }
 
 } // namespace rocks

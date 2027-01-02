@@ -362,6 +362,29 @@ TEST(ScreenHitArea_EndsWhenTheAreaIsGone) {
     CHECK(bench.log.Take("Ax Al "));
     bench.Cancel(at);
     CHECK(bench.log.Take(""));
+
+    // 놓음을 받지 못한 채 다시 누르면 앞의 누름은 취소다.
+    CHECK(bench.Press(at) && bench.log.Take("Ap "));
+    CHECK(bench.Press(at) && bench.log.Take("Ax Ap "));
+    CHECK(bench.Release(at) && bench.log.Take("Ar "));
+}
+
+// 호스트가 화면을 비우면 보이지 않는 영역은 눌리지 않는다.
+TEST(ScreenHitArea_EndsWithTheHostView) {
+    HitBench bench;
+    REQUIRE(bench.ready);
+    AreaSource source(bench.log);
+    source.areas[0] = {"Area", {Vec2(10, 10), Vec2(50, 50)}, {}};
+    source.count = 1;
+    REQUIRE(bench.Canvases().AddSource(source));
+    REQUIRE(bench.Draw());
+    const ScreenPointer at = HitBench::At({20, 20});
+    CHECK(bench.Press(at) && bench.log.Take("Ap "));
+    bench.world->GetSubsystem<ui::WorldWidgetSubsystem>()->ClearPlayerView(0);
+    REQUIRE(bench.Draw());
+    CHECK(!bench.MoveTo(at) && bench.log.Take("Ax "));
+    CHECK(bench.log.last.position == Vec2(20, 20));
+    CHECK(bench.Release(at) && !bench.Press(at) && bench.log.Take(""));
 }
 
 // 뺀 소스에는 알리지 않는다. 사건을 받는 도중에 빼도 된다.

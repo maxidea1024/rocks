@@ -65,6 +65,9 @@ private:
         ScreenCanvasSource* source = nullptr;
         String name;
         bool consumesInput = false;
+        // 마지막으로 본 포인터의 자리와 그 화면의 원점이다.
+        Vec2 position{};
+        Vec2 origin{};
     };
 
     PlayerAreas* FindPlayer(ObjectHandle player) const noexcept;
@@ -73,20 +76,23 @@ private:
                        const ScreenPointer& pointer) noexcept;
     // contact의 영역이 아직 있으면 그것이다.
     const ScreenHitList::Area* AreaOf(const Contact& contact) const noexcept;
+    // pointer가 contact의 영역 안인지다.
+    bool IsInside(const Contact& contact, const ScreenPointer& pointer) const noexcept;
     bool IsOver(const PlayerController& player, const ScreenPointer& pointer,
                 const ScreenCanvasSource* source, StringView name) const noexcept;
-    ScreenHitEvent EventOf(const Contact& contact, ScreenHitEventKind kind,
-                           Vec2 position) const noexcept;
+    ScreenHitEvent EventOf(const Contact& contact, ScreenHitEventKind kind) const noexcept;
     // contacts(presses_나 overs_)에 area를 더하고 Pressed나 Entered를 보낸다. 더하지 못하면 보내지
     // 않고 거짓이다.
     bool Begin(Array<Contact>& contacts, const PlayerController& player,
                const ScreenPointer& pointer, input::InputKey key, const ScreenHitList& areas,
                const ScreenHitList::Area& area) noexcept;
     // contacts에서 꺼내고 Released나 Left를 보낸다.
-    void End(Array<Contact>& contacts, usize index, Vec2 position, bool inside,
-             bool cancelled) noexcept;
+    void End(Array<Contact>& contacts, usize index, bool inside, bool cancelled) noexcept;
+    // predicate가 참인 누름과 가리킴을 끝낸다.
     template <class Predicate>
-    void CancelIf(Vec2 position, Predicate&& predicate) noexcept;
+    void CancelIf(Predicate&& predicate) noexcept;
+    // pointer가 누르거나 가리키던 기록에 지금 자리를 적는다.
+    void Follow(const PlayerController& player, const ScreenPointer& pointer) noexcept;
     // 재생성이나 World 전환으로 없어진 PlayerController의 것을 끝낸다.
     void EndOrphans() noexcept;
 

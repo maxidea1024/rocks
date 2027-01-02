@@ -163,7 +163,8 @@ public:
 
     // 위젯 없이 화면에 그린 것을 누르게 하는 쪽을 건다(Gameplay/ScreenHitTarget.h). World에
     // 하나이고, PlayerController가 포인터로 World의 Actor를 찾기 전에 묻는다. null이면 뗀다.
-    // target은 뗄 때까지 살아 있어야 한다. 오류: 다른 것이 걸려 있음(Busy).
+    // target은 뗄 때까지 살아 있어야 한다. target이 부르는 게임 코드 안에서 떼도 된다. 오류: 다른
+    // 것이 걸려 있음(Busy).
     Result<void> SetScreenHitTarget(ScreenHitTarget* target) noexcept;
 
     ScreenHitTarget* GetScreenHitTarget() const noexcept {

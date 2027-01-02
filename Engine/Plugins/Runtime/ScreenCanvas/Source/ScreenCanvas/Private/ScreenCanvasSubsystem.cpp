@@ -276,6 +276,10 @@ ScreenCanvasSubsystem::DrawPlayerScreen(const ui::ScreenDrawContext& context) no
     return Drawn::Success(SharedPtr<ui::Element>(screen.layer));
 }
 
+void ScreenCanvasSubsystem::HidePlayerScreen(ObjectHandle player) noexcept {
+    hits_->Forget(player);
+}
+
 void ScreenCanvasSubsystem::DrawHitAreas(const ScreenCanvasTarget& target,
                                          ScreenHitList& areas) const noexcept {
     const Vec2 origin = areas.Origin();

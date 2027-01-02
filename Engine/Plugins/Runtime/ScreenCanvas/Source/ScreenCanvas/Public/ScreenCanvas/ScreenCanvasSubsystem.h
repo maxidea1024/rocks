@@ -59,6 +59,7 @@ private:
 
     Result<SharedPtr<ui::Element>>
     DrawPlayerScreen(const ui::ScreenDrawContext& context) noexcept override;
+    void HidePlayerScreen(ObjectHandle player) noexcept override;
     Result<PlayerScreen*> EnsureScreen(const ui::ScreenDrawContext& context) noexcept;
 
     // screen_canvas.show_hit_areas가 영역의 테두리와 이름을 그린다.

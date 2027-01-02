@@ -26,9 +26,9 @@ public:
     virtual void DrawScreen(ScreenCanvas& canvas) noexcept = 0;
 
     // ScreenCanvas::AddHitArea로 넣은 영역을 누르거나 놓거나, 포인터가 들어오거나 나갔다
-    // (ScreenCanvas/ScreenHitEvent.h, UE NotifyHitBoxClick 등). PlayerController가 입력을 받는 때에
-    // 불리고 그리는 중에는 불리지 않는다. 이 안에서 소스를 더하거나 빼도 된다. 뺀 소스에는 더 오지
-    // 않는다.
+    // (ScreenCanvas/ScreenHitEvent.h, UE NotifyHitBoxClick 등). PlayerController가 입력을 받는 때와
+    // 없어지는 때(World를 정리하는 중일 수 있다)에 불리고, 그리는 중에는 불리지 않는다. 이 안에서
+    // 소스를 더하거나 빼도 된다. 뺀 소스에는 더 오지 않는다.
     virtual void OnHitArea(const ScreenHitEvent& event) noexcept {
         (void)event;
     }

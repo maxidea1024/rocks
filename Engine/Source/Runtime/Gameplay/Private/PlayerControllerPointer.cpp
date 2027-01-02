@@ -19,6 +19,21 @@ namespace {
 constexpr input::InputKey DefaultClickKey =
     input::InputKey::FromMouseButton(input::MouseButton::Left);
 
+static_assert(input::MaxTouches <= 32);
+
+// keys에서 key를 뺀다. 있었으면 참이다.
+bool TakeScreenKey(Array<input::InputKey>& keys, input::InputKey key) noexcept {
+    bool found = false;
+    for (usize index = keys.Size(); index > 0; --index) {
+        if (keys[index - 1] == key) {
+            found = true;
+            (void)keys.TryRemoveAt(index - 1);
+        }
+    }
+
+    return found;
+}
+
 } // namespace
 
 // 마우스 단추를 알릴 곳이다.
@@ -26,7 +41,7 @@ struct PlayerController::MouseDispatch {
     // World에서 가리킨 것이다. clicks가 참일 때만 쓴다.
     PointerHit world;
     ScreenPointer pointer;
-    ScreenHitTarget* screen = nullptr;
+    bool asksScreen = false;
     // World의 것에도 알린다(enableClickEvents).
     bool clicks = false;
 };
@@ -36,18 +51,53 @@ ScreenHitTarget* PlayerController::FindScreenHitTarget() const noexcept {
     return gameplay != nullptr ? gameplay->GetScreenHitTarget() : nullptr;
 }
 
-void PlayerController::CancelScreenHits(ScreenHitTarget& screen) noexcept {
-    for (uint32 finger = 0; finger < input::MaxTouches; ++finger) {
-        screen.CancelScreen(
-            *this, {.source = PointerHitSource::Touch,
-                    .finger = static_cast<uint8>(finger),
-                    .position = {playerInput_.TouchX(finger), playerInput_.TouchY(finger)}});
+void PlayerController::CancelScreenHits() noexcept {
+    screenKeys_.Clear();
+    if (FindScreenHitTarget() == nullptr) {
+        return;
     }
 
-    screen.CancelScreen(*this, {.source = PointerHitSource::Mouse,
-                                .finger = 0,
-                                .position = {playerInput_.MouseX(), playerInput_.MouseY()}});
-    screenKeys_.Clear();
+    const auto cancel = [this](const ScreenPointer& pointer) noexcept {
+        if (ScreenHitTarget* const screen = FindScreenHitTarget(); screen != nullptr) {
+            screen->CancelScreen(*this, pointer);
+        }
+    };
+    for (uint32 finger = 0; finger < input::MaxTouches; ++finger) {
+        cancel({.source = PointerHitSource::Touch,
+                .finger = static_cast<uint8>(finger),
+                .position = {playerInput_.TouchX(finger), playerInput_.TouchY(finger)}});
+    }
+
+    cancel({.source = PointerHitSource::Mouse,
+            .finger = 0,
+            .position = {playerInput_.MouseX(), playerInput_.MouseY()}});
+}
+
+bool PlayerController::PressScreenKey(input::InputKey key, const ScreenPointer& pointer) noexcept {
+    (void)TakeScreenKey(takenKeys_, key);
+    if (FindScreenHitTarget() == nullptr || !pointer.isOver) {
+        return false;
+    }
+
+    auto kept = takenKeys_.TryReserve(takenKeys_.Size() + 1);
+    if (kept) {
+        kept = screenKeys_.TryPushBack(key);
+    }
+
+    if (!kept) {
+        // 놓음을 지킬 수 없는 누름은 영역에도 Actor에도 알리지 않는다. 무엇이 덮였는지 모른다.
+        Log::Error(LogGameplay, "A click on the screen is lost: {Error}",
+                   ErrorCodeName(kept.Error()));
+        return true;
+    }
+
+    const bool taken = FindScreenHitTarget()->PressScreen(*this, pointer, key);
+    if (taken) {
+        // 자리를 잡아 두었다.
+        (void)takenKeys_.TryPushBack(key);
+    }
+
+    return taken;
 }
 
 PointerHit PlayerController::TracePointer(PointerHitSource source, uint32 finger,
@@ -78,8 +128,7 @@ void PlayerController::LeavePointer(PointerTarget& target, PointerHitSource sour
     target = DispatchPointerOver(GetWorld(), target, pointer);
 }
 
-void PlayerController::DispatchFinger(uint32 finger, bool canPoint,
-                                      ScreenHitTarget* screen) noexcept {
+void PlayerController::DispatchFinger(uint32 finger, bool canPoint, bool asksScreen) noexcept {
     PointerTarget& target = fingerTargets_[finger];
     const bool down = playerInput_.IsTouchDown(finger);
     const bool began = playerInput_.WasTouchBegan(finger);
@@ -96,12 +145,18 @@ void PlayerController::DispatchFinger(uint32 finger, bool canPoint,
                      .finger = static_cast<uint8>(finger),
                      .position = position,
                      .isOver = true};
-    if (screen != nullptr && !down && !began && !ended) {
-        screen->CancelScreen(*this, at);
-        screen = nullptr;
+    const uint32 fingerBit = 1u << finger;
+    const auto findScreen = [&]() noexcept { return asksScreen ? FindScreenHitTarget() : nullptr; };
+    if (!down && !began && !ended) {
+        takenFingers_ &= ~fingerBit;
+        if (ScreenHitTarget* const screen = findScreen(); screen != nullptr) {
+            screen->CancelScreen(*this, at);
+        }
+
+        asksScreen = false;
     }
 
-    if (!over && !buttons && screen == nullptr) {
+    if (!over && !buttons && !asksScreen) {
         return;
     }
 
@@ -113,6 +168,7 @@ void PlayerController::DispatchFinger(uint32 finger, bool canPoint,
 
     // 눌림 영역이 가져가면 World의 것을 가리키지 않는다.
     const auto point = [&]() noexcept {
+        ScreenHitTarget* const screen = findScreen();
         if (screen != nullptr && screen->MoveOverScreen(*this, at)) {
             LeavePointer(target, PointerHitSource::Touch, finger);
         } else if (over) {
@@ -124,7 +180,9 @@ void PlayerController::DispatchFinger(uint32 finger, bool canPoint,
         const Vec2 start(playerInput_.TouchStartX(finger), playerInput_.TouchStartY(finger));
         ScreenPointer touched = at;
         touched.position = start;
+        ScreenHitTarget* const screen = findScreen();
         const bool taken = screen != nullptr && screen->PressScreen(*this, touched, {});
+        takenFingers_ = taken ? takenFingers_ | fingerBit : takenFingers_ & ~fingerBit;
         if (buttons && !taken) {
             DispatchPointerButton(
                 world,
@@ -138,14 +196,19 @@ void PlayerController::DispatchFinger(uint32 finger, bool canPoint,
         // 프레임 사이에 다른 곳으로 옮겨 가서 놓았으면 옮긴 것을 먼저 알린다.
         point();
         const bool cancelled = playerInput_.WasTouchCancelled(finger);
-        const bool taken = screen != nullptr && screen->ReleaseScreen(*this, at, {}, cancelled);
+        bool taken = (takenFingers_ & fingerBit) != 0;
+        takenFingers_ &= ~fingerBit;
+        if (ScreenHitTarget* const screen = findScreen(); screen != nullptr) {
+            taken = screen->ReleaseScreen(*this, at, {}, cancelled) || taken;
+        }
+
         if (buttons && !taken) {
             pointer.cancelled = cancelled;
             DispatchPointerButton(world, pointer, true);
             pointer.cancelled = false;
         }
 
-        if (screen != nullptr) {
+        if (ScreenHitTarget* const screen = findScreen(); screen != nullptr) {
             ScreenPointer lifted = at;
             lifted.isOver = false;
             (void)screen->MoveOverScreen(*this, lifted);
@@ -182,16 +245,14 @@ void PlayerController::DispatchClickKey(input::InputKey key, const MouseDispatch
         }
     }
 
-    ScreenHitTarget* const screen = mouse.screen;
     const auto release = [&]() noexcept {
-        for (usize index = screenKeys_.Size(); index > 0; --index) {
-            if (screenKeys_[index - 1] == key) {
-                (void)screenKeys_.TryRemoveAt(index - 1);
-            }
+        (void)TakeScreenKey(screenKeys_, key);
+        bool taken = TakeScreenKey(takenKeys_, key);
+        ScreenHitTarget* const screen = mouse.asksScreen ? FindScreenHitTarget() : nullptr;
+        if (screen != nullptr) {
+            taken = screen->ReleaseScreen(*this, mouse.pointer, key, sample.cancelled) || taken;
         }
 
-        const bool taken =
-            screen != nullptr && screen->ReleaseScreen(*this, mouse.pointer, key, sample.cancelled);
         if (mouse.clicks && !taken) {
             pointer.cancelled = sample.cancelled;
             DispatchPointerButton(GetWorld(), pointer, true);
@@ -204,17 +265,8 @@ void PlayerController::DispatchClickKey(input::InputKey key, const MouseDispatch
     }
 
     if (sample.pressed) {
-        bool taken = false;
-        if (screen != nullptr && mouse.pointer.isOver) {
-            if (auto kept = screenKeys_.TryPushBack(key); kept) {
-                taken = screen->PressScreen(*this, mouse.pointer, key);
-            } else {
-                // 놓음을 지킬 수 없는 누름은 알리지 않는다.
-                Log::Error(LogGameplay, "A click on the screen is lost: {Error}",
-                           ErrorCodeName(kept.Error()));
-            }
-        }
-
+        (void)TakeScreenKey(takenKeys_, key);
+        const bool taken = mouse.asksScreen && PressScreenKey(key, mouse.pointer);
         if (mouse.clicks && !taken) {
             DispatchPointerButton(GetWorld(), pointer, false);
         }
@@ -225,7 +277,7 @@ void PlayerController::DispatchClickKey(input::InputKey key, const MouseDispatch
     }
 }
 
-void PlayerController::DispatchMouse(bool canPoint, ScreenHitTarget* screen) noexcept {
+void PlayerController::DispatchMouse(bool canPoint, bool asksScreen) noexcept {
     canPoint = canPoint && playerInput_.HasMousePosition();
     const bool visible = canPoint && sceneView_.cursorOverWorld;
     const bool over = visible && enableMouseOverEvents;
@@ -234,17 +286,18 @@ void PlayerController::DispatchMouse(bool canPoint, ScreenHitTarget* screen) noe
                      .finger = 0,
                      .position = {playerInput_.MouseX(), playerInput_.MouseY()},
                      .isOver = visible};
-    mouse.screen = screen;
+    mouse.asksScreen = asksScreen;
     mouse.clicks = canPoint && enableClickEvents;
     if (over || mouse.clicks) {
         mouse.world = TracePointer(PointerHitSource::Mouse, 0, mouse.pointer.position);
     }
 
     // 손가락처럼 누름이 들어옴보다 먼저다(UE도 단추는 사건이 온 때, 들어옴은 뒤의 Tick에서 한다).
-    if (mouse.clicks || screen != nullptr) {
+    if (mouse.clicks || asksScreen) {
         DispatchClicks(mouse);
     }
 
+    ScreenHitTarget* const screen = asksScreen ? FindScreenHitTarget() : nullptr;
     const bool taken = screen != nullptr && screen->MoveOverScreen(*this, mouse.pointer);
     if (over && !taken) {
         mouseTarget_ = DispatchPointerOver(GetWorld(), mouseTarget_, mouse.world);
@@ -272,7 +325,7 @@ void PlayerController::DispatchClicks(const MouseDispatch& mouse) noexcept {
     }
 
     // 누른 뒤 clickKeys에서 빠졌거나 놓음을 받지 못한 키를 끝낸다. 받은 쪽이 목록을 비울 수 있다.
-    for (usize index = screenKeys_.Size(); mouse.screen != nullptr && index > 0; --index) {
+    for (usize index = screenKeys_.Size(); mouse.asksScreen && index > 0; --index) {
         if (index > screenKeys_.Size()) {
             continue;
         }
@@ -281,17 +334,19 @@ void PlayerController::DispatchClicks(const MouseDispatch& mouse) noexcept {
         const input::KeySample sample = input::ReadKey(playerInput_, gamepad_, key);
         if (!sample.down) {
             (void)screenKeys_.TryRemoveAt(index - 1);
-            (void)mouse.screen->ReleaseScreen(*this, mouse.pointer, key,
-                                              !sample.released || sample.cancelled);
+            (void)TakeScreenKey(takenKeys_, key);
+            if (ScreenHitTarget* const screen = FindScreenHitTarget(); screen != nullptr) {
+                (void)screen->ReleaseScreen(*this, mouse.pointer, key,
+                                            !sample.released || sample.cancelled);
+            }
         }
     }
 }
 
 void PlayerController::LeavePointers() noexcept {
-    if (ScreenHitTarget* const screen = FindScreenHitTarget(); screen != nullptr) {
-        CancelScreenHits(*screen);
-    }
-
+    CancelScreenHits();
+    takenKeys_.Clear();
+    takenFingers_ = 0;
     for (uint32 finger = 0; finger < input::MaxTouches; ++finger) {
         LeavePointer(fingerTargets_[finger], PointerHitSource::Touch, finger);
     }
@@ -301,18 +356,17 @@ void PlayerController::LeavePointers() noexcept {
 
 void PlayerController::DispatchPointers() noexcept {
     const bool canPoint = hasSceneView_ && inputSource_ != nullptr && IsLocalController();
-    ScreenHitTarget* screen = FindScreenHitTarget();
-    if (screen != nullptr && (!canPoint || isGameUiHidden_)) {
-        // 보이지 않는 영역은 누를 수 없다.
-        CancelScreenHits(*screen);
-        screen = nullptr;
+    // 보이지 않는 영역은 누를 수 없다.
+    const bool asksScreen = canPoint && !isGameUiHidden_ && FindScreenHitTarget() != nullptr;
+    if (!asksScreen) {
+        CancelScreenHits();
     }
 
     for (uint32 finger = 0; finger < input::MaxTouches; ++finger) {
-        DispatchFinger(finger, canPoint, screen);
+        DispatchFinger(finger, canPoint, asksScreen);
     }
 
-    DispatchMouse(canPoint, screen);
+    DispatchMouse(canPoint, asksScreen);
 }
 
 } // namespace rocks
