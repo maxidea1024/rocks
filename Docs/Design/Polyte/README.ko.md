@@ -22,6 +22,7 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | [10](10-Voxel.ko.md) | voxel: 빌드, brick 인코딩, 래스터, 셰이딩 |
 | [11](11-Assembly.ko.md) | 조립 메시: 부품과 붙임, 빌드, 노드 칸, 렌더링, 스킨 |
 | [12](12-MaterialOverride.ko.md) | 대체 머티리얼: Polyte로 그릴 때만 쓰는 머티리얼 |
+| [13](13-MaterialComputeRaster.ko.md) | 머티리얼 compute 래스터(설계 초안): 변위와 WPO의 작은 삼각형을 compute로 그림 |
 
 ## 개정
 
@@ -113,3 +114,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 98 | 2027-01-02 | `render.polyte.tessellation`을 끄면 밀기만 하는 머티리얼은 보통 래스터로 그림(9.4.2절). 나눠도 빠진 표면이 있을 때만 경고(9.4.1절, `PolyteStateDicingLost`). 개정 97은 voxel 쿠킹 쪽이 쓴다 |
 | 99 | 2027-01-02 | WPO가 꺼진 거리의 인스턴스는 보통 래스터로 그림(5.7.4절, PYD100): 섹션 상태의 `PolyteSectionOffsets`. 엔진 셰이더와 Polyte 머티리얼 셰이더를 모두 다시 쿠킹한다 |
 | 100 | 2027-01-02 | 나눈 작은 삼각형 가운데 보이지 않는 몫을 세는 `render.polyte.dicing_statistics`(9.4.3절). 기본은 꺼짐이고 엔진 셰이더만 다시 쿠킹한다 |
+| 101 | 2027-01-02 | 머티리얼 compute 래스터의 설계 초안(13장, PYD101–PYD104): 교차 검증을 반영했고 구현하지 않음. 먼저 9.4.3절의 통계로 낭비되는 몫을 잰다 |
