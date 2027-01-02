@@ -519,6 +519,9 @@ void Element::OnFocusLost(uint32) noexcept {
 void Element::OnFocusWithinChanged(uint32, bool) noexcept {
 }
 
+void Element::OnFocusMovedWithin(uint32, const Element&) noexcept {
+}
+
 void Element::OnFocusHolderEnabledChanged(uint32, bool) noexcept {
 }
 

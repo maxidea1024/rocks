@@ -141,10 +141,8 @@ DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept {
     tab.foreground.cornerRadii = {radius, radius, 0, 0};
     tab.hovered = tab.foreground;
     tab.hovered.opacity = HoveredTabOpacity;
-    // UE TabFlashColor = SelectionColor(Primary)다. 탭 모양을 따라 위 모서리를 둥글린다(UE는
-    // 사각형).
-    tab.flash = StyleBrush::RoundedBox(ThemeSlot::Primary, radius);
-    tab.flash.cornerRadii = tab.foreground.cornerRadii;
+    // UE TabFlashColor = SelectionColor(Primary)로 물들인 ColorOverlayTabBrush(사각형)다.
+    tab.flash = StyleBrush::Color(ThemeSlot::Primary);
     tab.contentArea = StyleBrush::Color(ThemeSlot::Panel);
     tab.tabWell = StyleBrush::Color(ThemeSlot::Background);
     tab.tabPadding = {metrics.spacing.small, metrics.spacing.xSmall, TabTrailingPadding,
@@ -152,12 +150,14 @@ DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept {
     tab.verticalPaddingScale = DockTabVerticalPaddingScale;
     // UE SetOverlapWidth(-2.0f) — 음수 겹침은 탭 사이 간격이다.
     tab.tabGap = metrics.spacing.xxSmall;
-    tab.topGap = metrics.spacing.xxSmall;
+    // UE FDockTabStyle 기본값이다.
+    tab.iconBorderPadding = 1.0f;
     tab.maxTabSize = PanelTabMaxSize;
     tab.normalForeground = ColorRef::FromTheme(ThemeSlot::Foreground);
     tab.hoveredForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     tab.foregroundForeground = ColorRef::FromTheme(ThemeSlot::Foreground);
     tab.activeForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
+    tab.currentIndicator = ColorRef::FromTheme(ThemeSlot::Primary);
     return tab;
 }
 
@@ -166,8 +166,7 @@ DockTabStyle MakeMajorDockTabStyle(const StyleMetrics& metrics) noexcept {
     DockTabStyle tab = MakeDockTabStyle(metrics);
     tab.contentArea = StyleBrush::Color(ThemeSlot::Background);
     tab.tabPadding.y = metrics.spacing.small;
-    // 탭 줄이 제목 막대와 같은 바탕이라 위를 띄우지 않아도 붙어 보이지 않는다.
-    tab.topGap = 0.0f;
+    tab.iconBorderPadding = metrics.spacing.small;
     tab.maxTabSize = MajorTabMaxSize;
     tab.hoveredForeground = ColorRef::FromTheme(ThemeSlot::White);
     tab.foregroundForeground = ColorRef::FromTheme(ThemeSlot::White);

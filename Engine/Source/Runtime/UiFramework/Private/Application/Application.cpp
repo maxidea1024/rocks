@@ -2728,6 +2728,13 @@ void Application::SwitchFocusPath(uint32 user, Array<WeakPtr<Element>>&& next) n
             node->OnFocusWithinChanged(user, true);
         }
     }
+
+    const SharedPtr<Element> focused = current.IsEmpty() ? SharedPtr<Element>{} : current[0].Lock();
+    for (usize i = current.Size(); focused && i != 0; --i) {
+        if (const SharedPtr<Element> node = current[i - 1].Lock()) {
+            node->OnFocusMovedWithin(user, *focused);
+        }
+    }
 }
 
 void Application::SyncFocusPath(uint32 user, Element& holder) noexcept {

@@ -241,7 +241,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultEditableTextBoxStyle().padding == EditableTextBoxPadding);
     CHECK(DefaultToolTipStyle().shortcutPadding == ToolTipShortcutPadding);
     CHECK(DefaultDockTabStyle().tabPadding == Vec4(4, 3, 10, 4));
-    CHECK(DefaultDockTabStyle().topGap == 2.0f);
+    CHECK(DefaultDockTabStyle().iconBorderPadding == 1.0f);
     CHECK(DefaultMajorDockTabStyle().tabPadding == Vec4(4, 4, 10, 4));
     CHECK(DefaultMajorDockTabStyle().maxTabSize == MajorTabMaxSize);
     CHECK(DefaultMajorDockTabStyle().foregroundForeground == ColorRef::FromTheme(ThemeSlot::White));
@@ -296,7 +296,7 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     const DockTabStyle* tab = core.Find<DockTabStyle>("Docking.Tab");
     REQUIRE(tab);
     CHECK(tab->tabPadding == Vec4(5, 4.5f, 10, 5));
-    CHECK(tab->tabGap == 3.0f && tab->topGap == 3.0f);
+    CHECK(tab->tabGap == 3.0f);
     CHECK(tab->foreground.cornerRadii == Vec4(6, 6, 0, 0));
 
     const ComboBoxStyle* combo = core.Find<ComboBoxStyle>("ComboBox");

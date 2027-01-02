@@ -20,18 +20,20 @@ struct DockTabStyle {
     float verticalPaddingScale = 1.0f;
     // 탭 사이 간격이다(UE OverlapWidth가 음수일 때의 크기 — UE는 -2로 2만큼 띄운다).
     float tabGap = 0.0f;
-    // 탭 모양 위에 비워 두는 틈이다. 그 자리에는 탭 줄 바탕이 보여, 탭과 같은 색인 위쪽 도구 막대나
-    // 패널에 탭이 붙어 보이지 않는다(UE에는 없다). 누름은 틈에서도 탭이 받는다.
-    float topGap = 0.0f;
-    // 탭 모양 하나의 최대 크기다(위 틈은 세지 않는다). 한 탭 줄의 탭은 모두 같은 너비다(UE
+    // 탭 아이콘 둘레 여백이다(UE IconBorderPadding — 패널 탭 1, 메이저 탭 4).
+    float iconBorderPadding = 0.0f;
+    // 탭 모양 하나의 최대 크기다. 한 탭 줄의 탭은 모두 같은 너비다(UE
     // SDockingTabWell::ComputeChildSize).
     Vec2 maxTabSize{};
     ColorRef normalForeground{ColorSource::Foreground};
     ColorRef hoveredForeground{ColorSource::Foreground};
-    // 앞에 보이는 탭과 키보드 초점이 있는 탭의 전경색이다(UE
+    // 묶음에서 앞에 보이는 탭과 앱 전체에서 지금 쓰는 탭(DockManager::IsCurrentTab)의 전경색이다(UE
     // ForegroundForeground·ActiveForeground).
     ColorRef foregroundForeground{ColorSource::Foreground};
     ColorRef activeForeground{ColorSource::Foreground};
+    // 지금 쓰는 탭의 맨 위 1픽셀 줄이다. 양 끝은 투명하고 가운데가 이 색이다(UE
+    // Docking.Tab.ActiveTabIndicatorColor). 메이저 탭은 그리지 않는다.
+    ColorRef currentIndicator{ColorSource::Foreground};
     bool operator==(const DockTabStyle&) const noexcept = default;
 };
 

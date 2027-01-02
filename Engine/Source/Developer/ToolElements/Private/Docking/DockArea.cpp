@@ -24,8 +24,6 @@ constexpr float DropEdgeRatio = 0.05f;
 constexpr float EmptyTabHeight = 22;
 constexpr float Divider = 5;
 constexpr float DragThreshold = 5;
-// 이름이 긴 탭이 넓어지는 한도다(DockTabStyle::maxTabSize 폭의 배수).
-constexpr float LongTitleWidthScale = 1.5f;
 
 bool Contains(const Box2<float>& box, Vec2 p) noexcept {
     return p.x >= box.min.x && p.x < box.max.x && p.y >= box.min.y && p.y < box.max.y;
@@ -170,18 +168,6 @@ Result<void> PaintGuide(PaintList& list, const Geometry& geometry, Box2<float> t
                   : Move(result);
 }
 
-// 자리가 넉넉할 때의 탭 너비다. 보통은 standard로 같고, 이름이 들어가지 않는 탭만 이름만큼
-// 넓어진다(UE는 모든 탭이 같은 너비라 옆이 비어 있어도 이름을 줄인다).
-// 이름을 숨긴 탭은 늘 제 폭이다.
-float RoomyTabWidth(const Element& header, float standard) noexcept {
-    if (StaticElementCast<DockTabHeader>(header).IsNameHidden()) {
-        return header.GetDesiredSize().x;
-    }
-
-    return math::Clamp(math::Ceil(header.GetDesiredSize().x), standard,
-                       standard * LongTitleWidthScale);
-}
-
 } // namespace
 
 Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
@@ -201,7 +187,7 @@ Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
             return content;
         }
 
-        const float maxWidth = tabStyle_.maxTabSize.x * LongTitleWidthScale;
+        const float maxWidth = tabStyle_.maxTabSize.x;
         float width = TabGap() * static_cast<float>(node.tabs.Size() - 1);
         for (usize i : node.tabs) {
             width += math::Min(tabs_[i].header->GetDesiredSize().x, maxWidth);
@@ -231,8 +217,7 @@ float DockManager::TabHeight() const noexcept {
         }
     }
 
-    return math::Min(height > 0 ? height : EmptyTabHeight + tabStyle_.topGap,
-                     tabStyle_.maxTabSize.y + tabStyle_.topGap);
+    return math::Min(height > 0 ? height : EmptyTabHeight, tabStyle_.maxTabSize.y);
 }
 
 void DockManager::ApplyStyles(const UiHostServices& host) noexcept {
@@ -315,41 +300,17 @@ Result<void> DockManager::ArrangeNode(SlotHandle handle, Vec2 origin, Vec2 size)
         }
 
         const float height = math::Min(TabHeight(), size.y);
-        // 탭은 저마다 넉넉한 너비를 받고, 줄에 다 들어가지 않으면 넓은 탭부터 같은 너비로
-        // 줄인다(모두 좁아지면 UE SDockingTabWell::ComputeChildSize의 (W + 간격)/N − 간격이다).
+        // 이름이 보이는 탭은 모두 같은 너비고, 줄이 모자라면 함께 줄어든다(UE
+        // SDockingTabWell::ComputeChildSize). 이름을 숨긴 탭은 늘 제 폭이다.
         const float gap = TabGap();
-        const float standard = tabStyle_.maxTabSize.x;
-        const usize count = node.tabs.Size();
-        const float available = math::Max(0.0f, size.x - gap * static_cast<float>(count - 1));
-        float limit = available / static_cast<float>(count);
-        for (usize pass = 0; pass < count; ++pass) {
-            float settled = 0.0f;
-            usize wide = 0;
-            for (usize i : node.tabs) {
-                const float wanted = RoomyTabWidth(*tabs_[i].header, standard);
-                if (wanted <= limit) {
-                    settled += wanted;
-                } else {
-                    ++wide;
-                }
-            }
-
-            if (wide == 0) {
-                break;
-            }
-
-            const float next = (available - settled) / static_cast<float>(wide);
-            if (next <= limit) {
-                break;
-            }
-
-            limit = next;
-        }
-
+        const auto count = static_cast<float>(node.tabs.Size());
+        const float shared =
+            math::Clamp((size.x + gap) / count - gap, 0.0f, tabStyle_.maxTabSize.x);
         float x = origin.x;
         for (usize i : node.tabs) {
             auto& tab = tabs_[i];
-            const float width = math::Min(RoomyTabWidth(*tab.header, standard), limit);
+            const bool nameHidden = StaticElementCast<DockTabHeader>(*tab.header).IsNameHidden();
+            const float width = nameHidden ? tab.header->GetDesiredSize().x : shared;
             const Vec2 headerSize{width, height};
             tab.headerBounds = {{x, origin.y}, {x + width, origin.y + height}};
             auto arranged = tab.header->ArrangeIfNeeded(
@@ -475,7 +436,6 @@ Result<void> DockManager::OnPaintOverlay(PaintList& list, int32 layer) const noe
                 tabs_[node->tabs[insertion_ < node->tabs.Size() - 1 ? insertion_
                                                                     : node->tabs.Size() - 1]];
             rect = tab.headerBounds;
-            rect.min.y = math::Min(rect.max.y, rect.min.y + tabStyle_.topGap);
             const float x = insertion_ == node->tabs.Size() ? rect.max.x : rect.min.x;
             rect.min.x = math::Max(node->bounds.min.x, x - 1);
             rect.max.x = math::Min(node->bounds.max.x, x + 2);
@@ -770,12 +730,18 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
     // 없으면 메뉴 없이 넘긴다(33.20절).
     // 사이드바 단추도 자기 메뉴를 연다(44.4.4절 5).
     const bool overSidebar = IsOverSidebar(event.position, local);
+    // 묶음 안을 누르면(어느 단추든) 그 앞 탭이 지금 쓰는 탭이 된다(UE
+    // SDockingTabStack::OnMouseButtonDown). 안쪽 독 영역이 나중에 받으므로 가장 안쪽이 남는다.
+    if (const usize pressed = overSidebar ? OpenDrawerAt(event.position) : ForegroundTabAt(local);
+        pressed != MaxSize) {
+        MakeTabCurrent(pressed);
+    }
+
     if (event.source == PointerSource::Mouse && event.button == input::MouseButton::Right) {
         const usize tab = !textShaper_  ? MaxSize
                           : overSidebar ? SidebarTabAt(event.position)
-                                        : TabAtHeader(local);
-        // 메이저 탭은 숨길 탭 줄이 없어 메뉴에 쓸 항목이 없다(33.26절).
-        if (tab == MaxSize || (look_ == DockTabLook::Major && !overSidebar)) {
+                                        : ContextTabAt(local);
+        if (tab == MaxSize) {
             return {};
         }
 
@@ -826,6 +792,8 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
                     Log::Warning(LogDockArea, "Tab '{Tab}' could not be activated: {Error}",
                                  tabs_[i].id.View(), ErrorCodeName(activated.Error()));
                 }
+
+                MakeTabCurrent(i);
 
                 if (tabMode_ == DockTabMode::Fixed) {
                     return {.handled = true};
@@ -890,8 +858,11 @@ PointerReply DockManager::OnPointerEvent(const PointerEvent& event) noexcept {
         }
     } else if (dragTab_ != MaxSize) {
         if (math::Max(math::Abs(local.x - press_.x), math::Abs(local.y - press_.y)) >=
-            DragThreshold) {
+                DragThreshold &&
+            !dragging_) {
             dragging_ = true;
+            // 끄는 동안에는 지금 쓰는 탭이 없다(UE FDockingDragOperation).
+            DockTabHeader::ClearCurrent();
         }
 
         if (dragging_) {
@@ -900,6 +871,7 @@ PointerReply DockManager::OnPointerEvent(const PointerEvent& event) noexcept {
                 auto destination = previewWindow_;
                 const usize tab = dragTab_;
                 EndDrag();
+                MakeTabCurrent(tab);
                 (void)destination->AcceptDrop(*this, tabs_[tab].id.View(), destinationPoint);
                 return {.handled = true, .releaseCapture = true};
             }
@@ -907,6 +879,11 @@ PointerReply DockManager::OnPointerEvent(const PointerEvent& event) noexcept {
     }
 
     if (event.type == PointerEventType::Up) {
+        // 놓으면 끌던 탭이 다시 지금 쓰는 탭이다.
+        if (dragging_ && dragTab_ != MaxSize) {
+            MakeTabCurrent(dragTab_);
+        }
+
         if (dragging_ && !target_.IsNull()) {
             (void)Place(dragTab_, target_, side_, insertion_);
         } else if (dragging_ && dragTab_ != MaxSize && overDesktop_ && externalDrop_.IsBound()) {
@@ -927,6 +904,69 @@ void DockManager::OnPointerCaptureLost(PointerSource source, uint32 user, uint32
     if (source_ == source && user_ == user && pointer_ == pointer) {
         EndDrag();
     }
+}
+
+void DockManager::OnFocusMovedWithin(uint32, const Element& focused) noexcept {
+    // 초점 경로에서 이 영역의 바로 아래 자식을 찾는다.
+    const Element* child = &focused;
+    while (child != nullptr && child->Parent() != this) {
+        child = child->Parent();
+    }
+
+    if (child == nullptr) {
+        return;
+    }
+
+    for (const Node& node : nodes_) {
+        for (usize i : node.tabs) {
+            if (tabs_[i].header.Get() == child || tabs_[i].content.Get() == child) {
+                MakeTabCurrent(node.tabs[node.selected]);
+                return;
+            }
+        }
+    }
+
+    if (const usize tab = FindSidebarTab(child); tab != MaxSize && tabs_[tab].sidebarOpen) {
+        MakeTabCurrent(tab);
+    }
+}
+
+void DockManager::MakeTabCurrent(usize index) noexcept {
+    if (tabs_[index].header) {
+        StaticElementCast<DockTabHeader>(*tabs_[index].header).MakeCurrent();
+    }
+}
+
+bool DockManager::IsCurrentTab(StringView id) const noexcept {
+    const usize index = FindTab(id);
+    return index != MaxSize && tabs_[index].header &&
+           StaticElementCast<DockTabHeader>(*tabs_[index].header).IsCurrent();
+}
+
+usize DockManager::ForegroundTabAt(Vec2 local) const noexcept {
+    for (const Node& node : nodes_) {
+        if (node.kind == Kind::Stack && !node.tabs.IsEmpty() && Contains(node.bounds, local)) {
+            return node.tabs[node.selected];
+        }
+    }
+
+    return MaxSize;
+}
+
+usize DockManager::ContextTabAt(Vec2 local) const noexcept {
+    if (const usize tab = TabAtHeader(local); tab != MaxSize) {
+        return tab;
+    }
+
+    // 탭 줄의 빈 곳은 앞 탭의 메뉴를 연다(UE TabWellRightClicked).
+    for (const Node& node : nodes_) {
+        if (node.kind == Kind::Stack && !node.tabs.IsEmpty() && Contains(node.bounds, local) &&
+            local.y < node.bounds.min.y + WellHeight(node)) {
+            return node.tabs[node.selected];
+        }
+    }
+
+    return MaxSize;
 }
 
 } // namespace rocks::ui

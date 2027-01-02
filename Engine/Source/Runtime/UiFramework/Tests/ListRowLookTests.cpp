@@ -408,6 +408,12 @@ public:
         lastUser = user;
     }
 
+    void OnFocusMovedWithin(uint32 user, const Element& focused) noexcept override {
+        Overlay::OnFocusMovedWithin(user, focused);
+        ++moved;
+        lastFocused = &focused;
+    }
+
     void OnChildHoverChanged(Element& child) noexcept override {
         Overlay::OnChildHoverChanged(child);
         ++hovers;
@@ -417,6 +423,8 @@ public:
     uint32 left = 0;
     uint32 lastUser = 0;
     uint32 hovers = 0;
+    uint32 moved = 0;
+    const Element* lastFocused = nullptr;
 };
 
 TEST(UiFramework_FocusWithinSkipsMovesInsideThePath) {
@@ -445,11 +453,17 @@ TEST(UiFramework_FocusWithinSkipsMovesInsideThePath) {
     // 같은 상자 안에서 옮기면 오지 않는다.
     REQUIRE(app.SetFocus(3, *second.Value()));
     CHECK(left.Value()->entered == 1 && left.Value()->left == 0);
+    // 옮긴 것은 OnFocusMovedWithin이 알린다. 같은 요소에 다시 맞추면 오지 않는다.
+    CHECK(left.Value()->moved == 2 && left.Value()->lastFocused == second.Value().Get());
+    CHECK(root.Value()->moved == 2 && right.Value()->moved == 0);
+    REQUIRE(app.SetFocus(3, *second.Value()));
+    CHECK(left.Value()->moved == 2);
 
     // 옆 상자로 옮기면 공통 조상만 빠진다.
     REQUIRE(app.SetFocus(3, *other.Value()));
     CHECK(left.Value()->left == 1 && right.Value()->entered == 1);
     CHECK(root.Value()->entered == 1 && root.Value()->left == 0);
+    CHECK(left.Value()->moved == 2 && right.Value()->moved == 1 && root.Value()->moved == 3);
 
     // 숨겨서 초점을 놓치면 나간 것으로 온다.
     right.Value()->SetVisibility(Visibility::Collapsed);

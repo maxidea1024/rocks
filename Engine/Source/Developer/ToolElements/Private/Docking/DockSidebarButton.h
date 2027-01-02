@@ -47,8 +47,11 @@ public:
     // 이름과 툴팁의 글을 바꾼다. 오류는 글 묶기의 것이고, 그때는 앞의 이름을 둔다. Initialize
     // 전이면 NotReady다.
     Result<void> SetText(const Text& text) noexcept;
-    // 서랍이 열렸는지와 고정했는지를 바꾼다.
-    void SetState(bool open, bool pinned) noexcept;
+    // 서랍이 열렸는지, 고정했는지, 같은 쪽에 열린 서랍이 있는지를 바꾼다. 같은 쪽 서랍이 열리면 그
+    // 쪽 단추의 이름이 모두 거꾸로 돈다(UE UpdateAppearance).
+    void SetState(bool open, bool pinned, bool sideOpen) noexcept;
+    // 접은 탭이 앱 전체에서 지금 쓰는 탭인지다(DockManager::IsCurrentTab).
+    void SetCurrent(bool current) noexcept;
     bool IsDrawerOpen() const noexcept;
     bool IsPinned() const noexcept;
     const Element* PinButton() const noexcept;
@@ -57,7 +60,7 @@ public:
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
-    // 폭은 탭 줄 높이와 같은 규칙이고, 길이는 내용이 바라는 길이다(실제 길이는 DockManager가 탭
+    // 폭은 탭의 최대 높이고, 길이는 내용이 바라는 길이다(실제 길이는 DockManager가 탭
     // 최대 폭 안에서 정한다).
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
@@ -85,6 +88,8 @@ private:
     bool rightSide_ = false;
     bool open_ = false;
     bool pinned_ = false;
+    bool sideOpen_ = false;
+    bool current_ = false;
 };
 
 } // namespace rocks::ui
