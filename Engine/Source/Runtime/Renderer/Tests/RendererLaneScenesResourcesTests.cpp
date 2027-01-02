@@ -68,9 +68,11 @@ TEST(RendererLaneScenes_FollowResourcesPrewarms) {
     RendererDesc desc;
     desc.scheduler = &bench.scheduler;
     desc.frameSlots = DefaultFrameSlots;
+    RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = &resources.Builtins();
     // 스택에 두면 여는 동안 넘친다.
     auto owned = UniquePtr<RendererLaneScenes>::TryMake(
-        bench.graphs.allocator, bench.graphs.allocator, desc, RendererGpuDesc{});
+        bench.graphs.allocator, bench.graphs.allocator, desc, gpuDesc);
     REQUIRE(owned);
     RendererLaneScenes& scenes = *owned.Value();
     PipelinePrewarmSettings settings;
