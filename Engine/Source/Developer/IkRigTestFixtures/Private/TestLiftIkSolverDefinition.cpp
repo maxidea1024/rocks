@@ -75,4 +75,9 @@ void TestLiftIkSolverDefinition::Validate(IkRigValidateContext& context) const n
     context.NeedFinite("height", height);
 }
 
+IkSolverLinks TestLiftIkSolverDefinition::Links() const noexcept {
+    static constexpr IkSolverLink fields[] = {IkSolverLink::StartBone("bone")};
+    return {.fields = fields};
+}
+
 } // namespace rocks::ik_rig_fixture

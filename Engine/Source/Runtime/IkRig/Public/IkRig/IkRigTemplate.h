@@ -13,6 +13,7 @@
 #include <IkRig/IkRigChain.h>
 #include <IkRig/IkRigGoal.h>
 #include <IkRig/IkRigIssue.h>
+#include <IkRig/IkRigIssueReport.h>
 #include <IkRig/IkSolver.h>
 #include <Object/ObjectHandle.h>
 
@@ -109,7 +110,7 @@ ROCKS_IKRIG_API Result<void> ValidateIkRig(ObjectRegistry& assets,
                                            const ObjectAccessContext& access, ObjectHandle rig,
                                            Array<IkRigIssue>& out) noexcept;
 
-// rig의 실행 사본을 만든다. ValidateIkRig가 찾은 잘못은 경고 로그로 알리고, 쓸 수 없는 목표와
+// rig의 실행 사본을 만든다. ValidateIkRig가 찾은 잘못은 report대로 알리고, 쓸 수 없는 목표와
 // 솔버만 뺀다. 설정이 덜 된 솔버는 남고, 메시에 연결할 때 쉰다. 오류: ValidateIkRig와 같다.
 //
 //   auto made = BuildIkRigTemplate(assets, access, rig, allocator);
@@ -117,6 +118,7 @@ ROCKS_IKRIG_API Result<void> ValidateIkRig(ObjectRegistry& assets,
 //   auto binding = BindIkRig(made.Value(), hierarchy, allocator); // 메시마다
 ROCKS_IKRIG_API Result<SharedPtr<const IkRigTemplate>>
 BuildIkRigTemplate(ObjectRegistry& assets, const ObjectAccessContext& access, ObjectHandle rig,
-                   Allocator& allocator) noexcept;
+                   Allocator& allocator,
+                   IkRigIssueReport report = IkRigIssueReport::Log) noexcept;
 
 } // namespace rocks

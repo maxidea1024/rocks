@@ -677,6 +677,24 @@ struct ExchangeIkRigWriter : exchange_detail::ExchangeObjectWriter {
     }
 };
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace exchange_ik_rig {
+
+// 이름이 같은 목표의 미리 보기 값을 잇는다. 이 값은 UE에서 가져오지 않는다.
+void KeepPreviews(Span<const IkRigGoal> from, Array<IkRigGoal>& to) noexcept {
+    for (IkRigGoal& goal : to) {
+        for (const IkRigGoal& previous : from) {
+            if (previous.name == goal.name) {
+                goal.preview = previous.preview;
+                break;
+            }
+        }
+    }
+}
+
+} // namespace exchange_ik_rig
+#endif
+
 ExchangeIkRig::ExchangeIkRig(Allocator& allocator) noexcept
     : allocator_(&allocator), goals_(allocator), solvers_(allocator), excludedBones_(allocator),
       chains_(allocator), warnings_(allocator) {
@@ -714,6 +732,9 @@ Result<void> ExchangeIkRig::Write(ObjectRegistry& registry, const ObjectAccessCo
     }
 
     return writer.With<IkRig>(output, [&](IkRig& rig) noexcept -> Result<void> {
+#if ROCKS_WITH_EDITOR_DATA
+        exchange_ik_rig::KeepPreviews(rig.goals.View(), goals_);
+#endif
         rig.goals = Move(goals_);
         rig.excludedBones = Move(excludedBones_);
         rig.chains = Move(chains_);

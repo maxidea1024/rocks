@@ -48,6 +48,14 @@ void LimbIkSolverDefinition::Validate(IkRigValidateContext& context) const noexc
     NeedFiniteValues(context, settings);
 }
 
+IkSolverLinks LimbIkSolverDefinition::Links() const noexcept {
+    static constexpr IkSolverLink fields[] = {
+        IkSolverLink::StartBone("settings.startBone"),
+        IkSolverLink::Goal("settings.goal", "settings.endBone"),
+    };
+    return {.fields = fields};
+}
+
 Result<UniquePtr<IkSolver>>
 StretchLimbIkSolverDefinition::CreateSolver(Allocator& allocator) const noexcept {
     return ik_detail::MakeIkSolver(settings, allocator);
@@ -65,6 +73,15 @@ void StretchLimbIkSolverDefinition::Validate(IkRigValidateContext& context) cons
     }
 }
 
+IkSolverLinks StretchLimbIkSolverDefinition::Links() const noexcept {
+    static constexpr IkSolverLink fields[] = {
+        IkSolverLink::StartBone("settings.startBone"),
+        IkSolverLink::Goal("settings.goal", "settings.endBone"),
+        IkSolverLink::Bones("settings.bones"),
+    };
+    return {.fields = fields};
+}
+
 Result<UniquePtr<IkSolver>>
 PoleIkSolverDefinition::CreateSolver(Allocator& allocator) const noexcept {
     return ik_detail::MakeIkSolver(settings, allocator);
@@ -75,6 +92,15 @@ void PoleIkSolverDefinition::Validate(IkRigValidateContext& context) const noexc
     context.NeedBone("settings.endBone", settings.endBone);
     context.NeedGoal("settings.goal", settings.goal);
     NeedFiniteValues(context, settings);
+}
+
+IkSolverLinks PoleIkSolverDefinition::Links() const noexcept {
+    static constexpr IkSolverLink fields[] = {
+        IkSolverLink::StartBone("settings.startBone"),
+        IkSolverLink::EndBone("settings.endBone"),
+        IkSolverLink::Goal("settings.goal"),
+    };
+    return {.fields = fields};
 }
 
 Result<UniquePtr<IkSolver>>
@@ -93,6 +119,14 @@ void BodyMoverIkSolverDefinition::Validate(IkRigValidateContext& context) const 
     }
 }
 
+IkSolverLinks BodyMoverIkSolverDefinition::Links() const noexcept {
+    static constexpr IkSolverLink fields[] = {
+        IkSolverLink::StartBone("settings.bodyBone"),
+        IkSolverLink::Goals("settings.goals"),
+    };
+    return {.fields = fields};
+}
+
 Result<UniquePtr<IkSolver>>
 SetTransformIkSolverDefinition::CreateSolver(Allocator& allocator) const noexcept {
     return ik_detail::MakeIkSolver(settings, allocator);
@@ -102,6 +136,13 @@ void SetTransformIkSolverDefinition::Validate(IkRigValidateContext& context) con
     context.NeedBone("settings.bone", settings.bone);
     context.NeedGoal("settings.goal", settings.goal);
     NeedFiniteValues(context, settings);
+}
+
+IkSolverLinks SetTransformIkSolverDefinition::Links() const noexcept {
+    static constexpr IkSolverLink fields[] = {
+        IkSolverLink::Goal("settings.goal", "settings.bone"),
+    };
+    return {.fields = fields};
 }
 
 Result<UniquePtr<IkSolver>>
@@ -124,6 +165,15 @@ void FullBodyIkSolverDefinition::Validate(IkRigValidateContext& context) const n
         context.NeedBone({"settings.bones", index, "bone"}, bone.bone);
         NeedFiniteValues(context, "settings.bones", index, bone);
     }
+}
+
+IkSolverLinks FullBodyIkSolverDefinition::Links() const noexcept {
+    static constexpr IkSolverLink fields[] = {
+        IkSolverLink::StartBone("settings.rootBone"),
+        IkSolverLink::Goals("settings.goals"),
+        IkSolverLink::Bones("settings.bones"),
+    };
+    return {.fields = fields, .reach = IkSolverReach::StartToGoals};
 }
 
 } // namespace rocks

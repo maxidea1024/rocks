@@ -6,6 +6,7 @@
 #include <Core/Text/Name.h>
 #include <IkRig/IkRigChain.h>
 #include <IkRig/IkRigGoal.h>
+#include <IkRig/IkRigPreviewSettings.h>
 #include <IkRig/IkSolverDefinition.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
@@ -48,6 +49,7 @@ public:
     // 편집기가 rig를 보일 SkeletalMesh다. 비워도 된다. IkRig는 Mesh 모듈을 모르므로 타입을 좁히지
     // 않는다.
     ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> previewMesh;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Preview") IkRigPreviewSettings previewSettings;
 #endif
 };
 

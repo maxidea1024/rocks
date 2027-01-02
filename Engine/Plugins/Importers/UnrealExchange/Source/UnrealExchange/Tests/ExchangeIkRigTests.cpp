@@ -3,6 +3,7 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <IkRig/BodyMoverIkSolverDefinition.generated.h>
 #include <IkRig/FullBodyIkSolverDefinition.generated.h>
@@ -693,6 +694,29 @@ TEST(UnrealExchangeIkRig_Rewrites) {
     REQUIRE(wrong.Built());
     CHECK(!wrong.rig.Write(scene.registry, scene.access, scene.package.Handle()));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 미리 보기 값은 UE에서 오지 않으므로 다시 가져와도 남는다.
+TEST(UnrealExchangeIkRig_KeepsPreviews) {
+    ik_test::RigScene scene;
+    REQUIRE(scene.ready);
+    Attempt first(scene, scene.env.allocator, {});
+    REQUIRE(WriteTo(scene, first));
+    IkRig& rig = scene.Rig();
+    REQUIRE(rig.goals.Size() == 2);
+    rig.goals[1].preview.positionOffset = Vec3d(1.0, 2.0, 3.0);
+    rig.goals[1].preview.positionAlpha = 0.25f;
+    rig.previewSettings.goalSize = 3.0f;
+
+    Attempt same(scene, scene.env.allocator, {});
+    REQUIRE(WriteTo(scene, same));
+    REQUIRE(scene.Rig().goals.Size() == 2);
+    CHECK(scene.Rig().goals[0].preview.positionAlpha == 1.0f);
+    CHECK(scene.Rig().goals[1].preview.positionOffset == Vec3d(1.0, 2.0, 3.0));
+    CHECK(scene.Rig().goals[1].preview.positionAlpha == 0.25f);
+    CHECK(scene.Rig().previewSettings.goalSize == 3.0f);
+}
+#endif
 
 // 같은 객체를 두 칸에 적은 목록과 빈 칸이 있는 목록도 고친다.
 TEST(UnrealExchangeIkRig_RewritesBrokenLists) {

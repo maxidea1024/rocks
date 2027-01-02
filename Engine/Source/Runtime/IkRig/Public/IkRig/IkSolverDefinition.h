@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <IkRig/IkSolver.h>
+#include <IkRig/IkSolverLinks.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 
@@ -23,11 +24,16 @@ class IkRigValidateContext;
 //       ROCKS_PROPERTY(Edit, Category = "Look") Name headBone;
 //       Result<UniquePtr<IkSolver>> CreateSolver(Allocator& allocator) const noexcept override;
 //       void Validate(IkRigValidateContext& context) const noexcept override;
+//       IkSolverLinks Links() const noexcept override;
 //   };
 //
 //   // .cpp에서 IkRigValidateContext.h를 include한다.
 //   void LookIkSolverDefinition::Validate(IkRigValidateContext& context) const noexcept {
 //       context.NeedBone("headBone", headBone);
+//   }
+//   IkSolverLinks LookIkSolverDefinition::Links() const noexcept {
+//       static constexpr IkSolverLink fields[] = {IkSolverLink::StartBone("headBone")};
+//       return {.fields = fields};
 //   }
 ROCKS_CLASS(Abstract)
 class ROCKS_IKRIG_API IkSolverDefinition : public Object {
@@ -47,6 +53,12 @@ public:
 
     // 잘못 적은 칸을 context에 알린다. 켜진 솔버만 부른다.
     virtual void Validate(IkRigValidateContext& context) const noexcept = 0;
+
+    // 본과 목표를 적는 칸이다. 편집기가 목표를 잇고 본을 정하는 데 쓴다. 비우면 그런 명령이 꺼지고,
+    // 목표의 이름을 바꿔도 이 솔버의 칸은 따라가지 않는다. 시험은 CheckIkSolverLinks로 한다.
+    virtual IkSolverLinks Links() const noexcept {
+        return {};
+    }
 };
 
 } // namespace rocks

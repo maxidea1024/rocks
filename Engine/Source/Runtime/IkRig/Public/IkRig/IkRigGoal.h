@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Text/Name.h>
+#include <IkRig/IkRigGoalPreview.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
@@ -14,6 +16,9 @@ struct IkRigGoal {
     ROCKS_PROPERTY(Edit, Category = "Goal") Name name;
     // 목표를 놓을 본이다.
     ROCKS_PROPERTY(Edit, Category = "Goal") Name bone;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Goal") IkRigGoalPreview preview;
+#endif
 };
 
 } // namespace rocks

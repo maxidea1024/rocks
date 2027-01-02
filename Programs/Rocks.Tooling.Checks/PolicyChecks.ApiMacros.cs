@@ -239,6 +239,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetSources.h",
         // 시험이 클립 리타깃 계획의 순서를 파일 없이 정한다(PoseRetarget 6.5절 — EngineModular 링크).
         "Engine/Source/Developer/PoseRetargetTools/Private/PlanOrder.h",
+        // 시험이 알려진 뼈대의 표를 하나씩 읽는다(IkRig 6.5절 — EngineModular 링크).
+        "Engine/Source/Developer/IkRigTools/Private/Templates/KnownRigTemplates.h",
         // 시험이 편집 메시의 그리기 배치·충돌 면·저장 덩어리를 컴포넌트 없이 만든다(DynamicMesh 6장 — EngineModular 링크).
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshBlocks.h",
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshCollisionFaces.h",

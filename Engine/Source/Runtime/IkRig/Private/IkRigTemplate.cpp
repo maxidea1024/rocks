@@ -357,8 +357,8 @@ int32 IkRigTemplate::FindGoal(Name name) const noexcept {
 class IkRigTemplateBuilder {
 public:
     IkRigTemplateBuilder(ObjectRegistry& assets, const ObjectAccessContext& access,
-                         Allocator& allocator) noexcept
-        : assets_(assets), access_(access), allocator_(allocator) {
+                         Allocator& allocator, IkRigIssueReport report) noexcept
+        : assets_(assets), access_(access), allocator_(allocator), report_(report) {
     }
 
     Result<SharedPtr<const IkRigTemplate>> Build(ObjectHandle handle) noexcept {
@@ -380,8 +380,10 @@ private:
             return named;
         }
 
-        if (auto warned = WarnIssues(rig); !warned) {
-            return warned;
+        if (report_ == IkRigIssueReport::Log) {
+            if (auto warned = WarnIssues(rig); !warned) {
+                return warned;
+            }
         }
 
         if (auto added = AddGoals(rig.goals.View()); !added) {
@@ -498,7 +500,7 @@ private:
             return Result<void>::Failure(error);
         }
 
-        if (error != ErrorCode::None) {
+        if (error != ErrorCode::None && report_ == IkRigIssueReport::Log) {
             Log::Warning(LogIkRig,
                          "IK Rig ({Asset}): the solver can't be created: {Error} "
                          "(solvers[{Solver}])",
@@ -516,6 +518,7 @@ private:
     ObjectRegistry& assets_;
     const ObjectAccessContext& access_;
     Allocator& allocator_;
+    IkRigIssueReport report_;
     IkRigTemplate* output_ = nullptr;
 };
 
@@ -528,9 +531,9 @@ Result<void> ValidateIkRig(ObjectRegistry& assets, const ObjectAccessContext& ac
 
 Result<SharedPtr<const IkRigTemplate>> BuildIkRigTemplate(ObjectRegistry& assets,
                                                           const ObjectAccessContext& access,
-                                                          ObjectHandle rig,
-                                                          Allocator& allocator) noexcept {
-    IkRigTemplateBuilder builder(assets, access, allocator);
+                                                          ObjectHandle rig, Allocator& allocator,
+                                                          IkRigIssueReport report) noexcept {
+    IkRigTemplateBuilder builder(assets, access, allocator, report);
     return builder.Build(rig);
 }
 

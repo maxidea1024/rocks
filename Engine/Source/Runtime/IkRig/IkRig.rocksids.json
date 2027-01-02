@@ -339,6 +339,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::IkRig::previewSettings",
+      "id": "dc400195d23b42dfb39fb8590981464d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::IkRig::rootBone",
       "id": "c45a1696069e405cbc6c541284fdda38",
       "aliases": [],
@@ -390,6 +397,83 @@
       "kind": "field",
       "name": "rocks::IkRigGoal::name",
       "id": "71bd27570fe844b3ae10b9b2084c13cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoal::preview",
+      "id": "33a0c11dbe964fb0ad45cd32ec82f90e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoalPreview::mode",
+      "id": "b460a100aa65439b8b8da3e616f8a43e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoalPreview::positionAlpha",
+      "id": "13eff1cf76964654b243f4544ae29310",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoalPreview::positionOffset",
+      "id": "16e83f932c4a447b9e54597ad90b48ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoalPreview::rotationAlpha",
+      "id": "1c372f6e9a6a499d84bd7ef6cf87c4a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoalPreview::rotationOffset",
+      "id": "0e69b77ed1d54191aa50f0e13f0858d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoalPreview::sizeMultiplier",
+      "id": "a835775ce347436e90274d53b35d1a21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigGoalPreview::thicknessMultiplier",
+      "id": "f6d4b122af9d4e85bb313969070ae26e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigPreviewSettings::drawsGoals",
+      "id": "464472ae1a68417087edb8d6e655b7fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigPreviewSettings::goalSize",
+      "id": "505f6de53854493c8670a790ad3ae2fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigPreviewSettings::goalThickness",
+      "id": "a075119256694780ad2fb72b60b3d34d",
       "aliases": [],
       "retired": false
     },
@@ -803,6 +887,27 @@
       "kind": "type",
       "name": "rocks::IkRigGoal",
       "id": "41f772efc32e46d59319721cd54bbe6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkRigGoalPreview",
+      "id": "68250fe12112404d82e131ace3f27cd6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkRigGoalPreviewMode",
+      "id": "122c9ae44f564698af03caa7070d74f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkRigPreviewSettings",
+      "id": "c9df3e3f79c94d9a9b10987913b29897",
       "aliases": [],
       "retired": false
     },

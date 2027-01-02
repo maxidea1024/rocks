@@ -18,6 +18,7 @@ public:
 
     Result<UniquePtr<IkSolver>> CreateSolver(Allocator& allocator) const noexcept override;
     void Validate(IkRigValidateContext& context) const noexcept override;
+    IkSolverLinks Links() const noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Solver") BodyMoverIkSettings settings;
 };

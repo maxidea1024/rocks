@@ -23,6 +23,27 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::ik_rig_fixture::TestTwoGoalIkSolverDefinition::aimGoal",
+      "id": "f20352941add4b0c9e04a515558e7df3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ik_rig_fixture::TestTwoGoalIkSolverDefinition::bone",
+      "id": "58f9c7e2aa894b9ab5974b20cbfd3aab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ik_rig_fixture::TestTwoGoalIkSolverDefinition::poleGoal",
+      "id": "e907814805a14253ba276978f4d65a4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ik_rig_fixture::TestIkCreation",
       "id": "23a02d15a52b43a092c70a42647758d0",
@@ -33,6 +54,13 @@
       "kind": "type",
       "name": "rocks::ik_rig_fixture::TestLiftIkSolverDefinition",
       "id": "8505a69d90df40f9ad367ca1277f9330",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ik_rig_fixture::TestTwoGoalIkSolverDefinition",
+      "id": "262755f0450048908002abc96385fb15",
       "aliases": [],
       "retired": false
     }

@@ -21,13 +21,12 @@ UE의 솔버는 목표 더하기, 빼기, 이름 바꾸기, 본 바꾸기, 시�
 
 ```cpp
 // 팔다리 솔버다. 목표를 이으면 끝 본이 목표의 본이 된다.
-const IkSolverLinks& LimbIkSolverDefinition::Links() const noexcept {
+IkSolverLinks LimbIkSolverDefinition::Links() const noexcept {
     static constexpr IkSolverLink fields[] = {
         IkSolverLink::StartBone("settings.startBone"),
         IkSolverLink::Goal("settings.goal", "settings.endBone"),
     };
-    static constexpr IkSolverLinks links{fields, IkSolverReach::BelowStart};
-    return links;
+    return {.fields = fields, .reach = IkSolverReach::BelowStart};
 }
 ```
 
@@ -43,7 +42,7 @@ const IkSolverLinks& LimbIkSolverDefinition::Links() const noexcept {
 - 경로는 속성 경로다. 세부 창이 같은 경로로 행을 놓으므로(6.11절) 칸이 어긋날 수 없다. 도구는 리플렉션으로 읽고 쓴다.
 - `IkSolverReach`는 강조할 본을 정한다. `BelowStart`는 시작 본과 그 아래 모두다. `StartToGoals`는 시작 본 아래이면서 목표의 본이 자기 아래(자기 포함)에 있는 본이다. 전신 솔버만 뒤의 것이다. 본 정하기는 시작 본이 없으므로 `Goal`의 본에서 센다.
 - `StartBone`, `EndBone`, `Goals`, `Bones`는 표에 하나씩만 둔다. `Goal`은 여럿일 수 있다.
-- 표를 만들지 않은 정의(기본값은 빈 표)는 목표와 본을 잇는 명령이 꺼지고, 세부 창에서 칸을 직접 고친다. 이런 솔버가 쓰는 목표의 이름을 바꾸거나 지우면 따라 고칠 수 없다. 편집 함수가 그 솔버를 결과에 담고, 창이 이름과 함께 알린다.
+- 표를 만들지 않은 정의(기본값은 빈 표)는 목표와 본을 잇는 명령이 꺼지고, 세부 창에서 칸을 직접 고친다. 이런 솔버가 쓰는 목표의 이름을 바꾸거나 지우면 따라 고칠 수 없다. 바꾼 뒤의 검사(6.6절)가 없는 목표를 쓴다고 알린다.
 - 시험이 등록된 모든 정의의 경로를 스키마와 견준다. 게임이 더한 정의도 같은 함수(`CheckIkSolverLinks`)로 확인한다.
 
 ## 6.3 목표의 미리 보기 값
@@ -164,10 +163,10 @@ UE의 표에는 잘못 적힌 곳이 있다. 시험이 표마다 본의 이름�
 
 | 더하는 것 | 내용 |
 |---|---|
-| 본 아래의 다른 행 | `SkeletonItemKind::Extra`. 이름 대신 번호(`uint64`)로 가린다. `SkeletonItemRef`, 행의 키, `KeepIn`이 모두 번호를 본다. 번호는 쓰는 쪽이 나눠 준다. `SkeletonModel::SetExtras`가 부모(본이나 다른 Extra, 없으면 맨 위), 글과 함께 받는다. 찾기, 펼치기, 여러 개 고르기, 보이게 하기는 본과 같은 길이다. 행의 모양과 메뉴는 지금 있는 이어받기 자리에서 정한다 |
-| 거르기 | `SkeletonTreeView`에 행마다 남길지 묻는 가상 함수를 더한다. 지금은 본과 소켓의 정해진 거르기뿐이다 |
+| 본 아래의 다른 행 | `SkeletonItemKind::Extra`. 이름 대신 번호(`uint32`)로 가린다. `SkeletonItemRef`, 행의 키, `KeepIn`이 모두 번호를 본다. 번호는 쓰는 쪽이 나눠 준다. `SkeletonModel::SetExtras`가 부모(본이나 다른 Extra, 없으면 맨 위), 글과 함께 받는다. 찾기, 펼치기, 여러 개 고르기, 보이게 하기는 본과 같은 길이다. 행의 모양과 메뉴는 지금 있는 이어받기 자리에서 정한다 |
+| 거르기 | `SkeletonTreeView`에 항목마다 감출지 묻는 가상 함수(`IsItemHidden`)를 더한다. 답은 `SkeletonTreeFilter`의 `hidden`으로 넘어가고, 보이는 자손이 있으면 자리는 남는다. 지금은 본과 소켓의 정해진 거르기뿐이다 |
 | 강조색 | 본마다의 색을 `SkeletonViewFrame`에서 `SkeletonViewPainter`를 거쳐 `DrawSkeletonJoints`까지 넘긴다(비면 지금과 같다). 차례는 고른 본, 강조, 고른 본의 자손이다. 강조한 본은 "고른 본만 그리기"에서도 그린다. 이것이 처음 값이라 그러지 않으면 강조가 보이지 않는다 |
-| 본 고르는 판 | `EditorMesh`의 `SkeletonBonePicker`와 행을 옮긴다. `SkeletonState` 대신 모델과 바뀜 알림을 받는다. 스켈레톤에 없고 메시에만 있는 본을 보일지 고른다(rig는 보인다). 메시 편집기도 이것을 쓴다 |
+| 본 고르는 판 | `EditorMesh`의 `SkeletonBonePicker`와 행을 옮긴다. `SkeletonState` 대신 모델과 바뀜 알림만 주는 `SkeletonModelSource`를 받는다. `SkeletonTreeSource`도 이것을 이어받는다. 스켈레톤에 없고 메시에만 있는 본을 보일지 고른다(rig는 보인다). 메시 편집기도 이것을 쓴다 |
 
 메시 편집기와 지금의 애니메이션 창들은 `Extra`를 넣지 않으므로 달라지지 않는다.
 
@@ -344,7 +343,7 @@ preview.SetPoseEdit(AnimationPreview::PoseEdit::CreateRaw(this, &IkRigPreview::S
 
 - 솔버의 칸: 등록된 모든 정의의 경로가 스키마에 있고 종류가 맞다. 다른 모듈(`IkRigTestFixtures`)의 정의도 같다.
 - 편집 함수: 솔버 여섯마다 잇기, 풀기, 이름, 본 바꾸기. 늘이기 솔버에서 목표의 본을 바꿔도 시작 본은 그대로다. 겹친 이름, 쓸 수 없는 글자, 100자.
-- 겹친 이름과 빈 이름의 목표: 둘째 것을 바꾸거나 지워도 사슬과 솔버가 그대로다. 대소문자만 바꾸기. 표가 없는 솔버는 결과에 담긴다.
+- 겹친 이름과 빈 이름의 목표: 둘째 것을 바꾸거나 지워도 사슬과 솔버가 그대로다. 대소문자만 바꾸기.
 - 사슬: 가지가 갈라진 고르기, 본 하나, 가운데·왼쪽·오른쪽 이름, 대칭(같은 자리에 돕는 본이 여럿인 뼈대, 팔이 하나뿐인 뼈대).
 - 템플릿: 22가지의 표로 만든 뼈대마다 자기가 뽑히고 점수가 1이다. 앞부분이 붙은 이름, 본이 빠진 뼈대, 척추가 하나 더 있는 뼈대, 아무것도 아닌 뼈대. 만든 rig에 `ValidateIkRig`의 잘못이 없고 손의 목표를 옮기면 손이 닿는다.
 - 실행 취소: 동작마다 한 번 되돌리면 에셋 전체가 처음과 같고, 다시 실행하면 같다. 솔버 지우기는 같은 handle로 되살아난다. 가운데에서 실패시키면 그대로다.
