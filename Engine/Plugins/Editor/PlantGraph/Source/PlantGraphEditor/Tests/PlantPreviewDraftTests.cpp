@@ -1,8 +1,13 @@
 // 결과를 화면의 모양으로 바꾸는 시험이다(Docs/Design/Foliage 21.12절).
 #include "../../PlantGraphTools/Tests/PlantSkeletonTestSupport.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <PlantGraphEditor/Private/Preview/PlantPreviewDraft.h>
+#include <PlantGraphEditor/Private/Preview/PlantPreviewDrawing.h>
+#include <PlantGraphEditor/Private/Preview/PlantPreviewValue.h>
+#include <PlantGraphEditor/Private/Preview/PlantScaleFigure.h>
+#include <RenderData/RenderSimpleElements.h>
 #include <PlantGraphTools/Body/PlantBody.h>
 #include <PlantGraphTools/Body/PlantFoliage.h>
 #include <PlantGraphTools/Bones/PlantBones.h>
@@ -99,6 +104,11 @@ TEST(PlantPreviewDraft_DrawsASkeletonAsTubes) {
     // 이웃한 점마다 선 하나다.
     CHECK(draft.branches.Size() == 7 && draft.bones.IsEmpty() && !draft.hasTooManyLines);
     CHECK(draft.branches[0].end == draft.branches[1].start);
+    // 선마다 끝점의 값이다. 자라지 않은 뼈대에는 나이가 없다.
+    REQUIRE(draft.values.Size() == 7 && !draft.hasGrowth);
+    constexpr auto Generation = static_cast<usize>(PlantPreviewValue::Generation);
+    CHECK(draft.values[0].amounts[Generation] == 1.0f && draft.least.amounts[Generation] == 1.0f);
+    CHECK(draft.most.amounts[Generation] > 1.0f);
     // 옆 가지의 첫 고리는 부모의 굵기가 아니라 자기 굵기다.
     const Vec3 offset = section.vertices[4 * 6].position - Vec3(0.0f, 0.0f, 100.0f);
     CHECK(math::IsNearlyEqual(offset.Length(), 2.0f, 1.0e-3f));
@@ -194,6 +204,39 @@ TEST(PlantPreviewDraft_StopsAndLeavesOtherValuesEmpty) {
     PlantPreviewDraft cancelled(TestAllocator());
     CHECK(BuildPlantPreview(ValueOf(MakeBody()), cancel.Value().Token(), cancelled).Error() ==
           ErrorCode::Cancelled);
+}
+
+TEST(PlantPreview_ColorsValuesFromBlueToRed) {
+    CHECK(PlantValueColor(0.0f) == render::RenderSimpleColor(50, 90, 255));
+    CHECK(PlantValueColor(0.5f) == render::RenderSimpleColor(70, 220, 90));
+    CHECK(PlantValueColor(1.0f) == render::RenderSimpleColor(250, 70, 50));
+    CHECK(PlantValueColor(9.0f) == PlantValueColor(1.0f));
+    CHECK(PlantValueColor(-1.0f) == PlantValueColor(0.0f));
+    CHECK(PlantValueColor(math::Sqrt(-1.0f)) == PlantValueColor(0.0f));
+}
+
+TEST(PlantPreview_PersonStandsOnTheGround) {
+    ProceduralMeshSection person(TestAllocator());
+    REQUIRE(BuildPlantScaleFigure(person));
+    Box<float> bounds = Box<float>::Empty();
+    for (const ProceduralMeshVertex& vertex : person.vertices) {
+        bounds = bounds.ExpandedToInclude(vertex.position);
+    }
+
+    CHECK(FacesOutward(person));
+    CHECK(math::IsNearlyEqual(bounds.min.z, 0.0f, 0.1f));
+    CHECK(math::IsNearlyEqual(bounds.max.z, PlantScaleFigureHeight, 0.1f));
+    CHECK(math::IsNearlyEqual(bounds.min.y, -bounds.max.y, 1.0e-3f));
+    const Box<double> plant(Vec3d(-100.0, -200.0, 0.0), Vec3d(100.0, 200.0, 900.0));
+    CHECK(PlantScaleFigurePlace(plant).y + static_cast<double>(bounds.max.y) < plant.min.y);
+}
+
+TEST(PlantPreview_RulerMarksSuitThePlant) {
+    const auto step = [](double height) noexcept {
+        return PlantRulerStep(Box<double>(Vec3d(), Vec3d(1.0, 1.0, height)));
+    };
+    CHECK(step(12.0) == 1.0 && step(150.0) == 10.0 && step(1200.0) == 100.0);
+    CHECK(step(1.0e9) == 1000.0);
 }
 
 } // namespace rocks::test::plant_preview_draft_file

@@ -12,7 +12,11 @@ enum class PlantPreviewPart : uint8 {
     Skeleton,
     Bones,
     // 경계 상자다.
-    Bounds
+    Bounds,
+    // 키 180 cm의 사람 모형이다.
+    Person,
+    // 높이와 폭의 자다.
+    Ruler
 };
 
 // 사용 예:
@@ -37,6 +41,11 @@ public:
         bits_ = isShown ? bits_ | Of(part).bits_ : bits_ & ~Of(part).bits_;
     }
 
+    // 식물을 그리는 것(줄기, 잎, 뼈대, 본)만 other를 따르고 경계, 사람, 자는 그대로다.
+    constexpr PlantPreviewView WithLayersOf(PlantPreviewView other) const noexcept {
+        return PlantPreviewView((bits_ & ~LayerBits) | (other.bits_ & LayerBits));
+    }
+
     friend constexpr PlantPreviewView operator|(PlantPreviewView a, PlantPreviewView b) noexcept {
         return PlantPreviewView(a.bits_ | b.bits_);
     }
@@ -44,6 +53,8 @@ public:
     bool operator==(const PlantPreviewView& other) const noexcept = default;
 
 private:
+    static constexpr uint32 LayerBits = 0b1111;
+
     explicit constexpr PlantPreviewView(uint32 bits) noexcept : bits_(bits) {
     }
 

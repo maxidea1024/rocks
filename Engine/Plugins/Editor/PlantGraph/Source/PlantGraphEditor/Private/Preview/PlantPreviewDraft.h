@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlantPreviewValue.h"
+
 #include <Core/CancelToken.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Shapes.h>
@@ -45,6 +47,13 @@ struct PlantPreviewLine {
     bool operator==(const PlantPreviewLine& other) const noexcept = default;
 };
 
+// PlantPreviewValue마다의 값이다.
+struct PlantPreviewValues {
+    float amounts[PlantPreviewValueCount] = {};
+
+    bool operator==(const PlantPreviewValues& other) const noexcept = default;
+};
+
 // 화면의 구석에 적는 수다.
 struct PlantPreviewCounts {
     usize points = 0;
@@ -66,7 +75,7 @@ struct PlantPreviewDraft {
 
     explicit PlantPreviewDraft(Allocator& allocator) noexcept
         : trunks(allocator), leaves(allocator), seeds(allocator), branches(allocator),
-          bones(allocator) {
+          values(allocator), bones(allocator) {
     }
 
     // 비지 않은 것만 있다.
@@ -75,6 +84,10 @@ struct PlantPreviewDraft {
     // 씨앗의 자리다. 결과가 씨앗일 때만 있다.
     Array<Vec3> seeds;
     Array<PlantPreviewLine> branches;
+    // branches와 길이가 같다. 값마다의 범위가 least와 most다.
+    Array<PlantPreviewValues> values;
+    PlantPreviewValues least;
+    PlantPreviewValues most;
     Array<PlantPreviewLine> bones;
     PlantPreviewCounts counts;
     // 잎의 크기는 들지 않는다. 그릴 것이 없으면 Box::Empty다.
@@ -83,6 +96,8 @@ struct PlantPreviewDraft {
     bool isTooLarge = false;
     // 선이 너무 많아 branches를 비웠는지다.
     bool hasTooManyLines = false;
+    // 나이와 빛 같은 성장의 값이 있는지다.
+    bool hasGrowth = false;
 };
 
 // 사용 예:

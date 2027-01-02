@@ -28,6 +28,7 @@ struct AssetEditorArgs;
 namespace rocks::plant {
 
 class PlantGraphSession;
+struct PlantComputeOutcome;
 
 // 계산한 식물을 보이는 3D 화면이다(Docs/Design/Foliage 21.5절). 줄기와 잎은 미리보기 World에 놓고,
 // 씨앗은 점으로 그린다.
@@ -71,6 +72,13 @@ public:
     // 보이는 것만 바꾼다. 다시 계산하지 않는다.
     void SetView(PlantPreviewView view) noexcept;
 
+    PlantPreviewValue Value() const noexcept {
+        return value_;
+    }
+
+    // 뼈대의 선을 값으로 칠한다. 뼈대가 꺼져 있으면 켠다.
+    void SetValue(PlantPreviewValue value) noexcept;
+
     // 잠근 노드의 이름이다. 안내 글 앞에 적는다. 비우면 적지 않는다.
     void SetLocked(Text name) noexcept;
 
@@ -104,6 +112,7 @@ private:
     void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
     }
 
+    Text CornerText(const PlantComputeOutcome& outcome) const noexcept;
     Result<void> BuildScene(const editor::AssetEditorArgs& editor) noexcept;
     void ReleaseScene() noexcept;
 
@@ -113,11 +122,19 @@ private:
     PlantPreviewActor actor_;
     Array<Vec3> seeds_;
     Array<PlantPreviewLine> branches_;
+    // branches_와 길이가 같다.
+    Array<PlantPreviewValues> values_;
+    PlantPreviewValues least_;
+    PlantPreviewValues most_;
     Array<PlantPreviewLine> bones_;
+    PlantPreviewValue value_ = PlantPreviewValue::None;
+    bool hasGrowth_ = false;
     PlantPreviewView view_ = PlantPreviewView::Final();
     Text locked_;
     bool hasTooManyLines_ = false;
     // 보이는 식물의 경계다. 아직 없으면 비었다.
+    Optional<Box<double>> plant_;
+    // 카메라를 맞출 상자다. plant_보다 작지 않다.
     Optional<Box<double>> bounds_;
     // 마지막으로 보인 상태다.
     uint32 shownState_ = NumericLimits<uint32>::Max();

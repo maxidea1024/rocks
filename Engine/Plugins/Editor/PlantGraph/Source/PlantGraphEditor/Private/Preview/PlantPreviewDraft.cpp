@@ -68,7 +68,7 @@ public:
             }
         }
 
-        return Result<void>::Success();
+        return GatherPlantValues(skeleton, out_);
     }
 
     // 본마다 부모에서 오는 선 하나다. 뿌리 본은 점이라 없다.

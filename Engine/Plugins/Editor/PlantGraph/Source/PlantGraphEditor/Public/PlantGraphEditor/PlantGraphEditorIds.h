@@ -42,6 +42,17 @@ inline constexpr Guid PlantGraphEditorViewFinalCommand{PlantGraphEditorCommandDo
 inline constexpr Guid PlantGraphEditorViewTrunkOnlyCommand{PlantGraphEditorCommandDomain, 14};
 inline constexpr Guid PlantGraphEditorViewSkeletonCommand{PlantGraphEditorCommandDomain, 15};
 inline constexpr Guid PlantGraphEditorViewBonesCommand{PlantGraphEditorCommandDomain, 16};
+inline constexpr Guid PlantGraphEditorShowPersonCommand{PlantGraphEditorCommandDomain, 17};
+inline constexpr Guid PlantGraphEditorShowRulerCommand{PlantGraphEditorCommandDomain, 18};
+// 뼈대를 무엇으로 칠할지 고른다.
+inline constexpr Guid PlantGraphEditorColorByNoneCommand{PlantGraphEditorCommandDomain, 19};
+inline constexpr Guid PlantGraphEditorColorByRadiusCommand{PlantGraphEditorCommandDomain, 20};
+inline constexpr Guid PlantGraphEditorColorByLengthFromRootCommand{PlantGraphEditorCommandDomain,
+                                                                   21};
+inline constexpr Guid PlantGraphEditorColorByGenerationCommand{PlantGraphEditorCommandDomain, 22};
+inline constexpr Guid PlantGraphEditorColorByAgeCommand{PlantGraphEditorCommandDomain, 23};
+inline constexpr Guid PlantGraphEditorColorByLightCommand{PlantGraphEditorCommandDomain, 24};
+inline constexpr Guid PlantGraphEditorColorByEthyleneCommand{PlantGraphEditorCommandDomain, 25};
 
 inline constexpr StringView PlantGraphEditorToolBarName = "AssetEditor.PlantGraphEditor.ToolBar";
 inline constexpr StringView PlantGraphEditorPlantSection = "Plant";
@@ -52,6 +63,9 @@ inline constexpr StringView PlantGraphEditorShowMenuName =
     "AssetEditor.PlantGraphEditor.ToolBar.Show";
 inline constexpr StringView PlantGraphEditorShowViewsSection = "Views";
 inline constexpr StringView PlantGraphEditorShowPartsSection = "Parts";
+inline constexpr StringView PlantGraphEditorColorMenuName =
+    "AssetEditor.PlantGraphEditor.ToolBar.Show.Color";
+inline constexpr StringView PlantGraphEditorColorSection = "Color";
 inline constexpr StringView PlantGraphEditorWireShapeSection = "WireShape";
 
 } // namespace rocks::plant

@@ -4,6 +4,8 @@
 
 #include "PlantPreview.h"
 
+#include "PlantPreviewDrawing.h"
+
 #include "../PlantGraphEditorLog.h"
 #include "../Session/PlantGraphSession.h"
 
@@ -46,6 +48,13 @@ constexpr TextLiteral CountsText =
         "triangles, {Seconds} s");
 constexpr TextLiteral SizedCountsText =
     Loc("PlantGraphEditor.Preview.SizedCounts", "{Height} m tall, {Width} m wide. {Counts}");
+constexpr TextLiteral RulerText =
+    Loc("PlantGraphEditor.Preview.RulerStep", "Ruler marks every {Step} cm. {Rest}");
+constexpr TextLiteral ValueText =
+    Loc("PlantGraphEditor.Preview.Value", "{Value}: blue {Least} to red {Most}. {Rest}");
+constexpr TextLiteral NoValueText =
+    Loc("PlantGraphEditor.Preview.NoValue",
+        "{Value}: this plant was not grown, so it has none. {Rest}");
 constexpr TextLiteral LockedText = Loc("PlantGraphEditor.Preview.Locked", "Previewing {Node}");
 constexpr TextLiteral LockedNoticeText =
     Loc("PlantGraphEditor.Preview.LockedNotice", "Previewing {Node}. {Notice}");
@@ -54,7 +63,6 @@ constexpr TextLiteral TooManyLinesText =
 
 // 작은 풀도 보므로 가까운 평면을 줄인다(cm).
 constexpr double PlantNearPlane = 1.0;
-constexpr float SeedPointSize = 8.0f;
 // 식물이 작거나 씨앗 하나뿐이어도 이만큼(cm)은 화면에 담는다.
 constexpr double SmallestExtent = 20.0;
 
@@ -105,62 +113,20 @@ Text NoticeOf(const PlantGraphSession& session) noexcept {
     return Text();
 }
 
-// 줄기 안에 있어 가려지므로 앞에 그린다.
-Result<void> AddDot(const Vec3& position, uint32 color, float size,
-                    editor::SceneViewElements& out) noexcept {
-    return out.AddPoint(render::RenderDepthGroup::Foreground,
-                        {.position = Vec3d(position), .color = color, .size = size});
-}
-
-// 선과, 선의 끝마다 점을 그린다.
-Result<void> AddLines(Span<const PlantPreviewLine> lines, uint32 color,
-                      editor::SceneViewElements& out) noexcept {
-    constexpr float LinePointSize = 4.0f;
-    for (const PlantPreviewLine& line : lines) {
-        if (auto added =
-                out.AddLine(render::RenderDepthGroup::Foreground,
-                            {.start = Vec3d(line.start), .end = Vec3d(line.end), .color = color});
-            !added) {
-            return added;
-        }
-
-        if (auto added = AddDot(line.end, color, LinePointSize, out); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> AddBox(const Box<double>& box, uint32 color, editor::SceneViewElements& out) noexcept {
-    const auto corner = [&box](uint32 index) noexcept {
-        return Vec3d((index & 1) != 0 ? box.max.x : box.min.x,
-                     (index & 2) != 0 ? box.max.y : box.min.y,
-                     (index & 4) != 0 ? box.max.z : box.min.z);
-    };
-    for (uint32 from = 0; from < 8; ++from) {
-        for (uint32 axis = 1; axis < 8; axis <<= 1) {
-            if ((from & axis) != 0) {
-                continue;
-            }
-
-            if (auto added = out.AddLine(
-                    render::RenderDepthGroup::World,
-                    {.start = corner(from), .end = corner(from | axis), .color = color});
-                !added) {
-                return added;
-            }
-        }
-    }
-
-    return Result<void>::Success();
-}
+constexpr TextLiteral ValueNames[PlantPreviewValueCount] = {
+    Loc("PlantGraphEditor.Preview.SingleColor", "Single color"),
+    Loc("PlantGraphEditor.Preview.Radius", "Radius (cm)"),
+    Loc("PlantGraphEditor.Preview.LengthFromRoot", "Distance from the root (cm)"),
+    Loc("PlantGraphEditor.Preview.Generation", "Branch generation"),
+    Loc("PlantGraphEditor.Preview.Age", "Age (years)"),
+    Loc("PlantGraphEditor.Preview.Light", "Light"),
+    Loc("PlantGraphEditor.Preview.Ethylene", "Ethylene")};
 
 } // namespace
 
 PlantPreview::PlantPreview(Allocator& allocator) noexcept
     : allocator_(allocator), actor_(allocator), seeds_(allocator), branches_(allocator),
-      bones_(allocator) {
+      values_(allocator), bones_(allocator) {
 }
 
 PlantPreview::~PlantPreview() noexcept {
@@ -247,6 +213,10 @@ void PlantPreview::Show(PlantGraphSession& session) noexcept {
     const Box<float> bounds = draft->bounds;
     seeds_ = Move(draft->seeds);
     branches_ = Move(draft->branches);
+    values_ = Move(draft->values);
+    least_ = draft->least;
+    most_ = draft->most;
+    hasGrowth_ = draft->hasGrowth;
     bones_ = Move(draft->bones);
     hasTooManyLines_ = draft->hasTooManyLines;
     const Result<void> shown = actor_.Show(scene_->GetWorld(), *draft);
@@ -257,7 +227,9 @@ void PlantPreview::Show(PlantGraphSession& session) noexcept {
         return;
     }
 
+    plant_ = {};
     if (bounds.min.x <= bounds.max.x) {
+        plant_ = Box<double>(Vec3d(bounds.min), Vec3d(bounds.max));
         const Vec3d middle = (Vec3d(bounds.min) + Vec3d(bounds.max)) * 0.5;
         const Vec3d size = (Vec3d(bounds.max) - Vec3d(bounds.min)) * 0.5;
         const Vec3d half(math::Max(size.x, SmallestExtent), math::Max(size.y, SmallestExtent),
@@ -333,36 +305,86 @@ void PlantPreview::ShowState(const PlantGraphSession& session) noexcept {
     }
 
     viewport_->SetNotice(Move(notice));
-    viewport_->SetCornerText(outcome != nullptr ? CountsOf(*outcome) : Text());
+    viewport_->SetCornerText(outcome != nullptr ? CornerText(*outcome) : Text());
+}
+
+void PlantPreview::SetValue(PlantPreviewValue value) noexcept {
+    if (value == value_) {
+        return;
+    }
+
+    value_ = value;
+    shownState_ = NumericLimits<uint32>::Max();
+    if (value != PlantPreviewValue::None && !view_.Shows(PlantPreviewPart::Skeleton)) {
+        // 값은 뼈대의 선에 칠한다.
+        PlantPreviewView view = view_;
+        view.Set(PlantPreviewPart::Skeleton, true);
+        SetView(view);
+    } else if (viewport_) {
+        viewport_->View().RequestRedraw();
+    }
+}
+
+Text PlantPreview::CornerText(const PlantComputeOutcome& outcome) const noexcept {
+    Text text = CountsOf(outcome);
+    const PlantPreviewDraft& draft = outcome.draft;
+    if (view_.Shows(PlantPreviewPart::Ruler) && plant_.HasValue()) {
+        text = Text::Format(RulerText, {{"Step", PlantRulerStep(*plant_)}, {"Rest", text}});
+    }
+
+    if (value_ == PlantPreviewValue::None || !view_.Shows(PlantPreviewPart::Skeleton) ||
+        branches_.IsEmpty()) {
+        return text;
+    }
+
+    const auto value = static_cast<usize>(value_);
+    if (NeedsPlantGrowth(value_) && !draft.hasGrowth) {
+        return Text::Format(NoValueText, {{"Value", ValueNames[value]}, {"Rest", text}});
+    }
+
+    return Text::Format(ValueText, {{"Value", ValueNames[value]},
+                                    {"Least", Rounded(draft.least.amounts[value])},
+                                    {"Most", Rounded(draft.most.amounts[value])},
+                                    {"Rest", text}});
 }
 
 Result<void> PlantPreview::DrawElements(const render::ViewDesc&,
                                         editor::SceneViewElements& out) noexcept {
-    constexpr uint32 SeedColor = render::RenderSimpleColor(120, 220, 90);
-    constexpr uint32 BranchColor = render::RenderSimpleColor(240, 180, 60);
-    constexpr uint32 BoneColor = render::RenderSimpleColor(90, 190, 255);
-    constexpr uint32 BoundsColor = render::RenderSimpleColor(230, 230, 230);
-    for (const Vec3& seed : seeds_) {
-        if (auto added = AddDot(seed, SeedColor, SeedPointSize, out); !added) {
-            return added;
-        }
+    if (auto drawn = DrawPlantSeeds(seeds_.View(), out); !drawn) {
+        return drawn;
     }
 
     if (view_.Shows(PlantPreviewPart::Skeleton)) {
-        if (auto added = AddLines(branches_.View(), BranchColor, out); !added) {
-            return added;
+        const bool hasValue = !NeedsPlantGrowth(value_) || hasGrowth_;
+        if (auto drawn = DrawPlantBranches({.lines = branches_.View(),
+                                            .values = values_.View(),
+                                            .least = least_,
+                                            .most = most_,
+                                            .value = hasValue ? value_ : PlantPreviewValue::None},
+                                           out);
+            !drawn) {
+            return drawn;
         }
     }
 
     if (view_.Shows(PlantPreviewPart::Bones)) {
-        if (auto added = AddLines(bones_.View(), BoneColor, out); !added) {
-            return added;
+        if (auto drawn = DrawPlantBones(bones_.View(), out); !drawn) {
+            return drawn;
         }
     }
 
-    return view_.Shows(PlantPreviewPart::Bounds) && bounds_.HasValue()
-               ? AddBox(*bounds_, BoundsColor, out)
-               : Result<void>::Success();
+    if (!plant_.HasValue()) {
+        return Result<void>::Success();
+    }
+
+    if (view_.Shows(PlantPreviewPart::Bounds)) {
+        if (auto drawn = DrawPlantBounds(*plant_, out); !drawn) {
+            return drawn;
+        }
+    }
+
+    return view_.Shows(PlantPreviewPart::Ruler) ? DrawPlantRuler(*plant_, out)
+                                                : Result<void>::Success();
 }
 
 } // namespace rocks::plant

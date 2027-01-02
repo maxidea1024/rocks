@@ -33,6 +33,9 @@ constexpr TextLiteral CommandCategoryText =
 constexpr TextLiteral ShowText = Loc("PlantGraphEditor.ToolBar.Show", "Show");
 constexpr TextLiteral ShowToolTipText =
     Loc("PlantGraphEditor.ToolBar.ShowToolTip", "Choose what the preview shows");
+constexpr TextLiteral ColorText = Loc("PlantGraphEditor.ToolBar.Color", "Color Skeleton By");
+constexpr TextLiteral ColorToolTipText =
+    Loc("PlantGraphEditor.ToolBar.ColorToolTip", "Choose the value that colors the skeleton");
 constexpr TextLiteral WiresText = Loc("PlantGraphEditor.ToolBar.Wires", "Wires");
 constexpr TextLiteral WiresToolTipText =
     Loc("PlantGraphEditor.ToolBar.WiresToolTip", "Choose how wires are drawn");
@@ -99,7 +102,51 @@ constexpr PlantCommandRow PlantCommandRows[] = {
          "Shows only the points and lines of the branches.")},
     {PlantGraphEditorViewBonesCommand,
      Loc("PlantGraphEditor.Commands.ViewBones", "Trunk and Bones"),
-     Loc("PlantGraphEditor.Commands.ViewBonesToolTip", "Shows the bones over the trunk.")}};
+     Loc("PlantGraphEditor.Commands.ViewBonesToolTip", "Shows the bones over the trunk.")},
+    {PlantGraphEditorShowPersonCommand, Loc("PlantGraphEditor.Commands.ShowPerson", "Person"),
+     Loc("PlantGraphEditor.Commands.ShowPersonToolTip",
+         "Shows a person 180 cm tall beside the plant.")},
+    {PlantGraphEditorShowRulerCommand, Loc("PlantGraphEditor.Commands.ShowRuler", "Ruler"),
+     Loc("PlantGraphEditor.Commands.ShowRulerToolTip",
+         "Shows rulers for the height and the width of the plant.")},
+    {PlantGraphEditorColorByNoneCommand,
+     Loc("PlantGraphEditor.Commands.ColorByNone", "Single Color"),
+     Loc("PlantGraphEditor.Commands.ColorByNoneToolTip", "Draws the skeleton in one color.")},
+    {PlantGraphEditorColorByRadiusCommand, Loc("PlantGraphEditor.Commands.ColorByRadius", "Radius"),
+     Loc("PlantGraphEditor.Commands.ColorByRadiusToolTip",
+         "Colors the skeleton by the thickness of the branches.")},
+    {PlantGraphEditorColorByLengthFromRootCommand,
+     Loc("PlantGraphEditor.Commands.ColorByLengthFromRoot", "Distance from Root"),
+     Loc("PlantGraphEditor.Commands.ColorByLengthFromRootToolTip",
+         "Colors the skeleton by the distance along the branches from the root.")},
+    {PlantGraphEditorColorByGenerationCommand,
+     Loc("PlantGraphEditor.Commands.ColorByGeneration", "Generation"),
+     Loc("PlantGraphEditor.Commands.ColorByGenerationToolTip",
+         "Colors the skeleton by how many times it has branched.")},
+    {PlantGraphEditorColorByAgeCommand, Loc("PlantGraphEditor.Commands.ColorByAge", "Age"),
+     Loc("PlantGraphEditor.Commands.ColorByAgeToolTip",
+         "Colors the skeleton by the age of the buds.")},
+    {PlantGraphEditorColorByLightCommand, Loc("PlantGraphEditor.Commands.ColorByLight", "Light"),
+     Loc("PlantGraphEditor.Commands.ColorByLightToolTip",
+         "Colors the skeleton by the light the buds received.")},
+    {PlantGraphEditorColorByEthyleneCommand,
+     Loc("PlantGraphEditor.Commands.ColorByEthylene", "Ethylene"),
+     Loc("PlantGraphEditor.Commands.ColorByEthyleneToolTip",
+         "Colors the skeleton by the hormone that builds up toward the root.")}};
+
+struct PlantValueRow {
+    Guid command;
+    PlantPreviewValue value;
+};
+
+constexpr PlantValueRow PlantValueRows[] = {
+    {PlantGraphEditorColorByNoneCommand, PlantPreviewValue::None},
+    {PlantGraphEditorColorByRadiusCommand, PlantPreviewValue::Radius},
+    {PlantGraphEditorColorByLengthFromRootCommand, PlantPreviewValue::LengthFromRoot},
+    {PlantGraphEditorColorByGenerationCommand, PlantPreviewValue::Generation},
+    {PlantGraphEditorColorByAgeCommand, PlantPreviewValue::Age},
+    {PlantGraphEditorColorByLightCommand, PlantPreviewValue::Light},
+    {PlantGraphEditorColorByEthyleneCommand, PlantPreviewValue::Ethylene}};
 
 struct PlantPartRow {
     Guid command;
@@ -111,7 +158,9 @@ constexpr PlantPartRow PlantPartRows[] = {
     {PlantGraphEditorShowLeavesCommand, PlantPreviewPart::Leaves},
     {PlantGraphEditorShowSkeletonCommand, PlantPreviewPart::Skeleton},
     {PlantGraphEditorShowBonesCommand, PlantPreviewPart::Bones},
-    {PlantGraphEditorShowBoundsCommand, PlantPreviewPart::Bounds}};
+    {PlantGraphEditorShowBoundsCommand, PlantPreviewPart::Bounds},
+    {PlantGraphEditorShowPersonCommand, PlantPreviewPart::Person},
+    {PlantGraphEditorShowRulerCommand, PlantPreviewPart::Ruler}};
 
 struct PlantViewRow {
     Guid command;
@@ -193,6 +242,60 @@ constexpr PlantMenuRow PlantMenuRows[] = {
      PlantGraphEditorShowBoundsCommand,
      {},
      ui::MenuCheckKind::Check},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowPartsSection,
+     "ShowPerson",
+     PlantGraphEditorShowPersonCommand,
+     {},
+     ui::MenuCheckKind::Check},
+    {PlantGraphEditorShowMenuName,
+     PlantGraphEditorShowPartsSection,
+     "ShowRuler",
+     PlantGraphEditorShowRulerCommand,
+     {},
+     ui::MenuCheckKind::Check},
+    {PlantGraphEditorColorMenuName,
+     PlantGraphEditorColorSection,
+     "ColorByNone",
+     PlantGraphEditorColorByNoneCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorColorMenuName,
+     PlantGraphEditorColorSection,
+     "ColorByRadius",
+     PlantGraphEditorColorByRadiusCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorColorMenuName,
+     PlantGraphEditorColorSection,
+     "ColorByLengthFromRoot",
+     PlantGraphEditorColorByLengthFromRootCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorColorMenuName,
+     PlantGraphEditorColorSection,
+     "ColorByGeneration",
+     PlantGraphEditorColorByGenerationCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorColorMenuName,
+     PlantGraphEditorColorSection,
+     "ColorByAge",
+     PlantGraphEditorColorByAgeCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorColorMenuName,
+     PlantGraphEditorColorSection,
+     "ColorByLight",
+     PlantGraphEditorColorByLightCommand,
+     {},
+     ui::MenuCheckKind::Radio},
+    {PlantGraphEditorColorMenuName,
+     PlantGraphEditorColorSection,
+     "ColorByEthylene",
+     PlantGraphEditorColorByEthyleneCommand,
+     {},
+     ui::MenuCheckKind::Radio},
     {PlantGraphEditorToolBarName, PlantGraphEditorGraphSection, "Find", PlantGraphEditorFindCommand,
      ui::icons::Search},
     {PlantGraphEditorToolBarName, PlantGraphEditorGraphSection, "Home", PlantGraphEditorHomeCommand,
@@ -248,12 +351,26 @@ ui::CommandAction PartAction(const SharedPtr<PlantGraphCommandArgs>& kept,
 
 ui::CommandAction ViewAction(const SharedPtr<PlantGraphCommandArgs>& kept,
                              PlantPreviewView view) noexcept {
-    return {.execute = Delegate<void()>::CreateLambda(
-                [kept, view]() noexcept { kept->setView.Execute(view); }),
+    return {.execute = Delegate<void()>::CreateLambda([kept, view]() noexcept {
+                kept->setView.Execute(kept->view.Execute().WithLayersOf(view));
+            }),
             .canExecute =
                 Delegate<bool()>::CreateLambda([kept]() noexcept { return HasOpenGraph(*kept); }),
             .isChecked = Delegate<bool()>::CreateLambda([kept, view]() noexcept {
-                return HasOpenGraph(*kept) && kept->view.Execute() == view;
+                const PlantPreviewView now =
+                    HasOpenGraph(*kept) ? kept->view.Execute() : PlantPreviewView::Final();
+                return HasOpenGraph(*kept) && now == now.WithLayersOf(view);
+            })};
+}
+
+ui::CommandAction ValueAction(const SharedPtr<PlantGraphCommandArgs>& kept,
+                              PlantPreviewValue value) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda(
+                [kept, value]() noexcept { kept->setValue.Execute(value); }),
+            .canExecute =
+                Delegate<bool()>::CreateLambda([kept]() noexcept { return HasOpenGraph(*kept); }),
+            .isChecked = Delegate<bool()>::CreateLambda([kept, value]() noexcept {
+                return HasOpenGraph(*kept) && kept->value.Execute() == value;
             })};
 }
 
@@ -281,7 +398,8 @@ Result<void> RegisterPlantGraphToolBar(editor::MenuRegistry& menus,
         }
     }
 
-    constexpr StringView Menus[] = {PlantGraphEditorWiresMenuName, PlantGraphEditorShowMenuName};
+    constexpr StringView Menus[] = {PlantGraphEditorWiresMenuName, PlantGraphEditorShowMenuName,
+                                    PlantGraphEditorColorMenuName};
     for (const StringView menu : Menus) {
         if (auto added = menus.RegisterMenu(owner, menu); !added) {
             return added;
@@ -310,6 +428,17 @@ Result<void> RegisterPlantGraphToolBar(editor::MenuRegistry& menus,
         return added;
     }
 
+    if (auto added =
+            menus.AddEntry(owner, PlantGraphEditorShowMenuName, PlantGraphEditorShowPartsSection,
+                           {.kind = editor::MenuEntryKind::SubMenu,
+                            .name = "Color",
+                            .label = Text(ColorText),
+                            .action = {.toolTip = Text(ColorToolTipText)},
+                            .subMenu = PlantGraphEditorColorMenuName});
+        !added) {
+        return added;
+    }
+
     return menus.AddEntry(
         owner, PlantGraphEditorToolBarName, PlantGraphEditorGraphSection,
         {.kind = editor::MenuEntryKind::SubMenu,
@@ -324,7 +453,8 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
     using Made = Result<SharedPtr<ui::CommandList>>;
     if (!args.set || args.bindings == nullptr || !args.regenerate.IsBound() ||
         !args.stop.IsBound() || !args.canStop.IsBound() || !args.toggleLock.IsBound() ||
-        !args.isLocked.IsBound() || !args.view.IsBound() || !args.setView.IsBound()) {
+        !args.isLocked.IsBound() || !args.view.IsBound() || !args.setView.IsBound() ||
+        !args.value.IsBound() || !args.setValue.IsBound()) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -407,6 +537,12 @@ MakePlantGraphCommandList(Allocator& allocator, PlantGraphCommandArgs&& args) no
     for (const PlantViewRow& row : PlantViewRows) {
         if (mapped) {
             mapped = commands.Map(row.command, ViewAction(kept, row.view));
+        }
+    }
+
+    for (const PlantValueRow& row : PlantValueRows) {
+        if (mapped) {
+            mapped = commands.Map(row.command, ValueAction(kept, row.value));
         }
     }
 

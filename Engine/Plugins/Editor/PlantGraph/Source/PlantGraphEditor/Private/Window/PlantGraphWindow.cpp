@@ -512,7 +512,11 @@ Result<void> PlantGraphWindow::BuildCommands(const PlantGraphWindowArgs& args) n
          .view = Delegate<PlantPreviewView()>::CreateLambda(
              [this]() noexcept { return preview_.View(); }),
          .setView = Delegate<void(PlantPreviewView)>::CreateLambda(
-             [this](PlantPreviewView view) noexcept { preview_.SetView(view); })});
+             [this](PlantPreviewView view) noexcept { preview_.SetView(view); }),
+         .value = Delegate<PlantPreviewValue()>::CreateLambda(
+             [this]() noexcept { return preview_.Value(); }),
+         .setValue = Delegate<void(PlantPreviewValue)>::CreateLambda(
+             [this](PlantPreviewValue value) noexcept { preview_.SetValue(value); })});
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }

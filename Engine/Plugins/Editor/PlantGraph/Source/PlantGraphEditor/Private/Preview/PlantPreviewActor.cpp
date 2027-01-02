@@ -1,5 +1,7 @@
 #include "PlantPreviewActor.h"
 
+#include "PlantScaleFigure.h"
+
 #include <Core/Move.h>
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshComponent.h>
@@ -22,6 +24,8 @@ Result<void> PlantPreviewActor::Show(World& world, PlantPreviewDraft& draft) noe
         return ready;
     }
 
+    plant_ = draft.bounds.IsEmpty() ? Box<double>(Vec3d(), Vec3d())
+                                    : Box<double>(Vec3d(draft.bounds.min), Vec3d(draft.bounds.max));
     if (auto ready = EnsureComponents<ProceduralMeshComponent>(trunks_, draft.trunks.Size());
         !ready) {
         return ready;
@@ -81,13 +85,59 @@ Result<void> PlantPreviewActor::SetView(PlantPreviewView view) noexcept {
         return shown;
     }
 
-    return show(leaves_.View(), view.Shows(PlantPreviewPart::Leaves));
+    if (auto shown = show(leaves_.View(), view.Shows(PlantPreviewPart::Leaves)); !shown) {
+        return shown;
+    }
+
+    return ShowPerson();
+}
+
+Result<void> PlantPreviewActor::ShowPerson() noexcept {
+    const bool isShown = view_.Shows(PlantPreviewPart::Person);
+    if (person_.IsNull()) {
+        // 처음 켤 때 만든다. 아직 식물이 없으면 첫 식물과 함께 만든다.
+        if (!isShown || actor_.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        Array<ProceduralMeshSection> sections(trunks_.GetAllocator());
+        Array<ProceduralCollisionConvex> convexes(trunks_.GetAllocator());
+        ProceduralMeshSection figure(trunks_.GetAllocator());
+        if (auto built = BuildPlantScaleFigure(figure); !built) {
+            return built;
+        }
+
+        if (auto added = sections.TryPushBack(Move(figure)); !added) {
+            return added;
+        }
+
+        auto person = AddPart<ProceduralMeshComponent>();
+        if (!person) {
+            return Result<void>::Failure(person.Error());
+        }
+
+        person_ = person.Value();
+        auto filled = world_->With<ProceduralMeshComponent>(
+            person_, [&sections, &convexes](ProceduralMeshComponent& value) noexcept {
+                return value.ReplaceContents(Move(sections), Move(convexes));
+            });
+        if (!filled) {
+            return filled;
+        }
+    }
+
+    return world_->With<SceneComponent>(
+        person_, [isShown, place = PlantScaleFigurePlace(plant_)](SceneComponent& value) noexcept {
+            value.SetVisibility(isShown);
+            return value.SetRelativeLocation(place);
+        });
 }
 
 void PlantPreviewActor::Forget() noexcept {
     world_ = nullptr;
     actor_ = {};
     root_ = {};
+    person_ = {};
     trunks_.Clear();
     leaves_.Clear();
 }
@@ -117,6 +167,31 @@ Result<void> PlantPreviewActor::EnsureActor(World& world) noexcept {
 }
 
 template <class T>
+Result<ObjectHandle> PlantPreviewActor::AddPart() noexcept {
+    auto added = world_->AddComponent<T>(actor_);
+    if (!added) {
+        return added;
+    }
+
+    Result<void> ready =
+        world_->With<T>(added.Value(), [root = root_](T& component) noexcept -> Result<void> {
+            component.SetMobility(ComponentMobility::Movable);
+            if (auto off = component.SetCollisionEnabled(CollisionEnabled::NoCollision); !off) {
+                return off;
+            }
+
+            return component.AttachTo(root);
+        });
+    if (!ready) {
+        // 다음에 다시 만든다.
+        (void)world_->DestroyComponent(added.Value());
+        return Result<ObjectHandle>::Failure(ready.Error());
+    }
+
+    return added;
+}
+
+template <class T>
 Result<void> PlantPreviewActor::EnsureComponents(Array<ObjectHandle>& components,
                                                  usize count) noexcept {
     if (auto reserved = components.TryReserve(count); !reserved) {
@@ -124,25 +199,12 @@ Result<void> PlantPreviewActor::EnsureComponents(Array<ObjectHandle>& components
     }
 
     while (components.Size() < count) {
-        auto added = world_->AddComponent<T>(actor_);
+        auto added = AddPart<T>();
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
 
-        // 아래가 실패해도 다음에 다시 더하지 않는다.
         (void)components.TryPushBack(added.Value());
-        Result<void> ready =
-            world_->With<T>(added.Value(), [root = root_](T& component) noexcept -> Result<void> {
-                component.SetMobility(ComponentMobility::Movable);
-                if (auto off = component.SetCollisionEnabled(CollisionEnabled::NoCollision); !off) {
-                    return off;
-                }
-
-                return component.AttachTo(root);
-            });
-        if (!ready) {
-            return ready;
-        }
     }
 
     return Result<void>::Success();

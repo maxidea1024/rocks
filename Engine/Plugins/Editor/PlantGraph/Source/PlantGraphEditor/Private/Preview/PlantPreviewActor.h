@@ -38,6 +38,11 @@ public:
     // 컴포넌트를 지우지 않고 잊는다.
     void Forget() noexcept;
 
+    // 사람 모형이다. 한 번도 켜지 않았으면 null이다.
+    ObjectHandle Person() const noexcept {
+        return person_;
+    }
+
     Span<const ObjectHandle> Trunks() const noexcept {
         return trunks_.View();
     }
@@ -49,14 +54,21 @@ public:
 private:
     Result<void> EnsureActor(World& world) noexcept;
     template <class T>
+    Result<ObjectHandle> AddPart() noexcept;
+    template <class T>
     Result<void> EnsureComponents(Array<ObjectHandle>& components, usize count) noexcept;
     Result<void> ShowTrunk(ObjectHandle component, PlantPreviewTrunk& trunk) noexcept;
     Result<void> ShowLeaves(ObjectHandle component, const PlantPreviewLeaves& leaves) noexcept;
 
+    Result<void> ShowPerson() noexcept;
+
     World* world_ = nullptr;
+    // 보이는 식물의 경계다. 비었으면 사람은 원점 곁에 선다.
+    Box<double> plant_{Vec3d(), Vec3d()};
     PlantPreviewView view_ = PlantPreviewView::Final();
     ObjectHandle actor_{};
     ObjectHandle root_{};
+    ObjectHandle person_{};
     Array<ObjectHandle> trunks_;
     Array<ObjectHandle> leaves_;
 };

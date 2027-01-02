@@ -170,6 +170,17 @@ TEST(PlantGraphEditor_PutsThePlantInThePreview) {
     CHECK(window.Commands()->Execute(PlantGraphEditorShowTrunkCommand) && !isTrunkShown());
     CHECK(window.Commands()->Execute(PlantGraphEditorShowTrunkCommand) && isTrunkShown());
 
+    // 사람은 켤 때 만들고 식물 밖에 선다.
+    CHECK(window.Preview().Actor().Person().IsNull());
+    CHECK(window.Commands()->Execute(PlantGraphEditorShowPersonCommand));
+    REQUIRE(!window.Preview().Actor().Person().IsNull());
+    auto place = window.Preview().Scene()->GetWorld().With<SceneComponent>(
+        window.Preview().Actor().Person(), [](SceneComponent& value) noexcept {
+            return value.IsVisible() ? value.RelativeLocation() : Vec3d();
+        });
+    REQUIRE(place);
+    CHECK(place.Value().y < -30.0 && place.Value().z == 0.0);
+
     // 메시가 없는 결과를 보면 줄기가 빠진다.
     REQUIRE(scene.Select(scene.FindNode(PlantPointScatterNode)));
     CHECK(scene.IsCurrent() && window.Session()->Shown()->draft.counts.trunkTriangles == 0);
@@ -225,6 +236,16 @@ TEST(PlantGraphEditor_TogglesWhatThePreviewShows) {
     CHECK(commands->IsChecked(PlantGraphEditorShowSkeletonCommand));
     CHECK(!commands->IsChecked(PlantGraphEditorShowTrunkCommand));
     CHECK(window.Preview().View() == PlantPreviewView::Of(PlantPreviewPart::Skeleton));
+    // 사람과 자는 조합을 바꿔도 남고, 값을 고르면 뼈대가 켜진다.
+    CHECK(commands->Execute(PlantGraphEditorShowPersonCommand));
+    CHECK(commands->Execute(PlantGraphEditorViewFinalCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorViewFinalCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorShowPersonCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorColorByNoneCommand));
+    CHECK(commands->Execute(PlantGraphEditorColorByAgeCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorColorByAgeCommand));
+    CHECK(!commands->IsChecked(PlantGraphEditorColorByNoneCommand));
+    CHECK(commands->IsChecked(PlantGraphEditorShowSkeletonCommand));
     // 다시 계산하지 않는다.
     REQUIRE(scene.Settle());
     CHECK(window.Session()->Shown()->job == job);
