@@ -881,7 +881,7 @@ namespace Rocks.Build.Cli
                         var checkStart = System.Diagnostics.Stopwatch.GetTimestamp();
                         // 제한은 멈춘 검사를 끊는 장치다(CheckTimeLimit). meta는 시험마다 MetaCompiler·Clang을 띄우고 실행 하나가 AST JSON을 두 벌
                         // (에디터·게임 조합) 읽어 CPU를 25초 가까이 쓴다. 3–4코어 CI 러너에서 약 100분 걸리므로 다른 검사보다
-                        // 넉넉히 둔다(탐침 하나의 멈춤은 MetaTests.ProbeTimeout이 끊는다).
+                        // 넉넉히 둔다(탐침 하나의 멈춤은 MetaTests.ProbeTimeLimit이 끊는다).
                         ProcessTimeLimit? checkLimit = check[0] == "meta" ? null : CheckTimeLimit(check[0]);
                         var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: MetaCheckLimit,
                             OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine, TimeLimit: checkLimit, Purpose: $"running the {check[0]} checks"), cancellationToken);

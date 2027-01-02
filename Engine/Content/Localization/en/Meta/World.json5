@@ -40,6 +40,10 @@
       "source": "Override Path Tracing Enable Denoiser",
       "context": "rocks::PostProcessSettings::overridePathTracingEnableDenoiser DisplayName"
     },
+    "00ce0ced-47af-ad6c-a3f2-371aa8e5e3cb": {
+      "source": "Adjust or Fail",
+      "context": "rocks::SpawnCollisionMethod::AdjustOrFail DisplayName"
+    },
     "00d24d05-b7d2-491c-729c-3bb5dc91a823": {
       "source": "Teleport Mode",
       "context": "rocks::TeleportMode DisplayName"
@@ -508,6 +512,10 @@
       "source": "Falloff exponent when inverse squared falloff is off.",
       "context": "rocks::PointLightComponent::lightFalloffExponent_ Help"
     },
+    "0f2f428e-48ae-5779-9b64-43946a39f855": {
+      "source": "What to do when the actor is spawned during play where something blocks it. Actors placed in a level always keep their place.",
+      "context": "rocks::Actor::spawnCollision_ Help"
+    },
     "0f3c7c44-735b-ceb9-2bf9-f2768f2cd1be": {
       "source": "Default Lens FStop",
       "context": "rocks::CinematicCameraSettings::defaultLensFStop DisplayName"
@@ -767,6 +775,10 @@
     "1701581f-e587-4746-cc62-2eabd5e12bc0": {
       "source": "Sharpness of the directional inscattering lobe.",
       "context": "rocks::HeightFogSettings::directionalInscatteringExponent Help"
+    },
+    "170636bb-435d-9677-ee7a-68d68c5587b8": {
+      "source": "HLOD Batching",
+      "context": "rocks::PrimitiveComponent::hlodBatching_ DisplayName"
     },
     "170d7c44-7146-864c-e357-ea395d4e4bff": {
       "source": "Never",
@@ -1152,6 +1164,10 @@
       "source": "Override Auto Exposure Low Percent",
       "context": "rocks::PostProcessSettings::overrideAutoExposureLowPercent DisplayName"
     },
+    "20daf978-c96b-4cc5-8d45-b109e65335a6": {
+      "source": "Spawn Collision Handling",
+      "context": "rocks::Actor::spawnCollision_ DisplayName"
+    },
     "211acab1-f04c-f429-78e9-d4bdcb81f821": {
       "source": "Max Global Time Dilation",
       "context": "rocks::WorldSettings::maxGlobalTimeDilation DisplayName"
@@ -1512,6 +1528,10 @@
       "source": "Id",
       "context": "rocks::LevelFolder::id DisplayName"
     },
+    "2b44739e-0553-53cb-d1af-faa0c5cb9154": {
+      "source": "Shows a simplified version of the actor while its streaming cell is not loaded.",
+      "context": "rocks::Actor::includeInHlod_ Help"
+    },
     "2b74ce92-bf46-6d04-c36e-e2caef85bbc4": {
       "source": "Captured Scene",
       "context": "rocks::SkyLightSourceType::CapturedScene DisplayName"
@@ -1644,6 +1664,10 @@
       "source": "Sensor Width",
       "context": "rocks::CameraFilmbackSettings::sensorWidth DisplayName"
     },
+    "2f552d8b-eb08-42b3-fdee-581e8e712db9": {
+      "source": "Spawn Collision Method",
+      "context": "rocks::SpawnCollisionMethod DisplayName"
+    },
     "2f68d71e-e25b-7417-a230-9ac91108523a": {
       "source": "Override Bloom 4Size",
       "context": "rocks::PostProcessSettings::overrideBloom4Size DisplayName"
@@ -1767,6 +1791,10 @@
     "3317f771-60d0-8dba-e4e6-a8f1b124c936": {
       "source": "Distance beyond which the light is not drawn. Zero means no limit.",
       "context": "rocks::LightComponent::maxDrawDistance_ Help"
+    },
+    "33314635-68f3-415e-5aab-aea889886e17": {
+      "source": "Adjust or Spawn",
+      "context": "rocks::SpawnCollisionMethod::AdjustOrSpawn DisplayName"
     },
     "33927959-5144-527b-9522-71a68617e1bd": {
       "source": "Mix snapshot asset active while the map is played. Empty uses the engine default mix.",
@@ -2456,6 +2484,10 @@
       "source": "Distance from Cloud Layer Entry Point",
       "context": "rocks::VolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint DisplayName"
     },
+    "46125b0a-8703-c4c5-6c18-bbb7afc780f4": {
+      "source": "Include Component in HLOD",
+      "context": "rocks::PrimitiveComponent::includeInHlod_ DisplayName"
+    },
     "46476f55-c386-bd5d-e2f5-b66ef119ec9f": {
       "source": "Disabled",
       "context": "rocks::RayTracedShadowMode::Disabled DisplayName"
@@ -2467,6 +2499,10 @@
     "469290e8-78d3-07da-929f-338180bdf2b2": {
       "source": "Ignore radial impulses.",
       "context": "rocks::PrimitiveComponent::ignoreRadialImpulse_ Help"
+    },
+    "46a985fe-319e-fe88-4e82-0571f8a4429d": {
+      "source": "Fail if Blocked",
+      "context": "rocks::SpawnCollisionMethod::FailIfBlocked DisplayName"
     },
     "46b9322c-75e2-b28c-9bc5-00e70d5610f7": {
       "source": "Horizontal size of the filmback or digital sensor, in mm.",
@@ -2552,6 +2588,10 @@
       "source": "Non Directional Inscattering Color Distance",
       "context": "rocks::HeightFogSettings::nonDirectionalInscatteringColorDistance DisplayName"
     },
+    "49f971be-990f-8799-f98a-ae0b96c0271d": {
+      "source": "Instances",
+      "context": "rocks::HlodBatching::Instances DisplayName"
+    },
     "4a3a3bc7-fc2c-234a-2a2e-427acb43bd00": {
       "source": "Fog Density",
       "context": "rocks::HeightFogSettings::fogDensity DisplayName"
@@ -2587,6 +2627,10 @@
     "4b5ca7be-f76c-83b8-1fd3-26341be48f9f": {
       "source": "Override Auto Exposure Bias Curve",
       "context": "rocks::PostProcessAssets::overrideAutoExposureBiasCurve DisplayName"
+    },
+    "4b8e9d51-a5dc-3104-c1fd-2435ffb5ec97": {
+      "source": "Streaming grid whose cells this grid stands in for. Empty uses the main grid of the map.",
+      "context": "rocks::HlodGridSettings::sourceGrid Help"
     },
     "4bce0d34-d0bc-cec4-c3e4-0da60ebc351b": {
       "source": "Matte Box Flags",
@@ -2856,6 +2900,10 @@
       "source": "Intensity",
       "context": "rocks::PostProcessSettings::screenSpaceReflectionIntensity DisplayName"
     },
+    "532bc769-a992-b6db-006d-5eb5645983ca": {
+      "source": "HLOD layers whose results go into this grid.",
+      "context": "rocks::HlodGridSettings::layers Help"
+    },
     "532c6b34-01ff-b838-7365-ad613188b742": {
       "source": "Owner Only",
       "context": "rocks::NetFilterKind::OwnerOnly DisplayName"
@@ -2955,6 +3003,10 @@
     "563db4ad-7e45-e35e-f247-501b53951f0f": {
       "source": "Initial Speed",
       "context": "rocks::ProjectileMovementComponent::initialSpeed_ DisplayName"
+    },
+    "564e5f2e-16a4-6d58-b37d-1a960c842799": {
+      "source": "Layers",
+      "context": "rocks::HlodGridSettings::layers DisplayName"
     },
     "56586ca2-3832-aded-a8f4-44b71d1d407e": {
       "source": "Group 18",
@@ -3520,6 +3572,10 @@
       "source": "Altitude of the bottom of the cloud layer.",
       "context": "rocks::VolumetricCloudComponent::layerBottomAltitude_ Help"
     },
+    "65e7e949-d608-26e8-1a3f-149e741bcfdc": {
+      "source": "Mesh Sections",
+      "context": "rocks::HlodBatching::MeshSections DisplayName"
+    },
     "65ed1d69-d290-3bd2-5154-c99d7e27414a": {
       "source": "Radius of the sphere used to test for collision.",
       "context": "rocks::SpringArmComponent::probeSize_ Help"
@@ -3663,6 +3719,10 @@
     "6a30eaaa-3244-9a47-d745-81ac30273edd": {
       "source": "Second fog layer.",
       "context": "rocks::HeightFogSettings::secondFogData Help"
+    },
+    "6a5894b3-01c1-e6bb-2ae9-426c7acc18fa": {
+      "source": "Cell Size",
+      "context": "rocks::HlodGridSettings::cellSize DisplayName"
     },
     "6a5d5c89-3a62-cfb9-3c4b-740042f67711": {
       "source": "World Classes",
@@ -3852,6 +3912,10 @@
       "source": "Scale",
       "context": "rocks::PostProcessSettings::bloomConvolutionSize DisplayName"
     },
+    "6ff9853b-21e0-4faf-8f6b-fdf342dffd13": {
+      "source": "Source Grid",
+      "context": "rocks::HlodGridSettings::sourceGrid DisplayName"
+    },
     "6ffc9168-acc2-b455-5225-c3845d3c2eda": {
       "source": "Exposure Metering Mask",
       "context": "rocks::PostProcessAssets::autoExposureMeterMask DisplayName"
@@ -3871,6 +3935,10 @@
     "708f391f-b645-3f6e-db05-b242411d2aef": {
       "source": "Vertical offset of the filmback, in mm.",
       "context": "rocks::CameraFilmbackSettings::sensorVerticalOffset Help"
+    },
+    "709ef709-0179-f4cd-4eaf-67d679570932": {
+      "source": "Hlod Batching",
+      "context": "rocks::HlodBatching DisplayName"
     },
     "70cd8708-d752-8d3a-8052-310c9972a231": {
       "source": "Smallest friction applied when the bounce angle affects friction.",
@@ -4176,6 +4244,10 @@
       "source": "Override Color Offset Highlights",
       "context": "rocks::PostProcessSettings::overrideColorOffsetHighlights DisplayName"
     },
+    "7b051b5b-e6a7-44cf-a2c5-1870274c80da": {
+      "source": "Cells of a grid with a lower value load first.",
+      "context": "rocks::HlodGridSettings::priority Help"
+    },
     "7b164817-ff7f-b342-4f15-9c921a4e4983": {
       "source": "Override Local Exposure Highlight Contrast Scale",
       "context": "rocks::PostProcessSettings::overrideLocalExposureHighlightContrastScale DisplayName"
@@ -4388,6 +4460,10 @@
       "source": "Side Bias Threshold",
       "context": "rocks::NavCrowdAvoidanceConfig::sideBiasThreshold DisplayName"
     },
+    "7f8abd9a-68ff-d0f9-2996-4665b295d461": {
+      "source": "Edge length of the smallest HLOD cell.",
+      "context": "rocks::HlodGridSettings::cellSize Help"
+    },
     "7fbcf351-bf9c-bec4-c8e3-e13bdf7e29ae": {
       "source": "Lightmap Type",
       "context": "rocks::LightmapType DisplayName"
@@ -4492,6 +4568,10 @@
       "source": "Force Sub Stepping",
       "context": "rocks::ProjectileMovementComponent::forceSubStepping_ DisplayName"
     },
+    "8277bf81-4363-cbd1-03b8-9b80575dfae6": {
+      "source": "Is Spatially Loaded",
+      "context": "rocks::HlodGridSettings::spatiallyLoaded DisplayName"
+    },
     "8286b013-9652-483f-13e5-62b07c80b926": {
       "source": "Half extent of the box on each axis.",
       "context": "rocks::BoxComponent::boxExtent_ Help"
@@ -4515,6 +4595,14 @@
     "82be4ed5-b452-f605-8de8-a1ed30b24e4c": {
       "source": "Point Light",
       "context": "rocks::PointLightComponent DisplayName"
+    },
+    "82f88c48-14cc-45ce-1251-2bda525be6cb": {
+      "source": "Name",
+      "context": "rocks::HlodGridSettings::name DisplayName"
+    },
+    "83191eac-62ae-ff75-908d-93fb58e8a772": {
+      "source": "HLOD Grids",
+      "context": "rocks::WorldStreamingSettings::hlodGrids DisplayName"
     },
     "83265c51-4ecb-bf0a-f50c-ade3c4dfb088": {
       "source": "Frame",
@@ -4624,6 +4712,10 @@
       "source": "IES light profile that shapes the light (local lights only).",
       "context": "rocks::LightComponent::iesTexture_ Help"
     },
+    "86d6b8d0-2764-16e6-9765-62149008dbc0": {
+      "source": "Loads HLOD cells only near streaming sources. When off, they are always loaded.",
+      "context": "rocks::HlodGridSettings::spatiallyLoaded Help"
+    },
     "86e5c8a2-0afe-e7f8-64cc-728b96c802cf": {
       "source": "Saturation",
       "context": "rocks::PostProcessSettings::colorSaturationShadows DisplayName"
@@ -4655,6 +4747,10 @@
     "8789cbcc-5f90-74f8-4669-d1409a967be7": {
       "source": "Tick Phase",
       "context": "rocks::TickPhase DisplayName"
+    },
+    "87a9792a-b58c-1753-80f9-450a64efb9f3": {
+      "source": "Default HLOD Layer",
+      "context": "rocks::WorldStreamingSettings::defaultHlodLayer DisplayName"
     },
     "87b8b85f-5bfe-1712-b0ba-2841dd149111": {
       "source": "Standard ACES",
@@ -4916,6 +5012,10 @@
       "source": "Always",
       "context": "rocks::VirtualTextureMainPass::Always DisplayName"
     },
+    "8f0616f7-0a82-fd11-760d-306ec4ba192e": {
+      "source": "Include Actor in HLOD",
+      "context": "rocks::Actor::includeInHlod_ DisplayName"
+    },
     "8f0d1e76-6c69-f421-9ad9-19a7d54796bc": {
       "source": "Bloom Threshold",
       "context": "rocks::LightComponent::bloomThreshold_ DisplayName"
@@ -4971,6 +5071,10 @@
     "90779b31-49c4-f989-9176-8fa1e7ee2173": {
       "source": "Filmback",
       "context": "Category Filmback"
+    },
+    "9079b4c8-9d41-00ac-a20c-42ef8bd08bb4": {
+      "source": "Always Spawn",
+      "context": "rocks::SpawnCollisionMethod::AlwaysSpawn DisplayName"
     },
     "908361f1-cc9b-1cde-a6c9-9f3750d94aef": {
       "source": "Shadow View Sample Count Scale",
@@ -5404,6 +5508,10 @@
       "source": "Loaded",
       "context": "rocks::WorldLayerState::Loaded DisplayName"
     },
+    "9d738ec0-5e73-9a7f-9b10-2829906663c8": {
+      "source": "How the simplified version is made. Empty uses the default HLOD layer of the map.",
+      "context": "rocks::Actor::hlodLayer_ Help"
+    },
     "9d8ecbbd-b7be-a957-7dab-78575527d885": {
       "source": "Collision channel of the probe.",
       "context": "rocks::SpringArmComponent::probeChannel_ Help"
@@ -5560,6 +5668,10 @@
       "source": "Location",
       "context": "rocks::StreamingSourceShape::location DisplayName"
     },
+    "a1fe77e0-1127-dad6-7cec-dd5b43f161d4": {
+      "source": "Priority",
+      "context": "rocks::HlodGridSettings::priority DisplayName"
+    },
     "a218e9c3-9a13-2cb1-bf40-ac48c8d174f4": {
       "source": "Override Radia Reflection Front Layer",
       "context": "rocks::PostProcessSettings::overrideRadiaReflectionFrontLayer DisplayName"
@@ -5643,6 +5755,10 @@
     "a458361b-8c89-1f72-70ba-55426a8bcf02": {
       "source": "Extra focus distance added to the chosen method, in cm.",
       "context": "rocks::CameraFocusSettings::focusOffset Help"
+    },
+    "a45e7f13-6ce2-d841-8170-fee4a3932c78": {
+      "source": "Cell sizes and ranges for chosen HLOD layers. Other layers use twice the values of the grid they stand in for.",
+      "context": "rocks::WorldStreamingSettings::hlodGrids Help"
     },
     "a46e1b16-fbd5-61ef-6177-219e0da9b51f": {
       "source": "Color of light scattered toward the camera by the fog.",
@@ -6344,6 +6460,10 @@
       "source": "Override Color Correction Highlights Max",
       "context": "rocks::PostProcessSettings::overrideColorCorrectionHighlightsMax DisplayName"
     },
+    "b84e6f9a-a1e0-7c13-5877-7c783ed96f5b": {
+      "source": "Keeps the shape of the component in HLOD layers that would simplify or wrap it.",
+      "context": "rocks::PrimitiveComponent::hlodBatching_ Help"
+    },
     "b85c87c2-d8e7-edcd-52d0-4b4fb2db2849": {
       "source": "Screen Traces",
       "context": "rocks::PostProcessSettings::radiaFinalGatherScreenTraces DisplayName"
@@ -7040,6 +7160,10 @@
       "source": "Color multiplied with the decal material.",
       "context": "rocks::DecalComponent::decalColor_ Help"
     },
+    "cd99c93e-abef-d0de-6e8e-a1ea4bf4d68f": {
+      "source": "None",
+      "context": "rocks::HlodBatching::None DisplayName"
+    },
     "cdf07023-8484-e2c5-7359-0db8eedd83fd": {
       "source": "Replicates",
       "context": "rocks::ActorReplication::enabled DisplayName"
@@ -7648,6 +7772,10 @@
       "source": "Screen Traces",
       "context": "rocks::PostProcessSettings::radiaReflectionScreenTraces DisplayName"
     },
+    "dd3d3c22-70a0-89ae-03a5-bace8350ebf7": {
+      "source": "Name of this HLOD grid. It must be unique for the source grid.",
+      "context": "rocks::HlodGridSettings::name Help"
+    },
     "dd6d5cfa-b78d-f483-e3ef-0be9c37cb35d": {
       "source": "Hides the whole actor in game worlds. The editor still shows it.",
       "context": "rocks::Actor::hidden_ Help"
@@ -7655,6 +7783,10 @@
     "dd8650c8-6c03-4914-23ba-6539fd37e997": {
       "source": "Image Effects",
       "context": "Category Lens|Image Effects"
+    },
+    "dd8c8893-3a61-bd62-13b4-155fb4fa83e9": {
+      "source": "HLOD Layer",
+      "context": "rocks::Actor::hlodLayer_ DisplayName"
     },
     "ddac7937-1ccf-f396-eacc-397ccd150a00": {
       "source": "Ray Traced",
@@ -7691,6 +7823,10 @@
     "de28fb6f-7083-537f-2fe5-fcf4704a666c": {
       "source": "Specular Scale",
       "context": "rocks::LightComponent::specularScale_ DisplayName"
+    },
+    "de798fcd-c708-5da8-154b-704ebd6f0b4a": {
+      "source": "Hlod Grid Settings",
+      "context": "rocks::HlodGridSettings DisplayName"
     },
     "de7fbf26-c417-0b3e-fdcd-d5b9ab4cca6f": {
       "source": "Loop Position",
@@ -8080,6 +8216,10 @@
       "source": "Sphere Reflection Capture",
       "context": "rocks::SphereReflectionCaptureComponent DisplayName"
     },
+    "e94b0426-9c25-161e-1afc-5dd4fd76305a": {
+      "source": "Loading Range",
+      "context": "rocks::HlodGridSettings::loadingRange DisplayName"
+    },
     "e9678de1-0210-dab3-c350-4e7d76659fa6": {
       "source": "Influence Radius",
       "context": "rocks::SphereReflectionCaptureComponent::influenceRadius_ DisplayName"
@@ -8256,6 +8396,10 @@
       "source": "Whether characters can step up onto the primitive.",
       "context": "rocks::PrimitiveComponent::canCharacterStepUpOn_ Help"
     },
+    "ee7892e3-f42e-78f5-0633-c9d63d89b576": {
+      "source": "Default",
+      "context": "rocks::SpawnCollisionMethod::Default DisplayName"
+    },
     "ee9b2bfd-91a7-ca16-3023-63a518b4afa9": {
       "source": "Emissive Light Source",
       "context": "rocks::PrimitiveComponent::emissiveLightSource_ DisplayName"
@@ -8303,6 +8447,10 @@
     "f080c523-498e-4321-12a1-3244ac0e4d7c": {
       "source": "Matte Box Flag",
       "context": "Category Matte Box Flag"
+    },
+    "f08516fd-ed07-0374-4052-77d49c28ba01": {
+      "source": "Shows a simplified version of the component while its streaming cell is not loaded.",
+      "context": "rocks::PrimitiveComponent::includeInHlod_ Help"
     },
     "f09363e6-42cc-c0b1-2ab2-1792999e549b": {
       "source": "Largest distance the camera may lag behind. Zero means no limit.",
@@ -8423,6 +8571,10 @@
     "f327b5e3-0a3e-3daf-49df-4ec943e375eb": {
       "source": "Streaming Source Target State",
       "context": "rocks::StreamingSourceTargetState DisplayName"
+    },
+    "f3347140-4dab-2ec8-5018-c30cfd922136": {
+      "source": "HLOD layer of actors that do not pick one. Empty gives them no HLOD.",
+      "context": "rocks::WorldStreamingSettings::defaultHlodLayer Help"
     },
     "f357245b-f509-6ff2-1ead-89abf6110916": {
       "source": "Volume material that defines the cloud medium.",
@@ -8703,6 +8855,10 @@
     "fae1dd31-658a-5a3d-58b3-e0116c704d26": {
       "source": "Override Path Tracing Max Bounces",
       "context": "rocks::PostProcessSettings::overridePathTracingMaxBounces DisplayName"
+    },
+    "faf93db7-2209-1f53-61da-35eedaa085ae": {
+      "source": "HLOD cells closer than this to a streaming source are loaded.",
+      "context": "rocks::HlodGridSettings::loadingRange Help"
     },
     "fb0370d1-cf36-5c91-1a1c-90100f37cf6e": {
       "source": "Keep ticking with unscaled time while the world is paused.",
