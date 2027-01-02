@@ -25,7 +25,8 @@
 // - unscaled: maxFrameDeltaSeconds로 자른 실제 시간. pause·scale과 무관하게 흐르며
 //   UI·timeout에 쓴다.
 // - 게임 시간(game): Clamp(unscaled, 게임 프레임 시간 범위) × timeScale, pause면 0. 가변
-//   Update와 고정 accumulator가 같은 값을 쓰므로 scale·pause를 두 번 적용하지 않는다.
+//   Update와 고정 accumulator가 같은 값을 쓰므로 scale·pause를 두 번 적용하지 않는다. 고정
+//   accumulator만 여기에 SetFixedAccumulationScale의 배율을 더 곱한다(기본 1).
 // - 고정 시간: 정수 스텝 번호 × fixedStepSeconds. 누적 덧셈 오차가 쌓이지 않는다.
 //
 // 스레드: 동기화하지 않는 값 타입이다. 한 스레드(보통 게임 스레드)에서만 변경한다.
@@ -68,7 +69,8 @@ struct StepPlan {
     double interpolationAlpha = 0.0;
     // 프레임 상한으로 잘라낸 실제 시간이다(realDelta - unscaledDelta).
     double clampedSeconds = 0.0;
-    // maxSubsteps를 넘어 버린 게임 시간이다. 0이 아니면 시뮬레이션이 실제보다 느리게 진행했다.
+    // maxSubsteps를 넘어 버린 누적 시간이다(누적 배율을 곱한 값). 0이 아니면 시뮬레이션이 실제보다
+    // 느리게 진행했다.
     double droppedSeconds = 0.0;
     // 이 계획의 프레임 번호다. 첫 Advance가 1이다.
     uint64 frameIndex = 0;
@@ -183,6 +185,36 @@ public:
         DropSingleStepWhenRunning();
     }
 
+    // 고정 스텝이 쌓이는 빠르기다(Docs/Design/EngineRuntime 44.1절). 스텝의 길이와 가변 delta, 게임
+    // 시간은 그대로이고 스텝이 도는 잦기만 바뀐다. 네트워크 클라이언트가 서버의 tick을 따라가는 데
+    // 쓴다. 게임의 느린 화면에는 SetTimeScale을 쓴다. 단일 스텝과 SetPolicy는 이 값을 보지도
+    // 바꾸지도 않는다.
+    //
+    // 사용 예:
+    //   (void)clock.SetFixedAccumulationScale(1.02);   // 스텝이 2% 자주 돈다
+    //
+    // 오류: [MinFixedAccumulationScale, MaxFixedAccumulationScale] 밖이거나 NaN이면
+    // InvalidArgument고 값은 그대로다.
+    Result<void> SetFixedAccumulationScale(double scale) noexcept;
+
+    static constexpr double MinFixedAccumulationScale = 0.9;
+    static constexpr double MaxFixedAccumulationScale = 1.1;
+
+    double FixedAccumulationScale() const noexcept {
+        return fixedAccumulationScale_;
+    }
+
+    // 켜면 가변 Update는 그대로 돌고 고정 스텝만 쌓이지 않는다. 남은 누적과 보간 비율은 그대로라
+    // 풀면 이어서 쌓인다. 게임 전체를 멈추려면 SetPaused를 쓴다. 디버그 단일 스텝은 이것을 보지
+    // 않고 한 번 돈다.
+    void SetFixedAccumulationHeld(bool held) noexcept {
+        fixedAccumulationHeld_ = held;
+    }
+
+    bool IsFixedAccumulationHeld() const noexcept {
+        return fixedAccumulationHeld_;
+    }
+
     // 실제로 멈췄는가다(게임 pause 또는 디버그 pause). 게임 delta 0과 World의 "pause 중 실행"
     // Tick은 이 값을 따른다.
     bool IsPaused() const noexcept {
@@ -239,6 +271,8 @@ private:
     double timeScale_ = 1.0;
     bool gamePaused_ = false;
     bool debugPaused_ = false;
+    bool fixedAccumulationHeld_ = false;
+    double fixedAccumulationScale_ = 1.0;
     double accumulator_ = 0.0;
     double gameTime_ = 0.0;
     double unscaledTime_ = 0.0;

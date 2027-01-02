@@ -52,6 +52,87 @@ TEST(GameClock_FixedStepCountMatchesElapsedTimeAtCommonFrameRates) {
     }
 }
 
+TEST(GameClock_FixedAccumulationScaleChangesOnlyHowOftenStepsRun) {
+    GameClock fast;
+    REQUIRE(fast.SetFixedAccumulationScale(1.1));
+    const Totals more = Run(fast, 0.01, 1000);
+    // 10초 × 60 Hz × 1.1. 마지막 스텝의 경계는 반올림에 달렸다.
+    CHECK(more.fixedSteps >= 659 && more.fixedSteps <= 660);
+    CHECK(Near(more.gameSeconds, 10.0, 1.0e-6));
+    CHECK(Near(fast.UnscaledTimeSeconds(), 10.0, 1.0e-6));
+    CHECK(fast.Policy().fixedStepSeconds == 1.0 / 60.0);
+
+    GameClock slow;
+    REQUIRE(slow.SetFixedAccumulationScale(0.9));
+    const Totals fewer = Run(slow, 0.01, 1000);
+    CHECK(fewer.fixedSteps >= 539 && fewer.fixedSteps <= 540);
+
+    // 게임의 시간 배율과 곱해진다.
+    GameClock both;
+    REQUIRE(both.SetPolicy({0.1, 1.0, 8}));
+    REQUIRE(both.SetTimeScale(0.5));
+    REQUIRE(both.SetFixedAccumulationScale(1.1));
+    auto plan = both.Advance(0.1);
+    REQUIRE(plan);
+    CHECK(Near(plan.Value().deltaSeconds, 0.05));
+    CHECK(plan.Value().fixedSteps == 0);
+    CHECK(Near(plan.Value().interpolationAlpha, 0.55));
+}
+
+TEST(GameClock_FixedAccumulationScaleReachesTheDroppedTime) {
+    GameClock clock;
+    REQUIRE(clock.SetPolicy({0.1, 1.0, 2}));
+    REQUIRE(clock.SetFixedAccumulationScale(1.1));
+    auto plan = clock.Advance(0.5);
+    REQUIRE(plan);
+    // 0.55가 쌓여 0.2를 쓰고 한 스텝이 안 되는 0.05만 남긴다.
+    CHECK(plan.Value().fixedSteps == 2);
+    CHECK(Near(plan.Value().droppedSeconds, 0.3));
+    CHECK(Near(plan.Value().interpolationAlpha, 0.5));
+}
+
+TEST(GameClock_RejectsAFixedAccumulationScaleOutOfRange) {
+    GameClock clock;
+    REQUIRE(clock.SetFixedAccumulationScale(1.05));
+    for (const double scale : {0.0, -1.0, 0.89, 1.11, platform::PlatformMath::Infinity<double>(),
+                               platform::PlatformMath::QuietNaN<double>()}) {
+        CHECK(clock.SetFixedAccumulationScale(scale).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(clock.FixedAccumulationScale() == 1.05);
+    REQUIRE(clock.SetPolicy({0.1, 1.0, 8}));
+    CHECK(clock.FixedAccumulationScale() == 1.05);
+    REQUIRE(clock.SetFixedAccumulationScale(GameClock::MinFixedAccumulationScale));
+    REQUIRE(clock.SetFixedAccumulationScale(GameClock::MaxFixedAccumulationScale));
+}
+
+TEST(GameClock_HeldAccumulationStopsOnlyTheFixedSteps) {
+    GameClock clock;
+    REQUIRE(clock.SetPolicy({0.1, 1.0, 8}));
+    REQUIRE(clock.Advance(0.15));
+    clock.SetFixedAccumulationHeld(true);
+    auto held = clock.Advance(0.5);
+    REQUIRE(held);
+    CHECK(held.Value().fixedSteps == 0);
+    CHECK(Near(held.Value().deltaSeconds, 0.5));
+    CHECK(held.Value().droppedSeconds == 0.0);
+    CHECK(Near(held.Value().interpolationAlpha, 0.5));
+
+    clock.SetPaused(true);
+    REQUIRE(clock.RequestSingleStep());
+    auto single = clock.Advance(0.01);
+    REQUIRE(single);
+    CHECK(single.Value().fixedSteps == 1);
+    clock.SetPaused(false);
+
+    // 멈춘 동안의 시간은 나중에 몰아 돌지 않는다.
+    clock.SetFixedAccumulationHeld(false);
+    auto after = clock.Advance(0.05);
+    REQUIRE(after);
+    CHECK(after.Value().fixedSteps == 1);
+    CHECK(Near(after.Value().interpolationAlpha, 0.0, 1.0e-6));
+}
+
 TEST(GameClock_InterpolationAlphaIsRemainderOverStep) {
     GameClock clock;
     REQUIRE(clock.SetPolicy({0.1, 1.0, 8}));
