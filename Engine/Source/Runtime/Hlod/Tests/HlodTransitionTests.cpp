@@ -484,4 +484,23 @@ TEST(HlodTransition_MatchesTheDefinition) {
     }
 }
 
+// 보통 셀을 무시하면 올라온 가장 가까운 단계의 대신이 보이고, 되돌리면 모두 숨는다.
+TEST(HlodTransition_IgnoringSourcesShowsTheNearestStage) {
+    Scene f;
+    REQUIRE(f.ready);
+    for (const uint32 cell : {Near, Other, Stage0, Stage1}) {
+        f.Adopt(cell);
+    }
+
+    CHECK((!f.Shows(NearStandIn) && !f.Shows(OtherStandIn) && !f.Shows(FarStandIn)));
+    f.settings.ignoresSources = true;
+    f.transition.SetSettings(f.settings, f.now);
+    CHECK((f.Shows(NearStandIn) && f.Shows(OtherStandIn) && !f.Shows(FarStandIn)));
+    f.Remove(Stage0);
+    CHECK(f.Shows(FarStandIn));
+    f.settings.ignoresSources = false;
+    f.transition.SetSettings(f.settings, f.now);
+    CHECK(!f.Shows(FarStandIn));
+}
+
 } // namespace rocks::hlod_transition_tests_file

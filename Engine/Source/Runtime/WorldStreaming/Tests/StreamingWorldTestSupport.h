@@ -192,6 +192,11 @@ struct SceneOptions {
     // 거짓이면 장면이 준비되지 않는다.
     bool (*prepareWorld)(StreamingScene& scene, WorldDesc& desc, void* user) noexcept = nullptr;
     void* prepareUser = nullptr;
+    // 있으면 World와 시험 Actor 말고 더 등록할 타입이다.
+    bool (*registerTypes)(ModuleRegistration& modules) noexcept = nullptr;
+    // 있으면 셀의 내용을 이 함수가 쓴다(hooked보다 앞선다).
+    bool (*writeCell)(StreamingScene& scene, World& source, ObjectHandle level,
+                      uint32 cell) noexcept = nullptr;
 };
 
 struct StreamingScene {
@@ -199,6 +204,7 @@ struct StreamingScene {
         : options(sceneOptions), types(allocator), modules(types, allocator), names(allocator),
           mapBody(allocator), cellBodies(allocator), provider(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterFixtureTypes(modules) &&
+                (options.registerTypes == nullptr || options.registerTypes(modules)) &&
                 names.Initialize().IsOk() && Encode() && Start();
     }
 
@@ -269,6 +275,10 @@ struct StreamingScene {
             const auto writeCell = [&](World& source, ObjectHandle level) noexcept {
                 SpawnParams params;
                 params.level = level;
+                if (options.writeCell != nullptr) {
+                    return options.writeCell(*this, source, level, cell);
+                }
+
                 return options.hooked
                            ? source.SpawnActor<world_fixture::PrefabHookActor>(params).IsOk()
                            : source.SpawnActor<Actor>(params).IsOk();
@@ -411,6 +421,8 @@ struct StreamingScene {
     Array<LevelBodyEncodeResult> cellBodies;
     TestSources provider;
     CellControl control;
+    // HLOD 셀(SceneOptions::hlod)에 들었다고 셀 표에 적는 Actor다.
+    Guid hlodActor{1, 1};
     WorldSubsystemType subsystems[MaxSubsystems];
     UniquePtr<World> world;
     WorldStreamingSubsystem* streaming = nullptr;
@@ -478,7 +490,7 @@ inline Result<Array<StreamingCellInfo>> TestCellSource::MakeCells(Allocator& all
             // 설정의 격자는 주 격자 하나다.
             cell.grid = 1;
             cell.hlod = true;
-            if (!cell.hlodSources.TryPushBack(HlodCellSource{Guid{1, 1}, 0})) {
+            if (!cell.hlodSources.TryPushBack(HlodCellSource{scene_.hlodActor, 0})) {
                 return Out::Failure(ErrorCode::OutOfMemory);
             }
         }

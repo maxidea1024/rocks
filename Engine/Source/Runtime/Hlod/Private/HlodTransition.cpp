@@ -87,9 +87,15 @@ Result<void> HlodTransition::Start(Span<const StreamingCellInfo> cells) noexcept
 
 void HlodTransition::SetSettings(const HlodTransitionSettings& settings, uint64 now) noexcept {
     const bool changed = settings_.enabled != settings.enabled;
+    const bool recovers = settings_.ignoresSources != settings.ignoresSources;
     settings_ = settings;
     for (uint32 standIn = 0; changed && standIn < standIns_.Size(); ++standIn) {
         UpdateStandIn(standIn, now);
+    }
+
+    // 대신은 늘 소스보다 뒤 셀에 있어 앞에서부터 고치면 된다.
+    for (uint32 cell = 0; recovers && cell < cells_.Size(); ++cell) {
+        UpdateCovered(cell, now);
     }
 }
 
@@ -156,7 +162,8 @@ void HlodTransition::UpdateStandIn(uint32 standIn, uint64 now) noexcept {
 
 void HlodTransition::UpdateCovered(uint32 cell, uint64 now) noexcept {
     Cell& value = cells_[cell];
-    const bool covered = value.settled || CoversAfterRemoval(value);
+    const bool counts = !settings_.ignoresSources || value.standInCount != 0;
+    const bool covered = (value.settled && counts) || CoversAfterRemoval(value);
     if (covered == value.covered) {
         return;
     }

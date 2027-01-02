@@ -71,6 +71,11 @@ public:
     // 보이기로 한 대신이 모두 준비됐거나 상한이 지났는지다.
     bool IsSettled(uint64 now) const noexcept;
 
+    // 이어받을 대신을 기다리며 남겨 둔 셀 수다.
+    uint32 HeldCells() const noexcept {
+        return static_cast<uint32>(holds_.Size());
+    }
+
     const HlodTransitionStats& Stats() const noexcept {
         return stats_;
     }

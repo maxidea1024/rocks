@@ -181,6 +181,8 @@ public abstract class TestsModule : ModuleRules
         ["Animation"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The composition data tests (Docs/Design/AnimationComposition) cook their clips with the asset test scene support of Animation/Tests.
         ["AnimationRuntime"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing"],
+        // The far stand-in tests (Docs/Design/Hlod section 6.7) stream levels in a world and change the console variables.
+        ["Hlod"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // CompositionDataTestSupport.h: the window tests read their settings from cooked compositions (Docs/Design/MotionWarping section 4.7).
         ["MotionWarping"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing", "Mesh", "ModuleLoader"],
         // The component tests move meshes with the scenes of the WorldIntegration tests and characters with the scene of the Gameplay tests, and

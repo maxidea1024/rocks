@@ -42,8 +42,9 @@ struct RenderComponentReadiness {
     // 나눈 뒤의 것이고, 읽지 못한 mip은 기다리지 않는다. 대기 중인 것에만 채운다.
     bool texturesPending = false;
 
-    // 준비가 끝났는가다. 들 것이 없거나 실패한 것도 참이다. 값을 프레임마다 바꾸는 컴포넌트는 늘
-    // 거짓일 수 있으므로 기다리는 쪽이 상한을 둔다.
+    // 준비가 끝났는가다. 가장 자세한 모습까지 왔다는 뜻은 아니다: Polyte 메시의 세부 page는 그려진
+    // 뒤에 요청하므로, 처음 몇 프레임은 성긴 단계로 그릴 수 있다. 들 것이 없거나 실패한 것도
+    // 참이다. 값을 프레임마다 바꾸는 컴포넌트는 늘 거짓일 수 있으므로 기다리는 쪽이 상한을 둔다.
     bool IsSettled() const noexcept {
         return state == RenderComponentReadinessState::Excluded ||
                state == RenderComponentReadinessState::Unavailable ||

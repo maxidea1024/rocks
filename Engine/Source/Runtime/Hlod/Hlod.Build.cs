@@ -18,4 +18,7 @@ public sealed class Hlod : EngineModuleRules
     // World: the actor of the baked result and the stage limit. WorldStreaming: the cells the stand-ins replace.
     // WorldIntegration: the instanced mesh component the stand-ins derive from.
     protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Material", "World", "WorldIntegration", "WorldStreaming"];
+
+    // Config: the console variables. ModuleLoader: the host services of the module entry. TraceCapture: the transition counters.
+    protected override string[] PrivateDependencies => ["Config", "ModuleLoader", "TraceCapture"];
 }
