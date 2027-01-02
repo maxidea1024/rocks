@@ -216,8 +216,6 @@ Result<void> AnimationGraphMembersView::BuildTree() noexcept {
     }
 
     tree_->SetSelectionMode(ui::ListSelectionMode::Single);
-    // 줄이 바탕을 그린다.
-    tree_->SetRowPainting(ui::ListRowPainting::TextColor);
     tree_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateRaw(
         this, &AnimationGraphMembersView::OnTreeSelectionChanged));
     tree_->SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda(

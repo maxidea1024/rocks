@@ -58,6 +58,8 @@ struct OutlinerAssetPlacement {
     // label 바탕이다(에셋 이름 — MakeUniqueActorLabel이 겹치지 않게 만든다).
     StringView labelBase{};
     AssetId asset{};
+    // 놓을 회전(월드, 단위)이다. Empty Actor는 쓰지 않는다.
+    Quatd rotation = Quatd::Identity();
 };
 
 // Outliner 동작 흐름이다(24.5절 세부 11 — UE SSceneOutliner·FActorMode의 이름 바꾸기·지우기·

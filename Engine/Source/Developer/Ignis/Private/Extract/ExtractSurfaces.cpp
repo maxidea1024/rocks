@@ -265,10 +265,15 @@ private:
         return Result<void>::Success();
     }
 
-    // 인스턴스 공간 채널이 있는 조합을 쓰는 (인스턴스, section)마다 하나다.
+    // 인스턴스 공간 채널이 있는 조합을 쓰는 (인스턴스, section)마다 하나다. 표면을 빌리는
+    // 인스턴스는 지나간다.
     Result<void> CreateInstanceSurfaces() noexcept {
         for (uint32 number = 0; number < scene_.instances.Size(); ++number) {
             const BakeInstance& instance = scene_.instances[number];
+            if (instance.surfaceInstance != BakeOwnSurface) {
+                continue;
+            }
+
             const usize sections = scene_.meshes[instance.mesh].sections.Size();
             for (uint32 section = 0; section < sections; ++section) {
                 const uint32 combo = scene_.instanceMaterials[instance.firstMaterial + section];

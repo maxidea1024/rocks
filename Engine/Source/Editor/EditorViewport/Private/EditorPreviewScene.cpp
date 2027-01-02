@@ -431,14 +431,29 @@ Result<void> EditorPreviewScene::SetLightDirection(double pitch, double yaw) noe
 
 void EditorPreviewScene::SetEnvironmentVisible(bool visible) noexcept {
     environmentVisible_ = visible;
-    (void)world_->With<SceneComponent>(
-        sky_, [visible](SceneComponent& scene) noexcept { scene.SetVisibility(visible); });
+    ApplyBackdrop();
 }
 
 void EditorPreviewScene::SetFloorVisible(bool visible) noexcept {
     floorVisible_ = visible;
-    (void)world_->With<SceneComponent>(
-        floor_, [visible](SceneComponent& scene) noexcept { scene.SetVisibility(visible); });
+    ApplyBackdrop();
+}
+
+void EditorPreviewScene::SetBackdropHidden(bool hidden) noexcept {
+    if (backdropHidden_ != hidden) {
+        backdropHidden_ = hidden;
+        ApplyBackdrop();
+    }
+}
+
+void EditorPreviewScene::ApplyBackdrop() noexcept {
+    const auto show = [this](ObjectHandle component, bool visible) noexcept {
+        const bool shown = visible && !backdropHidden_;
+        (void)world_->With<SceneComponent>(
+            component, [shown](SceneComponent& scene) noexcept { scene.SetVisibility(shown); });
+    };
+    show(sky_, environmentVisible_);
+    show(floor_, floorVisible_);
 }
 
 Result<void> EditorPreviewScene::FitToTarget(const Box<double>& bounds) noexcept {

@@ -212,7 +212,9 @@ DEFINE_NULL_INSTANCE (hb_unicode_funcs_t) =
 #define HB_UNICODE_FUNC_IMPLEMENT(name) hb_unicode_##name##_nil,
     HB_UNICODE_FUNCS_IMPLEMENT_CALLBACKS
 #undef HB_UNICODE_FUNC_IMPLEMENT
-  }
+  },
+  {}, /* user_data */
+  {}  /* destroy */
 };
 
 /**

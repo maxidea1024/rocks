@@ -45,6 +45,20 @@ UiAssetKind KindOf(TypeRegistry& types, TypeId type) noexcept {
     return UiAssetKind::Unknown;
 }
 
+// UI 셰이더가 텍스처를 읽는 방식이다. 장치는 한 채널을 복제해 주지 않는다(RenderBase 6.5절). UE
+// Slate는 Alpha만 덮임률로 읽고 나머지 한 채널 텍스처를 빨갛게 그린다.
+ui::UiTextureSampling SamplingOf(TextureCompressionSettings compression) noexcept {
+    switch (compression) {
+    case TextureCompressionSettings::Alpha:
+    case TextureCompressionSettings::DistanceFieldFont:
+        return ui::UiTextureSampling::Mask;
+    case TextureCompressionSettings::Grayscale:
+        return ui::UiTextureSampling::Grayscale;
+    default:
+        return ui::UiTextureSampling::Image;
+    }
+}
+
 } // namespace
 
 UiAssetKey UiAssetKeyOf(RuntimeRenderTargetId target) noexcept {
@@ -406,16 +420,18 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
 
     // 새 판은 같은 UI id로 옮긴다. 이 텍스처를 쓰는 brush와 동적 인스턴스가 따라간다. mip만
     // 바뀌어도 부른다. 그래야 창과 보관 표면이 다시 그린다.
+    const ui::UiTextureSampling sampling = SamplingOf(info.compression);
     if (!record.texture.IsNull()) {
         if (auto replaced = renderer_.UpdateExternalTexture(record.texture, info.handle, info.width,
-                                                            info.height);
+                                                            info.height, sampling);
             !replaced) {
             Fail(asset, record, replaced.Error(),
                  "new version could not be registered with the UI renderer");
             return true;
         }
     } else {
-        auto registered = renderer_.RegisterExternalTexture(info.handle, info.width, info.height);
+        auto registered =
+            renderer_.RegisterExternalTexture(info.handle, info.width, info.height, sampling);
         if (!registered) {
             Fail(asset, record, registered.Error(), "could not be registered with the UI renderer");
             return true;

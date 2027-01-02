@@ -282,11 +282,11 @@ struct hb_auto_trace_t
 template <typename ret_t> /* Make sure we don't use hb_auto_trace_t when not tracing. */
 struct hb_auto_trace_t<0, ret_t>
 {
-  explicit inline hb_auto_trace_t (unsigned int *plevel_,
-				   const char *what_,
-				   const void *obj_,
-				   const char *func,
-				   const char *message,
+  explicit inline hb_auto_trace_t (unsigned int *plevel_ HB_UNUSED,
+				   const char *what_ HB_UNUSED,
+				   const void *obj_ HB_UNUSED,
+				   const char *func HB_UNUSED,
+				   const char *message HB_UNUSED,
 				   ...) HB_PRINTF_FUNC(6, 7) {}
 
   template <typename T>

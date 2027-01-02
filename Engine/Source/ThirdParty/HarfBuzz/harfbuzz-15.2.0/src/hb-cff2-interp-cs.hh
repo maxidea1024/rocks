@@ -314,12 +314,12 @@ struct cff2_cs_opset_t : cs_opset_t<ELEM, OPSET, cff2_cs_interp_env_t<ELEM>, PAR
   static void process_arg_blend (cff2_cs_interp_env_t<ELEM> &env,
 				 ELEM &arg,
 				 const hb_array_t<const ELEM> blends,
-				 unsigned n, unsigned i)
+				 unsigned n HB_UNUSED, unsigned i HB_UNUSED)
   {
     arg.set_real (arg.to_real () + env.blend_deltas (blends));
   }
 
-  static void process_blend (cff2_cs_interp_env_t<ELEM> &env, PARAM& param)
+  static void process_blend (cff2_cs_interp_env_t<ELEM> &env, PARAM& param HB_UNUSED)
   {
     unsigned int n, k;
 
@@ -352,7 +352,7 @@ struct cff2_cs_opset_t : cs_opset_t<ELEM, OPSET, cff2_cs_interp_env_t<ELEM>, PAR
     env.argStack.pop (k * n);
   }
 
-  static void process_vsindex (cff2_cs_interp_env_t<ELEM> &env, PARAM& param)
+  static void process_vsindex (cff2_cs_interp_env_t<ELEM> &env, PARAM& param HB_UNUSED)
   {
     env.process_vsindex ();
     env.clear_args ();

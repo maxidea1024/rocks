@@ -283,6 +283,19 @@ public:
     // 아직 World에 들지 않은 접속자에게도 된다. 같은 값이어도 그 접속자의 것을 모두 다시 묻는다.
     // 오류: 그런 접속자가 없으면 NotFound.
     Result<void> SetFilterData(uint32 connectionId, uint32 data) noexcept;
+    // actor를 그것을 소유한 플레이어가 조종하는 묶음에 더한다. 그러면 그 플레이어의 입력으로 Pawn과
+    // 같은 스텝에서 돈다. 든 무기처럼 Pawn이 아니면서 함께 예측할 Actor에 쓴다. 서버에서 부른다.
+    // 없어지거나 뺄 때까지 남고, 소유자가 바뀌면 새 소유자의 묶음으로 간다. 소유한 플레이어가
+    // 없는 동안에는 서버가 정하는 다른 Actor처럼 돈다. 그 플레이어에게 복제되는 Actor여야 한다.
+    // 이미 더했으면 아무것도 하지 않는다. 오류: 살아 있는 Actor가 아니면 NotFound, 서버의 World가
+    // 없으면 NotReady, OutOfMemory.
+    //
+    // 사용 예:
+    //   weapon.SetOwner(pawn);
+    //   host.AddToPredictionGroup(weapon.Handle());
+    Result<void> AddToPredictionGroup(ObjectHandle actor) noexcept;
+    // 더하지 않았으면 아무것도 하지 않는다.
+    void RemoveFromPredictionGroup(ObjectHandle actor) noexcept;
     // 무엇부터 보낼지 정하는 것을 바꾼다. 뺄 때까지 살아 있어야 한다. null이면 엔진의 식이다.
     void SetPrioritizer(const NetPrioritizer* prioritizer) noexcept;
 
@@ -306,6 +319,7 @@ private:
 
     static Result<void> RunReceive(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunStarted(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunReconcile(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunStepBegin(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunSend(World& world, const TickContext& context, void* user) noexcept;
 

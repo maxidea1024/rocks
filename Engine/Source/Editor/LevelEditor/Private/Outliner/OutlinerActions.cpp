@@ -533,6 +533,7 @@ CommandResult PlaceOne(const OutlinerEditTarget& target, uint64 transactionId,
 
     // 편집 중인 레벨의 location에 둔다(비면 영구 Level — Outliner는 열린 레벨만 보인다).
     Transform at;
+    at.rotation = item.rotation;
     at.translation = location;
     at.scale = PlacementInitialScale(item.actor);
     const SpawnParams params = SpawnParams::At(at, target.level);

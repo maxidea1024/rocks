@@ -69,8 +69,10 @@ Result<StepPlan> GameClock::Advance(double realDeltaSeconds) noexcept {
         return Result<StepPlan>::Success(plan);
     }
 
-    // 고정 accumulator는 가변 Update와 같은 게임 delta를 받는다(scale·pause의 이중 적용 방지).
-    double accumulator = accumulator_ + plan.deltaSeconds;
+    // 고정 accumulator는 가변 Update와 같은 게임 delta를 받는다(scale·pause의 이중 적용 방지). 누적
+    // 배율과 멈춤은 여기에만 듣는다.
+    double accumulator =
+        accumulator_ + (fixedAccumulationHeld_ ? 0.0 : plan.deltaSeconds * fixedAccumulationScale_);
     const double step = policy_.fixedStepSeconds;
     const double threshold = step * (1.0 - StepTolerance);
     uint32 steps = 0;
@@ -140,6 +142,16 @@ Result<void> GameClock::SetTimeScale(double scale) noexcept {
     }
 
     timeScale_ = scale;
+    return Result<void>::Success();
+}
+
+Result<void> GameClock::SetFixedAccumulationScale(double scale) noexcept {
+    // NaN은 어느 비교도 참이 아니다.
+    if (!(scale >= MinFixedAccumulationScale && scale <= MaxFixedAccumulationScale)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    fixedAccumulationScale_ = scale;
     return Result<void>::Success();
 }
 

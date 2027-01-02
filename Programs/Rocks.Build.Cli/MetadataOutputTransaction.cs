@@ -99,7 +99,7 @@ internal static class MetadataOutputTransaction
     // 백업은 성공·완전한 복구 뒤 지우며, 복구가 불완전하면 MetadataRollbackException이 남은 백업을 알려 준다.
     // 단일 writer가 출력과 명세를 관리한다는 전제다. 다른 프로세스의 경합을 OS 원자 CAS로
     // 막지 않으며, 강제 종료·전원 장애를 넘는 다중 파일 원자성은 제공하지 않는다.
-    // 파일이 수천 개라 읽기·백업·쓰기를 나란히 한다(Docs/Design/BuildReuse 9.15절). files는 여러 스레드에서 불린다. 단계 사이에는 모두 끝나기를
+    // 파일이 수천 개라 읽기·백업·쓰기를 나란히 한다(Docs/Design/BuildReuse 9.16절). files는 여러 스레드에서 불린다. 단계 사이에는 모두 끝나기를
     // 기다리므로, 쓰기가 시작되면 읽기와 백업은 끝나 있고 되돌리기가 시작되면 쓰기는 끝나 있다.
     public static void Publish(IReadOnlyList<(string? Staged, string Final)> outputs,
         IReadOnlyList<(string Path, byte[] Snapshot)> manifests, CancellationToken cancellationToken,

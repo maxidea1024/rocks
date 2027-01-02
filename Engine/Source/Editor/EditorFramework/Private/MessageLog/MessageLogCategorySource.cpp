@@ -36,9 +36,4 @@ Result<void> MessageLogCategorySource::BindRow(ui::Element& row, ui::TableItem i
     return ui::StaticElementCast<MessageLogCategoryRow>(row).Bind(item, view_.CategoryName(index));
 }
 
-void MessageLogCategorySource::SetRowSelected(ui::Element& row, ui::TableItem,
-                                              bool selected) noexcept {
-    ui::StaticElementCast<MessageLogCategoryRow>(row).SetSelected(selected);
-}
-
 } // namespace rocks::editor

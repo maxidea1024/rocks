@@ -3,13 +3,6 @@
   "entries": [
     {
       "kind": "field",
-      "name": "rocks::editor::LevelViewportControlSettings::invertMiddleMousePan",
-      "id": "f6aa51e72abe490cac84c61fde0b0d65",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::editor::LevelViewportInstanceSettings::fixedEv100",
       "id": "2ea7e9865ecf4d6ab33d6dec0ec53561",
       "aliases": [],
@@ -61,13 +54,6 @@
       "kind": "field",
       "name": "rocks::editor::PlacementUserSettings::recentlyPlaced",
       "id": "206e2ad634e64606a0b22e959b026f97",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
-      "name": "rocks::editor::LevelViewportControlSettings",
-      "id": "5dcc62d037f74406a6545714392e1f35",
       "aliases": [],
       "retired": false
     },

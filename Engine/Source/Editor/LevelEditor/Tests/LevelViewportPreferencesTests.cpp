@@ -13,8 +13,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorViewport/EditorViewportSettings.generated.h>
 #include <LevelEditor/LevelEditor.module.generated.h>
-#include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <LevelEditor/LevelViewportUserSettings.generated.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -304,9 +304,9 @@ TEST(LevelViewportPreferences_AttachNeedsRegisteredSettings) {
 // 값(설정 화면이 쓰는 길)이 다음 Sync에 보이고 Sync 알림이 온다(패널이 이 알림으로 다시 읽는다).
 TEST(LevelViewportPreferences_ControlSettingsFollowUserLayer) {
     ViewportPrefsFixture fixture("controls", false);
-    REQUIRE(fixture.config->RegisterSettings<editor::LevelViewportControlSettings>());
+    REQUIRE(fixture.config->RegisterSettings<editor::EditorViewportSettings>());
     REQUIRE(fixture.config->Sync());
-    const auto& controls = fixture.config->Get<editor::LevelViewportControlSettings>();
+    const auto& controls = fixture.config->Get<editor::EditorViewportSettings>();
     CHECK(!controls.invertMiddleMousePan);
 
     usize synced = 0;
@@ -318,7 +318,7 @@ TEST(LevelViewportPreferences_ControlSettingsFollowUserLayer) {
                                           "true"));
     REQUIRE(fixture.config->Sync());
     CHECK(synced == 1);
-    CHECK(fixture.config->Get<editor::LevelViewportControlSettings>().invertMiddleMousePan);
+    CHECK(fixture.config->Get<editor::EditorViewportSettings>().invertMiddleMousePan);
     CHECK(fixture.config->OnSynced().Remove(handle.Value()));
 }
 

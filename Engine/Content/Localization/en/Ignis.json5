@@ -176,6 +176,9 @@
     "Ignis.Diagnostic.SettingOutOfRange": {
       "source": "The light bake setting {Setting} is out of range."
     },
+    "Ignis.Diagnostic.SharedInstanceSurface": {
+      "source": "The instances of this foliage share one baked surface, but the material uses the position or orientation of each instance. All of them are baked with the values of the first one."
+    },
     "Ignis.Diagnostic.ShadowChannelOverflow": {
       "source": "More than four stationary lights overlap here. This light uses a dynamic shadow instead."
     },

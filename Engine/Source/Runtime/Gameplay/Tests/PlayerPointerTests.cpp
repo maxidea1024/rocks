@@ -7,11 +7,13 @@
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/PlayerSceneView.h>
+#include <Gameplay/ScreenHitTarget.h>
 #include <Input/InputState.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <Platform/PlatformMath.h>
@@ -373,6 +375,76 @@ input::InputEvent TouchOff(Vec2 at, bool cancelled = false, uint8 finger = 0) no
 input::InputEvent MouseTo(Vec2 at) noexcept {
     return input::InputEvent::MouseMove(at.x, at.y);
 }
+
+// 화면의 왼쪽 절반을 가져가는 눌림 영역이다. 받은 것을 pointerLog에 이름 'S', 종류 'm'(마우스)이나
+// 't'(손가락)로 적는다. 가리킴은 바뀔 때만 적는다: 가져가면 'e', 아니면 'l'.
+class HalfScreenTarget final : public ScreenHitTarget {
+public:
+    explicit HalfScreenTarget(PointerFixture& fixture) noexcept : fixture_(fixture) {
+        CHECK(Gameplay().SetScreenHitTarget(this));
+    }
+
+    ~HalfScreenTarget() {
+        if (Gameplay().GetScreenHitTarget() == this) {
+            CHECK(Gameplay().SetScreenHitTarget(nullptr));
+        }
+    }
+
+    bool PressScreen(PlayerController&, const ScreenPointer& pointer,
+                     input::InputKey key) noexcept override {
+        CHECK(pointer.isOver && key.IsValid() == (pointer.source == PointerHitSource::Mouse));
+        Add('p', pointer);
+        const bool taken = Takes(pointer);
+        if (detachesOnPress) {
+            CHECK(Gameplay().SetScreenHitTarget(nullptr));
+        }
+
+        return taken;
+    }
+
+    bool ReleaseScreen(PlayerController&, const ScreenPointer& pointer, input::InputKey,
+                       bool cancelled) noexcept override {
+        Add(cancelled ? 'x' : 'r', pointer);
+        return Takes(pointer);
+    }
+
+    bool MoveOverScreen(PlayerController&, const ScreenPointer& pointer) noexcept override {
+        bool& over = pointer.source == PointerHitSource::Mouse ? overMouse_ : overFinger_;
+        if (Takes(pointer) != over) {
+            over = !over;
+            Add(over ? 'e' : 'l', pointer);
+        }
+
+        return over;
+    }
+
+    void CancelScreen(PlayerController&, const ScreenPointer& pointer) noexcept override {
+        cancels += pointer.source == PointerHitSource::Mouse ? 1 : 0;
+        CHECK(!Takes(pointer) || !pointer.isOver || pointer.source == PointerHitSource::Touch);
+    }
+
+    GameplayWorldSubsystem& Gameplay() const noexcept {
+        return *fixture_.Current().GetSubsystem<GameplayWorldSubsystem>();
+    }
+
+    // 마우스를 끝내라고 불린 수다.
+    uint32 cancels = 0;
+    // 누름을 받으면 자신을 뗀다.
+    bool detachesOnPress = false;
+
+private:
+    static bool Takes(const ScreenPointer& pointer) noexcept {
+        return pointer.isOver && pointer.position.x < ScreenSize * 0.5f;
+    }
+
+    static void Add(char edge, const ScreenPointer& pointer) noexcept {
+        pointerLog.Add('S', pointer.source == PointerHitSource::Mouse ? 'm' : 't', edge, {});
+    }
+
+    PointerFixture& fixture_;
+    bool overMouse_ = false;
+    bool overFinger_ = false;
+};
 
 } // namespace
 
@@ -924,6 +996,157 @@ TEST(PlayerPointer_SurvivesItsOwnDestruction) {
     CHECK(pointerLog.Take("Ahp Aap Acp Ahe Aae Ace Acl Ahl Aal "));
     fixture.Step(TouchOff(LeftPixel));
     CHECK(pointerLog.Take(""));
+}
+
+// 화면의 눌림 영역이 가져간 마우스는 World에 가지 않는다. enableClickEvents가 꺼져 있어도 묻는다.
+TEST(PlayerPointer_ScreenTakesTheMouse) {
+    PointerFixture fixture;
+    REQUIRE(fixture.Start());
+    HalfScreenTarget screen(fixture);
+    fixture.Step(MouseTo(LeftPixel));
+    CHECK(pointerLog.Take("Sme "));
+    fixture.Step(input::InputEvent::MouseDown(input::MouseButton::Left));
+    fixture.Step(input::InputEvent::MouseUp(input::MouseButton::Left));
+    CHECK(pointerLog.Take("Smp Smr "));
+
+    fixture.Configure([](PlayerController& value) noexcept {
+        value.enableClickEvents = true;
+        value.enableMouseOverEvents = true;
+    });
+    fixture.Step(input::InputEvent::MouseDown(input::MouseButton::Left));
+    CHECK(pointerLog.Take("Smp "));
+    fixture.Step(MouseTo(RightPixel));
+    CHECK(pointerLog.Take("Sml Bhe Bae Bce "));
+    fixture.Step(input::InputEvent::MouseUp(input::MouseButton::Left));
+    CHECK(pointerLog.Take("Smr Bhr Bar Bcr "));
+    fixture.Step(MouseTo(LeftPixel));
+    CHECK(pointerLog.Take("Sme Bcl Bhl Bal "));
+
+    // clickKeys에서 빠진 키도 놓으면 끝난다.
+    fixture.Step(input::InputEvent::MouseDown(input::MouseButton::Left));
+    CHECK(pointerLog.Take("Smp "));
+    fixture.Configure([&](PlayerController& value) noexcept {
+        String right(fixture.allocator);
+        CHECK(right.TryAssign("RightMouseButton"));
+        CHECK(value.clickKeys.TryPushBack(Move(right)));
+    });
+    fixture.Step(input::InputEvent::MouseUp(input::MouseButton::Left));
+    CHECK(pointerLog.Take("Smr "));
+
+    // 커서가 숨거나 UI가 가리면 누르지 못하지만, 놓음은 온다.
+    fixture.Step(input::InputEvent::MouseDown(input::MouseButton::Right));
+    CHECK(pointerLog.Take("Smp "));
+    PlayerSceneView covered = FlatView();
+    covered.cursorOverWorld = false;
+    REQUIRE(fixture.SetView(covered));
+    fixture.Step(input::InputEvent::MouseUp(input::MouseButton::Right));
+    CHECK(pointerLog.Take("Smr Ahr Aar Acr Sml "));
+    fixture.Step(input::InputEvent::MouseDown(input::MouseButton::Right));
+    CHECK(pointerLog.Take("Ahp Aap Acp "));
+}
+
+// 손가락도 영역이 먼저다. 가져가지 않은 손가락은 World가 받는다.
+TEST(PlayerPointer_ScreenTakesFingers) {
+    PointerFixture fixture;
+    REQUIRE(fixture.Start());
+    HalfScreenTarget screen(fixture);
+    fixture.Step(TouchAt(LeftPixel));
+    CHECK(pointerLog.Take("Stp Ste "));
+    fixture.Step(TouchTo(RightPixel));
+    CHECK(pointerLog.Take("Stl "));
+    fixture.Step(TouchOff(RightPixel));
+    CHECK(pointerLog.Take("Str Bhr Bar Bcr "));
+    fixture.Step(TouchAt(RightPixel));
+    CHECK(pointerLog.Take("Stp Bhp Bap Bcp "));
+    fixture.Step(TouchOff(LeftPixel, true));
+    CHECK(pointerLog.Take("Ste Stx Stl "));
+
+    // World에 보내지 않게 해도 영역에는 묻는다.
+    fixture.Configure([](PlayerController& value) noexcept { value.enableTouchEvents = false; });
+    const input::InputEvent tap[] = {TouchAt(LeftPixel), TouchOff(LeftPixel)};
+    fixture.Step(Span<const input::InputEvent>(tap, 2));
+    CHECK(pointerLog.Take("Stp Ste Str Stl "));
+}
+
+// UI를 숨기거나, 시점이 없거나, 플레이어가 떠나면 영역을 묻지 않고 누르던 것을 끝낸다.
+TEST(PlayerPointer_ScreenHitsEndWithTheScreen) {
+    PointerFixture fixture;
+    REQUIRE(fixture.Start());
+    HalfScreenTarget screen(fixture);
+    fixture.Step(MouseTo(LeftPixel));
+    CHECK(pointerLog.Take("Sme ") && screen.cancels == 0);
+    fixture.Configure([](PlayerController& value) noexcept { value.SetGameUiHidden(true); });
+    fixture.Step(input::InputEvent::MouseDown(input::MouseButton::Left));
+    CHECK(pointerLog.Take("") && screen.cancels == 1);
+    fixture.Configure([](PlayerController& value) noexcept { value.SetGameUiHidden(false); });
+    REQUIRE(fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        return instance.ClearLocalPlayerView(fixture.player);
+    }));
+    fixture.Step();
+    CHECK(screen.cancels == 2);
+    REQUIRE(fixture.SetView(FlatView()));
+    fixture.Step();
+    CHECK(screen.cancels == 2);
+    REQUIRE(fixture.Current().DestroyActor(fixture.controller));
+    fixture.Step();
+    CHECK(screen.cancels == 3);
+}
+
+// 영역이 가져간 누름의 놓음은 그사이 UI를 숨겨도 World에 가지 않는다.
+TEST(PlayerPointer_HidingTheScreenKeepsTheReleaseFromTheWorld) {
+    PointerFixture fixture;
+    REQUIRE(fixture.Start());
+    HalfScreenTarget screen(fixture);
+    const auto hide = [&](bool hidden) noexcept {
+        fixture.Configure([hidden](PlayerController& value) noexcept {
+            value.enableClickEvents = true;
+            value.SetGameUiHidden(hidden);
+        });
+    };
+    hide(false);
+    const input::InputEvent down[] = {MouseTo(LeftPixel),
+                                      input::InputEvent::MouseDown(input::MouseButton::Left)};
+    fixture.Step(Span<const input::InputEvent>(down, 2));
+    CHECK(pointerLog.Take("Smp Sme "));
+    hide(true);
+    fixture.Step();
+    fixture.Step(input::InputEvent::MouseUp(input::MouseButton::Left));
+    CHECK(pointerLog.Take(""));
+    // 다음 누름은 World의 것이다.
+    fixture.Step(input::InputEvent::MouseDown(input::MouseButton::Left));
+    CHECK(pointerLog.Take("Ahp Aap Acp "));
+    fixture.Step(input::InputEvent::MouseUp(input::MouseButton::Left));
+    CHECK(pointerLog.Take("Ahr Aar Acr "));
+
+    hide(false);
+    fixture.Step(TouchAt(LeftPixel));
+    hide(true);
+    fixture.Step();
+    (void)pointerLog.Take("");
+    fixture.Step(TouchOff(LeftPixel));
+    CHECK(pointerLog.Take(""));
+}
+
+// 사건을 받은 코드가 대상을 떼면 그 뒤로는 부르지 않는다. 가져간 누름의 놓음은 World에 가지 않는다.
+TEST(PlayerPointer_TheScreenMayDetachInsideAnEvent) {
+    PointerFixture fixture;
+    REQUIRE(fixture.Start());
+    HalfScreenTarget screen(fixture);
+    screen.detachesOnPress = true;
+    const input::InputEvent downs[] = {TouchAt(LeftPixel, 0), TouchAt(LeftPixel, 1)};
+    fixture.Step(Span<const input::InputEvent>(downs, 2));
+    CHECK(screen.Gameplay().GetScreenHitTarget() == nullptr);
+    CHECK(pointerLog.Take("Stp Ahp Aap Acp "));
+    const input::InputEvent ups[] = {TouchOff(LeftPixel, false, 0), TouchOff(LeftPixel, false, 1)};
+    fixture.Step(Span<const input::InputEvent>(ups, 2));
+    CHECK(pointerLog.Take("Ahr Aar Acr "));
+
+    REQUIRE(screen.Gameplay().SetScreenHitTarget(&screen));
+    const input::InputEvent both[] = {TouchAt(LeftPixel, 2), MouseTo(LeftPixel),
+                                      input::InputEvent::MouseDown(input::MouseButton::Left)};
+    fixture.Step(Span<const input::InputEvent>(both, 3));
+    CHECK(screen.Gameplay().GetScreenHitTarget() == nullptr);
+    CHECK(pointerLog.Take("Stp "));
 }
 
 // 재생성이 대상의 handle을 바꾸면 새 객체가 가리키던 것이 되어 나감을 받는다.

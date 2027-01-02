@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
+#include <StaticLighting/LightBakeInstanceGroup.h>
 
 namespace rocks {
 
@@ -51,5 +52,15 @@ constexpr bool LightBakeKeyLess(const LightBakeKey& left, const LightBakeKey& ri
 // 예: MakeLightBakeKey(actorGuid, "Mesh") != MakeLightBakeKey(actorGuid, "")
 ROCKS_STATICLIGHTING_API LightBakeKey MakeLightBakeKey(const Guid& entity,
                                                        StringView componentPath) noexcept;
+
+// 컴포넌트가 저장한 인스턴스 묶음의 굽기 키다(14.8.11절). domain 문자열은
+// "Rocks.LightBakeKey.Instances.1"이고, 위와 같은 입력 뒤에 group.asset(high·low 각각 little-endian
+// 8 byte), part, partInstance, duplicate(각각 u32 little-endian)를 넣는다. 컴포넌트 자신의 키와
+// 겹치지 않는다.
+//
+// 실패하지 않는다. 인자의 규칙은 위와 같다.
+// 예: MakeLightBakeKey(actorGuid, "Cells", LightBakeInstanceGroup{treeType.value, 0, 0, 0})
+ROCKS_STATICLIGHTING_API LightBakeKey MakeLightBakeKey(
+    const Guid& entity, StringView componentPath, const LightBakeInstanceGroup& group) noexcept;
 
 } // namespace rocks

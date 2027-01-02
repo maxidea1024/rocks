@@ -36,6 +36,9 @@ public:
     // 패널 자체에 초점을 둔다(Pointer — 강조 없음). 항목을 떠날 때 쓴다.
     void FocusPanel(uint32 user) noexcept;
     bool IsRoot() const noexcept;
+    // 이 패널을 holder 메뉴 안의 세로 열로 만든다(MenuBuilder::AddColumns). 열은 바탕과 외곽선을
+    // 그리지 않고, 왼쪽·오른쪽 키가 previous와의 사이를 오간다. 첫 열이면 previous가 null이다.
+    void JoinColumn(MenuPanel& holder, MenuPanel* previous) noexcept;
     MenuAnchor* Owner() const noexcept;
 
     // 항목 hover(MenuRow가 알린다)다. 하위 메뉴 열기·바꾸기·닫기를 정한다.
@@ -96,6 +99,8 @@ private:
     // 항목이 놓이는 위쪽 여백(외곽선 + 패널 여백)과 보이는 높이다.
     float ContentTop() const noexcept;
     float ViewHeight() const noexcept;
+    // 둘레 외곽선의 두께다(열이면 0).
+    float OutlineWidth() const noexcept;
 
     SharedPtr<MenuContext> context_;
     MenuAnchor* owner_;
@@ -108,6 +113,12 @@ private:
     usize pendingScroll_ = IndexNone;
     bool arranged_ = false;
     bool keyboardNavigating_ = false;
+    // 다른 메뉴 안의 열인가와 양옆 열이다. 열들은 같은 칸의 자식이라 함께 부서진다.
+    bool isColumn_ = false;
+    MenuPanel* previousColumn_ = nullptr;
+    MenuPanel* nextColumn_ = nullptr;
+    // 이 메뉴가 담은 첫 열이다(없으면 null).
+    MenuPanel* firstColumn_ = nullptr;
     // 키보드 이동을 표시하고 항목 강조를 다시 그린다.
     void SetKeyboardNavigating(bool navigating) noexcept;
     // index 항목이 보이게 하는 스크롤 위치다.

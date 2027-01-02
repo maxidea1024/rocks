@@ -166,6 +166,19 @@ void* NetTypeSchema::Value(Object& object, usize field) const noexcept {
     return const_cast<void*>(Value(static_cast<const Object&>(object), field));
 }
 
+NetFieldMask NetTypeSchema::SettlePredicted(Object& object,
+                                            const NetValueContext& context) const noexcept {
+    NetFieldMask changed;
+    for (usize field = 0; field < schema_->Fields().Size(); ++field) {
+        if (schema_->RoundedFields().Test(field) &&
+            schema_->Settle(field, Value(object, field), context)) {
+            changed.Set(field);
+        }
+    }
+
+    return changed;
+}
+
 NetTypeSchema::FieldRange NetTypeSchema::SchemaFields(uint32 number) const noexcept {
     // schema 필드는 복제 번호 순서로 이어져 있다.
     const Span<const NetSchemaField> fields = schema_->Fields();

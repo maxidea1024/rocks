@@ -91,8 +91,6 @@ Result<void> MessageLogView::Initialize() noexcept {
     }
 
     MessageLogView* self = this;
-    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다(53.16절).
-    categories_->SetRowPainting(ui::ListRowPainting::TextColor);
     categories_->SetSelectionMode(ui::ListSelectionMode::Single);
     categories_->SetOnSelectionChanged(
         Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {

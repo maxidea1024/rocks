@@ -12,13 +12,14 @@ namespace {
 // 시험 Entity Guid다.
 constexpr Guid KeyTestEntity = {0x0123456789abcdefull, 0xfedcba9876543210ull};
 
-// 기대 키를 14.6.2절 규칙대로 직접 만든다(byte 배열을 손으로 잇는다).
-LightBakeKey ExpectedKey(const Guid& entity, StringView path) noexcept {
+// 기대 키를 14.6.2절 규칙대로 직접 만든다(byte 배열을 손으로 잇는다). tail은 경로 뒤의 byte다.
+LightBakeKey ExpectedKey(const Guid& entity, StringView path,
+                         StringView domain = "Rocks.LightBakeKey.1",
+                         Span<const uint8> tail = {}) noexcept {
     uint8 bytes[256] = {};
     usize size = 0;
-    const char domain[] = "Rocks.LightBakeKey.1";
-    for (usize index = 0; index + 1 < sizeof(domain); ++index) {
-        bytes[size++] = static_cast<uint8>(domain[index]);
+    for (usize index = 0; index < domain.ByteCount(); ++index) {
+        bytes[size++] = static_cast<uint8>(domain.Data()[index]);
     }
 
     for (uint32 index = 0; index < 8; ++index) {
@@ -36,6 +37,10 @@ LightBakeKey ExpectedKey(const Guid& entity, StringView path) noexcept {
 
     for (usize index = 0; index < path.ByteCount(); ++index) {
         bytes[size++] = static_cast<uint8>(path.Data()[index]);
+    }
+
+    for (const uint8 value : tail) {
+        bytes[size++] = value;
     }
 
     const ContentHash digest = ContentHasher::Hash(Span<const uint8>(bytes, size));
@@ -63,6 +68,27 @@ TEST(StaticLighting_LightBakeKeyFollowsByteLayout) {
     CHECK(MakeLightBakeKey(KeyTestEntity, "Root.Child.Light") ==
           ExpectedKey(KeyTestEntity, "Root.Child.Light"));
     CHECK(MakeLightBakeKey(Guid{}, "") == ExpectedKey(Guid{}, ""));
+}
+
+// 저장한 인스턴스 묶음의 키다(14.8.11절): 다른 domain이고, 경로 뒤에 묶음의 값이 순서대로 온다. 한
+// 칸만 달라도 다른 키다.
+TEST(StaticLighting_InstanceGroupKeyFollowsByteLayout) {
+    const LightBakeInstanceGroup group{{0x1122334455667788ull, 0x99aabbccddeeff00ull}, 1, 2, 3};
+    const uint8 tail[] = {0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00, 0xff,
+                          0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 1,    0,    0,    0,
+                          2,    0,    0,    0,    3,    0,    0,    0};
+    const LightBakeKey key = MakeLightBakeKey(KeyTestEntity, "Cells", group);
+    CHECK(key == ExpectedKey(KeyTestEntity, "Cells", "Rocks.LightBakeKey.Instances.1",
+                             Span<const uint8>(tail)));
+    CHECK(!(key == MakeLightBakeKey(KeyTestEntity, "Cells")));
+    LightBakeInstanceGroup others[] = {group, group, group, group};
+    others[0].asset.low ^= 1;
+    others[1].part = 0;
+    others[2].partInstance = 0;
+    others[3].duplicate = 0;
+    for (const LightBakeInstanceGroup& other : others) {
+        CHECK(!(key == MakeLightBakeKey(KeyTestEntity, "Cells", other)));
+    }
 }
 
 // 키는 에셋에 영구 저장되므로 값 자체를 고정한다(엔진 해시 구현과 무관한 BLAKE3 구현 — Python

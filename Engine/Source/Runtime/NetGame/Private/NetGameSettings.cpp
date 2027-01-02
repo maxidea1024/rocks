@@ -164,6 +164,65 @@ constinit CVar<int32> RpcUnreliableLifeVar =
               "dropped. The first try is always made.")
         .Range(0, 60'000)
         .Clamp();
+constinit CVar<double> ClockMarginVar =
+    cvar::Var("net.clock.margin", Defaults.ticks.margin)
+        .Help("Ticks the input of a client should wait on the server before it is used. Raise it "
+              "when inputs arrive late although the connection is steady; every tick adds delay.")
+        .Range(0.0, 6.0)
+        .Clamp();
+constinit CVar<double> ClockMaxSpeedupVar =
+    cvar::Var("net.clock.max_speedup", Defaults.ticks.maxSpeedup)
+        .Help("How much faster a client may run its fixed steps while its input arrives late. "
+              "0.05 is 5%.")
+        .Range(0.0, 0.1)
+        .Clamp();
+constinit CVar<double> ClockMaxSlowdownVar =
+    cvar::Var("net.clock.max_slowdown", Defaults.ticks.maxSlowdown)
+        .Help("How much slower a client may run its fixed steps while its input arrives earlier "
+              "than it needs to. 0.01 is 1%.")
+        .Range(0.0, 0.1)
+        .Clamp();
+constinit CVar<int32> ClockJumpTicksVar =
+    cvar::Var("net.clock.jump_ticks", static_cast<int32>(Defaults.ticks.jumpTicks))
+        .Help("A client whose input stays more than this many ticks late jumps ahead instead of "
+              "running faster.")
+        .Range(1, 64)
+        .Clamp();
+constinit CVar<int32> ClockWindowVar =
+    cvar::Var("net.clock.window_ms", static_cast<int32>(Defaults.ticks.windowMs))
+        .Help("Milliseconds over which a server takes the smallest margin of the input of a "
+              "client. Use the same value on both sides. Applies to worlds opened afterwards.")
+        .Range(50, 2'000)
+        .Clamp();
+constinit CVar<int32> ClockIntervalVar =
+    cvar::Var("net.clock.interval_ms", static_cast<int32>(Defaults.ticks.intervalMs))
+        .Help("Milliseconds between the clock messages a server sends to every client.")
+        .Range(0, 1'000)
+        .Clamp();
+constinit CVar<int32> InputRedundancyVar =
+    cvar::Var("net.input.redundancy", static_cast<int32>(Defaults.ticks.redundancy))
+        .Help("Earlier inputs a client sends again with every new one until it knows they "
+              "arrived. Doubled while more than 2% of the packets are lost.")
+        .Range(0, 15)
+        .Clamp();
+constinit CVar<int32> InputMaxRepeatVar =
+    cvar::Var("net.input.max_repeat", static_cast<int32>(Defaults.ticks.maxRepeat))
+        .Help("Ticks for which a server repeats the last input of a client while newer ones are "
+              "missing. After that the objects the client controls run without input.")
+        .Range(0, NetInputGroup::MostRepeat)
+        .Clamp();
+constinit CVar<int32> PredictMaxResimVar =
+    cvar::Var("net.predict.max_resim_ticks", static_cast<int32>(Defaults.prediction.maxResimTicks))
+        .Help("Most ticks a client runs again to correct a wrong prediction. When more are "
+              "needed it goes on from the state of the server instead.")
+        .Range(0, NetPredictionPlan::MostResimTicks)
+        .Clamp();
+constinit CVar<int32> PredictBudgetVar =
+    cvar::Var("net.predict.budget_ms", static_cast<int32>(Defaults.prediction.budgetMs))
+        .Help("Milliseconds a correction may take. When one takes longer, the client skips the "
+              "check of the next states in proportion, at most 4. 0 never skips.")
+        .Range(0, 1'000)
+        .Clamp();
 constinit CVar<double> InterestCellSizeVar =
     cvar::Var("net.interest.cell_size", Defaults.interest.cellSize)
         .Help("Size in centimeters of the grid cells a server sorts replicated actors into. A "
@@ -306,6 +365,13 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
                                       PriorityRpcBoostVar, PriorityStarveVar, SendParallelVar);
     }
 
+    if (registered) {
+        registered = context.Register(ClockMarginVar, ClockMaxSpeedupVar, ClockMaxSlowdownVar,
+                                      ClockJumpTicksVar, ClockWindowVar, ClockIntervalVar,
+                                      InputRedundancyVar, InputMaxRepeatVar, PredictMaxResimVar,
+                                      PredictBudgetVar);
+    }
+
     if (!registered) {
         return registered;
     }
@@ -417,6 +483,16 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.rpc.maxPendingBytes = static_cast<uint32>(RpcMaxPendingBytesVar.Get());
     settings.rpc.maxLargeBytes = static_cast<uint32>(RpcMaxLargeBytesVar.Get());
     settings.rpc.unreliableLifeMs = static_cast<uint32>(RpcUnreliableLifeVar.Get());
+    settings.ticks.margin = ClockMarginVar.Get();
+    settings.ticks.maxSpeedup = ClockMaxSpeedupVar.Get();
+    settings.ticks.maxSlowdown = ClockMaxSlowdownVar.Get();
+    settings.ticks.jumpTicks = static_cast<uint32>(ClockJumpTicksVar.Get());
+    settings.ticks.windowMs = static_cast<uint32>(ClockWindowVar.Get());
+    settings.ticks.intervalMs = static_cast<uint32>(ClockIntervalVar.Get());
+    settings.ticks.redundancy = static_cast<uint32>(InputRedundancyVar.Get());
+    settings.ticks.maxRepeat = static_cast<uint32>(InputMaxRepeatVar.Get());
+    settings.prediction.maxResimTicks = static_cast<uint32>(PredictMaxResimVar.Get());
+    settings.prediction.budgetMs = static_cast<uint32>(PredictBudgetVar.Get());
     return settings;
 }
 

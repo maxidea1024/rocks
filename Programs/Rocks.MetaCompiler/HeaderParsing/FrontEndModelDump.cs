@@ -68,6 +68,7 @@ internal static class FrontEndModelDump
         ["editorOnly"] = type.EditorOnly,
         ["noDefaultRoot"] = type.NoDefaultRoot,
         ["atomic"] = type.Atomic,
+        ["netInput"] = type.NetInput,
         ["within"] = type.WithinSpelling,
         ["withinResolved"] = type.WithinResolved,
         ["subobjectClasses"] = new JsonArray([.. type.SubobjectClassSpellings.Select((entry, index) => (JsonNode?)JsonValue.Create(

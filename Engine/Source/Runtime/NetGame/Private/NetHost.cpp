@@ -421,6 +421,17 @@ Result<void> NetHost::SetFilterData(uint32 connectionId, uint32 data) noexcept {
                    : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> NetHost::AddToPredictionGroup(ObjectHandle actor) noexcept {
+    return server_ ? server_->AddToPredictionGroup(actor)
+                   : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void NetHost::RemoveFromPredictionGroup(ObjectHandle actor) noexcept {
+    if (server_) {
+        server_->RemoveFromPredictionGroup(actor);
+    }
+}
+
 void NetHost::SetPrioritizer(const NetPrioritizer* prioritizer) noexcept {
     RequireNotSending();
     if (NetServerReplication* replication = ServerReplication()) {
@@ -555,6 +566,10 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
         staged = world.SetEngineStage(EngineStage::NetStarted, &NetHost::RunStarted, this);
     }
 
+    if (staged && joins) {
+        staged = world.SetEngineStage(EngineStage::NetReconcile, &NetHost::RunReconcile, this);
+    }
+
     if (staged) {
         staged = world.SetEngineStage(EngineStage::NetSend, &NetHost::RunSend, this);
     }
@@ -599,6 +614,7 @@ void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {
         world.ClearEngineStage(EngineStage::NetReceive);
         world.ClearEngineStage(EngineStage::NetStepBegin);
         world.ClearEngineStage(EngineStage::NetStarted);
+        world.ClearEngineStage(EngineStage::NetReconcile);
         world.ClearEngineStage(EngineStage::NetSend);
     }
 
@@ -740,10 +756,19 @@ Result<void> NetHost::RunStarted(World& world, const TickContext&, void* user) n
     return Result<void>::Success();
 }
 
-Result<void> NetHost::RunStepBegin(World&, const TickContext&, void* user) noexcept {
+Result<void> NetHost::RunReconcile(World& world, const TickContext&, void* user) noexcept {
+    NetHost& host = *static_cast<NetHost*>(user);
+    if (host.client_ && host.client_->IsAttachedTo(world)) {
+        host.client_->Reconcile();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NetHost::RunStepBegin(World&, const TickContext& context, void* user) noexcept {
     NetHost& host = *static_cast<NetHost*>(user);
     if (host.server_) {
-        host.server_->BeginStep();
+        host.server_->BeginStep(context.fixedStepIndex);
     }
 
     return Result<void>::Success();

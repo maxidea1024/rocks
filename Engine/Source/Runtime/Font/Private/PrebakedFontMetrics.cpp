@@ -57,6 +57,7 @@ Result<void> PrebakedFontMetrics::Assign(const PrebakedFontData& data) noexcept 
     codePoints_ = Move(codePoints);
     kerning_ = data.kerning;
     emSize_ = PositiveOrZero(data.emScale) > 0.0f ? PositiveOrZero(MetricEm / data.emScale) : 0.0f;
+    distanceFieldRadius_ = PositiveOrZero(data.distanceFieldRadius);
     leading_ = PositiveOrZero(data.leading / MetricEm * emSize_);
     height_ = PositiveOrZero((data.ascent + data.descent) / MetricEm * emSize_);
     for (const FontCharacter& character : characters_) {

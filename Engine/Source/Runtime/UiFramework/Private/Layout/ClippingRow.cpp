@@ -17,7 +17,8 @@ constexpr uint32 FocusUser = 0;
 
 } // namespace
 
-ClippingRow::ClippingRow(Allocator& allocator) noexcept : Element(allocator), active_(allocator) {
+ClippingRow::ClippingRow(Allocator& allocator) noexcept
+    : Element(allocator), active_(allocator), items_(allocator) {
 }
 
 Result<void> ClippingRow::TryAddItem(const SharedPtr<Element>& item) noexcept {
@@ -25,15 +26,18 @@ Result<void> ClippingRow::TryAddItem(const SharedPtr<Element>& item) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 상태 자리를 먼저 잡아 자식을 넣은 뒤에는 실패하지 않는다. 새 항목은 보이는 쪽에 두고 다음
+    // 배치가 다시 판정한다.
     const usize count = ItemCount();
-    auto inserted = TryInsertChild(count, item);
+    auto inserted = items_.TryPushBack(ItemState{});
     if (!inserted) {
         return inserted;
     }
 
-    // 지금 잘린 항목이 없으면 새 항목도 보이는 쪽에 둔다(다음 배치가 다시 판정한다).
-    if (firstClipped_ == count) {
-        firstClipped_ = count + 1;
+    inserted = TryInsertChild(count, item);
+    if (!inserted) {
+        (void)items_.TryRemoveAt(count);
+        return inserted;
     }
 
     auto rebuilt = RebuildActive();
@@ -93,12 +97,8 @@ bool ClippingRow::RemoveChild(Element& child) noexcept {
     if (isOverflow) {
         overflow_.Reset();
         overflowFocus_.Reset();
-    } else if (index != IndexNone && index < firstClipped_) {
-        --firstClipped_;
-    }
-
-    if (firstClipped_ > ItemCount()) {
-        firstClipped_ = ItemCount();
+    } else if (index != IndexNone) {
+        (void)items_.TryRemoveAt(index);
     }
 
     // 목록을 못 만들면(메모리 부족) 다음 배치가 다시 만든다.
@@ -125,6 +125,23 @@ Result<void> ClippingRow::ReplaceItem(usize index, const SharedPtr<Element>& ite
     return rebuilt;
 }
 
+Result<void> ClippingRow::SetItemRule(usize index, const ClippingRowRule& rule) noexcept {
+    if (index >= items_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!(items_[index].rule == rule)) {
+        items_[index].rule = rule;
+        InvalidateLayout();
+    }
+
+    return Result<void>::Success();
+}
+
+ClippingRowRule ClippingRow::ItemRule(usize index) const noexcept {
+    return index < items_.Size() ? items_[index].rule : ClippingRowRule{};
+}
+
 usize ClippingRow::ItemCount() const noexcept {
     return ChildCount() - (overflow_ ? 1 : 0);
 }
@@ -138,11 +155,17 @@ Element* ClippingRow::OverflowButton() const noexcept {
 }
 
 bool ClippingRow::IsClipped(usize index) const noexcept {
-    return index < ItemCount() && index >= firstClipped_;
+    return index < items_.Size() && items_[index].clipped;
 }
 
 bool ClippingRow::IsOverflowing() const noexcept {
-    return firstClipped_ < ItemCount();
+    for (const ItemState& item : items_) {
+        if (item.clipped && item.rule.appearsInOverflow) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void ClippingRow::SetOnClippedCleanup(Delegate<void(usize)>&& callback) noexcept {
@@ -176,7 +199,11 @@ Result<void> ClippingRow::MeasureInactive() noexcept {
         return measured;
     };
 
-    for (usize i = firstClipped_; i < ItemCount(); ++i) {
+    for (usize i = 0; i < ItemCount(); ++i) {
+        if (!IsClipped(i)) {
+            continue;
+        }
+
         auto measured = measure(*ChildAt(i));
         if (!measured) {
             return measured;
@@ -198,6 +225,58 @@ Result<void> ClippingRow::MeasureInactive() noexcept {
     return Result<void>::Success();
 }
 
+usize ClippingRow::NextByPriority() const noexcept {
+    usize best = IndexNone;
+    for (usize i = 0; i < items_.Size(); ++i) {
+        if (!items_[i].visited &&
+            (best == IndexNone || items_[i].rule.priority > items_[best].rule.priority)) {
+            best = i;
+        }
+    }
+
+    return best;
+}
+
+void ClippingRow::ChooseClipped(float allotted, float overflowSpace) noexcept {
+    // UE PrioritizedResize: 잘리지 않는 항목의 폭을 먼저 세고, 넘침 메뉴에 나올 것이 잘리면 넘침
+    // 버튼 자리를 세어 처음부터 한 번 더 고른다.
+    float fixedWidth = 0;
+    for (usize i = 0; i < items_.Size(); ++i) {
+        fixedWidth += items_[i].rule.allowClipping ? 0.0f : ChildAt(i)->SlotDesiredSize().x;
+    }
+
+    bool reserveOverflow = false;
+    for (bool again = true; again;) {
+        again = false;
+        for (ItemState& item : items_) {
+            item.clipped = false;
+            item.visited = false;
+        }
+
+        float used = fixedWidth + (reserveOverflow ? overflowSpace : 0.0f);
+        for (usize i = NextByPriority(); i != IndexNone; i = NextByPriority()) {
+            ItemState& item = items_[i];
+            item.visited = true;
+            // 접힌 항목은 자리도 없고 넘침 메뉴에도 나오지 않는다.
+            if (!item.rule.allowClipping || ChildAt(i)->GetVisibility() == Visibility::Collapsed) {
+                continue;
+            }
+
+            used += ChildAt(i)->SlotDesiredSize().x;
+            if (used <= allotted) {
+                continue;
+            }
+
+            item.clipped = true;
+            if (item.rule.appearsInOverflow && !reserveOverflow) {
+                reserveOverflow = true;
+                again = true;
+                break;
+            }
+        }
+    }
+}
+
 Result<void> ClippingRow::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     auto measured = MeasureInactive();
@@ -211,24 +290,43 @@ Result<void> ClippingRow::Arrange(const Geometry& geometry) noexcept {
         total += ChildAt(i)->SlotDesiredSize().x;
     }
 
-    const bool needsClip = ExceedsWidth(total, geometry.size.x);
     const float overflowWidth = overflow_ ? overflow_->SlotDesiredSize().x : 0.0f;
     // 넘침 버튼 자리는 폭 + 왼·오른 여백이다(UE PaddedWidthOfWrapButton). 버튼이 없으면 남기지
     // 않는다.
     const float overflowSpace =
         overflow_ ? overflowWidth + overflowPadding_.x + overflowPadding_.z : 0.0f;
-    const float limit = needsClip ? geometry.size.x - overflowSpace : geometry.size.x;
+    if (ExceedsWidth(total, geometry.size.x)) {
+        ChooseClipped(geometry.size.x, overflowSpace);
+    } else {
+        for (ItemState& item : items_) {
+            item.clipped = false;
+        }
+    }
 
-    float x = 0;
-    usize first = count;
+    const bool wasOverflowing = overflowShown_;
+    const bool overflowing = IsOverflowing();
+    float used = overflowing ? overflowSpace : 0.0f;
+    usize stretchCount = 0;
     for (usize i = 0; i < count; ++i) {
-        Element& item = *ChildAt(i);
-        const float width = item.SlotDesiredSize().x;
-        if (needsClip && x + width > limit) {
-            first = i;
-            break;
+        if (items_[i].clipped) {
+            continue;
         }
 
+        used += ChildAt(i)->SlotDesiredSize().x;
+        stretchCount += items_[i].rule.stretch ? 1 : 0;
+    }
+
+    const float extra = stretchCount > 0 && geometry.size.x > used
+                            ? (geometry.size.x - used) / static_cast<float>(stretchCount)
+                            : 0.0f;
+    float x = 0;
+    for (usize i = 0; i < count; ++i) {
+        if (items_[i].clipped) {
+            continue;
+        }
+
+        Element& item = *ChildAt(i);
+        const float width = item.SlotDesiredSize().x + (items_[i].rule.stretch ? extra : 0.0f);
         auto placed = item.ArrangeInSlot(
             GetGeometry().MakeChild({width, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}));
         if (!placed) {
@@ -238,18 +336,11 @@ Result<void> ClippingRow::Arrange(const Geometry& geometry) noexcept {
         x += width;
     }
 
-    const usize previous = firstClipped_;
-    const bool wasOverflowing = overflowShown_;
-    const bool overflowing = first < count;
     overflowShown_ = overflowing;
-    if (first != previous) {
-        firstClipped_ = first;
-        auto rebuilt = RebuildActive();
-        if (!rebuilt) {
-            return rebuilt;
-        }
-
-        InvalidatePaintPlan();
+    const bool newlyClipped = HasNewlyClipped();
+    auto rebuilt = RebuildActive();
+    if (!rebuilt) {
+        return rebuilt;
     }
 
     if (overflowing && overflow_) {
@@ -284,16 +375,16 @@ Result<void> ClippingRow::Arrange(const Geometry& geometry) noexcept {
 
     // 새로 잘린 항목이 있거나 잘린 항목이 초점을 들었거나 넘침 버튼이 사라졌으면 다음 프레임에
     // 정리한다(배치 중에는 초점·메뉴를 바꾸지 않는다).
-    bool needsCleanup = first < previous || cleanupLost_;
+    bool needsCleanup = newlyClipped || cleanupLost_;
     if (!overflowing && wasOverflowing) {
         overflowHidden_ = true;
         needsCleanup = true;
     }
 
-    if (Application* app = Application::Find(*this); app && !needsCleanup && overflowing) {
+    if (Application* app = Application::Find(*this); app && !needsCleanup) {
         const auto focus = app->GetFocus(FocusUser);
-        for (usize i = first; focus && i < count; ++i) {
-            if (focus->IsWithin(*ChildAt(i))) {
+        for (usize i = 0; focus && i < count; ++i) {
+            if (IsClipped(i) && focus->IsWithin(*ChildAt(i))) {
                 needsCleanup = true;
                 break;
             }
@@ -311,32 +402,60 @@ Span<const SharedPtr<Element>> ClippingRow::ActiveChildren() const noexcept {
     return active_.View();
 }
 
+bool ClippingRow::HasNewlyClipped() const noexcept {
+    // 활성 목록은 앞 배치의 것이라, 거기 있던 항목이 잘렸으면 이번에 잘린 것이다.
+    for (const SharedPtr<Element>& shown : active_) {
+        for (usize i = 0; i < ItemCount(); ++i) {
+            if (items_[i].clipped && ChildAt(i) == shown.Get()) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 Result<void> ClippingRow::RebuildActive() noexcept {
-    // 배치마다 다시 지으므로 활성 집합이 실제로 바뀔 때만 입력 경로 바뀜을 알린다(자식 순서는
-    // 고정이라 개수와 마지막 자식으로 판정한다 — 자식 붙임·뗌은 Element가 따로 알린다).
-    const usize beforeCount = active_.Size();
-    const Element* beforeLast = beforeCount ? active_[beforeCount - 1].Get() : nullptr;
+    const usize count = ItemCount();
+    const bool showOverflow = overflow_ && IsOverflowing();
+    // 배치마다 부르므로 활성 집합이 실제로 바뀔 때만 다시 짓고 알린다.
+    usize at = 0;
+    bool same = true;
+    for (usize i = 0; i < count && same; ++i) {
+        if (!items_[i].clipped) {
+            same = at < active_.Size() && active_[at].Get() == ChildAt(i);
+            ++at;
+        }
+    }
+
+    if (same && showOverflow) {
+        same = at < active_.Size() && active_[at].Get() == overflow_.Get();
+        ++at;
+    }
+
+    if (same && at == active_.Size()) {
+        return Result<void>::Success();
+    }
+
     active_.Clear();
-    const usize visible = firstClipped_ < ItemCount() ? firstClipped_ : ItemCount();
-    auto reserved = active_.TryReserve(visible + 1);
+    auto reserved = active_.TryReserve(count + 1);
     if (!reserved) {
         return reserved;
     }
 
-    for (usize i = 0; i < visible; ++i) {
-        (void)active_.TryPushBack(ChildRefAt(i));
+    for (usize i = 0; i < count; ++i) {
+        if (!items_[i].clipped) {
+            (void)active_.TryPushBack(ChildRefAt(i));
+        }
     }
 
-    if (overflow_ && IsOverflowing()) {
+    if (showOverflow) {
         (void)active_.TryPushBack(overflow_);
     }
 
-    // 넘쳐 빠진 자식은 입력 경로에서도 빠진다(36.10절 DT2).
-    const Element* afterLast = active_.IsEmpty() ? nullptr : active_[active_.Size() - 1].Get();
-    if (active_.Size() != beforeCount || afterLast != beforeLast) {
-        NoteInputPathChanged();
-    }
-
+    // 넘쳐 빠진 자식은 그리기와 입력 경로에서도 빠진다(36.10절 DT2).
+    InvalidatePaintPlan();
+    NoteInputPathChanged();
     return Result<void>::Success();
 }
 
@@ -386,7 +505,11 @@ void ClippingRow::Cleanup() noexcept {
 
     const usize count = ItemCount();
     Application* app = Application::Find(*this);
-    for (usize i = firstClipped_; i < count; ++i) {
+    for (usize i = 0; i < count; ++i) {
+        if (!IsClipped(i)) {
+            continue;
+        }
+
         onClippedCleanup_.ExecuteIfBound(i);
         if (!app || !overflowFocus_) {
             continue;

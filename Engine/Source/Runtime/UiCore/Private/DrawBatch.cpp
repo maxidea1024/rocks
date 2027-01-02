@@ -447,6 +447,7 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             commands[commands.Size() - 1].resource == box.resource &&
             commands[commands.Size() - 1].material == box.material &&
             commands[commands.Size() - 1].noEncode == box.noEncode &&
+            commands[commands.Size() - 1].blend == box.blend &&
             (!box.hasClip || commands[commands.Size() - 1].clip == box.clip) &&
             commands[commands.Size() - 1].clipZoneCount == zoneCount &&
             (zoneCount == 0 || commands[commands.Size() - 1].clipZoneFirst == zoneFirst) &&
@@ -466,6 +467,7 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             command.resource = box.resource;
             command.material = box.material;
             command.noEncode = box.noEncode;
+            command.blend = box.blend;
             command.operation = box.operation;
             command.cornerRadius = box.cornerRadius;
             command.roundedBox = box.roundedBox;

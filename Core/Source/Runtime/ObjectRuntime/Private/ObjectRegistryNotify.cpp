@@ -526,6 +526,19 @@ NotifySuppression ObjectRegistry::SuppressNotifications(const ObjectAccessContex
     return NotifySuppression(*this, object, id);
 }
 
+void ObjectRegistry::SetNotifyFilter(const ObjectAccessContext& access,
+                                     const NotifyFilter* filter) noexcept {
+    if (!CheckAccess(access)) {
+        platform::Fatal("SetNotifyFilter was called outside the registry owner thread or context");
+    }
+
+    if (filter != nullptr && notifyFilter_ != nullptr) {
+        platform::Fatal("SetNotifyFilter was called while another filter is set");
+    }
+
+    notifyFilter_ = filter;
+}
+
 NotifySuppression::NotifySuppression(ObjectRegistry& registry, ObjectHandle object,
                                      Guid field) noexcept
     : registry_(registry), object_(object), field_(field) {
@@ -593,6 +606,11 @@ Result<void> ObjectRegistry::NotifyUnmarked(const ObjectAccessContext& access, O
     }
 
     if (targeted == nullptr && !state.all.IsBound()) {
+        return Result<void>::Success();
+    }
+
+    if (notifyFilter_ != nullptr && replicated == nullptr &&
+        notifyFilter_->IsMuted(object, slot.type.NotifyTarget(index))) {
         return Result<void>::Success();
     }
 

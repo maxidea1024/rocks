@@ -198,7 +198,7 @@ struct PairPosFormat2_4 : ValueBase
            (this+classDef2).intersects (glyphs);
   }
 
-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
+  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
   {
     collect_pair_variation_indices (c, this, this+coverage,

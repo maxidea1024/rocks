@@ -180,7 +180,7 @@ static void
 hb_paint_extents_push_clip_rectangle (hb_paint_funcs_t *funcs HB_UNUSED,
 				      void *paint_data,
 				      float xmin, float ymin, float xmax, float ymax,
-				      void *user_data)
+				      void *user_data HB_UNUSED)
 {
   hb_paint_extents_context_t *c = (hb_paint_extents_context_t *) paint_data;
 

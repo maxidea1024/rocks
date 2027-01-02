@@ -3,7 +3,9 @@
 #include "BakeLevels.h"
 #include "ExtractGameLane.h"
 #include "ExtractMeshUse.h"
+#include "ExtractSavedInstances.h"
 #include "ExtractState.h"
+#include "InstanceMatrix.h"
 #include "IsComponent.h"
 #include "LightValues.h"
 #include "ListStandaloneLevelInstances.h"
@@ -87,36 +89,14 @@ bool InBuildSet(Span<const ObjectHandle> buildLevels, ObjectHandle level) noexce
     return false;
 }
 
-// 3 × 3 부분의 행을 수정 Gram-Schmidt로 직교화해 shear를 없앤다(행 길이·X 방향은 둔다 — UE
-// FRenderTransform::Orthogonalize, RenderTransform.h:223–242). X나 Y가 0 벡터면 그대로다.
-Mat4d RemoveShear(const Mat4d& matrix) noexcept {
-    const Vec3d x = matrix.Row(0).Xyz();
-    Vec3d y = matrix.Row(1).Xyz();
-    Vec3d z = matrix.Row(2).Xyz();
-    const double xx = Dot(x, x);
-    if (xx == 0.0 || y.LengthSquared() == 0.0) {
-        return matrix;
-    }
-
-    y = y - x * (Dot(y, x) / xx);
-    z = z - x * (Dot(z, x) / xx);
-    const double yy = Dot(y, y);
-    if (yy != 0.0) {
-        z = z - y * (Dot(z, y) / yy);
-    }
-
-    Mat4d result = matrix;
-    result.SetRow(1, Vec4d(y.x, y.y, y.z, matrix.Row(1).w));
-    result.SetRow(2, Vec4d(z.x, z.y, z.z, matrix.Row(2).w));
-    return result;
-}
-
 // ISM 인스턴스마다 world 행렬(인스턴스 지역 × 컴포넌트 → shear 제거 — UE ISM 렌더·GPU Lightmass와
 // 같다)을 모은다(14.8.4절 IG3e1).
 Result<void> CollectInstanceWorlds(World& world, ObjectHandle component,
                                    MeshComponent& snapshot) noexcept {
     return world.With<InstancedStaticMeshComponent>(
         component, [&](InstancedStaticMeshComponent& value) noexcept -> Result<void> {
+            snapshot.givesEntry = true;
+            snapshot.placedHash = value.InstancesHash();
             const Array<InstancedStaticMeshInstanceData>& instances = value.PerInstanceSmData();
             if (auto reserved = snapshot.instanceWorlds.TryReserve(instances.Size()); !reserved) {
                 return reserved;
@@ -124,7 +104,7 @@ Result<void> CollectInstanceWorlds(World& world, ObjectHandle component,
 
             for (const InstancedStaticMeshInstanceData& instance : instances) {
                 (void)snapshot.instanceWorlds.TryPushBack(
-                    RemoveShear(instance.transform.ToMatrix() * snapshot.world));
+                    InstanceMatrix(instance.transform, snapshot.world));
             }
 
             return Result<void>::Success();
@@ -165,6 +145,31 @@ Result<BakeInstanceOwner> OwnerOf(World& world, ObjectHandle actor) noexcept {
                                                : DeriveGuid(World::LevelInstanceEntityDomain,
                                                             levelInstance.Value(), member.instance);
     return Out::Success(owner);
+}
+
+// actor의 component가 있는 곳을 적는다.
+Result<void> ReadPlacement(World& world, const LevelScope& scope, ObjectHandle actor,
+                           ObjectHandle component, MeshPlacement& placement) noexcept {
+    auto location =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.ActorLocation(); });
+    if (!location) {
+        return Result<void>::Failure(location.Error());
+    }
+
+    if (!scope.isStandalone) {
+        auto owner = OwnerOf(world, actor);
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        placement.owner = owner.Value();
+    }
+
+    placement.component = component;
+    placement.actorPosition = location.Value();
+    placement.inBuildSet = scope.inBuildSet;
+    placement.level = scope.target;
+    return Result<void>::Success();
 }
 
 // 정적 메시 컴포넌트를 snapshot으로 모은다(14.8.4절 메시 인스턴스 1항 — 보임, 메시 있음, Static
@@ -280,26 +285,11 @@ Result<void> CollectMesh(ExtractState& state, World& world, const LevelScope& sc
         return Result<void>::Failure(key.Error());
     }
 
-    auto location =
-        world.With<Actor>(actor, [](Actor& value) noexcept { return value.ActorLocation(); });
-    if (!location) {
-        return Result<void>::Failure(location.Error());
+    if (auto placed = ReadPlacement(world, scope, actor, component, snapshot); !placed) {
+        return placed;
     }
 
-    if (!scope.isStandalone) {
-        auto owner = OwnerOf(world, actor);
-        if (!owner) {
-            return Result<void>::Failure(owner.Error());
-        }
-
-        snapshot.owner = owner.Value();
-    }
-
-    snapshot.actorPosition = location.Value();
-    snapshot.component = component;
     snapshot.key = key.Value();
-    snapshot.inBuildSet = scope.inBuildSet;
-    snapshot.level = scope.target;
     return snapshot.skyOnly ? state.skyMeshes.TryPushBack(SkyMeshCandidate{mesh, Move(snapshot)})
                             : AddMeshComponent(state, mesh, Move(snapshot));
 }
@@ -727,6 +717,28 @@ Result<void> CollectComponent(ExtractState& state, World& world, const LevelScop
     return Result<void>::Success();
 }
 
+// 컴포넌트가 저장한 인스턴스의 묶음을 적는다(14.8.11절). 그런 컴포넌트가 아니면 아무것도 하지
+// 않는다.
+Result<void> CollectSavedGroups(ExtractState& state, ExtractGame& game, const LevelScope& scope,
+                                ObjectHandle actor, ObjectHandle component) noexcept {
+    World& world = game.world;
+    auto source = FindSavedInstanceSource(state, world, component);
+    if (!source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    if (source.Value() == nullptr || world.IsActorHiddenInGame(actor)) {
+        return Result<void>::Success();
+    }
+
+    MeshPlacement placement;
+    if (auto placed = ReadPlacement(world, scope, actor, component, placement); !placed) {
+        return placed;
+    }
+
+    return ListSavedGroups(state, game, *source.Value(), placement);
+}
+
 // 훑을 컴포넌트 하나다. scope는 WorldList::scopes 번호다.
 struct ListedComponent {
     ObjectHandle actor{};
@@ -886,13 +898,19 @@ Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLev
         return listed;
     }
 
-    return state.lane.RunEach(ExtractJobKind::ReadComponent, list.components.Size(),
-                              [&](ExtractGame& game, usize index) noexcept {
-                                  const ListedComponent& item = list.components[index];
-                                  return CollectComponent(state, game.world,
-                                                          list.scopes[item.scope], item.actor,
-                                                          item.component);
-                              });
+    return state.lane.RunEach(
+        ExtractJobKind::ReadComponent, list.components.Size(),
+        [&](ExtractGame& game, usize index) noexcept {
+            const ListedComponent& item = list.components[index];
+            const LevelScope& scope = list.scopes[item.scope];
+            if (auto collected =
+                    CollectComponent(state, game.world, scope, item.actor, item.component);
+                !collected) {
+                return collected;
+            }
+
+            return CollectSavedGroups(state, game, scope, item.actor, item.component);
+        });
 }
 
 } // namespace rocks::bake_extract

@@ -1,3 +1,506 @@
+diff --git a/src/OT/Color/COLR/COLR.hh b/src/OT/Color/COLR/COLR.hh
+index 48190aa..cd5fcec 100644
+--- a/src/OT/Color/COLR/COLR.hh
++++ b/src/OT/Color/COLR/COLR.hh
+@@ -526,7 +526,7 @@ set_fixed_clamped (HBFixed<Type, fraction_bits> &out, float value)
+ 
+ struct ColorStop
+ {
+-  void dependv1 (hb_colrv1_depend_context_t * c) const {}
++  void dependv1 (hb_colrv1_depend_context_t * c HB_UNUSED) const {}
+ 
+   void closurev1 (hb_colrv1_closure_context_t* c) const
+   {
+@@ -594,7 +594,7 @@ struct Extend : HBUINT8
+ template <template<typename> class Var>
+ struct ColorLine
+ {
+-  void dependv1 (hb_colrv1_depend_context_t * c) const {}
++  void dependv1 (hb_colrv1_depend_context_t * c HB_UNUSED) const {}
+ 
+   void closurev1 (hb_colrv1_closure_context_t* c) const
+   {
+@@ -651,7 +651,7 @@ struct ColorLine
+     return len;
+   }
+ 
+-  HB_INTERNAL static unsigned int static_get_color_stops (hb_color_line_t *color_line,
++  HB_INTERNAL static unsigned int static_get_color_stops (hb_color_line_t *color_line HB_UNUSED,
+ 							  void *color_line_data,
+ 							  unsigned int start,
+ 							  unsigned int *count,
+@@ -674,9 +674,9 @@ struct ColorLine
+     }
+   }
+ 
+-  HB_INTERNAL static hb_paint_extend_t static_get_extend (hb_color_line_t *color_line,
++  HB_INTERNAL static hb_paint_extend_t static_get_extend (hb_color_line_t *color_line HB_UNUSED,
+ 							  void *color_line_data,
+-							  void *user_data)
++							  void *user_data HB_UNUSED)
+   {
+     const ColorLine *thiz = (const ColorLine *) color_line_data;
+     return thiz->get_extend ();
+@@ -707,7 +707,7 @@ struct Affine2x3
+     return_trace (c->check_struct (this));
+   }
+ 
+-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
++  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
+ 
+   void closurev1 (hb_colrv1_closure_context_t* c) const
+   { c->num_var_idxes = 6; }
+@@ -792,7 +792,7 @@ struct PaintColrLayers
+ 
+ struct PaintSolid
+ {
+-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
++  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
+   void closurev1 (hb_colrv1_closure_context_t* c) const
+   {
+     c->add_palette_index (paletteIndex);
+@@ -854,7 +854,7 @@ struct PaintSolid
+ template <template<typename> class Var>
+ struct PaintLinearGradient
+ {
+-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
++  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
+ 
+   void closurev1 (hb_colrv1_closure_context_t* c) const
+   {
+@@ -898,7 +898,9 @@ struct PaintLinearGradient
+     hb_color_line_t cl = {
+       (void *) &(this+colorLine),
+       (this+colorLine).static_get_color_stops, c,
+-      (this+colorLine).static_get_extend, nullptr
++      (this+colorLine).static_get_extend, nullptr,
++      nullptr, nullptr, nullptr, nullptr, /* reserved */
++      nullptr, nullptr, nullptr, nullptr
+     };
+ 
+     c->funcs->linear_gradient (c->data, &cl,
+@@ -954,7 +956,7 @@ struct PaintRadialGradient
+     return (constant = true);
+   }
+ 
+-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
++  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
+ 
+   void closurev1 (hb_colrv1_closure_context_t* c) const
+   {
+@@ -1132,7 +1134,9 @@ struct PaintRadialGradient
+     hb_color_line_t cl = {
+       (void *) &(this+colorLine),
+       (this+colorLine).static_get_color_stops, c,
+-      (this+colorLine).static_get_extend, nullptr
++      (this+colorLine).static_get_extend, nullptr,
++      nullptr, nullptr, nullptr, nullptr, /* reserved */
++      nullptr, nullptr, nullptr, nullptr
+     };
+ 
+     c->funcs->radial_gradient (c->data, &cl,
+@@ -1160,7 +1164,7 @@ struct PaintRadialGradient
+ template <template<typename> class Var>
+ struct PaintSweepGradient
+ {
+-  void dependv1 (hb_colrv1_depend_context_t* c) const {}
++  void dependv1 (hb_colrv1_depend_context_t* c HB_UNUSED) const {}
+ 
+   void closurev1 (hb_colrv1_closure_context_t* c) const
+   {
+@@ -1202,7 +1206,9 @@ struct PaintSweepGradient
+     hb_color_line_t cl = {
+       (void *) &(this+colorLine),
+       (this+colorLine).static_get_color_stops, c,
+-      (this+colorLine).static_get_extend, nullptr
++      (this+colorLine).static_get_extend, nullptr,
++      nullptr, nullptr, nullptr, nullptr, /* reserved */
++      nullptr, nullptr, nullptr, nullptr
+     };
+ 
+     c->funcs->sweep_gradient (c->data, &cl,
+@@ -3382,7 +3388,7 @@ void PaintColrGlyph::paint_glyph (hb_paint_context_t *c) const
+   const COLR *colr_table = c->get_colr_table ();
+   const Paint *paint = colr_table->get_base_glyph_paint (gid);
+ 
+-  hb_glyph_extents_t extents = {0};
++  hb_glyph_extents_t extents = {};
+   bool has_clip_box = colr_table->get_clip (gid, &extents, c->instancer);
+ 
+   if (has_clip_box)
+diff --git a/src/OT/Layout/GPOS/CursivePosFormat1.hh b/src/OT/Layout/GPOS/CursivePosFormat1.hh
+index c54587d..ac45ef8 100644
+--- a/src/OT/Layout/GPOS/CursivePosFormat1.hh
++++ b/src/OT/Layout/GPOS/CursivePosFormat1.hh
+@@ -253,7 +253,7 @@ struct CursivePosFormat1_2
+   bool intersects (const hb_set_t *glyphs) const
+   { return (this+coverage).intersects (glyphs); }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
+   {
+diff --git a/src/OT/Layout/GPOS/MarkBasePosFormat1.hh b/src/OT/Layout/GPOS/MarkBasePosFormat1.hh
+index e8e529f..75c5353 100644
+--- a/src/OT/Layout/GPOS/MarkBasePosFormat1.hh
++++ b/src/OT/Layout/GPOS/MarkBasePosFormat1.hh
+@@ -45,7 +45,7 @@ struct MarkBasePosFormat1_2
+            (this+baseCoverage).intersects (glyphs);
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
+   {
+diff --git a/src/OT/Layout/GPOS/MarkLigPosFormat1.hh b/src/OT/Layout/GPOS/MarkLigPosFormat1.hh
+index 7d731b7..821be87 100644
+--- a/src/OT/Layout/GPOS/MarkLigPosFormat1.hh
++++ b/src/OT/Layout/GPOS/MarkLigPosFormat1.hh
+@@ -46,7 +46,7 @@ struct MarkLigPosFormat1_2
+            (this+ligatureCoverage).intersects (glyphs);
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
+   {
+diff --git a/src/OT/Layout/GPOS/MarkMarkPosFormat1.hh b/src/OT/Layout/GPOS/MarkMarkPosFormat1.hh
+index e98b2a0..85fec69 100644
+--- a/src/OT/Layout/GPOS/MarkMarkPosFormat1.hh
++++ b/src/OT/Layout/GPOS/MarkMarkPosFormat1.hh
+@@ -47,7 +47,7 @@ struct MarkMarkPosFormat1_2
+            (this+mark2Coverage).intersects (glyphs);
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
+   {
+diff --git a/src/OT/Layout/GPOS/PairPosFormat1.hh b/src/OT/Layout/GPOS/PairPosFormat1.hh
+index 2644687..b67305b 100644
+--- a/src/OT/Layout/GPOS/PairPosFormat1.hh
++++ b/src/OT/Layout/GPOS/PairPosFormat1.hh
+@@ -83,7 +83,7 @@ struct PairPosFormat1_3
+     ;
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
+   {
+     if ((!valueFormat[0].has_device ()) && (!valueFormat[1].has_device ())) return;
+diff --git a/src/OT/Layout/GPOS/PairPosFormat2.hh b/src/OT/Layout/GPOS/PairPosFormat2.hh
+index 127b743..cd37129 100644
+--- a/src/OT/Layout/GPOS/PairPosFormat2.hh
++++ b/src/OT/Layout/GPOS/PairPosFormat2.hh
+@@ -198,7 +198,7 @@ struct PairPosFormat2_4 : ValueBase
+            (this+classDef2).intersects (glyphs);
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
+   {
+     collect_pair_variation_indices (c, this, this+coverage,
+diff --git a/src/OT/Layout/GPOS/SinglePosFormat1.hh b/src/OT/Layout/GPOS/SinglePosFormat1.hh
+index f7dda3f..c141c29 100644
+--- a/src/OT/Layout/GPOS/SinglePosFormat1.hh
++++ b/src/OT/Layout/GPOS/SinglePosFormat1.hh
+@@ -37,7 +37,7 @@ struct SinglePosFormat1_3 : ValueBase
+   bool intersects (const hb_set_t *glyphs) const
+   { return (this+coverage).intersects (glyphs); }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
+   {
+     if (!valueFormat.has_device ()) return;
+diff --git a/src/OT/Layout/GPOS/SinglePosFormat2.hh b/src/OT/Layout/GPOS/SinglePosFormat2.hh
+index c84ae5a..27db02e 100644
+--- a/src/OT/Layout/GPOS/SinglePosFormat2.hh
++++ b/src/OT/Layout/GPOS/SinglePosFormat2.hh
+@@ -51,7 +51,7 @@ struct SinglePosFormat2_4 : ValueBase
+   bool intersects (const hb_set_t *glyphs) const
+   { return (this+coverage).intersects (glyphs); }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+   void collect_variation_indices (hb_collect_variation_indices_context_t *c) const
+   {
+     if (!valueFormat.has_device ()) return;
+diff --git a/src/OT/Layout/GSUB/AlternateSubstFormat1.hh b/src/OT/Layout/GSUB/AlternateSubstFormat1.hh
+index f220797..84936d7 100644
+--- a/src/OT/Layout/GSUB/AlternateSubstFormat1.hh
++++ b/src/OT/Layout/GSUB/AlternateSubstFormat1.hh
+@@ -91,7 +91,7 @@ struct AlternateSubstFormat1_2
+     ;
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+diff --git a/src/OT/Layout/GSUB/LigatureSubstFormat1.hh b/src/OT/Layout/GSUB/LigatureSubstFormat1.hh
+index f48e258..023801b 100644
+--- a/src/OT/Layout/GSUB/LigatureSubstFormat1.hh
++++ b/src/OT/Layout/GSUB/LigatureSubstFormat1.hh
+@@ -100,7 +100,7 @@ struct LigatureSubstFormat1_2
+ 
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+diff --git a/src/OT/Layout/GSUB/MultipleSubstFormat1.hh b/src/OT/Layout/GSUB/MultipleSubstFormat1.hh
+index 92b4953..f9cca67 100644
+--- a/src/OT/Layout/GSUB/MultipleSubstFormat1.hh
++++ b/src/OT/Layout/GSUB/MultipleSubstFormat1.hh
+@@ -91,7 +91,7 @@ struct MultipleSubstFormat1_2
+     ;
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+diff --git a/src/OT/Layout/GSUB/ReverseChainSingleSubstFormat1.hh b/src/OT/Layout/GSUB/ReverseChainSingleSubstFormat1.hh
+index 9bde8d5..e0b58e7 100644
+--- a/src/OT/Layout/GSUB/ReverseChainSingleSubstFormat1.hh
++++ b/src/OT/Layout/GSUB/ReverseChainSingleSubstFormat1.hh
+@@ -191,7 +191,7 @@ struct ReverseChainSingleSubstFormat1_2
+     ;
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+diff --git a/src/OT/Layout/GSUB/SingleSubstFormat1.hh b/src/OT/Layout/GSUB/SingleSubstFormat1.hh
+index c5d9075..9e22088 100644
+--- a/src/OT/Layout/GSUB/SingleSubstFormat1.hh
++++ b/src/OT/Layout/GSUB/SingleSubstFormat1.hh
+@@ -139,7 +139,7 @@ struct SingleSubstFormat1_3
+     single_subst_closure (c, this+coverage, deltaGlyphID, get_mask ());
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+@@ -153,7 +153,7 @@ struct SingleSubstFormat1_3
+ 
+   unsigned
+   get_glyph_alternates (hb_codepoint_t  glyph_id,
+-                        unsigned        start_offset,
++                        unsigned        start_offset HB_UNUSED,
+                         unsigned       *alternate_count  /* IN/OUT.  May be NULL. */,
+                         hb_codepoint_t *alternate_glyphs /* OUT.     May be NULL. */) const
+   {
+diff --git a/src/OT/Layout/GSUB/SingleSubstFormat2.hh b/src/OT/Layout/GSUB/SingleSubstFormat2.hh
+index 2c1d621..c488a8b 100644
+--- a/src/OT/Layout/GSUB/SingleSubstFormat2.hh
++++ b/src/OT/Layout/GSUB/SingleSubstFormat2.hh
+@@ -86,7 +86,7 @@ struct SingleSubstFormat2_4
+     ;
+   }
+ 
+-  void closure_lookups (hb_closure_lookups_context_t *c) const {}
++  void closure_lookups (hb_closure_lookups_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+@@ -104,7 +104,7 @@ struct SingleSubstFormat2_4
+ 
+   unsigned
+   get_glyph_alternates (hb_codepoint_t  glyph_id,
+-                        unsigned        start_offset,
++                        unsigned        start_offset HB_UNUSED,
+                         unsigned       *alternate_count  /* IN/OUT.  May be NULL. */,
+                         hb_codepoint_t *alternate_glyphs /* OUT.     May be NULL. */) const
+   {
+diff --git a/src/OT/Var/VARC/VARC.cc b/src/OT/Var/VARC/VARC.cc
+index 53f1052..0dbd9a3 100644
+--- a/src/OT/Var/VARC/VARC.cc
++++ b/src/OT/Var/VARC/VARC.cc
+@@ -253,7 +253,7 @@ struct hb_transforming_pen_context_t
+ static void
+ hb_transforming_pen_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 			     void *data,
+-			     hb_draw_state_t *st,
++			     hb_draw_state_t *st HB_UNUSED,
+ 			     float to_x, float to_y,
+ 			     void *user_data HB_UNUSED)
+ {
+@@ -267,7 +267,7 @@ hb_transforming_pen_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_transforming_pen_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 			     void *data,
+-			     hb_draw_state_t *st,
++			     hb_draw_state_t *st HB_UNUSED,
+ 			     float to_x, float to_y,
+ 			     void *user_data HB_UNUSED)
+ {
+@@ -281,7 +281,7 @@ hb_transforming_pen_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_transforming_pen_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 				  void *data,
+-				  hb_draw_state_t *st,
++				  hb_draw_state_t *st HB_UNUSED,
+ 				  float control_x, float control_y,
+ 				  float to_x, float to_y,
+ 				  void *user_data HB_UNUSED)
+@@ -297,7 +297,7 @@ hb_transforming_pen_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_transforming_pen_cubic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 			      void *data,
+-			      hb_draw_state_t *st,
++			      hb_draw_state_t *st HB_UNUSED,
+ 			      float control1_x, float control1_y,
+ 			      float control2_x, float control2_y,
+ 			      float to_x, float to_y,
+@@ -315,7 +315,7 @@ hb_transforming_pen_cubic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_transforming_pen_close_path (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 				void *data,
+-				hb_draw_state_t *st,
++				hb_draw_state_t *st HB_UNUSED,
+ 				void *user_data HB_UNUSED)
+ {
+   hb_transforming_pen_context_t *c = (hb_transforming_pen_context_t *) data;
+diff --git a/src/hb-aat-layout-common.hh b/src/hb-aat-layout-common.hh
+index 8974515..787405f 100644
+--- a/src/hb-aat-layout-common.hh
++++ b/src/hb-aat-layout-common.hh
+@@ -1193,14 +1193,14 @@ struct ClassTable
+   }
+ 
+   template <typename set_t>
+-  void collect_glyphs (set_t &glyphs, unsigned num_glyphs) const
++  void collect_glyphs (set_t &glyphs, unsigned num_glyphs HB_UNUSED) const
+   {
+     for (unsigned i = 0; i < classArray.len; i++)
+       if (classArray.arrayZ[i] != CLASS_OUT_OF_BOUNDS)
+ 	glyphs.add (firstGlyph + i);
+   }
+   template <typename set_t, typename filter_t>
+-  void collect_glyphs_filtered (set_t &glyphs, unsigned num_glyphs, const filter_t &filter) const
++  void collect_glyphs_filtered (set_t &glyphs, unsigned num_glyphs HB_UNUSED, const filter_t &filter) const
+   {
+     for (unsigned i = 0; i < classArray.len; i++)
+       if (filter (classArray.arrayZ[i]))
+diff --git a/src/hb-aat-layout-just-table.hh b/src/hb-aat-layout-just-table.hh
+index 9531b5e..4c40f73 100644
+--- a/src/hb-aat-layout-just-table.hh
++++ b/src/hb-aat-layout-just-table.hh
+@@ -330,7 +330,7 @@ struct JustificationCategory
+ 				 * glyph if nonzero. */
+   };
+ 
+-  bool sanitize (hb_sanitize_context_t *c, const void *base) const
++  bool sanitize (hb_sanitize_context_t *c, const void *base HB_UNUSED) const
+   {
+     TRACE_SANITIZE (this);
+     return_trace (likely (c->check_struct (this) &&
+diff --git a/src/hb-aat-layout-kerx-table.hh b/src/hb-aat-layout-kerx-table.hh
+index d8e8523..ed403d0 100644
+--- a/src/hb-aat-layout-kerx-table.hh
++++ b/src/hb-aat-layout-kerx-table.hh
+@@ -283,7 +283,7 @@ struct KerxSubTableFormat1
+ 
+     HB_ALWAYS_INLINE
+     void transition (hb_buffer_t *buffer,
+-		     StateTableDriver<Types, EntryData, Flags> *driver,
++		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
+ 		     const Entry<EntryData> &entry)
+     {
+       unsigned int flags = entry.flags;
+@@ -625,7 +625,7 @@ struct KerxSubTableFormat4
+ 
+     HB_ALWAYS_INLINE
+     void transition (hb_buffer_t *buffer,
+-		     StateTableDriver<Types, EntryData, Flags> *driver,
++		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
+ 		     const Entry<EntryData> &entry)
+     {
+       if (mark_set && entry.data.ankrActionIndex != 0xFFFF && buffer->idx < buffer->len)
+diff --git a/src/hb-aat-layout-morx-table.hh b/src/hb-aat-layout-morx-table.hh
+index 40c9d71..942e418 100644
+--- a/src/hb-aat-layout-morx-table.hh
++++ b/src/hb-aat-layout-morx-table.hh
+@@ -86,7 +86,7 @@ struct RearrangementSubtable
+ 
+     HB_ALWAYS_INLINE
+     void transition (hb_buffer_t *buffer,
+-		     StateTableDriver<Types, EntryData, Flags> *driver,
++		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
+ 		     const Entry<EntryData> &entry)
+     {
+       unsigned int flags = entry.flags;
+@@ -507,7 +507,7 @@ struct LigatureSubtable
+ 
+     HB_ALWAYS_INLINE
+     void transition (hb_buffer_t *buffer,
+-		     StateTableDriver<Types, EntryData, Flags> *driver,
++		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
+ 		     const Entry<EntryData> &entry)
+     {
+       DEBUG_MSG (APPLY, nullptr, "Ligature transition at %u", buffer->idx);
+@@ -810,7 +810,7 @@ struct InsertionSubtable
+ 
+     HB_ALWAYS_INLINE
+     void transition (hb_buffer_t *buffer,
+-		     StateTableDriver<Types, EntryData, Flags> *driver,
++		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
+ 		     const Entry<EntryData> &entry)
+     {
+       if (entry.data.markedInsertIndex != 0xFFFF ||
+@@ -1031,7 +1031,7 @@ struct hb_accelerate_subtables_context_t :
+   }
+   static return_t default_return_value () { return hb_empty_t (); }
+ 
+-  bool stop_sublookup_iteration (return_t r) const { return false; }
++  bool stop_sublookup_iteration (return_t r HB_UNUSED) const { return false; }
+ 
+   hb_accelerate_subtables_context_t (hb_applicable_t *array_, unsigned num_glyphs_) :
+ 				     hb_dispatch_context_t<hb_accelerate_subtables_context_t> (),
+diff --git a/src/hb-aat-layout.cc b/src/hb-aat-layout.cc
+index 1d65682..8b18226 100644
+--- a/src/hb-aat-layout.cc
++++ b/src/hb-aat-layout.cc
+@@ -232,8 +232,8 @@ AAT::morx::is_blocklisted (hb_blob_t *blob,
+ }
+ 
+ bool
+-AAT::mort::is_blocklisted (hb_blob_t *blob,
+-                           hb_face_t *face) const
++AAT::mort::is_blocklisted (hb_blob_t *blob HB_UNUSED,
++                           hb_face_t *face HB_UNUSED) const
+ {
+ #ifdef HB_NO_AAT_LAYOUT_BLOCKLIST
+   return false;
+diff --git a/src/hb-bit-set.hh b/src/hb-bit-set.hh
+index 82e89ab..b769e19 100644
+--- a/src/hb-bit-set.hh
++++ b/src/hb-bit-set.hh
+@@ -1218,7 +1218,7 @@ struct hb_bit_set_t
+ 	return &pages.arrayZ[cached_page.index];
+     }
+ 
+-    page_map_t key = {major};
++    page_map_t key = {major, 0};
+     if (!page_map.bfind (key, &i))
+       return nullptr;
+ 
 diff --git a/src/hb-blob.cc b/src/hb-blob.cc
 index f5d4efd..d9528c4 100644
 --- a/src/hb-blob.cc
@@ -20,10 +523,481 @@ index f5d4efd..d9528c4 100644
  
    hb_memcpy (new_data, this->data, this->length);
    this->destroy_user_data ();
+diff --git a/src/hb-buffer.cc b/src/hb-buffer.cc
+index ce4440b..3ab34cd 100644
+--- a/src/hb-buffer.cc
++++ b/src/hb-buffer.cc
+@@ -779,9 +779,37 @@ DEFINE_NULL_INSTANCE (hb_buffer_t) =
+ 
+   false, /* successful */
+   false, /* have_output */
+-  true  /* have_positions */
++  true, /* have_positions */
+ 
+-  /* Zero is good enough for everything else. */
++  0, /* idx */
++  0, /* len */
++  0, /* out_len */
++
++  0, /* allocated */
++  nullptr, /* info */
++  nullptr, /* out_info */
++  nullptr, /* pos */
++
++  {}, /* context */
++  {}, /* context_len */
++
++  {}, /* digest */
++
++  0, /* allocated_var_bits */
++  0, /* serial */
++  0, /* random_state */
++  HB_BUFFER_SCRATCH_FLAG_DEFAULT, /* scratch_flags */
++  0, /* max_len */
++  0, /* max_ops */
++
++#ifndef HB_NO_BUFFER_MESSAGE
++  nullptr, /* message_func */
++  nullptr, /* message_data */
++  nullptr, /* message_destroy */
++  nullptr, /* changed_func */
++  nullptr, /* changed_data */
++  0, /* message_depth */
++#endif
+ };
+ 
+ 
+diff --git a/src/hb-cff-interp-cs-common.hh b/src/hb-cff-interp-cs-common.hh
+index 625519f..982b2cb 100644
+--- a/src/hb-cff-interp-cs-common.hh
++++ b/src/hb-cff-interp-cs-common.hh
+@@ -221,26 +221,26 @@ struct cs_interp_env_t : interp_env_t<ARG>
+ template <typename ENV, typename PARAM>
+ struct path_procs_null_t
+ {
+-  static void rmoveto (ENV &env, PARAM& param) {}
+-  static void hmoveto (ENV &env, PARAM& param) {}
+-  static void vmoveto (ENV &env, PARAM& param) {}
+-  static void rlineto (ENV &env, PARAM& param) {}
+-  static void hlineto (ENV &env, PARAM& param) {}
+-  static void vlineto (ENV &env, PARAM& param) {}
+-  static void rrcurveto (ENV &env, PARAM& param) {}
+-  static void rcurveline (ENV &env, PARAM& param) {}
+-  static void rlinecurve (ENV &env, PARAM& param) {}
+-  static void vvcurveto (ENV &env, PARAM& param) {}
+-  static void hhcurveto (ENV &env, PARAM& param) {}
+-  static void vhcurveto (ENV &env, PARAM& param) {}
+-  static void hvcurveto (ENV &env, PARAM& param) {}
+-  static void moveto (ENV &env, PARAM& param, const point_t &pt) {}
+-  static void line (ENV &env, PARAM& param, const point_t &pt1) {}
+-  static void curve (ENV &env, PARAM& param, const point_t &pt1, const point_t &pt2, const point_t &pt3) {}
+-  static void hflex (ENV &env, PARAM& param) {}
+-  static void flex (ENV &env, PARAM& param) {}
+-  static void hflex1 (ENV &env, PARAM& param) {}
+-  static void flex1 (ENV &env, PARAM& param) {}
++  static void rmoveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void hmoveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void vmoveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void rlineto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void hlineto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void vlineto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void rrcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void rcurveline (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void rlinecurve (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void vvcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void hhcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void vhcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void hvcurveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void moveto (ENV &env HB_UNUSED, PARAM& param HB_UNUSED, const point_t &pt HB_UNUSED) {}
++  static void line (ENV &env HB_UNUSED, PARAM& param HB_UNUSED, const point_t &pt1 HB_UNUSED) {}
++  static void curve (ENV &env HB_UNUSED, PARAM& param HB_UNUSED, const point_t &pt1 HB_UNUSED, const point_t &pt2 HB_UNUSED, const point_t &pt3 HB_UNUSED) {}
++  static void hflex (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void flex (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void hflex1 (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
++  static void flex1 (ENV &env HB_UNUSED, PARAM& param HB_UNUSED) {}
+ };
+ 
+ template <typename ARG, typename OPSET, typename ENV, typename PARAM, typename PATH=path_procs_null_t<ENV, PARAM>>
+@@ -395,7 +395,7 @@ struct cs_opset_t : opset_t<ARG>
+     OPSET::flush_args_and_op (op, env, param);
+   }
+ 
+-  static void check_width (op_code_t op, ENV &env, PARAM& param)
++  static void check_width (op_code_t op HB_UNUSED, ENV &env HB_UNUSED, PARAM& param HB_UNUSED)
+   {}
+ 
+   static void process_post_move (op_code_t op, ENV &env, PARAM& param)
+@@ -419,12 +419,12 @@ struct cs_opset_t : opset_t<ARG>
+     OPSET::flush_op (op, env, param);
+   }
+ 
+-  static void flush_args (ENV &env, PARAM& param)
++  static void flush_args (ENV &env, PARAM& param HB_UNUSED)
+   {
+     env.pop_n_args (env.argStack.get_count ());
+   }
+ 
+-  static void flush_op (op_code_t op, ENV &env, PARAM& param)
++  static void flush_op (op_code_t op HB_UNUSED, ENV &env HB_UNUSED, PARAM& param HB_UNUSED)
+   {
+   }
+ 
+@@ -752,13 +752,13 @@ struct path_procs_t
+   }
+ 
+   /* default actions to be overridden */
+-  static void moveto (ENV &env, PARAM& param, const point_t &pt)
++  static void moveto (ENV &env, PARAM& param HB_UNUSED, const point_t &pt)
+   { env.moveto (pt); }
+ 
+   static void line (ENV &env, PARAM& param, const point_t &pt1)
+   { PATH::moveto (env, param, pt1); }
+ 
+-  static void curve (ENV &env, PARAM& param, const point_t &pt1, const point_t &pt2, const point_t &pt3)
++  static void curve (ENV &env, PARAM& param, const point_t &pt1 HB_UNUSED, const point_t &pt2 HB_UNUSED, const point_t &pt3)
+   { PATH::moveto (env, param, pt3); }
+ 
+   static void hflex (ENV &env, PARAM& param)
+diff --git a/src/hb-cff1-interp-cs.hh b/src/hb-cff1-interp-cs.hh
+index d67b50b..ffd84b8 100644
+--- a/src/hb-cff1-interp-cs.hh
++++ b/src/hb-cff1-interp-cs.hh
+@@ -39,7 +39,7 @@ struct cff1_cs_interp_env_t : cs_interp_env_t<number_t, CFF1Subrs>
+ {
+   template <typename ACC>
+   cff1_cs_interp_env_t (const hb_ubytes_t &str, ACC &acc, unsigned int fd,
+-			const int *coords_=nullptr, unsigned int num_coords_=0)
++			const int *coords_ HB_UNUSED=nullptr, unsigned int num_coords_ HB_UNUSED=0)
+     : SUPER (str, acc.globalSubrs, acc.privateDicts[fd].localSubrs)
+   {
+     processed_width = false;
+@@ -108,7 +108,7 @@ struct cff1_cs_opset_t : cs_opset_t<number_t, OPSET, cff1_cs_interp_env_t, PARAM
+     }
+   }
+ 
+-  static void check_width (op_code_t op, cff1_cs_interp_env_t &env, PARAM& param)
++  static void check_width (op_code_t op, cff1_cs_interp_env_t &env, PARAM& param HB_UNUSED)
+   {
+     if (!env.processed_width)
+     {
+@@ -138,7 +138,7 @@ struct cff1_cs_opset_t : cs_opset_t<number_t, OPSET, cff1_cs_interp_env_t, PARAM
+     }
+   }
+ 
+-  static void process_seac (cff1_cs_interp_env_t &env, PARAM& param)
++  static void process_seac (cff1_cs_interp_env_t &env HB_UNUSED, PARAM& param HB_UNUSED)
+   {
+   }
+ 
+diff --git a/src/hb-cff2-interp-cs.hh b/src/hb-cff2-interp-cs.hh
+index 270bb0e..ae6ea98 100644
+--- a/src/hb-cff2-interp-cs.hh
++++ b/src/hb-cff2-interp-cs.hh
+@@ -314,12 +314,12 @@ struct cff2_cs_opset_t : cs_opset_t<ELEM, OPSET, cff2_cs_interp_env_t<ELEM>, PAR
+   static void process_arg_blend (cff2_cs_interp_env_t<ELEM> &env,
+ 				 ELEM &arg,
+ 				 const hb_array_t<const ELEM> blends,
+-				 unsigned n, unsigned i)
++				 unsigned n HB_UNUSED, unsigned i HB_UNUSED)
+   {
+     arg.set_real (arg.to_real () + env.blend_deltas (blends));
+   }
+ 
+-  static void process_blend (cff2_cs_interp_env_t<ELEM> &env, PARAM& param)
++  static void process_blend (cff2_cs_interp_env_t<ELEM> &env, PARAM& param HB_UNUSED)
+   {
+     unsigned int n, k;
+ 
+@@ -352,7 +352,7 @@ struct cff2_cs_opset_t : cs_opset_t<ELEM, OPSET, cff2_cs_interp_env_t<ELEM>, PAR
+     env.argStack.pop (k * n);
+   }
+ 
+-  static void process_vsindex (cff2_cs_interp_env_t<ELEM> &env, PARAM& param)
++  static void process_vsindex (cff2_cs_interp_env_t<ELEM> &env, PARAM& param HB_UNUSED)
+   {
+     env.process_vsindex ();
+     env.clear_args ();
+diff --git a/src/hb-debug.hh b/src/hb-debug.hh
+index 33307a5..b89b5d7 100644
+--- a/src/hb-debug.hh
++++ b/src/hb-debug.hh
+@@ -282,11 +282,11 @@ struct hb_auto_trace_t
+ template <typename ret_t> /* Make sure we don't use hb_auto_trace_t when not tracing. */
+ struct hb_auto_trace_t<0, ret_t>
+ {
+-  explicit inline hb_auto_trace_t (unsigned int *plevel_,
+-				   const char *what_,
+-				   const void *obj_,
+-				   const char *func,
+-				   const char *message,
++  explicit inline hb_auto_trace_t (unsigned int *plevel_ HB_UNUSED,
++				   const char *what_ HB_UNUSED,
++				   const void *obj_ HB_UNUSED,
++				   const char *func HB_UNUSED,
++				   const char *message HB_UNUSED,
+ 				   ...) HB_PRINTF_FUNC(6, 7) {}
+ 
+   template <typename T>
+diff --git a/src/hb-draw.cc b/src/hb-draw.cc
+index 2a1239f..adcdcac 100644
+--- a/src/hb-draw.cc
++++ b/src/hb-draw.cc
+@@ -225,7 +225,9 @@ DEFINE_NULL_INSTANCE (hb_draw_funcs_t) =
+ #define HB_DRAW_FUNC_IMPLEMENT(name) hb_draw_##name##_nil,
+     HB_DRAW_FUNCS_IMPLEMENT_CALLBACKS
+ #undef HB_DRAW_FUNC_IMPLEMENT
+-  }
++  },
++  nullptr, /* user_data */
++  nullptr  /* destroy */
+ };
+ 
+ /**
+@@ -809,7 +811,7 @@ hb_draw_circle (hb_draw_funcs_t *dfuncs, void *draw_data,
+ static void
+ hb_draw_extents_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 			 void *data,
+-			 hb_draw_state_t *st,
++			 hb_draw_state_t *st HB_UNUSED,
+ 			 float to_x, float to_y,
+ 			 void *user_data HB_UNUSED)
+ {
+@@ -821,7 +823,7 @@ hb_draw_extents_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_draw_extents_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 			 void *data,
+-			 hb_draw_state_t *st,
++			 hb_draw_state_t *st HB_UNUSED,
+ 			 float to_x, float to_y,
+ 			 void *user_data HB_UNUSED)
+ {
+@@ -833,7 +835,7 @@ hb_draw_extents_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_draw_extents_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 			      void *data,
+-			      hb_draw_state_t *st,
++			      hb_draw_state_t *st HB_UNUSED,
+ 			      float control_x, float control_y,
+ 			      float to_x, float to_y,
+ 			      void *user_data HB_UNUSED)
+@@ -847,7 +849,7 @@ hb_draw_extents_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_draw_extents_cubic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 			  void *data,
+-			  hb_draw_state_t *st,
++			  hb_draw_state_t *st HB_UNUSED,
+ 			  float control1_x, float control1_y,
+ 			  float control2_x, float control2_y,
+ 			  float to_x, float to_y,
+diff --git a/src/hb-face.cc b/src/hb-face.cc
+index 3187a88..5eaa6cf 100644
+--- a/src/hb-face.cc
++++ b/src/hb-face.cc
+@@ -103,7 +103,20 @@ DEFINE_NULL_INSTANCE (hb_face_t) =
+   1000, /* upem */
+   0,    /* num_glyphs */
+ 
+-  /* Zero for the rest is fine. */
++  nullptr, /* reference_table_func */
++  nullptr, /* user_data */
++  nullptr, /* destroy */
++
++  nullptr, /* get_table_tags_func */
++  nullptr, /* get_table_tags_user_data */
++  nullptr, /* get_table_tags_destroy */
++
++  {}, /* data */
++  {}, /* table */
++#ifndef HB_NO_SHAPER
++  {}, /* shape_plans */
++  {}, /* last_shape_plan */
++#endif
+ };
+ 
+ 
+diff --git a/src/hb-font.cc b/src/hb-font.cc
+index dbfbc94..5ea5e80 100644
+--- a/src/hb-font.cc
++++ b/src/hb-font.cc
+@@ -365,8 +365,8 @@ static hb_bool_t
+ hb_font_get_glyph_v_origin_nil (hb_font_t      *font HB_UNUSED,
+ 				void           *font_data HB_UNUSED,
+ 				hb_codepoint_t  glyph HB_UNUSED,
+-				hb_position_t  *x,
+-				hb_position_t  *y,
++				hb_position_t  *x HB_UNUSED,
++				hb_position_t  *y HB_UNUSED,
+ 				void           *user_data HB_UNUSED)
+ {
+   return false;
+@@ -621,9 +621,9 @@ hb_font_get_glyph_from_name_default (hb_font_t      *font,
+ static hb_bool_t
+ hb_font_draw_glyph_or_fail_nil (hb_font_t       *font HB_UNUSED,
+ 				void            *font_data HB_UNUSED,
+-				hb_codepoint_t   glyph,
+-				hb_draw_funcs_t *draw_funcs,
+-				void            *draw_data,
++				hb_codepoint_t   glyph HB_UNUSED,
++				hb_draw_funcs_t *draw_funcs HB_UNUSED,
++				void            *draw_data HB_UNUSED,
+ 				void            *user_data HB_UNUSED)
+ {
+   return false;
+@@ -763,7 +763,9 @@ static const hb_draw_funcs_t _hb_draw_funcs_default = {
+ #define HB_DRAW_FUNC_IMPLEMENT(name) hb_draw_##name##_default,
+     HB_DRAW_FUNCS_IMPLEMENT_CALLBACKS
+ #undef HB_DRAW_FUNC_IMPLEMENT
+-  }
++  },
++  nullptr, /* user_data */
++  nullptr  /* destroy */
+ };
+ 
+ static hb_bool_t
+@@ -789,13 +791,13 @@ hb_font_draw_glyph_or_fail_default (hb_font_t       *font,
+ 
+ static hb_bool_t
+ hb_font_paint_glyph_or_fail_default (hb_font_t *font,
+-				     void *font_data,
++				     void *font_data HB_UNUSED,
+ 				     hb_codepoint_t glyph,
+ 				     hb_paint_funcs_t *paint_funcs,
+ 				     void *paint_data,
+ 				     unsigned int palette,
+ 				     hb_color_t foreground,
+-				     void *user_data)
++				     void *user_data HB_UNUSED)
+ {
+   paint_funcs->push_transform (paint_data,
+     font->parent->x_scale ? (float) font->x_scale / (float) font->parent->x_scale : 0, 0,
+@@ -2094,8 +2096,10 @@ DEFINE_NULL_INSTANCE (hb_font_t) =
+   nullptr, /* design_coords */
+ 
+   const_cast<hb_font_funcs_t *> (&_hb_Null_hb_font_funcs_t),
++  nullptr, /* user_data */
++  nullptr, /* destroy */
+ 
+-  /* Zero for the rest is fine. */
++  {}, /* data */
+ };
+ 
+ 
+diff --git a/src/hb-ft-colr.hh b/src/hb-ft-colr.hh
+index b734cc7..80d45e7 100644
+--- a/src/hb-ft-colr.hh
++++ b/src/hb-ft-colr.hh
+@@ -207,7 +207,7 @@ _hb_ft_get_solid_color (hb_ft_paint_context_t *c,
+ }
+ 
+ static unsigned
+-_hb_ft_color_line_get_color_stops (hb_color_line_t *color_line,
++_hb_ft_color_line_get_color_stops (hb_color_line_t *color_line HB_UNUSED,
+ 				   void *color_line_data,
+ 				   unsigned int start,
+ 				   unsigned int *count,
+@@ -274,9 +274,9 @@ _hb_ft_color_line_get_color_stops (hb_color_line_t *color_line,
+ }
+ 
+ static hb_paint_extend_t
+-_hb_ft_color_line_get_extend (hb_color_line_t *color_line,
++_hb_ft_color_line_get_extend (hb_color_line_t *color_line HB_UNUSED,
+ 			      void *color_line_data,
+-			      void *user_data)
++			      void *user_data HB_UNUSED)
+ {
+   FT_ColorLine *c = (FT_ColorLine *) color_line_data;
+   switch (c->extend)
+@@ -301,7 +301,7 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
+   {
+     case FT_COLR_PAINTFORMAT_COLR_LAYERS:
+     {
+-      FT_OpaquePaint other_paint = {0};
++      FT_OpaquePaint other_paint = {};
+       hb_decycler_node_t node (c->layers_decycler);
+       while (FT_Get_Paint_Layers (ft_face,
+ 				  &paint.u.colr_layers.layer_iterator,
+@@ -331,7 +331,9 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
+       hb_color_line_t cl = {
+ 	&paint.u.linear_gradient.colorline,
+ 	_hb_ft_color_line_get_color_stops, c,
+-	_hb_ft_color_line_get_extend, nullptr
++	_hb_ft_color_line_get_extend, nullptr,
++	nullptr, nullptr, nullptr, nullptr, /* reserved */
++	nullptr, nullptr, nullptr, nullptr
+       };
+ 
+       c->ft_font->lock.unlock ();
+@@ -350,7 +352,9 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
+       hb_color_line_t cl = {
+ 	&paint.u.linear_gradient.colorline,
+ 	_hb_ft_color_line_get_color_stops, c,
+-	_hb_ft_color_line_get_extend, nullptr
++	_hb_ft_color_line_get_extend, nullptr,
++	nullptr, nullptr, nullptr, nullptr, /* reserved */
++	nullptr, nullptr, nullptr, nullptr
+       };
+ 
+       c->ft_font->lock.unlock ();
+@@ -369,7 +373,9 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
+       hb_color_line_t cl = {
+ 	&paint.u.linear_gradient.colorline,
+ 	_hb_ft_color_line_get_color_stops, c,
+-	_hb_ft_color_line_get_extend, nullptr
++	_hb_ft_color_line_get_extend, nullptr,
++	nullptr, nullptr, nullptr, nullptr, /* reserved */
++	nullptr, nullptr, nullptr, nullptr
+       };
+ 
+       c->ft_font->lock.unlock ();
+@@ -433,7 +439,7 @@ _hb_ft_paint (hb_ft_paint_context_t *c,
+       c->ft_font->lock.lock ();
+       c->funcs->pop_transform (c->data);
+ 
+-      FT_OpaquePaint other_paint = {0};
++      FT_OpaquePaint other_paint = {};
+       if (FT_Get_Color_Glyph_Paint (ft_face, gid,
+ 				    FT_COLOR_NO_ROOT_TRANSFORM,
+ 				    &other_paint))
+@@ -540,7 +546,7 @@ hb_ft_paint_glyph_colr (hb_font_t *font,
+ 			hb_paint_funcs_t *paint_funcs, void *paint_data,
+ 			unsigned int palette_index,
+ 			hb_color_t foreground,
+-			void *user_data)
++			void *user_data HB_UNUSED)
+ {
+   const hb_ft_font_t *ft_font = (const hb_ft_font_t *) font_data;
+   FT_Face ft_face = ft_font->ft_face;
+@@ -568,7 +574,7 @@ hb_ft_paint_glyph_colr (hb_font_t *font,
+ 				 palette ? palette_data.num_palette_entries : 0);
+ 
+   /* COLRv1 */
+-  FT_OpaquePaint paint = {0};
++  FT_OpaquePaint paint = {};
+   if (FT_Get_Color_Glyph_Paint (ft_face, gid,
+ 			        FT_COLOR_NO_ROOT_TRANSFORM,
+ 			        &paint))
 diff --git a/src/hb-ft.cc b/src/hb-ft.cc
-index ffd3a4f..d258d4c 100644
+index ffd3a4f..a4d9ba4 100644
 --- a/src/hb-ft.cc
 +++ b/src/hb-ft.cc
+@@ -744,7 +744,7 @@ hb_ft_get_glyph_h_kerning (hb_font_t *font,
+ #endif
+ 
+ static bool
+-hb_ft_is_colr_glyph (hb_font_t *font,
++hb_ft_is_colr_glyph (hb_font_t *font HB_UNUSED,
+ 		     void *font_data,
+ 		     hb_codepoint_t gid)
+ {
+@@ -755,7 +755,7 @@ hb_ft_is_colr_glyph (hb_font_t *font,
+ 
+ 
+   /* COLRv1 */
+-  FT_OpaquePaint paint = {0};
++  FT_OpaquePaint paint = {};
+   if (FT_Get_Color_Glyph_Paint (ft_face, gid,
+ 			        FT_COLOR_NO_ROOT_TRANSFORM,
+ 			        &paint))
 @@ -907,7 +907,7 @@ hb_ft_get_glyph_from_name (hb_font_t *font HB_UNUSED,
      /* Make a nul-terminated version. */
      char buf[128];
@@ -33,6 +1007,67 @@ index ffd3a4f..d258d4c 100644
      buf[len] = '\0';
      *glyph = FT_Get_Name_Index (ft_face, buf);
    }
+@@ -1624,13 +1624,13 @@ hb_ft_font_create_referenced (FT_Face ft_face)
+ }
+ 
+ 
+-static void * _hb_ft_alloc (FT_Memory memory, long size)
++static void * _hb_ft_alloc (FT_Memory memory HB_UNUSED, long size)
+ { return hb_malloc (size); }
+ 
+-static void _hb_ft_free (FT_Memory memory, void *block)
++static void _hb_ft_free (FT_Memory memory HB_UNUSED, void *block)
+ { hb_free (block); }
+ 
+-static void * _hb_ft_realloc (FT_Memory memory, long cur_size, long new_size, void *block)
++static void * _hb_ft_realloc (FT_Memory memory HB_UNUSED, long cur_size HB_UNUSED, long new_size, void *block)
+ { return hb_realloc (block, new_size); }
+ 
+ static FT_MemoryRec_ m =
+diff --git a/src/hb-iter.hh b/src/hb-iter.hh
+index a4b2be1..29d8ce7 100644
+--- a/src/hb-iter.hh
++++ b/src/hb-iter.hh
+@@ -806,7 +806,7 @@ struct hb_iota_iter_t :
+   void __next__ () { inc (step, hb_prioritize); }
+   void __prev__ () { v -= step; }
+   hb_iota_iter_t __end__ () const { return *this; }
+-  bool operator != (const hb_iota_iter_t& o) const { return true; }
++  bool operator != (const hb_iota_iter_t& o HB_UNUSED) const { return true; }
+ 
+   private:
+   T v;
+@@ -830,7 +830,7 @@ struct hb_repeat_iter_t :
+   static constexpr bool is_random_access_iterator = true;
+   static constexpr bool is_sorted_iterator = true;
+   __item_t__ __item__ () const { return v; }
+-  __item_t__ __item_at__ (unsigned j) const { return v; }
++  __item_t__ __item_at__ (unsigned j HB_UNUSED) const { return v; }
+   bool __more__ () const { return true; }
+   unsigned __len__ () const { return UINT_MAX; }
+   void __next__ () {}
+@@ -838,7 +838,7 @@ struct hb_repeat_iter_t :
+   void __prev__ () {}
+   void __rewind__ (unsigned) {}
+   hb_repeat_iter_t __end__ () const { return *this; }
+-  bool operator != (const hb_repeat_iter_t& o) const { return true; }
++  bool operator != (const hb_repeat_iter_t& o HB_UNUSED) const { return true; }
+ 
+   private:
+   T v;
+diff --git a/src/hb-ot-cff-common.hh b/src/hb-ot-cff-common.hh
+index 0d02e0c..4205406 100644
+--- a/src/hb-ot-cff-common.hh
++++ b/src/hb-ot-cff-common.hh
+@@ -191,7 +191,7 @@ struct FDArray : CFFIndex<COUNT>
+ 
+ /* FDSelect */
+ struct FDSelect0 {
+-  bool sanitize (hb_sanitize_context_t *c, unsigned int fdcount,
++  bool sanitize (hb_sanitize_context_t *c, unsigned int fdcount HB_UNUSED,
+                  unsigned int glyph_count = HB_CODEPOINT_INVALID) const
+   {
+     TRACE_SANITIZE (this);
 diff --git a/src/hb-ot-cff1-table.hh b/src/hb-ot-cff1-table.hh
 index 9d83322..c0666ea 100644
 --- a/src/hb-ot-cff1-table.hh
@@ -46,6 +1081,319 @@ index 9d83322..c0666ea 100644
        buf[len] = '\0';
        return true;
      }
+diff --git a/src/hb-ot-cmap-table.hh b/src/hb-ot-cmap-table.hh
+index e64c951..1755371 100644
+--- a/src/hb-ot-cmap-table.hh
++++ b/src/hb-ot-cmap-table.hh
+@@ -380,9 +380,9 @@ struct CmapSubtableFormat4
+     struct Counter {
+       unsigned segcount = 0;
+ 
+-      void operator() (hb_codepoint_t start,
+-                       hb_codepoint_t end,
+-                       int delta) {
++      void operator() (hb_codepoint_t start HB_UNUSED,
++                       hb_codepoint_t end HB_UNUSED,
++                       int delta HB_UNUSED) {
+         segcount++;
+       }
+     } counter;
+@@ -718,7 +718,7 @@ struct CmapSubtableFormat4
+     accel.init (this, subtable_data_size);
+     return accel.get_glyph_func (&accel, codepoint, glyph);
+   }
+-  bool get_glyph (hb_codepoint_t codepoint, hb_codepoint_t *glyph) const
++  bool get_glyph (hb_codepoint_t codepoint HB_UNUSED, hb_codepoint_t *glyph HB_UNUSED) const
+   { return false; }
+ 
+   void collect_unicodes (hb_set_t *out, unsigned int subtable_data_size) const
+diff --git a/src/hb-ot-font.cc b/src/hb-ot-font.cc
+index 77f6fa4..2965084 100644
+--- a/src/hb-ot-font.cc
++++ b/src/hb-ot-font.cc
+@@ -785,7 +785,7 @@ hb_ot_get_glyph_v_origins (hb_font_t *font,
+ 	origin = font->y_scale < 0 ? -static_cast<hb_position_t>(cv) : static_cast<hb_position_t>(cv);
+       else
+       {
+-	hb_glyph_extents_t extents = {0};
++	hb_glyph_extents_t extents = {};
+ 	if (likely (font->get_glyph_extents (*first_glyph, &extents)))
+ 	  origin = hb_clamp_to<hb_position_t> ((int64_t) extents.y_bearing +
+ 					 (((int64_t) font_advance + extents.height) >> 1));
+@@ -913,7 +913,7 @@ hb_ot_draw_glyph_or_fail (hb_font_t *font,
+ 			  void *font_data HB_UNUSED,
+ 			  hb_codepoint_t glyph,
+ 			  hb_draw_funcs_t *draw_funcs, void *draw_data,
+-			  void *user_data)
++			  void *user_data HB_UNUSED)
+ {
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   hb_draw_session_t draw_session {draw_funcs, draw_data};
+@@ -949,12 +949,12 @@ hb_ot_draw_glyph_or_fail (hb_font_t *font,
+ #ifndef HB_NO_PAINT
+ static hb_bool_t
+ hb_ot_paint_glyph_or_fail (hb_font_t *font,
+-			   void *font_data,
++			   void *font_data HB_UNUSED,
+ 			   hb_codepoint_t glyph,
+ 			   hb_paint_funcs_t *paint_funcs, void *paint_data,
+ 			   unsigned int palette,
+ 			   hb_color_t foreground,
+-			   void *user_data)
++			   void *user_data HB_UNUSED)
+ {
+ #ifndef HB_NO_COLOR
+   if (font->face->table.COLR->paint_glyph (font, glyph, paint_funcs, paint_data, palette, foreground)) return true;
+diff --git a/src/hb-ot-layout-base-table.hh b/src/hb-ot-layout-base-table.hh
+index 9fc1d6c..46627c6 100644
+--- a/src/hb-ot-layout-base-table.hh
++++ b/src/hb-ot-layout-base-table.hh
+@@ -678,7 +678,7 @@ struct Axis
+ 
+   bool get_baseline (hb_tag_t          baseline_tag,
+ 		     hb_tag_t          script_tag,
+-		     hb_tag_t          language_tag,
++		     hb_tag_t          language_tag HB_UNUSED,
+ 		     const BaseCoord **coord) const
+   {
+     const BaseScript &base_script = (this+baseScriptList).get_base_script (script_tag);
+diff --git a/src/hb-ot-layout-common.hh b/src/hb-ot-layout-common.hh
+index cddb63b..9416aba 100644
+--- a/src/hb-ot-layout-common.hh
++++ b/src/hb-ot-layout-common.hh
+@@ -1079,7 +1079,7 @@ struct LangSys
+ 
+   bool subset (hb_subset_context_t        *c,
+ 	       hb_subset_layout_context_t *l,
+-	       const Tag                  *tag = nullptr) const
++	       const Tag                  *tag HB_UNUSED = nullptr) const
+   {
+     TRACE_SUBSET (this);
+     auto *out = c->serializer->start_embed (*this);
+@@ -1219,7 +1219,7 @@ struct Script
+       + hb_enumerate (langSys)
+       | hb_filter (active_langsys, hb_first)
+       | hb_map (hb_second)
+-      | hb_filter ([=] (const Record<LangSys>& record) {return l->visitLangSys (); })
++      | hb_filter ([=] (const Record<LangSys>& record HB_UNUSED) {return l->visitLangSys (); })
+       | hb_apply (subset_record_array (l, &(out->langSys), this))
+       ;
+     }
+@@ -4568,7 +4568,7 @@ struct ConditionValue
+ 
+   private:
+   template <typename Instancer>
+-  bool evaluate (const int *coords, unsigned int coord_len,
++  bool evaluate (const int *coords HB_UNUSED, unsigned int coord_len HB_UNUSED,
+ 		 Instancer *instancer) const
+   {
+     double value = defaultValue;
+diff --git a/src/hb-ot-layout-gsubgpos.hh b/src/hb-ot-layout-gsubgpos.hh
+index 5adc1af..8b224c1 100644
+--- a/src/hb-ot-layout-gsubgpos.hh
++++ b/src/hb-ot-layout-gsubgpos.hh
+@@ -1051,7 +1051,7 @@ struct skipping_iterator_t
+     end = c->buffer->len;
+     matcher.syllable = c->buffer->cur().syllable();
+   }
+-  void reset_back (unsigned int start_index_, bool from_out_buffer = false)
++  void reset_back (unsigned int start_index_, bool from_out_buffer HB_UNUSED = false)
+   {
+     // For GSUB backward iterator
+     idx = start_index_;
+@@ -1528,7 +1528,7 @@ struct hb_accelerate_subtables_context_t :
+   template <typename T>
+   static inline auto apply_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache, hb_priority<1>) HB_RETURN (bool, obj->apply (c, external_cache) )
+   template <typename T>
+-  static inline auto apply_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache, hb_priority<0>) HB_RETURN (bool, obj->apply (c) )
++  static inline auto apply_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache HB_UNUSED, hb_priority<0>) HB_RETURN (bool, obj->apply (c) )
+   template <typename T>
+   static inline bool apply_to (const void *obj, hb_ot_apply_context_t *c, void *external_cache)
+   {
+@@ -1542,7 +1542,7 @@ struct hb_accelerate_subtables_context_t :
+   template <typename T>
+   static inline auto apply_cached_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache, hb_priority<1>) HB_RETURN (bool, obj->apply (c, external_cache) )
+   template <typename T>
+-  static inline auto apply_cached_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache, hb_priority<0>) HB_RETURN (bool, obj->apply (c) )
++  static inline auto apply_cached_ (const T *obj, hb_ot_apply_context_t *c, void *external_cache HB_UNUSED, hb_priority<0>) HB_RETURN (bool, obj->apply (c) )
+   template <typename T>
+   static inline bool apply_cached_to (const void *obj, hb_ot_apply_context_t *c, void *external_cache)
+   {
+@@ -1555,7 +1555,7 @@ struct hb_accelerate_subtables_context_t :
+ 				  hb_ot_subtable_cache_op_t op,
+ 				  hb_priority<1>) HB_RETURN (bool, T::cache_func (c, op) )
+   template <typename T=void>
+-  static inline bool cache_func_ (hb_ot_apply_context_t *c,
++  static inline bool cache_func_ (hb_ot_apply_context_t *c HB_UNUSED,
+ 				  hb_ot_subtable_cache_op_t op HB_UNUSED,
+ 				  hb_priority<0>) { return false; }
+   template <typename Type>
+@@ -1650,12 +1650,12 @@ struct hb_accelerate_subtables_context_t :
+   template <typename T>
+   auto cache_cost (const T &obj, hb_priority<1>) HB_AUTO_RETURN ( obj.cache_cost () )
+   template <typename T>
+-  auto cache_cost (const T &obj, hb_priority<0>) HB_AUTO_RETURN ( 0u )
++  auto cache_cost (const T &obj HB_UNUSED, hb_priority<0>) HB_AUTO_RETURN ( 0u )
+ 
+   template <typename T>
+   auto external_cache_create (const T &obj, hb_priority<1>) HB_AUTO_RETURN ( obj.external_cache_create () )
+   template <typename T>
+-  auto external_cache_create (const T &obj, hb_priority<0>) HB_AUTO_RETURN ( nullptr )
++  auto external_cache_create (const T &obj HB_UNUSED, hb_priority<0>) HB_AUTO_RETURN ( nullptr )
+ #endif
+ 
+   /* Dispatch interface. */
+@@ -3015,8 +3015,8 @@ struct ContextClosureLookupContext
+   ContextClosureFuncs funcs;
+   ContextFormat context_format;
+   const void *intersects_data;
+-  void *intersects_cache;
+-  void *intersected_glyphs_cache;
++  void *intersects_cache = nullptr;
++  void *intersected_glyphs_cache = nullptr;
+ };
+ 
+ typedef ContextClosureLookupContext ContextDependLookupContext;
+@@ -3031,7 +3031,7 @@ struct ContextApplyLookupContext
+ {
+   ContextApplyFuncs funcs;
+   const void *match_data;
+-  get_value_func_t get_value;
++  get_value_func_t get_value = nullptr;
+ };
+ 
+ static inline bool context_intersects (const hb_set_t *glyphs,
+@@ -3780,7 +3780,7 @@ struct ContextFormat1_4
+     ;
+   }
+ 
+-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
++  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+@@ -4021,7 +4021,7 @@ struct ContextFormat2_5
+     { _.closure_lookups (c, lookup_context); });
+   }
+ 
+-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
++  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+@@ -4298,7 +4298,7 @@ struct ContextFormat3_6
+     recurse_lookups (c, lookupCount, lookupRecord);
+   }
+ 
+-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
++  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+@@ -4455,8 +4455,8 @@ struct ChainContextClosureLookupContext
+   ContextClosureFuncs funcs;
+   ContextFormat context_format;
+   const void *intersects_data[3];
+-  void *intersects_cache[3];
+-  void *intersected_glyphs_cache;
++  void *intersects_cache[3] = {nullptr, nullptr, nullptr};
++  void *intersected_glyphs_cache = nullptr;
+ };
+ 
+ typedef ChainContextClosureLookupContext ChainContextDependLookupContext;
+@@ -4471,7 +4471,7 @@ struct ChainContextApplyLookupContext
+ {
+   ChainContextApplyFuncs funcs;
+   const void *match_data[3];
+-  get_value_func_t get_input_value;
++  get_value_func_t get_input_value = nullptr;
+ };
+ 
+ static inline bool chain_context_intersects (const hb_set_t *glyphs,
+@@ -5458,7 +5458,7 @@ struct ChainContextFormat1_4
+     ;
+   }
+ 
+-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
++  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+@@ -5723,7 +5723,7 @@ struct ChainContextFormat2_5
+     ;
+   }
+ 
+-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
++  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+@@ -6116,7 +6116,7 @@ struct ChainContextFormat3
+     recurse_lookups (c, lookup.len, lookup.arrayZ);
+   }
+ 
+-  void collect_variation_indices (hb_collect_variation_indices_context_t *c) const {}
++  void collect_variation_indices (hb_collect_variation_indices_context_t *c HB_UNUSED) const {}
+ 
+   void collect_glyphs (hb_collect_glyphs_context_t *c) const
+   {
+@@ -6409,7 +6409,7 @@ struct Extension
+   // dispatches to the sub table this points too, but for subset
+   // we need to run subset on this subtable too.
+   template <typename ...Ts>
+-  typename hb_subset_context_t::return_t dispatch (hb_subset_context_t *c, Ts&&... ds) const
++  typename hb_subset_context_t::return_t dispatch (hb_subset_context_t *c, Ts&&... ds HB_UNUSED) const
+   {
+     switch (u.format.v) {
+     case 1: hb_barrier (); return u.format1.subset (c);
+diff --git a/src/hb-ot-layout.cc b/src/hb-ot-layout.cc
+index bba8d92..d69458b 100644
+--- a/src/hb-ot-layout.cc
++++ b/src/hb-ot-layout.cc
+@@ -2699,7 +2699,7 @@ struct hb_get_glyph_alternates_dispatch_t :
+   _dispatch (const T &obj, hb_priority<1>, Ts&&... ds) HB_AUTO_RETURN
+   ( obj.get_glyph_alternates (std::forward<Ts> (ds)...) )
+   template <typename T, typename ...Ts> auto
+-  _dispatch (const T &obj, hb_priority<0>, Ts&&... ds) HB_AUTO_RETURN
++  _dispatch (const T &obj HB_UNUSED, hb_priority<0>, Ts&&... ds HB_UNUSED) HB_AUTO_RETURN
+   ( default_return_value () )
+   public:
+   template <typename T, typename ...Ts> auto
+@@ -2744,14 +2744,14 @@ struct hb_collect_glyph_alternates_dispatch_t :
+        hb_dispatch_context_t<hb_collect_glyph_alternates_dispatch_t, bool>
+ {
+   static return_t default_return_value () { return false; }
+-  bool stop_sublookup_iteration (return_t r) const { return false; }
++  bool stop_sublookup_iteration (return_t r HB_UNUSED) const { return false; }
+ 
+   private:
+   template <typename T, typename ...Ts> auto
+   _dispatch (const T &obj, hb_priority<1>, Ts&&... ds) HB_AUTO_RETURN
+   ( (obj.collect_glyph_alternates (std::forward<Ts> (ds)...), true) )
+   template <typename T, typename ...Ts> auto
+-  _dispatch (const T &obj, hb_priority<0>, Ts&&... ds) HB_AUTO_RETURN
++  _dispatch (const T &obj HB_UNUSED, hb_priority<0>, Ts&&... ds HB_UNUSED) HB_AUTO_RETURN
+   ( default_return_value () )
+   public:
+   template <typename T, typename ...Ts> auto
+@@ -2810,7 +2810,7 @@ struct hb_position_single_dispatch_t :
+   _dispatch (const T &obj, hb_priority<1>, Ts&&... ds) HB_AUTO_RETURN
+   ( obj.position_single (std::forward<Ts> (ds)...) )
+   template <typename T, typename ...Ts> auto
+-  _dispatch (const T &obj, hb_priority<0>, Ts&&... ds) HB_AUTO_RETURN
++  _dispatch (const T &obj HB_UNUSED, hb_priority<0>, Ts&&... ds HB_UNUSED) HB_AUTO_RETURN
+   ( default_return_value () )
+   public:
+   template <typename T, typename ...Ts> auto
+@@ -2840,7 +2840,7 @@ hb_ot_layout_lookup_get_optical_bound (hb_font_t      *font,
+ {
+   const OT::PosLookup &lookup = font->face->table.GPOS->table->get_lookup (lookup_index);
+   hb_blob_t *blob = font->face->table.GPOS->get_blob ();
+-  hb_glyph_position_t pos = {0};
++  hb_glyph_position_t pos = {};
+   hb_position_single_dispatch_t c;
+   lookup.dispatch (&c, font, blob, direction, glyph, pos);
+   hb_position_t ret = 0;
 diff --git a/src/hb-ot-post-table.hh b/src/hb-ot-post-table.hh
 index b476a55..6d41b61 100644
 --- a/src/hb-ot-post-table.hh
@@ -59,6 +1407,447 @@ index b476a55..6d41b61 100644
        buf[len] = '\0';
        return true;
      }
+diff --git a/src/hb-ot-shape.cc b/src/hb-ot-shape.cc
+index b54de8c..9daa7b5 100644
+--- a/src/hb-ot-shape.cc
++++ b/src/hb-ot-shape.cc
+@@ -409,13 +409,13 @@ hb_ot_shape_collect_features (hb_ot_shape_planner_t *planner,
+ struct hb_ot_face_data_t {};
+ 
+ hb_ot_face_data_t *
+-_hb_ot_shaper_face_data_create (hb_face_t *face)
++_hb_ot_shaper_face_data_create (hb_face_t *face HB_UNUSED)
+ {
+   return (hb_ot_face_data_t *) HB_SHAPER_DATA_SUCCEEDED;
+ }
+ 
+ void
+-_hb_ot_shaper_face_data_destroy (hb_ot_face_data_t *data)
++_hb_ot_shaper_face_data_destroy (hb_ot_face_data_t *data HB_UNUSED)
+ {
+ }
+ 
+@@ -456,7 +456,7 @@ struct hb_ot_shape_context_t
+   unsigned int        num_user_features;
+ 
+   /* Transient stuff */
+-  hb_direction_t target_direction;
++  hb_direction_t target_direction = HB_DIRECTION_INVALID;
+ };
+ 
+ 
+@@ -561,7 +561,7 @@ hb_insert_dotted_circle (hb_buffer_t *buffer, hb_font_t *font)
+   if (!font->has_glyph (0x25CCu))
+     return;
+ 
+-  hb_glyph_info_t dottedcircle = {0};
++  hb_glyph_info_t dottedcircle = {};
+   dottedcircle.codepoint = 0x25CCu;
+   _hb_glyph_info_set_unicode_props (&dottedcircle, buffer);
+ 
+diff --git a/src/hb-ot-shaper-arabic.cc b/src/hb-ot-shaper-arabic.cc
+index 8115dc1..68dfcb5 100644
+--- a/src/hb-ot-shaper-arabic.cc
++++ b/src/hb-ot-shaper-arabic.cc
+@@ -175,8 +175,8 @@ record_stch (const hb_ot_shape_plan_t *plan,
+ 	     hb_buffer_t *buffer);
+ 
+ static bool
+-deallocate_buffer_var (const hb_ot_shape_plan_t *plan,
+-		       hb_font_t *font,
++deallocate_buffer_var (const hb_ot_shape_plan_t *plan HB_UNUSED,
++		       hb_font_t *font HB_UNUSED,
+ 		       hb_buffer_t *buffer)
+ {
+   HB_BUFFER_DEALLOCATE_VAR (buffer, arabic_shaping_action);
+diff --git a/src/hb-ot-shaper-syllabic.cc b/src/hb-ot-shaper-syllabic.cc
+index e7631df..c852082 100644
+--- a/src/hb-ot-shaper-syllabic.cc
++++ b/src/hb-ot-shaper-syllabic.cc
+@@ -54,7 +54,7 @@ hb_syllabic_insert_dotted_circles (hb_font_t *font,
+   if (!font->get_nominal_glyph (0x25CCu, &dottedcircle_glyph))
+     return false;
+ 
+-  hb_glyph_info_t dottedcircle = {0};
++  hb_glyph_info_t dottedcircle = {};
+   dottedcircle.codepoint = 0x25CCu;
+   dottedcircle.ot_shaper_var_u8_category() = dottedcircle_category;
+   if (dottedcircle_position != -1)
+@@ -149,8 +149,8 @@ hb_syllabic_record_cut_slow (hb_buffer_t *buffer,
+ }
+ 
+ HB_INTERNAL bool
+-hb_syllabic_clear_var (const hb_ot_shape_plan_t *plan,
+-		       hb_font_t *font,
++hb_syllabic_clear_var (const hb_ot_shape_plan_t *plan HB_UNUSED,
++		       hb_font_t *font HB_UNUSED,
+ 		       hb_buffer_t *buffer)
+ {
+   HB_BUFFER_DEALLOCATE_VAR (buffer, syllable);
+diff --git a/src/hb-ot-shaper-use-machine.hh b/src/hb-ot-shaper-use-machine.hh
+index 681ecfa..d9d2075 100644
+--- a/src/hb-ot-shaper-use-machine.hh
++++ b/src/hb-ot-shaper-use-machine.hh
+@@ -865,7 +865,7 @@ struct machine_index_t :
+   void __prev__ () { --it; }
+   void __rewind__ (unsigned n) { it -= n; }
+ 
+-  void operator = (unsigned n)
++  void operator = (unsigned n HB_UNUSED)
+   {
+     assert (n == 0);
+     is_null = true;
+diff --git a/src/hb-ot-shaper-use.cc b/src/hb-ot-shaper-use.cc
+index 16232ba..780f77a 100644
+--- a/src/hb-ot-shaper-use.cc
++++ b/src/hb-ot-shaper-use.cc
+@@ -466,7 +466,7 @@ reorder_syllable_use (hb_buffer_t *buffer, unsigned int start, unsigned int end)
+ }
+ 
+ static bool
+-reorder_use (const hb_ot_shape_plan_t *plan,
++reorder_use (const hb_ot_shape_plan_t *plan HB_UNUSED,
+ 	     hb_font_t *font,
+ 	     hb_buffer_t *buffer)
+ {
+diff --git a/src/hb-ot-var-common.hh b/src/hb-ot-var-common.hh
+index 2d9e485..ba050d4 100644
+--- a/src/hb-ot-var-common.hh
++++ b/src/hb-ot-var-common.hh
+@@ -229,7 +229,7 @@ struct TupleVariationHeader
+ 
+   hb_array_t<const F2DOT14> get_all_tuples (unsigned axis_count) const
+   { return StructAfter<UnsizedArrayOf<F2DOT14>> (tupleIndex).as_array ((has_peak () + has_intermediate () * 2) * axis_count); }
+-  const F2DOT14* get_all_tuples_base (unsigned axis_count) const
++  const F2DOT14* get_all_tuples_base (unsigned axis_count HB_UNUSED) const
+   { return StructAfter<UnsizedArrayOf<F2DOT14>> (tupleIndex).arrayZ; }
+   const F2DOT14* get_peak_tuple (unsigned axis_count) const
+   { return get_all_tuples_base (axis_count); }
+@@ -299,7 +299,7 @@ struct tuple_delta_t
+   hb_vector_t<F2DOT14> compiled_peak_coords;
+   hb_vector_t<F2DOT14> compiled_interm_coords;
+ 
+-  tuple_delta_t (hb_alloc_pool_t *pool = nullptr) {}
++  tuple_delta_t (hb_alloc_pool_t *pool HB_UNUSED = nullptr) {}
+   tuple_delta_t (const tuple_delta_t& o) = default;
+   tuple_delta_t& operator = (const tuple_delta_t& o) = default;
+ 
+@@ -1020,7 +1020,7 @@ struct TupleVariationData
+     { return compiled_byte_size; }
+ 
+     bool create_from_tuple_var_data (tuple_iterator_t iterator,
+-                                     unsigned tuple_var_count,
++                                     unsigned tuple_var_count HB_UNUSED,
+                                      unsigned point_count,
+                                      bool is_gvar,
+                                      const hb_map_t *axes_old_index_tag_map,
+@@ -1099,7 +1099,7 @@ struct TupleVariationData
+ 
+     bool create_from_item_var_data (const VarData &var_data,
+                                     const hb_vector_t<hb_hashmap_t<hb_tag_t, Triple>>& regions,
+-                                    const hb_map_t& axes_old_index_tag_map,
++                                    const hb_map_t& axes_old_index_tag_map HB_UNUSED,
+                                     unsigned& item_count,
+                                     unsigned& num_tuple_axes,
+                                     const hb_inc_bimap_t* inner_map = nullptr)
+diff --git a/src/hb-outline.cc b/src/hb-outline.cc
+index b0b4f9d..e2e99cd 100644
+--- a/src/hb-outline.cc
++++ b/src/hb-outline.cc
+@@ -236,7 +236,7 @@ void hb_outline_t::embolden (float x_strength, float y_strength,
+ static void
+ hb_outline_recording_pen_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 				  void *data,
+-				  hb_draw_state_t *st,
++				  hb_draw_state_t *st HB_UNUSED,
+ 				  float to_x, float to_y,
+ 				  void *user_data HB_UNUSED)
+ {
+@@ -248,7 +248,7 @@ hb_outline_recording_pen_move_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_outline_recording_pen_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 				  void *data,
+-				  hb_draw_state_t *st,
++				  hb_draw_state_t *st HB_UNUSED,
+ 				  float to_x, float to_y,
+ 				  void *user_data HB_UNUSED)
+ {
+@@ -260,7 +260,7 @@ hb_outline_recording_pen_line_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_outline_recording_pen_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 				       void *data,
+-				       hb_draw_state_t *st,
++				       hb_draw_state_t *st HB_UNUSED,
+ 				       float control_x, float control_y,
+ 				       float to_x, float to_y,
+ 				       void *user_data HB_UNUSED)
+@@ -274,7 +274,7 @@ hb_outline_recording_pen_quadratic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_outline_recording_pen_cubic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 				   void *data,
+-				   hb_draw_state_t *st,
++				   hb_draw_state_t *st HB_UNUSED,
+ 				   float control1_x, float control1_y,
+ 				   float control2_x, float control2_y,
+ 				   float to_x, float to_y,
+@@ -290,7 +290,7 @@ hb_outline_recording_pen_cubic_to (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ static void
+ hb_outline_recording_pen_close_path (hb_draw_funcs_t *dfuncs HB_UNUSED,
+ 				     void *data,
+-				     hb_draw_state_t *st,
++				     hb_draw_state_t *st HB_UNUSED,
+ 				     void *user_data HB_UNUSED)
+ {
+   hb_outline_t *c = (hb_outline_t *) data;
+diff --git a/src/hb-paint-bounded.cc b/src/hb-paint-bounded.cc
+index ca1b616..e02a6bd 100644
+--- a/src/hb-paint-bounded.cc
++++ b/src/hb-paint-bounded.cc
+@@ -40,8 +40,8 @@
+ static void
+ hb_paint_bounded_push_clip_glyph (hb_paint_funcs_t *funcs HB_UNUSED,
+ 				  void *paint_data,
+-				  hb_codepoint_t glyph,
+-				  hb_font_t *font,
++				  hb_codepoint_t glyph HB_UNUSED,
++				  hb_font_t *font HB_UNUSED,
+ 				  void *user_data HB_UNUSED)
+ {
+   hb_paint_bounded_context_t *c = (hb_paint_bounded_context_t *) paint_data;
+@@ -52,8 +52,8 @@ hb_paint_bounded_push_clip_glyph (hb_paint_funcs_t *funcs HB_UNUSED,
+ static void
+ hb_paint_bounded_push_clip_rectangle (hb_paint_funcs_t *funcs HB_UNUSED,
+ 				      void *paint_data,
+-				      float xmin, float ymin, float xmax, float ymax,
+-				      void *user_data)
++				      float xmin HB_UNUSED, float ymin HB_UNUSED, float xmax HB_UNUSED, float ymax HB_UNUSED,
++				      void *user_data HB_UNUSED)
+ {
+   hb_paint_bounded_context_t *c = (hb_paint_bounded_context_t *) paint_data;
+ 
+@@ -99,7 +99,7 @@ hb_paint_bounded_paint_image (hb_paint_funcs_t *funcs HB_UNUSED,
+ 			      unsigned int height HB_UNUSED,
+ 			      hb_tag_t format HB_UNUSED,
+ 			      float slant HB_UNUSED,
+-			      hb_glyph_extents_t *glyph_extents,
++			      hb_glyph_extents_t *glyph_extents HB_UNUSED,
+ 			      void *user_data HB_UNUSED)
+ {
+   hb_paint_bounded_context_t *c = (hb_paint_bounded_context_t *) paint_data;
+diff --git a/src/hb-paint-extents.cc b/src/hb-paint-extents.cc
+index 274669b..f60f24a 100644
+--- a/src/hb-paint-extents.cc
++++ b/src/hb-paint-extents.cc
+@@ -180,7 +180,7 @@ static void
+ hb_paint_extents_push_clip_rectangle (hb_paint_funcs_t *funcs HB_UNUSED,
+ 				      void *paint_data,
+ 				      float xmin, float ymin, float xmax, float ymax,
+-				      void *user_data)
++				      void *user_data HB_UNUSED)
+ {
+   hb_paint_extents_context_t *c = (hb_paint_extents_context_t *) paint_data;
+ 
+diff --git a/src/hb-paint.cc b/src/hb-paint.cc
+index 3899274..1ecb547 100644
+--- a/src/hb-paint.cc
++++ b/src/hb-paint.cc
+@@ -44,21 +44,21 @@
+  **/
+ 
+ static void
+-hb_paint_push_transform_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                             float xx, float yx,
+-                             float xy, float yy,
+-                             float dx, float dy,
+-                             void *user_data) {}
++hb_paint_push_transform_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                             float xx HB_UNUSED, float yx HB_UNUSED,
++                             float xy HB_UNUSED, float yy HB_UNUSED,
++                             float dx HB_UNUSED, float dy HB_UNUSED,
++                             void *user_data HB_UNUSED) {}
+ 
+ static void
+-hb_paint_pop_transform_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                            void *user_data) {}
++hb_paint_pop_transform_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                            void *user_data HB_UNUSED) {}
+ 
+ static hb_bool_t
+-hb_paint_color_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                          hb_codepoint_t glyph,
+-                          hb_font_t *font,
+-                          void *user_data) { return false; }
++hb_paint_color_glyph_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                          hb_codepoint_t glyph HB_UNUSED,
++                          hb_font_t *font HB_UNUSED,
++                          void *user_data HB_UNUSED) { return false; }
+ 
+ static void
+ hb_paint_fill_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
+@@ -66,7 +66,7 @@ hb_paint_fill_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
+                          hb_font_t *font,
+                          hb_bool_t is_foreground,
+                          hb_color_t color,
+-                         void *user_data)
++                         void *user_data HB_UNUSED)
+ {
+   /* Decompose into the equivalent general sequence. */
+   funcs->push_clip_glyph (paint_data, glyph, font);
+@@ -75,90 +75,90 @@ hb_paint_fill_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
+ }
+ 
+ static void
+-hb_paint_push_clip_glyph_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                              hb_codepoint_t glyph,
+-                              hb_font_t *font,
+-                              void *user_data) {}
++hb_paint_push_clip_glyph_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                              hb_codepoint_t glyph HB_UNUSED,
++                              hb_font_t *font HB_UNUSED,
++                              void *user_data HB_UNUSED) {}
+ 
+ static void
+-hb_paint_push_clip_rectangle_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                                  float xmin, float ymin, float xmax, float ymax,
+-                                  void *user_data) {}
++hb_paint_push_clip_rectangle_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                                  float xmin HB_UNUSED, float ymin HB_UNUSED, float xmax HB_UNUSED, float ymax HB_UNUSED,
++                                  void *user_data HB_UNUSED) {}
+ 
+ static hb_draw_funcs_t *
+-hb_paint_push_clip_path_start_nil (hb_paint_funcs_t *funcs, void *paint_data,
++hb_paint_push_clip_path_start_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+                                    void **draw_data,
+-                                   void *user_data) { if (draw_data) *draw_data = nullptr; return nullptr; }
++                                   void *user_data HB_UNUSED) { if (draw_data) *draw_data = nullptr; return nullptr; }
+ 
+ static void
+-hb_paint_push_clip_path_end_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                                 void *user_data) {}
++hb_paint_push_clip_path_end_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                                 void *user_data HB_UNUSED) {}
+ 
+ static void
+-hb_paint_pop_clip_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                       void *user_data) {}
++hb_paint_pop_clip_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                       void *user_data HB_UNUSED) {}
+ 
+ static void
+-hb_paint_color_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                    hb_bool_t is_foreground,
+-                    hb_color_t color,
+-                    void *user_data) {}
++hb_paint_color_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                    hb_bool_t is_foreground HB_UNUSED,
++                    hb_color_t color HB_UNUSED,
++                    void *user_data HB_UNUSED) {}
+ 
+ static hb_bool_t
+-hb_paint_image_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                    hb_blob_t *image,
+-                    unsigned int width,
+-                    unsigned int height,
+-                    hb_tag_t format,
+-                    float slant_xy_deprecated,
+-                    hb_glyph_extents_t *extents,
+-                    void *user_data) { return false; }
++hb_paint_image_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                    hb_blob_t *image HB_UNUSED,
++                    unsigned int width HB_UNUSED,
++                    unsigned int height HB_UNUSED,
++                    hb_tag_t format HB_UNUSED,
++                    float slant_xy_deprecated HB_UNUSED,
++                    hb_glyph_extents_t *extents HB_UNUSED,
++                    void *user_data HB_UNUSED) { return false; }
+ 
+ static void
+-hb_paint_linear_gradient_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                              hb_color_line_t *color_line,
+-                              float x0, float y0,
+-                              float x1, float y1,
+-                              float x2, float y2,
+-                              void *user_data) {}
++hb_paint_linear_gradient_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                              hb_color_line_t *color_line HB_UNUSED,
++                              float x0 HB_UNUSED, float y0 HB_UNUSED,
++                              float x1 HB_UNUSED, float y1 HB_UNUSED,
++                              float x2 HB_UNUSED, float y2 HB_UNUSED,
++                              void *user_data HB_UNUSED) {}
+ 
+ static void
+-hb_paint_radial_gradient_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                              hb_color_line_t *color_line,
+-                              float x0, float y0, float r0,
+-                              float x1, float y1, float r1,
+-                              void *user_data) {}
++hb_paint_radial_gradient_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                              hb_color_line_t *color_line HB_UNUSED,
++                              float x0 HB_UNUSED, float y0 HB_UNUSED, float r0 HB_UNUSED,
++                              float x1 HB_UNUSED, float y1 HB_UNUSED, float r1 HB_UNUSED,
++                              void *user_data HB_UNUSED) {}
+ 
+ static void
+-hb_paint_sweep_gradient_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                             hb_color_line_t *color_line,
+-                             float x0, float y0,
+-                             float start_angle,
+-                             float end_angle,
+-                             void *user_data) {}
++hb_paint_sweep_gradient_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                             hb_color_line_t *color_line HB_UNUSED,
++                             float x0 HB_UNUSED, float y0 HB_UNUSED,
++                             float start_angle HB_UNUSED,
++                             float end_angle HB_UNUSED,
++                             void *user_data HB_UNUSED) {}
+ 
+ static void
+-hb_paint_push_group_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                         void *user_data) {}
++hb_paint_push_group_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                         void *user_data HB_UNUSED) {}
+ 
+ static void
+ hb_paint_push_group_for_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                             hb_paint_composite_mode_t mode,
+-                             void *user_data)
++                             hb_paint_composite_mode_t mode HB_UNUSED,
++                             void *user_data HB_UNUSED)
+ {
+   hb_paint_push_group (funcs, paint_data);
+ }
+ 
+ static void
+-hb_paint_pop_group_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                        hb_paint_composite_mode_t mode,
+-                        void *user_data) {}
++hb_paint_pop_group_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                        hb_paint_composite_mode_t mode HB_UNUSED,
++                        void *user_data HB_UNUSED) {}
+ 
+ static hb_bool_t
+-hb_paint_custom_palette_color_nil (hb_paint_funcs_t *funcs, void *paint_data,
+-                                   unsigned int color_index,
+-                                   hb_color_t *color,
+-                                   void *user_data) { return false; }
++hb_paint_custom_palette_color_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
++                                   unsigned int color_index HB_UNUSED,
++                                   hb_color_t *color HB_UNUSED,
++                                   void *user_data HB_UNUSED) { return false; }
+ 
+ static hb_bool_t
+ hb_paint_set_budget_nil (hb_paint_funcs_t *funcs HB_UNUSED, void *paint_data HB_UNUSED,
+@@ -288,7 +288,9 @@ DEFINE_NULL_INSTANCE (hb_paint_funcs_t) =
+ #define HB_PAINT_FUNC_IMPLEMENT(name) hb_paint_##name##_nil,
+     HB_PAINT_FUNCS_IMPLEMENT_CALLBACKS
+ #undef HB_PAINT_FUNC_IMPLEMENT
+-  }
++  },
++  nullptr, /* user_data */
++  nullptr  /* destroy */
+ };
+ 
+ /**
 diff --git a/src/hb-sanitize.hh b/src/hb-sanitize.hh
 index 20a0725..4536287 100644
 --- a/src/hb-sanitize.hh
@@ -174,3 +1963,18 @@ index 19a8413..7f12fe3 100644
  
    if (unlikely (!props))
      return hb_shape_plan_get_empty ();
+diff --git a/src/hb-unicode.cc b/src/hb-unicode.cc
+index a157052..2e5b204 100644
+--- a/src/hb-unicode.cc
++++ b/src/hb-unicode.cc
+@@ -212,7 +212,9 @@ DEFINE_NULL_INSTANCE (hb_unicode_funcs_t) =
+ #define HB_UNICODE_FUNC_IMPLEMENT(name) hb_unicode_##name##_nil,
+     HB_UNICODE_FUNCS_IMPLEMENT_CALLBACKS
+ #undef HB_UNICODE_FUNC_IMPLEMENT
+-  }
++  },
++  {}, /* user_data */
++  {}  /* destroy */
+ };
+ 
+ /**

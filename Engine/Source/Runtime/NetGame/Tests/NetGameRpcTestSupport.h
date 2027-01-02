@@ -81,6 +81,8 @@ struct GamesSetup {
     NetAuthProvider* auth = nullptr;
     // 두 쪽의 World에 더할 Subsystem이다.
     Span<const WorldSubsystemType> subsystems{};
+    // 있으면 RegisterTestTypes 대신 부른다.
+    Result<void> (*registerTypes)(TypeRegistry&) noexcept = nullptr;
 };
 
 // 메모리 망으로 이은 전용 서버 엔진과 클라이언트 엔진이다. 시각은 Step으로만 흐른다.
@@ -96,6 +98,11 @@ struct Games {
         server.state.host.auth = setup.auth != nullptr ? setup.auth : server.state.host.auth;
         server.game.worldSubsystems = setup.subsystems;
         client.game.worldSubsystems = setup.subsystems;
+        if (setup.registerTypes != nullptr) {
+            server.config.registerTypes = setup.registerTypes;
+            client.config.registerTypes = setup.registerTypes;
+        }
+
         client.state.host.memoryNetwork = &server.network;
         rules = &server.state;
         REQUIRE(server.Start());

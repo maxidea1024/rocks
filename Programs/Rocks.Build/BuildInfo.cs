@@ -405,7 +405,7 @@ internal static class BuildInfoGenerator
         var digests = new FileDigests();
         RememberPlanInputs(request, digests);
         phase?.Invoke("build-info.inputs");
-        // 계획은 소스를 하나씩 묻는다. 물을 것을 나란히 읽어 둔다(Docs/Design/BuildReuse 9.15절). 이 기억은 여기서 세우는 두 계획만 쓴다.
+        // 계획은 소스를 하나씩 묻는다. 물을 것을 나란히 읽어 둔다(Docs/Design/BuildReuse 9.16절). 이 기억은 여기서 세우는 두 계획만 쓴다.
         NativeBuildRequest planning = request with { Snapshot = ReadPlannedSources(request) };
         NativePlan plan = ActionGraph.Create(planning);
         phase?.Invoke("build-info.graph");

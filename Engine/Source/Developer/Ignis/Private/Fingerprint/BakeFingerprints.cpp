@@ -64,6 +64,15 @@ Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexce
     return FinishFingerprint(writer);
 }
 
+Result<uint64> InstancesFingerprint(const InstancesFingerprintInput& input) noexcept {
+    NuggetKeyWriter writer;
+    WriteFingerprintHead(writer, FingerprintKind::Instances);
+    WriteReals(writer, input.world);
+    writer.WriteDigest(input.shapeKey);
+    writer.WriteDigest(input.placedHash);
+    return FinishFingerprint(writer);
+}
+
 Result<ContentHash> BentMeshShapeKey(const ContentHash& shapeKey,
                                      const ContentHash& bend) noexcept {
     if (bend == ContentHash{}) {

@@ -16,10 +16,11 @@ public sealed class InputActions : EngineModuleRules
     // InputAction and InputContext classes, CoreTypeBindings for the Vec3d mirror, Localization for display Text and AssetRuntime
     // for the Asset base of the input asset classes and the lease readers (stage IA6a — dedicated servers read action assets too), CurveAssets
     // for the curve asset references of the response curve modifier and the haptic channels (stage IA9, Docs/Design/InputActions section 2.9).
+    // Attenuation: the distance settings of HapticAttenuation (stage IA12b, section 10.2).
     // Generated headers are <InputActions/<Header>.generated.h>, module registration is
     // rocks::generated::InputActions::RegisterModuleTypes (called by RegisterInputActionsTypes), and the identity spec is
     // InputActions.rocksids.json.
-    protected override string[] PublicDependencies => ["Core", "Input", "Curves", "ObjectRuntime", "CoreTypeBindings", "Localization", "AssetRuntime", "CurveAssets"];
+    protected override string[] PublicDependencies => ["Core", "Input", "Curves", "ObjectRuntime", "CoreTypeBindings", "Localization", "AssetRuntime", "CurveAssets", "Attenuation"];
 
     // Config: the generated module registration also registers the reflected types of Input's private dependency Config. Tags for
     // the action name rules of the action name dictionary (stage IA10, Docs/Design/InputActions section 8.1).

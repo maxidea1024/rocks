@@ -14,6 +14,10 @@ class World;
 
 namespace rocks::net {
 
+// 표에 드는 타입을 연다: 클래스이거나 입력 struct다. 오류: TypeRegistry::Acquire와
+// AcquireValueType의 것.
+Result<TypeLease> AcquireNetType(TypeRegistry& types, TypeId type) noexcept;
+
 // World 하나가 복제하는 타입의 표다(Docs/Design/GameNetworking 6.23절). 서버와 클라이언트가 같은
 // 방법으로 만들어 번호가 같다. World를 열 때 만들고 닫을 때 없앤다. 있는 동안 그 타입들의 모듈을
 // 내릴 수 없다.
@@ -24,9 +28,10 @@ public:
     NetReplicatedTypes& operator=(const NetReplicatedTypes&) = delete;
 
     // 등록된 클래스를 모은다. 자기 복제 필드나 RPC가 있는 클래스와, 둘 다 없는 component가 함께
-    // 쓰는 Component 하나다. EditorOnly 클래스는 뺀다. 한 번 부른다. 오류: 복제할 수 없는 필드나
-    // 매개변수가 있는 클래스가 하나라도 있으면 NetTypeSchema::TryMake의 오류(클래스마다 까닭을
-    // 로그에 남긴다), OutOfMemory, TypeRegistry의 오류, NetTransform이 등록되지 않았으면 NotFound.
+    // 쓰는 Component 하나, 그리고 입력 struct(NetInput)다. EditorOnly 타입은 뺀다. 한 번 부른다.
+    // 오류: 복제할 수 없는 필드나 매개변수가 있는 클래스나 담을 수 없는 값이 있는 입력이 하나라도
+    // 있으면 NetTypeSchema::TryMake와 NetInputSchema::TryMake의 오류(타입마다 까닭을 로그에
+    // 남긴다), OutOfMemory, TypeRegistry의 오류, NetTransform이 등록되지 않았으면 NotFound.
     Result<void> TryBuild(TypeRegistry& types) noexcept;
 
     NetSchemaCache& Schemas() noexcept {

@@ -86,8 +86,16 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Instance Settings", EnableIf = "castShadow",
                    DisplayName = "Contact Shadow", Help = "Cast screen-space contact shadows.")
     bool castContactShadow = true;
+    // 끄면 구운 조명에서 빠진다: 가리지도, 빛을 되튀기지도, 둘레의 볼륨 라이트맵을 잘게 나누지도
+    // 않는다. 밀도 배율에 따라 줄거나 로드할 때 버려질 수 있는 종류는 켜도 굽지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Instance Settings", EnableIf = "castShadow",
+                   Help = "Cast shadows into baked lighting. Turn it off for small foliage, such "
+                          "as grass, to bake faster. Only static foliage is baked, and only if "
+                          "the game never removes some of it.")
+    bool castStaticShadow = true;
     ROCKS_PROPERTY(Edit, Category = "Instance Settings",
-                   EnableIf = "castShadow && castDynamicShadow", DisplayName = "Shadow Two Sided",
+                   EnableIf = "castShadow && (castDynamicShadow || castStaticShadow)",
+                   DisplayName = "Shadow Two Sided",
                    Help = "Cast shadows from both faces of each triangle. Use it for leaves made "
                           "of single planes.")
     bool castShadowAsTwoSided = false;
