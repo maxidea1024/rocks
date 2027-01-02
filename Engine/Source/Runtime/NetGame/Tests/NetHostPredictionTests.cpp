@@ -41,7 +41,8 @@ public:
 
     void ProduceInput(void* input) noexcept override {
         ++produced;
-        static_cast<InputMove*>(input)->forward = static_cast<float>(produced % 20) * 0.1f - 1.0f;
+        static_cast<InputMove*>(input)->forward =
+            isIdle ? 0.0f : static_cast<float>(produced % 20) * 0.1f - 1.0f;
     }
 
     void NetStep(const NetStepContext& context) noexcept override {
@@ -94,6 +95,7 @@ public:
     uint32 firstRuns = 0;
     uint32 reruns = 0;
     uint32 restores = 0;
+    bool isIdle = false;
     NetHost* leaves = nullptr;
 };
 
@@ -183,7 +185,8 @@ Result<void> RegisterRunnerTypes(TypeRegistry& types) noexcept {
 }
 
 struct PredictionGames : public Games {
-    PredictionGames() noexcept : Games(GamesSetup{.registerTypes = &RegisterRunnerTypes}) {
+    explicit PredictionGames(config::ConfigContext* settings = nullptr) noexcept
+        : Games(GamesSetup{.client = settings, .registerTypes = &RegisterRunnerTypes}) {
         Join();
         rules = &server.state;
         runner = SpawnReplicated<Runner>(server, ControllerAt(server, 0));
@@ -273,6 +276,30 @@ TEST(NetHostPrediction_CorrectsWhatOnlyTheServerKnew) {
     CHECK((ran > 0 && ran <= 60));
     // 재실행은 새 tick을 세지 않는다.
     CHECK(games.Ours([](Runner& value) { return value.last - value.firstRuns; }) == ticks);
+}
+
+// 다시 돌릴 tick이 한도를 넘으면 서버의 값에서 이어 가고, 그 뒤로 다시 맞는다.
+TEST(NetHostPrediction_GoesOnFromTheServerPastTheLimit) {
+    SettingsTable settings;
+    settings.Set("net.predict.max_resim_ticks", "0");
+    PredictionGames games(&settings.fixture.Context());
+    // 다시 돌리지 않으면 그사이의 입력을 잃는다. 입력이 멈춰야 맞는다.
+    (void)games.Ours([](Runner& value) {
+        value.isIdle = true;
+        return 0u;
+    });
+    games.Run(2 * Second);
+    const double snaps = games.Count(StatPredictSnaps);
+    (void)games.Theirs([](Runner& value) {
+        value.push = 7;
+        return 0u;
+    });
+    REQUIRE(games.RunUntil([&]() noexcept { return games.Count(StatPredictSnaps) > snaps; }));
+    games.Run(Second);
+    CHECK(games.AgreesOn(20));
+    CHECK(games.Count(StatPredictSnaps) == snaps + 1);
+    CHECK(games.Ours([](Runner& value) { return uint32(value.at.y); }) == 7);
+    CHECK(games.Ours([](Runner& value) { return value.reruns; }) == 0);
 }
 
 // 이쪽에서만 고친 값은 서버의 값으로 돌아간다.

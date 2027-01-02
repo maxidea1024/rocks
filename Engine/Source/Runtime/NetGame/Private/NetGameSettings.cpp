@@ -368,7 +368,8 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     if (registered) {
         registered = context.Register(ClockMarginVar, ClockMaxSpeedupVar, ClockMaxSlowdownVar,
                                       ClockJumpTicksVar, ClockWindowVar, ClockIntervalVar,
-                                      InputRedundancyVar);
+                                      InputRedundancyVar, InputMaxRepeatVar, PredictMaxResimVar,
+                                      PredictBudgetVar);
     }
 
     if (!registered) {
