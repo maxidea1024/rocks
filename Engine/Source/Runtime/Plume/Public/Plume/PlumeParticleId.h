@@ -12,12 +12,13 @@ namespace rocks {
 // 사용 예:
 //   PlumeParticleId id;           // (-1, -1)
 //   id.index = 3; id.acquireTag = 12;
-ROCKS_STRUCT()
+// Sparks가 효과 채널 id 값을 읽고 쓴다(12.14.9절).
+ROCKS_STRUCT(ScriptType)
 struct PlumeParticleId {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 index = -1;
-    ROCKS_PROPERTY() int32 acquireTag = -1;
+    ROCKS_PROPERTY(ScriptWritable) int32 index = -1;
+    ROCKS_PROPERTY(ScriptWritable) int32 acquireTag = -1;
 };
 
 } // namespace rocks

@@ -260,6 +260,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeChannelListener::received",
+      "id": "310f4f51cd48476f96e9e1cc8494fbc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelScriptUpdate::count",
+      "id": "889b32ac38ac442f981b78d87235fe7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelScriptUpdate::first",
+      "id": "52bd047c98b44fe38024aaaa08116142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelScriptUpdate::last",
+      "id": "d271eb6ca1554446ad887536880c084c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeChannelScriptUpdate::reader",
+      "id": "52e299e9c3d141ff8162e9042022c76c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeStaticMeshSectionFilter::allowedMaterialSlots",
       "id": "90d6317e83164530a63688b58b34a0af",
       "aliases": [],
@@ -472,6 +507,195 @@
       "kind": "field",
       "name": "rocks::StaticMeshPort::usePhysicsBodyVelocity",
       "id": "f03efb4a911e474f82213ecf9aa66cfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetBool",
+      "id": "2220d54472c247f6be82ff3d62fd01ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetColor",
+      "id": "f5d41cdd1e33445bbf1c5368a8638443",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetFloat",
+      "id": "5c672c81052a4da5a5deb26bc70401de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetId",
+      "id": "0c74c2d74a4e49f081bd254018af26b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetInt",
+      "id": "835d03bbe0b143ad9518deadcf5e52e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetPosition",
+      "id": "a0755107f90641029bd2f1e95242d4e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetQuat",
+      "id": "877791b723b949c4ae9c2d58849d2190",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetVec2",
+      "id": "3a8d88661a2242abbf1703ddf2490143",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetVec3",
+      "id": "d0ba31903047400980755724caa51f9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::GetVec4",
+      "id": "6e57487be8554012a566bbcc86bbde16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptReader::Num",
+      "id": "49b56380512f4b329d274e32f9ffc707",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::Num",
+      "id": "db8a3331877b4cb1aa0e1860cf36674e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetBool",
+      "id": "21e336a1b2b64caabfbc5f0b84222cbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetColor",
+      "id": "36be54832d774713b0bc4a0ed5fd41ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetFloat",
+      "id": "cee8d105b5ba431e8040ba91ae14add1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetId",
+      "id": "647df5fbf0d44557a282447fe695aa1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetInt",
+      "id": "3b257f531a4049c6870561b5cf61008f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetPosition",
+      "id": "6c773eff940f4da395b7feeca356cc57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetQuat",
+      "id": "98cb09d90c574909bce30302c91c8da1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetVec2",
+      "id": "87cf1cef584c486e9384cc2f872ec00b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetVec3",
+      "id": "bb614d1dfcd24abcbdc389a6d6c58ce7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelScriptWriter::SetVec4",
+      "id": "c17e4669a57f491b94a4d273c7fb4048",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelSystem::ElementCount",
+      "id": "7714315e8d73440e95c67ec1eab2c095",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelSystem::Read",
+      "id": "09490df0c531454a81b986993234b104",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelSystem::Subscribe",
+      "id": "f7d12fa9ade54157841238006bec7b9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelSystem::Unsubscribe",
+      "id": "bdaec04d5672469999d2c5cbee6a9f8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlumeChannelSystem::Write",
+      "id": "f012f30c7e5b4ffda252c8f40d6fbf29",
       "aliases": [],
       "retired": false
     },
@@ -696,6 +920,41 @@
       "kind": "type",
       "name": "rocks::PlumeChannelAccessContext",
       "id": "dad7e0ab83e643d18edc6cc10ed2b1e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelListener",
+      "id": "140d5802648142a7b1fe3ed257415ee6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelScriptReader",
+      "id": "9b0259c0a5a849cf87d9b7ce72806805",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelScriptUpdate",
+      "id": "16ef77fe72c047c2a44dfacbf41f7a07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelScriptWriter",
+      "id": "44ee4590f996417893009f25e897035d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeChannelSystem",
+      "id": "85bb8ab5862e4ce1ace1d296b3d881db",
       "aliases": [],
       "retired": false
     },
