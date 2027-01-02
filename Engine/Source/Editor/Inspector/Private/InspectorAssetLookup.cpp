@@ -1,7 +1,6 @@
 #include "InspectorAssetLookup.h"
 
 #include "InspectorLog.h"
-#include "InspectorTypeFilters.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -10,6 +9,7 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/InlineObjects/FieldTypeFilters.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetReferenceText.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>

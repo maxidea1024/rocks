@@ -30,6 +30,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
+#include <EditorBackend/InlineObjects/InlineObjectInitializers.h>
+#include <EditorFramework/Shell/InlineObjectInitializerExtension.h>
 
 namespace rocks::ui {
 
@@ -443,6 +445,17 @@ public:
         return preSaveHooks_;
     }
 
+    // 새 안쪽 객체를 고치는 함수를 등록한다. 셸의 에셋 편집 기반이 만들기와 복제 뒤에 부른다.
+    // 토큰을 놓으면 뗀다. 오류: 빈 type이나 묶이지 않은 함수 InvalidArgument, 같은 type
+    // AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken>
+    RegisterInlineObjectInitializer(InlineObjectInitializerExtension&& extension) noexcept;
+
+    // 안쪽 객체 초기화 함수의 테이블이다(이 등록부와 같은 수명).
+    const InlineObjectInitializers& InlineInitializers() const noexcept {
+        return inlineInitializers_;
+    }
+
     // 창 없이 부를 명령을 등록한다(Docs/Design/RocksStrata 55장 — `--run=<이름>`). 토큰을 놓으면
     // 명령(그 lease)을 놓는다. 오류: 이름 규칙 위반이나 함수 없음 InvalidArgument, 같은 이름
     // AlreadyExists, 할당 실패.
@@ -619,6 +632,13 @@ private:
         AssetPreSaveToken token;
     };
 
+    // 안쪽 객체 초기화 등록 하나다. 테이블에서 뗀 뒤 lease를 놓는다.
+    struct InlineInitializerEntry {
+        uint64 handle = 0;
+        uint64 tableHandle = 0;
+        ModuleLease lease;
+    };
+
     // 명령 등록 하나다.
     struct CommandletEntry {
         uint64 handle = 0;
@@ -660,6 +680,8 @@ private:
     };
 
     void Release(uint64 handle) noexcept;
+    // 안쪽 객체 초기화 등록 at번째를 뗀다.
+    void ReleaseInlineInitializer(usize at) noexcept;
     // handle이 명령 등록이면 놓고 참이다(ShellExtensionsCommandlets.cpp).
     bool ReleaseCommandlet(uint64 handle) noexcept;
     // handle이 창 명령이면 창에서 떼고 놓은 뒤 참이다.
@@ -735,6 +757,8 @@ private:
     // 저장 전 hook 테이블과 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
     AssetPreSaveHooks preSaveHooks_;
     Array<PreSaveEntry> preSaves_;
+    InlineObjectInitializers inlineInitializers_;
+    Array<InlineInitializerEntry> inlineEntries_;
     // 썸네일 등록과 그 변경 수다.
     Array<UniquePtr<ThumbnailEntry>> thumbnails_;
     AssetThumbnailStageExtension thumbnailStage_{};

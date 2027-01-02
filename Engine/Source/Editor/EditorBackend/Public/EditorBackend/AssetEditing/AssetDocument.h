@@ -1,10 +1,19 @@
 #pragma once
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Object/AssetId.h>
 
 namespace rocks::editor {
+
+class InlineObjectInitializers;
+
+namespace detail {
+
+class AssetInlineObjects;
+
+} // namespace detail
 
 // 열린 에셋 패키지 하나의 문서다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.4절 — UE 에셋
 // 편집기 하나). AssetEditing이 만들고 소유한다(OpenDocument — 직접 만들지 않는다). 한 집합의 에셋
@@ -21,8 +30,8 @@ namespace rocks::editor {
 class ROCKS_EDITORBACKEND_API AssetDocument final : public EditDocument {
 public:
     // editing은 set Registry의 편집 기반, package는 열린 패키지 id의 Package 객체다.
-    AssetDocument(Allocator& allocator, RegistryEditing& editing, const EditorPackageSet& set,
-                  AssetId id, ObjectHandle package) noexcept;
+    AssetDocument(Allocator& allocator, RegistryEditing& editing, EditorPackageSet& set, AssetId id,
+                  ObjectHandle package) noexcept;
     ~AssetDocument() override;
 
     AssetId GetAssetId() const noexcept {
@@ -46,14 +55,25 @@ public:
     // packages에 이 패키지가 있는지다(빈 목록은 모름 — 참).
     bool ConcernsPackages(Span<const AssetId> packages) const noexcept override;
 
+    // 하위 객체를 기록하며 만들고 지운다(AssetSubobjectEdits.h).
+    InlineObjectEdits* InlineObjects() noexcept override;
+
+    // 새 안쪽 객체를 고치는 함수의 테이블을 건다(null이면 없음). 이 문서보다 오래 산다.
+    void SetInlineObjectInitializers(const InlineObjectInitializers* initializers) noexcept;
+
+    // 안쪽 객체 기능을 만들고 문서를 시작한다. 오류: 할당 실패, EditDocument::Start의 오류.
+    Result<void> Start() noexcept override;
+
     AssetDocument* AsAssetDocument() noexcept override {
         return this;
     }
 
 private:
-    const EditorPackageSet& set_;
+    EditorPackageSet& set_;
     AssetId id_;
     ObjectHandle package_;
+    UniquePtr<detail::AssetInlineObjects> inlineObjects_;
+    const InlineObjectInitializers* initializers_ = nullptr;
 };
 
 } // namespace rocks::editor

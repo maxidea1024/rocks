@@ -1,5 +1,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 
+#include "../InlineObjects/InlineObjectFields.h"
+#include "../InlineObjects/InlineObjectSweep.h"
 #include "CommandDefaults.h"
 #include "CommandValidation.h"
 
@@ -82,9 +84,33 @@ struct ContainerWrite {
     PropertyPath container;
     PropertyPath element;
     const FieldValue* fill;
+    // 대상마다 복제한 안쪽 객체다(Duplicate). 비었거나 null이면 원소를 그대로 복사한다.
+    Span<const ObjectHandle> copies;
 };
 
-EditWrite WriteArray(ContainerWrite& write, ObjectHandle object) noexcept {
+// 원소를 바로 뒤에 복제하고, 안쪽 객체면 새 원소가 사본을 가리키게 한다.
+EditWrite WriteDuplicate(ContainerWrite& write, ObjectHandle object, uint32 objectIndex) noexcept {
+    auto made = PathDuplicateElement(write.registry, write.access, object, write.element);
+    const ObjectHandle copy =
+        objectIndex < write.copies.Size() ? write.copies[objectIndex] : ObjectHandle{};
+    if (!made || copy.IsNull()) {
+        return WrittenOf(made);
+    }
+
+    const uint32 source = write.element.steps[write.element.steps.Size() - 1].index;
+    PathStep steps[MaxPropertyPathSteps];
+    FieldValue value(write.fill->GetAllocator());
+    value.kind = write.fill->kind;
+    value.present = true;
+    value.reference = copy;
+    auto linked = PathWrite(write.registry, write.access, object,
+                            IndexPath(write.container, source + 1, steps), value);
+    return linked ? WrittenOf(linked)
+                  : EditWrite{
+                        .state = EditWriteState::Partial, .changed = true, .error = linked.Error()};
+}
+
+EditWrite WriteArray(ContainerWrite& write, ObjectHandle object, uint32 objectIndex) noexcept {
     PathStep steps[MaxPropertyPathSteps];
     switch (write.op) {
     case ContainerOp::Add: {
@@ -107,7 +133,7 @@ EditWrite WriteArray(ContainerWrite& write, ObjectHandle object) noexcept {
     case ContainerOp::Duplicate:
         // 원소를 깊게 복사해 바로 뒤에 넣는다(struct 원소 포함 — 리플렉션 27절, UE
         // DuplicateArrayEntry).
-        return WrittenOf(PathDuplicateElement(write.registry, write.access, object, write.element));
+        return WriteDuplicate(write, object, objectIndex);
     }
 
     return WrittenOf(Result<void>::Failure(ErrorCode::Unsupported));
@@ -141,9 +167,9 @@ EditWrite WriteKeyed(ContainerWrite& write, ObjectHandle object) noexcept {
 }
 
 EditWrite WriteContainer(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
-    (void)objectIndex;
     auto& write = *static_cast<ContainerWrite*>(user);
-    return IsKeyed(write.shape) ? WriteKeyed(write, object) : WriteArray(write, object);
+    return IsKeyed(write.shape) ? WriteKeyed(write, object)
+                                : WriteArray(write, object, objectIndex);
 }
 
 // Clear만 쓴다: 이미 빈 대상은 바뀌지 않는다(읽지 못하면 쓰기에서 오류를 낸다).
@@ -166,6 +192,59 @@ bool SelectorFits(ContainerOp op, ValueKind shape, PathSelector selector) noexce
     }
 
     return selector == PathSelector::Index;
+}
+
+// 대상마다 원소 element가 가리키는 안쪽 객체를 복제해 copies에 담는다. 비었거나 대상의 것이 아닌
+// 원소는 null이다. 사본은 sweep에 더해 쓰기가 실패하면 지워지게 한다. 오류: 읽기와 복제의 오류.
+Result<void> CopyInlineElements(EditDocument& document, Span<const ObjectHandle> targets,
+                                PropertyPath element, detail::InlineObjectSweep& sweep,
+                                Array<ObjectHandle>& copies) noexcept {
+    ObjectRegistry& registry = document.History().Registry();
+    const ObjectAccessContext& access = document.History().Access();
+    for (const ObjectHandle target : targets) {
+        if (auto added = copies.TryPushBack(ObjectHandle{}); !added) {
+            return added;
+        }
+
+        FieldValue value(copies.GetAllocator());
+        if (auto read = PathRead(registry, access, target, element, value); !read) {
+            return read;
+        }
+
+        if (value.reference.IsNull()) {
+            continue;
+        }
+
+        auto outer = registry.GetOuter(access, value.reference);
+        auto lease = registry.AcquireType(access, value.reference);
+        if (!outer || !lease) {
+            return Result<void>::Failure(outer ? lease.Error() : outer.Error());
+        }
+
+        if (outer.Value() != target) {
+            continue;
+        }
+
+        String name(copies.GetAllocator());
+        if (auto named =
+                detail::MakeInlineObjectName(registry, access, target, lease.Value().Id(), name);
+            !named) {
+            return named;
+        }
+
+        const Guid field = element.steps[0].fieldId;
+        auto made = document.InlineObjects()->Duplicate(value.reference, field, name.View());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        copies[copies.Size() - 1] = made.Value();
+        if (auto tracked = sweep.Track({made.Value(), target, field}); !tracked) {
+            return tracked;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -243,7 +322,9 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
     // 새 원소·Map 값과 Set·Map Add의 새 키 경로다.
     FieldValue fill(allocator_);
     const FieldValue* fillValue = nullptr;
-    const bool needsFill = op == ContainerOp::Insert ||
+    const bool inlineCopy = op == ContainerOp::Duplicate && document->InlineObjects() != nullptr &&
+                            detail::IsInlineObjectField(field);
+    const bool needsFill = op == ContainerOp::Insert || inlineCopy ||
                            (op == ContainerOp::Add && shape != ValueKind::Set && !structValue);
     if (needsFill && !structValue) {
         if (auto made = MakeDefaultValue(registry.Types(), field.element, fill); !made) {
@@ -320,11 +401,30 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
         return result;
     }
 
-    auto begun = history.Begin(title.IsEmpty() ? DefaultTitle(op) : title);
+    detail::InlineObjectSweep sweep(allocator_, *document);
+    if (auto prepared = sweep.Prepare(targets, Span<const Guid>(&path.steps[0].fieldId, 1));
+        !prepared) {
+        Fail(result, prepared.Error());
+        return result;
+    }
+
+    const bool nested = history.IsOpen();
+    const StringView scopeTitle = title.IsEmpty() ? DefaultTitle(op) : title;
+    auto begun = history.Begin(scopeTitle);
     if (!begun) {
         Fail(result, begun.Error());
         result.revision = document->Revision();
         return result;
+    }
+
+    Array<ObjectHandle> copies(allocator_);
+    if (inlineCopy) {
+        if (auto made = CopyInlineElements(*document, targets, path, sweep, copies); !made) {
+            detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
+            Fail(result, made.Error());
+            result.revision = document->Revision();
+            return result;
+        }
     }
 
     ContainerWrite write{.registry = registry,
@@ -333,7 +433,8 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
                          .shape = shape,
                          .container = container,
                          .element = element,
-                         .fill = fillValue};
+                         .fill = fillValue,
+                         .copies = copies.View()};
     // 원소 번호는 hook이 원소 묶음을 맞출 때 쓴다(CN-D16 개정 27 — 끝에 더하기는 번호 없음).
     const uint32 elementIndex = TakesElement(op) && !IsKeyed(shape) ? last.index : NoEditElement;
     const EditItem items[] = {
@@ -351,7 +452,7 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
         }
     }
 
-    CloseScope(history, begun.Value());
+    detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
     result.revision = document->Revision();
     return result;
 }

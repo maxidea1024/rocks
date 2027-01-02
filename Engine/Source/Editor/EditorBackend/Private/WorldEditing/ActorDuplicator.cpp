@@ -308,7 +308,9 @@ Result<void> ActorDuplicator::Create() noexcept {
 
     {
         ObjectAccessScope scope(world_.Access());
-        if (auto saved = SaveDuplicateGraph(world_, nodes_.View(), graph_); !saved) {
+        if (auto saved =
+                SaveDuplicateGraph(world_.Objects(), world_.Access(), nodes_.View(), graph_);
+            !saved) {
             return saved;
         }
 
@@ -339,7 +341,7 @@ void ActorDuplicator::RedirectImports() noexcept {
 }
 
 Result<void> ActorDuplicator::Build() noexcept {
-    auto made = MakeDuplicateStage(world_, graph_);
+    auto made = MakeDuplicateStage(world_.Objects(), world_.Access(), graph_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -401,7 +403,8 @@ Result<void> ActorDuplicator::Build() noexcept {
         return committed;
     }
 
-    if (auto copied = CopyDuplicateNativeData(allocator_, world_, nodes_.View(), stage_->Nodes());
+    if (auto copied = CopyDuplicateNativeData(allocator_, world_.Objects(), world_.Access(),
+                                              nodes_.View(), stage_->Nodes());
         !copied) {
         world_.DiscardUnadopted(held_.View());
         return copied;

@@ -1,4 +1,4 @@
-#include "InspectorTypeFilters.h"
+#include <EditorBackend/InlineObjects/FieldTypeFilters.h>
 
 #include <Meta/EditorMetadata.h>
 

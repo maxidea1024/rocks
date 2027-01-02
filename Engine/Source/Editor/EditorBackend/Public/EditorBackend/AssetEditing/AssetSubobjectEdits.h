@@ -80,6 +80,25 @@ Result<ObjectHandle> NewAssetSubobjectRecorded(TransactionHistory& history,
     return NewAssetSubobjectRecorded(history, packages, outer, ObjectTypeIdOf<T>(), name, slot);
 }
 
+// source와 그 안의 객체를 같은 Outer 아래 name으로 복제하고 기록한다. 사본 안끼리의 참조는 사본을,
+// 밖을 가리키는 참조는 소스와 같은 대상을 가리킨다. DuplicateTransient 필드와 저장하지 않는 안쪽
+// 객체는 옮기지 않는다. 목록에 넣는 것은 부르는 쪽이 같은 Transaction에서 한다.
+//
+// 오류:
+// - NewAssetSubobjectRecorded의 Registry·기록부·자리·패키지·이름 오류(자리 검사의 outer는 source의
+//   Outer다).
+// - 대표 에셋, 패키지, 안에 Actor·Component·Level이 있는 객체, 저장하지 않는 객체 Unsupported.
+// - 저장, 만들기, 기록의 오류(만든 사본은 버린다).
+//
+// 사용 예(목록 원소 복제):
+//   auto copy = DuplicateAssetSubobjectRecorded(history, packages, source, "HealModifier_1", slot);
+//   if (!copy) { return Result<void>::Failure(copy.Error()); }
+//   // 같은 Transaction에서 copy.Value()를 목록에 넣는다.
+ROCKS_EDITORBACKEND_API Result<ObjectHandle>
+DuplicateAssetSubobjectRecorded(TransactionHistory& history, EditorPackageSet& packages,
+                                ObjectHandle source, StringView name,
+                                const AssetSubobjectSlot& slot) noexcept;
+
 // objects와 그 안의 객체를 지우고 기록한다. 실행 취소는 같은 handle·이름·값으로 되살린다. 여러
 // 패키지의 객체를 함께 줘도 된다.
 //

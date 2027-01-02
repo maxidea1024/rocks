@@ -1,5 +1,6 @@
 #include <EditorBackend/Commands/EditCommands.h>
 
+#include "../InlineObjects/InlineObjectSweep.h"
 #include "CommandValidation.h"
 
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
@@ -140,6 +141,12 @@ CommandResult EditCommands::EditFields(const CommandHeader& header,
         return result;
     }
 
+    detail::InlineObjectSweep sweep(allocator_, *document);
+    if (auto prepared = sweep.Prepare(targets, fields); !prepared) {
+        Fail(result, prepared.Error());
+        return result;
+    }
+
     const bool nested = history.IsOpen();
     const StringView scopeTitle = title.IsEmpty() ? EditFieldsTitle : title;
     auto begun = history.Begin(scopeTitle);
@@ -176,7 +183,7 @@ CommandResult EditCommands::EditFields(const CommandHeader& header,
     if (!nested && outcome.written == 0 && outcome.failed + outcome.partial > 0) {
         (void)CancelFailedEdit(history, begun.Value(), scopeTitle);
     } else {
-        CloseScope(history, begun.Value());
+        detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
     }
 
     result.revision = document->Revision();

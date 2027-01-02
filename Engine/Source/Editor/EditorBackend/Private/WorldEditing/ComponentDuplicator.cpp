@@ -271,7 +271,9 @@ Result<void> ComponentDuplicator::Create() noexcept {
     Array<ObjectHandle> roots(allocator_);
     {
         ObjectAccessScope scope(world_.Access());
-        if (auto saved = SaveDuplicateGraph(world_, nodes_.View(), graph_); !saved) {
+        if (auto saved =
+                SaveDuplicateGraph(world_.Objects(), world_.Access(), nodes_.View(), graph_);
+            !saved) {
             return saved;
         }
 
@@ -323,7 +325,8 @@ Result<void> ComponentDuplicator::Build(Array<ObjectHandle>& roots) noexcept {
         (void)baseNames.TryPushBack(name.View()); // 예약했다
     }
 
-    auto made = MakeDuplicateStage(world_, graph_, actor_, baseNames.View());
+    auto made =
+        MakeDuplicateStage(world_.Objects(), world_.Access(), graph_, actor_, baseNames.View());
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -365,7 +368,8 @@ Result<void> ComponentDuplicator::Build(Array<ObjectHandle>& roots) noexcept {
         return committed;
     }
 
-    if (auto copied = CopyDuplicateNativeData(allocator_, world_, nodes_.View(), stage_->Nodes());
+    if (auto copied = CopyDuplicateNativeData(allocator_, world_.Objects(), world_.Access(),
+                                              nodes_.View(), stage_->Nodes());
         !copied) {
         world_.DiscardUnadopted(held_.View());
         return copied;

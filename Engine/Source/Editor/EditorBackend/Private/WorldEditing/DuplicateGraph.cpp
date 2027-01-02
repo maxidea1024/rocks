@@ -35,14 +35,19 @@ Result<bool> IsUnsavedActor(World& world, ObjectHandle actor) noexcept {
 
 Result<void> AppendDuplicateNodes(World& world, ObjectHandle root, Array<ObjectHandle>& nodes,
                                   HashSet<ObjectHandle>& skipped) noexcept {
-    ObjectRegistry& registry = world.Objects();
     Array<ObjectHandle> subtree(nodes.GetAllocator());
     if (auto collected = world.CollectSubtree(root, subtree); !collected) {
         return collected;
     }
 
+    return AppendSavedNodes(world.Objects(), world.Access(), subtree.View(), nodes, skipped);
+}
+
+Result<void> AppendSavedNodes(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              Span<const ObjectHandle> subtree, Array<ObjectHandle>& nodes,
+                              HashSet<ObjectHandle>& skipped) noexcept {
     for (const ObjectHandle node : subtree) {
-        auto outer = registry.GetOuter(world.Access(), node);
+        auto outer = registry.GetOuter(access, node);
         if (!outer) {
             return Result<void>::Failure(outer.Error());
         }
@@ -50,12 +55,12 @@ Result<void> AppendDuplicateNodes(World& world, ObjectHandle root, Array<ObjectH
         // Outer가 늘 앞에 온다.
         bool skip = !outer.Value().IsNull() && skipped.Contains(outer.Value());
         if (!skip) {
-            auto lease = registry.AcquireType(world.Access(), node);
+            auto lease = registry.AcquireType(access, node);
             if (!lease) {
                 return Result<void>::Failure(lease.Error());
             }
 
-            auto unsaveable = IsUnsaveableObject(registry, world.Access(), node, lease.Value());
+            auto unsaveable = IsUnsaveableObject(registry, access, node, lease.Value());
             if (!unsaveable) {
                 return Result<void>::Failure(unsaveable.Error());
             }
@@ -79,8 +84,8 @@ Result<void> AppendDuplicateNodes(World& world, ObjectHandle root, Array<ObjectH
     return Result<void>::Success();
 }
 
-Result<void> SaveDuplicateGraph(World& world, Span<const ObjectHandle> nodes,
-                                DuplicateGraph& out) noexcept {
+Result<void> SaveDuplicateGraph(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                Span<const ObjectHandle> nodes, DuplicateGraph& out) noexcept {
     ImportAllExternals hooks;
     ObjectGraphSaveOptions options;
     options.limits = MakeStructuralGraphLimits();
@@ -90,8 +95,7 @@ Result<void> SaveDuplicateGraph(World& world, Span<const ObjectHandle> nodes,
     options.writeNodeTable = true;
     options.policy.excludedFlags = DuplicateSkippedFlags;
     options.hooks = &hooks;
-    auto saved = SaveObjectGraphSet(out.bytes.GetAllocator(), world.Objects(), world.Access(),
-                                    nodes, options);
+    auto saved = SaveObjectGraphSet(out.bytes.GetAllocator(), registry, access, nodes, options);
     if (!saved) {
         return Result<void>::Failure(saved.Error());
     }
@@ -114,16 +118,17 @@ Result<void> SaveDuplicateGraph(World& world, Span<const ObjectHandle> nodes,
     return Result<void>::Success();
 }
 
-Result<UniquePtr<ObjectGraphStage>> MakeDuplicateStage(World& world, const DuplicateGraph& graph,
+Result<UniquePtr<ObjectGraphStage>> MakeDuplicateStage(ObjectRegistry& registry,
+                                                       const ObjectAccessContext& access,
+                                                       const DuplicateGraph& graph,
                                                        ObjectHandle baseOuter,
                                                        Span<const StringView> baseNames) noexcept {
     using Out = Result<UniquePtr<ObjectGraphStage>>;
-    ObjectRegistry& registry = world.Objects();
     ObjectGraphInput input;
     input.bytes = graph.bytes.View();
     input.importTypes = graph.importTypes.View();
     if (!baseOuter.IsNull()) {
-        auto base = registry.DescribeOuter(world.Access(), baseOuter);
+        auto base = registry.DescribeOuter(access, baseOuter);
         if (!base) {
             return Out::Failure(base.Error());
         }
@@ -138,8 +143,8 @@ Result<UniquePtr<ObjectGraphStage>> MakeDuplicateStage(World& world, const Dupli
     // 함수를 찾지 못한 연결도 소스처럼 남긴다.
     options.keepUnresolvedEventBindings = true;
     Allocator& allocator = graph.bytes.GetAllocator();
-    auto made = UniquePtr<ObjectGraphStage>::TryMake(
-        allocator, allocator, registry, registry.Types(), world.Access(), Move(options));
+    auto made = UniquePtr<ObjectGraphStage>::TryMake(allocator, allocator, registry,
+                                                     registry.Types(), access, Move(options));
     if (!made) {
         return Out::Failure(made.Error());
     }
@@ -151,14 +156,14 @@ Result<UniquePtr<ObjectGraphStage>> MakeDuplicateStage(World& world, const Dupli
     return made;
 }
 
-Result<void> CopyDuplicateNativeData(Allocator& allocator, World& world,
+Result<void> CopyDuplicateNativeData(Allocator& allocator, ObjectRegistry& registry,
+                                     const ObjectAccessContext& access,
                                      Span<const ObjectHandle> from,
                                      Span<const ObjectHandle> to) noexcept {
-    ObjectRegistry& registry = world.Objects();
     // 큰 지형의 편집 데이터는 수백 MB다. 노드 하나씩 옮겨 가장 큰 하나만큼만 든다.
     Array<uint8> bytes(allocator);
     for (usize node = 0; node < from.Size(); ++node) {
-        auto has = HasNativeEditData(registry, world.Access(), from[node]);
+        auto has = HasNativeEditData(registry, access, from[node]);
         if (!has) {
             return Result<void>::Failure(has.Error());
         }
@@ -168,13 +173,13 @@ Result<void> CopyDuplicateNativeData(Allocator& allocator, World& world,
         }
 
         bytes.Clear();
-        if (auto written = WriteNodeNativeEditData(registry, world.Access(), from[node],
+        if (auto written = WriteNodeNativeEditData(registry, access, from[node],
                                                    NativeEditDataPurpose::Duplicate, bytes);
             !written) {
             return written;
         }
 
-        if (auto read = ReadNodeNativeEditData(registry, world.Access(), to[node],
+        if (auto read = ReadNodeNativeEditData(registry, access, to[node],
                                                NativeEditDataPurpose::Duplicate, bytes.View());
             !read) {
             return read;

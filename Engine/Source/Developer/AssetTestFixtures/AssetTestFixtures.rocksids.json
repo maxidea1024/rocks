@@ -2985,6 +2985,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::InlineOwnerAsset::chosen",
+      "id": "13434342b827421d85430d02d130fa8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlineOwnerAsset::heal",
+      "id": "7df434be42ab4032a354ac42c209f360",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlineOwnerAsset::kept",
+      "id": "42ed519681b9470aafd29ea22980aafb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlineOwnerAsset::named",
+      "id": "7e5c49ff147040bb8a6a5e21b393210e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlineOwnerAsset::part",
+      "id": "253bb0816aae40b49fa63a7105140f70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlineOwnerAsset::parts",
+      "id": "84519b080dfd4f2b84d2b99c5ceb71f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlineOwnerAsset::slot",
+      "id": "9ddee63e76fe4c20b98a8284c4b35010",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlinePart::child",
+      "id": "aefd0b639af942babc3e1bf61b990696",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlinePart::level",
+      "id": "85d00d29d9bd404fbfa4cf9a82403d89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlinePart::sibling",
+      "id": "5bbeb50811914ab1a2d96da8fa87a02f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlineSlot::part",
+      "id": "3a9c392ee91e4e8ebf68c5a8f06c1718",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::InlineSlot::weight",
+      "id": "ac59a62d45c1427c979171f719163a22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::KeyedAlpha::alpha",
       "id": "fb863da58f9c43aca139859232df8516",
       "aliases": [],
@@ -4282,6 +4366,62 @@
       "kind": "type",
       "name": "rocks::asset_fixture::GameDataAsset",
       "id": "fda8d0d9321a462cb8553e393ac12734",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::InlineDamagePart",
+      "id": "245b76094cc54c8a95116fb1f8cc653a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::InlineHealPart",
+      "id": "2875d5164f9c46fa8dbc01afbf45f204",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::InlineHiddenPart",
+      "id": "4ac14a55c6894204ae0addf3f9427981",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::InlineNestedPart",
+      "id": "316a48cf05e6400ebf1ae723c4c3be9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::InlineOwnerAsset",
+      "id": "d8d6f122cb2749b2973b11f10072f6df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::InlinePart",
+      "id": "c022c1620f47459f91b6ce3bace0ea01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::InlineSlot",
+      "id": "2596a954ed7c435eb3cf9bb2044f2f46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::InlineStrongHealPart",
+      "id": "817659d656dd48a3aad5994c4dedef86",
       "aliases": [],
       "retired": false
     },

@@ -130,29 +130,8 @@ CommandResult EditCommands::SetInstancedType(const CommandHeader& header,
         }
     }
 
-    // 원소 경로면 대상마다 원소 번호·키를 쓰기 전에 본다(18.6절 STD23).
-    for (uint32 index = 0; index < targets.Size() && last.selector != PathSelector::None; ++index) {
-        if (last.selector == PathSelector::Index) {
-            auto count = PathCount(registry, access, targets[index], fieldPath);
-            if (!count) {
-                Reject(result, CommandIssue::InvalidValue, index, count.Error());
-                return result;
-            }
-
-            if (last.index >= count.Value()) {
-                Reject(result, CommandIssue::InvalidValue, index, ErrorCode::InvalidArgument);
-                return result;
-            }
-
-            continue;
-        }
-
-        auto present = PathContains(registry, access, targets[index], path);
-        if (!present || !present.Value()) {
-            Reject(result, CommandIssue::InvalidValue, index,
-                   present ? ErrorCode::NotFound : present.Error());
-            return result;
-        }
+    if (!CheckElement(registry, access, targets, fieldPath, path, result)) {
+        return result;
     }
 
     if (CheckRevision(header, *document, result)) {

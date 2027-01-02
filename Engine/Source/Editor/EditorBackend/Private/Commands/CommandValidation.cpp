@@ -240,6 +240,37 @@ bool CheckValueIssue(EditDocument& document, Span<const ObjectHandle> targets,
 }
 
 // 기대 revision이 다르면 Conflict로 채우고 참이다(18.6절 8단계 — 대상별 지금 값).
+bool CheckElement(ObjectRegistry& registry, const ObjectAccessContext& access,
+                  Span<const ObjectHandle> targets, PropertyPath fieldPath, PropertyPath path,
+                  CommandResult& result) noexcept {
+    const PathStep& last = path.steps[path.steps.Size() - 1];
+    for (uint32 index = 0; index < targets.Size() && last.selector != PathSelector::None; ++index) {
+        if (last.selector == PathSelector::Index) {
+            auto count = PathCount(registry, access, targets[index], fieldPath);
+            if (!count) {
+                Reject(result, CommandIssue::InvalidValue, index, count.Error());
+                return false;
+            }
+
+            if (last.index >= count.Value()) {
+                Reject(result, CommandIssue::InvalidValue, index, ErrorCode::InvalidArgument);
+                return false;
+            }
+
+            continue;
+        }
+
+        auto present = PathContains(registry, access, targets[index], path);
+        if (!present || !present.Value()) {
+            Reject(result, CommandIssue::InvalidValue, index,
+                   present ? ErrorCode::NotFound : present.Error());
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool CheckRevision(const CommandHeader& header, const EditDocument& document,
                    CommandResult& result) noexcept {
     if (header.expectedRevision == AnyRevision || header.expectedRevision == document.Revision()) {

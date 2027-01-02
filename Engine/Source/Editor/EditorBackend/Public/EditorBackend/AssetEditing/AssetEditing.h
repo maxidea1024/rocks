@@ -45,6 +45,11 @@ public:
                  TransactionLimits limits = {},
                  const AssetPreSaveHooks* preSave = nullptr) noexcept;
     ~AssetEditing();
+
+    // 새 안쪽 객체를 고치는 함수의 테이블을 건다(InlineObjectInitializers, null이면 없음). 열린
+    // 문서에도 바로 듣는다. 이 기반보다 오래 산다.
+    void SetInlineObjectInitializers(const InlineObjectInitializers* initializers) noexcept;
+
     AssetEditing(const AssetEditing&) = delete;
     AssetEditing& operator=(const AssetEditing&) = delete;
 
@@ -226,6 +231,7 @@ private:
 
     Allocator& allocator_;
     const AssetPreSaveHooks* preSave_ = nullptr;
+    const InlineObjectInitializers* initializers_ = nullptr;
     EditorPackageSet& set_;
     EditDocuments& registered_;
     RegistryEditing editing_;

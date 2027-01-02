@@ -1,9 +1,12 @@
 #include <EditorBackend/Commands/EditCommands.h>
 
+#include "../InlineObjects/InlineObjectFields.h"
+#include "../InlineObjects/InlineObjectSweep.h"
 #include "CommandValidation.h"
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
 
 // 기본값 되돌리기 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 명령 표, 29장
 // STD114·ST6c2 세부 3 — UE FPropertyHandleBase::ResetToDefault).
@@ -15,6 +18,27 @@ namespace {
 constexpr StringView ResetToDefaultTitle = "Reset to Default";
 
 constexpr EditChangeKind ResetKind = EditChangeKind::Committed | EditChangeKind::ResetToDefault;
+
+// 안쪽 객체의 배열이나 Map을 비우는 쓰기다. 강한 참조의 컨테이너는 코어가 통째로 되돌리지 못하고,
+// 기본값은 늘 비어 있다.
+struct ClearWrite {
+    ObjectRegistry& registry;
+    const ObjectAccessContext& access;
+    PropertyPath path;
+};
+
+EditWrite WriteClear(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    auto& write = *static_cast<ClearWrite*>(user);
+    return WrittenOf(PathClear(write.registry, write.access, object, write.path));
+}
+
+bool HasElements(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    auto& write = *static_cast<ClearWrite*>(user);
+    auto count = PathCount(write.registry, write.access, object, write.path);
+    return !count || count.Value() > 0;
+}
 
 } // namespace
 
@@ -53,18 +77,45 @@ CommandResult EditCommands::ResetToDefault(const CommandHeader& header,
         }
     }
 
+    PathFieldChain chain;
+    if (auto resolved = ResolvePathFields(registry, access, targets[0], path, chain); !resolved) {
+        Reject(result, CommandIssue::UnknownField, 0, resolved.Error());
+        return result;
+    }
+
+    const FieldSchema& field = *chain.fields[chain.count - 1];
+    const bool inlineContainer =
+        document->InlineObjects() != nullptr && detail::IsInlineObjectField(field) &&
+        (field.value.kind == ValueKind::Array || field.value.kind == ValueKind::Map);
+
     if (CheckRevision(header, *document, result)) {
         return result;
     }
 
-    auto begun = history.Begin(title.IsEmpty() ? ResetToDefaultTitle : title);
+    detail::InlineObjectSweep sweep(allocator_, *document);
+    if (auto prepared = sweep.Prepare(targets, Span<const Guid>(&path.steps[0].fieldId, 1));
+        !prepared) {
+        Fail(result, prepared.Error());
+        return result;
+    }
+
+    const bool nested = history.IsOpen();
+    const StringView scopeTitle = title.IsEmpty() ? ResetToDefaultTitle : title;
+    auto begun = history.Begin(scopeTitle);
     if (!begun) {
         Fail(result, begun.Error());
         result.revision = document->Revision();
         return result;
     }
 
-    auto edited = document->RevertToDefault(targets, path, allocator_, ToEditOrigin(header.origin));
+    ClearWrite write{.registry = registry, .access = access, .path = path};
+    const EditItem items[] = {{.path = path, .kind = ResetKind | EditChangeKind::Cleared}};
+    const EditRequest request{
+        .objects = targets, .items = items, .origin = ToEditOrigin(header.origin)};
+    auto edited =
+        inlineContainer
+            ? EditObjects(registry, access, request, WriteClear, &write, HasElements)
+            : document->RevertToDefault(targets, path, allocator_, ToEditOrigin(header.origin));
     if (!edited) {
         Fail(result, edited.Error());
     } else {
@@ -74,7 +125,7 @@ CommandResult EditCommands::ResetToDefault(const CommandHeader& header,
         }
     }
 
-    CloseScope(history, begun.Value());
+    detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
     result.revision = document->Revision();
     return result;
 }

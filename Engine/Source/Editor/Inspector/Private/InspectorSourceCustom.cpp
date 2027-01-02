@@ -3,13 +3,13 @@
 #include "Editors/ValueEditorSupport.h"
 #include "InspectorAssetLookup.h"
 #include "InspectorLog.h"
-#include "InspectorTypeFilters.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/InlineObjects/FieldTypeFilters.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>

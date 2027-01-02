@@ -136,6 +136,23 @@ public:
     CommandResult SetInstancedType(const CommandHeader& header, Span<const ObjectHandle> targets,
                                    PropertyPath path, TypeId type, StringView title = {}) noexcept;
 
+    // targets의 안쪽 객체 path(ROCKS_PROPERTY(Instanced)인 필드, 배열 원소 Index, Map 값 Key)에
+    // type의 새 객체를 만들어 넣거나(type이 0이면) 비운다(Docs/Design/RocksStrata/
+    // 64-InlineObjects.ko.md 64.3절 — UE "Set Class"). 객체의 Outer는 대상이고, 대상마다 하나씩
+    // 만든다. 같은 타입이어도 새로 만든다. 가리키던 객체는 다른 곳에서 강하게 가리키지 않으면
+    // 지운다. 모두 실행 취소 하나다. 거부: 안쪽 객체를 다루지 않는 문서 UnsupportedDocument,
+    // Instanced가 아니거나 참조 하나를 가리키지 않는 path TypeMismatch, 만들 수 없는 type(추상,
+    // 에셋, Actor, 필드 필터에 맞지 않음)과 NoClear 필드 비우기와 없는 원소 InvalidValue. 쓰기
+    // 시작한 뒤의 오류는 Failed이고, 이 명령의 범위가 가장 바깥이면 모두 되돌린다. title은 자기
+    // 범위 제목이다(비면 "Set Class").
+    //
+    // 사용 예(Inspector 클래스 콤보):
+    //   const PathStep steps[] = {{ModifiersId, PathSelector::Index, 0}};
+    //   auto result = commands.SetInlineObject(header, selected, PropertyPath{steps},
+    //                                          ObjectTypeIdOf<HealModifier>());
+    CommandResult SetInlineObject(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                  PropertyPath path, TypeId type, StringView title = {}) noexcept;
+
     // targets의 path를 대상마다 노드 기준 값(클래스 기본값, 선언 subobject는 소유 클래스의
     // subobject 기본값)으로 되돌린다(18.6절 명령 표, 29장 STD114·ST6c2 세부 3 — UE
     // FPropertyHandleBase::ResetToDefault). path는 선택자 없는 필드 단계(최상위 필드·struct

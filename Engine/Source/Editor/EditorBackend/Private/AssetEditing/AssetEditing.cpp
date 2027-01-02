@@ -55,6 +55,14 @@ AssetEditing::AssetEditing(Allocator& allocator, EditorPackageSet& set, EditDocu
       listeners_(allocator) {
 }
 
+void AssetEditing::SetInlineObjectInitializers(
+    const InlineObjectInitializers* initializers) noexcept {
+    initializers_ = initializers;
+    for (const UniquePtr<AssetDocument>& document : documents_) {
+        document->SetInlineObjectInitializers(initializers);
+    }
+}
+
 AssetEditing::~AssetEditing() {
     if (notifying_ > 0) {
         platform::Fatal("Asset editing is destroyed inside its own document closing "
@@ -180,6 +188,7 @@ Result<AssetDocument*> AssetEditing::OpenDocument(AssetId id) noexcept {
     }
 
     AssetDocument& document = *made.Value();
+    document.SetInlineObjectInitializers(initializers_);
     if (auto started = document.Start(); !started) {
         return Result<AssetDocument*>::Failure(started.Error());
     }

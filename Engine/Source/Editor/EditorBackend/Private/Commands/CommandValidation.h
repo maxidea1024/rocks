@@ -125,6 +125,12 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 CommandResult& result, Span<const Guid> editedTogether = {},
                 EditChangeKind kind = EditChangeKind::Committed) noexcept;
 
+// path의 끝 단계가 원소(Index)나 Map 값(Key)이면 대상마다 그 원소가 있는지 본다(쓰기 전에 모두 —
+// 18.6절 STD23). fieldPath는 끝 선택자를 뗀 경로다. 없으면 InvalidValue로 거부한다.
+bool CheckElement(ObjectRegistry& registry, const ObjectAccessContext& access,
+                  Span<const ObjectHandle> targets, PropertyPath fieldPath, PropertyPath path,
+                  CommandResult& result) noexcept;
+
 // 기대 revision이 다르면 Conflict로 채우고 참이다(18.6절 8단계).
 bool CheckRevision(const CommandHeader& header, const EditDocument& document,
                    CommandResult& result) noexcept;

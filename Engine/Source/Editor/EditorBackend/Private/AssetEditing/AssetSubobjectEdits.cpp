@@ -1,5 +1,6 @@
 #include <EditorBackend/AssetEditing/AssetSubobjectEdits.h>
 
+#include "../WorldEditing/DuplicateGraph.h"
 #include "../WorldEditing/ReservedRecord.h"
 #include "../WorldEditing/SubtreeRecord.h"
 #include "AssetSubobjectStep.h"
@@ -9,6 +10,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/EditorBackendLog.h>
@@ -240,9 +242,116 @@ Result<void> RecordCreated(TransactionHistory& history, ReservedRecord& reservat
     return reservation.Record(step);
 }
 
-// 지울 루트 하나의 검사다. 부분 트리를 nodes에 붙인다.
-Result<void> CheckRemoval(EditorPackageSet& packages, const AssetSubobjectRemoval& removal,
-                          Array<ObjectHandle>& nodes) noexcept {
+// outer 아래에 name으로 만들 수 있는지다.
+Result<void> CheckName(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle outer, StringView name) noexcept {
+    if (name.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto taken = registry.IsNameTaken(access, outer, name);
+    if (!taken) {
+        return Result<void>::Failure(taken.Error());
+    }
+
+    return taken.Value() ? Result<void>::Failure(ErrorCode::AlreadyExists)
+                         : Result<void>::Success();
+}
+
+// subtree(첫 객체가 루트)의 사본을 outer 아래 name으로 만든다. 저장하지 않는 객체는 빠진다.
+Result<ObjectHandle> CopyObject(Allocator& allocator, ObjectRegistry& registry,
+                                const ObjectAccessContext& access, ObjectHandle outer,
+                                Span<const ObjectHandle> subtree, StringView name) noexcept {
+    using Out = Result<ObjectHandle>;
+    Array<ObjectHandle> nodes(allocator);
+    HashSet<ObjectHandle> skipped(allocator);
+    if (auto picked = detail::AppendSavedNodes(registry, access, subtree, nodes, skipped);
+        !picked) {
+        return Out::Failure(picked.Error());
+    }
+
+    // 저장하지 않는 객체는 사본이 없다.
+    if (nodes.IsEmpty()) {
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    ObjectAccessScope scope(access);
+    detail::DuplicateGraph graph(allocator);
+    if (auto saved = detail::SaveDuplicateGraph(registry, access, nodes.View(), graph); !saved) {
+        return Out::Failure(saved.Error());
+    }
+
+    auto stage = detail::MakeDuplicateStage(registry, access, graph, outer,
+                                            Span<const StringView>(&name, 1));
+    if (!stage) {
+        return Out::Failure(stage.Error());
+    }
+
+    ConstructionContext construction(registry, access);
+    if (auto made = stage.Value()->CreateObjects(construction); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    if (auto applied = stage.Value()->ApplyFields(construction, graph.imports.View()); !applied) {
+        return Out::Failure(applied.Error());
+    }
+
+    if (auto checked = stage.Value()->CheckRequired(construction); !checked) {
+        return Out::Failure(checked.Error());
+    }
+
+    const ObjectHandle root = stage.Value()->Nodes()[0];
+    RootRef<Object> held;
+    if (auto committed = construction.Commit(Span<const ObjectHandle>(&root, 1),
+                                             Span<RootRef<Object>>(&held, 1));
+        !committed) {
+        return Out::Failure(committed.Error());
+    }
+
+    if (auto copied = detail::CopyDuplicateNativeData(allocator, registry, access, nodes.View(),
+                                                      stage.Value()->Nodes());
+        !copied) {
+        if (auto discarded = registry.Discard(access, root); !discarded) {
+            Log::Error(LogEditorBackend,
+                       "Incomplete copy #{Slot} of an asset object could not be discarded "
+                       "({Error})",
+                       root.slot, ErrorCodeName(discarded.Error()));
+        }
+
+        return Out::Failure(copied.Error());
+    }
+
+    // 패키지 안에서는 Outer가 살린다(AS1-D4).
+    return Out::Success(root);
+}
+
+// 만든 객체를 기록하고 돌려준다. 기록하지 못하면 버린다.
+Result<ObjectHandle> RecordOrDiscard(TransactionHistory& history, ReservedRecord& reservation,
+                                     ObjectHandle object, const AssetSubobjectSlot& slot) noexcept {
+    auto recorded = RecordCreated(history, reservation, object, slot);
+    if (recorded) {
+        return Result<ObjectHandle>::Success(object);
+    }
+
+    Log::Warning(LogEditorBackend,
+                 "Creating asset object #{Slot} could not be recorded ({Error}); the object is "
+                 "discarded",
+                 object.slot, ErrorCodeName(recorded.Error()));
+    if (auto discarded = history.Registry().Discard(history.Access(), object); !discarded) {
+        Log::Error(LogEditorBackend,
+                   "Unrecorded asset object #{Slot} could not be discarded ({Error}); it stays "
+                   "and cannot be undone",
+                   object.slot, ErrorCodeName(discarded.Error()));
+        history.MarkPackages(Span<const ObjectHandle>(&object, 1));
+        history.NoteUnrecorded();
+    }
+
+    return Result<ObjectHandle>::Failure(recorded.Error());
+}
+
+// 지우거나 복제할 루트 하나와 그 안을 검사한다. 부분 트리를 nodes에 붙인다.
+Result<void> CheckContents(EditorPackageSet& packages, const AssetSubobjectRemoval& removal,
+                           Array<ObjectHandle>& nodes) noexcept {
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
     if (auto alive = CheckAlive(registry, access, removal.object); !alive) {
@@ -266,18 +375,6 @@ Result<void> CheckRemoval(EditorPackageSet& packages, const AssetSubobjectRemova
         return placed;
     }
 
-    auto origin = registry.GetOrigin(access, removal.object);
-    if (!origin) {
-        return Result<void>::Failure(origin.Error());
-    }
-
-    if (origin.Value() == ObjectOrigin::ClassSubobject) {
-        Log::Warning(LogEditorBackend,
-                     "Object #{Slot} is declared by the class of its owner and cannot be deleted",
-                     removal.object.slot);
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
     const usize start = nodes.Size();
     if (auto collected = detail::CollectAssetSubtree(registry, access, removal.object, nodes);
         !collected) {
@@ -298,10 +395,34 @@ Result<void> CheckRemoval(EditorPackageSet& packages, const AssetSubobjectRemova
         if (ledger.Value()) {
             Log::Warning(LogEditorBackend,
                          "Object #{Slot} contains an actor, component or level and cannot be "
-                         "deleted from an asset",
+                         "deleted from or copied in an asset",
                          removal.object.slot);
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
+    }
+
+    return Result<void>::Success();
+}
+
+// 지울 루트 하나의 검사다. 부분 트리를 nodes에 붙인다.
+Result<void> CheckRemoval(EditorPackageSet& packages, const AssetSubobjectRemoval& removal,
+                          Array<ObjectHandle>& nodes) noexcept {
+    if (auto checked = CheckContents(packages, removal, nodes); !checked) {
+        return checked;
+    }
+
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    auto origin = registry.GetOrigin(access, removal.object);
+    if (!origin) {
+        return Result<void>::Failure(origin.Error());
+    }
+
+    if (origin.Value() == ObjectOrigin::ClassSubobject) {
+        Log::Warning(LogEditorBackend,
+                     "Object #{Slot} is declared by the class of its owner and cannot be deleted",
+                     removal.object.slot);
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     return Result<void>::Success();
@@ -389,17 +510,8 @@ Result<ObjectHandle> NewAssetSubobjectRecorded(TransactionHistory& history,
         return Result<ObjectHandle>::Failure(allowed.Error());
     }
 
-    if (name.IsEmpty()) {
-        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    auto taken = registry.IsNameTaken(access, outer, name);
-    if (!taken) {
-        return Result<ObjectHandle>::Failure(taken.Error());
-    }
-
-    if (taken.Value()) {
-        return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
+    if (auto named = CheckName(registry, access, outer, name); !named) {
+        return Result<ObjectHandle>::Failure(named.Error());
     }
 
     ReservedRecord reservation(history);
@@ -412,25 +524,41 @@ Result<ObjectHandle> NewAssetSubobjectRecorded(TransactionHistory& history,
         return created;
     }
 
-    const ObjectHandle object = created.Value();
-    if (auto recorded = RecordCreated(history, reservation, object, slot); !recorded) {
-        Log::Warning(LogEditorBackend,
-                     "Creating asset object #{Slot} could not be recorded ({Error}); the object is "
-                     "discarded",
-                     object.slot, ErrorCodeName(recorded.Error()));
-        if (auto discarded = registry.Discard(access, object); !discarded) {
-            Log::Error(LogEditorBackend,
-                       "Unrecorded asset object #{Slot} could not be discarded ({Error}); it stays "
-                       "and cannot be undone",
-                       object.slot, ErrorCodeName(discarded.Error()));
-            history.MarkPackages(Span<const ObjectHandle>(&object, 1));
-            history.NoteUnrecorded();
-        }
+    return RecordOrDiscard(history, reservation, created.Value(), slot);
+}
 
-        return Result<ObjectHandle>::Failure(recorded.Error());
+Result<ObjectHandle> DuplicateAssetSubobjectRecorded(TransactionHistory& history,
+                                                     EditorPackageSet& packages,
+                                                     ObjectHandle source, StringView name,
+                                                     const AssetSubobjectSlot& slot) noexcept {
+    if (auto entered = EnterAssetStructural(history, packages); !entered) {
+        return Result<ObjectHandle>::Failure(entered.Error());
     }
 
-    return Result<ObjectHandle>::Success(object);
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    Allocator& allocator = history.GetAllocator();
+    Array<ObjectHandle> nodes(allocator);
+    if (auto checked = CheckContents(packages, {source, slot}, nodes); !checked) {
+        return Result<ObjectHandle>::Failure(checked.Error());
+    }
+
+    auto outer = registry.GetOuter(access, source);
+    if (!outer) {
+        return Result<ObjectHandle>::Failure(outer.Error());
+    }
+
+    if (auto named = CheckName(registry, access, outer.Value(), name); !named) {
+        return Result<ObjectHandle>::Failure(named.Error());
+    }
+
+    ReservedRecord reservation(history);
+    if (auto reserved = reservation.Reserve(); !reserved) {
+        return Result<ObjectHandle>::Failure(reserved.Error());
+    }
+
+    auto created = CopyObject(allocator, registry, access, outer.Value(), nodes.View(), name);
+    return created ? RecordOrDiscard(history, reservation, created.Value(), slot) : created;
 }
 
 Result<void> DestroyAssetSubobjectsRecorded(TransactionHistory& history, EditorPackageSet& packages,

@@ -1,5 +1,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 
+#include "../InlineObjects/InlineObjectFields.h"
+#include "../InlineObjects/InlineObjectSweep.h"
 #include "CommandValidation.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -109,6 +111,34 @@ bool CheckValue(ObjectRegistry& registry, const ObjectAccessContext& access,
         if (cut.Value()) {
             result.clamped = true;
             writeValue = &clamped;
+        }
+    }
+
+    return true;
+}
+
+// 안쪽 객체 필드에 직접 쓸 값을 본다. null이거나 대상 안에 있는 객체만 받는다. 다른 객체의 것을
+// 함께 가리키면 한쪽에서 지울 때 다른 쪽이 잃는다(Docs/Design/RocksStrata/64-InlineObjects.ko.md
+// IO-D9).
+bool CheckInlineValue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                      Span<const ObjectHandle> targets, PropertyPath path, const FieldValue& value,
+                      CommandResult& result) noexcept {
+    PathFieldChain chain;
+    if (auto resolved = ResolvePathFields(registry, access, targets[0], path, chain); !resolved) {
+        Reject(result, CommandIssue::UnknownField, 0, resolved.Error());
+        return false;
+    }
+
+    if (!detail::IsInlineObjectField(*chain.fields[chain.count - 1]) || value.reference.IsNull()) {
+        return true;
+    }
+
+    auto outer = registry.GetOuter(access, value.reference);
+    for (uint32 index = 0; index < targets.Size(); ++index) {
+        if (!outer || outer.Value() != targets[index]) {
+            Reject(result, CommandIssue::InvalidValue, index,
+                   outer ? ErrorCode::InvalidArgument : outer.Error());
+            return false;
         }
     }
 
@@ -314,7 +344,8 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
     if (!CheckField(*document, registry, access, allocator_, targets, path,
                     ToEditOrigin(header.origin), result) ||
         !CheckValue(registry, access, targets, path, value, header.origin, clamped, writeValue,
-                    result)) {
+                    result) ||
+        !CheckInlineValue(registry, access, targets, path, value, result)) {
         return result;
     }
 
@@ -348,7 +379,16 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
         return result;
     }
 
-    auto begun = history.Begin(title.IsEmpty() ? SetPropertyTitle : title);
+    detail::InlineObjectSweep sweep(allocator_, *document);
+    if (auto prepared = sweep.Prepare(targets, Span<const Guid>(&path.steps[0].fieldId, 1));
+        !prepared) {
+        Fail(result, prepared.Error());
+        return result;
+    }
+
+    const bool nested = history.IsOpen();
+    const StringView scopeTitle = title.IsEmpty() ? SetPropertyTitle : title;
+    auto begun = history.Begin(scopeTitle);
     if (!begun) {
         Fail(result, begun.Error());
         result.revision = document->Revision();
@@ -366,7 +406,7 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
         }
     }
 
-    CloseScope(history, begun.Value());
+    detail::CloseInlineEdit(sweep, history, begun.Value(), nested, scopeTitle, result);
     result.revision = document->Revision();
     return result;
 }
@@ -647,8 +687,20 @@ CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
     }
 
     if (!CheckField(*document, registry, access, allocator_, targets, path,
-                    ToEditOrigin(header.origin), result) ||
-        CheckRevision(header, *document, result)) {
+                    ToEditOrigin(header.origin), result)) {
+        return result;
+    }
+
+    // 안쪽 객체의 참조는 값을 끌지 않는다(SetInlineObject가 만들고 지운다).
+    PathFieldChain chain;
+    auto resolved = ResolvePathFields(registry, access, targets[0], path, chain);
+    if (!resolved || detail::IsInlineObjectField(*chain.fields[chain.count - 1])) {
+        Reject(result, resolved ? CommandIssue::NotEditable : CommandIssue::UnknownField,
+               resolved ? NoTargetIndex : 0, resolved ? ErrorCode::Unsupported : resolved.Error());
+        return result;
+    }
+
+    if (CheckRevision(header, *document, result)) {
         return result;
     }
 

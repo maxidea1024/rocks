@@ -6,7 +6,7 @@
 
 객체 참조 속성에서 클래스를 고르면 그 객체를 에셋 안에 만들고, 만든 객체의 속성을 그 행 아래에서 고친다. UE의 `Instanced` 속성에 대응한다. 기록 생성과 삭제는 [63장](63-AssetSubobjects.ko.md)이 이미 한다. 이 장은 속성 표시, 편집 명령, Inspector의 행을 더한다.
 
-상태: 개정 2(2027-01-03 — 교차 검증 반영, 구현 전).
+상태: 개정 3(2027-01-03). IO1 커밋, IO2 코드와 시험을 씀(빌드 전).
 
 ### 64.1 왜 필요한가
 
@@ -27,14 +27,14 @@ UE 5.8.4(f45729c0b6f0)에서 확인한 동작이다.
 ### 64.2 결정
 
 - **IO-D1 필드에 `Instanced`를 적는다.** `ROCKS_PROPERTY(Edit, Instanced, Category = "Modifiers") ObjectRefArray<EffectModifier> modifiers;`. 타입만 보고 정하지 않는다. 에셋 안의 다른 객체를 **가리키기만** 하는 필드와 구별할 수 없기 때문이다. 받는 곳은 `ObjectRef` 필드, `ObjectRefArray`, 값이 `ObjectRef`인 Map이다. struct의 멤버에도 적을 수 있다(`WorldConditionQuery::conditions`). 약한 참조와 Soft 참조는 받지 않는다. 기대 타입이 `Asset`의 파생이면 오류다(에셋은 패키지마다 하나). `Subobject` 필드에도 쓸 수 없다(그 객체는 타입이 만든다). MetaCompiler가 본다.
-- **IO-D2 클래스 쪽 표시는 두지 않는다.** UE `EditInlineNew`의 몫은 후보 거르기다. Rocks는 후보를 기대 타입의 파생 가운데 만들 수 있는 것으로 정한다: Abstract, Deprecated, Transient, `HiddenInPicker`, 에셋, World 장부 타입은 뺀다. `AllowedTypes`·`ExcludedTypes`·`MustImplement`도 본다. 배열 필드의 `NoClear`는 UE처럼 원소에도 듣는다. `ClassWithin`에 맞는 것은 Rocks 리플렉션에 없어 보지 않는다.
+- **IO-D2 클래스 쪽 표시는 두지 않는다.** UE `EditInlineNew`의 몫은 후보 거르기다. Rocks는 후보를 기대 타입의 파생 가운데 만들 수 있는 것으로 정한다: Abstract, Deprecated, Transient, `HiddenInPicker`, 에셋, World 장부 타입은 뺀다. `AllowedTypes`·`ExcludedTypes`·`MustImplement`도 본다. 배열 필드의 `NoClear`는 UE처럼 원소에도 듣는다. 클래스의 `Within`(UE `ClassWithin`)에 대상의 타입이 맞는지도 본다.
 - **IO-D3 클래스 지정자 `CollapseCategories`를 더한다.** UE와 이름과 뜻이 같다. UE처럼 상속하지 않는다(`ObjectMacros.h` 292행 `CLASS_Inherit`에 없고 스크립트 클래스만 물려받는다, 302행). Sparks 클래스는 물려받는다.
 - **IO-D4 Outer는 필드를 가진 객체다.** 안쪽 객체의 필드에서 만든 객체는 그 안쪽 객체의 Outer 아래에 있다. 바깥 객체를 지우면 함께 지워진다.
 - **IO-D5 이름은 `{클래스 이름}_{번호}`다.** 번호는 그 Outer 아래에서 쓰지 않는 가장 작은 수다.
 - **IO-D6 같은 클래스를 다시 골라도 새로 만든다.** 값이 클래스 기본값으로 돌아간다. 기본값이 null인 필드에서 UE와 같다. 기본값에 객체가 든 필드(UE가 그것을 본으로 쓰는 경우)는 Rocks에서 타입이 선언한 하위 객체이고, `Instanced`를 적을 수 없다.
 - **IO-D7 참조가 끊긴 객체는 명령이 지운다.** 64.4절이다. 지우는 조건은 셋 모두다: 이 명령 전에 대상의 `Instanced` 필드에서 닿았고, 명령 뒤에는 닿지 않으며, 밖에서 강한 참조로 가리키는 객체가 없다. 마지막 조건이 틀리면 객체를 남긴다. 아직 쓰는 곳이 있다. **한계:** 남긴 객체를 가리키던 마지막 참조가 `Instanced`가 아닌 필드이면, 나중에 그것을 비워도 객체는 파일에 남는다.
 - **IO-D8 여러 대상은 UE처럼 함께 다룬다.** 고르면 대상마다 하나씩 만든다. 모든 대상에 객체가 있으면 공통 기반 타입의 속성을 보인다. 하나라도 비었으면 펼치지 않는다.
-- **IO-D9 두 곳이 한 객체를 나눠 갖지 못한다.** `SetProperty`와 끌기가 `Instanced` 필드에 쓸 수 있는 값은 null과, Outer가 그 대상인 객체뿐이다. 그 밖은 InvalidValue다. 지금 에이전트의 쓰기 도구는 `SetProperty`를 부르므로 이 규칙에 걸리고, 객체를 만들 수는 없다. 에이전트의 만들기 도구는 IO6이다.
+- **IO-D9 두 곳이 한 객체를 나눠 갖지 못한다.** `SetProperty`가 `Instanced` 필드에 쓸 수 있는 값은 null과, Outer가 그 대상인 객체뿐이다. 그 밖은 InvalidValue다. 참조는 값을 끌 일이 없으므로 끌기의 시작은 거부한다(NotEditable). 지금 에이전트의 쓰기 도구는 `SetProperty`를 부르므로 이 규칙에 걸리고, 객체를 만들 수는 없다. 에이전트의 만들기 도구는 IO6이다.
 - **IO-D10 새 객체를 고치는 등록 함수를 둔다.** 새 SmartObject 슬롯은 겹치지 않는 id가 있어야 하고 복제한 슬롯은 새 id를 받아야 한다. 기능 모듈이 `InlineObjectInitializers`에 타입과 함수를 등록하면, 만들기와 복제가 참조를 쓰기 전에 부른다. 파생 타입에는 기반의 함수도 기반부터 차례로 부른다.
 
 ### 64.3 편집 명령
@@ -75,7 +75,7 @@ class InlineObjectEdits {
 
 | 경로 | 지우기 |
 |---|---|
-| `SetInlineObject`, `EditContainer`, `ResetToDefault`, `SetProperty`, 끌기의 확정, `EditFields` | 도우미가 지운다 |
+| `SetInlineObject`, `EditContainer`, `ResetToDefault`, `SetProperty`, `EditFields` | 도우미가 지운다 |
 | `EditRecorded`, `RecordObject`를 직접 부르는 코드, `PressButton` | 지우지 않는다. 무엇을 쓸지 명령이 모른다. 그 코드가 63장의 진입점을 부른다 |
 
 `InstancedStruct`와 `Optional`은 강한 참조를 담을 수 없어 해당하지 않는다.
@@ -83,8 +83,8 @@ class InlineObjectEdits {
 - 명령이 건드리는 최상위 필드의 타입 안에 `Instanced` 필드가 있을 때만 일한다. 없으면 비용이 없다.
 - 쓰기 전에 대상의 그 필드에서 `Instanced` 참조를 모은다. struct, 배열, Map 안도 본다. 안쪽 객체의 필드로는 내려가지 않는다. 그 객체가 지워지면 안의 것도 함께 지워진다.
 - 쓴 뒤 다시 모아 빠진 것이 후보다. Outer가 대상이 아니거나 타입이 선언한 하위 객체면 뺀다. 쓰기가 일부만 성공했어도 실제로 빠진 것만 후보다.
-- **남길 것을 가린다.** 63장의 지우기는 하나라도 걸리면 모두 거부하므로 먼저 거른다. 후보 밖에서 강하게 가리키는 후보를 남기고, 남긴 것에서 닿는 후보도 남긴다. 더 바뀌지 않을 때까지 되풀이한다. 열린 객체 전체를 도는 조회(`FindStrongReferrers`)는 후보 전체에 한 번만 부른다.
-- **지울 것끼리의 참조는 먼저 비운다.** 서로 가리키는 형제는 63장이 거부한다. 같은 Transaction에서 기록하며 null로 쓴 뒤 지운다.
+- **남길 것을 가린다.** 63장의 지우기는 하나라도 걸리면 모두 거부하므로 먼저 거른다. 후보 밖에서 강하게 가리키는 후보를 남기고, 남긴 것에서 닿는 후보도 남긴다. 더 바뀌지 않을 때까지 되풀이한다. 열린 객체 전체를 도는 조회(`CollectStrongReferrers`)는 후보 전체에 한 번만 부르고, 찾은 필드를 읽어 어느 후보를 가리키는지 안다. 필드로 설명되지 않는 참조가 섞였을 때만 후보마다 `FindStrongReferrers`를 부른다.
+- **지울 것끼리의 참조는 먼저 비운다.** 서로 가리키는 형제는 63장이 거부한다. 같은 Transaction에서 기록하며 null로 쓴 뒤(`TransactionHistory::CutStrongReferences`) 지운다.
 - **지우기가 실패하면** 이 명령의 Transaction이 가장 바깥일 때는 전체를 취소하고 실패를 돌려준다. 바깥 Transaction 안이면 객체를 남기고 Warning을 적는다.
 
 원소 복제는 반대로 사본의 참조를 새 객체로 바꾼다. 강한 참조를 담은 struct 원소는 지금 복제할 수 없으므로 `ObjectRefArray`의 원소만 해당한다. `Duplicate`로 만든 객체를 새 자리에 쓴다.
@@ -157,3 +157,4 @@ class InlineObjectEdits {
 |---|---|---|
 | 1 | 2027-01-03 | 첫 판 |
 | 2 | 2027-01-03 | 교차 검증 반영: 바깥 Transaction 안의 실패, 지울 것 거르기, 묶음 번호로 찾는 곳, 안쪽 행의 키와 기본값, 배열 되돌리기, 소유 규칙(IO-D9), 새 객체 등록 함수(IO-D10), 적을 필드의 표 |
+| 3 | 2027-01-03 | IO2를 쓰며 고침: `Within` 조건, 끌기 시작 거부, 남길 것을 가리는 조회와 참조 끊기에 쓰는 함수 |

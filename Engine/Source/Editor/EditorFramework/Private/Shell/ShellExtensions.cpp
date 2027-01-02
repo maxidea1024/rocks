@@ -10,7 +10,8 @@ namespace rocks::editor {
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
       drawerHosts_(allocator), editors_(allocator), windowCommands_(allocator),
-      detaching_(allocator), preSaveHooks_(allocator), preSaves_(allocator), thumbnails_(allocator),
+      detaching_(allocator), preSaveHooks_(allocator), preSaves_(allocator),
+      inlineInitializers_(allocator), inlineEntries_(allocator), thumbnails_(allocator),
       frames_(allocator), unsaved_(allocator), elementHelp_(allocator), commandlets_(allocator),
       tryouts_(allocator) {
 }
@@ -22,9 +23,9 @@ ShellExtensions::~ShellExtensions() noexcept {
         (pathPickerHandle_ != 0 ? 1u : 0u) + (referenceViewerHandle_ != 0 ? 1u : 0u) +
         (textPickerHandle_ != 0 ? 1u : 0u) + (activeViewportHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
-        !editors_.IsEmpty() || !windowCommands_.IsEmpty() || !thumbnails_.IsEmpty() ||
-        stageHandle_ != 0 || !frames_.IsEmpty() || !unsaved_.IsEmpty() || !elementHelp_.IsEmpty() ||
-        !commandlets_.IsEmpty() || !tryouts_.IsEmpty()) {
+        !inlineEntries_.IsEmpty() || !editors_.IsEmpty() || !windowCommands_.IsEmpty() ||
+        !thumbnails_.IsEmpty() || stageHandle_ != 0 || !frames_.IsEmpty() || !unsaved_.IsEmpty() ||
+        !elementHelp_.IsEmpty() || !commandlets_.IsEmpty() || !tryouts_.IsEmpty()) {
         Log::Error(
             LogEditorFramework,
             "The shell extension registry is destroyed with {Count} panel extension(s), "
@@ -32,18 +33,46 @@ ShellExtensions::~ShellExtensions() noexcept {
             "reference viewer, text picker or active viewport registrations, {Editors} asset "
             "editor(s), {Commands} "
             "window command "
-            "list(s), {PreSaves} pre-save hook(s), {Thumbnails} asset thumbnail(s), {Frames} "
+            "list(s), {PreSaves} pre-save hook(s), {Inline} inline object initializer(s), "
+            "{Thumbnails} asset thumbnail(s), {Frames} "
             "frame extension(s), {Unsaved} unsaved work question(s), {Help} element help "
             "extension(s), {Commandlets} commandlet(s) and {Tryouts} Tryout extension(s) still "
             "registered",
             entries_.Size(), pages_.Size(), factories, editors_.Size(), windowCommands_.Size(),
-            preSaves_.Size(), thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(),
-            unsaved_.Size(), elementHelp_.Size(), commandlets_.Size(), tryouts_.Size());
+            preSaves_.Size(), inlineEntries_.Size(),
+            thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(), unsaved_.Size(),
+            elementHelp_.Size(), commandlets_.Size(), tryouts_.Size());
     }
 
     // 남은 hook 등록을 표보다 먼저 놓는다(테이블 소멸자는 남은 등록을 Fatal로 막는다). 원소마다
     // token(hook Delegate)이 lease보다 먼저 부서진다(PreSaveEntry 선언 순서).
     preSaves_.Clear();
+    while (!inlineEntries_.IsEmpty()) {
+        ReleaseInlineInitializer(inlineEntries_.Size() - 1);
+    }
+}
+
+void ShellExtensions::ReleaseInlineInitializer(usize at) noexcept {
+    // 함수를 먼저 부수고 그 코드를 지키는 lease를 놓는다.
+    inlineInitializers_.Unregister(inlineEntries_[at].tableHandle);
+    (void)inlineEntries_.TryRemoveAt(at);
+}
+
+Result<ShellExtensionToken> ShellExtensions::RegisterInlineObjectInitializer(
+    InlineObjectInitializerExtension&& extension) noexcept {
+    if (auto reserved = inlineEntries_.TryEnsureCapacity(inlineEntries_.Size() + 1); !reserved) {
+        return Result<ShellExtensionToken>::Failure(reserved.Error());
+    }
+
+    auto added = inlineInitializers_.Register(extension.type, Move(extension.initializer));
+    if (!added) {
+        return Result<ShellExtensionToken>::Failure(added.Error());
+    }
+
+    const uint64 handle = nextHandle_++;
+    // 위에서 확보했으므로 실패하지 않는다.
+    (void)inlineEntries_.TryPushBack({handle, added.Value(), Move(extension.lease)});
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
 }
 
 Result<ShellExtensionToken>
@@ -1057,6 +1086,13 @@ void ShellExtensions::Release(uint64 handle) noexcept {
             // 테이블 등록(토큰)을 먼저 놓고 lease를 놓는다(원소 소멸도 선언 역순이라 같은 순서다).
             preSaves_[at].token.Reset();
             (void)preSaves_.TryRemoveAt(at);
+            return;
+        }
+    }
+
+    for (usize at = 0; handle != 0 && at < inlineEntries_.Size(); ++at) {
+        if (inlineEntries_[at].handle == handle) {
+            ReleaseInlineInitializer(at);
             return;
         }
     }

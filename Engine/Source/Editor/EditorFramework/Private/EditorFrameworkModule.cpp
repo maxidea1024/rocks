@@ -523,6 +523,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::LaneUiRenderer& renderer, ui::
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
                                    &extensions.AssetPreSave());
     assetEditing.SetNotifications(&notifications);
+    assetEditing.Editing().SetInlineObjectInitializers(&extensions.InlineInitializers());
     levels.SetNotifications(&notifications);
     // 끈 플러그인의 타입이 있는 레벨을 열면 그 플러그인을 알린다(Docs/Design/BuildTargets 3.15절).
     ShellMissingPlugins missingPlugins(allocator, plugins, *args.modules, notifications);

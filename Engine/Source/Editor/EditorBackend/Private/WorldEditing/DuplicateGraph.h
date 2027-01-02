@@ -15,6 +15,8 @@
 
 namespace rocks {
 
+class ObjectAccessContext;
+class ObjectRegistry;
 class World;
 
 } // namespace rocks
@@ -43,20 +45,27 @@ Result<bool> IsUnsavedActor(World& world, ObjectHandle actor) noexcept;
 Result<void> AppendDuplicateNodes(World& world, ObjectHandle root, Array<ObjectHandle>& nodes,
                                   HashSet<ObjectHandle>& skipped) noexcept;
 
+// 위와 같고 이미 모은 subtree(Outer가 앞서는 차례)에서 고른다. World가 없는 에셋의 객체에 쓴다.
+Result<void> AppendSavedNodes(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              Span<const ObjectHandle> subtree, Array<ObjectHandle>& nodes,
+                              HashSet<ObjectHandle>& skipped) noexcept;
+
 // nodes를 out에 저장한다. 복제하지 않는 필드(DuplicateTransient)는 뺀다. 접근 구간
 // (ObjectAccessScope) 안에서 부른다. 오류: SaveObjectGraphSet의 오류.
-Result<void> SaveDuplicateGraph(World& world, Span<const ObjectHandle> nodes,
-                                DuplicateGraph& out) noexcept;
+Result<void> SaveDuplicateGraph(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                Span<const ObjectHandle> nodes, DuplicateGraph& out) noexcept;
 
 // graph를 읽을 Stage를 만들고 검증한다(Validate까지). baseOuter가 null이 아니면 맨 위 노드를 그
 // 아래에 baseNames의 이름으로 만든다(ObjectGraphInput::baseNames). 오류: Stage의 오류, 할당 실패.
 Result<UniquePtr<ObjectGraphStage>>
-MakeDuplicateStage(World& world, const DuplicateGraph& graph, ObjectHandle baseOuter = {},
+MakeDuplicateStage(ObjectRegistry& registry, const ObjectAccessContext& access,
+                   const DuplicateGraph& graph, ObjectHandle baseOuter = {},
                    Span<const StringView> baseNames = {}) noexcept;
 
 // 리플렉션 밖 편집 데이터를 from의 노드에서 같은 자리의 to의 노드로 옮긴다. 오류: 형 hook의 오류,
 // 할당 실패.
-Result<void> CopyDuplicateNativeData(Allocator& allocator, World& world,
+Result<void> CopyDuplicateNativeData(Allocator& allocator, ObjectRegistry& registry,
+                                     const ObjectAccessContext& access,
                                      Span<const ObjectHandle> from,
                                      Span<const ObjectHandle> to) noexcept;
 

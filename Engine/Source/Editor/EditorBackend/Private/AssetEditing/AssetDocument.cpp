@@ -1,10 +1,41 @@
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 
+#include "AssetInlineObjects.h"
+
+#include <EditorBackend/Transactions/TransactionHistory.h>
+
 namespace rocks::editor {
 
-AssetDocument::AssetDocument(Allocator& allocator, RegistryEditing& editing,
-                             const EditorPackageSet& set, AssetId id, ObjectHandle package) noexcept
+AssetDocument::AssetDocument(Allocator& allocator, RegistryEditing& editing, EditorPackageSet& set,
+                             AssetId id, ObjectHandle package) noexcept
     : EditDocument(allocator, editing), set_(set), id_(id), package_(package) {
+}
+
+Result<void> AssetDocument::Start() noexcept {
+    if (inlineObjects_.Get() == nullptr) {
+        auto made = UniquePtr<detail::AssetInlineObjects>::TryMake(History().GetAllocator(),
+                                                                   History(), set_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        inlineObjects_ = Move(made.Value());
+        inlineObjects_->SetInitializers(initializers_);
+    }
+
+    return EditDocument::Start();
+}
+
+InlineObjectEdits* AssetDocument::InlineObjects() noexcept {
+    return inlineObjects_.Get();
+}
+
+void AssetDocument::SetInlineObjectInitializers(
+    const InlineObjectInitializers* initializers) noexcept {
+    initializers_ = initializers;
+    if (inlineObjects_.Get() != nullptr) {
+        inlineObjects_->SetInitializers(initializers);
+    }
 }
 
 bool AssetDocument::IsReadOnly() const noexcept {

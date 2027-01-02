@@ -2,11 +2,11 @@
 
 #include "InspectorBuilder.h"
 #include "InspectorLog.h"
-#include "InspectorTypeFilters.h"
 
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/InlineObjects/FieldTypeFilters.h>
 #include <EditorBackend/ObjectGone.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>

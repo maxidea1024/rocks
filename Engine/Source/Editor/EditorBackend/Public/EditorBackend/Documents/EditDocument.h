@@ -16,6 +16,7 @@ namespace rocks::editor {
 class AssetDocument;
 class EditDocumentGate;
 class FieldSuggestions;
+class InlineObjectEdits;
 class WorldDocument;
 
 // 필드 편집 위치 wanted(FieldEditorMeta::scope)가 대상 위치 target(EditDocument::TargetScope)에서
@@ -153,6 +154,11 @@ public:
     virtual bool ConcernsPackages(Span<const AssetId> packages) const noexcept {
         (void)packages;
         return true;
+    }
+
+    // 속성 안의 객체(Instanced 필드)를 만들고 지우는 방법이다. 이 문서가 다루지 않으면 null이다.
+    virtual InlineObjectEdits* InlineObjects() noexcept {
+        return nullptr;
     }
 
     // World 문서면 자신이다(구조 명령의 문서 종류 판정 — WorldCommands). 기본은 null이다.
