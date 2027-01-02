@@ -49,7 +49,7 @@
 
 | 끝난 것 | 바꿈 |
 |---|---|
-| 없음 쪽 항목의 스냅샷 import | 강한 것은 형을 쥔 채 null로 바꾼다. weak는 죽은 handle을 그대로 둔다 |
+| 없음 쪽 항목의 스냅샷 import | 형을 쥔 채 null로 바꾼다. 그 참조만 비운 채 되살아난다 |
 | 없음 쪽 항목의 부착 부모(부모 없이 없앤 child) | `before`를 부모 없음과 `after.relative`로 바꾼다. 없애기 직전의 World 자리가 거기에 있다. shear로 World 값을 얻지 못했던 child는 상대 값 그대로다 |
 | 산 child의 부착 기록에서 child, `before` 부모, `after` 부모 중 하나 | 그 항목을 뺀다. null 부모는 "떼기"라서 바꿔 두면 undo가 child를 떼어 낸다 |
 | 루트 바꾸기의 Actor, `before` 루트, `after` 루트 중 하나 | 그 기록을 뺀다 |
@@ -57,8 +57,8 @@
 | 없음 쪽 항목의 owner가 끝났거나 새 객체로 바뀜 | 그 항목을 뺀다. 붙잡은 슬롯은 (Outer, 이름)으로 맞추므로 새 Outer 아래에서 되살릴 수 없다 |
 | Level | 그대로 기록부를 비운다 |
 
-- **import의 형.** `LoadObjectGraph`는 죽은 강한 import를 거부하고, 형이 없는 null import도 거부한다. 그래서 `SubtreeEntry`의 import는 `PlacedPrefabSnapshot`처럼 `{target, type, nativeType, strong}`을 쥔다. `World::RestoreActor`와 `RestoreComponent`는 import마다의 형을 선택으로 받아 `LoadObjectGraph`에 넘긴다. 형을 준 null import는 빈 참조로 읽는다. 푸는 규칙은 `PlacedPrefabSnapshot::ResolveImports`를 공용으로 옮겨 둘이 함께 쓴다.
-- **미리 보기.** 뺀 항목의 노드는 다른 기록에도 있다. 더한 Component의 삭제를 빼면, 앞 단계의 참조 끊기에는 그 Component가 옛 값으로 남고 더 앞의 추가 기록에도 루트로 남는다. 그래서 `RemapObjects`는 본 걷기 앞에 단계마다 `CollectDropped`를 묻는다. 뺄 항목의 노드를 `ended`에 더하고, 더 늘지 않을 때까지 되풀이한다. 본 걷기는 넓힌 표로 한 번 한다. 선택의 `Remap`도 넓힌 표를 쓴다.
+- **import의 형.** `LoadObjectGraph`는 죽은 강한 import를 거부하고, 형이 없는 null import도 거부한다. 그래서 `SubtreeEntry`의 import는 `PlacedPrefabSnapshot`처럼 `{target, type, nativeType, strong}`을 쥔다. `World::RestoreActor`와 `RestoreComponent`는 import마다의 형을 선택으로 받아(`WorldRestoreLoaded::importTypes`) `LoadObjectGraph`에 넘긴다. 형을 준 null import는 빈 참조로 읽는다. 푸는 규칙은 `SnapshotImports`로 옮겨 둘이 함께 쓴다. 알리지 않았는데 죽어 있는 강한 대상은 `SubtreeRecord`에서는 지금처럼 실패다. 다른 기록이 그 객체를 되살린 뒤 다시 할 수 있다.
+- **미리 보기.** 뺀 항목의 노드는 다른 기록에도 있다. 더한 Component의 삭제를 빼면, 앞 단계의 참조 끊기에는 그 Component가 옛 값으로 남고 더 앞의 추가 기록에도 루트로 남는다. 그래서 `RemapObjects`는 본 걷기 앞에 단계마다 `CollectDropped`를 묻는다. 뺄 항목의 노드를 `ended`에 더하고, 더 늘지 않을 때까지 되풀이한다. 본 걷기는 넓힌 표로 한 번 한다. 선택은 산 객체만 쥐므로 원래 표로 충분하다.
 - **빈 단계.** 항목이 모두 빠진 단계는 그대로 두고 `HasEffect()`가 거짓을 낸다. 지금의 `DropNoEffect`가 그런 Transaction을 dirty 인계까지 맞춰 지운다. 단계를 빼면 `HasNoEffect`가 빈 Transaction을 알아보지 못한다.
 - 항목을 빼면 그 편집은 되돌릴 수 없다. 기록부가 통째로 비는 것보다 낫다. 뺀 수를 `ObjectRemapOutcome`에 더하고 Warning 한 번에 적는다.
 - **Sparks reload에도 걸린다.** 형이 사라진 객체의 기록이 그 항목만 빠진다. [Strata 15장](../RocksStrata/15-Transactions.ko.md) 15.13절의 "비움" 규칙과 로그 문구, 그 규칙을 보던 시험(`EndedRootResets`, `DestroyedComponentOwnerReplacedResets`)을 함께 고친다.

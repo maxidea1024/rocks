@@ -767,6 +767,9 @@ private:
     // 수를 돌려준다. 일시 오류(할당 등)로 묶지 못한 필드가 있으면 표시를 남긴다 — 이번 적용은 그
     // 대상의 실패로 알려지고 다음 적용이 다시 해 본다.
     usize RebindRevived(TransactionTarget& target) noexcept;
+    // 구조 단계가 뺄 항목의 객체를 table의 끝난 것에 더한다(StructuralStep::CollectDropped). 오류:
+    // 할당 실패.
+    Result<void> AddDroppedObjects(ObjectRemapTable& table) const noexcept;
     // 참조 기록의 handle을 다시 고정하고(null·기록부 구조 단계가 덮는 것·중복 제외) 예산 계수를
     // 서로 다른 handle 수로 다시 센다. 실패는 Warning이다.
     // 고정하지 못한 대상이 있으면 Warning을 남기고 처음 오류를 돌려준다.
