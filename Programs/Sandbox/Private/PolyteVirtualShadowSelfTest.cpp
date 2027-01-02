@@ -41,6 +41,9 @@ using shader::ShaderFloat4;
 constexpr uint32 ShadowFrames = VirtualShadowTestStage::MinFrames;
 // voxel의 구멍은 이만큼에 하나보다 드물다.
 constexpr uint32 HoleShare = 50;
+// page가 올라오는 동안 견주지 않는 texel은 본 것의 이만큼에 하나보다 많지 않다. 그런 구는
+// 하나뿐이다.
+constexpr uint32 LoadingShare = 4;
 // 하드웨어와 compute가 다르게 그린 texel은 이만큼에 하나보다 드물다. 정점이 1/256 texel 격자의 딱
 // 가운데에 놓이면 장치마다 다르게 반올림할 수 있어 0은 아니다.
 constexpr uint32 DifferentShare = 5000;
@@ -284,6 +287,8 @@ PolyteShadowTally PolyteVirtualShadowRun::Compare() noexcept {
     }
 
     (void)test_.Check(tally.holes * HoleShare <= tally.voxels, "the voxels have few holes");
+    (void)test_.Check(tally.loading * LoadingShare <= tally.texels + tally.loading,
+                      "most texels are compared while pages load");
     total_.covered += tally.covered;
     total_.coveredStatic += tally.coveredStatic;
     total_.voxels += tally.voxels;
