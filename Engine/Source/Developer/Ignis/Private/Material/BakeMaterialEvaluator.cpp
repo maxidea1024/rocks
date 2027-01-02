@@ -89,10 +89,11 @@ namespace rocks::bake_material {
 
 BakeMaterialEvaluator::BakeMaterialEvaluator(Allocator& allocator) noexcept
     : roots_(allocator), constants_(allocator), constantLeaves_(allocator),
-      constantMembers_(allocator), pixelReach_(allocator), vertexReach_(allocator),
-      computed_(allocator), slots_(allocator), words_(allocator), vertexValues_(allocator),
-      vertexRoots_(allocator), cornerSlots_(allocator), cornerWords_(allocator),
-      normalWords_(allocator), pendings_(allocator), pendingMasks_(allocator), stack_(allocator) {
+      constantMembers_(allocator), choices_(allocator), pixelReach_(allocator),
+      vertexReach_(allocator), computed_(allocator), slots_(allocator), words_(allocator),
+      vertexValues_(allocator), vertexRoots_(allocator), cornerSlots_(allocator),
+      cornerWords_(allocator), normalWords_(allocator), pendings_(allocator),
+      pendingMasks_(allocator), stack_(allocator) {
 }
 
 Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
@@ -116,6 +117,10 @@ Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
     values_ = module.Values();
     options_ = options;
     if (auto found = FindConstantBlock(module); !found) {
+        return found;
+    }
+
+    if (auto found = FindBakeFixedChoices(values_, table, choices_); !found) {
         return found;
     }
 
@@ -232,8 +237,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
 
     // 픽셀 닿음(Interpolate에서 멈춤)이다. PixelNormal이나 ReflectionVector가 닿으면 Normal 결과를
     // 더한다(대표 노멀).
-    material::IrValueId violation =
-        PropagateBakeMaterialReach(values_, pixelReach_.View(), true, constantLeaves_.View());
+    material::IrValueId violation = PropagateBakeMaterialReach(
+        values_, pixelReach_.View(), true, constantLeaves_.View(), choices_.View());
     if (violation != material::NoIrValue) {
         failedValue_ = violation;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -244,8 +249,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
     if (evaluatorValue_ != material::NoIrValue && results_.normal != material::NoIrValue) {
         normalRoot_ = results_.normal;
         pixelReach_[normalRoot_] = evaluator::Marked;
-        violation =
-            PropagateBakeMaterialReach(values_, pixelReach_.View(), true, constantLeaves_.View());
+        violation = PropagateBakeMaterialReach(values_, pixelReach_.View(), true,
+                                               constantLeaves_.View(), choices_.View());
         if (violation != material::NoIrValue) {
             failedValue_ = violation;
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -271,8 +276,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
         }
     }
 
-    violation =
-        PropagateBakeMaterialReach(values_, vertexReach_.View(), false, constantLeaves_.View());
+    violation = PropagateBakeMaterialReach(values_, vertexReach_.View(), false,
+                                           constantLeaves_.View(), choices_.View());
     if (violation != material::NoIrValue) {
         failedValue_ = violation;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -508,6 +513,11 @@ Result<void> BakeMaterialEvaluator::Evaluate(const BakeMaterialBatch& batch,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 미분은 quad의 네 칸을 모두 읽는다.
+    if (batch.kind == BakeMaterialBatchKind::PointQuad && batch.laneCount != BakeMaterialLanes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (batch.Interpolates() && !vertexRoots_.IsEmpty() && batch.barycentrics == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -731,6 +741,11 @@ Result<void> BakeMaterialEvaluator::Visit(material::IrValueId root) noexcept {
 
             for (uint32 at = value.operandCount; at > 0; --at) {
                 const material::IrValueId operand = value.operands[at - 1];
+                // 고르지 않은 쪽은 닿지 않은 값이라 칸이 없다.
+                if (SkipsBakeOperand(choices_.View(), id, at - 1)) {
+                    continue;
+                }
+
                 if (computed_[operand] == evaluator::Unmarked) {
                     stack_[depth++] = Frame{operand, evaluator::StageOperands};
                 }

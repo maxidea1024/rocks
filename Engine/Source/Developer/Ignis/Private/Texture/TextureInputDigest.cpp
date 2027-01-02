@@ -1,6 +1,6 @@
 #include "TextureInputDigest.h"
 
-#include "../Texture/BakeTextureSource.h"
+#include "BakeTextureSource.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetNugget/NuggetKey.h>
@@ -11,7 +11,7 @@
 #include <Texture/TextureBuildSettings.generated.h>
 #include <TextureTools/TextureBuild.h>
 
-namespace rocks::bake_extract {
+namespace rocks::bake_texture {
 
 namespace texture_input_digest_cpp {
 
@@ -22,8 +22,7 @@ void WriteBulk(NuggetKeyWriter& writer, const BulkDataRef& bulk) noexcept {
     writer.WriteU64(bulk.rawBytes);
 }
 
-void WriteSampler(NuggetKeyWriter& writer,
-                  const bake_texture::BakeTextureSampler& sampler) noexcept {
+void WriteSampler(NuggetKeyWriter& writer, const BakeTextureSampler& sampler) noexcept {
     writer.WriteU32(static_cast<uint32>(sampler.filter));
     writer.WriteU32(static_cast<uint32>(sampler.addressU));
     writer.WriteU32(static_cast<uint32>(sampler.addressV));
@@ -57,7 +56,7 @@ void WriteCooked(NuggetKeyWriter& writer, const TexturePlatformData& data) noexc
 
 // 원본의 형식·크기는 유효 설정에 있다.
 Result<void> WriteBuild(NuggetKeyWriter& writer, Allocator& allocator, EditorPackageSet& packages,
-                        const bake_texture::BakeTextureSource& source) noexcept {
+                        const BakeTextureSource& source) noexcept {
     ObjectRegistry& registry = packages.Registry();
     auto lease = registry.Types().AcquireValueType(GeneratedType<TextureBuildSettings>::Id(),
                                                    TypeKind::Struct);
@@ -83,7 +82,7 @@ Result<void> WriteBuild(NuggetKeyWriter& writer, Allocator& allocator, EditorPac
 } // namespace texture_input_digest_cpp
 
 Result<ContentHash> TextureInputDigest(Allocator& allocator, EditorPackageSet& packages,
-                                       const bake_texture::BakeTextureSource& source) noexcept {
+                                       const BakeTextureSource& source) noexcept {
     using namespace texture_input_digest_cpp;
     NuggetKeyWriter writer;
     writer.WriteU32(static_cast<uint32>(source.kind));
@@ -105,4 +104,4 @@ Result<ContentHash> TextureInputDigest(Allocator& allocator, EditorPackageSet& p
     return writer.Finish();
 }
 
-} // namespace rocks::bake_extract
+} // namespace rocks::bake_texture

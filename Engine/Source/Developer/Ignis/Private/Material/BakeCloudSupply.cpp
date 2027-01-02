@@ -70,6 +70,7 @@ Result<void> BakeCloudSupply::Extern(const material::IrValue& value,
     case BakeContextSource::Evaluator:
     case BakeContextSource::Unsupported:
     case BakeContextSource::Sky:
+    case BakeContextSource::Hlod:
         break;
     }
 
