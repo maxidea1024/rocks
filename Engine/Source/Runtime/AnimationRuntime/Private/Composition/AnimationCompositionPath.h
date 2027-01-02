@@ -14,6 +14,8 @@ struct AnimationCompositionPathPiece {
     float end = 0.0f;
     // 이 구간에서 섹션에 들어갔다고 알렸다.
     bool enters = false;
+    // 시간이 흘러 지나간 구간이다. 위치가 바뀌지 않을 만큼 짧으면 길이가 0이어도 참이다.
+    bool isPassed = false;
 };
 
 // 재생 하나가 최근에 지나간 구간이다(Docs/Design/AnimationComposition 6.12.2절). 구간마다 차례

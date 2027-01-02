@@ -175,6 +175,13 @@ Result<void> LevelLoader::SetStreamingDriver(LevelStreamingDriver* driver) noexc
 
 마지막 행은 UE와 다르다. UE는 레벨을 숨기기만 하고 같은 Actor를 다시 보이게 한다. Rocks에는 편입을 되돌리는 길이 없고, 끝난 Actor를 되살리는 것은 수명 계약(EndPlay 뒤 재사용 없음)을 깬다. 그래서 다시 읽은 새 Actor로 시작한다(WSD6). 준비를 먼저 거는 까닭은 에셋 lease가 이어져 다시 읽지 않게 하기 위해서다.
 
+**내리기 미루기.** 편입한 셀을 내리거나 준비 상태로 낮추기 전에 `IStreamingCellHold`에 묻는다([HLOD](../Hlod/README.ko.md) 6.4절). 참이면 셀은 `Activated`로 남고 다음 판정에서 다시 묻는다. 다시 바라게 되면 그대로 쓴다.
+
+- `WorldStreamingSubsystem::SetCellHold`로 하나를 단다. 스트리밍이 도는 동안에는 달 수 없다(`Busy`). 시작 알림을 놓치기 때문이다.
+- 묻지 않는 때: 게임이 부탁한 기다리기(`AllCells`), 스트리밍 멈춤, 다시 올리기를 부탁받은 셀. 늦은 셀 때문에 거는 기다리기(`SlowCells`)에서는 묻는다.
+- 같은 창으로 맵의 시작과 끝, 프레임마다의 진행(`AfterAdvance`의 편입 다음)도 알린다.
+- 쥔 셀은 동시 준비 한도를 쓰지 않는다. `IsCellHeld`로 본다.
+
 셀을 내리면 실행 중 바뀐 Actor 상태는 사라지고, 다시 올리면 저장된 처음 상태다(UE와 같다). 셀 밖으로 나간 셀 Actor도 그 셀과 함께 내려간다(EIP 10.4절). 실행 중 `SpawnActor`한 Actor는 지금 규칙대로 지정한 Level(기본 persistent Level)에 든다.
 
 ### 4.4.4 층 상태
@@ -267,6 +274,8 @@ Result<bool> IsAllStreamingCompleted() const noexcept;
 
 - 스트리밍 레벨이 아니면 참이다. 시작 대기(4.1.2절)이거나 맵이 `Failed`면 거짓이다. `IsAllStreamingCompleted`는 스트리밍 방식을 바꾼 뒤 다음 판정까지도 거짓이다.
 - `Failed` 셀은 목표에 이르지 못한 것이다(거짓 — UE와 같다). 로딩 화면이 끝나지 않는 원인은 `CellState`와 `CellError`, `world_streaming.dump`(4.13절)로 본다.
+- 읽지 못한 HLOD 셀은 세지 않는다. 먼 그림 하나 때문에 순간 이동이 끝나지 않으면 안 된다. 실패는 `CellError`와 Error 로그로 남는다.
+- `QueryLayer`는 `IStreamingCellHold`가 쥔 셀을 다 내려간 것으로 본다.
 - 질의는 읽기만 한다. 목적지를 미리 읽으려면 그 위치의 소스를 내는 제공자를 등록한다. `Owner.Teleport`(Sparks EI4e2, [52.3절](../ScriptRuntime/52-EI4e.ko.md))가 "목적지 소스 등록 → `QueryStreaming`으로 대기 → `Actor::TeleportTo` → 두 프레임 뒤 소스 해제"로 그렇게 한다.
 
 ### 4.7.2 엔진 동기 구간
@@ -393,7 +402,7 @@ UE PIE는 셀을 메모리에서 만들어 스트리밍한다. Rocks Tryout도 �
 
 ## 4.13 진단
 
-- Trace 구간: 판정, 편입, 막고 기다리기. 동기 구간(4.7.2절)은 걸린 시간을 적은 표지다. 계수: `world_streaming.loading_cells`·`loaded_cells`·`activated_cells`·`failed_cells`(프로세스의 모든 World 합), `reused_selections`(건너뛴 판정), `adopt_us`(앞 프레임 뒤로 편입에 쓴 시간. 막고 기다리는 동안의 편입과 실패한 편입도 든다. 편입이 없으면 0).
+- Trace 구간: 판정, 편입, 막고 기다리기. 동기 구간(4.7.2절)은 걸린 시간을 적은 표지다. 계수: `world_streaming.loading_cells`·`loaded_cells`·`activated_cells`·`failed_cells`·`held_cells`(프로세스의 모든 World 합), `reused_selections`(건너뛴 판정), `adopt_us`(앞 프레임 뒤로 편입에 쓴 시간. 막고 기다리는 동안의 편입과 실패한 편입도 든다. 편입이 없으면 0).
 - 콘솔 명령 `world_streaming.dump`: 상태별 셀 수, 소스 목록, 층 상태, 바라거나 읽은 셀마다 이름·지금·원함·정렬 값. World가 여럿이면 `WorldStreamingSubsystem`이 있는 World 가운데 가장 나중에 만든 것이다. 그 맵이 스트리밍하지 않으면 `Idle`로 나온다. 같은 글은 `WorldStreamingSubsystem::Describe`가 준다.
 - 디버그 그리기 CVar `world_streaming.draw`: 0 끔 · 1 셀 경계 · 2 셀 내용 상자와 소스 범위를 더함. 색은 상태별이다. 2에서 층이 있는 셀은 공급자가 층 색(`debugColor` — EditorOnly)을 알면 내용 상자를 그 색으로 그린다(Tryout). World 디버그 선 API로 그린다.
 - 정렬 값 글자는 그리지 않는다. World에 글자 디버그 그리기가 아직 없다. 값은 dump로 본다. 글자 그리기가 생기면 2에 더한다.

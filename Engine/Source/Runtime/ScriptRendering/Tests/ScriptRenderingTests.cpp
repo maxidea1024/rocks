@@ -304,8 +304,9 @@ struct RenderingScene {
 
     // 에셋을 쿠킹해 올리고 모듈을 컴파일해 session에 더한다. withAssets가 거짓이면 에셋 bridge를
     // 더하지 않는다.
-    // hasCollection이 거짓이면 `/Game/P4`가 쿠킹에 없다.
-    bool Prepare(bool withAssets = true, bool hasCollection = true) noexcept {
+    // hasCollectionFile이 거짓이면 `/Game/P4`는 쿠킹 목록에만 있고 파일이 없다. 목록에도 없는
+    // 경로는 session을 묶을 때 거절되므로(에셋 literal) 부를 때까지 가지 않는다.
+    bool Prepare(bool withAssets = true, bool hasCollectionFile = true) noexcept {
         RenderTargetNode target;
         target.id = TargetPackage;
         target.sizeX = AssetWidth;
@@ -318,9 +319,18 @@ struct RenderingScene {
             !RegisterScriptWorldTypes(rig.modules) || !textures.AddRenderTarget(target) ||
             !textures.AddAsset<Material>(MaterialPackage, bulk,
                                          [](Material&) noexcept { return true; }) ||
-            !textures.AddTexture(texture) || (hasCollection && !AddCollection()) ||
-            !textures.Start()) {
+            !textures.AddTexture(texture) || !AddCollection() || !textures.Start()) {
             return FailWith("rig", "cooked packages");
+        }
+
+        // 컬렉션은 마지막에 더한 패키지다.
+        auto* const collectionFile = textures.io.FindFile(textures.paths.Last().View());
+        if (collectionFile == nullptr) {
+            return FailWith("rig", "collection file");
+        }
+
+        if (!hasCollectionFile) {
+            collectionFile->completeError = ErrorCode::NotFound;
         }
 
         parent.Install(rig.resources);
@@ -955,7 +965,7 @@ TEST(ScriptRendering_UnreadableCollections) {
     CHECK(scene.Faults() == 0);
 }
 
-// 에셋이 없는 컬렉션이면 파라미터가 아니라 컬렉션을 읽지 못했다고 알린다.
+// 파일이 없는 컬렉션이면 파라미터가 아니라 컬렉션을 읽지 못했다고 알린다.
 TEST(ScriptRendering_MissingCollection) {
     Logs logs;
     RenderingScene scene;

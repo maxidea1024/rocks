@@ -138,6 +138,11 @@ TEST(WorldIntegration_MeshRuntimeMaterialErrors) {
 
     StaticMeshComponent loose(bench.rig.allocator);
     CHECK(loose.CreateRuntimeMaterial(0).Error() == ErrorCode::NotReady);
+    CHECK(loose.NumOverrideMaterials() == 0);
+    // 만들지 못해도 고른 원본은 override로 남는다.
+    CHECK(loose.CreateRuntimeMaterial(0, ParentAsset).Error() == ErrorCode::NotReady);
+    CHECK(loose.NumOverrideMaterials() == 1 && loose.RuntimeMaterial(0).IsNull());
+    CHECK(loose.RenderMaterial(0) == SceneMaterialRef(ParentAsset));
     CHECK(loose.SetRuntimeMaterial(0, foreign.Value()).Error() == ErrorCode::NotReady);
     CHECK(loose.SetScalarOnMaterials(bench.Parameter("Wetness"), 1.0f).Error() ==
           ErrorCode::NotReady);

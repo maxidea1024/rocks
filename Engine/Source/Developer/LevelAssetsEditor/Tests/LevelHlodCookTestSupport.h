@@ -223,6 +223,8 @@ private:
         record.grid.name = grid.Value();
         record.grid.cellSize = HlodCellSize;
         record.grid.loadingRange = HlodLoadingRange;
+        // 굽기는 HLOD 격자를 늘 클라이언트 전용으로 정한다. 쿠킹은 이것까지 견준다.
+        record.grid.clientOnlyVisible = true;
         record.sourceGrid = source.Value();
         record.sourceLoadingRange = DefaultStreamingLoadingRange;
         data.publishId = Guid{0x5055424cull, 1};

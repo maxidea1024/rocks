@@ -86,7 +86,7 @@ struct RearrangementSubtable
 
     HB_ALWAYS_INLINE
     void transition (hb_buffer_t *buffer,
-		     StateTableDriver<Types, EntryData, Flags> *driver,
+		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
 		     const Entry<EntryData> &entry)
     {
       unsigned int flags = entry.flags;
@@ -507,7 +507,7 @@ struct LigatureSubtable
 
     HB_ALWAYS_INLINE
     void transition (hb_buffer_t *buffer,
-		     StateTableDriver<Types, EntryData, Flags> *driver,
+		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
 		     const Entry<EntryData> &entry)
     {
       DEBUG_MSG (APPLY, nullptr, "Ligature transition at %u", buffer->idx);
@@ -810,7 +810,7 @@ struct InsertionSubtable
 
     HB_ALWAYS_INLINE
     void transition (hb_buffer_t *buffer,
-		     StateTableDriver<Types, EntryData, Flags> *driver,
+		     StateTableDriver<Types, EntryData, Flags> *driver HB_UNUSED,
 		     const Entry<EntryData> &entry)
     {
       if (entry.data.markedInsertIndex != 0xFFFF ||
@@ -1031,7 +1031,7 @@ struct hb_accelerate_subtables_context_t :
   }
   static return_t default_return_value () { return hb_empty_t (); }
 
-  bool stop_sublookup_iteration (return_t r) const { return false; }
+  bool stop_sublookup_iteration (return_t r HB_UNUSED) const { return false; }
 
   hb_accelerate_subtables_context_t (hb_applicable_t *array_, unsigned num_glyphs_) :
 				     hb_dispatch_context_t<hb_accelerate_subtables_context_t> (),

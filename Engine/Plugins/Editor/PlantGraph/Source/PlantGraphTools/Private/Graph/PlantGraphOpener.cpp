@@ -201,6 +201,28 @@ uint32 PlantGraphOpener::FindOutermost(Guid id) const noexcept {
     return None;
 }
 
+Result<bool> PlantGraphOpener::IsIntoClosedPin(const nodegraph::GraphEdge& edge,
+                                               const nodegraph::GraphNode& node) const noexcept {
+    const PlantGraphCatalog& catalog = nodes_.Catalog();
+    const PlantNodeType* const type = catalog.Find(node.type);
+    if (type == nullptr || type->openInputs == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    auto open = catalog.OpenInputs(allocator_, node);
+    if (!open) {
+        return Result<bool>::Failure(open.Error());
+    }
+
+    for (usize pin = 0; pin < type->inputs.Size(); ++pin) {
+        if (catalog.InputKey(node.type, pin) == edge.toPin) {
+            return Result<bool>::Success((open.Value() >> pin & 1) == 0);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
 Result<void> PlantGraphOpener::KeepNeeded(nodegraph::Graph& kept) noexcept {
     const Span<const nodegraph::GraphEdge> edges = main_.edges.View();
     Array<bool> isNeeded(allocator_);
@@ -208,6 +230,7 @@ Result<void> PlantGraphOpener::KeepNeeded(nodegraph::Graph& kept) noexcept {
     // 노드마다 들어오는 첫 간선과, 간선마다 같은 노드로 들어오는 다음 간선이다.
     Array<uint32> firstEdge(allocator_);
     Array<uint32> nextEdge(allocator_);
+    Array<bool> isClosed(allocator_);
     auto sized = isNeeded.TryResize(main_.nodes.Size());
     if (sized) {
         sized = firstEdge.TryResize(main_.nodes.Size());
@@ -215,6 +238,10 @@ Result<void> PlantGraphOpener::KeepNeeded(nodegraph::Graph& kept) noexcept {
 
     if (sized) {
         sized = nextEdge.TryResize(edges.Size());
+    }
+
+    if (sized) {
+        sized = isClosed.TryResize(edges.Size());
     }
 
     if (!sized) {
@@ -232,6 +259,16 @@ Result<void> PlantGraphOpener::KeepNeeded(nodegraph::Graph& kept) noexcept {
     };
     for (uint32 edge = 0; edge < edges.Size(); ++edge) {
         if (const uint32 to = indexOf(edges[edge].toNode); to != None) {
+            auto closed = IsIntoClosedPin(edges[edge], main_.nodes[to]);
+            if (!closed) {
+                return Result<void>::Failure(closed.Error());
+            }
+
+            isClosed[edge] = closed.Value();
+            if (isClosed[edge]) {
+                continue;
+            }
+
             nextEdge[edge] = firstEdge[to];
             firstEdge[to] = edge;
         }
@@ -278,9 +315,10 @@ Result<void> PlantGraphOpener::KeepNeeded(nodegraph::Graph& kept) noexcept {
         }
     }
 
-    for (const nodegraph::GraphEdge& edge : edges) {
-        if (const uint32 to = indexOf(edge.toNode); to != None && isNeeded[to]) {
-            if (auto added = kept.edges.TryPushBack(edge); !added) {
+    for (usize edge = 0; edge < edges.Size(); ++edge) {
+        const uint32 to = indexOf(edges[edge].toNode);
+        if (to != None && isNeeded[to] && !isClosed[edge]) {
+            if (auto added = kept.edges.TryPushBack(edges[edge]); !added) {
                 return added;
             }
         }

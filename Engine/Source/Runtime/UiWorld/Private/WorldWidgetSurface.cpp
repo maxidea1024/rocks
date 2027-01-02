@@ -118,16 +118,16 @@ Result<RuntimeMaterialId> WorldWidgetComponent::CreateRuntimeMaterial(int32 inde
         return MeshComponent::CreateRuntimeMaterial(index, source);
     }
 
-    if (!IsRegistered()) {
-        return Created::Failure(ErrorCode::NotReady);
-    }
-
     if (!source.IsNull()) {
         SoftObjectRef<MaterialBase> material(replacedMaterials_.GetAllocator());
         material.asset = source;
         if (auto assigned = SetMaterial(0, material); !assigned) {
             return Created::Failure(assigned.Error());
         }
+    }
+
+    if (!IsRegistered()) {
+        return Created::Failure(ErrorCode::NotReady);
     }
 
     return EnsureSurfaceMaterial();

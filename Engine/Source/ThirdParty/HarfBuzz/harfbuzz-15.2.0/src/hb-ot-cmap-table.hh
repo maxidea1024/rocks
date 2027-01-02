@@ -380,9 +380,9 @@ struct CmapSubtableFormat4
     struct Counter {
       unsigned segcount = 0;
 
-      void operator() (hb_codepoint_t start,
-                       hb_codepoint_t end,
-                       int delta) {
+      void operator() (hb_codepoint_t start HB_UNUSED,
+                       hb_codepoint_t end HB_UNUSED,
+                       int delta HB_UNUSED) {
         segcount++;
       }
     } counter;
@@ -718,7 +718,7 @@ struct CmapSubtableFormat4
     accel.init (this, subtable_data_size);
     return accel.get_glyph_func (&accel, codepoint, glyph);
   }
-  bool get_glyph (hb_codepoint_t codepoint, hb_codepoint_t *glyph) const
+  bool get_glyph (hb_codepoint_t codepoint HB_UNUSED, hb_codepoint_t *glyph HB_UNUSED) const
   { return false; }
 
   void collect_unicodes (hb_set_t *out, unsigned int subtable_data_size) const

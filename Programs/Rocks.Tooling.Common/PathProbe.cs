@@ -23,6 +23,21 @@ public static class PathProbe
     public static bool IsDirectory(string? path) => Attributes(path) is FileAttributes found ? (found & FileAttributes.Directory) != 0 : Directory.Exists(path);
 
     /// <summary>
+    /// 링크가 아닌 파일이나 폴더가 있다고 확실히 아는가다. 거짓은 모른다는 뜻이다(없거나, 링크이거나, 이름으로 물을 수 없는 호스트) — 부르는 쪽이
+    /// <see cref="FileSystemInfo.ResolveLinkTarget"/>으로 묻는다.
+    /// </summary>
+    public static bool IsPlainEntry(string path) => Attributes(path) is not null;
+
+    /// <summary>폴더가 없으면 만든다. 이미 있는 폴더는 열지 않는다(<see cref="Directory.CreateDirectory(string)"/>는 있어도 연다).</summary>
+    public static void EnsureDirectory(string path)
+    {
+        if (!IsDirectory(path))
+        {
+            Directory.CreateDirectory(path);
+        }
+    }
+
+    /// <summary>
     /// 파일 시스템이 지금 가진 값을 이름으로 묻는다(Windows 전용). 없거나, 묻지 못했거나, 그 함수가 없는 호스트면 거짓이다. 링크는 링크 자신의 값이다.
     /// </summary>
     /// <param name="path">Win32 함수에 그대로 넘기는 경로다. MAX_PATH를 넘으면 확장 길이 경로여야 한다.</param>

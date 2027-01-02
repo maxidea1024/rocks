@@ -1413,8 +1413,8 @@
 - **증상:** 제품 빌드는 경고 없이 끝나는데 시험 타깃의 마지막 단계 `Rocks.ToolTests native`에서 `<라이브러리>: upstream diagnostic directives hide warnings`가 나온다.
 - **원인:** 원본에 있는 `#pragma warning(disable: …)`이 실제 경고를 가리고 있다. clang-cl은 MSVC 번호 일부를 따른다(4996은 `-Wdeprecated-declarations`, 4100은 `-Wunused-parameter`). 검사는 지시문을 지운 사본을 같은 인자로 컴파일해 이것을 찾는다.
 - **조건:** 그 라이브러리를 컴파일하는 타깃의 시험에서만 나온다. EditorTests의 도구 시험이 처음 돌기 전까지 NanoSvg의 `sscanf`·`strncpy`·`fopen`은 드러나지 않았다. 이 검사는 전에 첫 실패 라이브러리에서 멈춰 뒤의 라이브러리도 가렸다.
-- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다.
-- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
+- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다. HarfBuzz는 쓰지 않는 인자 289곳(`-Wunused-parameter`)과 적지 않은 초기값 48곳(`-Wmissing-field-initializers`)이 `hb.hh`의 지시문에 가려져 있었고, 고친 뒤 0개다. Windows 글꼴 277개로 만든 글리프 49,057개의 배치·외곽선·색 그리기가 고치기 전과 같다.
+- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. HarfBuzz처럼 자리가 많아도 같다(사용자 결정 2027-01-02). 쓰지 않는 인자에는 원본의 `HB_UNUSED`를 붙이고, 적지 않은 필드는 같은 값(0)을 적거나 필드의 기본값으로 둔다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
 - **스펙:** [CompilerDiagnostics](../Design/CompilerDiagnostics.ko.md) "외부 원본 내부 진단 지시문"
 
 ### 7.87 바쁜 PC에서 빌드가 도구 모음을 찾다가 몇 분씩 걸리거나 실패한다

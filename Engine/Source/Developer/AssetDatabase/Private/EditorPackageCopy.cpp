@@ -296,12 +296,22 @@ Result<void> EditorPackageSet::WriteCopyFile(const EditorPackageInfo& info, Asse
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
+    auto cleansFolder = BeginFolderCleanup(absolutePath);
+    if (!cleansFolder) {
+        DiscardTemporary(temp.View());
+        return fail(AssetDiagnosticCode::None, cleansFolder.Error());
+    }
+
     // 교체 뒤 할 일이 없다(정보·저장소·색인 그대로 — 실패하지 않는다).
     const platform::FileStatus replaced = files.Replace(
         temp.View().Data(), temp.View().ByteCount(), absolutePath.Data(), absolutePath.ByteCount());
     const bool notDurable = replaced.code == platform::FileCode::NotDurable;
     if (!replaced && !notDurable) {
-        (void)files.Delete(temp.View().Data(), temp.View().ByteCount());
+        DiscardTemporary(temp.View());
+        if (cleansFolder.Value()) {
+            ForgetCleanedFolder(absolutePath);
+        }
+
         return fail(AssetDiagnosticCode::None, FileErrorCode(replaced));
     }
 
@@ -313,7 +323,10 @@ Result<void> EditorPackageSet::WriteCopyFile(const EditorPackageInfo& info, Asse
         (void)warnings->TryPushBack(warning);
     }
 
-    DeleteOrphans(id, absolutePath, warnings);
+    if (cleansFolder.Value()) {
+        DeleteOrphans(id, absolutePath, warnings);
+    }
+
     return Result<void>::Success();
 }
 

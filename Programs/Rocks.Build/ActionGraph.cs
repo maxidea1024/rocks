@@ -3,10 +3,11 @@ using Rocks.Tooling.Common;
 namespace Rocks.Build;
 
 /// <summary>
-/// 액션 하나의 선언 입력 key 둘이다. Listing은 include 디렉터리의 헤더 이름 목록을 담고, Precise는 담지 않는다(include 결과는
-/// <see cref="IncludeCheck"/>가 따로 확인한다 — Docs/Design/BuildReuse 10장). Precise는 새 판정을 쓰지 않는 액션에서 null이다.
+/// 액션 하나의 선언 입력 key들이다. Listing은 include 디렉터리의 헤더 이름 목록을 담고, Precise는 담지 않는다(include 결과는
+/// <see cref="IncludeCheck"/>가 따로 확인한다 — Docs/Design/BuildReuse 10장). Modules는 다른 모듈의 API 매크로와 include 디렉터리도 담지 않는다
+/// (<see cref="ModuleCheck"/>가 확인한다 — 11장). 그 판정을 쓰지 않는 액션에서는 null이다.
 /// </summary>
-internal readonly record struct ActionKeys(string Listing, string? Precise = null);
+internal readonly record struct ActionKeys(string Listing, string? Precise = null, string? Modules = null);
 
 // Inputs는 내용이 key에 들어가는 파일(번역 단위의 소스, archive·link의 object·라이브러리)이고, HeaderDirectories는 헤더 이름 목록이 Listing key에
 // 들어가는 디렉터리(include 디렉터리와 소스 디렉터리)다. DependencyRecord는 이 action의 의존 기록 파일이다(compile action — Outputs의
@@ -16,13 +17,15 @@ internal sealed record NativeAction(string Id, string Module, string Kind, strin
     IReadOnlyList<string> HeaderDirectories, IReadOnlyList<string> DeclaredInputs,
     IReadOnlyList<string> Dependencies, IReadOnlyList<string> Identity, string? Source = null, string? FailureNote = null,
     string? DependencyRecord = null, IReadOnlyList<string>? Members = null, Lazy<string?>? PreRun = null,
-    bool StageWorkingDirectory = false, DependencyFileFormat DependencyFormat = DependencyFileFormat.Make)
+    bool StageWorkingDirectory = false, DependencyFileFormat DependencyFormat = DependencyFileFormat.Make,
+    string? Definitions = null)
 {
     // StageWorkingDirectory면 도구를 action 임시 디렉터리에서 실행하고 {OUTPUTn}·{DEPFILE}을 그 안의 파일 이름(상대 경로)으로 펼친다
     // (Ispc — ISPC는 -h 경로를 생성 헤더 주석에 적으므로 실행마다 다른 임시 경로가 헤더 byte를 바꾼다, Docs/Design/BuildTargets 3.12절
     // BD47). 그때 의존 파일의 상대 경로도 임시 디렉터리 기준이다. DependencyFormat은 의존 파일 문법이다(Make — clang, Lines — ISPC -MMM).
     // PreRun은 실행 직전에 한 번 평가하는 검사다(공유 PCH 사용 검사 — 선행 action의 산출물이 있어야 계산할 수 있다). 오류 문구를 돌려주면
     // 이 action은 도구를 실행하지 않고 실패한다. cache hit인 action은 평가하지 않는다(입력이 통과한 실행과 같다).
+    // Definitions는 compile action이 강제 include하는 정의 헤더다(Inputs의 하나 — 공유 PCH를 쓰면 추가 정의 헤더). PCH의 앞부분으로만 들어가면 null이다.
     // Source는 compile action이 컴파일러에 넘기는 파일이다(단독 번역 단위면 그 소스, 묶음이면 묶음 파일). Members는 이 번역 단위를
     // 이루는 원본 소스다(단독이면 null — Source 하나).
     public IReadOnlyList<string> SourceMembers => Members ?? (Source is null ? [] : [Source]);
@@ -38,9 +41,10 @@ internal sealed record NativeAction(string Id, string Module, string Kind, strin
     /// </summary>
     public string Key(string toolchain, BuildInputs inputs) => Key(toolchain, inputs, true);
 
-    /// <summary>두 key다. 새 include 판정을 쓰는 빌드의 컴파일 액션만 Precise가 있다.</summary>
+    /// <summary>모든 key다. 새 판정을 쓰는 빌드의 컴파일 액션만 Precise와 Modules가 있다.</summary>
     public ActionKeys Keys(string toolchain, BuildInputs inputs) =>
-        new(Key(toolchain, inputs, true), inputs.Includes is not null && IncludeCheck.Applies(this) ? Key(toolchain, inputs, false) : null);
+        new(Key(toolchain, inputs, true), inputs.Includes is not null && IncludeCheck.Applies(this) ? Key(toolchain, inputs, false) : null,
+            inputs.Includes?.Modules is ModuleCheck modules && modules.Covers(this) ? modules.Key(this, toolchain, inputs) : null);
 
     private string Key(string toolchain, BuildInputs inputs, bool listing)
     {
@@ -707,7 +711,8 @@ internal static class ActionGraph
                     request.Timing ? [objectPath, recordPath, objectPath + TimingReport.TraceExtension] : [objectPath, recordPath],
                     unitInputs, headers, [.. extraInputs, .. ispcHeaderFiles], [.. usesPch ? new[] { pch!.Action.Id } : [], .. ispcActions],
                     [request.ContextFingerprint, request.Configuration.ToString(), module.Optimization.ToString(), .. unit.Members], unit.File,
-                    FailureNote: note, DependencyRecord: recordPath, Members: batch ? unit.Members : null, PreRun: usesPch ? pch!.Check : null));
+                    FailureNote: note, DependencyRecord: recordPath, Members: batch ? unit.Members : null, PreRun: usesPch ? pch!.Check : null,
+                    Definitions: usesPch ? pch!.Extra : definitionsHeader));
                 foreach (string member in unit.Members)
                 {
                     // 논리 명령은 묶음과 무관하게 원본 소스 하나의 단독 컴파일이다(8.6절). 출력은 그 소스가 단독 TU일 때의 object 경로다.
