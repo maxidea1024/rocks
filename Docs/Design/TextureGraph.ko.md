@@ -230,3 +230,169 @@ Export Textures를 누르면 출력마다 이름, 크기, 쓰임을 적은 창�
 | `Editor/EditorTextureGraph/Tests` | 만들기, 등록 되감기, 창의 탭과 명령, 바뀐 미리보기만 계산, 고정, 텍스처 노드, 내보내기의 만들기와 갱신과 거부와 되돌리기, 출력 고르기, 텍스처 읽기, 채널, 분포, 자동 갱신, 확대, 3D 미리보기 |
 
 셸 self-test(`RocksStrata`)는 새 그래프를 만들어 창을 열고 명령과 미리보기를 돌리고, 모든 노드를 GPU와 CPU로 계산해 견준 뒤 `TextureGraphWindow.ppm`을 남긴다.
+
+## 10. 엔진 플러그인으로 옮기기
+
+텍스처 그래프를 엔진 플러그인 `Engine/Plugins/Editor/TextureGraph`로 옮긴다. 기본으로 켜져 있고 프로젝트가 끌 수 있다(2026-12-31, 사용자 승인. UE도 `Engine/Plugins/TextureGraph` 플러그인이다). 기능과 화면은 바뀌지 않는다. GPU 계산과 3D 미리보기(PR 8)가 트렁크에 병합된 뒤에 옮긴다. 이 장의 경로와 이름은 PR 8의 머리 `aade1b711f` 기준이다.
+
+### 10.1 결정
+
+- **TGD8 이름과 식별자를 바꾸지 않는다.** 모듈, 타입, 이름공간, `rocksids`, 노드 종류 이름, 핀 key, 아이콘 key가 그대로다. 그래서 전에 저장한 그래프가 그대로 열린다. 문구 key만 바뀐다(10.3절). 저장한 그래프는 문구 key를 담지 않는다.
+- **TGD9 셰이더가 있는 모듈은 `Editor` 종류다.** `TextureGraphGpu`가 `Developer`면 플러그인을 켠 Commandlet에도 들어가고, 쿠커에만 있는 셰이더 타입 때문에 게임이 쿠킹본을 열지 못한다([ShaderSystem](ShaderSystem/README.ko.md) 16.7절 SSD111).
+- **TGD10 프로젝트가 끈 플러그인은 모듈 표에서 빠진다.** 그러면 그 모듈은 시작하지 않고 타입, 셰이더, 메뉴도 없다. 모듈을 올리는 곳, 에셋 타입, 셰이더, 아이콘이 저마다 "프로젝트가 껐는가"를 묻지 않아도 된다. 빼는 일은 플러그인 공통 기반인 FL0a가 한다(10.4절). Modular 빌드는 표를 만들 때 DLL을 이미 적재하므로, 끈 플러그인의 DLL이 없거나 깨지면 에디터가 뜨지 않는 것은 그대로다.
+- **TGD11 에셋이 어느 플러그인 것인지는 공통 조회에 묻는다.** 꺼진 플러그인은 타입도 등록하지 않으므로, 타입 등록부에 물어서는 까닭을 알 수 없다. 조회와 문구는 FL0e가 만들고 에셋, 액터, 컴포넌트가 함께 쓴다(10.6절).
+- **TGD12 엔진 모듈은 이 플러그인을 모른다.** `Core`와 `Engine/Source`의 빌드 규칙과 코드에 `TextureGraph` 이름을 남기지 않는다. 예외는 self-test의 창 목록 한 줄(10.6절)과, 다른 기능이 우연히 같은 이름을 쓰는 시험(`MaterialTextureSampleGraphTests`, `BakeMaterialTextureExtractTests`)이다. 주석이 이 문서의 절을 가리키는 것은 된다.
+
+### 10.2 플러그인
+
+```text
+Engine/Plugins/Editor/TextureGraph/
+  TextureGraph.rocksplugin
+  Content/Editor/Icons/        AssetBrowser/TextureGraph.svg, TextureGraphEditor/*.svg
+  Content/Localization/en/     EditorTextureGraph.json5, TextureGraphTools.json5, Meta/TextureGraph.json5
+  Shaders/                     TextureGraphNode.rsf, TextureGraph*.rsh
+  Source/TextureGraph/         Runtime
+  Source/TextureGraphTools/    Developer
+  Source/TextureGraphGpu/      Editor
+  Source/EditorTextureGraph/   Editor
+```
+
+```json
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "Texture Graph",
+  "description": "Makes textures from node graphs in the editor.",
+  "category": "Editor",
+  "enabledByDefault": true,
+  "modules": [
+    { "name": "TextureGraph", "type": "Runtime", "requiresEditorData": true },
+    { "name": "TextureGraphTools", "type": "Developer", "requiresEditorData": true },
+    { "name": "TextureGraphGpu", "type": "Editor" },
+    { "name": "EditorTextureGraph", "type": "Editor", "loadingPhase": "PostEngineInit" }
+  ]
+}
+```
+
+- 모듈 규칙은 `PluginModuleRules`를 상속한다. `Group`과 `LoadingPhase` 재정의는 지운다(기술자가 정한다). 의존과 Unity 설정은 그대로다.
+- `TextureGraphGpu`는 기본 단계다. 셰이더 타입이 있는 모듈은 실행 파일의 종류와 상관없이 `PostEngineInit`이면 안 된다([ShaderSystem](ShaderSystem/README.ko.md) 16.7절).
+- `EditorTextureGraph`는 `PostEngineInit`이다. 셸이 선 뒤에 시작해야 편집기와 메뉴를 등록할 수 있다.
+- 다른 플러그인에 기대지 않으므로 `plugins`가 없다. 머티리얼 굽기(`EditorMaterial`의 `MaterialBakery`)는 엔진 모듈에 기댄다.
+- `TextureGraph`와 `TextureGraphTools`에는 `requiresEditorData`를 적는다. 기본으로 켜진 플러그인은 Program이 아닌 타깃에 모두 들어가므로, 적지 않으면 `Sandbox`와 `SandboxServer`, 프로젝트의 Game 타깃이 Runtime 모듈을 싣는다. 편집 문서만 있는 에셋이라 편집 데이터가 없는 실행 파일에서는 쓸 곳이 없다. 게임이 쓰는 것은 내보낸 `Texture2D`뿐이다(TGD1).
+- 에디터와 에셋 도구(`ProjectPluginModules`)는 프로젝트를 Editor 문맥으로 풀므로 이 표시가 있어도 두 모듈을 찾는다.
+
+PR 8이 `GraphView`, `MaterialCompiler`, `MaterialCook`, `EditorMaterial`, `UiCore`에 더한 자리는 다른 기능도 쓸 수 있는 것이라 엔진에 남긴다. 그 코드의 주석이 이 문서의 5.8절을 가리키는 것은 그대로 둔다.
+
+### 10.3 연결을 옮기는 곳
+
+| 지금 | 옮긴 뒤 |
+|---|---|
+| `AssetTypeSession.h`의 `AssetTypeModules`에 있는 `TextureGraph`와 그 설명 | 지운다. 켜진 플러그인의 Runtime 모듈로 등록된다(10.4절) |
+| `ProductAssetHooks.Build.cs`의 의존과 설명 | 지운다 |
+| `StrataModules.cpp`의 `StrataFeatureModules`에 있는 `EditorTextureGraph` | 지운다. FL0a가 켜진 플러그인의 `PostEngineInit` 모듈을 모아 기능 모듈 뒤에 올리므로 이름을 적지 않는다. `EditorMaterial`은 기능 모듈이라 먼저 있다 |
+| `RocksStrata.Build.cs`의 `DynamicModules` | 지운다. 켜진 플러그인의 모듈은 빌드가 표에 넣는다 |
+| `FoundationTests.Build.cs`의 `EngineTestModules`, `EngineTestDependencies` | `PluginTestModules`의 `Editor/TextureGraph/TextureGraph`, `Editor/TextureGraph/TextureGraphTools` |
+| 같은 파일의 `EditorTestModules`와 의존 목록 | `EditorPluginTestModules`의 `Editor/TextureGraph/EditorTextureGraph`. 시험만의 의존(`AssetTestFixtures`, `ContentHashing`)은 남는다 |
+| `Foundation.Target.cs`의 EngineTests, EngineModular, EditorTests | `Plugins`에 `TextureGraph`를 더한다. Program 타깃은 적은 플러그인만 켠다 |
+| `Commandlet.Target.cs`, `SandboxSource.Target.cs` | `Plugins`에 `TextureGraph`를 더한다. 셰이더 타입은 들어가지 않는다(TGD9). `SandboxSource`는 원본 에셋을 여는 Program이라, 빠지면 `SandboxTestContent`를 열 때마다 모듈이 없다는 Warning이 난다 |
+| `Programs/Rocks.Tooling.Checks/LocalizationAllowList.json5`의 `TextureGraphCallPin`, `TexturePinValue` | 지운다. 이 검사(LP2)는 `Engine/Source/Runtime`과 `Templates`만 보므로, 남겨 두면 맞는 선언이 없어 실패한다 |
+| `AssetKindRegistryTests.cpp`의 `toolName != "TextureGraph"` | 지운다. 같은 확인을 플러그인의 시험이 한다 |
+| 옮기는 모듈 넷의 `Build.cs` 설명 | `AssetTypeModules`, `StrataFeatureModules`, `Engine/Shaders/Private/TextureGraph`, `Developer module`을 말하는 문장을 고친다 |
+| 시험의 `"../../EditorBackend/Tests/…"`, `"../../GraphView/Tests/…"` | `"EditorBackend/Tests/…"`, `"GraphView/Tests/…"`(에디터 시험의 include 루트 기준) |
+| `Engine/Shaders/Private/TextureGraph` | `Shaders/`. 셰이더 안의 include와 셰이더 타입의 원문 경로를 `/Plugin/TextureGraph/…`로 바꾸고 소속을 `ShaderTypeOwner::EnginePlugin`으로 한다. `/Engine/Private/Common/ShaderPrelude.rsh`는 그대로다 |
+| `Engine/Content/Localization/en`의 세 테이블 | `Content/Localization/en`. 플러그인의 문구 key는 플러그인 이름으로 시작해야 하므로([Localization](Localization/README.ko.md) 4.3절), `TextureGraphEditor.*` 58개는 `TextureGraph.Editor.*`로, `AssetKind.TextureGraph`는 `TextureGraph.AssetKind`로 코드와 함께 바꾼다. `TextureGraphTools`의 key는 이미 `TextureGraph.`로 시작한다. 그 뒤 `text-sync`와 `text-check`를 돌린다 |
+| `Engine/Content/Editor/Icons`의 다섯 그림 | `Content/Editor/Icons`의 같은 하위 폴더. key가 그대로라 코드는 바뀌지 않는다(10.5절) |
+
+`TextureGraphTools.json5`는 Localization이 PR 8 위로 다시 맞춘 커밋에서 생긴다. 그 커밋을 이동보다 먼저 합친다. `Sandbox`에는 이 플러그인의 모듈이 없다(10.2절). `TextureGraphGpu.Build.cs`의 "the Sandbox self test link it"은 사실이 아니므로 고친다. GPU와 CPU의 비교는 `RocksStrata`의 self-test가 한다.
+
+이동은 `git mv`로만 한 커밋과 내용을 고친 커밋을 나눈다. 이력이 이어지고, 고친 줄만 검토할 수 있다.
+
+### 10.4 기대는 기반
+
+플러그인 공통 기반은 이 일이 만들지 않는다. 다른 설계가 만든 것을 쓴다.
+
+| 기반 | 만드는 곳 | 텍스처 그래프가 쓰는 것 |
+|---|---|---|
+| FL0a | 식생 설계 1.5절 | 프로젝트가 켜지 않은 엔진 플러그인의 모듈을 `Launch`가 첫 모듈을 시작하기 전에 표에서 뺀다. 켜진 플러그인의 `PostEngineInit` 모듈을 셸 뒤에 올린다 |
+| FL0b | 식생 설계 1.5절 | 에셋 명령과 에디터 소스 프로젝트가 켜진 플러그인의 Runtime, Developer 모듈을 시작한다. 그래서 `TextureGraph` 타입이 그 도구들에도 등록된다. 에디터 셸은 에셋을 열기 전에 엔진 모듈 묶음이 `Default` 단계의 플러그인 모듈까지 시작하므로 따로 받을 것이 없다 |
+| FL0e | 식생 설계 1.4절 | 타입 id로 플러그인의 표시 이름, 형식 이름("Texture Graph"), 까닭(꺼짐, 빌드에 없음)을 묻는 조회와 그 문구 |
+| PS1 | ShaderSystem 16.7절 | `Shaders` 폴더를 `/Plugin/TextureGraph`로 연결한다. 켜진 플러그인을 고르는 `Projects`의 `FindBuiltPlugins` |
+| PS2 | ShaderSystem 16.7절 | 셰이더 모듈의 종류와 단계를 보는 정책 |
+
+FL0b의 hook 묶음과 쿠킹 처리기 묶음은 쓰지 않는다. 텍스처 그래프는 에셋 hook도 쿠킹 처리기도 등록하지 않는다. 문서와 배치가 모두 EditorOnly라 쿠킹한 에셋은 비어 있다.
+
+**설치 SDK의 게임 빌드.** 지금 SDK의 Game 타깃 빌드는 엔진 플러그인 기술자를 보지 않아, 프로젝트가 엔진 플러그인을 적기만 해도(켜든 끄든) "unknown plugin" 오류로 멈춘다([Rocks Strata](RocksStrata/README.ko.md) 30.7절). 적지 않은 프로젝트는 기본으로 켜져 있고 빌드도 된다. 그래서 텍스처 그래프를 끄는 것은 FL0d가 이 오류를 없앤 뒤에야 SDK 프로젝트에서 온전하다. 이동은 FL0d를 기다리지 않고, 그때까지 이 한계를 [저장소 배치](../Guides/RepositoryLayout.ko.md)에 적는다.
+
+**번역.** 플러그인의 문구 테이블은 실행 중에 읽지 않는다. `HostTextService`는 엔진과 프로젝트의 루트만 읽는다. 영어는 원문이 코드에 있어 그대로 나온다. 지금은 영어 테이블만 있으므로 화면은 바뀌지 않지만, 번역을 넣기 전에 플러그인의 루트도 읽게 해야 한다(Localization의 후속). `EditorAgent`도 같다.
+
+`--run=text-sync`는 디스크의 모든 엔진 플러그인에서 문구를 모으므로, 프로젝트가 끈 플러그인도 빼지 않는다(FL0a).
+
+켜고 끈 것은 에디터를 다시 시작해야 반영된다. 실행 중에는 바뀌지 않는다(UE와 같다). 코드 모듈이 있는 프로젝트는 다시 빌드도 해야 한다. 프로젝트의 manifest가 빌드할 때의 플러그인 목록과 다르면 붙이기가 거부되고, 에디터가 다시 빌드 창을 보인다.
+
+### 10.5 셸이 플러그인을 받아들이기
+
+**아이콘.** 셸은 켜진 플러그인(`FindBuiltPlugins`의 결과)의 `Content/Editor/Icons`를 엔진 그림 다음에 같은 그림 모음에 등록한다. key는 그 폴더에서부터의 경로다. 폴더가 없으면 넘어간다. 앞에서 등록한 key와 겹치면 그 그림만 건너뛰고 Warning에 플러그인 이름과 key를 적는다. 지금의 폴더 등록은 처음 겹친 그림에서 멈춰 그 뒤의 그림을 모두 잃으므로, 이어 가는 등록을 더한다. 등록하는 때가 프로젝트의 플러그인 목록을 읽기 전이므로, 목록은 `<엔진>/Plugins`의 카탈로그와 모듈 표로 고른다(`ProjectPluginSet`은 쓰지 않는다).
+
+**플러그인 모듈을 올리지 못한 경우.** `EditorTextureGraph`가 시작하지 못하면 Error 로그를 남기고 에디터는 뜬다. 그때 그래프를 열면 10.6절의 셋째 문구가 나온다. 나머지 셋은 엔진 모듈 묶음과 함께 시작하므로, 하나라도 실패하면 엔진 모듈이 실패한 것과 같이 에디터가 뜨지 않는다.
+
+### 10.6 플러그인이 꺼진 프로젝트의 그래프 에셋
+
+에셋은 지워지거나 바뀌지 않는다. 다시 켜고 에디터를 시작하면 전과 같이 열린다. 꺼진 동안의 동작은 다음과 같다.
+
+| 하는 일 | 동작 |
+|---|---|
+| 에셋 브라우저에서 보기 | 보인다. 형식 이름은 FL0e의 조회에서 얻는다. 그래서 형식 거르개에도 `Unknown`이 아니라 `Texture Graph`로 나오고, 모르는 형식의 Warning은 남기지 않는다. 그림은 모르는 형식의 것이고, 툴팁에 어느 플러그인이 꺼졌는지 적는다 |
+| 두 번 누르기, Reference Viewer의 Open | 창을 열지 않고 아래 문구를 셸 알림으로 보인다. Open 항목은 지금처럼 회색으로 두고 툴팁에 같은 까닭을 적는다 |
+| 옮기기, 이름 바꾸기, 복제, 지우기 | 지금 모르는 형식에 하는 것과 같다. 이 일이 동작을 바꾸지 않는다 |
+| 새로 만들기 | 메뉴에 Texture Graph가 없다 |
+| 내보낸 텍스처 | 보통의 `Texture2D`라 그대로 쓰인다 |
+| 에셋 명령과 쿠킹 | 성공과 실패를 정하는 규칙은 지금과 같다. 모르는 형식 때문에 실패할 때 플러그인 이름과 까닭을 함께 적는다 |
+
+문구는 세 가지다. 앞의 둘은 FL0e의 것이고 셋째는 이 일이 더한다. `{Plugin}`은 기술자의 `friendlyName`이다.
+
+| 까닭 | 문구 |
+|---|---|
+| 프로젝트가 껐다 | `{Asset} needs the {Plugin} plugin, which this project turns off. Turn it on in {ProjectFile} and restart the editor.` |
+| 이 에디터에 들어 있지 않다 | `{Asset} needs the {Plugin} plugin, which is not part of this editor build.` |
+| 플러그인은 있지만 편집기가 올라오지 못했다 | `{Asset} cannot be opened because the {Plugin} plugin failed to load. See the Output Log.` |
+
+어느 플러그인의 것도 아닌 모르는 형식을 두 번 누르면 지금 에셋 브라우저는 로그만 남기고 Reference Viewer는 아무것도 하지 않는다. 두 곳 모두 `No editor is available for {Asset}.`을 알림으로 보인다.
+
+타입 id는 `7601c49bb0e240958621352bb538e0e1`이다. 이동해도 바뀌지 않으므로 FL0e의 조회가 이동 전에 저장한 에셋도 찾는다.
+
+끈 플러그인도 타입만은 등록하는 안은 버렸다. 끈 플러그인의 코드가 돌아, 끄는 까닭이 그 플러그인의 문제일 때 막지 못한다.
+
+**self-test.** `ShellSelfTest.cpp`의 창 목록에 "필요한 플러그인 모듈" 칸을 더하고 `TextureGraph` 줄에 `EditorTextureGraph`를 적는다. 판정은 모듈 표로 한다.
+
+- 표에 없으면 건너뛰고, 건너뛴 창과 까닭을 Info로 남긴다.
+- 표에 있으면 반드시 돈다. 모듈이 시작하지 못했거나 형식이 등록되지 않았으면 실패다. "형식이 없으니 건너뛴다"고 판정하지 않는다. 그러면 플러그인이 망가진 것을 통과로 센다.
+
+### 10.7 시험
+
+공통 기반의 시험은 만드는 설계에 있다. 여기서는 텍스처 그래프와 셸의 것만 본다.
+
+| 자리 | 보는 것 |
+|---|---|
+| EditorFramework 아이콘 | 플러그인 그림이 등록됨. 폴더 없음. 겹치는 key가 있어도 그 뒤의 그림은 등록됨. 할당 실패 |
+| AssetBrowser | 끈 텍스처 그래프의 에셋이 보임. 두 번 누르면 까닭마다 맞는 알림. Open이 회색. 어느 플러그인 것도 아닌 형식 |
+| self-test 목록 | 표에 없으면 건너뜀, 표에 있는데 형식이 없으면 실패 |
+| TextureGraph | 타입 id가 그대로임. 이동 전에 저장한 그래프 패키지를 열어 노드, 핀 값, 연결, 배치가 같음 |
+| TextureGraphGpu | 셰이더를 모든 형식으로 컴파일. 엔진의 `EngineShaderCompileMatrixTests`는 플러그인을 보지 않는다. 시험은 EditorTests에 두고, 워커를 쓰므로 그 타깃의 `CompanionTargets`에 `ShaderCompileWorker`를 더한다 |
+| Rocks.Build.Tests | `Sandbox`와 `SandboxServer`에 이 플러그인의 모듈이 없음 |
+
+화면으로 두 가지를 확인한다.
+
+1. 기본 프로젝트의 self-test: `TextureGraphWindow.ppm`이 이동 전과 같고, GPU와 CPU의 비교를 통과한다.
+2. 텍스처 그래프를 끈 시험 프로젝트(코드 모듈 없음): 그 에셋의 타일과 툴팁, 두 번 눌렀을 때의 알림, 만들기 메뉴. 로그에 `TextureGraph` 모듈의 시작과 셰이더 컴파일이 없다.
+
+### 10.8 순서
+
+통합 묶음 push → PR 8 병합 → Localization의 커밋 → FL0a, FL0b, PS1, PS2 → 이동(TP1) → TP2. 이동은 FL0d를 기다리지 않는다(10.4절).
+
+| 단계 | 내용 | 기다리는 것 |
+|---|---|---|
+| TP1 | `git mv`와 10.3절, 10.5절의 아이콘 폴더, self-test 목록 | PR 8, Localization의 커밋, FL0a, FL0b, PS1, PS2 |
+| TP2 | 10.6절의 화면과 문구, 끈 프로젝트의 화면 확인 | TP1, FL0e |
+
+TP1에서 Rocks Strata 22장과 30.7절, [저장소 배치](../Guides/RepositoryLayout.ko.md), 이 문서 3장, 6.4절, 7장, 9장의 경로를 고친다.
