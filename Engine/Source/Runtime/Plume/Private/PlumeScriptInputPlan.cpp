@@ -9,6 +9,7 @@
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumePreviousUniform.h>
+#include <Plume/PlumeSimulationPosition.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeTypeRegistry.h>
 
@@ -166,6 +167,60 @@ uint32 UserComponentBits(const PlumeScriptInputItem& item, const PlumeCompiledSy
     return 0u;
 }
 
+// 컬렉션 값 성분이다(Docs/Design/Plume/12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md
+// 12.12.6절). Plain은 User와 같은 성분 규칙, Position은 World 값에서 tile 원점을 뺀 float 셋이다.
+uint32 CollectionComponentBits(const PlumeScriptInputItem& item,
+                               const PlumeScriptInputSources& sources, uint32 component) noexcept {
+    const usize index = static_cast<usize>(item.index);
+    if (index >= sources.collectionReads.Size()) {
+        platform::Fatal("Plume input plan reads a parameter collection that is not bound");
+    }
+
+    const PlumeCollectionRead& read = sources.collectionReads[index];
+    if (read.store < 0 || static_cast<usize>(read.store) >= sources.collections.Size()) {
+        platform::Fatal("Plume input plan collection source is missing");
+    }
+
+    const Span<const uint8> bytes = sources.collections[static_cast<usize>(read.store)].bytes;
+    if (read.form == PlumeCollectionValueForm::Position) {
+        double world[3] = {};
+        if (read.offset + sizeof(world) > bytes.Size()) {
+            platform::Fatal("Plume input plan collection source is too small");
+        }
+
+        platform::MemoryCopy(world, bytes.Data() + read.offset, sizeof(world));
+        const Vec3 local =
+            PlumeSimulationPosition(Vec3d(world[0], world[1], world[2]), sources.tileOrigin);
+        const float components[3] = {local.x, local.y, local.z};
+        return component < 3 ? platform::BitCast<uint32>(components[component]) : 0u;
+    }
+
+    const PlumeTypeLayout* layout = SlotLayout(item.type);
+    if (layout == nullptr || read.offset + layout->valueBytes > bytes.Size()) {
+        platform::Fatal("Plume input plan collection source is too small");
+    }
+
+    return StoreComponentBits(*layout, bytes.Slice(read.offset, layout->valueBytes), component);
+}
+
+// Collection 근원 원소 검사다(형식 표 번호 범위와 타입 layout 성분 수 — User 검사와 같다).
+// double·객체 타입은 스크립트가 읽지 못한다(데이터셋 타입이 아님 — TypeMismatch).
+Result<void> CheckCollectionItem(const PlumeCompiledSystemData& data, int32 index, PlumeTypeId type,
+                                 uint32 components, bool allowHalf) noexcept {
+    if (index < 0 || static_cast<usize>(index) >= data.collectionParameters.Size()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const PlumeTypeLayout* layout = SlotLayout(type);
+    if (layout == nullptr || (!allowHalf && !layout->halfOffsets.IsEmpty()) ||
+        LayoutComponents(*layout) != components ||
+        data.collectionParameters[static_cast<usize>(index)].type != type) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 PlumeScriptInputPlan::PlumeScriptInputPlan() noexcept
@@ -274,13 +329,13 @@ Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScri
         case PlumeUniformSourceKind::Unbound:
             break;
         case PlumeUniformSourceKind::Collection:
-            // 값 채우기는 PU11a2다(Docs/Design/Plume/12-GameplayIntegration/
-            // 12.11-Pu11a1CollectionCompile.ko.md 12.11.10절 PUD530 — 0으로 돌지 않는다).
-            Log::Error(LogPlume,
-                       "Plume uniform {Name} reads a parameter collection; parameter "
-                       "collection values are bound in PU11a2",
-                       uniform.name.View());
-            return PlanResult::Failure(ErrorCode::Unsupported);
+            if (auto checked = CheckCollectionItem(data, uniform.source.index, uniform.type,
+                                                   uniform.slotCount, true);
+                !checked) {
+                return PlanResult::Failure(checked.Error());
+            }
+
+            break;
         default:
             return PlanResult::Failure(ErrorCode::CorruptData);
         }
@@ -339,6 +394,14 @@ Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScri
 
             break;
         }
+        case PlumeUniformSourceKind::Collection:
+            if (auto checked = CheckCollectionItem(data, parameter.source.index, parameter.type,
+                                                   item.count, false);
+                !checked) {
+                return PlanResult::Failure(checked.Error());
+            }
+
+            break;
         case PlumeUniformSourceKind::Unbound:
             break;
         default:
@@ -405,6 +468,9 @@ void PlumeScriptInputPlan::FillUniforms(Span<uint32> uniforms,
             case PlumeUniformSourceKind::User:
                 bits = UserComponentBits(item, data_, sources, component);
                 break;
+            case PlumeUniformSourceKind::Collection:
+                bits = CollectionComponentBits(item, sources, component);
+                break;
             default:
                 break;
             }
@@ -469,6 +535,8 @@ void PlumeScriptInputPlan::FillParameterRow(Span<float* const> floatColumns,
                 bits = PlumeEngineValueBits(item.engineValue, context, component);
             } else if (item.kind == PlumeUniformSourceKind::User) {
                 bits = UserComponentBits(item, data_, sources, component);
+            } else if (item.kind == PlumeUniformSourceKind::Collection) {
+                bits = CollectionComponentBits(item, sources, component);
             }
 
             if (component < column.floatCount) {

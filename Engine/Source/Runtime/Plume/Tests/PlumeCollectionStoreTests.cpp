@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeCollectionLayout.h>
+#include <Plume/PlumeCollectionRead.h>
 #include <Plume/PlumeCollectionStore.h>
 #include <Plume/PlumeMakeCollectionStores.h>
 #include <Plume/PlumeModule.h>
@@ -13,15 +14,21 @@
 #include <Plume/PlumeParameterCollectionInstance.generated.h>
 #include <Plume/PlumeParameterCollectionInstance.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeScriptInputPlan.h>
+#include <Plume/PlumeScriptInputSources.h>
+#include <Platform/Fatal.h>
 #include <PlumeTestFixtures/PlumeHandSystem.h>
 #include <TestSupport/Test.h>
 
 // PU11a2 컬렉션 값 저장소 시험이다(Docs/Design/Plume/12-GameplayIntegration/
 // 12.12-Pu11a2CollectionRuntime.ko.md 12.12.12절): 레이아웃 만들기·잘못된 컬렉션·Find·SameShape,
-// 저장소 Set·Get·오류·반영·override·되돌리기, World 없는 기본 저장소.
+// 저장소 Set·Get·오류·반영·override·되돌리기, World 없는 기본 저장소, 읽기 풀이와 입력 계획의
+// Collection 근원 채우기.
 namespace plume_collection_store_tests_file {
 
 using namespace rocks;
+using plume_hand_test::BatchLogs;
 
 namespace {
 
@@ -167,6 +174,61 @@ float ReadFloat(Span<const uint8> bytes, uint32 offset) noexcept {
     float value = 0.0f;
     platform::MemoryCopy(&value, bytes.Data() + offset, sizeof(value));
     return value;
+}
+
+// FillMixed 컬렉션을 읽는 손 조립 형식이다: 컬렉션 하나, 매개변수 넷(Strength float·Target
+// position·Gust half·Scale double), 입자 갱신 uniform 셋(Strength slot 0, Target slot 1–3, Gust
+// slot 4).
+struct HandData {
+    HandData() noexcept {
+        auto collection = data.collections.TryEmplaceBack(data.collections.GetAllocator());
+        Need(static_cast<bool>(collection), "hand collection");
+        collection.Value()->asset = asset_test::FixedId(CollectionAssetId);
+        Need(collection.Value()->collectionNamespace.TryAppend("Weather").IsOk(), "namespace");
+        Parameter("NPC.Weather.Strength", PlumeTypes::Float);
+        Parameter("NPC.Weather.Target", PlumeTypes::Position);
+        Parameter("NPC.Weather.Gust", PlumeTypes::Half);
+        Parameter("NPC.Weather.Scale", PlumeTypes::Double);
+        script.role = PlumeScriptRole::ParticleUpdate;
+        script.stats.uniformCount = 5;
+        Uniform("NPC.Weather.Strength", PlumeTypes::Float, 0, 1, 0);
+        Uniform("NPC.Weather.Target", PlumeTypes::Position, 1, 3, 1);
+        Uniform("NPC.Weather.Gust", PlumeTypes::Half, 4, 1, 2);
+    }
+
+    static void Need(bool condition, const char* what) noexcept {
+        if (!condition) {
+            platform::Fatal(what);
+        }
+    }
+
+    void Parameter(StringView name, PlumeTypeId type) noexcept {
+        auto added =
+            data.collectionParameters.TryEmplaceBack(data.collectionParameters.GetAllocator());
+        Need(static_cast<bool>(added), "hand parameter");
+        added.Value()->collection = 0;
+        added.Value()->type = type;
+        Need(added.Value()->name.TryAppend(name).IsOk(), "hand parameter name");
+    }
+
+    void Uniform(StringView name, PlumeTypeId type, uint32 first, uint32 count,
+                 int32 index) noexcept {
+        auto added = script.uniforms.TryEmplaceBack(script.uniforms.GetAllocator());
+        Need(static_cast<bool>(added), "hand uniform");
+        added.Value()->type = type;
+        added.Value()->firstSlot = first;
+        added.Value()->slotCount = count;
+        added.Value()->source.kind = PlumeUniformSourceKind::Collection;
+        added.Value()->source.index = index;
+        Need(added.Value()->name.TryAppend(name).IsOk(), "hand uniform name");
+    }
+
+    PlumeCompiledSystemData data;
+    PlumeCompiledScriptData script;
+};
+
+uint32 Bits(float value) noexcept {
+    return platform::BitCast<uint32>(value);
 }
 
 } // namespace
@@ -551,6 +613,112 @@ TEST(Plume_CollectionMakeDefaultStores) {
     CHECK(PlumeMakeCollectionStores(scene.env.allocator, empty, assets, scene.Source(),
                                     scene.Source().OwnerAccess(), scene.env.names, stores)
               .Error() == ErrorCode::InvalidArgument);
+}
+
+// 읽기 풀이: 형식 매개변수마다 저장소 번호·offset·꼴. 수·asset이 다르면 InvalidArgument, 이름이
+// 없거나 타입이 다르면 CorruptData와 Error다.
+TEST(Plume_CollectionResolveReads) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(FillMixed(scene));
+    SharedPtr<PlumeCollectionStore> store = scene.Store();
+    REQUIRE(static_cast<bool>(store));
+    HandData hand;
+    const SharedPtr<PlumeCollectionStore> stores[] = {store};
+    Array<PlumeCollectionRead> reads(scene.env.allocator);
+    REQUIRE(PlumeResolveCollectionReads(hand.data, stores, "FX_Rain", reads).IsOk());
+    REQUIRE(reads.Size() == 4);
+    CHECK(reads[0].store == 0);
+    CHECK(reads[0].offset == 0);
+    CHECK(reads[0].form == PlumeCollectionValueForm::Plain);
+    CHECK(reads[1].offset == 8);
+    CHECK(reads[1].form == PlumeCollectionValueForm::Position);
+    CHECK(reads[2].offset == 32);
+    CHECK(reads[2].type == PlumeTypes::Half);
+    CHECK(reads[3].offset == 40);
+    CHECK(reads[3].objectSlot == -1);
+
+    CHECK(PlumeResolveCollectionReads(hand.data, Span<const SharedPtr<PlumeCollectionStore>>(),
+                                      "FX_Rain", reads)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(reads.IsEmpty());
+    const SharedPtr<PlumeCollectionStore> empty[] = {SharedPtr<PlumeCollectionStore>()};
+    CHECK(PlumeResolveCollectionReads(hand.data, empty, "FX_Rain", reads).Error() ==
+          ErrorCode::InvalidArgument);
+    hand.data.collections[0].asset = asset_test::FixedId(CollectionAssetId + 1);
+    CHECK(PlumeResolveCollectionReads(hand.data, stores, "FX_Rain", reads).Error() ==
+          ErrorCode::InvalidArgument);
+    hand.data.collections[0].asset = asset_test::FixedId(CollectionAssetId);
+
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    hand.data.collectionParameters[0].type = PlumeTypes::Int;
+    CHECK(PlumeResolveCollectionReads(hand.data, stores, "FX_Rain", reads).Error() ==
+          ErrorCode::CorruptData);
+    hand.data.collectionParameters[0].type = PlumeTypes::Float;
+    hand.data.collectionParameters[3].name.Clear();
+    REQUIRE(hand.data.collectionParameters[3].name.TryAppend("NPC.Weather.Nope").IsOk());
+    CHECK(PlumeResolveCollectionReads(hand.data, stores, "FX_Rain", reads).Error() ==
+          ErrorCode::CorruptData);
+    CHECK(reads.IsEmpty());
+    CHECK(logs.WarningCount() == 2);
+    hand.data.collectionParameters[3].collection = 1;
+    CHECK(PlumeResolveCollectionReads(hand.data, stores, "FX_Rain", reads).Error() ==
+          ErrorCode::CorruptData);
+}
+
+// 입력 계획 Collection 근원: Plain·half는 저장소 값, position은 World 값 − tile 원점(tile을
+// 바꾸면 값이 바뀜)이다. 반영 전 Set은 published를 읽는 동안 보이지 않는다. double은 스크립트가
+// 읽지 못한다(TypeMismatch), 번호가 표 밖이면 CorruptData다.
+TEST(Plume_CollectionInputPlanFill) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(FillMixed(scene));
+    SharedPtr<PlumeCollectionStore> store = scene.Store();
+    REQUIRE(static_cast<bool>(store));
+    HandData hand;
+    const SharedPtr<PlumeCollectionStore> stores[] = {store};
+    Array<PlumeCollectionRead> reads(scene.env.allocator);
+    REQUIRE(PlumeResolveCollectionReads(hand.data, stores, "FX_Rain", reads).IsOk());
+    auto plan = PlumeScriptInputPlan::Build(hand.script, hand.data, 0);
+    REQUIRE(static_cast<bool>(plan));
+    uint32 uniforms[5] = {};
+    PlumeCollectionSource source{store->Published()};
+    PlumeScriptInputSources sources;
+    sources.collections = Span<const PlumeCollectionSource>(&source, 1);
+    sources.collectionReads = reads.View();
+    sources.tileOrigin = Vec3d(100000.0, 0.0, 0.0);
+    plan.Value().FillUniforms(uniforms, sources);
+    CHECK(uniforms[0] == Bits(2.5f));
+    CHECK(uniforms[1] == Bits(static_cast<float>(123456789.25 - 100000.0)));
+    CHECK(uniforms[2] == Bits(-5.5f));
+    CHECK(uniforms[3] == Bits(0.125f));
+    CHECK(uniforms[4] == Bits(0.5f));
+
+    sources.tileOrigin = Vec3d(123456000.0, -5.0, 0.0);
+    plan.Value().FillUniforms(uniforms, sources);
+    CHECK(uniforms[1] == Bits(789.25f));
+    CHECK(uniforms[2] == Bits(-0.5f));
+
+    // 반영 전 Set은 published에 없다.
+    REQUIRE(store->SetFloat("Strength", 4.0f).IsOk());
+    plan.Value().FillUniforms(uniforms, sources);
+    CHECK(uniforms[0] == Bits(2.5f));
+    REQUIRE(store->Publish());
+    plan.Value().FillUniforms(uniforms, sources);
+    CHECK(uniforms[0] == Bits(4.0f));
+
+    // double 읽기는 TypeMismatch, 표 밖 번호는 CorruptData, 형식 표와 타입이 다르면 TypeMismatch.
+    hand.script.uniforms[0].type = PlumeTypes::Double;
+    hand.script.uniforms[0].source.index = 3;
+    CHECK(PlumeScriptInputPlan::Build(hand.script, hand.data, 0).Error() ==
+          ErrorCode::TypeMismatch);
+    hand.script.uniforms[0].type = PlumeTypes::Float;
+    hand.script.uniforms[0].source.index = 4;
+    CHECK(PlumeScriptInputPlan::Build(hand.script, hand.data, 0).Error() == ErrorCode::CorruptData);
+    hand.script.uniforms[0].source.index = 2;
+    CHECK(PlumeScriptInputPlan::Build(hand.script, hand.data, 0).Error() ==
+          ErrorCode::TypeMismatch);
 }
 
 } // namespace plume_collection_store_tests_file

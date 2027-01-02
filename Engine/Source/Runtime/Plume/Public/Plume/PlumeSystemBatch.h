@@ -183,6 +183,12 @@ private:
 
     Result<void> Initialize(const PlumeSystemSimSettings& settings) noexcept;
     Result<void> InitializeUsers(PlumeSystemInstance& instance) noexcept;
+    // 인스턴스를 컬렉션 저장소에 묶는다(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.12-Pu11a2CollectionRuntime.ko.md 12.12.6절 — 읽기 풀이·묶을 때 값). 실패하면 인스턴스를
+    // 바꾸지 않는다. AddInstance와 SetCollections가 쓴다.
+    Result<void>
+    BindInstanceCollections(PlumeSystemInstance& instance,
+                            Span<const SharedPtr<PlumeCollectionStore>> stores) noexcept;
     Result<void> BuildEmitters(PlumeSystemInstance& instance) noexcept;
     Result<void> ActivateInstance(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
     // ActivateInstance의 상태 부분이다(이 묶음 알림은 돌리지 않는다 — warmup은 solo 묶음 알림을

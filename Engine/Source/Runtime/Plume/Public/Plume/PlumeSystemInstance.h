@@ -6,11 +6,16 @@
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Plume/PlumeBounds.h>
+#include <Plume/PlumeCollectionRead.h>
+#include <Plume/PlumeCollectionSnapshot.h>
+#include <Plume/PlumeCollectionSource.h>
+#include <Plume/PlumeCollectionStore.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeExecutionState.h>
@@ -184,6 +189,20 @@ public:
     Result<void> SetUserPorts(Span<const PlumePortRuntime* const> userPorts,
                               PlumeUserPortChange change = PlumeUserPortChange::Replace) noexcept;
 
+    // 묶인 컬렉션 값 저장소를 바꾼다(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.12-Pu11a2CollectionRuntime.ko.md 12.12.8절 — UE RebindParameterCollection). collections는
+    // 형식 컬렉션 표 차례이고(PlumeInstanceSimSettings::collections와 같은 규칙) 인스턴스가
+    // SharedPtr로 쥔다. 읽기 풀이와 묶을 때 값을 다시 만들고 재설정하지 않는다(입자 수·나이 그대로
+    // — 다음 채우기부터 새 값이다). 옛 저장소는 돌아올 때까지 쥐고 있다.
+    //   SharedPtr<PlumeCollectionStore> stores[] = {weather};
+    //   if (auto set = instance->SetCollections(stores); !set) { ... }
+    // 오류(아무것도 바꾸지 않음): 수·null·asset InvalidArgument, 형식 이름이 없거나 타입이 다름
+    // CorruptData(Error 로그), 지운 인스턴스·꺼진 묶음 WrongContext, OutOfMemory.
+    Result<void> SetCollections(Span<const SharedPtr<PlumeCollectionStore>> collections) noexcept;
+
+    // 묶인 컬렉션 값 저장소다(형식 컬렉션 표 차례).
+    Span<const SharedPtr<PlumeCollectionStore>> Collections() const noexcept;
+
     // User 포트 근원 하나의 실행 상태다(Docs/Design/Plume/09-DataPorts/09.13-Pu8f2ArrayPorts.ko.md
     // 9.13.6절 — 게임 쪽 배열 읽기). userIndex는 User 근원 차례(SetUserPorts 표 차례)다. 포트
     // 데이터가 있으면 runtime은 초기화 기록이고 data는 그 근원 인스턴스 데이터, 없으면
@@ -279,6 +298,10 @@ private:
 
     // 요청 상태 규칙(UE SetRequestedExecutionState의 상태 부분): 요청이 Disabled면 바꾸지 않는다.
     void SetRequestedRaw(PlumeExecutionState state) noexcept;
+    // 컬렉션마다 이번 채우기가 읽을 byte를 정한다(묶을 때 사본이 아직 유효하면 사본, 아니면
+    // published — 12.12.6절). 채우기 근원을 만들기 전에 부른다.
+    void RefreshCollectionSources() noexcept;
+
     // frame_(이미터 값 배열 포함)을 previousFrame_으로 깊이 복사하고 이전 값을 유효로 둔다(UE
     // FlipParameterBuffers).
     void CopyPreviousFrame() noexcept;
@@ -321,6 +344,11 @@ private:
     PlumeParameterStore users_;
     Array<int32> userIndices_;
     Array<uint8> userWarnings_;
+    // 묶인 컬렉션 저장소·읽기 풀이·묶을 때 값·이번 채우기 근원이다(12.12.6절 — 저장소 차례).
+    Array<SharedPtr<PlumeCollectionStore>> collections_;
+    Array<PlumeCollectionRead> collectionReads_;
+    Array<PlumeCollectionSnapshot> collectionSnapshots_;
+    Array<PlumeCollectionSource> collectionSources_;
     Array<UniquePtr<PlumeEmitterInstance>> emitters_;
     Array<PlumeEngineEmitterFrame> emitterFrames_;
     Array<PlumeEngineEmitterFrame> previousEmitterFrames_;

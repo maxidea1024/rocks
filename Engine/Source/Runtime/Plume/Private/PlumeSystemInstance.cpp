@@ -17,6 +17,8 @@ PlumeSystemInstance::PlumeSystemInstance() noexcept
     : emitterFixedBounds_(detail::PlumeAllocator()),
       emitterRuntimeFixedBounds_(detail::PlumeAllocator()), users_({.userRedirection = true}),
       userIndices_(detail::PlumeAllocator()), userWarnings_(detail::PlumeAllocator()),
+      collections_(detail::PlumeAllocator()), collectionReads_(detail::PlumeAllocator()),
+      collectionSnapshots_(detail::PlumeAllocator()), collectionSources_(detail::PlumeAllocator()),
       emitters_(detail::PlumeAllocator()), emitterFrames_(detail::PlumeAllocator()),
       previousEmitterFrames_(detail::PlumeAllocator()), userPorts_(detail::PlumeAllocator()),
       portInitUserPorts_(detail::PlumeAllocator()), portLive_(detail::PlumeAllocator()),
@@ -196,6 +198,38 @@ const PlumeParameterStore& PlumeSystemInstance::Users() const noexcept {
 Result<void> PlumeSystemInstance::SetUserPorts(Span<const PlumePortRuntime* const> userPorts,
                                                PlumeUserPortChange change) noexcept {
     return batch_->SetInstanceUserPorts(*this, userPorts, change);
+}
+
+Result<void> PlumeSystemInstance::SetCollections(
+    Span<const SharedPtr<PlumeCollectionStore>> collections) noexcept {
+    if (removed_ || batch_ == nullptr || batch_->disabled_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return batch_->BindInstanceCollections(*this, collections);
+}
+
+Span<const SharedPtr<PlumeCollectionStore>> PlumeSystemInstance::Collections() const noexcept {
+    return collections_.View();
+}
+
+void PlumeSystemInstance::RefreshCollectionSources() noexcept {
+    for (usize index = 0; index < collections_.Size(); ++index) {
+        const PlumeCollectionStore& store = *collections_[index];
+        PlumeCollectionSnapshot& snapshot = collectionSnapshots_[index];
+        if (snapshot.active && snapshot.revision == store.Revision()) {
+            collectionSources_[index].bytes = snapshot.bytes.View();
+            continue;
+        }
+
+        // 반영이 지나갔다 — 사본을 놓고 published를 읽는다.
+        if (snapshot.active) {
+            snapshot.active = false;
+            snapshot.bytes.Clear();
+        }
+
+        collectionSources_[index].bytes = store.Published();
+    }
 }
 
 Result<PlumeUserPortView> PlumeSystemInstance::UserPortData(uint32 userIndex) const noexcept {
