@@ -642,11 +642,10 @@ private:
     ROCKS_NATIVE() BakedInstanceOrigin bakedOrigin_;
     ROCKS_NATIVE() uint64 bakedOriginRevision_ = 0;
     ROCKS_NATIVE() bool hasUnbakedInstances_ = false;
-#if ROCKS_WITH_EDITOR_DATA
-    // 게임이 처음 없애기 직전의 InstancesHash다.
+    // 게임이 처음 없애기 직전의 InstancesHash다. 에디터 데이터가 있는 빌드만 쓴다(native 멤버는
+    // 조건부 블록에 둘 수 없어 모든 빌드에 있다).
     ROCKS_NATIVE() bool keepsPlayedHash_ = false;
     ROCKS_NATIVE() ContentHash playedHash_;
-#endif
     ROCKS_NATIVE() Array<ListenerEntry> listeners_;
     ROCKS_NATIVE() uint32 nextListenerId_ = 1;
     // 알림 깊이다(0이 아니면 인스턴스 변경은 Fatal).
