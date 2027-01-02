@@ -658,6 +658,8 @@ private:
     void SetupPawnInput(ObjectHandle pawn) noexcept;
     // 시점 입력으로 control rotation을 갱신하고 조종 Pawn을 돌린다(UE UpdateRotation — 37.5절).
     void UpdateRotation(double deltaSeconds) noexcept;
+    // 이 플레이어의 자리에서 느끼는 월드의 진동이다(InputActions 10.5절).
+    input::MotorValues WorldMotorValues() noexcept;
     // actor가 이 PlayerController가 조종하는 Pawn인지(참) 본다. Pawn이 아니면 거짓, 다른
     // Controller가 조종하거나 Controller가 없는 Pawn은 InvalidArgument다.
     Result<bool> IsOwnPawn(ObjectHandle actor) noexcept;

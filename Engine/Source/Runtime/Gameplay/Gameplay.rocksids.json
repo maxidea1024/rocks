@@ -1221,6 +1221,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HapticComponent::attenuationAsset_",
+      "id": "211b8983d1034e52ab8dd20357da7af0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::attenuationOverrides",
+      "id": "c11e7521a6ad4a678ed4d0117edec7a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::autoActivate",
+      "id": "df93813a33d74e238a58617266d3dbb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::autoDestroy",
+      "id": "eb427b8c427a48d99db9200fe05a1496",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::effectAsset_",
+      "id": "a01d1738e71d4061a5bdd7650c634c89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::ignoreTimeDilation",
+      "id": "78d80d2a5c364b67a0965733442edc37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::intensityMultiplier",
+      "id": "8fef581270714329a3308d5c54ec25a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::looping",
+      "id": "923a8a6e23f14516b78ab55f865f3572",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::overrideAttenuation",
+      "id": "4ed5f69262774623b93436adb9a437f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::playbackFinished",
+      "id": "b89071424bec44b2a3c9204fb5f50ee8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::stopOnDisable",
+      "id": "1a606f6e44124bcab57fa37470684fc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticComponent::stopWhenOwnerDestroyed",
+      "id": "91cbb93d54f7497aacee4538190cc528",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::InputComponent::blockInput_",
       "id": "94ec56b05d524f3aaba10d9fbdc44868",
       "aliases": [],
@@ -1571,6 +1655,55 @@
     },
     {
       "kind": "function",
+      "name": "rocks::HapticComponent::IsPlaying",
+      "id": "d2aabc6d2891426aa4121caa1daddffa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::HapticComponent::ScriptPlay",
+      "id": "2c2c92589f5e4ae0992b4a5db27930ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::HapticComponent::ScriptPlayFrom",
+      "id": "858a1ab34e684236910b91495147c8d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::HapticComponent::SetAttenuationAsset",
+      "id": "3281aab7201740fb85e8759271db553e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::HapticComponent::SetEffectAsset",
+      "id": "1967dc841ff04c53b76a6a56b12b2676",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::HapticComponent::SetIntensityMultiplier",
+      "id": "2bcddea3573b437b8ac0183142b20dec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::HapticComponent::Stop",
+      "id": "d8742e3fb88c48018702ea69f72be005",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::Pawn::AddMovement",
       "id": "3446372847ea48d2860ef98df76ce18f",
       "aliases": [],
@@ -1818,6 +1951,13 @@
       "kind": "type",
       "name": "rocks::GenericTeamId",
       "id": "f8d3f1f4affc4adbb4f11248b4a0b895",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HapticComponent",
+      "id": "dc33022728a44bc4ba447228f04e413d",
       "aliases": [],
       "retired": false
     },

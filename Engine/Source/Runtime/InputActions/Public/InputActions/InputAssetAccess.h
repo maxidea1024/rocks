@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Attenuation/ShapeAttenuationSettings.h>
 #include <InputActions/Haptics/HapticEffect.h>
 #include <InputActions/InputContextBundle.h>
 #include <Object/ObjectHandle.h>
@@ -61,5 +62,21 @@ ROCKS_INPUTACTIONS_API Result<void> CopyHapticEffect(ObjectRegistry& registry,
                                                      const ObjectAccessContext& access,
                                                      ObjectHandle effect,
                                                      HapticEffect& out) noexcept;
+
+// lease의 대표 에셋(HapticAttenuation)의 감쇠를 out에 깊이 복사한다. 커브 에셋이 있으면 그 커브를
+// customCurve에 넣는다(Docs/Design/InputActions 10.2절). lease는 쥐지 않는다. 게임 스레드 전용이다.
+//
+// 오류: lease 오류는 CollectInputContext와 같고, 다른 형식은 TypeMismatch, 커브 에셋이 풀리지
+// 않으면 Resolve의 오류, ValidateShapeAttenuation이 거부하는 값은 InvalidArgument, 할당 실패는
+// OutOfMemory다. 실패하면 out은 그대로다.
+ROCKS_INPUTACTIONS_API Result<void> CopyHapticAttenuation(AssetManager& assets,
+                                                          const AssetLease& attenuation,
+                                                          ShapeAttenuationSettings& out) noexcept;
+
+// 불러온 객체(HapticAttenuation)에서 읽는다. 규칙과 오류는 lease로 읽는 것과 같다.
+ROCKS_INPUTACTIONS_API Result<void> CopyHapticAttenuation(ObjectRegistry& registry,
+                                                          const ObjectAccessContext& access,
+                                                          ObjectHandle attenuation,
+                                                          ShapeAttenuationSettings& out) noexcept;
 
 } // namespace rocks::input

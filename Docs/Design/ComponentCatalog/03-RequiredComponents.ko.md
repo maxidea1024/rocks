@@ -88,7 +88,7 @@ UE 근거: `UActorComponent`의 tick·태그·AssetUserData·자동 활성·Edit
 | UE | Rocks | 선행 | 묶음 |
 |---|---|---|---|
 | `UAudioComponent` | `AudioComponent`(AU 3.8.3절이 정함) | CR20, CR11(리스너 = 플레이어 카메라 — AU 3.8.2절) | CM4 |
-| `UForceFeedbackComponent` | `ForceFeedbackComponent` | CR21(햅틱 출력)·CR10(커브 에셋)·CR26(UE는 PlayerController가 force feedback 관리자를 돈다 — `Engine/Private/PlayerController.cpp:3464`) | CM4 |
+| `UForceFeedbackComponent` | `HapticComponent`(코드 있음 — InputActions 10장, 편집기 그림은 IA12d) | CR21(햅틱 출력)·CR10(커브 에셋)·CR26(UE는 PlayerController가 force feedback 관리자를 돈다 — `Engine/Private/PlayerController.cpp:3464`) | CM4 |
 | `UInputComponent` | `InputComponent` | CR21(액션·컨텍스트)·CR26(UE는 PlayerController의 입력 스택으로 동작 — `GameFramework/PlayerController.h:1707, 1764`) | CM4 |
 
 `UInputComponent`의 키 상태 질의 함수 9개는 deprecated다(`EC/InputComponent.h:1100–1132` — "Use PlayerController..."). Rocks는 UE 5.8 기본 입력인 Enhanced Input 구조(입력 액션·매핑 컨텍스트 — 플러그인 `EnhancedInputComponent`가 `UInputComponent`를 상속한다)를 따르는 `InputComponent` 하나만 둔다(CD7). 축·액션 이름 문자열 바인딩은 만들지 않는다.

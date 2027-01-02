@@ -112,7 +112,7 @@ UE는 모양 감쇠 하나(`FBaseAttenuationSettings`)를 소리와 진동이 �
 - `PlayHapticAt(effect, transform, options)`: 컴포넌트 없이 그 자리에서 낸다(UE `SpawnForceFeedbackAtLocation`). 번호를 돌려주고 `StopWorldHaptic(번호)`로 멈춘다. UE는 WorldSettings에 컴포넌트를 만든다. Rocks는 기록이 따로 있어 필요 없다.
 - `SpawnHapticAttached(attachTo, effect, options)`: `attachTo`의 Actor에 `autoDestroy`인 `HapticComponent`를 붙여 재생하고 그 handle을 돌려준다(UE `SpawnForceFeedbackAttached`). 소켓과 시작할 자리는 `SpawnSoundAttached`와 같은 규칙이다.
 
-`options`는 반복(기본 거짓), 세기, 시작 시각, 감쇠다. 붙이는 쪽에는 `stopWhenOwnerDestroyed`(기본 거짓)와 소켓, 자리가 더 있다. 효과와 감쇠는 에셋 lease나 코드 값으로 준다.
+`options`는 반복(기본 거짓), 세기, 시작 시각, 감쇠다. 붙이는 쪽에는 `stopWhenOwnerDestroyed`(기본 거짓)와 소켓, 자리가 더 있다. 효과와 감쇠는 값으로 주고 사본을 쓴다. 에셋은 `CopyHapticEffect`와 `CopyHapticAttenuation`으로 읽어 준다.
 
 어빌리티 큐의 `HapticCueElement`에 `playInWorld`, `worldIntensity`(기본 1), `attenuation`(`AssetBundles = "Cue"`)을 더한다(Abilities 8.4절 — UE `FGameplayCueNotify_ForceFeedbackInfo`). 켜면 대상 플레이어의 패드에 내는 대신 큐의 자리에서 낸다.
 - 자리와 붙이기는 소리 큐(`SoundCueRuntime`)와 같다: 부모가 있으면 붙이고, 없으면 그 자리에 낸다.

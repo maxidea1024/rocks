@@ -402,8 +402,9 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/EngineRuntime section 35.11) put the PhysicsWorldSubsystem in the game world and the path following tests (section 39.7)
         // put the NavigationWorldSubsystem there (Gameplay itself depends on neither). The game start tests (Docs/Design/EngineRuntime
         // chapter 40 GM1a) boot HostSettings and read the LevelAssets MapsSettings section.
+        // The haptic component tests (Docs/Design/InputActions section 10.8) load their assets with the ComponentAssetLoader of EngineAssets.
         // The character root motion tests (Docs/Design/AnimationComposition) put the root motion provider fixture component on a character.
-        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Navigation", "HostConfig", "LevelAssets", "WorldTestFixtures"],
+        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "Physics", "Navigation", "HostConfig", "LevelAssets", "WorldTestFixtures"],
         ["EngineAssets"] = ["AssetTestFixtures", "ConfigTestFixtures", "Curves", "ContentHashing"],
         // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars); the sidecar tests (AudioSystem 3.46 AU6b)
         // open a streamed bulk of an AssetManager test scene (AssetRuntime ManagerTestSupport.h uses the asset fixture types); the diagnostics
