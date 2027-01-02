@@ -3,6 +3,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <HlodBuild/HlodLayerSet.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -21,5 +22,9 @@ struct HlodCollectedSources;
 ROCKS_HLODBUILD_API Result<bool> ReadHlodLayers(Allocator& allocator, EditorPackageSet& packages,
                                                 const HlodCollectedSources& collected,
                                                 HlodLayerSet& out) noexcept;
+
+// 층 하나와 그 위의 부모를 읽고 검사한다. 나머지는 위와 같다.
+ROCKS_HLODBUILD_API Result<bool> ReadHlodLayer(Allocator& allocator, EditorPackageSet& packages,
+                                               const AssetId& layer, HlodLayerSet& out) noexcept;
 
 } // namespace rocks

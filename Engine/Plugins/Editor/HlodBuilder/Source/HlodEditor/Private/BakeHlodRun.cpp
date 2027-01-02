@@ -19,6 +19,7 @@
 #include <Hlod/HlodLayerAsset.generated.h>
 #include <Hlod/HlodLayerAsset.h>
 #include <Hlod/HlodLayerProblem.h>
+#include <Hlod/HlodLayerRules.h>
 #include <HlodBuild/DeleteLevelHlod.h>
 #include <HlodBuild/HlodJobChoice.h>
 #include <HlodBuild/HlodLevelBake.h>
@@ -50,31 +51,6 @@ constexpr ContextId BakeHlodDraftContext{0x42414b45484c4f44ull, 1};
 constexpr uint32 BakeHlodRetryMilliseconds = 100;
 constexpr uint64 BakeHlodNanosecondsPerMillisecond = 1'000'000;
 constexpr StringView BakeHlodEngineMount = "/Engine/";
-
-StringView LayerProblemText(HlodLayerProblem problem) noexcept {
-    switch (problem) {
-    case HlodLayerProblem::None:
-        break;
-    case HlodLayerProblem::ValueOutOfRange:
-        return "one of its values is out of range";
-    case HlodLayerProblem::MissingCustomBuilder:
-        return "it uses a custom builder but names none";
-    case HlodLayerProblem::LockedBordersWithTriangleLimit:
-        return "locked borders and a triangle limit cannot be used together";
-    case HlodLayerProblem::EmptyReplacement:
-        return "a material replacement is empty";
-    case HlodLayerProblem::RepeatedReplacement:
-        return "a material is replaced twice";
-    case HlodLayerProblem::ParentCycle:
-        return "its parent layers form a loop";
-    case HlodLayerProblem::TooManyStages:
-        return "it has too many parent layers";
-    case HlodLayerProblem::ParentKeepsSourceMaterials:
-        return "its parent layer needs source materials, but this layer bakes them";
-    }
-
-    return "it is not valid";
-}
 
 StringView GridProblemText(HlodGridProblem problem) noexcept {
     return problem == HlodGridProblem::TwoStages
@@ -480,7 +456,7 @@ Result<int32> BakeHlodRun::RefuseSetup(const HlodLevelBake& bake) noexcept {
 
     if (layers.problem != HlodLayerProblem::None) {
         return End(BakeHlodRefused, "InvalidHlodSetup: the HLOD layer {}: {}",
-                   PathOf(layers.problemLayer), LayerProblemText(layers.problem));
+                   PathOf(layers.problemLayer), HlodLayerProblemText(layers.problem));
     }
 
     return End(BakeHlodRefused, "InvalidHlodSetup: the HLOD layer {}: {}",

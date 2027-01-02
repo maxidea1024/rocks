@@ -140,4 +140,10 @@ Result<bool> ReadHlodLayers(Allocator& allocator, EditorPackageSet& packages,
     return Result<bool>::Success(true);
 }
 
+Result<bool> ReadHlodLayer(Allocator& allocator, EditorPackageSet& packages, const AssetId& layer,
+                           HlodLayerSet& out) noexcept {
+    LayerReader reader(allocator, packages, out);
+    return reader.Add(layer);
+}
+
 } // namespace rocks
