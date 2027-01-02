@@ -365,7 +365,8 @@ TEST(LevelNodeTags_WarnsAboutChildActors) {
                                      return value.SetChildActorClass(ClassRef<Actor>(type));
                                  })
                              .IsOk();
-        const bool saved = scene.Save().IsOk();
+        // 저장은 미룬 파괴(바꾸기 전 클래스의 자식)가 남은 World를 거부한다.
+        const bool saved = scene.world->Settle() && scene.Save();
         (void)logs.logs.Pump();
         return set && saved && logs.counter.warnings == expected;
     };

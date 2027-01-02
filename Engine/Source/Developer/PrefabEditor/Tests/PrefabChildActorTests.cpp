@@ -25,7 +25,8 @@ constexpr int32 InstancePower = 13;
 constexpr Guid SecondInstance{0x43484c44ull, 2};
 constexpr PrefabNodeTag PartTag{"Fixture.Part", "yes"};
 
-// mount의 템플릿을 power만 바꾼 터릿의 값으로 둔다.
+// mount의 템플릿을 power만 바꾼 터릿의 값으로 둔다. 저장이 미룬 파괴(터릿과 옛 자식)가 남은 World를
+// 거부하므로 끝에 정리한다.
 bool SetPower(World& world, ObjectHandle mount, int32 power, Allocator& allocator) noexcept {
     SpawnParams params;
     params.transient = true;
@@ -37,9 +38,11 @@ bool SetPower(World& world, ObjectHandle mount, int32 power, Allocator& allocato
                [power](TemplateTurretActor& value) noexcept { value.power = power; }) &&
            world.CaptureChildActorTemplate(turret.Value(), parts) &&
            world.DestroyActor(turret.Value()) &&
-           world.With<ChildActorComponent>(mount, [&parts](ChildActorComponent& value) noexcept {
-               return value.SetChildActorTemplate(parts);
-           });
+           world.With<ChildActorComponent>(mount,
+                                           [&parts](ChildActorComponent& value) noexcept {
+                                               return value.SetChildActorTemplate(parts);
+                                           }) &&
+           world.Settle();
 }
 
 // mount가 만든 자식의 power다(자식이 없으면 -1).
