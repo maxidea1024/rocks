@@ -1136,6 +1136,10 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
         MarkPlace(index, slot);
     }
 
+    if (!fields.IsEmpty() && part != 0 && part == slot.placement) {
+        slot.placementTick = readServerTick_;
+    }
+
     // 아직 만들지 않은 것은 쓸 때 표시하고(WritePart), 버린 것은 옮길 것이 없다.
     if (!fields.IsEmpty() && slot.parts[part].made && IsPartPlace(slot, part)) {
         ++progress_;

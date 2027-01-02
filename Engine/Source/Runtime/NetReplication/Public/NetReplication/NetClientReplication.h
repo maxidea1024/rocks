@@ -224,6 +224,10 @@ public:
     // 일도 하지 않는다.
     ROCKS_NETREPLICATION_API void RequestPlace(NetObjectId id) noexcept;
 
+    // 마지막으로 받은 배치를 실은 레코드의 서버 tick이다(NetTick::FromWire). 받은 적이 없으면
+    // 0이다.
+    ROCKS_NETREPLICATION_API uint32 PlacementTick(NetObjectId id) const noexcept;
+
     // 받은 자리로 옮길 것이 남았는지다. 이번 적용에서 기다리지 않기로 한 객체면 거짓이다.
     // NetObjectHost::PlacementOf가 조상마다 묻는다.
     ROCKS_NETREPLICATION_API bool IsPlacePending(NetObjectId id) const noexcept;
@@ -615,6 +619,8 @@ private:
         uint32 claimedIn = 0;
         // 배치 부분의 번호다. 없으면 0이다.
         uint16 placement = 0;
+        // 배치를 실은 마지막 레코드의 tick이다.
+        uint32 placementTick = 0;
         // 끝낸 객체이고, 받은 자리로 옮길 것이 남았다. 표시가 있으면 언제나 대기열에 있다.
         bool placePending = false;
         // 아래 넷은 FinishQueued 한 번 동안의 표시다. 하나에 한 번씩만 한다.

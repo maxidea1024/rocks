@@ -325,6 +325,11 @@ NetPlacementAnswer NetWorldReceiver::PlacementOf(NetObjectId id, ObjectHandle ro
                                   .blockerPart = to.blockerPart};
     }
 
+    // 지금은 줄에 넣기만 한다. 붙는 것은 보는 시각이 닿을 때 다시 묻는다.
+    if (OnlyTracks(root, *entry, SampleOf(id, state))) {
+        return NetPlacementAnswer{};
+    }
+
     return AskAbove(to.component, RootOf(world_, root), true);
 }
 
@@ -390,7 +395,13 @@ void NetWorldReceiver::SetSelfMoved(Span<const ObjectHandle> actors) noexcept {
 }
 
 void NetWorldReceiver::FollowSelfMoved(ObjectHandle actor, bool isSelfMoved) noexcept {
-    const Received* entry = received_.Find(actor);
+    // 남겨 두면 옛 자리가 예측한 것을 덮는다.
+    const bool finished = !isSelfMoved || FinishTrack(actor);
+    Received* entry = received_.Find(actor);
+    if (entry != nullptr && !finished) {
+        replication_->RequestPlace(entry->id); // 붙을 곳이 없으면 생길 때 붙는다
+    }
+
     ReceivedState state;
     if (entry == nullptr || !entry->placed || !ReadPlacement(*entry, state) ||
         !state.placement.Follows() || state.placement.mode != NetPlacementMode::World) {
@@ -399,9 +410,11 @@ void NetWorldReceiver::FollowSelfMoved(ObjectHandle actor, bool isSelfMoved) noe
 
     const NetObjectId id = entry->id;
     const bool isStale = entry->follows != state.placement.follows;
+    entry->resumes = !isSelfMoved && view_.IsValid();
+    entry->exact = entry->exact && !isSelfMoved;
     (void)world_.SetActorMovedByServer(actor, !isSelfMoved);
     // 조종이 끝났다는 것보다 서버의 자리가 먼저 왔으면 그때 놓지 않았다.
-    if (!isSelfMoved && isStale) {
+    if (!isSelfMoved && (isStale || view_.IsValid())) {
         replication_->RequestPlace(id);
     }
 }
@@ -441,10 +454,22 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
     const bool isSelfMoved =
         follows && placement.mode == NetPlacementMode::World && IsSelfMoved(root);
     if (isSelfMoved && entry->placed && ParentOf(world_, RootOf(world_, root)).IsNull()) {
+        entry->exact = false; // 이제 entry->sample에 있지 않다
         (void)world_.SetActorMovedByServer(root, false);
         return true;
     }
 
+    const NetPlaceSample sample = SampleOf(id, state);
+    const bool canTrack = CanTrack(root, *entry, placement);
+    if (canTrack && Track(root, *entry, sample)) {
+        return true;
+    }
+
+    const bool resumes = entry->resumes && !isSelfMoved && follows;
+    const auto here =
+        world_.With<SceneComponent>(RootOf(world_, root), [](SceneComponent& scene) noexcept {
+            return scene.TryWorldTransform();
+        });
     // 서버가 옮기는 것으로 바꾸면 body의 속도가 없어지므로 먼저 읽는다.
     auto moving = world_.With<Actor>(root, [](Actor& value) noexcept { return value.Velocity(); });
     const double speed = math::Max(moving ? SpeedOf(moving.Value()) : 0.0, SpeedOf(state.velocity));
@@ -465,6 +490,14 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
     entry->companionPlace = CompanionPlace::Of(placement);
     entry->follows = placement.follows;
     entry->teleports = placement.teleports;
+    entry->resumes = false;
+    entry->sample = sample;
+    entry->sample.speed = entry->speed;
+    KeepTrack(root, *entry, canTrack);
+    if (resumes && here) {
+        ResumeTrack(root, *entry, here.Value());
+    }
+
     if (!follows || isSelfMoved) {
         (void)world_.SetActorMovedByServer(root, false);
     }
@@ -500,6 +533,7 @@ bool NetWorldReceiver::MoveRoot(NetObjectId id, ObjectHandle actor, Received& en
     }
 
     moved = request.moved;
+    entry.exact = request.moved && request.exact;
     if (auto after = LocationOf(root); after && moved) {
         NoteSample(entry, root, request.parent, after.Value(), request.restarts);
     }
@@ -555,6 +589,7 @@ bool NetWorldReceiver::MoveTo(NetObjectId id, const NetPlacement& placement,
         return false;
     }
 
+    request.exact = !to.lost;
     next.teleport =
         request.restarts || (target.Value().translation - before.Value()).Length() > request.reach;
     const auto apply = [&next](SceneComponent& scene) noexcept {
@@ -568,6 +603,7 @@ bool NetWorldReceiver::MoveTo(NetObjectId id, const NetPlacement& placement,
         }
 
         ReportUnplaced(request.named, applied.Error());
+        request.exact = false;
         next = ReceivedPlacement{.transform = target.Value(), .teleport = next.teleport};
         if (auto freed = world_.With<SceneComponent>(component, apply);
             !freed && IsTransientError(freed.Error())) {
@@ -578,6 +614,24 @@ bool NetWorldReceiver::MoveTo(NetObjectId id, const NetPlacement& placement,
     request.parent = next.parent;
     request.moved = true;
     return true;
+}
+
+Result<void> NetWorldReceiver::MoveShown(ObjectHandle root, const Received& entry,
+                                         const NetShownPlace& shown) noexcept {
+    const NetPlaceLink& link = entry.sample.link;
+    const SocketText socket(world_, link.socket);
+    const ReceivedPlacement next{
+        .parent = entry.parent,
+        .socket = socket.View(),
+        .transform = shown.transform,
+        .absoluteLocation = (link.absolute & NetPlacement::AbsoluteLocation) != 0,
+        .absoluteRotation = (link.absolute & NetPlacement::AbsoluteRotation) != 0,
+        .absoluteScale = (link.absolute & NetPlacement::AbsoluteScale) != 0,
+        .welded = link.welded,
+        .teleport = shown.jumps};
+    return world_.With<SceneComponent>(root, [&next](SceneComponent& scene) noexcept {
+        return scene.ApplyReceivedPlacement(next);
+    });
 }
 
 Result<Vec3d> NetWorldReceiver::LocationOf(ObjectHandle component) const noexcept {
@@ -637,6 +691,10 @@ bool NetWorldReceiver::DetachMisplaced(NetObjectId id, usize part, ObjectHandle 
     }
 
     DetachInPlace(world_, component);
+    if (part == 0) {
+        (void)tracks_.Erase(world_.GetOwningActor(component));
+    }
+
     return true;
 }
 

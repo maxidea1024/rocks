@@ -28,6 +28,11 @@ NetClientReplication::Slot* NetClientReplication::FindSlot(NetObjectId id) noexc
     return slot != nullptr && slot->generation == id.Generation() ? slot : nullptr;
 }
 
+uint32 NetClientReplication::PlacementTick(NetObjectId id) const noexcept {
+    const Slot* slot = FindSlot(id.Index());
+    return slot != nullptr && slot->generation == id.Generation() ? slot->placementTick : 0;
+}
+
 bool NetClientReplication::IsPlacePending(NetObjectId id) const noexcept {
     const Slot* slot = FindSlot(id.Index());
     return slot != nullptr && slot->generation == id.Generation() && slot->placePending &&

@@ -34,12 +34,13 @@ NetValueContext ContextOf(NetStatBlock* stats) noexcept {
 
 NetWorldReceiver::NetWorldReceiver(World& world) noexcept
     : world_(world), placedObjects_(world), prefabStore_(world), received_(NetAllocator()),
-      baseParts_(NetAllocator()), omitted_(NetAllocator()), components_(NetAllocator()),
-      toRelease_(NetAllocator()), rerooted_(NetAllocator()), rootless_(NetAllocator()),
-      loosened_(NetAllocator()), releasedCompanions_(NetAllocator()), levels_(NetAllocator()),
-      memberTypes_(NetAllocator()), memberStarts_(NetAllocator()), members_(NetAllocator()),
-      toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()),
-      toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
+      tracks_(NetAllocator()), settled_(NetAllocator()), baseParts_(NetAllocator()),
+      omitted_(NetAllocator()), components_(NetAllocator()), toRelease_(NetAllocator()),
+      rerooted_(NetAllocator()), rootless_(NetAllocator()), loosened_(NetAllocator()),
+      releasedCompanions_(NetAllocator()), levels_(NetAllocator()), memberTypes_(NetAllocator()),
+      memberStarts_(NetAllocator()), members_(NetAllocator()), toldLocal_(NetAllocator()),
+      toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()),
+      toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
       toldNotSpawned_(NetAllocator()) {
 }
 
@@ -310,6 +311,7 @@ void NetWorldReceiver::Discard(ObjectHandle actor) noexcept {
     const Optional<Received> entry =
         known != nullptr ? Optional<Received>(*known) : Optional<Received>();
     (void)received_.Erase(actor); // 남아 있으면 이쪽에서 없앤 것으로 안다
+    (void)tracks_.Erase(actor);
     auto destroyed = world_.DestroyActor(actor);
     if (destroyed || IsGoneError(destroyed.Error())) {
         return;
@@ -502,6 +504,7 @@ void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
         untouched_->Forget(actor); // 이제 이쪽이 바꿔도 된다
     }
 
+    (void)FinishTrack(actor);
     // 놓으면 NetTransform도 없어진다. 자리를 받은 적이 없으면 속도도 없다.
     ReceivedState state;
     const Received* received = received_.Find(actor);

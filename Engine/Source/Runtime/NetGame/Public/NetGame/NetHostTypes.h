@@ -8,6 +8,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetPrediction/NetPredictionPlan.h>
 #include <NetPrediction/NetTickSettings.h>
+#include <NetPrediction/NetViewClock.h>
 #include <NetReplication/NetInterest.h>
 #include <NetReplication/NetRpc.h>
 #include <NetReplication/NetSendSettings.h>
@@ -135,6 +136,8 @@ struct NetReplicationSettings {
     // 클라이언트의 tick을 서버에 맞추는 것이다(net.clock.*, net.input.*).
     NetTickSettings ticks{};
     NetPredictionSettings prediction{};
+    // 조종하지 않는 것을 얼마나 뒤의 시각으로 보는지다(net.interp.*). 도는 동안 바꿔도 된다.
+    NetInterpolationSettings interpolation{};
     // RPC의 부름과 버림과 실행을 한 줄씩 로그로 남긴다. 출시 빌드에서는 남기지 않는다.
     bool logRpc = false;
     // 접속자마다의 송신을 엔진의 worker와 나눠 한다. 끄면 게임 스레드가 모두 한다. 나가는 것은

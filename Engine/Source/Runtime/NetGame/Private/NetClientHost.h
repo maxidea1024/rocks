@@ -11,6 +11,7 @@
 #include <Core/Result.h>
 #include <NetGame/NetHostTypes.h>
 #include <NetPrediction/NetClientTicks.h>
+#include <NetPrediction/NetViewClock.h>
 #include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionClient.h>
 #include <World/CheatSystem.h>
@@ -86,6 +87,9 @@ public:
     // 받은 것을 객체에 옮긴 바로 뒤다. 예측이 서버와 다르면 바로잡는다. 게임 코드가 돈다.
     void Reconcile() noexcept;
 
+    // 바로잡은 바로 뒤다. 조종하지 않는 것을 보는 시각의 자리에 놓는다. 게임 코드가 돌 수 있다.
+    void Interpolate() noexcept;
+
     // 시작 처리 바로 뒤다. 대상이 시작하기를 기다린 RPC를 돌린다. 게임 코드가 돈다.
     void RunStarted() noexcept;
 
@@ -155,6 +159,8 @@ private:
     void DriveSteps(bool enabled) noexcept;
     void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
     void EndStep(NetStepSubsystem& steps, const TickContext& context) noexcept override;
+    // 받은 것을 놓기 앞에, 이 frame에 보는 시각을 정한다.
+    void UpdateView() noexcept;
     // function(NetClientPrediction::Scene&)을 부른다.
     template <class Function>
     void WithPrediction(NetStepSubsystem& steps, Function&& function) noexcept;
@@ -240,6 +246,9 @@ private:
     // 남긴다.
     UniquePtr<NetInputHistory> inputs_;
     UniquePtr<NetClientPrediction> prediction_;
+    // 조종하지 않는 것을 보는 시각이다. 이 World에서 들은 것만 쓴다.
+    NetViewClock view_;
+    uint64 interpolatedNs_ = 0;
     NetClientTickCounts countedTicks_;
     NetPredictionCounts countedPrediction_;
     // 마지막으로 돌린 고정 스텝의 길이다.

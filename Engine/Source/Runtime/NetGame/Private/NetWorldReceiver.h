@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetPlacedObjects.h"
+#include "NetPlacementTrack.h"
 #include "NetPrefabStore.h"
 #include "NetReplicatedTypes.h"
 #include "NetUntouchedCheck.h"
@@ -54,6 +55,19 @@ public:
     // 못 만든 객체와 못 쓴 값을 다시 하고, 받은 켜짐·숨김의 효과를 지금 낸다. nowNs는
     // NetClientReplication::ApplyPending의 것이다. 세션이 끝난 뒤에도 같은 시계여야 한다.
     void Settle(NetStatBlock* stats, uint64 nowNs) noexcept;
+
+    // 조종하지 않는 것을 보는 시각이다(9.25절). Settle 앞에 부른다. 이것이 있으면 새 자리를 바로
+    // 놓지 않고 Interpolate가 그 시각의 자리에 놓는다. IsValid가 거짓이면 밀린 것을 이번 Settle이
+    // 모두 놓고, 그 뒤로는 받은 대로 바로 놓는다.
+    void SetView(const NetViewTime& view, const NetTrackSettings& settings) noexcept;
+    // EngineStage::NetInterpolate에서 frame마다 부른다. elapsedSeconds는 앞의 것부터 지난 실제
+    // 시간이다.
+    void Interpolate(double elapsedSeconds) noexcept;
+
+    // 자리가 밀려 있거나 아직 움직이는 객체의 수다.
+    usize TrackedCount() const noexcept {
+        return tracks_.Count();
+    }
 
     // NetClientReplication의 같은 이름 함수다. 앞은 EngineStage::NetStarted에서 부른다.
     void RunRpcs(NetStatBlock* stats) noexcept;
@@ -209,6 +223,12 @@ private:
         uint32 tick = 0;
         // 앞의 두 자리로 어림한 빠르기다(cm/s). 속도를 보내지 않고 옮기는 승강기에 쓴다.
         double speed = 0.0;
+        // 마지막으로 놓은 표본이다. link는 지금 붙어 있는 모양이다.
+        NetPlaceSample sample;
+        // 받은 배치 그대로 놓았다. 잃은 대상 대신 루트에 붙인 것 따위면 거짓이고 보간하지 않는다.
+        bool exact = false;
+        // 조종이 끝났다. 다음에 놓을 때 지금 자리에서 이어 간다.
+        bool resumes = false;
     };
 
     // NetTransform에서 읽은 것이다.
@@ -402,6 +422,8 @@ private:
         ObjectHandle parent{};
         // 받은 값대로 옮겼다. 참을 돌려주고도 거짓이면 제자리에 두었다.
         bool moved = false;
+        // 가리킨 바로 그곳에 붙였다.
+        bool exact = false;
     };
     // component를 받은 자리로 옮긴다. 다음에 다시 해야 하면 거짓이다.
     bool MoveTo(NetObjectId id, const NetPlacement& placement, MoveRequest& request) noexcept;
@@ -433,6 +455,34 @@ private:
     void PrepareParts(NetObjectId id, ObjectHandle root) noexcept;
     // 상태 객체를 없애기 앞이다. 그 component는 이제 이쪽 것이다.
     void ReleasePart(ObjectHandle root, ObjectHandle state) noexcept;
+
+    // --- 보는 시각의 자리(NetWorldReceiverView.cpp) ---
+
+    NetPlaceSample SampleOf(NetObjectId id, const ReceivedState& state) const noexcept;
+    // 새 배치를 줄에 넣어도 되는지다. 놓은 뒤로 이쪽이 떼거나 루트를 바꿨으면 거짓이다.
+    bool CanTrack(ObjectHandle actor, const Received& entry,
+                  const NetPlacement& placement) const noexcept;
+    // sample을 줄에 넣으면 지금 옮길 것이 없는지다. Track의 답을 미리 본다.
+    bool OnlyTracks(ObjectHandle actor, const Received& entry,
+                    const NetPlaceSample& sample) const noexcept;
+    // sample이 마지막으로 받아 둔 것보다 새것인지다. 아니면 다시 놓으라는 것이다.
+    bool IsNews(ObjectHandle actor, const Received& entry,
+                const NetPlaceSample& sample) const noexcept;
+    // sample을 줄에 넣는다. 지금 그 배치로 옮겨야 하면 거짓이다.
+    bool Track(ObjectHandle actor, const Received& entry, const NetPlaceSample& sample) noexcept;
+    // 보는 시각이 마지막 배치에 닿았는데 붙은 모양이 그것과 다른지다.
+    static bool IsRelinkDue(const Received& entry, const NetPlacementTrack& track) noexcept;
+    // 마지막 배치로 옮긴 뒤다. 줄이 그 배치까지 있으면 이어 쓰고 아니면 없앤다.
+    void KeepTrack(ObjectHandle actor, const Received& entry, bool mayKeep) noexcept;
+    // resumes인 것을 놓은 뒤다. here는 놓기 전의 월드 자리다.
+    void ResumeTrack(ObjectHandle actor, const Received& entry, const Transform& here) noexcept;
+    // 밀린 것을 버리고 마지막으로 받은 자리에 놓는다. 밀린 것이 있는데 놓지 못했으면 거짓이다.
+    bool FinishTrack(ObjectHandle actor) noexcept;
+    // 줄의 자리로 옮긴다. 다 닿아 줄이 필요 없으면 참이다.
+    bool ShowTrack(ObjectHandle actor, NetPlacementTrack& track, double elapsedSeconds) noexcept;
+    // root를 붙은 모양은 그대로 두고 shown으로 옮긴다.
+    Result<void> MoveShown(ObjectHandle root, const Received& entry,
+                           const NetShownPlace& shown) noexcept;
 
     Result<Vec3d> LocationOf(ObjectHandle component) const noexcept;
     // 옮긴 자리를 적는다. restarts면 앞의 자리와 이어지지 않는다.
@@ -477,6 +527,12 @@ private:
     NetPrefabSource* prefabs_ = &prefabStore_;
     // 받은 Actor다. 서버가 놓거나 없앨 때까지 있다. 이쪽 게임이 먼저 없애도 그렇다.
     HashMap<ObjectHandle, Received> received_;
+    // 받은 자리가 밀려 있거나 아직 움직이는 것이다. received_에 있는 것만 있다.
+    HashMap<ObjectHandle, UniquePtr<NetPlacementTrack>> tracks_;
+    NetViewTime view_;
+    NetTrackSettings trackSettings_;
+    // Interpolate가 쓰는 자리다.
+    Array<ObjectHandle> settled_;
     // SetSelfMoved의 것이다.
     ObjectHandle selfMoved_[NetMaxInputMembers];
     usize selfMovedCount_ = 0;

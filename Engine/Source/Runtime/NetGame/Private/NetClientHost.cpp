@@ -589,6 +589,33 @@ void NetClientHost::Reconcile() noexcept {
     });
 }
 
+void NetClientHost::UpdateView() noexcept {
+    const NetInterpolationSettings& settings = shared_.Replication().interpolation;
+    const NetJoinAccepted& accepted = *session_->Accepted();
+    const GameClock& clock = world_->Clock();
+    // 배율이 0이면 멈춘 것과 같다.
+    const bool runs = !clock.IsNetPaused() && clock.TimeScale() > 0.0;
+    const double tickNs = runs ? 1.0e9 / (accepted.tickRate * clock.TimeScale()) : 0.0;
+    view_.Update(static_cast<uint64>(tickNs), accepted.sendInterval, session_->Endpoint().NowNs(),
+                 settings);
+    const NetTrackSettings track{.stepSeconds = clock.Policy().fixedStepSeconds,
+                                 .sendTicks = static_cast<double>(accepted.sendInterval),
+                                 .extrapolateSeconds = settings.maxExtrapolateMs * 0.001,
+                                 .halfLifeMs = shared_.Replication().prediction.smoothHalfLifeMs};
+    receiver_->SetView(settings.maxDelayMs != 0 ? view_.Time() : NetViewTime{}, track);
+}
+
+void NetClientHost::Interpolate() noexcept {
+    if (receiver_ == nullptr || !session_) {
+        return;
+    }
+
+    const uint64 nowNs = session_->Endpoint().NowNs();
+    const uint64 elapsed = interpolatedNs_ != 0 ? nowNs - interpolatedNs_ : 0;
+    interpolatedNs_ = nowNs;
+    receiver_->Interpolate(static_cast<double>(elapsed) * 1.0e-9);
+}
+
 void NetClientHost::Send() noexcept {
     if (session_ && !sessionClosed_) {
         PrepareCalls();
@@ -713,8 +740,9 @@ NetFrameOutcome NetClientHost::OnFrame(NetConnection& connection, NetFrameKind k
 
     const NetFrameOutcome outcome = Judge(receiver_->ReadState(reader, Stats()));
     if (outcome == NetFrameOutcome::Accepted && ticks_) {
-        ticks_->OnServerTick(NetTick::FromWire(receiver_->Replication().LastServerTick()),
-                             connection.LastReceiveNs());
+        const NetTick tick = NetTick::FromWire(receiver_->Replication().LastServerTick());
+        ticks_->OnServerTick(tick, connection.LastReceiveNs());
+        view_.OnState(tick, connection.LastReceiveNs());
     }
 
     return outcome;
@@ -756,6 +784,12 @@ void NetClientHost::SettleReceiver() noexcept {
 
     if ((!closing_ && !sessionClosed_) || settledNs_ == 0) {
         settledNs_ = platform::MonotonicNanoseconds();
+    }
+
+    if (session_ && session_->Accepted() != nullptr) {
+        UpdateView();
+    } else {
+        receiver_->SetView({}, {});
     }
 
     receiver_->Settle(Stats(), settledNs_);
@@ -1110,6 +1144,8 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     ticks_ = Move(ticks.Value());
     inputs_ = Move(inputs.Value());
     prediction_ = Move(prediction.Value());
+    view_ = {};
+    interpolatedNs_ = 0;
     countedTicks_ = {};
     countedPrediction_ = {};
     mayPlay_ = false;

@@ -21,7 +21,7 @@
 **보간 시각**(관찰 객체용, 9.9절): `보간 tick = 추정 서버 tick − 보간 지연`.
 
 - 추정 서버 tick: `State` frame의 서버 tick과 도착 시각으로 평활한 값.
-- 보간 지연: `max(net.interp.min_delay(기본 송신 간격 × 2), 송신 간격 + 도착 간격 흔들림 p95)`. 상한 `net.interp.max_delay`(기본 200 ms). 바뀔 때는 보간 시각의 흐름을 ±2% 안에서 늘리거나 줄여 따라간다(튀지 않게).
+- 보간 지연: `max(net.interp.min_delay_ms(기본 송신 간격 × 2), 송신 간격 + 도착 간격 흔들림 p95)`. 상한 `net.interp.max_delay_ms`(기본 200 ms). 바뀔 때는 보간 시각의 흐름을 ±2% 안에서 늘리거나 줄여 따라간다(튀지 않게).
 
 통계(`net.clock.*`): 여유(최소·평균·히스토그램), 누적 배율, 재설정 수, 보간 지연, 추정 오차. overlay의 기본 항목이다(10.7절).
 
@@ -143,7 +143,7 @@ public:
 
 - `Observing` 객체의 `NetTransform`은 받은 즉시 적용하지 않고 **보간 버퍼**(객체당 ring 16개: tick, 위치, 회전, 속도)에 넣는다.
 - `NetInterpolate` 단계에서 보간 tick(9.1절) 양옆의 두 표본으로 위치는 선형, 회전은 구면 보간해서 객체에 쓴다. 속도가 있으면 Hermite 보간을 쓸 수 있다(`NetTransform` 옵션).
-- 표본이 모자라면 마지막 표본의 속도로 `net.interp.max_extrapolate`(기본 100 ms)까지 외삽하고 그 뒤에는 멈춘다(`net.interp.extrapolated`·`net.interp.starved`).
+- 표본이 모자라면 마지막 표본의 속도로 `net.interp.max_extrapolate_ms`(기본 100 ms)까지 외삽하고 그 뒤에는 멈춘다(`net.interp.extrapolated`·`net.interp.starved`).
 - 순간이동: `NetTransform`의 순간이동 카운터가 바뀐 표본 사이는 보간하지 않고 건너뛴다.
 - transform이 아닌 필드는 기본적으로 받은 즉시 적용된다. 화면과 시점을 맞춰야 하는 필드(발사 중, 자세)는 `NetApplyAtViewTime` 지정자를 붙이면 보간 tick이 그 값의 tick에 닿을 때 적용되고 `OnReplicated`도 그때 불린다.
 - 다른 플레이어의 입력을 전달받아 앞으로 예측하는 방식(FishNet state forwarding)은 하지 않는다. 필요가 확인되면 입력 stream을 관찰 연결에 중계하는 것으로 더할 수 있다(후속).

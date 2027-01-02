@@ -570,6 +570,10 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
         staged = world.SetEngineStage(EngineStage::NetReconcile, &NetHost::RunReconcile, this);
     }
 
+    if (staged && joins) {
+        staged = world.SetEngineStage(EngineStage::NetInterpolate, &NetHost::RunInterpolate, this);
+    }
+
     if (staged) {
         staged = world.SetEngineStage(EngineStage::NetSend, &NetHost::RunSend, this);
     }
@@ -615,6 +619,7 @@ void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {
         world.ClearEngineStage(EngineStage::NetStepBegin);
         world.ClearEngineStage(EngineStage::NetStarted);
         world.ClearEngineStage(EngineStage::NetReconcile);
+        world.ClearEngineStage(EngineStage::NetInterpolate);
         world.ClearEngineStage(EngineStage::NetSend);
     }
 
@@ -730,7 +735,8 @@ Result<void> NetHost::RunReceive(World& world, const TickContext&, void* user) n
         host.client_->SettleReceiver();
     } else if (host.receiver_) {
         // 접속은 끝났고 World는 남았다. 받아 둔 것은 마저 옮긴다. 새 접속을 시도하는 중일 수도
-        // 있다.
+        // 있다. 더 올 것이 없으므로 밀린 자리도 모두 놓는다.
+        host.receiver_->SetView({}, {});
         host.receiver_->Settle(nullptr, platform::MonotonicNanoseconds());
     }
 
@@ -760,6 +766,15 @@ Result<void> NetHost::RunReconcile(World& world, const TickContext&, void* user)
     NetHost& host = *static_cast<NetHost*>(user);
     if (host.client_ && host.client_->IsAttachedTo(world)) {
         host.client_->Reconcile();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NetHost::RunInterpolate(World& world, const TickContext&, void* user) noexcept {
+    NetHost& host = *static_cast<NetHost*>(user);
+    if (host.client_ && host.client_->IsAttachedTo(world)) {
+        host.client_->Interpolate();
     }
 
     return Result<void>::Success();

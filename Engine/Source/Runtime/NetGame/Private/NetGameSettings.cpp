@@ -230,6 +230,26 @@ constinit CVar<int32> PredictSmoothHalfLifeVar =
               "prediction goes away. 0 draws the corrected place at once.")
         .Range(0, 1'000)
         .Clamp();
+constinit CVar<int32> InterpMinDelayVar =
+    cvar::Var("net.interp.min_delay_ms", static_cast<int32>(Defaults.interpolation.minDelayMs))
+        .Help("Least milliseconds by which a client shows what it does not control behind the "
+              "server. 0 uses twice the time between two sends of the server.")
+        .Range(0, 1'000)
+        .Clamp();
+constinit CVar<int32> InterpMaxDelayVar =
+    cvar::Var("net.interp.max_delay_ms", static_cast<int32>(Defaults.interpolation.maxDelayMs))
+        .Help("Most milliseconds by which a client shows what it does not control behind the "
+              "server. The delay grows up to this while packets arrive unevenly. 0 turns "
+              "interpolation off and shows every received place at once.")
+        .Range(0, 1'000)
+        .Clamp();
+constinit CVar<int32> InterpExtrapolateVar =
+    cvar::Var("net.interp.max_extrapolate_ms",
+              static_cast<int32>(Defaults.interpolation.maxExtrapolateMs))
+        .Help("Milliseconds for which an object goes on with its last velocity when no newer "
+              "place has arrived. 0 stops it at the last place.")
+        .Range(0, 500)
+        .Clamp();
 constinit CVar<double> PredictTeleportVar =
     cvar::Var("net.predict.teleport_distance", Defaults.prediction.teleportDistance)
         .Help("Centimeters. A correction that moves an object farther than this, and farther than "
@@ -385,6 +405,10 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
             PredictMaxResimVar, PredictBudgetVar, PredictSmoothHalfLifeVar, PredictTeleportVar);
     }
 
+    if (registered) {
+        registered = context.Register(InterpMinDelayVar, InterpMaxDelayVar, InterpExtrapolateVar);
+    }
+
     if (!registered) {
         return registered;
     }
@@ -508,6 +532,9 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.prediction.budgetMs = static_cast<uint32>(PredictBudgetVar.Get());
     settings.prediction.smoothHalfLifeMs = static_cast<uint32>(PredictSmoothHalfLifeVar.Get());
     settings.prediction.teleportDistance = PredictTeleportVar.Get();
+    settings.interpolation.minDelayMs = static_cast<uint32>(InterpMinDelayVar.Get());
+    settings.interpolation.maxDelayMs = static_cast<uint32>(InterpMaxDelayVar.Get());
+    settings.interpolation.maxExtrapolateMs = static_cast<uint32>(InterpExtrapolateVar.Get());
     return settings;
 }
 

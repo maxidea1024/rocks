@@ -382,6 +382,8 @@ void NetWorldReceiver::Unbind(NetObjectId id, ObjectHandle root) noexcept {
         return;
     }
 
+    (void)FinishTrack(root); // 레벨이 내려갈 때까지 남는다
+
     world_.DropActorEntityLinks(root, &KeepsEntityLink, this);
     // 복제 계층이 둔 객체만 놓는다. 서버가 만든 나머지는 레벨과 함께 없어질 때까지 그대로 둔다.
     const usize count = replication_->PartCount(id);
