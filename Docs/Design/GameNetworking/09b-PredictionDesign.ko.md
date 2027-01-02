@@ -20,7 +20,7 @@
 - 서버가 스텝에서 쓰는 tick은 `tickBase + fixedStepIndex + 1`이다. `NetReceive` 때의 `World::Clock().FixedStepCount()`는 이미 이번 frame의 마지막 스텝이다(시계가 수신보다 먼저 진행한다). 그래서 "지금 tick"과 "마지막으로 **실행한** tick"을 나눠 두고, 입력이 늦었는지는 뒤의 것으로 정한다. 같은 frame에 온 그 frame의 입력은 늦지 않았다.
 - 클라이언트의 tick도 같은 식이고 base를 `PlayerStart` 때 놓는다. 그 전에는 `SetFixedAccumulationHeld(true)`로 스텝이 돌지 않는다. 그동안 클라이언트 World의 Fixed hook과 물리도 돌지 않는다.
 - **클라이언트의 tick은 늘기만 한다.** 뒤로 놓으면 이미 보낸 번호를 다른 입력으로 다시 쓰게 된다. 너무 앞섰으면 스텝을 멈춰 기다린다(9.18절).
-- 클라이언트의 `maxSubsteps`는 엔진 기본값 8을 그대로 쓴다. 2.5절의 4로는 100 ms 걸린 frame 하나가 두 tick을 버린다.
+- 클라이언트의 `maxSubsteps`는 서버와 같이 20(`DefaultMaxGlobalTimeDilation`) 아래로 두지 않는다. 2.5절의 4로는 100 ms 걸린 frame 하나가 두 tick을 버리고, 엔진 기본값 8로는 시간 배율 20인 서버를 따라가지 못한다.
 - 엔진 단계는 44.2절의 `NetReconcile`·`NetInterpolate`·`NetStepEnd`에 둘을 더한다. **`StepSimulate`**는 고정 스텝마다 `ScriptFixedResume` 뒤, 사용자 Fixed hook 앞이다. **`StepView`**는 Physics 단계의 끝, `PhysicsResults` 뒤·`SkeletalPhysicsFinalize` 앞에 frame마다 한 번이다. 둘은 `NetStepSubsystem`이 등록한다. Subsystem은 Fixed hook을 가질 수 없어 단계로 둔다.
 - **시간 배율.** 서버의 게임 시간 배율이 1이 아니면 tick이 그만큼 느리게 흐른다. `Clock`이 배율을 알리고, 클라이언트는 같은 배율을 자기 World에 두며 tick의 실제 길이를 `1 / (rate × 배율)`로 본다. 바뀌면 적어 둔 표본을 비운다. 클라이언트가 혼자 바꾼 배율은 덮는다.
 
@@ -43,6 +43,7 @@ part  := added(1) (serial(16) | base(8))                           (객체 참�
 - **보내는 차례.** 조종하는 묶음이 있는 연결은 패스마다 첫 패킷에 `State`(묶음의 레코드만) → `Clock` → `State`(나머지) 순으로 쓴다. `State` frame 하나를 더 쓰는 머리가 10 byte쯤이다. 대신 `State` 뒤에 자리를 비워 두지 않아도 되고, 큰 레코드를 가리는 지금의 판정이 그대로다. 묶음의 레코드는 미룬 객체보다도 먼저이고 송신 간격을 따르지 않는다.
 - 묶음이 없으면 `net.clock.interval_ms`(기본 50 ms)마다 보낸다. paused나 배율이 바뀌면 다음에 보낼 수 있는 패스에 바로 싣는다. 예산이 없어 내용을 못 쓰는 패스에는 가지 않는다. 늘 가장 새 값 하나만 싣는다.
 - 월드 번호가 다르거나, 이미 적용한 것보다 낡은 `Clock`은 통째로 버린다.
+- 간격은 창의 절반을 넘지 않는다. 보고 사이가 창보다 길면 클라이언트가 늘 낡은 값으로 보고 건너뛰지 못한다.
 - 형식은 단계마다 쓰는 것만 싣는다. NW11a의 `Input`은 머리뿐이고 `Clock`은 tick을 늘 싣고 `hasControl`부터가 없다. 조각은 NW11b가, 관찰 객체의 `viewTime`은 NW11e가 더한다. 한 묶음으로 나가므로 프로토콜 번호는 한 번만 올린다.
 - **`inputAck`와 레코드 안의 `inputLayout`은 만들지 않는다**(7.9절의 형식에서 뺀다). tick T의 입력은 서버의 tick T에서 쓰이므로 `serverTick`이 곧 확인한 입력의 tick이다. 그 tick에 진짜 입력을 썼는지만 `usedInput`으로 알린다(진단). 구성은 상대가 받을 때까지 `Clock`에 되풀이해 싣는다. `State`의 형식은 그대로다.
 - `layoutVersion`은 구성이 바뀔 때마다 1 오른다. 서버는 바로 새 구성으로 돌고 클라이언트가 늦게 따라온다.
@@ -70,7 +71,8 @@ part  := added(1) (serial(16) | base(8))                           (객체 참�
 - **늦은 것은 빨리, 이른 것은 천천히 고친다.** 가장 새 기준으로 구한 예상 여유가 목표보다 작으면 모자란 양에 비례해 최대 `net.clock.max_speedup`(기본 5%)까지 빠르게 한다. 최근 5초의 가장 작은 기준으로 구한 예상 여유가 목표보다 0.5 tick 넘게 크면 최대 `net.clock.max_slowdown`(기본 1%)까지 늦춘다. 드문 지연 하나가 지나갔다고 바로 여유를 줄이지 않는다.
 - **건너뛰기.** `net.clock.jump_ticks`(기본 4) 넘게 모자란 것이 **겹치지 않는 창 둘에서 이어지면** 모자란 만큼 앞으로 간다. 지연 한 번에 건너뛰면 이미 늦은 입력은 살아나지 않고 되돌리는 데 10초가 든다. 이 판정의 앞섬은 가장 새 frame의 **마지막** 스텝의 것이다. 창의 최솟값을 쓰면 100 ms 걸린 frame 하나가 5 tick 늦은 것으로 보인다. 한 번에 8 tick까지다.
 - **건너뛴 tick도 돈다.** 서버가 한 것과 같은 반복 입력(9.20절)으로 입력 기록을 채우고 예측 묶음만 그만큼 더 돌린다. 번호에 빈틈이 없으므로 `Input`도 이어지고 이력도 비우지 않는다(`net.clock.jumps`).
-- **기다리기.** 가장 새 기준으로 구한 예상 여유가 8 tick을 넘으면 넘친 만큼 스텝을 멈춘다(`net.clock.holds`).
+- **다시 놓기.** 같은 판정에서 모자란 것이 16 tick(queue의 깊이)을 넘으면 서버는 그동안의 입력을 하나도 쓰지 못했다. 클라이언트 혼자 멈췄다 풀렸을 때 생긴다. 8 tick씩 건너뛰면 10초 멈춘 것을 따라잡는 데 30초 넘게 걸리므로, 처음 값(아래)을 다시 구해 tick을 거기에 놓는다(`net.clock.restarts`). 번호는 늘기만 한다. 그사이의 tick은 돌지 않고 입력도 만들지 않으며, 이력과 모아 둔 눌림을 비우고 다음에 받은 권한 상태에서 예측을 다시 시작한다. 번호가 이어진다는 규칙의 하나뿐인 예외다.
+- **기다리기.** 가장 새 기준으로 구한 예상 여유가 목표보다 8 tick 넘게 크면 스텝을 멈추고, 목표보다 2 tick 큰 데까지 내려오면 푼다(`net.clock.holds`).
 
 **처음 값.** `PlayerStart`를 받았을 때 가장 새 `State`나 `Clock`의 `S`와 도착 시각으로 `S + 지난 시간 + 왕복 시간 + 목표 + min(왕복의 흔들림 × 2, 6 tick)`을 올림한 것이다. 9.1절은 왕복의 절반만 더했다. `S`가 오는 데 절반, 입력이 가는 데 절반이 들므로 왕복 전부를 더해야 첫 입력이 늦지 않는다. 아직 표본이 없으므로 흔들림은 여기에서만 쓴다.
 
@@ -89,7 +91,7 @@ struct MoveInput {
 };
 ```
 
-- `NetInput`은 struct 지정자다. 문자열과 컨테이너는 둘 수 없다. 객체 참조는 `NetObjectId`로 싣고 서버가 찾지 못하면 null이다. 형식은 RPC 인자와 같은 값 나무(`NetValueShape`)로 만든다. 타입 하나는 1,023 bit까지다.
+- `NetInput`은 struct 지정자이고 base에서 상속된다. 담을 수 있는 것은 bool, 숫자, enum, `Guid`, `WeakObjectRef`와 이것들의 struct다(RMC3508). `NetEdge`는 입력 struct가 바로 갖는 멤버에만 단다. 객체 참조는 `NetObjectId`로 싣고 서버가 찾지 못하면 null이다. 형식은 RPC 인자와 같은 값 나무(`NetValueShape`)로 만든다. 타입 하나는 1,023 bit까지다.
 - 지금의 schema 표는 클래스만 모은다. `NetInput` 타입은 안정 타입 ID 순으로 따로 모아 schema 해시에 더하고, 새 지정자(`NetEdge`, `NetTolerance`, `NetAtViewTime`)도 해시에 넣는다. 해시의 판을 올린다.
 - **시뮬레이션은 줄인 값을 쓴다.** 클라이언트는 표본을 양자화했다가 되돌린 값으로 자기 예측을 돌린다. 원래 값을 쓰면 서버와 매 tick 달라진다.
 - **한 번짜리 값(`NetEdge`)과 이어지는 값을 나눈다.** `NetEdge` 멤버는 중립(기본값)이 아니면 "눌렸다"다. 눌림에 딸린 조준이나 번호는 struct로 묶어 통째로 단다.
