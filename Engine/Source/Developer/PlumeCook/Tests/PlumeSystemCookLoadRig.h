@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../../../Runtime/AssetRuntime/Tests/SavedEntriesPreparer.h"
 #include "PlumeSystemCookTestScene.h"
 
 #include <Base/Compiler.h>
@@ -558,7 +559,7 @@ struct CookLoadRig {
     CookLoadRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
           files(allocator), paths(allocator), io(allocator), worker(allocator),
-          extraLows(allocator), extraFiles(allocator) {
+          extraLows(allocator), extraFiles(allocator), preparer(allocator) {
         ready = RegisterWorldTypes(modules).IsOk() && RegisterEnginePlumeTypes(modules).IsOk() &&
                 RegisterPlumeTestFixturesTypes(modules).IsOk() && names.Initialize().IsOk();
         auto token = RegisterNativeClass<CookLoadActor>(types);
@@ -724,6 +725,17 @@ struct CookLoadRig {
         }
 
         AssetManagerConfig config;
+        // 다시 저장하는 시험(자산 새 판)은 준비자가 있는 관리자다(에디터와 같다).
+        if (refreshable) {
+            for (const CookedManifestEntry& entry : manifest.entries) {
+                if (!preparer.Save(entry)) {
+                    return false;
+                }
+            }
+
+            config.preparer = &preparer;
+        }
+
         config.loader.allocator = &allocator;
         config.loader.types = &types;
         config.loader.manifest = &manifest;
@@ -840,6 +852,26 @@ struct CookLoadRig {
         return world->Initialize().IsOk() &&
                world->GetSubsystem<ComponentAssetLoader>()->BindManager(*manager).IsOk() &&
                (kind == WorldKind::Editor || world->BeginPlay().IsOk());
+    }
+
+    // 패키지 low를 file 내용으로 다시 저장하고 관리자에게 바꾼 것을 알린다(refreshable — 에디터
+    // 저장과 같다). 새 판은 그 뒤 요청하는 쪽이 받는다.
+    bool Resave(uint64 low, Array<uint8> file) noexcept {
+        CookedManifestEntry entry(allocator);
+        StringBuilder<128> path(allocator);
+        String copy(allocator);
+        if (!refreshable || file.IsEmpty() || !FillLoaderEntry(allocator, entry, file, low) ||
+            !path.TryAppend(LoadCookedRoot).IsOk() || !path.TryAppendAscii('/').IsOk() ||
+            !AppendCookedPackagePath(path, entry.asset, entry.packageHash).IsOk() ||
+            !copy.TryAssign(path.View()).IsOk() || !paths.TryPushBack(Move(copy)).IsOk() ||
+            !files.TryPushBack(Move(file)).IsOk() ||
+            !io.Add(paths[paths.Size() - 1].View(), files[files.Size() - 1].View()) ||
+            !preparer.Save(entry)) {
+            return false;
+        }
+
+        const AssetId asset = entry.asset;
+        return manager->RefreshAssets(Span<const AssetId>(&asset, 1)).IsOk();
     }
 
     // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
@@ -1007,6 +1039,9 @@ struct CookLoadRig {
     // StartAssets 전에 고른다: 더 쓸 쿠킹 패키지(id 아래 값과 byte — 컬렉션 로드 시험, 12.12.12절).
     Array<uint64> extraLows;
     Array<Array<uint8>> extraFiles;
+    // StartAssets 전에 고른다: Resave로 패키지를 다시 저장하는가다(준비자가 있는 관리자).
+    bool refreshable = false;
+    asset_test::SavedEntriesPreparer preparer;
 };
 
 // 슬롯 0 이미터 입자 중 float 속성 name이 value인 수다.

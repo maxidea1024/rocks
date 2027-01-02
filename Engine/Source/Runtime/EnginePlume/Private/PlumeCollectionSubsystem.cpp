@@ -42,6 +42,22 @@ struct BorrowedInstance {
     const PlumeParameterCollectionInstance* value = nullptr;
 };
 
+// 두 저장소의 객체 표가 같은지다(모양이 같은 두 레이아웃 — 포트 실행 객체를 그대로 쓸 수 있는지).
+bool SameObjects(const PlumeCollectionStore& a, const PlumeCollectionStore& b) noexcept {
+    const usize count = a.Layout().DefaultObjects().Size();
+    if (count != b.Layout().DefaultObjects().Size()) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < count; ++slot) {
+        if (a.ObjectAt(static_cast<int32>(slot)) != b.ObjectAt(static_cast<int32>(slot))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // asset의 대표 객체(found)를 T로 빌린다. class 다름은 그 오류와 Error 로그다.
 template <class T, class Out>
 Result<void> BorrowAsset(AssetManager& manager, const ObjectAccessContext& access, AssetId asset,
@@ -74,7 +90,12 @@ PlumeCollectionSubsystem::PlumeCollectionSubsystem(Allocator& allocator) noexcep
       created_(allocator), layouts_(allocator), assets_(allocator) {
 }
 
-PlumeCollectionSubsystem::~PlumeCollectionSubsystem() = default;
+PlumeCollectionSubsystem::~PlumeCollectionSubsystem() {
+    // Initialize가 실패했거나 Deinitialize 없이 파괴되어도 통지 창을 닫는다.
+    if (inbox_) {
+        inbox_->owner = nullptr;
+    }
+}
 
 WorldSubsystemType PlumeCollectionSubsystem::Type() noexcept {
     WorldSubsystemType type;
@@ -95,11 +116,24 @@ WorldSubsystemType PlumeCollectionSubsystem::Type() noexcept {
 }
 
 Result<void> PlumeCollectionSubsystem::Initialize(World& world) noexcept {
+    auto inbox = SharedPtr<Inbox>::TryMake(allocator_);
+    if (!inbox) {
+        return Result<void>::Failure(inbox.Error());
+    }
+
+    inbox_ = Move(inbox.Value());
+    inbox_->owner = this;
     world_ = &world;
     return Result<void>::Success();
 }
 
 void PlumeCollectionSubsystem::Deinitialize(World&) noexcept {
+    // 늦게 온 새 판 callback은 lease를 놓기만 한다.
+    if (inbox_) {
+        inbox_->owner = nullptr;
+        inbox_ = SharedPtr<Inbox>();
+    }
+
     worldValues_.Clear();
     instanceValues_.Clear();
     created_.Clear();
@@ -221,9 +255,10 @@ Result<AssetId> PlumeCollectionSubsystem::InstanceCollection(AssetId instance) n
     return Found::Success(id.Value());
 }
 
-Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(AssetId collection,
-                                                                            AssetId seed) noexcept {
-    using Made = Result<RootRef<PlumeCollectionValues>>;
+Result<SharedPtr<PlumeCollectionStore>>
+PlumeCollectionSubsystem::BuildStore(AssetId collection, AssetId seed,
+                                     const SharedPtr<PlumeCollectionStore>& reuse) noexcept {
+    using Made = Result<SharedPtr<PlumeCollectionStore>>;
     AssetManager* manager = Manager();
     if (manager == nullptr) {
         Log::Error(LogEnginePlume,
@@ -327,6 +362,25 @@ Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(Asse
             }
         }
 
+        // 자산 새 판의 제자리 갱신(12.12.8절): 모양과 객체가 같으면 옛 저장소를 새 기본값으로
+        // 되돌려 고친다. 묶인 인스턴스가 그 저장소와 포트 실행 객체를 그대로 읽는다.
+        if (reuse && reuse->Layout().SameShape(store->Layout()) && SameObjects(*reuse, *store)) {
+            if (auto reset = reuse->ResetToLayout(store->LayoutRef()); !reset) {
+                return Made::Failure(reset.Error());
+            }
+
+            if (instance.value != nullptr) {
+                if (auto applied =
+                        reuse->ApplyOverrides(instance.value->overrides.View(),
+                                              instance.value->overrideObjects.View(), *names);
+                    !applied) {
+                    return Made::Failure(applied.Error());
+                }
+            }
+
+            return Made::Success(reuse);
+        }
+
         // DataPort 매개변수의 포트 실행 객체(실행 데이터의 Object 포트와 같은 만들기 — 12.12.4절).
         StringBuilder<> owner(allocator_);
         if (!owner.TryAppendFormat("{}", collection)) {
@@ -363,6 +417,19 @@ Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(Asse
         // 처음 값이라 반영 전 값이 따로 없다.
         (void)store->Publish();
     }
+
+    return Made::Success(Move(store));
+}
+
+Result<RootRef<PlumeCollectionValues>> PlumeCollectionSubsystem::MakeValues(AssetId collection,
+                                                                            AssetId seed) noexcept {
+    using Made = Result<RootRef<PlumeCollectionValues>>;
+    auto built = BuildStore(collection, seed, SharedPtr<PlumeCollectionStore>());
+    if (!built) {
+        return Made::Failure(built.Error());
+    }
+
+    SharedPtr<PlumeCollectionStore> store = Move(built.Value());
 
     auto object = world_->Objects().NewObject<PlumeCollectionValues>(
         world_->Access(), TypeIdOf<PlumeCollectionValues>());
@@ -475,7 +542,199 @@ SharedPtr<PlumeCollectionStore> PlumeCollectionSubsystem::StoreOf(ObjectHandle v
     return store;
 }
 
+void PlumeCollectionSubsystem::RequestChangedAssets(AssetManager& manager) noexcept {
+    // 한 번도 바꾸지 않은 관리자(게임)면 프레임마다 훑지 않는다.
+    const uint64 completed = manager.CompletedRefreshes();
+    if (completed == 0 || completed == seenRefreshes_ || !inbox_) {
+        return;
+    }
+
+    seenRefreshes_ = completed;
+    for (HeldAsset& held : assets_) {
+        if (held.nextSerial != 0 || held.nextLease.IsValid() ||
+            !held.watch.NeedsRequest(manager, held.asset, held.failed)) {
+            continue;
+        }
+
+        held.watch.Note(manager, held.asset);
+        held.failed = false;
+        AssetRequest request;
+        request.id = held.asset;
+        auto ticket = manager.RequestAsset(request);
+        if (!ticket) {
+            Log::Warning(LogEnginePlume,
+                         "Plume parameter collection asset {Asset} changed but its new version "
+                         "could not be requested ({Error}); the values keep the old version",
+                         held.asset, ErrorCodeName(ticket.Error()));
+            held.failed = true;
+            continue;
+        }
+
+        const uint64 serial = nextSerial_++;
+        const AssetId asset = held.asset;
+        auto callback = AssetReadyCallback::TryCreate(
+            allocator_, [inbox = inbox_, asset, serial](Result<AssetLease> lease,
+                                                        const AssetDiagnostic&) noexcept {
+                // subsystem이 사라진 뒤(World 종료)면 받은 lease를 놓기만 한다.
+                if (inbox->owner != nullptr) {
+                    inbox->owner->OnAssetReady(asset, serial, Move(lease));
+                }
+            });
+        if (!callback) {
+            held.failed = true;
+            continue;
+        }
+
+        if (auto registered =
+                manager.OnReady(ticket.Value(), TaskLane::Game, Move(callback.Value()));
+            !registered) {
+            Log::Warning(LogEnginePlume,
+                         "Plume parameter collection asset {Asset} changed but its new version "
+                         "could not be watched ({Error}); the values keep the old version",
+                         asset, ErrorCodeName(registered.Error()));
+            held.failed = true;
+            continue;
+        }
+
+        held.nextSerial = serial;
+        held.nextTicket = Move(ticket.Value());
+    }
+}
+
+void PlumeCollectionSubsystem::OnAssetReady(AssetId asset, uint64 serial,
+                                            Result<AssetLease> lease) noexcept {
+    for (HeldAsset& held : assets_) {
+        if (held.asset != asset || held.nextSerial != serial) {
+            continue;
+        }
+
+        held.nextSerial = 0;
+        // 로드하는 동안 또 바뀌었을 수 있어 다음 프레임에 다시 본다.
+        seenRefreshes_ = 0;
+        if (!lease) {
+            Log::Warning(LogEnginePlume,
+                         "Plume parameter collection asset {Asset}: its new version could not be "
+                         "loaded ({Error}); the values keep the old version",
+                         asset, ErrorCodeName(lease.Error()));
+            held.failed = true;
+            return;
+        }
+
+        held.nextLease = Move(lease.Value());
+        assetsReady_ = true;
+        return;
+    }
+}
+
+void PlumeCollectionSubsystem::ApplyAssetChanges() noexcept {
+    if (!assetsReady_) {
+        return;
+    }
+
+    assetsReady_ = false;
+    // 옛 판 lease는 다시 채우기가 끝날 때까지 쥔다(옛 저장소를 읽는 인스턴스가 아직 있다).
+    Array<AssetLease> retired(allocator_);
+    Array<AssetId> changed(allocator_);
+    for (HeldAsset& held : assets_) {
+        if (!held.nextLease.IsValid()) {
+            continue;
+        }
+
+        if (!retired.TryPushBack(Move(held.lease)) || !changed.TryPushBack(held.asset)) {
+            Log::Error(LogEnginePlume,
+                       "Plume parameter collection asset {Asset}: out of memory while taking its "
+                       "new version",
+                       held.asset);
+        }
+
+        held.lease = Move(held.nextLease);
+        held.nextLease = AssetLease();
+        held.nextTicket = LoadTicket();
+    }
+
+    // 지난 판 객체의 레이아웃은 버린다(새 판은 객체가 달라 새로 만든다).
+    for (usize index = layouts_.Size(); index > 0; --index) {
+        for (const AssetId asset : changed) {
+            if (layouts_[index - 1].asset == asset) {
+                (void)layouts_.TryRemoveAt(index - 1);
+                break;
+            }
+        }
+    }
+
+    // 그 자산에서 만든 값이다. 기본 인스턴스·인스턴스 자산은 컬렉션을 Hard로 가리키고 컬렉션이
+    // 기본 인스턴스를 가리키므로, 어느 하나가 바뀌면 관리자가 서로를 함께 지난 판으로 만든다.
+    Array<ObjectHandle> affected(allocator_);
+    auto collect = [&](ObjectHandle handle) noexcept {
+        bool hit = false;
+        (void)world_->With<PlumeCollectionValues>(
+            handle, [&](PlumeCollectionValues& values) noexcept {
+                for (const AssetId asset : changed) {
+                    if (values.Collection() == asset || values.Seed() == asset) {
+                        hit = true;
+                    }
+                }
+            });
+        if (hit) {
+            (void)affected.TryPushBack(handle);
+        }
+    };
+    for (const Held& held : worldValues_) {
+        collect(held.values.Handle());
+    }
+
+    for (const Held& held : instanceValues_) {
+        collect(held.values.Handle());
+    }
+
+    for (const WeakObjectRef<PlumeCollectionValues>& values : created_) {
+        collect(values.Handle());
+    }
+
+    for (const ObjectHandle handle : affected) {
+        RefreshValues(handle);
+    }
+}
+
+void PlumeCollectionSubsystem::RefreshValues(ObjectHandle handle) noexcept {
+    AssetId collection;
+    AssetId seed;
+    SharedPtr<PlumeCollectionStore> store;
+    auto read =
+        world_->With<PlumeCollectionValues>(handle, [&](PlumeCollectionValues& values) noexcept {
+            collection = values.Collection();
+            seed = values.Seed();
+            store = values.Store();
+        });
+    if (!read) {
+        return;
+    }
+
+    auto built = BuildStore(collection, seed, store);
+    if (!built) {
+        Log::Error(LogEnginePlume,
+                   "Plume parameter collection {Collection}: its values could not be rebuilt from "
+                   "the new asset version ({Error}); they keep the old values",
+                   collection, ErrorCodeName(built.Error()));
+        return;
+    }
+
+    if (built.Value() == store) {
+        return;
+    }
+
+    // 모양이 바뀌었다. 묶인 인스턴스는 옛 저장소를 그대로 읽는다(반영 목록에서 빠져 값이 멈춘다).
+    (void)world_->With<PlumeCollectionValues>(handle, [&](PlumeCollectionValues& values) noexcept {
+        values.store_ = Move(built.Value());
+    });
+}
+
 void PlumeCollectionSubsystem::PublishAll() noexcept {
+    if (AssetManager* manager = Manager()) {
+        RequestChangedAssets(*manager);
+    }
+
+    ApplyAssetChanges();
     for (const Held& held : worldValues_) {
         if (SharedPtr<PlumeCollectionStore> store = StoreOf(held.values.Handle())) {
             (void)store->Publish();

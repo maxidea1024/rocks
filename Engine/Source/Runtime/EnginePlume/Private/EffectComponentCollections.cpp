@@ -137,7 +137,7 @@ EffectComponent::CollectionOverride(AssetId collection) const noexcept {
 
 Result<void> EffectComponent::CollectionsOfEffect(World& world, ObjectHandle component,
                                                   Array<ObjectHandle>& out) noexcept {
-    Result<void> listed = Result<void>::Success();
+    ErrorCode failed = ErrorCode::None;
     auto opened = world.With<EffectComponent>(component, [&](EffectComponent& effect) noexcept {
         for (ObjectHandle handle : effect.collectionOverrides_.View()) {
             if (handle.IsNull()) {
@@ -145,7 +145,7 @@ Result<void> EffectComponent::CollectionsOfEffect(World& world, ObjectHandle com
             }
 
             if (auto pushed = out.TryPushBack(handle); !pushed) {
-                listed = pushed;
+                failed = pushed.Error();
                 return;
             }
         }
@@ -154,7 +154,7 @@ Result<void> EffectComponent::CollectionsOfEffect(World& world, ObjectHandle com
         return opened;
     }
 
-    return listed;
+    return failed == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failed);
 }
 
 Result<void> EffectComponent::RebindEffectCollections() noexcept {

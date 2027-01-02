@@ -66,13 +66,22 @@ struct GustObjects {
     RootRef<Package> calmPackage;
 };
 
-// scene에 Gust 컬렉션(기본 인스턴스 포함)과 Calm 인스턴스 패키지를 만든다.
-GustObjects MakeGust(SystemCookScene& scene) noexcept {
+// scene에 Gust 컬렉션(기본 인스턴스 포함)과 Calm 인스턴스 패키지를 만든다. instanceValue는 기본
+// 인스턴스의 speed override, withDir이면 매개변수 Dir(float)을 더한다(자산 새 판 시험).
+GustObjects MakeGust(SystemCookScene& scene, float instanceValue = GustInstanceValue,
+                     bool withDir = false) noexcept {
     GustObjects out;
     out.collection =
-        CollCookCollection(scene, GustLow, "Gust", {{GustSpeed, "float"}}, out.gustPackage);
+        withDir
+            ? CollCookCollection(scene, GustLow, "Gust",
+                                 {{GustSpeed, "float"}, {"NPC.Gust.Dir", "float"}}, out.gustPackage)
+            : CollCookCollection(scene, GustLow, "Gust", {{GustSpeed, "float"}}, out.gustPackage);
     scene.At<PlumeParameterCollection>(out.collection).parameters[0].value =
         FloatBytes({GustDefault});
+    if (withDir) {
+        scene.At<PlumeParameterCollection>(out.collection).parameters[1].value =
+            FloatBytes({0.0f});
+    }
     const ObjectHandle defaults =
         scene.NewInner<PlumeParameterCollectionInstance>(out.collection, "Default");
     Need(scene.Objects()
@@ -82,7 +91,7 @@ GustObjects MakeGust(SystemCookScene& scene) noexcept {
              .IsOk(),
          "default instance was not set");
     PointAt(scene, defaults, out.collection);
-    AddSpeed(scene, defaults, GustInstanceValue);
+    AddSpeed(scene, defaults, instanceValue);
     out.calm = scene.NewRepresentative(
         SystemCookId(CalmLow), TypeIdOf<PlumeParameterCollectionInstance>(), out.calmPackage);
     PointAt(scene, out.calm, out.collection);
@@ -142,6 +151,16 @@ Array<uint8> CookGustSystem(Allocator& allocator, uint64 low, bool systemOverrid
     }
 
     return CopyBytes(allocator, out.sink.Bytes());
+}
+
+// Gust 컬렉션 패키지의 다른 판이다(MakeGust의 인자).
+Array<uint8> CookGustPackage(Allocator& allocator, float instanceValue, bool withDir) noexcept {
+    SystemCookScene scene;
+    Need(scene.ready, "cook scene did not start");
+    GustObjects objects = MakeGust(scene, instanceValue, withDir);
+    return CopyBytes(allocator, asset_test::Write(scene.env.allocator, scene.Objects(),
+                                                  objects.gustPackage.Handle(), CookedOptions())
+                                    .View());
 }
 
 // 컬렉션 패키지 둘과 시스템 둘을 로드 틀에 넣고 시작한다. collections면 World에
@@ -337,6 +356,95 @@ TEST(PlumeCollectionLoad_NoSubsystem) {
     const ObjectHandle component = SpawnGust(rig, PlainSystemLow, 1);
     CHECK(!rig.IsActive(component));
     CHECK(logs.CountContaining(LogLevel::Error, "no PlumeCollections subsystem") == 1);
+}
+
+// Gust를 새 판으로 다시 저장하고, subsystem이 새 판을 요청·받아 값을 다시 채울 때까지 돌린다
+// (요청은 프레임 처음, 받기는 Pump, 다시 채우기는 그다음 프레임 처음이다).
+void RefreshGust(CookLoadRig& rig, Array<uint8> bytes) noexcept {
+    Need(rig.Resave(GustLow, Move(bytes)), "gust was not saved again");
+    Need(rig.Settle(), "refresh did not settle");
+    Need(rig.Tick(), "world did not tick");
+    Need(rig.Settle(), "new version did not load");
+    Need(rig.Tick(), "world did not tick");
+}
+
+// 자산 새 판(모양 같음 — PUD546): World 값·seed 없는 만든 값은 같은 저장소가 새 기본 인스턴스
+// 값(6)으로 돌아가고(게임이 Set한 4는 버린다), seed 있는 값은 그 인스턴스 값(5) 그대로다. 묶인
+// 효과는 새 값을 읽는다.
+TEST(PlumeCollectionLoad_AssetChangeSameShape) {
+    CookLoadRig rig;
+    rig.refreshable = true;
+    REQUIRE(StartGust(rig));
+    const ObjectHandle component = SpawnGust(rig, PlainSystemLow);
+    REQUIRE(rig.IsActive(component));
+    auto world = Collections(rig).WorldValues(SystemCookId(GustLow));
+    REQUIRE(world);
+    auto fresh = Collections(rig).CreateValues(SystemCookId(GustLow));
+    REQUIRE(fresh);
+    auto seeded = Collections(rig).CreateValues(SystemCookId(GustLow), SystemCookId(CalmLow));
+    REQUIRE(seeded);
+    REQUIRE(SetSpeed(rig, world.Value().Handle(), 4.0f));
+    REQUIRE(rig.Tick());
+    CHECK(PublishedSpeed(rig, world.Value().Handle()) == 4.0f);
+    const SharedPtr<PlumeCollectionStore> before = Collections(rig).StoreOf(world.Value().Handle());
+
+    constexpr float NewInstanceValue = 6.0f;
+    RefreshGust(rig, CookGustPackage(rig.allocator, NewInstanceValue, false));
+    CHECK(Collections(rig).StoreOf(world.Value().Handle()) == before);
+    CHECK(PublishedSpeed(rig, world.Value().Handle()) == NewInstanceValue);
+    CHECK(PublishedSpeed(rig, fresh.Value().Handle()) == NewInstanceValue);
+    CHECK(PublishedSpeed(rig, seeded.Value().Handle()) == CalmValue);
+    for (int32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.Tick());
+    }
+
+    CHECK(rig.IsActive(component));
+    CHECK(AllCollected(rig, component, NewInstanceValue));
+}
+
+// 자산 새 판(모양 다름 — 매개변수를 더함): 값 객체가 새 저장소를 두고, 옛 저장소는 반영 목록에서
+// 빠진다(Set해도 published가 멈춘다 — 메모리는 유효).
+TEST(PlumeCollectionLoad_AssetChangeNewShape) {
+    CookLoadRig rig;
+    rig.refreshable = true;
+    REQUIRE(StartGust(rig));
+    auto world = Collections(rig).WorldValues(SystemCookId(GustLow));
+    REQUIRE(world);
+    const SharedPtr<PlumeCollectionStore> before = Collections(rig).StoreOf(world.Value().Handle());
+    REQUIRE(static_cast<bool>(before));
+    CHECK(before->Layout().Entries().Size() == 1);
+
+    RefreshGust(rig, CookGustPackage(rig.allocator, GustInstanceValue, true));
+    const SharedPtr<PlumeCollectionStore> after = Collections(rig).StoreOf(world.Value().Handle());
+    REQUIRE(static_cast<bool>(after));
+    CHECK(after != before);
+    CHECK(after->Layout().Entries().Size() == 2);
+    CHECK(PublishedSpeed(rig, world.Value().Handle()) == GustInstanceValue);
+    CHECK(after->Layout().Find("Dir") >= 0);
+
+    REQUIRE(before->SetFloat("Speed", 9.0f).IsOk());
+    REQUIRE(rig.Tick());
+    CHECK(before->IsDirty());
+    CHECK(PublishedSpeed(rig, world.Value().Handle()) == GustInstanceValue);
+}
+
+// 한 번도 다시 저장하지 않은 관리자(게임)에서는 새 판을 찾지 않는다 — 같은 저장소, 같은 값.
+TEST(PlumeCollectionLoad_NoRefreshInGame) {
+    CookLoadRig rig;
+    REQUIRE(StartGust(rig));
+    auto world = Collections(rig).WorldValues(SystemCookId(GustLow));
+    REQUIRE(world);
+    const SharedPtr<PlumeCollectionStore> before = Collections(rig).StoreOf(world.Value().Handle());
+    REQUIRE(SetSpeed(rig, world.Value().Handle(), 4.0f));
+    for (int32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.Tick());
+    }
+
+    CHECK(rig.manager->CompletedRefreshes() == 0);
+    CHECK(Collections(rig).StoreOf(world.Value().Handle()) == before);
+    CHECK(PublishedSpeed(rig, world.Value().Handle()) == 4.0f);
 }
 
 } // namespace rocks::plume_collection_load_test

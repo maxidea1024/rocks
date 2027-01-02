@@ -78,6 +78,11 @@ public:
                                                         AssetId seed = AssetId{}) noexcept;
 
     // 살아 있는 모든 값의 저장소를 반영한다(PUD536 — PlumeWorldSubsystem이 프레임 처음에 부른다).
+    // 먼저 자산 새 판을 본다(12.12.8절 — PUD546): 쥔 컬렉션·인스턴스 자산이 지난 판이 되면 새 판을
+    // 요청하고, 받은 다음 프레임에 그 자산에서 만든 값을 새 기본값으로 다시 채운다(게임이 Set한
+    // 값은 버린다). 모양과 객체가 같으면 같은 저장소를 제자리에서 고치고, 다르면 값 객체가 새
+    // 저장소를 둔다(묶인 인스턴스는 옛 저장소를 읽다가 다시 컴파일된 시스템으로 다시 활성할 때
+    // 옮긴다).
     void PublishAll() noexcept;
 
     // 값 객체의 지금 저장소다. 지워졌거나 값 객체가 아니면 null이다.
@@ -95,6 +100,19 @@ private:
     // 값 하나를 만든다(collection 자산의 레이아웃, seed 인스턴스 자산 또는 — seed가 비면 — 기본
     // 인스턴스 입힘, 포트 실행 객체).
     Result<RootRef<PlumeCollectionValues>> MakeValues(AssetId collection, AssetId seed) noexcept;
+    // 값 하나의 저장소를 만든다(MakeValues의 본문). reuse가 있고 새 레이아웃과 모양·객체가 같으면
+    // reuse를 새 기본값으로 되돌려 그것을 준다(자산 새 판의 제자리 갱신).
+    Result<SharedPtr<PlumeCollectionStore>>
+    BuildStore(AssetId collection, AssetId seed,
+               const SharedPtr<PlumeCollectionStore>& reuse) noexcept;
+    // 지난 판이 된 쥔 자산의 새 판을 요청한다.
+    void RequestChangedAssets(AssetManager& manager) noexcept;
+    // 받은 새 판으로 lease를 바꾸고 그 자산에서 만든 값을 다시 채운다.
+    void ApplyAssetChanges() noexcept;
+    // 값 하나를 다시 채운다(실패는 Error 로그 — 옛 값이 그대로다).
+    void RefreshValues(ObjectHandle values) noexcept;
+    // 새 판 요청의 준비 통지다(inbox가 열려 있을 때).
+    void OnAssetReady(AssetId asset, uint64 serial, Result<AssetLease> lease) noexcept;
     // 인스턴스 자산의 컬렉션 자산 id다. 오류: 찾기 오류, collection이 null이면
     // InvalidArgument(Error).
     Result<AssetId> InstanceCollection(AssetId instance) noexcept;
@@ -115,7 +133,20 @@ private:
         AssetId asset{};
         AssetLease lease;
         AssetVersionWatch watch;
+        // 새 판 요청(serial 0이면 없음)과 받은 새 판(다음 PublishAll이 바꾼다).
+        LoadTicket nextTicket;
+        uint64 nextSerial = 0;
+        AssetLease nextLease;
+        bool failed = false;
     };
+
+public:
+    // 준비 callback이 잡는 공유 통지 창이다(구현 세부 — subsystem이 사라진 뒤 온 callback이 본다).
+    struct Inbox {
+        PlumeCollectionSubsystem* owner = nullptr;
+    };
+
+private:
     struct CachedLayout {
         AssetId asset{};
         ObjectHandle object{};
@@ -129,6 +160,10 @@ private:
     Array<WeakObjectRef<PlumeCollectionValues>> created_;
     Array<CachedLayout> layouts_;
     Array<HeldAsset> assets_;
+    SharedPtr<Inbox> inbox_;
+    uint64 seenRefreshes_ = 0;
+    uint64 nextSerial_ = 1;
+    bool assetsReady_ = false;
 };
 
 } // namespace rocks
