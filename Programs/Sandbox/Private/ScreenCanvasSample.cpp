@@ -11,6 +11,7 @@
 #include <Font/EngineFontAssets.h>
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <ScreenCanvas/ScreenCanvasSubsystem.h>
+#include <ScreenCanvas/ScreenHitEvent.h>
 #include <World/Actor.generated.h>
 
 namespace sandbox {
@@ -80,6 +81,7 @@ void ScreenCanvasSample::DrawScreen(ScreenCanvas& canvas) noexcept {
     DrawWords(canvas);
     DrawShapes(canvas);
     DrawBlends(canvas);
+    DrawButton(canvas);
     DrawImages(canvas);
 }
 
@@ -209,6 +211,41 @@ void ScreenCanvasSample::DrawImages(ScreenCanvas& canvas) const noexcept {
     canvas.DrawTexture(texture_, RectAt(corner, Vec2(Side, Side)));
     canvas.DrawTexture(texture_, RectAt(corner + Vec2(0, 140), Vec2(Side, Side)),
                        {.color = Green, .rotation = 45.0f});
+}
+
+void ScreenCanvasSample::DrawButton(ScreenCanvas& canvas) const noexcept {
+    using namespace ScreenCanvasSample_cpp;
+    // 가리키면 밝아지고 누르는 동안 초록이다. 커서가 보일 때나 손가락으로 누른다.
+    const Box2<float> button = RectAt(
+        Vec2(canvas.Size().x * 0.5f - 90.0f, canvas.Size().y - Margin - 40.0f), Vec2(180, 40));
+    const float shade = pointing_ > 0 ? 0.4f : 0.1f;
+    canvas.FillRect(button, pressing_ > 0 ? Green : LinearColor{shade, shade, shade, 0.9f});
+    canvas.DrawBox(button, LinearColor::White());
+    SystemAllocator allocator;
+    if (auto words = TryFormat(allocator, "Clicks: {}", clicks_); words) {
+        canvas.DrawText(words.Value().View(), (button.min + button.max) * 0.5f,
+                        {.centerX = true, .centerY = true});
+    }
+
+    canvas.AddHitArea("Count", button);
+}
+
+void ScreenCanvasSample::OnHitArea(const ScreenHitEvent& event) noexcept {
+    switch (event.kind) {
+    case ScreenHitEventKind::Pressed:
+        ++pressing_;
+        break;
+    case ScreenHitEventKind::Released:
+        --pressing_;
+        clicks_ += event.inside && !event.cancelled ? 1 : 0;
+        break;
+    case ScreenHitEventKind::Entered:
+        ++pointing_;
+        break;
+    case ScreenHitEventKind::Left:
+        --pointing_;
+        break;
+    }
 }
 
 Result<void> SpawnScreenCanvasSample(World& world, const Vec3d& center, double halfSize) noexcept {

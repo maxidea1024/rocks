@@ -25,6 +25,8 @@
 
 namespace rocks {
 
+class ScreenHitTarget;
+
 // 로컬 플레이어의 Controller다(UE APlayerController, 20.5절). GameDirector Login이 만들고
 // LocalPlayer와 양방향으로 잇는다(SetPlayer). PlayerState·CameraDirector를 만들고 Spectating으로
 // 시작하며 Possess하면 Playing이 된다. OnTick은 엔진이 닫고 입력 스냅숏 → 제스처 → 입력 액션
@@ -587,12 +589,18 @@ private:
 
     // 이번 프레임의 마우스와 손가락을 가리킨 것에 알린다(OnTick — 입력 스냅숏 뒤).
     void DispatchPointers() noexcept;
-    void DispatchFinger(uint32 finger, bool canPoint) noexcept;
-    void DispatchMouse(bool canPoint) noexcept;
-    // clickKeys(비면 왼쪽 단추)의 누름과 놓음을 pointer 자리에 알린다.
-    void DispatchClicks(const PointerHit& pointer) noexcept;
-    // key가 이번 프레임에 눌리거나 놓였으면 at 자리에 알린다.
-    void DispatchClickKey(input::InputKey key, const PointerHit& at) noexcept;
+    // screen이 null이면 화면에 그린 눌림 영역을 묻지 않는다.
+    void DispatchFinger(uint32 finger, bool canPoint, ScreenHitTarget* screen) noexcept;
+    void DispatchMouse(bool canPoint, ScreenHitTarget* screen) noexcept;
+    struct MouseDispatch;
+    // clickKeys(비면 왼쪽 단추)의 누름과 놓음을 커서 자리에 알린다.
+    void DispatchClicks(const MouseDispatch& mouse) noexcept;
+    // key가 이번 프레임에 눌리거나 놓였으면 커서 자리에 알린다.
+    void DispatchClickKey(input::InputKey key, const MouseDispatch& mouse) noexcept;
+    // 이 World의 눌림 영역을 판정하는 쪽이다. 없으면 null이다.
+    ScreenHitTarget* FindScreenHitTarget() const noexcept;
+    // 마우스와 모든 손가락이 누르거나 가리키던 눌림 영역을 끝낸다.
+    void CancelScreenHits(ScreenHitTarget& screen) noexcept;
     // 가리키고 있던 것에 나감을 보내고 비운다.
     void LeavePointer(PointerTarget& target, PointerHitSource source, uint32 finger) noexcept;
     void LeavePointers() noexcept;
@@ -680,6 +688,8 @@ private:
     ROCKS_NATIVE() Array<PlayerInputInterceptor*> inputInterceptors_;
     // inputInterceptors_를 돌고 있다.
     ROCKS_NATIVE() bool interceptingInput_ = false;
+    // 눌림 영역에 누름을 알린 마우스 키다. 놓음을 받지 못한 키를 찾아 끝낸다.
+    ROCKS_NATIVE() Array<input::InputKey> screenKeys_;
     ROCKS_NATIVE() bool isGameUiHidden_ = false;
     ROCKS_NATIVE() input::TouchGestureRecognizer gestures_;
     ROCKS_NATIVE() bool gestureRecognizerEnabled_ = false;

@@ -306,6 +306,7 @@ public static partial class PolicyChecks
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasFonts.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasImages.h",
         "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenCanvasLayer.h",
+        "Engine/Plugins/Runtime/ScreenCanvas/Source/ScreenCanvas/Private/ScreenHitList.h",
         // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
         // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).

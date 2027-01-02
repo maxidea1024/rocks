@@ -125,6 +125,15 @@ void GameplayWorldSubsystem::Deinitialize(World& world) noexcept {
     world_ = nullptr;
 }
 
+Result<void> GameplayWorldSubsystem::SetScreenHitTarget(ScreenHitTarget* target) noexcept {
+    if (target != nullptr && screenHitTarget_ != nullptr && screenHitTarget_ != target) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    screenHitTarget_ = target;
+    return Result<void>::Success();
+}
+
 bool GameplayWorldSubsystem::IsPopulating() const noexcept {
     return world_ != nullptr && world_->IsPopulating();
 }

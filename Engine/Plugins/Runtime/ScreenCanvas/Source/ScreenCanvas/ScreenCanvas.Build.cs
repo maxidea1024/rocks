@@ -7,10 +7,10 @@ public sealed class ScreenCanvas : PluginModuleRules
 {
     protected override string ModuleName => "ScreenCanvas";
 
-    // UiCore: brushes, font styles and transforms in the public header. World: the subsystem base. UiWorld: the player screen the subsystem draws on.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "UiCore", "UiWorld", "World"];
+    // InputActions: the key of a hit area event. UiCore: brushes, font styles and transforms in the public header. World: the subsystem base. UiWorld: the player screen the subsystem draws on.
+    protected override string[] PublicDependencies => ["Core", "InputActions", "ObjectRuntime", "UiCore", "UiWorld", "World"];
 
-    // AssetRuntime, EngineAssets and Font: the prebaked fonts text is drawn with. Gameplay: the player scene view. UiFramework: text labels and the asset resolver. ModuleLoader: the module object offers
+    // AssetRuntime, EngineAssets and Font: the prebaked fonts text is drawn with. Config: the console variable. Gameplay: the player scene view and the pointer dispatch that asks the hit areas. UiFramework: text labels and the asset resolver. ModuleLoader: the module object offers
     // ScreenCanvasSubsystem in the World subsystem catalog.
-    protected override string[] PrivateDependencies => ["AssetRuntime", "EngineAssets", "Font", "Gameplay", "ModuleLoader", "UiFramework"];
+    protected override string[] PrivateDependencies => ["AssetRuntime", "Config", "EngineAssets", "Font", "Gameplay", "ModuleLoader", "UiFramework"];
 }

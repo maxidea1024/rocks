@@ -5,6 +5,7 @@
 #include <UiWorld/UiAssetBrushes.h>
 
 #include "ScreenCanvasTarget.h"
+#include "ScreenHitList.h"
 
 // 화면에 바로 그리기다(Docs/Design/ScreenCanvas 4·5장).
 namespace rocks {
@@ -29,6 +30,7 @@ bool IsRect(const Box2<float>& rect) noexcept {
 
 ScreenCanvasScope::~ScreenCanvasScope() noexcept {
     canvas_.transform_ = previous_;
+    canvas_.clip_ = previousClip_;
     if (clipped_) {
         canvas_.target_.list.PopClip();
     }
@@ -517,19 +519,49 @@ bool ScreenCanvas::Preload(AssetId asset) noexcept {
     return used.Value().status == ui::UiAssetStatus::Ready;
 }
 
+void ScreenCanvas::AddHitArea(StringView name, const Box2<float>& rect,
+                              const ScreenHitOptions& options) noexcept {
+    if (hidden_ != 0 || error_ == ErrorCode::OutOfMemory) {
+        return;
+    }
+
+    if (target_.hits == nullptr) {
+        // 플레이어의 화면이 아니라 누를 수 없다.
+        Note(ErrorCode::WrongContext);
+        return;
+    }
+
+    if (name.IsEmpty() || !IsRect(rect)) {
+        Note(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    Note(target_.hits->Add(name, PlaceOf(rect), clip_, options));
+}
+
 ScreenCanvasScope ScreenCanvas::Clip(const Box2<float>& rect) noexcept {
-    const Result<void> pushed = IsRect(rect) ? target_.list.PushClip(PlaceOf(rect))
-                                             : Result<void>::Failure(ErrorCode::InvalidArgument);
+    const uint32 previous = clip_;
+    Result<void> pushed = IsRect(rect) ? target_.list.PushClip(PlaceOf(rect))
+                                       : Result<void>::Failure(ErrorCode::InvalidArgument);
+    const bool clipped = pushed.IsOk();
+    if (clipped && target_.hits != nullptr) {
+        if (const auto added = target_.hits->AddClip(clip_, PlaceOf(rect)); added) {
+            clip_ = added.Value();
+        } else {
+            pushed = Result<void>::Failure(added.Error());
+        }
+    }
+
     // 자르지 못하면 범위 밖으로 넘치게 그리지 않고 그 범위를 그리지 않는다.
     Note(pushed);
     hidden_ += pushed ? 0 : 1;
-    return ScreenCanvasScope(*this, transform_, pushed.IsOk(), !pushed);
+    return ScreenCanvasScope(*this, transform_, previous, clipped, !pushed);
 }
 
 ScreenCanvasScope ScreenCanvas::Transform(const ui::AffineTransform2D& transform) noexcept {
     const ui::AffineTransform2D previous = transform_;
     transform_ = transform_.Compose(transform);
-    return ScreenCanvasScope(*this, previous, false, false);
+    return ScreenCanvasScope(*this, previous, clip_, false, false);
 }
 
 } // namespace rocks

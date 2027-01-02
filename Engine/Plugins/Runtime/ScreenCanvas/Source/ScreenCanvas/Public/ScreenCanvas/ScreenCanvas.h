@@ -10,6 +10,7 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <ScreenCanvas/ScreenCanvasScope.h>
+#include <ScreenCanvas/ScreenHitOptions.h>
 #include <ScreenCanvas/ScreenImageOptions.h>
 #include <ScreenCanvas/ScreenPoint.h>
 #include <ScreenCanvas/ScreenRay.h>
@@ -153,6 +154,30 @@ public:
     // 에셋을 읽기 시작하고, 그릴 수 있으면 참이다. 프레임마다 불러야 놓지 않는다.
     bool Preload(AssetId asset) noexcept;
 
+    // --- 눌림 영역 ---
+
+    // 마우스나 손가락으로 누를 수 있는 rect를 둔다(UE AddHitBox). 보이지 않으므로 단추 그림은 따로
+    // 그린다. 결과는 ScreenCanvasSource::OnHitArea로 온다. 영역은 프레임마다 다시 넣는다. 넣지 않게
+    // 되면 누르던 것은 cancelled인 놓음을 받는다. name은 한 소스 안에서 유일해야 한다. 지금의
+    // Transform과 Clip을 따르고, 잘린 자리는 눌리지 않는다. 마우스는 PlayerController의 clickKeys로
+    // 누르며 enableClickEvents는 보지 않는다. 커서가 숨어 있으면 마우스로 누르지 못한다.
+    //
+    // 오류: 빈 이름과 잘못된 rect, 이미 있는 이름, 한 화면에 1024개를 넘은 영역은 빠지고 소스마다
+    // Warning을 한 번 남긴다.
+    //
+    // 사용 예:
+    //   void DrawScreen(ScreenCanvas& canvas) noexcept override {
+    //       canvas.FillRect(button_, hovered_ ? Bright : Dark);
+    //       canvas.AddHitArea("Fire", button_);
+    //   }
+    //   void OnHitArea(const ScreenHitEvent& event) noexcept override {
+    //       if (event.kind == ScreenHitEventKind::Released && event.inside && !event.cancelled) {
+    //           Fire();
+    //       }
+    //   }
+    void AddHitArea(StringView name, const Box2<float>& rect,
+                    const ScreenHitOptions& options = {}) noexcept;
+
     // --- 범위 ---
 
     // 돌려준 값이 살아 있는 동안 rect 밖을 그리지 않는다. 겹치면 모두의 안쪽만 그린다.
@@ -205,6 +230,8 @@ private:
     ui::AffineTransform2D transform_{};
     ErrorCode error_ = ErrorCode::None;
     uint32 hidden_ = 0;
+    // 눌림 영역을 자르는 자리의 번호다(ScreenHitList).
+    uint32 clip_ = 0;
 };
 
 } // namespace rocks

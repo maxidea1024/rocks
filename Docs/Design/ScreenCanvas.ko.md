@@ -1,6 +1,6 @@
 # 화면에 바로 그리기(ScreenCanvas)
 
-설계일 2027-01-02, 개정 6(한 채널 텍스처와 외곽선의 칸). SC1·SC2·SC3은 구현했다(11장). 담당은 UI 세션이다.
+설계일 2027-01-02, 개정 7(눌림 영역의 세부). SC1·SC2·SC3·SC4는 구현했다(11장). 담당은 UI 세션이다.
 
 게임 코드가 위젯을 만들지 않고 프레임마다 글자, 선, 상자, 그림을 플레이어의 화면에 바로 그리는 기능이다. 조준선, 표적 표시, 머리 위 이름, 드래그로 고르는 사각형, 시제품 HUD에 쓴다. UE의 `AHUD::DrawHUD`와 `UCanvas`에 대응한다. 글꼴 설계의 [FP5](Font/10-Stages.ko.md)가 이 문서다.
 
@@ -198,21 +198,23 @@ public:
 
 ## 6. 눌림 영역(SC4)
 
-`canvas.AddHitArea(name, rect, {.consumesInput, .priority})`. 프레임마다 다시 넣는다. 결과는 소스의 `OnHitArea(const ScreenHitEvent&)`로 온다. 종류는 `Pressed`, `Released`, `Entered`, `Left`다.
+`canvas.AddHitArea(name, rect, {.consumesInput, .priority})`. `consumesInput`의 기본은 참이다. 프레임마다 다시 넣는다. 결과는 소스의 `OnHitArea(const ScreenHitEvent&)`로 온다. 종류는 `Pressed`, `Released`, `Entered`, `Left`다.
 
 **판정은 `PlayerController`가 한다.** UE도 `APlayerController`가 HUD에 묻는다. UI의 Element로 만들지 않는다(SCD7).
 
-- `PlayerController`의 포인터 처리(`DispatchPointers`)가 월드를 추적하기 전에 `ScreenHitTarget`에 묻는다. 위젯이 받은 입력은 여기까지 오지 않으므로 위젯이 늘 먼저다. 키 바인딩은 영역을 눌러도 그대로 돈다(UE와 같다).
+- `PlayerController`의 포인터 처리(`DispatchPointers`)가 월드의 것에 알리기 전에 `ScreenHitTarget`(`Gameplay/ScreenHitTarget.h`)에 묻는다. World에 하나이고 `GameplayWorldSubsystem::SetScreenHitTarget`으로 건다. 위젯이 받은 입력은 여기까지 오지 않으므로 위젯이 늘 먼저다. 키 바인딩은 영역을 눌러도 그대로 돈다(UE와 같다).
 - 판정에는 마지막으로 끝까지 그린 프레임의 목록을 쓴다. 그리는 중인 목록은 쓰지 않는다. 다 그리면 둘을 바꾼다.
-- 겹친 자리는 `priority`가 큰 것부터, 같으면 먼저 넣은 것부터 받는다. `consumesInput`인 영역에서 멈춘다. 목록 하나를 차례로 보므로 겹친 영역이 모두 받는다.
-- `consumesInput`인 영역을 누르면 그 자리의 Actor는 누름과 들어옴을 받지 않는다. 아닌 영역은 Actor를 막지 않는다. UE는 아닌 영역도 Actor의 누름을 막는다.
+- 겹친 자리는 `priority`가 큰 것부터, 같으면 위에 그린 소스부터, 한 소스 안에서는 먼저 넣은 것부터 받는다. `consumesInput`인 영역에서 멈춘다. 목록 하나를 차례로 보므로 겹친 영역이 모두 받는다.
+- `consumesInput`인 영역이 덮은 자리의 Actor는 누름, 놓음, 들어옴을 받지 않는다. 그 영역에서 시작한 누름의 놓음도 어디에서 놓든 Actor에 가지 않는다. 누르자마자 영역이 없어져도 같다. 아닌 영역은 Actor를 막지 않는다. UE는 아닌 영역도 Actor의 누름을 막는다.
 - 마우스 단추는 `PlayerController`의 `clickKeys`를 쓴다. `enableClickEvents`는 보지 않는다. 영역을 넣는 것이 곧 켜는 것이다. UE는 그 값이 꺼져 있으면 말없이 눌리지 않는다. 커서가 숨어 있는 동안은 마우스로 누르지 못하고 들어옴도 없다.
-- 이름은 한 소스 안에서 유일하다. 같은 이름을 두 번 넣으면 뒤의 것을 빼고 Warning을 한 번 남긴다.
+- 마우스와 손가락은 따로 센다. 같은 영역이라도 포인터마다 `Entered`와 `Left`, `Pressed`와 `Released`가 짝으로 온다. 사건에 포인터의 종류와 손가락 번호가 있다. UE는 들어옴을 포인터를 가리지 않고 영역마다 한 번만 보낸다.
+- 누른 키가 `clickKeys`에서 빠지거나 놓음이 오지 않고 사라져도 누름을 끝낸다.
+- 이름은 한 소스 안에서 유일하다. 대소문자를 가린다. 한 화면의 영역은 1024개까지다. 같은 이름을 두 번 넣으면 뒤의 것을 빼고 Warning을 한 번 남긴다.
 - 놓음은 누른 영역에 간다. 밖에서 놓아도 온다(`inside`가 거짓). UE는 밖에서 놓으면 누른 영역에 아무것도 보내지 않고, 다른 영역 위면 누른 적 없는 그 영역에 보낸다. 창이 포인터를 잃은 놓음은 `cancelled`다.
 - 포인터가 멈춰 있어도 영역이 움직여 들어오면 `Entered`가 온다. 판정이 사건이 아니라 프레임마다이기 때문이다.
-- 넣지 않게 된 영역, 숨긴 화면, 시점을 잃은 화면의 영역은 다음 판정에서 `Released`(`cancelled`)와 `Left`를 받는다. `RemoveSource`한 소스에는 보내지 않는다. 사건은 `DispatchPointers` 안에서만 나가므로 그리거나 정리하는 도중에는 오지 않는다.
+- 넣지 않게 된 영역, 숨긴 화면(`PlayerController::SetGameUiHidden`), 시점을 잃은 화면, 떠난 플레이어의 영역은 다음 판정에서 `Released`(`cancelled`)와 `Left`를 받는다. `RemoveSource`한 소스에는 보내지 않는다. 사건은 `DispatchPointers` 안에서만 나가므로 그리거나 정리하는 도중에는 오지 않는다.
 - 영역은 넣을 때의 변환과 자르기를 기억한다. 플레이어 화면 밖과 잘린 자리는 눌리지 않는다.
-- `screen_canvas.show_hit_areas`가 영역의 테두리를 그린다(UE `ShowDebug HitBox`).
+- 콘솔 변수 `screen_canvas.show_hit_areas`가 영역의 테두리와 이름을 모든 소스 위에 그린다(UE `ShowDebug HitBox`). 포인터가 가리키는 영역은 빨갛다.
 
 ## 7. render target에 그리기(SC5)
 
@@ -265,6 +267,8 @@ public:
 
 ## 11. 개정 기록
 
+- 개정 7(2027-01-02): SC4를 구현하며 맞췄다. 판정하는 쪽을 거는 곳은 PlayerController가 아니라 World의 `GameplayWorldSubsystem`이다(PlayerController가 재생성되어도 다시 걸 필요가 없다). 같은 priority면 위에 그린 소스가 먼저다. 포인터마다 사건을 따로 보내고, 영역에서 시작한 누름의 놓음은 Actor에 보내지 않는다.
+- 개정 6(2027-01-02): SC3 리뷰를 반영했다. 한 채널 텍스처를 압축 설정에 맞게 읽고, 거리장 글자의 칸을 외곽선만큼 넓히고, 유한하지 않은 글자 값을 거절한다.
 - 개정 5(2027-01-02): SC3을 구현하며 맞췄다. 글꼴을 쥐는 곳과 놓는 때, 외곽선 두께의 단위와 한도, 마스크 글자를 삼각형으로 기록하는 까닭, 화소 시험의 자리를 적었다.
 - 개정 4(2027-01-02): 5.3절에 SC3의 세부를 적었다. 점별 UV 기록, 섞는 방법 여섯의 식, 미리 구운 글꼴의 그리기를 정했다.
 - 개정 3(2027-01-02): SC2를 구현하며 맞췄다. 소스를 부르는 동안의 오류는 `WrongContext`다(`DebugTextSource`와 같다). 기본 글꼴, 에셋을 주는 값, 고르는 조건, 범위 함수의 이름, 글자 저장소의 공유 방식을 정했다.
