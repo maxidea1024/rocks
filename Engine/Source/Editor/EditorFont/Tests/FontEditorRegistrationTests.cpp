@@ -138,7 +138,7 @@ TEST(FontEditor_RegistersKindsAndEditors) {
     CHECK(set == registration.CommandSet() &&
           set->Commands().Size() == editor::FontFaceEditorCommandCount);
     const StringView toolBar[] = {"Reimport", "Export"};
-    const StringView asset[] = {"Reimport", "ReimportWithNewFile", "Export"};
+    const StringView asset[] = {"ReimportWithNewFile", "Export"};
     CHECK(shell.MenuHas(editor::FontFaceEditorToolBarName, toolBar));
     CHECK(shell.MenuHas(editor::FontFaceEditorAssetMenuName, asset));
 

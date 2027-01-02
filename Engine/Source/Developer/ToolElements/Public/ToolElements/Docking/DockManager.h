@@ -94,6 +94,8 @@ struct DockTabInfo {
     bool open;
     // 배치에 저장하는 탭인지다(SetTabPersistent).
     bool persistent;
+    // 탭 아이콘이다(SetTabIcon). 정하지 않았으면 빈 키다.
+    VectorImageKey icon;
 };
 
 struct FloatingTabPreview {

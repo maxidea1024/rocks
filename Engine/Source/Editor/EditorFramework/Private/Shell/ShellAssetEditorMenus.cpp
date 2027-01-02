@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/MenuSectionFill.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -32,9 +33,8 @@ constexpr StringView AssetEditorLayoutVariantMark = "-";
 static_assert(AssetEditorLayoutPrefix.ByteCount() + AssetEditorNameMaxBytes <= MaxLayoutNameBytes,
               "the asset editor layout name must fit the layout file name limit");
 constexpr StringView AssetEditorSaveEntry = "Save";
-constexpr StringView AssetEditorUndoEntry = "Undo";
-constexpr StringView AssetEditorRedoEntry = "Redo";
-constexpr StringView AssetEditorFindInAssetBrowserEntry = "FindInAssetBrowser";
+constexpr StringView AssetEditorSaveAllEntry = "SaveAll";
+constexpr StringView AssetEditorChooseFilesToSaveEntry = "ChooseFilesToSave";
 
 constexpr TextLiteral AssetEditorFileText = Loc("AssetEditor.Menu.File", "File");
 constexpr TextLiteral AssetEditorEditText = Loc("AssetEditor.Menu.Edit", "Edit");
@@ -42,10 +42,15 @@ constexpr TextLiteral AssetEditorAssetText = Loc("AssetEditor.Menu.Asset", "Asse
 constexpr TextLiteral AssetEditorWindowText = Loc("AssetEditor.Menu.Window", "Window");
 constexpr TextLiteral AssetEditorToolsText = Loc("AssetEditor.Menu.Tools", "Tools");
 constexpr TextLiteral AssetEditorHelpText = Loc("AssetEditor.Menu.Help", "Help");
-// Asset 메뉴 항목 글이다(UE AssetEditorToolkit.cpp 1252행 "Find in Content Browser..." — 명령 글은
-// "Browse to Asset").
-constexpr TextLiteral AssetEditorFindInAssetBrowserText =
-    Loc("AssetEditor.Menu.Asset.FindInAssetBrowser", "Find in Asset Browser...");
+// 묶음 머리글이다(UE MainMenu.cpp RegisterFileMenu·RegisterEditMenu, AssetEditorToolkit.cpp
+// "Actions").
+constexpr TextLiteral AssetEditorSaveHeadingText = Loc("AssetEditor.Menu.File.SaveHeading", "Save");
+constexpr TextLiteral AssetEditorHistoryHeadingText =
+    Loc("AssetEditor.Menu.Edit.HistoryHeading", "History");
+constexpr TextLiteral AssetEditorConfigurationHeadingText =
+    Loc("AssetEditor.Menu.Edit.ConfigurationHeading", "Configuration");
+constexpr TextLiteral AssetEditorActionsHeadingText =
+    Loc("AssetEditor.Menu.Asset.ActionsHeading", "Actions");
 // 툴바 공통 묶음 항목이다(UE AssetEditorToolkit.cpp 1436행 툴바 글 "Browse").
 constexpr StringView AssetEditorBrowseEntry = "Browse";
 constexpr TextLiteral AssetEditorBrowseText = Loc("AssetEditor.ToolBar.Browse", "Browse");
@@ -105,13 +110,22 @@ MenuEntryDesc AssetEditorBarEntry(const AssetEditorBarItem& item, StringView sub
                          .insert = {.position = item.position}};
 }
 
-MenuEntryDesc AssetEditorCommandEntry(StringView name, Guid command, Text label = {},
+MenuEntryDesc AssetEditorCommandEntry(StringView name, Guid command,
                                       ui::VectorImageKey icon = {}) noexcept {
+    return MenuEntryDesc{
+        .kind = MenuEntryKind::Command, .name = name, .action = {.icon = icon}, .command = command};
+}
+
+// 툴바 공통 묶음의 항목이다. 아이콘만 보이고(UE GenerateCommonActionsToolbar — 글은 좁아서 접힌
+// 메뉴에만) 편집기 묶음의 글은 그대로다.
+MenuEntryDesc AssetEditorToolBarEntry(StringView name, Guid command, Text label,
+                                      ui::VectorImageKey icon) noexcept {
     return MenuEntryDesc{.kind = MenuEntryKind::Command,
                          .name = name,
                          .label = Move(label),
                          .action = {.icon = icon},
-                         .command = command};
+                         .command = command,
+                         .showLabel = false};
 }
 
 } // namespace
@@ -142,30 +156,8 @@ Result<void> ShellAssetEditors::RegisterMenus() noexcept {
         }
     }
 
-    // 공통 항목은 명령 항목이다(창 명령 목록에서 찾는다 — MenuAction에 문맥 인자가 없다).
     if (registered) {
-        registered =
-            menus_.AddEntry(menuOwner_, AssetEditorFileMenuName, AssetEditorFileSection,
-                            AssetEditorCommandEntry(AssetEditorSaveEntry, AssetEditorSaveCommand));
-    }
-
-    if (registered) {
-        registered =
-            menus_.AddEntry(menuOwner_, AssetEditorEditMenuName, AssetEditorEditHistorySection,
-                            AssetEditorCommandEntry(AssetEditorUndoEntry, GenericUndoCommand));
-    }
-
-    if (registered) {
-        registered =
-            menus_.AddEntry(menuOwner_, AssetEditorEditMenuName, AssetEditorEditHistorySection,
-                            AssetEditorCommandEntry(AssetEditorRedoEntry, GenericRedoCommand));
-    }
-
-    if (registered) {
-        registered = menus_.AddEntry(menuOwner_, AssetEditorAssetMenuName, AssetEditorAssetSection,
-                                     AssetEditorCommandEntry(AssetEditorFindInAssetBrowserEntry,
-                                                             AssetEditorFindInAssetBrowserCommand,
-                                                             AssetEditorFindInAssetBrowserText));
+        registered = RegisterCommonEntries();
     }
 
     // Window 메뉴 맨 앞 편집기 탭 묶음이다(ME1b3 세부 8 — 동적, 창 docks의 listed 탭).
@@ -190,14 +182,14 @@ Result<void> ShellAssetEditors::RegisterMenus() noexcept {
     if (registered) {
         registered = menus_.AddEntry(
             menuOwner_, AssetEditorDefaultToolBarName, AssetEditorCommonActionsSection,
-            AssetEditorCommandEntry(AssetEditorSaveEntry, AssetEditorSaveCommand, {},
+            AssetEditorToolBarEntry(AssetEditorSaveEntry, AssetEditorSaveCommand, {},
                                     ui::icons::Save));
     }
 
     if (registered) {
         registered = menus_.AddEntry(
             menuOwner_, AssetEditorDefaultToolBarName, AssetEditorCommonActionsSection,
-            AssetEditorCommandEntry(AssetEditorBrowseEntry, AssetEditorFindInAssetBrowserCommand,
+            AssetEditorToolBarEntry(AssetEditorBrowseEntry, AssetEditorFindInAssetBrowserCommand,
                                     AssetEditorBrowseText, ui::icons::BrowseContent));
     }
 
@@ -206,6 +198,74 @@ Result<void> ShellAssetEditors::RegisterMenus() noexcept {
     }
 
     return registered;
+}
+
+Result<void> ShellAssetEditors::RegisterCommonEntries() noexcept {
+    // File "Save" 묶음이다(UE FMainMenu::RegisterFileMenu에 에셋 편집기가 Save를 맨 앞에 더한다).
+    auto added =
+        menus_.AddSection(menuOwner_, AssetEditorFileMenuName,
+                          {.name = AssetEditorFileSection, .heading = AssetEditorSaveHeadingText});
+    const struct {
+        StringView name;
+        Guid command;
+        ui::VectorImageKey icon;
+        bool shared;
+    } saves[] = {
+        {AssetEditorSaveEntry, AssetEditorSaveCommand, ui::icons::Save, false},
+        {AssetEditorSaveAllEntry, MainFrameSaveAllCommand, {}, true},
+        {AssetEditorChooseFilesToSaveEntry, MainFrameChooseFilesToSaveCommand, {}, true},
+    };
+    for (const auto& save : saves) {
+        if (!added) {
+            return added;
+        }
+
+        MenuEntryDesc entry = AssetEditorCommandEntry(save.name, save.command, save.icon);
+        if (save.shared) {
+            // 주 창 명령을 받지 못한 창에는 항목이 없다.
+            entry.isShown = Delegate<bool(const MenuFillContext&)>::CreateLambda(
+                [command = save.command](const MenuFillContext& context) noexcept {
+                    return context.FindCommands(command) != nullptr;
+                });
+        }
+
+        added = menus_.AddEntry(menuOwner_, AssetEditorFileMenuName, AssetEditorFileSection,
+                                Move(entry));
+    }
+
+    // 글이 기록과 에셋을 따르는 묶음은 열 때마다 채운다.
+    const ShellAssetEditors* self = this;
+    if (added) {
+        added = menus_.AddDynamicSection(
+            menuOwner_, AssetEditorEditMenuName,
+            {.name = AssetEditorEditHistorySection,
+             .heading = AssetEditorHistoryHeadingText,
+             .insert = {.position = MenuInsertPosition::First}},
+            {.menu = MenuDynamicFill::CreateLambda(
+                 [self](ui::MenuBuilder& menu, const MenuFillContext& context) noexcept {
+                     return self->FillHistory(menu, context);
+                 })});
+    }
+
+    // 설정 화면 모듈이 항목을 더한다(주 창 Edit와 같다).
+    if (added) {
+        added = menus_.AddSection(menuOwner_, AssetEditorEditMenuName,
+                                  {.name = ShellEditConfigurationSection,
+                                   .heading = AssetEditorConfigurationHeadingText,
+                                   .insert = {.position = MenuInsertPosition::Last}});
+    }
+
+    if (added) {
+        added = menus_.AddDynamicSection(
+            menuOwner_, AssetEditorAssetMenuName,
+            {.name = AssetEditorAssetSection, .heading = AssetEditorActionsHeadingText},
+            {.menu = MenuDynamicFill::CreateLambda(
+                 [self](ui::MenuBuilder& menu, const MenuFillContext& context) noexcept {
+                     return self->FillAssetActions(menu, context);
+                 })});
+    }
+
+    return added;
 }
 
 Result<void> ShellAssetEditors::NameEditorMenus(Entry& entry) noexcept {
@@ -356,6 +416,8 @@ Result<void> ShellAssetEditors::FillTabs(ui::MenuBuilder& menu,
     struct TabItem {
         Text label;
         Delegate<void()> execute;
+        Delegate<bool()> isChecked;
+        ui::VectorImageKey icon;
     };
 
     Array<TabItem> items(allocator_);
@@ -363,9 +425,7 @@ Result<void> ShellAssetEditors::FillTabs(ui::MenuBuilder& menu,
     const AssetId asset = entry->id;
     for (const String& tab : entry->tabs) {
         // 창 밖에 띄운 탭은 그 창의 영역에 등록돼 있다.
-        const ui::DockManager* area = services_.docks != nullptr && entry->window != nullptr
-                                          ? services_.docks->FindTabArea(*entry->window, tab.View())
-                                          : entry->content.docks.Get();
+        const ui::DockManager* area = TabArea(*entry, tab.View());
         const Optional<ui::DockTabInfo> info =
             area != nullptr ? area->FindTabInfo(tab.View()) : Optional<ui::DockTabInfo>();
         if (!info.HasValue() || !info.Value().listed) {
@@ -387,10 +447,25 @@ Result<void> ShellAssetEditors::FillTabs(ui::MenuBuilder& menu,
             return Result<void>::Failure(execute.Error());
         }
 
+        String shown(allocator_);
+        if (auto copied = shown.TryAssign(info.Value().id); !copied) {
+            return copied;
+        }
+
+        auto isChecked = Delegate<bool()>::TryCreateLambda(
+            allocator_, [self, asset, tab = Move(shown)]() noexcept {
+                return self->IsEditorTabOpen(asset, tab.View());
+            });
+        if (!isChecked) {
+            return Result<void>::Failure(isChecked.Error());
+        }
+
         TabItem item{.label = info.Value().displayName != nullptr
                                   ? info.Value().displayName->Clone()
                                   : Text::FromValue(info.Value().id),
-                     .execute = Move(execute.Value())};
+                     .execute = Move(execute.Value()),
+                     .isChecked = Move(isChecked.Value()),
+                     .icon = info.Value().icon};
         if (auto pushed = items.TryPushBack(Move(item)); !pushed) {
             return pushed;
         }
@@ -405,10 +480,29 @@ Result<void> ShellAssetEditors::FillTabs(ui::MenuBuilder& menu,
     }
 
     for (TabItem& item : items) {
-        menu.AddEntry(item.label, {.execute = Move(item.execute)});
+        menu.AddEntry(item.label, {.execute = Move(item.execute),
+                                   .isChecked = Move(item.isChecked),
+                                   .check = ui::MenuCheckKind::Mark,
+                                   .icon = item.icon});
     }
 
     return Result<void>::Success();
+}
+
+const ui::DockManager* ShellAssetEditors::TabArea(const Entry& entry,
+                                                  StringView tab) const noexcept {
+    return services_.docks != nullptr && entry.window != nullptr
+               ? services_.docks->FindTabArea(*entry.window, tab)
+               : entry.content.docks.Get();
+}
+
+bool ShellAssetEditors::IsEditorTabOpen(AssetId asset, StringView tab) const noexcept {
+    const Entry* entry = FindEntry(asset);
+    const ui::DockManager* area =
+        entry != nullptr && entry->content.docks ? TabArea(*entry, tab) : nullptr;
+    const Optional<ui::DockTabInfo> info =
+        area != nullptr ? area->FindTabInfo(tab) : Optional<ui::DockTabInfo>();
+    return info.HasValue() && info.Value().open;
 }
 
 void ShellAssetEditors::OpenEditorTab(AssetId asset, StringView tab) noexcept {

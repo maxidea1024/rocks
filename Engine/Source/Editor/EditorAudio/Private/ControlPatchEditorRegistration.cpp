@@ -29,8 +29,6 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral EditorText = Loc("ControlPatchEditor.Name", "Control Patch Editor");
-constexpr uint32 WindowWidth = 1120;
-constexpr uint32 WindowHeight = 680;
 // 처음 폭의 몫이다(UE FModulationPatchEditor의 0.225와 0.775).
 constexpr float DetailsShare = 0.225f;
 constexpr float CurvesShare = 0.775f;
@@ -121,8 +119,6 @@ Result<void> ControlPatchEditorRegistration::Register(ShellExtensions& extension
          .displayName = Text(EditorText),
          .make = AssetEditorFactory::CreateLambda(
              [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
-         .windowWidth = WindowWidth,
-         .windowHeight = WindowHeight,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
                  return self->SelfCheck(content, context);

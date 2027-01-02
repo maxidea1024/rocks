@@ -42,9 +42,6 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral EditorText = Loc("ControlMixEditor.Name", "Control Mix Editor");
-// 속성 창 하나라 그래프 편집기보다 좁다.
-constexpr uint32 WindowWidth = 640;
-constexpr uint32 WindowHeight = 600;
 // 프로필 줄의 바깥 여백, 글자와 칸 사이, 번호 칸의 폭이다.
 constexpr float ProfileRowPadding = 8.0f;
 constexpr float ProfileRowGap = 6.0f;
@@ -232,8 +229,6 @@ Result<void> ControlMixEditorRegistration::RegisterEditor(const ModuleLease& lea
          .displayName = Text(EditorText),
          .make = AssetEditorFactory::CreateLambda(
              [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
-         .windowWidth = WindowWidth,
-         .windowHeight = WindowHeight,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [self](ui::Element& content, const PanelSelfCheckContext&) noexcept {
                  return self->SelfCheck(content);
