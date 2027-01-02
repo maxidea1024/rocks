@@ -147,16 +147,16 @@ ObjectHandle PhysicsConstraintComponent::ResolveTarget(ConstraintFrame frame) no
         actor = GetOwner();
     }
 
-    ObjectHandle found;
-    if (name.IsNone()) {
+    const auto primitiveRoot = [&](ObjectHandle owner) noexcept {
         auto root =
-            world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
-        if (root && isPrimitive(root.Value())) {
-            found = root.Value();
-        }
-
-        return found;
+            world.With<Actor>(owner, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root && isPrimitive(root.Value()) ? root.Value() : ObjectHandle{};
+    };
+    if (name.IsNone()) {
+        return primitiveRoot(actor);
     }
+
+    ObjectHandle found;
 
     // 이름 원문은 이 Registry의 이름 pool에서 읽는다(Name은 pool 토큰이다).
     NamePool* pool = world.Objects().Names();
@@ -180,8 +180,12 @@ ObjectHandle PhysicsConstraintComponent::ResolveTarget(ConstraintFrame frame) no
                 continue;
             }
 
-            // UE: 이름이 같은 첫 컴포넌트가 Primitive가 아니면 대상이 없다.
-            if (isPrimitive(component)) {
+            // UE: 이름이 같은 첫 컴포넌트가 자식 Actor를 두면 그 루트다. Primitive가 아니면 대상이
+            // 없다.
+            const ObjectHandle child = world.ChildActorOf(component);
+            if (!child.IsNull()) {
+                found = primitiveRoot(child);
+            } else if (isPrimitive(component)) {
                 found = component;
             }
 

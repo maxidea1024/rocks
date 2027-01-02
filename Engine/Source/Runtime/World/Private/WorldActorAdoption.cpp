@@ -564,6 +564,14 @@ bool World::FinishActorGroup(detail::ActorBatch& batch, usize group, usize first
     // 실패하면 구간 전체를 정상 파괴 경로로 정리한다(공개된 객체 — 깨운 Actor는 OnDestroy를
     // 받는다).
     auto fail = [&]() noexcept {
+        // 하나를 없애면 거기 딸린 것도 없어지므로 표시를 모두 먼저 한다.
+        for (usize index = first; index < first + count; ++index) {
+            if (ActorRecord* record = FindActorRecord(batch.actors[index].handle);
+                record != nullptr && record->state != ActorState::PendingDestroy) {
+                record->rolledBack = true;
+            }
+        }
+
         for (usize index = first; index < first + count; ++index) {
             const ObjectHandle actor = batch.actors[index].handle;
             ActorRecord* record = FindActorRecord(actor);

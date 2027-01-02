@@ -1353,6 +1353,17 @@ public:
     void OnActorDestroyed(World&, ObjectHandle, const Guid&, bool) noexcept override {
     }
 
+    Result<void> ApplySavedChildValues(ConstructionContext&,
+                                       const SavedChildActor&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    void OnChildActorArriving(World&, const SavedChildActor&) noexcept override {
+    }
+
+    void OnChildActorEnded(const Guid&, bool) noexcept override {
+    }
+
     uint32 calls = 0;
 };
 

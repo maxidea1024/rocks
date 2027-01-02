@@ -99,7 +99,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO35 | 새 매개변수·모듈 입력 등 포트 호출 밖 편집기 길의 기본값이 타입 편집기 기본값(`PlumeTypeEditorDefaultBytes` — 9.19.9절 PUD340)을 쓰는지 확인 | PU13 편집기 단계 | 포트 호출 입력만 고침(PU8g2) |
 | PUO36 | 컴포넌트 정점 색 override(UE `LODData.OverrideVertexColors` — 메시 페인트)가 Rocks에 없어 메시 색만 읽는다(9.20.7절) | 메시 페인트 기능이 생길 때 | `GetVertexColor`·`GetTriangleColor`는 메시 색 |
 | PUO37 | (닫음 — 24.152절 7) CVar 2의 조건은 `allowSamplingFromStreamingLods`만 본다(9.20.4절) | — | — |
-| PUO38 | Actor 찾기 재귀(UE `GetParentActor` — ChildActorComponent)가 Rocks에 없다(9.20.4절) | ChildActor 기능이 생길 때 | 재귀는 아무것도 하지 않음 |
+| PUO38 | Actor 찾기 재귀(UE `GetParentActor` — ChildActorComponent, 9.20.4절) | 해소(2027-01-02, EngineRuntime 47장 CHA5) | 부모 Actor로 올라감 |
 | PUO39 | UE `DrawDebugHud`(포트 인스턴스 글 — 메시·컴포넌트 이름) | Plume 디버거 HUD 단계(PU22) | 넣지 않음(포트 공용 틀로 더함) |
 | PUO40 | SkeletalMesh 포트 `FilteredBonesLodOut`의 가상 뼈 이름 판정(9.21.11절) | PU8g4e 구현 | — |
 | PUO41 | 천 섹션 표본(UE 변형 geometry 읽기 `readDeformedGeometry`)과 그 설정 켬 글 | PU9 | CPU 길은 칸을 읽지 않음(UE와 같다) |

@@ -106,8 +106,14 @@ struct ActorRegenerationFields {
 //   ActorRegenerationRecord record(allocator);
 //   if (auto captured = world.CaptureActorRegeneration(actor, record); !captured) { ... }
 struct ActorRegenerationRecord {
+    // 서버에서 받은 자식 Actor와, 그것을 이은 옛 ChildActorComponent다.
+    struct ReceivedChild {
+        ObjectHandle component;
+        ObjectHandle child;
+    };
+
     explicit ActorRegenerationRecord(Allocator& allocator) noexcept
-        : parentSocket(allocator), children(allocator)
+        : parentSocket(allocator), children(allocator), receivedChildren(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           fields(allocator)
@@ -137,6 +143,7 @@ struct ActorRegenerationRecord {
         parentIndex = 0;
         lostParent = {};
         children.Clear();
+        receivedChildren.Clear();
         rootAnchored = false;
         rootAnchor = Transform();
         rootAnchorFrame = ComponentAnchorFrame();
@@ -168,6 +175,8 @@ struct ActorRegenerationRecord {
     LostParentPlacement lostParent;
     // 이 Actor의 component에 붙은 다른 Actor의 component다(부모 component 순서, 자식 목록 순서).
     Array<ActorChildAttachment> children;
+    // 새 component에 다시 이을 받은 자식이다(Docs/Design/EngineRuntime 47.15절).
+    Array<ReceivedChild> receivedChildren;
     // 옛 root의 앵커와 앵커 frame이다(추적 prefab 인스턴스 원점 —
     // Docs/Design/Prefab 14.6절·15.27절, ScriptRuntime 32장 32.75절 c6a-D3). rootAnchored가
     // 거짓이면 앵커가 없었다.
@@ -229,6 +238,7 @@ struct ComponentRegenerationRecord {
         parentIndex = 0;
         lostParent = {};
         children.Clear();
+        receivedChild = {};
 #if ROCKS_WITH_EDITOR_DATA
         fields.Clear();
         unrecordedFields = 0;
@@ -267,6 +277,8 @@ struct ComponentRegenerationRecord {
     LostParentPlacement lostParent;
     // 이 component에 붙은 component 전부다(같은 Actor 것 포함 — 자식 목록 순서).
     Array<ActorChildAttachment> children;
+    // 이 component에 이은, 서버에서 받은 자식 Actor다(없으면 null).
+    ObjectHandle receivedChild;
 #if ROCKS_WITH_EDITOR_DATA
     // 이 component와 그 선언 subobject(너비 우선)의 옮길 엔진 필드다(32.52절 — Actor 기록과 같다).
     Array<ActorRegenerationFields> fields;

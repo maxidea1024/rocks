@@ -191,7 +191,8 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentRecords_(allocator), componentAnchors_(allocator), componentAnchorFrames_(allocator),
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
-      regenerationSlots_(allocator), regenerationEnded_(allocator), regenerationPlaced_(allocator),
+      detachedChildren_(allocator), heldChildren_(allocator), regenerationSlots_(allocator),
+      regenerationEnded_(allocator), regenerationPlaced_(allocator),
       regenerationListeners_(allocator), regenerationPrepareListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
@@ -945,8 +946,21 @@ uint64 World::RandomSeedOf(ObjectHandle object) noexcept {
     // 이름이 늘 들어가는 크기라 할당하지 않는다. 메모리 상태가 seed를 바꾸지 않는다.
     StringBuilder<MaxNameComponentBytes + 1> name(allocator_);
     ObjectHandle current = object;
-    const ActorRecord* actor = FindActorRecord(current);
-    while (actor == nullptr) {
+    const ActorRecord* actor = nullptr;
+    for (;;) {
+        actor = FindActorRecord(current);
+        if (actor != nullptr) {
+            const ObjectHandle maker = ParentComponentOf(current);
+            if (maker.IsNull()) {
+                break;
+            }
+
+            // 자식 Actor는 만든 컴포넌트 아래에 있는 것으로 본다. 다시 만들면 값이 달라진다.
+            names = HashCombine(names, actor->childNumber);
+            current = maker;
+            continue;
+        }
+
         name.Clear();
         auto outer = objects_.GetOuter(Access(), current);
         if (!outer || outer.Value().IsNull() || !objects_.GetName(Access(), current, name)) {
@@ -955,7 +969,6 @@ uint64 World::RandomSeedOf(ObjectHandle object) noexcept {
 
         names = HashCombine(names, HashStringBytes(name.View()));
         current = outer.Value();
-        actor = FindActorRecord(current);
     }
 
     uint64 key = 0;
@@ -1046,6 +1059,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         // c6a2-D4).
         ReleaseOpenRegenerationSlots();
         regenerationEnded_.Clear();
+        heldChildren_.Clear();
         regenerationPlaced_.Clear();
         // 남은 Actor(EndPlay 뒤 Spawn·Play하지 않은 World)도 종료 이유로 정리한다.
         DestroyAllActors(reason);

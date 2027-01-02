@@ -198,6 +198,17 @@ public:
         }
     }
 
+    Result<void> ApplySavedChildValues(ConstructionContext&,
+                                       const SavedChildActor&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    void OnChildActorArriving(World&, const SavedChildActor&) noexcept override {
+    }
+
+    void OnChildActorEnded(const Guid&, bool) noexcept override {
+    }
+
     Entry entries[4];
     usize entryCount = 0;
     Destroyed destroyed[4];
