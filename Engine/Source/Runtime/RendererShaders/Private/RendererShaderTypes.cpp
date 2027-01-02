@@ -4385,6 +4385,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::TessellateRefitRowsComputeDesc,
     &polyte::TessellateRowsComputeDesc,
     &polyte::TessellateListComputeDesc,
+    &polyte::TessellateStatisticsComputeDesc,
     &polyte::DepthExportPixelDesc,
     &polyte::VelocityExportPixelDesc,
     &polyte::MaterialDepthPixelDesc,

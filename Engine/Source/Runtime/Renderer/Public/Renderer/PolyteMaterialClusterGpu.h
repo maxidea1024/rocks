@@ -39,6 +39,9 @@ struct PolyteMaterialClusterInputs {
     bool voxels = false;
 };
 
+// 나눈 결과를 다시 읽는 pass의 입력이다(PolyteTessellateGpu::AddStatistics).
+struct PolyteTessellationReplay;
+
 // 변위 표면을 나눈 작은 삼각형이다(9.4절 — PolyteTessellateGpu). 만든 그래프에서만 쓴다.
 struct PolyteTessellationOutput {
     // 카운터, 줄 상태, patch와 작은 삼각형의 목록이다(Shared/PolyteTessellationLayout.h).
@@ -47,6 +50,8 @@ struct PolyteTessellationOutput {
     GraphBuffer arguments;
     // 줄마다의 변위 값(RGBA32Float)이다.
     GraphBufferView displacement;
+    // 설정이 통계를 켰을 때만 있다.
+    const PolyteTessellationReplay* replay = nullptr;
 
     bool IsEmpty() const noexcept {
         return tessellation.IsNull();

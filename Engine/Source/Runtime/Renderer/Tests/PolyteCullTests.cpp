@@ -163,6 +163,12 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
     CHECK(counters.hiddenNodes == 0x01000000u + polyte_layout::PolyteStateHiddenNodes);
     CHECK(counters.hiddenClusters == 0x01000000u + polyte_layout::PolyteStateHiddenClusters);
     CHECK(counters.dicingLost == 0x01000000u + polyte_layout::PolyteStateDicingLost);
+    CHECK(counters.dicedTriangles == 0x01000000u + polyte_layout::PolyteStateDicedTriangles);
+    CHECK(counters.hiddenPatches == 0x01000000u + polyte_layout::PolyteStateHiddenPatches);
+    CHECK(counters.hiddenMicroTriangles ==
+          0x01000000u + polyte_layout::PolyteStateHiddenMicroTriangles);
+    CHECK(counters.emptyMicroTriangles ==
+          0x01000000u + polyte_layout::PolyteStateEmptyMicroTriangles);
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
     CHECK(counters.postInstances == 0x01000000u + polyte_layout::PolyteStatePostInstances);
 }

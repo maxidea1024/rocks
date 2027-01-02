@@ -103,6 +103,13 @@ void AddStatistics(VisualizationLabelWriter& writer, const PolyteStatistics& sta
                   culling.hardwareVoxels, culling.bricks);
     writer.Format("Displacement: patches {}, small triangles {} (largest pass)", culling.patches,
                   culling.microTriangles);
+    if (culling.dicedTriangles != 0) {
+        writer.Format("Displacement, first pass: small triangles {}, hidden {} (patches {}), no "
+                      "pixel {}",
+                      culling.dicedTriangles, culling.hiddenMicroTriangles, culling.hiddenPatches,
+                      culling.emptyMicroTriangles);
+    }
+
     writer.Format("Meshes {} of {} ready, list overflows {}", streaming.readyMeshes,
                   streaming.meshes, statistics.overflows);
     writer.Format("Pages: root {}, streamed {}, requested {}, reading {}", streaming.rootPages,

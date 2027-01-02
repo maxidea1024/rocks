@@ -49,6 +49,9 @@ struct PolyteSettings {
     // 수다. 더 필요하면 성기게 나눈다(UE r.Nanite.MaxCandidatePatches, MaxVisiblePatches).
     uint32 maxPatches = 1u << 20;
     uint32 maxMicroTriangles = 8u << 20;
+    // 나눈 삼각형 가운데 보이지 않는 몫을 센다(PolyteCullCounters::dicedTriangles). 재는 동안에만
+    // 켠다. 그림은 바뀌지 않는다.
+    bool dicingStatistics = false;
 };
 
 // 장치가 Polyte를 그릴 수 있는가와, page 버퍼 하나의 최대 byte다(PolyteCapsOf).

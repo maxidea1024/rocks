@@ -145,6 +145,8 @@ struct alignas(16) PolyteTessellateParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
     // 줄마다의 변위 값이다(Shared/PolyteTessellationLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    // 통계를 셀 때만 읽는 이번 프레임의 furthest 피라미드다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
     // 카운터와 목록, 간접 dispatch의 인자, 줄마다의 간접 그리기 인자, culling의 카운터다.
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteTessellation;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteArguments;

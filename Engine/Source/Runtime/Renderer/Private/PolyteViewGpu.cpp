@@ -7,10 +7,26 @@
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/SceneTableBuffer.h>
 #include <RendererShaders/RendererShaderParameters.h>
+#include <TraceCapture/TraceCounter.h>
 
 namespace rocks::render {
 
 namespace polyte_view {
+
+// 나눈 작은 삼각형 가운데 보이지 않는 몫이다(Docs/Design/Polyte 9.4.3절).
+TraceCounter DicedCounter{"polyte.dicing.triangles", TraceCounterKind::Integer};
+TraceCounter HiddenCounter{"polyte.dicing.hidden_triangles", TraceCounterKind::Integer};
+TraceCounter HiddenPatchCounter{"polyte.dicing.hidden_patches", TraceCounterKind::Integer};
+TraceCounter EmptyCounter{"polyte.dicing.empty_triangles", TraceCounterKind::Integer};
+TraceCounter PatchCounter{"polyte.dicing.patches", TraceCounterKind::Integer};
+
+void ReportDicing(const PolyteCullCounters& counters) noexcept {
+    DicedCounter.Set(int64{counters.dicedTriangles});
+    HiddenCounter.Set(int64{counters.hiddenMicroTriangles});
+    HiddenPatchCounter.Set(int64{counters.hiddenPatches});
+    EmptyCounter.Set(int64{counters.emptyMicroTriangles});
+    PatchCounter.Set(int64{counters.patches});
+}
 
 PolyteCullView CullViewOf(const PolyteViewInputs& inputs) noexcept {
     const IntVec2 hzbSize = HzbSizeFor(inputs.renderSize);
@@ -99,6 +115,10 @@ void PolyteViewGpu::BeginFrame(const SceneGpuFrame& frame,
     countedView_ = views_ > 0 ? (countedView_ + 1) % views_ : 0;
     views_ = 0;
     culling_.Collect(frame.device, tessellation_.FittingSettings(settings));
+    if (settings.dicingStatistics) {
+        polyte_view::ReportDicing(culling_.Counters());
+    }
+
     culling_.Request(frame.device, frame.handles, frame.retired);
 }
 
@@ -135,11 +155,15 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
         return Out::Failure(target.Error());
     }
 
-    const PolyteViewOutput drawn{culled.Value(), target.Value()};
-    if (auto added = AddRaster(frame, settings, inputs, drawn, true); !added) {
+    PolyteViewOutput drawn;
+    drawn.culled = culled.Value();
+    drawn.visibility = target.Value();
+    PolyteTessellationOutput displaced;
+    if (auto added = AddRaster(frame, settings, inputs, drawn, true, displaced); !added) {
         return Out::Failure(added.Error());
     }
 
+    drawn.displaced = displaced;
     if (!drawn.culled.needsPost) {
         if (auto added = AddCounters(frame); !added) {
             return Out::Failure(added.Error());
@@ -160,7 +184,12 @@ Result<void> PolyteViewGpu::AddPost(const SceneGpuFrame& frame, const PolyteSett
         return added;
     }
 
-    if (auto added = AddRaster(frame, settings, inputs, drawn, false); !added) {
+    PolyteTessellationOutput displaced;
+    if (auto added = AddRaster(frame, settings, inputs, drawn, false, displaced); !added) {
+        return added;
+    }
+
+    if (auto added = tessellation_.AddStatistics(frame, drawn.displaced, currentHzb); !added) {
         return added;
     }
 
@@ -205,7 +234,8 @@ void PolyteViewGpu::Release(graphics::Device& device, Array<RenderHandle>& retir
 
 Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                       const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
-                                      bool clearDepth) noexcept {
+                                      bool clearDepth,
+                                      PolyteTessellationOutput& displacedOut) noexcept {
     PolyteRasterInputs raster;
     raster.culled = &drawn.culled;
     raster.meshes = inputs.meshes;
@@ -243,6 +273,7 @@ Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSe
             }
 
             lists.displaced = displaced.Value();
+            displacedOut = displaced.Value();
         }
 
         if (!lists.IsEmpty()) {

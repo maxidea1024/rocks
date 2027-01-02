@@ -53,11 +53,18 @@ struct PolyteCullCounters {
     // 0이 아니면 더 성기게 다시 나눠도 들지 않아 빠진 변위 표면이 있다(9.4.1절). patches와
     // microTriangles가 용량을 넘어도 다시 나눠 들었으면 0이다.
     uint32 dicingLost = 0;
+    // PolyteSettings::dicingStatistics를 켰을 때 Main이 나눈 작은 삼각형과, 그 가운데 이번 프레임의
+    // HZB에 가려진 patch와 작은 삼각형, 가려지지 않았지만 픽셀의 중심을 덮지 않는 작은 삼각형의
+    // 수다(9.4.3절).
+    uint32 dicedTriangles = 0;
+    uint32 hiddenPatches = 0;
+    uint32 hiddenMicroTriangles = 0;
+    uint32 emptyMicroTriangles = 0;
 };
 
 // 판의 texel 수(RGBA8 — uint 하나가 texel 하나)와 byte 수, 형식이다. 셰이더는
 // /Engine/Private/Polyte/PolyteCullCounters.rsf다.
-inline constexpr uint32 PolyteCullCountersWidth = 28;
+inline constexpr uint32 PolyteCullCountersWidth = 32;
 inline constexpr usize PolyteCullCountersBytes = PolyteCullCountersWidth * 4;
 inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::PixelFormat::RGBA8Unorm;
 

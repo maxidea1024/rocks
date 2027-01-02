@@ -39,6 +39,10 @@ PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept {
     counters.hiddenNodes = read(layout::PolyteStateHiddenNodes);
     counters.hiddenClusters = read(layout::PolyteStateHiddenClusters);
     counters.dicingLost = read(layout::PolyteStateDicingLost);
+    counters.dicedTriangles = read(layout::PolyteStateDicedTriangles);
+    counters.hiddenPatches = read(layout::PolyteStateHiddenPatches);
+    counters.hiddenMicroTriangles = read(layout::PolyteStateHiddenMicroTriangles);
+    counters.emptyMicroTriangles = read(layout::PolyteStateEmptyMicroTriangles);
     return counters;
 }
 
