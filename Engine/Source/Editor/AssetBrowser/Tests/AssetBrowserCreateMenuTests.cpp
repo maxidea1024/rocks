@@ -158,11 +158,11 @@ TEST(AssetBrowser_CreateMenuShowsSectionsAndCreations) {
             log->creations[log->count++] = item.creation;
             target.AddEntry(*item.name, {});
         }));
-    // 머리글 없는 것이 먼저고, 묶음은 처음 나온 순서다.
-    CHECK(seen.names.View() == "Material;Function;Layer;Blend;");
+    // 머리글 없는 것이 먼저고, 묶음은 머리글 차례, 그 안은 이름 차례다.
+    CHECK(seen.names.View() == "Material;Function;Blend;Layer;");
     CHECK(seen.creations[0] == 0 && seen.creations[1] == 0);
-    CHECK(seen.creations[2] == kinds.Creations()[0].id);
-    CHECK(seen.creations[3] == kinds.Creations()[1].id);
+    CHECK(seen.creations[2] == kinds.Creations()[1].id);
+    CHECK(seen.creations[3] == kinds.Creations()[0].id);
 }
 
 } // namespace asset_browser_create_menu_tests_file
