@@ -1,5 +1,6 @@
 #include "NetTickWire.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <NetPrediction/NetClientTicks.h>
 #include <NetReplication/NetReplicationMessages.h>
@@ -88,7 +89,7 @@ void NetClientTicks::Start(uint64 roundTripNs, uint64 variationNs, uint64 stepCo
     base_ = firstTick_.value - 1 - stepCount;
     newestSent_ = NetTick(firstTick_.value - 1);
     position_ = {.tick = newestSent_};
-    arrived_ = ~uint64{0};
+    arrived_ = NumericLimits<uint64>::Max();
     started_ = true;
 }
 

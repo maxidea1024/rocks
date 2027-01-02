@@ -6,6 +6,7 @@
 #include <NetPrediction/NetClientTicks.h>
 #include <NetPrediction/NetServerTicks.h>
 #include <NetTransport/NetFrameReader.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 
 // Input과 Clock frame, 그것으로 tick을 맞추는 두 쪽의 시험이다(Docs/Design/GameNetworking
@@ -290,7 +291,8 @@ TEST(NetTickLink_RejectsMalformedFrames) {
     CHECK(clock(9, false, 0.0F, false, 0, 9) == NetFrameOutcome::Rejected);
     CHECK(clock(9, true, -0.5F, false, 0, 0) == NetFrameOutcome::Rejected);
     CHECK(clock(9, true, 1'000.5F, false, 0, 0) == NetFrameOutcome::Rejected);
-    CHECK(clock(9, true, __builtin_nanf(""), false, 0, 0) == NetFrameOutcome::Rejected);
+    CHECK(clock(9, true, platform::BitCast<float>(uint32{0x7FC00000}), false, 0, 0) ==
+          NetFrameOutcome::Rejected);
     CHECK(!client.CanStart());
     CHECK(clock(9, true, 1'000.0F, true, 1, 0) == NetFrameOutcome::Accepted);
     CHECK(client.NewestServerTick() == NetTick(9));
