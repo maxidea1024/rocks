@@ -2,6 +2,7 @@
 #include <Platform/Memory.h>
 #include <RenderBase/ClearResources.h>
 #include <RenderBase/ComputeDispatch.h>
+#include <RenderBase/ComputePipelineState.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderBase/UtilityShaderTypes.h>
@@ -25,37 +26,41 @@ bool StorageFormatCompiled(const graphics::Device& device, StorageImageFormat fo
            static_cast<uint32>(format) < GlesStorageImageFormatCount;
 }
 
-// UAV clear 파이프라인을 찾거나 만들고 묶는다.
-Result<void> BindClearWritable(graphics::Device& device, graphics::CommandContext& commands,
-                               ShaderSet& set, PipelineCache& cache, ClearDimension dimension,
-                               StorageImageFormat format, bool buffer) noexcept {
-    if (!StorageFormatCompiled(device, format)) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    auto entry = set.FindEntry(ClearWritableComputeType.hash, shader::NoVertexInputType,
-                               ClearWritablePermutation(dimension, format));
-    if (!entry) {
-        return Result<void>::Failure(entry.Error());
+// compute 셰이더의 파이프라인을 찾거나 만들어 묶고, 쓰기 자원 name의 slot을 돌려준다.
+Result<uint32> BindWriter(graphics::CommandContext& commands, ShaderSet& set, PipelineCache& cache,
+                          uint32 entry, StringView name) noexcept {
+    using Out = Result<uint32>;
+    const shader::ShaderBindingLayout* const layout = set.BindingLayout(entry);
+    auto slot =
+        layout != nullptr ? FindWritableSlot(*layout, name) : Out::Failure(ErrorCode::NotFound);
+    if (!slot) {
+        return slot;
     }
 
     ComputePipelineRequest request;
     request.set = &set;
-    request.computeEntry = entry.Value();
-    request.state.drawConstantBytes = sizeof(ClearWritableConstants);
-    if (buffer) {
-        request.state.bindings.writableBuffers[0] = ClearTargetName;
-    } else {
-        request.state.bindings.writableTextures[0] = ClearTargetName;
-    }
-
-    auto pipeline = cache.FindOrCreate(request);
+    request.computeEntry = entry;
+    const auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
-        return Result<void>::Failure(pipeline.Error());
+        return Out::Failure(pipeline.Error());
     }
 
     commands.SetPipeline(pipeline.Value());
-    return Result<void>::Success();
+    return slot;
+}
+
+// UAV clear 파이프라인을 묶고 대상의 slot을 돌려준다.
+Result<uint32> BindClearWritable(graphics::Device& device, graphics::CommandContext& commands,
+                                 ShaderSet& set, PipelineCache& cache, ClearDimension dimension,
+                                 StorageImageFormat format) noexcept {
+    if (!StorageFormatCompiled(device, format)) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    auto entry = set.FindEntry(ClearWritableComputeType.hash, shader::NoVertexInputType,
+                               ClearWritablePermutation(dimension, format));
+    return entry ? BindWriter(commands, set, cache, entry.Value(), ClearTargetName)
+                 : Result<uint32>::Failure(entry.Error());
 }
 
 // 형식의 값 계열이 부분 clear PS 퍼뮤테이션인가.
@@ -152,10 +157,9 @@ Result<void> ClearWritableTexture(graphics::Device& device, graphics::CommandCon
         return Result<void>::Failure(format.Error());
     }
 
-    if (auto bound =
-            BindClearWritable(device, commands, set, cache, dimension, format.Value(), false);
-        !bound) {
-        return bound;
+    const auto slot = BindClearWritable(device, commands, set, cache, dimension, format.Value());
+    if (!slot) {
+        return Result<void>::Failure(slot.Error());
     }
 
     ClearWritableConstants constants;
@@ -163,7 +167,7 @@ Result<void> ClearWritableTexture(graphics::Device& device, graphics::CommandCon
     constants.minBounds = {region.x, region.y, region.z, 0};
     constants.maxBounds = {region.x + region.width, region.y + region.height,
                            region.z + region.depth, 0};
-    commands.SetWritableTexture(0, view);
+    commands.SetWritableTexture(slot.Value(), view);
     if (auto uploaded = commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
         !uploaded) {
         return uploaded;
@@ -207,17 +211,17 @@ Result<void> ClearWritableBuffer(graphics::Device& device, graphics::CommandCont
         return Result<void>::Failure(storage.Error());
     }
 
-    if (auto bound = BindClearWritable(device, commands, set, cache, ClearDimension::Buffer,
-                                       storage.Value(), true);
-        !bound) {
-        return bound;
+    const auto slot =
+        BindClearWritable(device, commands, set, cache, ClearDimension::Buffer, storage.Value());
+    if (!slot) {
+        return Result<void>::Failure(slot.Error());
     }
 
     ClearWritableConstants constants;
     constants.value = {value.words[0], value.words[1], value.words[2], value.words[3]};
     constants.minBounds = {first, 0, 0, 0};
     constants.maxBounds = {first + count, 0, 0, 0};
-    commands.SetWritableBufferView(0, view);
+    commands.SetWritableBufferView(slot.Value(), view);
     if (auto uploaded = commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
         !uploaded) {
         return uploaded;
@@ -354,16 +358,6 @@ InitializeDispatchArguments(graphics::Device& device, graphics::CommandContext& 
         return Result<void>::Failure(entry.Error());
     }
 
-    ComputePipelineRequest request;
-    request.set = &set;
-    request.computeEntry = entry.Value();
-    request.state.drawConstantBytes = sizeof(DispatchArgumentsInitConstants);
-    request.state.bindings.writableBuffers[0] = DispatchArgumentsTargetName;
-    auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline) {
-        return Result<void>::Failure(pipeline.Error());
-    }
-
     DispatchArgumentsInitConstants constants;
     constants.arguments = {arguments.groupCountX, arguments.groupCountY, arguments.groupCountZ, 0};
     constants.range = {byteOffset, count, 0, 0};
@@ -372,8 +366,12 @@ InitializeDispatchArguments(graphics::Device& device, graphics::CommandContext& 
         return valid;
     }
 
-    commands.SetPipeline(pipeline.Value());
-    commands.SetWritableBufferView(0, view);
+    const auto slot = BindWriter(commands, set, cache, entry.Value(), DispatchArgumentsTargetName);
+    if (!slot) {
+        return Result<void>::Failure(slot.Error());
+    }
+
+    commands.SetWritableBufferView(slot.Value(), view);
     if (auto uploaded = commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
         !uploaded) {
         return uploaded;

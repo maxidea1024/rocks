@@ -207,6 +207,14 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
     out.constants.vertexInputRecord = bin.number;
     out.pipeline = pipeline.Value();
     out.material = bound.Value();
+    if (const RenderMaterial* const source = renderer_->Materials().Find(bin.key.material);
+        source != nullptr) {
+        out.kind = source->traits.usesDisplacement  ? polyte_bins::DrawKind::Displaced
+                   : source->traits.usesWpo         ? polyte_bins::DrawKind::WorldOffset
+                   : source->traits.usesOpacityMask ? polyte_bins::DrawKind::Masked
+                                                    : polyte_bins::DrawKind::Other;
+    }
+
     polyte_bins::UseListRow(out, bin.number);
     return true;
 }

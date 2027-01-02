@@ -19,18 +19,6 @@ namespace {
 TraceScopeName RayDecalClearPassName("Renderer.RayDecalClear");
 TraceScopeName RayDecalPreparePassName("Renderer.RayDecalPrepare");
 
-graphics::PipelineBindingNames RayDecalPrepareNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RayGeometriesName;
-    names.bufferViews[1] = RayHitsName;
-    names.bufferViews[2] = RayHitPlacesName;
-    names.bufferViews[3] = RayPathsName;
-    names.bufferViews[4] = RayDecalBoxesName;
-    names.writableBuffers[0] = RaySurfacesOutputName;
-    names.writableBuffers[1] = RayDecalArgumentsOutputName;
-    return names;
-}
-
 // 행렬의 세 열이다. 셰이더는 (자리, 1)과의 내적으로 데칼의 좌표를 구한다.
 Result<GraphBufferView> UploadRayDecalBoxes(RenderGraph& graph,
                                             Span<const Mat4d> worldToDecal) noexcept {
@@ -60,8 +48,7 @@ Result<GraphBufferView> UploadRayDecalBoxes(RenderGraph& graph,
 Result<void> OpenRayDecals(Allocator& allocator, ShaderSet& shaders,
                            RayDecalShaders& out) noexcept {
     auto pass = post_pass::OpenPass(allocator, shaders, RayDecalPrepareComputeType, 0,
-                                    shader::ShaderParameterLayoutOf<RayDecalPrepareParameters>(),
-                                    RayDecalPrepareNames());
+                                    shader::ShaderParameterLayoutOf<RayDecalPrepareParameters>());
     if (!pass) {
         return Result<void>::Failure(pass.Error());
     }
@@ -120,9 +107,9 @@ Result<GraphBuffer> AddRayDecalPreparePasses(RenderGraph& graph, PipelineCache& 
     constants.decalControl = shader::ShaderUint4{inputs.rayCount, decals, inputs.firstByte, 0u};
     constants.decalGroups = shader::ShaderUint4{groups.x, groups.y, groups.z, 0u};
     constants.decalLimits = shader::ShaderFloat4{inputs.roughnessCutoff, 0.0f, 0.0f, 0.0f};
-    auto added = engine_compute::AddDispatch(
-        graph, cache, shaders, opened.prepare.entry, *opened.prepare.map, RayDecalPrepareNames(),
-        parameters, constants, GraphTextureView{}, groups, RayDecalPreparePassName);
+    auto added = engine_compute::AddDispatch(graph, cache, shaders, opened.prepare.entry,
+                                             *opened.prepare.map, parameters, constants, groups,
+                                             RayDecalPreparePassName);
     return added ? Out::Success(arguments.Value()) : Out::Failure(added.Error());
 }
 

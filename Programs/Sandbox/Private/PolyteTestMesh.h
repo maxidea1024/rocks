@@ -30,8 +30,9 @@ bool BakePolyteDisplacement(const PolyteTestShape& coarse, PolyteTestShape& out)
 class PolyteTestMesh {
 public:
     explicit PolyteTestMesh(rocks::Allocator& allocator) noexcept
-        : allocator_(&allocator), encoded_(allocator), tables_(allocator), pageBytes_(allocator),
-          rootPages_(allocator), uvDensities_(allocator), source_(allocator) {
+        : allocator_(&allocator), dag_(allocator), encoded_(allocator), tables_(allocator),
+          pageBytes_(allocator), rootPages_(allocator), uvDensities_(allocator),
+          source_(allocator) {
     }
 
     // 위도 rings칸, 경도 slices칸이고 섹션은 하나, 정점 값은 자리와 법선뿐이다.
@@ -54,6 +55,12 @@ public:
     // 준 메시를 빌드한다. 섹션 번호는 sectionCount보다 작다.
     bool Build(const rocks::PolyteDagInput& input, rocks::uint32 sectionCount,
                const rocks::PolyteEncodeSettings& settings) noexcept;
+
+    // 빌드한 cluster 계층이다. 그린 결과를 같은 자료로 CPU에서 확인할 때 쓴다. 조립 메시의 것은
+    // 비어 있다.
+    const rocks::PolyteDag& Dag() const noexcept {
+        return dag_;
+    }
 
     // 이 메시가 사는 동안만 쓴다.
     rocks::render::RenderMeshPolyteDesc Desc() noexcept;
@@ -79,6 +86,7 @@ private:
                 const rocks::PolyteEncodeSettings& settings) noexcept;
 
     rocks::Allocator* allocator_;
+    rocks::PolyteDag dag_;
     rocks::PolyteEncodedMesh encoded_;
     rocks::Array<rocks::uint32> tables_;
     rocks::Array<rocks::uint32> pageBytes_;

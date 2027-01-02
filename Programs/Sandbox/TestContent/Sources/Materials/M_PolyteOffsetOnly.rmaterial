@@ -1,0 +1,139 @@
+// Polyte self-test material (Docs/Design/Polyte 5.7.4, scene PY): DefaultLit opaque, base color = (0.25, 0.5, 0.75), world position offset = time * (0, 20, 10) cm. The offset is the only reason the material draws its own depth.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,SkinnedMesh,Polyte"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0f61-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0f61-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0f61-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0f61-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0f61-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.25,
+                  "g": 0.5,
+                  "b": 0.75,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0f61-0001-000000000004",
+            "type": "Material.Time",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TimeProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-0f61-0001-000000000005",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 20.0,
+                  "b": 10.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0f61-0001-000000000006",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0f61-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f61-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0f61-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f61-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0f61-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f61-0001-000000000006",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0f61-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f61-0001-000000000006",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0f61-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f61-0001-000000000001",
+              "WorldPositionOffset"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

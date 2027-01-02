@@ -64,6 +64,9 @@ void FillFactors(float (&expected)[PolyteTessellationRecords][4]) noexcept {
 
     SetRecord(expected[PolyteTessellationGridRecords + 1], all, small, tessellation::SplitCount(1),
               tessellation::SplitCount(9));
+    SetRecord(expected[PolyteTessellationGridRecords + 2], tessellation::RefitScale(1.0f),
+              tessellation::RefitScale(1.25f), tessellation::RefitScale(3.0f),
+              tessellation::RefitScale(64.0f));
 }
 
 void FillLengths(float (&expected)[PolyteTessellationRecords][4]) noexcept {

@@ -85,29 +85,6 @@ constexpr uint32 RunResetHzb = 8;
 // 통계 판의 가로 칸이다: 줄 수 있던 페이지, 표에 없던 요청, 받지 못한 요청, 초기화한 페이지.
 constexpr uint32 BoardWidth = 4;
 
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = VirtualShadowMapsName;
-    names.bufferViews[1] = VirtualShadowBlocksName;
-    names.bufferViews[2] = VirtualShadowRemapsName;
-    names.bufferViews[3] = VirtualShadowMarksName;
-    names.bufferViews[4] = VirtualShadowPreviousOrderName;
-    names.bufferViews[5] = VirtualShadowOffsetsName;
-    names.bufferViews[6] = VirtualShadowInvalidationsName;
-    names.bufferViews[7] = VirtualShadowRedrawName;
-    names.writableBuffers[0] = VirtualShadowRecordsName;
-    names.writableBuffers[1] = VirtualShadowOrderName;
-    names.writableBuffers[2] = VirtualShadowTableName;
-    names.writableBuffers[3] = VirtualShadowRequestsName;
-    names.writableBuffers[4] = VirtualShadowFlagsName;
-    names.writableBuffers[5] = VirtualShadowStateName;
-    names.writableBuffers[6] = VirtualShadowInitPagesName;
-    names.writableBuffers[7] = VirtualShadowCountsName;
-    names.writableTextures[8] = VirtualShadowDepthsName;
-    names.writableTextures[9] = VirtualShadowStatsName;
-    return names;
-}
-
 // 한 실행의 pass들을 차례로 넣는다. 처음 난 오류 뒤로는 넣지 않는다.
 class Recorder {
 public:
@@ -119,9 +96,9 @@ public:
                   TraceScopeName& name, ComputeGroupCount groups,
                   const engine_compute::IndirectGroups& indirect = {}) noexcept {
         if (status_) {
-            status_ = engine_compute::AddDispatch(
-                frame_.graph, frame_.cache, frame_.shaders, pass.entry, *pass.map, BindingNames(),
-                parameters, constants_, GraphTextureView{}, groups, name, indirect);
+            status_ = engine_compute::AddDispatch(frame_.graph, frame_.cache, frame_.shaders,
+                                                  pass.entry, *pass.map, parameters, constants_,
+                                                  groups, name, indirect);
         }
     }
 
@@ -327,8 +304,7 @@ Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
     for (const Request& request : requests) {
         auto pass =
             post_pass::OpenPass(*allocator_, shaders, *request.type, 0,
-                                shader::ShaderParameterLayoutOf<VirtualShadowPageParameters>(),
-                                virtual_shadow_pages_gpu::BindingNames());
+                                shader::ShaderParameterLayoutOf<VirtualShadowPageParameters>());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }

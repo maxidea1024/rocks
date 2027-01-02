@@ -75,6 +75,9 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteOffsetByDistance = 1u << 26u;
 // 그림자를 그린다. 섹션 상태의 PolyteSectionNoShadow가 선 섹션을 뺀다(PolyteDrawCluster.rsh).
 // 보이는 목록까지 그대로 넘긴다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsShadow = 1u << 25u;
+// 보이는 목록에만 있다: 변위가 모두 사라지고 WPO도 꺼진 cluster라 제자리의 삼각형을 고정 기능으로
+// 그린다(5.7.4절, 9.4.2절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsFlat = 1u << 24u;
 // 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은
 // 단계)다. 맵마다 view가 mip의 수만큼 이어져 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteMapCandidateWords = 3u;
@@ -154,7 +157,9 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateBricks = 23u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenInstances = 24u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenNodes = 25u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenClusters = 26u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 27u;
+// 더 성기게 다시 나눠도 목록에 들지 않아 빠진 변위 patch가 있으면 1이다(9.4.1절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateDicingLost = 27u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 28u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -172,7 +177,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift
 ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
                             PolyteItemHardware) == 0u,
                            "the attachment must not reach the item flags");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateHiddenClusters < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateDicingLost < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

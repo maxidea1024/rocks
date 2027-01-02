@@ -100,7 +100,7 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
                 const PolyteSkinnedBox posed =
                     PolyteNodeBox(row, attachment, infos.z, asfloat(center.xyz), asfloat(extent.xyz));
                 const PolyteBoxTest box =
-                    TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
+                    TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent, false);
                 if (box.visible && !box.occluded) {
                     if (!interior || gate) {
                         RequestPolytePages(infos.x,

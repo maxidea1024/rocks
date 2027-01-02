@@ -14,6 +14,9 @@ struct PipelinePrewarmSettings {
     uint32 threads = 0;
     // render.pipeline_prewarm.retry_failed다. 거짓에서 참으로 바뀌면 기억한 실패를 모두 지운다.
     bool retryFailed = false;
+    // render.pipeline_prewarm.engine_compute다. 엔진과 플러그인의 compute를 셰이더 집합이 열릴 때
+    // 모두 청한다(EngineComputePrewarm). enabled가 거짓이면 이것과 상관없이 청하지 않는다.
+    bool engineCompute = true;
 
     bool operator==(const PipelinePrewarmSettings&) const noexcept = default;
 };

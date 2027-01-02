@@ -27,26 +27,6 @@ TraceScopeName LensDistortionPassName("Renderer.LensDistortion");
 TraceScopeName HitProxyDistortPassName("Renderer.HitProxyDistort");
 TraceScopeName LensWarpPassName("Renderer.LensWarp");
 
-graphics::PipelineBindingNames LutBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "lensDistortionLutTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames HitProxyBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "hitProxyDistortedIds";
-    names.writableTextures[1] = "hitProxyDistortedDepth";
-    names.writableTextures[2] = "hitProxyDistortedSections";
-    return names;
-}
-
-graphics::PipelineBindingNames WarpBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "lensWarpTarget";
-    return names;
-}
-
 // pass 람다가 값으로 잡는 왜곡 그리기 기록이다.
 struct DistortionRecord {
     const ShaderResourceMap* resourceMap = nullptr;
@@ -78,24 +58,22 @@ Result<void> OpenLensDistortion(Allocator& allocator, ShaderSet& shaders,
                                 const SharedConstantSlotTable& slots,
                                 LensDistortionShaders& out) noexcept {
     LensDistortionShaders opened;
-    auto lut =
-        OpenPass(allocator, shaders, LensDistortionLutComputeType, 0,
-                 shader::ShaderParameterLayoutOf<LensDistortionLutParameters>(), LutBindingNames());
+    auto lut = OpenPass(allocator, shaders, LensDistortionLutComputeType, 0,
+                        shader::ShaderParameterLayoutOf<LensDistortionLutParameters>());
     if (!lut) {
         return Result<void>::Failure(lut.Error());
     }
 
     opened.lut = Move(lut.Value());
     auto hitProxy = OpenPass(allocator, shaders, HitProxyDistortComputeType, 0,
-                             shader::ShaderParameterLayoutOf<HitProxyDistortParameters>(),
-                             HitProxyBindingNames());
+                             shader::ShaderParameterLayoutOf<HitProxyDistortParameters>());
     if (!hitProxy) {
         return Result<void>::Failure(hitProxy.Error());
     }
 
     opened.hitProxy = Move(hitProxy.Value());
     auto warp = OpenPass(allocator, shaders, LensWarpComputeType, 0,
-                         shader::ShaderParameterLayoutOf<LensWarpParameters>(), WarpBindingNames());
+                         shader::ShaderParameterLayoutOf<LensWarpParameters>());
     if (!warp) {
         return Result<void>::Failure(warp.Error());
     }
@@ -146,8 +124,8 @@ Result<GraphTexture> AddLensDistortionLutPass(RenderGraph& graph, PipelineCache&
         static_cast<float>(plan.paniniDistance), static_cast<float>(plan.paniniVerticalCompression),
         static_cast<float>(plan.screenScale), static_cast<float>(1.0 / plan.screenScale)};
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.lut.entry, *opened.lut.map, LutBindingNames(), parameters,
-            &constants, GroupsOf(plan.lutSize), LensDistortionLutPassName, "lens distortion LUT");
+            graph, cache, shaders, opened.lut.entry, *opened.lut.map, parameters, &constants,
+            GroupsOf(plan.lutSize), LensDistortionLutPassName, "lens distortion LUT");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -261,10 +239,9 @@ Result<DistortedHitProxies> AddHitProxyDistortPass(RenderGraph& graph, PipelineC
     parameters->hitProxyDistortedSections.view = sectionTarget.Value().write;
     HitProxyDistortConstants constants{};
     constants.hitProxyDistortSizes = {size.x, size.y, lutSize.x, lutSize.y};
-    if (auto added = AddComputeParametersPass(graph, cache, shaders, opened.hitProxy.entry,
-                                              *opened.hitProxy.map, HitProxyBindingNames(),
-                                              parameters, &constants, GroupsOf(size),
-                                              HitProxyDistortPassName, "hit proxy distortion");
+    if (auto added = AddComputeParametersPass(
+            graph, cache, shaders, opened.hitProxy.entry, *opened.hitProxy.map, parameters,
+            &constants, GroupsOf(size), HitProxyDistortPassName, "hit proxy distortion");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -304,8 +281,8 @@ Result<GraphTexture> AddLensWarpPass(RenderGraph& graph, PipelineCache& cache, S
     constants.warpOutside = {inputs.outside.x, inputs.outside.y, inputs.outside.z,
                              inputs.outside.w};
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.warp.entry, *opened.warp.map, WarpBindingNames(),
-            parameters, &constants, GroupsOf(inputs.rectSize), LensWarpPassName, "lens warp");
+            graph, cache, shaders, opened.warp.entry, *opened.warp.map, parameters, &constants,
+            GroupsOf(inputs.rectSize), LensWarpPassName, "lens warp");
         !added) {
         return ResultType::Failure(added.Error());
     }

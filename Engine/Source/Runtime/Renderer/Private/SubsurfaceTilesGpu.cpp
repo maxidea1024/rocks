@@ -32,28 +32,6 @@ constexpr shader::ShaderTypeName SubsurfaceTileTypes[SubsurfaceTileShaders::Coun
 constexpr const char* SubsurfaceTileLabels[SubsurfaceTileShaders::Count] = {"mark", "list",
                                                                             "type list"};
 
-// 자원 이름(SubsurfaceTileParameters 멤버 — HLSL 이름)이다.
-constexpr char TileFlagsInputName[] = "tileFlagsInput";
-constexpr char TileTypeFlagsInputName[] = "tileTypeFlagsInput";
-constexpr char TileFlagsName[] = "tileFlags";
-constexpr char TileListsName[] = "tileLists";
-constexpr char TileCountsName[] = "tileCounts";
-constexpr char TileDispatchName[] = "tileDispatch";
-
-graphics::PipelineBindingNames SubsurfaceTileBindingNames(uint32 index) noexcept {
-    graphics::PipelineBindingNames names;
-    if (index == MarkIndex) {
-        names.writableBuffers[0] = TileFlagsName;
-    } else {
-        names.bufferViews[0] = index == TypeListIndex ? TileTypeFlagsInputName : TileFlagsInputName;
-        names.writableBuffers[0] = TileListsName;
-        names.writableBuffers[1] = TileCountsName;
-        names.writableBuffers[2] = TileDispatchName;
-    }
-
-    return names;
-}
-
 // pass 람다가 값으로 잡는 기록이다.
 struct SubsurfaceTileRecord {
     explicit SubsurfaceTileRecord(const SharedConstantBindings& source) noexcept
@@ -76,7 +54,9 @@ void ExecuteSubsurfaceTile(GraphPassContext& pass, const SubsurfaceTileRecord& r
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
     const bool constants =
-        commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+        record.resourceMap
+            ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+            .IsOk();
     const bool bound = record.bindings.Apply(commands, record.slotMap) &&
                        pass.SetParameters(*record.resourceMap, record.parameters) && constants;
     if (!bound) {
@@ -99,8 +79,6 @@ Result<graphics::PipelineHandle> SubsurfaceTilePipeline(PipelineCache& cache, Sh
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.entries[index];
-    request.state.bindings = SubsurfaceTileBindingNames(index);
-    request.state.drawConstantBytes = sizeof(SubsurfaceTileConstants);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -162,9 +140,9 @@ Result<void> OpenSubsurfaceTiles(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(slotMap.Error());
         }
 
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<SubsurfaceTileParameters>(), stages,
-            SubsurfaceTileBindingNames(index), &reason);
+        auto resourceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<SubsurfaceTileParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer, "Renderer subsurface tile {Type} resource map failed: {Reason}",
                        SubsurfaceTileTypes[index].name, reason != nullptr ? reason : "no reason");

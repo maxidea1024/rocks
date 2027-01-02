@@ -27,5 +27,6 @@ public sealed class World : EngineModuleRules
     // ERD135).
     // ReflectionText: cheat command arguments are read with the reflection text scalar and assignment readers
     // (Docs/Design/CVarSystem/24-CheatSetDesign.ko.md section 24.4).
-    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization", "ModuleLoader", "ReflectionText"];
+    // TraceCapture: names the tick phases in CPU traces (Docs/Design/TraceSystem section 6.1).
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization", "ModuleLoader", "ReflectionText", "TraceCapture"];
 }

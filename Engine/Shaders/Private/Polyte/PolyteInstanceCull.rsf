@@ -129,7 +129,7 @@ void CullPolyteDeferredInstance(uint index) {
     const PolyteBoxTest box =
         TestPolyteBox(item, view, LoadPolyteObject(row, false), LoadPolyteCamera(item.view, view.flags, false),
                       NoPolyteCullBend(), polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
-                      polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
+                      polyteScene[base + GpuSceneBoundsExtentFloat4].xyz, false);
     if (box.visible && !box.occluded) {
         PushPolyteRoot(item, true);
     } else if (box.occluded) {
@@ -184,7 +184,7 @@ void CullPolyteCandidate(uint index) {
         // 행의 상자는 이미 휜 메시를 감싼다.
         const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, NoPolyteCullBend(),
                                                 polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
-                                                polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
+                                                polyteScene[base + GpuSceneBoundsExtentFloat4].xyz, false);
         const bool inRange = PolyteInstanceInRange(item.row & PolyteRowMask, item.view, object, camera);
         if (!inRange) {
             // 다른 단계에서도 답이 같으므로 보류하지 않는다.

@@ -15,6 +15,7 @@
 #include <Renderer/RendererLog.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Task/ParallelFor.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 #include "GpuSceneTransform.h"
 
@@ -1096,6 +1097,7 @@ void GpuScene::ReportShortage() noexcept {
 
 Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& meshes, uint64 frame,
                               const PolyteSectionTable* sections) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.GpuScene");
     if (frame <= lastFrame_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

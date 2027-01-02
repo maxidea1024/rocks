@@ -55,6 +55,10 @@ ROCKS_RENDERER_API PatchTriangle MicroTriangle(const PatchTriangle& patch,
 // 한 단계에서 factor인 변을 나누는 수다.
 ROCKS_RENDERER_API uint32 SplitCount(uint32 factor) noexcept;
 
+// 목록이 넘친 프레임을 다시 나눌 때 factor에 곱하는 배율이다. use는 필요한 수 ÷ 용량(1보다
+// 크다)이다.
+ROCKS_RENDERER_API float RefitScale(float use) noexcept;
+
 // 변 하나를 몇 토막 내는가다. 셰이더 PolyteEdgeFactor와 같은 식이다.
 struct EdgeFactorView {
     float nearDepth = 0.0f;

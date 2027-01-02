@@ -26,22 +26,6 @@ constexpr uint32 ScatterLayerCount = 2;
 constexpr float GroupsPerPixel = 0.25f;
 static_assert(DepthOfFieldScatterGroupsPerInstance == post_pass::QuadsPerInstance);
 
-graphics::PipelineBindingNames SelectBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dofSelectColorTarget";
-    names.writableTextures[1] = "dofSelectCocTarget";
-    // 쓰기 텍스처와 쓰기 버퍼는 slot 번호를 같이 쓴다.
-    names.writableBuffers[2] = "dofSelectList";
-    return names;
-}
-
-graphics::PipelineBindingNames PackBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableBuffers[0] = "dofPackList";
-    names.writableBuffers[1] = "dofPackArguments";
-    return names;
-}
-
 graphics::PipelineBindingNames ScatterBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = "dofScatterList";
@@ -273,14 +257,14 @@ Result<void> OpenScatter(Allocator& allocator, ShaderSet& shaders,
     if (auto select = depth_of_field::OpenPasses(
             allocator, shaders, DepthOfFieldScatterSelectComputeType,
             shader::ShaderParameterLayoutOf<DepthOfFieldScatterSelectParameters>(),
-            SelectBindingNames(), out.scatterSelect);
+            out.scatterSelect);
         !select) {
         return select;
     }
 
     auto pack = depth_of_field::OpenPass(
         allocator, shaders, DepthOfFieldScatterPackComputeType, 0,
-        shader::ShaderParameterLayoutOf<DepthOfFieldScatterPackParameters>(), PackBindingNames());
+        shader::ShaderParameterLayoutOf<DepthOfFieldScatterPackParameters>());
     if (!pack) {
         return Result<void>::Failure(pack.Error());
     }
@@ -411,8 +395,8 @@ Result<DepthOfFieldScatterSelection> AddDepthOfFieldScatterSelectPasses(
     const DepthOfFieldShaders::Pass& selectPass = opened.scatterSelect[plan.alpha ? 1 : 0];
     // 스레드 하나가 2 × 2 픽셀을 맡는다.
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, selectPass.entry, *selectPass.map, SelectBindingNames(), select,
-            &constants, depth_of_field::GroupsOf(IntVec2(size.x / 2, size.y / 2)),
+            graph, cache, shaders, selectPass.entry, *selectPass.map, select, &constants,
+            depth_of_field::GroupsOf(IntVec2(size.x / 2, size.y / 2)),
             DepthOfFieldScatterSelectPassName, "depth of field scatter select");
         !added) {
         return ResultType::Failure(added.Error());
@@ -429,9 +413,9 @@ Result<DepthOfFieldScatterSelection> AddDepthOfFieldScatterSelectPasses(
     DepthOfFieldScatterPackConstants packConstants{};
     packConstants.packGroups = constants.selectGroups;
     if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.scatterPack.entry, *opened.scatterPack.map,
-            PackBindingNames(), pack, &packConstants, ComputeGroupCount{1, 1, 1},
-            DepthOfFieldScatterPackPassName, "depth of field scatter pack");
+            graph, cache, shaders, opened.scatterPack.entry, *opened.scatterPack.map, pack,
+            &packConstants, ComputeGroupCount{1, 1, 1}, DepthOfFieldScatterPackPassName,
+            "depth of field scatter pack");
         !added) {
         return ResultType::Failure(added.Error());
     }

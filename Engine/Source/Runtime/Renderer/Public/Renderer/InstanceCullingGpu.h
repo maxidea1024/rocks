@@ -5,6 +5,7 @@
 #include <Graphics/DeviceTypes.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LightGridGpu.h>
+#include <Renderer/SlottedCompute.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -25,10 +26,10 @@ class ShaderSet;
 
 struct InstanceCullingPipelines {
     bool ready = false;
-    graphics::PipelineHandle cull;
-    graphics::PipelineHandle select;
-    graphics::PipelineHandle write;
-    graphics::PipelineHandle args;
+    SlottedComputePipeline cull;
+    SlottedComputePipeline select;
+    SlottedComputePipeline write;
+    SlottedComputePipeline args;
     // 판정 CS의 HZB 텍스처 slot이다(바인딩 layout).
     uint32 hzbSlot = 0;
 };

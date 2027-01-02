@@ -77,45 +77,25 @@ constexpr graphics::PixelFormat HeterogeneousVolumeRadianceFormat =
 // holdout 타깃 형식이다(47.5d절 HV5 — UE PF_R8, 결정: storage 읽기·쓰기가 장치마다 되는 R32Float).
 constexpr graphics::PixelFormat HeterogeneousVolumeHoldoutFormat = graphics::PixelFormat::R32Float;
 
-} // namespace
-
-// 단일 산란 CS의 파이프라인 이름 표다: 메시 pass 이름에서 skin slot을 광원 번호 목록으로
-// 바꾸고(CS는 정점 입력이 없어 skin을 읽지 않는다 — 구름 추적 CS와 같은 방식) 쓰기 slot 0이 휘도
-// 타깃이다.
-graphics::PipelineBindingNames HeterogeneousVolumeBindingNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
-    names.bufferViews[SkinDataSlot] = HeterogeneousVolumeLightsName;
-    names.writableTextures[0] = HeterogeneousVolumeRadianceOutputName;
-    // holdout 타깃·장면 velocity다(47.5d절 HV5 — 쓰지 않는 view는 1×1).
-    names.writableTextures[1] = HeterogeneousVolumeHoldoutOutputName;
-    names.writableTextures[2] = HeterogeneousVolumeVelocityOutputName;
-    // Beer 카메라 텍스처다(47.5e절 HV6c1 — hvLights.z가 0이면 쓰지 않는 1×1).
-    names.writableTextures[3] = HeterogeneousVolumeBeerCameraOutputName;
-    return names;
-}
-
-namespace {
-
-// 조명 캐시 CS의 이름 표다(47.5c절 HV3 — 단일 산란과 같고 쓰기 slot 0이 캐시 3D 텍스처).
-graphics::PipelineBindingNames HeterogeneousVolumeCacheBindingNames() noexcept {
-    graphics::PipelineBindingNames names = HeterogeneousVolumeBindingNames();
-    names.writableTextures[0] = HeterogeneousVolumeLightingCacheOutputName;
-    names.writableTextures[1] = {};
-    names.writableTextures[2] = {};
-    names.writableTextures[3] = {};
-    return names;
-}
-
-// 굽기 CS의 이름 표다(47.5f절 HV7a — 단일 산란과 같고 쓰기 slot 0·1·2가 소멸·발광·albedo 3D
-// 텍스처).
-graphics::PipelineBindingNames HeterogeneousVolumeBakeBindingNames() noexcept {
-    graphics::PipelineBindingNames names = HeterogeneousVolumeBindingNames();
-    names.writableTextures[0] = HeterogeneousVolumeBakeExtinctionOutputName;
-    names.writableTextures[1] = HeterogeneousVolumeBakeEmissionOutputName;
-    names.writableTextures[2] = HeterogeneousVolumeBakeAlbedoOutputName;
-    names.writableTextures[3] = {};
-    return names;
-}
+// 볼륨의 머티리얼 CS마다 쓰는 텍스처와 버퍼다. HeterogeneousVolumeRecord의 쓰기 자원이 이 차례를
+// 따른다. 단일 산란은 휘도, holdout, 장면 velocity, Beer 카메라 텍스처다(47.5d절 HV5, 47.5e절
+// HV6c1).
+constexpr const char* HeterogeneousVolumeScatterOutputs[] = {
+    HeterogeneousVolumeRadianceOutputName, HeterogeneousVolumeHoldoutOutputName,
+    HeterogeneousVolumeVelocityOutputName, HeterogeneousVolumeBeerCameraOutputName};
+// 조명 캐시의 3D 텍스처다(47.5c절 HV3).
+constexpr const char* HeterogeneousVolumeCacheOutputs[] = {
+    HeterogeneousVolumeLightingCacheOutputName};
+// 구운 소멸, 발광, albedo의 3D 텍스처다(47.5f절 HV7a).
+constexpr const char* HeterogeneousVolumeBakeOutputs[] = {
+    HeterogeneousVolumeBakeExtinctionOutputName, HeterogeneousVolumeBakeEmissionOutputName,
+    HeterogeneousVolumeBakeAlbedoOutputName};
+// RGBA16Float와 RGBA32Float의 Beer 그림자 맵 배열이다(47.5e절 HV6a).
+constexpr const char* HeterogeneousVolumeShadowOutputs[] = {
+    HeterogeneousVolumeShadowMapOutputName, HeterogeneousVolumeShadowMapOutput32Name};
+// AVSM 그림자 맵의 linked list 버퍼다(47.5e절 HV6b).
+constexpr const char* HeterogeneousVolumeAvsmShadowOutputs[] = {
+    HeterogeneousVolumeAvsmLinkedListOutputName};
 
 // MaterialGpu::heterogeneousVolumeBakeConstants 칸 수와 같다.
 static_assert(HeterogeneousVolumeBakeFormatCount == 3,
@@ -135,45 +115,13 @@ HeterogeneousVolumeBakeFormatOf(graphics::PixelFormat format) noexcept {
     }
 }
 
-// 쓰기 slot 1·2·3이다(없으면 null — 47.5f절 HV7a의 굽기 CS는 발광·albedo, 단일 산란 CS는
+// 쓰기 자원 1·2·3이다(없으면 null — 47.5f절 HV7a의 굽기 CS는 발광·albedo, 단일 산란 CS는
 // holdout·velocity·Beer 카메라 텍스처).
 struct HeterogeneousVolumeWrites {
     GraphTextureView slot1;
     GraphTextureView slot2;
     GraphTextureView slot3;
 };
-
-// Beer 그림자 맵 CS의 이름 표다(47.5e절 HV6a — 단일 산란과 같고 쓰기 slot 0·1이 RGBA16Float·
-// RGBA32Float 맵 배열).
-graphics::PipelineBindingNames HeterogeneousVolumeShadowBindingNames() noexcept {
-    graphics::PipelineBindingNames names = HeterogeneousVolumeBindingNames();
-    names.writableTextures[0] = HeterogeneousVolumeShadowMapOutputName;
-    names.writableTextures[1] = HeterogeneousVolumeShadowMapOutput32Name;
-    names.writableTextures[2] = {};
-    names.writableTextures[3] = {};
-    return names;
-}
-
-// AVSM 그림자 맵 CS의 이름 표다(47.5e절 HV6b — 단일 산란과 같고 쓰기 텍스처 없이 쓰기 버퍼 slot 0이
-// linked list다. 쓰기 텍스처와 쓰기 버퍼는 slot 번호 공간이 같다).
-graphics::PipelineBindingNames HeterogeneousVolumeAvsmShadowBindingNames() noexcept {
-    graphics::PipelineBindingNames names = HeterogeneousVolumeBindingNames();
-    names.writableTextures[0] = {};
-    names.writableTextures[1] = {};
-    names.writableTextures[2] = {};
-    names.writableTextures[3] = {};
-    names.writableBuffers[0] = HeterogeneousVolumeAvsmLinkedListOutputName;
-    return names;
-}
-
-// AVSM 합치기·압축 CS의 이름 표다(47.5e절 HV6b — list 입력 둘, 쓰기 버퍼 하나).
-graphics::PipelineBindingNames HeterogeneousVolumeAvsmBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = HeterogeneousVolumeAvsmListInput0Name;
-    names.bufferViews[1] = HeterogeneousVolumeAvsmListInput1Name;
-    names.writableBuffers[0] = HeterogeneousVolumeAvsmOutputName;
-    return names;
-}
 
 // holdout 합성 섞기다(47.5d절 HV5 — UE SurfaceOpacity + VolumeOpacity: alpha만 One·One).
 constexpr graphics::ColorTargetBlend HeterogeneousVolumeHoldoutComposeBlend() noexcept {
@@ -241,7 +189,8 @@ void ExecuteHeterogeneousVolume(GraphPassContext& pass,
         failed = "scene resources";
     } else if (!BindMaterial(pass, material)) {
         failed = "material constants or textures";
-    } else if (!commands.SetDrawConstants(graphics::DrawConstantBytes(draw))) {
+    } else if (!material.resourceMap->SetDrawConstants(commands,
+                                                       graphics::DrawConstantBytes(draw))) {
         failed = "draw constants";
     } else {
         for (const ShaderConstantPlacement& placement : record.constantMap->Placements()) {
@@ -265,25 +214,11 @@ void ExecuteHeterogeneousVolume(GraphPassContext& pass,
         return;
     }
 
-    if (!record.output.IsNull()) {
-        commands.SetWritableTexture(0, pass.View(record.output));
-    }
-
-    if (!record.outputBuffer.IsNull()) {
-        commands.SetWritableBufferView(0, pass.View(record.outputBuffer));
-    }
-
-    if (!record.write1.IsNull()) {
-        commands.SetWritableTexture(1, pass.View(record.write1));
-    }
-
-    if (!record.write2.IsNull()) {
-        commands.SetWritableTexture(2, pass.View(record.write2));
-    }
-
-    if (!record.write3.IsNull()) {
-        commands.SetWritableTexture(3, pass.View(record.write3));
-    }
+    BindMaterialOutput(pass, material, 0, record.output);
+    BindMaterialOutput(pass, material, 0, record.outputBuffer);
+    BindMaterialOutput(pass, material, 1, record.write1);
+    BindMaterialOutput(pass, material, 2, record.write2);
+    BindMaterialOutput(pass, material, 3, record.write3);
 
     commands.Dispatch(record.groupsX, record.groupsY, record.groupsZ);
 }
@@ -316,7 +251,8 @@ void ExecuteHeterogeneousVolumeCompose(GraphPassContext& pass,
         failed = "shared constants";
     } else if (!pass.SetParameters(*record.resourceMap, record.parameters)) {
         failed = "resources";
-    } else if (!commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants))) {
+    } else if (!record.resourceMap->SetDrawConstants(
+                   commands, graphics::DrawConstantBytes(record.constants))) {
         failed = "draw constants";
     }
 
@@ -359,12 +295,6 @@ struct HeterogeneousVolumeUpsampleRecord {
     uint32* failures = nullptr;
 };
 
-graphics::PipelineBindingNames HeterogeneousVolumeUpsampleBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = HeterogeneousVolumeUpsampleTargetName;
-    return names;
-}
-
 // 업샘플 또는 필터 CS 하나를 넣는다: source를 읽어 target(사각형 rect 크기만큼)에 쓴다.
 Result<void> AddHeterogeneousVolumeUpsampleDispatch(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, uint32 entry,
@@ -373,8 +303,6 @@ Result<void> AddHeterogeneousVolumeUpsampleDispatch(
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
-    request.state.drawConstantBytes = sizeof(HeterogeneousVolumeUpsampleConstants);
-    request.state.bindings = HeterogeneousVolumeUpsampleBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -418,7 +346,8 @@ Result<void> AddHeterogeneousVolumeUpsampleDispatch(
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);
             if (!pass.SetParameters(*record.resourceMap, record.parameters) ||
-                !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants))) {
+                !record.resourceMap->SetDrawConstants(
+                    commands, graphics::DrawConstantBytes(record.constants))) {
                 // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 결과는 정의되지 않는다).
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     Log::Error(LogRenderer,
@@ -512,8 +441,6 @@ Result<void> AddHeterogeneousVolumeAvsmDispatch(RenderGraph& graph, PipelineCach
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
-    request.state.drawConstantBytes = sizeof(HeterogeneousVolumeAvsmConstants);
-    request.state.bindings = HeterogeneousVolumeAvsmBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -559,7 +486,8 @@ Result<void> AddHeterogeneousVolumeAvsmDispatch(RenderGraph& graph, PipelineCach
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);
             if (!pass.SetParameters(*record.resourceMap, record.parameters) ||
-                !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants))) {
+                !record.resourceMap->SetDrawConstants(
+                    commands, graphics::DrawConstantBytes(record.constants))) {
                 // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 결과는 정의되지 않는다).
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     Log::Error(LogRenderer,
@@ -819,11 +747,10 @@ Result<void> OpenHeterogeneousVolumeUpsample(Allocator& allocator, ShaderSet& sh
     HeterogeneousVolumeUpsampleShaders opened;
     const auto build = [&](uint32 entry, const shader::ShaderTypeName& type,
                            UniquePtr<ShaderResourceMap>& map) noexcept -> Result<void> {
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry)};
         const char* reason = nullptr;
-        auto built = ShaderResourceMap::Build(
+        auto built = ShaderResourceMap::BuildCompute(
             allocator, shader::ShaderParameterLayoutOf<HeterogeneousVolumeUpsampleParameters>(),
-            stages, HeterogeneousVolumeUpsampleBindingNames(), &reason);
+            shaders.BindingLayout(entry), &reason);
         if (!built) {
             Log::Error(LogRenderer,
                        "Renderer heterogeneous volume {Type} resource map failed: {Reason}",
@@ -874,11 +801,10 @@ Result<void> OpenHeterogeneousVolumeAvsm(Allocator& allocator, ShaderSet& shader
     HeterogeneousVolumeAvsmShaders opened;
     const auto build = [&](uint32 entry, const shader::ShaderTypeName& type,
                            UniquePtr<ShaderResourceMap>& map) noexcept -> Result<void> {
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry)};
         const char* reason = nullptr;
-        auto built = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<HeterogeneousVolumeAvsmParameters>(), stages,
-            HeterogeneousVolumeAvsmBindingNames(), &reason);
+        auto built = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<HeterogeneousVolumeAvsmParameters>(),
+            shaders.BindingLayout(entry), &reason);
         if (!built) {
             Log::Error(LogRenderer,
                        "Renderer heterogeneous volume {Type} resource map failed: {Reason}",
@@ -947,9 +873,9 @@ RendererGpu::OpenHeterogeneousVolumePreshaded() noexcept {
     }
 
     // 머티리얼 텍스처 없는 compute pass로 연다(머티리얼 상수·공유 샘플러 자리는 없음이다).
-    const auto open = [this](uint32 entry, const graphics::PipelineBindingNames& names,
+    const auto open = [this](uint32 entry, Span<const char* const> outputs,
                              MaterialPassShaders& pass, ShaderBindingMap& constants) noexcept {
-        if (!OpenMaterialComputePass(*shaders_, entry, names, 0, pass)) {
+        if (!OpenMaterialComputePass(*shaders_, entry, outputs, 0, pass)) {
             return false;
         }
 
@@ -968,9 +894,9 @@ RendererGpu::OpenHeterogeneousVolumePreshaded() noexcept {
         return true;
     };
     HeterogeneousVolumePreshadedShaders& shaders = *created.Value();
-    if (!open(cacheEntry.Value(), HeterogeneousVolumeCacheBindingNames(), shaders.cache,
+    if (!open(cacheEntry.Value(), HeterogeneousVolumeCacheOutputs, shaders.cache,
               shaders.cacheConstants) ||
-        !open(scatterEntry.Value(), HeterogeneousVolumeBindingNames(), shaders.scatter,
+        !open(scatterEntry.Value(), HeterogeneousVolumeScatterOutputs, shaders.scatter,
               shaders.scatterConstants)) {
         return nullptr;
     }
@@ -1010,7 +936,7 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
         return nullptr;
     }
 
-    if (!OpenMaterialComputePass(*project_, compute.Value(), HeterogeneousVolumeBindingNames(),
+    if (!OpenMaterialComputePass(*project_, compute.Value(), HeterogeneousVolumeScatterOutputs,
                                  textureCount, entry.heterogeneousVolume)) {
         return "heterogeneous volume binding maps could not be built";
     }
@@ -1026,9 +952,8 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
     }
 
     entry.heterogeneousVolumeConstants = map.Value();
-    if (!OpenMaterialComputePass(*project_, cacheCompute.Value(),
-                                 HeterogeneousVolumeCacheBindingNames(), textureCount,
-                                 entry.heterogeneousVolumeCache)) {
+    if (!OpenMaterialComputePass(*project_, cacheCompute.Value(), HeterogeneousVolumeCacheOutputs,
+                                 textureCount, entry.heterogeneousVolumeCache)) {
         return "heterogeneous volume lighting cache binding maps could not be built";
     }
 
@@ -1059,7 +984,7 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
             continue;
         }
 
-        if (!OpenMaterialComputePass(*project_, bake.Value(), HeterogeneousVolumeBakeBindingNames(),
+        if (!OpenMaterialComputePass(*project_, bake.Value(), HeterogeneousVolumeBakeOutputs,
                                      textureCount, *bakes[format])) {
             return "heterogeneous volume bake binding maps could not be built";
         }
@@ -1088,9 +1013,8 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
         return nullptr;
     }
 
-    if (!OpenMaterialComputePass(*project_, shadowCompute.Value(),
-                                 HeterogeneousVolumeShadowBindingNames(), textureCount,
-                                 entry.heterogeneousVolumeShadow)) {
+    if (!OpenMaterialComputePass(*project_, shadowCompute.Value(), HeterogeneousVolumeShadowOutputs,
+                                 textureCount, entry.heterogeneousVolumeShadow)) {
         return "heterogeneous volume shadow map binding maps could not be built";
     }
 
@@ -1117,7 +1041,7 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
     }
 
     if (!OpenMaterialComputePass(*project_, avsmCompute.Value(),
-                                 HeterogeneousVolumeAvsmShadowBindingNames(), textureCount,
+                                 HeterogeneousVolumeAvsmShadowOutputs, textureCount,
                                  entry.heterogeneousVolumeAvsmShadow)) {
         return "heterogeneous volume adaptive shadow map binding maps could not be built";
     }
@@ -1146,7 +1070,7 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
     }
 
     if (!OpenMaterialComputePass(*project_, gridCompute.Value(),
-                                 HeterogeneousVolumeVoxelGridBindingNames(), textureCount,
+                                 HeterogeneousVolumeVoxelGridOutputs, textureCount,
                                  entry.heterogeneousVolumeGridRasterize)) {
         return "heterogeneous volume voxel grid binding maps could not be built";
     }
@@ -1507,16 +1431,14 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
         // slot 1·2·3이다. engine이면 머티리얼 텍스처가 없는 preshaded 엔진 CS(47.5f절 HV7a)이고,
         // camera면 live 단일 산란 CS라 Beer 카메라·겹친 볼륨 상수(47.5e절 HV6c1·HV6c2)를 넣는다.
         const auto addDispatch =
-            [&](const MaterialPassShaders& shaders, const graphics::PipelineBindingNames& names,
-                const ShaderBindingMap& constantMap, const HeterogeneousVolumeConstants& constants,
-                GraphTextureView output, const HeterogeneousVolumeWrites& writes,
-                GraphTexture cacheRead, uint32 groupsX, uint32 groupsY, uint32 groupsZ,
-                TraceScopeName& name, bool engine, bool camera) noexcept -> Result<void> {
+            [&](const MaterialPassShaders& shaders, const ShaderBindingMap& constantMap,
+                const HeterogeneousVolumeConstants& constants, GraphTextureView output,
+                const HeterogeneousVolumeWrites& writes, GraphTexture cacheRead, uint32 groupsX,
+                uint32 groupsY, uint32 groupsZ, TraceScopeName& name, bool engine,
+                bool camera) noexcept -> Result<void> {
             ComputePipelineRequest request;
             request.set = shaders.computeSet;
             request.computeEntry = shaders.computeEntry;
-            request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-            request.state.bindings = names;
             auto pipeline = cache.FindOrCreate(request);
             if (!pipeline) {
                 recorded = false;
@@ -1723,11 +1645,10 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                 return HeterogeneousVolumeCacheGroups(high - low + 1);
             };
             return addDispatch(
-                material->heterogeneousVolumeCache, HeterogeneousVolumeCacheBindingNames(),
-                material->heterogeneousVolumeCacheConstants, constants, cacheWrite,
-                HeterogeneousVolumeWrites{}, emptyVolume.Value(), groups(range.min.x, range.max.x),
-                groups(range.min.y, range.max.y), groups(range.min.z, range.max.z),
-                HeterogeneousVolumeCachePassName, false, false);
+                material->heterogeneousVolumeCache, material->heterogeneousVolumeCacheConstants,
+                constants, cacheWrite, HeterogeneousVolumeWrites{}, emptyVolume.Value(),
+                groups(range.min.x, range.max.x), groups(range.min.y, range.max.y),
+                groups(range.min.z, range.max.z), HeterogeneousVolumeCachePassName, false, false);
         };
         // 간접광(47.5h절 HV4)이다. 조명 캐시가 in-scattering이면 광원 뒤의 pass 하나가 캐시에
         // 더하고(inCache), 아니면 단일 산란이 표본마다 더한다.
@@ -1766,9 +1687,8 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             constants.hvCacheVoxelMax = {static_cast<uint32>(size.x - 1),
                                          static_cast<uint32>(size.y - 1),
                                          static_cast<uint32>(size.z - 1), 1u};
-            return addDispatch(shaders, HeterogeneousVolumeCacheBindingNames(), constantMap,
-                               constants, target, HeterogeneousVolumeWrites{}, emptyVolume.Value(),
-                               HeterogeneousVolumeCacheGroups(size.x),
+            return addDispatch(shaders, constantMap, constants, target, HeterogeneousVolumeWrites{},
+                               emptyVolume.Value(), HeterogeneousVolumeCacheGroups(size.x),
                                HeterogeneousVolumeCacheGroups(size.y),
                                HeterogeneousVolumeCacheGroups(size.z), name, engine, false);
         };
@@ -1812,7 +1732,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                                                       beerWrite.Value()};
         const auto addScatterPass = [&](const HeterogeneousVolumeConstants& constants,
                                         GraphTexture cacheRead) noexcept {
-            return addDispatch(material->heterogeneousVolume, HeterogeneousVolumeBindingNames(),
+            return addDispatch(material->heterogeneousVolume,
                                material->heterogeneousVolumeConstants, constants, output.Value(),
                                scatterWrites, cacheRead, groupsX, groupsY, 1u,
                                HeterogeneousVolumePassName, false, true);
@@ -1901,8 +1821,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             preshadedBase.hvView.w = 0u;
             preshadedBase.hvFeatures.x = 0u;
             if (auto added = addDispatch(
-                    *bake, HeterogeneousVolumeBakeBindingNames(),
-                    material->heterogeneousVolumeBakeConstants[bakeIndex], preshadedBase,
+                    *bake, material->heterogeneousVolumeBakeConstants[bakeIndex], preshadedBase,
                     bakedWrite[0], HeterogeneousVolumeWrites{bakedWrite[1], bakedWrite[2], {}},
                     emptyVolume.Value(), HeterogeneousVolumeCacheGroups(bakeSize.x),
                     HeterogeneousVolumeCacheGroups(bakeSize.y),
@@ -1933,14 +1852,13 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                     constants.hvCacheVoxelMax = {static_cast<uint32>(cacheSize.x - 1),
                                                  static_cast<uint32>(cacheSize.y - 1),
                                                  static_cast<uint32>(cacheSize.z - 1), 1u};
-                    if (auto added =
-                            addDispatch(preshaded->cache, HeterogeneousVolumeCacheBindingNames(),
-                                        preshaded->cacheConstants, constants, cacheWrite,
-                                        HeterogeneousVolumeWrites{}, emptyVolume.Value(),
-                                        HeterogeneousVolumeCacheGroups(cacheSize.x),
-                                        HeterogeneousVolumeCacheGroups(cacheSize.y),
-                                        HeterogeneousVolumeCacheGroups(cacheSize.z),
-                                        HeterogeneousVolumePreshadedCachePassName, true, false);
+                    if (auto added = addDispatch(
+                            preshaded->cache, preshaded->cacheConstants, constants, cacheWrite,
+                            HeterogeneousVolumeWrites{}, emptyVolume.Value(),
+                            HeterogeneousVolumeCacheGroups(cacheSize.x),
+                            HeterogeneousVolumeCacheGroups(cacheSize.y),
+                            HeterogeneousVolumeCacheGroups(cacheSize.z),
+                            HeterogeneousVolumePreshadedCachePassName, true, false);
                         !added) {
                         return added;
                     }
@@ -1975,11 +1893,10 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                 constants = withIndirect(constants);
             }
 
-            return addDispatch(preshaded->scatter, HeterogeneousVolumeBindingNames(),
-                               preshaded->scatterConstants, constants, output.Value(),
-                               scatterWrites, inscattering ? cacheTexture : emptyVolume.Value(),
-                               groupsX, groupsY, 1u, HeterogeneousVolumePreshadedPassName, true,
-                               false);
+            return addDispatch(preshaded->scatter, preshaded->scatterConstants, constants,
+                               output.Value(), scatterWrites,
+                               inscattering ? cacheTexture : emptyVolume.Value(), groupsX, groupsY,
+                               1u, HeterogeneousVolumePreshadedPassName, true, false);
         };
 
         if (recorded && !settings.preshading) {
@@ -2531,9 +2448,6 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         ComputePipelineRequest request;
         request.set = shadowShaders->computeSet;
         request.computeEntry = shadowShaders->computeEntry;
-        request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-        request.state.bindings = avsmMap ? HeterogeneousVolumeAvsmShadowBindingNames()
-                                         : HeterogeneousVolumeShadowBindingNames();
         auto pipeline = cache.FindOrCreate(request);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(

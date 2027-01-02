@@ -90,9 +90,4 @@ private:
     GraphBufferView rowView_;
 };
 
-// 세 CS의 이름이다(셰이더를 열 때 쓴다).
-graphics::PipelineBindingNames GlobalFieldTerrainPagesNames() noexcept;
-graphics::PipelineBindingNames GlobalFieldTerrainCompositeNames() noexcept;
-graphics::PipelineBindingNames GlobalFieldTerrainObjectsNames() noexcept;
-
 } // namespace rocks::render

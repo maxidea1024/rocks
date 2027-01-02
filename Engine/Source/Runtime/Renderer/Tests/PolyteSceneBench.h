@@ -211,6 +211,19 @@ struct PolyteSceneBench {
         return Apply(changes);
     }
 
+    // 머티리얼 하나를 더한다. edit가 TestMaterialOptions를 고친다.
+    template <typename Edit>
+    bool AddMaterial(render::RenderMaterialId id, Edit edit) noexcept {
+        Options options;
+        options.shaderSet = static_cast<uint8>(0x60 + id.slot.index);
+        edit(options);
+        auto material =
+            UniquePtr<renderer_test::TestMaterial>::TryMake(allocator, allocator, options);
+        return material && material.Value()->ready &&
+               materials.table.Add(id, material.Value()->Desc()).IsOk() &&
+               kept.TryPushBack(Move(material.Value())).IsOk();
+    }
+
     render::PolyteSectionTable* Sections() noexcept {
         return polyte.FindSections(Scene);
     }
@@ -239,18 +252,6 @@ private:
         section.castShadow = false;
         copy.sections = Span<const render::RenderMeshSection>(&section, 1);
         return meshes.Add(renderer_test::BoxMeshId(UnshadowedMesh), copy).IsOk();
-    }
-
-    template <typename Edit>
-    bool AddMaterial(render::RenderMaterialId id, Edit edit) noexcept {
-        Options options;
-        options.shaderSet = static_cast<uint8>(0x60 + id.slot.index);
-        edit(options);
-        auto material =
-            UniquePtr<renderer_test::TestMaterial>::TryMake(allocator, allocator, options);
-        return material && material.Value()->ready &&
-               materials.table.Add(id, material.Value()->Desc()).IsOk() &&
-               kept.TryPushBack(Move(material.Value())).IsOk();
     }
 
     // 머티리얼 표는 desc의 배열을 가리키기만 한다.

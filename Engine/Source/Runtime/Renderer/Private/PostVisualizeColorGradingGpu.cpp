@@ -26,19 +26,6 @@ TraceScopeName ClearCountsPassName("Renderer.ColorScopeClear");
 TraceScopeName BinPassName("Renderer.ColorScopeBin");
 TraceScopeName DrawPassName("Renderer.ColorScopeDraw");
 
-graphics::PipelineBindingNames BinBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableBuffers[0] = "scopeBinCounts";
-    return names;
-}
-
-graphics::PipelineBindingNames DrawBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "scopeDrawCounts";
-    names.writableTextures[0] = "scopeDrawTarget";
-    return names;
-}
-
 struct CountsBuffer {
     GraphBuffer buffer;
     GraphBufferView read;
@@ -97,15 +84,13 @@ Result<void> AddClearPass(RenderGraph& graph, GraphBufferView counts) noexcept {
 Result<void> OpenColorScopes(Allocator& allocator, ShaderSet& shaders,
                              ColorScopeShaders& out) noexcept {
     auto bin = OpenPass(allocator, shaders, VisualizeColorGradingBinComputeType, 0,
-                        shader::ShaderParameterLayoutOf<VisualizeColorGradingBinParameters>(),
-                        BinBindingNames());
+                        shader::ShaderParameterLayoutOf<VisualizeColorGradingBinParameters>());
     if (!bin) {
         return Result<void>::Failure(bin.Error());
     }
 
     auto draw = OpenPass(allocator, shaders, VisualizeColorGradingDrawComputeType, 0,
-                         shader::ShaderParameterLayoutOf<VisualizeColorGradingDrawParameters>(),
-                         DrawBindingNames());
+                         shader::ShaderParameterLayoutOf<VisualizeColorGradingDrawParameters>());
     if (!draw) {
         return Result<void>::Failure(draw.Error());
     }
@@ -147,9 +132,9 @@ Result<ColorScopeOutputs> AddColorScopePasses(RenderGraph& graph, PipelineCache&
     bin->scopeBinCounts.view = counts.Value().write;
     VisualizeColorGradingBinConstants binConstants{};
     binConstants.scopeBinSizes = {size.x, size.y, layout.paradeColumns, layout.paradeColumnPixels};
-    if (auto added = AddComputeParametersPass(
-            graph, cache, *opened.shaderSet, opened.bin.entry, *opened.bin.map, BinBindingNames(),
-            bin, &binConstants, GroupsOf(size), BinPassName, "color grading scope counting");
+    if (auto added = AddComputeParametersPass(graph, cache, *opened.shaderSet, opened.bin.entry,
+                                              *opened.bin.map, bin, &binConstants, GroupsOf(size),
+                                              BinPassName, "color grading scope counting");
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -164,10 +149,9 @@ Result<ColorScopeOutputs> AddColorScopePasses(RenderGraph& graph, PipelineCache&
     drawConstants.scopeDrawVector = {layout.vectorMin.x, layout.vectorMin.y, layout.vectorSize, 0};
     drawConstants.scopeDrawHistogram = {layout.histogramMin.x, layout.histogramMin.y,
                                         layout.histogramSize.x, layout.histogramSize.y};
-    if (auto added =
-            AddComputeParametersPass(graph, cache, *opened.shaderSet, opened.draw.entry,
-                                     *opened.draw.map, DrawBindingNames(), draw, &drawConstants,
-                                     GroupsOf(size), DrawPassName, "color grading scope drawing");
+    if (auto added = AddComputeParametersPass(
+            graph, cache, *opened.shaderSet, opened.draw.entry, *opened.draw.map, draw,
+            &drawConstants, GroupsOf(size), DrawPassName, "color grading scope drawing");
         !added) {
         return ResultType::Failure(added.Error());
     }

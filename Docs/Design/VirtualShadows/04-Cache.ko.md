@@ -16,7 +16,7 @@
 | opacity mask나 pixel depth offset이 시간이나 카메라를 읽는 머티리얼(`animatesPixelShape`, 9.7절) | 늘 동적 |
 | 처음 놓였다 | 정적. `RenderInstanceMovable`이면 동적 |
 
-WPO가 거리로 꺼지는 물체는 clipmap 단계마다 다르다. 단계 `L`에서 `2^(ceil(L − 3 − 해상도 bias))` cm가 끄는 거리보다 크면 WPO 없이 정적으로 그린다(UE `WPODistanceDisableThreshold`). 상자는 늘 WPO만큼 넓힌 것을 쓴다. 다시 흔들리기 시작할 때 무효화할 자리가 그 넓이이기 때문이다. 단계마다 층이 다르므로, 정적 층에 둘 수 있는 물체면 무효화는 늘 두 층이다. 100프레임을 쉬지 않은 물체는 어느 단계에서도 동적이다. "늘 평가" 머티리얼(`alwaysEvaluatesWpo`)의 섹션이 하나라도 있으면 거리로 꺼지지 않으므로 늘 동적이다(UE `AnyMaterialAlwaysEvaluatesWorldPositionOffset`).
+WPO가 거리로 꺼지는 물체는 clipmap 단계마다 다르다. 단계 `L`에서 `2^(ceil(L − 3 − 해상도 bias))` cm가 끄는 거리보다 크면 WPO 없이 정적으로 그린다(UE `WPODistanceDisableThreshold`). 그렇지 않은 단계에서도 카메라에서 끄는 거리보다 먼 물체는 WPO 없이 그린다(9.7절). 상자는 늘 WPO만큼 넓힌 것을 쓴다. 다시 흔들리기 시작할 때 무효화할 자리가 그 넓이이기 때문이다. 단계마다 층이 다르므로, 정적 층에 둘 수 있는 물체면 무효화는 늘 두 층이다. 100프레임을 쉬지 않은 물체는 어느 단계에서도 동적이다. "늘 평가" 머티리얼(`alwaysEvaluatesWpo`)의 섹션이 하나라도 있으면 거리로 꺼지지 않으므로 늘 동적이다(UE `AnyMaterialAlwaysEvaluatesWorldPositionOffset`).
 
 **거리로 자리를 자르는 인스턴스 묶음(VSD30).** 묶음의 `fadeEndDistance`(UE `InstanceEndCullDistance`)와 최소 거리는 카메라에서 인스턴스까지의 거리로 자리를 거른다. 이런 묶음도 다른 물체와 같은 표로 층을 정한다. 풀과 나무는 거의 모두 이 거리를 가지므로, 동적으로 두면 심은 식물 전체가 캐시에 들지 못한다.
 

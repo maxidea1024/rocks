@@ -16,14 +16,6 @@
 // 쓴다.
 namespace rocks::render {
 
-// 엔진 셰이더의 버퍼 이름과 그 CS가 쓰는 텍스처의 이름이다. 셰이더가 읽지 않는 이름은 무시된다.
-// secondOutput은 없으면 null이다.
-graphics::PipelineBindingNames RayShadowStageNames(const char* output,
-                                                   const char* secondOutput = nullptr) noexcept;
-
-// RayShadowSurfaceErrorCompute의 자원 이름이다.
-graphics::PipelineBindingNames RayShadowSurfaceErrorNames() noexcept;
-
 // CS가 쓰는 텍스처 배열과 배열 전체의 쓰기 view다.
 Result<post_pass::PassTarget> CreateRayShadowLayers(RenderGraph& graph, IntVec2 size, uint32 layers,
                                                     graphics::PixelFormat format,

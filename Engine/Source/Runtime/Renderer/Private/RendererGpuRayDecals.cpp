@@ -30,12 +30,8 @@ namespace {
 
 TraceScopeName RayDecalSurfacePassName("Renderer.RayDecalSurface");
 
-// 메시 pass의 이름 테이블에 표면 버퍼를 더한다.
-graphics::PipelineBindingNames RayDecalSurfaceBindingNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
-    names.writableBuffers[0] = RaySurfacesOutputName;
-    return names;
-}
+// 셰이더가 쓰는 버퍼다.
+constexpr const char* RayDecalSurfaceOutputs[] = {RaySurfacesOutputName};
 
 // 데칼 하나를 쌓을 값이다(그래프 arena).
 struct RayDecalRecord {
@@ -62,7 +58,7 @@ void ExecuteRayDecal(GraphPassContext& pass, const RayDecalRecord& record) noexc
     }
 
     if (failed == nullptr) {
-        commands.SetWritableBufferView(0, pass.View(record.output));
+        BindMaterialOutput(pass, *record.material.material, 0, record.output);
         commands.DispatchIndirect(pass.Buffer(record.arguments), record.argumentsOffset);
     } else if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
         Log::Error(
@@ -98,8 +94,6 @@ Result<void> RendererGpu::RayDecalPasses::PlanDecal(const SceneGpuFrame& frame,
     ComputePipelineRequest request;
     request.set = material->rayDecalSurface.computeSet;
     request.computeEntry = material->rayDecalSurface.computeEntry;
-    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    request.state.bindings = RayDecalSurfaceBindingNames();
     auto pipeline = frame.cache.FindOrCreate(request);
     if (!pipeline) {
         // 캐시가 까닭을 알린다.
@@ -248,10 +242,9 @@ Result<void> RendererGpu::RayDecalPasses::AddPasses(const SceneGpuFrame& frame,
 
 const char* RendererGpu::PrepareRayDecalPass(const RenderMaterial& material, uint32 textureCount,
                                              MaterialGpu& target) noexcept {
-    const char* const failed =
-        PrepareRayMaterialPass(material, RayDecalSurfaceComputeType.hash, shader::NoVertexInputType,
-                               RayDecalSurfaceBindingNames(), textureCount, target.rayDecalSurface,
-                               target.hasRayDecalSurface);
+    const char* const failed = PrepareRayMaterialPass(
+        material, RayDecalSurfaceComputeType.hash, shader::NoVertexInputType,
+        RayDecalSurfaceOutputs, textureCount, target.rayDecalSurface, target.hasRayDecalSurface);
     if (failed != nullptr || !target.hasRayDecalSurface) {
         return failed;
     }

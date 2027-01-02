@@ -24,5 +24,6 @@
 | `render.pipeline_prewarm.record_max_entries` | 8192 | 8.2절 |
 | `render.pipeline_prewarm.lane_budget_ms` | 2 | OpenGL ES |
 | `render.pipeline_prewarm.retry_failed` | 끔 | 거짓에서 참으로 바꾸면 실패로 기억한 항목을 한 번 지운다(5.2절) |
+| `render.pipeline_prewarm.engine_compute` | 켬 | 엔진과 플러그인의 compute를 셰이더 집합이 열릴 때 모두 미리 만든다(5b장) |
 | `render.pipeline.hitch_threshold_ms` | 20 | 4.2절 |
 | `render.pipeline.report` | 끔 | 켜면 지금까지의 기록을 한 번 적는다(4.4절) |

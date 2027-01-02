@@ -41,14 +41,8 @@ TraceScopeName RayVertexDeformPassName("Renderer.RayVertexDeform");
 // 임시 버퍼 하나에 이어 담는 byte의 상한이다. 한 표면이 이보다 크면 버퍼 하나를 혼자 쓴다.
 constexpr uint64 RayDeformBufferBytes = 64ull * 1024 * 1024;
 
-// 메시 pass의 이름 테이블이고, Forward+ 광원 자리 둘을 정점 버퍼와 레코드가 쓴다.
-graphics::PipelineBindingNames RayDeformBindingNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
-    names.bufferViews[ForwardLightDataSlot] = RayDeformVerticesName;
-    names.bufferViews[ForwardLightGridSlot] = RayDeformRecordsName;
-    names.writableBuffers[0] = RayDeformedVerticesName;
-    return names;
-}
+// 셰이더가 쓰는 버퍼다.
+constexpr const char* RayDeformOutputs[] = {RayDeformedVerticesName};
 
 // dispatch 하나를 실행할 값이다(그래프 arena).
 struct RayDeformRecord {
@@ -80,7 +74,7 @@ void ExecuteRayDeforms(GraphPassContext& pass, Span<const RayDeformRecord> recor
                            failed);
             }
         } else {
-            commands.SetWritableBufferView(0, pass.View(record.output));
+            BindMaterialOutput(pass, *record.material.material, 0, record.output);
             commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
         }
 
@@ -236,8 +230,6 @@ Result<uint32> RendererGpu::RayDeformPasses::EvaluatorOf(const SceneGpuFrame& fr
     ComputePipelineRequest request;
     request.set = passes->rayDeform.computeSet;
     request.computeEntry = passes->rayDeform.computeEntry;
-    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    request.state.bindings = RayDeformBindingNames();
     auto pipeline = frame.cache.FindOrCreate(request);
     if (!pipeline) {
         // 캐시가 까닭을 알린다.
@@ -689,7 +681,7 @@ Result<void> RendererGpu::RayDeformPasses::AddDeformPass(const SceneGpuFrame& fr
 const char* RendererGpu::PrepareRayDeformPass(const RenderMaterial& material, uint64 meshInput,
                                               uint32 textureCount, MaterialGpu& target) noexcept {
     return PrepareRayMaterialPass(material, RayVertexDeformComputeType.hash, meshInput,
-                                  RayDeformBindingNames(), textureCount, target.rayDeform,
+                                  RayDeformOutputs, textureCount, target.rayDeform,
                                   target.hasRayDeform);
 }
 

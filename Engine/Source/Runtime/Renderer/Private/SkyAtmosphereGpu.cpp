@@ -38,41 +38,12 @@ constexpr shader::ShaderTypeName SkyLutTypes[SkyAtmosphereLutCount] = {
     SkyTransmittanceLutComputeType, SkyMultiScatteringLutComputeType, SkyViewLutComputeType,
     SkyAerialPerspectiveVolumeComputeType, SkyDistantLightLutComputeType};
 
-constexpr const char* SkyLutTargets[SkyAtmosphereLutCount] = {
-    SkyLutTargetName, SkyLutTargetName, SkyLutTargetName, SkyVolumeTargetName, SkyLutTargetName};
-
-// 구름 그림자 표본 값 buffer view 이름 자리다(44.5d절 VC4b5 — sky view LUT·AP 볼륨만).
-constexpr uint32 SkyLutCloudShadowSamplingSlot = 0;
 // 불투명 그림자가 읽는 광원 데이터 buffer view 이름 자리다(53.6절 — view LUT 둘과 하늘 pass).
-constexpr uint32 SkyLutOpaqueLightDataSlot = 1;
 constexpr uint32 SkyPassOpaqueLightDataSlot = 0;
 // 그 광원이 가상 그림자를 쓸 때 읽는 표의 자리다(Docs/Design/VirtualShadows 8.8절).
-constexpr uint32 SkyLutOpaqueShadowPagesSlot = 2;
 constexpr uint32 SkyPassOpaqueShadowPagesSlot = 1;
 constexpr const char* SkyOpaqueLightDataName = "opaqueShadowLightData";
 constexpr const char* SkyOpaqueShadowPagesName = "opaqueShadowPages";
-
-// 구름 그림자를 곱하는 LUT인가다(UE SAMPLE_CLOUD_SHADOW 퍼뮤테이션을 켜는 view LUT 둘).
-bool SkyLutSamplesCloudShadow(SkyAtmosphereLut lut) noexcept {
-    return lut == SkyAtmosphereLut::SkyView || lut == SkyAtmosphereLut::AerialPerspective;
-}
-
-graphics::PipelineBindingNames SkyLutBindingNames(SkyAtmosphereLut lut) noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = SkyLutTargets[static_cast<uint32>(lut)];
-    // AP CS는 Mie·Rayleigh 분리 볼륨도 쓴다(44.5f절 VC6a2).
-    if (lut == SkyAtmosphereLut::AerialPerspective) {
-        names.writableTextures[1] = "volumeTargetSeparated";
-    }
-
-    if (SkyLutSamplesCloudShadow(lut)) {
-        names.bufferViews[SkyLutCloudShadowSamplingSlot] = "cloudShadowSamplingData";
-        names.bufferViews[SkyLutOpaqueLightDataSlot] = SkyOpaqueLightDataName;
-        names.bufferViews[SkyLutOpaqueShadowPagesSlot] = SkyOpaqueShadowPagesName;
-    }
-
-    return names;
-}
 
 // 하늘 pass PS의 binding 이름이다(1표본·표본별 판이 같다).
 graphics::PipelineBindingNames SkyPassBindingNames() noexcept {
@@ -131,7 +102,6 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = opened.lutEntries[index];
-    request.state.bindings = SkyLutBindingNames(lut);
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -265,9 +235,9 @@ Result<void> OpenSkyAtmosphere(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(slotMap.Error());
         }
 
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<SkyAtmosphereLutParameters>(), stages,
-            SkyLutBindingNames(static_cast<SkyAtmosphereLut>(index)), &reason);
+        auto resourceMap = ShaderResourceMap::BuildCompute(
+            allocator, shader::ShaderParameterLayoutOf<SkyAtmosphereLutParameters>(),
+            shaders.BindingLayout(entry.Value()), &reason);
         if (!resourceMap) {
             Log::Error(LogRenderer, "Renderer sky atmosphere {Type} resource map failed: {Reason}",
                        SkyLutTypes[index].name, reason != nullptr ? reason : "no reason");

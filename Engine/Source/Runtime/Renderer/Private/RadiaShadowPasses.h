@@ -15,8 +15,6 @@ struct ShadowLists {
     GraphBuffer objects;
 };
 
-graphics::PipelineBindingNames ShadowGridNames() noexcept;
-
 // 거리장 객체를 격자의 타일로 나눈다. viewTable은 view 행 뒤에 격자 행이 있는 표다. inputs에 격자와
 // 거리장 객체가 하나 이상 있어야 한다. 오류: 할당·그래프·파이프라인 오류.
 Result<ShadowLists> AddShadowGridPasses(const SceneGpuFrame& frame,

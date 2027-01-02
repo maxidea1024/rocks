@@ -1,11 +1,14 @@
 #include "../../RenderBase/Tests/CapturedLogs.h"
 #include "VirtualShadowGpuBench.h"
 
+#include <Platform/Thread.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCompiler.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderBase/UtilityShaderTypes.h>
 #include <Renderer/RendererLaneScenes.h>
 #include <TestSupport/Test.h>
 
@@ -187,6 +190,61 @@ TEST(RendererLaneScenes_FollowsTheShadersOfTheOwner) {
     CHECK(project.LeaseCount() == 0 && next.LeaseCount() == leases);
     scenes.Close(bench.graphs.device, bench.retired);
     CHECK(next.LeaseCount() == 0);
+}
+
+// 미리 만들기를 청하는 집합은 렌더러가 받아들인 것이다. 열지 못한 집합으로는 청하지 않아, 그 집합을
+// 잡아 두지 않는다. 코드가 같은 것은 집합이 바뀌어도 다시 만들지 않는다.
+TEST(RendererLaneScenes_PrewarmsTheShadersInUse) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened);
+    Bench& bench = *heap.bench;
+    bench.gpu.Close(bench.graphs.device, bench.retired);
+    RendererDesc desc;
+    desc.scheduler = &bench.scheduler;
+    desc.frameSlots = DefaultFrameSlots;
+    auto owned = UniquePtr<RendererLaneScenes>::TryMake(
+        bench.graphs.allocator, bench.graphs.allocator, desc, RendererGpuDesc{});
+    REQUIRE(owned);
+    RendererLaneScenes& scenes = *owned.Value();
+    ShaderSet& first = bench.shaders.set;
+    ShaderSet closed(Desc(bench, shader::ShaderLibraryKind::Engine));
+    ShaderSet next(Desc(bench, shader::ShaderLibraryKind::Engine));
+    REQUIRE(Open(bench, next, 0, GenerateMipsComputeType.hash));
+    PipelineCompiler compiler(bench.graphs.allocator, bench.graphs.device);
+    PipelineCache cache(bench.graphs.allocator, bench.graphs.device, &compiler);
+    const auto finish = [&compiler]() noexcept {
+        while (compiler.UnfinishedCount() != 0) {
+            platform::YieldThread();
+        }
+    };
+    scenes.PrewarmEngineCompute(cache);
+    CHECK(compiler.UnfinishedCount() == 0 && cache.Size() == 0);
+
+    REQUIRE(scenes.Open(bench.graphs.device, bench.graphs.handles, first, nullptr, bench.slots));
+    const uint32 leases = first.LeaseCount();
+    scenes.PrewarmEngineCompute(cache);
+    finish();
+    const usize made = cache.Size();
+    CHECK(made > 100 && first.LeaseCount() == leases);
+    const uint64 calls = bench.graphs.device.PipelineCreateCalls();
+    {
+        render::testing::CapturedLogs captured;
+        LogInstallScope installed(captured.logs);
+        scenes.FollowShaders(cache, &closed, nullptr);
+        scenes.PrewarmEngineCompute(cache);
+    }
+
+    finish();
+    CHECK(closed.LeaseCount() == 0 && cache.Size() == made);
+    CHECK(bench.graphs.device.PipelineCreateCalls() == calls);
+
+    scenes.FollowShaders(cache, &next, nullptr);
+    scenes.PrewarmEngineCompute(cache);
+    finish();
+    const uint64 changed = bench.graphs.device.PipelineCreateCalls() - calls;
+    CHECK(cache.Size() == made && changed != 0 && changed < 32);
+    CHECK(first.LeaseCount() == 0 && next.LeaseCount() == leases);
+    scenes.Close(bench.graphs.device, bench.retired);
 }
 
 } // namespace renderer_gpu_shader_replace_tests_file

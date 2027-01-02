@@ -34,6 +34,8 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteHierarchy;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteMeshes;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteLeaves;
+    // 섹션 상태 표다(Shared/PolyteVisibilityLayout.h). 변위가 사라진 cluster를 가려낼 때만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     // 인스턴스 묶음의 값이다(Shared/InstanceGroupLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceGroups;
     // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).

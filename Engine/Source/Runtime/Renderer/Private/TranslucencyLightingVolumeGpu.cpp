@@ -1,5 +1,7 @@
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
 
+#include "EngineComputeDispatch.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
@@ -34,98 +36,6 @@ TraceScopeName
     TranslucencyLightingVolumeTemporalPassName("Renderer.TranslucencyLightingVolumeTemporal");
 TraceScopeName TranslucencyVolumeMarkClearPassName("Renderer.TranslucencyVolumeMarkClear");
 
-// clear CS의 이름 표다(쓰기 텍스처 slot 0–3 — 원문 선언).
-graphics::PipelineBindingNames TranslucencyLightingVolumeClearBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "ambientInnerTarget";
-    names.writableTextures[1] = "ambientOuterTarget";
-    names.writableTextures[2] = "directionalInnerTarget";
-    names.writableTextures[3] = "directionalOuterTarget";
-    return names;
-}
-
-// 표본 대조 CS의 이름 표다(버퍼 view slot 0 표본 입력, 쓰기 버퍼 slot 0 결과).
-graphics::PipelineBindingNames TranslucencyLightingVolumeProbeBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "translucencyVolumeProbeInputs";
-    names.writableBuffers[0] = "translucencyVolumeProbeResults";
-    return names;
-}
-
-// 주입 CS의 이름 표다(버퍼 view slot 0·1 광원 데이터·light grid — grid는 읽지 않아 지도에 없다,
-// slot 2 항목, slot 3 HV AVSM 버퍼 — 52.8절 TLV3b, 쓰기 텍스처 slot 0·1 새 ambient·directional).
-graphics::PipelineBindingNames TranslucencyLightingVolumeInjectBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "forwardLight_lightData";
-    names.bufferViews[1] = "forwardLight_lightGrid";
-    names.bufferViews[2] = "translucencyVolumeInjectEntries";
-    names.bufferViews[3] = HeterogeneousVolumeShadowAvsmName;
-    names.bufferViews[4] = "volumeLightmapConstants";
-    // 5는 표지된 voxel 목록이다(간접 주입만).
-    names.bufferViews[6] = "forwardLight_virtualShadowPages";
-    names.writableTextures[0] = "ambientTarget";
-    names.writableTextures[1] = "directionalTarget";
-    return names;
-}
-
-// 필터 CS의 이름 표다(쓰기 텍스처 slot 0·1 새 ambient·directional).
-graphics::PipelineBindingNames TranslucencyLightingVolumeFilterBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "ambientTarget";
-    names.writableTextures[1] = "directionalTarget";
-    return names;
-}
-
-// temporal CS의 이름 표다(쓰기 텍스처 slot 0·1 새 ambient·directional).
-graphics::PipelineBindingNames TranslucencyLightingVolumeTemporalBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "ambientTarget";
-    names.writableTextures[1] = "directionalTarget";
-    return names;
-}
-
-// ambient cubemap 주입 CS의 이름 표다(쓰기 텍스처 slot 0 새 ambient).
-graphics::PipelineBindingNames TranslucencyLightingVolumeAmbientCubemapBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "ambientTarget";
-    return names;
-}
-
-// 주입 indirect 갈래의 이름 표다(주입 CS 표 + 버퍼 view slot 5 표지된 voxel 목록 — 52.11절
-// TLV5b3).
-graphics::PipelineBindingNames TranslucencyLightingVolumeInjectIndirectBindingNames() noexcept {
-    graphics::PipelineBindingNames names = TranslucencyLightingVolumeInjectBindingNames();
-    names.bufferViews[5] = "translucencyVolumeMarkedVoxels";
-    return names;
-}
-
-// 표지 소비 CS 넷의 이름 표다(52.11절 TLV5b3 — RendererShaderTypes.h 선언 주석과 같은 slot).
-graphics::PipelineBindingNames TranslucencyVolumeMarkDilateBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "dilateTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames TranslucencyVolumeMarkGatherBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableBuffers[0] = "gatherVoxels";
-    return names;
-}
-
-graphics::PipelineBindingNames TranslucencyVolumeMarkArgsBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "argsVoxels";
-    names.writableBuffers[0] = "argsTarget";
-    return names;
-}
-
-graphics::PipelineBindingNames TranslucencyVolumeMarkCopyBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.writableTextures[0] = "ambientTarget";
-    names.writableTextures[1] = "directionalTarget";
-    return names;
-}
-
 // 표지 소비 퍼뮤테이션 id다(Bool 차원 하나 — 1이 켬).
 constexpr uint32 TranslucencyVolumeMarkPermutationOn = 1;
 // 간접 인자 uint 수(x·y·z 그룹)와 표지 CS group 한 변(4³)이다.
@@ -148,15 +58,11 @@ struct TranslucencyLightingVolumeRecord {
 template <typename Parameters, typename Constants>
 Result<void> AddTranslucencyLightingVolumeDispatch(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, uint32 entry,
-    const ShaderResourceMap& resourceMap, const graphics::PipelineBindingNames& names,
-    const Parameters* parameters, const Constants* constants, ComputeGroupCount groups,
-    TraceScopeName& name, const char* what) noexcept {
+    const ShaderResourceMap& resourceMap, const Parameters* parameters, const Constants* constants,
+    ComputeGroupCount groups, TraceScopeName& name, const char* what) noexcept {
     ComputePipelineRequest request;
     request.set = &shaders;
     request.computeEntry = entry;
-    request.state.drawConstantBytes =
-        constants != nullptr ? static_cast<uint32>(sizeof(Constants)) : 0;
-    request.state.bindings = names;
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
@@ -164,6 +70,12 @@ Result<void> AddTranslucencyLightingVolumeDispatch(
                    "{Error}",
                    what, ErrorCodeName(pipeline.Error()));
         return Result<void>::Failure(pipeline.Error());
+    }
+
+    const uint32 sentBytes = constants != nullptr ? sizeof(Constants) : 0;
+    if (auto checked = engine_compute::CheckRootConstants(shaders, entry, resourceMap, sentBytes);
+        !checked) {
+        return checked;
     }
 
     auto failures = graph.Arena().TryNew<uint32>(0u);
@@ -199,7 +111,9 @@ Result<void> AddTranslucencyLightingVolumeDispatch(
             bool bound = pass.SetParameters(*record.resourceMap, record.parameters).IsOk();
             if (bound && record.rootConstants) {
                 bound =
-                    commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+                    record.resourceMap
+                        ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+                        .IsOk();
             }
 
             if (!bound) {
@@ -242,17 +156,16 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
                                             TranslucencyLightingVolumeShaders& out) noexcept {
     TranslucencyLightingVolumeShaders opened;
     const auto build = [&](shader::ShaderTypeName type, const shader::ShaderParameterLayout& layout,
-                           const graphics::PipelineBindingNames& names, uint32& entryOut,
-                           UniquePtr<ShaderResourceMap>& map,
+                           uint32& entryOut, UniquePtr<ShaderResourceMap>& map,
                            uint32 permutation = 0) noexcept -> Result<void> {
         auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
         if (!entry) {
             return Result<void>::Failure(entry.Error());
         }
 
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
         const char* reason = nullptr;
-        auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
+        auto built = ShaderResourceMap::BuildCompute(allocator, layout,
+                                                     shaders.BindingLayout(entry.Value()), &reason);
         if (!built) {
             Log::Error(LogRenderer,
                        "Renderer translucency lighting volume {Type} resource map failed: {Reason}",
@@ -270,62 +183,26 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
         return Result<void>::Success();
     };
 
-    if (auto built = build(
-            TranslucencyLightingVolumeClearComputeType,
-            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeClearParameters>(),
-            TranslucencyLightingVolumeClearBindingNames(), opened.clearEntry, opened.clearMap);
-        !built) {
-        return built;
-    }
-
-    if (auto built = build(
-            TranslucencyLightingVolumeProbeComputeType,
-            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeProbeParameters>(),
-            TranslucencyLightingVolumeProbeBindingNames(), opened.probeEntry, opened.probeMap);
-        !built) {
-        return built;
-    }
-
-    if (auto built = build(
-            TranslucencyLightingVolumeInjectComputeType,
-            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
-            TranslucencyLightingVolumeInjectBindingNames(), opened.injectEntry, opened.injectMap);
-        !built) {
-        return built;
-    }
-
-    if (auto built = build(
-            TranslucencyLightingVolumeFilterComputeType,
-            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterParameters>(),
-            TranslucencyLightingVolumeFilterBindingNames(), opened.filterEntry, opened.filterMap);
-        !built) {
-        return built;
-    }
-
-    if (auto built = build(
-            TranslucencyLightingVolumeAmbientCubemapComputeType,
-            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapParameters>(),
-            TranslucencyLightingVolumeAmbientCubemapBindingNames(), opened.ambientCubemapEntry,
-            opened.ambientCubemapMap);
+    if (auto built =
+            build(TranslucencyLightingVolumeClearComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeClearParameters>(),
+                  opened.clearEntry, opened.clearMap);
         !built) {
         return built;
     }
 
     if (auto built =
-            build(TranslucencyLightingVolumeTemporalComputeType,
-                  shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalParameters>(),
-                  TranslucencyLightingVolumeTemporalBindingNames(), opened.temporalEntry,
-                  opened.temporalMap);
+            build(TranslucencyLightingVolumeProbeComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeProbeParameters>(),
+                  opened.probeEntry, opened.probeMap);
         !built) {
         return built;
     }
 
-    // 표지 소비(52.11절 TLV5b3)의 퍼뮤테이션 갈래와 표지 CS 넷이다.
-    if (auto built = build(
-            TranslucencyLightingVolumeInjectComputeType,
-            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
-            TranslucencyLightingVolumeInjectIndirectBindingNames(), opened.injectIndirectEntry,
-            opened.injectIndirectMap, TranslucencyVolumeMarkPermutationOn);
+    if (auto built =
+            build(TranslucencyLightingVolumeInjectComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
+                  opened.injectEntry, opened.injectMap);
         !built) {
         return built;
     }
@@ -333,8 +210,15 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
     if (auto built =
             build(TranslucencyLightingVolumeFilterComputeType,
                   shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterParameters>(),
-                  TranslucencyLightingVolumeFilterBindingNames(), opened.filterMarkEntry,
-                  opened.filterMarkMap, TranslucencyVolumeMarkPermutationOn);
+                  opened.filterEntry, opened.filterMap);
+        !built) {
+        return built;
+    }
+
+    if (auto built = build(
+            TranslucencyLightingVolumeAmbientCubemapComputeType,
+            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeAmbientCubemapParameters>(),
+            opened.ambientCubemapEntry, opened.ambientCubemapMap);
         !built) {
         return built;
     }
@@ -342,8 +226,33 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
     if (auto built =
             build(TranslucencyLightingVolumeTemporalComputeType,
                   shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalParameters>(),
-                  TranslucencyLightingVolumeTemporalBindingNames(), opened.temporalMarkEntry,
-                  opened.temporalMarkMap, TranslucencyVolumeMarkPermutationOn);
+                  opened.temporalEntry, opened.temporalMap);
+        !built) {
+        return built;
+    }
+
+    // 표지 소비(52.11절 TLV5b3)의 퍼뮤테이션 갈래와 표지 CS 넷이다.
+    if (auto built =
+            build(TranslucencyLightingVolumeInjectComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeInjectParameters>(),
+                  opened.injectIndirectEntry, opened.injectIndirectMap,
+                  TranslucencyVolumeMarkPermutationOn);
+        !built) {
+        return built;
+    }
+
+    if (auto built = build(
+            TranslucencyLightingVolumeFilterComputeType,
+            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeFilterParameters>(),
+            opened.filterMarkEntry, opened.filterMarkMap, TranslucencyVolumeMarkPermutationOn);
+        !built) {
+        return built;
+    }
+
+    if (auto built = build(
+            TranslucencyLightingVolumeTemporalComputeType,
+            shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeTemporalParameters>(),
+            opened.temporalMarkEntry, opened.temporalMarkMap, TranslucencyVolumeMarkPermutationOn);
         !built) {
         return built;
     }
@@ -351,8 +260,7 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
     if (auto built =
             build(TranslucencyVolumeMarkDilateComputeType,
                   shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkDilateParameters>(),
-                  TranslucencyVolumeMarkDilateBindingNames(), opened.markDilateEntry,
-                  opened.markDilateMap);
+                  opened.markDilateEntry, opened.markDilateMap);
         !built) {
         return built;
     }
@@ -360,24 +268,22 @@ Result<void> OpenTranslucencyLightingVolume(Allocator& allocator, ShaderSet& sha
     if (auto built =
             build(TranslucencyVolumeMarkGatherComputeType,
                   shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkGatherParameters>(),
-                  TranslucencyVolumeMarkGatherBindingNames(), opened.markGatherEntry,
-                  opened.markGatherMap);
+                  opened.markGatherEntry, opened.markGatherMap);
         !built) {
         return built;
     }
 
-    if (auto built = build(
-            TranslucencyVolumeMarkIndirectArgsComputeType,
-            shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkIndirectArgsParameters>(),
-            TranslucencyVolumeMarkArgsBindingNames(), opened.markArgsEntry, opened.markArgsMap);
+    if (auto built =
+            build(TranslucencyVolumeMarkIndirectArgsComputeType,
+                  shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkIndirectArgsParameters>(),
+                  opened.markArgsEntry, opened.markArgsMap);
         !built) {
         return built;
     }
 
     if (auto built = build(TranslucencyVolumeMarkCopyComputeType,
                            shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkCopyParameters>(),
-                           TranslucencyVolumeMarkCopyBindingNames(), opened.markCopyEntry,
-                           opened.markCopyMap);
+                           opened.markCopyEntry, opened.markCopyMap);
         !built) {
         return built;
     }
@@ -467,8 +373,7 @@ AddTranslucencyLightingVolumeClearPass(RenderGraph& graph, PipelineCache& cache,
         (static_cast<uint32>(dim) + TranslucencyLightingVolumeClearGroupSize - 1) /
         TranslucencyLightingVolumeClearGroupSize;
     if (auto added = AddTranslucencyLightingVolumeDispatch(
-            graph, cache, shaders, opened.clearEntry, *opened.clearMap,
-            TranslucencyLightingVolumeClearBindingNames(), parameters,
+            graph, cache, shaders, opened.clearEntry, *opened.clearMap, parameters,
             static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
             ComputeGroupCount{groups, groups, groups}, TranslucencyLightingVolumeClearPassName,
             "clear");
@@ -551,8 +456,7 @@ AddTranslucencyLightingVolumeProbePass(RenderGraph& graph, PipelineCache& cache,
     constants.probeParameters = space.translucencyLightingVolumeParameters;
     constants.probeControl = shader::ShaderUint4{count, 0u, 0u, 0u};
     return AddTranslucencyLightingVolumeDispatch(
-        graph, cache, shaders, opened.probeEntry, *opened.probeMap,
-        TranslucencyLightingVolumeProbeBindingNames(), parameters, &constants,
+        graph, cache, shaders, opened.probeEntry, *opened.probeMap, parameters, &constants,
         WrapGroupCount(GroupsFor(count, TranslucencyVolumeProbeGroupSize)),
         TranslucencyLightingVolumeProbePassName, "probe");
 }
@@ -628,13 +532,10 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         return ResultType::Failure(entries.Error());
     }
 
-    const auto createPipeline = [&](uint32 entry, const graphics::PipelineBindingNames& names) {
+    const auto createPipeline = [&](uint32 entry) {
         ComputePipelineRequest request;
         request.set = &shaders;
         request.computeEntry = entry;
-        request.state.drawConstantBytes =
-            static_cast<uint32>(sizeof(TranslucencyLightingVolumeInjectConstants));
-        request.state.bindings = names;
         auto created = cache.FindOrCreate(request);
         if (!created) {
             Log::Error(LogRenderer,
@@ -645,16 +546,14 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
 
         return created;
     };
-    auto pipeline =
-        createPipeline(opened.injectEntry, TranslucencyLightingVolumeInjectBindingNames());
+    auto pipeline = createPipeline(opened.injectEntry);
     if (!pipeline) {
         return ResultType::Failure(pipeline.Error());
     }
 
     graphics::PipelineHandle indirectPipeline;
     if (marked != nullptr) {
-        auto created = createPipeline(opened.injectIndirectEntry,
-                                      TranslucencyLightingVolumeInjectIndirectBindingNames());
+        auto created = createPipeline(opened.injectIndirectEntry);
         if (!created) {
             return ResultType::Failure(created.Error());
         }
@@ -734,8 +633,7 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
             const uint32 copyGroups =
                 GroupsFor(static_cast<uint32>(dim), TranslucencyVolumeMarkGroupSize);
             if (auto added = AddTranslucencyLightingVolumeDispatch(
-                    graph, cache, shaders, opened.markCopyEntry, *opened.markCopyMap,
-                    TranslucencyVolumeMarkCopyBindingNames(), copy,
+                    graph, cache, shaders, opened.markCopyEntry, *opened.markCopyMap, copy,
                     static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
                     ComputeGroupCount{copyGroups, copyGroups, copyGroups},
                     TranslucencyVolumeMarkCopyPassName, "mark copy");
@@ -802,7 +700,9 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
                 const bool bound =
                     record.bindings.Apply(commands, record.slotMap).IsOk() &&
                     pass.SetParameters(*record.resourceMap, record.parameters).IsOk() &&
-                    commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+                    record.resourceMap
+                        ->SetDrawConstants(commands, graphics::DrawConstantBytes(record.constants))
+                        .IsOk();
                 if (!bound) {
                     // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 내용은 정의되지
                     // 않는다).
@@ -899,10 +799,9 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeFilterPa
         if (auto added = AddTranslucencyLightingVolumeDispatch(
                 graph, cache, shaders,
                 marks != nullptr ? opened.filterMarkEntry : opened.filterEntry,
-                marks != nullptr ? *opened.filterMarkMap : *opened.filterMap,
-                TranslucencyLightingVolumeFilterBindingNames(), parameters, &constants,
-                ComputeGroupCount{groups, groups, groups}, TranslucencyLightingVolumeFilterPassName,
-                "filter");
+                marks != nullptr ? *opened.filterMarkMap : *opened.filterMap, parameters,
+                &constants, ComputeGroupCount{groups, groups, groups},
+                TranslucencyLightingVolumeFilterPassName, "filter");
             !added) {
             return ResultType::Failure(added.Error());
         }
@@ -997,9 +896,8 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeTemporal
         if (auto added = AddTranslucencyLightingVolumeDispatch(
                 graph, cache, shaders,
                 marks != nullptr ? opened.temporalMarkEntry : opened.temporalEntry,
-                marks != nullptr ? *opened.temporalMarkMap : *opened.temporalMap,
-                TranslucencyLightingVolumeTemporalBindingNames(), parameters, &constants,
-                ComputeGroupCount{groups, groups, groups},
+                marks != nullptr ? *opened.temporalMarkMap : *opened.temporalMap, parameters,
+                &constants, ComputeGroupCount{groups, groups, groups},
                 TranslucencyLightingVolumeTemporalPassName, "temporal");
             !added) {
             return ResultType::Failure(added.Error());
@@ -1068,8 +966,7 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeAmbientC
             parameters->ambientTarget.view = ambientWrite.Value();
             if (auto added = AddTranslucencyLightingVolumeDispatch(
                     graph, cache, shaders, opened.ambientCubemapEntry, *opened.ambientCubemapMap,
-                    TranslucencyLightingVolumeAmbientCubemapBindingNames(), parameters, &constants,
-                    ComputeGroupCount{groups, groups, groups},
+                    parameters, &constants, ComputeGroupCount{groups, groups, groups},
                     TranslucencyLightingVolumeAmbientCubemapPassName, "ambient cubemap");
                 !added) {
                 return ResultType::Failure(added.Error());
@@ -1247,7 +1144,7 @@ Result<TranslucencyVolumeMarkVoxelLists> AddTranslucencyVolumeMarkGatherPasses(
             parameters->dilateTarget.view = cleared.Value().writes[cascade];
             if (auto added = AddTranslucencyLightingVolumeDispatch(
                     graph, cache, shaders, opened.markDilateEntry, *opened.markDilateMap,
-                    TranslucencyVolumeMarkDilateBindingNames(), parameters,
+                    parameters,
                     static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
                     ComputeGroupCount{groups, groups, groups}, TranslucencyVolumeMarkDilatePassName,
                     "mark dilate");
@@ -1317,8 +1214,7 @@ Result<TranslucencyVolumeMarkVoxelLists> AddTranslucencyVolumeMarkGatherPasses(
         gather->gatherMarks.texture = lists.marks[cascade];
         gather->gatherVoxels.view = listWrite.Value();
         if (auto added = AddTranslucencyLightingVolumeDispatch(
-                graph, cache, shaders, opened.markGatherEntry, *opened.markGatherMap,
-                TranslucencyVolumeMarkGatherBindingNames(), gather,
+                graph, cache, shaders, opened.markGatherEntry, *opened.markGatherMap, gather,
                 static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
                 ComputeGroupCount{groups, groups, groups}, TranslucencyVolumeMarkGatherPassName,
                 "mark gather");
@@ -1329,8 +1225,7 @@ Result<TranslucencyVolumeMarkVoxelLists> AddTranslucencyVolumeMarkGatherPasses(
         args->argsVoxels.view = listRead.Value();
         args->argsTarget.view = argumentsWrite.Value();
         if (auto added = AddTranslucencyLightingVolumeDispatch(
-                graph, cache, shaders, opened.markArgsEntry, *opened.markArgsMap,
-                TranslucencyVolumeMarkArgsBindingNames(), args,
+                graph, cache, shaders, opened.markArgsEntry, *opened.markArgsMap, args,
                 static_cast<const TranslucencyLightingVolumeProbeConstants*>(nullptr),
                 ComputeGroupCount{1, 1, 1}, TranslucencyVolumeMarkArgsPassName,
                 "mark indirect arguments");

@@ -78,8 +78,9 @@ MakeStagedRayType(shader::ShaderTypeName name, StringView source,
     return desc;
 }
 
-inline constexpr shader::ShaderTypeDesc SceneSampleComputeDesc = MakeType(
-    RadiaSceneSampleComputeType, SceneSampleSource, shader::ShaderStageCompute, SceneSampleLayouts);
+inline constexpr shader::ShaderTypeDesc SceneSampleComputeDesc =
+    shader::CreatedOnUse(MakeType(RadiaSceneSampleComputeType, SceneSampleSource,
+                                  shader::ShaderStageCompute, SceneSampleLayouts));
 inline constexpr shader::ShaderTypeDesc CardPlacementVertexDesc =
     MakeType(RadiaCardPlacementVertexType, CardPlacementSource, shader::ShaderStageVertex,
              CardPlacementLayouts);
@@ -87,8 +88,8 @@ inline constexpr shader::ShaderTypeDesc CardPlacementPixelDesc =
     MakeType(RadiaCardPlacementPixelType, CardPlacementSource, shader::ShaderStagePixel,
              CardPlacementLayouts);
 inline constexpr shader::ShaderTypeDesc VisualizeSceneComputeDesc =
-    MakeType(RadiaVisualizeSceneComputeType, VisualizeSceneSource, shader::ShaderStageCompute,
-             VisualizeSceneLayouts);
+    shader::CreatedOnUse(MakeType(RadiaVisualizeSceneComputeType, VisualizeSceneSource,
+                                  shader::ShaderStageCompute, VisualizeSceneLayouts));
 inline constexpr shader::ShaderTypeDesc SurfaceUpdateVertexDesc =
     MakeType(RadiaSurfaceUpdateVertexType, SurfaceUpdateSource, shader::ShaderStageVertex,
              SurfaceUpdateLayouts);
