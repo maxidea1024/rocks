@@ -82,4 +82,5 @@
 | 78 | 2027-01-01 | 3.8절 BS8d8: 상수 초기값에 담은 다른 모듈의 생성 함수 주소(`&GeneratedType<X>::Schema` 등)를 정책 `modular-constant-address`가 찾는다 |
 | 79 | 2027-01-01 | 3.5절 BS1c: `--plan-only on`도 확실한 include 소유 위반에서 실패한다. 알림만 내고 종료 코드 0으로 끝나서, 계획을 통과로 본 두 세션의 정식 빌드가 처음에 멈췄다 |
 | 81 | 2027-01-02 | 3.8절 BS8d9: 이미 지은 Monolithic object에서 export 누락을 찾는 명령 `modular-exports`. 묶음마다 CI의 EngineModular 링크에서야 드러나던 것을 빌드 직후에 안다 |
-| 82 | 2027-01-02 | CI `native` 작업의 검증 단계가 서로를 막지 않게 하고 Windows의 commandlet과 Modular 타깃을 묶음 `modular`로 나눴다(3.14절, BD63) |
+| 82 | 2027-01-02 | CI `native` 작업의 검증 단계가 서로를 막지 않게 하고 Windows의 commandlet과 Modular 타깃을 묶음 `modular`로 나눴다(3.14절, BD72) |
+| 84 | 2027-01-02 | 3.16절 BS17: 시험 실행 파일을 여러 프로세스로 나눠 돌리는 실행기(BD73). EngineTests가 15분 제한에 끊기던 것을 없앤다. 개정 82의 결정 번호가 3.15절과 겹쳐 BD72으로 고쳤다. Windows의 묶음 `modular`도 셰이더 도구를 받는다(commandlet 시험이 엔진 셰이더를 쿠킹한다) |

@@ -93,6 +93,18 @@ dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Sandbox /p:HeaderChecks=off   
 
 기본은 `on`이다. 끄면 빌드 끝에 한 줄로 알리고 `build-evidence.json`의 `native` 단계 명령에 `--header-checks off`가 남는다. 켜고 꺼도 다른 소스는 다시 컴파일되지 않는다. push할 묶음은 고친 공개 헤더에 닿는 타깃에서 한 번은 켜고 빌드한다.
 
+### 시험을 나눠 돌리기
+
+`/t:Test`는 네이티브 시험이 5,000개를 넘으면 여러 프로세스로 나눠 돌린다([설계](../Docs/Design/BuildTargets/03-Design/03.16-NativeTestRunner.ko.md)). 프로세스 수는 CPU와 메모리로 정하고, `/p:TestJobs=<개수>`로 바꾼다. 이미 지은 시험 실행 파일은 빌드하지 않고 바로 돌릴 수 있다.
+
+```text
+dotnet msbuild Rocks.proj /t:Test /p:RocksTarget=EngineTests /p:TestJobs=6
+dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll run-tests --executable <출력>/bin/EngineTests.exe --jobs 6
+dotnet … run-tests --executable <exe> --tests names.txt --results out/test-run --resume on    # 이름 목록만, 끊긴 곳부터 이어서
+```
+
+실행 파일은 저장소의 `out` 아래에 있어야 한다. 시험은 실행 파일의 자리에서 엔진 폴더를 찾는다. `--tests`는 정확한 이름을 한 줄에 하나씩 적은 파일이고, `--filter`와 `--exclude`는 이름의 일부다(쉼표로 여럿). 마지막 줄이 목록 수, 고른 수, 통과, 실패, 돌지 않은 수를 적는다. 로그와 보고서는 `--results` 폴더(기본은 출력 폴더의 `test-run`)에 남는다. `--resume on`은 그 폴더에 통과로 확정된 시험을 건너뛰며, 실행 파일이나 저장소의 파일이 바뀌었으면 처음부터 돈다. 도는 동안 명령을 부른 작업 트리의 빌드 도구는 다시 지을 수 없다.
+
 ### 모듈 최적화 재정의
 
 모듈 규칙의 `Optimization`으로 구성의 최적화 여부만 바꾼다(UE `ModuleRules.OptimizeCode` 대응). CRT·디버그 정보·구성 매크로·NDEBUG는 구성을 따르므로 같은 실행 파일 안에서 ABI가 섞이지 않는다.
