@@ -46,9 +46,11 @@ constexpr uint32 RedShift = 24;
 constexpr uint32 GreenShift = 16;
 constexpr uint32 BlueShift = 8;
 
+#if ROCKS_DEBUG_DRAWING
 DebugDrawPortInstanceData& DebugDrawStateOf(const PlumeVmExternalContext& context) noexcept {
     return *static_cast<DebugDrawPortInstanceData*>(context.UserData());
 }
+#endif
 
 int32 ClampInt(int32 value, int32 minimum, int32 maximum) noexcept {
     return value < minimum ? minimum : (value < maximum ? value : maximum);
@@ -369,6 +371,7 @@ Result<void> AddShapeKey(DebugDrawPortInstanceData& state, DebugDrawShape shape,
     return Result<void>::Success();
 }
 
+#if ROCKS_DEBUG_DRAWING
 void WarnNoWorld(DebugDrawPortInstanceData& state) noexcept {
     if (state.warnedNoWorld) {
         return;
@@ -418,7 +421,6 @@ Color BatcherColor(uint32 packed) noexcept {
         .ToSRGB();
 }
 
-#if ROCKS_DEBUG_DRAWING
 // 모은 선을 World 좌표로 바꿔 World 공급자에 넘긴다(9.19.8절). World·LineBatch가 없는 tick은 넘긴
 // 선을 비운다(등록이 남아 있어도 지난 프레임 선이 남지 않는다).
 void Submit(DebugDrawPortInstanceData& state, const PlumePortInstanceContext& context) noexcept {
