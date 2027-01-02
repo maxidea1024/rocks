@@ -280,7 +280,7 @@ void NetClientPrediction::Stop(NetClientReplication& replication) noexcept {
         replication.EndReconcile({});
     }
 
-    replication.SetPredicted({});
+    replication.EndPrediction();
     // 적어 둔 것이 schema를 가리킨다. 그것은 World와 함께 없어진다.
     for (Cell& cell : cells_) {
         cell.tick = {};

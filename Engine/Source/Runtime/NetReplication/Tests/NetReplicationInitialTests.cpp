@@ -191,9 +191,12 @@ TEST(NetReplication_InitialOnlyFieldsMayFollowTheController) {
     CHECK((speedAt(0) == 6 && speedAt(1) == 6));
     REQUIRE(server.replication.SetInitialOnlyFields(subject.root.Handle(), subject.fields,
                                                     NetInitialOnlyFor::Controller));
+    server.Pass();
+    (void)Deliver(server, clients[0], links[0]);
+    (void)Deliver(server, clients[1], links[1]);
+    CHECK((speedAt(0) == 7 && speedAt(1) == 7));
     run(8);
-    run(9);
-    CHECK((speedAt(0) == 9 && speedAt(1) == 8));
+    CHECK((speedAt(0) == 8 && speedAt(1) == 7));
     CHECK(clients[0].stats.Total(StatReplChecksumMismatch) == 0);
     CHECK(clients[1].stats.Total(StatReplChecksumMismatch) == 0);
 }

@@ -326,6 +326,27 @@ TEST(NetHostPrediction_ARerunMayLeaveTheServer) {
     games.ExpectClosed(NetCloseReason::Quit, false);
 }
 
+// 고친 것을 듣는 코드가 접속을 끊어도 된다.
+TEST(NetHostPrediction_ACorrectionMayLeaveTheServer) {
+    PredictionGames games;
+    rules = &games.client.state;
+    World& world = *games.client.Current();
+    uint32 heard = 0;
+    REQUIRE(world.Objects().TrySubscribeAll(
+        world.Access(), games.Remote(games.runner),
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+            if (NetApplyContext::Current().kind == NetApplyKind::Reconcile && ++heard == 1) {
+                games.client.Host().Disconnect();
+            }
+        })));
+    (void)games.Theirs([](Runner& value) {
+        value.push = 7;
+        return 0u;
+    });
+    games.ExpectClosed(NetCloseReason::Quit, false);
+    CHECK(heard == 1);
+}
+
 // 루트를 옮기는 구성원은 서버의 자리를 따르지 않는다. 묶음을 떠나면 서버의 자리로 돌아간다.
 TEST(NetHostPrediction_MovesItsOwnRoot) {
     PredictionGames games;

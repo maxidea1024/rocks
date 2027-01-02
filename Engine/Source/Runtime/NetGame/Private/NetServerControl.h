@@ -31,11 +31,13 @@ public:
     void Run(NetStepSubsystem& steps, const NetInputGroup& inputs, NetStepContext step,
              NetReferenceCodec& references) noexcept;
 
-    // 이 접속자의 입력으로 도는 구성원이 actor의 루트를 옮기는지다(NetSteppable::MovesRoot).
-    bool MovesRootOf(const NetStepSubsystem& steps, ObjectHandle actor) const noexcept;
+    // 이 접속자가 actor의 루트를 스스로 옮기는지다(NetSteppable::MovesRoot). 옮기는 구성원을 그쪽에
+    // 알릴 수 있을 때만 참이다(Describe).
+    bool MovesRootOf(const NetStepSubsystem& steps, ObjectHandle actor,
+                     NetReferenceCodec& references) const noexcept;
 
-    // 구성원의 CaptureState를 부른 뒤다. Predicted 필드를 클라이언트가 받을 값으로 맞춘다. 두 쪽이
-    // 다음 스텝을 같은 값에서 시작한다.
+    // 구성원의 CaptureState를 부른 뒤다. Predicted 필드를 클라이언트가 받을 값으로 맞추고 바뀐
+    // 것으로 표시한다. 두 쪽이 다음 스텝을 같은 값에서 시작한다.
     void EndStep(NetStepSubsystem& steps, const NetServerReplication& replication,
                  const NetSchemaTable& schemas, ObjectRegistry& registry,
                  const ObjectAccessContext& access) noexcept;

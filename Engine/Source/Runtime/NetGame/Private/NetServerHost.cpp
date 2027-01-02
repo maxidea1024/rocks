@@ -618,7 +618,7 @@ void NetServerHost::PrepareInputs() noexcept {
             entry.control.Sync(*steps, controlled_.View(), replication_->Types().Table(), inputs);
             for (const ObjectHandle actor : controlled_) {
                 replication_->Placements().SetMovedByController(
-                    actor, entry.control.MovesRootOf(*steps, actor));
+                    actor, entry.control.MovesRootOf(*steps, actor, references));
             }
         }
 

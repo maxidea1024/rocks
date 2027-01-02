@@ -170,6 +170,9 @@ public:
     //       replication.EndReconcile(context);
     //   }
     ROCKS_NETREPLICATION_API void SetPredicted(Span<const NetObjectReference> parts) noexcept;
+    // SetPredicted({})와 같다. 이 객체가 부른 함수(통지, RPC) 안에서도 부를 수 있고, 그때는 하던
+    // 일이 끝난 뒤에 한다.
+    ROCKS_NETREPLICATION_API void EndPrediction() noexcept;
 
     // 예측하는 부분의 Predicted 필드를 마지막으로 바꾼 상태의 서버 tick이다. 그런 것을 받은 적이
     // 없으면 0이다.
@@ -1082,6 +1085,7 @@ private:
     uint32 predictedCount_ = 0;
     uint32 predictedTick_ = 0;
     bool isReconciling_ = false;
+    bool endsPrediction_ = false; // 일하는 동안 EndPrediction을 불렀다
     Array<uint32> queue_;
     // 온 순서다. 레코드를 읽기 전에 그 레코드의 몫을 잡아 둔다.
     Array<Removal> removals_;

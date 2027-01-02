@@ -85,6 +85,9 @@ NetClientReplication::Working::~Working() {
     // 도는 동안 게임 코드가 내린 레벨이다.
     owner_.levels_.FinishRemovals();
     owner_.working_ = false;
+    if (owner_.endsPrediction_) {
+        owner_.EndPrediction();
+    }
 }
 
 // 묶음 안이면 통지가 뒤로 밀려 순서가 깨진다.

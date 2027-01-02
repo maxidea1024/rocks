@@ -84,6 +84,10 @@ public:
         CHECK(steps.Register(*this));
     }
 
+    bool MovesRoot() const noexcept override {
+        return movesRoot;
+    }
+
     void ProduceInput(void* input) noexcept override {
         Record(tag, 'p');
         if (isPlain) {
@@ -111,6 +115,7 @@ public:
     bool hasInput = true;
     bool isPlain = false; // InputFire 대신 InputMove다
     bool changesWhileProducing = false;
+    bool movesRoot = false;
     InputFire wanted{};
     InputFire used{};
     NetStepContext last;
@@ -423,6 +428,28 @@ TEST(NetControl_BothSidesRunTheSameInputsInTheSameOrder) {
     fixture.StepServer(Span<const ObjectHandle>(actors), nullptr);
     CHECK((fixture.Used(first).forward == predicted.forward && !fixture.Used(first).jump));
     CHECK(!fixture.Last(first).Has(NetStepFlags::InputReal));
+}
+
+// 그쪽에 알릴 수 없는 구성원이 옮기는 루트는 서버의 자리를 계속 보내야 한다.
+TEST(NetControl_OnlyAToldMemberMovesItsRoot) {
+    Fixture fixture;
+    const ObjectHandle mover = fixture.Spawn('A');
+    const ObjectHandle still = fixture.Spawn('B');
+    const ObjectHandle actors[] = {mover, still};
+    fixture.StepServer(Span<const ObjectHandle>(actors), nullptr);
+    CHECK(fixture.world->With<ControlActor>(
+        mover, [](ControlActor& value) noexcept { value.movesRoot = true; }));
+    fixture.Change(mover, true, false);
+    const auto moves = [&](ObjectHandle actor) noexcept {
+        return fixture.server.MovesRootOf(*fixture.steps, actor, fixture.numbers);
+    };
+    CHECK(!moves(mover)); // 아직 구성원이 아니다
+    fixture.StepServer(Span<const ObjectHandle>(actors), nullptr);
+    CHECK((moves(mover) && !moves(still)));
+    fixture.numbers.hidden = mover;
+    CHECK(!moves(mover));
+    fixture.numbers.hidden = {};
+    CHECK(moves(mover));
 }
 
 // 구성원이 바뀌어도 남은 것의 차례와 입력 자리는 그대로다.

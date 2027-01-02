@@ -1,5 +1,6 @@
 #include "NetApplyTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Object/FieldNotifications.h>
 #include <Object/NetApplyContext.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
@@ -186,6 +187,56 @@ TEST(NetPredictedState_WritesWhatItHeldBackWhenItStops) {
     bed.Change(6.0, 40);
     bed.Send();
     CHECK((here.speed.x == 6.0 && here.stamina == 40 && here.staminaCalls == 2));
+}
+
+// 예측하는 상태의 크기는 가장 클 때의 것이다. 한 패킷에 드는지를 이것으로 정한다.
+TEST(NetPredictedState_KnowsHowLargeItCanBe) {
+    ReplicationTypes types;
+    Bed bed(types);
+    auto writer = bed.server.Make<ReplicatedWriter>();
+    const NetObjectId plain = bed.Add(writer);
+    const uint64 bits = bed.server.replication.PredictedBitsOf(bed.id);
+    // 길이 32까지의 문자열과 정수 하나보다 크다.
+    CHECK((bits > 32 * 8 + 32 && bits < 7'200));
+    CHECK(bed.server.replication.PredictedBitsOf(plain) == 0);
+    CHECK(bed.server.replication.PredictedBitsOf({}) == 0);
+}
+
+// 통지를 듣는 코드가 예측을 멈추게 해도 된다(접속을 끊을 때). 하던 일이 끝난 뒤에 멈춘다.
+TEST(NetPredictedState_MayEndWhileItTells) {
+    for (const bool reconciles : {false, true}) {
+        ReplicationTypes types;
+        Bed bed(types);
+        bed.Predict();
+        uint32 ended = 0;
+        REQUIRE(bed.client.registry.TrySubscribeAll(
+            bed.client.host.access, bed.object,
+            FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+                ended += ended == 0 ? 1 : 0;
+                bed.client.replication.EndPrediction();
+            })));
+        bed.Change(5.0, 50);
+        if (!reconciles) {
+            bed.There().score = 9;
+            bed.server.Mark(bed.root.Handle(), "score");
+        }
+
+        bed.Send();
+        const ReplicatedRunner& here = *bed.Here();
+        CHECK((here.stamina == 100 && ended == (reconciles ? 0u : 1u)));
+        if (reconciles) {
+            CHECK(bed.client.replication.BeginReconcile(bed.client.context));
+            bed.client.replication.EndReconcile(bed.client.context);
+            CHECK((here.stamina == 50 && ended == 1));
+        }
+
+        // 그 뒤로는 받는 대로 쓴다.
+        (void)bed.client.replication.ApplyPending(bed.client.context, 0);
+        CHECK(here.stamina == 50);
+        bed.Change(6.0, 40);
+        bed.Send();
+        CHECK((here.speed.x == 6.0 && here.stamina == 40));
+    }
 }
 
 // 아직 없거나 이미 없어진 것을 예측한다고 해도 된다.

@@ -121,12 +121,15 @@ void NetServerControl::Run(NetStepSubsystem& steps, const NetInputGroup& inputs,
     }
 }
 
-bool NetServerControl::MovesRootOf(const NetStepSubsystem& steps,
-                                   ObjectHandle actor) const noexcept {
+bool NetServerControl::MovesRootOf(const NetStepSubsystem& steps, ObjectHandle actor,
+                                   NetReferenceCodec& references) const noexcept {
     for (const Member& member : members_) {
         if (member.hasSlot && member.actor == actor &&
             steps.FindMovedRoot(member.object) == actor) {
-            return true;
+            const auto number = references.FindObject(member.object, false);
+            if (number && number.Value().IsNumbered()) {
+                return true;
+            }
         }
     }
 
@@ -151,11 +154,10 @@ void NetServerControl::EndStep(NetStepSubsystem& steps, const NetServerReplicati
         }
 
         const NetTypeSchema& type = *schemas.At(part->schema);
-        const NetFieldMask changed = type.SettlePredicted(*object.Value(), {});
-        for (usize field = 0; !changed.IsEmpty() && field < type.Schema().Fields().Size();
-             ++field) {
-            if (changed.Test(field)) {
-                member.isSettled = true;
+        member.isSettled = !type.SettlePredicted(*object.Value(), {}).IsEmpty();
+        // CaptureState는 필드에 그냥 쓴다. 정말 바뀌었는지는 송신 때의 양자화가 가린다.
+        for (usize field = 0; field < type.Schema().Fields().Size(); ++field) {
+            if (type.Schema().PredictedFields().Test(field)) {
                 const uint32 number = type.Schema().Fields()[field].source;
                 (void)registry.MarkNetDirty(
                     access, member.object,

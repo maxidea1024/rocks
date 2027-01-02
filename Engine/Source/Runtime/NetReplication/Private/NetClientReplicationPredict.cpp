@@ -108,6 +108,13 @@ void NetClientReplication::SetPredicted(Span<const NetObjectReference> parts) no
     }
 }
 
+void NetClientReplication::EndPrediction() noexcept {
+    endsPrediction_ = working_;
+    if (!working_) {
+        SetPredicted({});
+    }
+}
+
 Result<void> NetClientReplication::PlacePredicted(uint32 index, Slot& slot, Part& part,
                                                   const NetValueContext& context) noexcept {
     const ObjectHandle handle = store_.Object(part.ref);

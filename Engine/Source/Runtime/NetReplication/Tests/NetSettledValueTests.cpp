@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/NetContainers.h>
+#include <Object/ObjectRefs.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 예측한 값을 받은 값과 견주려고 줄이고 복사하고 번호를 바꾸는 것의
@@ -123,6 +124,69 @@ TEST(NetSettledValue_ReachesIntoStructsAndContainers) {
     Array<int32> numbers(system);
     REQUIRE(numbers.TryPushBack(7));
     CHECK((!plain.schema->Settle(0, &numbers, plain.context) && numbers[0] == 7));
+}
+
+// 앞의 멤버가 바뀌었으면 뒤의 멤버가 그대로여도 바뀐 것이다. Set의 원소는 키라서 두지 않고
+// 그대로다.
+TEST(NetSettledValue_TellsOfAnyMemberAndLeavesKeys) {
+    struct Gauge {
+        float first = 0.2F;
+        float second = 1.0F;
+    };
+
+    const NetValueShape members[] = {{.id = {11, 1},
+                                      .name = "first",
+                                      .kind = ValueKind::Float32,
+                                      .net = &WeightMeta,
+                                      .address = &MemberAddress<&Gauge::first>},
+                                     {.id = {11, 2},
+                                      .name = "second",
+                                      .kind = ValueKind::Float32,
+                                      .net = &WeightMeta,
+                                      .address = &MemberAddress<&Gauge::second>}};
+    FieldRig gauges(NetValueShape{.id = {1, 1},
+                                  .name = "gauge",
+                                  .kind = ValueKind::Struct,
+                                  .type = {20, 2},
+                                  .children = members});
+    REQUIRE(gauges.schema);
+    Gauge gauge;
+    CHECK((gauges.schema->Settle(0, &gauge, gauges.context) && gauge.first == 0.0F));
+    CHECK(!gauges.schema->Settle(0, &gauge, gauges.context));
+
+    SystemAllocator system;
+    const NetValueShape integer{.kind = ValueKind::Int32};
+    FieldRig levels(ContainerShape<NetSet<int32>>(
+        ValueKind::Set, Span<const NetValueShape>(&integer, 1), &LevelMeta));
+    REQUIRE(levels.schema);
+    NetSet<int32> set(system);
+    REQUIRE(set.Add(9));
+    CHECK(!levels.schema->Settle(0, &set, levels.context));
+    CHECK((set.Contains(9) && !set.Contains(7)));
+}
+
+// 값이 있는지와, 블록 밖에 둔 에셋 번호도 복사한다.
+TEST(NetSettledValue_CopiesWhatIsBesideTheBlocks) {
+    SystemAllocator system;
+    FieldRig optional(ContainerShape<Optional<Item>>(ValueKind::Optional,
+                                                     Span<const NetValueShape>(&ItemShape, 1)));
+    REQUIRE(optional.schema);
+    Optional<Item> value;
+    REQUIRE(value.Emplace(system).label.TryAssign("slab"));
+    CHECK(optional.schema->Quantize(0, &value, optional.Server(), optional.context));
+    CHECK(
+        optional.schema->CopyRenumbered(0, optional.Server(), optional.Client(), optional.context));
+    CHECK(optional.schema->IsSame(0, optional.Server(), optional.Client()));
+
+    FieldRig soft(
+        NetValueShape{.id = {2, 2}, .name = "icon", .kind = ValueKind::SoftObjectReference});
+    REQUIRE(soft.schema);
+    SoftObjectRef<> icon(system);
+    icon.asset = AssetId{Guid{11, 12}};
+    REQUIRE(icon.objectPath.TryAssign("Icon"));
+    CHECK(soft.schema->Quantize(0, &icon, soft.Server(), soft.context));
+    CHECK(soft.schema->CopyRenumbered(0, soft.Server(), soft.Client(), soft.context));
+    CHECK(soft.schema->IsSame(0, soft.Server(), soft.Client()));
 }
 
 // 복사한 것은 원래 것과 같고 블록을 나눠 갖지 않는다. 메모리가 모자라면 앞의 것이 남는다.
