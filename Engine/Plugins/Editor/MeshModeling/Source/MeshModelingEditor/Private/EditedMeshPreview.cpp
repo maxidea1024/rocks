@@ -43,6 +43,31 @@ bool SameBytes(const Array<Value>& left, const Array<Value>& right) noexcept {
             platform::MemoryCompare(left.Data(), right.Data(), left.Size() * sizeof(Value)) == 0);
 }
 
+// 정점마다 색 하나를 mesh의 색 층에 쓴다. makes가 참이면 층을 그 모양으로 새로 만든다.
+Result<void> PaintVertices(DynamicMesh& mesh, Span<const LinearColor> colors, bool makes) noexcept {
+    MeshAttributes& attributes = mesh.Attributes();
+    if (makes) {
+        attributes.DisableColors();
+        if (auto enabled = attributes.EnableColors(); !enabled) {
+            return enabled;
+        }
+
+        if (auto created = attributes.Colors()->CreatePerVertex(); !created) {
+            return created;
+        }
+    }
+
+    MeshColorOverlay& overlay = *attributes.Colors();
+    for (const uint32 element : overlay.Elements()) {
+        const LinearColor& color = colors[overlay.ElementVertex(element)];
+        if (overlay.SetValue(element, {color.r, color.g, color.b, color.a}) != MeshEditStatus::Ok) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 EditedMeshPreview::EditedMeshPreview(Allocator& allocator, MeshEditorHost& host,
@@ -151,39 +176,15 @@ Result<void> EditedMeshPreview::Show(const SharedPtr<const SkinnedMeshShared>& l
         materialRevision_ = sourceRevision_;
     }
 
-    World& world = scene->GetWorld();
-    const uint64 revision = editing_.ShownRevision();
-    if (moved.Value() || revision != shownRevision_ || !shown_) {
-        // 메시가 바뀌었으면 번호와 이음매까지 새로 베낀 뒤 입힌다. 도는 중에 실패하면 다음에 다시
-        // 한다.
-        const bool copies = revision != shownRevision_;
-        shownRevision_ = 0;
-        const MeshPose pose{.bones = bones_.View(), .morphWeights = morphs_.View()};
-        const DynamicMesh& mesh = editing_.ShownMesh();
-        auto posed = world.With<DynamicMeshComponent>(
-            component_, [&mesh, &pose, copies](DynamicMeshComponent& component) noexcept {
-                return component.EditMesh([&mesh, &pose, copies](DynamicMesh& drawn) noexcept {
-                    if (copies) {
-                        if (auto copied = drawn.CopyFrom(mesh); !copied) {
-                            return copied;
-                        }
-                    }
-
-                    return PoseMesh(mesh, pose, drawn);
-                });
-            });
-        if (!posed) {
-            return posed;
-        }
-
-        shownRevision_ = revision;
-        host_.Viewport().View().RequestRedraw();
+    if (auto drawn = Redraw(moved.Value()); !drawn) {
+        return drawn;
     }
 
     if (shown_) {
         return Result<void>::Success();
     }
 
+    World& world = scene->GetWorld();
     auto set =
         world.With<DynamicMeshComponent>(component_, [](DynamicMeshComponent& component) noexcept {
             component.SetVisibility(true);
@@ -194,6 +195,64 @@ Result<void> EditedMeshPreview::Show(const SharedPtr<const SkinnedMeshShared>& l
 
     shown_ = static_cast<bool>(set);
     return set;
+}
+
+Result<void> EditedMeshPreview::Redraw(bool moved) noexcept {
+    const uint64 revision = editing_.ShownRevision();
+    const uint64 colorRevision = editing_.ColorRevision();
+    const DynamicMesh& mesh = editing_.ShownMesh();
+    // 도구가 메시를 바꾸고 색을 아직 바꾸지 않았으면 길이가 다를 수 있다.
+    const Span<const LinearColor> colors = editing_.VertexColors().Size() == mesh.VertexIdLimit()
+                                               ? editing_.VertexColors()
+                                               : Span<const LinearColor>();
+    // 메시가 바뀌었으면 번호와 이음매까지 새로 베낀 뒤 입힌다. 색을 거둘 때도 새로 베껴 원래의 색
+    // 층을 되살린다.
+    const bool copies = revision != shownRevision_ || (hasColors_ && colors.IsEmpty());
+    const bool poses = copies || moved || !shown_;
+    const bool paints = !colors.IsEmpty() && (copies || colorRevision != colorRevision_);
+    if (!poses && !paints) {
+        colorRevision_ = colorRevision;
+        return Result<void>::Success();
+    }
+
+    // 도는 중에 실패하면 다음에 처음부터 다시 한다.
+    shownRevision_ = 0;
+    const MeshPose pose{.bones = bones_.View(), .morphWeights = morphs_.View()};
+    auto drawn = host_.Scene()->GetWorld().With<DynamicMeshComponent>(
+        component_, [&](DynamicMeshComponent& component) noexcept -> Result<void> {
+            auto edited = component.EditMesh([&](DynamicMesh& target) noexcept -> Result<void> {
+                if (copies) {
+                    if (auto copied = target.CopyFrom(mesh); !copied) {
+                        return copied;
+                    }
+                }
+
+                if (poses) {
+                    if (auto posed = PoseMesh(mesh, pose, target); !posed) {
+                        return posed;
+                    }
+                }
+
+                return paints ? PaintVertices(target, colors, copies || !hasColors_)
+                              : Result<void>::Success();
+            });
+            const DynamicMeshColorMode mode =
+                colors.IsEmpty() ? DynamicMeshColorMode::None : DynamicMeshColorMode::VertexColors;
+            if (edited && component.ColorOverride() != mode) {
+                component.SetColorOverride(mode);
+            }
+
+            return edited;
+        });
+    if (!drawn) {
+        return drawn;
+    }
+
+    shownRevision_ = revision;
+    colorRevision_ = colorRevision;
+    hasColors_ = !colors.IsEmpty();
+    host_.Viewport().View().RequestRedraw();
+    return Result<void>::Success();
 }
 
 Result<void> EditedMeshPreview::Spawn() noexcept {

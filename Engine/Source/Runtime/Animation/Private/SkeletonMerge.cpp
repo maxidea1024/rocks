@@ -139,7 +139,7 @@ Result<void> MergeBoneHierarchy(const BoneHierarchy& skeleton, const BoneHierarc
     }
 
     BoneMergeResult result(allocator);
-    if (auto copied = CopyHierarchy(skeleton, result.bones); !copied) {
+    if (auto copied = CopyBoneHierarchy(skeleton, result.bones); !copied) {
         return copied;
     }
 

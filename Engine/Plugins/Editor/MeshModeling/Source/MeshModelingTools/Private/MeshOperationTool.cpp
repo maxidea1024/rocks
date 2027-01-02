@@ -33,7 +33,12 @@ Result<void> MeshOperationTool::Start(MeshToolContext& context) noexcept {
 
     context_ = &context;
     workers_ = workers.Value();
-    return Restart();
+    if (auto started = Restart(); !started) {
+        return started;
+    }
+
+    context_->ShowNotice(Notice());
+    return Result<void>::Success();
 }
 
 Result<void> MeshOperationTool::Finish(MeshToolEnd end) noexcept {
@@ -48,7 +53,9 @@ Result<void> MeshOperationTool::Finish(MeshToolEnd end) noexcept {
     auto committed = context_->Commit(Move(result_), title_);
     if (!committed) {
         // 도구는 켜진 채 남는다. 넘기다 만 result_는 비었을 수 있으므로 다시 계산한다.
-        OnSettingsChanged();
+        hasResult_ = false;
+        OnShownMeshChanged();
+        Recompute();
     }
 
     return committed;
@@ -68,8 +75,10 @@ void MeshOperationTool::Tick(double) noexcept {
         return;
     case MeshToolCompute::PollResult::Ready:
         isCurrent_ = true;
-        context_->ShowNotice(Text{});
+        hasResult_ = true;
+        context_->ShowNotice(Notice());
         context_->ShowPreview(&result_);
+        OnShownMeshChanged();
         break;
     case MeshToolCompute::PollResult::Failed:
         ShowFailure(compute_.LastError());
@@ -80,6 +89,22 @@ void MeshOperationTool::Tick(double) noexcept {
 }
 
 void MeshOperationTool::OnSettingsChanged() noexcept {
+    Recompute();
+}
+
+const DynamicMesh& MeshOperationTool::ShownMesh() const noexcept {
+    return hasResult_ ? result_ : context_->Mesh();
+}
+
+Text MeshOperationTool::Notice() const noexcept {
+    return Text{};
+}
+
+Text MeshOperationTool::FailureNotice(ErrorCode) const noexcept {
+    return Text(OperationFailedText);
+}
+
+void MeshOperationTool::Recompute() noexcept {
     if (auto started = Restart(); !started) {
         ShowFailure(started.Error());
     }
@@ -102,7 +127,7 @@ Result<void> MeshOperationTool::Restart() noexcept {
 void MeshOperationTool::ShowFailure(ErrorCode error) noexcept {
     Log::Warning(LogMeshModeling, "{Title} could not be computed: {Error}", title_,
                  ErrorCodeName(error));
-    context_->ShowNotice(Text(OperationFailedText));
+    context_->ShowNotice(FailureNotice(error));
 }
 
 } // namespace rocks::editor

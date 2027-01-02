@@ -16,6 +16,14 @@ const DynamicMesh& MeshToolContext::Mesh() const noexcept {
     return session_.host_.Mesh();
 }
 
+const BoneHierarchy* MeshToolContext::Bones() const noexcept {
+    return session_.host_.Bones();
+}
+
+Optional<uint32> MeshToolContext::CurrentBone() const noexcept {
+    return session_.host_.CurrentBone();
+}
+
 EditorPreviewViewport* MeshToolContext::Viewport() const noexcept {
     return session_.host_.Viewport();
 }
@@ -47,6 +55,10 @@ Result<void> MeshToolContext::Commit(DynamicMesh&& mesh, StringView title) noexc
 
 void MeshToolContext::ShowPreview(const DynamicMesh* mesh) noexcept {
     session_.host_.ShowPreview(mesh);
+}
+
+Result<void> MeshToolContext::ShowVertexColors(Span<const LinearColor> colors) noexcept {
+    return session_.host_.ShowVertexColors(colors);
 }
 
 void MeshToolContext::ShowNotice(const Text& notice) noexcept {

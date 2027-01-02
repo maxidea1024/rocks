@@ -14,6 +14,8 @@ constexpr uint32 LeafTriangles = 4;
 // 않는다.
 constexpr uint32 SpatialDepth = 40;
 constexpr uint32 MaxDepth = SpatialDepth + 32;
+// 가지의 반지름의 이 배보다 멀면 점 하나로 어림한다(UE FWNBeta).
+constexpr double FarRadii = 2.0;
 
 double DistanceToBoxSquared(const Vec3d& min, const Vec3d& max, const Vec3d& point) noexcept {
     const Vec3d inside(math::Clamp(point.x, min.x, max.x), math::Clamp(point.y, min.y, max.y),
@@ -21,11 +23,31 @@ double DistanceToBoxSquared(const Vec3d& min, const Vec3d& max, const Vec3d& poi
     return DistanceSquared(inside, point);
 }
 
+// 겉을 향한 넓이 벡터다(ComputeNormals와 같은 쪽).
+Vec3d AreaVector(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept {
+    return Cross(c - a, b - a) * 0.5;
+}
+
+// point에서 본 삼각형의 입체각이다. 겉의 반대쪽에서 보면 양수다.
+double SolidAngle(const Vec3d& a, const Vec3d& b, const Vec3d& c, const Vec3d& point) noexcept {
+    const Vec3d toA = a - point;
+    const Vec3d toB = b - point;
+    const Vec3d toC = c - point;
+    const double lengthA = toA.Length();
+    const double lengthB = toB.Length();
+    const double lengthC = toC.Length();
+    const double top = Dot(toA, Cross(toC, toB));
+    const double bottom = lengthA * lengthB * lengthC + Dot(toA, toB) * lengthC +
+                          Dot(toB, toC) * lengthA + Dot(toC, toA) * lengthB;
+    return 2.0 * math::Atan2(top, bottom);
+}
+
 } // namespace
 
 Result<void> MeshSurfaceTree::Build(const DynamicMesh& mesh, Span<const Vec3d> positions) noexcept {
     nodes_.Clear();
     triangles_.Clear();
+    clusters_.Clear();
     if (auto reserved = triangles_.TryReserve(mesh.TriangleCount()); !reserved) {
         return reserved;
     }
@@ -167,6 +189,75 @@ Vec3d MeshSurfaceTree::Nearest(const Vec3d& point) const noexcept {
     }
 
     return nearest;
+}
+
+Result<void> MeshSurfaceTree::PrepareWinding() noexcept {
+    if (auto sized = clusters_.TryResize(nodes_.Size()); !sized) {
+        return sized;
+    }
+
+    // 자식의 번호가 늘 크다.
+    for (usize index = nodes_.Size(); index > 0; --index) {
+        const Node& node = nodes_[index - 1];
+        Cluster cluster;
+        Vec3d moment;
+        const auto add = [&](const Vec3d& area, const Vec3d& center, double size) noexcept {
+            cluster.area += area;
+            cluster.size += size;
+            moment += center * size;
+        };
+        for (uint32 face = node.first; face < node.first + node.count; ++face) {
+            const Face& value = triangles_[face];
+            const Vec3d area = AreaVector(value.corners[0], value.corners[1], value.corners[2]);
+            add(area, value.center, area.Length());
+        }
+
+        for (uint32 child = 0; node.count == 0 && child < 2; ++child) {
+            const Cluster& value = clusters_[node.first + child];
+            add(value.area, value.center, value.size);
+        }
+
+        cluster.center =
+            cluster.size > 0.0 ? moment * (1.0 / cluster.size) : (node.min + node.max) * 0.5;
+        const Vec3d farthest(
+            math::Max(cluster.center.x - node.min.x, node.max.x - cluster.center.x),
+            math::Max(cluster.center.y - node.min.y, node.max.y - cluster.center.y),
+            math::Max(cluster.center.z - node.min.z, node.max.z - cluster.center.z));
+        cluster.nearSquared = farthest.LengthSquared() * (FarRadii * FarRadii);
+        clusters_[index - 1] = cluster;
+    }
+
+    return Result<void>::Success();
+}
+
+double MeshSurfaceTree::Winding(const Vec3d& point) const noexcept {
+    double angle = 0.0;
+    uint32 pending[MaxDepth + 2] = {};
+    uint32 waiting = clusters_.IsEmpty() ? 0 : 1;
+    while (waiting > 0) {
+        const uint32 index = pending[--waiting];
+        const Cluster& cluster = clusters_[index];
+        const Vec3d toCenter = cluster.center - point;
+        const double squared = toCenter.LengthSquared();
+        if (squared > cluster.nearSquared) {
+            angle += Dot(cluster.area, toCenter) / (squared * math::Sqrt(squared));
+            continue;
+        }
+
+        const Node& node = nodes_[index];
+        if (node.count == 0) {
+            pending[waiting++] = node.first;
+            pending[waiting++] = node.first + 1;
+            continue;
+        }
+
+        for (uint32 face = node.first; face < node.first + node.count; ++face) {
+            const Face& value = triangles_[face];
+            angle += SolidAngle(value.corners[0], value.corners[1], value.corners[2], point);
+        }
+    }
+
+    return angle / (4.0 * math::Pi<double>);
 }
 
 } // namespace rocks

@@ -4,7 +4,9 @@
 
 #include "SkeletalMeshSourceHash.h"
 
+#include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
+#include <Core/Math/Transform.h>
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -13,6 +15,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
 
 namespace rocks::editor {
 
@@ -42,6 +45,18 @@ Result<void> AddName(ContentHasher& hasher, NamePool& names, Name name) noexcept
     AddNumber(hasher, text.ByteCount());
     hasher.Update({reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()});
     return Result<void>::Success();
+}
+
+void AddReal(ContentHasher& hasher, double value) noexcept {
+    AddNumber(hasher, platform::BitCast<uint64>(value));
+}
+
+void AddPlace(ContentHasher& hasher, const Transform& place) noexcept {
+    for (const double value : {place.rotation.x, place.rotation.y, place.rotation.z,
+                               place.rotation.w, place.translation.x, place.translation.y,
+                               place.translation.z, place.scale.x, place.scale.y, place.scale.z}) {
+        AddReal(hasher, value);
+    }
 }
 
 void AddBulk(ContentHasher& hasher, const BulkDataRef& bulk) noexcept {
@@ -110,6 +125,11 @@ Result<ContentHash> HashSkeletalMeshSource(const MeshEditorHost& host, uint32 lo
         }
 
         AddNumber(hasher, static_cast<uint64>(static_cast<int64>(bone.parentIndex)));
+    }
+
+    // 본의 자리로 가중치를 만드는 도구가 있다.
+    for (const Transform& place : mesh.bones.referencePose) {
+        AddPlace(hasher, place);
     }
 
     return Hashed::Success(hasher.Finish());

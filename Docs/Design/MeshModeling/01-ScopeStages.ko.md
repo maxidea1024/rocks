@@ -42,7 +42,10 @@ UE가 등록하는 도구는 `SKM/SkeletalMeshModelingToolsEditorMode.cpp` 354�
 | MM2 | 스킨 가중치와 morph를 아는 편집 메시와 변환(3.1절). 구현, 빌드 전 | — |
 | MM3 | 편집 중인 메시: 자세를 따르는 미리보기, 적용, 버리기(3장) | MM1, MM2 |
 | MM4 | Toolbox와 첫 도구 둘: Smooth, Offset(4장). 구현, 빌드 전 | MM3 |
-| MM5 | Edit Skin Weights, Bind Skin | MM4 |
+| MM5a | Bind Skin, 도구가 보는 본과 정점 색([5장](05-BindSkin.ko.md)). 구현, 빌드 전 | MM4 |
+| MM5b | Edit Skin Weights: 붓과 가중치의 색([6장](06-EditSkinWeights.ko.md)) | MM5a |
+| MM5c | Edit Skin Weights: 요소 고르기, 고른 정점의 편집, 거울 | MM5b |
+| MM5d | Edit Skin Weights: 본 잠그기, 따로 보기, 프로필, 다른 메시에서 옮기기 | MM5c |
 | MM6 | Edit Skeleton | MM4 |
 | MM7 | 속성: Attribute Editor, Paint Maps, Vertex Paint, 삼각형 묶음 만들기와 칠하기 | MM4 |
 | MM8 | 변형: 조각 붓, 다시 나누는 조각 붓, Warp, Lattice, Displace | MM4 |
@@ -69,3 +72,4 @@ UE가 등록하는 도구는 `SKM/SkeletalMeshModelingToolsEditorMode.cpp` 354�
 | MMD9 | 버리기는 되돌릴 수 있는 단계다. 그래서 묻지 않는다 | UE와 같다. 창 닫기 물음의 계약(되살릴 수 있는 방법으로만 버린다)도 지킨다 |
 | MMD10 | 밖에서 에셋을 고치는 명령은 시작하기 전에 확장에 알린다 | 편집 관찰자가 알릴 때는 이미 그 편집의 Transaction이 열려 있어 적용을 따로 기록할 수 없다 |
 | MMD11 | 편집 메시의 morph는 위치 차이만 갖는다 | UE와 같다. 법선 차이는 스킨 메시 빌드가 다시 센다. 편집한 모양과 어긋난 옛 법선이 남지 않는다 |
+| MMD12 | Bind Skin의 Geodesic Voxel은 어느 본도 닿지 못한 정점을 곧은 거리로 정한다 | UE대로면 떨어진 조각이 번호가 작은 본들을 똑같이 따른다. 뜻이 없는 값이고 알리지도 않는다 |

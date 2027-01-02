@@ -1,12 +1,17 @@
+#include "BindSkinTool.h"
 #include "OffsetTool.h"
 #include "SmoothTool.h"
 
+#include <Animation/BoneHierarchy.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <MeshModelingTools/MeshToolDesc.h>
+#include <MeshModelingTools/MeshToolHost.h>
 #include <MeshModelingTools/MeshToolRegistry.h>
+#include <MeshModelingTools/Tools/BindSkinToolSettings.generated.h>
+#include <MeshModelingTools/Tools/BindSkinToolSettings.h>
 #include <MeshModelingTools/Tools/OffsetToolSettings.generated.h>
 #include <MeshModelingTools/Tools/OffsetToolSettings.h>
 #include <MeshModelingTools/Tools/SmoothToolSettings.generated.h>
@@ -19,9 +24,11 @@ namespace standard_mesh_tools_file {
 
 using MakeTool = Delegate<Result<UniquePtr<MeshTool>>(Allocator&)>;
 
+constexpr StringView SkinGroup = "Skin";
 constexpr StringView DeformGroup = "Deform";
 
 // 묶음 안의 차례다(UE SkeletalMeshModelingToolsEditorModeToolkit.cpp).
+constexpr int32 BindSkinOrder = 200;
 constexpr int32 SmoothOrder = 100;
 constexpr int32 OffsetOrder = 200;
 
@@ -30,6 +37,11 @@ Result<UniquePtr<MeshTool>> Make(Allocator& allocator) noexcept {
     auto made = UniquePtr<Tool>::TryMake(allocator, allocator);
     return made ? Result<UniquePtr<MeshTool>>::Success(UniquePtr<MeshTool>(Move(made.Value())))
                 : Result<UniquePtr<MeshTool>>::Failure(made.Error());
+}
+
+bool HasBones(const MeshToolHost& host) noexcept {
+    const BoneHierarchy* const bones = host.Bones();
+    return bones != nullptr && !bones->bones.IsEmpty();
 }
 
 } // namespace standard_mesh_tools_file
@@ -71,12 +83,30 @@ Result<void> StandardMeshTools::Register(MeshToolRegistry& registry,
         return Result<void>::Failure(offset.Error());
     }
 
+    auto bindSkin = registry.Register(
+        {.id = "BindSkin",
+         .displayName = Text(Loc("MeshTool.BindSkin.Name", "Bind Skin")),
+         .toolTip = Text(Loc("MeshTool.BindSkin.ToolTip",
+                             "Create default weights by binding the skin to bones.")),
+         .icon = ui::VectorImageKey::FromPath("MeshModeling/BindSkin"),
+         .group = SkinGroup,
+         .order = BindSkinOrder,
+         .settings = TypeIdOf<BindSkinToolSettings>(),
+         .canStart = Delegate<bool(const MeshToolHost&)>::CreateStatic(&HasBones),
+         .make = MakeTool::CreateStatic(&Make<BindSkinTool>),
+         .lease = lease});
+    if (!bindSkin) {
+        return Result<void>::Failure(bindSkin.Error());
+    }
+
     smooth_ = Move(smooth.Value());
     offset_ = Move(offset.Value());
+    bindSkin_ = Move(bindSkin.Value());
     return Result<void>::Success();
 }
 
 void StandardMeshTools::Release() noexcept {
+    bindSkin_.Reset();
     offset_.Reset();
     smooth_.Reset();
 }

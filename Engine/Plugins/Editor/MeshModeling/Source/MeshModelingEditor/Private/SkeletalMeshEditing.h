@@ -1,8 +1,12 @@
 #pragma once
 
+#include <Animation/BoneHierarchy.h>
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Localization/Text.h>
 #include <MeshModelingTools/MeshToolHost.h>
@@ -67,6 +71,14 @@ public:
     uint64 ShownRevision() const noexcept {
         return shownRevision_;
     }
+    // 머티리얼 대신 보일 정점 색이다. 비었거나 길이가 ShownMesh의 VertexIdLimit이다.
+    Span<const LinearColor> VertexColors() const noexcept {
+        return colors_.View();
+    }
+    // VertexColors가 바뀔 때마다 커진다.
+    uint64 ColorRevision() const noexcept {
+        return colorRevision_;
+    }
     // 에셋의 원본이 사본의 것과 달라질 때마다(적용과 그 되돌리기, 새로 읽기) 커진다. 미리보기가
     // 새로 쿠킹한 메시를 기다릴지 본다.
     uint64 SourceRevision() const noexcept {
@@ -118,10 +130,13 @@ public:
     Result<void> ApplyToAsset() noexcept override;
     void SettleEdits(bool keeps) noexcept override;
     ObjectHandle SettingsOuter() const noexcept override;
+    const BoneHierarchy* Bones() const noexcept override;
+    Optional<uint32> CurrentBone() const noexcept override;
     EditorPreviewViewport* Viewport() noexcept override;
     Result<WorkerScheduler*> Workers() noexcept override;
     void ShowNotice(const Text& notice) noexcept override;
     void ShowPreview(const DynamicMesh* mesh) noexcept override;
+    Result<void> ShowVertexColors(Span<const LinearColor> colors) noexcept override;
     void RequestUpdate() noexcept override;
 
     // 세부 판이 하던 편집을 끝내는 함수다(SettleEdits가 부른다). 참이면 확정, 거짓이면 버린다.
@@ -134,6 +149,10 @@ private:
     // 사본을 비운다. 단계를 떼지 못하면 Busy다.
     Result<void> Unload() noexcept;
     Result<void> WriteAsset() noexcept;
+    Result<void> ListenToBones() noexcept;
+    Result<void> CopyBones(BoneHierarchy& bones) const noexcept;
+    // 고른 본이 바뀌었으면 세션에 알린다.
+    void OnBonePicked() noexcept;
     Result<void> SyncLod(uint32 lod) noexcept;
     void OnEditedChanged() noexcept;
     void NoteChanged() noexcept;
@@ -145,12 +164,20 @@ private:
     SkinnedEditMesh edited_;
     // 사본을 처음 읽은 원본이다. 사본에 담을 자리가 없는 속성을 적용할 때 여기서 옮긴다.
     MeshSource original_;
+    // 사본을 읽은 때의 본이다.
+    BoneHierarchy bones_;
+    Array<LinearColor> colors_;
     MeshToolSession session_;
     const DynamicMesh* preview_ = nullptr;
     Text notice_{};
     Delegate<void()> changed_{};
     Delegate<void(bool)> settle_{};
+    DelegateHandle picked_{};
+    DelegateHandle skeletonChanged_{};
+    // 세션에 마지막으로 알린 지금 본이다.
+    Optional<uint32> notedBone_{};
     uint64 shownRevision_ = 1;
+    uint64 colorRevision_ = 1;
     uint64 sourceRevision_ = 1;
     // sourceRevision_를 마지막으로 키운 때의 원본이다.
     ContentHash source_{};

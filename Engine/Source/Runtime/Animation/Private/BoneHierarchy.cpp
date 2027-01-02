@@ -114,20 +114,6 @@ Result<void> AppendBone(Array<BoneInfo>& to, const BoneInfo& bone) noexcept {
     return to.TryPushBack(Move(copy));
 }
 
-Result<void> CopyHierarchy(const BoneHierarchy& from, BoneHierarchy& to) noexcept {
-    if (auto reserved = to.bones.TryReserve(from.bones.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const BoneInfo& bone : from.bones) {
-        if (auto appended = AppendBone(to.bones, bone); !appended) {
-            return appended;
-        }
-    }
-
-    return to.referencePose.TryAppend(from.referencePose.View());
-}
-
 Result<void> BuildBoneNameTable(const BoneHierarchy& hierarchy, Array<NamedItem>& out) noexcept {
     out.Clear();
     if (auto reserved = out.TryReserve(hierarchy.bones.Size()); !reserved) {
@@ -145,6 +131,22 @@ Result<void> BuildBoneNameTable(const BoneHierarchy& hierarchy, Array<NamedItem>
 } // namespace animation_detail
 
 using namespace animation_detail;
+
+Result<void> CopyBoneHierarchy(const BoneHierarchy& from, BoneHierarchy& to) noexcept {
+    to.bones.Clear();
+    to.referencePose.Clear();
+    if (auto reserved = to.bones.TryReserve(from.bones.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const BoneInfo& bone : from.bones) {
+        if (auto appended = AppendBone(to.bones, bone); !appended) {
+            return appended;
+        }
+    }
+
+    return to.referencePose.TryAppend(from.referencePose.View());
+}
 
 Result<void> ValidateBoneHierarchy(const BoneHierarchy& hierarchy, Allocator& scratch,
                                    SkeletonDiagnostic* failure) noexcept {

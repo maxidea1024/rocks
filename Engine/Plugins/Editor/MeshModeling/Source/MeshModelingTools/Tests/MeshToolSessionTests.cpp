@@ -50,6 +50,8 @@ struct ToolProbe {
     // OnPress 안에서 끝내거나 다른 도구를 켠다.
     bool endsOnPress = false;
     StringView startsOnPress{};
+    // OnPress 안에서 지금 본이 바뀐다.
+    bool picksOnPress = false;
     bool takesKeys = false;
 
     MeshToolSession* session = nullptr;
@@ -60,6 +62,7 @@ struct ToolProbe {
     uint32 finishes = 0;
     MeshToolEnd lastEnd = MeshToolEnd::Complete;
     uint32 settingsChanges = 0;
+    uint32 boneChanges = 0;
     uint32 presses = 0;
     uint32 drags = 0;
     uint32 lostPresses = 0;
@@ -161,6 +164,9 @@ public:
     void OnSettingsChanged() noexcept override {
         ++probe_.settingsChanges;
     }
+    void OnCurrentBoneChanged() noexcept override {
+        ++probe_.boneChanges;
+    }
     bool OnKeyEvent(const ui::KeyEvent&) noexcept override {
         return probe_.takesKeys;
     }
@@ -171,6 +177,12 @@ public:
             (void)probe_.session->End(MeshToolEnd::Cancel);
             // 자기 함수 안에서는 부서지지 않는다.
             return probe_.alive == 1;
+        }
+
+        if (probe_.picksOnPress) {
+            probe_.session->NoteCurrentBone();
+            // 자기 함수 안에서는 불리지 않는다.
+            return probe_.boneChanges == 0;
         }
 
         if (!probe_.startsOnPress.IsEmpty()) {
@@ -328,6 +340,13 @@ struct Fixture final : MeshToolHost {
 
         return SetCount(holder.Handle(), Committed() + 100);
     }
+    void ShowPreview(const DynamicMesh* shown) noexcept override {
+        previewClears += shown == nullptr ? 1 : 0;
+    }
+    Result<void> ShowVertexColors(Span<const LinearColor> colors) noexcept override {
+        colorClears += colors.IsEmpty() ? 1 : 0;
+        return Result<void>::Success();
+    }
     void SettleEdits(bool keeps) noexcept override {
         ++settles;
         lastSettleKeeps = keeps;
@@ -347,6 +366,8 @@ struct Fixture final : MeshToolHost {
     ErrorCode commitError = ErrorCode::None;
     ErrorCode applyError = ErrorCode::None;
     uint32 settles = 0;
+    uint32 previewClears = 0;
+    uint32 colorClears = 0;
     bool lastSettleKeeps = false;
     MeshToolRegistry tools;
     MeshToolToken firstToken;
@@ -576,6 +597,48 @@ TEST(MeshToolSession_UndoingTheStartCancels) {
     CHECK(fixture.History().UndoCount() == 0);
     CHECK(fixture.History().RedoCount() == 0);
     CHECK(!fixture.session.NeedsTick());
+}
+
+// 지금 본이 바뀐 것은 도구가 들을 수 있을 때 한 번 알린다.
+TEST(MeshToolSession_TellsTheToolAboutTheCurrentBone) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    fixture.session.NoteCurrentBone();
+    REQUIRE(fixture.session.Start("A"));
+    CHECK(fixture.first.boneChanges == 0 && !fixture.session.NeedsTick());
+    fixture.session.NoteCurrentBone();
+    CHECK(fixture.first.boneChanges == 1 && !fixture.session.NeedsTick());
+
+    // 시작이 되돌려져 쉬는 동안의 것은 돌아온 뒤에 알린다.
+    REQUIRE(fixture.History().Undo());
+    fixture.session.NoteCurrentBone();
+    fixture.session.NoteCurrentBone();
+    CHECK(fixture.first.boneChanges == 1);
+    REQUIRE(fixture.History().Redo());
+    CHECK(fixture.session.NeedsTick());
+    fixture.session.Tick(0.0);
+    CHECK(fixture.first.boneChanges == 2 && !fixture.session.NeedsTick());
+
+    // 도구의 함수 안에서 바뀌면 그 함수가 끝난 뒤의 Tick에서 알린다.
+    fixture.first.boneChanges = 0;
+    fixture.first.picksOnPress = true;
+    CHECK(fixture.session.OnPress(Pointer()));
+    fixture.session.Tick(0.0);
+    CHECK(fixture.first.boneChanges == 1);
+}
+
+// 끝난 도구와 켜지지 못한 도구가 보이던 것은 세션이 거둔다.
+TEST(MeshToolSession_ClearsWhatTheToolShowed) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.session.Start("A"));
+    CHECK(fixture.previewClears == 0 && fixture.colorClears == 0);
+    REQUIRE(fixture.session.End(MeshToolEnd::Cancel));
+    CHECK(fixture.previewClears == 1 && fixture.colorClears == 1);
+
+    fixture.first.startError = ErrorCode::Unsupported;
+    CHECK(ErrorOf(fixture.session.Start("A")) == ErrorCode::Unsupported);
+    CHECK(fixture.previewClears == 2 && fixture.colorClears == 2);
 }
 
 TEST(MeshToolSession_WaitsForABusyHistory) {
