@@ -47,20 +47,24 @@ UE는 합친 사본을 자식에 저장하고 로드할 때와 부모를 고칠 
 
 ```cpp
 // child의 부모와 바꾸기를 합친 내용을 target에 쓴다. target은 임시 객체이거나 child 자신이다.
-// parent, substitutions, skeleton, previewMesh는 쓰지 않는다.
-// 오류: 14.4절의 쓸 수 없는 부모는 InvalidArgument이고 issue가 까닭이다.
+// parent, substitutions, skeleton, previewMesh는 쓰지 않는다. 합치면서 찾은 문제(14.4절)를
+// issues에 더한다. 오류: 쓸 수 없는 부모는 InvalidArgument다.
 ROCKS_ANIMATIONTOOLS_API Result<void>
 MergeChildAnimationComposition(ObjectRegistry& registry, const ObjectAccessContext& access,
                                ObjectHandle child, ObjectHandle target,
-                               AnimationCompositionIssue* issue = nullptr) noexcept;
+                               Array<AnimationCompositionDiagnostic>& issues) noexcept;
+
+// 합친 필드를 모두 새 객체의 값으로 되돌린다. 자신에게 합친 자식을 원래대로 만든다.
+ROCKS_ANIMATIONTOOLS_API Result<void>
+ClearMergedAnimationComposition(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle composition) noexcept;
 
 // composition을 재생할 때의 내용으로 read를 부른다. 독립 컴포지션은 그대로, 자식은 합친 임시
 // 객체를 준다. 임시 객체는 돌아오기 전에 없어진다.
 ROCKS_ANIMATIONTOOLS_API Result<void>
 ReadMergedAnimationComposition(ObjectRegistry& registry, const ObjectAccessContext& access,
-                               ObjectHandle composition,
-                               const Delegate<Result<void>(const AnimationComposition&)>& read,
-                               AnimationCompositionIssue* issue = nullptr) noexcept;
+                               ObjectHandle composition, const AnimationCompositionReader& read,
+                               Array<AnimationCompositionDiagnostic>* issues = nullptr) noexcept;
 ```
 
 1. 부모의 필드를 모두 복사한다. 복사하지 않는 것은 위의 네 필드뿐이다. 필드가 늘었을 때 빠뜨리지 않게, 스키마의 필드를 모두 돌며 "복사했거나 이 목록에 있다"를 보는 시험을 둔다. UE는 블렌드 방식과 프로필, 자동 블렌드 아웃, 시간 늘이기 커브를 복사하지 않는다. 사본의 누락으로 보고 따르지 않는다.
@@ -84,7 +88,7 @@ playRate'      = playRate × |source rateScale / target rateScale| × (새 범�
 
 ## 14.3 쿠킹
 
-쿠킹 처리기는 `MergeChildAnimationComposition(child, child)`로 자식에 합친 내용을 쓰고, 검증하고, `WriteCookedPackage`를 부른 뒤 합친 필드를 다시 비운다. 성공하든 실패하든 비운다. 비우지 못하면 그 오류를 먼저 알린다. 애니메이션 그래프의 `SwapProgram`과 같은 방식이다. 편집기에만 있는 필드는 쿠킹에 남지 않으므로 부모와 바뀐 클립은 자식을 따라 들어가지 않는다.
+쿠킹 처리기는 `MergeChildAnimationComposition(child, child)`로 자식에 합친 내용을 쓰고, 검증하고, `WriteCookedPackage`를 부른 뒤 `ClearMergedAnimationComposition`으로 합친 필드를 다시 비운다. 성공하든 실패하든 비운다. 비우지 못하면 그 오류를 먼저 알린다. 애니메이션 그래프의 `SwapProgram`과 같은 방식이다. 편집기에만 있는 필드는 쿠킹에 남지 않으므로 부모와 바뀐 클립은 자식을 따라 들어가지 않는다.
 
 **다시 쿠킹할 때를 아는 것.** 자식의 Build 의존에 부모와 `target`을 더한다. 키는 Build 의존을 끝까지 따라가고 부모는 자기 클립을 Build 의존으로 적으므로, 부모와 부모의 클립을 고쳐도 자식의 키가 바뀐다. `ClassifyBuildDependency`는 고치지 않는다. `Through`로 답하면 바뀐 `source`까지 게임에 들어간다.
 
