@@ -5,11 +5,13 @@
 #include "ShellLayout.h"
 #include "ProjectsWindow.h"
 #include "ShellLevels.h"
+#include "ShellPanelMenus.h"
 #include "ShellProjectSwitch.h"
 #include "../Projects/RecentProjects.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -30,6 +32,13 @@ constexpr TextLiteral MenuWindowText = Loc("Shell.Menu.Window", "Window");
 constexpr TextLiteral MenuToolsText = Loc("Shell.Menu.Tools", "Tools");
 constexpr TextLiteral MenuBuildText = Loc("Shell.Menu.Build", "Build");
 constexpr TextLiteral ToolsProgrammingText = Loc("Shell.Menu.Tools.Programming", "Programming");
+constexpr TextLiteral ToolsInstrumentationText =
+    Loc("Shell.Menu.Tools.Instrumentation", "Instrumentation");
+constexpr TextLiteral ToolsDebugText = Loc("Shell.Menu.Tools.Debug", "Debug");
+constexpr TextLiteral WindowLevelEditorHeadingText =
+    Loc("Shell.Menu.Window.LevelEditorHeading", "Level Editor");
+constexpr TextLiteral WindowLogHeadingText = Loc("Shell.Menu.Window.LogHeading", "Log");
+constexpr TextLiteral WindowLayoutHeadingText = Loc("Shell.Menu.Window.LayoutHeading", "Layout");
 constexpr TextLiteral MenuHelpText = Loc("Shell.Menu.Help", "Help");
 constexpr TextLiteral FileOpenHeadingText = Loc("Shell.Menu.File.OpenHeading", "Open");
 constexpr TextLiteral FileSaveHeadingText = Loc("Shell.Menu.File.SaveHeading", "Save");
@@ -135,12 +144,8 @@ Result<void> ShellMenus::Register() noexcept {
         registered = registry_.RegisterMenu(owner_, ShellOutputLogContextMenuName);
     }
 
-    // Tools의 Programming 묶음은 머리글만 미리 둔다(UE MainMenu.cpp 549행 — 항목은 기능이 단다,
-    // ScriptRuntime 32.121절 c2-D5).
     if (registered) {
-        registered = registry_.AddSection(
-            owner_, ShellToolsMenuName,
-            {.name = ShellToolsProgrammingSection, .heading = ToolsProgrammingText});
+        registered = RegisterTools();
     }
 
     if (registered) {
@@ -364,32 +369,21 @@ Result<void> ShellMenus::RegisterConfiguration(StringView menu) noexcept {
 }
 
 Result<void> ShellMenus::RegisterWindow() noexcept {
-    // Window: 패널 목록(열려 있으면 체크 표시 — UE Window 메뉴처럼 누르면 열고 앞으로)과 배치 저장·
-    // 되돌리기(20.4절 4 — 실패는 Warning, 실행을 멈추지 않는다).
-    PanelRegistry* registry = &panels_;
-    auto added = registry_.AddDynamicSection(
-        owner_, ShellWindowMenuName, {.name = ShellWindowPanelsSection},
-        {.menu = MenuDynamicFill::CreateLambda(
-             [registry](ui::MenuBuilder& menu, const MenuFillContext&) noexcept -> Result<void> {
-                 for (usize index = 0; index < registry->Count(); ++index) {
-                     const StringView id = registry->IdAt(index);
-                     menu.AddEntry(
-                         registry->DisplayNameAt(index),
-                         {.execute = Delegate<void()>::CreateLambda([registry, id]() noexcept {
-                              if (auto opened = registry->Open(id); !opened) {
-                                  Log::Warning(LogEditorFramework,
-                                               "Panel '{Panel}' could not be opened ({Error})", id,
-                                               ErrorCodeName(opened.Error()));
-                              }
-                          }),
-                          .isChecked = Delegate<bool()>::CreateLambda(
-                              [registry, id]() noexcept { return registry->IsOpen(id); }),
-                          .check = ui::MenuCheckKind::Check,
-                          .toolTip = registry->ToolTipAt(index).Clone()});
-                 }
+    // 패널은 쓰임에 따라 Level Editor와 Log 묶음에 나누고, 배치를 다루는 항목과 전체 화면은 Layout
+    // 묶음에 둔다(Docs/Design/RocksStrata 20장 STD463 — UE FMainMenu::RegisterWindowMenu).
+    auto added = AddPanelSection(ShellWindowMenuName, ShellWindowPanelsSection,
+                                 WindowLevelEditorHeadingText, PanelMenuPlace::LevelEditor);
+    if (added) {
+        added = AddPanelSection(ShellWindowMenuName, ShellWindowLogSection, WindowLogHeadingText,
+                                PanelMenuPlace::Log);
+    }
 
-                 return Result<void>::Success();
-             })});
+    if (added) {
+        added = registry_.AddSection(
+            owner_, ShellWindowMenuName,
+            {.name = ShellWindowLayoutSection, .heading = WindowLayoutHeadingText});
+    }
+
     ShellLayout* layouts = &layout_;
     ShellFileNotices* notices = &fileNotices_;
     if (added) {
@@ -432,7 +426,69 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
                         .toolTip = WindowResetLayoutToolTipText}});
     }
 
+    if (added) {
+        added = registry_.AddEntry(owner_, ShellWindowMenuName, ShellWindowLayoutSection,
+                                   {.kind = MenuEntryKind::Separator});
+    }
+
+    if (added) {
+        added = registry_.AddEntry(owner_, ShellWindowMenuName, ShellWindowLayoutSection,
+                                   {.kind = MenuEntryKind::Command,
+                                    .name = "ToggleFullscreen",
+                                    .action = {.check = ui::MenuCheckKind::Check},
+                                    .command = MainFrameToggleFullscreenCommand});
+    }
+
     return added;
+}
+
+Result<void> ShellMenus::RegisterTools() noexcept {
+    // Programming의 항목은 기능이 단다(ScriptRuntime 32.121절 c2-D5). Tools와 Instrumentation은
+    // 패널에서 온다(UE FMainMenu::RegisterToolsMenu, WorkspaceMenuStructure).
+    auto added = registry_.AddSection(
+        owner_, ShellToolsMenuName,
+        {.name = ShellToolsProgrammingSection, .heading = ToolsProgrammingText});
+    if (added) {
+        added = AddPanelSection(ShellToolsMenuName, ShellToolsPanelsSection, MenuToolsText,
+                                PanelMenuPlace::Tools);
+    }
+
+    if (added) {
+        added = registry_.RegisterMenu(owner_, ShellToolsDebugMenuName);
+    }
+
+    if (added) {
+        added = AddPanelSection(ShellToolsDebugMenuName, ShellToolsPanelsSection, {},
+                                PanelMenuPlace::Debug);
+    }
+
+    if (added) {
+        added = registry_.AddSection(
+            owner_, ShellToolsMenuName,
+            {.name = ShellToolsInstrumentationSection, .heading = ToolsInstrumentationText});
+    }
+
+    if (added) {
+        added = registry_.AddEntry(owner_, ShellToolsMenuName, ShellToolsInstrumentationSection,
+                                   {.kind = MenuEntryKind::SubMenu,
+                                    .name = "Debug",
+                                    .label = ToolsDebugText,
+                                    .action = {.icon = panel_icons::Debug},
+                                    .subMenu = ShellToolsDebugMenuName});
+    }
+
+    return added;
+}
+
+Result<void> ShellMenus::AddPanelSection(StringView menu, StringView section, Text heading,
+                                         PanelMenuPlace place) noexcept {
+    PanelRegistry* panels = &panels_;
+    return registry_.AddDynamicSection(
+        owner_, menu, {.name = section, .heading = Move(heading)},
+        {.menu = MenuDynamicFill::CreateLambda(
+             [panels, place](ui::MenuBuilder& builder, const MenuFillContext&) noexcept {
+                 return AddPanelMenuEntries(builder, *panels, place);
+             })});
 }
 
 Result<void> ShellMenus::RegisterHelp() noexcept {
@@ -460,6 +516,30 @@ void ShellMenus::AttachWindow(platform::Window& window) noexcept {
 void ShellMenus::Reset() noexcept {
     owner_.Reset();
     window_ = nullptr;
+}
+
+Result<void> ShellMenus::MapFullscreenCommand(ui::CommandList& commands) noexcept {
+    return commands.Map(
+        MainFrameToggleFullscreenCommand,
+        {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ToggleFullscreen(); }),
+         .isChecked = Delegate<bool()>::CreateLambda([this]() noexcept {
+             return window_ != nullptr &&
+                    window_->GetWindowMode() != platform::WindowMode::Windowed;
+         })});
+}
+
+void ShellMenus::ToggleFullscreen() const noexcept {
+    if (window_ == nullptr) {
+        return;
+    }
+
+    const bool windowed = window_->GetWindowMode() == platform::WindowMode::Windowed;
+    auto changed = window_->SetWindowMode(windowed ? platform::WindowMode::WindowedFullscreen
+                                                   : platform::WindowMode::Windowed);
+    if (!changed) {
+        Log::Warning(LogEditorFramework, "The fullscreen mode could not be changed ({Error})",
+                     ErrorCodeName(changed.Error()));
+    }
 }
 
 void ShellMenus::RequestExit() const noexcept {

@@ -108,7 +108,8 @@ public:
                                    return MakePanel(panelContext, index);
                                }),
                            .windowSize = PanelEditorWindowSize,
-                           .icon = ui::icons::Settings},
+                           .icon = ui::icons::Settings,
+                           .menu = PanelMenuPlace::Hidden},
                  .lease = context.Lease(),
                  // 셸 self-test가 패널을 열어 부르고 닫는다(31장 세부 15).
                  .selfCheck = PanelSelfCheck::CreateLambda(

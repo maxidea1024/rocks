@@ -330,7 +330,8 @@ private:
                        .owner = AssetBrowserModuleName,
                        .makeContent = PanelContentFactory::CreateRaw(
                            this, &AssetBrowserModule::MakeReferenceViewer),
-                       .icon = panel_icons::ReferenceViewer},
+                       .icon = panel_icons::ReferenceViewer,
+                       .menu = PanelMenuPlace::Hidden},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckReferenceViewerPanel),
              .openOnRegister = false});

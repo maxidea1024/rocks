@@ -55,6 +55,8 @@ inline constexpr Guid MainFrameSaveAllCommand{MainFrameCommandDomain, 10};
 inline constexpr Guid MainFrameChooseFilesToSaveCommand{MainFrameCommandDomain, 11};
 // Edit › Configuration의 Keyboard Shortcuts...다.
 inline constexpr Guid MainFrameKeyboardShortcutsCommand{MainFrameCommandDomain, 12};
+// Window › Enable Fullscreen이다(UE FMainFrameCommands::ToggleFullscreen).
+inline constexpr Guid MainFrameToggleFullscreenCommand{MainFrameCommandDomain, 13};
 
 // Strata.AssetEditor 명령이다(UE FAssetEditorCommonCommands::SaveAsset — 창의 에셋을 저장한다).
 inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};

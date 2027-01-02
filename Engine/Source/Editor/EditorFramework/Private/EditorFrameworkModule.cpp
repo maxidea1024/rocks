@@ -1971,6 +1971,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         (void)levels.MainFrameCommands()->Unmap(MainFrameKeyboardShortcutsCommand);
     };
 
+    if (auto mapped = shellMenus.MapFullscreenCommand(*levels.MainFrameCommands()); !mapped) {
+        Log::Error(LogEditorFramework, "Enable Fullscreen could not be mapped ({Error})",
+                   ErrorCodeName(mapped.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)levels.MainFrameCommands()->Unmap(MainFrameToggleFullscreenCommand);
+    };
+
     // Element Tree 패널이다(28장 STD105 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
     if (auto registered = RegisterShellElementTree(panels, windows, elementTree); !registered) {
         return ExitCode(ShellExit::WindowFailed);

@@ -81,6 +81,7 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     entry.windowSize = desc.windowSize;
     entry.icon = desc.icon;
     entry.side = desc.side;
+    entry.menu = desc.menu;
     // 이 id의 spawner가 이미 독 영역에 있으면(뺐다가 다시 등록) 그대로 쓴다.
     const String* spawnedId = nullptr;
     for (const UniquePtr<String>& spawned : spawned_) {
@@ -650,6 +651,14 @@ const Text& PanelRegistry::DisplayNameAt(usize index) const noexcept {
 const Text& PanelRegistry::ToolTipAt(usize index) const noexcept {
     static const Text None;
     return index < entries_.Size() ? entries_[index]->toolTip : None;
+}
+
+ui::VectorImageKey PanelRegistry::IconAt(usize index) const noexcept {
+    return index < entries_.Size() ? entries_[index]->icon : ui::VectorImageKey();
+}
+
+PanelMenuPlace PanelRegistry::MenuPlaceAt(usize index) const noexcept {
+    return index < entries_.Size() ? entries_[index]->menu : PanelMenuPlace::Hidden;
 }
 
 } // namespace rocks::editor
