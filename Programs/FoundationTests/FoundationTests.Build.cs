@@ -341,7 +341,8 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/NodeGraph section 11.4 NG5a).
         ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
         // The mesh details tests (Docs/Design/MeshEditor section 8.10) open mesh packages with the editor asset session test scene of EditorBackend.
-        ["EditorMesh"] = ["Animation", "AssetTestFixtures"],
+        // The mask reader tests (MeshMaskReaderTests.cpp) load textures through the AssetRuntime manager test rig.
+        ["EditorMesh"] = ["Animation", "AssetRuntime", "AssetTestFixtures"],
         // The blend edit tests (Docs/Design/AnimationBlend section 10.10) open blend packages with the same session test scene.
         // The blend grid tests record icons with the GraphView test icon probe (GraphViewTestIconProbe.h).
         // The event comparison tests (Docs/Design/AnimationComposition section 13.14.3) put the fixture settings into events.
