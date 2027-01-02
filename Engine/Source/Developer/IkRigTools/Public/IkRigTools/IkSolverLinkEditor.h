@@ -48,6 +48,10 @@ public:
     // kind(Goals, Bones)의 목록에서 name의 줄 번호다. 없으면 −1이다.
     Result<int32> FindItem(IkSolverLinkKind kind, Name name) const noexcept;
 
+    // kind(Goals, Bones)의 목록에 적힌 이름을 줄의 차례대로 out 끝에 더한다. 빈 이름과 겹친 이름도
+    // 그대로다. 칸이 없으면 더하지 않는다.
+    Result<void> ReadItems(IkSolverLinkKind kind, Array<Name>& out) const noexcept;
+
     // --- 목표 ---
 
     // 목표를 잇는다. 목록에는 기본값인 줄을 더한다. 목표가 하나인 칸은 빈 것부터 쓰고, 모두 찼으면

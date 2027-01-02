@@ -247,6 +247,32 @@ Result<int32> IkSolverLinkEditor::FindItem(IkSolverLinkKind kind, Name name) con
     return Result<int32>::Success(-1);
 }
 
+Result<void> IkSolverLinkEditor::ReadItems(IkSolverLinkKind kind, Array<Name>& out) const noexcept {
+    const IkSolverLink* const list = IsList(kind) ? Find(kind) : nullptr;
+    if (list == nullptr) {
+        return Result<void>::Success();
+    }
+
+    SolverFields fields(registry_, access_, solver_);
+    auto count = fields.Count(list->path);
+    if (!count) {
+        return Result<void>::Failure(count.Error());
+    }
+
+    for (usize index = 0; index < count.Value(); ++index) {
+        auto item = fields.ReadItem(*list, index);
+        if (!item) {
+            return Result<void>::Failure(item.Error());
+        }
+
+        if (auto added = out.TryPushBack(item.Value()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<bool> IkSolverLinkEditor::WriteName(StringView path, Name value) noexcept {
     SolverFields fields(registry_, access_, solver_);
     auto current = fields.Read(path);
