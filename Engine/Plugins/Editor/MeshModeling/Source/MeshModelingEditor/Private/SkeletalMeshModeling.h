@@ -71,6 +71,9 @@ public:
     const SkeletalMeshEditing& Editing() const noexcept {
         return editing_;
     }
+    const EditedMeshPreview& Preview() const noexcept {
+        return preview_;
+    }
     MeshToolbox* Toolbox() const noexcept {
         return toolbox_.Get();
     }
