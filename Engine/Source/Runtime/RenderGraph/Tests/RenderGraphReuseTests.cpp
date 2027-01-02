@@ -193,6 +193,8 @@ TEST(RenderGraph_ReusedBufferStartsFromDiscard) {
 
     CHECK(graph.Lifetime(second.Value()).reusedWithinGraph);
     CHECK(bench.Count(Op::CreateBuffer) == 1);
+    // 그래프 버퍼는 크기만큼의 0을 올리지 않고 만든다.
+    CHECK(bench.device.ZeroedBufferCount() == 1);
     const GraphTransitionRecord record = FindTransition(graph, 3, second.Value().index);
     CHECK(record.before == ResourceAccess::Discard && record.after == ResourceAccess::UavCompute &&
           !record.attachment);
@@ -491,6 +493,120 @@ TEST(RenderGraph_UploadsRunBeforeTheFirstPass) {
     CHECK(record.before == ResourceAccess::Unknown &&
           record.after == ResourceAccess::VertexOrIndex);
     CHECK(bench.device.ValidationErrorCount() == 0);
+}
+
+namespace {
+
+graphics::BufferDesc StorageOf(uint64 size) noexcept {
+    graphics::BufferDesc desc;
+    desc.size = size;
+    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
+    return desc;
+}
+
+// size byte 버퍼를 올리고 전체를 view로 읽는 프레임 하나다. 보이는 인스턴스 목록이 이렇게 쓴다.
+void RunUploadFrame(GraphBench& bench, uint64 size) noexcept {
+    RenderGraph graph(bench.Next());
+    auto target = graph.CreateTexture(TargetDesc(), "Target");
+    auto list = graph.CreateBuffer(StorageOf(size), "List");
+    ExpectSetup(target.IsOk() && list.IsOk());
+    graphics::BufferViewDesc whole;
+    whole.kind = graphics::BufferViewKind::Raw;
+    auto view = graph.CreateBufferView(list.Value(), whole);
+    const uint8 data[16] = {};
+    ExpectSetup(view.IsOk() &&
+                graph.UploadBuffer(list.Value(), Span<const uint8>(data), size - 16).IsOk());
+    GraphPassAccesses accesses(graph);
+    accesses.BufferView(view.Value(), ResourceAccess::SrvGraphics).RenderTarget(target.Value());
+    ExpectSetup(graph
+                    .AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                             accesses, Draw())
+                    .IsOk());
+    ExpectSetup(graph.Execute().IsOk());
+}
+
+} // namespace
+
+// 프레임마다 크기가 조금씩 바뀌는 버퍼는 64 KiB 단위가 같으면 장치 객체를 다시 쓴다. 셰이더가 보는
+// 크기는 그 프레임에 만든 크기다.
+TEST(RenderGraph_BuffersOfNearbySizesShareAPooledBuffer) {
+    GraphBench bench;
+    RunUploadFrame(bench, 70'000);
+    CHECK(bench.Count(Op::CreateBuffer) == 1);
+    RunUploadFrame(bench, 90'000);
+    RunUploadFrame(bench, 2 * GraphBufferPageBytes);
+    CHECK(bench.Count(Op::CreateBuffer) == 1);
+    RunUploadFrame(bench, 2 * GraphBufferPageBytes + 16);
+    CHECK(bench.Count(Op::CreateBuffer) == 2);
+
+    const Span<const graphics::BufferViewDesc> views = bench.device.BufferViewLog();
+    REQUIRE(views.Size() == 4);
+    CHECK(views[0].elementCount == 70'000 / 4);
+    CHECK(views[1].elementCount == 90'000 / 4);
+    CHECK(views[2].elementCount == 2 * GraphBufferPageBytes / 4);
+    CHECK(views[3].elementCount == 2 * GraphBufferPageBytes / 4 + 4);
+    CHECK(bench.device.ValidationErrorCount() == 0);
+}
+
+// 같은 그래프 안에서도 크기가 다른 버퍼가 앞 버퍼의 장치 객체를 이어 쓴다. export하는 버퍼는 만든
+// 크기 그대로라 섞이지 않는다.
+TEST(RenderGraph_ExportedBuffersKeepTheirExactSize) {
+    GraphBench bench;
+    RenderGraph graph(bench.Next());
+    auto target = graph.CreateTexture(TargetDesc(), "Target");
+    auto first = graph.CreateBuffer(BufferOf(64), "First");
+    auto second = graph.CreateBuffer(BufferOf(1000), "Second");
+    auto history = graph.CreateBuffer(BufferOf(64), "History");
+    REQUIRE(target && first && second && history);
+    GraphPassAccesses a0(graph);
+    a0.RenderTarget(target.Value());
+    REQUIRE(graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects, a0,
+                          Draw()));
+    const GraphBuffer buffers[] = {first.Value(), second.Value(), history.Value()};
+    for (const GraphBuffer buffer : buffers) {
+        GraphPassAccesses write(graph);
+        write.Buffer(buffer, ResourceAccess::UavCompute);
+        REQUIRE(graph.AddPass(ComputeName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                              write, Draw()));
+    }
+
+    auto exported = graph.ExportBuffer(history.Value());
+    REQUIRE(exported);
+    REQUIRE(graph.Execute());
+    CHECK(graph.Lifetime(second.Value()).reusedWithinGraph);
+    CHECK(!graph.Lifetime(history.Value()).reusedWithinGraph);
+    CHECK(bench.Count(Op::CreateBuffer) == 2);
+    CHECK(!bench.RetireHandle(exported.Value()));
+}
+
+// 풀에서 찾는 크기의 규칙이다.
+TEST(RenderGraph_PooledBufferDescRoundsToPages) {
+    CHECK(GraphResourcePool::PooledBufferDesc(StorageOf(4)).size == GraphBufferPageBytes);
+    CHECK(GraphResourcePool::PooledBufferDesc(StorageOf(GraphBufferPageBytes)).size ==
+          GraphBufferPageBytes);
+    CHECK(GraphResourcePool::PooledBufferDesc(StorageOf(GraphBufferPageBytes + 4)).size ==
+          2 * GraphBufferPageBytes);
+
+    // 구조화 버퍼는 원소의 배수를 지키고 원래 크기보다 작아지지 않는다.
+    graphics::BufferDesc structured;
+    structured.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Structured;
+    structured.stride = 48;
+    structured.size = 48 * 1365;
+    CHECK(GraphResourcePool::PooledBufferDesc(structured).size == 48 * 1365);
+    structured.size = 48 * 1366;
+    CHECK(GraphResourcePool::PooledBufferDesc(structured).size == 48 * 2730);
+    // 규칙에 어긋난 desc는 고치지 않는다(장치가 거절한다).
+    structured.size = 50;
+    CHECK(GraphResourcePool::PooledBufferDesc(structured).size == 50);
+
+    graphics::BufferDesc constant;
+    constant.usage = graphics::BufferUsage::Constant;
+    constant.size = 64;
+    CHECK(GraphResourcePool::PooledBufferDesc(constant).size == 64);
+    graphics::BufferDesc acceleration;
+    acceleration.usage = graphics::BufferUsage::AccelerationStructure;
+    acceleration.size = 1024;
+    CHECK(GraphResourcePool::PooledBufferDesc(acceleration).size == 1024);
 }
 
 // 남은 pass가 쓰지 않는 자원의 업로드는 하지 않는다(할당도 없다).

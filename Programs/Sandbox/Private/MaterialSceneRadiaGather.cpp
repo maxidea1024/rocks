@@ -9,6 +9,7 @@
 #include "MaterialSceneRadiaReflection.h"
 #include "MaterialSceneRadiaRough.h"
 #include "MaterialSceneRadiaSmoke.h"
+#include "VolumetricFogTestSettings.h"
 
 using namespace rocks;
 
@@ -535,6 +536,7 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     RadiaLightingSceneStep lighting;
     lighting.radiosity = true;
     render::RendererSystemSettings settings = RadiaLightingSceneSettings(lighting);
+    settings.volumetricFog = TestVolumetricFogSettings();
     // 작은 그림이라 probe를 촘촘히 놓는다.
     settings.radia.probe.downsample = 8;
     // 방 안에서도 광선이 world probe에 닿게 칸(25 cm, 50 cm)을 작게 한다.

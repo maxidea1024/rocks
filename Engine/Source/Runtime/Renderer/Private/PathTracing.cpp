@@ -115,6 +115,7 @@ ViewDesc PathTracingViewOf(const ViewDesc& view, const PathTracingSystemSettings
     lowered.visualizeSuperResolution = false;
     lowered.radiaVisualization = RadiaVisualization::None;
     lowered.polyteVisualization = PolyteVisualization::None;
+    lowered.virtualShadowVisualization = VirtualShadowVisualization::None;
     lowered.layeredVisualization = LayeredVisualization::None;
     return lowered;
 }

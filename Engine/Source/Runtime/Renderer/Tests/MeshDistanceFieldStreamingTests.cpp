@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "MeshDistanceFieldTestData.h"
 
 #include <Base/InitializerList.h>
@@ -459,7 +459,7 @@ TEST(MeshDistanceFieldStreaming_ReleasingAssetIsNotShared) {
 // 열쇠는 남는다.
 TEST(MeshDistanceFieldStreaming_NewSourceTakesTheShape) {
     SystemAllocator allocator;
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     Field field(allocator);
     REQUIRE(field.BuildSphere(50.0, 0.8, 4, 3));
@@ -482,7 +482,7 @@ TEST(MeshDistanceFieldStreaming_NewSourceTakesTheShape) {
 // 열쇠가 같은데 거리장이 다르면 나누지 않고 Error를 남긴다. 빈 열쇠는 늘 따로다.
 TEST(MeshDistanceFieldStreaming_DifferentFieldsAreNotShared) {
     SystemAllocator allocator;
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     Field field(allocator);
     Field larger(allocator);

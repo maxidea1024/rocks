@@ -906,6 +906,19 @@ TEST(ShaderCore_LibraryRoundTrip) {
     REQUIRE(view.Find(sample.entries[0].key, vertex));
     REQUIRE(view.Find(sample.entries[2].key, pixel));
     CHECK(vertex.codeIndex == pixel.codeIndex);
+    // 담긴 코드는 모두 찾고, 앞뒤와 사이의 없는 hash는 찾지 않는다.
+    CHECK(view.CodeCount() > 1);
+    for (uint32 index = 0; index < view.CodeCount(); ++index) {
+        ContentHash known = view.CodeHash(index);
+        CHECK(view.ContainsCode(known));
+        known.bytes[ContentHash::Bytes - 1] ^= 1;
+        CHECK(!view.ContainsCode(known));
+    }
+
+    ContentHash outside;
+    CHECK(!view.ContainsCode(outside));
+    memset(outside.bytes, 0xFF, sizeof(outside.bytes));
+    CHECK(!view.ContainsCode(outside) && !ShaderLibraryView().ContainsCode(outside));
     ShaderLibraryEntry missing;
     CHECK(!view.Find(ShaderLibraryKey{0, LibraryVertexName.hash, NoVertexInputType, 1}, missing));
     CHECK(!view.Find(ShaderLibraryKey{10, 0, 0, 0}, missing));

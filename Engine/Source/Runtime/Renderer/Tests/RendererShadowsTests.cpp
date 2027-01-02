@@ -1,6 +1,7 @@
+#include "../../RenderBase/Tests/CapturedLogs.h"
+
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/RenderLane.h>
@@ -10,8 +11,6 @@
 #include <Renderer/ShadowSetup.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
-#include <Platform/Fatal.h>
-#include <string.h>
 
 // RS3a 렌더러 그림자 프레임 시험이다(Docs/Design/Renderer 26.2–26.4절): 그림자 directional 하나
 // (priority 우선, 나머지 계수), view마다 CSM(분할 화면 두 view), 공유 local(spot 하나·point 면
@@ -24,6 +23,7 @@ using render::RenderLightAdd;
 using render::RenderLightDesc;
 using render::RenderLightId;
 using render::ShadowViewKind;
+using render::testing::CapturedLogs;
 
 namespace {
 
@@ -59,70 +59,6 @@ RenderLightDesc Local(render::RenderLightKind kind, const Vec3d& position,
 
     return light;
 }
-
-// Warning 템플릿을 세는 sink다(Manual 모드에서 Pump로 받는다).
-class TemplateCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 32;
-    static constexpr usize TextBytes = 192;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (count < MaxRecords) {
-            levels[count] = event.level;
-            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
-                                    ? event.messageTemplate.ByteCount()
-                                    : TextBytes - 1;
-            memcpy(templates[count], event.messageTemplate.Data(), bytes);
-            templates[count][bytes] = 0;
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 Count(LogLevel level, const char* text) const noexcept {
-        uint32 matches = 0;
-        for (uint32 index = 0; index < count; ++index) {
-            matches += levels[index] == level && strcmp(templates[index], text) == 0 ? 1u : 0u;
-        }
-
-        return matches;
-    }
-
-    LogLevel levels[MaxRecords]{};
-    char templates[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-struct CapturedLogs {
-    CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
-        {
-            LogSystem reset(allocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        if (!logs.Start() || !logs.AddSink(capture)) {
-            platform::Fatal("Manual log system did not start");
-        }
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Count(LogLevel level, const char* text) noexcept {
-        (void)logs.Pump();
-        return capture.Count(level, text);
-    }
-
-    SystemAllocator allocator;
-    TemplateCapture capture;
-    LogSystem logs;
-};
 
 constexpr const char* AtlasFullTemplate =
     "Shadow atlas ({Size} texels) is full: {Demoted} shadows were drawn at a lower resolution and "

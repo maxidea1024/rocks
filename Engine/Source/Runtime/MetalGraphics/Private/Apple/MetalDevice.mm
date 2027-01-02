@@ -198,7 +198,7 @@ Result<void> MetalDevice::Initialize(const DeviceDesc& desc) noexcept {
         // 업로드 ring(GX8): Shared 버퍼 하나를 나눠 쓴다.
         const uint64 ringBytes =
             desc.uploadRingBytes != 0 ? desc.uploadRingBytes : DefaultUploadRingBytes;
-        auto ringReset = ring_.Reset(ringBytes);
+        auto ringReset = ring_.Reset(ringBytes, desc.uploadRingBytes != 0 ? 0 : MaxUploadRingBytes);
         if (!ringReset) {
             return ringReset;
         }
@@ -585,7 +585,7 @@ Result<void> MetalDevice::Fail(const char* stage, NSError* error) noexcept {
         failureCode_ = 0;
     }
 
-    auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+    auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
     (void)assigned;
     failureTruncated_ = CopyTruncated(failureStage_, sizeof(failureStage_), stage);
     // 실패는 호출자가 결과·LastError로 받아 결정하는 쪽이 기록한다(LoggingSystem 13절).
@@ -594,7 +594,7 @@ Result<void> MetalDevice::Fail(const char* stage, NSError* error) noexcept {
 }
 
 Result<void> MetalDevice::Fail(const char* message) noexcept {
-    auto assigned = lastError_.TryAssign(StringView(message, platform::CStringLength(message)));
+    auto assigned = ErrorText().TryAssign(StringView(message, platform::CStringLength(message)));
     (void)assigned;
     failureTruncated_ = CopyTruncated(failureStage_, sizeof(failureStage_), message);
     failureCode_ = 0;
@@ -603,7 +603,7 @@ Result<void> MetalDevice::Fail(const char* message) noexcept {
 }
 
 Result<void> MetalDevice::Reject(const Diagnostic& message) noexcept {
-    auto assigned = lastError_.TryAssign(StringView(message.CStr(), message.Length()));
+    auto assigned = ErrorText().TryAssign(StringView(message.CStr(), message.Length()));
     (void)assigned;
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }

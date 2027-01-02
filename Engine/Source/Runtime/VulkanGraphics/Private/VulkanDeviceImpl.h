@@ -12,6 +12,7 @@
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PipelineCompileScope.h>
 #include <Graphics/ResourceAccess.h>
 #include <Graphics/ShaderBindings.h>
 #include <Graphics/SplitTransitionTracker.h>
@@ -80,8 +81,8 @@ inline constexpr uint64 VertexOffsetAlignment = 4;
 inline constexpr uint32 ConstantBytes = MaxDrawConstantBytes;
 // 소멸 때까지 놓지 않을 회수 항목의 fence 값이다.
 inline constexpr uint64 RetainUntilDestructionFence = NumericLimits<uint64>::Max();
-// 한 업로드 묶음 안에서 겹침을 추적하는 버퍼 쓰기 구간 수다(넘치면 barrier를 두고 비운다).
-inline constexpr uint32 MaxTrackedBufferWrites = 64;
+// 한 업로드 묶음 안에서 겹침을 추적하는 버퍼 구간(쓰기와 읽기) 수다(넘치면 barrier를 두고 비운다).
+inline constexpr uint32 MaxTrackedBufferAccesses = 64;
 // transient heap 메모리 종류를 정할 때 만드는 대표 자원의 크기다(버퍼 byte, 이미지 한 변). 메모리
 // 종류 bit는 크기와 무관하므로 작은 값이면 된다.
 inline constexpr uint64 HeapProbeBufferBytes = 64 * 1024;
@@ -572,6 +573,7 @@ public:
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                         Span<const uint8> pixels) noexcept override;
     PixelFormatCaps GetPixelFormatCaps(PixelFormat format) const noexcept override;
@@ -619,6 +621,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -818,11 +823,12 @@ private:
         uint8* data = nullptr;
     };
 
-    // 한 업로드 묶음 안의 버퍼 쓰기 구간이다(WAW barrier 판정).
-    struct BufferWrite {
+    // 한 업로드 묶음 안에서 복사가 쓰거나 읽은 버퍼 구간이다(barrier 판정).
+    struct TrackedBufferAccess {
         VkBuffer buffer = VK_NULL_HANDLE;
         uint64 begin = 0;
         uint64 end = 0;
+        bool write = false;
     };
 
     // --- VulkanDevice.cpp ---
@@ -833,6 +839,12 @@ private:
     // 실패 진단을 LastError(와 생성 중이면 report)에 남기고 오류를 돌려준다.
     Result<void> Fail(const char* stage, VkResult result) noexcept;
     Result<void> FailCode(const char* stage, ErrorCode code, const char* detail) noexcept;
+    // 지금 실패 문구를 적을 곳이다. 문맥이 걸린 파이프라인 만들기면 그 호출의 문구고, 아니면
+    // lastError_다.
+    String& ErrorText() noexcept {
+        return compiles_.ErrorText(lastError_);
+    }
+
     // 엔진 자체 상태 추적이 찾은 검증 오류를 센다(ValidationErrorCount, LastError). 처음
     // MaxLoggedTrackedValidationErrors개는 true를 돌려주어 부른 쪽이 원인을 Warning으로 남기게
     // 한다.
@@ -849,7 +861,8 @@ private:
     template <class T>
     Result<T> UnsupportedFormat(PixelFormat format) noexcept {
         auto failed = FailCode("pixel format", ErrorCode::Unsupported, PixelFormatName(format));
-        auto appended = lastError_.TryAppend(StringView(" is not supported by the Vulkan backend"));
+        auto appended =
+            ErrorText().TryAppend(StringView(" is not supported by the Vulkan backend"));
         (void)appended;
         return Result<T>::Failure(failed.Error());
     }
@@ -882,8 +895,9 @@ private:
     // 할당기 메모리에 둔다.
     Result<TextureHandle> CreateTextureIn(const TextureDesc& desc, Span<const uint8> pixels,
                                           const Placement* placement) noexcept;
+    // zeroed면 초기 데이터 대신 0으로 채우는 기록을 쌓는다.
     Result<BufferHandle> CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
-                                        const Placement* placement) noexcept;
+                                        const Placement* placement, bool zeroed = false) noexcept;
 
     // --- VulkanAccelerationStructures.cpp ---
     // 검사를 마친 BLAS 빌드 하나다.
@@ -968,10 +982,12 @@ private:
     // SetDrawConstants 거부(묶인 파이프라인 없음, 크기가 선언과 다름)의 InvalidArgument다.
     Result<void> RejectDrawConstantSize(bool pipelineBound, usize bytes,
                                         uint32 drawConstantBytes) noexcept;
-    // 장치 셰이더의 SPIR-V module과 진입점 이름(OpEntryPoint)이다. 진입점이 없으면
-    // InvalidArgument다.
-    Result<VkShaderModule> CreateShaderModule(const DeviceShaderCode& shader,
-                                              char (&entry)[64]) noexcept;
+    // 장치 셰이더의 진입점 이름(OpEntryPoint)이다. 없으면 InvalidArgument다.
+    Result<void> ShaderEntryPoint(const DeviceShaderCode& shader, char (&entry)[64]) noexcept;
+    // SPIR-V module을 만든다. 장치의 상태를 읽지 않으므로 잠금을 놓고 부를 수 있다. 실패하면
+    // module은 VK_NULL_HANDLE이고 문구는 부르는 쪽이 잠금을 쥔 뒤에 적는다.
+    VkResult CreateShaderModule(const DeviceShaderCode& shader,
+                                VkShaderModule& module) const noexcept;
 
     // --- VulkanCommands.cpp ---
     Result<void> BeginRecording() noexcept;
@@ -1119,11 +1135,26 @@ private:
     // --- VulkanUpload.cpp ---
     Result<void> CreateUploadRing(const DeviceDesc& desc) noexcept;
     Result<void> OpenUploadList() noexcept;
+    // 업로드 ring을 size byte가 들어갈 때까지 두 배씩 키운다(잠금 안). 옛 버퍼는 그것을 읽는
+    // 업로드의 fence 뒤에 놓는다. 상한에 닿았거나, size가 상한보다 크거나, 메모리를 얻지 못하면
+    // false이고 ring은 그대로다.
+    bool GrowUploadRing(uint64 size) noexcept;
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> RecordBufferUpload(VkBuffer target, uint64 offset,
                                     Span<const uint8> data) noexcept;
     void RecordBufferCopy(VkBuffer source, uint64 sourceOffset, VkBuffer target,
                           uint64 targetOffset, uint64 size) noexcept;
+    // target [offset, + size)를 쓰기 전에 부른다. 같은 묶음의 앞 쓰기나 읽기와 겹치면 barrier를
+    // 두고 이 쓰기를 적는다. source가 있으면 그 구간을 앞에서 썼는지도 본다.
+    void TrackBufferWrite(VkBuffer target, uint64 offset, uint64 size, VkBuffer source,
+                          uint64 sourceOffset) noexcept;
+    // 다른 버퍼를 원본으로 읽는 복사를 쌓은 바로 뒤에 부른다. 같은 묶음의 뒤 쓰기가 이 읽기를
+    // 앞지르지 않게 구간을 적는다.
+    void TrackBufferRead(VkBuffer source, uint64 offset, uint64 size) noexcept;
+    // 앞선 복사 모두와 뒤 복사 사이에 barrier를 두고 적은 구간을 비운다.
+    void SeparateBufferCopies() noexcept;
+    // 새 버퍼 전체를 0으로 채우는 기록을 쌓는다(잠금 안).
+    Result<void> RecordBufferZero(VkBuffer target, uint64 size) noexcept;
     Result<void> RecordTextureUpload(const TextureRecord& record, uint32 firstMip, uint32 count,
                                      Span<const uint8> pixels, bool initial) noexcept;
     void RecordTextureCopy(const TextureRecord& record, uint32 mipLevel, VkBuffer source,
@@ -1237,6 +1268,8 @@ private:
     // 있으므로(concurrentResourceCreation) 자원 표·descriptor·명령 버퍼·업로드 기록·회수 목록을
     // 만지는 모든 호출이 잡는다. fence API는 잡지 않는다.
     mutable platform::Mutex gate_;
+    // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
+    PipelineCompileState compiles_;
 
     // 프레임 기록.
     VkCommandBuffer frame_ = VK_NULL_HANDLE;
@@ -1312,8 +1345,8 @@ private:
     uint32 uploadRecord_ = 0;
     bool uploadOpen_ = false;
     uint64 dedicatedUploads_ = 0;
-    BufferWrite bufferWrites_[MaxTrackedBufferWrites];
-    uint32 bufferWriteCount_ = 0;
+    TrackedBufferAccess bufferAccesses_[MaxTrackedBufferAccesses];
+    uint32 bufferAccessCount_ = 0;
     StagingSourceImpl stagingSource_;
     UniquePtr<StagingPool> staging_;
     // staging 블록 소유 목록이다(memoryGate_ 안에서 만진다).

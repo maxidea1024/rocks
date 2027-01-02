@@ -16,6 +16,8 @@ OS 헤더·호출은 플랫폼 private backend와 테스트용 OS adapter만 사
 |---|---|
 | `Thread::Start(entry, context, options)` | 비복사·비이동 Thread에서 실행 시작. 실패하면 새 join 소유권을 만들지 않음. null entry 거부. allocator·STL·Core 의존 없음. `ThreadOptions`로 이름·우선순위·스택 크기를 지정(아래 "스레드 옵션") |
 | `CopyCurrentThreadName(buffer, capacity)` | 현재 스레드의 OS 이름을 UTF-8로 복사하고 길이를 반환. 이름이 없거나 buffer가 모자라면 0. 진단·시험용 |
+| `Thread::TrySetPriority(priority)` | 실행 중인 스레드의 우선순위를 밖에서 바꿈. OS나 드라이버 호출 안에 있어도 적용됨. OS가 거부했거나 시작 전·끝난 뒤면 거짓이고 그대로임. 기다려야 할 스레드를 기다리는 동안만 올리는 데 씀 |
+| `TrySetCurrentThreadPriority(priority)` | 현재 스레드의 우선순위를 바꿈. 거짓이면 그대로임. `Normal`도 실제로 적음. Android는 권한이 없으면 내린 것을 다시 올리지 못할 수 있음 |
 | `WaitForCompletion(timeoutMs)` | entry 반환을 기다림. timeout은 실행 취소나 소유권 반환이 아님. CRT/TLS 종료까지 완료되었다는 뜻이 아님 |
 | `Join()` | native 스레드와 TLS 정리까지 회수하는 무기한 대기. 자기 자신은 SelfJoin, 진행 중 다른 Join은 Busy. 성공 후 재시작 가능 |
 | `Mutex` / `LockGuard` | 비재귀 상호 배제와 scope 반환. 보호 중인 데이터의 의미와 lock 순서는 상위 계층 책임 |
@@ -40,7 +42,7 @@ Mutex·ConditionVariable·Event·Semaphore 자체를 다른 호출과 동시에 
 | `priority` | `Lowest`·`BelowNormal`·`Normal`·`AboveNormal`·`Highest`. 범위 밖 값은 `InvalidArgument` | `THREAD_PRIORITY_*` 다섯 단계 | `SCHED_OTHER` 최소·가운데((최소 + 최대) / 2, 부모 상속값이 아님)·최대를 다섯 단계로 나눈 값 | nice 19·10·0·-4·-8(`android.os.Process` 값) |
 | `stackBytes` | 0이면 플랫폼 기본. `MaxThreadStackBytes`(1 GiB) 초과는 `InvalidArgument` | `_beginthreadex` 예약 크기(`STACK_SIZE_PARAM_IS_A_RESERVATION`) | `pthread_attr_setstacksize`(`PTHREAD_STACK_MIN`·page 단위로 올림) | macOS와 같음 |
 
-이름과 우선순위는 새 스레드가 entry를 부르기 전에 그 스레드 안에서 적용한다(macOS는 자기 스레드에만 이름을 붙일 수 있어 방식을 하나로 맞췄다). 둘은 OS 힌트라 OS가 거부해도(권한 부족으로 음수 nice 거부 등) Start는 성공하고 기본값으로 실행한다. 스택은 생성 때 적용하며 예약할 수 없으면 스레드를 만들지 않는다. 시험(`ThreadOptionsTests.cpp`)은 이름 왕복(ASCII 15 byte·한글 앞부분), 같은 Thread 재사용 때 이전 이름이 남지 않음, 잘못된 입력의 시작 거부, 기본 스택(Windows 1 MiB)보다 큰 지역 배열을 쓰는 8 MiB 스택, 다섯 우선순위의 실행을 확인한다. 우선순위의 실제 적용 값은 공통 API로 읽을 수 없어 확인하지 않는다.
+이름과 우선순위는 새 스레드가 entry를 부르기 전에 그 스레드 안에서 적용한다(macOS는 자기 스레드에만 이름을 붙일 수 있어 방식을 하나로 맞췄다). 둘은 OS 힌트라 OS가 거부해도(권한 부족으로 음수 nice 거부 등) Start는 성공하고 기본값으로 실행한다. 스택은 생성 때 적용하며 예약할 수 없으면 스레드를 만들지 않는다. 시험(`ThreadOptionsTests.cpp`)은 이름 왕복(ASCII 15 byte·한글 앞부분), 같은 Thread 재사용 때 이전 이름이 남지 않음, 잘못된 입력의 시작 거부, 기본 스택(Windows 1 MiB)보다 큰 지역 배열을 쓰는 8 MiB 스택, 다섯 우선순위의 실행을 확인한다. `Start`가 준 우선순위의 실제 값은 OS가 거부할 수 있어 확인하지 않는다. 실행 중에 바꾼 우선순위는 `TryGetCurrentThreadPriority`로 다시 읽어 확인한다.
 
 ## 시간과 backend 의미
 

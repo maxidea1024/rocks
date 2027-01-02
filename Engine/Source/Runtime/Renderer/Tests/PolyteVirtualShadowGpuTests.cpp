@@ -1,4 +1,5 @@
 #include "VirtualShadowGpuBench.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -172,7 +173,7 @@ struct DrawBench {
 
         const auto buffers = pages.BeginView(
             frame, 0,
-            VirtualShadowScreenOf(bench.renderer.Views()[0].view, VirtualShadowSettings{}));
+            VirtualShadowScreenOf(bench.renderer.Views()[0].view, PlainVirtualShadowSettings()));
         if (!buffers || !pages.FinishView(frame, {}, {})) {
             return false;
         }

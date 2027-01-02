@@ -33,6 +33,11 @@ inline constexpr shader::ShaderParameterLayout LocalMaskLayouts[] = {
     shader::ShaderParameterLayoutOf<VirtualShadowLocalMaskParameters>(),
     shader::ShaderParameterLayoutOf<VirtualShadowMaskConstants>()};
 
+inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowVisualizeParameters>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowVisualizeConstants>()};
+
 inline constexpr shader::ShaderParameterLayout RedrawLayouts[] = {
     shader::ShaderParameterLayoutOf<VirtualShadowRedrawParameters>(),
     shader::ShaderParameterLayoutOf<VirtualShadowRedrawConstants>()};
@@ -106,6 +111,9 @@ inline constexpr shader::ShaderTypeDesc DirectionalMaskDesc = MakePageType(
 inline constexpr shader::ShaderTypeDesc LocalMaskDesc =
     MakePageType(VirtualShadowLocalMaskComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowLocalMask.rsf", LocalMaskLayouts);
+inline constexpr shader::ShaderTypeDesc VisualizeDesc =
+    MakePageType(VirtualShadowVisualizeComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowVisualize.rsf", VisualizeLayouts);
 inline constexpr shader::ShaderTypeDesc MeshCullDesc =
     MakePageType(VirtualShadowMeshCullComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowMeshCull.rsf", MeshLayouts);

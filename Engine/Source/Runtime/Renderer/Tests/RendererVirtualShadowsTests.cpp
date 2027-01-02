@@ -430,14 +430,13 @@ TEST(RendererVirtualShadows_TerrainLodsFollowTheView) {
 uint32 DrawnLods(const Bench& bench, usize view, bool clipmap) noexcept {
     const render::VirtualShadowMeshDraws& draws = bench.Virtual().View(view).draws;
     uint32 lods = 0;
-    for (const render::VirtualShadowMeshCandidate& candidate : draws.Candidates()) {
-        const uint32 map = draws.Lights()[candidate.light].firstMap;
+    for (const render::VirtualShadowMeshGroup& group : draws.View().groups) {
+        const uint32 map = draws.Lights()[group.light].firstMap;
         if (bench.Virtual().Maps()->Maps()[map].clipmap != clipmap) {
             continue;
         }
 
-        for (const uint32 draw :
-             draws.DrawLists().Slice(candidate.firstDraw, candidate.drawCount)) {
+        for (const uint32 draw : draws.DrawLists().Slice(group.firstDraw, group.drawCount)) {
             const uint32 mesh = draws.Draws()[draw].mesh.slot.index;
             lods |= mesh == 0 ? 0u : 1u << (mesh - 1);
         }
