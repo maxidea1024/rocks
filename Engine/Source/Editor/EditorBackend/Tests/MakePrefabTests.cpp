@@ -4,15 +4,18 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/MakePrefab.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <Object/Event.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <WorldTestFixtures/EntityReferenceFixture.generated.h>
+#include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 
 // 레벨에서 고른 Actor로 prefab을 만드는 시험이다(Docs/Design/Prefab/42-Pf10gMakePrefab.ko.md).
@@ -34,6 +37,7 @@ using editor::PlacePrefabsRecorded;
 using editor::PrefabPivotKind;
 using editor::TransactionScope;
 using world_fixture::EntityReferenceProbeComponent;
+using world_fixture::NativePayloadComponent;
 using world_fixture::PrefabEventComponent;
 
 namespace {
@@ -397,6 +401,160 @@ TEST(MakePrefab_RefusesReadOnlyLevel) {
     CHECK(scene.failure.refusal == MakePrefabRefusal::ReadOnlyLevel);
     CHECK(scene.IsFree(CampPath));
     CHECK(scene.IsAlive(actor));
+}
+
+// 지형의 높이나 칠한 식생처럼 값이 아닌 편집 데이터가 있으면 거부한다. prefab은 그것을 담지 못해
+// 조용히 사라지기 때문이다. 데이터가 비어 있으면 만든다.
+TEST(MakePrefab_RefusesNativeEditData) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    MakeScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    const ObjectHandle actor = scene.SpawnPlain(Vec3d(100.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull());
+    auto payload = world.AddComponent<NativePayloadComponent>(actor);
+    REQUIRE(payload);
+    const auto setEmpty = [&](bool empty) noexcept {
+        return world.With<NativePayloadComponent>(
+            payload.Value(),
+            [&](NativePayloadComponent& value) noexcept { value.writeEmpty = empty; });
+    };
+    const usize before = scene.PlacedCount();
+    REQUIRE(setEmpty(false));
+    const ObjectHandle chosen[] = {actor};
+    CHECK(scene.Make(chosen).Error() == ErrorCode::Unsupported);
+    CHECK(scene.failure.refusal == MakePrefabRefusal::NativeData);
+    CHECK(scene.failure.asset == AssetId{});
+    CHECK(scene.IsFree(CampPath));
+    CHECK(scene.IsAlive(actor) && scene.IsAlive(payload.Value()));
+    CHECK(scene.PlacedCount() == before);
+
+    REQUIRE(setEmpty(true));
+    CHECK(scene.Make(chosen));
+    CHECK(scene.PlacedCount() == before + 1);
+}
+
+// 더한 Component를 이름 경로로 가리키던 밖의 값은 새 인스턴스의 같은 Component로 풀린다.
+TEST(MakePrefab_KeepsAddedComponentPath) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    MakeScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    const ObjectHandle actor = scene.SpawnPlain(Vec3d(100.0, 0.0, 0.0));
+    const ObjectHandle outside = scene.SpawnPlain(Vec3d(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull() && !outside.IsNull());
+    auto added = world.AddComponent<PrefabEventComponent>(actor);
+    auto probe = world.AddComponent<EntityReferenceProbeComponent>(outside);
+    REQUIRE(added && probe);
+    auto ref = world.MakeEntityRef(env.allocator, added.Value(), scene.Level());
+    REQUIRE(ref);
+    REQUIRE(!ref.Value().subPath.IsEmpty());
+    REQUIRE(world.With<EntityReferenceProbeComponent>(
+        probe.Value(), [&](EntityReferenceProbeComponent& value) noexcept {
+            return value.target.Assign(ref.Value());
+        }));
+    const auto pointed = [&]() noexcept {
+        auto read = world.With<EntityReferenceProbeComponent>(
+            probe.Value(), [&](EntityReferenceProbeComponent& value) noexcept {
+                return value.target.ToRef(env.allocator);
+            });
+        return read ? world.Resolve(read.Value(), scene.Level()) : ObjectHandle{};
+    };
+    REQUIRE(pointed() == added.Value());
+
+    const ObjectHandle chosen[] = {actor};
+    auto made = scene.Make(chosen);
+    REQUIRE(made);
+    const Array<ObjectHandle> placed = scene.ActorsOf(made.Value());
+    REQUIRE(placed.Size() == 1);
+    const ObjectHandle fresh = pointed();
+    REQUIRE(!fresh.IsNull());
+    CHECK(!(fresh == added.Value()));
+    CHECK(world.GetOwningActor(fresh) == placed[0]);
+    CHECK(world.With<PrefabEventComponent>(fresh, [](PrefabEventComponent&) noexcept {}));
+
+    REQUIRE(world.Settle());
+    REQUIRE(scene.History().Undo());
+    CHECK(pointed() == added.Value());
+}
+
+// 에셋을 만든 뒤 레벨을 바꾸다가 실패하면 레벨은 처음 그대로이고, 남은 에셋을 알려 준다.
+TEST(MakePrefab_FailureAfterAssetRestoresLevel) {
+    // 시도마다 에셋이 하나씩 남아 느려지므로 할당을 고르게 건너뛰며 본다.
+    constexpr uint64 SampleCount = 128;
+    // failing이 env보다 오래 산다. 레벨 세션이 둘 다 쓴다.
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    MakeScene scene(env);
+    REQUIRE(scene.Start(&failing));
+    World& world = scene.GetWorld();
+    const Vec3d place(100.0, 20.0, 30.0);
+    const ObjectHandle actor = scene.SpawnPlain(place);
+    const ObjectHandle outside = scene.SpawnPlain(Vec3d(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull() && !outside.IsNull());
+    const ObjectHandle probe = scene.AddProbe(outside, actor);
+    REQUIRE(!probe.IsNull());
+    const ObjectHandle chosen[] = {actor};
+    const usize before = scene.PlacedCount();
+    const usize steps = scene.History().UndoCount();
+    const auto isRestored = [&]() noexcept {
+        return scene.IsAlive(actor) && scene.PlacedCount() == before &&
+               scene.Pointed(probe) == actor && IsNear(scene.LocationOf(actor), place);
+    };
+
+    // 실패 없이 한 번 만들어 할당 수를 잰다.
+    uint64 total = 0;
+    {
+        TransactionScope scope(scene.History(), "Make prefab");
+        failing.DisableFailure();
+        REQUIRE(scene.MakeOpen(chosen, PrefabPivotKind::BottomCenter, CampPath));
+        total = failing.Attempts();
+    }
+
+    REQUIRE(total > 0);
+    REQUIRE(world.Settle());
+    REQUIRE(scene.History().Undo());
+    REQUIRE(isRestored());
+
+    // 마지막 할당부터 거꾸로, 에셋을 만들기 전의 실패가 나올 때까지 본다.
+    const uint64 stride = total / SampleCount + 1;
+    usize failures = 0;
+    for (uint64 attempt = total; attempt > 0; attempt -= math::Min(attempt, stride)) {
+        // 만든 에셋은 실패해도 남으므로 시도마다 다른 경로를 쓴다.
+        StringBuilder<64> path(env.allocator);
+        REQUIRE(path.TryAppendFormat("{}{}", CampPath, attempt));
+        bool made = false;
+        {
+            TransactionScope scope(scene.History(), "Make prefab");
+            failing.FailOnAttempt(attempt);
+            made = scene.MakeOpen(chosen, PrefabPivotKind::BottomCenter, path.View()).IsOk();
+            failing.DisableFailure();
+        }
+
+        if (!made) {
+            REQUIRE(isRestored());
+            if (scene.failure.asset == AssetId{}) {
+                break;
+            }
+
+            ++failures;
+            CHECK(!scene.IsFree(path.View()));
+        }
+
+        // 놓았다가 지운 기록이 남았어도 undo한 레벨은 같다.
+        REQUIRE(world.Settle());
+        if (scene.History().UndoCount() > steps) {
+            REQUIRE(scene.History().Undo());
+        }
+
+        REQUIRE(isRestored());
+    }
+
+    CHECK(failures > 0);
 }
 
 // 이미 쓰는 경로면 레벨을 바꾸지 않는다.

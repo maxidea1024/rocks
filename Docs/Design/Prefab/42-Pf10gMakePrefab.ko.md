@@ -72,7 +72,7 @@ Optional<PrefabSaveSpace> space;
 - 열지 않은 Level이 가리키는 것은 고칠 수 없다. 한계로 둔다.
 - 한 필드가 강한 참조와 `SoftEntityId`를 함께 담으면 기록 하나로 써야 한다. 할 수 없는 모양이면 거부한다.
 - 기록할 수 없는 모양(정적 배열, struct 안의 강한 참조)이 고른 것을 가리키면 거부한다. 읽기 전용 Level의 객체가 가리켜도 거부한다. 모두 에셋을 저장하기 전에 본다.
-- 식생은 기반 Component를 `SoftEntityId`로 기억하고, Transaction이 닫힐 때 찾지 못하면 그 식생을 없앤다. 그래서 `SoftEntityId`를 빠짐없이 옮겨야 한다. 더한 Component의 이름이 새 인스턴스에서도 같은지 구현할 때 확인한다(`subPath`가 이름에 기댄다).
+- 식생은 기반 Component를 `SoftEntityId`로 기억하고, Transaction이 닫힐 때 찾지 못하면 그 식생을 없앤다. 그래서 `SoftEntityId`를 빠짐없이 옮겨야 한다. 더한 Component의 이름이 새 인스턴스에서도 같아야 한다(`subPath`가 이름에 기댄다). 시험 `MakePrefab_KeepsAddedComponentPath`가 본다.
 - 부착(`SceneComponent.attachParent`)은 weak 필드지만 옮기지 않는다. 부모의 자식 목록은 저장하지 않는 장부라 값만 바꾸면 둘이 어긋난다. 고른 Actor에 붙은 것은 함께 들어가므로 밖에 남는 자식은 없다. 지우기와 놓기의 기록이 부착을 맡는다.
 - Transient 필드와 Level 객체의 배치 기록은 보지 않는다. 배치 기록은 저장할 때 펼친 객체에서 다시 뜬다. 펼치지 못한 인스턴스의 기록이 가리키던 것은 옮겨지지 않는다. 한계로 둔다.
 - 구현은 `ReferenceMove`다(EditorBackend). `Check`가 쓰지 않고 거부할 것을 찾고, `Move`가 쓸 값을 모두 준비한 뒤 `CutStrongReferences`와 `SwapRecorded`로 쓴다. 뒤 단계가 실패하면 `Revert`가 되돌린다. `SwapRecorded`는 준비한 값 상자를 객체와 맞바꾸고 기록한다.
