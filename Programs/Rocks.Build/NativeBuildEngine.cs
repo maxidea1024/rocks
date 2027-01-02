@@ -470,7 +470,7 @@ public sealed class NativeBuildEngine
         {
             var used = plan.PchDirectories.ToHashSet(NativeToolchains.PathComparer);
             string pchRoot = Path.Combine(request.OutputDirectory, PchBuild.DirectoryName);
-            foreach (string provider in Directory.Exists(pchRoot) ? Directory.GetDirectories(pchRoot) : [])
+            foreach (string provider in PathProbe.IsDirectory(pchRoot) ? Directory.GetDirectories(pchRoot) : [])
             {
                 foreach (string variant in Directory.GetDirectories(provider))
                 {
@@ -493,7 +493,7 @@ public sealed class NativeBuildEngine
 
         static void Remove(string directory, HashSet<string> keep, SearchOption depth)
         {
-            if (!Directory.Exists(directory))
+            if (!PathProbe.IsDirectory(directory))
             {
                 return;
             }

@@ -111,19 +111,19 @@ public sealed record CompileStoreSettings(string Directory, CompileStoreMode Mod
         try
         {
             string git = Path.Combine(root, ".git");
-            if (System.IO.Directory.Exists(git))
+            if (PathProbe.IsDirectory(git))
             {
                 return root;
             }
 
-            if (!File.Exists(git) || File.ReadAllText(git).Trim() is not { } text || !text.StartsWith(Prefix, StringComparison.Ordinal))
+            if (!PathProbe.IsFile(git) || File.ReadAllText(git).Trim() is not { } text || !text.StartsWith(Prefix, StringComparison.Ordinal))
             {
                 return null;
             }
 
             string own = Path.GetFullPath(text[Prefix.Length..].Trim(), root);
             string common = Path.Combine(own, "commondir");
-            string shared = File.Exists(common) ? Path.GetFullPath(File.ReadAllText(common).Trim(), own) : own;
+            string shared = PathProbe.IsFile(common) ? Path.GetFullPath(File.ReadAllText(common).Trim(), own) : own;
             return Path.GetFileName(Path.TrimEndingDirectorySeparator(shared)) == ".git" ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(shared)) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)

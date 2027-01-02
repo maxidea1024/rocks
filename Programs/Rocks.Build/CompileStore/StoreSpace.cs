@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -13,7 +14,7 @@ internal readonly record struct StoreSpace(long Free, long Total)
     {
         // 저장소 폴더는 처음 넣을 때 생긴다. 있는 가장 가까운 폴더를 잰다.
         string? existing = directory;
-        while (existing is not null && !Directory.Exists(existing))
+        while (existing is not null && !PathProbe.IsDirectory(existing))
         {
             existing = Path.GetDirectoryName(existing);
         }
