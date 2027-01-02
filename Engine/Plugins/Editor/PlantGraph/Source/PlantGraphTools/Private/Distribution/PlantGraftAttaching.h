@@ -16,7 +16,8 @@ namespace rocks::plant {
 // grafts: 가지의 차례이고, point와 isAtEnd를 채운다.
 //
 // 오류: 점의 수가 한도를 넘으면 CapacityExceeded, 할당 실패. 실패하면 host는 버려야 한다.
-Result<void> AttachPlantGrafts(Span<const float> baseRadii, Span<PlantGraft> grafts,
-                               PlantSkeleton& host) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Result<void> AttachPlantGrafts(Span<const float> baseRadii,
+                                                         Span<PlantGraft> grafts,
+                                                         PlantSkeleton& host) noexcept;
 
 } // namespace rocks::plant

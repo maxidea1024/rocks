@@ -34,11 +34,11 @@ public:
         float daVinci = 0.0f;
     };
 
-    explicit PlantGraftStock(Allocator& allocator) noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API explicit PlantGraftStock(Allocator& allocator) noexcept;
 
     // 항목의 차례, 그 안에서는 줄기의 차례로 후보를 만든다. 가리개도 후보다. sources는 이것보다
     // 오래 산다. 오류: 할당 실패.
-    Result<void> Build(Span<const PlantGraftSource> sources) noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API Result<void> Build(Span<const PlantGraftSource> sources) noexcept;
 
     // 후보다.
     Span<const Plant> Plants() const noexcept {
