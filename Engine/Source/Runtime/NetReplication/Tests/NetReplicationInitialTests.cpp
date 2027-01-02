@@ -273,6 +273,21 @@ TEST(NetReplication_InitialOnlySwitchesWaitForTheValue) {
     (void)Deliver(server, client, connection);
     CHECK(copy->title.View() == StringView("resting"));
 
+    // 같은 필드를 조종하는 연결로 좁힐 때도 기다린다.
+    REQUIRE(server.replication.SetController(subject.id, connection));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(server.replication.SetInitialOnlyFields(subject.root.Handle(), subject.fields,
+                                                    NetInitialOnlyFor::Controller));
+    subject.SetTitle("narrowed");
+    failing.FailFromAttempt(1);
+    (void)server.replication.BeginPass(++server.tick, server.context);
+    failing.DisableFailure();
+    (void)Deliver(server, client, connection);
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(copy->title.View() == StringView("narrowed"));
+
     // 자리를 잡지 못하면 바뀌지 않고, 다시 부르면 된다.
     Subject other(server);
     uint32 failures = 0;

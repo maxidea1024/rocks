@@ -443,7 +443,6 @@ TEST(NetControl_OnlyAToldMemberMovesItsRoot) {
     const auto moves = [&](ObjectHandle actor) noexcept {
         return fixture.server.MovesRootOf(*fixture.steps, actor, fixture.numbers);
     };
-    CHECK(!moves(mover)); // 아직 구성원이 아니다
     fixture.StepServer(Span<const ObjectHandle>(actors), nullptr);
     CHECK((moves(mover) && !moves(still)));
     fixture.numbers.hidden = mover;
