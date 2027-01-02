@@ -138,6 +138,7 @@
     {symbol: "DockManager::SetSidebarPinned", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "DockManager::SetTabDisplayName", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "DockManager::SetTabIcon", name: "id", reason: "identifier (id or lookup key), not shown as text"},
+    {symbol: "DockManager::SetTabIconColor", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "DockManager::SetTabNameHidden", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "DockManager::SetTabPersistent", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "DockManager::ShowInGroup", name: "id", reason: "identifier (id or lookup key), not shown as text"},
