@@ -146,7 +146,7 @@ internal sealed class CompileStoreSession
 
             if (!own.All(Current))
             {
-                miss = CompileStoreMiss.Dependency;
+                miss = miss == CompileStoreMiss.Include ? miss : CompileStoreMiss.Dependency;
                 continue;
             }
 
