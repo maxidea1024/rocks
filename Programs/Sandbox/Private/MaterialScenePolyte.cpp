@@ -101,6 +101,9 @@ constexpr ValueRule StaticNormalRule = {"scene PY Polyte writes the normals of t
 // 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
 constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
                                          0.15, 0.02, 0.03};
+// 캡처 그림의 색이다. 두 길은 표면을 GBuffer에 담는가만 다르므로 그 정밀도만큼 다르다.
+constexpr ValueRule CaptureColorRule = {
+    "scene PY the Polyte capture has the colors of the mesh capture", 0.1, 0.01, 0.03};
 constexpr ValueRule AssemblyEmissiveRule = {
     "scene PY Polyte writes the emissive derivatives of the ordinary mesh", 0.05, 0.01,
     AssemblyDerivativeOutlierRatio};
@@ -245,7 +248,7 @@ const ValueRule& RuleOf(const PolyteSceneRun& run, uint32 value) noexcept {
     }
 
     if (value == static_cast<uint32>(PolyteSceneValue::Emissive)) {
-        if (run.scene == PolyteSceneCase::Shadowed) {
+        if (PolyteSceneIsLit(run.scene)) {
             return ShadowedColorRule;
         }
 
@@ -1113,6 +1116,61 @@ void CheckPolyteSceneBaked(const PolyteSceneImages& polyte, const PolyteSceneIma
     check(irradiance.total / count <= IndirectIrradianceRule.mean &&
               irradiance.outliers <= count * IndirectIrradianceRule.outlierRatio,
           IndirectIrradianceRule.what);
+}
+
+void CheckPolyteSceneCapture(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                             const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    constexpr usize FaceTexels = usize{PolyteSceneCaptureSize} * PolyteSceneCaptureSize;
+    constexpr usize Texels = FaceTexels * render::ReflectionCaptureFaceCount;
+    // RGBA16F다. 알파는 표면이 있으면 1, 하늘이면 0이다.
+    const auto isSized = [](const PolyteSceneImages& images) noexcept {
+        return images.captureFaces.Size() == Texels * 4 * sizeof(uint16);
+    };
+    const auto isCovered = [](const PolyteSceneImages& images, usize texel) noexcept {
+        return HalfOf(images.captureFaces, texel, 3) > 0.5;
+    };
+    check(isSized(polyte) && isSized(meshes), "scene PY the capture faces have the cube size");
+    if (!isSized(polyte) || !isSized(meshes)) {
+        return;
+    }
+
+    uint32 covered = 0;
+    uint32 edges = 0;
+    ValueSum sum;
+    double brightness = 0.0;
+    for (usize texel = 0; texel < Texels; ++texel) {
+        const bool drawn = isCovered(meshes, texel);
+        if (drawn != isCovered(polyte, texel)) {
+            ++edges;
+            continue;
+        }
+
+        if (!drawn) {
+            continue;
+        }
+
+        ++covered;
+        const Vec3d color = HalfColor(meshes.captureFaces, texel);
+        brightness += color.y;
+        const double difference =
+            LargestValueDifference(HalfColor(polyte.captureFaces, texel), color);
+        const bool outlier = difference > CaptureColorRule.outlier;
+        sum.total += outlier ? 0.0 : difference;
+        sum.largest = math::Max(sum.largest, difference);
+        sum.outliers += outlier ? 1u : 0u;
+    }
+
+    const double count = static_cast<double>(math::Max(covered, 1u));
+    printf("    scene PY %s: %u capture texels compared, %u edge texels, brightness %.4f; mean "
+           "%.5f, largest %.4f, outliers %u\n",
+           run.name, covered, edges, brightness / count, sum.total / count, sum.largest,
+           sum.outliers);
+    check(covered > FaceTexels / 16 && edges <= covered * MaxEdgeRatio,
+          "scene PY the Polyte capture covers the texels of the mesh capture");
+    check(brightness / count > CaptureColorRule.outlier, "scene PY the capture is lit");
+    check(sum.total / count <= CaptureColorRule.mean &&
+              sum.outliers <= count * CaptureColorRule.outlierRatio,
+          CaptureColorRule.what);
 }
 
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,

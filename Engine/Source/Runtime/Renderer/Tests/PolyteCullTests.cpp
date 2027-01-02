@@ -197,6 +197,12 @@ TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
     grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
     CHECK(!grown.overflow && grown.capacity.nodes == NumericLimits<uint32>::Max());
 
+    // 변위 표면을 나눈 목록이 넘친 것은 따로 알린다. 그것은 성기게 나눠 맞춘다(9.4.1절).
+    counters.patches = 4097;
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(!grown.overflow && grown.dicingOverflow && grown.capacity.patches == 4096);
+    counters.patches = 201;
+
     // 낮춘 상한은 줄인 용량으로 돌아온다.
     counters.nodes = 10;
     settings.maxNodes = 64;
