@@ -4,6 +4,7 @@
 #include <UiWorld/ScreenDrawContext.h>
 #include <UiWorld/ShapedLabelPool.h>
 
+#include "ScreenCanvasFonts.h"
 #include "ScreenCanvasImages.h"
 
 namespace rocks {
@@ -18,6 +19,7 @@ struct ScreenCanvasTarget {
     // 이번 프레임을 시작한(Begin) 저장소들이다. labels는 LabelSharing::PerFrame이다.
     ui::ShapedLabelPool& labels;
     ScreenCanvasImages& images;
+    ScreenCanvasFonts& fonts;
     float dpiScale = 1.0f;
     // 그리는 World다.
     World* world = nullptr;

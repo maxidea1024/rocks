@@ -161,6 +161,12 @@ usize ScreenCanvas::LabelOf(StringView text, const ScreenTextOptions& options) n
 }
 
 Vec2 ScreenCanvas::MeasureText(StringView text, const ScreenTextOptions& options) noexcept {
+    if (ScreenCanvasFont* const font = text.IsEmpty() ? nullptr : FontOf(options)) {
+        const bool laid =
+            font->state == ScreenCanvasFontState::Prebaked && LayText(*font, text, options);
+        return laid ? font->layout.size : Vec2{};
+    }
+
     const usize slot = text.IsEmpty() ? ui::ShapedLabelPool::None : LabelOf(text, options);
     if (slot == ui::ShapedLabelPool::None) {
         return {};
@@ -178,6 +184,14 @@ void ScreenCanvas::DrawText(StringView text, Vec2 position,
 
     if (!position.IsFinite() || !options.color.IsFinite()) {
         Note(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    if (ScreenCanvasFont* const font = FontOf(options)) {
+        if (font->state == ScreenCanvasFontState::Prebaked) {
+            DrawPrebakedText(*font, text, position, options);
+        }
+
         return;
     }
 
@@ -301,6 +315,26 @@ void ScreenCanvas::FillTriangles(Span<const Vec2> vertices, LinearColor color) n
     }
 }
 
+void ScreenCanvas::FillTriangles(Span<const ScreenVertex> vertices, ui::PaintBlend blend) noexcept {
+    if (!vertices.IsEmpty() && CanDraw()) {
+        DrawMesh(vertices, {.blend = blend});
+    }
+}
+
+void ScreenCanvas::DrawMesh(Span<const ScreenVertex> vertices, const ui::PaintMesh& mesh) noexcept {
+    // 기록 하나에 담는 가장 많은 점이다. 삼각형을 자르지 않는다.
+    constexpr usize BatchPoints = ui::MaxPaintLinePoints / 3 * 3;
+    if (vertices.Size() % 3 != 0) {
+        Note(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    for (usize first = 0; first < vertices.Size(); first += BatchPoints) {
+        const usize count = math::Min(vertices.Size() - first, BatchPoints);
+        Note(target_.list.TryAddMesh(Ground(), vertices.Slice(first, count), mesh, 0));
+    }
+}
+
 void ScreenCanvas::FillPolygon(Vec2 center, Vec2 radius, uint32 sides, LinearColor color) noexcept {
     // 한 번에 넘기는 삼각형 수다. 점 배열을 할당하지 않으려고 나눠 그린다.
     constexpr uint32 BatchTriangles = 32;
@@ -343,6 +377,36 @@ void ScreenCanvas::DrawBrush(const ui::Brush& brush, const Box2<float>& rect,
     Note(target_.list.TryAddBrush(PlaceOf(rect), brush, color, 0));
 }
 
+bool ScreenCanvas::FindImage(ui::UiAssetKey key, bool material, ui::UiAssetState& state) noexcept {
+    auto used = target_.images.Use(key);
+    if (!used) {
+        Note(used.Error());
+        return false;
+    }
+
+    state = used.Value();
+    if (state.status != ui::UiAssetStatus::Ready) {
+        // 읽는 중이면 기다리고, 실패는 해석기가 이미 알렸다.
+        return false;
+    }
+
+    if (state.kind != (material ? ui::UiAssetKind::Material : ui::UiAssetKind::Texture)) {
+        Note(ErrorCode::InvalidArgument);
+        return false;
+    }
+
+    return true;
+}
+
+void ScreenCanvas::DrawImageTriangles(ui::UiAssetKey key, bool material,
+                                      Span<const ScreenVertex> vertices,
+                                      ui::PaintBlend blend) noexcept {
+    ui::UiAssetState state;
+    if (!vertices.IsEmpty() && CanDraw() && FindImage(key, material, state)) {
+        DrawMesh(vertices, {.resource = state.texture, .material = state.material, .blend = blend});
+    }
+}
+
 void ScreenCanvas::DrawImage(ui::UiAssetKey key, bool material, const Box2<float>& rect,
                              const ScreenImageOptions& options) noexcept {
     if (!CanDraw()) {
@@ -350,36 +414,17 @@ void ScreenCanvas::DrawImage(ui::UiAssetKey key, bool material, const Box2<float
     }
 
     if (!IsRect(rect) || !options.uvStart.IsFinite() || !options.uvEnd.IsFinite() ||
-        !math::IsFinite(options.rotation) || !options.pivot.IsFinite()) {
+        !math::IsFinite(options.rotation) || !options.pivot.IsFinite() ||
+        !options.color.IsFinite()) {
         Note(ErrorCode::InvalidArgument);
         return;
     }
 
-    auto used = target_.images.Use(key);
-    if (!used) {
-        Note(used.Error());
+    ui::UiAssetState state;
+    if (!FindImage(key, material, state)) {
         return;
     }
 
-    const ui::UiAssetState& state = used.Value();
-    if (state.status != ui::UiAssetStatus::Ready) {
-        // 읽는 중이면 기다리고, 실패는 해석기가 이미 알렸다.
-        return;
-    }
-
-    if (state.kind != (material ? ui::UiAssetKind::Material : ui::UiAssetKind::Texture)) {
-        Note(ErrorCode::InvalidArgument);
-        return;
-    }
-
-    ui::Brush brush;
-    brush.resource = state.texture;
-    brush.material = state.material;
-    brush.imageSize = state.size;
-    brush.uv = RectOf(ComponentMin(options.uvStart, options.uvEnd),
-                      ComponentMax(options.uvStart, options.uvEnd));
-    brush.mirrorX = options.uvStart.x > options.uvEnd.x;
-    brush.mirrorY = options.uvStart.y > options.uvEnd.y;
     ui::AffineTransform2D turn;
     if (options.rotation != 0.0f) {
         const float angle = math::DegreesToRadians(options.rotation);
@@ -388,9 +433,16 @@ void ScreenCanvas::DrawImage(ui::UiAssetKey key, bool material, const Box2<float
         turn = {cosine, -sine, sine, cosine, 0.0f, 0.0f};
     }
 
-    const ui::Geometry place = Ground().MakeChild(
-        rect.max - rect.min, {1, 0, 0, 1, rect.min.x, rect.min.y}, turn, options.pivot);
-    Note(target_.list.TryAddBrush(place, brush, options.color, 0));
+    ui::PaintBox box;
+    box.geometry = Ground().MakeChild(rect.max - rect.min, {1, 0, 0, 1, rect.min.x, rect.min.y},
+                                      turn, options.pivot);
+    box.color = options.color;
+    box.resource = state.texture;
+    box.material = state.material;
+    box.uvStart = options.uvStart;
+    box.uvEnd = options.uvEnd;
+    box.blend = options.blend;
+    Note(target_.list.TryAddBox(box));
 }
 
 void ScreenCanvas::DrawTexture(AssetId texture, const Box2<float>& rect,
@@ -425,6 +477,21 @@ void ScreenCanvas::DrawTextureAtSize(AssetId texture, Vec2 position, float scale
 void ScreenCanvas::DrawMaterial(AssetId material, const Box2<float>& rect,
                                 const ScreenImageOptions& options) noexcept {
     DrawImage(ui::UiAssetKey{material.value}, true, rect, options);
+}
+
+void ScreenCanvas::DrawTriangles(AssetId texture, Span<const ScreenVertex> vertices,
+                                 ui::PaintBlend blend) noexcept {
+    DrawImageTriangles(ui::UiAssetKey{texture.value}, false, vertices, blend);
+}
+
+void ScreenCanvas::DrawTriangles(RuntimeRenderTargetId texture, Span<const ScreenVertex> vertices,
+                                 ui::PaintBlend blend) noexcept {
+    DrawImageTriangles(ui::UiAssetKeyOf(texture), false, vertices, blend);
+}
+
+void ScreenCanvas::DrawMaterialTriangles(AssetId material,
+                                         Span<const ScreenVertex> vertices) noexcept {
+    DrawImageTriangles(ui::UiAssetKey{material.value}, true, vertices, ui::PaintBlend::Translucent);
 }
 
 bool ScreenCanvas::Preload(AssetId asset) noexcept {

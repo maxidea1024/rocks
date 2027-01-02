@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EngineAssets/FindAssetManager.h>
 #include <ScreenCanvas/ScreenCanvas.h>
 #include <ScreenCanvas/ScreenCanvasSource.h>
 #include <UiFramework/Application/Application.h>
@@ -26,13 +27,14 @@ struct ScreenCanvasSubsystem::PlayerScreen {
     PlayerScreen(ObjectHandle owner, SharedPtr<ScreenCanvasLayer> shown,
                  Allocator& allocator) noexcept
         : player(owner), layer(Move(shown)), labels(allocator, ui::LabelSharing::PerFrame),
-          images(allocator) {
+          images(allocator), fonts(allocator) {
     }
 
     ObjectHandle player;
     SharedPtr<ScreenCanvasLayer> layer;
     ui::ShapedLabelPool labels;
     ScreenCanvasImages images;
+    ScreenCanvasFonts fonts;
 };
 
 ScreenCanvasSubsystem::ScreenCanvasSubsystem(Allocator& allocator) noexcept
@@ -70,6 +72,7 @@ Result<void> ScreenCanvasSubsystem::Initialize(World& world) noexcept {
     }
 
     world_ = &world;
+    assets_ = FindAssetManager(world);
     return Result<void>::Success();
 }
 
@@ -87,6 +90,7 @@ void ScreenCanvasSubsystem::Deinitialize(World& world) noexcept {
     screens_.Clear();
     sources_.Clear();
     world_ = nullptr;
+    assets_ = nullptr;
 }
 
 Result<void> ScreenCanvasSubsystem::AddSource(ScreenCanvasSource& source, int32 priority) noexcept {
@@ -178,10 +182,12 @@ ScreenCanvasSubsystem::DrawPlayerScreen(const ui::ScreenDrawContext& context) no
     }
 
     screen.images.Begin(app.GetAssetResolver());
+    screen.fonts.Begin(assets_);
     ui::PaintList& list = screen.layer->Next();
     app.PreparePaintList(list);
-    const ScreenCanvasTarget target{
-        context, list, screen.labels, screen.images, context.viewport.Scale(), world_};
+    const ScreenCanvasTarget target{context,       list,         screen.labels,
+                                    screen.images, screen.fonts, context.viewport.Scale(),
+                                    world_};
     // 화면 밖으로 넘치지 않게 자른다.
     const Vec2 origin = context.view.rectMin;
     if (auto clipped = list.PushClip(

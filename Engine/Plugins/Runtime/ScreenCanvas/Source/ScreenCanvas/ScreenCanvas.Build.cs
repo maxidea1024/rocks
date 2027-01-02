@@ -10,7 +10,7 @@ public sealed class ScreenCanvas : PluginModuleRules
     // UiCore: brushes, font styles and transforms in the public header. World: the subsystem base. UiWorld: the player screen the subsystem draws on.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "UiCore", "UiWorld", "World"];
 
-    // Gameplay: the player scene view. UiFramework: text labels and the asset resolver. ModuleLoader: the module object offers
+    // AssetRuntime, EngineAssets and Font: the prebaked fonts text is drawn with. Gameplay: the player scene view. UiFramework: text labels and the asset resolver. ModuleLoader: the module object offers
     // ScreenCanvasSubsystem in the World subsystem catalog.
-    protected override string[] PrivateDependencies => ["Gameplay", "ModuleLoader", "UiFramework"];
+    protected override string[] PrivateDependencies => ["AssetRuntime", "EngineAssets", "Font", "Gameplay", "ModuleLoader", "UiFramework"];
 }

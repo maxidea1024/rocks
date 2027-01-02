@@ -9,6 +9,7 @@
 
 namespace rocks {
 
+class AssetManager;
 class ScreenCanvasSource;
 
 // World의 게임 화면에 바로 그리는 소스의 목록이다(Docs/Design/ScreenCanvas 3장). 게임과 Tryout
@@ -59,6 +60,7 @@ private:
 
     Allocator& allocator_;
     World* world_ = nullptr;
+    AssetManager* assets_ = nullptr;
     Array<SourceEntry> sources_;
     Array<UniquePtr<PlayerScreen>> screens_;
     bool drawing_ = false;
