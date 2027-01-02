@@ -2,6 +2,7 @@
 
 #include "PlacedPrefabStructure.h"
 #include "AttachRecord.h"
+#include "ChildActorEdits.h"
 #include "DeleteRecorded.h"
 #include "PlacedPrefabRecord.h"
 #include "ReservedRecord.h"
@@ -26,6 +27,7 @@
 namespace rocks::editor {
 
 using detail::AppendAttached;
+using detail::AttachTargetOf;
 using detail::DeleteRecorded;
 using detail::DeleteUnrecordedActor;
 using detail::DeleteUnrecordedComponent;
@@ -37,6 +39,7 @@ using detail::PromoteForComponentDelete;
 using detail::ReadHierarchy;
 using detail::RecordAddedComponents;
 using detail::RecordSpawnedActors;
+using detail::RefuseChildActorEdit;
 using detail::RefusePlacedEdit;
 using detail::ReservedRecord;
 
@@ -195,6 +198,10 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
 
     if (auto live = CheckLiveScene(world, child); !live) {
         return live;
+    }
+
+    if (auto refused = RefuseChildActorEdit(world, child, "attached or detached"); !refused) {
+        return refused;
     }
 
     if (auto refused = RefusePlacedEdit(PlacedAttachIssue(world, child, parent), child,
@@ -620,6 +627,10 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         if (state.Value() == ActorState::PendingDestroy) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+
+        if (auto refused = RefuseChildActorEdit(world, roots[index], "deleted"); !refused) {
+            return refused;
+        }
     }
 
     // 인스턴스의 Actor는 인스턴스 전체를 지운다. 추적하지 않는 것은 거부한다.
@@ -773,6 +784,10 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         return Result<ObjectHandle>::Failure(entered.Error());
     }
 
+    if (auto refused = RefuseChildActorEdit(world, actor, "given components"); !refused) {
+        return Result<ObjectHandle>::Failure(refused.Error());
+    }
+
     if (auto refused =
             RefusePlacedEdit(PlacedComponentIssue(world, actor, type), actor, "given components");
         !refused) {
@@ -809,6 +824,10 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
     auto entered = EnterStructural(history, world);
     if (!entered) {
         return Result<ObjectHandle>::Failure(entered.Error());
+    }
+
+    if (auto refused = RefuseChildActorEdit(world, actor, "given components"); !refused) {
+        return Result<ObjectHandle>::Failure(refused.Error());
     }
 
     if (auto refused =
@@ -867,6 +886,10 @@ Result<void> AddComponentsRecorded(TransactionHistory& history, World& world,
     }
 
     for (const ComponentAdd& add : adds) {
+        if (auto refused = RefuseChildActorEdit(world, add.actor, "given components"); !refused) {
+            return refused;
+        }
+
         if (auto refused = RefusePlacedEdit(PlacedComponentIssue(world, add.actor, add.type),
                                             add.actor, "given components");
             !refused) {
@@ -947,6 +970,10 @@ Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world
     }
 
     for (const ObjectHandle component : components) {
+        if (auto refused = RefuseChildActorEdit(world, component, "deleted"); !refused) {
+            return refused;
+        }
+
         if (auto refused =
                 RefusePlacedEdit(PlacedEditIssue(world, component), component, "deleted");
             !refused) {
@@ -1062,6 +1089,10 @@ Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history, World& wo
 
     if (auto placed = detail::CheckSubobjectPlace(world, outer); !placed) {
         return Result<ObjectHandle>::Failure(placed.Error());
+    }
+
+    if (auto refused = RefuseChildActorEdit(world, outer, "given subobjects"); !refused) {
+        return Result<ObjectHandle>::Failure(refused.Error());
     }
 
     if (auto refused = RefusePlacedEdit(PlacedEditIssue(world, outer), outer, "given subobjects");
@@ -1188,6 +1219,10 @@ Result<void> DestroySubobjectsRecorded(TransactionHistory& history, World& world
     }
 
     for (const ObjectHandle object : objects) {
+        if (auto refused = RefuseChildActorEdit(world, object, "deleted"); !refused) {
+            return refused;
+        }
+
         if (auto refused = RefusePlacedEdit(PlacedEditIssue(world, object), object, "deleted");
             !refused) {
             return refused;
@@ -1249,9 +1284,13 @@ Result<void> AttachRecorded(TransactionHistory& history, World& world, ObjectHan
         return live;
     }
 
-    return ChangeAttachment(history, world, child, parent,
+    // 자식 Actor는 다시 만들 때마다 새 객체라 거기 붙인 것을 저장할 수 없다. 자식을 만든 컴포넌트에
+    // 붙인다. 그 컴포넌트에는 자식의 socket이 없다.
+    const ObjectHandle target = AttachTargetOf(world, parent);
+    const StringView targetSocket = target == parent ? socket : StringView();
+    return ChangeAttachment(history, world, child, target,
                             [&](detail::AttachRecord& record) noexcept {
-                                return record.Attach(child, parent, rules, socket);
+                                return record.Attach(child, target, rules, targetSocket);
                             });
 }
 
