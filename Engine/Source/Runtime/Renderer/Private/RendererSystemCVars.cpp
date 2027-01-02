@@ -864,12 +864,12 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxMaterialClustersVar, cvars::PolyteSkinnedVar,
         cvars::PolyteMaterialOverridesVar, cvars::PolyteTessellationVar, cvars::PolyteDicingRateVar,
         cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
-        cvars::PipelineHitchThresholdVar, cvars::PipelineReportVar, cvars::PipelinePrewarmVar,
-        cvars::PipelinePrewarmThreadsVar, cvars::PipelinePrewarmRetryFailedVar,
-        cvars::PipelinePrewarmEngineComputeVar, cvars::TransientAliasingVar,
-        cvars::VolumeLightmapMaxUploadVar, cvars::VolumeLightmapSampleRadiusVar,
-        cvars::VolumeLightmapSampleMinScreenVar, cvars::LightmapDensityIdealVar,
-        cvars::LightmapDensityMaxVar);
+        cvars::PolyteDicingStatisticsVar, cvars::PipelineHitchThresholdVar,
+        cvars::PipelineReportVar, cvars::PipelinePrewarmVar, cvars::PipelinePrewarmThreadsVar,
+        cvars::PipelinePrewarmRetryFailedVar, cvars::PipelinePrewarmEngineComputeVar,
+        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
+        cvars::VolumeLightmapSampleRadiusVar, cvars::VolumeLightmapSampleMinScreenVar,
+        cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
