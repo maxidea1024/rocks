@@ -170,6 +170,23 @@ TEST(GraphView_TitleBarDropsTheOldDocument) {
     CHECK(title.bar->Trail()->CrumbCount() == 1u && title.CrumbIs(0, "Other"));
 }
 
+// 주 그래프의 이름을 주면 문서의 이름 다음에 온다. 둘 다 주 그래프로 간다.
+TEST(GraphView_TitleBarMainGraphName) {
+    TitleBarBench title;
+    REQUIRE(title.ok);
+    title.bar->SetMainGraphName(Text::FromValue("Material Graph"));
+    REQUIRE(title.test.navigator.Open(MachineGraph) && title.Paint());
+    CHECK(title.bar->Trail()->CrumbCount() == 3u && title.CrumbIs(0, DocumentName) &&
+          title.CrumbIs(1, "Material Graph") && title.CrumbIs(2, "Machine"));
+    title.bar->Trail()->ClickCrumb(1);
+    REQUIRE(title.Paint());
+    CHECK(title.test.IsAt(SampleMain) && title.bar->Trail()->CrumbCount() == 2u);
+
+    title.bar->SetMainGraphName({});
+    REQUIRE(title.Paint());
+    CHECK(title.bar->Trail()->CrumbCount() == 1u && title.CrumbIs(0, DocumentName));
+}
+
 // 크기는 UE의 제목 줄과 같다: 그림 20에 여백을 더한 단추, 그림 24에 위아래 5를 더한 줄.
 TEST(GraphView_TitleBarMetrics) {
     TitleBarBench title;

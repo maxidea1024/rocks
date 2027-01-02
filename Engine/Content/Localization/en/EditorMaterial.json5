@@ -902,6 +902,10 @@
     "MaterialEditor.Layers.VisibilityToolTip": {
       "source": "Toggle the visibility of this layer. Hold Alt to show only this layer."
     },
+    "MaterialEditor.MainGraph": {
+      "source": "Material Graph",
+      "note": "Path crumb above the graph, after the material's name"
+    },
     "MaterialEditor.Name": {
       "source": "Material Editor"
     },

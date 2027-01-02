@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2027-01-01, 개정 115. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2027-01-03, 개정 116. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -27,6 +27,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [13-GraphToolsAndTabs](13-GraphToolsAndTabs.ko.md) | ME7: Hide Unrelated·Clean Graph, 노드 변환과 메뉴 명령, Parameters·Overview·Custom Primitive Data·Named Reroutes 탭(MED59–MED86) |
 | [14-PlatformStats](14-PlatformStats.ko.md) | ME8: Preview State, HLSL Code 탭, 셰이더 통계와 Platform Stats 탭(MED87–MED100) |
 | [15-InstancesAndFunctions](15-InstancesAndFunctions.ko.md) | ME9: 머티리얼 인스턴스·함수·함수 인스턴스 창, Hierarchy, Layer Parameters 탭(MED101–MED117) |
+| [16-UnrealParityWork](16-UnrealParityWork.ko.md) | ME10: UE와의 남은 차이, 그래프 위의 이동 줄(MED124–MED126) |
 
 ## 요약
 
@@ -166,3 +167,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 113 | 2027-01-01 | 13장 개정 14·15: ME7d3b(custom primitive data의 셰이더 공급) 설계와 미리보기 그림의 자기 검사 |
 | 114 | 2027-01-01 | 15장 개정 37: 인스턴스 창의 글꼴 줄과 알림(FS3) |
 | 115 | 2027-01-01 | 12.5b절, 12.5c절: 노드 그림과 평면 그림이 파라미터 컬렉션을 기본값으로 그린다(MaterialSystem 9.10절 PCV2b1). 컬렉션이 없거나 배치가 바뀐 머티리얼만 까닭을 보인다 |
+| 116 | 2027-01-03 | 16장: UE와의 남은 차이(ME10a–ME10d), 그래프 위의 이동 줄, 팔레트 위쪽의 여백 |

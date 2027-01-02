@@ -20,6 +20,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/GraphEditing/GraphNodePlace.h>
 #include <GraphView/GraphHit.h>
+#include <GraphView/GraphNavigator.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
 
@@ -65,6 +66,7 @@ class EditorAssetSession;
 class EditorNotifications;
 class EditorViewportModuleApi;
 class GraphCanvas;
+class GraphTitleBar;
 class GraphDetails;
 class GraphFindResults;
 class GraphNodeEditing;
@@ -437,6 +439,11 @@ private:
     Result<void> ReadAssetName(String& out) const noexcept;
     // Update의 진단 부분이다.
     void RefreshDiagnosis() noexcept;
+    // 그래프 위의 이동 줄을 만들고 그래프 탭의 내용을 짠다(BuildDocks 앞 —
+    // MaterialEditorWindowTitleBar.cpp).
+    Result<void> BuildTitleBar(const MaterialEditorWindowArgs& args) noexcept;
+    void UpdateTitleBar() noexcept;
+    void ReleaseTitleBar() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(MaterialEditorWindowPreviewScene.cpp). 뷰포트 모듈이
     // 없으면 아무것도 하지 않는다.
@@ -689,6 +696,14 @@ private:
     AssetDetailsContent details_{};
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;
+    // 그래프 사이의 이동과 그래프 위의 줄이다(줄이 이동을 빌린다 — Release가 먼저 뗀다).
+    GraphNavigator navigator_;
+    SharedPtr<GraphTitleBar> titleBar_;
+    // 그래프 탭의 내용이다(이동 줄과 캔버스).
+    SharedPtr<ui::Element> graphContent_;
+    // 이동 줄에 이름을 쓴 때의 에셋 색인 번호다.
+    uint64 titleRevision_ = 0;
+    bool titleNamed_ = false;
     // 머티리얼 설정에 따라 결과 노드 핀을 숨기고 흐리게 한다(8장 — Release가 캔버스에서 뗀다).
     SharedPtr<MaterialPinPresenter> pins_;
     // 노드 제목의 에셋 이름이다(캔버스·진단·노드 보기가 함께 쓴다).

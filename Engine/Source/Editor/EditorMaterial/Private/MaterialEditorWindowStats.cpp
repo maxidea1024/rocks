@@ -143,6 +143,7 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     canvas_->SyncReadOnly();
+    UpdateTitleBar();
     // 아래의 모든 것이 맞춘 핀을 읽는다.
     UpdateCallPins();
     UpdateDraftValues();

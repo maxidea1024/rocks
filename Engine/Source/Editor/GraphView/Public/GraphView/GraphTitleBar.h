@@ -55,6 +55,12 @@ public:
     void SetNavigator(GraphNavigator* navigator) noexcept;
     // 첫 조각의 이름이다(문서의 이름 — 주 그래프와 같은 말이다). 비면 "Graph"다.
     void SetDocumentName(const Text& name) noexcept;
+    // 문서의 이름 다음에 주 그래프의 이름을 조각으로 따로 쓴다(UE 머티리얼 편집기의
+    // "M_Rock > Material Graph"). 비면 쓰지 않는다(기본). 두 조각 모두 주 그래프로 간다.
+    //
+    // 사용 예:
+    //   bar->SetMainGraphName(Text(MaterialGraphNameText));
+    void SetMainGraphName(const Text& name) noexcept;
     // 경로, 이름, 갈 수 있는지가 바뀌었으면 다시 보인다. 프레임마다 부른다. 바뀌지 않았으면 하는
     // 일이 없다.
     void Update() noexcept;
@@ -100,6 +106,7 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     GraphNavigator* navigator_ = nullptr;
     Text documentName_;
+    Text mainGraphName_;
     SharedPtr<ui::Frame> frame_;
     SharedPtr<ui::Button> back_;
     SharedPtr<ui::Button> forward_;

@@ -267,6 +267,12 @@ void GraphTitleBar::SetDocumentName(const Text& name) noexcept {
     seen_ = 0;
 }
 
+void GraphTitleBar::SetMainGraphName(const Text& name) noexcept {
+    mainGraphName_ = name.Clone();
+    isTrailStale_ = true;
+    seen_ = 0;
+}
+
 void GraphTitleBar::ApplyTextContext(const ui::UiHostServices& host) noexcept {
     Element::ApplyTextContext(host);
     // 첫 조각은 풀어 둔 글이다.
@@ -297,10 +303,23 @@ Result<void> GraphTitleBar::RefreshTrail() noexcept {
         return Result<void>::Success();
     }
 
+    String mainGraph(allocator_);
+    if (!mainGraphName_.IsEmpty()) {
+        if (auto named = ResolveDisplayText(mainGraphName_.Clone(), mainGraph); !named) {
+            return named;
+        }
+    }
+
     trail_->ClearCrumbs();
     places_ = Move(places);
     for (usize index = 0; index < places_.Size(); ++index) {
-        if (auto pushed = trail_->PushCrumb(places_[index].name.View(), index); !pushed) {
+        auto pushed = trail_->PushCrumb(places_[index].name.View(), index);
+        if (pushed && index == 0 && !mainGraph.IsEmpty()) {
+            // 첫 자리는 주 그래프다. 조각이 둘이어도 가는 곳은 같다.
+            pushed = trail_->PushCrumb(mainGraph.View(), index);
+        }
+
+        if (!pushed) {
             trail_->ClearCrumbs();
             places_.Clear();
             return pushed;

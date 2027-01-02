@@ -73,6 +73,7 @@
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphFindResults.h>
 #include <GraphView/GraphSessionModel.h>
+#include <GraphView/GraphTitleBar.h>
 #include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
@@ -168,7 +169,8 @@ bool SameMaterialEditorLayout(const Array<Vec2>& left, const Array<Vec2>& right)
 
 } // namespace
 
-MaterialEditorWindow::MaterialEditorWindow(Allocator& allocator) noexcept : allocator_(allocator) {
+MaterialEditorWindow::MaterialEditorWindow(Allocator& allocator) noexcept
+    : allocator_(allocator), navigator_(allocator) {
 }
 
 MaterialEditorWindow::~MaterialEditorWindow() noexcept {
@@ -272,6 +274,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     if (built) {
         built = BuildReroutes(args);
+    }
+
+    if (built) {
+        built = BuildTitleBar(args);
     }
 
     if (built) {
@@ -567,7 +573,7 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     auto detailsSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorDetailsText,
                                                  details_.element, details_.lease);
     auto graphSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorGraphText,
-                                               SharedPtr<ui::Element>(canvas_));
+                                               SharedPtr<ui::Element>(graphContent_));
     auto paletteSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorPaletteText,
                                                  SharedPtr<ui::Element>(paletteFeed_->Palette()));
     auto findSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorFindResultsText,
@@ -1411,6 +1417,7 @@ void MaterialEditorWindow::Release() noexcept {
     ReleaseReroutes();
     ReleaseGraphTools();
     ReleaseNodeViewing();
+    ReleaseTitleBar();
     if (previewScene_) {
         previewScene_->Release();
     }
