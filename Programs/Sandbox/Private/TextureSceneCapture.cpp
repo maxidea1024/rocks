@@ -2,7 +2,6 @@
 
 #include "TexelCodec.h"
 
-#include <Texture/TextureBlockDecode.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,9 +28,6 @@ constexpr CrossCell CrossCells[graphics::CubeFaceCount] = {{2, 1, 0}, {0, 1, 1},
                                                            {1, 2, 3}, {1, 1, 4}, {3, 1, 5}};
 constexpr uint32 CrossColumns = 4;
 constexpr uint32 CrossRows = 3;
-// 색 블록(BC1·BC3)에서 장치가 끝점 사이 색을 푸는 식의 차이다(블록의 색 범위에 대한 비율). D3D 식은
-// 1/3이고 NVIDIA GPU의 초록은 (80 + 1/4) / 256이라 범위의 2%쯤 다르다(RTX 3070 Ti에서 잼).
-constexpr double ColorBlockDeviceError = 0.03;
 // 장치 사이 대조의 기준(처음 돈 장치)을 담을 수 있는 key 수다(capture 자리마다 점 8).
 constexpr uint32 MaxReferenceKeys = screen::MaxCaptureSlots * MaxScenePoints;
 constexpr usize MaxDeviceName = 64;
@@ -63,15 +59,15 @@ bool PixelAt(const uint8* pixels, usize size, uint32 x, uint32 y, int (&rgb)[3])
 }
 
 void AddCheck(Array<SceneCheck>& checks, uint32 key, uint32 slot, uint32 x, uint32 y,
-              const DisplayPixel& expected, const char* sceneName, const char* point,
-              int tolerance = SceneCaptureTolerance) noexcept {
+              const DisplayPixel& expected, const DisplayPixel& expectedNvidia,
+              const char* sceneName, const char* point) noexcept {
     SceneCheck check;
-    check.tolerance = tolerance;
     check.key = key;
     check.slot = slot;
     check.x = x;
     check.y = y;
     check.expected = expected;
+    check.expectedNvidia = expectedNvidia;
     snprintf(check.what, sizeof(check.what), "%s %s", sceneName, point);
     (void)checks.TryPushBack(check);
 }
@@ -115,16 +111,18 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
     const bool cube = graphics::IsCubeDimension(texture.dimension);
     if (texture.cpuPlaceholder ||
         (cube && texture.component != screen::InspectorComponent::Float)) {
-        AddCheck(checks, base, slot, SceneCaptureWidth / 2, SceneCaptureHeight / 2, black,
+        AddCheck(checks, base, slot, SceneCaptureWidth / 2, SceneCaptureHeight / 2, black, black,
                  sceneName,
                  texture.cpuPlaceholder ? "placeholder is black" : "integer cube is black");
         return;
     }
 
+    // 색 블록을 푸는 식이다. 표본점마다 두 식으로 한 번씩 셈한다.
+    ColorBlockRule rule = ColorBlockRule::Direct3D;
     // plane은 slice 다음 z다(6.5절 배치 — 블록 형식은 plane마다 블록 행).
     auto texelAt = [&](uint32 slice, uint32 x, uint32 y, uint32 z,
                        float (&value)[4]) noexcept -> bool {
-        return DecodeImageTexel(format, bytes, width, height, slice * depth + z, x, y, value);
+        return DecodeImageTexel(format, bytes, width, height, slice * depth + z, x, y, value, rule);
     };
     // 면 좌표 (u, v)(0..1)에서 GPU 표본이 읽는 값이다. 표시 PS는 텍스처 자신의 sampler로
     // SampleLevel(고른 mip 하나 — mip 사이 섞임 없음)한다. 점이 아닌 필터(Bilinear·Trilinear·
@@ -181,61 +179,18 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
 
         return true;
     };
-    // 표본이 읽는 texel들의 색 블록에서 채널의 가장 큰 범위를 저장 값(sRGB면 부호화 값)으로 구해,
-    // 그 비율만큼 허용 차를 넓힌다. 한 색 블록과 다른 형식은 그대로다.
-    TextureBlockFormat blockFormat = TextureBlockFormat::Bc1;
-    const bool isColorBlock =
-        TextureBlockFormatOf(format, blockFormat) &&
-        (blockFormat == TextureBlockFormat::Bc1 || blockFormat == TextureBlockFormat::Bc3);
-    const bool isSrgb = graphics::GetPixelFormatInfo(format).srgb;
-    auto blockRange = [&](uint32 slice, uint32 z, uint32 texelX, uint32 texelY) noexcept -> double {
-        const uint32 left = texelX - texelX % TextureBlockSize;
-        const uint32 top = texelY - texelY % TextureBlockSize;
-        double lowest[3] = {1.0, 1.0, 1.0};
-        double highest[3] = {};
-        for (uint32 y = top; y < top + TextureBlockSize && y < height; ++y) {
-            for (uint32 x = left; x < left + TextureBlockSize && x < width; ++x) {
-                float texel[4];
-                if (!texelAt(slice, x, y, z, texel)) {
-                    continue;
-                }
-
-                for (uint32 channel = 0; channel < 3; ++channel) {
-                    const double stored =
-                        isSrgb ? LinearToSrgb(texel[channel]) : static_cast<double>(texel[channel]);
-                    lowest[channel] = fmin(lowest[channel], stored);
-                    highest[channel] = fmax(highest[channel], stored);
-                }
-            }
+    auto addAt = [&](uint32 point, uint32 px, uint32 py, uint32 slice, uint32 z, double u, double v,
+                     const char* label) noexcept {
+        float direct[4];
+        float nvidia[4];
+        rule = ColorBlockRule::Direct3D;
+        bool isRead = sampleAt(slice, z, u, v, direct);
+        rule = ColorBlockRule::Nvidia;
+        isRead = isRead && sampleAt(slice, z, u, v, nvidia);
+        if (isRead) {
+            AddCheck(checks, base + point, slot, px, py, ExpectedInspectorPixel(texture, direct),
+                     ExpectedInspectorPixel(texture, nvidia), sceneName, label);
         }
-
-        double range = 0.0;
-        for (uint32 channel = 0; channel < 3; ++channel) {
-            range = fmax(range, highest[channel] - lowest[channel]);
-        }
-
-        return range;
-    };
-    auto toleranceAt = [&](uint32 slice, uint32 z, double u, double v) noexcept -> int {
-        if (!isColorBlock) {
-            return SceneCaptureTolerance;
-        }
-
-        // sampleAt이 읽는 이웃 2 × 2다(점 필터면 그 안의 하나).
-        const double x0 = fmax(floor(u * width - 0.5), 0.0);
-        const double y0 = fmax(floor(v * height - 0.5), 0.0);
-        double range = 0.0;
-        for (uint32 j = 0; j < 2; ++j) {
-            for (uint32 i = 0; i < 2; ++i) {
-                const uint32 x = static_cast<uint32>(fmin(x0 + i, width - 1.0));
-                const uint32 y = static_cast<uint32>(fmin(y0 + j, height - 1.0));
-                range = fmax(range, blockRange(slice, z, x, y));
-            }
-        }
-
-        constexpr double ChannelMax = 255.0;
-        return SceneCaptureTolerance +
-               static_cast<int>(ceil(range * ColorBlockDeviceError * ChannelMax));
     };
     if (cube) {
         const uint32 cellWidth = SceneCaptureWidth / CrossColumns;
@@ -248,16 +203,9 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
             // D3D cube 규약의 s·t와 맞아 s = (st.x + 1) ÷ 2, t = (st.y + 1) ÷ 2 — 여섯 면 모두).
             const double u = (px + 0.5) * CrossColumns / SceneCaptureWidth - cell.column;
             const double v = (py + 0.5) * CrossRows / SceneCaptureHeight - cell.row;
-            float value[4];
-            const uint32 faceSlice = layer * graphics::CubeFaceCount + cell.face;
-            if (!sampleAt(faceSlice, 0, u, v, value)) {
-                continue;
-            }
-
             char label[32];
             snprintf(label, sizeof(label), "face %u", cell.face);
-            AddCheck(checks, base + point, slot, px, py, ExpectedInspectorPixel(texture, value),
-                     sceneName, label, toleranceAt(faceSlice, 0, u, v));
+            addAt(point, px, py, layer * graphics::CubeFaceCount + cell.face, 0, u, v, label);
         }
 
         return;
@@ -273,40 +221,52 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
         // 화면 픽셀 가운데의 uv에서 GPU 표본이 읽는 값이다(sampleAt — bilinear).
         const double u = (px + 0.5) / SceneCaptureWidth;
         const double v = (py + 0.5) / SceneCaptureHeight;
-        float value[4];
-        if (!sampleAt(slice, z, u, v, value)) {
-            continue;
-        }
-
         char label[32];
         snprintf(label, sizeof(label), "quadrant %u", point);
-        AddCheck(checks, base + point, slot, px, py, ExpectedInspectorPixel(texture, value),
-                 sceneName, label, toleranceAt(slice, z, u, v));
+        addAt(point, px, py, slice, z, u, v, label);
     }
 }
 
 void CheckCapturePixel(const Array<uint8>& pixels, uint32 x, uint32 y, const DisplayPixel& expected,
                        int tolerance, const char* device, const char* mode, const char* what,
                        uint32& failures) noexcept {
+    SceneCheck check;
+    check.x = x;
+    check.y = y;
+    check.expected = expected;
+    check.expectedNvidia = expected;
+    CopyText(what, check.what, sizeof(check.what));
+    CheckCapturePixel(pixels, check, tolerance, device, mode, failures);
+}
+
+void CheckCapturePixel(const Array<uint8>& pixels, const SceneCheck& check, int tolerance,
+                       const char* device, const char* mode, uint32& failures) noexcept {
     int rgb[3];
-    if (!PixelAt(pixels.Data(), pixels.Size(), x, y, rgb)) {
+    if (!PixelAt(pixels.Data(), pixels.Size(), check.x, check.y, rgb)) {
         ++failures;
-        printf("  [FAIL] %s (%s): %s (no capture)\n", device, mode, what);
+        printf("  [FAIL] %s (%s): %s (no capture)\n", device, mode, check.what);
         return;
     }
 
-    bool close = true;
-    for (int channel = 0; channel < 3; ++channel) {
-        const int delta = rgb[channel] - expected.rgb[channel];
-        close = close && delta <= tolerance && delta >= -tolerance;
+    auto isClose = [&](const DisplayPixel& expected) noexcept {
+        bool close = true;
+        for (int channel = 0; channel < 3; ++channel) {
+            const int delta = rgb[channel] - expected.rgb[channel];
+            close = close && delta <= tolerance && delta >= -tolerance;
+        }
+
+        return close;
+    };
+    if (isClose(check.expected) || isClose(check.expectedNvidia)) {
+        return;
     }
 
-    if (!close) {
-        ++failures;
-        printf("  [FAIL] %s (%s): %s\n    pixel (%u, %u) is (%d, %d, %d), expected (%d, %d, %d)\n",
-               device, mode, what, x, y, rgb[0], rgb[1], rgb[2], expected.rgb[0], expected.rgb[1],
-               expected.rgb[2]);
-    }
+    ++failures;
+    printf("  [FAIL] %s (%s): %s\n    pixel (%u, %u) is (%d, %d, %d), expected (%d, %d, %d) or "
+           "(%d, %d, %d) with the NVIDIA block rule\n",
+           device, mode, check.what, check.x, check.y, rgb[0], rgb[1], rgb[2],
+           check.expected.rgb[0], check.expected.rgb[1], check.expected.rgb[2],
+           check.expectedNvidia.rgb[0], check.expectedNvidia.rgb[1], check.expectedNvidia.rgb[2]);
 }
 
 void CompareWithReferenceBackend(const char* group, const char* device,

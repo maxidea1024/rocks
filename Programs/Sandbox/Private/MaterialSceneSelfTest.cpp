@@ -19444,7 +19444,10 @@ void RunPrimitiveDataScene(render::RenderPath path, graphics::Device& device, Al
 #else
             const bool canDrawPolyte = false;
 #endif
-            if ((needsDeferred && !isDeferred) || (isPolyte && !canDrawPolyte)) {
+            // 이질 볼륨의 머티리얼 셰이더는 D3D12 형식에만 있다(장면 HV와 같다).
+            const bool canDrawVolume = device.Info().backend == graphics::Backend::D3D12;
+            if ((needsDeferred && !isDeferred) || (isPolyte && !canDrawPolyte) ||
+                (part == PrimitiveDataScenePart::Volume && !canDrawVolume)) {
                 printf("    scene CP %s skipped: this path or device does not draw it\n",
                        PrimitiveDataScenePartName(part));
                 continue;
