@@ -112,7 +112,7 @@ TEST(PipelineCacheEntry_RepeatedHitsDoNotAllocate) {
     REQUIRE(cache.FindOrCreate(request));
     const uint64 before = memory.Attempts();
     REQUIRE(cache.FindOrCreate(request));
-    // 적중 한 번이 키를 만드는 데 쓰는 할당이다.
+    // 적중 한 번이 상태의 키를 만드는 데 쓰는 할당이다(번호로 찾으면 없다).
     const uint64 each = memory.Attempts() - before;
     constexpr uint64 Repeats = 64;
     for (uint64 index = 0; index < Repeats; ++index) {

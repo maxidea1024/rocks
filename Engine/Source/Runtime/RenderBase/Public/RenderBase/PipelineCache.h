@@ -11,6 +11,8 @@
 #include <RenderBase/PipelineFailureText.h>
 #include <RenderBase/PipelinePriority.h>
 #include <RenderBase/PipelineReadiness.h>
+#include <RenderBase/PipelineShaders.h>
+#include <RenderBase/PipelineStateId.h>
 #include <RenderBase/PipelineTicket.h>
 #include <RenderBase/ShaderSet.h>
 
@@ -36,6 +38,12 @@
 //   request.pixelEntry = pixel.Entry();
 //   request.state.colorFormats[0] = PixelFormat::RGBA8Unorm;
 //   auto pipeline = cache.FindOrCreate(request);   // 두 번째 호출은 적중
+//
+// 사용 예(같은 상태로 여러 번 그리기 — 상태를 한 번만 등록한다):
+//   const auto state = cache.AddState(request.state);
+//   ...
+//   auto pipeline = cache.FindOrCreate(PipelineShaders{&set, vertex.Entry(), pixel.Entry()},
+//                                      state.Value());
 //
 // 사용 예(compute):
 //   render::ComputePipelineRequest compute;
@@ -66,6 +74,7 @@ struct PipelineCacheEntry;
 struct PipelineCacheKey;
 struct PipelineCacheUser;
 struct PipelineMakeResult;
+class PipelineStateTable;
 struct PipelineWork;
 
 // 그래픽 파이프라인 요청이다. state의 셰이더 handle 칸은 무시한다(캐시가 집합에서 채운다).
@@ -82,12 +91,15 @@ struct GraphicsPipelineRequest {
 };
 
 // compute 파이프라인 요청이다. slot 이름과 상수 크기는 캐시가 셰이더의 바인딩 layout에서 만든다
-// (ComputePipelineState.h의 FillComputeState — Docs/Design/PipelinePrewarm 5b.2a절). 자원을 묶는 쪽도
-// 같은 헤더에서 slot을 얻는다.
+// (ComputePipelineState.h의 FillComputeState — Docs/Design/PipelinePrewarm 5b.2a절). 자원을 묶는
+// 쪽도 같은 헤더에서 slot을 얻는다.
 struct ComputePipelineRequest {
     ShaderSet* set = nullptr;
     uint32 computeEntry = NoShaderSetEntry;
 };
+
+// 등록한 상태가 이보다 많으면 그리기마다 다른 값을 상태에 넣고 있을 것이다.
+inline constexpr usize ManyPipelineStates = 4096;
 
 class ROCKS_RENDERBASE_API PipelineCache {
 public:
@@ -117,10 +129,23 @@ public:
     // 뒤에는 Destroyed다. 집합은 아직 파괴되지 않았어야 한다(쓰는 쪽이 lease를 쥔다).
     Result<graphics::PipelineHandle> FindOrCreate(const GraphicsPipelineRequest& request) noexcept;
 
+    // 고정 기능 상태를 등록하고 번호를 준다. 내용이 같으면 같은 번호다. state가 가리키는 정점
+    // 배치와 이름은 베끼므로 호출 동안만 유효하면 되고, 셰이더 handle 칸과 compile은 무시한다.
+    // 등록한 상태는 캐시가 사라질 때까지 남으므로 그리기마다 값이 달라지는 것을 넣지 않는다.
+    // 가짓수가 ManyPipelineStates를 넘으면 Warning을 한 번 남긴다. 스레드 안전하다. 실패는
+    // OutOfMemory다.
+    Result<PipelineStateId> AddState(const graphics::PipelineDesc& state) noexcept;
+
+    // 등록한 상태로 찾는다. 규칙은 위와 같다. 상태를 다시 읽지 않고, 있는 것을 찾으면 할당하지
+    // 않는다. 이 캐시가 준 번호가 아니면 InvalidArgument다.
+    Result<graphics::PipelineHandle> FindOrCreate(const PipelineShaders& shaders,
+                                                  PipelineStateId state) noexcept;
+
     // compute 판이다. 규칙은 위와 같고 단계 검사는 CS 하나다(단계 사이 연결 검사는 없다). 실패:
     // 집합 없음·항목 번호 밖·단계가 CS가 아님 InvalidArgument, 집합 Ready 아님 NotReady·Retire됨
-    // Destroyed, 셰이더의 자원이 slot보다 많음 CapacityExceeded, 장치 셰이더·파이프라인 생성 실패는 그
-    // 오류(Device::CreateComputePipeline). 코드의 해시가 바인딩 layout까지 덮으므로 키는 코드 하나다.
+    // Destroyed, 셰이더의 자원이 slot보다 많음 CapacityExceeded, 장치 셰이더·파이프라인 생성 실패는
+    // 그 오류(Device::CreateComputePipeline). 코드의 해시가 바인딩 layout까지 덮으므로 키는 코드
+    // 하나다.
     Result<graphics::PipelineHandle> FindOrCreate(const ComputePipelineRequest& request) noexcept;
 
     // 미리 만들어 달라고 한다. 기다리지 않는다. 같은 것이 이미 있으면 그 번호를 주고, 더 급한
@@ -172,6 +197,9 @@ public:
     // 기억해 둔 실패의 수다.
     usize FailedCount() const noexcept;
 
+    // 등록한 상태의 수다.
+    usize StateCount() const noexcept;
+
     // 마지막 FindOrCreate나 Request가 실패한 까닭의 영어 문구다(장치가 남긴 문구나 연결 검사의
     // 까닭). 성공했으면 비어 있다. 여러 스레드가 함께 쓰는 캐시에서는 다른 스레드의 것일 수 있다.
     PipelineFailureText LastFailure() const noexcept;
@@ -179,14 +207,13 @@ public:
 private:
     friend class PipelineCompiler;
 
-    // 찾기 표의 키다. 항목이 가진 키 byte를 빌린다.
+    // 찾기 표의 키다. 항목이 가진 키를 빌린다.
     struct KeyView {
-        explicit KeyView(const PipelineCacheKey& key) noexcept;
+        explicit KeyView(const PipelineCacheKey& source) noexcept;
 
         bool operator==(const KeyView& other) const noexcept;
 
-        const uint8* data = nullptr;
-        usize size = 0;
+        const PipelineCacheKey* key = nullptr;
         uint64 hash = 0;
     };
 
@@ -196,16 +223,22 @@ private:
         }
     };
 
-    // 요청을 검사하고 키를 만든다. 실패하면 까닭을 적는다.
-    Result<void> BuildWork(const GraphicsPipelineRequest& request, PipelineWork& work,
+    // 요청의 셰이더를 검사하고 키의 코드를 채운다. 실패하면 까닭을 적는다. 그래픽은 그 뒤에
+    // UseState로 상태를 정한다.
+    Result<void> BuildWork(const PipelineShaders& shaders, PipelineWork& work,
                            PipelineCacheKey& key) noexcept;
     Result<void> BuildWork(const ComputePipelineRequest& request, PipelineWork& work,
                            PipelineCacheKey& key) noexcept;
+    Result<void> BuildWork(const GraphicsPipelineRequest& request, PipelineWork& work,
+                           PipelineCacheKey& key) noexcept;
+    static void UseState(const PipelineStateRecord& state, PipelineWork& work,
+                         PipelineCacheKey& key) noexcept;
+    Result<const PipelineStateRecord*> StoreState(const graphics::PipelineDesc& state) noexcept;
     Result<graphics::PipelineHandle> FindOrMake(const PipelineWork& work,
-                                                PipelineCacheKey&& key) noexcept;
+                                                const PipelineCacheKey& key) noexcept;
     // 컴파일러가 요청을 받을 수 있는가다. 잠금 밖에서 부른다.
     Result<void> PrepareRequest() noexcept;
-    Result<PipelineTicket> Enqueue(const PipelineWork& work, PipelineCacheKey&& key,
+    Result<PipelineTicket> Enqueue(const PipelineWork& work, const PipelineCacheKey& key,
                                    PipelinePriority priority) noexcept;
 
     // 아래는 모두 gate_를 쥐고 부른다.
@@ -213,7 +246,7 @@ private:
     ErrorCode RefuseLocked(ErrorCode error, StringView reason) noexcept;
     PipelineCacheEntry* FindLocked(const PipelineCacheKey& key) const noexcept;
     // 만드는 중인 새 항목을 표에 넣는다.
-    Result<PipelineCacheEntry*> AddLocked(PipelineCacheKey&& key,
+    Result<PipelineCacheEntry*> AddLocked(const PipelineCacheKey& key,
                                           const PipelineCacheUser& user) noexcept;
     // 이미 있는 항목의 쓰는 쪽에 user를 더한다.
     Result<void> AddUserLocked(PipelineCacheEntry& entry, const PipelineCacheUser& user) noexcept;
@@ -255,6 +288,11 @@ private:
     // 쓰는 집합이 없는 채로 만들기가 끝난 항목이 있는가다(Collect가 회수한다).
     bool abandoned_ = false;
     PipelineFailureText failure_;
+    // 번호가 이 캐시의 것인지 견주는 값이다. 프로세스에서 하나뿐이다.
+    uint64 identity_ = 0;
+    UniquePtr<PipelineStateTable> states_;
+    // 상태가 너무 많다고 알렸는가다.
+    bool warnedStates_ = false;
 };
 
 } // namespace rocks::render

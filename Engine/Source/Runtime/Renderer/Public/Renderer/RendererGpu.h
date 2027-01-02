@@ -3888,12 +3888,12 @@ private:
     // GBuffer 거부 규칙이 없다.
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
                                 Span<const TerrainDrawItem> terrain, bool layered) noexcept;
-    // bin 하나의 그리기를 out에 적는다. state는 pass의 상태이고 셰이더와 그리기 상수는 이 함수가
-    // 채운다. staticLighting은 정적 조명 정책 셰이더일 때 준다. 거짓이면 그리지 않는다(이유는
-    // 머티리얼마다 한 번 로그에).
+    // bin 하나의 그리기를 out에 적는다. state는 pass의 상태를 등록한 결과이고(실패면 그리지 않는다)
+    // 셰이더와 그리기 상수는 이 함수가 채운다. staticLighting은 정적 조명 정책 셰이더일 때 준다.
+    // 거짓이면 그리지 않는다(이유는 머티리얼마다 한 번 로그에).
     bool RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
                              MaterialGpu& material, const MaterialPassShaders& shaders,
-                             const graphics::PipelineDesc& state, GraphPassAccesses& accesses,
+                             const Result<PipelineStateId>& state, GraphPassAccesses& accesses,
                              Array<ImportedTexture>& importedTextures,
                              Array<GraphTexture>& declared, polyte_bins::Draw& out,
                              const StaticLightingTextures& staticLighting = {}) noexcept;

@@ -43,12 +43,12 @@
 - `PipelineCache::AddState(const graphics::PipelineDesc&) -> Result<PipelineStateId>`. 지금의 키에서 셰이더 코드를 뺀 byte를 만들고, 같은 byte면 이미 준 번호를 돌려준다. **byte를 온전히 견준다.** 해시가 같아도 내용이 다르면 번호가 다르다. byte와 해시는 잠금 밖에서 만든다.
 - **상태의 수명.** 상태마다 따로 할당해 주소가 움직이지 않는다. 만든 뒤에는 바꾸지 않고 캐시가 사라질 때만 놓는다. 드라이버를 부르는 동안은 `gate_`를 놓으므로(`FindOrMake`, `CompileQueued`), 배열에 두면 다른 스레드의 등록이 배열을 키울 때 만드는 쪽이 사라진 메모리를 읽는다.
 - **담는 것.** 정점 배치와 이름의 글자까지 복사한다. 키에 들지 않는 세 필드(`compile`, `vertexShader`, `pixelShader`)는 비워 담고 만들 때 채운다. `compile`은 부른 쪽의 스택을 가리킨다. `QueuedPipeline`은 번호만 들고, 상태를 베끼는 코드(`CopyNames` 등)는 없앤다.
-- **번호로 찾는 길.** `FindOrCreate(const PipelineShaders& shaders, PipelineStateId state)`. 상태를 또 받으면 둘이 어긋날 수 있으므로 받지 않는다. 부르는 쪽은 `StringView` 72개가 든 `PipelineDesc`를 그리기마다 복사하지 않는다.
-- **키.** (종류, 정점 코드 해시, 픽셀 코드 해시, 상태 번호)의 고정 크기이고 찾을 때 할당하지 않는다. `GraphicsPipelineRequest`는 상태를 찾은 뒤 같은 키를 쓴다. 상태 찾기와 항목 찾기는 `gate_`를 한 번 잡고 함께 한다. 미리 준비(`Request`, `QueuedPipeline`)도 같은 키를 쓴다. compute의 키는 셰이더 코드 하나이고 바꾸지 않는다.
-- **번호와 캐시.** 번호에 캐시의 일련번호를 함께 담는다. 다른 캐시의 번호나 없는 번호는 `InvalidArgument`다.
+- **번호로 찾는 길.** `FindOrCreate(const PipelineShaders& shaders, PipelineStateId state)`. 상태를 또 받으면 둘이 어긋날 수 있으므로 받지 않는다. 부르는 쪽은 `StringView` 72개가 든 `PipelineDesc`를 그리기마다 복사하지 않는다. 번호는 상태의 주소를 담는다. 주소가 움직이지 않고 내용도 바뀌지 않으므로 상태를 읽는 데 잠금이 들지 않는다.
+- **키.** (정점 코드 해시, 픽셀 코드 해시, 상태)의 고정 크기이고 찾을 때 할당하지 않는다. 상태가 없으면 compute이고 셰이더 코드만으로 찾는다. 미리 준비(`Request`, `QueuedPipeline`)도 같은 키를 쓴다. 상태로 청하는 길(`GraphicsPipelineRequest`)은 상태를 등록한 뒤 같은 길로 간다. 그래서 `gate_`를 두 번 잡지만, 그리기마다 도는 길이 아니고 잠금 안의 일은 표 찾기뿐이다.
+- **번호와 캐시.** 번호에 캐시의 일련번호를 함께 담는다. 다른 캐시의 번호는 가리키는 것을 읽기 전에 `InvalidArgument`로 거절한다(그 캐시가 이미 사라졌을 수 있다).
 - **가짓수.** pass와 대상 형식에 메시의 정점 배치, decal의 blend와 깊이, 표본 수가 곱해진다. 놓지 않으므로 진단에 수를 내고, 4096을 넘으면 Warning을 한 번 남긴다. 거절하지는 않는다.
 - **실패.** 등록이 메모리 부족으로 실패하면 그 상태를 쓰는 그리기마다 지금의 실패 길로 간다: 머티리얼마다 한 번 알리고, `LastFailure`를 채우고, 목록 pass는 `undrawnBins`에 적는다. 다음 프레임에 다시 등록한다.
-- **부르는 쪽.** Polyte의 래스터, velocity, base pass, 그림자와 decal이 그리기 루프 밖에서 등록한다. 그리기마다 상태가 갈리는 pass는 갈래마다 처음 쓸 때 한 번 등록한다.
+- **부르는 쪽.** 상태가 묶음마다 같은 Polyte pass(래스터, velocity, base pass, 목록 pass와 가상 그림자)가 그리기 루프 밖에서 등록한다. base pass의 상태는 셰이더가 GBuffer D와 E를 쓰는가로 갈리므로 넷을 처음 쓸 때 등록한다. 정점 배치와 blend가 그리기마다 달라지는 보통 메시와 decal은 지금처럼 상태로 청한다. 그 몫이 크면 MDP4에서 다시 정한다.
 - 그대로 지키는 것: 쓰는 집합 적기(`AddUserLocked`), `Compiling`인 항목을 기다리기, 적중과 실패의 수, 오류 문구.
 
 ### 59.4 MDP2: 텍스처 import와 선언을 handle로 바로 찾는다

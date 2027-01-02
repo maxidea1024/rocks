@@ -86,7 +86,8 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const graphics::PipelineDesc state = polyte_material_raster::StateOf(inputs.view->depth.format);
+    const auto state =
+        frame.cache.AddState(polyte_material_raster::StateOf(inputs.view->depth.format));
     Array<GraphTexture> declared(*allocator_);
     usize drawCount = 0;
     for (const PolyteShadingBin& bin : inputs.bins) {

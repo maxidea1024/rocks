@@ -315,6 +315,7 @@ Result<void> RendererGpu::RecordPolyteListBins(
         return Result<void>::Failure(draws.Error());
     }
 
+    const auto registered = frame.cache.AddState(state);
     usize count = 0;
     for (const PolyteShadingBin& bin : list.bins) {
         const uint32 column = list.binColumns[bin.number];
@@ -323,8 +324,8 @@ Result<void> RendererGpu::RecordPolyteListBins(
         polyte_bins::Draw& draw = draws.Value()[count];
         if (material != nullptr &&
             RecordPolyteBinDraw(frame, bin, *material,
-                                PolyteListShadersOf(list.pass, *material->polyte), state, accesses,
-                                importedTextures, declared, draw)) {
+                                PolyteListShadersOf(list.pass, *material->polyte), registered,
+                                accesses, importedTextures, declared, draw)) {
             polyte_bins::UseListRow(draw, list.lists->RowOf(list.listView, column));
             draw.displaced =
                 list.pass != PolyteListPass::RadiaCard && IsPolyteDisplaced(bin.key.material);

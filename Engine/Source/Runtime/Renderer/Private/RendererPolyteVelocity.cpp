@@ -56,13 +56,14 @@ Result<void> RendererGpu::AddPolyteMaterialVelocity(
         return Result<void>::Failure(draws.Error());
     }
 
-    graphics::PipelineDesc state = polyte_bins::TilePassState();
-    state.colorTargetCount = static_cast<uint32>(targets.Size());
-    state.colorFormats[0] = sceneVelocityFormat_;
+    graphics::PipelineDesc desc = polyte_bins::TilePassState();
+    desc.colorTargetCount = static_cast<uint32>(targets.Size());
+    desc.colorFormats[0] = sceneVelocityFormat_;
     if (motionVectorOffset) {
-        state.colorFormats[1] = MotionVectorOffsetFormat;
+        desc.colorFormats[1] = MotionVectorOffsetFormat;
     }
 
+    const auto state = frame.cache.AddState(desc);
     Array<GraphTexture> declared(*allocator_);
     usize drawCount = 0;
     for (const PolyteShadingBin& bin : tiles.bins) {

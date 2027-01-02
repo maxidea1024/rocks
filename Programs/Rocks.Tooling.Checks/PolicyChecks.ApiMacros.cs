@@ -524,6 +524,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
         // 시험이 지형 pass의 자원 자리 찾기를 장치 없이 직접 본다(Renderer 45.2.10절).
         "Engine/Source/Runtime/Renderer/Private/RendererMaterialDraw.h",
+        // 시험이 해시가 같은 파이프라인 상태를 직접 등록한다(Renderer 59.3절 — EngineModular 링크).
+        "Engine/Source/Runtime/RenderBase/Private/PipelineStateKey.h",
+        "Engine/Source/Runtime/RenderBase/Private/PipelineStateTable.h",
         // 시험이 천 솔버의 단계와 볼록 껍질 셈을 하나씩 직접 부른다(Cloth — EngineModular 링크).
         "Engine/Source/Runtime/Cloth/Private/ClothCollisionCcd.h",
         "Engine/Source/Runtime/Cloth/Private/ClothConvexBuilder.h",
