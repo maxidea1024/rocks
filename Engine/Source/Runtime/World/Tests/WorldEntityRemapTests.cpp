@@ -3,6 +3,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
+#include <Object/DetachedPath.h>
+#include <Object/EditObjects.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -591,6 +593,72 @@ TEST(WorldEntityRemap_RemapsValuesInsideContainers) {
 
     CHECK(checked);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 편입한 객체의 필드 하나: 세기는 아무것도 쓰지 않고, 떼어 낸 상자에서 바꿔도 객체는 그대로다.
+TEST(WorldEntityRemap_OneFieldOfLiveObject) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<SaveActor>();
+    REQUIRE(actor);
+    auto links = world.AddComponent<world_fixture::EntityLinksComponent>(actor.Value());
+    REQUIRE(links);
+    constexpr Guid Known{0x0e7e0000ee110000ull, 0x51};
+    constexpr Guid Fresh{0x0e7e0000ee110000ull, 0x52};
+    REQUIRE(world.With<world_fixture::EntityLinksComponent>(
+        links.Value(), [&](world_fixture::EntityLinksComponent& value) noexcept {
+            SoftEntityId same(fixture.allocator);
+            SoftEntityId other(fixture.allocator);
+            SoftEntityId keyed(fixture.allocator);
+            same.entity = Known;
+            other.entity = OtherLevelEntity;
+            keyed.entity = Known;
+            return value.list.TryPushBack(Move(same)).IsOk() &&
+                   value.list.TryPushBack(Move(other)).IsOk() &&
+                   value.byKey.Insert(1, Move(keyed)).IsOk();
+        }));
+    const EntityRemap table[] = {{Known, Fresh}};
+    auto type = world.Objects().AcquireType(world.Access(), links.Value());
+    REQUIRE(type);
+    usize total = 0;
+    const Span<const FieldSchema> fields = type.Value().Schema().fields;
+    for (usize index = 0; index < fields.Size(); ++index) {
+        auto count = CountEntityIds(world.Objects(), world.Access(), links.Value(), type.Value(),
+                                    index, table);
+        REQUIRE(count);
+        total += count.Value();
+        if (count.Value() == 0) {
+            continue;
+        }
+
+        DetachedValue box(world.Objects().ObjectAllocator());
+        CHECK(!RemapEntityIds(world.Objects(), world.Access(), type.Value(), index, box, table));
+        REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), links.Value(), fields[index].id,
+                                 box));
+        auto remapped =
+            RemapEntityIds(world.Objects(), world.Access(), type.Value(), index, box, table);
+        CHECK(remapped && remapped.Value() == count.Value());
+        // 바꾼 뒤에는 바꿀 것이 없다.
+        auto again =
+            RemapEntityIds(world.Objects(), world.Access(), type.Value(), index, box, table);
+        CHECK(again && again.Value() == 0);
+    }
+
+    CHECK(total == 2);
+    REQUIRE(world.With<world_fixture::EntityLinksComponent>(
+        links.Value(), [&](world_fixture::EntityLinksComponent& value) noexcept {
+            const SoftEntityId* keyed = value.byKey.Find(1);
+            return value.list[0].entity == Known && value.list[1].entity == OtherLevelEntity &&
+                   keyed != nullptr && keyed->entity == Known;
+        }));
+    CHECK(!CountEntityIds(world.Objects(), world.Access(), links.Value(), type.Value(),
+                          fields.Size(), table));
+}
+
+#endif
 
 // 묶음 자리만 가진 Component(리플렉션 B9n4a): 필드 묶음·Array 원소 묶음·Map 값 묶음의
 // Struct<SoftEntityId> 멤버가 같은 그래프 값이면 새 값, 다른 Level 값은 그대로다.

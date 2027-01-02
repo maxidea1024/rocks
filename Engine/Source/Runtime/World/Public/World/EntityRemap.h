@@ -30,6 +30,7 @@ namespace rocks {
 
 class ConstructionContext;
 class ObjectRegistry;
+class DetachedValue;
 class TypeLease;
 class TypeRegistry;
 struct ObjectAccessContext;
@@ -153,6 +154,30 @@ struct EntityRemapCallbacks {
 // 사용 예:
 //   const bool remap = MayHoldSoftEntityIds(lease);
 ROCKS_WORLD_API bool MayHoldSoftEntityIds(const TypeLease& type) noexcept;
+
+// 게시된 object의 최상위 필드(type의 field번째) 안에 table(from 오름차순, from이 겹치지 않음)이
+// 바꿀 SoftEntityId 값이 몇인지 센다. 보는 범위는 RemapEntities와 같다. 아무것도 쓰지 않으므로
+// World에 편입한 객체에도 부른다. type은 object의 형이다. 오류: 경로 읽기 오류, 할당 실패.
+//
+// 사용 예(값을 떼기 전에 바꿀 것이 있는지 본다):
+//   auto count = CountEntityIds(registry, access, object, type, index, table);
+//   if (count && count.Value() != 0) {
+//       CaptureUndoValue(registry, access, object, type.Schema().fields[index].id, box);
+//       RemapEntityIds(registry, access, type, index, box, table);   // 상자만 바뀐다
+//   }
+ROCKS_WORLD_API Result<usize> CountEntityIds(ObjectRegistry& registry,
+                                             const ObjectAccessContext& access, ObjectHandle object,
+                                             const TypeLease& type, usize field,
+                                             Span<const EntityRemap> table) noexcept;
+
+// box(type의 field번째 필드를 떼어 둔 값) 안의 SoftEntityId를 table로 바꾸고 바꾼 수를 돌려준다.
+// 객체에는 쓰지 않는다. box는 ReadOnly 쓰기를 받게 된다(DetachedValue::AcceptReadOnlyWrites).
+// 오류: 빈 상자나 다른 필드의 상자 InvalidArgument, 경로 연산 오류, 할당 실패(앞서 바꾼 값은
+// 남으므로 상자를 버린다).
+ROCKS_WORLD_API Result<usize> RemapEntityIds(ObjectRegistry& registry,
+                                             const ObjectAccessContext& access,
+                                             const TypeLease& type, usize field, DetachedValue& box,
+                                             Span<const EntityRemap> table) noexcept;
 
 // 편입하지 않은 nodes(Editor 구성의 저장 노드 — Level 본문 또는 붙여넣기 묶음)에서 Actor
 // entityGuid를 새 값으로 바꾸고, Level 노드의 배치 원소 인스턴스 Guid를 원소 타입 hook으로 다시

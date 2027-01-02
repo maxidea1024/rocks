@@ -57,16 +57,20 @@ RootedActor MakeActor(SaveScene& save, const Transform& relative) noexcept {
     RootedActor made;
     made.actor = save.Spawn<Actor>();
     auto root = world.AddComponent<SceneComponent>(made.actor);
-    REQUIRE(root);
+    CHECK(root);
+    if (!root) {
+        return made;
+    }
+
     made.root = root.Value();
     auto rooted = world.With<Actor>(made.actor, [&](Actor& value) noexcept {
         return value.SetRootComponent(made.root).IsOk();
     });
-    REQUIRE(rooted && rooted.Value());
+    CHECK(rooted && rooted.Value());
     auto placed = world.With<SceneComponent>(made.root, [&](SceneComponent& value) noexcept {
         return value.SetRelativeTransform(relative).IsOk();
     });
-    REQUIRE(placed && placed.Value());
+    CHECK(placed && placed.Value());
     return made;
 }
 
@@ -86,8 +90,8 @@ void Attach(World& world, ObjectHandle child, ObjectHandle parent) noexcept {
 Mat4d WorldOf(World& world, ObjectHandle component) noexcept {
     auto matrix = world.With<SceneComponent>(
         component, [](SceneComponent& value) noexcept { return value.WorldMatrix(); });
-    REQUIRE(matrix);
-    return matrix.Value();
+    CHECK(matrix);
+    return matrix ? matrix.Value() : Mat4d{};
 }
 
 bool Same(const Mat4d& left, const Mat4d& right) noexcept {
@@ -103,7 +107,7 @@ struct ComponentState {
 
 ComponentState StateOf(World& world, ObjectHandle component) noexcept {
     ComponentState state;
-    REQUIRE(world.With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
+    CHECK(world.With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
         state.relative = value.RelativeTransform();
         state.parent = value.Parent();
         state.absolute =

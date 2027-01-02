@@ -2673,6 +2673,11 @@ Span<const EditCompanion> TransactionCompanionsOf(Span<const EditCompanion> comp
 } // namespace
 
 Result<void> TransactionHistory::RecordObject(ObjectHandle object) noexcept {
+    return RecordFields(object, {});
+}
+
+Result<void> TransactionHistory::RecordFields(ObjectHandle object,
+                                              Span<const Guid> fields) noexcept {
     if (auto entered = CheckStructuralEntry(); !entered) {
         return entered;
     }
@@ -2694,7 +2699,12 @@ Result<void> TransactionHistory::RecordObject(ObjectHandle object) noexcept {
     TransactionTarget& target = *recorded.Value();
     target.object = object;
     for (const FieldSchema& field : lease.Value().Schema().fields) {
-        if (!detail::IsCapturedField(field)) {
+        bool wanted = fields.IsEmpty() && detail::IsCapturedField(field);
+        for (const Guid& each : fields) {
+            wanted = wanted || each == field.id;
+        }
+
+        if (!wanted) {
             continue;
         }
 

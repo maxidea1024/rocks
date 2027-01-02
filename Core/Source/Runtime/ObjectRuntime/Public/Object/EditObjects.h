@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Object/DetachedPath.h>
 #include <Object/EditChange.h>
 #include <Object/ObjectAccessContext.h>
@@ -632,6 +633,37 @@ struct ReferenceReplaceOutcome {
 
 // 참조 교체가 owner의 field를 바꿀지 고르는 콜백이다(거짓이면 그 필드를 두고 지나간다).
 using ReferenceFieldFilter = bool (*)(void* user, ObjectHandle owner, Guid field) noexcept;
+
+// 쓸 값을 준비한 최상위 필드 하나다(CollectWeakEdits). box는 객체의 값을 떼어 고친 것이고
+// ApplyUndo가 객체 값과 맞바꾼다. count는 상자에서 고친 자리 수다.
+struct FieldValueEdit {
+    ObjectHandle owner{};
+    Guid field{};
+    UniquePtr<DetachedValue> box;
+    uint32 count = 0;
+};
+
+// table(from 오름차순, from이 겹치지 않음)의 from을 가리키는 weak 참조를 살아 있는 모든 객체에서
+// 찾아, 그 최상위 필드의 값을 떼어 to로 바꾼 상자를 out 뒤에 더한다(객체 슬롯 차례, 객체마다
+// 연속). 객체에는 쓰지 않는다. 쓰기는 ApplyUndo로 한다. from 객체 자신, filter가 거른 필드, 이벤트
+// 필드, 객체 밖 필드는 보지 않는다. ReplaceReferences가 이 함수를 쓴다. 쓰면서 기록도 해야 하는
+// 편집기가 따로 부른다.
+//
+// 떼어 낼 수 없는 필드(강한 참조를 함께 담은 struct)가 from을 가리키면 Warning을 남기고
+// unsupported를 참으로 둔다(거짓으로 만들지는 않는다).
+//
+// 사용 예:
+//   Array<FieldValueEdit> edits(allocator);
+//   bool unsupported = false;
+//   auto collected = CollectWeakEdits(registry, access, table, nullptr, nullptr, edits,
+//                                     unsupported);
+//
+// 오류: 객체 모으기, 타입 조회, 값 떼기, 경로 연산의 오류(to가 그 자리의 형이 아니면
+// TypeMismatch), 할당 실패. 실패하면 out은 부르기 전 길이다.
+ROCKS_OBJECTRUNTIME_API Result<void>
+CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContext& access,
+                 Span<const ObjectReplacement> table, ReferenceFieldFilter filter, void* user,
+                 Array<FieldValueEdit>& out, bool& unsupported) noexcept;
 
 // replacements의 from을 강한 참조로 가리키는 살아 있는 객체의 최상위 참조 필드(ObjectRef·
 // ObjectRefArray·ObjectRefMap 값)와 weak 참조(WeakObjectRef — 최상위·배열 원소·Map 값·struct 멤버,

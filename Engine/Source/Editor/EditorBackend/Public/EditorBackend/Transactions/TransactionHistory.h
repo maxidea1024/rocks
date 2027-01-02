@@ -509,6 +509,24 @@ public:
     //   ... 임포터가 output의 필드를 바로 고친다 ...
     Result<void> RecordObject(ObjectHandle object) noexcept;
 
+    // 준비한 값을 객체와 맞바꿔 쓰고 기록한다. 편집 진입점을 거치지 않으므로 ReadOnly와 CanEdit를
+    // 보지 않고, 관찰자는 OnUndoApplied(origin Undo)로 받는다(CutStrongReferences와 같다). 참조를
+    // 한 번에 옮기는 명령이 쓴다. edits는 owner마다 연속이고 (owner, field)가 겹치지 않아야 한다.
+    //
+    // 성공하면 상자들은 쓰기 전 값을 담는다. 같은 Transaction에서 같은 edits로 한 번 더 부르면
+    // 되돌아간다. 같은 값 단계에 이미 기록된 필드는 그 옛 기록을 둔다(첫 기록 규칙).
+    //
+    // 오류: 차례나 겹침 InvalidArgument, RecordObject의 오류, 할당 실패, ApplyUndo의 오류. 대상
+    // 하나라도 쓰지 못하면 쓴 것을 되돌리고 첫 오류로 실패한다. 되돌리지 못한 owner는 Error 로그를
+    // 남기고 Transaction의 undo와 Cancel이 되돌린다. 실패해도 바뀌지 않은 필드의 기록과 dirty는
+    // 남을 수 있다.
+    //
+    // 사용 예:
+    //   auto collected = CollectWeakEdits(registry, access, table, nullptr, nullptr, edits,
+    //   refused); auto written = history.SwapRecorded(edits.View()); if (written && !rest()) {
+    //   (void)history.SwapRecorded(edits.View()); }   // 되돌린다
+    Result<void> SwapRecorded(Span<FieldValueEdit> edits) noexcept;
+
     // object의 저장되는 최상위 필드의 지금 내용과 패키지 저장 상태를 capture에 뜬다(Docs/Design/
     // RocksStrata/15-Transactions.ko.md 15.14절). 기록부와 객체는 바꾸지 않는다. 하위 객체는
     // 따라가지 않는다. capture에 있던 것은 성공했을 때만 바뀐다.
@@ -791,6 +809,9 @@ private:
 
     Transaction* Open() noexcept;
     // 열린 값 단계(마지막 단계가 값 단계일 때)다(없으면 nullptr — 첫 기록 찾기는 이것만 본다).
+    // object의 최상위 필드 fields를 기록한다(RecordObject와 같다). fields가 비면 저장되는 모든
+    // 필드다.
+    Result<void> RecordFields(ObjectHandle object, Span<const Guid> fields) noexcept;
     static TransactionStep* OpenValueStep(Transaction& transaction) noexcept;
     // step에서 object의 기록을 찾는다(없으면 nullptr).
     static TransactionTarget* FindTarget(TransactionStep& step, ObjectHandle object) noexcept;

@@ -4,11 +4,13 @@
 
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/RegistryEditing.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -1009,6 +1011,67 @@ TEST(TransactionStep_CutReplacesPairs) {
     CHECK(fixture.Next() == targets[1] && GroupIs(fixture, targets[1], ObjectHandle{}));
     REQUIRE(history.RevertCut(receipt));
     CHECK(fixture.Next() == targets[2] && GroupIs(fixture, targets[2], ObjectHandle{}));
+}
+
+// 준비한 값을 쓰면 상자가 쓰기 전 값을 담는다. 같은 edits를 다시 쓰면 되돌아가고, undo는
+// Transaction 전으로 돌아간다. 차례가 잘못됐거나 죽은 객체가 섞이면 아무것도 쓰지 않는다.
+TEST(TransactionStep_SwapRecorded) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const Guid count = FieldIdOf("count");
+    const auto prepare = [&](int64 value, FieldValueEdit& out) noexcept {
+        Allocator& objects = fixture.registry.ObjectAllocator();
+        auto box = UniquePtr<DetachedValue>::TryMake(objects, objects);
+        if (!box || !CaptureUndoValue(fixture.registry, fixture.access, fixture.holder, count,
+                                      *box.Value())) {
+            return false;
+        }
+
+        FieldValue next(allocator);
+        next.kind = ValueKind::Int32;
+        next.signedInteger = value;
+        if (!PathWrite(fixture.registry, fixture.access, PathTarget::Value(*box.Value()),
+                       fixture.countPath.View(), next)) {
+            return false;
+        }
+
+        out.owner = fixture.holder;
+        out.field = count;
+        out.box = Move(box.Value());
+        return true;
+    };
+    FieldValueEdit edits[1];
+    REQUIRE(prepare(7, edits[0]));
+    CHECK(ErrorOf(history.SwapRecorded(edits)) == ErrorCode::NotFound);
+    CHECK(fixture.Count() == 0);
+    {
+        TransactionScope scope(history, "Swap");
+        REQUIRE(history.SwapRecorded(edits));
+        CHECK(fixture.Count() == 7);
+        REQUIRE(history.SwapRecorded(edits));
+        CHECK(fixture.Count() == 0);
+        REQUIRE(history.SwapRecorded(edits));
+    }
+
+    REQUIRE(history.UndoCount() == 1);
+    for (uint32 round = 0; round < 2; ++round) {
+        CHECK(fixture.Count() == 7);
+        REQUIRE(history.Undo());
+        CHECK(fixture.Count() == 0);
+        REQUIRE(history.Redo());
+    }
+
+    FieldValueEdit twice[2];
+    REQUIRE(prepare(8, twice[0]) && prepare(9, twice[1]));
+    FieldValueEdit dead[2];
+    REQUIRE(prepare(8, dead[0]) && prepare(9, dead[1]));
+    dead[1].owner = ObjectHandle{};
+    TransactionScope scope(history, "Refused");
+    CHECK(ErrorOf(history.SwapRecorded(twice)) == ErrorCode::InvalidArgument);
+    CHECK(!history.SwapRecorded(dead));
+    CHECK(fixture.Count() == 7);
 }
 
 // struct 필드(mixed) 안의 참조 끊기: 나머지 멤버(정수·문자열)는 그대로이고 undo·redo가 오간다. 첫
