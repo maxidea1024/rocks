@@ -90,6 +90,7 @@ TEST(NetTransportSettings_ValuesReachTheDescription) {
     REQUIRE(Set(settings, "net.handshake.cookie_threshold", "7"));
     REQUIRE(Set(settings, "net.socket.recv_buffer", "64"));
     REQUIRE(Set(settings, "net.capture.ring_bytes", "8192"));
+    REQUIRE(Set(settings, "net.capture.notes", "false"));
     REQUIRE(Set(settings, "net.stats.detail", "9"));
     REQUIRE(Set(settings, "net.log.mask_address", "true"));
     REQUIRE(settings.Sync());
@@ -101,6 +102,11 @@ TEST(NetTransportSettings_ValuesReachTheDescription) {
     CHECK(desc.handshake.halfOpenMs == 2'500 && desc.handshake.cookieHalfOpen == 7);
     CHECK(desc.socket.receiveBufferBytes == 64 * 1024);
     CHECK(desc.connection.captureBytes == 8192 && NetCaptureRingBytesSetting() == 8192);
+    CHECK((!desc.connection.captureNotes && !NetCaptureNotesSetting()));
+    REQUIRE(Set(settings, "net.capture.notes", "true"));
+    REQUIRE(settings.Sync());
+    ApplyNetTransportSettings(desc);
+    CHECK((desc.connection.captureNotes && NetCaptureNotesSetting()));
     CHECK(desc.stats.detail == 2 && desc.maskAddresses);
 }
 

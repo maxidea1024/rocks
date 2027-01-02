@@ -859,6 +859,8 @@ void NetServerHost::Replicate() noexcept {
     replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
     replication_->Replication().ReportMissingTargets(session_.Endpoint().NowNs());
     const NetServerLevels& levels = replication_->Replication().Levels();
+    const bool hasNotes = shared_.WritesCaptureNotes() && replication_->CaptureNames();
+    session_.Endpoint().SetCaptureNotes(hasNotes);
     for (Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
@@ -881,6 +883,11 @@ void NetServerHost::Replicate() noexcept {
             }
         } else if (player != nullptr) {
             PublishScope(entry, player->Connection());
+            if (hasNotes) {
+                // 메시지를 넣기 앞이어야 그 쪽지가 이 표의 것이 된다.
+                player->Connection().SetCaptureNames(replication_->CaptureNames());
+            }
+
             NetConnectionSender sender(player->Connection());
             replication_->SendMessages(entry.link, sender);
             if (const NetLevelMismatch* mismatch = levels.MismatchOf(entry.link)) {

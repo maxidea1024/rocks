@@ -47,7 +47,7 @@ public abstract class TestsModule : ModuleRules
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
     // EngineTests target enables these plugins (EngineTestsTarget.Plugins); EngineTests links their modules.
-    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Runtime/RenderTrace/RenderTrace", "Runtime/RenderTrace/RenderTraceMaterial", "Samples/PlumeMousePositionSample/PlumeMousePositionSample", "Runtime/Foliage/Foliage", "Runtime/Foliage/FoliageTools"];
+    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Runtime/RenderTrace/RenderTrace", "Runtime/RenderTrace/RenderTraceMaterial", "Samples/PlumeMousePositionSample/PlumeMousePositionSample", "Runtime/Foliage/Foliage", "Runtime/Foliage/FoliageTools", "Editor/PlantGraph/PlantGraph", "Editor/PlantGraph/PlantGraphTools"];
 
     // Editor plugin modules whose tests EditorTests runs, spelled like PluginTestModules. The EditorTests target enables these plugins.
     private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent", "Runtime/Foliage/FoliageEditor"];
@@ -115,6 +115,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Navigation/Tests/NavDebugDrawInputsTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavDebugDrawTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavDebugLabelsTests.cpp",
+        "Engine/Source/Runtime/Navigation/Tests/NavSurfaceRebuildTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavTileRasterTests.cpp",
         "Engine/Source/Runtime/TextLayoutBackend/Tests/CaseMappingIcuTests.cpp"
     ];
@@ -294,10 +295,12 @@ public abstract class TestsModule : ModuleRules
         // The font asset tests (Docs/Design/Font section 10 FV8) save and load packages with the asset test support.
         // The foliage type tests round trip foliage packages with the asset fixtures, and the settings tests read a Config test fixture context
         // (Docs/Design/Foliage/08-Fl1Details.ko.md). The cook processor tests classify dependencies of an index entry for target profiles.
-        ["Foliage"] = ["Ai", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "WorldIntegration"],
+        ["Foliage"] = ["Ai", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "Physics", "WorldIntegration"],
+        // The plant mesh tests cook meshes with the AI scene support (AiCookedSceneSupport.h).
+        ["PlantGraphTools"] = ["Ai", "AssetTestFixtures", "ConfigTestFixtures", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "World"],
         // The foliage tool tests build on the display bench of the Foliage tests, which runs a game with cooked assets (Ai to Gameplay).
         ["FoliageTools"] = ["Ai", "AssetCooker", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "LevelAssets", "LevelAssetsEditor",
-            "Material", "Mesh", "MeshSource", "ModuleLoader", "ObjectSerialization", "ProductCookProcessors", "TargetProfiles"],
+            "Material", "Mesh", "MeshSource", "ModuleLoader", "ObjectSerialization", "PhysicsAssets", "ProductCookProcessors", "TargetProfiles"],
         // The editor tests of foliage paint with the stroke benches of the FoliageTools tests and open levels with the EditorBackend session test
         // support.
         ["FoliageEditor"] = ["Ai", "AssetDatabase", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay",
@@ -958,6 +961,7 @@ public abstract class TestsModule : ModuleRules
         ["TerrainTools"] = ["AssetRuntime"],
         ["Foliage"] = ["AssetRuntime"],
         ["FoliageTools"] = ["AssetRuntime"],
+        ["PlantGraphTools"] = ["AssetRuntime"],
         ["FoliageEditor"] = ["AssetRuntime"],
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["GameFeatures"] = ["AssetRuntime"],

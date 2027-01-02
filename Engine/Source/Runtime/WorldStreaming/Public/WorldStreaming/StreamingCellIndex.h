@@ -23,16 +23,20 @@ public:
     // cells로 색인을 만든다. 앞서 만든 것은 버린다. mainGridName은 주 격자의 이름이다(설정이 이름을
     // 비웠으면 DefaultStreamingGridName의 Name).
     //
+    // hlodGrids는 HLOD 셀의 격자이고 설정의 격자 뒤에 이어진다(Docs/Design/Hlod 5.3절).
+    //
     // 오류: 셀 표가 설정과 맞지 않으면 Error 로그 뒤 CorruptData다 — 격자·층 번호가 범위 밖,
     // 층 번호가 오름차순이 아님, 상자가 유효하지 않음, 단계가 MaxStreamingCellLevel을 넘거나 공간
-    // 밖 셀의 단계가 NonSpatialHierarchyLevel이 아님, 이름이 겹침. 할당 실패는 그대로. 실패하면
-    // 색인은 빈다.
+    // 밖 셀의 단계가 NonSpatialHierarchyLevel이 아님, 이름이 겹침, HLOD 셀이 HLOD 격자 밖에 있거나
+    // 보통 셀이 HLOD 격자에 있음, 소스 셀이 없거나 entity 순이 아니거나 자기 앞의 셀이 아님, HLOD
+    // 격자의 이름이나 크기가 유효하지 않음. 할당 실패는 그대로. 실패하면 색인은 빈다.
     //
     // 사용 예:
     //   StreamingCellIndex index(allocator);
     //   if (auto built = index.Build(settings.streaming, mainName, Move(cells)); !built) { ... }
     Result<void> Build(const WorldStreamingSettings& settings, Name mainGridName,
-                       Array<StreamingCellInfo> cells) noexcept;
+                       Array<StreamingCellInfo> cells,
+                       Span<const StreamingGrid> hlodGrids = {}) noexcept;
 
     void Clear() noexcept;
 
@@ -108,7 +112,7 @@ private:
 
     static Tile TileAt(const Level& level, const Vec3d& position) noexcept;
     static bool EntryLess(const Entry& left, const Entry& right) noexcept;
-    Result<void> Check(const WorldStreamingSettings& settings) const noexcept;
+    Result<void> Check(const WorldStreamingSettings& settings, usize gridCount) const noexcept;
     Result<void> CheckNames() const noexcept;
     Result<void> BuildLevels() noexcept;
     Result<void> AddEntries(Level& level) noexcept;

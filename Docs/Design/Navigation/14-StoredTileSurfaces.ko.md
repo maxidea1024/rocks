@@ -2,7 +2,7 @@
 
 [내비게이션 상세 설계](README.ko.md)의 14장이다. `DynamicModifiersOnly`에서 tile을 다시 지을 때 World의 형상을 모으지 않고, tile마다 저장해 둔 중간 결과(tile 표면)에서 이어 짓는다. 5.5절의 형상 고정과 8.7.2절의 규칙 6을 대신한다. 경로 약어는 README와 같다.
 
-상태: 설계, 교차 검증 1회 반영(14.11절). 크기와 시간은 저장소 밖 프로브로 쟀고(14.3절) 엔진 코드로는 아직 재지 않았다. 구현은 NV13이 트렁크에 든 뒤다.
+상태: 설계, 교차 검증 1회 반영(14.11절). 크기와 시간은 저장소 밖 프로브로 쟀고(14.3절) 엔진 코드로는 아직 재지 않았다. NV14-0은 트렁크에 있고 NV14a는 코드와 시험을 썼다(빌드 전). 다음은 NV14b다.
 
 ## 14.1 고칠 것
 
@@ -39,7 +39,7 @@ UE의 layer는 DetourTileCache 형식이고 다각형화도 tile cache builder�
 
 | 값 | 담는 법 |
 | --- | --- |
-| cell마다 span 수 | byte 하나. Recast의 `count`가 8 bit다. 한 cell에 256개 이상이면 담지 않는다 |
+| cell마다 span 수 | byte 하나. Recast의 `count`가 8 bit다. 한 cell에 256개 이상이면 담지 않는다(cell의 합이 전체 span 수와 다르면 어느 cell이 넘친 것이다) |
 | span의 바닥 `y` | 앞 cell의 같은 차례 span과의 차이. 아래 byte와 위 byte를 따로 모은다 |
 | span 위 빈 높이 `h` | byte 하나. Recast가 8 bit로 자른 값이다 |
 | 걸을 수 있는지 | bit 하나. 침식 뒤의 area는 `RC_NULL_AREA`나 `RC_WALKABLE_AREA`뿐이다 |
@@ -98,11 +98,17 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 - `ExportLevelData`는 Tryout을 시작할 때와 사본을 저장할 때도 불린다. 그때마다 레벨 전체를 다시 짓지 않는다.
 - 뺄 Actor가 있는 저장(8.8절)은 그 좌표만 다시 짓는데, 그 짓기도 표면을 함께 만든다.
 
-드는 것은 tile마다 표면을 누르는 시간과 14.3절의 메모리다. navmesh를 지은 뒤에 설정을 바꿔 표면을 쥐지 않은 채 저장하면, 경계 안의 모든 좌표를 뺄 Actor가 있을 때와 같은 길로 한 번 지어 담는다.
+드는 것은 tile마다 표면을 누르는 시간과 14.3절의 메모리다.
+
+편집 World가 저장본으로 navmesh를 되살릴 때(15.4절)는 저장본의 표면도 navmesh에 넣는다(`AdoptLevelSurfaces`). 그래야 일부만 다시 지은 레벨을 저장해도 나머지 좌표의 표면이 남는다.
+
+**표면 없이 지은 navmesh.** 판 2의 저장본을 열었거나, 지은 뒤에 맵의 `strictlyStatic`을 끈 경우다. 저장은 막지 않고 표면 없는 데이터로 쓴다. 대신 `BuildStatus`가 `StoredOutdated`를 세우고, 전체 짓기가 끝나면 풀린다. 저장본에는 `navigationOutdated`가 적히므로 쿠킹도 알린다. 저장할 때 레벨 전체를 지어 담는 처음 안은 버렸다(ND131). 전체 짓기는 사용자가 시키는 일이고(15장), 저장과 Tryout 시작이 큰 레벨에서 그때마다 멈추기 때문이다.
 
 ## 14.5 실행
 
 **짓기 나누기.** `BuildTile`을 둘로 나눈다. 앞은 형상에서 tile 표면까지, 뒤는 tile 표면에서 Detour tile까지다. 처음 짓기는 둘을 이어 부른다. 앞 절반이 만든 compact heightfield를 그대로 뒤에 넘기므로 `Static`과 `Dynamic`에 드는 비용은 그대로다.
+
+코드에서는 `NavMeshBuilder::Build`의 `keepSurfaces`가 표면을 만들어 쥘지를 정하고, 그 값은 빌드 계획에 남아 tile 다시 짓기, 문맥 사본, 일부 좌표 빌드(`BuildSubset`)가 따른다. 표면에서 짓는 것은 `BuildTileFromSurface`, 쥔 표면을 묻는 것은 `TileSurface`다. commit은 형상에서 지은 tile만 쥔 표면을 바꾼다. 표면이나 레벨 데이터에서 온 tile은 아래에 있는 형상 표면을 건드리지 않는다.
 
 **다시 짓기.** `DynamicModifiersOnly`의 좌표는 이렇게 다시 짓는다.
 
@@ -130,6 +136,7 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 **쌓기와 빈 tile.** 여러 레벨이 같은 좌표를 덮으면 **tile이 비지 않은 맨 위 항목**이 보인다.
 
 - 붙일 때 새 항목의 tile이 비어 있으면 쌓기에만 넣고 지금 tile을 떼지 않는다. 아래 레벨의 바닥이 그대로 보인다. `Static`에서도 같다.
+- 쌓기의 항목은 저마다 보이는지(`NavTileLayer::shown`)를 쥔다. 보이는 항목의 tile은 navmesh에 있다. `TileTopOwnedBy`는 맨 위가 아니라 보이는 항목의 레벨을 본다. 가려지지 않은 레벨의 편입 통지가 그 좌표를 다시 짓게 해야 하기 때문이다.
 - 다시 지을 때는 위 항목부터 뒤 절반을 돌려 처음으로 비지 않은 결과를 쓴다. 표면 없이 tile만 있는 항목에 닿으면 그 tile을 쓴다. 모두 비면 빈 tile을 commit한다.
 - 보이는 항목을 떼면 같은 규칙으로 다음 항목을 찾는다. 비지 않은 것이 없으면 tile을 떼어 내고 그 좌표를 대기에 넣는다.
 
@@ -141,7 +148,7 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 
 | 형상의 바뀜 | 색인 | tile |
 | --- | --- | --- |
-| 색인에 없던 형상이 처음 들어옴(메시가 읽힘, 새 컴포넌트, 인스턴스 메시의 첫 형상) | 넣는다 | 닿은 켜진 좌표를 형상부터 다시 짓는다 |
+| 없던 형상이 처음 들어옴(새 컴포넌트, 비어 있던 컴포넌트의 메시가 읽힘, 인스턴스 메시의 첫 형상) | 넣는다 | 닿은 켜진 좌표를 형상부터 다시 짓는다 |
 | 움직임, 모양 바뀜, 인스턴스 바뀜, 사라짐 | 고친다 | 다시 짓지 않는다. 다음에 켜질 때 반영된다 |
 
 첫 줄이 없으면 시작 지점 둘레처럼 메시보다 먼저 켜진 좌표에 14.1절의 문제가 남는다. 둘째 줄은 `DynamicModifiersOnly`의 뜻(형상 바뀜을 따르지 않음) 그대로다. tile을 버리면 표면도 버린다.
@@ -154,9 +161,11 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 - 형상으로 지은 World에서 켠 agent는 그때의 World 형상으로 짓고 표면을 쥔다. 지금은 고정한 형상이 있으면 그것을 쓰므로 계속 켜져 있던 agent와 바닥이 같다. 앞으로는 그 사이에 바뀐 형상만큼 다를 수 있다.
 - 데이터만 쓰는 World에서 데이터에 없던 agent는 지금처럼 navmesh가 없다.
 
-**채우기를 막는 volume**(11.3절 `maskFillCollisionUnderneath`). rasterize 단계의 값이라 표면에 이미 반영됐다. `DynamicModifiersOnly`에서 실행 중에 바꾸면 tile에 반영되지 않는다. 처음 한 번 Info를 남긴다. UE도 layer에서 다시 지을 때 이 값을 보지 않는다.
+**채우기를 막는 volume**(11.3절 `maskFillCollisionUnderneath`). rasterize 단계의 값이라 표면에 이미 반영됐다. `DynamicModifiersOnly`에서 실행 중에 바꾸면 tile에 반영되지 않는다. 형상의 바뀜을 따르지 않는 것과 같은 규칙이라 로그는 남기지 않는다. UE도 layer에서 다시 지을 때 이 값을 보지 않는다.
 
-**실패.** 표면을 풀 메모리가 없으면 그 좌표를 대기에 남겨 다음 Tick에 다시 한다.
+**실패.** 표면을 풀 메모리가 없으면 그 좌표를 대기에 남겨 다음 Tick에 다시 한다. 표면이 손상됐으면 그 항목에서 표면만 버리고 레벨마다 한 번 Warning을 남긴 뒤 좌표를 다시 대기에 넣는다. 다음에는 표면 없는 항목의 규칙을 따르므로 저장한 tile이 남는다.
+
+**코드.** 다시 지을 좌표마다 쌓기의 표면을 위에서부터 `NavTileLayers`에 모은다(`ListTileLayers`). 짓기는 동기와 job이 같은 `BuildTopLayer`를 쓰고, 처음으로 비지 않은 결과와 그 항목 번호를 낸다. `CommitLayerTiles`가 보이는 항목을 바꾸며 tile을 넣는다. 에디터 World는 늘 `Dynamic`이라 이 길을 쓰지 않는다.
 
 **달라지는 동작.** 지금과 비교해 셋이 더 바뀐다.
 
@@ -214,9 +223,9 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 | 단계 | 내용 | 선행 |
 | --- | --- | --- |
 | NV14-0 | 빈 아래 항목을 떼는 결함(14.5절 "쌓기와 빈 tile"). 지금 코드의 고침이라 따로 push할 수 있다. 코드와 시험(`NavLevelRestoreTests.cpp`)을 썼고 빌드 전이다 | 없음 |
-| NV14a | 재현 시험, `BuildTile` 나누기, 표면 담기와 풀기, byte 비교 시험 | NV13이 트렁크에 듦 |
-| NV14b | 데이터 형식 판 3, 셀 나누기, `ExportLevelData`와 쿠킹 | NV14a |
-| NV14c | 실행 중 다시 짓기, 활성 tile 모드, 형상 고정 지우기, 5·8·13장 고치기 | NV14b |
+| NV14a | 재현 시험, `BuildTile` 나누기, 표면 담기와 풀기, byte 비교 시험. 코드와 시험을 썼다(빌드 전) | NV13이 트렁크에 듦 |
+| NV14b | 데이터 형식 판 3, 셀 나누기, `ExportLevelData`, 저장본 되살리기. 코드와 시험을 썼다(빌드 전). 쿠킹 Warning은 NV14c에서 실행 Warning과 함께 넣는다 | NV14a |
+| NV14c | 실행 중 다시 짓기, 활성 tile 모드, 형상 고정 지우기, 실행과 쿠킹 Warning, 5·8·13장 고치기. 코드와 시험을 썼다(빌드 전) | NV14b |
 | NV14d | 재기 | NV14c |
 | NV14e | 한꺼번에 다시 짓는 명령(14.12절) | NV14b, NV15a |
 
@@ -237,6 +246,8 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 | ND118 | 겹친 레벨 | tile이 비지 않은 맨 위 항목이 보인다 | 위 레벨이 비운 좌표 때문에 아래 레벨의 바닥에 구멍이 나지 않는다 |
 | ND119 | 표면 없는 좌표 | 지금 tile을 두고 대기에서 뺀다 | 표면이 없는 까닭을 가릴 수 없고, 빈 tile은 되돌릴 수 없다 |
 | ND120 | 활성 tile 모드의 형상 | 색인은 모두 따라가고, 처음 들어온 형상만 켜진 tile을 다시 짓는다 | 늦게 읽힌 메시가 빠지지 않고, 움직임은 `DynamicModifiersOnly`의 뜻대로 따르지 않는다 |
+| ND131 | 표면 없이 지은 navmesh의 저장 | 표면 없이 쓰고 낡은 것으로 표시한다. 전체 짓기는 사용자가 시킨다 | 저장과 Tryout 시작이 레벨을 통째로 짓느라 멈추지 않는다. 저장본을 되살리는 NV15와 같은 규칙이다 |
+| ND132 | `build-navigation`의 자리와 장면 | `LevelEditor` 모듈, `needsScene` | 메시를 읽는 `AssetManager`가 장면 연결에 있다. 셸(`EditorFramework`)은 정적 메시 컴포넌트를 모르고, 편집기 코드는 Navigation 모듈에 의존하지 않는다 |
 
 ## 14.10 UE와 다른 점(13.6절에서 이어짐)
 
@@ -255,12 +266,13 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 
 셸 명령 틀([Strata 55장](../RocksStrata/55-ShellCommandlets.ko.md))에 `build-navigation`을 더한다. 레벨을 열고 저장하는 함수(`OpenCommandletLevel`, `SaveCommandletLevel`)는 이미 있고, navmesh를 짓는 명령은 없다.
 
-- 쓰기: `RocksStrata <프로젝트> --run=build-navigation [--level=<경로>]… [--check]`. `--level`이 없으면 프로젝트의 모든 레벨이다.
-- 레벨마다 열고, 메시 같은 컴포넌트 에셋을 모두 읽을 때까지 `ComponentAssetLoader`를 돌린 뒤 navmesh를 짓고, 대기 tile이 없는 것을 본 뒤 저장한다. 읽기를 기다리지 않으면 메시가 빠진 navmesh를 저장한다.
-- 경계 volume도 저장한 navigation 데이터도 없는 레벨은 건너뛰고 저장하지 않는다.
-- 읽지 못한 메시가 있으면 그 레벨은 저장하지 않고 실패로 센다. 나머지 레벨은 계속한다. 하나라도 실패하면 종료 코드가 1이다.
-- `--check`는 저장하지 않고 다시 지어야 할 레벨(판이 옛것, 설정 지문이 다름, 필요한 표면이 없음)을 적는다. 있으면 1이다.
+- 쓰기: `RocksStrata <프로젝트> --run=build-navigation [--level=<경로>]… [--check]`. `--level`이 없으면 프로젝트의 모든 레벨이다. 프로젝트 플러그인의 레벨도 넣고, 엔진과 엔진 플러그인의 레벨은 뺀다.
+- 레벨마다 열고, 메시가 모두 올 때까지 편집 World와 에셋을 진행한 뒤 navmesh를 짓고 저장한다. 기다리지 않으면 메시가 빠진 navmesh를 저장한다. 에셋 읽기가 10분 동안 나아가지 않으면 그 레벨은 실패다.
+- 경계 volume도 저장한 navigation 데이터도 없는 레벨과 맵이 navigation을 끈 레벨은 건너뛰고 저장하지 않는다. 경계를 지웠는데 데이터가 남은 레벨은 지어서 그 데이터를 지운다.
+- navmesh에 형상을 내야 하는 정적 메시 컴포넌트가 메시를 읽지 못했으면 그 레벨은 저장하지 않고 실패로 센다. 소리나 머티리얼을 읽지 못한 것은 보지 않는다.
+- 다 짓지 못했거나 저장본이 낡은 것으로 적혔어도 실패다. 나머지 레벨은 계속한다. 하나라도 실패하면 종료 코드가 1이고, 인자가 틀리면 2다.
+- `--check`는 저장하지 않고 다시 지어야 할 레벨(지은 적 없음, 판이 옛것, 설정 지문이 다름, 필요한 표면이 없음)을 적는다. 있으면 1이다. 저장한 데이터의 표시만 보므로 메시를 기다리지 않는다. 레벨을 고치지 않고 메시 에셋만 바꾼 것은 찾지 못한다.
 
-명령은 `World`의 `NavigationSystem`만 보고 부른다. 그래서 `NavigationSystem`에 모든 navmesh를 짓는 가상 함수를 더한다. UE는 `ResavePackages -BuildNavigationData`와 World Partition의 `WorldPartitionNavigationDataBuilder`로 같은 일을 한다.
+명령은 `LevelEditor` 모듈에 두고(ND132) `World`의 `NavigationSystem`만 부른다. 짓기는 15.3절의 `RequestBuild`와 `FinishBuild`로 하므로 가상 함수를 더하지 않는다. `AssetManager`는 장면이 있는 명령에만 있어 `needsScene`으로 등록한다([Strata 55.3.1절](../RocksStrata/55-ShellCommandlets.ko.md)). UE는 `ResavePackages -BuildNavigationData`와 World Partition의 `WorldPartitionNavigationDataBuilder`로 같은 일을 한다.
 
 **먼저 있어야 할 것(NV15).** 이 명령을 설계하다가 Strata에서 navmesh를 지을 길이 없는 것을 알았다. `NavigationWorldSubsystem`은 `TickInEditor`가 거짓이라 편집 World에서 갱신되지 않고, 처음 짓기인 `Rebuild()`를 부르는 에디터 코드도 없다. 그래서 Strata로 저장한 레벨에는 navigation 데이터가 들어갈 수 없다. 2장이 "Strata 연결 때 확인"으로 남긴 자리다. NV15가 이것을 풀고, 이 명령은 그 첫 단계(NV15a)를 쓴다.

@@ -15,6 +15,7 @@
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
 #include <StaticLighting/LevelLightingData.h>
+#include <World/Streaming/StreamingGrid.h>
 #include <WorldBody/WorldBodyTypes.h>
 
 // 레벨 패키지의 대표 에셋이다(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.1·2.2절, UE UWorld
@@ -56,7 +57,8 @@ public:
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
           lightingData(allocator), streamingCells(allocator), streamingLayerTypes(allocator),
-          lightingTextures(allocator), lightingBulk(allocator), hlodData(allocator) {
+          hlodStreamingGrids(allocator), lightingTextures(allocator), lightingBulk(allocator),
+          hlodData(allocator) {
     }
 
     // 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는
@@ -141,6 +143,10 @@ public:
     // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 스트리밍 레벨의 쿠킹 패키지에만 있다.
     // 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다.
     ROCKS_PROPERTY(ReadOnly) Array<WorldLayerType> streamingLayerTypes;
+    // HLOD 셀의 격자다(Docs/Design/Hlod 5.3절). StreamingCellRecord::grid가
+    // WorldStreamingSettings::GridCount() + i면 이 표의 i다. 굽던 때의 값이고, HLOD 셀이 있는
+    // 클라이언트 쿠킹 패키지에만 있다.
+    ROCKS_PROPERTY(ReadOnly) Array<StreamingGrid> hlodStreamingGrids;
     // 늘 읽는 Actor의 구운 조명과 레벨 전체의 광원·거친 볼륨이다(LightingPart byte —
     // Docs/Design/Ignis 14.17.4절). 고운 벽돌은 StreamingCellRecord::lightingVolume에 있다.
     // 스트리밍 레벨의 쿠킹 패키지에만 있다. 뜻은 StreamingCellRecord의 같은 이름 칸과 같다.

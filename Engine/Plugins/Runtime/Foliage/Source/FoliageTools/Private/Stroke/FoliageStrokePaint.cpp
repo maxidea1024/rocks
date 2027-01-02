@@ -4,11 +4,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Placement/FoliageGroundRules.h"
+#include "../Placement/FoliagePlantPose.h"
 #include "../Surface/FoliageBaseNumber.h"
 #include "FoliageStrokeState.h"
 
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/Transform.h>
 #include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
@@ -16,7 +17,6 @@
 #include <FoliageTools/Placement/FoliagePaintType.h>
 #include <FoliageTools/Search/FoliageInstanceSearch.h>
 #include <FoliageTools/Stroke/FoliageChangeSink.h>
-#include <FoliageTools/Surface/FoliageFitCheck.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
 #include <World/World.h>
@@ -186,14 +186,14 @@ Result<bool> FoliageStroke::State::FindCandidate(const FoliagePaintType& type,
         }
     }
 
-    auto accepted = AcceptsColor(type, out.hit);
+    auto accepted = AcceptsFoliageColor(type, colors, out.hit);
     if (!accepted && accepted.Error() == ErrorCode::NotReady) {
         ++outcome.waitingForMesh;
         return Out::Success(false);
     }
 
     if (accepted && accepted.Value()) {
-        accepted = AcceptsLayers(type, out.hit, out.bucket);
+        accepted = AcceptsFoliageLayers(type, weights, out.hit, random, out.bucket);
     }
 
     if (!accepted || !accepted.Value()) {
@@ -224,57 +224,6 @@ Result<bool> FoliageStroke::State::TakeSpace(const Vec3d& position, double spaci
 
     auto added = others.grid.Add(static_cast<uint32>(others.grid.Count()), Vector3<float>(local));
     return added ? Out::Success(true) : Out::Failure(added.Error());
-}
-
-Result<bool> FoliageStroke::State::AcceptsColor(const FoliagePaintType& type,
-                                                const FoliageSurfaceHit& hit) noexcept {
-    using Out = Result<bool>;
-    const FoliagePlacementRules& rules = type.Rules();
-    if (!rules.UsesVertexColor()) {
-        return Out::Success(true);
-    }
-
-    auto color = colors.ColorAt(hit);
-    if (!color) {
-        return Out::Failure(color.Error());
-    }
-
-    return Out::Success(!color.Value() || rules.AcceptsVertexColor(*color.Value()));
-}
-
-Result<bool> FoliageStroke::State::AcceptsLayers(const FoliagePaintType& type,
-                                                 const FoliageSurfaceHit& hit,
-                                                 usize& bucket) noexcept {
-    using Out = Result<bool>;
-    const FoliagePlacementRules& rules = type.Rules();
-    bucket = FoliagePlacementRules::WeightBucketCount - 1;
-    if (!rules.InclusionLayers().IsEmpty()) {
-        auto weight = weights.Largest(hit, rules.InclusionLayers());
-        if (!weight) {
-            return Out::Failure(weight.Error());
-        }
-
-        if (weight.Value()) {
-            if (!rules.AcceptsInclusionWeight(*weight.Value(), random)) {
-                return Out::Success(false);
-            }
-
-            bucket = FoliagePlacementRules::WeightBucket(*weight.Value());
-        }
-    }
-
-    if (!rules.ExclusionLayers().IsEmpty()) {
-        auto weight = weights.Largest(hit, rules.ExclusionLayers());
-        if (!weight) {
-            return Out::Failure(weight.Error());
-        }
-
-        if (weight.Value() && !rules.AcceptsExclusionWeight(*weight.Value())) {
-            return Out::Success(false);
-        }
-    }
-
-    return Out::Success(true);
 }
 
 Result<void> FoliageStroke::State::CountBuckets(const FoliagePaintType& type,
@@ -329,33 +278,13 @@ Result<void> FoliageStroke::State::PlaceCandidate(const FoliagePaintType& type,
     instance.scale = rules.RandomScale(random);
     instance.zOffset = rules.RandomZOffset(random);
     instance.preAlignRotation = rules.RandomRotation(random);
-    instance.rotation = instance.preAlignRotation;
-    instance.flags = rules.UsesRandomYaw() ? 0 : FoliageInstance::NoRandomYaw;
-    if (rules.AlignsToNormal()) {
-        instance.rotation = rules.AlignedRotation(instance.preAlignRotation, candidate.normal);
-        instance.flags |= FoliageInstance::AlignToNormal;
+    OrientFoliagePlant(rules, candidate.normal, instance);
+    auto fits = DoesFoliagePlantFit(tracer, type, candidate.hit, instance);
+    if (!fits || !fits.Value()) {
+        return fits ? Result<void>::Success() : Result<void>::Failure(fits.Error());
     }
 
-    if (type.ChecksCollision()) {
-        FoliageFitPose pose;
-        pose.ground = candidate.hit.position;
-        pose.rotation = instance.rotation;
-        pose.scale = instance.scale;
-        pose.zOffset = instance.zOffset;
-        pose.alignToNormal = rules.AlignsToNormal();
-        auto fits = DoesFoliageFit(tracer, candidate.hit, type.Shape(), pose);
-        if (!fits) {
-            return Result<void>::Failure(fits.Error());
-        }
-
-        if (!fits.Value()) {
-            return Result<void>::Success();
-        }
-    }
-
-    const Transform ground(Quatd(instance.rotation), candidate.hit.position, Vec3d(instance.scale));
-    const Vec3d position =
-        ground.TransformPoint(Vec3d(0.0, 0.0, static_cast<double>(instance.zOffset)));
+    const Vec3d position = RaisedFoliagePosition(candidate.hit.position, instance);
     auto cell = CellAt(candidate.level, position);
     if (!cell) {
         return Result<void>::Failure(cell.Error());

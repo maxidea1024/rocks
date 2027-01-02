@@ -1,0 +1,77 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Base/Types.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <PlantGraphTools/Skeleton/PlantSkeletonFault.h>
+
+// 식물 그래프를 계산할 수 없는 까닭과 경고다(Docs/Design/Foliage 15.5절).
+namespace rocks::plant {
+
+enum class PlantGraphProblemKind : uint8 {
+    None,
+    // 문서에 주 그래프가 없거나 도메인이 다르다.
+    BadDocument,
+    // 접힌 노드를 펼 수 없다: 꺼져 있다, 입력 하나에 연결이 여럿이다, 너무 깊이 접혀 있다.
+    CollapsedDisabled,
+    CollapsedManyEdges,
+    CollapsedTooDeep,
+    // 고른 노드에 보일 값이 없다: 나가는 것이 없는 접힌 노드나 그 경계, 설정 노드.
+    NoOutput,
+    // 등록하지 않은 노드 종류다.
+    UnknownNode,
+    // 연결이 돌아온다.
+    Cycle,
+    // 이어진 출력이 없거나 형식이 입력과 다르다.
+    BadConnection,
+    // 이어야 하는 입력이 비었다.
+    MissingInput,
+    // 하나만 받는 입력에 연결이 여럿이다. 접힌 노드를 펴면 생길 수 있다.
+    ManyConnections,
+    // 설정 노드 둘이 식물의 같은 곳에 걸렸다.
+    SamePlace,
+    // 노드의 설정을 읽을 수 없다.
+    BadSettings,
+    // 노드가 쓰는 메시를 아직 불러오는 중이다. 끝나면 계획을 다시 만든다.
+    MeshLoading,
+    // 노드가 쓰는 메시를 읽을 수 없다.
+    BadMesh,
+    // 노드가 쓰는 메시들의 삼각형이 PlantNodeTriangleLimit를 넘었다.
+    MeshTooLarge,
+    // 성장 자료가 있어야 하는 노드에 그것이 없는 뼈대가 왔다.
+    NeedsGrowth,
+    // 뼈대가 크기의 상한을 넘었다.
+    TooLarge,
+    // 노드가 규칙을 어긴 뼈대를 냈다. 노드의 결함이다.
+    BrokenResult,
+    // 경고: 간격을 지키며 놓을 자리가 없어 씨앗이 모자란다. count가 모자란 수다.
+    FewerSeeds,
+    // 경고: 팔레트에 놓을 메시가 없어 아무것도 놓지 않았다.
+    EmptyPalette
+};
+
+struct PlantGraphProblem {
+    PlantGraphProblemKind kind = PlantGraphProblemKind::None;
+    // 문제의 노드와 그 노드가 든 그래프(접힌 노드 안이면 그 하위 그래프)다. 문서 전체의 문제면
+    // 0이다.
+    Guid node{};
+    Guid graph{};
+    // BrokenResult와 TooLarge가 어긴 규칙이다.
+    PlantSkeletonFault fault = PlantSkeletonFault::None;
+    // BadSettings와 BadMesh의 까닭이다.
+    ErrorCode error = ErrorCode::None;
+    // FewerSeeds의 모자란 수다.
+    uint32 count = 0;
+
+    // 결과는 나오는 문제인지다.
+    bool IsWarning() const noexcept {
+        return kind == PlantGraphProblemKind::FewerSeeds ||
+               kind == PlantGraphProblemKind::EmptyPalette;
+    }
+};
+
+// kind를 사람에게 보이는 영어 문구다. None이면 빈 글이다. 정적 data다.
+ROCKS_PLANTGRAPHTOOLS_API StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept;
+
+} // namespace rocks::plant

@@ -22,7 +22,7 @@ bool HasValueSpecifier(const FieldNetMeta& meta) noexcept {
 
 bool HasFieldSpecifier(const FieldNetMeta& meta) noexcept {
     return meta.condition != NetFieldCondition::None || meta.predicted || meta.split ||
-           !meta.group.IsEmpty();
+           meta.delta || !meta.group.IsEmpty();
 }
 
 uint32 AlignUp(uint32 value, uint32 alignment) noexcept {
@@ -248,6 +248,10 @@ Result<void> NetSchemaBuilder::AddSourceField(const NetValueShape& shape, uint32
         return AddField(FieldInput{shape, meta, meta, source, nullptr});
     }
 
+    if (meta.delta) {
+        return Fail(ErrorCode::InvalidArgument, "NetDelta cannot be combined with NetSplit");
+    }
+
     if (shape.kind != ValueKind::Struct || FormOf(shape) != NetValueForm::Struct) {
         return Fail(ErrorCode::InvalidArgument, "NetSplit needs a struct with members");
     }
@@ -324,6 +328,12 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
         return Fail(ErrorCode::Unsupported, MissingReferenceWrite);
     }
 
+    if (input.meta.delta) {
+        if (auto added = AddUnits(field); !added) {
+            return added;
+        }
+    }
+
     NetValueNode& node = schema_.nodes_[field.node];
     node.stateOffset = AlignUp(static_cast<uint32>(schema_.stateSize_), node.stateAlignment);
     if (uint64{node.stateOffset} + node.stateSize > NetMaxStateBytes) {
@@ -332,11 +342,19 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
 
     schema_.stateSize_ = usize{node.stateOffset} + node.stateSize;
     const usize index = schema_.fields_.Size();
+    bool isPlain = node.isPlain && node.stateSize <= NetPlainStateBytes && index < 64;
+    if (isPlain && field.unitCount != 0) {
+        // 바뀐 단위를 나르는 자리가 정해져 있다.
+        isPlain = plainDeltas_ < NetMaxPlainDeltaFields;
+        field.plainDelta =
+            isPlain ? static_cast<uint8>(plainDeltas_++) : NetSchemaField::NoPlainDelta;
+    }
+
     if (auto added = schema_.fields_.TryPushBack(field); !added) {
         return added;
     }
 
-    if (node.isPlain && node.stateSize <= NetPlainStateBytes && index < 64) {
+    if (isPlain) {
         schema_.plainFields_ |= uint64{1} << index;
     }
 
@@ -360,6 +378,38 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
 
     if (field.group != NetSchemaField::NoGroup) {
         schema_.groupFields_[field.group].Set(index);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NetSchemaBuilder::AddUnits(NetSchemaField& field) noexcept {
+    const NetValueNode& node = schema_.nodes_[field.node];
+    if (node.form != NetValueForm::Struct || node.math != NetMathType::None) {
+        return Fail(ErrorCode::InvalidArgument, "NetDelta needs a struct with members");
+    }
+
+    constexpr uint32 None = NetMaxDeltaUnits;
+    uint32 small = None;
+    uint32 count = 0;
+    // 상한을 넘으면 뒤의 것은 모두 마지막 단위다.
+    const auto next = [&count]() noexcept {
+        count += count < NetMaxDeltaUnits ? 1 : 0;
+        return count - 1;
+    };
+    for (uint32 child = 0; child < node.childCount; ++child) {
+        NetValueNode& member = schema_.nodes_[node.firstChild + child];
+        const bool isSmall = member.maxBits <= NetSmallMemberBits;
+        const uint32 unit = isSmall && small != None ? small : next();
+        small = isSmall ? unit : small;
+        member.unit = static_cast<uint8>(unit);
+    }
+
+    // 하나뿐이면 가를 것이 없다. 지정자가 없는 것과 같다.
+    if (count > 1) {
+        field.unitCount = static_cast<uint8>(count);
+        field.firstUnit = schema_.unitCount_;
+        schema_.unitCount_ += count;
     }
 
     return Result<void>::Success();
@@ -545,6 +595,33 @@ Result<void> NetSchemaBuilder::BuildInteger(NetValueNode& node, const FieldNetMe
     return Result<void>::Success();
 }
 
+Result<Span<const int64>> NetSchemaBuilder::ListChoices(const EnumSchema& schema) noexcept {
+    using Listed = Result<Span<const int64>>;
+    Array<int64> values(*schema_.allocator_);
+    for (const EnumeratorSchema& value : schema.values) {
+        if (auto added = values.TryPushBack(value.value); !added) {
+            return Listed::Failure(added.Error());
+        }
+    }
+
+    values.Sort();
+    usize count = 0;
+    for (const int64 value : values) {
+        if (count == 0 || values[count - 1] != value) {
+            values[count++] = value;
+        }
+    }
+
+    (void)values.TryResize(count); // 줄이기만 한다
+    // 옮겨도 값이 있는 블록은 그대로다.
+    const Span<const int64> listed = values.View();
+    if (auto added = schema_.choices_.TryPushBack(Move(values)); !added) {
+        return Listed::Failure(added.Error());
+    }
+
+    return Listed::Success(listed);
+}
+
 Result<void> NetSchemaBuilder::BuildEnumeration(NetValueNode& node) noexcept {
     const EnumSchema* schema = node.enumeration;
     if (schema == nullptr || schema->values.IsEmpty() ||
@@ -552,27 +629,28 @@ Result<void> NetSchemaBuilder::BuildEnumeration(NetValueNode& node) noexcept {
         return Fail(ErrorCode::InvalidArgument, "the enum schema is missing or empty");
     }
 
-    // 0은 언제나 담는다. 음수 열거자가 있으면 가장 작은 값부터 센다. flag 묶음은 선언한 bit의
-    // 합까지다.
-    int64 lowest = 0;
-    int64 highest = 0;
     if (HasFlag(schema->flags, EnumFlags::Flags)) {
+        // 선언한 bit의 합까지다.
+        int64 highest = 0;
         for (const EnumeratorSchema& value : schema->values) {
             highest |= value.value;
         }
-    } else {
-        for (const EnumeratorSchema& value : schema->values) {
-            lowest = value.value < lowest ? value.value : lowest;
-            highest = value.value > highest ? value.value : highest;
+
+        if (highest < 0) {
+            return Fail(ErrorCode::InvalidArgument, "a flags enum has a negative value");
         }
+
+        node.span = static_cast<uint64>(highest);
+    } else {
+        auto listed = ListChoices(*schema);
+        if (!listed) {
+            return Result<void>::Failure(listed.Error());
+        }
+
+        node.choices = listed.Value();
+        node.span = node.choices.Size() - 1;
     }
 
-    if (highest < 0) {
-        return Fail(ErrorCode::InvalidArgument, "a flags enum has a negative value");
-    }
-
-    node.minimum = static_cast<uint64>(lowest);
-    node.span = static_cast<uint64>(highest) - node.minimum;
     const uint32 cell = scalar_cell::BytesForRange(node.span);
     SetCell(node, cell, cell, NetBitsForRange(node.span));
     return Result<void>::Success();
@@ -773,6 +851,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     elementMeta.group = {};
     elementMeta.predicted = false;
     elementMeta.split = false;
+    elementMeta.delta = false;
     elementMeta.maxCount = 0;
     elementMeta.maxElementBytes = 0;
 

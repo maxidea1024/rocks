@@ -45,10 +45,13 @@ Result<void> CollectBodyDerivedAssets(ObjectRegistry& registry, const ObjectAcce
 // Warning 로그를 남긴다. 그 노드가 있는 레벨(이 레벨이나 로그에 적은 안쪽 레벨)을 다시 저장하면
 // 사라진다.
 //
+// hlod는 embedded 가운데 HLOD 레벨이다(없으면 null). 이 쿠킹이 뺀 HLOD Actor만 쓰던 것은 어느
+// 본문에도 없으므로, hlod만 선언한 것은 본문에 있을 때만 싣는다.
+//
 // 오류(진단은 context): 파생 에셋을 열지 못함, 대표 에셋 없음 MissingDependency, 할당 실패.
 Result<void> PlaceLevelDerivedAssets(const LevelBodyDerivedAssets& found,
                                      Span<const UniquePtr<LevelEmbedSource>> embedded,
-                                     Array<ObjectHandle>& references,
+                                     const LevelEmbedSource* hlod, Array<ObjectHandle>& references,
                                      Array<StreamingCellRecord>& cells) noexcept;
 
 } // namespace rocks::level_detail

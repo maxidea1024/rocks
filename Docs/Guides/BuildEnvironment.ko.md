@@ -45,14 +45,15 @@
 
 ```text
 Rocks setup for Windows (C:\work\rocks)
-[1/8] Git              OK         2.55.0.windows.3, core.longpaths=true
-[2/8] .NET SDK         OK         10.0.302
-[3/8] PowerShell 7     OK         7.7.0
-[4/8] C++ build tools  OK         Visual Studio Community 2026 18.12.12412.261, MSVC 14.52.37025, Windows SDK 10.0.26100.0
-[5/8] LLVM             OK         clang version 22.1.8 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\llvm-22.1.8\bin
-[6/8] clang-format     OK         21.1.6 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\clang-format-21.1.6\clang-format.exe
-[7/8] ISPC             OK         1.32.0 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\ispc-1.32.0\ispc.exe
-[8/8] Third-party      OK         every library for windows-x64 is in C:\Users\<사용자>\AppData\Local\Rocks\ThirdParty
+[1/9] Git              OK         2.55.0.windows.3, core.longpaths=true
+[2/9] .NET SDK         OK         10.0.302
+[3/9] PowerShell 7     OK         7.7.0
+[4/9] C++ build tools  OK         Visual Studio Community 2026 18.12.12412.261, MSVC 14.52.37025, Windows SDK 10.0.26100.0
+[5/9] LLVM             OK         clang version 22.1.8 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\llvm-22.1.8\bin
+[6/9] clang-format     OK         21.1.6 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\clang-format-21.1.6\clang-format.exe
+[7/9] ISPC             OK         1.32.0 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\ispc-1.32.0\ispc.exe
+[8/9] Debugger         OK         C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe
+[9/9] Third-party      OK         every library for windows-x64 is in C:\Users\<사용자>\AppData\Local\Rocks\ThirdParty
 
 Setup is complete. Open a new terminal (or restart your IDE) and run:
 ```
@@ -66,6 +67,7 @@ Setup is complete. Open a new terminal (or restart your IDE) and run:
 | LLVM | 검증 LLVM 22.1.8을 `%LOCALAPPDATA%\Rocks\toolchains`에 받고 사용자 PATH 맨 앞에 | (Apple clang을 쓴다) |
 | clang-format | 21.1.6을 같은 곳에 받고 `ROCKS_CLANG_FORMAT` 설정 | 같은 파일을 SHA-256으로 확인하고 `~/Library/Application Support/Rocks/toolchains`에, 시작 파일에 설정 |
 | ISPC | 1.32.0을 같은 곳에 받고 `ROCKS_ISPC` 설정(텍스처 압축기의 ISPC 원본 — `Build/InstallIspc.ps1`) | 같은 스크립트로 같은 곳에, 시작 파일에 설정 |
+| 디버거(`Debugger`) | Debugging Tools for Windows(`cdb.exe`, 196 MB)를 Windows SDK 설치 프로그램으로. 크래시 시험이 덤프를 여는 데 쓴다. 다른 자리의 것은 `ROCKS_CDB`로 정한다 | 해당 없음 |
 | 서드파티(`Third-party`) | 셰이더 컴파일러, 브라우저, 업스케일러를 `%LOCALAPPDATA%\Rocks\ThirdParty`에(약 600 MB) | 마법사가 받지 않는다. `dotnet msbuild Rocks.proj -t:ThirdPartyBootstrap`을 한 번 돌린다 |
 | VS 솔루션(`-WithIde`) | `Rocks.slnx`를 만든다 | 해당 없음 |
 
@@ -295,5 +297,6 @@ CI 기준, 로컬 미검증. 저장소 루트에서 진행한다.
 | 4 | 2026-12-31 | 마법사가 서드파티 파일을 받고, `-WithIde`이면 `Rocks.slnx`도 만든다 |
 | 5 | 2027-01-01 | 빌드가 `VsDevCmd.bat` 없이 Visual Studio 환경을 만들면서 달라진 오류 문구를 고쳤다. Visual Studio에 딸린 LLVM은 쓰지 않는다 |
 | 6 | 2027-01-02 | 7절: push 전에 지은 EngineTests에서 모듈 export 누락을 찾는 `modular-exports` |
+| 7 | 2027-01-02 | 마법사가 크래시 시험에 필요한 `cdb.exe`도 점검하고 설치한다 |
 
 TODO: 3절에 IDE에서 빌드하고 디버그하는 순서를 더한다([VS 프로젝트 파일 생성](../Design/ProjectFiles.ko.md)).

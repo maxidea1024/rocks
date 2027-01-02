@@ -340,7 +340,7 @@ bool NetServerLevels::Send(Peer& peer, const NetBitWriter& writer, const SentMes
         return false;
     }
 
-    const auto sequence = sender.TrySendMessage(bytes);
+    const auto sequence = sender.TrySendMessage(bytes, {});
     if (!sequence) {
         return false;
     }

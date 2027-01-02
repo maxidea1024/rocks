@@ -75,6 +75,15 @@ Result<Array<WorldLayerType>> CookedCellSource::MakeLayerTypes(Allocator& alloca
     return read ? Out::Success(Move(types)) : Out::Failure(read.Error());
 }
 
+Result<Array<StreamingGrid>> CookedCellSource::MakeHlodGrids(Allocator& allocator) noexcept {
+    using Out = Result<Array<StreamingGrid>>;
+    Array<StreamingGrid> grids(allocator);
+    auto read = ReadLevel([&](const LevelAsset& level) noexcept {
+        return grids.TryAppend(level.hlodStreamingGrids.View());
+    });
+    return read ? Out::Success(Move(grids)) : Out::Failure(read.Error());
+}
+
 usize CookedCellSource::Find(uint32 cell) const noexcept {
     usize index = 0;
     while (index < pending_.Size() && pending_[index]->cell != cell) {

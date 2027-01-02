@@ -227,6 +227,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::hlodStreamingGrids",
+      "id": "c6f067da78f44b34bf8b2bc548df6c9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::lightingBulk",
       "id": "6d4f3b0f7ee44fe7923de8fe1a6c618f",
       "aliases": [],
@@ -1074,6 +1081,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellRow::hlodSources",
+      "id": "d7f42a2b53304259a1438f18fcfb0351",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellRow::layers",
       "id": "8aa7cc1f29e14d738f6848d8c869de2e",
       "aliases": [],
@@ -1258,6 +1272,20 @@
       "kind": "field",
       "name": "rocks::StreamingCellTable::dataTypes",
       "id": "146721a8b67a4167bc5baea31de822d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::hlodActors",
+      "id": "d667b5c8649c4ca9bd43a2e7b3a6f818",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::hlodSourceCells",
+      "id": "c64f2842ee1b41e49e44f00b962b90e7",
       "aliases": [],
       "retired": false
     },

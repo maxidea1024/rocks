@@ -25,6 +25,7 @@ Result<StreamingCellInfo> MakeInfo(Allocator& allocator, StringView name, Span<c
     info.priority = record.priority;
     info.blockOnSlowStreaming = record.blockOnSlowStreaming;
     info.clientOnlyVisible = record.clientOnlyVisible;
+    info.hlod = record.hlod;
     return Result<StreamingCellInfo>::Success(Move(info));
 }
 
@@ -32,7 +33,14 @@ Result<StreamingCellInfo> MakeInfo(Allocator& allocator, StringView name, Span<c
 
 Result<StreamingCellInfo> MakeStreamingCellInfo(Allocator& allocator,
                                                 const StreamingCellRecord& record) noexcept {
-    return MakeInfo(allocator, record.name.View(), record.layers.View(), record);
+    auto info = MakeInfo(allocator, record.name.View(), record.layers.View(), record);
+    if (info) {
+        if (auto copied = info.Value().hlodSources.TryAppend(record.hlodSources.View()); !copied) {
+            return Result<StreamingCellInfo>::Failure(copied.Error());
+        }
+    }
+
+    return info;
 }
 
 Result<StreamingCellInfo>
@@ -47,8 +55,15 @@ MakeStreamingCellInfo(Allocator& allocator, const StreamingCellTable& table, usi
         return Result<StreamingCellInfo>::Failure(ErrorCode::CorruptData);
     }
 
-    return MakeInfo(allocator, table.names[index].View(),
-                    table.layers.View().Slice(row.layers.first, row.layers.count), row);
+    auto info = MakeInfo(allocator, table.names[index].View(),
+                         table.layers.View().Slice(row.layers.first, row.layers.count), row);
+    if (info) {
+        if (auto read = ReadStreamingCellSources(table, index, info.Value().hlodSources); !read) {
+            return Result<StreamingCellInfo>::Failure(read.Error());
+        }
+    }
+
+    return info;
 }
 
 } // namespace rocks

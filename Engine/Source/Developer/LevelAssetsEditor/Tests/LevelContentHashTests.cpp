@@ -189,6 +189,42 @@ TEST(LevelContentHash_LeavesOutWhatOnlyOneSideUses) {
     }));
 }
 
+// 서버는 HLOD 셀을 쿠킹하지 않는다. 있든 없든, 내용이 다르든 같은 해시여야
+// 접속된다(Docs/Design/Hlod 5.6절).
+TEST(LevelContentHash_LeavesOutHlodCells) {
+    const auto addHlod = [](HandMade& value, uint8 body) noexcept {
+        StreamingCellRecord cell(value.cells.GetAllocator());
+        cell.hlod = true;
+        cell.grid = 1;
+        cell.clientOnlyVisible = true;
+        REQUIRE(cell.bodyTypes.TryPushBack(TypeRow()));
+        REQUIRE(value.cells.TryPushBack(Move(cell)));
+        LevelRecodePart part(value.parts.GetAllocator());
+        REQUIRE(part.body.bytes.TryPushBack(body));
+        REQUIRE(value.parts.TryPushBack(Move(part)));
+    };
+    CHECK(!Matters([&](HandMade& value) noexcept { addHlod(value, 6); }));
+    CHECK(!Matters([&](HandMade& value) noexcept {
+        addHlod(value, 7);
+        addHlod(value, 8);
+    }));
+    // 차례에 기대지 않는다: 보통 셀의 앞에 있어도 같다.
+    CHECK(!Matters([&](HandMade& value) noexcept {
+        addHlod(value, 6);
+        StreamingCellRecord cell = Move(value.cells[1]);
+        value.cells[1] = Move(value.cells[0]);
+        value.cells[0] = Move(cell);
+        LevelRecodePart part = Move(value.parts[1]);
+        value.parts[1] = Move(value.parts[0]);
+        value.parts[0] = Move(part);
+    }));
+    // 보통 셀은 HLOD 셀이 있어도 그대로 본다.
+    CHECK(Matters([&](HandMade& value) noexcept {
+        addHlod(value, 6);
+        value.parts[0].body.bytes[1] = 0;
+    }));
+}
+
 TEST(LevelContentHash_NeedsABodyForEveryCell) {
     SystemAllocator allocator;
     HandMade value(allocator);

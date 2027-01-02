@@ -114,6 +114,10 @@ TEST(FoliageEditor_DetailsShowTheChosenTypes) {
         CHECK(scene.Category(index) == Categories[index]);
     }
 
+    for (uint32 index = 0; index < scene.Rows().RootCount(); ++index) {
+        CHECK(scene.Category(index) != "Procedural");
+    }
+
     CHECK(scene.Row("density") != 0 && scene.Row("averageNormal") != 0);
     CHECK(scene.Row("densityAdjustmentFactor") == 0 && scene.Row("reapplyDensity") == 0);
     CHECK(!scene.Item("radius").editConditionToggle.HasValue());

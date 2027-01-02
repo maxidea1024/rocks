@@ -306,8 +306,9 @@ TEST(NavOverride_AddedAgentForgetsRemovedLevels) {
     }
 }
 
-TEST(NavOverride_AddedAgentUsesFrozenGeometry) {
-    // DynamicModifiersOnly는 시작할 때의 형상을 쓴다. 나중에 켠 agent도 같다.
+TEST(NavOverride_AddedAgentUsesCurrentGeometry) {
+    // DynamicModifiersOnly는 시작할 때의 바닥을 지키고, 나중에 켠 agent는 켠 때의 형상으로 짓는다
+    // (14.5절).
     AttachFixture fixture{StringView(WalkerRunnerModifiersLayer)};
     REQUIRE(fixture.ready);
     REQUIRE(SetMap(*fixture.world, OnlyAgent("Walker")));
@@ -321,7 +322,7 @@ TEST(NavOverride_AddedAgentUsesFrozenGeometry) {
     REQUIRE(!SpawnOverride(*fixture.world, OnlyAgent("Runner"), NavigationOverridePolicy::Append)
                  .IsNull());
     REQUIRE(SettleNavigation(fixture));
-    CHECK(CrossesAs(fixture, "Runner"));
+    CHECK(!CrossesAs(fixture, "Runner"));
     CHECK(CrossesAs(fixture, "Walker"));
 }
 

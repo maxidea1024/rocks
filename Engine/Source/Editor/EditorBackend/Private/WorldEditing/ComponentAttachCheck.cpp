@@ -1,4 +1,6 @@
 #include <EditorBackend/WorldEditing/ComponentAttachCheck.h>
+
+#include "PlacedPrefabStructure.h"
 #include <Core/Optional.h>
 #include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <Object/ObjectOrigin.h>
@@ -122,7 +124,7 @@ ComponentAttachVerdict CheckAttachComponents(World& world, Span<const ObjectHand
     }
 
     // 끄는 것은 모두 같은 Actor의 것이어야 하므로 놓는 곳만 본다.
-    if (IsPlacedPrefabObject(world, actor)) {
+    if (detail::PlacedEditIssue(world, actor) != CommandIssue::None) {
         verdict.action = ComponentAttachAction::PlacedPrefab;
         return verdict;
     }

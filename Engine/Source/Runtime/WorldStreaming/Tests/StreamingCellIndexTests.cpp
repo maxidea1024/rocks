@@ -114,6 +114,101 @@ TEST(StreamingCellIndex_RejectsWrongTables) {
     }
 }
 
+// HLOD 셀은 설정의 격자 뒤에 이은 격자를 쓴다. 표가 어긋나면 CorruptData다(Docs/Design/Hlod 5.3절).
+TEST(StreamingCellIndex_HlodCells) {
+    enum class Fault {
+        None,
+        NormalGrid,
+        HlodGrid,
+        GridRange,
+        NoSource,
+        NormalSource,
+        LaterSource,
+        SourceOrder,
+        SourceTwice,
+        GridName,
+        GridSize,
+        GridRangeValue,
+        GridOrigin
+    };
+    for (const Fault fault :
+         {Fault::None, Fault::NormalGrid, Fault::HlodGrid, Fault::GridRange, Fault::NoSource,
+          Fault::NormalSource, Fault::LaterSource, Fault::SourceOrder, Fault::SourceTwice,
+          Fault::GridName, Fault::GridSize, Fault::GridRangeValue, Fault::GridOrigin}) {
+        CellTable f;
+        REQUIRE(f.ready);
+        StreamingGrid grid;
+        grid.name = f.NameOf("Main:Hlod0");
+        grid.cellSize = 2 * CellSize;
+        grid.loadingRange = 2 * LoadingRange;
+        const uint32 hlodGrid = f.settings.GridCount();
+        (void)f.AddAt(0.0);
+        (void)f.AddAt(1000.0);
+        StreamingCellInfo& cell = f.AddAt(0.0, 0.0, 0.0, 0, hlodGrid);
+        cell.hlod = true;
+        CHECK(cell.hlodSources.TryPushBack(HlodCellSource{Guid{1, 1}, 0}));
+        CHECK(cell.hlodSources.TryPushBack(HlodCellSource{Guid{1, 2}, 1}));
+        switch (fault) {
+        case Fault::None:
+            break;
+        case Fault::NormalGrid:
+            f.cells[1].grid = static_cast<uint16>(hlodGrid);
+            break;
+        case Fault::HlodGrid:
+            cell.grid = MainGrid;
+            break;
+        case Fault::GridRange:
+            cell.grid = static_cast<uint16>(hlodGrid + 1);
+            break;
+        case Fault::NoSource:
+            cell.hlodSources.Clear();
+            break;
+        case Fault::NormalSource:
+            CHECK(f.cells[1].hlodSources.TryPushBack(HlodCellSource{Guid{1, 3}, 0}));
+            break;
+        case Fault::LaterSource:
+            cell.hlodSources[1].sourceCell = 2;
+            break;
+        case Fault::SourceOrder:
+            cell.hlodSources[0].actor = Guid{1, 3};
+            break;
+        case Fault::SourceTwice:
+            cell.hlodSources[0].actor = Guid{1, 2};
+            break;
+        case Fault::GridName:
+            grid.name = Name{};
+            break;
+        case Fault::GridSize:
+            grid.cellSize = 0;
+            break;
+        case Fault::GridRangeValue:
+            grid.loadingRange = 0;
+            break;
+        case Fault::GridOrigin:
+            grid.origin.z = platform::PlatformMath::Infinity<double>();
+            break;
+        }
+
+        const auto built =
+            f.index.Build(f.settings, f.main, Move(f.cells), Span<const StreamingGrid>(&grid, 1));
+        if (fault != Fault::None) {
+            CHECK(built.Error() == ErrorCode::CorruptData);
+            CHECK(f.index.Cells().IsEmpty() && f.index.GridCount() == 0);
+            continue;
+        }
+
+        REQUIRE(built);
+        CHECK(f.index.GridCount() == hlodGrid + 1 && f.index.Grid(hlodGrid).name == grid.name);
+        // 셀은 자기 격자에서만 찾는다.
+        Array<uint32> found(f.allocator);
+        REQUIRE(f.index.FindCells(hlodGrid, BallAt(0.0, 0.0, 0.0, 10.0), found));
+        CHECK(found.Size() == 1 && found[0] == 2);
+        found.Clear();
+        REQUIRE(f.index.FindCells(MainGrid, BallAt(0.0, 0.0, 0.0, 10.0), found));
+        CHECK(found.Size() == 1 && found[0] == 0);
+    }
+}
+
 // 빈 표도 되고, 다시 만들면 앞의 것이 남지 않는다. 주 격자 이름이 찬다.
 TEST(StreamingCellIndex_Rebuilds) {
     CellTable f;

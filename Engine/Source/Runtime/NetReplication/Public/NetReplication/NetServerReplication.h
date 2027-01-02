@@ -33,9 +33,11 @@ class NetFieldReports;
 class NetRpcOutbox;
 class NetServerLevels;
 class NetServerReferences;
+class NetStateNoteWriter;
 class NetSumReferences;
 class NetTextNotes;
 class NetTrafficMeter;
+struct NetStateNote;
 struct NetStateWriter;
 
 // 객체를 어느 연결에 보내는지다. 그룹(NetObjectDesc::group)은 어느 것이든 따로 본다.
@@ -1266,11 +1268,22 @@ private:
         NetJobClaim claim; // 지금 이 연결의 것을 쓰는 작업이다
     };
 
+    // 갱신 하나에 실은 NetDelta 필드를 센 것이다(7.75절).
+    struct DeltaCounts {
+        uint32 partial = 0;
+        uint32 whole = 0;
+        uint32 unitsSkipped = 0;
+    };
+
     struct Written {
         uint32 index = 0;
+        uint32 start = 0; // 쓴 버퍼의 첫 bit부터
         uint32 bits = 0;
         // Connection::traffic에 적어 둔 이 레코드의 필드가 끝나는 곳이다.
         usize fieldsEnd = 0;
+        // NetStateWriter::calls에서 이 레코드의 RPC가 끝나는 곳이다.
+        usize callsEnd = 0;
+        DeltaCounts delta{};
     };
 
     // 레코드 하나에 싣는 부분 하나다. 값을 찾고 고르는 일은 부분마다 한 번만 한다.
@@ -1280,7 +1293,12 @@ private:
         NetFieldMask fields{};
         // 이 순번 뒤에 바뀐 것만 싣는다. 0이면 처음부터다.
         uint32 since = 0;
+        // 상대가 확실히 가진 순번이다. NetDelta 필드의 단위는 이것과 견준다. 0이면 아는 것이 없다.
+        uint32 acked = 0;
     };
+
+    // 갱신에 실을 단위다. NetDelta 필드가 아니면 0이다.
+    uint64 UnitsToWrite(const WrittenPart& part, uint32 field, DeltaCounts& counts) const noexcept;
 
     // 레코드 하나에 RPC를 싣는 자리다.
     struct RpcSpace {
@@ -1663,11 +1681,20 @@ private:
                         usize bytes) noexcept;
     WriteOutcome WriteMessage(Connection& connection, uint32 index, NetMessageSender& sender,
                               const NetValueContext& context) noexcept;
+    // 캡처의 쪽지다(NetServerReplicationNotes.cpp). 실은 것이 줄을 떠나기 앞, CommitWritten보다
+    // 먼저 부른다. 자리는 contentStart부터 센다.
+    NetStateNote NoteOf(const Connection& connection, const Written& written,
+                        usize contentStart) const noexcept;
+    // 레코드 안의 것을 적는다. first는 앞 레코드다(끝나는 곳만 본다).
+    void NoteContents(const NetStateWriter& writer, const Connection& connection,
+                      const Written& written, usize contentStart, const Written& before,
+                      NetStateNoteWriter& notes) const noexcept;
+    void NoteFrame(NetStateWriter& writer, const Connection& connection, usize contentStart,
+                   NetPacketWriter& packet) const noexcept;
     void CommitWritten(NetStateWriter& writer, Connection& connection,
                        const NetValueContext& context) const noexcept;
-    // fieldsEnd는 Connection::traffic에 적어 둔 이 레코드의 필드가 끝나는 곳이다.
-    void CommitRecord(NetStateWriter& writer, Connection& connection, uint32 index, usize bits,
-                      usize fieldsEnd, const NetValueContext& context) const noexcept;
+    void CommitRecord(NetStateWriter& writer, Connection& connection, const Written& written,
+                      const NetValueContext& context) const noexcept;
     // 작업 하나가 센 레코드와 RPC를 합친다.
     void TakeCounts(NetStateWriter& writer) noexcept;
     // stats가 null이면 그 수는 버린다.

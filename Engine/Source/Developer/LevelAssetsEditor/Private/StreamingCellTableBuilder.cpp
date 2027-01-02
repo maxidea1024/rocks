@@ -108,6 +108,10 @@ public:
             return added;
         }
 
+        if (auto added = AddSources(cell.hlodSources, row.hlodSources); !added) {
+            return added;
+        }
+
         if (auto named = table_.names.TryPushBack(Move(cell.name)); !named) {
             return named;
         }
@@ -285,6 +289,22 @@ private:
                 !table_.dataEntities.TryPushBack(data.entity) ||
                 !table_.dataSubPaths.TryPushBack(Move(data.subPath)) ||
                 !table_.dataHashes.TryPushBack(data.hash)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> AddSources(const Array<HlodCellSource>& sources,
+                            StreamingCellRange& range) noexcept {
+        if (auto opened = OpenRange(table_.hlodActors.Size(), sources.Size(), range); !opened) {
+            return opened;
+        }
+
+        for (const HlodCellSource& source : sources) {
+            if (!table_.hlodActors.TryPushBack(source.actor) ||
+                !table_.hlodSourceCells.TryPushBack(source.sourceCell)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }

@@ -38,6 +38,52 @@ inline FoliageInstance ValueOf(World& world, const FoliageInstanceKey& key) noex
     return value;
 }
 
+// keys의 식생을 모두 volume이 심은 것으로 적는다.
+inline bool OwnAll(World& world, const Array<FoliageInstanceKey>& keys,
+                   const Guid& volume) noexcept {
+    SoftEntityId ref(FoliageAllocator());
+    ref.entity = volume;
+    for (const FoliageInstanceKey& key : keys) {
+        FoliageInstance plant = ValueOf(world, key);
+        auto owned =
+            world.With<FoliageCellComponent>(key.cell, [&](FoliageCellComponent& cell) noexcept {
+                auto row = cell.FindOrAddVolume(ref);
+                if (!row) {
+                    return Result<void>::Failure(row.Error());
+                }
+
+                plant.volume = row.Value();
+                return cell.SetInstances(key.block, Span<const FoliageInstance>(&plant, 1));
+            });
+        if (!owned) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// key의 식생을 심은 볼륨이다. 손으로 놓은 것이면 0이다.
+inline Guid VolumeOf(World& world, const FoliageInstanceKey& key) noexcept {
+    Guid volume{};
+    const uint32 row = ValueOf(world, key).volume;
+    CHECK(
+        world.With<FoliageCellComponent>(key.cell, [&](const FoliageCellComponent& cell) noexcept {
+            volume = row < cell.Volumes().Size() ? cell.Volumes()[row].entity : volume;
+        }));
+    return volume;
+}
+
+inline usize CountOwned(World& world, const Array<FoliageInstanceKey>& keys,
+                        const Guid& volume) noexcept {
+    usize count = 0;
+    for (const FoliageInstanceKey& key : keys) {
+        count += VolumeOf(world, key) == volume ? 1 : 0;
+    }
+
+    return count;
+}
+
 inline Vec3d PlaceOf(World& world, const FoliageInstanceKey& key) noexcept {
     Vec3d place{};
     CHECK(

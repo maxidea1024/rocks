@@ -22,6 +22,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
@@ -34,12 +35,16 @@
 #include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/FoliageAllocator.h>
+#include <FoliageTools/Surface/FoliageBaseLookup.h>
 #include <Localization/Loc.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <Platform/Clock.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 
@@ -62,6 +67,8 @@ constexpr double SelfCheckDragPixels = 60.0;
 constexpr float SelfCheckLargeBrushSize = 1262.0f;
 constexpr float SelfCheckHugeBrushSize = 6000.0f;
 constexpr int32 SelfCheckDragSteps = 10;
+// 바닥을 들어 올리는 높이(cm)다.
+constexpr double SelfCheckGroundStep = 30.0;
 
 struct SelfCheckScreen {
     FoliageToolKind tool = FoliageToolKind::Select;
@@ -77,6 +84,17 @@ constexpr SelfCheckScreen SelfCheckScreens[] = {
     {FoliageToolKind::Fill, "FoliageToolFill.ppm"},
     {FoliageToolKind::Erase, "FoliageToolErase.ppm"}};
 
+EditWrite RaiseSelfCheckGround(void* world, ObjectHandle ground, uint32) noexcept {
+    const auto raised = static_cast<World*>(world)->With<SceneComponent>(
+        ground, [](SceneComponent& component) noexcept {
+            Transform place = component.RelativeTransform();
+            place.translation.z += SelfCheckGroundStep;
+            return component.SetRelativeTransform(place);
+        });
+    return raised ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
+                  : EditWrite{EditWriteState::NotWritten, false, raised.Error()};
+}
+
 double SelfCheckSecondsSince(uint64 start) noexcept {
     return static_cast<double>(platform::MonotonicTicks() - start) /
            static_cast<double>(platform::MonotonicTickFrequency());
@@ -89,9 +107,10 @@ FoliageModeSelfCheck::FoliageModeSelfCheck(FoliageEditorMode& mode,
                                            const editor::PanelSelfCheckContext& context,
                                            const editor::PanelServices& services, World& world,
                                            editor::WorldDocument& document,
-                                           FoliageEditorPanel& panel) noexcept
+                                           FoliageEditorPanel& panel,
+                                           FoliageVolumeSession* volumes) noexcept
     : mode_(mode), view_(view), context_(context), services_(services), world_(world),
-      document_(document), panel_(panel) {
+      document_(document), panel_(panel), volumes_(volumes) {
 }
 
 bool FoliageModeSelfCheck::Run() noexcept {
@@ -99,8 +118,9 @@ bool FoliageModeSelfCheck::Run() noexcept {
     const FoliageToolValues values = mode_.Session().Values();
     const FoliagePaletteLook look = mode_.PaletteLook();
     const bool isDone = CheckEmptyPalette() && CheckNewType() && CheckPaint() && CheckSelect() &&
-                        CheckMove() && CheckDelete() && CheckLassoAndErase() && CheckScreens() &&
-                        CheckReadOnlyLevel() && MeasureLargeAmounts();
+                        CheckMove() && CheckGroundMove() && CheckDelete() && CheckLassoAndErase() &&
+                        CheckScreens() && CheckReadOnlyLevel() && CheckVolume() &&
+                        MeasureLargeAmounts();
     mode_.SetTool(tool);
     mode_.SetValues(values);
     mode_.SetPaletteLook(look);
@@ -253,6 +273,46 @@ bool FoliageModeSelfCheck::CheckMove() noexcept {
     return Expect(after && (*after - *before).Length() > 1.0 && PlantCount() == count &&
                       UndoCount() == undos + 1,
                   "the drag moves the plant in one undo step");
+}
+
+bool FoliageModeSelfCheck::CheckGroundMove() noexcept {
+    const FoliageInstanceKey plant = mode_.Session().Selection().Keys()[0];
+    FoliageBaseLookup bases(world_);
+    const auto ground = bases.Find(plant);
+    const Optional<Vec3d> before = PlaceOf(plant);
+    PropertyPathBuffer path;
+    auto lease = world_.Objects().Types().Acquire(ObjectTypeIdOf<SceneComponent>());
+    if (!Expect(ground && !ground.Value().IsNull() && before && lease &&
+                    ParsePropertyPath(lease.Value(), StringView("relativeTransform"), path).IsOk(),
+                "the painted foliage knows its ground")) {
+        return false;
+    }
+
+    const usize undos = UndoCount();
+    const EditItem items[] = {{path.View(), EditChangeKind::Committed}};
+    bool isMoved = false;
+    {
+        editor::TransactionScope scope(document_.History(), "Move Ground");
+        const auto edited = EditObjects(world_.Objects(), world_.Access(),
+                                        {Span<const ObjectHandle>(&ground.Value(), 1),
+                                         Span<const EditItem>(items), EditOrigin::User},
+                                        &RaiseSelfCheckGround, &world_);
+        isMoved = edited && edited.Value().written == 1;
+    }
+
+    // 바닥은 칸을 넘지 않게 위로만 옮겼으므로 식생의 번호가 그대로다.
+    const auto isRaised = [this, &plant, &before](double height) noexcept {
+        const Optional<Vec3d> place = PlaceOf(plant);
+        return place && (*place - *before - Vec3d(0.0, 0.0, height)).Length() < 0.1;
+    };
+    if (!Expect(isMoved && Draw() && isRaised(SelfCheckGroundStep) && UndoCount() == undos + 1,
+                "foliage follows its ground in one undo step")) {
+        return false;
+    }
+
+    (void)Capture("FoliageGroundMove.ppm");
+    return Expect(Undo() && isRaised(0.0) && UndoCount() == undos,
+                  "undo moves the ground and the foliage back");
 }
 
 bool FoliageModeSelfCheck::CheckDelete() noexcept {

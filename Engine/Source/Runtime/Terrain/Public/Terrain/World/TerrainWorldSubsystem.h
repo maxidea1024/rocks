@@ -29,6 +29,7 @@
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainRenderRequests.h>
+#include <Terrain/World/TerrainReplacement.h>
 #include <Terrain/World/TerrainWorldRayHit.h>
 #endif
 #include <World/Terrain/TerrainHeightChannels.h>
@@ -529,6 +530,26 @@ public:
     MulticastDelegate<void(const TerrainHeightsChange&)>& OnHeightsChanged() noexcept {
         return heightsChanged_;
     }
+
+    // 크기 바꾸기(ResizeTerrain)가 지형을 새 GUID의 지형으로 바꿨다는 알림이다(8.9.8절). 땅 위에
+    // 놓은 것을 옛 지형에 묶어 둔 쪽이 새 지형에 잇는다. 이것이 없으면 옛 지형이 지워진 것으로만
+    // 보인다.
+    //
+    // 새 지형을 놓고 전체 병합을 요청한 뒤에 한 번 부른다. 병합은 아직이라 높이는 묻지 않는다.
+    // 병합이 끝나면 OnHeightsChanged가 새 GUID로 온다. undo와 redo에서는 부르지 않는다: 받는 쪽이
+    // 고친 것은 그 Transaction의 단계로 함께 돌아온다. 부른 쪽이 나중에 Transaction을 취소할 수
+    // 있으므로, 받는 쪽은 모아 두었다가 닫을 때 쓴다.
+    //
+    // 사용 예:
+    //   auto added = subsystem->OnTerrainReplaced().TryAddRaw(this, &Snapper::OnReplaced);
+    //   void Snapper::OnReplaced(const TerrainReplacement& change) noexcept {
+    //       (void)replaced_.TryPushBack(change);
+    //   }
+    //
+    // 수명과 스레드: OnHeightsChanged와 같다.
+    MulticastDelegate<void(const TerrainReplacement&)>& OnTerrainReplaced() noexcept {
+        return terrainReplaced_;
+    }
 #endif
 
 private:
@@ -750,6 +771,7 @@ private:
     // 마지막으로 만든 색인의 번호다(TerrainInfo::Serial).
     uint64 lastInfoSerial_ = 0;
     MulticastDelegate<void(const TerrainHeightsChange&)> heightsChanged_{TerrainAllocator()};
+    MulticastDelegate<void(const TerrainReplacement&)> terrainReplaced_{TerrainAllocator()};
 #endif
 };
 

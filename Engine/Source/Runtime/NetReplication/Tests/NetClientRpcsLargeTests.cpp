@@ -50,6 +50,7 @@ bool HasLog(const RpcCommands& commands, const int32 (&expected)[Count]) noexcep
 // bed의 메시지를 나른다.
 struct Courier {
     Courier(RpcBed& target, Allocator& allocator) noexcept : bed(&target), messages(allocator) {
+        messages.schemas = &bed->server;
     }
 
     // 새 송신 단계다. 메시지까지만 보낸다.
@@ -97,14 +98,19 @@ public:
     explicit OneAtATime(TestMessages& messages) noexcept : messages_(&messages) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions& options) noexcept override {
         full = true;
-        return messages_->TrySendMessage(message);
+        return messages_->TrySendMessage(message, options);
     }
 
     NetMessageRoom MessageRoom() const noexcept override {
         return {.now = full ? 0 : NetMaxReliableMessageBytes,
                 .largest = NetMaxReliableMessageBytes};
+    }
+
+    bool WantsNotes() const noexcept override {
+        return messages_->WantsNotes();
     }
 
     bool full = false;
@@ -569,6 +575,7 @@ TEST(NetClientRpcsLarge_RetryWithoutMemory) {
     };
     for (const Step step : {Step::Call, Step::Send, Step::Read}) {
         uint32 failures = 0;
+        uint32 cuts = 0;
         bool finished = false;
         for (uint64 attempt = 1; !finished && attempt < 200; ++attempt) {
             RpcBed bed(types, {.settings = Free});
@@ -600,9 +607,14 @@ TEST(NetClientRpcsLarge_RetryWithoutMemory) {
             courier.Send();
             disarm(Step::Send);
             if (step == Step::Send && !finished) {
-                CHECK((courier.messages.Count() == 0 && bed.Sent(StatRpcLarge) == 0));
-                ++failures;
-                courier.Send();
+                if (courier.messages.Count() == 0) {
+                    CHECK(bed.Sent(StatRpcLarge) == 0);
+                    ++failures;
+                    courier.Send();
+                } else { // 잃은 것은 캡처의 쪽지뿐이다
+                    CHECK(courier.messages.IsFrontNoteCut());
+                    ++cuts;
+                }
             }
 
             REQUIRE(courier.messages.Count() == 1);
@@ -622,6 +634,7 @@ TEST(NetClientRpcsLarge_RetryWithoutMemory) {
 
         // 보낼 때는 메시지의 순번을 적을 자리만 잡는다. 메시지는 인자를 쓴 자리에 만든다.
         CHECK((finished && failures >= (step == Step::Send ? 1U : 2U)));
+        CHECK((cuts != 0) == (step == Step::Send));
     }
 }
 

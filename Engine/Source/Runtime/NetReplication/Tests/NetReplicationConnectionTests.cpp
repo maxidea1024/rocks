@@ -48,8 +48,9 @@ struct Sender final : public NetConnectionClient, public NetMessageSender {
         server.replication.OnMessageDelivered(connection, sequence);
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
-        return link != nullptr ? link->TrySendMessage(message)
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions& options) noexcept override {
+        return link != nullptr ? link->TrySendMessage(message, options)
                                : Result<uint32>::Failure(ErrorCode::NotReady);
     }
 

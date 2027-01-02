@@ -28,6 +28,7 @@ class NetRpcSendReferences;
 class NetStatBlock;
 struct NetPacketFate;
 struct NetRpcSchema;
+struct NetStateNote;
 enum class NetRpcWait : uint8;
 
 struct NetClientRpcsDesc {
@@ -162,8 +163,14 @@ private:
         // Stream::reliable의 자리다. 비신뢰는 언제나 맨 앞부터 넣으므로 쓰지 않는다.
         uint32 call = 0;
         bool reliable = false;
+        // 항목의 머리부터 인자까지다. 자리는 쓴 버퍼의 첫 bit부터다.
+        uint32 start = 0;
+        uint32 bits = 0;
     };
 
+    // 캡처의 쪽지다(7.65절). 실은 것이 줄을 떠나기 앞에 부른다.
+    NetStateNote NoteOf(const Stream& stream, const Call& call, bool reliable) const noexcept;
+    void NoteFrame(NetPacketWriter& packet, usize contentStart) noexcept;
     Result<void> TryPrepare() noexcept;
     Target FindTarget(ObjectHandle object, uint32 rpc) const noexcept;
     // id의 흐름이다. 앞 객체의 것이면 비우고 처음으로 돌린다. 메모리가 없으면 null이다.

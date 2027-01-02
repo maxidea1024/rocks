@@ -823,31 +823,49 @@ TEST(LevelCook_FollowsLightingData) {
     CHECK(processor.ClassifyCookDependency(entry, profile, other) == CookDependencyRule::Default);
 }
 
-// HLOD 자료 간선은 어느 레벨에서나 Skip이다(Docs/Design/Hlod 2.4절). 조명 자료의 판정은 그대로다.
-TEST(LevelCook_SkipsHlodData) {
+// HLOD 자료 간선은 그리는 프로필의 스트리밍 레벨이 자기 자료를 가리킬 때만 Through이고 나머지는
+// Skip이다(Docs/Design/Hlod 5.5절). 조명 자료의 판정은 그대로다.
+TEST(LevelCook_ClassifiesHlodData) {
     AssetEnv env;
     REQUIRE(env.Ready());
     constexpr uint64 lightingId = 0x4c4447;
-    constexpr uint64 hlodId = 0x484c4f;
+    constexpr uint64 levelId = 0x4c564c;
+    const AssetId hlodId = LevelHlodDataId(FixedId(levelId));
+    const AssetId foreignId = LevelHlodDataId(FixedId(levelId + 1));
     LevelCookProcessor processor(env.allocator);
     TargetProfile profile(env.allocator);
     AssetIndexEntry entry(env.allocator);
-    const PackageDependencyEntry hlod{FixedId(hlodId), PackageDependencyKind::Soft};
-    const PackageDependencyEntry hard{FixedId(hlodId), PackageDependencyKind::Hard};
+    entry.id = FixedId(levelId);
+    const PackageDependencyEntry hlod{hlodId, PackageDependencyKind::Soft};
+    const PackageDependencyEntry foreign{foreignId, PackageDependencyKind::Soft};
+    const PackageDependencyEntry hard{hlodId, PackageDependencyKind::Hard};
     const PackageDependencyEntry lighting{FixedId(lightingId), PackageDependencyKind::Soft};
     CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Default);
 
-    const auto addTag = [&](StringView key, uint64 id) noexcept {
-        auto text = TryFormat(env.allocator, "{}", FixedId(id));
+    const auto addTag = [&](StringView key, AssetId id) noexcept {
+        auto text = TryFormat(env.allocator, "{}", id);
         PackageTag tag(env.allocator);
         return text && tag.key.TryAssign(key) && tag.value.TryAssign(text.Value().View()) &&
                entry.tags.TryPushBack(Move(tag));
     };
-    REQUIRE(addTag(LevelHlodDataTagKey, hlodId));
-    REQUIRE(addTag(LevelLightingDataTagKey, lightingId));
+    REQUIRE(addTag(LevelHlodDataTagKey, hlodId) && addTag(LevelHlodDataTagKey, foreignId));
+    REQUIRE(addTag(LevelLightingDataTagKey, FixedId(lightingId)));
+    String backend(env.allocator);
+    REQUIRE(backend.TryAssign("D3D12") && profile.graphicsBackends.TryPushBack(Move(backend)));
+    // 스트리밍을 켜지 않은 레벨은 자료를 읽지 않는다.
     CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Skip);
     CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
     CHECK(processor.ClassifyCookDependency(entry, profile, lighting) == CookDependencyRule::Follow);
+
+    PackageTag streaming(env.allocator);
+    REQUIRE(streaming.key.TryAssign(LevelStreamingTagKey) && streaming.value.TryAssign("1") &&
+            entry.tags.TryPushBack(Move(streaming)));
+    CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Through);
+    CHECK(processor.ClassifyCookDependency(entry, profile, foreign) == CookDependencyRule::Skip);
+    CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
+    // 전용 서버다.
+    profile.graphicsBackends.Clear();
+    CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Skip);
 }
 
 } // namespace level_cook_tests_file

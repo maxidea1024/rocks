@@ -44,6 +44,8 @@ struct NavIndexedElement {
     bool hasLocalBounds = false;
     // 낸 modifier 가운데 agent 높이 포함이 있다(dirty 영역 UseAgentHeight — 2.7.2절).
     bool usesAgentHeight = false;
+    // 모은 것이 있는지다. 메시를 아직 읽지 못한 형상은 컴포넌트 상자만 들고 거짓이다.
+    bool hasContent = false;
     // 인스턴스마다 놓은 형상이다(13.2절). 있으면 tile을 모을 때 World에서 다시 모으지 않는다.
     SharedPtr<const NavInstancedSurface> instanced;
 };

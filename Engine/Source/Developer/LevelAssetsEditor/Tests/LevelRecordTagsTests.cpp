@@ -123,8 +123,9 @@ TEST(LevelRecordTags_RegisterChecksTheHook) {
     CHECK(refused(type, LevelRecordTagsHook{NumberTagKey, NoNumberValue, "", valid.collect}));
     CHECK(refused(type, LevelRecordTagsHook{NumberTagKey, NoNumberValue, NumberUnreadableKey}));
 
-    const StringView reserved[] = {"Level.Mine", "Prefab.Mine", "DerivedAsset.Mine",
-                                   LevelLightingDataTagKey, LevelHlodDataTagKey};
+    const StringView reserved[] = {"Level.Mine",        "Prefab.Mine",
+                                   "DerivedAsset.Mine", LevelLightingDataTagKey,
+                                   LevelHlodDataTagKey, HlodLevelTagKey};
     for (const StringView key : reserved) {
         CHECK(refused(type,
                       LevelRecordTagsHook{key, NoNumberValue, NumberUnreadableKey, valid.collect}));

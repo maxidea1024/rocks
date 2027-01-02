@@ -11,6 +11,8 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
+#include <EditorBackend/WorldEditing/PlacedPrefabs.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectRegistry.h>
@@ -19,6 +21,7 @@
 #include <ObjectSerialization/PartialRecord.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <Serialization/Record.h>
+#include <World/Actor.generated.h>
 #include <World/EntityRef.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -60,6 +63,21 @@ struct SimulationPlacement {
     usize actor = 0;
     // 편집 World에서 위에 붙은 부모의 수다.
     uint32 depth = 0;
+};
+
+// 고른 Actor가 속한 prefab 인스턴스다.
+struct SimulationInstance {
+    Guid key;
+    // 처음 만난 Actor다(actors_의 색인 — 옮긴 수를 여기에 센다).
+    usize actor = 0;
+};
+
+// 게임에서 인스턴스가 통째로 움직인 결과다.
+enum class SimulationMove : uint8 {
+    Same,
+    Moved,
+    // 루트들이 서로 다르게 움직여 배치 하나의 자리로 나타낼 수 없다.
+    Uneven
 };
 
 // 값을 되쓰는 문맥이다(EditObjects 쓰기 함수).
@@ -109,6 +127,16 @@ bool SameSimulationBytes(Span<const uint8> left, Span<const uint8> right) noexce
            (left.IsEmpty() || memcmp(left.Data(), right.Data(), left.Size()) == 0);
 }
 
+// 두 월드 자리가 오차 안에서 같은지다.
+bool SamePlace(const Transform& from, const Transform& to) noexcept {
+    // q와 -q는 같은 회전이다.
+    const Quatd opposite(-to.rotation.x, -to.rotation.y, -to.rotation.z, -to.rotation.w);
+    return (from.rotation.Equals(to.rotation, SimulationRotationTolerance) ||
+            from.rotation.Equals(opposite, SimulationRotationTolerance)) &&
+           from.translation.Equals(to.translation, SimulationLocationTolerance) &&
+           from.scale.Equals(to.scale, SimulationScaleTolerance);
+}
+
 StringView FieldNameOf(const FieldSchema& field) noexcept {
     const Span<const char> name = EffectiveToolName(field);
     return StringView(name.Data(), name.Size());
@@ -119,8 +147,8 @@ class SimulationCopier {
 public:
     SimulationCopier(Allocator& allocator, WorldDocument& document, World& game) noexcept
         : allocator_(allocator), document_(document), edit_(document.GetWorld()), game_(game),
-          actors_(allocator), placed_(allocator), components_(allocator), placements_(allocator),
-          numbers_(allocator), handles_(allocator) {
+          actors_(allocator), placed_(allocator), instances_(allocator), components_(allocator),
+          placements_(allocator), numbers_(allocator), handles_(allocator) {
     }
 
     // objects의 Actor를 겹치지 않게 모은다.
@@ -144,6 +172,12 @@ private:
     // 인스턴스에서 고칠 수 있고 옮길 수 있는 필드인지다.
     bool IsKeptField(const TypeSchema& schema, const FieldSchema& field, Span<const Guid> all,
                      ObjectHandle target) noexcept;
+    // actor의 인스턴스를 instances_에 한 번 적는다. 추적하지 않는 것이면 거짓이다.
+    Result<bool> NoteInstance(ObjectHandle target, usize actor) noexcept;
+    // key 인스턴스의 최상위 루트들이 게임에서 있는 자리를 배치 하나의 자리 to로 바꾼다.
+    Result<SimulationMove> FindMove(const Guid& key, Transform& to) noexcept;
+    // 게임에서 움직인 인스턴스를 통째로 옮기고 properties(actors_의 색인)에 하나씩 센다.
+    Result<void> MoveInstances(Span<uint32> properties, SimulationChanges& changes) noexcept;
     // 붙은 부모가 다르거나 어느 쪽에 앵커가 있어 상대 변환을 그대로 옮길 수 없는지다.
     bool MovesInWorld(ObjectHandle object, ObjectHandle target) noexcept;
     // object의 월드 자리가 되는 target의 상대 변환이다. 이미 그 자리면 거짓이다.
@@ -179,6 +213,7 @@ private:
     Array<ObjectHandle> actors_;
     // 모으지 않은 prefab 인스턴스의 Actor다.
     Array<ObjectHandle> placed_;
+    Array<SimulationInstance> instances_;
     Array<ObjectHandle> components_;
     Array<SimulationPlacement> placements_;
     // 편집 객체의 참조 번호다(1부터 — handles_의 색인 + 1).
@@ -194,9 +229,20 @@ Result<void> SimulationCopier::CollectActors(Span<const ObjectHandle> objects) n
             continue;
         }
 
+        bool refused = false;
+        if (const ObjectHandle target = Counterpart(actor); !target.IsNull() &&
+                                                            document_.ArePlacedPrefabsLocked() &&
+                                                            IsPlacedPrefabObject(edit_, target)) {
+            auto noted = NoteInstance(target, actors_.Size());
+            if (!noted) {
+                return Result<void>::Failure(noted.Error());
+            }
+
+            refused = !noted.Value();
+        }
+
         // 레벨에서 고칠 수 없는 것은 모으지 않는다. 같은 Actor를 두 번 세지 않게 따로 적는다.
-        if (const ObjectHandle target = Counterpart(actor);
-            !target.IsNull() && document_.TargetIssue(target) == CommandIssue::PlacedPrefab) {
+        if (refused) {
             if (placed_.Find(actor) == Array<ObjectHandle>::NotFound) {
                 if (auto pushed = placed_.TryPushBack(actor); !pushed) {
                     return pushed;
@@ -214,7 +260,156 @@ Result<void> SimulationCopier::CollectActors(Span<const ObjectHandle> objects) n
     return Result<void>::Success();
 }
 
+Result<bool> SimulationCopier::NoteInstance(ObjectHandle target, usize actor) noexcept {
+    const PlacedPrefab placed = FindPlacedPrefab(edit_, target);
+    if (placed.key == Guid{}) {
+        return Result<bool>::Success(false);
+    }
+
+    for (const SimulationInstance& instance : instances_) {
+        if (instance.key == placed.key) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    auto pushed = instances_.TryPushBack({.key = placed.key, .actor = actor});
+    return pushed ? Result<bool>::Success(true) : Result<bool>::Failure(pushed.Error());
+}
+
+Result<SimulationMove> SimulationCopier::FindMove(const Guid& key, Transform& to) noexcept {
+    using Out = Result<SimulationMove>;
+    Array<ObjectHandle> roots(allocator_);
+    if (auto listed = AppendPlacedActors(edit_, key, roots); !listed) {
+        return Out::Failure(listed.Error());
+    }
+
+    const auto worldOf = [](World& world, ObjectHandle component) noexcept {
+        return world.With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
+            Transform at = scene.WorldTransformOrComponents();
+            at.scale = scene.WorldScale3D();
+            return at;
+        });
+    };
+    bool found = false;
+    bool moved = false;
+    for (const ObjectHandle actor : roots) {
+        // 게임이 없앤 Actor와 루트가 없는 Actor는 보지 않는다.
+        auto ref = edit_.MakeEntityRef(allocator_, actor);
+        const ObjectHandle other = ref ? game_.Resolve(ref.Value()) : ObjectHandle();
+        if (other.IsNull() || game_.IsPendingDestroy(other)) {
+            continue;
+        }
+
+        const auto rootOf = [](World& world, ObjectHandle owner) noexcept {
+            auto root = world.With<Actor>(
+                owner, [](Actor& value) noexcept { return value.RootComponent(); });
+            return root ? root.Value() : ObjectHandle();
+        };
+        const ObjectHandle root = rootOf(edit_, actor);
+        const ObjectHandle gameRoot = rootOf(game_, other);
+        auto relative = edit_.With<SceneComponent>(root, [](SceneComponent& scene) noexcept {
+            return scene.Parent().IsNull() ? Optional<Transform>(scene.RelativeTransform())
+                                           : Optional<Transform>();
+        });
+        if (!relative || !relative.Value().HasValue() || gameRoot.IsNull()) {
+            continue;
+        }
+
+        const auto current = worldOf(edit_, root);
+        const auto wanted = worldOf(game_, gameRoot);
+        if (!current || !wanted) {
+            return Out::Failure(current ? wanted.Error() : current.Error());
+        }
+
+        moved = moved || !SamePlace(current.Value(), wanted.Value());
+        const Transform& local = relative.Value().Value();
+        if (!found) {
+            // 루트 자리 = local * 배치 자리에서 배치 자리를 푼다.
+            const Transform& at = wanted.Value();
+            if (local.scale.x == 0.0 || local.scale.y == 0.0 || local.scale.z == 0.0) {
+                return Out::Success(SamePlace(current.Value(), at) ? SimulationMove::Same
+                                                                   : SimulationMove::Uneven);
+            }
+
+            to.rotation = at.rotation * local.rotation.Conjugate();
+            to.scale = Vec3d(at.scale.x / local.scale.x, at.scale.y / local.scale.y,
+                             at.scale.z / local.scale.z);
+            to.translation = Vec3d(0.0, 0.0, 0.0);
+            to.translation = at.translation - to.TransformPoint(local.translation);
+            found = true;
+        }
+
+        // 모든 루트가 같은 배치 자리로 설명되어야 한다.
+        Transform expected;
+        expected.rotation = to.rotation * local.rotation;
+        expected.scale = local.scale * to.scale;
+        expected.translation = to.TransformPoint(local.translation);
+        if (!SamePlace(expected, wanted.Value())) {
+            return Out::Success(SimulationMove::Uneven);
+        }
+    }
+
+    return Out::Success(moved ? SimulationMove::Moved : SimulationMove::Same);
+}
+
+Result<void> SimulationCopier::MoveInstances(Span<uint32> properties,
+                                             SimulationChanges& changes) noexcept {
+    if (instances_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    edit_.FlushDeferredEditEffects();
+    for (const SimulationInstance& instance : instances_) {
+        Transform to;
+        auto move = FindMove(instance.key, to);
+        if (!move) {
+            return Result<void>::Failure(move.Error());
+        }
+
+        if (move.Value() == SimulationMove::Uneven) {
+            ++changes.unevenPrefabs;
+            continue;
+        }
+
+        if (move.Value() == SimulationMove::Same) {
+            continue;
+        }
+
+        auto moved = MovePlacedPrefabsRecorded(document_.History(), edit_,
+                                               Span<const Guid>(&instance.key, 1),
+                                               Span<const Transform>(&to, 1));
+        if (moved) {
+            ++properties[instance.actor];
+            continue;
+        }
+
+        if (moved.Error() == ErrorCode::OutOfMemory) {
+            return moved;
+        }
+
+        Log::Warning(LogEditorBackend,
+                     "Keep Simulation Changes could not move a prefab instance ({Error})",
+                     ErrorCodeName(moved.Error()));
+        ++changes.skipped;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<bool> SimulationCopier::HasChanges() noexcept {
+    for (const SimulationInstance& instance : instances_) {
+        // 서로 다르게 움직인 것도 있다고 답한다. 부르면 옮기지 못한 까닭을 알린다.
+        Transform to;
+        auto move = FindMove(instance.key, to);
+        if (!move && move.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(move.Error());
+        }
+
+        if (move && move.Value() != SimulationMove::Same) {
+            return Result<bool>::Success(true);
+        }
+    }
+
     const auto differs = [this](ObjectHandle object) noexcept {
         const ObjectHandle target = Counterpart(object);
         if (target.IsNull()) {
@@ -281,6 +476,11 @@ Result<void> SimulationCopier::Keep(SimulationChanges& changes) noexcept {
 
             properties[index] += copied.Value();
         }
+    }
+
+    // 인스턴스에 붙은 것의 자리는 인스턴스를 옮긴 뒤에 맞춘다.
+    if (auto moved = MoveInstances(properties.View(), changes); !moved) {
+        return moved;
     }
 
     // 월드 자리는 부모의 값이 모두 정해진 뒤에 맞춘다. 고른 순서가 결과를 바꾸지 않는다.
@@ -440,14 +640,9 @@ Result<bool> SimulationCopier::PlaceInWorld(ObjectHandle object, ObjectHandle ta
         return Result<bool>::Failure(wanted ? current.Error() : wanted.Error());
     }
 
-    // q와 -q는 같은 회전이다.
     const Transform& to = wanted.Value();
     const Transform& from = current.Value();
-    const Quatd opposite(-to.rotation.x, -to.rotation.y, -to.rotation.z, -to.rotation.w);
-    const bool turned = !from.rotation.Equals(to.rotation, SimulationRotationTolerance) &&
-                        !from.rotation.Equals(opposite, SimulationRotationTolerance);
-    if (!turned && from.translation.Equals(to.translation, SimulationLocationTolerance) &&
-        from.scale.Equals(to.scale, SimulationScaleTolerance)) {
+    if (SamePlace(from, to)) {
         return Result<bool>::Success(false);
     }
 

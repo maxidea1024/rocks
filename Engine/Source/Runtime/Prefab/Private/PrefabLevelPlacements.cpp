@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Optional.h>
@@ -36,6 +37,17 @@ bool HasNestedInstance(const PrefabOverrideSet& set) noexcept {
     return false;
 }
 
+// 편집기에서만 쓰는 필드를 옮긴다(에디터 데이터를 뺀 빌드에는 없다).
+Result<void> CopyPlacementEditorData([[maybe_unused]] const PrefabPlacement& value,
+                                     [[maybe_unused]] PrefabPlacement& out) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    out.folderId = value.folderId;
+    return out.label.TryAssign(value.label.View());
+#else
+    return Result<void>::Success();
+#endif
+}
+
 Result<void> CopyPlacementValue(const PrefabPlacement& value, PrefabPlacement& out) noexcept {
     out.instanceGuid = value.instanceGuid;
     out.levelInstanceGuid = value.levelInstanceGuid;
@@ -45,6 +57,10 @@ Result<void> CopyPlacementValue(const PrefabPlacement& value, PrefabPlacement& o
 
     out.baseRevision = value.baseRevision;
     out.transform = value.transform;
+    if (auto copied = CopyPlacementEditorData(value, out); !copied) {
+        return copied;
+    }
+
     out.layerRevisions.Clear();
     out.entityFrame.Clear();
     if (!out.layerRevisions.TryAppend(value.layerRevisions.View()) ||
@@ -430,7 +446,58 @@ Result<void> PrefabLevelPlacements::KeepPlacement(ObjectHandle level,
         return copied;
     }
 
+    if (auto copied = prefab_level_placements::CopyPlacementEditorData(placement, copy); !copied) {
+        return copied;
+    }
+
     return InsertFailed(Move(entry));
+}
+
+Result<void> PrefabLevelPlacements::TakeKept(ObjectHandle level, const Guid& instanceGuid,
+                                             InstancedStruct<>& out) noexcept {
+    BeginKeep();
+    if (!LevelAlive(level)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    for (usize at = 0; at < failed_.Size(); ++at) {
+        if (failed_[at].level == level && failed_[at].instanceGuid == instanceGuid) {
+            out = Move(failed_[at].element);
+            return failed_.TryRemoveAt(at);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> PrefabLevelPlacements::ReturnKept(ObjectHandle level,
+                                               InstancedStruct<>& element) noexcept {
+    BeginKeep();
+    if (!LevelAlive(level)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    if (placement == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 옮기기 전에 자리를 마련한다(실패하면 element가 그대로 남는다).
+    if (auto reserved = failed_.TryReserve(failed_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    FailedPlacement entry;
+    entry.level = level;
+    entry.instanceGuid = placement->instanceGuid;
+    usize at = 0;
+    while (at < failed_.Size() && GuidLess(failed_[at].instanceGuid, entry.instanceGuid)) {
+        ++at;
+    }
+
+    entry.element = Move(element);
+    element = InstancedStruct<>();
+    return failed_.TryInsert(Move(entry), at);
 }
 
 Result<void> PrefabLevelPlacements::KeepFailed(World& world, ObjectHandle level,
@@ -649,6 +716,10 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     params.instanceGuid = placement.instanceGuid;
     params.entityFrame = placement.entityFrame.View();
     params.levelInstanceGuid = placement.levelInstanceGuid;
+#if ROCKS_WITH_EDITOR_DATA
+    params.label = placement.label.View();
+    params.folderId = placement.folderId;
+#endif
     params.tracked = true;
     params.fromLevel = true;
     params.overrides =

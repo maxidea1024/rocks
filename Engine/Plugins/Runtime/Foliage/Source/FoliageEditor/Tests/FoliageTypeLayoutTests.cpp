@@ -179,8 +179,8 @@ TEST(FoliageEditor_AssetWindowSortsTheDetails) {
         return FindRow(scene.window->Grid()->Source(), field) != 0;
     };
     constexpr StringView ActorCategories[] = {
-        "Actor",       "Painting",        "Placement", "Instance Settings",
-        "Scalability", "Virtual Texture", "Collision", "Physics"};
+        "Actor",           "Painting",  "Placement", "Instance Settings", "Scalability",
+        "Virtual Texture", "Collision", "Physics",   "Procedural"};
     CHECK(matches(ActorCategories));
     CHECK(has("actorClass") && has("density") && has("scaleX") && !has("scaleY"));
     CHECK(has("objectType") && has("physMaterialOverride") && has("walkableSlope"));
@@ -194,8 +194,8 @@ TEST(FoliageEditor_AssetWindowSortsTheDetails) {
     const AssetId grass = scene.MakeAsset(GrassPath, GeneratedType<FoliageTypeStaticMesh>::Id());
     REQUIRE(scene.OpenWindow(Span<const AssetId>(&grass, 1)));
     constexpr StringView MeshCategories[] = {
-        "Mesh",        "Painting",        "Placement", "Instance Settings",
-        "Scalability", "Virtual Texture", "Collision", "Physics"};
+        "Mesh",      "Painting", "Placement", "Instance Settings", "Scalability", "Virtual Texture",
+        "Collision", "Physics",  "Procedural"};
     CHECK(matches(MeshCategories));
     CHECK(has("mesh") && !has("densityAdjustmentFactor") && !has("reapplyDensity"));
 }

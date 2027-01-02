@@ -19,7 +19,7 @@ struct NetPlacement {
     uint16 declared;                    // target이 Declared: 부모가 처음부터 갖는 component의 자리 번호(06f)
     Name socket;
     Vec3d location;                     // World: 월드 위치. Attached: 상대 위치. 0.1 cm
-    Quatd rotation;                     // 32 bit
+    Quatd rotation;                     // 33 bit. 수직축으로만 돌면 12 bit
     Vec3d scale;                        // World: 월드 크기. Attached: 상대 크기
     bool welded;                        // Attached: 루트 body가 부모 쪽 body에 용접됐다
     uint8 absolute;                     // 부모를 따르지 않는 성분(위치·회전·크기) 3 bit

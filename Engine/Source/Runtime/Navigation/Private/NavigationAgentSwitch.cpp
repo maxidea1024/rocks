@@ -35,9 +35,9 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
                                                 ObjectHandle newMain) noexcept {
     // navmesh를 읽는 비동기 경로 작업을 먼저 멈춘다.
     StopAsyncQueries();
-    // 새로 켠 agent도 색인과 고정 형상을 읽는다(13.3절).
+    // 새로 켠 agent도 색인을 읽는다(13.3절).
     if (dynamic_ && dynamic_->index.IsActive()) {
-        (void)ProcessPendingInstances(false);
+        (void)ProcessPendingInstances();
     }
 
     const bool newMap = !newMain.IsNull();
@@ -434,14 +434,8 @@ void NavigationWorldSubsystem::BuildAgentsFromGeometry(uint32 agents) noexcept {
 Result<void> NavigationWorldSubsystem::CollectAgentGeometry(usize agent,
                                                             NavGeometry& geometry) noexcept {
     World& world = *world_;
-    // 고정한 형상이 있으면 그것으로 짓는다. 계속 켜져 있던 agent, 나중에 다시 짓는 tile과 같은
-    // 바닥이어야 한다(5.5절).
-    const bool frozen = dynamic_ && dynamic_->index.IsActive() &&
-                        dynamic_->frozenIndex.IsActive() && !dynamic_->geometryPending;
     Array<ObjectHandle> listed(NavigationAllocator());
-    if (Result<void> found = frozen ? navigation::ListFollowedElements(*dynamic_, listed)
-                                    : CollectNavComponentHandles(world, listed);
-        !found) {
+    if (Result<void> found = CollectNavComponentHandles(world, listed); !found) {
         return found;
     }
 
@@ -485,11 +479,8 @@ Result<void> NavigationWorldSubsystem::CollectAgentGeometry(usize agent,
     }
 
     const PhysicsSettings physics = WorldPhysicsSettings(world);
-    if (Result<void> collected =
-            frozen ? navigation::CollectListedElements(world, physics, areas_, *dynamic_,
-                                                       components, collectWarnings_, geometry)
-                   : CollectNavElements(world, physics, areas_, components.View(), geometry,
-                                        &collectWarnings_);
+    if (Result<void> collected = CollectNavElements(world, physics, areas_, components.View(),
+                                                    geometry, &collectWarnings_);
         !collected) {
         return collected;
     }

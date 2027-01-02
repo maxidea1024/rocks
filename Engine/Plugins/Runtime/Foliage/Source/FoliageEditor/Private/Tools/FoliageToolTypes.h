@@ -8,17 +8,18 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Foliage/FoliageAllocator.h>
+#include <FoliageTools/Search/FoliageRowKey.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
 
-class FoliageTypeActor;
+class FoliageCellComponent;
 class FoliageTypeOpener;
-struct FoliageOpenType;
 class World;
 
 // 식생 모드가 다루는 타입의 목록이다(Docs/Design/Foliage 11.7절). 타입마다 놓는 규칙과 크기를
@@ -106,18 +107,25 @@ public:
     double LargestSingleRadius() const noexcept;
 
 private:
+    // 묶음 하나에서 볼륨이 심은 수다.
+    struct Grown {
+        // 셀 때의 FoliageCellComponent::BlockRevision이다.
+        uint64 revision = 0;
+        usize count = 0;
+    };
+
     // 이미 있으면 그것이다. 오류: 할당 실패.
     Result<FoliageToolType*> Ensure(const SoftObjectRef<FoliageType>& type) noexcept;
     Result<void> ListPlaced() noexcept;
+    // 칸의 묶음 하나에서 볼륨이 심은 수다. 바뀌지 않은 묶음은 known의 것을 쓰고, next에 적는다.
+    static usize CountGrown(const FoliageCellComponent& cell, const FoliageRowKey& key,
+                            const HashMap<FoliageRowKey, Grown>& known,
+                            HashMap<FoliageRowKey, Grown>& next) noexcept;
     bool IsTurnedOff(const AssetId& type) const noexcept;
     void UpdateValues(FoliageToolType& entry) noexcept;
     Result<void> Read(FoliageToolType& entry) noexcept;
-    Result<void> ReadMesh(FoliageToolType& entry, const FoliageOpenType& source) noexcept;
-    Result<void> ReadActor(FoliageToolType& entry, const FoliageOpenType& source) noexcept;
     // 어긋난 액터의 수다. 읽을 수 없으면 0이다.
     usize CountStale(const FoliageToolType& entry) noexcept;
-    // 쿠킹한 판을 요청한다. 이미 했으면 그 요청이 실패했는지 답한다.
-    Result<void> Load(FoliageToolType& entry) noexcept;
 
     World& world_;
     FoliageTypeOpener& sources_;
@@ -126,6 +134,8 @@ private:
     Array<AssetId> turnedOff_{FoliageAllocator()};
     // Pin한 것이다. 없으면 빈 참조다.
     SoftObjectRef<FoliageType> pinned_{FoliageAllocator()};
+    // 볼륨을 아는 칸의 묶음이다. 마지막 Refresh가 본 것만 있다.
+    HashMap<FoliageRowKey, Grown> grown_{FoliageAllocator()};
     uint64 revision_ = 0;
 };
 

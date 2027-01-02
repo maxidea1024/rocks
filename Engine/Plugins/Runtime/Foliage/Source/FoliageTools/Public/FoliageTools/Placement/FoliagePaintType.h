@@ -52,6 +52,13 @@ public:
                                                  const FoliageTypeActor& source,
                                                  const FoliageFitShape& shape) noexcept;
 
+    // 모양을 재지 않고 규칙만 읽는다. 메시가 메모리에 없어도 된다. 이미 놓은 식생의 기울기를 다시
+    // 맞출 때 쓴다. 겹침을 보거나 새로 놓는 데는 쓰지 않는다. 둘레의 법선을 섞는 종류는 밑동의
+    // 반지름을 몰라 발밑의 법선만 본다. 오류: 빈 참조 InvalidArgument,
+    // FoliagePlacementRules::Capture의 오류, 할당 실패.
+    static Result<FoliagePaintType> CaptureWithoutShape(const SoftObjectRef<FoliageType>& type,
+                                                        const FoliageType& source) noexcept;
+
     FoliagePaintType(FoliagePaintType&&) noexcept = default;
     FoliagePaintType& operator=(FoliagePaintType&&) noexcept = default;
     FoliagePaintType(const FoliagePaintType&) = delete;
@@ -99,9 +106,6 @@ public:
     }
 
 private:
-    // 모양 말고 모두 옮긴다.
-    static Result<FoliagePaintType> CaptureRules(const SoftObjectRef<FoliageType>& type,
-                                                 const FoliageType& source) noexcept;
     void SetShape(const FoliageFitShape& shape, const FoliageType& source) noexcept;
 
     explicit FoliagePaintType(FoliagePlacementRules&& rules) noexcept;

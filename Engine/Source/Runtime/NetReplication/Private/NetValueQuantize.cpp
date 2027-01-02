@@ -1,3 +1,4 @@
+#include "NetEnumCell.h"
 #include "NetExactReals.h"
 #include "NetRealCell.h"
 #include "NetScalarCell.h"
@@ -127,10 +128,8 @@ void NetValueOps::Initialize(const NetValueNode& node, uint8* cell) noexcept {
         return;
     }
     case NetValueForm::Enumeration: {
-        const int64 value = IsDeclaredEnumValue(*node.enumeration, 0)
-                                ? 0
-                                : EnumReplacementValue(*node.enumeration, 0);
-        scalar_cell::StoreUnsigned(node.stateSize, cell, static_cast<uint64>(value) - node.minimum);
+        bool clamped = false;
+        enum_cell::Store(node, 0, cell, clamped);
         return;
     }
     case NetValueForm::Real:
@@ -204,15 +203,9 @@ Result<void> NetValueOps::QuantizeNode(const NetValueNode& node, const void* val
             QuantizeRange(node, scalar_cell::LoadInteger(node.kind, value), clamped_));
         break;
     case NetValueForm::Enumeration: {
-        int64 stored =
-            static_cast<int64>(scalar_cell::LoadInteger(node.enumeration->underlying, value));
-        if (!IsDeclaredEnumValue(*node.enumeration, stored)) {
-            clamped_ = true;
-            stored = EnumReplacementValue(*node.enumeration, stored);
-        }
-
-        scalar_cell::StoreUnsigned(node.stateSize, cell,
-                                   static_cast<uint64>(stored) - node.minimum);
+        enum_cell::Store(
+            node, static_cast<int64>(scalar_cell::LoadInteger(node.enumeration->underlying, value)),
+            cell, clamped_);
         break;
     }
     case NetValueForm::Real:
@@ -539,7 +532,7 @@ Result<void> NetValueOps::Dequantize(const NetValueNode& node, const uint8* cell
         break;
     case NetValueForm::Enumeration:
         scalar_cell::StoreUnsigned(scalar_cell::IntegerBytes(node.enumeration->underlying), value,
-                                   node.minimum + scalar_cell::LoadUnsigned(node.stateSize, cell));
+                                   static_cast<uint64>(enum_cell::Load(node, cell)));
         break;
     case NetValueForm::Real:
     case NetValueForm::Vector:

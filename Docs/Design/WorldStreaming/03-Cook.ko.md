@@ -40,7 +40,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 ## 3.4 격자 고르기와 다른 기능의 격자
 
 - Actor의 `runtimeGrid`가 격자를 고른다(2.3절). 지형 region은 지형이 정한 격자 이름을 `runtimeGrid`로 적는다(지형 격자 크기는 region 크기 — Terrain 9장, 셀 크기와 따로). 지형이 자기 격자를 쓰려면 맵 `additionalGrids`에 그 이름이 있어야 한다(없으면 기본 격자 + Warning — 2.3절).
-- HLOD 격자(UE HLOD partition)는 CR36이 더한다. 지금 셀 표의 `hlod`는 늘 거짓이다.
+- HLOD 격자(UE HLOD partition)의 셀은 보통 셀 뒤에 잇는다([HLOD](../Hlod/README.ko.md) 5장). 보통 셀의 번호와 내용은 HLOD가 있어도 그대로다.
 
 ## 3.5 항상 로드
 
@@ -56,6 +56,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | --- | --- | --- |
 | `streamingCells` | `StreamingCellTable` | 셀 표(열쇠 순 — 3.3절 열쇠 비교, 결정적). 저장하는 모양은 3.12절이고, 셀 하나는 `ReadStreamingCell`이 `StreamingCellRecord`로 꺼낸다 |
 | `streamingLayerTypes` | `Array<WorldLayerType>` | `WorldStreamingSettings::layers`와 같은 순서의 층 종류. 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다. 색인에 없는 층은 `Editor`다 |
+| `hlodStreamingGrids` | `Array<StreamingGrid>` | HLOD 셀의 격자. 셀의 `grid`가 설정의 격자 수 + i면 이 표의 i다(HLOD 5.3절) |
 
 기존 본문 필드(`body`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount`·`assetReferences`·`softReferences`·`entityLevels`·`componentData`·`navigationData`·`lightingData`)는 **주 본문**의 것이다.
 
@@ -72,7 +73,8 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | `cellMin`·`cellMax`·`contentMin`·`contentMax` | `Vec3d` | 3.3절 칸 상자와 내용 상자(cm). 스트리밍 판정은 내용 상자를 쓴다 |
 | `priority` | `int32` | 격자 `priority` + 셀 층 `priority` 합 |
 | `blockOnSlowStreaming`·`clientOnlyVisible` | `bool` | 격자 값 |
-| `hlod` | `bool` | 늘 거짓(CR36 자리) |
+| `hlod` | `bool` | 내려간 먼 셀을 대신 그리는 셀인지다 |
+| `hlodSources` | `Array<HlodCellSource>` | 든 `HlodActor`마다의 소스 셀 번호(entity 순, HLOD 5.3절) |
 | `body`·`bodyCodec`·`bodyRawBytes`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount` | 주 본문과 같은 형 | 셀 본문(레벨 본문 인코딩 그대로 — 셀 Actor만) |
 | `assets` | `Array<SoftObjectRef<>>` | 셀 본문이 Hard로 쓰는 에셋(주 본문의 `assetReferences`에 해당) |
 | `softReferences` | `Array<SoftObjectRef<>>` | 셀 본문의 Soft 값 |
@@ -162,6 +164,7 @@ UE Partitioned(1.2.7절)에 해당한다. 바깥 레벨이 스트리밍 레벨�
 | `StreamingUnknownGrid` | Warning | 없는 격자 이름(격자마다 한 번) |
 | `StreamingUnknownLayer` | Warning | 맵에 없는 층(층마다 한 번) |
 | `StreamingCellTooLarge` | 오류(InvalidArgument) | 단계 상한 넘음 |
+| `HlodOutOfDate` | Warning(쿠킹 설정 `failOnStaleHlod`면 오류) | HLOD를 구운 뒤 레벨이 바뀜 — 다시 굽는다([HLOD](../Hlod/README.ko.md) 5.4절) |
 | `UnsupportedCycle` | 오류(InvalidArgument) | 굽기 순환 |
 | `StaleIndexTags` | Warning | 본문의 노드가 선언한 파생 에셋이 저장 태그에 없음 — 그 노드가 있는 레벨을 다시 저장(3.6절 1). 구운 레벨이 있으면 로그가 그 id도 적는다 |
 | `NeverCookReferenced` | 오류(InvalidArgument) | 쿠킹에서 뺀 레벨을 굽는 인스턴스(3.6절 1) |
@@ -247,6 +250,7 @@ UE는 셀의 내용을 셀마다 만든 패키지에 두고 맵 쪽에는 셀 �
 | `bulks` | `Array<BulkDataRef>` | 비지 않은 bulk 참조. 셀마다 본문, componentData 행, navigation, 조명, 벽돌 순으로 넣는다 |
 | `dataRows` | `Array<StreamingCellDataRow>`, `Packed` | componentData 행의 숫자 칸(`codec`, `rawBytes`, bulk 번호, 타입 번호) |
 | `dataEntities`, `dataTypes`, `dataHashes`, `dataSubPaths` | `Array<Guid>`, `Array<Guid>`, `Array<ContentHash>`, `Array<String>` | 행의 나머지 칸. `dataTypes`는 같은 타입을 하나만 둔다 |
+| `hlodActors`, `hlodSourceCells` | `Array<Guid>`, `Array<uint32>` | HLOD 셀의 `hlodSources`(HlodActor의 entity와 소스 셀 번호). 같은 수다 |
 
 규칙:
 
@@ -257,7 +261,7 @@ UE는 셀의 내용을 셀마다 만든 패키지에 두고 맵 쪽에는 셀 �
 5. 읽는 쪽은 `ReadStreamingCell(table, index, record)`로 셀 하나를 꺼낸다. 로더의 셀 읽기, 조명, 시험이 이것을 쓴다. 로더는 셀 하나를 한 번만 꺼내 본문과 조명에 넘긴다. 셀 목록을 만드는 쪽은 `StreamingCellRow`와 이름, 층만 본다. `MakeStreamingCellInfo`는 Record를 받는 것(Tryout)과 표의 행을 받는 것 둘이다.
 6. 상한은 배열마다 적는다. 셀과 componentData 행은 1,048,576개다(3.6절 규칙 7). 나머지 배열도 기본값 65,536으로 남기지 않고 `MaxArrayElements`를 적는다. 실제로는 원소 누계가 먼저 막는다.
 7. 저장 모양이 바뀌므로 레벨 쿠킹 처리기의 버전을 올린다. 쿠킹 키에는 네이티브 타입 전체의 해시가 들어가므로(`CookKeys.cpp`의 `HashTypeTable`) 레벨만이 아니라 모든 쿠킹 패키지가 한 번 다시 만들어진다. 네이티브 타입을 바꾸는 다른 변경과 같은 묶음에 넣는다.
-8. HLOD가 셀 기록에 더할 원본 목록(Actor의 `Guid`와 원본 셀 번호)은 `Guid` 배열, `uint32` 배열, 행의 구간으로 싣는다. `Guid`는 `Packed`에 넣을 수 없다. 칸은 HLOD가 더한다.
+8. HLOD 셀의 소스 목록은 `hlodActors`, `hlodSourceCells`와 행의 구간 `hlodSources`로 싣는다. `Guid`는 `Packed`에 넣을 수 없어 행에 두지 않는다. 셀 목록을 만드는 쪽은 `ReadStreamingCellSources`로 이 목록만 꺼낸다.
 
 검사: `CheckStreamingCellTable`이 배열 길이의 짝, 구간(규칙 3), 모든 번호의 범위, `bulks`의 빈 값과 아무 행도 쓰지 않는 항목, 시작과 수의 합이 넘치는지를 본다. 어긋나면 `CorruptData`이고 Error 로그에 처음 어긋난 셀과 칸을 적는다. 주 레벨을 읽을 때 한 번 돌리고, 셀을 꺼낼 때는 그 셀의 범위만 다시 본다.
 

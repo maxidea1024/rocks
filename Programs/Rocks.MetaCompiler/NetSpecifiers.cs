@@ -35,6 +35,9 @@ internal sealed record NetFieldSpec
 
     public bool Split { get; init; }
 
+    // struct 필드의 갱신에서 바뀌지 않은 멤버를 뺀다(7.72절).
+    public bool Delta { get; init; }
+
     // 클라이언트에서 값이 바뀐 뒤 부르는 같은 클래스의 함수 이름이다. 파생 모듈은 기반의 함수표에서 물려받으므로 descriptor에 싣지 않는다.
     public string OnReplicated { get; init; } = "";
 
@@ -45,7 +48,7 @@ internal sealed record NetFieldSpec
         MaxElementBytes != 0;
 
     // 클래스 필드에만 쓰는 지정자가 하나라도 있는지다.
-    public bool HasFieldSpecifier => Replicated || Condition.Length != 0 || Group.Length != 0 || Predicted || Split || OnReplicated.Length != 0;
+    public bool HasFieldSpecifier => Replicated || Condition.Length != 0 || Group.Length != 0 || Predicted || Split || Delta || OnReplicated.Length != 0;
 }
 
 // 복제 지정자의 해석·검사·생성·descriptor다. 오류 번호는 6.16절의 표를 따른다.
@@ -58,7 +61,7 @@ internal static partial class NetSpecifiers
     private const int MaxGroups = 8;
     private const double MaxFixedSteps = 4294967295.0;
 
-    private static readonly string[] FlagKeys = ["Replicated", "Predicted", "NetSplit"];
+    private static readonly string[] FlagKeys = ["Replicated", "Predicted", "NetSplit", "NetDelta"];
     private static readonly string[] TextKeys = ["OnReplicated", "NetCondition", "NetGroup", "NetRange", "NetQuantize"];
     private static readonly string[] NumberKeys = ["NetPrecision", "NetBits", "NetMaxCount", "NetMaxElementBytes"];
     private static readonly string[] Conditions = ["OwnerOnly", "SkipOwner", "InitialOnly"];
@@ -71,7 +74,7 @@ internal static partial class NetSpecifiers
 
     private static readonly string[] DescriptorKeys =
         ["replicated", "order", "condition", "group", "rangeMinimum", "rangeMaximum", "precision", "quantize", "bits", "maxCount", "maxElementBytes",
-            "predicted", "split"];
+            "predicted", "split", "delta"];
 
     // struct 값 가운데 스스로 줄이는 방법을 아는 수학 타입이다(6.3절 표).
     private enum MathShape
@@ -150,6 +153,7 @@ internal static partial class NetSpecifiers
             Replicated = flags.Contains("Replicated"),
             Predicted = flags.Contains("Predicted"),
             Split = flags.Contains("NetSplit"),
+            Delta = flags.Contains("NetDelta"),
             Condition = Choice("NetCondition", Conditions),
             Quantize = Choice("NetQuantize", QuantizeModes),
             Group = Identifier("NetGroup", "NetGroup names a connection group, for example \"RedTeam\"."),
@@ -402,6 +406,18 @@ internal static partial class NetSpecifiers
             throw Rejected(field, "NetSplit does not apply to vectors, rotations and transforms", "RMC3503",
                 "They are sent as one reduced value; remove NetSplit.");
         }
+
+        if (net.Delta && net.Split)
+        {
+            throw Rejected(field, "NetDelta cannot be combined with NetSplit", "RMC3503",
+                "NetSplit already sends the members on their own; NetDelta keeps the struct one value.");
+        }
+
+        if (net.Delta && (field.Kind != "Struct" || net.HasValueSpecifier || ShapeOf(field, find) != MathShape.None))
+        {
+            throw Rejected(field, "NetDelta needs a struct field without value specifiers", "RMC3503",
+                "NetDelta leaves the unchanged members of a struct out of an update; vectors, rotations and transforms are one value.");
+        }
     }
 
     // 상속 필드를 포함한 수의 상한이다. NetSplit으로 늘어나는 것은 schema를 만들 때 본다.
@@ -441,6 +457,7 @@ internal static partial class NetSpecifiers
         Cell(net.Quantize.Length != 0, "quantize", $"NetQuantizeMode::{net.Quantize}");
         Cell(net.Predicted, "predicted", "true");
         Cell(net.Split, "split", "true");
+        Cell(net.Delta, "delta", "true");
         Cell(range, "hasRange", "true");
         Cell(field.NetOrder != 0, "order", $"{field.NetOrder}u");
         Cell(net.Group.Length != 0, "group", view(net.Group));
@@ -502,6 +519,7 @@ internal static partial class NetSpecifiers
         json.WriteNumber("maxElementBytes", net.MaxElementBytes);
         json.WriteBoolean("predicted", net.Predicted);
         json.WriteBoolean("split", net.Split);
+        json.WriteBoolean("delta", net.Delta);
         json.WriteEndObject();
     }
 
@@ -553,6 +571,7 @@ internal static partial class NetSpecifiers
         Flag("Replicated", "replicated");
         Flag("Predicted", "predicted");
         Flag("NetSplit", "split");
+        Flag("NetDelta", "delta");
         Add(texts, "NetCondition", Text("condition"));
         Add(texts, "NetGroup", Text("group"));
         Add(texts, "NetQuantize", Text("quantize"));

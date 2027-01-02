@@ -31,6 +31,10 @@ inline constexpr StringView LevelLightingDataTagKey = "LightBake.LevelData";
 // 레벨 HLOD 자료 태그 키다(값 = LevelAsset.hlodData 대상 AssetId 표준 문자열, 비면 태그 없음 —
 // Docs/Design/Hlod 2.4절). 닫힌 레벨의 자료를 패키지를 열지 않고 안다.
 inline constexpr StringView LevelHlodDataTagKey = "Hlod.LevelData";
+
+// HLOD 자료가 가리키는 HLOD 레벨의 태그 키다(값 = LevelHlodData.hlodLevel 대상 AssetId 표준 문자열,
+// 비면 태그 없음 — Docs/Design/Hlod 5.5절). 쿠킹이 자료를 열지 않고 그 레벨로 이어 간다.
+inline constexpr StringView HlodLevelTagKey = "Hlod.HlodLevel";
 // 스트리밍 레벨 태그 키다(값 "1", 스트리밍을 켜지 않은 레벨에는 없다 — Docs/Design/WorldStreaming
 // 3.8절 7). 레벨 쿠킹 키가 패키지를 열지 않고 레벨 인스턴스를 굽는지 안다.
 inline constexpr StringView LevelStreamingTagKey = "Level.Streaming";

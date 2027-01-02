@@ -131,7 +131,7 @@ public static class MetadataRunner
             (Path.GetFullPath(run.Inventory), Inventory(run.Name))
         ];
         // 게시 뒤 기록을 끝낼 모듈이다(의존 기록·key·형식 수 — 출력은 게시본으로 잰다).
-        var recorded = new List<(MetadataModule Run, IReadOnlyList<StepKeyPart> Parts, MetadataActions.Dependencies Dependencies, int? Types)>();
+        var recorded = new List<(MetadataModule Run, IReadOnlyList<StepKeyPart> Parts, MetadataActions.Dependencies Dependencies, int? Types, MetadataSharing? Sharing)>();
         var reports = new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);
         // on에서 hit라 건너뛴 모듈이다(게시본이 그대로 맞다 — ids verify·게시·기록을 하지 않는다, Docs/Design/BuildReuse 2.7절).
         var skipped = new HashSet<string>(StringComparer.Ordinal);
@@ -139,12 +139,16 @@ public static class MetadataRunner
         var keptDescriptors = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(PathComparer);
         // 건너뛴 모듈의 게시본을 stage로 옮기는 일이다. MetaCompiler를 돌릴 모듈이 처음 쓸 때 한 번만 돈다.
         var stageCopies = new Dictionary<string, Lazy<bool>>(StringComparer.Ordinal);
+        HostTools.Require(compilerTool);
         string? toolId = session?.Records == true ? session.ToolId(compilerTool) : null;
         // 앞단 모드(Docs/Design/ReflectionHeaderParser.ko.md HP5 — ROCKS_META_FRONTEND). shadow는 clang 출력을 게시하고 새 앞단 출력과 대조한다.
         // 검증(test 명령)은 shadow가 기본이다(HPD15 — 로컬 검증 체인이 clang 검사를 유지한다).
         MetadataFrontEnd frontEnd = MetadataFrontEnds.FromEnvironment(verification ? MetadataFrontEnds.VerificationDefault : MetadataFrontEnds.Default);
         // 이번 메타 단계가 리플렉션 뒤에 쓰는 출력 루트다(셰이더 파라미터). 리플렉션 판정은 그 아래를 입력 메모로 보지 않는다.
         string[] producedLater = [.. plan.ShaderParameters.Select(module => Path.GetFullPath(module.OutputRoot))];
+        // 작업 사본끼리 결과를 나눠 쓴다(Docs/Design/BuildReuse 3.7절). clang 앞단은 key 밖의 헤더를 읽으므로 쓰지 않는다.
+        MetadataResultStore? shared = frontEnd == MetadataFrontEnd.Header && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(FrontEndDumpVariable)) ? session?.Shared : null;
+        string? sharedToolId = shared is null ? null : session!.SharedToolId(compilerTool);
         var manifests = new List<(string Path, byte[] Snapshot)>();
         bool cleanupSafe = true;
         bool commandFailed = false;
@@ -333,6 +337,7 @@ public static class MetadataRunner
                 string actionId = "meta:" + run.Name;
                 StepJudgement? judgement = null;
                 IReadOnlyList<StepKeyPart> keyParts = [];
+                string? sharedKey = null;
                 long judgeStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (session?.Store is StepRecordStore store)
                 {
@@ -344,7 +349,7 @@ public static class MetadataRunner
                     }
 
                     keyParts = ReflectionKey(session, run, keyArguments, stage, toolId!, definitionsPath, producedLater, frontEnd == MetadataFrontEnd.Header,
-                        keptDescriptors);
+                        keptDescriptors, shared, sharedToolId, out sharedKey);
                     judgement = store.Judge(actionId, keyParts, session.Memo, MetadataActions.Redirect(StagePairsSnapshot(), producedLater));
                 }
 
@@ -370,13 +375,47 @@ public static class MetadataRunner
                 Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), "Public"));
                 Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), "Private"));
                 Directory.CreateDirectory(Path.Combine(StageRoot(run.Name), MetadataModule.SourceDirectoryName));
-                StagePredecessors(run.Name);
                 // 인자는 응답 파일로 넘긴다: 헤더가 많은 모듈은 --input·--include 쌍만으로 Windows 명령줄 상한(32,767자)을 넘는다
                 // (Docs/Design/ReflectionGeneratedSources.ko.md 6.3절). 파일은 한 줄에 인자 하나이고 모듈 출력 루트 밖(stage 바로
                 // 아래)에 둔다 — 출력 루트 안이면 --check의 남는 파일 검사와 게시 대상에 섞인다.
                 string response = MetadataActions.WriteResponseFile(Path.Combine(stage, run.Name + ".metacompiler.rsp"), arguments.Skip(1));
                 long moduleStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                var generated = await Service().RunAsync([response], MetaCompilerModuleTimeout, cancellationToken);
+                // 지역 기록이 맞지 않아도 다른 작업 사본이 같은 입력으로 만든 결과가 있으면 받는다. 그 뒤는 생성한 것과 같은 경로다.
+                MetadataResult? received = null;
+                if (sharedKey is not null && shared!.Restores)
+                {
+                    (string Published, string Staged)[] places = [.. PairsOf(run)];
+                    received = shared.Restore(sharedKey, Path.Combine(stage, run.Name + ".shared"), path =>
+                    {
+                        foreach ((string published, string staged) in places)
+                        {
+                            if (DirectoryPath.IsAtOrUnder(path, published))
+                            {
+                                return PathComparer.Equals(path, published) ? staged : Path.Combine(staged, Path.GetRelativePath(published, path));
+                            }
+                        }
+
+                        return null;
+                    });
+                    if (received is null)
+                    {
+                        // 받다 만 파일이 있으면 생성물과 섞인다.
+                        foreach ((_, string staged) in places.Where(place => Directory.Exists(place.Staged)))
+                        {
+                            Directory.Delete(staged, true);
+                            Directory.CreateDirectory(staged);
+                        }
+                    }
+                }
+
+                // 받은 결과는 앞선 모듈의 stage를 읽지 않는다.
+                if (received is null)
+                {
+                    StagePredecessors(run.Name);
+                }
+
+                ProcessResult generated = received is not null ? new ProcessResult(0, received.StdOut, received.StdErr)
+                    : await Service().RunAsync([response], MetaCompilerModuleTimeout, cancellationToken);
                 TimeSpan moduleElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(moduleStart);
                 Console.Write(generated.StdOut);
                 Console.Error.Write(generated.StdErr);
@@ -384,6 +423,7 @@ public static class MetadataRunner
                 {
                     System.Text.Json.Nodes.JsonObject moduleReport = ModuleReport(run.Name, "reflection", moduleElapsed, generated.Usage,
                         MetadataActions.ReadPhaseReport(phaseReport), MetadataActions.TypeCount(generated.StdOut, run.Name), judgement);
+                    moduleReport["restored"] = received is not null;
                     moduleReport["judgeMilliseconds"] = (long)judged.TotalMilliseconds;
                     lock (moduleGate)
                     {
@@ -460,7 +500,9 @@ public static class MetadataRunner
                 if (session is not null && session.Records)
                 {
                     int? types = MetadataActions.TypeCount(generated.StdOut, run.Name);
-                    MetadataActions.Dependencies read = MetadataActions.ReadDependencies(session, dependencyRecord, stage, StagePairsSnapshot(), producedLater);
+                    MetadataActions.Dependencies read = received is not null
+                        ? new([], [], [.. received.Probes.Select(path => new StepProbe(path, session.Memo.Exists(path)))], null, 0, 0)
+                        : MetadataActions.ReadDependencies(session, dependencyRecord, stage, StagePairsSnapshot(), producedLater);
                     if (read.Problem is not null)
                     {
                         Console.WriteLine($"  Rocks metadata: module {run.Name}: not recorded ({read.Problem}).");
@@ -469,7 +511,7 @@ public static class MetadataRunner
                     {
                         lock (moduleGate)
                         {
-                            recorded.Add((run, keyParts, read, types));
+                            recorded.Add((run, keyParts, read, types, received is null ? SharingOf(sharedKey, run, read, generated) : null));
                         }
                     }
 
@@ -575,12 +617,12 @@ public static class MetadataRunner
                     ["milliseconds"] = (long)System.Diagnostics.Stopwatch.GetElapsedTime(publishStart).TotalMilliseconds
                 });
                 // 기록은 게시본으로 끝낸다: 출력의 (크기, 시각, 파일 ID)는 게시한 파일의 것이다(2.5절 출력 검증).
-                foreach ((MetadataModule run, IReadOnlyList<StepKeyPart> parts, MetadataActions.Dependencies dependencies, int? types) in recorded)
+                foreach ((MetadataModule run, IReadOnlyList<StepKeyPart> parts, MetadataActions.Dependencies dependencies, int? types, MetadataSharing? sharing) in recorded)
                 {
                     string[] directories = [run.GeneratedPublic, run.GeneratedPrivate, run.GeneratedSource];
                     session.Pend("meta:" + run.Name, new StepRecord(StepRecordStore.KeyOf(parts), parts,
                         MetadataActions.MeasureOutputs([run.Descriptor, run.BindingSchema, run.Inventory], directories),
-                        [.. directories.Select(Path.GetFullPath)], dependencies.Files, dependencies.Enumerations, dependencies.Probes, types));
+                        [.. directories.Select(Path.GetFullPath)], dependencies.Files, dependencies.Enumerations, dependencies.Probes, types), sharing);
                 }
 
                 if (session.Records && !setSkipped)
@@ -625,6 +667,15 @@ public static class MetadataRunner
         }
     }
 
+    // 나눠 쓸 수 있는 실행이면 넣을 것을 돌려준다: key가 담지 않은 파일을 읽거나 폴더를 열거하지 않았고, 존재를 확인한 것은 있는 자기 헤더뿐이다. 그래야 같은
+    // key가 같은 결과를 뜻한다(Docs/Design/BuildReuse 3.7절).
+    private static MetadataSharing? SharingOf(string? key, MetadataModule run, MetadataActions.Dependencies read, ProcessResult generated)
+    {
+        var headers = run.Headers.Select(header => Path.GetFullPath(header.Path)).ToHashSet(PathComparer);
+        return key is null || read.Files.Count != 0 || read.Enumerations.Count != 0 || !read.Probes.All(probe => probe.Exists && headers.Contains(Path.GetFullPath(probe.Path)))
+            ? null : new(key, new(generated.StdOut, generated.StdErr, [.. read.Probes.Select(probe => probe.Path)]));
+    }
+
     // 메타 action key(Docs/Design/BuildReuse 2.3절)다. arguments는 응답 파일의 인자(도구 경로 제외)다.
     // produced는 이번 메타 단계가 나중에 쓰는 출력 루트다 — 그 이름 목록은 단계 안에서 바뀌므로 key에 넣지 않는다(그 아래 연 파일은 의존 기록이
     // 직접 해시한다).
@@ -637,7 +688,8 @@ public static class MetadataRunner
     }
 
     private static IReadOnlyList<StepKeyPart> ReflectionKey(MetadataSession session, MetadataModule run, IReadOnlyList<string> arguments, string stage,
-        string toolId, string? definitions, IReadOnlyList<string> produced, bool headerFrontEnd, IReadOnlyDictionary<string, string> kept)
+        string toolId, string? definitions, IReadOnlyList<string> produced, bool headerFrontEnd, IReadOnlyDictionary<string, string> kept,
+        MetadataResultStore? shared, string? sharedToolId, out string? sharedKey)
     {
         // include 디렉터리 목록은 clang이 헤더를 찾는 문맥이다. 새 앞단은 모듈 리플렉션 헤더와 import descriptor만 읽으므로(Docs/Design/ReflectionHeaderParser.ko.md
         // 8절) 목록을 key에 넣지 않는다 — 의존 모듈 include 폴더에 파일이 생기거나 지워져도 메타를 다시 돌리지 않는다.
@@ -653,18 +705,29 @@ public static class MetadataRunner
         }
 
         IEnumerable<string> imports = arguments.Where((_, index) => index > 0 && arguments[index - 1] == "--import");
+        List<string> keyed = MetadataActions.KeyedArguments(arguments, stage);
+        string[] outputs = [run.GeneratedPublic, run.GeneratedPrivate, run.GeneratedSource, run.Descriptor, run.BindingSchema, run.Inventory];
+        List<string> inputContents = MetadataActions.Contents(session, run.Headers.Select(header => header.Path), null);
+        List<string> definitionContents = definitions is null ? ["none"] : MetadataActions.Contents(session, [definitions], null);
+        List<string> manifestContents = MetadataActions.Contents(session, [run.Manifest], null);
+        List<string> importContents = MetadataActions.Contents(session, imports, stage, kept);
+        // 지역 key와 같은 값을 작업 사본의 자리를 뺀 철자로 담는다. 구획 이름이 목록의 경계를 가른다.
+        sharedKey = shared is null ? null : MetadataResultStore.KeyOf(new[]
+        {
+            [MetadataSession.KeyFormat, sharedToolId!, session.ToolchainKey], ["arguments", .. keyed], ["outputs", .. outputs], ["inputs", .. inputContents],
+            ["definitions", .. definitionContents], ["manifest", .. manifestContents], new List<string> { "imports" }, importContents
+        }.SelectMany(part => part).Select(shared.Normalize));
         return
         [
             new("format", MetadataSession.KeyFormat),
             new("tool", toolId),
             new("toolchain", session.ToolchainKey),
-            new("arguments", MetadataActions.ArgumentsDigest(arguments, stage)),
-            new("outputs", ToolchainIdentity.Digest([run.GeneratedPublic, run.GeneratedPrivate, run.GeneratedSource, run.Descriptor, run.BindingSchema,
-                run.Inventory])),
-            new("inputs", MetadataActions.ContentsDigest(session, run.Headers.Select(header => header.Path), null)),
-            new("definitions", definitions is null ? "none" : MetadataActions.ContentsDigest(session, [definitions], null)),
-            new("manifest", MetadataActions.ContentsDigest(session, [run.Manifest], null)),
-            new("imports", MetadataActions.ContentsDigest(session, imports, stage, kept)),
+            new("arguments", ToolchainIdentity.Digest(keyed)),
+            new("outputs", ToolchainIdentity.Digest(outputs)),
+            new("inputs", ToolchainIdentity.Digest(inputContents)),
+            new("definitions", definitions is null ? "none" : ToolchainIdentity.Digest(definitionContents)),
+            new("manifest", ToolchainIdentity.Digest(manifestContents)),
+            new("imports", ToolchainIdentity.Digest(importContents)),
             new("listings", ToolchainIdentity.Digest(listings))
         ];
     }

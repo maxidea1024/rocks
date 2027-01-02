@@ -1,6 +1,7 @@
 #include "NetReplicationLog.h"
 #include "NetRpcArguments.h"
 #include "NetRpcNameCounts.h"
+#include "NetRpcNotes.h"
 #include "NetRpcRates.h"
 #include "NetRpcReferences.h"
 #include "NetRpcWait.h"
@@ -15,6 +16,7 @@
 #include <NetReplication/NetMessageSender.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetRpcStats.h>
+#include <NetReplication/NetStateNotes.h>
 #include <NetReplication/NetStateText.h>
 
 namespace rocks::net {
@@ -595,7 +597,11 @@ bool NetClientRpcs::SendHead(Stream& stream, NetMessageSender& sender,
         return false;
     }
 
-    const auto sequence = sender.TrySendMessage(message);
+    Array<uint8> notes(NetAllocator());
+    const NetMessageOptions options =
+        sender.WantsNotes() ? NoteRpcMessage(NoteOf(stream, head, true), message.Size(), notes)
+                            : NetMessageOptions{};
+    const auto sequence = sender.TrySendMessage(message, options);
     if (!sequence) {
         return false; // 메모리가 없거나 닫는 중이다
     }
@@ -611,6 +617,42 @@ bool NetClientRpcs::SendHead(Stream& stream, NetMessageSender& sender,
     }
 
     return true;
+}
+
+NetStateNote NetClientRpcs::NoteOf(const Stream& stream, const Call& call,
+                                   bool reliable) const noexcept {
+    NetStateNote note;
+    note.object = stream.object;
+    note.isLoose = true;
+    note.isReliable = reliable;
+    note.isEmpty = !call.live;
+    if (call.live) {
+        note.number = call.number;
+        note.part = call.part;
+        note.schema = replication_->Table().Find(call.type->Type().Id());
+    }
+
+    return note;
+}
+
+void NetClientRpcs::NoteFrame(NetPacketWriter& packet, usize contentStart) noexcept {
+    Array<uint8> bytes(NetAllocator());
+    NetStateNoteWriter notes(bytes);
+    for (const Written& each : written_) {
+        const Stream& stream = *each.stream;
+        NetStateNote note = NoteOf(
+            stream, each.reliable ? stream.reliable[each.call] : stream.unreliable[each.call],
+            each.reliable);
+        note.start = static_cast<uint32>(each.start - contentStart);
+        note.bits = each.bits;
+        notes.AddRpc(note);
+    }
+
+    if (notes.HasFailed()) {
+        packet.CutNotes();
+    } else {
+        packet.AddNote(bytes.View());
+    }
 }
 
 bool NetClientRpcs::TryWrite(NetPacketWriter& packet, const Stream& stream, const Call& call,
@@ -668,17 +710,24 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
     }
 
     NetBitWriter& writer = packet.BeginFrame(NetFrameKind::Rpc);
+    const usize contentStart = writer.BitPosition();
     WriteRpcHeader(writer, worldEpoch_, replication_->IndexBits());
     written_.Clear();
     bool more = writer.HasOverflowed();
     const auto take = [&](Stream& stream, uint32 call, bool reliable) noexcept {
         const Call& source = reliable ? stream.reliable[call] : stream.unreliable[call];
+        const usize start = writer.BitPosition();
         if (written_.Size() == NetMaxPacketItems || (reliable && packet.RemainingItems() == 0) ||
             !TryWrite(packet, stream, source, reliable)) {
             return false;
         }
 
-        return written_.TryPushBack(Written{.stream = &stream, .call = call, .reliable = reliable})
+        return written_
+            .TryPushBack(Written{.stream = &stream,
+                                 .call = call,
+                                 .reliable = reliable,
+                                 .start = static_cast<uint32>(start),
+                                 .bits = static_cast<uint32>(writer.BitPosition() - start)})
             .IsOk();
     };
 
@@ -721,6 +770,10 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
     } else {
         writer.WriteBool(false);
         if (packet.EndFrame()) {
+            if (packet.WantsNote()) {
+                NoteFrame(packet, contentStart);
+            }
+
             Commit(stats);
         }
     }

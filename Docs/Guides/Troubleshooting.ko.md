@@ -203,6 +203,12 @@
 | 로그를 세는 렌더러 시험이 관계없는 로그를 더한 뒤 실패한다 | 7.107 |
 | 에디터를 켠 채 엔진 셰이더를 고치면 UI만 바뀌고 장면은 그대로다 | 7.108 |
 | D3D11에서만 셰이더의 비트 계산이 틀리거나, adaptive 가상 텍스처가 끝내 선명해지지 않는다 | 7.109 |
+| EngineTests와 Commandlet은 되는데 Sandbox만 `undefined symbol`로 링크되지 않는다 | 7.98 |
+| 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다 | 7.111 |
+| DLSS를 켜면 매끈한 구름이나 하늘에 8픽셀 간격의 옅은 격자가 보인다 | 7.110 |
+| 가상 그림자 자기 시험이 그림은 맞는데 실패한다 | 7.112 |
+| D3D11에서만 0으로 지운 버퍼에 옛 값이 남는다 | 7.113 |
+| 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다 | 7.115 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1578,6 +1584,15 @@
 - **고침:** 엔진에서 고칠 곳을 찾지 못했다. 무늬가 거슬리면 DLSS 모델을 M이나 L로 고른다. 비용이 크다: 3070 Ti, 3440×1440 Quality에서 DLSS의 GPU 시간이 Auto 1.81 ms, M 5.61 ms, L 7.02 ms다(한 번씩 잰 중앙값). 노출 입력(DLSS 자동 노출)이 무늬의 세기를 바꾸는지는 아직 보지 않았다.
 - **찾는 법:** 화면에 고정된 무늬는 render 크기를 바꿔 간격을 잰다. 출력 픽셀 기준으로 그대로면 업스케일러가 만든 것이고, render 크기를 따라 바뀌면 입력에 있던 것이다.
 
+### 7.111 커밋만 했는데 다음 빌드가 메타데이터를 모두 다시 만든다
+
+- **증상:** 리플렉션 헤더를 고치지 않았는데 `Rocks metadata:` 줄에 `0 up to date (skipped)`가 나온다. 큰 타깃에서는 이 단계만 몇 분이 걸린다.
+- **조건:** 커밋하거나 브랜치를 바꾼 뒤 도구를 다시 지었을 때.
+- **원인:** 메타데이터 기록의 key에는 MetaCompiler 폴더의 내용이 든다. .NET SDK는 기본으로 커밋 번호를 어셈블리에 넣으므로, 도구의 소스가 그대로여도 DLL이 달라진다.
+- **확인한 방법:** 네 작업 사본의 `Rocks.MetaCompiler.dll`에서 `1.0.0+<커밋>`을 찾았다. EngineTests Debug의 남은 기록에서 모두 다시 만든 메타 단계는 144–1,281초였다(다른 빌드와 겹친 값 포함). 고친 뒤에는 커밋 앞뒤로 지은 도구가 byte까지 같다.
+- **고침:** `Programs/Directory.Build.props`에서 `IncludeSourceRevisionInInformationalVersion`을 끄고 `PathMap`으로 작업 사본의 경로를 `/_/`로 바꾼다. 도구의 예외가 보여 주는 소스 경로도 `/_/Programs/…`가 된다. `SourceFreshness`는 `/_/`를 저장소 루트로 읽는다. Visual Studio 안의 빌드는 실제 경로를 쓴다.
+- **남은 것:** 이 수정을 받은 뒤 첫 빌드는 메타데이터를 한 번 모두 다시 만든다.
+
 ### 7.112 가상 그림자 자기 시험이 그림은 맞는데 실패한다
 
 - **증상:** `--renderer-self-test`의 가상 그림자나 Polyte 검사에서 깊이, 그린 수, 래스터 방식이 기대와 다르다. 장면을 그린 시험은 통과한다.
@@ -1603,6 +1618,14 @@
 - **증상:** D3D12에서 하늘과 구름만 남는다. 로그에 `Ray hit lists could not be cleared (CapacityExceeded)`가 프레임마다 수십 줄 찍힌다.
 - **원인:** 경로 추적은 튕길 때마다 머티리얼 묶음 수만큼 dispatch를 한다. 그 table들이 기록 하나의 shader-visible descriptor ring(131,072칸)을 다 썼고, 장치는 그 뒤의 그리기와 dispatch를 경고 한 번만 남기고 버렸다.
 - **고침:** ring이 모자라면 새 descriptor heap으로 갈아탄다(`D3D12Device::SwitchOnlineHeap`, RenderBase 9.11절). 얼마나 썼는지는 장치를 닫을 때의 로그 `D3D12 used up to N shader-visible descriptors in one recording`에 있다.
+
+### 7.115 크래시 시험 수십 개가 `needs cdb.exe`로 실패한다
+
+- **증상:** Windows에서 `/t:Test`의 네이티브 하니스가 `Native.Crash.*` 32개를 실패로 알린다. 네이티브 시험과 `self` 검사는 통과한다.
+- **원인:** Debugging Tools for Windows가 없다. Visual Studio가 까는 Windows SDK에는 이 기능이 들어 있지 않다.
+- **고침:** `Setup.bat`을 다시 실행한다. Windows SDK 설치 프로그램으로 이 기능만 더하며(196 MB), 관리자 권한을 묻는 창이 뜬다. 다른 자리의 `cdb.exe`를 쓰려면 `ROCKS_CDB`에 그 경로를 적는다.
+- **확인:** 새 컴퓨터에서 설치한 뒤 크래시 시험 50개가 모두 통과했다(2027-01-02).
+- **스펙:** [설치 마법사 2절](../Design/SetupWizard.ko.md)
 
 ### 7.116 BC1·BC3 텍스처의 초록이 CPU로 셈한 값과 몇 단계 다르다
 

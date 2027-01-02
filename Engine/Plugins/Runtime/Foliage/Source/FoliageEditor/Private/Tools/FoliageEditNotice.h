@@ -37,6 +37,8 @@ enum class FoliageEditNoticeKind : uint8 {
     InvalidUndecided,
     // 새 타입의 에셋을 만들지 못했다. 자세한 까닭은 로그에 있다.
     TypeNotCreated,
+    // spawner 에셋을 만들지 못했다.
+    SpawnerNotCreated,
     // 편집에 실패했다. 자세한 까닭은 로그에 있다.
     EditFailed
 };

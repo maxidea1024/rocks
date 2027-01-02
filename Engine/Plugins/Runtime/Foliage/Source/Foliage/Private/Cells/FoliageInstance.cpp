@@ -16,10 +16,11 @@ bool IsFoliageUnit(const Quaternion<float>& value) noexcept {
 
 } // namespace
 
-Result<void> FoliageInstance::Validate(usize baseCount) const noexcept {
+Result<void> FoliageInstance::Validate(usize baseCount, usize volumeCount) const noexcept {
     const bool finite = position.IsFinite() && scale.IsFinite() && math::IsFinite(zOffset);
     if (!finite || !IsFoliageUnit(rotation) || !IsFoliageUnit(preAlignRotation) ||
-        (flags & ~KnownFlags) != 0 || (base != NoBase && base >= baseCount)) {
+        (flags & ~KnownFlags) != 0 || (base != NoBase && base >= baseCount) ||
+        (volume != NoVolume && volume >= volumeCount)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

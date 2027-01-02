@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Tools/FoliageEditNotice.h"
 #include "FoliageTypeCreation.h"
 
 #include <Core/Lifetime/ModuleLease.h>
@@ -34,8 +35,9 @@ class MenuBuilder;
 
 } // namespace ui
 
-// 식생 타입 두 종류를 Asset Browser에 등록한다(Docs/Design/Foliage 11.12절): 종류의 이름과
-// 아이콘, 새로 만들기, 정적 메시의 메뉴에서 만들기, 썸네일.
+// 식생 타입 두 종류와 Foliage Spawner를 Asset Browser에 등록한다(Docs/Design/Foliage 11.12절,
+// 13.9절): 종류의 이름과 아이콘, 새로 만들기, 정적 메시의 메뉴에서 만들기, 썸네일. spawner를
+// 레벨에 끌어 놓으면 그것을 쓰는 FoliageVolume이 생긴다.
 //
 // 사용 예(모듈 Startup과 Shutdown):
 //   ROCKS_RETURN_IF_ERROR(assets_.Register({.kinds = shell->AssetKinds(), ...}, context.Lease()));
@@ -75,6 +77,7 @@ public:
 
 private:
     Result<void> RegisterKinds(const ModuleLease& lease) noexcept;
+    Result<void> RegisterSpawner(const ModuleLease& lease) noexcept;
     Result<void> RegisterMenu(const ModuleLease& lease) noexcept;
     Result<void> RegisterThumbnails(editor::ShellExtensions& extensions,
                                     const ModuleLease& lease) noexcept;
@@ -84,7 +87,8 @@ private:
                              editor::ShellAssetBrowsing& browsing) noexcept;
     // 만들고, 하지 못했으면 알린다.
     Result<AssetId> Create(const FoliageTypeCreateArgs& args) noexcept;
-    void NotifyFailure() noexcept;
+    Result<AssetId> CreateSpawner(const editor::AssetCreateArgs& args) noexcept;
+    void NotifyFailure(FoliageEditNoticeKind kind) noexcept;
 
     // 등록한 동안만 있다.
     editor::AssetKindRegistry* kinds_ = nullptr;
@@ -94,6 +98,8 @@ private:
 
     editor::AssetKindToken kindTokens_[2];
     editor::AssetKindToken creationTokens_[2];
+    editor::AssetKindToken spawnerKind_;
+    editor::AssetKindToken spawnerCreation_;
     editor::MenuOwnerToken menuOwner_;
     editor::ShellExtensionToken thumbnails_;
     // 메시 하나에서 만들 때 이름을 기다리는 요청이다.
