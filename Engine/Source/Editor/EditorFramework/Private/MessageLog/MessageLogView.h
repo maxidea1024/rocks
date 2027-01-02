@@ -11,6 +11,7 @@
 
 namespace rocks::ui {
 
+class Frame;
 class ListView;
 class Splitter;
 class TextLabel;
@@ -27,9 +28,9 @@ class MessageLogRegistry;
 class SourceCodeAccess;
 
 // Message Log 패널 내용이다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.126절 d3-D5 — UE
-// SMessageLog). 분할 막대가 왼쪽 범주 목록(머리 `Category`)과 오른쪽 메시지 목록
-// (MessageLogListView — 고른 범주의 listing)을 0.28 : 0.72로 나눈다. 0.2 s마다 등록부·listing
-// Version을 보고 바뀐 때만 다시 짓는다.
+// SMessageLog). Panel 바탕에 여백을 두고, 분할 막대(10)가 왼쪽 범주 목록(이름과 메시지 수)과 오른쪽
+// 메시지 목록 (MessageLogListView — 고른 범주의 listing)을 0.28 : 0.72로 나눈다. 0.2 s마다
+// 등록부·listing Version을 보고 바뀐 때만 다시 짓는다.
 //
 // 사용 예(패널 내용 함수):
 //   auto view = SharedPtr<MessageLogView>::TryMake(allocator, allocator, shaper,
@@ -73,6 +74,8 @@ public:
     // 범주 목록의 범주 수다(등록부 수와 같다 — 마지막 다시 짓기 때).
     usize CategoryCount() const noexcept;
     const Text& CategoryName(usize index) const noexcept;
+    // 범주의 메시지 수다(마지막으로 본 값 — 행이 "이름 (수)"로 보인다).
+    usize CategoryMessageCount(usize index) const noexcept;
 
     // 부품이다(시험·self-test — Initialize 뒤).
     MessageLogListView& List() const noexcept {
@@ -115,6 +118,8 @@ private:
     Result<void> BuildRight(ui::Splitter& splitter) noexcept;
     // 범주 목록을 등록부로 다시 짓고 고른 listing을 잇는다. 메시지 목록은 부른 쪽이 다시 짓는다.
     void RebuildCategories() noexcept;
+    // 메시지 수가 바뀐 범주가 있으면 범주 행을 다시 묶는다.
+    void UpdateCategoryCounts() noexcept;
     void PickListing(usize index) noexcept;
     // 안내 글과 메시지 목록 가운데 하나를 보인다.
     void ShowHint() noexcept;
@@ -125,6 +130,9 @@ private:
     SourceCodeAccess* sourceCode_;
     ui::Platform platform_;
     Array<Text> categoryNames_;
+    // categoryNames_와 같은 자리의 메시지 수다.
+    Array<usize> categoryCounts_;
+    SharedPtr<ui::Frame> frame_;
     SharedPtr<MessageLogCategorySource> categorySource_;
     SharedPtr<ui::Splitter> splitter_;
     SharedPtr<ui::ListView> categories_;

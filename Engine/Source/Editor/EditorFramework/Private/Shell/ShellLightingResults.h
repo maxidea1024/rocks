@@ -80,6 +80,11 @@ public:
     MessageLogMessageView At(usize index) const noexcept override;
     Result<void> AppendCopyText(usize index, StringBuilderBase& out) const noexcept override;
     Text StatusText() const noexcept override;
+    bool AllowsClear() const noexcept override {
+        return true;
+    }
+
+    void Clear() noexcept override;
     bool CanOpen(usize index) const noexcept override;
     void Open(usize index) noexcept override;
     Text OpenLabel(usize index) const noexcept override;
