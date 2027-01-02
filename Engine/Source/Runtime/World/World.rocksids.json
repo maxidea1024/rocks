@@ -8928,6 +8928,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::DrawSphereComponent",
+      "id": "517ed2222e154ad9aa58a12aed793f23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::DynamicGlobalIlluminationMethod",
       "id": "3a6924c8f4e6464a94cd0a0647e3f1a0",
       "aliases": [],

@@ -25,10 +25,12 @@
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
+#include <World/Primitives/DrawSphereComponent.generated.h>
 #include <World/Primitives/ShapeComponent.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/SphereComponent.h>
 #include <World/Primitives/CapsuleComponent.h>
+#include <World/Primitives/DrawSphereComponent.h>
 #include <World/Primitives/TriggerBase.generated.h>
 #include <World/Primitives/TriggerBox.generated.h>
 #include <World/Primitives/TriggerSphere.generated.h>
@@ -152,6 +154,35 @@ struct Fixture {
 };
 
 } // namespace
+
+// 24.3.6절: 보이기만 하는 구는 구의 크기·색을 그대로 받고, 충돌과 겹침 이벤트만 끈다(UE
+// DrawSphereComponent.cpp:9–17). 구 자체의 기본값은 바뀌지 않는다.
+TEST(Primitive_DrawSphereOnlyShows) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle drawn = fixture.Add<DrawSphereComponent>(actor);
+    const ObjectHandle sphere = fixture.Add<SphereComponent>(actor);
+    REQUIRE(!drawn.IsNull() && !sphere.IsNull());
+    auto drawnChecked =
+        world.With<DrawSphereComponent>(drawn, [](DrawSphereComponent& shape) noexcept {
+            CHECK(shape.CollisionProfileName() == StringView("NoCollision"));
+            CHECK(!shape.GeneratesOverlapEvents());
+            CHECK(shape.IsHiddenInGame());
+            CHECK(shape.UnscaledSphereRadius() == 32.0f);
+            CHECK(shape.ShapeColor() == Color(255, 0, 0, 255));
+            CHECK(shape.SetSphereRadius(500.0f));
+            CHECK(shape.ScaledSphereRadius() == 500.0f);
+        });
+    CHECK(drawnChecked);
+    auto sphereChecked = world.With<SphereComponent>(sphere, [](SphereComponent& shape) noexcept {
+        CHECK(shape.CollisionProfileName() == StringView("OverlapAllDynamic"));
+        CHECK(shape.GeneratesOverlapEvents());
+    });
+    CHECK(sphereChecked);
+}
 
 // 24.3.3·24.3.6절: Primitive·Shape 기본값(UE 생성자). 추상 타입은 만들 수 없다.
 TEST(Primitive_DefaultsMatchUe) {
@@ -750,6 +781,8 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(),
          96 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
+         96 + PrimitiveBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<DrawSphereComponent>(), ObjectTypeIdOf<SphereComponent>(),
          96 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
          97 + PrimitiveBakeFields + ComponentEditorFields, false},
