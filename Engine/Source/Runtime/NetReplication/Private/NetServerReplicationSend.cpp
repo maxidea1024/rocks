@@ -386,11 +386,17 @@ NetServerReplication::WrittenPart NetServerReplication::PartToWrite(uint32 numbe
     // 더한 것이 확정되지 않은 부분은 처음부터 싣는다. 잃은 레코드에만 그 부분이 있었을 수 있다.
     const bool isUnknown = create || (part.serial != 0 && store_.Creation(state) > record.acked);
     const uint32 since = isUnknown ? 0 : record.sent;
+    // 예측하는 클라이언트는 한 tick의 상태를 통째로 견준다. 어느 레코드 하나만 받아도 완전하게,
+    // 확정되지 않은 것을 모두 싣는다. 이 패스에 이미 썼으면 되풀이하지 않는다.
+    const bool isRepeating = slot.controller == number && record.sent != revision_;
+    const uint32 repeatedSince =
+        isUnknown ? 0 : (isRepeating && record.acked < since ? record.acked : since);
+    const NetFieldMask& repeated = schema.PredictedFields();
     NetFieldMask fields = VisibleFields(number, slot, part, schema, since == 0);
     if (!create) {
         const Span<const uint32> revisions = store_.FieldRevisions(state);
         for (usize field = 0; field < revisions.Size(); ++field) {
-            if (revisions[field] <= since) {
+            if (revisions[field] <= (repeated.Test(field) ? repeatedSince : since)) {
                 fields.Clear(field);
             }
         }
@@ -400,7 +406,41 @@ NetServerReplication::WrittenPart NetServerReplication::PartToWrite(uint32 numbe
                        .schema = &schema,
                        .fields = fields,
                        .since = since,
-                       .acked = isUnknown ? 0 : record.acked};
+                       .acked = isUnknown ? 0 : record.acked,
+                       .repeated = repeated,
+                       .repeatedSince = repeatedSince};
+}
+
+bool NetServerReplication::HasUnconfirmed(const Connection& connection, const Record& record,
+                                          uint32 index) const noexcept {
+    const Slot& slot = slots_[index];
+    if (slot.structure > record.acked) {
+        return true;
+    }
+
+    for (const NetObjectPart& part : slot.parts) {
+        const NetStateRef state = part.object.IsNull() ? NetStateRef{} : StateOf(part);
+        if (!state.IsValid()) {
+            continue;
+        }
+
+        const NetSchema& schema = store_.Type(state)->Schema();
+        if (schema.PredictedFields().IsEmpty()) {
+            continue;
+        }
+
+        const NetFieldMask visible =
+            VisibleFields(connection.number, slot, part, schema, record.acked == 0);
+        const Span<const uint32> revisions = store_.FieldRevisions(state);
+        for (usize field = 0; field < revisions.Size(); ++field) {
+            if (revisions[field] > record.acked && schema.PredictedFields().Test(field) &&
+                visible.Test(field)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 uint64 NetServerReplication::UnitsToWrite(const WrittenPart& part, uint32 field,
@@ -521,8 +561,8 @@ NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
                                             audience, context);
                 } else {
                     part.schema->WriteUpdate(field, store_.State(part.state),
-                                             UnitsToWrite(part, field, writer.delta), part.since,
-                                             bits, audience, context);
+                                             UnitsToWrite(part, field, writer.delta),
+                                             part.SinceOf(field), bits, audience, context);
                 }
 
                 const NetObjectPart& place = slot.parts[at];

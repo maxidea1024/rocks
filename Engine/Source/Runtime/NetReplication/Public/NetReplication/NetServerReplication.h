@@ -217,6 +217,9 @@ struct NetInitialSync {
     uint32 blocked = 0;
 };
 
+// 한 연결이 예측하는 객체의 상한이다. 예측 묶음의 구성원 수(NetMaxInputMembers)와 같다.
+inline constexpr uint32 NetMaxControlledObjects = 16;
+
 // 권한 쪽의 복제다(Docs/Design/GameNetworking 6·7장). 등록한 객체의 상태를 연결마다 필요한 만큼
 // State frame에 싣고, 패킷의 결말로 연결이 가진 상태를 따라간다. 세션과 World를 모른다.
 //
@@ -678,6 +681,20 @@ public:
     ROCKS_NETREPLICATION_API bool WriteStateAs(uint32 worker, uint32 connection,
                                                NetPacketWriter& packet,
                                                const NetValueContext& context) const noexcept;
+    // 이 연결의 클라이언트가 예측하는 객체들이다(9.22절). NetMaxControlledObjects개까지이고
+    // 송신마다 BeginPass 뒤에 정한다. 이 연결이 조종하지 않거나 등록되지 않은 것은
+    // WriteControlledAs가 아직 완전하지 않은 것으로 본다.
+    ROCKS_NETREPLICATION_API void SetControlled(uint32 connection,
+                                                Span<const NetObjectId> objects) noexcept;
+    // 위 객체들의 레코드만 State frame 하나에 담는다. 간격과 미룬 차례를 따르지 않는다. 패스마다 첫
+    // 패킷에서 WriteStateAs보다 먼저 부른다. 조종하는 연결에 가는 레코드는 Predicted 필드 가운데
+    // 상대가 확인하지 않은 것을 모두 싣는다.
+    //
+    // 이 패킷 하나만 받아도 모든 객체의 Predicted 필드가 이 패스의 값이 되면 참이다. 실은 뒤에
+    // 패킷을 버렸거나 하나라도 들어가지 않았으면 거짓이다.
+    ROCKS_NETREPLICATION_API bool WriteControlledAs(uint32 worker, uint32 connection,
+                                                    NetPacketWriter& packet,
+                                                    const NetValueContext& context) const noexcept;
     // 작업이 적어 둔 것을 연결 순으로 합치고 알린다. stats가 null이면 그 수는 버린다.
     ROCKS_NETREPLICATION_API void FinishWrites(NetStatBlock* stats) noexcept;
 
@@ -1236,6 +1253,9 @@ private:
         bool asksFilters = false;
         // 보고 있는 객체의 자리다. 0이면 없다.
         uint32 viewTargets[NetMaxViewTargets] = {};
+        // 클라이언트가 예측하는 객체의 번호다. SetControlled가 준 차례다.
+        NetObjectId controlled[NetMaxControlledObjects] = {};
+        uint32 controlledCount = 0;
         // Deferred 순서다. 0이면 없다.
         uint32 deferred[DeferredCount] = {};
         uint8 nextDeferred = 0; // 다음에 볼 종류다
@@ -1295,7 +1315,18 @@ private:
         uint32 since = 0;
         // 상대가 확실히 가진 순번이다. NetDelta 필드의 단위는 이것과 견준다. 0이면 아는 것이 없다.
         uint32 acked = 0;
+        // 확정되지 않은 것을 모두 싣는 필드와, 그 필드의 since다.
+        NetFieldMask repeated{};
+        uint32 repeatedSince = 0;
+
+        uint32 SinceOf(usize field) const noexcept {
+            return repeated.Test(field) ? repeatedSince : since;
+        }
     };
+
+    // 이 연결의 클라이언트가 예측하는데 상대가 가졌는지 모르는 것이 있는지다.
+    bool HasUnconfirmed(const Connection& connection, const Record& record,
+                        uint32 index) const noexcept;
 
     // 갱신에 실을 단위다. NetDelta 필드가 아니면 0이다.
     uint64 UnitsToWrite(const WrittenPart& part, uint32 field, DeltaCounts& counts) const noexcept;
