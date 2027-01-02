@@ -389,12 +389,12 @@ bool OutlinerView::ValidateName(uint64 key, StringView text, Text& error) noexce
     }
 
     switch (OutlinerActions::ValidateLabel(text)) {
-    case OutlinerLabelIssue::None:
+    case ActorLabelIssue::None:
         return true;
-    case OutlinerLabelIssue::Empty:
+    case ActorLabelIssue::Empty:
         error = EmptyNameText;
         return false;
-    case OutlinerLabelIssue::TooLong:
+    case ActorLabelIssue::TooLong:
         error = LongNameText;
         return false;
     }

@@ -9,9 +9,11 @@
 #include "../Private/ComponentTree/ComponentCatalogEntry.h"
 #include "../Private/ComponentTree/ComponentTreeDragOperation.h"
 #include "../Private/ComponentTree/ComponentTreeRow.h"
+#include "../Private/InspectorNameArea.h"
 #include "InspectorPanelTestSupport.h"
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/ActorRename.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
 #include <EditorFramework/Shell/LevelViewportKeys.h>
@@ -32,6 +34,7 @@ using namespace rocks;
 
 namespace inspector_panel_edit_tests_file {
 
+using editor::ActorRename;
 using editor::ComponentActions;
 using editor::ComponentCatalogEntry;
 using editor::ComponentTreeDragOperation;
@@ -187,6 +190,26 @@ struct PanelEditScene {
         CHECK(app.RoutePointer({.type = ui::PointerEventType::Up, .position = at, .button = button})
                   .IsOk());
         Frame();
+    }
+
+    ui::InlineEditableText& NameEditor() noexcept {
+        return *setup.panel->View()->NameArea()->NameEditor();
+    }
+
+    // 이름 줄의 이름을 한 번 누른다.
+    void ClickName() noexcept {
+        const ui::Geometry& geometry = NameEditor().GetGeometry();
+        const Vec2 at =
+            geometry.render.Apply({editor::InspectorNameBefore, geometry.size.y * 0.5f});
+        CHECK(app.RoutePointer({.type = ui::PointerEventType::Down, .position = at}).IsOk());
+        CHECK(app.RoutePointer({.type = ui::PointerEventType::Up, .position = at}).IsOk());
+        Frame();
+    }
+
+    bool ActorLabelIs(ObjectHandle actor, StringView expected) noexcept {
+        auto same = setup.Level().With<Actor>(
+            actor, [expected](Actor& value) noexcept { return value.Label() == expected; });
+        return same && same.Value();
     }
 
     bool LabelIs(ObjectHandle component, StringView expected) noexcept {
@@ -601,6 +624,129 @@ TEST(InspectorPanelEdit_OffWhenNotEditable) {
     REQUIRE(scene.setup.Select(settings));
     scene.Frame();
     CHECK(!scene.AddShown());
+}
+
+// 이름 줄에서 Actor의 이름을 고친다(47.1절 — UE SObjectNameEditableTextBox).
+TEST(InspectorPanelEdit_NameRowRenamesActor) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PanelEditScene scene(env);
+    REQUIRE(scene.Start(env));
+    editor::TransactionHistory& history = scene.setup.Document().History();
+    const usize records = history.UndoCount();
+
+    // 첫 누름은 초점만 준다. 초점이 있을 때 다시 누르면 고친다.
+    scene.ClickName();
+    CHECK(!scene.NameEditor().IsInEditMode());
+    scene.ClickName();
+    REQUIRE(scene.NameEditor().IsInEditMode());
+
+    // 이름이 빈 Actor는 타입 이름을 보인다. 바꾸지 않고 확정하면 그것을 이름으로 적지 않는다.
+    scene.Press(input::Key::Enter);
+    CHECK(!scene.NameEditor().IsInEditMode());
+    CHECK(scene.ActorLabelIs(scene.setup.first, ""));
+    CHECK(history.UndoCount() == records);
+
+    // 쓰고 Enter면 기록 하나다.
+    scene.NameEditor().EnterEditingMode(0);
+    scene.TypeAndCommit("Gate");
+    CHECK(scene.ActorLabelIs(scene.setup.first, "Gate"));
+    CHECK(scene.ActorLabelIs(scene.setup.second, ""));
+    CHECK(history.UndoCount() == records + 1);
+    CHECK(history.NextUndoTitle() == ActorRename::OneTitle);
+    scene.Frame();
+    CHECK(scene.setup.ShownName() == "Gate");
+
+    // 빈 이름은 확정되지 않고, Esc면 원래 이름이다.
+    scene.NameEditor().EnterEditingMode(0);
+    scene.TypeAndCommit(" ");
+    CHECK(scene.NameEditor().IsInEditMode());
+    scene.Press(input::Key::Escape);
+    CHECK(!scene.NameEditor().IsInEditMode());
+    CHECK(scene.ActorLabelIs(scene.setup.first, "Gate"));
+    CHECK(scene.setup.ShownName() == "Gate");
+    CHECK(history.UndoCount() == records + 1);
+
+    // 되돌리면 이름 줄도 돌아간다.
+    REQUIRE(history.Undo());
+    scene.Frame();
+    scene.Frame();
+    CHECK(scene.ActorLabelIs(scene.setup.first, ""));
+    CHECK(scene.setup.ShownName() != "Gate");
+}
+
+TEST(InspectorPanelEdit_NameRowRenamesMany) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PanelEditScene scene(env);
+    REQUIRE(scene.Start(env));
+    const ObjectHandle both[] = {scene.setup.first, scene.setup.second};
+    REQUIRE(scene.setup.Select(both));
+    scene.Frame();
+    CHECK(scene.setup.ShownName() == "2 objects");
+    CHECK(scene.NameEditor().GetText() == StringView());
+    REQUIRE(!scene.NameEditor().IsReadOnly());
+
+    // 모두 같은 이름이 되고 기록은 하나다. 이름이 같으면 이름 칸에 보인다.
+    editor::TransactionHistory& history = scene.setup.Document().History();
+    const usize records = history.UndoCount();
+    scene.NameEditor().EnterEditingMode(0);
+    scene.TypeAndCommit("Post");
+    CHECK(scene.ActorLabelIs(scene.setup.first, "Post"));
+    CHECK(scene.ActorLabelIs(scene.setup.second, "Post"));
+    CHECK(history.UndoCount() == records + 1);
+    CHECK(history.NextUndoTitle() == ActorRename::ManyTitle);
+    scene.Frame();
+    CHECK(scene.NameEditor().GetText() == StringView("Post"));
+    CHECK(scene.setup.ShownName() == "2 objects");
+
+    // 이름을 바꿀 수 없는 것이 섞이면 읽기 전용이다.
+    const ObjectHandle settings =
+        scene.setup.Level().LevelWorldSettings(scene.setup.scene.levels->Level());
+    REQUIRE(!settings.IsNull());
+    const ObjectHandle mixed[] = {scene.setup.first, settings};
+    REQUIRE(scene.setup.Select(mixed));
+    scene.Frame();
+    CHECK(scene.NameEditor().IsReadOnly());
+    CHECK(!ActorRename::CanRename(scene.setup.Level(), settings));
+
+    // Tryout 중에는 고치던 이름도 적지 않는다.
+    REQUIRE(scene.setup.Select(both));
+    scene.Frame();
+    scene.NameEditor().EnterEditingMode(0);
+    scene.tryout.inProgress = true;
+    scene.TypeAndCommit("Late");
+    CHECK(scene.ActorLabelIs(scene.setup.first, "Post"));
+    scene.tryout.inProgress = false;
+}
+
+// 이름 줄과 트리 바탕의 자리다(UE SActorDetails 10·4, ComponentsBox 2, SCSEditor.Background 4).
+TEST(InspectorPanelEdit_NameRowAndTreeSpacing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PanelEditScene scene(env);
+    REQUIRE(scene.Start(env));
+    const ui::Element& name = *scene.setup.panel->View()->NameArea();
+    const Vec2 nameAt = name.GetGeometry().render.Apply({});
+    CHECK(nameAt.x == 10.0f);
+    CHECK(nameAt.y == 4.0f);
+    CHECK(name.GetGeometry().size.x == PanelEditViewSize.x - 10.0f);
+
+    const ui::Geometry& tree = scene.Tree().GetGeometry();
+    CHECK(tree.render.Apply({}).y == 4.0f + name.GetGeometry().size.y);
+    ComponentTreeRow* row = scene.Row(scene.setup.first);
+    REQUIRE(row != nullptr);
+    const Vec2 rowAt = row->GetGeometry().render.Apply({});
+    CHECK(rowAt.x == 2.0f + 4.0f);
+    CHECK(rowAt.y == tree.render.Apply({}).y + 4.0f + 4.0f);
+
+    // Actor 행의 뒤 글은 이름에서 4 떨어진다.
+    REQUIRE(row->Note()->GetVisibility() != ui::Visibility::Collapsed);
+    CHECK(row->Note()->GetText() == StringView("(Instance)"));
+    const ui::Geometry& label = row->Label()->GetGeometry();
+    CHECK(row->Note()->GetGeometry().render.Apply({}).x ==
+          label.render.Apply({}).x + row->Label()->GetDesiredSize().x + 4.0f);
+    CHECK(scene.Row(scene.setup.child)->Note()->GetVisibility() == ui::Visibility::Collapsed);
 }
 
 TEST(InspectorPanelEdit_ContextMenuOpensOnRows) {

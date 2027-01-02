@@ -42,6 +42,7 @@ using namespace rocks;
 namespace outliner_actions_tests_file {
 
 using editor::ActorAttachCheck;
+using editor::ActorLabelIssue;
 using editor::CommandHeader;
 using editor::CommandIssue;
 using editor::CommandStatus;
@@ -50,7 +51,6 @@ using editor::EditDocuments;
 using editor::OutlinerActions;
 using editor::OutlinerAssetPlacement;
 using editor::OutlinerEditTarget;
-using editor::OutlinerLabelIssue;
 using editor::WorldCommands;
 using editor::WorldDocument;
 
@@ -184,9 +184,9 @@ struct Fixture {
 } // namespace
 
 TEST(OutlinerActions_ValidateLabel) {
-    CHECK(OutlinerActions::ValidateLabel("Lamp") == OutlinerLabelIssue::None);
-    CHECK(OutlinerActions::ValidateLabel("") == OutlinerLabelIssue::Empty);
-    CHECK(OutlinerActions::ValidateLabel("  \t ") == OutlinerLabelIssue::Empty);
+    CHECK(OutlinerActions::ValidateLabel("Lamp") == ActorLabelIssue::None);
+    CHECK(OutlinerActions::ValidateLabel("") == ActorLabelIssue::Empty);
+    CHECK(OutlinerActions::ValidateLabel("  \t ") == ActorLabelIssue::Empty);
     CHECK(OutlinerActions::TrimLabel("  Lamp 01 ") == "Lamp 01");
     // 상한은 자른 뒤 byte 수다(256은 되고 257은 넘는다).
     char text[Actor::MaxLabelBytes + 3] = {};
@@ -195,13 +195,13 @@ TEST(OutlinerActions_ValidateLabel) {
     }
 
     CHECK(OutlinerActions::ValidateLabel(StringView(text, Actor::MaxLabelBytes)) ==
-          OutlinerLabelIssue::None);
+          ActorLabelIssue::None);
     CHECK(OutlinerActions::ValidateLabel(StringView(text, Actor::MaxLabelBytes + 1)) ==
-          OutlinerLabelIssue::TooLong);
+          ActorLabelIssue::TooLong);
     text[0] = ' ';
     text[Actor::MaxLabelBytes + 1] = ' ';
     CHECK(OutlinerActions::ValidateLabel(StringView(text, Actor::MaxLabelBytes + 2)) ==
-          OutlinerLabelIssue::None);
+          ActorLabelIssue::None);
 }
 
 TEST(OutlinerActions_RenameRecordsOneStep) {

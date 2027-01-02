@@ -9,6 +9,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -16,6 +17,13 @@
 namespace rocks::editor {
 
 namespace {
+
+// 바탕 둘레의 여백(왼쪽·위·오른쪽·아래)이다. 좌우 2는 UE SActorDetails의 ComponentsBox, 위 4는
+// SSubobjectInstanceEditor의 빈 머리 칸이다.
+constexpr Vec4 ComponentTreeMargin{2.0f, 4.0f, 2.0f, 0.0f};
+// 바탕과 트리 사이, 바탕의 모서리다(UE "SCSEditor.Background" — Recessed, 4).
+constexpr Vec4 ComponentTreeBackPadding{4.0f, 4.0f, 4.0f, 4.0f};
+constexpr float ComponentTreeBackRadius = 4.0f;
 
 void WarnComponentTree(const Result<void>& result, StringView action) noexcept {
     if (!result) {
@@ -50,13 +58,31 @@ Result<void> ComponentTreeView::Initialize(ComponentTreeHost* host) noexcept {
     }
 
     auto ready = tree.Value()->SetRowHeight(ComponentTreeRowHeight);
+    // 둥근 바탕이 트리를 여백 4로 감싼다(UE SSubobjectInstanceEditor "SCSEditor.Background").
+    auto back = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!back) {
+        return Result<void>::Failure(back.Error());
+    }
+
     if (ready) {
-        ready = TryAddChild(tree.Value());
+        ready =
+            back.Value()->Construct({.content = tree.Value(), .padding = ComponentTreeBackPadding});
+    }
+
+    if (ready) {
+        ready = back.Value()->SetStyleBrush(
+            ui::StyleBrush::RoundedBox(ui::ThemeSlot::Recessed, ComponentTreeBackRadius));
+    }
+
+    if (ready) {
+        ready = TryAddChild(back.Value());
     }
 
     if (!ready) {
         return ready;
     }
+
+    back_ = back.Value();
 
     tree_ = tree.Value();
     tree_->SetRowStyle(ui::DefaultAlternatingTableRowStyle());
@@ -292,7 +318,13 @@ ui::VectorImageKey ComponentTreeView::ClassIcon(TypeId type) noexcept {
 }
 
 Vec2 ComponentTreeView::ComputeDesiredSize(float) const noexcept {
-    return tree_ ? tree_->GetDesiredSize() : Vec2{};
+    if (!back_) {
+        return {};
+    }
+
+    const Vec2 size = back_->GetDesiredSize();
+    return {size.x + ComponentTreeMargin.x + ComponentTreeMargin.z,
+            size.y + ComponentTreeMargin.y + ComponentTreeMargin.w};
 }
 
 Result<void> ComponentTreeView::Arrange(const ui::Geometry& geometry) noexcept {
@@ -310,7 +342,11 @@ Result<void> ComponentTreeView::Arrange(const ui::Geometry& geometry) noexcept {
         }
     }
 
-    return tree_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    const float width = geometry.size.x - ComponentTreeMargin.x - ComponentTreeMargin.z;
+    const float height = geometry.size.y - ComponentTreeMargin.y - ComponentTreeMargin.w;
+    return back_->ArrangeIfNeeded(
+        geometry.MakeChild({width > 0 ? width : 0, height > 0 ? height : 0},
+                           {1, 0, 0, 1, ComponentTreeMargin.x, ComponentTreeMargin.y}, {}, {}));
 }
 
 } // namespace rocks::editor

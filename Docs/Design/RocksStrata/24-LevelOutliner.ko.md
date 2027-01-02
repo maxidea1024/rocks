@@ -177,3 +177,4 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 16 | 2026-12-31 | 세부 14: Actor 하나만 목록에서 빼는 `Actor::SetListedInOutliner`와 바뀜 알림(Foliage FL2e의 식생 액터) |
 | 17 | 2027-01-01 | Save Current Level은 레벨이 없거나 읽기 전용일 때만 꺼진다(STD67, 세부 5·9). 깨끗해도 저장해 파일을 다시 쓴다 |
 | 18 | 2027-01-02 | 여백과 색을 UE와 맞춤(`SSceneOutliner::Construct`): 도구 줄 둘레 (8, 8, 8, 4), 검색 상자와 Create Folder 사이 4, 설정 단추 앞 0. 상태 줄은 Header 바탕에 여백 (14, 9)이고, 글은 전경색, 거르는 중에는 초록, 맞는 것이 없으면 빨강이다. 단추 그림은 단추의 전경색을 따라 올리면 밝아진다 |
+| 19 | 2027-01-02 | 이름 검사와 이름 바꾸기 명령을 EditorBackend `WorldEditing/ActorRename`으로 옮김(Inspector의 이름 줄과 함께 쓴다 — 47.4절). `OutlinerActions::Rename`은 그것을 부른다 |

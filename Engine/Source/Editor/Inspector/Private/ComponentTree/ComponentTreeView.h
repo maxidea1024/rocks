@@ -23,6 +23,7 @@ class World;
 namespace rocks::ui {
 
 class CommandList;
+class Frame;
 class MenuAnchor;
 class TextShaper;
 class TreeView;
@@ -178,6 +179,7 @@ private:
     TypeRegistry* types_ = nullptr;
     ObjectHandle actor_{};
     SharedPtr<ui::TreeView> tree_;
+    SharedPtr<ui::Frame> back_;
     PickedHandler pickedHandler_;
     ComponentTreeHost* host_ = nullptr;
     // Generic 명령 목록이다(Duplicate·Delete·Rename — 셸 명령이 없으면 비었다).

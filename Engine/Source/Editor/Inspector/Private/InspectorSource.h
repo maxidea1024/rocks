@@ -202,8 +202,12 @@ public:
     // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 그 객체가
     // 없으면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
     Result<Text> TargetName() const noexcept;
-    // NamedObject의 타입과 그 등록부다(World 문서가 아니거나 읽지 못하면 등록부가 null — 아이콘이
-    // 없다).
+    // 대상이 속한 Actor들을 겹치지 않게 out에 더한다(World 문서가 아니거나 Actor에 속하지 않은
+    // 대상이 있으면 더하지 않는다). 이름 줄이 여럿의 이름을 한꺼번에 바꿀 때 쓴다. 오류: 할당 실패.
+    Result<void> NamedActors(Array<ObjectHandle>& out) const noexcept;
+    // 이름 줄 아이콘의 타입과 그 등록부다: NamedObject의 타입, 여럿이면 대상의 기준 타입(UE
+    // BuildObjectNameArea의 공통 클래스). World 문서가 아니거나 읽지 못하면 등록부가 null이다
+    // (아이콘이 없다).
     TypeRegistry* NamedType(TypeId& type) const noexcept;
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
