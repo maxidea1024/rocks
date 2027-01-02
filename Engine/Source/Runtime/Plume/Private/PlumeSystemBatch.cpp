@@ -591,12 +591,20 @@ Result<void> PlumeSystemBatch::BindInstanceCollections(
         }
     }
 
-    // 옛 저장소는 여기까지 쥐고 있다(바꾼 뒤 놓는다).
+    // 옛 저장소는 이 함수가 끝날 때까지 쥐고 있다: 포트 해제가 옛 저장소의 실행 객체(초기화
+    // 기록)로 한다(12.12.8절).
+    Array<SharedPtr<PlumeCollectionStore>> previous = Move(instance.collections_);
     instance.collections_ = Move(held);
     instance.collectionReads_ = Move(reads);
     instance.collectionSnapshots_ = Move(snapshots);
     instance.collectionSources_ = Move(sources);
-    return Result<void>::Success();
+
+    // 포트 실행 객체가 바뀐 Collection 근원만 User 포트 ValuesOnly 규칙으로 맞춘다(PUD540 — 값만
+    // 바뀌었으면 재설정 없음). AddInstance의 첫 묶기는 포트 칸 전이라 아무것도 하지 않는다.
+    CollectCollectionPorts(instance);
+    Result<void> applied = ApplyPortChange(instance, PlumeUserPortChange::ValuesOnly);
+    previous.Clear();
+    return applied;
 }
 
 Result<PlumeSystemInstance*>

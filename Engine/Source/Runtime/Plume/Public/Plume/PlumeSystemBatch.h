@@ -276,15 +276,19 @@ private:
     Result<void> InitializeSystemScripts() noexcept;
 
     // 포트(PlumeSystemBatchPorts.cpp — Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md).
-    // User 차례가 없는 근원(Object — 묶음 포트 테이블의 실행 객체를 쓴다)이다.
+    // User·컬렉션 차례가 없는 근원(Object — 묶음 포트 테이블의 실행 객체를 쓴다)이다.
     static constexpr int32 NoUserIndex = -1;
-    // 근원 하나의 인스턴스 데이터 자리(블록 안 offset·크기)·실행 bit·User 차례(Object면
-    // NoUserIndex)다.
+    // 근원 하나의 인스턴스 데이터 자리(블록 안 offset·크기)·실행 bit·User 차례(User 근원만)·컬렉션
+    // 차례와 읽기 풀이 번호(Collection 근원만 — Docs/Design/Plume/12-GameplayIntegration/
+    // 12.12-Pu11a2CollectionRuntime.ko.md 12.12.6절, 형식 collectionParameters 번호)다. 둘 다
+    // 없으면 Object다.
     struct PortSource {
         uint32 offset = 0;
         uint32 size = 0;
         PlumePortRuntimeFlags runtime = PlumePortRuntimeFlags::None;
         int32 userIndex = NoUserIndex;
+        int32 collectionIndex = NoUserIndex;
+        int32 collectionRead = NoUserIndex;
     };
     // 시스템 스크립트 인스턴스별 포트 함수 하나의 서술이다(감싸기 CallInstancePort의 userData —
     // 9.10.5절). rows·firstRow는 실행마다 Execute가 둔다(실행 행 r의 인스턴스 = rows[firstRow +
@@ -308,9 +312,21 @@ private:
     // AddInstance가 인스턴스 포트 칸을 잡는다(User 실행 객체 복사·블록·결합 테이블 크기).
     Result<void> PrepareInstancePorts(PlumeSystemInstance& instance,
                                       Span<const PlumePortRuntime* const> userPorts) noexcept;
-    // 근원 source의 실행 객체다(Object는 묶음 테이블, User는 users의 그 차례).
+    // 근원 source의 실행 객체다(Object는 묶음 테이블, User·Collection은 인스턴스의 초기화 기록).
     const PlumePortRuntime* PortRuntime(uint32 source,
-                                        Span<const PlumePortRuntime* const> users) const noexcept;
+                                        const PlumeSystemInstance& instance) const noexcept;
+    // 인스턴스의 지금 컬렉션 포트 실행 객체(collectionPorts_)를 묶인 저장소에서 다시 모은다(칸은
+    // PrepareInstancePorts가 잡았다 — 잡기 전이면 아무것도 하지 않는다).
+    void CollectCollectionPorts(PlumeSystemInstance& instance) const noexcept;
+    // 근원 entry의 지금 실행 객체가 초기화 기록과 다른가(User·Collection만 — Object는 거짓).
+    bool PortSourceChanged(const PlumeSystemInstance& instance,
+                           const PortSource& entry) const noexcept;
+    // 지금 실행 객체를 초기화 기록에 옮긴다(User·Collection).
+    static void RecordInitPorts(PlumeSystemInstance& instance) noexcept;
+    // 실행 객체를 바꾼 뒤 포트 데이터를 맞춘다(SetUserPorts·SetCollections의 공용 뒤처리 —
+    // 9.13.5절·12.12.8절). 포트 데이터가 없으면 아무것도 하지 않는다.
+    Result<void> ApplyPortChange(PlumeSystemInstance& instance,
+                                 PlumeUserPortChange change) noexcept;
     // 근원 source의 인스턴스 데이터다(크기 0이면 null).
     void* PortData(const PlumeSystemInstance& instance, uint32 source) const noexcept;
     // 근원 source의 문맥이다(실행 고정 경계 칸을 쓰기로 내놓으므로 인스턴스는 non-const
@@ -350,16 +366,16 @@ private:
     Result<void> SetInstanceUserPorts(PlumeSystemInstance& instance,
                                       Span<const PlumePortRuntime* const> userPorts,
                                       PlumeUserPortChange change) noexcept;
-    // ValuesOnly 판정이다(9.13.5절): 바뀐 User 근원(userPorts_와 초기화 기록이 다른 자리)이 없으면
-    // None, 모두 RefreshInPlace면 InPlace, 아니면 Replace.
+    // ValuesOnly 판정이다(9.13.5절·12.12.8절): 바뀐 User·Collection 근원(지금 실행 객체와 초기화
+    // 기록이 다른 자리)이 없으면 None, 모두 RefreshInPlace면 InPlace, 아니면 Replace.
     enum class UserPortRefresh : uint8 {
         None,
         InPlace,
         Replace
     };
     UserPortRefresh PlanUserPortRefresh(const PlumeSystemInstance& instance) const noexcept;
-    // 바뀐 User 근원만 기록 객체로 해제하고 기록을 새 객체로 바꿔 다시 초기화한 뒤 결합을 다시
-    // 만든다. 실패면 거짓이다(부르는 쪽이 FinishPortFailure).
+    // 바뀐 User·Collection 근원만 기록 객체로 해제하고 기록을 새 객체로 바꿔 다시 초기화한 뒤
+    // 결합을 다시 만든다. 실패면 거짓이다(부르는 쪽이 FinishPortFailure).
     bool RefreshUserPortsInPlace(PlumeSystemInstance& instance) noexcept;
     PlumePortTickGroups InstancePortTickGroups(const PlumeSystemInstance& instance) const noexcept;
     // PlumeSystemInstance::UserPortData의 본체다.
@@ -489,6 +505,7 @@ private:
     Array<PortSource> portSources_;
     uint32 portBlockSize_ = 0;
     usize userPortCount_ = 0;
+    usize collectionPortCount_ = 0;
     bool portPreTick_ = false;
     bool portPostTick_ = false;
     bool portFrameEnd_ = false;

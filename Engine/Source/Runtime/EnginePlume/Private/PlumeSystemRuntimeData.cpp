@@ -666,15 +666,21 @@ Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemDa
             continue;
         }
 
-        // 컬렉션 포트는 PU11a2가 컬렉션 인스턴스에서 준다(Docs/Design/Plume/
-        // 12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.10절 PUD530 — User로
-        // 보면 빈 handle로 성공하는 조용한 대체가 된다).
+        // 컬렉션 포트의 실행 객체는 인스턴스가 묶은 컬렉션 저장소가 준다(Docs/Design/Plume/
+        // 12-GameplayIntegration/12.12-Pu11a2CollectionRuntime.ko.md 12.12.6절): 공유 표 자리는
+        // 비어 있고 쿠킹한 객체도 없다.
         if (source.kind == PlumePortSourceKind::Collection) {
-            Log::Error(LogEnginePlume,
-                       "Plume system {System} port {Index} ({Name}) reads a parameter collection; "
-                       "parameter collection values are bound in PU11a2",
-                       input.name, index, source.name.View());
-            return Result<void>::Failure(ErrorCode::Unsupported);
+            if (!objects[index].IsNull()) {
+                Log::Error(LogEnginePlume,
+                           "Plume system {System} port {Index} ({Name}) reads a parameter "
+                           "collection but has a port object",
+                           input.name, index, source.name.View());
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            (void)out.portTable.TryPushBack(nullptr);
+            (void)out.portRuntimes.TryPushBack(UniquePtr<PlumePortRuntime>());
+            continue;
         }
 
         if (source.kind != PlumePortSourceKind::User) {

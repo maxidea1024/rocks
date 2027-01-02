@@ -372,9 +372,12 @@ private:
     // 객체, 포트 데이터를 초기화할 때 쓴 User 실행 객체(해제는 늘 이 기록으로), 근원마다 초기화됨,
     // 인스턴스 데이터 블록(묶음 portBlockSize_ byte, 16 byte 정렬 — 인스턴스와 같이 산다), 포트
     // 데이터가 있음, 시스템 생성·갱신 스크립트의 인스턴스별 결합(외부 함수 선언 차례 — 공유 결합
-    // 자리는 비어 있다).
+    // 자리는 비어 있다). 컬렉션 포트 실행 객체도 같은 꼴이다(지금 묶인 저장소의 것·초기화 기록 —
+    // 묶음 collectionIndex 차례, 12.12.6절).
     Array<const PlumePortRuntime*> userPorts_;
     Array<const PlumePortRuntime*> portInitUserPorts_;
+    Array<const PlumePortRuntime*> collectionPorts_;
+    Array<const PlumePortRuntime*> portInitCollectionPorts_;
     Array<uint8> portLive_;
     void* portBlock_ = nullptr;
     bool portsReady_ = false;

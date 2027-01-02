@@ -21,7 +21,8 @@ PlumeSystemInstance::PlumeSystemInstance() noexcept
       collectionSnapshots_(detail::PlumeAllocator()), collectionSources_(detail::PlumeAllocator()),
       emitters_(detail::PlumeAllocator()), emitterFrames_(detail::PlumeAllocator()),
       previousEmitterFrames_(detail::PlumeAllocator()), userPorts_(detail::PlumeAllocator()),
-      portInitUserPorts_(detail::PlumeAllocator()), portLive_(detail::PlumeAllocator()),
+      portInitUserPorts_(detail::PlumeAllocator()), collectionPorts_(detail::PlumeAllocator()),
+      portInitCollectionPorts_(detail::PlumeAllocator()), portLive_(detail::PlumeAllocator()),
       spawnPortBindings_(detail::PlumeAllocator()), updatePortBindings_(detail::PlumeAllocator()) {
 }
 
