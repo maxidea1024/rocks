@@ -571,6 +571,9 @@ struct WorldRestoreLoaded {
     // 선택 — 스냅샷을 쓸 때의 그래프 한도다(ObjectGraphSaveOptions::limits). 기본보다 큰 한도로 쓴
     // 스냅샷은 같은 한도를 줘야 읽힌다. null이면 기본 한도다. 부르는 동안만 살아 있으면 된다.
     const ObjectGraphLimits* limits = nullptr;
+    // 선택 — imports마다 찍을 때의 타입이다(ObjectGraphLoadOptions::importTypes). 주면 null인
+    // import를 빈 참조로 읽는다.
+    Span<const TypeId> importTypes;
 };
 
 // 편입 전 본문 Level의 WorldSettings 수리 결과다(World::RepairLevelWorldSettings —

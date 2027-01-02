@@ -5,6 +5,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabLevelPlacements.h>
@@ -127,6 +128,10 @@ struct PrefabRespawnInput {
     PrefabInstanceEditState* before = nullptr;
     // 있으면 실패에도 살아 있는 id(새·되돌린·잃었으면 무효)를 받는다.
     PrefabInstanceId* current = nullptr;
+    // 있으면 부순 객체와 새 객체의 짝, 짝이 없는 부순 객체를 받는다(PrefabRebaseResult::replaced·
+    // ended — 둘을 함께 준다). 부수지 않고 돌아오면 비어 있다.
+    Array<ObjectReplacement>* replaced = nullptr;
+    Array<ObjectHandle>* ended = nullptr;
     // 세션 갱신 콜백이다(레벨 인스턴스는 null): old 자리를 next로(무효 = 잃음), 옛 handle 잊기.
     void (*replace)(PrefabInstanceId old, PrefabInstanceId next, void* user) noexcept = nullptr;
     void (*forget)(ObjectHandle handle, void* user) noexcept = nullptr;
@@ -144,10 +149,10 @@ void PrefabSessionRespawnHooks(PrefabEditSession& session, PrefabRespawnInput& i
 // 준비한 인스턴스 하나를 next 원형·placement 기록(레벨 좌표)으로 다시 spawn한다(15.29.20절 4–8):
 // 추적 항목을 id로 다시 찾고(앞 인스턴스의 다시 spawn이 장부를 옮길 수 있다 — 16.20절, 없으면
 // StaleHandle) → before 사본 → 인스턴스 Actor·addedRoots 파괴 → Settle → spawn(실패면 S로 되돌림) →
-// rows 가운데 slot 행을 살아 있는 인스턴스로 다시 잇기 → R4 Warning → 갱신 콜백 → 진단 붙이기.
-// nextIssues는 다음 원형 spawn이 성공했을 때만, 되돌리면 S Capture 진단을 붙인다. 오류(failure):
-// before 사본·할당 실패(상태 불변), 파괴·Settle 실패(잃음 — Error 로그), 다음 spawn 오류(되돌린 뒤
-// 그 오류 — 되돌림도 실패하면 잃음).
+// rows 가운데 slot 행을 살아 있는 인스턴스로 다시 잇기 → 임시 숨김 다시 걸기와 객체 짝 채우기 → R4
+// Warning → 갱신 콜백 → 진단 붙이기. nextIssues는 다음 원형 spawn이 성공했을 때만, 되돌리면 S
+// Capture 진단을 붙인다. 오류(failure): before 사본·할당 실패(상태 불변), 파괴·Settle 실패(잃음 —
+// Error 로그), 다음 spawn 오류(되돌린 뒤 그 오류 — 되돌림도 실패하면 잃음).
 Result<PrefabInstanceId>
 RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& rows, uint32 slot,
                       const PrefabRespawnInput& input, const SharedPtr<const PrefabArchetype>& next,

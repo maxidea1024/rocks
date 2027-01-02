@@ -100,9 +100,13 @@ public:
     usize AppendChanged(Array<ObjectHandle>& revived,
                         Array<ObjectHandle>& removed) const noexcept override;
     bool Covers(ObjectHandle handle) const noexcept override;
-    // 항목의 child·전·뒤 부모를 바꾼다(15장 15.13절 4). 하나라도 ended면 아무것도 바꾸지 않고
-    // Destroyed다(다시 이을 객체가 없다).
+    // 항목의 child·전·뒤 부모를 바꾼다(15장 15.13절 4). 하나라도 끝났으면 그 항목을 뺀다. 지금 없는
+    // child의 전 부모만 끝났으면 부모 없이 그 World 자리로 되살아나게 바꾼다. 실패하지 않는다.
     Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;
+    bool HasEffect() const noexcept override {
+        return !entries_.IsEmpty();
+    }
+
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
     // 항목마다 child와 전·뒤 부모다(19장 19.3절 — 부모 null은 건너뛴다).
@@ -111,6 +115,8 @@ public:
     Result<void> VisitClaims(StepClaimVisitor& visitor) const noexcept override;
 
 private:
+    // table을 따르면 entry를 빼야 하는지다. 전 부모만 잃은 없는 child는 전 상태를 고치고 거짓이다.
+    bool DropsEntry(AttachEntry& entry, const ObjectRemapTable& table) noexcept;
     // entry.child의 지금 부착을 전 상태로, World 자리를 지켜 뗀 것을 뒤 상태로 읽는다.
     Result<void> ReadCurrent(AttachEntry& entry) noexcept;
     // child의 지금 상태를 out에 읽는다. 오류: SceneComponent가 아님 등 With의 오류, 할당 실패.
