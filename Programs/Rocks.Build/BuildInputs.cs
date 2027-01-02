@@ -72,7 +72,7 @@ internal sealed class BuildInputs
                 covered.UnionWith(action.DeclaredInputs);
             }
 
-            foreach (string directory in (plan?.Actions ?? []).SelectMany(action => action.HeaderDirectories).Distinct(NativeToolchains.PathComparer).Where(Directory.Exists))
+            foreach (string directory in (plan?.Actions ?? []).SelectMany(action => action.HeaderDirectories).Distinct(NativeToolchains.PathComparer).Where(PathProbe.IsDirectory))
             {
                 covered.UnionWith(seed?.Tree(directory, true, outputRoot, root) ?? Fingerprints.TreeFiles(directory, true, outputRoot, root));
             }
@@ -118,10 +118,10 @@ internal sealed class BuildInputs
         string full = DirectoryPath.Full(path);
         if (produced.Contains(full))
         {
-            return File.Exists(full);
+            return PathProbe.IsFile(full);
         }
 
-        return presence.GetOrAdd(full, File.Exists);
+        return presence.GetOrAdd(full, PathProbe.IsFile);
     }
 
     /// <summary>이 plan의 action 출력인가.</summary>
@@ -139,7 +139,7 @@ internal sealed class BuildInputs
         string full = DirectoryPath.Full(directory);
         return listings.GetOrAdd(full, key => new Lazy<string>(() =>
         {
-            if (!Directory.Exists(key))
+            if (!PathProbe.IsDirectory(key))
             {
                 throw new DirectoryNotFoundException(key);
             }
@@ -200,7 +200,7 @@ internal sealed class BuildInputs
         var changed = new List<string>();
         foreach ((string path, string hash) in uncoveredDependencies.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
-            if (!File.Exists(path) || Fingerprints.FileHash(path) != hash)
+            if (!PathProbe.IsFile(path) || Fingerprints.FileHash(path) != hash)
             {
                 changed.Add(path);
             }

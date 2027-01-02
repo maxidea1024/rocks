@@ -1,3 +1,5 @@
+using Rocks.Tooling.Common;
+
 namespace Rocks.Build.Cli;
 
 /// <summary>
@@ -155,7 +157,7 @@ public static class MetadataFrontEnds
         return null;
     }
 
-    private static string[] Relative(string root) => Directory.Exists(root)
+    private static string[] Relative(string root) => PathProbe.IsDirectory(root)
         ? [.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Select(path => Path.GetRelativePath(root, path)).Order(StringComparer.Ordinal)]
         : [];
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -33,7 +34,7 @@ internal static class TimingReport
         foreach (NativeAction action in plan.Actions.Where(action => action.Kind is "Compile" or "Pch"))
         {
             string? trace = action.Outputs.FirstOrDefault(output => output.EndsWith(TraceExtension, StringComparison.Ordinal));
-            if (trace is null || !File.Exists(trace))
+            if (trace is null || !PathProbe.IsFile(trace))
             {
                 continue;
             }

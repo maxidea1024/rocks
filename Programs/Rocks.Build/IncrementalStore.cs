@@ -59,7 +59,7 @@ internal sealed class IncrementalStore
         Dictionary<string, CachedAction>? loaded = null;
         try
         {
-            if (File.Exists(path))
+            if (PathProbe.IsFile(path))
             {
                 CachedIndex? index = JsonSerializer.Deserialize<CachedIndex>(File.ReadAllText(path));
                 if (index is { Format: Format, Actions: not null } && index.Actions.Values.All(action => action?.Key is not null &&
@@ -107,7 +107,7 @@ internal sealed class IncrementalStore
         bool refreshed = false;
         foreach (string output in action.Outputs)
         {
-            if (!cached.Outputs.TryGetValue(output, out CachedOutput? record) || !File.Exists(output))
+            if (!cached.Outputs.TryGetValue(output, out CachedOutput? record) || !PathProbe.IsFile(output))
             {
                 return default;
             }
@@ -202,7 +202,7 @@ internal sealed class IncrementalStore
         try
         {
             return inputs is null
-                ? File.Exists(dependency.Path) && Fingerprints.FileHash(dependency.Path) == dependency.Hash
+                ? PathProbe.IsFile(dependency.Path) && Fingerprints.FileHash(dependency.Path) == dependency.Hash
                 : inputs.Exists(dependency.Path) && inputs.Content(dependency.Path) == dependency.Hash;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
@@ -254,7 +254,7 @@ internal sealed class IncrementalStore
     {
         foreach ((string id, CachedAction record) in actions)
         {
-            if (!planned.Contains(id) && !record.Outputs.Keys.Any(File.Exists))
+            if (!planned.Contains(id) && !record.Outputs.Keys.Any(PathProbe.IsFile))
             {
                 actions.TryRemove(id, out _);
             }
@@ -274,7 +274,7 @@ internal sealed class IncrementalStore
     /// </summary>
     public void Save(IReadOnlyDictionary<string, CachedAction> records)
     {
-        if (File.Exists(path) && saved.Count == records.Count &&
+        if (PathProbe.IsFile(path) && saved.Count == records.Count &&
             records.All(pair => saved.TryGetValue(pair.Key, out CachedAction? kept) && ReferenceEquals(kept, pair.Value)))
         {
             return;
@@ -328,7 +328,7 @@ internal static class AtomicFiles
         }
         finally
         {
-            if (File.Exists(temporary))
+            if (PathProbe.IsFile(temporary))
             {
                 File.Delete(temporary);
             }
@@ -361,7 +361,7 @@ internal static class Fingerprints
     internal static bool WrittenSince(string path, DateTime moment)
     {
         DateTime written = File.GetLastWriteTimeUtc(path);
-        return (written >= moment - ClockStep && written <= DateTime.UtcNow + ClockStep) || (!File.Exists(path) && !Directory.Exists(path));
+        return (written >= moment - ClockStep && written <= DateTime.UtcNow + ClockStep) || (!PathProbe.IsFile(path) && !PathProbe.IsDirectory(path));
     }
 
     /// <summary>
@@ -412,16 +412,17 @@ internal static class Fingerprints
     /// 자신은 빼지 않는다(out 아래를 직접 선언한
     /// Generated 같은 루트 포함). headersOnly가 아니면(DeclaredInputs·Toolchain) .git만 뺀다.
     /// </summary>
-    public static IEnumerable<string> TreeFiles(string root, bool headersOnly, string? exclude = null, string? buildRoot = null)
+    /// <param name="tree">폴더 목록의 기억이다(<see cref="ReadAhead"/>). 없으면 폴더마다 지금 읽는다.</param>
+    public static IEnumerable<string> TreeFiles(string root, bool headersOnly, string? exclude = null, string? buildRoot = null, SourceTreeSnapshot? tree = null)
     {
-        var pending = new Stack<string>();
+        tree ??= new();
+        var pending = new Stack<(string Directory, bool Link)>();
         var visited = new HashSet<string>(NativeToolchains.PathComparer);
-        pending.Push(DirectoryPath.Full(root));
+        pending.Push((DirectoryPath.Full(root), true));
         while (pending.Count != 0)
         {
-            string directory = pending.Pop();
-            var directoryInfo = new DirectoryInfo(directory);
-            string identity = directoryInfo.ResolveLinkTarget(true)?.FullName ?? directoryInfo.FullName;
+            (string directory, bool link) = pending.Pop();
+            string identity = (link ? new DirectoryInfo(directory).ResolveLinkTarget(true)?.FullName : null) ?? directory;
             // root include가 out의 병렬 action 임시 폴더까지 탐색하면 생성/삭제와 경합한다.
             // Generated/SDK include처럼 out 내부를 직접 선언한 root는 독립 입력으로 검사한다.
             if (!visited.Add(identity) ||
@@ -432,7 +433,8 @@ internal static class Fingerprints
                 continue;
             }
 
-            foreach (string file in Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal))
+            SourceDirectory listing = tree.Directory(directory) ?? throw new DirectoryNotFoundException($"Could not find a part of the path '{directory}'.");
+            foreach (string file in listing.Files.Select(name => Path.Join(directory, name)).Order(StringComparer.Ordinal))
             {
                 if (!headersOnly || HeaderExtensions.Contains(Path.GetExtension(file)))
                 {
@@ -440,19 +442,50 @@ internal static class Fingerprints
                 }
             }
 
-            foreach (string child in Directory.EnumerateDirectories(directory).OrderDescending(StringComparer.Ordinal))
+            foreach ((string child, string name, bool childLink) in listing.Directories.Select(entry => (Path.Join(directory, entry.Name), entry.Name, entry.Link))
+                .OrderByDescending(entry => entry.Item1, StringComparer.Ordinal))
             {
-                if (!ExcludedChild(child, headersOnly))
+                if (!ExcludedChild(child, name, headersOnly, tree))
                 {
-                    pending.Push(child);
+                    pending.Push((child, childLink));
                 }
             }
         }
     }
 
-    private static bool ExcludedChild(string child, bool headersOnly)
+    /// <summary>
+    /// roots 아래의 폴더 목록을 여러 개씩 함께 읽어 둔다. 폴더를 여는 것은 CPU가 아니라 기다림이라(백신이 바쁜 PC에서 하나에 수 ms), <see cref="TreeFiles"/>가
+    /// 하나씩 열면 큰 타깃의 입력 확인이 1분 넘게 걸린다. 결과는 TreeFiles에 넘긴다. 읽지 못한 폴더는 두고, TreeFiles가 그 오류를 낸다.
+    /// </summary>
+    internal static SourceTreeSnapshot ReadAhead(IEnumerable<string> roots, bool headersOnly, string? exclude, string? buildRoot, CancellationToken cancellationToken = default)
     {
-        string name = Path.GetFileName(child);
+        var tree = new SourceTreeSnapshot();
+        string[] starts = [.. roots.Select(DirectoryPath.Full).Distinct(NativeToolchains.PathComparer)];
+        HashSet<string> started = starts.ToHashSet(NativeToolchains.PathComparer);
+        HashSet<string> skipped = new[] { exclude, headersOnly && buildRoot is not null ? Path.Combine(buildRoot, "out") : null }.OfType<string>().Select(DirectoryPath.Full)
+            .ToHashSet(NativeToolchains.PathComparer);
+        ParallelReads.Walk(starts, directory =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return tree.Directory(directory) is not SourceDirectory listing || (headersOnly && !started.Contains(directory) && IsOtherOutput(listing)) ? []
+                    : [.. listing.Directories.Where(child => !child.Link && child.Name != ".git" && !(headersOnly && child.Name.StartsWith('.')))
+                        .Select(child => Path.Join(directory, child.Name)).Where(child => !skipped.Contains(child))];
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return [];
+            }
+        });
+        return tree;
+    }
+
+    // Rocks 출력 표지는 네이티브 엔진 잠금(.native-build.lock)과 CLI 호출 잠금(.rocks-invocation.lock) 둘이다.
+    private static bool IsOtherOutput(SourceDirectory listing) => listing.HasFile(".native-build.lock") || listing.HasFile(".rocks-invocation.lock");
+
+    private static bool ExcludedChild(string child, string name, bool headersOnly, SourceTreeSnapshot tree)
+    {
         if (name == ".git")
         {
             return true;
@@ -463,15 +496,23 @@ internal static class Fingerprints
             return false;
         }
         // 실측: .claude/worktrees 아래 헤더가 FoundationTests 액션 key에 들어가 다른 작업 사본의 편집이 이 빌드를 깨뜨렸다.
-        // Rocks 출력 표지는 네이티브 엔진 잠금(.native-build.lock)과 CLI 호출 잠금(.rocks-invocation.lock) 둘이다.
-        if (name.StartsWith('.') || File.Exists(Path.Combine(child, ".native-build.lock")) ||
-            File.Exists(Path.Combine(child, ".rocks-invocation.lock")))
+        if (name.StartsWith('.'))
         {
             return true;
         }
 
-        string git = Path.Combine(child, ".git");
-        if (!File.Exists(git) && !Directory.Exists(git))
+        // 목록을 읽은 뒤 사라진 폴더는 빼지 않는다. 들어갈 때 오류가 난다.
+        if (tree.Directory(child) is not SourceDirectory inside)
+        {
+            return false;
+        }
+
+        if (IsOtherOutput(inside))
+        {
+            return true;
+        }
+
+        if (!inside.HasFile(".git") && !inside.HasDirectory(".git"))
         {
             return false;
         }
@@ -507,17 +548,21 @@ internal static class Fingerprints
     {
         var files = new SortedSet<string>(NativeToolchains.PathComparer);
         var tokens = new List<string>();
-        foreach (string path in paths.Distinct(NativeToolchains.PathComparer))
+        string[] distinct = [.. paths.Distinct(NativeToolchains.PathComparer)];
+        SourceTreeSnapshot? tree = null;
+        foreach (string path in distinct)
         {
             cancellationToken.ThrowIfCancellationRequested();
             tokens.Add(path);
-            if (File.Exists(path))
+            if (PathProbe.IsFile(path))
             {
                 files.Add(path);
             }
-            else if (Directory.Exists(path))
+            else if (PathProbe.IsDirectory(path))
             {
-                foreach (string file in memo?.Tree(path, headersOnly, exclude, buildRoot) ?? TreeFiles(path, headersOnly, exclude, buildRoot))
+                // 첫 폴더를 만나면 남은 폴더까지 함께 읽는다.
+                tree ??= memo is null ? ReadAhead(distinct.Where(PathProbe.IsDirectory), headersOnly, exclude, buildRoot, cancellationToken) : null;
+                foreach (string file in memo?.Tree(path, headersOnly, exclude, buildRoot) ?? TreeFiles(path, headersOnly, exclude, buildRoot, tree))
                 {
                     if (skip is null || !skip(file))
                     {
@@ -531,11 +576,22 @@ internal static class Fingerprints
             }
         }
 
-        foreach (string file in files)
+        string[] ordered = [.. files];
+        var hashes = new string[ordered.Length];
+        memo?.Load(ordered);
+        if (memo is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            tokens.Add(file);
-            tokens.Add(memo?.Raw(file) ?? FileHash(file));
+            ParallelReads.For(ordered.Length, index =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                hashes[index] = FileHash(ordered[index]);
+            });
+        }
+
+        for (int index = 0; index < ordered.Length; ++index)
+        {
+            tokens.Add(ordered[index]);
+            tokens.Add(memo?.Raw(ordered[index]) ?? hashes[index]);
         }
 
         return Strings(tokens);

@@ -1,4 +1,5 @@
 using Rocks.Build.Rules;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build.Descriptors;
 
@@ -226,8 +227,8 @@ public sealed class DescriptorModuleSet
         foreach (PluginDescriptor plugin in enabled.Except(atRunTime).Concat(atRunTime.Except(enabled)))
         {
             string? reason = plugin.GameFeature is not null ? "is a game feature"
-                : Directory.Exists(Path.Combine(plugin.RootDirectory, "Content")) ? "has a Content folder"
-                : Directory.Exists(Path.Combine(plugin.RootDirectory, "Config")) ? "has a Config folder"
+                : PathProbe.IsDirectory(Path.Combine(plugin.RootDirectory, "Content")) ? "has a Content folder"
+                : PathProbe.IsDirectory(Path.Combine(plugin.RootDirectory, "Config")) ? "has a Config folder"
                 : null;
             if (reason is null)
             {

@@ -425,7 +425,7 @@ public static class MetadataRunner
                     if (received is null)
                     {
                         // 받다 만 파일이 있으면 생성물과 섞인다.
-                        foreach ((_, string staged) in places.Where(place => Directory.Exists(place.Staged)))
+                        foreach ((_, string staged) in places.Where(place => PathProbe.IsDirectory(place.Staged)))
                         {
                             Directory.Delete(staged, true);
                             Directory.CreateDirectory(staged);
@@ -467,14 +467,14 @@ public static class MetadataRunner
                 string stagedSources = Path.Combine(StageRoot(run.Name), MetadataModule.SourceDirectoryName);
                 foreach (string relative in run.Headers.Select(MetadataModule.TypeSourceRelative).Append(MetadataModule.ModuleSourceName(run.Name)))
                 {
-                    if (!File.Exists(Path.Combine(stagedSources, relative)))
+                    if (!PathProbe.IsFile(Path.Combine(stagedSources, relative)))
                     {
                         throw new InvalidOperationException($"Module '{run.Name}': Rocks.MetaCompiler did not produce the generated source " +
                             $"'{relative.Replace('\\', '/')}'. Rebuild the host tools so that Rocks.Build.Cli and Rocks.MetaCompiler match.");
                     }
                 }
 
-                if (!File.Exists(StageBindingSchema(run.Name)))
+                if (!PathProbe.IsFile(StageBindingSchema(run.Name)))
                 {
                     throw new InvalidOperationException($"Module '{run.Name}': Rocks.MetaCompiler did not produce the Sparks binding schema. " +
                         "Rebuild the host tools so that Rocks.Build.Cli and Rocks.MetaCompiler match.");
@@ -704,7 +704,7 @@ public static class MetadataRunner
                 MetadataTemporaryCleanup.Finish([stage], pendingError is not null || commandFailed,
                     delete: path =>
                     {
-                        if (Directory.Exists(path))
+                        if (PathProbe.IsDirectory(path))
                         {
                             Directory.Delete(path, true);
                         }
@@ -742,7 +742,7 @@ public static class MetadataRunner
         var listings = new List<string>();
         for (int index = 0; !headerFrontEnd && index + 1 < arguments.Count; ++index)
         {
-            if (arguments[index] == "--include-dir" && !DirectoryPath.IsAtOrUnder(arguments[index + 1], stage) && Directory.Exists(arguments[index + 1]) &&
+            if (arguments[index] == "--include-dir" && !DirectoryPath.IsAtOrUnder(arguments[index + 1], stage) && PathProbe.IsDirectory(arguments[index + 1]) &&
                 !produced.Any(root => DirectoryPath.IsAtOrUnder(arguments[index + 1], root)))
             {
                 listings.Add(arguments[index + 1]);
@@ -813,7 +813,7 @@ public static class MetadataRunner
         {
             string target = Path.Combine(stageRoot, folder);
             Directory.CreateDirectory(target);
-            if (!Directory.Exists(published))
+            if (!PathProbe.IsDirectory(published))
             {
                 continue;
             }
@@ -876,7 +876,7 @@ public static class MetadataRunner
                     items.Add((file, final));
                 }
 
-                if (Directory.Exists(published))
+                if (PathProbe.IsDirectory(published))
                 {
                     foreach (string existing in Directory.EnumerateFiles(published, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                     {
@@ -905,7 +905,7 @@ public static class MetadataRunner
     {
         string name = Path.GetFileName(existing);
         string swapped = new(name.Select(c => char.IsUpper(c) ? char.ToLowerInvariant(c) : char.ToUpperInvariant(c)).ToArray());
-        return !string.Equals(name, swapped, StringComparison.Ordinal) && File.Exists(Path.Combine(Path.GetDirectoryName(existing)!, swapped));
+        return !string.Equals(name, swapped, StringComparison.Ordinal) && PathProbe.IsFile(Path.Combine(Path.GetDirectoryName(existing)!, swapped));
     }
 
     // module의 컴파일 환경에 보이는 의존 모듈이다(전파 정의 — ModuleVisibility, Docs/Design/BuildTargets 3.5절 BD8).

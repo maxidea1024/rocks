@@ -84,7 +84,7 @@ public static class NativeToolchains
         }
 
         string resourcePath = resource.StdOut.Trim();
-        if (Directory.Exists(resourcePath))
+        if (PathProbe.IsDirectory(resourcePath))
         {
             resourcePath = Path.GetFullPath(resourcePath);
             paths.Add(resourcePath);
@@ -96,7 +96,7 @@ public static class NativeToolchains
                 foreach (string relative in new[] { "lib/x86_64-unknown-windows-msvc", "lib/x86_64-pc-windows-msvc", "lib/windows" })
                 {
                     string directory = Path.Combine(resourcePath, relative);
-                    if (!Directory.Exists(directory))
+                    if (!PathProbe.IsDirectory(directory))
                     {
                         continue;
                     }
@@ -130,7 +130,7 @@ public static class NativeToolchains
                 string? value = environment.FirstOrDefault(pair => pair.Key.Equals(variable, StringComparison.OrdinalIgnoreCase)).Value;
                 foreach (string directory in (value ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
-                    if (Directory.Exists(directory))
+                    if (PathProbe.IsDirectory(directory))
                     {
                         paths.Add(directory);
                     }
@@ -144,7 +144,7 @@ public static class NativeToolchains
             string[] sdkSelect = sdkName is null ? [] : ["--sdk", sdkName];
             var sdk = await ProcessRunner.RunAsync(new ProcessSpec(xcrun, [.. sdkSelect, "--show-sdk-path"],
                 Directory.GetCurrentDirectory(), environment), cancellationToken);
-            if (sdk.ExitCode != 0 || !Directory.Exists(sdk.StdOut.Trim()))
+            if (sdk.ExitCode != 0 || !PathProbe.IsDirectory(sdk.StdOut.Trim()))
             {
                 throw new InvalidOperationException(sdkName is null ? "Cannot identify the macOS SDK."
                     : $"Cannot identify the {sdkName} SDK (install Xcode with the iOS platform): {sdk.StdErr.Trim()}");
@@ -283,7 +283,7 @@ public static class NativeToolchains
             ?? throw new AndroidNdkNotConfiguredException();
         root = PathSpelling.OnDisk(Path.GetFullPath(root));
         string properties = Path.Combine(root, "source.properties");
-        if (!File.Exists(properties))
+        if (!PathProbe.IsFile(properties))
         {
             throw new FileNotFoundException("Not an Android NDK directory (source.properties missing).", properties);
         }
@@ -299,7 +299,7 @@ public static class NativeToolchains
         string lld = Path.Combine(bin, "ld.lld" + executable);
         foreach (string tool in new[] { compiler, archiver, lld })
         {
-            if (!File.Exists(tool))
+            if (!PathProbe.IsFile(tool))
             {
                 throw new FileNotFoundException("Android NDK tool is missing.", tool);
             }
@@ -356,7 +356,7 @@ public static class NativeToolchains
         string header = Path.Combine(toolsInstallDirectory, "include", "yvals_core.h");
         try
         {
-            return File.Exists(header) ? (File.ReadAllText(header), null) : (null, header + " does not exist");
+            return PathProbe.IsFile(header) ? (File.ReadAllText(header), null) : (null, header + " does not exist");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -536,7 +536,7 @@ public static class NativeToolchains
             var found = await ProcessRunner.RunAsync(new ProcessSpec(xcrun, ["--find", tool],
                 Directory.GetCurrentDirectory(), environment), cancellationToken);
             string path = found.StdOut.Trim();
-            if (found.ExitCode != 0 || !File.Exists(path))
+            if (found.ExitCode != 0 || !PathProbe.IsFile(path))
             {
                 throw new InvalidOperationException($"Cannot find {tool} with xcrun --find: {found.StdErr}");
             }
@@ -547,10 +547,10 @@ public static class NativeToolchains
         string compiler = IsXcrunShim(compilerPath) ? await FindAsync("clang++") : compilerPath;
         string resolved = new FileInfo(compiler).ResolveLinkTarget(true)?.FullName ?? compiler;
         string? ld = new[] { Path.GetDirectoryName(compiler)!, Path.GetDirectoryName(resolved)! }
-            .Select(directory => Path.Combine(directory, "ld")).FirstOrDefault(File.Exists);
+            .Select(directory => Path.Combine(directory, "ld")).FirstOrDefault(PathProbe.IsFile);
         ld ??= await FindAsync("ld");
         string lto = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(resolved)!, "..", "lib", "libLTO.dylib"));
-        if (!File.Exists(lto))
+        if (!PathProbe.IsFile(lto))
         {
             throw new InvalidOperationException("Cannot find libLTO.dylib for the compiler: " + lto);
         }
@@ -571,14 +571,14 @@ public static class NativeToolchains
         // ANDROID_HOME을 먼저 본다(Build/SelectAndroidNdk.ps1과 같은 순서).
         sdk = Environment.GetEnvironmentVariable("ANDROID_HOME") ?? Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT") ?? sdk;
         string ndkRoot = Path.Combine(sdk, "ndk");
-        if (!Directory.Exists(ndkRoot))
+        if (!PathProbe.IsDirectory(ndkRoot))
         {
             return null;
         }
 
         return Directory.EnumerateDirectories(ndkRoot)
             .Select(path => (path, version: Version.TryParse(Path.GetFileName(path), out var parsed) ? parsed : null))
-            .Where(item => item.version != null && File.Exists(Path.Combine(item.path, "source.properties")))
+            .Where(item => item.version != null && PathProbe.IsFile(Path.Combine(item.path, "source.properties")))
             .OrderByDescending(item => item.version).Select(item => item.path).FirstOrDefault();
     }
 
@@ -587,7 +587,7 @@ public static class NativeToolchains
     private static string? FindBeside(string directory, string name)
     {
         string candidate = Path.Combine(directory, name);
-        return File.Exists(candidate) ? candidate : null;
+        return PathProbe.IsFile(candidate) ? candidate : null;
     }
 
     private static string FindFirst(IReadOnlyDictionary<string, string?> environment, string[] candidates)

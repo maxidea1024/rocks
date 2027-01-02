@@ -11,6 +11,8 @@ internal static class FileIdentityTests
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, "file-identity")).FullName;
         CheckPaths(folder, pass);
+        CheckProbe(Directory.CreateDirectory(Path.Combine(folder, "probe")).FullName, pass);
+        CheckTrees(Directory.CreateDirectory(Path.Combine(folder, "trees")).FullName, pass);
         CheckNativeRecords(Directory.CreateDirectory(Path.Combine(folder, "native")).FullName);
         CheckStepRecords(Directory.CreateDirectory(Path.Combine(folder, "steps")).FullName);
         pass("file identity: after a power loss, fresh outputs are hashed again and lost contents are found");
@@ -40,6 +42,85 @@ internal static class FileIdentityTests
         }
 
         pass("file identity: files, long paths, directories and missing files");
+    }
+
+    // 열지 않고 묻는 답은 어떤 철자에서도 .NET의 답과 같아야 한다.
+    private static void CheckProbe(string folder, Action<string> pass)
+    {
+        string file = Path.Combine(folder, "파일.txt");
+        File.WriteAllText(file, "content");
+        string child = Directory.CreateDirectory(Path.Combine(folder, "child")).FullName;
+        string distant = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, new string('a', 120), new string('b', 120))).FullName, "long.txt");
+        File.WriteAllText(distant, "long path");
+        List<string?> spellings = [null, "", " ", file, child, distant, Path.GetDirectoryName(distant), file.Replace('\\', '/'), file.ToUpperInvariant(), file + " ", file + ".", file + "/", child + "/",
+            child + ".", child + "/../파일.txt", child + "/..", Path.Combine(folder, "missing"), Path.Combine(folder, "missing", "file"), Path.Combine(file, "under a file"), Path.GetPathRoot(folder),
+            Path.GetRelativePath(Directory.GetCurrentDirectory(), file), ".", "..", "a\0b", "*", "NUL"];
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(folder, "to file"), file);
+            Directory.CreateSymbolicLink(Path.Combine(folder, "to folder"), child);
+            File.CreateSymbolicLink(Path.Combine(folder, "to nothing"), Path.Combine(folder, "missing"));
+            spellings.AddRange(new[] { "to file", "to folder", "to nothing" }.Select(name => Path.Combine(folder, name)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine("  path probe: symbolic links were not checked: " + error.Message);
+        }
+
+        foreach (string? path in spellings)
+        {
+            Check(PathProbe.IsFile(path) == File.Exists(path) && PathProbe.IsDirectory(path) == Directory.Exists(path), $"path probe of '{path}'");
+        }
+
+        // 지우고 만든 것이 바로 보인다.
+        File.Delete(file);
+        Check(!PathProbe.IsFile(file), "a deleted file is gone");
+        Directory.CreateDirectory(file);
+        Check(PathProbe.IsDirectory(file) && !PathProbe.IsFile(file), "a folder in the place of the file is seen");
+        pass("path probe: the answers match File.Exists and Directory.Exists for every spelling");
+    }
+
+    // 함께 읽어 둔 목록으로 연 파일은 폴더마다 읽은 것과 순서까지 같아야 한다.
+    private static void CheckTrees(string folder, Action<string> pass)
+    {
+        foreach (string file in new[] { "b.h", "a.h", "B/b.h", "b-1/c.h", "b/d.hpp", "b/skip.txt", ".hidden/h.h", "copy/.git/x", "copy/c.h", "output/.native-build.lock", "output/o.h",
+                     "cli/.rocks-invocation.lock", "cli/i.h", "out/target/g.h", "deep/1/2/3/4.h" })
+        {
+            string path = Path.Combine(folder, "root", file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, file);
+        }
+
+        string root = Path.Combine(folder, "root");
+        string exclude = Path.Combine(root, "out", "target");
+        foreach (bool headersOnly in new[] { true, false })
+        {
+            foreach (string start in new[] { root, Path.Combine(root, "output"), exclude, Path.Combine(root, "copy") })
+            {
+                SourceTreeSnapshot ahead = Fingerprints.ReadAhead([start], headersOnly, exclude, root);
+                string[] together = [.. Fingerprints.TreeFiles(start, headersOnly, exclude, root, ahead)];
+                Check(together.Length != 0 && together.SequenceEqual(Fingerprints.TreeFiles(start, headersOnly, exclude, root)), $"listing {start} (headers only: {headersOnly})");
+            }
+        }
+
+        string[] headers = [.. Fingerprints.TreeFiles(root, true, exclude, root).Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))];
+        string[] expected = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? ["a.h", "b.h", "B/b.h", "B/d.hpp", "b-1/c.h", "deep/1/2/3/4.h"]
+            : ["a.h", "b.h", "B/b.h", "b/d.hpp", "b-1/c.h", "deep/1/2/3/4.h"];
+        Check(headers.Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal)), "listed headers: " + string.Join(", ", headers));
+        string digest = Fingerprints.Paths([root], true, exclude, root);
+        Check(digest == Fingerprints.Paths([root], true, exclude, root, new FileDigests()), "the digest is the same with and without a memo");
+        File.AppendAllText(Path.Combine(root, "deep", "1", "2", "3", "4.h"), " changed");
+        Check(digest != Fingerprints.Paths([root], true, exclude, root), "a changed header changes the digest");
+        try
+        {
+            Fingerprints.Paths([root, Path.Combine(root, "missing")], true, exclude, root);
+            Check(false, "a missing input must be an error");
+        }
+        catch (FileNotFoundException)
+        {
+        }
+
+        pass("input listing: folders read ahead give the same files in the same order");
     }
 
     private static void CheckWindows(string folder, string plain, string empty, string distant, Action<string> pass)

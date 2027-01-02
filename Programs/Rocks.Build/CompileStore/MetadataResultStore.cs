@@ -3,6 +3,7 @@ using System.Collections.Frozen;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -89,7 +90,7 @@ public sealed class MetadataResultStore
         foreach ((string path, StoreEntry entry) in store.Candidates(key, () => { }))
         {
             string[] probes = [.. entry.Includes.Rivals.Select(workspace.Localize)];
-            if (entry.Outputs.Count != 1 || !probes.All(File.Exists))
+            if (entry.Outputs.Count != 1 || !probes.All(PathProbe.IsFile))
             {
                 continue;
             }

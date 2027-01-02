@@ -46,22 +46,8 @@ internal readonly record struct FileIdentity(long Size, long ModifiedTicks, stri
     internal static bool TryGetByName(string path, out FileIdentity identity)
     {
         identity = default;
-        if (byNameMissing)
+        if (!PathProbe.TryStat(path, out PathStat information))
         {
-            return false;
-        }
-
-        FileStatBasicInformation information;
-        try
-        {
-            if (!GetFileInformationByName(path, FileStatBasicByNameInfo, out information, (uint)Marshal.SizeOf<FileStatBasicInformation>()))
-            {
-                return false;
-            }
-        }
-        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
-        {
-            byNameMissing = true;
             return false;
         }
 
@@ -95,12 +81,6 @@ internal readonly record struct FileIdentity(long Size, long ModifiedTicks, stri
 
     private static string IdText(uint volume, uint high, uint low) => FormattableString.Invariant($"{volume:x8}:{high:x8}{low:x8}");
 
-    // 이 Windows에 GetFileInformationByName이 없다. 한 번 확인하면 다시 부르지 않는다.
-    private static volatile bool byNameMissing;
-
-    // FILE_INFO_BY_NAME_CLASS의 값이다(minwinbase.h).
-    private const int FileStatBasicByNameInfo = 3;
-
     private const uint FileReadAttributes = 0x80;
 
     private const uint ShareAll = 0x7;
@@ -130,28 +110,6 @@ internal readonly record struct FileIdentity(long Size, long ModifiedTicks, stri
         return true;
     }
 
-    // FILE_STAT_BASIC_INFORMATION이다(winnt.h).
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FileStatBasicInformation
-    {
-        public long FileId;
-        public long CreationTime;
-        public long LastAccessTime;
-        public long LastWriteTime;
-        public long ChangeTime;
-        public long AllocationSize;
-        public long EndOfFile;
-        public uint FileAttributes;
-        public uint ReparseTag;
-        public uint NumberOfLinks;
-        public uint DeviceType;
-        public uint DeviceCharacteristics;
-        public uint Reserved;
-        public long VolumeSerialNumber;
-        public ulong FileId128Low;
-        public ulong FileId128High;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct ByHandleFileInformation
     {
@@ -169,10 +127,6 @@ internal readonly record struct FileIdentity(long Size, long ModifiedTicks, stri
         public uint FileIndexHigh;
         public uint FileIndexLow;
     }
-
-    [DllImport("api-ms-win-core-file-l2-1-4.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetFileInformationByName(string name, int informationClass, out FileStatBasicInformation information, uint size);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
