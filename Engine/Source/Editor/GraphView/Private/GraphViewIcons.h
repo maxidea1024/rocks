@@ -18,6 +18,11 @@ inline constexpr ui::VectorImageKey FindNode = ui::VectorImageKey::FromPath("Gra
 inline constexpr ui::VectorImageKey FindComment =
     ui::VectorImageKey::FromPath("GraphView/FindComment");
 
+// 이동 줄에서 지금 그래프가 주 그래프인지 하위 그래프인지다(24 px — UE GraphEditor.EventGraph_24x와
+// GraphEditor.SubGraph_24x).
+inline constexpr ui::VectorImageKey MainGraph = ui::VectorImageKey::FromPath("GraphView/MainGraph");
+inline constexpr ui::VectorImageKey SubGraph = ui::VectorImageKey::FromPath("GraphView/SubGraph");
+
 // 화살표의 머리다(오른쪽을 가리킨다 — 진행 방향으로 돌려 그린다, 11.4.23절 GD-V170).
 inline constexpr ui::VectorImageKey ArrowHead = ui::VectorImageKey::FromPath("GraphView/ArrowHead");
 

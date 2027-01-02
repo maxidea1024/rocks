@@ -5,7 +5,6 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -49,7 +48,7 @@ Result<void> GraphActionTreeRow::Initialize() noexcept {
     }
 
     auto ready =
-        ui::EnableEllipsis(*name.Value(), allocator_, actions_.Shaper(), ui::NormalFontSize);
+        ui::EnableEllipsis(*name.Value(), allocator_, actions_.Shaper(), actions_.RowFontSize());
     if (ready) {
         ready = swatch.Value()->SetSize(GraphActionSwatchSize);
     }
@@ -101,8 +100,9 @@ Result<void> GraphActionTreeRow::Bind(ui::TableItem item) noexcept {
     // 이름은 실행 중 값이다(등록 서술의 영어 원문 — 서술 문구 규칙 GD-V11).
     const ui::Typeface typeface =
         actions_.IsCategoryKey(item.key) ? ui::Typeface::Bold : ui::Typeface::Regular;
-    auto bound = name_->BindText(Text::FromValue(actions_.KeyLabel(item.key)), actions_.Shaper(),
-                                 ui::FontStyle{.typeface = typeface, .size = ui::NormalFontSize});
+    auto bound =
+        name_->BindText(Text::FromValue(actions_.KeyLabel(item.key)), actions_.Shaper(),
+                        ui::FontStyle{.typeface = typeface, .size = actions_.RowFontSize()});
     if (bound) {
         Array<ui::TextByteRange> ranges(allocator_);
         bound = actions_.KeyHighlights(item.key, ranges);
@@ -127,7 +127,7 @@ Result<void> GraphActionTreeRow::Bind(ui::TableItem item) noexcept {
                                                     : ui::Visibility::HitTestInvisible);
         if (!shortcut.IsEmpty()) {
             bound = shortcut_->BindText(shortcut, actions_.Shaper(),
-                                        ui::FontStyle{.size = ui::NormalFontSize});
+                                        ui::FontStyle{.size = actions_.RowFontSize()});
         }
     }
 

@@ -672,6 +672,7 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
+    SyncStateTexts();
     // marquee는 그래프 좌표로 쥐고 보기가 바뀔 때마다 패널 좌표로 다시 놓는다(자동 pan).
     Optional<Box2<float>> marquee;
     if (const Optional<Box2<float>> box = MarqueeBox()) {

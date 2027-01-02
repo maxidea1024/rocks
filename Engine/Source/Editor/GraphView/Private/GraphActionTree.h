@@ -12,6 +12,7 @@
 #include <Localization/Text.h>
 #include <NodeGraphTools/GraphActionSearch.h>
 #include <NodeGraphTools/GraphActions.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Lists/TableRowSource.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -108,9 +109,16 @@ public:
     // 항목의 키 글자다(분류·모르는 키·키가 없는 항목이면 빈 Text).
     Text KeyShortcut(uint64 key) const noexcept;
 
-    void SetRowMetrics(float height, float gap) noexcept {
+    // 행의 높이, 칸 사이 간격, 글자 크기다. 행을 만들기 전에 정한다. 이미 있는 행은 다음에 묶을 때
+    // 새 크기를 쓴다.
+    void SetRowMetrics(float height, float gap, float fontSize) noexcept {
         rowHeight_ = height;
         rowGap_ = gap;
+        rowFontSize_ = fontSize;
+    }
+
+    float RowFontSize() const noexcept {
+        return rowFontSize_;
     }
 
     float RowHeight() const noexcept {
@@ -161,6 +169,7 @@ private:
     usize shownCount_ = 0;
     float rowHeight_ = 0;
     float rowGap_ = 0;
+    float rowFontSize_ = ui::NormalFontSize;
     GraphActionKeyText keyText_;
     Delegate<Optional<LinearColor>(const nodegraph::GraphActionEntry&)> swatch_;
 };

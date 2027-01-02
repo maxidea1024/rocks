@@ -369,6 +369,21 @@ TEST(GraphView_ActionMenuRowsClickAndToolTip) {
     CHECK(!menu.ChooseEntry(42));
 }
 
+// 기본 크기는 UE와 같다: 내용 400에 둘레 5, 글자 9.
+TEST(GraphView_ActionMenuMetrics) {
+    MenuBench bench(SampleEntries);
+    REQUIRE(bench.ok);
+    const GraphActionMenu& menu = *bench.menu;
+    CHECK(menu.ComputeDesiredSize(1.0f) == (Vec2{410, 410}));
+    CHECK(menu.Style().rowFontSize == 9.0f);
+    const ui::Geometry& search = menu.SearchField()->GetGeometry();
+    const ui::Geometry& tree = menu.Tree()->GetGeometry();
+    const auto above = search.WindowBounds();
+    const auto below = tree.WindowBounds();
+    REQUIRE(above && below);
+    CHECK(below.Value().min.y - above.Value().max.y == menu.Style().searchGap);
+}
+
 TEST(GraphView_ActionMenuHighlights) {
     MenuBench bench(SampleEntries);
     REQUIRE(bench.ok);

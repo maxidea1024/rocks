@@ -20,6 +20,11 @@ namespace rocks::editor {
 inline constexpr float GraphCommentTitleTint = 0.6f;
 // 제목 글자 둘레 여백이다(왼쪽·위·오른쪽·아래 — UE 바깥 3 + 제목 띠 (10, 5, 5, 3)).
 inline constexpr GraphMargin GraphCommentTitlePadding{13.0f, 8.0f, 8.0f, 6.0f};
+// 제목 글자의 그림자다(UE Graph.CommentBlock.Title).
+inline constexpr Vec2 GraphCommentTitleShadowOffset{1.5f, 1.5f};
+inline constexpr LinearColor GraphCommentTitleShadowColor{0.0f, 0.0f, 0.0f, 0.7f};
+// 이보다 밝은 글자에만 그림자를 둔다.
+inline constexpr float GraphCommentShadowTextLuminance = 0.5f;
 // 제목 글자를 접는 폭은 상자 폭에서 이만큼 뺀 값이다(UE GetWrapAt).
 inline constexpr float GraphCommentWrapInset = 32.0f;
 // 오른쪽 아래 크기 조절 손잡이의 크기와 가장자리 간격이다(UE Comment_Handle 16·Fudge 3).

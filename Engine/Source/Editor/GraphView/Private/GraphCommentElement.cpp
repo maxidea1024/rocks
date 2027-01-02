@@ -106,12 +106,21 @@ Result<void> GraphCommentElement::RebuildTitle() noexcept {
         title_ = {};
     }
 
+    const LinearColor text = GraphCommentTextColor(CommentTitleColor(color_));
     auto made = MakeCommentLabel(allocator_, shaper_, text_.View(),
                                  ui::FontStyle{ui::Typeface::Bold, static_cast<float>(fontSize_)},
-                                 GraphCommentTextColor(CommentTitleColor(color_)),
-                                 size_.x - GraphCommentWrapInset);
+                                 text, size_.x - GraphCommentWrapInset);
     if (!made) {
         return Result<void>::Failure(made.Error());
+    }
+
+    // 밝은 바탕의 어두운 글자에는 검은 그림자가 번져 보이므로 두지 않는다.
+    if (text.Luminance() > GraphCommentShadowTextLuminance) {
+        if (auto shaded = made.Value()->SetParagraphStyle({}, GraphCommentTitleShadowOffset,
+                                                          GraphCommentTitleShadowColor);
+            !shaded) {
+            return shaded;
+        }
     }
 
     if (auto added = TryAddChild(made.Value()); !added) {

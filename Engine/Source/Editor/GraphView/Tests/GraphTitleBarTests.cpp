@@ -170,6 +170,20 @@ TEST(GraphView_TitleBarDropsTheOldDocument) {
     CHECK(title.bar->Trail()->CrumbCount() == 1u && title.CrumbIs(0, "Other"));
 }
 
+// 크기는 UE의 제목 줄과 같다: 그림 20에 여백을 더한 단추, 그림 24에 위아래 5를 더한 줄.
+TEST(GraphView_TitleBarMetrics) {
+    TitleBarBench title;
+    REQUIRE(title.ok);
+    CHECK(title.bar->BackButton()->GetGeometry().size == (Vec2{34, 30}));
+    CHECK(title.bar->ForwardButton()->GetGeometry().size == (Vec2{34, 30}));
+    CHECK(title.bar->GetGeometry().size.y >= 38.0f);
+    // 두 단추는 맞닿는다.
+    const auto back = title.bar->BackButton()->GetGeometry().WindowBounds();
+    const auto forward = title.bar->ForwardButton()->GetGeometry().WindowBounds();
+    REQUIRE(back && forward);
+    CHECK(back.Value().max.x == forward.Value().min.x);
+}
+
 // 좁으면 경로만 줄고 단추는 그대로다.
 TEST(GraphView_TitleBarNarrow) {
     TitleBarBench title;

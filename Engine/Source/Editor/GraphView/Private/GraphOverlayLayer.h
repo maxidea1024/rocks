@@ -10,6 +10,8 @@
 
 namespace rocks::editor {
 
+class GraphZoomText;
+
 // marquee 점선의 대시 길이다(패널 px — 대시와 틈이 같다, UE Old/DashedBorder.png 근사).
 inline constexpr float GraphMarqueeDashLength = 3.0f;
 // marquee 점선 두께다(패널 px).
@@ -22,11 +24,14 @@ inline constexpr float GraphSliceDashLength = 8.0f;
 inline constexpr float GraphSliceLineThickness = 2.0f;
 // 연결 drag 피드백 상자의 커서에서 떨어진 거리다(패널 px — UE DecoratorAdjust = 커서 크기).
 inline constexpr Vec2 GraphConnectFeedbackOffset{16.0f, 16.0f};
-// 모서리 글의 글꼴·색·가장자리에서 떨어진 거리다(UE Graph.CornerText — BoldCondensed 48 pt = 64 px,
-// 거리 10).
-inline constexpr ui::FontStyle GraphCornerTextFont{ui::Typeface::BoldCondensed, 64.0f};
+// 모서리 글의 글꼴·색·가장자리에서 떨어진 거리다(UE Graph.CornerText — BoldCondensed 48, 거리 10.
+// FontStyle의 크기는 UE와 같은 단위다).
+inline constexpr ui::FontStyle GraphCornerTextFont{ui::Typeface::BoldCondensed, 48.0f};
 inline constexpr LinearColor GraphCornerTextColor{0.8f, 0.8f, 0.8f, 0.2f};
 inline constexpr float GraphCornerTextPadding = 10.0f;
+// 오른쪽 위의 "READ-ONLY"와 확대 글이 가장자리에서 떨어진 거리다(UE SGraphEditorImpl).
+inline constexpr float GraphReadOnlyTextPadding = 20.0f;
+inline constexpr float GraphZoomTextPadding = 5.0f;
 // 왼쪽 위 알림 상자가 가장자리에서 떨어진 거리다(모서리 글과 같다).
 inline constexpr float GraphNoticePadding = 10.0f;
 
@@ -41,6 +46,7 @@ class GraphOverlayLayer final : public ui::Element {
 
 public:
     explicit GraphOverlayLayer(Allocator& allocator) noexcept;
+    ~GraphOverlayLayer() noexcept override;
 
     // 그릴 marquee 사각형이다(패널 좌표 — 비우면 그리지 않는다).
     void SetMarquee(const Optional<Box2<float>>& panelBox) noexcept;
@@ -78,6 +84,22 @@ public:
         return notice_;
     }
 
+    // 오른쪽 위의 읽기 전용 글을 바꾼다(null이면 지운다). 배치 안에서도 부를 수 있다. 오류: 자식
+    // 더하기 실패(글은 없는 채다).
+    Result<void> SetReadOnlyLabel(const SharedPtr<ui::TextLabel>& label) noexcept;
+
+    const SharedPtr<ui::TextLabel>& ReadOnlyLabel() const noexcept {
+        return readOnly_;
+    }
+
+    // 오른쪽 위의 확대 글을 바꾼다(null이면 지운다). 배치 안에서도 부를 수 있다. 오류: 자식 더하기
+    // 실패(글은 없는 채다).
+    Result<void> SetZoomText(const SharedPtr<GraphZoomText>& zoom) noexcept;
+
+    const SharedPtr<GraphZoomText>& ZoomText() const noexcept {
+        return zoom_;
+    }
+
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
@@ -88,12 +110,17 @@ private:
     Result<void> PlaceFeedback(const ui::Geometry& geometry) noexcept;
     Result<void> PlaceCorner(const ui::Geometry& geometry) noexcept;
     Result<void> PlaceNotice(const ui::Geometry& geometry) noexcept;
+    // element를 재고 오른쪽 위에서 padding만큼 떨어진 곳에 놓는다.
+    Result<void> PlaceTopRight(ui::Element& element, const ui::Geometry& geometry,
+                               float padding) noexcept;
 
     Optional<Box2<float>> marquee_;
     Optional<GraphSliceLine> slice_;
     SharedPtr<ui::Element> feedback_;
     SharedPtr<ui::TextLabel> corner_;
     SharedPtr<ui::Element> notice_;
+    SharedPtr<ui::TextLabel> readOnly_;
+    SharedPtr<GraphZoomText> zoom_;
     Vec2 feedbackCursor_{};
     bool feedbackLeft_ = false;
 };

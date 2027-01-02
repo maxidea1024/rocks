@@ -1,6 +1,7 @@
 #include "GraphOverlayLayer.h"
 
 #include "GraphViewLog.h"
+#include "GraphZoomText.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/LineStyle.h>
@@ -12,6 +13,8 @@ GraphOverlayLayer::GraphOverlayLayer(Allocator& allocator) noexcept : Element(al
     // 포인터는 캔버스가 받는다.
     SetVisibility(ui::Visibility::HitTestInvisible);
 }
+
+GraphOverlayLayer::~GraphOverlayLayer() noexcept = default;
 
 void GraphOverlayLayer::SetMarquee(const Optional<Box2<float>>& panelBox) noexcept {
     if (panelBox == marquee_) {
@@ -95,6 +98,46 @@ Result<void> GraphOverlayLayer::SetNotice(const SharedPtr<ui::Element>& box) noe
     return Result<void>::Success();
 }
 
+Result<void> GraphOverlayLayer::SetReadOnlyLabel(const SharedPtr<ui::TextLabel>& label) noexcept {
+    if (readOnly_) {
+        (void)RemoveChild(*readOnly_);
+        readOnly_.Reset();
+    }
+
+    InvalidateLayout();
+    InvalidatePaint();
+    if (!label) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = TryAddChild(label); !added) {
+        return added;
+    }
+
+    readOnly_ = label;
+    return Result<void>::Success();
+}
+
+Result<void> GraphOverlayLayer::SetZoomText(const SharedPtr<GraphZoomText>& zoom) noexcept {
+    if (zoom_) {
+        (void)RemoveChild(*zoom_);
+        zoom_.Reset();
+    }
+
+    InvalidateLayout();
+    InvalidatePaint();
+    if (!zoom) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = TryAddChild(zoom); !added) {
+        return added;
+    }
+
+    zoom_ = zoom;
+    return Result<void>::Success();
+}
+
 void GraphOverlayLayer::SetFeedbackAnchor(Vec2 cursor, bool leftOfCursor) noexcept {
     if (cursor == feedbackCursor_ && leftOfCursor == feedbackLeft_) {
         return;
@@ -121,6 +164,18 @@ Result<void> GraphOverlayLayer::Arrange(const ui::Geometry& geometry) noexcept {
 
     if (notice_) {
         if (auto placed = PlaceNotice(geometry); !placed) {
+            return placed;
+        }
+    }
+
+    if (readOnly_) {
+        if (auto placed = PlaceTopRight(*readOnly_, geometry, GraphReadOnlyTextPadding); !placed) {
+            return placed;
+        }
+    }
+
+    if (zoom_) {
+        if (auto placed = PlaceTopRight(*zoom_, geometry, GraphZoomTextPadding); !placed) {
             return placed;
         }
     }
@@ -155,6 +210,20 @@ Result<void> GraphOverlayLayer::PlaceNotice(const ui::Geometry& geometry) noexce
     return notice_->Arrange(geometry.MakeChild(
         notice_->GetDesiredSize(),
         ui::AffineTransform2D{1, 0, 0, 1, GraphNoticePadding, GraphNoticePadding}, {}, {}));
+}
+
+Result<void> GraphOverlayLayer::PlaceTopRight(ui::Element& element, const ui::Geometry& geometry,
+                                              float padding) noexcept {
+    // 캔버스가 배치하다가 글을 바꾸므로 여기서 잰다(글 하나라 싸다).
+    const float scale = MeasuredLayoutScale();
+    if (auto measured = element.Prepass(scale > 0.0f ? scale : 1.0f); !measured) {
+        return measured;
+    }
+
+    const Vec2 size = element.GetDesiredSize();
+    return element.Arrange(geometry.MakeChild(
+        size, ui::AffineTransform2D{1, 0, 0, 1, geometry.size.x - padding - size.x, padding}, {},
+        {}));
 }
 
 Result<void> GraphOverlayLayer::PlaceFeedback(const ui::Geometry& geometry) noexcept {

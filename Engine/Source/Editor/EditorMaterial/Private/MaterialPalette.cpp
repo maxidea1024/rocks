@@ -19,7 +19,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral MaterialPaletteCategoryLabel =
-    Loc("MaterialEditor.Palette.Category", "Category:");
+    Loc("MaterialEditor.Palette.Category", "Category: ");
 constexpr TextLiteral MaterialPaletteCategoryNames[] = {
     Loc("MaterialEditor.Palette.All", "All"),
     Loc("MaterialEditor.Palette.Expressions", "Expressions"),
@@ -30,10 +30,9 @@ constexpr usize MaterialPaletteCategoryCount = 3;
 static_assert(sizeof(MaterialPaletteCategoryNames) / sizeof(TextLiteral) ==
               MaterialPaletteCategoryCount);
 
-// 탭 가장자리에서 내용까지와 줄 사이 간격이다(논리 px).
-constexpr float MaterialPaletteInset = 4.0f;
-constexpr float MaterialPaletteGap = 4.0f;
-constexpr float MaterialPaletteLabelGap = 6.0f;
+// 탭 가장자리에서 내용까지다(논리 px — UE SMaterialPalette의 SBorder). 줄과 줄 사이, 글과 상자
+// 사이에는 간격이 없다. 글 끝의 빈칸이 상자와 글을 뗀다.
+constexpr float MaterialPaletteInset = 2.0f;
 
 } // namespace
 
@@ -68,7 +67,7 @@ Result<void> MaterialPalette::Initialize() noexcept {
     }
 
     if (ready) {
-        ready = column.Value()->TryAddSlot(row.Value(), {.after = MaterialPaletteGap});
+        ready = column.Value()->TryAddSlot(row.Value(), {});
     }
 
     if (ready) {
@@ -118,8 +117,7 @@ Result<void> MaterialPalette::BuildCategoryRow(ui::StackPanel& row) noexcept {
                                                          : Text();
          })});
     if (ready) {
-        ready = row.TryAddSlot(label.Value(), {.after = MaterialPaletteLabelGap,
-                                               .alignment = ui::StackAlignment::Center});
+        ready = row.TryAddSlot(label.Value(), {.alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {

@@ -1,3 +1,4 @@
+#include "../Private/GraphZoomText.h"
 #include "GraphCanvasTestBench.h"
 
 #include <Core/Math/MathUtility.h>
@@ -267,6 +268,90 @@ TEST(GraphView_CanvasCornerText) {
     canvas.SetCornerText(Text());
     CHECK(canvas.CornerLabel() == nullptr);
     CHECK(bench.Paint());
+}
+
+// 확대 글: 단계를 바꾸면 또렷해졌다가 1초 동안 바래고, 같은 단계에서는 다시 또렷해지지 않는다.
+TEST(GraphView_CanvasZoomText) {
+    CHECK(editor::ComputeGraphZoomTextOpacity(0.0) == 1.0f);
+    CHECK(editor::ComputeGraphZoomTextOpacity(editor::GraphZoomTextFadePeriod * 0.25) == 1.0f);
+    CHECK(math::Abs(editor::ComputeGraphZoomTextOpacity(editor::GraphZoomTextFadePeriod * 0.5) -
+                    0.75f) <= Tolerance);
+    CHECK(editor::ComputeGraphZoomTextOpacity(editor::GraphZoomTextFadePeriod * 9.0) == 0.25f);
+
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = *bench.canvas;
+    GraphViewTransform view = canvas.View();
+    view.zoomLevel = GraphDefaultZoomLevel - 2;
+    canvas.SetView(view);
+    REQUIRE(bench.Paint());
+    const ui::TextLabel* label = canvas.ZoomLabel();
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "Zoom -2" && label->GetRenderOpacity() == 1.0f);
+    const auto placed = label->GetGeometry().WindowBounds();
+    REQUIRE(placed);
+    CHECK(math::Abs(CanvasViewport.x - placed.Value().max.x - 5.0f) <= Tolerance &&
+          math::Abs(placed.Value().min.y - 5.0f) <= Tolerance);
+
+    const auto wait = [&bench](double seconds) noexcept {
+        bench.clock.Advance(seconds);
+        bench.app.BeginFrame();
+        return bench.Paint();
+    };
+    REQUIRE(wait(editor::GraphZoomTextFadePeriod * 0.5));
+    CHECK(math::Abs(canvas.ZoomLabel()->GetRenderOpacity() - 0.75f) <= Tolerance);
+    REQUIRE(wait(editor::GraphZoomTextFadePeriod));
+    CHECK(canvas.ZoomLabel()->GetRenderOpacity() == 0.25f);
+
+    // 옮기기만 하면 그대로다.
+    view.viewOffset = view.viewOffset + Vec2{10, 0};
+    canvas.SetView(view);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.ZoomLabel()->GetRenderOpacity() == 0.25f);
+    view.zoomLevel = GraphDefaultZoomLevel;
+    canvas.SetView(view);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.ZoomLabel()->GetText() == "Zoom 1:1" &&
+          canvas.ZoomLabel()->GetRenderOpacity() == 1.0f);
+
+    canvas.SetShowsZoomText(false);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.ZoomLabel() == nullptr);
+    canvas.SetShowsZoomText(true);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.ZoomLabel() != nullptr);
+    REQUIRE(canvas.SetModel({}) && bench.Paint());
+    CHECK(canvas.ZoomLabel() == nullptr);
+}
+
+// 읽기 전용 글: 고칠 수 없을 때만 오른쪽 위에 있고, 끄면 없다.
+TEST(GraphView_CanvasReadOnlyText) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = *bench.canvas;
+    CHECK(canvas.ReadOnlyLabel() == nullptr);
+    canvas.SetReadOnly(true);
+    REQUIRE(bench.Paint());
+    const ui::TextLabel* label = canvas.ReadOnlyLabel();
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "READ-ONLY");
+    const auto placed = label->GetGeometry().WindowBounds();
+    REQUIRE(placed);
+    CHECK(math::Abs(CanvasViewport.x - placed.Value().max.x - 20.0f) <= Tolerance &&
+          math::Abs(placed.Value().min.y - 20.0f) <= Tolerance);
+
+    canvas.SetShowsReadOnlyText(false);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.ReadOnlyLabel() == nullptr);
+    canvas.SetShowsReadOnlyText(true);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.ReadOnlyLabel() != nullptr);
+    canvas.SetReadOnly(false);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.ReadOnlyLabel() == nullptr);
+    canvas.SetReadOnly(true);
+    REQUIRE(canvas.SetModel({}) && bench.Paint());
+    CHECK(canvas.ReadOnlyLabel() == nullptr);
 }
 
 // 알림: 왼쪽 위에 뜨고, 누름을 받지 않고, 글을 바꾸면 하나만 남고, 빈 글은 없앤다.

@@ -959,6 +959,21 @@ public:
     void SetNotice(const Text& text) noexcept;
     // 지금 알림의 상자다(없으면 null — 시험·진단).
     const ui::Element* NoticeBox() const noexcept;
+    // 오른쪽 위에 확대 단계("Zoom 1:1")를 보일지다. 기본은 켬이다. 단계가 바뀌면 또렷해졌다가
+    // 바랜다. 미리보기 그림처럼 보기를 옮기지 않는 캔버스는 끈다.
+    //
+    // 사용 예:
+    //   canvas->SetShowsZoomText(false);
+    void SetShowsZoomText(bool shows) noexcept;
+    // 고칠 수 없는 그래프의 오른쪽 위에 "READ-ONLY"를 크게 쓸지다. 기본은 켬이다. 고칠 수 없는
+    // 까닭을 다른 곳에서 알리는 창은 끈다(UE SGraphEditor의 ShowGraphStateOverlay).
+    //
+    // 사용 예:
+    //   canvas->SetShowsReadOnlyText(false);
+    void SetShowsReadOnlyText(bool shows) noexcept;
+    // 지금 보이는 두 글의 레이블이다(없으면 null — 시험·진단).
+    const ui::TextLabel* ZoomLabel() const noexcept;
+    const ui::TextLabel* ReadOnlyLabel() const noexcept;
     bool CanCutSelection() const noexcept;
     bool CanPasteClipboard() const noexcept;
     bool CanDuplicateSelection() const noexcept;
@@ -1840,6 +1855,8 @@ private:
     bool ControlDown(uint32 user) const noexcept;
     bool ShiftDown(uint32 user) const noexcept;
     bool AltDown(uint32 user) const noexcept;
+    // 확대 글과 읽기 전용 글을 지금 보기와 모델에 맞춘다(배치가 덧층을 놓기 전에 부른다).
+    void SyncStateTexts() noexcept;
     // 보기가 바뀌었다 — 다시 배치·그리고 알린다.
     void ViewChanged() noexcept;
     // 지금 그래프가 문서에 없으면 부모·주 그래프로 옮긴다(배치에서 — 통지 콜백 안에서 읽지 않는다).
@@ -2055,6 +2072,10 @@ private:
     SharedPtr<GraphCaptionLayer> captionLayer_;
     SharedPtr<GraphNodeMarkLayer> nodeMarkLayer_;
     SharedPtr<GraphOverlayLayer> overlayLayer_;
+    bool showsZoomText_ = true;
+    bool showsReadOnlyText_ = true;
+    // 읽기 전용 글을 보이기로 했는지다. 글을 만들지 못해도 참이라 배치마다 다시 만들지 않는다.
+    bool readOnlyTextWanted_ = false;
     SharedPtr<const GraphVisualRegistry> visuals_;
     // visuals_가 없을 때 쓰는 빈 등록표다(공통 기본색).
     GraphVisualRegistry defaultVisuals_;

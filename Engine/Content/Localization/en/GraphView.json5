@@ -572,6 +572,9 @@
       "source": "Set Quick Jump",
       "note": "Undo history entry"
     },
+    "GraphView.ReadOnly": {
+      "source": "READ-ONLY"
+    },
     "GraphView.RelinkConnection": {
       "source": "Relink Connection"
     },
@@ -616,6 +619,10 @@
     },
     "GraphView.WireToolTip.To": {
       "source": "{Node} >>"
+    },
+    "GraphView.Zoom": {
+      "source": "Zoom {Level}",
+      "note": "Shown over a graph: Level is a step such as -2, 1:1 or +3"
     }
   }
 }

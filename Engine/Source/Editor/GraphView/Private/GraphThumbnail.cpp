@@ -27,6 +27,9 @@ Result<void> GraphThumbnail::Construct(const Args& args) noexcept {
 
     GraphCanvas& canvas = *made.Value();
     canvas.SetReadOnly(true);
+    // 작은 그림에는 그래프의 이름만 쓴다(UE SGraphPreviewer).
+    canvas.SetShowsZoomText(false);
+    canvas.SetShowsReadOnlyText(false);
     canvas.SetNodeStyle(args.nodeStyle);
     canvas.SetVisuals(args.visuals);
     canvas.SetPinPresenter(args.presenter);

@@ -54,7 +54,7 @@ Result<void> GraphActionMenu::BuildParts() noexcept {
     }
 
     actions_ = actions.Value();
-    actions_->SetRowMetrics(style_.rowHeight, style_.rowGap);
+    actions_->SetRowMetrics(style_.rowHeight, style_.rowGap, style_.rowFontSize);
     auto tree = SharedPtr<ui::TreeView>::TryMake(allocator_, allocator_, *actions_);
     if (!tree) {
         return Result<void>::Failure(tree.Error());
@@ -193,7 +193,7 @@ void GraphActionMenu::SetStyle(const GraphActionMenuStyle& style) noexcept {
 
     style_ = style;
     if (tree_.Get() != nullptr) {
-        actions_->SetRowMetrics(style_.rowHeight, style_.rowGap);
+        actions_->SetRowMetrics(style_.rowHeight, style_.rowGap, style_.rowFontSize);
         if (auto height = tree_->SetRowHeight(style_.rowHeight); !height) {
             Log::Warning(LogGraphView,
                          "A node creation menu could not use row height {Height} ({Error})",

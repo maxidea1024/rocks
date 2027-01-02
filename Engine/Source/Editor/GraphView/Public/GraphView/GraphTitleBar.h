@@ -103,6 +103,8 @@ private:
     SharedPtr<ui::Frame> frame_;
     SharedPtr<ui::Button> back_;
     SharedPtr<ui::Button> forward_;
+    // 지금 그래프가 주 그래프인지 하위 그래프인지 보이는 그림이다.
+    SharedPtr<ui::Frame> glyph_;
     SharedPtr<ui::Breadcrumb> trail_;
     SharedPtr<ui::MenuAnchor> menu_;
     GraphHistoryDirection menuDirection_ = GraphHistoryDirection::Back;

@@ -1,3 +1,4 @@
+#include "GraphViewIcons.h"
 #include "GraphViewLog.h"
 
 #include <Base/InitializerList.h>
@@ -37,12 +38,14 @@ constexpr TextLiteral GraphUnnamedDocumentText =
     Loc("GraphView.TitleBar.UnnamedDocument", "Graph",
         {.note = "First path crumb of a graph document without a name"});
 
-// 이동 줄의 여백과 단추 크기다(논리 px).
-constexpr Vec4 TitleBarPadding{4.0f, 2.0f, 4.0f, 2.0f};
-constexpr Vec2 TitleBarIconSize{16.0f, 16.0f};
-constexpr Vec4 TitleBarButtonPadding{2.0f, 2.0f, 2.0f, 2.0f};
-constexpr float TitleBarGap = 4.0f;
-constexpr float TitleBarSeparatorThickness = 1.0f;
+// 이동 줄의 여백, 그림, 글자 크기다(논리 px — UE SGraphTitleBar와 SMaterialEditorTitleBar). 단추의
+// 여백은 UE SButton의 기본 (4, 2)와 "GraphBreadcrumbButton"의 (2, 2, 4, 4)를 더한 값이다.
+constexpr Vec4 TitleBarPadding{2.0f, 2.0f, 2.0f, 2.0f};
+constexpr Vec2 TitleBarIconSize{20.0f, 20.0f};
+constexpr Vec4 TitleBarButtonPadding{6.0f, 4.0f, 8.0f, 6.0f};
+constexpr Vec2 TitleBarGlyphSize{24.0f, 24.0f};
+constexpr Vec4 TitleBarGlyphPadding{10.0f, 5.0f, 10.0f, 5.0f};
+constexpr float TitleBarFontSize = 14.0f;
 
 // 도구 창의 초점은 첫 사용자의 것이다.
 constexpr uint32 TitleBarUser = 0;
@@ -60,6 +63,12 @@ bool SamePlaces(Span<const GraphPlace> left, Span<const GraphPlace> right) noexc
     }
 
     return true;
+}
+
+// 지금 그래프의 종류를 보이는 그림이다.
+ui::StyleBrush GlyphBrush(bool isSubGraph) noexcept {
+    return ui::StyleBrush::Svg(isSubGraph ? graph_icons::SubGraph : graph_icons::MainGraph,
+                               TitleBarGlyphSize, ui::ThemeSlot::Foreground);
 }
 
 } // namespace
@@ -141,11 +150,15 @@ Result<void> GraphTitleBar::Initialize() noexcept {
 
     auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto before =
+        SharedPtr<ui::Separator>::TryMake(allocator_, allocator_, ui::Orientation::Vertical);
     auto line =
         SharedPtr<ui::Separator>::TryMake(allocator_, allocator_, ui::Orientation::Vertical);
+    auto glyph = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    auto glyphPlace = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto trail = SharedPtr<ui::Breadcrumb>::TryMake(allocator_, allocator_, shaper_);
     auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
-    if (!frame || !row || !line || !trail || !menu) {
+    if (!frame || !row || !before || !line || !glyph || !glyphPlace || !trail || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -155,9 +168,27 @@ Result<void> GraphTitleBar::Initialize() noexcept {
     trail.Value()->SetOnCrumbClicked(
         Delegate<void(uint64)>::CreateRaw(this, &GraphTitleBar::OpenPlace));
 
-    auto ready = trail.Value()->Initialize(ui::NormalFontSize);
+    glyph.Value()->SetDesiredSize(TitleBarGlyphSize);
+    auto ready = trail.Value()->Initialize(TitleBarFontSize);
     if (ready) {
-        ready = line.Value()->SetThickness(TitleBarSeparatorThickness);
+        ready = glyph.Value()->SetStyleBrush(GlyphBrush(false));
+    }
+
+    if (ready) {
+        // 여백만 두는 틀이다.
+        ready = glyphPlace.Value()->SetStyleBrush(ui::StyleBrush::None());
+    }
+
+    if (ready) {
+        ready = glyphPlace.Value()->SetPadding(TitleBarGlyphPadding);
+    }
+
+    if (ready) {
+        ready = glyphPlace.Value()->TryAddChild(glyph.Value());
+    }
+
+    if (ready) {
+        ready = row.Value()->TryAddSlot(before.Value(), {});
     }
 
     if (ready) {
@@ -165,12 +196,16 @@ Result<void> GraphTitleBar::Initialize() noexcept {
     }
 
     if (ready) {
-        ready = row.Value()->TryAddSlot(
-            forward.Value(), {.after = TitleBarGap, .alignment = ui::StackAlignment::Center});
+        ready = row.Value()->TryAddSlot(forward.Value(), {.alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {
-        ready = row.Value()->TryAddSlot(line.Value(), {.after = TitleBarGap});
+        ready = row.Value()->TryAddSlot(line.Value(), {});
+    }
+
+    if (ready) {
+        ready =
+            row.Value()->TryAddSlot(glyphPlace.Value(), {.alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {
@@ -205,6 +240,7 @@ Result<void> GraphTitleBar::Initialize() noexcept {
     frame_ = frame.Value();
     back_ = back.Value();
     forward_ = forward.Value();
+    glyph_ = glyph.Value();
     trail_ = trail.Value();
     menu_ = menu.Value();
     initialized_ = true;
@@ -272,7 +308,7 @@ Result<void> GraphTitleBar::RefreshTrail() noexcept {
     }
 
     isTrailStale_ = false;
-    return Result<void>::Success();
+    return glyph_->SetStyleBrush(GlyphBrush(places_.Size() > 1));
 }
 
 void GraphTitleBar::Update() noexcept {

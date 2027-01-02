@@ -78,7 +78,7 @@ Result<void> GraphPalette::Initialize() noexcept {
         return ready;
     }
 
-    actions.Value()->SetRowMetrics(GraphPaletteRowHeight, GraphPaletteRowGap);
+    actions.Value()->SetRowMetrics(GraphPaletteRowHeight, GraphPaletteRowGap, ui::NormalFontSize);
     tree.Value()->SetSelectionMode(ui::ListSelectionMode::Single);
     tree.Value()->SetOnItemDoubleClicked(
         Delegate<void(uint64)>::CreateRaw(this, &GraphPalette::OnItemDoubleClicked));

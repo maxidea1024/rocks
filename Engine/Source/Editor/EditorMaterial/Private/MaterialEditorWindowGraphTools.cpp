@@ -123,6 +123,8 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
     }
 
     canvas_->SetCornerText(Text(CornerTextOf(subjectKind_)));
+    // 머티리얼 그래프는 상태 글을 쓰지 않는다(UE FMaterialEditor의 ShowGraphStateOverlay 끔).
+    canvas_->SetShowsReadOnlyText(false);
 
     auto opener = SharedPtr<MaterialNodeOpener>::TryMake(allocator_, allocator_);
     if (!opener) {

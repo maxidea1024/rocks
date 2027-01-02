@@ -16,8 +16,9 @@ struct KeyEvent;
 
 namespace rocks::editor {
 
-// 이름 고치는 글자의 가장 작은 크기다(px — 축소한 보기에서도 읽는다).
-inline constexpr float GraphRenameTextPixels = 12.0f;
+// 이름 고치는 글자의 가장 작은 크기다(글꼴 크기 — 축소한 보기에서도 읽는다. UE 글 칸의 기본 글꼴과
+// 같다).
+inline constexpr float GraphRenameTextPixels = 10.0f;
 // 이름 고치는 칸의 최소 폭이다(px).
 inline constexpr float GraphRenameMinWidth = 160.0f;
 
