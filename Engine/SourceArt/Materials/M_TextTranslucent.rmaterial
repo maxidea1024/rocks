@@ -20,8 +20,8 @@
         "id": "00000000-0000-0f18-0002-000000000000",
         "role": "Main",
         "nodes": [
-          {"id": "00000000-0000-0f18-0002-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
-          {"id": "00000000-0000-0f18-0002-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {"id": "00000000-0000-0f18-0002-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 240.0, "y": 0.0}},
+          {"id": "00000000-0000-0f18-0002-000000000002", "type": "Material.SurfaceFromShadingModel", "typeVersion": 1, "layout": {"x": -60.0, "y": 0.0}, "properties": {"type": "SurfaceFromShadingModelProperties", "value": {"shadingModelOverride": "Unlit"}}},
           {"id": "00000000-0000-0f18-0002-000000000003", "type": "Material.VertexColor", "typeVersion": 1, "layout": {"x": -560.0, "y": 0.0}},
           {"id": "00000000-0000-0f18-0002-000000000004", "type": "Material.FontSampleParameter", "typeVersion": 1, "layout": {"x": -1700.0, "y": 260.0}, "properties": {"type": "FontSampleParameterProperties", "value": {"font": {"assetId": "fa1a5838-9f94-4e25-a360-0c6cb7957a31", "expectedClass": "Font"}, "fontTexturePage": 0, "parameterName": "Font", "parameterId": "0e5a94c7-d2b8-4361-8f1d-b46a7e920c53"}}},
           {"id": "00000000-0000-0f18-0002-000000000005", "type": "Material.Ddx", "typeVersion": 1, "layout": {"x": -1440.0, "y": 420.0}},
@@ -58,7 +58,7 @@
           {"from": ["00000000-0000-0f18-0002-000000000015", "Result"], "to": ["00000000-0000-0f18-0002-000000000016", "Input"]},
           {"from": ["00000000-0000-0f18-0002-000000000016", "Result"], "to": ["00000000-0000-0f18-0002-000000000017", "A"]},
           {"from": ["00000000-0000-0f18-0002-000000000003", "A"], "to": ["00000000-0000-0f18-0002-000000000017", "B"]},
-          {"from": ["00000000-0000-0f18-0002-000000000017", "Result"], "to": ["00000000-0000-0f18-0002-000000000001", "Opacity"]}
+          {"from": ["00000000-0000-0f18-0002-000000000017", "Result"], "to": ["00000000-0000-0f18-0002-000000000002", "Opacity"]}
         ],
         "comments": [],
         "bookmarks": []
