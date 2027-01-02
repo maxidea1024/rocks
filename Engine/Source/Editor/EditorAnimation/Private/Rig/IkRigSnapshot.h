@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Localization/Text.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectHandle.h>
 
@@ -22,6 +23,8 @@ struct IkRigSolverSnapshot {
 
     ObjectHandle object{};
     TypeId type{};
+    // "1 - Full Body IK"처럼 차례와 종류의 이름이다.
+    Text title{};
     bool isEnabled = true;
     bool hasStartBone = false;
     bool hasEndBone = false;
@@ -60,6 +63,8 @@ public:
     Name rootBone{};
     // 빈 칸과 겹친 객체는 뺀다.
     Array<IkRigSolverSnapshot> solvers;
+    // 에셋의 목록 그대로다. 검사가 알린 솔버의 번호로 객체를 찾는다.
+    Array<ObjectHandle> solverSlots;
 };
 
 } // namespace rocks::editor

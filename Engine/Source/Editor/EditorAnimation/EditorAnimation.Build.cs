@@ -32,7 +32,8 @@ public sealed class EditorAnimation : EngineModuleRules
     // SkeletonView: the bones, sockets and names over the character and the Bones menu (section 23.8.1), and the buttons of the related assets in the
     // tool bar (Docs/Design/AnimationBlend section 10.11.7).
     // ReflectionText: the clipboard text of the events, with their settings (Docs/Design/AnimationComposition section 13.16.7).
-    // IkRig, IkRigTools: the rig asset, its solvers and the edits of its goals and chains (Docs/Design/IkRig section 6).
+    // IkRig, IkRigTools: the rig asset, its solvers and the edits of its goals and chains (Docs/Design/IkRig section 6). IkRigAnimation: the
+    // bones of a mesh in the form that the rig reads.
     // LevelAssets, LevelAssetsEditor, Prefab, PrefabEditor: the types and index tags of the levels and prefabs that may use a slot of a skeleton (section 13.17.5).
     protected override string[] PrivateDependencies =>
     [
@@ -40,6 +41,6 @@ public sealed class EditorAnimation : EngineModuleRules
         "ToolElements", "UiFramework", "UiCore", "Localization",
         "EditorBackend", "AssetDatabase", "ObjectSerialization", "ReflectionText", "AssetRuntime", "EditorFramework", "Inspector",
         "ModuleLoader", "EditorShellApi", "PlatformWindow", "ContentHashing", "Config",
-        "EditorViewport", "Engine", "IkRig", "IkRigTools", "LevelAssets", "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "SkeletonView", "World", "WorldIntegration"
+        "EditorViewport", "Engine", "IkRig", "IkRigAnimation", "IkRigTools", "LevelAssets", "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "SkeletonView", "World", "WorldIntegration"
     ];
 }

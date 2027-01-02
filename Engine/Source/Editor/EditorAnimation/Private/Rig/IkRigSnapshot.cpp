@@ -11,10 +11,25 @@
 #include <IkRig/IkRig.h>
 #include <IkRig/IkSolverDefinition.generated.h>
 #include <IkRigTools/IkSolverLinkEditor.h>
+#include <Localization/Loc.h>
+#include <Object/EditorDisplayText.h>
 
 namespace rocks::editor {
 
 namespace ik_rig_snapshot {
+
+constexpr TextLiteral SolverTitleText =
+    Loc("IkRigEditor.Solver.Title", "{Number} - {Solver}",
+        {.note = "Title of a solver of an IK rig. Number is its place in the list."});
+
+Text TitleOf(usize slot, const TypeSchema& type) noexcept {
+    auto name = TypeDisplayName(type);
+    const Span<const char> fallback = type.name;
+    return Text::Format(SolverTitleText,
+                        {{"Number", static_cast<uint64>(slot) + 1},
+                         {"Solver", name ? Move(name.Value())
+                                         : Text::FromValue({fallback.Data(), fallback.Size()})}});
+}
 
 Result<void> ReadRig(const IkRig& rig, IkRigSnapshot& out, Array<ObjectHandle>& solvers) noexcept {
     for (const IkRigGoal& goal : rig.goals) {
@@ -37,6 +52,10 @@ Result<void> ReadRig(const IkRig& rig, IkRigSnapshot& out, Array<ObjectHandle>& 
 
     out.pelvisBone = rig.pelvisBone;
     out.rootBone = rig.rootBone;
+    if (auto copied = out.solverSlots.TryAppend(rig.solvers.View()); !copied) {
+        return copied;
+    }
+
     for (const ObjectHandle solver : rig.solvers.View()) {
         if (solver.IsNull() || solvers.Contains(solver)) {
             continue;
@@ -95,7 +114,7 @@ Result<void> ReadLinks(const IkSolverLinkEditor& links, Span<const Name> goals,
 
 IkRigSnapshot::IkRigSnapshot(Allocator& allocator) noexcept
     : goals(allocator), goalBones(allocator), chains(allocator), excludedBones(allocator),
-      solvers(allocator) {
+      solvers(allocator), solverSlots(allocator) {
 }
 
 Result<void> IkRigSnapshot::Read(EditorPackageSet& packages, ObjectHandle rig) noexcept {
@@ -122,7 +141,12 @@ Result<void> IkRigSnapshot::Read(EditorPackageSet& packages, ObjectHandle rig) n
                                               });
         if (read) {
             const auto type = registry.AcquireType(access, object);
-            solver.type = type ? type.Value().Id() : TypeId{};
+            if (!type) {
+                return Result<void>::Failure(type.Error());
+            }
+
+            solver.type = type.Value().Id();
+            solver.title = TitleOf(made.solverSlots.Find(object), type.Value().Schema());
             IkSolverLinkEditor links(registry, access, object);
             read = links.Open();
             if (read) {
