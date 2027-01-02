@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeCollectionLayout.h>
+#include <Plume/PlumeCollectionOverrides.h>
 #include <Plume/PlumeCollectionRead.h>
 #include <Plume/PlumeCollectionStore.h>
 #include <Plume/PlumeMakeCollectionStores.h>
@@ -719,6 +720,111 @@ TEST(Plume_CollectionInputPlanFill) {
     hand.script.uniforms[0].source.index = 2;
     CHECK(PlumeScriptInputPlan::Build(hand.script, hand.data, 0).Error() ==
           ErrorCode::TypeMismatch);
+}
+
+// 시스템 override 검사(12.12.10절): 표 차례로 인스턴스 패키지 id를 고르고, 빈 원소·읽지 않는
+// 컬렉션은 Warning 뒤 건너뛰며, collection 없음·같은 컬렉션 둘·자기 패키지의 에셋이 아님은
+// InvalidArgument와 Error다.
+TEST(Plume_CollectionCheckOverrides) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(FillMixed(scene));
+    ObjectRegistry& registry = scene.Source();
+    const ObjectAccessContext& access = registry.OwnerAccess();
+
+    // 인스턴스 자산 둘(각자 패키지)과 읽지 않는 컬렉션 하나다.
+    Array<RootRef<Package>> roots(scene.env.allocator);
+    const auto package = [&](uint64 id) noexcept {
+        auto made = NewPackage(registry, access, asset_test::FixedId(id), PackageKind::Editor);
+        if (!made) {
+            return ObjectHandle{};
+        }
+
+        const ObjectHandle handle = made.Value().Handle();
+        return roots.TryPushBack(Move(made.Value())).IsOk() ? handle : ObjectHandle{};
+    };
+    const ObjectHandle firstPackage = package(0x9A10);
+    const ObjectHandle secondPackage = package(0x9A11);
+    const ObjectHandle otherPackage = package(0x9A12);
+    REQUIRE(!firstPackage.IsNull() && !secondPackage.IsNull() && !otherPackage.IsNull());
+    const TypeId instanceType = TypeIdOf<PlumeParameterCollectionInstance>();
+    const ObjectHandle first = asset_test::Make<Asset>(registry, instanceType, firstPackage, "");
+    const ObjectHandle second = asset_test::Make<Asset>(registry, instanceType, secondPackage, "");
+    const ObjectHandle other =
+        asset_test::Make<Asset>(registry, TypeIdOf<PlumeParameterCollection>(), otherPackage, "");
+    const ObjectHandle inner =
+        asset_test::Make<Object>(registry, instanceType, scene.collection, "Default");
+    REQUIRE(!first.IsNull() && !second.IsNull() && !other.IsNull() && !inner.IsNull());
+    REQUIRE(scene.SetRef(first, &PlumeParameterCollectionInstance::collection, scene.collection));
+    REQUIRE(scene.SetRef(second, &PlumeParameterCollectionInstance::collection, scene.collection));
+    REQUIRE(scene.SetRef(inner, &PlumeParameterCollectionInstance::collection, scene.collection));
+    asset_test::Pointer<PlumeParameterCollection>(registry, other)->collectionNamespace =
+        scene.Of("Rain");
+
+    Array<PlumeCompiledCollectionData> table(scene.env.allocator);
+    auto entry = table.TryEmplaceBack(scene.env.allocator);
+    REQUIRE(static_cast<bool>(entry));
+    entry.Value()->asset = asset_test::FixedId(CollectionPackageId);
+    REQUIRE(entry.Value()->collectionNamespace.TryAppend("Weather").IsOk());
+    Array<AssetId> chosen(scene.env.allocator);
+    Array<PlumeCollectionOverrideIssue> issues(scene.env.allocator);
+    using Kind = PlumeCollectionOverrideIssueKind;
+    const auto check = [&](std::initializer_list<ObjectHandle> overrides) noexcept {
+        return PlumeCheckCollectionOverrides(
+            registry, access, scene.env.names,
+            Span<const ObjectHandle>(overrides.begin(), overrides.size()), table.View(), "Sys",
+            chosen, &issues);
+    };
+
+    // 빈 원소·읽지 않는 컬렉션의 인스턴스는 Warning 둘이고, 고른 것은 first 패키지 id다.
+    const ObjectHandle rain = asset_test::Make<Asset>(registry, instanceType, package(0x9A13), "");
+    REQUIRE(!rain.IsNull());
+    REQUIRE(scene.SetRef(rain, &PlumeParameterCollectionInstance::collection, other));
+    {
+        BatchLogs logs;
+        LogInstallScope installed(logs.logs);
+        REQUIRE(check({ObjectHandle{}, rain, first}).IsOk());
+        CHECK(logs.WarningCount() == 2);
+    }
+
+    REQUIRE(chosen.Size() == 1);
+    CHECK(chosen[0] == asset_test::FixedId(0x9A10));
+    REQUIRE(issues.Size() == 2);
+    CHECK(issues[0].kind == Kind::Empty);
+    CHECK(issues[0].index == 0);
+    CHECK(issues[1].kind == Kind::NotRead);
+    CHECK(issues[1].index == 1);
+
+    // override가 없으면 자리는 빈 id다.
+    REQUIRE(check({}).IsOk());
+    REQUIRE(chosen.Size() == 1);
+    CHECK(chosen[0].IsNull());
+    CHECK(issues.IsEmpty());
+
+    // 같은 컬렉션 둘·컬렉션 안 기본 인스턴스·collection 없음은 오류이고 out은 비어 있다.
+    const ObjectHandle orphan =
+        asset_test::Make<Asset>(registry, instanceType, package(0x9A14), "");
+    REQUIRE(!orphan.IsNull());
+    const struct {
+        ObjectHandle a;
+        ObjectHandle b;
+        Kind kind;
+        uint32 index;
+    } failures[] = {{first, second, Kind::Duplicate, 1},
+                    {inner, ObjectHandle{}, Kind::NotAsset, 0},
+                    {orphan, ObjectHandle{}, Kind::NoCollection, 0}};
+    for (const auto& failure : failures) {
+        BatchLogs logs;
+        LogInstallScope installed(logs.logs);
+        const Result<void> result =
+            failure.b.IsNull() ? check({failure.a}) : check({failure.a, failure.b});
+        CHECK(result.Error() == ErrorCode::InvalidArgument);
+        CHECK(chosen.IsEmpty());
+        REQUIRE(!issues.IsEmpty());
+        CHECK(issues.Last().kind == failure.kind);
+        CHECK(issues.Last().index == failure.index);
+        CHECK(logs.WarningCount() == 1);
+    }
 }
 
 } // namespace plume_collection_store_tests_file

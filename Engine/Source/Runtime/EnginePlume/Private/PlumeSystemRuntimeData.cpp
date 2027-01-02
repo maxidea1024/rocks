@@ -15,6 +15,8 @@
 #include <EnginePlume/PlumeUserPortObject.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/StructRefArray.h>
+#include <AssetRuntime/OutermostPackage.h>
+#include <Plume/PlumeCollectionOverrides.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeEmitter.generated.h>
 #include <Plume/PlumeEmitter.h>
@@ -55,7 +57,8 @@ PlumeSystemRuntimeData::PlumeSystemRuntimeData(Allocator& allocator) noexcept
       userBytes(allocator), boundsCalculators(allocator), boundsNames(allocator),
       spriteRenderers(allocator), ribbonRenderers(allocator), meshRenderers(allocator),
       lightRenderers(allocator), rendererDrawOrder(allocator), portRuntimes(allocator),
-      portTable(allocator), userPortRuntimes(allocator), userPorts(allocator) {
+      portTable(allocator), userPortRuntimes(allocator), userPorts(allocator),
+      collectionOverrides(allocator) {
 }
 
 PlumeSystemRuntimeData::~PlumeSystemRuntimeData() = default;
@@ -621,6 +624,60 @@ Result<UniquePtr<PlumePortRuntime>> RuntimePort(const PlumeSystemRuntimeInput& i
 // 포트 근원마다 실행 객체를 만들어 portRuntimes·portTable(근원 차례 — User 자리 null)과
 // userPortRuntimes·userPorts(User 근원 차례)에 둔다(9.10.7절). Object 근원은 쿠킹 portObjects의
 // 같은 차례 객체, User 근원은 같은 이름 DataPort User 매개변수의 기본 객체로 만든다.
+// 쿠킹한 컬렉션 표와 시스템 override를 본다(12.12.5절). parameterCollections는 쿠킹이 채우므로
+// 에디터 객체에서는 비어 있고 그때는 보지 않는다. 있으면 수·id(패키지 id)가 형식 표와 같아야
+// 한다(a1 쿠킹 검사의 런타임 짝).
+Result<void> RuntimeCollections(const PlumeSystem& system, const PlumeCompiledSystemData& compiled,
+                                const PlumeSystemRuntimeInput& input,
+                                PlumeSystemRuntimeData& data) noexcept {
+    const bool cooked = !system.parameterCollections.IsEmpty();
+    const bool overrides = !system.parameterCollectionOverrides.IsEmpty();
+    if ((cooked || overrides) && (input.registry == nullptr || input.access == nullptr)) {
+        Log::Error(LogEnginePlume,
+                   "Plume system {System} has parameter collections but no registry to read them",
+                   input.name);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (cooked) {
+        bool same = system.parameterCollections.Size() == compiled.collections.Size();
+        for (usize index = 0; same && index < compiled.collections.Size(); ++index) {
+            auto id = OutermostPackageId(*input.registry, *input.access,
+                                         system.parameterCollections[index]);
+            if (!id) {
+                return Result<void>::Failure(id.Error());
+            }
+
+            same = id.Value() == compiled.collections[index].asset;
+        }
+
+        if (!same) {
+            Log::Error(LogEnginePlume,
+                       "Plume system {System} parameter collections differ from its compiled "
+                       "collection table; recook the system",
+                       input.name);
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    if (!overrides) {
+        if (auto resized = data.collectionOverrides.TryResize(compiled.collections.Size());
+            !resized) {
+            return resized;
+        }
+
+        for (AssetId& chosen : data.collectionOverrides) {
+            chosen = AssetId{};
+        }
+
+        return Result<void>::Success();
+    }
+
+    return PlumeCheckCollectionOverrides(
+        *input.registry, *input.access, *input.names, system.parameterCollectionOverrides.View(),
+        compiled.collections.View(), input.name, data.collectionOverrides, nullptr);
+}
+
 Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemData& compiled,
                           const PlumeSystemRuntimeInput& input,
                           PlumeSystemRuntimeData& out) noexcept {
@@ -1038,6 +1095,10 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
 
     if (auto ports = RuntimePorts(system, consumed, input, data); !ports) {
         return MakeResult::Failure(ports.Error());
+    }
+
+    if (auto collections = RuntimeCollections(system, consumed, input, data); !collections) {
+        return MakeResult::Failure(collections.Error());
     }
 
     if (auto readers = RuntimeLightReaders(consumed.instanceLayout, data.userParameters.View(),
