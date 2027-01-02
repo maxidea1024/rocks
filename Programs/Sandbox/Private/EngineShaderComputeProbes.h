@@ -32,11 +32,12 @@ void Release(rocks::graphics::Device& device, StorageBuffer& storage) noexcept;
 bool CreateStorage(rocks::graphics::Device& device, Allocator& allocator, uint32 bytes,
                    uint32 stride, bool indirect, StorageBuffer& out) noexcept;
 
-// 활성 집합의 (타입, 퍼뮤테이션) compute 파이프라인이다(쓰기 버퍼 slot 0 = writable).
-rocks::Result<rocks::graphics::PipelineHandle> ComputePipeline(rocks::graphics::Device& device,
-                                                               const shaders::ShaderTypeDesc& type,
-                                                               uint32 permutation,
-                                                               rocks::StringView writable) noexcept;
+// 활성 집합의 (타입, 퍼뮤테이션) compute 파이프라인이다(쓰기 버퍼 slot 0 = writable, 읽기 버퍼 slot
+// 0 = readable — 비었으면 없음).
+rocks::Result<rocks::graphics::PipelineHandle>
+ComputePipeline(rocks::graphics::Device& device, const shaders::ShaderTypeDesc& type,
+                uint32 permutation, rocks::StringView writable,
+                rocks::StringView readable = {}) noexcept;
 
 Span<const rocks::uint8> ConstantBytes(const ProbeConstants& constants) noexcept;
 

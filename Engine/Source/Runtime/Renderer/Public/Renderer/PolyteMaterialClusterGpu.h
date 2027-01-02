@@ -50,6 +50,8 @@ struct PolyteTessellationOutput {
     GraphBuffer arguments;
     // 줄마다의 변위 값(RGBA32Float)이다.
     GraphBufferView displacement;
+    // patch의 나누기 표다(PolyteBinding::patchTable).
+    GraphBufferView patchTable;
     // 설정이 통계를 켰을 때만 있다.
     const PolyteTessellationReplay* replay = nullptr;
 

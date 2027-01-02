@@ -1,6 +1,8 @@
 // 변위 tessellation의 격자와 변위 식의 probe다(Docs/Design/Polyte 9.9절). 답은 CPU 기준(Renderer
 // PolyteTessellationReference)으로 만든다(Sandbox PolyteTessellationProbe.cpp).
 //
+// 나누기 표(ProbeWords)는 Renderer BuildPolytePatchTable의 것이다.
+//
 // 앞의 여덟은 변 0–1의 factor(1–8)마다 하나다. 나머지 두 변의 모든 factor와 patch 둘에서:
 //   xy 작은 삼각형의 꼭짓점을 차례로 섞은 해시(아래 16 bit, 위 16 bit)
 //   z  뒤집힌 삼각형의 수
@@ -11,8 +13,9 @@
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
 #include "/Engine/Private/Polyte/PolyteDisplacement.rsh"
-#include "/Engine/Private/Polyte/PolyteTessellation.rsh"
+#include "/Engine/Private/Polyte/PolytePatchTable.rsh"
 
+Buffer<uint> ProbeWords;
 RWStructuredBuffer<uint4> ProbeRecords;
 
 static const uint GridRecords = 8u;
@@ -33,13 +36,13 @@ float4 GridRecord(uint factor01) {
     for (uint grid = 0u; grid < 128u; ++grid) {
         const uint3 corners = ProbePatch(grid / 64u);
         const uint3 factors = uint3(factor01, 1u + grid % 8u, 1u + grid / 8u % 8u);
-        const uint count = PolytePatchCount(factors);
+        const PolytePatchPattern pattern = FindPolytePatchPattern(ProbeWords, factors);
         [loop]
-        for (uint index = 0u; index < count * count; ++index) {
+        for (uint index = 0u; index < pattern.triangleCount; ++index) {
             uint3 micro;
-            micro.x = PolyteMicroCorner(corners, factors, count, index, 0u);
-            micro.y = PolyteMicroCorner(corners, factors, count, index, 1u);
-            micro.z = PolyteMicroCorner(corners, factors, count, index, 2u);
+            micro.x = PolyteMicroCorner(ProbeWords, pattern, corners, index, 0u);
+            micro.y = PolyteMicroCorner(ProbeWords, pattern, corners, index, 1u);
+            micro.z = PolyteMicroCorner(ProbeWords, pattern, corners, index, 2u);
             hash = (hash ^ micro.x) * 16777619u;
             hash = (hash ^ micro.y) * 16777619u;
             hash = (hash ^ micro.z) * 16777619u;

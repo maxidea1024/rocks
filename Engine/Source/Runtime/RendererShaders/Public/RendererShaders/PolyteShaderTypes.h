@@ -115,6 +115,7 @@ inline constexpr char PolyteBinArgumentsName[] = "polyteBinArguments";
 inline constexpr char PolyteTessellationName[] = "polyteTessellation";
 inline constexpr char PolyteTessellationReadName[] = "polyteTessellationRead";
 inline constexpr char PolyteDisplacementName[] = "polyteDisplacement";
+inline constexpr char PolytePatchTableName[] = "polytePatchTable";
 inline constexpr char PolyteTileListName[] = "polyteTileList";
 inline constexpr char PolyteFallbackBoxesName[] = "polyteFallbackBoxes";
 inline constexpr char PolyteFallbackCameraName[] = "polyteFallbackCamera";

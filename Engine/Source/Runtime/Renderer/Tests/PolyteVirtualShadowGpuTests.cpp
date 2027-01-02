@@ -135,6 +135,7 @@ struct DrawBench {
         out.meshes = raw.Value();
         out.leaves = raw.Value();
         out.attachments = rows.Value();
+        out.patchTable = states.Value();
         out.requests.view = target.Value();
         out.maxHierarchyDepth = HierarchyDepth;
         table = rows.Value();

@@ -77,6 +77,9 @@ inline constexpr uint32 VirtualShadowTableSlot = 21;
 // 가상 그림자의 페이지 표다(ForwardLightResources::virtualShadowPages — 같은 문서 8.3절). 반투명,
 // 물, 구름, 이종 볼륨이 읽는다.
 inline constexpr uint32 VirtualShadowPagesSlot = 22;
+// 변위 patch의 나누기 표다(PolyteMaterialRasterParameters::polytePatchTable — Docs/Design/Polyte
+// 13.5절).
+inline constexpr uint32 PolytePatchTableSlot = 23;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");

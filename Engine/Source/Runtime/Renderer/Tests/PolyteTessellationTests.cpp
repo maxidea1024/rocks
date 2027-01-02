@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/PolyteDisplacement.h>
+#include <Renderer/PolytePatchTable.h>
 #include <Renderer/PolyteTessellateGpu.h>
 #include <Renderer/PolyteTessellationReference.h>
 #include <Shared/PolyteShadingLayout.h>
@@ -58,18 +59,20 @@ private:
 struct GridCheck {
     int64 area = 0;
     uint32 flipped = 0;
-    // 제 변의 factor토막 점이 아닌 가장자리 점이다.
-    uint32 strayPoints = 0;
-    // 어느 삼각형도 쓰지 않은 factor토막 점이다.
-    uint32 missingPoints = 0;
+    // patch의 둘레가 아닌데 짝이 없는 변이다.
+    uint32 strayEdges = 0;
+    // 둘레에서 정확히 한 번 쓰이지 않은 토막이다.
+    uint32 missingPieces = 0;
 };
 
-// from에서 to로 가는 변의 step번째 토막 점이다. 구현과 다른 길(실수)로 구한다.
+// from에서 to로 가는 변의 step번째 토막 점이다. 구현과 다른 길(실수)로 구한다. 표의 무게를 먼저
+// 반올림하고, 그 무게로 섞은 좌표를 다시 반올림한다.
 PatchPoint EdgePoint(const PatchPoint& from, const PatchPoint& to, uint32 step,
                      uint32 factor) noexcept {
-    const auto along = [step, factor](uint32 a, uint32 b) noexcept {
-        const double value =
-            (static_cast<double>(a) * (factor - step) + static_cast<double>(b) * step) / factor;
+    const double weight =
+        platform::PlatformMath::Floor(static_cast<double>(PolytePatchUnit) * step / factor + 0.5);
+    const auto along = [weight](uint32 a, uint32 b) noexcept {
+        const double value = (a * (PolytePatchUnit - weight) + b * weight) / PolytePatchUnit;
         const double floor = platform::PlatformMath::Floor(value);
         const double rest = value - floor;
         const uint32 whole = static_cast<uint32>(floor);
@@ -96,58 +99,57 @@ int64 OutlineArea(const PatchTriangle& patch, const PatchFactors& factors) noexc
     return area;
 }
 
-GridCheck CheckGrid(const PatchTriangle& patch, const PatchFactors& factors) noexcept {
+// 방향이 있는 변 from → to를 쓰는 삼각형의 수에서 반대 방향의 수를 뺀 값이다.
+int32 CountEdge(Span<const PatchTriangle> pieces, const PatchPoint& from,
+                const PatchPoint& to) noexcept {
+    int32 count = 0;
+    for (const PatchTriangle& piece : pieces) {
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            const PatchPoint& a = piece.corners[corner];
+            const PatchPoint& b = piece.corners[(corner + 1) % 3];
+            count += a == from && b == to ? 1 : 0;
+            count -= a == to && b == from ? 1 : 0;
+        }
+    }
+
+    return count;
+}
+
+GridCheck CheckGrid(Span<const uint32> table, const PatchTriangle& patch,
+                    const PatchFactors& factors) noexcept {
     GridCheck check;
-    const uint32 edges[] = {factors.edge01, factors.edge12, factors.edge20};
-    const uint32 count = factors.Count();
-    bool used[3][PolytePatchMaxFactor + 1] = {};
-    for (uint32 index = 0; index < count * count; ++index) {
-        const PatchTriangle piece = MicroTriangle(patch, factors, index);
-        const int64 area = piece.Area();
+    PatchTriangle storage[polyte_layout::PolytePatchMaxTriangles];
+    const uint32 triangles = MicroTriangleCount(table, factors);
+    for (uint32 index = 0; index < triangles; ++index) {
+        storage[index] = MicroTriangle(table, patch, factors, index);
+        const int64 area = storage[index].Area();
         check.area += area;
         check.flipped += area < 0 ? 1 : 0;
-        // 줄 r의 삼각형 0은 변 0–1에, 마지막 삼각형은 변 2–0에, 마지막 줄의 짝수 삼각형은 변 1–2에
-        // 닿는다.
-        uint32 row = 0;
-        while ((row + 1) * (row + 1) <= index) {
-            ++row;
-        }
+    }
 
-        const uint32 along = index - row * row;
-        const auto visit = [&](uint32 side, const PatchPoint& point) noexcept {
-            bool found = false;
-            for (uint32 step = 0; step <= edges[side]; ++step) {
-                if (EdgePoint(patch.corners[side], patch.corners[(side + 1) % 3], step,
-                              edges[side]) == point) {
-                    used[side][step] = true;
-                    found = true;
-                }
-            }
-
-            check.strayPoints += found ? 0 : 1;
-        };
-        if (along == 0) {
-            visit(0, piece.corners[0]);
-            visit(0, piece.corners[1]);
-        }
-
-        if (along == row * 2) {
-            visit(2, piece.corners[0]);
-            visit(2, piece.corners[2]);
-        }
-
-        if (row + 1 == count && along % 2 == 0) {
-            visit(1, piece.corners[1]);
-            visit(1, piece.corners[2]);
+    // 짝이 없는 변은 patch의 둘레뿐이고, 둘레는 변마다 그 변의 토막을 차례로 지난다.
+    const Span<const PatchTriangle> pieces(storage, triangles);
+    uint32 outline = 0;
+    for (const PatchTriangle& piece : pieces) {
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            outline += CountEdge(pieces, piece.corners[corner], piece.corners[(corner + 1) % 3]) > 0
+                           ? 1
+                           : 0;
         }
     }
 
+    const uint32 edges[] = {factors.edge01, factors.edge12, factors.edge20};
     for (uint32 side = 0; side < 3; ++side) {
-        for (uint32 step = 0; step <= edges[side]; ++step) {
-            check.missingPoints += used[side][step] ? 0 : 1;
+        for (uint32 step = 0; step < edges[side]; ++step) {
+            const PatchPoint& from = patch.corners[side];
+            const PatchPoint& to = patch.corners[(side + 1) % 3];
+            const int32 count = CountEdge(pieces, EdgePoint(from, to, step, edges[side]),
+                                          EdgePoint(from, to, step + 1, edges[side]));
+            check.missingPieces += count == 1 ? 0 : 1;
         }
     }
 
+    check.strayEdges = outline - math::Min(outline, edges[0] + edges[1] + edges[2]);
     return check;
 }
 
@@ -226,8 +228,8 @@ bool AvoidsCorner(uint64 key, uint32 corner) noexcept {
 }
 
 // 변 1–2를 나눠 갖는 두 삼각형 (0, 1, 2)와 (3, 2, 1)을 끝까지 나눠 맞물림을 본다.
-Result<MeshCheck> CheckNeighbors(EdgeFactorFunction factorOf, double pieces, uint32 seed,
-                                 Allocator& allocator) noexcept {
+Result<MeshCheck> CheckNeighbors(Span<const uint32> table, EdgeFactorFunction factorOf,
+                                 double pieces, uint32 seed, Allocator& allocator) noexcept {
     using Out = Result<MeshCheck>;
     MeshCheck check;
     Array<SignedEdge> edges(allocator);
@@ -235,14 +237,15 @@ Result<MeshCheck> CheckNeighbors(EdgeFactorFunction factorOf, double pieces, uin
     for (const BaseTriangle& base : bases) {
         const FactorContext context{base, pieces, seed};
         Array<FinalPatch> patches(allocator);
-        if (auto done = TessellateTriangle(factorOf, &context, patches); !done) {
+        if (auto done = TessellateTriangle(table, factorOf, &context, patches); !done) {
             return Out::Failure(done.Error());
         }
 
         for (const FinalPatch& patch : patches) {
-            const uint32 count = patch.factors.Count();
-            for (uint32 index = 0; index < count * count; ++index) {
-                const PatchTriangle piece = MicroTriangle(patch.triangle, patch.factors, index);
+            const uint32 count = MicroTriangleCount(table, patch.factors);
+            for (uint32 index = 0; index < count; ++index) {
+                const PatchTriangle piece =
+                    MicroTriangle(table, patch.triangle, patch.factors, index);
                 const int64 area = piece.Area();
                 check.area += area;
                 check.flipped += area < 0 ? 1 : 0;
@@ -302,17 +305,20 @@ DisplacedCorner RandomCorner(Random& random, const Vec3d& position, const Vec3d&
 
 } // namespace
 
-// 바탕 삼각형의 격자는 factor의 모든 조합에서 빈틈없이 patch를 덮고, 뒤집힌 삼각형이 없고, 변마다
-// 그 변의 토막 점만 쓴다.
+// 바탕 삼각형은 factor의 모든 조합에서 빈틈없이 덮이고, 뒤집힌 삼각형이 없고, 둘레에는 그 변의 토막
+// 점만 있다.
 TEST(Renderer_PolyteTessellationGridCoversPatch) {
+    SystemAllocator allocator;
+    Array<uint32> table(allocator);
+    REQUIRE(BuildPolytePatchTable(table));
     const PatchTriangle whole = PatchTriangle::Whole();
     uint32 failures = 0;
     for (uint32 a = 1; a <= PolytePatchMaxFactor; ++a) {
         for (uint32 b = 1; b <= PolytePatchMaxFactor; ++b) {
             for (uint32 c = 1; c <= PolytePatchMaxFactor; ++c) {
-                const GridCheck check = CheckGrid(whole, PatchFactors{a, b, c});
+                const GridCheck check = CheckGrid(table.View(), whole, PatchFactors{a, b, c});
                 const bool ok = check.area == whole.Area() && check.flipped == 0 &&
-                                check.strayPoints == 0 && check.missingPoints == 0;
+                                check.strayEdges == 0 && check.missingPieces == 0;
                 failures += ok ? 0 : 1;
             }
         }
@@ -321,8 +327,11 @@ TEST(Renderer_PolyteTessellationGridCoversPatch) {
     CHECK(failures == 0);
 }
 
-// 격자의 작은 patch도 같다. 반올림한 변은 조금 굽으므로 그 굽은 변의 다각형과 넓이를 견준다.
+// 안쪽의 작은 patch도 같다. 반올림한 변은 조금 굽으므로 그 굽은 변의 다각형과 넓이를 견준다.
 TEST(Renderer_PolyteTessellationGridCoversInnerPatches) {
+    SystemAllocator allocator;
+    Array<uint32> table(allocator);
+    REQUIRE(BuildPolytePatchTable(table));
     Random random(7);
     uint32 failures = 0;
     for (uint32 round = 0; round < 4000; ++round) {
@@ -332,7 +341,7 @@ TEST(Renderer_PolyteTessellationGridCoversInnerPatches) {
         PatchTriangle patch = PatchTriangle::Whole();
         for (uint32 level = 0; level < 1 + round % 3; ++level) {
             const uint32 split = 2 + random.Next() % (PolytePatchMaxFactor - 1);
-            patch = MicroTriangle(patch, PatchFactors{split, split, split},
+            patch = MicroTriangle(table.View(), patch, PatchFactors{split, split, split},
                                   random.Next() % (split * split));
         }
 
@@ -340,9 +349,9 @@ TEST(Renderer_PolyteTessellationGridCoversInnerPatches) {
         const uint32 b = factor();
         const uint32 c = factor();
         const PatchFactors factors{a, b, c};
-        const GridCheck check = CheckGrid(patch, factors);
+        const GridCheck check = CheckGrid(table.View(), patch, factors);
         const bool ok = check.area == OutlineArea(patch, factors) && check.flipped == 0 &&
-                        check.strayPoints == 0 && check.missingPoints == 0;
+                        check.strayEdges == 0 && check.missingPieces == 0;
         failures += ok ? 0 : 1;
     }
 
@@ -353,28 +362,35 @@ TEST(Renderer_PolyteTessellationGridCoversInnerPatches) {
 // 하나라도 있으면 짝이 없는 변이 남는다.
 TEST(Renderer_PolyteTessellationNeighborsMeet) {
     SystemAllocator allocator;
+    Array<uint32> table(allocator);
+    REQUIRE(BuildPolytePatchTable(table));
     const int64 unit = PolytePatchUnit;
     uint32 open = 0;
     uint32 areas = 0;
+    uint32 flipped = 0;
     uint64 triangles = 0;
     for (uint32 seed = 0; seed < 30; ++seed) {
         const double pieces[] = {1.0, 6.0, 14.0, 40.0, 70.0, 110.0};
-        auto check = CheckNeighbors(&RandomFactor, pieces[seed % 6], seed, allocator);
+        auto check = CheckNeighbors(table.View(), &RandomFactor, pieces[seed % 6], seed, allocator);
         REQUIRE(check);
         open += check.Value().openEdges;
         areas += check.Value().area == 2 * unit * unit ? 0 : 1;
+        flipped += check.Value().flipped;
         triangles += check.Value().triangles;
     }
 
     CHECK(open == 0);
     CHECK(areas == 0);
+    CHECK(flipped == 0);
     CHECK(triangles > 100000);
 }
 
 // 한도에 걸린 변도 두 삼각형이 같은 자리에서 자른다. 한 변은 여덟 토막씩 네 번까지 나뉜다.
 TEST(Renderer_PolyteTessellationLimitKeepsEdgesClosed) {
     SystemAllocator allocator;
-    auto check = CheckNeighbors(&SharedEdgeFactor, 1.0, 0, allocator);
+    Array<uint32> table(allocator);
+    REQUIRE(BuildPolytePatchTable(table));
+    auto check = CheckNeighbors(table.View(), &SharedEdgeFactor, 1.0, 0, allocator);
     REQUIRE(check);
     CHECK(check.Value().openEdges == 0);
     CHECK(check.Value().sharedEdges == 2 * polyte_layout::PolyteMaxEdgeFactor);

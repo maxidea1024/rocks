@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Renderer/PolyteDisplacement.h>
@@ -39,8 +40,7 @@ struct PatchFactors {
     uint32 edge12 = 1;
     uint32 edge20 = 1;
 
-    // 격자 한 변의 수다. 작은 삼각형은 이 수의 제곱 개다.
-    uint32 Count() const noexcept {
+    uint32 Largest() const noexcept {
         const uint32 larger = edge01 > edge12 ? edge01 : edge12;
         return larger > edge20 ? larger : edge20;
     }
@@ -48,8 +48,13 @@ struct PatchFactors {
     bool operator==(const PatchFactors&) const noexcept = default;
 };
 
-// patch를 factors로 나눈 격자의 index번째 삼각형이다. index는 Count()² 미만이다.
-ROCKS_RENDERER_API PatchTriangle MicroTriangle(const PatchTriangle& patch,
+// patch를 factors로 나눈 작은 삼각형의 수다. table은 BuildPolytePatchTable의 결과이고 factor는 1
+// 이상 PolytePatchTableFactor 이하다.
+ROCKS_RENDERER_API uint32 MicroTriangleCount(Span<const uint32> table,
+                                             const PatchFactors& factors) noexcept;
+
+// 그 가운데 index번째 삼각형이다. patch와 같은 방향으로 돈다.
+ROCKS_RENDERER_API PatchTriangle MicroTriangle(Span<const uint32> table, const PatchTriangle& patch,
                                                const PatchFactors& factors, uint32 index) noexcept;
 
 // 한 단계에서 factor인 변을 나누는 수다.
@@ -80,8 +85,10 @@ struct FinalPatch {
 using EdgeFactorFunction = uint32 (*)(const PatchPoint& from, const PatchPoint& to,
                                       const void* context) noexcept;
 
-// 바탕 삼각형을 끝까지 나눠 patches 뒤에 더한다. 차례는 셰이더와 다를 수 있다. 오류: 할당 실패.
-ROCKS_RENDERER_API Result<void> TessellateTriangle(EdgeFactorFunction factorOf, const void* context,
+// 바탕 삼각형을 끝까지 나눠 patches 뒤에 더한다. table은 위와 같다. 차례는 셰이더와 다를 수 있다.
+// 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> TessellateTriangle(Span<const uint32> table,
+                                                   EdgeFactorFunction factorOf, const void* context,
                                                    Array<FinalPatch>& patches) noexcept;
 
 // 변위 값의 계산이다. 셰이더의 같은 이름과 같다.

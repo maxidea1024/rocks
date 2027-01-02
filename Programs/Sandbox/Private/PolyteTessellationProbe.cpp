@@ -16,7 +16,7 @@ void SetRecord(float (&record)[4], double x, double y, double z, double w) noexc
     record[3] = static_cast<float>(w);
 }
 
-void FillGrid(uint32 factor01, float (&record)[4]) noexcept {
+void FillGrid(Span<const uint32> table, uint32 factor01, float (&record)[4]) noexcept {
     const tessellation::PatchTriangle patches[] = {
         tessellation::PatchTriangle::Whole(),
         tessellation::PatchTriangle{{{12288, 9001}, {20480, 4096}, {14000, 17000}}}};
@@ -25,10 +25,10 @@ void FillGrid(uint32 factor01, float (&record)[4]) noexcept {
     uint32 empty = 0;
     for (uint32 grid = 0; grid < 128; ++grid) {
         const tessellation::PatchFactors factors{factor01, 1 + grid % 8, 1 + grid / 8 % 8};
-        const uint32 count = factors.Count();
-        for (uint32 index = 0; index < count * count; ++index) {
+        const uint32 count = tessellation::MicroTriangleCount(table, factors);
+        for (uint32 index = 0; index < count; ++index) {
             const tessellation::PatchTriangle micro =
-                tessellation::MicroTriangle(patches[grid / 64], factors, index);
+                tessellation::MicroTriangle(table, patches[grid / 64], factors, index);
             for (const tessellation::PatchPoint& corner : micro.corners) {
                 hash = (hash ^ (corner.x | corner.y << 16)) * 16777619u;
             }
@@ -84,9 +84,10 @@ void FillLengths(float (&expected)[PolyteTessellationRecords][4]) noexcept {
 
 } // namespace
 
-void FillExpectedPolyteTessellation(float (&expected)[PolyteTessellationRecords][4]) noexcept {
+void FillExpectedPolyteTessellation(Span<const uint32> table,
+                                    float (&expected)[PolyteTessellationRecords][4]) noexcept {
     for (uint32 row = 0; row < PolyteTessellationGridRecords; ++row) {
-        FillGrid(row + 1, expected[row]);
+        FillGrid(table, row + 1, expected[row]);
     }
 
     FillFactors(expected);

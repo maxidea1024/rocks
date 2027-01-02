@@ -121,6 +121,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(const SceneGpuFrame& frame,
     if (!clusters.displaced.IsEmpty()) {
         polyte->polyteTessellationRead.view = views.Read(clusters.displaced.tessellation);
         polyte->polyteDisplacement.view = clusters.displaced.displacement;
+        polyte->polytePatchTable.view = clusters.displaced.patchTable;
         accesses.Buffer(clusters.displaced.arguments, graphics::ResourceAccess::IndirectArgs);
     }
 

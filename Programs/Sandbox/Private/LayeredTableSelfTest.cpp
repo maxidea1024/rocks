@@ -3,6 +3,7 @@
 #include "SandboxShaders.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Renderer/PolytePatchTable.h>
 
 // 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5–8.7절 LS2b·
 // LS2c1·LS2f, 8.9절 LS2g1). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과
@@ -34,6 +35,8 @@ struct ProbeTable {
     uint32 records;
     Span<const TableGroup> groups;
     float tolerance;
+    // 셰이더가 Buffer<uint> ProbeWords로 읽는 값이다. 읽지 않으면 빈다.
+    Span<const uint32> words = {};
 };
 
 // pow·exp를 거친 값의 허용 오차다.
@@ -579,6 +582,30 @@ void CheckTable(ProbeContext& context, const ProbeTable& table,
     }
 }
 
+// 읽기 전용 Buffer<uint>와 그 view를 만든다.
+bool CreateWords(Device& device, Span<const uint32> words, StorageBuffer& out) noexcept {
+    BufferDesc desc;
+    desc.size = words.Size() * sizeof(uint32);
+    desc.usage = BufferUsage::ShaderRead;
+    auto buffer =
+        device.CreateBuffer(desc, Span<const uint8>(reinterpret_cast<const uint8*>(words.Data()),
+                                                    words.Size() * sizeof(uint32)));
+    if (!buffer) {
+        return false;
+    }
+
+    out.buffer = buffer.Value();
+    BufferViewDesc view;
+    view.format = PixelFormat::R32Uint;
+    auto created = device.CreateBufferView(out.buffer, view);
+    if (!created) {
+        return false;
+    }
+
+    out.view = created.Value();
+    return true;
+}
+
 void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) noexcept {
     // 경로 추적이 도는 장치에만 있는 셰이더다.
     if ((table.type->requiredFeatures & shader::ShaderFeatureRayQuery) != 0 &&
@@ -587,7 +614,8 @@ void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) no
         return;
     }
 
-    auto pipeline = ComputePipeline(device, *table.type, 0, "ProbeRecords");
+    auto pipeline = ComputePipeline(device, *table.type, 0, "ProbeRecords",
+                                    table.words.IsEmpty() ? StringView() : "ProbeWords");
     if (!pipeline) {
         ReportProbe(context, table.name, false, "pipeline creation failed");
         PrintDeviceError(device);
@@ -596,9 +624,11 @@ void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) no
 
     constexpr uint32 RecordBytes = TableRecordWords * sizeof(uint32);
     StorageBuffer records;
+    StorageBuffer inputs;
     Array<uint32> words(context.allocator);
     bool ok = CreateStorage(device, context.allocator, table.records * RecordBytes, RecordBytes,
-                            false, records);
+                            false, records) &&
+              (table.words.IsEmpty() || CreateWords(device, table.words, inputs));
     auto frame = ok ? device.BeginPass(PassDesc{})
                     : Result<CommandContext*>::Failure(ErrorCode::OutOfMemory);
     if (frame) {
@@ -607,6 +637,10 @@ void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) no
         CommandContext& commands = *frame.Value();
         commands.SetPipeline(pipeline.Value());
         commands.SetWritableBufferView(0, records.view);
+        if (!table.words.IsEmpty()) {
+            commands.SetBufferView(0, inputs.view);
+        }
+
         ok = commands.SetDrawConstants(ConstantBytes(constants)).IsOk();
         commands.Dispatch(1);
         ok = device.EndFrame().IsOk() && ok &&
@@ -616,6 +650,7 @@ void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) no
         ok = false;
     }
 
+    Release(device, inputs);
     Release(device, records);
     device.Retire(pipeline.Value());
     if (!ok) {
@@ -631,7 +666,13 @@ void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) no
 
 void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
     float expectedTessellation[PolyteTessellationRecords][TableRecordWords] = {};
-    FillExpectedPolyteTessellation(expectedTessellation);
+    Array<uint32> patchTable(context.allocator);
+    if (!render::BuildPolytePatchTable(patchTable)) {
+        ReportProbe(context, "Polyte.Tessellation", false, "the patch table could not be built");
+        return;
+    }
+
+    FillExpectedPolyteTessellation(patchTable.View(), expectedTessellation);
     const ProbeTable tables[] = {
         {"LayeredSurface.Operators", &shaders::LayeredOperatorProbe, ExpectedOperators,
          OperatorRecords, Span<const TableGroup>(OperatorGroups), OperatorTolerance},
@@ -681,7 +722,7 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          OperatorTolerance},
         {"Polyte.Tessellation", &shaders::PolyteTessellationProbe, expectedTessellation,
          PolyteTessellationRecords, Span<const TableGroup>(PolyteTessellationGroups),
-         OperatorTolerance}};
+         OperatorTolerance, patchTable.View()}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

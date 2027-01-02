@@ -145,6 +145,8 @@ struct alignas(16) PolyteTessellateParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
     // 줄마다의 변위 값이다(Shared/PolyteTessellationLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    // 변위 patch의 나누기 표다(Shared/PolytePatchTableLayout.h).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polytePatchTable;
     // 통계를 셀 때만 읽는 이번 프레임의 furthest 피라미드다.
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
     // 카운터와 목록, 간접 dispatch의 인자, 줄마다의 간접 그리기 인자, culling의 카운터다.
@@ -173,9 +175,11 @@ struct alignas(16) PolyteMaterialRasterParameters {
     // bin마다의 상태와 cluster 목록이다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
-    // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록과 줄마다의 변위 값이다(9.4절).
+    // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록, 줄마다의 변위 값(9.4절), patch의 나누기
+    // 표(13.5절)다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTessellationRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polytePatchTable;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint64, shader::ShaderImageR64ui>>
         polyteVisibility;
 };
@@ -191,9 +195,11 @@ struct alignas(16) PolyteClusterListParameters {
     // 줄마다의 상태와 cluster 목록이다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
-    // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록과 줄마다의 변위 값이다(9.4절).
+    // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록, 줄마다의 변위 값(9.4절), patch의 나누기
+    // 표(13.5절)다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTessellationRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polytePatchTable;
     // 그림자만 읽고 쓴다(PolyteVirtualShadowParameters의 것과 같다). 풀에 그리지 않아도 셰이더가
     // 자리를 가지므로 빈 자원을 묶는다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;

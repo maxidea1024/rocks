@@ -104,8 +104,9 @@ Result<GraphBufferView> UploadDisplacement(RenderGraph& graph, uint32 rows,
 
 bool AreValid(const PolyteTessellateInputs& inputs, uint64 rows) noexcept {
     const PolyteMaterialClusterInputs& clusters = inputs.clusters;
-    if (clusters.meshes == nullptr || clusters.sections.IsNull() ||
-        clusters.rasterArguments.IsNull() || rows > layout::PolytePatchMaxRows ||
+    if (clusters.meshes == nullptr || clusters.meshes->patchTable.IsNull() ||
+        clusters.sections.IsNull() || clusters.rasterArguments.IsNull() ||
+        rows > layout::PolytePatchMaxRows ||
         inputs.views.Size() != (clusters.columns != 0 ? clusters.viewCount : 1u) ||
         inputs.views.IsEmpty() || (clusters.columns == 0 && clusters.sharedRows) ||
         clusters.columns >= layout::PolyteListSharedRows ||
@@ -291,6 +292,7 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
     read->polyteSections.view = clusters.sections;
     read->polyteBinRemap.view = remap.Value();
     read->polyteDisplacement.view = displacement.Value();
+    read->polytePatchTable.view = clusters.meshes->patchTable;
     read->polyteStateRead.view = views.Read(culled.state);
     read->polyteVisibleRead.view = views.Read(culled.visible);
     read->polyteTessellation.view = views.Write(tessellation.Value());
@@ -370,7 +372,8 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
         return Out::Failure(status.Error());
     }
 
-    PolyteTessellationOutput out{tessellation.Value(), draws.Value(), displacement.Value()};
+    PolyteTessellationOutput out{tessellation.Value(), draws.Value(), displacement.Value(),
+                                 clusters.meshes->patchTable};
     if (settings.dicingStatistics) {
         auto replay = graph.Arena().TryNew<PolyteTessellationReplay>();
         if (!replay) {

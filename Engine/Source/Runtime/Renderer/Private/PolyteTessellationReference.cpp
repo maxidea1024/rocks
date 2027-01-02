@@ -1,5 +1,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/PolytePatchTable.h>
 #include <Renderer/PolyteTessellationReference.h>
 #include <Shared/PolyteTessellationLayout.h>
 
@@ -11,54 +12,26 @@ using polyte_layout::PolytePatchMaxFactor;
 using polyte_layout::PolytePatchSplits;
 using polyte_layout::PolytePatchUnit;
 
-// patch의 세 꼭짓점을 섞는 정수 무게와 그 합이다.
-struct GridWeights {
-    uint32 corners[3];
-    uint32 total;
-};
-
-uint32 RoundedQuotient(uint32 numerator, uint32 denominator) noexcept {
-    const uint32 quotient = numerator / denominator;
-    const uint32 twice = (numerator - quotient * denominator) * 2;
-    const bool roundsUp = twice > denominator || (twice == denominator && (quotient & 1u) != 0);
+// PolytePatchUnit으로 나눈 몫이다. 딱 절반이면 짝수로 간다.
+uint32 RoundedPlace(uint32 sum) noexcept {
+    const uint32 quotient = sum / PolytePatchUnit;
+    const uint32 twice = (sum - quotient * PolytePatchUnit) * 2;
+    const bool roundsUp =
+        twice > PolytePatchUnit || (twice == PolytePatchUnit && (quotient & 1u) != 0);
     return quotient + (roundsUp ? 1 : 0);
 }
 
-// 딱 절반이면 가까운 끝으로 간다.
-uint32 EdgeStep(uint32 place, uint32 factor, uint32 count) noexcept {
-    const uint32 bias = place * 2 > count ? count : count - 1;
-    return (place * factor * 2 + bias) / (count * 2);
-}
-
-GridWeights WeightsAt(uint32 row, uint32 place, const PatchFactors& factors,
-                      uint32 count) noexcept {
-    if (place == 0) {
-        const uint32 step = EdgeStep(row, factors.edge01, count);
-        return GridWeights{{factors.edge01 - step, step, 0}, factors.edge01};
-    }
-
-    if (row == count) {
-        const uint32 step = EdgeStep(place, factors.edge12, count);
-        return GridWeights{{0, factors.edge12 - step, step}, factors.edge12};
-    }
-
-    if (place == row) {
-        const uint32 step = EdgeStep(count - row, factors.edge20, count);
-        return GridWeights{{step, 0, factors.edge20 - step}, factors.edge20};
-    }
-
-    return GridWeights{{count - row, row - place, place}, count};
-}
-
-PatchPoint Mix(const PatchTriangle& patch, const GridWeights& weights) noexcept {
+// patch 안의 자리 inside를 바탕 삼각형의 자리로 바꾼다.
+PatchPoint PlaceIn(const PatchTriangle& patch, const PatchPoint& inside) noexcept {
+    const uint32 weights[] = {inside.x, inside.y, inside.Z()};
     uint32 x = 0;
     uint32 y = 0;
     for (uint32 corner = 0; corner < 3; ++corner) {
-        x += patch.corners[corner].x * weights.corners[corner];
-        y += patch.corners[corner].y * weights.corners[corner];
+        x += patch.corners[corner].x * weights[corner];
+        y += patch.corners[corner].y * weights[corner];
     }
 
-    return PatchPoint{RoundedQuotient(x, weights.total), RoundedQuotient(y, weights.total)};
+    return PatchPoint{RoundedPlace(x), RoundedPlace(y)};
 }
 
 } // namespace
@@ -82,24 +55,17 @@ int64 PatchTriangle::Area() const noexcept {
     return (corners[1].x - x0) * (corners[2].y - y0) - (corners[1].y - y0) * (corners[2].x - x0);
 }
 
-PatchTriangle MicroTriangle(const PatchTriangle& patch, const PatchFactors& factors,
-                            uint32 index) noexcept {
-    uint32 row = 0;
-    while ((row + 1) * (row + 1) <= index) {
-        ++row;
-    }
+uint32 MicroTriangleCount(Span<const uint32> table, const PatchFactors& factors) noexcept {
+    return FindPolytePatchPattern(table, factors, PolytePatchTableKind::Patch).triangleCount;
+}
 
-    const uint32 along = index - row * row;
-    const uint32 place = along / 2;
-    const uint32 count = factors.Count();
-    PatchTriangle triangle;
-    triangle.corners[0] = Mix(patch, WeightsAt(row, place, factors, count));
-    if (along % 2 == 0) {
-        triangle.corners[1] = Mix(patch, WeightsAt(row + 1, place, factors, count));
-        triangle.corners[2] = Mix(patch, WeightsAt(row + 1, place + 1, factors, count));
-    } else {
-        triangle.corners[1] = Mix(patch, WeightsAt(row + 1, place + 1, factors, count));
-        triangle.corners[2] = Mix(patch, WeightsAt(row, place + 1, factors, count));
+PatchTriangle MicroTriangle(Span<const uint32> table, const PatchTriangle& patch,
+                            const PatchFactors& factors, uint32 index) noexcept {
+    const PolytePatchPattern pattern =
+        FindPolytePatchPattern(table, factors, PolytePatchTableKind::Patch);
+    PatchTriangle triangle = PolytePatternTriangle(table, pattern, index);
+    for (PatchPoint& corner : triangle.corners) {
+        corner = PlaceIn(patch, corner);
     }
 
     return triangle;
@@ -127,8 +93,8 @@ uint32 EdgeFactor(const EdgeFactorView& view, const Vec3& position0, const Vec3&
                                            static_cast<float>(PolyteMaxEdgeFactor)));
 }
 
-Result<void> TessellateTriangle(EdgeFactorFunction factorOf, const void* context,
-                                Array<FinalPatch>& patches) noexcept {
+Result<void> TessellateTriangle(Span<const uint32> table, EdgeFactorFunction factorOf,
+                                const void* context, Array<FinalPatch>& patches) noexcept {
     struct PendingPatch {
         PatchTriangle triangle;
         uint32 splits = 0;
@@ -146,7 +112,7 @@ Result<void> TessellateTriangle(EdgeFactorFunction factorOf, const void* context
         PatchFactors factors{factorOf(corners[0], corners[1], context),
                              factorOf(corners[1], corners[2], context),
                              factorOf(corners[2], corners[0], context)};
-        if (factors.Count() <= PolytePatchMaxFactor || at.splits == PolytePatchSplits) {
+        if (factors.Largest() <= PolytePatchMaxFactor || at.splits == PolytePatchSplits) {
             factors.edge01 = math::Min(factors.edge01, PolytePatchMaxFactor);
             factors.edge12 = math::Min(factors.edge12, PolytePatchMaxFactor);
             factors.edge20 = math::Min(factors.edge20, PolytePatchMaxFactor);
@@ -159,8 +125,9 @@ Result<void> TessellateTriangle(EdgeFactorFunction factorOf, const void* context
 
         const PatchFactors pieces{SplitCount(factors.edge01), SplitCount(factors.edge12),
                                   SplitCount(factors.edge20)};
-        for (uint32 index = 0; index < pieces.Count() * pieces.Count(); ++index) {
-            const PatchTriangle piece = MicroTriangle(at.triangle, pieces, index);
+        const uint32 pieceCount = MicroTriangleCount(table, pieces);
+        for (uint32 index = 0; index < pieceCount; ++index) {
+            const PatchTriangle piece = MicroTriangle(table, at.triangle, pieces, index);
             if (piece.Area() == 0) {
                 continue;
             }

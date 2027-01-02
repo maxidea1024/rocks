@@ -94,7 +94,8 @@ bool CreateStorage(Device& device, Allocator& allocator, uint32 bytes, uint32 st
 }
 
 Result<PipelineHandle> ComputePipeline(Device& device, const shaders::ShaderTypeDesc& type,
-                                       uint32 permutation, StringView writable) noexcept {
+                                       uint32 permutation, StringView writable,
+                                       StringView readable) noexcept {
     render::ShaderSet* set = shaders::ActiveSet();
     if (set == nullptr) {
         return Result<PipelineHandle>::Failure(ErrorCode::NotReady);
@@ -114,6 +115,7 @@ Result<PipelineHandle> ComputePipeline(Device& device, const shaders::ShaderType
     desc.computeShader = shader.Value();
     desc.drawConstantBytes = sizeof(ProbeConstants);
     desc.bindings.writableBuffers[0] = writable;
+    desc.bindings.bufferViews[0] = readable;
     return device.CreateComputePipeline(desc);
 }
 

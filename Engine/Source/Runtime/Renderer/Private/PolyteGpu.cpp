@@ -9,6 +9,7 @@
 #include <Graphics/Device.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PolytePageStreaming.h>
+#include <Renderer/PolytePatchTable.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererPolyte.h>
 #include <Shared/PolyteLayout.h>
@@ -19,6 +20,7 @@ namespace rocks::render {
 namespace {
 
 constexpr const char* PolytePagesLabel = "PolytePages";
+constexpr const char* PolytePatchTableLabel = "PolytePatchTable";
 // page 버퍼의 처음 칸 수다(8 MiB).
 constexpr uint32 PolyteMinPageSlots = 64;
 constexpr uint64 PolyteGpuUnitBytes = uint64{polyte_layout::PolyteRootPageWords} * sizeof(uint32);
@@ -43,11 +45,10 @@ PolyteCaps PolyteCapsOf(const graphics::Device& device) noexcept {
         (backend == graphics::Backend::D3D12 || backend == graphics::Backend::Vulkan) &&
         device.Caps().features.atomic64 && device.Caps().features.pixelStores &&
         device.Caps().limits.subpixelBits >= SubpixelBits &&
-        graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::R64Uint),
-                                     graphics::PixelFormatCaps::Sampled |
-                                         graphics::PixelFormatCaps::StorageRead |
-                                         graphics::PixelFormatCaps::StorageWrite |
-                                         graphics::PixelFormatCaps::StorageAtomic);
+        graphics::HasPixelFormatCaps(
+            device.GetPixelFormatCaps(graphics::PixelFormat::R64Uint),
+            graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::StorageRead |
+                graphics::PixelFormatCaps::StorageWrite | graphics::PixelFormatCaps::StorageAtomic);
     caps.maxBufferBytes = device.Caps().limits.storageBufferBytes;
     return caps;
 }
@@ -146,6 +147,11 @@ Result<void> PolyteGpu::Upload(const SceneGpuFrame& frame, RendererPolyte& polyt
         views[index] = view.Value();
     }
 
+    const auto patchTable = UploadPatchTable(frame);
+    if (!patchTable) {
+        return Result<void>::Failure(patchTable.Error());
+    }
+
     const bool changed = !streaming.Uploads().IsEmpty();
     tablesStale_ = false;
     streaming.MarkUploaded();
@@ -174,12 +180,34 @@ Result<void> PolyteGpu::Upload(const SceneGpuFrame& frame, RendererPolyte& polyt
         binding_.meshes = views[1];
         binding_.leaves = views[2];
         binding_.attachments = views[3];
+        binding_.patchTable = patchTable.Value();
         binding_.maxHierarchyDepth = depth;
         binding_.hasVoxels = streaming.HasVoxels();
         binding_.revision = static_cast<uint32>(streaming.Revision());
     }
 
     return Result<void>::Success();
+}
+
+Result<GraphBufferView> PolyteGpu::UploadPatchTable(const SceneGpuFrame& frame) noexcept {
+    SceneTableContents table;
+    table.strideBytes = sizeof(uint32);
+    table.format = graphics::PixelFormat::R32Uint;
+    table.name = PolytePatchTableLabel;
+    if (tablesStale_) {
+        Array<uint32> words(*allocator_);
+        if (auto built = BuildPolytePatchTable(words); !built) {
+            return Result<GraphBufferView>::Failure(built.Error());
+        }
+
+        table.bytes = engine_compute::BytesOf(words.View());
+        table.all = true;
+        if (auto updated = patchTable_.Update(frame, *allocator_, table); !updated) {
+            return Result<GraphBufferView>::Failure(updated.Error());
+        }
+    }
+
+    return patchTable_.Import(frame, table);
 }
 
 Result<GraphBuffer> PolyteGpu::UploadPages(const SceneGpuFrame& frame,
@@ -301,6 +329,7 @@ void PolyteGpu::Release(graphics::Device& device, Array<RenderHandle>& retired) 
     meshes_.Release(retired, "PolyteMeshes");
     leaves_.Release(retired, "PolyteLeaves");
     attachments_.Release(retired, "PolyteAttachments");
+    patchTable_.Release(retired, PolytePatchTableLabel);
     slotCapacity_ = 0;
     binding_ = PolyteBinding{};
     preparedFrame_ = NumericLimits<uint64>::Max();

@@ -205,6 +205,7 @@ RecordMaterials(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs&
         radia_lighting::GraphViews views(graph);
         parameters->polyteTessellationRead.view = views.Read(displaced.tessellation);
         parameters->polyteDisplacement.view = displaced.displacement;
+        parameters->polytePatchTable.view = displaced.patchTable;
         if (auto made = views.Status(); !made) {
             return Out::Failure(made.Error());
         }
@@ -213,6 +214,7 @@ RecordMaterials(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs&
             .BufferView(parameters->polyteTessellationRead.view,
                         graphics::ResourceAccess::SrvGraphics)
             .BufferView(parameters->polyteDisplacement.view, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(parameters->polytePatchTable.view, graphics::ResourceAccess::SrvGraphics)
             .Buffer(displaced.arguments, graphics::ResourceAccess::IndirectArgs);
     }
 

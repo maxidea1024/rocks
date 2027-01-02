@@ -9,7 +9,7 @@
 // (목록이 PolyteListEveryBin일 때).
 //
 // 변위 머티리얼은 cluster 대신 나눈 작은 삼각형을 그린다(9.4절): instance는 하나이고 정점 셋이 줄의 작은 삼각형 하나다.
-// polyteTessellationRead와 polyteDisplacement를 더 읽는다. pass는 그 clip 위치를 구하는 MESH_PASS_POLYTE_CLIP_POSITION을
+// polyteTessellationRead, polyteDisplacement, polytePatchTable을 더 읽는다. pass는 그 clip 위치를 구하는 MESH_PASS_POLYTE_CLIP_POSITION을
 // 먼저 정의할 수 있다(없으면 view의 것). 깊이만 다르면 되므로 w만 쓴다.
 //
 // 그리기 하나에 view 여럿이 섞이는 pass는 둘을 더 정의한다. MESH_PASS_POLYTE_BEGIN(visible)은 머티리얼을 계산하기 전에 cluster의
@@ -38,7 +38,7 @@
 #include "/Engine/Private/Polyte/PolyteCullSide.rsh"
 #if MESH_PASS_POLYTE_DISPLACED
 #include "/Engine/Private/Polyte/PolyteDisplacementTable.rsh"
-#include "/Engine/Private/Polyte/PolyteTessellation.rsh"
+#include "/Engine/Private/Polyte/PolytePatchTable.rsh"
 #endif
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
@@ -171,8 +171,9 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     const uint section = LoadPolyteSection(polytePages, cluster, index);
     const uint state = MeshPassPolyteSectionState(draw.row, draw.flags, section);
     const bool flipped = IsMeshPassPolyteFlipped(draw);
-    const float3 weights = PolytePatchWeights(PolyteMicroCorner(
-        patch.yzw, factors, PolytePatchCount(factors), micro & PolyteMicroTriangleMask, vertexId % 3u));
+    const float3 weights = PolytePatchWeights(
+        PolyteMicroCorner(polytePatchTable, FindPolytePatchPattern(polytePatchTable, factors), patch.yzw,
+                          micro & PolyteMicroTriangleMask, vertexId % 3u));
     MeshPassPolyteCorner result = (MeshPassPolyteCorner)0;
     result.visible = true;
     result.row = draw.row;

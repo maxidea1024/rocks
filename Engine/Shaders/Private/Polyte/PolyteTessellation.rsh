@@ -1,13 +1,12 @@
-// 변위 섹션의 바탕 삼각형을 나누는 정수 격자다(Docs/Design/Polyte 9.3절). UE NaniteTessellation.ush는 factor의 조합마다 만들어
-// 둔 표(TessellationTable.cpp)를 읽지만 여기서는 식으로 만든다. C++의 Renderer/PolyteTessellationReference와 정수까지 같다.
+// 변위 섹션의 바탕 삼각형을 나누는 정수 좌표와 factor다(Docs/Design/Polyte 9.3절). patch 하나를 작은 삼각형으로 나누는 것은
+// PolytePatchTable.rsh다. C++의 Renderer/PolyteTessellationReference와 정수까지 같다.
 //
 // patch는 바탕 삼각형 안의 삼각형이고, 꼭짓점을 바탕 삼각형의 무게중심 좌표(합이 PolytePatchUnit인 정수 셋)로 갖는다. factor
 // 셋은 꼭짓점 0–1, 1–2, 2–0 변의 토막 수다.
 //
 // 사용 예:
-//   const uint count = PolytePatchCount(factors);                     // 작은 삼각형은 count × count개
-//   const uint corner = PolyteMicroCorner(patch, factors, count, triangleIndex, cornerIndex);
-//   const float3 weights = PolytePatchWeights(corner);
+//   const uint3 patch = PolyteWholePatch();
+//   const float3 weights = PolytePatchWeights(patch.x);
 #pragma once
 
 #include "/Engine/Shared/PolyteTessellationLayout.h"
@@ -46,57 +45,16 @@ float3 PolytePatchMix(float3 value0, float3 value1, float3 value2, float3 weight
     return mixed;
 }
 
-uint PolytePatchCount(uint3 factors) {
+uint PolyteLargestFactor(uint3 factors) {
     return max(factors.x, max(factors.y, factors.z));
 }
 
-// 가까운 정수로, 딱 절반이면 짝수로 반올림한 몫이다.
-uint PolyteRoundedQuotient(uint numerator, uint denominator) {
-    const uint quotient = numerator / denominator;
-    const uint twice = (numerator - quotient * denominator) * 2u;
-    const bool roundsUp = twice > denominator || (twice == denominator && (quotient & 1u) != 0u);
+// 합이 PolytePatchUnit인 무게로 섞은 좌표를 가까운 정수로, 딱 절반이면 짝수로 반올림한다.
+uint PolyteRoundedPlace(uint sum) {
+    const uint quotient = sum / PolytePatchUnit;
+    const uint twice = (sum - quotient * PolytePatchUnit) * 2u;
+    const bool roundsUp = twice > PolytePatchUnit || (twice == PolytePatchUnit && (quotient & 1u) != 0u);
     return quotient + (roundsUp ? 1u : 0u);
-}
-
-// count토막 격자의 변에서 place번째 점이 갈 factor토막의 점이다. 딱 절반이면 가까운 끝으로 간다. 그래야 두 변이 함께 성길 때
-// 꼭짓점 옆에서 안쪽 점이 두 변의 점과 한 줄에 놓이지 않는다. 어느 쪽으로 가도 factor토막의 점을 모두 지나므로 이웃과의
-// 틈과는 상관이 없다.
-uint PolyteEdgeStep(uint place, uint factor, uint count) {
-    const uint bias = place * 2u > count ? count : count - 1u;
-    return (place * factor * 2u + bias) / (count * 2u);
-}
-
-// 격자의 점 (꼭짓점 0에서 센 줄, 줄 안의 자리)에서 patch의 세 꼭짓점을 섞는 정수 무게(xyz)와 그 합(w)이다.
-uint4 PolyteGridWeights(uint row, uint place, uint3 factors, uint count) {
-    uint4 weights = uint4(count - row, row - place, place, count);
-    if (place == 0u) {
-        const uint step01 = PolyteEdgeStep(row, factors.x, count);
-        weights = uint4(factors.x - step01, step01, 0u, factors.x);
-    } else if (row == count) {
-        const uint step12 = PolyteEdgeStep(place, factors.y, count);
-        weights = uint4(0u, factors.y - step12, step12, factors.y);
-    } else if (place == row) {
-        const uint step20 = PolyteEdgeStep(count - row, factors.z, count);
-        weights = uint4(step20, 0u, factors.z - step20, factors.z);
-    }
-
-    return weights;
-}
-
-// 격자의 작은 삼각형 하나(0 이상 count² 미만)의 꼭짓점이다. 돌아가는 방향은 patch와 같다. factor가 count보다 작은 변에서는
-// 넓이가 0인 삼각형이 있다.
-uint PolyteMicroCorner(uint3 patchCorners, uint3 factors, uint count, uint triangleIndex, uint cornerIndex) {
-    const uint row = (uint)sqrt(float(triangleIndex) + 0.5);
-    const uint along = triangleIndex - row * row;
-    const uint isDown = along & 1u;
-    const uint atRow = row + ((cornerIndex == 1u || cornerIndex + isDown == 2u) ? 1u : 0u);
-    const uint atPlace = along / 2u + ((cornerIndex == 2u || cornerIndex * isDown == 1u) ? 1u : 0u);
-    const uint4 weights = PolyteGridWeights(atRow, atPlace, factors, count);
-    const uint3 corner0 = UnpackPolytePatchPlace(patchCorners.x);
-    const uint3 corner1 = UnpackPolytePatchPlace(patchCorners.y);
-    const uint3 corner2 = UnpackPolytePatchPlace(patchCorners.z);
-    const uint2 sum = corner0.xy * weights.x + corner1.xy * weights.y + corner2.xy * weights.z;
-    return PackPolytePatchPlace(PolyteRoundedQuotient(sum.x, weights.w), PolyteRoundedQuotient(sum.y, weights.w));
 }
 
 // patch의 넓이의 두 배다(바탕 삼각형이 PolytePatchUnit²). 0이면 그릴 것이 없다.

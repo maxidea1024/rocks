@@ -105,7 +105,7 @@ TEST(PolytePatchTable_CoversThePatch) {
                 const TableCheck check = CheckPattern(words.View(), pattern, factors);
                 REQUIRE(check.area == WholeArea && check.flipped == 0 && check.empty == 0);
                 REQUIRE(check.strayPoints == 0 && check.missingPieces == 0);
-                CHECK(pattern.triangleCount <= factors.Count() * factors.Count());
+                CHECK(pattern.triangleCount <= factors.Largest() * factors.Largest());
                 mostVertices = math::Max(mostVertices, pattern.vertexCount);
                 mostTriangles = math::Max(mostTriangles, pattern.triangleCount);
             }

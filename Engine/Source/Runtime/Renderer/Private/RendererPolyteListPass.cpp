@@ -433,6 +433,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     if (!displaced.IsEmpty()) {
         materials->polyteTessellationRead.view = views.Read(displaced.tessellation);
         materials->polyteDisplacement.view = displaced.displacement;
+        materials->polytePatchTable.view = displaced.patchTable;
     }
 
     if (auto status = views.Status(); !status) {
@@ -457,6 +458,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
             .BufferView(materials->polyteTessellationRead.view,
                         graphics::ResourceAccess::SrvGraphics)
             .BufferView(materials->polyteDisplacement.view, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(materials->polytePatchTable.view, graphics::ResourceAccess::SrvGraphics)
             .Buffer(displaced.arguments, graphics::ResourceAccess::IndirectArgs);
     }
 

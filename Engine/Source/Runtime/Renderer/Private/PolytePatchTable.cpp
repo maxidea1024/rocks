@@ -78,7 +78,7 @@ PolytePatchPattern FindPolytePatchPattern(Span<const uint32> words, const PatchF
     uint32 x = factors.edge01;
     uint32 y = factors.edge12;
     uint32 z = factors.edge20;
-    const uint32 largest = factors.Count();
+    const uint32 largest = factors.Largest();
     if (x != largest) {
         // 변 1–2나 2–0이 첫 변이 되게 꼭짓점을 돌린다.
         const uint32 first = y == largest ? 1 : 2;
