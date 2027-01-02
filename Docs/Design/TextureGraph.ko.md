@@ -166,6 +166,23 @@ Brightness / Contrast, Hue / Saturation / Value, Levels, Invert, Grayscale, Thre
 - 메시의 노멀과 가림을 굽는 입력.
 - 텍스처 참조를 의존 색인에 올리기.
 
+### 8.1 UE 편집기와 다른 점
+
+UE 5.8의 `TG_Editor`와 견준 결과다. 그래프 화면 자체의 차이는 [NodeGraph](NodeGraph/README.ko.md) 11.4절이 다룬다.
+
+| 코드 | UE | Rocks의 지금 |
+|---|---|---|
+| TGE1 | 창의 배치: 왼쪽에 Palette와 Details·Parameters, 가운데 Graph, 오른쪽에 Node Preview·Histogram과 3D Preview·Settings(`TG_Editor.cpp:280–328`) | 미리보기가 왼쪽에 있고 오른쪽 열이 없다 |
+| TGE2 | Details 탭에서 고른 노드의 설정을 고친다 | 탭이 없다. 노드에서만 고친다(TGD6) |
+| TGE3 | Parameters, Find Results, Errors 탭 | 탭이 없다 |
+| TGE4 | 입력 노드와 상수를 서로 바꾸는 메뉴 | 없다 |
+| TGE5 | 3D 미리보기를 렌더러로 그리고 Settings에서 빛을 고친다 | CPU로 그린 간단한 빛이다 |
+| TGE6 | Array, Array Grid, String, Texture Path, Erode, Dilate, Premultiply 노드 | 없다 |
+| TGE7 | 그래프 인스턴스 | 없다 |
+| TGE8 | 툴바에서 탭을 여닫는 메뉴 | 없다 |
+
+차례는 TGE1, TGE2, TGE3, TGE8이 먼저다. 창을 열면 바로 보이는 차이이고 계산을 바꾸지 않는다. TGE2에서 TGD6을 고친다. 노드에서 고치는 것은 그대로 두고 Details에서도 고칠 수 있게 한다.
+
 ## 9. 시험
 
 | 자리 | 보는 것 |
