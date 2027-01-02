@@ -12,7 +12,7 @@
 #include <TestSupport/Test.h>
 
 // 호스트가 연결에 이름 표를 주고, 월드가 바뀌어도 캡처를 풀 수 있는지다(Docs/Design/GameNetworking
-// 7.66절).
+// 7.66절). 월드를 옮기면 접속자가 끊기므로 월드마다 새 접속자가 온다.
 #if ROCKS_WITH_NET_CAPTURE
 namespace rocks::net::test::net_host_capture_tests_file {
 
@@ -107,11 +107,18 @@ struct Server {
         }
     }
 
-    // 다른 World로 옮기고 접속자가 그 시작을 받을 때까지 돈다.
-    void ChangeWorld(StringView world) noexcept {
-        const uint32 started = table.peers[0].started;
+    PeerClient& Join() noexcept {
+        PeerClient& peer = table.Join(joined++);
+        REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+        return peer;
+    }
+
+    // 다른 World로 옮겨 접속자가 나가면 새 접속자를 들인다.
+    PeerClient& ChangeWorld(StringView world) noexcept {
+        PeerClient& left = table.peers[joined - 1];
         REQUIRE(table.Open(world));
-        REQUIRE(table.RunUntil([&]() noexcept { return table.peers[0].started > started; }));
+        REQUIRE(table.RunUntil([&]() noexcept { return left.closed == 1; }));
+        return Join();
     }
 
     void Read(StringView path, Notes& notes) noexcept {
@@ -127,6 +134,7 @@ struct Server {
     SettingsTable settings;
     SharedPtr<ConsoleText> console;
     Table table;
+    uint32 joined = 0;
 };
 
 // 폴더에 있는 캡처 파일 하나의 경로다.
@@ -156,13 +164,12 @@ struct OnlyFile {
 // 풀린다. ring은 몇 tick의 것만 쥐므로 앞 월드의 표는 그 사이에 놓인다.
 TEST(NetHostCapture_ContinuousCaptureOutlivesWorlds) {
     Server server("16384");
-    PeerClient& peer = server.table.Join(0);
-    REQUIRE(server.table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    (void)server.Join();
     CHECK(server.Run("net.capture start") == StringView("capturing\n"));
     server.Play();
-    server.ChangeWorld("Harbor");
+    (void)server.ChangeWorld("Harbor");
     server.Play();
-    server.ChangeWorld("Arena");
+    (void)server.ChangeWorld("Arena");
     server.Play();
 
     const StringView reply = server.Run("net.capture stop");
@@ -177,14 +184,13 @@ TEST(NetHostCapture_ContinuousCaptureOutlivesWorlds) {
     }
 }
 
-// 비정상으로 끝난 연결의 dump는 ring에 남은 앞 월드의 패킷도 푼다. 쪽지를 끈 뒤의 것에는 쪽지가
-// 없으므로 그때의 다섯은 세이지 않는다.
-TEST(NetHostCapture_ADumpReadsBothWorlds) {
+// 비정상으로 끝난 연결의 dump는 그 월드의 표로 풀린다. 쪽지를 끈 뒤의 것에는 쪽지가 없으므로 그때의
+// 다섯은 세이지 않는다.
+TEST(NetHostCapture_ADumpReadsItsOwnWorld) {
     Server server("1048576");
-    PeerClient& peer = server.table.Join(0);
-    REQUIRE(server.table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    (void)server.Join();
     server.Play();
-    server.ChangeWorld("Harbor");
+    PeerClient& peer = server.ChangeWorld("Harbor");
     server.Play();
     server.settings.Set("net.capture.notes", "false");
     server.table.Run(2);
@@ -198,8 +204,8 @@ TEST(NetHostCapture_ADumpReadsBothWorlds) {
     REQUIRE(file.count == 1);
     Notes notes;
     server.Read(file.path.View(), notes);
-    CHECK((notes.tables == 2 && notes.cut == 0));
-    CHECK((notes.scores[0] >= 5 && notes.scores[1] >= 5 && notes.scores[1] < 10));
+    CHECK((notes.tables == 1 && notes.cut == 0));
+    CHECK((notes.scores[0] >= 5 && notes.scores[0] < 10));
 }
 
 } // namespace rocks::net::test::net_host_capture_tests_file
