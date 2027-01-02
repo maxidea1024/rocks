@@ -5,6 +5,8 @@
 
 // render target의 쓰기를 묶은 안에서 canvas 그리기가 줄에 닿기 전에 실패하는 시험이다
 // (Docs/Design/ScreenCanvas 7장, RenderTargetTexture 7.7절).
+namespace screen_canvas_target_group_tests_file {
+
 using namespace rocks;
 using namespace rocks::test::render_target_draw_test_support;
 
@@ -46,3 +48,5 @@ TEST(ScreenCanvasSubsystem_FailsTheOpenTargetGroup) {
     CHECK(empty.calls == 1 && empty.error == ErrorCode::None);
     canvases.Deinitialize(*rig.rig.world);
 }
+
+} // namespace screen_canvas_target_group_tests_file
