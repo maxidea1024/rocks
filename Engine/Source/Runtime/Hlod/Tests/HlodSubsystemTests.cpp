@@ -115,7 +115,8 @@ struct HlodScene {
 
         return !isFar || IsTrue(source.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
             scene.hlodActor = self.options.unknownActor ? Guid{9, 9} : value.GetEntityGuid();
-            return value.SetActorHiddenInGame(true).IsOk();
+            // 모르는 것은 보이는 채로 저장해, 숨기는 것이 subsystem인지 본다.
+            return value.SetActorHiddenInGame(!self.options.unknownActor).IsOk();
         }));
     }
 
@@ -174,6 +175,10 @@ struct HlodScene {
                     return false;
                 }
 
+                if (!NoteRows(sent.packets[0].changes)) {
+                    return false;
+                }
+
                 connection->Commit(true);
                 auto marker = lane.PostMarker();
                 if (!marker || !lane.WaitMarker(marker.Value())) {
@@ -182,6 +187,29 @@ struct HlodScene {
             }
         }
 
+        return true;
+    }
+
+    // 그리는 행을 센다. 한 번 그린 뒤 아무것도 그리지 않는 프레임이 구멍이다.
+    bool NoteRows(const render::SceneChangeList& changes) noexcept {
+        for (const render::RenderInstanceId& removed : changes.removes) {
+            for (usize index = 0; index < drawnRows.Size(); ++index) {
+                if (drawnRows[index] == removed) {
+                    (void)drawnRows.TryRemoveAtSwap(index);
+                    break;
+                }
+            }
+        }
+
+        for (const render::RenderInstanceAdd& added : changes.adds) {
+            if ((added.desc.flags & render::RenderInstanceVisible) != 0 &&
+                !drawnRows.TryPushBack(added.id)) {
+                return false;
+            }
+        }
+
+        hasDrawn = hasDrawn || !drawnRows.IsEmpty();
+        emptyFrames += hasDrawn && drawnRows.IsEmpty() ? 1 : 0;
         return true;
     }
 
@@ -260,6 +288,9 @@ struct HlodScene {
     UniquePtr<StreamingScene> streamed;
     HlodSubsystem* hlod = nullptr;
     RenderSceneSubsystem* render = nullptr;
+    Array<render::RenderInstanceId> drawnRows{allocator};
+    uint32 emptyFrames = 0;
+    bool hasDrawn = false;
     uint64 clock = Second;
     bool laneStarted = false;
     bool ready = false;
@@ -298,6 +329,12 @@ TEST(HlodSubsystem_SwapsWithoutAGap) {
     stats = scene.hlod->Stats();
     CHECK((stats.shownActors == 1 && stats.heldCells == 0));
     CHECK((stats.arrivalTimeouts == 0 && stats.holdTimeouts == 0 && stats.unknownActors == 0));
+
+    // 다시 올라와도 같다. 그동안 아무것도 그리지 않은 프레임이 없고, 끝나면 하나만 남는다.
+    scene.streamed->MoveTo(NearCell);
+    REQUIRE(scene.Frames(6));
+    CHECK((scene.IsUp(NearCell) && scene.IsFarHidden()));
+    CHECK((scene.hasDrawn && scene.emptyFrames == 0 && scene.drawnRows.Size() == 1));
 }
 
 // 끝내 준비되지 않으면 상한까지만 기다린다.
@@ -339,6 +376,7 @@ TEST(HlodSubsystem_LoadingWaitsForTheStandIns) {
 
     scene.Delay(FarMesh);
     REQUIRE(scene.Frames(2));
+    CHECK(!world.IsLoadSettled());
     scene.clock += 2 * Second;
     CHECK(world.IsLoadSettled());
 }
@@ -361,13 +399,60 @@ TEST(HlodSubsystem_FollowsTheConsole) {
     CHECK((scene.IsUp(FarCell) && !scene.IsFarHidden() && scene.CastsFarShadow()));
     REQUIRE(set("hlod.shadows", "false"));
     CHECK(!scene.CastsFarShadow());
-    REQUIRE(set("hlod.shadows", "true"));
-    CHECK(scene.CastsFarShadow());
 
+    // 끈 동안 다시 올라온 셀도 드리우지 않고, 켜면 돌아온다.
     REQUIRE(set("hlod.enabled", "false"));
     CHECK(!scene.IsUp(FarCell));
     REQUIRE(set("hlod.enabled", "true"));
-    CHECK((scene.IsUp(FarCell) && !scene.IsFarHidden()));
+    CHECK((scene.IsUp(FarCell) && !scene.IsFarHidden() && !scene.CastsFarShadow()));
+    REQUIRE(set("hlod.shadows", "true"));
+    CHECK(scene.CastsFarShadow());
+}
+
+// 기다리는 상한과 기다릴지를 콘솔이 정한다.
+TEST(HlodSubsystem_WaitsAsTheConsoleSays) {
+    for (const bool waits : {false, true}) {
+        test::config::ConfigFixture settings;
+        HlodSceneOptions options;
+        options.settings = &settings.Context();
+        HlodScene scene(options);
+        REQUIRE(scene.ready);
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Console, "test",
+                                      "hlod.transition.enabled", waits ? "true" : "false"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Console, "test",
+                                      "hlod.transition.max_wait_ms", "500"));
+        REQUIRE(context.Sync());
+        scene.Delay(NearMesh);
+        REQUIRE(scene.Frames(4));
+        CHECK(scene.IsFarHidden() == !waits);
+        scene.clock += Second / 4;
+        REQUIRE(scene.Frames(1));
+        CHECK(scene.IsFarHidden() == !waits);
+        scene.clock += Second / 4;
+        REQUIRE(scene.Frames(1));
+        CHECK(scene.IsFarHidden());
+        CHECK(scene.hlod->Stats().arrivalTimeouts == (waits ? 1u : 0u));
+    }
+}
+
+// 맵을 닫으면 앞 맵의 대신을 잊고, 다시 연 맵에서 처음부터 바꾼다.
+TEST(HlodSubsystem_StartsOverWithTheNextMap) {
+    HlodScene scene;
+    REQUIRE((scene.ready && scene.Frames(4)));
+    CHECK(scene.hlod->Stats().hiddenActors == 1);
+    REQUIRE(scene.streamed->world->DestroyLevel(scene.streamed->world->MainLevel()));
+    REQUIRE(scene.Frames(2));
+    const HlodStats closed = scene.hlod->Stats();
+    CHECK((closed.hiddenActors == 0 && closed.shownActors == 0 && closed.heldCells == 0));
+
+    REQUIRE(scene.streamed->OpenMap());
+    scene.Delay(NearMesh);
+    REQUIRE(scene.Frames(4));
+    CHECK((scene.IsUp(NearCell) && scene.IsUp(FarCell) && !scene.IsFarHidden()));
+    scene.Delay({});
+    REQUIRE(scene.Frames(4));
+    CHECK((scene.IsFarHidden() && scene.hlod->Stats().unknownActors == 0));
 }
 
 // 디버그 보기다: 대신만 보면 올라온 셀의 물체를 그리지 않고, 셀만 보면 대신을 숨긴다. 끄면

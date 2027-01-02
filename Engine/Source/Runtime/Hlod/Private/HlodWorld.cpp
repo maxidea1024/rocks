@@ -81,13 +81,15 @@ void HlodWorld::Clear() noexcept {
     ShowSources();
     running_ = false;
     failed_ = false;
+    unknownReported_ = false;
     ReportStats();
 }
 
 HlodStats HlodWorld::Stats() const noexcept {
     HlodStats stats;
     for (uint32 standIn = 0; standIn < actors_.Size(); ++standIn) {
-        if (actors_[standIn].IsNull()) {
+        // 게임이 없앤 Actor는 세지 않는다.
+        if (!world_.With<Actor>(actors_[standIn], [](Actor&) noexcept {})) {
             continue;
         }
 
@@ -170,7 +172,13 @@ bool HlodWorld::ShouldHold(World& world, uint32 cell) noexcept {
 void HlodWorld::OnStreamingAdvanced(World& world) noexcept {
     RefreshConfig();
     if (running_) {
+        const HlodTransitionStats before = transition_.Stats();
         transition_.Advance(Now(), world.IsPaused());
+        const HlodTransitionStats& after = transition_.Stats();
+        // 바뀔 대신이 없어도 센 것은 알린다.
+        statsDirty_ = statsDirty_ || after.arrivalTimeouts != before.arrivalTimeouts ||
+                      after.holdTimeouts != before.holdTimeouts ||
+                      after.longestArrivalNanoseconds != before.longestArrivalNanoseconds;
         // 기다리는 셀이 있으면 그 수가 알림 없이 줄 수 있다.
         if (statsDirty_ || reported_.heldCells != 0) {
             ReportStats();
@@ -211,17 +219,16 @@ void HlodWorld::AdoptCell(uint32 cell, ObjectHandle level) noexcept {
     const bool isStandIn = !streaming_.Cells()[cell].hlodSources.IsEmpty();
     const bool isReplaced = transition_.HasStandIns(cell);
     Array<ObjectHandle> components(*allocator_);
-    if (isStandIn || isReplaced) {
+    if (isStandIn) {
+        AttachActors(cell, level);
+    }
+
+    if (isReplaced) {
         Array<ObjectHandle> actors(*allocator_);
         auto collected = AppendActors(level, actors);
-        for (const ObjectHandle actor : actors) {
-            if (isStandIn) {
-                AttachActor(cell, actor);
-            }
-        }
 
         // 보이기로 한 것만 기다린다. 숨은 대신은 준비하지 않는다.
-        for (usize index = 0; collected && isReplaced && index < actors.Size(); ++index) {
+        for (usize index = 0; collected && index < actors.Size(); ++index) {
             const auto hidden = world_.With<Actor>(
                 actors[index], [](Actor& actor) noexcept { return actor.IsHidden(); });
             if (hidden && !hidden.Value()) {
@@ -263,24 +270,27 @@ void HlodWorld::HideSources(uint32 cell) noexcept {
     }
 
     Array<ObjectHandle> actors(*allocator_);
-    const usize first = hiddenSources_.Size();
+    Array<ObjectHandle> components(*allocator_);
     // 디버그 보기라, 적지 못한 것은 그대로 보인다.
     (void)AppendActors(levels_[cell], actors);
     for (const ObjectHandle actor : actors) {
-        (void)AppendPrimitives(actor, hiddenSources_);
+        (void)AppendPrimitives(actor, components);
     }
 
-    for (usize index = first; index < hiddenSources_.Size(); ++index) {
-        (void)world_.With<PrimitiveComponent>(
-            hiddenSources_[index],
-            [](PrimitiveComponent& value) noexcept { value.SetRenderStandby(true); });
+    for (const ObjectHandle component : components) {
+        if (hiddenSources_.TryPushBack(CellComponent{cell, component})) {
+            (void)world_.With<PrimitiveComponent>(
+                component,
+                [](PrimitiveComponent& value) noexcept { value.SetRenderStandby(true); });
+        }
     }
 }
 
 void HlodWorld::ShowSources() noexcept {
-    for (const ObjectHandle component : hiddenSources_) {
+    for (const CellComponent& hidden : hiddenSources_) {
         (void)world_.With<PrimitiveComponent>(
-            component, [](PrimitiveComponent& value) noexcept { value.SetRenderStandby(false); });
+            hidden.component,
+            [](PrimitiveComponent& value) noexcept { value.SetRenderStandby(false); });
     }
 
     hiddenSources_.Clear();
@@ -319,15 +329,32 @@ void HlodWorld::RemoveCell(uint32 cell) noexcept {
         }
     }
 
-    for (usize index = 0; index < shadowless_.Size();) {
-        if (shadowless_[index].cell == cell) {
-            (void)shadowless_.TryRemoveAtSwap(index);
+    RemoveComponentsOf(cell, shadowless_);
+    RemoveComponentsOf(cell, hiddenSources_);
+    transition_.RemoveCell(cell, Now());
+}
+
+void HlodWorld::RemoveComponentsOf(uint32 cell, Array<CellComponent>& components) noexcept {
+    for (usize index = 0; index < components.Size();) {
+        if (components[index].cell == cell) {
+            (void)components.TryRemoveAtSwap(index);
         } else {
             ++index;
         }
     }
+}
 
-    transition_.RemoveCell(cell, Now());
+void HlodWorld::AttachActors(uint32 cell, ObjectHandle level) noexcept {
+    // 목록을 베끼지 않는다. 할당에 실패해 대신을 잇지 못하면 소스가 내려간 땅이 빈다.
+    (void)world_.With<Level>(level, [&](Level& value) noexcept {
+        for (const ObjectHandle actor : value.Actors()) {
+            AttachActor(cell, actor);
+        }
+
+        for (const ObjectHandle actor : value.SpawnedActors()) {
+            AttachActor(cell, actor);
+        }
+    });
 }
 
 void HlodWorld::AttachActor(uint32 cell, ObjectHandle actor) noexcept {
@@ -341,7 +368,10 @@ void HlodWorld::AttachActor(uint32 cell, ObjectHandle actor) noexcept {
     if (standIn == HlodTransition::NoStandIn || !actors_[standIn].IsNull()) {
         (void)world_.With<Actor>(
             actor, [](Actor& value) noexcept { return value.SetActorHiddenInGame(true); });
-        if (unknownActors_++ == 0) {
+        ++unknownActors_;
+        statsDirty_ = true;
+        if (!unknownReported_) {
+            unknownReported_ = true;
             Log::Error(LogHlod,
                        "Streaming cell {Cell} of {World} has an HLOD actor that the map does not "
                        "know; it stays hidden. Cook the map again",
@@ -447,7 +477,7 @@ void HlodWorld::TurnShadowsOff(uint32 cell, ObjectHandle actor) noexcept {
                 component, [&](PrimitiveComponent& primitive) noexcept {
                     // 적지 못하면 되돌릴 수 없으므로 그대로 둔다.
                     if (primitive.CastsShadow() &&
-                        shadowless_.TryPushBack(Shadowless{cell, component})) {
+                        shadowless_.TryPushBack(CellComponent{cell, component})) {
                         primitive.SetCastShadow(false);
                     }
                 });
@@ -464,7 +494,7 @@ void HlodWorld::TurnAllShadowsOff() noexcept {
 }
 
 void HlodWorld::TurnShadowsOn() noexcept {
-    for (const Shadowless& turned : shadowless_) {
+    for (const CellComponent& turned : shadowless_) {
         (void)world_.With<PrimitiveComponent>(
             turned.component,
             [](PrimitiveComponent& primitive) noexcept { primitive.SetCastShadow(true); });

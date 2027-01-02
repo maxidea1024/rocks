@@ -82,7 +82,9 @@ HlodConfig ReadHlodConfig(World& world) noexcept {
 
     const auto scope = world.CVarScope();
     config.loadsCells = HlodEnabledVar.Get(scope);
-    config.debug = static_cast<detail::HlodDebugMode>(HlodDebugVar.Get(scope));
+    // 대신이 없는데 대신만 보면 그 땅이 빈다.
+    config.debug = config.loadsCells ? static_cast<detail::HlodDebugMode>(HlodDebugVar.Get(scope))
+                                     : detail::HlodDebugMode::Off;
     config.transition.enabled =
         config.loadsCells && config.debug != detail::HlodDebugMode::SourcesOnly;
     config.transition.ignoresSources = config.debug == detail::HlodDebugMode::StandInsOnly;

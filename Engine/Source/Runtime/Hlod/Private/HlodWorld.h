@@ -55,8 +55,8 @@ public:
     void ApplyStandIn(uint32 standIn, HlodStandInState state) noexcept override;
 
 private:
-    // 그림자를 끈 대신의 Component다. 다시 켤 때 본디 드리우던 것만 되돌린다.
-    struct Shadowless {
+    // 값을 바꿔 둔 Component와 그것이 든 셀이다.
+    struct CellComponent {
         uint32 cell = 0;
         ObjectHandle component;
     };
@@ -69,10 +69,13 @@ private:
     void RefreshConfig() noexcept;
     void AdoptCell(uint32 cell, ObjectHandle level) noexcept;
     void RemoveCell(uint32 cell) noexcept;
+    // HLOD 셀의 Actor를 모두 AttachActor에 준다.
+    void AttachActors(uint32 cell, ObjectHandle level) noexcept;
     // HLOD 셀에 든 Actor를 대신의 표에 잇는다. 표에 없으면 숨긴다.
     void AttachActor(uint32 cell, ObjectHandle actor) noexcept;
     Result<void> AppendActors(ObjectHandle level, Array<ObjectHandle>& out) const noexcept;
     Result<void> AppendPrimitives(ObjectHandle actor, Array<ObjectHandle>& out) const noexcept;
+    static void RemoveComponentsOf(uint32 cell, Array<CellComponent>& components) noexcept;
     void TurnShadowsOff(uint32 cell, ObjectHandle actor) noexcept;
     void TurnShadowsOn() noexcept;
     // 편입된 HLOD 셀의 대신 모두의 그림자를 끈다.
@@ -95,9 +98,10 @@ private:
     // 대신마다 편입한 Actor와 그것이 든 셀이다. 편입하지 않았으면 null이다.
     Array<ObjectHandle> actors_;
     Array<uint32> actorCells_;
-    Array<Shadowless> shadowless_;
+    // 그림자를 끈 대신의 Component다. 다시 켤 때 본디 드리우던 것만 되돌린다.
+    Array<CellComponent> shadowless_;
     // 디버그로 그리지 않게 한 보통 셀의 Component다.
-    Array<ObjectHandle> hiddenSources_;
+    Array<CellComponent> hiddenSources_;
     HlodDebugMode debug_ = HlodDebugMode::Off;
     HlodStats reported_;
     uint64 unknownActors_ = 0;
@@ -106,6 +110,8 @@ private:
     bool shadows_ = true;
     // 앞의 보고 뒤로 통계가 바뀌었을 수 있다.
     bool statsDirty_ = false;
+    // 이 맵에서 표에 없는 대신을 알렸다.
+    bool unknownReported_ = false;
     // 대신의 표를 만들었다.
     bool running_ = false;
     // 이 맵에서 대신의 표를 만들지 못했다.
