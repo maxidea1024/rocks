@@ -165,7 +165,7 @@ struct PreviewBench {
 
     // 화면에 보이는 캐릭터의 본 자리다.
     Vec3 ShownBone(usize bone) noexcept {
-        Vec3 at(-1.0f);
+        Vec3 at(-1.0f, -1.0f, -1.0f);
         (void)GetWorld().With<SkeletalMeshComponent>(
             preview.ShownCharacter(), [&](SkeletalMeshComponent& mesh) noexcept {
                 const Span<const Transform3f> pose = mesh.ComponentSpaceTransforms();
@@ -420,7 +420,7 @@ TEST(EditorAnimation_PreviewShowsTheEditedPose) {
     REQUIRE(bench.LoadShown());
     bench.Run();
     CHECK(edits == 2 && bench.preview.Mesh().isLoaded && bench.IsWalkAt(Frame));
-    Vec3 played(-1.0f);
+    Vec3 played(-1.0f, -1.0f, -1.0f);
     REQUIRE(bench.With([&](SkeletalMeshComponent& mesh) noexcept {
         played = mesh.ComponentSpaceTransforms()[ArmBone].translation;
         return !mesh.IsVisible();
@@ -430,7 +430,7 @@ TEST(EditorAnimation_PreviewShowsTheEditedPose) {
     CHECK(Near(shown.z, played.z + 5.0f));
 
     // 보이는 캐릭터도 root motion을 따른다.
-    Vec3d place(-1.0);
+    Vec3d place(-1.0, -1.0, -1.0);
     REQUIRE(bench.GetWorld().With<SkeletalMeshComponent>(
         bench.preview.ShownCharacter(),
         [&](SkeletalMeshComponent& mesh) noexcept { place = mesh.WorldLocation(); }));
