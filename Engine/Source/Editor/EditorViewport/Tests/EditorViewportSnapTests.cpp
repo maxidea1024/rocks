@@ -1,4 +1,5 @@
 #include <Config/ConfigContext.h>
+#include <Config/ConfigLoader.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -138,6 +139,7 @@ struct SnapConfig {
         context = Move(made.Value());
         REQUIRE(context->Initialize());
         REQUIRE(context->RegisterSettings<EditorViewportSettings>());
+        REQUIRE(config::LoadConfigFiles(*context, platform::PhysicalFileSystem()));
         REQUIRE(context->Sync());
     }
 
@@ -267,7 +269,9 @@ TEST(EditorViewportSnap_ScaleDrag) {
 }
 
 TEST(EditorViewportSnap_GizmoSize) {
-    // 축의 크기 비를 두 배로 하면 축 끝이 두 배 멀리 있다.
+    // 축의 크기 비를 두 배로 하면 축 길이(49 단위, 단위마다 1.5픽셀)만큼 끝이 멀어진다. 원점에서
+    // 띄운 거리와 화살촉은 그대로다.
+    constexpr double AxisPixels = 49.0 * editor::EditorViewportGizmoSizeCoefficient;
     const EditorViewportProjection projection = TopView();
     EditorViewportGizmoState state;
     state.mode = EditorViewportGizmoMode::Translate;
@@ -288,7 +292,7 @@ TEST(EditorViewportSnap_GizmoSize) {
     const double normal = reach();
     REQUIRE(normal > 0.0);
     state.axisScale = 2.0f;
-    CHECK(reach() > normal * 1.5);
+    CHECK(math::Abs(reach() - normal - AxisPixels) <= 1.0);
 }
 
 TEST(EditorViewportSnap_HeldKeyTurnsOnWhileHeld) {

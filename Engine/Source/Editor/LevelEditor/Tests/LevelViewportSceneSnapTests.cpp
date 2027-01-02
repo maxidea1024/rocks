@@ -43,6 +43,11 @@ public:
     explicit PlanesScene(Allocator& allocator) noexcept : planes(allocator) {
     }
 
+    // 충돌 도형 컴포넌트를 더할 수 있게 빈 body의 handle을 준다.
+    Result<PhysicsBodyHandle> CreateBody(const BodyCreateDesc&) noexcept override {
+        return Result<PhysicsBodyHandle>::Success({.index = bodies_++, .generation = 1});
+    }
+
     Result<bool> TraceLine(const Vec3d& start, const Vec3d& end, const QueryFilter&,
                            const QueryParams& params, TraceMode, HitResult*,
                            Array<HitResult>* all) const noexcept override {
@@ -91,6 +96,8 @@ public:
     Array<Plane> planes;
 
 private:
+    uint32 bodies_ = 0;
+
     static bool Contains(Span<const ObjectHandle> list, ObjectHandle object) noexcept {
         for (const ObjectHandle one : list) {
             if (one == object) {
