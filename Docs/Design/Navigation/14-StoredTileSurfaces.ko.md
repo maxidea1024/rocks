@@ -247,6 +247,7 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 | ND119 | 표면 없는 좌표 | 지금 tile을 두고 대기에서 뺀다 | 표면이 없는 까닭을 가릴 수 없고, 빈 tile은 되돌릴 수 없다 |
 | ND120 | 활성 tile 모드의 형상 | 색인은 모두 따라가고, 처음 들어온 형상만 켜진 tile을 다시 짓는다 | 늦게 읽힌 메시가 빠지지 않고, 움직임은 `DynamicModifiersOnly`의 뜻대로 따르지 않는다 |
 | ND131 | 표면 없이 지은 navmesh의 저장 | 표면 없이 쓰고 낡은 것으로 표시한다. 전체 짓기는 사용자가 시킨다 | 저장과 Tryout 시작이 레벨을 통째로 짓느라 멈추지 않는다. 저장본을 되살리는 NV15와 같은 규칙이다 |
+| ND132 | `build-navigation`의 자리와 장면 | `LevelEditor` 모듈, `needsScene` | 메시를 읽는 `AssetManager`가 장면 연결에 있다. 셸(`EditorFramework`)은 정적 메시 컴포넌트를 모르고, 편집기 코드는 Navigation 모듈에 의존하지 않는다 |
 
 ## 14.10 UE와 다른 점(13.6절에서 이어짐)
 
@@ -265,12 +266,13 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 
 셸 명령 틀([Strata 55장](../RocksStrata/55-ShellCommandlets.ko.md))에 `build-navigation`을 더한다. 레벨을 열고 저장하는 함수(`OpenCommandletLevel`, `SaveCommandletLevel`)는 이미 있고, navmesh를 짓는 명령은 없다.
 
-- 쓰기: `RocksStrata <프로젝트> --run=build-navigation [--level=<경로>]… [--check]`. `--level`이 없으면 프로젝트의 모든 레벨이다.
-- 레벨마다 열고, 메시 같은 컴포넌트 에셋을 모두 읽을 때까지 `ComponentAssetLoader`를 돌린 뒤 navmesh를 짓고, 대기 tile이 없는 것을 본 뒤 저장한다. 읽기를 기다리지 않으면 메시가 빠진 navmesh를 저장한다.
-- 경계 volume도 저장한 navigation 데이터도 없는 레벨은 건너뛰고 저장하지 않는다.
-- 읽지 못한 메시가 있으면 그 레벨은 저장하지 않고 실패로 센다. 나머지 레벨은 계속한다. 하나라도 실패하면 종료 코드가 1이다.
-- `--check`는 저장하지 않고 다시 지어야 할 레벨(판이 옛것, 설정 지문이 다름, 필요한 표면이 없음)을 적는다. 있으면 1이다.
+- 쓰기: `RocksStrata <프로젝트> --run=build-navigation [--level=<경로>]… [--check]`. `--level`이 없으면 프로젝트의 모든 레벨이다. 프로젝트 플러그인의 레벨도 넣고, 엔진과 엔진 플러그인의 레벨은 뺀다.
+- 레벨마다 열고, 메시가 모두 올 때까지 편집 World와 에셋을 진행한 뒤 navmesh를 짓고 저장한다. 기다리지 않으면 메시가 빠진 navmesh를 저장한다. 에셋 읽기가 10분 동안 나아가지 않으면 그 레벨은 실패다.
+- 경계 volume도 저장한 navigation 데이터도 없는 레벨과 맵이 navigation을 끈 레벨은 건너뛰고 저장하지 않는다. 경계를 지웠는데 데이터가 남은 레벨은 지어서 그 데이터를 지운다.
+- navmesh에 형상을 내야 하는 정적 메시 컴포넌트가 메시를 읽지 못했으면 그 레벨은 저장하지 않고 실패로 센다. 소리나 머티리얼을 읽지 못한 것은 보지 않는다.
+- 다 짓지 못했거나 저장본이 낡은 것으로 적혔어도 실패다. 나머지 레벨은 계속한다. 하나라도 실패하면 종료 코드가 1이고, 인자가 틀리면 2다.
+- `--check`는 저장하지 않고 다시 지어야 할 레벨(지은 적 없음, 판이 옛것, 설정 지문이 다름, 필요한 표면이 없음)을 적는다. 있으면 1이다. 저장한 데이터의 표시만 보므로 메시를 기다리지 않는다. 레벨을 고치지 않고 메시 에셋만 바꾼 것은 찾지 못한다.
 
-명령은 `World`의 `NavigationSystem`만 보고 부른다. 그래서 `NavigationSystem`에 모든 navmesh를 짓는 가상 함수를 더한다. UE는 `ResavePackages -BuildNavigationData`와 World Partition의 `WorldPartitionNavigationDataBuilder`로 같은 일을 한다.
+명령은 `LevelEditor` 모듈에 두고(ND132) `World`의 `NavigationSystem`만 부른다. 짓기는 15.3절의 `RequestBuild`와 `FinishBuild`로 하므로 가상 함수를 더하지 않는다. `AssetManager`는 장면이 있는 명령에만 있어 `needsScene`으로 등록한다([Strata 55.3.1절](../RocksStrata/55-ShellCommandlets.ko.md)). UE는 `ResavePackages -BuildNavigationData`와 World Partition의 `WorldPartitionNavigationDataBuilder`로 같은 일을 한다.
 
 **먼저 있어야 할 것(NV15).** 이 명령을 설계하다가 Strata에서 navmesh를 지을 길이 없는 것을 알았다. `NavigationWorldSubsystem`은 `TickInEditor`가 거짓이라 편집 World에서 갱신되지 않고, 처음 짓기인 `Rebuild()`를 부르는 에디터 코드도 없다. 그래서 Strata로 저장한 레벨에는 navigation 데이터가 들어갈 수 없다. 2장이 "Strata 연결 때 확인"으로 남긴 자리다. NV15가 이것을 풀고, 이 명령은 그 첫 단계(NV15a)를 쓴다.
