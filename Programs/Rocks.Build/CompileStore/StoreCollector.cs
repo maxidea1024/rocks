@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -117,7 +118,7 @@ internal sealed class StoreCollector(StoreLayout layout, CompileStoreSettings se
         {
             long length = file.Length;
             SharedCompileStore.Remove(file.FullName);
-            if (File.Exists(file.FullName))
+            if (PathProbe.IsFile(file.FullName))
             {
                 return 0;
             }
@@ -141,7 +142,7 @@ internal sealed class StoreCollector(StoreLayout layout, CompileStoreSettings se
         foreach (string other in Directories(layout.Container).Where(path => StoreLayout.IsVersion(Path.GetFileName(path)) && !NativeToolchains.PathComparer.Equals(path, layout.Root)))
         {
             string stamp = Path.Combine(other, Path.GetFileName(layout.CollectStamp));
-            if (File.Exists(stamp) && settings.Clock.GetUtcNow().UtcDateTime - File.GetLastWriteTimeUtc(stamp) > settings.Retention)
+            if (PathProbe.IsFile(stamp) && settings.Clock.GetUtcNow().UtcDateTime - File.GetLastWriteTimeUtc(stamp) > settings.Retention)
             {
                 Directory.Delete(other, true);
             }
@@ -152,7 +153,7 @@ internal sealed class StoreCollector(StoreLayout layout, CompileStoreSettings se
     {
         try
         {
-            if (File.Exists(layout.CollectStamp) && JsonSerializer.Deserialize<Progress>(File.ReadAllText(layout.CollectStamp)) is
+            if (PathProbe.IsFile(layout.CollectStamp) && JsonSerializer.Deserialize<Progress>(File.ReadAllText(layout.CollectStamp)) is
                 { Next: >= 0 and < StoreLayout.Shards, Sizes.Length: StoreLayout.Shards } read)
             {
                 return read;
@@ -180,13 +181,13 @@ internal sealed class StoreCollector(StoreLayout layout, CompileStoreSettings se
         }
     }
 
-    private static string[] Directories(string path) => Directory.Exists(path) ? Directory.GetDirectories(path) : [];
+    private static string[] Directories(string path) => PathProbe.IsDirectory(path) ? Directory.GetDirectories(path) : [];
 
     private static FileInfo[] Files(string path)
     {
         try
         {
-            return Directory.Exists(path) ? new DirectoryInfo(path).GetFiles() : [];
+            return PathProbe.IsDirectory(path) ? new DirectoryInfo(path).GetFiles() : [];
         }
         catch (DirectoryNotFoundException)
         {

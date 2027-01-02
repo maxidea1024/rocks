@@ -37,7 +37,7 @@ public sealed class StepRecordStore
     {
         this.path = Path.GetFullPath(path);
         records = new(StringComparer.Ordinal);
-        if (!File.Exists(this.path))
+        if (!PathProbe.IsFile(this.path))
         {
             return;
         }
@@ -133,7 +133,7 @@ public sealed class StepRecordStore
         {
             string? redirected = redirect?.Invoke(dependency.Path);
             string target = redirected ?? dependency.Path;
-            if (!File.Exists(target))
+            if (!PathProbe.IsFile(target))
             {
                 return new(false, "dependency missing: " + dependency.Path);
             }
@@ -159,7 +159,7 @@ public sealed class StepRecordStore
         foreach (StepProbe probe in record.Probes)
         {
             string? redirected = redirect?.Invoke(probe.Path);
-            bool exists = redirected is null ? memo.Exists(probe.Path) : File.Exists(redirected);
+            bool exists = redirected is null ? memo.Exists(probe.Path) : PathProbe.IsFile(redirected);
             if (exists != probe.Exists)
             {
                 return new(false, (probe.Exists ? "file disappeared: " : "file appeared: ") + probe.Path);
@@ -201,7 +201,7 @@ public sealed class StepRecordStore
         var verified = new Dictionary<string, StepOutput>();
         foreach ((string output, StepOutput recorded) in record.Outputs)
         {
-            if (!File.Exists(output))
+            if (!PathProbe.IsFile(output))
             {
                 return new(false, "output missing: " + output);
             }
@@ -232,7 +232,7 @@ public sealed class StepRecordStore
         var known = new HashSet<string>(record.Outputs.Keys, NativeToolchains.PathComparer);
         foreach (string directory in record.OutputDirectories)
         {
-            if (!Directory.Exists(directory))
+            if (!PathProbe.IsDirectory(directory))
             {
                 continue;
             }

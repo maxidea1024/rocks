@@ -11,6 +11,9 @@ internal static class FileIdentityTests
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, "file-identity")).FullName;
         CheckPaths(folder, pass);
+        CheckFreshFile(Path.Combine(folder, "fresh.h"));
+        CheckProbe(Directory.CreateDirectory(Path.Combine(folder, "probe")).FullName, pass);
+        CheckTrees(Directory.CreateDirectory(Path.Combine(folder, "trees")).FullName, pass);
         CheckNativeRecords(Directory.CreateDirectory(Path.Combine(folder, "native")).FullName);
         CheckStepRecords(Directory.CreateDirectory(Path.Combine(folder, "steps")).FullName);
         pass("file identity: after a power loss, fresh outputs are hashed again and lost contents are found");
@@ -40,6 +43,135 @@ internal static class FileIdentityTests
         }
 
         pass("file identity: files, long paths, directories and missing files");
+    }
+
+    // 빌드 입력의 해시도 방금 쓴 파일이면 기억하지 않는다. 시각을 앞날로 정해 시험의 빠르기와 상관없이 방금 쓴 것으로 만든다.
+    private static void CheckFreshFile(string file)
+    {
+        DateTime written = DateTime.UtcNow.AddMinutes(1);
+        File.WriteAllText(file, "first");
+        File.SetLastWriteTimeUtc(file, written);
+        string first = Fingerprints.FileHash(file);
+        File.WriteAllText(file, "other");
+        File.SetLastWriteTimeUtc(file, written);
+        Check(Fingerprints.FileHash(file) != first, "a file rewritten with the same size and time right after it was hashed has a new hash");
+    }
+
+    // 열지 않고 묻는 답은 어떤 철자에서도 .NET의 답과 같아야 한다.
+    private static void CheckProbe(string folder, Action<string> pass)
+    {
+        string file = Path.Combine(folder, "파일.txt");
+        File.WriteAllText(file, "content");
+        string child = Directory.CreateDirectory(Path.Combine(folder, "child")).FullName;
+        string distant = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, new string('a', 120), new string('b', 120))).FullName, "long.txt");
+        File.WriteAllText(distant, "long path");
+        List<string?> spellings = [null, "", " ", file, child, distant, Path.GetDirectoryName(distant), file.Replace('\\', '/'), file.ToUpperInvariant(), file + " ", file + ".", file + "/", child + "/",
+            child + ".", child + "/../파일.txt", child + "/..", Path.Combine(folder, "missing"), Path.Combine(folder, "missing", "file"), Path.Combine(file, "under a file"), Path.GetPathRoot(folder),
+            Path.GetRelativePath(Directory.GetCurrentDirectory(), file), ".", "..", "a\0b", "*", "NUL"];
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(folder, "to file"), file);
+            Directory.CreateSymbolicLink(Path.Combine(folder, "to folder"), child);
+            File.CreateSymbolicLink(Path.Combine(folder, "to nothing"), Path.Combine(folder, "missing"));
+            spellings.AddRange(new[] { "to file", "to folder", "to nothing" }.Select(name => Path.Combine(folder, name)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine("  path probe: symbolic links were not checked: " + error.Message);
+        }
+
+        foreach (string? path in spellings)
+        {
+            Check(PathProbe.IsFile(path) == File.Exists(path) && PathProbe.IsDirectory(path) == Directory.Exists(path), $"path probe of '{path}'");
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            CheckJunctions(folder, child);
+        }
+
+        // 지우고 만든 것이 바로 보인다. 다른 프로그램이 연 채로 지운 파일도 .NET과 같은 답이다.
+        string held = Path.Combine(folder, "held.txt");
+        using (new FileStream(held, FileMode.Create, FileAccess.Write, FileShare.Delete))
+        {
+            File.Delete(held);
+            Check(PathProbe.IsFile(held) == File.Exists(held), "a file deleted while it is open");
+        }
+
+        Check(!PathProbe.IsFile(held), "a deleted file that was open is gone");
+        File.Delete(file);
+        Check(!PathProbe.IsFile(file), "a deleted file is gone");
+        Directory.CreateDirectory(file);
+        Check(PathProbe.IsDirectory(file) && !PathProbe.IsFile(file), "a folder in the place of the file is seen");
+        pass("path probe: the answers match File.Exists and Directory.Exists for every spelling");
+    }
+
+    // 폴더 연결은 권한 없이 만들 수 있다. 가리키는 폴더가 없어져도 .NET과 같은 답이어야 한다.
+    private static void CheckJunctions(string folder, string child)
+    {
+        string gone = Directory.CreateDirectory(Path.Combine(folder, "gone")).FullName;
+        foreach ((string name, string target) in new[] { ("to child", child), ("to gone", gone) })
+        {
+            using var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/d", "/c", "mklink", "/J", Path.Combine(folder, name), target])
+            { RedirectStandardOutput = true, UseShellExecute = false })!;
+            made.StandardOutput.ReadToEnd();
+            made.WaitForExit();
+            Check(made.ExitCode == 0, "mklink /J " + name);
+        }
+
+        File.WriteAllText(Path.Combine(child, "inside.txt"), "inside");
+        Directory.Delete(gone);
+        foreach (string path in new[] { "to child", "to child/inside.txt", "to child/missing.txt", "to gone", "to gone/inside.txt" }.Select(name => Path.Combine(folder, name.Replace('/', '\\'))))
+        {
+            Check(PathProbe.IsFile(path) == File.Exists(path) && PathProbe.IsDirectory(path) == Directory.Exists(path), $"path probe through a junction: '{path}'");
+        }
+
+        Check(PathProbe.IsFile(Path.Combine(folder, "to child", "inside.txt")) && !PathProbe.IsFile(Path.Combine(folder, "to gone", "inside.txt")), "files through junctions");
+        Directory.Delete(Path.Combine(folder, "to child"));
+        Directory.Delete(Path.Combine(folder, "to gone"));
+    }
+
+    // 함께 읽어 둔 목록으로 연 파일은 폴더마다 읽은 것과 순서까지 같아야 한다.
+    private static void CheckTrees(string folder, Action<string> pass)
+    {
+        foreach (string file in new[] { "b.h", "a.h", "B/b.h", "b-1/c.h", "b/d.hpp", "b/skip.txt", ".hidden/h.h", "copy/.git/x", "copy/c.h", "output/.native-build.lock", "output/o.h",
+                     "cli/.rocks-invocation.lock", "cli/i.h", "out/target/g.h", "deep/1/2/3/4.h" })
+        {
+            string path = Path.Combine(folder, "root", file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, file);
+        }
+
+        string root = Path.Combine(folder, "root");
+        string exclude = Path.Combine(root, "out", "target");
+        foreach (bool headersOnly in new[] { true, false })
+        {
+            foreach (string start in new[] { root, Path.Combine(root, "output"), exclude, Path.Combine(root, "copy") })
+            {
+                SourceTreeSnapshot ahead = Fingerprints.ReadAhead([start], headersOnly, exclude, root);
+                string[] together = [.. Fingerprints.TreeFiles(start, headersOnly, exclude, root, ahead)];
+                Check(together.Length != 0 && together.SequenceEqual(Fingerprints.TreeFiles(start, headersOnly, exclude, root)), $"listing {start} (headers only: {headersOnly})");
+            }
+        }
+
+        string[] headers = [.. Fingerprints.TreeFiles(root, true, exclude, root).Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))];
+        string[] expected = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? ["a.h", "b.h", "B/b.h", "B/d.hpp", "b-1/c.h", "deep/1/2/3/4.h"]
+            : ["a.h", "b.h", "B/b.h", "b/d.hpp", "b-1/c.h", "deep/1/2/3/4.h"];
+        Check(headers.Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal)), "listed headers: " + string.Join(", ", headers));
+        string digest = Fingerprints.Paths([root], true, exclude, root);
+        Check(digest == Fingerprints.Paths([root], true, exclude, root, new FileDigests()), "the digest is the same with and without a memo");
+        File.AppendAllText(Path.Combine(root, "deep", "1", "2", "3", "4.h"), " changed");
+        Check(digest != Fingerprints.Paths([root], true, exclude, root), "a changed header changes the digest");
+        try
+        {
+            Fingerprints.Paths([root, Path.Combine(root, "missing")], true, exclude, root);
+            Check(false, "a missing input must be an error");
+        }
+        catch (FileNotFoundException)
+        {
+        }
+
+        pass("input listing: folders read ahead give the same files in the same order");
     }
 
     private static void CheckWindows(string folder, string plain, string empty, string distant, Action<string> pass)

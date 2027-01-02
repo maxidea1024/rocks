@@ -126,7 +126,7 @@ public static class SingleFileCompile
     private static void RemoveOrphans(NativeBuildRequest request)
     {
         string directory = Path.Combine(Path.GetFullPath(request.OutputDirectory), DirectoryName);
-        if (!Directory.Exists(directory))
+        if (!PathProbe.IsDirectory(directory))
         {
             return;
         }
@@ -143,7 +143,7 @@ public static class SingleFileCompile
             {
             }
 
-            if (source is null || !File.Exists(source))
+            if (source is null || !PathProbe.IsFile(source))
             {
                 foreach (string path in new[] { record, Path.ChangeExtension(record, ".obj"), Path.ChangeExtension(record, ".o"), Path.ChangeExtension(record, ".rsp") })
                 {

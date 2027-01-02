@@ -47,7 +47,7 @@ internal sealed record NativeAction(string Id, string Module, string Kind, strin
         var tokens = new List<string> { toolchain, Id, Tool };
         foreach (string input in Inputs)
         {
-            if (!File.Exists(input))
+            if (!PathProbe.IsFile(input))
             {
                 throw new FileNotFoundException($"Declared build input does not exist: {input}", input);
             }
@@ -391,7 +391,7 @@ internal static class ActionGraph
 
             foreach (string source in sources)
             {
-                if (!File.Exists(source))
+                if (!PathProbe.IsFile(source))
                 {
                     throw new FileNotFoundException("Source does not exist.", source);
                 }
@@ -399,7 +399,7 @@ internal static class ActionGraph
 
             foreach (string include in ide ? [] : includes.Where(value => !NativeToolchains.PathComparer.Equals(value, ispcHeaders)))
             {
-                if (!Directory.Exists(include))
+                if (!PathProbe.IsDirectory(include))
                 {
                     throw new DirectoryNotFoundException(include);
                 }
@@ -837,7 +837,7 @@ internal static class ActionGraph
                     foreach (string library in settingModules
                         .SelectMany(value => value.PrebuiltLibraries).Select(Absolute).Distinct(NativeToolchains.PathComparer))
                     {
-                        if (!File.Exists(library))
+                        if (!PathProbe.IsFile(library))
                         {
                             throw new FileNotFoundException("Prebuilt library does not exist.", library);
                         }
@@ -880,7 +880,7 @@ internal static class ActionGraph
                             string directory = Path.GetDirectoryName(request.Toolchain.RuntimeFiles[0])!;
                             string asanLibrary = Path.ChangeExtension(request.Toolchain.RuntimeFiles[0], ".lib");
                             asanThunk = Directory.EnumerateFiles(directory, "clang_rt.asan_dynamic_runtime_thunk*.lib").SingleOrDefault();
-                            if (!File.Exists(asanLibrary) || asanThunk == null)
+                            if (!PathProbe.IsFile(asanLibrary) || asanThunk == null)
                             {
                                 throw new FileNotFoundException($"Module {module.Name}: matching ASan import/thunk libraries are missing in {directory}.");
                             }
@@ -1068,7 +1068,7 @@ internal static class ActionGraph
                     : Path.GetFileName(file))))
                 .DistinctBy(value => value.File, NativeToolchains.PathComparer))
             {
-                if (!File.Exists(redist))
+                if (!PathProbe.IsFile(redist))
                 {
                     throw new FileNotFoundException("Redistributable file does not exist (run the third-party bootstrap).", redist);
                 }
@@ -1112,7 +1112,7 @@ internal static class ActionGraph
     internal static string CoverageRuntimeLibrary(string compilerPath, string module)
     {
         string resource = DirectoryPath.Full(Path.Combine(Path.GetDirectoryName(compilerPath)!, "..", "lib", "clang"));
-        string[] candidates = Directory.Exists(resource)
+        string[] candidates = PathProbe.IsDirectory(resource)
             ? Directory.EnumerateFiles(resource, "clang_rt.profile*.lib", SearchOption.AllDirectories)
                 .Where(path => path.Contains("x86_64", StringComparison.OrdinalIgnoreCase) && !path.Contains("i686", StringComparison.OrdinalIgnoreCase))
                 .Order(StringComparer.Ordinal).ToArray()

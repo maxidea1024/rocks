@@ -139,7 +139,7 @@ internal sealed class StableIdManifest
         ArgumentNullException.ThrowIfNull(mutation);
         string full = Path.GetFullPath(path);
         string parent = Path.GetDirectoryName(full) ?? throw new InvalidDataException("Manifest has no parent");
-        if (!Directory.Exists(parent))
+        if (!PathProbe.IsDirectory(parent))
         {
             throw new DirectoryNotFoundException(parent);
         }
@@ -148,7 +148,7 @@ internal sealed class StableIdManifest
         using var fileLock = new FileStream(lockPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            bool exists = File.Exists(full);
+            bool exists = PathProbe.IsFile(full);
             if (IsLink(full))
             {
                 throw new InvalidDataException("Stable ID manifest cannot be a link");
@@ -170,7 +170,7 @@ internal sealed class StableIdManifest
                 throw new InvalidDataException("Updated stable ID manifest exceeds size limit");
             }
 
-            if (before is null ? File.Exists(full) : !File.Exists(full) || !BoundedFile.Read(full, MaximumBytes).AsSpan().SequenceEqual(before))
+            if (before is null ? PathProbe.IsFile(full) : !PathProbe.IsFile(full) || !BoundedFile.Read(full, MaximumBytes).AsSpan().SequenceEqual(before))
             {
                 throw new IOException("Stable ID manifest changed during update; retry after resolving concurrent edits");
             }
@@ -193,7 +193,7 @@ internal sealed class StableIdManifest
             }
             finally
             {
-                if (File.Exists(temporary))
+                if (PathProbe.IsFile(temporary))
                 {
                     File.Delete(temporary);
                 }
@@ -563,7 +563,7 @@ internal sealed class StableIdManifest
         }
     }
 
-    private static bool IsLink(string path) => File.Exists(path) && new FileInfo(path).LinkTarget is not null;
+    private static bool IsLink(string path) => PathProbe.IsFile(path) && new FileInfo(path).LinkTarget is not null;
 
     private static StableIdEntry Copy(StableIdEntry value) => value with { Aliases = value.Aliases.ToArray() };
 }
