@@ -22,11 +22,12 @@
 //   auto receiver = VoiceReceiver::TryCreate(allocator, Move(decoder), {});
 //   auto generator = receiver.Value()->CreateGenerator(allocator);   // 믹서 생성기 칸에 등록
 //   ...
+//   receiver.Value()->Update(nowNanoseconds);                        // 묶음마다 한 번
 //   (void)receiver.Value()->Push(bytes, arrivalNanoseconds);
 //   ShowSpeaking(talker, receiver.Value()->IsTalking(nowNanoseconds));
 //
-// 스레드: Push·IsTalking·설정·CreateGenerator는 게임 스레드, 생성기는 AudioRT, Level·Stats는 어느
-// 스레드든 부른다. 생성기는 이 객체를 SharedPtr로 들고 있어 재생이 끊겨도 상태가 남는다.
+// 스레드: Update·Push·IsTalking·설정·CreateGenerator는 게임 스레드, 생성기는 AudioRT, Level·Stats는
+// 어느 스레드든 부른다. 생성기는 이 객체를 SharedPtr로 들고 있어 재생이 끊겨도 상태가 남는다.
 namespace rocks::voicechat {
 
 struct VoiceReceiverSettings {
@@ -82,6 +83,9 @@ public:
     // 받은 묶음을 넣는다. arrivalNanoseconds는 네트워크에서 받은 시각(단조 시계)이다. 형식이
     // 틀리면 CorruptData다. 늦었거나 자리가 없어 버린 것은 오류가 아니라 계수로 남는다.
     Result<void> Push(Span<const uint8> bytes, uint64 arrivalNanoseconds) noexcept;
+    // 묶음마다 Push보다 먼저 부른다. 생성기가 500 ms 넘게 불리지 않았는지 보고, 그랬으면 쌓인 말을
+    // 버리게 한다. nowNanoseconds는 지금 시각(단조 시계)이다 — 묶음이 도착한 시각이 아니다.
+    void Update(uint64 nowNanoseconds) noexcept;
     // 지금 말하는 중인가다. 도착으로 판정하므로 재생이 멈춰도 끝난다.
     bool IsTalking(uint64 nowNanoseconds) const noexcept;
     // 다음 말부터 쓴다. 범위 밖이면 InvalidArgument다.
@@ -169,15 +173,17 @@ private:
     bool anyArrival_ = false;
     bool lastOfTalk_ = false;
     bool stalled_ = false;
-    // 새 생성기가 아직 불리지 않았다. 멈춘 것으로 세지 않는다.
-    bool generatorFresh_ = false;
+    // 다음 Update부터 멈춤을 다시 잰다(처음과 새 생성기).
+    bool restartStallClock_ = true;
 
     // 게임 스레드에서 AudioRT로 가는 묶음 링(SPSC)이다.
     Slot ring_[SlotCount];
     alignas(CacheLineSize) platform::Atomic<uint32> written_{0};
     alignas(CacheLineSize) platform::Atomic<uint32> read_{0};
-    // 재생이 멈춰 링을 비우라는 요청의 번호, 목표 지연(ms), 읽을 권한을 가진 생성기의 번호다.
+    // 재생이 멈춰 링을 비우라는 요청의 번호와 비울 끝 위치(요청보다 먼저 쓴다), 목표 지연(ms), 읽을
+    // 권한을 가진 생성기의 번호다.
     platform::Atomic<uint32> flushRequests_{0};
+    platform::Atomic<uint32> flushPosition_{0};
     platform::Atomic<uint32> target_{InitialVoiceDelayMilliseconds};
     platform::Atomic<uint32> consumer_{0};
     platform::Atomic<uint32> renderCalls_{0};

@@ -72,6 +72,19 @@ TEST(VoiceDelayEstimator_DoesNotCountSilence) {
     CHECK(estimator.TargetMilliseconds() == 20);
 }
 
+TEST(VoiceDelayEstimator_DoesNotCountClockDriftAcrossALongSilence) {
+    VoiceDelayEstimator estimator;
+    for (uint32 frame = 0; frame < 100; ++frame) {
+        estimator.Add(static_cast<uint16>(frame), ArrivalOf(frame));
+    }
+
+    // 10분 쉬는 동안 두 시계가 120 ms 어긋났다.
+    for (uint32 frame = 30'100; frame < 30'200; ++frame) {
+        estimator.Add(static_cast<uint16>(frame), ArrivalOf(frame, 120));
+        CHECK(estimator.TargetMilliseconds() == 20);
+    }
+}
+
 TEST(VoiceDelayEstimator_KeepsTheTargetWhenTheTalkerStartsOver) {
     VoiceDelayEstimator estimator;
     for (uint32 frame = 0; frame < 200; ++frame) {

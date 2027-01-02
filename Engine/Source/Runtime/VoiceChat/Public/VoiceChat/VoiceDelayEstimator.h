@@ -4,7 +4,8 @@
 
 // 도착 편차로 재생 지연을 정한다(Docs/Design/AudioSystem 3.69.5절 "목표 지연"). 묶음마다 상대 지연
 // d = 도착 시각 − 칸 번호 × 20 ms를 최근 200개 들고, (d의 95번째 백분위 − 최솟값)을 20 ms 단위로
-// 올림한 값에 20 ms를 더한다. 칸 번호가 시각이라서 말을 쉰 시간은 편차에 들어가지 않는다.
+// 올림한 값에 20 ms를 더한다. 칸 번호가 시각이라서 말을 쉰 시간은 편차에 들어가지 않는다. 5초 넘게
+// 쉬면 두 시계의 차이가 편차로 보이므로 표본을 새로 모은다(목표는 이어 쓴다).
 //
 // 사용 예:
 //   VoiceDelayEstimator estimator;
@@ -40,6 +41,7 @@ private:
     int64 lastFrame_ = 0;
     int64 lastDelay_ = 0;
     uint64 origin_ = 0;
+    uint64 lastArrival_ = 0;
     uint32 target_ = InitialVoiceDelayMilliseconds;
 };
 

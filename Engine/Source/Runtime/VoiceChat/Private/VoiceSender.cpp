@@ -92,13 +92,16 @@ void VoiceSender::SetTalking(bool talking) noexcept {
 
     if (talking) {
         // 앞의 말이 아직 끝나지 않았으면 그 소리는 앞의 말에 들어간다.
-        discardBeforeTalk_ = !inTalk_;
+        discardBeforeTalk_ = !inTalk_ && !finishing_;
     } else {
-        finishing_ = inTalk_;
+        // 누른 뒤의 소리가 20 ms에 못 미쳐 아직 말이 시작되지 않았어도 보낸다.
+        finishing_ = inTalk_ || !discardBeforeTalk_;
     }
 }
 
 void VoiceSender::SetMuted(bool muted) noexcept {
+    // 음소거하는 동안 링에 남은 소리도 버린다.
+    discardBeforeTalk_ = discardBeforeTalk_ || (muted_ && !muted);
     muted_ = muted;
 }
 
@@ -109,13 +112,14 @@ Result<void> VoiceSender::Update(audio::AudioCaptureReader& reader,
     }
 
     if (muted_) {
-        EndTalk(sink);
+        FinishTalk(sink);
         previousValid_ = false;
     }
 
     uint32 available = reader.AvailableFrames();
     if (available > MaxBacklogFrames) {
-        EndTalk(sink);
+        FinishTalk(sink);
+        discardBeforeTalk_ = false;
         stats_.droppedFrames += available;
         DiscardAll(reader);
         return Result<void>::Success();
@@ -123,6 +127,10 @@ Result<void> VoiceSender::Update(audio::AudioCaptureReader& reader,
 
     if (discardBeforeTalk_) {
         discardBeforeTalk_ = false;
+        if (inTalk_) {
+            FinishTalk(sink);
+        }
+
         DiscardAll(reader);
         return Result<void>::Success();
     }
@@ -140,6 +148,13 @@ Result<void> VoiceSender::Update(audio::AudioCaptureReader& reader,
 }
 
 void VoiceSender::EndTalk(VoicePacketSink& sink) noexcept {
+    FinishTalk(sink);
+    // 다음에 읽는 소리는 이어진 소리가 아니다.
+    previousValid_ = false;
+    envelope_ = {};
+}
+
+void VoiceSender::FinishTalk(VoicePacketSink& sink) noexcept {
     finishing_ = false;
     if (!inTalk_) {
         return;
@@ -154,14 +169,13 @@ void VoiceSender::EndTalk(VoicePacketSink& sink) noexcept {
 
 void VoiceSender::FinishReleased(audio::AudioCaptureReader& reader, uint32 remaining,
                                  VoicePacketSink& sink) noexcept {
-    finishing_ = false;
-    if (!inTalk_) {
+    if (remaining == 0 || remaining >= VoiceFrameSamples || !ReadFrames(reader, remaining)) {
+        FinishTalk(sink);
         return;
     }
 
-    if (remaining == 0 || remaining >= VoiceFrameSamples || !ReadFrames(reader, remaining)) {
-        EndTalk(sink);
-        return;
+    if (!inTalk_) {
+        StartTalk(sink);
     }
 
     platform::MemorySet(current_ + remaining, 0,
@@ -216,7 +230,8 @@ void VoiceSender::ProcessFrame(VoicePacketSink& sink) noexcept {
     }
 
     gate_ = gate;
-    const bool active = openMic ? loudest > settings_.activationThreshold : talking_;
+    bool keepPrevious = false;
+    const bool active = openMic ? loudest > settings_.activationThreshold : talking_ || finishing_;
     if (!muted_ && (inTalk_ || active)) {
         if (!inTalk_) {
             StartTalk(sink);
@@ -224,13 +239,15 @@ void VoiceSender::ProcessFrame(VoicePacketSink& sink) noexcept {
 
         // 놓은 단추의 말은 FinishReleased가 끝낸다.
         Send(current_, frame_, openMic && !active && !finishing_, sink);
-        previousValid_ = false;
     } else if (!muted_ && openMic) {
         platform::MemoryCopy(previous_, current_, sizeof(previous_));
-        previousValid_ = true;
+        keepPrevious = true;
     }
 
+    const uint16 before = frame_;
     Advance(VoiceFrameSamples);
+    // 0으로 채워 끝낸 말의 몫이면 번호가 오르지 않는다. 그 번호는 이미 썼다.
+    previousValid_ = keepPrevious && frame_ != before;
 }
 
 void VoiceSender::StartTalk(VoicePacketSink& sink) noexcept {

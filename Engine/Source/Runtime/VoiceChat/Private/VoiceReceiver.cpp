@@ -124,19 +124,6 @@ Result<void> VoiceReceiver::Push(Span<const uint8> bytes, uint64 arrivalNanoseco
     target_.Store<MemoryOrder::Relaxed>(math::Max(
         lowest, math::Min(estimator_.TargetMilliseconds(), settings_.maxDelayMilliseconds)));
 
-    const uint32 renderCalls = renderCalls_.Load<MemoryOrder::Acquire>();
-    if (!anyArrival_ || generatorFresh_ || renderCalls != lastRenderCalls_) {
-        generatorFresh_ = false;
-        lastRenderCalls_ = renderCalls;
-        lastRenderChange_ = arrivalNanoseconds;
-        stalled_ = false;
-    } else if (!stalled_ && arrivalNanoseconds - lastRenderChange_ > StallNanoseconds &&
-               arrivalNanoseconds > lastRenderChange_) {
-        // 다시 불리면 오래된 말을 내지 않게 링을 비우게 한다.
-        stalled_ = true;
-        (void)flushRequests_.FetchAdd<MemoryOrder::Release>(1);
-    }
-
     anyArrival_ = true;
     lastArrival_ = arrivalNanoseconds;
     lastOfTalk_ = header.last;
@@ -156,6 +143,22 @@ Result<void> VoiceReceiver::Push(Span<const uint8> bytes, uint64 arrivalNanoseco
     platform::MemoryCopy(slot.bytes, bytes.Data(), bytes.Size());
     written_.Store<MemoryOrder::Release>(write + 1);
     return Result<void>::Success();
+}
+
+void VoiceReceiver::Update(uint64 nowNanoseconds) noexcept {
+    const uint32 renderCalls = renderCalls_.Load<MemoryOrder::Acquire>();
+    if (restartStallClock_ || renderCalls != lastRenderCalls_) {
+        restartStallClock_ = false;
+        lastRenderCalls_ = renderCalls;
+        lastRenderChange_ = nowNanoseconds;
+        stalled_ = false;
+    } else if (!stalled_ && nowNanoseconds > lastRenderChange_ &&
+               nowNanoseconds - lastRenderChange_ > StallNanoseconds) {
+        // 다시 불리면 지금까지의 말을 내지 않게 한다. 이 뒤에 넣는 묶음은 남는다.
+        stalled_ = true;
+        flushPosition_.Store<MemoryOrder::Relaxed>(written_.Load<MemoryOrder::Relaxed>());
+        (void)flushRequests_.FetchAdd<MemoryOrder::Release>(1);
+    }
 }
 
 bool VoiceReceiver::IsTalking(uint64 nowNanoseconds) const noexcept {
@@ -193,7 +196,9 @@ VoiceReceiver::CreateGenerator(Allocator& allocator) noexcept {
     }
 
     consumer_.Store<MemoryOrder::Release>(token);
-    generatorFresh_ = true;
+    // 이제부터 온 묶음은 새 생성기의 것이다.
+    restartStallClock_ = true;
+    stalled_ = false;
     return Made::Success(UniquePtr<audio::AudioGenerator>(Move(made.Value())));
 }
 
@@ -238,7 +243,11 @@ void VoiceReceiver::Generate(uint32 token, const audio::PlanarView& out) noexcep
     const uint32 flushes = flushRequests_.Load<MemoryOrder::Acquire>();
     if (flushes != flushesDone_) {
         flushesDone_ = flushes;
-        read_.Store<MemoryOrder::Release>(written_.Load<MemoryOrder::Acquire>());
+        const uint32 position = flushPosition_.Load<MemoryOrder::Relaxed>();
+        if (static_cast<int32>(position - read_.Load<MemoryOrder::Relaxed>()) > 0) {
+            read_.Store<MemoryOrder::Release>(position);
+        }
+
         RestartPlayback();
     }
 
@@ -312,6 +321,12 @@ void VoiceReceiver::RestartPlayback() noexcept {
 
 void VoiceReceiver::DrainRing() noexcept {
     const uint32 written = written_.Load<MemoryOrder::Acquire>();
+    // 내는 도중에 권한이 넘어갔으면 그 뒤의 묶음은 새 생성기의 것이다. 권한을 먼저 쓰고 묶음을
+    // 넣으므로, 새 묶음이 보이면 새 권한도 보인다.
+    if (consumer_.Load<MemoryOrder::Relaxed>() != activeToken_) {
+        return;
+    }
+
     for (uint32 read = read_.Load<MemoryOrder::Relaxed>(); read != written; ++read) {
         const Slot& slot = ring_[read & SlotMask];
         // Push가 이미 검사했다.
@@ -349,7 +364,14 @@ void VoiceReceiver::Insert(const VoicePacketView& packet) noexcept {
     } else {
         const int32 distance = FrameDistance(floor_, frame);
         if (distance >= static_cast<int32>(SlotCount)) {
-            ClearWindow(frame);
+            // 쉬는 동안에는 floor_가 서 있다. 아직 내지 않은 새 말의 앞부분을 지우지 않는다.
+            const WindowSlot* first = state_ != State::Talking ? FirstInWindow(-1) : nullptr;
+            const int32 span = first != nullptr ? FrameDistance(first->header.frame, frame) : -1;
+            if (span >= 0 && span < static_cast<int32>(SlotCount)) {
+                AdvanceTo(first->header.frame);
+            } else {
+                ClearWindow(frame);
+            }
         } else if (distance < 0) {
             if (distance >= -static_cast<int32>(SlotCount) || silence <= RestartSilenceFrames) {
                 Increment(late_);
@@ -358,6 +380,8 @@ void VoiceReceiver::Insert(const VoicePacketView& packet) noexcept {
 
             Increment(restarted_);
             ClearWindow(frame);
+            // 새 인코더의 말 번호가 우연히 같아도 디코더를 비운다.
+            decodedTalk_ = VoiceTalkNumberCount;
         }
     }
 

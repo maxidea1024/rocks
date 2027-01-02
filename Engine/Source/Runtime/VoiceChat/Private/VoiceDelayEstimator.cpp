@@ -10,6 +10,8 @@ constexpr int64 EstimatorMillisecond = 1'000'000;
 constexpr int64 FrameNanoseconds = VoiceFrameMilliseconds * EstimatorMillisecond;
 // 상대 지연이 이보다 크게 뛰면 편차가 아니라 새로 시작한 것이다.
 constexpr int64 RestartNanoseconds = 1'000 * EstimatorMillisecond;
+// 이보다 오래 쉬면 두 시계의 차이가 편차로 보인다. 앞의 표본을 버린다.
+constexpr uint64 MaxGapNanoseconds = 5'000 * static_cast<uint64>(EstimatorMillisecond);
 constexpr uint32 MinSamples = 20;
 constexpr uint32 PercentileNumerator = 95;
 constexpr uint32 PercentileDenominator = 100;
@@ -19,7 +21,10 @@ constexpr uint32 BinCount = 512;
 } // namespace
 
 void VoiceDelayEstimator::Add(uint16 frame, uint64 arrivalNanoseconds) noexcept {
-    if (count_ == 0) {
+    const bool longGap =
+        arrivalNanoseconds > lastArrival_ && arrivalNanoseconds - lastArrival_ > MaxGapNanoseconds;
+    lastArrival_ = arrivalNanoseconds;
+    if (count_ == 0 || longGap) {
         Restart(frame, arrivalNanoseconds);
         return;
     }

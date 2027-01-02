@@ -111,6 +111,7 @@ TEST(VoiceRoundTrip_SurvivesLossReorderingAndDuplicates) {
 
         (void)microphone.Push(samples, VoiceFrameSamples);
         REQUIRE(sender.Value()->Update(*reader.Value(), network));
+        receiver.Value()->Update((1000 + tick * VoiceFrameMilliseconds) * Millisecond);
         for (usize index = 0; index < network.packets.Size();) {
             const Travelling& packet = network.packets[index];
             if (packet.due > tick) {

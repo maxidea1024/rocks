@@ -61,6 +61,10 @@ public:
         bytes[VoicePacketHeaderBytes + 2] =
             testcodec::PackSample(ValueOf(static_cast<uint16>(frame - 1)));
         bytes[VoicePacketHeaderBytes + 3] = forwardError ? 1 : 0;
+        if (updateBeforePush) {
+            receiver->Update(now);
+        }
+
         CHECK(receiver->Push(Span<const uint8>(bytes), arrival).IsOk());
     }
 
@@ -123,6 +127,7 @@ public:
     SystemAllocator allocator;
     uint32 resets = 0;
     uint64 now = 1000 * Millisecond;
+    bool updateBeforePush = true;
     SharedPtr<VoiceReceiver> receiver;
     UniquePtr<audio::AudioGenerator> generator;
 
@@ -441,6 +446,24 @@ TEST(VoiceReceiver_AcceptsATalkerThatStartedOver) {
     CHECK(rig.Stats().restarted == 1);
 }
 
+TEST(VoiceReceiver_ResetsTheDecoderWhenTheTalkerStartedOverWithTheSameTalk) {
+    Rig rig;
+    for (uint16 frame = 500; frame < 503; ++frame) {
+        rig.Push(frame, 4, frame == 502);
+    }
+
+    rig.RenderBlocks(60);
+    REQUIRE(rig.resets == 1);
+    for (uint16 frame = 0; frame < 3; ++frame) {
+        rig.Push(frame, 4, frame == 2);
+    }
+
+    rig.RenderBlocks(4);
+    CHECK(rig.Stats().restarted == 1);
+    CHECK(rig.IsFrame(0, 0));
+    CHECK(rig.resets == 2);
+}
+
 TEST(VoiceReceiver_JumpsForwardAfterALongSilence) {
     Rig rig;
     for (uint16 frame = 0; frame < 3; ++frame) {
@@ -578,6 +601,109 @@ TEST(VoiceReceiver_DropsOldPacketsWhileNotRendered) {
     CHECK(rig.IsFrame(0, 104));
     CHECK(rig.IsFrame(2, 106));
     CHECK(rig.IsSilent(3));
+}
+
+TEST(VoiceReceiver_KeepsPlayingAfterTheGameThreadStopped) {
+    Rig rig({40, 500});
+    for (uint16 frame = 0; frame < 4; ++frame) {
+        rig.Push(frame);
+    }
+
+    rig.RenderBlocks(4);
+    // 게임 스레드만 600 ms 멈췄다. 밀린 묶음은 도착한 시각을 지닌 채 한꺼번에 들어온다.
+    const uint64 start = rig.now;
+    rig.RenderBlocks(30);
+    for (uint16 frame = 4; frame < 34; ++frame) {
+        rig.PushAt(start + (frame - 4) * FrameTime, frame);
+    }
+
+    CHECK(rig.Stats().notRendered == 0);
+    rig.RenderBlocks(3);
+    CHECK(!rig.IsSilent(2));
+    CHECK(rig.Stats().decoded > 4);
+}
+
+TEST(VoiceReceiver_NewGeneratorKeepsPacketsAfterAStall) {
+    Rig rig;
+    rig.Push(0);
+    rig.RenderBlocks(1);
+    for (uint16 frame = 1; frame < 40; ++frame) {
+        rig.Push(frame);
+        rig.now += FrameTime;
+    }
+
+    REQUIRE(rig.Stats().notRendered > 0);
+    // 엔진은 프레임 처음에 Update를 부르고, 묶음이 오면 재생을 다시 만든 뒤 바로 넣는다.
+    rig.updateBeforePush = false;
+    rig.generator = rig.NewGenerator();
+    for (uint16 frame = 40; frame < 43; ++frame) {
+        rig.Push(frame, 0, frame == 42);
+    }
+
+    rig.RenderBlocks(4);
+    CHECK(rig.IsFrame(0, 40));
+    CHECK(rig.IsFrame(2, 42));
+    CHECK(rig.IsSilent(3));
+}
+
+TEST(VoiceReceiver_DoesNotPlayOldSpeechWhenRenderedAgain) {
+    Rig rig;
+    for (uint16 frame = 0; frame < 4; ++frame) {
+        rig.Push(frame);
+    }
+
+    rig.RenderBlocks(1);
+    // 멈춘 뒤 500 ms 안에 말이 끝나고 더는 묶음이 오지 않는다.
+    for (uint16 frame = 4; frame < 20; ++frame) {
+        rig.Push(frame, 0, frame == 19);
+    }
+
+    rig.now += 30'000 * Millisecond;
+    rig.receiver->Update(rig.now);
+    rig.RenderBlocks(3);
+    for (uint32 block = 0; block < 3; ++block) {
+        CHECK(rig.IsSilent(block));
+    }
+}
+
+TEST(VoiceReceiver_KeepsTheStartOfATalkAfterAShortSilence) {
+    // 쉬는 동안 창의 기준은 앞 말의 끝(3)에 서 있다. 그 64칸 경계에 걸친 말도 처음부터 나온다.
+    for (uint16 start = 60; start < 72; ++start) {
+        Rig rig;
+        for (uint16 frame = 0; frame < 3; ++frame) {
+            rig.Push(frame, 0, frame == 2);
+        }
+
+        rig.RenderBlocks(4);
+        uint32 heard = 0;
+        for (uint16 index = 0; index < 6; ++index) {
+            rig.Push(static_cast<uint16>(start + index), 1, index == 5);
+            rig.RenderBlocks(1);
+            heard += rig.IsSilent(0) ? 0 : 1;
+        }
+
+        for (uint32 block = 0; block < 5; ++block) {
+            rig.RenderBlocks(1);
+            heard += rig.IsSilent(0) ? 0 : 1;
+        }
+
+        CHECK(heard == 6);
+        CHECK(rig.Stats().decoded == 9);
+    }
+}
+
+TEST(VoiceReceiver_KeepsALargeFirstBurst) {
+    Rig rig({500, 500});
+    for (uint16 frame = 0; frame < 40; ++frame) {
+        rig.Push(frame, 0, frame == 39);
+    }
+
+    rig.RenderBlocks(1);
+    CHECK(rig.Stats().late == 0);
+    CHECK(rig.Stats().decoded + rig.Stats().skipped >= 1);
+    CHECK(!rig.IsSilent(0));
+    rig.RenderBlocks(40);
+    CHECK(rig.Stats().decoded + rig.Stats().skipped == 40);
 }
 
 TEST(VoiceReceiver_TalkingEndsEvenWhenNotRendered) {

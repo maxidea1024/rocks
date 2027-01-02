@@ -115,10 +115,12 @@ public:
     // reader(48 kHz)에 모인 소리를 묶음으로 만든다. 200 ms보다 많이 밀렸으면 말을 끝내고 모두
     // 버린다. rate가 다르면 InvalidArgument다.
     Result<void> Update(audio::AudioCaptureReader& reader, VoicePacketSink& sink) noexcept;
-    // 말하는 중이면 0인 마지막 묶음을 보내 끝낸다. 마이크를 닫거나 앱이 뒤로 가기 전에 부른다.
+    // 말하는 중이면 0인 마지막 묶음을 보내 끝내고, 모은 소리와 크기를 잊는다. 마이크를 닫거나 앱이
+    // 뒤로 가기 전에 부른다.
     void EndTalk(VoicePacketSink& sink) noexcept;
 
 private:
+    void FinishTalk(VoicePacketSink& sink) noexcept;
     void ProcessFrame(VoicePacketSink& sink) noexcept;
     void StartTalk(VoicePacketSink& sink) noexcept;
     void FinishReleased(audio::AudioCaptureReader& reader, uint32 remaining,
