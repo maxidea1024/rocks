@@ -21,6 +21,8 @@ constexpr uint32 FieldDirections = 2 * FieldDirectionGrid * FieldDirectionGrid;
 constexpr uint32 FieldInsideHits = FieldDirections / 4 + 1;
 // 시작점을 뒤로 당기는 몫이다(voxel이 정확히 놓인 삼각형도 맞는다 — 상자 메시에서 흔하다).
 constexpr double FieldPullback = 1.0e-4;
+// 광선이 닿을 수 있는 거리다(폭의 배수). 당긴 시작점과 반올림을 넉넉히 덮는다.
+constexpr double FieldRayReach = 1.0 + 4.0 * FieldPullback;
 constexpr double FieldMinHalfExtent = 1.0;
 // 한 번에 계산하는 brick 수다(임시 메모리 상한 2 MiB).
 constexpr usize FieldChunkBricks = 4096;
@@ -28,10 +30,13 @@ constexpr uint8 FieldFar = 255;
 
 // 메시마다 한 번 정해지는 값이다. 한 면 삼각형이 하나도 없으면 안쪽이 없으므로 광선을 쏘지 않는다.
 struct FieldScene {
-    explicit FieldScene(Allocator& allocator) noexcept : triangles(allocator) {
+    explicit FieldScene(Allocator& allocator) noexcept : triangles(allocator), solid(allocator) {
     }
 
     mesh_representation::RepresentationTriangles triangles;
+    // 한 면 삼각형만 담은 나무다. 양면과 섞인 메시에서만 만든다.
+    TriangleBvh solid;
+    bool mixed = false;
     Vec3d directions[FieldDirections];
 };
 
@@ -45,6 +50,29 @@ void FillFieldDirections(Vec3d (&out)[FieldDirections]) noexcept {
     for (uint32 index = half; index < FieldDirections; ++index) {
         out[index].z = -out[index].z;
     }
+}
+
+// 한 면과 양면이 섞였으면 한 면 삼각형만 따로 담는다. 잎이 많은 나무에서 부호를 정하는 광선이
+// 줄기만 보게 한다. 오류: 할당 실패.
+Result<void> CollectSolid(Span<const Vec3> positions, FieldScene& scene) noexcept {
+    const mesh_representation::RepresentationTriangles& triangles = scene.triangles;
+    Array<uint32> indices(triangles.indices.GetAllocator());
+    for (usize triangle = 0; triangle < triangles.twoSided.Size(); ++triangle) {
+        if (triangles.twoSided[triangle] != 0) {
+            continue;
+        }
+
+        const uint32* corners =
+            triangles.indices.Data() + triangle * mesh_representation::TriangleCorners;
+        if (auto added = indices.TryAppend(
+                Span<const uint32>(corners, mesh_representation::TriangleCorners));
+            !added) {
+            return added;
+        }
+    }
+
+    scene.mixed = !indices.IsEmpty() && indices.Size() != triangles.indices.Size();
+    return scene.mixed ? scene.solid.Build(positions, indices.View()) : Result<void>::Success();
 }
 
 bool ValidFieldInput(const MeshDistanceFieldInput& input) noexcept {
@@ -94,6 +122,12 @@ Box<double> FieldFloatBox(const Box<double>& box) noexcept {
 
 // 한 면 삼각형으로 둘러싸인 점인지다. 답이 정해지면 남은 광선을 쏘지 않는다.
 bool IsInsideField(const FieldScene& scene, const Vec3d& position, double band) noexcept {
+    const double reach = band * FieldRayReach;
+    if (scene.mixed &&
+        scene.solid.ClosestDistanceSquared(position, reach * reach) >= reach * reach) {
+        return false;
+    }
+
     uint32 backHits = 0;
     for (uint32 index = 0; index < FieldDirections; ++index) {
         if (backHits + (FieldDirections - index) < FieldInsideHits) {
@@ -101,8 +135,14 @@ bool IsInsideField(const FieldScene& scene, const Vec3d& position, double band) 
         }
 
         const Vec3d& direction = scene.directions[index];
-        const TriangleBvhHit hit = scene.triangles.bvh.ClosestHit(
-            position - direction * (FieldPullback * band), direction * band);
+        const Vec3d origin = position - direction * (FieldPullback * band);
+        // 세는 것은 한 면 삼각형의 뒷면뿐이다. 한 면 가운데 첫 삼각형이 뒷면이 아니면 양면이 먼저
+        // 맞았든 아니든 세지 않는다.
+        if (scene.mixed && !scene.solid.ClosestHit(origin, direction * band).backFace) {
+            continue;
+        }
+
+        const TriangleBvhHit hit = scene.triangles.bvh.ClosestHit(origin, direction * band);
         if (hit.triangle != TriangleBvhNoTriangle && hit.backFace &&
             scene.triangles.twoSided[hit.triangle] == 0) {
             ++backHits;
@@ -272,6 +312,10 @@ Result<void> BuildField(const MeshDistanceFieldInput& input,
 
     if (scene.triangles.IsEmpty()) {
         return Result<void>::Success();
+    }
+
+    if (auto collected = CollectSolid(input.positions, scene); !collected) {
+        return collected;
     }
 
     const bool mostlyTwoSided = scene.triangles.mostlyTwoSided;
