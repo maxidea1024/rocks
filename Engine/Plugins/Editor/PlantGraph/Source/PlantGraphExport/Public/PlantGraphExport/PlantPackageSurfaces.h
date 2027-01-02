@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <PlantGraphExport/PlantPackageState.h>
 #include <PlantGraphTools/Surface/PlantSurfaceSource.h>
 
 namespace rocks::plant {
@@ -40,16 +41,15 @@ public:
     FindProfile(const SoftObjectRef<PlantProfile>& profile) noexcept override;
 
 private:
-    // 읽은 것 하나다. 둘 가운데 하나만 있다. 패키지를 고치면 세대가 달라져 다시 읽는다.
+    // 읽은 것 하나다. 둘 가운데 하나만 있다. state가 지금과 다르면 다시 읽는다.
     struct Entry {
-        AssetId asset{};
-        uint64 generation = 0;
+        PlantPackageState state;
         SharedPtr<const PlantHeightMap> heights;
         SharedPtr<const PlantProfileShape> shape;
     };
 
-    // 세대가 generation인 asset의 것이다. 없으면 null이다.
-    const Entry* Known(AssetId asset, uint64 generation) const noexcept;
+    // state에서 읽은 것이다. 없으면 null이다.
+    const Entry* Known(const PlantPackageState& state) const noexcept;
     Result<void> Remember(Entry&& entry) noexcept;
     Result<void> ReadHeights(const Texture2D& texture, const EditorPackageInfo& package,
                              PlantHeightMap& out) noexcept;

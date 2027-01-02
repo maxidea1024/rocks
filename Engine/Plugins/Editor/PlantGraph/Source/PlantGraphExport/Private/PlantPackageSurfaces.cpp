@@ -11,10 +11,10 @@
 
 namespace rocks::plant {
 
-const PlantPackageSurfaces::Entry* PlantPackageSurfaces::Known(AssetId asset,
-                                                               uint64 generation) const noexcept {
+const PlantPackageSurfaces::Entry*
+PlantPackageSurfaces::Known(const PlantPackageState& state) const noexcept {
     for (const Entry& entry : entries_) {
-        if (entry.asset == asset && entry.generation == generation) {
+        if (entry.state == state) {
             return &entry;
         }
     }
@@ -24,7 +24,7 @@ const PlantPackageSurfaces::Entry* PlantPackageSurfaces::Known(AssetId asset,
 
 Result<void> PlantPackageSurfaces::Remember(Entry&& entry) noexcept {
     for (Entry& known : entries_) {
-        if (known.asset == entry.asset) {
+        if (known.state.asset == entry.state.asset) {
             known = Move(entry);
             return Result<void>::Success();
         }
@@ -70,7 +70,8 @@ PlantPackageSurfaces::FindHeights(const SoftObjectRef<Texture2D>& texture) noexc
     }
 
     const EditorPackageInfo& package = *packages_.Find(texture.asset);
-    if (const Entry* const known = Known(texture.asset, package.generation); known != nullptr) {
+    const PlantPackageState state = PlantPackageState::Of(package);
+    if (const Entry* const known = Known(state); known != nullptr) {
         return Out::Success(known->heights);
     }
 
@@ -89,10 +90,7 @@ PlantPackageSurfaces::FindHeights(const SoftObjectRef<Texture2D>& texture) noexc
     }
 
     SharedPtr<const PlantHeightMap> heights(Move(made.Value()));
-    auto kept = Remember({.asset = texture.asset,
-                          .generation = package.generation,
-                          .heights = heights,
-                          .shape = {}});
+    auto kept = Remember({.state = state, .heights = heights, .shape = {}});
     return kept ? Out::Success(Move(heights)) : Out::Failure(kept.Error());
 }
 
@@ -129,8 +127,8 @@ PlantPackageSurfaces::FindProfile(const SoftObjectRef<PlantProfile>& profile) no
         return Out::Failure(object.Error());
     }
 
-    const uint64 generation = packages_.Find(profile.asset)->generation;
-    if (const Entry* const known = Known(profile.asset, generation); known != nullptr) {
+    const PlantPackageState state = PlantPackageState::Of(*packages_.Find(profile.asset));
+    if (const Entry* const known = Known(state); known != nullptr) {
         return Out::Success(known->shape);
     }
 
@@ -158,8 +156,7 @@ PlantPackageSurfaces::FindProfile(const SoftObjectRef<PlantProfile>& profile) no
     }
 
     SharedPtr<const PlantProfileShape> shape(Move(made.Value()));
-    auto kept =
-        Remember({.asset = profile.asset, .generation = generation, .heights = {}, .shape = shape});
+    auto kept = Remember({.state = state, .heights = {}, .shape = shape});
     return kept ? Out::Success(Move(shape)) : Out::Failure(kept.Error());
 }
 

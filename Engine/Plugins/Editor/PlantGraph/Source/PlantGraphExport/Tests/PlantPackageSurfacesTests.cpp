@@ -4,6 +4,7 @@
 #include <PlantGraph/Nodes/PlantMeshBuilderSettings.generated.h>
 #include <PlantGraph/Nodes/PlantProfileNodeSettings.generated.h>
 #include <PlantGraph/PlantProfile.generated.h>
+#include <PlantGraphExport/PlantPackageMeshes.h>
 #include <PlantGraphExport/PlantPackageSurfaces.h>
 #include <Texture/Texture.generated.h>
 
@@ -60,6 +61,37 @@ TEST(PlantPackageSurfaces_ReadsAndNoticesEdits) {
     // 값은 그대로다.
     CHECK(srgb.Value()->Sample(Vec2(0.375f, 0.5f), 0) ==
           map.Value()->Sample(Vec2(0.375f, 0.5f), 0));
+}
+
+// 닫았다 열면 편집 세대가 처음부터 다시 센다. 그래도 앞에 읽은 것을 내놓지 않는다.
+TEST(PlantPackageSurfaces_NoticesWhatChangedWhileClosed) {
+    PlantExportProject project("plant-surfaces-reopen");
+    REQUIRE(project.ready);
+    const float radii[] = {1.0f, 2.0f, 3.0f};
+    project.AddProfile(ProfilePath, radii);
+    project.Reopen();
+    REQUIRE(project.ready);
+    EditorPackageSet& packages = project.service->Packages();
+    PlantPackageSurfaces surfaces(project.env.allocator, packages);
+    PlantPackageMeshes meshes(project.env.allocator, packages);
+    const auto profile = RefTo<PlantProfile>(project, project.Id(ProfilePath));
+    const auto leaf = RefTo<StaticMesh>(project, project.Id(LeafPath));
+    auto shape = surfaces.FindProfile(profile);
+    auto mesh = meshes.Find(leaf);
+    REQUIRE(shape && mesh);
+    const uint64 generation = packages.Find(profile.asset)->generation;
+    project.Edit<PlantProfile>(ProfilePath,
+                               [](PlantProfile& value) noexcept { value.radii[0] = 5.0f; });
+    REQUIRE(packages.DiscardOpened({}));
+    CHECK(packages.Find(profile.asset) == nullptr && packages.Find(leaf.asset) == nullptr);
+    auto changed = surfaces.FindProfile(profile);
+    REQUIRE(changed);
+    CHECK(packages.Find(profile.asset)->generation == generation);
+    CHECK(changed.Value()->At(0.0) == 5.0f);
+    // 다시 읽은 메시도 같은 내용이다.
+    auto again = meshes.Find(leaf);
+    REQUIRE(again);
+    CHECK(again.Value()->Hash() == mesh.Value()->Hash());
 }
 
 TEST(PlantPackageSurfaces_RefusesOtherAssets) {

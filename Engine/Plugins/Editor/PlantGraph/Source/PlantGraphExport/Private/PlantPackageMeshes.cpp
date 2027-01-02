@@ -97,14 +97,13 @@ PlantPackageMeshes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcept {
         return Out::Failure(object.Error());
     }
 
-    const AssetId asset = mesh.asset;
-    const uint64 generation = packages_.Find(asset)->generation;
+    const PlantPackageState state = PlantPackageState::Of(*packages_.Find(mesh.asset));
     Entry* known = nullptr;
     for (Entry& entry : entries_) {
-        known = entry.asset == asset ? &entry : known;
+        known = entry.state.asset == state.asset ? &entry : known;
     }
 
-    if (known != nullptr && known->generation == generation) {
+    if (known != nullptr && known->state == state) {
         return Out::Success(known->mesh);
     }
 
@@ -141,13 +140,12 @@ PlantPackageMeshes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcept {
 
     SharedPtr<const PlantSourceMesh> shared(Move(made.Value()));
     if (known != nullptr) {
-        known->generation = generation;
+        known->state = state;
         known->mesh = shared;
         return Out::Success(Move(shared));
     }
 
-    auto added =
-        entries_.TryPushBack(Entry{.asset = asset, .generation = generation, .mesh = shared});
+    auto added = entries_.TryPushBack(Entry{.state = state, .mesh = shared});
     return added ? Out::Success(Move(shared)) : Out::Failure(added.Error());
 }
 

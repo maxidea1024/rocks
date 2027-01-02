@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <PlantGraphExport/PlantLeafIssue.h>
+#include <PlantGraphExport/PlantPackageState.h>
 #include <PlantGraphTools/Export/PlantLeafMesh.h>
 #include <PlantGraphTools/Meshes/PlantMeshSource.h>
 #include <Task/WorkerScheduler.h>
@@ -56,10 +57,9 @@ public:
                                                              PlantLeafIssue& issue) noexcept;
 
 private:
-    // 읽은 메시다. 패키지를 고치면 세대가 달라져 다시 읽는다.
+    // 읽은 메시다. state가 지금과 다르면 다시 읽는다.
     struct Entry {
-        AssetId asset{};
-        uint64 generation = 0;
+        PlantPackageState state;
         SharedPtr<const PlantSourceMesh> mesh;
     };
 
