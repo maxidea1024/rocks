@@ -64,8 +64,14 @@ TEST(Terrain_RenderSendCustomPrimitiveDataAlone) {
     CHECK(first->customDataCount == 0 && second->customDataCount == 2);
     CHECK(second->customData[0] == 0.0f && second->customData[1] == 4.0f);
 
-    // 연결이 바뀌면 추가에 실린다.
+    // 연결이 바뀌면 추가에 실린다. 렌더 장면이 연결을 붙이며 모든 component를 다시 표시한다.
     rig.scene.Connect();
+    for (const ObjectHandle component : pair.components) {
+        REQUIRE(rig.On(component, [](TerrainComponent& value) noexcept {
+            return value.MarkSystemStateDirty(SystemStateKind::Render);
+        }));
+    }
+
     REQUIRE(rig.Tick());
     REQUIRE(rig.scene.Find(SendPairBases[1]) != nullptr);
     CHECK(rig.scene.Find(SendPairBases[1])->customData[1] == 4.0f);
