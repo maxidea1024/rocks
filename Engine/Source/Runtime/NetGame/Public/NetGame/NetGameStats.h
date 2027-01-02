@@ -66,6 +66,21 @@ extern ROCKS_NETGAME_API constinit NetStat StatPriorityDeferred;
 // 간격(net.lod.*와 Actor의 설정) 때문에 그 tick에 넘긴 객체다. 보낼 것이 있는 것만 센다.
 extern ROCKS_NETGAME_API constinit NetStat StatLodSkipped;
 
+// 입력이 서버에서 기다리는 tick 수다(9.18절). 서버는 최근에 잰 가장 작은 것이고, 클라이언트는 지금
+// 보내는 입력의 어림이다. 음수면 늦게 닿는다.
+extern ROCKS_NETGAME_API constinit NetStat StatClockMargin;
+// 클라이언트의 것이다: 고정 스텝의 빠르기(1이 그대로), 건너뛴 횟수와 tick, 멈춰 기다린 횟수다.
+extern ROCKS_NETGAME_API constinit NetStat StatClockScale;
+extern ROCKS_NETGAME_API constinit NetStat StatClockJumps;
+extern ROCKS_NETGAME_API constinit NetStat StatClockJumpedTicks;
+extern ROCKS_NETGAME_API constinit NetStat StatClockHolds;
+// 서버가 센 것이다(NetServerTickCounts): 입력 없이 돌린 tick, 그 가운데 더 새 입력은 와 있던 것,
+// 늦게 온 입력, queue보다 앞선 입력.
+extern ROCKS_NETGAME_API constinit NetStat StatInputMissed;
+extern ROCKS_NETGAME_API constinit NetStat StatInputGaps;
+extern ROCKS_NETGAME_API constinit NetStat StatInputLate;
+extern ROCKS_NETGAME_API constinit NetStat StatInputTooEarly;
+
 // 거리로 거르는 판정이 한 일이다(NetInterestCounts). tick마다 더한다.
 extern ROCKS_NETGAME_API constinit NetStat StatInterestCellMoves;
 extern ROCKS_NETGAME_API constinit NetStat StatInterestCandidates;

@@ -14,6 +14,7 @@
 #include <NetDiagnostics/NetMetrics.h>
 #include <NetGame/NetHostTypes.h>
 #include <NetGame/NetPlayer.h>
+#include <NetPrediction/NetServerTicks.h>
 #include <NetReplication/NetServerRpcs.h>
 #include <NetSession/NetSessionServer.h>
 #include <Object/ObjectRefs.h>
@@ -54,8 +55,9 @@ public:
     void Receive(GameInstance& game) noexcept;
     void Send() noexcept;
 
-    // 세션 World의 고정 스텝이 시작한다. 받아 둔 RPC를 돌린다. 게임 코드가 돈다.
-    void BeginStep() noexcept;
+    // 세션 World의 고정 스텝이 시작한다. 번호는 TickContext::fixedStepIndex다. 받아 둔 RPC를
+    // 돌린다. 게임 코드가 돈다.
+    void BeginStep(uint64 fixedStepIndex) noexcept;
     // Receive 바로 뒤에 부른다. 멈춘 World는 스텝이 없으므로 받아 둔 RPC를 여기서 돌린다(8.16절).
     void RunCallsWithoutSteps() noexcept;
 
@@ -116,6 +118,9 @@ private:
         // 복제의 연결 번호다. 0이면 아직 없다.
         uint32 link = 0;
         NetServerStart start;
+        // link와 함께 생긴다.
+        UniquePtr<NetServerTicks> ticks;
+        NetServerTickCounts countedTicks;
         // 규칙을 어긴 것을 마지막으로 알린 때와 그 뒤의 수다.
         uint64 violationNs = 0;
         uint32 violations = 0;
@@ -177,6 +182,8 @@ private:
     // 부른다.
     void PublishScope(Entry& entry, NetConnection& connection) noexcept;
     void PublishSending(Entry& entry, NetStatBlock& stats) noexcept;
+    // 입력의 여유와 센 것을 통계에 넣는다.
+    void PublishTicks(Entry& entry, NetStatBlock& stats) noexcept;
     void RemoveEntry(ObjectHandle player) noexcept;
     void RemoveLeftPlayers(GameInstance& game) noexcept;
     void HandleSocketFailure(ErrorCode error) noexcept;
@@ -223,6 +230,13 @@ private:
     // 앞 World들이 실행한 고정 스텝 수다.
     uint64 tickBase_ = 0;
     NetTick tick_{1};
+    // 마지막으로 시작한 고정 스텝의 tick이다. 수신 때의 tick_은 이 frame의 마지막 스텝이라 이보다
+    // 앞선다.
+    NetTick ranTick_;
+    // 이 frame이 수신을 시작한 시각이다.
+    uint64 receiveNs_ = 0;
+    // Clock frame의 간격이다. 쓰는 작업이 읽으므로 송신 앞에 정한다.
+    uint64 clockIntervalNs_ = 0;
     // 마지막 고정 스텝을 돌린 때다. World를 열 때부터 센다.
     uint64 lastStepNs_ = 0;
     // 통계에 이미 더한 값이다.

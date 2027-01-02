@@ -70,6 +70,10 @@ Result<uint16> TickRateOf(const World& world) noexcept {
     return Result<uint16>::Success(static_cast<uint16>(rounded));
 }
 
+constexpr uint64 TickNsOf(uint16 rate) noexcept {
+    return rate != 0 ? 1'000'000'000 / uint64{rate} : 1;
+}
+
 // 접속자의 값을 게임이 받는 꼴로 옮긴다. 글은 player와 아래 저장소를 가리킨다.
 struct JoinInfoText {
     StringBuilder<1024> options{NetAllocator()};
@@ -434,6 +438,7 @@ void NetServerHost::ReceiveOnce(GameInstance& game) noexcept {
     RecordTickStats();
     RemoveLeftPlayers(game);
     game_ = &game;
+    receiveNs_ = session_.Endpoint().NowNs();
     auto received = session_.Receive(tick_);
     game_ = nullptr;
     RemoveLeftPlayers(game);
@@ -509,6 +514,7 @@ bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer&
 
     // 이 뒤로 온 RPC는 받는다. 상대는 시작하라는 메시지를 받은 뒤에만 보낸다.
     rpcs_->SetStarted(entry.link);
+    entry.ticks->Start(ranTick_);
     entry.start.Finish(*replication_, entry.link, player.Id(), session_.Endpoint().NowNs(),
                        player.Connection().Stats().Total(StatPacketSentBytes),
                        session_.Endpoint().Stats().Host());
@@ -517,7 +523,14 @@ bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer&
     return true;
 }
 
-void NetServerHost::BeginStep() noexcept {
+void NetServerHost::BeginStep(uint64 fixedStepIndex) noexcept {
+    ranTick_ = NetTick(tickBase_ + fixedStepIndex + 1);
+    for (Entry& entry : players_) {
+        if (entry.ticks) {
+            entry.ticks->Run(ranTick_, receiveNs_);
+        }
+    }
+
     if (rpcs_) {
         lastStepNs_ = session_.Endpoint().NowNs();
         rpcs_->Run(lastStepNs_);
@@ -538,6 +551,16 @@ void NetServerHost::RunCallsWithoutSteps() noexcept {
 
 NetFrameOutcome NetServerHost::OnFrame(NetSessionPlayer& player, NetFrameKind kind,
                                        NetBitReader& reader) noexcept {
+    if (kind == NetFrameKind::Input) {
+        for (Entry& entry : players_) {
+            if (entry.connectionId == player.Id() && entry.ticks) {
+                return entry.ticks->ReadInput(reader, player.Connection().LastReceiveNs());
+            }
+        }
+
+        return NetFrameOutcome::Accepted;
+    }
+
     if (kind != NetFrameKind::Rpc) {
         return NetFrameOutcome::Rejected;
     }
@@ -861,6 +884,7 @@ void NetServerHost::Replicate() noexcept {
     const NetServerLevels& levels = replication_->Replication().Levels();
     const bool hasNotes = shared_.WritesCaptureNotes() && replication_->CaptureNames();
     session_.Endpoint().SetCaptureNotes(hasNotes);
+    clockIntervalNs_ = NetMsToNs(settings.ticks.intervalMs);
     for (Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
@@ -883,6 +907,9 @@ void NetServerHost::Replicate() noexcept {
             }
         } else if (player != nullptr) {
             PublishScope(entry, player->Connection());
+            entry.ticks->SetState(tick_, world_->IsPaused(),
+                                  static_cast<float>(world_->Clock().TimeScale()));
+            PublishTicks(entry, player->Connection().Stats());
             if (hasNotes) {
                 // 메시지를 넣기 앞이어야 그 쪽지가 이 표의 것이 된다.
                 player->Connection().SetCaptureNames(replication_->CaptureNames());
@@ -1039,6 +1066,11 @@ bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packe
                                 uint32 worker) noexcept {
     for (Entry& entry : players_) {
         if (entry.connectionId == player.Id() && entry.link != 0) {
+            // 작고, 클라이언트의 시계가 이것을 기다린다. 상태를 쓸 자리가 없어도 보낸다.
+            if (entry.ticks->WriteClock(packet, session_.Endpoint().NowNs(), clockIntervalNs_)) {
+                return true;
+            }
+
             if (!canWriteState_) {
                 return false;
             }
@@ -1094,6 +1126,20 @@ void NetServerHost::PublishSending(Entry& entry, NetStatBlock& stats) noexcept {
     stats.Add(StatLodSkipped, counts.skipped - entry.counted.skipped);
     entry.counted.deferred = counts.deferred;
     entry.counted.skipped = counts.skipped;
+}
+
+void NetServerHost::PublishTicks(Entry& entry, NetStatBlock& stats) noexcept {
+    if (const NetRecentMinimum::Entry* margin =
+            entry.ticks->SmallestMargin(session_.Endpoint().NowNs())) {
+        stats.Set(StatClockMargin, margin->value);
+    }
+
+    const NetServerTickCounts counts = entry.ticks->Counts();
+    stats.Add(StatInputMissed, counts.missed - entry.countedTicks.missed);
+    stats.Add(StatInputGaps, counts.gaps - entry.countedTicks.gaps);
+    stats.Add(StatInputLate, counts.late - entry.countedTicks.late);
+    stats.Add(StatInputTooEarly, counts.tooEarly - entry.countedTicks.tooEarly);
+    entry.countedTicks = counts;
 }
 
 bool NetServerHost::WantsWholePacket(NetSessionPlayer& player) noexcept {
@@ -1242,6 +1288,18 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     if (auto added = players_.TryPushBack(Move(entry)); !added) {
         return added;
     }
+
+    auto ticks = UniquePtr<NetServerTicks>::TryMake(
+        NetAllocator(),
+        NetServerTicksDesc{.tickNs = TickNsOf(tickRate_),
+                           .windowMs = shared_.Replication().ticks.windowMs,
+                           .worldEpoch = static_cast<uint8>(session_.WorldNumber())});
+    if (!ticks) {
+        RemoveEntry(handle);
+        return Result<void>::Failure(ticks.Error());
+    }
+
+    players_.Last().ticks = Move(ticks.Value());
 
     // 로그인이 만드는 것의 소유 연결 번호가 먼저 있어야 한다.
     auto link = replication_->AddConnection(player.Connection().NextPacketNumber());

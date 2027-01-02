@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <NetGame/NetHostTypes.h>
+#include <NetPrediction/NetClientTicks.h>
 #include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionClient.h>
 #include <World/CheatSystem.h>
@@ -182,6 +183,12 @@ private:
     void EndCalls(NetCloseReason reason) noexcept;
     // 비정상으로 끝날 때 서버가 받았다고 알리지 않은 신뢰 RPC를 남긴다.
     void ReportUnconfirmed() const noexcept;
+    // 서버가 시작해도 된다고 했고 그 tick을 들었으면 이쪽의 tick을 놓는다(9.18절).
+    void StartTicks() noexcept;
+    // 이 frame의 송신이 끝났다. 들은 것으로 World의 시계를 조절한다.
+    void UpdateTicks() noexcept;
+    // 더 따라갈 서버가 없다. World의 시계를 그대로 돌게 놓아 준다.
+    void ReleaseTicks() noexcept;
     // 보낼 RPC를 고른다. 신뢰 RPC를 지킬 수 없게 됐으면 닫는다.
     void PrepareCalls() noexcept;
 
@@ -215,6 +222,12 @@ private:
     // 붙은 World에서 부른 RPC다. 세션과 받는 쪽보다 먼저 없앤다.
     UniquePtr<NetClientCalls> calls_;
     NetClientStart start_;
+    // World를 붙일 때부터 접속이 닫히거나 World가 끝날 때까지다.
+    UniquePtr<NetClientTicks> ticks_;
+    NetClientTickCounts countedTicks_;
+    // 이 frame에 겹쳐 보낼 입력의 수다.
+    uint32 redundancy_ = 0;
+    // 이쪽의 마지막 고정 스텝의 tick이다. 시작하기 전에는 서버에서 들은 것이다.
     NetTick tick_{1};
     // 세션이 살아 있는 동안의 마지막 수신 단계다. 닫힌 뒤에는 기다림을 세지 않는다.
     uint64 settledNs_ = 0;
@@ -227,6 +240,7 @@ private:
     bool sessionClosed_ = false;
     bool retries_ = false;
     bool accepted_ = false;
+    bool mayPlay_ = false; // 서버가 시작해도 된다고 했다
     bool openingWorld_ = false;
     bool triedWorld_ = false;
     bool leftByGame_ = false;

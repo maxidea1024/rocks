@@ -740,10 +740,10 @@ Result<void> NetHost::RunStarted(World& world, const TickContext&, void* user) n
     return Result<void>::Success();
 }
 
-Result<void> NetHost::RunStepBegin(World&, const TickContext&, void* user) noexcept {
+Result<void> NetHost::RunStepBegin(World&, const TickContext& context, void* user) noexcept {
     NetHost& host = *static_cast<NetHost*>(user);
     if (host.server_) {
-        host.server_->BeginStep();
+        host.server_->BeginStep(context.fixedStepIndex);
     }
 
     return Result<void>::Success();

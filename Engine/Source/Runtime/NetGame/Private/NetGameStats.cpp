@@ -247,23 +247,99 @@ constinit NetStat StatLodSkipped{
     "net.lod.skipped",        NetStatKind::Counter,
     NetStatScope::Connection, NetStatAlways,
     NetStatUnit::Count,       "Objects passed over in a tick because of their send interval"};
+constinit NetStat StatClockMargin{
+    "net.clock.margin",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Ticks the input of a client waits on the server; below 0 it arrives late"};
+constinit NetStat StatClockScale{
+    "net.clock.scale",        NetStatKind::Gauge,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "How fast a client runs its fixed steps to stay ahead of the server"};
+constinit NetStat StatClockJumps{
+    "net.clock.jumps",        NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Times a client jumped ahead because its input stayed late"};
+constinit NetStat StatClockJumpedTicks{
+    "net.clock.jumped_ticks", NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Ticks a client passed over in those jumps"};
+constinit NetStat StatClockHolds{
+    "net.clock.holds",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Times a client stopped its fixed steps because it was too far ahead"};
+constinit NetStat StatInputMissed{
+    "net.input.missed",       NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Server ticks that ran without the input of this client"};
+constinit NetStat StatInputGaps{
+    "net.input.gaps",         NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Those of them for which a newer input had already arrived"};
+constinit NetStat StatInputLate{
+    "net.input.late",         NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Inputs that arrived after the server had run their tick"};
+constinit NetStat StatInputTooEarly{
+    "net.input.too_early",    NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Inputs dropped because they were too far ahead of the server"};
 
 Result<void> TryRegisterNetGameStats() noexcept {
-    NetStat* const stats[] = {
-        &StatTickMeasuredHz,      &StatTickDurationMs,       &StatTickDropped,
-        &StatTickOverrun,         &StatInitialSyncLevelsMs,  &StatInitialSyncMs,
-        &StatInitialSyncBytes,    &StatInitialSyncObjects,   &StatInitialSyncBlocked,
-        &StatInitialSyncTimeouts, &StatPriorityStarved,      &StatInterestCellMoves,
-        &StatInterestCandidates,  &StatInterestInstant,      &StatInterestInstantDeferred,
-        &StatInterestFull,        &StatInterestFullForced,   &StatInterestEverywhere,
-        &StatInterestScopeSize,   &StatInterestLeavePending, &StatInterestEntered,
-        &StatInterestLeft,        &StatPriorityUnsentPasses, &StatPriorityPending,
-        &StatPriorityMaxWait,     &StatPriorityDeferred,     &StatLodSkipped,
-        &StatTickNetworkMs,       &StatTickWriteLongestMs,   &StatMemTickAllocs,
-        &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes,
-        &StatTickJudgeWorkMs,     &StatTickWriteWorkMs,      &StatTickWorkers,
-        &StatTickCaptureWorkMs,   &StatTickRepaired,         &StatTickApplyWorkMs,
-        &StatTickPrepareWorkMs};
+    NetStat* const stats[] = {&StatTickMeasuredHz,
+                              &StatTickDurationMs,
+                              &StatTickDropped,
+                              &StatTickOverrun,
+                              &StatInitialSyncLevelsMs,
+                              &StatInitialSyncMs,
+                              &StatInitialSyncBytes,
+                              &StatInitialSyncObjects,
+                              &StatInitialSyncBlocked,
+                              &StatInitialSyncTimeouts,
+                              &StatPriorityStarved,
+                              &StatInterestCellMoves,
+                              &StatInterestCandidates,
+                              &StatInterestInstant,
+                              &StatInterestInstantDeferred,
+                              &StatInterestFull,
+                              &StatInterestFullForced,
+                              &StatInterestEverywhere,
+                              &StatInterestScopeSize,
+                              &StatInterestLeavePending,
+                              &StatInterestEntered,
+                              &StatInterestLeft,
+                              &StatPriorityUnsentPasses,
+                              &StatPriorityPending,
+                              &StatPriorityMaxWait,
+                              &StatPriorityDeferred,
+                              &StatLodSkipped,
+                              &StatTickNetworkMs,
+                              &StatTickWriteLongestMs,
+                              &StatMemTickAllocs,
+                              &StatMemTotalBytes,
+                              &StatMemStoreBytes,
+                              &StatMemConnectionBytes,
+                              &StatTickJudgeWorkMs,
+                              &StatTickWriteWorkMs,
+                              &StatTickWorkers,
+                              &StatTickCaptureWorkMs,
+                              &StatTickRepaired,
+                              &StatTickApplyWorkMs,
+                              &StatTickPrepareWorkMs,
+                              &StatClockMargin,
+                              &StatClockScale,
+                              &StatClockJumps,
+                              &StatClockJumpedTicks,
+                              &StatClockHolds,
+                              &StatInputMissed,
+                              &StatInputGaps,
+                              &StatInputLate,
+                              &StatInputTooEarly};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }
