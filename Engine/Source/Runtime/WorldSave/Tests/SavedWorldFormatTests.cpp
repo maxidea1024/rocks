@@ -257,6 +257,27 @@ TEST(WorldSave_FormatKeepsOnlyLinkedChildren) {
     REQUIRE(WriteSavedWorld(allocator, MakeWorldState(allocator), {}, plain));
     CHECK(SameBytes(bytes, plain));
 
+    // 가장 바깥 부모로 적힌 것이 자식이면 기록이 고리를 이룬다. 받으면 지울 때 끝나지 않는다.
+    SavedWorld looped = MakeWorldState(allocator);
+    const Guid self{0x80ull, 9};
+    const Guid left{0x80ull, 10};
+    const Guid right{0x80ull, 11};
+    REQUIRE(AddChild(allocator, looped, self, self, self, true, true));
+    REQUIRE(AddChild(allocator, looped, left, right, right, true, true));
+    REQUIRE(AddChild(allocator, looped, right, left, left, true, true));
+    REQUIRE(WriteSavedWorld(allocator, looped, {}, bytes));
+    CHECK(SameBytes(bytes, plain));
+    // 마지막 항목의 부모와 가장 바깥 부모를 자기 자신으로 바꾼다.
+    constexpr usize lastChild = 4 * 16 + 1 + 4 + (4 + 16 + 4 + 1);
+    const usize at = bytes.Size() - lastChild;
+    for (usize index = 0; index < 32; ++index) {
+        bytes[at + 16 + index] = bytes[at + index % 16];
+    }
+
+    bytes[at + 48] = 1;
+    CHECK(ReadSavedWorld(allocator, bytes.View()).Error() == ErrorCode::CorruptData);
+    REQUIRE(WriteSavedWorld(allocator, saved, {}, bytes));
+
     // 마지막 항목의 부모를 없는 것으로 바꾼다. 항목의 끝에서부터 센다.
     constexpr usize childBytes = 4 * 16 + 1 + 4 + (4 + 16 + 4 + 1);
     bytes[bytes.Size() - childBytes + 16] ^= 1;
@@ -277,31 +298,50 @@ TEST(WorldSave_SavedChildrenEraseDescendants) {
 
 // 어느 할당이 실패해도 있던 기록은 그대로다.
 TEST(WorldSave_SavedChildrenSurviveAllocationFailure) {
-    bool finished = false;
-    for (uint64 attempt = 1; !finished && attempt < 200; ++attempt) {
-        SystemAllocator system;
-        test::NFailAllocator failing(system);
-        SavedWorld saved = MakeWorldState(failing);
-        SavedChild moved(system);
-        moved.parent = ActorId;
-        moved.root = ActorId;
-        moved.rootFromLevel = true;
-        moved.type = ChildType;
-        failing.FailOnAttempt(attempt);
-        // 부모가 바뀐다.
-        const bool set = saved.children.Set(SightId, Move(moved)).IsOk();
-        finished = failing.Attempts() < attempt;
-        failing.DisableFailure();
-        CHECK(set || !finished);
-        const SavedChild* sight = saved.children.Find(SightId);
-        REQUIRE(sight != nullptr);
-        CHECK(sight->parent == (set ? ActorId : GunId));
-        CHECK(saved.children.HasUnder(GunId) != set);
-        saved.children.EraseUnder(ActorId);
-        CHECK(saved.children.Count() == 1);
-    }
+    const Guid added{0x80ull, 12};
+    for (const bool moves : {true, false}) {
+        uint32 failures = 0;
+        bool finished = false;
+        for (uint64 attempt = 1; !finished && attempt < 200; ++attempt) {
+            SystemAllocator system;
+            test::NFailAllocator failing(system);
+            SavedWorld saved = MakeWorldState(failing);
+            // 있는 기록은 자식이 없던 부모로 옮기고, 새 기록은 표가 늘어날 때까지 넣는다.
+            const Guid parent = moves ? SpawnedGunId : ActorId;
+            failing.FailOnAttempt(attempt);
+            bool set = true;
+            for (uint64 index = 0; set && index < (moves ? 1u : 64u); ++index) {
+                SavedChild child(system);
+                child.parent = parent;
+                child.root = ActorId;
+                child.rootFromLevel = true;
+                child.type = ChildType;
+                const Guid entity = moves ? SightId : Guid{added.high, added.low + index};
+                const usize count = saved.children.Count();
+                set = saved.children.Set(entity, Move(child)).IsOk();
+                if (!set) {
+                    ++failures;
+                    CHECK(saved.children.Count() == count);
+                    CHECK((saved.children.Find(entity) != nullptr) == moves);
+                }
+            }
 
-    CHECK(finished);
+            finished = failing.Attempts() < attempt;
+            failing.DisableFailure();
+            CHECK(set == finished);
+            const SavedChild* sight = saved.children.Find(SightId);
+            REQUIRE(sight != nullptr);
+            CHECK(sight->parent == (moves && set ? SpawnedGunId : GunId));
+            CHECK(saved.children.HasUnder(GunId) != (moves && set));
+            CHECK(saved.children.HasUnder(SpawnedGunId) == (moves && set));
+            // 부모 색인에 빠졌거나 남은 것이 있으면 다 지워지지 않는다.
+            saved.children.EraseUnder(ActorId);
+            saved.children.EraseUnder(SpawnClassId);
+            CHECK(saved.children.Count() == 0);
+        }
+
+        CHECK(finished && failures != 0);
+    }
 }
 
 TEST(WorldSave_FormatRejectsBadValues) {

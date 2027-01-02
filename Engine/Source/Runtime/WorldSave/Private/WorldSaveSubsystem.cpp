@@ -29,6 +29,13 @@ struct WorldSaveSubsystem::State {
     ChildActorTracker children;
     // 게임이 파괴를 요청했지만 아직 World에 있는 Actor를 지운 것으로 적는다. 담기 전에 부른다.
     Result<void> SettleDestroys(World& world) noexcept;
+    // 다시 올 수 없는 부모의 자식 기록을 버린다. leavingLevel은 내려가는 레벨이다.
+    Result<void> DropRootlessChildren(World& world, ObjectHandle leavingLevel) noexcept {
+        return spawned.IsRespawning()
+                   ? Result<void>::Success()
+                   : children.DropRootless(world, leavingLevel, spawned.Leaving());
+    }
+
     // 게임이 파괴한 레벨의 Actor다. 여러 번 불러도 같다. onClients는 SavedWorld::removed의 값이다.
     void AddRemoved(const Guid& entity, bool onClients) noexcept;
 
@@ -146,6 +153,10 @@ usize WorldSaveSubsystem::SavedSpawnCount() const noexcept {
     return state_ ? state_->saved.spawned.Size() : 0;
 }
 
+usize WorldSaveSubsystem::SavedChildCount() const noexcept {
+    return state_ ? state_->saved.children.Count() : 0;
+}
+
 Result<void> WorldSaveSubsystem::Capture(World& world, SaveData& data) noexcept {
     // 끝나는 World에서는 게임이 만든 Actor가 이미 빠져 있다. 담으면 저장에서 사라진다.
     if (!state_ || world.HasEndedPlay()) {
@@ -164,6 +175,10 @@ Result<void> WorldSaveSubsystem::Capture(World& world, SaveData& data) noexcept 
 
     if (auto captured = state_->tracker.CaptureAll(world); !captured) {
         return captured;
+    }
+
+    if (auto dropped = state_->DropRootlessChildren(world, ObjectHandle{}); !dropped) {
+        return dropped;
     }
 
     if (auto captured = state_->children.CaptureAll(world, state_->spawned.Leaving()); !captured) {
@@ -346,6 +361,8 @@ void WorldSaveSubsystem::OnLevelChange(void* owner, World& world, ObjectHandle l
         self.state_->tracker.CaptureLevel(world, level);
         self.state_->children.CaptureLevel(world, level, self.state_->spawned.Leaving());
         self.state_->spawned.CaptureLevel(world, level);
+        // 버리지 못한 것은 다음에 버린다. 파일에는 쓰지 않는다.
+        (void)self.state_->DropRootlessChildren(world, level);
     }
 }
 

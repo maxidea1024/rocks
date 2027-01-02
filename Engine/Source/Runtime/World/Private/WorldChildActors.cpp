@@ -253,7 +253,7 @@ Result<ObjectHandle> World::MakeChildActor(ObjectHandle component,
     FindActorRecord(request.owner)->hasChildActors = true;
     ComponentRecord& maker = *FindComponentRecord(component);
     maker.childActor = child;
-    ++maker.childActorsMade;
+    FindActorRecord(child)->childNumber = ++maker.childActorsMade;
     AnnounceSavedChild(child, request.type, place.Value());
     Vec3d classScale = Vec3d::One();
     (void)With<SceneComponent>(RootOf(child), [&classScale](SceneComponent& scene) noexcept {
@@ -278,7 +278,9 @@ Result<ObjectHandle> World::MakeChildActor(ObjectHandle component,
     }
 
     if (auto attached = AttachChildActor(child, component, classScale); !attached) {
-        return fail(attached.Error());
+        // 게임이 없앤 것이 아니다. 저장된 값은 다음에 다시 쓴다(47.14절).
+        FailActor(child);
+        return Result<ObjectHandle>::Failure(attached.Error());
     }
 
     if (!isCurrent()) {

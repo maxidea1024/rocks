@@ -940,6 +940,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.levelScript = levelEntry != nullptr && levelEntry->levelScript == actor;
         slot.parentComponent = entry->parentComponent;
         slot.derivedChild = entry->derivedChild;
+        slot.childNumber = entry->childNumber;
         static_cast<void>(regenerationSlots_.TryPushBack(Move(slot))); // 예약했다
     }
 
@@ -1175,11 +1176,19 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
 
 Result<ObjectHandle>
 World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& record) noexcept {
+    // 자식 Actor를 끝내는 동안 hook이 부모를 없앴거나 새 자식을 만들었으면 다시 만들지 않는다.
+    // 만들면 부모 없이 남거나 자식이 둘이 된다. 새 자식은 ID도 같으므로 먼저 본다.
+    const usize at = FindOpenRegenerationSlot(record.entityGuid);
+    if (at != Array<RegenerationSlot>::NotFound &&
+        !regenerationSlots_[at].parentComponent.IsNull() &&
+        !CanLinkChildActor(regenerationSlots_[at].parentComponent)) {
+        return Result<ObjectHandle>::Failure(ErrorCode::Destroyed);
+    }
+
     if (entityIndex_.Contains(record.entityGuid)) {
         return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
     }
 
-    const usize at = FindOpenRegenerationSlot(record.entityGuid);
     if (at == Array<RegenerationSlot>::NotFound) {
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1187,12 +1196,6 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     // 옛 목록·출처로 만들고, 편집 World의 actors면 원래 순서 자리에 끼운다: 끝내기 전 자리에서 같은
     // Level의 아직 채우지 않은 앞 자리(잃었거나 아직 만들지 않은 Actor) 수를 뺀다(c6a-D2).
     const RegenerationSlot& slot = regenerationSlots_[at];
-    // 자식 Actor를 끝내는 동안 hook이 부모를 없앴거나 새 자식을 만들었으면 다시 만들지 않는다.
-    // 만들면 부모 없이 남거나 자식이 둘이 된다.
-    if (!slot.parentComponent.IsNull() && !CanLinkChildActor(slot.parentComponent)) {
-        return Result<ObjectHandle>::Failure(ErrorCode::Destroyed);
-    }
-
     // WorldSettings 자리는 WorldSettings 파생만 채운다(Level 0번·레코드 handle — Docs/Design/
     // WorldSettings 2.5절).
     if (slot.worldSettings) {
@@ -1298,6 +1301,7 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     filled.fresh = spawned.Value();
     RelinkChildActor(spawned.Value(), filled.parentComponent);
     FindActorRecord(spawned.Value())->derivedChild = filled.derivedChild;
+    FindActorRecord(spawned.Value())->childNumber = filled.childNumber;
     // 루트를 나중에 정해도 레코드를 보고 따라간다. 새 것의 배치는 처음 보는 것이다.
     (void)TrackActorTransform(spawned.Value(), filled.transformTracking);
     MarkActorMoved(spawned.Value());

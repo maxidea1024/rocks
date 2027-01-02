@@ -39,7 +39,7 @@ struct SavedChild {
 // 자식의 Entity ID가 열쇠인 기록이다. 부모의 ID로 자손을 찾는다.
 class SavedChildren {
 public:
-    // 기록 하나에서 root까지의 한도다. 깨진 파일의 고리에서 멈추게 한다.
+    // 기록 하나에서 root까지의 한도다. 깨진 파일의 고리에서 ReachesRoot가 멈추게 한다.
     static constexpr uint32 MaxDepth = 64;
 
     explicit SavedChildren(Allocator& allocator) noexcept

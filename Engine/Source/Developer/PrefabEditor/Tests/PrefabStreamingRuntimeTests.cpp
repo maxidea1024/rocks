@@ -3,6 +3,8 @@
 #include <WorldSave/Private/SavedWorldFormat.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
 #include <WorldTestFixtures/SpawnCollisionFixture.generated.h>
+#include <World/ChildActorComponent.generated.h>
+#include <WorldTestFixtures/WorldSaveChildFixture.generated.h>
 #include <WorldTestFixtures/WorldSaveFixture.generated.h>
 #include <WorldTestFixtures/WorldSaveFixture.h>
 
@@ -15,6 +17,9 @@ namespace rocks::prefab_streaming_runtime_tests_file {
 using namespace prefab_streaming_game_test;
 using world_fixture::SpawnCollisionCrate;
 using world_fixture::WorldSaveDrop;
+using world_fixture::WorldSaveGun;
+using world_fixture::WorldSaveMounted;
+using world_fixture::WorldSaveTank;
 
 namespace {
 
@@ -58,6 +63,59 @@ bool AuthorDropPrefab(PlacementScene& scene) noexcept {
 
     scene.authored = drop.Value();
     return scene.SaveAuthored();
+}
+
+// prefab 원형을 총을 자식으로 둔 탱크로 바꾼다. withDrop이면 탱크 아래에 물건 하나를 더 둔다.
+bool AuthorTankPrefab(PlacementScene& scene, bool withDrop) noexcept {
+    World& world = *scene.author;
+    auto level = world.GetActorLevel(scene.authored);
+    if (!level) {
+        return false;
+    }
+
+    SpawnParams params;
+    params.level = level.Value();
+    auto tank = world.SpawnActor<WorldSaveTank>(params);
+    if (!tank || !world.With<Actor>(tank.Value(),
+                                    [](Actor& value) noexcept { value.SetSavesWithWorld(true); })) {
+        return false;
+    }
+
+    const ObjectHandle mount = RootOf(world, tank.Value());
+    if (!world.With<ChildActorComponent>(mount, [](ChildActorComponent& value) noexcept {
+            return value.SetChildActorClass(ClassRef<Actor>(ObjectTypeIdOf<WorldSaveGun>()));
+        })) {
+        return false;
+    }
+
+    if (withDrop) {
+        auto drop = world.SpawnActor<WorldSaveDrop>(params);
+        if (!drop || !world.With<SceneComponent>(
+                         RootOf(world, drop.Value()),
+                         [mount](SceneComponent& root) noexcept { return root.AttachTo(mount); })) {
+            return false;
+        }
+    }
+
+    scene.authored = tank.Value();
+    return scene.SaveAuthored();
+}
+
+ObjectHandle GunOf(World& world, ObjectHandle tank) noexcept {
+    return world.ChildActorOf(RootOf(world, tank));
+}
+
+bool SetCoins(World& world, ObjectHandle actor, int32 coins) noexcept {
+    return world
+        .With<WorldSaveMounted>(actor,
+                                [coins](WorldSaveMounted& value) noexcept { value.coins = coins; })
+        .IsOk();
+}
+
+int32 CoinsOf(World& world, ObjectHandle actor) noexcept {
+    auto coins = world.With<WorldSaveMounted>(
+        actor, [](WorldSaveMounted& value) noexcept { return value.coins; });
+    return coins ? coins.Value() : -1;
 }
 
 // prefab 원형을 World와 함께 저장하고, 자리가 막히면 만들지 않는 상자로 바꾼다.
@@ -433,6 +491,95 @@ TEST(PrefabStreaming_MapCodePrefabIsNotCaptured) {
     CHECK(CountCapturedSpawns(game) == 0);
     REQUIRE(!game.SpawnInto(persistent, Guid{0x535057ull, 3}, Vec3d{}).IsNull());
     CHECK(CountCapturedSpawns(game) == 1);
+}
+
+// 셀이 다시 올라오면 게임이 만든 prefab 인스턴스의 자식 Actor도 바뀐 값으로 돌아온다
+// (Docs/Design/EngineRuntime 47.14절).
+TEST(PrefabStreaming_SpawnedPrefabKeepsItsChildActor) {
+    PlacementScene scene("prefab-streaming-child");
+    REQUIRE(scene.ready && AuthorTankPrefab(scene, false) && SavePlacedCells(scene));
+    StreamedPrefabGame game(scene, {}, true);
+    REQUIRE(game.ready);
+    World& world = *game.world;
+    const auto firstShown = [&]() noexcept {
+        return !game.ExpandedOf(FirstInstance, Guid{}).IsNull();
+    };
+    REQUIRE(game.RunUntil(firstShown));
+    auto cell = world.GetActorLevel(game.ExpandedOf(FirstInstance, Guid{}));
+    REQUIRE(cell);
+    const ObjectHandle spawned = game.SpawnInto(cell.Value(), SpawnedInstance, Vec3d{});
+    REQUIRE(!spawned.IsNull());
+    const Guid entity = world.GetEntityId(spawned);
+    REQUIRE(SetCoins(world, GunOf(world, spawned), 9));
+    REQUIRE(SetCoins(world, GunOf(world, game.ExpandedOf(FirstInstance, Guid{})), 8));
+    game.source.location = Vec3d(DistantX, 0.0, 0.0);
+    REQUIRE(game.RunUntil([&]() noexcept {
+        return !game.ExpandedOf(SecondInstance, Guid{}).IsNull() && !firstShown();
+    }));
+    game.source.location = Vec3d{};
+    REQUIRE(game.RunUntil(firstShown));
+    CHECK(CoinsOf(world, GunOf(world, world.FindActorByEntityId(entity))) == 9);
+    CHECK(CoinsOf(world, GunOf(world, game.ExpandedOf(FirstInstance, Guid{}))) == 8);
+}
+
+// 같은 배치의 다른 Actor가 깨어나지 못해 배치를 통째로 되돌려도 자식의 값은 남는다.
+TEST(PrefabStreaming_FailedSiblingKeepsChildValues) {
+    PlacementScene scene("prefab-streaming-sibling");
+    REQUIRE(scene.ready && AuthorTankPrefab(scene, true) && SavePlacedCells(scene));
+    StreamedPrefabGame game(scene, {}, true);
+    REQUIRE(game.ready);
+    World& world = *game.world;
+    // 배치가 펼친 탱크다.
+    const auto tankOf = [&](const Guid& placement) noexcept {
+        PrefabWorld& owner = *game.prefabs->Prefabs();
+        const PrefabInstanceRecord* record =
+            owner.FindInstance(owner.FindInstanceByGuid(PrefabInstanceKey(Guid{}, placement)));
+        for (usize index = 0; record != nullptr && index < record->actors.Size(); ++index) {
+            if (world.With<WorldSaveTank>(record->actors[index], [](WorldSaveTank&) noexcept {})) {
+                return record->actors[index];
+            }
+        }
+
+        return ObjectHandle{};
+    };
+    const auto shown = [&]() noexcept { return !tankOf(FirstInstance).IsNull(); };
+    const auto leave = [&]() noexcept {
+        game.source.location = Vec3d(DistantX, 0.0, 0.0);
+        return game.RunUntil(
+            [&]() noexcept { return !tankOf(SecondInstance).IsNull() && !shown(); });
+    };
+    REQUIRE(game.RunUntil(shown));
+    const ObjectHandle tank = tankOf(FirstInstance);
+    const Guid entity = world.GetEntityId(tank);
+    REQUIRE(SetCoins(world, tank, 7) && SetCoins(world, GunOf(world, tank), 9));
+    REQUIRE(leave());
+
+    struct Failure {
+        Guid tank;
+        // 물건이 깨어날 때 본 총의 값이다.
+        int32 gunCoins = -1;
+    } failure{entity};
+    WorldSaveDrop::SetAwakeHook(
+        [](WorldSaveDrop& drop, void* user) noexcept {
+            auto& seen = *static_cast<Failure*>(user);
+            World& owner = drop.GetWorld();
+            seen.gunCoins = CoinsOf(owner, GunOf(owner, owner.FindActorByEntityId(seen.tank)));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        },
+        &failure);
+    game.source.location = Vec3d{};
+    const bool tried = game.RunUntil([&]() noexcept { return failure.gunCoins != -1; });
+    WorldSaveDrop::SetAwakeHook(nullptr, nullptr);
+    // 총이 값을 받은 뒤에 되돌렸다.
+    REQUIRE(tried && failure.gunCoins == 9);
+    CHECK(world.FindActorByEntityId(entity).IsNull());
+
+    // 배치가 실패한 셀을 내렸다가 다시 올린다.
+    REQUIRE(leave());
+    game.source.location = Vec3d{};
+    REQUIRE(game.RunUntil(shown));
+    CHECK(CoinsOf(world, tankOf(FirstInstance)) == 7);
+    CHECK(CoinsOf(world, GunOf(world, tankOf(FirstInstance))) == 9);
 }
 
 } // namespace rocks::prefab_streaming_runtime_tests_file

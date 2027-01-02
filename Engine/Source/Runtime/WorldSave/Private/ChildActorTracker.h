@@ -43,6 +43,12 @@ public:
     // 지금 있는 자식 모두의 상태를 담는다. 실패는 할당뿐이고, 그때까지 담은 것은 남는다.
     Result<void> CaptureAll(World& world, const HashSet<ObjectHandle>& leaving) noexcept;
 
+    // 게임이 만든 가장 바깥 부모가 World에도 저장에도 없는 기록을 버린다. leavingLevel의 부모는
+    // 없는 것으로 친다. 되살리는 중에는(SpawnedActorKeeper::IsRespawning) 부르지 않는다. 그때
+    // 만드는 것은 저장에서 빠져 있다. 실패는 할당뿐이고, 그러면 아무것도 버리지 않는다.
+    Result<void> DropRootless(World& world, ObjectHandle leavingLevel,
+                              const HashSet<ObjectHandle>& leaving) noexcept;
+
 private:
     struct TrackedChild {
         explicit TrackedChild(Allocator& allocator) noexcept : objects(allocator) {

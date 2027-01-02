@@ -42,11 +42,13 @@ bool ObjectLess(const SavedObject& left, const SavedObject& right) noexcept {
 }
 
 // child의 가장 바깥 부모가 저장에 있고, 거기까지 이어지는지다. spawned는 게임이 만든 Actor다.
+// 가장 바깥 부모는 자식이 아니다. 자식을 적은 파일을 받으면 기록이 고리를 이룰 수 있다.
 bool IsSavedChild(const SavedWorld& saved, const HashSet<Guid>& spawned,
                   const SavedChild& child) noexcept {
     const bool hasRoot =
         child.rootFromLevel ? !saved.removed.Contains(child.root) : spawned.Contains(child.root);
-    return hasRoot && saved.children.ReachesRoot(child);
+    return hasRoot && saved.children.Find(child.root) == nullptr &&
+           saved.children.ReachesRoot(child);
 }
 
 // spawn의 Actor를 모두 out에 넣는다.

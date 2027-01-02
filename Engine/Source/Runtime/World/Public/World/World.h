@@ -1941,6 +1941,7 @@ public:
     //   뒤의 순번이 달라질 수 있다.
     // - 저장에서 되살린 Actor: 되살린 순번(위의 순번과 따로 센다)
     // - Actor 아래 객체(Component 등): 그 Actor의 key와 Actor부터의 이름들
+    // - 자식 Actor: 만든 ChildActorComponent의 key와 그 컴포넌트가 만든 차례. 다시 만들면 달라진다
     // - Actor에 속하지 않은 객체: 이 함수를 처음 부른 순번 — 결과를 보관해 쓴다(부를 때마다
     //   다르다)
     // null은 World 자체의 stream seed다. 암호용 값이 아니다.
@@ -3795,6 +3796,8 @@ private:
         bool finishing = false;
         // 생성을 마치지 못했다(FailActor).
         bool failed = false;
+        // 함께 만들던 다른 Actor가 실패해 되돌린다. 게임이 없앤 것이 아니다.
+        bool rolledBack = false;
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
@@ -3809,6 +3812,8 @@ private:
         ObjectHandle parentComponent;
         // entityId를 부모의 ID에서 구했다. 저장 상태 접점에 알린다(47.14절).
         bool derivedChild = false;
+        // 그 컴포넌트가 몇 번째로 만든 자식인지다. 자식마다 난수가 달라진다(RandomSeedOf).
+        uint32 childNumber = 0;
         // 자식 Actor를 만든 적이 있다. 거짓이면 컴포넌트를 훑지 않는다.
         bool hasChildActors = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
@@ -3907,7 +3912,7 @@ private:
         ObjectHandle actor;
         // ChildActorComponent가 만든 Actor다. 파괴를 요청하면 비운다.
         ObjectHandle childActor;
-        // 지금까지 만든 자식의 수다. 자식마다 난수가 달라진다(RandomSeedOf).
+        // 지금까지 만든 자식의 수다(ActorRecord::childNumber).
         uint32 childActorsMade = 0;
         // 복제 클래스다(IsReplicatedClass).
         bool netClass = false;
@@ -5075,8 +5080,9 @@ private:
         bool levelScript = false;
         // 옛 Actor를 자식으로 만든 ChildActorComponent다(47.4절).
         ObjectHandle parentComponent;
-        // 옛 Actor의 ActorRecord::derivedChild다.
+        // 옛 Actor의 ActorRecord::derivedChild와 childNumber다.
         bool derivedChild = false;
+        uint32 childNumber = 0;
         // 자리를 채운 새 Actor다(채우지 않았거나 되돌렸으면 null — 32.78절 c6a4-D2).
         ObjectHandle fresh;
     };

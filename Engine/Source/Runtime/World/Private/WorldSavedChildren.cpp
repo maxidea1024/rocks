@@ -110,8 +110,10 @@ void World::EndSavedChild(const ActorRecord& record) noexcept {
     if (record.derivedChild && saveSource_ != nullptr && !HasEndedPlay() &&
         FindOpenRegenerationSlot(record.entityId) == Array<RegenerationSlot>::NotFound) {
         bool failed = false;
-        for (ObjectHandle actor = record.handle; !actor.IsNull(); actor = ParentActorOf(actor)) {
-            failed = failed || DidActorFail(actor);
+        for (const ActorRecord* above = &record; above != nullptr;
+             above = FindActorRecord(ParentActorOf(above->handle))) {
+            failed = failed || above->failed || above->rolledBack ||
+                     DidComponentFail(above->parentComponent);
         }
 
         saveSource_->OnChildActorEnded(record.entityId, failed);

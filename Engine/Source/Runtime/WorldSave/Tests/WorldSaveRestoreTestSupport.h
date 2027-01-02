@@ -3,9 +3,7 @@
 #include "WorldSaveTestSupport.h"
 
 #include <Engine/Engine.h>
-#include <SaveGameTestFixtures/SaveGameTestFixtures.module.generated.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // World 상태를 저장 객체에 담고 다음 World에 되돌리는 시험의 장면이다(Docs/Design/SaveGame.ko.md
 // 7.1절 SV-D31·D32).
@@ -17,14 +15,8 @@ namespace rocks::world_save_test {
 
 inline const EngineSubsystemType RestoreOnly[] = {WorldSaveEngineSubsystem::Type()};
 
-inline Result<void> RegisterRestoreTypes(ModuleRegistration& modules) noexcept {
-    if (auto registered = generated::SaveGameTestFixtures::RegisterModuleTypes(modules);
-        !registered) {
-        return registered;
-    }
-
-    return generated::WorldTestFixtures::RegisterModuleTypes(modules);
-}
+// World와 저장 게임 fixture의 타입을 등록한다.
+Result<void> RegisterRestoreTypes(ModuleRegistration& modules) noexcept;
 
 // 리플렉션 없이 상태만 담는 저장 객체다.
 struct PlainSave final : SaveData {

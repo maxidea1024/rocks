@@ -24,6 +24,18 @@ bool IsStaying(World& world, ObjectHandle actor, const HashSet<ObjectHandle>& le
     return true;
 }
 
+// 깨어나기를 마쳤고 더 기다릴 시작이 없는지다. 꺼진 Actor는 켤 때까지 시작하지 않는다.
+bool IsSettled(World& world, ObjectHandle actor) noexcept {
+    auto state = world.GetActorState(actor);
+    if (!state || state.Value() != ActorState::Initialized) {
+        return state && state.Value() == ActorState::Playing;
+    }
+
+    auto enabled =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.IsEnabled(); });
+    return enabled && !enabled.Value();
+}
+
 } // namespace
 
 SavedChild* ChildActorTracker::FindWaiting(const SavedChildActor& child) noexcept {
@@ -102,17 +114,58 @@ Result<void> ChildActorTracker::DropStale(World& world,
     saved_.children.ForEach([&](const Guid& entity, SavedChild& saved) noexcept {
         bool drop = saved.state == SavedChildState::Ended;
         if (!drop) {
+            // 쓴 기록의 자식은 처음 값을 적지 못했어도(할당 실패) 살아 있으면 기록을 지킨다.
+            const bool used = saved.state == SavedChildState::Used;
             const ObjectHandle actor =
-                live_.Contains(entity) ? world.FindActorByEntityId(entity) : ObjectHandle{};
+                used || live_.Contains(entity) ? world.FindActorByEntityId(entity) : ObjectHandle{};
             const bool stays = IsStaying(world, actor, leaving);
-            // 시작한 자식은 부모가 고른 것이다. 기다리던 기록은 더 오지 않을 클래스의 것이다.
-            auto actorState = world.GetActorState(actor);
-            drop = saved.state == SavedChildState::Used
-                       ? !stays
-                       : stays && actorState && actorState.Value() == ActorState::Playing;
+            // 부모나 자식이 시작했으면 지금 자식은 부모가 고른 것이다. 기다리던 기록은 더 오지 않을
+            // 클래스의 것이다.
+            drop = used ? !stays
+                        : stays && (IsSettled(world, actor) ||
+                                    IsSettled(world, world.ParentActorOf(actor)));
         }
 
         if (!drop) {
+            return;
+        }
+
+        if (auto pushed = stale.TryPushBack(entity); !pushed) {
+            failure = pushed.Error();
+        }
+    });
+    if (failure != ErrorCode::None) {
+        return Result<void>::Failure(failure);
+    }
+
+    for (const Guid& entity : stale) {
+        saved_.children.Erase(entity);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ChildActorTracker::DropRootless(World& world, ObjectHandle leavingLevel,
+                                             const HashSet<ObjectHandle>& leaving) noexcept {
+    HashSet<Guid> returning(allocator_);
+    ErrorCode failure = ErrorCode::None;
+    for (const SavedSpawn& spawn : saved_.spawned) {
+        spawn.actors.ForEach([&](const Guid& entity, const SavedActor&) noexcept {
+            if (auto added = returning.Add(entity); !added) {
+                failure = added.Error();
+            }
+        });
+    }
+
+    Array<Guid> stale(allocator_);
+    saved_.children.ForEach([&](const Guid& entity, const SavedChild& saved) noexcept {
+        if (saved.rootFromLevel || returning.Contains(saved.root)) {
+            return;
+        }
+
+        const ObjectHandle root = world.FindActorByEntityId(saved.root);
+        auto level = world.GetActorLevel(root);
+        if (level && level.Value() != leavingLevel && IsStaying(world, root, leaving)) {
             return;
         }
 
@@ -182,7 +235,7 @@ Result<void> ChildActorTracker::Capture(World& world, const Guid& entity, Tracke
 
 void ChildActorTracker::CaptureLevel(World& world, ObjectHandle level,
                                      const HashSet<ObjectHandle>& leaving) noexcept {
-    if (live_.IsEmpty()) {
+    if (live_.IsEmpty() && saved_.children.Count() == 0) {
         return;
     }
 
@@ -205,10 +258,14 @@ void ChildActorTracker::CaptureLevel(World& world, ObjectHandle level,
         }
     });
     // 레벨이 다시 올라오면 쓴다.
-    live_.ForEach([&](const Guid& entity, TrackedChild& child) noexcept {
-        SavedChild* saved = child.level == level ? saved_.children.Find(entity) : nullptr;
-        if (saved != nullptr && saved->state == SavedChildState::Used) {
-            saved->state = SavedChildState::Waiting;
+    saved_.children.ForEach([&](const Guid& entity, SavedChild& saved) noexcept {
+        if (saved.state != SavedChildState::Used) {
+            return;
+        }
+
+        auto home = world.GetActorLevel(world.FindActorByEntityId(entity));
+        if (home && home.Value() == level) {
+            saved.state = SavedChildState::Waiting;
         }
     });
     (void)live_.EraseIf(

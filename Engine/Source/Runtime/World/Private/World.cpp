@@ -955,7 +955,7 @@ uint64 World::RandomSeedOf(ObjectHandle object) noexcept {
             }
 
             // 자식 Actor는 만든 컴포넌트 아래에 있는 것으로 본다. 다시 만들면 값이 달라진다.
-            names = HashCombine(names, FindComponentRecord(maker)->childActorsMade);
+            names = HashCombine(names, actor->childNumber);
             current = maker;
             continue;
         }

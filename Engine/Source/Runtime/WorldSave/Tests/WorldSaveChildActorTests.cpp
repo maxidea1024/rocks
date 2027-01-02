@@ -3,6 +3,8 @@
 #include <Base/InitializerList.h>
 #include <World/ActorRegeneration.h>
 #include <World/ChildActorComponent.generated.h>
+#include <World/EntityRef.h>
+#include <World/SoftEntityId.h>
 #include <WorldSave/Private/SavedWorldFormat.h>
 #include <WorldTestFixtures/WorldSaveChildFixture.generated.h>
 
@@ -168,6 +170,15 @@ TEST(WorldSave_ChildOfLevelActorReturns) {
     CHECK(view.charge == ChangedCharge);
     CHECK(world->GetEntityId(back) == entity && world->FindActorByEntityId(entity) == back);
     CHECK(position.Count() == 0);
+    // 레벨이 준 부모의 자식은 다음에도 약한 ID로 찾는다.
+    auto ref = world->MakeEntityRef(scene.allocator, back, world->MainLevel());
+    REQUIRE(ref);
+    SoftEntityId soft(scene.allocator);
+    REQUIRE(soft.Assign(ref.Value()));
+    CHECK(soft.entity == entity);
+    auto value = soft.ToRef(scene.allocator);
+    REQUIRE(value);
+    CHECK(world->Resolve(value.Value(), world->MainLevel()) == back);
     REQUIRE(scene.Close(world));
 
     world = scene.Open();
@@ -348,6 +359,7 @@ TEST(WorldSave_ChildReplacedInScriptKeepsItsIdentity) {
     const ObjectHandle second = ChildOf(*world, tank);
     const bool replaced = second != first && !world->IsPendingDestroy(first) &&
                           world->FindActorByEntityId(entity) == second &&
+                          !ChildOf(*world, second).IsNull() &&
                           world->FindActorByEntityId(sightEntity) == ChildOf(*world, second);
     world->EndScriptEntry();
     REQUIRE(made && replaced);
@@ -457,6 +469,27 @@ TEST(WorldSave_ChildReturnsWithItsLevel) {
     CHECK(View(world, ChildOf(world, FirstEntity)).coins == 0);
 }
 
+// 저장하지 않는 게임 Actor는 레벨과 함께 사라진다. 그 자식의 기록도 남기지 않는다. 저장하는 것의
+// 자식은 기다린다.
+TEST(WorldSave_ChildRecordsLeaveWithTheirParent) {
+    for (const bool saves : {true, false}) {
+        SaveScene scene(saves ? 157 : 158);
+        REQUIRE(scene.ready && scene.save != nullptr);
+        LevelBodyEncodeResult body(scene.allocator);
+        REQUIRE(scene.Author(body, [](World&, ObjectHandle) noexcept { return true; }));
+        World& world = *scene.world;
+        const ObjectHandle level = scene.Load(body, AssetLevel());
+        REQUIRE(!level.IsNull());
+        const HookScope hook(&MountAll);
+        const ObjectHandle tank = SpawnAs<WorldSaveTank>(world, level, DropEntity);
+        REQUIRE(world.With<Actor>(
+            tank, [saves](Actor& value) noexcept { value.SetSavesWithWorld(saves); }));
+        REQUIRE(Change(world, ChildOf(world, tank), ChangedCoins, ChangedCharge));
+        REQUIRE(scene.Frame() && scene.Unload(level));
+        CHECK((scene.save->SavedChildCount() != 0) == saves);
+    }
+}
+
 // 부모를 되살리지 못하면 자식의 기록은 다음을 위해 남는다.
 TEST(WorldSave_FailedParentKeepsChildValues) {
     SaveScene scene(152);
@@ -524,6 +557,94 @@ TEST(WorldSave_RegeneratedChildIsStillSaved) {
     REQUIRE(scene.Frame() && scene.Unload(level));
     REQUIRE(!scene.Load(body, AssetLevel()).IsNull());
     CHECK(View(world, ChildOf(world, FirstEntity)).coins == SightCoins);
+}
+
+// 레벨이 준 부모가 깨어나지 못해도 자식의 값은 다음을 위해 남는다.
+TEST(WorldSave_FailedLevelParentKeepsChildValues) {
+    SaveScene scene(154);
+    REQUIRE(scene.ready && scene.save != nullptr);
+    LevelBodyEncodeResult body(scene.allocator);
+    REQUIRE(scene.Author(body, &AuthorTank));
+    World& world = *scene.world;
+    ObjectHandle level = scene.Load(body, AssetLevel());
+    REQUIRE(!level.IsNull());
+    REQUIRE(Change(world, ChildOf(world, FirstEntity), ChangedCoins, ChangedCharge));
+    REQUIRE(scene.Frame() && scene.Unload(level));
+    {
+        const HookScope hook([](WorldSaveMounted& actor, void*) noexcept {
+            return Is<WorldSaveTank>(actor.GetWorld(), actor.Handle())
+                       ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                       : Result<void>::Success();
+        });
+        level = scene.Load(body, AssetLevel());
+        REQUIRE(!level.IsNull());
+        CHECK(scene.Find(FirstEntity).IsNull());
+        REQUIRE(scene.Frame() && scene.Unload(level));
+    }
+
+    REQUIRE(!scene.Load(body, AssetLevel()).IsNull());
+    const MountedView view = View(world, ChildOf(world, FirstEntity));
+    CHECK(view.coins == ChangedCoins && view.charge == ChangedCharge);
+}
+
+// 되살리는 hook이 자식을 다시 만들면 둘째는 템플릿의 값에서 시작하고, 그 값을 담는다.
+TEST(WorldSave_ChildRemadeWhileRestoringStartsFresh) {
+    RestoreScene scene(155, &AuthorTank);
+    REQUIRE(scene.ready);
+    World* world = scene.Open();
+    REQUIRE(world != nullptr);
+    REQUIRE(Change(*world, ChildOf(*world, FirstEntity), ChangedCoins, ChangedCharge));
+    PlainSave save(scene.allocator);
+    int32 firstCoins = -1;
+    const HookScope hook(
+        [](WorldSaveMounted& actor, void* user) noexcept {
+            World& owner = actor.GetWorld();
+            if (!Is<WorldSaveTank>(owner, actor.Handle())) {
+                return Result<void>::Success();
+            }
+
+            *static_cast<int32*>(user) = View(owner, ChildOf(owner, actor.Handle())).coins;
+            return MakeAgain(owner, actor.Handle())
+                       ? Result<void>::Success()
+                       : Result<void>::Failure(ErrorCode::InvalidArgument);
+        },
+        &firstCoins);
+    world = Reopen(scene, world, save);
+    REQUIRE(world != nullptr);
+    CHECK(firstCoins == ChangedCoins);
+    CHECK(View(*world, ChildOf(*world, FirstEntity)).coins == 0);
+    REQUIRE(RestoreScene::Save(*world).Capture(*world, save));
+    CHECK(SavedChildCount(scene, save) == 0);
+    REQUIRE(scene.Close(world));
+}
+
+// 기다리던 클래스가 아닌 꺼진 자식도 부모가 시작했으면 부모가 고른 것이다.
+TEST(WorldSave_DisabledChildReplacesTheWaitingValues) {
+    RestoreScene scene(156, [](World& world, ObjectHandle level) noexcept {
+        return !SpawnAs<WorldSaveTank>(world, level, FirstEntity).IsNull();
+    });
+    REQUIRE(scene.ready);
+    World* world = scene.Open();
+    REQUIRE(world != nullptr);
+    REQUIRE(SetChild<WorldSaveGun>(*world, world->FindActorByEntityId(FirstEntity)));
+    REQUIRE(Change(*world, ChildOf(*world, FirstEntity), ChangedCoins, ChangedCharge));
+    PlainSave save(scene.allocator);
+    world = Reopen(scene, world, save);
+    REQUIRE(world != nullptr && scene.engine->RunFrame());
+    {
+        const HookScope hook(
+            [](WorldSaveMounted& actor, void*) noexcept { return actor.SetEnabled(false); });
+        REQUIRE(SetChild<WorldSaveOtherGun>(*world, world->FindActorByEntityId(FirstEntity)));
+    }
+
+    REQUIRE(Change(*world, ChildOf(*world, FirstEntity), SightCoins, ChangedCharge));
+    REQUIRE(RestoreScene::Save(*world).Capture(*world, save));
+    REQUIRE(scene.Close(world) && scene.Restore(save));
+    world = scene.Open();
+    REQUIRE(world != nullptr);
+    REQUIRE(SetChild<WorldSaveOtherGun>(*world, world->FindActorByEntityId(FirstEntity)));
+    CHECK(View(*world, ChildOf(*world, FirstEntity)).coins == SightCoins);
+    REQUIRE(scene.Close(world));
 }
 
 } // namespace rocks::world_save_child_actor_tests_file

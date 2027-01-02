@@ -62,6 +62,10 @@ public:
     // 내려간 레벨에 있던, 게임이 만들었던 Actor와 prefab 인스턴스의 수다.
     usize SavedSpawnCount() const noexcept;
 
+    // 값을 담아 둔 자식 Actor의 수다(ChildActorComponent). 지금 World에 있는 자식의 새 값은 레벨이
+    // 내려가거나 Capture할 때 담는다.
+    usize SavedChildCount() const noexcept;
+
     Result<void> OnMainLevelPreparing(World& world, AssetId level) noexcept override;
     bool HasSavedValues() const noexcept override;
     bool IsRespawning() const noexcept override;
