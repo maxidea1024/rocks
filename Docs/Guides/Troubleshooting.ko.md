@@ -461,6 +461,13 @@
 - **고침:** 화면 밖의 변은 나누지 않는다. 같은 식을 CPU로 셈하면 구 하나의 patch가 170만 개에서 3600개로 준다.
 - **스펙:** [Polyte 9장](../Design/Polyte/09-Displacement.ko.md) 9.3.4절, PYD70.
 
+### 3.17 머티리얼 변위를 켠 지형 Polyte가 수백 미터 솟거나 사라진다
+
+- **증상:** 땅이 세로로 길게 늘어난 기둥이 되고, 그 밖의 땅은 통째로 보이지 않는다. 로그에는 displaced triangle 수가 수백만인 "Polyte culling lists are full"이 함께 나온다.
+- **원인:** `traits.displacement.magnitude`는 인스턴스 배율 1일 때의 cm이고 엔진이 그리는 것의 배율을 곱한다(UE도 법선을 배율째 옮긴다). 지형은 정점 간격을 배율로 가지므로, 간격이 4 m이면 배율이 400이라 2 m가 800 m가 된다.
+- **고침:** 지형 머티리얼의 magnitude를 지형의 배율로 나눈다(데모는 `valley_materials.py`의 `TERRAIN_SCALE`). 머티리얼을 바꾸면 풀 지도도 낡으므로 `terrain-grass`를 다시 돌린 뒤 쿠킹한다.
+- **스펙:** [Polyte 9장](../Design/Polyte/09-Displacement.ko.md) 9.2절.
+
 ### 4.1 SVOTI를 켜면 프레임이 몇 분의 1로 떨어진다
 
 - **증상:** RTX 3070 Ti, 3440×1440에서 60 fps가 10 fps로 떨어졌다. GTX 1060에서는 `Renderer.VoxelMaterial` 하나가 112 ms였다.
