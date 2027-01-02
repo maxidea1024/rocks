@@ -66,4 +66,4 @@
 
 - 범위를 벗어나거나 칸이 겹쳐 등록되면 Show가 `InvalidArgument`다(시작 전 코드 오류라 조용히 고치지 않는다). Show 때는 이미지 크기를 모르므로 위치는 이미지 크기 상한으로만 막고, 창 밖으로 나간 부분은 창 안으로 잘린다(기존 규칙).
 - **Custom 칸**(UE `User1–6`)은 배치를 준 칸만 그린다. 글자는 `texts`·`SetText`로 넣고, 표시는 늘 켜져 있다(빈 글자는 그리지 않는다).
-- **막대** `SplashBarPlacement`: `margin`(좌우, 0–2048)·`fromBottom`(0–4096)·`height`(1–`MaxSplashBarHeight` 16)·`trackColor`·`trackAlpha`(0–1)·`fillColor`. 주지 않으면 기본(6.2절)이다. 막대를 끄는 것은 `showProgressBar`다.
+- **막대** `SplashBarPlacement`: `margin`(좌우, 0–2048)·`fromBottom`(0–4096)·`height`(1–`MaxSplashBarHeight` 16)·`trackColor`·`trackAlpha`(0–1)·`fillColor`. 주지 않으면 기본(6.2절)이다. 막대를 끄는 것은 `showProgressBar`다. 바탕과 채움은 양 끝이 반원이다(사용자 요청 2027-01-02). 시작 화면은 UI 스타일보다 먼저 뜨므로 편집기 스타일의 "ProgressBar"를 따르지 않고 같은 모양을 직접 그린다(`SplashBarCoverage`).

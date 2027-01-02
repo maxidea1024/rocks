@@ -187,6 +187,8 @@ ROCKS_UICORE_API const SliderStyle& DefaultSliderStyle() noexcept;
 // 기본 진행 막대 스타일이다(UE "ProgressBar" — 561–569행: 바탕 Color(Foldout), 채움·marquee
 // PrimaryHover).
 ROCKS_UICORE_API const ProgressBarStyle& DefaultProgressBarStyle() noexcept;
+// 양 끝이 둥근 진행 막대다. EditorStyle의 "ProgressBar"라서 편집기 창의 막대가 모두 이 모양이다.
+ROCKS_UICORE_API const ProgressBarStyle& RoundedProgressBarStyle() noexcept;
 
 // 기본 스크롤 막대 스타일이다(UE "Scrollbar" — 186–195행: 손잡이 RB(Hover, 4), 올림·끌기 RB(Hover2,
 // 4), 트랙 없음, 두께 8).

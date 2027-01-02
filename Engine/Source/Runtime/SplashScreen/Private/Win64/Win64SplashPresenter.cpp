@@ -135,12 +135,7 @@ COLORREF ToColorRef(uint32 rgb) noexcept {
     return RGB((rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu);
 }
 
-// 0xRRGGBB를 DIB 픽셀(0xAARRGGBB — 메모리 순서 BGRA)로 바꾼다.
-uint32 ToPixel(uint32 rgb) noexcept {
-    return (OpaqueAlpha << 24) | (rgb & 0xFFFFFFu);
-}
-
-// a 위에 색 c를 amount(0..1)만큼 섞는다.
+// DIB 픽셀(0xAARRGGBB — 메모리 순서 BGRA) 위에 0xRRGGBB 색을 amount(0..1)만큼 섞는다.
 uint32 BlendPixel(uint32 pixel, uint32 rgb, double amount) noexcept {
     auto channel = [amount](uint32 base, uint32 over) noexcept {
         const double mixed = base + (static_cast<double>(over) - base) * amount;
@@ -528,10 +523,15 @@ private:
         }
 
         const int32 width = bar.right - bar.left;
+        const int32 height = bar.bottom - bar.top;
         int32 fillStart = 0;
         int32 fillEnd = 0;
         if (mode == SplashBarMode::Determinate) {
             fillEnd = static_cast<int32>(platform::PlatformMath::Round(model.BarValue() * width));
+            // 둥근 채움은 원보다 짧게 그리지 않는다.
+            if (fillEnd > 0 && fillEnd < height) {
+                fillEnd = height;
+            }
         } else {
             const int32 segment =
                 static_cast<int32>(platform::PlatformMath::Round(width * SplashMarqueeWidthRatio));
@@ -542,14 +542,16 @@ private:
         }
 
         auto* pixels = static_cast<uint32*>(backBits_);
-        const uint32 fill = ToPixel(layout_.barFillColor);
-        for (int32 y = bar.top; y < bar.bottom; ++y) {
-            uint32* row = pixels + static_cast<usize>(y) * layout_.window.width;
+        for (int32 y = 0; y < height; ++y) {
+            uint32* row = pixels + static_cast<usize>(bar.top + y) * layout_.window.width;
             for (int32 x = 0; x < width; ++x) {
                 uint32& pixel = row[bar.left + x];
-                pixel = (x >= fillStart && x < fillEnd)
-                            ? fill
-                            : BlendPixel(pixel, layout_.barTrackColor, layout_.barTrackAlpha);
+                // 채움은 바탕의 둥근 끝 밖으로 나가지 않는다(marquee 띠는 양 끝에서 잘린다).
+                const double track = SplashBarCoverage(x, y, 0, width, height);
+                const double fill = track * SplashBarCoverage(x, y, fillStart, fillEnd, height);
+                pixel = BlendPixel(pixel, layout_.barTrackColor,
+                                   layout_.barTrackAlpha * (track - fill));
+                pixel = BlendPixel(pixel, layout_.barFillColor, fill);
             }
         }
     }

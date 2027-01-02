@@ -448,6 +448,20 @@ TEST(UiCore_EditorStyleSetDefersEveryPortableKeyToCoreStyle) {
     CHECK(!editor.Find<DockTabStyle>("Docking.Tab"));
 }
 
+// 편집기의 진행 막대는 양 끝이 둥글고, 게임이 쓰는 기본은 네모다(Docs/Design/UiToolkit 9.1절).
+TEST(UiCore_EditorProgressBarHasRoundEnds) {
+    SystemAllocator allocator;
+    StyleSet editor(allocator);
+    REQUIRE(AddEditorStyles(editor));
+    const ProgressBarStyle* bar = editor.Find<ProgressBarStyle>("ProgressBar");
+    REQUIRE(bar);
+    CHECK(*bar == RoundedProgressBarStyle());
+    CHECK(bar->background == StyleBrush::Pill(ThemeSlot::Foldout));
+    CHECK(bar->fill == StyleBrush::Pill(ThemeSlot::PrimaryHover));
+    CHECK(bar->marquee == StyleBrush::Pill(ThemeSlot::PrimaryHover));
+    CHECK(DefaultProgressBarStyle().fill == StyleBrush::Color(ThemeSlot::PrimaryHover));
+}
+
 // StarshipStyle.cpp의 FilterBar.BasicFilterButton이다(구획 단추 — Docs/Design/UiToolkit 35.24절).
 TEST(UiCore_BasicFilterButtonStyleMatchesUe) {
     SystemAllocator allocator;
