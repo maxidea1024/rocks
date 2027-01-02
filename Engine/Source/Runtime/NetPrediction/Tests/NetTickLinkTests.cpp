@@ -356,6 +356,15 @@ TEST(NetServerTicks_CountsWhatArrives) {
               bits.WriteBits(0, 5);
           }) == NetFrameOutcome::Accepted);
     CHECK(server.Counts().late == 1);
+
+    // 첫 사본인지 모를 만큼 낡은 것도 늦은 것이다.
+    server.Run(NetTick(300), Second + 45 * Ms, {});
+    CHECK(GiveInput(server, [](NetBitWriter& bits) noexcept {
+              bits.WriteBits(Epoch & 0xF, 4);
+              bits.WriteBits(200, 32);
+              bits.WriteBits(0, 4 + 5);
+          }) == NetFrameOutcome::Accepted);
+    CHECK(server.Counts().late == 2);
 }
 
 TEST(NetTickLink_RejectsMalformedFrames) {
