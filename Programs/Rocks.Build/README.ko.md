@@ -54,6 +54,8 @@ action의 hit는 두 단으로 판정한다([유니티 빌드·PCH](../../Docs/D
 
 이름 목록만 보면 헤더를 하나만 더해도 그 디렉터리를 보는 번역 단위를 모두 다시 컴파일한다. 그래서 증분 판정은 이름 목록 대신 번역 단위마다 실제로 찾은 헤더가 달라졌는지를 본다(정밀 include 검증, SCS1 — [설계](../../Docs/Design/BuildReuse/10-IncludeCheck.ko.md)). `ROCKS_INCLUDE_CHECK=shadow`는 이름 목록으로 정하면서 두 판정을 견주어 로그에 남기고, `off`는 이름 목록만 쓴다.
 
+모듈을 더하면 정의 헤더와 include 디렉터리가 바뀌어, 새 모듈과 상관없는 번역 단위까지 다시 컴파일한다. `ROCKS_MODULE_REUSE=on`은 그 번역 단위가 쓰는 API 매크로와 파일을 찾은 디렉터리가 그대로면 다시 쓴다(SCS7 — [설계](../../Docs/Design/BuildReuse/11-ModuleAdded.ko.md)). 지금 기본인 `shadow`는 다시 컴파일한 뒤 object가 정말 같은지 견주어 `Module reuse (shadow): …; wrong=0`으로 알린다.
+
 그래서 헤더 하나를 고치면 그 헤더를 실제로 연 번역 단위만 다시 컴파일되고, 모듈에 소스를 더하거나 지워도 다른 번역 단위는 그대로다. 툴체인 소유 헤더(`OwnedRoots`, `FingerprintPaths`, keyed 환경 `INCLUDE` 아래)는 의존 기록에 넣지 않는다 — toolchain key가 대신한다. depfile 파서(`Depfile`)는 Make 문법을 따른다(공백 `\ `, 공백 앞 역슬래시 두 배, `\#`, `$$`, 줄 이음, 상대·절대 경로). include로 열지 않는 추가 생성 입력은 지금처럼 AdditionalInputs로 선언한다. 한 빌드 안에서 파일 내용과 디렉터리 이름 목록은 한 번만 읽고(`BuildInputs`), 빌드 중 입력이 바뀌었는지는 빌드 전후 입력 비교(header 디렉터리 내용 포함)와 header 디렉터리 밖 의존 파일의 재확인이 본다.
 
 repository root를 include해도 `out`과 현재 output의 임시 산출물은 탐색하지 않는다. `out/Generated`처럼 출력 tree 내부를 직접 include root로 선언한 경우 그 root는 별도 입력으로 검사한다. include 디렉터리 inventory(headersOnly 열거)는 점으로 시작하는 하위 디렉터리(`.claude`·`.vs`·`.native-tmp` 등), `.git`(파일 또는 디렉터리)을 가진 중첩 작업 사본, `.native-build.lock`을 가진 Rocks 출력 디렉터리를 깊이와 무관하게 뺀다(열거 루트 자신은 빼지 않는다). 새 optional/shadow header의 생성·삭제(`__has_include` 결과 변화 포함)는 헤더 이름 목록을 바꾸므로 의존 기록의 positive include만 믿지 않는다.

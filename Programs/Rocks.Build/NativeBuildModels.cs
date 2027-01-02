@@ -824,6 +824,9 @@ public sealed record NativeBuildRequest
     // include 결과를 확인하는 방식이다(환경 변수 ROCKS_INCLUDE_CHECK — Docs/Design/BuildReuse 10.6절). action key와 도구 빌드 ID에는 들어가지 않는다.
     public NativeIncludeCheck IncludeCheck { get; init; } = NativeIncludeChecks.FromEnvironment();
 
+    // 모듈이 늘거나 줄어도 상관없는 컴파일을 다시 쓰는 방식이다(환경 변수 ROCKS_MODULE_REUSE — Docs/Design/BuildReuse 11.7절).
+    public NativeModuleReuse ModuleReuse { get; init; } = NativeModuleReuses.FromEnvironment();
+
     // 여러 작업 사본이 컴파일 결과를 함께 쓰는 저장소다(Docs/Design/BuildReuse 3장). null이면 쓰지 않는다. 환경 변수는 빌드 CLI만 읽는다 — 시험이
     // 사용자의 저장소를 건드리지 않게 한다. 출력에 영향을 주지 않으므로 action key에 넣지 않는다.
     public CompileStoreSettings? CompileStore { get; init; }
@@ -986,4 +989,8 @@ public sealed record NativeBuildResult
 
     // include 결과의 새 판정을 지금 판정과 견준 결과다(Docs/Design/BuildReuse 10.6절). 판정을 껐으면 null이다.
     public IncludeCheckReport? IncludeCheck { get; init; }
+
+    // 모듈이 늘어도 다시 쓰는 판정의 결과다(Docs/Design/BuildReuse 11.7절). 쓰지 않은 빌드는 null이다.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ModuleReuseReport? ModuleReuse { get; init; }
 }

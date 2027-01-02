@@ -22,6 +22,8 @@ public sealed class CompileStoreReport
 
     private int verified;
 
+    private int verifiedByModules;
+
     private long bytes;
 
     private long milliseconds;
@@ -47,6 +49,9 @@ public sealed class CompileStoreReport
 
     /// <summary><see cref="CompileStoreMode.Verify"/>에서 견주어 같았던 액션 수다.</summary>
     public int Verified => verified;
+
+    /// <summary><see cref="Verified"/> 가운데 모듈이 늘어도 다시 쓰는 판정(Docs/Design/BuildReuse 11장)으로만 찾은 것의 수다. 그 판정을 켜도 되는지는 이 수로 본다.</summary>
+    public int VerifiedByModules => verifiedByModules;
 
     /// <summary><see cref="CompileStoreMode.Verify"/>에서 저장소의 출력과 달랐던 액션과 그 이유다. 비어 있어야 한다.</summary>
     public IReadOnlyDictionary<string, string> Differences => differences;
@@ -76,7 +81,14 @@ public sealed class CompileStoreReport
 
     internal void Error() => Interlocked.Increment(ref errors);
 
-    internal void Same() => Interlocked.Increment(ref verified);
+    internal void Same(bool byModules)
+    {
+        Interlocked.Increment(ref verified);
+        if (byModules)
+        {
+            Interlocked.Increment(ref verifiedByModules);
+        }
+    }
 
     internal void Differ(string id, string reason) => differences[id] = reason;
 
@@ -87,7 +99,7 @@ public sealed class CompileStoreReport
         $"Compile store ({mode.ToString().ToLowerInvariant()}): restored={Restored} ({bytes / 1048576.0:0.0} MiB, {milliseconds / 1000.0:0.0} s over all slots); " +
         $"missed={absent + dependencies + includes} (no entry {absent}, changed file {dependencies}, changed include {includes}); published={published}") +
         (refused == 0 ? "" : $"; not shared because they name this worktree={refused}") + (damaged == 0 ? "" : $"; damaged entries removed={damaged}") + (errors == 0 ? "" : $"; file errors={errors}") +
-        (mode == CompileStoreMode.Verify ? $"; verified={verified}; different={differences.Count}" : "");
+        (mode == CompileStoreMode.Verify ? $"; verified={verified} (module reuse only {verifiedByModules}); different={differences.Count}" : "");
 }
 
 /// <summary>받지 못한 까닭이다.</summary>
