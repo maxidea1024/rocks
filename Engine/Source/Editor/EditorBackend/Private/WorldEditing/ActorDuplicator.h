@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "DuplicateEntityIds.h"
 #include "DuplicateEntries.h"
 #include "DuplicateGraph.h"
 
@@ -36,6 +37,8 @@ class TransactionHistory;
 } // namespace rocks::editor
 
 namespace rocks::editor::detail {
+
+class DuplicateInstances;
 
 // 복제한 노드가 아니다.
 inline constexpr uint32 NotCopied = NumericLimits<uint32>::Max();
@@ -73,9 +76,14 @@ struct DuplicateLevel {
 // 복제할 SceneComponent 하나의 부착과 자리다(소스에서 읽는다).
 struct DuplicateScene {
     uint32 node = 0;
-    // 사본이 붙을 부모의 노드다. NotCopied면 parent(사본 밖의 부모, 없으면 null)다.
+    // 사본이 붙을 부모의 노드다. NotCopied면 parent(함께 복제하는 보통 Actor 밖의 부모, 없으면
+    // null)다.
     uint32 parentNode = NotCopied;
     ObjectHandle parent{};
+    // parent가 함께 복제하는 prefab 인스턴스의 객체다. 그 짝에 붙인다.
+    bool underInstance = false;
+    // 위치가 부모를 따르지 않는다.
+    bool absolute = false;
     // 소스의 부모가 복제하지 않는 component라 그 위의 부모에 World 자리를 지켜 붙인다.
     bool reparented = false;
     // offset만큼 옮길 루트다.
@@ -90,9 +98,14 @@ struct DuplicateScene {
 // DuplicateActorsRecorded의 일꾼이다(Docs/Design/RocksStrata/59-ActorDuplicate.ko.md 59.4절). Plan
 // → Create → Place → Finish → CollectAttached 차례로 한 번씩 부른다. Create부터 실패하면 Copies의
 // null이 아닌 Actor를 부르는 쪽이 지운다. 게임 스레드 전용이고 World보다 먼저 부순다.
+//
+// 함께 복제하는 prefab 인스턴스(instances)는 이 일꾼이 만들지 않는다. Plan 전에 뜨고 Create 전에
+// 놓아야 한다. 사본은 그 짝을 가리키고 그 짝에 붙는다. ids에는 Plan이 보통 Actor를 더하고, Create가
+// 표를 읽는다. 둘 다 이 객체보다 오래 산다.
 class ActorDuplicator {
 public:
-    ActorDuplicator(Allocator& allocator, World& world) noexcept;
+    ActorDuplicator(Allocator& allocator, World& world, DuplicateEntityIds& ids,
+                    const DuplicateInstances& instances) noexcept;
 
     ActorDuplicator(const ActorDuplicator&) = delete;
     ActorDuplicator& operator=(const ActorDuplicator&) = delete;
@@ -133,6 +146,11 @@ private:
 
     Result<void> Attach(const DuplicateScene& scene) noexcept;
     Result<void> KeepWorldPlaces() noexcept;
+    // 놓은 인스턴스를 따라 사본이 이미 offset만큼 옮겨졌는지다(scenes는 노드 → scenes_ 색인).
+    bool IsCarried(const DuplicateScene& scene, Span<const uint32> scenes) const noexcept;
+    // 그래프가 가리키는 바깥 객체 가운데 복제한 인스턴스의 것을 그 짝으로 바꾼다. 짝이 없으면
+    // 비운다.
+    void RedirectImports() noexcept;
     Result<void> MoveRoot(const DuplicateScene& scene) noexcept;
     // 사본마다 Actor, 그 component 차례로 OnDuplicated를 부른다.
     Result<void> NotifyDuplicated() noexcept;
@@ -147,6 +165,8 @@ private:
 
     Allocator& allocator_;
     World& world_;
+    DuplicateEntityIds& ids_;
+    const DuplicateInstances& instances_;
     Vec3d offset_{};
     Array<DuplicateLevel> levels_;
     Array<DuplicateSource> sources_;
@@ -167,6 +187,8 @@ private:
     Array<RootRef<Object>> held_;
     // 지금 다시 매기는 Level의 (옛 Guid, 새 Guid)다(옛 값 순).
     Array<EntityRemap> ownIds_;
+    // 그 Level의 사본이 쓰는 대응표다.
+    Array<EntityRemap> table_;
     Array<ObjectHandle> copies_;
 };
 

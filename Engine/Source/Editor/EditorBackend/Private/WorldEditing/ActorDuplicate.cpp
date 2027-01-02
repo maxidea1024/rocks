@@ -6,8 +6,10 @@
 #include <EditorBackend/WorldEditing/PlacedPrefab.h>
 
 #include "ActorDuplicator.h"
+#include "DuplicateEntityIds.h"
 #include "DuplicateEntries.h"
 #include "DuplicateGraph.h"
+#include "DuplicateInstances.h"
 #include "ReservedRecord.h"
 #include "StructuralEntry.h"
 
@@ -88,7 +90,9 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
         }
     }
 
-    detail::ActorDuplicator duplicator(allocator, world);
+    detail::DuplicateEntityIds ids(allocator);
+    detail::DuplicateInstances instances(allocator, world);
+    detail::ActorDuplicator duplicator(allocator, world, ids, instances);
     Result<void> done = duplicator.Plan(entries.View(), options.offset);
     if (done) {
         done = duplicator.Create();
