@@ -43,8 +43,12 @@ public:
     // 그리는 함수와 그 값이다.
     using Painter = void (*)(void* context, ScreenCanvas& canvas) noexcept;
 
-    // 게임 화면이 생기기를 기다리는 프레임 수다. 화면이 없는 World가 뒤 요청을 막지 않게 한다.
+    // 게임 화면과 그 글꼴 서비스가 생기기를 기다리는 프레임 수다. 없는 World가 뒤 요청을 막지 않게
+    // 한다.
     static constexpr uint32 MaxScreenWaits = 120;
+    // 이 그림의 글리프를 만들고 올리기를 기다리는 프레임 수다. 올리기가 계속 실패해도 뒤 요청을
+    // 막지 않게 한다.
+    static constexpr uint32 MaxGlyphWaits = 1800;
 
     // size는 대상의 픽셀 크기다. world는 이 요청보다 오래 산다.
     ScreenCanvasTargetDraw(Allocator& allocator, World& world, Vec2 size) noexcept;
@@ -55,7 +59,8 @@ public:
     Result<void> Draw(const ScreenCanvasServices& services, Painter painter,
                       void* context) noexcept;
     // 적은 것을 새로 기록한다. 오류: 에셋을 읽는 중이거나 글리프를 아직 올리지 않았으면 NotReady,
-    // 화면이 끝내 없으면 Unsupported, 그 밖은 그리기의 첫 오류.
+    // 화면이나 그리는 데 쓰는 서비스가 끝내 없으면 Unsupported, 글리프를 끝내 올리지 못하면
+    // DependencyFailed, 그 밖은 그리기의 첫 오류.
     Result<void> Repaint(const ScreenCanvasServices& services) noexcept;
 
     const ui::PaintList& List() const noexcept {
@@ -70,6 +75,8 @@ public:
 private:
     Result<void> Paint(const ScreenCanvasServices& services, Painter painter,
                        void* context) noexcept;
+    // 화면을 한 프레임 더 기다린다.
+    Result<void> WaitForScreen() noexcept;
 
     World& world_;
     ui::WorldWidgetPlayerView view_;
@@ -80,6 +87,7 @@ private:
     ui::PaintList list_;
     ui::DrawBatch batch_;
     uint32 screenWaits_ = 0;
+    uint32 glyphWaits_ = 0;
 };
 
 } // namespace rocks

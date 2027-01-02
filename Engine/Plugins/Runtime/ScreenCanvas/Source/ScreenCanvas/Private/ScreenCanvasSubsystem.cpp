@@ -290,25 +290,31 @@ Result<uint64> ScreenCanvasSubsystem::DrawRecorded(const RenderTargetRef& target
         return Drawn::Failure(ErrorCode::Unsupported);
     }
 
-    const auto shape = scene->RenderTargets().FindShape(target);
+    // 줄에 닿기 전의 실패도 열린 묶음의 실패다.
+    RenderTargetScene& targets = scene->RenderTargets();
+    const auto fail = [&](ErrorCode error) noexcept {
+        targets.NoteGroupError(error);
+        return Drawn::Failure(error);
+    };
+    const auto shape = targets.FindShape(target);
     if (!shape) {
-        return Drawn::Failure(shape.Error());
+        return fail(shape.Error());
     }
 
     const Vec2 size(static_cast<float>(shape.Value().sizeX),
                     static_cast<float>(shape.Value().sizeY));
     auto made = UniquePtr<ScreenCanvasTargetDraw>::TryMake(allocator_, allocator_, *world_, size);
     if (!made) {
-        return Drawn::Failure(made.Error());
+        return fail(made.Error());
     }
 
     if (auto drawn = made.Value()->Draw(ScreenCanvasServices::Find(*world_), painter, context);
         !drawn) {
-        return Drawn::Failure(drawn.Error());
+        return fail(drawn.Error());
     }
 
-    return scene->RenderTargets().DrawPasses(
-        target, UniquePtr<RenderTargetPassSource>(Move(made.Value())), Move(done));
+    return targets.DrawPasses(target, UniquePtr<RenderTargetPassSource>(Move(made.Value())),
+                              Move(done));
 }
 
 void ScreenCanvasSubsystem::HidePlayerScreen(ObjectHandle player) noexcept {

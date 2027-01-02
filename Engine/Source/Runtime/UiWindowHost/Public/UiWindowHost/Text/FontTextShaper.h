@@ -49,8 +49,8 @@ public:
     void RequestReshape() noexcept override {
         text_.RequestReshape(source_);
     }
-    bool HasPendingGlyphs() const noexcept override {
-        return text_.HasPendingGlyphs();
+    bool HasPendingGlyphs(Span<const PaintBox> boxes) const noexcept override {
+        return text_.HasPendingGlyphs(boxes);
     }
 
 private:

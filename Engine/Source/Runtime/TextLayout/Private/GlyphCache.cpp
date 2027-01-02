@@ -841,6 +841,38 @@ bool GlyphCache::HasDirtyRegions() const noexcept {
     return false;
 }
 
+bool GlyphCache::IsPending(uint32 index, const AtlasRect& region) const noexcept {
+    platform::LockGuard guard(mutex_);
+    if (index >= textures_.Size()) {
+        return false;
+    }
+
+    const FontTexture& texture = textures_[index];
+    if (texture.dirty || (texture.page.Get() != nullptr && texture.page->IsDirty(region))) {
+        return true;
+    }
+
+    // 만드는 중인 작업은 목록에 없고 항목만 그 칸을 가리킨다.
+    bool pending = false;
+    distanceFields_.ForEach([&](const DistanceFieldKey&, const DistanceFieldEntry& entry) noexcept {
+        pending = pending || (entry.glyph.pending && entry.glyph.texture == index &&
+                              Overlaps(entry.glyph.rect, region));
+    });
+    // 더 넓은 거리장으로 바뀐 항목의 옛 칸은 작업만 가리킨다.
+    const auto fills = [&](const DistanceFieldJob& job) noexcept {
+        return job.texture == index && Overlaps(job.inner, region);
+    };
+    for (usize job = 0; !pending && job < pendingJobs_.Size(); ++job) {
+        pending = fills(pendingJobs_[job]);
+    }
+
+    for (usize job = 0; !pending && job < generatedFields_.Size(); ++job) {
+        pending = fills(generatedFields_[job].job);
+    }
+
+    return pending;
+}
+
 bool GlyphCache::TakeDirtyRegion(uint32 index, AtlasRect& out) noexcept {
     platform::LockGuard guard(mutex_);
     if (index >= textures_.Size()) {

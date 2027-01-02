@@ -155,6 +155,22 @@ bool PlaceFontField(const text::CachedGlyph& entry, const text::FontTextureInfo&
     return true;
 }
 
+// box의 UV가 덮는 화소다.
+text::AtlasRect TexelsOf(const PaintBox& box, const text::FontTextureInfo& info) noexcept {
+    const auto texel = [](float uv, uint32 size) noexcept {
+        return math::Clamp(uv, 0.0f, 1.0f) * static_cast<float>(size);
+    };
+    const uint32 left =
+        static_cast<uint32>(texel(math::Min(box.uvStart.x, box.uvEnd.x), info.width));
+    const uint32 top =
+        static_cast<uint32>(texel(math::Min(box.uvStart.y, box.uvEnd.y), info.height));
+    const uint32 right =
+        static_cast<uint32>(math::Ceil(texel(math::Max(box.uvStart.x, box.uvEnd.x), info.width)));
+    const uint32 bottom =
+        static_cast<uint32>(math::Ceil(texel(math::Max(box.uvStart.y, box.uvEnd.y), info.height)));
+    return {left, top, right - left, bottom - top};
+}
+
 } // namespace
 
 struct FontText::DistanceFieldWorker {
@@ -923,9 +939,30 @@ Result<void> FontText::WaitDistanceFieldTask() noexcept {
                : Result<void>::Failure(ErrorCode::Busy);
 }
 
-bool FontText::HasPendingGlyphs() const noexcept {
-    return cache_.Get() != nullptr &&
-           (cache_->PendingDistanceFieldCount() > 0 || cache_->HasDirtyRegions());
+bool FontText::HasPendingGlyphs(Span<const PaintBox> boxes) const noexcept {
+    // 모두 끝났으면 상자를 보지 않는다.
+    if (cache_.Get() == nullptr ||
+        (cache_->PendingDistanceFieldCount() == 0 && !cache_->HasDirtyRegions())) {
+        return false;
+    }
+
+    const uint32 textures = cache_->TextureCount();
+    for (const PaintBox& box : boxes) {
+        for (uint32 index = 0; !box.resource.IsNull() && index < textures; ++index) {
+            if (!(textures_.Resource(index) == box.resource)) {
+                continue;
+            }
+
+            auto info = cache_->Texture(index);
+            if (info && cache_->IsPending(index, TexelsOf(box, info.Value()))) {
+                return true;
+            }
+
+            break;
+        }
+    }
+
+    return false;
 }
 
 uint32 FontText::PendingDistanceFieldCount() const noexcept {

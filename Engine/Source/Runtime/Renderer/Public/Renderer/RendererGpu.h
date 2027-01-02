@@ -4532,8 +4532,9 @@ private:
     PassShaders lightmapDensityShaders_[EditorMeshInputCount];
     bool lightmapDensityOpen_[EditorMeshInputCount] = {};
     bool hitProxyTerrainMissingReported_ = false;
-    // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
+    // render target에 그리는 다른 모듈의 pass를 lane이 없어 못 더했다고 알렸는가(한 번)다.
     bool targetDrawLaneMissingReported_ = false;
+    // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
     // 천 변형을 못 했다고 알렸는가(파이프라인 없음 — 한 번)와 천 자료가 장치 상한을 넘었다고
     // 알렸는가(한 번)다(38.5e절 RS12e).

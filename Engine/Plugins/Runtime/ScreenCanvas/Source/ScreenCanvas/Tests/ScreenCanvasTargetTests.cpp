@@ -196,6 +196,44 @@ TEST(ScreenCanvasTargetDraw_WaitsForGlyphs) {
     bench.shaper->pendingGlyphs = false;
     REQUIRE(request.Repaint(bench.services));
     CHECK(calls == 1 && request.List().Boxes().Size() == 2);
+    // 글리프를 끝내 올리지 못하면 뒤 요청을 막지 않게 끝낸다.
+    bench.shaper->pendingGlyphs = true;
+    for (uint32 frame = 0; frame < ScreenCanvasTargetDraw::MaxGlyphWaits; ++frame) {
+        CHECK(request.Repaint(bench.services).Error() == ErrorCode::NotReady);
+    }
+
+    CHECK(request.Repaint(bench.services).Error() == ErrorCode::DependencyFailed);
+}
+
+// 화면은 있는데 글꼴 서비스나 에셋을 읽는 곳이 끝내 없으면, 그것을 쓰는 그림만 끝낸다.
+TEST(ScreenCanvasTargetDraw_GivesUpWithoutServices) {
+    using namespace screen_canvas_target_tests_file;
+    const auto lastError = [](TargetBench& bench, ScreenCanvasTargetDraw& request) noexcept {
+        for (uint32 frame = 0; frame < ScreenCanvasTargetDraw::MaxScreenWaits; ++frame) {
+            CHECK(request.Repaint(bench.services).Error() == ErrorCode::NotReady);
+        }
+
+        return request.Repaint(bench.services).Error();
+    };
+    TargetBench bench;
+    bench.services.shaper = {};
+    ScreenCanvasTargetDraw text(bench.allocator, *bench.world, Vec2(64, 32));
+    REQUIRE(
+        bench.Draw(text, [](ScreenCanvas& canvas) noexcept { canvas.DrawText("ab", Vec2(0, 0)); }));
+    CHECK(lastError(bench, text) == ErrorCode::Unsupported);
+
+    CHECK(bench.viewport.App().SetAssetResolver(nullptr));
+    ScreenCanvasTargetDraw image(bench.allocator, *bench.world, Vec2(64, 32));
+    REQUIRE(bench.Draw(image, [](ScreenCanvas& canvas) noexcept {
+        canvas.DrawTexture(TextureAsset, {Vec2(0, 0), Vec2(8, 8)});
+    }));
+    CHECK(lastError(bench, image) == ErrorCode::Unsupported);
+
+    ScreenCanvasTargetDraw plain(bench.allocator, *bench.world, Vec2(64, 32));
+    REQUIRE(bench.Draw(plain, [](ScreenCanvas& canvas) noexcept {
+        canvas.FillRect({Vec2(0, 0), Vec2(8, 8)}, Red);
+    }));
+    CHECK(plain.Repaint(bench.services));
 }
 
 // 게임 화면이 생기기 전에 부른 그리기는 화면을 기다린다. 끝내 없으면 뒤 요청을 막지 않게 끝낸다.

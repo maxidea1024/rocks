@@ -579,10 +579,19 @@ TEST(TextLayout_GlyphCacheGeneratesThenCommitsDistanceFields) {
     CHECK(cache.PendingDistanceFieldCount() == 1);
     text::AtlasRect dirty;
     CHECK(cache.TakeDirtyRegion(placeholder.Value().texture, dirty));
+    // 자리표시의 칸만 기다린다.
+    const text::AtlasRect cell = placeholder.Value().rect;
+    const text::AtlasRect beside = {cell.x + cell.width, cell.y, 1, cell.height};
+    const auto pending = [&](const text::AtlasRect& region) noexcept {
+        return cache.IsPending(placeholder.Value().texture, region);
+    };
+    CHECK(pending(cell) && !pending(beside));
+    CHECK(!cache.IsPending(cache.TextureCount(), cell));
 
     auto made = cache.GenerateDistanceFields(Budget);
     REQUIRE(made);
     CHECK(made.Value() == 1);
+    CHECK(pending(cell) && !pending(beside));
     CHECK(cache.PendingDistanceFieldCount() == 1);
     CHECK(!cache.TakeDirtyRegion(placeholder.Value().texture, dirty));
     auto stillPending = cache.FindOrAdd(FieldKey(faces.id, 0));
@@ -591,7 +600,10 @@ TEST(TextLayout_GlyphCacheGeneratesThenCommitsDistanceFields) {
 
     CHECK(cache.CommitDistanceFields() == 1);
     CHECK(cache.PendingDistanceFieldCount() == 0);
+    // 가져가기 전에는 아직 쓸 수 없다.
+    CHECK(pending(cell));
     CHECK(cache.TakeDirtyRegion(placeholder.Value().texture, dirty));
+    CHECK(!pending(cell));
     auto replaced = cache.FindOrAdd(FieldKey(faces.id, 0));
     REQUIRE(replaced);
     CHECK(!replaced.Value().pending);

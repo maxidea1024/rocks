@@ -136,6 +136,12 @@ public:
     ErrorCode GroupError() const noexcept {
         return drawing_.GroupError();
     }
+    // 이 객체를 부르기 전에 실패한 쓰기를 열린 묶음의 실패로 적는다. 그러지 않으면 그 그림이 빠진
+    // 채로 EndGroup의 done이 성공을 받는다. render target에 그리는 다른 모듈의 함수가 부른다
+    // (ScreenCanvasSubsystem::DrawToRenderTarget). 열린 묶음이 없으면 아무 일도 하지 않는다.
+    void NoteGroupError(ErrorCode error) noexcept {
+        drawing_.NoteGroupError(error);
+    }
 
     // 다음에 부를 때까지 열린 묶음이 target에 쓰는 것을 거절한다(InvalidArgument와 Warning). 빈
     // 값을 주면 푼다. 읽기용으로 준 대상에 스크립트가 그리지 못하게 한다.
@@ -220,7 +226,7 @@ private:
     template <class T>
     Result<T> NoteInGroup(Result<T>&& result) noexcept {
         if (!result) {
-            drawing_.NoteGroupError(result.Error());
+            NoteGroupError(result.Error());
         }
 
         return Move(result);

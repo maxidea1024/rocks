@@ -65,6 +65,9 @@ public:
     //       canvas.DrawText("Gate 7", canvas.Size() * 0.5f, {.centerX = true, .centerY = true});
     //   });
     //
+    // Clear와 따로 나가므로, 글꼴이나 그림을 기다리는 동안에는 지운 바탕이 보일 수 있다. 계속
+    // 바뀌는 그림은 지우지 않고 canvas.FillRect로 바탕부터 덮는다.
+    //
     // 좌표는 부른 때의 대상 크기의 픽셀이고 DpiScale은 1이다. 글꼴과 그림을 읽는 중이면 다 읽은
     // 뒤에 그리고, 그동안 이 World의 뒤 render target 쓰기도 기다린다. MeasureText는 글꼴을 읽는
     // 중이면 0이므로 그 값으로 자리를 정하지 않는다(가운데 맞춤은 centerX를 쓴다). 시점과
@@ -75,7 +78,10 @@ public:
     // 같다. 오류: 화면과 달리 잘못된 그림이 하나라도 있으면 아무것도 그리지 않고 그 오류(잘못된 값
     // InvalidArgument, 너무 많음 CapacityExceeded, 읽지 못한 에셋 DependencyFailed). 대상을
     // 그림으로 그리면 InvalidArgument, 렌더 장면이 없으면 Unsupported, 그 밖은 DrawMaterial의 대상
-    // 오류.
+    // 오류. 크기를 알아야 그리므로 대상 에셋은 다 읽은 뒤에 부른다. DrawMaterial과 달리 사용자가
+    // 없는 에셋은 NotFound, 읽는 중이면 NotReady이고 줄에 서지 않는다(RenderTargetScene::AddUser로
+    // 잡고 FindShape가 성공한 뒤에 부른다). 화면에 글꼴 서비스나 에셋을 읽는 곳이 끝내 없으면
+    // done이 Unsupported를 받는다.
     template <typename Drawer>
     Result<uint64> DrawToRenderTarget(const RenderTargetRef& target, Drawer&& draw,
                                       Function<void(Result<void>)> done = {}) noexcept {

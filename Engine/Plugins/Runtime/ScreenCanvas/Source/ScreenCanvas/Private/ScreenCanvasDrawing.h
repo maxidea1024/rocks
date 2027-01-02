@@ -58,6 +58,7 @@ public:
     // 다시 그리기 앞에서 부른다. 기다림을 지운다.
     void BeginReplay() noexcept {
         waiting_ = false;
+        missesService_ = false;
     }
 
     // 적은 차례대로 canvas에 그린다. canvas는 처음 그릴 때처럼 새로 만든 것이다. 오류는 canvas에
@@ -71,6 +72,17 @@ public:
 
     bool IsWaiting() const noexcept {
         return waiting_;
+    }
+
+    // 화면에 글꼴 서비스나 에셋을 읽는 곳이 없어 빠진 것이 있다. 끝내 생기지 않을 수 있으므로
+    // 기다리는 쪽이 끝을 정한다.
+    void WaitForService() noexcept {
+        waiting_ = true;
+        missesService_ = true;
+    }
+
+    bool MissesService() const noexcept {
+        return missesService_;
     }
 
     // key의 그림을 그리는지다. 머티리얼이 읽는 텍스처는 보지 않는다.
@@ -168,6 +180,7 @@ private:
     Array<ScreenVertex> vertices_;
     bool recording_ = true;
     bool waiting_ = false;
+    bool missesService_ = false;
 };
 
 } // namespace rocks

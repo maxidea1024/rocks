@@ -72,7 +72,7 @@ public:
         return generation;
     }
 
-    bool HasPendingGlyphs() const noexcept override {
+    bool HasPendingGlyphs(Span<const PaintBox>) const noexcept override {
         return pendingGlyphs;
     }
 

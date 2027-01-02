@@ -81,14 +81,18 @@ Result<void> ScreenCanvasTargetDraw::Draw(const ScreenCanvasServices& services, 
     return drawn;
 }
 
+Result<void> ScreenCanvasTargetDraw::WaitForScreen() noexcept {
+    return Result<void>::Failure(++screenWaits_ <= MaxScreenWaits ? ErrorCode::NotReady
+                                                                  : ErrorCode::Unsupported);
+}
+
 Result<void> ScreenCanvasTargetDraw::Repaint(const ScreenCanvasServices& services) noexcept {
     if (services.app == nullptr || !services.canDraw) {
-        return Result<void>::Failure(++screenWaits_ <= MaxScreenWaits ? ErrorCode::NotReady
-                                                                      : ErrorCode::Unsupported);
+        return WaitForScreen();
     }
 
-    screenWaits_ = 0;
     drawing_.BeginReplay();
+    const uint64 lostGlyphs = ui::PaintList::GlyphResolveFailures();
     auto drawn = Paint(
         services,
         [](void* context, ScreenCanvas& canvas) noexcept {
@@ -99,10 +103,26 @@ Result<void> ScreenCanvasTargetDraw::Repaint(const ScreenCanvasServices& service
         return drawn;
     }
 
-    // 그림은 한 번 그리고 남으므로, 올리지 않은 글리프나 거리장의 자리표시로 그리지 않는다.
-    return drawing_.IsWaiting() || (services.shaper && services.shaper->HasPendingGlyphs())
-               ? Result<void>::Failure(ErrorCode::NotReady)
-               : Result<void>::Success();
+    // 글꼴이나 에셋을 읽는 곳이 없는 화면도 있다.
+    if (drawing_.MissesService()) {
+        return WaitForScreen();
+    }
+
+    screenWaits_ = 0;
+    if (drawing_.IsWaiting()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 그림은 한 번 그리고 남으므로, 빠진 글리프, 올리지 않은 글리프, 거리장의 자리표시로 그리지
+    // 않는다.
+    if (ui::PaintList::GlyphResolveFailures() != lostGlyphs ||
+        (services.shaper && services.shaper->HasPendingGlyphs(list_.Boxes()))) {
+        return Result<void>::Failure(++glyphWaits_ <= MaxGlyphWaits ? ErrorCode::NotReady
+                                                                    : ErrorCode::DependencyFailed);
+    }
+
+    glyphWaits_ = 0;
+    return Result<void>::Success();
 }
 
 bool ScreenCanvasTargetDraw::ReadsTarget(const RenderTargetRef& target) const noexcept {

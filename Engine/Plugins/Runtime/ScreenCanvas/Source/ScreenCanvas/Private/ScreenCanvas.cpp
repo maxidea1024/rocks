@@ -142,6 +142,12 @@ void ScreenCanvas::Wait() noexcept {
     }
 }
 
+void ScreenCanvas::WaitForService() noexcept {
+    if (target_.drawing != nullptr) {
+        target_.drawing->WaitForService();
+    }
+}
+
 void ScreenCanvas::Miss() noexcept {
     if (target_.drawing != nullptr) {
         Note(ErrorCode::DependencyFailed);
@@ -163,7 +169,7 @@ ui::Geometry ScreenCanvas::PlaceOf(const Box2<float>& rect) const noexcept {
 usize ScreenCanvas::LabelOf(StringView text, const ScreenTextOptions& options) noexcept {
     if (!target_.labels.Shaper()) {
         // 글꼴 서비스가 아직 없다. 글자만 빠진다.
-        Wait();
+        WaitForService();
         return ui::ShapedLabelPool::None;
     }
 
@@ -457,7 +463,7 @@ bool ScreenCanvas::FindImage(ui::UiAssetKey key, bool material, ui::UiAssetState
     if (!used) {
         if (target_.drawing != nullptr && used.Error() == ErrorCode::NotReady) {
             // 게임 화면이 아직 없어 에셋을 읽을 곳이 없다.
-            Wait();
+            WaitForService();
         } else {
             Note(used.Error());
         }

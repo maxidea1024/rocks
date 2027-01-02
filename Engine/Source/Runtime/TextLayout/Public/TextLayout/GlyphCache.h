@@ -205,6 +205,11 @@ public:
     // TakeDirtyRegion으로 가져갈 사각형이 있는 텍스처가 있는지다.
     bool HasDirtyRegions() const noexcept;
 
+    // 텍스처의 region에 거리장의 자리표시나 TakeDirtyRegion으로 가져가지 않은 화소가 있는지다.
+    // 바뀐 사각형은 페이지마다 하나로 합쳐 두므로, 가까운 다른 글리프 때문에 참일 수 있다. 범위 밖
+    // 번호는 거짓이다.
+    bool IsPending(uint32 index, const AtlasRect& region) const noexcept;
+
     // TakeDirtyRegion이 준 사각형을 올리지 못했을 때 되돌린다(다음 TakeDirtyRegion이 그 뒤에 바뀐
     // 것과 함께 다시 준다). 비우기(AdvanceFrame) 전에 부른다. atlas 밖 텍스처는 전체를 되돌리고,
     // 범위 밖 번호는 무시한다.

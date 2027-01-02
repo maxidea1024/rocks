@@ -22,7 +22,7 @@ class RenderLaneContext;
 struct RenderTargetPassReport {
     void* owner = nullptr;
     uint64 number = 0;
-    // 대상에 그리는 명령을 장치 명령 목록에 적었다.
+    // 대상에 그리는 명령을 장치 명령 목록에 적었다. pass가 여럿이면 pass마다 불러도 된다.
     void (*recorded)(void* owner, uint64 number) noexcept = nullptr;
     // pass를 실행하다 실패했다.
     void (*failed)(void* owner, uint64 number, ErrorCode error) noexcept = nullptr;

@@ -2072,10 +2072,10 @@ Result<void> UiLaneRenderer::AddBatchPass(
             [batch, vertices, indices, resolved, materials, backdropTexture, transform, screen,
              materialTime, width, height, size, draws, begin, end, copyAtEnd, blur, &pipelines,
              stencil, skipZones, zoneSteps, zoneVertices, zoneIndices, restore, restoreSource,
-             report, isLast = end == batch.commands.Size(),
+             report,
              copyFailures = &backdropCopyFailures_](render::GraphPassContext& pass) noexcept {
                 if (!draws) {
-                    if (report.recorded != nullptr && isLast) {
+                    if (report.recorded != nullptr) {
                         report.NoteRecorded();
                     }
 
@@ -2395,7 +2395,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
                     report.Fail(ErrorCode::DependencyFailed);
                 }
 
-                if (report.recorded != nullptr && isLast) {
+                // 구간마다 알린다. 뒤 구간을 더하지 못해도 대상은 이미 바뀌었다.
+                if (report.recorded != nullptr) {
                     report.NoteRecorded();
                 }
 

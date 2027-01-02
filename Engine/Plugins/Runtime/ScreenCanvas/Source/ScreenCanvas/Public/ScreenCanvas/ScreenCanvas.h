@@ -205,6 +205,8 @@ private:
     ScreenCanvasDrawing* Recording() const noexcept;
     // 에셋을 읽는 중이라 빠진 것이 있다. 화면은 다음 프레임에 다시 그린다.
     void Wait() noexcept;
+    // 글꼴 서비스나 에셋을 읽는 곳이 아직 없어 빠진 것이 있다.
+    void WaitForService() noexcept;
     // 에셋을 읽지 못해 빠진 것이 있다. 화면은 그대로 두고 render target은 오류로 끝낸다.
     void Miss() noexcept;
     // 지금 변환에서 rect를 차지하는 자리다.
