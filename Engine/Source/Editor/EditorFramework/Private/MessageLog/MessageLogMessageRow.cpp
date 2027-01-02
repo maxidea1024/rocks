@@ -24,9 +24,6 @@ constexpr float MessageRowPadding = 8.0f;
 constexpr float MessageRowCellGap = 8.0f;
 // 위치 글 폭의 상한(행 폭에 대한 몫)이다 — 긴 경로가 메시지를 밀어내지 않는다.
 constexpr float MessageRowLocationShare = 0.4f;
-// 올린 행·번갈이 행 바탕의 불투명도다(Projects 행과 같다).
-constexpr float MessageHoveredRowOpacity = 0.45f;
-constexpr float MessageAlternateRowOpacity = 0.65f;
 
 ui::ThemeSlot MessageSeveritySlot(MessageLogSeverity severity) noexcept {
     switch (severity) {
@@ -216,30 +213,7 @@ Result<void> MessageLogMessageRow::Arrange(const ui::Geometry& geometry) noexcep
 }
 
 Result<void> MessageLogMessageRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    bool hasBackground = true;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = MessageHoveredRowOpacity;
-    } else if (item_.listIndex % 2 != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Header);
-        background.opacity = MessageAlternateRowOpacity;
-    } else {
-        hasBackground = false;
-    }
-
     const ui::Geometry& geometry = GetGeometry();
-    if (hasBackground) {
-        if (auto painted =
-                list.TryAddBrush(geometry, background.Resolve(list.Theme(), list.ColorContext()),
-                                 LinearColor{1, 1, 1, 1}, layer);
-            !painted) {
-            return painted;
-        }
-    }
-
     // 심각도 아이콘이다(UE SMessageLogMessageListRow — 행 왼쪽, 세로 가운데).
     const ui::StyleBrush icon = ui::StyleBrush::Svg(
         MessageSeverityIcon(severity_), ui::icons::Icon16, MessageSeveritySlot(severity_));
@@ -267,18 +241,6 @@ ui::PointerReply MessageLogMessageRow::OnPointerEvent(const ui::PointerEvent& ev
 input::MouseCursor MessageLogMessageRow::QueryMouseCursor(Vec2 position) const noexcept {
     return IsOverLocation(position) ? input::MouseCursor::Hand
                                     : Element::QueryMouseCursor(position);
-}
-
-void MessageLogMessageRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void MessageLogMessageRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 bool MessageLogMessageRow::IsOverLocation(Vec2 position) const noexcept {

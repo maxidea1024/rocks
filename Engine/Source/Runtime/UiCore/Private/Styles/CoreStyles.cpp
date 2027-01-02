@@ -618,6 +618,12 @@ TableRowStyle MakeTableRowStyle() noexcept {
     return row;
 }
 
+TableRowStyle MakeAlternatingTableRowStyle() noexcept {
+    TableRowStyle row = MakeTableRowStyle();
+    row.oddRow = StyleBrush::Color(ThemeSlot::Background);
+    return row;
+}
+
 TableRowStyle MakeSimpleTableRowStyle() noexcept {
     TableRowStyle row = MakeTableRowStyle();
     row.evenRow = StyleBrush::None();
@@ -718,6 +724,11 @@ const SpinBoxStyle& DefaultDarkNumericEntrySpinBoxStyle() noexcept {
 
 const TableRowStyle& DefaultTableRowStyle() noexcept {
     static const TableRowStyle style = detail::MakeTableRowStyle();
+    return style;
+}
+
+const TableRowStyle& DefaultAlternatingTableRowStyle() noexcept {
+    static const TableRowStyle style = detail::MakeAlternatingTableRowStyle();
     return style;
 }
 

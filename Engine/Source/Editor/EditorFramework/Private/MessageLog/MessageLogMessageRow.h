@@ -71,8 +71,6 @@ public:
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
     input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     bool IsOverLocation(Vec2 position) const noexcept;
@@ -85,7 +83,6 @@ private:
     OpenHandler onOpen_;
     ui::TableItem item_{};
     MessageLogSeverity severity_ = MessageLogSeverity::Info;
-    uint32 hoverCount_ = 0;
     bool selected_ = false;
     bool hasLocation_ = false;
     bool initialized_ = false;

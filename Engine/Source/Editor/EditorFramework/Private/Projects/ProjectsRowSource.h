@@ -16,7 +16,6 @@ public:
     uint64 RootKey(uint32 index) const noexcept override;
     Result<SharedPtr<ui::Element>> CreateRow(Allocator& allocator) noexcept override;
     Result<void> BindRow(ui::Element& row, ui::TableItem item) noexcept override;
-    void SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept override;
 
 private:
     ProjectsView& view_;

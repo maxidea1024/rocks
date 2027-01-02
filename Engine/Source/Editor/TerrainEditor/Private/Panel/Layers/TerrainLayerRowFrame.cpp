@@ -19,7 +19,6 @@ namespace rocks {
 namespace {
 
 constexpr float LayerRowCorner = 4.0f;
-constexpr float LayerRowHoverOpacity = 0.45f;
 // 놓을 자리를 보이는 선이다.
 constexpr float LayerDropLineHeight = 2.0f;
 // 줄 안에 놓을 때 줄을 덮는 색이다.
@@ -50,11 +49,11 @@ Result<void> TerrainLayerRowFrame::OnPaint(ui::PaintList& list, int32 layer) con
         return Result<void>::Success();
     }
 
-    const ui::ThemeSlot slot = !isSelected ? ui::ThemeSlot::Hover
-                               : isHovered ? ui::ThemeSlot::SelectHover
+    // UE "LandscapeEditor.TargetList.Row*"의 색이다.
+    const ui::ThemeSlot slot = !isSelected ? ui::ThemeSlot::SelectHover
+                               : isHovered ? ui::ThemeSlot::PrimaryHover
                                            : ui::ThemeSlot::Select;
-    ui::StyleBrush back = ui::StyleBrush::RoundedBox(slot, LayerRowCorner);
-    back.opacity = isSelected ? 1.0f : LayerRowHoverOpacity;
+    const ui::StyleBrush back = ui::StyleBrush::RoundedBox(slot, LayerRowCorner);
     return list.TryAddBrush(GetGeometry(), back.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
 }

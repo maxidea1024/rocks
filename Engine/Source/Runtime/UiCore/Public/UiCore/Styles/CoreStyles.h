@@ -252,6 +252,12 @@ ROCKS_UICORE_API const TableRowStyle& DefaultComboBoxRowStyle() noexcept;
 // SelectHover, 선택 Select, 초점 없는 선택 SelectInactive, 글자 Foreground, 선택 글자
 // ForegroundHover).
 ROCKS_UICORE_API const TableRowStyle& DefaultTableRowStyle() noexcept;
+// 줄무늬가 있는 목록 행 스타일이다(UE "TableView.AlternatingRow" — "TableView.Row"에서 홀수 행
+// 바탕만 Background다. Outliner·컴포넌트 트리·Content Browser 목록이 쓴다).
+//
+// 사용 예:
+//   view.SetRowStyle(DefaultAlternatingTableRowStyle());
+ROCKS_UICORE_API const TableRowStyle& DefaultAlternatingTableRowStyle() noexcept;
 // 바탕 없는 목록 행 스타일이다(UE "SimpleTableView.Row" — 메뉴나 팝업처럼 바탕을 이미 칠한 곳에
 // 놓는 목록. 선택 글자는 ForegroundInverted).
 ROCKS_UICORE_API const TableRowStyle& DefaultSimpleTableRowStyle() noexcept;

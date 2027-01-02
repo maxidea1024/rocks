@@ -153,8 +153,12 @@ TEST(UiFramework_ListPaintsRowsWithTheTableRowStyle) {
     CHECK(bench.Row(20, ThemeSlot::SelectInactive) && bench.Row(0, ThemeSlot::Recessed));
     CHECK(bench.Ink(20, ThemeSlot::ForegroundHover) && bench.Ink(0, ThemeSlot::Foreground));
 
-    // 초점이 목록 안 어디든 들어오면 짙어지고 나가면 돌아온다.
+    // 목록이 초점을 쥐면 짙어진다. 행 안의 요소로 옮기거나 나가면 옅어진다.
+    REQUIRE(bench.app.SetFocus(0, *bench.view));
+    CHECK(bench.Row(20, ThemeSlot::Select));
     REQUIRE(bench.app.SetFocus(0, *bench.view->ChildAt(3)));
+    CHECK(bench.Row(20, ThemeSlot::SelectInactive));
+    REQUIRE(bench.app.SetFocus(0, *bench.view));
     CHECK(bench.Row(20, ThemeSlot::Select));
     REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
     CHECK(bench.Row(20, ThemeSlot::SelectInactive));

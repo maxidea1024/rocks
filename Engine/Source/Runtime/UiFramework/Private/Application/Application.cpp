@@ -2645,6 +2645,16 @@ Result<void> Application::BuildPath(Element* target, const SharedPtr<Element>& r
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+bool Application::HasFocus(const Element& target) const noexcept {
+    for (const auto& entry : focus_) {
+        if (entry.target.Lock().Get() == &target) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool Application::IsFocusWithin(const Element& target) const noexcept {
     for (const auto& entry : focus_) {
         const auto holder = entry.target.Lock();

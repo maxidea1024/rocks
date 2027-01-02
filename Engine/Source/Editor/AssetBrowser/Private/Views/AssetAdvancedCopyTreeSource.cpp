@@ -44,9 +44,4 @@ Result<void> AssetAdvancedCopyTreeSource::BindRow(ui::Element& row, ui::TableIte
     return ui::StaticElementCast<AssetAdvancedCopyTreeRow>(row).Bind(item);
 }
 
-void AssetAdvancedCopyTreeSource::SetRowSelected(ui::Element& row, ui::TableItem,
-                                                 bool selected) noexcept {
-    ui::StaticElementCast<AssetAdvancedCopyTreeRow>(row).SetSelected(selected);
-}
-
 } // namespace rocks::editor
