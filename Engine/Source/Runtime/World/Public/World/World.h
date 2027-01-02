@@ -4425,6 +4425,8 @@ private:
     void DestroyChildActorsOf(ObjectHandle actor, EndPlayReason reason) noexcept;
     // 파괴가 요청된 child를 그 컴포넌트에서 뺀다.
     void ForgetChildActor(const ActorRecord& child) noexcept;
+    // component가 살아 있고 자식이 없는지다. 재생성한 자식을 이을 수 있는 자리다.
+    bool CanLinkChildActor(ObjectHandle component) const noexcept;
     // 재생성한 child를 옛 Actor의 컴포넌트에 잇는다.
     void RelinkChildActor(ObjectHandle child, ObjectHandle component) noexcept;
     // 부모 Actor가 아직 시작하지 않은 자식인지다.

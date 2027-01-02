@@ -298,6 +298,11 @@ Result<void> World::AttachChildActor(ObjectHandle child, ObjectHandle component,
         if (!rooted) {
             return rooted;
         }
+
+        // 루트가 없어 쓰지 못한 생성 Transform을 쓴다. 부모의 scale이 여기 들어 있다.
+        if (auto placed = ApplySpawnTransform(child); !placed) {
+            return placed;
+        }
     }
 
     auto parent = With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
@@ -426,12 +431,18 @@ void World::ForgetChildActor(const ActorRecord& child) noexcept {
     }
 }
 
+bool World::CanLinkChildActor(ObjectHandle component) const noexcept {
+    const ComponentRecord* entry = FindComponentRecord(component);
+    return entry != nullptr && entry->childActor.IsNull() && !IsPendingDestroyRecord(component) &&
+           !IsPendingDestroyRecord(entry->actor);
+}
+
 void World::RelinkChildActor(ObjectHandle child, ObjectHandle component) noexcept {
-    ComponentRecord* entry = FindComponentRecord(component);
-    if (entry == nullptr || entry->pendingDestroy || !entry->childActor.IsNull()) {
+    if (!CanLinkChildActor(component)) {
         return;
     }
 
+    ComponentRecord* entry = FindComponentRecord(component);
     entry->childActor = child;
     FindActorRecord(child)->parentComponent = component;
     FindActorRecord(entry->actor)->hasChildActors = true;

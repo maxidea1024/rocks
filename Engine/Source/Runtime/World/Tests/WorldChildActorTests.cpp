@@ -2,6 +2,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Object/PropertyPath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -391,6 +392,10 @@ TEST(WorldChildActor_MadeWhenTheComponentRegisters) {
         root, [](SceneComponent& value) noexcept { return value.WorldTransformOrComponents(); });
     REQUIRE(place);
     CHECK(NearVector(place.Value().translation, Vec3d(100.0, 20.0, 0.0)));
+    auto scale = world.With<SceneComponent>(
+        root, [](SceneComponent& value) noexcept { return value.WorldScale3D(); });
+    REQUIRE(scale);
+    CHECK(NearVector(scale.Value(), Vec3d::Splat(2.0)));
 
     Array<ObjectHandle> children(fixture.system);
     REQUIRE(world.CollectChildActors(tank.actor, true, children));
@@ -850,6 +855,64 @@ TEST(WorldChildActor_RegeneratingTheChildKeepsItsParent) {
     world.ReleaseRegenerationSlot(child);
     REQUIRE(world.DestroyActor(tank.actor));
     CHECK(world.IsPendingDestroy(fresh.Value()));
+}
+
+// 자식을 끝낸 뒤 부모가 사라졌거나 새 자식이 생겼으면 옛 자식을 다시 만들지 않는다.
+TEST(WorldChildActor_RegenerationNeedsAFreeParent) {
+    for (const bool destroysParent : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        World& world = *fixture.world;
+        const auto tank = fixture.Make(PartActor::StaticTypeId);
+        const ObjectHandle child = world.ChildActorOf(tank.mount);
+        REQUIRE(fixture.Tick());
+        ActorRegenerationRecord record(fixture.system);
+        REQUIRE(world.CaptureActorRegeneration(child, record));
+        REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(&child, 1)));
+        if (destroysParent) {
+            REQUIRE(world.DestroyActor(tank.actor));
+        } else {
+            REQUIRE(world.With<ChildActorComponent>(
+                tank.mount,
+                [](ChildActorComponent& value) noexcept { return value.CreateChildActor(); }));
+        }
+
+        auto fresh = world.SpawnActorForRegeneration(record.type, record);
+        CHECK(!fresh && fresh.Error() == ErrorCode::Destroyed);
+        world.ReleaseRegenerationSlot(child);
+        CHECK(fixture.PartCount() == (destroysParent ? 0u : 1u));
+        REQUIRE(fixture.Tick());
+    }
+}
+
+// 등록 전에 편집 경로로 쓴 클래스는 등록할 때 한 번만 쓴다.
+TEST(WorldChildActor_EditingBeforeRegistrationMakesOneChild) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    const auto tank = fixture.Prepare(TypeId{});
+    Guid field;
+    for (const FieldSchema& schema : GeneratedType<ChildActorComponent>::Schema().fields) {
+        if (StringView(schema.name) == StringView("childActorClass")) {
+            field = schema.id;
+        }
+    }
+
+    REQUIRE(field != Guid{});
+    FieldValue value(fixture.system);
+    value.kind = ValueKind::ClassReference;
+    value.guid = PartActor::StaticTypeId;
+    const PathStep step{field};
+    REQUIRE(PathWrite(world.Objects(), world.Access(), tank.mount,
+                      PropertyPath{Span<const PathStep>(&step, 1)}, value));
+    REQUIRE(world.FinishSpawning(tank.actor));
+    const ObjectHandle child = world.ChildActorOf(tank.mount);
+    REQUIRE(!child.IsNull());
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Tick());
+    CHECK(world.ChildActorOf(tank.mount) == child);
+    CHECK(g_log.CountOf(ChildEvent::PartAwake) == 1);
+    CHECK(g_log.CountOf(ChildEvent::PartDestroy) == 0);
 }
 
 // 어느 할당이 실패해도 부모와 자식의 연결은 둘 다 있거나 둘 다 없다. 홀로 남는 자식은 없다.

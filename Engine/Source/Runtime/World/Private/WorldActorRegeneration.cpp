@@ -1186,6 +1186,12 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     // 옛 목록·출처로 만들고, 편집 World의 actors면 원래 순서 자리에 끼운다: 끝내기 전 자리에서 같은
     // Level의 아직 채우지 않은 앞 자리(잃었거나 아직 만들지 않은 Actor) 수를 뺀다(c6a-D2).
     const RegenerationSlot& slot = regenerationSlots_[at];
+    // 자식 Actor를 끝내는 동안 hook이 부모를 없앴거나 새 자식을 만들었으면 다시 만들지 않는다.
+    // 만들면 부모 없이 남거나 자식이 둘이 된다.
+    if (!slot.parentComponent.IsNull() && !CanLinkChildActor(slot.parentComponent)) {
+        return Result<ObjectHandle>::Failure(ErrorCode::Destroyed);
+    }
+
     // WorldSettings 자리는 WorldSettings 파생만 채운다(Level 0번·레코드 handle — Docs/Design/
     // WorldSettings 2.5절).
     if (slot.worldSettings) {

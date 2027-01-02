@@ -902,6 +902,12 @@ Result<void> World::RegisterComponentNow(ObjectHandle component) noexcept {
             }
 
             makesChild = value.MakesChildActor();
+            if (makesChild) {
+                // 등록 전에 미룬 클래스 변경은 지금 만드는 자식이 이미 담는다. 남겨 두면 다음
+                // 프레임에 자식을 한 번 더 만든다.
+                (void)value.TakeEditEffect(EditEffect::Rebuild);
+            }
+
             return Result<void>::Success();
         });
     // 자식 Actor는 컴포넌트를 놓은 뒤 만든다. 그 hook이 이 컴포넌트를 없앨 수 있다(47.4절).
