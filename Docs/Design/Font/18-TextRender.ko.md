@@ -169,7 +169,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 | `/Engine/Materials/M_TextTranslucent` | Translucent, Unlit. 거리장의 경계를 화면 미분 폭으로 부드럽게 한다 | `DefaultTextMaterialTranslucent` |
 
 - 슬롯 0에 머티리얼을 정하지 않으면 `M_TextOpaque`로 그린다. 컴포넌트에 저장하지 않고 `MeshSlotMaterial`이 고정 id(`EngineTextMaterialId`)를 준다. 그래서 비운 칸과 정하지 않은 칸이 같다.
-- `M_TextTranslucent`의 불투명도는 `saturate((A - 0.5) ÷ max(|ddx A| + |ddy A|, 0.0001) + 0.5)`에 정점 색의 알파를 곱한 값이다.
+- `M_TextTranslucent`의 불투명도는 `saturate((A - 0.5) ÷ max(|ddx A| + |ddy A|, 0.0001) + 0.5)`에 정점 색의 알파를 곱한 값이다. 이 값은 표면 노드(`Material.SurfaceFromShadingModel`, Unlit)의 Opacity에 연결한다. Surface를 연결한 출력 노드의 Opacity는 AlphaComposite에서만 쓰여서, 거기에 연결하면 Translucent에서는 경고와 함께 버려지고 글자가 불투명하게 그려진다.
 - 소스는 `Engine/SourceArt/Materials/`에 있고 임포트 명령은 파일 첫머리에 적었다.
 - `M_TextTranslucent`는 사용자가 골라 쓰는 에셋이라 필수 목록에 없고, 가리키는 에셋이 없으면 쿠킹에도 들지 않는다. 그래서 두 머티리얼의 셰이더는 EngineTests의 `MaterialCook_EngineTextMaterialsCompile`이 PC의 네 형식으로 컴파일해 본다. 소스만 고치고 다시 임포트하지 않으면 `MaterialCook_EngineTextMaterialAssets`가 실패한다.
 - Unlit은 이 설계의 결정이다. UE 머티리얼의 설정은 에셋이 소스 저장소에 없어 확인하지 못했다.
