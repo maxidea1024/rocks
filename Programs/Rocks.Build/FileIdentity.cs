@@ -57,6 +57,12 @@ internal readonly record struct FileIdentity(long Size, long ModifiedTicks, stri
             return false;
         }
 
+        // 볼륨 번호나 파일 ID를 0으로 주는 기계가 있었다(Docs/Design/BuildReuse 9.5절 BT-A2). 그 값으로는 파일을 가리지 못하므로 핸들로 묻는다.
+        if (information.VolumeSerialNumber == 0 || information.FileId == 0)
+        {
+            return false;
+        }
+
         // 핸들로 물은 볼륨 일련번호는 32 bit다. 여기 오는 64 bit 값의 아래쪽이 그 값이다.
         identity = new(information.EndOfFile, information.LastWriteTime,
             IdText((uint)information.VolumeSerialNumber, (uint)(information.FileId >> 32), (uint)information.FileId));

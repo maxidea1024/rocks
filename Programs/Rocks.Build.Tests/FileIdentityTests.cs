@@ -72,12 +72,50 @@ internal static class FileIdentityTests
             Check(PathProbe.IsFile(path) == File.Exists(path) && PathProbe.IsDirectory(path) == Directory.Exists(path), $"path probe of '{path}'");
         }
 
-        // 지우고 만든 것이 바로 보인다.
+        if (OperatingSystem.IsWindows())
+        {
+            CheckJunctions(folder, child);
+        }
+
+        // 지우고 만든 것이 바로 보인다. 다른 프로그램이 연 채로 지운 파일도 .NET과 같은 답이다.
+        string held = Path.Combine(folder, "held.txt");
+        using (new FileStream(held, FileMode.Create, FileAccess.Write, FileShare.Delete))
+        {
+            File.Delete(held);
+            Check(PathProbe.IsFile(held) == File.Exists(held), "a file deleted while it is open");
+        }
+
+        Check(!PathProbe.IsFile(held), "a deleted file that was open is gone");
         File.Delete(file);
         Check(!PathProbe.IsFile(file), "a deleted file is gone");
         Directory.CreateDirectory(file);
         Check(PathProbe.IsDirectory(file) && !PathProbe.IsFile(file), "a folder in the place of the file is seen");
         pass("path probe: the answers match File.Exists and Directory.Exists for every spelling");
+    }
+
+    // 폴더 연결은 권한 없이 만들 수 있다. 가리키는 폴더가 없어져도 .NET과 같은 답이어야 한다.
+    private static void CheckJunctions(string folder, string child)
+    {
+        string gone = Directory.CreateDirectory(Path.Combine(folder, "gone")).FullName;
+        foreach ((string name, string target) in new[] { ("to child", child), ("to gone", gone) })
+        {
+            using var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/d", "/c", "mklink", "/J", Path.Combine(folder, name), target])
+            { RedirectStandardOutput = true, UseShellExecute = false })!;
+            made.StandardOutput.ReadToEnd();
+            made.WaitForExit();
+            Check(made.ExitCode == 0, "mklink /J " + name);
+        }
+
+        File.WriteAllText(Path.Combine(child, "inside.txt"), "inside");
+        Directory.Delete(gone);
+        foreach (string path in new[] { "to child", "to child/inside.txt", "to child/missing.txt", "to gone", "to gone/inside.txt" }.Select(name => Path.Combine(folder, name.Replace('/', '\\'))))
+        {
+            Check(PathProbe.IsFile(path) == File.Exists(path) && PathProbe.IsDirectory(path) == Directory.Exists(path), $"path probe through a junction: '{path}'");
+        }
+
+        Check(PathProbe.IsFile(Path.Combine(folder, "to child", "inside.txt")) && !PathProbe.IsFile(Path.Combine(folder, "to gone", "inside.txt")), "files through junctions");
+        Directory.Delete(Path.Combine(folder, "to child"));
+        Directory.Delete(Path.Combine(folder, "to gone"));
     }
 
     // 함께 읽어 둔 목록으로 연 파일은 폴더마다 읽은 것과 순서까지 같아야 한다.

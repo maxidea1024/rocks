@@ -170,7 +170,7 @@ compile action identity에서 모듈 전체 소스 목록을 빼고 그 action�
 
 **규칙**(`FileIdentity.TryGet`, Windows)
 1. `GetFileInformationByName`(`FileStatBasicByNameInfo`, Windows 11 24H2부터)으로 묻는다.
-2. 그 함수가 없거나, 실패했거나, 대상이 링크(reparse point)이면 속성 권한(`FILE_READ_ATTRIBUTES`)만으로 열어 `GetFileInformationByHandle`로 묻는다. 링크는 끝까지 따라간 파일의 값이다.
+2. 그 함수가 없거나, 실패했거나, 대상이 링크(reparse point)이거나, 볼륨 번호나 파일 ID가 0이면(그렇게 주는 기계가 있었다) 속성 권한(`FILE_READ_ATTRIBUTES`)만으로 열어 `GetFileInformationByHandle`로 묻는다. 링크는 끝까지 따라간 파일의 값이다.
 - MAX_PATH를 넘는 경로는 정규화한 뒤 확장 길이 경로(`\\?\`)로 바꿔 묻는다. 디렉터리는 답하지 않는다.
 - 두 길 모두 폴더 항목에 저장된 값이 아니라 파일 자체의 값을 준다. 하드 링크의 다른 이름으로 고친 파일, 크기가 같은 덮어쓰기, 쓰는 중인 파일을 시험한다.
 - 두 길의 값은 같아야 한다. 볼륨 일련번호는 아래쪽 32 bit만 쓴다. 파일 ID의 글은 전과 같은 형식이라 옛 기록이 그대로 맞는다. 시험이 같은 파일을 두 길로 물어 견준다.
